@@ -1,6 +1,6 @@
 // 按勾选结账、几张团员一起离场（店主 2026-12-12 CX78–CX82，docs/CASHIER_REVAMP.md 第 12.7 节）：
 // 只勾了两张团员（主手牌没勾）时结账区写这两张本人应付合计、转给主手牌多少；按 F12 一次问两张，选怎么收、一次收齐，两张一起离场；
-// 再打开主手牌：已离场的两张自动算进这次结账（勾着、写「已离场，这次一起结」），点它们不能取消。
+// 再打开主手牌：已离场的两张自动算进这次结账（勾着、写「已离场，这次一起结」）。会收钱、改数据，只在门店电脑尺寸跑一次，用完整团结掉。
 // 数据库一半在 tests/cashier-leave-by-ticks.test.ts。
 import { randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
@@ -38,7 +38,8 @@ async function leavePlan(page: Page, ids: number[]) {
   return ((await r.json()) as { plan: TeamLeavePlan }).plan;
 }
 
-test('只勾两张团员：结账区写本人应付合计与转给主手牌，F12 一次收齐两张一起离场；再打开主手牌，离场的两张自动带上', async ({ page }) => {
+test('只勾两张团员：结账区写本人应付合计与转给主手牌，F12 一次收齐两张一起离场；再打开主手牌，离场的两张自动带上', async ({ page }, info) => {
+  test.skip(info.project.name !== '门店电脑', '会收钱、改数据：只在门店电脑尺寸跑一次');
   await page.setViewportSize({ width: 1280, height: 720 });
   await login(page);
   await ensureShift(page);
