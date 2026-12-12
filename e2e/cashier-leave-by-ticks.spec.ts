@@ -98,7 +98,8 @@ test('只勾两张团员：结账区写本人应付合计与转给主手牌，F1
   await expect(ask).toContainText(`手牌 ${aTag}`);
   await expect(ask).toContainText(`手牌 ${bTag}`);
   await expect(ask).toContainText(`合计现在收 ${formatYuan(plan.needPrepay)}`);
-  await ask.getByRole('button', { name: new RegExp(`收 ${formatYuan(plan.needPrepay).replace(/[.$]/g, '\\$&')} 后 2 张一起离场`) }).click();
+  // name 给字符串是包含匹配（按钮名前面还有数字键、后面有说明）
+  await ask.getByRole('button', { name: `收 ${formatYuan(plan.needPrepay)} 后 2 张一起离场` }).click();
   await expect(ask).toContainText(`合计 ${formatYuan(plan.needPrepay)}`);
   await ask.getByRole('button', { name: /现金$/ }).click();
   await expect(page.getByText(`手牌 ${aTag}、${bTag} 已离场，收了 ${formatYuan(plan.needPrepay)}`)).toBeVisible();
