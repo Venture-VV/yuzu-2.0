@@ -327,3 +327,56 @@ describe('TD8 套餐团几张团员一起离场', () => {
     expect((await checkoutOnly([v.K061!, v.K062!, v.K063!, v.K064!])).status).toBe(200);
   });
 });
+
+/** 等到有 n 个会话在等锁（同 tests/shift-boundary.test.ts） */
+async function waitForLockWaiters(n: number) {
+  for (let i = 0; i < 100; i++) {
+    const [row] = await ctx.sql<{ n: number }[]>`
+      SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`;
+    if (row!.n >= n) return;
+    await new Promise((r) => setTimeout(r, 30));
+  }
+  throw new Error(`等待 ${n} 个锁等待者超时`);
+}
+
+describe('R04 几张一起离场先锁班次', () => {
+  it('交班先拿到班次（还没提交）时到达的几张一起离场：交班提交后整笔拒绝（SHIFT_CLOSED），没收钱、没离场；开新班后原样重提只记一次', async () => {
+    const packageId = await pkg({ code: 'T-S', name: '交班挂主', rules: { coverTicket: true, includedCategories: ['洗浴'] } });
+    const v = await team({ teamName: '交班团', expectedCount: 3, packageId }, ['K091', 'K092', 'K093']);
+    await post(v.K092!, fruit);
+    await post(v.K093!, fruit);
+    const p = (await plan([v.K092!, v.K093!]))!;
+    expect(p.needPrepay).toBe(17600);
+    const shift = (await api(ctx.app, ctx.clerk, 'GET', '/api/shifts/current')).body.shift as { id: number; summary: { cash: { expected: number } } };
+    // 卡住交班写审计：交班已对班次加排他锁、停在提交之前
+    const conn = await ctx.sql.reserve();
+    await conn.unsafe('BEGIN');
+    await conn.unsafe('LOCK TABLE audit_logs IN SHARE MODE');
+    const expected = shift.summary.cash.expected;
+    const closing = api(ctx.app, ctx.clerk, 'POST', `/api/shifts/${shift.id}/close`, { countedCash: Math.max(0, expected), expectedCash: expected });
+    await waitForLockWaiters(1);
+    const key = randomUUID();
+    const body = { payments: [{ method: 'cash', amount: p.needPrepay }] };
+    const paying = leaveTogether(p, body, key);
+    await waitForLockWaiters(2);
+    await conn.unsafe('ROLLBACK');
+    conn.release();
+    const [cl, r] = await Promise.all([closing, paying]);
+    expect(cl.status, JSON.stringify(cl.body)).toBe(200);
+    expect(r.status, JSON.stringify(r.body)).toBe(409);
+    expect(code(r)).toBe('SHIFT_CLOSED');
+    expect([...(await deposits(v.K092!)), ...(await deposits(v.K093!))]).toEqual([]);
+    expect([await leftAt(v.K092!), await leftAt(v.K093!)]).toEqual([null, null]);
+    expect(await ctx.sql`SELECT 1 FROM idempotency_keys WHERE key = ${key}`).toHaveLength(0);
+
+    // 开新班后按原内容重提（同一操作编号）：两张都离场，各记一笔预付；再提一次不多记
+    expect((await api(ctx.app, ctx.clerk, 'POST', '/api/shifts', { openingCash: 0 })).status).toBe(200);
+    const again = await leaveTogether(p, body, key);
+    expect(again.status, JSON.stringify(again.body)).toBe(200);
+    expect((await leaveTogether(p, body, key)).status).toBe(200);
+    expect([(await deposits(v.K092!)).length, (await deposits(v.K093!)).length]).toEqual([1, 1]);
+    expect(await leftAt(v.K092!)).not.toBeNull();
+    expect(await leftAt(v.K093!)).not.toBeNull();
+    expect((await checkoutOnly([v.K091!, v.K092!, v.K093!])).status).toBe(200);
+  });
+});
