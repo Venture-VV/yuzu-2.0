@@ -10,10 +10,10 @@
 //     预授权为辅：命令里另给「登记预授权」，页头「团队预授权」横幅做单（必须填完成参考号）、撤销（cashierDeskTeamPreauth.tsx）；
 //   · CX24 负责人走后挂主超过定金 + 预授权：问的那一句里写出来、离场以后再提醒一次（服务端同时通知值班经理，每个团一次）。
 
-import { useEffect, useRef } from 'react';
+import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { BoardTag, VisitDetail } from '@shared/frontdesk';
-import { exposureText, GROUP_PAY_MODE_LABELS, type TeamPendingItem, type TeamSplit } from '@shared/group-reception';
+import { exposureText, GROUP_PAY_MODE_LABELS, leaveRouteOf, type TeamLeavePlan, type TeamPendingItem, type TeamSplit } from '@shared/group-reception';
 import { centsToInput, formatYuan, parseYuan } from '@shared/money';
 import { MAX_TAG_DEPOSIT, TAG_DEPOSIT_METHOD_LABELS } from '@shared/tag-deposit';
 import { PREAUTH_REF_PATTERN, normalizePreauthRef, type TeamPreauth } from '@shared/team-preauth';
@@ -22,9 +22,12 @@ import { api, errorMessage } from '../../lib/api';
 import { useLivePoll } from '../../lib/livePoll';
 import { useSession } from '../../lib/session';
 import { useFrontdeskOp } from '../frontdesk/pending';
+import { fk, useTeamLeavePlan } from '../frontdesk/queries';
 import type { Ask, Mate } from './cashierDeskModel';
 
 type VisitOp = ReturnType<typeof useFrontdeskOp<VisitDetail>>;
+/** 办离场的那张：焦点那张（VisitDetail）或按勾选取的那张（CX78） */
+type Card = { id: number; tag: { code: string } };
 type AskFor = (a: Omit<Ask, 'resolve'>) => Promise<string | null>;
 const TITLE = '本人买单（团队先离场）';
 /** 离场一起收的钱只收现金类（储值扣的结账时退回原卡、不抵） */
@@ -56,7 +59,66 @@ function teamSplitText(s: TeamSplit): string {
 /** CX20 / CX21：团员离场那一项的字 */
 const leaveLabel = (s: TeamSplit) => (s.needPrepay > 0 ? `收 ${formatYuan(s.needPrepay)} 后离场` : s.payMode === 'all_master' ? '全部挂主，直接离场' : '没有自付，直接离场');
 
-export function useTeamLeave(o: { v: VisitDetail | null; askFor: AskFor; refreshTeam: (ids: number[]) => void; depositOp: VisitOp; maxCents: number | undefined }) {
+/** CX80：几张一起离场那一项的字 */
+export const leaveTogetherLabel = (plan: TeamLeavePlan) => {
+  const n = plan.splits.length;
+  return plan.needPrepay > 0 ? `收 ${formatYuan(plan.needPrepay)} 后 ${n} 张一起离场` : plan.splits[0]?.payMode === 'all_master' ? `全部挂主，${n} 张一起离场` : `没有自付，${n} 张一起离场`;
+};
+
+/**
+ * CX82：结账区与小票按团员离场显示用的核对。服务端也说走离场的才算（勾了主手牌、跨团、勾的是最后几位…为 null，照常结账显示）；
+ * 还在取的是 loading（不先闪一下单独结清的数）
+ */
+export function leaveViewOf(plan: TeamLeavePlan | null | undefined, loading: boolean): TeamLeavePlan | 'loading' | null {
+  if (plan && leaveRouteOf(plan) === 'leave') return plan;
+  return plan === undefined && loading ? 'loading' : null;
+}
+
+/**
+ * CX78、CX82：只勾了团员（团里还有别人在店）时这几张此刻的离场核对：结账区与小票据此写本人应付、转给主手牌，结账拦着的原因也照它。
+ * passed 是选过「全部自己结清」的那组勾选（同样的勾选照单独结账显示、再按结账直接收款）。每 30 秒、回到页面时重取（useLivePoll）
+ */
+export function useLeaveView(payIds: readonly number[], on: boolean) {
+  const qc = useQueryClient();
+  const [passed, setPassed] = useState('');
+  const key = payIds.join(',');
+  const enabled = on && passed !== key;
+  const plan = useTeamLeavePlan(payIds, enabled);
+  useLivePoll(() => (enabled ? qc.invalidateQueries({ queryKey: fk.teamLeavePlan(payIds) }) : Promise.resolve()), [qc, enabled, key], { intervalMs: 30_000 });
+  const leave = enabled ? leaveViewOf(plan.data, plan.isPending && plan.fetchStatus !== 'idle') : null;
+  return { leave, passed, setPassed };
+}
+
+/** 结账区那一行：本人应付、转给主手牌多少（几张的写合计） */
+export function leaveDueNote(plan: TeamLeavePlan): string {
+  const s0 = plan.splits[0];
+  const prepaid = plan.splits.reduce((n, s) => n + s.prepaid, 0);
+  return `本人应付 ${formatYuan(plan.selfAmount)}${prepaid > 0 ? `（已预付 ${formatYuan(prepaid)}）` : ''} · 转给主手牌 ${s0?.masterTagCode ?? ''} ${formatYuan(plan.masterAmount)}`;
+}
+
+/** CX80：几张一起离场说给收银员听的一段：每张自己付、转给主手牌多少，再写合计 */
+export function leaveTogetherText(plan: TeamLeavePlan): string {
+  const s0 = plan.splits[0];
+  if (!s0) return '';
+  const each = plan.splits.map((s, i) => {
+    const deal = s.dealPrice != null ? `（含团队套餐 1 份 ${formatYuan(s.dealPrice)}）` : '';
+    const prepaid = s.prepaid > 0 ? `，已预付 ${formatYuan(s.prepaid)}` : '';
+    return `手牌 ${s.tagCode} 本人应付 ${formatYuan(s.selfAmount)}、转给主手牌 ${formatYuan(s.masterAmount)}${deal}${prepaid}${plan.pays[i]! > 0 ? `、现在收 ${formatYuan(plan.pays[i]!)}` : ''}`;
+  });
+  const over = plan.splits.map(overText).find(Boolean) ?? '';
+  return `团队「${s0.teamName}」（${s0.bookingNo}）· ${GROUP_PAY_MODE_LABELS[s0.payMode]}。${each.join('；')}。合计现在收 ${formatYuan(plan.needPrepay)}，转给主手牌 ${s0.masterTagCode ?? ''} ${formatYuan(plan.masterAmount)}${over}`;
+}
+
+export function useTeamLeave(o: {
+  v: VisitDetail | null;
+  askFor: AskFor;
+  refreshTeam: (ids: number[]) => void;
+  depositOp: VisitOp;
+  maxCents: number | undefined;
+  /** 选过「全部自己结清」的那组勾选（几张的来访编号用逗号连起来）：同样的勾选再按结账直接收款；状态放在页面上，页面据此照单独结账显示 */
+  passed: string;
+  setPassed: (key: string) => void;
+}) {
   const toast = useToast();
   const qc = useQueryClient();
   const staffName = useSession().staff.displayName;
@@ -71,9 +133,18 @@ export function useTeamLeave(o: { v: VisitDetail | null; askFor: AskFor; refresh
     if (preauthOp.state.phase === 'error') toast({ tone: 'error', title: '预授权没办成', body: preauthOp.state.message });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [preauthOp.state]);
-  const splitOf = async (x: VisitDetail): Promise<TeamSplit | null | undefined> => {
+  const splitOf = async (x: Pick<Card, 'id'>): Promise<TeamSplit | null | undefined> => {
     try {
       return (await api.get<{ split: TeamSplit | null }>(`/api/frontdesk/visits/${x.id}/team-split`)).split;
+    } catch (e) {
+      toast({ tone: 'error', title: '团队的分账没取回来', body: errorMessage(e) });
+      return undefined;
+    }
+  };
+  /** CX78：勾的几张此刻的离场核对（不在团里的为 null；没取回来是 undefined，已经提示过） */
+  const planOf = async (ids: readonly number[]): Promise<TeamLeavePlan | null | undefined> => {
+    try {
+      return (await api.get<{ plan: TeamLeavePlan | null }>(`/api/frontdesk/team-leave-plan?ids=${ids.join(',')}`)).plan;
     } catch (e) {
       toast({ tone: 'error', title: '团队的分账没取回来', body: errorMessage(e) });
       return undefined;
@@ -207,7 +278,7 @@ export function useTeamLeave(o: { v: VisitDetail | null; askFor: AskFor; refresh
    * 离场的后半段（CX20 / CX23）：要收的钱问清楚（成员按此刻自付还差的、负责人定金至少估的数）→ 收钱与离场一个操作编号、一个事务
    * （结果待确认照前台的做法）；不用收钱的 confirm 时再问一句。页面看到的转给主手牌、自己付的金额带给服务端核对
    */
-  const finish = async (x: VisitDetail, s: TeamSplit, confirm: boolean) => {
+  const finish = async (x: Card, s: TeamSplit, confirm: boolean) => {
     if (s.blockers.length) return toast({ tone: 'error', title: '现在不能离场', body: s.blockers[0] });
     let payments: { method: LeaveMethod; amount: number; ref: string }[] | undefined;
     if (s.needPrepay > 0) {
@@ -244,6 +315,8 @@ export function useTeamLeave(o: { v: VisitDetail | null; askFor: AskFor; refresh
       url: `/api/frontdesk/visits/${x.id}/team-leave`,
       body: { clientKey: key, ...(payments ? { payments } : {}), expectedMaster: s.masterAmount, expectedSelf: s.selfAmount },
       tagCodes: [x.tag.code],
+      // CX78：按勾选办的那张不一定是焦点那张，两张上都认这一笔
+      visitIds: [...new Set([x.id, ...(o.v ? [o.v.id] : [])])],
       summary: `团队「${team}」手牌 ${x.tag.code} ${s.master ? '负责人先离场' : '团员离场'}${paid ? `，收 ${formatYuan(paid)}` : ''}`,
       amount: paid || null,
     }));
@@ -260,41 +333,97 @@ export function useTeamLeave(o: { v: VisitDetail | null; askFor: AskFor; refresh
     if (after?.exposure && after.exposure.over > 0) toast({ tone: 'error', title: '团队挂主超过定金', body: `${exposureText(after.exposure)}；已通知值班经理，只提醒、不拦` });
   };
 
-  /** 选过「本人全部自己结清」「团队一起买单」以后：同一张牌、同样的勾选再按结账就直接收款，不再问 */
-  const passed = useRef('');
   /**
-   * 结账（CX20：回车、F12、「结账」按钮、命令「结账」）：团队里不是主手牌、还没离场、团里还有别人在的成员，就是「团员离场」——
-   * 写清转给主手牌多少、自己付多少；有自付的接着问怎么收，没有的选这一项就离场（CX21「全部挂主，直接离场」）。
-   * 主手牌、不是团队的、已经离场的、团里最后一位还在的照常结账（pay）；没有同行组的不用问服务端。
+   * CX80：几张团员一起离场——自己付的合计问一次怎么收、一次收齐；一个操作编号、一个事务（服务端按张拆成各自的预付、一起停表收牌）。
+   * 页面看到的每张转给主手牌、自己付的带给服务端核对（with），对不上整笔拒绝
+   */
+  const finishTogether = async (plan: TeamLeavePlan) => {
+    const [lead, ...rest] = plan.splits;
+    if (!lead) return;
+    const codes = plan.splits.map((s) => s.tagCode);
+    const title = `结账（${codes.length} 张团员一起离场）`;
+    let payments: { method: LeaveMethod; amount: number; ref: string }[] | undefined;
+    if (plan.needPrepay > 0) {
+      const method = (await o.askFor({
+        title,
+        prompt: `手牌 ${codes.join('、')} 自己付的合计 ${formatYuan(plan.needPrepay)}，怎么收？（一次收齐，按张记成各自的预付；只收现金类：储值扣的结账时退回原卡、不抵）`,
+        options: LEAVE_METHODS.map((k) => ({ label: TAG_DEPOSIT_METHOD_LABELS[k], value: k })),
+      })) as LeaveMethod | null;
+      if (!method || !LEAVE_METHODS.includes(method)) return;
+      payments = [{ method, amount: plan.needPrepay, ref: '' }];
+    }
+    const ids = plan.splits.map((s) => s.visitId);
+    const paid = payments?.reduce((n, p) => n + p.amount, 0) ?? 0;
+    const done = await leaveOp.submit((key) => ({
+      url: `/api/frontdesk/visits/${lead.visitId}/team-leave`,
+      body: {
+        clientKey: key,
+        ...(payments ? { payments } : {}),
+        expectedMaster: lead.masterAmount,
+        expectedSelf: lead.selfAmount,
+        with: rest.map((s) => ({ visitId: s.visitId, expectedMaster: s.masterAmount, expectedSelf: s.selfAmount })),
+      },
+      tagCodes: codes,
+      visitIds: [...new Set([...ids, ...(o.v ? [o.v.id] : [])])],
+      summary: `团队「${lead.teamName}」手牌 ${codes.join('、')} 一起团员离场${paid ? `，收 ${formatYuan(paid)}` : ''}`,
+      amount: paid || null,
+    }));
+    if (!done) return;
+    o.refreshTeam(ids);
+    void qc.invalidateQueries({ queryKey: ['team-leaves'] });
+    toast({
+      tone: 'success',
+      title: `手牌 ${codes.join('、')} 已离场${paid ? `，收了 ${formatYuan(paid)}` : ''}`,
+      body: `转给主手牌 ${lead.masterTagCode ?? ''} ${formatYuan(plan.masterAmount)}；手牌收回可以再发`,
+    });
+    const after = await splitOf({ id: lead.visitId });
+    if (after?.exposure && after.exposure.over > 0) toast({ tone: 'error', title: '团队挂主超过定金', body: `${exposureText(after.exposure)}；已通知值班经理，只提醒、不拦` });
+  };
+
+  /**
+   * 结账（CX20、CX78：回车、F12、「结账」按钮、命令「结账」）：看左栏勾了哪几张，不看焦点。只勾了团员、团里还有别人在店的就是「团员离场」——
+   * 一张照原来的问法，几张一起问一次（CX80）：写清每张转给主手牌多少、自己付多少，有自付的问一次怎么收。
+   * 勾了主手牌、不是团队的、勾的里面有已离场的、勾的是团里最后在店的几位照常结账（pay，`leaveRouteOf`）。
    * payIds 是这次勾了结的，mateIds 是同组在店的全部，skip 改「这次不结」的几张
    */
-  const checkout = async (x: VisitDetail, c: { pay: () => void; payIds: readonly number[]; mateIds: readonly number[]; skip: (ids: number[]) => void }) => {
-    const pick = (ids: readonly number[]) => `${x.id}:${ids.join(',')}`;
-    if (!x.group || !c.payIds.includes(x.id) || passed.current === pick(c.payIds)) return c.pay();
-    const s = await splitOf(x);
-    if (s === undefined) return;
-    if (!s || s.master || s.leftAt || !s.members.some((m) => !m.left && m.visitId !== x.id)) return c.pay();
-    if (s.blockers.length) return toast({ tone: 'error', title: '现在不能离场', body: s.blockers[0] });
-    // 团里有人先离场了：只能整团一起结，不给「本人全部自己结清」（同 start，Codex 安全审查 0fc9eca）；选了套餐的也不给（TD8）
-    const solo = !s.members.some((m) => m.left) && s.dealPrice == null;
+  const checkout = async (c: { pay: () => void; payIds: readonly number[]; mateIds: readonly number[]; skip: (ids: number[]) => void }) => {
+    const key = c.payIds.join(',');
+    if (o.passed === key) return c.pay();
+    const plan = await planOf(c.payIds);
+    if (plan === undefined) return;
+    if (!plan || leaveRouteOf(plan) !== 'leave') return c.pay();
+    if (plan.blockers.length) return toast({ tone: 'error', title: '现在不能离场', body: plan.blockers[0] });
+    const one = plan.splits.length === 1 ? plan.splits[0]! : null;
+    const s0 = plan.splits[0]!;
+    // 团里有人先离场了：只能整团一起结，不给「全部自己结清」（同 start，Codex 安全审查 0fc9eca）；选了套餐的也不给（TD8）
+    const solo = !s0.members.some((m) => m.left) && plan.splits.every((s) => s.dealPrice == null);
+    const tail = '挂主的记在团里，由主手牌最后一起结；门票停在此刻，手牌收回、可以再发给别的客人';
     const r = await o.askFor({
-      title: '结账（团员离场）',
-      prompt: `${teamSplitText(s)}。回车「${leaveLabel(s)}」：挂主的记在团里，由主手牌最后一起结；门票停在此刻，手牌收回、可以再发给别的客人`,
+      title: one ? '结账（团员离场）' : `结账（${plan.splits.length} 张团员一起离场）`,
+      prompt: one ? `${teamSplitText(one)}。回车「${leaveLabel(one)}」：${tail}` : `${leaveTogetherText(plan)}。回车「${leaveTogetherLabel(plan)}」：${tail}`,
       options: [
         {
-          label: leaveLabel(s),
-          sub: s.needPrepay > 0 ? `自己付 ${formatYuan(s.needPrepay)}（下一步选怎么收），转给主手牌 ${formatYuan(s.masterAmount)}` : `转给主手牌 ${formatYuan(s.masterAmount)}，不收钱、不出单`,
+          label: one ? leaveLabel(one) : leaveTogetherLabel(plan),
+          sub:
+            plan.needPrepay > 0
+              ? `自己付 ${formatYuan(plan.needPrepay)}（下一步选怎么收），转给主手牌 ${formatYuan(plan.masterAmount)}`
+              : `转给主手牌 ${formatYuan(plan.masterAmount)}，不收钱、不出单`,
           value: 'leave',
         },
-        ...(solo ? [{ label: '本人全部自己结清', sub: '照单独结账：这张手牌的账自己付', value: 'solo' }] : []),
-        { label: '团队一起买单', sub: '团里在店的手牌一起结', value: 'together' },
+        ...(solo
+          ? [one ? { label: '本人全部自己结清', sub: '照单独结账：这张手牌的账自己付', value: 'solo' } : { label: '这几张全部自己结清', sub: '照单独结账：这几张的账自己付', value: 'solo' }]
+          : []),
+        { label: '团队一起买单', sub: '团里在店的手牌一起勾上，跟主手牌一起结', value: 'together' },
       ],
     });
-    if (r === 'leave') return finish(x, s, false);
-    if (r !== 'solo' && r !== 'together') return;
-    passed.current = pick(r === 'solo' ? [x.id] : c.mateIds);
-    c.skip(r === 'solo' ? c.mateIds.filter((id) => id !== x.id) : []);
-    toast({ tone: 'info', title: r === 'solo' ? `只结手牌 ${x.tag.code}` : '团里在店的一起结', body: '再按一次回车收款' });
+    if (r === 'leave') return one ? finish({ id: one.visitId, tag: { code: one.tagCode } }, one, false) : finishTogether(plan);
+    if (r === 'solo') {
+      o.setPassed(key);
+      return toast({ tone: 'info', title: `只结手牌 ${plan.splits.map((s) => s.tagCode).join('、')}`, body: '再按一次回车收款' });
+    }
+    if (r !== 'together') return;
+    c.skip([]);
+    toast({ tone: 'info', title: '团里在店的一起结', body: '再按一次回车收款' });
   };
   return {
     start,

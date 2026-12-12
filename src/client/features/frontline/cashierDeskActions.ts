@@ -12,6 +12,7 @@ import { awayUntilText } from '@shared/away-lock';
 import { splitDeduction } from '@shared/deduction';
 import { MAX_TAG_DEPOSIT, PREPAY_REASON, TAG_DEPOSIT_METHOD_LABELS, TAG_DEPOSIT_METHODS, TAG_DEPOSIT_REASONS, type TagDeposit, type TagDepositMethod } from '@shared/tag-deposit';
 import type { CheckoutCouponOption } from '@shared/coupons';
+import type { TeamLeavePlan } from '@shared/group-reception';
 import { centsToInput, formatYuan, parseYuan } from '@shared/money';
 import { ROUND_OFF_LABELS } from '@shared/frontdesk-billing';
 import { api, errorMessage, UncertainError } from '../../lib/api';
@@ -1107,8 +1108,17 @@ export function usePayDueGuard(o: { paying: boolean; due: number | null; fetchin
 }
 
 /** 打开着的手牌不能直接收款的原因（写清为什么、先去做什么）；能收为 null */
-export function checkoutBlock(o: { p: CheckoutPreview | undefined; picked: number; needsTicket: boolean; backfillBlocked: boolean; canCheckout: boolean }): string | null {
+export function checkoutBlock(o: {
+  p: CheckoutPreview | undefined;
+  picked: number;
+  needsTicket: boolean;
+  backfillBlocked: boolean;
+  canCheckout: boolean;
+  /** CX79：勾了主手牌、团里还没勾的在店团员（主手牌要最后结） */
+  unticked?: readonly string[];
+}): string | null {
   if (o.picked === 0) return '左边一张手牌都没勾，这次不买单';
+  if (o.unticked?.length) return `团里还在店的 ${o.unticked.join('、')} 没勾：勾上由主手牌一起付，或先给他们办团员离场（各自付自己的部分）`;
   if (o.needsTicket)
     return `有手牌还没选票种（${(o.p?.visits ?? [])
       .filter((x) => x.needsTicket)
@@ -1122,6 +1132,13 @@ export function checkoutBlock(o: { p: CheckoutPreview | undefined; picked: numbe
   if (o.backfillBlocked) return '正在补录纸质单，先填好实际离店时间';
   if (!o.canCheckout) return '这个账号没有结账权限';
   return null;
+}
+
+/** CX82：走团员离场时只拦离场核对给的原因（套餐的 TD8 等结账的拦截不适用）；取着时不拦（F12 时再取一次）；否则照 checkoutBlock */
+export function deskBlockOf(open: boolean, leave: TeamLeavePlan | 'loading' | null, o: Parameters<typeof checkoutBlock>[0]): string | null {
+  if (!open || leave === 'loading') return null;
+  if (leave) return leave.blockers[0] ?? (o.canCheckout ? null : '这个账号没有结账权限');
+  return checkoutBlock(o);
 }
 
 /** 收款开始时自动带上的几笔：整单减免（优惠 / 免单，要授权）、记下的团购券、预付的渠道订单、现金类押金抵扣（后两样和柚子结账弹窗里的做法一样）、自动抹零 */

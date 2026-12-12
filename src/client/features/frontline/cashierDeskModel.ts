@@ -224,7 +224,18 @@ export const TRAIL_LABELS: Record<string, string> = {
   lock: '锁',
   adjust: '整单调整',
 };
-export type Mate = { visitId: number; tagCode: string; label: string; amountCents: number; lineCount: number; merged?: boolean };
+export type Mate = {
+  visitId: number;
+  tagCode: string;
+  label: string;
+  amountCents: number;
+  lineCount: number;
+  merged?: boolean;
+  /** 团队的主手牌（CX79）；不是团队的为空 */
+  master?: boolean;
+  /** 已办团员离场、等团队一起结账的（CX79） */
+  teamLeft?: boolean;
+};
 /** 消费明细里门票那一行的「行号」（门票不是明细，没有真的行号；照 demo 能用 ↑↓ 选中） */
 export const TICKET_LINE = -1;
 /** 在门票那一行上按退项时的提示（照 demo；8.3.32 起打折、赠送、改价走门票那一问） */

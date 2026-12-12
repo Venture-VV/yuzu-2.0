@@ -1,0 +1,130 @@
+// 按勾选结账、几张团员一起离场（店主 2026-12-12 CX78–CX82，docs/CASHIER_REVAMP.md 第 12.7 节）：
+// 只勾了两张团员（主手牌没勾）时结账区写这两张本人应付合计、转给主手牌多少；按 F12 一次问两张，选怎么收、一次收齐，两张一起离场；
+// 再打开主手牌：已离场的两张自动算进这次结账（勾着、写「已离场，这次一起结」），点它们不能取消。
+// 数据库一半在 tests/cashier-leave-by-ticks.test.ts。
+import { randomUUID } from 'node:crypto';
+import { expect, test, type Page } from '@playwright/test';
+import type { CheckoutPreview } from '../src/shared/checkout';
+import { checkoutServiceFee } from '../src/shared/frontdesk-billing';
+import type { GroupPackage, GroupPackageOptions, TeamLeavePlan } from '../src/shared/group-reception';
+import { formatYuan } from '../src/shared/money';
+import { passPortal } from './portal';
+import { ensureShift } from './shift';
+
+async function login(page: Page) {
+  await page.goto('/login');
+  await page.fill('#username', 'linlan');
+  await page.fill('#password', 'yuzu2026');
+  await page.getByRole('button', { name: '登录' }).click();
+  await passPortal(page);
+}
+
+/** 三张空闲的男宾普通柜：从空牌的八分之五处挑（套餐用例从四分之三、收银台的从中间挑，不撞） */
+async function freeTags(page: Page) {
+  const board = (await (await page.request.get('/api/frontdesk/board')).json()) as {
+    tags: { code: string; zone: string; kind: string; active: boolean; locked: boolean; serviceStatus: string; visit: unknown }[];
+  };
+  const free = board.tags
+    .filter((t) => t.zone === 'male' && t.kind === 'normal' && t.active && !t.locked && t.serviceStatus === 'normal' && !t.visit)
+    .map((t) => t.code)
+    .sort();
+  const at = Math.floor((free.length * 5) / 8);
+  return free.slice(at, at + 3);
+}
+
+async function leavePlan(page: Page, ids: number[]) {
+  const r = await page.request.get(`/api/frontdesk/team-leave-plan?ids=${ids.join(',')}`);
+  expect(r.status(), await r.text()).toBe(200);
+  return ((await r.json()) as { plan: TeamLeavePlan }).plan;
+}
+
+test('只勾两张团员：结账区写本人应付合计与转给主手牌，F12 一次收齐两张一起离场；再打开主手牌，离场的两张自动带上', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await login(page);
+  await ensureShift(page);
+  const opts = (await (await page.request.get('/api/group-packages/options')).json()) as GroupPackageOptions;
+  const ticket = opts.ticketTypes[0]!;
+  const item = opts.items.find((i) => (i.prices ?? []).length === 1 && i.price >= 3000)!;
+  // 套餐只含门票：门票挂主，加的项目团员自己付
+  const code = `L${randomUUID().slice(0, 6)}`;
+  const saved = await page.request.post('/api/group-packages', {
+    data: { code, name: '门票挂主', defaultPayMode: 'partial_self', lines: [{ kind: 'ticket', refId: ticket.id, qty: 1 }] },
+  });
+  expect(saved.status(), await saved.text()).toBe(200);
+  const pkg = ((await saved.json()) as GroupPackage[]).find((p) => p.code === code)!;
+  const today = ((await (await page.request.get('/api/group-bookings')).json()) as { date: string }).date;
+  const booking = await page.request.post('/api/group-bookings', {
+    data: { clientKey: randomUUID(), businessDate: today, teamName: `一起走${code}`, leaderName: '负责人', expectedCount: 3, packageId: pkg.id, payMode: 'partial_self' },
+  });
+  expect(booking.status(), await booking.text()).toBe(200);
+  const tags = await freeTags(page);
+  expect(tags).toHaveLength(3);
+  const [masterTag, aTag, bTag] = tags as [string, string, string];
+  const checkin = await page.request.post('/api/frontdesk/checkins', {
+    data: { clientKey: randomUUID(), guests: tags.map((tagCode) => ({ tagCode, zone: 'male' })), groupBookingId: ((await booking.json()) as { id: number }).id },
+  });
+  expect(checkin.status(), await checkin.text()).toBe(201);
+  const visits = ((await checkin.json()) as { visits: { id: number; tagCode: string }[] }).visits;
+  const idOf = (t: string) => visits.find((v) => v.tagCode === t)!.id;
+  for (const t of [aTag, bTag]) {
+    const charge = await page.request.post(`/api/frontdesk/visits/${idOf(t)}/charges`, { data: { clientKey: randomUUID(), lines: [{ itemId: item.id, quantity: 1 }], expectedTotal: item.price } });
+    expect(charge.status(), await charge.text()).toBe(200);
+  }
+
+  await page.goto('/crm/cashier');
+  await expect(page.getByTestId('cashier-desk')).toBeVisible();
+  await page.keyboard.type(aTag, { delay: 60 });
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('bill-tag')).toHaveText(aTag);
+  await page.getByTestId(`team-check-${bTag}`).check();
+  await expect(page.getByTestId(`team-check-${masterTag}`)).not.toBeChecked();
+
+  // CX82：结账区大字是这次收的，下面写两张本人应付合计与转给主手牌；小票每张一行
+  const plan = await leavePlan(page, [idOf(aTag), idOf(bTag)]);
+  expect(plan.splits.map((s) => s.tagCode)).toEqual([aTag, bTag]);
+  expect(plan.needPrepay).toBeGreaterThanOrEqual(2 * item.price);
+  const split = page.getByTestId('checkout-leave-split');
+  await expect(split).toContainText(`本人应付 ${formatYuan(plan.selfAmount)}`);
+  await expect(split).toContainText(`转给主手牌 ${masterTag} ${formatYuan(plan.masterAmount)}`);
+  await expect(page.getByTestId('checkout-due')).toContainText(formatYuan(plan.needPrepay));
+  for (const t of [aTag, bTag]) await expect(page.getByTestId(`receipt-leave-${t}`)).toBeVisible();
+  await expect(page.getByTestId('checkout-start')).toContainText('团员离场');
+
+  // CX80：F12 一次问两张；选「收 ¥x 后 2 张一起离场」，再选现金，一次收齐
+  await page.keyboard.press('F12');
+  const ask = page.getByTestId('ask-panel');
+  await expect(ask).toHaveAttribute('aria-label', '结账（2 张团员一起离场）');
+  await expect(ask).toContainText(`手牌 ${aTag}`);
+  await expect(ask).toContainText(`手牌 ${bTag}`);
+  await expect(ask).toContainText(`合计现在收 ${formatYuan(plan.needPrepay)}`);
+  await ask.getByRole('button', { name: new RegExp(`收 ${formatYuan(plan.needPrepay).replace(/[.$]/g, '\\$&')} 后 2 张一起离场`) }).click();
+  await expect(ask).toContainText(`合计 ${formatYuan(plan.needPrepay)}`);
+  await ask.getByRole('button', { name: /现金$/ }).click();
+  await expect(page.getByText(`手牌 ${aTag}、${bTag} 已离场，收了 ${formatYuan(plan.needPrepay)}`)).toBeVisible();
+  for (const t of [aTag, bTag]) {
+    const s = (await (await page.request.get(`/api/frontdesk/visits/${idOf(t)}/team-split`)).json()) as { split: { leftAt: string | null } };
+    expect(s.split.leftAt, t).not.toBeNull();
+  }
+
+  // CX79：打开主手牌——已离场的两张自动算进这次结账，点它们不能取消
+  await page.keyboard.type(masterTag, { delay: 60 });
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('bill-tag')).toHaveText(masterTag);
+  await expect(page.getByText('已离场，这次一起结')).toHaveCount(2);
+  await expect(page.getByTestId('checkout-leave-split')).toHaveCount(0);
+  await expect(page.getByTestId('checkout-start')).not.toContainText('团员离场');
+
+  // 收尾：主手牌带上离场的两张一起结（照核对收现金），不留在店的牌给别的用例
+  const ids = visits.map((v) => v.id);
+  const p = (await (await page.request.get(`/api/frontdesk/checkout-preview?ids=${ids.join(',')}`)).json()) as CheckoutPreview;
+  const due = p.totalAmount - (p.lineDiscountAmount ?? 0);
+  const fee = p.serviceFee ? checkoutServiceFee(p.serviceFee, [{ method: 'cash', amount: due }]).amount : 0;
+  const settled = await page.request.post('/api/frontdesk/checkouts', {
+    data: { clientKey: randomUUID(), visitIds: ids, expectedTotal: p.totalAmount + fee, expectedLineDiscount: p.lineDiscountAmount, payments: [{ method: 'cash', amount: due + fee }] },
+  });
+  expect(settled.status(), await settled.text()).toBe(200);
+  const off = await page.request.put(`/api/group-packages/${pkg.id}`, {
+    data: { code, name: pkg.name, defaultPayMode: pkg.defaultPayMode, lines: [{ kind: 'ticket', refId: ticket.id, qty: 1 }], note: pkg.note, active: false },
+  });
+  expect(off.status()).toBe(200);
+});

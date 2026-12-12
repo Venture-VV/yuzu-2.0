@@ -58,6 +58,7 @@ export function CashierDeskBill({
   toast,
   can,
   refresh,
+  leaving = false,
   tab,
   goTab,
   hist,
@@ -206,6 +207,8 @@ export function CashierDeskBill({
   setRoomDlg: (open: boolean) => void;
   /** 收银台改版 CX31：外出清单在中栏打开时盖住明细（关掉回到明细） */
   cover?: ReactNode;
+  /** CX82：只勾了团员、走团员离场：套餐的提醒不再写「现在还不能结」 */
+  leaving?: boolean;
 }) {
   const refundedDeposits = (v?.deposits ?? []).filter((d) => d.status === 'refunded');
   const mateStream = useMateStream(v, open, mates, stream, pickLine);
@@ -517,7 +520,9 @@ export function CashierDeskBill({
             {/* 2026-12-04 收银需求 10：团队手牌的套餐与备注（买单、补单都看得到） */}
             <TeamCard visitId={v.id} className="mx-5 my-2" />
             {/* 结账前的提醒：钟单、出菜、客房、房间使用单（能就地退房、结束使用、确认没上钟的） */}
-            {open && p && <CashierDeskNotices p={p} unstartedOk={unstartedOk} setUnstartedOk={setUnstartedOk} locked={op.locked} onRoomDone={() => refreshTeam([v.id])} onDialog={setRoomDlg} />}
+            {open && p && (
+              <CashierDeskNotices p={p} unstartedOk={unstartedOk} setUnstartedOk={setUnstartedOk} locked={op.locked} onRoomDone={() => refreshTeam([v.id])} onDialog={setRoomDlg} leaving={leaving} />
+            )}
             {/* 已结的手牌：这张结账单用了的优惠与赠送（柚子原来的那一块，没用就不画） */}
             {!open && v.checkout && (
               <div className="px-5 pb-3">
