@@ -41,17 +41,18 @@ import {
 } from '@shared/price-catalog';
 import type { LeisureSyncResult } from '@shared/leisure';
 import type { Tx } from '../../db';
-import { guard } from '../../auth/guard';
+import { guard, guardAny } from '../../auth/guard';
 import { writeAudit } from '../../lib/audit';
 import { ctxOf, type Deps, type OpContext } from '../../lib/context';
 import { AppError, conflict, notFound, unprocessable } from '../../lib/errors';
 import { assertNotFenced, lockOpKey } from '../../lib/fences';
 import { erpOpAbandoned } from '../erp-ops';
-import { currentStoreId } from '../../lib/store-context';
+import { currentStoreId, DEFAULT_STORE_ID } from '../../lib/store-context';
 import { parse } from '../../lib/validate';
 import { assignItemCodes, registerRenamedItemCode, usedItemCodes } from './item-codes';
 import { syncLeisureTables } from '../leisure';
 import { lockStoreCatalog, syncLinkedPrices } from './links';
+import { assertOnlyDishesChanged, dishOnlyActor, overviewForActor } from './dish-only';
 import { ENTRY_COLUMNS, entriesOf, entryOf, priceCatalogOverview, rowOf } from './read';
 
 const KINDS = [
@@ -156,12 +157,12 @@ const stable = (v: unknown): string =>
           .join(',')}}`
       : JSON.stringify(v);
 
-function assertValid(e: PriceCatalogEntry) {
+export function assertValid(e: PriceCatalogEntry) {
   const problems = priceEntryProblems(e);
   if (problems.length) throw unprocessable('PRICE_INVALID', problems.join('；'), { problems });
 }
 
-interface LockedSet {
+export interface LockedSet {
   id: number;
   status: 'draft' | 'active' | 'retired';
   title: string;
@@ -193,7 +194,7 @@ async function assertSameNameConfirmed(tx: Tx, setId: number, e: PriceCatalogEnt
 }
 
 /** 名称重复：同一张表、同一个板块 / 餐段、同一个分类里在用的（不分大小写、不管空格）。调用前已锁住这份价目表 */
-async function assertUniqueName(tx: Tx, setId: number, e: PriceCatalogEntry, selfId: number | null) {
+export async function assertUniqueName(tx: Tx, setId: number, e: PriceCatalogEntry, selfId: number | null) {
   if (!e.active) return;
   const rows = await tx<{ id: number; sheet: PriceCatalogEntry['sheet']; section: string; category: string; name: string }[]>`
     SELECT id, sheet, section, category, name FROM price_catalog_entries
@@ -205,7 +206,7 @@ async function assertUniqueName(tx: Tx, setId: number, e: PriceCatalogEntry, sel
   }
 }
 
-async function readEntry(tx: Tx, id: number): Promise<PriceCatalogEntry> {
+export async function readEntry(tx: Tx, id: number): Promise<PriceCatalogEntry> {
   const [r] = await tx<Record<string, unknown>[]>`SELECT ${tx.unsafe(ENTRY_COLUMNS)} FROM price_catalog_entries WHERE id = ${id}`;
   return entryOf(r!);
 }
@@ -222,10 +223,10 @@ async function replayed(tx: Tx, opKey: string): Promise<PriceCatalogEntry | null
   return null;
 }
 
-async function logChange(
+export async function logChange(
   tx: Tx,
   ctx: OpContext,
-  c: { set: LockedSet; action: PriceChangeAction; before: PriceCatalogEntry | null; after: PriceCatalogEntry; reason: string; opKey: string },
+  c: { set: LockedSet; action: PriceChangeAction; before: PriceCatalogEntry | null; after: PriceCatalogEntry; reason: string; opKey: string | null },
 ): Promise<void> {
   const priceChanged = c.before ? priceSignature(c.before) !== priceSignature(c.after) : true;
   const entryId = c.after.id!;
@@ -261,6 +262,7 @@ export async function createPriceEntry(deps: Deps, setId: number, raw: unknown, 
     const set = await lockSet(tx, setId);
     const draft: PriceCatalogEntry = withDerivedPrice({ ...fieldsOf(f), sheet: f.sheet, kind: f.kind, active: true, sourceRow: null, sortOrder: 0 });
     assertValid(draft);
+    await assertNotDishManaged(tx, set, draft, true);
     await assertUniqueName(tx, set.id, draft, null);
     await assertSameNameConfirmed(tx, set.id, draft, f.confirmSameName === true);
     // 项目编码（2026-12-09 需求 11）：同名的以前有过编码就用回它（这一份里没被别的项用着），否则取新号；页面上不能填
@@ -295,14 +297,34 @@ async function syncEntry(tx: Tx, ctx: OpContext, set: LockedSet, before: PriceCa
   await syncLinkedPrices(tx, ctx, { keys: [to], why: `改价「${after.name}」` });
 }
 
+/**
+ * 菜品理顺第 3b 批（店主 2026-12-13 LS1、LS5，docs/DISH_UNIFY.md 第 5 节）：生效中价目表里对接了菜的零点菜品只在「餐饮 → 菜品管理」改
+ * （那边改了同一个事务里写回这一项），新增零点菜品也走菜品管理；草稿（导入核对）、没对接菜的条目、第二家店照旧在这里改。调用前已锁住这份价目表
+ */
+async function assertNotDishManaged(tx: Tx, set: LockedSet, e: PriceCatalogEntry, isNew: boolean) {
+  if (set.status !== 'active' || e.sheet !== 'dish' || currentStoreId() !== DEFAULT_STORE_ID) return;
+  if (!isNew) {
+    const linked = await tx`SELECT 1 FROM price_catalog_links WHERE store_id = ${currentStoreId()} AND entry_key = ${priceNameKey(e)}`;
+    if (!linked.length) return;
+  }
+  throw unprocessable(
+    'PRICE_DISH_IN_DISHES',
+    isNew
+      ? '零点菜品在「餐饮 → 菜品管理」里新增：那里点「新增菜品」选记进价目表的哪一节，保存后价目表里同时多一项；成批的照旧导入价目表'
+      : `「${e.name}」在「餐饮 → 菜品管理」里改：改价、改名、删除都在那里，改了价目表这一项同时改`,
+  );
+}
+
 /** 先找到这一项属于哪份价目表（不加锁），再按「价目表 → 这一项」的顺序锁 */
 async function lockEntry(tx: Tx, entryId: number, version: number): Promise<{ set: LockedSet; before: PriceCatalogEntry }> {
   const [where] = await tx<{ setId: number }[]>`
     SELECT e.set_id FROM price_catalog_entries e JOIN price_catalog_sets s ON s.id = e.set_id WHERE e.id = ${entryId} AND s.store_id = ${currentStoreId()}`;
   if (!where) throw notFound('没有这一项（可能所在的草稿已被替换或放弃），刷新后再看');
   const set = await lockSet(tx, Number(where.setId));
-  const [r] = await tx<Record<string, unknown>[]>`SELECT ${tx.unsafe(ENTRY_COLUMNS)} FROM price_catalog_entries WHERE id = ${entryId} FOR UPDATE`;
+  const [r] = await tx<Record<string, unknown>[]>`SELECT ${tx.unsafe(ENTRY_COLUMNS)}, deleted_at FROM price_catalog_entries WHERE id = ${entryId} FOR UPDATE`;
   if (!r) throw notFound('没有这一项，刷新后再看');
+  // 菜品理顺 LS12：删掉的那一项不再改、不再启用（列表里已经没有它）
+  if (r.deletedAt) throw notFound(`「${String(r.name)}」已经删掉了，刷新后再看`);
   const before = entryOf(r);
   if (before.version !== version) throw conflict('PRICE_VERSION', `「${before.name}」刚被别人改过，刷新后看一下现在的价格再改`);
   return { set, before };
@@ -314,6 +336,7 @@ export async function updatePriceEntry(deps: Deps, entryId: number, raw: unknown
     const again = await replayed(tx, f.opKey);
     if (again) return again;
     const { set, before } = await lockEntry(tx, entryId, f.version);
+    await assertNotDishManaged(tx, set, before, false);
     // 主价格由分档推出来的（轰趴房、餐饮包房、客房）按分档重算；项目编码照旧（改名、改价都不变，页面上改不了）
     const next: PriceCatalogEntry = withDerivedPrice({ ...before, ...fieldsOf(f), itemCode: before.itemCode ?? null });
     assertValid(next);
@@ -340,6 +363,7 @@ export async function setPriceEntryActive(deps: Deps, entryId: number, raw: unkn
     if (again) return again;
     const { set, before } = await lockEntry(tx, entryId, f.version);
     if (before.active === f.active) return before;
+    await assertNotDishManaged(tx, set, before, false);
     // 门票、夜间票、餐票（1206-03）不在价目表里管：读条目时已略过，这里只防旧页面把它启用回来（停用照常）
     if (f.active && priceKindMoved(before.kind)) throw unprocessable('PRICE_INVALID', PRICE_MOVED_HINT);
     if (f.active) await assertUniqueName(tx, set.id, { ...before, active: true }, entryId);
@@ -351,13 +375,14 @@ export async function setPriceEntryActive(deps: Deps, entryId: number, raw: unkn
   });
 }
 
-export async function priceChanges(deps: Deps, setId: number, q: { entryId?: number; priceOnly?: boolean }): Promise<PriceChange[]> {
+export async function priceChanges(deps: Deps, setId: number, q: { entryId?: number; priceOnly?: boolean; /** 只有「导入菜品表」的：只看零点菜品的 */ dishOnly?: boolean }): Promise<PriceChange[]> {
   const rows = await deps.sql<(Omit<PriceChange, 'before' | 'after'> & { before: PriceCatalogEntry | null; after: PriceCatalogEntry })[]>`
     SELECT c.id, c.set_id, c.entry_id, c.action, c.entry_name, c.before, c.after, c.price_changed, c.reason, s.display_name AS staff_name, c.created_at
     FROM price_catalog_changes c JOIN price_catalog_sets ps ON ps.id = c.set_id JOIN staff s ON s.id = c.staff_id
     WHERE c.set_id = ${setId} AND ps.store_id = ${currentStoreId()}
       ${q.entryId ? deps.sql`AND c.entry_id = ${q.entryId}` : deps.sql``}
       ${q.priceOnly ? deps.sql`AND c.price_changed` : deps.sql``}
+      ${q.dishOnly ? deps.sql`AND EXISTS (SELECT 1 FROM price_catalog_entries e WHERE e.id = c.entry_id AND e.sheet = 'dish')` : deps.sql``}
     ORDER BY c.id DESC LIMIT 300`;
   // jsonb 里存的是页面用的字段名（camelCase），原样给出
   return rows.map((r) => ({ ...r, id: Number(r.id), setId: Number(r.setId), entryId: Number(r.entryId) }));
@@ -381,7 +406,7 @@ async function setOpDone(tx: Tx, opKey: string): Promise<PriceCatalogOverview | 
 }
 
 /** 门店级咨询锁 → 这家门店全部价目表行（id 升序）：切换、回滚、放弃互相排队 */
-async function lockSets(tx: Tx) {
+export async function lockSets(tx: Tx) {
   await lockStoreCatalog(tx);
   return (await tx<LockedSet[]>`SELECT id, status, title FROM price_catalog_sets WHERE store_id = ${currentStoreId()} ORDER BY id FOR UPDATE`).map((s) => ({ ...s, id: Number(s.id) }));
 }
@@ -394,10 +419,13 @@ export async function activatePriceCatalog(deps: Deps, raw: unknown, ctx: OpCont
     const sets = await lockSets(tx);
     const draft = sets.find((s) => s.status === 'draft');
     if (!draft || draft.id !== f.draftId) throw conflict('PRICE_SET_CHANGED', '草稿已经变了（被重新导入、放弃或已切换），刷新后再看');
+    // 只有「导入菜品表」的：草稿里只改了零点菜品才能切换（菜品理顺第 4b 批 LS2）
+    await assertOnlyDishesChanged(tx, ctx.actor, draft.id, sets.find((s) => s.status === 'active')?.id ?? null, '切换生效');
     const entries = await entriesOf(tx, draft.id);
     const { counts, total } = priceCounts(entries);
     if (total.actual === 0) throw unprocessable('PRICE_EMPTY', '草稿里没有在用的项目，不能切换生效');
-    const mismatches = countMismatches(counts);
+    // 只有「导入菜品表」的：别的几张上面核对过与生效中的一样（切换那一次已经认过），条数只看零点菜品
+    const mismatches = countMismatches(dishOnlyActor(ctx.actor) ? counts.filter((c) => c.sheet === 'dish') : counts);
     if (mismatches.length && (f.countReason ?? '').length < 2) {
       throw unprocessable('PRICE_COUNT_MISMATCH', `条数与表格对不上，核对后写明原因再切换：${mismatches.join('；')}`, { mismatches });
     }
@@ -470,6 +498,7 @@ export async function discardPriceDraft(deps: Deps, raw: unknown, ctx: OpContext
     const sets = await lockSets(tx);
     const draft = sets.find((s) => s.status === 'draft');
     if (!draft || draft.id !== f.draftId) throw conflict('PRICE_SET_CHANGED', '草稿已经变了，刷新后再看');
+    await assertOnlyDishesChanged(tx, ctx.actor, draft.id, sets.find((s) => s.status === 'active')?.id ?? null, '放弃草稿');
     await tx`DELETE FROM price_catalog_sets WHERE id = ${draft.id}`;
     // 放弃的草稿已经删了：编号照样记下（数据集编号只留作对审计，不引用）
     await tx`INSERT INTO price_catalog_set_ops (op_key, action, from_set_id, to_set_id, staff_id) VALUES (${f.opKey}, 'discard', ${draft.id}, NULL, ${ctx.actor.id})`;
@@ -487,6 +516,8 @@ export async function discardPriceDraft(deps: Deps, raw: unknown, ctx: OpContext
 
 export function registerPriceCatalogEditRoutes(app: FastifyInstance, deps: Deps) {
   const manage = guard('catalog.manage');
+  // 只有「导入菜品表」的也能看零点菜品的改价记录、切换生效、放弃草稿（菜品理顺第 4b 批 LS2；草稿里改了别的表的拒绝）
+  const dishImport = guardAny('catalog.manage', 'dish.import');
   const Id = z.object({ id: z.coerce.number().int().positive() });
   app.post('/api/admin/price-catalog/sets/:id/entries', { preHandler: manage }, async (req, reply) => {
     const e = await createPriceEntry(deps, parse(Id, req.params).id, req.body, ctxOf(req));
@@ -496,12 +527,12 @@ export function registerPriceCatalogEditRoutes(app: FastifyInstance, deps: Deps)
   // 修改用 POST（页面走「结果待确认」的 sendErpOp，只发 POST）
   app.post('/api/admin/price-catalog/entries/:id', { preHandler: manage }, async (req) => updatePriceEntry(deps, parse(Id, req.params).id, req.body, ctxOf(req)));
   app.post('/api/admin/price-catalog/entries/:id/active', { preHandler: manage }, async (req) => setPriceEntryActive(deps, parse(Id, req.params).id, req.body, ctxOf(req)));
-  app.get('/api/admin/price-catalog/sets/:id/changes', { preHandler: manage }, async (req) => {
+  app.get('/api/admin/price-catalog/sets/:id/changes', { preHandler: dishImport }, async (req) => {
     const q = parse(z.object({ entryId: z.coerce.number().int().positive().optional(), priceOnly: z.enum(['1', '0']).optional() }), req.query);
-    return priceChanges(deps, parse(Id, req.params).id, { entryId: q.entryId, priceOnly: q.priceOnly === '1' });
+    return priceChanges(deps, parse(Id, req.params).id, { entryId: q.entryId, priceOnly: q.priceOnly === '1', dishOnly: dishOnlyActor(req.actor) });
   });
   // 切换生效以后台位的计费跟着「娱乐价格」（另起一个事务；没成不影响已经生效的价目表，回一句原因）
-  app.post('/api/admin/price-catalog/activate', { preHandler: manage }, async (req): Promise<PriceActivateResult> => {
+  app.post('/api/admin/price-catalog/activate', { preHandler: dishImport }, async (req): Promise<PriceActivateResult> => {
     const ctx = ctxOf(req);
     const overview = await activatePriceCatalog(deps, req.body, ctx);
     const why = (e: unknown) => (e instanceof AppError ? e.message : '服务器出错');
@@ -515,8 +546,8 @@ export function registerPriceCatalogEditRoutes(app: FastifyInstance, deps: Deps)
       req.log.error({ err: e }, 'price catalog activate: leisure pricing failed');
       leisure = { types: [], created: [], blocked: [], skippedAll: `台位计费没跟着价目表改（${why(e)}）：请到休闲娱乐的台位里核对` };
     }
-    return { ...overview, leisure };
+    return { ...overviewForActor(req.actor, overview), leisure };
   });
   app.post('/api/admin/price-catalog/rollback', { preHandler: manage }, async (req) => rollbackPriceCatalog(deps, req.body, ctxOf(req)));
-  app.post('/api/admin/price-catalog/discard', { preHandler: manage }, async (req) => discardPriceDraft(deps, req.body, ctxOf(req)));
+  app.post('/api/admin/price-catalog/discard', { preHandler: dishImport }, async (req) => overviewForActor(req.actor, await discardPriceDraft(deps, req.body, ctxOf(req))));
 }

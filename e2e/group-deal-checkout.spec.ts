@@ -51,7 +51,11 @@ test('套餐团的团员：门票与套餐内的明细标「套餐内」、列�
   await ensureShift(page);
   const opts = (await (await page.request.get('/api/group-packages/options')).json()) as GroupPackageOptions;
   const ticket = opts.ticketTypes[0]!;
-  const item = opts.items.find((i) => (i.prices ?? []).length === 1 && i.price >= 5000)!;
+  // 前台直接能挂的项目（不要技师）：同一条通道里别的用例建的要技师的项目（如 frontline-rooms 的「E2E前端线加钟刮痧」）排在演示项目前面，不能挑它（PR 514 CI）
+  const needsTech = new Set(
+    ((await (await page.request.get('/api/catalog')).json()) as { items: { id: number; technicianRequired?: boolean }[] }).items.filter((i) => i.technicianRequired).map((i) => i.id),
+  );
+  const item = opts.items.find((i) => !needsTech.has(i.id) && (i.prices ?? []).length === 1 && i.price >= 5000)!;
   const listTotal = ticket.price12h! + item.price;
   const deal = listTotal - 3000;
   const code = `D${randomUUID().slice(0, 6)}`;

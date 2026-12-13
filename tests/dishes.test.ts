@@ -7,7 +7,7 @@
 //     后台价目里改到菜品价格的两处也进改价记录；
 //   · 维护权限按出品口分三项：没有的看得到、改不了，挪出品口两边都要有；
 //   · 点单带做法（写进出品备注）、加料（另起一行、备注「配 某菜」）、套餐（一行，出品单上列出含的几样，记的是下单当时的）。
-// 导入、导出在 tests/dishes-import.test.ts。全部是合成数据。
+// 导出在 tests/dish-zones.test.ts；导入在全品类价目表（tests/price-catalog*.test.ts，菜品理顺第 4c 批）。全部是合成数据。
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -289,9 +289,9 @@ describe('新增与编辑', () => {
     expect(again.status).toBe(200);
     expect(again.body.replayed).toBe(true);
     expect((await audits('dish_saved')).length).toBe(before);
-    // 后台价目里改了这一项，版本也跟着变
+    // 别处改了这一项（菜品理顺第 3b 批起后台价目不能改菜，这里直接改库代替商品库导入这一类），版本也跟着变
     const now = await dishOf('阳春面');
-    expect((await api(ctx.app, ctx.owner, 'PUT', `/api/items/${now.id}`, { name: '阳春面', category: '餐饮', price: 1800, note: '后台改了说明' })).status).toBe(200);
+    await ctx.sql`UPDATE service_items SET note = '别处改了说明', updated_at = clock_timestamp() WHERE id = ${now.id}`;
     expect((await update(now, { methods: [] })).body.error?.code).toBe('DISH_CHANGED');
     expect((await api(ctx.app, ctx.owner, 'PUT', '/api/dining/dishes/999999', { clientKey: randomUUID(), rev: '1', ...fieldsOf(now) })).status).toBe(404);
     // 不是菜品的价目项目不在这里维护
@@ -507,16 +507,24 @@ describe('改价', () => {
     expect((await reprice(await dishOf('宫保鸡丁'), { standard: 4800 }, '改回原价')).status).toBe(200);
   });
 
-  it('后台价目里改到菜品价格的也进改价记录；不是菜品的项目不记', async () => {
+  it('后台价目（消费项目）不能改菜：拒绝、价格不变、不进改价记录（菜品理顺第 3b 批）；菜品管理改价照记；不是菜品的项目照常改、不记', async () => {
     const d = await dishOf('鲜切果盘');
-    expect((await api(ctx.app, ctx.owner, 'PUT', `/api/items/${d.id}`, { name: '鲜切果盘', category: '果吧', prices: { standard: 4200, premium: 6800 } })).status).toBe(200);
+    const refused = await api(ctx.app, ctx.owner, 'PUT', `/api/items/${d.id}`, { name: '鲜切果盘', category: '果吧', prices: { standard: 4200, premium: 6800 } });
+    expect(refused.status).toBe(422);
+    expect(refused.body.error?.code).toBe('ITEM_IS_DISH');
+    expect((await dishOf('鲜切果盘')).prices).toEqual(d.prices);
+    expect((await history(d.id)).length).toBe(0);
+    for (const kind of ['delete', 'restore'] as const) {
+      const r = await api(ctx.app, ctx.owner, 'POST', `/api/items/${d.id}/${kind}`, { rev: d.rev });
+      expect(r.body.error?.code, kind).toBe('ITEM_IS_DISH');
+    }
+    expect((await dishOf('鲜切果盘')).deleted).toBe(false);
+    // 在菜品管理改价照记
+    expect((await reprice(d, { standard: 4200, premium: 6800 }, '当季水果涨价')).status).toBe(200);
     expect((await history(d.id)).map((c) => `${c.tier}|${c.oldPrice}→${c.newPrice}|${c.reason}|${c.source}`)).toEqual([
-      'premium|null→6800|在后台价目里修改|catalog',
-      'standard|3800→4200|在后台价目里修改|catalog',
+      'premium|null→6800|当季水果涨价|dishes',
+      'standard|3800→4200|当季水果涨价|dishes',
     ]);
-    // 只改了名称、说明，价格没变：不记
-    expect((await api(ctx.app, ctx.owner, 'PUT', `/api/items/${d.id}`, { name: '鲜切果盘', category: '果吧', prices: { standard: 4200, premium: 6800 }, note: '当季水果' })).status).toBe(200);
-    expect((await history(d.id)).length).toBe(2);
     // 不是菜品的项目改价不进这份记录
     expect((await api(ctx.app, ctx.owner, 'PUT', `/api/items/${legacy['汤泉门票']}`, { name: '汤泉门票', category: '门票', price: 13800 })).status).toBe(200);
     expect((await history(legacy['汤泉门票'])).length).toBe(0);

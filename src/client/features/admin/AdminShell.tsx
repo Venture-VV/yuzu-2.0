@@ -78,6 +78,7 @@ const ICONS: Record<AdminSection, LucideIcon> = {
   technicians: HandHeart,
   dining: UtensilsCrossed,
   emenu: BookOpenText,
+  printDesign: Printer,
   design: Palette,
   library: Images,
   studio: PenTool,

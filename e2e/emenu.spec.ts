@@ -1,6 +1,6 @@
 // 8.0.10 点餐系统 · 平板电子菜单的浏览器验收（docs/EMENU.md 第 10 节）。
 // ① 会写数据的整套流程（只在门店电脑这一组执行一次；平板那一段另开 1024×768 的浏览器窗口）：
-//    后台排菜单（分类、版面、菜品图文、设置）→ 员工账号里给服务员生成点单密码、本人在「修改密码」页重新生成
+//    后台排菜单（分类、版面搜索选菜、设置；菜的图文在「餐饮 → 菜品管理」）→ 员工账号里给服务员生成点单密码、本人在「修改密码」页重新生成
 //    →「点餐平板」账号首次登录改密码后直接进点餐页，别的页面与接口进不去 → 输手牌、桌号、人数 → 翻页、加菜、
 //    多规格进详情选、搜索 → 未下单里加减、备注 → 旧的点单密码被拒、新的下单成功 → 已下单；
 //    前台账单与厨房屏有这一单（经办人是服务员、带桌号与整单备注）；沽清后平板标「已售罄」；点手牌结束点餐。
@@ -14,6 +14,7 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import type { DiningAdmin, KitchenBoard } from '../src/shared/dining';
+import type { DishesBoard } from '../src/shared/dishes';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { DEFAULT_EMENU_PERIODS, type EmenuAdmin, type EmenuMenu } from '../src/shared/emenu';
@@ -72,7 +73,7 @@ interface BoardTag {
 }
 type Line = { id: number; name: string; quantity: number; status: string; source: string; kitchen: { status: string; note: string } | null };
 
-/** 店主：专用的价目项目、档口、菜品图文、分类（接口办理），餐饮开着；版面与开关留给页面上做。返回菜品与项目的编号 */
+/** 店主：专用的价目项目、档口、平板上的卡与菜品的图文、分类（接口办理），餐饮开着；版面与开关留给页面上做。返回菜品与项目的编号 */
 async function prepareByApi(page: Page) {
   let catalog = (await getJson<{ items: { id: number; name: string; active: boolean }[] }>(page, '/api/catalog?all=1')).items;
   for (const it of ITEMS) {
@@ -93,10 +94,37 @@ async function prepareByApi(page: Page) {
   // 上一轮留下的沽清先取消
   for (const it of ITEMS) await send(page, 'put', `/api/kitchen/limits/${itemId(it.name)}`, { remaining: null });
 
+  // 平板上的图文跟着菜品走（菜品理顺第 2 批）：英文名、介绍、单位写在菜上；几个规格合一张卡的读第一个规格的那道菜
+  const dishes = (await getJson<DishesBoard>(page, '/api/dining/dishes')).dishes;
+  for (const d of [FISH, PORK, TEA]) {
+    const row = dishes.find((x) => x.id === itemId(d.specs[0]!.name))!;
+    const description = d === FISH ? 'E2E：砂锅慢焗的鱼。' : '';
+    await send(page, 'post', `/api/dining/dishes/${row.id}/media`, {
+      clientKey: randomUUID(),
+      rev: row.rev,
+      menuName: '',
+      nameEn: d.nameEn,
+      tagline: '',
+      taglineEn: '',
+      intro: description,
+      introEn: '',
+      unit: '份',
+      unitEn: '',
+      attrs: [],
+      attrsEn: [],
+      imageId: null,
+      detailImageId: null,
+    });
+  }
   let admin = await getJson<EmenuAdmin>(page, '/api/admin/emenu');
   for (const d of [FISH, PORK, TEA]) {
-    const specs = d.specs.map((s) => ({ itemId: itemId(s.name), label: d.specs.length > 1 ? (s.name.includes('大份') ? '大份' : '小份') : '' }));
-    const body = { name: d.name, nameEn: d.nameEn, tagline: '', description: d === FISH ? 'E2E：砂锅慢焗的鱼。' : '', attrs: [], unit: '份', imageId: null, detailImageId: null, specs };
+    // 规格的英文（小份 → Half）仍写在卡上：大份 / 小份合一张卡是老做法，新菜在价目表里写成规格（MC28）
+    const specs = d.specs.map((s) => ({
+      itemId: itemId(s.name),
+      label: d.specs.length > 1 ? (s.name.includes('大份') ? '大份' : '小份') : '',
+      labelEn: d.specs.length > 1 && s.name.includes('小份') ? 'Half' : '',
+    }));
+    const body = { name: d.name, specs };
     const old = admin.dishes.find((x) => x.name === d.name);
     admin = old
       ? await send<EmenuAdmin>(page, 'put', `/api/admin/emenu/dishes/${old.id}`, { ...body, active: true, version: old.version })
@@ -250,6 +278,16 @@ async function enterMenu(page: Page) {
   await expect(page.getByTestId('emenu-header')).toBeVisible();
 }
 
+/**
+ * 「分类与版面」里给一个位置选菜（店主 2026-12-13 起是能搜的下拉，dishPicker.tsx）：点开、点那道菜；
+ * 位置上换成了这道菜（按钮的 data-value）才算选上
+ */
+async function pickDish(page: Page, slot: string, dishId: number) {
+  await page.getByTestId(slot).click();
+  await page.getByTestId(`emenu-admin-slot-option-d${dishId}`).click();
+  await expect(page.getByTestId(slot)).toHaveAttribute('data-value', String(dishId));
+}
+
 /** 清掉这台浏览器里平板点餐页存的东西（这一次点餐、待确认的记录） */
 const clearEmenuStorage = (page: Page) =>
   page.evaluate(() =>
@@ -291,29 +329,30 @@ test.describe('8.0.10 点餐系统 · 平板电子菜单', () => {
       await page.getByTestId(`emenu-admin-category-${CATEGORY}`).click();
       await page.getByTestId('emenu-admin-page-add').click();
       await page.getByTestId('emenu-admin-page-layout-0').selectOption('duo_row');
-      await page.getByTestId('emenu-admin-slot-0-0').selectOption(String(porkId));
+      await pickDish(page, 'emenu-admin-slot-0-0', porkId);
       // 同一道菜放两次：页面上先说、不能保存
-      await page.getByTestId('emenu-admin-slot-0-1').selectOption(String(porkId));
+      await pickDish(page, 'emenu-admin-slot-0-1', porkId);
       await expect(page.getByTestId('emenu-admin-page-problem-0')).toContainText('放了两次');
       await expect(page.getByTestId('emenu-admin-pages-save')).toBeDisabled();
-      await page.getByTestId('emenu-admin-slot-0-1').selectOption(String(teaId));
+      await pickDish(page, 'emenu-admin-slot-0-1', teaId);
       await page.getByTestId('emenu-admin-page-add').click();
       await page.getByTestId('emenu-admin-page-layout-1').selectOption('list_text');
       await page.getByTestId('emenu-admin-page-title-1').fill('招牌');
-      await page.getByTestId('emenu-admin-slot-1-0').selectOption(String(fishId));
+      await pickDish(page, 'emenu-admin-slot-1-0', fishId);
       // 预览照平板的样子画：第 1 页里有这两道菜
       await expect(page.getByTestId('emenu-admin-page-0').getByTestId('emenu-admin-preview')).toContainText(PORK.name);
       await expect(page.getByTestId('emenu-admin-page-0').getByTestId('emenu-admin-preview')).toContainText(TEA.name);
       await page.getByTestId('emenu-admin-pages-save').click();
       await expect(page.getByText(`「${CATEGORY}」的版面已保存`)).toBeVisible();
-      // 菜品图文：改一道菜的小字
-      await page.getByTestId('subnav-dishes').click();
-      await page.getByTestId(`emenu-admin-dish-${PORK.name}`).click();
-      const dishDialog = page.getByRole('dialog').filter({ hasText: '修改菜品' });
-      await dishDialog.getByLabel('名称后的小字').fill('例份');
-      await dishDialog.getByTestId('emenu-admin-dish-save').click();
-      await expect(page.getByText('菜品已保存')).toBeVisible();
-      await expect(page.getByTestId(`emenu-admin-dish-${PORK.name}`)).toContainText('例份');
+      // 菜的图文在「餐饮 → 菜品管理」的「图文」里改（「菜品图文」页签取消了）：改小炒肉的小字与英文名
+      await page.goto('/admin/dining/dishes');
+      await page.getByTestId('dishes-search').fill(PORK.name);
+      await page.getByTestId(`dish-media-${PORK.name}`).click();
+      const dishDialog = page.getByTestId('dish-media-dialog');
+      await dishDialog.getByTestId('dish-media-tagline').fill('例份');
+      await dishDialog.getByTestId('dish-media-name-en').fill('E2E Wok Fried Pork');
+      await page.getByTestId('dish-media-save').click();
+      await expect(page.getByText(`「${PORK.name}」的平板图文已保存`)).toBeVisible();
       // 打开平板点餐：菜单配置第 1 批（店主 2026-12-10）起在「餐饮 → 餐饮设置」的「平板点餐」里
       await page.goto('/admin/dining/settings');
       const tabletOps = page.getByTestId('dining-tablet-card');
@@ -324,31 +363,13 @@ test.describe('8.0.10 点餐系统 · 平板电子菜单', () => {
       await page.goto('/admin/settings');
       await expect(page.getByText('平板点餐', { exact: true }).first()).toBeVisible();
 
-      // ①′ 8.0.13 英文：在「菜品图文」里给砂锅鱼填英文介绍与规格的英文；用「英文对照表」给小炒肉换一个英文名
-      await page.goto('/admin/emenu');
-      await page.getByTestId('subnav-dishes').click();
-      await page.getByTestId(`emenu-admin-dish-${FISH.name}`).click();
-      const enDialog = page.getByRole('dialog').filter({ hasText: '修改菜品' });
-      await enDialog.getByLabel('英文介绍').fill('E2E: fish slow-baked in a clay pot.');
-      await enDialog.getByTestId('emenu-admin-spec-en-1').fill('Half');
-      await enDialog.getByTestId('emenu-admin-dish-save').click();
-      await expect(page.getByText('菜品已保存')).toBeVisible();
-      await page.getByTestId('emenu-admin-english').click();
-      const sheet = page.getByTestId('emenu-admin-english-dialog');
-      await expect(sheet.getByTestId('emenu-admin-english-export')).toBeVisible();
-      const exported = await page.request.get('/api/admin/emenu/english.csv');
-      expect(exported.ok()).toBe(true);
-      expect(await exported.text()).toContain(`${fishId},${FISH.name},${FISH.nameEn},`);
-      await sheet.getByTestId('emenu-admin-english-file').setInputFiles({
-        name: '英文对照表.csv',
-        mimeType: 'text/csv',
-        buffer: Buffer.from(`\uFEFF编号,菜名,英文名\r\n${porkId},${PORK.name},E2E Wok Fried Pork\r\n999999999,没有这道菜,Ghost\r\n`, 'utf8'),
-      });
-      await expect(sheet.getByTestId('emenu-admin-english-preview')).toContainText('读到 2 行');
-      await expect(sheet.getByTestId('emenu-admin-english-preview')).toContainText('1 行的编号对不上');
-      await page.getByTestId('emenu-admin-english-apply').click();
-      await expect(sheet.getByTestId('emenu-admin-english-result')).toContainText('更新了 1 道菜');
-      await page.getByRole('button', { name: '关闭' }).last().click();
+      // ①′ 8.0.13 英文：砂锅鱼的英文介绍写在第一个规格（大份）那道菜的「图文」里；合一张卡的照它显示
+      await page.goto('/admin/dining/dishes');
+      await page.getByTestId('dishes-search').fill(ITEMS[0].name);
+      await page.getByTestId(`dish-media-${ITEMS[0].name}`).click();
+      await page.getByTestId('dish-media-dialog').getByTestId('dish-media-intro-en').fill('E2E: fish slow-baked in a clay pot.');
+      await page.getByTestId('dish-media-save').click();
+      await expect(page.getByText(`「${ITEMS[0].name}」的平板图文已保存`)).toBeVisible();
 
       // ② 员工账号：给前台小周生成点单密码（只显示一次）；岗位里有「点餐平板」
       const tablet = await prepareTablet(page);
@@ -568,7 +589,7 @@ test.describe('8.0.10 点餐系统 · 平板电子菜单', () => {
       expect(checks.map((c) => c.key)).toContain('emenu_orders');
       expect(checks.filter((c) => !c.ok)).toEqual([]);
     } finally {
-      // 收尾：退掉没上的菜、撤销来访；关掉平板点餐与餐饮；停用平板账号（分类、菜品图文、点单密码留着）
+      // 收尾：退掉没上的菜、撤销来访；关掉平板点餐与餐饮；停用平板账号（分类、平板上的卡、点单密码留着）
       await page.request.post('/api/auth/logout');
       await loginStaff(page, 'linlan');
       if (visitId !== null) {

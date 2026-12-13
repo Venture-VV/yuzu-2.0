@@ -14,7 +14,7 @@ const keyOf = (p: { widthMm: number; heightMm: number }) => `${p.widthMm}x${p.he
 export function LocalPrintSetupPage() {
   const navigate = useNavigate();
   const session = useSession();
-  const { labelPaper, assetLayout } = useLocalPrint();
+  const { labelPaper, assetLayout, touchill } = useLocalPrint();
   const preset = labelPaper ? LABEL_PAPER_PRESETS.find((p) => sameLabelPaper(p, labelPaper)) : undefined;
   const [custom, setCustom] = useState(!!labelPaper && !preset);
   const [w, setW] = useState(labelPaper ? String(labelPaper.widthMm) : '50');
@@ -61,6 +61,27 @@ export function LocalPrintSetupPage() {
           </div>
         </div>
 
+        <Card className="space-y-3 p-4">
+          <Field label="浏览器打印样式">
+            <Select
+              value={touchill ? 'touchill' : 'standard'}
+              onChange={(event) => {
+                const selected = event.target.value === 'touchill';
+                localPrintActions.setTouchill(selected);
+                if (selected && !labelPaper) {
+                  localPrintActions.setLabelPaper({ widthMm: 40, heightMm: 30 });
+                  setCustom(false);
+                  setW('40');
+                  setH('30');
+                }
+              }}
+            >
+              <option value="standard">通用</option>
+              <option value="touchill">汤崎 · C 款杯贴和顾客结账单</option>
+            </Select>
+          </Field>
+          <p className="text-[12.5px] text-ink-3">杯贴支持 40×30 和 50×70 毫米，发布饮品资料后显示对应二维码。服务器直连请在后台设备里单独选打印样式。</p>
+        </Card>
         <Card className="space-y-3 p-4" data-testid="local-print-receipt">
           <h2 className="text-[15px] font-bold">小票（80mm 热敏机）</h2>
           <p className="text-[13px] text-ink-2">

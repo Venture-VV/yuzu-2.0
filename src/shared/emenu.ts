@@ -4,7 +4,6 @@
 // 下单走的是点单页同一条挂账路径（frontdesk/bills.ts 的 postChargesTx），这里只管菜单怎么排、怎么显示，以及点餐单这张记录。
 // 没定的规则按默认（PENDING_DECISIONS.md「8.0.10」DC1–DC18，待确认），能调的在后台「电子菜单 → 设置」里改。
 
-import { parseCsvRecords, unclosedQuoteMessage } from './csv-read';
 import type { DishMethodGroup, DishMethodOption, DishSwapChoice } from './dishes';
 import { normalizeTagCode, tagDigits } from './frontdesk';
 
@@ -130,22 +129,6 @@ export const EMENU_MAX_FOOTER = 60;
 export const EMENU_MAX_IDLE_MINUTES = 120;
 /** 一个分类最多 60 页 */
 export const EMENU_MAX_PAGES = 60;
-
-/** 「按价目表覆盖」的结果（品牌部菜单覆盖，店主 2026-12-10；src/server/modules/emenu/replace.ts） */
-export interface EmenuReplaceResult {
-  /** 电子菜单里对上表的菜（每道一一对应） */
-  dishes: number;
-  created: number;
-  updated: number;
-  /** 表外的餐厅菜停用、撤出菜单页的 */
-  retired: number;
-  categories: number;
-  pages: number;
-  /** 表里待定价（没有售价）的零点菜品：进不了电子菜单 */
-  pendingPrice: number;
-  /** 表里能点、但还没建成菜品的（没有出品档口等，价目表页列了原因） */
-  notBuilt: string[];
-}
 
 export const EMENU_MAX_GUESTS = 99;
 /** 忌口、起菜方式一个选项的英文最多 24 个字符 */
@@ -751,6 +734,17 @@ export interface EmenuItemOption {
   stationName: string;
   /** 已经放进哪道菜（一个项目只能在一道菜里） */
   dishId: number | null;
+  /** 商品库的 SKU 编码（版面选菜按它也搜得到；还没建档的为空，菜品理顺第 2 批） */
+  code: string;
+  /** 菜品的图（选菜时的小图；没传的为 null） */
+  imageUrl: string | null;
+  /**
+   * 菜品管理里卖的餐段（店主 2026-12-13《品牌部菜单需求》：版面里选菜默认按这一页的餐段筛，docs/EMENU_DISH_POOL_1213.md）：
+   * null 为没按餐段卖（看 saleWindows）；['all'] 为全天
+   */
+  salePeriods: import('./menu-rules').SalePeriod[] | null;
+  /** 没按餐段卖时的售卖时段（空为全天） */
+  saleWindows: import('./dining-v8139').DishWindow[];
 }
 
 export interface EmenuDishAdmin {
@@ -772,6 +766,11 @@ export interface EmenuDishAdmin {
   specs: { itemId: number; label: string; labelEn: string; itemName: string; price: number; orderable: boolean }[];
   /** 放在哪几个分类里（提示用） */
   usedIn: string[];
+  /**
+   * 对应的菜都在菜品管理里删掉了（菜品理顺 LS6，店主 2026-12-13）：菜品图文、选菜的下拉都不再列它，
+   * 已经排在某一页的照旧显示名字（平板上本来就不出现删掉的菜）
+   */
+  gone?: boolean;
 }
 
 export interface EmenuPageAdmin {
@@ -828,189 +827,4 @@ export const emenuImageUrl = (id: number | null | undefined) => (id ? `/api/emen
 export interface OrderPinStatus {
   has: boolean;
   setAt: string | null;
-}
-
-// ───────────────────────── 英文对照表（8.0.13，后台「菜品图文」导出 / 导入） ─────────────────────────
-
-/** 导出的列（导入时按表头的名字找列，列的先后、多出来的列都不要紧） */
-export const EMENU_ENGLISH_COLUMNS = ['编号', '菜名', '英文名', '名称后的小字', '小字的英文', '介绍', '英文介绍', '属性行', '属性行的英文', '单位', '单位的英文'] as const;
-/** 属性行在一个格子里用竖线隔开：产地：法国 | 年份：NV */
-export const EMENU_ATTR_SEPARATOR = ' | ';
-export const EMENU_ENGLISH_MAX_ROWS = 3000;
-
-/** 一道菜要改的英文：没给的项不动（空着的格子不会把原来的英文清掉） */
-export interface EmenuEnglishRow {
-  id: number;
-  nameEn?: string;
-  taglineEn?: string;
-  descriptionEn?: string;
-  attrsEn?: string[];
-  unitEn?: string;
-}
-
-/** 一道菜现在的英文各项（读对照表时用来判断哪些格子改过、开头的单引号是谁加的） */
-export type EmenuEnglishCurrent = Required<Omit<EmenuEnglishRow, 'id'>>;
-
-export interface EmenuEnglishParsed {
-  /** 要导入的行；给了「现在的值」时只含改过的格子（没改过的格子、整行都没改的行不在里面） */
-  rows: EmenuEnglishRow[];
-  /** 给了「现在的值」时：填了英文、但与现在一样的行数（不用导入） */
-  unchanged: number;
-  /** 读不了的地方（整份不能导：没有表头、引号不配对；或某一行不对：编号不是数字、太长），带行号 */
-  problems: string[];
-  /**
-   * 改过、而且开头的单引号被当作防公式的去掉了的格子（8.0.17）：这一格原来带着系统加的防公式单引号，改完以后文件里
-   * 分不出开头那个单引号是系统的还是填的人想留着的——按系统的去掉，但在导入前列出来「会保存成什么」，不悄悄改。
-   */
-  guarded: EmenuEnglishGuarded[];
-}
-
-export interface EmenuEnglishGuarded {
-  /** 文件里的行号 */
-  line: number;
-  id: number;
-  /** 哪一列（表头的名字） */
-  column: string;
-  /** 会保存成的值（已经去掉开头那个单引号） */
-  value: string;
-}
-
-/**
- * 防表格公式的单引号要能原样还原。导出时 lib/csv 给以 = + @ 或「-」（后面不是数字）开头的格子前面加一个单引号，
- * 免得表格软件把它当公式执行；读回来时要把这个单引号去掉，不然「+ Seasonal special」导出再导入就成了「'+ Seasonal special」。
- * 为了不误伤本来就以单引号开头的内容（「'+1 Combo」），这类格子导出时再多加一个单引号、读回来去掉一个：
- *   原文 +x → 文件里 '+x → 读回 +x；原文 '+x → 文件里 ''+x → 读回 '+x；原文 'hello、-5 度 不加也不去。
- *
- * 文件里一个以「单引号 + 公式开头」开头的格子，可能是导出时加的防公式单引号，也可能是有人在空格子里自己填的、单引号就是内容。
- * 光看文件分不出来，所以读的时候对照这一格**现在的值**（readSheetCell）：
- *   · 与现在的值导出来的样子一模一样：没改过，不导入；
- *   · 改过，而且现在的值导出时带着防公式的单引号（那一格里本来就有一个系统加的）：开头的单引号当作那一个，去掉
- *     （填的人想把单引号留作内容时文件里分不出来：parseEmenuEnglishCsv 把这样的格子记进 guarded，导入前列给人看）；
- *   · 改过，现在的值导出时不带（空格子、普通的字）：系统没加过，开头的单引号是填的人自己写的，照字面保存。
- * 不知道现在的值时（没给，或编号对不上）当作导出的文件处理：去掉一个。
- */
-const FORMULA_GUARDED = /^'+(?:[=+@]|-(?!\d))/;
-/** lib/csv 的 escapeCell 给哪些格子加单引号（两边要一致，tests/emenu-english.test.ts 里对过） */
-const FORMULA_START = (value: string) => /^[=+@]/.test(value) || (value.startsWith('-') && !/^-\d/.test(value));
-/** 导出：本来就是「单引号 + 公式开头」的格子多加一个单引号（单纯公式开头的由 lib/csv 加） */
-export const emenuSheetCellOut = (value: string): string => (FORMULA_GUARDED.test(value) ? `'${value}` : value);
-/** 读回：去掉导出时加的那一个单引号 */
-export const emenuSheetCellIn = (value: string): string => (FORMULA_GUARDED.test(value) ? value.slice(1) : value);
-/** 一个值导出到对照表里是什么样子（emenuSheetCellOut 加上 lib/csv 的防公式单引号） */
-export function emenuSheetGuard(value: string): string {
-  const out = emenuSheetCellOut(value);
-  return FORMULA_START(out) ? `'${out}` : out;
-}
-
-/**
- * 读对照表里的一格。now 是这一格现在的值（不知道为 undefined）。
- * 返回 null：这一格没改过（与现在的值导出来的样子一样），不用导入。
- */
-export function readSheetCell(cell: string, now: string | undefined): string | null {
-  const text = cell.trim();
-  if (now === undefined) return emenuSheetCellIn(text).trim();
-  const exported = emenuSheetGuard(now);
-  if (text === exported) return null;
-  return (exported !== now ? emenuSheetCellIn(text) : text).trim();
-}
-
-const ENGLISH_LIMITS = { nameEn: 80, taglineEn: 80, descriptionEn: 400, unitEn: 12 } as const;
-const ENGLISH_HEADERS: Record<keyof typeof ENGLISH_LIMITS | 'attrsEn', string> = {
-  nameEn: '英文名',
-  taglineEn: '小字的英文',
-  descriptionEn: '英文介绍',
-  attrsEn: '属性行的英文',
-  unitEn: '单位的英文',
-};
-export const EMENU_ATTR_EN_MAX = 48;
-
-/**
- * 读英文对照表（CSV）：按表头找「编号」与各英文列；空行、英文各列都空着的行跳过。
- * current：各道菜现在的英文（按编号）。给了的话，没改过的格子不导入，开头的单引号是不是内容也按现在的值判断（见 readSheetCell）；
- * 不给时每个填了的格子都当作要导入的、按导出的文件去掉防公式的单引号。
- */
-export function parseEmenuEnglishCsv(text: string, current?: ReadonlyMap<number, EmenuEnglishCurrent>): EmenuEnglishParsed {
-  const fail = (problem: string): EmenuEnglishParsed => ({ rows: [], unchanged: 0, problems: [problem], guarded: [] });
-  const { records, unclosedQuoteLine } = parseCsvRecords(text.replace(/^\uFEFF/, ''));
-  if (unclosedQuoteLine !== null) return fail(unclosedQuoteMessage(unclosedQuoteLine));
-  const filled = records.filter((r) => r.cells.some((c) => c.trim()));
-  const header = filled[0];
-  if (!header) return fail('文件是空的');
-  const col = (name: string) => header.cells.findIndex((c) => c.trim() === name);
-  const idCol = col('编号');
-  if (idCol < 0) return fail('第一行要是表头，并且有「编号」这一列（请用「导出英文对照表」导出的文件来填）');
-  const cols = Object.fromEntries(Object.entries(ENGLISH_HEADERS).map(([k, name]) => [k, col(name)])) as Record<keyof typeof ENGLISH_HEADERS, number>;
-  if (Object.values(cols).every((i) => i < 0)) return fail(`没有找到英文的列（${Object.values(ENGLISH_HEADERS).join('、')}）`);
-  const rows: EmenuEnglishRow[] = [];
-  const problems: string[] = [];
-  const seen = new Set<number>();
-  const guarded: EmenuEnglishGuarded[] = [];
-  let unchanged = 0;
-  for (const r of filled.slice(1)) {
-    const idText = (r.cells[idCol] ?? '').trim();
-    const now = current?.get(Number(idText));
-    let same = 0;
-    const stripped: EmenuEnglishGuarded[] = [];
-    // 一格的内容：空着的、没改过的都返回空字（不导入）；没改过的另记一笔
-    const cell = (k: keyof typeof ENGLISH_HEADERS) => {
-      const raw = cols[k] < 0 ? '' : (r.cells[cols[k]] ?? '').trim();
-      if (!raw) return '';
-      const value = readSheetCell(raw, now === undefined ? undefined : k === 'attrsEn' ? now.attrsEn.join(EMENU_ATTR_SEPARATOR) : now[k]);
-      if (value === null) same += 1;
-      // 对照着现在的值读、改过、开头少了一个单引号：按防公式的去掉的，记下来
-      else if (now !== undefined && value !== raw) stripped.push({ line: r.line, id: Number(idText), column: ENGLISH_HEADERS[k], value });
-      return value ?? '';
-    };
-    const row: EmenuEnglishRow = { id: Number(idText) };
-    let bad = false;
-    for (const k of Object.keys(ENGLISH_LIMITS) as (keyof typeof ENGLISH_LIMITS)[]) {
-      const v = cell(k);
-      if (!v) continue;
-      if (v.length > ENGLISH_LIMITS[k]) {
-        problems.push(`第 ${r.line} 行：「${ENGLISH_HEADERS[k]}」最多 ${ENGLISH_LIMITS[k]} 个字符（现在 ${v.length}）`);
-        bad = true;
-      }
-      row[k] = v;
-    }
-    const attrs = cell('attrsEn')
-      .split(/[|｜\n]/)
-      .map((a) => a.trim())
-      .filter(Boolean);
-    if (attrs.length) {
-      if (attrs.length > 3 || attrs.some((a) => a.length > EMENU_ATTR_EN_MAX)) {
-        problems.push(`第 ${r.line} 行：「属性行的英文」最多 3 条、每条 ${EMENU_ATTR_EN_MAX} 个字符，用竖线 | 隔开`);
-        bad = true;
-      }
-      row.attrsEn = attrs;
-    }
-    if (Object.keys(row).length === 1) {
-      if (same > 0) unchanged += 1;
-      continue;
-    }
-    if (!/^[0-9]{1,12}$/.test(idText) || row.id <= 0) {
-      problems.push(`第 ${r.line} 行：编号「${idText}」不是数字（编号请不要改）`);
-      continue;
-    }
-    if (seen.has(row.id)) {
-      problems.push(`第 ${r.line} 行：编号 ${row.id} 出现了两次`);
-      continue;
-    }
-    seen.add(row.id);
-    if (!bad) {
-      rows.push(row);
-      guarded.push(...stripped);
-    }
-  }
-  if (rows.length > EMENU_ENGLISH_MAX_ROWS) return fail(`一次最多导入 ${EMENU_ENGLISH_MAX_ROWS} 行`);
-  return { rows, unchanged, problems, guarded };
-}
-
-/** 导入的结果 */
-export interface EmenuEnglishResult {
-  /** 改了几道菜 */
-  updated: number;
-  /** 内容与现在一样、没有动的 */
-  unchanged: number;
-  /** 编号对不上的（菜品不存在） */
-  missing: number[];
 }

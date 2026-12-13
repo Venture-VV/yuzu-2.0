@@ -6,7 +6,9 @@
 //   两档联动：原样一档挪 20，放大一档也挪 20（验收 5）→ 图片定裁切焦点与放大，铺满不拉伸（验收 7）→ 顶栏一键等距，两档都等距（验收 6）→
 //   字标拉下边等比放大、输宽高按比例跟着（《工作台需求汇总 1.3》需求 2）。
 // 会写工作台的草稿（用完放回内置的默认版面，不发布）；专用分类用完停用。只在独立演示库。可重复执行。
+import { randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
+import type { DishesBoard } from '../src/shared/dishes';
 import type { EmenuAdmin } from '../src/shared/emenu';
 import { defaultStudioDoc, type StudioState } from '../src/shared/studio';
 import { passPortal } from './portal';
@@ -61,9 +63,30 @@ async function prepare(page: Page) {
   const stationId = dining.stations.find((s) => s.name === STATION)!.id;
   await send(page, 'put', '/api/admin/dining/items', { items: NAMES.map((n) => ({ id: itemId(n), stationId })) });
   await send(page, 'put', '/api/admin/dining/rules', { enabled: true, trackServed: true, warnMinutes: 15 });
+  // 平板上的英文名、单位跟着菜品走（菜品理顺第 2 批）：写在菜上，卡只管放进哪一页
+  const dishes = (await getJson<DishesBoard>(page, '/api/dining/dishes')).dishes;
+  for (const name of NAMES) {
+    const row = dishes.find((d) => d.id === itemId(name))!;
+    await send(page, 'post', `/api/dining/dishes/${row.id}/media`, {
+      clientKey: randomUUID(),
+      rev: row.rev,
+      menuName: '',
+      nameEn: `Free ${name.slice(-1)}`,
+      tagline: '',
+      taglineEn: '',
+      intro: '',
+      introEn: '',
+      unit: '份',
+      unitEn: '',
+      attrs: [],
+      attrsEn: [],
+      imageId: null,
+      detailImageId: null,
+    });
+  }
   let admin = await getJson<EmenuAdmin>(page, '/api/admin/emenu');
   for (const name of NAMES) {
-    const body = { name, nameEn: `Free ${name.slice(-1)}`, tagline: '', description: '', attrs: [], unit: '份', imageId: null, detailImageId: null, specs: [{ itemId: itemId(name), label: '' }] };
+    const body = { name, specs: [{ itemId: itemId(name), label: '' }] };
     const old = admin.dishes.find((d) => d.name === name);
     admin = old ? await send(page, 'put', `/api/admin/emenu/dishes/${old.id}`, { ...body, active: true, version: old.version }) : await send(page, 'post', '/api/admin/emenu/dishes', body);
   }

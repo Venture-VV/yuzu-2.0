@@ -1,4 +1,4 @@
-import type { CheckoutDetail, CheckoutPayment } from './checkout';
+import { isCashLike, type CheckoutDetail, type CheckoutPayment } from './checkout';
 
 // 打印用的数据：80mm 结账单。交班表直接用班次记录（ShiftRecord）。
 
@@ -19,8 +19,11 @@ export interface CheckoutPrintLine {
   /** 「流水」的订单详情才带（8.1.17 BW-12）：所属部门（与看板、对账包同一个归法）、摊到这一行的优惠（分） */
   category?: string;
   discount?: number;
-  /** 结账那一刻这一行的单项打折（8.2.1；8.2.8 / 8.2.19 的含餐、自助、首杯赠也是）：折后收多少、哪条规则；没打折为 null */
-  lineDiscount?: { finalAmount: number; rule: import('./dining-meals').AutoDiscountRule | null } | null;
+  /**
+   * 结账那一刻这一行的单项打折（8.2.1；8.2.8 / 8.2.19 的含餐、自助、水吧赠饮也是）：折后收多少、哪条规则；没打折为 null。
+   * note：按摩礼遇那一句（「按摩礼遇 −¥499（按摩 ¥1,640，满 ¥1,600）」，AY14），别的规则不带
+   */
+  lineDiscount?: { finalAmount: number; rule: import('./dining-meals').AutoDiscountRule | null; note?: string } | null;
 }
 
 export interface WalletBalance {
@@ -29,11 +32,19 @@ export interface WalletBalance {
 }
 
 export interface CheckoutPrint extends Omit<CheckoutDetail, 'bills' | 'payments'> {
+  design?: { layout: import('./print-design').PrintLayout; values: import('./print-design').PaperData };
   bills: (CheckoutDetail['bills'][number] & { lines: CheckoutPrintLine[]; linesTotal: number })[];
   /** 储值支付带上这笔消费前后的会员余额 */
   payments: (CheckoutPayment & { balance: { before: WalletBalance; after: WalletBalance } | null })[];
   /** 开票二维码（8.3.35 I20）：结账单已完成、能开票的金额大于 0、后台填了对外地址才有；预打单（结账核对）没有 */
   invoiceQr: import('./sales-invoices').CheckoutInvoiceQr | null;
+}
+
+export function receiptPaid(data: { status: CheckoutPrint['status']; payments: readonly Pick<CheckoutPayment, 'method' | 'amount'>[] }) {
+  if (data.status !== 'completed') return null;
+  const cash = data.payments.filter((payment) => isCashLike(payment.method));
+  if (!cash.length) return null;
+  return cash.reduce((sum, payment) => sum + payment.amount, 0);
 }
 
 // ── 业务单据打到小票机（v0.7.28 ⑥，docs/SCHEDULE_FINISH.md 第 7 节，N7）──

@@ -85,22 +85,7 @@ import {
   type UndoStep,
   type Gone,
 } from './kitchenDeskModel';
-import {
-  ActButtons,
-  CellDetail,
-  CFG_LOG_KEY,
-  CfgLogCard,
-  DishDetail,
-  GoneCard,
-  HintCard,
-  PassRuleCard,
-  RecentCard,
-  RowDetail,
-  StationDetail,
-  StuckCard,
-  type Act,
-  type Recent,
-} from './kitchenDeskSide';
+import { ActButtons, shownActs, CellDetail, CfgLogCard, DishDetail, GoneCard, HintCard, PassRuleCard, RecentCard, RowDetail, StationDetail, StuckCard, type Act, type Recent } from './kitchenDeskSide';
 import { AllDayStrip, CfgTable, PassGrid, StationTable, SummaryTable } from './kitchenDeskViews';
 import { createDigitHold } from './roomDeskModel';
 import { KitchenPrintBanner } from '../dining/KitchenPrintBanner';
@@ -266,7 +251,7 @@ export function KitchenDeskPage() {
         action === 'start'
           ? `${rowWhere(r)}；做好再按 Enter（或 F5）；点错了按 F7 撤回`
           : board?.rules.trackServed
-            ? `${rowWhere(r)}：到传菜口，端上桌以后服务员在上菜页划菜；按桌出小票暂未开放；点错了按 F7`
+            ? `${rowWhere(r)}：到传菜口，端上桌以后服务员在上菜页划菜；点错了按 F7`
             : `${rowWhere(r)}：后台开着「出餐即算上菜」，做好就算已上；点错了按 F7`;
       say({ tone: 'ok', title: `${label} ${name}`, sub });
       setText('');
@@ -296,7 +281,7 @@ export function KitchenDeskPage() {
     if (!canCook) return deny(NEED_KITCHEN);
     if (blocked()) return;
     const step = undo.current.filter((s) => s.stationId === undoScreen).at(-1);
-    if (!step) return no('这块屏还没有可以撤回的', '只撤这一页里按过的开始做、做好（刷新以后就没了）；更早的、别的屏按的撤回暂未开放');
+    if (!step) return no('这块屏还没有可以撤回的', '只撤这一页里按过的开始做、做好（刷新以后就没了）');
     undo.current = undo.current.filter((s) => s !== step);
     const what = `${step.action === 'start' ? '开始做' : '做好'} ${step.name} ×${step.qty}`;
     const plan = board ? undoPlan(step, currentOf(board, step.kind, step.id), board.rules.trackServed) : { reason: '屏还没取到' };
@@ -386,41 +371,8 @@ export function KitchenDeskPage() {
     ]);
     if (what === null) return;
     if (what !== 'station') return no(`${what === 'pot' ? '一锅最多几份' : '在后厨分还是传菜口分'}${SOON}`, '现在一道一道做、做好整道送出');
-    const list = (board?.stations ?? []).filter((s) => s.active && (stations.some((x) => x.id === s.id) || s.id === d.stationId));
-    const to = await askOpts(
-      `${d.name} 去哪个档口`,
-      '以后下的单到哪个档口的屏上',
-      list.map((s) => ({ label: s.name, sub: s.id === d.stationId ? '现在' : undefined, value: String(s.id) })),
-    );
-    if (to === null) return;
-    const target = list.find((s) => String(s.id) === to);
-    if (!target) return;
-    if (target.id === d.stationId) return no(`${d.name} 已经在「${target.name}」`, '没改');
-    if (blocked()) return;
-    begin();
-    try {
-      await api.put('/api/admin/dining/items', { items: [{ id: d.id, stationId: target.id }] });
-      void qc.invalidateQueries({ queryKey: kitchenKey });
-      void qc.invalidateQueries({ queryKey: CFG_LOG_KEY });
-      void qc.invalidateQueries({ queryKey: menuKey });
-      say({
-        tone: 'ok',
-        title: `${d.name} 改到「${target.name}」出品`,
-        sub: `${session.staff.displayName} 直接改的（店长）；已写进操作记录；以后下的单到「${target.name}」，已经下了的还在「${d.stationName}」`,
-      });
-    } catch (raw) {
-      const e = notSentAsRejection(raw);
-      if (isRejected(e)) {
-        say({ tone: 'err', title: `${d.name} 没改成`, sub: e.message });
-        toast({ tone: 'error', title: `${d.name} 没改成`, body: e.message });
-      } else
-        await recheck(`${d.name}：改了没有不确定`, e, (b) => {
-          const x = b.dishes.find((y) => y.id === d.id);
-          return x?.stationId === target.id ? `刚重新取了一次，已经在「${target.name}」了` : `刚重新取了一次，还在「${x?.stationName ?? d.stationName}」，要改再按 Enter`;
-        });
-    } finally {
-      end();
-    }
+    // 菜品理顺第 3b 批（店主 2026-12-13 LS1）：菜去哪个档口只在「餐饮 → 菜品管理」的编辑框里改，这里不再直接改
+    return no(`${d.name} 去哪个档口在后台改`, `后台「餐饮 → 菜品管理」里编辑这道菜，选「出品档口」；现在在「${d.stationName}」`);
   };
 
   // ───────────── 传菜口（F6 上菜；送出等暂未开放） ─────────────
@@ -555,7 +507,7 @@ export function KitchenDeskPage() {
               { key: 'Tab', name: '换传菜口', soon: true },
             ];
   const keyHelp = () =>
-    keyList()
+    shownActs(keyList())
       .map((k) => `${KEY_LABEL[k.key] ?? k.key} ${k.name}${k.soon ? `（${SOON}）` : ''}`)
       .join('、') + '；Alt+1 档口屏、Alt+2 传菜口';
 
@@ -761,11 +713,11 @@ export function KitchenDeskPage() {
   })();
   const headNote =
     view === 'rows'
-      ? `${every ? '全部档口排着的菜放在一张表里。' : ''}先做哪一道：加急 → 被催 → 等得最久；等叫的灰着排最后；下单 1 分钟内的写「新单」。Enter 开始做，再按做好；点错了 F7 撤这块屏最近一步。超时：下单 ${board?.rules.warnMinutes ?? 15} 分钟还没做好标红。同一道菜合成一锅${SOON}`
+      ? `${every ? '全部档口排着的菜放在一张表里。' : ''}先做哪一道：加急 → 被催 → 等得最久；等叫的灰着排最后；下单 1 分钟内的写「新单」。Enter 开始做，再按做好；点错了 F7 撤这块屏最近一步。超时：下单 ${board?.rules.warnMinutes ?? 15} 分钟还没做好标红`
       : view === 'sum'
-        ? '各档口排了多少、谁超时；Enter 进那个档口的屏。档口出到哪个传菜口、标准出品时长（F2、F3）暂未开放'
+        ? '各档口排了多少、谁超时；Enter 进那个档口的屏'
         : view === 'cfg'
-          ? '每道菜去哪个档口：店长直接改（存的就是后台那一份，后台、菜品页改的也跟着变）；别人要店长授权暂未开放。敲菜名或首字母找菜，Enter 改'
+          ? '每道菜去哪个档口：店长直接改（存的就是后台那一份，后台、菜品页改的也跟着变）。敲菜名或首字母找菜，Enter 改'
           : '一桌、一张手牌、一个房间一格；做好的亮，全做好了「可以走」，做好压了 3 分钟以上标红。端上桌了按 F6 上菜。敲桌号、手牌号或刷卡筛。水吧、果吧的饮品不进传菜口（用吧台页）';
   const placeholder = kit.ask
     ? (kit.ask.placeholder ?? '按数字键选，或 ↑↓ 再回车')
@@ -784,7 +736,7 @@ export function KitchenDeskPage() {
         ? '↑↓ 选档口，Enter 进去；Tab 也能一个一个换'
         : view === 'cfg'
           ? '↑↓ 选一道菜，Enter 改它去哪个档口'
-          : '↑↓ 选一格（或敲桌号、手牌号、刷卡筛）；端上桌了按 F6 上菜；送出暂未开放';
+          : '↑↓ 选一格（或敲桌号、手牌号、刷卡筛）；端上桌了按 F6 上菜';
   const emptyRows = text.trim() ? `「${deskName}」没有对得上「${text.trim()}」的菜` : canCook ? `「${deskName}」现在没有排着的菜` : `「${deskName}」现在没有排着的菜（你能看，不能按）`;
 
   return (
@@ -989,7 +941,7 @@ export function KitchenDeskPage() {
           </div>
           {/* 窄屏（商米 V3 没有键盘）照样显示这排键，一行横着滚 */}
           <div className="mt-2 flex items-center gap-1.5 overflow-x-auto pb-0.5 md:flex-wrap md:overflow-visible md:pb-0" data-testid="kitchen-keys">
-            {keyList().map((k) => (
+            {shownActs(keyList()).map((k) => (
               <button
                 key={k.key}
                 type="button"

@@ -2,6 +2,9 @@
 // 内容与浏览器打印的 80mm 单据同一份数据（CheckoutPrint、RefundDetail、ShiftRecord、SettlementSummary），提交时排好、存在打印任务上；
 // 末尾的走纸与切纸在发送时补上（finishSlip：等过打印机恢复的注明补打）。完整的 A4 日结单照旧用浏览器打印。
 
+import type { PaperData, PrintLayout } from '@shared/print-design';
+import { renderReceipt } from './print-raster';
+import { receiptPaid } from '@shared/print';
 import { minutesText } from '@shared/benefits';
 import {
   businessBreakdown,
@@ -23,6 +26,7 @@ import { formatYuan } from '@shared/money';
 import { formatHkd } from '@shared/cashier-v8230';
 import type { CheckoutPrint } from '@shared/print';
 import type { SettlementSummary } from '@shared/types';
+import { touchillMark } from '@shared/touchill-print';
 import { columnsOf, EscPos, textWidth } from './escpos';
 
 export interface SlipMeta {
@@ -32,6 +36,8 @@ export interface SlipMeta {
   production: boolean;
   timeZone: string;
   paperWidth?: 58 | 80;
+  touchill?: boolean;
+  layout?: PrintLayout;
   /** 出单时间与经办（提交打印的人） */
   issuedAt: Date;
   issuedBy: string;
@@ -76,7 +82,8 @@ export function wrapByWidth(text: string, cols: number): string[] {
 
 /** 一张小票：抬头、左右两栏、折行、分隔线、签字栏、出单信息 */
 class Slip {
-  readonly p = new EscPos().init();
+  record?: string[];
+  p = new EscPos().init();
   readonly cols: number;
   constructor(readonly meta: SlipMeta) {
     this.cols = columnsOf(meta.paperWidth);
@@ -90,6 +97,7 @@ class Slip {
     return this;
   }
   text(s: string, indent = 0) {
+    this.record?.push(...s.split('\n').map((line) => ' '.repeat(indent) + line));
     for (const l of wrapByWidth(s, this.cols - indent)) this.p.line(`${' '.repeat(indent)}${l}`);
     return this;
   }
@@ -102,6 +110,7 @@ class Slip {
   /** 左边说明、右边取值；放不下时左边折行、右边单独一行靠右 */
   pair(left: string, right: string, opts: { strong?: boolean; big?: boolean; indent?: number } = {}) {
     const indent = opts.indent ?? 0;
+    this.record?.push(' '.repeat(indent) + left + '\t' + right);
     const pad = ' '.repeat(indent);
     if (opts.strong || opts.big) this.p.bold(true);
     if (opts.big) this.p.size(1, 2);
@@ -165,8 +174,36 @@ export function finishSlip(body: Buffer, opts: { waitedSince: Date | null; now: 
 /** 明细行上的权益标记：「 [赠]」「 [券折]」；没有为空 */
 const perkMarks = (kinds: readonly PerkKind[]) => (kinds.length ? ` [${kinds.map((k) => PERK_MARKS[k]).join('')}]` : '');
 
-export function buildCheckoutSlip(d: CheckoutPrint, meta: SlipMeta): Buffer {
-  const s = new Slip(meta).header('结 账 单');
+export function buildCheckoutSlip(d: CheckoutPrint, meta: SlipMeta, capture?: PaperData): Buffer {
+  const branded = meta.touchill && meta.paperWidth !== 58;
+  let s = new Slip(meta);
+  const rows: { meta: string[]; items: string[]; summary: string[]; payments: string[] } = {
+    meta: meta.production ? [] : ['【' + meta.instanceLabel + ' · 不是正式服】'],
+    items: [],
+    summary: [],
+    payments: [],
+  };
+  const custom = branded && (meta.layout || capture);
+  if (custom) s.record = rows.meta;
+  if (branded) s.p.align(1).bitmap(touchillMark).newline();
+  s.header('结 账 单');
+  if (branded) s.rule(true);
+  const itemRow = (name: string, quantity: string, amount: string) => {
+    if (!branded) {
+      s.pair(name, amount);
+      return;
+    }
+    const nameCols = s.cols - 22;
+    if (textWidth(quantity) > 6 || textWidth(amount) > 14) {
+      s.pair(name + ' ×' + quantity, amount);
+      return;
+    }
+    const rows = wrapByWidth(name, nameCols);
+    const first = rows.shift() ?? '';
+    s.record?.push(name + (quantity === '数量' ? ' / ' : ' × ') + quantity + '\t' + amount);
+    s.p.line(first + ' '.repeat(nameCols - textWidth(first) + 1) + quantity + ' '.repeat(21 - textWidth(quantity) - textWidth(amount)) + amount);
+    for (const row of rows) s.p.line(row);
+  };
   const tz = meta.timeZone;
   s.pair('单号', d.checkoutNo).pair('营业日', d.businessDate).pair('结账时间', slipStamp(d.createdAt, tz)).pair('收银', d.operatorName);
   if (d.backfill) s.strong(`补录 · 纸质单 ${d.backfill.slipNo}（${d.backfill.enteredByName} ${slipStamp(d.backfill.enteredAt, tz)} 补录）`);
@@ -178,6 +215,7 @@ export function buildCheckoutSlip(d: CheckoutPrint, meta: SlipMeta): Buffer {
       .rule(true);
   }
   s.rule();
+  if (custom) s.record = rows.items;
   d.bills.forEach((b, i) => {
     if (i > 0) s.rule();
     s.pair(b.tableName !== null ? `桌台 ${b.tableName}` : `手牌 ${b.tagCode}`, b.memberName ? `会员 ${b.memberName}` : b.guestLabel || '散客', { strong: true });
@@ -185,16 +223,23 @@ export function buildCheckoutSlip(d: CheckoutPrint, meta: SlipMeta): Buffer {
     if (b.ticketAmount === 0 && b.ticketSegments !== null) stay += ` · ${b.ticketName}（${ticketTierLabel(b.ticketSegments)}，免票）`;
     if (b.ticketExtensionMinutes > 0) stay += ` · 会员浴票延迟 ${minutesText(b.ticketExtensionMinutes)}`;
     s.text(stay);
+    if (branded && b.lines.length) {
+      s.rule();
+      itemRow('品名', '数量', '金额（元）');
+      s.rule();
+    }
     for (const l of b.lines) {
       // 被签赠、券、会员折扣抵到的行标出来（8.1.15）：「足疗 [赠]」
-      // 单项打折（8.2.1）与含餐、自助、首杯赠（8.2.8 / 8.2.19）：前面标【赠】（折到 0 或首杯）/【折】，写原价、实收
+      // 单项打折（8.2.1）与含餐、自助、首杯赠、水吧赠饮（8.2.8 / 8.2.19 / WG3）：前面标【赠】（折到 0、首杯或赠饮）/【折】，写原价、实收
       const ld = l.lineDiscount;
       if (ld) {
         // 团队套餐（店主 2026-12-11 TD7）：套餐内的标【套餐内】，不当赠送
-        const mark = ld.rule === 'group_package' ? '【套餐内】' : ld.finalAmount === 0 || ld.rule === 'first_cup' ? '【赠】' : '【折】';
-        s.pair(`${mark}${l.name}${perkMarks(l.perks)}`, yuan(ld.finalAmount));
+        const mark = ld.rule === 'group_package' ? '【套餐内】' : ld.finalAmount === 0 || ld.rule === 'first_cup' || ld.rule === 'water_gift' ? '【赠】' : '【折】';
+        itemRow(`${mark}${l.name}${perkMarks(l.perks)}`, String(l.quantity), yuan(ld.finalAmount));
         s.text(`原价 ${yuan(l.amount)} · 实收 ${yuan(ld.finalAmount)}`, 2);
-      } else s.pair(`${l.name}${perkMarks(l.perks)}`, yuan(l.amount));
+        // 按摩礼遇（AY14）：写减了多少、为什么
+        if (ld.note) s.text(ld.note, 2);
+      } else itemRow(`${l.name}${perkMarks(l.perks)}`, String(l.quantity), yuan(l.amount));
       if (l.technician) s.text(`技师 ${l.technician}`, 2);
       if (l.quantity > 1) s.text(`${l.quantity} × ${yuan(l.unitPrice)}`, 2);
     }
@@ -202,8 +247,10 @@ export function buildCheckoutSlip(d: CheckoutPrint, meta: SlipMeta): Buffer {
     if (b.linesTotal !== b.amount) s.strong(`明细合计 ${yuan(b.linesTotal)} 与结账金额不同，以结账金额为准`);
     s.pair('小计', yuan(b.amount), { strong: true });
   });
+  if (custom) s.record = rows.summary;
   s.rule(true).pair('应收合计', yuan(d.totalAmount), { big: true });
   // 优惠与赠送（8.1.15）：签赠、券、会员折扣、优惠 / 免单各一笔，写明经办人；下面的「收款」只列真收的钱与预付抵扣
+  if (custom) s.record = rows.payments;
   const perkPayments = new Set(d.perks.map((p) => p.paymentId));
   if (d.perks.length > 0) {
     s.strong('优惠与赠送');
@@ -217,6 +264,10 @@ export function buildCheckoutSlip(d: CheckoutPrint, meta: SlipMeta): Buffer {
     }
     s.pair('共优惠', yuan(perksTotal(d.perks)), { strong: true }).pair('优惠后应付', yuan(d.totalAmount - perksTotal(d.perks)), { strong: true });
   }
+  const paid = receiptPaid(d);
+  if (custom) s.record = rows.summary;
+  if (branded && paid !== null) s.rule().pair('本次实付', yuan(paid), { big: true }).rule(true);
+  if (custom) s.record = rows.payments;
   s.strong('收款');
   const tenders = d.payments.filter((p) => !perkPayments.has(p.id));
   if (tenders.length === 0) s.text(d.perks.length > 0 ? '优惠后应付为 0，未收款' : '应收为 0，未收款');
@@ -242,6 +293,15 @@ export function buildCheckoutSlip(d: CheckoutPrint, meta: SlipMeta): Buffer {
   }
   if (d.note) s.text(`备注：${d.note}`);
   if (d.status === 'completed' && d.remainingMates.length > 0) s.text(`同行仍在店：${d.remainingMates.join('、')}（另行结账）`);
+  if (custom) {
+    const fields = { brand: meta.storeName, ...rows };
+    if (capture) Object.assign(capture, fields);
+    const image = meta.layout && renderReceipt(meta.layout, fields);
+    if (image) {
+      s = new Slip(meta);
+      s.p = image.newline();
+    }
+  }
   s.rule().sign('客人签字');
   // 开票码（8.3.35 I20）：已结清、能开票的金额大于 0、后台填了对外地址才有；预打单不走这里
   if (d.invoiceQr) s.qr(d.invoiceQr.url, '扫码开具电子发票', `可开票 ${yuan(d.invoiceQr.invoiceableCents)}（现金、微信、支付宝、银行卡的实收；储值在充值时开）`);

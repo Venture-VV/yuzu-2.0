@@ -360,16 +360,16 @@ export function MenuGrid({ ord, onAdd }: { ord: BarOrder; onAdd: (d: MenuDish) =
 /** 这一单：点给谁、一行一杯（↑↓ 选；标记、口味）、单下面一排按钮、整单备注、下单按钮 */
 export function CartPanel({ ord, acts, pending, onSubmit }: { ord: BarOrder; acts: BarAct[]; pending: ReactNode; onSubmit: () => void }) {
   const t = ord.target;
-  // 后台「首杯赠」关了就不写（柚子开关关着时下单不折）
-  const firstCup = !!ord.menu.data?.rules.firstCupFree;
+  // 后台「水吧赠饮」关了就不写（柚子开关关着时下单不折；店主 2026-12-13 起取代首杯赠，WG1）
+  const gift = ord.menu.data?.rules.firstCupFree ? (ord.menu.data.rules.waterGiftHours ?? 2) : null;
   return (
     <section className="flex min-h-[260px] w-full min-w-0 flex-col rounded-[14px] border border-line bg-card lg:w-[clamp(230px,27cqw,340px)] lg:shrink-0" data-testid="bar-cart">
       <div className="shrink-0 border-b border-line px-3.5 py-2.5">
         <h3 className="text-[15px] font-bold" data-testid="bar-cart-who">
           {t ? `${whoOf(t)}${t.kind === 'guest' ? ` · ${t.g.guest}` : ` · ${t.guests} 位`}` : '还没选客人'}
         </h3>
-        <p className="truncate text-[12px] text-ink-3" title={firstCup ? '手牌客人水吧每个小分类第一杯赠，下单时柚子自动折；桌台不送' : undefined}>
-          {t ? (t.kind === 'guest' ? `挂手牌，收银台一起结${firstCup ? ' · 水吧每小类首杯赠' : ''}` : `记在桌上，桌台结账${firstCup ? ' · 不送首杯' : ''}`) : '感应手牌，或敲手牌号、桌号回车'}
+        <p className="truncate text-[12px] text-ink-3" title={gift ? `门票客人（免票的除外）入场后第一杯赠、之后每 ${gift} 小时再赠一杯，下单时柚子自动免最贵的那杯；没挂手牌的桌台不送` : undefined}>
+          {t ? (t.kind === 'guest' ? `挂手牌，收银台一起结${gift ? ` · 每 ${gift} 小时赠一杯` : ''}` : `记在桌上，桌台结账${gift ? ' · 不赠饮' : ''}`) : '感应手牌，或敲手牌号、桌号回车'}
         </p>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto p-2" data-testid="bar-cart-lines">

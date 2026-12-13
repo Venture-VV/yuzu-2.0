@@ -1,0 +1,95 @@
+// 按摩礼遇（店主 2026-12-12 至 12-13，docs/CASHIER_GIFTS.md，docs/PENDING_DECISIONS.md AY1–AY15）：结账核对与结账共用。
+// 每张手牌按摩（价目表「按摩及助浴」）打完折的金额，挂了会员的每满 ¥1600、没挂的每满 ¥1800 得一张，减「对应时长的裸票」；
+// 先减本牌、再减同一张结账单里的同行（@shared/cashier-gifts 的 massageGiftPlan）。结账时挂上门票那一行以后记成那一行的自动折扣
+// （单项打折表，档 auto、规则 massage_gift），反结账撤下（checkout-charges.ts 的 voidCheckoutCharges）。
+
+import { MASSAGE_GIFT_CATEGORIES, massageGiftPlan, type MassageGiftPlan, type MassageGiftRules } from '@shared/cashier-gifts';
+import type { PickCard } from '@shared/ticket-pick';
+import type { Db } from '../../db';
+import { conflict } from '../../lib/errors';
+
+export interface MassageGiftVisitInput {
+  visitId: number;
+  billId: number;
+  tagCode: string;
+  member: boolean;
+  /** 这位客人此刻的几张票（没选票种的为 null） */
+  cards: readonly Pick<PickCard, 'base' | 'segments'>[] | null;
+  /** 这张牌的门票不减、不占张数（AY11）：收银台打过折、赠送、改过价的，团队套餐抵到的 */
+  ticketExcluded: boolean;
+  /** 团队套餐抵掉的明细（行 id → 抵多少）：这几行的按摩算 0（AY6） */
+  dealCovered?: ReadonlyMap<number, number>;
+}
+
+export interface MassageGiftResult {
+  plan: MassageGiftPlan;
+  /** 每张手牌算进按摩金额的明细（AY7：得了礼遇的牌，这几行不能再用次卡、券抵） */
+  lines: Map<number, number[]>;
+  /** 收银员点了「不用按摩礼遇」 */
+  off: boolean;
+}
+
+/**
+ * 按此刻的账单算按摩礼遇。holdLineIds 是收款前登记的团购券抵的明细（算 0，AY6）；off = 这一单不用礼遇（AY7）。
+ * 只读：来访、账单在结账事务里已锁，核对时在只读事务里
+ */
+export async function massageGiftOf(db: Db, rules: MassageGiftRules, visits: readonly MassageGiftVisitInput[], o: { holdLineIds: ReadonlySet<number>; off: boolean }): Promise<MassageGiftResult> {
+  const empty = { plan: { visits: [], total: 0, earned: 0, used: 0 }, lines: new Map<number, number[]>(), off: o.off };
+  if (!rules.enabled || o.off || visits.length === 0) return empty;
+  const rows = await db<{ id: number; billId: number; amount: number; finalAmount: number | null }[]>`
+    SELECT l.id, l.bill_id, l.amount, d.final_amount
+    FROM bill_lines l
+    JOIN service_items i ON i.id = l.item_id
+    LEFT JOIN bill_line_discounts d ON d.line_id = l.id AND d.status = 'active'
+    WHERE l.status = 'active' AND l.bill_id IN ${db(visits.map((v) => v.billId))}
+      AND (i.catalog_key LIKE 'massage|%' OR i.category = ANY(${[...MASSAGE_GIFT_CATEGORIES]}::text[]))
+    ORDER BY l.id`;
+  const lines = new Map<number, number[]>();
+  const massage = new Map<number, number>();
+  for (const v of visits) {
+    let sum = 0;
+    const ids: number[] = [];
+    for (const r of rows) {
+      if (Number(r.billId) !== v.billId) continue;
+      const id = Number(r.id);
+      // 团队套餐、团购券抵掉的那一行算 0；单项打折、赠送过的按折后算
+      if (o.holdLineIds.has(id) || (v.dealCovered?.get(id) ?? 0) > 0) continue;
+      sum += r.finalAmount ?? r.amount;
+      ids.push(id);
+    }
+    massage.set(v.visitId, sum);
+    lines.set(v.visitId, ids);
+  }
+  const plan = massageGiftPlan(
+    rules,
+    visits.map((v) => ({
+      visitId: v.visitId,
+      tagCode: v.tagCode,
+      member: v.member,
+      massage: massage.get(v.visitId) ?? 0,
+      tickets: v.ticketExcluded || !v.cards ? [] : v.cards.map((c, index) => ({ index, base: c.base, segments: c.segments })),
+    })),
+  );
+  return { plan, lines, off: false };
+}
+
+/** 这张牌的门票减了多少（没减为 0） */
+export const giftCutOf = (g: MassageGiftResult, visitId: number) => g.plan.visits.find((v) => v.visitId === visitId)?.amount ?? 0;
+
+/**
+ * 礼遇真的减了票（本牌或同行的票）的那几张牌算进按摩的明细：这几行不能再用次卡、券抵（AY7）。
+ * 得了张数却没有票可减的（同行都是免票、团队套餐的票）没送出东西，不拦次卡、券
+ */
+export function giftMassageLines(g: MassageGiftResult): Set<number> {
+  const giving = new Set(g.plan.visits.flatMap((v) => v.cuts.map((c) => c.fromVisitId)));
+  const out = new Set<number>();
+  for (const id of giving) for (const line of g.lines.get(id) ?? []) out.add(line);
+  return out;
+}
+
+/** AY7：按摩用了次卡或券就不送——没点「不用按摩礼遇」又用次卡、券抵了得礼遇那张牌的按摩，整笔拒绝 */
+export function assertNoGiftConflict(giftLines: ReadonlySet<number>, used: readonly number[], what: string) {
+  if (used.some((id) => giftLines.has(id))) {
+    throw conflict('MASSAGE_GIFT_CONFLICT', `${what}抵的是已经算了按摩礼遇的按摩：按摩用了次卡或券就不送礼遇。要用${what}，先点「不用按摩礼遇」再结账；要礼遇就别用${what}抵按摩`);
+  }
+}

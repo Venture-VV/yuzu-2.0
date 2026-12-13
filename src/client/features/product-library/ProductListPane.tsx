@@ -13,13 +13,19 @@ import { countByCategory, productState, STATE_LABELS, STATE_TONES, useLibraryRef
 import { ProductSheet } from './ProductSheet';
 
 type Scope = 'all' | 'pending' | number;
-type StateFilter = 'all' | Exclude<ProductState, 'pending'>;
+/**
+ * 列表只列在用的（菜品理顺 LS13，店主 2026-12-13）：默认「在用」；档案删了的（已删）不进列表、不计数，
+ * 按编码（或原来的编码）一字不差地搜才列出来（对账用）
+ */
+type StateFilter = 'all' | Exclude<ProductState, 'pending' | 'gone'>;
+const codeKey = (s: string) => s.replace(/\s+/g, '').toLowerCase();
+const exactCode = (p: LibraryProduct, q: string) => !!q && [p.skuCode ?? '', ...p.formerCodes].some((c) => c && codeKey(c) === codeKey(q));
 const PAGE = 100;
 
 export function ProductListPane({ library, loading, failed, onRetry, retrying }: { library: ProductLibrary | undefined; loading: boolean; failed: boolean; onRetry: () => void; retrying: boolean }) {
   const refresh = useLibraryRefresh();
   const [scope, setScope] = useState<Scope>('all');
-  const [stateFilter, setStateFilter] = useState<StateFilter>('all');
+  const [stateFilter, setStateFilter] = useState<StateFilter>('active');
   const [q, setQ] = useState('');
   const query = useDeferredValue(q);
   const [picked, setPicked] = useState<Set<number>>(new Set());
@@ -30,7 +36,14 @@ export function ProductListPane({ library, loading, failed, onRetry, retrying }:
 
   const categories = library?.categories ?? [];
   const products = library?.products ?? [];
-  const counts = useMemo(() => countByCategory(categories, products), [categories, products]);
+  const counts = useMemo(
+    () =>
+      countByCategory(
+        categories,
+        products.filter((p) => !p.gone),
+      ),
+    [categories, products],
+  );
   const pendingCount = useMemo(() => products.filter((p) => productState(p) === 'pending').length, [products]);
   const rows = useMemo(() => {
     const inScope = typeof scope === 'number' ? categorySubtree(categories, scope) : null;
@@ -38,9 +51,11 @@ export function ProductListPane({ library, loading, failed, onRetry, retrying }:
     return products
       .filter((p) => {
         const state = productState(p);
+        if (state === 'gone') return exactCode(p, query);
         if (scope === 'pending') return state === 'pending' && matchesProduct(p, query);
         if (inScope && (p.categoryId === null || !inScope.has(p.categoryId))) return false;
-        if (stateFilter !== 'all' && state !== stateFilter) return false;
+        // 待建档的（还没编码）算在「在用」里：要人去建档，不能默认藏起来
+        if (stateFilter !== 'all' && state !== stateFilter && !(stateFilter === 'active' && state === 'pending')) return false;
         return matchesProduct(p, query);
       })
       .sort(
@@ -230,10 +245,9 @@ export function ProductListPane({ library, loading, failed, onRetry, retrying }:
               }}
               ariaLabel="按状态看"
               options={[
-                { value: 'all', label: '全部' },
                 { value: 'active', label: '在用' },
                 { value: 'inactive', label: '停用' },
-                { value: 'gone', label: '已删' },
+                { value: 'all', label: '全部' },
               ]}
             />
           )}
@@ -271,15 +285,19 @@ export function ProductListPane({ library, loading, failed, onRetry, retrying }:
           onRetry={onRetry}
           retrying={retrying}
           failedTitle="商品库没有取回来，请重试"
-          empty={q || stateFilter !== 'all' || scope !== 'all' ? '没有符合条件的商品' : '商品库里还没有商品'}
-          emptyDescription={q || stateFilter !== 'all' || scope !== 'all' ? '换个词搜，或点「全部商品」看全部。' : '在全品类价目表、消费项目、菜品、门票这些页面建的商品，一分钟内会自动登记到这里。'}
+          empty={q || stateFilter !== 'active' || scope !== 'all' ? '没有符合条件的商品' : '商品库里还没有商品'}
+          emptyDescription={
+            q || stateFilter !== 'active' || scope !== 'all'
+              ? '换个词搜，或点「全部商品」看全部（停用的在「停用」里）。'
+              : '在全品类价目表、消费项目、菜品、门票这些页面建的商品，一分钟内会自动登记到这里。'
+          }
           emptyAction={
-            q || stateFilter !== 'all' || scope !== 'all' ? (
+            q || stateFilter !== 'active' || scope !== 'all' ? (
               <Button
                 size="sm"
                 onClick={() => {
                   setQ('');
-                  setStateFilter('all');
+                  setStateFilter('active');
                   choose('all');
                 }}
               >

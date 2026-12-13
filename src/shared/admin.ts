@@ -50,14 +50,16 @@ export const ADMIN_SECTIONS = {
   gifts: { path: '/admin/gifts', label: '签赠', perms: ['gift.manage'] },
   // 商品库（店主 2026-12-11，docs/PRODUCT_LIBRARY.md）：全部消费类目统一建档——SKU 编码、类目、归类；权限沿用「管理充值套餐与消费项目」
   products: { path: '/admin/products', label: '商品库', perms: ['catalog.manage'] },
-  catalog: { path: '/admin/catalog', label: '价目与套餐', perms: ['catalog.manage'] },
+  // 菜品理顺第 4b 批（店主 2026-12-13 LS2）：只有「导入菜品表」的（出品部负责人及以上）不进后台首页也看得到，里面只有全品类价目表的零点菜品
+  catalog: { path: '/admin/catalog', label: '价目与套餐', perms: ['catalog.manage', 'dish.import'] },
   tags: { path: '/admin/tags', label: '手牌与前台', perms: ['frontdesk.tags', 'settings.manage'] },
   technicians: { path: '/admin/technicians', label: '技师', perms: ['technician.manage', 'settings.manage', 'catalog.manage', 'audit.read'] },
   // 菜单配置第 1 批（店主 2026-12-10 MC23、MC24，docs/MENU_CONFIG.md）：餐饮设置、菜品管理（从前台餐饮挪过来）、桌台三个页签各按自己的权限；
   // 只有「餐饮设置」或菜品权限的（餐饮部负责人、做菜单的）不进后台首页也看得到这个分区
-  dining: { path: '/admin/dining', label: '餐饮', perms: ['settings.manage', 'catalog.manage', 'dining.settings', 'dish.restaurant', 'dish.water', 'dish.fruit', 'dish.price'] },
+  dining: { path: '/admin/dining', label: '餐饮', perms: ['settings.manage', 'catalog.manage', 'dining.settings', 'dish.restaurant', 'dish.water', 'dish.fruit', 'dish.price', 'emenu.manage'] },
   // 电子菜单（8.0.10，docs/EMENU.md）：餐桌平板上的菜单——分类与版面、菜品图文、平板点餐的设置；默认店主、店总
   emenu: { path: '/admin/emenu', label: '电子菜单', perms: ['emenu.manage'] },
+  printDesign: { path: '/admin/print-design', label: '标签与票据', perms: ['emenu.manage', 'settings.manage'] },
   // Design 首页（店主 2026-11-24，docs/BOARDS.md 第 3 节）：Design 板块的入口；有其中任一分区权限的进得去
   design: { path: '/admin/design', label: 'Design 首页', perms: ['studio.edit', 'settings.manage', 'catalog.manage', 'emenu.manage'] },
   // 素材库（docs/BOARDS.md 第 4 节）：字体、图片、视频与用途切换；设计师、能改规则的店主店总
@@ -137,7 +139,7 @@ export const ADMIN_GROUPS: readonly { key: string; title: string; board: AdminBo
   { key: 'overview', title: '概览', board: 'crm', items: ['home', 'dashboard'] },
   { key: 'rules', title: '规则中心', board: 'crm', items: ['settings', 'rules', 'dictionaries'] },
   { key: 'members', title: '会员与营销', board: 'crm', items: ['membership', 'coupons', 'gifts'] },
-  { key: 'business', title: '营业项目', board: 'crm', items: ['products', 'catalog', 'tags', 'technicians', 'dining', 'emenu', 'rooms', 'bookings'] },
+  { key: 'business', title: '营业项目', board: 'crm', items: ['products', 'catalog', 'tags', 'technicians', 'dining', 'emenu', 'printDesign', 'rooms', 'bookings'] },
   { key: 'venue', title: '场地、设备与线上', board: 'crm', items: ['spaces', 'devices', 'mp'] },
   { key: 'erpSystem', title: '主体、接口与审计', board: 'erp', items: ['stores', 'integrations', 'opening', 'audit'] },
   {
@@ -193,6 +195,7 @@ export const ADMIN_STANDALONE_SECTIONS: readonly AdminSection[] = [
   'announcements',
   'staffmp',
   'dining',
+  'catalog',
 ];
 /** 跟着 ERP 模块开关走的分区：模块关着时只有能改模块开关的人还看得到（页面上提示去开启） */
 export const ADMIN_SECTION_MODULES: Partial<Record<AdminSection, ErpModuleKey>> = { canteen: 'canteen', patrol: 'patrol' };

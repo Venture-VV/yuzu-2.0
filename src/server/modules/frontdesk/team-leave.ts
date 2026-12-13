@@ -183,7 +183,8 @@ async function splitLinesOf(tx: Tx, deps: Deps, team: Pick<TeamInfo, 'payMode' |
     };
   });
   if (v.ticket) {
-    const net = v.ticket.amount - (v.ticket.discount?.discount ?? 0);
+    // 按摩礼遇（店主 2026-12-13）减掉的与门票打折一样，按减完的分
+    const net = v.ticket.amount - (v.ticket.discount?.discount ?? 0) - (v.ticket.gift?.amount ?? 0);
     // 并进门票的畅玩券（WQ8）拆成单独一笔、按畅玩券项目判谁付（店主 2026-12-11）：团队套餐清单每人配了畅玩卷的挂主手牌（WQ19），
     // 没配的自付（WQ20），不再跟着门票挂主。每张一笔（清单配 1 份的只管第一张；一张票里分几次单独买、多出来照价收的每张各一笔）；
     // 门票打过折的按金额比例分摊，几笔加起来还是门票那一行

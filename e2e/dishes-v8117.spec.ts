@@ -200,16 +200,20 @@ test.describe('8.1.17 菜品补完', () => {
       await expect(row(page, FRUIT_B)).toHaveAttribute('data-active', 'true');
       expect(await listed()).toEqual(placed);
 
-      // ⑥ 删除与恢复：删除 = 下架并隐藏；勾「显示已删除」找回来、恢复（还是下架的）
+      // ⑥ 删除与恢复：删除 = 下架并隐藏；列表只列在用的（LS13，店主 2026-12-13），没有「显示已删除」的勾——
+      //    最底下「已删除的菜」里找回来、恢复（还是下架的，留在菜品表上能就地上架）
+      const fruitA = await dishOf(page, FRUIT_A);
       await page.getByTestId(`dish-edit-${FRUIT_A}`).click();
       await page.getByTestId('dish-delete').click();
       await page.getByTestId('dish-delete-confirm').click();
       await expect(page.getByText(`「${FRUIT_A}」已删除`)).toBeVisible();
       await expect(row(page, FRUIT_A)).toHaveCount(0);
-      await page.getByTestId('dishes-show-deleted').locator('input').check();
-      await expect(row(page, FRUIT_A)).toContainText('已删除');
-      await page.getByTestId(`dish-restore-${FRUIT_A}`).click();
+      await expect(page.getByTestId('dishes-show-deleted')).toHaveCount(0);
+      await page.getByTestId('dishes-deleted-open').click();
+      await expect(page.getByTestId(`dishes-deleted-${fruitA.id}`)).toContainText(FRUIT_A);
+      await page.getByTestId(`dishes-deleted-restore-${fruitA.id}`).click();
       await expect(page.getByText(`「${FRUIT_A}」已恢复`)).toBeVisible();
+      await expect(page.getByTestId('dishes-deleted-list')).toBeHidden();
       await expect(row(page, FRUIT_A)).toHaveAttribute('data-active', 'false');
       expect((await dishOf(page, FRUIT_A)).deleted).toBe(false);
 

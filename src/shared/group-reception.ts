@@ -4,7 +4,9 @@
  */
 
 import { PRICE_TIERS, type PriceTier } from './catalog';
+import { serviceFeeOf } from './frontdesk-billing';
 import { formatYuan } from './money';
+import { serviceFeeText } from './table-charges';
 
 /** 团队怎么买单：全部挂主手牌 / 部分挂主、其余自付 */
 export const GROUP_PAY_MODES = ['all_master', 'partial_self'] as const;
@@ -170,10 +172,12 @@ export interface GroupPackage {
   rules: GroupCoverRules;
   /** 清单套餐为每人套餐价（清单合计，按现在的价目表）；旧套餐是录的每人参考价 */
   perPersonPriceCents: number | null;
-  /** 每人优惠价（分，店主 2026-12-11，迁移 874）；null = 没设，按清单合计。只有清单套餐有 */
+  /** 每人优惠价（分，店主 2026-12-11，迁移 874）；null = 没设，按门市价（含服务费，见 packageListCents）。只有清单套餐有 */
   dealPriceCents: number | null;
   /** 是清单套餐（1206-10）；旧套餐重新编辑保存以后变成清单 */
   listed: boolean;
+  /** 前台规则的服务费比例（万分之几，店主 2026-12-13）：清单套餐的门市价 = 清单合计 + 服务费。升级前的服务端没有，当 0 */
+  serviceFeeBp?: number;
   note: string;
   active: boolean;
   updatedAt: string;
@@ -226,7 +230,7 @@ export interface GroupBookingSummary {
   payMode: GroupPayMode;
   rules: GroupCoverRules;
   /**
-   * 每人成交价（分，店主 2026-12-11，迁移 874）：建预订时照套餐优惠价抄（没设的抄清单合计），管家能改；
+   * 每人成交价（分，店主 2026-12-11，迁移 874）：建预订时照套餐优惠价抄（没设的抄门市价 = 清单合计 + 服务费，店主 2026-12-13），管家能改；
    * 没选清单套餐的为 null。这一期只写进确认单、团队卡片，结账照旧按账单算
    */
   dealPriceCents: number | null;
@@ -234,6 +238,8 @@ export interface GroupBookingSummary {
   minCount: number | null;
   /** 附加优惠（包房、PS5 之类），一行一句话；写进确认单，结账由收银员照确认单手动处理 */
   extras: string[];
+  /** 前台规则的服务费比例（万分之几，店主 2026-12-13）：门市价 = 记下的清单合计 + 服务费。升级前的服务端没有，当 0 */
+  serviceFeeBp?: number;
   specialRequirements: string;
   source: GroupBookingSource;
   status: GroupBookingStatus;
@@ -258,6 +264,8 @@ export interface GroupPackageOptions {
   categories: string[];
   /** price12h：12 小时档的价（分，1206-10 清单按它算） */
   ticketTypes: { id: number; name: string; price12h?: number }[];
+  /** 前台规则的服务费比例（万分之几，店主 2026-12-13）：编辑框的门市价 = 清单合计 + 服务费。升级前的服务端没有，当 0 */
+  serviceFeeBp?: number;
 }
 
 /** 还能发几张 */
@@ -269,6 +277,20 @@ export const remainingOf = (b: Pick<GroupBookingSummary, 'expectedCount' | 'issu
 export const MAX_GROUP_EXTRAS = 10;
 export const MAX_GROUP_EXTRA_LEN = 40;
 
+/**
+ * 清单套餐的每人门市价（店主 2026-12-13「原价应该包含服务费，团队套餐是一口价」）= 清单合计 + 服务费（前台规则的比例，按现在的比例）。
+ * 优惠价、成交价是含服务费的一口价（TD5），门市价也含服务费才能比；不收服务费（比例 0、升级前的服务端没给比例）就是清单合计
+ */
+export function packageListCents(sumCents: number, bp: number | undefined): number {
+  return sumCents + serviceFeeOf(sumCents, bp ?? 0);
+}
+
+/** 门市价怎么来的：「清单合计 ¥946.00 + 服务费 10% ¥94.60」；不收服务费为 null */
+export function packageListText(sumCents: number, bp: number | undefined): string | null {
+  const fee = serviceFeeOf(sumCents, bp ?? 0);
+  return fee > 0 ? `清单合计 ${formatYuan(sumCents)} + ${serviceFeeText(bp ?? 0)} ${formatYuan(fee)}` : null;
+}
+
 /** 「6.9 折」：成交价 / 门市价，四舍五入到一位小数；没打折（成交价不低于门市价）或门市价为 0 时为 null */
 export function discountRateText(dealCents: number, listCents: number): string | null {
   if (listCents <= 0 || dealCents >= listCents) return null;
@@ -276,10 +298,12 @@ export function discountRateText(dealCents: number, listCents: number): string |
   return `${tenths % 10 === 0 ? tenths / 10 : (tenths / 10).toFixed(1)} 折`;
 }
 
-/** 这张预订的报价（分）：门市价 = 预订记下的清单合计；没有成交价（没选清单套餐）为 null */
+/** 这张预订的报价（分）：门市价 = 预订记下的清单合计 + 服务费（店主 2026-12-13）；没有成交价（没选清单套餐）为 null */
 export interface BookingQuote {
-  /** 每人门市价（清单合计） */
+  /** 每人门市价（清单合计 + 服务费，packageListCents） */
   listCents: number;
+  /** 门市价里的服务费（不收为 0） */
+  feeCents: number;
   /** 每人成交价 */
   dealCents: number;
   /** 每人省多少（成交价高于门市价时为 0） */
@@ -296,12 +320,14 @@ export interface BookingQuote {
   minimumCents: number | null;
 }
 
-export function bookingQuote(b: Pick<GroupBookingSummary, 'dealPriceCents' | 'minCount' | 'expectedCount' | 'rules'>): BookingQuote | null {
+export function bookingQuote(b: Pick<GroupBookingSummary, 'dealPriceCents' | 'minCount' | 'expectedCount' | 'rules' | 'serviceFeeBp'>): BookingQuote | null {
   if (b.dealPriceCents === null || !b.rules.lines) return null;
-  const listCents = quotaTotal(b.rules.lines);
+  const sum = quotaTotal(b.rules.lines);
+  const listCents = packageListCents(sum, b.serviceFeeBp);
   const billedCount = Math.max(b.expectedCount, b.minCount ?? 0);
   return {
     listCents,
+    feeCents: listCents - sum,
     dealCents: b.dealPriceCents,
     saveCents: Math.max(0, listCents - b.dealPriceCents),
     rateText: discountRateText(b.dealPriceCents, listCents),
@@ -332,7 +358,20 @@ export interface ConfirmationSheet {
 export function confirmationSheet(
   b: Pick<
     GroupBookingSummary,
-    'bookingNo' | 'businessDate' | 'teamName' | 'leaderName' | 'leaderPhone' | 'expectedCount' | 'packageName' | 'payMode' | 'rules' | 'dealPriceCents' | 'minCount' | 'extras' | 'specialRequirements'
+    | 'bookingNo'
+    | 'businessDate'
+    | 'teamName'
+    | 'leaderName'
+    | 'leaderPhone'
+    | 'expectedCount'
+    | 'packageName'
+    | 'payMode'
+    | 'rules'
+    | 'dealPriceCents'
+    | 'minCount'
+    | 'extras'
+    | 'specialRequirements'
+    | 'serviceFeeBp'
   >,
   o: { storeName: string; operatorName: string; generatedAt: string },
 ): ConfirmationSheet {
@@ -346,7 +385,8 @@ export function confirmationSheet(
   ];
   if (b.rules.lines?.length) rows.push({ label: '每人含', value: quotaText(b.rules.lines) });
   if (q) {
-    rows.push({ label: '每人门市价', value: formatYuan(q.listCents) });
+    // 店主 2026-12-13：门市价含服务费，与含服务费的成交价一起比
+    rows.push({ label: '每人门市价', value: `${formatYuan(q.listCents)}${q.feeCents > 0 ? '（含服务费）' : ''}` });
     rows.push({ label: '每人成交价', value: `${formatYuan(q.dealCents)}${q.saveCents > 0 ? `（每人省 ${formatYuan(q.saveCents)}${q.rateText ? `，${q.rateText}` : ''}）` : ''}`, strong: true });
   }
   rows.push({ label: '人数', value: `预计 ${b.expectedCount} 人${b.minCount !== null && q ? ` · 保底 ${b.minCount} 人` : ''}` });
@@ -558,8 +598,10 @@ export interface VisitTeamCard {
   packageName: string | null;
   /** 套餐的说明（套餐里写的） */
   packageNote: string;
-  /** 套餐每人参考价（分；只给报价参考，结账照单算）；清单套餐是这张预订记下的清单合计（门市价） */
+  /** 套餐每人参考价（分；只给报价参考，结账照单算）；清单套餐是这张预订记下的清单合计（门市价另加服务费，见 serviceFeeBp） */
   perPersonPriceCents: number | null;
+  /** 前台规则的服务费比例（万分之几，店主 2026-12-13）：清单套餐的门市价 = 清单合计 + 服务费。升级前的服务端没有，当 0 */
+  serviceFeeBp?: number;
   /** 这张预订的每人成交价（分，店主 2026-12-11）；没选清单套餐、升级前的服务端为 null */
   dealPriceCents?: number | null;
   /** 保底人数（店主 2026-12-11）；没设、升级前的服务端为 null */

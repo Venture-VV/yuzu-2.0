@@ -212,16 +212,16 @@ export async function applyAutoRoundOff(
   return lineId;
 }
 
-/** 结账单上「单项折扣」那一笔的备注（含自动抹零、团队套餐抵扣时写明各多少） */
-export function lineDiscountRef(lines: number, roundOff: number, deal = 0): string {
-  const parts = [roundOff > 0 ? `自动抹零 ${formatYuan(roundOff)}` : '', deal > 0 ? `团队套餐抵 ${formatYuan(deal)}` : ''].filter(Boolean);
+/** 结账单上「单项折扣」那一笔的备注（含自动抹零、团队套餐抵扣、按摩礼遇时写明各多少） */
+export function lineDiscountRef(lines: number, roundOff: number, deal = 0, gift = 0): string {
+  const parts = [roundOff > 0 ? `自动抹零 ${formatYuan(roundOff)}` : '', deal > 0 ? `团队套餐抵 ${formatYuan(deal)}` : '', gift > 0 ? `按摩礼遇 ${formatYuan(gift)}` : ''].filter(Boolean);
   if (parts.length === 0) return `单项打折 ${lines} 行`;
   return (lines > 0 ? `单项打折 ${lines} 行，含${parts.join('、')}` : parts.join('、')).slice(0, 64);
 }
 
 /**
  * 反结账（账单已恢复在店、已锁）：这张结账单挂的服务费、随票餐费、随票娱乐费、团队套餐、保底差额那几行作废（下次结账按届时重算），
- * 记的自动抹零、团队套餐抵扣撤下（那一行回到原价）
+ * 记的自动抹零、团队套餐抵扣、按摩礼遇撤下（那一行回到原价）
  */
 export async function voidCheckoutCharges(tx: Tx, a: { clientKey: string; billIds: number[]; voidText: string; staffId: number; at: Date }): Promise<void> {
   const fees = await tx<{ id: number; billId: number; amount: number }[]>`
@@ -236,6 +236,6 @@ export async function voidCheckoutCharges(tx: Tx, a: { clientKey: string; billId
   }
   await tx`
     UPDATE bill_line_discounts SET status = 'revoked', revoked_by = ${a.staffId}, revoked_at = ${a.at},
-           revoke_reason = CASE rule WHEN 'round_off' THEN '反结账，自动抹零撤下' ELSE '反结账，团队套餐抵扣撤下' END
-    WHERE bill_id IN ${tx(a.billIds)} AND status = 'active' AND tier = 'auto' AND rule IN ('round_off', 'group_package')`;
+           revoke_reason = CASE rule WHEN 'round_off' THEN '反结账，自动抹零撤下' WHEN 'massage_gift' THEN '反结账，按摩礼遇撤下' ELSE '反结账，团队套餐抵扣撤下' END
+    WHERE bill_id IN ${tx(a.billIds)} AND status = 'active' AND tier = 'auto' AND rule IN ('round_off', 'group_package', 'massage_gift')`;
 }

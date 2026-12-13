@@ -16,7 +16,7 @@ import { CALL_TYPE_LABELS } from '@shared/technicians';
 import { CLEAN_MODE_LABELS, CREDIT_KIND_LABELS, creditText, vipText } from '@shared/room-center-1211';
 import { cn, formatDateTime, formatTime } from '../../lib/utils';
 import { Money } from '../../components/Money';
-import { Badge, Kbd, Notice } from '../../components/ui';
+import { Badge, Button, Kbd, Notice } from '../../components/ui';
 import { GuestNoteStrip } from '../frontdesk/guest';
 import { NightPick } from './NightPick';
 import { NightSlipLine } from './NightSlip';
@@ -194,6 +194,7 @@ export function RoomDetailBox({
   overnightBusy = false,
   onNightSlip,
   orderActs,
+  primary,
   children,
 }: {
   room: Room;
@@ -210,6 +211,11 @@ export function RoomDetailBox({
    */
   orderActs?: { move: (x: GuestSession) => void; swap: (x: GuestSession) => void; change: (x: GuestSession) => void; swapLeft: (x: GuestSession) => number };
   acts: { key: string; name: string; on: boolean; why?: string; run?: () => void }[];
+  /**
+   * 进化线 S2 第 2 条（待确认的默认做法，`docs/PENDING_DECISIONS.md`「进化线 S2」）：空闲客房的主操作做成一个大按钮，
+   * D3 Pro 用手点的人不用先知道「选中后按回车」。点它和回车走同一个函数（mainAct），不另写入住
+   */
+  primary?: { label: string; run: () => void; disabled?: boolean; testId: string };
   showMoney: boolean;
   /** 能不能去预约看板（「预约派对房、客房」权限 booking.manage，照旧版房间详情） */
   canBook: boolean;
@@ -394,6 +400,12 @@ export function RoomDetailBox({
           </li>
         )}
       </ul>
+      {primary && (
+        <Button variant="primary" size="lg" className="mt-2.5 h-12 w-full gap-2 text-[15px]" onClick={primary.run} disabled={primary.disabled} data-testid={primary.testId}>
+          {primary.label}
+          <Kbd className="shrink-0">Enter</Kbd>
+        </Button>
+      )}
       <div className="mt-2 flex flex-wrap gap-1.5" data-testid="room-acts">
         {acts.map((a) => (
           <button

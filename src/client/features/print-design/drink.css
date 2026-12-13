@@ -1,0 +1,144 @@
+.tp-public {
+  background: #f2f1ec;
+  height: 100dvh;
+  overflow: auto;
+  color: #233b31;
+}
+.tp-drink {
+  box-sizing: border-box;
+  max-width: 480px;
+  min-height: 100%;
+  margin: auto;
+  background: white;
+  color: #24392f;
+  font:
+    15px/1.7 system-ui,
+    sans-serif;
+  padding: 26px 22px;
+  overflow-wrap: anywhere;
+}
+.tp-drink header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  letter-spacing: 0.14em;
+  font-size: 12px;
+}
+.tp-drink header svg {
+  margin: 0 !important;
+}
+.tp-drink h1 {
+  font-size: 29px;
+  letter-spacing: 0.06em;
+  font-weight: 650;
+  margin: 24px 0 0;
+}
+.tp-drink p,
+.tp-drink footer {
+  color: #657469;
+  font-size: 14px;
+  margin: 5px 0;
+}
+.tp-picture[data-tone='coffee'] {
+  --cup-top: #cd9463;
+  --cup-body: #713e23;
+  --cup-accent: #482a1e;
+}
+.tp-picture[data-tone='fruit'] {
+  --cup-top: #ffc6aa;
+  --cup-body: #ec8660;
+  --cup-accent: #a94030;
+}
+.tp-picture[data-tone='tea'] {
+  --cup-top: #eff1be;
+  --cup-body: #b7c887;
+  --cup-accent: #486447;
+}
+.tp-picture {
+  --cup-top: #fffdf2;
+  --cup-body: #eddaa8;
+  --cup-accent: #947151;
+  --cup-shadow: #201812;
+  --cup-straw: #40574b;
+  --cup-outline: #403932;
+  position: relative;
+  background: #faf8f1;
+  border-radius: 50% 50% 14px 14px;
+  margin: 24px 0;
+  padding: 15px 0;
+}
+.tp-picture svg {
+  width: 100%;
+  display: block;
+}
+.tp-drink .tp-pointer {
+  position: absolute;
+  width: 25%;
+  font-size: 13px;
+  text-align: center;
+  text-decoration: none;
+  border-bottom: 1px dashed #81927d;
+  padding: 4px 0;
+}
+.tp-p0 {
+  top: 22%;
+  left: 3%;
+}
+.tp-p1 {
+  top: 46%;
+  right: 3%;
+}
+.tp-p2 {
+  top: 64%;
+  left: 5%;
+}
+.tp-drink section {
+  border-top: 1px solid #e5e6dd;
+  padding: 17px 0;
+}
+.tp-drink h2 {
+  font-size: 17px;
+  font-weight: 650;
+  margin: 0 0 8px;
+}
+.tp-drink summary {
+  cursor: pointer;
+  list-style: none;
+  padding: 6px 0;
+}
+.tp-drink summary:after {
+  content: '＋';
+  float: right;
+}
+.tp-drink details[open] summary:after {
+  content: '−';
+}
+.tp-drink a {
+  color: #345a47;
+  text-decoration: underline;
+}
+.tp-numbers {
+  background: #f3f5ee;
+  padding: 15px 12px;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+  border-radius: 10px;
+  color: #617366;
+  font-size: 12px;
+}
+.tp-numbers strong {
+  display: block;
+  font-size: 18px;
+  color: #233b31;
+}
+.tp-drink .tp-numbers small {
+  display: inline;
+  font-size: 12px;
+}
+.tp-drink footer {
+  padding-top: 16px;
+  margin-top: 12px;
+  border-top: 1px solid #e5e6dd;
+  font-size: 12px;
+}

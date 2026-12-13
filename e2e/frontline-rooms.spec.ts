@@ -1204,6 +1204,10 @@ test.describe('前端线 · 房态（新版）· 8.3.23 第三批', () => {
       await typeEnter(page, HOTEL_NO);
       await expect(detail.locator('h2')).toContainText(HOTEL_NO);
       await expect(status).toHaveText('空闲');
+      // 进化线 S2 第 2 条：空闲客房右栏有「入住（回车）」大按钮（D3 Pro 用手点，热区不小于 44）
+      const go = page.getByTestId('room-checkin');
+      await expect(go).toContainText('入住（回车）');
+      expect((await go.boundingBox())!.height).toBeGreaterThanOrEqual(44);
 
       // R-19：ft 问改成什么（已打扫的：待打扫、维修…）；选待打扫写一句备注
       await typeEnter(page, 'ft');
@@ -1254,12 +1258,16 @@ test.describe('前端线 · 房态（新版）· 8.3.23 第三批', () => {
       await expect(page).not.toHaveURL(/booking=/);
       await typeEnter(page, HOTEL_NO);
       await expect(detail.locator('h2')).toContainText(HOTEL_NO);
-      await page.keyboard.press('Enter');
+      // 点「按预约入住（回车）」和回车走同一条路（mainAct）：一样问「按预约入住」
+      await expect(go).toContainText('按预约入住（回车）');
+      await go.click();
       await expect(ask).toContainText('按预约入住 · ');
+      await expect(go).toBeDisabled();
       await expect(ask).toContainText(`预约 ${booking.bookingNo}：手牌 ${tag} · 2 人`);
       await page.keyboard.press('Enter');
       await expect(recent).toContainText(`挂到手牌 ${tag}`);
       await expect(box).toHaveCount(0);
+      await expect(go).toHaveCount(0);
       expect((await getJson<BookingDetail>(page, `/api/bookings/${booking.id}`)).service?.kind).toBe('stay');
 
       // R-21：ls 客房详情：入住、房费、房态记录；按类别筛；近 30 天；换日子（看不懂的写原因）

@@ -51,7 +51,6 @@
     "src/client/features/admin/CouponsSection.tsx",
     "src/client/features/concierge/ReceiptExperience.tsx",
     "src/client/features/concierge/Workspace.tsx",
-    "src/client/features/emenu/EmenuAdminSection.tsx",
     "src/client/features/emenu/EmenuPage.tsx",
     "src/client/features/inventory/DocFormPage.tsx",
     "src/server/modules/admin.ts",

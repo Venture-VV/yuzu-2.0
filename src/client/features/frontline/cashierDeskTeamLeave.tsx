@@ -375,9 +375,15 @@ export function useTeamLeave(o: { v: VisitDetail | null; askFor: AskFor; refresh
     return true;
   };
 
+  /** 分账还在取、或取失败了（断网、服务器出错）时按结账：再取一次、提示稍等——不退回按整张单收（Codex 审查 #490） */
+  const wait = (payIds: readonly number[]) => {
+    void qc.invalidateQueries({ queryKey: fk.teamLeavePlan(payIds) });
+    toast({ tone: 'info', title: '正在算团员自己付多少', body: '稍等一下再按；一直不出就看看网络' });
+  };
   return {
     start,
     pay,
+    wait,
     /** CX89：团员结账刚收完（结账区显示收了多少、牌收回了）；下一位、Esc 清掉 */
     done,
     clearDone: () => setDone(null),

@@ -55,3 +55,6 @@ export function goLabelOf(o: {
 export function cardDueOf(x: { amount: number; lineDiscount?: number }): number {
   return x.amount - (x.lineDiscount ?? 0);
 }
+
+/** 同 cardDueOf；这张不在核对里（还在取、没勾）为 null */
+export const cardDueOrNull = (x: { amount: number; lineDiscount?: number } | null | undefined): number | null => (x ? cardDueOf(x) : null);

@@ -22,6 +22,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Navigate, useNavigate, useSearchParams } from 'react-router';
+import { Search } from 'lucide-react';
 import { itemDurationText } from '@shared/catalog';
 import type { BookingDetail } from '@shared/bookings';
 import type { ClockroomBoard } from '@shared/clockroom';
@@ -73,6 +74,7 @@ import { RoomOrdersBox, useOrderVoid } from './roomDeskOrders';
 import { LooseClocksBar, useLooseClocks } from './roomDeskLoose';
 import { roomOrderTarget, useRoomOrderOutlets } from './roomOutlets';
 import { RoomCallAlerts } from './RoomCallAlerts';
+import { RoomRecordsDialog, type RecordsRoom } from './RoomRecordsPanel';
 import {
   askNote,
   askTag,
@@ -599,6 +601,8 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
   const panelOutlets = useRoomOrderOutlets();
   const [showHist, setShowHist] = useState(false);
   const [showOrders, setShowOrders] = useState(false);
+  // 记录查询的窗口（店主 2026-12-13，docs/CRM_ROOM_FLOW.md 第 48 节）：'all' 查全店（页头「记录查询」），一间房 = 只看那一间（选中房间点「房态记录」）
+  const [records, setRecords] = useState<RecordsRoom | 'all' | null>(null);
   useEffect(() => {
     setShowHist(false);
     setShowOrders(false);
@@ -764,8 +768,8 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
   /** 两个字母的命令 */
   const runCommand = async (cmd: RoomCommand) => {
     if (cmd === 'jl') return ops.records();
-    // 房态优化需求 9：排房、下单、提醒、清扫记录的查询与导出（另一页）
-    if (cmd === 'cx') return void navigate('/crm/room-records');
+    // 房态优化需求 9：排房、下单、提醒、清扫记录的查询与导出。店主 2026-12-13：不跳页，就地开窗口——选中了房间只看这一间，没选中查全店
+    if (cmd === 'cx') return void setRecords(sel ? { spaceId: sel.spaceId, name: roomName(sel), hotel: !!sel.hotel } : 'all');
     if (cmd === 'pm') {
       f.setView(f.view === 'map' ? 'cards' : 'map');
       return f.view === 'map' ? no('回到房间卡片') : no('平面图', '点图上的房间，右边看这间房；回车做选中这间的主操作；再输 pm 回到房间卡片');
@@ -1140,6 +1144,10 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
         <span className="text-[12.5px] text-ink-3">
           {session.storeName} · {session.staff.displayName}
         </span>
+        {/* 店主 2026-12-13：记录查询的入口常驻在页头，不用先选房间（排房、下单、提醒、清扫，全店查、能导出） */}
+        <Button size="sm" className="ml-auto" icon={<Search className="size-4" aria-hidden />} onClick={() => setRecords('all')} data-testid="room-records-open">
+          记录查询
+        </Button>
       </header>
       <main className="@container flex min-h-0 flex-1 flex-wrap content-start items-stretch gap-4 overflow-y-auto p-4 lg:flex-nowrap lg:overflow-hidden lg:p-6">
         {/* 左：房型页签、状态小块、房间卡片 */}
@@ -1290,6 +1298,11 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
                 now={now}
                 dispatchedAt={dispatchedAt}
                 acts={acts}
+                primary={
+                  sel.hotel && (sel.status === 'free' || sel.status === 'booked') && can('room.operate')
+                    ? { label: forBooking ? '按预约入住（回车）' : '入住（回车）', run: () => void mainAct(), disabled: !!kit.ask || hotel.ops.checkin.locked, testId: 'room-checkin' }
+                    : undefined
+                }
                 showMoney={showMoney}
                 canBook={can('booking.manage')}
                 onOvernight={canNight ? (g) => void toggleNight(sel, g) : undefined}
@@ -1330,6 +1343,8 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
       {orderVoid.dialog}
       {/* 房态优化需求 4、5：消费明细（输 xf） */}
       {d12.dialog}
+      {/* 记录查询的窗口：全店，或只看选中的这一间（输 cx / 点「房态记录」） */}
+      {records && <RoomRecordsDialog room={records === 'all' ? null : records} onAllRooms={() => setRecords('all')} onClose={() => setRecords(null)} />}
       {/* 底部：左输入框 + F 键，右「就地问一句」 */}
       <footer className="flex shrink-0 flex-wrap items-end gap-x-6 gap-y-3 border-t border-line bg-paper-2 px-4 pt-3 pb-4 lg:px-6" data-testid="room-bar">
         <div className="min-w-0 flex-1 basis-full lg:basis-[420px]">

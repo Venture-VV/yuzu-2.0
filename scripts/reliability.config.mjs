@@ -455,4 +455,16 @@ export const RELIABILITY = [
     check: '经营规则没定时内置模拟默认值并在页面上标「待确认」，同时记进 `docs/PENDING_DECISIONS.md`；店主的新决定先写进 `docs/PENDING_DECISIONS.md` 与 `docs/ROADMAP.md` 再开发。',
     source: 'AGENTS.md「阶段与门禁」「开发约定」',
   },
+  // ───────────── 页面：员工看到的列表 ─────────────
+  {
+    id: 'R41',
+    title: '列表只列在用的',
+    line: '主线',
+    paths: CLIENT,
+    added: [/显示已删除|showDeleted|deletedCount|已删除|已停用|已停售|onlyInactive/],
+    check:
+      '列表、下拉、搜索结果不列删除了的，也不算进「共几项」；不放「显示已删除」的勾，要恢复的放在列表最底下单独的窗口。停用、停售的默认不列，放进状态筛选里单独看。历史单据、报表照旧显示当时的名称。照 `docs/CONVENTIONS.md` 第 4 节「列表只列在用的」。',
+    source:
+      '店主 2026-12-13（`docs/PENDING_DECISIONS.md` LS6、LS13：「关于删除的菜品信息就不要再存在与列表内里，很多看着就会很杂」，价目表零点菜品里还列着已停用、名字叫「1」的条目）；docs/VERIFICATION.md 第 6 节台账 2026-12-13',
+  },
 ];

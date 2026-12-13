@@ -7,6 +7,8 @@
 //   · 提醒记录：按提醒时刻，全部状态（未到点 / 待处理 / 已完成 / 已取消）；
 //   · 清扫记录：按分配时刻，一键分配与手动指派，做到哪一步（清扫中 / 已完成 / 已改派 / 没打扫就结束）。
 // 只读。日期是门店时区的自然日，一次最多 31 天、1000 行。
+// 店主 2026-12-13（docs/CRM_ROOM_FLOW.md 第 48 节）：带上 space（空间编号）只查这一间房——房态页选中房间点「房态记录」用；
+//   按编号比，不按房号「包含」（查 S50 不会带出 S501）；只看一间房时 kind=all 四类合在一起按时间倒排，每行带类别。
 
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
@@ -18,8 +20,10 @@ import {
   MAX_RECORD_DAYS,
   MAX_RECORD_ROWS,
   REMINDER_STATUS_LABELS,
+  ROOM_RECORD_ALL,
   ROOM_RECORD_KIND_LABELS,
   ROOM_RECORD_KINDS,
+  ROOM_RECORD_SHORT_LABELS,
   recordMatches,
   type CleanTaskStatus,
   type RoomRecordKind,
@@ -37,14 +41,18 @@ import { dateSchema, parse } from '../lib/validate';
 import { eventText } from './room-center';
 import { remindersBetween } from './room-reminders';
 
-export const RecordsQuery = z.object({
-  kind: z.enum(ROOM_RECORD_KINDS, '请选查哪一种记录'),
-  from: dateSchema('开始日期'),
-  to: dateSchema('结束日期'),
-  room: z.string().trim().max(16).default(''),
-  tag: z.string().trim().max(16).default(''),
-  operator: z.string().trim().max(32).default(''),
-});
+export const RecordsQuery = z
+  .object({
+    kind: z.enum([...ROOM_RECORD_KINDS, ROOM_RECORD_ALL], '请选查哪一种记录'),
+    from: dateSchema('开始日期'),
+    to: dateSchema('结束日期'),
+    room: z.string().trim().max(16).default(''),
+    tag: z.string().trim().max(16).default(''),
+    operator: z.string().trim().max(32).default(''),
+    /** 只看这一间房（空间编号） */
+    space: z.coerce.number('房间编号不正确').int('房间编号不正确').positive('房间编号不正确').optional(),
+  })
+  .refine((q) => q.kind !== ROOM_RECORD_ALL || q.space !== undefined, { path: ['kind'], message: '四类合在一起只能看一间房：全店请分开查排房、下单、提醒、清扫' });
 
 const ARRANGE_KINDS: readonly RoomEventKind[] = ['register', 'move_out', 'move_in', 'checkout', 'merge', 'unmerge', 'revoke', 'assign', 'amend'];
 const ORDER_KINDS: readonly RoomEventKind[] = ['register', 'extend', 'add_item', 'goods', 'backfill', 'room_fee', 'queue', 'credit'];
@@ -94,12 +102,22 @@ function eventAction(kind: RoomEventKind, d: Record<string, unknown>): string {
   return label;
 }
 
-async function eventRows(db: Db, kinds: readonly RoomEventKind[], from: string, to: string, tz: string, limit: number): Promise<RoomRecordRow[]> {
+/** 查哪一段、哪一间：space 为 null 是全店 */
+interface Range {
+  from: string;
+  to: string;
+  tz: string;
+  space: number | null;
+  limit: number;
+}
+
+async function eventRows(db: Db, as: RoomRecordKind, kinds: readonly RoomEventKind[], { from, to, tz, space, limit }: Range): Promise<RoomRecordRow[]> {
   const events = await db<{ id: number; kind: RoomEventKind; detail: Record<string, unknown> | null; createdAt: Date; room: string; operator: string; username: string }[]>`
     SELECT e.id, e.kind, e.detail, e.created_at, coalesce(sp.bed_no, sp.code) AS room, st.display_name AS operator, st.username
     FROM space_room_events e JOIN spaces sp ON sp.id = e.space_id JOIN staff st ON st.id = e.staff_id
     WHERE e.store_id = ${currentStoreId()} AND e.kind IN ${db(kinds as RoomEventKind[])}
       AND e.created_at >= (${from}::date)::timestamp AT TIME ZONE ${tz} AND e.created_at < ((${to}::date) + 1)::timestamp AT TIME ZONE ${tz}
+      AND (${space}::bigint IS NULL OR e.space_id = ${space}::bigint)
     ORDER BY e.created_at DESC, e.id DESC LIMIT ${limit}`;
   return events.map((e) => {
     const d = e.detail ?? {};
@@ -112,7 +130,9 @@ async function eventRows(db: Db, kinds: readonly RoomEventKind[], from: string, 
     if (d.vip) detail.push({ label: 'VIP 队列', value: typeof d.vipLevel === 'number' && d.vipLevel > 0 ? `是（L${d.vipLevel}）` : '是' });
     if (d.autoRoom) detail.push({ label: '排房方式', value: '自动排房（系统推荐的房间）' });
     return {
-      key: `e${e.id}`,
+      // 登记既是排房也是下单：四类合在一起时两行各有各的 key
+      key: `e${e.id}${as === 'order' ? 'o' : ''}`,
+      kind: as,
       at: new Date(e.createdAt).toISOString(),
       action: eventAction(e.kind, d),
       room: e.room,
@@ -153,18 +173,22 @@ export function lineOpText(action: LineOpAction, d: Record<string, unknown>): { 
   };
 }
 
-async function lineOpRows(db: Db, from: string, to: string, limit: number): Promise<RoomRecordRow[]> {
+async function lineOpRows(db: Db, { from, to, space, limit }: Range): Promise<RoomRecordRow[]> {
+  // 记在哪间房：调整那一刻客人登记着的那一间（reg）；只看一间房时按这一间的空间编号比
   const rows = await db<{ id: number; action: LineOpAction; detail: Record<string, unknown> | null; createdAt: Date; operator: string | null; tag: string; room: string | null }[]>`
-    SELECT a.id, a.action, a.detail, a.created_at, st.display_name AS operator, t.code AS tag,
-           (SELECT coalesce(sp.bed_no, sp.code) FROM room_registrations r JOIN spaces sp ON sp.id = r.space_id
-            WHERE r.visit_id = v.id ORDER BY (r.opened_at <= a.created_at) DESC, r.opened_at DESC, r.id DESC LIMIT 1) AS room
+    SELECT a.id, a.action, a.detail, a.created_at, st.display_name AS operator, t.code AS tag, reg.room
     FROM audit_logs a
     JOIN visits v ON v.id::text = a.target_id
     JOIN hand_tags t ON t.id = v.tag_id
     LEFT JOIN staff st ON st.id = a.staff_id
+    LEFT JOIN LATERAL (
+      SELECT coalesce(sp.bed_no, sp.code) AS room, r.space_id FROM room_registrations r JOIN spaces sp ON sp.id = r.space_id
+      WHERE r.visit_id = v.id ORDER BY (r.opened_at <= a.created_at) DESC, r.opened_at DESC, r.id DESC LIMIT 1
+    ) reg ON true
     WHERE a.store_id = ${currentStoreId()} AND a.target_type = 'visit' AND a.action IN ${db(LINE_OP_ACTIONS as unknown as string[])}
       AND a.business_date BETWEEN ${from}::date AND ${to}::date
       AND EXISTS (SELECT 1 FROM room_registrations r WHERE r.visit_id = v.id)
+      AND (${space}::bigint IS NULL OR reg.space_id = ${space}::bigint)
     ORDER BY a.created_at DESC, a.id DESC LIMIT ${limit}`;
   return rows.map((a) => {
     const d = a.detail ?? {};
@@ -173,6 +197,7 @@ async function lineOpRows(db: Db, from: string, to: string, limit: number): Prom
     const approver = str(d.approverName);
     return {
       key: `a${a.id}`,
+      kind: 'order' as const,
       at: new Date(a.createdAt).toISOString(),
       action,
       room: a.room ?? '',
@@ -185,13 +210,14 @@ async function lineOpRows(db: Db, from: string, to: string, limit: number): Prom
   });
 }
 
-async function remindRows(db: Db, from: string, to: string, tz: string, limit: number): Promise<RoomRecordRow[]> {
+async function remindRows(db: Db, { from, to, tz, space, limit }: Range): Promise<RoomRecordRow[]> {
   const [range] = await db<{ fromAt: Date; toAt: Date }[]>`
     SELECT (${from}::date)::timestamp AT TIME ZONE ${tz} AS from_at, ((${to}::date) + 1)::timestamp AT TIME ZONE ${tz} AS to_at`;
-  const list = await remindersBetween(db, range!.fromAt, range!.toAt, limit);
+  const list = (await remindersBetween(db, range!.fromAt, range!.toAt, limit)).filter((r) => space === null || r.spaceId === space);
   const hm = (iso: string) => new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false, timeZone: tz }).format(new Date(iso));
   return list.map((r) => ({
     key: `r${r.id}`,
+    kind: 'remind' as const,
     at: r.remindAt,
     action: r.content,
     room: r.room,
@@ -208,7 +234,7 @@ async function remindRows(db: Db, from: string, to: string, tz: string, limit: n
   }));
 }
 
-async function cleanRows(db: Db, from: string, to: string, tz: string, limit: number): Promise<RoomRecordRow[]> {
+async function cleanRows(db: Db, { from, to, tz, space, limit }: Range): Promise<RoomRecordRow[]> {
   const rows = await db<
     {
       id: number;
@@ -228,12 +254,14 @@ async function cleanRows(db: Db, from: string, to: string, tz: string, limit: nu
     FROM room_clean_tasks t JOIN spaces sp ON sp.id = t.space_id JOIN staff a ON a.id = t.assignee_id JOIN staff b ON b.id = t.assigned_by LEFT JOIN staff e ON e.id = t.ended_by
     WHERE t.store_id = ${currentStoreId()}
       AND t.assigned_at >= (${from}::date)::timestamp AT TIME ZONE ${tz} AND t.assigned_at < ((${to}::date) + 1)::timestamp AT TIME ZONE ${tz}
+      AND (${space}::bigint IS NULL OR t.space_id = ${space}::bigint)
     ORDER BY t.assigned_at DESC, t.id DESC LIMIT ${limit}`;
   const hm = (d: Date) => new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false, timeZone: tz }).format(new Date(d));
   return rows.map((t) => {
     const minutes = t.endedAt && t.status === 'done' ? Math.max(0, Math.round((new Date(t.endedAt).getTime() - new Date(t.assignedAt).getTime()) / 60_000)) : null;
     return {
       key: `c${t.id}`,
+      kind: 'clean' as const,
       at: new Date(t.assignedAt).toISOString(),
       action: CLEAN_MODE_LABELS[t.mode],
       room: t.room,
@@ -250,32 +278,54 @@ async function cleanRows(db: Db, from: string, to: string, tz: string, limit: nu
   });
 }
 
-/** 查一种记录（先按日期取、再按房间、手牌、操作人筛） */
+/** 新的在上；同一时刻的按 key 排，顺序固定 */
+const newestFirst = (rows: RoomRecordRow[]) => rows.sort((x, y) => new Date(y.at).getTime() - new Date(x.at).getTime() || y.key.localeCompare(x.key));
+
+/** 一类记录 */
+function kindRows(db: Db, kind: RoomRecordKind, range: Range): Promise<RoomRecordRow[]> {
+  if (kind === 'arrange') return eventRows(db, 'arrange', ARRANGE_KINDS, range);
+  if (kind === 'order') return Promise.all([eventRows(db, 'order', ORDER_KINDS, range), lineOpRows(db, range)]).then(([a, b]) => newestFirst([...a, ...b]).slice(0, range.limit));
+  return kind === 'remind' ? remindRows(db, range) : cleanRows(db, range);
+}
+
+/** 查一种记录（先按日期取、再按房间、手牌、操作人筛）；带 space 只查那一间房，这时 kind=all 四类合在一起 */
 export async function roomRecords(db: Db, deps: Pick<Deps, 'config'>, raw: unknown): Promise<RoomRecordsResult> {
   const q = parse(RecordsQuery, raw);
   rangeOf(q.from, q.to);
-  const tz = deps.config.timezone;
   // 多取一行看有没有超过上限；筛选在取出来以后做，所以多取一些（筛掉的不占名额）
   const take = MAX_RECORD_ROWS * 3 + 1;
-  const all = await (q.kind === 'arrange'
-    ? eventRows(db, ARRANGE_KINDS, q.from, q.to, tz, take)
-    : q.kind === 'order'
-      ? Promise.all([eventRows(db, ORDER_KINDS, q.from, q.to, tz, take), lineOpRows(db, q.from, q.to, take)]).then(([a, b]) =>
-          [...a, ...b].sort((x, y) => new Date(y.at).getTime() - new Date(x.at).getTime() || y.key.localeCompare(x.key)).slice(0, take),
-        )
-      : q.kind === 'remind'
-        ? remindRows(db, q.from, q.to, tz, take)
-        : cleanRows(db, q.from, q.to, tz, take));
+  const range: Range = { from: q.from, to: q.to, tz: deps.config.timezone, space: q.space ?? null, limit: take };
+  const all = q.kind === ROOM_RECORD_ALL ? newestFirst((await Promise.all(ROOM_RECORD_KINDS.map((k) => kindRows(db, k, range)))).flat()) : await kindRows(db, q.kind, range);
   const rows = all.filter((r) => recordMatches(r, q));
-  return { kind: q.kind, from: q.from, to: q.to, rows: rows.slice(0, MAX_RECORD_ROWS), truncated: rows.length > MAX_RECORD_ROWS || all.length >= take };
+  return { kind: q.kind, space: range.space, from: q.from, to: q.to, rows: rows.slice(0, MAX_RECORD_ROWS), truncated: rows.length > MAX_RECORD_ROWS || all.length >= take };
 }
 
 export function recordsCsv(r: RoomRecordsResult, tz: string): string {
   const at = (iso: string) => new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'short', hour12: false, timeZone: tz }).format(new Date(iso));
+  // 四类合在一起导出时多一列「类别」
+  const mixed = r.kind === ROOM_RECORD_ALL;
   return toCsv([
-    ['时间', '动作', '房间', '手牌', '操作人', '内容', '结果', '详情'],
-    ...r.rows.map((x) => [at(x.at), x.action, x.room, x.tags.join(' '), x.operator, x.text, x.result, x.detail.map((d) => `${d.label}：${d.value}`).join('；')]),
+    ['时间', ...(mixed ? ['类别'] : []), '动作', '房间', '手牌', '操作人', '内容', '结果', '详情'],
+    ...r.rows.map((x) => [
+      at(x.at),
+      ...(mixed ? [ROOM_RECORD_SHORT_LABELS[x.kind]] : []),
+      x.action,
+      x.room,
+      x.tags.join(' '),
+      x.operator,
+      x.text,
+      x.result,
+      x.detail.map((d) => `${d.label}：${d.value}`).join('；'),
+    ]),
   ]);
+}
+
+/** 导出的文件名：只看一间房的带上房号 */
+async function exportName(db: Db, r: RoomRecordsResult): Promise<string> {
+  const what = r.kind === ROOM_RECORD_ALL ? '房态记录' : ROOM_RECORD_KIND_LABELS[r.kind];
+  if (r.space === null) return `${what}-${r.from}至${r.to}.csv`;
+  const [sp] = await db<{ room: string }[]>`SELECT coalesce(bed_no, code) AS room FROM spaces WHERE id = ${r.space} AND store_id = ${currentStoreId()}`;
+  return `${what}-${sp?.room ?? r.space}-${r.from}至${r.to}.csv`;
 }
 
 /** 路由：看得到房态中心客人的岗位（前台、钟房、客房）查与导出 */
@@ -288,9 +338,9 @@ export function registerRoomRecordRoutes(app: FastifyInstance, deps: Deps) {
       staffId: req.actor.id,
       action: 'export',
       targetType: 'room_records',
-      detail: { kind: 'room_records', recordKind: r.kind, from: r.from, to: r.to, rows: r.rows.length },
+      detail: { kind: 'room_records', recordKind: r.kind, ...(r.space !== null ? { spaceId: r.space } : {}), from: r.from, to: r.to, rows: r.rows.length },
       ip: req.ip,
     });
-    return csvReply(reply, `${ROOM_RECORD_KIND_LABELS[r.kind as RoomRecordKind]}-${r.from}至${r.to}.csv`, recordsCsv(r, deps.config.timezone));
+    return csvReply(reply, await exportName(deps.sql, r), recordsCsv(r, deps.config.timezone));
   });
 }

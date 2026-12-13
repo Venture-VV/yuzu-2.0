@@ -55,6 +55,7 @@ export const CLIENT_ERROR_CODES = {
   // ── 导入 ──
   IMPORT_REPEAT: '这份文件已经导入过',
   IMPORT_STALE: '文件与预览时的不一样，要重新预览',
+  IMPORT_KIND_TABLES: '空间台账导入选的是《桌台列表》：桌台在「餐饮 → 桌台」的批量导入里导（店主 2026-12-13，TZ16），页面给一个去那里的链接',
   // ── 业务上不能继续、要员工换个做法 ──
   ALREADY_UNBOUND: '这个微信已经解绑了',
   ALREADY_VOIDED: '这项已作废过',

@@ -185,11 +185,14 @@ test.describe('价目表录入 第三批：编辑与校验', () => {
     await expect(root.getByTestId('price-catalog-entry-notice')).toContainText('已新增「茱莉蔻 柑橘护理」');
     await expect(row('柑橘护理')).toHaveCount(2);
 
-    // 停用：写原因；停用不删除，标「已停用」
+    // 停用：写原因；停用不删除。列表只列在用的（LS13，店主 2026-12-13）：停用的从列表拿掉，「只看 → 已停用」里有，标「已停用」
     await row('肩颈放松').getByTestId('price-entry-toggle').click();
     await page.getByTestId('price-entry-off-reason').fill('暂不做');
     await page.getByTestId('price-entry-off-confirm').click();
+    await expect(row('肩颈放松')).toHaveCount(0);
+    await root.getByTestId('price-catalog-only').selectOption('inactive');
     await expect(row('肩颈放松')).toContainText('已停用');
+    await root.getByTestId('price-catalog-only').selectOption('active');
 
     // 切换生效：合成的表只有几项，条数对不上，要写原因
     await root.getByTestId('price-catalog-activate').click();
@@ -198,6 +201,10 @@ test.describe('价目表录入 第三批：编辑与校验', () => {
     await page.getByTestId('price-catalog-activate-confirm').click();
     await expect(root.getByTestId('price-catalog-meta')).toContainText('切换生效');
     await expect(root.getByTestId('price-catalog-activate')).toHaveCount(0);
+    // 菜品理顺第 3b 批（LS1）：生效中的零点菜品只在菜品管理改——行上只有「去菜品管理」，没有「改」「停用」；按摩照旧能改
+    await expect(row('蚝皇扣鲍鱼').getByTestId('price-entry-dishes')).toBeVisible();
+    await expect(row('蚝皇扣鲍鱼').getByTestId('price-entry-edit')).toHaveCount(0);
+    await expect(row('古法中式').getByTestId('price-entry-edit')).toBeVisible();
 
     // 再导一份、切换：刚才那份成了上一版；整体回滚回到它（改过的价还在）
     await importDraft(root);

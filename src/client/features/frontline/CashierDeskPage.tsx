@@ -36,7 +36,7 @@ import { openPrebill } from '../frontdesk/hotkeys';
 import { cashChange, useCashRules, usePayRows } from '../frontdesk/payments';
 import { pendingFor, useFrontdeskOp, useFrontdeskPending } from '../frontdesk/pending';
 import { composing } from '../../lib/keymap';
-import { fk, useBoard, useCheckout, useCheckoutPreview, useCheckouts, useRefreshFrontdesk, useServerNow, useTicketTypes, useVisit } from '../frontdesk/queries';
+import { useBoard, useCheckout, useCheckoutPreview, useCheckouts, useRefreshFrontdesk, useServerNow, useTicketTypes, useVisit } from '../frontdesk/queries';
 import { useBusinessToday } from '../../lib/revenue';
 import { curLineOf, type LineOp } from './CashierLineOps';
 import { cashierDeskCommands, deskBlockOf, deskLeavePay, useCashierDeskPayKeys, useCashierDeskScan, usePayDueGuard, useSeedPresets } from './cashierDeskActions';
@@ -45,7 +45,7 @@ import { CashierDeskCheckout, CashierDeskCommandBar } from './CashierDeskFooter'
 import { CMDS, countCardOf, LOCKED_CMDS, giftMemberOf, itemDirect, lookupInfoOf, payMethodsOf, TICKET_GUARD, TICKET_LINE, type Ask, type Mate, type MidTab, type PayStep } from './cashierDeskModel';
 import { CashierDeskReceipt, CashierDeskTeam, useRiskOf } from './CashierDeskSide';
 import { chooseAll, choiceOf, payRoute, remainingAfter, ticksOf, useAnchoredTeam, useMateChoices, useMateTicks, useScannedTags, type MateChoice } from './cashierDeskTeam';
-import { cardDueOf } from './cashierDeskGoLabel';
+import { cardDueOrNull } from './cashierDeskGoLabel';
 import { cashReturnsOf, checkoutInvoice, stayQuoteKey, useStays } from './cashierDeskStay';
 import { notifyOverPaid, payByNote, rechargeNeedOf, serviceFeeView, stagedCharges, walletLeftOf, walletPick } from './cashierDeskPay';
 import { CashierDeskWalletDialogs, TopUpButton, useStalePayRefresh, type NewCard } from './cashierDeskWallet';
@@ -124,6 +124,8 @@ export function CashierDeskPage() {
   const navigate = useNavigate();
   /** 次卡：权益里选的每张卡这次抵几次（柚子的规矩：用了次卡就不打会员折扣、不能再用券和整单减免） */
   const [cardUses, setCardUses] = useState<{ key: string; uses: Record<number, number> }>({ key: '', uses: {} });
+  // 按摩礼遇（店主 2026-12-13 AY7）：收银员点了「不用按摩礼遇」（这一组这一次；换一组重来）——按摩要用次卡、券抵时点
+  const [giftOffFor, setGiftOffFor] = useState('');
   /** 速查：敲的牌号不在店里时，看这张牌现在怎样（空着、锁着、今天结过哪几单） */
   const [lookup, setLookup] = useState<string | null>(null);
   /** 左栏在店手牌只看有风险的（在店太久、外出中、有异常待办、挂账多） */
@@ -189,10 +191,11 @@ export function CashierDeskPage() {
   const skipIds = useMemo(() => mates.filter((m) => !payIds.includes(m.visitId)).map((m) => m.visitId), [mates, payIds]);
   // 左栏每张手牌的金额也按此刻计价（含门票）；有没勾的手牌时另取一次全组的
   const allIds = useMemo(() => mates.map((m) => m.visitId), [mates]);
-  const allPreview = useCheckoutPreview(allIds, skipIds.length > 0 && allIds.length > 0 && !result, backfill.request?.at);
+  const giftOff = giftOffFor !== '' && giftOffFor === teamKey;
+  const allPreview = useCheckoutPreview(allIds, skipIds.length > 0 && allIds.length > 0 && !result, backfill.request?.at, giftOff);
 
   // 小票：勾选的手牌按此刻计价（和柚子结账用同一个核对接口）
-  const preview = useCheckoutPreview(payIds, payIds.length > 0 && !result, backfill.request?.at);
+  const preview = useCheckoutPreview(payIds, payIds.length > 0 && !result, backfill.request?.at, giftOff);
   const p = preview.data;
   const needsTicket = p?.visits.some((x) => x.needsTicket) ?? false;
   const total = p && !needsTicket ? p.totalAmount : null;
@@ -218,10 +221,7 @@ export function CashierDeskPage() {
   /** 押金比应收还多：多出来的结账时当面退给客人 */
   const depositSurplus = dueShown === null ? 0 : Math.max(0, depositOffset - dueShown);
   const nowRow = (id: number) => (skipIds.length > 0 ? allPreview.data : p)?.visits.find((x) => x.visitId === id);
-  const nowAmount = (id: number): number | null => {
-    const x = nowRow(id);
-    return x ? cardDueOf(x) : null;
-  }; // 一张一个数（cashierDeskGoLabel.ts）
+  const nowAmount = (id: number): number | null => cardDueOrNull(nowRow(id)); // 一张一个数（cashierDeskGoLabel.ts）
   // CX12：买单不离场的几张此刻的全额，和离场的一起收
   const stays = useStays(stayIds, codeOf, open && !result);
 
@@ -311,10 +311,7 @@ export function CashierDeskPage() {
     if (!v) return toast({ tone: 'info', title: '先敲牌号打开一张手牌' });
     if (!open) return toast({ tone: 'info', title: `${v.tag.code} 已经结过账了` });
     if (block) return toast({ tone: 'error', title: block });
-    if (leave === 'loading') {
-      void qc.invalidateQueries({ queryKey: fk.teamLeavePlan(payIds) }); // 取失败了也是 loading：再按一次就重取（不退回按整张单收）
-      return toast({ tone: 'info', title: '正在算团员自己付多少', body: '稍等一下再按；一直不出就看看网络' }); // CX89：不先按全额收
-    }
+    if (leave === 'loading') return teamLeave.wait(payIds); // CX89：分账没取到不先按全额收，再取一次
     setSupplement(null);
     setLineOp(null);
     goTab('lines');
@@ -369,8 +366,7 @@ export function CashierDeskPage() {
       toast({ tone: 'error', title: `找零 ${formatYuan(change)}，比平时大很多`, body: '确认没把客人给的钱敲错，再按一次回车' });
       return;
     }
-    // CX89：团员结账收齐了办离场（一个操作编号，cashierDeskTeamLeave.tsx 的 pay）；结账区换成「收好了」那一块
-    if (leavePlan) return void ((await teamLeave.pay(leavePlan, pay.payments(), { change, overScan: pay.overScan, stays: stayIds.length })) && (setPaying(false), setPayText(''), setRemaining([])));
+    if (leavePlan) return void ((await teamLeave.pay(leavePlan, pay.payments(), { change, overScan: pay.overScan, stays: stayIds.length })) && (setPaying(false), setPayText(''), setRemaining([]))); // CX89：收齐了办离场（cashierDeskTeamLeave.tsx 的 pay）
     const tagCodes = p.visits.map((x) => x.tagCode);
     const payments = pay.payments();
     const changeNow = change;
@@ -403,6 +399,7 @@ export function CashierDeskPage() {
         payments,
         ...(pay.overScan > 0 ? { scanRefund: pay.overScan } : {}), // CX52：多扫的结账时原路退回（服务端核对同一个数）
         ...(p.lineDiscountAmount !== undefined ? { expectedLineDiscount: p.lineDiscountAmount } : {}),
+        ...(giftOff ? { massageGift: false } : {}), // AY7：点了「不用按摩礼遇」
         note: payByNote(payByMap, codeOf),
         ...(waitingNos.length ? { confirmUnstarted: waitingNos } : {}),
         ...(stayBody.length ? { stays: stayBody } : {}),
@@ -459,6 +456,7 @@ export function CashierDeskPage() {
     setExtra({ key: '', tags: [] });
     setPerk(null);
     setCardUses({ key: '', uses: {} });
+    setGiftOffFor('');
     select(next);
     if (next) setTab('lines');
     inputRef.current?.focus();
@@ -800,6 +798,7 @@ export function CashierDeskPage() {
     setPicks({ key: '', map: {} });
     setPerk(null);
     setCardUses({ key: '', uses: {} });
+    setGiftOffFor('');
     setLineId(null);
     setLineOp(null);
     setQ('');
@@ -1290,7 +1289,6 @@ export function CashierDeskPage() {
           toast={toast}
           can={can}
           refresh={refresh}
-          // 团员结完账、按「下一位」之前：这几张已离场，套餐的拦截不适用（原来这时冒出「现在还不能结」，看着像没结成）
           leaving={(!!leave && !paying) || !!teamLeave.done}
           tab={tab}
           goTab={goTab}
@@ -1381,6 +1379,8 @@ export function CashierDeskPage() {
           change={change}
           dueShown={dueShown}
           depositSurplus={depositSurplus}
+          giftOff={giftOff}
+          onGiftOff={(off) => setGiftOffFor(off ? teamKey : '')}
           stays={stays.lines}
           leave={leave}
         />

@@ -208,7 +208,7 @@ export function CashierDeskBill({
   setRoomDlg: (open: boolean) => void;
   /** 收银台改版 CX31：外出清单在中栏打开时盖住明细（关掉回到明细） */
   cover?: ReactNode;
-  /** CX82：只勾了团员、走团员离场：套餐的提醒不再写「现在还不能结」 */
+  /** CX82：只勾了团员、走团员离场：套餐的提醒不再写「现在还不能结」。团员结完账、按「下一位」之前也是（这几张已离场，原来这时冒出「现在还不能结」，看着像没结成） */
   leaving?: boolean;
 }) {
   const refundedDeposits = (v?.deposits ?? []).filter((d) => d.status === 'refunded');
@@ -448,7 +448,12 @@ export function CashierDeskBill({
                   coupons={{
                     options: p?.storeCoupons ?? [],
                     check: async (code) => {
-                      const r = await api.post<{ found: boolean; option?: CheckoutCouponOption }>('/api/frontdesk/checkout-coupon', { visitIds, code });
+                      const r = await api.post<{ found: boolean; option?: CheckoutCouponOption }>('/api/frontdesk/checkout-coupon', {
+                        visitIds,
+                        code,
+                        // AY7：点了「不用按摩礼遇」时减过礼遇的门票才能用券
+                        ...(p?.massageGift?.off ? { massageGift: false } : {}),
+                      });
                       return r.found ? r.option! : null;
                     },
                   }}

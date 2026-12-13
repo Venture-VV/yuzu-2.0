@@ -11,6 +11,7 @@ import {
   isPositionKey,
   LINED_DEPARTMENTS,
   ORG_DEPARTMENTS,
+  OWNER_GRANTS,
   PERMISSION_COLUMN,
   POSITIONS,
   positionDefaults,
@@ -25,6 +26,8 @@ import {
 } from '../src/shared/positions';
 
 const columnsOf = (perms: readonly Permission[]) => new Set(perms.map((p) => PERMISSION_COLUMN[p]));
+/** 去掉店主点名给的例外（OWNER_GRANTS）：表 3 逐列的核对只看表里的 */
+const withoutOwnerGrants = (key: PositionKey, perms: readonly Permission[]) => perms.filter((p) => !(OWNER_GRANTS[key as keyof typeof OWNER_GRANTS] ?? []).includes(p));
 
 describe('组织架构（表 1）', () => {
   it('总裁、总经办与十三个部门；大客户部新增；保安部、技术支持部 8.2.41 新增；客服部 2026-12-09 新增；每个部门下设负责人与员工', () => {
@@ -78,7 +81,8 @@ describe('权限模板（表 3 逐列）', () => {
     expect(positionDefaults('president', ALL_PERMISSIONS)).toEqual(ALL_PERMISSIONS);
     expect(positionDefaults('tech.staff', ALL_PERMISSIONS)).toEqual(ALL_PERMISSIONS);
     for (const pos of POSITIONS.filter((p) => !hasAllPermissions(p.key))) {
-      const perms = positionDefaults(pos.key, ALL_PERMISSIONS);
+      // 店主点名给的例外（OWNER_GRANTS，如导入菜品表）不算：只放过那里列的几项
+      const perms = withoutOwnerGrants(pos.key, positionDefaults(pos.key, ALL_PERMISSIONS));
       expect(columnsOf(perms).has('base'), pos.title).toBe(false);
       for (const l of LOCKED_PERMISSIONS) expect(perms, `${pos.title} ${l}`).not.toContain(l);
     }
@@ -86,7 +90,7 @@ describe('权限模板（表 3 逐列）', () => {
 
   it('岗位只拿表上打了 ✔ 的那几列里的权限', () => {
     for (const pos of POSITIONS.filter((p) => !hasAllPermissions(p.key))) {
-      const cols = columnsOf(positionDefaults(pos.key, ALL_PERMISSIONS));
+      const cols = columnsOf(withoutOwnerGrants(pos.key, positionDefaults(pos.key, ALL_PERMISSIONS)));
       for (const c of cols) expect(pos.columns, `${pos.title}：${c}`).toContain(c);
     }
   });
@@ -315,5 +319,16 @@ describe('老账号自己选岗（GW7，店主定方案 B：按原来的岗位�
     expect(keys('store_manager')).not.toContain('outreach.staff');
     expect(keys('owner')).toEqual([]);
     for (const r of ['clerk', 'duty_manager', 'store_manager', 'backoffice'] as const) expect(keys(r, ['approve', 'payable']), r).not.toContain('president');
+  });
+});
+
+describe('店主点名给的例外（OWNER_GRANTS）', () => {
+  it('导入菜品表：出品部负责人、总经办默认有，出品部员工与别的部门负责人没有（店主 2026-12-13 LS2）', () => {
+    expect(positionDefaults('kitchen.lead', ALL_PERMISSIONS)).toContain('dish.import');
+    expect(positionDefaults('gmo', ALL_PERMISSIONS)).toContain('dish.import');
+    expect(positionDefaults('kitchen.staff', ALL_PERMISSIONS)).not.toContain('dish.import');
+    expect(positionDefaults('dining.lead', ALL_PERMISSIONS)).not.toContain('dish.import');
+    // 例外只有这一项：别的「基础数据 / 价格配置」照旧没有
+    expect(Object.values(OWNER_GRANTS).flat()).toEqual(['dish.import', 'dish.import']);
   });
 });

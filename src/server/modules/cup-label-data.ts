@@ -8,6 +8,8 @@ import { diningSlotOf, type CupLabels, type DiningOutlet, type DiningOutletDef }
 import type { Db } from '../db';
 import { notFound } from '../lib/errors';
 import { currentStoreId } from '../lib/store-context';
+import { publishedPrints } from './print-design';
+import { drinkUrls } from './drink-cards';
 import { loadDiningOutlets } from './dining-v8139';
 
 interface CupRow {
@@ -21,6 +23,7 @@ interface CupRow {
   takeaway: boolean;
   tagCode: string | null;
   tableName: string | null;
+  deliverRoom: string;
   createdAt: Date;
   outlet: DiningOutlet | null;
 }
@@ -35,7 +38,7 @@ const outletOf = (
 async function cupRows(db: Db, orderNo: string, ids?: readonly number[]): Promise<CupRow[]> {
   if (ids && ids.length === 0) return [];
   const raw = await db<(Omit<CupRow, 'outlet'> & { itemOutlet: string | null; itemGroup: string | null; itemCategory: string | null; itemStation: string | null })[]>`
-    SELECT k.id AS kitchen_item_id, bl.id AS bill_line_id, bl.addon_of, k.item_id, bl.name, k.note, k.quantity, k.takeaway, h.code AS tag_code, dt.name AS table_name, k.created_at,
+    SELECT k.id AS kitchen_item_id, bl.id AS bill_line_id, bl.addon_of, k.item_id, bl.name, k.note, k.quantity, k.takeaway, h.code AS tag_code, dt.name AS table_name, k.deliver_room, k.created_at,
            si.dining_outlet AS item_outlet, si.dining_group AS item_group, si.category AS item_category, iss.name AS item_station
     FROM kitchen_items k JOIN bill_lines bl ON bl.id = k.bill_line_id
     LEFT JOIN service_items si ON si.id = k.item_id LEFT JOIN kitchen_stations iss ON iss.id = si.station_id
@@ -68,18 +71,26 @@ async function labelsOf(db: Db, orderNo: string, drinks: CupRow[]): Promise<CupL
     // 加料的份数是整行的（几杯一共加了几份）：能按杯平分的写每杯几份
     return `加${mine.map((a) => (a.quantity % r.quantity === 0 ? (a.quantity / r.quantity > 1 ? `${a.name}×${a.quantity / r.quantity}` : a.name) : `${a.name}（共 ${a.quantity} 份）`)).join('、')}`;
   };
-  const [p] = await db<{ pickupNo: number }[]>`SELECT pickup_no FROM pickup_tickets WHERE order_no = ${orderNo}`;
+  const [p] = await db<{ pickupNo: number }[]>`SELECT pickup_no FROM pickup_tickets WHERE order_no = ${orderNo} AND store_id = ${currentStoreId()}`;
   const total = drinks.reduce((n, r) => n + r.quantity, 0);
   const labels: CupLabels['labels'] = [];
+  const links = await drinkUrls(
+    db,
+    drinks.flatMap((drink) => (drink.itemId !== null && drink.outlet === 'water' ? [Number(drink.itemId)] : [])),
+  );
   for (const r of drinks) {
+    const drinkUrl = r.itemId !== null ? links.get(Number(r.itemId)) : undefined;
     const note = [r.takeaway ? '打包' : '', r.note, addonText(r)].filter(Boolean).join('，');
-    for (let i = 0; i < r.quantity; i += 1) labels.push({ name: r.name, note, seq: labels.length + 1 });
+    for (let i = 0; i < r.quantity; i += 1) labels.push({ name: r.name, note, ...(drinkUrl ? { drinkUrl } : {}), seq: labels.length + 1 });
   }
   const first = drinks[0]!;
+  const prints = await publishedPrints(db, ['compact', 'portrait']);
   return {
     orderNo,
+    ...(Object.keys(prints).length ? { prints } : {}),
     pickupNo: p ? Number(p.pickupNo) : null,
     where: first.tableName ? `桌 ${first.tableName}` : first.tagCode ? `手牌 ${first.tagCode}` : '',
+    ...(first.deliverRoom ? { deliverRoom: first.deliverRoom } : {}),
     createdAt: new Date(first.createdAt).toISOString(),
     total,
     labels,

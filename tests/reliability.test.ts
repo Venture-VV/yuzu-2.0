@@ -202,6 +202,10 @@ describe('清单里的触发条件（该命中的命中，不该命中的不命�
     ['R38', 'src/server/modules/frontdesk/overtime.ts', '  await forEachStore(deps.sql, async () => {', true],
     ['R38', 'src/server/modules/bonus.ts', 'export async function sweepExpiredBonus(deps: Deps, at: Date = new Date()): Promise<number> {', true],
     ['R38', 'src/server/modules/bonus.ts', '  const due = await dueMembers(deps);', false],
+    // 列表只列在用的：页面上新加「显示已删除」的勾、默认列出停用的
+    ['R41', 'src/client/features/admin/CatalogTab.tsx', '  const [showDeleted, setShowDeleted] = useState(false);', true],
+    ['R41', 'src/client/features/admin/PriceCatalogPane.tsx', '              {!e.active && <Badge>已停用</Badge>}', true],
+    ['R41', 'src/server/modules/catalog.ts', "  const showDeleted = q.all === '1';", false],
   ];
   it.each(cases)('%s %s：%s', (id, path, line, expected) => {
     expect(ids([plus(path, line)]).includes(id)).toBe(expected);

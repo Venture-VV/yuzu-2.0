@@ -2,6 +2,8 @@
 // 《汤崎宝安全品类价目表 1119》六张表录成一份价目表数据集。价格以分存整数；三种价格形态——双价（专业价 / 资深价）、
 // 单价、无价格（待定价或免费，空值不存 0、页面不显示「0 元」）；服务费按比例存。时长一律分钟。
 
+import type { DiningOutlet } from './dining';
+import { MEAL_PERIOD_KEYS, type MealPeriodKey } from './dining-meals';
 import type { LeisureSyncResult } from './leisure';
 
 /** 六张表（储值政策本次不录入，只记下那一句） */
@@ -51,9 +53,38 @@ export const MASSAGE_SECTION_COUNTS: Record<(typeof MASSAGE_SECTIONS)[number], n
   护理: 3,
 };
 
-/** 零点菜品的四个餐段（表里的分段标题 → 餐段）与项数（品牌部《厨房零点总表 1208》：一个餐段一张工作表） */
-export const DISH_SECTIONS = ['2楼零点', '早餐', '午餐', '晚餐'] as const;
-export const DISH_SECTION_COUNTS: Record<(typeof DISH_SECTIONS)[number], number> = { '2楼零点': 26, 早餐: 26, 午餐: 26, 晚餐: 28 };
+/**
+ * 零点菜品的几节（表里的分段标题 → 节）与项数（品牌部《厨房零点总表 1208》：一个餐段一张工作表）。
+ * 菜品理顺第 4 批（店主 2026-12-13 LS7）：多认「水吧」「果吧」两节（分段标题与早餐、午餐同样写），整节是那一处的、全天卖；这两节没有固定项数
+ */
+export const DISH_SECTIONS = ['2楼零点', '早餐', '午餐', '晚餐', '水吧', '果吧'] as const;
+export type DishSection = (typeof DISH_SECTIONS)[number];
+export const DISH_SECTION_COUNTS: Partial<Record<DishSection, number>> = { '2楼零点': 26, 早餐: 26, 午餐: 26, 晚餐: 28 };
+/** 每一节的菜在哪一处出品（菜品理顺第 4 批 LS7）：水吧、果吧两节是那一处的，别的是餐厅 */
+export const DISH_SECTION_OUTLETS: Record<DishSection, DiningOutlet> = { '2楼零点': 'restaurant', 早餐: 'restaurant', 午餐: 'restaurant', 晚餐: 'restaurant', 水吧: 'water', 果吧: 'fruit' };
+/** 价目表新建的菜按哪个餐段卖（菜品理顺第 4 批）：早餐、午餐、晚餐三节按那一餐；2 楼零点、水吧、果吧全天（null） */
+export const DISH_SECTION_PERIODS: Record<DishSection, MealPeriodKey | null> = { '2楼零点': null, 早餐: 'breakfast', 午餐: 'lunch', 晚餐: 'dinner', 水吧: null, 果吧: null };
+/** 餐厅的那几节（菜品管理新增餐厅的菜时选记进哪一节） */
+export const RESTAURANT_DISH_SECTIONS = DISH_SECTIONS.filter((s) => DISH_SECTION_OUTLETS[s] === 'restaurant');
+export const isDishSection = (v: unknown): v is DishSection => typeof v === 'string' && (DISH_SECTIONS as readonly string[]).includes(v);
+/** 零点菜品这一项在哪一处出品：水吧、果吧两节是那一处的，别的（含认不出的）是餐厅 */
+export const dishOutletOfSection = (section: string): DiningOutlet => (isDishSection(section) ? DISH_SECTION_OUTLETS[section] : 'restaurant');
+
+/**
+ * 以新表为准导入零点菜品时，新表里没写到的那几处（LS9：餐厅那几节算一处、水吧、果吧）照原来那份带过来，不动：
+ * 返回原来那份里要带过来的零点菜品（排在新表的后面，各节里的先后不变）。新表里一项零点菜品都没有时原来的全部带过来
+ */
+export function carriedDishEntries<T extends Pick<PriceCatalogEntry, 'sheet' | 'section' | 'sortOrder'>>(
+  base: readonly T[],
+  incoming: readonly Pick<PriceCatalogEntry, 'sheet' | 'section' | 'sortOrder'>[],
+): T[] {
+  const present = new Set(incoming.filter((e) => e.sheet === 'dish').map((e) => dishOutletOfSection(e.section)));
+  const last = Math.max(0, ...incoming.filter((e) => e.sheet === 'dish').map((e) => e.sortOrder));
+  return base
+    .filter((e) => e.sheet === 'dish' && !present.has(dishOutletOfSection(e.section)))
+    .sort((a, b) => a.sortOrder - b.sortOrder)
+    .map((e, i) => ({ ...e, sortOrder: last + i + 1 }));
+}
 
 export type PriceKind = 'ticket' | 'night_ticket' | 'meal_ticket' | 'service_fee' | 'play_pass' | 'entertainment' | 'room_type' | 'party_room' | 'dining_room' | 'dish' | 'massage';
 
@@ -185,6 +216,8 @@ export interface PriceImportPreview {
   imageRefs?: string[];
   /** 「只追加」导入（店主 2026-12-11）：对着哪一份追加、新加几项、原来已有（不动）的是哪几项；「以新表为准」时没有 */
   append?: { base: string | null; added: number; existing: string[] };
+  /** 以新表为准导零点菜品时的变更清单（菜品理顺第 4b 批）：新增、改价、停售、重新上架；只追加、表里没有零点菜品时没有 */
+  dishChanges?: PriceDishChange[];
 }
 
 /**
@@ -250,11 +283,19 @@ export function priceCounts(entries: Pick<PriceCatalogEntry, 'sheet' | 'kind' | 
       sheet === 'massage'
         ? MASSAGE_SECTIONS.map((s) => ({ name: s, expected: MASSAGE_SECTION_COUNTS[s], actual: mine.filter((e) => e.section === s).length }))
         : sheet === 'dish'
-          ? DISH_SECTIONS.map((s) => ({ name: s, expected: DISH_SECTION_COUNTS[s], actual: mine.filter((e) => e.section === s).length }))
+          ? DISH_SECTIONS.flatMap((s) => {
+              const actual = mine.filter((e) => e.section === s).length;
+              const expected = DISH_SECTION_COUNTS[s];
+              // 水吧、果吧两节（LS7）没有固定项数：有就列、照实际算，不算对不上
+              return expected === undefined ? (actual ? [{ name: s, expected: actual, actual }] : []) : [{ name: s, expected, actual }];
+            })
           : [];
-    return { sheet, name: PRICE_SHEET_NAMES[sheet], expected: PRICE_EXPECTED_COUNTS[sheet], actual: mine.length, parts };
+    // 不核对项数的那几节加到这张表的应有数里（不让「水吧、果吧写了几项」变成对不上）
+    const free = sheet === 'dish' ? mine.filter((e) => DISH_SECTION_COUNTS[e.section as DishSection] === undefined && isDishSection(e.section)).length : 0;
+    return { sheet, name: PRICE_SHEET_NAMES[sheet], expected: PRICE_EXPECTED_COUNTS[sheet] + free, actual: mine.length, parts };
   });
-  return { counts, total: { expected: PRICE_EXPECTED_TOTAL, actual: counts.reduce((n, c) => n + c.actual, 0) } };
+  const free = counts.reduce((n, c) => n + c.expected - PRICE_EXPECTED_COUNTS[c.sheet], 0);
+  return { counts, total: { expected: PRICE_EXPECTED_TOTAL + free, actual: counts.reduce((n, c) => n + c.actual, 0) } };
 }
 
 // ───────────────────────── 列表与搜索（第二批） ─────────────────────────
@@ -346,6 +387,62 @@ export function diffPriceCatalogs(draft: PriceCatalogEntry[], active: PriceCatal
   }
   for (const [key, e] of a) if (!d.has(key)) out.push({ key, change: 'removed', draft: null, active: e });
   return out;
+}
+
+/**
+ * 菜品表导入的变更清单（菜品理顺第 4b 批，LS2、LS9）：以新表为准导零点菜品时，对着原来那份（草稿，没有草稿就是生效中的）、
+ * 只看新表写到的那几处（餐厅那几节、水吧、果吧），列出新增、改价、停售（表里没有的，只停不删）、重新上架（原来停用了——多半是在菜品管理下架的——表里又写着卖）。
+ * 改名看作停一道、加一道（待确认）。名单上的就是切换生效以后菜品管理里会变的
+ */
+export interface PriceDishChange {
+  change: 'added' | 'price' | 'removed' | 'relisted';
+  name: string;
+  section: string;
+  category: string;
+  /** 新表的价（停售的没有） */
+  priceCents: number | null;
+  /** 原来的价（新增的没有） */
+  oldPriceCents: number | null;
+}
+export function dishImportChanges(base: PriceCatalogEntry[], incoming: PriceCatalogEntry[]): PriceDishChange[] {
+  const mine = incoming.filter((e) => e.sheet === 'dish');
+  if (!mine.length) return [];
+  const present = new Set(mine.map((e) => dishOutletOfSection(e.section)));
+  const old = base.filter((e) => e.sheet === 'dish' && present.has(dishOutletOfSection(e.section)));
+  const row = (change: PriceDishChange['change'], e: PriceCatalogEntry, was: PriceCatalogEntry | null, now: PriceCatalogEntry | null): PriceDishChange => ({
+    change,
+    name: e.name,
+    section: e.section,
+    category: e.category,
+    priceCents: now?.priceCents ?? null,
+    oldPriceCents: was?.priceCents ?? null,
+  });
+  // 同名同价写在几节里的是一道菜（第 4d 批 LS4）：一道菜只列一行；原来就有的菜多写在一节里不算新增，少写一节（别的节还在）不算停售
+  const liveTwins = (list: PriceCatalogEntry[]) => new Set(list.filter((e) => e.active).flatMap((e) => dishTwinKey(e) ?? []));
+  const oldTwins = liveTwins(old);
+  const newTwins = liveTwins(mine);
+  const seen = new Set<string>();
+  const once = (change: PriceDishChange['change'], e: PriceCatalogEntry) => {
+    const t = dishTwinKey(e);
+    if (t === null) return true;
+    if (seen.has(`${change}|${t}`)) return false;
+    seen.add(`${change}|${t}`);
+    return true;
+  };
+  const out: PriceDishChange[] = [];
+  for (const d of diffPriceCatalogs(mine, old)) {
+    if (d.change === 'added') {
+      const t = dishTwinKey(d.draft!);
+      if ((t === null || !oldTwins.has(t)) && once('added', d.draft!)) out.push(row('added', d.draft!, null, d.draft));
+    } else if (d.change === 'removed') {
+      const t = dishTwinKey(d.active!);
+      if (d.active!.active && (t === null || !newTwins.has(t)) && once('removed', d.active!)) out.push(row('removed', d.active!, d.active, null));
+    } else if (priceSignature(d.draft!) !== priceSignature(d.active!)) {
+      if (once('price', d.active!)) out.push(row('price', d.draft!, d.active, d.draft));
+    } else if (!d.active!.active && d.draft!.active && once('relisted', d.draft!)) out.push(row('relisted', d.draft!, d.active, d.draft));
+  }
+  const order = { added: 0, price: 1, relisted: 2, removed: 3 } as const;
+  return out.sort((a, b) => order[a.change] - order[b.change]);
 }
 
 // ───────────────────────── 编辑与校验（第三批） ─────────────────────────
@@ -518,6 +615,36 @@ export const priceNameNorm = (name: string) => name.replace(/\s+/g, '').toLowerC
 export const priceNameKey = (e: Pick<PriceCatalogEntry, 'sheet' | 'section' | 'category' | 'name'>) => `${e.sheet}|${e.section}|${e.category}|${priceNameNorm(e.name)}`;
 
 /**
+ * 同名同价的菜（菜品理顺第 4d 批，店主 2026-12-13 LS4）：零点菜品里同一处（餐厅 / 水吧 / 果吧）、名称一样（不管空格、大小写）、
+ * 价一样的几项算一道菜——写在午餐、晚餐两节的「炸酱面」只建一道、售卖餐段合起来；菜品管理改价、改名、上下架、删除时几项一起改。
+ * 不是零点菜品、没有价的返回 null
+ */
+export const dishTwinKey = (e: Pick<PriceCatalogEntry, 'sheet' | 'section' | 'name' | 'priceMode' | 'priceCents' | 'price2Cents'>): string | null =>
+  e.sheet !== 'dish' || e.priceMode === 'none' || e.priceCents === null ? null : `${dishOutletOfSection(e.section)}|${priceNameNorm(e.name)}|${e.priceMode}|${e.priceCents}|${e.price2Cents ?? ''}`;
+
+const sectionPeriod = (section: string): MealPeriodKey | null => (isDishSection(section) ? DISH_SECTION_PERIODS[section] : null);
+const byMealOrder = (a: string, b: string) => MEAL_PERIOD_KEYS.indexOf(a as MealPeriodKey) - MEAL_PERIOD_KEYS.indexOf(b as MealPeriodKey);
+
+/** 几节合成一道新建时的售卖餐段（LS4）：都是早餐、午餐、晚餐几节的按这几餐卖；有一节全天卖（2 楼零点、水吧、果吧）的不设（全天） */
+export function dishSectionsPeriods(sections: readonly string[]): MealPeriodKey[] | null {
+  const periods = sections.map(sectionPeriod);
+  if (periods.length === 0 || periods.some((p) => p === null)) return null;
+  return [...new Set(periods as MealPeriodKey[])].sort(byMealOrder);
+}
+
+/**
+ * 已有的菜又多写在几节里（LS4）：售卖餐段补上这几节的餐段，只加不减；有一节全天卖的改成全天。
+ * cur 是这道菜现在的（null 是没按餐段设、照旧看钟点或全天，{all} 是全天，都不动）。返回要写的新值，不用改的返回 null
+ */
+export function widenedSalePeriods(cur: readonly string[] | null, sections: readonly string[]): string[] | null {
+  if (cur === null || cur.length === 0 || cur.includes('all') || sections.length === 0) return null;
+  const periods = sections.map(sectionPeriod);
+  if (periods.some((p) => p === null)) return ['all'];
+  const next = [...new Set([...cur, ...(periods as MealPeriodKey[])])].sort(byMealOrder);
+  return next.length === cur.length ? null : next;
+}
+
+/**
  * 新增时的同名提醒（店主 2026-12-11《餐饮后台管理需求汇总》第 2 条，docs/PENDING_DECISIONS.md CY4）：这份价目表里在用的、
  * 名称相同（去空格、不分大小写）的项目，不管在哪张表、哪个板块 / 分类、编号是什么，服务端回 PRICE_NAME_SAME 并列出来，页面弹框确认后带
  * confirmSameName 再提交
@@ -541,8 +668,9 @@ export function countMismatches(counts: PriceCountCheck[]): string[] {
   return out;
 }
 
-export type PriceChangeAction = 'create' | 'update' | 'deactivate' | 'reactivate';
-export const PRICE_CHANGE_LABELS: Record<PriceChangeAction, string> = { create: '新增', update: '修改', deactivate: '停用', reactivate: '启用' };
+/** delete：菜品理顺第 1 批（LS12），在菜品管理的「要清理的菜」里删掉的那一项 */
+export type PriceChangeAction = 'create' | 'update' | 'deactivate' | 'reactivate' | 'delete';
+export const PRICE_CHANGE_LABELS: Record<PriceChangeAction, string> = { create: '新增', update: '修改', deactivate: '停用', reactivate: '启用', delete: '删除' };
 
 /** 改价留痕的一条：经办人、时间、改前与改后（「旧价 → 新价」由 priceChangeLines 算） */
 export interface PriceChange {
@@ -642,7 +770,7 @@ export function priceCategoryOf(e: Pick<PriceCatalogEntry, 'sheet' | 'kind' | 's
     case 'room':
       return { code: `room.${shortHash(e.name)}`, name: e.name, group: PRICE_SHEET_NAMES.room, sort: sheetSort + 1 + sortHint };
     case 'dish': {
-      const si = DISH_SECTIONS.indexOf(e.section as (typeof DISH_SECTIONS)[number]);
+      const si = DISH_SECTIONS.indexOf(e.section as DishSection);
       const section = si < 0 ? 9 : si + 1;
       return { code: `dish.${section}.${shortHash(e.category || '其他')}`, name: e.category || '其他', group: e.section || '其他', sort: sheetSort + section * 100 + 1 + sortHint };
     }

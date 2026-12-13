@@ -3,7 +3,8 @@
 //   · 建预订：照套餐优惠价抄成交价（没设照门市价）；管家能改、不用授权，发卡台没有「团队预订」权限的不能带；
 //   · 改预订：改价记操作记录（原价）；换套餐回到新套餐的优惠价；发过牌也能改价；
 //   · 保底人数不多于预计人数，发卡台调人数不能调到保底以下（TD4）；
-//   · 导入多两列（成交价、保底人数），不对的报第几行；团队卡片带成交价与保底人数。
+//   · 导入多两列（成交价、保底人数），不对的报第几行；团队卡片带成交价与保底人数；
+//   · 店主 2026-12-13「原价应该包含服务费，团队套餐是一口价」：门市价 = 清单合计 + 服务费（前台规则的比例），优惠价、成交价不高于它。
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { GroupBookingDetail, GroupPackage, GroupPackageOptions, VisitTeamCard } from '@shared/group-reception';
@@ -178,5 +179,53 @@ describe('导入（TD6）', () => {
       ['导入议价', list - 300, 8],
       ['导入照套餐', list - 5000, null],
     ]);
+  });
+});
+
+describe('门市价含服务费（店主 2026-12-13：团队套餐是含服务费的一口价）', () => {
+  const setFee = (bp: number) => api(ctx.app, ctx.owner, 'PUT', '/api/frontdesk/rules', { serviceFeeBp: bp });
+
+  it('服务费 10%：门市价 = 清单合计 + 服务费，优惠价、成交价能定到它、不能高于它；没设优惠价的照它抄；比例调低以后旧预订照样能改别的', async () => {
+    expect((await setFee(1000)).status).toBe(200);
+    try {
+      const fee = Math.floor((list * 1000 + 5000) / 10_000);
+      const gross = list + fee;
+      // 页面算门市价用的比例：选项、套餐、预订、团队卡片都带着
+      expect((await api<GroupPackageOptions>(ctx.app, ctx.owner, 'GET', '/api/group-packages/options')).body.serviceFeeBp).toBe(1000);
+      // 套餐：优惠价能高过清单合计、定到含服务费的门市价；再高 1 分拒绝，报门市价怎么来的
+      const hi = await savePkg({ code: 'F-HI', name: '太贵', lines: LINES(), dealPriceCents: gross + 1 });
+      expect(code(hi)).toBe('DEAL_PRICE_ABOVE_LIST');
+      expect(message(hi)).toContain(`门市价 ¥`);
+      expect(message(hi)).toContain('服务费 10%');
+      const r = await savePkg({ code: 'F-1', name: '一口价', defaultPayMode: 'all_master', lines: LINES(), dealPriceCents: gross });
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      const fixed = r.body.find((p) => p.code === 'F-1')!;
+      expect(fixed).toMatchObject({ perPersonPriceCents: list, dealPriceCents: gross, serviceFeeBp: 1000 });
+      const plain = (await savePkg({ code: 'F-2', name: '照门市价', lines: LINES() })).body.find((p) => p.code === 'F-2')!;
+
+      // 预订：没设优惠价的套餐照含服务费的门市价抄；管家能定到门市价，再高拒绝
+      const copied = await book({ teamName: '照含服务费', expectedCount: 4, packageId: plain.id });
+      expect(copied).toMatchObject({ dealPriceCents: gross, serviceFeeBp: 1000 });
+      expect(code(await post(ctx.owner, { teamName: '太贵', expectedCount: 4, packageId: fixed.id, dealPriceCents: gross + 1 }))).toBe('DEAL_PRICE_ABOVE_LIST');
+      const between = await book({ teamName: '高过清单合计', expectedCount: 4, packageId: fixed.id, dealPriceCents: list + 1 });
+      expect(between.dealPriceCents).toBe(list + 1);
+
+      // 团队卡片带比例，收银台照它算门市价
+      const ci = await api(ctx.app, ctx.clerk, 'POST', '/api/frontdesk/checkins', { clientKey: randomUUID(), guests: [{ tagCode: 'D010', zone: 'male' }], groupBookingId: copied.id });
+      expect(ci.status, JSON.stringify(ci.body)).toBe(201);
+      const visitId = (ci.body as { visits: { id: number }[] }).visits[0]!.id;
+      const card = (await api<{ team: VisitTeamCard | null }>(ctx.app, ctx.clerk, 'GET', `/api/frontdesk/visits/${visitId}/team`)).body.team!;
+      expect(card).toMatchObject({ perPersonPriceCents: list, dealPriceCents: gross, serviceFeeBp: 1000 });
+
+      // 比例调回 0：成交价比现在的门市价高的旧预订，只改负责人照样能存；要改成交价就得不高于现在的门市价
+      expect((await setFee(0)).status).toBe(200);
+      const kept = await put(between, { leaderName: '换人' });
+      expect(kept.status, JSON.stringify(kept.body)).toBe(200);
+      expect(kept.body).toMatchObject({ dealPriceCents: list + 1, leaderName: '换人', serviceFeeBp: 0 });
+      expect(code(await put(kept.body, { dealPriceCents: list + 2 }))).toBe('DEAL_PRICE_ABOVE_LIST');
+      expect((await put(kept.body, { dealPriceCents: list })).body.dealPriceCents).toBe(list);
+    } finally {
+      await setFee(0);
+    }
   });
 });

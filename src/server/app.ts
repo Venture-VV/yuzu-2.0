@@ -101,6 +101,8 @@ import { registerMemberRoutes } from './modules/members';
 import { registerMemberTagRoutes } from './modules/member-tags';
 import { registerCustomFieldRoutes } from './modules/custom-fields';
 import { registerSalesInvoiceRoutes } from './modules/sales-invoices';
+import { registerPrintDesign } from './modules/print-design';
+import { registerDrinkCards } from './modules/drink-cards';
 import { registerInvoiceQrRoutes } from './modules/invoice-qr';
 import { registerBankRoutes } from './modules/bank';
 import { registerPaymentBatchRoutes } from './modules/payment-batches';
@@ -234,8 +236,10 @@ import { registerDiningZoneRoutes } from './modules/dining-zones';
 import { registerMenuRuleRoutes } from './modules/menu-rules';
 import { registerRoomCloseRoutes } from './modules/room-close';
 import { registerDishRoutes } from './modules/dishes';
+import { registerDishCleanupRoutes } from './modules/dish-cleanup';
+import { registerDishMergeRoutes } from './modules/dish-merge';
+import { registerDishMediaRoutes } from './modules/dish-media';
 import { registerDishCostRoutes } from './modules/dish-cost';
-import { registerDishImportRoutes } from './modules/dishes-import';
 import { registerRoomCenterRoutes } from './modules/room-center';
 import { registerRoomRecordRoutes } from './modules/room-records';
 import { registerRoomTreeRoutes } from './modules/room-tree';
@@ -589,6 +593,8 @@ export async function buildApp(sql: Sql, config: AppConfig): Promise<FastifyInst
   // 开票申请（8.0.21）
   registerSalesInvoiceRoutes(app, deps);
   registerInvoiceQrRoutes(app, deps);
+  registerDrinkCards(app, deps);
+  registerPrintDesign(app, deps);
   // 银行账户与网银流水（8.0.21）
   registerBankRoutes(app, deps);
   // 批量付款（8.0.21）
@@ -694,9 +700,11 @@ export async function buildApp(sql: Sql, config: AppConfig): Promise<FastifyInst
   registerMenuRuleRoutes(app, deps);
   registerRoomCloseRoutes(app, deps);
   // 菜品管理（8.1.15，docs/DISHES_V8115.md）：菜品表、新增 / 编辑、上下架、改价与改价记录、Excel 导出与导入
+  registerDishCleanupRoutes(app, deps);
+  registerDishMergeRoutes(app, deps);
+  registerDishMediaRoutes(app, deps);
   registerDishRoutes(app, deps);
   registerDishCostRoutes(app, deps);
-  registerDishImportRoutes(app, deps);
   // 房态中心（8.1.15，docs/ROOM_CENTER_V8115.md）：按房型看全店房间的五种状态，服务房间的登记、换房、续钟、并房、退房
   registerRoomCenterRoutes(app, deps);
   registerRoomRecordRoutes(app, deps);
