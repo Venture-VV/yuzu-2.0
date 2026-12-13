@@ -2,7 +2,7 @@
 //
 // 菜品就是现有的餐饮价目项目（service_items 里挂了出品档口、不需要技师的），不另建「菜品表」：这里给它一个统一的维护入口——
 // 一张表看全部菜品，新增 / 编辑（名称、分类、出品口与小类、档口、图片、做法、加料、套餐内容），上下架，改价（单独一项权限、写改价记录），
-// Excel 导出与导入（dishes-import.ts）。点单那一头怎么读做法、加料、套餐在 dish-options.ts。
+// Excel 导出（dishes-export.ts；导入在全品类价目表，菜品理顺第 4c 批）。点单那一头怎么读做法、加料、套餐在 dish-options.ts。
 //
 // 权限：看 = 有任一项菜品权限；维护按出品口分三项（这道菜现在所在的出品口、要挪去的出品口都要有）；定价、改价再要「定价与改价」。
 // 都在锁住这道菜以后按库里的出品口核对，页面上看到的不算数。
@@ -1325,8 +1325,8 @@ async function abandonDishOp(deps: Deps, key: string, raw: unknown, ctx: OpConte
   const { type, itemId } = parse(AbandonInput, raw);
   // 改价、新增（新增要定价）本身要「定价与改价」：作废它们也要
   if ((type === 'price' || type === 'create') && !can(ctx.actor, DISH_PRICE_PERMISSION)) throw forbidden(`作废${DISH_OP_LABELS[type]}要有「菜品管理：定价与改价」的权限`);
-  // 清理单删除（菜品理顺 LS12）只给能管价目的人（店主、店总）：作废它也要
-  if (type === 'cleanup' && !can(ctx.actor, 'catalog.manage')) throw forbidden(`作废${DISH_OP_LABELS[type]}要有「管理充值套餐与消费项目」的权限`);
+  // 清理单删除（菜品理顺 LS12）、合并同名菜（LS4）只给能管价目的人（店主、店总）：作废它们也要
+  if ((type === 'cleanup' || type === 'merge') && !can(ctx.actor, 'catalog.manage')) throw forbidden(`作废${DISH_OP_LABELS[type]}要有「管理充值套餐与消费项目」的权限`);
   // 作废的接口也放「维护电子菜单」的人进来（只改图文，LS3）：别的类型照旧要任一处的菜品维护权限
   if (type !== 'media' && !Object.values(DISH_OUTLET_PERMISSIONS).some((p) => can(ctx.actor, p))) throw forbidden(`作废${DISH_OP_LABELS[type]}要有菜品维护权限`);
   const row = await deps.sql.begin(async (tx) => {

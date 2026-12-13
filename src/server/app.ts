@@ -237,9 +237,9 @@ import { registerMenuRuleRoutes } from './modules/menu-rules';
 import { registerRoomCloseRoutes } from './modules/room-close';
 import { registerDishRoutes } from './modules/dishes';
 import { registerDishCleanupRoutes } from './modules/dish-cleanup';
+import { registerDishMergeRoutes } from './modules/dish-merge';
 import { registerDishMediaRoutes } from './modules/dish-media';
 import { registerDishCostRoutes } from './modules/dish-cost';
-import { registerDishImportRoutes } from './modules/dishes-import';
 import { registerRoomCenterRoutes } from './modules/room-center';
 import { registerRoomRecordRoutes } from './modules/room-records';
 import { registerRoomTreeRoutes } from './modules/room-tree';
@@ -701,10 +701,10 @@ export async function buildApp(sql: Sql, config: AppConfig): Promise<FastifyInst
   registerRoomCloseRoutes(app, deps);
   // 菜品管理（8.1.15，docs/DISHES_V8115.md）：菜品表、新增 / 编辑、上下架、改价与改价记录、Excel 导出与导入
   registerDishCleanupRoutes(app, deps);
+  registerDishMergeRoutes(app, deps);
   registerDishMediaRoutes(app, deps);
   registerDishRoutes(app, deps);
   registerDishCostRoutes(app, deps);
-  registerDishImportRoutes(app, deps);
   // 房态中心（8.1.15，docs/ROOM_CENTER_V8115.md）：按房型看全店房间的五种状态，服务房间的登记、换房、续钟、并房、退房
   registerRoomCenterRoutes(app, deps);
   registerRoomRecordRoutes(app, deps);

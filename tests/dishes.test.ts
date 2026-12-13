@@ -7,7 +7,7 @@
 //     后台价目里改到菜品价格的两处也进改价记录；
 //   · 维护权限按出品口分三项：没有的看得到、改不了，挪出品口两边都要有；
 //   · 点单带做法（写进出品备注）、加料（另起一行、备注「配 某菜」）、套餐（一行，出品单上列出含的几样，记的是下单当时的）。
-// 导入、导出在 tests/dishes-import.test.ts。全部是合成数据。
+// 导出在 tests/dish-zones.test.ts；导入在全品类价目表（tests/price-catalog*.test.ts，菜品理顺第 4c 批）。全部是合成数据。
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';

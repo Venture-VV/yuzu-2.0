@@ -471,6 +471,12 @@ export const PERMISSIONS = {
   'dish.fruit': { roles: ['owner', 'store_manager'] },
   /** 菜品定价与改价（8.1.15）：单独一项，新建时定价、以后改价都要它，并且要有这道菜所在出品口的维护权限；每次改价写改价记录 */
   'dish.price': { roles: ['owner', 'store_manager'] },
+  /**
+   * 导入菜品表（菜品理顺第 4b 批，店主 2026-12-13 LS2：「出品部负责人及以上岗位有权限更改，这个功能也可以单独配置给某一个人」）：
+   * 全品类价目表里只看得到、只导得了零点菜品那一张，草稿里只改了零点菜品时能确认生效、放弃；别的表、回滚、对接仍要「管理充值套餐与消费项目」。
+   * 新岗位默认出品部负责人、总经办（总裁全有）；旧岗位默认店主、店总；给某一个人用个人微调
+   */
+  'dish.import': { roles: ['owner', 'store_manager'] },
   // 8.1.17 退菜按出品口（BW-4）：餐饮的菜退菜时按这道菜所在的出品口核对；默认与「前台挂账」同一批岗位，康美部有水吧、果吧
   'dining.voidRestaurant': { roles: ['owner', 'store_manager', 'duty_manager', 'clerk'] },
   'dining.voidWater': { roles: ['owner', 'store_manager', 'duty_manager', 'clerk'], duties: ['kangmei'] },
@@ -782,6 +788,7 @@ export const PERMISSION_LABELS: Record<Permission, string> = {
   'dish.water': '菜品管理：维护水吧的菜品（新增、编辑、上下架、做法、加料、套餐）',
   'dish.fruit': '菜品管理：维护果吧的菜品（新增、编辑、上下架、做法、加料、套餐）',
   'dish.price': '菜品管理：定价与改价（还要有那个出品口的维护权限；每次改价留记录）',
+  'dish.import': '菜品管理：导入菜品表（全品类价目表里的零点菜品；导入、确认生效）',
   'dining.voidRestaurant': '退菜：餐厅的菜',
   'dining.voidWater': '退菜：水吧的菜',
   'dining.voidFruit': '退菜：果吧的菜',
@@ -932,6 +939,6 @@ export const PERMISSION_GROUPS: { title: string; items: Permission[] }[] = [
   { title: 'UI 工作台', items: ['studio.edit', 'studio.publish'] },
   { title: '前台风控', items: ['frontdesk.blacklist', 'auth.checkinRisk'] },
   { title: '餐饮：按出品口下单', items: ['dining.orderRestaurant', 'dining.orderWater', 'dining.orderFruit'] },
-  { title: '菜品管理', items: ['dish.restaurant', 'dish.water', 'dish.fruit', 'dish.price'] },
+  { title: '菜品管理', items: ['dish.restaurant', 'dish.water', 'dish.fruit', 'dish.price', 'dish.import'] },
   { title: '餐饮：按出品口退菜', items: ['dining.voidRestaurant', 'dining.voidWater', 'dining.voidFruit'] },
 ];

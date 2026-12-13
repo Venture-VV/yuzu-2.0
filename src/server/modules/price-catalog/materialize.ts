@@ -14,7 +14,18 @@
 // 双价的「专业 / 优选」两档由 syncLinkedPrices 写（本店去掉原来的「标准」档）。
 
 import { diningSlotOf, outletDef, slotKey, type DiningOutletDef, type DiningSlot } from '@shared/dining';
-import { DISH_SECTION_PERIODS, dishOutletOfSection, isDishSection, PRICE_NOT_ITEM_KINDS, priceCategoriesOf, priceNameKey, type PriceCatalogEntry, type PriceCategory } from '@shared/price-catalog';
+import {
+  dishOutletOfSection,
+  dishSectionsPeriods,
+  dishTwinKey,
+  PRICE_NOT_ITEM_KINDS,
+  priceCategoriesOf,
+  priceNameKey,
+  priceNameNorm,
+  widenedSalePeriods,
+  type PriceCatalogEntry,
+  type PriceCategory,
+} from '@shared/price-catalog';
 import type { Tx } from '../../db';
 import { currentStoreId, DEFAULT_STORE_ID } from '../../lib/store-context';
 import { groupStationsNow, loadDishDrafts, writeDishDrafts } from '../dish-drafts';
@@ -198,6 +209,13 @@ export async function materializeCatalog(
   });
   const wanted = opts.keys ? new Set(opts.keys) : null;
   const links = new Map((await tx<{ entryKey: string; itemId: number }[]>`SELECT entry_key, item_id FROM price_catalog_links WHERE store_id = ${storeId}`).map((l) => [l.entryKey, Number(l.itemId)]));
+  // 同名同价写在几节里的成一道（菜品理顺第 4d 批 LS4）：每一组留一项对接菜，别的几项跟着它、不另建菜；只同步其中一项时整组一起。
+  // 对接菜的那一项这次没了、跟着它的还在的，先把对接挪过去（adoptOrphanLinks），菜还是那一道
+  await adoptOrphanLinks(tx, storeId, byKey, links);
+  const twins = dishTwins(byKey, links);
+  if (wanted) for (const [k, lead] of twins.leadOf) if (wanted.has(k)) wanted.add(lead);
+  /** 这一组（对接菜的那一项与跟着它的几项）有没有能卖的 */
+  const groupSellable = (key: string, e: PriceCatalogEntry) => sellable(e) || (twins.of.get(key) ?? []).some(sellable);
   // 已对接的收银项目按 id 升序先锁上（与 syncLinkedPrices、后台价目、菜品维护同一个顺序），再逐个改分类。
   // 勾了「覆盖餐厅原有的菜」的整份同步：可能要下架的那批（挂了档口、在用、不要技师的）也在这一次里一起按 id 升序锁上，不分两批
   const replacing = !!opts.replaceDishes && !wanted;
@@ -218,7 +236,7 @@ export async function materializeCatalog(
     itemsByName.set(nameKey(it.name), [...(itemsByName.get(nameKey(it.name)) ?? []), Number(it.id)]);
   }
   const entriesByName = new Map<string, number>();
-  for (const { e } of byKey.values()) if (e.active) entriesByName.set(nameKey(e.name), (entriesByName.get(nameKey(e.name)) ?? 0) + 1);
+  for (const [k, { e }] of byKey) if (e.active && !twins.leadOf.has(k)) entriesByName.set(nameKey(e.name), (entriesByName.get(nameKey(e.name)) ?? 0) + 1);
   let station: number | null | undefined;
   const stationOf = async () => {
     if (station === undefined) station = await pickStation(tx);
@@ -239,9 +257,8 @@ export async function materializeCatalog(
     if (placing.first === null) return null;
     const slot = dishSlotOf(e, placing.outlets);
     const def = placing.groupStations[slotKey(slot)];
-    const period = isDishSection(e.section) ? DISH_SECTION_PERIODS[e.section] : null;
-    if (def !== undefined && placing.active.has(Number(def))) return { slot, stationId: Number(def), period, draft: null };
-    return { slot, stationId: placing.first, period, draft: '小类没设默认档口：先挂第一个在用的档口、先不上架，在菜品管理里选好出品档口再上架' };
+    if (def !== undefined && placing.active.has(Number(def))) return { slot, stationId: Number(def), draft: null };
+    return { slot, stationId: placing.first, draft: '小类没设默认档口：先挂第一个在用的档口、先不上架，在菜品管理里选好出品档口再上架' };
   };
   const newDrafts = new Map<number, { name: string; reason: string }>();
   // 草稿（导入成的、价目表建的缺档口的）切换生效时不跟着价目表上架
@@ -263,7 +280,9 @@ export async function materializeCatalog(
   };
   for (const [key, { e, c }] of byKey) {
     if (wanted && !wanted.has(key)) continue;
+    if (twins.leadOf.has(key)) continue;
     const itemId = links.get(key);
+    const along = (twins.of.get(key) ?? []).filter(sellable);
     if (itemId !== undefined) {
       // 已对接：补分类；价目表新建的还跟着改名称、时长、停用
       await tx`
@@ -272,9 +291,20 @@ export async function materializeCatalog(
         WHERE id = ${itemId}`;
       await tx`
         UPDATE service_items SET name = ${e.name}, duration_minutes = ${minutesOf(e)}, gender = ${genderOf(e)}, technician_required = ${e.sheet === 'massage'},
-          active = ${sellable(e) && !drafts.has(itemId)}, updated_at = clock_timestamp()
+          active = ${groupSellable(key, e) && !drafts.has(itemId)}, updated_at = clock_timestamp()
         WHERE id = ${itemId} AND catalog_managed AND dish_deleted_at IS NULL`;
       if (sellable(e)) await fit(itemId, key, e);
+      // 又多写在几节里的（LS4）：售卖餐段补上那几节的餐段，只加不减
+      if (along.length) {
+        const [cur] = await tx<{ salePeriods: string[] | null }[]>`SELECT sale_periods FROM service_items WHERE id = ${itemId} AND dish_deleted_at IS NULL`;
+        const next = cur
+          ? widenedSalePeriods(
+              cur.salePeriods,
+              along.map((x) => x.section),
+            )
+          : null;
+        if (next) await tx`UPDATE service_items SET sale_periods = ${next}::text[], updated_at = clock_timestamp() WHERE id = ${itemId}`;
+      }
       if (overwrite) await dress(itemId, e);
       continue;
     }
@@ -332,7 +362,9 @@ export async function materializeCatalog(
             ]
           : [['standard', e.priceCents!]];
       for (const [tier, price] of tiers) await tx`INSERT INTO service_item_prices (item_id, tier, price) VALUES (${id}, ${tier as string}, ${price as number})`;
-      if (place?.period) await tx`UPDATE service_items SET sale_periods = ${[place.period]}::text[] WHERE id = ${id}`;
+      // 售卖餐段：这一项与跟着它的几项写在哪几节就卖哪几餐（LS4；只有一项的就是那一节的餐段）
+      const periods = place ? dishSectionsPeriods([e, ...along].map((x) => x.section)) : null;
+      if (periods) await tx`UPDATE service_items SET sale_periods = ${periods}::text[] WHERE id = ${id}`;
       if (place?.draft) newDrafts.set(id, { name: e.name, reason: place.draft });
       out.created += 1;
     }
@@ -356,11 +388,83 @@ export async function materializeCatalog(
         AND (station_id IS NULL OR technician_required OR coalesce(dining_outlet, 'restaurant') = ANY(${[...present]}::text[]))`;
     // 覆盖餐厅原有的菜：留下的是对上这份价目表里在用的零点菜品的那几个，别的餐厅菜下架
     if (replacing) {
-      const live = new Set([...byKey].filter(([, { e }]) => e.sheet === 'dish' && sellable(e)).map(([k]) => k));
+      const live = new Set([...byKey].filter(([k, { e }]) => e.sheet === 'dish' && groupSellable(k, e)).map(([k]) => k));
       out.retired = await retireOtherDishes(tx, new Set([...links].filter(([k]) => live.has(k)).map(([, id]) => id)), lockIds);
     }
   }
   return out;
+}
+
+/**
+ * 同名同价的几项（LS4，dishTwinKey）：跟着别人的那一项 → 对接菜的那一项（leadOf），对接菜的那一项 → 跟着它的几项（of）。
+ * 对接菜的那一项：已经对接了的；都没对接的取第一个能卖的。已经对接了别的菜的不跟（以前分开建的几道，等菜品管理的「同名菜」清单确认合并）
+ */
+export function dishTwins(byKey: ReadonlyMap<string, { e: PriceCatalogEntry }>, links: ReadonlyMap<string, number>) {
+  const groups = new Map<string, string[]>();
+  for (const [key, { e }] of byKey) {
+    const t = dishTwinKey(e);
+    if (t) groups.set(t, [...(groups.get(t) ?? []), key]);
+  }
+  const leadOf = new Map<string, string>();
+  const of = new Map<string, PriceCatalogEntry[]>();
+  for (const keys of groups.values()) {
+    if (keys.length < 2) continue;
+    const lead = keys.find((k) => links.has(k)) ?? keys.find((k) => sellable(byKey.get(k)!.e)) ?? keys[0]!;
+    for (const k of keys) {
+      if (k === lead || links.has(k)) continue;
+      leadOf.set(k, lead);
+      of.set(lead, [...(of.get(lead) ?? []), byKey.get(k)!.e]);
+    }
+  }
+  return { leadOf, of };
+}
+
+/**
+ * 对接菜的那一项这次没了、同名的几项还在（LS4）：同名同价写在几节里的只有一项对接了菜，跟着它的几项没有对接；
+ * 那一项删了（或改了名）以后剩下的几项对不上这道菜，会另建一道、原来那道停用，加料、成本卡、平板位置、次卡就都对不上了。
+ * 这里把对接挪到剩下的同一处、同名的那一组（剩下几组价不一样的，挑与这道菜现在的价一样的那组；挑不出来的不挪，照旧另建），
+ * 菜还是那一道，跟着在 materializeCatalog 里改名称、价、上下架。只挪价目表建的、没删的菜。改了 links（调用方接着用）
+ */
+async function adoptOrphanLinks(tx: Tx, storeId: number, byKey: ReadonlyMap<string, { e: PriceCatalogEntry }>, links: Map<string, number>) {
+  const orphans = [...links].filter(([k]) => !byKey.has(k));
+  if (orphans.length === 0) return;
+  const items = await tx<{ id: number; name: string; outlet: string }[]>`
+    SELECT id, name, coalesce(dining_outlet, 'restaurant') AS outlet FROM service_items
+    WHERE id IN ${tx(orphans.map(([, id]) => id))} AND catalog_managed AND dish_deleted_at IS NULL AND station_id IS NOT NULL AND NOT technician_required
+    ORDER BY id`;
+  if (items.length === 0) return;
+  const tiers = await tx<{ itemId: number; tier: string; price: number }[]>`
+    SELECT item_id, tier, price FROM service_item_prices WHERE item_id IN ${tx(items.map((i) => Number(i.id)))} ORDER BY item_id, tier`;
+  // 与新建时写的价格档一样：双价 → 专业 + 优选，单价 → 标准（按档名排）
+  const entrySig = (e: PriceCatalogEntry) => (e.priceMode === 'dual' && e.price2Cents !== null ? `premium:${e.price2Cents},professional:${e.priceCents}` : `standard:${e.priceCents}`);
+  const taken = new Set<string>();
+  for (const it of items) {
+    const id = Number(it.id);
+    const groups = new Map<string, string[]>();
+    for (const [k, { e }] of byKey) {
+      const t = dishTwinKey(e);
+      if (t === null || links.has(k) || taken.has(t)) continue;
+      if (dishOutletOfSection(e.section) !== it.outlet || priceNameNorm(e.name) !== priceNameNorm(it.name)) continue;
+      groups.set(t, [...(groups.get(t) ?? []), k]);
+    }
+    let pick = [...groups];
+    if (pick.length > 1) {
+      const sig = tiers
+        .filter((t) => Number(t.itemId) === id)
+        .map((t) => `${t.tier}:${t.price}`)
+        .sort()
+        .join(',');
+      pick = pick.filter(([, keys]) => entrySig(byKey.get(keys[0]!)!.e) === sig);
+    }
+    if (pick.length !== 1) continue;
+    const [twin, keys] = pick[0]!;
+    const lead = keys.find((k) => sellable(byKey.get(k)!.e)) ?? keys[0]!;
+    const from = orphans.find(([, itemId]) => itemId === id)![0];
+    await tx`UPDATE price_catalog_links SET entry_key = ${lead} WHERE store_id = ${storeId} AND entry_key = ${from}`;
+    links.delete(from);
+    links.set(lead, id);
+    taken.add(twin);
+  }
 }
 
 /** 收银项目上的时长：服务时长（按摩）/ 基础价含的时长（门票、娱乐）；超过一天的不写 */
