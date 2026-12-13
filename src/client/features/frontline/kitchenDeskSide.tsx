@@ -26,15 +26,21 @@ import {
 } from './kitchenDeskModel';
 
 export type Recent = { id: number; at: number; tone: 'ok' | 'err' | 'wait'; title: string; sub?: string };
-/** 一个动作按钮：键、名字；soon = 暂未开放（照样能点，点了提示）；off = 这会儿不能点（灰着，写原因） */
+/** 一个动作按钮：键、名字；soon = 暂未开放（不显示，键盘按到照样提示）；off = 这会儿不能点（灰着，写原因） */
 export type Act = { key: string; name: string; run: () => void; soon?: boolean; off?: string | false; danger?: boolean };
+
+/**
+ * 暂未开放的入口先不显示（进化线 S2 第 9 条，店主没否决的默认做法，`docs/PENDING_DECISIONS.md`「进化线 S2」）：
+ * 厨师第一次看到一排「暂未开放」会以为坏了。入口与按键处理都留着，功能做好去掉 soon 就显示。
+ */
+export const shownActs = <T extends { soon?: boolean }>(xs: T[]): T[] => xs.filter((x) => !x.soon);
 
 const card = 'rounded-[14px] border border-line bg-card px-4 py-3';
 
 export function ActButtons({ acts, where }: { acts: Act[]; where: string }) {
   return (
     <div className="flex flex-wrap gap-1.5" data-testid={`kitchen-acts-${where}`}>
-      {acts.map((a, i) => (
+      {shownActs(acts).map((a, i) => (
         <button
           key={a.key}
           type="button"
