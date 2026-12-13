@@ -9,10 +9,10 @@
 // 价格、沽清、上下架不在这里维护：价格读价目表，沽清在厨房出品屏，价目项目停用、没挂出品档口的菜平板上自动标「已下架」。
 // 各页整批保存、带版本号：别人先改过会被拒绝（EMENU_CHANGED），重新载入再排。
 
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowDown, ArrowUp, Download, ExternalLink, Eye, ImagePlus, Languages, Pencil, Plus, Search, Trash2, Upload, Wand2, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Download, ExternalLink, Eye, ImagePlus, Info, Languages, Pencil, Plus, Search, Trash2, Upload, Wand2, X } from 'lucide-react';
 import {
   DEFAULT_EMENU_RULES,
   dishMissingEnglish,
@@ -55,6 +55,7 @@ import {
   type EmenuRules,
 } from '@shared/emenu';
 import { formatYuan } from '@shared/money';
+import { categoryPeriodFilter, emenuDishPool, type EmenuPoolEntry } from '@shared/emenu-dish-pool';
 import { api, ApiError, errorMessage, UncertainError } from '../../lib/api';
 import { qk } from '../../lib/queries';
 import { cn, downloadUrl, formatDateTime } from '../../lib/utils';
@@ -69,6 +70,9 @@ import { PagePreview, PreviewLang } from './adminPreview';
 import { PageCropPanel, startCrop } from './pageCrop';
 import { PagePreviewDialog } from './pagePreviewDialog';
 import { DishDeleteDialog } from './dishDelete';
+import { DISH_ADMIN_PATH, DishSlotPicker } from './dishPicker';
+import { useLivePoll } from '../../lib/livePoll';
+import { onTabSignal } from '../../lib/tabSignal';
 import './emenu.css';
 import { SubPane, useGoSubTab } from '../../components/SubNav';
 
@@ -339,8 +343,21 @@ function pageProblem(p: EmenuPageAdmin): string | null {
   return null;
 }
 
+/** 「分类与版面」开着时多久再取一次（菜品管理在别的电脑上上下架，这边跟上；同一台电脑的别的标签页改了马上取，tabSignal.ts） */
+const POOL_REFRESH_MS = 15_000;
+
 function PagesTab({ data, apply }: { data: EmenuAdmin; apply: Apply }) {
   const toast = useToast();
+  const qc = useQueryClient();
+  // 店主 2026-12-13《品牌部菜单需求》：菜品管理上架、下架以后，选菜的下拉不用刷新页面就跟上（docs/EMENU_DISH_POOL_1213.md 第 4 节）。
+  // 只是再取一次，手上没保存的版面不动（版本号没变的分类照旧用手上的）
+  useLivePoll(
+    async () => {
+      await qc.refetchQueries({ queryKey: adminKey, type: 'active' }, { cancelRefetch: false });
+    },
+    [qc],
+    { delayMs: POOL_REFRESH_MS, intervalMs: POOL_REFRESH_MS, subscribe: (wake) => onTabSignal('dishes', wake) },
+  );
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [draft, setDraft] = useState<PagesDraft | null>(null);
   const [editing, setEditing] = useState<EmenuCategoryAdmin | 'new' | null>(null);
@@ -372,6 +389,25 @@ function PagesTab({ data, apply }: { data: EmenuAdmin; apply: Apply }) {
 
   const pages = draft && cat && draft.id === cat.id ? draft.pages : [];
   const setPages = (next: EmenuPageAdmin[]) => draft && setDraft({ ...draft, pages: next });
+  // 这个分类能选的菜（菜品管理里上架的；默认按分类的餐段筛，@shared/emenu-dish-pool）
+  const catPeriods = cat?.periods;
+  const pool = useMemo(() => emenuDishPool(data, catPeriods ?? []), [data, catPeriods]);
+  const filter = categoryPeriodFilter(catPeriods ?? []);
+  const periodText = filter ? filter.map((k) => data.rules.periods.find((p) => p.key === k)?.name ?? k).join('、') : null;
+  /**
+   * 选了菜品管理上架、还没配图文的菜：照菜品管理建一道图文，返回它的编号（服务端按价目项目认：再点一次拿回同一道，不会建两份）。
+   * 没收到结果的照原样再点一次就行，提示里写清楚
+   */
+  const pickItem = async (itemId: number): Promise<number> => {
+    try {
+      const next = await api.post<EmenuAdmin & { dishId: number; created: boolean }>('/api/admin/emenu/dishes/from-item', { itemId });
+      apply(next);
+      return next.dishId;
+    } catch (e) {
+      if (e instanceof UncertainError) throw new Error(`${errorMessage(e)}：再点一次这道菜（同一道菜不会建两份）`);
+      throw new Error(errorMessage(e));
+    }
+  };
   const patchPage = (i: number, patch: Partial<EmenuPageAdmin>) => setPages(pages.map((p, k) => (k === i ? { ...p, ...patch } : p)));
   const problems = pages.map(pageProblem);
   const stale = !!draft && !!cat && draft.id === cat.id && draft.version !== cat.version;
@@ -536,6 +572,9 @@ function PagesTab({ data, apply }: { data: EmenuAdmin; apply: Apply }) {
                   onPreview={() => setPreviewAt(i)}
                   onSaveCrop={(slot, crop) => saveCrop(i, slot, crop)}
                   dirty={dirty}
+                  pool={pool}
+                  periodText={periodText}
+                  onPickItem={pickItem}
                 />
               ))}
             </PreviewLang.Provider>
@@ -593,6 +632,9 @@ function PageCard({
   onPreview,
   onSaveCrop,
   dirty,
+  pool,
+  periodText,
+  onPickItem,
 }: {
   index: number;
   count: number;
@@ -607,6 +649,11 @@ function PageCard({
   onSaveCrop: (slot: string, crop: EmenuCrop | null) => Promise<boolean>;
   /** 这个分类有没保存的改动 */
   dirty: boolean;
+  /** 能选的菜（菜品管理里上架的，店主 2026-12-13） */
+  pool: EmenuPoolEntry[];
+  /** 这个分类的餐段（「午餐、晚餐」）；null 为全天 */
+  periodText: string | null;
+  onPickItem: (itemId: number) => Promise<number>;
 }) {
   const info = EMENU_LAYOUT_INFO[page.layout];
   const slots = Array.from({ length: info.slots }, (_, i) => page.dishIds[i] ?? null);
@@ -628,7 +675,6 @@ function PageCard({
   }
   const shown = crop ? { ...page, crops: { ...page.crops, [crop.slot]: crop.value } } : page;
   const pageNo = index;
-  const usable = data.dishes.filter((d) => d.active);
   const dishOf = new Map(data.dishes.map((d) => [d.id, d]));
   return (
     <Card className="p-4" data-testid={`emenu-admin-page-${index}`}>
@@ -706,30 +752,32 @@ function PageCard({
                 </Field>
               </div>
             )}
-            {slots.map((dishId, i) => {
-              const picked = dishId !== null ? dishOf.get(dishId) : undefined;
-              return (
-                <div key={i} className="flex items-center gap-2">
-                  <span className="w-[52px] shrink-0 text-[12.5px] font-semibold text-ink-3">位置 {i + 1}</span>
-                  <Select
-                    aria-label={`第 ${index + 1} 页位置 ${i + 1}`}
-                    value={dishId ?? ''}
-                    onChange={(e) => setSlot(i, Number(e.target.value) || null)}
-                    data-testid={`emenu-admin-slot-${index}-${i}`}
-                  >
-                    <option value="">（空着）</option>
-                    {picked && !picked.active && <option value={picked.id}>{picked.name}（已停用）</option>}
-                    {usable.map((d) => (
-                      <option key={d.id} value={d.id}>
-                        {d.name}
-                        {d.specs.length ? ` · ${d.specs.map((s) => formatYuan(s.price)).join(' / ')}` : ''}
-                        {d.specs.some((s) => s.orderable) ? '' : '（现在点不了）'}
-                      </option>
-                    ))}
-                  </Select>
-                </div>
-              );
-            })}
+            {/* 菜从哪来（店主 2026-12-13《品牌部菜单需求》第 1 条）：菜品管理里上架的；这一页按分类的餐段筛 */}
+            <p className="flex items-start gap-1.5 text-[12px] leading-relaxed text-ink-3" data-testid={`emenu-admin-dish-source-${index}`}>
+              <Info className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+              <span>
+                菜来自「后台 → 餐饮 → 菜品管理」里上架的菜{periodText ? `，默认只列${periodText}卖的` : ''}。没找到的先去
+                <a href={DISH_ADMIN_PATH} target="_blank" rel="noreferrer" className="mx-0.5 font-semibold text-pine hover:underline">
+                  菜品管理
+                </a>
+                上架，上架以后这里自动出现，不用刷新。
+              </span>
+            </p>
+            {slots.map((dishId, i) => (
+              <div key={i} className="flex items-center gap-2">
+                <span className="w-[52px] shrink-0 text-[12.5px] font-semibold text-ink-3">位置 {i + 1}</span>
+                <DishSlotPicker
+                  label={`第 ${index + 1} 页位置 ${i + 1}`}
+                  testId={`emenu-admin-slot-${index}-${i}`}
+                  value={dishId}
+                  picked={dishId !== null ? dishOf.get(dishId) : undefined}
+                  pool={pool}
+                  periodText={periodText}
+                  onChange={(id) => setSlot(i, id)}
+                  onPickItem={onPickItem}
+                />
+              </div>
+            ))}
             {problem && (
               <p className="text-[12.5px] font-semibold text-clay" data-testid={`emenu-admin-page-problem-${index}`}>
                 {problem}

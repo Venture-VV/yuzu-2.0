@@ -50,7 +50,7 @@ export const windowText = (w: DishWindow) => `${formatMinute(w.start)}–${w.end
 export const windowsText = (ws: readonly DishWindow[] | null | undefined) => (ws && ws.length ? ws.map(windowText).join('、') : '全天');
 
 /** 一段覆盖的分钟（跨零点的拆成两截） */
-const minutesOf = (w: DishWindow): [number, number][] =>
+export const minutesOf = (w: DishWindow): [number, number][] =>
   w.start < w.end
     ? [[w.start, w.end]]
     : w.end > 0

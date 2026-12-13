@@ -751,6 +751,13 @@ export interface EmenuItemOption {
   stationName: string;
   /** 已经放进哪道菜（一个项目只能在一道菜里） */
   dishId: number | null;
+  /**
+   * 菜品管理里卖的餐段（店主 2026-12-13《品牌部菜单需求》：版面里选菜默认按这一页的餐段筛，docs/EMENU_DISH_POOL_1213.md）：
+   * null 为没按餐段卖（看 saleWindows）；['all'] 为全天
+   */
+  salePeriods: import('./menu-rules').SalePeriod[] | null;
+  /** 没按餐段卖时的售卖时段（空为全天） */
+  saleWindows: import('./dining-v8139').DishWindow[];
 }
 
 export interface EmenuDishAdmin {

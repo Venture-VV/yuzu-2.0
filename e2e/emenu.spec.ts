@@ -250,6 +250,16 @@ async function enterMenu(page: Page) {
   await expect(page.getByTestId('emenu-header')).toBeVisible();
 }
 
+/**
+ * 「分类与版面」里给一个位置选菜（店主 2026-12-13 起是能搜的下拉，dishPicker.tsx）：点开、点那道菜；
+ * 位置上换成了这道菜（按钮的 data-value）才算选上
+ */
+async function pickDish(page: Page, slot: string, dishId: number) {
+  await page.getByTestId(slot).click();
+  await page.getByTestId(`emenu-admin-slot-option-d${dishId}`).click();
+  await expect(page.getByTestId(slot)).toHaveAttribute('data-value', String(dishId));
+}
+
 /** 清掉这台浏览器里平板点餐页存的东西（这一次点餐、待确认的记录） */
 const clearEmenuStorage = (page: Page) =>
   page.evaluate(() =>
@@ -291,16 +301,16 @@ test.describe('8.0.10 点餐系统 · 平板电子菜单', () => {
       await page.getByTestId(`emenu-admin-category-${CATEGORY}`).click();
       await page.getByTestId('emenu-admin-page-add').click();
       await page.getByTestId('emenu-admin-page-layout-0').selectOption('duo_row');
-      await page.getByTestId('emenu-admin-slot-0-0').selectOption(String(porkId));
+      await pickDish(page, 'emenu-admin-slot-0-0', porkId);
       // 同一道菜放两次：页面上先说、不能保存
-      await page.getByTestId('emenu-admin-slot-0-1').selectOption(String(porkId));
+      await pickDish(page, 'emenu-admin-slot-0-1', porkId);
       await expect(page.getByTestId('emenu-admin-page-problem-0')).toContainText('放了两次');
       await expect(page.getByTestId('emenu-admin-pages-save')).toBeDisabled();
-      await page.getByTestId('emenu-admin-slot-0-1').selectOption(String(teaId));
+      await pickDish(page, 'emenu-admin-slot-0-1', teaId);
       await page.getByTestId('emenu-admin-page-add').click();
       await page.getByTestId('emenu-admin-page-layout-1').selectOption('list_text');
       await page.getByTestId('emenu-admin-page-title-1').fill('招牌');
-      await page.getByTestId('emenu-admin-slot-1-0').selectOption(String(fishId));
+      await pickDish(page, 'emenu-admin-slot-1-0', fishId);
       // 预览照平板的样子画：第 1 页里有这两道菜
       await expect(page.getByTestId('emenu-admin-page-0').getByTestId('emenu-admin-preview')).toContainText(PORK.name);
       await expect(page.getByTestId('emenu-admin-page-0').getByTestId('emenu-admin-preview')).toContainText(TEA.name);
