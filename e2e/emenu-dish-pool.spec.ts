@@ -133,6 +133,8 @@ test.describe('2026-12-13 品牌部菜单需求：选菜的来源提示、实时
       // 标签页乙：菜品管理里把新菜上架
       const other = await context.newPage();
       await other.goto('/admin/dining/dishes');
+      // 菜品管理默认只列上架的（菜品理顺第 1 批 LS13）：要上架的这道在「下架」里找
+      await other.getByRole('radiogroup', { name: '状态' }).getByRole('radio', { name: '下架', exact: true }).click();
       await other.getByTestId('dishes-search').fill(FRESH);
       await other.getByTestId(`dish-toggle-${FRESH}`).click();
       await expect(other.getByText(`「${FRESH}」已上架`)).toBeVisible();
