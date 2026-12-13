@@ -95,7 +95,7 @@ import { setDishPriceMode } from './dish-price-mode';
 import type { PriceMode } from '@shared/dish-price-mode';
 import { MAX_ROOM_SET_ITEMS, maxComboItems, type RoomSet } from '@shared/room-sets';
 import { loadRoomSets, RoomSetInput, writeRoomSet } from './room-sets';
-import { isSalePeriod, normalizeSalePeriods, SALE_PERIOD_KEYS, salePeriodsText } from '@shared/menu-rules';
+import { isSalePeriod, normalizeSalePeriods, SALE_PERIOD_KEYS } from '@shared/menu-rules';
 import { pinnedForStation } from './dining-v8224';
 import { loadDiningRules } from './dining';
 import { loadDiningOutlets, SaleWindowsInput, StationWindowsInput, stationWindowsOf, writeDishWindows } from './dining-v8139';
