@@ -184,3 +184,70 @@ export function useMateChoices() {
   const [picks, setPicks] = useState<Picks>({ key: '', map: {} });
   return { picks, setPicks };
 }
+
+/**
+ * 左栏勾选（CX10、CX11、CX79）：勾 / 不勾、买单不离场、只分「结 / 不结」的老入口；
+ * 结账区的「去办」按钮（收银改版第一批：勾了主手牌、团里还有没勾的在店，点一下就勾上或先让他们走）也在这里
+ */
+export function useMateTicks(o: {
+  mates: readonly Mate[];
+  teamKey: string;
+  pickMap: Readonly<Record<number, MateChoice>>;
+  choiceFor: (id: number) => MateChoice;
+  payByMap: Readonly<Record<number, number>>;
+  setPicks: (x: { key: string; map: Record<number, MateChoice> }) => void;
+  locked: boolean;
+  /** CX53：收了扫码的钱不能丢下离开；能动是 true */
+  leavePay: () => boolean;
+  toast: (t: { tone: 'info'; title: string; body: string }) => void;
+}) {
+  const { mates, teamKey, pickMap, choiceFor, payByMap, setPicks, locked, leavePay, toast } = o;
+  const codeOf = (id: number) => mates.find((m) => m.visitId === id)?.tagCode ?? '';
+  const free = mates.filter((m) => !payByMap[m.visitId]);
+  const leftNote = (id: number) => leftMateNote(mates, id, toast); // CX79：已办团员离场的不能手勾、不能标买单不离场
+  const setChoice = (id: number, c: MateChoice) => setPicks({ key: teamKey, map: { ...pickMap, [id]: c } });
+  /** 只分「这次结 / 这次不结」两种的老入口（团队先离场、本人买单）：列着的不结，其余离场 */
+  const setSkip = (x: { key: string; ids: number[] }) => setPicks({ key: x.key, map: Object.fromEntries(free.map((m) => [m.visitId, x.ids.includes(m.visitId) ? 'skip' : 'leave'])) });
+  const toggleMate = (id: number) => {
+    if (locked || leftNote(id)) return;
+    const payer = payByMap[id];
+    if (payer) return toast({ tone: 'info', title: `${codeOf(id)} 由 ${codeOf(payer)} 代付`, body: `跟着 ${codeOf(payer)} 一起结；要单独结，先在这张牌上按 F7 撤销代付` });
+    if (!leavePay()) return;
+    setChoice(id, choiceFor(id) === 'leave' ? 'skip' : 'leave');
+  };
+  /**
+   * ⇧空格（CX11）与命令栏「/买单不离场」（QY5）：买单不离场 ↔ 这次不管（付此刻全额，不能改金额；F12 / 回车和离场的一起收）。
+   * 标上了、改回了是 true；没动（结果待确认锁着、被代付、收了扫码的钱不能丢下）是 false
+   */
+  const toggleStay = (id: number): boolean => {
+    if (locked || leftNote(id)) return false;
+    const payer = payByMap[id];
+    if (payer) {
+      toast({ tone: 'info', title: `${codeOf(id)} 由 ${codeOf(payer)} 代付`, body: '要先付它自己的，先在这张牌上按 F7 撤销代付' });
+      return false;
+    }
+    if (!leavePay()) return false;
+    setChoice(id, choiceFor(id) === 'stay' ? 'skip' : 'stay');
+    return true;
+  };
+  /** 「去办」：只勾这几张（先让他们走，别的这次不管） */
+  const tickOnly = (ids: readonly number[]) => {
+    if (locked || !leavePay()) return;
+    setSkip({ key: teamKey, ids: free.filter((m) => !ids.includes(m.visitId)).map((m) => m.visitId) });
+  };
+  /** 「去办」：把这几张也勾上，一起结 */
+  const tickAlso = (ids: readonly number[]) => {
+    if (locked || !leavePay()) return;
+    setPicks({ key: teamKey, map: { ...pickMap, ...Object.fromEntries(ids.map((id) => [payByMap[id] ?? id, 'leave' as const])) } }); // 代付的勾付钱的那张
+  };
+  return { setSkip, toggleMate, toggleStay, tickOnly, tickAlso };
+}
+
+/**
+ * 团员先走时收的预付（这张已离场，或团里主手牌已先走）不能单独退（服务端 tag-deposits.ts 的 TEAM_LEFT）：中栏不给「退预付」，写「团队一起结账时抵」。
+ * 储值扣的、押金照常能退
+ */
+export function teamLeftPrepay(d: { method: string; kind?: string | null }, mates: readonly Mate[], visitId: number): boolean {
+  if (d.method === 'wallet' || (d.kind !== 'current_bill_prepay' && d.kind !== 'group_master_prepay')) return false;
+  return mates.some((m) => m.teamLeft && !m.merged && (m.visitId === visitId || m.master));
+}

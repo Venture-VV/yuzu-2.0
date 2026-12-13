@@ -105,7 +105,7 @@ async function assertTeamSettlesTogether(tx: Tx, ids: number[], groupIds: (numbe
     const staying = missing.filter((m) => !m.gone).map((m) => m.tagCode);
     const gone = missing.filter((m) => m.gone).map((m) => m.tagCode);
     const parts = [
-      staying.length ? `团里还在店的 ${staying.join('、')} 没勾：勾上由主手牌一起付，或先给他们办团员离场（各自付自己的部分）` : '',
+      staying.length ? `团里还在店的 ${staying.join('、')} 没勾：勾上由主手牌一起付，或先让他们走（只付自己的）` : '',
       gone.length ? `已办团员离场的 ${gone.join('、')} 要跟主手牌一起结：一起勾上` : '',
     ];
     throw conflict('TEAM_SETTLE_TOGETHER', `这个团已有人先离场，要整团一起结账：${parts.filter(Boolean).join('；')}`, {
@@ -126,7 +126,7 @@ async function assertTeamSettlesTogether(tx: Tx, ids: number[], groupIds: (numbe
     throw conflict(
       'TEAM_MASTER_LAST',
       [
-        staying.length ? `团里还在店的 ${staying.join('、')} 没勾：勾上由主手牌一起付，或先给他们办团员离场（各自付自己的部分）` : '',
+        staying.length ? `团里还在店的 ${staying.join('、')} 没勾：勾上由主手牌一起付，或先让他们走（只付自己的）` : '',
         gone.length ? `已办团员离场的 ${gone.join('、')} 要跟主手牌一起结：一起勾上` : '',
       ]
         .filter(Boolean)

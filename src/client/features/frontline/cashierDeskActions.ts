@@ -1118,7 +1118,7 @@ export function checkoutBlock(o: {
   unticked?: readonly string[];
 }): string | null {
   if (o.picked === 0) return '左边一张手牌都没勾，这次不买单';
-  if (o.unticked?.length) return `团里还在店的 ${o.unticked.join('、')} 没勾：勾上由主手牌一起付，或先给他们办团员离场（各自付自己的部分）`;
+  if (o.unticked?.length) return `团里还在店的 ${o.unticked.join('、')} 没勾：勾上由主手牌一起付，或先让他们走（只付自己的）`;
   if (o.needsTicket)
     return `有手牌还没选票种（${(o.p?.visits ?? [])
       .filter((x) => x.needsTicket)

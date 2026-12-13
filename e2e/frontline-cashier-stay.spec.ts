@@ -85,5 +85,5 @@ test('收银台：同组里标一张「买单不离场」，底部大字和小�
   await expect(count).toHaveAttribute('data-stay', '0');
   await expect(page.getByTestId('receipt-stays')).toHaveCount(0);
   await expect.poll(() => cents(due)).toBe(leave);
-  await expect(page.getByTestId('checkout-start')).toContainText('结账');
+  await expect(page.getByTestId('checkout-start')).toHaveAttribute('data-route', 'pay');
 });

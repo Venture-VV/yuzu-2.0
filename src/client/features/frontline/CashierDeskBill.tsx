@@ -45,6 +45,7 @@ import { GroupMark } from '../frontdesk/parts';
 import { PaymentsSection, type usePayRows } from '../frontdesk/payments';
 import { PendingPanel, type useFrontdeskOp } from '../frontdesk/pending';
 import { CashierMemberActs } from './cashierDeskMember';
+import { teamLeftPrepay } from './cashierDeskTeam';
 import { stayText, type useBoard, type useCheckout, type useCheckoutPreview, type useCheckouts, type useRefreshFrontdesk, type useVisit } from '../frontdesk/queries';
 
 /** 中：照 demo——页签「消费明细 / 操作记录 / 历史账单」一直在；明细行能选、能就地做单项操作；收款时这一栏上面多出收款要确认的几块 */
@@ -218,7 +219,8 @@ export function CashierDeskBill({
   const dealTicket = dv?.deal?.covered.some((c) => c.ref === 'ticket' || c.ref.startsWith('pass:')) ?? false;
   if (cover) return cover;
   return (
-    <section className="flex min-h-0 min-w-0 flex-1 basis-[420px] flex-col rounded-[14px] border border-line bg-card" data-testid="bill-main">
+    // 收银改版第一批：抬头（锁单条、预付）、明细、底下的本人应付加起来比这一栏高时整栏滚（原来明细区撑出栏外、本人应付被切掉）
+    <section className="flex min-h-0 min-w-0 flex-1 basis-[420px] flex-col overflow-y-auto rounded-[14px] border border-line bg-card" data-testid="bill-main">
       <div role="tablist" aria-label="中间面板" className="flex shrink-0 flex-wrap items-center gap-1 border-b border-line px-4 py-2">
         {(
           [
@@ -755,7 +757,10 @@ export function CashierDeskBill({
             {mateStream.after}
             {(activeReduce || Object.keys(payByMap).length > 0 || activeCoupons.length > 0 || heldDeposits.length > 0 || refundedDeposits.length > 0 || perkCoupon || autoDiscount || countCard) && (
               <div className="border-t border-line bg-paper-2 px-5 py-2.5" data-testid="bill-adjust">
-                <div className="text-[12px] font-semibold text-ink-3">整单优惠与调整</div>
+                {/* 收银改版第一批：押金、预付是开着的这张的，几张一起时写清是哪张（原来写「整单」，看着像整单的或下一张的） */}
+                <div className="text-[12px] font-semibold text-ink-3">
+                  优惠、押金与预付{mates.length > 1 && heldDeposits.length + refundedDeposits.length > 0 ? ` · 押金、预付是手牌 ${v.tag.code} 的` : ''}
+                </div>
                 {activeReduce && (
                   <div className="mt-1 flex items-center gap-3 text-[13.5px]">
                     <span className="min-w-0 flex-1 truncate">
@@ -829,9 +834,16 @@ export function CashierDeskBill({
                         确认单
                       </Button>
                     )}
-                    <Button variant="secondary" size="sm" disabled={paying || refundOp.busy || op.locked} onClick={() => void refundDeposit(v, d)}>
-                      {d.kind && d.kind !== 'deposit' ? '退预付' : '退押金'}
-                    </Button>
+                    {/* 团员先走时收的预付（或主手牌先走了）不能单独退（服务端 TEAM_LEFT）：不给按钮，写清什么时候抵（原来点了要授权，授权完才被拒） */}
+                    {teamLeftPrepay(d, mates, v.id) ? (
+                      <span className="shrink-0 text-[12px] font-semibold text-ink-3" data-testid={`deposit-team-left-${d.id}`}>
+                        团队一起结账时抵
+                      </span>
+                    ) : (
+                      <Button variant="secondary" size="sm" disabled={paying || refundOp.busy || op.locked} onClick={() => void refundDeposit(v, d)}>
+                        {d.kind && d.kind !== 'deposit' ? '退预付' : '退押金'}
+                      </Button>
+                    )}
                   </div>
                 ))}
                 {/* 退过的押金也列着（同旧版押金框的列表）：金额划掉，写怎么退的、谁退的、几点 */}
@@ -868,7 +880,8 @@ export function CashierDeskBill({
             )}
           </div>
           {/* 团员的账单最下面大字写本人应付（店主 2026-12-11）：转给主手牌的另列；主手牌、不是团队的不画 */}
-          {open && <TeamSelfDue visitId={v.id} stamp={`${v.bill.amountCents}:${v.bill.lineCount}:${v.ticket?.amount ?? 0}`} />}
+          {/* 离场以后金额不变、牌号变了（带「离」）、账锁上了：都算进去，离场后马上重取 */}
+          {open && <TeamSelfDue visitId={v.id} stamp={`${v.bill.amountCents}:${v.bill.lineCount}:${v.ticket?.amount ?? 0}:${v.tag.code}:${v.billLock?.lockedAt ?? ''}`} />}
           {/* 几张手牌一起结时每张的小计在区块头上，这一行不再重复（收银台抢救，店主 2026-12-05） */}
           {mates.length <= 1 && (
             <div className="flex shrink-0 items-center justify-between gap-3 border-t border-line px-5 py-2.5 text-[12.5px] text-ink-3">

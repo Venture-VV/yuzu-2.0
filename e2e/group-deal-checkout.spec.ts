@@ -114,7 +114,7 @@ test('套餐团的团员：门票与套餐内的明细标「套餐内」、列�
   await expect(page.getByTestId(`receipt-leave-${memberTag}`)).toContainText(formatYuan(plan.selfAmount));
   await expect(page.getByTestId('checkout-area')).not.toContainText('把主手牌');
   await expect(page.getByText('团队套餐：现在还不能结')).toHaveCount(0);
-  await expect(page.getByTestId('checkout-start')).toContainText('团员离场');
+  await expect(page.getByTestId('checkout-start')).toContainText(`收 ${formatYuan(plan.needPrepay)} · ${memberTag} 先走`);
   // 店主截图那一单：焦点换到主手牌（点左栏，不算滴），勾的还是团员；按 F12 照勾选办团员离场，不走单独结清、不被 TD8 拦
   await page.getByTestId(`team-tag-${masterTag}`).click();
   await expect(page.getByTestId('bill-tag')).toHaveText(masterTag!);
@@ -123,7 +123,7 @@ test('套餐团的团员：门票与套餐内的明细标「套餐内」、列�
   await expect(split).toBeVisible();
   await page.keyboard.press('F12');
   const ask = page.getByTestId('ask-panel');
-  await expect(ask).toHaveAttribute('aria-label', '结账（团员离场）');
+  await expect(ask).toHaveAttribute('aria-label', '团员先走');
   await expect(ask).toContainText(`手牌 ${memberTag}`);
   await expect(ask).toContainText(`转给主手牌 ${masterTag}`);
   // 套餐团不给「本人全部自己结清」（TD8）
@@ -133,7 +133,7 @@ test('套餐团的团员：门票与套餐内的明细标「套餐内」、列�
   // 勾上主手牌就是整团一起结（CX79）：照常写合计，套餐内抵掉的单列、不算进单项优惠（TD7）
   await page.getByTestId(`team-check-${masterTag}`).click();
   await expect(split).toHaveCount(0);
-  await expect(page.getByTestId('checkout-start')).not.toContainText('团员离场');
+  await expect(page.getByTestId('checkout-start')).not.toContainText('先走');
   const both = (await (await page.request.get(`/api/frontdesk/checkout-preview?ids=${master.id},${member.id}`)).json()) as CheckoutPreview;
   const covered = both.visits.reduce((n, x) => n + (x.deal?.coveredTotal ?? 0), 0);
   expect(covered).toBeGreaterThanOrEqual(ticket.price12h! + item.price);

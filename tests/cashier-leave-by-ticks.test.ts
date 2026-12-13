@@ -176,7 +176,7 @@ describe('CX80 几张团员一起离场', () => {
     // 主手牌没带还在店的 K004、没带已离场的：提示分开写清——还在店的勾上或先办团员离场，已离场的一起勾上
     const miss = await checkoutOnly([v.K001!]);
     expect(code(miss)).toBe('TEAM_SETTLE_TOGETHER');
-    expect(message(miss)).toContain('K004 没勾：勾上由主手牌一起付，或先给他们办团员离场');
+    expect(message(miss)).toContain('K004 没勾：勾上由主手牌一起付，或先让他们走');
     expect(message(miss)).toContain('已办团员离场的 K002离、K003离');
     const stayMiss = await checkoutOnly([v.K001!, v.K002!, v.K003!]);
     expect(code(stayMiss)).toBe('TEAM_SETTLE_TOGETHER');
@@ -286,7 +286,7 @@ describe('CX79 勾了主手牌', () => {
     const v = await team({ teamName: '主牌带人团', expectedCount: 3 }, ['K071', 'K072', 'K073']);
     const r = await checkoutOnly([v.K071!, v.K072!]);
     expect(code(r)).toBe('TEAM_MASTER_LAST');
-    expect(message(r)).toContain('K073 没勾：勾上由主手牌一起付，或先给他们办团员离场');
+    expect(message(r)).toContain('K073 没勾：勾上由主手牌一起付，或先让他们走');
     // 先给 K073 办团员离场，主手牌带 K072 结：已离场的 K073 一起算进来
     const p = (await plan([v.K073!]))!;
     expect(leaveRouteOf(p)).toBe('leave');

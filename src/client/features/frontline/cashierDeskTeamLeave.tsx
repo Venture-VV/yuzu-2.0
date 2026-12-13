@@ -29,7 +29,8 @@ type VisitOp = ReturnType<typeof useFrontdeskOp<VisitDetail>>;
 /** 办离场的那张：焦点那张（VisitDetail）或按勾选取的那张（CX78） */
 type Card = { id: number; tag: { code: string } };
 type AskFor = (a: Omit<Ask, 'resolve'>) => Promise<string | null>;
-const TITLE = '本人买单（团队先离场）';
+/** 问一句的标题（收银改版第一批：原来都叫「本人买单（团队先离场）」，和按钮、命令对不上）：团员是「团员先走」，主手牌（负责人）是「负责人先走」 */
+const titleOf = (s: { master: boolean }) => (s.master ? '负责人先走' : '团员先走');
 /** 离场一起收的钱只收现金类（储值扣的结账时退回原卡、不抵） */
 const LEAVE_METHODS = ['cash', 'wechat', 'alipay', 'bank_card'] as const;
 type LeaveMethod = (typeof LEAVE_METHODS)[number];
@@ -245,7 +246,7 @@ export function useTeamLeave(o: {
     if (s.leftAt) return toast({ tone: 'info', title: `${x.tag.code} 已经离场了`, body: '等团队一起结账：打开团里还在的手牌，同组一起勾上结' });
     if (s.master) {
       const r = await o.askFor({
-        title: TITLE,
+        title: titleOf(s),
         prompt: teamSplitText(s),
         options: [
           { label: '负责人先离场', sub: s.needPrepay > 0 ? `先收定金（至少 ${formatYuan(s.needPrepay)}），人走了不能回来` : '定金够了，直接离场；人走了不能回来', value: 'leave' },
@@ -260,7 +261,7 @@ export function useTeamLeave(o: {
     const together = s.members.some((m) => m.left) || s.dealPrice != null;
     if (solo) {
       const r = await o.askFor({
-        title: TITLE,
+        title: titleOf(s),
         prompt: together ? `${teamSplitText(s)}。${s.dealPrice != null ? '这个团选了套餐，套餐由主手牌最后一起结' : '团里已有人先离场'}，要走先办离场，或团队一起结账` : teamSplitText(s),
         options: [
           { label: '本人先离场', sub: s.needPrepay > 0 ? `自己付 ${formatYuan(s.needPrepay)}，挂主的记在团里` : '挂主的记在团里，最后一起结账', value: 'leave' },
@@ -285,7 +286,12 @@ export function useTeamLeave(o: {
       let amount = s.needPrepay;
       if (s.master) {
         // CX23：定金可以往上改、不能往下改
-        const a = await o.askFor({ title: TITLE, prompt: `${teamSplitText(s)}。定金收多少？直接回车 = ${formatYuan(s.needPrepay)}`, placeholder: '定金金额', fallback: centsToInput(s.needPrepay) });
+        const a = await o.askFor({
+          title: titleOf(s),
+          prompt: `${teamSplitText(s)}。定金收多少？直接回车 = ${formatYuan(s.needPrepay)}`,
+          placeholder: '定金金额',
+          fallback: centsToInput(s.needPrepay),
+        });
         if (!a) return;
         const v = parseYuan(a);
         if (v === null || v < s.needPrepay || v > max()) {
@@ -298,7 +304,7 @@ export function useTeamLeave(o: {
         amount = v;
       }
       const method = (await o.askFor({
-        title: TITLE,
+        title: titleOf(s),
         prompt: `${s.master ? '负责人的定金' : `手牌 ${s.tagCode} 自己付的`} ${formatYuan(amount)}，怎么收？（只收现金类：储值扣的结账时退回原卡、不抵）`,
         options: LEAVE_METHODS.map((k) => ({ label: TAG_DEPOSIT_METHOD_LABELS[k], value: k })),
       })) as LeaveMethod | null;
@@ -306,7 +312,11 @@ export function useTeamLeave(o: {
       payments = [{ method, amount, ref: '' }];
     } else if (confirm) {
       const after = s.master ? '人走了不能回来，手牌留在团里等最后一起结账' : '手牌收回、可以再发给别的客人，挂主的记在团里跟主手牌一起结';
-      const ok = await o.askFor({ title: TITLE, prompt: `${teamSplitText(s)}。离场以后门票停在此刻、账单锁住，${after}`, options: [{ label: s.master ? '负责人离场' : leaveLabel(s), value: 'go' }] });
+      const ok = await o.askFor({
+        title: titleOf(s),
+        prompt: `${teamSplitText(s)}。离场以后门票停在此刻、账单锁住，${after}`,
+        options: [{ label: s.master ? '负责人离场' : leaveLabel(s), value: 'go' }],
+      });
       if (ok !== 'go') return;
     }
     const team = s.teamName;
@@ -326,7 +336,7 @@ export function useTeamLeave(o: {
     toast({
       tone: 'success',
       title: `手牌 ${x.tag.code} 已离场${paid ? `，收了 ${formatYuan(paid)}` : ''}`,
-      body: s.master ? '团员照旧能挂主；团里其他人走的时候一起结账' : `转给主手牌 ${s.masterTagCode ?? ''} ${formatYuan(s.masterAmount)}；手牌收回可以再发`,
+      body: s.master ? '团员照旧能挂主；团里其他人走的时候一起结账' : `手牌 ${x.tag.code} 已收回，可以发给下一位客人；转给主手牌 ${s.masterTagCode ?? ''} ${formatYuan(s.masterAmount)}，最后一起结`,
     });
     // CX24：负责人已先走的团，挂主超过定金 + 预授权再提醒一次（服务端同时通知值班经理，每个团一次）
     const after = await splitOf(x);
@@ -341,7 +351,7 @@ export function useTeamLeave(o: {
     const [lead, ...rest] = plan.splits;
     if (!lead) return;
     const codes = plan.splits.map((s) => s.tagCode);
-    const title = `结账（${codes.length} 张团员一起离场）`;
+    const title = `团员先走（${codes.length} 张一起）`;
     let payments: { method: LeaveMethod; amount: number; ref: string }[] | undefined;
     if (plan.needPrepay > 0) {
       const method = (await o.askFor({
@@ -374,7 +384,7 @@ export function useTeamLeave(o: {
     toast({
       tone: 'success',
       title: `手牌 ${codes.join('、')} 已离场${paid ? `，收了 ${formatYuan(paid)}` : ''}`,
-      body: `转给主手牌 ${lead.masterTagCode ?? ''} ${formatYuan(plan.masterAmount)}；手牌收回可以再发`,
+      body: `手牌 ${codes.join('、')} 已收回，可以发给下一位客人；转给主手牌 ${lead.masterTagCode ?? ''} ${formatYuan(plan.masterAmount)}，最后一起结`,
     });
     const after = await splitOf({ id: lead.visitId });
     if (after?.exposure && after.exposure.over > 0) toast({ tone: 'error', title: '团队挂主超过定金', body: `${exposureText(after.exposure)}；已通知值班经理，只提醒、不拦` });
@@ -399,7 +409,7 @@ export function useTeamLeave(o: {
     const solo = !s0.members.some((m) => m.left) && plan.splits.every((s) => s.dealPrice == null);
     const tail = '挂主的记在团里，由主手牌最后一起结；门票停在此刻，手牌收回、可以再发给别的客人';
     const r = await o.askFor({
-      title: one ? '结账（团员离场）' : `结账（${plan.splits.length} 张团员一起离场）`,
+      title: one ? '团员先走' : `团员先走（${plan.splits.length} 张一起）`,
       prompt: one ? `${teamSplitText(one)}。回车「${leaveLabel(one)}」：${tail}` : `${leaveTogetherText(plan)}。回车「${leaveTogetherLabel(plan)}」：${tail}`,
       options: [
         {

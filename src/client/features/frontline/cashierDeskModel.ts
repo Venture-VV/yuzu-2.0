@@ -35,7 +35,8 @@ export const CMDS: readonly Cmd[] = [
   { id: 'single', name: '单独结账', key: '' },
   { id: 'together', name: '全组离场', key: '', alias: ['合并结账', '全选'] },
   { id: 'none', name: '全部不管', key: '', alias: ['全不选'] },
-  { id: 'leave', name: '本人买单（团队先离场）', key: '' },
+  // CX85：改叫「团员先走」（原名藏在「更多」里找不到），旧名字照样敲得到；主手牌（负责人）先走也是它
+  { id: 'leave', name: '团员先走', key: '', alias: ['本人买单（团队先离场）', '团队先离场', '负责人先走'] },
   { id: 'printonly', name: '仅打单', key: '' },
   { id: 'void', name: '退项', key: 'Del' },
   { id: 'undo', name: '操作记录', key: '' }, // Ctrl+Z 去掉了（CX46）

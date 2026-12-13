@@ -128,7 +128,7 @@ describe('结账按成交价收（TD7）', () => {
     expect(solo.groupDeals?.[0]?.shortfall).toBeNull();
     const soloPay = await settle([b]);
     expect(code(soloPay.r)).toBe('GROUP_DEAL_BLOCKED');
-    expect(message(soloPay.r)).toContain('团员离场');
+    expect(message(soloPay.r)).toContain('左边只勾要走的团员');
 
     const ids = [a, b, c];
     const p = await preview(ids);

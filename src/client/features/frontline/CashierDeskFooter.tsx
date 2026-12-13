@@ -8,6 +8,7 @@ import { Hash } from 'lucide-react';
 import type { CheckoutDetail } from '@shared/checkout';
 import type { VisitDetail } from '@shared/frontdesk';
 import { dueWithStays, payScopeLabel, type StayLine } from './cashierDeskStay';
+import { codesText, goLabelOf } from './cashierDeskGoLabel';
 import { formatYuan } from '@shared/money';
 import { pinyinInitials } from '@shared/pinyin-initials';
 import type { ServiceItem } from '@shared/types';
@@ -22,8 +23,9 @@ import { settleDeltaNote } from './cashierDeskPrepay';
 import type { TeamLeavePlan } from '@shared/group-reception';
 import { leaveDueNote } from './cashierDeskTeamLeave';
 import { DeskStatusRow, type DeskStatus } from './CashierDeskStatus';
+import { CashierDeskAllCmds } from './CashierDeskAllCmds';
 
-/** 底部左边：命令栏（敲牌号、「/」敲命令、敲项目名加项目、就地问一句）+ F 键一排 + 更多 */
+/** 底部左边：命令栏（敲牌号、「/」敲命令、敲项目名加项目、就地问一句）+ F 键一排 + 全部功能（CX84：分组、有说明、能搜） */
 export function CashierDeskCommandBar({
   inputRef,
   onSearchChange,
@@ -90,7 +92,7 @@ export function CashierDeskCommandBar({
   setMoreOpen: Dispatch<SetStateAction<boolean>>;
 }) {
   return (
-    <div className="min-w-0 flex-1 basis-full lg:basis-[420px]">
+    <div className="relative min-w-0 flex-1 basis-full lg:basis-[420px]">
       {itemQ && (
         <div className="mb-2 flex flex-wrap items-center gap-1.5 text-[12.5px]" data-testid="item-matches">
           {itemMatches.length ? (
@@ -236,10 +238,10 @@ export function CashierDeskCommandBar({
           type="button"
           onClick={() => setMoreOpen((x) => !x)}
           aria-expanded={moreOpen}
-          className="flex h-8 items-center gap-1.5 rounded-full px-2.5 text-[12.5px] font-semibold text-ink-3"
+          className="flex h-8 items-center gap-1.5 rounded-full border border-pine bg-pine-tint px-3 text-[12.5px] font-bold text-pine"
           data-testid="cmd-more"
         >
-          更多 <span className="num">{moreCmds.length}</span>
+          全部功能 <span className="num">{barCmds.length + moreCmds.length}</span>
         </button>
         {barEdit && (
           <button
@@ -260,39 +262,10 @@ export function CashierDeskCommandBar({
         className="mt-2 flex h-11 w-full items-center justify-center gap-2 rounded-[12px] border border-line bg-card text-[14px] font-semibold text-ink-2 md:hidden"
         data-testid="cmd-narrow"
       >
-        命令 <span className="num text-ink-3">{barCmds.length + moreCmds.length}</span>
+        全部功能 <span className="num text-ink-3">{barCmds.length + moreCmds.length}</span>
       </button>
       {barEdit && <p className="mt-1 text-[12px] text-ink-3">用 ← → 调顺序，可以收起或放到外面；F 键跟着命令走，不跟位置。设置存在这台电脑上。</p>}
-      {moreOpen && (
-        <div className="mt-2 flex flex-wrap items-center gap-1.5" data-testid="cmd-more-list">
-          {barCmds.map((c) => (
-            <button
-              key={c.id}
-              type="button"
-              onClick={() => runCmd(c.id)}
-              className="flex h-10 items-center gap-1.5 rounded-full border border-line bg-card px-3 text-[13px] font-semibold text-ink-2 md:hidden"
-            >
-              {c.name}
-            </button>
-          ))}
-          {moreCmds.map((c) => (
-            <span key={c.id} className="flex items-center gap-0.5">
-              <button
-                type="button"
-                onClick={() => runCmd(c.id)}
-                className="flex h-8 items-center gap-1.5 rounded-full border border-line bg-card px-2.5 text-[12.5px] font-semibold text-ink-2 hover:border-line-strong"
-              >
-                {c.key && <Kbd>{c.key}</Kbd>} {c.name}
-              </button>
-              {barEdit && (
-                <button type="button" onClick={() => savePinned([...pinned, c.id])} className="h-8 px-1 text-[12px] font-semibold text-pine">
-                  放到外面
-                </button>
-              )}
-            </span>
-          ))}
-        </div>
-      )}
+      {moreOpen && <CashierDeskAllCmds cmds={[...barCmds, ...moreCmds]} runCmd={runCmd} close={() => setMoreOpen(false)} barEdit={barEdit} pinned={pinned} savePinned={savePinned} />}
     </div>
   );
 }
@@ -342,6 +315,9 @@ export function CashierDeskCheckout({
   stays,
   invoice,
   leave = null,
+  unticked = [],
+  tickOnly,
+  tickAlso,
 }: {
   v: VisitDetail | null;
   open: boolean;
@@ -395,10 +371,29 @@ export function CashierDeskCheckout({
   invoice: string[];
   /** CX82：只勾了团员、走团员离场时的核对（还在取是 loading）；照常结账为 null */
   leave?: TeamLeavePlan | 'loading' | null;
+  /** CX79：勾了主手牌、团里还没勾的在店团员：给「去办」按钮 */
+  unticked?: readonly Mate[];
+  /** 「去办」：只勾这几张 / 把这几张也勾上（cashierDeskTeam.ts useMateTicks） */
+  tickOnly?: (ids: readonly number[]) => void;
+  tickAlso?: (ids: readonly number[]) => void;
 }) {
   const staysTotal = stays.reduce((n, l) => n + (l.amount ?? 0), 0);
   // 收款前的大字连买单不离场的一起算（店主 2026-12-12：原来只算离场的，看着像没收那几张的钱）
   const dueAll = dueWithStays(dueShown, payIds.length, stays);
+  // 收银改版第一批：大按钮写收多少、谁走；办不了是灰的，原因在上面，旁边给「去办」
+  const go = goLabelOf({ open: !!v && open, block, leave, mates, payIds, stayCodes: stays.map((l) => l.tagCode), due: dueAll, offset: depositOffset, unticked: unticked.map((m) => m.tagCode) });
+  const me = v ? mates.find((m) => m.visitId === v.id) : undefined;
+  const fixes: { key: string; text: string; run: () => void }[] =
+    !v || !open || leave
+      ? []
+      : unticked.length > 0
+        ? [
+            { key: 'tick-also', text: `把 ${codesText(unticked.map((m) => m.tagCode))} 也勾上`, run: () => tickAlso?.(unticked.map((m) => m.visitId)) },
+            { key: 'tick-only', text: `先让 ${codesText(unticked.map((m) => m.tagCode))} 走`, run: () => tickOnly?.(unticked.map((m) => m.visitId)) },
+          ]
+        : payIds.length === 0 && stays.length === 0 && me && !me.teamLeft
+          ? [{ key: 'tick-me', text: `勾上开着的这张 ${me.tagCode}`, run: () => tickAlso?.([me.visitId]) }]
+          : [];
   return (
     <div className="w-full min-w-0 lg:w-[420px] lg:min-w-[320px]" data-testid="checkout-area" aria-label="结账区">
       {!result && <DeskStatusRow items={status} />}
@@ -643,7 +638,7 @@ export function CashierDeskCheckout({
             <>
               <div className="mb-2 flex items-end justify-between gap-3">
                 <span className="text-[12.5px] text-ink-3">
-                  {leave === 'loading' ? '团员离场' : `团员离场 · 手牌 ${leave.splits.map((x) => x.tagCode).join('、')}${leave.splits.length > 1 ? ' 一起' : ''}`} · 这次收
+                  {leave === 'loading' ? '团员先走' : `团员先走 · 手牌 ${leave.splits.map((x) => x.tagCode).join('、')}${leave.splits.length > 1 ? ' 一起' : ''}`} · 这次收
                 </span>
                 {leave === 'loading' ? (
                   <span className="text-[13px] text-ink-3">算着…</span>
@@ -669,7 +664,7 @@ export function CashierDeskCheckout({
                       ? '还没打开手牌'
                       : payScopeLabel({ mates: mates.length, leaveCodes: mates.filter((m) => payIds.includes(m.visitId)).map((m) => m.tagCode), stayCodes: stays.map((l) => l.tagCode) })}
                 </span>
-                {v && open && dueAll !== null && (
+                {v && open && dueAll !== null && go.amount && (
                   <span data-testid="checkout-due" data-stays={staysTotal}>
                     <Money cents={dueAll} size="key" className="text-[26px] leading-none" />
                   </span>
@@ -690,15 +685,37 @@ export function CashierDeskCheckout({
               )}
             </>
           )}
-          {/* 只有买单不离场、没有离场的：F12 收那几张的全额（CX11），「一张都没勾」不写 */}
-          {block && v && open && !(payIds.length === 0 && stays.length > 0) && <p className="mb-2 text-[12.5px] font-semibold text-clay">{block}</p>}
+          {/* 不能结账的原因（只有买单不离场的 F12 收那几张的全额，CX11；一张都没勾的、还有团员没勾的写在按钮上，这里不写，免得收银机 1280×720 上把三栏挤矮），下面是「去办」 */}
+          {block && v && open && payIds.length > 0 && !(unticked.length > 0 && !leave) && (
+            <p role="status" className="mb-2 rounded-[10px] bg-clay-soft px-3 py-2 text-[13px] leading-snug font-semibold text-clay" data-testid="checkout-block">
+              {block}
+            </p>
+          )}
+          {fixes.length > 0 && (
+            <div className="mb-2 flex flex-wrap gap-2" data-testid="checkout-fixes">
+              {fixes.map((f) => (
+                <Button key={f.key} variant="secondary" className="min-w-0 flex-1 basis-[150px]" onClick={f.run} data-testid={`checkout-fix-${f.key}`}>
+                  <span className="min-w-0 truncate">{f.text}</span>
+                </Button>
+              ))}
+            </div>
+          )}
           {v && !open && viewCheckout ? (
             <Button variant="primary" size="lg" className="h-14 w-full text-[16px]" onClick={viewCheckout} data-testid="checkout-view">
               看结账单 <Kbd>Enter</Kbd>
             </Button>
           ) : (
-            <Button variant="primary" size="lg" className="h-14 w-full text-[16px]" onClick={startPay} disabled={!v || !open} data-testid="checkout-start">
-              {leave ? '团员离场' : payIds.length === 0 && stays.length > 0 ? '买单不离场' : '结账'} <Kbd>F12</Kbd>
+            <Button
+              variant="primary"
+              size="lg"
+              className="h-14 w-full text-[16px]"
+              onClick={startPay}
+              disabled={go.off}
+              title={go.text}
+              data-testid="checkout-start"
+              data-route={leave ? 'leave' : payIds.length === 0 && stays.length > 0 ? 'stay' : 'pay'}
+            >
+              <span className="min-w-0 truncate">{go.text}</span> <Kbd>F12</Kbd>
             </Button>
           )}
         </>

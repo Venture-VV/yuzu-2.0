@@ -22,7 +22,8 @@ import { ticketDiscountTag } from '@shared/ticket-discount';
 import { ticketExtraLines, ticketPassSuffix } from '@shared/ticket-pick';
 import { serviceFeeText } from '@shared/table-charges';
 import { stagedCharges } from './cashierDeskPay';
-import { prepaidNote } from './cashierDeskPrepay';
+import { depositWord, prepaidNote } from './cashierDeskPrepay';
+import { cardDueOf } from './cashierDeskGoLabel';
 import { dueWithStays, type StayLine } from './cashierDeskStay';
 import { MATE_CHOICE_LABELS } from './cashierDeskTeam';
 import type { TeamLeavePlan } from '@shared/group-reception';
@@ -180,19 +181,26 @@ export function CashierDeskTeam({
                     data-testid={`team-tag-${m.tagCode}`}
                   >
                     <span className="min-w-0 flex-1">
-                      <span className="num block text-[18px] leading-tight font-bold">{m.tagCode}</span>
-                      <span className="block truncate text-[12px] text-ink-3">
-                        {m.merged && <span className="mr-1 rounded-sm bg-ember px-1 font-bold text-on-bright">加入本单</span>}
-                        {m.master && <span className="mr-1 rounded-sm bg-pine-tint px-1 font-bold text-pine">主手牌</span>}
-                        {inStore.find((t) => t.visit?.id === m.visitId)?.visit?.awaySince && <span className="mr-1 rounded-sm bg-clay-soft px-1 font-bold text-clay">外出</span>}
-                        {payByMap[m.visitId] && <span className="mr-1 rounded-sm bg-yuzu-soft px-1 font-bold text-yuzu-deep">由 {codeOf(payByMap[m.visitId]!)} 代付</span>}
-                        {prepaidNote(deposits, m.visitId) && (
-                          <span className="mr-1 rounded-sm bg-lake-soft px-1 font-bold text-lake" data-testid={`mate-prepaid-${m.tagCode}`}>
-                            {prepaidNote(deposits, m.visitId)}
-                          </span>
-                        )}
-                        {m.label} · {m.lineCount > 0 ? `${m.lineCount} 项` : '只有门票'}
-                      </span>
+                      {/* 团员先走以后牌号带「离」（原牌收回、可以再发，1205-11）：大字写原牌号，下面一行写牌收回了（收银改版第一批） */}
+                      <span className="num block text-[18px] leading-tight font-bold whitespace-nowrap">{m.teamLeft && !m.merged ? m.tagCode.replace(/离$/, '') : m.tagCode}</span>
+                      {m.teamLeft && !m.merged ? (
+                        <span className="block truncate text-[12px] font-semibold text-pine" data-testid={`mate-released-${m.tagCode}`} title="已离场：牌已收回，可以发给下一位客人">
+                          牌已收回，可再发
+                        </span>
+                      ) : (
+                        <span className="block truncate text-[12px] text-ink-3">
+                          {m.merged && <span className="mr-1 rounded-sm bg-ember px-1 font-bold text-on-bright">加入本单</span>}
+                          {m.master && <span className="mr-1 rounded-sm bg-pine-tint px-1 font-bold text-pine">主手牌</span>}
+                          {inStore.find((t) => t.visit?.id === m.visitId)?.visit?.awaySince && <span className="mr-1 rounded-sm bg-clay-soft px-1 font-bold text-clay">外出</span>}
+                          {payByMap[m.visitId] && <span className="mr-1 rounded-sm bg-yuzu-soft px-1 font-bold text-yuzu-deep">由 {codeOf(payByMap[m.visitId]!)} 代付</span>}
+                          {prepaidNote(deposits, m.visitId) && (
+                            <span className="mr-1 rounded-sm bg-lake-soft px-1 font-bold text-lake" data-testid={`mate-prepaid-${m.tagCode}`}>
+                              {prepaidNote(deposits, m.visitId)}
+                            </span>
+                          )}
+                          {m.label} · {m.lineCount > 0 ? `${m.lineCount} 项` : '只有门票'}
+                        </span>
+                      )}
                     </span>
                     <span className="shrink-0 text-right">
                       <Money cents={nowAmount(m.visitId) ?? m.amountCents} className={cn('text-[14px] font-semibold', !on && !stay && 'line-through')} />
@@ -200,7 +208,7 @@ export function CashierDeskTeam({
                       {/* CX79：已办团员离场的不能手勾，跟主手牌（或团里最后在店的几位）一起结 */}
                       {m.teamLeft && !m.merged ? (
                         <span className="block text-[12px] font-semibold text-ink-3" data-testid={`mate-left-${m.tagCode}`}>
-                          {on ? '已离场，这次一起结' : '已离场，等团队一起结'}
+                          {on ? '这次一起结' : '等团队一起结'}
                         </span>
                       ) : stay ? (
                         <span className="block text-[12px] font-semibold text-lake" data-testid={`mate-stay-${m.tagCode}`}>
@@ -411,7 +419,7 @@ export function CashierDeskReceipt({
                       {payByMap[x.visitId] ? `（由 ${codeOf(payByMap[x.visitId]!)} 代付）` : ''}
                     </span>
                   </span>
-                  <Money cents={x.amount} />
+                  <Money cents={cardDueOf(x)} />
                 </div>
                 {x.ticket && dealTicketOf(x) > 0 ? (
                   // 团队套餐（店主 2026-12-11 TD7）：门票在套餐内，划掉原价写抵完以后的
@@ -626,7 +634,7 @@ export function CashierDeskReceipt({
         <div className="border-t border-dashed border-line-strong px-5 py-3">
           <div className="flex items-end justify-between gap-2">
             <span className="text-[13px] font-semibold text-ink-2">
-              {paying ? (pay.overScan > 0 ? '多扫退回' : pay.remaining === 0 && change > 0 ? '找零' : '还差') : leave ? '团员离场 · 这次收' : '应收'}
+              {paying ? (pay.overScan > 0 ? '多扫退回' : pay.remaining === 0 && change > 0 ? '找零' : '还差') : leave ? '团员先走 · 这次收' : '应收'}
             </span>
             {/* 收款前的应收大字只在底下结账区一处（收银台抢救，店主 2026-12-05）；小票上照打印的样子写一行；收款中这里是还差 / 找零 */}
             {paying ? (
@@ -650,8 +658,9 @@ export function CashierDeskReceipt({
           )}
           {!paying && !leave && depositOffset > 0 && (
             <p className="mt-0.5 text-right text-[12px] text-ink-3" data-testid="receipt-deposit">
-              押金 {formatYuan(depositOffset)} 结账时抵{depositSurplus > 0 ? `，多 ${formatYuan(depositSurplus)} 退给客人` : `，还要收 ${formatYuan(Math.max(0, (dueShown ?? 0) - depositOffset))}`}
-              {staysTotal > 0 && `；买单不离场的 ${formatYuan(staysTotal)} 另收`}（押金不是结账，离场要走完收款）
+              {depositWord((p?.deposits ?? []).filter((d) => d.method !== 'wallet'))} {formatYuan(depositOffset)} 结账时抵
+              {depositSurplus > 0 ? `，多 ${formatYuan(depositSurplus)} 退给客人` : `，还要收 ${formatYuan(Math.max(0, (dueShown ?? 0) - depositOffset))}`}
+              {staysTotal > 0 && `；买单不离场的 ${formatYuan(staysTotal)} 另收`}（只是先押着，按结账才算结清）
             </p>
           )}
         </div>
@@ -666,7 +675,7 @@ function LeaveReceipt({ leave }: { leave: TeamLeavePlan | 'loading' }) {
   const masterTag = leave.splits[0]?.masterTagCode ?? '';
   return (
     <div data-testid="receipt-leave">
-      <p className="font-bold text-pine">团员离场 · 挂主的转给主手牌 {masterTag}</p>
+      <p className="font-bold text-pine">团员先走 · 挂主的转给主手牌 {masterTag}</p>
       {leave.splits.map((s, i) => (
         <div key={s.visitId} className="mt-1 text-ink-2" data-testid={`receipt-leave-${s.tagCode}`}>
           <div className="flex items-baseline justify-between gap-2">

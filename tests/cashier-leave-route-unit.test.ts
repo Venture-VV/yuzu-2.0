@@ -124,7 +124,7 @@ describe('leaveRouteOf 与结账区显示', () => {
 describe('checkoutBlock：勾了主手牌、还有在店团员没勾', () => {
   const base = { p: undefined, picked: 2, needsTicket: false, backfillBlocked: false, canCheckout: true };
   it('写清哪几张、两个办法', () => {
-    expect(checkoutBlock({ ...base, unticked: ['B02', 'B04'] })).toBe('团里还在店的 B02、B04 没勾：勾上由主手牌一起付，或先给他们办团员离场（各自付自己的部分）');
+    expect(checkoutBlock({ ...base, unticked: ['B02', 'B04'] })).toBe('团里还在店的 B02、B04 没勾：勾上由主手牌一起付，或先让他们走（只付自己的）');
   });
   it('都勾上了不拦；一张没勾照旧先说没勾', () => {
     expect(checkoutBlock({ ...base, unticked: [] })).toBeNull();

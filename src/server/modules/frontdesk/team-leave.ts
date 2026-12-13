@@ -487,9 +487,9 @@ export async function teamLeavePlanOf(tx: Tx, deps: Deps, visitIds: readonly num
     splits.push(s);
   }
   const blockers: string[] = [];
-  if (new Set(splits.map((s) => s.groupId)).size > 1) blockers.push('勾的手牌不在同一个团里，分开办团员离场');
+  if (new Set(splits.map((s) => s.groupId)).size > 1) blockers.push('勾的手牌不在同一个团里，分开办团员先走');
   for (const s of splits) {
-    if (s.master) blockers.push(`手牌 ${s.tagCode} 是主手牌：勾了主手牌就是整团一起结账，不办团员离场`);
+    if (s.master) blockers.push(`手牌 ${s.tagCode} 是主手牌：勾了主手牌就是整团一起结账，不是团员先走`);
     for (const b of s.blockers) blockers.push(withTag(s.tagCode, b));
   }
   const ids = new Set(splits.map((s) => s.visitId));
@@ -726,7 +726,7 @@ async function teamLeaveTogether(deps: Deps, leadId: number, input: TeamLeaveDat
     if (peeks.length !== ids.length) throw notFound('来访记录不存在，请刷新后重试');
     const groupId = peeks[0]!.groupId;
     if (peeks.some((p) => p.groupId === null)) throw conflict('NOT_TEAM', '勾的手牌有不在团队里的，照常结账');
-    if (peeks.some((p) => p.groupId !== groupId)) throw conflict('TEAM_LEAVE_MIXED', '勾的手牌不在同一个团里，分开办团员离场');
+    if (peeks.some((p) => p.groupId !== groupId)) throw conflict('TEAM_LEAVE_MIXED', '勾的手牌不在同一个团里，分开办团员先走');
     // 手牌一次锁这几张（id 升序，与反结账锁几张手牌同一个方向）→ 同行组 → 这个团在店的来访（id 升序）
     const tagIds = [...new Set(peeks.map((p) => Number(p.tagId)))].sort((a, b) => a - b);
     const tags = await tx<HeldTag[]>`
