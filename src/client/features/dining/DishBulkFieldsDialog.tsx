@@ -60,7 +60,8 @@ export function DishBulkFieldsDialog({
     setError(null);
   });
   const stations = board.stations.filter((s) => s.active);
-  const allZones = board.zones ?? [];
+  // 只列在用的分区（R41：停用的不列）
+  const allZones = (board.zones ?? []).filter((z) => z.active);
   const ids = useMemo(() => new Set(dishes.map((d) => d.id)), [dishes]);
   /** 这几道里有上一笔批量改的结果待确认：处理好之前不能再批量改 */
   const waiting = pending.find((op) => op.type === 'bulk_fields' && (op.itemIds ?? []).some((id) => ids.has(id)));
@@ -248,7 +249,6 @@ export function DishBulkFieldsDialog({
                       data-testid={`dish-bulk-zone-${z.name}`}
                     >
                       {z.name}
-                      {!z.active && <span className="text-[12px] font-normal text-ink-3">已停用</span>}
                     </button>
                   );
                 })}
