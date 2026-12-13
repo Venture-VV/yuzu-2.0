@@ -87,9 +87,11 @@ test.describe('空间台账：房型台账写入', () => {
     await page.fill('#password', 'yuzu2026');
     await page.getByRole('button', { name: '登录' }).click();
     await passPortal(page);
-    // 先建一张表里没有的桌：「以新表为准」至少要删它
-    const made = await page.request.post('/api/admin/dining/tables', { data: { name: `E2E${stamp}`, area: '', seats: 2 } });
-    expect(made.ok()).toBe(true);
+    // 先建两张桌：E2E 在表里（照表改），X2E 不在表里（「以新表为准」至少要删它；不靠演示库里原有的桌）
+    for (const name of [`E2E${stamp}`, `X2E${stamp}`]) {
+      const made = await page.request.post('/api/admin/dining/tables', { data: { name, area: '', seats: 2 } });
+      expect(made.ok(), await made.text()).toBe(true);
+    }
     await page.goto('/admin/spaces/import');
     const csv = ['填写须知：请勿修改表格结构', '桌台号,桌台类型,消费分区,标准用餐人数,桌台名称,英文名,桌台描述', `E2E${stamp},散台,,6,,,`, `N2E${stamp},散台,,4,,,`].join('\r\n');
     await page.getByTestId('room-type-file').setInputFiles({ name: '桌台列表.csv', mimeType: 'text/csv', buffer: Buffer.from(`\ufeff${csv}`, 'utf8') });
