@@ -1,8 +1,8 @@
 // 店主 2026-12-11 团队预订的每人成交价、保底人数与总价确认单（docs/GROUP_DEAL_PRICE.md；PENDING_DECISIONS TD1–TD11）：不要数据库的一半——
-// 折扣写法、预计总价 = 成交价 × max(预计人数, 保底人数)、确认单写什么。
+// 折扣写法、预计总价 = 成交价 × max(预计人数, 保底人数)、确认单写什么；门市价含服务费（店主 2026-12-13「团队套餐是一口价」）。
 
 import { describe, expect, it } from 'vitest';
-import { bookingQuote, confirmationSheet, dealPriceText, discountRateText, EMPTY_COVER_RULES, type GroupQuotaLine } from '../src/shared/group-reception';
+import { bookingQuote, confirmationSheet, dealPriceText, discountRateText, EMPTY_COVER_RULES, packageListCents, packageListText, type GroupQuotaLine } from '../src/shared/group-reception';
 
 const LINES: GroupQuotaLine[] = [
   { kind: 'ticket', refId: 1, tier: null, name: '门票 · 不含餐', qty: 1, unitCents: 49900 },
@@ -29,6 +29,7 @@ describe('预计总价（bookingQuote）', () => {
   it('成交价 × max(预计人数, 保底人数)；最低 = 成交价 × 保底人数', () => {
     expect(bookingQuote({ dealPriceCents: 66000, minCount: 18, expectedCount: 20, rules })).toEqual({
       listCents: LIST,
+      feeCents: 0,
       dealCents: 66000,
       saveCents: LIST - 66000,
       rateText: '7 折',
@@ -91,5 +92,47 @@ describe('确认单写什么（confirmationSheet）', () => {
     const none = confirmationSheet({ ...booking, packageName: null, rules: EMPTY_COVER_RULES, dealPriceCents: null, minCount: null, extras: [] }, o);
     expect(none.rows.map((r) => r.label)).toEqual(['预订号', '日期', '团队', '负责人', '套餐', '人数', '买单方式', '特殊要求']);
     expect(none.notes).toEqual(['按实际消费结算。']);
+  });
+});
+
+describe('门市价含服务费（店主 2026-12-13：原价应该包含服务费，团队套餐是一口价）', () => {
+  it('门市价 = 清单合计 + 服务费（四舍五入到分）；不收服务费、升级前的服务端没给比例时就是清单合计', () => {
+    expect(packageListCents(LIST, 1000)).toBe(104060);
+    expect(packageListCents(LIST, 0)).toBe(LIST);
+    expect(packageListCents(LIST, undefined)).toBe(LIST);
+    // ¥0.05 × 10% = 0.5 分，四舍五入成 1 分（与结账的服务费同一个算法）
+    expect(packageListCents(5, 1000)).toBe(6);
+    expect(packageListText(LIST, 1000)).toBe('清单合计 ¥946.00 + 服务费 10% ¥94.60');
+    expect(packageListText(LIST, 0)).toBeNull();
+  });
+
+  it('报价、确认单按含服务费的门市价算省多少、几折，门市价写明含服务费', () => {
+    const q = bookingQuote({ dealPriceCents: 66000, minCount: null, expectedCount: 20, rules, serviceFeeBp: 1000 })!;
+    expect(q).toMatchObject({ listCents: 104060, feeCents: 9460, saveCents: 38060, rateText: '6.3 折', estimateCents: 66000 * 20 });
+    // 成交价定到含服务费的门市价：不打折
+    expect(bookingQuote({ dealPriceCents: 104060, minCount: null, expectedCount: 2, rules, serviceFeeBp: 1000 })).toMatchObject({ saveCents: 0, rateText: null });
+    const s = confirmationSheet(
+      {
+        bookingNo: 'GB20261213001',
+        businessDate: '2026-12-20',
+        teamName: '一口价团',
+        leaderName: '王总',
+        leaderPhone: '',
+        expectedCount: 20,
+        packageName: '温泉畅享',
+        payMode: 'all_master',
+        rules,
+        dealPriceCents: 66000,
+        minCount: null,
+        extras: [],
+        specialRequirements: '',
+        serviceFeeBp: 1000,
+      },
+      { storeName: '柚子温泉', operatorName: '管家小李', generatedAt: '2026/12/13 10:00' },
+    );
+    const row = (label: string) => s.rows.find((r) => r.label === label)?.value;
+    expect(row('每人门市价')).toBe('¥1,040.60（含服务费）');
+    expect(row('每人成交价')).toBe('¥660.00（每人省 ¥380.60，6.3 折）');
+    expect(s.notes).toContain('套餐每人一份，价格已含服务费；没用完的部分不退。');
   });
 });

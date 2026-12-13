@@ -5,7 +5,9 @@
 //   · 已有、三样都一样的算「已有，不变」：同一份文件再导一次不重复建；已有、不一样的照表改，停用的启用（店主 2026-12-13，TZ14）；
 //   · 「以新表为准」：表里没有的桌删掉（后台不列，同号再导入、新建时恢复），有客人在用的整份拒绝，确认时的张数对不上拒绝；
 //   · 带操作编号（业务类型 space_import）：原样重提只回第一次的结果（这期间别人改了也不盖掉），内容不同、作废过、别家店的拒绝，查回认得出；
-//   · Excel 与 CSV 都认；表头少列、空表、门店改过的表头写法；只有「管理价目」能导。
+//   · Excel 与 CSV 都认；表头少列、空表、门店改过的表头写法；只有「管理价目」能导；
+//   · 门店的七列新表（第一行填写须知）：不像包房的桌台类型建成普通桌台、提醒一句，带「包」字又对不上房型的报错，选填三列不存
+//     （原来在 space-import.test.ts，店主 2026-12-13 第三次起桌台只在「餐饮 → 桌台」导，TZ16）。
 // 全部是合成数据。
 
 import { randomUUID } from 'node:crypto';
@@ -188,6 +190,33 @@ describe('预览与导入', () => {
     expect((await api(ctx.app, ctx.clerk, 'POST', '/api/admin/dining/tables/import/preview', file)).status).toBe(403);
     expect((await api(ctx.app, ctx.clerk, 'POST', '/api/admin/dining/tables/import', file)).status).toBe(403);
     expect((await tables()).some((t) => t.name === 'D1')).toBe(false);
+  });
+
+  it('门店的七列新表：不像包房的类型建成普通桌台、提醒一句；带「包」字又对不上房型的报错；选填三列不存（TZ10）', async () => {
+    const head = '桌台号,桌台类型,消费分区,标准用餐人数,桌台名称,英文名,桌台描述';
+    const sheet = (rows: string[][]) => ['填写须知：1、请勿修改表格结构 2、红色字段为必填项', head, ...rows.map((r) => r.join(','))].join('\r\n');
+    const withBad = await preview({
+      csv: sheet([
+        ['T801', '自助餐台', '散桌', '2', '', '', ''],
+        ['T802', '散台', '散桌', '4', '梅园', 'Plum', '靠窗'],
+        ['T803', '豪华包', '散桌', '8', '', '', ''],
+      ]),
+    });
+    expect(withBad.issues).toEqual([{ row: 5, message: expect.stringContaining('不认识') }]);
+    expect(withBad.notices.join('')).toContain('「自助餐台」');
+    const r = await apply({
+      csv: sheet([
+        ['T801', '自助餐台', '散桌', '2', '', '', ''],
+        ['T802', '散台', '散桌', '4', '梅园', 'Plum', '靠窗'],
+      ]),
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body).toMatchObject({ mode: 'overlay', created: 2, removed: [] });
+    const t = (await tables()).filter((x) => x.name === 'T801' || x.name === 'T802').sort((a, b) => a.name.localeCompare(b.name));
+    expect(t.map((x) => [x.name, x.area, x.seats, x.roomTypeId])).toEqual([
+      ['T801', '散桌', 2, null],
+      ['T802', '散桌', 4, null],
+    ]);
   });
 });
 

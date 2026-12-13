@@ -236,6 +236,8 @@ import { registerDiningZoneRoutes } from './modules/dining-zones';
 import { registerMenuRuleRoutes } from './modules/menu-rules';
 import { registerRoomCloseRoutes } from './modules/room-close';
 import { registerDishRoutes } from './modules/dishes';
+import { registerDishCleanupRoutes } from './modules/dish-cleanup';
+import { registerDishMediaRoutes } from './modules/dish-media';
 import { registerDishCostRoutes } from './modules/dish-cost';
 import { registerDishImportRoutes } from './modules/dishes-import';
 import { registerRoomCenterRoutes } from './modules/room-center';
@@ -698,6 +700,8 @@ export async function buildApp(sql: Sql, config: AppConfig): Promise<FastifyInst
   registerMenuRuleRoutes(app, deps);
   registerRoomCloseRoutes(app, deps);
   // 菜品管理（8.1.15，docs/DISHES_V8115.md）：菜品表、新增 / 编辑、上下架、改价与改价记录、Excel 导出与导入
+  registerDishCleanupRoutes(app, deps);
+  registerDishMediaRoutes(app, deps);
   registerDishRoutes(app, deps);
   registerDishCostRoutes(app, deps);
   registerDishImportRoutes(app, deps);

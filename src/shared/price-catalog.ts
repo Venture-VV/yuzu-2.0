@@ -541,8 +541,9 @@ export function countMismatches(counts: PriceCountCheck[]): string[] {
   return out;
 }
 
-export type PriceChangeAction = 'create' | 'update' | 'deactivate' | 'reactivate';
-export const PRICE_CHANGE_LABELS: Record<PriceChangeAction, string> = { create: '新增', update: '修改', deactivate: '停用', reactivate: '启用' };
+/** delete：菜品理顺第 1 批（LS12），在菜品管理的「要清理的菜」里删掉的那一项 */
+export type PriceChangeAction = 'create' | 'update' | 'deactivate' | 'reactivate' | 'delete';
+export const PRICE_CHANGE_LABELS: Record<PriceChangeAction, string> = { create: '新增', update: '修改', deactivate: '停用', reactivate: '启用', delete: '删除' };
 
 /** 改价留痕的一条：经办人、时间、改前与改后（「旧价 → 新价」由 priceChangeLines 算） */
 export interface PriceChange {

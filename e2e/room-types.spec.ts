@@ -1,5 +1,5 @@
 // 空间台账新模版「房型台账」第一批（docs/SPACES.md 第 13、14 节）浏览器验收：八列房型台账原样预览——头疗房 8 间、新房型、校验通过；
-// 《房间列表》每个房型选房态页的页签（TZ15）、《桌台列表》照表改与以新表为准的二次确认（TZ14）；
+// 《房间列表》每个房型选房态页的页签（TZ15）、《桌台列表》不在这里导、指去「餐饮 → 桌台」（TZ16，两种写入方式的用例在 e2e/dining-table-import.spec.ts）；
 // 间数与标注对不上的文件定位到行、写明原因。只预览不写库，可重复执行。账号：店主 linlan，密码 yuzu2026（仅独立演示库）。
 import { expect, test } from '@playwright/test';
 import { passPortal } from './portal';
@@ -15,7 +15,7 @@ test.describe('空间台账：房型台账导入预览', () => {
     await passPortal(page);
     await page.goto('/admin/spaces/import');
     const card = page.getByTestId('room-type-import');
-    await expect(card).toContainText('导入房间、桌台、娱乐设备');
+    await expect(card).toContainText('导入房间、娱乐设备');
     await expect(page.getByTestId('room-type-template')).toHaveAttribute('href', '/api/admin/spaces/room-types/template');
     await expect(page.getByTestId('space-template-devices')).toHaveAttribute('href', '/api/admin/spaces/import/template?kind=devices');
     await expect(page.getByTestId('room-type-export')).toHaveAttribute('href', '/api/admin/spaces/room-types/export');
@@ -80,35 +80,22 @@ test.describe('空间台账：房型台账写入', () => {
     await expect(page.getByTestId('room-type-apply')).toBeEnabled();
   });
 
-  test('《桌台列表》：已有的照表改；以新表为准写明删几张、二次确认勾选才能确认（店主 2026-12-13，TZ14；这里取消，不写）', async ({ page }) => {
-    const stamp = String(Date.now()).slice(-5);
+  test('《桌台列表》不在这里导：预览写明去「餐饮 → 桌台」、给链接（店主 2026-12-13 第三次，TZ16；不写）', async ({ page }) => {
     await page.goto('/login');
     await page.fill('#username', 'linlan');
     await page.fill('#password', 'yuzu2026');
     await page.getByRole('button', { name: '登录' }).click();
     await passPortal(page);
-    // 先建两张桌：E2E 在表里（照表改），X2E 不在表里（「以新表为准」至少要删它；不靠演示库里原有的桌）
-    for (const name of [`E2E${stamp}`, `X2E${stamp}`]) {
-      const made = await page.request.post('/api/admin/dining/tables', { data: { name, area: '', seats: 2 } });
-      expect(made.ok(), await made.text()).toBe(true);
-    }
     await page.goto('/admin/spaces/import');
-    const csv = ['填写须知：请勿修改表格结构', '桌台号,桌台类型,消费分区,标准用餐人数,桌台名称,英文名,桌台描述', `E2E${stamp},散台,,6,,,`, `N2E${stamp},散台,,4,,,`].join('\r\n');
+    await expect(page.getByTestId('space-import-tables-link')).toHaveAttribute('href', '/admin/dining/tables');
+    const csv = ['填写须知：请勿修改表格结构', '桌台号,桌台类型,消费分区,标准用餐人数,桌台名称,英文名,桌台描述', 'N2E0001,散台,,4,,,'].join('\r\n');
     await page.getByTestId('room-type-file').setInputFiles({ name: '桌台列表.csv', mimeType: 'text/csv', buffer: Buffer.from(`\ufeff${csv}`, 'utf8') });
     await page.getByTestId('room-type-preview').click();
-    const box = page.getByTestId('space-import-tables');
-    await expect(box).toContainText('新建 1 · 照表改 1');
-    await page.getByTestId('space-import-tables-updates').getByText('照表改的 1 张').click();
-    await expect(page.getByTestId('space-import-tables-updates')).toContainText('座位 2 → 6');
-    await expect(page.getByTestId('space-import-tables-apply')).toContainText('导入（新建 1、照表改 1）');
-    await box.getByRole('radio', { name: '以新表为准（表里没有的删掉）' }).click();
-    await expect(page.getByTestId('space-import-tables-removes')).toContainText(/表里没有、会删掉的：[1-9]\d* 张/);
-    await page.getByTestId('space-import-tables-apply').click();
-    const dialog = page.getByTestId('space-import-tables-dialog');
-    await expect(dialog).toContainText('删掉表里没有的');
-    await expect(page.getByTestId('space-import-tables-confirm')).toBeDisabled();
-    await page.getByRole('button', { name: '取消' }).click();
-    await expect(dialog).toHaveCount(0);
+    await expect(page.getByTestId('space-import-tables-elsewhere')).toContainText('餐饮 → 桌台');
+    await expect(page.getByTestId('room-type-result')).toHaveCount(0);
+    await page.getByTestId('space-import-tables-go').click();
+    await expect(page).toHaveURL(/\/admin\/dining\/tables$/);
+    await expect(page.getByTestId('dining-table-import')).toBeVisible();
   });
 
   test('覆盖：新房型确认后建好、导入记录里有一条，后台能改它的大类与板块；更替：二次确认写明删几个房型几间、勾选以后才能确认（这里取消，不动演示库）', async ({ page }) => {

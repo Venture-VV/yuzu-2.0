@@ -9,25 +9,22 @@ import { can } from '@shared/permissions';
 import { guard, guardAny } from '../../auth/guard';
 import { readSnapshot } from '../../db';
 import { ctxOf, type Deps } from '../../lib/context';
-import { csvReply } from '../../lib/csv';
 import { conflict, notFound } from '../../lib/errors';
 import { currentStoreId } from '../../lib/store-context';
 import { idParam, parse } from '../../lib/validate';
 import {
   createEmenuCategory,
   createEmenuDish,
+  createEmenuDishFromItem,
   deleteEmenuDish,
   diningTabletAdmin,
   emenuAdmin,
-  emenuEnglishCsv,
   generateEmenuDraft,
-  importEmenuEnglish,
   saveEmenuPages,
   saveEmenuRules,
   updateEmenuCategory,
   updateEmenuDish,
 } from './admin';
-import { replaceEmenuFromCatalog } from './replace';
 import { abandonEmenuOrder, checkEmenuTable, emenuGuest, emenuImage, emenuMenu, emenuOpLookup, placeEmenuOrder, saveEmenuImage } from './core';
 import { clearOrderPin, orderPinStatus, resolveWaiter, setOrderPin } from './pins';
 import { brandFontStatus, readBrandFont } from './fonts';
@@ -133,6 +130,8 @@ export function registerEmenuRoutes(app: FastifyInstance, deps: Deps) {
   app.put('/api/admin/emenu/categories/:id', { preHandler: manage }, async (req) => updateEmenuCategory(deps, parse(idParam, req.params).id, req.body, ctxOf(req)));
   app.put('/api/admin/emenu/categories/:id/pages', { preHandler: manage }, async (req) => saveEmenuPages(deps, parse(idParam, req.params).id, req.body, ctxOf(req)));
   app.post('/api/admin/emenu/dishes', { preHandler: manage }, async (req) => createEmenuDish(deps, req.body, ctxOf(req)));
+  // 版面里选了菜品管理上架、还没配图文的菜（店主 2026-12-13《品牌部菜单需求》）：照菜品管理建一道图文；同一个项目再来返回同一道（admin.ts）
+  app.post('/api/admin/emenu/dishes/from-item', { preHandler: manage }, async (req) => createEmenuDishFromItem(deps, req.body, ctxOf(req)));
   app.put('/api/admin/emenu/dishes/:id', { preHandler: manage }, async (req) => updateEmenuDish(deps, parse(idParam, req.params).id, req.body, ctxOf(req)));
   // 删菜（店主 2026-12-11）：只打删除标记、停用，从各页撤下；带菜的版本号（admin.ts deleteEmenuDish）
   app.post('/api/admin/emenu/dishes/:id/delete', { preHandler: manage }, async (req) => deleteEmenuDish(deps, parse(idParam, req.params).id, req.body, ctxOf(req)));
@@ -143,11 +142,8 @@ export function registerEmenuRoutes(app: FastifyInstance, deps: Deps) {
     return img;
   });
   app.post('/api/admin/emenu/draft', { preHandler: manage }, async (req) => generateEmenuDraft(deps, ctxOf(req)));
-  // 按价目表覆盖（品牌部菜单覆盖，店主 2026-12-10）：零点菜品每道一一对应（名称、英文、图片照表），表外的餐厅菜撤下（replace.ts）
-  app.post('/api/admin/emenu/replace', { preHandler: manage }, async (req) => replaceEmenuFromCatalog(deps, ctxOf(req)));
-  // 英文对照表（8.0.13）：导出所有菜的中文与英文各列；填好再导入（只更新英文、空着的不动）
-  app.get('/api/admin/emenu/english.csv', { preHandler: manage }, async (_req, reply) => csvReply(reply, '电子菜单英文对照表.csv', await readSnapshot(sql, emenuEnglishCsv)));
-  app.post('/api/admin/emenu/english', { preHandler: manage, bodyLimit: 4_000_000 }, async (req) => importEmenuEnglish(deps, req.body, ctxOf(req)));
+  // 「按价目表覆盖」2026-12-13 取消（菜品理顺第 2 批，LS11）：菜名、英文、图片跟着菜品走、价目表切换生效时就照表改了；排版用「待上平板 → 按分类排进去」
+  // 英文对照表（8.0.13）的导出、导入 2026-12-13 取消（菜品理顺第 2 批，docs/DISH_UNIFY.md 第 4 节）：英文跟着菜品，在菜品管理里改
 
   // ── 点单密码 ──
   // 店主给一位员工生成 / 重置（当场显示一次）、收回

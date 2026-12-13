@@ -53,6 +53,8 @@ async function send<T = unknown>(page: Page, method: 'post' | 'put', url: string
 const dishes = async (page: Page) => (await getJson<DishesBoard>(page, '/api/dining/dishes')).dishes;
 const dishOf = async (page: Page, name: string) => (await dishes(page)).find((d) => d.name === name)!;
 const row = (page: Page, name: string) => page.getByTestId(`dish-row-${name}`);
+/** 状态筛选换到「下架」（列表只列在用的，LS13：默认只看上架的） */
+const offOnly = (page: Page) => page.getByRole('radiogroup', { name: '状态' }).getByRole('radio', { name: '下架', exact: true }).click();
 
 interface BoardTag {
   code: string;
@@ -393,6 +395,8 @@ test.describe('8.1.15 菜品管理', () => {
       });
       await page.goto('/admin/dining/dishes');
       await page.getByTestId('dishes-search').fill(DISH);
+      // 列表只列在用的（LS13）：下架的菜在「下架」里看
+      await offOnly(page);
       await expect(row(page, DISH)).toHaveAttribute('data-active', 'false');
 
       // ① 上架的请求发出去就断了（没到服务端）：结果待确认，按钮写「待确认」、点不了
@@ -414,6 +418,7 @@ test.describe('8.1.15 菜品管理', () => {
       // ② 刷新：原编号与原请求还在本机，照样不能另起一笔
       await page.reload();
       await page.getByTestId('dishes-search').fill(DISH);
+      await offOnly(page);
       await expect(notice).toBeVisible();
       await expect(page.getByTestId(`dish-toggle-${DISH}`)).toBeDisabled();
 

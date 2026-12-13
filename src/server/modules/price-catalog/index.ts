@@ -31,11 +31,12 @@ import { activePriceCatalog, entriesOf, priceCatalogOverview, priceCatalogSet, r
 import { backfillStoreLinkedCodes, storeLinkedRows } from './store-linked';
 import type { Db, Tx } from '../../db';
 import { emenuImage, saveEmenuImage } from '../emenu';
-// 电子菜单「按价目表覆盖」（emenu/replace.ts）要的：哪些是能点的菜、餐厅里哪些算酒水饮品、电子菜单菜名的长度
-export { DRINK_GROUP, emenuDishName, NOT_ITEMS, sellable } from './materialize';
 // 商品库（modules/product-library）读门票、餐段连同它们的门店编码用 storeLinkedRows
 export { activePriceCatalog, backfillPriceItemCodes, backfillStoreLinkedCodes, storeLinkedRows };
-export { priceLinkedItemIds } from './linked';
+export { assertNotPriceLinked, priceLinkedItemIds } from './linked';
+// 菜品管理「要清理的菜」（modules/dish-cleanup.ts，菜品理顺 LS12）删零点菜品条目：与改条目同一个锁法、同一份改价留痕
+export { lockSets, logChange, type LockedSet } from './edit';
+export { ENTRY_COLUMNS, entryOf } from './read';
 
 /** 一份表最多多少张图（品牌部的零点总表 61 张） */
 const IMAGES_MAX = 500;

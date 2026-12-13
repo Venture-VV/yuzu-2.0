@@ -3,9 +3,11 @@
 //   工作台：选第 1 道的菜名，Ctrl 点第 2 道的菜名，右边「对齐」左对齐：第 2 道的菜名对到第 1 道的，第 1 道不动；「撤回」回去；
 //          英文名「删除」藏起来、「撤回」回来，菜名也能删（2026-12-12 起任何元素都能删，docs/EMENU_STUDIO_1212.md）；「更多 → 返回上一版」打得开（验收 1、3、4）→
 //   后台「分类与版面」：这一页「预览」照平板画、能放大缩小；点左边预览里第 1 道的图，右边换成裁切，挪焦点「保存」，右边回到原来的样子、存进这一页（验收 6、7）→
-//   「菜品图文」删第 2 道：从这一页撤下，第 1 道的裁切留着（验收 5）。
+//   版面「位置」的下拉点开第 2 道 →「从平板撤下…」：从这一页撤下，第 1 道的裁切留着（验收 5；「菜品图文」页签 2026-12-13 取消，菜品理顺第 2 批）。
 // 会写工作台的草稿（用完放回内置的默认版面，不发布）；专用分类用完停用。只在独立演示库。可重复执行（删掉的菜下一轮照价目项目重新建）。
+import { randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
+import type { DishesBoard } from '../src/shared/dishes';
 import type { EmenuAdmin } from '../src/shared/emenu';
 import { defaultStudioDoc, type StudioState } from '../src/shared/studio';
 import { passPortal } from './portal';
@@ -66,9 +68,30 @@ async function prepare(page: Page): Promise<number> {
   await send(page, 'put', '/api/admin/dining/rules', { enabled: true, trackServed: true, warnMinutes: 15 });
   const images: number[] = [];
   for (const data of PNGS) images.push((await send<{ id: number }>(page, 'post', '/api/admin/emenu/images', { mime: 'image/png', data })).id);
-  let admin = await getJson<EmenuAdmin>(page, '/api/admin/emenu');
+  // 平板上的图、英文名跟着菜品走（菜品理顺第 2 批）：写在菜上，卡只管放进哪一页
+  const dishes = (await getJson<DishesBoard>(page, '/api/dining/dishes')).dishes;
   for (const [i, name] of NAMES.entries()) {
-    const body = { name, nameEn: `Align ${i + 1}`, tagline: '', description: '', attrs: [], unit: '份', imageId: images[i], detailImageId: null, specs: [{ itemId: itemId(name), label: '' }] };
+    const row = dishes.find((d) => d.id === itemId(name))!;
+    await send(page, 'post', `/api/dining/dishes/${row.id}/media`, {
+      clientKey: randomUUID(),
+      rev: row.rev,
+      menuName: '',
+      nameEn: `Align ${i + 1}`,
+      tagline: '',
+      taglineEn: '',
+      intro: '',
+      introEn: '',
+      unit: '份',
+      unitEn: '',
+      attrs: [],
+      attrsEn: [],
+      imageId: images[i],
+      detailImageId: null,
+    });
+  }
+  let admin = await getJson<EmenuAdmin>(page, '/api/admin/emenu');
+  for (const name of NAMES) {
+    const body = { name, specs: [{ itemId: itemId(name), label: '' }] };
     const old = admin.dishes.find((d) => d.name === name);
     admin = old ? await send(page, 'put', `/api/admin/emenu/dishes/${old.id}`, { ...body, active: true, version: old.version }) : await send(page, 'post', '/api/admin/emenu/dishes', body);
   }
@@ -183,13 +206,14 @@ test.describe('2026-12-11 工作台多选对齐与后台删菜、预览、裁切
       await expect(card.getByTestId('emenu-admin-crop-panel-0')).toHaveCount(0);
       expect((await getJson<EmenuAdmin>(page, '/api/admin/emenu')).categories.find((c) => c.id === catId)!.pages[0]!.crops?.['b.photo']).toBeUndefined();
 
-      // 验收 5：「菜品图文」删第 2 道：问一句、删掉，列表里没了；这一页上第 2 道撤下，第 1 道的裁切留着
-      await page.getByTestId('subnav-dishes').click();
-      await page.getByTestId(`emenu-admin-dish-delete-${NAMES[1]}`).click();
+      // 验收 5：版面上点开第 2 道 →「从平板撤下…」：问一句、撤下；这一页上第 2 道撤下，第 1 道的裁切留着
+      await card.getByTestId('emenu-admin-slot-0-1').click();
+      await page.getByTestId('emenu-admin-slot-withdraw').click();
       await expect(page.getByTestId('emenu-admin-dish-delete')).toContainText(`${CATEGORY} 第 1 页`);
       await page.getByTestId('emenu-admin-dish-delete-go').click();
-      await expect(page.getByText(`已删除「${NAMES[1]}」`)).toBeVisible();
-      await expect(page.getByTestId(`emenu-admin-dish-${NAMES[1]}`)).toHaveCount(0);
+      await expect(page.getByText(`已从平板撤下「${NAMES[1]}」`)).toBeVisible();
+      await expect(page.getByTestId('emenu-admin-slot-panel')).toHaveCount(0);
+      await expect(card.getByTestId('emenu-admin-slot-0-1')).toHaveAttribute('data-value', '');
       const after = await getJson<EmenuAdmin>(page, '/api/admin/emenu');
       expect(after.dishes.map((d) => d.name)).not.toContain(NAMES[1]);
       const pg = after.categories.find((c) => c.id === catId)!.pages[0]!;

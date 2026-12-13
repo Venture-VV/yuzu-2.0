@@ -83,18 +83,20 @@ async function setRows(db: Db | Tx, where: { id?: number; status?: 'draft' | 'ac
 
 /**
  * 一份价目表的条目。门票、夜间票、餐票（1206-03）不在价目表里管：在这里就略过（数据留着不删、不改），
- * 列表、条数、导出、切换与回滚同步收银项目、对接、试算、只导一张表时带过去的别的表都不再有它们
+ * 列表、条数、导出、切换与回滚同步收银项目、对接、试算、只导一张表时带过去的别的表都不再有它们。
+ * 删掉的那几项（菜品理顺 LS6、LS12，迁移 927 的 deleted_at）同样在这里略过，改价留痕照旧留着
  */
 export async function entriesOf(db: Db | Tx, setId: number): Promise<PriceCatalogEntry[]> {
   const rows = await db<Record<string, unknown>[]>`
-    SELECT ${db.unsafe(ENTRY_COLUMNS)} FROM price_catalog_entries WHERE set_id = ${setId} AND kind <> ALL(${[...PRICE_MOVED_KINDS]}::text[])
+    SELECT ${db.unsafe(ENTRY_COLUMNS)} FROM price_catalog_entries
+    WHERE set_id = ${setId} AND kind <> ALL(${[...PRICE_MOVED_KINDS]}::text[]) AND deleted_at IS NULL
     ORDER BY array_position(${[...PRICE_SHEETS]}::text[], sheet), sort_order, id`;
   return rows.map(entryOf);
 }
 
 async function summaryOf(db: Db | Tx, s: SetRow): Promise<PriceCatalogSetSummary> {
   const rows = await db<{ sheet: PriceCatalogEntry['sheet']; kind: PriceCatalogEntry['kind']; section: string; active: boolean }[]>`
-    SELECT sheet, kind, section, active FROM price_catalog_entries WHERE set_id = ${s.id}`;
+    SELECT sheet, kind, section, active FROM price_catalog_entries WHERE set_id = ${s.id} AND deleted_at IS NULL`;
   const { counts, total } = priceCounts(rows);
   return {
     id: Number(s.id),

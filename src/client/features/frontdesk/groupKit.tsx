@@ -17,6 +17,7 @@ import {
   MAX_GROUP_EXTRA_LEN,
   MAX_GROUP_EXTRAS,
   MAX_GROUP_SIZE,
+  packageListCents,
   quotaText,
   quotaTotal,
   type GroupQuotaLine,
@@ -278,8 +279,12 @@ const draftOf = (b: GroupBookingSummary | null, date: string): BookingDraft => (
   extras: b?.extras.join('\n') ?? '',
 });
 
-/** 套餐的每人默认价：有优惠价照优惠价，没有照清单合计（门市价） */
-const packageDeal = (p: GroupPackage | null | undefined): number | null => (p?.listed && p.rules.lines ? Math.min(p.dealPriceCents ?? quotaTotal(p.rules.lines), quotaTotal(p.rules.lines)) : null);
+/** 套餐的每人默认价：有优惠价照优惠价，没有照门市价（清单合计 + 服务费，店主 2026-12-13：一口价含服务费）；不高于门市价，同服务端 */
+const packageDeal = (p: GroupPackage | null | undefined): number | null => {
+  if (!p?.listed || !p.rules.lines) return null;
+  const list = packageListCents(quotaTotal(p.rules.lines), p.serviceFeeBp);
+  return Math.min(p.dealPriceCents ?? list, list);
+};
 
 const extrasOf = (text: string) =>
   text
@@ -289,12 +294,12 @@ const extrasOf = (text: string) =>
 
 /**
  * 对话框里的成交价、保底人数（店主 2026-12-11，TD2 / TD3）：核对与预计总价都照服务端的算法。
- * 成交价空着 = 照套餐优惠价（套餐没设优惠价照门市价），预计总价也按它算
+ * 成交价空着 = 照套餐优惠价（套餐没设优惠价照门市价），预计总价也按它算。门市价 = 清单合计 + 服务费（店主 2026-12-13，bp 是前台规则的比例）
  */
-function dealTermsOf(d: BookingDraft, quota: GroupQuotaLine[] | null, count: number, chosen: GroupPackage | null) {
-  const none = { dealCents: null, fallbackCents: null, minCount: null, dealError: null, minError: null, quote: null };
+function dealTermsOf(d: BookingDraft, quota: GroupQuotaLine[] | null, count: number, chosen: GroupPackage | null, bp: number | undefined) {
+  const none = { dealCents: null, fallbackCents: null, minCount: null, dealError: null, minError: null, quote: null, listCents: null };
   if (!quota) return none;
-  const list = quotaTotal(quota);
+  const list = packageListCents(quotaTotal(quota), bp);
   const fallbackCents = Math.min(chosen?.listed && chosen.dealPriceCents !== null ? chosen.dealPriceCents : list, list);
   let dealError: string | null = null;
   let dealCents: number | null = null;
@@ -309,9 +314,9 @@ function dealTermsOf(d: BookingDraft, quota: GroupQuotaLine[] | null, count: num
   else if (minCount !== null && Number.isInteger(count) && count >= 1 && minCount > count) minError = `保底人数不能多于预计人数 ${count}`;
   const quote =
     !dealError && Number.isInteger(count) && count >= 1
-      ? bookingQuote({ dealPriceCents: dealCents ?? fallbackCents, minCount: minError ? null : minCount, expectedCount: count, rules: { ...EMPTY_COVER_RULES, lines: quota } })
+      ? bookingQuote({ dealPriceCents: dealCents ?? fallbackCents, minCount: minError ? null : minCount, expectedCount: count, rules: { ...EMPTY_COVER_RULES, lines: quota }, serviceFeeBp: bp })
       : null;
-  return { dealCents, fallbackCents, minCount, dealError, minError, quote };
+  return { dealCents, fallbackCents, minCount, dealError, minError, quote, listCents: list };
 }
 
 /**
@@ -362,7 +367,8 @@ export function BookingDialog({
   const chosen = pkgs.data?.find((x) => x.id === d.packageId) ?? null;
   const keepOwn = !!editing && editing.packageId === d.packageId && (!!editing.rules.lines || editing.issuedCount > 0);
   const quota = keepOwn && editing ? (editing.rules.lines ?? null) : chosen?.listed ? (chosen.rules.lines ?? null) : null;
-  const terms = dealTermsOf(d, quota, count, chosen);
+  // 服务费比例是整店的（前台规则），套餐与预订都带着；新建时没选套餐就用不上
+  const terms = dealTermsOf(d, quota, count, chosen, chosen?.serviceFeeBp ?? editing?.serviceFeeBp ?? pkgs.data?.[0]?.serviceFeeBp);
   const extraLines = extrasOf(d.extras);
   const extrasError = extraLines.length > MAX_GROUP_EXTRAS ? `最多 ${MAX_GROUP_EXTRAS} 条` : extraLines.some((x) => x.length > MAX_GROUP_EXTRA_LEN) ? `每条最多 ${MAX_GROUP_EXTRA_LEN} 个字` : null;
   const ok = d.teamName.trim() && d.leaderName.trim() && Number.isInteger(count) && count >= 1 && count <= MAX_GROUP_SIZE && (!manage || (!terms.dealError && !terms.minError && !extrasError));
@@ -447,8 +453,11 @@ export function BookingDialog({
           hint={
             quota ? (
               <span data-testid="group-booking-quota">
-                门市价每人 {formatYuan(quotaTotal(quota))}：{quotaText(quota)}
-                {!manage && terms.fallbackCents !== null && terms.fallbackCents < quotaTotal(quota) && <>；成交价照套餐优惠价，{dealPriceText(terms.fallbackCents, quotaTotal(quota))}</>}
+                门市价每人 {formatYuan(terms.listCents ?? quotaTotal(quota))}
+                {terms.listCents !== null && terms.listCents > quotaTotal(quota) ? '（含服务费）' : ''}：{quotaText(quota)}
+                {!manage && terms.fallbackCents !== null && terms.listCents !== null && terms.fallbackCents < terms.listCents && (
+                  <>；成交价照套餐优惠价，{dealPriceText(terms.fallbackCents, terms.listCents)}</>
+                )}
               </span>
             ) : undefined
           }
@@ -470,7 +479,7 @@ export function BookingDialog({
               hint={
                 terms.quote?.rateText
                   ? `门市价 ${formatYuan(terms.quote.listCents)} · 每人省 ${formatYuan(terms.quote.saveCents)} · ${terms.quote.rateText}`
-                  : '空着照套餐优惠价；能改，不用授权，改了留记录'
+                  : '一口价，含服务费；空着照套餐优惠价；能改，不用授权，改了留记录'
               }
             >
               <MoneyInput

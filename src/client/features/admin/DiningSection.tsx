@@ -68,7 +68,8 @@ const canStations = (can: (p: Permission) => boolean) => can('catalog.manage') |
 export function diningAdminTabs(can: (p: Permission) => boolean): SubTab[] {
   return [
     ...(can('settings.manage') || can('catalog.manage') || can('dining.settings') ? [{ key: 'settings', label: '餐饮设置' }] : []),
-    ...(DISH_PERMISSIONS.some((p) => can(p)) ? [{ key: 'dishes', label: '菜品管理' }] : []),
+    // 菜品理顺第 2 批（LS3）：「维护电子菜单」的（设计师）也进，只改平板图文
+    ...(DISH_PERMISSIONS.some((p) => can(p)) || can('emenu.manage') ? [{ key: 'dishes', label: '菜品管理' }] : []),
     // 餐饮菜单与包房套餐第 2 批（店主 2026-12-12，docs/DINING_ROOM_SETS.md 第 4 节）：包房套餐在餐厅，有「餐厅菜品」权限的进
     ...(can(DISH_OUTLET_PERMISSIONS.restaurant) ? [{ key: 'room-sets', label: '包房菜品管理' }] : []),
     ...(can('settings.manage') || can('catalog.manage') ? [{ key: 'tables', label: '桌台' }] : []),
@@ -758,9 +759,9 @@ function TablesCard() {
         桌台
       </SectionTitle>
       <p className="mt-1 text-[12.5px] text-ink-3">
-        不洗浴的客人（只来吃饭）在桌台上开台、点单，单独结账；洗浴客人的菜照常挂在手牌上。可按区域分组（大厅、包间……）。正在用餐的桌不能停用；这里不删桌台（空间台账导入《桌台列表》选「以新表为准」会删掉表里没有的），历史结账单照常显示桌号。
+        不洗浴的客人（只来吃饭）在桌台上开台、点单，单独结账；洗浴客人的菜照常挂在手牌上。可按区域分组（大厅、包间……）。正在用餐的桌不能停用；这里不删桌台（「批量导入」选「以新表为准」会删掉表里没有的），历史结账单照常显示桌号。
       </p>
-      {/* 批量导入没收到结果（2026-12-13 起带操作编号，与空间台账的导入同一类）：在这里查回、按原内容重提或作废 */}
+      {/* 批量导入没收到结果（2026-12-13 起带操作编号，业务类型沿用空间台账导入的 space_import）：在这里查回、按原内容重提或作废 */}
       {editable && <ErpPendingPanel types={['space_import']} className="mt-3 space-y-2" onFound={() => void qc.invalidateQueries({ queryKey: tablesAdminKey })} />}
       {list.length === 0 ? (
         <p className="mt-4 rounded-lg border border-dashed border-line-strong px-4 py-8 text-center text-[13px] text-ink-3">

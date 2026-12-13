@@ -24,6 +24,8 @@ import {
   MAX_IMPORT_ROWS,
   MAX_PACKAGE_LINES,
   MAX_PACKAGE_QTY,
+  packageListCents,
+  packageListText,
   quotaTotal,
   MAX_SIGNATURE_PATH,
   SIGNATURE_PATH_PATTERN,
@@ -50,7 +52,7 @@ import { AppError, badRequest, conflict, forbidden, notFound, unprocessable } fr
 import { currentStoreId } from '../../lib/store-context';
 import { idParam, parse } from '../../lib/validate';
 import { hashRequest } from '../../lib/idempotency';
-import { businessDate, lockGroups, lockVisits, nextDocNo, runIdempotent, saveKey, setTxTimeouts } from './common';
+import { businessDate, loadFrontdeskRules, lockGroups, lockVisits, nextDocNo, runIdempotent, saveKey, setTxTimeouts } from './common';
 import { derivedKey } from './guest-tx';
 import { teamCardOf } from './group-team-card';
 import { pricesColumn } from '../pricing';
@@ -255,8 +257,20 @@ interface PackageRow {
   dealPriceCents: number | string | null;
 }
 
-const toPackage = (r: PackageRow, quota: GroupQuotaLine[] | null): GroupPackage => {
-  const base = toOldPackage(r);
+/**
+ * 前台规则的服务费比例（万分之几）。店主 2026-12-13「原价应该包含服务费，团队套餐是一口价」：清单套餐的门市价 = 清单合计 + 服务费
+ * （@shared packageListCents），优惠价、成交价都不能高于它；按现在的比例算，与页面同一个算法
+ */
+const serviceFeeBpOf = async (db: Db) => (await loadFrontdeskRules(db)).serviceFeeBp;
+
+/** 「门市价 ¥1,040.60（清单合计 ¥946.00 + 服务费 10% ¥94.60）」：优惠价、成交价高于门市价时报错用 */
+const listPriceText = (sum: number, bp: number, what: string) => {
+  const how = packageListText(sum, bp);
+  return `门市价 ${formatYuan(packageListCents(sum, bp))}（${how ? `${what}${how}` : `${what}清单合计`}）`;
+};
+
+const toPackage = (r: PackageRow, quota: GroupQuotaLine[] | null, serviceFeeBp: number): GroupPackage => {
+  const base = { ...toOldPackage(r), serviceFeeBp };
   if (!quota) return base;
   const ticket = quota.find((l) => l.kind === 'ticket') ?? null;
   return {
@@ -314,7 +328,8 @@ export async function listPackages(db: Db, all: boolean): Promise<GroupPackage[]
     WHERE p.store_id = ${currentStoreId()} ${all ? db`` : db`AND p.active`}
     ORDER BY p.active DESC, p.code`;
   const quotas = await currentQuotas(db, rows);
-  return rows.map((r, i) => toPackage(r, quotas[i]!));
+  const bp = await serviceFeeBpOf(db);
+  return rows.map((r, i) => toPackage(r, quotas[i]!, bp));
 }
 
 export async function packageOptions(db: Db): Promise<GroupPackageOptions> {
@@ -331,6 +346,7 @@ export async function packageOptions(db: Db): Promise<GroupPackageOptions> {
     })),
     categories: [...new Set(items.map((x) => x.category).filter(Boolean))],
     ticketTypes: ticketTypes.map((t) => ({ id: Number(t.id), name: t.name, price12h: Number(t.price12h) })),
+    serviceFeeBp: await serviceFeeBpOf(db),
   };
 }
 
@@ -353,12 +369,14 @@ export async function savePackage(deps: Deps, id: number | null, raw: unknown, c
     if (!quota) await assertTicketType(tx, ticketTypeId);
     const at = ctx.at ?? new Date();
     let refId = id;
-    // 每人优惠价（店主 2026-12-11）：只有清单套餐能设，不高于清单合计；不带的（升级前的页面）改套餐时留着原来的（锁住那一行以后读）
+    // 每人优惠价（店主 2026-12-11）：只有清单套餐能设，不高于门市价（清单合计 + 服务费，店主 2026-12-13：套餐是含服务费的一口价）；
+    // 不带的（升级前的页面）改套餐时留着原来的（锁住那一行以后读）
     let deal = input.dealPriceCents ?? null;
+    const bp = await serviceFeeBpOf(tx);
     const checkDeal = () => {
       if (deal === null) return;
       if (!quota) throw unprocessable('DEAL_PRICE_NEEDS_LINES', '旧版套餐不能设优惠价：先把套餐改成清单（门票、项目各带数量）');
-      if (deal > quotaTotal(quota)) throw unprocessable('DEAL_PRICE_ABOVE_LIST', `每人优惠价不能高于门市价 ${formatYuan(quotaTotal(quota))}（清单合计，按现在的价目表）`);
+      if (deal > packageListCents(quotaTotal(quota), bp)) throw unprocessable('DEAL_PRICE_ABOVE_LIST', `每人优惠价不能高于${listPriceText(quotaTotal(quota), bp, '按现在的价目表：')}`);
     };
     try {
       if (id === null) {
@@ -451,7 +469,7 @@ export const rulesOf = (r: Partial<GroupCoverRules> | null | undefined): GroupCo
 /** 存着的附加优惠（jsonb 字符串数组）读出来：不是字符串的不认 */
 const extrasOf = (raw: unknown): string[] => (Array.isArray(raw) ? raw.filter((x): x is string => typeof x === 'string' && x.length > 0) : []);
 
-const toSummary = (r: BookingRow): GroupBookingSummary => ({
+const toSummary = (r: BookingRow, serviceFeeBp: number): GroupBookingSummary => ({
   id: Number(r.id),
   bookingNo: r.bookingNo,
   businessDate: r.businessDate,
@@ -470,6 +488,7 @@ const toSummary = (r: BookingRow): GroupBookingSummary => ({
   dealPriceCents: r.dealPriceCents === null ? null : Number(r.dealPriceCents),
   minCount: r.minCount === null ? null : Number(r.minCount),
   extras: extrasOf(r.extras),
+  serviceFeeBp,
   specialRequirements: r.specialRequirements,
   source: r.source,
   status: r.status,
@@ -514,7 +533,8 @@ export async function listBookings(db: Db, o: { date: string; q: string; all: bo
        ${o.q ? db`AND (b.team_name ILIKE ${like} OR b.leader_name ILIKE ${like} OR b.booking_no ILIKE ${like} OR b.leader_phone LIKE ${like})` : db``}
        ORDER BY ${live} DESC, b.business_date DESC, b.id`,
   );
-  return rows.map(toSummary);
+  const bp = await serviceFeeBpOf(db);
+  return rows.map((r) => toSummary(r, bp));
 }
 
 export async function getBooking(db: Db, id: number): Promise<GroupBookingDetail> {
@@ -549,7 +569,7 @@ export async function getBooking(db: Db, id: number): Promise<GroupBookingDetail
     WHERE sg.target_type = 'group_booking' AND sg.target_id = ${id} ORDER BY sg.id`;
   const master = visits.find((v) => v.master && v.status !== 'cancelled');
   return {
-    ...toSummary(row),
+    ...toSummary(row, await serviceFeeBpOf(db)),
     visitGroupId: row.visitGroupId === null ? null : Number(row.visitGroupId),
     groupNo: row.groupNo,
     masterTagCode: master?.tagCode ?? null,
@@ -651,7 +671,7 @@ export async function groupJoinTarget(tx: Tx, b: LockedGroupBooking): Promise<nu
   return v ? Number(v.id) : null;
 }
 
-async function resolvePackage(tx: Tx, id: number | null) {
+async function resolvePackage(tx: Tx, id: number | null, bp: number) {
   if (id === null) return null;
   const [p] = await tx<
     {
@@ -680,9 +700,9 @@ async function resolvePackage(tx: Tx, id: number | null) {
     ticketTypeId: p.ticketTypeId === null ? null : Number(p.ticketTypeId),
     payMode: p.defaultPayMode,
     listed: !!quota,
-    // 预订照抄的每人成交价（店主 2026-12-11）：套餐设了优惠价的抄优惠价，没设的抄清单合计（门市价）；
-    // 存套餐以后价目表降了价、优惠价比清单合计还高的按清单合计。旧版套餐为 null
-    dealPriceCents: quota ? (p.dealPriceCents === null ? quotaTotal(quota) : Math.min(Number(p.dealPriceCents), quotaTotal(quota))) : null,
+    // 预订照抄的每人成交价（店主 2026-12-11）：套餐设了优惠价的抄优惠价，没设的抄门市价（清单合计 + 服务费，店主 2026-12-13：一口价含服务费）；
+    // 存套餐以后价目表降了价、优惠价比门市价还高的按门市价。旧版套餐为 null
+    dealPriceCents: quota ? Math.min(p.dealPriceCents === null ? Infinity : Number(p.dealPriceCents), packageListCents(quotaTotal(quota), bp)) : null,
     rules: quota
       ? { ...EMPTY_COVER_RULES, lines: quota }
       : rulesOf({ coverTicket: p.coverTicket, includedItemIds: p.includedItemIds, includedCategories: p.includedCategories, selfPayItemIds: p.selfPayItemIds }),
@@ -719,22 +739,24 @@ interface NewBooking {
 
 /**
  * 每人成交价、保底人数的核对（店主 2026-12-11，PENDING_DECISIONS TD2–TD4）：只有清单套餐的预订能设；
- * 成交价不高于这张预订记下的清单合计（门市价），保底不多于预计人数
+ * 成交价不高于门市价（这张预订记下的清单合计 + 服务费，店主 2026-12-13），保底不多于预计人数。
+ * keptDeal：改预订时成交价与清单都没变——不再比门市价（服务费比例后来调低了，别让改负责人、人数这类也改不了）
  */
-function checkDealTerms(lines: readonly GroupQuotaLine[] | undefined, deal: number | null, min: number | null, expected: number) {
+function checkDealTerms(lines: readonly GroupQuotaLine[] | undefined, deal: number | null, min: number | null, expected: number, bp: number, keptDeal = false) {
   if (!lines) {
     if (deal !== null) throw unprocessable('DEAL_PRICE_NEEDS_PACKAGE', '没选清单套餐（门票、项目各带数量），不能设每人成交价');
     if (min !== null) throw unprocessable('MIN_COUNT_NEEDS_PACKAGE', '没选清单套餐，不能设保底人数');
     return;
   }
-  const list = quotaTotal(lines);
-  if (deal !== null && deal > list) throw unprocessable('DEAL_PRICE_ABOVE_LIST', `每人成交价不能高于门市价 ${formatYuan(list)}（这张预订记下的清单合计）`);
+  const sum = quotaTotal(lines);
+  if (deal !== null && !keptDeal && deal > packageListCents(sum, bp)) throw unprocessable('DEAL_PRICE_ABOVE_LIST', `每人成交价不能高于${listPriceText(sum, bp, '这张预订记下的')}`);
   if (min !== null && min > expected) throw unprocessable('MIN_COUNT_ABOVE_EXPECTED', `保底人数（${min}）不能多于预计人数（${expected}）`);
 }
 
 /** 写一张新预订（调用方已开事务）；返回新的 id 与记下的每人成交价 */
 async function insertBooking(tx: Tx, b: NewBooking, ctx: OpContext, at: Date): Promise<{ id: number; dealPriceCents: number | null }> {
-  const pkg = await resolvePackage(tx, b.packageId);
+  const bp = await serviceFeeBpOf(tx);
+  const pkg = await resolvePackage(tx, b.packageId, bp);
   if (pkg && !pkg.active) throw unprocessable('PACKAGE_INACTIVE', `套餐「${pkg.name}」已停用，请换一个`);
   const ticketTypeId = b.ticketTypeId !== undefined ? b.ticketTypeId : (pkg?.ticketTypeId ?? null);
   await assertTicketType(tx, ticketTypeId);
@@ -745,7 +767,7 @@ async function insertBooking(tx: Tx, b: NewBooking, ctx: OpContext, at: Date): P
   // 店主 2026-12-11：清单套餐的预订记下每人成交价（不带的照套餐抄）；保底人数、附加优惠照填的
   const deal = b.dealPriceCents ?? (pkg?.listed ? pkg.dealPriceCents : null);
   const min = b.minCount ?? null;
-  checkDealTerms(pkg?.listed ? rules.lines : undefined, deal, min, b.expectedCount);
+  checkDealTerms(pkg?.listed ? rules.lines : undefined, deal, min, b.expectedCount, bp);
   const bookingNo = await nextDocNo(tx, 'group_booking', 'TD', b.businessDate);
   const [row] = await tx<{ id: number }[]>`
     INSERT INTO group_bookings (booking_no, business_date, team_name, leader_name, leader_phone, expected_count, package_id, ticket_type_id, pay_mode,
@@ -826,7 +848,8 @@ export async function updateBooking(deps: Deps, id: number, raw: unknown, ctx: O
       SELECT package_id, ticket_type_id, deal_price_cents, min_count, extras FROM group_bookings WHERE id = ${id}`;
     const curPackageId = cur!.packageId === null ? null : Number(cur!.packageId);
     const curDeal = cur!.dealPriceCents === null ? null : Number(cur!.dealPriceCents);
-    const pkgNow = await resolvePackage(tx, input.packageId);
+    const bp = await serviceFeeBpOf(tx);
+    const pkgNow = await resolvePackage(tx, input.packageId, bp);
     const issued = await issuedCountOf(tx, id);
     // 清单套餐（1206-10；页面发来的规则不认）：还是这个套餐、预订上已经抄了清单的照旧用抄好的那一份；换了套餐的、还没发牌的照套餐现在的清单抄；
     // 发过牌以后套餐才改成清单的，照旧按当初抄的规则（页面发来的就是那一份，下面「发过牌不能改」照常核对）
@@ -855,11 +878,12 @@ export async function updateBooking(deps: Deps, id: number, raw: unknown, ctx: O
     // 不带的（升级前的页面）：换了套餐、或这张预订还没记成交价的照套餐抄，否则留着原来的；带 null 的回到套餐优惠价
     const lines = rules.lines;
     const pkgChanged = input.packageId !== curPackageId;
-    const fallback = lines ? Math.min(pkgNow?.listed && pkgNow.dealPriceCents !== null ? pkgNow.dealPriceCents : quotaTotal(lines), quotaTotal(lines)) : null;
+    // 套餐优惠价（resolvePackage 已按门市价封顶）；照旧用这张预订抄好的清单、套餐却不是清单了的，照清单的门市价（含服务费，店主 2026-12-13）
+    const fallback = lines ? Math.min(pkgNow?.listed && pkgNow.dealPriceCents !== null ? pkgNow.dealPriceCents : Infinity, packageListCents(quotaTotal(lines), bp)) : null;
     const deal = !lines ? (input.dealPriceCents ?? null) : input.dealPriceCents === undefined ? (pkgChanged || curDeal === null ? fallback : curDeal) : (input.dealPriceCents ?? fallback);
     const min = input.minCount !== undefined ? input.minCount : lines && !pkgChanged ? (cur!.minCount === null ? null : Number(cur!.minCount)) : null;
     const extraLines = input.extras ?? extrasOf(cur!.extras);
-    checkDealTerms(lines, deal, min, input.expectedCount);
+    checkDealTerms(lines, deal, min, input.expectedCount, bp, deal === curDeal && JSON.stringify(lines ?? null) === JSON.stringify(b.rules.lines ?? null));
     const curMin = cur!.minCount === null ? null : Number(cur!.minCount);
     if ((deal !== curDeal || min !== curMin) && curDeal !== null && (await dealSettledOf(tx, id))) {
       throw conflict('GROUP_DEAL_SETTLED', '主手牌已经按成交价最后一起结完，成交价、保底人数不能再改；要改先反结账');
@@ -1025,7 +1049,7 @@ export async function signBooking(deps: Deps, id: number, raw: unknown, ctx: OpC
     }
     if (b.status === 'cancelled') throw conflict('GROUP_BOOKING_CLOSED', '这张预订已取消，不能再签字');
     const [summary] = await bookingRows(tx, tx`AND b.id = ${id}`);
-    const terms = signatureTerms(toSummary(summary!));
+    const terms = signatureTerms(toSummary(summary!, 0));
     const at = ctx.at ?? new Date();
     let sigId: number;
     try {
@@ -1124,7 +1148,8 @@ export async function importBookings(deps: Deps, raw: unknown, ctx: OpContext): 
     return { replayed: false, ids };
   });
   const list = await bookingRows(deps.sql, deps.sql`AND b.id IN ${deps.sql(out.ids)} ORDER BY b.id`);
-  return { replayed: out.replayed, bookings: list.map(toSummary) };
+  const bp = await serviceFeeBpOf(deps.sql);
+  return { replayed: out.replayed, bookings: list.map((r) => toSummary(r, bp)) };
 }
 
 // ───────────────────────── 端口 ─────────────────────────

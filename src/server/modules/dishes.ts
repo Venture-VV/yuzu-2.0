@@ -72,6 +72,7 @@ import {
   type DishOpType,
   type DishPriceChange,
   type DishPriceSource,
+  type DishMedia,
   type DishRow,
   type DishSaveResult,
   type DishesBoard,
@@ -129,10 +130,18 @@ interface DishBase {
   dishImageId: number | null;
   dishNameEn: string;
   dishUnit: string;
+  dishMenuName: string;
+  dishTagline: string;
+  dishTaglineEn: string;
+  dishIntro: string;
+  dishIntroEn: string;
+  dishAttrs: string[];
+  dishAttrsEn: string[];
+  dishUnitEn: string;
+  dishDetailImageId: number | null;
   prices: TierPrice[];
   remaining: number | null;
   emenuName: string | null;
-  emenuImageId: number | null;
   dishSort: number | null;
   deletedAt: string | null;
   priceMode: PriceMode;
@@ -148,14 +157,35 @@ const draftOf = (...args: Parameters<typeof effectiveDraft>): { draft?: DishRow[
   return left.length ? { draft: left } : {};
 };
 
+/** 平板上的图文那几列（菜品理顺第 2 批，迁移 929；表别名 i） */
+export const DISH_MEDIA_COLUMNS = 'i.dish_menu_name, i.dish_tagline, i.dish_tagline_en, i.dish_intro, i.dish_intro_en, i.dish_attrs, i.dish_attrs_en, i.dish_unit_en, i.dish_detail_image_id';
+
+export const mediaOf = (
+  r: Pick<DishBase, 'dishMenuName' | 'dishTagline' | 'dishTaglineEn' | 'dishIntro' | 'dishIntroEn' | 'dishAttrs' | 'dishAttrsEn' | 'dishUnitEn' | 'dishDetailImageId'>,
+): DishMedia => {
+  const detailImageId = r.dishDetailImageId === null ? null : Number(r.dishDetailImageId);
+  return {
+    menuName: r.dishMenuName,
+    tagline: r.dishTagline,
+    taglineEn: r.dishTaglineEn,
+    intro: r.dishIntro,
+    introEn: r.dishIntroEn,
+    attrs: r.dishAttrs,
+    attrsEn: r.dishAttrsEn,
+    unitEn: r.dishUnitEn,
+    detailImageId,
+    detailImageUrl: dishImageUrl(detailImageId),
+  };
+};
+
 /** 全部菜品（或给定的几道）：挂了出品档口、不需要技师的价目项目，含下架的、档口停用的 */
 async function loadDishRows(db: Db, today: string, onlyIds?: number[]): Promise<DishRow[]> {
   if (onlyIds && onlyIds.length === 0) return [];
   const rows = await db<DishBase[]>`
     SELECT i.id, i.name, i.category, i.active, i.station_id, s.name AS station_name, s.active AS station_active, i.dining_outlet, i.dining_group,
-           i.dish_image_id, i.dish_name_en, i.dish_unit, ${pricesColumn(db, { base: true })} AS prices,
+           i.dish_image_id, i.dish_name_en, i.dish_unit, ${db.unsafe(DISH_MEDIA_COLUMNS)}, ${pricesColumn(db, { base: true })} AS prices,
            (SELECT d.remaining FROM dish_limits d WHERE d.item_id = i.id AND d.business_date = ${today}) AS remaining,
-           ed.name AS emenu_name, ed.image_id AS emenu_image_id, ${REV(db)} AS rev, i.updated_at, i.dish_sort, i.dish_deleted_at AS deleted_at,
+           ed.name AS emenu_name, ${REV(db)} AS rev, i.updated_at, i.dish_sort, i.dish_deleted_at AS deleted_at,
            i.price_mode, i.sale_windows, i.sale_periods
     FROM service_items i JOIN kitchen_stations s ON s.id = i.station_id
     LEFT JOIN emenu_dish_specs sp ON sp.item_id = i.id LEFT JOIN emenu_dishes ed ON ed.id = sp.dish_id
@@ -199,7 +229,6 @@ async function loadDishRows(db: Db, today: string, onlyIds?: number[]): Promise<
   return rows.map((r) => {
     const { assigned, ...slot } = diningSlotOf({ outlet: r.diningOutlet, group: r.diningGroup, category: r.category, stationName: r.stationName }, outlets);
     const prices = sortTiers(r.prices);
-    const imageId = r.dishImageId ?? r.emenuImageId;
     return {
       id: r.id,
       name: r.name,
@@ -218,7 +247,8 @@ async function loadDishRows(db: Db, today: string, onlyIds?: number[]): Promise<
       active: r.active,
       remaining: r.remaining,
       imageId: r.dishImageId,
-      imageUrl: dishImageUrl(imageId),
+      imageUrl: dishImageUrl(r.dishImageId),
+      media: mediaOf(r),
       emenuDish: r.emenuName,
       methods: methods.filter((m) => m.itemId === r.id).map((m) => m.name),
       methodOptions: methods.filter((m) => m.itemId === r.id).map((m) => ({ name: m.name, group: m.groupName ?? '', price: m.price })),
@@ -272,7 +302,7 @@ async function dishesBoard(db: Db, deps: Deps, filter?: DishFilter): Promise<Dis
   };
 }
 
-async function getDish(db: Db, deps: Deps, id: number): Promise<DishRow> {
+export async function getDish(db: Db, deps: Deps, id: number): Promise<DishRow> {
   const [dish] = await loadDishRows(db, await businessDate(db, deps, new Date()), [id]);
   if (!dish) throw notFound('菜品不存在（或不是菜品：没挂出品档口、需要技师的项目不在这里维护）');
   return dish;
@@ -310,7 +340,7 @@ export const slotOfState = (s: ItemState): DiningSlot => s.slot;
  * 用 FOR NO KEY UPDATE：与后台价目、后台「出品档口与菜品」锁这一行的 FOR UPDATE 互相排队，但不挡点单写明细时对这一行的外键检查
  * （这里只改名称、档口、价格这些，不动主键）——营业中维护菜品、预览导入不会让下单等着
  */
-async function lockItems(tx: Tx, itemIds: number[]): Promise<Map<number, ItemState>> {
+export async function lockItems(tx: Tx, itemIds: number[]): Promise<Map<number, ItemState>> {
   const ids = [...new Set(itemIds)].sort((a, b) => a - b);
   if (ids.length === 0) return new Map();
   await tx`SELECT id FROM service_items WHERE id IN ${tx(ids)} ORDER BY id FOR NO KEY UPDATE`;
@@ -1165,13 +1195,18 @@ async function abandonDishOp(deps: Deps, key: string, raw: unknown, ctx: OpConte
   const { type, itemId } = parse(AbandonInput, raw);
   // 改价、新增（新增要定价）本身要「定价与改价」：作废它们也要
   if ((type === 'price' || type === 'create') && !can(ctx.actor, DISH_PRICE_PERMISSION)) throw forbidden(`作废${DISH_OP_LABELS[type]}要有「菜品管理：定价与改价」的权限`);
+  // 清理单删除（菜品理顺 LS12）只给能管价目的人（店主、店总）：作废它也要
+  if (type === 'cleanup' && !can(ctx.actor, 'catalog.manage')) throw forbidden(`作废${DISH_OP_LABELS[type]}要有「管理充值套餐与消费项目」的权限`);
+  // 作废的接口也放「维护电子菜单」的人进来（只改图文，LS3）：别的类型照旧要任一处的菜品维护权限
+  if (type !== 'media' && !Object.values(DISH_OUTLET_PERMISSIONS).some((p) => can(ctx.actor, p))) throw forbidden(`作废${DISH_OP_LABELS[type]}要有菜品维护权限`);
   const row = await deps.sql.begin(async (tx) => {
     await setTxTimeouts(tx);
     await lockOpKey(tx, key);
     const seen = await readDishOp(tx, key);
     if (seen) return seen;
     const dish = itemId ? (await readItems(tx, [itemId])).get(itemId) : undefined;
-    if (dish && isDishState(dish)) assertOutlet(ctx.actor, slotOfState(dish).outlet, `作废「${dish.name}」的${DISH_OP_LABELS[type]}`);
+    // 改图文（菜品理顺 LS3）：「维护电子菜单」的人也能改，作废也能
+    if (dish && isDishState(dish) && !(type === 'media' && can(ctx.actor, 'emenu.manage'))) assertOutlet(ctx.actor, slotOfState(dish).outlet, `作废「${dish.name}」的${DISH_OP_LABELS[type]}`);
     const ref = dish && isDishState(dish) ? dish.id : null;
     await tx`
       INSERT INTO dish_ops (client_key, op_type, request_hash, item_id, result, staff_id)
@@ -1284,9 +1319,12 @@ const BoardQuery = z.object({
 
 export function registerDishRoutes(app: FastifyInstance, deps: Deps) {
   const { sql } = deps;
-  const view = guardAny(...DISH_PERMISSIONS);
+  // 菜品理顺 LS3：「维护电子菜单」的人看得到菜品表（只改图文）
+  const view = guardAny(...DISH_PERMISSIONS, 'emenu.manage');
   // 维护：三个出品口有任一项才进得来；具体到哪道菜在事务里按库里的出品口核对
   const manage = guardAny(...Object.values(DISH_OUTLET_PERMISSIONS));
+  // 传图、作废结果待确认的：「维护电子菜单」的人只改图文也要用（LS3）；作废别的类型在 abandonDishOp 里再核对
+  const mediaToo = guardAny(...Object.values(DISH_OUTLET_PERMISSIONS), 'emenu.manage');
 
   app.get('/api/dining/dishes', { preHandler: view }, async (req) => {
     const q = parse(BoardQuery, req.query ?? {});
@@ -1315,7 +1353,7 @@ export function registerDishRoutes(app: FastifyInstance, deps: Deps) {
     const { type } = parse(z.object({ type: OpTypeInput }), req.query ?? {});
     return lookupDishOp(deps, key, type);
   });
-  app.post('/api/dining/dishes/ops/:key/abandon', { preHandler: manage }, async (req) => abandonDishOp(deps, parse(OpKeyParam, req.params).key, req.body, ctxOf(req)));
+  app.post('/api/dining/dishes/ops/:key/abandon', { preHandler: mediaToo }, async (req) => abandonDishOp(deps, parse(OpKeyParam, req.params).key, req.body, ctxOf(req)));
 
   app.get('/api/dining/dishes/export.xlsx', { preHandler: view }, async (req, reply) => {
     const file = await dishesXlsx(sql, deps);
@@ -1325,7 +1363,7 @@ export function registerDishRoutes(app: FastifyInstance, deps: Deps) {
   });
 
   // 图片：压缩后的 Base64，单张不超过 1 MB；存在电子菜单的图片表里（按内容去重、只追加）
-  app.post('/api/dining/dishes/images', { preHandler: manage, bodyLimit: 1_600_000 }, async (req, reply) => {
+  app.post('/api/dining/dishes/images', { preHandler: mediaToo, bodyLimit: 1_600_000 }, async (req, reply) => {
     const img = await saveEmenuImage(sql, deps.config, req.body, req.actor);
     reply.code(201);
     return { id: img.id, url: dishImageUrl(img.id)! };

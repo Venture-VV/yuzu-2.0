@@ -395,6 +395,7 @@ const DISH_BOARD: DishesBoard = {
     imageId: null,
     imageUrl: null,
     emenuDish: null,
+    media: { menuName: '', tagline: '', taglineEn: '', intro: '', introEn: '', attrs: [], attrsEn: [], unitEn: '', detailImageId: null, detailImageUrl: null },
     methods: d.methods ?? [],
     methodOptions: d.methodOptions ?? [],
     methodGroups: d.methodGroups ?? [],

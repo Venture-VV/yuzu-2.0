@@ -107,7 +107,7 @@ export const useDishPending = (): DishPendingOp[] => useSyncExternalStore(watch,
 export const pendingOf = (list: readonly DishPendingOp[], type: DishOpType, itemId: number | null = null) => list.find((op) => op.type === type && op.itemId === itemId);
 
 /** 改上架状态的几种（8.1.17）：上下架、批量上下架、删除（会下架）、恢复——一道菜上有一笔待确认，这几样都先不能做 */
-const STATE_OPS: readonly DishOpType[] = ['active', 'bulk_active', 'delete', 'restore'];
+const STATE_OPS: readonly DishOpType[] = ['active', 'bulk_active', 'delete', 'restore', 'cleanup'];
 
 /** 这道菜上改上架状态、结果待确认的那一笔（单道的看 itemId，批量的看 itemIds） */
 export const stateBlockerOf = (list: readonly DishPendingOp[], itemId: number) => list.find((op) => STATE_OPS.includes(op.type) && (op.itemId === itemId || (op.itemIds ?? []).includes(itemId)));
