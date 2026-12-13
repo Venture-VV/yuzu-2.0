@@ -40,7 +40,6 @@ import {
   type PriceSheet,
 } from '@shared/price-catalog';
 import type { LeisureSyncResult } from '@shared/leisure';
-import type { RoomTypeSyncResult } from '@shared/room-types';
 import type { Tx } from '../../db';
 import { guard } from '../../auth/guard';
 import { writeAudit } from '../../lib/audit';
@@ -52,9 +51,6 @@ import { currentStoreId } from '../../lib/store-context';
 import { parse } from '../../lib/validate';
 import { assignItemCodes, registerRenamedItemCode, usedItemCodes } from './item-codes';
 import { syncLeisureTables } from '../leisure';
-import { syncRoomTypesFromCatalog } from '../room-types-price';
-import { syncDiningRoomsFromCatalog } from '../dining-catalog-sync';
-import { syncHallZonesFromCatalog, syncHotelRoomsFromCatalog } from '../room-catalog-sync';
 import { lockStoreCatalog, syncLinkedPrices } from './links';
 import { ENTRY_COLUMNS, entriesOf, entryOf, priceCatalogOverview, rowOf } from './read';
 
@@ -504,57 +500,22 @@ export function registerPriceCatalogEditRoutes(app: FastifyInstance, deps: Deps)
     const q = parse(z.object({ entryId: z.coerce.number().int().positive().optional(), priceOnly: z.enum(['1', '0']).optional() }), req.query);
     return priceChanges(deps, parse(Id, req.params).id, { entryId: q.entryId, priceOnly: q.priceOnly === '1' });
   });
-  // 切换生效以后按「娱乐价格」自动设台位、按「房间价格」的房号写房型与房间（店主 2026-12-11）：各另起一个事务；
-  // 没成不影响已经生效的价目表，回一句原因（台位让店长去「按价目表一键建」，房间在房态房型里加）
+  // 切换生效以后台位的计费跟着「娱乐价格」（另起一个事务；没成不影响已经生效的价目表，回一句原因）
   app.post('/api/admin/price-catalog/activate', { preHandler: manage }, async (req): Promise<PriceActivateResult> => {
     const ctx = ctxOf(req);
     const overview = await activatePriceCatalog(deps, req.body, ctx);
     const why = (e: unknown) => (e instanceof AppError ? e.message : '服务器出错');
+    // 店主 2026-12-13（TZ2、TZ12，docs/PRICE_CATALOG.md 第 15 节）：价目表只管价格——切换生效不再建房型、房间、客房房间、
+    // 休息大厅分区、餐饮包房的桌台与台位（这些在空间台账导入《房间列表》《桌台列表》《娱乐设备》）；
+    // 台位的计费照旧跟「娱乐价格」同名的那一行，只给台账里已有台位的业态设（另起一个事务，没写成不影响已经生效的价目表）
     let leisure: LeisureSyncResult | null;
     try {
-      leisure = await syncLeisureTables(deps, ctx);
+      leisure = await syncLeisureTables(deps, ctx, { pricingOnly: true });
     } catch (e) {
-      req.log.error({ err: e }, 'price catalog activate: leisure sync failed');
-      leisure = { types: [], created: [], blocked: [], skippedAll: `台位没自动建（${why(e)}）：请到休闲娱乐点「按价目表一键建」` };
+      req.log.error({ err: e }, 'price catalog activate: leisure pricing failed');
+      leisure = { types: [], created: [], blocked: [], skippedAll: `台位计费没跟着价目表改（${why(e)}）：请到休闲娱乐的台位里核对` };
     }
-    let rooms: RoomTypeSyncResult;
-    try {
-      rooms = await syncRoomTypesFromCatalog(deps, ctx);
-    } catch (e) {
-      req.log.error({ err: e }, 'price catalog activate: room types sync failed');
-      rooms = {
-        types: [],
-        createdTypes: [],
-        reactivatedTypes: [],
-        createdRooms: [],
-        movedRooms: [],
-        groupedTypes: [],
-        removedRooms: [],
-        noRooms: [],
-        blocked: [{ name: '房间价格', reason: `房型与房间没按房号建（${why(e)}）：请到「房态房型」里加` }],
-      };
-    }
-    // 店主 2026-12-12：房型与房间写完以后，休息大厅按表里的排分区、客房按表建客房房间（各另起一个事务，没成不影响上面的）
-    try {
-      await syncHallZonesFromCatalog(deps, ctx, rooms);
-    } catch (e) {
-      req.log.error({ err: e }, 'price catalog activate: hall zones sync failed');
-      rooms.blocked.push({ name: '休息大厅分区', reason: `床位没按表里的排分区（${why(e)}）：请到「房态规则 → 休息大厅分区与床位」里分` });
-    }
-    try {
-      await syncHotelRoomsFromCatalog(deps, ctx, rooms);
-    } catch (e) {
-      req.log.error({ err: e }, 'price catalog activate: hotel rooms sync failed');
-      rooms.blocked.push({ name: '客房', reason: `客房房间没按表建（${why(e)}）：请到「客房 → 房间」里加` });
-    }
-    // 店主 2026-12-12：餐饮包房建在餐饮的桌台上（不再建成房态页的房间）
-    try {
-      await syncDiningRoomsFromCatalog(deps, ctx, rooms);
-    } catch (e) {
-      req.log.error({ err: e }, 'price catalog activate: dining rooms sync failed');
-      rooms.blocked.push({ name: '餐饮包房', reason: `包房没按表建成桌台（${why(e)}）：请到「餐饮设置 → 桌台」里加` });
-    }
-    return { ...overview, leisure, rooms };
+    return { ...overview, leisure };
   });
   app.post('/api/admin/price-catalog/rollback', { preHandler: manage }, async (req) => rollbackPriceCatalog(deps, req.body, ctxOf(req)));
   app.post('/api/admin/price-catalog/discard', { preHandler: manage }, async (req) => discardPriceDraft(deps, req.body, ctxOf(req)));

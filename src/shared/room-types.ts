@@ -390,40 +390,6 @@ export interface RoomTypeImportRecord {
   createdAt: string;
 }
 
-/**
- * 价目表切换生效以后按「房间价格」写房型与房间的结果（店主 2026-12-11：备注里的房间号就是这个房型的房间，docs/CRM_ROOM_FLOW.md 第 27 节）。
- * 只加不减：表里没写的房型、房间不停用
- */
-export interface RoomTypeSyncResult {
-  /** 写了房号、写成了的房型（含本来就一样的） */
-  types: string[];
-  /** 新建的房型 */
-  createdTypes: string[];
-  /** 停用着、重新启用的房型 */
-  reactivatedTypes: string[];
-  /** 新建的房间（房号） */
-  createdRooms: string[];
-  /** 改归这个房型或重新启用的房间（只改了几人间的也算） */
-  movedRooms: string[];
-  /** 放进大类的房型：「头疗房 → SPA 房」（店主 2026-12-11：SPA 房这一类里分 SPA 房和头疗房） */
-  groupedTypes: string[];
-  /** 以新表为准导入时停用的房间（表里写到的大类里、表里没有的，迁移 984） */
-  removedRooms: string[];
-  /** 没写成的房型与原因 */
-  blocked: { name: string; reason: string }[];
-  /** 备注里没写房号的房型：不建房间 */
-  noRooms: string[];
-  /** 休息大厅按表里的排分区（店主 2026-12-12）：新建的分区、放进分区的床位数；表里没有休息大厅的没有这一项 */
-  hallZones?: { created: string[]; beds: number };
-  /** 客房按表建（店主 2026-12-12）：新建的、挂上 / 改房型 / 重新启用的、以新表为准停用的客房房间（房号），新建或改了房价的客房房型；表里没有客房的没有这一项 */
-  hotel?: { created: string[]; updated: string[]; removed: string[]; types: string[] };
-  /**
-   * 餐饮包房按表建成餐饮的桌台（店主 2026-12-12，docs/CRM_ROOM_FLOW.md 第 40 节）：新加的分区、新建的包房房型（带低消）、新建的桌台、已有不改的桌台、
-   * 以新表为准停用的房态页同号空间；表里没有餐饮包房的没有这一项
-   */
-  dining?: { zones: string[]; types: string[]; created: string[]; kept: string[]; removed: string[] };
-}
-
 /** 价目表「房间价格」切换生效建的新房间的业态（店主 2026-12-11）：房型名里含常用业态的用它（spa房 → SPA、足浴情侣房 → 足浴，取最长的），都不含用房型名（棋牌房、餐饮包房） */
 export function businessTypeOfName(name: string): string {
   const upper = name.toUpperCase();

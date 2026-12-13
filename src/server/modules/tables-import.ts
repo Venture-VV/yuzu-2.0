@@ -9,12 +9,14 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { MAX_DINING_ZONES, MAX_TABLE_AREA, MAX_TABLE_NAME } from '@shared/dining';
+import { TABLE_LIST_COLUMNS, TABLE_LIST_NOTES } from '@shared/space-import';
 import {
   MAX_TABLE_IMPORT_ROWS,
   TABLE_IMPORT_ALIASES,
   TABLE_IMPORT_COLUMNS,
   TABLE_IMPORT_DEFAULT_SEATS,
   TABLE_IMPORT_PLAIN_TYPES,
+  TABLE_IMPORT_ROOM_WORDS,
   TABLE_IMPORT_TEMPLATE_FILE,
   type TableImportColumn,
   type TableImportIssue,
@@ -32,7 +34,7 @@ import { readSheet } from '../lib/sheet-read';
 import { currentStoreId } from '../lib/store-context';
 import { setTxTimeouts } from '../lib/tx';
 import { parse } from '../lib/validate';
-import { buildWorkbook } from '../lib/xlsx';
+import { listTemplate } from '../lib/list-template';
 import { ensureZone, lockZones } from './dining-zones';
 import { tablesAdmin } from './tables';
 
@@ -47,21 +49,8 @@ const FileInput = z
   .refine((f) => (f.csv === undefined) !== (f.xlsxBase64 === undefined), '请选择一个 Excel 或 CSV 文件');
 type FileInput = z.infer<typeof FileInput>;
 
-/**
- * 下载模板：门店给的《桌台列表导入表格》照原样——一张表、第一行四列表头（深红底白字、居中），下面空着一行一张桌。
- * 不加说明行、下拉（门店的表没有）；怎么填写在导入窗口里。
- */
-export function tableImportTemplate(): Buffer {
-  return buildWorkbook([
-    {
-      name: '桌台列表',
-      widths: [15.5, 13, 13, 13],
-      rows: [{ cells: TABLE_IMPORT_COLUMNS.map((v) => ({ v, style: 'banner' as const })), height: 22 }],
-      freezeRows: 1,
-      active: true,
-    },
-  ]);
-}
+/** 下载模板：店主 2026-12-13 给的《桌台列表导入模板》照原样（第一行填写须知，第二行七列表头，后三列选填、导入不存，TZ10） */
+export const tableImportTemplate = (): Buffer => listTemplate(TABLE_LIST_COLUMNS, TABLE_LIST_NOTES, 174);
 
 /** 表头比对：去掉空格、星号（有的表在必填列上标 *），不分大小写 */
 const headKey = (s: string) => s.replace(/[\s*＊]/g, '').toLowerCase();
@@ -108,6 +97,8 @@ export async function planTableImport(db: Db | Tx, f: FileInput): Promise<TableI
   const issues: TableImportIssue[] = [];
   const seen = new Map<string, number>();
   const newZones: string[] = [];
+  /** 不是房型名、也不像包房的桌台类型（「自助餐台」）：建成普通桌台，预览里提一句 */
+  const plainTypes = new Set<string>();
   for (const r of sheet.rows) {
     const cell = (c: TableImportColumn) => (r.cells[col[c]] ?? '').trim();
     const problems: string[] = [];
@@ -128,6 +119,7 @@ export async function planTableImport(db: Db | Tx, f: FileInput): Promise<TableI
       const rt = typeByName.get(nameKey(typeText));
       if (rt && !rt.active) problems.push(`桌台类型「${typeText}」这个包房房型已停用：先在上面「包房房型」里启用，或换一个`);
       else if (rt) roomType = { id: rt.id, name: rt.name };
+      else if (!plain.has(typeText) && !TABLE_IMPORT_ROOM_WORDS.test(typeText)) plainTypes.add(typeText);
       else if (!plain.has(typeText))
         problems.push(
           `桌台类型「${typeText}」不认识：包房写「包房房型」里的房型名${
@@ -184,6 +176,9 @@ export async function planTableImport(db: Db | Tx, f: FileInput): Promise<TableI
     newZones,
     rows,
     issues,
+    notices: plainTypes.size
+      ? [`桌台类型${[...plainTypes].map((t) => `「${t}」`).join('')}不是「包房房型」里的房型：建成普通桌台（不是包房、没有低消）。是包房的话先在「包房房型」里建同名的房型再导`]
+      : [],
   };
 }
 
