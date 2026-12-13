@@ -426,8 +426,10 @@ export async function buildApp(sql: Sql, config: AppConfig): Promise<FastifyInst
     return { ok: true, version: config.version, commit: config.commit, instance: config.instance, client: clientEntry, time: new Date().toISOString() };
   });
   registerClientErrorRoutes(app);
-  // 操作与配置探针的汇总（进化线 E18，ops/probe-report.ts）：只读快照，看审计的人（店主、店长）看；内存那一段是这个进程的
+  // 操作与配置探针的汇总（进化线 E18，ops/probe-report.ts）：只读快照。汇总是整个实例的（几家店合在一起，内存那一段也分不出店），
+  // 所以只给店主：店长等有「看审计」的岗位只能看自己的店，这里不给（PR #491 审查 P1）
   app.get('/api/admin/probe-report', { preHandler: guard('audit.read') }, async (req) => {
+    if (req.actor.role !== 'owner') throw new AppError(403, 'FORBIDDEN', '探针汇总是全实例的，只有店主能看');
     const { hours } = parse(ProbeQuery, req.query);
     return probeReport(sql, config, { hours, memory: opsMemorySummary(Math.min(hours, 48)) });
   });

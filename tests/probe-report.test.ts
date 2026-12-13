@@ -2,10 +2,11 @@
 // 不改任何数据（前后数据指纹一致）；后台接口带上内存那一段，只给看审计的人。
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createStaff } from '../src/server/modules/staff';
 import { computeFingerprint } from '../src/server/ops/fingerprint';
 import { resetOpsMetrics } from '../src/server/ops/probe-metrics';
 import { formatProbeReport, probeReport } from '../src/server/ops/probe-report';
-import { api, consumeBody, createMember, rechargeBody, setup, type TestContext } from './helpers';
+import { api, consumeBody, createMember, login, PASSWORD, rechargeBody, setup, type TestContext } from './helpers';
 
 let ctx: TestContext;
 const NAME = '欧阳探针';
@@ -87,7 +88,7 @@ describe('探针汇总（只读）', () => {
     expect(after.digest).toBe(before.digest);
   });
 
-  it('后台接口带内存那一段（接口次数、设置保存失败）；店员看不了', async () => {
+  it('后台接口带内存那一段（接口次数、设置保存失败）；只有店主看得了（店员、店长都 403）', async () => {
     const res = await api(ctx.app, ctx.owner, 'GET', '/api/admin/probe-report?hours=24');
     expect(res.status).toBe(200);
     const m = res.body.operations.memory;
@@ -96,5 +97,10 @@ describe('探针汇总（只读）', () => {
     expect(m.configSaveFailures.some((x: { route: string }) => x.route === 'PUT /api/settings')).toBe(true);
     expect(JSON.stringify(res.body)).not.toContain(PHONE);
     expect((await api(ctx.app, ctx.clerk, 'GET', '/api/admin/probe-report')).status).toBe(403);
+    // 店长有「看审计」但只能看自己的店：全实例的汇总不给（PR #491 审查 P1，多店越权）
+    await createStaff(ctx.sql, { username: 'probe_mgr', displayName: '店长', role: 'store_manager', password: PASSWORD, mustChangePassword: false });
+    const mgr = await login(ctx.app, 'probe_mgr');
+    expect((await api(ctx.app, mgr, 'GET', '/api/auth/me')).body.permissions).toContain('audit.read');
+    expect((await api(ctx.app, mgr, 'GET', '/api/admin/probe-report')).status).toBe(403);
   });
 });
