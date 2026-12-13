@@ -36,6 +36,11 @@ const post = async (page: Page, url: string, data: Record<string, unknown>) => {
   return r.json();
 };
 
+const put = async (page: Page, url: string, data: Record<string, unknown>) => {
+  const r = await page.request.put(url, { data });
+  expect(r.ok(), `${url}：${await r.text()}`).toBe(true);
+};
+
 /** 生效中的价目表里这一道菜的那一项 */
 const entryOf = async (page: Page, name: string) => {
   const overview = await (await page.request.get('/api/admin/price-catalog')).json();
@@ -48,68 +53,79 @@ test.describe('菜品理顺第 3 批：菜品管理里改，价目表同时改',
 
   test('对接了价目表的菜：行上写明哪一节、改价同时改价目表；新增餐厅的菜选一节记进价目表', async ({ page }) => {
     await login(page);
-    // 价目表建菜要挂一个在用的出品档口（演示库里可能一个都没有）：没有就建一个
-    const admin = (await (await page.request.get('/api/admin/dining')).json()) as { stations: { id: number; name: string; active: boolean; sortOrder: number }[] };
-    if (!admin.stations.some((s) => s.active)) {
-      const old = admin.stations.find((s) => s.name === '回写热菜');
-      if (old) {
-        const r = await page.request.put(`/api/admin/dining/stations/${old.id}`, { data: { name: old.name, sortOrder: old.sortOrder, active: true } });
-        expect(r.ok(), await r.text()).toBe(true);
-      } else await post(page, '/api/admin/dining/stations', { name: '回写热菜' });
+    // 别的用例可能把餐饮关了（关着时菜品管理只写「餐饮功能没有开启」）：先开、用完照原样放回
+    const before = ((await (await page.request.get('/api/admin/dining')).json()) as { rules: { enabled: boolean } }).rules.enabled;
+    if (!before) await put(page, '/api/admin/dining/rules', { enabled: true });
+    try {
+      await steps(page);
+    } finally {
+      if (!before) await put(page, '/api/admin/dining/rules', { enabled: false });
     }
-    // 这道粥进生效中的价目表（对接上、建成菜）：已经有生效中的就加一项，没有就导入一份只有零点菜品的、切换生效
-    const active = (await (await page.request.get('/api/admin/price-catalog')).json()).active as { id: number } | null;
-    if (active) {
-      await post(page, `/api/admin/price-catalog/sets/${active.id}/entries`, {
-        opKey: crypto.randomUUID(),
-        sheet: 'dish',
-        kind: 'dish',
-        section: '早餐',
-        category: '生滚粥',
-        code: '',
-        unit: '份',
-        name: PORRIDGE,
-        priceMode: 'single',
-        priceCents: 3800,
-        orderable: true,
-        confirmSameName: true,
-      });
-    } else {
-      const xlsxBase64 = book();
-      const preview = await post(page, '/api/admin/price-catalog/import/preview', { fileName: 'dish.xlsx', xlsxBase64, sheet: 'dish' });
-      const draft = await post(page, '/api/admin/price-catalog/import', {
-        fileName: 'dish.xlsx',
-        xlsxBase64,
-        sheet: 'dish',
-        previewDigest: preview.digest,
-        title: `回写演练${RUN}`,
-        opKey: crypto.randomUUID(),
-      });
-      await post(page, '/api/admin/price-catalog/activate', { draftId: draft.id, opKey: crypto.randomUUID(), countReason: '演练：只导了零点菜品' });
-    }
-
-    await page.goto('/admin/dining/dishes');
-    await page.getByTestId('dishes-search').fill(RUN);
-    await expect(page.getByTestId(`dish-price-entry-${PORRIDGE}`)).toContainText('价目表 · 早餐');
-
-    // 改价：弹窗写明价目表同时改；改完价目表里那一项是新价
-    await page.getByTestId(`dish-price-${PORRIDGE}`).click();
-    await expect(page.getByTestId('dish-price-catalog')).toContainText('全品类价目表「早餐」');
-    await page.getByTestId('dish-price-new-standard').fill('42');
-    await page.getByTestId('dish-price-reasons').getByRole('button', { name: '食材涨价' }).click();
-    await page.getByTestId('dish-price-save').click();
-    await expect(page.getByText(`「${PORRIDGE}」已改价，价目表同时改了`)).toBeVisible();
-    expect((await entryOf(page, PORRIDGE))?.priceCents).toBe(4200);
-
-    // 新增餐厅的菜：选「晚餐」，保存后价目表里多一项
-    await page.getByTestId('dishes-new').click();
-    await page.getByTestId('dish-name').fill(BEEF);
-    await page.getByTestId('dish-station').selectOption({ index: 1 });
-    await page.getByTestId('dish-price-input-standard').fill('58');
-    await page.getByTestId('dish-price-section').selectOption('晚餐');
-    await page.getByTestId('dish-save').click();
-    await expect(page.getByText(`已新增「${BEEF}」`)).toBeVisible();
-    await expect(page.getByTestId(`dish-price-entry-${BEEF}`)).toContainText('价目表 · 晚餐');
-    expect(await entryOf(page, BEEF)).toMatchObject({ section: '晚餐', priceCents: 5800 });
   });
 });
+
+async function steps(page: Page) {
+  // 价目表建菜要挂一个在用的出品档口（演示库里可能一个都没有）：没有就建一个
+  const admin = (await (await page.request.get('/api/admin/dining')).json()) as { stations: { id: number; name: string; active: boolean; sortOrder: number }[] };
+  if (!admin.stations.some((s) => s.active)) {
+    const old = admin.stations.find((s) => s.name === '回写热菜');
+    if (old) {
+      const r = await page.request.put(`/api/admin/dining/stations/${old.id}`, { data: { name: old.name, sortOrder: old.sortOrder, active: true } });
+      expect(r.ok(), await r.text()).toBe(true);
+    } else await post(page, '/api/admin/dining/stations', { name: '回写热菜' });
+  }
+  // 这道粥进生效中的价目表（对接上、建成菜）：已经有生效中的就加一项，没有就导入一份只有零点菜品的、切换生效
+  const active = (await (await page.request.get('/api/admin/price-catalog')).json()).active as { id: number } | null;
+  if (active) {
+    await post(page, `/api/admin/price-catalog/sets/${active.id}/entries`, {
+      opKey: crypto.randomUUID(),
+      sheet: 'dish',
+      kind: 'dish',
+      section: '早餐',
+      category: '生滚粥',
+      code: '',
+      unit: '份',
+      name: PORRIDGE,
+      priceMode: 'single',
+      priceCents: 3800,
+      orderable: true,
+      confirmSameName: true,
+    });
+  } else {
+    const xlsxBase64 = book();
+    const preview = await post(page, '/api/admin/price-catalog/import/preview', { fileName: 'dish.xlsx', xlsxBase64, sheet: 'dish' });
+    const draft = await post(page, '/api/admin/price-catalog/import', {
+      fileName: 'dish.xlsx',
+      xlsxBase64,
+      sheet: 'dish',
+      previewDigest: preview.digest,
+      title: `回写演练${RUN}`,
+      opKey: crypto.randomUUID(),
+    });
+    await post(page, '/api/admin/price-catalog/activate', { draftId: draft.id, opKey: crypto.randomUUID(), countReason: '演练：只导了零点菜品' });
+  }
+
+  await page.goto('/admin/dining/dishes');
+  await page.getByTestId('dishes-search').fill(RUN);
+  await expect(page.getByTestId(`dish-price-entry-${PORRIDGE}`)).toContainText('价目表 · 早餐');
+
+  // 改价：弹窗写明价目表同时改；改完价目表里那一项是新价
+  await page.getByTestId(`dish-price-${PORRIDGE}`).click();
+  await expect(page.getByTestId('dish-price-catalog')).toContainText('全品类价目表「早餐」');
+  await page.getByTestId('dish-price-new-standard').fill('42');
+  await page.getByTestId('dish-price-reasons').getByRole('button', { name: '食材涨价' }).click();
+  await page.getByTestId('dish-price-save').click();
+  await expect(page.getByText(`「${PORRIDGE}」已改价，价目表同时改了`)).toBeVisible();
+  expect((await entryOf(page, PORRIDGE))?.priceCents).toBe(4200);
+
+  // 新增餐厅的菜：选「晚餐」，保存后价目表里多一项
+  await page.getByTestId('dishes-new').click();
+  await page.getByTestId('dish-name').fill(BEEF);
+  await page.getByTestId('dish-station').selectOption({ index: 1 });
+  await page.getByTestId('dish-price-input-standard').fill('58');
+  await page.getByTestId('dish-price-section').selectOption('晚餐');
+  await page.getByTestId('dish-save').click();
+  await expect(page.getByText(`已新增「${BEEF}」`)).toBeVisible();
+  await expect(page.getByTestId(`dish-price-entry-${BEEF}`)).toContainText('价目表 · 晚餐');
+  expect(await entryOf(page, BEEF)).toMatchObject({ section: '晚餐', priceCents: 5800 });
+}
