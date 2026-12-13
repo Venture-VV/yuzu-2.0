@@ -39,7 +39,28 @@
   font-size: 14px;
   margin: 5px 0;
 }
+.tp-picture[data-tone='coffee'] {
+  --cup-top: #cd9463;
+  --cup-body: #713e23;
+  --cup-accent: #482a1e;
+}
+.tp-picture[data-tone='fruit'] {
+  --cup-top: #ffc6aa;
+  --cup-body: #ec8660;
+  --cup-accent: #a94030;
+}
+.tp-picture[data-tone='tea'] {
+  --cup-top: #eff1be;
+  --cup-body: #b7c887;
+  --cup-accent: #486447;
+}
 .tp-picture {
+  --cup-top: #fffdf2;
+  --cup-body: #eddaa8;
+  --cup-accent: #947151;
+  --cup-shadow: #201812;
+  --cup-straw: #40574b;
+  --cup-outline: #403932;
   position: relative;
   background: #faf8f1;
   border-radius: 50% 50% 14px 14px;
