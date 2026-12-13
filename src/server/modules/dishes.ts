@@ -1171,8 +1171,14 @@ async function setDishesActive(deps: Deps, raw: unknown, ctx: OpContext): Promis
       if (revOf.get(id) !== cur.rev) throw changedSince(cur, `批量${active ? '上架' : '下架'}`);
     }
     const changed = sorted.filter((id) => locked.get(id)!.active !== active);
-    // 2026-12-11：导入的草稿补齐以前不能上架（有一道是草稿整批拒绝）
-    if (active) for (const id of changed) await assertDraftComplete(tx, id);
+    // 2026-12-11：导入的草稿补齐以前不能上架（有一道是草稿整批拒绝）。补齐了、成批上架的：草稿的标记一起去掉，与单道上架一样
+    // （价目表切换生效只按标记不上架草稿，不去掉的话切换一次又下架了，Codex 审查 c4392a3 的 P1）
+    if (active && changed.length) {
+      for (const id of changed) await assertDraftComplete(tx, id);
+      const drafts = await loadDishDrafts(tx);
+      const done = changed.filter((id) => drafts.has(id));
+      if (done.length) await writeDishDrafts(tx, new Map(done.map((id) => [id, null])), ctx.actor.id);
+    }
     if (changed.length) {
       // 删除了的重新上架就不再算删除（迁移 196 的触发器清掉标记）
       await tx`UPDATE service_items SET active = ${active}, updated_at = clock_timestamp() WHERE id IN ${tx(changed)}`;

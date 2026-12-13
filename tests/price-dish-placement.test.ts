@@ -219,3 +219,23 @@ describe('导出、导回', () => {
     expect(live.some((k) => k.startsWith('水吧|'))).toBe(true);
   });
 });
+
+describe('成批上架草稿的菜（Codex 审查 c4392a3 的 P1）', () => {
+  it('设好默认档口、成批上架：草稿标记一起去掉，再切换生效也照旧在卖', async () => {
+    const fruitBar = Number((await ctx.sql<{ id: number }[]>`INSERT INTO kitchen_stations (name) VALUES ('合成果吧台') RETURNING id`)[0]!.id);
+    await setGroupStations({ 'restaurant:餐饮': hot, 'water:手作饮料': bar, 'water:糖水': bar, fruit: fruitBar });
+    const d = await dish('合成果盘');
+    expect(d.active).toBe(false);
+    const [had] = await ctx.sql<{ has: boolean }[]>`SELECT (value ? ${String(d.id)}) AS has FROM settings WHERE key = 'dish_drafts'`;
+    expect(had?.has).toBe(true);
+    const on = await api(ctx.app, ctx.owner, 'POST', '/api/dining/dishes/active-bulk', { clientKey: randomUUID(), ids: [d.id], revs: [d.rev], active: true });
+    expect(on.status, JSON.stringify(on.body)).toBe(200);
+    const [left] = await ctx.sql<{ has: boolean }[]>`SELECT (value ? ${String(d.id)}) AS has FROM settings WHERE key = 'dish_drafts'`;
+    expect(left?.has ?? false).toBe(false);
+    // 价目表再切换生效一次（零点菜品原样导回来）：照旧在卖
+    const active = (await overview()).active!;
+    const xlsx = await ctx.app.inject({ method: 'GET', url: `/api/admin/price-catalog/sets/${active.id}/export-sheets?sheet=dish`, headers: { cookie: ctx.owner } });
+    await activate((await importDishes(xlsx.rawPayload.toString('base64'))).id);
+    expect((await dish('合成果盘')).active).toBe(true);
+  });
+});
