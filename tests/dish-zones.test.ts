@@ -399,9 +399,9 @@ describe('门店模板导入成草稿', () => {
     const both = [await dishOf('芒果冰沙'), await dishOf('柠檬茶')];
     const bulk = await api(ctx.app, ctx.owner, 'POST', '/api/dining/dishes/active-bulk', { clientKey: randomUUID(), ids: both.map((d) => d.id), revs: both.map((d) => d.rev), active: true });
     expect(code(bulk)).toBe('DISH_DRAFT');
+    // 后台价目（消费项目）：菜品理顺第 3b 批起菜一律不在那里改（先于草稿的核对拒绝），价格没动
     const catalog = await api(ctx.app, ctx.owner, 'PUT', `/api/items/${both[1]!.id}`, { name: '柠檬茶', category: '鲜泡茶', price: 1200 });
-    expect(code(catalog)).toBe('DISH_DRAFT');
-    expect(message(catalog)).toContain('缺出品档口');
+    expect(code(catalog)).toBe('ITEM_IS_DISH');
     expect((await dishOf('柠檬茶')).price).toBe(1);
 
     // 给「水吧 · 甜品」设了默认档口：芒果冰沙不再缺出品档口，能上架
