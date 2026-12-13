@@ -665,6 +665,7 @@ export const ALL_MIGRATIONS: readonly string[] = [
   '945_cashier_gifts.sql',
   '946_cashier_gifts_validate.sql',
   '947_dish_bulk_fields.sql',
+  '949_dish_active_align.sql',
   '950_inbound_shelf.sql',
   '951_inbound_shelf_validate.sql',
   '952_receipt_group.sql',

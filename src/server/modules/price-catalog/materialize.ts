@@ -5,15 +5,19 @@
 //   · 价目表新建的那些，名称、时长、是否要技师、适用性别、停用跟着价目表走；待定价、不可下单、已停用的停用（不能下单）。
 // 不落库的：服务费（比例，结账时算）、房型 / 轰趴房 / 餐饮包房（房间按房态中心开房，不是卖给客人的项目，试算照旧按价目表算）。
 // 只有本店（编号 1）新建收银项目（收银项目全公司一份）；第二家店只同步本店价（第四批）。
-// 菜品要挂出品档口才能进点单页与厨房屏：新建的菜品挂餐厅原有的菜用得最多的档口（PC20；可在菜品管理里改），没有档口时不建，列出来。
+// 菜品要挂出品档口才能进点单页与厨房屏。菜品理顺第 4 批（店主 2026-12-13 LS7、LS8）起新建的菜按它在哪一节定出品口（水吧、果吧两节是那一处的，
+// 别的是餐厅）、小类（分类与那一处的小类同名的用它，不然那一处的第一个小类）、售卖餐段（早餐、午餐、晚餐三节按那一餐，别的全天），
+// 挂小类的默认档口；小类没设默认档口的先挂第一个在用的档口、记成草稿「缺出品档口」、先不上架（菜品管理能筛出来，补好再上架）；
+// 一个在用的档口都没有时不建，列出来。不再挂「餐厅原有的菜用得最多的档口」（PC20 取消）。
 // 对上门店原有的同名收银项目（不是价目表新建的）时，补齐上得了房态中心、点单页的那几样（PC28，店主 2026-11-24：正式服原有同名项目
 // 对上以后房态中心、点单页看不到）：按摩及助浴标「需要技师」、时长照价目表；菜品没挂（或挂的停用了）档口的挂上；名称、类别、点单分区、价格以外的不动。
 // 双价的「专业 / 优选」两档由 syncLinkedPrices 写（本店去掉原来的「标准」档）。
 
-import { diningSlotOf } from '@shared/dining';
-import { PRICE_NOT_ITEM_KINDS, priceCategoriesOf, priceNameKey, type PriceCatalogEntry, type PriceCategory } from '@shared/price-catalog';
+import { diningSlotOf, outletDef, slotKey, type DiningOutletDef, type DiningSlot } from '@shared/dining';
+import { DISH_SECTION_PERIODS, dishOutletOfSection, isDishSection, PRICE_NOT_ITEM_KINDS, priceCategoriesOf, priceNameKey, type PriceCatalogEntry, type PriceCategory } from '@shared/price-catalog';
 import type { Tx } from '../../db';
 import { currentStoreId, DEFAULT_STORE_ID } from '../../lib/store-context';
+import { groupStationsNow, loadDishDrafts, writeDishDrafts } from '../dish-drafts';
 import { loadDiningOutlets } from '../dining-v8139';
 
 /**
@@ -52,6 +56,15 @@ export interface MaterializeResult {
   dressed: { itemId: number; name: string; changes: string[] }[];
   /** 覆盖餐厅原有的菜：下架的（没对上这份零点菜品的餐厅菜） */
   retired: { itemId: number; name: string }[];
+  /** 新建成草稿、先不上架的菜（小类没设默认档口，LS8） */
+  drafts: { itemId: number; name: string; reason: string }[];
+}
+
+/** 零点菜品这一项的菜在哪一处、哪个小类（LS7）：分类与那一处的小类同名的用它，不然那一处的第一个小类；果吧没有小类 */
+export function dishSlotOf(e: Pick<PriceCatalogEntry, 'section' | 'category'>, outlets: readonly DiningOutletDef[]): DiningSlot {
+  const outlet = dishOutletOfSection(e.section);
+  const groups = outletDef(outlet, outlets).groups;
+  return { outlet, group: groups.includes(e.category) ? e.category : (groups[0] ?? '') };
 }
 
 /** 菜品上的单位只放得下 4 个字（与电子菜单一样）；更长的不写 */
@@ -98,7 +111,7 @@ const DRINK_GROUP = /酒|饮料|饮品|茶|咖啡/;
 
 /**
  * 覆盖餐厅原有的菜（迁移 922，数据集勾了 replace_dishes、整份同步时）：餐厅里（不含酒水）在用的菜，没对上这份价目表里在用的零点菜品的，
- * 一律下架（不删；已开的单照旧显示原名称、原价）。水吧、果吧、要技师的项目不动。
+ * 一律下架（不删；已开的单照旧显示原名称、原价）。水吧、果吧、要技师的项目不动；导入时新表没写到餐厅那几节的不勾这一项（LS9）。
  * 要下架的只从 locked 里挑：调用方在一开始就把对接的收银项目与这批候选合在一起按 id 升序锁上了，这里不再另锁一批
  * （另锁一批会与菜品导入「全部 id 升序」交叉等待，审查 P1）；锁完以后别人新建的菜不在 locked 里，这一次不动
  */
@@ -170,7 +183,7 @@ export async function materializeCatalog(
   opts: { keys?: string[]; staffId: number; /** 这份价目表勾了「覆盖餐厅原有的菜」（迁移 922） */ replaceDishes?: boolean },
 ): Promise<MaterializeResult> {
   const storeId = currentStoreId();
-  const out: MaterializeResult = { created: 0, skipped: [], fitted: [], dressed: [], retired: [] };
+  const out: MaterializeResult = { created: 0, skipped: [], fitted: [], dressed: [], retired: [], drafts: [] };
   // 收银项目全公司一份，名称、分类、停用只跟本店（编号 1）的价目表走；第二家店的价目表只写本店价（syncLinkedPrices），
   // 不碰收银项目这一行——否则第二家店切换生效时会按它那份把总店在售的项目停用、改名（测试会话 8.1.32 报告：分店启用后总店的「斯诺克」被停用）
   if (storeId !== DEFAULT_STORE_ID) return out;
@@ -211,6 +224,28 @@ export async function materializeCatalog(
     if (station === undefined) station = await pickStation(tx);
     return station;
   };
+  // 新建的菜放在哪（LS7、LS8）：小类的默认档口（在用的）；没有的先挂第一个在用的档口、记成草稿；一个在用的档口都没有为 null
+  let placing: { outlets: readonly DiningOutletDef[]; groupStations: Record<string, number>; active: Set<number>; first: number | null } | undefined;
+  const placeOf = async (e: PriceCatalogEntry) => {
+    if (!placing) {
+      const stations = await tx<{ id: number }[]>`SELECT id FROM kitchen_stations WHERE active ORDER BY sort_order, id`;
+      placing = {
+        outlets: await loadDiningOutlets(tx),
+        groupStations: await groupStationsNow(tx),
+        active: new Set(stations.map((s) => Number(s.id))),
+        first: stations[0] ? Number(stations[0].id) : null,
+      };
+    }
+    if (placing.first === null) return null;
+    const slot = dishSlotOf(e, placing.outlets);
+    const def = placing.groupStations[slotKey(slot)];
+    const period = isDishSection(e.section) ? DISH_SECTION_PERIODS[e.section] : null;
+    if (def !== undefined && placing.active.has(Number(def))) return { slot, stationId: Number(def), period, draft: null };
+    return { slot, stationId: placing.first, period, draft: '小类没设默认档口：先挂第一个在用的档口、先不上架，在菜品管理里选好出品档口再上架' };
+  };
+  const newDrafts = new Map<number, { name: string; reason: string }>();
+  // 草稿（导入成的、价目表建的缺档口的）切换生效时不跟着价目表上架
+  const drafts = await loadDishDrafts(tx);
   // 原有的同名收银项目：补齐设置（PC28），记下改了什么、补不了的原因
   const fit = async (id: number, key: string, e: PriceCatalogEntry) => {
     const r = await fitExisting(tx, id, e, stationOf);
@@ -237,7 +272,7 @@ export async function materializeCatalog(
         WHERE id = ${itemId}`;
       await tx`
         UPDATE service_items SET name = ${e.name}, duration_minutes = ${minutesOf(e)}, gender = ${genderOf(e)}, technician_required = ${e.sheet === 'massage'},
-          active = ${sellable(e)}, updated_at = clock_timestamp()
+          active = ${sellable(e) && !drafts.has(itemId)}, updated_at = clock_timestamp()
         WHERE id = ${itemId} AND catalog_managed AND dish_deleted_at IS NULL`;
       if (sellable(e)) await fit(itemId, key, e);
       if (overwrite) await dress(itemId, e);
@@ -258,26 +293,26 @@ export async function materializeCatalog(
       await fit(id, key, e);
     }
     if (id === null) {
-      if (e.sheet === 'dish') {
-        if ((await stationOf()) === null) {
-          out.skipped.push({ key, name: e.name, reason: NO_STATION });
-          continue;
-        }
-      }
       const dish = e.sheet === 'dish';
+      // 菜（LS7、LS8）：按节定出品口、小类、售卖餐段，挂小类的默认档口；没设默认档口的先挂第一个在用的档口、成草稿先不上架
+      const place = dish ? await placeOf(e) : null;
+      if (dish && !place) {
+        out.skipped.push({ key, name: e.name, reason: NO_STATION });
+        continue;
+      }
       const [row] = await tx<{ id: number }[]>`
         INSERT INTO service_items ${tx({
           name: e.name,
           category: itemCategoryOf(e),
           price: e.priceCents!,
-          active: true,
+          active: !place?.draft,
           sort_order: c.sort,
           duration_minutes: minutesOf(e),
           gender: genderOf(e),
           technician_required: e.sheet === 'massage',
-          station_id: dish ? station : null,
-          dining_outlet: dish ? 'restaurant' : null,
-          dining_group: dish ? '餐饮' : '',
+          station_id: place ? place.stationId : null,
+          dining_outlet: place ? place.slot.outlet : null,
+          dining_group: place ? place.slot.group : '',
           catalog_key: key,
           catalog_managed: true,
           catalog_category_code: c.code,
@@ -297,6 +332,8 @@ export async function materializeCatalog(
             ]
           : [['standard', e.priceCents!]];
       for (const [tier, price] of tiers) await tx`INSERT INTO service_item_prices (item_id, tier, price) VALUES (${id}, ${tier as string}, ${price as number})`;
+      if (place?.period) await tx`UPDATE service_items SET sale_periods = ${[place.period]}::text[] WHERE id = ${id}`;
+      if (place?.draft) newDrafts.set(id, { name: e.name, reason: place.draft });
       out.created += 1;
     }
     await tx`INSERT INTO price_catalog_links (store_id, entry_key, item_id, created_by) VALUES (${storeId}, ${key}, ${id}, ${opts.staffId})`;
@@ -304,12 +341,19 @@ export async function materializeCatalog(
     usedItems.add(id);
     await dress(id, e);
   }
+  if (newDrafts.size) {
+    await writeDishDrafts(tx, new Map([...newDrafts.keys()].map((id) => [id, ['出品档口'] as const])), opts.staffId);
+    for (const [itemId, d] of newDrafts) out.drafts.push({ itemId, ...d });
+  }
   // 整份同步（切换生效、回滚）时：价目表新建的、这份价目表里已经没有的那些停用（已开的单照旧显示原名称、原价）
   if (!wanted) {
     const keep = [...byKey.keys()];
+    // 菜只停这份价目表里有的那几处的（LS9：导入时新表没写到的那几处照原来的带过来；回滚到一份没有水吧、果吧的旧价目表时，价目表建的水吧、果吧的菜不动）
+    const present = new Set(entries.filter((e) => e.sheet === 'dish').map((e) => dishOutletOfSection(e.section)));
     await tx`
       UPDATE service_items SET active = false, updated_at = clock_timestamp()
-      WHERE catalog_managed AND active AND NOT (catalog_key = ANY(${keep}::text[]))`;
+      WHERE catalog_managed AND active AND NOT (catalog_key = ANY(${keep}::text[]))
+        AND (station_id IS NULL OR technician_required OR coalesce(dining_outlet, 'restaurant') = ANY(${[...present]}::text[]))`;
     // 覆盖餐厅原有的菜：留下的是对上这份价目表里在用的零点菜品的那几个，别的餐厅菜下架
     if (replacing) {
       const live = new Set([...byKey].filter(([, { e }]) => e.sheet === 'dish' && sellable(e)).map(([k]) => k));

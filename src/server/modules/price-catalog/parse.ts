@@ -726,11 +726,27 @@ export function splitZhEn(text: string): { zh: string; en: string } {
   return { zh: zh.join(' '), en: en.join(' ') };
 }
 
-/** 分段标题 → 餐段：「2楼餐厅零点菜品」「早餐自助零点菜品」……；认不出的原样（截 20 个字，由调用方报错） */
+/**
+ * 分段标题 → 节：「2楼餐厅零点菜品」「早餐自助零点菜品」……；菜品理顺第 4 批（LS7）多认「水吧……」「果吧……」两节。
+ * 认不出的原样（截 20 个字，由调用方报错）
+ */
 const dishSectionOf = (titleText: string) =>
-  /早餐/.test(titleText) ? '早餐' : /午餐/.test(titleText) ? '午餐' : /晚餐/.test(titleText) ? '晚餐' : /2\s*楼|二楼/.test(titleText) ? '2楼零点' : titleText.slice(0, 20);
+  /早餐/.test(titleText)
+    ? '早餐'
+    : /午餐/.test(titleText)
+      ? '午餐'
+      : /晚餐/.test(titleText)
+        ? '晚餐'
+        : /水吧/.test(titleText)
+          ? '水吧'
+          : /果吧/.test(titleText)
+            ? '果吧'
+            : /2\s*楼|二楼/.test(titleText)
+              ? '2楼零点'
+              : titleText.slice(0, 20);
 /** 一整行只有一段字、带「菜品」的是分段标题（合并成一整行） */
-const titleOf = (texts: string[]) => (texts.length && new Set(texts).size === 1 && /菜品/.test(texts[0]!) ? texts[0]! : null);
+/** 合并成一整行的分段标题：带「菜品」，或以「水吧」「果吧」开头（菜品理顺第 4 批 LS7：「水吧饮品」「果吧鲜果」） */
+const titleOf = (texts: string[]) => (texts.length && new Set(texts).size === 1 && /菜品|^(水吧|果吧)/.test(texts[0]!) ? texts[0]! : null);
 
 /** 读单元格图用：工作表原样（公式在这里，网格里只有值）与「图片编号 → 文件里的路径」 */
 interface DishImages {
@@ -755,7 +771,7 @@ function dishSheet(g: Grid, ctx: Ctx, images?: DishImages): PriceCatalogEntry[] 
     const titleText = titleOf(texts);
     if (titleText) {
       section = dishSectionOf(titleText);
-      if (!(DISH_SECTIONS as readonly string[]).includes(section)) ctx.error(S, r, '餐段', `餐段「${titleText}」不认识（2楼零点、早餐、午餐、晚餐）`);
+      if (!(DISH_SECTIONS as readonly string[]).includes(section)) ctx.error(S, r, '餐段', `餐段「${titleText}」不认识（${DISH_SECTIONS.join('、')}）`);
       cols = null;
       headless = false;
       category = '';
@@ -838,11 +854,11 @@ function dishSectionSheets(book: XlsxWorkbook): XlsxSheet[] {
     if (first === undefined) continue;
     const texts = [...ws.rows.get(first)!.values()].map((c) => oneLine(c.value ?? '')).filter(Boolean);
     const title = titleOf(texts);
-    if (!title || !/零点/.test(title)) continue;
+    if (!title || !/零点|水吧|果吧/.test(title)) continue;
     const at = (DISH_SECTIONS as readonly string[]).indexOf(dishSectionOf(title));
     if (at >= 0) picked.push({ ws, at });
   }
-  // 照餐段的先后（2 楼零点、早餐、午餐、晚餐），与原来一张表四节的顺序一样
+  // 照节的先后（2 楼零点、早餐、午餐、晚餐、水吧、果吧），与一张表几节的顺序一样
   return picked.sort((a, b) => a.at - b.at).map((p) => p.ws);
 }
 

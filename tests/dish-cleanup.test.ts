@@ -54,9 +54,10 @@ beforeAll(async () => {
   ctx = await setup();
   await createStaff(ctx.sql, { username: 'boss', displayName: '店总', role: 'store_manager', password: PASSWORD, mustChangePassword: false });
   boss = await login(ctx.app, 'boss');
-  // 价目表新建的菜挂餐厅原有的菜用得最多的档口：先有一个档口、一道原有的菜
+  // 价目表新建的菜挂小类的默认档口（菜品理顺第 4 批 LS8）：先有一个档口、一道原有的菜，给「餐厅 · 餐饮」设默认档口
   const [station] = await ctx.sql<{ id: number }[]>`INSERT INTO kitchen_stations (name) VALUES ('合成热菜') RETURNING id`;
   await ctx.sql`INSERT INTO service_items (name, category, price, station_id, dining_outlet, dining_group) VALUES ('合成原有菜', '餐饮', 4800, ${station!.id}, 'restaurant', '餐饮')`;
+  expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/group-stations', { groupStations: { 'restaurant:餐饮': station!.id } })).status).toBe(200);
   await activate((await importDishes('零点菜品')).id);
 });
 afterAll(async () => ctx?.close());
@@ -71,6 +72,14 @@ describe('要清理的菜', () => {
 
     const porridge = await takeOff('皮蛋瘦肉粥');
     expect(await linkOf(porridge.id)).not.toBeNull();
+    // 菜品理顺第 4 批起菜品管理下架写回价目表：那一项跟着停用。
+    // 第 4 批以前下架的菜没写回、价目表那一项还在用（迁移 949 升级时对齐过，名称键对不上的个别项还会这样），直接改库做出这个样子，单子照样要列
+    const pre = await ctx.sql<{ active: boolean }[]>`
+      SELECT e.active FROM price_catalog_entries e JOIN price_catalog_sets s ON s.id = e.set_id AND s.status = 'active'
+       WHERE e.sheet = 'dish' AND e.name = '皮蛋瘦肉粥'`;
+    expect(pre.map((e) => e.active)).toEqual([false]);
+    await ctx.sql`UPDATE price_catalog_entries e SET active = true, version = e.version + 1 FROM price_catalog_sets s
+                   WHERE s.id = e.set_id AND s.status = 'active' AND e.sheet = 'dish' AND e.name = '皮蛋瘦肉粥'`;
     // 生效中的价目表里有两项名字叫「1」「2」、已停用，菜也下架了（演示服上那几条的样子：试用时在价目表里加了又停用的）。
     // 菜品理顺第 3b 批起价目表里不能再加、停用零点菜品：这里用菜品管理「新增菜品」（记进午餐、对接上），再直接改库把价目表那一项停用、菜下架
     const active = (await overview()).active!;

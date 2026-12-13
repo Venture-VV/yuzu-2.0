@@ -33,9 +33,15 @@ export async function loadDishDrafts(db: Db): Promise<Map<number, DishDraftField
   return out;
 }
 
-/** 改几道菜的标记（「菜品维护」锁已取）：空数组或 null 的去掉（不再是草稿）；没给的菜原样 */
+/**
+ * 改几道菜的标记：空数组或 null 的去掉（不再是草稿）；没给的菜原样。
+ * 读改写之前锁住这一行设置（菜品理顺第 4 批起价目表切换生效建菜也写这一项，不持「菜品维护」锁，两边都在这一行上排队；
+ * 这一行总是最后锁：菜品维护 → 价目表 → 菜 → 这一行）。还没有这一行的先插一条空的再锁
+ */
 export async function writeDishDrafts(tx: Tx, changes: ReadonlyMap<number, readonly DishDraftField[] | null>, staffId: number): Promise<void> {
   if (changes.size === 0) return;
+  await tx`INSERT INTO settings (key, value, updated_at, updated_by) VALUES (${DISH_DRAFTS_KEY}, '{}'::jsonb, now(), ${staffId}) ON CONFLICT (key) DO NOTHING`;
+  await tx`SELECT key FROM settings WHERE key = ${DISH_DRAFTS_KEY} FOR UPDATE`;
   const now = await loadDishDrafts(tx);
   let changed = false;
   for (const [id, fields] of changes) {
