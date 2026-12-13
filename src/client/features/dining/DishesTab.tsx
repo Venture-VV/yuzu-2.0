@@ -24,6 +24,7 @@ import {
   History,
   Hourglass,
   ImageOff,
+  Images,
   Infinity as InfinityIcon,
   ListChecks,
   Lock,
@@ -60,6 +61,8 @@ import { Badge, Button, Card, Input, Notice, Segmented, Skeleton } from '../../c
 import { StatusChip } from './DishChips';
 import { DishEditor } from './DishEditor';
 import { DishImportDialog } from './DishImportDialog';
+import { DishMediaDialog } from './DishMediaDialog';
+import { DishMediaMovedNotice } from './DishMediaMovedNotice';
 import { DishPendingNotice } from './DishPendingNotice';
 import { DishPriceDialog, PriceHistoryDialog } from './DishPriceDialog';
 import { sendDishOp, stateBlockerOf, useDishPending } from './dishPendingStore';
@@ -99,6 +102,8 @@ export function DishesTab() {
   /** 编辑哪一道（'new' 为新增） */
   const [editing, setEditing] = useState<DishRow | 'new' | null>(null);
   const [pricing, setPricing] = useState<DishRow | null>(null);
+  /** 平板图文（菜品理顺第 2 批） */
+  const [media, setMedia] = useState<DishRow | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [busy, setBusy] = useState<number | null>(null);
@@ -122,6 +127,9 @@ export function DishesTab() {
   const canCleanup = can('catalog.manage');
   const cleanupCount = useDishCleanup(canCleanup).data?.rows.length ?? 0;
   const canEdit = (d: DishRow) => mine.includes(d.outlet);
+  // 平板图文（LS3）：有这一处菜品权限的全能改；有「维护电子菜单」的（设计师）只改图文
+  const canMedia = can('emenu.manage');
+  const mediaable = (d: DishRow) => canEdit(d) || canMedia;
   // 上下架以后这一道留在原处、页面不跳（CY6）：这一页开着时按第一次取到的先后排，排序、导入以后重排
   const { rows: everything, rebase } = useStableOrder(board.data?.dishes ?? NO_DISHES, !!board.data);
   // 删除了的不算在表里，也不列（LS6）：要恢复的在最底下「已删除的菜」里
@@ -332,6 +340,7 @@ export function DishesTab() {
           下架了的旧菜、价目表里停用了的条目：看一眼最近有没有卖过，勾上成批删掉，各处列表就不再列它们；以前的账单照旧。
         </Notice>
       )}
+      <DishMediaMovedNotice />
       <Card className="space-y-3 p-4">
         <div className="flex flex-wrap items-center gap-2.5">
           <div className="relative min-w-0 flex-1 basis-56">
@@ -438,7 +447,9 @@ export function DishesTab() {
           共 <b className="num text-ink-2">{all.length}</b> 道：上架 {all.filter((d) => d.active).length}、下架 {all.filter((d) => !d.active).length}、今日沽清{' '}
           {all.filter((d) => d.active && d.remaining === 0).length}（营业日 {data.businessDate}）。
           {mine.length === 0
-            ? '你没有哪个出品口的维护权限，只能看。'
+            ? canMedia
+              ? '你能改每道菜在平板上的图文（图片、英文、介绍、口味标签），别的只能看。'
+              : '你没有哪个出品口的维护权限，只能看。'
             : `你能维护${mine.map((o) => DINING_OUTLET_LABELS[o]).join('、')}的菜${lockedOutlets.length ? `；${lockedOutlets.map((o) => DINING_OUTLET_LABELS[o]).join('、')}的看得到、改不了` : ''}。`}
           {canPrice ? '' : ' 没有「定价与改价」的权限：不能新增、不能改价。'}
         </p>
@@ -493,6 +504,7 @@ export function DishesTab() {
                 zones={data.zones ?? []}
                 cost={costs.data ? { row: costOf.get(d.id), canSeeCost: costs.data.canSeeCost } : null}
                 editable={canEdit(d)}
+                mediaable={mediaable(d)}
                 priceable={canPrice && canEdit(d)}
                 busy={busy === d.id}
                 selectable={multi}
@@ -500,6 +512,7 @@ export function DishesTab() {
                 onSelect={(on) => toggleSelect(d.id, on)}
                 waiting={!!stateBlockerOf(pending, d.id)}
                 onEdit={() => setEditing(d)}
+                onMedia={() => setMedia(d)}
                 onPrice={() => setPricing(d)}
                 onToggle={() => void toggle(d)}
               />
@@ -546,6 +559,17 @@ export function DishesTab() {
           setPricing(null);
           refresh();
           toast({ tone: 'success', title: `「${dish.name}」已改价`, body: `现在是 ${pricesText(dish.prices)}；以前的订单照下单时的价。` });
+        }}
+      />
+      <DishMediaDialog
+        dish={media}
+        mediaOnly={!!media && !canEdit(media)}
+        onClose={() => setMedia(null)}
+        onRejected={refresh}
+        onSaved={(dish) => {
+          setMedia(null);
+          refresh();
+          toast({ tone: 'success', title: `「${dish.name}」的平板图文已保存`, body: '平板上 15 秒内跟上。' });
         }}
       />
       <PriceHistoryDialog open={historyOpen} onClose={() => setHistoryOpen(false)} />
@@ -620,7 +644,7 @@ export function DishesTab() {
  * 只有一份内容、靠样式换排法（中间那一组在宽屏上散开成各自的格子），页面上每个按钮只有一个。
  */
 const ROW_COLS =
-  'grid-cols-[88px_minmax(0,1fr)_auto] gap-x-3 gap-y-2 px-4 xl:grid-cols-[88px_minmax(0,2.2fr)_minmax(0,0.9fr)_minmax(0,1.25fr)_minmax(0,0.9fr)_minmax(0,0.95fr)_84px_112px_232px] xl:items-center';
+  'grid-cols-[88px_minmax(0,1fr)_auto] gap-x-3 gap-y-2 px-4 xl:grid-cols-[88px_minmax(0,2.2fr)_minmax(0,0.9fr)_minmax(0,1.25fr)_minmax(0,0.9fr)_minmax(0,0.95fr)_84px_112px_300px] xl:items-center';
 
 function Thumb({ d }: { d: DishRow }) {
   return d.imageUrl ? (
@@ -637,6 +661,7 @@ function DishLine({
   zones,
   cost,
   editable,
+  mediaable,
   priceable,
   busy,
   selectable,
@@ -644,6 +669,7 @@ function DishLine({
   onSelect,
   waiting,
   onEdit,
+  onMedia,
   onPrice,
   onToggle,
 }: {
@@ -653,6 +679,8 @@ function DishLine({
   /** 8.1.41：成本卡（还没取到为空） */
   cost: { row: DishCostRow | undefined; canSeeCost: boolean } | null;
   editable: boolean;
+  /** 能改平板图文（菜品维护权限，或「维护电子菜单」的只改图文） */
+  mediaable: boolean;
   priceable: boolean;
   busy: boolean;
   /** 在多选里才出勾选框（CY5）；不在多选时留着位置不显示，进出多选这一排不挪 */
@@ -662,6 +690,7 @@ function DishLine({
   /** 上一笔上下架结果待确认：处理好之前不能再上下架 */
   waiting: boolean;
   onEdit: () => void;
+  onMedia: () => void;
   onPrice: () => void;
   onToggle: () => void;
 }) {
@@ -769,32 +798,48 @@ function DishLine({
         </span>
       </div>
       <div className="col-span-3 flex flex-wrap items-center justify-end gap-1 xl:order-9 xl:col-span-1 xl:flex-nowrap">
-        <DishActions d={d} editable={editable} priceable={priceable} busy={busy} waiting={waiting} why={why} onEdit={onEdit} onPrice={onPrice} onToggle={onToggle} />
+        <DishActions
+          d={d}
+          editable={editable}
+          mediaable={mediaable}
+          priceable={priceable}
+          busy={busy}
+          waiting={waiting}
+          why={why}
+          onEdit={onEdit}
+          onMedia={onMedia}
+          onPrice={onPrice}
+          onToggle={onToggle}
+        />
       </div>
     </li>
   );
 }
 
-/** 一道菜的三个按钮：编辑、改价、上架 / 下架（删除在编辑弹窗里） */
+/** 一道菜的四个按钮：编辑、图文（平板上的样子，菜品理顺第 2 批）、改价、上架 / 下架（删除在编辑弹窗里） */
 function DishActions({
   d,
   editable,
+  mediaable,
   priceable,
   busy,
   waiting,
   why,
   onEdit,
+  onMedia,
   onPrice,
   onToggle,
 }: {
   d: DishRow;
   editable: boolean;
+  mediaable: boolean;
   priceable: boolean;
   busy: boolean;
   /** 这道菜上一笔上下架（含批量）、删除或恢复结果待确认：处理好之前不能再上下架 */
   waiting: boolean;
   why: string | undefined;
   onEdit: () => void;
+  onMedia: () => void;
   onPrice: () => void;
   onToggle: () => void;
 }) {
@@ -812,6 +857,19 @@ function DishActions({
         data-testid={`dish-edit-${d.name}`}
       >
         编辑
+      </Button>
+      <Button
+        size="sm"
+        className={ROW_BUTTON}
+        variant="ghost"
+        icon={<Images className="size-4" />}
+        disabled={!mediaable}
+        title={mediaable ? '平板上的图片、英文、介绍' : why}
+        aria-label={`图文 ${d.name}`}
+        onClick={onMedia}
+        data-testid={`dish-media-${d.name}`}
+      >
+        图文
       </Button>
       <Button
         size="sm"

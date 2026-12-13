@@ -216,12 +216,29 @@ const defaultPrice = (prices: TierPrice[]) => {
  * 请找服务员点（8.1.17）：allowed 给了的，这道菜的出品口不在里面（这台平板的岗位不能在那一处下单）。
  * 8.1.17（BW9）：有做法、加料的规格带上做法（分组、加价、必选）与加料（各自的价、能不能点）
  */
+/**
+ * 一张卡（emenu_dishes）在平板上显示的图文（菜品理顺第 2 批，迁移 929，LS10）：读它第一个规格（sort_no、item_id 最小）的那道菜，
+ * 菜名是那道菜的平板菜名（没写用菜名）；几个规格合成一张卡的（大份 / 小份）菜名用卡自己的。卡上那几列只在一个规格都没有时兜底。
+ * 用法：SELECT ${EMENU_CARD_COLUMNS} FROM emenu_dishes d ${EMENU_CARD_JOIN} WHERE …
+ */
+export const EMENU_CARD_COLUMNS = `d.id, d.active,
+  CASE WHEN p.item_id IS NULL OR p.specs > 1 THEN d.name ELSE coalesce(nullif(p.dish_menu_name, ''), p.name) END AS name,
+  coalesce(p.dish_name_en, d.name_en) AS name_en, coalesce(p.dish_tagline, d.tagline) AS tagline, coalesce(p.dish_intro, d.description) AS description,
+  coalesce(p.dish_attrs, d.attrs) AS attrs, coalesce(nullif(p.dish_unit, ''), d.unit) AS unit, coalesce(p.dish_tagline_en, d.tagline_en) AS tagline_en,
+  coalesce(p.dish_intro_en, d.description_en) AS description_en, coalesce(p.dish_attrs_en, d.attrs_en) AS attrs_en, coalesce(p.dish_unit_en, d.unit_en) AS unit_en,
+  CASE WHEN p.item_id IS NULL THEN d.image_id ELSE p.dish_image_id END AS image_id,
+  CASE WHEN p.item_id IS NULL THEN d.detail_image_id ELSE p.dish_detail_image_id END AS detail_image_id`;
+export const EMENU_CARD_JOIN = `LEFT JOIN LATERAL (
+  SELECT i.id AS item_id, i.name, i.dish_menu_name, i.dish_name_en, i.dish_unit, i.dish_unit_en, i.dish_tagline, i.dish_tagline_en, i.dish_intro, i.dish_intro_en,
+         i.dish_attrs, i.dish_attrs_en, i.dish_image_id, i.dish_detail_image_id, count(*) OVER () AS specs
+  FROM emenu_dish_specs sp JOIN service_items i ON i.id = sp.item_id WHERE sp.dish_id = d.id ORDER BY sp.sort_no, sp.item_id LIMIT 1
+) p ON true`;
+
 export async function dishViews(db: Db, dishIds: number[], today: string, diningOn: boolean, allowed: readonly DiningOutlet[] | null = null): Promise<Map<number, EmenuDishView>> {
   const ids = [...new Set(dishIds)];
   if (ids.length === 0) return new Map();
   const dishes = await db<DishRow[]>`
-    SELECT id, name, name_en, tagline, description, attrs, unit, tagline_en, description_en, attrs_en, unit_en, image_id, detail_image_id, active
-    FROM emenu_dishes WHERE id IN ${db(ids)}`;
+    SELECT ${db.unsafe(EMENU_CARD_COLUMNS)} FROM emenu_dishes d ${db.unsafe(EMENU_CARD_JOIN)} WHERE d.id IN ${db(ids)}`;
   const specs = await db<SpecRow[]>`
     SELECT sp.dish_id, sp.item_id, sp.label, sp.label_en, i.active AS item_active, i.technician_required, (st.id IS NOT NULL) AS in_kitchen, ${pricesColumn(db)} AS prices,
            (SELECT dl.remaining FROM dish_limits dl WHERE dl.item_id = i.id AND dl.business_date = ${today}) AS remaining,
@@ -461,11 +478,12 @@ export async function emenuGuestOf(db: Db, visitId: number): Promise<EmenuGuest>
   return { visitId: Number(v.id), tagCode: v.tagCode, checkedInAt: v.checkedInAt, ordered: lines, orderedTotal: lines.reduce((s, l) => s + l.amount, 0) };
 }
 
-/** 一张账单上有效的餐饮明细（平板「已下单」） */
+/** 一张账单上有效的餐饮明细（平板「已下单」）；英文名跟着菜品（菜品理顺第 2 批），菜品没写的用电子菜单卡上原来的 */
 async function orderedLinesOf(db: Db, billId: number) {
   const ordered = await db<{ lineId: number; itemId: number | null; name: string; nameEn: string; quantity: number; amount: number }[]>`
-    SELECT l.id AS line_id, l.item_id, l.name, coalesce(d.name_en, '') AS name_en, l.quantity, l.amount
-    FROM bill_lines l LEFT JOIN emenu_dish_specs sp ON sp.item_id = l.item_id LEFT JOIN emenu_dishes d ON d.id = sp.dish_id
+    SELECT l.id AS line_id, l.item_id, l.name, coalesce(nullif(i.dish_name_en, ''), d.name_en, '') AS name_en, l.quantity, l.amount
+    FROM bill_lines l LEFT JOIN service_items i ON i.id = l.item_id
+    LEFT JOIN emenu_dish_specs sp ON sp.item_id = l.item_id LEFT JOIN emenu_dishes d ON d.id = sp.dish_id
     WHERE l.bill_id = ${billId} AND l.source = 'dining' AND l.status = 'active' ORDER BY l.id`;
   return ordered.map((l) => ({ ...l, lineId: Number(l.lineId), itemId: l.itemId === null ? null : Number(l.itemId), amount: Number(l.amount) }));
 }
