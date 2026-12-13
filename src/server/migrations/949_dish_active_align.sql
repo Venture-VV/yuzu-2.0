@@ -47,3 +47,7 @@ WITH old AS (
 INSERT INTO price_catalog_changes (set_id, entry_id, action, entry_name, before, after, price_changed, reason, staff_id)
 SELECT u.set_id, u.id, 'deactivate', u.name, o.j, u.j, false, '升级对齐：菜品管理里已下架（菜品理顺第 4a 批）', o.staff_id
 FROM upd u JOIN old o ON o.entry_id = u.id;
+
+-- 临时函数用完删掉（同一个连接里回滚后再迁移一次不撞名，照 883）
+DROP FUNCTION pg_temp.name_key(price_catalog_entries);
+DROP FUNCTION pg_temp.entry_json(price_catalog_entries);
