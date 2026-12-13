@@ -196,6 +196,9 @@ test.describe('前端线 · 后厨出品（新版）', () => {
     await expect(page.getByTestId('kitchen-key-Enter')).toBeVisible();
     await expect(page.getByTestId('kitchen-keys')).not.toContainText('暂未开放');
     await expect(page.getByTestId('kitchen-key-F2')).toHaveCount(0);
+    // 进化线 F3：说明文字（总控表的列、选中档口的详情、页头）也不提「暂未开放」
+    await expect(page.getByTestId('kitchen-desk')).toBeVisible();
+    await expect(page.getByTestId('kitchen-desk')).not.toContainText('暂未开放');
     await typeEnter(page, 'zzq');
     // 表里写、回车提示也写同一句（表里不再写「还没有后厨档口」）
     await expect(page.getByTestId('kitchen-list')).toContainText('没有对得上「zzq」的档口');
@@ -231,6 +234,9 @@ test.describe('前端线 · 后厨出品（新版）', () => {
       await expect(row).toContainText(DISH.name);
       await expect(row).toContainText(`手牌 ${g.code}`);
       await expect(row).toContainText('待做');
+      // 进化线 F3：档口屏（选中这一道的详情、页头说明）不出现「暂未开放」
+      await expect(page.getByTestId('kitchen-detail')).toBeVisible();
+      await expect(page.getByTestId('kitchen-desk')).not.toContainText('暂未开放');
       const recent = page.getByTestId('kitchen-recent');
       // 敲手牌号筛，Enter 开始做
       await typeEnter(page, g.code);
@@ -256,6 +262,7 @@ test.describe('前端线 · 后厨出品（新版）', () => {
       await expect(cell).toContainText('齐了 0 / 1');
       // 进化线 S2 第 9 条：送出、同区一趟送、撤回上一趟、换传菜口不显示；键盘按到照样提示「暂未开放」
       await expect(page.getByTestId('kitchen-keys')).not.toContainText('暂未开放');
+      await expect(page.getByTestId('kitchen-desk')).not.toContainText('暂未开放');
       await expect(page.getByTestId('kitchen-key-F5')).toHaveCount(0);
       await page.keyboard.press('Enter');
       await expect(page.getByText('送出暂未开放').first()).toBeVisible();

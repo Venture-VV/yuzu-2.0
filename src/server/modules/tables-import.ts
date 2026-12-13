@@ -1,4 +1,5 @@
-// 桌台批量导入（店主 2026-12-11，规则见 @shared/tables-import 开头）：后台「餐饮 → 桌台」新建桌台旁边的「批量导入」，空间台账「导入」认出《桌台列表》也走这里。
+// 桌台批量导入（店主 2026-12-11，规则见 @shared/tables-import 开头）：后台「餐饮 → 桌台」新建桌台旁边的「批量导入」。
+// 店主 2026-12-13（第三次，TZ16）：桌台只在这里导，空间台账「导入」不再认《桌台列表》（认出来的告诉导入的人到这里导）。
 // 下载模板（门店给的《桌台列表导入表格》，照原样）→ 选 Excel 或 CSV → 预览（什么都不写）→ 导入（整份一起写，有一行不对都不写）。
 // 店主 2026-12-13（TZ14）：已有、不一样的照表改；写入方式「覆盖桌台」「以新表为准（表里没有的删掉）」。
 //
@@ -14,9 +15,10 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { MAX_DINING_ZONES, MAX_TABLE_AREA, MAX_TABLE_NAME } from '@shared/dining';
-import { TABLE_LIST_COLUMNS, TABLE_LIST_NOTES } from '@shared/space-import';
 import {
   MAX_TABLE_IMPORT_ROWS,
+  TABLE_LIST_COLUMNS,
+  TABLE_LIST_NOTES,
   TABLE_IMPORT_MODES,
   TABLE_IMPORT_ALIASES,
   TABLE_IMPORT_COLUMNS,
@@ -60,7 +62,7 @@ const FileInput = z
   .refine((f) => (f.csv === undefined) !== (f.xlsxBase64 === undefined), '请选择一个 Excel 或 CSV 文件');
 type FileInput = z.infer<typeof FileInput>;
 
-/** 导入：文件 + 写入方式（不带的按「覆盖桌台」，「餐饮 → 桌台」的批量导入不带）；「以新表为准」带二次确认时页面上写的「现有 N 张、删 M 张」 */
+/** 导入：文件 + 写入方式（不带的按「覆盖桌台」：2026-12-13 以前的页面不带，结果待确认时原样重提照旧认）；「以新表为准」带二次确认时页面上写的「现有 N 张、删 M 张」 */
 const ApplyInput = z
   .object({
     fileName: z.string('请选择文件').trim().min(1, '请选择文件').max(200, '文件名太长'),

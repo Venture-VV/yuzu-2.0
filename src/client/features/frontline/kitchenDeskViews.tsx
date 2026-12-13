@@ -203,11 +203,9 @@ export function SummaryTable({ list, selId, onPick, empty }: { list: StationSumm
       key: 'pressed',
       header: '压在传菜口',
       numeric: true,
-      className: 'hidden sm:table-cell',
+      className: 'hidden pr-4 sm:table-cell',
       cell: (s) => (s.pressed ? <b className="text-clay">{s.pressed} 道</b> : <span className="text-ink-4">—</span>),
     },
-    { key: 'std', header: '标准出品', className: 'hidden lg:table-cell', cellClassName: 'text-ink-4', cell: () => '暂未开放' },
-    { key: 'pass', header: '出到', className: 'hidden pr-4 lg:table-cell', cellClassName: 'text-ink-4', cell: () => '暂未开放' },
   ];
   return (
     <DataTable
@@ -230,9 +228,7 @@ export function SummaryTable({ list, selId, onPick, empty }: { list: StationSumm
 export function CfgTable({ dishes, selId, onPick, empty }: { dishes: MenuDish[]; selId: number | null; onPick: (d: MenuDish) => void; empty: string }) {
   const columns: DataColumn<MenuDish>[] = [
     { key: 'name', header: '菜', className: 'pl-4', cell: (d) => <span className="font-bold">{d.name}</span> },
-    { key: 'station', header: '出品档口', cell: (d) => d.stationName },
-    { key: 'pot', header: '一锅最多', className: 'hidden sm:table-cell', cellClassName: 'text-ink-4', cell: () => '暂未开放' },
-    { key: 'split', header: '在哪分', className: 'hidden pr-4 sm:table-cell', cellClassName: 'text-ink-4', cell: () => '暂未开放' },
+    { key: 'station', header: '出品档口', className: 'pr-4', cell: (d) => d.stationName },
   ];
   return (
     <DataTable
