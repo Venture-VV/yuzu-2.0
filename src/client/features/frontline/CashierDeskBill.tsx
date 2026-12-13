@@ -443,7 +443,12 @@ export function CashierDeskBill({
                   coupons={{
                     options: p?.storeCoupons ?? [],
                     check: async (code) => {
-                      const r = await api.post<{ found: boolean; option?: CheckoutCouponOption }>('/api/frontdesk/checkout-coupon', { visitIds, code });
+                      const r = await api.post<{ found: boolean; option?: CheckoutCouponOption }>('/api/frontdesk/checkout-coupon', {
+                        visitIds,
+                        code,
+                        // AY7：点了「不用按摩礼遇」时减过礼遇的门票才能用券
+                        ...(p?.massageGift?.off ? { massageGift: false } : {}),
+                      });
                       return r.found ? r.option! : null;
                     },
                   }}

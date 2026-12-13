@@ -151,6 +151,11 @@ export const CheckoutInput = z.object({
    */
   expectedLineDiscount: cents('单项折扣').optional(),
   /**
+   * 按摩礼遇（店主 2026-12-13 AY7，docs/CASHIER_GIFTS.md）：false = 收银员点了「不用按摩礼遇」（这一单都不减，按摩能用次卡、券抵）。
+   * 不带时照常减（不进请求摘要）
+   */
+  massageGift: z.boolean().optional(),
+  /**
    * 收银台改版 CX12（买单不离场按手牌）：同组里「留下 · 先付到现在」的几张手牌与页面看到的各自此刻的全额；同一次收款里一起收，
    * 每张各记一笔「预付当前消费」（写付款人）。不带时不进请求摘要
    */
