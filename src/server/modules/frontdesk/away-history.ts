@@ -12,7 +12,7 @@ import { formatAmount } from '@shared/money';
 import { TAG_DEPOSIT_METHOD_LABELS, type TagDepositMethod } from '@shared/tag-deposit';
 import { guard } from '../../auth/guard';
 import { readSnapshot, type Db } from '../../db';
-import { type Deps } from '../../lib/context';
+import type { Deps } from '../../lib/context';
 import { csvReply, toCsv } from '../../lib/csv';
 import { currentStoreId } from '../../lib/store-context';
 import { parse } from '../../lib/validate';
