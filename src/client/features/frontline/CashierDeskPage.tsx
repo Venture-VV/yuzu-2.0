@@ -64,7 +64,7 @@ import { CashierDeskDialogs } from './CashierDeskDialogs';
 import { CashierDeskBanners } from './CashierDeskBanners';
 import { AWAY_PAY_OFF, awayPayRows, useAwayPayPlan, useCashierDeskAway } from './cashierDeskAway';
 import { useCashierDeskResume } from './cashierDeskResume';
-import { AwayListButton, CashierDeskAwayList } from './CashierDeskAwayList';
+import { CashierDeskAwayRecords } from './CashierDeskAwayList';
 import { deskSearchHandlers } from './cashierDeskSearch';
 
 export function CashierDeskPage() {
@@ -527,7 +527,7 @@ export function CashierDeskPage() {
     if (id === 'history') return goTab('hist');
     if (id === 'handover') return navigate('/crm/shift');
     if (id === 'risk') {
-      setRiskOnly(true);
+      away.showRisk(true);
       setLookup(null);
       return select(null);
     }
@@ -942,7 +942,7 @@ export function CashierDeskPage() {
             toast({ tone: 'info', title: '再按一次 Esc 放下这一组', body: '这次不买单：滴过的手牌都清掉，账照旧挂在手牌上' });
           }
         } else if (lookup) setLookup(null);
-        else if (riskOnly) setRiskOnly(false);
+        else if (riskOnly || away.sideOpen) away.closeSide();
         return;
       }
       if (tab === 'hist') {
@@ -1183,6 +1183,7 @@ export function CashierDeskPage() {
     awayOp,
     cmdAway,
     select,
+    setRiskOnly,
   });
   // 认刷卡（滴牌 = 敲这个牌号回车）：在 cashierDeskCard.ts
   useCashierDeskCard({
@@ -1210,7 +1211,6 @@ export function CashierDeskPage() {
           </span>
         )}
         <span className="ml-auto text-[12.5px] text-ink-3">{shiftReady.required ? (shiftReady.ready ? '已开班' : '还没开班，开班后才能收款') : ''}</span>
-        <AwayListButton away={away} />
         <TopUpButton topUp={topUp} />
       </header>
 
@@ -1249,8 +1249,8 @@ export function CashierDeskPage() {
           open={open}
           q={q}
           riskOnly={riskOnly}
-          setRiskOnly={setRiskOnly}
           riskTags={riskTags}
+          away={away}
           payIds={payIds}
           stayIds={stayIds}
           mates={mates}
@@ -1350,7 +1350,7 @@ export function CashierDeskPage() {
           codeOf={codeOf}
           setRoomDlg={setRoomDlg}
           stream={{ select: focusMate, payIds, stayIds, dueShown, nowAmount, recharge: setRechargeId, unlock: () => void billLock.unlock(payMates), memberActs: member.acts }}
-          cover={away.listOpen ? <CashierDeskAwayList away={away} now={now} /> : null}
+          cover={away.recordsOpen ? <CashierDeskAwayRecords away={away} /> : null}
         />
 
         {/* 右：小票（勾选的手牌此刻计价） */}

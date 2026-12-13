@@ -1,9 +1,8 @@
 /**
- * 收银台（CashierDeskPage）两边的两栏：左「团队手牌 · 本次结账」（没打开手牌时是在店手牌 / 对上的手牌 / 风险手牌）、右「小票」。
+ * 收银台（CashierDeskPage）两边的两栏：左「团队手牌 · 本次结账」（没打开手牌时是在店手牌 / 对上的手牌 / 风险手牌 / 外出），右「小票」。
  * 只管画：状态、处理函数、按键都在 CashierDeskPage 里，这里全靠 props。
  */
 import type { TagDeposit } from '@shared/tag-deposit';
-import type { Dispatch, SetStateAction } from 'react';
 import { COUPON_PLATFORM_LABELS, type CheckoutDetail, type CheckoutPreview, type MemberDiscountOption } from '@shared/checkout';
 import type { CheckoutCouponOption } from '@shared/coupons';
 import type { BoardTag, VisitDetail } from '@shared/frontdesk';
@@ -26,6 +25,8 @@ import { depositWord, prepaidNote } from './cashierDeskPrepay';
 import { cardDueOf } from './cashierDeskGoLabel';
 import { dueWithStays, type StayLine } from './cashierDeskStay';
 import { MATE_CHOICE_LABELS } from './cashierDeskTeam';
+import type { CashierDeskAway } from './cashierDeskAway';
+import { AwaySideList, AwaySideToggle } from './CashierDeskAwayList';
 import type { TeamLeavePlan } from '@shared/group-reception';
 
 /** 一张在店手牌的风险：「挂账多」的门槛跟后台「客人规则」走（收银台抢救 2026-12-05，原来写死 ¥2,000）；取不到时按默认规则 */
@@ -43,8 +44,8 @@ export function CashierDeskTeam({
   open,
   q,
   riskOnly,
-  setRiskOnly,
   riskTags,
+  away,
   payIds,
   stayIds,
   mates,
@@ -71,8 +72,9 @@ export function CashierDeskTeam({
   open: boolean;
   q: string;
   riskOnly: boolean;
-  setRiskOnly: Dispatch<SetStateAction<boolean>>;
   riskTags: BoardTag[];
+  /** 左栏外出（外出改版 AW8）：「风险」旁的「外出 N」，开着时列外出的客人，要处理的排前面 */
+  away: CashierDeskAway;
   payIds: number[];
   /** CX10：标成「留下 · 先付到现在」的几张 */
   stayIds: number[];
@@ -108,22 +110,28 @@ export function CashierDeskTeam({
   return (
     <section className="flex min-h-0 w-full shrink-0 flex-col rounded-[14px] border border-line bg-card lg:w-[clamp(190px,22cqw,280px)]" data-testid="team-tags">
       <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1 border-b border-line px-4 py-3">
-        <h2 className="text-[14px] font-bold whitespace-nowrap">{inTeam ? '本次结账' : remaining.length ? '同组还没结' : q ? '对上的手牌' : riskOnly ? '风险手牌' : '在店手牌'}</h2>
+        <h2 className="text-[14px] font-bold whitespace-nowrap">
+          {inTeam ? '本次结账' : remaining.length ? '同组还没结' : q ? '对上的手牌' : riskOnly ? '风险手牌' : away.sideOpen ? '外出' : '在店手牌'}
+        </h2>
         {remaining.length > 0 && !inTeam && (
           <span className="num text-[12px] text-ink-3" data-testid="team-remaining-count">
             {remaining.length} 张
           </span>
         )}
         {!inTeam && !q && !remaining.length && (
-          <button
-            type="button"
-            onClick={() => setRiskOnly((x) => !x)}
-            aria-pressed={riskOnly}
-            className={cn('h-7 rounded-full border px-2.5 text-[12px] font-semibold', riskOnly ? 'border-clay bg-clay-soft text-clay' : 'border-line text-ink-3')}
-            data-testid="risk-toggle"
-          >
-            风险 <span className="num">{riskTags.length}</span>
-          </button>
+          // 「风险」与「外出」（AW8）只开一个；外出有要处理的（到点、满一张浴票）按钮标红
+          <span className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => away.showRisk(!riskOnly)}
+              aria-pressed={riskOnly}
+              className={cn('h-7 rounded-full border px-2.5 text-[12px] font-semibold', riskOnly ? 'border-clay bg-clay-soft text-clay' : 'border-line text-ink-3')}
+              data-testid="risk-toggle"
+            >
+              风险 <span className="num">{riskTags.length}</span>
+            </button>
+            <AwaySideToggle away={away} />
+          </span>
         )}
         {v && open && (
           // 左栏窄（1024、1280 宽）放不下一行时计数折到下一行，不被栏边切掉（店主 2026-12-12 改名「买单不离场」以后更长）
@@ -252,6 +260,8 @@ export function CashierDeskTeam({
               </li>
             ))}
           </ul>
+        ) : !q && away.sideOpen ? (
+          <AwaySideList away={away} now={now} />
         ) : board.isPending ? (
           <Skeleton className="h-40" />
         ) : board.isError && !board.data ? (

@@ -19,7 +19,7 @@ export const AWAY_KEEP_AT_DEFAULT = '前台';
 export const AWAY_BATCH_MAX = 30;
 
 /**
- * 限时外出到点了没有（CX34）：到点不自动解锁，变橙、通知值班经理；返回过了几分钟（没到点、不限时为 null）
+ * 限时外出到点了没有（CX34）：到点不自动解锁，通知值班经理（AW9 起标红，原来变橙）；返回过了几分钟（没到点、不限时为 null）
  */
 export function awayDueMinutes(lockUntil: string | null, now: number): number | null {
   if (!lockUntil) return null;
@@ -72,6 +72,54 @@ export interface AwayListItem {
 export interface AwayList {
   items: AwayListItem[];
   serverTime: string;
+}
+
+/** 外出记录里「怎么结束的」（外出改版 AW11）：解锁的方式，没解锁的看来访还开不开着 */
+export type AwayHistoryEnd = AwayLockReleaseKind | 'open' | 'closed';
+export const AWAY_HISTORY_END_LABELS: Record<AwayHistoryEnd, string> = {
+  return: '回来解锁',
+  checkout: '结账时解锁',
+  expired: '到点自动解锁',
+  open: '还锁着',
+  closed: '来访已结束、没解锁',
+};
+
+/** 外出记录的一行（AW11，GET /api/frontdesk/away-locks/history?date=）：这个营业日锁的外出，按锁牌时刻算，含已经解锁的 */
+export interface AwayHistoryItem {
+  lockId: number;
+  visitId: number;
+  /** 锁的是哪张牌（锁牌时那张） */
+  tagCode: string;
+  guest: string;
+  lockedAt: string;
+  /** 锁到几点；null = 不限时 */
+  lockUntil: string | null;
+  keepAt: string;
+  lockedByName: string;
+  /** 解锁的时刻；没解锁为 null */
+  releasedAt: string | null;
+  /** 谁解的锁；没解锁、或以前到点自动解的为 null */
+  releasedByName: string | null;
+  end: AwayHistoryEnd;
+  deposit: AwayLock['deposit'];
+}
+
+export interface AwayHistory {
+  /** 查的哪个营业日 */
+  date: string;
+  items: AwayHistoryItem[];
+  serverTime: string;
+}
+
+/** 外出了多久（分钟）：解锁了算到解锁，还锁着的算到此刻 */
+export function awayLengthMinutes(lockedAt: string, releasedAt: string | null, now: number): number {
+  return Math.max(0, Math.floor(((releasedAt ? new Date(releasedAt).getTime() : now) - new Date(lockedAt).getTime()) / 60_000));
+}
+
+/** 「2时05分」「35分」 */
+export function awayLengthText(minutes: number): string {
+  const h = Math.floor(minutes / 60);
+  return h ? `${h}时${String(minutes % 60).padStart(2, '0')}分` : `${minutes}分`;
 }
 
 /**
