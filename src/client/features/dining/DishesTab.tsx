@@ -1,6 +1,7 @@
 // 菜品管理（8.1.15，店主 2026-11-19《浴族系统需求汇总》餐饮第 4 条，docs/DISHES_V8115.md）：
 // 一张表看全部菜品——名称、分类、出品口与小类、档口、价格、上架 / 下架、今天的沽清、图片；能搜、能按出品口与状态筛。
-// 新增 / 编辑（DishEditor）、上下架（一点就生效）、改价（DishPriceDialog，单独一项权限、留改价记录）、Excel 导出与导入（DishImportDialog）。
+// 新增 / 编辑（DishEditor）、上下架（一点就生效）、改价（DishPriceDialog，单独一项权限、留改价记录）、Excel 导出。
+// 菜品理顺第 4c 批（店主 2026-12-13 需求 ①）：这里不再导入，菜只从「价目与套餐 → 全品类价目表」的零点菜品导入；有那边权限的这里有个按钮直接过去。
 // 维护权限按出品口分三项：没有某个出品口权限的看得到、改不了（按钮是灰的，写明原因；服务端照样逐项核对）。
 // 宽屏（平板、收银机）是一张表，窄屏（手持点单机）一道菜一张卡片，都不用横向滚动。
 // 8.1.17（BW10，docs/DISHES_V8117.md 第 6 节）：排序（DishSortDialog，点单页按这个排）；勾几道批量上架 / 下架；
@@ -12,6 +13,7 @@
 // 记在本机、列在菜品表上方，这道菜上同类的操作先不能再做，只能查回、按原内容重新提交或确认作废。
 
 import { useMemo, useState } from 'react';
+import { useNavigate } from 'react-router';
 import {
   ArrowDownToLine,
   ArrowUpDown,
@@ -61,7 +63,6 @@ import { useToast } from '../../components/Toast';
 import { Badge, Button, Card, Input, Notice, Segmented, Select, Skeleton } from '../../components/ui';
 import { StatusChip } from './DishChips';
 import { DishEditor } from './DishEditor';
-import { DishImportDialog } from './DishImportDialog';
 import { DishMediaDialog } from './DishMediaDialog';
 import { DishMediaMovedNotice } from './DishMediaMovedNotice';
 import { DishPendingNotice } from './DishPendingNotice';
@@ -93,6 +94,7 @@ const ROW_BUTTON = 'min-h-11';
 
 export function DishesTab() {
   const can = useCan();
+  const navigate = useNavigate();
   const session = useSession();
   const toast = useToast();
   const refresh = useRefreshDishes();
@@ -116,7 +118,6 @@ export function DishesTab() {
   /** 平板图文（菜品理顺第 2 批） */
   const [media, setMedia] = useState<DishRow | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
-  const [importOpen, setImportOpen] = useState(false);
   const [busy, setBusy] = useState<number | null>(null);
   /** 8.1.17（BW10）：勾选的几道（批量上下架）、排序弹窗 */
   const [selected, setSelected] = useState<Set<number>>(() => new Set());
@@ -314,7 +315,6 @@ export function DishesTab() {
     (op.type === 'price' && pricing?.id === op.itemId) ||
     (op.type === 'update' && editing !== null && editing !== 'new' && editing.id === op.itemId) ||
     (op.type === 'create' && editing === 'new') ||
-    (op.type === 'import' && importOpen) ||
     (op.type === 'sort' && sorting);
   const listed = pending.filter((op) => !inDialog(op));
 
@@ -368,9 +368,9 @@ export function DishesTab() {
                 新增菜品
               </Button>
             )}
-            {mine.length > 0 && (
-              <Button className="min-h-11" icon={<FileUp className="size-4" />} onClick={() => setImportOpen(true)} data-testid="dishes-import">
-                导入
+            {(can('catalog.manage') || can('dish.import')) && (
+              <Button className="min-h-11" icon={<FileUp className="size-4" />} onClick={() => navigate('/admin/catalog/full?sheet=dish')} data-testid="dishes-import-catalog">
+                导入菜品表
               </Button>
             )}
             <Button className="min-h-11" icon={<Download className="size-4" />} onClick={() => downloadUrl('/api/dining/dishes/export.xlsx')} data-testid="dishes-export">
@@ -668,24 +668,6 @@ export function DishesTab() {
           setSorting(false);
           void refresh().then(rebase);
           toast({ tone: 'success', title: `「${label}」已排好`, body: '点单页的菜单马上按这个先后。' });
-        }}
-      />
-      <DishImportDialog
-        open={importOpen}
-        onClose={() => setImportOpen(false)}
-        onDone={(r) => {
-          setImportOpen(false);
-          void refresh().then(rebase);
-          toast({
-            tone: 'success',
-            title: r.replayed ? '这份表之前已经导入过' : `已导入：新建 ${r.created} 道、修改 ${r.updated} 道`,
-            body:
-              [
-                r.drafts ? `其中 ${r.drafts} 道是草稿（先下架，菜品表上标着缺什么，补齐了才能上架）。` : '',
-                r.skipped ? `跳过 ${r.skipped} 行（预览上列着原因，改好可以再导）。` : '',
-                r.priceChanges ? `改价 ${r.priceChanges} 道，已记进改价记录。` : '',
-              ].join('') || undefined,
-          });
         }}
       />
     </div>

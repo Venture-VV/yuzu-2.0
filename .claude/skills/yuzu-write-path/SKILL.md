@@ -48,13 +48,13 @@ description: 柚子 yuzu 新加或改一条服务端写入路径之前用——�
 
 ## 5. 后台导入（选表 → 预览 → 写入）另外几条
 
-2026-12-13 并进来（店主：不另开 skill）。依据 `docs/VERIFICATION.md` 第 6 节近 4 周 7 条导入类，根子都是用例只用了一份整齐的小文件。照着改的现成导入：`src/server/modules/product-library/import.ts`、`src/server/modules/dishes-import.ts`、`src/server/modules/room-types.ts`。
+2026-12-13 并进来（店主：不另开 skill）。依据 `docs/VERIFICATION.md` 第 6 节近 4 周 7 条导入类，根子都是用例只用了一份整齐的小文件。照着改的现成导入：`src/server/modules/product-library/import.ts`、`src/server/modules/tables-import.ts`、`src/server/modules/room-types.ts`。
 
 1. 读文件用 `src/client/lib/import-file.ts` 的 `readImportFile` / `readTablePayload`（UTF-8 / GBK 自动识别），不另写解码；按店分的档案，门店进请求摘要（12-09 的坑：切店重提写进另一家店）。
 2. 卖给客人的东西写进商品库已有的档案，编码只由商品库发（`docs/PRODUCT_LIBRARY.md` 第 7 节）。
 3. 预览只读、逐行写问题（带名称）；写入时在锁里用同一份代码重算，摘要对不上回 `IMPORT_CHANGED`，一行都不用改回 `IMPORT_NOTHING`「没有要改的」；能跳过的有问题行给 `skipInvalid`（默认值也进摘要）。
 4. 页面的写入按钮常驻，灰着时在按钮下面写为什么（照 `src/client/features/inventory/MaterialImportPage.tsx` 的 `blockedReason`）；勾选用公共的 `ConfirmCheck`。
-5. 用例要有：十几行滚到下面勾、有问题的行 + 跳过（`e2e/room-types.spec.ts`）、预览后档案变了（`tests/product-library-import.test.ts`）、同一份再导一次（`tests/dishes-import.test.ts`）、GBK 与 Excel（`e2e/import-encoding.spec.ts`）。
+5. 用例要有：十几行滚到下面勾、有问题的行 + 跳过（`e2e/room-types.spec.ts`）、预览后档案变了（`tests/product-library-import.test.ts`）、同一份再导一次（`tests/dining-tables-import.test.ts`）、GBK 与 Excel（`e2e/import-encoding.spec.ts`）。
 
 ## 6. 不许
 

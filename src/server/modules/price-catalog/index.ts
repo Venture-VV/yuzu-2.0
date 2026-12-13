@@ -46,7 +46,7 @@ import type { Db, Tx } from '../../db';
 import { emenuImage, saveEmenuImage } from '../emenu';
 // 商品库（modules/product-library）读门票、餐段连同它们的门店编码用 storeLinkedRows
 export { activePriceCatalog, backfillPriceItemCodes, backfillStoreLinkedCodes, storeLinkedRows };
-export { assertNotPriceLinked, priceLinkedItemIds } from './linked';
+export { assertNotPriceLinked } from './linked';
 // 菜品管理「要清理的菜」（modules/dish-cleanup.ts，菜品理顺 LS12）删零点菜品条目：与改条目同一个锁法、同一份改价留痕
 export { lockSets, logChange, type LockedSet } from './edit';
 export { ENTRY_COLUMNS, entryOf } from './read';
