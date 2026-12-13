@@ -10,6 +10,7 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { CheckoutPreview } from '../src/shared/checkout';
 import type { CountCardType } from '../src/shared/count-cards';
+import { frontdeskChecks } from '../src/server/modules/frontdesk/checks';
 import { api, createMember, setup, type TestContext } from './helpers';
 
 let ctx: TestContext;
@@ -128,10 +129,14 @@ describe('按摩礼遇', () => {
     };
     const ticketLine = print.bills.flatMap((bl) => bl.lines).find((l) => l.lineDiscount?.rule === 'massage_gift' && l.lineDiscount.finalAmount === 20_000)!;
     expect(ticketLine.lineDiscount!.note).toBe('按摩礼遇 −¥499（按摩 ¥3,400，满 ¥1,600 · 2 张）');
+    // 自检（cli check）全过：部门营业额快照分摊的优惠 = 单项折扣（含礼遇）、结账金额 = 明细合计
+    const failed = async () => (await frontdeskChecks(ctx.sql)).filter((x) => !x.ok).map((x) => `${x.key}：${x.detail}`);
+    expect(await failed()).toEqual([]);
 
     // 反结账：门票那一行作废，礼遇撤下；重新核对照样算
     expect((await api(ctx.app, ctx.owner, 'POST', `/api/frontdesk/checkouts/${done.body.id}/void`, { reason: '收款方式记错' })).status).toBe(200);
     expect((await giftRows(done.body.id)).map((r) => r.status)).toEqual(['revoked', 'revoked']);
+    expect(await failed()).toEqual([]);
     expect((await preview(ids)).lineDiscountAmount).toBe(99_800);
   });
 
