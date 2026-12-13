@@ -73,7 +73,17 @@ interface Draft {
   periods: SalePeriod[] | null;
   /** 2026-12-11：限定能点的分区（分区编号）；空为哪个分区都能点 */
   zones: number[];
+  /** 菜品理顺第 3 批（LS5）：新增的餐厅菜记进全品类价目表的哪一节；空的按售卖餐段（priceSectionOf） */
+  priceSection: string;
 }
+
+/** 没选的时候记进哪一节：只卖早餐 / 晚餐的记那一节，别的记午餐（与服务端 defaultPriceSection 一致） */
+const priceSectionOf = (periods: readonly SalePeriod[] | null): string => {
+  const only = (periods ?? []).filter((p) => p !== 'all');
+  if (only.length === 1 && only[0] === 'breakfast') return '早餐';
+  if (only.length === 1 && only[0] === 'dinner') return '晚餐';
+  return '午餐';
+};
 
 const emptyDraft = (outlets: DiningOutlet[], slots: readonly DiningSlot[]): Draft => ({
   name: '',
@@ -92,6 +102,7 @@ const emptyDraft = (outlets: DiningOutlet[], slots: readonly DiningSlot[]): Draf
   station: [],
   periods: ['all'],
   zones: [],
+  priceSection: '',
 });
 
 const draftOf = (d: DishRow): Draft => ({
@@ -116,6 +127,7 @@ const draftOf = (d: DishRow): Draft => ({
   station: stationDraftOf(d.stationWindows),
   periods: d.salePeriods ? [...d.salePeriods] : null,
   zones: [...(d.zoneIds ?? [])],
+  priceSection: d.priceEntry?.section ?? '',
 });
 
 export function DishEditor({
@@ -171,6 +183,8 @@ export function DishEditor({
   // 能当加料、放进套餐的：别的菜，自己不是套餐
   const candidates = useMemo(() => board.dishes.filter((d) => d.id !== dish?.id && d.combo.length === 0), [board.dishes, dish?.id]);
   const stations = board.stations.filter((s) => s.active || s.id === dish?.stationId);
+  // 新增餐厅的菜、有生效中的全品类价目表时，同时记进价目表（LS5）
+  const toCatalog = !dish && (board.priceSections ?? []).length > 0 && f.slot.split(':')[0] === 'restaurant';
   // 已经当了别人的加料、进了别的套餐的菜不能再做成套餐
   const comboBlocked = dish && dish.usedBy.length > 0 ? `这道菜已经是${dish.usedBy.join('、')}，不能再做成套餐。` : null;
 
@@ -266,7 +280,7 @@ export function DishEditor({
         prices[tier] = cents;
       }
       if (Object.keys(prices).length === 0) return setError('请至少填写一档价格');
-      extra = { prices, active: f.active };
+      extra = { prices, active: f.active, ...(toCatalog ? { priceSection: f.priceSection || priceSectionOf(f.periods) } : {}) };
     }
     if (waiting) return;
     const key = uuid();
@@ -418,6 +432,22 @@ export function DishEditor({
                 <input type="checkbox" className="size-4" checked={f.active} onChange={(e) => set({ active: e.target.checked })} data-testid="dish-active" />
                 建好就上架（不勾的先放着，以后在菜品表里点「上架」）
               </label>
+              {/* 菜品理顺第 3 批（LS5）：餐厅的菜同时记进全品类价目表（生效中的那一份），以后在这里改价、改名、删除，价目表跟着改 */}
+              {toCatalog && (
+                <Field
+                  label="记进全品类价目表的哪一节"
+                  htmlFor="dish-price-section"
+                  hint="先按售卖餐段选好：只卖早餐的记早餐、只卖晚餐的记晚餐，别的记午餐（待确认）。价目表里一道菜一个价：几档请填同一个价。"
+                >
+                  <Select id="dish-price-section" value={f.priceSection || priceSectionOf(f.periods)} onChange={(e) => set({ priceSection: e.target.value })} data-testid="dish-price-section">
+                    {(board.priceSections ?? []).map((s) => (
+                      <option key={s} value={s}>
+                        {s}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+              )}
             </>
           )}
         </Section>
