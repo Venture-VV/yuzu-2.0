@@ -76,6 +76,8 @@ describe('挪到后台的三个模块', () => {
       'staffmp',
       // 菜单配置第 1 批（MC23、MC24）：只有「餐饮设置」或菜品权限的进得了后台「餐饮」
       'dining',
+      // 菜品理顺第 4b 批（LS2）：只有「导入菜品表」的进得了后台「价目与套餐」（里面只有全品类价目表的零点菜品）
+      'catalog',
     ]);
     for (const p of [
       'canteen.manage',
@@ -94,6 +96,7 @@ describe('挪到后台的三个模块', () => {
       'dish.water',
       'dish.fruit',
       'dish.price',
+      'dish.import',
     ] as Permission[])
       expect(ADMIN_ENTRY_PERMISSIONS, p).toContain(p);
     // 权限没变：还是原来那几项
