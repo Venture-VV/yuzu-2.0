@@ -1325,8 +1325,8 @@ async function abandonDishOp(deps: Deps, key: string, raw: unknown, ctx: OpConte
   const { type, itemId } = parse(AbandonInput, raw);
   // 改价、新增（新增要定价）本身要「定价与改价」：作废它们也要
   if ((type === 'price' || type === 'create') && !can(ctx.actor, DISH_PRICE_PERMISSION)) throw forbidden(`作废${DISH_OP_LABELS[type]}要有「菜品管理：定价与改价」的权限`);
-  // 清理单删除（菜品理顺 LS12）只给能管价目的人（店主、店总）：作废它也要
-  if (type === 'cleanup' && !can(ctx.actor, 'catalog.manage')) throw forbidden(`作废${DISH_OP_LABELS[type]}要有「管理充值套餐与消费项目」的权限`);
+  // 清理单删除（菜品理顺 LS12）、合并同名菜（LS4）只给能管价目的人（店主、店总）：作废它们也要
+  if ((type === 'cleanup' || type === 'merge') && !can(ctx.actor, 'catalog.manage')) throw forbidden(`作废${DISH_OP_LABELS[type]}要有「管理充值套餐与消费项目」的权限`);
   // 作废的接口也放「维护电子菜单」的人进来（只改图文，LS3）：别的类型照旧要任一处的菜品维护权限
   if (type !== 'media' && !Object.values(DISH_OUTLET_PERMISSIONS).some((p) => can(ctx.actor, p))) throw forbidden(`作废${DISH_OP_LABELS[type]}要有菜品维护权限`);
   const row = await deps.sql.begin(async (tx) => {

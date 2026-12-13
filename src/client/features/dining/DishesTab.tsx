@@ -8,7 +8,7 @@
 // 「删除」在编辑弹窗里（下架并从这张表拿掉，以前的订单不受影响）。
 // 菜品理顺第 1 批「列表干净」（店主 2026-12-13，docs/DISH_UNIFY.md 第 3 节，LS6、LS13）：删掉的菜不再列、不计数，没有「显示已删除」的勾，
 // 要恢复的在最底下「已删除的菜（N）」另开窗口；状态默认只看上架的，下架的在「下架」里看（这一页里刚上下架的那道留在原处，CY6）；
-// 能管价目的人（店主、店总）顶上有「要清理的菜（N）」（DishCleanupDialog）。
+// 能管价目的人（店主、店总）顶上有「要清理的菜（N）」（DishCleanupDialog）与「同名菜（N）」（DishTwinsDialog，菜品理顺第 4d 批 LS4）。
 // 8.1.16（Codex 审查 d12390f 的 P1）：上下架、改价、新增 / 编辑、导入没收到结果的进「结果待确认」（dishPendingStore.ts）：
 // 记在本机、列在菜品表上方，这道菜上同类的操作先不能再做，只能查回、按原内容重新提交或确认作废。
 
@@ -29,6 +29,7 @@ import {
   Images,
   Infinity as InfinityIcon,
   ListChecks,
+  Merge,
   Lock,
   PencilLine,
   Plus,
@@ -74,6 +75,7 @@ import { DishBulkFieldsDialog } from './DishBulkFieldsDialog';
 import { DishCostText, needsRecipe } from './DishCost';
 import { DishSortDialog } from './DishSortDialog';
 import { DeletedDishesDialog, DishCleanupDialog, useDishCleanup } from './DishCleanupDialog';
+import { DishTwinsDialog, useDishTwins } from './DishTwinsDialog';
 import { OutletFilter, SlotBadge } from './slots';
 import { useStableOrder } from './stableOrder';
 
@@ -112,6 +114,7 @@ export function DishesTab() {
   };
   const [deletedOpen, setDeletedOpen] = useState(false);
   const [cleanupOpen, setCleanupOpen] = useState(false);
+  const [twinsOpen, setTwinsOpen] = useState(false);
   /** 编辑哪一道（'new' 为新增） */
   const [editing, setEditing] = useState<DishRow | 'new' | null>(null);
   const [pricing, setPricing] = useState<DishRow | null>(null);
@@ -141,6 +144,8 @@ export function DishesTab() {
   // 要清理的菜（LS12）：只给能管价目的人（店主、店总），与服务端同一项权限
   const canCleanup = can('catalog.manage');
   const cleanupCount = useDishCleanup(canCleanup).data?.rows.length ?? 0;
+  const twinsData = useDishTwins(canCleanup).data;
+  const twinsCount = (twinsData?.groups.length ?? 0) + (twinsData?.differentPrice.length ?? 0);
   const canEdit = (d: DishRow) => mine.includes(d.outlet);
   // 平板图文（LS3）：有这一处菜品权限的全能改；有「维护电子菜单」的（设计师）只改图文
   const canMedia = can('emenu.manage');
@@ -353,6 +358,21 @@ export function DishesTab() {
           data-testid="dishes-cleanup"
         >
           下架了的旧菜、价目表里停用了的条目：看一眼最近有没有卖过，勾上成批删掉，各处列表就不再列它们；以前的账单照旧。
+        </Notice>
+      )}
+      {canCleanup && twinsCount > 0 && (
+        <Notice
+          tone="info"
+          icon={<Merge className="size-4" />}
+          title={`同名菜（${twinsCount}）`}
+          action={
+            <Button size="sm" className="min-h-11" onClick={() => setTwinsOpen(true)} data-testid="dishes-twins-open">
+              打开看看
+            </Button>
+          }
+          data-testid="dishes-twins"
+        >
+          以前价目表分节写，同一道菜建成了几道。同名同价的看过点确认合成一道；同名不同价的建议改名区分。
         </Notice>
       )}
       <DishMediaMovedNotice />
@@ -570,6 +590,7 @@ export function DishesTab() {
         onRestore={(d) => void restore(d)}
       />
       {canCleanup && <DishCleanupDialog open={cleanupOpen} onClose={() => setCleanupOpen(false)} onDone={refresh} />}
+      {canCleanup && <DishTwinsDialog open={twinsOpen} onClose={() => setTwinsOpen(false)} onDone={refresh} />}
 
       <DishEditor
         target={editing}

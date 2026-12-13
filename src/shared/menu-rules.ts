@@ -46,6 +46,18 @@ export interface CategoryRulesInput {
 // ───────────── 按餐段卖（MC8） ─────────────
 
 export const SALE_PERIOD_KEYS = ['all', ...MEAL_PERIOD_KEYS] as const;
+
+/**
+ * 合并同名菜时留下那道的售卖餐段（菜品理顺第 4d 批 LS4）：几道都按餐段卖的合起来；有一道全天（{all}）的改成全天；
+ * 有一道没按餐段设（照旧看钟点或全天）的不动。第一个是留下的那道。返回要写的新值，不用改的返回 undefined
+ */
+export function mergedTwinPeriods(list: readonly (readonly string[] | null)[]): string[] | undefined {
+  const keep = list[0];
+  if (!keep || list.some((p) => p === null || p.length === 0)) return undefined;
+  const all = list.flatMap((p) => p ?? []);
+  const next = all.includes('all') ? ['all'] : SALE_PERIOD_KEYS.filter((k) => all.includes(k));
+  return next.length === keep.length && next.every((k) => keep.includes(k)) ? undefined : [...next];
+}
 /** all = 全天；其余为餐段 */
 export type SalePeriod = (typeof SALE_PERIOD_KEYS)[number];
 export const isSalePeriod = (v: unknown): v is SalePeriod => typeof v === 'string' && (SALE_PERIOD_KEYS as readonly string[]).includes(v);
