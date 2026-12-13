@@ -101,3 +101,26 @@ export function splitPrepay<T>(amount: number, parts: readonly (T & { weight: nu
   }
   return parts.map((p, i) => ({ ...p, amount: base[i]! })).filter((p) => p.amount > 0);
 }
+
+/**
+ * 收款区收的几笔钱按张拆成各张自己的「预付当前消费」（团员一起离场 CX80、锁牌外出 AW3）：按张的先后，每张收它那一份；
+ * 一笔不够一张的接着用下一笔，一笔给了一张还有剩的接着给下一张。几笔的合计要正好等于各张的合计（调用方先核对，对不上这里报错）；
+ * 应收为 0 的那张不分。返回每一段：第几张、用的第几笔、多少（分）
+ */
+export function allocatePayments(payments: readonly number[], dues: readonly number[]): { card: number; payment: number; amount: number }[] {
+  const left = [...payments];
+  if (left.reduce((a, b) => a + b, 0) !== dues.reduce((a, b) => a + b, 0)) throw new Error('收的钱与要收的合计对不上');
+  const out: { card: number; payment: number; amount: number }[] = [];
+  let j = 0;
+  for (const [card, due] of dues.entries()) {
+    let need = due;
+    while (need > 0) {
+      const take = Math.min(need, left[j]!);
+      if (take > 0) out.push({ card, payment: j, amount: take });
+      need -= take;
+      left[j]! -= take;
+      if (left[j] === 0) j += 1;
+    }
+  }
+  return out;
+}

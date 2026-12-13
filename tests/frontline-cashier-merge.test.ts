@@ -45,9 +45,10 @@ describe('补的命令不改 demo 的 F 键位', () => {
     }
   });
 
-  it('F 键还是原来的键位、在最前面；F2 促销藏起来了、空着（收银台改版 CX59 G1）', () => {
-    expect(CMDS.slice(0, 11).map((c) => c.key)).toEqual(['F1', 'F3', 'F4', 'F5', 'F6', 'F7', 'F8', 'F9', 'F10', 'F11', 'F12']);
-    expect(CMDS.some((c) => c.key === 'F2')).toBe(false);
+  it('F 键还是原来的键位、在最前面；F2 促销藏起来了，F2 给了外出（收银台改版 CX59 G1；外出改版 AW5，店主 2026-12-13）', () => {
+    expect(CMDS.slice(0, 12).map((c) => c.key)).toEqual(['F1', 'F2', 'F3', 'F4', 'F5', 'F6', 'F7', 'F8', 'F9', 'F10', 'F11', 'F12']);
+    // F2 只有外出一条（促销没接上，照旧藏着；上线时另找键，AW5）
+    expect(CMDS.filter((c) => c.key === 'F2').map((c) => c.id)).toEqual(['away']);
     expect(CMDS.find((c) => c.key === 'F9')?.name).toBe('打单并锁单'); // 8.3.27 I04：F9 打单同时锁单，「仅打单」另有一条命令
     expect(CMDS.find((c) => c.key === 'F12')?.name).toBe('结账');
   });

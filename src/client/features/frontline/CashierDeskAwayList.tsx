@@ -2,8 +2,7 @@
 // 清单在中栏打开（不另做页面）：牌号、客人、开始时间、时长、限时 / 不限时、预付、保管位置；每行能打开手牌，或点「回来」解锁。
 // 限时的到点变橙（CX34），到了新的一张浴票、提醒没取消的标红（CX37）；按钮上有超时的变红。
 
-import { Users } from 'lucide-react';
-import { awayDueMinutes, type AwayListItem } from '@shared/away-lock';
+import { awayDepositMethodsText, awayDueMinutes, type AwayListItem } from '@shared/away-lock';
 import { overstayOf } from '@shared/frontdesk-risk';
 import { TAG_DEPOSIT_METHOD_LABELS } from '@shared/tag-deposit';
 import { Button } from '../../components/ui';
@@ -77,7 +76,7 @@ export function CashierDeskAwayList({ away, now }: { away: CashierDeskAway; now:
         r.deposit ? (
           <span className="flex flex-col items-end">
             <Money cents={r.deposit.amount} />
-            <span className="text-[12px] text-ink-3">{TAG_DEPOSIT_METHOD_LABELS[r.deposit.method]}</span>
+            <span className="text-[12px] text-ink-3">{awayDepositMethodsText(r.deposit, TAG_DEPOSIT_METHOD_LABELS)}</span>
           </span>
         ) : (
           <span className="text-ink-3">没收</span>
@@ -106,9 +105,6 @@ export function CashierDeskAwayList({ away, now }: { away: CashierDeskAway; now:
         <h2 className="text-[14px] font-bold">外出清单</h2>
         <span className="text-[12.5px] text-ink-3">此刻锁着的外出，先锁的在上面；限时的到点不自动解锁</span>
         <span className="ml-auto flex flex-wrap gap-2">
-          <Button size="sm" variant="secondary" icon={<Users className="size-4" aria-hidden />} onClick={() => void away.group(null)} data-testid="away-group">
-            几人一起外出
-          </Button>
           <Button size="sm" variant="ghost" onClick={() => away.setListOpen(false)} data-testid="away-list-close">
             回到明细
           </Button>
@@ -126,7 +122,7 @@ export function CashierDeskAwayList({ away, now }: { away: CashierDeskAway; now:
           onRetry={() => void q.refetch()}
           failedTitle="外出清单没有取回来"
           empty="现在没有外出的客人"
-          emptyDescription="锁牌外出（命令「锁牌外出」或「几人一起外出」）的客人会列在这里"
+          emptyDescription="打开手牌按 F2 外出（勾上几张就一起外出），锁着的客人会列在这里"
         />
       </div>
     </section>

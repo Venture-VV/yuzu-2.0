@@ -174,7 +174,7 @@ describe('CX32 几个人一起外出', () => {
       expect(await locks(v.id)).toEqual([]);
       expect(await deposits(v.id)).toEqual([]);
     }
-    // 几张一起收不能用储值；没选方式就不能记钱；同一张不能滴两次；至少两张
+    // 几张一起收不能用储值；没选方式就不能记钱；同一张不能滴两次
     expect(
       (
         await batch({
@@ -207,7 +207,7 @@ describe('CX32 几个人一起外出', () => {
         })
       ).status,
     ).toBe(400);
-    expect((await batch({ items: [{ visitId: free.id, amount: 100 }] })).status).toBe(400);
+    // 外出改版（AW5，店主 2026-12-13）起一张也走这个接口（F2 锁勾上的一张或几张，tests/away-prepay-aw3.test.ts），不再要求至少两张
     // 都不收：method 为 null
     const none = await batch({
       method: null,

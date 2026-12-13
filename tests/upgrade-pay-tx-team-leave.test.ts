@@ -13,6 +13,9 @@ import { schemaWhere, TEST_DB } from './helpers';
 
 const UP = '943_pay_tx_team_leave.sql';
 const VALIDATE = '944_pay_tx_team_leave_validate.sql';
+// 之后改同两条约束、同两列注释的迁移（956、957 外出收预付扫码，AW3）：照真实的先后跟在 943、944 后面升、倒着回滚。
+// 不这样的话它们先于 943 跑，「升级前」的注释就成了 956 写的，943 的回滚照规矩换回 943 之前的注释，两边对不上
+const LATER = ['956_pay_tx_away_lock.sql', '957_pay_tx_away_lock_validate.sql'];
 const ROLLBACK = new URL('../docs/rollback/', import.meta.url);
 let sql: Sql;
 
@@ -38,12 +41,12 @@ afterAll(async () => {
 
 describe('迁移 943、944 · 团员结账离场扫码收', () => {
   it('只追加、校验得过；回滚换回原样；再升级照样能跑；有被离场用掉的扫码时回滚中止', async () => {
-    await schemaWhere(sql, (f) => f !== UP && f !== VALIDATE);
+    await schemaWhere(sql, (f) => f !== UP && f !== VALIDATE && !LATER.includes(f));
     const before = await shape();
     expect(before.cons.map((c) => c.conname)).toEqual(['pay_transactions_consumed_kind_check', 'pay_tx_events_kind_check', 'tag_deposits_pay_tx_chk']);
     expect(before.cons.some((c) => c.def.includes('team_leave'))).toBe(false);
 
-    expect(await migrate(sql)).toEqual([UP, VALIDATE]);
+    expect(await migrate(sql)).toEqual([UP, VALIDATE, ...LATER]);
     const after = await shape();
     for (const [i, c] of after.cons.entries()) {
       expect(c.convalidated, c.conname).toBe(true);
@@ -55,6 +58,8 @@ describe('迁移 943、944 · 团员结账离场扫码收', () => {
     expect(after.cons[1]!.def).toContain("'team_leave'");
     expect(after.cons[2]!.def).toContain('current_bill_prepay');
     expect(after.notes.every((n) => n.note?.includes('团员结账离场'))).toBe(true);
+    // 后面的迁移照旧只追加：943 加的 team_leave 还在
+    expect(after.cons[0]!.def).toContain("'away_lock'");
 
     // 原来的几种照旧，别的照旧拒绝
     const [staff] = await sql<{ id: number }[]>`INSERT INTO staff (username, display_name, role, password_hash) VALUES ('u_clerk943', '收银', 'clerk', 'x') RETURNING id`;
@@ -64,7 +69,8 @@ describe('迁移 943、944 · 团员结账离场扫码收', () => {
     await insert('YZP943OK01', 'checkout');
     await expect(insert('YZP943BAD1', 'refund')).rejects.toThrow(/pay_transactions_consumed_kind_check/);
 
-    // 回滚：先 944 再 943，三条约束、两列注释换回升级前
+    // 回滚：先倒着回滚后面的（957、956），再 944、943，三条约束、两列注释换回升级前
+    for (const f of [...LATER].reverse()) await rollback(f);
     await rollback(VALIDATE);
     await rollback(UP);
     expect(await shape()).toEqual(before);
@@ -72,8 +78,9 @@ describe('迁移 943、944 · 团员结账离场扫码收', () => {
     await expect(insert('YZP943BAD2', 'team_leave')).rejects.toThrow(/pay_transactions_consumed_kind_check/);
 
     // 再升级一次照样能跑；有被团员结账离场用掉的扫码收款时回滚中止，不动约束
-    expect(await migrate(sql)).toEqual([UP, VALIDATE]);
+    expect(await migrate(sql)).toEqual([UP, VALIDATE, ...LATER]);
     await insert('YZP943TL01', 'team_leave');
+    for (const f of [...LATER].reverse()) await rollback(f);
     await rollback(VALIDATE);
     await expect(rollback(UP)).rejects.toThrow(/已经有被团员结账离场用掉的扫码收款/);
     expect((await shape()).cons[0]!.def).toContain("'team_leave'");

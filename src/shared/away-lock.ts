@@ -4,8 +4,6 @@
 export const AWAY_LOCK_MAX_HOURS = 4;
 /** 「锁到 20:30」或「不限时」（8.3.28 起 lockUntil 可以为 null = 不限时外出） */
 export const awayUntilText = (lockUntil: string | null, hm: (iso: string) => string) => (lockUntil ? `锁到 ${hm(lockUntil)}` : '不限时');
-/** 页面上能选的时长（分钟）：半小时一档，最多 4 小时 */
-export const AWAY_LOCK_MINUTE_OPTIONS = [30, 60, 90, 120, 150, 180, 210, 240] as const;
 /** 刷牌预览里带的锁牌外出（8.3.47，餐厅入口 入2、泡池 池4）：只说锁到几点；没锁为 null，lockUntil 为 null = 不限时外出 */
 export type AwayLockBrief = Pick<AwayLock, 'lockUntil'>;
 /** 锁牌前收的预售记成手牌押金，原因写这个（结账时照押金抵扣）。预售至少预填门店设的默认押金金额（后台「前台规则」可改） */
@@ -37,10 +35,18 @@ export interface AwayLock {
   lockUntil: string | null;
   reason: string;
   lockedByName: string;
-  /** 锁之前收的预售 / 预付当前消费（手牌押金）；当前消费为 ¥0 只锁牌不收钱的为 null（8.3.28 I05） */
-  deposit: { id: number; depositNo: string; method: import('./tag-deposit').TagDepositMethod; amount: number } | null;
+  /**
+   * 锁之前收的预售 / 预付当前消费（手牌押金）；当前消费为 ¥0 只锁牌不收钱的为 null（8.3.28 I05）。
+   * AW3 起收款区几种方式合着收的记成几笔：id、单号、method 是第一笔，amount 是这把锁收的合计，methods 是各笔的方式（按先后去重）
+   */
+  deposit: { id: number; depositNo: string; method: import('./tag-deposit').TagDepositMethod; amount: number; methods: import('./tag-deposit').TagDepositMethod[] } | null;
   /** 手牌放在哪（CX35）；CX35 以前锁的为空串 */
   keepAt: string;
+}
+
+/** 预付是怎么收的：「现金」「扫码微信 + 现金」（AW3 起几种合着收；老记录没有 methods 的照第一笔） */
+export function awayDepositMethodsText(d: Pick<NonNullable<AwayLock['deposit']>, 'method' | 'methods'>, labels: Record<string, string>): string {
+  return (d.methods?.length ? d.methods : [d.method]).map((m) => labels[m] ?? m).join(' + ');
 }
 
 /** 外出清单的一行（CX31，GET /api/frontdesk/away-locks）：本店此刻锁着的外出 */

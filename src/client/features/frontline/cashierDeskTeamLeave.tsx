@@ -38,24 +38,26 @@ const titleOf = (s: { master: boolean }) => (s.master ? '负责人先走' : '团
 /** 离场一起收的钱只收现金类（储值扣的结账时退回原卡、不抵） */
 const LEAVE_METHODS = ['cash', 'wechat', 'alipay', 'bank_card'] as const;
 type LeaveMethod = (typeof LEAVE_METHODS)[number];
-type LeavePayment = { method: LeaveMethod; amount: number; ref: string; payTxId?: number };
+export type LeavePayment = { method: LeaveMethod; amount: number; ref: string; payTxId?: number };
 
 /**
  * CX89：团员结账时结账区登记的几笔换成离场收的钱。这一步收扫码、人民币现金（找零照常）、POS 机 / 第三方支付（记银行卡）、微信、支付宝；
- * 会员卡、港元、挂账、券、优惠下一步再加（店主 12-13 先做第一步）。收不了的返回一句原因
+ * 会员卡、港元、挂账、券、优惠下一步再加（店主 12-13 先做第一步）。收不了的返回一句原因。
+ * 外出收预付（AW3，店主 2026-12-13「收钱方式跟收银一样就行」）照同一套收，what 写「外出预付」
  */
-export function leavePaymentsOf(rows: readonly PaymentBody[], overScan: number): LeavePayment[] | string {
-  if (overScan > 0) return `多扫了 ${formatYuan(overScan)}：团员结账要正好收齐，先把多扫的那笔退回再结`;
+export function prepayPaymentsOf(rows: readonly PaymentBody[], overScan: number, what: { name: string; money: string }): LeavePayment[] | string {
+  if (overScan > 0) return `多扫了 ${formatYuan(overScan)}：${what.name}要正好收齐，先把多扫的那笔退回再收`;
   const out: LeavePayment[] = [];
   for (const r of rows) {
-    if (!('ref' in r) || !(LEAVE_METHODS as readonly string[]).includes(r.method)) return `${CHECKOUT_METHOD_LABELS[r.method]}这一版还不能收团员的钱：请收扫码、现金、POS 机、微信或支付宝`;
-    if (r.hkd) return '港元这一版还不能收团员的钱：请收人民币现金、扫码或 POS 机';
-    if (r.reuseGrantId) return '别的手牌扫的钱不能挪来结团员的账：请客人重新扫码';
-    if ('depositNo' in r && r.depositNo) return '押着的预付离场时不用再登记：刷新后再结';
+    if (!('ref' in r) || !(LEAVE_METHODS as readonly string[]).includes(r.method)) return `${CHECKOUT_METHOD_LABELS[r.method]}这一版还不能收${what.money}：请收扫码、现金、POS 机、微信或支付宝`;
+    if (r.hkd) return `港元这一版还不能收${what.money}：请收人民币现金、扫码或 POS 机`;
+    if (r.reuseGrantId) return `别的手牌扫的钱不能挪来收${what.money}：请客人重新扫码`;
+    if ('depositNo' in r && r.depositNo) return `押着的预付不用再登记：刷新后再收`;
     out.push({ method: r.method as LeaveMethod, amount: r.amount, ref: r.ref, ...(r.payTxId ? { payTxId: r.payTxId } : {}) });
   }
   return out;
 }
+export const leavePaymentsOf = (rows: readonly PaymentBody[], overScan: number) => prepayPaymentsOf(rows, overScan, { name: '团员结账', money: '团员的钱' });
 
 /** CX89：团员结账收完以后结账区那一块（下一位 / Esc 清掉） */
 export interface LeaveDone {

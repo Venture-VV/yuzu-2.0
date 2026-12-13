@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { useParams } from 'react-router';
-import { awayUntilText, type AwayList, type AwayListItem } from '@shared/away-lock';
+import { awayDepositMethodsText, awayUntilText, type AwayList, type AwayListItem } from '@shared/away-lock';
 import { TAG_DEPOSIT_METHOD_LABELS } from '@shared/tag-deposit';
 import { api, errorMessage } from '../../lib/api';
 import { useSession } from '../../lib/session';
@@ -45,7 +45,7 @@ function AwaySlip({ rows }: { rows: AwayListItem[] }) {
       <Rule />
       <div className="space-y-0.5">
         {rows.map((r) => (
-          <Row key={r.lockId} left={`${r.tagCode} · ${r.guest}`} right={r.deposit ? `预付 ${yuan(r.deposit.amount)}（${TAG_DEPOSIT_METHOD_LABELS[r.deposit.method]}）` : '没收预付'} />
+          <Row key={r.lockId} left={`${r.tagCode} · ${r.guest}`} right={r.deposit ? `预付 ${yuan(r.deposit.amount)}（${awayDepositMethodsText(r.deposit, TAG_DEPOSIT_METHOD_LABELS)}）` : '没收预付'} />
         ))}
         {rows.length > 1 && <Row left={`${rows.length} 张一起外出，预付合计`} right={yuan(prepaid)} strong />}
       </div>

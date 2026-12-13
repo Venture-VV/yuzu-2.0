@@ -3,7 +3,11 @@
  *
  *   · CX30 发卡台的「外出 / 返回」跳到这里（`?v=来访&do=away`）：打开那张手牌就直接进锁牌外出那一问，锁着的就是解锁那一问；
  *   · CX31 右上角「外出清单」：人数，有超时的变红；点开在中栏列出（CashierDeskAwayList.tsx），每行能打开手牌、点「回来」解锁；
- *   · CX32 几个人一起外出：一张张滴牌，时长选一次；预付「滴一张付一张」——各张此刻的应付加起来一次收，按张各记一笔；
+ *   · CX32 几个人一起外出：时长选一次；预付「滴一张付一张」——各张此刻的应付加起来一次收，按张各记一笔；
+ *   · 外出改版第一版（店主 2026-12-13 AW2–AW7，docs/CASHIER_REVAMP.md 第 16 节）：打开手牌按 F2 就是外出——一行写「不限时 · 手牌放前台 · 应收 ¥x」，
+ *     回车进收款区收预付（「收钱方式跟收银一样就行」：扫码、现金找零、POS 机、微信、支付宝，几种合着收），收齐了锁牌；数字键改时长、放哪，
+ *     或「不收预付，只锁牌」。照 CX78 按勾选：勾上几张按 F2 一次锁、一次收（AW6，「几人一起外出」一张张滴牌的问法去掉了）。
+ *     锁着的按 F2 → 回车解锁（AW7）。会员储值收预付照旧单张收（AW4，问消费密码）；
  *   · CX34 限时外出到点不自动解锁：手牌上变橙（parts.tsx），每分钟的任务通知值班经理一次；
  *   · CX35 锁的时候问手牌放在哪（保管位置），锁完打一张保管条（/print/away/…）；
  *   · CX37 超时提醒按浴票：值班经理（前台更正）能「取消本次提醒」，写原因，下一张浴票开始时照旧提醒。
@@ -12,18 +16,20 @@
 import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router';
-import { AWAY_BATCH_MAX, AWAY_KEEP_AT_DEFAULT, AWAY_KEEP_AT_MAX, AWAY_LOCK_MAX_HOURS, AWAY_LOCK_MINUTE_OPTIONS, awayDueMinutes, type AwayList } from '@shared/away-lock';
-import { normalizeTagCode, uniqueTagMatch, type BoardTag, type FrontdeskOpLookup, type VisitDetail } from '@shared/frontdesk';
+import { AWAY_KEEP_AT_DEFAULT, AWAY_KEEP_AT_MAX, AWAY_LOCK_MAX_HOURS, awayDueMinutes, type AwayList } from '@shared/away-lock';
+import type { BoardTag, FrontdeskOpLookup, VisitDetail } from '@shared/frontdesk';
 import { overstayOf } from '@shared/frontdesk-risk';
 import { formatYuan } from '@shared/money';
-import { MAX_TAG_DEPOSIT, TAG_DEPOSIT_METHOD_LABELS, TAG_DEPOSIT_METHODS, type PrepayQuote, type TagDepositMethod } from '@shared/tag-deposit';
-import { api, errorMessage } from '../../lib/api';
+import { TAG_DEPOSIT_METHOD_LABELS } from '@shared/tag-deposit';
+import { api } from '../../lib/api';
 import type { useCan } from '../../lib/session';
 import type { useToast } from '../../components/Toast';
-import { useFrontdeskOp } from '../frontdesk/pending';
+import { pendingFor, useFrontdeskOp, type FrontdeskPendingOp } from '../frontdesk/pending';
+import type { PaymentBody } from '../frontdesk/payments';
 import { stayMinutes } from '../frontdesk/queries';
 import { FRONTLINE_PATHS } from './frontlinePaths';
-import { depositBlock, type Ask } from './cashierDeskModel';
+import type { Ask, Mate } from './cashierDeskModel';
+import { prepayPaymentsOf } from './cashierDeskTeamLeave';
 
 type AskFor = (a: Omit<Ask, 'resolve'>) => Promise<string | null>;
 type VisitOp = ReturnType<typeof useFrontdeskOp<VisitDetail>>;
@@ -43,20 +49,123 @@ export function issueDeskAwayAct(x: Pick<VisitDetail, 'awaySince' | 'awayLock'>)
 /** 锁多久的说法：「不限时」「1 小时」「1 小时半」「30 分钟」 */
 export const awayMinutesLabel = (m: number | null) => (m === null ? '不限时' : m % 60 === 0 ? `${m / 60} 小时` : m > 60 ? `${Math.floor(m / 60)} 小时半` : `${m} 分钟`);
 
-/** 问锁多久（单张、几张一起都用）：回 undefined = 取消；null = 不限时 */
-export async function askAwayMinutes(askFor: AskFor, title: string, who: string): Promise<number | null | undefined> {
-  const r = await askFor({
-    title,
-    prompt: `${who}锁多久？不限时的只能人工解锁或结账时解锁；限时的最多 ${AWAY_LOCK_MAX_HOURS} 小时，到点不自动解锁（手牌变橙、通知值班经理）`,
-    options: [
-      { label: '不限时外出', sub: '押金可收可不收；门票照常从入场计费，回来或结账时解锁', value: 'unlimited' },
-      ...[...AWAY_LOCK_MINUTE_OPTIONS].reverse().map((m) => ({ label: awayMinutesLabel(m), value: String(m) })),
-    ],
-  });
-  if (!r) return undefined;
-  if (r === 'unlimited') return null;
-  const m = Number(r);
-  return AWAY_LOCK_MINUTE_OPTIONS.some((x) => x === m) ? m : undefined;
+/** 外出改版（AW5）：F2 那一问里限时的几档（小时，最多 AWAY_LOCK_MAX_HOURS） */
+export const AWAY_HOUR_KEYS = [1, 2, 3, 4].filter((h) => h <= AWAY_LOCK_MAX_HOURS);
+
+/** 外出改版（AW3、AW6）：这次要锁的几张、各张此刻应收（页面看到的，服务端锁里重算核对）、锁多久、手牌放哪 */
+export interface AwayPlan {
+  items: { visitId: number; tagCode: string; amount: number }[];
+  total: number;
+  /** 分钟；null = 不限时 */
+  minutes: number | null;
+  keepAt: string;
+}
+export const awayCodes = (p: Pick<AwayPlan, 'items'>) => p.items.map((i) => i.tagCode);
+/** 「不限时 · 手牌放前台」 */
+export const awayPlanLine = (p: Pick<AwayPlan, 'minutes' | 'keepAt'>) => `${awayMinutesLabel(p.minutes)} · 手牌放${p.keepAt}`;
+const whoOf = (codes: readonly string[]) => (codes.length > 1 ? `${codes.length} 张手牌（${codes.join('、')}）` : `手牌 ${codes[0] ?? ''}`);
+
+/**
+ * AW6：F2 锁哪几张——照 CX78 按勾选（勾上的、没办团员先离场的）；一张都没勾就是开着的这张
+ */
+export function awayTargetsOf(v: { id: number; tag: { code: string } }, mates: readonly Mate[], payIds: readonly number[]): { visitId: number; tagCode: string }[] {
+  const picked = mates.filter((m) => payIds.includes(m.visitId) && !m.teamLeft);
+  return picked.length ? picked.map((m) => ({ visitId: m.visitId, tagCode: m.tagCode })) : [{ visitId: v.id, tagCode: v.tag.code }];
+}
+
+/** AW3、AW4：外出收预付在收款区里灰着的几种（会员卡、港元、挂账）写的原因 */
+export const AWAY_PAY_OFF = '外出收预付收扫码、现金、POS 机、微信、支付宝；会员储值在 F2 那一问里选「会员储值收预付」，港元、挂账结账时再用';
+
+/** 外出收预付时收款区的「应收」：只这几张此刻的应收，不带会员价、券、抹零、服务费（这些结账时再算） */
+export function awayPayRows(plan: AwayPlan | null) {
+  return plan ? { total: plan.total, members: null, coupons: null, memberDiscount: null, countCard: null, roundOff: null, serviceFee: null, extra: 0 } : {};
+}
+
+/**
+ * 服务端回 PREPAY_CHANGED（锁里重算的各张应收与页面看到的对不上）时带回的 details.dues，换成新的 plan；
+ * 认不出、或换了哪几张的回 null（那就退出收款重新按 F2）
+ */
+export function awayPlanWithDues(plan: AwayPlan, details: Record<string, unknown> | undefined): AwayPlan | null {
+  const dues = details?.dues;
+  if (!Array.isArray(dues)) return null;
+  const byId = new Map<number, number>();
+  for (const d of dues as unknown[]) {
+    const x = d as { visitId?: unknown; amount?: unknown };
+    if (typeof x.visitId !== 'number' || typeof x.amount !== 'number' || !Number.isInteger(x.amount) || x.amount < 0) return null;
+    byId.set(x.visitId, x.amount);
+  }
+  if (byId.size !== plan.items.length || plan.items.some((i) => !byId.has(i.visitId))) return null;
+  const items = plan.items.map((i) => ({ ...i, amount: byId.get(i.visitId) ?? 0 }));
+  return { ...plan, items, total: items.reduce((n, i) => n + i.amount, 0) };
+}
+
+/**
+ * Codex 审查 #534 P1：要锁的这几张上还有没结果的外出（断网、超时，或正在发）时回那一张的牌号，不能再进收款区——
+ * 不然客人又扫一次码、钱又收一次，提交时才被「结果待确认」拦下（AGENTS.md「结果待确认」：先查回或确认作废）
+ */
+export function awayPendingOf(pending: readonly FrontdeskPendingOp[], targets: readonly { visitId: number; tagCode: string }[]): string | null {
+  return targets.find((t) => pendingFor([...pending], 'tag_away_lock', t.visitId))?.tagCode ?? null;
+}
+
+/**
+ * Codex 审查 #534 P1：「会员储值收预付」只走单张接口、扣的是打开的这张手牌上的会员——要锁的只有一张、就是打开的这张才给这一项
+ * （焦点在 A、只勾了 B 时原来照 A 判断、扣 A 的储值锁 A，B 没锁）
+ */
+export function awayWalletOk(x: { id: number; member?: { status: string } | null }, targets: readonly { visitId: number }[], canConsume: boolean): boolean {
+  return targets.length === 1 && targets[0]!.visitId === x.id && !!x.member && x.member.status === 'active' && canConsume;
+}
+
+/** 外出收完以后结账区那一块（下一位 / Esc 清掉） */
+export interface AwayDone {
+  codes: string[];
+  visitIds: number[];
+  /** 这次收的预付（不收预付的是 0） */
+  paid: number;
+  change: number;
+  minutes: number | null;
+  keepAt: string;
+}
+
+/**
+ * 外出改版（AW5、AW6）：F2 那一问——一行写这几张、时长、放哪、应收；回车（第一项）进收款区收预付，数字键选不收预付、限时几小时、改放哪、储值收。
+ * 改了时长、放哪再问一次。返回选的是哪种与定好的时长、放哪；Esc 回 null
+ */
+export async function askAwayPlan(askFor: AskFor, o: { items: AwayPlan['items']; walletOk: boolean }): Promise<{ how: 'pay' | 'none' | 'wallet'; plan: AwayPlan } | null> {
+  const total = o.items.reduce((n, i) => n + i.amount, 0);
+  const codes = o.items.map((i) => i.tagCode);
+  let minutes: number | null = null;
+  let keepAt: string = AWAY_KEEP_AT_DEFAULT;
+  for (;;) {
+    const due =
+      total <= 0 ? '此刻没有要收的' : o.items.length > 1 ? `应收合计 ${formatYuan(total)}（${o.items.map((i) => `${i.tagCode} ${formatYuan(i.amount)}`).join('、')}）` : `应收 ${formatYuan(total)}`;
+    const r = await askFor({
+      title: '外出',
+      prompt: `${whoOf(codes)}：${awayPlanLine({ minutes, keepAt })} · ${due}。锁着期间不能挂账，门票照常计时`,
+      options: [
+        total > 0
+          ? { label: `收预付 ${formatYuan(total)}`, sub: '进收款区：扫码、现金、POS 机、微信、支付宝，收齐了锁牌', value: 'pay' }
+          : { label: '锁牌', sub: '此刻没有要收的，只锁牌', value: 'none' },
+        ...(total > 0 ? [{ label: '不收预付，只锁牌', sub: '进日报「外出没收预付」', value: 'none' }] : []),
+        ...(minutes === null ? [] : [{ label: '改成不限时', sub: '只能人工解锁或结账时解锁', value: 'h0' }]),
+        ...AWAY_HOUR_KEYS.filter((h) => h * 60 !== minutes).map((h) => ({ label: `限时 ${h} 小时`, sub: '到点不自动解锁，提醒值班经理', value: `h${h}` })),
+        { label: '改手牌放哪', sub: `现在放${keepAt}（打在保管条上）`, value: 'keep' },
+        ...(o.walletOk && total > 0 ? [{ label: '会员储值收预付', sub: '只这一张；客人输消费密码', value: 'wallet' }] : []),
+      ],
+    });
+    if (!r) return null;
+    if (r === 'pay' || r === 'none' || r === 'wallet') return { how: r, plan: { items: o.items, total, minutes, keepAt } };
+    if (/^h\d$/.test(r)) {
+      const h = Number(r.slice(1));
+      minutes = h === 0 ? null : h * 60;
+      continue;
+    }
+    if (r === 'keep') {
+      const k = await askKeepAt(askFor, '外出', `${whoOf(codes)} `);
+      if (k !== null) keepAt = k;
+      continue;
+    }
+    return null;
+  }
 }
 
 /** 问手牌放在哪（CX35）：直接回车 = 「前台」；回 null = 取消 */
@@ -97,6 +206,53 @@ export function awaySummary(tags: readonly BoardTag[], now: number): { count: nu
   return { count, overdue };
 }
 
+/**
+ * 外出改版 AW3：收款区里的「外出收预付」——F2 那一问选收预付进来（start），退出收款就清掉；
+ * 收的时候应收变了（门票跳档、刚挂了一笔），服务端回 PREPAY_CHANGED 带各张新的应收：按新的数接着收，已登记的几笔留着展开给收银员核对
+ */
+export function useAwayPayPlan(o: {
+  paying: boolean;
+  setPaying: (x: boolean) => void;
+  awayOp: VisitOp;
+  toast: ReturnType<typeof useToast>;
+  /** 清掉上一笔的收款状态（同开始结账） */
+  reset: () => void;
+  /** 应收变了：不再收齐就提交（autoSubmit）、展开已登记的几笔（setShowRows） */
+  autoSubmit: { current: boolean };
+  setShowRows: (x: boolean) => void;
+  inputRef: { current: HTMLInputElement | null };
+}) {
+  const [plan, setPlan] = useState<AwayPlan | null>(null);
+  useEffect(() => {
+    if (!o.paying) setPlan(null);
+  }, [o.paying]);
+  const st = o.awayOp.state;
+  useEffect(() => {
+    if (!plan || st.phase !== 'error' || st.code !== 'PREPAY_CHANGED') return;
+    const next = awayPlanWithDues(plan, st.details);
+    if (!next) return;
+    setPlan(next);
+    o.autoSubmit.current = false;
+    o.setShowRows(true);
+    o.toast({ tone: 'error', title: '应收变了', body: `按新的数接着收：${formatYuan(next.total)}（原来 ${formatYuan(plan.total)}）；多登记的那笔先删掉` });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [st]);
+  return {
+    plan,
+    /** 扫码记在要锁的这几张上；不是外出收预付为 null */
+    visitIds: plan ? plan.items.map((i) => i.visitId) : null,
+    /** F2 那一问选「收预付」：进收款区收这几张此刻的应收（不看结账的拦法），收齐了锁牌 */
+    start: (p: AwayPlan) => {
+      if (o.paying) return o.toast({ tone: 'info', title: '正在收款', body: '先 Esc 退出这一笔，再按 F2 外出' });
+      if (o.awayOp.locked) return o.toast({ tone: 'error', title: '上一笔外出还没有结果', body: '先在顶上「结果待确认」里查回或确认作废，再按 F2；不要再收客人的钱' });
+      o.reset();
+      setPlan(p);
+      o.setPaying(true);
+      window.setTimeout(() => o.inputRef.current?.focus(), 30);
+    },
+  };
+}
+
 export const AWAY_LIST_KEY = ['frontdesk', 'away-locks'] as const;
 
 /** 外出清单与外出那几条命令（CX30–CX32、CX37） */
@@ -104,16 +260,13 @@ export function useCashierDeskAway(o: {
   v: VisitDetail | null;
   open: boolean;
   tags: BoardTag[];
-  inStore: BoardTag[];
   now: number;
   /** 手牌板这一次取回来的时刻：清单开着时跟着它重取，不另开定时取 */
   boardAt: number;
-  maxCents: number | undefined;
   askFor: AskFor;
   toast: ReturnType<typeof useToast>;
   can: ReturnType<typeof useCan>;
   staffName: string;
-  shiftReady: { required: boolean; loading: boolean; ready: boolean };
   refreshTeam: (ids: number[]) => void;
   awayOp: VisitOp;
   cmdAway: (x: VisitDetail) => Promise<void>;
@@ -149,95 +302,6 @@ export function useCashierDeskAway(o: {
     if (o.open) void o.cmdAway(o.v);
     else toast({ tone: 'info', title: `${o.v.tag.code} 已经结过账了`, body: '不用再办外出' });
   }, [wantAway, o.v?.id]);
-
-  const stop = () => {
-    const b = depositBlock(o.can('frontdesk.operate'), o.shiftReady);
-    if (b) toast({ tone: 'error', ...b });
-    return !!b;
-  };
-
-  /** 几个人一起外出（CX32）：滴牌 → 锁多久 → 收不收（各张此刻的应付合计）→ 怎么收 → 放在哪 → 一起锁 → 保管条 */
-  const group = async (first: VisitDetail | null) => {
-    if (stop()) return;
-    const title = '几人一起外出';
-    const picked: { id: number; code: string }[] = first && first.status === 'open' && !first.awayLock ? [{ id: first.id, code: first.tag.code }] : [];
-    for (;;) {
-      const r = await askFor({
-        title,
-        prompt: picked.length ? `已滴 ${picked.length} 张：${picked.map((p) => p.code).join('、')}。滴下一张（刷卡或敲牌号回车）；都滴完了直接回车` : '一张张滴：刷卡或敲牌号回车；都滴完了直接回车',
-        placeholder: '牌号',
-        swipe: 'tag',
-        fallback: '',
-      });
-      if (r === null) return;
-      if (!r.trim()) break;
-      const t = uniqueTagMatch(o.inStore, normalizeTagCode(r));
-      if (!t?.visit) toast({ tone: 'error', title: `没找到在店的手牌 ${normalizeTagCode(r)}`, body: '核对牌号再滴一次' });
-      else if (t.visit.awayLocked || t.visit.awayLockUntil) toast({ tone: 'info', title: `手牌 ${t.code} 已经锁着了（外出中）`, body: '不用再滴' });
-      else if (picked.some((p) => p.id === t.visit!.id)) toast({ tone: 'info', title: `手牌 ${t.code} 已经滴过了` });
-      else if (picked.length >= AWAY_BATCH_MAX) toast({ tone: 'error', title: `一次最多 ${AWAY_BATCH_MAX} 张`, body: '先锁这几张，剩下的再来一次' });
-      else picked.push({ id: t.visit.id, code: t.code });
-    }
-    if (picked.length === 0) return;
-    if (picked.length === 1) {
-      // 只滴了一张：照单张的锁牌外出办（打开那张手牌再问）
-      const next = new URLSearchParams(params);
-      next.set('v', String(picked[0]!.id));
-      next.set('do', AWAY_DO);
-      return setParams(next, { replace: true });
-    }
-    const codes = picked.map((p) => p.code);
-    const who = `${picked.length} 张手牌（${codes.join('、')}）`;
-    const minutes = await askAwayMinutes(askFor, title, who);
-    if (minutes === undefined) return;
-    let dues: number[];
-    try {
-      dues = (await Promise.all(picked.map((p) => api.get<PrepayQuote>(`/api/frontdesk/visits/${p.id}/prepay-quote`)))).map((q) => q.currentDueCents);
-    } catch (e) {
-      return toast({ tone: 'error', title: '各张此刻的应付没取回来', body: errorMessage(e) });
-    }
-    const total = dues.reduce((n, d) => n + d, 0);
-    const breakdown = picked.map((p, i) => `${p.code} ${formatYuan(dues[i]!)}`).join('、');
-    const how = await askFor({
-      title,
-      prompt: `各张此刻应付：${breakdown}，合计 ${formatYuan(total)}。押金可收可不收，结账时照常收`,
-      options: [
-        { label: '只锁牌，不收钱', sub: '客人回来照常消费；没结的、之后新增的都在结账时收（进日报）', value: 'none' },
-        ...(total > 0 ? [{ label: `一次收合计 ${formatYuan(total)}`, sub: '滴一张付一张：按张各记一笔预付，各张结账时各自抵扣', value: 'collect' }] : []),
-      ],
-    });
-    if (how !== 'none' && how !== 'collect') return;
-    let method: TagDepositMethod | null = null;
-    if (how === 'collect') {
-      const max = Math.min(MAX_TAG_DEPOSIT, o.maxCents ?? MAX_TAG_DEPOSIT);
-      const big = picked.find((_, i) => dues[i]! > max);
-      if (big) return toast({ tone: 'error', title: `手牌 ${big.code} 一笔超过 ${formatYuan(max)}`, body: '上限在后台「收银台」里设；这张单独收' });
-      // 几张一起收不能用储值（储值只扣这张手牌上会员自己的，同 CX58）
-      const m = (await askFor({
-        title,
-        prompt: `一次收 ${formatYuan(total)}（${breakdown}），怎么收？`,
-        options: TAG_DEPOSIT_METHODS.filter((k) => k !== 'wallet').map((k) => ({ label: TAG_DEPOSIT_METHOD_LABELS[k], value: k })),
-      })) as TagDepositMethod | null;
-      if (!m || !TAG_DEPOSIT_METHODS.includes(m)) return;
-      method = m;
-    }
-    const keepAt = await askKeepAt(askFor, title, who);
-    if (keepAt === null) return;
-    const paid = method ? `一次收 ${formatYuan(total)}（${TAG_DEPOSIT_METHOD_LABELS[method]}），按张记` : '没收预付';
-    const ids = picked.map((p) => p.id);
-    const done = await o.awayOp.submit((key) => ({
-      url: '/api/frontdesk/away-locks/batch',
-      body: { clientKey: key, minutes, keepAt, method, ref: '', items: picked.map((p, i) => ({ visitId: p.id, amount: method ? dues[i]! : 0 })) },
-      tagCodes: codes,
-      summary: `${picked.length} 人一起锁牌外出 ${awayMinutesLabel(minutes)}，${paid}，手牌放在${keepAt}`,
-      amount: method ? total : null,
-      visitIds: ids,
-    }));
-    if (!done) return;
-    after(ids);
-    toast({ tone: 'success', title: `${codes.join('、')} 已一起锁牌外出（${awayMinutesLabel(minutes)}）`, body: `${paid}；手牌放在${keepAt}，锁着期间不能再挂账` });
-    await offerAwaySlip(askFor, toast, title, ids);
-  };
 
   /** 外出清单「回来」（CX31）：解锁（接口同锁牌外出那一问里的解锁） */
   const back = async (x: { visitId: number; tagCode: string }) => {
@@ -281,21 +345,74 @@ export function useCashierDeskAway(o: {
     toast({ tone: 'success', title: `手牌 ${x.tag.code} 第 ${over.ticketNo} 张浴票的提醒取消了`, body: '下一张浴票开始时照旧提醒' });
   };
 
-  /** 命令栏里的三条（外出清单、几人一起外出、取消超时提醒）；不是这三条回 false */
-  const run = (id: string, locked: boolean): boolean => {
+  /** 命令栏里的两条（外出清单、取消超时提醒）；不是这两条回 false */
+  const run = (id: string): boolean => {
     if (id === 'awayList') {
       setListOpen((x) => !x);
       return true;
     }
-    if (id !== 'awayGroup' && id !== 'overtime') return false;
+    if (id !== 'overtime') return false;
     const x = o.v && o.open ? o.v : null;
-    if (id === 'awayGroup') {
-      if (locked && x) toast({ tone: 'error', title: '先查回，不要再收钱', body: '这一单结账结果待确认：按回车进收款，在「结果待确认」里查回或确认作废' });
-      else void group(x);
-      return true;
-    }
     if (!x) toast({ tone: 'info', title: '先敲牌号打开一张手牌' });
     else void dismiss(x);
+    return true;
+  };
+
+  // ── 外出改版（AW2–AW7）：F2 那一问以后的两条路——不收预付只锁牌、收款区收齐了锁牌 ──
+  const [done, setDone] = useState<AwayDone | null>(null);
+  const finish = async (plan: AwayPlan, paid: number, change: number) => {
+    const ids = plan.items.map((i) => i.visitId);
+    const codes = awayCodes(plan);
+    after(ids);
+    setDone({ codes, visitIds: ids, paid, change, minutes: plan.minutes, keepAt: plan.keepAt });
+    // CX35：锁完问打不打保管条（回车就打）
+    await offerAwaySlip(askFor, toast, '外出', ids);
+  };
+  const body = (key: string, plan: AwayPlan, payments: unknown[] | null) => ({
+    clientKey: key,
+    minutes: plan.minutes,
+    keepAt: plan.keepAt,
+    items: plan.items.map((i) => ({ visitId: i.visitId, amount: payments ? i.amount : 0 })),
+    ...(payments ? { payments } : {}),
+  });
+
+  /** AW2：不收预付，只锁牌（一张、几张一样；进日报「外出没收预付」） */
+  const lockOnly = async (plan: AwayPlan) => {
+    const codes = awayCodes(plan);
+    const res = await o.awayOp.submit((key) => ({
+      url: '/api/frontdesk/away-locks/batch',
+      body: body(key, plan, null),
+      tagCodes: codes,
+      summary: `${codes.join('、')} 外出锁牌 ${awayMinutesLabel(plan.minutes)}，没收预付，手牌放在${plan.keepAt}`,
+      amount: null,
+      visitIds: [...new Set([...plan.items.map((i) => i.visitId), ...(o.v ? [o.v.id] : [])])],
+    }));
+    if (res) await finish(plan, 0, 0);
+  };
+
+  /**
+   * AW3：收款区收齐了锁牌（一个操作编号、一个事务：服务端按张拆成各张的「预付当前消费」，扫码的记成被这次外出用掉）。
+   * 页面看到的各张应收带给服务端核对，变了回 PREPAY_CHANGED（onDuesChanged 按新的数接着收）。收好了返回 true
+   */
+  const pay = async (plan: AwayPlan, rows: readonly PaymentBody[], c: { change: number; overScan: number }): Promise<boolean> => {
+    if (o.awayOp.busy) return false; // 正在提交：连按回车不再发一次
+    if (o.awayOp.locked) return (toast({ tone: 'error', title: '上一笔外出还没有结果', body: '先在顶上「结果待确认」里查回，不要再收钱' }), false);
+    const payments = prepayPaymentsOf(rows, c.overScan, { name: '外出收预付', money: '外出预付' });
+    if (typeof payments === 'string') return (toast({ tone: 'error', title: '这样收不了', body: payments }), false);
+    const codes = awayCodes(plan);
+    const paid = payments.reduce((n, p) => n + p.amount, 0);
+    const how = [...new Set(payments.map((p) => (p.payTxId ? '扫码' : TAG_DEPOSIT_METHOD_LABELS[p.method])))].join(' + ');
+    const res = await o.awayOp.submit((key) => ({
+      url: '/api/frontdesk/away-locks/batch',
+      body: body(key, plan, payments),
+      tagCodes: codes,
+      summary: `${codes.join('、')} 外出锁牌 ${awayMinutesLabel(plan.minutes)}，收预付 ${formatYuan(paid)}（${how}），手牌放在${plan.keepAt}`,
+      amount: paid,
+      // 按勾选办的不一定是焦点那张，几张上都认这一笔
+      visitIds: [...new Set([...plan.items.map((i) => i.visitId), ...(o.v ? [o.v.id] : [])])],
+    }));
+    if (!res) return false;
+    void finish(plan, paid, c.change);
     return true;
   };
 
@@ -305,8 +422,12 @@ export function useCashierDeskAway(o: {
     list,
     summary,
     run,
-    group,
     back,
+    lockOnly,
+    pay,
+    /** 外出刚办完（结账区写锁了哪几张、收了多少、放在哪）；下一位、Esc 清掉 */
+    done,
+    clearDone: () => setDone(null),
     open: (visitId: number) => {
       setListOpen(false);
       o.select(visitId);

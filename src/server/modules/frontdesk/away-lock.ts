@@ -19,7 +19,7 @@ import { PREPAY_REASON, type TagDepositMethod } from '@shared/tag-deposit';
 import { formatYuan } from '@shared/money';
 import { can, permissionsOf, type Duty, type Permission, type Role } from '@shared/permissions';
 import { loadRoleOverrides, staffSubject } from '../../auth/role-permissions';
-import type { Db, Tx } from '../../db';
+import type { Db, Fragment, Tx } from '../../db';
 import { writeAudit } from '../../lib/audit';
 import type { Deps, OpContext } from '../../lib/context';
 import { badRequest, conflict, forbidden, notFound } from '../../lib/errors';
@@ -79,12 +79,14 @@ export async function awayLockOf(db: Db, visitId: number): Promise<AwayLock | nu
       depositNo: string | null;
       method: TagDepositMethod | null;
       amount: number | null;
+      methods: TagDepositMethod[] | null;
       keepAt: string;
     }[]
   >`
     SELECT l.id, l.locked_at, l.lock_until, l.reason, l.keep_at, s.display_name AS locked_by_name,
-           d.id AS deposit_id, d.deposit_no, d.method, d.amount
+           d.id AS deposit_id, d.deposit_no, d.method, coalesce(pp.amount, d.amount) AS amount, pp.methods
     FROM visit_tag_locks l JOIN staff s ON s.id = l.locked_by LEFT JOIN tag_deposits d ON d.id = l.tag_deposit_id
+    LEFT JOIN LATERAL (${lockPrepaysOf(db)}) pp ON true
     WHERE l.visit_id = ${visitId} AND l.released_at IS NULL`;
   if (!r) return null;
   return {
@@ -93,9 +95,32 @@ export async function awayLockOf(db: Db, visitId: number): Promise<AwayLock | nu
     lockUntil: r.lockUntil ? new Date(r.lockUntil).toISOString() : null,
     reason: r.reason,
     lockedByName: r.lockedByName,
-    deposit: r.depositId && r.depositNo && r.method ? { id: Number(r.depositId), depositNo: r.depositNo, method: r.method, amount: Number(r.amount) } : null,
+    deposit: lockDepositOf(r),
     keepAt: r.keepAt,
   };
+}
+
+/**
+ * 这把锁收的预付合计与方式（AW3 起一次外出可以收几笔：锁的那一刻在这次来访上记的「预付当前消费」都算这把锁的，tag_deposit_id 只记第一笔）。
+ * 放在 LEFT JOIN LATERAL 里用，外面的锁牌记录叫 l
+ */
+export function lockPrepaysOf(db: Db): Fragment {
+  return db`
+    SELECT sum(x.amount)::bigint AS amount, array_agg(x.method ORDER BY x.id) AS methods FROM tag_deposits x
+    WHERE x.visit_id = l.visit_id AND (x.id = l.tag_deposit_id OR (x.created_at = l.locked_at AND x.kind = 'current_bill_prepay'))`;
+}
+
+/** 锁牌记录的那一行押金（几笔的合计成一笔显示，方式按先后去重） */
+export function lockDepositOf(r: {
+  depositId: number | null;
+  depositNo: string | null;
+  method: TagDepositMethod | null;
+  amount: number | null;
+  methods?: TagDepositMethod[] | null;
+}): AwayLock['deposit'] {
+  if (!r.depositId || !r.depositNo || !r.method) return null;
+  const methods = [...new Set(r.methods?.length ? r.methods : [r.method])];
+  return { id: Number(r.depositId), depositNo: r.depositNo, method: r.method, amount: Number(r.amount), methods };
 }
 
 /** 刷牌预览用（8.3.47 餐厅入口 入2、泡池 池4）：此刻锁着的那一把锁到几点；只读、不加锁，提交时照旧由挂账、派钟在锁里拦 */
@@ -240,9 +265,14 @@ export async function releaseAwayLocksAtCheckout(tx: Tx, visitIds: number[], sta
   for (const id of visitIds) await releaseLocked(tx, id, 'checkout', staffId, at);
 }
 
-/** 锁着的预售不能单独退（要退先解锁）；退押金在锁住来访以后调用 */
+/**
+ * 锁着的预售不能单独退（要退先解锁）；退押金在锁住来访以后调用。AW3 起一次外出可以收几笔（收款区几种方式合着收）：
+ * 锁的那一刻在这次来访上记的「预付当前消费」都算这把锁的（tag_deposit_id 只记第一笔）
+ */
 export async function assertDepositNotLocking(tx: Tx, depositId: number, depositNo: string) {
-  const [l] = await tx`SELECT 1 FROM visit_tag_locks WHERE tag_deposit_id = ${depositId} AND released_at IS NULL`;
+  const [l] = await tx`
+    SELECT 1 FROM tag_deposits d JOIN visit_tag_locks l ON l.visit_id = d.visit_id AND l.released_at IS NULL
+    WHERE d.id = ${depositId} AND (l.tag_deposit_id = d.id OR (d.created_at = l.locked_at AND d.kind = 'current_bill_prepay'))`;
   if (l) throw conflict('DEPOSIT_LOCKING', `押金 ${depositNo} 是锁牌外出的预售，牌还锁着不能单独退；客人回来先解锁，结账时会一起抵扣`);
 }
 
@@ -289,7 +319,7 @@ export async function sweepAwayLocks(deps: Deps, now = new Date()): Promise<numb
           if (!visit) return false;
           // 锁住来访以后再核对：等锁期间客人回来解了、结了账、别的进程已经通知过的不动
           const [l] = await tx<{ id: number; lockUntil: Date | null; amount: number | null; keepAt: string; dueNotifiedAt: Date | null }[]>`
-          SELECT l.id, l.lock_until, t.amount, l.keep_at, l.due_notified_at FROM visit_tag_locks l LEFT JOIN tag_deposits t ON t.id = l.tag_deposit_id
+          SELECT l.id, l.lock_until, pp.amount, l.keep_at, l.due_notified_at FROM visit_tag_locks l LEFT JOIN LATERAL (${lockPrepaysOf(tx)}) pp ON true
           WHERE l.visit_id = ${visit.id} AND l.released_at IS NULL FOR UPDATE OF l`;
           // 不限时外出（lock_until 空）不提醒（店主 2026-12-04 CQ2）
           if (!l || !l.lockUntil || l.dueNotifiedAt || new Date(l.lockUntil).getTime() > now.getTime()) return false;

@@ -57,6 +57,22 @@ export const CollectDepositInput = z
  * 收银台改版 CX58（店主 2026-12-07）：几张手牌一起付的一笔预付（一起扫码、一起给的现金），按张拆成各自的预付 / 押金，
  * 同一个事务里一起记（拆到哪张、各多少由页面按各张此刻的应收算好）。储值只扣这张手牌上会员自己的，不能几张一起收
  */
+/**
+ * 收款区一起收的一笔预付（团员结账离场 CX20 / CX89、锁牌外出 AW3：收钱方式「和普通买单一样」）：只收现金类，储值扣的结账时退回原卡、不抵。
+ * payTxId：扫客人付款码收的那一笔（收银台扫码收款的交易）；入账时核对到账、没用过、方式与金额一致、是这几张牌扫的，记成被这次用掉，
+ * 参考号记支付方单号。只有微信 / 支付宝能带；不带时不进请求摘要
+ */
+export const PrepayPayment = z
+  .object({
+    method: z.enum(['cash', 'wechat', 'alipay', 'bank_card'], '一起收的预付只收现金、微信、支付宝、银行卡'),
+    amount: cents('金额')
+      .positive('金额必须大于 0')
+      .max(MAX_TAG_DEPOSIT, `一笔最多 ${formatYuan(MAX_TAG_DEPOSIT)}`),
+    ref: z.string().trim().max(64, '收款备注最多 64 字').default(''),
+    payTxId: z.number().int().positive().optional(),
+  })
+  .refine((p) => !p.payTxId || p.method === 'wechat' || p.method === 'alipay', { message: '扫码收的只能是微信或支付宝', path: ['payTxId'] });
+
 export const SplitDepositInput = z
   .object({
     clientKey: z.uuid('缺少有效的操作编号，请刷新页面后重试'),

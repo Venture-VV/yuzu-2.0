@@ -395,6 +395,11 @@ function subscribe(fn: () => void) {
   };
 }
 
+/** 事件里用（不是 hook）：此刻本机全部还没有结果的前台操作，含本页正在提交中的（外出改版 AW3：按 F2 收钱之前核对） */
+export function frontdeskPendingNow(): FrontdeskPendingOp[] {
+  return readAll();
+}
+
 /** 全部待确认的前台操作（不含本页正在提交中的） */
 export function useFrontdeskPending(): FrontdeskPendingOp[] {
   return useSyncExternalStore(subscribe, snapshot);
