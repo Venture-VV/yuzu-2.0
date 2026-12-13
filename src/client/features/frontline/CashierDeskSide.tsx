@@ -22,9 +22,11 @@ import { ticketDiscountTag } from '@shared/ticket-discount';
 import { ticketExtraLines, ticketPassSuffix } from '@shared/ticket-pick';
 import { serviceFeeText } from '@shared/table-charges';
 import { stagedCharges } from './cashierDeskPay';
-import { prepaidNote } from './cashierDeskPrepay';
+import { depositWord, prepaidNote } from './cashierDeskPrepay';
+import { cardDueOf } from './cashierDeskGoLabel';
 import { dueWithStays, type StayLine } from './cashierDeskStay';
 import { MATE_CHOICE_LABELS } from './cashierDeskTeam';
+import type { TeamLeavePlan } from '@shared/group-reception';
 
 /** 一张在店手牌的风险：「挂账多」的门槛跟后台「客人规则」走（收银台抢救 2026-12-05，原来写死 ¥2,000）；取不到时按默认规则 */
 /** 团队套餐抵掉的门票（含并进门票的畅玩券，店主 2026-12-11 TD7、TD12）：没有为 0 */
@@ -179,23 +181,36 @@ export function CashierDeskTeam({
                     data-testid={`team-tag-${m.tagCode}`}
                   >
                     <span className="min-w-0 flex-1">
-                      <span className="num block text-[18px] leading-tight font-bold">{m.tagCode}</span>
-                      <span className="block truncate text-[12px] text-ink-3">
-                        {m.merged && <span className="mr-1 rounded-sm bg-ember px-1 font-bold text-on-bright">加入本单</span>}
-                        {inStore.find((t) => t.visit?.id === m.visitId)?.visit?.awaySince && <span className="mr-1 rounded-sm bg-clay-soft px-1 font-bold text-clay">外出</span>}
-                        {payByMap[m.visitId] && <span className="mr-1 rounded-sm bg-yuzu-soft px-1 font-bold text-yuzu-deep">由 {codeOf(payByMap[m.visitId]!)} 代付</span>}
-                        {prepaidNote(deposits, m.visitId) && (
-                          <span className="mr-1 rounded-sm bg-lake-soft px-1 font-bold text-lake" data-testid={`mate-prepaid-${m.tagCode}`}>
-                            {prepaidNote(deposits, m.visitId)}
-                          </span>
-                        )}
-                        {m.label} · {m.lineCount > 0 ? `${m.lineCount} 项` : '只有门票'}
-                      </span>
+                      {/* 团员先走以后牌号带「离」（原牌收回、可以再发，1205-11）：大字写原牌号，下面一行写牌收回了（收银改版第一批） */}
+                      <span className="num block text-[18px] leading-tight font-bold whitespace-nowrap">{m.teamLeft && !m.merged ? m.tagCode.replace(/离[0-9]*$/, '') : m.tagCode}</span>
+                      {m.teamLeft && !m.merged ? (
+                        <span className="block truncate text-[12px] font-semibold text-pine" data-testid={`mate-released-${m.tagCode}`} title="已离场：牌已收回，可以发给下一位客人">
+                          牌已收回，可再发
+                        </span>
+                      ) : (
+                        <span className="block truncate text-[12px] text-ink-3">
+                          {m.merged && <span className="mr-1 rounded-sm bg-ember px-1 font-bold text-on-bright">加入本单</span>}
+                          {m.master && <span className="mr-1 rounded-sm bg-pine-tint px-1 font-bold text-pine">主手牌</span>}
+                          {inStore.find((t) => t.visit?.id === m.visitId)?.visit?.awaySince && <span className="mr-1 rounded-sm bg-clay-soft px-1 font-bold text-clay">外出</span>}
+                          {payByMap[m.visitId] && <span className="mr-1 rounded-sm bg-yuzu-soft px-1 font-bold text-yuzu-deep">由 {codeOf(payByMap[m.visitId]!)} 代付</span>}
+                          {prepaidNote(deposits, m.visitId) && (
+                            <span className="mr-1 rounded-sm bg-lake-soft px-1 font-bold text-lake" data-testid={`mate-prepaid-${m.tagCode}`}>
+                              {prepaidNote(deposits, m.visitId)}
+                            </span>
+                          )}
+                          {m.label} · {m.lineCount > 0 ? `${m.lineCount} 项` : '只有门票'}
+                        </span>
+                      )}
                     </span>
                     <span className="shrink-0 text-right">
                       <Money cents={nowAmount(m.visitId) ?? m.amountCents} className={cn('text-[14px] font-semibold', !on && !stay && 'line-through')} />
                       {/* CX10：每张写它的那一种（结账离场的勾着，不另写） */}
-                      {stay ? (
+                      {/* CX79：已办团员离场的不能手勾，跟主手牌（或团里最后在店的几位）一起结 */}
+                      {m.teamLeft && !m.merged ? (
+                        <span className="block text-[12px] font-semibold text-ink-3" data-testid={`mate-left-${m.tagCode}`}>
+                          {on ? '这次一起结' : '等团队一起结'}
+                        </span>
+                      ) : stay ? (
                         <span className="block text-[12px] font-semibold text-lake" data-testid={`mate-stay-${m.tagCode}`}>
                           {MATE_CHOICE_LABELS.stay}
                         </span>
@@ -335,6 +350,7 @@ export function CashierDeskReceipt({
   dueShown,
   depositSurplus,
   stays,
+  leave = null,
   giftOff,
   onGiftOff,
 }: {
@@ -364,6 +380,8 @@ export function CashierDeskReceipt({
   /** 按摩礼遇（店主 2026-12-13 AY7）：收银员点了「不用按摩礼遇」；按摩要用次卡、券抵时点，再点恢复 */
   giftOff: boolean;
   onGiftOff: (off: boolean) => void;
+  /** CX82：只勾了团员、走团员离场时的核对（还在取是 loading）；照常结账为 null */
+  leave?: TeamLeavePlan | 'loading' | null;
 }) {
   const staysTotal = stays.reduce((n, l) => n + (l.amount ?? 0), 0);
   // 门店需求 1205-18 自动抹零：收款中按登记的几笔算（usePayRows），收款前按会自动带上的优惠算（与应收大字同一个算法）
@@ -406,7 +424,7 @@ export function CashierDeskReceipt({
                       {payByMap[x.visitId] ? `（由 ${codeOf(payByMap[x.visitId]!)} 代付）` : ''}
                     </span>
                   </span>
-                  <Money cents={x.amount} />
+                  <Money cents={cardDueOf(x)} />
                 </div>
                 {x.ticket && dealTicketOf(x) > 0 ? (
                   // 团队套餐（店主 2026-12-11 TD7）：门票在套餐内，划掉原价写抵完以后的
@@ -526,107 +544,113 @@ export function CashierDeskReceipt({
                 )}
               </div>
             ))}
-            <MassageGiftBar p={p} off={giftOff} paying={paying} onOff={onGiftOff} />
-            <dl className="space-y-1">
-              <div className="flex justify-between gap-2">
-                <dt className="text-ink-3">消费合计（{p.visits.length} 张手牌）</dt>
-                <dd>
-                  <Money cents={p.totalAmount} />
-                </dd>
-              </div>
-              {/* 团队套餐抵掉的单列（店主 2026-12-11 TD7），不算进单项优惠 */}
-              {dealCovered > 0 && (
-                <div className="flex justify-between gap-2" data-testid="receipt-deal-covered">
-                  <dt className="text-ink-3">团队套餐内抵扣</dt>
-                  <dd>
-                    <Money cents={-dealCovered} signed />
-                  </dd>
-                </div>
-              )}
-              {lineDiscount - dealCovered > 0 && (
+            {/* 按摩礼遇（AY7）：团员结账只收自己付的（服务端离场核对算好的），这里不给切换 */}
+            {!leave && <MassageGiftBar p={p} off={giftOff} paying={paying} onOff={onGiftOff} />}
+            {/* CX82：团员离场不写单独结清的合计，换成每张自己付、转给主手牌的清单 */}
+            {leave ? (
+              <LeaveReceipt leave={leave} />
+            ) : (
+              <dl className="space-y-1">
                 <div className="flex justify-between gap-2">
-                  <dt className="text-ink-3">单项优惠</dt>
+                  <dt className="text-ink-3">消费合计（{p.visits.length} 张手牌）</dt>
                   <dd>
-                    <Money cents={-(lineDiscount - dealCovered)} signed />
+                    <Money cents={p.totalAmount} />
                   </dd>
                 </div>
-              )}
-              {!paying && activeReduce && (
-                <div className="flex justify-between gap-2">
-                  <dt className="text-ink-3">整单减免 · {activeReduce.reason}</dt>
-                  <dd>
-                    <Money cents={-activeReduce.amount} signed />
-                  </dd>
-                </div>
-              )}
-              {!paying && autoDiscount && (
-                <div className="flex justify-between gap-2">
-                  <dt className="text-ink-3">会员折扣 · {autoDiscount.name}</dt>
-                  <dd>
-                    <Money cents={-autoDiscount.amount} signed />
-                  </dd>
-                </div>
-              )}
-              {!paying && countCard && (
-                <div className="flex justify-between gap-2">
-                  <dt className="text-ink-3">次卡 · {countCard.names}</dt>
-                  <dd>
-                    <Money cents={-countCard.amount} signed />
-                  </dd>
-                </div>
-              )}
-              {!paying && perkCoupon && (
-                <div className="flex justify-between gap-2">
-                  <dt className="text-ink-3">券 · {perkCoupon.templateName}</dt>
-                  <dd>
-                    <Money cents={-perkCoupon.amount} signed />
-                  </dd>
-                </div>
-              )}
-              {!paying &&
-                activeCoupons.map((c) => (
-                  <div key={c.holdId} className="flex justify-between gap-2">
-                    <dt className="text-ink-3">团购券 · {COUPON_PLATFORM_LABELS[c.platform]}</dt>
+                {/* 团队套餐抵掉的单列（店主 2026-12-11 TD7），不算进单项优惠 */}
+                {dealCovered > 0 && (
+                  <div className="flex justify-between gap-2" data-testid="receipt-deal-covered">
+                    <dt className="text-ink-3">团队套餐内抵扣</dt>
                     <dd>
-                      <Money cents={-c.amount} signed />
+                      <Money cents={-dealCovered} signed />
                     </dd>
                   </div>
-                ))}
-              {paying && pay.memberDiscount && (
-                <div className="flex justify-between gap-2">
-                  <dt className="text-ink-3">会员折扣 · {pay.memberDiscount.name}</dt>
-                  <dd>
-                    <Money cents={-pay.memberDiscount.amount} signed />
-                  </dd>
-                </div>
-              )}
-              {paying &&
-                pay.rows.map((r, i) => (
-                  <div key={r.id} className="flex justify-between gap-2">
-                    <dt className="text-ink-3">{rowLabel(r)}</dt>
-                    <dd>{pay.rowCents[i] === null || pay.rowCents[i] === undefined ? <span className="text-clay">金额没填</span> : <Money cents={pay.rowCents[i]!} />}</dd>
+                )}
+                {lineDiscount - dealCovered > 0 && (
+                  <div className="flex justify-between gap-2">
+                    <dt className="text-ink-3">单项优惠</dt>
+                    <dd>
+                      <Money cents={-(lineDiscount - dealCovered)} signed />
+                    </dd>
                   </div>
-                ))}
-              {/* 门店需求 1205-00 服务费：CX03 优惠都扣完以后算，CX05 小票写基数（结账时每位客人挂一行） */}
-              {fee.amount > 0 && (
-                <div className="flex justify-between gap-2" data-testid="receipt-service-fee">
-                  <dt className="text-ink-3">
-                    {serviceFeeText(p.serviceFeeBp ?? 0)}（基数 {formatYuan(fee.base)}）
-                  </dt>
-                  <dd>
-                    <Money cents={fee.amount} />
-                  </dd>
-                </div>
-              )}
-              {roundOff > 0 && (
-                <div className="flex justify-between gap-2" data-testid="receipt-round-off">
-                  <dt className="text-ink-3">自动抹零</dt>
-                  <dd>
-                    <Money cents={-roundOff} signed />
-                  </dd>
-                </div>
-              )}
-            </dl>
+                )}
+                {!paying && activeReduce && (
+                  <div className="flex justify-between gap-2">
+                    <dt className="text-ink-3">整单减免 · {activeReduce.reason}</dt>
+                    <dd>
+                      <Money cents={-activeReduce.amount} signed />
+                    </dd>
+                  </div>
+                )}
+                {!paying && autoDiscount && (
+                  <div className="flex justify-between gap-2">
+                    <dt className="text-ink-3">会员折扣 · {autoDiscount.name}</dt>
+                    <dd>
+                      <Money cents={-autoDiscount.amount} signed />
+                    </dd>
+                  </div>
+                )}
+                {!paying && countCard && (
+                  <div className="flex justify-between gap-2">
+                    <dt className="text-ink-3">次卡 · {countCard.names}</dt>
+                    <dd>
+                      <Money cents={-countCard.amount} signed />
+                    </dd>
+                  </div>
+                )}
+                {!paying && perkCoupon && (
+                  <div className="flex justify-between gap-2">
+                    <dt className="text-ink-3">券 · {perkCoupon.templateName}</dt>
+                    <dd>
+                      <Money cents={-perkCoupon.amount} signed />
+                    </dd>
+                  </div>
+                )}
+                {!paying &&
+                  activeCoupons.map((c) => (
+                    <div key={c.holdId} className="flex justify-between gap-2">
+                      <dt className="text-ink-3">团购券 · {COUPON_PLATFORM_LABELS[c.platform]}</dt>
+                      <dd>
+                        <Money cents={-c.amount} signed />
+                      </dd>
+                    </div>
+                  ))}
+                {paying && pay.memberDiscount && (
+                  <div className="flex justify-between gap-2">
+                    <dt className="text-ink-3">会员折扣 · {pay.memberDiscount.name}</dt>
+                    <dd>
+                      <Money cents={-pay.memberDiscount.amount} signed />
+                    </dd>
+                  </div>
+                )}
+                {paying &&
+                  pay.rows.map((r, i) => (
+                    <div key={r.id} className="flex justify-between gap-2">
+                      <dt className="text-ink-3">{rowLabel(r)}</dt>
+                      <dd>{pay.rowCents[i] === null || pay.rowCents[i] === undefined ? <span className="text-clay">金额没填</span> : <Money cents={pay.rowCents[i]!} />}</dd>
+                    </div>
+                  ))}
+                {/* 门店需求 1205-00 服务费：CX03 优惠都扣完以后算，CX05 小票写基数（结账时每位客人挂一行） */}
+                {fee.amount > 0 && (
+                  <div className="flex justify-between gap-2" data-testid="receipt-service-fee">
+                    <dt className="text-ink-3">
+                      {serviceFeeText(p.serviceFeeBp ?? 0)}（基数 {formatYuan(fee.base)}）
+                    </dt>
+                    <dd>
+                      <Money cents={fee.amount} />
+                    </dd>
+                  </div>
+                )}
+                {roundOff > 0 && (
+                  <div className="flex justify-between gap-2" data-testid="receipt-round-off">
+                    <dt className="text-ink-3">自动抹零</dt>
+                    <dd>
+                      <Money cents={-roundOff} signed />
+                    </dd>
+                  </div>
+                )}
+              </dl>
+            )}
             {stays.length > 0 && <StayReceipt stays={stays} />}
           </>
         )}
@@ -634,27 +658,41 @@ export function CashierDeskReceipt({
       {v && open && ((p && payIds.length > 0) || stays.length > 0) && (
         <div className="border-t border-dashed border-line-strong px-5 py-3">
           <div className="flex items-end justify-between gap-2">
-            <span className="text-[13px] font-semibold text-ink-2">{paying ? (pay.overScan > 0 ? '多扫退回' : pay.remaining === 0 && change > 0 ? '找零' : '还差') : '应收'}</span>
+            <span className="text-[13px] font-semibold text-ink-2">
+              {paying ? (pay.overScan > 0 ? '多扫退回' : pay.remaining === 0 && change > 0 ? '找零' : '还差') : leave ? '本人应付 · 这次收' : '应收'}
+            </span>
             {/* 收款前的应收大字只在底下结账区一处（收银台抢救，店主 2026-12-05）；小票上照打印的样子写一行；收款中这里是还差 / 找零 */}
             {paying ? (
               <Money cents={pay.overScan > 0 ? pay.overScan : pay.remaining === 0 && change > 0 ? change : Math.max(0, pay.remaining ?? 0)} size="key" className="text-[22px]" />
             ) : (
               <span data-testid="receipt-due">
-                <Money cents={dueWithStays(dueShown, payIds.length, stays) ?? dueShown ?? 0} className="text-[15px] font-bold" />
+                {leave === 'loading' ? (
+                  <span className="text-[13px] text-ink-3">算着…</span>
+                ) : (
+                  <Money cents={leave ? leave.needPrepay : (dueWithStays(dueShown, payIds.length, stays) ?? dueShown ?? 0)} className="text-[15px] font-bold" />
+                )}
               </span>
             )}
           </div>
           {/* 收款前后都写扣掉减免、券、会员折扣以后的应收（I15 Bug 6：原来收款时换成没扣的数，看着跳了一下） */}
           {paying && (
             <p className="mt-0.5 text-right text-[12px] text-ink-3">
-              应收 {dueShown !== null ? formatYuan(dueShown + staysTotal) : '—'}
-              {staysTotal > 0 && `（含买单不离场 ${formatYuan(staysTotal)}）`}
+              {/* CX89：团员结账只收自己付的，不写整张单的应收 */}
+              {leave && leave !== 'loading' ? (
+                `自己付的 ${formatYuan(leave.needPrepay)} · 挂主的 ${formatYuan(leave.masterAmount)} 转给主手牌`
+              ) : (
+                <>
+                  应收 {dueShown !== null ? formatYuan(dueShown + staysTotal) : '—'}
+                  {staysTotal > 0 && `（含买单不离场 ${formatYuan(staysTotal)}）`}
+                </>
+              )}
             </p>
           )}
-          {!paying && depositOffset > 0 && (
+          {!paying && !leave && depositOffset > 0 && (
             <p className="mt-0.5 text-right text-[12px] text-ink-3" data-testid="receipt-deposit">
-              押金 {formatYuan(depositOffset)} 结账时抵{depositSurplus > 0 ? `，多 ${formatYuan(depositSurplus)} 退给客人` : `，还要收 ${formatYuan(Math.max(0, (dueShown ?? 0) - depositOffset))}`}
-              {staysTotal > 0 && `；买单不离场的 ${formatYuan(staysTotal)} 另收`}（押金不是结账，离场要走完收款）
+              {depositWord((p?.deposits ?? []).filter((d) => d.method !== 'wallet'))} {formatYuan(depositOffset)} 结账时抵
+              {depositSurplus > 0 ? `，多 ${formatYuan(depositSurplus)} 退给客人` : `，还要收 ${formatYuan(Math.max(0, (dueShown ?? 0) - depositOffset))}`}
+              {staysTotal > 0 && `；买单不离场的 ${formatYuan(staysTotal)} 另收`}（只是先押着，按结账才算结清）
             </p>
           )}
         </div>
@@ -663,7 +701,42 @@ export function CashierDeskReceipt({
   );
 }
 
-/** 小票上「买单不离场」一节（CX12；店主 2026-12-12 改名并要求算进应收）：各张此刻的全额，记成那几张的预付、离场结账时抵 */
+/** 小票上「团员离场」一节（CX82）：每张本人应付、转给主手牌，已预付的写上；合计这次收多少在下面那行 */
+function LeaveReceipt({ leave }: { leave: TeamLeavePlan | 'loading' }) {
+  if (leave === 'loading') return <Skeleton className="h-16" />;
+  const masterTag = leave.splits[0]?.masterTagCode ?? '';
+  return (
+    <div data-testid="receipt-leave">
+      <p className="font-bold text-pine">只收自己付的 · 挂主的转给主手牌 {masterTag}</p>
+      {leave.splits.map((s, i) => (
+        <div key={s.visitId} className="mt-1 text-ink-2" data-testid={`receipt-leave-${s.tagCode}`}>
+          <div className="flex items-baseline justify-between gap-2">
+            <span>
+              <span className="num">{s.tagCode}</span> 本人应付{s.prepaid > 0 && `（已预付 ${formatYuan(s.prepaid)}）`}
+            </span>
+            <Money cents={s.selfAmount} />
+          </div>
+          <div className="flex items-baseline justify-between gap-2 text-[12px] text-ink-3">
+            <span>转给主手牌{s.dealPrice != null && `（含团队套餐 1 份 ${formatYuan(s.dealPrice)}）`}</span>
+            <Money cents={s.masterAmount} />
+          </div>
+          {leave.pays[i] !== undefined && leave.pays[i] !== Math.max(0, s.selfAmount - s.prepaid) && (
+            <div className="flex items-baseline justify-between gap-2 text-[12px] text-ink-3">
+              <span>这次收（全团还差的封顶）</span>
+              <Money cents={leave.pays[i]!} />
+            </div>
+          )}
+        </div>
+      ))}
+      <div className="mt-2 flex items-baseline justify-between gap-2 border-t border-dashed border-line-strong pt-2">
+        <span className="text-ink-3">转给主手牌合计</span>
+        <Money cents={leave.masterAmount} />
+      </div>
+      <p className="mt-1 text-[12px] text-ink-3">门票停在此刻，手牌收回；挂主的由主手牌最后一起结</p>
+    </div>
+  );
+}
+
 /**
  * 按摩礼遇（店主 2026-12-12 至 12-13，docs/CASHIER_GIFTS.md）：这一单得了几张、减了多少；按摩要用次卡、券抵时点「不用按摩礼遇」
  * （这一单都不减，AY7），再点恢复。后台关着、这一单没人够数的不显示；收款中不能切换（应收会变）
@@ -699,6 +772,7 @@ function MassageGiftBar({ p, off, paying, onOff }: { p: CheckoutPreview; off: bo
   );
 }
 
+/** 小票上「买单不离场」一节（CX12；店主 2026-12-12 改名并要求算进应收）：各张此刻的全额，记成那几张的预付、离场结账时抵 */
 function StayReceipt({ stays, first = false }: { stays: readonly StayLine[]; first?: boolean }) {
   return (
     <div className={cn(!first && 'mt-3 border-t border-dashed border-line-strong pt-3')} data-testid="receipt-stays">

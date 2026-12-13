@@ -178,6 +178,13 @@ export async function askPrepay(o: {
  * 已预付的显示（收银台改版 CX08 / P4）：押着的押金、预付合计与最后一笔的时间，左栏每张手牌、顶栏都写；
  * 全是押金写「押金」，有预付当前消费、团队主牌预付的写「已预付」。visitId 不传就是这几张一起
  */
+/** 结账时抵的那几笔叫什么（收银改版第一批：团员先走收的是预付，小票原来一律写「押金」）：都是押金写押金，都是预付写预付，两样都有写「押金、预付」 */
+export function depositWord(ds: readonly TagDeposit[]): string {
+  const pre = ds.some((d) => (d.kind ?? 'deposit') !== 'deposit');
+  const dep = ds.some((d) => (d.kind ?? 'deposit') === 'deposit');
+  return pre && dep ? '押金、预付' : pre ? '预付' : '押金';
+}
+
 export function prepaidNote(deposits: readonly TagDeposit[] | undefined, visitId?: number): string | null {
   const held = (deposits ?? []).filter((d) => d.status === 'held' && (visitId === undefined || d.visitId === visitId));
   if (!held.length) return null;

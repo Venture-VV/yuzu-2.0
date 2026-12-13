@@ -7,7 +7,7 @@ import { discountRateText, GROUP_PAY_MODE_LABELS, packageListCents, quotaText, t
 import { formatYuan } from '@shared/money';
 import { Money } from '../../components/Money';
 import { api } from '../../lib/api';
-import { cn } from '../../lib/utils';
+import { cn, formatTime } from '../../lib/utils';
 
 const teamCardKey = (visitId: number) => ['frontdesk', 'visit-team', visitId] as const;
 
@@ -88,7 +88,27 @@ export function TeamSelfDue({ visitId, stamp }: { visitId: number; stamp: string
     staleTime: 30_000,
   });
   const s = q.data?.split;
-  if (!member || !s || s.master || s.leftAt) return null;
+  if (!member || !s || s.master) return null;
+  // 收银改版第一批：已离场的不再写离场前的「本人应付」（看着像还欠钱），写几点走的、收了多少、转给主手牌多少
+  if (s.leftAt)
+    return (
+      <div className="flex shrink-0 items-end justify-between gap-3 border-t border-line bg-pine-tint px-5 py-2.5" data-testid="team-self-due" data-left="1">
+        <span className="min-w-0 text-[12.5px] text-ink-2">
+          <span className="font-semibold text-pine">{formatTime(s.leftAt)} 已离场</span> · 转给主手牌 {s.masterTagCode ?? ''} <Money cents={s.masterAmount} className="font-semibold" />
+          ，等主手牌一起结
+        </span>
+        <span className="shrink-0 text-right">
+          {s.prepaid > 0 ? (
+            <>
+              <span className="mr-2 text-[13px] font-semibold text-ink-2">自己付的已收</span>
+              <Money cents={s.prepaid} className="text-[22px] leading-none font-bold text-ink" />
+            </>
+          ) : (
+            <span className="text-[13px] font-semibold text-ink-2">不用自己付</span>
+          )}
+        </span>
+      </div>
+    );
   return (
     <div className="flex shrink-0 items-end justify-between gap-3 border-t border-line bg-lake/5 px-5 py-2.5" data-testid="team-self-due">
       <span className="min-w-0 text-[12.5px] text-ink-3">

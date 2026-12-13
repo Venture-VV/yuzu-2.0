@@ -199,8 +199,8 @@ export async function insertDeposit(
     shiftId: number | null;
     at: Date;
     ctx: OpContext;
-    /** CX12：结账时替留下的手牌先付的——在哪张结账单里收的、用的是哪笔扫码的钱 */
-    link?: { checkoutId: number; payTxId: number | null };
+    /** CX12：结账时替留下的手牌先付的——在哪张结账单里收的、用的是哪笔扫码的钱；CX89 团员结账离场自己扫码付的没有结账单（checkoutId 为 null） */
+    link?: { checkoutId: number | null; payTxId: number | null };
     /** 收银台改版 CX61：事务外验过的消费密码（储值扣的、会员设了密码时必须有） */
     pinProofs?: PinProofs;
   },
@@ -241,7 +241,7 @@ export async function insertDeposit(
       reason: input.reason,
       kind: input.kind,
       ...(input.payerNote ? { payerNote: input.payerNote } : {}),
-      ...(link ? { paidInCheckoutId: link.checkoutId, ...(link.payTxId ? { payTxId: link.payTxId } : {}) } : {}),
+      ...(link ? { ...(link.checkoutId ? { paidInCheckoutId: link.checkoutId } : {}), ...(link.payTxId ? { payTxId: link.payTxId } : {}) } : {}),
       ...(wallet ? { memberId: wallet.memberId, split: wallet.split } : {}),
     },
     ip: ctx.ip,

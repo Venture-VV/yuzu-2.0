@@ -13,7 +13,15 @@ function ownMates(v: VisitDetail | null, open: boolean): Mate[] {
   if (!v || !open) return [];
   const list: Mate[] = (v.group?.mates ?? [])
     .filter((m) => m.status === 'open')
-    .map((m) => ({ visitId: m.visitId, tagCode: m.tagCode, label: m.memberName ?? (m.guestLabel || '散客'), amountCents: m.amountCents, lineCount: m.lineCount }));
+    .map((m) => ({
+      visitId: m.visitId,
+      tagCode: m.tagCode,
+      label: m.memberName ?? (m.guestLabel || '散客'),
+      amountCents: m.amountCents,
+      lineCount: m.lineCount,
+      ...(m.master ? { master: true } : {}),
+      ...(m.teamLeft ? { teamLeft: true } : {}),
+    }));
   if (!list.some((m) => m.visitId === v.id))
     list.unshift({ visitId: v.id, tagCode: v.tag.code, label: v.member?.name ?? (v.guestLabel || '散客'), amountCents: v.bill.amountCents, lineCount: v.bill.lineCount });
   return list;
@@ -103,6 +111,39 @@ export function choiceOf(id: number, picks: Readonly<Record<number, MateChoice>>
   return payer !== id && c === 'stay' ? 'skip' : c;
 }
 
+/**
+ * 按勾选定这次结账带哪几张、走哪条（店主 2026-12-12 CX78、CX79，docs/CASHIER_REVAMP.md 第 12.7 节）：
+ *   · 已办团员离场的（teamLeft）不能手勾：勾了主手牌，或团里还在店的都勾上了（最后一起结账），他们自动算进这次结账；否则不带；
+ *   · leave：只勾了团员、团里还有别人在店——团员离场（一张或几张一起）；勾了主手牌、勾了别组的、勾的是团里最后还在店的几位照常结账；
+ *   · unticked：勾了主手牌、团里还有没勾的在店团员（要先勾上或先办团员离场，checkoutBlock）。
+ * 不是团队的（组里没有主手牌）照勾选原样，不走离场。服务端按 `leaveRouteOf` 再定一次，这里只管页面先显示哪一种
+ */
+export function ticksOf(mates: readonly Mate[], ticked: readonly number[]): { payIds: number[]; leave: boolean; unticked: Mate[] } {
+  const team = mates.filter((m) => !m.merged);
+  if (!team.some((m) => m.master)) return { payIds: mates.filter((m) => ticked.includes(m.visitId)).map((m) => m.visitId), leave: false, unticked: [] };
+  const on = (m: Mate) => ticked.includes(m.visitId);
+  const staying = team.filter((m) => !m.teamLeft);
+  const picked = staying.filter(on);
+  const masterIn = picked.some((m) => m.master);
+  const all = picked.length > 0 && picked.length === staying.length;
+  const withLeft = masterIn || all;
+  const payIds = mates.filter((m) => (m.teamLeft && !m.merged ? withLeft && picked.length > 0 : on(m))).map((m) => m.visitId);
+  const merged = mates.some((m) => m.merged && on(m));
+  return {
+    payIds,
+    leave: picked.length > 0 && !masterIn && !all && !merged,
+    unticked: masterIn ? staying.filter((m) => !on(m)) : [],
+  };
+}
+
+/** CX79：已办团员离场的不能手勾、不能标买单不离场：是这种就提示一句、返回 true */
+export function leftMateNote(mates: readonly Mate[], id: number, note: (t: { tone: 'info'; title: string; body: string }) => void): boolean {
+  const m = mates.find((x) => x.visitId === id);
+  if (!m?.teamLeft || m.merged) return false;
+  note({ tone: 'info', title: `${m.tagCode} 已办团员离场`, body: '勾了主手牌（或团里还在店的都勾上）就自动带上，跟团队一起结' });
+  return true;
+}
+
 /** 「全组离场 / 全部不管」（CX11，Ctrl+A 在两者之间切）：代付的跟着付钱的那张走，不单独记 */
 export function chooseAll(mates: readonly Mate[], payByMap: Record<number, number>, c: 'leave' | 'skip'): Record<number, MateChoice> {
   return Object.fromEntries(mates.filter((m) => !payByMap[m.visitId]).map((m) => [m.visitId, c]));
@@ -142,4 +183,71 @@ export function useMateChoices() {
   // 代付（A11）存在服务端（CX49，cashierDeskMember.ts 的 useServerPayBy）；这里只记每张手选的那一种
   const [picks, setPicks] = useState<Picks>({ key: '', map: {} });
   return { picks, setPicks };
+}
+
+/**
+ * 左栏勾选（CX10、CX11、CX79）：勾 / 不勾、买单不离场、只分「结 / 不结」的老入口；
+ * 结账区的「去办」按钮（收银改版第一批：勾了主手牌、团里还有没勾的在店，点一下就勾上或先让他们走）也在这里
+ */
+export function useMateTicks(o: {
+  mates: readonly Mate[];
+  teamKey: string;
+  pickMap: Readonly<Record<number, MateChoice>>;
+  choiceFor: (id: number) => MateChoice;
+  payByMap: Readonly<Record<number, number>>;
+  setPicks: (x: { key: string; map: Record<number, MateChoice> }) => void;
+  locked: boolean;
+  /** CX53：收了扫码的钱不能丢下离开；能动是 true */
+  leavePay: () => boolean;
+  toast: (t: { tone: 'info'; title: string; body: string }) => void;
+}) {
+  const { mates, teamKey, pickMap, choiceFor, payByMap, setPicks, locked, leavePay, toast } = o;
+  const codeOf = (id: number) => mates.find((m) => m.visitId === id)?.tagCode ?? '';
+  const free = mates.filter((m) => !payByMap[m.visitId]);
+  const leftNote = (id: number) => leftMateNote(mates, id, toast); // CX79：已办团员离场的不能手勾、不能标买单不离场
+  const setChoice = (id: number, c: MateChoice) => setPicks({ key: teamKey, map: { ...pickMap, [id]: c } });
+  /** 只分「这次结 / 这次不结」两种的老入口（团队先离场、本人买单）：列着的不结，其余离场 */
+  const setSkip = (x: { key: string; ids: number[] }) => setPicks({ key: x.key, map: Object.fromEntries(free.map((m) => [m.visitId, x.ids.includes(m.visitId) ? 'skip' : 'leave'])) });
+  const toggleMate = (id: number) => {
+    if (locked || leftNote(id)) return;
+    const payer = payByMap[id];
+    if (payer) return toast({ tone: 'info', title: `${codeOf(id)} 由 ${codeOf(payer)} 代付`, body: `跟着 ${codeOf(payer)} 一起结；要单独结，先在这张牌上按 F7 撤销代付` });
+    if (!leavePay()) return;
+    setChoice(id, choiceFor(id) === 'leave' ? 'skip' : 'leave');
+  };
+  /**
+   * ⇧空格（CX11）与命令栏「/买单不离场」（QY5）：买单不离场 ↔ 这次不管（付此刻全额，不能改金额；F12 / 回车和离场的一起收）。
+   * 标上了、改回了是 true；没动（结果待确认锁着、被代付、收了扫码的钱不能丢下）是 false
+   */
+  const toggleStay = (id: number): boolean => {
+    if (locked || leftNote(id)) return false;
+    const payer = payByMap[id];
+    if (payer) {
+      toast({ tone: 'info', title: `${codeOf(id)} 由 ${codeOf(payer)} 代付`, body: '要先付它自己的，先在这张牌上按 F7 撤销代付' });
+      return false;
+    }
+    if (!leavePay()) return false;
+    setChoice(id, choiceFor(id) === 'stay' ? 'skip' : 'stay');
+    return true;
+  };
+  /** 「去办」：只勾这几张（先让他们走，别的这次不管） */
+  const tickOnly = (ids: readonly number[]) => {
+    if (locked || !leavePay()) return;
+    setSkip({ key: teamKey, ids: free.filter((m) => !ids.includes(m.visitId)).map((m) => m.visitId) });
+  };
+  /** 「去办」：把这几张也勾上，一起结 */
+  const tickAlso = (ids: readonly number[]) => {
+    if (locked || !leavePay()) return;
+    setPicks({ key: teamKey, map: { ...pickMap, ...Object.fromEntries(ids.map((id) => [payByMap[id] ?? id, 'leave' as const])) } }); // 代付的勾付钱的那张
+  };
+  return { setSkip, toggleMate, toggleStay, tickOnly, tickAlso };
+}
+
+/**
+ * 团员先走时收的预付（这张已离场，或团里主手牌已先走）不能单独退（服务端 tag-deposits.ts 的 TEAM_LEFT）：中栏不给「退预付」，写「团队一起结账时抵」。
+ * 储值扣的、押金照常能退
+ */
+export function teamLeftPrepay(d: { method: string; kind?: string | null }, mates: readonly Mate[], visitId: number): boolean {
+  if (d.method === 'wallet' || (d.kind !== 'current_bill_prepay' && d.kind !== 'group_master_prepay')) return false;
+  return mates.some((m) => m.teamLeft && !m.merged && (m.visitId === visitId || m.master));
 }

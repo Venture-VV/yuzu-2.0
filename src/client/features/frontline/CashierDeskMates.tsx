@@ -29,6 +29,8 @@ export type MateStream = {
   unlock?: () => void;
   /** 收银台改版 ⑦：抬头会员那一行的「设 / 改消费密码」「撤下会员」（cashierDeskMember.tsx） */
   memberActs?: import('./cashierDeskMember').MemberActs;
+  /** 收银改版第一批：每张的此刻金额和左栏、小票用同一个数（结账核对，含团队套餐、门票）；还没取到是 null */
+  nowAmount?: (id: number) => number | null;
 };
 
 /** 会员条（I14 / I15）：可用储值、当天额度，与够不够这一单（「可一次扣清」/「储值不足，还差 ¥x」） */
@@ -88,8 +90,11 @@ function BlockHead({
   focused,
   onClick,
   headRef,
+  amount = null,
 }: {
   d: VisitDetail | undefined;
+  /** 结账核对给的此刻金额（和左栏同一个数）；没有时照账单自己算（不含团队套餐） */
+  amount?: number | null;
   mate: Mate;
   on: boolean;
   stay?: boolean;
@@ -97,7 +102,7 @@ function BlockHead({
   onClick: () => void;
   headRef?: (el: HTMLButtonElement | null) => void;
 }) {
-  const subtotal = d ? d.bill.amountCents + (d.ticket?.amount ?? 0) + ticketExtraOf(d.ticket) - (d.bill.discountCents ?? 0) : mate.amountCents;
+  const subtotal = amount ?? (d ? d.bill.amountCents + (d.ticket?.amount ?? 0) + ticketExtraOf(d.ticket) - (d.bill.discountCents ?? 0) : mate.amountCents);
   return (
     <button
       ref={headRef}
@@ -126,10 +131,10 @@ function BlockHead({
 }
 
 /** 别的手牌的区块：只读的门票与明细，点一行切过去并选中它 */
-function MateBlock({ d, mate, on, stay, onPick }: { d: VisitBatchItem | undefined; mate: Mate; on: boolean; stay: boolean; onPick: (lineId: number | null) => void }) {
+function MateBlock({ d, mate, on, stay, amount, onPick }: { d: VisitBatchItem | undefined; mate: Mate; on: boolean; stay: boolean; amount: number | null; onPick: (lineId: number | null) => void }) {
   return (
     <div className={cn(!on && !stay && 'opacity-70')} data-testid={`mate-block-${mate.tagCode}`} data-checked={on}>
-      <BlockHead d={d} mate={mate} on={on} stay={stay} focused={false} onClick={() => onPick(null)} />
+      <BlockHead d={d} mate={mate} on={on} stay={stay} amount={amount} focused={false} onClick={() => onPick(null)} />
       {!d ? (
         <p className="px-5 py-2 text-[12.5px] text-ink-3">正在取这张手牌的明细…</p>
       ) : (
@@ -198,6 +203,7 @@ export function useMateStream(v: VisitDetail | null, open: boolean, mates: Mate[
       mate={m}
       on={s.payIds.includes(m.visitId)}
       stay={!!s.stayIds?.includes(m.visitId)}
+      amount={s.nowAmount?.(m.visitId) ?? null}
       onPick={(lineId) => {
         s.select(m.visitId);
         if (lineId !== null) pickLine(lineId);
@@ -214,6 +220,7 @@ export function useMateStream(v: VisitDetail | null, open: boolean, mates: Mate[
           mate={me}
           on={s.payIds.includes(v.id)}
           stay={!!s.stayIds?.includes(v.id)}
+          amount={s.nowAmount?.(v.id) ?? null}
           focused
           onClick={() => undefined}
           headRef={(el) => {

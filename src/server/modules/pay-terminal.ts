@@ -18,6 +18,7 @@ import {
   DEFAULT_INTEGRATION_SWITCHES,
   type IntegrationSwitches,
   type PayProvider,
+  type PayConsumeKind,
   type PayPurpose,
   type PayRefundView,
   type PayTerminalStatus,
@@ -144,7 +145,7 @@ async function refundsOf(db: Db, txIds: number[]): Promise<PayRefundView[]> {
 async function views(db: Db, where: Fragment): Promise<PayTxView[]> {
   const rows = await db<
     (Omit<PayTxView, 'consumed' | 'refunds' | 'scope'> & {
-      consumedKind: PayPurpose | null;
+      consumedKind: PayConsumeKind | null;
       consumedId: number | null;
       consumedNo: string | null;
       visitIds: string[] | null;
@@ -158,7 +159,8 @@ async function views(db: Db, where: Fragment): Promise<PayTxView[]> {
            (SELECT array_agg(h.code ORDER BY h.code) FROM visits v JOIN hand_tags h ON h.id = v.tag_id WHERE v.id = ANY (t.visit_ids)) AS scope_tags,
            (SELECT array_agg(dt.name ORDER BY dt.name) FROM table_sessions ts JOIN dining_tables dt ON dt.id = ts.table_id WHERE ts.id = ANY (t.table_session_ids)) AS scope_tables,
            CASE t.consumed_kind WHEN 'checkout' THEN (SELECT checkout_no FROM checkouts WHERE id = t.consumed_id)
-                                WHEN 'recharge' THEN (SELECT doc_no FROM recharges WHERE id = t.consumed_id) END AS consumed_no,
+                                WHEN 'recharge' THEN (SELECT doc_no FROM recharges WHERE id = t.consumed_id)
+                                WHEN 'team_leave' THEN (SELECT visit_no FROM visits WHERE id = t.consumed_id) END AS consumed_no,
            t.staff_id, s.display_name AS staff_name, t.created_at
     FROM pay_transactions t JOIN staff s ON s.id = t.staff_id
     WHERE ${where}
@@ -498,7 +500,7 @@ export async function lockPayTxForUse(
   return t.providerTradeNo!;
 }
 
-export async function markPayTxUsed(tx: Tx, id: number, kind: PayPurpose, targetId: number, staffId: number) {
+export async function markPayTxUsed(tx: Tx, id: number, kind: PayConsumeKind, targetId: number, staffId: number) {
   await tx`UPDATE pay_transactions SET consumed_kind = ${kind}, consumed_id = ${targetId}, updated_at = now() WHERE id = ${id}`;
   await tx`INSERT INTO pay_tx_events (tx_id, action, kind, target_id, staff_id) VALUES (${id}, 'consume', ${kind}, ${targetId}, ${staffId})`;
 }

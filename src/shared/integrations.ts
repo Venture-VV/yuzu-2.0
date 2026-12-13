@@ -17,6 +17,8 @@ export const DEFAULT_INTEGRATION_SWITCHES: IntegrationSwitches = { payTerminal: 
 // ── 扫码收款（CW-G） ──
 export type PayProvider = 'wechat' | 'alipay';
 export type PayPurpose = 'checkout' | 'recharge';
+/** 扫码收款被什么用掉：结账、充值；团员结账离场（店主 2026-12-13 CX89，迁移 943）收的记成这张牌的预付，交易记成被这次离场用掉 */
+export type PayConsumeKind = PayPurpose | 'team_leave';
 export type PayTxStatus = 'paying' | 'paid' | 'failed' | 'closed';
 export const PAY_TX_STATUS_LABELS: Record<PayTxStatus, string> = { paying: '支付中', paid: '已到账', failed: '没付成', closed: '已撤单' };
 export type PayRefundStatus = 'pending' | 'done' | 'failed' | 'offline';
@@ -51,7 +53,7 @@ export interface PayTxView {
   failReason: string | null;
   refundCents: number;
   /** 用在哪：结账单号 / 充值单号；没入账为空 */
-  consumed: { kind: PayPurpose; id: number; docNo: string } | null;
+  consumed: { kind: PayConsumeKind; id: number; docNo: string } | null;
   /**
    * 收银台改版 CX54：扫码时为哪几张手牌（桌）收的；入账时要结其中的，别的要值班经理授权（pay_tx_reuse）。
    * 空 = 不限（8.4.44 以前的、充值的）
