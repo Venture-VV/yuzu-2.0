@@ -2,6 +2,7 @@
 //
 //   migrate                               执行数据库迁移
 //   db-report                             数据库体检报告：最耗时的查询、没用过的索引、最大的表（只读，8.1.54）
+//   probe-report [--hours 24] [--json]    操作与配置探针的汇总（只读快照，进化线 E18）：撤销作废、确认作废、来回改配置、绕路写法等
 //   blob-check [--verify]                 附件存到库外（QM14）：开关、专用卷能不能写、培训内容放在哪；--verify 逐个核对库外对象（只改核对状态）
 //   blob-mode <off|read|write> --operator <店主账号>
 //                                         换附件存到库外的开关（店主定了才换；换成 read、write 先核对专用卷）
@@ -131,6 +132,7 @@ import { createSql, type Sql } from './db';
 import { writeAudit } from './lib/audit';
 import { migrate } from './migrate';
 import { dbReport, formatDbReport } from './ops/db-report';
+import { printProbeReport } from './ops/probe-report';
 import { ensureMembershipLive, runMembershipDaily } from './modules/membership';
 import { backfillPriceItemCodes, backfillStoreLinkedCodes } from './modules/price-catalog';
 import { syncProductLibrary } from './modules/product-library';
@@ -1310,6 +1312,9 @@ async function main() {
           console.log(formatDbReport(await dbReport(sql)));
           break;
         }
+        case 'probe-report': // 进化线 E18；接口与页面报错在应用进程的内存里，命令行看不到（报告里写明）
+          await printProbeReport(sql, config, Number(flag(args, 'hours') ?? 24) || 24, args.includes('--json'));
+          break;
         case 'check': {
           const all = await consistencyChecks(sql, config.timezone);
           for (const c of all) console.log(`${c.ok ? '✓' : '✗'} ${c.label}：${c.detail}`);
@@ -1476,7 +1481,7 @@ async function main() {
         }
         default:
           console.log(
-            '可用命令：migrate | db-report | blob-check | blob-mode | blob-backfill | blob-pull-back | blob-purge-db-copies | blob-gc | blob-gc-restore | blob-gc-mode | blob-offsite-check | blob-offsite-push | blob-offsite-pull | create-owner <账号> | reset-password <账号> | staff-retire | seed-demo [--force] | seed-inventory-demo | seed-frontdesk-demo [--previous-day] | seed-billing-demo [--previous-day] | seed-legacy-demo | demo-prepare [--previous-day] | demo-check | demo-reset --confirm <数据库名> | import-hand-tags | price-audit [--apply] | import-technicians | import-opening | check | fingerprint | backup | backup-loop | verify-backup | verify-blobs | restore-blobs | daily-recon | balance-changes | floorplan-convert | floorplan-sample | import-devices | device-selftest | device-printer-mock | device-usb-relay | device-bridge-mock | locker-bridge-mock | membership-daily | import-benefits | import-count-cards',
+            '可用命令：migrate | db-report | probe-report | blob-check | blob-mode | blob-backfill | blob-pull-back | blob-purge-db-copies | blob-gc | blob-gc-restore | blob-gc-mode | blob-offsite-check | blob-offsite-push | blob-offsite-pull | create-owner <账号> | reset-password <账号> | staff-retire | seed-demo [--force] | seed-inventory-demo | seed-frontdesk-demo [--previous-day] | seed-billing-demo [--previous-day] | seed-legacy-demo | demo-prepare [--previous-day] | demo-check | demo-reset --confirm <数据库名> | import-hand-tags | price-audit [--apply] | import-technicians | import-opening | check | fingerprint | backup | backup-loop | verify-backup | verify-blobs | restore-blobs | daily-recon | balance-changes | floorplan-convert | floorplan-sample | import-devices | device-selftest | device-printer-mock | device-usb-relay | device-bridge-mock | locker-bridge-mock | membership-daily | import-benefits | import-count-cards',
           );
           process.exitCode = command ? 1 : 0;
       }

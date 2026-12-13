@@ -41,6 +41,7 @@ node dist/server/cli.js demo-prepare       # 一条命令准备演示库（v0.7.
 node dist/server/cli.js demo-check         # 核对演示库（只读）：check、五块都在、场景块与 src/server/demo/showcase-expected.json 一致
 node dist/server/cli.js demo-reset --confirm <库名>   # 只在独立演示库（development，实例不是 prod/shadow/test）：先备份核验，再清库从零准备（先停应用；应用开着时拒绝）
 node dist/server/cli.js check              # 会员（含营业口径）、库存、前台自检，全部 ✓ 才算一致
+node dist/server/cli.js probe-report [--hours 24] [--json]   # 操作与配置探针的汇总（只读快照，每句 20 秒超时；进化线 E18，docs/EVOLUTION.md 第 15 节）
 node dist/server/cli.js fingerprint [--expect 摘要] [--algorithm 算法]   # 数据指纹（只读，S3 起默认 rows-md5-sorted-v2，旧备份支持 rows-md5-sorted-v1）；--expect 不一致退出码为 1
 node dist/server/cli.js blob-check [--verify]   # 附件存到库外（QM14）：全局与分安全域开关、专用卷能不能写、各模块（training / oa / erp / govflow / payroll / design / media，共 9 张表）库内/库外份数、GC 开关与隔离区概况；--verify 逐个核对在线库外对象（docs/BLOB_OFFLOAD.md 第 4.5、4.8、4.10、4.11 节）
 node dist/server/cli.js blob-mode <off|read|write> [--domain <training|oa|erp|govflow|payroll|design|media>] --operator <店主账号>   # 换附件存到库外的开关（店主定了才换；S6 起支持 --domain 按安全域单独切，新域默认 off；换成 read、write 先核对专用卷）

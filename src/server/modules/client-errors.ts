@@ -1,5 +1,6 @@
 // 页面报错（8.1.3，docs/RESILIENCE_V813.md 第 3.4 节，WL7）：页面出错、页面代码下载失败、没接住的异常由页面报上来，
-// 写进日志，并在内存里留最近 200 条给店主在「网络与同步」页看（重启清空，不进数据库）。
+// 写进日志，并在内存里留最近 200 条给店主在「网络与同步」页看（重启清空，不进数据库）；
+// 另按「报错信息 + 页面」聚合计数给操作探针（ops/probe-metrics.ts，进化线 E18）。
 // 不用登录（登录页也可能出错）；只收本站页面发来的（修改类请求的来源检查在 app.ts），每个 IP 每分钟最多 20 条，每条 8 KB 以内；
 // 页面只报错误本身与地址（去掉查询参数），不带填的内容。
 
@@ -9,6 +10,7 @@ import type { ClientErrorRecord } from '@shared/resilience';
 import { guard } from '../auth/guard';
 import { TokenBuckets } from '../lib/protect';
 import { parse } from '../lib/validate';
+import { recordClientError } from '../ops/probe-metrics';
 
 const KEEP = 200;
 
@@ -45,6 +47,8 @@ export function registerClientErrorRoutes(app: FastifyInstance): void {
       staff: req.actor ? { id: req.actor.id, name: req.actor.displayName } : null,
     };
     recent.unshift(record);
+    // 操作探针（进化线 E18）：按「报错信息 + 页面」聚合计数，每小时随探针汇总推出去
+    recordClientError(record.message, record.path);
     if (recent.length > KEEP) recent.length = KEEP;
     req.log.warn(
       { clientError: { kind: record.kind, message: record.message, path: record.path, entry: record.entry, staffId: record.staff?.id ?? null, stack: record.stack?.slice(0, 600) } },

@@ -17,6 +17,9 @@ import { holdAppPresence } from './presence';
 import { buildMpApp } from './modules/mp/app';
 import { buildCanteenApp } from './modules/canteen/portal';
 import { buildStaffMpApp } from './modules/staffmp';
+import { opsMemorySummary } from './ops/probe-metrics';
+import { pushProbeReport } from './ops/probe-push';
+import { formatProbeReport, probeReport } from './ops/probe-report';
 
 const config = loadConfig();
 // 事务开着不动超过 2 分钟由数据库断开、放掉行锁（8.1.3 WL11）
@@ -100,6 +103,26 @@ async function main() {
     }
   };
   await sweep();
+  // 操作与配置探针（进化线 E18）：每小时把最近 24 小时的汇总推到飞书多维表格。不等它、不抛错：没配凭据只记一行「未推送」，
+  // 推送或查询失败只记日志，绝不影响业务（查询在只读快照里、每句 20 秒超时）
+  const probeDue = every(60 * 60_000);
+  let probing = false;
+  const probeTick = () => {
+    if (probing || !probeDue()) return;
+    probing = true;
+    void (async () => {
+      try {
+        const report = await probeReport(sql, config, { hours: 24, memory: opsMemorySummary(24) });
+        const result = await pushProbeReport(report, formatProbeReport(report));
+        if (result.pushed) app.log.info('探针汇总已推到飞书');
+        else app.log.info(`探针汇总未推送：${result.reason}`);
+      } catch (error) {
+        app.log.warn({ err: error }, '探针汇总未推送：出错了（不影响业务，下一小时再试）');
+      } finally {
+        probing = false;
+      }
+    })();
+  };
   // CI 的升级自检等这一行再停应用（停在半路，会员到期处理等记录会停在「没跑完」）
   app.log.info('启动时的每分钟任务已跑完一轮');
   // 上一轮还没跑完（库忙、任务多）就跳过这一轮，不叠着跑（8.1.48 后端评估第 4 节）；停机时等正在跑的这一轮收尾
@@ -109,6 +132,7 @@ async function main() {
       app.log.warn('上一轮每分钟任务还没跑完，跳过这一轮');
       return;
     }
+    probeTick();
     sweeping = sweep()
       .catch((error) => app.log.error({ err: error }, '每分钟任务出错，下一分钟重试'))
       .finally(() => {

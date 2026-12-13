@@ -4,12 +4,10 @@
 //   · 键名像电话的（phone、mobile、tel……）只留前三后四；
 //   · 所有文字里出现的手机号、18 位证件号也打码（员工手填的文字里可能夹着）。
 
+import { maskText } from '@shared/mask';
 import { maskPhone } from '@shared/membership';
 import type { Db } from '../../db';
 
-// 中间夹着空格、横线的也认（「139 1234 5678」「139-1234-5678」，测试会话 e25d122 复验）
-const PHONE = /(?<!\d)(1[3-9]\d)[\s-]?\d{4}[\s-]?(\d{4})(?!\d)/g;
-const ID_CARD = /(?<![\dXx])\d{6}[\s-]?\d{8}[\s-]?\d{3}[\dXx](?![\dXx])/g;
 const NAME_KEYS = /^(member|guest|customer|contact|holder)_?name$/i;
 const PHONE_KEYS = /(phone|mobile|tel)$/i;
 
@@ -21,7 +19,7 @@ export function aiMaskName(name: string): string {
 
 /** 文字里的证件号去掉、手机号只留前三后四 */
 export function aiMaskText(text: string): string {
-  return text.replace(ID_CARD, '[证件号已隐去]').replace(PHONE, '$1****$2');
+  return maskText(text);
 }
 
 /** 整个走一遍：发给模型的事实包、工具结果都过这一道 */
