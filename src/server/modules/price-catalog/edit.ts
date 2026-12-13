@@ -41,7 +41,7 @@ import {
 } from '@shared/price-catalog';
 import type { LeisureSyncResult } from '@shared/leisure';
 import type { Tx } from '../../db';
-import { guard } from '../../auth/guard';
+import { guard, guardAny } from '../../auth/guard';
 import { writeAudit } from '../../lib/audit';
 import { ctxOf, type Deps, type OpContext } from '../../lib/context';
 import { AppError, conflict, notFound, unprocessable } from '../../lib/errors';
@@ -52,6 +52,7 @@ import { parse } from '../../lib/validate';
 import { assignItemCodes, registerRenamedItemCode, usedItemCodes } from './item-codes';
 import { syncLeisureTables } from '../leisure';
 import { lockStoreCatalog, syncLinkedPrices } from './links';
+import { assertOnlyDishesChanged, dishOnlyActor, overviewForActor } from './dish-only';
 import { ENTRY_COLUMNS, entriesOf, entryOf, priceCatalogOverview, rowOf } from './read';
 
 const KINDS = [
@@ -374,13 +375,14 @@ export async function setPriceEntryActive(deps: Deps, entryId: number, raw: unkn
   });
 }
 
-export async function priceChanges(deps: Deps, setId: number, q: { entryId?: number; priceOnly?: boolean }): Promise<PriceChange[]> {
+export async function priceChanges(deps: Deps, setId: number, q: { entryId?: number; priceOnly?: boolean; /** 只有「导入菜品表」的：只看零点菜品的 */ dishOnly?: boolean }): Promise<PriceChange[]> {
   const rows = await deps.sql<(Omit<PriceChange, 'before' | 'after'> & { before: PriceCatalogEntry | null; after: PriceCatalogEntry })[]>`
     SELECT c.id, c.set_id, c.entry_id, c.action, c.entry_name, c.before, c.after, c.price_changed, c.reason, s.display_name AS staff_name, c.created_at
     FROM price_catalog_changes c JOIN price_catalog_sets ps ON ps.id = c.set_id JOIN staff s ON s.id = c.staff_id
     WHERE c.set_id = ${setId} AND ps.store_id = ${currentStoreId()}
       ${q.entryId ? deps.sql`AND c.entry_id = ${q.entryId}` : deps.sql``}
       ${q.priceOnly ? deps.sql`AND c.price_changed` : deps.sql``}
+      ${q.dishOnly ? deps.sql`AND EXISTS (SELECT 1 FROM price_catalog_entries e WHERE e.id = c.entry_id AND e.sheet = 'dish')` : deps.sql``}
     ORDER BY c.id DESC LIMIT 300`;
   // jsonb 里存的是页面用的字段名（camelCase），原样给出
   return rows.map((r) => ({ ...r, id: Number(r.id), setId: Number(r.setId), entryId: Number(r.entryId) }));
@@ -417,10 +419,13 @@ export async function activatePriceCatalog(deps: Deps, raw: unknown, ctx: OpCont
     const sets = await lockSets(tx);
     const draft = sets.find((s) => s.status === 'draft');
     if (!draft || draft.id !== f.draftId) throw conflict('PRICE_SET_CHANGED', '草稿已经变了（被重新导入、放弃或已切换），刷新后再看');
+    // 只有「导入菜品表」的：草稿里只改了零点菜品才能切换（菜品理顺第 4b 批 LS2）
+    await assertOnlyDishesChanged(tx, ctx.actor, draft.id, sets.find((s) => s.status === 'active')?.id ?? null, '切换生效');
     const entries = await entriesOf(tx, draft.id);
     const { counts, total } = priceCounts(entries);
     if (total.actual === 0) throw unprocessable('PRICE_EMPTY', '草稿里没有在用的项目，不能切换生效');
-    const mismatches = countMismatches(counts);
+    // 只有「导入菜品表」的：别的几张上面核对过与生效中的一样（切换那一次已经认过），条数只看零点菜品
+    const mismatches = countMismatches(dishOnlyActor(ctx.actor) ? counts.filter((c) => c.sheet === 'dish') : counts);
     if (mismatches.length && (f.countReason ?? '').length < 2) {
       throw unprocessable('PRICE_COUNT_MISMATCH', `条数与表格对不上，核对后写明原因再切换：${mismatches.join('；')}`, { mismatches });
     }
@@ -493,6 +498,7 @@ export async function discardPriceDraft(deps: Deps, raw: unknown, ctx: OpContext
     const sets = await lockSets(tx);
     const draft = sets.find((s) => s.status === 'draft');
     if (!draft || draft.id !== f.draftId) throw conflict('PRICE_SET_CHANGED', '草稿已经变了，刷新后再看');
+    await assertOnlyDishesChanged(tx, ctx.actor, draft.id, sets.find((s) => s.status === 'active')?.id ?? null, '放弃草稿');
     await tx`DELETE FROM price_catalog_sets WHERE id = ${draft.id}`;
     // 放弃的草稿已经删了：编号照样记下（数据集编号只留作对审计，不引用）
     await tx`INSERT INTO price_catalog_set_ops (op_key, action, from_set_id, to_set_id, staff_id) VALUES (${f.opKey}, 'discard', ${draft.id}, NULL, ${ctx.actor.id})`;
@@ -510,6 +516,8 @@ export async function discardPriceDraft(deps: Deps, raw: unknown, ctx: OpContext
 
 export function registerPriceCatalogEditRoutes(app: FastifyInstance, deps: Deps) {
   const manage = guard('catalog.manage');
+  // 只有「导入菜品表」的也能看零点菜品的改价记录、切换生效、放弃草稿（菜品理顺第 4b 批 LS2；草稿里改了别的表的拒绝）
+  const dishImport = guardAny('catalog.manage', 'dish.import');
   const Id = z.object({ id: z.coerce.number().int().positive() });
   app.post('/api/admin/price-catalog/sets/:id/entries', { preHandler: manage }, async (req, reply) => {
     const e = await createPriceEntry(deps, parse(Id, req.params).id, req.body, ctxOf(req));
@@ -519,12 +527,12 @@ export function registerPriceCatalogEditRoutes(app: FastifyInstance, deps: Deps)
   // 修改用 POST（页面走「结果待确认」的 sendErpOp，只发 POST）
   app.post('/api/admin/price-catalog/entries/:id', { preHandler: manage }, async (req) => updatePriceEntry(deps, parse(Id, req.params).id, req.body, ctxOf(req)));
   app.post('/api/admin/price-catalog/entries/:id/active', { preHandler: manage }, async (req) => setPriceEntryActive(deps, parse(Id, req.params).id, req.body, ctxOf(req)));
-  app.get('/api/admin/price-catalog/sets/:id/changes', { preHandler: manage }, async (req) => {
+  app.get('/api/admin/price-catalog/sets/:id/changes', { preHandler: dishImport }, async (req) => {
     const q = parse(z.object({ entryId: z.coerce.number().int().positive().optional(), priceOnly: z.enum(['1', '0']).optional() }), req.query);
-    return priceChanges(deps, parse(Id, req.params).id, { entryId: q.entryId, priceOnly: q.priceOnly === '1' });
+    return priceChanges(deps, parse(Id, req.params).id, { entryId: q.entryId, priceOnly: q.priceOnly === '1', dishOnly: dishOnlyActor(req.actor) });
   });
   // 切换生效以后台位的计费跟着「娱乐价格」（另起一个事务；没成不影响已经生效的价目表，回一句原因）
-  app.post('/api/admin/price-catalog/activate', { preHandler: manage }, async (req): Promise<PriceActivateResult> => {
+  app.post('/api/admin/price-catalog/activate', { preHandler: dishImport }, async (req): Promise<PriceActivateResult> => {
     const ctx = ctxOf(req);
     const overview = await activatePriceCatalog(deps, req.body, ctx);
     const why = (e: unknown) => (e instanceof AppError ? e.message : '服务器出错');
@@ -538,8 +546,8 @@ export function registerPriceCatalogEditRoutes(app: FastifyInstance, deps: Deps)
       req.log.error({ err: e }, 'price catalog activate: leisure pricing failed');
       leisure = { types: [], created: [], blocked: [], skippedAll: `台位计费没跟着价目表改（${why(e)}）：请到休闲娱乐的台位里核对` };
     }
-    return { ...overview, leisure };
+    return { ...overviewForActor(req.actor, overview), leisure };
   });
   app.post('/api/admin/price-catalog/rollback', { preHandler: manage }, async (req) => rollbackPriceCatalog(deps, req.body, ctxOf(req)));
-  app.post('/api/admin/price-catalog/discard', { preHandler: manage }, async (req) => discardPriceDraft(deps, req.body, ctxOf(req)));
+  app.post('/api/admin/price-catalog/discard', { preHandler: dishImport }, async (req) => overviewForActor(req.actor, await discardPriceDraft(deps, req.body, ctxOf(req))));
 }

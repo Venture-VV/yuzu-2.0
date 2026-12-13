@@ -179,10 +179,11 @@ const WRITE: Record<ErpOpType, Permission[]> = {
   oa_face_enroll: [],
   // OA-07 人脸审核：与审核接口一致
   oa_face_review: ['hr.attendance'],
-  price_import: ['catalog.manage'],
+  // 菜品理顺第 4b 批（LS2）：只有「导入菜品表」的也导零点菜品、切换生效、放弃草稿，与那几个接口一致
+  price_import: ['catalog.manage', 'dish.import'],
   price_rollback: ['catalog.manage'],
   price_entry: ['catalog.manage'],
-  price_set: ['catalog.manage'],
+  price_set: ['catalog.manage', 'dish.import'],
   price_link: ['catalog.manage'],
   // OA-09 假种与假期余额：与新建、调整接口一致
   oa_leave_type: ['hr.attendance'],
@@ -312,10 +313,11 @@ const READ: Record<ErpOpType, Permission[]> = {
   oa_face_enroll: [],
   // OA-07 人脸审核：与审核接口一致
   oa_face_review: ['hr.attendance'],
-  price_import: ['catalog.manage'],
+  // 菜品理顺第 4b 批（LS2）：只有「导入菜品表」的也导零点菜品、切换生效、放弃草稿，与那几个接口一致
+  price_import: ['catalog.manage', 'dish.import'],
   price_rollback: ['catalog.manage'],
   price_entry: ['catalog.manage'],
-  price_set: ['catalog.manage'],
+  price_set: ['catalog.manage', 'dish.import'],
   price_link: ['catalog.manage'],
   // OA-09 假种与假期余额：与新建、调整接口一致
   oa_leave_type: ['hr.attendance'],

@@ -50,7 +50,8 @@ export const ADMIN_SECTIONS = {
   gifts: { path: '/admin/gifts', label: '签赠', perms: ['gift.manage'] },
   // 商品库（店主 2026-12-11，docs/PRODUCT_LIBRARY.md）：全部消费类目统一建档——SKU 编码、类目、归类；权限沿用「管理充值套餐与消费项目」
   products: { path: '/admin/products', label: '商品库', perms: ['catalog.manage'] },
-  catalog: { path: '/admin/catalog', label: '价目与套餐', perms: ['catalog.manage'] },
+  // 菜品理顺第 4b 批（店主 2026-12-13 LS2）：只有「导入菜品表」的（出品部负责人及以上）不进后台首页也看得到，里面只有全品类价目表的零点菜品
+  catalog: { path: '/admin/catalog', label: '价目与套餐', perms: ['catalog.manage', 'dish.import'] },
   tags: { path: '/admin/tags', label: '手牌与前台', perms: ['frontdesk.tags', 'settings.manage'] },
   technicians: { path: '/admin/technicians', label: '技师', perms: ['technician.manage', 'settings.manage', 'catalog.manage', 'audit.read'] },
   // 菜单配置第 1 批（店主 2026-12-10 MC23、MC24，docs/MENU_CONFIG.md）：餐饮设置、菜品管理（从前台餐饮挪过来）、桌台三个页签各按自己的权限；
@@ -194,6 +195,7 @@ export const ADMIN_STANDALONE_SECTIONS: readonly AdminSection[] = [
   'announcements',
   'staffmp',
   'dining',
+  'catalog',
 ];
 /** 跟着 ERP 模块开关走的分区：模块关着时只有能改模块开关的人还看得到（页面上提示去开启） */
 export const ADMIN_SECTION_MODULES: Partial<Record<AdminSection, ErpModuleKey>> = { canteen: 'canteen', patrol: 'patrol' };

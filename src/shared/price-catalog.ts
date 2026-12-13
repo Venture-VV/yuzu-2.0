@@ -216,6 +216,8 @@ export interface PriceImportPreview {
   imageRefs?: string[];
   /** 「只追加」导入（店主 2026-12-11）：对着哪一份追加、新加几项、原来已有（不动）的是哪几项；「以新表为准」时没有 */
   append?: { base: string | null; added: number; existing: string[] };
+  /** 以新表为准导零点菜品时的变更清单（菜品理顺第 4b 批）：新增、改价、停售、重新上架；只追加、表里没有零点菜品时没有 */
+  dishChanges?: PriceDishChange[];
 }
 
 /**
@@ -385,6 +387,46 @@ export function diffPriceCatalogs(draft: PriceCatalogEntry[], active: PriceCatal
   }
   for (const [key, e] of a) if (!d.has(key)) out.push({ key, change: 'removed', draft: null, active: e });
   return out;
+}
+
+/**
+ * 菜品表导入的变更清单（菜品理顺第 4b 批，LS2、LS9）：以新表为准导零点菜品时，对着原来那份（草稿，没有草稿就是生效中的）、
+ * 只看新表写到的那几处（餐厅那几节、水吧、果吧），列出新增、改价、停售（表里没有的，只停不删）、重新上架（原来停用了——多半是在菜品管理下架的——表里又写着卖）。
+ * 改名看作停一道、加一道（待确认）。名单上的就是切换生效以后菜品管理里会变的
+ */
+export interface PriceDishChange {
+  change: 'added' | 'price' | 'removed' | 'relisted';
+  name: string;
+  section: string;
+  category: string;
+  /** 新表的价（停售的没有） */
+  priceCents: number | null;
+  /** 原来的价（新增的没有） */
+  oldPriceCents: number | null;
+}
+export function dishImportChanges(base: PriceCatalogEntry[], incoming: PriceCatalogEntry[]): PriceDishChange[] {
+  const mine = incoming.filter((e) => e.sheet === 'dish');
+  if (!mine.length) return [];
+  const present = new Set(mine.map((e) => dishOutletOfSection(e.section)));
+  const old = base.filter((e) => e.sheet === 'dish' && present.has(dishOutletOfSection(e.section)));
+  const row = (change: PriceDishChange['change'], e: PriceCatalogEntry, was: PriceCatalogEntry | null, now: PriceCatalogEntry | null): PriceDishChange => ({
+    change,
+    name: e.name,
+    section: e.section,
+    category: e.category,
+    priceCents: now?.priceCents ?? null,
+    oldPriceCents: was?.priceCents ?? null,
+  });
+  const out: PriceDishChange[] = [];
+  for (const d of diffPriceCatalogs(mine, old)) {
+    if (d.change === 'added') out.push(row('added', d.draft!, null, d.draft));
+    else if (d.change === 'removed') {
+      if (d.active!.active) out.push(row('removed', d.active!, d.active, null));
+    } else if (priceSignature(d.draft!) !== priceSignature(d.active!)) out.push(row('price', d.draft!, d.active, d.draft));
+    else if (!d.active!.active && d.draft!.active) out.push(row('relisted', d.draft!, d.active, d.draft));
+  }
+  const order = { added: 0, price: 1, relisted: 2, removed: 3 } as const;
+  return out.sort((a, b) => order[a.change] - order[b.change]);
 }
 
 // ───────────────────────── 编辑与校验（第三批） ─────────────────────────
