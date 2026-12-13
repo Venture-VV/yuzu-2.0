@@ -1083,7 +1083,7 @@ export async function getVisit(db: Db, id: number, timezone: string): Promise<Vi
       kind: 'discount',
       text: `单项打折 ${d.name}（${how}，${formatYuan(Number(d.listAmount))} → ${formatYuan(Number(d.finalAmount))}${d.approvedByName ? `，${d.approvedByName}授权` : ''}）`,
       operatorName: d.byName,
-      // 8.3.30 I17：结账前本人能在操作记录里撤（按明细撤下折扣）；系统自动打的（含餐、首杯赠）不在这里撤
+      // 8.3.30 I17：结账前本人能在操作记录里撤（按明细撤下折扣）；系统自动打的（含餐、水吧赠饮）不在这里撤
       undo:
         d.tier === 'auto'
           ? undefined

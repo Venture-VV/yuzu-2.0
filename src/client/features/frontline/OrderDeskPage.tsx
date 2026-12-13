@@ -802,7 +802,7 @@ export function OrderDeskPage() {
     let tail = '';
     try {
       const last = own !== undefined ? own : (await receiptOf(t)).orders.at(-1); // own：下单后认出的这一单（null 不报）；事后确认的照取最后一单
-      // 含餐 / 自助 / 首杯赠是后端在下单时自动折的，下单的回复和小票里都不带折了多少（要主线加），这里只报取餐号
+      // 含餐 / 自助 / 水吧赠饮是后端在下单时自动折的，下单的回复和小票里都不带折了多少（要主线加），这里只报取餐号
       tail = last?.pickup ? `取餐号 ${pickupLabel(last.pickup.no)}` : '';
     } catch {
       tail = ''; // 小票没取到不影响下单，只是少一句提示

@@ -335,6 +335,8 @@ export function CashierDeskReceipt({
   dueShown,
   depositSurplus,
   stays,
+  giftOff,
+  onGiftOff,
 }: {
   session: ReturnType<typeof useSession>;
   result: CheckoutDetail | null;
@@ -359,6 +361,9 @@ export function CashierDeskReceipt({
   depositSurplus: number;
   /** CX12：买单不离场的几张此刻的全额（店主 2026-12-12：小票与应收要算进去） */
   stays: readonly StayLine[];
+  /** 按摩礼遇（店主 2026-12-13 AY7）：收银员点了「不用按摩礼遇」；按摩要用次卡、券抵时点，再点恢复 */
+  giftOff: boolean;
+  onGiftOff: (off: boolean) => void;
 }) {
   const staysTotal = stays.reduce((n, l) => n + (l.amount ?? 0), 0);
   // 门店需求 1205-18 自动抹零：收款中按登记的几笔算（usePayRows），收款前按会自动带上的优惠算（与应收大字同一个算法）
@@ -427,6 +432,11 @@ export function CashierDeskReceipt({
                             {ticketDiscountTag(x.ticket.discount)}
                           </span>
                         )}
+                        {x.ticket.gift && (
+                          <span className="ml-1 rounded-sm bg-pine-tint px-1 text-[12px] font-bold text-pine" data-testid="receipt-ticket-gift">
+                            按摩礼遇
+                          </span>
+                        )}
                       </span>
                       {x.ticket.discount && x.ticket.discount.discount > 0 ? (
                         <span className="flex shrink-0 items-baseline gap-1.5">
@@ -435,11 +445,24 @@ export function CashierDeskReceipt({
                           </s>
                           <Money cents={x.ticket.discount.finalAmount} />
                         </span>
+                      ) : x.ticket.gift ? (
+                        <span className="flex shrink-0 items-baseline gap-1.5">
+                          <s className="num text-[12px] text-ink-4">
+                            <Money cents={x.ticket.amount} />
+                          </s>
+                          <Money cents={x.ticket.amount - x.ticket.gift.amount} />
+                        </span>
                       ) : (
                         <Money cents={x.ticket.amount} />
                       )}
                     </div>
                   )
+                )}
+                {x.ticket?.gift && (
+                  // 按摩礼遇（AY14）：减了多少、为什么（按摩多少、满多少；同行的写是谁的按摩）
+                  <div className="mt-0.5 pl-3 text-[12px] text-pine" data-testid={`receipt-massage-gift-${x.tagCode}`}>
+                    {x.ticket.gift.note}
+                  </div>
                 )}
                 {ticketExtraLines(x.ticket).map((e) => (
                   <div key={e.kind} className="mt-1 flex items-baseline justify-between gap-2 text-ink-2" data-testid={`receipt-${e.kind}-extra`}>
@@ -503,6 +526,7 @@ export function CashierDeskReceipt({
                 )}
               </div>
             ))}
+            <MassageGiftBar p={p} off={giftOff} paying={paying} onOff={onGiftOff} />
             <dl className="space-y-1">
               <div className="flex justify-between gap-2">
                 <dt className="text-ink-3">消费合计（{p.visits.length} 张手牌）</dt>
@@ -640,6 +664,41 @@ export function CashierDeskReceipt({
 }
 
 /** 小票上「买单不离场」一节（CX12；店主 2026-12-12 改名并要求算进应收）：各张此刻的全额，记成那几张的预付、离场结账时抵 */
+/**
+ * 按摩礼遇（店主 2026-12-12 至 12-13，docs/CASHIER_GIFTS.md）：这一单得了几张、减了多少；按摩要用次卡、券抵时点「不用按摩礼遇」
+ * （这一单都不减，AY7），再点恢复。后台关着、这一单没人够数的不显示；收款中不能切换（应收会变）
+ */
+function MassageGiftBar({ p, off, paying, onOff }: { p: CheckoutPreview; off: boolean; paying: boolean; onOff: (off: boolean) => void }) {
+  const g = p.massageGift;
+  if (!g || (!off && g.plan.earned === 0)) return null;
+  const wasted = g.plan.earned - g.plan.used;
+  return (
+    <div className="mb-3 rounded-lg border border-pine/30 bg-pine-tint/60 px-3 py-2 text-[12.5px]" data-testid="massage-gift-bar">
+      <div className="flex items-center justify-between gap-2">
+        <span className="font-bold text-pine">
+          {off ? '这一单不用按摩礼遇' : `按摩礼遇 −${formatYuan(g.plan.total).replace(/\.00$/, '')}`}
+          {!off && (
+            <span className="ml-1 font-semibold text-ink-3">
+              （{g.plan.earned} 张{wasted > 0 ? `，${wasted} 张没票可减、作废` : ''}）
+            </span>
+          )}
+        </span>
+        <button
+          type="button"
+          disabled={paying}
+          onClick={() => onOff(!off)}
+          className="tap relative shrink-0 rounded-md border border-line bg-card px-2 py-1 text-[12px] font-semibold text-ink-2 hover:border-line-strong disabled:opacity-50"
+          data-testid="massage-gift-toggle"
+          title={paying ? '收款中不能切换，先退出收款' : undefined}
+        >
+          {off ? '恢复按摩礼遇' : '不用按摩礼遇'}
+        </button>
+      </div>
+      <p className="mt-0.5 text-ink-3">{off ? '按摩可以用次卡、券抵；要礼遇就点「恢复按摩礼遇」' : '按摩用了次卡或券就不送；要用次卡、券抵按摩，先点「不用按摩礼遇」'}</p>
+    </div>
+  );
+}
+
 function StayReceipt({ stays, first = false }: { stays: readonly StayLine[]; first?: boolean }) {
   return (
     <div className={cn(!first && 'mt-3 border-t border-dashed border-line-strong pt-3')} data-testid="receipt-stays">

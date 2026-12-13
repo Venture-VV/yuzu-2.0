@@ -13,6 +13,7 @@ import { MAX_TAG_DEPOSIT } from '@shared/tag-deposit';
 import { MAX_SERVICE_FEE_BP } from '@shared/table-charges';
 import { ROUND_OFF_MODES } from '@shared/frontdesk-billing';
 import { PRICE_TIERS } from '@shared/catalog';
+import { MAX_MASSAGE_GIFT_BARE, MAX_MASSAGE_GIFT_EVERY } from '@shared/cashier-gifts';
 import { checkoutDaySummary } from '../settlement';
 import type { Deps } from '../../lib/context';
 import { badRequest, forbidden, notFound } from '../../lib/errors';
@@ -87,6 +88,19 @@ import { saveRuleSetting } from '../../lib/rule-settings';
 // 会员等级的口径、门槛与名称 v0.7.23 起归「会员规则」（membership.ts）；VIP 柜的当场授权开关 8.0.4 起归「会员权益 → VIP 柜」
 // （vip-lockers.ts）。旧页面带来的这几项不再保存（zod 去掉多余的字段）
 const floorPct = z.number('下限是 0–100 的整数').int('下限是 0–100 的整数').min(0, '下限不能小于 0').max(100, '下限最多 100（= 不能打折）');
+const giftEvery = (who: string) =>
+  z
+    .number(`${who}每满多少要是整数（分）`)
+    .int(`${who}每满多少要是整数（分）`)
+    .min(100, `${who}每满多少至少 ¥1`)
+    .max(MAX_MASSAGE_GIFT_EVERY, `${who}每满多少最多 ¥${MAX_MASSAGE_GIFT_EVERY / 100}`);
+const giftBare = (hours: string) =>
+  z
+    .number(`${hours}裸票价要是整数（分）`)
+    .int(`${hours}裸票价要是整数（分）`)
+    .min(0, `${hours}裸票价不能为负`)
+    .max(MAX_MASSAGE_GIFT_BARE, `${hours}裸票价最多 ¥${MAX_MASSAGE_GIFT_BARE / 100}`);
+
 const RulesInput = z.object({
   selfVoidMinutes: z.number().int().min(0, '分钟数不能为负').max(120, '最多 120 分钟'),
   lostTagFeeCents: z.number().int().min(0, '赔偿金额不能为负').max(10_000_00, '赔偿金额最多 10,000 元'),
@@ -156,6 +170,14 @@ const RulesInput = z.object({
     .min(0, '服务费比例不能为负')
     .max(MAX_SERVICE_FEE_BP, `服务费最多 ${MAX_SERVICE_FEE_BP / 100}%`),
   roundOff: z.enum(ROUND_OFF_MODES, '请选抹零的档'),
+  // 按摩礼遇（店主 2026-12-12 至 12-13，AY15，docs/CASHIER_GIFTS.md）：开关、会员 / 非会员每满多少得一张、12 / 24 小时裸票价（分）
+  massageGift: z.object({
+    enabled: z.boolean('请选开或关'),
+    memberEvery: giftEvery('会员'),
+    guestEvery: giftEvery('非会员'),
+    bare12h: giftBare('12 小时'),
+    bare24h: giftBare('24 小时'),
+  }),
 });
 
 /** 买角的代号对到的项目要在售、有这一档价格（保存时核对；之后项目停用了，收银台敲到时照挂账的规矩拒绝） */
@@ -377,10 +399,13 @@ export function registerFrontdeskRoutes(app: FastifyInstance, deps: Deps) {
       .transform((s) => s.split(',').map(Number))
       .pipe(z.array(z.number().int().positive('手牌编号不正确')).min(1).max(30, '一次最多合并 30 张手牌')),
   });
-  // at：补录纸质单时按实际离店时间计价（需要补录权限，时间范围与补录相同）
+  // at：补录纸质单时按实际离店时间计价（需要补录权限，时间范围与补录相同）；massageGift=off：收银员点了「不用按摩礼遇」（AY7）
   app.get('/api/frontdesk/checkout-preview', { preHandler: guard('frontdesk.read') }, async (req) => {
-    const { ids, at } = parse(VisitIds.extend({ at: z.iso.datetime({ offset: true, message: '实际时间格式不正确' }).optional() }), req.query);
-    return previewCheckout(deps, ids, at ? checkBackfillAt(new Date(at), req.actor) : undefined);
+    const { ids, at, massageGift } = parse(
+      VisitIds.extend({ at: z.iso.datetime({ offset: true, message: '实际时间格式不正确' }).optional(), massageGift: z.enum(['on', 'off']).optional() }),
+      req.query,
+    );
+    return previewCheckout(deps, ids, at ? checkBackfillAt(new Date(at), req.actor) : undefined, undefined, { massageGift: massageGift !== 'off' });
   });
 
   app.post('/api/frontdesk/checkouts', { preHandler: guard('frontdesk.checkout') }, async (req) => checkout(deps, req.body as CheckoutInputData, ctxOf(req)));
@@ -392,6 +417,8 @@ export function registerFrontdeskRoutes(app: FastifyInstance, deps: Deps) {
         visitIds: z.array(z.number().int().positive()).max(30).default([]),
         tableSessionIds: z.array(z.number().int().positive()).max(30).default([]),
         code: z.string('请填写券码').max(40, '券码不正确'),
+        // 按摩礼遇（AY7）：收银员点了「不用按摩礼遇」时为 false，减过礼遇的门票才能用券
+        massageGift: z.boolean().default(true),
       }),
       req.body ?? {},
     );
@@ -401,13 +428,13 @@ export function registerFrontdeskRoutes(app: FastifyInstance, deps: Deps) {
     let memberIds: number[];
     let lines;
     if (input.visitIds.length) {
-      const pre = await previewCheckout(deps, input.visitIds, at);
+      const pre = await previewCheckout(deps, input.visitIds, at, undefined, { massageGift: input.massageGift });
       billIds = pre.visits.map((v) => v.billId);
       memberIds = pre.members.map((m) => m.id);
       lines = withTicketLines(
         await couponLines(sql, billIds),
-        // 打过折的门票（8.3.32）不再用券
-        pre.visits.flatMap((v) => (v.ticket && !v.ticket.discount ? [{ visitId: v.visitId, typeId: v.ticket.typeId, name: v.ticket.name, amount: v.ticket.amount }] : [])),
+        // 打过折的门票（8.3.32）、按摩礼遇减过的门票（AY13）不再用券
+        pre.visits.flatMap((v) => (v.ticket && !v.ticket.discount && !v.ticket.gift ? [{ visitId: v.visitId, typeId: v.ticket.typeId, name: v.ticket.name, amount: v.ticket.amount }] : [])),
       );
     } else {
       const pre = await previewTableCheckout(deps, input.tableSessionIds, at);

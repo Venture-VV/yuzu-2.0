@@ -28,10 +28,12 @@ export const DEFAULT_MEAL_PERIODS: readonly MealPeriod[] = [
 ];
 
 /** 自动折扣的规则（单项打折表里档 auto 的那几条）；round_off 是手牌结账的自动抹零（门店需求 1205-18，迁移 854） */
-export type AutoDiscountRule = 'included_meal' | 'buffet' | 'first_cup' | 'round_off' | 'play_pass' | 'group_package';
+export type AutoDiscountRule = 'included_meal' | 'buffet' | 'first_cup' | 'round_off' | 'play_pass' | 'group_package' | 'water_gift' | 'massage_gift';
 /**
  * play_pass（2026-12-10，WQ5、WQ6）：休闲娱乐、新生乐园门票随门票结（结账时按每张票有没有畅玩券定另收什么）；
- * group_package（店主 2026-12-11，TD7，迁移 876）：团队套餐内的明细按成交价收，结账时抵掉（那张牌另挂「团队套餐 1 份」）
+ * group_package（店主 2026-12-11，TD7，迁移 876）：团队套餐内的明细按成交价收，结账时抵掉（那张牌另挂「团队套餐 1 份」）；
+ * water_gift（店主 2026-12-13 WG1–WG8，迁移 945）：水吧赠饮，门票客人每 2 小时免一杯（取代 first_cup，以前记的 first_cup 照旧显示）；
+ * massage_gift（店主 2026-12-13 AY1–AY15，迁移 945）：按摩礼遇，结账时门票那一行减掉的裸票价（docs/CASHIER_GIFTS.md）
  */
 export const AUTO_DISCOUNT_LABELS: Record<AutoDiscountRule, string> = {
   included_meal: '含餐',
@@ -40,6 +42,8 @@ export const AUTO_DISCOUNT_LABELS: Record<AutoDiscountRule, string> = {
   round_off: '自动抹零',
   play_pass: '随门票结',
   group_package: '团队套餐',
+  water_gift: '水吧赠饮',
+  massage_gift: '按摩礼遇',
 };
 
 const inPeriod = (p: MealPeriod, minute: number) => (p.start <= p.end ? minute >= p.start && minute < p.end : minute >= p.start || minute < p.end);

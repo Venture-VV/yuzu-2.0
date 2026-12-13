@@ -64,8 +64,13 @@ export interface DiningRules {
   returnWindowMinutes: number;
   /** 餐厅的餐段与裸票餐费（8.2.8）：入口刷手牌登记进餐按此刻的餐段收（含餐的抵扣成 0） */
   mealPeriods: import('./dining-meals').MealPeriod[];
-  /** 水吧首杯免费（8.2.19）：每位客人水吧每个小分类（手作饮料、糖水、调酒……）第一杯自动折成 0（标「赠」），第二杯起照价 */
+  /**
+   * 水吧赠饮开关（店主 2026-12-13 WG1–WG8，docs/CASHIER_GIFTS.md；键名沿用 8.2.19 的「首杯免费」，门店原来关着的照旧关着）：
+   * 选了门票（不是免票）的客人，水吧勾了「参与水吧赠送」的收费饮品，入场后第一杯就免、之后每满 waterGiftHours 小时再免一杯（免最贵的一杯，标「赠」）
+   */
   firstCupFree: boolean;
+  /** 水吧赠饮每几小时一杯（WG2，默认 2）：从上一杯免费的那一单下单起满这么多小时，再点的才能再免 */
+  waterGiftHours: number;
   /**
    * 餐厅点单必须填桌号（菜单配置第 3a 批，MC16，默认关、正式切换那天打开）：开着时点单页只刷手牌点不了餐厅的菜（要选桌台，好按分区核对能不能点）；
    * 平板本来就要填桌号；水吧、果吧在吧台刷手牌照旧不用填
@@ -87,7 +92,15 @@ export const MAX_DINING_GROUPS = 12;
  * 餐饮规则里和钱有关、照旧只有「修改经营规则设置」能改的几项（菜单配置第 1 批，店主 2026-12-10 MC24，docs/MENU_CONFIG.md 第 4.1 节）。
  * 只有「餐饮设置」的人改别的项照常，改到这几项服务端拒绝；页面上这几项对他们只读
  */
-export const OWNER_ONLY_DINING_RULES = ['enabled', 'voidFreeCents', 'serviceFeeBp', 'serviceFeeScope', 'returnWindowMinutes', 'firstCupFree'] as const satisfies readonly (keyof DiningRules)[];
+export const OWNER_ONLY_DINING_RULES = [
+  'enabled',
+  'voidFreeCents',
+  'serviceFeeBp',
+  'serviceFeeScope',
+  'returnWindowMinutes',
+  'firstCupFree',
+  'waterGiftHours',
+] as const satisfies readonly (keyof DiningRules)[];
 
 /**
  * 餐段（菜单配置第 2 批，MC9、MC24）：起止时间归「餐饮设置」，每段的餐费与「单独卖」照旧只有「修改经营规则设置」能改。
@@ -119,8 +132,12 @@ export const DEFAULT_DINING_RULES: DiningRules = {
   returnWindowMinutes: 30,
   mealPeriods: DEFAULT_MEAL_PERIODS.map((p) => ({ ...p })),
   firstCupFree: true,
+  waterGiftHours: 2,
   requireTable: false,
 };
+
+/** 水吧赠饮的间隔最多 24 小时（WG7） */
+export const MAX_WATER_GIFT_HOURS = 24;
 
 /** 小额退菜上限最多 ¥1,000 */
 export const MAX_VOID_FREE_CENTS = 100_000;

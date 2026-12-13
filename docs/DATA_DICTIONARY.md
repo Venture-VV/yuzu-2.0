@@ -7,7 +7,7 @@
 「只追加」的表（账本、流水、审批动作、归档表）有触发器拒绝改删，改错走冲正或作废登记。
 列表里「键」：`PK` 主键；「引用」是外键指向的表。
 
-共 581 张表、6978 列。
+共 581 张表、6979 列。
 
 ## 目录
 
@@ -965,7 +965,7 @@ R1.9 按实际时间补录纸质单（店主 2026-10-29 决定要做，见 docs/
 | revoked_by | bigint |  | 是 |  | staff | 撤下的人 |
 | revoked_at | timestamp with time zone |  | 是 |  |  | 撤下的时间 |
 | revoke_reason | text |  | 是 |  |  | 撤下的原因 |
-| rule | text |  | 是 |  |  | 8.2.8：系统按规则打的自动折扣（档 auto）是哪条规则：included_meal 含餐、buffet 自助、first_cup 首杯赠、round_off 手牌结账自动抹零（迁移 854）、play_pass 随门票结的娱乐与新生乐园门票（迁移 878）；人工打的为空 |
+| rule | text |  | 是 |  |  | 8.2.8：系统按规则打的自动折扣（档 auto）是哪条规则：included_meal 含餐、buffet 自助、first_cup 首杯赠（8.2.19，945 起不再记）、round_off 手牌结账自动抹零（迁移 854）、play_pass 随门票结的娱乐与新生乐园门票（迁移 878）、group_package 团队套餐内用掉的明细（迁移 876）、water_gift 水吧赠饮、massage_gift 按摩礼遇减掉的门票（迁移 945）；人工打的为空 |
 
 ### bill_line_moves
 
@@ -6469,6 +6469,7 @@ Batch 2.3：消费项目多档价格与属性（店主 2026-10-27 #8） · 同�
 | dish_attrs_en | text[] |  |  | '{}'::text[] |  | 属性行的英文（一行一条，最多 3 条） |
 | dish_unit_en | text |  |  | ''::text |  | 单位的英文（份 → portion）；空 = 用内置的常见单位英文 |
 | dish_detail_image_id | bigint |  | 是 |  | emenu_images | 平板上点开一道菜看的详情大图（菜品理顺 LS3）；空 = 用列表那张图 |
+| water_gift | boolean |  |  | true |  | 参与水吧赠送（WG5，迁移 945）：水吧出品口的收费菜品勾上的，门票客人每 2 小时免一杯时算它；默认 true，别的出品口的菜不看它 |
 | clock_kind | text |  | 是 |  |  | 钟型（12.08）：single 单钟、double 双钟（正式表时长后的括号）；空 = 没标 |
 | prep_minutes | integer |  | 是 |  |  | 泡池派钟后的准备分钟（12.08）：空 = 按区域、门店默认（钟房规则） |
 

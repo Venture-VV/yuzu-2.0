@@ -119,7 +119,7 @@ async function billLineCharges(db: Db, billIds: readonly number[]): Promise<Map<
     ORDER BY l.id`;
   const out = new Map<number, DealCharge[]>();
   for (const r of rows) {
-    // 按规则自动折过的（含餐、自助、首杯赠、随门票结……）不再抵、不占份数；刚记了「团队套餐」折扣的照原价算（与核对时一样）
+    // 按规则自动折过的（含餐、自助、水吧赠饮、随门票结……）不再抵、不占份数；刚记了「团队套餐」折扣的照原价算（与核对时一样）
     const auto = r.dTier === 'auto' && r.dRule !== 'group_package';
     const amount = auto ? 0 : Number(r.amount);
     const ticket = r.ticketTypeId !== null;

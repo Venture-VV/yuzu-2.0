@@ -427,6 +427,11 @@ export interface CheckoutPreview {
       discount?: import('./ticket-discount').TicketDiscountView | null;
       /** 1206-06 / 07 / 08 按实际定票种：每张票、为什么、随票餐费（已算进这位客人的 amount，不在门票的 amount 里）；升级前的服务端没有这一项 */
       pick?: import('./ticket-pick').TicketPickView;
+      /**
+       * 按摩礼遇（店主 2026-12-13，docs/CASHIER_GIFTS.md）：这张牌的门票减了多少（已算进 lineDiscount）、账单与小票上那一句；
+       * 没减为 null，升级前的服务端没有这一项
+       */
+      gift?: { amount: number; note: string } | null;
     } | null;
     /** 这位客人跳档用的宽限（分钟）：「门票跳档宽限」+ 会员的浴票延迟（v0.7.25 续）；还没选票种时页面按它先算 */
     graceMinutes: number;
@@ -480,6 +485,12 @@ export interface CheckoutPreview {
   groupBuys?: import('./group-buy').GroupBuyHoldView[];
   /** 登记的团购券一共抵多少 */
   groupBuyAmount?: number;
+  /**
+   * 按摩礼遇（店主 2026-12-12 至 12-13，docs/CASHIER_GIFTS.md）：这一单每张手牌的按摩金额、得几张、减了谁的票（已算进各人的
+   * ticket.gift 与 lineDiscountAmount）；off = 收银员点了「不用按摩礼遇」（核对带 massageGift=off，结账带 massageGift: false）。
+   * 后台关着的为 null，升级前的服务端没有这一项
+   */
+  massageGift?: { off: boolean; plan: import('./cashier-gifts').MassageGiftPlan; notes: { visitId: number; tagCode: string; note: string }[] } | null;
   /** 整单打折、减免的基数：应收（不含服务费，CX03）− 单项打折 − 团购券抵掉的 − 团队套餐与保底差额（团购券抵过的、套餐的成交价不再打折、减免） */
   discountBase?: number;
   /**
