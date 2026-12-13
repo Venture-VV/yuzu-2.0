@@ -171,6 +171,14 @@ export function planCleanAssign(rooms: readonly { spaceId: number; dirtySince: s
 export const ROOM_RECORD_KINDS = ['arrange', 'order', 'remind', 'clean'] as const;
 export type RoomRecordKind = (typeof ROOM_RECORD_KINDS)[number];
 export const ROOM_RECORD_KIND_LABELS: Record<RoomRecordKind, string> = { arrange: '排房记录', order: '下单记录', remind: '提醒记录', clean: '清扫记录' };
+/** 只看一间房时每行前面写的类别（两个字） */
+export const ROOM_RECORD_SHORT_LABELS: Record<RoomRecordKind, string> = { arrange: '排房', order: '下单', remind: '提醒', clean: '清扫' };
+/**
+ * 四类合在一起（店主 2026-12-13，docs/CRM_ROOM_FLOW.md 第 48 节）：只给「只看一间房」用——一间房一天没几条，合起来按时间看这间房发生了什么；
+ * 全店不合（量大，各类要看的也不一样）
+ */
+export const ROOM_RECORD_ALL = 'all';
+export type RoomRecordScope = RoomRecordKind | typeof ROOM_RECORD_ALL;
 /** 一次最多查几天（营业日）、最多列几行 */
 export const MAX_RECORD_DAYS = 31;
 export const MAX_RECORD_ROWS = 1000;
@@ -178,6 +186,8 @@ export const MAX_RECORD_ROWS = 1000;
 /** 记录的一行：时间、做了什么、哪间房、哪张手牌、谁做的、结果；detail 是详情里一项一项列的 */
 export interface RoomRecordRow {
   key: string;
+  /** 哪一类（四类合在一起看时每行写出来） */
+  kind: RoomRecordKind;
   at: string;
   /** 「登记（自动排房）」「换房」「退项」「叫醒服务」…… */
   action: string;
@@ -192,7 +202,9 @@ export interface RoomRecordRow {
 }
 
 export interface RoomRecordsResult {
-  kind: RoomRecordKind;
+  kind: RoomRecordScope;
+  /** 只看这一间房（空间编号）；没有就是全店 */
+  space: number | null;
   from: string;
   to: string;
   rows: RoomRecordRow[];
@@ -211,6 +223,20 @@ export interface RoomRecordsFilter {
 export function recordMatches(r: Pick<RoomRecordRow, 'room' | 'tags' | 'operator'>, f: RoomRecordsFilter): boolean {
   const has = (s: string, k: string) => !k.trim() || s.toLowerCase().includes(k.trim().toLowerCase());
   return has(r.room, f.room) && (!f.tag.trim() || r.tags.some((t) => has(t, f.tag))) && has(r.operator, f.operator);
+}
+
+/** 只看一间房时的「今天 / 近 7 天 / 近 31 天」 */
+export const RECORD_RANGE_DAYS = [1, 7, MAX_RECORD_DAYS] as const;
+
+/**
+ * 到今天为止的 N 天（含两头，N 不超过一次能查的天数）。记录按门店的自然日查，零点到营业日切换之间营业日还是昨天：
+ * 「今天」从营业日那天起、到自然日的今天止（那几个小时是两个自然日），不然后半夜刚做的事查不到；更长的范围从自然日的今天往前数
+ */
+export function recentRecordRange(businessToday: string, calendarToday: string, days: number): { from: string; to: string } {
+  const to = calendarToday >= businessToday ? calendarToday : businessToday;
+  const n = Math.min(Math.max(1, Math.floor(days)), MAX_RECORD_DAYS);
+  if (n === 1) return { from: businessToday, to };
+  return { from: new Date(Date.parse(`${to}T00:00:00Z`) - (n - 1) * 86_400_000).toISOString().slice(0, 10), to };
 }
 
 // ───────────────────────── 店主 2026-12-11 追加三条：退房按规则结房费、按导入的房间价格算 ─────────────────────────

@@ -146,7 +146,7 @@ export async function setCredit(deps: Deps, spaceId: number, raw: unknown, ctx: 
       SELECT r.id, r.visit_id, h.code AS tag_code, r.status, r.kind, r.session_id FROM room_registrations r JOIN visits v ON v.id = r.visit_id JOIN hand_tags h ON h.id = v.tag_id
       WHERE r.id = ${input.registrationId} AND r.space_id = ${spaceId} AND r.store_id = ${currentStoreId()}`;
     if (!reg) throw notFound('这一单不在这间房，请刷新');
-    if (reg.status !== 'open' && reg.kind !== 'backfill') throw conflict('REGISTRATION_CLOSED', `手牌 ${reg.tagCode} 这一单已经结束，提成人、扩钟人请在「房态记录」里查`);
+    if (reg.status !== 'open' && reg.kind !== 'backfill') throw conflict('REGISTRATION_CLOSED', `手牌 ${reg.tagCode} 这一单已经结束，提成人、扩钟人请在房态页的「记录查询」里查`);
     let sessionNo = '';
     if (input.sessionId !== null) {
       // 这张钟单要是这一单的（登记时建的那张，或之后加的钟）

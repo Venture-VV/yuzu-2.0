@@ -32,6 +32,14 @@ export function invalidateRevenue(qc: QueryClient) {
  * 页面默认显示「今天」的用这个，过了切换时间自动换到新的一天
  */
 export function useBusinessToday(): string {
+  return useBusinessDays().today;
+}
+
+/**
+ * 现在的营业日与门店时区的自然日（同一份每分钟一问的数据）：凌晨到营业日切换之前两个不是同一天。
+ * 按自然日存的记录要查「今天」时两个都要（房态记录，docs/CRM_ROOM_FLOW.md 第 48 节）
+ */
+export function useBusinessDays(): { today: string; calendarToday: string } {
   const session = useSession();
   const q = useQuery({
     queryKey: ['business-day'],
@@ -39,5 +47,5 @@ export function useBusinessToday(): string {
     refetchInterval: 60_000,
     staleTime: 30_000,
   });
-  return q.data?.today ?? session.today;
+  return { today: q.data?.today ?? session.today, calendarToday: q.data?.calendarToday ?? session.calendarToday };
 }
