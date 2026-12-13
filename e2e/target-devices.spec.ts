@@ -1234,7 +1234,16 @@ const PAGES: Record<PageKey, (page: Page) => Promise<void>> = {
     await expect(page.getByTestId('dishes-list')).toBeVisible();
     await expect(page.getByTestId(`dish-row-${COMBO_DISH.name}`)).toContainText('套餐');
     await expectFits(page);
-    await expectOnScreen(page, ['dishes-search', 'dishes-new', 'dishes-import', 'dishes-export', 'dishes-history', `dish-edit-${SPICY.name}`, `dish-price-${SPICY.name}`, `dish-toggle-${SPICY.name}`]);
+    await expectOnScreen(page, [
+      'dishes-search',
+      'dishes-new',
+      'dishes-import-catalog',
+      'dishes-export',
+      'dishes-history',
+      `dish-edit-${SPICY.name}`,
+      `dish-price-${SPICY.name}`,
+      `dish-toggle-${SPICY.name}`,
+    ]);
     await expectOnScreen(page, [`dish-state-${COMBO_DISH.name}`, `dish-limit-${COMBO_DISH.name}`, `dish-price-text-${COMBO_DISH.name}`, `dish-toggle-${COMBO_DISH.name}`]);
     await page.getByTestId(`dish-edit-${SPICY.name}`).click();
     await expect(page.getByTestId('dish-editor')).toBeVisible();
@@ -1250,11 +1259,6 @@ const PAGES: Record<PageKey, (page: Page) => Promise<void>> = {
     await expectOnScreen(page, ['dish-price-save', 'dish-price-new-standard', 'dish-price-new-premium', 'dish-price-reason']);
     await page.keyboard.press('Escape');
     await expect(page.getByTestId('dish-price-dialog')).toHaveCount(0);
-    await page.getByTestId('dishes-import').click();
-    await expect(page.getByTestId('dish-import')).toBeVisible();
-    await expectFits(page);
-    await expectOnScreen(page, ['dish-import-preview', 'dish-import-apply']);
-    await page.keyboard.press('Escape');
     // 8.1.17：套餐的一样标「可换」、能换成的菜与差价；排序弹窗；勾了几道出来的批量上下架
     await page.getByTestId(`dish-edit-${COMBO_DISH.name}`).click();
     await expect(page.getByTestId(`dish-combo-swaps-${TEA_PART}`)).toBeVisible();

@@ -178,7 +178,7 @@ describe('商品库导入（店主 2026-12-11）', () => {
     const p = await preview({ csv: csvOf(['登记号', '状态'], [[String(trunks.id), '在用']]) });
     expect(p.issues.map((i) => i.message)).toEqual(['编号 Y01 已经给了「女士泳衣」，先在后台价目里给这一样换个编号再启用']);
 
-    const base = { catalogLinked: false, catalogManaged: false, deleted: false };
+    const base = { catalogLinked: false, catalogManaged: false, deleted: false, dish: false };
     const sku = { sourceKind: 'service_item' as const, sourceKey: '1', gone: false };
     expect(editableOf(sku, base, false)).toBe('all');
     expect(editableOf(sku, { ...base, catalogLinked: true }, false)).toBe('no_price');

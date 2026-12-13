@@ -8,7 +8,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { slotKey, type DiningLedger, type DiningMenu, type DiningReceipt, type KitchenItem } from '../src/shared/dining';
-import { methodsCellText, parseMethodsCell, type DishRow, type DishesBoard } from '../src/shared/dishes';
+import { methodsCellText, type DishRow, type DishesBoard } from '../src/shared/dishes';
 import { createStaff } from '../src/server/modules/staff';
 import { api, login, PASSWORD, setup, type TestContext } from './helpers';
 
@@ -153,48 +153,9 @@ describe('BW6 做法分组、加价、必选：维护', () => {
     expect((await dishOf('柠檬茶')).rev).toBe(d.rev);
   });
 
-  it('Excel「做法」一格：分组、必选、加价原样写出、读回；只写名字的照样认；写错的给出原因', () => {
-    const d = { options: FISH_METHODS, groups: FISH_GROUPS };
-    const text = methodsCellText(d.options, d.groups);
-    expect(parseMethodsCell(text)).toEqual(d);
-    expect(parseMethodsCell('微辣、免葱')).toEqual({
-      options: [
-        { name: '微辣', group: '', price: 0 },
-        { name: '免葱', group: '', price: 0 },
-      ],
-      groups: [],
-    });
-    expect(parseMethodsCell('甜度(必选): 少糖+1.5 / 无糖')).toEqual({
-      options: [
-        { name: '少糖', group: '甜度', price: 150 },
-        { name: '无糖', group: '甜度', price: 0 },
-      ],
-      groups: [{ name: '甜度', required: true }],
-    });
-    expect(parseMethodsCell('辣度：微辣；辣度：中辣')).toEqual({ error: '做法的组「辣度」写了两次' });
-    expect(parseMethodsCell('辣度：')).toEqual({ error: '做法的组「辣度」里还没有做法' });
-    expect(parseMethodsCell('微辣、微辣')).toEqual({ error: '做法「微辣」写了两次' });
-  });
-
-  it('导出的「做法」是新写法，原样导回什么都不改；改一格的预览里写出改了什么', async () => {
-    const r = await api(ctx.app, ctx.owner, 'POST', '/api/dining/dishes/import/preview', {
-      fileName: '菜品.csv',
-      csv: `编号,名称,做法\n${(await dishOf('水煮鱼')).id},水煮鱼,"${methodsCellText(FISH_METHODS, FISH_GROUPS)}"\n`,
-    });
-    expect(r.status, JSON.stringify(r.body)).toBe(200);
-    expect(r.body).toMatchObject({ unchangedCount: 1, updateCount: 0, issues: [] });
-    const changed = await api(ctx.app, ctx.owner, 'POST', '/api/dining/dishes/import/preview', {
-      fileName: '菜品.csv',
-      csv: `编号,名称,做法\n${(await dishOf('水煮鱼')).id},水煮鱼,"辣度（必选）：微辣、特辣+3；免葱"\n`,
-    });
-    expect(changed.status, JSON.stringify(changed.body)).toBe(200);
-    expect(changed.body.updateCount).toBe(1);
-    expect(changed.body.changes[0].fields[0]).toBe('做法 辣度（必选）：微辣、中辣、特辣+2；冰量：少冰、去冰；免葱、加芝士+5 → 辣度（必选）：微辣、特辣+3；免葱');
-    const bad = await api(ctx.app, ctx.owner, 'POST', '/api/dining/dishes/import/preview', {
-      fileName: '菜品.csv',
-      csv: `编号,名称,做法\n${(await dishOf('水煮鱼')).id},水煮鱼,"辣度：；免葱"\n`,
-    });
-    expect(bad.body.issues[0].message).toContain('做法的组「辣度」里还没有做法');
+  // 菜品理顺第 4c 批（店主 2026-12-13 需求 ①）起菜品管理不再导入，这一格只在「导出全部」里写出来
+  it('Excel「做法」一格：分组、必选、加价原样写出', () => {
+    expect(methodsCellText(FISH_METHODS, FISH_GROUPS)).toBe('辣度（必选）：微辣、中辣、特辣+2；冰量：少冰、去冰；免葱、加芝士+5');
   });
 });
 

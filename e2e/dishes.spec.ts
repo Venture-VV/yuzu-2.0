@@ -1,6 +1,6 @@
 // 8.1.15 菜品管理浏览器验收（docs/DISHES_V8115.md）：
 //   餐饮里的「菜品管理」页签 → 新增一道带做法、加料的菜 → 新增一个套餐（含哪几样、每样几份）→ 搜索与按出品口、状态筛
-//   → 改价（写原因，改价记录里看得到改前改后）→ 下架、上架（点单页的菜单马上跟上）→ 导出全部（Excel）→ 导入（先预览再生效）
+//   → 改价（写原因，改价记录里看得到改前改后）→ 下架、上架（点单页的菜单马上跟上）→ 导出全部（Excel）→ 导入菜品表（去全品类价目表，菜品理顺第 4c 批）
 //   → 点单页（8.3.24 起是新版）的菜单上写着要选加料、套餐含哪几样 → 接口下单（做法、加料配主菜、套餐）
 //   → 出品单上写着做法、「配 某菜」、套餐含哪几样（接口核对；新版厨房屏、点单的做法面板见 frontline-kitchen / frontline-order.spec.ts）。
 // 依赖四套演示数据（仅独立演示库）；账号：店主 linlan，密码 yuzu2026。
@@ -190,40 +190,13 @@ test.describe('8.1.15 菜品管理', () => {
       const head = await page.request.get('/api/dining/dishes/export.xlsx');
       expect(decodeURIComponent(head.headers()['content-disposition'] ?? '')).toMatch(/菜品_\d{4}-\d{2}-\d{2}\.xlsx/);
 
-      // ⑨ 导入：给柠檬茶加两种做法（先预览、再生效）
-      await page.getByTestId('dishes-import').click();
-      await expect(page.getByTestId('dish-import')).toBeVisible();
-      await expect(page.getByTestId('dish-import-apply')).toBeDisabled();
-      await page.getByTestId('dish-import-file').setInputFiles({ name: '菜品.csv', mimeType: 'text/csv', buffer: Buffer.from(`名称,做法\r\n${TEA},去冰、少冰\r\n`, 'utf8') });
-      await page.getByTestId('dish-import-preview').click();
-      await expect(page.getByTestId('dish-import-result')).toContainText('修改 1 道');
-      await expect(page.getByTestId('dish-import-changes')).toContainText('做法 （没有） → 去冰、少冰');
+      // ⑨ 导入不在菜品管理了（菜品理顺第 4c 批，店主 2026-12-13 需求 ①）：「导入菜品表」直接去 价目与套餐 → 全品类价目表，选好「零点菜品」那一张
+      await expect(page.getByTestId('dishes-import')).toHaveCount(0);
+      await page.getByTestId('dishes-import-catalog').click();
+      await expect(page).toHaveURL(/\/admin\/catalog\/full\?sheet=dish/);
+      await expect(page.getByTestId('price-catalog-import')).toBeVisible();
+      await expect(page.getByTestId('price-catalog-target')).toHaveValue('dish');
       await expectFits(page);
-      await page.getByTestId('dish-import-apply').click();
-      await expect(page.getByText('已导入：新建 0 道、修改 1 道')).toBeVisible();
-      await expect(row(page, TEA)).toContainText('做法 去冰、少冰');
-
-      // ⑨b 门店模板不用填完（店主 2026-12-11）：还没有的小类列在预览上、能选放餐厅还是水吧（这一份只预览，e2e 库里不留新小类）；
-      //     没写价格的新菜导成草稿：预览、菜品表上都标「草稿 · 缺价格」，价格显示「未定价」，上架按钮点不了
-      const DRAFT = `草稿茶 ${RUN}`;
-      const storeCsv = (slot: string) => Buffer.from(`* 菜品名称,* 分类,* 价格,出品档口\r\n${DRAFT},${slot},,\r\n`, 'utf8');
-      await page.getByTestId('dishes-import').click();
-      await page.getByTestId('dish-import-file').setInputFiles({ name: '菜品和奶茶.csv', mimeType: 'text/csv', buffer: storeCsv('新品试卖') });
-      await page.getByTestId('dish-import-preview').click();
-      const newGroup = page.getByTestId('dish-import-new-group-新品试卖');
-      await expect(newGroup.getByRole('radio', { name: '餐厅' })).toHaveAttribute('aria-checked', 'true');
-      await newGroup.getByRole('radio', { name: '水吧' }).click();
-      await expect(page.getByTestId('dish-import-changes')).toContainText('水吧 · 新品试卖');
-      await expectFits(page);
-      await page.getByTestId('dish-import-file').setInputFiles({ name: '菜品和奶茶.csv', mimeType: 'text/csv', buffer: storeCsv('手作饮料') });
-      await page.getByTestId('dish-import-preview').click();
-      await expect(page.getByTestId('dish-import-drafts')).toContainText('草稿 1 道');
-      await expect(page.getByTestId('dish-import-changes')).toContainText('草稿 · 缺价格');
-      await page.getByTestId('dish-import-apply').click();
-      await expect(page.getByText('已导入：新建 1 道、修改 0 道')).toBeVisible();
-      await expect(page.getByTestId(`dish-draft-${DRAFT}`)).toContainText('草稿 · 缺价格');
-      await expect(page.getByTestId(`dish-price-text-${DRAFT}`)).toContainText('未定价');
-      await expect(page.getByTestId(`dish-toggle-${DRAFT}`)).toBeDisabled();
 
       // ⑩ 点单（8.3.24 起点单是新版、旧版的选做法对话框随旧版删了，店主 2026-12-03 QM10；新版的做法、加料面板见 frontline-order.spec.ts）：
       //    新版菜单上牛肉面写着要选加料、套餐写着含哪几样；接待一位男宾，用接口下单——牛肉面微辣（备注多放葱）、加蛋 ×2 配牛肉面、套餐一份
