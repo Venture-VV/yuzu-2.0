@@ -16,6 +16,7 @@ import { idParam, parse } from '../../lib/validate';
 import {
   createEmenuCategory,
   createEmenuDish,
+  createEmenuDishFromItem,
   deleteEmenuDish,
   diningTabletAdmin,
   emenuAdmin,
@@ -133,6 +134,8 @@ export function registerEmenuRoutes(app: FastifyInstance, deps: Deps) {
   app.put('/api/admin/emenu/categories/:id', { preHandler: manage }, async (req) => updateEmenuCategory(deps, parse(idParam, req.params).id, req.body, ctxOf(req)));
   app.put('/api/admin/emenu/categories/:id/pages', { preHandler: manage }, async (req) => saveEmenuPages(deps, parse(idParam, req.params).id, req.body, ctxOf(req)));
   app.post('/api/admin/emenu/dishes', { preHandler: manage }, async (req) => createEmenuDish(deps, req.body, ctxOf(req)));
+  // 版面里选了菜品管理上架、还没配图文的菜（店主 2026-12-13《品牌部菜单需求》）：照菜品管理建一道图文；同一个项目再来返回同一道（admin.ts）
+  app.post('/api/admin/emenu/dishes/from-item', { preHandler: manage }, async (req) => createEmenuDishFromItem(deps, req.body, ctxOf(req)));
   app.put('/api/admin/emenu/dishes/:id', { preHandler: manage }, async (req) => updateEmenuDish(deps, parse(idParam, req.params).id, req.body, ctxOf(req)));
   // 删菜（店主 2026-12-11）：只打删除标记、停用，从各页撤下；带菜的版本号（admin.ts deleteEmenuDish）
   app.post('/api/admin/emenu/dishes/:id/delete', { preHandler: manage }, async (req) => deleteEmenuDish(deps, parse(idParam, req.params).id, req.body, ctxOf(req)));
