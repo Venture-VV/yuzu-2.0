@@ -82,7 +82,7 @@ export async function tablesAdmin(db: Db): Promise<TablesAdmin> {
   const tables = await db<TablesAdmin['tables']>`
     SELECT t.id, t.name, t.area, t.seats, t.sort_order, t.active, t.min_spend::int AS min_spend, t.service_fee_bp, t.room_type_id,
            (SELECT count(*) FROM table_sessions s WHERE s.table_id = t.id)::int AS session_count
-    FROM dining_tables t WHERE t.store_id = ${currentStoreId()} ORDER BY t.sort_order, t.id`;
+    FROM dining_tables t WHERE t.store_id = ${currentStoreId()} AND t.deleted_at IS NULL ORDER BY t.sort_order, t.id`;
   return { tables, roomTypes: await roomTypesOf(db) };
 }
 
@@ -93,9 +93,26 @@ async function saveTable(deps: Deps, id: number | null, raw: unknown, ctx: OpCon
     await ensureZone(tx, t.area, ctx.actor.id);
     // 8.2.4：挂的房型要是这家店的、在用的（原来就挂着的停用房型照留）
     if (t.roomTypeId) await assertRoomTypeUsable(tx, t.roomTypeId, id);
-    const [dup] = await tx<{ id: number }[]>`
-      SELECT id FROM dining_tables WHERE lower(btrim(name)) = lower(${t.name}) AND id IS DISTINCT FROM ${id} AND store_id = ${currentStoreId()}`;
-    if (dup) throw conflict('TABLE_NAME_TAKEN', `已有桌台「${t.name}」`);
+    const [dup] = await tx<{ id: number; deleted: boolean }[]>`
+      SELECT id, deleted_at IS NOT NULL AS deleted FROM dining_tables WHERE lower(btrim(name)) = lower(${t.name}) AND id IS DISTINCT FROM ${id} AND store_id = ${currentStoreId()}`;
+    // 删掉的桌（导入《桌台列表》以新表为准，迁移 680）桌号还占着：新建同一个桌号就是把原来那张恢复（按新填的写，清掉删除标记），改名撞上的请换一个
+    if (dup?.deleted && id === null) {
+      const [old] = await tx<{ id: number }[]>`SELECT id FROM dining_tables WHERE id = ${dup.id} FOR UPDATE`;
+      await tx`
+        UPDATE dining_tables SET name = ${t.name}, area = ${t.area}, seats = ${t.seats}, sort_order = ${t.sortOrder}, active = ${t.active}, updated_at = now(),
+               min_spend = ${t.minSpend ?? 0}, service_fee_bp = ${t.serviceFeeBp ?? null}, room_type_id = ${t.roomTypeId ?? null}, deleted_at = NULL, deleted_by = NULL
+        WHERE id = ${old!.id}`;
+      await writeAudit(tx, {
+        staffId: ctx.actor.id,
+        action: 'dining_table_saved',
+        targetType: 'dining_table',
+        targetId: old!.id,
+        detail: { summary: `新建桌台「${t.name}」（恢复以前删掉的同号桌）` },
+        ip: ctx.ip,
+      });
+      return;
+    }
+    if (dup) throw conflict('TABLE_NAME_TAKEN', dup.deleted ? `桌号「${t.name}」以前删掉过（历史单据里还有），换一个桌号，或新建同号的桌把它恢复` : `已有桌台「${t.name}」`);
     if (id === null) {
       const [row] = await tx<{ id: number }[]>`
         INSERT INTO dining_tables (name, area, seats, sort_order, active, created_by, min_spend, service_fee_bp, room_type_id)
@@ -103,8 +120,8 @@ async function saveTable(deps: Deps, id: number | null, raw: unknown, ctx: OpCon
       await writeAudit(tx, { staffId: ctx.actor.id, action: 'dining_table_saved', targetType: 'dining_table', targetId: row!.id, detail: { summary: `新建桌台「${t.name}」` }, ip: ctx.ip });
       return;
     }
-    const [cur] = await tx<{ name: string }[]>`SELECT name FROM dining_tables WHERE id = ${id} AND store_id = ${currentStoreId()} FOR UPDATE`;
-    if (!cur) throw notFound('桌台不存在');
+    const [cur] = await tx<{ name: string }[]>`SELECT name FROM dining_tables WHERE id = ${id} AND store_id = ${currentStoreId()} AND deleted_at IS NULL FOR UPDATE`;
+    if (!cur) throw notFound('桌台不存在（或已删掉）');
     if (!t.active) {
       const [busy] = await tx<{ sessionNo: string }[]>`SELECT session_no FROM table_sessions WHERE table_id = ${id} AND status = 'open' AND parked_at IS NULL`;
       if (busy) throw conflict('TABLE_IN_USE', `桌台「${cur.name}」正在用餐（${busy.sessionNo}），结账或转台后才能停用`);

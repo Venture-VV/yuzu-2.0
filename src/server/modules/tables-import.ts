@@ -1,10 +1,15 @@
-// 桌台批量导入（店主 2026-12-11，规则见 @shared/tables-import 开头）：后台「餐饮 → 桌台」新建桌台旁边的「批量导入」。
+// 桌台批量导入（店主 2026-12-11，规则见 @shared/tables-import 开头）：后台「餐饮 → 桌台」新建桌台旁边的「批量导入」，空间台账「导入」认出《桌台列表》也走这里。
 // 下载模板（门店给的《桌台列表导入表格》，照原样）→ 选 Excel 或 CSV → 预览（什么都不写）→ 导入（整份一起写，有一行不对都不写）。
+// 店主 2026-12-13（TZ14）：已有、不一样的照表改；写入方式「覆盖桌台」「以新表为准（表里没有的删掉）」。
 //
 // 加锁（docs/LOCKING.md 第 1 节「桌台」）：与「新建桌台」同一个顺序——门店的「分区」咨询锁（lockZones，先拿）→ 在锁里重新核对一遍
-// （与预览时一样算，桌台、房型、分区都在锁里读）→ 补进分区列表（ensureZone，同一把锁）→ 一句插入新桌台。房型只读、不加锁（同「新建桌台」）。
+// （与预览时一样算，桌台、房型、分区都在锁里读）→ 补进分区列表（ensureZone，同一把锁）→ 要改、要删的已有桌台按 id 升序 FOR UPDATE
+// （与开台、转台、结账锁桌台同一个「桌台 → 开台」），锁住以后核对要删的没有客人在用 → 一句插入新桌台 → 改、删。房型只读、不加锁（同「新建桌台」）。
+// 保存桌台、分区增改也先拿「分区」咨询锁，导入的计划在锁里算，不会被改；开台不拿分区锁，但开台先锁桌台一行，所以在锁住桌台以后再核对在不在用。
 // 同一家店同时导两份、或导入时别人新建了同名的桌，桌号的唯一索引兜底，报「已有桌台」请重新预览。
-// 没有另记操作编号：已经有、而且四样都一样的桌算「已有，不变」，没收到结果的那一次原样再导一次，建过的不会再建。
+// 操作编号（2026-12-13，审查 P1：会改、会删以后，没收到结果再导一次可能盖掉别人这期间的修改）：业务类型沿用 space_import
+// （与房间、娱乐设备的导入同一套「结果待确认」，权限「管理价目」也在它的查回、作废名单里），最先拿编号的锁（lockOpKey，在分区锁之前，
+// 与房型台账导入一样）：同一编号、同一内容原样重提只回第一次的结果、不再写；作废过的编号拒绝（OP_ABANDONED）。编号指向这次的审计记录。
 
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
@@ -12,6 +17,7 @@ import { MAX_DINING_ZONES, MAX_TABLE_AREA, MAX_TABLE_NAME } from '@shared/dining
 import { TABLE_LIST_COLUMNS, TABLE_LIST_NOTES } from '@shared/space-import';
 import {
   MAX_TABLE_IMPORT_ROWS,
+  TABLE_IMPORT_MODES,
   TABLE_IMPORT_ALIASES,
   TABLE_IMPORT_COLUMNS,
   TABLE_IMPORT_DEFAULT_SEATS,
@@ -20,7 +26,9 @@ import {
   TABLE_IMPORT_TEMPLATE_FILE,
   type TableImportColumn,
   type TableImportIssue,
+  type TableImportMode,
   type TableImportPreview,
+  type TableImportRemove,
   type TableImportResult,
   type TableImportRow,
 } from '@shared/tables-import';
@@ -30,12 +38,15 @@ import { writeAudit } from '../lib/audit';
 import { ctxOf, type Deps, type OpContext } from '../lib/context';
 import { attachment } from '../lib/csv';
 import { conflict, unprocessable } from '../lib/errors';
+import { assertNotFenced, lockOpKey } from '../lib/fences';
+import { hashRequest } from '../lib/idempotency';
 import { readSheet } from '../lib/sheet-read';
 import { currentStoreId } from '../lib/store-context';
 import { setTxTimeouts } from '../lib/tx';
 import { parse } from '../lib/validate';
 import { listTemplate } from '../lib/list-template';
 import { ensureZone, lockZones } from './dining-zones';
+import { erpOpAbandoned } from './erp-ops';
 import { tablesAdmin } from './tables';
 
 const XLSX_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
@@ -48,6 +59,24 @@ const FileInput = z
   })
   .refine((f) => (f.csv === undefined) !== (f.xlsxBase64 === undefined), '请选择一个 Excel 或 CSV 文件');
 type FileInput = z.infer<typeof FileInput>;
+
+/** 导入：文件 + 写入方式（不带的按「覆盖桌台」，「餐饮 → 桌台」的批量导入不带）；「以新表为准」带二次确认时页面上写的「现有 N 张、删 M 张」 */
+const ApplyInput = z
+  .object({
+    fileName: z.string('请选择文件').trim().min(1, '请选择文件').max(200, '文件名太长'),
+    csv: z.string().max(1_000_000, '文件太大，请分批导入').optional(),
+    xlsxBase64: z.string().max(2_800_000, '文件太大，请分批导入').optional(),
+    mode: z.enum(TABLE_IMPORT_MODES, '请选择写入方式').default('overlay'),
+    replaceCount: z
+      .object({ tables: z.number().int().min(0), removes: z.number().int().min(0) })
+      .nullable()
+      .default(null),
+    clientKey: z.uuid('缺少有效的操作编号，请刷新页面后重试'),
+    /** 提交时的门店：切了店再重提的拒绝（STORE_MISMATCH），不写进另一家店 */
+    storeId: z.number().int().positive().optional(),
+  })
+  .refine((f) => (f.csv === undefined) !== (f.xlsxBase64 === undefined), '请选择一个 Excel 或 CSV 文件')
+  .refine((f) => f.mode !== 'replace' || f.replaceCount !== null, { message: '「以新表为准」要先二次确认', path: ['replaceCount'] });
 
 /** 下载模板：店主 2026-12-13 给的《桌台列表导入模板》照原样（第一行填写须知，第二行七列表头，后三列选填、导入不存，TZ10） */
 export const tableImportTemplate = (): Buffer => listTemplate(TABLE_LIST_COLUMNS, TABLE_LIST_NOTES, 174);
@@ -68,6 +97,15 @@ function seatsOf(raw: string): number | null {
   return Number.isInteger(n) && n >= 1 && n <= 99 ? n : null;
 }
 
+/** 这几张桌上有客人在用的（开着台、没转挂账；拼台、并台的附台都算）：桌台 id → 开台单号。删之前在锁住桌台以后再核对一次 */
+async function busyTables(db: Db | Tx, ids: number[]): Promise<Map<number, string>> {
+  if (ids.length === 0) return new Map();
+  const rows = await db<{ tableId: number; sessionNo: string }[]>`
+    SELECT DISTINCT ON (table_id) table_id, session_no FROM table_sessions
+    WHERE table_id IN ${db(ids)} AND status = 'open' AND parked_at IS NULL ORDER BY table_id, id`;
+  return new Map(rows.map((r) => [Number(r.tableId), r.sessionNo]));
+}
+
 /** 按这家店此刻的桌台、房型、分区把文件算一遍（预览与导入同一套；导入时在分区锁里算） */
 export async function planTableImport(db: Db | Tx, f: FileInput): Promise<TableImportPreview> {
   const sheet = readSheet(f, { findHeader: isHeaderRow, anySheet: true });
@@ -83,8 +121,11 @@ export async function planTableImport(db: Db | Tx, f: FileInput): Promise<TableI
   if (sheet.rows.length > MAX_TABLE_IMPORT_ROWS) throw unprocessable('IMPORT_TOO_MANY', `一次最多导入 ${MAX_TABLE_IMPORT_ROWS} 张桌，这份有 ${sheet.rows.length} 行，请分成几份`);
 
   const store = currentStoreId();
-  const tables = await db<{ id: number; name: string; area: string; seats: number; active: boolean; roomTypeId: number | null }[]>`
-    SELECT id, name, area, seats, active, room_type_id FROM dining_tables WHERE store_id = ${store}`;
+  // 删掉的桌（迁移 680）也读：表里再写到同一个桌号时按原来那张恢复（桌号的唯一索引管删了的，不另建）
+  const tables = (
+    await db<{ id: number; name: string; area: string; seats: number; active: boolean; roomTypeId: number | null; deleted: boolean }[]>`
+      SELECT id, name, area, seats, active, room_type_id, deleted_at IS NOT NULL AS deleted FROM dining_tables WHERE store_id = ${store} ORDER BY sort_order, id`
+  ).map((t) => ({ ...t, id: Number(t.id), roomTypeId: t.roomTypeId === null ? null : Number(t.roomTypeId) }));
   const roomTypes = await db<{ id: number; name: string; active: boolean }[]>`
     SELECT id, name, active FROM dining_room_types WHERE store_id = ${store} ORDER BY sort_order, id`;
   const zones = await db<{ name: string; active: boolean }[]>`SELECT name, active FROM dining_zones WHERE store_id = ${store}`;
@@ -141,18 +182,18 @@ export async function planTableImport(db: Db | Tx, f: FileInput): Promise<TableI
     const seats = seatsOf(seatsText);
     if (seats === null) problems.push(`标准用餐人数「${seatsText}」不对：写 1–99 的整数，空着按 ${TABLE_IMPORT_DEFAULT_SEATS} 位`);
 
-    // 已经有这张桌：四样都一样的算「已有，不变」（同一份表再导一次不重复建），不一样的请在列表里改
+    // 已经有这张桌（店主 2026-12-13，TZ14）：三样都一样、在用的算「已有，不变」（同一份表再导一次不重复写），不一样的照表改，停用的启用，删掉过的恢复
     const have = name && dupRow === undefined ? tableByName.get(nameKey(name)) : undefined;
     let action: TableImportRow['action'] = 'create';
+    const changes: string[] = [];
     if (have && problems.length === 0) {
-      const diff = [
-        have.area !== area && `分区是「${have.area || '不分区'}」`,
-        have.seats !== seats && `座位是 ${have.seats}`,
-        (have.roomTypeId ?? null) !== (roomType?.id ?? null) && `${have.roomTypeId ? `包房房型是「${roomTypes.find((x) => x.id === have.roomTypeId)?.name ?? '别的房型'}」` : '不是包房'}`,
-      ].filter(Boolean);
-      if (diff.length) problems.push(`已有桌台「${have.name}」，${diff.join('、')}：要改请在桌台列表里点「编辑」，或从表里删掉这一行`);
-      else if (!have.active) problems.push(`已有桌台「${have.name}」，已停用：要用请在桌台列表里点「编辑」启用，或从表里删掉这一行`);
-      else action = 'unchanged';
+      const typeName = (id: number | null) => (id ? `包房房型「${roomTypes.find((x) => x.id === id)?.name ?? '别的房型'}」` : '不是包房');
+      if (have.deleted) changes.push('恢复（以前删掉的）');
+      else if (!have.active) changes.push('启用');
+      if (have.area !== area) changes.push(`分区「${have.area || '不分区'}」→「${area || '不分区'}」`);
+      if (have.seats !== seats) changes.push(`座位 ${have.seats} → ${seats}`);
+      if ((have.roomTypeId ?? null) !== (roomType?.id ?? null)) changes.push(`${typeName(have.roomTypeId)} → ${typeName(roomType?.id ?? null)}`);
+      action = changes.length ? 'update' : 'unchanged';
     }
 
     if (problems.length) {
@@ -166,13 +207,24 @@ export async function planTableImport(db: Db | Tx, f: FileInput): Promise<TableI
       }
       newZones.push(area);
     }
-    rows.push({ row: r.row, name, area, seats: seats!, roomTypeId: roomType?.id ?? null, roomTypeName: roomType?.name ?? null, action, newZone });
+    rows.push({ row: r.row, name, area, seats: seats!, roomTypeId: roomType?.id ?? null, roomTypeName: roomType?.name ?? null, action, changes, newZone });
   }
+  // 「以新表为准」会删掉的：没删过、表里没写到的桌（有问题的行写到的桌号也算写到了，不删）
+  const inFile = new Set(sheet.rows.map((r) => nameKey(r.cells[col['桌台号']] ?? '')).filter(Boolean));
+  const gone = tables.filter((t) => !t.deleted && !inFile.has(nameKey(t.name)));
+  const busy = await busyTables(
+    db,
+    gone.map((t) => t.id),
+  );
+  const removes: TableImportRemove[] = gone.map((t) => ({ name: t.name, area: t.area, active: t.active, busy: busy.get(t.id) ?? null }));
   return {
     fileName: f.fileName,
     rowCount: sheet.rows.length,
     createCount: rows.filter((x) => x.action === 'create').length,
+    updateCount: rows.filter((x) => x.action === 'update').length,
     unchangedCount: rows.filter((x) => x.action === 'unchanged').length,
+    current: tables.filter((t) => !t.deleted).length,
+    removes,
     newZones,
     rows,
     issues,
@@ -186,11 +238,45 @@ export async function previewTableImport(deps: Deps, raw: unknown): Promise<Tabl
   return planTableImport(deps.sql, parse(FileInput, raw));
 }
 
+/** 审计记录里存的这次导入（原样重提时从这里回第一次的结果） */
+interface ImportDetail {
+  mode?: TableImportMode;
+  names?: string[];
+  updated?: unknown[];
+  removed?: string[];
+  unchanged?: number;
+  newZones?: string[];
+}
+
 export async function applyTableImport(deps: Deps, raw: unknown, ctx: OpContext): Promise<TableImportResult> {
-  const f = parse(FileInput, raw);
-  const out = await deps.sql.begin(async (tx) => {
+  const f = parse(ApplyInput, raw);
+  if (f.storeId !== undefined && f.storeId !== currentStoreId()) {
+    throw conflict('STORE_MISMATCH', '这次导入是在另一家门店提交的：请切回原来的门店再查回或重提');
+  }
+  const requestHash = hashRequest({ ...f, clientKey: undefined });
+  const out = await deps.sql.begin(async (tx): Promise<Omit<TableImportResult, 'admin'>> => {
     await setTxTimeouts(tx);
-    // 分区锁先拿（与新建桌台、分区增改同一把），在锁里重新算一遍：预览以后别人改过的照这一刻的算
+    // 操作编号最先（与房型台账导入一样）：同一编号原样重提回第一次的结果；作废过的拒绝
+    await lockOpKey(tx, f.clientKey);
+    const [seen] = await tx<{ opType: string; requestHash: string; refId: number }[]>`
+      SELECT op_type, request_hash, ref_id FROM idempotency_keys WHERE key = ${f.clientKey}`;
+    if (seen) {
+      if (seen.opType !== 'space_import' || seen.requestHash !== requestHash) throw conflict('IDEMPOTENCY_CONFLICT', '该操作编号已用于另一次导入，请刷新页面后重新选择文件');
+      const [a] = await tx<{ detail: ImportDetail }[]>`SELECT detail FROM audit_logs WHERE id = ${seen.refId}`;
+      const d = a?.detail ?? {};
+      return {
+        import: { id: Number(seen.refId) },
+        replayed: true,
+        mode: d.mode ?? f.mode,
+        created: d.names?.length ?? 0,
+        updated: d.updated?.length ?? 0,
+        unchanged: d.unchanged ?? 0,
+        removed: d.removed ?? [],
+        newZones: d.newZones ?? [],
+      };
+    }
+    await assertNotFenced(tx, f.clientKey, 'space_import', erpOpAbandoned);
+    // 分区锁（与新建桌台、分区增改同一把），在锁里重新算一遍：预览以后别人改过的照这一刻的算
     await lockZones(tx);
     const plan = await planTableImport(tx, f);
     if (plan.issues.length) {
@@ -200,8 +286,32 @@ export async function applyTableImport(deps: Deps, raw: unknown, ctx: OpContext)
         .join('；');
       throw unprocessable('IMPORT_INVALID', `有 ${plan.issues.length} 处要先改好，整份没有导入。${head}${plan.issues.length > 3 ? '……请重新预览看全部' : ''}`, { issues: plan.issues });
     }
+    const removes = f.mode === 'replace' ? plan.removes : [];
+    if (f.mode === 'replace' && (f.replaceCount!.tables !== plan.current || f.replaceCount!.removes !== removes.length)) {
+      throw conflict('REPLACE_STALE', `确认之后桌台变了（现在 ${plan.current} 张，表里没有的 ${removes.length} 张），请重新预览再确认`);
+    }
     for (const area of plan.newZones) await ensureZone(tx, area, ctx.actor.id);
+
+    // 要改、要删的已有桌台按 id 升序锁住（开台、转台、结账都先锁桌台），锁住以后核对要删的没有客人在用
+    const store = currentStoreId();
+    const updates = plan.rows.filter((r) => r.action === 'update');
+    const names = [...updates.map((r) => r.name), ...removes.map((r) => r.name)].map((n) => n.toLowerCase());
+    const locked = names.length
+      ? (
+          await tx<{ id: number; name: string }[]>`
+            SELECT id, name FROM dining_tables WHERE store_id = ${store} AND lower(btrim(name)) IN ${tx(names)} ORDER BY id FOR UPDATE`
+        ).map((t) => ({ id: Number(t.id), key: t.name.trim().toLowerCase() }))
+      : [];
+    const idOf = (name: string) => locked.find((t) => t.key === name.trim().toLowerCase())!.id;
+    const removeIds = removes.map((r) => idOf(r.name));
+    const busy = await busyTables(tx, removeIds);
+    if (busy.size) {
+      const list = removes.filter((r) => busy.has(idOf(r.name))).map((r) => `${r.name}（${busy.get(idOf(r.name))}）`);
+      throw conflict('TABLES_IN_USE', `有客人在用的桌台不能删：${list.join('、')}。结账或转台以后再导入，整份没有导入`, { tables: list });
+    }
+
     const creates = plan.rows.filter((r) => r.action === 'create');
+    let firstId: number | null = null;
     if (creates.length) {
       const values = creates.map((r) => ({
         name: r.name,
@@ -223,24 +333,54 @@ export async function applyTableImport(deps: Deps, raw: unknown, ctx: OpContext)
         if ((e as { code?: string }).code === '23505') throw conflict('TABLE_NAME_TAKEN', '表里有桌号刚被别人建了，整份没有导入：请重新预览');
         throw e;
       }
-      const names = creates.map((r) => r.name);
-      await writeAudit(tx, {
-        staffId: ctx.actor.id,
-        action: 'dining_tables_imported',
-        targetType: 'dining_table',
-        targetId: ids[0]!.id,
-        detail: {
-          summary: `批量导入桌台 ${creates.length} 张（${f.fileName}）：${names.slice(0, 20).join('、')}${names.length > 20 ? '……' : ''}`,
-          fileName: f.fileName,
-          names,
-          ids: ids.map((x) => Number(x.id)),
-          unchanged: plan.unchangedCount,
-          newZones: plan.newZones,
-        },
-        ip: ctx.ip,
-      });
+      firstId = Number(ids[0]!.id);
     }
-    return { created: creates.length, unchanged: plan.unchangedCount, newZones: plan.newZones };
+    // 照表改：分区、座位、包房房型，停用的启用（删掉过的，触发器顺手清掉删除标记，迁移 680）；低消、服务费、排序不在表里，不改
+    for (const r of updates) {
+      await tx`
+        UPDATE dining_tables SET area = ${r.area}, seats = ${r.seats}, room_type_id = ${r.roomTypeId}, active = true, updated_at = now()
+        WHERE id = ${idOf(r.name)}`;
+    }
+    // 以新表为准：表里没有的删掉（停用并记删除，后台不列，历史单据照旧）
+    if (removeIds.length) await tx`UPDATE dining_tables SET active = false, deleted_at = now(), deleted_by = ${ctx.actor.id}, updated_at = now() WHERE id IN ${tx(removeIds)}`;
+
+    // 审计每次都记（什么都没变的也记一条），操作编号指向它
+    const touched = firstId ?? (updates.length ? idOf(updates[0]!.name) : (removeIds[0] ?? null));
+    const list = (xs: string[]) => `${xs.slice(0, 20).join('、')}${xs.length > 20 ? '……' : ''}`;
+    const parts = [
+      creates.length ? `新建 ${creates.length} 张（${list(creates.map((r) => r.name))}）` : '',
+      updates.length ? `照表改 ${updates.length} 张（${list(updates.map((r) => r.name))}）` : '',
+      removes.length ? `删掉 ${removes.length} 张（${list(removes.map((r) => r.name))}）` : '',
+    ].filter(Boolean);
+    const auditId = await writeAudit(tx, {
+      staffId: ctx.actor.id,
+      action: 'dining_tables_imported',
+      targetType: 'dining_table',
+      targetId: touched ?? undefined,
+      detail: {
+        summary: `批量导入桌台（${f.mode === 'replace' ? '以新表为准' : '覆盖'}，${f.fileName}）：${parts.join('；') || '表里的桌都已经有了、一样，没有改'}`,
+        fileName: f.fileName,
+        mode: f.mode,
+        clientKey: f.clientKey,
+        names: creates.map((r) => r.name),
+        updated: updates.map((r) => ({ name: r.name, changes: r.changes })),
+        removed: removes.map((r) => r.name),
+        unchanged: plan.unchangedCount,
+        newZones: plan.newZones,
+      },
+      ip: ctx.ip,
+    });
+    await tx`INSERT INTO idempotency_keys (key, op_type, request_hash, ref_id, staff_id) VALUES (${f.clientKey}, 'space_import', ${requestHash}, ${auditId}, ${ctx.actor.id})`;
+    return {
+      import: { id: auditId },
+      replayed: false,
+      mode: f.mode,
+      created: creates.length,
+      updated: updates.length,
+      unchanged: plan.unchangedCount,
+      removed: removes.map((r) => r.name),
+      newZones: plan.newZones,
+    };
   });
   return { ...out, admin: await tablesAdmin(deps.sql) };
 }
