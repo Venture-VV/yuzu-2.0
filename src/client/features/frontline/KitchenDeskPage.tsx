@@ -267,7 +267,7 @@ export function KitchenDeskPage() {
         action === 'start'
           ? `${rowWhere(r)}；做好再按 Enter（或 F5）；点错了按 F7 撤回`
           : board?.rules.trackServed
-            ? `${rowWhere(r)}：到传菜口，端上桌以后服务员在上菜页划菜；按桌出小票暂未开放；点错了按 F7`
+            ? `${rowWhere(r)}：到传菜口，端上桌以后服务员在上菜页划菜；点错了按 F7`
             : `${rowWhere(r)}：后台开着「出餐即算上菜」，做好就算已上；点错了按 F7`;
       say({ tone: 'ok', title: `${label} ${name}`, sub });
       setText('');
@@ -297,7 +297,7 @@ export function KitchenDeskPage() {
     if (!canCook) return deny(NEED_KITCHEN);
     if (blocked()) return;
     const step = undo.current.filter((s) => s.stationId === undoScreen).at(-1);
-    if (!step) return no('这块屏还没有可以撤回的', '只撤这一页里按过的开始做、做好（刷新以后就没了）；更早的、别的屏按的撤回暂未开放');
+    if (!step) return no('这块屏还没有可以撤回的', '只撤这一页里按过的开始做、做好（刷新以后就没了）');
     undo.current = undo.current.filter((s) => s !== step);
     const what = `${step.action === 'start' ? '开始做' : '做好'} ${step.name} ×${step.qty}`;
     const plan = board ? undoPlan(step, currentOf(board, step.kind, step.id), board.rules.trackServed) : { reason: '屏还没取到' };
@@ -762,11 +762,11 @@ export function KitchenDeskPage() {
   })();
   const headNote =
     view === 'rows'
-      ? `${every ? '全部档口排着的菜放在一张表里。' : ''}先做哪一道：加急 → 被催 → 等得最久；等叫的灰着排最后；下单 1 分钟内的写「新单」。Enter 开始做，再按做好；点错了 F7 撤这块屏最近一步。超时：下单 ${board?.rules.warnMinutes ?? 15} 分钟还没做好标红。同一道菜合成一锅${SOON}`
+      ? `${every ? '全部档口排着的菜放在一张表里。' : ''}先做哪一道：加急 → 被催 → 等得最久；等叫的灰着排最后；下单 1 分钟内的写「新单」。Enter 开始做，再按做好；点错了 F7 撤这块屏最近一步。超时：下单 ${board?.rules.warnMinutes ?? 15} 分钟还没做好标红`
       : view === 'sum'
-        ? '各档口排了多少、谁超时；Enter 进那个档口的屏。档口出到哪个传菜口、标准出品时长（F2、F3）暂未开放'
+        ? '各档口排了多少、谁超时；Enter 进那个档口的屏'
         : view === 'cfg'
-          ? '每道菜去哪个档口：店长直接改（存的就是后台那一份，后台、菜品页改的也跟着变）；别人要店长授权暂未开放。敲菜名或首字母找菜，Enter 改'
+          ? '每道菜去哪个档口：店长直接改（存的就是后台那一份，后台、菜品页改的也跟着变）。敲菜名或首字母找菜，Enter 改'
           : '一桌、一张手牌、一个房间一格；做好的亮，全做好了「可以走」，做好压了 3 分钟以上标红。端上桌了按 F6 上菜。敲桌号、手牌号或刷卡筛。水吧、果吧的饮品不进传菜口（用吧台页）';
   const placeholder = kit.ask
     ? (kit.ask.placeholder ?? '按数字键选，或 ↑↓ 再回车')
@@ -785,7 +785,7 @@ export function KitchenDeskPage() {
         ? '↑↓ 选档口，Enter 进去；Tab 也能一个一个换'
         : view === 'cfg'
           ? '↑↓ 选一道菜，Enter 改它去哪个档口'
-          : '↑↓ 选一格（或敲桌号、手牌号、刷卡筛）；端上桌了按 F6 上菜；送出暂未开放';
+          : '↑↓ 选一格（或敲桌号、手牌号、刷卡筛）；端上桌了按 F6 上菜';
   const emptyRows = text.trim() ? `「${deskName}」没有对得上「${text.trim()}」的菜` : canCook ? `「${deskName}」现在没有排着的菜` : `「${deskName}」现在没有排着的菜（你能看，不能按）`;
 
   return (

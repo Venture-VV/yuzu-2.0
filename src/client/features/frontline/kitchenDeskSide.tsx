@@ -32,6 +32,7 @@ export type Act = { key: string; name: string; run: () => void; soon?: boolean; 
 /**
  * 暂未开放的入口先不显示（进化线 S2 第 9 条，店主没否决的默认做法，`docs/PENDING_DECISIONS.md`「进化线 S2」）：
  * 厨师第一次看到一排「暂未开放」会以为坏了。入口与按键处理都留着，功能做好去掉 soon 就显示。
+ * 进化线 F3（JH9 范围扩到说明文字）：详情、表格列、卡片说明里讲「还没做」的句子也一并不写，功能做好再加回。
  */
 export const shownActs = <T extends { soon?: boolean }>(xs: T[]): T[] => xs.filter((x) => !x.soon);
 
@@ -102,7 +103,7 @@ export function RowDetail({ r, now, board, acts }: { r: DeskRow; now: number; bo
         {rowName(r)} ×{rowQty(r)}
       </p>
       <p className="text-[12.5px] text-ink-3">
-        {r.kind === 'item' ? r.k.stationName : r.p.stationName} · {clock.text} · 标准出品时长暂未开放
+        {r.kind === 'item' ? r.k.stationName : r.p.stationName} · {clock.text}
       </p>
       <div className="mt-1.5 flex flex-wrap gap-1">
         <StatusBadge r={r} />
@@ -147,9 +148,7 @@ export function RowDetail({ r, now, board, acts }: { r: DeskRow; now: number; bo
           {formatTime(rowCreated(r))}（{kitchenElapsed(rowCreated(r), now)} 分钟前）{k && <span className="text-ink-3"> · {k.orderNo}</span>}
         </dd>
         <dt className="text-ink-3">做好送到</dt>
-        <dd>传菜口（分传菜口暂未开放）</dd>
-        <dt className="text-ink-3">合锅</dt>
-        <dd className="text-ink-4">同一道菜合成一锅暂未开放，现在一道一道做</dd>
+        <dd>传菜口</dd>
       </Dl>
       <div className="mt-2.5 hidden md:block">
         <ActButtons acts={acts} where="side" />
@@ -173,10 +172,6 @@ export function StationDetail({ s, dishes, acts }: { s: StationSummary; dishes: 
       <Dl>
         <dt className="text-ink-3">这个档口的</dt>
         <dd>{names.length ? names.slice(0, 12).join('、') + (names.length > 12 ? ` 等 ${names.length} 道` : '') : '还没有菜挂在这个档口'}</dd>
-        <dt className="text-ink-3">标准出品</dt>
-        <dd className="text-ink-4">暂未开放</dd>
-        <dt className="text-ink-3">出到</dt>
-        <dd className="text-ink-4">暂未开放（现在一个传菜口看全部）</dd>
       </Dl>
       <div className="mt-2.5">
         <ActButtons acts={acts} where="side" />
@@ -195,12 +190,8 @@ export function DishDetail({ d, canCfg, acts }: { d: MenuDish; canCfg: boolean; 
       <Dl>
         <dt className="text-ink-3">出品档口</dt>
         <dd className="font-semibold">{d.stationName}</dd>
-        <dt className="text-ink-3">一锅最多</dt>
-        <dd className="text-ink-4">暂未开放</dd>
-        <dt className="text-ink-3">在哪分</dt>
-        <dd className="text-ink-4">暂未开放</dd>
         <dt className="text-ink-3">谁能改</dt>
-        <dd>{canCfg ? '你是店长（「菜品管理」权限），直接改' : '店长直接改；别人要店长当场授权（暂未开放）'}</dd>
+        <dd>{canCfg ? '你是店长（「菜品管理」权限），直接改' : '店长直接改'}</dd>
       </Dl>
       <div className="mt-2.5">
         <ActButtons acts={acts} where="side" />
@@ -233,13 +224,7 @@ export function CellDetail({ c, now, acts }: { c: PassCell; now: number; acts: A
           </>
         )}
         <dt className="text-ink-3">结账</dt>
-        <dd>
-          {c.closed ? (
-            <b className="text-ember-deep">{c.group === 'table' ? '这桌已结账' : '客人已结账'}：还没上的先问一下服务员</b>
-          ) : (
-            <span className="text-ink-3">没结（手牌带去收银台结账的提醒暂未开放）</span>
-          )}
-        </dd>
+        <dd>{c.closed ? <b className="text-ember-deep">{c.group === 'table' ? '这桌已结账' : '客人已结账'}：还没上的先问一下服务员</b> : <span className="text-ink-3">没结</span>}</dd>
       </Dl>
       <div className="mt-2.5 hidden md:block">
         <ActButtons acts={acts} where="side" />
@@ -258,9 +243,9 @@ export function StuckCard({ list, warnMinutes, pass = false, trackServed = true 
       <p className="text-[12px] text-ink-3">
         {pass
           ? trackServed
-            ? `做好压在传菜口超过 ${PASS_STUCK_MINUTES} 分钟还没上的（服务员还没划菜）。送出 5 分钟没划菜暂未开放`
+            ? `做好压在传菜口超过 ${PASS_STUCK_MINUTES} 分钟还没上的（服务员还没划菜）`
             : '后台开着「出餐即算上菜」：做好就算已上，不压单'
-          : `做好压在传菜口超过 ${PASS_STUCK_MINUTES} 分钟、下单超过 ${warnMinutes} 分钟还没做好的。按档口标准时长算「排队过一半、在做过标准」暂未开放`}
+          : `做好压在传菜口超过 ${PASS_STUCK_MINUTES} 分钟、下单超过 ${warnMinutes} 分钟还没做好的`}
       </p>
       <ul className="mt-1 grid gap-1 text-[12.5px]">
         {list.slice(0, 12).map((s) => (
@@ -314,7 +299,7 @@ export function CfgLogCard({ canRead }: { canRead: boolean }) {
     <div className={card} data-testid="kitchen-cfg-log">
       <h2 className="text-[13px] font-bold">出品设置的操作记录</h2>
       {!canRead ? (
-        <p className="mt-1 text-[12.5px] text-ink-2">改菜去哪个档口记进柚子的操作记录（店长在后台「操作记录」能查）。在这里列给厨房看、记下哪位店长授权暂未开放</p>
+        <p className="mt-1 text-[12.5px] text-ink-2">改菜去哪个档口记进柚子的操作记录（店长在后台「操作记录」能查）</p>
       ) : q.isError ? (
         <p className="mt-1 text-[12.5px] text-clay">没取到（{errorMessage(q.error)}）；后台「操作记录」照样能查</p>
       ) : !q.data ? (
@@ -332,7 +317,7 @@ export function CfgLogCard({ canRead }: { canRead: boolean }) {
       ) : (
         <p className="mt-1 text-[12.5px] text-ink-3">还没有改过出品设置</p>
       )}
-      {canRead && <p className="mt-1.5 text-[12px] text-ink-3">最近 20 条（改菜去哪个档口、改档口）；记下哪位店长授权暂未开放</p>}
+      {canRead && <p className="mt-1.5 text-[12px] text-ink-3">最近 20 条（改菜去哪个档口、改档口）</p>}
     </div>
   );
 }
@@ -345,7 +330,7 @@ export function PassRuleCard({ trackServed }: { trackServed: boolean }) {
         后台「出餐即算上菜」：<b className="text-ink">{trackServed ? '关' : '开'}</b>
         {trackServed ? '（默认）：做好的菜端到桌上以后，在这里选那一格按 F6 上菜（整道划掉），或服务员在上菜页点「已上」；有点单权限的就能上' : '：做好就算已上，不用划菜'}
       </p>
-      <p className="mt-1 text-[12.5px] text-ink-3">传菜口「送出」「同区一趟送」「撤回上一趟」暂未开放；有点单权限的就能送（照需求方定的）。上错了到上菜页撤回</p>
+      <p className="mt-1 text-[12.5px] text-ink-3">上错了到上菜页撤回</p>
     </div>
   );
 }
