@@ -1,0 +1,182 @@
+// 操作与配置探针的纯逻辑（进化线 E18，docs/EVOLUTION.md「探针」一节）：词表命中、来回修改、同名只差后缀、「其他」手填与打码、
+// 内存计数（路由、最慢 5%、错误码、重提、页面报错）、没配凭据时推送不报错。不要数据库。
+import { beforeEach, describe, expect, it } from 'vitest';
+import { opsMemorySummary, recordClientError, recordResponse, resetOpsMetrics } from '../src/server/ops/probe-metrics';
+import { probeRecord, pushProbeReport } from '../src/server/ops/probe-push';
+import { configChangesOf, formatProbeReport, switchesOffIn, type ProbeReport } from '../src/server/ops/probe-report';
+import { flipFlops, nameBase, otherNote, similarNameGroups, topWords, workaroundHits } from '../src/server/ops/probe-words';
+
+const emptyReport = (): ProbeReport => ({
+  generatedAt: '2026-12-13T02:00:00.000Z',
+  hours: 24,
+  instance: 'test',
+  version: '0.0.0',
+  operations: { memory: null, friction: [], otherNotes: { times: 0, words: [] }, fences: [] },
+  config: { flipFlops: [], changes: [], switchesOff: [], workarounds: [], duplicates: [] },
+  notes: [],
+});
+
+describe('词表', () => {
+  it('名字、备注里的绕路写法：临时、手动、测试、勿用、「按…算」都认；正常名字不报', () => {
+    expect(workaroundHits('临时套餐（手动改价）')).toEqual(['临时', '手动']);
+    expect(workaroundHits('测试票 勿用')).toEqual(['测试', '勿用']);
+    expect(workaroundHits('夜场按小时算')).toEqual(['按…算']);
+    expect(workaroundHits('双人按摩 90 分钟')).toEqual([]);
+    expect(workaroundHits(null)).toEqual([]);
+  });
+
+  it('同名只差后缀：数字、括号、副本、字母后缀归一组；不同的名字不归', () => {
+    expect(nameBase('足疗 60 分钟(2)')).toBe('足疗 60 分钟');
+    expect(nameBase('自助餐-副本')).toBe('自助餐');
+    expect(similarNameGroups(['自助餐', '自助餐2', '自助餐（新）', '午市自助', '足疗A', '足疗B', '搓澡'])).toEqual([
+      ['自助餐', '自助餐2', '自助餐（新）'],
+      ['足疗A', '足疗B'],
+    ]);
+    // 一个字的底名不算（「A1」「A2」这类桌号是正常编号）
+    expect(similarNameGroups(['A1', 'A2'])).toEqual([]);
+  });
+
+  it('「其他」手填：认出手填的那段；不是「其他」返回 null', () => {
+    expect(otherNote('其他：客人说不要了')).toBe('客人说不要了');
+    expect(otherNote('其它 点错了')).toBe('点错了');
+    expect(otherNote('其他')).toBe('');
+    expect(otherNote('顾客取消消费')).toBeNull();
+  });
+
+  it('常见词：一条备注里同一个词只算一次，一个字、纯数字、打码留下的不算', () => {
+    const words = topWords(['点错了 点错了', '客人点错了', '张* 价格不对', '价格不对 123'], 5);
+    expect(words).toContainEqual({ word: '价格', times: 2 });
+    // 「点错了 点错了」一条里出现两次只算一次：带「错」的词最多 2 条备注
+    expect(Math.max(...words.filter((w) => w.word.includes('错')).map((w) => w.times))).toBeLessThanOrEqual(2);
+    expect(words.map((w) => w.word)).not.toContain('123');
+    expect(words.some((w) => w.word.includes('*'))).toBe(false);
+  });
+});
+
+describe('来回修改', () => {
+  const now = new Date('2026-12-13T00:00:00Z');
+  const at = (daysAgo: number) => new Date(now.getTime() - daysAgo * 86_400_000);
+  it('7 天内同一项改了 3 次以上才算；超过 7 天的不算；不同项分开数', () => {
+    const changes = [
+      { action: 'settings_updated', target: '设置 storeName', at: at(1) },
+      { action: 'settings_updated', target: '设置 storeName', at: at(2) },
+      { action: 'settings_updated', target: '设置 storeName', at: at(3) },
+      { action: 'settings_updated', target: '设置 maxRechargeCents', at: at(1) },
+      { action: 'settings_updated', target: '设置 maxRechargeCents', at: at(2) },
+      { action: 'settings_updated', target: '设置 maxRechargeCents', at: at(9) },
+    ];
+    expect(flipFlops(changes, now)).toEqual([{ action: 'settings_updated', target: '设置 storeName', times: 3, last: at(1).toISOString() }]);
+  });
+
+  it('settings_updated 一次改几项按每一项拆开；只记真的变了的项；有 key 的按 key', () => {
+    const t = new Date();
+    expect(
+      configChangesOf({ action: 'settings_updated', targetType: 'settings', targetId: null, detail: { before: { a: 1, b: 2 }, after: { a: 1, b: 3, c: true } }, at: t }).map((c) => c.target),
+    ).toEqual(['设置 b', '设置 c']);
+    expect(configChangesOf({ action: 'settings_updated', targetType: 'settings', targetId: null, detail: { key: 'room_rules' }, at: t })[0]!.target).toBe('设置 room_rules');
+    expect(configChangesOf({ action: 'ticket_type_saved', targetType: 'ticket_type', targetId: '7', detail: {}, at: t })[0]!.target).toBe('ticket_type #7');
+  });
+
+  it('关着的开关：enabled、xxxEnabled、erp_modules 里关的模块', () => {
+    expect(
+      switchesOffIn([
+        { key: 'room_rules', value: { enabled: false, defaultDeposit: 0 } },
+        { key: 'purchase_rules', value: { stockCheckEnabled: false, cutoffEnabled: true } },
+        { key: 'erp_modules', value: { canteen: false, patrol: true } },
+        { key: 'dining_rules', value: { enabled: true } },
+        { key: 'emenu_rules', value: { enabled: false }, store: 2 },
+      ]),
+    ).toEqual(['emenu_rules（门店 2）', 'erp_modules.canteen', 'purchase_rules.stockCheckEnabled', 'room_rules']);
+  });
+});
+
+describe('内存计数', () => {
+  beforeEach(() => resetOpsMetrics());
+  const now = Date.parse('2026-12-13T02:30:00Z');
+
+  it('按路由记次数、最慢 5%、4xx 按错误码、5xx；配置接口的保存失败单列；查回结果单列', () => {
+    for (let i = 0; i < 19; i++) recordResponse({ method: 'GET', route: '/api/members/:id', status: 200, ms: 20 }, now);
+    recordResponse({ method: 'GET', route: '/api/members/:id', status: 200, ms: 3000 }, now);
+    recordResponse({ method: 'PUT', route: '/api/settings', status: 422, ms: 5, code: 'VALIDATION' }, now);
+    recordResponse({ method: 'POST', route: '/api/admin/rooms', status: 500, ms: 5 }, now);
+    recordResponse({ method: 'POST', route: '/api/recharges', status: 409, ms: 5 }, now);
+    recordResponse({ method: 'GET', route: '/api/frontdesk/ops/:key', status: 200, ms: 5 }, now);
+    const s = opsMemorySummary(24, now);
+    expect(s.totals).toEqual({ requests: 24, errors4xx: 2, errors5xx: 1, resubmits: 0 });
+    const members = s.busiest.find((r) => r.route === 'GET /api/members/:id')!;
+    expect(members.count).toBe(20);
+    expect(members.p95Ms).toBe(25);
+    expect(s.codes4xx.map((c) => c.code).sort()).toEqual(['BUSY', 'VALIDATION']);
+    expect(s.routes5xx).toEqual([{ route: 'POST /api/admin/rooms', count: 1 }]);
+    expect(s.configSaveFailures).toEqual(
+      expect.arrayContaining([
+        { route: 'PUT /api/settings', code: 'VALIDATION', count: 1 },
+        { route: 'POST /api/admin/rooms', code: 'INTERNAL', count: 1 },
+      ]),
+    );
+    expect(s.pendingLookups).toEqual([{ route: 'GET /api/frontdesk/ops/:key', count: 1 }]);
+  });
+
+  it('同一操作编号重提：第二次起按路由记；编号本身不出现在汇总里', () => {
+    const key = '0b6c2d0e-5d55-4b8e-9a39-1f7c0f6f1a11';
+    for (let i = 0; i < 3; i++) recordResponse({ method: 'POST', route: '/api/recharges', status: 200, ms: 5, body: { idempotencyKey: key } }, now);
+    recordResponse({ method: 'POST', route: '/api/recharges', status: 200, ms: 5, body: { clientKey: 'another-key-1234' } }, now);
+    const s = opsMemorySummary(24, now);
+    expect(s.resubmitRoutes).toEqual([{ route: 'POST /api/recharges', count: 2 }]);
+    expect(JSON.stringify(s)).not.toContain(key);
+  });
+
+  it('只算窗口里的小时；超过 48 小时的丢掉', () => {
+    recordResponse({ method: 'GET', route: '/api/a', status: 200, ms: 1 }, now - 50 * 3_600_000);
+    recordResponse({ method: 'GET', route: '/api/a', status: 200, ms: 1 }, now - 5 * 3_600_000);
+    recordResponse({ method: 'GET', route: '/api/a', status: 200, ms: 1 }, now);
+    expect(opsMemorySummary(1, now).totals.requests).toBe(1);
+    expect(opsMemorySummary(24, now).totals.requests).toBe(2);
+    expect(opsMemorySummary(48, now).totals.requests).toBe(2);
+  });
+
+  it('页面报错按「报错信息 + 页面」聚合，手机号打码、去掉查询参数', () => {
+    recordClientError('找不到会员 13912345678', '/frontdesk?member=1', now);
+    recordClientError('找不到会员 13912345678', '/frontdesk', now);
+    recordClientError('Cannot read properties of undefined', '/admin/rooms', now);
+    const s = opsMemorySummary(24, now);
+    expect(s.clientErrors[0]).toEqual({ message: '找不到会员 139****5678', path: '/frontdesk', count: 2 });
+    expect(JSON.stringify(s)).not.toContain('13912345678');
+  });
+});
+
+describe('推送', () => {
+  it('没配凭据：不报错、不发请求，返回未推送的原因', async () => {
+    let called = 0;
+    const res = await pushProbeReport(emptyReport(), 'x', {}, async () => {
+      called += 1;
+      return { json: async () => ({}) };
+    });
+    expect(res).toEqual({ pushed: false, reason: '没配 FEISHU_APP_ID、FEISHU_APP_SECRET、YUZU_PROBE_BITABLE、YUZU_PROBE_TABLE' });
+    expect(called).toBe(0);
+  });
+
+  it('配齐了：先取 tenant_access_token 再写一行；字段都是次数与文字', async () => {
+    const calls: { url: string; body: any }[] = [];
+    const res = await pushProbeReport(
+      emptyReport(),
+      formatProbeReport(emptyReport()),
+      { FEISHU_APP_ID: 'a', FEISHU_APP_SECRET: 'b', YUZU_PROBE_BITABLE: 'app1', YUZU_PROBE_TABLE: 'tbl1' },
+      async (url, init) => {
+        calls.push({ url, body: JSON.parse(String(init.body)) });
+        return { json: async () => (url.includes('tenant_access_token') ? { code: 0, tenant_access_token: 't' } : { code: 0, data: {} }) };
+      },
+    );
+    expect(res).toEqual({ pushed: true });
+    expect(calls[1]!.url).toContain('/bitable/v1/apps/app1/tables/tbl1/records');
+    expect(Object.keys(calls[1]!.body.fields)).toEqual(Object.keys(probeRecord(emptyReport(), '')));
+  });
+
+  it('飞书报错：抛出来（由调用方记日志），消息里不带凭据', async () => {
+    await expect(
+      pushProbeReport(emptyReport(), 'x', { FEISHU_APP_ID: 'id-secret', FEISHU_APP_SECRET: 'sec-secret', YUZU_PROBE_BITABLE: 'a', YUZU_PROBE_TABLE: 't' }, async () => ({
+        json: async () => ({ code: 99991663, msg: 'invalid' }),
+      })),
+    ).rejects.toThrow(/飞书接口.*99991663/);
+  });
+});

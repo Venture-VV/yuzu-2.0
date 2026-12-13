@@ -94,6 +94,12 @@ services:
       GEO_PROVIDER: ${GEO_PROVIDER:-}
       # 附件存到库外（QM14，docs/BLOB_OFFLOAD.md 第 4.5 节）：专用卷容器内路径，默认为空（不启用）；启用时在 compose.override.yaml 挂载专用卷
       YUZU_BLOB_DIR: ${YUZU_BLOB_DIR:-}
+      # 操作与配置探针每小时推飞书多维表格（进化线 E18，docs/EVOLUTION.md 第 15 节）：四项配齐才推，缺一项只记日志「未推送」、不影响业务；
+      # 应用凭据只放 .env；服务器要能访问 open.feishu.cn
+      FEISHU_APP_ID: ${FEISHU_APP_ID:-}
+      FEISHU_APP_SECRET: ${FEISHU_APP_SECRET:-}
+      YUZU_PROBE_BITABLE: ${YUZU_PROBE_BITABLE:-}
+      YUZU_PROBE_TABLE: ${YUZU_PROBE_TABLE:-}
       TZ: ${APP_TIMEZONE:-Asia/Shanghai}
     # APP_PORT 只写端口（8080）时开在所有网卡上，门店局域网这样用；写成「地址:端口」只开在这个地址上：云服务器上写
     # 127.0.0.1:8080（只给本机的 Caddy）或 <Tailscale 地址>:8080——Docker 发布的端口会绕过主机防火墙，不能只靠 ufw 挡。

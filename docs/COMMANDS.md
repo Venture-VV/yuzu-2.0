@@ -16,7 +16,7 @@ npm run format                             # 8.1.3 排版（Prettier 固定版�
 npm run test:unit                          # 工程治理三期：秒级一档，只跑不要数据库的用例（按导入关系自动认，-- --list 看是哪些）；不用起数据库
 npm run test:plan                          # 2026-11-20：测试计划，这次改了什么、风险多高、该跑哪些、本机照着跑的命令（与 CI 同一份；--base <标签> --head <SHA> 给验收用；docs/TESTING.md 第 6 节）
 npm run verify                             # 2026-12-05：把改动跑起来看（docs/VERIFICATION.md 第 2 节）：一次性演示库 + 应用 + 离改动最近的几条浏览器用例（门店电脑），约一分钟，最后一行贴进 PR 说明；-- --plan 只看会跑哪些，-- --spec e2e/<文件>.spec.ts 指定，-- --serve 只起应用留着自己点，-- --trace 打开追踪；只连本机的 PostgreSQL，不是门禁
-npx tsx e2e/flow-probe/run.ts --base http://127.0.0.1:<端口>   # 2026-12-13 进化线 S2：新员工视角的流程场景探针（前台、餐饮、技师、客房、库存采购、后台配置共 22 个，三台设备尺寸；docs/EVOLUTION.md 第 15 节）；先 npm run verify -- --serve 起一次性演示库，只连本机、开跑前核对实例是一次性演示库（env=development、instance=dev）、会写数据；不是用例、不进 CI
+npx tsx e2e/flow-probe/run.ts --base http://127.0.0.1:<端口>   # 2026-12-13 进化线 S2：新员工视角的流程场景探针（前台、餐饮、技师、客房、库存采购、后台配置共 22 个，三台设备尺寸；docs/EVOLUTION.md 第 16 节）；先 npm run verify -- --serve 起一次性演示库，只连本机、开跑前核对实例是一次性演示库（env=development、instance=dev）、会写数据；不是用例、不进 CI
 npm run check:reliability                  # 2026-12-05：可靠性清单（docs/VERIFICATION.md 第 3 节）：这次改动命中哪几条、各要核对什么（test:plan 的输出末尾也带）；--base <标签> --head <SHA> 看两个提交之间，-- --all 看整份清单与来源；只列出来，不拦
 npm run scorecard                          # 2026-12-05：验证记分卡（docs/VERIFICATION.md 第 9 节）：main 的 CI 一次过率、哪条用例靠重跑才过、合进 main 才红的台账记了没有、没等 CI 出结论就合并的、哪个工作流自己坏了，末尾列「该做的事」；-- --quick 只看 main 与工作流（几十秒），-- --days 14，-- --json；要 gh 登录；只读、不拦
 npm run test:quick                         # 快测：秒级一档 + 测试计划挑出的集成测试（高风险就是全量；-- --list 先看会跑哪些）
@@ -42,6 +42,7 @@ node dist/server/cli.js demo-prepare       # 一条命令准备演示库（v0.7.
 node dist/server/cli.js demo-check         # 核对演示库（只读）：check、五块都在、场景块与 src/server/demo/showcase-expected.json 一致
 node dist/server/cli.js demo-reset --confirm <库名>   # 只在独立演示库（development，实例不是 prod/shadow/test）：先备份核验，再清库从零准备（先停应用；应用开着时拒绝）
 node dist/server/cli.js check              # 会员（含营业口径）、库存、前台自检，全部 ✓ 才算一致
+node dist/server/cli.js probe-report [--hours 24] [--json]   # 操作与配置探针的汇总（只读快照，每句 20 秒超时；进化线 E18，docs/EVOLUTION.md 第 15 节）
 node dist/server/cli.js fingerprint [--expect 摘要] [--algorithm 算法]   # 数据指纹（只读，S3 起默认 rows-md5-sorted-v2，旧备份支持 rows-md5-sorted-v1）；--expect 不一致退出码为 1
 node dist/server/cli.js blob-check [--verify]   # 附件存到库外（QM14）：全局与分安全域开关、专用卷能不能写、各模块（training / oa / erp / govflow / payroll / design / media，共 9 张表）库内/库外份数、GC 开关与隔离区概况；--verify 逐个核对在线库外对象（docs/BLOB_OFFLOAD.md 第 4.5、4.8、4.10、4.11 节）
 node dist/server/cli.js blob-mode <off|read|write> [--domain <training|oa|erp|govflow|payroll|design|media>] --operator <店主账号>   # 换附件存到库外的开关（店主定了才换；S6 起支持 --domain 按安全域单独切，新域默认 off；换成 read、write 先核对专用卷）
