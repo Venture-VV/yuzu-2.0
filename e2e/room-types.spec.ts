@@ -1,4 +1,5 @@
 // 空间台账新模版「房型台账」第一批（docs/SPACES.md 第 13、14 节）浏览器验收：八列房型台账原样预览——头疗房 8 间、新房型、校验通过；
+// 《房间列表》每个房型选房态页的页签（TZ15）、《桌台列表》照表改与以新表为准的二次确认（TZ14）；
 // 间数与标注对不上的文件定位到行、写明原因。只预览不写库，可重复执行。账号：店主 linlan，密码 yuzu2026（仅独立演示库）。
 import { expect, test } from '@playwright/test';
 import { passPortal } from './portal';
@@ -46,7 +47,7 @@ test.describe('空间台账：房型台账导入预览', () => {
 test.describe('空间台账：房型台账写入', () => {
   test.skip(({ viewport }) => (viewport?.width ?? 0) < 1280, '只在门店电脑尺寸跑一次');
 
-  test('《房间列表》认不出区域的那一组要选：已有的、新建、先不分（店主 2026-12-13，TZ13；只预览不写）', async ({ page }) => {
+  test('《房间列表》每个房型放进房态页哪个页签：认不出来的先单独一个，可以选已有的、新建（店主 2026-12-13，TZ15；只预览不写）', async ({ page }) => {
     await page.goto('/login');
     await page.fill('#username', 'linlan');
     await page.fill('#password', 'yuzu2026');
@@ -56,19 +57,56 @@ test.describe('空间台账：房型台账写入', () => {
     const csv = ['填写须知：请勿修改表格结构', '房号,房间类型,消费分区,可容纳人数,房间名称,英文名,房间描述', `Q${String(Date.now()).slice(-4)},e2e合成茶室,一楼,4,,,`].join('\r\n');
     await page.getByTestId('room-type-file').setInputFiles({ name: '房间列表.csv', mimeType: 'text/csv', buffer: Buffer.from(`\ufeff${csv}`, 'utf8') });
     await page.getByTestId('room-type-preview').click();
-    const zones = page.getByTestId('space-import-zones');
-    await expect(zones).toContainText('e2e合成茶室');
-    // 新房型还没勾创建：这一组不用选
-    await expect(zones).toContainText('这个房型这次不写');
+    const tabs = page.getByTestId('space-import-tabs');
+    await expect(tabs).toContainText('放进房态页哪个页签');
+    await expect(tabs).toContainText('e2e合成茶室');
+    // 「楼层与区域」不再在这里问
+    await expect(page.getByTestId('space-import-zones')).toHaveCount(0);
+    // 新房型还没勾创建：不用选
+    await expect(tabs).toContainText('这个房型这次不写');
     await page.getByTestId('room-type-confirm-all').click();
-    await expect(zones).toContainText('没认出来');
-    await expect(page.getByTestId('room-type-why-not')).toContainText('没选区域');
-    await page.getByTestId('space-import-zone-select-e2e合成茶室@L1').selectOption('new');
-    await expect(page.getByTestId('space-import-zone-new-e2e合成茶室@L1')).toHaveValue('e2e合成茶室区');
+    await expect(tabs).toContainText('没认出来');
+    const select = page.getByTestId('space-import-tab-select-e2e合成茶室');
+    await expect(select).toHaveValue('own');
+    // 下拉里是房态页现在的页签，按康美养生、休闲娱乐分组
+    await expect(select.locator('optgroup[label="康美养生"] option').first()).toBeAttached();
+    await select.selectOption('new');
+    const name = page.getByTestId('space-import-tab-new-e2e合成茶室');
+    await expect(name).toHaveValue('e2e合成茶室区');
+    await name.fill('');
+    await expect(page.getByTestId('room-type-why-not')).toContainText('新建页签的名字没填');
+    await name.fill('e2e合成茶室区');
     await expect(page.getByTestId('room-type-why-not')).toHaveCount(0);
-    await page.getByTestId('space-import-zone-select-e2e合成茶室@L1').selectOption('later');
-    await expect(zones).toContainText('导入以后在「楼层与区域」里再分');
     await expect(page.getByTestId('room-type-apply')).toBeEnabled();
+  });
+
+  test('《桌台列表》：已有的照表改；以新表为准写明删几张、二次确认勾选才能确认（店主 2026-12-13，TZ14；这里取消，不写）', async ({ page }) => {
+    const stamp = String(Date.now()).slice(-5);
+    await page.goto('/login');
+    await page.fill('#username', 'linlan');
+    await page.fill('#password', 'yuzu2026');
+    await page.getByRole('button', { name: '登录' }).click();
+    await passPortal(page);
+    // 先建一张表里没有的桌：「以新表为准」至少要删它
+    const made = await page.request.post('/api/admin/dining/tables', { data: { name: `E2E${stamp}`, area: '', seats: 2 } });
+    expect(made.ok()).toBe(true);
+    await page.goto('/admin/spaces/import');
+    const csv = ['填写须知：请勿修改表格结构', '桌台号,桌台类型,消费分区,标准用餐人数,桌台名称,英文名,桌台描述', `E2E${stamp},散台,,6,,,`, `N2E${stamp},散台,,4,,,`].join('\r\n');
+    await page.getByTestId('room-type-file').setInputFiles({ name: '桌台列表.csv', mimeType: 'text/csv', buffer: Buffer.from(`\ufeff${csv}`, 'utf8') });
+    await page.getByTestId('room-type-preview').click();
+    const box = page.getByTestId('space-import-tables');
+    await expect(box).toContainText('新建 1 · 照表改 1');
+    await page.getByTestId('space-import-tables-updates').getByText('照表改的 1 张').click();
+    await expect(page.getByTestId('space-import-tables-updates')).toContainText('座位 2 → 6');
+    await expect(page.getByTestId('space-import-tables-apply')).toContainText('导入（新建 1、照表改 1）');
+    await box.getByRole('radio', { name: '以新表为准（表里没有的删掉）' }).click();
+    await expect(page.getByTestId('space-import-tables-removes')).toContainText(/表里没有、会删掉的：[1-9]\d* 张/);
+    await page.getByTestId('space-import-tables-apply').click();
+    const dialog = page.getByTestId('space-import-tables-dialog');
+    await expect(dialog).toContainText('删掉表里没有的');
+    await expect(page.getByTestId('space-import-tables-confirm')).toBeDisabled();
+    await page.getByRole('button', { name: '取消' }).click();
+    await expect(dialog).toHaveCount(0);
   });
 
   test('覆盖：新房型确认后建好、导入记录里有一条，后台能改它的大类与板块；更替：二次确认写明删几个房型几间、勾选以后才能确认（这里取消，不动演示库）', async ({ page }) => {

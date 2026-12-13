@@ -1,19 +1,21 @@
 // 空间台账「导入」认出是《桌台列表》《娱乐设备》时的预览与导入（店主 2026-12-13，TZ10、TZ11、TZ13，docs/SPACES.md 第 14 节）：
 //   · 《桌台列表》→ 餐饮的桌台（与「餐饮 → 桌台」的批量导入同一条路：有一行有问题整份不写；已有、一样的不重复建）；
+//     店主 2026-12-13（TZ14）：已有、不一样的照表改；写入方式「覆盖桌台」「以新表为准（表里没有的删掉）」，删之前二次确认；
 //   · 《娱乐设备》→ 休闲娱乐的台位：一行一台，区域照认出来的或导入的人选的，可以跳过有问题的行；带操作编号，结果不明时在页面上方查回。
 
 import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { CircleCheck } from 'lucide-react';
 import type { DeviceImportResult, DevicePreview } from '@shared/space-import';
-import type { TableImportPreview, TableImportResult } from '@shared/tables-import';
+import { TABLE_IMPORT_MODE_HINTS, TABLE_IMPORT_MODE_LABELS, TABLE_IMPORT_MODES, type TableImportMode, type TableImportPreview, type TableImportResult } from '@shared/tables-import';
 import { api, ApiError, errorMessage, UncertainError } from '../../lib/api';
 import { ErpPendingStoreError, sendErpOp, useErpPending } from '../../lib/erpPending';
 import type { LoadedTable } from '../../lib/import-file';
 import { useSession } from '../../lib/session';
 import { uuid } from '../../lib/utils';
 import { useToast } from '../../components/Toast';
-import { Badge, Button, Card, ConfirmCheck, Notice, SectionTitle } from '../../components/ui';
+import { Dialog } from '../../components/Overlay';
+import { Badge, Button, Card, ConfirmCheck, Notice, SectionTitle, Segmented } from '../../components/ui';
 import { useInvalidateSpaces } from '../spaces/queries';
 import { SpaceImportZones, missingZones, zoneChoicesOf, type ZonePicks } from './SpaceImportZones';
 
@@ -46,29 +48,49 @@ function Notices({ notices, testId }: { notices: string[]; testId: string }) {
 
 const fileBody = (file: LoadedTable) => ({ fileName: file.fileName, csv: file.csv, xlsxBase64: file.xlsxBase64 });
 
-/** 《桌台列表》→ 餐饮桌台 */
+/** 《桌台列表》→ 餐饮桌台（店主 2026-12-13，TZ14：已有的照表改；「以新表为准」删掉表里没有的） */
 export function TableListPreview({ file, preview, onDone }: { file: LoadedTable; preview: TableImportPreview; onDone: () => void }) {
   const toast = useToast();
   const qc = useQueryClient();
+  const [mode, setMode] = useState<TableImportMode>('overlay');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const whyNot = preview.issues.length > 0 ? '有问题的行要先改好（桌台整份一起写）' : preview.createCount === 0 ? '表里的桌都已经有了' : '';
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [confirmChecked, setConfirmChecked] = useState(false);
+  const removes = mode === 'replace' ? preview.removes : [];
+  const blockers = removes.filter((r) => r.busy);
+  const writes = preview.createCount + preview.updateCount + removes.length;
+  const updates = preview.rows.filter((r) => r.action === 'update');
+  const whyNot =
+    preview.issues.length > 0
+      ? '有问题的行要先改好（桌台整份一起写）'
+      : blockers.length > 0
+        ? `有客人在用的桌不能删：${blockers.map((r) => r.name).join('、')}，结账或转台以后再导入`
+        : writes === 0
+          ? '表里的桌都已经有了、一样，没有要写的'
+          : '';
   const apply = async () => {
     setBusy(true);
     setError(null);
     try {
-      const r = await api.post<TableImportResult>('/api/admin/dining/tables/import', fileBody(file), { timeoutMs: 60_000 });
+      const r = await api.post<TableImportResult>(
+        '/api/admin/dining/tables/import',
+        { ...fileBody(file), mode, replaceCount: mode === 'replace' ? { tables: preview.current, removes: preview.removes.length } : null },
+        { timeoutMs: 60_000 },
+      );
       void qc.invalidateQueries({ queryKey: ['dining'] });
       void qc.invalidateQueries({ queryKey: ['admin', 'dining'] });
       toast({
         tone: 'success',
-        title: `已导入 ${r.created} 张桌台`,
+        title: `桌台：新建 ${r.created}、照表改 ${r.updated}${r.mode === 'replace' ? `、删掉 ${r.removed.length}` : ''}`,
         body: [r.unchanged ? `${r.unchanged} 张已有、没变` : '', r.newZones.length ? `新加分区：${r.newZones.join('、')}` : ''].filter(Boolean).join('；') || undefined,
       });
+      setConfirmOpen(false);
       onDone();
     } catch (e) {
-      // 没收到结果：桌台已有、一样的不会重复建，重新预览一次就知道写没写上
-      setError(e instanceof UncertainError ? '没收到结果：请重新预览，已经建好的桌会显示「已有，不变」，没建的照常导入' : errorMessage(e));
+      setConfirmOpen(false);
+      // 没收到结果：同一份表再导一次，建过、改过的都是「已有，不变」，删过的不在了，重新预览一次就知道写没写上
+      setError(e instanceof UncertainError ? '没收到结果：请重新预览，已经写好的桌会显示「已有，不变」，没写的照常导入' : errorMessage(e));
     } finally {
       setBusy(false);
     }
@@ -78,21 +100,111 @@ export function TableListPreview({ file, preview, onDone }: { file: LoadedTable;
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px]">
         <span className="font-bold">《桌台列表》 · 共 {preview.rowCount} 行</span>
         <span>
-          新建 <b className="num">{preview.createCount}</b> · 已有不变 <b className="num">{preview.unchangedCount}</b>
+          新建 <b className="num">{preview.createCount}</b> · 照表改 <b className="num">{preview.updateCount}</b> · 已有不变 <b className="num">{preview.unchangedCount}</b>
         </span>
+        <span className="text-ink-3">系统里现在 {preview.current} 张</span>
         {preview.newZones.length > 0 && <span className="text-ink-3">新加餐饮分区：{preview.newZones.join('、')}</span>}
         {preview.issues.length === 0 ? <Badge tone="pine">校验通过</Badge> : <Badge tone="clay">{preview.issues.length} 处问题</Badge>}
       </div>
-      <p className="text-[12.5px] text-ink-3">建在「餐饮 → 桌台」；消费分区是餐饮的分区（没有的导入时加上）。桌台名称、英文名、桌台描述桌台上没有地方放，不存。</p>
+      <p className="text-[12.5px] text-ink-3">
+        建在「餐饮 → 桌台」；消费分区是餐饮的分区（没有的导入时加上）。已有的桌照表改分区、座位、包房房型（低消、服务费不在表里，不改）。桌台名称、英文名、桌台描述桌台上没有地方放，不存。
+      </p>
       <Notices notices={preview.notices} testId="space-import-tables-notices" />
       <IssueList issues={preview.issues} testId="space-import-tables-issues" />
-      <Card className="space-y-2 p-4">
-        <Button variant="primary" disabled={!!whyNot} loading={busy} icon={<CircleCheck className="size-4" />} onClick={() => void apply()} data-testid="space-import-tables-apply">
-          导入 {preview.createCount} 张桌台
+      <Card className="space-y-3 p-4">
+        <SectionTitle>写入</SectionTitle>
+        <Segmented<TableImportMode>
+          size="sm"
+          value={mode}
+          onChange={setMode}
+          ariaLabel="桌台的写入方式"
+          options={TABLE_IMPORT_MODES.map((m) => ({ value: m, label: TABLE_IMPORT_MODE_LABELS[m], disabled: busy }))}
+        />
+        <p className="text-[12.5px] text-ink-3">{TABLE_IMPORT_MODE_HINTS[mode]}</p>
+        {updates.length > 0 && (
+          <details className="rounded-md border border-line bg-paper-2/40 px-3 py-2 text-[12.5px]" data-testid="space-import-tables-updates">
+            <summary className="cursor-pointer font-semibold">照表改的 {updates.length} 张</summary>
+            <ul className="scroll-thin mt-1 max-h-48 space-y-0.5 overflow-y-auto">
+              {updates.map((r) => (
+                <li key={r.row}>
+                  <span className="num font-semibold">{r.name}</span>
+                  <span className="ml-2 text-ink-3">{r.changes.join('；')}</span>
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
+        {mode === 'replace' && (
+          <div className="space-y-1 text-[13px]" data-testid="space-import-tables-removes">
+            <p className={removes.length ? 'text-clay' : 'text-ink-3'}>
+              表里没有、会删掉的：<b className="num">{removes.length}</b> 张{removes.length > 0 ? '（「餐饮 → 桌台」不再列，历史单据照旧）' : ''}
+            </p>
+            {removes.length > 0 && (
+              <p className="num text-[12.5px] text-ink-3">
+                {removes
+                  .slice(0, 60)
+                  .map((r) => `${r.name}${r.area ? `（${r.area}）` : ''}${r.active ? '' : '·停用'}`)
+                  .join('、')}
+                {removes.length > 60 ? `……共 ${removes.length} 张` : ''}
+              </p>
+            )}
+            {blockers.length > 0 && (
+              <Notice tone="error" title="有客人在用的桌不能删，结账或转台以后再导入" data-testid="space-import-tables-blockers">
+                {blockers.map((r) => `${r.name}（${r.busy}）`).join('、')}
+              </Notice>
+            )}
+          </div>
+        )}
+        <Button
+          variant={mode === 'replace' ? 'danger' : 'primary'}
+          disabled={!!whyNot}
+          loading={busy && !confirmOpen}
+          icon={<CircleCheck className="size-4" />}
+          onClick={() => {
+            if (mode === 'replace' && removes.length > 0) {
+              setConfirmChecked(false);
+              setConfirmOpen(true);
+            } else void apply();
+          }}
+          data-testid="space-import-tables-apply"
+        >
+          {mode === 'replace' && removes.length > 0 ? `以新表为准，删掉表里没有的 ${removes.length} 张…` : `导入（新建 ${preview.createCount}、照表改 ${preview.updateCount}）`}
         </Button>
         {whyNot && <p className="text-[12.5px] text-clay">{whyNot}</p>}
         {error && <Notice tone="error" title={error} />}
       </Card>
+      <Dialog
+        open={confirmOpen}
+        onClose={() => !busy && setConfirmOpen(false)}
+        title="以新表为准：删掉表里没有的桌台"
+        description="删掉以后「餐饮 → 桌台」不再列；历史单据照旧显示原桌号，以后再导入或新建同一个桌号时恢复"
+        footer={
+          <>
+            <Button variant="ghost" disabled={busy} onClick={() => setConfirmOpen(false)}>
+              取消
+            </Button>
+            <Button variant="danger" disabled={!confirmChecked} loading={busy} onClick={() => void apply()} data-testid="space-import-tables-confirm">
+              确认删除并导入
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-3 text-[13.5px]" data-testid="space-import-tables-dialog">
+          <p className="font-semibold">
+            现有 {preview.current} 张桌台：新建 {preview.createCount}、照表改 {preview.updateCount}、删掉表里没有的 {removes.length} 张
+          </p>
+          <p className="num text-ink-2">
+            {removes
+              .slice(0, 30)
+              .map((r) => r.name)
+              .join('、')}
+            {removes.length > 30 ? `……共 ${removes.length} 张` : ''}
+          </p>
+          <ConfirmCheck checked={confirmChecked} onChange={setConfirmChecked} tone="clay">
+            我已核对：表里没有的桌台会删掉，只留文件里的
+          </ConfirmCheck>
+        </div>
+      </Dialog>
     </section>
   );
 }

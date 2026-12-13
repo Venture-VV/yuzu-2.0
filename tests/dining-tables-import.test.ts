@@ -1,11 +1,13 @@
 // 桌台批量导入（店主 2026-12-11，@shared/tables-import）：
 //   · 下载模板：门店的《桌台列表导入模板》（2026-12-13 起第一行填写须知、第二行七列表头），读回来认得出；
-//   · 预览什么都不写；逐行报问题（没填桌号、重名、不认识的桌台类型、停用的分区或房型、人数不对、已有但不一样），有一行有问题整份不写；
+//   · 预览什么都不写；逐行报问题（没填桌号、重名、不认识的桌台类型、停用的分区或房型、人数不对），有一行有问题整份不写；
 //   · 桌台类型写房型名就是挂这个房型的包房，写「散台」或空着不是包房；消费分区不在列表里的导入时加进去；人数空着按 4；
-//   · 已有、四样都一样的算「已有，不变」：同一份文件再导一次不重复建；
+//   · 已有、三样都一样的算「已有，不变」：同一份文件再导一次不重复建；已有、不一样的照表改，停用的启用（店主 2026-12-13，TZ14）；
+//   · 「以新表为准」：表里没有的桌删掉（后台不列，同号再导入、新建时恢复），有客人在用的整份拒绝，确认时的张数对不上拒绝；
 //   · Excel 与 CSV 都认；表头少列、空表、门店改过的表头写法；只有「管理价目」能导。
 // 全部是合成数据。
 
+import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { DiningZonesAdmin, TablesAdmin } from '../src/shared/dining';
 import { TABLE_IMPORT_COLUMNS, type TableImportPreview, type TableImportResult } from '../src/shared/tables-import';
@@ -25,8 +27,8 @@ const preview = async (file: { csv?: string; xlsxBase64?: string }, cookie = ctx
   expect(r.status, JSON.stringify(r.body)).toBe(200);
   return r.body;
 };
-const apply = (file: { csv?: string; xlsxBase64?: string }, cookie = ctx.owner) =>
-  api<TableImportResult>(ctx.app, cookie, 'POST', '/api/admin/dining/tables/import', { fileName: '桌台.xlsx', ...file });
+const apply = (file: { csv?: string; xlsxBase64?: string }, cookie = ctx.owner, extra: Record<string, unknown> = {}) =>
+  api<TableImportResult>(ctx.app, cookie, 'POST', '/api/admin/dining/tables/import', { fileName: '桌台.xlsx', ...file, ...extra });
 const tables = async () => (await api<TablesAdmin>(ctx.app, ctx.owner, 'GET', '/api/admin/dining/tables')).body.tables;
 const zones = async () => (await api<DiningZonesAdmin>(ctx.app, ctx.owner, 'GET', '/api/admin/dining/zones')).body.zones;
 
@@ -84,7 +86,7 @@ describe('预览与导入', () => {
     const p = await preview(file);
     expect(p.rowCount).toBe(10);
     const rowsWithIssues = [...new Set(p.issues.map((i) => i.row))];
-    expect(rowsWithIssues).toEqual([3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    expect(rowsWithIssues).toEqual([3, 4, 5, 6, 7, 8, 9, 11]);
     const msg = (row: number) =>
       p.issues
         .filter((i) => i.row === row)
@@ -98,8 +100,9 @@ describe('预览与导入', () => {
     expect(msg(7)).toContain('停用区');
     expect(msg(8)).toContain('标准用餐人数');
     expect(msg(9)).toContain('标准用餐人数');
-    expect(msg(10)).toContain('已有桌台「Z9」');
-    expect(msg(10)).toContain('座位是 6');
+    // 已有、不一样的不再报错（TZ14）：照表改，预览写明改哪几样
+    expect(msg(10)).toBe('');
+    expect(p.rows.find((x) => x.name === 'Z9')).toMatchObject({ action: 'update', changes: ['座位 6 → 4'] });
     expect(msg(11)).toContain('超过 12 个字');
     const r = await apply(file);
     expect(r.status).toBe(422);
@@ -184,5 +187,114 @@ describe('预览与导入', () => {
     expect((await api(ctx.app, ctx.clerk, 'POST', '/api/admin/dining/tables/import/preview', file)).status).toBe(403);
     expect((await api(ctx.app, ctx.clerk, 'POST', '/api/admin/dining/tables/import', file)).status).toBe(403);
     expect((await tables()).some((t) => t.name === 'D1')).toBe(false);
+  });
+});
+
+describe('照表改、以新表为准（店主 2026-12-13，TZ14）', () => {
+  it('已有的桌照表改分区、座位、包房房型，停用的启用；低消不动；再导一次不变', async () => {
+    const mk = async (body: Record<string, unknown>) => expect((await api(ctx.app, ctx.owner, 'POST', '/api/admin/dining/tables', body)).status).toBe(200);
+    await mk({ name: 'E1', area: '散桌', seats: 4, minSpend: 5000 });
+    await mk({ name: 'E2', area: '散桌', seats: 2, active: false });
+    const file = {
+      xlsxBase64: xlsxOf([
+        ['E1', '大包', '露台', 10],
+        ['E2', '', '散桌', 2],
+      ]),
+    };
+    const p = await preview(file);
+    expect(p.issues).toEqual([]);
+    expect(p.updateCount).toBe(2);
+    expect(p.rows.map((r) => [r.name, r.action, r.changes])).toEqual([
+      ['E1', 'update', ['分区「散桌」→「露台」', '座位 4 → 10', '不是包房 → 包房房型「大包」']],
+      ['E2', 'update', ['启用']],
+    ]);
+    const r = await apply(file);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body).toMatchObject({ mode: 'overlay', created: 0, updated: 2, removed: [] });
+    const list = await tables();
+    expect(list.find((t) => t.name === 'E1')).toMatchObject({ area: '露台', seats: 10, roomTypeId: bigRoom, minSpend: 5000, active: true });
+    expect(list.find((t) => t.name === 'E2')).toMatchObject({ active: true });
+    const [audit] = await ctx.sql<{ detail: { summary: string } }[]>`SELECT detail FROM audit_logs WHERE action = 'dining_tables_imported' ORDER BY id DESC LIMIT 1`;
+    expect(audit!.detail.summary).toContain('照表改 2 张');
+    const again = await preview(file);
+    expect([again.createCount, again.updateCount, again.unchangedCount]).toEqual([0, 0, 2]);
+  });
+
+  it('以新表为准：表里没有的删掉（后台不列），有客人在用的整份拒绝，张数对不上拒绝；同号再导入、新建时恢复', async () => {
+    expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/rules', { enabled: true, tablesEnabled: true, clearAfterCheckout: false })).status).toBe(200);
+    const file = {
+      xlsxBase64: xlsxOf([
+        ['F1', '', '散桌', 4],
+        ['E1', '大包', '露台', 10],
+      ]),
+    };
+    const p = await preview(file);
+    expect(p.issues).toEqual([]);
+    const before = await tables();
+    expect(p.current).toBe(before.length);
+    const keep = new Set(['F1', 'E1']);
+    expect(p.removes.map((r) => r.name).sort()).toEqual(
+      before
+        .filter((t) => !keep.has(t.name))
+        .map((t) => t.name)
+        .sort(),
+    );
+    expect(p.removes.every((r) => r.busy === null)).toBe(true);
+
+    // 不带二次确认、张数对不上都拒绝
+    expect((await apply(file, ctx.owner, { mode: 'replace' })).status).toBe(400);
+    const stale = await apply(file, ctx.owner, { mode: 'replace', replaceCount: { tables: p.current, removes: p.removes.length - 1 } });
+    expect(stale.status).toBe(409);
+    expect(code(stale)).toBe('REPLACE_STALE');
+
+    // 要删的 Z9 有客人在用：整份不写
+    const z9 = before.find((t) => t.name === 'Z9')!;
+    const o = await api(ctx.app, ctx.owner, 'POST', '/api/dining/tables/open', { clientKey: randomUUID(), tableId: z9.id, guests: 2 });
+    expect(o.status, JSON.stringify(o.body)).toBe(200);
+    const p2 = await preview(file);
+    expect(p2.removes.find((r) => r.name === 'Z9')?.busy).toBe(o.body.sessionNo);
+    const busy = await apply(file, ctx.owner, { mode: 'replace', replaceCount: { tables: p2.current, removes: p2.removes.length } });
+    expect(busy.status).toBe(409);
+    expect(code(busy)).toBe('TABLES_IN_USE');
+    expect(JSON.stringify(busy.body)).toContain('Z9');
+    expect((await tables()).length).toBe(before.length);
+    const cancel = await api(ctx.app, ctx.owner, 'POST', `/api/dining/tables/sessions/${o.body.id}/cancel`, { reason: '测试撤台' });
+    expect(cancel.status, JSON.stringify(cancel.body)).toBe(200);
+
+    const r = await apply(file, ctx.owner, { mode: 'replace', replaceCount: { tables: p.current, removes: p.removes.length } });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body).toMatchObject({ mode: 'replace', created: 1, unchanged: 1 });
+    expect([...r.body.removed].sort()).toEqual(p.removes.map((x) => x.name).sort());
+    const after = await tables();
+    expect(after.map((t) => t.name).sort()).toEqual(['E1', 'F1']);
+    expect(r.body.admin.tables.map((t) => t.name).sort()).toEqual(['E1', 'F1']);
+    const [row] = await ctx.sql<{ active: boolean; deleted: boolean }[]>`SELECT active, deleted_at IS NOT NULL AS deleted FROM dining_tables WHERE id = ${z9.id}`;
+    expect(row).toEqual({ active: false, deleted: true });
+    // 删掉的桌不算分区的桌数
+    expect((await zones()).find((z) => z.name === '散桌')!.tableCount).toBe(1);
+
+    // 同一份再导一次：没有要删的、都不变
+    const again = await preview(file);
+    expect([again.createCount, again.updateCount, again.unchangedCount, again.removes.length]).toEqual([0, 0, 2, 0]);
+
+    // 同号再导入：按原来那张恢复（不另建）
+    const back = await apply({ xlsxBase64: xlsxOf([['Z9', '', '散桌', 6]]) });
+    expect(back.status, JSON.stringify(back.body)).toBe(200);
+    expect(back.body).toMatchObject({ created: 0, updated: 1 });
+    expect((await tables()).find((t) => t.name === 'Z9')).toMatchObject({ id: z9.id, active: true, seats: 6 });
+    const [restored] = await ctx.sql<{ deletedAt: string | null; deletedBy: number | null }[]>`SELECT deleted_at, deleted_by FROM dining_tables WHERE id = ${z9.id}`;
+    expect(restored).toEqual({ deletedAt: null, deletedBy: null });
+
+    // 新建一个删掉过的桌号：也按原来那张恢复；改名撞上删掉的桌号拒绝；删掉的桌按编号改不了
+    const b1 = before.find((t) => t.name === 'B1')!;
+    const made = await api(ctx.app, ctx.owner, 'POST', '/api/admin/dining/tables', { name: 'b1', area: '散桌', seats: 3 });
+    expect(made.status, JSON.stringify(made.body)).toBe(200);
+    expect(made.body.tables.find((t: { name: string }) => t.name === 'b1')).toMatchObject({ id: b1.id, seats: 3, active: true });
+    const f1 = after.find((t) => t.name === 'F1')!;
+    const clash = await api(ctx.app, ctx.owner, 'PUT', `/api/admin/dining/tables/${f1.id}`, { name: 'B2', area: '散桌', seats: 4 });
+    expect(clash.status).toBe(409);
+    expect(JSON.stringify(clash.body)).toContain('删掉过');
+    const b2 = before.find((t) => t.name === 'B2')!;
+    expect((await api(ctx.app, ctx.owner, 'PUT', `/api/admin/dining/tables/${b2.id}`, { name: 'B2', area: '散桌', seats: 4 })).status).toBe(404);
   });
 });

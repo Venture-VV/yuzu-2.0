@@ -7,6 +7,10 @@
 // 消费分区（TZ6）：「三楼」「3楼」「三层」「3F」「L3」是楼层；不像楼层的要是「楼层与区域」里已有的区域。
 // 房间、设备放哪个区域（TZ13）：先认表里写的区域，再认这个房型（设备类型）在那一层已有的房间所在的区域，再按名字对（SPA房 ↔ SPA区）；
 // 认不出来的由导入的人选：已有的区域、新建一个区域（导入时建在那一层）、或先不分（导入以后在「楼层与区域」里再分）。
+// 店主 2026-12-13（第二次，TZ15）：《房间列表》要导入的人选的「区域」是房态页上的页签（大类：SPA区、按摩区、足浴区、休息大厅、客房……），
+// 不是「楼层与区域」：每个房型放进哪个页签——已有的房型照它现在的页签，新房型先认这些房间现在在哪个页签、再按名字对（按摩房 ↔ 按摩区），
+// 认不出来的先单独一个页签，都可以改，也可以新建一个页签（大类）。「楼层与区域」不再问：表里写了区域的照写的，已有的房间区域不动，
+// 新房间按这个房型在那一层已有房间的区域、名字一样的区域，都没有的不分区。《娱乐设备》的台位照旧选「楼层与区域」。
 // 这里只看文件本身（页面与服务端共用）；与系统里已有的比对在服务端（space-import.ts、space-device-import.ts）。
 
 import type { RoomTypeImportRecord, RoomTypePreview } from './room-types';
@@ -363,6 +367,45 @@ export interface HotelImportResult {
   blocked: string[];
 }
 
+// ───────────────────────── 房间列表：放进房态页哪个页签（大类，TZ15） ─────────────────────────
+
+/** 房态页上已有的一个页签（大类；只有一个房型的大类就是那个房型）：导入时给房型选的去处 */
+export interface RoomTabOption {
+  /** 页签名（大类名；没设大类的房型就是房型名）：选它就是把房型的大类写成这个 */
+  name: string;
+  /** 在哪个板块那一页 */
+  department: 'kangmei' | 'leisure';
+  /** 现在里面的房型 */
+  types: string[];
+}
+
+/** 一个房型放进哪个页签是怎么认出来的：现在就在、这些房间现在在、名字对得上、推测的；没认出来为 null */
+export type TabHow = 'current' | 'rooms' | 'name' | 'guess' | null;
+export const TAB_HOW_LABELS: Record<Exclude<TabHow, null>, string> = {
+  current: '现在就在这个页签',
+  rooms: '这些房间现在在这个页签',
+  name: '名字对得上',
+  guess: '推测的，请核对',
+};
+
+export interface SpaceTabGroup {
+  /** 房型名（小写）：提交选择时带回 */
+  key: string;
+  /** 房型名 */
+  type: string;
+  isNew: boolean;
+  rooms: string[];
+  /** 认出来的页签名；没认出来为 null（不选就单独一个页签） */
+  tab: string | null;
+  how: TabHow;
+}
+
+/** 导入的人给一个房型选的页签：已有页签的名字、新页签的名字；空字符串为单独一个页签（页签名就是房型名） */
+export interface SpaceTabChoice {
+  key: string;
+  tab: string;
+}
+
 // ───────────────────────── 娱乐设备：预览与结果 ─────────────────────────
 
 export interface DevicePreviewRow {
@@ -404,7 +447,7 @@ export interface DeviceImportResult {
 /** 预览（POST /api/admin/spaces/import/preview）：按表头认出是哪一张，各回各的样子 */
 export type SpaceImportPreview =
   | { kind: 'ledger'; rooms: RoomTypePreview }
-  | { kind: 'rooms'; rooms: RoomTypePreview; zones: SpaceZoneGroup[]; notices: string[] }
+  | { kind: 'rooms'; rooms: RoomTypePreview; tabs: SpaceTabGroup[]; tabOptions: RoomTabOption[]; notices: string[] }
   | { kind: 'tables'; tables: TableImportPreview }
   | { kind: 'devices'; devices: DevicePreview };
 

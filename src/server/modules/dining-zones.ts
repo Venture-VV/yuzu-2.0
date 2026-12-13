@@ -44,13 +44,13 @@ export async function zonesAdmin(db: Db): Promise<DiningZonesAdmin> {
   const [zones, unlisted, rules] = await Promise.all([
     db<DiningZone[]>`
       SELECT z.id, z.name, z.sort_order, z.active, z.buffet,
-             (SELECT count(*) FROM dining_tables t WHERE t.store_id = z.store_id AND t.area = z.name)::int AS table_count,
+             (SELECT count(*) FROM dining_tables t WHERE t.store_id = z.store_id AND t.area = z.name AND t.deleted_at IS NULL)::int AS table_count,
              (SELECT count(DISTINCT s.table_id) FROM table_sessions s JOIN dining_tables t ON t.id = s.table_id
               WHERE t.store_id = z.store_id AND t.area = z.name AND s.status = 'open')::int AS open_count
       FROM dining_zones z WHERE z.store_id = ${store} ORDER BY z.sort_order, z.id`,
     db<{ area: string }[]>`
       SELECT DISTINCT t.area FROM dining_tables t
-      WHERE t.store_id = ${store} AND t.area <> '' AND NOT EXISTS (SELECT 1 FROM dining_zones z WHERE z.store_id = t.store_id AND z.name = t.area)
+      WHERE t.store_id = ${store} AND t.area <> '' AND t.deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM dining_zones z WHERE z.store_id = t.store_id AND z.name = t.area)
       ORDER BY t.area`,
     loadDiningRules(db),
   ]);
@@ -177,7 +177,8 @@ async function deleteZone(deps: Deps, id: number, ctx: OpContext) {
     const store = currentStoreId();
     const [cur] = await tx<{ name: string }[]>`SELECT name FROM dining_zones WHERE id = ${id} AND store_id = ${store}`;
     if (!cur) throw notFound('分区不存在，请刷新后再删');
-    const [n] = await tx<{ n: number }[]>`SELECT count(*)::int AS n FROM dining_tables WHERE store_id = ${store} AND area = ${cur.name}`;
+    // 删掉的桌（迁移 680）不算：后台看不到它们，挡着删分区说不清
+    const [n] = await tx<{ n: number }[]>`SELECT count(*)::int AS n FROM dining_tables WHERE store_id = ${store} AND area = ${cur.name} AND deleted_at IS NULL`;
     if (n!.n > 0) throw conflict('ZONE_HAS_TABLES', `分区「${cur.name}」里还有 ${n!.n} 张桌台（停用的也算），先把桌台挪到别的分区再删；不想用可以停用`);
     // 2026-12-11：有菜限定在这个分区能点的不能删（删了那几道菜就哪都能点了），先在菜品管理里改
     const dishes = await dishesLimitedToZone(tx, id);

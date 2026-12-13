@@ -1,6 +1,7 @@
 // 桌台批量导入（店主 2026-12-11，规则见 @shared/tables-import）：后台「餐饮 → 桌台」新建桌台旁边的「批量导入」。
 // 下载模板（门店给的《桌台列表导入表格》）→ 选 Excel 或 CSV → 预览（逐行核对，什么都不写）→ 导入（有一行不对整份不写）。
-// 没收到结果的：已经有、四样都一样的桌算「已有，不变」，原样再导一次同一份文件，建过的不会再建（不另记操作编号）。
+// 没收到结果的：已经有、三样都一样的桌算「已有，不变」，原样再导一次同一份文件，建过、改过的不会再写（不另记操作编号）。
+// 店主 2026-12-13（TZ14）：已有、不一样的照表改（原来报错、要在列表里改）；这里只「覆盖」，删掉表里没有的在「空间台账 → 导入」选「以新表为准」。
 
 import { useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
@@ -24,6 +25,8 @@ import { Badge, Button, Notice } from '../../components/ui';
 import { StatusChip } from '../dining/DishChips';
 
 const TEMPLATE_URL = '/api/admin/dining/tables/import/template';
+const ACTION_LABEL = { create: '新建', update: '照表改', unchanged: '已有，不变' } as const;
+const ACTION_TONE = { create: 'pine', update: 'yuzu', unchanged: 'neutral' } as const;
 
 export function TableImportDialog({ open, roomTypes, queryKey, onClose }: { open: boolean; roomTypes: TablesAdmin['roomTypes']; queryKey: readonly unknown[]; onClose: () => void }) {
   const qc = useQueryClient();
@@ -79,8 +82,8 @@ export function TableImportDialog({ open, roomTypes, queryKey, onClose }: { open
     }
   };
 
-  const nothing = !!preview && preview.createCount === 0;
-  const blocked = !preview ? '先预览' : preview.issues.length > 0 ? '有问题的行要先改好' : nothing ? '表里的桌都已经有了' : null;
+  const nothing = !!preview && preview.createCount + preview.updateCount === 0;
+  const blocked = !preview ? '先预览' : preview.issues.length > 0 ? '有问题的行要先改好' : nothing ? '表里的桌都已经有了、一样' : null;
 
   const apply = async () => {
     if (!file || !preview || blocked) return;
@@ -93,7 +96,7 @@ export function TableImportDialog({ open, roomTypes, queryKey, onClose }: { open
       void qc.invalidateQueries({ queryKey: ['dining'] });
       toast({
         tone: 'success',
-        title: `已导入 ${r.created} 张桌台`,
+        title: `桌台：新建 ${r.created} 张${r.updated ? `、照表改 ${r.updated} 张` : ''}`,
         body: [r.unchanged ? `${r.unchanged} 张已有、没变` : '', r.newZones.length ? `新加分区：${r.newZones.join('、')}` : ''].filter(Boolean).join('；') || undefined,
       });
       onClose();
@@ -139,7 +142,7 @@ export function TableImportDialog({ open, roomTypes, queryKey, onClose }: { open
             onClick={() => void apply()}
             data-testid="table-import-apply"
           >
-            导入{preview && !blocked ? ` ${preview.createCount} 张` : ''}
+            导入{preview && !blocked ? `（新建 ${preview.createCount}${preview.updateCount ? `、照表改 ${preview.updateCount}` : ''}）` : ''}
           </Button>
         </>
       }
@@ -149,7 +152,7 @@ export function TableImportDialog({ open, roomTypes, queryKey, onClose }: { open
           <li>
             列：{TABLE_IMPORT_COLUMNS.join('、')}。第一行是表头，下面一行一张桌，一次最多 {MAX_TABLE_IMPORT_ROWS} 张。
           </li>
-          <li>桌台号必填，最多 12 个字，不能和已有的桌、表里别的行重名。</li>
+          <li>桌台号必填，最多 12 个字，表里别的行不能重名；已有的桌照表改分区、座位、包房房型（停用的启用），表里没写的桌不动。</li>
           <li>桌台类型：包房写「包房房型」里的房型名{activeTypes.length ? `（现有：${activeTypes.join('、')}）` : '（还没有房型，先在上面「包房房型」里建）'}；不是包房写「散台」或空着。</li>
           <li>消费分区：写「餐饮设置 → 分区」里的分区名，空着为不分区；列表里没有的导入时自动加进去。</li>
           <li>标准用餐人数：就是座位数（1–99，开台时人数默认按它），空着按 {TABLE_IMPORT_DEFAULT_SEATS} 位。低消、服务费、排序导入后在列表里点「编辑」设。</li>
@@ -197,6 +200,11 @@ export function TableImportDialog({ open, roomTypes, queryKey, onClose }: { open
               <span>
                 新建 <b className="num">{preview.createCount}</b> 张
               </span>
+              {preview.updateCount > 0 && (
+                <span>
+                  照表改 <b className="num">{preview.updateCount}</b> 张
+                </span>
+              )}
               {preview.unchangedCount > 0 && <span className="text-ink-3">已有、没变 {preview.unchangedCount} 张</span>}
               {preview.newZones.length > 0 && <span className="text-ink-3">新加分区：{preview.newZones.join('、')}</span>}
               {preview.issues.length > 0 ? (
@@ -205,7 +213,7 @@ export function TableImportDialog({ open, roomTypes, queryKey, onClose }: { open
                 </StatusChip>
               ) : nothing ? (
                 <StatusChip tone="neutral" testId="table-import-state">
-                  表里的桌都已经有了
+                  表里的桌都已经有了、一样
                 </StatusChip>
               ) : (
                 <StatusChip tone="pine" icon={<CircleCheck />} testId="table-import-state">
@@ -228,12 +236,13 @@ export function TableImportDialog({ open, roomTypes, queryKey, onClose }: { open
                 {preview.rows.map((r) => (
                   <li key={r.row} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2">
                     <span className="num w-14 text-ink-3">第 {r.row} 行</span>
-                    <Badge tone={r.action === 'create' ? 'pine' : 'neutral'}>{r.action === 'create' ? '新建' : '已有，不变'}</Badge>
+                    <Badge tone={ACTION_TONE[r.action]}>{ACTION_LABEL[r.action]}</Badge>
                     <span className="num min-w-[72px] text-[14px] font-bold">{r.name}</span>
                     <span className="min-w-0 flex-1 text-ink-2">
                       {r.area || '不分区'}
                       {r.newZone ? '（新分区）' : ''} · {r.seats} 座 · {r.roomTypeName ? `包房 ${r.roomTypeName}` : '散台'}
                     </span>
+                    {r.changes.length > 0 && <span className="basis-full pl-[68px] text-[12px] text-ink-3">改：{r.changes.join('；')}</span>}
                   </li>
                 ))}
               </ul>
