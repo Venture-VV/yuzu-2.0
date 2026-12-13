@@ -42,7 +42,7 @@ description: 柚子 yuzu 的 skill 周检：给 .claude/skills/ 下全部 skill 
 
 对每个项目 skill，和有反馈、机器分低于 70 的原样副本，答 `docs/SKILLS.md` 第 4 节的四道题，每道写「过 / 不过 + 一句依据」（依据写 `文件:行号` 或命令输出）：
 
-- 「引用的文件后来改过」的：`git log -p --since=<skill 上次修改的时间> -- <文件>` 读那几次改动，对着 skill 的步骤核对。
+- 「引用的文件后来改过」的（次数是合并进 `main` 的次数，`docs/SKILLS.md` 第 4 节）：`s=$(git log --first-parent -1 --format=%H -- <skill 的 SKILL.md>)`，再 `git log -p --first-parent $s..origin/main -- <文件>` 读那几次合并的改动，对着 skill 的步骤核对。
 - skill 里写的秒级命令（`npm run lint`、`npm run check:*`、`node scripts/… --help`）实际跑一遍。
 
 按「硬条件不过 > 反馈 > 会让会话做错事的 > 机器分低」排，取前 3 个处理。
