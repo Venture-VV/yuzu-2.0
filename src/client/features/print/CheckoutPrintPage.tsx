@@ -1,8 +1,12 @@
+import { PaperCanvas } from '../print-design/PaperCanvas';
+import { rectangles } from '@shared/print-painter';
 import { useQuery } from '@tanstack/react-query';
 import { useParams } from 'react-router';
 import { CHECKOUT_METHOD_LABELS, COUPON_PLATFORM_LABELS, PERK_MARKS, perkOperatorsText, perksTotal, perkTitle, ticketTierLabel } from '@shared/checkout';
 import { minutesText } from '@shared/benefits';
-import type { CheckoutPrint } from '@shared/print';
+import { receiptPaid, type CheckoutPrint } from '@shared/print';
+import { useLocalPrint } from './localPrint';
+import { TouchillLogo } from './TouchillLabel';
 import { api, errorMessage } from '../../lib/api';
 import { QrCode } from '../../components/QrCode';
 import { useSession } from '../../lib/session';
@@ -31,13 +35,17 @@ export function CheckoutPrintPage() {
 function CheckoutSlip({ d }: { d: CheckoutPrint }) {
   const session = useSession();
   const tz = session.timezone;
+  const { touchill } = useLocalPrint();
+  const paid = receiptPaid(d);
   // 优惠与赠送（8.1.15）单独一栏、写明经办人；「收款」只列真收的钱与预付抵扣
   const perkPayments = new Set(d.perks.map((k) => k.paymentId));
   const tenders = d.payments.filter((p) => !perkPayments.has(p.id));
   const saved = perksTotal(d.perks);
-  return (
-    <div data-testid="print-checkout">
+  const native = (
+    <>
+      {touchill && <TouchillLogo />}
       <SlipHeader title="结账单" />
+      {touchill && <Rule double />}
       <Row left="单号" right={d.checkoutNo} />
       <Row left="营业日" right={d.businessDate} />
       <Row left="结账时间" right={stamp(d.createdAt, tz)} />
@@ -70,22 +78,46 @@ function CheckoutSlip({ d }: { d: CheckoutPrint }) {
             {b.ticketExtensionMinutes > 0 && ` · 会员浴票延迟 ${minutesText(b.ticketExtensionMinutes)}`}
           </p>
           <div className="mt-1 space-y-0.5">
+            {touchill && b.lines.length > 0 && (
+              <div className="grid grid-cols-[1fr_3em_6em] border-y border-black py-1 font-bold">
+                <span>品名</span>
+                <span className="text-center">数量</span>
+                <span className="text-right">金额（元）</span>
+              </div>
+            )}
             {b.lines.map((l, j) => (
               <div key={j}>
-                <Row
-                  left={
-                    <>
+                {touchill ? (
+                  <div className="grid grid-cols-[1fr_3em_6em] py-0.5 font-bold">
+                    <span className="break-all">
                       {l.name}
-                      {l.lineDiscount?.rule === 'group_package' && (l.lineDiscount.finalAmount === 0 ? '（套餐内）' : '（部分套餐内）')}
-                      {l.perks.length > 0 && (
-                        <span className="ml-1 font-bold" data-testid="print-line-perk">
-                          [{l.perks.map((k) => PERK_MARKS[k]).join('')}]
-                        </span>
-                      )}
-                    </>
-                  }
-                  right={yuan(l.amount)}
-                />
+                      {l.lineDiscount?.rule === 'group_package' ? (l.lineDiscount.finalAmount === 0 ? '（套餐内）' : '（部分套餐内）') : ''}
+                      {l.perks.length > 0 && <span data-testid="print-line-perk">[{l.perks.map((kind) => PERK_MARKS[kind]).join('')}]</span>}
+                    </span>
+                    <span className="text-center">{l.quantity}</span>
+                    <span className="text-right break-all">{yuan(l.lineDiscount?.finalAmount ?? l.amount)}</span>
+                  </div>
+                ) : (
+                  <Row
+                    left={
+                      <>
+                        {l.name}
+                        {l.lineDiscount?.rule === 'group_package' && (l.lineDiscount.finalAmount === 0 ? '（套餐内）' : '（部分套餐内）')}
+                        {l.perks.length > 0 && (
+                          <span className="ml-1 font-bold" data-testid="print-line-perk">
+                            [{l.perks.map((k) => PERK_MARKS[k]).join('')}]
+                          </span>
+                        )}
+                      </>
+                    }
+                    right={yuan(l.amount)}
+                  />
+                )}
+                {touchill && l.lineDiscount && (
+                  <p>
+                    原价 {yuan(l.amount)} · 实收 {yuan(l.lineDiscount.finalAmount)}
+                  </p>
+                )}
                 {l.technician && <p className="pl-3 text-[11px]">技师 {l.technician}</p>}
                 {l.quantity > 1 && (
                   <p className="pl-3 text-[11px]">
@@ -117,6 +149,12 @@ function CheckoutSlip({ d }: { d: CheckoutPrint }) {
           </div>
           <Row left="共优惠" right={yuan(saved)} strong />
           <Row left="优惠后应付" right={yuan(d.totalAmount - saved)} strong />
+        </div>
+      )}
+      {touchill && paid !== null && (
+        <div className="my-2 flex justify-between border-y-2 border-black py-2 text-[19px] font-bold">
+          <span>本次实付</span>
+          <span>{yuan(paid)}</span>
         </div>
       )}
       <p className="mt-1.5 font-bold">收款</p>
@@ -164,6 +202,12 @@ function CheckoutSlip({ d }: { d: CheckoutPrint }) {
       {d.note && <p className="mt-1 break-all">备注：{d.note}</p>}
       {d.status === 'completed' && d.remainingMates.length > 0 && <p className="mt-1">同行仍在店：{d.remainingMates.join('、')}（另行结账）</p>}
       <Rule />
+    </>
+  );
+  const design = touchill && d.design;
+  return (
+    <div data-testid="print-checkout">
+      {design && rectangles(design.layout, design.values).height < 12000 ? <PaperCanvas layout={design.layout} values={design.values} fallback={native} /> : native}
       <SignLine label="客人签字" />
       {/* 开票码（8.3.35 I20）：已结清、能开票的金额大于 0、后台填了对外地址才有；预打单不出 */}
       {d.invoiceQr && (

@@ -20,6 +20,7 @@ export const LABEL_PAPER_PRESETS: readonly LabelPaper[] = [
   { widthMm: 40, heightMm: 30 },
   { widthMm: 50, heightMm: 30 },
   { widthMm: 50, heightMm: 40 },
+  { widthMm: 50, heightMm: 70 },
   { widthMm: 58, heightMm: 40 },
   { widthMm: 60, heightMm: 40 },
   { widthMm: 70, heightMm: 50 },

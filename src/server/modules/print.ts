@@ -17,6 +17,7 @@ import { invoiceQrUrl, type CheckoutInvoiceQr } from '@shared/sales-invoices';
 import { guard } from '../auth/guard';
 import { readSnapshot, type Db } from '../db';
 import { buildCupLabels, cupLabelOptionsOf, labelSpecOf } from '../devices/cup-labels';
+import { publishedPrints } from './print-design';
 import { buildCheckoutSlip, buildRefundSlip, buildSettlementSlip, buildShiftSlip, type SlipMeta } from '../devices/slips';
 import { ctxOf, type Deps } from '../lib/context';
 import { conflict, forbidden, notFound, unprocessable } from '../lib/errors';
@@ -110,6 +111,7 @@ export async function checkoutForPrint(db: Db, id: number): Promise<CheckoutPrin
 
 /** 设备登记的打印设置（devices.options） */
 interface PrinterOptions {
+  touchill?: boolean;
   paperWidth?: 58 | 80;
   labelLanguage?: 'tspl' | 'escpos';
   labelWidthMm?: number;
@@ -171,6 +173,7 @@ async function renderDoc(deps: Deps, req: FastifyRequest, doc: PrintDoc, options
     production: config.instance === 'prod',
     timeZone: config.timezone,
     paperWidth,
+    touchill: options.touchill,
     issuedAt: new Date(),
     issuedBy: req.actor.displayName,
     businessDayStartHour: settings.businessDayStartHour,
@@ -182,6 +185,7 @@ async function renderDoc(deps: Deps, req: FastifyRequest, doc: PrintDoc, options
     case 'checkout': {
       need('frontdesk.read');
       const d = await readSnapshot(sql, (tx) => checkoutForPrint(tx, doc.id));
+      if (meta.touchill && paperWidth === 80) meta.layout = (await publishedPrints(sql, ['checkout'])).checkout;
       return { ref: String(doc.id), label: `结账单 ${d.checkoutNo}`, payload: buildCheckoutSlip(d, meta) };
     }
     case 'refund': {
@@ -219,7 +223,28 @@ export function registerPrintRoutes(app: FastifyInstance, deps: Deps) {
 
   app.get('/api/print/checkouts/:id', { preHandler: guard('frontdesk.read') }, async (req) => {
     const { id } = parse(idParam, req.params);
-    return readSnapshot(deps.sql, (tx) => checkoutForPrint(tx, id));
+    const d = await readSnapshot(deps.sql, (tx) => checkoutForPrint(tx, id));
+    const layout = (await publishedPrints(deps.sql, ['checkout'])).checkout;
+    if (layout) {
+      const values = {};
+      const { config } = deps;
+      buildCheckoutSlip(
+        d,
+        {
+          storeName: (await loadSettings(deps.sql)).storeName,
+          instanceLabel: INSTANCE_LABELS[config.instance],
+          production: config.instance === 'prod',
+          timeZone: config.timezone,
+          paperWidth: 80,
+          touchill: true,
+          issuedAt: new Date(),
+          issuedBy: req.actor.displayName,
+        },
+        values,
+      );
+      d.design = { layout, values };
+    }
+    return d;
   });
 
   app.get('/api/print/printers', { preHandler: guard('print.network') }, async (req) => listPrinters(deps.sql, parse(PrintersQuery, req.query).kind));

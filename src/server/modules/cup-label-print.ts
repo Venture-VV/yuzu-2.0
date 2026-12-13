@@ -156,7 +156,7 @@ interface PrinterRow {
   port: number | null;
   status: DeviceStatus;
   statusCode: DeviceErrorCode | null;
-  options: { labelLanguage?: 'tspl' | 'escpos'; labelWidthMm?: number; labelHeightMm?: number };
+  options: { touchill?: boolean; labelLanguage?: 'tspl' | 'escpos'; labelWidthMm?: number; labelHeightMm?: number };
   name: string;
 }
 

@@ -175,6 +175,7 @@ const DeviceFields = z.object({
   bridgeKey: optionalText(40).refine((v) => v === null || /^[a-z0-9][a-z0-9_-]{0,39}$/.test(v), '设备键用小写字母、数字、「_」「-」'),
   options: z
     .object({
+      touchill: z.boolean().optional(),
       paperWidth: z.union([z.literal(58), z.literal(80)]).optional(),
       labelLanguage: z.enum(['tspl', 'escpos']).optional(),
       labelWidthMm: z.number().int().min(10).max(120).optional(),
@@ -217,9 +218,14 @@ async function normalizeFields(db: Db, f: Fields, selfId: number | null) {
   }
   const options =
     f.kind === 'printer'
-      ? { paperWidth: f.options.paperWidth ?? 80 }
+      ? { ...(f.options.touchill ? { touchill: true } : {}), paperWidth: f.options.paperWidth ?? 80 }
       : f.kind === 'label_printer'
-        ? { labelLanguage: f.options.labelLanguage ?? 'tspl', labelWidthMm: f.options.labelWidthMm ?? 40, labelHeightMm: f.options.labelHeightMm ?? 30 }
+        ? {
+            ...(f.options.touchill ? { touchill: true } : {}),
+            labelLanguage: f.options.labelLanguage ?? 'tspl',
+            labelWidthMm: f.options.labelWidthMm ?? 40,
+            labelHeightMm: f.options.labelHeightMm ?? 30,
+          }
         : {};
   return { host, port, bridgeKey, hostDeviceId, options };
 }

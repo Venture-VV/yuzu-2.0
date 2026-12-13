@@ -85,6 +85,21 @@ export class EscPos {
     this.out.push(0x1c, 0x21, (w > 0 ? 0x04 : 0) | (h > 0 ? 0x08 : 0));
     return this;
   }
+  reverse(on: boolean) {
+    this.out.push(0x1d, 0x42, on ? 1 : 0);
+    return this;
+  }
+  feedDots(dots: number) {
+    this.out.push(0x1b, 0x4a, Math.min(255, Math.max(0, dots)));
+    return this;
+  }
+  bitmap(image: { width: number; height: number; bytes: Uint8Array }) {
+    const stride = image.width / 8;
+    if (!Number.isInteger(stride) || image.bytes.length !== stride * image.height) throw new Error('点阵尺寸不符');
+    this.out.push(0x1d, 0x76, 0x30, 0, stride & 255, stride >> 8, image.height & 255, image.height >> 8);
+    for (const value of image.bytes) this.out.push(value);
+    return this;
+  }
   bold(on: boolean) {
     this.out.push(0x1b, 0x45, on ? 1 : 0);
     return this;
@@ -275,7 +290,8 @@ export function decodePrintedText(buf: Buffer): string {
     }
     if (b === 0x1d) {
       const c = buf[i + 1];
-      if (c === 0x21) i += 2;
+      if (c === 0x76 && buf[i + 2] === 0x30 && i + 7 < buf.length) i += 7 + buf.readUInt16LE(i + 4) * buf.readUInt16LE(i + 6);
+      else if (c === 0x21 || c === 0x42) i += 2;
       else if (c === 0x56) i += buf[i + 2] === 0x41 || buf[i + 2] === 0x42 ? 3 : 2;
       else if (c === 0x28 && buf[i + 2] === 0x6b) i += 4 + (buf[i + 3] ?? 0) + (buf[i + 4] ?? 0) * 256;
       else i += 1;

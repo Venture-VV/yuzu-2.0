@@ -6,6 +6,10 @@
 // · TSPL 标签机（芯烨等）：每张 SIZE / GAP / CLS / TEXT / PRINT，打印机自己按标签走纸。
 // 两种都不切纸、不补走纸（devices.ts 发送时不给杯贴补 finishSlip）。
 
+import { labelType, cupFields } from '@shared/print-design';
+import { printRaster } from './print-raster';
+import { PRINT_PAYLOAD_MAX_BYTES } from '@shared/devices';
+import { touchillCup, cupDestination } from '@shared/touchill-print';
 import type { CupLabels } from '@shared/dining';
 import { pickupLabel } from '@shared/dining-meals';
 import { EscPos, encodeGb18030, textWidth } from './escpos';
@@ -22,6 +26,7 @@ const TSPL_MARGIN = 16;
 export const NEXT_LABEL = Buffer.from([0x1d, 0x0c]);
 
 export interface CupLabelPrintOptions {
+  touchill?: boolean;
   labelLanguage: 'tspl' | 'escpos';
   labelWidthMm: number;
   labelHeightMm: number;
@@ -34,9 +39,9 @@ export function labelSpecOf(o: { labelLanguage?: 'tspl' | 'escpos'; labelWidthMm
 }
 
 /** 按那台标签机登记的标签排杯贴的设置 */
-export function cupLabelOptionsOf(o: { labelLanguage?: 'tspl' | 'escpos'; labelWidthMm?: number; labelHeightMm?: number }, timeZone: string): CupLabelPrintOptions {
+export function cupLabelOptionsOf(o: { touchill?: boolean; labelLanguage?: 'tspl' | 'escpos'; labelWidthMm?: number; labelHeightMm?: number }, timeZone: string): CupLabelPrintOptions {
   const l = labelSpecOf(o);
-  return { labelLanguage: l.language, labelWidthMm: l.widthMm, labelHeightMm: l.heightMm, timeZone };
+  return { ...(o.touchill ? { touchill: true } : {}), labelLanguage: l.language, labelWidthMm: l.widthMm, labelHeightMm: l.heightMm, timeZone };
 }
 
 export interface CupLabelLine {
@@ -122,15 +127,48 @@ export function cupLabelLines(d: CupLabels, label: CupLabels['labels'][number], 
 }
 
 /** 整单杯贴的打印内容：一杯一张 */
+function brandedLabels(data: CupLabels, opts: CupLabelPrintOptions): Buffer | null {
+  const buffers: Buffer[] = [];
+  const command = (value: string) => buffers.push(Buffer.from(encodeGb18030(value + '\r\n')));
+  const type = labelType(opts.labelWidthMm, opts.labelHeightMm);
+  const custom = type && data.prints?.[type];
+  const fits = data.labels.length * (type === 'compact' ? 9728 : 27008) <= PRINT_PAYLOAD_MAX_BYTES;
+  for (const label of data.labels) {
+    const image = custom && fits ? printRaster(custom, cupFields(data, label, opts.timeZone, custom.type)) : null;
+    const layout = image ? { parts: [{ kind: 'image' as const, left: 0, top: 0, image }] } : touchillCup(data, label, { widthMm: opts.labelWidthMm, heightMm: opts.labelHeightMm }, opts.timeZone);
+    if (!layout) return null;
+    command(`SIZE ${opts.labelWidthMm} mm,${opts.labelHeightMm} mm`);
+    command('GAP 2 mm,0 mm');
+    command('DIRECTION 1');
+    command('CLS');
+    for (const part of layout.parts) {
+      const at = `${part.left},${part.top}`;
+      if (part.kind === 'image') {
+        const { width, height, bytes } = part.image;
+        buffers.push(Buffer.from(`BITMAP ${at},${width / 8},${height},0,`), Buffer.from(bytes.map((value) => value ^ 255)), Buffer.from('\r\n'));
+      } else if (part.kind === 'ink') command(`${part.reverse ? 'REVERSE' : 'BAR'} ${at},${part.width},${part.height}`);
+      else command(`TEXT ${at},"${part.number ? '2' : 'TSS24.BF2'}",0,${part.scale},${part.height / (part.number ? 20 : 24)},"${part.content}"`);
+    }
+    command('PRINT 1,1');
+  }
+  return Buffer.concat(buffers);
+}
+
 export function buildCupLabels(d: CupLabels, opts: CupLabelPrintOptions): Buffer {
   const grid = labelGrid(opts);
   if (opts.labelLanguage === 'tspl') {
-    const quote = (s: string) => s.replace(/"/g, "'");
+    if (opts.touchill) {
+      const branded = brandedLabels(d, opts);
+      if (branded && branded.length <= PRINT_PAYLOAD_MAX_BYTES) return branded;
+    }
+    const destination = opts.touchill ? cupDestination(d) : null;
+    const fallback = destination ? { ...d, pickupNo: null, where: destination.head } : d;
+    const quote = (s: string) => s.replace(/[\r\n\0]/g, ' ').replace(/"/g, "'");
     const parts: string[] = [];
     for (const label of d.labels) {
       parts.push(`SIZE ${opts.labelWidthMm} mm,${opts.labelHeightMm} mm`, 'GAP 2 mm,0 mm', 'DIRECTION 1', 'CLS');
       let y = TSPL_MARGIN;
-      for (const l of cupLabelLines(d, label, grid, opts.timeZone)) {
+      for (const l of cupLabelLines(fallback, label, grid, opts.timeZone)) {
         const h = l.tall ? 2 : 1;
         parts.push(`TEXT ${TSPL_MARGIN},${y},"TSS24.BF2",0,1,${h},"${quote(l.text)}"`);
         if (l.right) {
