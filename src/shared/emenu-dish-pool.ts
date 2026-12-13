@@ -8,7 +8,8 @@
 //     没按餐段卖、设了售卖时段的，看时段与电子菜单的哪几段（设置里的早中晚时间）有重叠。
 //   · 名称搜索：中文名、英文名、菜品管理里的名称都认，不分大小写；空格隔开的几个词都要有。
 
-import { EMENU_PERIODS, periodWindow, sortPeriods, type EmenuAdmin, type EmenuItemOption, type EmenuPeriod, type EmenuPeriodKey } from './emenu';
+import { EMENU_LAYOUT_INFO, EMENU_PERIODS, periodWindow, sortPeriods, type EmenuAdmin, type EmenuItemOption, type EmenuPageAdmin, type EmenuPeriod, type EmenuPeriodKey } from './emenu';
+import { cropsWithoutDish } from './emenu-crops';
 import { minutesOf, type DishWindow } from './dining-v8139';
 
 export interface EmenuPoolEntry {
@@ -123,4 +124,29 @@ export function emenuDishPool(data: Pick<EmenuAdmin, 'dishes' | 'items' | 'rules
 export function searchDishPool(pool: readonly EmenuPoolEntry[], q: string, scope: EmenuPoolScope): EmenuPoolEntry[] {
   const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
   return pool.filter((e) => (scope === 'all' || e.inPeriod) && words.every((w) => e.haystack.includes(w)));
+}
+
+/** 一页里第 slot 个位置换成 dishId（null 为空着）：末尾空着的去掉；原来那道菜的图片裁切不要了（店主 2026-12-11） */
+export function withDishAt(page: EmenuPageAdmin, slot: number, dishId: number | null): EmenuPageAdmin {
+  const slots = Array.from({ length: EMENU_LAYOUT_INFO[page.layout].slots }, (_, i) => page.dishIds[i] ?? null);
+  slots[slot] = dishId;
+  while (slots.length && slots.at(-1) === null) slots.pop();
+  return { ...page, dishIds: slots, crops: cropsWithoutDish(page.layout, page.crops, slot) };
+}
+
+/** 选了「还没配图文」的菜、等服务端建图文时记下的：哪个分类第几页第几个位置，点的时候那一页（同一个对象） */
+export interface PendingSlot {
+  categoryId: number;
+  page: number;
+  slot: number;
+  snapshot: EmenuPageAdmin;
+}
+
+/**
+ * 图文建好以后放进那个位置：按「现在」的草稿放，等的时候别的页、别的分类上的改动都留着（PR #514 审查 P1）。
+ * 那一页等的时候被挪了、删了或改过（不再是点的时候那个对象），或者已经换了分类：不放，返回 null，页面叫人再选一次
+ */
+export function placePendingDish<D extends { id: number; pages: EmenuPageAdmin[] }>(draft: D | null, at: PendingSlot, dishId: number): D | null {
+  if (!draft || draft.id !== at.categoryId || draft.pages[at.page] !== at.snapshot) return null;
+  return { ...draft, pages: draft.pages.map((p, i) => (i === at.page ? withDishAt(p, at.slot, dishId) : p)) };
 }

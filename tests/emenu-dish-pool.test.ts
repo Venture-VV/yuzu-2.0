@@ -1,7 +1,9 @@
 // 「分类与版面」选菜的下拉（店主 2026-12-13《品牌部菜单需求》，docs/EMENU_DISH_POOL_1213.md）：菜池、餐段过滤、名称搜索（纯函数，不要数据库）。
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_EMENU_PERIODS, DEFAULT_EMENU_RULES, type EmenuAdmin, type EmenuDishAdmin, type EmenuItemOption } from '../src/shared/emenu';
-import { categoryPeriodFilter, emenuDishPool, itemEmenuPeriods, searchDishPool } from '../src/shared/emenu-dish-pool';
+import { cropSlots } from '../src/shared/emenu-crops';
+import { categoryPeriodFilter, emenuDishPool, itemEmenuPeriods, placePendingDish, searchDishPool, withDishAt } from '../src/shared/emenu-dish-pool';
+import type { EmenuPageAdmin } from '../src/shared/emenu';
 
 const periods = DEFAULT_EMENU_PERIODS.map((p) => ({ ...p })); // 早 06:00、午 11:00、晚 17:00（到第二天 06:00）
 
@@ -122,5 +124,45 @@ describe('菜池', () => {
     expect(searchDishPool(pool, '  砂锅   大份 ', 'all').map((e) => e.key)).toEqual(['d10']);
     expect(searchDishPool(pool, '砂锅 普洱', 'all')).toEqual([]);
     expect(searchDishPool(pool, '班尼迪', 'all').map((e) => e.key)).toEqual(['i3']);
+  });
+});
+
+// 选了「还没配图文」的菜要等服务端建图文：建好以后按「现在」的草稿放（PR #514 审查 P1：原来按点的时候那一份放，等的时候在别处的改动被盖掉）
+describe('建好图文以后放进位置：按现在的草稿放', () => {
+  const crop = { x: 0.5, y: 0.5, zoom: 1.5 };
+  const [first, second] = cropSlots('duo_row').map((x) => ({ key: x.key, dish: x.dish }));
+  const page = (o: Partial<EmenuPageAdmin> = {}): EmenuPageAdmin => ({ layout: 'duo_row', title: '', titleEn: '', dishIds: [], crops: {}, ...o });
+
+  it('换一个位置的菜：末尾空着的去掉，原来那道菜的裁切不要了、别的位置的留着', () => {
+    expect(first?.dish).toBe(0);
+    expect(second?.dish).toBe(1);
+    const p = page({ dishIds: [5, 6], crops: { [first!.key]: crop, [second!.key]: crop } });
+    expect(withDishAt(p, 0, 9)).toMatchObject({ dishIds: [9, 6], crops: { [second!.key]: crop } });
+    expect(withDishAt(p, 1, null)).toMatchObject({ dishIds: [5], crops: { [first!.key]: crop } });
+    expect(withDishAt(page(), 1, 7).dishIds).toEqual([null, 7]);
+  });
+
+  it('等的时候别的页改了、加了页：照现在的草稿放，别的改动都留着', () => {
+    const target = page({ dishIds: [5] });
+    const other = page({ title: '原来' });
+    const at = { categoryId: 1, page: 0, slot: 1, snapshot: target };
+    // 等的时候：第 2 页改了小标题，又加了一页
+    const now = { id: 1, version: 3, pages: [target, { ...other, title: '等的时候改的' }, page({ layout: 'cover' })] };
+    const placed = placePendingDish(now, at, 42);
+    expect(placed?.pages.map((p) => p.title)).toEqual(['', '等的时候改的', '']);
+    expect(placed?.pages).toHaveLength(3);
+    expect(placed?.pages[0]?.dishIds).toEqual([5, 42]);
+    expect(placed?.version).toBe(3);
+  });
+
+  it('那一页等的时候被挪走、删掉、改过，或者已经换了分类：不放', () => {
+    const target = page({ dishIds: [5] });
+    const other = page({ dishIds: [5] });
+    const at = { categoryId: 1, page: 0, slot: 1, snapshot: target };
+    expect(placePendingDish({ id: 1, pages: [other, target] }, at, 42)).toBeNull(); // 挪到第 2 页，第 1 页恰好长得一样也不放
+    expect(placePendingDish({ id: 1, pages: [] }, at, 42)).toBeNull(); // 删了
+    expect(placePendingDish({ id: 1, pages: [{ ...target, dishIds: [5, 8] }] }, at, 42)).toBeNull(); // 这个位置等的时候已经选了别的
+    expect(placePendingDish({ id: 2, pages: [target] }, at, 42)).toBeNull(); // 换了分类
+    expect(placePendingDish(null, at, 42)).toBeNull();
   });
 });

@@ -47,8 +47,8 @@ export function DishSlotPicker({
   /** 这一页所在分类的餐段（「午餐、晚餐」）；null 为全天、不筛 */
   periodText: string | null;
   onChange: (dishId: number | null) => void;
-  /** 选了还没配图文的菜：建好图文返回那道菜的编号；没建成抛错（页面上写原因） */
-  onPickItem: (itemId: number) => Promise<number>;
+  /** 选了还没配图文的菜：建好图文并放进这个位置；没建成抛错（页面上写原因） */
+  onPickItem: (itemId: number) => Promise<void>;
 }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
@@ -146,7 +146,8 @@ export function DishSlotPicker({
     setBusy(e.key);
     setError(null);
     try {
-      onChange(await onPickItem(e.id));
+      // 建好以后由版面那边按「现在」的草稿放进这个位置（等的时候别处的改动不被盖掉）
+      await onPickItem(e.id);
       close();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));

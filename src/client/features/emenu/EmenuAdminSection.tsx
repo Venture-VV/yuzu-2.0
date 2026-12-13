@@ -55,7 +55,7 @@ import {
   type EmenuRules,
 } from '@shared/emenu';
 import { formatYuan } from '@shared/money';
-import { categoryPeriodFilter, emenuDishPool, type EmenuPoolEntry } from '@shared/emenu-dish-pool';
+import { categoryPeriodFilter, emenuDishPool, placePendingDish, withDishAt, type EmenuPoolEntry, type PendingSlot } from '@shared/emenu-dish-pool';
 import { api, ApiError, errorMessage, UncertainError } from '../../lib/api';
 import { qk } from '../../lib/queries';
 import { cn, downloadUrl, formatDateTime } from '../../lib/utils';
@@ -65,7 +65,7 @@ import { useToast } from '../../components/Toast';
 import { Badge, Button, Card, Field, Input, Notice, PendingBadge, SectionTitle, Segmented, Select, Skeleton, Textarea } from '../../components/ui';
 import { AdminPage } from '../admin/AdminShell';
 import { BrandFontNotice } from './BrandFontNotice';
-import { cropsWithoutDish, hasCrops, type EmenuCrop } from '@shared/emenu-crops';
+import { hasCrops, type EmenuCrop } from '@shared/emenu-crops';
 import { PagePreview, PreviewLang } from './adminPreview';
 import { PageCropPanel, startCrop } from './pageCrop';
 import { PagePreviewDialog } from './pagePreviewDialog';
@@ -360,6 +360,9 @@ function PagesTab({ data, apply }: { data: EmenuAdmin; apply: Apply }) {
   );
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [draft, setDraft] = useState<PagesDraft | null>(null);
+  // 等服务端建图文时按「现在」的草稿判断放不放（pickItem）
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
   const [editing, setEditing] = useState<EmenuCategoryAdmin | 'new' | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -395,14 +398,19 @@ function PagesTab({ data, apply }: { data: EmenuAdmin; apply: Apply }) {
   const filter = categoryPeriodFilter(catPeriods ?? []);
   const periodText = filter ? filter.map((k) => data.rules.periods.find((p) => p.key === k)?.name ?? k).join('、') : null;
   /**
-   * 选了菜品管理上架、还没配图文的菜：照菜品管理建一道图文，返回它的编号（服务端按价目项目认：再点一次拿回同一道，不会建两份）。
+   * 选了菜品管理上架、还没配图文的菜：照菜品管理建一道图文（服务端按价目项目认：再点一次拿回同一道，不会建两份），再放进点的那个位置。
+   * 放的时候按「现在」的草稿放，等的时候在别处的改动都留着；那一页等的时候被挪、删、改过就不放，提示再选一次（PR #514 审查 P1）。
    * 没收到结果的照原样再点一次就行，提示里写清楚
    */
-  const pickItem = async (itemId: number): Promise<number> => {
+  const pickItem = async (itemId: number, at: PendingSlot): Promise<void> => {
     try {
       const next = await api.post<EmenuAdmin & { dishId: number; created: boolean }>('/api/admin/emenu/dishes/from-item', { itemId });
       apply(next);
-      return next.dishId;
+      if (placePendingDish(draftRef.current, at, next.dishId)) setDraft((d) => placePendingDish(d, at, next.dishId) ?? d);
+      else {
+        const name = next.dishes.find((d) => d.id === next.dishId)?.name ?? '这道菜';
+        toast({ tone: 'info', title: `「${name}」的图文已经建好，但这一页在等的时候改过，没有放进去`, body: '再点一次那个位置选它（现在列表里就有）。' });
+      }
     } catch (e) {
       if (e instanceof UncertainError) throw new Error(`${errorMessage(e)}：再点一次这道菜（同一道菜不会建两份）`);
       throw new Error(errorMessage(e));
@@ -574,7 +582,7 @@ function PagesTab({ data, apply }: { data: EmenuAdmin; apply: Apply }) {
                   dirty={dirty}
                   pool={pool}
                   periodText={periodText}
-                  onPickItem={pickItem}
+                  onPickItem={(itemId, at) => pickItem(itemId, { categoryId: cat.id, page: i, ...at })}
                 />
               ))}
             </PreviewLang.Provider>
@@ -653,16 +661,15 @@ function PageCard({
   pool: EmenuPoolEntry[];
   /** 这个分类的餐段（「午餐、晚餐」）；null 为全天 */
   periodText: string | null;
-  onPickItem: (itemId: number) => Promise<number>;
+  /** 选了还没配图文的菜：建好图文再放进第 slot 个位置（snapshot 是点的时候这一页） */
+  onPickItem: (itemId: number, at: { slot: number; snapshot: EmenuPageAdmin }) => Promise<void>;
 }) {
   const info = EMENU_LAYOUT_INFO[page.layout];
   const slots = Array.from({ length: info.slots }, (_, i) => page.dishIds[i] ?? null);
+  // 换了这个位置的菜：原来那道菜的图片的裁切不要了（店主 2026-12-11，withDishAt）
   const setSlot = (i: number, dishId: number | null) => {
-    const next = [...slots];
-    next[i] = dishId;
-    while (next.length && next.at(-1) === null) next.pop();
-    // 换了这个位置的菜：原来那道菜的图片的裁切不要了（店主 2026-12-11）
-    onChange({ dishIds: next, crops: cropsWithoutDish(page.layout, page.crops, i) });
+    const next = withDishAt(page, i, dishId);
+    onChange({ dishIds: next.dishIds, crops: next.crops });
   };
   // 点图片裁切（店主 2026-12-11）：正在裁哪个位置、裁成什么样（还没保存；预览跟着变）
   const [crop, setCrop] = useState<{ slot: string; value: EmenuCrop } | null>(null);
@@ -774,7 +781,7 @@ function PageCard({
                   pool={pool}
                   periodText={periodText}
                   onChange={(id) => setSlot(i, id)}
-                  onPickItem={onPickItem}
+                  onPickItem={(itemId) => onPickItem(itemId, { slot: i, snapshot: page })}
                 />
               </div>
             ))}
