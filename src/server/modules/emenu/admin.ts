@@ -15,6 +15,8 @@ import { z } from 'zod';
 import { readPublishedStudio } from '../studio/published';
 import { cleanCrops, CropSchema, cropsWithoutDish, hasCrops, type EmenuCrops } from '@shared/emenu-crops';
 import { defaultTier, type TierPrice } from '@shared/catalog';
+import type { DishWindow } from '@shared/dining-v8139';
+import { isSalePeriod, normalizeSalePeriods } from '@shared/menu-rules';
 import {
   DEFAULT_EMENU_RULES,
   emenuNoteWorstCase,
@@ -139,13 +141,23 @@ async function loadDishes(db: Db, categories: EmenuCategoryAdmin[]): Promise<Eme
 
 /** 能放进电子菜单的价目项目：在售、挂在启用的出品档口上、不需要技师（与点单页的菜单同一个范围） */
 async function loadItemOptions(db: Db): Promise<EmenuItemOption[]> {
-  const rows = await db<{ id: number; name: string; category: string; prices: TierPrice[]; stationName: string; dishId: number | null }[]>`
+  const rows = await db<
+    { id: number; name: string; category: string; prices: TierPrice[]; stationName: string; dishId: number | null; salePeriods: string[] | null; saleWindows: DishWindow[] | null }[]
+  >`
     SELECT i.id, i.name, i.category, s.name AS station_name, ${pricesColumn(db)} AS prices,
-           (SELECT sp.dish_id FROM emenu_dish_specs sp WHERE sp.item_id = i.id) AS dish_id
+           (SELECT sp.dish_id FROM emenu_dish_specs sp WHERE sp.item_id = i.id) AS dish_id, i.sale_periods, i.sale_windows
     FROM service_items i JOIN kitchen_stations s ON s.id = i.station_id AND s.active
     WHERE i.active AND NOT i.technician_required ORDER BY i.dish_sort NULLS LAST, s.sort_order, s.id, i.sort_order, i.id`;
   // 8.1.17（BW10）：照菜品表里排的先后（从价目表生成初稿也是这个顺序）
-  return rows.map(({ prices, ...r }) => ({ ...r, id: Number(r.id), dishId: r.dishId === null ? null : Number(r.dishId), price: defaultPrice(prices) }));
+  return rows.map(({ prices, salePeriods, saleWindows, ...r }) => ({
+    ...r,
+    id: Number(r.id),
+    dishId: r.dishId === null ? null : Number(r.dishId),
+    price: defaultPrice(prices),
+    // 店主 2026-12-13：选菜按餐段筛用（与菜品管理读法一样：不认识的餐段丢掉，空的算没按餐段卖）
+    salePeriods: normalizeSalePeriods((salePeriods ?? []).filter(isSalePeriod)),
+    saleWindows: saleWindows ?? [],
+  }));
 }
 
 /** 现在发布的版面里的卡片模板、菜的几种样子（8.1.2）与单独改过的页（8.4.x）：后台的版面预览照它画 */
@@ -506,6 +518,56 @@ export async function createEmenuDish(deps: Deps, raw: unknown, ctx: OpContext):
     throw await dishError(deps.sql, error, d, null);
   }
   return emenuAdmin(deps.sql);
+}
+
+const FromItemInput = z.object({ itemId: z.number('请选择菜品').int().positive('请选择菜品') });
+
+/**
+ * 从菜品管理上架的菜建一道菜品图文（店主 2026-12-13《品牌部菜单需求》，docs/EMENU_DISH_POOL_1213.md 第 3 节）：
+ * 「分类与版面」里选菜的下拉也列菜品管理里上架了、还没配图文的菜，选它时走这里——名称照菜品管理，英文名、单位、图照菜品管理自己的
+ * （与「从价目表生成初稿」一样），一个规格。
+ *
+ * 不带操作编号：价目项目就是天然的编号——这个项目已经在某道菜里（刚才那次其实成了、或别人刚建过）直接返回那道菜，
+ * 重提多少次都是同一道，不会多建；那道菜在「菜品图文」里停用了的拒绝（要先在那里改回上架）。
+ * 加锁（docs/LOCKING.md 第 6 节）：「生成初稿」咨询锁（与生成初稿、按价目表覆盖、删菜串行，不会两边各给同一个项目建一道菜）→
+ * 锁住以后再读这个项目在不在售、在不在别的菜里（价目项目只读、不加锁，与菜品图文的新建一样）→ 新建菜与规格（唯一索引兜底）。
+ */
+export async function createEmenuDishFromItem(deps: Deps, raw: unknown, ctx: OpContext): Promise<EmenuAdmin & { dishId: number; created: boolean }> {
+  const { itemId } = parse(FromItemInput, raw);
+  const made = await deps.sql.begin(async (tx) => {
+    await setTxTimeouts(tx);
+    await tx`SELECT pg_advisory_xact_lock(hashtext('emenu_draft'))`;
+    const [item] = await tx<
+      { name: string; onShelf: boolean; dishNameEn: string; dishUnit: string; dishImageId: number | null; dishId: number | null; dishName: string | null; dishActive: boolean | null }[]
+    >`
+      SELECT i.name, (i.active AND NOT i.technician_required AND s.id IS NOT NULL) AS on_shelf, i.dish_name_en, i.dish_unit, i.dish_image_id,
+             d.id AS dish_id, d.name AS dish_name, d.active AS dish_active
+      FROM service_items i LEFT JOIN kitchen_stations s ON s.id = i.station_id AND s.active
+      LEFT JOIN emenu_dish_specs sp ON sp.item_id = i.id LEFT JOIN emenu_dishes d ON d.id = sp.dish_id
+      WHERE i.id = ${itemId}`;
+    if (!item) throw notFound('这道菜在菜品管理里找不到了，请重新载入');
+    if (item.dishId !== null) {
+      if (!item.dishActive) throw conflict('EMENU_DISH_INACTIVE', `「${item.name}」在「菜品图文」里是「${item.dishName}」，已经停用：先在「菜品图文」里改成上架再选`);
+      return { dishId: Number(item.dishId), created: false };
+    }
+    if (!item.onShelf) throw unprocessable('ITEM_NOT_ON_SHELF', `「${item.name}」在「餐饮 → 菜品管理」里还没上架（或没挂启用的出品档口），先去那里上架再选`);
+    const name = item.name.trim().slice(0, 32);
+    const [row] = await tx<{ id: number }[]>`
+      INSERT INTO emenu_dishes (name, name_en, unit, image_id, created_by, updated_by)
+      VALUES (${name}, ${(item.dishNameEn ?? '').trim().slice(0, 80)}, ${(item.dishUnit ?? '').trim().slice(0, 4) || '份'}, ${item.dishImageId}, ${ctx.actor.id}, ${ctx.actor.id})
+      RETURNING id`;
+    await tx`INSERT INTO emenu_dish_specs (dish_id, item_id) VALUES (${row!.id}, ${itemId})`;
+    await writeAudit(tx, {
+      staffId: ctx.actor.id,
+      action: 'emenu_saved',
+      targetType: 'emenu_dish',
+      targetId: row!.id,
+      detail: { summary: `从菜品管理上架的菜建电子菜单菜品「${name}」`, itemId },
+      ip: ctx.ip,
+    });
+    return { dishId: Number(row!.id), created: true };
+  });
+  return { ...(await emenuAdmin(deps.sql)), ...made };
 }
 
 export async function updateEmenuDish(deps: Deps, id: number, raw: unknown, ctx: OpContext): Promise<EmenuAdmin> {

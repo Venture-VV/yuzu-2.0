@@ -12,8 +12,8 @@
 
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
-import { posix, resolve } from 'node:path';
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, isAbsolute, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ciVerdict } from './merge-pr.mjs';
 
@@ -190,7 +190,14 @@ export function defaultDeps(cwd = ROOT) {
     const p = resolve(cwd, rel);
     return existsSync(p) ? readFileSync(p, 'utf8') : null;
   };
-  return { git, tryGit, gh, ghAll, read, nowSec: () => Math.floor(Date.now() / 1000), nodeVersion: process.version };
+  /** 推送钩子用：按绝对路径读写（钩子在 .git 里，不在工作区） */
+  const readAbs = (abs) => (existsSync(abs) ? readFileSync(abs, 'utf8') : null);
+  const writeHook = (abs, content) => {
+    mkdirSync(dirname(abs), { recursive: true });
+    writeFileSync(abs, content, { mode: 0o755 });
+    chmodSync(abs, 0o755);
+  };
+  return { git, tryGit, gh, ghAll, read, readAbs, writeHook, nowSec: () => Math.floor(Date.now() / 1000), nodeVersion: process.version };
 }
 
 /** 各项检查的名字（顺序就是打印的顺序） */
@@ -203,8 +210,95 @@ export const CHECKS = {
   openPrs: '进化线开着的 PR',
   quota: '额度',
   pause: '暂停',
+  hook: '推送钩子',
 };
 export const BEFORE_PUSH_CHECKS = ['code', 'rules', 'migrations'];
+
+// ───────────────────────── 推送钩子（E19） ─────────────────────────
+// 来由：F3 会话把复检写成 `preflight | tail && git push`，管道吞了退出码照推了（#441 12-13）。
+// 所以推送前复检不靠自觉：开发会话开工时（--mode dev）在本地仓库装 git pre-push 钩子，推到 claude/* 时自动跑 --before-push，不过就拒绝推送。
+// 钩子不进仓库（.git/hooks 里）；别的线（gemini/*、codex/bugfix/*）与 CI 不受影响。
+
+/** 钩子第二行的标记：有它才是我们装的，可以按版本更新；没有它就是别人的钩子，不覆盖 */
+export const HOOK_MARK = '# yuzu-evolve-pre-push';
+export const HOOK_VERSION = 1;
+/** 别人的钩子改成这个名字，我们的钩子先原样跑它（串联） */
+export const HOOK_LOCAL = 'pre-push.local';
+
+/** pre-push 钩子的内容（POSIX sh） */
+export function prePushHookScript() {
+  return `#!/bin/sh
+${HOOK_MARK} v${HOOK_VERSION}
+# 由 npm run evolve:preflight -- --mode dev 安装（docs/EVOLUTION.md 第 3 节第 4 道闸，台账 #441 E19）。不进仓库，别手改：重跑开工检查会按版本更新。
+# 推到 claude/* 分支时自动跑推送前复检（--before-push），不过就拒绝推送。别的分支名、删分支不查。
+input=$(cat)
+hooks=$(dirname "$0")
+if [ -x "$hooks/${HOOK_LOCAL}" ]; then
+  printf '%s\n' "$input" | "$hooks/${HOOK_LOCAL}" "$@" || exit $?
+fi
+check=
+head=$(git rev-parse HEAD) || exit 1
+while read -r local_ref local_sha remote_ref remote_sha; do
+  case "$remote_ref" in refs/heads/claude/*) ;; *) continue ;; esac
+  case "$local_sha" in *[!0]*) ;; *) continue ;; esac
+  if [ "$local_sha" != "$head" ]; then
+    echo "✗ 推送被拦下：推到 $remote_ref 的提交 $(printf %.7s "$local_sha") 不是当前 HEAD $(printf %.7s "$head")。推送前复检只核对当前分支：先 git switch 到要推的分支，再 git push。" >&2
+    exit 1
+  fi
+  check=1
+done <<EOF_PUSH
+$input
+EOF_PUSH
+[ -n "$check" ] || exit 0
+top=$(git rev-parse --show-toplevel) || exit 1
+script="$top/scripts/evolve-preflight.mjs"
+if [ ! -f "$script" ]; then
+  echo "✗ 推送被拦下：这个分支上没有 scripts/evolve-preflight.mjs（分支太旧）。修法：git fetch origin main && git merge origin/main，再 git push。" >&2
+  exit 1
+fi
+echo "推送前复检（pre-push 钩子，台账 #441 E19）……" >&2
+node "$script" --before-push </dev/null >&2
+status=$?
+if [ "$status" -ne 0 ]; then
+  echo "✗ 推送被拦下：推送前复检没过（退出码 $status）。照上面每一项 ✗ 的修法处理，再 git push；不要用 --no-verify 绕过。" >&2
+  exit 1
+fi
+exit 0
+`;
+}
+
+/**
+ * 装 pre-push 钩子：没有就装；是我们装的、版本不同就更新；一样就不动；别人的钩子不覆盖（报出来，给串联的修法）。
+ * deps 要 tryGit、readAbs、writeHook。返回 { status: 'installed'|'updated'|'already'|'foreign'|'error', path, detail }。
+ */
+export function installPrePushHook(deps) {
+  const r = deps.tryGit(['rev-parse', '--path-format=absolute', '--git-path', 'hooks/pre-push']);
+  const path = r.ok ? r.out.trim() : '';
+  if (!r.ok || !isAbsolute(path) || posix.basename(path.replace(/\\/g, '/')) !== 'pre-push') return { status: 'error', path: null, detail: `找不到钩子目录：${(r.err ?? path).split('\n')[0]}` };
+  if (!deps.readAbs || !deps.writeHook) return { status: 'error', path, detail: '装不了钩子：deps 里没有 readAbs / writeHook' };
+  const want = prePushHookScript();
+  const have = deps.readAbs(path);
+  if (have === want) return { status: 'already', path, detail: `已装（v${HOOK_VERSION}）：推到 claude/* 时自动跑推送前复检，不过就拒绝推送` };
+  if (have !== null && !have.includes(HOOK_MARK)) {
+    const local = posix.join(posix.dirname(path.replace(/\\/g, '/')), HOOK_LOCAL);
+    return {
+      status: 'foreign',
+      path,
+      detail: `${path} 已有别的 pre-push 钩子，没覆盖。修法：mv '${path}' '${local}' 后重跑开工检查——新钩子会先原样跑它，再跑推送前复检`,
+    };
+  }
+  try {
+    deps.writeHook(path, want);
+  } catch (e) {
+    return { status: 'error', path, detail: `写不进 ${path}：${String(e.message).split('\n')[0]}` };
+  }
+  return {
+    status: have === null ? 'installed' : 'updated',
+    path,
+    detail: `${have === null ? '装好' : '更新到'} v${HOOK_VERSION}（${path}）：推到 claude/* 时自动跑推送前复检，不过就拒绝推送`,
+  };
+}
+
 /** 落后 main 的规则文件怎么修（开工检查与 CI 的「规则新鲜（进化线）」共用这一句） */
 export const RULES_FIX = '修法：git fetch origin main && git merge origin/main（推过的分支不改写历史），读完这几份再推送';
 
@@ -451,6 +545,13 @@ export function runPreflight(opts, deps = defaultDeps()) {
         add('pause', 'fail', `读不到台账 #${LEDGER_ISSUE}：${String(e.message).split('\n')[0]}`);
       }
     }
+  }
+
+  // ── 推送钩子（只在开发会话装；--before-push、--only 不碰） ──
+  if (wanted.includes('hook') && mode === 'dev') {
+    const h = installPrePushHook(deps);
+    res.hook = h;
+    add('hook', ['installed', 'updated', 'already'].includes(h.status) ? 'ok' : 'fail', h.detail);
   }
 
   const order = Object.keys(CHECKS);
