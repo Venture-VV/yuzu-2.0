@@ -12,6 +12,9 @@
  *   · CX34 限时外出到点不自动解锁：每分钟的任务通知值班经理一次；AW9 起和浴票超时一样标红、写清原因（parts.tsx，原来变橙）；
  *   · CX35 锁的时候问手牌放在哪（保管位置），锁完打一张保管条（/print/away/…）；
  *   · CX37 超时提醒按浴票：值班经理（前台更正）能「取消本次提醒」，写原因，下一张浴票开始时照旧提醒。
+ *   · 外出改版第三版（店主 2026-12-13 AW12–AW16，docs/CASHIER_REVAMP.md 第 18 节）：锁着牌外出、满一张浴票没回来的标红「外出满 24 小时 · 待处理」，
+ *     左栏那一行人手三选一——锁单（有结账权限的；锁单就算处理了这一张，门票照常计时，下一张浴票再提醒）、结单（打开手牌直接进收款）、
+ *     取消提醒（值班经理写原因，同 CX37）。
  * 状态在这里（左栏外出开没开、外出记录看哪一天、取消提醒的「结果待确认」）；CashierDeskPage 只接线。
  */
 import { useEffect, useState } from 'react';
@@ -187,6 +190,15 @@ export async function offerAwaySlip(askFor: AskFor, toast: ReturnType<typeof use
   if (r === 'print' && !openAwaySlip(visitIds)) toast({ tone: 'error', title: '打印窗口被浏览器拦下了', body: '请在地址栏右侧允许本站弹出窗口' });
 }
 
+/** 外出满一张浴票、这一张还没处理（AW12）：满几小时、第几张；不满 24 小时或这一张处理过（取消提醒、外出时锁单）为 null */
+export function awayTicketDue(r: { checkedInAt: string; overtimeDismissedHours?: number }, now: number) {
+  const over = overstayOf(stayMinutes(r.checkedInAt, now), r.overtimeDismissedHours);
+  return over && !over.dismissed ? over : null;
+}
+
+/** 外出满一张浴票没处理的说法（AW12）：「外出满 24 小时 · 待处理」 */
+export const awayTicketLabel = (hours: number) => `外出满 ${hours} 小时 · 待处理`;
+
 /** 一位外出的客人有没有超时（按钮变红）：限时的到点了（CX34），或到了新的一张浴票、这一张的提醒没取消（CX37） */
 export function awayOverdue(v: { checkedInAt: string; awayLockUntil?: string | null; overtimeDismissedHours?: number }, now: number): boolean {
   if (awayDueMinutes(v.awayLockUntil ?? null, now) !== null) return true;
@@ -199,8 +211,8 @@ export function awayOverdue(v: { checkedInAt: string; awayLockUntil?: string | n
  */
 export function awayAlerts(r: Pick<AwayListItem, 'lockUntil' | 'dueNotifiedAt' | 'checkedInAt' | 'overtimeDismissedHours'>, now: number): string[] {
   const due = awayDueMinutes(r.lockUntil, now);
-  const over = overstayOf(stayMinutes(r.checkedInAt, now), r.overtimeDismissedHours);
-  return [...(due !== null ? [`外出到点 ${due} 分钟${r.dueNotifiedAt ? '，已通知值班经理' : ''}`] : []), ...(over && !over.dismissed ? [over.label] : [])];
+  const over = awayTicketDue(r, now);
+  return [...(due !== null ? [`外出到点 ${due} 分钟${r.dueNotifiedAt ? '，已通知值班经理' : ''}`] : []), ...(over ? [awayTicketLabel(over.hours)] : [])];
 }
 
 /** 左栏外出的先后（AW8）：要处理的排前面，其余照锁牌先后 */
@@ -330,6 +342,9 @@ export function useCashierDeskAway(o: {
   const dismissOp = useFrontdeskOp<VisitDetail>({ type: 'overtime_dismiss', visitId: o.v?.id ?? null, staffName: o.staffName, pick });
   // 外出清单里点「回来」（不先打开那张手牌）：编号记着是哪张（visitIds），打开那张手牌时它的「解锁」也认这一笔
   const listBackOp = useFrontdeskOp<VisitDetail>({ type: 'tag_away_unlock', visitId: null, staffName: o.staffName, pick });
+  // 左栏外出里的「锁单」「取消提醒」（AW13、AW16，不先打开那张手牌）：同上，编号记着是哪张
+  const listLockOp = useFrontdeskOp<VisitDetail>({ type: 'bill_lock', visitId: null, staffName: o.staffName, pick });
+  const listDismissOp = useFrontdeskOp<VisitDetail>({ type: 'overtime_dismiss', visitId: null, staffName: o.staffName, pick });
   const summary = awaySummary(o.tags, o.now);
   // 打开了别的手牌（滴牌、点清单里的「打开」）：左栏回到这一组，外出记录收起、中栏回到明细
   useEffect(() => {
@@ -370,29 +385,73 @@ export function useCashierDeskAway(o: {
     toast({ tone: 'success', title: `手牌 ${x.tagCode} 已解锁` });
   };
 
-  /** 取消本次超时提醒（CX37）：值班经理（前台更正）写原因；取消的是此刻这一张浴票，下一张开始时照旧提醒 */
-  const dismiss = async (x: VisitDetail) => {
+  /**
+   * 取消本次超时提醒（CX37）：值班经理（前台更正）写原因；取消的是此刻这一张浴票，下一张开始时照旧提醒。
+   * 打开的这张手牌（命令「取消超时提醒」）或左栏外出里的那一行（AW16）都走这里
+   */
+  const dismiss = async (x: { id: number; tagCode: string; checkedInAt: string; overtimeDismissedHours?: number }) => {
     if (!o.can('frontdesk.correct')) return toast({ tone: 'error', title: '要值班经理取消', body: '取消超时提醒要「前台更正」权限（值班经理、店总、店主）' });
     const over = overstayOf(stayMinutes(x.checkedInAt, o.now), x.overtimeDismissedHours);
-    if (!over) return toast({ tone: 'info', title: `手牌 ${x.tag.code} 在店还没满 24 小时`, body: '没有要取消的超时提醒' });
-    if (over.dismissed) return toast({ tone: 'info', title: `第 ${over.ticketNo} 张浴票的提醒已经取消过了`, body: '下一张浴票开始时照旧提醒' });
+    if (!over) return toast({ tone: 'info', title: `手牌 ${x.tagCode} 在店还没满 24 小时`, body: '没有要取消的超时提醒' });
+    if (over.dismissed) return toast({ tone: 'info', title: `第 ${over.ticketNo} 张浴票的提醒已经处理过了`, body: '下一张浴票开始时照旧提醒' });
     const reason = await askFor({
       title: '取消超时提醒',
-      prompt: `手牌 ${x.tag.code} 第 ${over.ticketNo} 张浴票（满 ${over.hours} 小时）的提醒：为什么取消？（至少 2 个字，进日报）`,
+      prompt: `手牌 ${x.tagCode} 第 ${over.ticketNo} 张浴票（满 ${over.hours} 小时）的提醒：为什么取消？（至少 2 个字，进日报）`,
       placeholder: '例如 客人已续住，明早结',
     });
     if (!reason) return;
     if (reason.trim().length < 2) return toast({ tone: 'error', title: '原因至少写 2 个字' });
-    const done = await dismissOp.submit((key) => ({
+    const op = x.id === o.v?.id ? dismissOp : listDismissOp;
+    const done = await op.submit((key) => ({
       url: `/api/frontdesk/visits/${x.id}/overtime-dismiss`,
       body: { clientKey: key, hours: over.hours, reason: reason.trim() },
-      tagCodes: [x.tag.code],
+      tagCodes: [x.tagCode],
+      visitIds: [x.id],
       summary: `取消第 ${over.ticketNo} 张浴票的超时提醒（${reason.trim()}）`,
       amount: null,
     }));
     if (!done) return;
     after([x.id]);
-    toast({ tone: 'success', title: `手牌 ${x.tag.code} 第 ${over.ticketNo} 张浴票的提醒取消了`, body: '下一张浴票开始时照旧提醒' });
+    toast({ tone: 'success', title: `手牌 ${x.tagCode} 第 ${over.ticketNo} 张浴票的提醒取消了`, body: '下一张浴票开始时照旧提醒' });
+  };
+
+  /**
+   * 左栏外出「锁单」（AW13、AW16，店主「锁单先不改」）：外出满一张浴票没回来的，照结账锁单锁住（有结账权限的；锁着不能再挂账，门票照常计时），
+   * 锁单就算处理了这一张的提醒（服务端写「锁单：外出满 N 小时未归」，进日报）；下一张浴票开始时照旧提醒
+   */
+  const lockBill = async (x: AwayListItem) => {
+    const over = awayTicketDue(x, o.now);
+    if (!over) return toast({ tone: 'info', title: `手牌 ${x.tagCode} 这一张浴票的提醒已经处理过了`, body: '下一张浴票开始时照旧提醒' });
+    if (!o.can('frontdesk.checkout')) return toast({ tone: 'error', title: '锁单要有结账权限' });
+    const next = over.hours + 24;
+    const r = await askFor({
+      title: awayTicketLabel(over.hours),
+      prompt: `手牌 ${x.tagCode} 的客人外出满 ${over.hours} 小时还没回来：锁单？`,
+      options: [{ label: '锁单', sub: `锁着不能再挂账；门票照常计时；满 ${next} 小时再提醒。客人回来照旧写原因解锁、按 F2 解锁牌`, value: 'lock' }],
+    });
+    if (r !== 'lock') return;
+    const reason = `外出满 ${over.hours} 小时未归`;
+    const done = await listLockOp.submit((key) => ({
+      url: '/api/frontdesk/visits/bill-lock',
+      body: { clientKey: key, visitIds: [x.visitId], reason },
+      tagCodes: [x.tagCode],
+      visitIds: [x.visitId],
+      summary: `结账锁单 ${x.tagCode}（${reason}）`,
+      amount: null,
+    }));
+    if (!done) return;
+    after([x.visitId]);
+    toast({ tone: 'success', title: `已锁单 ${x.tagCode}`, body: `满 ${over.hours} 小时这一张处理了；满 ${next} 小时再提醒` });
+  };
+
+  /** 左栏外出「结单」（AW13）：打开这张手牌直接进收款（与发卡台的「买单」同一个入口），照常结账，预付抵扣、结完自动解锁 */
+  const settle = (x: AwayListItem) => {
+    if (!o.can('frontdesk.checkout')) return toast({ tone: 'error', title: '结单要有结账权限' });
+    setSideOpen(false);
+    const next = new URLSearchParams(params);
+    next.set('v', String(x.visitId));
+    next.set('resume', 'checkout');
+    setParams(next, { replace: true });
   };
 
   /** 命令栏里的三条（外出清单、外出记录、取消超时提醒）；不是这几条回 false */
@@ -408,7 +467,7 @@ export function useCashierDeskAway(o: {
     if (id !== 'overtime') return false;
     const x = o.v && o.open ? o.v : null;
     if (!x) toast({ tone: 'info', title: '先敲牌号打开一张手牌' });
-    else void dismiss(x);
+    else void dismiss({ id: x.id, tagCode: x.tag.code, checkedInAt: x.checkedInAt, overtimeDismissedHours: x.overtimeDismissedHours });
     return true;
   };
 
@@ -492,6 +551,10 @@ export function useCashierDeskAway(o: {
     summary,
     run,
     back,
+    /** 左栏外出满一张浴票的三选一（AW13–AW16）：锁单、结单、取消提醒 */
+    lockBill,
+    settle,
+    dismissItem: (x: AwayListItem) => void dismiss({ id: x.visitId, tagCode: x.tagCode, checkedInAt: x.checkedInAt, overtimeDismissedHours: x.overtimeDismissedHours }),
     lockOnly,
     pay,
     /** 外出刚办完（结账区写锁了哪几张、收了多少、放在哪）；下一位、Esc 清掉 */
@@ -504,6 +567,8 @@ export function useCashierDeskAway(o: {
     pending: [
       { name: '取消超时提醒', op: dismissOp },
       { name: '外出清单里的解锁', op: listBackOp },
+      { name: '外出清单里的锁单', op: listLockOp },
+      { name: '外出清单里的取消超时提醒', op: listDismissOp },
     ],
   };
 }

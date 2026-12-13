@@ -38,6 +38,7 @@ import { CheckoutReceipt, PerkRow } from '../frontdesk/CheckoutReceipt';
 import { BillPerks } from '../frontdesk/desk';
 import { CashierDeskNotices } from './CashierDeskNotices';
 import { MemberPayStrip, useMateStream, type MateStream } from './CashierDeskMates';
+import { awayTicketDue, awayTicketLabel } from './cashierDeskAway';
 import { BillLockStrip } from './cashierDeskBillLock';
 import { CashierTrail, type ReduceDraft } from './cashierDeskAdjust';
 import { openPrepayReceipt, prepaidNote } from './cashierDeskPrepay';
@@ -517,6 +518,12 @@ export function CashierDeskBill({
               <span className="rounded-sm bg-clay-soft px-1.5 text-[12px] font-bold text-clay" data-testid="bill-away">
                 外出中，{awayUntilText(v.awayLock.lockUntil, formatTime)}
                 {v.awayLock.keepAt ? `，手牌放${v.awayLock.keepAt}` : ''} · 按 F2 解锁
+              </span>
+            )}
+            {/* 外出改版 AW12–AW16：外出满一张浴票没回来，人手三选一 */}
+            {open && v.awayLock && awayTicketDue(v, now) && (
+              <span className="rounded-sm bg-clay px-1.5 text-[12px] font-bold text-paper" data-testid="bill-away-ticket">
+                {awayTicketLabel(awayTicketDue(v, now)!.hours)}：「/」锁单、F12 结单，或值班经理「/」取消超时提醒
               </span>
             )}
             {/* 结账锁单（8.3.27 I04）：客人核对过预打单，锁着不能再挂账、转单、退项、打折 */}

@@ -3,6 +3,8 @@
 //    结账区写已外出锁牌、放在哪；中栏写「外出中 … 按 F2 解锁」；F2 → 回车解锁（AW7）。
 // ② 同行两张（勾上另一张）、不收预付：F2 那一问选「不收预付，只锁牌」，两张一起锁（AW6，「几人一起外出」并进 F2）。
 // ③ 第二版（AW8–AW11，docs/CASHIER_REVAMP.md 第 17 节）：交班页列外出；左栏「外出」（和「风险」只开一个）；外出记录与导出；左栏点「回来」解锁。
+// ④ 第三版（AW12–AW16，第 18 节）：外出满 24 小时没回来——左栏写「外出满 24 小时 · 待处理」、三个按钮；锁单以后这一张不再标红；
+//    结单打开手牌直接进收款，账单上写待处理。
 // 会收钱、改数据，只在门店电脑尺寸跑一次；自己发牌，用完都结掉，不留在店的牌给别的用例。数据库一半在 tests/away-prepay-aw3.test.ts。
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -56,6 +58,30 @@ async function settle(page: Page, ids: number[]) {
     data: { clientKey: randomUUID(), visitIds: ids, expectedTotal: p.totalAmount + fee, expectedLineDiscount: p.lineDiscountAmount, payments: [{ method: 'cash', amount: due + fee }] },
   });
   expect(r.status(), await r.text()).toBe(200);
+}
+
+/** 补录一位 hours 小时前进店的客人（店主能补录）：那段时间空着的牌才行，被占过的换下一张 */
+async function checkinAgo(page: Page, hours: number, skip: string[]) {
+  const board = (await (await page.request.get('/api/frontdesk/board')).json()) as {
+    tags: { code: string; zone: string; kind: string; active: boolean; locked: boolean; serviceStatus: string; visit: unknown }[];
+  };
+  const free = board.tags
+    .filter((t) => t.zone === 'male' && t.kind === 'normal' && t.active && !t.locked && t.serviceStatus === 'normal' && !t.visit && !skip.includes(t.code))
+    .map((t) => t.code)
+    .sort()
+    .reverse();
+  for (const code of free) {
+    const res = await page.request.post('/api/frontdesk/checkins', {
+      data: {
+        clientKey: randomUUID(),
+        guests: [{ tagCode: code, zone: 'male', guestLabel: 'E2E 外出满 24' }],
+        backfill: { slipNo: `E2E-AW12-${Date.now()}`, at: new Date(Date.now() - hours * 3_600_000).toISOString() },
+      },
+    });
+    if (res.status() === 201) return { code, id: ((await res.json()) as { visits: { id: number }[] }).visits[0]!.id };
+    expect(((await res.json()) as { error: { code: string } }).error.code).toBe('BACKFILL_TAG_BUSY');
+  }
+  throw new Error('没有那段时间空着的手牌');
 }
 
 async function open(page: Page, tag: string) {
@@ -225,4 +251,49 @@ test('第二版（AW8–AW11）：交班页列着还在外出的；左栏「外�
   await expect(page.getByTestId(`away-record-${lockId}`)).toContainText('回来解锁');
 
   await settle(page, [v!.id]);
+});
+
+test('第三版（AW12–AW16）：外出满 24 小时没回来——左栏写待处理、三个按钮；锁单以后这一张不再标红；结单打开手牌直接进收款', async ({ page }, info) => {
+  test.skip(info.project.name !== '门店电脑', '会改数据：只在门店电脑尺寸跑一次');
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await login(page);
+  await ensureShift(page);
+  const a = await checkinAgo(page, 25, []);
+  const b = await checkinAgo(page, 25, [a.code]);
+  for (const v of [a, b]) {
+    const r = await page.request.post(`/api/frontdesk/visits/${v.id}/away-lock`, { data: { clientKey: randomUUID(), minutes: null, deposit: null, keepAt: '前台抽屉 7' } });
+    expect(r.status(), await r.text()).toBe(200);
+  }
+  try {
+    await page.goto('/crm/cashier');
+    await expect(page.getByTestId('cashier-desk')).toBeVisible();
+    await expect(page.getByTestId('away-toggle')).toHaveAttribute('data-overdue', 'true');
+    await page.getByTestId('away-toggle').click();
+    const rowA = page.getByTestId(`away-row-${a.code}`);
+    await expect(page.getByTestId(`away-alert-${a.code}`)).toContainText('外出满 24 小时 · 待处理');
+    // 店主三样都能做
+    await expect(page.getByTestId(`away-dismiss-${a.code}`)).toBeVisible();
+    await expect(page.getByTestId(`away-settle-${a.code}`)).toBeVisible();
+
+    // 锁单：问一句、回车；这一张算处理了，不再标红、三个按钮收起；账单锁着（门票照常计时）
+    await rowA.getByTestId(`away-lockbill-${a.code}`).click();
+    await expect(page.getByTestId('ask-panel')).toContainText(`手牌 ${a.code} 的客人外出满 24 小时还没回来：锁单？`);
+    await page.keyboard.press('Enter');
+    await expect(page.getByTestId(`away-ticket-${a.code}`)).toHaveCount(0);
+    await expect(page.getByTestId(`away-alert-${a.code}`)).toHaveCount(0);
+    const va = await visitOf(page, a.id);
+    expect(va.billLock).not.toBeNull();
+    expect(va.overtimeDismissedHours).toBe(24);
+
+    // 结单：打开这张手牌直接进收款；账单抬头写待处理
+    await page.getByTestId(`away-settle-${b.code}`).click();
+    await expect(page.getByTestId('bill-tag')).toHaveText(b.code);
+    await expect(page.getByTestId('pay-dock')).toBeVisible();
+    await expect(page.getByTestId('bill-away-ticket')).toContainText('外出满 24 小时 · 待处理');
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('pay-dock')).toHaveCount(0);
+  } finally {
+    await settle(page, [a.id]);
+    await settle(page, [b.id]);
+  }
 });

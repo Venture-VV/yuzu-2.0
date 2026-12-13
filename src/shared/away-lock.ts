@@ -65,8 +65,10 @@ export interface AwayListItem {
   lockedByName: string;
   /** 到点已经通知过值班经理（CX34）的时刻；没到点或还没通知为 null */
   dueNotifiedAt: string | null;
-  /** 值班经理取消过的超时提醒到第几小时（CX37，没有为 0） */
+  /** 值班经理取消过的超时提醒到第几小时（CX37，没有为 0；外出改版 AW12 起外出满一张浴票时锁单也算处理了这一张） */
   overtimeDismissedHours: number;
+  /** 结账锁单的时刻（外出改版 AW13，左栏「锁单」按钮）；没锁为 null，升级前的服务端没有这一项 */
+  billLockedAt?: string | null;
 }
 
 export interface AwayList {

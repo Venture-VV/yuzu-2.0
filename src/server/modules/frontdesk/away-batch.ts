@@ -222,12 +222,14 @@ export async function listAwayLocks(db: Db): Promise<AwayList> {
       amount: number | null;
       methods: TagDepositMethod[] | null;
       overtimeDismissedHours: number;
+      billLockedAt: Date | null;
     }[]
   >`
     SELECT l.id AS lock_id, l.visit_id, t.code AS tag_code, m.name AS member_name, v.guest_label, v.zone, v.checked_in_at,
            l.locked_at, l.lock_until, l.keep_at, l.due_notified_at, s.display_name AS locked_by_name,
            d.id AS deposit_id, d.deposit_no, d.method, coalesce(pp.amount, d.amount) AS amount, pp.methods,
-           coalesce((SELECT max(o.hours) FROM visit_overtime_dismissals o WHERE o.visit_id = v.id), 0)::int AS overtime_dismissed_hours
+           coalesce((SELECT max(o.hours) FROM visit_overtime_dismissals o WHERE o.visit_id = v.id), 0)::int AS overtime_dismissed_hours,
+           v.bill_locked_at
     FROM visit_tag_locks l
     JOIN visits v ON v.id = l.visit_id JOIN hand_tags t ON t.id = v.tag_id JOIN staff s ON s.id = l.locked_by
     LEFT JOIN members m ON m.id = v.member_id LEFT JOIN tag_deposits d ON d.id = l.tag_deposit_id LEFT JOIN LATERAL (${lockPrepaysOf(db)}) pp ON true
@@ -248,6 +250,7 @@ export async function listAwayLocks(db: Db): Promise<AwayList> {
     lockedByName: r.lockedByName,
     dueNotifiedAt: iso(r.dueNotifiedAt),
     overtimeDismissedHours: Number(r.overtimeDismissedHours),
+    billLockedAt: iso(r.billLockedAt),
   }));
   return { items, serverTime: new Date(now!.now).toISOString() };
 }

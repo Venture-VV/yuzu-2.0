@@ -1,9 +1,9 @@
-// 外出改版第二版（店主 2026-12-13 AW8、AW9、AW11，docs/CASHIER_REVAMP.md 第 17 节）的页面小工具：
+// 外出改版第二版（店主 2026-12-13 AW8、AW9、AW11，docs/CASHIER_REVAMP.md 第 17 节）与第三版（AW12–AW16，第 18 节）的页面小工具：
 // 左栏外出要处理的原因与先后、外出记录一天的几个数、外出多久的写法。秒级，不连数据库。
 // 拦什么：到点或满一张浴票的没排到前面、取消过提醒的还标红、外出记录的合计把没收预付的算进去、时长写错。
 import { describe, expect, it } from 'vitest';
 import { AWAY_HISTORY_END_LABELS, awayLengthMinutes, awayLengthText, type AwayHistoryEnd, type AwayHistoryItem, type AwayListItem } from '../src/shared/away-lock';
-import { awayAlerts, awayRecordsTotals, awaySideRows } from '../src/client/features/frontline/cashierDeskAway';
+import { awayAlerts, awayRecordsTotals, awaySideRows, awayTicketDue, awayTicketLabel } from '../src/client/features/frontline/cashierDeskAway';
 import { CMDS } from '../src/client/features/frontline/cashierDeskModel';
 import { CMD_GROUPS } from '../src/client/features/frontline/CashierDeskAllCmds';
 
@@ -36,12 +36,24 @@ describe('awayAlerts：左栏外出一行要处理的原因（AW8、AW9）', () 
     expect(awayAlerts(item(1, { lockUntil: ago(12), dueNotifiedAt: ago(11) }), NOW)).toEqual(['外出到点 12 分钟，已通知值班经理']);
   });
   it('满一张浴票（24 小时）标出来；值班经理取消过这一张的不标，下一张照旧', () => {
-    expect(awayAlerts(item(1, { checkedInAt: ago(25 * 60) }), NOW)).toHaveLength(1);
+    // 第三版 AW12：写「外出满 24 小时 · 待处理」（原来写「第 2 张浴票」）
+    expect(awayAlerts(item(1, { checkedInAt: ago(25 * 60) }), NOW)).toEqual(['外出满 24 小时 · 待处理']);
+    expect(awayAlerts(item(1, { checkedInAt: ago(49 * 60), overtimeDismissedHours: 24 }), NOW)).toEqual(['外出满 48 小时 · 待处理']);
     expect(awayAlerts(item(1, { checkedInAt: ago(25 * 60), overtimeDismissedHours: 24 }), NOW)).toEqual([]);
     expect(awayAlerts(item(1, { checkedInAt: ago(49 * 60), overtimeDismissedHours: 24 }), NOW)).toHaveLength(1);
   });
   it('两样都有：都写', () => {
     expect(awayAlerts(item(1, { checkedInAt: ago(25 * 60), lockUntil: ago(1) }), NOW)).toHaveLength(2);
+  });
+});
+
+describe('awayTicketDue：外出满一张浴票、这一张还没处理（AW12–AW16 的三选一出不出）', () => {
+  it('不满 24 小时没有；满了有（满几小时、第几张）；这一张处理过（取消提醒、外出时锁单）没有，下一张又有', () => {
+    expect(awayTicketDue(item(1, { checkedInAt: ago(24 * 60 - 1) }), NOW)).toBeNull();
+    expect(awayTicketDue(item(1, { checkedInAt: ago(24 * 60) }), NOW)).toMatchObject({ hours: 24, ticketNo: 2 });
+    expect(awayTicketDue(item(1, { checkedInAt: ago(30 * 60), overtimeDismissedHours: 24 }), NOW)).toBeNull();
+    expect(awayTicketDue(item(1, { checkedInAt: ago(48 * 60), overtimeDismissedHours: 24 }), NOW)).toMatchObject({ hours: 48, ticketNo: 3 });
+    expect(awayTicketLabel(72)).toBe('外出满 72 小时 · 待处理');
   });
 });
 
