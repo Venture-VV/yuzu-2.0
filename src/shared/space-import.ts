@@ -1,9 +1,10 @@
-// 空间台账「导入」认三张表（店主 2026-12-13，TZ3–TZ13，docs/SPACES.md 第 14 节）：选哪张都行，按表头认——
+// 空间台账「导入」认两张表（店主 2026-12-13，TZ3–TZ13，docs/SPACES.md 第 14 节）：选哪张都行，按表头认——
 //   · 《房间列表》（房号、房间类型、消费分区、可容纳人数，选填：房间名称、英文名、房间描述）→ 房态的房间与房型（含客房）；「下载模版」就是这张；
-//   · 《桌台列表》（桌台号、桌台类型、消费分区、标准用餐人数，选填：桌台名称、英文名、桌台描述）→ 餐饮的桌台（@shared/tables-import）；
 //   · 《娱乐设备》（设备类型、位置号、消费分区，选填：设备号、设备名称、mac地址、英文名、设备分组、设备描述、设备品牌、型号）→ 休闲娱乐的台位；
 //   · 原来八列的房型台账（房型、房间备注……，@shared/room-types）照样认。
-// 三张表照店主给的原样：第一行「填写须知」，第二行表头（深红底必填、深灰底选填，白字），下面一行一间。灰底的列选填，没填也能导（TZ4）。
+// 店主 2026-12-13（第三次，TZ16）：《桌台列表》不在这里导——「餐饮 → 桌台」的「批量导入」本来就有，交给餐饮模块（@shared/tables-import）；
+// 这里认出是《桌台列表》的只告诉导入的人去那里导（isTableListHeader）。
+// 两张表照店主给的原样：第一行「填写须知」，第二行表头（深红底必填、深灰底选填，白字），下面一行一间。灰底的列选填，没填也能导（TZ4）。
 // 消费分区（TZ6）：「三楼」「3楼」「三层」「3F」「L3」是楼层；不像楼层的要是「楼层与区域」里已有的区域。
 // 房间、设备放哪个区域（TZ13）：先认表里写的区域，再认这个房型（设备类型）在那一层已有的房间所在的区域，再按名字对（SPA房 ↔ SPA区）；
 // 认不出来的由导入的人选：已有的区域、新建一个区域（导入时建在那一层）、或先不分（导入以后在「楼层与区域」里再分）。
@@ -15,9 +16,8 @@
 
 import type { RoomTypeImportRecord, RoomTypePreview } from './room-types';
 import { MAX_DISPLAY_NAME, MAX_NAME_EN, MAX_SPACE_NOTE, MAX_ZONE_NAME, SPACE_CODE_RE } from './spaces';
-import type { TableImportPreview } from './tables-import';
 
-export type SpaceImportKind = 'ledger' | 'rooms' | 'tables' | 'devices';
+export type SpaceImportKind = 'ledger' | 'rooms' | 'devices';
 
 /** 表头比对：NFKC、去掉空格与星号（有的表在必填列上标 *），英文转大写 */
 export const importHeadKey = (h: string): string =>
@@ -46,19 +46,6 @@ export const ROOM_LIST_COLUMNS: readonly ImportColumn[] = [
 export const ROOM_LIST_NOTES =
   '填写须知：\n1、请勿修改表格结构\n2、红色字段为必填项，黑色字段为选填项\n3、房号：最多10位数字、字母，在本企业内不可重复\n4、房间类型：请填写“房间类型”添加的类型\n5、消费分区：请填写“消费分区”添加的区域\n6、可容纳人数：请填写正整数\n7、房间名称：最多10字，如梅园、兰园\n8、英文名：最多50字\n9、房间描述：最多100字';
 
-/** 《桌台列表导入模板》照原样 */
-export const TABLE_LIST_COLUMNS: readonly ImportColumn[] = [
-  { name: '桌台号', required: true, width: 16 },
-  { name: '桌台类型', required: true, width: 14 },
-  { name: '消费分区', required: true, width: 14 },
-  { name: '标准用餐人数', required: true, width: 14 },
-  { name: '桌台名称', required: false, width: 14 },
-  { name: '英文名', required: false, width: 14 },
-  { name: '桌台描述', required: false, width: 20 },
-];
-export const TABLE_LIST_NOTES =
-  '填写须知：\n1、请勿修改表格结构\n2、红色字段为必填项，黑色字段为选填项\n3、桌台号：最多10位数字、字母，在本企业内不可重复\n4、桌台类型：请填写“桌台类型”添加的类型\n5、消费分区：请填写“消费分区”添加的区域\n6、标准用餐人数：请填写正整数\n7、桌台名称：最多10字，如梅园、兰园\n8、英文名：最多50字\n9、桌台描述：最多100字';
-
 /** 《娱乐设备导入模板》照原样（mac地址模板里标红，门店的表没填，导入不要求，TZ11） */
 export const DEVICE_COLUMNS: readonly ImportColumn[] = [
   { name: '设备号', required: false, width: 20 },
@@ -76,24 +63,28 @@ export const DEVICE_COLUMNS: readonly ImportColumn[] = [
 export const DEVICE_NOTES =
   '填写须知：\n1、请勿修改表格结构\n2、红色字段为必填项，黑色字段为选填项\n3、设备号：最多10位数字、字母，在本企业内不可重复\n4、设备名称：最多10字，如电视01、结算机01\n5、mac地址：请填写设备的mac地址，不可重复\n6、英文名：最多50字\n7、设备类型：请填写“娱乐设备类型”的类型名称\n8、设备分组：请填写“娱乐设备分组”的分组名称，不填则默认为“默认分组”\n9、位置号：最多10位数字、字母，在本企业内不可和房号、桌号重复。\n10、消费分区：请填写“消费分区”添加的区域\n11、设备描述：最多100字\n12、设备品牌：最多50字\n13、型号：最多50字';
 
-/** 下载的文件名 */
-export const SPACE_TEMPLATE_FILES: Record<'rooms' | 'tables' | 'devices', string> = {
+/** 下载的文件名（《桌台列表》的在「餐饮 → 桌台」，@shared/tables-import） */
+export const SPACE_TEMPLATE_FILES: Record<'rooms' | 'devices', string> = {
   rooms: '房间列表导入模板.xlsx',
-  tables: '桌台列表导入模板.xlsx',
   devices: '娱乐设备导入模板.xlsx',
 };
 
 /** 一份最多几行 */
 export const MAX_SPACE_IMPORT_ROWS = 1000;
 
-/** 表头是哪一种（认不出为 null）：房间列表看「房号 + 房间类型」，桌台看「桌台号 + 桌台类型」，设备看「设备类型 + 位置号 / 设备号」，八列房型台账看「房型 + 房间备注」 */
+/** 表头是哪一种（认不出为 null）：房间列表看「房号 + 房间类型」，设备看「设备类型 + 位置号 / 设备号」，八列房型台账看「房型 + 房间备注」 */
 export function spaceImportKindOf(header: readonly string[]): SpaceImportKind | null {
   const h = new Set(header.map(importHeadKey));
   if (h.has('房号') && h.has('房间类型')) return 'rooms';
-  if (h.has('桌台号') && h.has('桌台类型')) return 'tables';
   if (h.has('设备类型') && (h.has('位置号') || h.has('设备号'))) return 'devices';
   if (h.has('房型') && h.has('房间备注')) return 'ledger';
   return null;
+}
+
+/** 是《桌台列表》（「桌台号 + 桌台类型」）：空间台账不导，告诉导入的人去「餐饮 → 桌台」的「批量导入」（TZ16） */
+export function isTableListHeader(header: readonly string[]): boolean {
+  const h = new Set(header.map(importHeadKey));
+  return h.has('桌台号') && h.has('桌台类型');
 }
 
 // ───────────────────────── 消费分区：楼层 ─────────────────────────
@@ -444,11 +435,10 @@ export interface DeviceImportResult {
 
 // ───────────────────────── 一个入口的预览与导入结果 ─────────────────────────
 
-/** 预览（POST /api/admin/spaces/import/preview）：按表头认出是哪一张，各回各的样子 */
+/** 预览（POST /api/admin/spaces/import/preview）：按表头认出是哪一张，各回各的样子（《桌台列表》拒绝，IMPORT_KIND_TABLES） */
 export type SpaceImportPreview =
   | { kind: 'ledger'; rooms: RoomTypePreview }
   | { kind: 'rooms'; rooms: RoomTypePreview; tabs: SpaceTabGroup[]; tabOptions: RoomTabOption[]; notices: string[] }
-  | { kind: 'tables'; tables: TableImportPreview }
   | { kind: 'devices'; devices: DevicePreview };
 
 /** 房型台账、《房间列表》导入的结果（POST /api/admin/spaces/room-types/imports）：导入记录，加上客房那一步（《房间列表》里有客房的） */
