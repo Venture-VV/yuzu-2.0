@@ -9,7 +9,18 @@
 import type { FastifyInstance } from 'fastify';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import { PRICE_IMPORT_MODES, PRICE_SHEET_NAMES, PRICE_SHEETS, priceCounts, splitAppend, type PriceCatalogEntry, type PriceCatalogSet, type PriceImportPreview } from '@shared/price-catalog';
+import {
+  carriedDishEntries,
+  dishOutletOfSection,
+  PRICE_IMPORT_MODES,
+  PRICE_SHEET_NAMES,
+  PRICE_SHEETS,
+  priceCounts,
+  splitAppend,
+  type PriceCatalogEntry,
+  type PriceCatalogSet,
+  type PriceImportPreview,
+} from '@shared/price-catalog';
 import { guard, guardAny } from '../../auth/guard';
 import { writeAudit } from '../../lib/audit';
 import { ctxOf, type Deps, type OpContext } from '../../lib/context';
@@ -38,7 +49,7 @@ export { assertNotPriceLinked, priceLinkedItemIds } from './linked';
 export { lockSets, logChange, type LockedSet } from './edit';
 export { ENTRY_COLUMNS, entryOf } from './read';
 // 菜品理顺第 3 批（LS1、LS5）：菜品管理改价、改名、删除、新增写回价目表
-export { dishPriceEntries, lockDishCatalog, writeBackDishDelete, writeBackDishName, writeBackDishPrice, writeBackNewDish, type DishCatalog } from './dish-writeback';
+export { dishPriceEntries, lockDishCatalog, writeBackDishActive, writeBackDishDelete, writeBackDishName, writeBackDishPrice, writeBackNewDish, type DishCatalog } from './dish-writeback';
 
 /** 一份表最多多少张图（品牌部的零点总表 61 张） */
 const IMAGES_MAX = 500;
@@ -195,18 +206,25 @@ export async function importPriceCatalog(deps: Deps, raw: unknown, ctx: OpContex
     // 只导一张表：别的表照现在的草稿（没有草稿就照生效中的那份）原样带过来，只换这一张。
     // 只追加（店主 2026-12-11）：那一份的项目全都带过来、不动，新表里只加原来没有的（排在同一张表的后面）
     const append = f.mode === 'append';
+    // 以新表为准换零点菜品（只导这一张或整份）：新表里没写到的那几处（餐厅那几节算一处、水吧、果吧）照原来的带过来（菜品理顺第 4 批 LS9）
+    const dishCarry = !append && (!f.sheet || f.sheet === 'dish');
     let kept: PriceCatalogEntry[] = [];
     let keptNotes: Record<string, string> = {};
     let baseTitle = '';
-    if (f.sheet || append) {
+    if (f.sheet || append || dishCarry) {
       const base = await baseSet(tx, old);
       if (base) {
         const all = await entriesOf(tx, Number(base.id));
-        kept = append ? all : all.filter((e) => e.sheet !== f.sheet);
-        keptNotes = base.notes ?? {};
-        baseTitle = base.title;
+        kept = append ? all : f.sheet ? all.filter((e) => e.sheet !== f.sheet) : [];
+        if (dishCarry) kept.push(...carriedDishEntries(all, p.entries));
+        if (f.sheet || append) {
+          keptNotes = base.notes ?? {};
+          baseTitle = base.title;
+        }
       }
     }
+    // 「覆盖餐厅原有的菜」只在新表写到餐厅那几节时有用：只导水吧、果吧的，餐厅的菜一道不动（LS9）
+    const replaceDishes = f.replaceDishes && p.entries.some((e) => e.sheet === 'dish' && dishOutletOfSection(e.section) === 'restaurant');
     let incoming = p.entries;
     let existing: PriceCatalogEntry[] = [];
     if (append) {
@@ -231,7 +249,7 @@ export async function importPriceCatalog(deps: Deps, raw: unknown, ctx: OpContex
     ).slice(0, 60);
     const [set] = await tx<{ id: number }[]>`
       INSERT INTO price_catalog_sets (status, title, file_name, file_sha256, notes, created_by, replace_dishes, replace_rooms)
-      VALUES ('draft', ${title}, ${f.fileName}, ${p.sha256}, ${tx.json(append ? { ...p.notes, ...keptNotes } : { ...keptNotes, ...p.notes })}, ${ctx.actor.id}, ${f.replaceDishes},
+      VALUES ('draft', ${title}, ${f.fileName}, ${p.sha256}, ${tx.json(append ? { ...p.notes, ...keptNotes } : { ...keptNotes, ...p.notes })}, ${ctx.actor.id}, ${replaceDishes},
               ${replaceRooms}) RETURNING id`;
     const setId = Number(set!.id);
     await tx`INSERT INTO price_catalog_import_ops (op_key, set_id, file_sha256, staff_id) VALUES (${f.opKey}, ${setId}, ${p.sha256}, ${ctx.actor.id})`;

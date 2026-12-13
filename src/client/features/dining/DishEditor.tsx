@@ -184,7 +184,10 @@ export function DishEditor({
   const candidates = useMemo(() => board.dishes.filter((d) => d.id !== dish?.id && d.combo.length === 0), [board.dishes, dish?.id]);
   const stations = board.stations.filter((s) => s.active || s.id === dish?.stationId);
   // 新增餐厅的菜、有生效中的全品类价目表时，同时记进价目表（LS5）
-  const toCatalog = !dish && (board.priceSections ?? []).length > 0 && f.slot.split(':')[0] === 'restaurant';
+  const newOutlet = f.slot.split(':')[0];
+  const toCatalog = !dish && (board.priceSections ?? []).length > 0 && newOutlet === 'restaurant';
+  // 菜品理顺第 4 批（LS7）：水吧、果吧的菜记进价目表的「水吧」「果吧」那一节（不用选）
+  const toBarSection = !dish && (board.priceSections ?? []).length > 0 && (newOutlet === 'water' || newOutlet === 'fruit') ? (newOutlet === 'water' ? '水吧' : '果吧') : null;
   // 已经当了别人的加料、进了别的套餐的菜不能再做成套餐
   const comboBlocked = dish && dish.usedBy.length > 0 ? `这道菜已经是${dish.usedBy.join('、')}，不能再做成套餐。` : null;
 
@@ -447,6 +450,11 @@ export function DishEditor({
                     ))}
                   </Select>
                 </Field>
+              )}
+              {toBarSection && (
+                <p className="mt-2 text-[12.5px] text-ink-3" data-testid="dish-price-section-bar">
+                  同时记进全品类价目表的「{toBarSection}」那一节。价目表里一道菜一个价：几档请填同一个价。
+                </p>
               )}
             </>
           )}

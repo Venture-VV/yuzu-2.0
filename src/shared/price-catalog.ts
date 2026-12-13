@@ -2,6 +2,8 @@
 // 《汤崎宝安全品类价目表 1119》六张表录成一份价目表数据集。价格以分存整数；三种价格形态——双价（专业价 / 资深价）、
 // 单价、无价格（待定价或免费，空值不存 0、页面不显示「0 元」）；服务费按比例存。时长一律分钟。
 
+import type { DiningOutlet } from './dining';
+import type { MealPeriodKey } from './dining-meals';
 import type { LeisureSyncResult } from './leisure';
 
 /** 六张表（储值政策本次不录入，只记下那一句） */
@@ -51,9 +53,38 @@ export const MASSAGE_SECTION_COUNTS: Record<(typeof MASSAGE_SECTIONS)[number], n
   护理: 3,
 };
 
-/** 零点菜品的四个餐段（表里的分段标题 → 餐段）与项数（品牌部《厨房零点总表 1208》：一个餐段一张工作表） */
-export const DISH_SECTIONS = ['2楼零点', '早餐', '午餐', '晚餐'] as const;
-export const DISH_SECTION_COUNTS: Record<(typeof DISH_SECTIONS)[number], number> = { '2楼零点': 26, 早餐: 26, 午餐: 26, 晚餐: 28 };
+/**
+ * 零点菜品的几节（表里的分段标题 → 节）与项数（品牌部《厨房零点总表 1208》：一个餐段一张工作表）。
+ * 菜品理顺第 4 批（店主 2026-12-13 LS7）：多认「水吧」「果吧」两节（分段标题与早餐、午餐同样写），整节是那一处的、全天卖；这两节没有固定项数
+ */
+export const DISH_SECTIONS = ['2楼零点', '早餐', '午餐', '晚餐', '水吧', '果吧'] as const;
+export type DishSection = (typeof DISH_SECTIONS)[number];
+export const DISH_SECTION_COUNTS: Partial<Record<DishSection, number>> = { '2楼零点': 26, 早餐: 26, 午餐: 26, 晚餐: 28 };
+/** 每一节的菜在哪一处出品（菜品理顺第 4 批 LS7）：水吧、果吧两节是那一处的，别的是餐厅 */
+export const DISH_SECTION_OUTLETS: Record<DishSection, DiningOutlet> = { '2楼零点': 'restaurant', 早餐: 'restaurant', 午餐: 'restaurant', 晚餐: 'restaurant', 水吧: 'water', 果吧: 'fruit' };
+/** 价目表新建的菜按哪个餐段卖（菜品理顺第 4 批）：早餐、午餐、晚餐三节按那一餐；2 楼零点、水吧、果吧全天（null） */
+export const DISH_SECTION_PERIODS: Record<DishSection, MealPeriodKey | null> = { '2楼零点': null, 早餐: 'breakfast', 午餐: 'lunch', 晚餐: 'dinner', 水吧: null, 果吧: null };
+/** 餐厅的那几节（菜品管理新增餐厅的菜时选记进哪一节） */
+export const RESTAURANT_DISH_SECTIONS = DISH_SECTIONS.filter((s) => DISH_SECTION_OUTLETS[s] === 'restaurant');
+export const isDishSection = (v: unknown): v is DishSection => typeof v === 'string' && (DISH_SECTIONS as readonly string[]).includes(v);
+/** 零点菜品这一项在哪一处出品：水吧、果吧两节是那一处的，别的（含认不出的）是餐厅 */
+export const dishOutletOfSection = (section: string): DiningOutlet => (isDishSection(section) ? DISH_SECTION_OUTLETS[section] : 'restaurant');
+
+/**
+ * 以新表为准导入零点菜品时，新表里没写到的那几处（LS9：餐厅那几节算一处、水吧、果吧）照原来那份带过来，不动：
+ * 返回原来那份里要带过来的零点菜品（排在新表的后面，各节里的先后不变）。新表里一项零点菜品都没有时原来的全部带过来
+ */
+export function carriedDishEntries<T extends Pick<PriceCatalogEntry, 'sheet' | 'section' | 'sortOrder'>>(
+  base: readonly T[],
+  incoming: readonly Pick<PriceCatalogEntry, 'sheet' | 'section' | 'sortOrder'>[],
+): T[] {
+  const present = new Set(incoming.filter((e) => e.sheet === 'dish').map((e) => dishOutletOfSection(e.section)));
+  const last = Math.max(0, ...incoming.filter((e) => e.sheet === 'dish').map((e) => e.sortOrder));
+  return base
+    .filter((e) => e.sheet === 'dish' && !present.has(dishOutletOfSection(e.section)))
+    .sort((a, b) => a.sortOrder - b.sortOrder)
+    .map((e, i) => ({ ...e, sortOrder: last + i + 1 }));
+}
 
 export type PriceKind = 'ticket' | 'night_ticket' | 'meal_ticket' | 'service_fee' | 'play_pass' | 'entertainment' | 'room_type' | 'party_room' | 'dining_room' | 'dish' | 'massage';
 
@@ -250,11 +281,19 @@ export function priceCounts(entries: Pick<PriceCatalogEntry, 'sheet' | 'kind' | 
       sheet === 'massage'
         ? MASSAGE_SECTIONS.map((s) => ({ name: s, expected: MASSAGE_SECTION_COUNTS[s], actual: mine.filter((e) => e.section === s).length }))
         : sheet === 'dish'
-          ? DISH_SECTIONS.map((s) => ({ name: s, expected: DISH_SECTION_COUNTS[s], actual: mine.filter((e) => e.section === s).length }))
+          ? DISH_SECTIONS.flatMap((s) => {
+              const actual = mine.filter((e) => e.section === s).length;
+              const expected = DISH_SECTION_COUNTS[s];
+              // 水吧、果吧两节（LS7）没有固定项数：有就列、照实际算，不算对不上
+              return expected === undefined ? (actual ? [{ name: s, expected: actual, actual }] : []) : [{ name: s, expected, actual }];
+            })
           : [];
-    return { sheet, name: PRICE_SHEET_NAMES[sheet], expected: PRICE_EXPECTED_COUNTS[sheet], actual: mine.length, parts };
+    // 不核对项数的那几节加到这张表的应有数里（不让「水吧、果吧写了几项」变成对不上）
+    const free = sheet === 'dish' ? mine.filter((e) => DISH_SECTION_COUNTS[e.section as DishSection] === undefined && isDishSection(e.section)).length : 0;
+    return { sheet, name: PRICE_SHEET_NAMES[sheet], expected: PRICE_EXPECTED_COUNTS[sheet] + free, actual: mine.length, parts };
   });
-  return { counts, total: { expected: PRICE_EXPECTED_TOTAL, actual: counts.reduce((n, c) => n + c.actual, 0) } };
+  const free = counts.reduce((n, c) => n + c.expected - PRICE_EXPECTED_COUNTS[c.sheet], 0);
+  return { counts, total: { expected: PRICE_EXPECTED_TOTAL + free, actual: counts.reduce((n, c) => n + c.actual, 0) } };
 }
 
 // ───────────────────────── 列表与搜索（第二批） ─────────────────────────
@@ -643,7 +682,7 @@ export function priceCategoryOf(e: Pick<PriceCatalogEntry, 'sheet' | 'kind' | 's
     case 'room':
       return { code: `room.${shortHash(e.name)}`, name: e.name, group: PRICE_SHEET_NAMES.room, sort: sheetSort + 1 + sortHint };
     case 'dish': {
-      const si = DISH_SECTIONS.indexOf(e.section as (typeof DISH_SECTIONS)[number]);
+      const si = DISH_SECTIONS.indexOf(e.section as DishSection);
       const section = si < 0 ? 9 : si + 1;
       return { code: `dish.${section}.${shortHash(e.category || '其他')}`, name: e.category || '其他', group: e.section || '其他', sort: sheetSort + section * 100 + 1 + sortHint };
     }

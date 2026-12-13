@@ -9,7 +9,7 @@
 // 只在本店（编号 1）写回：菜的名称、价格全公司一份，只跟本店的价目表走（materialize.ts）；第二家店改到对接的菜照旧拒绝（PRICE_LINKED）。
 
 import type { DishPriceEntry } from '@shared/dishes';
-import { DISH_SECTIONS, priceNameKey, withDerivedPrice, type PriceCatalogEntry } from '@shared/price-catalog';
+import { priceNameKey, RESTAURANT_DISH_SECTIONS, withDerivedPrice, type DishSection, type PriceCatalogEntry } from '@shared/price-catalog';
 import type { TierPrice } from '@shared/catalog';
 import type { Db, Tx } from '../../db';
 import type { OpContext } from '../../lib/context';
@@ -180,7 +180,28 @@ export async function writeBackDishDelete(tx: Tx, ctx: OpContext, cat: DishCatal
   return true;
 }
 
-export type DishSection = (typeof DISH_SECTIONS)[number];
+/**
+ * 上架 / 下架写回（菜品理顺第 4 批，LS1、LS9）：生效中那一项跟着启用 / 停用并记改价留痕；草稿里同名键的那一项原来与生效中一样的跟着改
+ * （草稿里另外停用、启用过的不动）。不写回的话，价目表新建的菜在下一次切换生效时又按价目表上架（菜品管理里的下架被改回去）。
+ * 没对接、生效中的价目表里没有这一项的返回 false
+ */
+export async function writeBackDishActive(tx: Tx, ctx: OpContext, cat: DishCatalog | null, itemId: number, active: boolean): Promise<boolean> {
+  const key = cat?.keyOf.get(itemId);
+  const slot = key ? cat!.entries.get(key) : undefined;
+  if (!slot?.active) return false;
+  const was = slot.active.entry.active;
+  for (const at of [slot.active, slot.draft]) {
+    if (!at || at.entry.active === active) continue;
+    // 草稿里另外停用、启用过的（与生效中原来的不一样）以草稿为准
+    if (at === slot.draft && at.entry.active !== was) continue;
+    await tx`UPDATE price_catalog_entries SET active = ${active}, version = version + 1, updated_at = now() WHERE id = ${at.entry.id!}`;
+    const after = await readEntry(tx, at.entry.id!);
+    await logChange(tx, ctx, { set: at.set, action: active ? 'reactivate' : 'deactivate', before: at.entry, after, reason: active ? '菜品管理上架' : '菜品管理下架', opKey: null });
+  }
+  return true;
+}
+
+export type { DishSection };
 
 /**
  * 单道新增记进价目表（LS5）：在生效中的价目表「零点菜品」里加一项（记在哪一节由页面选），对接上刚建的菜。
@@ -199,7 +220,7 @@ export async function writeBackNewDish(
     sheet: 'dish',
     kind: 'dish',
     section: dish.section,
-    category: dish.group.slice(0, 20),
+    category: (dish.group || dish.section).slice(0, 20),
     code: '',
     itemCode: null,
     name: dish.name,
@@ -281,5 +302,6 @@ export async function dishPriceEntries(db: Db | Tx): Promise<{ sections: DishSec
       if (e) byItem.set(Number(l.itemId), { section: e.section, category: e.category, active: e.active });
     }
   }
-  return { sections: [...DISH_SECTIONS], byItem };
+  // 页面上新增餐厅的菜选记进哪一节：只列餐厅那几节（水吧、果吧的菜记进自己那一节，不用选）
+  return { sections: [...RESTAURANT_DISH_SECTIONS], byItem };
 }

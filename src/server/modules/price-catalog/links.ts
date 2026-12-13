@@ -127,6 +127,21 @@ export async function syncLinkedPrices(tx: Tx, ctx: OpContext, opts: { keys?: st
       ip: ctx.ip,
     });
   }
+  // 新建的菜小类没设默认档口（菜品理顺第 4 批 LS8）：成了草稿、先不上架，记一条审计写明哪几道
+  if (made.drafts.length) {
+    await writeAudit(tx, {
+      staffId: ctx.actor.id,
+      action: 'price_catalog',
+      targetType: 'price_catalog_set',
+      targetId: String(active.id),
+      detail: {
+        action: 'dish_drafts',
+        label: `${opts.why}：新建的 ${made.drafts.length} 道菜小类没设默认档口，先不上架（菜品管理里选好出品档口再上架）：${made.drafts.map((d) => d.name).join('、')}`.slice(0, 500),
+        drafts: made.drafts,
+      },
+      ip: ctx.ip,
+    });
+  }
   // 原有的同名收银项目补齐了设置（PC28）：记一条审计，写明哪几个、改了什么
   if (made.fitted.length) {
     await writeAudit(tx, {
