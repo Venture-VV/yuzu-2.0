@@ -149,7 +149,8 @@ test.describe('8.0.17 后台的信息架构', () => {
     await tabs('/admin/coupons', ['发券规则', '券模板', '统计', '使用率', '发放台账']);
     // 店主 2026-12-11：「空间」页签与房态房型重了，删掉；房态房型排第一个
     await tabs('/admin/spaces', ['房态房型', '房态规则', '楼层与区域', '底图', '实时位置', '导入']);
-    await tabs('/admin/emenu', ['设置', /^分类与版面（\d+）$/, /^菜品图文（\d+）$/]);
+    // 菜品理顺第 2 批（店主 2026-12-13）：「菜品图文」取消，图文在「餐饮 → 菜品管理」改
+    await tabs('/admin/emenu', ['设置', /^分类与版面（\d+）$/]);
   });
 
   test('换页签不丢填到一半的东西；旧地址照旧能用', async ({ page }, info) => {
@@ -205,7 +206,11 @@ test.describe('8.0.17 后台的信息架构', () => {
     // 深链接：直接打开某个页签
     await page.goto('/admin/spaces/plans');
     await expect(page.getByTestId('subnav-plans')).toHaveAttribute('aria-current', 'page');
+    await page.goto('/admin/emenu/pages');
+    await expect(page.getByTestId('subnav-pages')).toHaveAttribute('aria-current', 'page');
+    // 取消了的「菜品图文」的旧地址：到「餐饮 → 菜品管理」
     await page.goto('/admin/emenu/dishes');
+    await expect(page).toHaveURL(/\/admin\/dining\/dishes$/);
     await expect(page.getByTestId('subnav-dishes')).toHaveAttribute('aria-current', 'page');
   });
 

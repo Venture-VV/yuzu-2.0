@@ -4,7 +4,7 @@
 //   标签页甲「电子菜单 → 分类与版面」：加一页，位置旁写着菜从菜品管理来、默认只列午餐的；下拉默认有午市、没有早市与新菜；
 //          按名称搜早市：午餐里没有，点「在全部上架的里找」才出来、标「不在午餐」（验收 3）。
 //   标签页乙「餐饮 → 菜品管理」：把新菜上架。
-//   回到甲（不刷新）：下拉里搜得到新菜、标「新，还没配图文」；选它：照菜品管理建一道图文、放进这个位置；保存版面（验收 2）。
+//   回到甲（不刷新）：下拉里搜得到新菜、标「没上平板」（菜品理顺第 2 批前叫「新，还没配图文」）；选它：照菜品管理建一道图文、放进这个位置；保存版面（验收 2）。
 // 会写演示库的菜品与电子菜单（专用的几道菜与分类，用完分类停用、三道菜都下架）。可重复执行：每轮开始把新菜下架、删掉它上一轮建的图文。只在独立演示库。
 import { randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
@@ -146,7 +146,7 @@ test.describe('2026-12-13 品牌部菜单需求：选菜的来源提示、实时
       await page.getByTestId('emenu-admin-slot-search').fill('新上架');
       const fresh = panel.getByTestId(`emenu-admin-slot-option-i${freshId}`);
       await expect(fresh).toBeVisible({ timeout: 10_000 });
-      await expect(fresh).toContainText('新，还没配图文');
+      await expect(fresh).toContainText('没上平板');
       await fresh.click();
       await expect(panel).toHaveCount(0);
       await expect(slot).toContainText(FRESH);
