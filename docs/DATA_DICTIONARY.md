@@ -4853,7 +4853,7 @@ Batch 2.4d：旧系统（EBC）会员余额期初导入（店主 2026-10-27 #5 #
 | paid_at | timestamp with time zone |  | 是 |  |  |  |
 | fail_reason | text |  | 是 |  |  |  |
 | refund_cents | bigint |  |  | 0 |  | 单位：分 |
-| consumed_kind | text |  | 是 |  |  | 这笔扫码收款被什么用掉：checkout 结账（consumed_id 是结账单）、recharge 充值（充值单）、team_leave 团员结账离场（离场第一张牌的来访；钱记在 tag_deposits.pay_tx_id 指向它的预付上） |
+| consumed_kind | text |  | 是 |  |  | 这笔扫码收款被什么用掉：checkout 结账（consumed_id 是结账单）、recharge 充值（充值单）、team_leave 团员结账离场（离场第一张牌的来访）、away_lock 锁牌外出收预付（这次外出第一张牌的来访）；后两种的钱记在 tag_deposits.pay_tx_id 指向它的预付上 |
 | consumed_id | bigint |  | 是 |  |  |  |
 | client_key | uuid |  |  |  |  |  |
 | request_hash | text |  |  |  |  |  |
@@ -7500,7 +7500,7 @@ v0.7.32（主线）付款流 第二部分（docs/PAYMENTS.md 第 4 节，默认 
 | checkout_id | bigint |  | 是 |  | checkouts | 结账时退的：那张结账单 |
 | kind | text |  |  | 'deposit'::text |  | 8.3.28 I05：deposit 押金 / current_bill_prepay 预付当前消费（防逃单，按此刻应收收）/ group_master_prepay 团队主牌先离场的预付（I09）；结账时都照押金抵扣 |
 | payer_note | text |  |  | ''::text |  | 8.3.28 I05：谁付的（例如「由 A8075 代付当前消费」），打在预付确认单上；不填为空串 |
-| pay_tx_id | bigint |  | 是 |  | pay_transactions | 这笔预付用的是哪笔扫码的钱：收银台改版 CX12 结账时替留下的手牌先付（paid_in_checkout_id 是那张结账单），或 CX89 团员结账离场时自己扫码付的（paid_in_checkout_id 空）；多出的、单独退的原路退回付款人（CX13）。空 = 不是扫码的钱 |
+| pay_tx_id | bigint |  | 是 |  | pay_transactions | 这笔预付用的是哪笔扫码的钱：收银台改版 CX12 结账时替留下的手牌先付（paid_in_checkout_id 是那张结账单），或 CX89 团员结账离场、AW3 锁牌外出时自己扫码付的（paid_in_checkout_id 空）；多出的、单独退的原路退回付款人（CX13）。空 = 不是扫码的钱 |
 | paid_in_checkout_id | bigint |  | 是 |  | checkouts | 收银台改版 CX12：在哪张结账单里和离场的手牌一起收的（买单不离场）；空 = 单独收的 |
 
 ### team_overage_alerts

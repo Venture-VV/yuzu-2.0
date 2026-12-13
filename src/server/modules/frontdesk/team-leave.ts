@@ -53,7 +53,7 @@ import { TAG_PLACEHOLDER_MARK } from '@shared/frontdesk';
 import { dealLineName } from '@shared/group-deal';
 import { formatYuan } from '@shared/money';
 import { splitPassFromTicket } from '@shared/play-pass';
-import { MAX_TAG_DEPOSIT, PREPAY_REASON, TAG_DEPOSIT_KIND_LABELS } from '@shared/tag-deposit';
+import { allocatePayments, PREPAY_REASON, TAG_DEPOSIT_KIND_LABELS } from '@shared/tag-deposit';
 import { cardPassAmounts, leisureExtraLineName, mealExtraName } from '@shared/ticket-pick';
 import { guard } from '../../auth/guard';
 import type { Db, Tx } from '../../db';
@@ -65,7 +65,7 @@ import { eachIsolated } from '../../lib/throttle';
 import { cents, idParam, parse } from '../../lib/validate';
 import { openSessionsOf } from '../clockroom';
 import { notify } from '../oa/index';
-import { assertManualScanPayAllowed, lockPayTxForUse, markPayTxUsed } from '../pay-terminal';
+import { claimPrepayScans } from '../pay-terminal';
 import { lockPaymentShift, openShiftOf } from '../shifts';
 import { cashierRoomFees } from '../room-center-fees';
 import { loadPlayPass } from '../play-pass-data';
@@ -75,25 +75,12 @@ import { dutyManagers } from './away-lock';
 import { assertOpen, businessDate, hashRequest, lockGroups, lockVisits, runIdempotent, saveKey, setTxTimeouts } from './common';
 import { rulesOf } from './group-reception';
 import { depositsOf } from './tag-deposit-read';
-import { derivedKey, insertDeposit } from './tag-deposits';
+import { derivedKey, insertDeposit, PrepayPayment } from './tag-deposits';
 import { activePreauthCents, registerTeamPreauthRoutes } from './team-preauth';
 import { getVisit } from './visits';
 
-/** CX20 / CX23：离场这一次一起收的钱（成员收自付的部分、主手牌收定金），只收现金类：储值扣的结账时退回原卡、不抵 */
-const LeavePayment = z
-  .object({
-    method: z.enum(['cash', 'wechat', 'alipay', 'bank_card'], '离场一起收的钱只收现金、微信、支付宝、银行卡'),
-    amount: cents('金额')
-      .positive('金额必须大于 0')
-      .max(MAX_TAG_DEPOSIT, `一笔最多 ${formatYuan(MAX_TAG_DEPOSIT)}`),
-    ref: z.string().trim().max(64, '收款备注最多 64 字').default(''),
-    /**
-     * CX89（店主 2026-12-13「团员正常买单离场」）：团员结账时扫客人付款码收的那一笔（收银台扫码收款的交易）；入账时核对到账、没用过、
-     * 方式与金额一致、是这几张牌扫的，记成被这次离场用掉，参考号记支付方单号。只有团员、只有微信 / 支付宝能带；不带时不进请求摘要
-     */
-    payTxId: z.number().int().positive().optional(),
-  })
-  .refine((p) => !p.payTxId || p.method === 'wechat' || p.method === 'alipay', { message: '扫码收的只能是微信或支付宝', path: ['payTxId'] });
+/** CX20 / CX23：离场这一次一起收的钱（成员收自付的部分、主手牌收定金）；CX89 起团员的能扫码收（与锁牌外出 AW3 同一个模式） */
+const LeavePayment = PrepayPayment;
 type LeavePay = z.infer<typeof LeavePayment>;
 const TeamLeaveInput = z.object({
   clientKey: z.uuid('缺少有效的操作编号，请刷新页面后重试'),
@@ -599,24 +586,11 @@ async function claimLeaveScans(
   deps: Deps,
   a: { payments: readonly LeavePay[]; visitIds: readonly number[]; leadId: number; master: boolean; ctx: OpContext; date: string },
 ): Promise<Map<number, string>> {
-  const scans = a.payments.filter((p): p is LeavePay & { payTxId: number } => !!p.payTxId);
   if (a.master) {
-    if (scans.length) throw unprocessable('TEAM_LEAVE_SCAN_MASTER', '负责人先走的定金不能扫码收：请收现金、银行卡，或手工登记微信、支付宝');
+    if (a.payments.some((p) => p.payTxId)) throw unprocessable('TEAM_LEAVE_SCAN_MASTER', '负责人先走的定金不能扫码收：请收现金、银行卡，或手工登记微信、支付宝');
     return new Map();
   }
-  await assertManualScanPayAllowed(
-    tx,
-    deps,
-    a.payments.filter((p) => !p.payTxId).map((p) => p.method),
-  );
-  if (new Set(scans.map((p) => p.payTxId)).size !== scans.length) throw unprocessable('PAY_TX_USED', '同一笔扫码收款写了两次，请刷新后重试');
-  const refs = new Map<number, string>();
-  for (const p of [...scans].sort((x, y) => x.payTxId - y.payTxId)) {
-    const target = { visitIds: a.visitIds, tableSessionIds: [], docNo: '', date: a.date, actor: a.ctx.actor };
-    refs.set(p.payTxId, await lockPayTxForUse(tx, p.payTxId, { provider: p.method, amountCents: p.amount, kind: 'checkout', target }));
-    await markPayTxUsed(tx, p.payTxId, 'team_leave', a.leadId, a.ctx.actor.id);
-  }
-  return refs;
+  return claimPrepayScans(tx, deps, { payments: a.payments, visitIds: a.visitIds, kind: 'team_leave', consumedId: a.leadId, actor: a.ctx.actor, date: a.date });
 }
 
 export async function teamLeave(deps: Deps, visitId: number, raw: unknown, ctx: OpContext) {
@@ -811,30 +785,26 @@ async function teamLeaveTogether(deps: Deps, leadId: number, input: TeamLeaveDat
     const scanRefs = payments ? await claimLeaveScans(tx, deps, { payments, visitIds: ids, leadId, master: false, ctx, date: await businessDate(tx, deps, at) }) : new Map<number, string>();
     // 收的钱按张拆：按勾的先后，每张收它那一份；一笔不够一张的接着用下一笔（同一种收法、同一个备注）
     const collected = new Map<number, { depositIds: number[]; total: number }>();
-    const pool = (payments ?? []).map((p) => ({ ...p, ref: p.payTxId ? scanRefs.get(p.payTxId)!.slice(0, 64) : p.ref, left: p.amount }));
-    let j = 0;
-    for (const [i, s] of plan.splits.entries()) {
-      let need = plan.pays[i]!;
-      let n = 0;
-      while (need > 0) {
-        const p = pool[j]!;
-        const take = Math.min(need, p.left);
-        const depositId = await insertDeposit(tx, deps, {
-          visit: locked.get(s.visitId)!,
-          input: { clientKey: key, amount: take, method: p.method, reason: PREPAY_REASON, ref: p.ref, kind: 'current_bill_prepay', payerNote: '团员离场自付' },
-          key: derivedKey(key, `team-leave:${s.visitId}:${n}`),
-          shiftId,
-          at,
-          ctx,
-          ...(p.payTxId ? { link: { checkoutId: null, payTxId: p.payTxId } } : {}),
-        });
-        const c = collected.get(s.visitId) ?? { depositIds: [], total: 0 };
-        collected.set(s.visitId, { depositIds: [...c.depositIds, depositId], total: c.total + take });
-        need -= take;
-        p.left -= take;
-        n += 1;
-        if (p.left === 0) j += 1;
-      }
+    const pool = (payments ?? []).map((p) => ({ ...p, ref: p.payTxId ? scanRefs.get(p.payTxId)!.slice(0, 64) : p.ref }));
+    const parts = allocatePayments(
+      pool.map((p) => p.amount),
+      plan.pays,
+    );
+    for (const [i, part] of parts.entries()) {
+      const s = plan.splits[part.card]!;
+      const p = pool[part.payment]!;
+      const n = parts.slice(0, i).filter((x) => x.card === part.card).length;
+      const depositId = await insertDeposit(tx, deps, {
+        visit: locked.get(s.visitId)!,
+        input: { clientKey: key, amount: part.amount, method: p.method, reason: PREPAY_REASON, ref: p.ref, kind: 'current_bill_prepay', payerNote: '团员离场自付' },
+        key: derivedKey(key, `team-leave:${s.visitId}:${n}`),
+        shiftId,
+        at,
+        ctx,
+        ...(p.payTxId ? { link: { checkoutId: null, payTxId: p.payTxId } } : {}),
+      });
+      const c = collected.get(s.visitId) ?? { depositIds: [], total: 0 };
+      collected.set(s.visitId, { depositIds: [...c.depositIds, depositId], total: c.total + part.amount });
     }
     // 收完以后每张都不该再差（与一张时同一道核对）
     for (const s of plan.splits) {

@@ -17,8 +17,11 @@ export const DEFAULT_INTEGRATION_SWITCHES: IntegrationSwitches = { payTerminal: 
 // ── 扫码收款（CW-G） ──
 export type PayProvider = 'wechat' | 'alipay';
 export type PayPurpose = 'checkout' | 'recharge';
-/** 扫码收款被什么用掉：结账、充值；团员结账离场（店主 2026-12-13 CX89，迁移 943）收的记成这张牌的预付，交易记成被这次离场用掉 */
-export type PayConsumeKind = PayPurpose | 'team_leave';
+/**
+ * 扫码收款被什么用掉：结账、充值；团员结账离场（店主 2026-12-13 CX89，迁移 943）、锁牌外出收预付（AW3，迁移 956）收的记成各张牌的预付，
+ * 交易记成被这次离场 / 外出用掉
+ */
+export type PayConsumeKind = PayPurpose | 'team_leave' | 'away_lock';
 export type PayTxStatus = 'paying' | 'paid' | 'failed' | 'closed';
 export const PAY_TX_STATUS_LABELS: Record<PayTxStatus, string> = { paying: '支付中', paid: '已到账', failed: '没付成', closed: '已撤单' };
 export type PayRefundStatus = 'pending' | 'done' | 'failed' | 'offline';
