@@ -72,7 +72,6 @@ export const PrepayPayment = z
     payTxId: z.number().int().positive().optional(),
   })
   .refine((p) => !p.payTxId || p.method === 'wechat' || p.method === 'alipay', { message: '扫码收的只能是微信或支付宝', path: ['payTxId'] });
-export type PrepayPay = z.infer<typeof PrepayPayment>;
 
 export const SplitDepositInput = z
   .object({

@@ -190,6 +190,52 @@ export function awaySummary(tags: readonly BoardTag[], now: number): { count: nu
   return { count, overdue };
 }
 
+/**
+ * 外出改版 AW3：收款区里的「外出收预付」——F2 那一问选收预付进来（start），退出收款就清掉；
+ * 收的时候应收变了（门票跳档、刚挂了一笔），服务端回 PREPAY_CHANGED 带各张新的应收：按新的数接着收，已登记的几笔留着展开给收银员核对
+ */
+export function useAwayPayPlan(o: {
+  paying: boolean;
+  setPaying: (x: boolean) => void;
+  awayOp: VisitOp;
+  toast: ReturnType<typeof useToast>;
+  /** 清掉上一笔的收款状态（同开始结账） */
+  reset: () => void;
+  /** 应收变了：不再收齐就提交（autoSubmit）、展开已登记的几笔（setShowRows） */
+  autoSubmit: { current: boolean };
+  setShowRows: (x: boolean) => void;
+  inputRef: { current: HTMLInputElement | null };
+}) {
+  const [plan, setPlan] = useState<AwayPlan | null>(null);
+  useEffect(() => {
+    if (!o.paying) setPlan(null);
+  }, [o.paying]);
+  const st = o.awayOp.state;
+  useEffect(() => {
+    if (!plan || st.phase !== 'error' || st.code !== 'PREPAY_CHANGED') return;
+    const next = awayPlanWithDues(plan, st.details);
+    if (!next) return;
+    setPlan(next);
+    o.autoSubmit.current = false;
+    o.setShowRows(true);
+    o.toast({ tone: 'error', title: '应收变了', body: `按新的数接着收：${formatYuan(next.total)}（原来 ${formatYuan(plan.total)}）；多登记的那笔先删掉` });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [st]);
+  return {
+    plan,
+    /** 扫码记在要锁的这几张上；不是外出收预付为 null */
+    visitIds: plan ? plan.items.map((i) => i.visitId) : null,
+    /** F2 那一问选「收预付」：进收款区收这几张此刻的应收（不看结账的拦法），收齐了锁牌 */
+    start: (p: AwayPlan) => {
+      if (o.paying) return o.toast({ tone: 'info', title: '正在收款', body: '先 Esc 退出这一笔，再按 F2 外出' });
+      o.reset();
+      setPlan(p);
+      o.setPaying(true);
+      window.setTimeout(() => o.inputRef.current?.focus(), 30);
+    },
+  };
+}
+
 export const AWAY_LIST_KEY = ['frontdesk', 'away-locks'] as const;
 
 /** 外出清单与外出那几条命令（CX30–CX32、CX37） */
@@ -239,7 +285,6 @@ export function useCashierDeskAway(o: {
     if (o.open) void o.cmdAway(o.v);
     else toast({ tone: 'info', title: `${o.v.tag.code} 已经结过账了`, body: '不用再办外出' });
   }, [wantAway, o.v?.id]);
-
 
   /** 外出清单「回来」（CX31）：解锁（接口同锁牌外出那一问里的解锁） */
   const back = async (x: { visitId: number; tagCode: string }) => {
