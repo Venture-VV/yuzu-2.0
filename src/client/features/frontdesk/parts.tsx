@@ -180,7 +180,8 @@ export function VisitStatusChips({
           title={`在店 ${stayText(visit.checkedInAt, now)}，满 ${over.hours} 小时开始第 ${over.ticketNo} 张浴票${over.dismissed ? '（这一张的提醒值班经理已取消）' : '，请去看看客人、提醒结账或续时'}`}
           testId={testId && `${testId}-overstay`}
         >
-          {over.label}
+          {/* 外出改版 AW12：锁着牌外出、这一张没处理的写「外出满 24 小时 · 待处理」 */}
+          {(visit.awayLocked || visit.awayLockUntil) && !over.dismissed ? `外出满 ${over.hours} 小时 · 待处理` : over.label}
         </StatusChip>
       )}
       {visit.awayLocked || visit.awayLockUntil ? (

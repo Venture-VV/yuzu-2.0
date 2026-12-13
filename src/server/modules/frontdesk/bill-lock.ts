@@ -5,8 +5,11 @@
 //   · 解锁：有结账权限的收银员填原因解锁；8.3.31（D2）后台打开「解开结账锁单要经理授权」（billUnlockRequireAuth）以后，
 //     值班经理以下的要当场授权（bill_unlock，授权核销在锁来访以后），默认不要；结账在锁来访以后自动解开（同一个事务）；
 //     8.3.39：团队成员先离场时锁上的（team-leave.ts），解锁拒绝，只在最后一起结账时解开；
-//   · 锁、解锁都带操作编号（bill_lock / bill_unlock），结果待确认照前台的做法；每张手牌各记一条审计（操作记录按来访读）。
-// 加锁顺序（docs/LOCKING.md 第 1 节）：来访（id 升序 FOR UPDATE，lockVisits）→ [解锁要授权时：授权凭据] → 改来访一行。不碰账单、手牌、会员。
+//   · 锁、解锁都带操作编号（bill_lock / bill_unlock），结果待确认照前台的做法；每张手牌各记一条审计（操作记录按来访读）；
+//   · 外出改版 AW12、AW13（店主 2026-12-13）：锁着牌外出、满一张浴票没回来的，锁单就算处理了这一张浴票的超时提醒（overtime.ts
+//     handleAwayOvertimeOnBillLock：写取消记录「锁单：外出满 N 小时未归」、那条提醒写处理结果）；锁单本身不变，门票照常跳档。
+// 加锁顺序（docs/LOCKING.md 第 1 节）：来访（id 升序 FOR UPDATE，lockVisits）→ [解锁要授权时：授权凭据] → 改来访一行
+//   → [锁单、外出满一张浴票的：这一张的超时提醒（FOR UPDATE）→ 写处理结果、取消记录]。不碰账单、手牌、会员。
 
 import { z } from 'zod';
 import { can } from '@shared/permissions';
@@ -17,6 +20,7 @@ import type { Deps, OpContext } from '../../lib/context';
 import { conflict, unprocessable } from '../../lib/errors';
 import { parse } from '../../lib/validate';
 import { assertOpen, businessDate, hashRequest, loadFrontdeskRules, lockVisits, runIdempotent, saveKey } from './common';
+import { handleAwayOvertimeOnBillLock } from './overtime';
 
 /** 一次最多锁几张（与批量取手牌详情、收银台一组的上限一致） */
 const MAX_LOCK_VISITS = 30;
@@ -46,22 +50,36 @@ export async function lockBills(deps: Deps, raw: unknown, ctx: OpContext): Promi
     const at = ctx.at ?? new Date();
     const visits = await lockVisits(tx, input.visitIds);
     for (const v of visits.values()) assertOpen(v);
-    const todo = [...visits.values()].filter((v) => !v.billLockedAt);
-    if (todo.length === 0) throw conflict('BILL_ALREADY_LOCKED', '这几张手牌的账单已经锁着了，请刷新');
-    const ids = todo.map((v) => v.id);
-    await tx`
-      UPDATE visits SET bill_locked_at = ${at}, bill_locked_by = ${ctx.actor.id}, bill_lock_reason = ${input.reason || null}
-      WHERE id IN ${tx(ids)}`;
+    const all = [...visits.values()];
+    const todo = all.filter((v) => !v.billLockedAt);
+    const day = await businessDate(tx, deps, at);
+    // AW12、AW13：外出满一张浴票没回来的，锁单就算处理了这一张的超时提醒；账单早就锁着（这一张浴票开始以前锁的）的也在这里处理
+    const handled = new Map<number, number>();
+    for (const v of all) {
+      const hours = await handleAwayOvertimeOnBillLock(tx, v, { lockKey: input.clientKey, actorId: ctx.actor.id, at, date: day });
+      if (hours) handled.set(v.id, hours);
+    }
+    if (todo.length === 0 && handled.size === 0) throw conflict('BILL_ALREADY_LOCKED', '这几张手牌的账单已经锁着了，请刷新');
+    if (todo.length) {
+      await tx`
+        UPDATE visits SET bill_locked_at = ${at}, bill_locked_by = ${ctx.actor.id}, bill_lock_reason = ${input.reason || null}
+        WHERE id IN ${tx(todo.map((v) => v.id))}`;
+    }
     const refId = input.visitIds[0]!;
     await saveKey(tx, input.clientKey, 'bill_lock', requestHash, refId, ctx.actor.id);
-    const day = await businessDate(tx, deps, at);
-    for (const v of todo) {
+    for (const v of all) {
+      const overtimeHandledHours = handled.get(v.id);
+      const locked = !v.billLockedAt;
+      if (!locked && !overtimeHandledHours) continue;
       await writeAudit(tx, {
         staffId: ctx.actor.id,
-        action: 'frontdesk_bill_locked',
+        // 账单早就锁着、这次只处理了外出满一张浴票的提醒：记成「超时提醒处理了」
+        action: locked ? 'frontdesk_bill_locked' : 'overtime_reminder_dismissed',
         targetType: 'visit',
         targetId: v.id,
-        detail: { visitNo: v.visitNo, reason: input.reason, visitIds: input.visitIds },
+        detail: locked
+          ? { visitNo: v.visitNo, reason: input.reason, visitIds: input.visitIds, ...(overtimeHandledHours ? { overtimeHandledHours } : {}) }
+          : { visitNo: v.visitNo, hours: overtimeHandledHours, reason: `锁单：外出满 ${overtimeHandledHours} 小时未归`, byBillLock: true },
         ip: ctx.ip,
         businessDate: day,
       });

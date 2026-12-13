@@ -4,6 +4,8 @@
 //     原来右上角的「外出清单」按钮与盖住中栏明细的清单（CX31）去掉。
 //   · AW9：到点和满一张浴票一样标红（原来到点变橙，CX34）。
 //   · AW11 外出记录：按营业日查锁、解锁的时刻、外出多久、经办人、预付、怎么结束的，能导出；在中栏打开（只看记录时盖住明细，打开手牌就收起）。
+//   · 外出改版第三版 AW12–AW16：满一张浴票没回来的那一行写「外出满 24 小时 · 待处理」，下面三个按钮——锁单、结单（有结账权限的）、
+//     取消提醒（值班经理）；锁单、取消提醒都只管这一张浴票，下一张开始时照旧提醒。
 
 import { awayDepositMethodsText, awayLengthMinutes, awayLengthText, AWAY_HISTORY_END_LABELS, type AwayHistoryItem } from '@shared/away-lock';
 import { TAG_DEPOSIT_METHOD_LABELS } from '@shared/tag-deposit';
@@ -16,7 +18,7 @@ import { useBusinessToday } from '../../lib/revenue';
 import { useCan } from '../../lib/session';
 import { cn, downloadUrl, formatTime } from '../../lib/utils';
 import { stayText } from '../frontdesk/queries';
-import { awayRecordsTotals, awaySideRows, type CashierDeskAway } from './cashierDeskAway';
+import { awayRecordsTotals, awaySideRows, awayTicketDue, type CashierDeskAway } from './cashierDeskAway';
 
 /** 左栏「风险」旁的「外出 N」：有要处理的（到点、满一张浴票）标红 */
 export function AwaySideToggle({ away }: { away: CashierDeskAway }) {
@@ -44,6 +46,9 @@ export function AwaySideToggle({ away }: { away: CashierDeskAway }) {
 /** 左栏的外出清单：要处理的排前面，每行能打开手牌、点「回来」 */
 export function AwaySideList({ away, now }: { away: CashierDeskAway; now: number }) {
   const q = away.list;
+  const can = useCan();
+  const canSettle = can('frontdesk.checkout');
+  const canDismiss = can('frontdesk.correct');
   if (q.isPending) return <Skeleton className="h-40" />;
   if (q.isError && !q.data) return <LoadFailed title="外出清单没有取回来" onRetry={() => void q.refetch()} />;
   const rows = awaySideRows(q.data?.items ?? [], now);
@@ -97,6 +102,27 @@ export function AwaySideList({ away, now }: { away: CashierDeskAway; now: number
                     </span>
                   ))}
                 </span>
+              )}
+              {/* AW13–AW16：外出满一张浴票没回来，人手三选一（没权限的那几个不出，写明找谁） */}
+              {awayTicketDue(r, now) && (
+                <div className="mt-1.5 flex flex-wrap items-center gap-1" data-testid={`away-ticket-${r.tagCode}`}>
+                  {canSettle && (
+                    <>
+                      <Button size="sm" variant="secondary" onClick={() => void away.lockBill(r)} title="锁着不能再挂账，门票照常计时；这一张浴票算处理了" data-testid={`away-lockbill-${r.tagCode}`}>
+                        {r.billLockedAt ? '已锁单 · 确认' : '锁单'}
+                      </Button>
+                      <Button size="sm" variant="secondary" onClick={() => away.settle(r)} title="打开手牌直接进收款，预付抵扣、结完自动解锁" data-testid={`away-settle-${r.tagCode}`}>
+                        结单
+                      </Button>
+                    </>
+                  )}
+                  {canDismiss && (
+                    <Button size="sm" variant="ghost" onClick={() => away.dismissItem(r)} title="写原因、进日报；下一张浴票开始时照旧提醒" data-testid={`away-dismiss-${r.tagCode}`}>
+                      取消提醒
+                    </Button>
+                  )}
+                  {!canSettle && !canDismiss && <span className="text-[12px] text-ink-3">锁单、结单要结账权限，取消提醒找值班经理</span>}
+                </div>
               )}
             </li>
           ))}
