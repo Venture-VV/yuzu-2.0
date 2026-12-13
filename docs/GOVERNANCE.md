@@ -37,7 +37,7 @@ yuzu 的代码本身不乱（重复率 0.78%，没用到的文件 0 个），问
 | 拆出专题文档：`docs/LOCKING.md`（加锁顺序，按模块分节）、`docs/COMMANDS.md`（命令）、`docs/CONVENTIONS.md`（开发约定） | 写哪个模块读哪一节，不用整份读                                               |
 | 文档索引 `docs/README.md`：现行规范 / 模块设计 / 发版快照 三类                                                         | 每份文档都在索引里（检查兜底）                                               |
 | `README.md` 按现状重写；`CHANGELOG.md` 分卷（8.1 留下，更早的进 `docs/changelog/`）                                    | README 不再有过期的状态描述                                                  |
-| 文档检查 `npm run check:docs`（进 CI）：死链、引用不存在的文档、索引不全、`AGENTS.md` 超预算                           | CI 里跑、能拦住                                                              |
+| 文档检查 `npm run check:docs`（进 CI）：死链、引用不存在的文档、索引不全、`AGENTS.md` 超预算、决定编号撞号（E13）      | CI 里跑、能拦住                                                              |
 | 治理基线 `npm run check:gov`（进 CI）：第 2 节的数字记成基线，**只许持平或下降**                                       | 新写的代码不会让这些数变多                                                   |
 | 版本号只留一处（`package.json`）                                                                                       | 发版只改 `package.json` 与锁文件；镜像、页面显示的版本不变                   |
 
