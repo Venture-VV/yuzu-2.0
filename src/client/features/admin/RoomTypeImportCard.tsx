@@ -10,15 +10,18 @@
 // 2026-12-08 店主（第二次）：预览里有问题时「写入」也一直显示，按钮旁写明为什么不能点；有问题的行在自己下面列出问题、不给勾创建；
 //   「覆盖房型」可以勾「跳过有问题的行」先写其余的（服务端 skipInvalid；表头缺列这类整份的问题、「以新表为准」照旧要整份没有问题）。
 // 写入带操作编号：先存本机再发，结果不明时在页面上方查回、按原内容重新提交或作废（与空间清单导入同一套）。
-// 2026-12-13 店主：一个入口认三张表（TZ3–TZ13，docs/SPACES.md 第 14 节）——「下载模版」是《房间列表导入模板》，也能下《桌台列表》《娱乐设备》；
+// 2026-12-13 店主：一个入口认几张表（TZ3–TZ13，docs/SPACES.md 第 14 节）——「下载模版」是《房间列表导入模板》，也能下《娱乐设备》；
 //   预览按表头认出是哪一张：《房间列表》与八列房型台账走下面这一套（《房间列表》多一块，客房那几间导入以后建客房房间），
-//   《桌台列表》《娱乐设备》见 SpaceImportOthers.tsx。
+//   《娱乐设备》见 SpaceImportOthers.tsx。
+// 2026-12-13 店主（第三次，TZ16）：《桌台列表》不在这里导——「餐饮 → 桌台」的「批量导入」本来就有；选了它的，预览时写明去那里导、给个链接。
 // 2026-12-13 店主（第二次，TZ15）：《房间列表》多的那一块原来问「楼层与区域」，店主说「这里手动分区对应的应该指的是前端这里的区域」——
 //   改成每个房型放进房态页哪个页签（大类：SPA区、按摩区、足浴区……），认出来的照认、认不出来的先单独一个页签，都可以改（SpaceImportTabs.tsx）。
 
 import { useRef, useState } from 'react';
+import { Link } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { CircleCheck, Download, FileSearch, FileUp } from 'lucide-react';
+import { ADMIN_SECTIONS } from '@shared/admin';
 import { SPACE_TEMPLATE_FILES, type HotelImportResult, type RoomTabOption, type SpaceImportPreview, type SpaceImportResult, type SpaceTabGroup } from '@shared/space-import';
 import {
   ROOM_TYPE_MODE_HINTS,
@@ -39,7 +42,7 @@ import { Dialog } from '../../components/Overlay';
 import { useToast } from '../../components/Toast';
 import { Badge, Button, Card, ConfirmCheck, Notice, SectionTitle, Segmented, Skeleton } from '../../components/ui';
 import { useInvalidateSpaces } from '../spaces/queries';
-import { DeviceListPreview, TableListPreview } from './SpaceImportOthers';
+import { DeviceListPreview } from './SpaceImportOthers';
 import { SpaceImportTabs, missingTabs, tabChoicesOf, type TabPicks } from './SpaceImportTabs';
 
 const STATE_TONE = { new: 'pine', same: 'neutral', moved: 'yuzu', inactive: 'ember' } as const;
@@ -123,8 +126,10 @@ export function RoomTypeImportCard() {
   const [notices, setNotices] = useState<string[]>([]);
   const [picks, setPicks] = useState<TabPicks>({});
   const [isList, setIsList] = useState(false);
-  /** 《桌台列表》《娱乐设备》的预览 */
-  const [other, setOther] = useState<Extract<SpaceImportPreview, { kind: 'tables' | 'devices' }> | null>(null);
+  /** 《娱乐设备》的预览 */
+  const [other, setOther] = useState<Extract<SpaceImportPreview, { kind: 'devices' }> | null>(null);
+  /** 选的是《桌台列表》：不在这里导，写明去「餐饮 → 桌台」（TZ16） */
+  const [tablesElsewhere, setTablesElsewhere] = useState<string | null>(null);
   /** 上一次《房间列表》导入里客房那一步（建的客房房间、没建成的原因） */
   const [hotel, setHotel] = useState<HotelImportResult | null>(null);
   const [mode, setMode] = useState<RoomTypeMode>('overlay');
@@ -146,6 +151,7 @@ export function RoomTypeImportCard() {
     setPicks({});
     setIsList(false);
     setOther(null);
+    setTablesElsewhere(null);
     setConfirmNew(new Set());
     setSkipInvalid(false);
     setReplaceOpen(false);
@@ -174,10 +180,11 @@ export function RoomTypeImportCard() {
     const ticket = selection.current;
     setBusy('preview');
     setError(null);
+    setTablesElsewhere(null);
     try {
       const result = await api.post<SpaceImportPreview>('/api/admin/spaces/import/preview', { fileName: file.fileName, csv: file.csv, xlsxBase64: file.xlsxBase64 }, { timeoutMs: 60_000 });
       if (selection.current === ticket) {
-        if (result.kind === 'tables' || result.kind === 'devices') {
+        if (result.kind === 'devices') {
           setPreview(null);
           setOther(result);
         } else {
@@ -193,7 +200,9 @@ export function RoomTypeImportCard() {
         setSkipInvalid(false);
       }
     } catch (e) {
-      if (selection.current === ticket) setError(errorMessage(e));
+      if (selection.current !== ticket) return;
+      if (e instanceof ApiError && e.code === 'IMPORT_KIND_TABLES') setTablesElsewhere(e.message);
+      else setError(errorMessage(e));
     } finally {
       setBusy(null);
     }
@@ -300,7 +309,7 @@ export function RoomTypeImportCard() {
     <div className="space-y-4">
       <Card className="space-y-3 p-5" data-testid="room-type-import">
         <div className="flex flex-wrap items-center gap-2">
-          <SectionTitle>导入房间、桌台、娱乐设备</SectionTitle>
+          <SectionTitle>导入房间、娱乐设备</SectionTitle>
           <a className="ml-auto" href="/api/admin/spaces/room-types/template" download={SPACE_TEMPLATE_FILES.rooms} data-testid="room-type-template">
             <Button size="sm" variant="ghost" icon={<Download className="size-4" />}>
               下载模版
@@ -313,15 +322,15 @@ export function RoomTypeImportCard() {
           </a>
         </div>
         <p className="text-[12.5px] text-ink-3">
-          认三张表，选了文件按表头认出是哪一张：《房间列表》（「下载模版」就是这张）一行一间，房间类型就是房型（预览里选每个房型放进房态页哪个页签），消费分区写楼层（如「三楼」）或已有的区域； 还有
-          <a className="mx-1 text-pine underline" href="/api/admin/spaces/import/template?kind=tables" download={SPACE_TEMPLATE_FILES.tables} data-testid="space-template-tables">
-            《桌台列表》
-          </a>
-          （建餐饮桌台）与
+          选了文件按表头认出是哪一张：《房间列表》（「下载模版」就是这张）一行一间，房间类型就是房型（预览里选每个房型放进房态页哪个页签），消费分区写楼层（如「三楼」）或已有的区域；还有
           <a className="mx-1 text-pine underline" href="/api/admin/spaces/import/template?kind=devices" download={SPACE_TEMPLATE_FILES.devices} data-testid="space-template-devices">
             《娱乐设备》
           </a>
-          （建休闲娱乐台位）。红色表头必填，灰色表头选填、空着也能导入。八列的房型台账（导出现有房型就是这种）也照样认。
+          （建休闲娱乐台位）。红色表头必填，灰色表头选填、空着也能导入。八列的房型台账（导出现有房型就是这种）也照样认。桌台在
+          <Link className="mx-1 text-pine underline" to={`${ADMIN_SECTIONS.dining.path}/tables`} data-testid="space-import-tables-link">
+            餐饮 → 桌台
+          </Link>
+          的「批量导入」里导。
         </p>
         <label className="flex cursor-pointer flex-wrap items-center gap-3 rounded-md border border-dashed border-line-strong px-4 py-3 text-[13px] hover:border-ink-3">
           <FileUp className="size-5 text-ink-3" />
@@ -343,6 +352,18 @@ export function RoomTypeImportCard() {
         </div>
         {pending.length > 0 && <Notice tone="warning" title="上一次导入结果待确认：请先在页面上方处理，再写入新的一份" />}
         {error && <Notice tone="error" title={error} />}
+        {tablesElsewhere && (
+          <Notice
+            tone="info"
+            title={tablesElsewhere}
+            action={
+              <Link to={`${ADMIN_SECTIONS.dining.path}/tables`} className="font-semibold text-pine underline" data-testid="space-import-tables-go">
+                去「餐饮 → 桌台」导入
+              </Link>
+            }
+            data-testid="space-import-tables-elsewhere"
+          />
+        )}
         {hotel && (hotel.created.length > 0 || hotel.updated.length > 0 || hotel.removed.length > 0 || hotel.blocked.length > 0) && (
           <Notice
             tone={hotel.blocked.length ? 'warning' : 'success'}
@@ -360,7 +381,6 @@ export function RoomTypeImportCard() {
         )}
       </Card>
 
-      {file && other?.kind === 'tables' && <TableListPreview file={file} preview={other.tables} onDone={reset} />}
       {file && other?.kind === 'devices' && <DeviceListPreview file={file} preview={other.devices} onDone={reset} />}
 
       {preview && s && (
