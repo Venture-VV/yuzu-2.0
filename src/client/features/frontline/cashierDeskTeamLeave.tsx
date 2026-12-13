@@ -95,11 +95,17 @@ const leaveLabel = (s: TeamSplit) => (s.needPrepay > 0 ? `收 ${formatYuan(s.nee
 
 /**
  * CX82：结账区与小票按团员离场显示用的核对。服务端也说走离场的才算（勾了主手牌、跨团、勾的是最后几位…为 null，照常结账显示）；
- * 还在取的是 loading（不先闪一下单独结清的数）
+ * 还在取的是 loading（不先闪一下单独结清的数）。取失败了（断网、服务器出错）也当 loading：没拿到服务端的答复前不退回普通结账，
+ * 不然只勾了团员会按整张单收、把挂主的也收了（Codex 审查 #490）；再按 F12 重取
  */
-export function leaveViewOf(plan: TeamLeavePlan | null | undefined, loading: boolean): TeamLeavePlan | 'loading' | null {
+export function leaveViewOf(plan: TeamLeavePlan | null | undefined, loading: boolean, failed = false): TeamLeavePlan | 'loading' | null {
   if (plan && leaveRouteOf(plan) === 'leave') return plan;
-  return plan === undefined && loading ? 'loading' : null;
+  return plan === undefined && (loading || failed) ? 'loading' : null;
+}
+
+/** CX92：团员结账和「买单不离场」不在一次里办——开收款之前就拦（大按钮灰着写原因），不等扫了码才拦（Codex 审查 #490） */
+export function leaveStayBlock(plan: TeamLeavePlan | null, stays: number): string | null {
+  return plan && stays > 0 ? '团员结账和「买单不离场」分开办：先把买单不离场的那几张改成「这次不管」' : null;
 }
 
 /**
@@ -111,7 +117,7 @@ export function useLeaveView(payIds: readonly number[], on: boolean): TeamLeaveP
   const key = payIds.join(',');
   const plan = useTeamLeavePlan(payIds, on);
   useLivePoll(() => (on ? qc.invalidateQueries({ queryKey: fk.teamLeavePlan(payIds) }) : Promise.resolve()), [qc, on, key], { intervalMs: 30_000 });
-  return on ? leaveViewOf(plan.data, plan.isPending && plan.fetchStatus !== 'idle') : null;
+  return on ? leaveViewOf(plan.data, plan.isPending && plan.fetchStatus !== 'idle', plan.isError) : null;
 }
 
 /** CX89：团员结账收款时的应收只算本人这次要付的（还差的自付），不算会员折扣、券、抹零、服务费、买单不离场（这几样都在核对里算好了，或下一步再加） */

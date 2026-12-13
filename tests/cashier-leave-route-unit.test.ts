@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { capByTeamGap, leaveRouteOf, type TeamLeavePlan, type TeamSplit } from '../src/shared/group-reception';
 import type { Mate } from '../src/client/features/frontline/cashierDeskModel';
 import { ticksOf } from '../src/client/features/frontline/cashierDeskTeam';
-import { leaveDueNote, leavePaymentsOf, leavePayRows, leaveViewOf } from '../src/client/features/frontline/cashierDeskTeamLeave';
+import { leaveDueNote, leavePaymentsOf, leavePayRows, leaveStayBlock, leaveViewOf } from '../src/client/features/frontline/cashierDeskTeamLeave';
 import { checkoutBlock } from '../src/client/features/frontline/cashierDeskActions';
 
 const mate = (visitId: number, tagCode: string, extra: Partial<Mate> = {}): Mate => ({ visitId, tagCode, label: '散客', amountCents: 0, lineCount: 0, ...extra });
@@ -102,6 +102,16 @@ describe('leaveRouteOf 与结账区显示', () => {
     expect(leaveViewOf(undefined, false)).toBeNull();
     expect(leaveViewOf(null, false)).toBeNull();
     expect(leaveViewOf(plan([split(1, 'B01', { master: true })]), false)).toBeNull();
+    // Codex 审查 #490：取失败了（没拿到服务端答复）也不退回普通结账——退回去会按整张单收、把挂主的也收了
+    expect(leaveViewOf(undefined, false, true)).toBe('loading');
+    expect(leaveViewOf(null, false, true)).toBeNull();
+    expect(leaveViewOf(p, false, true)).toBe(p);
+  });
+  it('CX92 团员结账和「买单不离场」混在一次：开收款之前就拦，不等收了钱', () => {
+    const p = plan([split(2, 'B02')]);
+    expect(leaveStayBlock(p, 1)).toContain('分开办');
+    expect(leaveStayBlock(p, 0)).toBeNull();
+    expect(leaveStayBlock(null, 2)).toBeNull();
   });
   it('结账区一行：本人应付合计、转给主手牌', () => {
     const p = plan([split(2, 'B02'), split(3, 'B03', { prepaid: 1000, needPrepay: 5800 })]);

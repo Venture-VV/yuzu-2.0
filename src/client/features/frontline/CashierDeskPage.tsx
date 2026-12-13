@@ -36,7 +36,7 @@ import { openPrebill } from '../frontdesk/hotkeys';
 import { cashChange, useCashRules, usePayRows } from '../frontdesk/payments';
 import { pendingFor, useFrontdeskOp, useFrontdeskPending } from '../frontdesk/pending';
 import { composing } from '../../lib/keymap';
-import { useBoard, useCheckout, useCheckoutPreview, useCheckouts, useRefreshFrontdesk, useServerNow, useTicketTypes, useVisit } from '../frontdesk/queries';
+import { fk, useBoard, useCheckout, useCheckoutPreview, useCheckouts, useRefreshFrontdesk, useServerNow, useTicketTypes, useVisit } from '../frontdesk/queries';
 import { useBusinessToday } from '../../lib/revenue';
 import { curLineOf, type LineOp } from './CashierLineOps';
 import { cashierDeskCommands, deskBlockOf, deskLeavePay, useCashierDeskPayKeys, useCashierDeskScan, usePayDueGuard, useSeedPresets } from './cashierDeskActions';
@@ -52,7 +52,7 @@ import { CashierDeskWalletDialogs, TopUpButton, useStalePayRefresh, type NewCard
 import { useBillLock } from './cashierDeskBillLock';
 import { reduceOf, useBillAdjust } from './cashierDeskAdjust';
 import { stagedHolds, useGroupBuy } from './cashierDeskGroupBuy';
-import { addPlan, leavePayRows, useLeaveView, useLeftTeamGroups, useTeamLeave } from './cashierDeskTeamLeave';
+import { addPlan, leavePayRows, leaveStayBlock, useLeaveView, useLeftTeamGroups, useTeamLeave } from './cashierDeskTeamLeave';
 import { confirmMerge, useBackfillGuard } from './cashierDeskBackfill';
 import { useCmdSearch, useQuickbar } from './cashierDeskQuickbar';
 import { deskStatus } from './CashierDeskStatus';
@@ -273,6 +273,7 @@ export function CashierDeskPage() {
   const leaveRoute = ticks.leave && payRoute({ locked: op.locked, open, backfill: backfill.state.active, merged: mates.some((m) => m.merged) }) === 'team';
   const leave = useLeaveView(payIds, open && !result && leaveRoute);
   const leavePlan = leave && leave !== 'loading' ? leave : null;
+  const payDue = leavePlan ? leavePlan.needPrepay : due; // 团员结账按自己付的判断「不用收钱」（全部挂主的直接回车结，Codex 审查 #490）
   /** 能用的收款方式：通道没开（还在查、没查到也算）时「扫码支付」不能选，加上微信、支付宝手动登记（cashierDeskModel 的 payMethodsOf） */
   const payMs = payMethodsOf(
     scanOn ? 'on' : terminal.isLoading ? 'loading' : terminal.isError ? 'error' : 'off',
@@ -303,14 +304,17 @@ export function CashierDeskPage() {
   // 不能直接收款的几种情况：写清为什么、先去做什么（cashierDeskActions.ts）
   const waitingNos = (p?.sessions ?? []).filter((x) => x.status === 'waiting').map((x) => x.sessionNo);
   const blockBase = { p, picked: payIds.length, needsTicket, backfillBlocked: backfill.state.active && !backfill.request, canCheckout: can('frontdesk.checkout') };
-  const block = deskBlockOf(open, leave, { ...blockBase, unticked: ticks.unticked.map((m) => m.tagCode) });
+  const block = deskBlockOf(open, leave, { ...blockBase, unticked: ticks.unticked.map((m) => m.tagCode) }) ?? leaveStayBlock(leavePlan, stayIds.length);
   const ready = paying && total !== null && pay.settled && pay.ok && !preview.isFetching && shiftReady.ready && !block && stays.ready; // CX52：多扫的也能结
 
   const startPay = () => {
     if (!v) return toast({ tone: 'info', title: '先敲牌号打开一张手牌' });
     if (!open) return toast({ tone: 'info', title: `${v.tag.code} 已经结过账了` });
     if (block) return toast({ tone: 'error', title: block });
-    if (leave === 'loading') return toast({ tone: 'info', title: '正在算团员自己付多少', body: '稍等一下再按' }); // CX89：不先按全额收
+    if (leave === 'loading') {
+      void qc.invalidateQueries({ queryKey: fk.teamLeavePlan(payIds) }); // 取失败了也是 loading：再按一次就重取（不退回按整张单收）
+      return toast({ tone: 'info', title: '正在算团员自己付多少', body: '稍等一下再按；一直不出就看看网络' }); // CX89：不先按全额收
+    }
     setSupplement(null);
     setLineOp(null);
     goTab('lines');
@@ -723,7 +727,7 @@ export function CashierDeskPage() {
     }
     // 2026-12-04 收银需求 08：应收 ¥0（全赠送、全退）不用再选方式、不加一笔 ¥0 的现金（原来加了以后「请填写金额」结不了），回车直接结
     // 收齐了：先出结清汇总，停一下再按回车才结清（CX41）
-    if (payRemain <= 0 && (pay.rows.length > 0 || (due === 0 && pay.remaining === 0))) return settle.reviewing ? void (settle.ripe && submit()) : settle.open();
+    if (payRemain <= 0 && (pay.rows.length > 0 || (payDue === 0 && pay.remaining === 0))) return settle.reviewing ? void (settle.ripe && submit()) : settle.open();
     if (payHold(payText)) return;
     if (payText.trim() && (payTyped === null || payTyped <= 0)) return toast({ tone: 'error', title: '金额没看懂', body: '只输数字，例如 100 或 99.5' });
     const m = payMethod.id;
@@ -775,7 +779,7 @@ export function CashierDeskPage() {
   // 收款中应收变了：不再「收齐就结清」，已登记的几笔留着、展开给收银员核对（2026-12-04 收银需求 09，cashierDeskActions.ts）
   const dueChange = usePayDueGuard({
     paying,
-    due,
+    due: payDue,
     fetching: preview.isFetching,
     hold: scanWaiting || op.busy,
     rows: pay.rows.length,
@@ -1423,7 +1427,7 @@ export function CashierDeskPage() {
           open={open}
           mates={mates}
           payIds={payIds}
-          due={due}
+          due={payDue}
           dueShown={dueShown}
           serviceFee={serviceFeeView(p?.serviceFee, paying ? pay.serviceFee : staged)}
           block={block}

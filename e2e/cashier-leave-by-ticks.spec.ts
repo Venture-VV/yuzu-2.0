@@ -147,3 +147,73 @@ test('只勾两张团员：结账区写本人应付合计与转给主手牌，F1
   });
   expect(off.status()).toBe(200);
 });
+
+// Codex 审查 #490：全部挂主的团员自己一分不付——按 F12 进收款区写 ¥0，回车两下就结（不用登记一笔 ¥0 的现金），写「不用收钱」、牌收回
+test('全部挂主的团员：只勾他按 F12，应收 ¥0，回车直接结、牌收回', async ({ page }, info) => {
+  test.skip(info.project.name !== '门店电脑', '会改数据：只在门店电脑尺寸跑一次');
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await login(page);
+  await ensureShift(page);
+  const opts = (await (await page.request.get('/api/group-packages/options')).json()) as GroupPackageOptions;
+  const ticket = opts.ticketTypes[0]!;
+  const item = opts.items.find((i) => (i.prices ?? []).length === 1 && i.price >= 3000)!;
+  const code = `Z${randomUUID().slice(0, 6)}`;
+  const saved = await page.request.post('/api/group-packages', {
+    data: { code, name: '全部挂主', defaultPayMode: 'all_master', lines: [{ kind: 'ticket', refId: ticket.id, qty: 1 }] },
+  });
+  expect(saved.status(), await saved.text()).toBe(200);
+  const pkg = ((await saved.json()) as GroupPackage[]).find((p) => p.code === code)!;
+  const today = ((await (await page.request.get('/api/group-bookings')).json()) as { date: string }).date;
+  const booking = await page.request.post('/api/group-bookings', {
+    data: { clientKey: randomUUID(), businessDate: today, teamName: `挂主${code}`, leaderName: '负责人', expectedCount: 3, packageId: pkg.id, payMode: 'all_master' },
+  });
+  expect(booking.status(), await booking.text()).toBe(200);
+  const tags = await freeTags(page);
+  expect(tags).toHaveLength(3);
+  const [, aTag] = tags as [string, string, string];
+  const checkin = await page.request.post('/api/frontdesk/checkins', {
+    data: { clientKey: randomUUID(), guests: tags.map((tagCode) => ({ tagCode, zone: 'male' })), groupBookingId: ((await booking.json()) as { id: number }).id },
+  });
+  expect(checkin.status(), await checkin.text()).toBe(201);
+  const visits = ((await checkin.json()) as { visits: { id: number; tagCode: string }[] }).visits;
+  const idOf = (t: string) => visits.find((v) => v.tagCode === t)!.id;
+  const charge = await page.request.post(`/api/frontdesk/visits/${idOf(aTag)}/charges`, { data: { clientKey: randomUUID(), lines: [{ itemId: item.id, quantity: 1 }], expectedTotal: item.price } });
+  expect(charge.status(), await charge.text()).toBe(200);
+  const plan = await leavePlan(page, [idOf(aTag)]);
+  expect(plan.needPrepay).toBe(0);
+
+  await page.goto('/crm/cashier');
+  await expect(page.getByTestId('cashier-desk')).toBeVisible();
+  await page.keyboard.type(aTag, { delay: 60 });
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('bill-tag')).toHaveText(aTag);
+  await expect(page.getByTestId('checkout-leave-split')).toBeVisible();
+  await page.keyboard.press('F12');
+  await expect(page.getByTestId('pay-dock')).toBeVisible();
+  await expect(page.getByTestId('checkout-due')).toHaveText(formatYuan(0));
+  await expect(page.getByTestId('pay-go')).toContainText('确认结账');
+  await page.getByTestId('cashier-search').focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('settle-summary')).toHaveAttribute('data-ripe', 'true');
+  await page.keyboard.press('Enter');
+  const done = page.getByTestId('pay-done');
+  await expect(done).toHaveAttribute('data-route', 'leave');
+  await expect(done).toContainText('不用收钱');
+  await expect(done).toContainText(`手牌 ${aTag} 已收回，可以发给下一位客人`);
+  await page.keyboard.press('Enter');
+  await expect(done).toHaveCount(0);
+
+  // 收尾：整团结掉（已走的那张一起），不留在店的牌给别的用例
+  const ids = visits.map((v) => v.id);
+  const p = (await (await page.request.get(`/api/frontdesk/checkout-preview?ids=${ids.join(',')}`)).json()) as CheckoutPreview;
+  const due = p.totalAmount - (p.lineDiscountAmount ?? 0);
+  const fee = p.serviceFee ? checkoutServiceFee(p.serviceFee, [{ method: 'cash', amount: due }]).amount : 0;
+  const settled = await page.request.post('/api/frontdesk/checkouts', {
+    data: { clientKey: randomUUID(), visitIds: ids, expectedTotal: p.totalAmount + fee, expectedLineDiscount: p.lineDiscountAmount, payments: [{ method: 'cash', amount: due + fee }] },
+  });
+  expect(settled.status(), await settled.text()).toBe(200);
+  const off = await page.request.put(`/api/group-packages/${pkg.id}`, {
+    data: { code, name: pkg.name, defaultPayMode: pkg.defaultPayMode, lines: [{ kind: 'ticket', refId: ticket.id, qty: 1 }], note: pkg.note, active: false },
+  });
+  expect(off.status()).toBe(200);
+});
