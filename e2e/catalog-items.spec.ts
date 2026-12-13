@@ -1,5 +1,6 @@
 // 后台价目「消费项目」（店主 2026-12-11《餐饮后台管理需求汇总》第 1 条，docs/PENDING_DECISIONS.md CY1–CY3）：
-// 顶栏搜索（名称、分类、编号）、点一行编辑；编辑框里「删除」= 停用并隐藏，勾「显示已删除」找回来、恢复（还是停用的）。
+// 顶栏搜索（名称、分类、编号）、点一行编辑；编辑框里「删除」= 停用并隐藏，列表最底下「已删除的项目」里找回来、恢复（还是停用的，
+// 在「已停用」里列；列表只列在用的，菜品理顺 LS13，店主 2026-12-13）。
 // 服务端的规矩（对接了价目表的不能在这里删、再删不重复记、审计）见 tests/catalog-items-delete.test.ts。
 
 import { expect, test, type Page } from '@playwright/test';
@@ -18,7 +19,7 @@ async function login(page: Page) {
 }
 
 test.describe('消费项目：搜索、删除与恢复（店主 2026-12-11）', () => {
-  test('搜到 → 编辑框里删除（确认）→ 列表不再列 → 显示已删除 → 恢复（仍是停用）', async ({ page }, info) => {
+  test('搜到 → 编辑框里删除（确认）→ 列表不再列 → 已删除的项目 → 恢复（仍是停用，在「已停用」里）', async ({ page }, info) => {
     test.skip(info.project.name !== '门店电脑', '会改消费项目，只在门店电脑这一组执行一次');
     await login(page);
     const created = await page.request.post('/api/items', { data: { name: NAME, category: '小吃', price: 1800 } });
@@ -36,19 +37,24 @@ test.describe('消费项目：搜索、删除与恢复（店主 2026-12-11）', 
 
     // 删除要确认；确认框说明能恢复
     await page.getByTestId('item-delete').click();
-    await expect(page.getByRole('dialog', { name: `删除「${NAME}」？` })).toContainText('显示已删除');
+    await expect(page.getByRole('dialog', { name: `删除「${NAME}」？` })).toContainText('已删除的项目');
     await page.getByTestId('item-delete-confirm').click();
     await expect(page.getByText(`「${NAME}」已删除`)).toBeVisible();
     await expect(page.getByTestId(`catalog-item-${NAME}`)).toHaveCount(0);
 
-    // 找回来：带「已删除」；打开编辑框点「恢复」
-    await page.getByTestId('catalog-items-show-deleted').locator('input').check();
-    await expect(page.getByTestId(`catalog-item-${NAME}`)).toContainText('已删除');
-    await page.getByTestId(`catalog-item-${NAME}`).click();
+    // 找回来：列表最底下「已删除的项目」，点一项打开编辑框点「恢复」
+    await page.getByTestId('catalog-items-deleted-open').click();
+    await expect(page.getByTestId('catalog-items-deleted-list')).toBeVisible();
+    await page.getByTestId(`catalog-deleted-${NAME}`).click();
     await expect(page.getByTestId('item-deleted')).toBeVisible();
     await page.getByTestId('item-restore').click();
     await expect(page.getByText(`「${NAME}」已恢复`)).toBeVisible();
+    // 恢复后是停用的：默认只列在用的，不在；「已停用」里有
+    await expect(page.getByTestId(`catalog-item-${NAME}`)).toHaveCount(0);
+    await page
+      .getByRole('radiogroup', { name: '状态' })
+      .getByRole('radio', { name: /已停用/ })
+      .click();
     await expect(page.getByTestId(`catalog-item-${NAME}`)).toContainText('已停用');
-    await expect(page.getByTestId(`catalog-item-${NAME}`)).not.toContainText('已删除');
   });
 });

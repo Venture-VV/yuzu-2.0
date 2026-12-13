@@ -67,11 +67,17 @@ const itemMatches = (i: ServiceItem, key: string) => !key || [i.name, i.category
 export function CatalogTab() {
   const catalog = useCatalog(true);
   const [q, setQ] = useState('');
-  /** 删除了的（CY2）默认不列，勾上才列出来、点开能恢复 */
-  const [showDeleted, setShowDeleted] = useState(false);
+  /**
+   * 列表只列在用的（菜品理顺 LS6、LS13，店主 2026-12-13）：删除了的（CY2）不列、不计数，要恢复的在最底下「已删除的项目」里；
+   * 停用的默认不列，切到「已停用」才看
+   */
+  const [state, setState] = useState<'active' | 'inactive'>('active');
+  const [deletedOpen, setDeletedOpen] = useState(false);
   const all = catalog.data?.items.filter(listed);
-  const deletedCount = all?.filter((i) => i.deleted).length ?? 0;
-  const items = all?.filter((i) => (showDeleted || !i.deleted) && itemMatches(i, searchKey(q)));
+  const kept = all?.filter((i) => !i.deleted) ?? [];
+  const deletedItems = all?.filter((i) => i.deleted) ?? [];
+  const inactiveCount = kept.filter((i) => !i.active).length;
+  const items = all && kept.filter((i) => (state === 'active' ? i.active : !i.active) && itemMatches(i, searchKey(q)));
   const [editing, setEditing] = useState<Editing>(null);
   // 本店价（8.0.22）：只在第二家店里打开时有
   const session = useSession();
@@ -114,11 +120,17 @@ export function CatalogTab() {
           <p className="mt-1 text-[12.5px] text-ink-3">
             价目表里有的项目（带分类编码）名称、价格以「全品类价目表」为准，这里只改属性；价目表管不到的收银项目（如房费、开台费）在这里新增和改价。改价后，正在登记的消费会提示重新核对。门票在「门票」页配，不在这里建。
           </p>
-          {deletedCount > 0 && (
-            <label className="mt-2 inline-flex min-h-11 items-center gap-2 text-[13px] font-semibold text-ink-2" data-testid="catalog-items-show-deleted">
-              <input type="checkbox" className="size-4" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} />
-              显示已删除（{deletedCount}）
-            </label>
+          {(inactiveCount > 0 || state === 'inactive') && (
+            <Segmented
+              className="mt-2"
+              value={state}
+              onChange={setState}
+              ariaLabel="状态"
+              options={[
+                { value: 'active', label: `在用（${kept.length - inactiveCount}）` },
+                { value: 'inactive', label: `已停用（${inactiveCount}）` },
+              ]}
+            />
           )}
           <div className="mt-3 divide-y divide-line/70 rounded-lg border border-line" data-testid="catalog-items">
             {catalog.isPending ? (
@@ -164,13 +176,7 @@ export function CatalogTab() {
                         </span>
                       )}
                     </span>
-                    {i.deleted ? (
-                      <Badge tone="clay" icon={<Trash2 className="size-3" />}>
-                        已删除
-                      </Badge>
-                    ) : (
-                      !i.active && <Badge>已停用</Badge>
-                    )}
+                    {!i.active && <Badge>已停用</Badge>}
                     <span className="flex shrink-0 flex-col items-end">
                       {i.prices.length === 1 ? (
                         <Money cents={i.prices[0]!.price} className="text-[14px] font-bold" />
@@ -188,6 +194,44 @@ export function CatalogTab() {
               })
             )}
           </div>
+          {deletedItems.length > 0 && (
+            <div className="mt-2 flex justify-center">
+              <Button variant="ghost" size="sm" className="min-h-11 text-ink-3" icon={<Trash2 className="size-4" />} onClick={() => setDeletedOpen(true)} data-testid="catalog-items-deleted-open">
+                已删除的项目（{deletedItems.length}）
+              </Button>
+            </div>
+          )}
+          <Dialog
+            open={deletedOpen}
+            onClose={() => setDeletedOpen(false)}
+            title={`已删除的项目（${deletedItems.length}）`}
+            description="删掉的项目不在消费项目、点单和各处列表里列；以前的单据、报表照旧。点一项打开，在里面「恢复」（恢复后是停用的）。"
+            footer={
+              <Button variant="ghost" className="min-h-11" onClick={() => setDeletedOpen(false)}>
+                关闭
+              </Button>
+            }
+          >
+            <ul className="max-h-[55vh] divide-y divide-line/70 overflow-y-auto rounded-lg border border-line" data-testid="catalog-items-deleted-list">
+              {deletedItems.map((i) => (
+                <li key={i.id}>
+                  <button
+                    type="button"
+                    className="flex min-h-11 w-full items-center gap-3 px-3 py-2 text-left hover:bg-paper/60"
+                    onClick={() => {
+                      setDeletedOpen(false);
+                      setEditing({ kind: 'item', data: i });
+                    }}
+                    data-testid={`catalog-deleted-${i.name}`}
+                  >
+                    <span className="w-20 shrink-0 truncate text-[12px] font-semibold text-ink-3">{i.category || '其他'}</span>
+                    <span className="min-w-0 flex-1 truncate text-[14px] font-semibold">{i.name}</span>
+                    <RotateCcw className="size-4 shrink-0 text-ink-3" aria-hidden />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </Dialog>
         </Card>
       </SubPane>
       <SubPane tab="full">
@@ -529,8 +573,8 @@ function ItemDialog({ editing, onClose }: { editing: Extract<Editing, { kind: 'i
       void qc.invalidateQueries({ queryKey: ['catalog', false] });
       toast(
         deleted
-          ? { tone: 'success', title: `「${item.name}」已删除`, body: '已停用并从消费项目隐藏；勾「显示已删除」能找回、恢复。' }
-          : { tone: 'success', title: `「${item.name}」已恢复`, body: '回到了消费项目，还是停用的；要卖改成「启用」再保存。' },
+          ? { tone: 'success', title: `「${item.name}」已删除`, body: '已停用，消费项目里不再列；删错了在列表最底下「已删除的项目」里恢复。' }
+          : { tone: 'success', title: `「${item.name}」已恢复`, body: '回到了消费项目，还是停用的（在「已停用」里）；要卖改成「启用」再保存。' },
       );
       onClose();
     } catch (err) {
@@ -758,7 +802,7 @@ function ItemDialog({ editing, onClose }: { editing: Extract<Editing, { kind: 'i
         }
       >
         <p className="text-[13px] leading-relaxed text-ink-2">
-          删除就是停用并从消费项目隐藏：前台开单、点单页、房态中心不再有它；以前的单据、报表照旧显示它的名称与价格。勾「显示已删除」能找回来、恢复。
+          删除就是停用并从消费项目隐藏：前台开单、点单页、房态中心不再有它；以前的单据、报表照旧显示它的名称与价格。删错了在列表最底下「已删除的项目」里恢复。
         </p>
         {deleteError && <Notice tone="error" title={deleteError} className="mt-3" />}
       </Dialog>

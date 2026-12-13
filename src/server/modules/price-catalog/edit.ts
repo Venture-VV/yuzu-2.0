@@ -161,7 +161,7 @@ function assertValid(e: PriceCatalogEntry) {
   if (problems.length) throw unprocessable('PRICE_INVALID', problems.join('；'), { problems });
 }
 
-interface LockedSet {
+export interface LockedSet {
   id: number;
   status: 'draft' | 'active' | 'retired';
   title: string;
@@ -222,10 +222,10 @@ async function replayed(tx: Tx, opKey: string): Promise<PriceCatalogEntry | null
   return null;
 }
 
-async function logChange(
+export async function logChange(
   tx: Tx,
   ctx: OpContext,
-  c: { set: LockedSet; action: PriceChangeAction; before: PriceCatalogEntry | null; after: PriceCatalogEntry; reason: string; opKey: string },
+  c: { set: LockedSet; action: PriceChangeAction; before: PriceCatalogEntry | null; after: PriceCatalogEntry; reason: string; opKey: string | null },
 ): Promise<void> {
   const priceChanged = c.before ? priceSignature(c.before) !== priceSignature(c.after) : true;
   const entryId = c.after.id!;
@@ -301,8 +301,10 @@ async function lockEntry(tx: Tx, entryId: number, version: number): Promise<{ se
     SELECT e.set_id FROM price_catalog_entries e JOIN price_catalog_sets s ON s.id = e.set_id WHERE e.id = ${entryId} AND s.store_id = ${currentStoreId()}`;
   if (!where) throw notFound('没有这一项（可能所在的草稿已被替换或放弃），刷新后再看');
   const set = await lockSet(tx, Number(where.setId));
-  const [r] = await tx<Record<string, unknown>[]>`SELECT ${tx.unsafe(ENTRY_COLUMNS)} FROM price_catalog_entries WHERE id = ${entryId} FOR UPDATE`;
+  const [r] = await tx<Record<string, unknown>[]>`SELECT ${tx.unsafe(ENTRY_COLUMNS)}, deleted_at FROM price_catalog_entries WHERE id = ${entryId} FOR UPDATE`;
   if (!r) throw notFound('没有这一项，刷新后再看');
+  // 菜品理顺 LS12：删掉的那一项不再改、不再启用（列表里已经没有它）
+  if (r.deletedAt) throw notFound(`「${String(r.name)}」已经删掉了，刷新后再看`);
   const before = entryOf(r);
   if (before.version !== version) throw conflict('PRICE_VERSION', `「${before.name}」刚被别人改过，刷新后看一下现在的价格再改`);
   return { set, before };
@@ -381,7 +383,7 @@ async function setOpDone(tx: Tx, opKey: string): Promise<PriceCatalogOverview | 
 }
 
 /** 门店级咨询锁 → 这家门店全部价目表行（id 升序）：切换、回滚、放弃互相排队 */
-async function lockSets(tx: Tx) {
+export async function lockSets(tx: Tx) {
   await lockStoreCatalog(tx);
   return (await tx<LockedSet[]>`SELECT id, status, title FROM price_catalog_sets WHERE store_id = ${currentStoreId()} ORDER BY id FOR UPDATE`).map((s) => ({ ...s, id: Number(s.id) }));
 }

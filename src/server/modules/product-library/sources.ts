@@ -172,7 +172,7 @@ async function readSources(db: Db): Promise<SourceProduct[]> {
   const entries = await db<EntryRow[]>`
     SELECT e.item_code, e.sheet, e.kind, e.section, e.category, e.name, e.price_mode, e.price_cents, e.price2_cents, e.rate_bp, e.unit, e.duration_minutes, e.active
     FROM price_catalog_entries e JOIN price_catalog_sets s ON s.id = e.set_id
-    WHERE s.status = 'active' AND e.item_code IS NOT NULL AND e.kind <> ALL(${[...PRICE_MOVED_KINDS]}::text[])
+    WHERE s.status = 'active' AND e.item_code IS NOT NULL AND e.kind <> ALL(${[...PRICE_MOVED_KINDS]}::text[]) AND e.deleted_at IS NULL
     ORDER BY s.store_id, e.id`;
   for (const e of entries) {
     if (claimed.has(e.itemCode)) continue;

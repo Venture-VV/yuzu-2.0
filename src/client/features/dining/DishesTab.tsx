@@ -4,7 +4,10 @@
 // 维护权限按出品口分三项：没有某个出品口权限的看得到、改不了（按钮是灰的，写明原因；服务端照样逐项核对）。
 // 宽屏（平板、收银机）是一张表，窄屏（手持点单机）一道菜一张卡片，都不用横向滚动。
 // 8.1.17（BW10，docs/DISHES_V8117.md 第 6 节）：排序（DishSortDialog，点单页按这个排）；勾几道批量上架 / 下架；
-// 「删除」在编辑弹窗里（下架并从这张表默认隐藏，勾「显示已删除」看得到、能恢复，以前的订单不受影响）。
+// 「删除」在编辑弹窗里（下架并从这张表拿掉，以前的订单不受影响）。
+// 菜品理顺第 1 批「列表干净」（店主 2026-12-13，docs/DISH_UNIFY.md 第 3 节，LS6、LS13）：删掉的菜不再列、不计数，没有「显示已删除」的勾，
+// 要恢复的在最底下「已删除的菜（N）」另开窗口；状态默认只看上架的，下架的在「下架」里看（这一页里刚上下架的那道留在原处，CY6）；
+// 能管价目的人（店主、店总）顶上有「要清理的菜（N）」（DishCleanupDialog）。
 // 8.1.16（Codex 审查 d12390f 的 P1）：上下架、改价、新增 / 编辑、导入没收到结果的进「结果待确认」（dishPendingStore.ts）：
 // 记在本机、列在菜品表上方，这道菜上同类的操作先不能再做，只能查回、按原内容重新提交或确认作废。
 
@@ -26,7 +29,6 @@ import {
   Lock,
   PencilLine,
   Plus,
-  RotateCcw,
   Search,
   Tag,
   Trash2,
@@ -65,11 +67,12 @@ import type { DishCostRow } from '@shared/dish-cost';
 import { useDishCosts, useDishes, useRefreshDishes } from './dishQueries';
 import { DishCostText, needsRecipe } from './DishCost';
 import { DishSortDialog } from './DishSortDialog';
+import { DeletedDishesDialog, DishCleanupDialog, useDishCleanup } from './DishCleanupDialog';
 import { OutletFilter, SlotBadge } from './slots';
 import { useStableOrder } from './stableOrder';
 
 const NO_DISHES: DishRow[] = [];
-const STATUS_OPTIONS = (['all', 'on', 'off', 'soldout'] as const).map((value) => ({ value, label: DISH_STATUS_LABELS[value] }));
+const STATUS_OPTIONS = (['on', 'off', 'soldout', 'all'] as const).map((value) => ({ value, label: DISH_STATUS_LABELS[value] }));
 
 /** 行里的按钮：手指点得到（高 44 像素） */
 const ROW_BUTTON = 'min-h-11';
@@ -82,15 +85,24 @@ export function DishesTab() {
   const board = useDishes();
   const [q, setQ] = useState('');
   const [outlet, setOutlet] = useState<DiningOutlet | null>(null);
-  const [status, setStatus] = useState<DishStatusFilter>('all');
+  // 列表只列在用的（LS13）：默认只看上架的
+  const [status, setStatus] = useState<DishStatusFilter>('on');
+  /** 这一页里刚上下架的几道：换了状态也留在原处（CY6），换筛选以后才按新状态归位 */
+  const [stay, setStay] = useState<Set<number>>(() => new Set());
+  const keep = (ids: number[]) => setStay((cur) => new Set([...cur, ...ids]));
+  const pickStatus = (v: DishStatusFilter) => {
+    setStatus(v);
+    setStay(new Set());
+  };
+  const [deletedOpen, setDeletedOpen] = useState(false);
+  const [cleanupOpen, setCleanupOpen] = useState(false);
   /** 编辑哪一道（'new' 为新增） */
   const [editing, setEditing] = useState<DishRow | 'new' | null>(null);
   const [pricing, setPricing] = useState<DishRow | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [busy, setBusy] = useState<number | null>(null);
-  /** 8.1.17（BW10）：显示删除了的、勾选的几道（批量上下架）、排序弹窗 */
-  const [showDeleted, setShowDeleted] = useState(false);
+  /** 8.1.17（BW10）：勾选的几道（批量上下架）、排序弹窗 */
   const [selected, setSelected] = useState<Set<number>>(() => new Set());
   /** 多选（店主 2026-12-11，CY5）：顶栏点「多选」才出勾选框与批量上下架；批量做完留在多选里 */
   const [multi, setMulti] = useState(false);
@@ -106,19 +118,24 @@ export function DishesTab() {
 
   const mine = DINING_OUTLET_KEYS.filter((o) => can(DISH_OUTLET_PERMISSIONS[o]));
   const canPrice = can(DISH_PRICE_PERMISSION);
+  // 要清理的菜（LS12）：只给能管价目的人（店主、店总），与服务端同一项权限
+  const canCleanup = can('catalog.manage');
+  const cleanupCount = useDishCleanup(canCleanup).data?.rows.length ?? 0;
   const canEdit = (d: DishRow) => mine.includes(d.outlet);
   // 上下架以后这一道留在原处、页面不跳（CY6）：这一页开着时按第一次取到的先后排，排序、导入以后重排
   const { rows: everything, rebase } = useStableOrder(board.data?.dishes ?? NO_DISHES, !!board.data);
-  // 删除了的不算在表里（勾「显示已删除」才列出来）
+  // 删除了的不算在表里，也不列（LS6）：要恢复的在最底下「已删除的菜」里
   const all = useMemo(() => everything.filter((d) => !d.deleted), [everything]);
-  const deletedCount = everything.length - all.length;
+  const deletedRows = useMemo(() => everything.filter((d) => d.deleted), [everything]);
   const costOf = useMemo(() => new Map((costs.data?.rows ?? []).map((r) => [r.itemId, r])), [costs.data]);
   const noRecipeCount = costs.data ? all.filter((d) => needsRecipe(d, costOf.get(d.id))).length : 0;
   const stationOffCount = all.filter((d) => !d.stationActive).length;
   const shown = useMemo(() => {
-    const list = filterDishes(everything, { q, outlet, status, showDeleted }).filter((d) => !stationOffOnly || !d.stationActive);
+    const list = filterDishes(everything, { q, outlet, status: 'all' })
+      .filter((d) => status === 'all' || stay.has(d.id) || filterDishes([d], { q: '', outlet: null, status }).length > 0)
+      .filter((d) => !stationOffOnly || !d.stationActive);
     return noRecipeOnly ? list.filter((d) => needsRecipe(d, costOf.get(d.id))) : list;
-  }, [everything, q, outlet, status, showDeleted, noRecipeOnly, stationOffOnly, costOf]);
+  }, [everything, q, outlet, status, stay, noRecipeOnly, stationOffOnly, costOf]);
   const counts: Partial<Record<DiningOutlet | 'all', number>> = { all: all.length };
   for (const d of all) counts[d.outlet] = (counts[d.outlet] ?? 0) + 1;
   // 只勾得上能维护、没删除、还在表里的
@@ -150,6 +167,7 @@ export function DishesTab() {
       return;
     }
     const key = uuid();
+    keep(picked.map((d) => d.id));
     setBulkBusy(active ? 'on' : 'off');
     try {
       const r = await sendDishOp<{ changed: number }>({
@@ -181,7 +199,6 @@ export function DishesTab() {
     }
   };
 
-  /** 删除（8.1.17）：下架并从菜品表隐藏；以前的订单、账单、报表照旧，勾「显示已删除」能恢复 */
   /** 删除、恢复（8.1.17）共用：带页面看到的版本；没收到结果的进「结果待确认」，有结论之前这道菜不能再上下架、删除、恢复 */
   const sendDeleted = async (d: DishRow, deleted: boolean) => {
     if (stateBlockerOf(pending, d.id)) {
@@ -205,10 +222,14 @@ export function DishesTab() {
       if (deleted) {
         setDeleting(null);
         setEditing(null);
+      } else {
+        // 恢复的这一道留在菜品表上（还是下架的），看得到回到了哪里、能就地上架
+        keep([d.id]);
+        setDeletedOpen(false);
       }
       toast(
         deleted
-          ? { tone: 'success', title: `「${d.name}」已删除`, body: '已经下架，菜品表上默认不再列出；勾「显示已删除」能找回来、恢复。' }
+          ? { tone: 'success', title: `「${d.name}」已删除`, body: '已经下架，菜品表上不再列出；删错了在最底下「已删除的菜」里恢复。' }
           : { tone: 'success', title: `「${d.name}」已恢复`, body: '回到了菜品表，还是下架的；要卖请点「上架」。' },
       );
     } catch (e) {
@@ -226,7 +247,7 @@ export function DishesTab() {
       refresh();
     }
   };
-  /** 删除（8.1.17）：下架并从菜品表隐藏；以前的订单、账单、报表照旧，勾「显示已删除」能恢复 */
+  /** 删除（8.1.17）：下架并从菜品表拿掉；以前的订单、账单、报表照旧，在「已删除的菜」里能恢复 */
   const remove = (d: DishRow) => sendDeleted(d, true);
   const restore = (d: DishRow) => sendDeleted(d, false);
 
@@ -235,6 +256,7 @@ export function DishesTab() {
     if (stateBlockerOf(pending, d.id)) return;
     const verb = d.active ? '下架' : '上架';
     const key = uuid();
+    keep([d.id]);
     setBusy(d.id);
     try {
       const r = await sendDishOp<DishSaveResult>({
@@ -295,6 +317,21 @@ export function DishesTab() {
 
   return (
     <div className="mx-auto max-w-[1480px] space-y-4 p-3 sm:p-5 md:p-7" data-testid="dishes">
+      {canCleanup && cleanupCount > 0 && (
+        <Notice
+          tone="info"
+          icon={<Trash2 className="size-4" />}
+          title={`要清理的菜（${cleanupCount}）`}
+          action={
+            <Button size="sm" className="min-h-11" onClick={() => setCleanupOpen(true)} data-testid="dishes-cleanup-open">
+              打开清理单
+            </Button>
+          }
+          data-testid="dishes-cleanup"
+        >
+          下架了的旧菜、价目表里停用了的条目：看一眼最近有没有卖过，勾上成批删掉，各处列表就不再列它们；以前的账单照旧。
+        </Notice>
+      )}
       <Card className="space-y-3 p-4">
         <div className="flex flex-wrap items-center gap-2.5">
           <div className="relative min-w-0 flex-1 basis-56">
@@ -340,7 +377,7 @@ export function DishesTab() {
           <OutletFilter value={outlet} onChange={setOutlet} counts={counts} testPrefix="dishes" />
           {/* 手持点单机上放不下四格时这一排自己左右滑 */}
           <div className="w-full max-w-full overflow-x-auto sm:w-auto">
-            <Segmented value={status} onChange={setStatus} options={STATUS_OPTIONS} ariaLabel="状态" className="w-full sm:w-auto" />
+            <Segmented value={status} onChange={pickStatus} options={STATUS_OPTIONS} ariaLabel="状态" className="w-full sm:w-auto" />
           </div>
           {(noRecipeCount > 0 || noRecipeOnly) && (
             <label className="inline-flex min-h-11 items-center gap-2 text-[13.5px] font-semibold text-ink-2" data-testid="dishes-no-recipe">
@@ -352,12 +389,6 @@ export function DishesTab() {
             <label className="inline-flex min-h-11 items-center gap-2 text-[13.5px] font-semibold text-clay" data-testid="dishes-station-off">
               <input type="checkbox" className="size-4" checked={stationOffOnly} onChange={(e) => setStationOffOnly(e.target.checked)} />
               只看档口停用的（{stationOffCount}）
-            </label>
-          )}
-          {deletedCount > 0 && (
-            <label className="inline-flex min-h-11 items-center gap-2 text-[13.5px] font-semibold text-ink-2" data-testid="dishes-show-deleted">
-              <input type="checkbox" className="size-4" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} />
-              显示已删除（{deletedCount}）
             </label>
           )}
         </div>
@@ -438,7 +469,7 @@ export function DishesTab() {
         </Card>
       ) : shown.length === 0 ? (
         <Card>
-          <EmptyState art="search" title="没有符合条件的菜品" description="换个词搜，或者把出品口、状态改回「全部」。" />
+          <EmptyState art="search" title="没有符合条件的菜品" description="换个词搜，或者换个出品口、状态看看（下架的在「下架」里）。" />
         </Card>
       ) : (
         <Card className="overflow-hidden" data-testid="dishes-list">
@@ -471,13 +502,28 @@ export function DishesTab() {
                 onEdit={() => setEditing(d)}
                 onPrice={() => setPricing(d)}
                 onToggle={() => void toggle(d)}
-                onRestore={() => void restore(d)}
               />
             ))}
           </ul>
         </Card>
       )}
       {board.isError && <Notice tone="warning" title="刚才那次刷新没成功，上面是之前取到的" />}
+      {deletedRows.length > 0 && (
+        <div className="flex justify-center">
+          <Button variant="ghost" size="sm" className="min-h-11 text-ink-3" icon={<Trash2 className="size-4" />} onClick={() => setDeletedOpen(true)} data-testid="dishes-deleted-open">
+            已删除的菜（{deletedRows.length}）
+          </Button>
+        </div>
+      )}
+      <DeletedDishesDialog
+        open={deletedOpen}
+        rows={deletedRows}
+        onClose={() => setDeletedOpen(false)}
+        canRestore={(d) => canEdit(d) && !stateBlockerOf(pending, d.id)}
+        busyId={busy}
+        onRestore={(d) => void restore(d)}
+      />
+      {canCleanup && <DishCleanupDialog open={cleanupOpen} onClose={() => setCleanupOpen(false)} onDone={refresh} />}
 
       <DishEditor
         target={editing}
@@ -507,7 +553,7 @@ export function DishesTab() {
         open={deleting !== null}
         onClose={() => setDeleting(null)}
         title={deleting ? `删除「${deleting.name}」？` : ''}
-        description="删除就是下架并从菜品表隐藏：点单页、电子菜单上不再有它；以前的订单、账单、报表照旧。勾「显示已删除」能找回来、恢复。"
+        description="删除就是下架并从菜品表拿掉：点单页、电子菜单和各处列表上都不再有它；以前的订单、账单、报表照旧。删错了在最底下「已删除的菜」里恢复。"
         footer={
           <>
             <Button variant="ghost" className="min-h-11" onClick={() => setDeleting(null)}>
@@ -600,7 +646,6 @@ function DishLine({
   onEdit,
   onPrice,
   onToggle,
-  onRestore,
 }: {
   d: DishRow;
   /** 2026-12-11：这家店的分区（写「只在哪几个分区能点」） */
@@ -619,27 +664,20 @@ function DishLine({
   onEdit: () => void;
   onPrice: () => void;
   onToggle: () => void;
-  onRestore: () => void;
 }) {
   const why = editable ? undefined : `没有${DINING_OUTLET_LABELS[d.outlet]}的菜品维护权限`;
   const missing = d.combo.filter((c) => !c.available).map((c) => c.name);
   const extras = [d.methods.length ? `做法 ${d.methods.join('、')}` : '', d.addons.length ? `加料 ${d.addons.map((a) => a.name).join('、')}` : ''].filter(Boolean).join(' · ');
   return (
-    <li
-      className={cn('grid py-3 xl:py-2.5', ROW_COLS, d.deleted && 'bg-paper-2/60')}
-      data-testid={`dish-row-${d.name}`}
-      data-active={d.active}
-      data-editable={editable}
-      data-deleted={d.deleted || undefined}
-    >
+    <li className={cn('grid py-3 xl:py-2.5', ROW_COLS)} data-testid={`dish-row-${d.name}`} data-active={d.active} data-editable={editable}>
       <span className="flex items-center gap-1 xl:order-1">
         {/* 8.1.17：勾几道批量上下架（能维护、没删除的才勾得上）；12-11 起点了顶栏「多选」才出来 */}
-        <label className={cn('-ml-2 flex size-11 shrink-0 items-center justify-center', (!selectable || !editable || d.deleted) && 'invisible')}>
+        <label className={cn('-ml-2 flex size-11 shrink-0 items-center justify-center', (!selectable || !editable) && 'invisible')}>
           <input
             type="checkbox"
             className="size-4"
             checked={selected}
-            disabled={!selectable || !editable || d.deleted}
+            disabled={!selectable || !editable}
             onChange={(e) => onSelect(e.target.checked)}
             aria-label={`选中 ${d.name}`}
             data-testid={`dish-select-${d.name}`}
@@ -651,11 +689,6 @@ function DishLine({
         <p className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
           <span className={cn('text-[15px] leading-snug font-bold', !d.active && 'text-ink-3')}>{d.name}</span>
           {d.combo.length > 0 && <Badge tone="lake">套餐</Badge>}
-          {d.deleted && (
-            <Badge tone="clay" icon={<Trash2 className="size-3" />}>
-              已删除
-            </Badge>
-          )}
           {!d.stationActive && <Badge tone="ember">档口已停用</Badge>}
           {/* 2026-12-11：导入成的草稿还缺什么（补齐以前不能上架） */}
           {d.draft && (
@@ -736,23 +769,7 @@ function DishLine({
         </span>
       </div>
       <div className="col-span-3 flex flex-wrap items-center justify-end gap-1 xl:order-9 xl:col-span-1 xl:flex-nowrap">
-        {d.deleted ? (
-          <Button
-            size="sm"
-            className={ROW_BUTTON}
-            variant="secondary"
-            icon={<RotateCcw className="size-4" />}
-            disabled={!editable || waiting}
-            title={waiting ? '这道菜上一笔上下架、删除或恢复结果待确认：先在菜品表上方处理' : (why ?? '恢复到菜品表（还是下架的）')}
-            loading={busy}
-            onClick={onRestore}
-            data-testid={`dish-restore-${d.name}`}
-          >
-            恢复
-          </Button>
-        ) : (
-          <DishActions d={d} editable={editable} priceable={priceable} busy={busy} waiting={waiting} why={why} onEdit={onEdit} onPrice={onPrice} onToggle={onToggle} />
-        )}
+        <DishActions d={d} editable={editable} priceable={priceable} busy={busy} waiting={waiting} why={why} onEdit={onEdit} onPrice={onPrice} onToggle={onToggle} />
       </div>
     </li>
   );

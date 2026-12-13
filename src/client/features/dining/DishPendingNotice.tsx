@@ -57,9 +57,9 @@ export function DishPendingNotice({
     return onReconnect(() => void runRef.current('check'));
   }, [op.key]);
 
-  const target = op.type === 'bulk_active' ? '这几道菜' : op.type === 'sort' ? '这一小类' : op.itemId === null ? '这一类' : '这道菜';
+  const target = op.type === 'bulk_active' || op.type === 'cleanup' ? '这几道菜' : op.type === 'sort' ? '这一小类' : op.itemId === null ? '这一类' : '这道菜';
   // 改上架状态的几种（8.1.17）互相挡：有结论之前上下架、删除、恢复都不能做
-  const blocked = ['active', 'bulk_active', 'delete', 'restore'].includes(op.type) ? '上下架、删除或恢复' : DISH_OP_LABELS[op.type];
+  const blocked = ['active', 'bulk_active', 'delete', 'restore', 'cleanup'].includes(op.type) ? '上下架、删除或恢复' : DISH_OP_LABELS[op.type];
   return (
     <Notice
       tone="warning"

@@ -772,6 +772,11 @@ export interface EmenuDishAdmin {
   specs: { itemId: number; label: string; labelEn: string; itemName: string; price: number; orderable: boolean }[];
   /** 放在哪几个分类里（提示用） */
   usedIn: string[];
+  /**
+   * 对应的菜都在菜品管理里删掉了（菜品理顺 LS6，店主 2026-12-13）：菜品图文、选菜的下拉都不再列它，
+   * 已经排在某一页的照旧显示名字（平板上本来就不出现删掉的菜）
+   */
+  gone?: boolean;
 }
 
 export interface EmenuPageAdmin {
