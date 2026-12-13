@@ -140,7 +140,7 @@ describe('按摩礼遇', () => {
     expect((await preview(ids)).lineDiscountAmount).toBe(99_800);
   });
 
-  it('非会员每满 ¥1800：差一点的不减；按摩用了次卡就不送——没点「不用按摩礼遇」用次卡抵按摩整笔拒绝，点了照常用次卡', async () => {
+  it('非会员每满 ¥1800：差一点的不减；按摩用了次卡就不送——没点「不用按摩礼遇」用次卡抵按摩整笔拒绝，点了照常用次卡；没票可减的不拦', async () => {
     // 非会员按摩 ¥1,600：会员够一张，非会员不到 ¥1,800
     const near = await enter({
       ticket: '不含餐',
@@ -188,6 +188,14 @@ describe('按摩礼遇', () => {
     const ok = await payCash([v.id], off, { massageGift: false }, withCard(off));
     expect(ok.status, JSON.stringify(ok.body)).toBe(200);
     expect(await giftRows(ok.body.id)).toEqual([]);
+
+    // 得了张数却没有票可减（只有免票）：礼遇没送出东西，不点「不用按摩礼遇」也能用次卡抵按摩
+    const free = await enter({ ticket: '儿童免票（1 米以下）', memberId: m.id, lines: [['全身按摩', 2]] });
+    const pf = await preview([free.id]);
+    expect(pf.massageGift).toMatchObject({ off: false, plan: { earned: 1, used: 0, total: 0 } });
+    const paid = await payCash([free.id], pf, {}, withCard(pf));
+    expect(paid.status, JSON.stringify(paid.body)).toBe(200);
+    expect(await giftRows(paid.body.id)).toEqual([]);
   });
 
   it('后台能关、能改门槛：关了不减；改成每满 ¥800 一张；门槛不对的保存不了', async () => {

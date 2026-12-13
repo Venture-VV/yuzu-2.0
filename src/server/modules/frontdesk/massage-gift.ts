@@ -76,10 +76,14 @@ export async function massageGiftOf(db: Db, rules: MassageGiftRules, visits: rea
 /** 这张牌的门票减了多少（没减为 0） */
 export const giftCutOf = (g: MassageGiftResult, visitId: number) => g.plan.visits.find((v) => v.visitId === visitId)?.amount ?? 0;
 
-/** 得了礼遇（自己得了至少一张）的牌算进按摩的明细：这几行不能再用次卡、券抵（AY7） */
+/**
+ * 礼遇真的减了票（本牌或同行的票）的那几张牌算进按摩的明细：这几行不能再用次卡、券抵（AY7）。
+ * 得了张数却没有票可减的（同行都是免票、团队套餐的票）没送出东西，不拦次卡、券
+ */
 export function giftMassageLines(g: MassageGiftResult): Set<number> {
+  const giving = new Set(g.plan.visits.flatMap((v) => v.cuts.map((c) => c.fromVisitId)));
   const out = new Set<number>();
-  for (const v of g.plan.visits) if (v.earned > 0) for (const id of g.lines.get(v.visitId) ?? []) out.add(id);
+  for (const id of giving) for (const line of g.lines.get(id) ?? []) out.add(line);
   return out;
 }
 
