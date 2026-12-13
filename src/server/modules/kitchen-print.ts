@@ -42,6 +42,7 @@ import {
 } from '@shared/kitchen-print';
 import { guardAny } from '../auth/guard';
 import type { Db, Sql, Tx } from '../db';
+import { publishedPrints } from './print-design';
 import { buildKitchenTicket, kitchenWhere, type KitchenTicketDoc, type KitchenTicketLine } from '../devices/kitchen-slip';
 import { writeAudit } from '../lib/audit';
 import { ctxOf, type Deps, type OpContext } from '../lib/context';
@@ -348,11 +349,13 @@ export async function kitchenTicketDoc(db: Db, t: DocTicket, reason: KitchenPrin
       guest: string | null;
       postedBy: string;
       orderedAt: Date;
+      pickupNo: number | null;
       orderNote: string;
       offlineAt: Date | null;
     }[]
   >`
     SELECT h.code AS tag_code, dt.name AS table_name, k.deliver_room, k.deliver_to,
+           (SELECT pt.pickup_no FROM pickup_tickets pt WHERE pt.order_no=k.order_no AND pt.store_id=k.store_id) AS pickup_no,
            coalesce(m.name, nullif(v.guest_label, ''), tm.name, nullif(ts.guest_label, '')) AS guest,
            p.display_name AS posted_by, k.created_at AS ordered_at, k.order_note, eo.placed_at AS offline_at
     FROM kitchen_items k JOIN staff p ON p.id = k.created_by
@@ -366,6 +369,7 @@ export async function kitchenTicketDoc(db: Db, t: DocTicket, reason: KitchenPrin
     stationName: kitchenTicketHeading(t),
     title: kitchenTicketTitle(t),
     where: kitchenWhere(head),
+    ...(head.pickupNo == null ? {} : { pickupNo: Number(head.pickupNo) }),
     guest: head.guest,
     orderNo: t.orderNo,
     orderedAt: new Date(head.orderedAt),
@@ -422,7 +426,7 @@ interface PrinterRow {
   port: number | null;
   status: DeviceStatus;
   statusCode: DeviceErrorCode | null;
-  options: { paperWidth?: 58 | 80 };
+  options: { touchill?: boolean; paperWidth?: 58 | 80 };
   name: string;
 }
 
@@ -458,10 +462,14 @@ async function insertPrint(
 ): Promise<{ jobId: number; deviceId: number; queued: boolean } | null> {
   const doc = await kitchenTicketDoc(tx, t, reason);
   if (!doc) return null;
+  const kind = /果吧/.test(doc.stationName) ? 'fruit' : 'water';
+  const layout = d.options.touchill && /水吧|果吧/.test(doc.stationName) ? (await publishedPrints(tx, [kind], t.storeId))[kind] : undefined;
   const payload = buildKitchenTicket(doc, {
+    layout,
     instanceLabel: INSTANCE_LABELS[deps.config.instance],
     production: deps.config.instance === 'prod',
     timeZone: deps.config.timezone,
+    touchill: d.options.touchill,
     paperWidth: d.options.paperWidth === 58 ? 58 : 80,
   });
   if (payload.length > PRINT_PAYLOAD_MAX_BYTES) throw unprocessable('PRINT_TOO_LONG', '这张厨房单太长，打不到小票机上');

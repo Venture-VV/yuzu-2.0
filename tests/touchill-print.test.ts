@@ -1,0 +1,123 @@
+import { describe, it, expect } from 'vitest';
+import { layoutIssue, originalLayout, printKeys, sampleFields } from '../src/shared/print-design';
+import { printRaster } from '../src/server/devices/print-raster';
+import { encode } from 'uqr';
+import { cupDestination, touchillCup } from '../src/shared/touchill-print';
+import { receiptPaid } from '../src/shared/print';
+import { buildCupLabels, cupLabelOptionsOf } from '../src/server/devices/cup-labels';
+import { buildKitchenTicket, type KitchenTicketDoc } from '../src/server/devices/kitchen-slip';
+import { decodePrintedText } from '../src/server/devices/escpos';
+
+const zone = 'Asia/Shanghai';
+const cup = { drinkUrl: 'https://tea.example/d/1-33-abcdefgh1234', seq: 1, name: '老椰清补凉', note: '少冰 · 三分糖' };
+const order = { where: '手牌 B505', orderNo: 'CD20261213-0001', pickupNo: 1, createdAt: '2026-12-13T04:30:00Z', total: 2, labels: [cup, { seq: 2, name: '冰美式', note: '无糖' }] };
+const opts = cupLabelOptionsOf({ touchill: true }, zone);
+
+describe('汤崎 C 款', () => {
+  it('桌号、房号、现场取餐号，没发号时显示完整出品单号', () => {
+    expect(cupDestination({ ...order, where: '桌 D1004' })).toEqual({ head: 'D1004', kind: '桌台', place: '单号 0001' });
+    expect(cupDestination({ ...order, deliverRoom: 'W301' })).toEqual({ head: 'W301', kind: '房间', place: '手牌 B505' });
+    expect(cupDestination(order)).toEqual({ head: 'A001', kind: '取餐', place: '手牌 B505' });
+    expect(cupDestination({ ...order, pickupNo: null }).head).toBe(order.orderNo);
+  });
+  for (const paper of [
+    { widthMm: 40, heightMm: 30 },
+    { widthMm: 50, heightMm: 70 },
+  ]) {
+    it('版面、二维码与打印指令 ' + paper.widthMm, () => {
+      for (const sample of [order, { ...order, where: '桌 D1004' }, { ...order, deliverRoom: 'W301' }, { ...order, pickupNo: null }]) {
+        const layout = touchillCup(sample, cup, paper, zone)!;
+        const words = layout.parts.filter((part) => part.kind === 'text');
+        expect(
+          words
+            .filter((word) => word.white)
+            .map((word) => word.content)
+            .join(''),
+        ).toBe(cupDestination(sample).head);
+        expect(words.map((word) => word.content)).toEqual(expect.arrayContaining(['12:30', '1/2', cup.name, cup.note]));
+        expect(words.map((word) => word.content)).not.toContain(cupDestination(sample).kind);
+        for (const part of layout.parts) {
+          const shape = part.kind === 'image' ? part.image : part;
+          expect(part.left).toBeGreaterThanOrEqual(0);
+          expect(part.left + shape.width).toBeLessThanOrEqual(layout.width);
+          expect(part.top + shape.height).toBeLessThanOrEqual(layout.height);
+        }
+        const qr = layout.parts.filter((part) => part.kind === 'image').at(-1)!.image;
+        const blank = touchillCup(sample, { ...cup, drinkUrl: undefined }, paper, zone)!;
+        expect(blank.parts.filter((part) => part.kind === 'image')).toHaveLength(1);
+        const expected = encode(cup.drinkUrl, { ecc: 'M', border: 0 });
+        const scale = qr.height / expected.size;
+        const pixels = Array.from({ length: expected.size }, (_, row) =>
+          Array.from({ length: expected.size }, (_, col) => Boolean(qr.bytes[scale * row * (qr.width / 8) + ((scale * col) >> 3)]! & (128 >> ((scale * col) % 8)))),
+        );
+        expect(pixels).toEqual(expected.data);
+        const packed = buildCupLabels(sample, { ...opts, labelWidthMm: paper.widthMm, labelHeightMm: paper.heightMm });
+        expect(packed.includes(Buffer.from(qr.bytes.map((value) => 255 - value)))).toBe(true);
+        expect(packed.toString('latin1').match(/PRINT 1,1/g)).toHaveLength(2);
+        expect(packed.toString('latin1').match(/REVERSE /g)).toHaveLength(2);
+      }
+    });
+  }
+  it('未开启时不加码，超长备注回到通用排版并保留送达房号', () => {
+    expect(buildCupLabels(order, { ...opts, touchill: false }).includes('BITMAP')).toBe(false);
+    const bytes = buildCupLabels({ ...order, deliverRoom: 'W301', labels: [{ ...cup, note: '少冰'.repeat(40) }] }, opts);
+    expect(bytes.includes('BITMAP')).toBe(false);
+    expect(bytes.includes('W301')).toBe(true);
+  });
+});
+
+const meta = { production: false, instanceLabel: '测试', timeZone: zone, touchill: true };
+const ticket: KitchenTicketDoc = {
+  stationName: '水吧',
+  title: '厨房单',
+  where: order.where,
+  guest: null,
+  orderNo: order.orderNo,
+  orderedAt: new Date(order.createdAt),
+  postedBy: '小林',
+  orderNote: '分开装',
+  reason: 'first',
+  pickupNo: 1,
+  lines: [{ ...cup, quantity: 1, urgent: true, hold: true, takeaway: true, parts: [] }],
+};
+describe('汤崎 80 毫米单据', () => {
+  it('五套模板可输出，长票据不截断', () => {
+    for (const type of printKeys) {
+      const layout = originalLayout(type);
+      expect(layoutIssue(layout)).toBe('');
+      const image = printRaster(layout, sampleFields(type));
+      expect(image?.bytes.some(Boolean), type).toBe(true);
+      expect(image?.width).toBe(type === 'portrait' ? 384 : type === 'compact' ? 320 : 576);
+    }
+    const layout = originalLayout('water');
+    expect(buildKitchenTicket(ticket, { ...meta, layout }).includes(Buffer.from([0x1d, 0x76, 0x30]))).toBe(true);
+    const long = { ...ticket, lines: Array(90).fill(ticket.lines[0]) };
+    expect(buildKitchenTicket(long, { ...meta, layout })).toEqual(buildKitchenTicket(long, meta));
+  });
+  it('制作单保留档口、补充说明与做法，果吧不冒用水吧叫号', () => {
+    for (const stationName of ['小天使水吧', '果吧']) {
+      const text = decodePrintedText(buildKitchenTicket({ ...ticket, stationName }, meta));
+      for (const term of ['制作单', stationName, '手牌 B505', '加急', '等叫', '打包', '分开装', cup.note, order.orderNo, '不是正式服']) expect(text).toContain(term);
+      expect(text.includes('A001')).toBe(stationName === '小天使水吧');
+    }
+  });
+  it('保留退菜单、非吧台和窄纸样式', () => {
+    for (const sample of [
+      { ...ticket, stationName: '中厨' },
+      { ...ticket, change: { kind: 'void' as const, note: '退菜' } },
+    ]) {
+      expect(decodePrintedText(buildKitchenTicket(sample, meta))).not.toContain('制作单');
+    }
+    expect(buildKitchenTicket(ticket, { ...meta, paperWidth: 58 })).toEqual(buildKitchenTicket(ticket, { ...meta, touchill: false, paperWidth: 58 }));
+  });
+  it('实付沿用收款方式口径，挂账、抵扣和作废不能算进来', () => {
+    const payments = [
+      { method: 'on_account' as const, amount: 2000 },
+      { method: 'discount' as const, amount: 500 },
+      { method: 'wechat' as const, amount: 4500 },
+    ];
+    expect(receiptPaid({ status: 'completed', payments })).toBe(4500);
+    expect(receiptPaid({ status: 'voided', payments })).toBeNull();
+    expect(receiptPaid({ status: 'completed', payments: payments.slice(0, 2) })).toBeNull();
+  });
+});

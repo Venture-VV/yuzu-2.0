@@ -192,6 +192,7 @@ interface Draft {
   port: string;
   hostDeviceCode: string;
   bridgeKey: string;
+  touchill: boolean;
   paperWidth: '58' | '80';
   labelLanguage: 'tspl' | 'escpos';
   labelWidthMm: string;
@@ -211,6 +212,7 @@ const draftOf = (d: Device | null): Draft => ({
   port: d?.port ? String(d.port) : '',
   hostDeviceCode: d?.hostDeviceCode ?? '',
   bridgeKey: d?.bridgeKey ?? '',
+  touchill: !!d?.options.touchill,
   paperWidth: d?.options.paperWidth === 58 ? '58' : '80',
   labelLanguage: d?.options.labelLanguage ?? 'tspl',
   labelWidthMm: String(d?.options.labelWidthMm ?? 40),
@@ -252,9 +254,9 @@ function DeviceDialog({ target, devices, onClose, onSaved }: { target: { mode: '
     bridgeKey: draft.connection === 'bridge' ? draft.bridgeKey || null : null,
     options:
       draft.kind === 'printer'
-        ? { paperWidth: Number(draft.paperWidth) }
+        ? { ...(draft.touchill ? { touchill: true } : {}), paperWidth: Number(draft.paperWidth) }
         : draft.kind === 'label_printer'
-          ? { labelLanguage: draft.labelLanguage, labelWidthMm: Number(draft.labelWidthMm), labelHeightMm: Number(draft.labelHeightMm) }
+          ? { ...(draft.touchill ? { touchill: true } : {}), labelLanguage: draft.labelLanguage, labelWidthMm: Number(draft.labelWidthMm), labelHeightMm: Number(draft.labelHeightMm) }
           : {},
     note: draft.note,
   });
@@ -470,6 +472,22 @@ function DeviceDialog({ target, devices, onClose, onSaved }: { target: { mode: '
               </div>
             </Field>
           </>
+        )}
+        {(draft.kind === 'printer' || draft.kind === 'label_printer') && (
+          <Field
+            label="打印样式"
+            className="sm:col-span-2"
+            hint={
+              draft.kind === 'printer'
+                ? '汤崎样式适用于 80 毫米水吧、果吧制作单和顾客结账单。其他单据沿用通用样式。'
+                : '汤崎 C 款适用于 TSPL 40×30 或 50×70 毫米。已发布的饮品可扫码查看介绍。其他规格、超长内容沿用通用样式。'
+            }
+          >
+            <Select value={draft.touchill ? 'touchill' : 'standard'} onChange={(event) => set({ touchill: event.target.value === 'touchill' })}>
+              <option value="standard">通用</option>
+              <option value="touchill">{draft.kind === 'printer' ? '汤崎 · 制作单和结账单' : '汤崎 · C 款杯贴'}</option>
+            </Select>
+          </Field>
         )}
         <Field label="备注" className="sm:col-span-2">
           <Input value={draft.note} onChange={(e) => set({ note: e.target.value })} />

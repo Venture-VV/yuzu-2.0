@@ -101,6 +101,8 @@ import { registerMemberRoutes } from './modules/members';
 import { registerMemberTagRoutes } from './modules/member-tags';
 import { registerCustomFieldRoutes } from './modules/custom-fields';
 import { registerSalesInvoiceRoutes } from './modules/sales-invoices';
+import { registerPrintDesign } from './modules/print-design';
+import { registerDrinkCards } from './modules/drink-cards';
 import { registerInvoiceQrRoutes } from './modules/invoice-qr';
 import { registerBankRoutes } from './modules/bank';
 import { registerPaymentBatchRoutes } from './modules/payment-batches';
@@ -589,6 +591,8 @@ export async function buildApp(sql: Sql, config: AppConfig): Promise<FastifyInst
   // 开票申请（8.0.21）
   registerSalesInvoiceRoutes(app, deps);
   registerInvoiceQrRoutes(app, deps);
+  registerDrinkCards(app, deps);
+  registerPrintDesign(app, deps);
   // 银行账户与网银流水（8.0.21）
   registerBankRoutes(app, deps);
   // 批量付款（8.0.21）

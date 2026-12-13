@@ -134,6 +134,7 @@ export const DEFAULT_BRIDGE_PORT = 17890;
 // ── 设备登记 ──
 
 export interface DeviceOptions {
+  touchill?: boolean;
   /** 小票打印机：纸宽（毫米） */
   paperWidth?: 58 | 80;
   /** 标签机：指令语言（芯烨 TSPL，爱普生 TM-L100 是 ESC/POS） */

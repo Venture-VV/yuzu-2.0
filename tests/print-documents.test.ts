@@ -5,6 +5,7 @@
 //     等太久不再打；取消（只能取消自己的）；停用打印机时等恢复的记失败；
 //   · 结果待确认：确认作废后原请求晚到整笔拒绝，查回能找到。
 
+import { originalLayout } from '../src/shared/print-design';
 import { randomUUID } from 'node:crypto';
 import net from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -52,6 +53,7 @@ beforeAll(async () => {
     clientKey: randomUUID(),
     code: 'PRN-SY-09',
     name: '收银小票机',
+    options: { touchill: true, paperWidth: 80 },
     kind: 'printer',
     area: '收银',
     connection: 'network',
@@ -99,7 +101,7 @@ describe('业务单据打到小票机', () => {
     await new Promise((res) => setTimeout(res, 50));
     expect(printer.jobs.length).toBe(before + 1);
     const text = lastText();
-    for (const s of ['结 账 单', checkoutNo, '手牌 Q001', '应收合计', '￥', '收款', '客人签字', '出单', '测试店员']) expect(text, s).toContain(s);
+    for (const s of ['结 账 单', '本次实付', '数量', checkoutNo, '手牌 Q001', '应收合计', '￥', '收款', '客人签字', '出单', '测试店员']) expect(text, s).toContain(s);
     expect(text).not.toContain('?');
     // 重提：同一个任务、不再打；同一编号换了单据：拒绝
     expect((await printDoc({ type: 'checkout', id: checkoutId }, ctx.clerk, prnId, key)).body.id).toBe(r.body.id);
@@ -108,6 +110,30 @@ describe('业务单据打到小票机', () => {
     expect((await printDoc({ type: 'settlement', date: today }, ctx.clerk, prnId, key)).body.error.code).toBe('IDEMPOTENCY_CONFLICT');
   });
 
+  it('自定义结账单共用原单金额、保留签字和出单信息', async () => {
+    const layout = originalLayout('checkout');
+    const url = '/api/admin/print-design/checkout';
+    const update = async (action: string, version: number) => api(ctx.app, ctx.owner, 'PUT', url, { action, layout, storeId: 1, version });
+    expect((await update('publish', 0)).status).toBe(200);
+    try {
+      const { body } = await api(ctx.app, ctx.clerk, 'GET', '/api/print/checkouts/' + checkoutId);
+      expect(body.design.layout).toEqual(layout);
+      const fields = JSON.stringify(body.design.values);
+      for (const s of [checkoutNo, '手牌 Q001', '应收合计', '收款', '本次实付', '¥499.00', '不是正式服']) expect(fields).toContain(s);
+      const r = await printDoc({ type: 'checkout', id: checkoutId });
+      expect(r.status).toBe(200);
+      await waitForDeviceJobs();
+      await new Promise((res) => setTimeout(res, 50));
+      const buf = printer.jobs.at(-1)!;
+      expect(buf.includes(Buffer.from([0x1d, 0x76, 0x30, 0, 72, 0]))).toBe(true);
+      expect(buf.length).toBeLessThan(65536);
+      const end = new TextDecoder('gb18030').decode(buf.subarray(-300));
+      expect(end).toContain('客人签字');
+      expect(end).toContain('出单');
+    } finally {
+      await update('disable', 1);
+    }
+  });
   it('交班表、日结单、退款单；权限：要「打印单据到小票机」且能看那张单据', async () => {
     const mine = (await api(ctx.app, ctx.clerk, 'GET', '/api/shifts/current')).body.shift;
     const dutyShift = (await api(ctx.app, duty, 'GET', '/api/shifts/current')).body.shift;

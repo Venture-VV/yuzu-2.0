@@ -172,8 +172,8 @@ export function PrintedAt() {
  * 一张标签（店主 2026-12-10）：正好一页（按标签纸的宽高，四边留一点白），印不下的裁掉，不跑到下一张。
  * 高度比标签少 0.3mm：浏览器换算毫米有零头，正好等高时偶尔多出一张白页。最后一张后面不分页。
  */
-export function LabelBox({ paper, children, className, testId }: { paper: LabelPaper; children: ReactNode; className?: string; testId?: string }) {
-  const style: CSSProperties = { width: `${paper.widthMm}mm`, height: `${paper.heightMm - 0.3}mm`, padding: `${LABEL_PADDING_MM}mm` };
+export function LabelBox({ paper, children, className, testId, bleed }: { bleed?: boolean; paper: LabelPaper; children: ReactNode; className?: string; testId?: string }) {
+  const style: CSSProperties = { width: `${paper.widthMm}mm`, height: `${paper.heightMm - 0.3}mm`, padding: bleed ? 0 : `${LABEL_PADDING_MM}mm` };
   return (
     <div
       style={style}

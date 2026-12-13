@@ -66,6 +66,7 @@ describe('后台的一级分组', () => {
       'technicians',
       'dining',
       'emenu',
+      'printDesign',
       'rooms',
       'bookings',
       'spaces',
