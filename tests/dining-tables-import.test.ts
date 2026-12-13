@@ -1,5 +1,5 @@
 // 桌台批量导入（店主 2026-12-11，@shared/tables-import）：
-//   · 下载模板：门店的《桌台列表导入表格》四列表头（桌台号、桌台类型、消费分区、标准用餐人数），读回来认得出；
+//   · 下载模板：门店的《桌台列表导入模板》（2026-12-13 起第一行填写须知、第二行七列表头），读回来认得出；
 //   · 预览什么都不写；逐行报问题（没填桌号、重名、不认识的桌台类型、停用的分区或房型、人数不对、已有但不一样），有一行有问题整份不写；
 //   · 桌台类型写房型名就是挂这个房型的包房，写「散台」或空着不是包房；消费分区不在列表里的导入时加进去；人数空着按 4；
 //   · 已有、四样都一样的算「已有，不变」：同一份文件再导一次不重复建；
@@ -50,13 +50,14 @@ afterAll(async () => {
 });
 
 describe('下载模板', () => {
-  it('门店那份表的四列表头，读回来认得出；没有「管理价目」的下载不了', async () => {
+  it('门店的《桌台列表导入模板》（店主 2026-12-13：第一行填写须知、第二行七列表头），读回来认得出；没有「管理价目」的下载不了', async () => {
     const r = await ctx.app.inject({ method: 'GET', url: '/api/admin/dining/tables/import/template', headers: { cookie: ctx.owner } });
     expect(r.statusCode).toBe(200);
     expect(r.headers['content-type']).toContain('spreadsheetml');
-    expect(decodeURIComponent(String(r.headers['content-disposition']))).toContain('桌台列表导入表格.xlsx');
-    const sheet = readSheet({ xlsxBase64: r.rawPayload.toString('base64') });
-    expect(sheet.header).toEqual([...TABLE_IMPORT_COLUMNS]);
+    expect(decodeURIComponent(String(r.headers['content-disposition']))).toContain('桌台列表导入模板.xlsx');
+    const sheet = readSheet({ xlsxBase64: r.rawPayload.toString('base64') }, { findHeader: (c) => c.includes('桌台号') });
+    expect(sheet.header).toEqual([...TABLE_IMPORT_COLUMNS, '桌台名称', '英文名', '桌台描述']);
+    expect(sheet.headerRow).toBe(2);
     expect(sheet.rows).toEqual([]);
     const clerk = await ctx.app.inject({ method: 'GET', url: '/api/admin/dining/tables/import/template', headers: { cookie: ctx.clerk } });
     expect(clerk.statusCode).toBe(403);

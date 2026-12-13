@@ -1,4 +1,4 @@
-// 空间台账新模版「房型台账」第一批（docs/SPACES.md 第 13 节）浏览器验收：下载的模版原样预览——头疗房 8 间、新房型、校验通过；
+// 空间台账新模版「房型台账」第一批（docs/SPACES.md 第 13、14 节）浏览器验收：八列房型台账原样预览——头疗房 8 间、新房型、校验通过；
 // 间数与标注对不上的文件定位到行、写明原因。只预览不写库，可重复执行。账号：店主 linlan，密码 yuzu2026（仅独立演示库）。
 import { expect, test } from '@playwright/test';
 import { passPortal } from './portal';
@@ -14,12 +14,17 @@ test.describe('空间台账：房型台账导入预览', () => {
     await passPortal(page);
     await page.goto('/admin/spaces/import');
     const card = page.getByTestId('room-type-import');
-    await expect(card).toContainText('房型台账导入');
+    await expect(card).toContainText('导入房间、桌台、娱乐设备');
     await expect(page.getByTestId('room-type-template')).toHaveAttribute('href', '/api/admin/spaces/room-types/template');
+    await expect(page.getByTestId('space-template-devices')).toHaveAttribute('href', '/api/admin/spaces/import/template?kind=devices');
     await expect(page.getByTestId('room-type-export')).toHaveAttribute('href', '/api/admin/spaces/room-types/export');
 
-    const tpl = await (await page.request.get('/api/admin/spaces/room-types/template')).body();
-    await page.getByTestId('room-type-file').setInputFiles({ name: '空间台账导入模版.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: tpl });
+    // 「下载模版」2026-12-13 起是《房间列表》（TZ3）；八列的房型台账照样认（原来模版里的头疗房那一行）
+    const ledger = [
+      '房型,总数,收费参考,费用备注,区域,CRM模块,房间备注,其他备注',
+      '头疗房,8间,399/2H起开,"超时199/H\n999封顶过夜",SPA,房态中心,"单人间：S310—S311（2间）\n双人间：S312—S318（6间）",',
+    ].join('\r\n');
+    await page.getByTestId('room-type-file').setInputFiles({ name: '房型台账.csv', mimeType: 'text/csv', buffer: Buffer.from(`\ufeff${ledger}`, 'utf8') });
     await page.getByTestId('room-type-preview').click();
     const result = page.getByTestId('room-type-result');
     await expect(result).toContainText('校验通过');
@@ -40,6 +45,31 @@ test.describe('空间台账：房型台账导入预览', () => {
 
 test.describe('空间台账：房型台账写入', () => {
   test.skip(({ viewport }) => (viewport?.width ?? 0) < 1280, '只在门店电脑尺寸跑一次');
+
+  test('《房间列表》认不出区域的那一组要选：已有的、新建、先不分（店主 2026-12-13，TZ13；只预览不写）', async ({ page }) => {
+    await page.goto('/login');
+    await page.fill('#username', 'linlan');
+    await page.fill('#password', 'yuzu2026');
+    await page.getByRole('button', { name: '登录' }).click();
+    await passPortal(page);
+    await page.goto('/admin/spaces/import');
+    const csv = ['填写须知：请勿修改表格结构', '房号,房间类型,消费分区,可容纳人数,房间名称,英文名,房间描述', `Q${String(Date.now()).slice(-4)},e2e合成茶室,一楼,4,,,`].join('\r\n');
+    await page.getByTestId('room-type-file').setInputFiles({ name: '房间列表.csv', mimeType: 'text/csv', buffer: Buffer.from(`\ufeff${csv}`, 'utf8') });
+    await page.getByTestId('room-type-preview').click();
+    const zones = page.getByTestId('space-import-zones');
+    await expect(zones).toContainText('e2e合成茶室');
+    // 新房型还没勾创建：这一组不用选
+    await expect(zones).toContainText('这个房型这次不写');
+    await page.getByTestId('room-type-confirm-all').click();
+    await expect(zones).toContainText('没认出来');
+    await expect(page.getByTestId('room-type-why-not')).toContainText('没选区域');
+    await page.getByTestId('space-import-zone-select-e2e合成茶室@L1').selectOption('new');
+    await expect(page.getByTestId('space-import-zone-new-e2e合成茶室@L1')).toHaveValue('e2e合成茶室区');
+    await expect(page.getByTestId('room-type-why-not')).toHaveCount(0);
+    await page.getByTestId('space-import-zone-select-e2e合成茶室@L1').selectOption('later');
+    await expect(zones).toContainText('导入以后在「楼层与区域」里再分');
+    await expect(page.getByTestId('room-type-apply')).toBeEnabled();
+  });
 
   test('覆盖：新房型确认后建好、导入记录里有一条，后台能改它的大类与板块；更替：二次确认写明删几个房型几间、勾选以后才能确认（这里取消，不动演示库）', async ({ page }) => {
     const stamp = String(Date.now()).slice(-5);

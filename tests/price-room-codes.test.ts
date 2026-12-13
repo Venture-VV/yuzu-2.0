@@ -177,16 +177,18 @@ describe('房间价格新模版（八列：区域、CRM模块、房间备注、�
     expect(floorHintsOf(by('餐饮包房').roomNote ?? '').get('V777')).toBe(4);
   });
 
-  it('导出、下载模版就是这八列（再加项目编码）；导出再导回，房号、区域、CRM模块、房间备注都不丢', () => {
-    const sheet = readXlsx(buildWorkbook([exportSheet('room', p.entries, '合成门店')]));
-    const back = parsePriceCatalog(sheet, { only: 'room' });
+  it('导出照《价目表 1119》的版式（TZ1：房型、总数、收费参考、空、备注、空，再加项目编码）；导出再导回，房号不丢', () => {
+    const sheet = exportSheet('room', p.entries, '合成门店');
+    const headOf = sheet.rows[0]!.cells.map((c) => (c && typeof c === 'object' && 'v' in c ? c.v : c));
+    expect(headOf).toEqual(['房型', '总数', '收费参考', '', '备注', '', '项目编码（系统生成）']);
+    const back = parsePriceCatalog(readXlsx(buildWorkbook([sheet])), { only: 'room' });
     expect(back.issues.filter((i) => i.level === 'error')).toEqual([]);
     for (const e of p.entries) {
       const again = back.entries.find((x) => x.name === e.name)!;
       expect(again.roomNumbers, e.name).toEqual(e.roomNumbers);
-      expect(again.roomArea, e.name).toBe(e.roomArea);
-      expect(again.roomModule, e.name).toBe(e.roomModule);
-      expect(again.roomNote, e.name).toBe(e.roomNote);
+      expect(again.priceCents, e.name).toBe(e.priceCents);
     }
+    // 区域、CRM模块、房间备注（几人间）是空间台账的事（TZ2、TZ3），价目表的模板与导出不再写
+    expect(back.entries.every((e) => !e.roomArea && !e.roomModule)).toBe(true);
   });
 });

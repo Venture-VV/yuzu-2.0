@@ -242,8 +242,8 @@ describe('一张手牌只开一台（8.3.47 休1，店主按原型）', () => {
   });
 });
 
-describe('价目表切换生效自动建台位（店主 2026-12-11）', () => {
-  it('只追加：原来有的不动、只加新的；「其他备注」的设备号就是台位编码；店主切换生效时自动设成台位、建台位，再做一遍不重复', async () => {
+describe('价目表切换生效只设台位计费（店主 2026-12-11；2026-12-13 起不建台位）', () => {
+  it('只追加：原来有的不动、只加新的；「其他备注」的设备号照记；切换生效不建台位，台账里有了台位的业态才设计费，再做一遍不写', async () => {
     // 新模版：类型、数量、价格、备注、其他备注。网吧原来就有（这里写了别的价，只追加时不动）；PS5 按设备号（号里多打了空格），乒乓球没写设备号按数量
     const sheet = priceSheet('娱乐价格', [
       ['合成门店'],
@@ -276,25 +276,37 @@ describe('价目表切换生效自动建台位（店主 2026-12-11）', () => {
     expect(none.status).toBe(422);
     expect(none.body.error.code).toBe('IMPORT_NOTHING');
 
-    // 店主切换生效：PS5 按设备号建 PS01–PS03，乒乓球按数量建 PP01；网吧、桌球原来就是台位、计费一样，不动
+    // 店主切换生效（店主 2026-12-13 起价目表只管价格，TZ2、TZ12）：台账里还没有 PS5、乒乓球的台位，不建、计费也不设，写明到空间台账导入《娱乐设备》；
+    // 网吧、桌球原来就是台位、计费一样，不动
+    const spacesBefore = (await ctx.sql`SELECT count(*)::int AS n FROM spaces`)[0]!.n;
     const act = await api<PriceActivateResult>(ctx.app, ctx.owner, 'POST', '/api/admin/price-catalog/activate', { draftId: imp.body.id, opKey: randomUUID(), countReason: '用例：只有娱乐价格' });
     expect(act.status, JSON.stringify(act.body)).toBe(200);
-    expect(act.body.leisure).toMatchObject({ skippedAll: null, blocked: [] });
-    expect(act.body.leisure!.types.sort()).toEqual(['PS5游戏机', '乒乓球'].sort());
-    expect(act.body.leisure!.created).toEqual(['PS01', 'PS02', 'PS03', 'PP01']);
+    expect(act.body.leisure).toMatchObject({ skippedAll: null, types: [], created: [] });
+    expect(act.body.leisure!.blocked.map((b) => b.name).sort()).toEqual(['PS5游戏机', '乒乓球'].sort());
+    expect(act.body.leisure!.blocked[0]!.reason).toContain('《娱乐设备》');
+    expect((await ctx.sql`SELECT count(*)::int AS n FROM spaces`)[0]!.n).toBe(spacesBefore);
     const rules = (await api(ctx.app, ctx.owner, 'GET', '/api/admin/usage-rules')).body as UsageRules;
-    expect(rules.leisureTypes).toEqual(expect.arrayContaining(['网吧', '桌球', 'PS5游戏机', '乒乓球']));
-    expect(rules.pricing['PS5游戏机']).toMatchObject({ minMinutes: 120, stepMinutes: 60, extraPrice: 1990 });
-    const board = (await api(ctx.app, ctx.clerk, 'GET', '/api/usages/board')).body as UsageBoard;
-    expect(board.spaces.filter((s) => s.businessType === 'PS5游戏机').map((s) => s.code)).toEqual(['PS01', 'PS02', 'PS03']);
+    expect(rules.leisureTypes).not.toContain('PS5游戏机');
+
+    // 台账里有了 PS5 的台位（空间台账导入《娱乐设备》建的，见 tests/space-import.test.ts）以后，对一遍只设计费、不建台位
+    const floor = (await ctx.sql<{ id: number }[]>`SELECT id FROM floors WHERE active ORDER BY sort_order, code LIMIT 1`)[0]!.id;
+    await ctx.sql`INSERT INTO spaces (code, floor_id, business_type, capacity, display_name) VALUES ('PS01', ${floor}, 'PS5游戏机', 1, 'PS5游戏机 PS01')`;
+    const owner = { actor: { id: ctx.ownerId, username: 'owner', displayName: '测试店主', role: 'owner' as const, duties: [], mustChangePassword: false } };
+    const priced = await syncLeisureTables(deps, owner, { pricingOnly: true });
+    expect(priced).toMatchObject({ types: ['PS5游戏机'], created: [], skippedAll: null });
+    expect(priced.blocked.map((b) => b.name)).toEqual(['乒乓球']);
+    const after = (await api(ctx.app, ctx.owner, 'GET', '/api/admin/usage-rules')).body as UsageRules;
+    expect(after.leisureTypes).toEqual(expect.arrayContaining(['网吧', '桌球', 'PS5游戏机']));
+    expect(after.pricing['PS5游戏机']).toMatchObject({ minMinutes: 120, stepMinutes: 60, extraPrice: 1990 });
+    expect((await ctx.sql`SELECT count(*)::int AS n FROM spaces WHERE business_type = 'PS5游戏机'`)[0]!.n).toBe(1);
     // 房态的「台位」里出来（休闲娱乐板块）
     const rc = (await api(ctx.app, ctx.owner, 'GET', '/api/room-center')).body as RoomCenterBoard;
-    expect(rc.tables.map((t) => t.code)).toEqual(expect.arrayContaining(['PS01', 'PS03', 'PP01']));
+    expect(rc.tables.map((t) => t.code)).toContain('PS01');
 
-    // 再做一遍：什么都不建、不写规则
+    // 再做一遍：什么都不写
     const settings = await ctx.sql`SELECT count(*)::int AS n FROM audit_logs WHERE action = 'settings_updated'`;
-    const again = await syncLeisureTables(deps, { actor: { id: ctx.ownerId, username: 'owner', displayName: '测试店主', role: 'owner', duties: [], mustChangePassword: false } });
-    expect(again).toMatchObject({ types: [], created: [], blocked: [], skippedAll: null });
+    const again = await syncLeisureTables(deps, owner, { pricingOnly: true });
+    expect(again).toMatchObject({ types: [], created: [], skippedAll: null });
     expect((await ctx.sql`SELECT count(*)::int AS n FROM audit_logs WHERE action = 'settings_updated'`)[0]!.n).toBe(settings[0]!.n);
   });
 });
