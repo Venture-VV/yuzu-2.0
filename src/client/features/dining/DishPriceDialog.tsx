@@ -40,7 +40,7 @@ export function DishPriceDialog({
 }: {
   dish: DishRow | null;
   onClose: () => void;
-  onSaved: (dish: DishRow) => void;
+  onSaved: (dish: DishRow, note?: string) => void;
   /** 服务端明确拒绝了（价格刚被别人改过……）：外面把菜品表刷新一下 */
   onRejected: () => void;
 }) {
@@ -100,7 +100,7 @@ export function DishPriceDialog({
         summary: `「${dish.name}」改价（${diff.map(priceChangeText).join('；')}）`.slice(0, 120),
         staffName: session.staff.displayName,
       });
-      onSaved(r.dish);
+      onSaved(r.dish, r.note);
     } catch (e) {
       // 没收到结果：记录留在本机，弹窗上方出现「结果待确认」那一条
       if (!(e instanceof UncertainError)) setError(errorMessage(e));
@@ -129,6 +129,12 @@ export function DishPriceDialog({
       }
     >
       <div className="space-y-4" data-testid="dish-price-dialog">
+        {/* 菜品理顺第 3 批（LS1）：对接了全品类价目表的菜在这里改价，价目表那一项同时改（一道菜一个价） */}
+        {dish.priceEntry && (
+          <Notice tone="info" title={`全品类价目表「${dish.priceEntry.section}」里的这一项同时改`} data-testid="dish-price-catalog">
+            价目表里一道菜只有一个价：几个规格请填同一个价。下次导出价目表就是新价。
+          </Notice>
+        )}
         {waiting && <DishPendingNotice op={waiting} onApplied={(saved) => (saved ? onSaved(saved) : onRejected())} onAbandoned={onRejected} />}
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           {PRICE_TIERS.map((tier, i) => (

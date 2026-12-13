@@ -172,7 +172,7 @@ async function readSources(db: Db): Promise<SourceProduct[]> {
   const entries = await db<EntryRow[]>`
     SELECT e.item_code, e.sheet, e.kind, e.section, e.category, e.name, e.price_mode, e.price_cents, e.price2_cents, e.rate_bp, e.unit, e.duration_minutes, e.active
     FROM price_catalog_entries e JOIN price_catalog_sets s ON s.id = e.set_id
-    WHERE s.status = 'active' AND e.item_code IS NOT NULL AND e.kind <> ALL(${[...PRICE_MOVED_KINDS]}::text[])
+    WHERE s.status = 'active' AND e.item_code IS NOT NULL AND e.kind <> ALL(${[...PRICE_MOVED_KINDS]}::text[]) AND e.deleted_at IS NULL
     ORDER BY s.store_id, e.id`;
   for (const e of entries) {
     if (claimed.has(e.itemCode)) continue;
@@ -235,14 +235,15 @@ async function readSources(db: Db): Promise<SourceProduct[]> {
 
   for (const r of await db<{ id: number; code: string; name: string; perPersonPriceCents: number; dealPriceCents: number | string | null; active: boolean }[]>`
     SELECT id, code, name, per_person_price_cents, deal_price_cents, active FROM group_packages ORDER BY id`) {
-    // 店主 2026-12-11（TD1）：清单套餐可以另设每人优惠价，商品库照实列出门市价与优惠价
+    // 店主 2026-12-11（TD1）：清单套餐可以另设每人优惠价，商品库照实列出清单合计与优惠价。
+    // 店主 2026-12-13：优惠价是含服务费的一口价，套餐页的「门市价」含服务费；这里各店的服务费比例不一定一样，只写不含服务费的清单合计
     const deal = r.dealPriceCents === null ? null : Number(r.dealPriceCents);
     out.push({
       kind: 'group_package',
       key: String(r.id),
       name: r.name,
       spec: join([r.code ? `原编号 ${r.code}` : '', '按人收']),
-      priceText: deal === null ? `${formatYuan(Number(r.perPersonPriceCents))} / 人` : `${formatYuan(deal)} / 人（门市价 ${formatYuan(Number(r.perPersonPriceCents))}）`,
+      priceText: deal === null ? `${formatYuan(Number(r.perPersonPriceCents))} / 人` : `${formatYuan(deal)} / 人（含服务费的一口价；清单合计 ${formatYuan(Number(r.perPersonPriceCents))}）`,
       // 价目导出仍是一行「每人」门市价（同一档位两行会撞编码）；优惠价写在价格文字里
       prices: [{ tier: 'standard', label: '每人', cents: Number(r.perPersonPriceCents) }],
       active: r.active,

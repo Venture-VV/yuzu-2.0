@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { DEFAULT_EMENU_PERIODS, DEFAULT_EMENU_RULES, EMENU_PERIODS, minuteOfDay, periodAt, type EmenuAdmin, type EmenuMenu } from '../src/shared/emenu';
 import type { StudioEmenuCatalog } from '../src/shared/studio';
+import type { DishesBoard } from '../src/shared/dishes';
 import { resetLoginThrottle } from '../src/server/auth/lockout';
 import { createStaff } from '../src/server/modules/staff';
 import { api, login, PASSWORD, setup, type TestContext } from './helpers';
@@ -31,6 +32,12 @@ const cat: Record<string, number> = {};
 const visit: Record<string, number> = {};
 
 const admin = async () => (await api<EmenuAdmin>(ctx.app, ctx.owner, 'GET', '/api/admin/emenu')).body;
+/** 菜品管理里这道菜的平板图文（菜品理顺第 2 批：图文存在菜品上，平板读菜品）；整份保存，没给的项是空的 */
+const media = async (itemId: number, body: Record<string, unknown>) => {
+  const rev = (await api<DishesBoard>(ctx.app, ctx.owner, 'GET', '/api/dining/dishes')).body.dishes.find((d) => d.id === itemId)!.rev;
+  const r = await api(ctx.app, ctx.owner, 'POST', `/api/dining/dishes/${itemId}/media`, { clientKey: randomUUID(), rev, ...body });
+  expect(r.status, JSON.stringify(r.body)).toBe(200);
+};
 const menu = async (cookie = pad) => (await api<EmenuMenu>(ctx.app, cookie, 'GET', '/api/emenu/menu')).body;
 const rules = async (patch: Record<string, unknown>) => {
   const rev = (await admin()).rulesRev;
@@ -177,7 +184,7 @@ describe('后台「电子菜单」', () => {
     expect((await ctx.app.inject({ method: 'GET', url: a.body.url, headers: { cookie: cook } })).statusCode).toBe(403);
   });
 
-  it('菜品图文：一个规格不用规格名、几个规格都要写；一个价目项目只能在一道菜里；修改带版本号', async () => {
+  it('电子菜单的卡：一个规格不用规格名、几个规格都要写；一个价目项目只能在一张卡里；修改带版本号；图文在菜品上', async () => {
     const img = (await api(ctx.app, ctx.owner, 'POST', '/api/admin/emenu/images', { mime: 'image/png', data: PNG })).body.id as number;
     const detail = (await api(ctx.app, ctx.owner, 'POST', '/api/admin/emenu/images', { mime: 'image/png', data: PNG2 })).body.id as number;
     const noLabel = await api(ctx.app, ctx.owner, 'POST', '/api/admin/emenu/dishes', {
@@ -188,11 +195,6 @@ describe('后台「电子菜单」', () => {
     expect(noLabel.body.error.code).toBe('SPEC_LABEL_REQUIRED');
     const eel = await api<EmenuAdmin>(ctx.app, ctx.owner, 'POST', '/api/admin/emenu/dishes', {
       name: '砂锅黄椒酱焗溪鳗',
-      nameEn: 'Baked Eel With Casserole Yellow Pepper Sauce',
-      tagline: '煎档',
-      description: '黄椒酱的加入不仅增添了鲜辣馥郁的独特风味。',
-      imageId: img,
-      detailImageId: detail,
       specs: [
         { itemId: item['砂锅焗溪鳗（大份）'], label: '大份' },
         { itemId: item['砂锅焗溪鳗（小份）'], label: '小份' },
@@ -200,6 +202,14 @@ describe('后台「电子菜单」', () => {
     });
     expect(eel.status, JSON.stringify(eel.body)).toBe(200);
     dish.eel = eel.body.dishes.find((d) => d.name === '砂锅黄椒酱焗溪鳗')!.id;
+    // 图文跟第一个规格（大份）的菜：在菜品管理的「图文」里存
+    await media(item['砂锅焗溪鳗（大份）']!, {
+      nameEn: 'Baked Eel With Casserole Yellow Pepper Sauce',
+      tagline: '煎档',
+      intro: '黄椒酱的加入不仅增添了鲜辣馥郁的独特风味。',
+      imageId: img,
+      detailImageId: detail,
+    });
     // 重复提交（没收到结果又点了一次）：规格的唯一索引拦下，不会建出两道
     const dup = await api(ctx.app, ctx.owner, 'POST', '/api/admin/emenu/dishes', { name: '砂锅黄椒酱焗溪鳗', specs: [{ itemId: item['砂锅焗溪鳗（大份）'] }] });
     expect(dup.status).toBe(409);
@@ -210,8 +220,9 @@ describe('后台「电子菜单」', () => {
       ['waffle', '华夫牛角', '华夫牛角', { nameEn: 'Waffle Croissant', tagline: '蓝莓，草莓，相印提子' }],
       ['wine', '小梦若奇白葡萄酒', '小梦若奇白葡萄酒', { nameEn: 'MOUNT ROZIER WHITE', attrs: ['产地：法国', '年份：NV'], unit: '瓶' }],
     ] as const) {
-      const r = await api<EmenuAdmin>(ctx.app, ctx.owner, 'POST', '/api/admin/emenu/dishes', { name, ...extra, specs: [{ itemId: item[itemName], label: '多余的' }] });
+      const r = await api<EmenuAdmin>(ctx.app, ctx.owner, 'POST', '/api/admin/emenu/dishes', { name, specs: [{ itemId: item[itemName], label: '多余的' }] });
       expect(r.status, JSON.stringify(r.body)).toBe(200);
+      await media(item[itemName]!, extra);
       const d = r.body.dishes.find((x) => x.name === name)!;
       dish[key] = d.id;
       // 只有一个规格：规格名不存
@@ -221,7 +232,7 @@ describe('后台「电子菜单」', () => {
     expect((await api(ctx.app, ctx.owner, 'POST', '/api/admin/emenu/dishes', { name: '没有的菜', specs: [{ itemId: 999999 }] })).body.error.code).toBe('DISH_REF_NOT_FOUND');
     // 修改：版本号对不上拒绝
     const cur = (await admin()).dishes.find((d) => d.id === dish.waffle)!;
-    const body = { ...cur, specs: cur.specs.map((s) => ({ itemId: s.itemId, label: s.label })), description: '现烤' };
+    const body = { name: cur.name, active: cur.active, version: cur.version, specs: cur.specs.map((s) => ({ itemId: s.itemId, label: s.label })) };
     expect((await api(ctx.app, ctx.owner, 'PUT', `/api/admin/emenu/dishes/${cur.id}`, body)).status).toBe(200);
     const stale = await api(ctx.app, ctx.owner, 'PUT', `/api/admin/emenu/dishes/${cur.id}`, body);
     expect(stale.status).toBe(409);

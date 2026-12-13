@@ -276,7 +276,7 @@ export interface DishRow {
   active: boolean;
   /** 今天的沽清：null 不限量，0 已沽清 */
   remaining: number | null;
-  /** 菜品自己的图；imageUrl 是显示用的地址（自己没有图时带出电子菜单里的） */
+  /** 菜品的图；imageUrl 是显示用的地址（菜品理顺第 2 批起平板也读这张，不再另带电子菜单里的） */
   imageId: number | null;
   imageUrl: string | null;
   /** 放进了电子菜单的哪道菜（展示名）；没放为 null */
@@ -304,10 +304,21 @@ export interface DishRow {
   roomSet?: RoomSet;
   /** 导入成的草稿还缺哪几样（店主 2026-12-11「不用填完也能导」）：有的不能上架；没有这一项或空的不是草稿 */
   draft?: DishDraftField[];
+  /** 平板上的图文（菜品理顺第 2 批，迁移 929）：英文名、单位、图片在上面的 nameEn、unit、imageId */
+  media: DishMedia;
+  /** 菜品理顺第 3 批（LS1）：对接了生效中「全品类价目表」的，记在哪一节、哪个分类（改价、改名、删除同时改价目表）；没对接的为空 */
+  priceEntry?: DishPriceEntry | null;
   deleted: boolean;
   /** 版本：保存时带回来，别人先改过会被拒绝 */
   rev: string;
   updatedAt: string;
+}
+
+/** 菜在生效中价目表里的那一项（只给菜品管理看：记在哪一节、分类，价目表里停用了没有） */
+export interface DishPriceEntry {
+  section: string;
+  category: string;
+  active: boolean;
 }
 
 export interface DishesBoard {
@@ -321,6 +332,54 @@ export interface DishesBoard {
   mealPeriods?: { key: MealPeriodKey; start: number; end: number }[];
   /** 2026-12-11：这家店的分区（表单里「能点的分区」；停用的照样能选） */
   zones?: { id: number; name: string; active: boolean }[];
+  /** 菜品理顺第 3 批（LS5）：单道新增（餐厅的菜）记进生效中价目表「零点菜品」的哪一节；没有生效中的价目表为空（只建菜） */
+  priceSections?: string[] | null;
+}
+
+/**
+ * 平板上的图文（菜品理顺第 2 批，店主 2026-12-13 LS3、LS10，docs/DISH_UNIFY.md 第 4 节，迁移 929）：菜名、英文、单位、图片、介绍只存在菜品上，
+ * 平板的一张卡读它第一个规格的那道菜。菜品管理里改；有「电子菜单」权限的人也能改（只改图文，平板菜名除外）
+ */
+export interface DishMedia {
+  /** 平板上显示的菜名；空 = 用菜名（升级时电子菜单里不一样的写在这里） */
+  menuName: string;
+  /** 菜名后面的小字（卖点） */
+  tagline: string;
+  taglineEn: string;
+  intro: string;
+  introEn: string;
+  /** 属性行（口味标签），最多 3 行 */
+  attrs: string[];
+  attrsEn: string[];
+  unitEn: string;
+  /** 详情大图；空 = 用列表那张图 */
+  detailImageId: number | null;
+  detailImageUrl: string | null;
+}
+
+export const DISH_MEDIA_LIMITS = { menuName: 32, nameEn: 80, unit: 4, unitEn: 12, tagline: 40, taglineEn: 80, intro: 200, introEn: 400, attrs: 3, attr: 24, attrEn: 48 } as const;
+
+/** 只改图文要提交的：带上页面看到的版本（rev） */
+export interface DishMediaInput {
+  menuName: string;
+  nameEn: string;
+  unit: string;
+  unitEn: string;
+  tagline: string;
+  taglineEn: string;
+  intro: string;
+  introEn: string;
+  attrs: string[];
+  attrsEn: string[];
+  imageId: number | null;
+  detailImageId: number | null;
+}
+
+/** 升级时搬图文的清单（settings 的 dish_media_moved，迁移 929）：以电子菜单为准改了的菜、几个收银项目合成一张卡的 */
+export interface DishMediaMoved {
+  at: string;
+  moved: { itemId: number; name: string; emenuName: string; fields: string[] }[];
+  combined: { emenuName: string; items: string[] }[];
 }
 
 export type DishStatusFilter = 'all' | 'on' | 'off' | 'soldout';
@@ -449,13 +508,15 @@ export interface DishSaveResult {
   dish: DishRow;
   /** 同一个操作编号已经办过：这是第一次的结果 */
   replayed: boolean;
+  /** 要提醒的一句（菜品理顺第 3 批：价目表草稿里这道另定了价，切换生效以后以草稿为准） */
+  note?: string;
 }
 
 // ───────────────────────── 操作编号与「结果待确认」（Codex 审查 d12390f 的 P1） ─────────────────────────
 
 /** 菜品维护的五种写入，各带一个操作编号（记在 dish_ops） */
 /** 8.1.17（迁移 196）多四种：批量上下架、删除、恢复、排序 */
-export const DISH_OP_TYPES = ['create', 'update', 'active', 'price', 'import', 'bulk_active', 'delete', 'restore', 'sort'] as const;
+export const DISH_OP_TYPES = ['create', 'update', 'active', 'price', 'import', 'bulk_active', 'delete', 'restore', 'sort', 'cleanup', 'media'] as const;
 export type DishOpType = (typeof DISH_OP_TYPES)[number];
 export const DISH_OP_LABELS: Record<DishOpType, string> = {
   create: '新增菜品',
@@ -467,7 +528,43 @@ export const DISH_OP_LABELS: Record<DishOpType, string> = {
   delete: '删除菜品',
   restore: '恢复菜品',
   sort: '菜品排序',
+  cleanup: '清理单删除',
+  media: '改图文',
 };
+
+/**
+ * 菜品理顺第 1 批「列表干净」（店主 2026-12-13，docs/DISH_UNIFY.md 第 3 节，LS6、LS12）：菜品管理顶上「要清理的菜」的一行。
+ * kind = dish：下架了、还没删的菜（id 是收银项目）；kind = entry：生效中的价目表里停用了的零点菜品条目、对接的菜已删或没有（id 是条目）
+ */
+export interface DishCleanupRow {
+  kind: 'dish' | 'entry';
+  id: number;
+  name: string;
+  /** 在哪：出品口 · 小类，或「价目表 · 餐段 · 分类」 */
+  where: string;
+  /** 为什么在单子上（下架了、价目表里已停用……） */
+  why: string[];
+  /** 最近卖出的营业日（YYYY-MM-DD；没卖过为空） */
+  lastSold: string | null;
+  /** 近 30 天卖了几份 */
+  sold30: number;
+  /** 菜的版本（kind = dish） */
+  rev?: string;
+  /** 条目的版本号（kind = entry） */
+  version?: number;
+}
+export interface DishCleanupList {
+  businessDate: string;
+  /** 「多少天没卖过」按几天算（30） */
+  quietDays: number;
+  rows: DishCleanupRow[];
+}
+export interface DishCleanupResult {
+  dishes: number;
+  /** 删掉的价目表条目（含草稿里同名的） */
+  entries: number;
+  replayed: boolean;
+}
 
 /**
  * 按编号查回（只读）：found = 这个编号已经办过（dish 是这道菜现在的样子，导入为空、result 里是新建 / 修改几道）；

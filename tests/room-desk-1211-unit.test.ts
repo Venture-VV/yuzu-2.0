@@ -10,6 +10,8 @@ import {
   catalogRoomFee,
   parseRemindAt,
   planCleanAssign,
+  MAX_RECORD_DAYS,
+  recentRecordRange,
   recordMatches,
   reminderPhase,
   roomFeeText,
@@ -158,6 +160,26 @@ describe('需求 9 记录筛选', () => {
     expect(recordMatches(row, { room: 'S302', tag: '', operator: '' })).toBe(false);
     expect(recordMatches(row, { room: '', tag: 'C', operator: '' })).toBe(false);
     expect(recordMatches(row, { room: '', tag: '', operator: '李四' })).toBe(false);
+  });
+});
+
+describe('只看一间房的「今天 / 近 7 天 / 近 31 天」（店主 2026-12-13）', () => {
+  it('白天：今天就是营业日这一天；近 7 天、近 31 天含今天往前数', () => {
+    expect(recentRecordRange('2026-12-13', '2026-12-13', 1)).toEqual({ from: '2026-12-13', to: '2026-12-13' });
+    expect(recentRecordRange('2026-12-13', '2026-12-13', 7)).toEqual({ from: '2026-12-07', to: '2026-12-13' });
+    expect(recentRecordRange('2026-12-13', '2026-12-13', 31)).toEqual({ from: '2026-11-13', to: '2026-12-13' });
+  });
+  it('零点到营业日切换之间（营业日还是昨天）：今天 = 昨天到今天两个自然日，后半夜做的也查得到', () => {
+    expect(recentRecordRange('2026-12-13', '2026-12-14', 1)).toEqual({ from: '2026-12-13', to: '2026-12-14' });
+    expect(recentRecordRange('2026-12-13', '2026-12-14', 7)).toEqual({ from: '2026-12-08', to: '2026-12-14' });
+  });
+  it('跨月、跨年照算；天数超过一次能查的按上限算，小于 1 的按 1 天', () => {
+    expect(recentRecordRange('2027-01-02', '2027-01-02', 7)).toEqual({ from: '2026-12-27', to: '2027-01-02' });
+    expect(recentRecordRange('2026-12-13', '2026-12-13', 90)).toEqual(recentRecordRange('2026-12-13', '2026-12-13', MAX_RECORD_DAYS));
+    expect(recentRecordRange('2026-12-13', '2026-12-13', 0)).toEqual({ from: '2026-12-13', to: '2026-12-13' });
+    // 一次最多查的天数含两头：近 31 天正好是 31 个自然日
+    const far = recentRecordRange('2026-12-13', '2026-12-13', MAX_RECORD_DAYS);
+    expect((Date.parse(far.to) - Date.parse(far.from)) / 86_400_000 + 1).toBe(MAX_RECORD_DAYS);
   });
 });
 

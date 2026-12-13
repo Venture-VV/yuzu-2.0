@@ -374,14 +374,21 @@ describe('导入：先预览再生效', () => {
 });
 
 describe('图片', () => {
-  it('电子菜单里有图的菜，菜品表上带出来；菜品自己传了图就用自己的', async () => {
-    const img = await api(ctx.app, ctx.owner, 'POST', '/api/admin/emenu/images', { mime: 'image/png', data: PNG });
-    expect(img.status, JSON.stringify(img.body)).toBe(201);
+  it('图只在菜上（菜品理顺第 2 批）：电子菜单的卡不再带自己的图，菜品表、平板都用菜上传的那一张', async () => {
     const d = (await dishOf('鲜切果盘'))!;
-    const made = await api(ctx.app, ctx.owner, 'POST', '/api/admin/emenu/dishes', { name: '时令鲜果拼盘', imageId: img.body.id, specs: [{ itemId: d.id }] });
+    // 建卡时带的图不认：卡只管放进哪一页
+    const stray = await api(ctx.app, ctx.owner, 'POST', '/api/admin/emenu/images', { mime: 'image/png', data: PNG });
+    const made = await api(ctx.app, ctx.owner, 'POST', '/api/admin/emenu/dishes', { name: '时令鲜果拼盘', imageId: stray.body.id, specs: [{ itemId: d.id }] });
     expect(made.status, JSON.stringify(made.body)).toBeLessThan(300);
+    expect(await dishOf('鲜切果盘')).toMatchObject({ emenuDish: '时令鲜果拼盘', imageId: null, imageUrl: null });
+    // 在菜上传一张：菜品表用它
+    const img = await api(ctx.app, ctx.owner, 'POST', '/api/dining/dishes/images', { mime: 'image/png', data: PNG });
+    expect(img.status, JSON.stringify(img.body)).toBe(201);
+    const cur = (await dishOf('鲜切果盘'))!;
+    const saved = await api(ctx.app, ctx.owner, 'POST', `/api/dining/dishes/${cur.id}/media`, { clientKey: randomUUID(), rev: cur.rev, ...cur.media, imageId: img.body.id });
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
     const shown = (await dishOf('鲜切果盘'))!;
-    expect(shown).toMatchObject({ emenuDish: '时令鲜果拼盘', imageId: null, imageUrl: `/api/dining/dishes/images/${img.body.id}` });
+    expect(shown).toMatchObject({ imageId: img.body.id, imageUrl: `/api/dining/dishes/images/${img.body.id}` });
     const pic = await ctx.app.inject({ method: 'GET', url: shown.imageUrl!, headers: { cookie: water } });
     expect(pic.statusCode).toBe(200);
     expect(pic.headers['content-type']).toBe('image/png');

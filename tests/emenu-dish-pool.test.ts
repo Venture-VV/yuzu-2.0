@@ -14,6 +14,8 @@ const item = (id: number, name: string, o: Partial<EmenuItemOption> = {}): Emenu
   price: 1000 + id,
   stationName: '厨房',
   dishId: null,
+  code: '',
+  imageUrl: null,
   salePeriods: null,
   saleWindows: [],
   ...o,
@@ -83,15 +85,15 @@ describe('菜池', () => {
       { itemId: 2, price: 4800, itemName: '砂锅焗溪鳗（小份）' },
     ]),
     dish(11, '陈皮普洱', [{ itemId: 4 }], { nameEn: 'Aged Tangerine Peel Pu-erh' }),
-    // 菜品图文里停用的不列
+    // 卡停用了的（菜品理顺第 2 批「菜品图文」页签取消，没处开回来）：按菜品管理的那道菜列，选它时开回来
     dish(12, '华夫牛角', [{ itemId: 5 }], { active: false }),
     // 规格都下架了的（菜品管理下架，价目项目不在上架名单里）不列
     dish(13, '小梦若奇白葡萄酒', [{ itemId: 99, orderable: false }]),
   ];
 
-  it('上架的都列：配了图文的按那道菜列一次，还没配的按价目项目列；先后照菜品管理；停用、下架的不列', () => {
+  it('上架的都列：有卡的按那张卡列一次，还没有的（或卡停用了的）按价目项目列；先后照菜品管理；下架的不列', () => {
     const pool = emenuDishPool(data(items, dishes), []);
-    expect(pool.map((e) => e.key)).toEqual(['d10', 'i3', 'd11', 'i6']);
+    expect(pool.map((e) => e.key)).toEqual(['d10', 'i3', 'd11', 'i5', 'i6']);
     expect(pool[0]).toMatchObject({ kind: 'dish', id: 10, prices: [8800, 4800], periods: ['lunch', 'dinner'], inPeriod: true });
     expect(pool[1]).toMatchObject({ kind: 'item', id: 3, name: '龙虾班尼迪蛋', prices: [1003], periods: ['breakfast'] });
     expect(pool[2]).toMatchObject({ kind: 'dish', id: 11, periods: null });
@@ -102,11 +104,11 @@ describe('菜池', () => {
   it('按分类的餐段筛：只有午餐的分类列午餐卖的与全天的；晚餐的分类里有夜宵的菜', () => {
     const lunch = emenuDishPool(data(items, dishes), ['lunch']);
     expect(searchDishPool(lunch, '', 'period').map((e) => e.key)).toEqual(['d10', 'd11']);
-    expect(searchDishPool(lunch, '', 'all').map((e) => e.key)).toEqual(['d10', 'i3', 'd11', 'i6']);
+    expect(searchDishPool(lunch, '', 'all').map((e) => e.key)).toEqual(['d10', 'i3', 'd11', 'i5', 'i6']);
     const dinner = emenuDishPool(data(items, dishes), ['dinner']);
     expect(searchDishPool(dinner, '', 'period').map((e) => e.key)).toEqual(['d10', 'd11', 'i6']);
     const breakfast = emenuDishPool(data(items, dishes), ['breakfast']);
-    expect(searchDishPool(breakfast, '', 'period').map((e) => e.key)).toEqual(['i3', 'd11']);
+    expect(searchDishPool(breakfast, '', 'period').map((e) => e.key)).toEqual(['i3', 'd11', 'i5']);
   });
 
   it('菜品管理新上架一道（还没配图文）：直接出现在菜池里', () => {
@@ -124,6 +126,18 @@ describe('菜池', () => {
     expect(searchDishPool(pool, '  砂锅   大份 ', 'all').map((e) => e.key)).toEqual(['d10']);
     expect(searchDishPool(pool, '砂锅 普洱', 'all')).toEqual([]);
     expect(searchDishPool(pool, '班尼迪', 'all').map((e) => e.key)).toEqual(['i3']);
+  });
+
+  it('菜品理顺第 2 批（LS11）：拼音首字母、SKU 编码也认；带小图、出品口 · 编码', () => {
+    const coded = items.map((i) => (i.id === 3 ? { ...i, code: 'CY-0003', imageUrl: '/api/emenu/images/7' } : i.id === 1 ? { ...i, code: 'CY-0001' } : i));
+    const pool = emenuDishPool(data(coded, dishes), []);
+    expect(searchDishPool(pool, 'lxbndd', 'all').map((e) => e.key)).toEqual(['i3']);
+    expect(searchDishPool(pool, 'sgjxm', 'all').map((e) => e.key)).toEqual(['d10']);
+    expect(searchDishPool(pool, 'cy-0003', 'all').map((e) => e.key)).toEqual(['i3']);
+    expect(searchDishPool(pool, 'CY-0001', 'all').map((e) => e.key)).toEqual(['d10']);
+    expect(pool.find((e) => e.key === 'i3')).toMatchObject({ imageUrl: '/api/emenu/images/7', detail: '厨房 · CY-0003' });
+    // 几个规格合一张卡的：第二行写几个规格
+    expect(pool.find((e) => e.key === 'd10')).toMatchObject({ detail: '厨房 · 2 个规格' });
   });
 });
 

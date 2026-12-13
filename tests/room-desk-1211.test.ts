@@ -522,4 +522,44 @@ describe('需求 7 待清房指派、需求 9 记录查询', () => {
     expect(csv.status).toBe(200);
     expect(String(csv.body)).toContain('房间');
   });
+
+  it('只看一间房（店主 2026-12-13）：四类合在一起按时间倒排、每行带类别；别的房间的不混进来；不带房间不能四类一起查；导出多一列类别', async () => {
+    // S503 排一位、设一条提醒；S501 上一条用例里排过、清扫过
+    const [g] = await enter();
+    expect((await register('S503', { tagCode: g!.tagCode, technicianId: tech['01'] })).status).toBe(200);
+    const remind = await post('S503', 'reminders', { visitId: g!.visitId, remindAt: new Date(Date.now() + 30 * 60_000).toISOString(), content: '只看这间房的提醒' });
+    expect(remind.status, JSON.stringify(remind.body)).toBe(200);
+    const one = await records('all', { space: String(spaceId.S503) });
+    expect(one.kind).toBe('all');
+    expect(one.space).toBe(spaceId.S503);
+    expect(one.rows.length).toBeGreaterThan(0);
+    expect(one.rows.every((x) => x.room.includes('S503'))).toBe(true);
+    // 登记项目记一条排房、一条下单；这间房没派过清扫
+    expect(new Set(one.rows.map((x) => x.kind))).toEqual(new Set(['arrange', 'order', 'remind']));
+    expect(one.rows.map((x) => x.at)).toEqual(
+      one.rows
+        .map((x) => x.at)
+        .sort()
+        .reverse(),
+    );
+    expect(new Set(one.rows.map((x) => x.key)).size).toBe(one.rows.length);
+    // 单看一类也能只看这一间：与合在一起时那一类的行一样
+    const arrangeOnly = await records('arrange', { space: String(spaceId.S503) });
+    expect(arrangeOnly.rows.map((x) => x.key)).toEqual(one.rows.filter((x) => x.kind === 'arrange').map((x) => x.key));
+    // 另一间房的四类里有清扫，没有 S503 的
+    const other = await records('all', { space: String(spaceId.S501) });
+    expect(other.rows.some((x) => x.kind === 'clean')).toBe(true);
+    expect(other.rows.every((x) => x.room.includes('S501'))).toBe(true);
+    // 四类合在一起只能看一间房
+    const today = (await api(ctx.app, ctx.clerk, 'GET', '/api/business-day')).body.today as string;
+    const whole = await api(ctx.app, ctx.clerk, 'GET', `/api/room-center/records/list?kind=all&from=${today}&to=${today}`);
+    expect(whole.status).toBe(400);
+    expect(JSON.stringify(whole.body)).toContain('只能看一间房');
+    // 导出：多一列类别
+    const csv = await api(ctx.app, ctx.clerk, 'GET', `/api/room-center/records/export.csv?kind=all&space=${spaceId.S503}&from=${one.from}&to=${one.to}`);
+    expect(csv.status).toBe(200);
+    expect(String(csv.body).split('\n')[0]).toContain('类别');
+    expect(String(csv.body)).toContain('提醒');
+    await tidy('S503');
+  });
 });

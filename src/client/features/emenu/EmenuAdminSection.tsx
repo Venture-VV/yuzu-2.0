@@ -1,21 +1,21 @@
 // 后台「电子菜单」（8.0.10，docs/EMENU.md 第 4 节）：餐桌平板上的菜单在这里排。
 //
 //   · 分类与版面：分类（名称、英文名、供应时段、排序）；每个分类一页一页排——选版面、往位置里放菜，右边是照平板样子画的预览；
-//   · 菜品图文：展示名、英文名、介绍、图片与特写图、规格（挂到价目表的项目）；可以从价目表一键生成初稿；
+//   · 菜在「餐饮 → 菜品管理」里（菜品理顺第 2 批，店主 2026-12-13 LS3、LS11）：平板上的图文在每道菜的「图文」里改，
+//     这里「位置」一格搜菜名、拼音首字母、编码选菜；「待上平板」列出还没排上的、一键按分类排进去。原来的「菜品图文」页签取消。
 //   · 设置：平板点餐的开关、起始页大图、版权行、忌口与起菜方式的选项、多久没人动回到起始页。
-// 8.0.13（docs/EMENU.md 第 11 节）：菜品多了英文各项（外宾在平板上切到 EN 时显示）、「英文对照表」导出 / 导入、
-// 缺英文的标记；设置里多了中英切换、各选项的英文、动效；版面预览可以切中文 / EN。
+// 8.0.13（docs/EMENU.md 第 11 节）：英文各项（外宾在平板上切到 EN 时显示；菜的英文在菜品管理里）、缺英文的标记；
+// 设置里多了中英切换、各选项的英文、动效；版面预览可以切中文 / EN。
 //
 // 价格、沽清、上下架不在这里维护：价格读价目表，沽清在厨房出品屏，价目项目停用、没挂出品档口的菜平板上自动标「已下架」。
 // 各页整批保存、带版本号：别人先改过会被拒绝（EMENU_CHANGED），重新载入再排。
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Link } from 'react-router';
+import { Link, useNavigate } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowDown, ArrowUp, Download, ExternalLink, Eye, ImagePlus, Info, Languages, Pencil, Plus, Search, Trash2, Upload, Wand2, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, ExternalLink, Eye, ImagePlus, Info, ListPlus, Pencil, Plus, Trash2, X } from 'lucide-react';
 import {
   DEFAULT_EMENU_RULES,
-  dishMissingEnglish,
   EMENU_LAYOUT_INFO,
   EMENU_LAYOUTS,
   EMENU_MAX_FOOTER,
@@ -24,8 +24,6 @@ import {
   EMENU_MAX_OPTION_EN,
   EMENU_MAX_PAGES,
   EMENU_OPTION_EN,
-  EMENU_SPEC_EN,
-  EMENU_UNIT_EN,
   describeCategoryHours,
   EMENU_MAX_PERIOD_NAME,
   EMENU_MAX_PERIOD_NAME_EN,
@@ -36,7 +34,6 @@ import {
   emenuNoteWorstCase,
   formatMinute,
   formatPeriod,
-  parseEmenuEnglishCsv,
   parseMinute,
   periodsValid,
   sortPeriods,
@@ -44,25 +41,21 @@ import {
   type EmenuCategoryAdmin,
   type EmenuDishAdmin,
   type EmenuEnglishGap,
-  type EmenuEnglishParsed,
-  type EmenuEnglishResult,
   type EmenuLang,
   type EmenuLayout,
   type EmenuPageAdmin,
   type EmenuPeriod,
-  type EmenuReplaceResult,
   type EmenuPeriodKey,
   type EmenuRules,
 } from '@shared/emenu';
-import { formatYuan } from '@shared/money';
 import { categoryPeriodFilter, emenuDishPool, placePendingDish, withDishAt, type EmenuPoolEntry, type PendingSlot } from '@shared/emenu-dish-pool';
-import { api, ApiError, errorMessage, UncertainError } from '../../lib/api';
+import { api, errorMessage, UncertainError } from '../../lib/api';
 import { qk } from '../../lib/queries';
-import { cn, downloadUrl, formatDateTime } from '../../lib/utils';
+import { cn, formatDateTime } from '../../lib/utils';
 import { imagePayload } from '../../components/Images';
 import { Dialog } from '../../components/Overlay';
 import { useToast } from '../../components/Toast';
-import { Badge, Button, Card, Field, Input, Notice, PendingBadge, SectionTitle, Segmented, Select, Skeleton, Textarea } from '../../components/ui';
+import { Badge, Button, Card, Field, Input, Notice, PendingBadge, SectionTitle, Segmented, Select, Skeleton } from '../../components/ui';
 import { AdminPage } from '../admin/AdminShell';
 import { BrandFontNotice } from './BrandFontNotice';
 import { hasCrops, type EmenuCrop } from '@shared/emenu-crops';
@@ -71,6 +64,7 @@ import { PageCropPanel, startCrop } from './pageCrop';
 import { PagePreviewDialog } from './pagePreviewDialog';
 import { DishDeleteDialog } from './dishDelete';
 import { DISH_ADMIN_PATH, DishSlotPicker } from './dishPicker';
+import { PendingDishesDialog, pendingItems, placementsOf } from './pendingDishes';
 import { useLivePoll } from '../../lib/livePoll';
 import { onTabSignal } from '../../lib/tabSignal';
 import './emenu.css';
@@ -81,6 +75,8 @@ const useEmenuAdmin = () => useQuery({ queryKey: adminKey, queryFn: () => api.ge
 
 type Apply = (next: EmenuAdmin) => void;
 const EMENU_BASE = '/admin/emenu';
+/** 菜的图文、英文在这里改（菜品理顺第 2 批） */
+const DISHES_PAGE = '/admin/dining/dishes';
 
 export function EmenuAdminSection() {
   const admin = useEmenuAdmin();
@@ -89,7 +85,6 @@ export function EmenuAdminSection() {
   const tabs = [
     { key: 'settings', label: '设置' },
     { key: 'pages', label: admin.data ? `分类与版面（${admin.data.categories.length}）` : '分类与版面' },
-    { key: 'dishes', label: admin.data ? `菜品图文（${admin.data.dishes.length}）` : '菜品图文' },
   ];
   const apply: Apply = (next) => {
     qc.setQueryData(adminKey, next);
@@ -100,7 +95,7 @@ export function EmenuAdminSection() {
       section="emenu"
       wide
       tabs={tabs}
-      description="餐桌平板上的电子菜单：分类与供应时段、每一页的版面与菜品、菜品的图片与介绍、忌口与起菜方式。价格读价目表，沽清、上下架跟着厨房与价目表走。"
+      description="餐桌平板上的电子菜单：分类与供应时段、每一页的版面放哪几道菜、忌口与起菜方式。菜的图片、英文、介绍在「餐饮 → 菜品管理」的「图文」里改；价格、沽清、上下架跟着菜品走。"
       actions={
         <a
           href="/emenu"
@@ -137,15 +132,21 @@ function EmenuAdminBody({ data, apply, tabs }: { data: EmenuAdmin; apply: Apply;
   // 英文还缺的地方（8.1.6，QZ6）：点「去补」切到那个页签、打开那一处（分类、菜品的弹窗，设置里的那一格）
   const gaps = data.rules.langSwitch ? emenuEnglishGaps(data) : [];
   const [focus, setFocus] = useState<EnFocus | null>(null);
+  const navigate = useNavigate();
   const fix = (g: EmenuEnglishGap) => {
+    // 菜的英文在菜品管理里补（菜品理顺第 2 批）
+    if (g.kind === 'dishName' || g.kind === 'dishIntro') {
+      void navigate(DISHES_PAGE);
+      return;
+    }
     setFocus({ ...g, n: Date.now() });
-    go(g.kind === 'category' || g.kind === 'pageTitle' ? 'pages' : g.kind === 'dishName' || g.kind === 'dishIntro' ? 'dishes' : 'settings');
+    go(g.kind === 'category' || g.kind === 'pageTitle' ? 'pages' : 'settings');
   };
   // 换页签只藏不卸（8.0.17，Codex 2026-11-13 P2）：设置里改了没保存的、排到一半的版面，切到别的页签再切回来还在。
   // 第一次点到才挂上（版面预览比较重），挂上以后留着
   return (
     <div className="space-y-5" data-testid="emenu-admin">
-      <Checklist data={data} onDishes={() => go('dishes')} />
+      <Checklist data={data} />
       <EnglishGaps gaps={gaps} onFix={fix} />
       <EnFocusContext.Provider value={{ focus, clear: () => setFocus(null) }}>
         <SubPane tab="settings" lazy>
@@ -153,9 +154,6 @@ function EmenuAdminBody({ data, apply, tabs }: { data: EmenuAdmin; apply: Apply;
         </SubPane>
         <SubPane tab="pages" lazy>
           <PagesTab data={data} apply={apply} />
-        </SubPane>
-        <SubPane tab="dishes" lazy>
-          <DishesTab data={data} apply={apply} />
         </SubPane>
       </EnFocusContext.Provider>
     </div>
@@ -215,7 +213,7 @@ function EnglishGaps({ gaps, onFix }: { gaps: EmenuEnglishGap[]; onFix: (g: Emen
       data-testid="emenu-admin-english-gaps"
     >
       外宾在平板上切到 EN 时，这些名字没有英文只能显示中文、没有英文的介绍与页小标题不显示（不机翻）：{counts.map((c) => `${c.label} ${c.n}`).join('、')}
-      。菜多的可以用「菜品图文」里的「英文对照表」一次补完。
+      。菜名、介绍的英文在「餐饮 → 菜品管理」每道菜的「图文」里补。
       {open && (
         <ul className="mt-2 grid gap-1 sm:grid-cols-2" data-testid="emenu-admin-english-gap-list">
           {shown.map((g, i) => (
@@ -236,7 +234,7 @@ function EnglishGaps({ gaps, onFix }: { gaps: EmenuEnglishGap[]; onFix: (g: Emen
 
 // ───────────────────────── 还差什么 ─────────────────────────
 
-function Checklist({ data, onDishes }: { data: EmenuAdmin; onDishes: () => void }) {
+function Checklist({ data }: { data: EmenuAdmin }) {
   const link = 'font-semibold text-pine underline underline-offset-2';
   const todo: ReactNode[] = [];
   if (!data.diningEnabled)
@@ -249,16 +247,17 @@ function Checklist({ data, onDishes }: { data: EmenuAdmin; onDishes: () => void 
         」里打开
       </>,
     );
-  if (!data.dishes.some((d) => d.active))
+  if (data.items.length === 0)
     todo.push(
       <>
-        还没有菜品：到「
-        <button type="button" className={link} onClick={onDishes}>
-          菜品图文
-        </button>
-        」里添加，或从价目表生成初稿
+        还没有能点的菜：到「
+        <Link to={DISHES_PAGE} className={link}>
+          餐饮 → 菜品管理
+        </Link>
+        」里上架，或在「价目与套餐 → 全品类价目表」导入菜品表
       </>,
     );
+  else if (!data.dishes.some((d) => d.active && !d.gone)) todo.push('还没有菜上平板：到「分类与版面」点「待上平板」，按分类排进去，或在每一页的位置里搜菜放上去');
   if (!data.categories.some((c) => c.active && c.pages.length > 0)) todo.push('还没有排好版面的分类');
   if (data.tabletAccounts === 0)
     todo.push(
@@ -329,6 +328,8 @@ interface PagesDraft {
   id: number;
   version: number;
   pages: EmenuPageAdmin[];
+  /** 这份草稿是照哪一份排的（门店系统里那时的页）：别处改了这个分类（如「从平板撤下」）而这边没动过，照门店系统的来 */
+  base: EmenuPageAdmin[];
 }
 
 /** 裁切：空的与没有一样，位置按名字排（库里存的 jsonb 会换顺序） */
@@ -369,6 +370,9 @@ function PagesTab({ data, apply }: { data: EmenuAdmin; apply: Apply }) {
   const [previewLang, setPreviewLang] = useState<EmenuLang>('zh');
   // 「预览」打开的是第几页（店主 2026-12-11）；null 为没打开
   const [previewAt, setPreviewAt] = useState<number | null>(null);
+  // 待上平板（菜品理顺第 2 批 LS11）
+  const [pendingOpen, setPendingOpen] = useState(false);
+  const pendingCount = pendingItems(data).length;
 
   // 「英文还缺」里点了去补（8.1.6）：分类名打开这个分类的弹窗；页的小标题选中这个分类、光标放到那一页的英文小标题
   useEnFocus(['category', 'pageTitle'], (g) => {
@@ -382,10 +386,11 @@ function PagesTab({ data, apply }: { data: EmenuAdmin; apply: Apply }) {
   });
 
   const cat = data.categories.find((c) => c.id === selectedId) ?? data.categories[0] ?? null;
-  const dirty = !!draft && !!cat && draft.id === cat.id && !samePages(draft.pages, cat.pages);
+  // 没保存的改动：与门店系统现在的不一样，也与这份草稿照着排的那一份不一样（菜品理顺第 2 批：版面里「从平板撤下」改了门店系统的页）
+  const dirty = !!draft && !!cat && draft.id === cat.id && !samePages(draft.pages, cat.pages) && !samePages(draft.pages, draft.base);
   // 换了分类、或门店系统里这个分类变了而这边没有没保存的改动：照门店系统的来
   if (cat && (!draft || draft.id !== cat.id || (draft.version !== cat.version && !dirty))) {
-    setDraft({ id: cat.id, version: cat.version, pages: cat.pages });
+    setDraft({ id: cat.id, version: cat.version, pages: cat.pages, base: cat.pages });
     setError(null);
   }
   if (!cat && draft) setDraft(null);
@@ -409,7 +414,7 @@ function PagesTab({ data, apply }: { data: EmenuAdmin; apply: Apply }) {
       if (placePendingDish(draftRef.current, at, next.dishId)) setDraft((d) => placePendingDish(d, at, next.dishId) ?? d);
       else {
         const name = next.dishes.find((d) => d.id === next.dishId)?.name ?? '这道菜';
-        toast({ tone: 'info', title: `「${name}」的图文已经建好，但这一页在等的时候改过，没有放进去`, body: '再点一次那个位置选它（现在列表里就有）。' });
+        toast({ tone: 'info', title: `「${name}」已经能放上平板，但这一页在等的时候改过，没有放进去`, body: '再点一次那个位置选它（现在列表里就有）。' });
       }
     } catch (e) {
       if (e instanceof UncertainError) throw new Error(`${errorMessage(e)}：再点一次这道菜（同一道菜不会建两份）`);
@@ -429,7 +434,7 @@ function PagesTab({ data, apply }: { data: EmenuAdmin; apply: Apply }) {
       const next = await api.put<EmenuAdmin>(`/api/admin/emenu/categories/${cat.id}/pages`, { version: draft.version, pages: body });
       const saved = next.categories.find((c) => c.id === cat.id);
       apply(next);
-      if (saved) setDraft({ id: saved.id, version: saved.version, pages: saved.pages });
+      if (saved) setDraft({ id: saved.id, version: saved.version, pages: saved.pages, base: saved.pages });
       toast({ tone: 'success', title: `「${cat.name}」的版面已保存`, body: '平板上 15 秒内跟上。' });
       return true;
     } catch (e) {
@@ -462,52 +467,66 @@ function PagesTab({ data, apply }: { data: EmenuAdmin; apply: Apply }) {
 
   return (
     <div className="grid gap-5 lg:grid-cols-[250px_minmax(0,1fr)]">
-      <Card className="h-fit p-3" data-testid="emenu-admin-categories">
-        <div className="flex items-center justify-between px-1 pb-2">
-          <p className="text-[13px] font-bold text-ink-2">分类</p>
-          <Button size="sm" variant="ghost" icon={<Plus className="size-3.5" />} onClick={() => setEditing('new')} data-testid="emenu-admin-category-new">
-            新建
-          </Button>
-        </div>
-        {data.categories.length === 0 && <p className="px-1 py-3 text-[13px] text-ink-3">还没有分类。先建一个（如「中式午餐」），再往里排页。</p>}
-        <div className="flex flex-col gap-1">
-          {data.categories.map((c) => {
-            const on = c.id === cat?.id;
-            return (
-              <div key={c.id} className={cn('flex items-center gap-1 rounded-md border px-2.5 py-2', on ? 'border-pine bg-pine-tint' : 'border-transparent hover:bg-paper-2')}>
-                <button
-                  type="button"
-                  className="min-w-0 flex-1 text-left disabled:cursor-not-allowed"
-                  disabled={dirty && !on}
-                  title={dirty && !on ? '先保存或放弃现在这个分类的改动' : undefined}
-                  onClick={() => setSelectedId(c.id)}
-                  data-testid={`emenu-admin-category-${c.name}`}
-                >
-                  <span className="flex items-center gap-1.5 text-[14px] font-bold">
-                    <span className="truncate">{c.name}</span>
-                    {!c.active && <Badge tone="clay">停用</Badge>}
-                  </span>
-                  <span className="block truncate text-[12px] text-ink-3">
-                    {describeCategoryHours(c, data.rules.periods)} · {c.pages.length} 页{c.nameEn ? ` · ${c.nameEn}` : ''}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  className="rounded p-1.5 text-ink-3 hover:bg-card hover:text-ink"
-                  aria-label={`修改分类 ${c.name}`}
-                  onClick={() => setEditing(c)}
-                  data-testid={`emenu-admin-category-edit-${c.name}`}
-                >
-                  <Pencil className="size-3.5" />
-                </button>
-              </div>
-            );
-          })}
-        </div>
-        <p className="mt-3 px-1 text-[12px] leading-relaxed text-ink-3">
-          平板顶栏按「排序」从小到大排分类；平板只显示现在这个时段（早、中、晚，在「设置」里改时间）的分类与全天的，别的时段的照「设置」里选的处理。
-        </p>
-      </Card>
+      <div className="h-fit space-y-3">
+        <Button
+          variant={pendingCount > 0 ? 'primary' : 'secondary'}
+          className="min-h-11 w-full"
+          icon={<ListPlus className="size-4" />}
+          disabled={dirty}
+          title={dirty ? '先保存或放弃现在这个分类的改动' : '在售、还没排进任何一页的菜'}
+          onClick={() => setPendingOpen(true)}
+          data-testid="emenu-admin-pending-open"
+        >
+          待上平板（{pendingCount}）
+        </Button>
+        <Card className="p-3" data-testid="emenu-admin-categories">
+          <div className="flex items-center justify-between px-1 pb-2">
+            <p className="text-[13px] font-bold text-ink-2">分类</p>
+            <Button size="sm" variant="ghost" icon={<Plus className="size-3.5" />} onClick={() => setEditing('new')} data-testid="emenu-admin-category-new">
+              新建
+            </Button>
+          </div>
+          {data.categories.length === 0 && <p className="px-1 py-3 text-[13px] text-ink-3">还没有分类。先建一个（如「中式午餐」），再往里排页。</p>}
+          <div className="flex flex-col gap-1">
+            {data.categories.map((c) => {
+              const on = c.id === cat?.id;
+              return (
+                <div key={c.id} className={cn('flex items-center gap-1 rounded-md border px-2.5 py-2', on ? 'border-pine bg-pine-tint' : 'border-transparent hover:bg-paper-2')}>
+                  <button
+                    type="button"
+                    className="min-w-0 flex-1 text-left disabled:cursor-not-allowed"
+                    disabled={dirty && !on}
+                    title={dirty && !on ? '先保存或放弃现在这个分类的改动' : undefined}
+                    onClick={() => setSelectedId(c.id)}
+                    data-testid={`emenu-admin-category-${c.name}`}
+                  >
+                    <span className="flex items-center gap-1.5 text-[14px] font-bold">
+                      <span className="truncate">{c.name}</span>
+                      {!c.active && <Badge tone="clay">停用</Badge>}
+                    </span>
+                    <span className="block truncate text-[12px] text-ink-3">
+                      {describeCategoryHours(c, data.rules.periods)} · {c.pages.length} 页{c.nameEn ? ` · ${c.nameEn}` : ''}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    className="rounded p-1.5 text-ink-3 hover:bg-card hover:text-ink"
+                    aria-label={`修改分类 ${c.name}`}
+                    onClick={() => setEditing(c)}
+                    data-testid={`emenu-admin-category-edit-${c.name}`}
+                  >
+                    <Pencil className="size-3.5" />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+          <p className="mt-3 px-1 text-[12px] leading-relaxed text-ink-3">
+            平板顶栏按「排序」从小到大排分类；平板只显示现在这个时段（早、中、晚，在「设置」里改时间）的分类与全天的，别的时段的照「设置」里选的处理。
+          </p>
+        </Card>
+      </div>
+      <PendingDishesDialog open={pendingOpen} data={data} onClose={() => setPendingOpen(false)} apply={apply} />
 
       <div className="min-w-0 space-y-4">
         {!cat ? (
@@ -540,7 +559,7 @@ function PagesTab({ data, apply }: { data: EmenuAdmin; apply: Apply }) {
                 <Button
                   variant="secondary"
                   onClick={() => {
-                    setDraft({ id: cat.id, version: cat.version, pages: cat.pages });
+                    setDraft({ id: cat.id, version: cat.version, pages: cat.pages, base: cat.pages });
                     setError(null);
                   }}
                   data-testid="emenu-admin-pages-reset"
@@ -568,6 +587,7 @@ function PagesTab({ data, apply }: { data: EmenuAdmin; apply: Apply }) {
                   page={p}
                   category={cat}
                   data={data}
+                  apply={apply}
                   problem={problems[i] ?? null}
                   onChange={(patch) => patchPage(i, patch)}
                   onMove={(d) => {
@@ -633,6 +653,7 @@ function PageCard({
   page,
   category,
   data,
+  apply,
   problem,
   onChange,
   onMove,
@@ -649,6 +670,7 @@ function PageCard({
   page: EmenuPageAdmin;
   category: EmenuCategoryAdmin;
   data: EmenuAdmin;
+  apply: Apply;
   problem: string | null;
   onChange: (patch: Partial<EmenuPageAdmin>) => void;
   onMove: (delta: -1 | 1) => void;
@@ -683,6 +705,9 @@ function PageCard({
   const shown = crop ? { ...page, crops: { ...page.crops, [crop.slot]: crop.value } } : page;
   const pageNo = index;
   const dishOf = new Map(data.dishes.map((d) => [d.id, d]));
+  // 每道菜已经排在哪几页（选菜下拉里写「已在 …」，菜品理顺第 2 批 LS11）；「从平板撤下…」问一句再撤
+  const placed = useMemo(() => placementsOf(data), [data]);
+  const [withdrawing, setWithdrawing] = useState<EmenuDishAdmin | null>(null);
   return (
     <Card className="p-4" data-testid={`emenu-admin-page-${index}`}>
       <div className="mb-3 flex flex-wrap items-center gap-2">
@@ -780,11 +805,22 @@ function PageCard({
                   picked={dishId !== null ? dishOf.get(dishId) : undefined}
                   pool={pool}
                   periodText={periodText}
+                  placed={placed}
                   onChange={(id) => setSlot(i, id)}
                   onPickItem={(itemId) => onPickItem(itemId, { slot: i, snapshot: page })}
+                  onWithdraw={setWithdrawing}
                 />
               </div>
             ))}
+            <DishDeleteDialog
+              target={withdrawing}
+              data={data}
+              onClose={() => setWithdrawing(null)}
+              apply={(next) => {
+                apply(next);
+                setWithdrawing(null);
+              }}
+            />
             {problem && (
               <p className="text-[12.5px] font-semibold text-clay" data-testid={`emenu-admin-page-problem-${index}`}>
                 {problem}
@@ -990,646 +1026,6 @@ function ImageSlot({ label, hint, imageId, onChange, testId }: { label: string; 
         <input ref={input} type="file" accept="image/jpeg,image/png,image/webp" className="hidden" onChange={(e) => void pick(e.target.files?.[0])} data-testid={testId} />
       </div>
     </div>
-  );
-}
-
-// ───────────────────────── 菜品图文 ─────────────────────────
-
-type DishFilter = 'all' | 'unplaced' | 'off' | 'noen';
-
-function DishesTab({ data, apply }: { data: EmenuAdmin; apply: Apply }) {
-  const toast = useToast();
-  const [editing, setEditing] = useState<EmenuDishAdmin | 'new' | null>(null);
-  const [keyword, setKeyword] = useState('');
-  const [filter, setFilter] = useState<DishFilter>('all');
-  const [drafting, setDrafting] = useState(false);
-  const [replacing, setReplacing] = useState(false);
-  // 删菜（店主 2026-12-11）：要删的那道
-  const [removing, setRemoving] = useState<EmenuDishAdmin | null>(null);
-  // 「英文还缺」里点了去补（8.1.6）：打开这道菜，光标放到英文名或英文介绍
-  useEnFocus(['dishName', 'dishIntro'], (g) => {
-    const d = data.dishes.find((x) => x.id === g.dishId);
-    if (!d) return;
-    setEditing(d);
-    focusLater(g.kind === 'dishName' ? '#ed-en' : '#ed-desc-en');
-  });
-  const [busy, setBusy] = useState(false);
-  const [sheet, setSheet] = useState(false);
-  const free = data.items.filter((i) => i.dishId === null);
-  // 排进了菜单、切到英文时还缺英文名或英文介绍的（8.0.13）
-  const missingEn = (d: EmenuDishAdmin) => d.active && d.usedIn.length > 0 && dishMissingEnglish(d);
-  const noEn = data.dishes.filter(missingEn).length;
-  const k = keyword.trim().toLowerCase();
-  const list = data.dishes.filter((d) => {
-    if (filter === 'unplaced' && (d.usedIn.length > 0 || !d.active)) return false;
-    if (filter === 'off' && d.active && d.specs.some((s) => s.orderable)) return false;
-    if (filter === 'noen' && !missingEn(d)) return false;
-    return !k || d.name.toLowerCase().includes(k) || d.nameEn.toLowerCase().includes(k);
-  });
-
-  const generate = async () => {
-    setBusy(true);
-    try {
-      const next = await api.post<EmenuAdmin & { draft: { dishes: number; categories: number; pages: number } }>('/api/admin/emenu/draft');
-      apply(next);
-      setDrafting(false);
-      toast(
-        next.draft.dishes
-          ? {
-              tone: 'success',
-              title: `生成了 ${next.draft.dishes} 道菜`,
-              body: `新建 ${next.draft.categories} 个分类、${next.draft.pages} 页「文字陈列」。接着补图片、英文名与介绍，再换成带图的版面。`,
-            }
-          : { tone: 'info', title: '价目表里挂了出品档口的菜都已经在电子菜单里了' },
-      );
-    } catch (e) {
-      toast({ tone: 'error', title: errorMessage(e) });
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  // 按价目表覆盖（品牌部菜单覆盖，店主 2026-12-10）：零点菜品每道一一对应，名称、英文、图片照表；表外的餐厅菜撤下
-  const replace = async () => {
-    setBusy(true);
-    try {
-      const next = await api.post<EmenuAdmin & { replaced: EmenuReplaceResult }>('/api/admin/emenu/replace');
-      apply(next);
-      setReplacing(false);
-      const r = next.replaced;
-      toast({
-        tone: 'success',
-        title: `电子菜单已按价目表覆盖：零点菜品 ${r.dishes} 道`,
-        body: [
-          `新建 ${r.created} 道、改了 ${r.updated} 道，表外的餐厅菜撤下 ${r.retired} 道；${r.pages} 页「三菜 · 等宽」。`,
-          r.pendingPrice ? `另有 ${r.pendingPrice} 道待定价（表里没有售价），补价、切换生效后再点一次。` : '',
-          r.notBuilt.length ? `${r.notBuilt.length} 道还没建成菜品（${r.notBuilt.slice(0, 3).join('、')}${r.notBuilt.length > 3 ? '……' : ''}），原因看价目表页。` : '',
-        ]
-          .filter(Boolean)
-          .join(''),
-      });
-    } catch (e) {
-      // 覆盖不带操作编号：再点一次结果一样（照表原地改，不会多建），没收到结果就让他再点
-      toast(e instanceof UncertainError ? { tone: 'info', title: '没收到覆盖的结果', body: '可能已经覆盖好了。再点一次「覆盖」，结果一样，不会多建菜。' } : { tone: 'error', title: errorMessage(e) });
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center gap-2.5">
-        <span className="relative">
-          <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-ink-4" />
-          <Input fullWidth={false} className="h-10 w-[220px] pl-9" placeholder="搜菜名、英文名" value={keyword} onChange={(e) => setKeyword(e.target.value)} aria-label="搜索菜品" />
-        </span>
-        <Segmented
-          ariaLabel="筛选菜品"
-          size="sm"
-          value={filter}
-          onChange={setFilter}
-          options={[
-            { value: 'all', label: '全部' },
-            { value: 'unplaced', label: '还没排进菜单' },
-            { value: 'off', label: '停用或点不了' },
-            ...(data.rules.langSwitch ? [{ value: 'noen' as const, label: `缺英文（${noEn}）` }] : []),
-          ]}
-        />
-        <span className="flex-1" />
-        <Button variant="secondary" icon={<Languages className="size-4" />} onClick={() => setSheet(true)} data-testid="emenu-admin-english">
-          英文对照表
-        </Button>
-        <Button variant="secondary" icon={<Wand2 className="size-4" />} onClick={() => setDrafting(true)} data-testid="emenu-admin-draft">
-          从价目表生成初稿
-        </Button>
-        <Button variant="secondary" icon={<Wand2 className="size-4" />} onClick={() => setReplacing(true)} data-testid="emenu-admin-replace">
-          按价目表覆盖
-        </Button>
-        <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setEditing('new')} data-testid="emenu-admin-dish-new">
-          添加菜品
-        </Button>
-      </div>
-      <p className="text-[12.5px] text-ink-3">
-        菜品的价格、能不能点都跟着价目表与厨房：价目项目要挂了出品档口（后台「餐饮」）才进得了电子菜单。还有 {free.length} 个挂了档口的价目项目没放进任何菜品。
-        {data.rules.langSwitch && noEn > 0 && (
-          <>
-            {' '}
-            排进菜单的菜里有 <b className="num text-clay">{noEn}</b> 道还缺英文名或英文介绍——外宾切到 EN 时这些地方显示中文；可以一道道补，也可以用「英文对照表」一次补完。
-          </>
-        )}
-      </p>
-      <Card className="divide-y divide-line/70" data-testid="emenu-admin-dishes">
-        {list.length === 0 && <p className="px-4 py-8 text-center text-[14px] text-ink-3">{data.dishes.length === 0 ? '还没有菜品。点「添加菜品」，或「从价目表生成初稿」。' : '没有符合的菜品。'}</p>}
-        {list.map((d) => {
-          const url = emenuImageUrl(d.imageId);
-          const orderable = d.specs.some((s) => s.orderable);
-          return (
-            <div key={d.id} className="flex items-center gap-2 py-3 pr-3 pl-4 hover:bg-paper-2/60">
-              <button type="button" className="flex min-w-0 flex-1 items-center gap-3 text-left" onClick={() => setEditing(d)} data-testid={`emenu-admin-dish-${d.name}`}>
-                <span className="flex h-[54px] w-[72px] shrink-0 items-center justify-center overflow-hidden rounded-md border border-line bg-paper-2 text-[12px] text-ink-4">
-                  {url ? <img src={url} alt="" loading="lazy" className="size-full object-cover" /> : '无图'}
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="flex flex-wrap items-center gap-1.5 text-[14.5px] font-bold">
-                    {d.name}
-                    {d.tagline && <span className="text-[12.5px] font-semibold text-ink-3">{d.tagline}</span>}
-                    {!d.active && <Badge tone="clay">已停用</Badge>}
-                    {d.active && !orderable && <Badge tone="ember">现在点不了</Badge>}
-                    {d.active && d.usedIn.length === 0 && <Badge tone="yuzu">还没排进菜单</Badge>}
-                    {data.rules.langSwitch && missingEn(d) && <Badge tone="lake">缺英文</Badge>}
-                  </span>
-                  <span className="block truncate text-[12.5px] text-ink-3">
-                    {d.nameEn || '（没有英文名）'}
-                    {d.usedIn.length > 0 && ` · 在：${d.usedIn.join('、')}`}
-                  </span>
-                </span>
-                <span className="num shrink-0 text-right text-[13.5px] font-semibold text-ink-2">
-                  {d.specs.map((s) => (
-                    <span key={s.itemId} className={cn('block', !s.orderable && 'text-ink-4 line-through')}>
-                      {s.label ? `${s.label} ` : ''}
-                      {formatYuan(s.price)}
-                      <span className="text-[12px] font-normal text-ink-3">/{d.unit}</span>
-                    </span>
-                  ))}
-                </span>
-              </button>
-              {/* 价格后面的「删除」（店主 2026-12-11）；只是不想让客人点到，用菜品弹窗里的「停用」 */}
-              <Button
-                size="sm"
-                variant="ghost"
-                className="shrink-0 text-ink-3 hover:text-clay"
-                icon={<Trash2 className="size-3.5" />}
-                onClick={() => setRemoving(d)}
-                aria-label={`删除菜品 ${d.name}`}
-                data-testid={`emenu-admin-dish-delete-${d.name}`}
-              >
-                删除
-              </Button>
-            </div>
-          );
-        })}
-      </Card>
-
-      <DishDialog target={editing} data={data} onClose={() => setEditing(null)} apply={apply} />
-      <DishDeleteDialog target={removing} data={data} onClose={() => setRemoving(null)} apply={apply} />
-      <EnglishSheetDialog open={sheet} data={data} onClose={() => setSheet(false)} apply={apply} />
-
-      <Dialog
-        open={drafting}
-        onClose={() => setDrafting(false)}
-        title="从价目表生成初稿"
-        footer={
-          <>
-            <Button variant="secondary" onClick={() => setDrafting(false)}>
-              取消
-            </Button>
-            <Button variant="primary" loading={busy} onClick={generate} data-testid="emenu-admin-draft-go">
-              生成
-            </Button>
-          </>
-        }
-      >
-        <div className="space-y-2 text-[14px] text-ink-2">
-          <p>
-            把价目表里挂了出品档口、还没放进电子菜单的 <b className="num">{free.length}</b> 个项目各建成一道菜，按价目表的类别放进同名的分类，用「文字陈列」的版面每页 10 道排在后面。
-          </p>
-          <p>已经排好的页与菜品不动；生成后再补图片、英文名与介绍，换成带图的版面。可以重复点，只补新的。</p>
-        </div>
-      </Dialog>
-
-      <Dialog
-        open={replacing}
-        onClose={() => setReplacing(false)}
-        title={
-          <span className="inline-flex items-center gap-2">
-            按价目表覆盖电子菜单
-            <PendingBadge title="怎么覆盖是先按默认做的，待店主确认（PENDING_DECISIONS.md BM7）" />
-          </span>
-        }
-        footer={
-          <>
-            <Button variant="secondary" onClick={() => setReplacing(false)}>
-              取消
-            </Button>
-            <Button variant="primary" loading={busy} onClick={replace} data-testid="emenu-admin-replace-go">
-              覆盖
-            </Button>
-          </>
-        }
-      >
-        <div className="space-y-2 text-[14px] text-ink-2">
-          <p>
-            用生效中的价目表里的<b>零点菜品</b>覆盖电子菜单：表里每道菜在电子菜单里对应一道，<b>中文名、英文名、图片照表</b>
-            （表里没有图或英文的就空着），按「餐段·分类」分类（早餐、午餐、晚餐的只在那一餐显示），每页 3 道、每道带图。
-          </p>
-          <p>表外的餐厅菜停用并撤出菜单页；酒水、饮料、茶、咖啡与水吧、果吧的菜不动。表里待定价的（没写售价）进不了电子菜单，补价后再点一次。</p>
-          <p className="text-[12.5px] text-ink-3">先在「价目与套餐 → 全品类价目表」把品牌部的表导入、勾「覆盖餐厅原有的菜」并切换生效，再点这里。可以重复点，结果一样。</p>
-        </div>
-      </Dialog>
-    </div>
-  );
-}
-
-/**
- * 英文对照表（8.0.13）：把所有菜导出成一张 CSV，在表格软件里填好英文各列再导入。
- * 导入只更新英文、只认填了的格子（空着的不动原来的）；编号对不上的跳过并列出来；同样的内容再导一次什么都不改。
- */
-function EnglishSheetDialog({ open, data, onClose, apply }: { open: boolean; data: EmenuAdmin; onClose: () => void; apply: Apply }) {
-  const toast = useToast();
-  const input = useRef<HTMLInputElement>(null);
-  const [picked, setPicked] = useState<({ name: string } & EmenuEnglishParsed) | null>(null);
-  const [result, setResult] = useState<EmenuEnglishResult | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [wasOpen, setWasOpen] = useState(false);
-  if (open !== wasOpen) {
-    setWasOpen(open);
-    setPicked(null);
-    setResult(null);
-    setError(null);
-  }
-  const known = new Set(data.dishes.map((d) => d.id));
-  const unknown = picked ? picked.rows.filter((r) => !known.has(r.id)).map((r) => r.id) : [];
-
-  const read = async (file: File | undefined) => {
-    if (!file) return;
-    setError(null);
-    setResult(null);
-    if (file.size > 3_000_000) return setError('文件太大了（超过 3 MB），请确认选的是导出的英文对照表');
-    try {
-      const text = await file.text();
-      // 对照各道菜现在的英文来读（取一次最新的）：没改过的格子不导入；格子开头的单引号是防公式加的还是填的人自己写的，也按现在的值判断
-      const fresh = await api.get<EmenuAdmin>('/api/admin/emenu');
-      apply(fresh);
-      const parsed = parseEmenuEnglishCsv(
-        text,
-        new Map(fresh.dishes.map((d) => [d.id, { nameEn: d.nameEn, taglineEn: d.taglineEn, descriptionEn: d.descriptionEn, attrsEn: d.attrsEn, unitEn: d.unitEn }])),
-      );
-      setPicked({ name: file.name, ...parsed });
-    } catch (e) {
-      setError(e instanceof ApiError ? errorMessage(e) : '读不了这个文件，请确认是 CSV（表格软件里「另存为 CSV UTF-8」）');
-    } finally {
-      if (input.current) input.current.value = '';
-    }
-  };
-  const run = async () => {
-    if (!picked || picked.rows.length === 0) return;
-    setBusy(true);
-    setError(null);
-    try {
-      const next = await api.post<EmenuAdmin & { english: EmenuEnglishResult }>('/api/admin/emenu/english', { rows: picked.rows });
-      apply(next);
-      setResult(next.english);
-      setPicked(null);
-      toast(next.english.updated ? { tone: 'success', title: `更新了 ${next.english.updated} 道菜的英文`, body: '平板上 15 秒内跟上。' } : { tone: 'info', title: '英文与现在的一样，没有改动' });
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <Dialog
-      open={open}
-      onClose={onClose}
-      width="max-w-2xl"
-      title="英文对照表"
-      description="一次补完很多道菜的英文：导出 → 在表格软件里填英文各列 → 导入。"
-      footer={
-        <>
-          <Button variant="secondary" onClick={onClose}>
-            关闭
-          </Button>
-          {picked && picked.rows.length > 0 && (
-            <Button variant="primary" loading={busy} onClick={run} data-testid="emenu-admin-english-apply">
-              导入这 {picked.rows.length} 行
-            </Button>
-          )}
-        </>
-      }
-    >
-      <div className="space-y-4 text-[14px] text-ink-2" data-testid="emenu-admin-english-dialog">
-        <ol className="list-decimal space-y-1.5 pl-5">
-          <li>
-            导出：每道菜一行，带编号、中文各列（给翻译的人看）与英文各列。
-            <Button
-              className="ml-2"
-              size="sm"
-              variant="secondary"
-              icon={<Download className="size-3.5" />}
-              onClick={() => downloadUrl('/api/admin/emenu/english.csv')}
-              data-testid="emenu-admin-english-export"
-            >
-              导出 CSV（{data.dishes.length} 道）
-            </Button>
-          </li>
-          <li>
-            填「英文名」「小字的英文」「英文介绍」「属性行的英文」「单位的英文」这几列。属性行有几条时用竖线隔开（<span className="num">Origin: France | Vintage: NV</span>
-            ）。编号那一列不要改；不想动的格子空着。
-          </li>
-          <li>
-            存成 CSV 再导入：
-            <Button className="ml-2" size="sm" variant="secondary" icon={<Upload className="size-3.5" />} onClick={() => input.current?.click()}>
-              选文件
-            </Button>
-            <input ref={input} type="file" accept=".csv,text/csv" className="hidden" onChange={(e) => void read(e.target.files?.[0])} data-testid="emenu-admin-english-file" />
-          </li>
-        </ol>
-        <p className="text-[12.5px] leading-relaxed text-ink-3">
-          导入只更新英文、只认填了字的格子——空着的格子不会把原来的英文清掉（要清掉某一项请打开那道菜改）。同一份文件再导一次不会有变化。以 <span className="num">= + @ -</span>{' '}
-          开头的英文，导出时前面带一个单引号（免得表格软件当成公式），导入时自动去掉，不用管它；自己新填的内容照填的保存。
-        </p>
-        {picked && (
-          <Notice tone={picked.rows.length ? 'info' : 'warning'} title={`${picked.name}：读到 ${picked.rows.length} 行要导入的英文`} data-testid="emenu-admin-english-preview">
-            {picked.unchanged > 0 && <p>另有 {picked.unchanged} 行与现在的一样，不用导入。</p>}
-            {unknown.length > 0 && (
-              <p>
-                其中 {unknown.length} 行的编号对不上现在的菜品，会跳过：{unknown.slice(0, 10).join('、')}
-                {unknown.length > 10 ? ' 等' : ''}
-              </p>
-            )}
-            {picked.problems.length > 0 && (
-              <ul className="mt-1 list-disc space-y-0.5 pl-5">
-                {picked.problems.slice(0, 8).map((p) => (
-                  <li key={p}>{p}</li>
-                ))}
-                {picked.problems.length > 8 && <li>……还有 {picked.problems.length - 8} 处</li>}
-              </ul>
-            )}
-            {picked.problems.length > 0 && picked.rows.length > 0 && <p className="mt-1">有问题的行不导入，其余的照常导入。</p>}
-            {picked.guarded.length > 0 && (
-              // 原来带着防公式单引号的格子改过以后，开头的单引号分不出是系统的还是想留着的：按系统的去掉，导入前说清楚会存成什么。
-              // 每一格都列出来（多了在框里滚），不只列前几格——没列出来的那几格操作的人没法知道会存成什么（Codex 2026-11-13 复验）
-              <div className="mt-2" data-testid="emenu-admin-english-guarded">
-                <p>这 {picked.guarded.length} 格开头的单引号按「防公式加的」去掉了，会保存成下面的样子；单引号本身要留着的，请不要导这一格，打开那道菜直接改：</p>
-                <ul className="scroll-thin mt-1 max-h-44 list-disc space-y-0.5 overflow-y-auto pl-5" data-testid="emenu-admin-english-guarded-list">
-                  {picked.guarded.map((g) => (
-                    <li key={`${g.line}-${g.column}`}>
-                      第 {g.line} 行「{g.column}」→ <span className="num font-semibold text-ink">{g.value}</span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-          </Notice>
-        )}
-        {result && (
-          <Notice tone="success" title={`更新了 ${result.updated} 道菜`} data-testid="emenu-admin-english-result">
-            {result.unchanged > 0 && <p>{result.unchanged} 道与现在的一样，没有动。</p>}
-            {result.missing.length > 0 && (
-              <p>
-                {result.missing.length} 个编号对不上，跳过了：{result.missing.slice(0, 10).join('、')}
-                {result.missing.length > 10 ? ' 等' : ''}
-              </p>
-            )}
-          </Notice>
-        )}
-        {error && <Notice tone="error" title={error} data-testid="emenu-admin-english-error" />}
-      </div>
-    </Dialog>
-  );
-}
-
-interface SpecDraft {
-  itemId: number | null;
-  label: string;
-  labelEn: string;
-}
-
-function DishDialog({ target, data, onClose, apply }: { target: EmenuDishAdmin | 'new' | null; data: EmenuAdmin; onClose: () => void; apply: Apply }) {
-  const toast = useToast();
-  const existing = target && target !== 'new' ? target : null;
-  const [name, setName] = useState('');
-  const [nameEn, setNameEn] = useState('');
-  const [tagline, setTagline] = useState('');
-  const [description, setDescription] = useState('');
-  const [attrs, setAttrs] = useState('');
-  const [unit, setUnit] = useState('份');
-  const [imageId, setImageId] = useState<number | null>(null);
-  const [detailImageId, setDetailImageId] = useState<number | null>(null);
-  const [taglineEn, setTaglineEn] = useState('');
-  const [descriptionEn, setDescriptionEn] = useState('');
-  const [attrsEn, setAttrsEn] = useState('');
-  const [unitEn, setUnitEn] = useState('');
-  const [specs, setSpecs] = useState<SpecDraft[]>([{ itemId: null, label: '', labelEn: '' }]);
-  const [active, setActive] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [last, setLast] = useState<typeof target>(null);
-  if (target !== last) {
-    setLast(target);
-    setName(existing?.name ?? '');
-    setNameEn(existing?.nameEn ?? '');
-    setTagline(existing?.tagline ?? '');
-    setDescription(existing?.description ?? '');
-    setAttrs(existing?.attrs.join('\n') ?? '');
-    setUnit(existing?.unit ?? '份');
-    setImageId(existing?.imageId ?? null);
-    setDetailImageId(existing?.detailImageId ?? null);
-    setTaglineEn(existing?.taglineEn ?? '');
-    setDescriptionEn(existing?.descriptionEn ?? '');
-    setAttrsEn(existing?.attrsEn.join('\n') ?? '');
-    setUnitEn(existing?.unitEn ?? '');
-    setSpecs(existing?.specs.length ? existing.specs.map((s) => ({ itemId: s.itemId, label: s.label, labelEn: s.labelEn })) : [{ itemId: null, label: '', labelEn: '' }]);
-    setActive(existing?.active ?? true);
-    setError(null);
-  }
-
-  // 能选的价目项目：还没放进别的菜品的，加上这道菜自己的
-  const options = data.items.filter((i) => i.dishId === null || i.dishId === existing?.id);
-  const gone = (existing?.specs ?? []).filter((s) => !options.some((o) => o.id === s.itemId));
-  const setSpec = (i: number, patch: Partial<SpecDraft>) => setSpecs(specs.map((s, k) => (k === i ? { ...s, ...patch } : s)));
-
-  const save = async () => {
-    const picked = specs.filter((s) => s.itemId !== null);
-    if (picked.length === 0) return setError('请至少选一个价目项目（价格、能不能点都跟着它）');
-    const lines = attrs
-      .split('\n')
-      .map((l) => l.trim())
-      .filter(Boolean);
-    if (lines.length > 3) return setError('属性行最多 3 行');
-    const linesEn = attrsEn
-      .split('\n')
-      .map((l) => l.trim())
-      .filter(Boolean);
-    if (linesEn.length > 3) return setError('属性行的英文最多 3 行');
-    setBusy(true);
-    setError(null);
-    try {
-      const body = {
-        name,
-        nameEn,
-        tagline,
-        description,
-        attrs: lines,
-        unit,
-        taglineEn,
-        descriptionEn,
-        attrsEn: linesEn,
-        unitEn,
-        imageId,
-        detailImageId,
-        specs: picked.map((s) => ({ itemId: s.itemId, label: s.label, labelEn: s.labelEn })),
-      };
-      const next = existing
-        ? await api.put<EmenuAdmin>(`/api/admin/emenu/dishes/${existing.id}`, { ...body, active, version: existing.version })
-        : await api.post<EmenuAdmin>('/api/admin/emenu/dishes', body);
-      apply(next);
-      toast({ tone: 'success', title: existing ? '菜品已保存' : `已添加「${name.trim()}」`, body: existing ? '平板上 15 秒内跟上。' : '到「分类与版面」里把它排进某一页。' });
-      onClose();
-    } catch (err) {
-      setError(errorMessage(err));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <Dialog
-      open={!!target}
-      onClose={onClose}
-      width="max-w-3xl"
-      title={existing ? '修改菜品' : '添加菜品'}
-      description={existing?.usedIn.length ? `排在：${existing.usedIn.join('、')}` : '平板上展示用的名称、图片与介绍；价格读价目表。'}
-      footer={
-        <>
-          <Button variant="secondary" onClick={onClose}>
-            取消
-          </Button>
-          <Button variant="primary" loading={busy} onClick={save} data-testid="emenu-admin-dish-save">
-            保存
-          </Button>
-        </>
-      }
-    >
-      <div className="grid gap-4">
-        <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="菜名" htmlFor="ed-name" hint="最多 32 个字">
-            <Input id="ed-name" value={name} maxLength={32} onChange={(e) => setName(e.target.value)} data-autofocus />
-          </Field>
-          <Field label="英文名" htmlFor="ed-en">
-            <Input id="ed-en" value={nameEn} maxLength={80} onChange={(e) => setNameEn(e.target.value)} />
-          </Field>
-          <Field label="名称后的小字" htmlFor="ed-tag" hint="如「2只」「煎档」；可不填">
-            <Input id="ed-tag" value={tagline} maxLength={40} onChange={(e) => setTagline(e.target.value)} />
-          </Field>
-          <Field label="单位" htmlFor="ed-unit" hint="价格后面的「/份」">
-            <Input id="ed-unit" value={unit} maxLength={4} onChange={(e) => setUnit(e.target.value)} />
-          </Field>
-        </div>
-        <Field label="介绍" htmlFor="ed-desc" hint={`菜品详情与单菜版面上显示；最多 200 个字（现在 ${description.length}）`}>
-          <Textarea id="ed-desc" value={description} maxLength={200} rows={3} onChange={(e) => setDescription(e.target.value)} />
-        </Field>
-        <Field label="属性行" htmlFor="ed-attrs" hint="「文字陈列」版面上英文名下面的小字，如「产地：法国」；一行一条，最多 3 行，每行 24 个字">
-          <Textarea id="ed-attrs" value={attrs} rows={2} className="min-h-14" onChange={(e) => setAttrs(e.target.value)} />
-        </Field>
-        <div className="rounded-lg border border-line bg-paper-2/50 p-3.5" data-testid="emenu-admin-dish-en">
-          <p className="text-[13.5px] font-bold">英文（外宾在平板上切到 EN 时显示）</p>
-          <p className="mb-3 text-[12.5px] text-ink-3">没填的地方平板上仍显示中文。英文名在上面；单位、规格常见的写法系统自带（灰字是自带的），要换才填。</p>
-          <div className="grid gap-3">
-            <Field label="英文介绍" htmlFor="ed-desc-en" hint={`最多 400 个字符（现在 ${descriptionEn.length}）`}>
-              <Textarea id="ed-desc-en" value={descriptionEn} maxLength={400} rows={3} onChange={(e) => setDescriptionEn(e.target.value)} />
-            </Field>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <Field label="名称后小字的英文" htmlFor="ed-tag-en" hint="如「2 pcs」「Pan-fried」；可不填">
-                <Input id="ed-tag-en" value={taglineEn} maxLength={80} onChange={(e) => setTaglineEn(e.target.value)} />
-              </Field>
-              <Field label="单位的英文" htmlFor="ed-unit-en" hint="价格后面的「/portion」">
-                <Input id="ed-unit-en" value={unitEn} maxLength={12} placeholder={EMENU_UNIT_EN[unit.trim()] ?? ''} onChange={(e) => setUnitEn(e.target.value)} />
-              </Field>
-            </div>
-            <Field label="属性行的英文" htmlFor="ed-attrs-en" hint="与上面的属性行一行对一行，如「Origin: France」；每行最多 48 个字符">
-              <Textarea id="ed-attrs-en" value={attrsEn} rows={2} className="min-h-14" onChange={(e) => setAttrsEn(e.target.value)} />
-            </Field>
-          </div>
-        </div>
-        <div className="grid gap-3 sm:grid-cols-2">
-          <ImageSlot label="餐品展示图" hint="各版面的大图、菜品详情的主图" imageId={imageId} onChange={setImageId} testId="emenu-admin-dish-image" />
-          <ImageSlot label="特写图" hint="封面页、「单菜」版面的小图；没传的用展示图" imageId={detailImageId} onChange={setDetailImageId} testId="emenu-admin-dish-detail" />
-        </div>
-        <Field label="规格与价目项目" hint="只有一个规格时规格名不用写；有大份、小份时各选一个价目项目、写上规格名（后面一格是规格的英文，灰字是系统自带的写法）。一个价目项目只能放进一道菜。">
-          <div className="space-y-2">
-            {specs.map((s, i) => (
-              <div key={i} className="flex items-center gap-2">
-                <Select
-                  aria-label={`规格 ${i + 1} 的价目项目`}
-                  value={s.itemId ?? ''}
-                  onChange={(e) => setSpec(i, { itemId: Number(e.target.value) || null })}
-                  data-testid={`emenu-admin-spec-item-${i}`}
-                >
-                  <option value="">请选择价目项目</option>
-                  {gone
-                    .filter((g) => g.itemId === s.itemId)
-                    .map((g) => (
-                      <option key={g.itemId} value={g.itemId}>
-                        {g.itemName} · {formatYuan(g.price)}（现在点不了：价目项目停用或没挂出品档口）
-                      </option>
-                    ))}
-                  {options.map((o) => (
-                    <option key={o.id} value={o.id}>
-                      {o.name} · {formatYuan(o.price)} · {o.category || '未分类'} · {o.stationName}
-                    </option>
-                  ))}
-                </Select>
-                <Input
-                  fullWidth={false}
-                  className="h-10 w-[110px]"
-                  placeholder="规格名"
-                  aria-label={`规格 ${i + 1} 的名称`}
-                  value={s.label}
-                  maxLength={8}
-                  onChange={(e) => setSpec(i, { label: e.target.value })}
-                  data-testid={`emenu-admin-spec-label-${i}`}
-                />
-                <Input
-                  fullWidth={false}
-                  className="h-10 w-[120px]"
-                  placeholder={EMENU_SPEC_EN[s.label.trim()] ?? '规格的英文'}
-                  aria-label={`规格 ${i + 1} 的英文`}
-                  value={s.labelEn}
-                  maxLength={16}
-                  onChange={(e) => setSpec(i, { labelEn: e.target.value })}
-                  data-testid={`emenu-admin-spec-en-${i}`}
-                />
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  icon={<Trash2 className="size-3.5" />}
-                  disabled={specs.length === 1}
-                  onClick={() => setSpecs(specs.filter((_, k) => k !== i))}
-                  aria-label={`去掉规格 ${i + 1}`}
-                />
-              </div>
-            ))}
-            <Button
-              size="sm"
-              variant="ghost"
-              icon={<Plus className="size-3.5" />}
-              disabled={specs.length >= 6}
-              onClick={() => setSpecs([...specs, { itemId: null, label: '', labelEn: '' }])}
-              data-testid="emenu-admin-spec-add"
-            >
-              加一个规格
-            </Button>
-          </div>
-        </Field>
-        {existing && (
-          <Field label="状态" hint="停用后平板上这道菜标「已下架」、点不了；排好的位置留着">
-            <Segmented
-              ariaLabel="菜品状态"
-              value={active ? 'on' : 'off'}
-              onChange={(v) => setActive(v === 'on')}
-              options={[
-                { value: 'on', label: '上架' },
-                { value: 'off', label: '停用' },
-              ]}
-            />
-          </Field>
-        )}
-        {error && <Notice tone="error" title={error} data-testid="emenu-admin-dish-error" />}
-      </div>
-    </Dialog>
   );
 }
 

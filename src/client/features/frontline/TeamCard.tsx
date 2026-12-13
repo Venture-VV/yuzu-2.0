@@ -3,7 +3,7 @@
 
 import { useQuery } from '@tanstack/react-query';
 import { Users } from 'lucide-react';
-import { discountRateText, GROUP_PAY_MODE_LABELS, quotaText, teamPayText, type TeamSplit, type VisitTeamCard } from '@shared/group-reception';
+import { discountRateText, GROUP_PAY_MODE_LABELS, packageListCents, quotaText, teamPayText, type TeamSplit, type VisitTeamCard } from '@shared/group-reception';
 import { formatYuan } from '@shared/money';
 import { Money } from '../../components/Money';
 import { api } from '../../lib/api';
@@ -25,6 +25,8 @@ export function TeamCard({ visitId, className }: { visitId: number | null; class
   const q = useVisitTeam(visitId);
   const t = q.data?.team;
   if (!t) return null;
+  // 店主 2026-12-13：成交价是含服务费的一口价，清单套餐的门市价也含服务费（清单合计 + 服务费）才能比
+  const list = t.perPersonPriceCents === null ? null : t.quota ? packageListCents(t.perPersonPriceCents, t.serviceFeeBp) : t.perPersonPriceCents;
   return (
     <div className={cn('rounded-[10px] border border-lake/30 bg-lake/5 px-3 py-2 text-[12.5px] text-ink-2', className)} data-testid="team-card">
       <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-semibold text-ink">
@@ -37,10 +39,10 @@ export function TeamCard({ visitId, className }: { visitId: number | null; class
       <p className="mt-0.5" data-testid="team-card-package">
         套餐：{t.packageName ?? '没选套餐'}
         {/* 店主 2026-12-11（TD2/TD3）：预订上记了成交价的写成交价，收银对照 */}
-        {t.dealPriceCents != null && t.perPersonPriceCents !== null ? (
+        {t.dealPriceCents != null && list !== null ? (
           <span data-testid="team-card-deal">
             （成交价每人 {formatYuan(t.dealPriceCents)}
-            {t.dealPriceCents < t.perPersonPriceCents && ` · 门市价 ${formatYuan(t.perPersonPriceCents)} · ${discountRateText(t.dealPriceCents, t.perPersonPriceCents)}`}
+            {t.dealPriceCents < list && ` · 门市价 ${formatYuan(list)} · ${discountRateText(t.dealPriceCents, list)}`}
             {t.minCount != null && ` · 保底 ${t.minCount} 人`}）
           </span>
         ) : (
