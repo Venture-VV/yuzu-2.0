@@ -71,8 +71,12 @@ describe('只改图文（LS3）', () => {
     expect(name.status).toBe(403);
     expect(name.body.error.message).toContain('平板上的菜名');
     expect((await media(designer, fish, { ...mediaOf(d), unit: '条' })).status).toBe(403);
-    // 上下架照旧不行
+    // 上下架、改价、改名（菜品编辑）、删除照旧不行：直接调接口也拒绝
     expect((await api(ctx.app, designer, 'POST', `/api/dining/dishes/${fish}/active`, { clientKey: randomUUID(), active: false, rev: d.rev })).status).toBe(403);
+    const price = { clientKey: randomUUID(), prices: [{ tier: 'standard', price: 100 }], expected: d.prices, rev: d.rev, reason: '设计师试改价' };
+    expect((await api(ctx.app, designer, 'POST', `/api/dining/dishes/${fish}/price`, price)).status).toBe(403);
+    expect((await api(ctx.app, designer, 'PUT', `/api/dining/dishes/${fish}`, { clientKey: randomUUID(), rev: d.rev, name: '改个名' })).status).toBe(403);
+    expect((await api(ctx.app, designer, 'POST', `/api/dining/dishes/${fish}/delete`, { clientKey: randomUUID(), rev: d.rev })).status).toBe(403);
     // 店主（有菜品维护权限）都能改
     const all = await media(ctx.owner, fish, { ...mediaOf(d), menuName: '招牌鲈鱼', unit: '条' });
     expect(all.status, JSON.stringify(all.body)).toBe(200);
