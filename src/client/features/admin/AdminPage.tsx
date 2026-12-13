@@ -25,6 +25,7 @@ const DictionariesSection = lazyPage(() => import('./DictionariesSection').then(
 const IntegrationsSection = lazyPage(() => import('./IntegrationsSection').then((m) => m.IntegrationsSection));
 const DiningSection = lazyPage(() => import('./DiningSection').then((m) => m.DiningSection));
 // 电子菜单（8.0.10，docs/EMENU.md）：餐桌平板上的菜单在这里排
+const PrintDesignSection = lazyPage(() => import('../print-design/PrintDesignSection').then((m) => m.PrintDesignSection));
 const EmenuAdminSection = lazyPage(() => import('../emenu/EmenuAdminSection').then((m) => m.EmenuAdminSection));
 const StudioSection = lazyPage(() => import('../studio/StudioSection').then((m) => m.StudioSection));
 // 微信小程序（小程序线）
@@ -89,6 +90,7 @@ export const adminRoutes: RouteObject[] = [
   { path: 'technicians/:tab?', element: <TechniciansSection /> },
   { path: 'dining/:tab?', element: <DiningSection /> },
   { path: 'emenu/:tab?', element: <EmenuAdminSection /> },
+  { path: 'print-design/:tab?', element: <PrintDesignSection /> },
   { path: 'design', element: <DesignHome /> },
   { path: 'design/library/:tab?', element: <LibrarySection /> },
   { path: 'studio', element: <StudioSection /> },

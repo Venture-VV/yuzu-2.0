@@ -902,12 +902,14 @@ export interface DiningGroupSummary {
 
 /** 杯贴（8.2.30，CM-21）：一单的饮品一杯一张 */
 export interface CupLabels {
+  prints?: Partial<Record<'compact' | 'portrait', import('./print-design').PrintLayout>>;
   orderNo: string;
   /** 8.2.19 水吧的取餐号；没有为 null */
   pickupNo: number | null;
   /** 「手牌 A012」「桌 A1」 */
   where: string;
+  deliverRoom?: string;
   createdAt: string;
   total: number;
-  labels: { name: string; note: string; seq: number }[];
+  labels: { name: string; note: string; seq: number; drinkUrl?: string }[];
 }

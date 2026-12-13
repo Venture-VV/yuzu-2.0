@@ -1,6 +1,8 @@
 // 本机打印的测试页（店主 2026-12-10，docs/HARDWARE.md 第 11 节）：装好驱动、设好纸张以后，不用先开一张单子就能试打。
 // 测试小票按 80mm 小票排（爱普生 TM-T83III 这类前台热敏机）；测试标签按这台电脑设的标签纸排两张（得力 GE231 这类标签机），
 // 标签四边画一圈细框：框印全了、第二张从第二张标签的开头起，说明纸张尺寸与标签机的间隙定位都对。
+import { touchillCup, supportsTouchillPaper } from '@shared/touchill-print';
+import { TouchillLabel } from './TouchillLabel';
 import { INSTANCE_LABELS } from '@shared/instance';
 import { labelPaperText, labelTextScale } from '@shared/label-paper';
 import { useSession } from '../../lib/session';
@@ -34,7 +36,7 @@ export function TestReceiptPrintPage() {
 
 export function TestLabelPrintPage() {
   const session = useSession();
-  const { labelPaper } = useLocalPrint();
+  const { labelPaper, touchill } = useLocalPrint();
   const now = stamp(new Date().toISOString(), session.timezone);
   if (!labelPaper) {
     // 没设标签纸：照杯贴原来的样子，按 80mm 小票的宽度排一张
@@ -45,6 +47,28 @@ export function TestLabelPrintPage() {
           <p className="mt-1 text-[14px] font-bold">{session.storeName}</p>
           <p className="mt-1 text-[11px]">这台电脑还没设标签纸：按 80mm 小票的宽度排 · {now}</p>
         </div>
+      </PrintFrame>
+    );
+  }
+  if (touchill && supportsTouchillPaper(labelPaper)) {
+    const data = {
+      orderNo: 'TEST-0001',
+      where: '手牌 B505',
+      pickupNo: 1,
+      createdAt: new Date().toISOString(),
+      total: 2,
+      labels: [
+        { name: '老椰清补凉', note: '测试勿做', seq: 1 },
+        { name: '冰美式', note: '测试勿做', seq: 2 },
+      ],
+    };
+    return (
+      <PrintFrame title="测试标签" ready error={null} paper={labelPaper}>
+        {data.labels.map((item) => (
+          <LabelBox key={item.seq} paper={labelPaper} bleed testId="print-test-label">
+            <TouchillLabel layout={touchillCup(data, item, labelPaper, session.timezone)!} />
+          </LabelBox>
+        ))}
       </PrintFrame>
     );
   }

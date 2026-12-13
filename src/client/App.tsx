@@ -109,6 +109,7 @@ const TestLabelPrintPage = lazyPage(() => import('./features/print/TestPrintPage
 // ERP 工作区
 // 供应商在线对账确认（8.0.7 2.6）：供应商打开链接，不用登录
 const ReconPublicPage = lazyPage(() => import('./features/payables/ReconPublicPage').then((m) => m.ReconPublicPage));
+const DrinkPublicPage = lazyPage(() => import('./features/print-design/DrinkPublicPage').then((m) => m.DrinkPublicPage));
 const InvoiceQrPublicPage = lazyPage(() => import('./features/sales-invoices/InvoiceQrPublicPage').then((m) => m.InvoiceQrPublicPage));
 const SupplierPublicPage = lazyPage(() => import('./features/purchasing/SupplierPublicPage').then((m) => m.SupplierPublicPage));
 // 8.2.19：客人扫水吧小票二维码看取餐进度（不登录）
@@ -428,6 +429,7 @@ const router = createBrowserRouter([
   { path: '/network', element: <NetworkPage /> },
   { path: '/r/:token', element: <ReconPublicPage /> },
   // 8.3.35 I20：结账单上的开票码（客人扫码，不用登录）
+  { path: '/d/:code', element: <DrinkPublicPage /> },
   { path: '/p/invoice/:token', element: <InvoiceQrPublicPage /> },
   // 8.0.21 供应商门户：报价、订单确认、发货预告（不用登录）
   { path: '/s/:token', element: <SupplierPublicPage /> },

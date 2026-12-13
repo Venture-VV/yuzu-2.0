@@ -58,6 +58,7 @@ export const ADMIN_SECTIONS = {
   dining: { path: '/admin/dining', label: '餐饮', perms: ['settings.manage', 'catalog.manage', 'dining.settings', 'dish.restaurant', 'dish.water', 'dish.fruit', 'dish.price'] },
   // 电子菜单（8.0.10，docs/EMENU.md）：餐桌平板上的菜单——分类与版面、菜品图文、平板点餐的设置；默认店主、店总
   emenu: { path: '/admin/emenu', label: '电子菜单', perms: ['emenu.manage'] },
+  printDesign: { path: '/admin/print-design', label: '标签与票据', perms: ['emenu.manage', 'settings.manage'] },
   // Design 首页（店主 2026-11-24，docs/BOARDS.md 第 3 节）：Design 板块的入口；有其中任一分区权限的进得去
   design: { path: '/admin/design', label: 'Design 首页', perms: ['studio.edit', 'settings.manage', 'catalog.manage', 'emenu.manage'] },
   // 素材库（docs/BOARDS.md 第 4 节）：字体、图片、视频与用途切换；设计师、能改规则的店主店总
@@ -137,7 +138,7 @@ export const ADMIN_GROUPS: readonly { key: string; title: string; board: AdminBo
   { key: 'overview', title: '概览', board: 'crm', items: ['home', 'dashboard'] },
   { key: 'rules', title: '规则中心', board: 'crm', items: ['settings', 'rules', 'dictionaries'] },
   { key: 'members', title: '会员与营销', board: 'crm', items: ['membership', 'coupons', 'gifts'] },
-  { key: 'business', title: '营业项目', board: 'crm', items: ['products', 'catalog', 'tags', 'technicians', 'dining', 'emenu', 'rooms', 'bookings'] },
+  { key: 'business', title: '营业项目', board: 'crm', items: ['products', 'catalog', 'tags', 'technicians', 'dining', 'emenu', 'printDesign', 'rooms', 'bookings'] },
   { key: 'venue', title: '场地、设备与线上', board: 'crm', items: ['spaces', 'devices', 'mp'] },
   { key: 'erpSystem', title: '主体、接口与审计', board: 'erp', items: ['stores', 'integrations', 'opening', 'audit'] },
   {
