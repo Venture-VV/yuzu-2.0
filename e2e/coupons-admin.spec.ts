@@ -7,6 +7,10 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
 import { passPortal } from './portal';
+import { relaxRechargeMinimum } from './membership';
+
+// ③ 要点套餐看「另赠」：F1（#494）起低于首充 / 续充最低的套餐灰掉点不了（默认最低 5,000 高于全部演示套餐），开始前放开最低、结束恢复
+relaxRechargeMinimum();
 
 const PASSWORD = 'yuzu2026';
 
