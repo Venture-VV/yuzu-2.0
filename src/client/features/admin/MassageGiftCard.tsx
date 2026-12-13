@@ -6,7 +6,7 @@ import type { FrontdeskRules } from '@shared/frontdesk';
 import { MAX_MASSAGE_GIFT_EVERY, massageGiftBareOf, massageGiftBareOptions, type MassageGiftRules } from '@shared/cashier-gifts';
 import { centsToInput, formatYuan, parseYuan } from '@shared/money';
 import { api, errorMessage } from '../../lib/api';
-import { Button, Card, Field, MoneyInput, Notice, PendingBadge, SectionTitle, Segmented, Select } from '../../components/ui';
+import { Button, Card, Field, MoneyInput, Notice, SectionTitle, Segmented, Select } from '../../components/ui';
 import { LoadFailed } from '../../components/LoadFailed';
 import { useTicketTypes } from '../frontdesk/queries';
 
@@ -61,11 +61,7 @@ export function MassageGiftCard({ rules, onSaved }: { rules: FrontdeskRules | un
 
   return (
     <Card className="p-5" data-testid="massage-gift-rules">
-      <SectionTitle>
-        <span className="flex items-center gap-1.5">
-          按摩礼遇 <PendingBadge title="店主 2026-12-13 定的规则；门槛默认 ¥1600 / ¥1800，裸票跟选的门票价走" />
-        </span>
-      </SectionTitle>
+      <SectionTitle>按摩礼遇</SectionTitle>
       <p className="mt-1 text-[12.5px] text-ink-3">
         结账时每张手牌的按摩（价目表「按摩及助浴」，按打完折的金额；次卡、券、团队套餐抵的不算）每满一档，减一张对应时长的裸票：先减自己的，多的减同一张结账单里同行的，抵不完的作废。含餐票只减裸票那部分，餐费照收；免票、团队套餐里的票、已经打过折的票不减。
       </p>

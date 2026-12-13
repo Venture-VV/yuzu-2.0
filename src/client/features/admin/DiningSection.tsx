@@ -429,7 +429,6 @@ function RulesCard() {
             />
             <span className="text-[13px] text-ink-3">小时一杯</span>
           </span>,
-          true,
         )}
         <MealPeriodsEditor value={draft.mealPeriods} saved={admin.data.rules.mealPeriods} onChange={(mealPeriods) => set({ mealPeriods })} timesEditable={editable} pricesEditable={full} />
         <OutletGroupsEditor value={draft.outletGroups} onChange={(outletGroups) => set({ outletGroups })} editable={editable} items={admin.data.items} saved={admin.data.rules.outletGroups} />
