@@ -58,6 +58,16 @@ const hhmm = (minute: number) => `${String(Math.floor(minute / 60)).padStart(2, 
 /** 「10:00–18:00」「18:00–次日 02:00」 */
 export const shiftTimeText = (s: Pick<TechShift, 'startMinute' | 'endMinute'>) => `${hhmm(s.startMinute)}–${s.endMinute <= s.startMinute ? '次日 ' : ''}${hhmm(s.endMinute)}`;
 
+/**
+ * 班次在某个营业日里的起止时刻（毫秒，12.13 第 6 条「班次结束自动下牌」）：dayZero 是这个营业日那一天的 0 点（门店时区）。
+ * 开始早于营业日切换钟点的（例如营业日 6 点切换、00:00 起的晚班2）算次日凌晨；结束不晚于开始的到次日
+ */
+export function shiftWindow(dayZero: number, startHour: number, s: Pick<TechShift, 'startMinute' | 'endMinute'>): { start: number; end: number } {
+  const start = s.startMinute + (s.startMinute < startHour * 60 ? 1440 : 0);
+  const end = start + ((s.endMinute - s.startMinute + 1440) % 1440 || 1440);
+  return { start: dayZero + start * 60_000, end: dayZero + end * 60_000 };
+}
+
 /** 「HH:MM」→ 第几分钟；格式不对返回 null */
 export function parseClock(text: string): number | null {
   const m = /^([01]?\d|2[0-3]):([0-5]\d)$/.exec(text.trim());
@@ -186,6 +196,8 @@ export interface TechnicianAdminView {
   groups: TechGroup[];
   shifts: TechShift[];
   pendingLeaves: number;
+  /** 班次结束自动下牌开着没有（12.13 第 6 条，钟房规则 shiftEndAutoOff）：技师班次页签上显示、有权限的能开关 */
+  shiftEndAutoOff: boolean;
 }
 
 // ───────────────────────── 排位播报 ─────────────────────────

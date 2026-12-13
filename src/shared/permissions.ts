@@ -350,6 +350,11 @@ export const PERMISSIONS = {
   // 回测整改 P09（回测 4-2）：技师上钟轮播（只读大屏），可单独授给值班经理、排位员
   'technician.board': { roles: ['owner', 'store_manager', 'duty_manager'] },
   /**
+   * 技师提成绩效（店主 2026-12-13 第一份技师需求第 3 条，docs/TECH_1213.md 第 4 节）：技师管理「提成绩效」页签——按岗位（技师类型）与提成板块看提成、
+   * 上钟数、扩钟，按时段筛、勾选导出；也能开关「班次结束自动下牌」（第 6 条）。待确认（TO5）：默认店主、店总，岗位保健部负责人（高级管理员）与总经办
+   */
+  'technician.performance': { roles: ['owner', 'store_manager'] },
+  /**
    * 包房技师终端（店主 2026-12-09，docs/ROOM_TERMINAL.md）：技师房里的平板，只能打开包房终端、只能操作后台绑给它的那一间房。
    * 只给「包房终端」设备账号（与店主，便于查看）；不进岗位的默认权限
    */
@@ -728,6 +733,7 @@ export const PERMISSION_LABELS: Record<Permission, string> = {
   'technician.phone': '看技师电话：技师管理、钟房里看技师的完整手机号（每次查看记审计）',
   'technician.announce': '上钟播报：看排位、手动叫号、由本机播报',
   'technician.board': '技师上钟轮播：只读大屏，看谁在上钟、上什么、排在哪',
+  'technician.performance': '技师提成绩效：按岗位与提成板块看提成、上钟数、扩钟并导出；开关「班次结束自动下牌」',
   'technician.roomTerminal': '包房技师终端：技师房里的平板，到房上钟、加钟、暂停计时、呼叫服务、提交换技师等申请（只能操作绑定的那间房）',
   'dining.order': '餐饮点单、催单、上菜',
   'dining.ledger': '餐饮台账：全店每道菜的明细、金额、退菜，导出',
@@ -821,6 +827,7 @@ export const PERMISSION_GROUPS: { title: string; items: Permission[] }[] = [
       'technician.phone',
       'technician.announce',
       'technician.board',
+      'technician.performance',
       'technician.roomTerminal',
       'dining.order',
       'dining.ledger',

@@ -678,6 +678,19 @@ export async function ruleCatalog(db: Db): Promise<RuleEntry[]> {
     dflt: [crd.prepEnabled, crd.prepMinutes, crd.prepMaleMinutes, crd.prepFemaleMinutes, crd.prepOverdue],
     metaKey: 'clockroom_rules',
   });
+  // 12.13 第 6 条：班次结束自动下牌（默认关；有「技师提成绩效」的也能在技师管理 → 技师班次开关）
+  add({
+    key: 'clockroom_rules.shiftEndAutoOff',
+    group: 'technicians',
+    label: '班次结束自动下牌',
+    value: onOff(cr.shiftEndAutoOff, '自动下牌（还在钟上的下钟后下；跨进下一个班次的人工下牌）', '人工下牌'),
+    defaultValue: '人工下牌',
+    pending: true,
+    section: 'technicians',
+    current: cr.shiftEndAutoOff,
+    dflt: crd.shiftEndAutoOff,
+    metaKey: 'clockroom_rules',
+  });
   const cs = await commissionSettings(db);
   const commissionText = (r: typeof cs.current.rules) =>
     `${describeCommissionBase(r.base)}；点钟每钟另加 ${formatYuan(r.designatedBonus)}${Object.keys(r.items).length ? `；${Object.keys(r.items).length} 个项目单独设置` : ''}`;

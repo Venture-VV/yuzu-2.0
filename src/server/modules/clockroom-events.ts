@@ -25,6 +25,8 @@ function eventText(kind: ClockEventKind, d: Record<string, unknown>): string {
       return d.from === 'leave' ? `取消休假，上牌${s('reason') ? `：${s('reason')}` : ''}` : s('reason');
     case 'sign_out':
       if (d.auto === 'shift_off') return '整班下班时还在钟上：下钟后自动下牌';
+      // 12.13 第 6 条：班次结束自动下牌（空闲的当场下；还在钟上的下钟后下）
+      if (d.auto === 'shift_end') return `班次结束·自动下牌（${s('shift')}${d.end ? '' : '，下钟后'}）`;
       return d.from === 'leave' ? `取消休假${s('reason') ? `：${s('reason')}` : ''}` : s('reason');
     case 'resume':
       return `复牌${s('suspendedReason') ? `（停牌原因：${s('suspendedReason')}）` : ''}${s('reason') ? `：${s('reason')}` : ''}`;
@@ -34,6 +36,10 @@ function eventText(kind: ClockEventKind, d: Record<string, unknown>): string {
       if (d.undo) return `撤销调位：${s('undone')}${Array.isArray(d.restored) && d.restored.length > 1 ? `（${d.restored.length} 位回到原来的位置）` : '，回到原来的位置'}`;
       return d.before ? `调到 ${s('before')} 号前面${s('reason') ? `：${s('reason')}` : ''}` : s('reason');
     case 'roll':
+      if (d.auto === 'shift_end') {
+        if (d.kept !== undefined) return `班次结束·下钟时已进了${s('kept') || '下一个班次'}：留在牌上，请人工下牌`;
+        return `班次结束·还在钟上（${s('shift')}）：下钟后自动下牌，不再接新的钟`;
+      }
       return `${rollOf(d)}：${ROLL_MARK_LABELS[d.mark as RollMark] ?? ''}${d.result && d.result !== d.mark ? ` · ${ROLL_RESULT_LABELS[d.result as RollResult] ?? ''}` : ''}`;
     case 'call':
       return `再叫一次${s('room') ? `，去 ${s('room')}` : ''}${typeof d.position === 'number' ? `（排第 ${d.position} 位）` : ''}`;

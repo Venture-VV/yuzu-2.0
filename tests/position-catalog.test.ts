@@ -120,6 +120,9 @@ describe('岗位职权数据（P04）', () => {
         'outreach.staff',
         // 885（每日用品给各个部门）：12 个部门的负责人与员工各一条
         ...[...daily].sort(),
+        // 974（12.13 技师需求第 3 条）：「技师提成绩效」给总经办与保健部负责人（高级管理员）
+        'gmo',
+        'wellness.lead',
       ].map((k) => ['suggestions', k]),
     );
     await expect(ctx.sql`DELETE FROM position_config_log`).rejects.toThrow();

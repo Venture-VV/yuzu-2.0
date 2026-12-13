@@ -153,6 +153,8 @@ export const PERMISSION_COLUMN: Record<Permission, PermissionColumn> = {
   'technician.roomTerminal': 'entry',
   // 看技师电话（技师 12.02）：门店管理者看，随部门负责人
   'technician.phone': 'dept',
+  // 技师提成绩效（12.13 第 3 条）：保健部负责人（高级管理员）与总经办，随部门负责人那一列
+  'technician.performance': 'dept',
   'dining.order': 'entry',
   'dining.ledger': 'dept',
   'dining.kitchen': 'entry',
@@ -532,6 +534,7 @@ const BASE_DEFAULTS: Record<Exclude<BuiltinPositionKey, 'president'>, readonly P
     'technician.voidLate',
     'technician.phone',
     'coupon.issue',
+    'technician.performance',
   ],
   'wellness.staff': [...BASE_OWN, 'member.read', 'frontdesk.read', 'frontdesk.operate', 'technician.dispatch', 'technician.announce', 'technician.board', 'benefit.use'],
   'eng.lead': [...BASE_OWN, ...LEAD_COMMON, ...DEPT_STOCK, 'room.housekeep', 'device.test', 'asset.read', 'asset.manage', 'linen.read', 'location.view', 'inventory.read'],

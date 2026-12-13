@@ -76,7 +76,7 @@ export function RoomCallAlerts() {
 
   return (
     <div
-      className="fixed top-3 right-3 z-[55] flex max-h-[calc(100vh-24px)] w-[min(340px,calc(100vw-24px))] flex-col gap-2 overflow-y-auto print:hidden"
+      className="fixed top-3 right-3 z-[55] flex max-h-[calc(100dvh-24px)] w-[min(340px,calc(100vw-24px))] flex-col gap-2 overflow-y-auto print:hidden"
       role="alert"
       aria-live="assertive"
       data-testid="room-call-alerts"
@@ -105,7 +105,13 @@ export function RoomCallAlerts() {
               </Button>
             )}
           </div>
-          <button type="button" className="tap -mt-1 -mr-1 self-start rounded p-1 text-ink-3 hover:bg-ink/6 hover:text-ink" aria-label="关闭" onClick={() => close(c.id)} data-testid="room-call-close">
+          <button
+            type="button"
+            className="tap relative -mt-1 -mr-1 self-start rounded p-1 text-ink-3 hover:bg-ink/6 hover:text-ink"
+            aria-label="关闭"
+            onClick={() => close(c.id)}
+            data-testid="room-call-close"
+          >
             <X className="size-4" />
           </button>
         </div>

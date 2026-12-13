@@ -312,6 +312,20 @@ export function ClockroomRulesCard() {
             ]}
           />,
         )}
+        {/* 12.13 第 6 条：班次结束自动下牌（默认关；有「技师提成绩效」的也能在「技师管理 → 技师班次」开关） */}
+        {row(
+          '班次结束',
+          '自动下牌：班次结束时空闲的马上下牌；还在钟上的下钟后下牌，期间不再接新的派钟、轮钟。下钟时已进了下一个班次（例如晚班1 跨 00:00）的留在牌上，由人工下牌。人工已经下牌、请假、加班的为准，不重复记。',
+          <Segmented
+            ariaLabel="班次结束自动下牌"
+            value={onOff(draft.shiftEndAutoOff)}
+            onChange={(v) => set({ shiftEndAutoOff: v === 'on' })}
+            options={[
+              { value: 'on', label: '自动下牌', disabled: !editable },
+              { value: 'off', label: '人工下牌', disabled: !editable },
+            ]}
+          />,
+        )}
       </div>
       {error && <Notice tone="error" title={error} className="mt-3" />}
       <div className="mt-3 flex flex-wrap items-center justify-end gap-3">

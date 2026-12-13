@@ -297,6 +297,8 @@ export type AuditAction =
   | 'booking_cancel'
   | 'booking_no_show'
   | 'booking_arrive'
+  // 12.13 预约技师（docs/TECH_1213.md 第 6 节）：登记已付款、技师接单、钟房确认
+  | 'booking_step'
   // 迁移 740：8.2.4 的一报多预约补「有意重叠」标记（迁移写的，经办人为空）
   | 'booking_overlap_backfill'
   // 次卡（v0.7.28 ④）
