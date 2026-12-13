@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { capByTeamGap, leaveRouteOf, type TeamLeavePlan, type TeamSplit } from '../src/shared/group-reception';
 import type { Mate } from '../src/client/features/frontline/cashierDeskModel';
 import { ticksOf } from '../src/client/features/frontline/cashierDeskTeam';
-import { leaveDueNote, leaveTogetherLabel, leaveTogetherText, leaveViewOf } from '../src/client/features/frontline/cashierDeskTeamLeave';
+import { leaveDueNote, leavePaymentsOf, leavePayRows, leaveViewOf } from '../src/client/features/frontline/cashierDeskTeamLeave';
 import { checkoutBlock } from '../src/client/features/frontline/cashierDeskActions';
 
 const mate = (visitId: number, tagCode: string, extra: Partial<Mate> = {}): Mate => ({ visitId, tagCode, label: '散客', amountCents: 0, lineCount: 0, ...extra });
@@ -103,16 +103,36 @@ describe('leaveRouteOf 与结账区显示', () => {
     expect(leaveViewOf(null, false)).toBeNull();
     expect(leaveViewOf(plan([split(1, 'B01', { master: true })]), false)).toBeNull();
   });
-  it('结账区一行与几张的问句：本人应付合计、转给主手牌、每张现在收多少', () => {
+  it('结账区一行：本人应付合计、转给主手牌', () => {
     const p = plan([split(2, 'B02'), split(3, 'B03', { prepaid: 1000, needPrepay: 5800 })]);
     expect(leaveDueNote(p)).toBe('本人应付 ¥136.00（已预付 ¥10.00） · 转给主手牌 B01 ¥998.00');
-    expect(leaveTogetherLabel(p)).toBe('收 ¥126.00 后 2 张一起离场');
-    const text = leaveTogetherText(p);
-    expect(text).toContain('手牌 B02 本人应付 ¥68.00、转给主手牌 ¥499.00、现在收 ¥68.00');
-    expect(text).toContain('手牌 B03 本人应付 ¥68.00、转给主手牌 ¥499.00，已预付 ¥10.00、现在收 ¥58.00');
-    expect(text).toContain('合计现在收 ¥126.00，转给主手牌 B01 ¥998.00');
-    const free = plan([split(2, 'B02', { payMode: 'all_master', selfAmount: 0, needPrepay: 0 }), split(3, 'B03', { payMode: 'all_master', selfAmount: 0, needPrepay: 0 })]);
-    expect(leaveTogetherLabel(free)).toBe('全部挂主，2 张一起离场');
+  });
+  it('CX89 团员结账照普通买单收：应收只算本人这次要付的，不带折扣、券、抹零、服务费', () => {
+    const p = plan([split(2, 'B02'), split(3, 'B03', { prepaid: 1000, needPrepay: 5800 })]);
+    expect(leavePayRows(p)).toEqual({ total: 12600, members: null, coupons: null, memberDiscount: null, countCard: null, roundOff: null, serviceFee: null, extra: 0 });
+    expect(leavePayRows(null)).toEqual({});
+  });
+  it('CX89 收的几笔：扫码、现金、POS 机、微信、支付宝照收；会员卡、港元、挂账、多扫的、挪别的牌扫的先不收', () => {
+    expect(
+      leavePaymentsOf(
+        [
+          { method: 'cash', amount: 3000, ref: '' },
+          { method: 'wechat', amount: 2000, ref: '4200001', payTxId: 7 },
+          { method: 'bank_card', amount: 1600, ref: 'POS 123456' },
+        ],
+        0,
+      ),
+    ).toEqual([
+      { method: 'cash', amount: 3000, ref: '' },
+      { method: 'wechat', amount: 2000, ref: '4200001', payTxId: 7 },
+      { method: 'bank_card', amount: 1600, ref: 'POS 123456' },
+    ]);
+    expect(leavePaymentsOf([], 0)).toEqual([]);
+    expect(leavePaymentsOf([{ method: 'wallet', memberId: 1, amount: 100, expectedSplit: { principal: 100, bonus: 0 } }], 0)).toMatch(/还不能收团员的钱/);
+    expect(leavePaymentsOf([{ method: 'on_account', accountId: 1, signer: '张三', amount: 100 }], 0)).toMatch(/还不能收团员的钱/);
+    expect(leavePaymentsOf([{ method: 'cash', amount: 100, ref: '', hkd: { tendered: 120, ratePpm: 900000 } }], 0)).toMatch(/港元/);
+    expect(leavePaymentsOf([{ method: 'alipay', amount: 100, ref: 'x', payTxId: 3, reuseGrantId: '00000000-0000-4000-8000-000000000000' }], 0)).toMatch(/重新扫码/);
+    expect(leavePaymentsOf([{ method: 'wechat', amount: 100, ref: 'x', payTxId: 3 }], 500)).toMatch(/多扫了 ¥5.00/);
   });
   it('capByTeamGap：主手牌已先走时几张合起来不超过全团还差的', () => {
     expect(capByTeamGap([8800, 8800], 10000)).toEqual([8800, 1200]);

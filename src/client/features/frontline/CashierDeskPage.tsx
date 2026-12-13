@@ -52,7 +52,7 @@ import { CashierDeskWalletDialogs, TopUpButton, useStalePayRefresh, type NewCard
 import { useBillLock } from './cashierDeskBillLock';
 import { reduceOf, useBillAdjust } from './cashierDeskAdjust';
 import { stagedHolds, useGroupBuy } from './cashierDeskGroupBuy';
-import { addPlan, useLeaveView, useLeftTeamGroups, useTeamLeave } from './cashierDeskTeamLeave';
+import { addPlan, leavePayRows, useLeaveView, useLeftTeamGroups, useTeamLeave } from './cashierDeskTeamLeave';
 import { confirmMerge, useBackfillGuard } from './cashierDeskBackfill';
 import { useCmdSearch, useQuickbar } from './cashierDeskQuickbar';
 import { deskStatus } from './CashierDeskStatus';
@@ -118,11 +118,6 @@ export function CashierDeskPage() {
   const qc = useQueryClient();
   const terminal = usePayTerminalStatus();
   const scanOn = !!terminal.data && terminal.data.enabled && terminal.data.mode !== 'off' && terminal.data.mode !== 'live';
-  /** 能用的收款方式：通道没开（还在查、没查到也算）时「扫码支付」不能选，加上微信、支付宝手动登记（cashierDeskModel 的 payMethodsOf） */
-  const payMs = payMethodsOf(scanOn ? 'on' : terminal.isLoading ? 'loading' : terminal.isError ? 'error' : 'off', can('frontdesk.onAccount'), {
-    allowed: terminal.data?.manualAllowed === true,
-    fault: terminal.data?.fault ?? null,
-  });
   /** 权益里选中的那张会员券：收款时变成一笔「券抵扣」（柚子的规矩：一单一张，和整单减免二选一，用了券就不打会员折扣） */
   const [perk, setPerk] = useState<null | { key: string; code: string }>(null);
   const remarkTags = useReasons('remarkTags');
@@ -273,6 +268,18 @@ export function CashierDeskPage() {
     if (moveOp.state.phase === 'error') toast({ tone: 'error', title: '没转成', body: moveOp.state.message });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [moveOp.state]);
+  // CX78、CX82：只勾了团员（团里还有别人在店）就是团员结账：结账区与小票写本人应付、转给主手牌，不写单独结清的数、不出 TD8 的红字；
+  // CX89 收款照普通买单，只收本人应付（leavePayRows），收齐以后办离场（teamLeave.pay）
+  const leaveRoute = ticks.leave && payRoute({ locked: op.locked, open, backfill: backfill.state.active, merged: mates.some((m) => m.merged) }) === 'team';
+  const leave = useLeaveView(payIds, open && !result && leaveRoute);
+  const leavePlan = leave && leave !== 'loading' ? leave : null;
+  /** 能用的收款方式：通道没开（还在查、没查到也算）时「扫码支付」不能选，加上微信、支付宝手动登记（cashierDeskModel 的 payMethodsOf） */
+  const payMs = payMethodsOf(
+    scanOn ? 'on' : terminal.isLoading ? 'loading' : terminal.isError ? 'error' : 'off',
+    can('frontdesk.onAccount'),
+    { allowed: terminal.data?.manualAllowed === true, fault: terminal.data?.fault ?? null },
+    !!leavePlan,
+  );
   const pay = usePayRows({
     open: paying,
     total: due,
@@ -288,15 +295,13 @@ export function CashierDeskPage() {
     roundOff: p?.roundOff ?? null,
     serviceFee: p?.serviceFee ?? null,
     extra: stays.total,
+    ...leavePayRows(leavePlan),
   });
 
   const leavePay = deskLeavePay({ paying, pay, toast, setPaying }); // CX53：收了扫码的钱不能丢下离开
 
   // 不能直接收款的几种情况：写清为什么、先去做什么（cashierDeskActions.ts）
   const waitingNos = (p?.sessions ?? []).filter((x) => x.status === 'waiting').map((x) => x.sessionNo);
-  // CX78、CX82：只勾了团员（团里还有别人在店）就是团员离场：结账区与小票写本人应付、转给主手牌，不写单独结清的数、不出 TD8 的红字
-  const leaveRoute = ticks.leave && payRoute({ locked: op.locked, open, backfill: backfill.state.active, merged: mates.some((m) => m.merged) }) === 'team';
-  const { leave, passed: leavePassed, setPassed: setLeavePassed } = useLeaveView(payIds, open && !result && leaveRoute);
   const blockBase = { p, picked: payIds.length, needsTicket, backfillBlocked: backfill.state.active && !backfill.request, canCheckout: can('frontdesk.checkout') };
   const block = deskBlockOf(open, leave, { ...blockBase, unticked: ticks.unticked.map((m) => m.tagCode) });
   const ready = paying && total !== null && pay.settled && pay.ok && !preview.isFetching && shiftReady.ready && !block && stays.ready; // CX52：多扫的也能结
@@ -305,6 +310,7 @@ export function CashierDeskPage() {
     if (!v) return toast({ tone: 'info', title: '先敲牌号打开一张手牌' });
     if (!open) return toast({ tone: 'info', title: `${v.tag.code} 已经结过账了` });
     if (block) return toast({ tone: 'error', title: block });
+    if (leave === 'loading') return toast({ tone: 'info', title: '正在算团员自己付多少', body: '稍等一下再按' }); // CX89：不先按全额收
     setSupplement(null);
     setLineOp(null);
     goTab('lines');
@@ -348,7 +354,7 @@ export function CashierDeskPage() {
   const submit = async () => {
     if (!ready || !p) return void notifyOverPaid(paying ? pay.remaining : null, toast);
     const confirmKey = waitingNos.join(',');
-    if (waitingNos.length && unstartedOk !== confirmKey) {
+    if (waitingNos.length && !leavePlan && unstartedOk !== confirmKey) {
       setUnstartedOk(confirmKey);
       return;
     }
@@ -359,6 +365,8 @@ export function CashierDeskPage() {
       toast({ tone: 'error', title: `找零 ${formatYuan(change)}，比平时大很多`, body: '确认没把客人给的钱敲错，再按一次回车' });
       return;
     }
+    // CX89：团员结账收齐了办离场（一个操作编号，cashierDeskTeamLeave.tsx 的 pay）；结账区换成「收好了」那一块
+    if (leavePlan) return void ((await teamLeave.pay(leavePlan, pay.payments(), { change, overScan: pay.overScan, stays: stayIds.length })) && (setPaying(false), setPayText(''), setRemaining([])));
     const tagCodes = p.visits.map((x) => x.tagCode);
     const payments = pay.payments();
     const changeNow = change;
@@ -438,6 +446,7 @@ export function CashierDeskPage() {
   const nextGuest = (to?: number) => {
     const next = to ?? remaining[0]?.visitId ?? null;
     setResult(null);
+    teamLeave.clearDone();
     setInvoice([]);
     setRemaining([]);
     // 原来漏清：重开同组时上一次没勾的还记着，剩下的手牌默认不勾
@@ -559,9 +568,10 @@ export function CashierDeskPage() {
       if (!giftMember) return toast({ tone: 'info', title: `${v.tag.code} 上没有会员`, body: '签赠只发给会员：先按 F1 把会员记到手牌上' });
       return setGiftDlg(true);
     }
-    // 团队的手牌先问本人先离场还是全部自己结清（8.3.39 I09，cashierDeskTeamLeave.tsx）
-    if (id === 'single') return void teamLeave.start(v, () => setSkip({ key: teamKey, ids: mates.filter((m) => m.visitId !== v.id).map((m) => m.visitId) }));
-    if (id === 'leave') return void (ticks.leave ? payKey() : teamLeave.start(v)); // CX85：只勾了团员时照勾选办（同大按钮），否则对开着的这张
+    // 只结这张 / 团员结账（CX89）：只勾上开着的这张，按回车照普通买单收；主手牌另问负责人先走、登记预授权（CX23，cashierDeskTeamLeave.tsx）
+    const onlyThis = () => setSkip({ key: teamKey, ids: mates.filter((m) => m.visitId !== v.id).map((m) => m.visitId) });
+    if (id === 'single') return mates.find((m) => m.visitId === v.id)?.master ? void teamLeave.start(v, onlyThis) : onlyThis();
+    if (id === 'leave') return void (ticks.leave ? payKey() : teamLeave.start(v, onlyThis));
     if (id === 'together' || id === 'none') return checkAll(id === 'together');
     if (id === 'add' || id === 'buy') {
       if (!leavePay()) return;
@@ -634,7 +644,7 @@ export function CashierDeskPage() {
   const billLock = useBillLock({ v, open, mates, staffName: session.staff.displayName, askFor, refreshTeam, canLock: can('frontdesk.checkout') });
   const adjust = useBillAdjust({ v, p, visitIds, base: p?.discountBase ?? due, active: activeReduce, askFor, refreshTeam });
   const groupBuy = useGroupBuy({ v, p, askFor, refreshTeam }); // F11 团购券登记、撤掉（8.3.34 I19）
-  const teamLeave = useTeamLeave({ v, askFor, refreshTeam, depositOp, maxCents: board.data?.rules.tagDepositMaxCents, passed: leavePassed, setPassed: setLeavePassed });
+  const teamLeave = useTeamLeave({ v, askFor, refreshTeam, depositOp, maxCents: board.data?.rules.tagDepositMaxCents });
   // 会员（CX60–CX66）与代付（CX49）：F1、F7、抬头的两个按钮、问消费密码（cashierDeskMember.tsx）
   const member = useCashierMember({ v, mates, payByMap, codeOf, askFor, refreshTeam, setNewCard, canCreate: can('member.write') });
   // 结账（回车、按钮、命令）：只勾了团员的办团员离场（1205-11、CX78 看勾选不看焦点，cashierDeskTeamLeave.tsx，团队先离场 8.3.39 I09 也在那里）；补录纸质单、加了别组手牌的照常收款；
@@ -650,7 +660,7 @@ export function CashierDeskPage() {
         stayIds.filter((id) => id !== v.id),
       );
     }
-    return v && route === 'team' && ticks.leave ? void teamLeave.checkout({ pay: startPay, payIds, mateIds: allIds, skip: (ids) => setSkip({ key: teamKey, ids }) }) : startPay();
+    return startPay(); // CX89：只勾了团员的也直接收款（只收本人应付），不再先问一句
   };
   const payMates = mates.filter((m) => payIds.includes(m.visitId));
 
@@ -760,7 +770,7 @@ export function CashierDeskPage() {
     }
     setPayText('');
   };
-  useSeedPresets(paying, p, due, { reduce: activeReduce, perkCoupon, coupons: activeCoupons, autoDiscount, countCard }, pay);
+  useSeedPresets(paying, leavePlan ? undefined : p, due, { reduce: activeReduce, perkCoupon, coupons: activeCoupons, autoDiscount, countCard }, pay);
   useSettleAuto(settle, { autoSubmit, paying, remaining: pay.remaining, ready: ready && !op.busy }); // 这一笔收完正好收齐：先出结清汇总（CX41）
   // 收款中应收变了：不再「收齐就结清」，已登记的几笔留着、展开给收银员核对（2026-12-04 收银需求 09，cashierDeskActions.ts）
   const dueChange = usePayDueGuard({
@@ -922,7 +932,7 @@ export function CashierDeskPage() {
         else if (histId) setHistId(null);
         else if (tab !== 'lines') goTab('lines');
         else if (paying) payEsc();
-        else if (result) nextGuest();
+        else if (result || teamLeave.done) nextGuest();
         else if (!typing && selectedId) {
           // 结账中只有这一种退出方式：Esc 按两次（或左栏的「放下这组」）
           if (dropArmed) dropGroup();
@@ -950,7 +960,7 @@ export function CashierDeskPage() {
         void cmdUnreturned(result);
         return;
       }
-      if (e.key === 'Enter' && result && (!typing || e.target === inputRef.current)) {
+      if (e.key === 'Enter' && (result || teamLeave.done) && (!typing || e.target === inputRef.current)) {
         e.preventDefault();
         nextGuest();
         return;
@@ -1205,7 +1215,7 @@ export function CashierDeskPage() {
       </header>
 
       {/* 班次跨营业日、补录纸质单条、扫码收了钱没入账、验过券没结账（都是柚子原来的部件） */}
-      <CashierDeskBanners backfill={backfill} onTeam={select} onPreauth={(p, a) => void teamLeave.preauthAct(p, a)} />
+      <CashierDeskBanners backfill={backfill} onPreauth={(p, a) => void teamLeave.preauthAct(p, a)} />
       {/* 这张手牌上没收到结果的操作（押金、锁牌外出、换牌、转项、加项目）：柚子现成的处理面板，处理完才能接着做同一种 */}
       <DeskPending
         items={[
@@ -1276,7 +1286,8 @@ export function CashierDeskPage() {
           toast={toast}
           can={can}
           refresh={refresh}
-          leaving={!!leave && !paying}
+          // 团员结完账、按「下一位」之前：这几张已离场，套餐的拦截不适用（原来这时冒出「现在还不能结」，看着像没结成）
+          leaving={(!!leave && !paying) || !!teamLeave.done}
           tab={tab}
           goTab={goTab}
           hist={hist}
@@ -1367,7 +1378,7 @@ export function CashierDeskPage() {
           dueShown={dueShown}
           depositSurplus={depositSurplus}
           stays={stays.lines}
-          leave={paying ? null : leave}
+          leave={leave}
         />
       </main>
 
@@ -1420,7 +1431,8 @@ export function CashierDeskPage() {
           result={result}
           doneChange={doneChange}
           stays={stays.lines}
-          leave={paying ? null : leave}
+          leave={leave}
+          leaveDone={teamLeave.done}
           unticked={ticks.unticked}
           tickOnly={tickOnly}
           tickAlso={tickAlso}

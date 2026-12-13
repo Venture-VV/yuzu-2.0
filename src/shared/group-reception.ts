@@ -532,7 +532,7 @@ export interface TeamExposure {
 export const exposureText = (e: TeamExposure) =>
   `挂主合计 ${formatYuan(e.masterCovered)}，定金 ${formatYuan(e.deposit)}${e.preauth ? ` + 预授权 ${formatYuan(e.preauth)}` : ''}，超出 ${formatYuan(e.over)}`;
 
-/** 收银台「团队待结」：有人先离场、还没一起结账的团 */
+/** 有人先离场、还没一起结账的团（收银台结账中加牌用；页头的「团队待结」横幅 CX93 去掉了） */
 export interface TeamPendingItem {
   groupId: number;
   bookingNo: string;

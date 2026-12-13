@@ -35,8 +35,9 @@ export const CMDS: readonly Cmd[] = [
   { id: 'single', name: '单独结账', key: '' },
   { id: 'together', name: '全组离场', key: '', alias: ['合并结账', '全选'] },
   { id: 'none', name: '全部不管', key: '', alias: ['全不选'] },
-  // CX85：改叫「团员先走」（原名藏在「更多」里找不到），旧名字照样敲得到；主手牌（负责人）先走也是它
-  { id: 'leave', name: '团员先走', key: '', alias: ['本人买单（团队先离场）', '团队先离场', '负责人先走'] },
+  // CX85：原名「本人买单（团队先离场）」藏在「更多」里找不到；CX89 店主 12-13 团员就是正常买单离场：改叫「团员结账」（只勾上开着的这张，按回车收），
+  // 旧名字照样敲得到；主手牌（负责人）先走、登记预授权也是它
+  { id: 'leave', name: '团员结账', key: '', alias: ['本人买单（团队先离场）', '团队先离场', '团员先走', '负责人先走', '预授权'] },
   { id: 'printonly', name: '仅打单', key: '' },
   { id: 'void', name: '退项', key: 'Del' },
   { id: 'undo', name: '操作记录', key: '' }, // Ctrl+Z 去掉了（CX46）
@@ -107,8 +108,15 @@ const SCAN_ON_COUNT = 7;
  * 这台店现在能用的收款方式，和每种不能用的原因（null = 能用）。
  * scan：通道开着是 'on'；没开 'off'；还在查 'loading'；没查到 'error'（后三种都不能扫码收）
  */
-export function payMethodsOf(scan: 'on' | 'off' | 'loading' | 'error', canOnAccount = true, manual: { allowed: boolean; fault: string | null } = { allowed: false, fault: null }) {
+export function payMethodsOf(
+  scan: 'on' | 'off' | 'loading' | 'error',
+  canOnAccount = true,
+  manual: { allowed: boolean; fault: string | null } = { allowed: false, fault: null },
+  /** CX89：团员结账（只勾了团员）这一版收不了会员卡、港元、挂账，灰着写原因（下一步再加） */
+  member = false,
+) {
   const accountOff = canOnAccount ? null : '挂账要「挂账」权限（店主、店总、值班经理），请他们来收';
+  const memberOff = member ? '团员结账这一版先收扫码、现金、POS 机、微信、支付宝；会员卡、港元、挂账下一版加上' : null;
   // 收银台改版 CX74：通道开着时不列微信、支付宝；通道出故障（或后台关了「不许手工登记」）时服务端放开，这里也列出来
   const list: readonly PayMethod[] = scan === 'on' && !manual.allowed ? PAY_METHODS.slice(0, SCAN_ON_COUNT) : PAY_METHODS;
   const faultNote = scan === 'on' && manual.fault ? `扫码通道${manual.fault}：客人付款码扫不了的，用收款机或扫码牌收，到账后选微信或支付宝登记（进日报）` : null;
@@ -121,7 +129,7 @@ export function payMethodsOf(scan: 'on' | 'off' | 'loading' | 'error', canOnAcco
           ? '没查到扫码通道的状态：用收款机或扫码牌收，到账后选微信或支付宝登记'
           : '扫码通道没开：用收款机或扫码牌收，到账后选微信或支付宝登记';
   // 挂账没有「挂账」权限时灰着、写明找谁（收银台排查 2026-12-05：原来照样能选，提示成「还没有协议单位」，提交才被服务端拒）
-  const offOf = (m: PayMethod) => (m.id === 'scan' ? scanOff : m.id === 'account' ? accountOff : null);
+  const offOf = (m: PayMethod) => (m.id === 'scan' ? scanOff : memberOff && (m.id === 'wallet' || m.id === 'hkd' || m.id === 'account') ? memberOff : m.id === 'account' ? accountOff : null);
   const first = Math.max(
     0,
     list.findIndex((m) => !offOf(m)),

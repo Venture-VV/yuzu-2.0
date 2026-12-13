@@ -1,6 +1,6 @@
 // 按勾选结账、几张团员一起离场（店主 2026-12-12 CX78–CX82，docs/CASHIER_REVAMP.md 第 12.7 节）：
-// 只勾了两张团员（主手牌没勾）时结账区写这两张本人应付合计、转给主手牌多少；按 F12 一次问两张，选怎么收、一次收齐，两张一起离场；
-// 再打开主手牌：已离场的两张自动算进这次结账（勾着、写「牌已收回，可再发」「这次一起结」）。会收钱、改数据，只在门店电脑尺寸跑一次，用完整团结掉。
+// 只勾了两张团员（主手牌没勾）时结账区写这两张本人应付合计、转给主手牌多少；按 F12 和普通买单一样直接收款（CX89，不再问一句），
+// 只收本人应付、一次收齐，两张一起离场，结账区写牌收回了；再打开主手牌：已离场的两张自动算进这次结账（勾着、写「牌已收回，可再发」「这次一起结」）。会收钱、改数据，只在门店电脑尺寸跑一次，用完整团结掉。
 // 数据库一半在 tests/cashier-leave-by-ticks.test.ts。
 import { randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
@@ -89,25 +89,41 @@ test('只勾两张团员：结账区写本人应付合计与转给主手牌，F1
   await expect(split).toContainText(`转给主手牌 ${masterTag} ${formatYuan(plan.masterAmount)}`);
   await expect(page.getByTestId('checkout-due')).toContainText(formatYuan(plan.needPrepay));
   for (const t of [aTag, bTag]) await expect(page.getByTestId(`receipt-leave-${t}`)).toBeVisible();
-  // 收银改版第一批：大按钮写收多少、谁先走
-  await expect(page.getByTestId('checkout-start')).toContainText(`收 ${formatYuan(plan.needPrepay)} · ${aTag}、${bTag} 先走`);
+  // CX89：大按钮和普通买单一样写「结账」（收多少看大字）
+  await expect(page.getByTestId('checkout-start')).toContainText('结账');
+  await expect(page.getByTestId('checkout-start')).not.toContainText('先走');
 
-  // CX80：F12 一次问两张；选「收 ¥x 后 2 张一起离场」，再选现金，一次收齐
+  // CX89：F12 直接进收款（不问），只收两张本人应付的合计；会员卡、港元、挂账这一版灰着；人民币现金收齐、核对一下再结清
   await page.keyboard.press('F12');
-  const ask = page.getByTestId('ask-panel');
-  await expect(ask).toHaveAttribute('aria-label', '团员先走（2 张一起）');
-  await expect(ask).toContainText(`手牌 ${aTag}`);
-  await expect(ask).toContainText(`手牌 ${bTag}`);
-  await expect(ask).toContainText(`合计现在收 ${formatYuan(plan.needPrepay)}`);
-  // name 给字符串是包含匹配（按钮名前面还有数字键、后面有说明）
-  await ask.getByRole('button', { name: `收 ${formatYuan(plan.needPrepay)} 后 2 张一起离场` }).click();
-  await expect(ask).toContainText(`合计 ${formatYuan(plan.needPrepay)}`);
-  await ask.getByRole('button', { name: /现金$/ }).click();
-  await expect(page.getByText(`手牌 ${aTag}、${bTag} 已离场，收了 ${formatYuan(plan.needPrepay)}`)).toBeVisible();
+  await expect(page.getByTestId('pay-dock')).toBeVisible();
+  await expect(page.getByTestId('ask-panel')).toHaveCount(0);
+  await expect(page.getByTestId('checkout-due')).toHaveText(formatYuan(plan.needPrepay));
+  await expect(page.getByTestId('pay-leave-note')).toContainText(`只收 ${aTag}、${bTag} 自己付的`);
+  await expect(page.getByTestId('pay-leave-note')).toContainText(`转给主手牌 ${masterTag}`);
+  for (const m of ['wallet', 'hkd', 'account']) await expect(page.locator(`[data-testid="pay-methods"] [data-pay="${m}"]`)).toBeDisabled();
+  await page.locator('[data-testid="pay-methods"] [data-pay="cash"]').click();
+  await page.getByTestId('cashier-search').focus();
+  await page.keyboard.press('Enter');
+  const summary = page.getByTestId('settle-summary');
+  await expect(summary).toContainText('自己付的');
+  await expect(summary).toContainText(formatYuan(plan.needPrepay));
+  await expect(summary).toHaveAttribute('data-ripe', 'true');
+  // 结清按钮写的也是这次收的，不是整张单的应收
+  await expect(page.getByTestId('pay-go')).toContainText(`结清 ${formatYuan(plan.needPrepay)}`);
+  await page.keyboard.press('Enter');
+  const done = page.getByTestId('pay-done');
+  await expect(done).toHaveAttribute('data-route', 'leave');
+  await expect(done).toContainText(formatYuan(plan.needPrepay));
+  await expect(done).toContainText(`手牌 ${aTag}、${bTag} 已收回，可以发给下一位客人`);
+  await expect(done).toContainText(`转给主手牌 ${masterTag}`);
   for (const t of [aTag, bTag]) {
     const s = (await (await page.request.get(`/api/frontdesk/visits/${idOf(t)}/team-split`)).json()) as { split: { leftAt: string | null } };
     expect(s.split.leftAt, t).not.toBeNull();
   }
+
+  // 回车下一位（同普通买单收完）
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('pay-done')).toHaveCount(0);
 
   // CX79：打开主手牌——已离场的两张自动算进这次结账，点它们不能取消
   await page.keyboard.type(masterTag, { delay: 60 });
@@ -117,8 +133,6 @@ test('只勾两张团员：结账区写本人应付合计与转给主手牌，F1
   await expect(page.locator('[data-testid^="mate-released-"]').filter({ hasText: '牌已收回' })).toHaveCount(2);
   await expect(page.getByTestId('checkout-leave-split')).toHaveCount(0);
   await expect(page.getByTestId('checkout-start')).toHaveAttribute('data-route', 'pay');
-  await expect(page.getByTestId('checkout-start')).not.toContainText('先走');
-
   // 收尾：主手牌带上离场的两张一起结（照核对收现金），不留在店的牌给别的用例
   const ids = visits.map((v) => v.id);
   const p = (await (await page.request.get(`/api/frontdesk/checkout-preview?ids=${ids.join(',')}`)).json()) as CheckoutPreview;

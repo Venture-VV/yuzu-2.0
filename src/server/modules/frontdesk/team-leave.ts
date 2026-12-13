@@ -65,6 +65,7 @@ import { eachIsolated } from '../../lib/throttle';
 import { cents, idParam, parse } from '../../lib/validate';
 import { openSessionsOf } from '../clockroom';
 import { notify } from '../oa/index';
+import { assertManualScanPayAllowed, lockPayTxForUse, markPayTxUsed } from '../pay-terminal';
 import { lockPaymentShift, openShiftOf } from '../shifts';
 import { cashierRoomFees } from '../room-center-fees';
 import { loadPlayPass } from '../play-pass-data';
@@ -79,13 +80,21 @@ import { activePreauthCents, registerTeamPreauthRoutes } from './team-preauth';
 import { getVisit } from './visits';
 
 /** CX20 / CX23：离场这一次一起收的钱（成员收自付的部分、主手牌收定金），只收现金类：储值扣的结账时退回原卡、不抵 */
-const LeavePayment = z.object({
-  method: z.enum(['cash', 'wechat', 'alipay', 'bank_card'], '离场一起收的钱只收现金、微信、支付宝、银行卡'),
-  amount: cents('金额')
-    .positive('金额必须大于 0')
-    .max(MAX_TAG_DEPOSIT, `一笔最多 ${formatYuan(MAX_TAG_DEPOSIT)}`),
-  ref: z.string().trim().max(64, '收款备注最多 64 字').default(''),
-});
+const LeavePayment = z
+  .object({
+    method: z.enum(['cash', 'wechat', 'alipay', 'bank_card'], '离场一起收的钱只收现金、微信、支付宝、银行卡'),
+    amount: cents('金额')
+      .positive('金额必须大于 0')
+      .max(MAX_TAG_DEPOSIT, `一笔最多 ${formatYuan(MAX_TAG_DEPOSIT)}`),
+    ref: z.string().trim().max(64, '收款备注最多 64 字').default(''),
+    /**
+     * CX89（店主 2026-12-13「团员正常买单离场」）：团员结账时扫客人付款码收的那一笔（收银台扫码收款的交易）；入账时核对到账、没用过、
+     * 方式与金额一致、是这几张牌扫的，记成被这次离场用掉，参考号记支付方单号。只有团员、只有微信 / 支付宝能带；不带时不进请求摘要
+     */
+    payTxId: z.number().int().positive().optional(),
+  })
+  .refine((p) => !p.payTxId || p.method === 'wechat' || p.method === 'alipay', { message: '扫码收的只能是微信或支付宝', path: ['payTxId'] });
+type LeavePay = z.infer<typeof LeavePayment>;
 const TeamLeaveInput = z.object({
   clientKey: z.uuid('缺少有效的操作编号，请刷新页面后重试'),
   /** 不带时照 8.3.39：要收的预付先另收好（收押金），再办离场 */
@@ -578,6 +587,37 @@ async function markLeft(tx: Tx, o: { visitId: number; tag: HeldTag; master: bool
 }
 
 /** 办离场：返回这张手牌的来访详情 */
+/**
+ * CX89（店主 2026-12-13「团员正常买单离场，只付他自己该付的部分」，收款方式「和普通买单完全一样」）：团员离场时收的钱照普通买单的规矩核对——
+ * 手工登记的微信、支付宝在扫码通道正常时不收（CX74，与结账同一个开关）；扫码收的那几笔在锁住来访以后按交易 id 升序锁住核对：到账、没用过、
+ * 没退过、方式与金额一致、是这几张牌扫的（别的手牌扫的钱不能挪来，CX54），记成被这次离场用掉（迁移 943，consumed_id 是第一张牌的来访）。
+ * 返回每笔扫码的支付方单号（记在预付的参考号上）。负责人先走的定金照原来的问法收，不收扫码、不管手工登记的开关
+ */
+async function claimLeaveScans(
+  tx: Tx,
+  deps: Deps,
+  a: { payments: readonly LeavePay[]; visitIds: readonly number[]; leadId: number; master: boolean; ctx: OpContext; date: string },
+): Promise<Map<number, string>> {
+  const scans = a.payments.filter((p): p is LeavePay & { payTxId: number } => !!p.payTxId);
+  if (a.master) {
+    if (scans.length) throw unprocessable('TEAM_LEAVE_SCAN_MASTER', '负责人先走的定金不能扫码收：请收现金、银行卡，或手工登记微信、支付宝');
+    return new Map();
+  }
+  await assertManualScanPayAllowed(
+    tx,
+    deps,
+    a.payments.filter((p) => !p.payTxId).map((p) => p.method),
+  );
+  if (new Set(scans.map((p) => p.payTxId)).size !== scans.length) throw unprocessable('PAY_TX_USED', '同一笔扫码收款写了两次，请刷新后重试');
+  const refs = new Map<number, string>();
+  for (const p of [...scans].sort((x, y) => x.payTxId - y.payTxId)) {
+    const target = { visitIds: a.visitIds, tableSessionIds: [], docNo: '', date: a.date, actor: a.ctx.actor };
+    refs.set(p.payTxId, await lockPayTxForUse(tx, p.payTxId, { provider: p.method, amountCents: p.amount, kind: 'checkout', target }));
+    await markPayTxUsed(tx, p.payTxId, 'team_leave', a.leadId, a.ctx.actor.id);
+  }
+  return refs;
+}
+
 export async function teamLeave(deps: Deps, visitId: number, raw: unknown, ctx: OpContext) {
   const input = parse(TeamLeaveInput, raw);
   if (input.with) return teamLeaveTogether(deps, visitId, input as TeamLeaveData & { with: NonNullable<TeamLeaveData['with']> }, ctx);
@@ -634,6 +674,8 @@ export async function teamLeave(deps: Deps, visitId: number, raw: unknown, ctx: 
           { needPrepay: split.needPrepay },
         );
       }
+      // CX89：扫码收的先锁住核对、记成被这次离场用掉；手工登记的微信、支付宝照结账的开关
+      const scanRefs = await claimLeaveScans(tx, deps, { payments, visitIds: [visitId], leadId: visitId, master: split.master, ctx, date: await businessDate(tx, deps, at) });
       // 记成这张牌的预付（成员「预付当前消费」、主手牌「团队主牌预付」），最后一起结账时照押金抵扣；每笔押金的编号由操作编号推出来
       const kind = split.prepayKind;
       const depositIds: number[] = [];
@@ -646,7 +688,7 @@ export async function teamLeave(deps: Deps, visitId: number, raw: unknown, ctx: 
               amount: p.amount,
               method: p.method,
               reason: kind === 'group_master_prepay' ? TAG_DEPOSIT_KIND_LABELS[kind] : PREPAY_REASON,
-              ref: p.ref,
+              ref: p.payTxId ? scanRefs.get(p.payTxId)!.slice(0, 64) : p.ref,
               kind,
               payerNote: kind === 'group_master_prepay' ? '负责人先离场的定金' : '团员离场自付',
             },
@@ -654,6 +696,7 @@ export async function teamLeave(deps: Deps, visitId: number, raw: unknown, ctx: 
             shiftId,
             at,
             ctx,
+            ...(p.payTxId ? { link: { checkoutId: null, payTxId: p.payTxId } } : {}),
           }),
         );
       }
@@ -763,9 +806,11 @@ async function teamLeaveTogether(deps: Deps, leadId: number, input: TeamLeaveDat
         needPrepay: plan.needPrepay,
       });
     }
+    // CX89：扫码收的先锁住核对、记成被这次离场用掉（一笔扫码拆给几张的，每张的预付都带这笔交易）；手工登记的微信、支付宝照结账的开关
+    const scanRefs = payments ? await claimLeaveScans(tx, deps, { payments, visitIds: ids, leadId, master: false, ctx, date: await businessDate(tx, deps, at) }) : new Map<number, string>();
     // 收的钱按张拆：按勾的先后，每张收它那一份；一笔不够一张的接着用下一笔（同一种收法、同一个备注）
     const collected = new Map<number, { depositIds: number[]; total: number }>();
-    const pool = (payments ?? []).map((p) => ({ ...p, left: p.amount }));
+    const pool = (payments ?? []).map((p) => ({ ...p, ref: p.payTxId ? scanRefs.get(p.payTxId)!.slice(0, 64) : p.ref, left: p.amount }));
     let j = 0;
     for (const [i, s] of plan.splits.entries()) {
       let need = plan.pays[i]!;
@@ -780,6 +825,7 @@ async function teamLeaveTogether(deps: Deps, leadId: number, input: TeamLeaveDat
           shiftId,
           at,
           ctx,
+          ...(p.payTxId ? { link: { checkoutId: null, payTxId: p.payTxId } } : {}),
         });
         const c = collected.get(s.visitId) ?? { depositIds: [], total: 0 };
         collected.set(s.visitId, { depositIds: [...c.depositIds, depositId], total: c.total + take });

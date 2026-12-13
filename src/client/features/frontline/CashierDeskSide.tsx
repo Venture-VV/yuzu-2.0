@@ -634,7 +634,7 @@ export function CashierDeskReceipt({
         <div className="border-t border-dashed border-line-strong px-5 py-3">
           <div className="flex items-end justify-between gap-2">
             <span className="text-[13px] font-semibold text-ink-2">
-              {paying ? (pay.overScan > 0 ? '多扫退回' : pay.remaining === 0 && change > 0 ? '找零' : '还差') : leave ? '团员先走 · 这次收' : '应收'}
+              {paying ? (pay.overScan > 0 ? '多扫退回' : pay.remaining === 0 && change > 0 ? '找零' : '还差') : leave ? '本人应付 · 这次收' : '应收'}
             </span>
             {/* 收款前的应收大字只在底下结账区一处（收银台抢救，店主 2026-12-05）；小票上照打印的样子写一行；收款中这里是还差 / 找零 */}
             {paying ? (
@@ -652,8 +652,15 @@ export function CashierDeskReceipt({
           {/* 收款前后都写扣掉减免、券、会员折扣以后的应收（I15 Bug 6：原来收款时换成没扣的数，看着跳了一下） */}
           {paying && (
             <p className="mt-0.5 text-right text-[12px] text-ink-3">
-              应收 {dueShown !== null ? formatYuan(dueShown + staysTotal) : '—'}
-              {staysTotal > 0 && `（含买单不离场 ${formatYuan(staysTotal)}）`}
+              {/* CX89：团员结账只收自己付的，不写整张单的应收 */}
+              {leave && leave !== 'loading' ? (
+                `自己付的 ${formatYuan(leave.needPrepay)} · 挂主的 ${formatYuan(leave.masterAmount)} 转给主手牌`
+              ) : (
+                <>
+                  应收 {dueShown !== null ? formatYuan(dueShown + staysTotal) : '—'}
+                  {staysTotal > 0 && `（含买单不离场 ${formatYuan(staysTotal)}）`}
+                </>
+              )}
             </p>
           )}
           {!paying && !leave && depositOffset > 0 && (
@@ -675,7 +682,7 @@ function LeaveReceipt({ leave }: { leave: TeamLeavePlan | 'loading' }) {
   const masterTag = leave.splits[0]?.masterTagCode ?? '';
   return (
     <div data-testid="receipt-leave">
-      <p className="font-bold text-pine">团员先走 · 挂主的转给主手牌 {masterTag}</p>
+      <p className="font-bold text-pine">只收自己付的 · 挂主的转给主手牌 {masterTag}</p>
       {leave.splits.map((s, i) => (
         <div key={s.visitId} className="mt-1 text-ink-2" data-testid={`receipt-leave-${s.tagCode}`}>
           <div className="flex items-baseline justify-between gap-2">

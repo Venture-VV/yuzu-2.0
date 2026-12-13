@@ -1,7 +1,9 @@
 /**
  * 收银台（CashierDeskPage）页头下面那一格横幅：都是柚子原来的部件，这里只摆在一起。
  * 班次跨营业日（同旧版收银台的一行轻提示）、补录纸质单条（同旧版收银台顶上的补录条）、扫码收了钱没入账、验过券没结账，
- * 以及 8.3.39 的「团队待结」（有人先离场、还没一起结账的团）、收银台改版 CX23 的「团队预授权」（登记着还没做单的，快到期的标出来）。
+ * 以及收银台改版 CX23 的「团队预授权」（登记着还没做单的，快到期的标出来）。
+ * 8.3.39 加的「团队待结」（有人先离场、还没一起结账的团）12-13 按店主去掉了（CX93）：一天十几个团在店时一长串，太占地方；
+ * 团里谁走了看左栏那一组（「牌已收回，可再发」），主手牌结账时已走的自动带上。
  * 都没有要说的时候整格不占高度（外层 empty:hidden，几个部件没事时都不画东西）。
  */
 import { BackfillBar, type useBackfill } from '../frontdesk/backfill';
@@ -9,16 +11,13 @@ import { UnsettledPayBanner } from '../pay/ScanPay';
 import { UnusedVerificationsBanner } from '../pay/VoucherVerify';
 import { CrossDayShiftNotice } from '../shift/ShiftGate';
 import type { TeamPreauth } from '@shared/team-preauth';
-import { TeamLeavesBanner } from './cashierDeskTeamLeave';
 import { TeamPreauthBanner } from './cashierDeskTeamPreauth';
 
 export function CashierDeskBanners({
   backfill,
-  onTeam,
   onPreauth,
 }: {
   backfill: ReturnType<typeof useBackfill>;
-  onTeam: (visitId: number) => void;
   /** CX23：预授权做单、撤销（useTeamLeave 的 preauthAct）；不给就不画预授权横幅 */
   onPreauth?: (p: TeamPreauth, action: 'complete' | 'void') => void;
 }) {
@@ -38,7 +37,6 @@ export function CashierDeskBanners({
       <UnsettledPayBanner />
       {/* 柚子原有：「N 张券验过没结账」的提醒，可以撤销核销 */}
       <UnusedVerificationsBanner />
-      <TeamLeavesBanner onOpen={onTeam} />
       {onPreauth && <TeamPreauthBanner onAct={onPreauth} />}
     </div>
   );

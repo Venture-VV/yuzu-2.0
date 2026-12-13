@@ -1,7 +1,7 @@
 // 团队套餐第二期（店主 2026-12-11 TD7、TD8，docs/GROUP_DEAL_PRICE.md）：收银台打开套餐团的团员，账单上门票与套餐内的那几行标「套餐内」，
 // 列出「团队套餐（1 份）」按成交价；最下面大字写本人应付，转给主手牌的另列；右边小票列出套餐那一份、套餐内抵扣单列；
 // 只勾了团员（没带主手牌）是团员离场（店主 2026-12-12 CX78、CX82）：结账区写这次收的、本人应付与转给主手牌，不再写「现在还不能结」；
-// 焦点停在主手牌上、勾的是团员时按 F12 也照勾选办团员离场（店主截图那一单）。
+// 焦点停在主手牌上、勾的是团员时按 F12 也照勾选办团员离场（店主截图那一单）；团员照普通买单收完，中栏不冒「现在还不能结」（CX89）。
 // 数据库一半在 tests/group-deal-checkout.test.ts。
 import { randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
@@ -114,22 +114,24 @@ test('套餐团的团员：门票与套餐内的明细标「套餐内」、列�
   await expect(page.getByTestId(`receipt-leave-${memberTag}`)).toContainText(formatYuan(plan.selfAmount));
   await expect(page.getByTestId('checkout-area')).not.toContainText('把主手牌');
   await expect(page.getByText('团队套餐：现在还不能结')).toHaveCount(0);
-  await expect(page.getByTestId('checkout-start')).toContainText(`收 ${formatYuan(plan.needPrepay)} · ${memberTag} 先走`);
-  // 店主截图那一单：焦点换到主手牌（点左栏，不算滴），勾的还是团员；按 F12 照勾选办团员离场，不走单独结清、不被 TD8 拦
+  // CX89：大按钮和普通买单一样写「结账」，收多少看大字
+  await expect(page.getByTestId('checkout-start')).toContainText('结账');
+  await expect(page.getByTestId('checkout-start')).not.toContainText('先走');
+  // 店主截图那一单：焦点换到主手牌（点左栏，不算滴），勾的还是团员；按 F12 照勾选直接收款（不问一句），只收套餐外自付的，不被 TD8 拦
   await page.getByTestId(`team-tag-${masterTag}`).click();
   await expect(page.getByTestId('bill-tag')).toHaveText(masterTag!);
   await expect(page.getByTestId(`team-check-${masterTag}`)).not.toBeChecked();
   await expect(page.getByTestId(`team-check-${memberTag}`)).toBeChecked();
   await expect(split).toBeVisible();
   await page.keyboard.press('F12');
-  const ask = page.getByTestId('ask-panel');
-  await expect(ask).toHaveAttribute('aria-label', '团员先走');
-  await expect(ask).toContainText(`手牌 ${memberTag}`);
-  await expect(ask).toContainText(`转给主手牌 ${masterTag}`);
-  // 套餐团不给「本人全部自己结清」（TD8）
-  await expect(ask).not.toContainText('本人全部自己结清');
+  await expect(page.getByTestId('pay-dock')).toBeVisible();
+  await expect(page.getByTestId('ask-panel')).toHaveCount(0);
+  await expect(page.getByTestId('checkout-due')).toHaveText(formatYuan(plan.needPrepay));
+  const note = page.getByTestId('pay-leave-note');
+  await expect(note).toContainText(`只收 ${memberTag} 自己付的`);
+  await expect(note).toContainText(`挂主的 ${formatYuan(deal)} 转给主手牌 ${masterTag}`);
   await page.keyboard.press('Escape');
-  await expect(ask).toHaveCount(0);
+  await expect(page.getByTestId('pay-dock')).toHaveCount(0);
   // 勾上主手牌就是整团一起结（CX79）：照常写合计，套餐内抵掉的单列、不算进单项优惠（TD7）
   await page.getByTestId(`team-check-${masterTag}`).click();
   await expect(split).toHaveCount(0);
@@ -138,6 +140,26 @@ test('套餐团的团员：门票与套餐内的明细标「套餐内」、列�
   const covered = both.visits.reduce((n, x) => n + (x.deal?.coveredTotal ?? 0), 0);
   expect(covered).toBeGreaterThanOrEqual(ticket.price12h! + item.price);
   await expect(page.getByTestId('receipt-deal-covered')).toContainText(formatYuan(covered));
+
+  // CX89：去掉主手牌的勾，团员照普通买单收现金结掉；收完写手牌已收回，中栏不冒「现在还不能结」（原来这时冒出来，看着像没结成）
+  await page.getByTestId(`team-check-${masterTag}`).click();
+  await expect(split).toBeVisible();
+  await page.keyboard.press('F12');
+  await expect(page.getByTestId('pay-dock')).toBeVisible();
+  await page.locator('[data-testid="pay-methods"] [data-pay="cash"]').click();
+  await page.getByTestId('cashier-search').focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('settle-summary')).toHaveAttribute('data-ripe', 'true');
+  await page.keyboard.press('Enter');
+  const done = page.getByTestId('pay-done');
+  await expect(done).toHaveAttribute('data-route', 'leave');
+  await expect(done).toContainText(`手牌 ${memberTag} 已收回，可以发给下一位客人`);
+  await expect(done).toContainText(`挂主的 ${formatYuan(deal)} 转给主手牌 ${masterTag}`);
+  await expect(page.getByText('团队套餐：现在还不能结')).toHaveCount(0);
+  // CX93：页头不再有「团队待结」
+  await expect(page.getByTestId('team-leaves-banner')).toHaveCount(0);
+  await page.keyboard.press('Enter');
+  await expect(done).toHaveCount(0);
 
   // 收尾：主手牌带上团员一起结（照核对收现金），不留在店的牌给别的用例
   const p = (await (await page.request.get(`/api/frontdesk/checkout-preview?ids=${master.id},${member.id}`)).json()) as CheckoutPreview;

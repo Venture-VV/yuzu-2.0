@@ -23,7 +23,7 @@ export const CMD_GROUPS: readonly { title: string; ids: readonly string[] }[] = 
 /** 按钮下面那句小字：做什么、对谁 */
 export const CMD_HINTS: Readonly<Record<string, string>> = {
   checkout: '左边勾上的人结账走（右下角大按钮）',
-  leave: '团员只付自己的，挂主的记到主手牌；手牌收回可再发',
+  leave: '只付自己的，挂主的记到主手牌；牌收回可再发',
   stay: '现在付清，人还在店里玩',
   proxy: '这张牌的账让另一张牌付',
   single: '同一组里只结开着的这张',

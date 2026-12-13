@@ -21,7 +21,7 @@ import type { usePayRows } from '../frontdesk/payments';
 import type { useFrontdeskOp } from '../frontdesk/pending';
 import { settleDeltaNote } from './cashierDeskPrepay';
 import type { TeamLeavePlan } from '@shared/group-reception';
-import { leaveDueNote } from './cashierDeskTeamLeave';
+import { leaveDueNote, type LeaveDone } from './cashierDeskTeamLeave';
 import { DeskStatusRow, type DeskStatus } from './CashierDeskStatus';
 import { CashierDeskAllCmds } from './CashierDeskAllCmds';
 
@@ -315,6 +315,7 @@ export function CashierDeskCheckout({
   stays,
   invoice,
   leave = null,
+  leaveDone = null,
   unticked = [],
   tickOnly,
   tickAlso,
@@ -371,6 +372,8 @@ export function CashierDeskCheckout({
   invoice: string[];
   /** CX82：只勾了团员、走团员离场时的核对（还在取是 loading）；照常结账为 null */
   leave?: TeamLeavePlan | 'loading' | null;
+  /** CX89：团员结账刚收完（收了多少、牌收回了、转给主手牌多少）；没有是 null */
+  leaveDone?: LeaveDone | null;
   /** CX79：勾了主手牌、团里还没勾的在店团员：给「去办」按钮 */
   unticked?: readonly Mate[];
   /** 「去办」：只勾这几张 / 把这几张也勾上（cashierDeskTeam.ts useMateTicks） */
@@ -380,8 +383,12 @@ export function CashierDeskCheckout({
   const staysTotal = stays.reduce((n, l) => n + (l.amount ?? 0), 0);
   // 收款前的大字连买单不离场的一起算（店主 2026-12-12：原来只算离场的，看着像没收那几张的钱）
   const dueAll = dueWithStays(dueShown, payIds.length, stays);
-  // 收银改版第一批：大按钮写收多少、谁走；办不了是灰的，原因在上面，旁边给「去办」
-  const go = goLabelOf({ open: !!v && open, block, leave, mates, payIds, stayCodes: stays.map((l) => l.tagCode), due: dueAll, offset: depositOffset, unticked: unticked.map((m) => m.tagCode) });
+  // 收银改版第一批：大按钮只写这一下做什么（店主 12-13「按钮上的文字太多了」，CX83）；办不了是灰的，原因在大字上面，旁边给「去办」
+  const go = goLabelOf({ open: !!v && open, block, leave, mates, payIds, stayCodes: stays.map((l) => l.tagCode) });
+  // CX79：勾了主手牌、团里还有在店的没勾：原因写在大字上面那一行（按钮只写「还不能结」）
+  const untickedNote = v && open && !leave && unticked.length > 0 ? `${codesText(unticked.map((m) => m.tagCode))} 还在店，没勾` : null;
+  // CX89：团员结账收的只是自己付的：结清按钮写这个数，不写整张单的应收
+  const payTotal = leave && leave !== 'loading' ? leave.needPrepay : dueShown;
   const me = v ? mates.find((m) => m.visitId === v.id) : undefined;
   const fixes: { key: string; text: string; run: () => void }[] =
     !v || !open || leave
@@ -396,8 +403,25 @@ export function CashierDeskCheckout({
           : [];
   return (
     <div className="w-full min-w-0 lg:w-[420px] lg:min-w-[320px]" data-testid="checkout-area" aria-label="结账区">
-      {!result && <DeskStatusRow items={status} />}
-      {result ? (
+      {!result && !leaveDone && <DeskStatusRow items={status} />}
+      {leaveDone ? (
+        // CX89：团员结账收好了：和普通买单收完一样，大字写收了多少，下面写牌收回了、挂主的转给谁；回车下一位
+        <div data-testid="pay-done" data-route="leave">
+          <div className="mb-2 flex items-end justify-between gap-3">
+            <span className="text-[12.5px] text-ink-3">{leaveDone.paid > 0 ? `已收款${leaveDone.change > 0 ? ` · 找零 ${formatYuan(leaveDone.change)}` : ''}` : '不用收钱'}</span>
+            <Money cents={leaveDone.paid} className="text-[26px] leading-none font-bold" />
+          </div>
+          <p className="mb-0.5 text-[13px] font-bold text-pine" data-testid="pay-done-tag">
+            手牌 {leaveDone.codes.join('、')} 已收回，可以发给下一位客人
+          </p>
+          <p className="mb-2 text-[12.5px] text-ink-2">
+            挂主的 {formatYuan(leaveDone.masterAmount)} 转给主手牌 {leaveDone.masterTagCode ?? ''}，最后一起结
+          </p>
+          <Button variant="primary" size="lg" className="h-14 w-full text-[16px]" onClick={() => nextGuest()}>
+            下一位 <Kbd>Enter</Kbd>
+          </Button>
+        </div>
+      ) : result ? (
         <div data-testid="pay-done">
           <div className="mb-2 flex items-end justify-between gap-3">
             <span className="text-[12.5px] text-ink-3">已收款{doneChange > 0 ? ` · 找零 ${formatYuan(doneChange)}` : ''}</span>
@@ -500,6 +524,12 @@ export function CashierDeskCheckout({
                 </span>
               </div>
               {v && open && serviceFee && <ServiceFeeNote fee={serviceFee} />}
+              {/* CX89：团员结账只收他自己付的，挂主的不收 */}
+              {leave && leave !== 'loading' && (
+                <p className="mb-2 text-[13px] font-semibold text-pine" data-testid="pay-leave-note">
+                  只收 {codesText(leave.splits.map((x) => x.tagCode))} 自己付的 · 挂主的 {formatYuan(leave.masterAmount)} 转给主手牌 {leave.splits[0]?.masterTagCode ?? ''}
+                </p>
+              )}
               {/* CX12：买单不离场的几张另起一节，要收的 = 离场的应收 + 买单不离场的全额 */}
               {v && open && stays.length > 0 && (
                 <div className="mb-2 rounded-[10px] border border-lake/40 bg-lake-soft px-3 py-2 text-[13px]" data-testid="stay-lines">
@@ -560,8 +590,9 @@ export function CashierDeskCheckout({
                   <p className="text-[14px] font-bold text-ink">收齐了，核对一下再结清</p>
                   <dl className="mt-1.5 space-y-0.5 text-[13px] text-ink-2">
                     <div className="flex justify-between gap-3">
-                      <dt>{stays.length > 0 ? '离场的应收' : '应收'}</dt>
-                      <dd className="num font-semibold text-ink">{formatYuan(dueShown ?? 0)}</dd>
+                      {/* CX89：团员结账只收自己付的，不写整张单的应收 */}
+                      <dt>{leave && leave !== 'loading' ? '自己付的' : stays.length > 0 ? '离场的应收' : '应收'}</dt>
+                      <dd className="num font-semibold text-ink">{formatYuan(payTotal ?? 0)}</dd>
                     </div>
                     {stays.map((l) => (
                       <div key={l.visitId} className="flex justify-between gap-3 text-lake" data-testid={`settle-stay-${l.tagCode}`}>
@@ -617,9 +648,9 @@ export function CashierDeskCheckout({
                   {op.busy
                     ? '正在结账…'
                     : reviewing
-                      ? `结清 ${dueShown !== null ? formatYuan(dueShown) : ''}`
+                      ? `结清 ${payTotal !== null ? formatYuan(payTotal) : ''}`
                       : payRemain <= 0 && (pay.rows.length > 0 || due === 0)
-                        ? `确认结账 ${dueShown !== null ? formatYuan(dueShown) : ''}`
+                        ? `确认结账 ${payTotal !== null ? formatYuan(payTotal) : ''}`
                         : payMethod.id === 'cash' && payTyped !== null && payTyped > payRemain
                           ? `人民币现金 收 ${formatYuan(payTyped)} · 找零 ${formatYuan(payTyped - payRemain)}`
                           : payMethod.id === 'wechat' || payMethod.id === 'alipay'
@@ -637,9 +668,7 @@ export function CashierDeskCheckout({
             // CX82：团员离场：大字是这次收的（这几张自己付的、扣掉已预付的），下面写本人应付与转给主手牌；不写单独结清的数
             <>
               <div className="mb-2 flex items-end justify-between gap-3">
-                <span className="text-[12.5px] text-ink-3">
-                  {leave === 'loading' ? '团员先走' : `团员先走 · 手牌 ${leave.splits.map((x) => x.tagCode).join('、')}${leave.splits.length > 1 ? ' 一起' : ''}`} · 这次收
-                </span>
+                <span className="text-[12.5px] text-ink-3">{leave === 'loading' ? '这次收' : `手牌 ${leave.splits.map((x) => x.tagCode).join('、')} · 这次收`}</span>
                 {leave === 'loading' ? (
                   <span className="text-[13px] text-ink-3">算着…</span>
                 ) : (
@@ -657,12 +686,18 @@ export function CashierDeskCheckout({
           ) : (
             <>
               <div className="mb-2 flex items-end justify-between gap-3">
-                <span className="text-[12.5px] text-ink-3">
-                  {v && !open && viewCheckout
-                    ? '这张手牌已结账'
-                    : !v || !open
-                      ? '还没打开手牌'
-                      : payScopeLabel({ mates: mates.length, leaveCodes: mates.filter((m) => payIds.includes(m.visitId)).map((m) => m.tagCode), stayCodes: stays.map((l) => l.tagCode) })}
+                <span
+                  className={untickedNote ? 'text-[13px] font-bold text-clay' : 'text-[12.5px] text-ink-3'}
+                  role={untickedNote ? 'status' : undefined}
+                  data-testid={untickedNote ? 'checkout-unticked' : undefined}
+                >
+                  {untickedNote
+                    ? untickedNote
+                    : v && !open && viewCheckout
+                      ? '这张手牌已结账'
+                      : !v || !open
+                        ? '还没打开手牌'
+                        : payScopeLabel({ mates: mates.length, leaveCodes: mates.filter((m) => payIds.includes(m.visitId)).map((m) => m.tagCode), stayCodes: stays.map((l) => l.tagCode) })}
                 </span>
                 {v && open && dueAll !== null && go.amount && (
                   <span data-testid="checkout-due" data-stays={staysTotal}>
@@ -685,7 +720,7 @@ export function CashierDeskCheckout({
               )}
             </>
           )}
-          {/* 不能结账的原因（只有买单不离场的 F12 收那几张的全额，CX11；一张都没勾的、还有团员没勾的写在按钮上，这里不写，免得收银机 1280×720 上把三栏挤矮），下面是「去办」 */}
+          {/* 不能结账的原因（只有买单不离场的 F12 收那几张的全额，CX11；一张都没勾的写在按钮上、还有团员没勾的写在大字上面那一行，这里不写，免得收银机 1280×720 上把三栏挤矮），下面是「去办」 */}
           {block && v && open && payIds.length > 0 && !(unticked.length > 0 && !leave) && (
             <p role="status" className="mb-2 rounded-[10px] bg-clay-soft px-3 py-2 text-[13px] leading-snug font-semibold text-clay" data-testid="checkout-block">
               {block}
