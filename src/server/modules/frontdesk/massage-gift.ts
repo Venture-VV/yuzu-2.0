@@ -1,12 +1,13 @@
 // 按摩礼遇（店主 2026-12-12 至 12-13，docs/CASHIER_GIFTS.md，docs/PENDING_DECISIONS.md AY1–AY15）：结账核对与结账共用。
-// 每张手牌按摩（价目表「按摩及助浴」）打完折的金额，挂了会员的每满 ¥1600、没挂的每满 ¥1800 得一张，减「对应时长的裸票」；
+// 每张手牌按摩（价目表「按摩及助浴」）打完折的金额，挂了会员的每满 ¥1600、没挂的每满 ¥1800 得一张，减「对应时长的裸票」（后台选的那张门票此刻的价）；
 // 先减本牌、再减同一张结账单里的同行（@shared/cashier-gifts 的 massageGiftPlan）。结账时挂上门票那一行以后记成那一行的自动折扣
 // （单项打折表，档 auto、规则 massage_gift），反结账撤下（checkout-charges.ts 的 voidCheckoutCharges）。
 
-import { MASSAGE_GIFT_CATEGORIES, massageGiftPlan, type MassageGiftPlan, type MassageGiftRules } from '@shared/cashier-gifts';
+import { MASSAGE_GIFT_CATEGORIES, massageGiftPlan, massageGiftPrices, type MassageGiftPlan, type MassageGiftRules } from '@shared/cashier-gifts';
 import type { PickCard } from '@shared/ticket-pick';
 import type { Db } from '../../db';
 import { conflict } from '../../lib/errors';
+import { listTicketTypes } from './tickets';
 
 export interface MassageGiftVisitInput {
   visitId: number;
@@ -60,8 +61,11 @@ export async function massageGiftOf(db: Db, rules: MassageGiftRules, visits: rea
     massage.set(v.visitId, sum);
     lines.set(v.visitId, ids);
   }
+  // 裸票价跟门票价走（店主 2026-12-13）：有牌够一档才读门票，按后台选的编码取那张票此刻的价
+  const reaches = visits.some((v) => (massage.get(v.visitId) ?? 0) >= (v.member ? rules.memberEvery : rules.guestEvery));
+  const prices = reaches ? massageGiftPrices(rules, await listTicketTypes(db)) : { bare12h: 0, bare24h: 0 };
   const plan = massageGiftPlan(
-    rules,
+    { ...rules, ...prices },
     visits.map((v) => ({
       visitId: v.visitId,
       tagCode: v.tagCode,

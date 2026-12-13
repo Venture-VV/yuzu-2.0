@@ -152,7 +152,7 @@ describe('会员档级与 VIP 柜（会员体系 v2，v0.7.23）', () => {
       serviceFeeBp: 0,
       roundOff: 'none',
       // 店主 2026-12-13 按摩礼遇（AY15）：默认开，会员 / 非会员每满 ¥1600 / ¥1800，12 / 24 小时裸票价 ¥499 / ¥599
-      massageGift: { enabled: true, memberEvery: 160_000, guestEvery: 180_000, bare12h: 49_900, bare24h: 59_900 },
+      massageGift: { enabled: true, memberEvery: 160_000, guestEvery: 180_000, bare12hCode: null, bare24hCode: null },
     });
     expect(await setRules({ vipLevelThresholds: [0, 5_000_000, 5_000_000] })).toEqual(before);
     expect(await setRules({ vipOverrideEnabled: true })).toEqual(before);
