@@ -236,7 +236,7 @@ describe('文档检查', () => {
       expect(decisionPrefixProblems(text, undefined, {})).toEqual([]);
       const ids = decisionIds(text);
       expect(ids.map((x) => x.key)).toEqual(['FV1', 'FV9', 'FV10', 'FV14', 'FV15', 'FV19', 'V71-a', 'V71-b', 'CX0', 'CX1']);
-      expect(ids[2].group.title).toBe('食堂刷脸');
+      expect(ids[2]?.group.title).toBe('食堂刷脸');
     });
 
     it('历史基线里的前缀只核对组数与重复次数：不超过放过，再开一组或再写一遍报出来', () => {
