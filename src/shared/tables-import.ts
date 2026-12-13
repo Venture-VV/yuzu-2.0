@@ -1,9 +1,9 @@
 // 桌台批量导入（店主 2026-12-11：后台「餐饮 → 桌台」新建桌台旁边加批量导入，「下载模板」就是门店给的《桌台列表导入表格》）。
 // 下载模板 → 选 Excel（.xlsx）或 CSV → 预览逐行核对 → 导入；有一行不对整份不写，报第几行哪里不对。
-// 模板四列照门店的表：桌台号、桌台类型、消费分区、标准用餐人数。落到桌台的：
+// 模板照门店的表（店主 2026-12-13 起是七列的《桌台列表导入模板》，第一行填写须知；桌台名称、英文名、桌台描述选填，桌台没有地方放、不存，TZ10）。落到桌台的：
 //   · 桌台号 → 桌号（必填，最多 12 字，不能与已有的、表里别的行重名，不分大小写）；
-//   · 桌台类型 → 包房房型：写房型名（「桌台」页上面「包房房型」里的）就是挂这个房型的包房；空着或写「散台」「大厅」这类就不是包房；
-//     别的字一律报错（不猜：认错了包房，低消就不对）；
+//   · 桌台类型 → 包房房型：写房型名（「桌台」页上面「包房房型」里的）就是挂这个房型的包房；空着、写「散台」「大厅」，或别的不带
+//     「包」「厢」「雅」字样的（「自助餐台」）就不是包房，预览里提一句；带这几个字又对不上房型的报错（不猜：认错了包房，低消就不对）；
 //   · 消费分区 → 分区（「餐饮设置 → 分区」）：空着为不分区；列表里没有的导入时加进列表（与「新建桌台」一样），停用的分区不行；
 //   · 标准用餐人数 → 座位（1–99，开台时人数默认按它）：空着按 4。
 // 已经有、而且四样都一样的桌算「已有，不变」，不重复建：没收到结果的那一次，原样再导一次就行；已有但不一样的报错（在列表里改）。
@@ -22,6 +22,9 @@ export const TABLE_IMPORT_ALIASES: Record<TableImportColumn, readonly string[]> 
   标准用餐人数: ['标准用餐人数', '用餐人数', '座位', '座位数', '人数'],
 };
 
+/** 桌台类型对不上房型、又带这几个字的，像包房，报错（TZ10） */
+export const TABLE_IMPORT_ROOM_WORDS = /[包厢雅]/;
+
 /** 桌台类型写这些（或空着）就是不是包房 */
 export const TABLE_IMPORT_PLAIN_TYPES = ['散台', '散桌', '大厅', '普通', '不是包房', '无'] as const;
 
@@ -32,7 +35,7 @@ export const TABLE_IMPORT_DEFAULT_SEATS = 4;
 export const MAX_TABLE_IMPORT_ROWS = 500;
 
 /** 下载的模板文件名 */
-export const TABLE_IMPORT_TEMPLATE_FILE = '桌台列表导入表格.xlsx';
+export const TABLE_IMPORT_TEMPLATE_FILE = '桌台列表导入模板.xlsx';
 
 export interface TableImportFile {
   fileName: string;
@@ -70,6 +73,8 @@ export interface TableImportPreview {
   newZones: string[];
   rows: TableImportRow[];
   issues: TableImportIssue[];
+  /** 不挡导入的提醒（桌台类型建成普通桌台的） */
+  notices: string[];
 }
 
 export interface TableImportResult {

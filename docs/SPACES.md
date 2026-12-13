@@ -128,3 +128,15 @@
 - 价目表切换生效（店主 2026-12-11，`docs/CRM_ROOM_FLOW.md` 第 27 节）：生效中的「房间价格」每一行按备注的房号走一遍「覆盖房型」（同一段写法 `planRows` / `writeRoomTypeRows`），只管房间归哪个房型：房型上的五样、房间的几人房与容量不改（备注写了「单人间：…」的照写），不停用；导入记录的文件名写「价目表『某某』切换生效」。同日起一行是房态里一个大类，备注「头疗:…」分出子房型，「以新表为准」导入的停用表里写到的大类里、表里没有的房间（客房、休息大厅一类与有人用着的不停，`docs/CRM_ROOM_FLOW.md` 第 28 节）。
 - 回滚：先 `docs/rollback/911_room_type_import_validate.down.sql`，再 `docs/rollback/910_room_type_import.down.sql`（导入记录、直接指定的房型、几人房与房型上的五样一起丢掉，房间与房型本身留着）。
 - 用例：`tests/room-types.test.ts`「写入（第二批）」三条、`e2e/room-types.spec.ts`「写入」一条、「新房型多选」一条（十几个新房型全选 / 全不选、滚到下面逐行勾页面外壳不被滚走）、「有问题的行」一条；`tests/room-types.test.ts`「跳过有问题的行」一条。
+
+## 14. 一个入口认三张表：《房间列表》《桌台列表》《娱乐设备》（店主 2026-12-13，`docs/PENDING_DECISIONS.md` TZ1–TZ13）
+
+店主给了门店的三张导入表，「空间台账 → 导入」选哪张都行，按表头认出是哪一张；「下载模版」是《房间列表导入模板》（照原样：第一行填写须知、第二行表头，深红底必填、深灰底选填），另两张在说明里点名下载（`GET /api/admin/spaces/import/template?kind=rooms|tables|devices`，模版写法 `src/server/lib/list-template.ts`）。八列的房型台账（第 13 节，「导出现有房型」就是这种）照样认。价目表从这一版起只管价格，房间、桌台、台位都从这里建（TZ2，`docs/PRICE_CATALOG.md` 第 15 节）。
+
+- **预览**（`POST /api/admin/spaces/import/preview`，权限同空间台账）：`space-import.ts` 的 `readSpaceSheet` 在前 10 行里找表头，按表头认（`@shared/space-import` 的 `spaceImportKindOf`：房号 + 房间类型、桌台号 + 桌台类型、设备类型 + 位置号 / 设备号，有「房型」一列的按房型台账），各回各的样子（`SpaceImportPreview`）。认不出来 `IMPORT_KIND`。
+- **《房间列表》**（一行一间，房号、房间类型、消费分区、可容纳人数必填，房间名称、英文名、房间描述选填，TZ4–TZ9）：按房间类型合成房型行（几人间照可容纳人数），走第 13 节同一条写入（`POST /api/admin/spaces/room-types/imports`，`applyRoomTypeImport` 带 `planRoomList`）——新房型照旧逐个勾、两种写入方式照旧；房型上的收费参考等五样不改（`keepFields`）。消费分区是楼层（「三楼」「3F」「L3」）或已有的区域（TZ6）；房间名称、英文名、房间描述写进空间的显示名、英文名、备注（空着的已有房间不改）。客房那几间提交以后另起一个事务建客房房间（`room-hotel-sync.ts`，房价用「客房 → 房型」里同名的、不改价，没有的那几间只建空间、写明，TZ5）。
+- **区域**（TZ13，`space-import-zones.ts` 与页面 `SpaceImportZones.tsx`）：按「房型（设备类型）+ 楼层」分组：这个房型在那一层已有的房间多数在哪个区就是哪个；名字一样的（SPA房 ↔ SPA区）「对得上」；只有一个区域名字包含它或被它包含的（足浴娱乐房 ⊃ 足浴区）「推测，请核对」；认不出来的由导入的人选已有的区域、新建（名字先填「房型去掉房 + 区」）、先不分（已有房间区域不动，新房间不分区）。写入带每组的选择 `zones: [{key, zoneId | newZone | later}]`，没认出来又没选的拒绝（`ZONE_CHOICE_REQUIRED`），选的区域停用了、不在那一层的拒绝请重新预览（`ZONE_STALE`）；新建的区域在导入的事务里建（审计 `space_zone_saved`）。
+- **《桌台列表》**（TZ10）：建餐饮的桌台，与「餐饮 → 桌台」的批量导入同一条路（`tables-import.ts`，写入 `POST /api/admin/dining/tables/import`，权限「管理价目」）；七列新表，消费分区是餐饮的分区；桌台类型对不上「包房房型」、又不带「包」「厢」「雅」的建成普通桌台、预览里提醒；选填三列不存。
+- **《娱乐设备》**（TZ11、TZ12，`space-device-import.ts`，写入 `POST /api/admin/spaces/devices/imports`）：一行一台，位置号是编码（空着用设备号）；设备类型还不是台位的导入时设成台位（改开单即占用的规则，要「系统设置」权限，没有的那几行写明不写；开单即占用最多 20 个业态）；区域同上；位置号在台账里已是别的业态或房型里的房间的报错；可以跳过有问题的行。带操作编号（业务类型沿用 `space_import`），记一条导入记录（文件名前面加「娱乐设备：」）。提交以后对一遍价目表「娱乐价格」同名那一行设计费（`syncLeisureTables` 的 `pricingOnly`，只看这份文件里的业态）；对不上的提醒（如设备类型「电竞电脑」、价目表「大厅电竞」）。编码里有字母 O 的提醒是不是数字 0。
+- 加锁见 `docs/LOCKING.md` 第 5 节。
+- 用例：`tests/space-import.test.ts`（模版与认表、区域认得出 / 要选 / 新建 / 先不分、再导一次、客房、桌台七列、娱乐设备）、`tests/room-types.test.ts`（八列房型台账照旧）、`tests/dining-tables-import.test.ts`、`tests/leisure-v8210.test.ts`。
