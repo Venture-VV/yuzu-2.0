@@ -42,12 +42,12 @@ import { discountAmountOf } from '@shared/bill-adjust';
 import type { ReduceDraft } from './cashierDeskAdjust';
 import { moveBlock } from '../frontdesk/MoveLinesDialog';
 import { askPrepay, openPrepayReceipt } from './cashierDeskPrepay';
-import { askAwayPlan, awayMinutesLabel, awayTargetsOf, offerAwaySlip, type AwayPlan } from './cashierDeskAway';
+import { askAwayPlan, awayMinutesLabel, awayPendingOf, awayTargetsOf, awayWalletOk, offerAwaySlip, type AwayPlan } from './cashierDeskAway';
 import { useFrontlineAltKeys } from './frontlineAltKeys';
 import { pinInto } from './deskMember';
 import type { PayRow, usePayRows } from '../frontdesk/payments';
 import { seedPresetsFor } from './cashierDeskPay';
-import type { useFrontdeskOp } from '../frontdesk/pending';
+import { frontdeskPendingNow, type useFrontdeskOp } from '../frontdesk/pending';
 import type { useBoard, useRefreshFrontdesk, useTicketTypes } from '../frontdesk/queries';
 
 type VisitOp = ReturnType<typeof useFrontdeskOp<VisitDetail>>;
@@ -197,6 +197,9 @@ export function cashierDeskCommands({
     if (paying) return toast({ tone: 'info', title: '正在收款', body: '先 Esc 退出这一笔，再按 F2 外出' });
     if (depositStop()) return;
     const targets = awayTargetsOf(x, mates, payIds);
+    // Codex 审查 #534 P1：上一笔外出没有结果（含正在发的）就不再收钱，先查回或确认作废
+    const unsure = awayOp.locked ? x.tag.code : awayPendingOf(frontdeskPendingNow(), targets);
+    if (unsure) return toast({ tone: 'error', title: `手牌 ${unsure} 上一笔外出还没有结果`, body: '先在顶上「结果待确认」里查回或确认作废，再按 F2；不要再收客人的钱' });
     const held = targets.filter((t) => t.visitId !== x.id && board.data?.tags.some((b) => b.visit?.id === t.visitId && (b.visit.awayLocked || b.visit.awayLockUntil)));
     if (held.length) return toast({ tone: 'error', title: `手牌 ${held.map((t) => t.tagCode).join('、')} 已经外出锁着了`, body: '先把它的勾去掉；要解锁就打开那张按 F2' });
     if (targets.length > AWAY_BATCH_MAX) return toast({ tone: 'error', title: `一次最多 ${AWAY_BATCH_MAX} 张`, body: '先锁一部分，剩下的再按 F2' });
@@ -207,7 +210,7 @@ export function cashierDeskCommands({
     } catch (e) {
       return fail(e, '各张此刻的应收没取回来');
     }
-    const walletOk = targets.length === 1 && !!x.member && x.member.status === 'active' && can('consume.create');
+    const walletOk = awayWalletOk(x, targets, can('consume.create'));
     const r = await askAwayPlan(askFor, { items, walletOk });
     if (!r) return;
     if (r.how === 'pay') return startAwayPay(r.plan);

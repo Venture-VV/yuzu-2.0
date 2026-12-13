@@ -24,7 +24,7 @@ import { TAG_DEPOSIT_METHOD_LABELS } from '@shared/tag-deposit';
 import { api } from '../../lib/api';
 import type { useCan } from '../../lib/session';
 import type { useToast } from '../../components/Toast';
-import { useFrontdeskOp } from '../frontdesk/pending';
+import { pendingFor, useFrontdeskOp, type FrontdeskPendingOp } from '../frontdesk/pending';
 import type { PaymentBody } from '../frontdesk/payments';
 import { stayMinutes } from '../frontdesk/queries';
 import { FRONTLINE_PATHS } from './frontlinePaths';
@@ -97,6 +97,22 @@ export function awayPlanWithDues(plan: AwayPlan, details: Record<string, unknown
   if (byId.size !== plan.items.length || plan.items.some((i) => !byId.has(i.visitId))) return null;
   const items = plan.items.map((i) => ({ ...i, amount: byId.get(i.visitId) ?? 0 }));
   return { ...plan, items, total: items.reduce((n, i) => n + i.amount, 0) };
+}
+
+/**
+ * Codex 审查 #534 P1：要锁的这几张上还有没结果的外出（断网、超时，或正在发）时回那一张的牌号，不能再进收款区——
+ * 不然客人又扫一次码、钱又收一次，提交时才被「结果待确认」拦下（AGENTS.md「结果待确认」：先查回或确认作废）
+ */
+export function awayPendingOf(pending: readonly FrontdeskPendingOp[], targets: readonly { visitId: number; tagCode: string }[]): string | null {
+  return targets.find((t) => pendingFor([...pending], 'tag_away_lock', t.visitId))?.tagCode ?? null;
+}
+
+/**
+ * Codex 审查 #534 P1：「会员储值收预付」只走单张接口、扣的是打开的这张手牌上的会员——要锁的只有一张、就是打开的这张才给这一项
+ * （焦点在 A、只勾了 B 时原来照 A 判断、扣 A 的储值锁 A，B 没锁）
+ */
+export function awayWalletOk(x: { id: number; member?: { status: string } | null }, targets: readonly { visitId: number }[], canConsume: boolean): boolean {
+  return targets.length === 1 && targets[0]!.visitId === x.id && !!x.member && x.member.status === 'active' && canConsume;
 }
 
 /** 外出收完以后结账区那一块（下一位 / Esc 清掉） */
@@ -228,6 +244,7 @@ export function useAwayPayPlan(o: {
     /** F2 那一问选「收预付」：进收款区收这几张此刻的应收（不看结账的拦法），收齐了锁牌 */
     start: (p: AwayPlan) => {
       if (o.paying) return o.toast({ tone: 'info', title: '正在收款', body: '先 Esc 退出这一笔，再按 F2 外出' });
+      if (o.awayOp.locked) return o.toast({ tone: 'error', title: '上一笔外出还没有结果', body: '先在顶上「结果待确认」里查回或确认作废，再按 F2；不要再收客人的钱' });
       o.reset();
       setPlan(p);
       o.setPaying(true);

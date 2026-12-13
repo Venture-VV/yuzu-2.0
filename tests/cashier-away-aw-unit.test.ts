@@ -5,7 +5,8 @@ import { awayDepositMethodsText } from '../src/shared/away-lock';
 import { TAG_DEPOSIT_METHOD_LABELS } from '../src/shared/tag-deposit';
 import type { Ask, Mate } from '../src/client/features/frontline/cashierDeskModel';
 import { CMDS as DESK_COMMANDS, payMethodsOf } from '../src/client/features/frontline/cashierDeskModel';
-import { AWAY_PAY_OFF, askAwayPlan, awayPayRows, awayPlanWithDues, awayTargetsOf, type AwayPlan } from '../src/client/features/frontline/cashierDeskAway';
+import { AWAY_PAY_OFF, askAwayPlan, awayPayRows, awayPendingOf, awayPlanWithDues, awayTargetsOf, awayWalletOk, type AwayPlan } from '../src/client/features/frontline/cashierDeskAway';
+import type { FrontdeskPendingOp } from '../src/client/features/frontdesk/pending';
 
 const mate = (visitId: number, tagCode: string, extra: Partial<Mate> = {}): Mate => ({ visitId, tagCode, label: '散客', amountCents: 0, lineCount: 0, ...extra });
 const v = { id: 1, tag: { code: 'A01' } };
@@ -149,5 +150,49 @@ describe('命令：F2 = 外出，「几人一起外出」并进 F2（用户 2026
     expect(DESK_COMMANDS.filter((c) => c.key === 'F2')).toHaveLength(1);
     expect(away!.alias).toEqual(expect.arrayContaining(['锁牌外出', '几人一起外出']));
     expect(DESK_COMMANDS.some((c) => c.id === 'awayGroup')).toBe(false);
+  });
+});
+
+// Codex 审查 #534 的两条 P1
+describe('awayWalletOk：会员储值收预付只给「要锁的就是打开的这张」', () => {
+  const a = { id: 1, member: { status: 'active' } };
+  it('焦点在 A、只勾了 B：不给（原来照 A 判断，扣 A 的储值锁 A，B 没锁）', () => {
+    expect(awayWalletOk(a, [{ visitId: 2 }], true)).toBe(false);
+  });
+  it('就是 A 一张、会员在用、有会员消费权限：给；几张、没权限、不是会员、会员停用：不给', () => {
+    expect(awayWalletOk(a, [{ visitId: 1 }], true)).toBe(true);
+    expect(awayWalletOk(a, [{ visitId: 1 }, { visitId: 2 }], true)).toBe(false);
+    expect(awayWalletOk(a, [{ visitId: 1 }], false)).toBe(false);
+    expect(awayWalletOk({ id: 1, member: null }, [{ visitId: 1 }], true)).toBe(false);
+    expect(awayWalletOk({ id: 1, member: { status: 'frozen' } }, [{ visitId: 1 }], true)).toBe(false);
+  });
+});
+
+describe('awayPendingOf：要锁的几张上还有没结果的外出，不再进收款区收钱', () => {
+  const op = (o: Partial<FrontdeskPendingOp>): FrontdeskPendingOp => ({
+    key: 'k',
+    type: 'tag_away_lock',
+    url: '/api/frontdesk/away-locks/batch',
+    body: {},
+    visitId: null,
+    tagCodes: [],
+    summary: '',
+    amount: 100,
+    staffName: '收银',
+    createdAt: '2026-12-13T12:00:00.000Z',
+    ...o,
+  });
+  const targets = [
+    { visitId: 1, tagCode: 'A01' },
+    { visitId: 2, tagCode: 'A02' },
+  ];
+  it('几张一起锁、没结果的那笔记在 visitIds 里：焦点换了别的手牌也认得出来', () => {
+    expect(awayPendingOf([op({ visitId: 9, visitIds: [9, 2] })], targets)).toBe('A02');
+    expect(awayPendingOf([op({ visitId: 1 })], targets)).toBe('A01');
+  });
+  it('别的手牌上的、别的类型（解锁、结账）的不拦', () => {
+    expect(awayPendingOf([op({ visitId: 9, visitIds: [9] })], targets)).toBeNull();
+    expect(awayPendingOf([op({ visitId: 1, type: 'tag_away_unlock' })], targets)).toBeNull();
+    expect(awayPendingOf([], targets)).toBeNull();
   });
 });
