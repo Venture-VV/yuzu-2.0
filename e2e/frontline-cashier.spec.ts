@@ -3,7 +3,7 @@
 //   ① 原地址能打开，三栏（团队手牌、消费明细、小票）、命令栏、结账区都在；侧栏「新版」一栏不再列，
 //      页头能跳去另外两页新版，没有「旧版」按钮、-old 跳回原地址；没有前台权限的账号进不去；
 //   ② 只读的操作：敲牌号回车打开一张在店手牌，应收是关键金额（[data-money="key"]）；F4 / F3 就地问一句、Esc 一层层退；
-//      F2 促销还没有接口，提示「暂未开放」；「/」敲命令；没打开手牌按 F12、敲库里没有的牌号各有一句提示；
+//      F2 外出就地问一句（AW5；促销藏起来了，CX59 G1）；「/」敲命令；没打开手牌按 F12、敲库里没有的牌号各有一句提示；
 //   ③ 完整流程（会结账，只在宽度 ≥ 1280 的项目里跑；扫码通道在这一页固定成开着）：自己发一张牌、挂一笔 → 敲牌号 → F12 → 人民币现金收刚好 → 已结清、手牌释放；
 //   ④ 刷卡（需求方 2026-12-01，只在宽度 ≥ 1280 的项目里跑）：自己给三张空牌绑芯片号、两张登记进店，键盘式读卡器（快、慢）滴牌 = 敲牌号，
 //      重复的「本次已刷」、没绑的、空牌、收款时不读；审稿补的：单项操作时卡号里的数字不选操作、左栏没勾上的牌再滴写清、
@@ -170,8 +170,9 @@ test.describe('前端线 · 收银台（新版）', () => {
     // 一排 F 键照 demo 的键位（768 宽以上才排出来；这里的三个尺寸都有）
     const fkeys = page.getByTestId('fkey-bar');
     for (const key of ['F1 会员', 'F4 减免', 'F9 打单', 'F12 结账']) await expect(fkeys).toContainText(key);
-    // 没接上的藏起来了，F2 空着（CX59 G1）
-    for (const gone of ['F2', '促销', '暂未开放']) await expect(fkeys).not.toContainText(gone);
+    // F2 是外出（AW5，店主 2026-12-13）；没接上的促销藏起来了（CX59 G1）
+    await expect(fkeys).toContainText('F2 外出');
+    for (const gone of ['促销', '暂未开放']) await expect(fkeys).not.toContainText(gone);
     await expectFits(page);
   });
 
@@ -237,7 +238,7 @@ test.describe('前端线 · 收银台（新版）', () => {
     await expect(page).not.toHaveURL(/[?&]v=/);
   });
 
-  test('F 键：F4 减免、F3 打折在命令栏上面就地问一句，Esc 退回；F2 空着；「?」打开快捷键表；Esc 一层层退', async ({ page }) => {
+  test('F 键：F4 减免、F3 打折、F2 外出在命令栏上面就地问一句，Esc 退回；「?」打开快捷键表；Esc 一层层退', async ({ page }) => {
     await login(page, 'linlan');
     const tag = await inStoreTag(page);
     test.skip(!tag, '库里此刻没有在店的手牌（只读的用例不自己发牌）');
@@ -266,8 +267,13 @@ test.describe('前端线 · 收银台（新版）', () => {
     await expect(ask).toHaveCount(0);
     await expect(search).not.toBeFocused();
 
-    // F2 空着（促销藏起来了，CX59 G1）：什么都不做
+    // F2 外出（AW5；原来空着，促销藏起来了 CX59 G1）：就地问一句（锁着的问回来没有），Esc 退回，什么都没锁。
+    // 这条只读、不开班：此刻没开班的只提示「还没开班」（开没开看前面的用例跑过什么）
     await page.keyboard.press('F2');
+    const awayAsk = ask.filter({ hasText: '外出' });
+    await expect(awayAsk.or(page.locator('[aria-live="polite"]').getByText('还没开班', { exact: true }))).toBeVisible();
+    await expect(page.locator('[role="dialog"]')).toHaveCount(0);
+    if (await awayAsk.isVisible()) await page.keyboard.press('Escape');
     await expect(ask).toHaveCount(0);
     await expect(page.getByText('暂未开放')).toHaveCount(0);
 
