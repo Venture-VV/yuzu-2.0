@@ -94,6 +94,10 @@ test.describe('会员体系 v2', () => {
     await page.goto('/admin/membership');
     await expect(page.getByTestId('membership-rules')).toBeVisible();
     await expect(page.getByTestId('rule-grade-name-3')).toHaveValue('观澜');
+    // #508：续充最低的提示与店主 12-13 定的 M4（保持 5,000）一致，不再写「建议 1,000」
+    const topUpField = page.getByTestId('rule-topup-min').locator('..');
+    await expect(topUpField).toContainText('5,000（M4）');
+    await expect(topUpField).not.toContainText('建议 1,000');
     await page.getByTestId('rule-topup-min').fill('1000');
     await expect(page.getByTestId('membership-rules-effects')).toContainText('续充 ¥1,000.00：下一笔充值起生效');
     await expect(page.getByTestId('membership-rules-save')).toBeEnabled();
