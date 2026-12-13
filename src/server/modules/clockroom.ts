@@ -629,7 +629,7 @@ export async function startLocked(tx: Tx, deps: Deps, s: SessionRow, actor: Acto
  * 下钟（钟单已锁、已拿技师队列锁）：记实际时长；轮钟按规则排到队尾，连续被退钟的次数清零。
  * auto 为自动下钟的原因；还没上钟的（只有结账时一起收尾才会）上钟、下钟都记在这一刻，实际 0 分钟。
  */
-async function finishLocked(tx: Tx, deps: Deps, s: SessionRow, actor: Actor, at: Date, auto?: string, locate = true): Promise<boolean> {
+export async function finishLocked(tx: Tx, deps: Deps, s: SessionRow, actor: Actor, at: Date, auto?: string, locate = true): Promise<boolean> {
   const start = s.startedAt ? new Date(s.startedAt) : at;
   const end = new Date(Math.max(at.getTime(), start.getTime()));
   // 包房终端暂停计时（迁移 990）：下钟时还在暂停的，这一次暂停到下钟为止；记的实际分钟不算暂停的时间

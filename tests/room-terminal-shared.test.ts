@@ -46,6 +46,8 @@ describe('终端本机记录只认这几种请求', () => {
     expect(ok('/api/room-terminal/sessions/12/resume', { pauseId: 7, note: '' })).toBe('恢复计时（钟单 #12）');
     expect(ok('/api/room-terminal/requests', { sessionId: 12, kind: 'void', reason: '客人临时有事', detail: '' })).toBe('申请退钟（钟单 #12：客人临时有事）');
     expect(ok('/api/room-terminal/calls', { target: 'bar', note: '续一壶茶' })).toBe('呼叫水吧（续一壶茶）');
+    // 12.13 起只有一个「呼叫服务顾问」
+    expect(ok('/api/room-terminal/calls', { target: 'service', note: '' })).toBe('呼叫服务顾问');
   });
 
   it('认不得的：别的地址、多了字段、编号对不上、方法不对、类型不对', () => {

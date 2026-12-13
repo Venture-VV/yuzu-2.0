@@ -3,7 +3,7 @@
 // 本机存储谁都能改：只认下面几种请求的封闭格式，列表上的说明按请求内容重新生成，不用存着的 summary。
 // 到房上钟（刷工牌、核对手牌）不带编号：重提时服务端说「已上钟」就是上过了，刷新看到的就是结果。
 
-import { SERVICE_CALL_TARGET_LABELS, SERVICE_CALL_TARGETS, TERMINAL_REQUEST_KINDS, TERMINAL_REQUEST_LABELS, MAX_TERMINAL_NOTE, MAX_TERMINAL_REASON } from '@shared/room-terminal';
+import { SERVICE_CALL_TARGET_LABELS, SERVICE_CALL_TARGETS, TERMINAL_REQUEST_KINDS, TERMINAL_REQUEST_LABELS, MAX_TERMINAL_NOTE, MAX_TERMINAL_REASON, UNIFIED_CALL_TARGET } from '@shared/room-terminal';
 import type { ServiceCallTarget, TerminalRequestKind } from '@shared/room-terminal';
 import { formatYuan } from '@shared/money';
 import { createLocalOps, type LocalOp } from '../../lib/localOps';
@@ -58,7 +58,8 @@ export const resumeOp = (sessionId: number, pauseId: number, staffId: number) =>
 export const extendUrl = (sessionId: number) => `/api/room-terminal/sessions/${sessionId}/extend`;
 export const requestOp = (sessionId: number, kind: TerminalRequestKind, reason: string, detail: string, staffId: number) =>
   op('/api/room-terminal/requests', { sessionId, kind, reason, detail }, staffId);
-export const callOp = (target: ServiceCallTarget, note: string, staffId: number) => op('/api/room-terminal/calls', { target, note }, staffId);
+/** 呼叫服务顾问（12.13 起不分类别，TO2）：库里记 service；以前别的类别的「结果待确认」照上面原样认 */
+export const callOp = (note: string, staffId: number) => op('/api/room-terminal/calls', { target: UNIFIED_CALL_TARGET, note }, staffId);
 
 /**
  * 这张钟现在能不能再加钟（Codex 审查 #355）：5 秒倒计时里、正在发、或者本机还有这张钟没确认的加钟，都不能——

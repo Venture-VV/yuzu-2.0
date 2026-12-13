@@ -3,13 +3,15 @@
 //   · 到房上钟：刷工牌认技师 → 当面核对客人手牌 → 开始计时（与到房核对同一个函数 arriveCore，终端模式多核对房间与技师）；
 //   · 加钟：就是房态中心的续钟（extendRoom，操作编号类型 bill_post）：原项目再加一钟，价格照挂账，记到客人手牌上；
 //     「5 秒内可撤销」在终端上做：确认后 5 秒才发请求，撤销什么都不发；
+//   · 下钟（技师 12.13 第 1 条，docs/TECH_1213.md 第 2 节）：与钟房下钟同一个函数（finishLocked），同样 5 秒内可撤销；
 //   · 暂停 / 恢复计时（BT2）：暂停的时间顺延下钟、不算提成（clockroom-pause.ts）；钟房能替终端恢复；
 //   · 换技师 / 换项目 / 换房：只提交申请，钟房在房态里办好后标已处理或驳回（BT1）；退钟、加项目由钟房直接办，终端不能提交（BT11）；
-//   · 呼叫服务：前台 / 水吧 / 保洁 / 服务台，前台、钟房、房务在后台「包房终端」里接单、完成；
+//   · 呼叫服务：12.13 起只有一个「呼叫服务顾问」（TO2），前台、钟房、房务在后台「包房终端」里接单、完成，康美养生页右上角弹窗（room-terminal-live.ts）；
 //   · 只读账单：这间房里客人的有效挂账，手牌号只露后两位；终端上不显示提成（BT3），不收款、不改价。
 //
 // 锁（docs/LOCKING.md「包房终端」）：暂停 / 恢复与上钟、下钟同一顺序——技师队列 → 钟单一行；申请与呼叫各锁自己那一行（不碰账、不碰钟单）。
 
+import { createHash } from 'node:crypto';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import {
@@ -17,12 +19,16 @@ import {
   MAX_TERMINAL_REASON,
   maskTag,
   SERVICE_CALL_TARGETS,
+  CALL_BUTTON_LABEL,
+  LIVE_CALL_WAIT_SECONDS,
+  UNIFIED_CALL_TARGET,
   TERMINAL_OFFLINE_SECONDS,
   TERMINAL_REQUEST_KINDS,
   isTerminalSubmitKind,
   TERMINAL_REQUEST_LABELS,
   SERVICE_CALL_TARGET_LABELS,
   type ServiceCall,
+  type ServiceCallLive,
   type TerminalAdminRequest,
   type TerminalAdminView,
   type TerminalBill,
@@ -44,12 +50,15 @@ import { conflict, notFound, unprocessable } from '../lib/errors';
 import { currentStoreId, DEFAULT_STORE_ID } from '../lib/store-context';
 import { idParam, parse } from '../lib/validate';
 import { businessDate, setTxTimeouts } from './frontdesk';
-import { lockQueue, lockSession } from './clockroom';
+import { finishLocked, lockQueue, lockSession } from './clockroom';
 import { arriveCore } from './clockroom-arrive';
 import { endPauseLocked, startPauseLocked } from './clockroom-pause';
 import { loadRoomFacts, type RoomFacts, type SessionFact } from './room-center-core';
 import { extendRoom } from './room-center-ops';
 import { poolTechnician } from './pool';
+import { releaseQueued } from './room-center-queue';
+import { settleQuietly } from './room-waits';
+import { LIVE_RECHECK_MS, waitForCallChange, wakeCallWatchers } from './room-terminal-live';
 
 const clientKey = z.uuid('缺少有效的操作编号，请刷新页面后重试');
 const reasonOf = (label: string, max: number) => z.string(`请填写${label}`).trim().min(2, `${label}至少 2 个字`).max(max, `${label}最多 ${max} 字`);
@@ -216,6 +225,7 @@ const callsSql = (db: Db) => db`
 const callView = (c: CallRow): ServiceCall => ({
   id: Number(c.id),
   spaceId: Number(c.spaceId),
+  roomCode: c.roomCode,
   roomLabel: spaceLabel(c.roomCode, c.roomName),
   target: c.target,
   note: c.note,
@@ -293,6 +303,27 @@ export async function terminalExtend(deps: Deps, sessionId: number, raw: unknown
   const t = await requireBound(deps.sql, ctx.actor);
   const input = parse(ExtendInput, raw);
   await extendRoom(deps, t.spaceId, { clientKey: input.clientKey, sessionId, quantity: 1, expectedTotal: input.expectedTotal }, ctx);
+}
+
+/**
+ * 下钟（技师 12.13 第 1 条）：与钟房下钟同一个函数（技师队列 → 钟单一行，记实际分钟、排队尾、下钟后下牌），只认这间房里上钟中的钟。
+ * 不带操作编号（TO1，与到房上钟一样）：原样重提时这张钟已经下了就算成功，刷新看到的就是结果
+ */
+export async function terminalFinish(deps: Deps, sessionId: number, ctx: OpContext): Promise<void> {
+  const t = await requireBound(deps.sql, ctx.actor);
+  const visitId = await deps.sql.begin(async (tx) => {
+    await setTxTimeouts(tx);
+    await lockQueue(tx);
+    const s = await lockRoomSession(tx, sessionId, t.spaceId);
+    if (s.status === 'done') return null;
+    if (s.status !== 'serving') throw conflict('SESSION_NOT_SERVING', `钟单 ${s.sessionNo} 不在上钟中（${s.status === 'waiting' ? '还没上钟' : '已经退了'}），请刷新`);
+    await finishLocked(tx, deps, s, ctx.actor, ctx.at ?? new Date());
+    return Number(s.visitId);
+  });
+  if (visitId === null) return;
+  // 与钟房下钟接口一样：这位客人排着的钟到点了就派、大厅床位空了接着留房（都不影响下钟本身）
+  await releaseQueued(deps, { visitId, actor: ctx.actor });
+  await settleQuietly(deps);
 }
 
 const PauseInput = z.object({ clientKey, reason: reasonOf('暂停原因', MAX_TERMINAL_NOTE) });
@@ -478,9 +509,12 @@ export async function handleRequest(deps: Deps, id: number, raw: unknown, ctx: O
   });
 }
 
-const CallInput = z.object({ clientKey, target: z.enum(SERVICE_CALL_TARGETS, '请选择呼叫谁'), note: noteOf(MAX_TERMINAL_NOTE) });
+const CallInput = z.object({ clientKey, target: z.enum(SERVICE_CALL_TARGETS, '呼叫的类别不正确').default(UNIFIED_CALL_TARGET), note: noteOf(MAX_TERMINAL_NOTE) });
 
-/** 呼叫服务：同一间房呼叫同一处、还没完成的不重复呼叫；原样重提拿回原来那一条 */
+/**
+ * 呼叫服务：同一间房还没完成的不重复呼叫；原样重提拿回原来那一条。12.13 起只有一个「呼叫服务顾问」（TO2）：
+ * 新的呼叫只收这一类，别的类别是 12.13 以前本机「结果待确认」里留下的，按编号认出原来那一条就照旧拿回，没有的拒绝
+ */
 export async function createCall(deps: Deps, raw: unknown, ctx: OpContext): Promise<number> {
   const t = await requireBound(deps.sql, ctx.actor);
   const input = parse(CallInput, raw);
@@ -493,11 +527,12 @@ export async function createCall(deps: Deps, raw: unknown, ctx: OpContext): Prom
         if (same.target !== input.target || Number(same.terminalId) !== t.id) throw conflict('IDEMPOTENCY_CONFLICT', '这个操作编号已用于另一次呼叫，请刷新后重试');
         return Number(same.id);
       }
+      if (input.target !== UNIFIED_CALL_TARGET) throw unprocessable('CALL_TARGET_CLOSED', `呼叫服务不再分类别，请刷新后点「${CALL_BUTTON_LABEL}」`, { field: 'target' });
       // 同一台终端的呼叫排队写：锁终端这一行
       await tx`SELECT id FROM room_terminals WHERE id = ${t.id} FOR UPDATE`;
       const [open] = await tx<{ id: number }[]>`
         SELECT id FROM room_service_calls WHERE terminal_id = ${t.id} AND target = ${input.target} AND status IN ('pending', 'acked') LIMIT 1`;
-      if (open) throw conflict('CALL_OPEN', `已经呼叫过${SERVICE_CALL_TARGET_LABELS[input.target]}，还没完成，请稍等`);
+      if (open) throw conflict('CALL_OPEN', `已经呼叫过${SERVICE_CALL_TARGET_LABELS[input.target]}，还没响应完，请稍等`);
       const [row] = await tx<{ id: number }[]>`
         INSERT INTO room_service_calls (store_id, terminal_id, space_id, target, note, client_key, created_by)
         VALUES (${currentStoreId()}, ${t.id}, ${t.spaceId}, ${input.target}, ${input.note}, ${input.clientKey}, ${ctx.actor.id})
@@ -514,7 +549,9 @@ export async function createCall(deps: Deps, raw: unknown, ctx: OpContext): Prom
       });
       return Number(row!.id);
     });
-  return retryOnKey(run, 'room_service_calls_client_key_uq');
+  const id = await retryOnKey(run, 'room_service_calls_client_key_uq');
+  wakeCallWatchers();
+  return id;
 }
 
 /** 呼叫的状态：终端取消（只能是自己的、还没完成的），后台响应、完成 */
@@ -534,7 +571,24 @@ export async function moveCall(deps: Deps, id: number, to: 'acked' | 'done' | 'c
         WHERE id = ${id}`;
     }
   });
+  // 康美养生页的呼叫弹窗跟着改状态（写「已由 ×× 响应」）
+  wakeCallWatchers();
 }
+
+/** 康美养生页的呼叫弹窗（TO3）：本店还没完成的呼叫，与最近 2 小时完成、取消的；version 是这份名单（编号、状态、谁响应的）的摘要 */
+async function liveCalls(db: Db): Promise<ServiceCallLive> {
+  const rows = await db<CallRow[]>`
+    ${callsSql(db)} WHERE c.store_id = ${currentStoreId()} AND (c.status IN ('pending', 'acked') OR c.closed_at > now() - interval '2 hours')
+    ORDER BY c.id DESC LIMIT 60`;
+  const calls = rows.map(callView);
+  const version = createHash('sha256')
+    .update(JSON.stringify(calls.map((c) => [c.id, c.status, c.ackedByName])))
+    .digest('hex')
+    .slice(0, 16);
+  return { serverTime: new Date().toISOString(), version, calls };
+}
+
+const LiveQuery = z.object({ since: z.string().max(64).optional(), wait: z.enum(['0', '1']).optional() });
 
 // ───────────────────────── 后台「技师 → 包房终端」 ─────────────────────────
 
@@ -728,6 +782,10 @@ export function registerRoomTerminalRoutes(app: FastifyInstance, deps: Deps) {
     await terminalExtend(deps, id(req), req.body, ctxOf(req));
     return view(req);
   });
+  app.post('/api/room-terminal/sessions/:id/finish', { preHandler: terminal }, async (req) => {
+    await terminalFinish(deps, id(req), ctxOf(req));
+    return view(req);
+  });
   app.post('/api/room-terminal/sessions/:id/pause', { preHandler: terminal }, async (req) => {
     await terminalPause(deps, id(req), req.body, ctxOf(req));
     return view(req);
@@ -760,6 +818,19 @@ export function registerRoomTerminalRoutes(app: FastifyInstance, deps: Deps) {
   const admin = (req: FastifyRequest) => adminView(deps, can(req.actor, 'technician.manage'));
 
   app.get('/api/room-terminals', { preHandler: guardAny('technician.dispatch', 'technician.manage', 'frontdesk.operate', 'room.operate') }, async (req) => admin(req));
+  // 康美养生页的呼叫弹窗（12.13 第 2 条）：带上次的 version 与 wait=1 时，名单没变就等（最多 20 秒），一有变化马上回
+  app.get('/api/room-terminals/calls/live', { preHandler: guardAny('technician.dispatch', 'technician.manage', 'frontdesk.operate', 'room.operate') }, async (req, reply) => {
+    const q = parse(LiveQuery, req.query ?? {});
+    const deadline = Date.now() + (q.wait === '1' ? LIVE_CALL_WAIT_SECONDS * 1000 : 0);
+    let gone = false;
+    reply.raw.once('close', () => (gone = true));
+    for (;;) {
+      const live = await liveCalls(sql);
+      const left = deadline - Date.now();
+      if (live.version !== q.since || left <= 0 || gone) return live;
+      await waitForCallChange(Math.min(LIVE_RECHECK_MS, left));
+    }
+  });
   app.post('/api/room-terminals', { preHandler: manage }, async (req) => {
     await bindTerminal(deps, req.body, ctxOf(req));
     return admin(req);

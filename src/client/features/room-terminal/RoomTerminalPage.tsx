@@ -3,28 +3,28 @@
 // 整页没有门店系统的导航（bare 外壳）；「包房终端」设备账号登录后直接进来，只能看、只能操作后台绑给它的那一间房。
 //   左：这间房里还没结束的钟；中：选中的那一张——待上钟的刷工牌、核对客人手牌、上钟并播报，上钟中的大倒计时（按服务器时间）与操作；
 //   右：提交给钟房的申请、呼叫服务的进度。
-// 加钟确认后 5 秒才发（这段时间点「撤销」什么都不发，不记账）；换技师 / 换项目 / 换房只提交申请，钟房确认（BT1）；
+// 加钟、下钟（12.13 第 1 条，docs/TECH_1213.md 第 2 节）确认后 5 秒才发（这段时间点「撤销」什么都不发）；换技师 / 换项目 / 换房只提交申请，钟房确认（BT1）；
+// 呼叫服务 12.13 起只有一个「呼叫服务顾问」（TO2），康美养生页右上角弹窗；
 // 退钟、加项目终端上没有，由钟房直接办（BT11）；
 // 暂停的时间不计入提成（BT2）；不显示提成（BT3）。写操作不做乐观更新：没收到结果的进上方「结果待确认」，只能原样重提。
 
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import { BellRing, Clock3, Hand, LogOut, Pause, Play, Plus, ReceiptText, RefreshCw, Repeat2, TriangleAlert, UserRound } from 'lucide-react';
+import { BellRing, Clock3, Hand, LogOut, Pause, Play, Plus, ReceiptText, RefreshCw, Repeat2, TimerOff, TriangleAlert, UserRound } from 'lucide-react';
 import { normalizeTagCode } from '@shared/frontdesk';
 import { CARD_UID_PATTERN, normalizeCardUid } from '@shared/frontdesk-risk';
 import { formatYuan } from '@shared/money';
 import type { PoolTechnician } from '@shared/pool';
 import {
+  CALL_BUTTON_LABEL,
   EXTEND_UNDO_SECONDS,
   PAUSE_REASONS,
-  SERVICE_CALL_NOTES,
   SERVICE_CALL_STATUS_LABELS,
   SERVICE_CALL_TARGET_LABELS,
-  SERVICE_CALL_TARGETS,
   TERMINAL_SUBMIT_KINDS,
+  UNIFIED_CALL_NOTES,
   TERMINAL_REQUEST_LABELS,
   TERMINAL_REQUEST_REASONS,
   TERMINAL_REQUEST_STATUS_LABELS,
-  type ServiceCallTarget,
   type TerminalBill,
   type TerminalSubmitKind,
   type TerminalSession,
@@ -78,8 +78,11 @@ export function RoomTerminalPage() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [selected, setSelected] = useState<number | null>(null);
   const [notice, setNotice] = useState<{ tone: 'success' | 'error' | 'warning'; text: string } | null>(null);
-  const [dialog, setDialog] = useState<null | 'extend' | 'pause' | 'call' | 'bill' | 'more'>(null);
-  const [undo, setUndo] = useState<{ session: TerminalSession; left: number } | null>(null);
+  const [dialog, setDialog] = useState<null | 'extend' | 'finish' | 'pause' | 'call' | 'bill' | 'more'>(null);
+  // 加钟、下钟确认后的 5 秒倒计时（同一时刻只有一个）
+  const [undo, setUndo] = useState<{ kind: 'extend' | 'finish'; session: TerminalSession; left: number } | null>(null);
+  // 正在发的下钟
+  const [finishing, setFinishing] = useState<number | null>(null);
   const speech = useSpeech();
   const allPending = terminalOps.useOps();
   const pending = allPending.filter((o) => o.staffId === staffId);
@@ -120,13 +123,33 @@ export function RoomTerminalPage() {
     }
   };
 
-  // 加钟：确认后 5 秒才发，撤销什么都不发
+  /**
+   * 下钟（12.13，TO1）：不带操作编号——没收到结果时刷新看这张钟下了没有；原样重提时已经下了的服务端算成功，不会下两次
+   */
+  const finish = async (s: TerminalSession) => {
+    setFinishing(s.id);
+    try {
+      setView(await api.post<TerminalView>(`/api/room-terminal/sessions/${s.id}/finish`));
+      say('success', `${s.techNo} 号已下钟：${s.itemName}，钟房同步`);
+    } catch (e) {
+      if (isRejected(e)) say('error', errorMessage(e));
+      else say('warning', '下钟没收到结果：请点右上角「刷新」看这张钟下了没有；没下的再点一次「下钟」（已经下了的不会再下一次）');
+    } finally {
+      setFinishing(null);
+    }
+  };
+
+  // 加钟、下钟：确认后 5 秒才发，撤销什么都不发
   const undoTimer = useRef<number | null>(null);
   useEffect(() => {
     if (!undo) return;
     if (undo.left <= 0) {
       const s = undo.session;
       setUndo(null);
+      if (undo.kind === 'finish') {
+        void finish(s);
+        return;
+      }
       setExtending(s.id);
       void send(extendOp(s.id, s.unitPrice!, staffId), `已加钟：${s.itemName} ${s.perClockMinutes} 分钟，${formatYuan(s.unitPrice!)} 记到客人手牌`).finally(() => setExtending(null));
       return;
@@ -226,9 +249,11 @@ export function RoomTerminalPage() {
           {undo && (
             <div className="mb-4 flex items-center justify-between gap-3 rounded-md border border-yuzu bg-yuzu-tint px-4 py-3" role="status" data-testid="rt-undo">
               <span className="text-[14px] font-semibold">
-                {undo.left} 秒后加钟：{undo.session.itemName} {undo.session.perClockMinutes} 分钟 · {formatYuan(undo.session.unitPrice!)}
+                {undo.kind === 'finish'
+                  ? `${undo.left} 秒后下钟：${undo.session.techNo} 号 ${undo.session.techName} · ${undo.session.itemName}`
+                  : `${undo.left} 秒后加钟：${undo.session.itemName} ${undo.session.perClockMinutes} 分钟 · ${formatYuan(undo.session.unitPrice!)}`}
               </span>
-              <Button variant="secondary" onClick={() => (setUndo(null), say('success', '已撤销加钟，没有记账'))} data-testid="rt-undo-cancel">
+              <Button variant="secondary" onClick={() => (setUndo(null), say('success', undo.kind === 'finish' ? '已撤销下钟，还在计时' : '已撤销加钟，没有记账'))} data-testid="rt-undo-cancel">
                 撤销
               </Button>
             </div>
@@ -256,7 +281,9 @@ export function RoomTerminalPage() {
               s={current}
               serverTime={view.serverTime}
               busy={extendBlocked(current.id)}
+              finishBusy={undo !== null || finishing !== null}
               onExtend={() => setDialog('extend')}
+              onFinish={() => setDialog('finish')}
               onPause={() => setDialog('pause')}
               onResume={() => current.pauseId !== null && void send(resumeOp(current.id, current.pauseId, staffId), '已恢复计时')}
               onMore={() => setDialog('more')}
@@ -267,7 +294,7 @@ export function RoomTerminalPage() {
         <aside className="flex min-h-0 flex-col border-l border-line bg-paper-2">
           <div className="grid grid-cols-1 gap-2 p-3 xl:grid-cols-2">
             <Button size="lg" variant="secondary" icon={<BellRing className="size-4" aria-hidden />} onClick={() => setDialog('call')} data-testid="rt-call">
-              呼叫服务
+              呼叫服务顾问
             </Button>
             <Button size="lg" variant="secondary" icon={<ReceiptText className="size-4" aria-hidden />} onClick={() => setDialog('bill')} data-testid="rt-bill">
               只读账单
@@ -360,7 +387,21 @@ export function RoomTerminalPage() {
             setDialog(null);
             if (extendBlocked(current.id)) return say('warning', '上一笔加钟还没确认，请先在上方「结果待确认」里原样重新提交核对');
             setNotice(null);
-            setUndo({ session: current, left: EXTEND_UNDO_SECONDS });
+            setUndo({ kind: 'extend', session: current, left: EXTEND_UNDO_SECONDS });
+          }}
+        />
+      )}
+      {current && current.status === 'serving' && (
+        <FinishDialog
+          open={dialog === 'finish'}
+          s={current}
+          serverTime={view.serverTime}
+          onClose={() => setDialog(null)}
+          onConfirm={() => {
+            setDialog(null);
+            if (undo || finishing !== null) return say('warning', '上一笔还在倒计时或正在发，请稍等');
+            setNotice(null);
+            setUndo({ kind: 'finish', session: current, left: EXTEND_UNDO_SECONDS });
           }}
         />
       )}
@@ -382,7 +423,7 @@ export function RoomTerminalPage() {
       <CallDialog
         open={dialog === 'call'}
         onClose={() => setDialog(null)}
-        onConfirm={async (target, note) => (await send(callOp(target, note, staffId), `已呼叫${SERVICE_CALL_TARGET_LABELS[target]}`)) && setDialog(null)}
+        onConfirm={async (note) => (await send(callOp(note, staffId), `已${CALL_BUTTON_LABEL}，服务顾问马上来`)) && setDialog(null)}
       />
       <BillDialog open={dialog === 'bill'} onClose={() => setDialog(null)} />
     </Shell>
@@ -544,7 +585,9 @@ function ServingPanel({
   s,
   serverTime,
   busy,
+  finishBusy,
   onExtend,
+  onFinish,
   onPause,
   onResume,
   onMore,
@@ -552,7 +595,10 @@ function ServingPanel({
   s: TerminalSession;
   serverTime: string;
   busy: boolean;
+  /** 倒计时里、正在发下钟：下钟按钮灰 */
+  finishBusy: boolean;
   onExtend: () => void;
+  onFinish: () => void;
   onPause: () => void;
   onResume: () => void;
   onMore: () => void;
@@ -599,6 +645,18 @@ function ServingPanel({
         >
           加钟
         </Button>
+        {/* 12.13 第 1 条：下钟在加钟右侧，同样确认后 5 秒内可撤销 */}
+        <Button
+          variant="secondary"
+          size="lg"
+          className="h-16 px-3 text-[15px] xl:px-5 xl:text-[16px]"
+          icon={<TimerOff className="size-5" aria-hidden />}
+          disabled={finishBusy}
+          onClick={onFinish}
+          data-testid="rt-finish"
+        >
+          下钟
+        </Button>
         {s.pausedAt ? (
           <Button variant="accent" size="lg" className="h-16 px-3 text-[15px] xl:px-5 xl:text-[16px]" icon={<Play className="size-5" aria-hidden />} onClick={onResume} data-testid="rt-resume">
             恢复计时
@@ -611,12 +669,13 @@ function ServingPanel({
         <Button
           variant="secondary"
           size="lg"
-          className="col-span-2 h-16 px-3 text-[15px] xl:px-5 xl:text-[16px]"
-          icon={<Repeat2 className="size-5" aria-hidden />}
+          className="h-16 px-3 text-[15px] leading-tight xl:px-5 xl:text-[16px]"
+          icon={<Repeat2 className="size-5 shrink-0" aria-hidden />}
           onClick={onMore}
+          aria-label="换技师 / 换项目 / 换房"
           data-testid="rt-more"
         >
-          换技师 / 换项目 / 换房
+          换人 / 项目 / 房
         </Button>
       </div>
       {s.unitPrice === null && <p className="mt-2 text-[12.5px] text-ink-3">这张钟没有有效的挂账，加不了钟，请找钟房。</p>}
@@ -663,6 +722,44 @@ function ExtendDialog({ open, s, serverTime, onClose, onConfirm }: { open: boole
         </dd>
       </dl>
       <p className="mt-3 text-[12.5px] text-ink-3">和这间房后面的预约冲突时，提交会被拦下，请找钟房换房或改约。</p>
+    </Dialog>
+  );
+}
+
+/** 下钟确认（12.13 第 1 条）：写清哪位技师、什么项目、已上钟几分钟；确认后 5 秒才下，期间能撤销 */
+function FinishDialog({ open, s, serverTime, onClose, onConfirm }: { open: boolean; s: TerminalSession; serverTime: string; onClose: () => void; onConfirm: () => void }) {
+  const now = useServerNow(serverTime, 30_000);
+  const started = s.startedAt ? Date.parse(s.startedAt) : now;
+  const served = Math.max(0, Math.round((now - started - s.pausedSeconds * 1000) / 60_000));
+  return (
+    <Dialog
+      open={open}
+      onClose={onClose}
+      title="下钟"
+      description="服务做完了再下钟；下了以后钟房、技师业绩马上同步，要改请找钟房"
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>
+            还没做完
+          </Button>
+          <Button variant="primary" onClick={onConfirm} data-testid="rt-finish-confirm">
+            确认下钟（{EXTEND_UNDO_SECONDS} 秒内可撤销）
+          </Button>
+        </>
+      }
+    >
+      <dl className="grid grid-cols-[96px_1fr] gap-y-2 text-[14px]">
+        <dt className="text-ink-3">技师</dt>
+        <dd className="font-semibold">
+          {s.techNo} 号 {s.techName}
+        </dd>
+        <dt className="text-ink-3">项目</dt>
+        <dd>
+          {s.itemName} · 共 {s.minutes} 分钟
+        </dd>
+        <dt className="text-ink-3">已上钟</dt>
+        <dd className="num">{served} 分钟</dd>
+      </dl>
     </Dialog>
   );
 }
@@ -808,8 +905,8 @@ function RequestDialog({
   );
 }
 
-function CallDialog({ open, onClose, onConfirm }: { open: boolean; onClose: () => void; onConfirm: (target: ServiceCallTarget, note: string) => Promise<unknown> }) {
-  const [target, setTarget] = useState<ServiceCallTarget>('service');
+/** 呼叫服务（12.13 第 2 条，TO2）：不分类别，只有一个「呼叫服务顾问」；说明选填 */
+function CallDialog({ open, onClose, onConfirm }: { open: boolean; onClose: () => void; onConfirm: (note: string) => Promise<unknown> }) {
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   useEffect(() => {
@@ -819,7 +916,8 @@ function CallDialog({ open, onClose, onConfirm }: { open: boolean; onClose: () =
     <Dialog
       open={open}
       onClose={onClose}
-      title="呼叫服务"
+      title={CALL_BUTTON_LABEL}
+      description="前台「康美养生」页马上弹出提示，服务顾问过来处理"
       footer={
         <>
           <Button variant="ghost" onClick={onClose}>
@@ -830,40 +928,20 @@ function CallDialog({ open, onClose, onConfirm }: { open: boolean; onClose: () =
             loading={busy}
             onClick={async () => {
               setBusy(true);
-              await onConfirm(target, note.trim());
+              await onConfirm(note.trim());
               setBusy(false);
             }}
             data-testid="rt-call-confirm"
           >
-            呼叫{SERVICE_CALL_TARGET_LABELS[target]}
+            {CALL_BUTTON_LABEL}
           </Button>
         </>
       }
     >
-      <div className="space-y-4">
-        <div className="grid grid-cols-4 gap-2" role="radiogroup" aria-label="呼叫谁">
-          {SERVICE_CALL_TARGETS.map((t) => (
-            <button
-              key={t}
-              type="button"
-              role="radio"
-              aria-checked={target === t}
-              onClick={() => (setTarget(t), setNote(''))}
-              className={cn(
-                'tap relative h-12 touch-manipulation rounded-md border text-[14px] font-semibold transition-colors',
-                target === t ? 'border-pine bg-pine-tint text-pine' : 'border-line bg-card',
-              )}
-              data-testid={`rt-target-${t}`}
-            >
-              {SERVICE_CALL_TARGET_LABELS[t]}
-            </button>
-          ))}
-        </div>
-        <Field label="说明（选填）" htmlFor="rt-call-note">
-          <ReasonPicker options={SERVICE_CALL_NOTES[target]} value={note} onChange={setNote} />
-          <Input id="rt-call-note" className="mt-2" value={note} maxLength={40} onChange={(e) => setNote(e.target.value)} />
-        </Field>
-      </div>
+      <Field label="说明（选填）" htmlFor="rt-call-note">
+        <ReasonPicker options={UNIFIED_CALL_NOTES} value={note} onChange={setNote} />
+        <Input id="rt-call-note" className="mt-2" value={note} maxLength={40} onChange={(e) => setNote(e.target.value)} />
+      </Field>
     </Dialog>
   );
 }
