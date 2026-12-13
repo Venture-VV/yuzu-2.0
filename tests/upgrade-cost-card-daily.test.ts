@@ -22,7 +22,11 @@ afterAll(async () => {
 });
 
 const daily = async () => (await sql<{ positionKey: string }[]>`SELECT position_key FROM position_suggestions WHERE permission = 'costcard.daily' ORDER BY position_key`).map((r) => r.positionKey);
-const logSince = async (n: number) => sql<{ positionKey: string; detail: { added: string[]; removed: string[] } }[]>`SELECT position_key, detail FROM position_config_log ORDER BY id OFFSET ${n}`;
+/** 第 n 条以后的配置日志里成本卡的那几条（升级到最新时后面的迁移也会记别的权限，如 974 的技师提成绩效，不算在这里） */
+const logSince = async (n: number) =>
+  (await sql<{ positionKey: string; detail: { added: string[]; removed: string[] } }[]>`SELECT position_key, detail FROM position_config_log ORDER BY id OFFSET ${n}`).filter((l) =>
+    [...l.detail.added, ...l.detail.removed].some((p) => p.startsWith('costcard.')),
+  );
 
 describe('迁移 885 · 每日用品板块给各个部门', () => {
   it('12 个部门的负责人与员工加上，已有的不重复；外联、保安、技术支持、自建部门不加；回滚只撤 885 加的', async () => {

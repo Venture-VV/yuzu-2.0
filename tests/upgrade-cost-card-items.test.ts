@@ -84,9 +84,11 @@ describe('迁移 883 / 884 · 成本卡权限按板块', () => {
     expect(of('costcard.daily')).toEqual(['gmo', ...daily].sort());
     expect(of('costcard.price')).toEqual(['gmo', 'outreach.lead', 'outreach.staff']);
     expect(of('costcard.all')).toEqual(['gmo']);
-    // 配置日志：换板块的 9 个岗位、加填单换价的 3 个岗位各一条（后面是 885 加每日用品的 24 条）
-    const log = await sql<{ positionKey: string; detail: { added: string[]; removed: string[] } }[]>`
-      SELECT position_key, detail FROM position_config_log ORDER BY id OFFSET ${log0!.n}`;
+    // 配置日志：换板块的 9 个岗位、加填单换价的 3 个岗位各一条（后面是 885 加每日用品的 24 条）；后面的迁移记的别的权限（974 的技师提成绩效）不算
+    const log = (
+      await sql<{ positionKey: string; detail: { added: string[]; removed: string[] } }[]>`
+      SELECT position_key, detail FROM position_config_log ORDER BY id OFFSET ${log0!.n}`
+    ).filter((l) => [...l.detail.added, ...l.detail.removed].some((p) => p.startsWith('costcard.')));
     expect(log.map((l) => l.positionKey)).toEqual([
       'dining.lead',
       'dining.staff',
