@@ -16,12 +16,14 @@ import { stayMinutes } from '../frontdesk/queries';
 
 /**
  * 命令（照 demo 收银台的顺序与键位）：带 F 键的默认放在快捷栏上，其余在「更多」和「/」命令里。
- * 还没接上的（促销、附加费、审批中心、操作日志）藏起来了，F2 空着（CX59 G1）。
+ * 还没接上的（促销、附加费、审批中心、操作日志）藏起来了。F2 原来空着留给促销（CX59 G1），外出改版（店主 2026-12-13 AW5）起是「外出」，促销上线时另找键。
  * alias：改名以前的叫法（CX59 G4 统一成 同行 / 加入本单 / 移出同行 / 全组离场 / 全部不管），「/」敲旧名字或旧拼音首字母照样找得到。
  */
 export type Cmd = { id: string; name: string; key: string; alias?: readonly string[] };
 export const CMDS: readonly Cmd[] = [
   { id: 'member', name: '会员', key: 'F1' },
+  // 外出改版（AW5–AW7）：F2 锁勾上的一张或几张外出、收预付走收款区；锁着的按 F2 就是回来解锁（cashierDeskAway.ts）。「几人一起外出」并进来了（AW6）
+  { id: 'away', name: '外出', key: 'F2', alias: ['锁牌外出', '几人一起外出', '一起外出', '外出回来'] },
   { id: 'discount', name: '打折', key: 'F3' },
   { id: 'reduce', name: '减免', key: 'F4' },
   { id: 'comp', name: '赠送', key: 'F5' },
@@ -59,10 +61,8 @@ export const CMDS: readonly Cmd[] = [
   { id: 'move', name: '转项', key: '' },
   { id: 'ticket', name: '改票种', key: '' },
   { id: 'deposit', name: '押金', key: '' },
-  { id: 'away', name: '锁牌外出', key: '' },
-  // 收银台改版 ⑤b（CX31、CX32、CX37）：外出清单、几个人一起外出、取消本次超时提醒（cashierDeskAway.ts）
+  // 收银台改版 ⑤b（CX31、CX37）：外出清单、取消本次超时提醒（cashierDeskAway.ts）
   { id: 'awayList', name: '外出清单', key: '' },
-  { id: 'awayGroup', name: '几人一起外出', key: '', alias: ['一起外出'] },
   { id: 'overtime', name: '取消超时提醒', key: '' },
   { id: 'stay', name: '买单不离场', key: '⇧空格' },
   { id: 'benefit', name: '权益', key: '' },
@@ -84,7 +84,7 @@ export function cmdHit(c: Cmd, raw: string, word: string): boolean {
 }
 
 /** 这一单结账结果待确认时不能用的命令：都会再收（或退）客人的钱（CX47：先查回，不要再收钱） */
-export const LOCKED_CMDS: ReadonlySet<string> = new Set(['deposit', 'prepay', 'stay', 'refund', 'away', 'awayGroup', 'single', 'leave']);
+export const LOCKED_CMDS: ReadonlySet<string> = new Set(['deposit', 'prepay', 'stay', 'refund', 'away', 'single', 'leave']);
 /**
  * 收款方式（照 demo 的顺序）：↑↓ 或 ⌥数字 换，回车收。扫码通道开着时只有前 7 种；
  * 没开时（需求方 2026-12-01「修」）「扫码支付」变灰不能选，后面加上微信、支付宝两种手动登记（照旧版：用收款机或扫码牌收，到账后登记）
@@ -112,11 +112,14 @@ export function payMethodsOf(
   scan: 'on' | 'off' | 'loading' | 'error',
   canOnAccount = true,
   manual: { allowed: boolean; fault: string | null } = { allowed: false, fault: null },
-  /** CX89：团员结账（只勾了团员）这一版收不了会员卡、港元、挂账，灰着写原因（下一步再加） */
-  member = false,
+  /**
+   * CX89：团员结账（只勾了团员）这一版收不了会员卡、港元、挂账，灰着写原因（下一步再加）；
+   * 外出收预付（AW3、AW4）同样只收这几种，传进来的字就是灰着时写的原因
+   */
+  member: boolean | string = false,
 ) {
   const accountOff = canOnAccount ? null : '挂账要「挂账」权限（店主、店总、值班经理），请他们来收';
-  const memberOff = member ? '团员结账这一版先收扫码、现金、POS 机、微信、支付宝；会员卡、港元、挂账下一版加上' : null;
+  const memberOff = typeof member === 'string' ? member : member ? '团员结账这一版先收扫码、现金、POS 机、微信、支付宝；会员卡、港元、挂账下一版加上' : null;
   // 收银台改版 CX74：通道开着时不列微信、支付宝；通道出故障（或后台关了「不许手工登记」）时服务端放开，这里也列出来
   const list: readonly PayMethod[] = scan === 'on' && !manual.allowed ? PAY_METHODS.slice(0, SCAN_ON_COUNT) : PAY_METHODS;
   const faultNote = scan === 'on' && manual.fault ? `扫码通道${manual.fault}：客人付款码扫不了的，用收款机或扫码牌收，到账后选微信或支付宝登记（进日报）` : null;

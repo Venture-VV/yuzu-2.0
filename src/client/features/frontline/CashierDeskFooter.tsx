@@ -22,6 +22,7 @@ import type { useFrontdeskOp } from '../frontdesk/pending';
 import { settleDeltaNote } from './cashierDeskPrepay';
 import type { TeamLeavePlan } from '@shared/group-reception';
 import { leaveDueNote, type LeaveDone } from './cashierDeskTeamLeave';
+import { awayCodes, awayMinutesLabel, awayPlanLine, type AwayDone, type AwayPlan } from './cashierDeskAway';
 import { DeskStatusRow, type DeskStatus } from './CashierDeskStatus';
 import { CashierDeskAllCmds } from './CashierDeskAllCmds';
 
@@ -316,6 +317,9 @@ export function CashierDeskCheckout({
   invoice,
   leave = null,
   leaveDone = null,
+  away = null,
+  awayDone = null,
+  awayBusy = false,
   unticked = [],
   tickOnly,
   tickAlso,
@@ -374,6 +378,12 @@ export function CashierDeskCheckout({
   leave?: TeamLeavePlan | 'loading' | null;
   /** CX89：团员结账刚收完（收了多少、牌收回了、转给主手牌多少）；没有是 null */
   leaveDone?: LeaveDone | null;
+  /** 外出改版 AW3：F2 进来的外出收预付（收这几张此刻的应收，收齐了锁牌）；不是为 null */
+  away?: AwayPlan | null;
+  /** 外出刚办完（锁了哪几张、收了多少、放在哪）；没有是 null */
+  awayDone?: AwayDone | null;
+  /** 外出正在提交 */
+  awayBusy?: boolean;
   /** CX79：勾了主手牌、团里还没勾的在店团员：给「去办」按钮 */
   unticked?: readonly Mate[];
   /** 「去办」：只勾这几张 / 把这几张也勾上（cashierDeskTeam.ts useMateTicks） */
@@ -388,7 +398,7 @@ export function CashierDeskCheckout({
   // CX79：勾了主手牌、团里还有在店的没勾：原因写在大字上面那一行（按钮只写「还不能结」）
   const untickedNote = v && open && !leave && unticked.length > 0 ? `${codesText(unticked.map((m) => m.tagCode))} 还在店，没勾` : null;
   // CX89：团员结账收的只是自己付的：结清按钮写这个数，不写整张单的应收
-  const payTotal = leave && leave !== 'loading' ? leave.needPrepay : dueShown;
+  const payTotal = away ? away.total : leave && leave !== 'loading' ? leave.needPrepay : dueShown;
   const me = v ? mates.find((m) => m.visitId === v.id) : undefined;
   const fixes: { key: string; text: string; run: () => void }[] =
     !v || !open || leave
@@ -403,8 +413,25 @@ export function CashierDeskCheckout({
           : [];
   return (
     <div className="w-full min-w-0 lg:w-[420px] lg:min-w-[320px]" data-testid="checkout-area" aria-label="结账区">
-      {!result && !leaveDone && <DeskStatusRow items={status} />}
-      {leaveDone ? (
+      {!result && !leaveDone && !awayDone && <DeskStatusRow items={status} />}
+      {awayDone ? (
+        // AW3：外出办好了：大字写收了多少预付，下面写锁了哪几张、锁多久、牌放在哪；回车下一位
+        <div data-testid="pay-done" data-route="away">
+          <div className="mb-2 flex items-end justify-between gap-3">
+            <span className="text-[12.5px] text-ink-3">{awayDone.paid > 0 ? `已收预付${awayDone.change > 0 ? ` · 找零 ${formatYuan(awayDone.change)}` : ''}` : '没收预付'}</span>
+            <Money cents={awayDone.paid} className="text-[26px] leading-none font-bold" />
+          </div>
+          <p className="mb-0.5 text-[13px] font-bold text-pine" data-testid="pay-done-tag">
+            手牌 {awayDone.codes.join('、')} 已外出锁牌（{awayMinutesLabel(awayDone.minutes)}）
+          </p>
+          <p className="mb-2 text-[12.5px] text-ink-2">
+            手牌放{awayDone.keepAt}；锁着期间不能挂账，客人回来打开手牌按 F2 解锁{awayDone.paid > 0 ? '，预付结账时抵' : ''}
+          </p>
+          <Button variant="primary" size="lg" className="h-14 w-full text-[16px]" onClick={() => nextGuest()}>
+            下一位 <Kbd>Enter</Kbd>
+          </Button>
+        </div>
+      ) : leaveDone ? (
         // CX89：团员结账收好了：和普通买单收完一样，大字写收了多少，下面写牌收回了、挂主的转给谁；回车下一位
         <div data-testid="pay-done" data-route="leave">
           <div className="mb-2 flex items-end justify-between gap-3">
@@ -524,6 +551,12 @@ export function CashierDeskCheckout({
                 </span>
               </div>
               {v && open && serviceFee && <ServiceFeeNote fee={serviceFee} />}
+              {/* AW3：外出收预付只收这几张此刻的应收，收齐了锁牌 */}
+              {away && (
+                <p className="mb-2 text-[13px] font-semibold text-pine" data-testid="pay-away-note">
+                  外出收预付 · {codesText(awayCodes(away))} · {awayPlanLine(away)} · 收齐了锁牌
+                </p>
+              )}
               {/* CX89：团员结账只收他自己付的，挂主的不收 */}
               {leave && leave !== 'loading' && (
                 <p className="mb-2 text-[13px] font-semibold text-pine" data-testid="pay-leave-note">
@@ -591,7 +624,7 @@ export function CashierDeskCheckout({
                   <dl className="mt-1.5 space-y-0.5 text-[13px] text-ink-2">
                     <div className="flex justify-between gap-3">
                       {/* CX89：团员结账只收自己付的，不写整张单的应收 */}
-                      <dt>{leave && leave !== 'loading' ? '自己付的' : stays.length > 0 ? '离场的应收' : '应收'}</dt>
+                      <dt>{away ? '外出预付' : leave && leave !== 'loading' ? '自己付的' : stays.length > 0 ? '离场的应收' : '应收'}</dt>
                       <dd className="num font-semibold text-ink">{formatYuan(payTotal ?? 0)}</dd>
                     </div>
                     {stays.map((l) => (
@@ -620,7 +653,7 @@ export function CashierDeskCheckout({
                     )}
                   </dl>
                   <p className="mt-1.5 text-[12px] text-ink-3">
-                    <Kbd>Enter</Kbd> 结清 · <Kbd>Esc</Kbd> 回去改收款
+                    <Kbd>Enter</Kbd> {away ? '锁牌' : '结清'} · <Kbd>Esc</Kbd> 回去改收款
                   </p>
                 </div>
               )}
@@ -644,13 +677,15 @@ export function CashierDeskCheckout({
                   <p className="mt-1 text-[12.5px] text-ink-2">这一单结账结果待确认：在上面「结果待确认」里查回或确认作废以后才能再收</p>
                 </div>
               ) : (
-                <Button variant="primary" size="lg" className="h-14 w-full text-[16px]" onClick={payGo} disabled={op.busy || reviewing === 'wait'} data-testid="pay-go">
-                  {op.busy
-                    ? '正在结账…'
+                <Button variant="primary" size="lg" className="h-14 w-full text-[16px]" onClick={payGo} disabled={op.busy || awayBusy || reviewing === 'wait'} data-testid="pay-go">
+                  {op.busy || awayBusy
+                    ? away
+                      ? '正在锁牌…'
+                      : '正在结账…'
                     : reviewing
-                      ? `结清 ${payTotal !== null ? formatYuan(payTotal) : ''}`
+                      ? `${away ? '收预付并锁牌' : '结清'} ${payTotal !== null ? formatYuan(payTotal) : ''}`
                       : payRemain <= 0 && (pay.rows.length > 0 || due === 0)
-                        ? `确认结账 ${payTotal !== null ? formatYuan(payTotal) : ''}`
+                        ? `${away ? '收预付并锁牌' : '确认结账'} ${payTotal !== null ? formatYuan(payTotal) : ''}`
                         : payMethod.id === 'cash' && payTyped !== null && payTyped > payRemain
                           ? `人民币现金 收 ${formatYuan(payTyped)} · 找零 ${formatYuan(payTyped - payRemain)}`
                           : payMethod.id === 'wechat' || payMethod.id === 'alipay'

@@ -513,7 +513,12 @@ export function CashierDeskBill({
               ) : (
                 <span className="rounded-sm bg-paper-3 px-1.5 text-[12px] font-bold text-ink-2">{v.status === 'cancelled' ? '已撤销' : '已结账'}</span>
               ))}
-            {v.awayLock && <span className="rounded-sm bg-clay-soft px-1.5 text-[12px] font-bold text-clay">锁牌外出，{awayUntilText(v.awayLock.lockUntil, formatTime)}</span>}
+            {v.awayLock && (
+              <span className="rounded-sm bg-clay-soft px-1.5 text-[12px] font-bold text-clay" data-testid="bill-away">
+                外出中，{awayUntilText(v.awayLock.lockUntil, formatTime)}
+                {v.awayLock.keepAt ? `，手牌放${v.awayLock.keepAt}` : ''} · 按 F2 解锁
+              </span>
+            )}
             {/* 结账锁单（8.3.27 I04）：客人核对过预打单，锁着不能再挂账、转单、退项、打折 */}
             {open && v.billLock && <BillLockStrip lock={v.billLock} onUnlock={stream.unlock} />}
             {canEdit && (
