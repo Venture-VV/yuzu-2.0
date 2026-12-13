@@ -1,8 +1,9 @@
 // 进化线的开工检查（scripts/evolve-preflight.mjs，docs/EVOLUTION.md 第 3 节，店主 2026-12-11 JX6）：
 // 额度档位的每个边界、规则文件清单从 AGENTS.md 解析、规则指纹、迁移号占号、--before-push 只跑三项；
 // 再拿临时的 git 裸仓当远端，造「落后 origin/main 的分支」与「最新的分支」真跑一遍代码新鲜项。不要数据库、不连网。
+// E19：开发会话开工时装的 pre-push 钩子——装得幂等、不覆盖别人的钩子、真 git push 时落后 main 的被拦下、最新的推得上去。
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -334,5 +335,100 @@ describe('代码新鲜、规则新鲜（真的 git）', () => {
     expect(item(paused, 'pause')).toMatchObject({ status: 'fail' });
     const red = p.runPreflight({ mode: 'sense' }, { ...base, gh: gh([], 'failure'), ghAll: () => [] });
     expect(item(red, 'mainCi')).toMatchObject({ status: 'fail' });
+  });
+});
+
+describe('推送钩子（E19：推送前复检不靠自觉）', () => {
+  const hookPath = (work: string) => join(work, '.git', 'hooks', 'pre-push');
+  const devHook = (work: string) => p.runPreflight({ mode: 'dev', only: undefined, offline: true }, p.defaultDeps(work));
+
+  it('开发会话开工时装上；再跑不重复装；旧版本按版本更新；感知会话与推送前复检不碰', () => {
+    const { work } = fixture();
+    const sense = p.runPreflight({ mode: 'sense', offline: true }, p.defaultDeps(work));
+    expect(item(sense, 'hook')).toBeUndefined();
+    const push = p.runPreflight({ mode: 'dev', beforePush: true, offline: true }, p.defaultDeps(work));
+    expect(item(push, 'hook')).toBeUndefined();
+    expect(existsSync(hookPath(work))).toBe(false);
+
+    const first = devHook(work);
+    expect(first.hook.status).toBe('installed');
+    expect(item(first, 'hook')).toMatchObject({ status: 'ok' });
+    expect(readFileSync(hookPath(work), 'utf8')).toBe(p.prePushHookScript());
+    expect(statSync(hookPath(work)).mode & 0o111).toBe(0o111);
+
+    const again = devHook(work);
+    expect(again.hook.status).toBe('already');
+    expect(item(again, 'hook')).toMatchObject({ status: 'ok' });
+
+    writeFileSync(hookPath(work), `#!/bin/sh\n${p.HOOK_MARK} v0\nexit 0\n`);
+    const upd = devHook(work);
+    expect(upd.hook.status).toBe('updated');
+    expect(readFileSync(hookPath(work), 'utf8')).toBe(p.prePushHookScript());
+  });
+
+  it('已有别人的 pre-push 钩子：不覆盖、开工检查 ✗ 并给串联的修法', () => {
+    const { work } = fixture();
+    mkdirSync(join(work, '.git', 'hooks'), { recursive: true });
+    const theirs = '#!/bin/sh\necho 别人的钩子\nexit 0\n';
+    writeFileSync(hookPath(work), theirs, { mode: 0o755 });
+    const r = devHook(work);
+    expect(r.hook.status).toBe('foreign');
+    expect(item(r, 'hook')).toMatchObject({ status: 'fail' });
+    expect(item(r, 'hook')?.detail).toMatch(new RegExp(p.HOOK_LOCAL.replace('.', '\\.')));
+    expect(r.exitCode).toBe(1);
+    expect(readFileSync(hookPath(work), 'utf8')).toBe(theirs);
+  });
+
+  it('真 git push：落后 main 的 claude/* 被拦下、推不上去；合了 main 能推；别的分支名不查；串联的 pre-push.local 先跑、它拒绝也拒绝', () => {
+    const { seed, work, run, commit } = fixture();
+    // 钩子跑的是分支上的 scripts/evolve-preflight.mjs：把真脚本放进临时仓
+    const script = readFileSync(join(__dirname, '..', 'scripts', 'evolve-preflight.mjs'), 'utf8');
+    const mergePr = readFileSync(join(__dirname, '..', 'scripts', 'merge-pr.mjs'), 'utf8');
+    commit(seed, { 'scripts/evolve-preflight.mjs': script, 'scripts/merge-pr.mjs': mergePr }, '放脚本');
+    run(seed, 'push', '--quiet', 'origin', 'main');
+    run(work, 'fetch', '--quiet', 'origin');
+    run(work, 'merge', '--quiet', '--ff-only', 'origin/main');
+    expect(devHook(work).hook.status).toBe('installed');
+    const push = (...args: string[]) => {
+      try {
+        execFileSync('git', ['push', ...args], { cwd: work, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+        return { ok: true, err: '' };
+      } catch (e) {
+        return { ok: false, err: String((e as { stderr?: string }).stderr) };
+      }
+    };
+    const remoteHas = (branch: string) => run(work, 'ls-remote', '--heads', 'origin', branch) !== '';
+
+    commit(work, { 'a.txt': '1\n' }, '本分支提交');
+    commit(seed, { 'b.txt': '1\n' }, 'main 又往前走了');
+    run(seed, 'push', '--quiet', 'origin', 'main');
+    const stale = push('origin', 'claude/x');
+    expect(stale.ok).toBe(false);
+    expect(stale.err).toMatch(/推送被拦下：推送前复检没过/);
+    expect(stale.err).toMatch(/git merge origin\/main/);
+    expect(remoteHas('claude/x')).toBe(false);
+
+    // 别的线的分支名不查（照样推得上去）
+    expect(push('origin', 'HEAD:refs/heads/gemini/x').ok).toBe(true);
+    // 推的不是当前 HEAD 也拦下
+    const other = push('origin', 'main:refs/heads/claude/y');
+    expect(other.ok).toBe(false);
+    expect(other.err).toMatch(/不是当前 HEAD/);
+
+    run(work, 'merge', '--quiet', '--no-edit', 'origin/main');
+    expect(push('origin', 'claude/x').ok).toBe(true);
+    expect(remoteHas('claude/x')).toBe(true);
+    // 删分支不查
+    expect(push('origin', '--delete', 'claude/x').ok).toBe(true);
+
+    // 串联：别人的钩子改名为 pre-push.local，它拒绝时整次推送拒绝
+    renameSync(hookPath(work), join(work, '.git', 'hooks', 'tmp'));
+    writeFileSync(hookPath(work), '#!/bin/sh\necho 别人的钩子拒绝 >&2\nexit 3\n', { mode: 0o755 });
+    expect(devHook(work).hook.status).toBe('foreign');
+    renameSync(hookPath(work), join(work, '.git', 'hooks', p.HOOK_LOCAL));
+    expect(devHook(work).hook.status).toBe('installed');
+    const chained = push('origin', 'claude/x');
+    expect(chained.ok).toBe(false);
+    expect(chained.err).toMatch(/别人的钩子拒绝/);
   });
 });
