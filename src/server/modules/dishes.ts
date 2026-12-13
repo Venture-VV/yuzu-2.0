@@ -310,7 +310,7 @@ export const slotOfState = (s: ItemState): DiningSlot => s.slot;
  * 用 FOR NO KEY UPDATE：与后台价目、后台「出品档口与菜品」锁这一行的 FOR UPDATE 互相排队，但不挡点单写明细时对这一行的外键检查
  * （这里只改名称、档口、价格这些，不动主键）——营业中维护菜品、预览导入不会让下单等着
  */
-async function lockItems(tx: Tx, itemIds: number[]): Promise<Map<number, ItemState>> {
+export async function lockItems(tx: Tx, itemIds: number[]): Promise<Map<number, ItemState>> {
   const ids = [...new Set(itemIds)].sort((a, b) => a - b);
   if (ids.length === 0) return new Map();
   await tx`SELECT id FROM service_items WHERE id IN ${tx(ids)} ORDER BY id FOR NO KEY UPDATE`;
@@ -1165,6 +1165,8 @@ async function abandonDishOp(deps: Deps, key: string, raw: unknown, ctx: OpConte
   const { type, itemId } = parse(AbandonInput, raw);
   // 改价、新增（新增要定价）本身要「定价与改价」：作废它们也要
   if ((type === 'price' || type === 'create') && !can(ctx.actor, DISH_PRICE_PERMISSION)) throw forbidden(`作废${DISH_OP_LABELS[type]}要有「菜品管理：定价与改价」的权限`);
+  // 清理单删除（菜品理顺 LS12）只给能管价目的人（店主、店总）：作废它也要
+  if (type === 'cleanup' && !can(ctx.actor, 'catalog.manage')) throw forbidden(`作废${DISH_OP_LABELS[type]}要有「管理充值套餐与消费项目」的权限`);
   const row = await deps.sql.begin(async (tx) => {
     await setTxTimeouts(tx);
     await lockOpKey(tx, key);

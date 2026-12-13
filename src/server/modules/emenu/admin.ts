@@ -117,23 +117,26 @@ async function loadDishes(db: Db, categories: EmenuCategoryAdmin[]): Promise<Eme
   const dishes = await db<Omit<EmenuDishAdmin, 'specs' | 'usedIn'>[]>`
     SELECT id, name, name_en, tagline, description, attrs, unit, tagline_en, description_en, attrs_en, unit_en, image_id, detail_image_id, active, version
     FROM emenu_dishes WHERE deleted_at IS NULL ORDER BY active DESC, id`;
-  const specs = await db<{ dishId: number; itemId: number; label: string; labelEn: string; itemName: string; prices: TierPrice[]; orderable: boolean }[]>`
+  const specs = await db<{ dishId: number; itemId: number; label: string; labelEn: string; itemName: string; prices: TierPrice[]; orderable: boolean; deleted: boolean }[]>`
     SELECT sp.dish_id, sp.item_id, sp.label, sp.label_en, i.name AS item_name, ${pricesColumn(db)} AS prices,
-           (i.active AND NOT i.technician_required AND st.id IS NOT NULL) AS orderable
+           (i.active AND NOT i.technician_required AND st.id IS NOT NULL) AS orderable, i.dish_deleted_at IS NOT NULL AS deleted
     FROM emenu_dish_specs sp JOIN service_items i ON i.id = sp.item_id LEFT JOIN kitchen_stations st ON st.id = i.station_id AND st.active
     ORDER BY sp.dish_id, sp.sort_no, sp.item_id`;
   const usedIn = new Map<number, Set<string>>();
   for (const c of categories) for (const p of c.pages) for (const id of p.dishIds) if (id !== null) usedIn.set(id, (usedIn.get(id) ?? new Set()).add(c.name));
-  return dishes.map((d) => ({
-    ...d,
-    id: Number(d.id),
-    imageId: d.imageId === null ? null : Number(d.imageId),
-    detailImageId: d.detailImageId === null ? null : Number(d.detailImageId),
-    specs: specs
-      .filter((s) => Number(s.dishId) === Number(d.id))
-      .map((s) => ({ itemId: Number(s.itemId), label: s.label, labelEn: s.labelEn, itemName: s.itemName, price: defaultPrice(s.prices), orderable: s.orderable })),
-    usedIn: [...(usedIn.get(Number(d.id)) ?? [])],
-  }));
+  return dishes.map((d) => {
+    const own = specs.filter((s) => Number(s.dishId) === Number(d.id));
+    return {
+      ...d,
+      id: Number(d.id),
+      imageId: d.imageId === null ? null : Number(d.imageId),
+      detailImageId: d.detailImageId === null ? null : Number(d.detailImageId),
+      specs: own.map((s) => ({ itemId: Number(s.itemId), label: s.label, labelEn: s.labelEn, itemName: s.itemName, price: defaultPrice(s.prices), orderable: s.orderable })),
+      usedIn: [...(usedIn.get(Number(d.id)) ?? [])],
+      // 菜品理顺 LS6：对应的菜都删了的不再列（排在页上的照旧显示名字）
+      ...(own.length > 0 && own.every((s) => s.deleted) ? { gone: true } : {}),
+    };
+  });
 }
 
 /** 能放进电子菜单的价目项目：在售、挂在启用的出品档口上、不需要技师（与点单页的菜单同一个范围） */

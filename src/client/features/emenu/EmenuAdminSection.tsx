@@ -89,7 +89,7 @@ export function EmenuAdminSection() {
   const tabs = [
     { key: 'settings', label: '设置' },
     { key: 'pages', label: admin.data ? `分类与版面（${admin.data.categories.length}）` : '分类与版面' },
-    { key: 'dishes', label: admin.data ? `菜品图文（${admin.data.dishes.length}）` : '菜品图文' },
+    { key: 'dishes', label: admin.data ? `菜品图文（${admin.data.dishes.filter((d) => !d.gone).length}）` : '菜品图文' },
   ];
   const apply: Apply = (next) => {
     qc.setQueryData(adminKey, next);
@@ -1017,10 +1017,11 @@ function DishesTab({ data, apply }: { data: EmenuAdmin; apply: Apply }) {
   const [sheet, setSheet] = useState(false);
   const free = data.items.filter((i) => i.dishId === null);
   // 排进了菜单、切到英文时还缺英文名或英文介绍的（8.0.13）
-  const missingEn = (d: EmenuDishAdmin) => d.active && d.usedIn.length > 0 && dishMissingEnglish(d);
+  const missingEn = (d: EmenuDishAdmin) => d.active && !d.gone && d.usedIn.length > 0 && dishMissingEnglish(d);
   const noEn = data.dishes.filter(missingEn).length;
   const k = keyword.trim().toLowerCase();
   const list = data.dishes.filter((d) => {
+    if (d.gone) return false;
     if (filter === 'unplaced' && (d.usedIn.length > 0 || !d.active)) return false;
     if (filter === 'off' && d.active && d.specs.some((s) => s.orderable)) return false;
     if (filter === 'noen' && !missingEn(d)) return false;

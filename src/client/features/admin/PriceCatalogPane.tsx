@@ -64,7 +64,8 @@ const setKey = (id: number) => ['admin', 'price-catalog', 'set', id] as const;
 
 type Which = 'draft' | 'active';
 type SheetFilter = 'all' | PriceSheet;
-type Only = 'all' | 'none' | 'inactive';
+/** 列表只列在用的（菜品理顺 LS13，店主 2026-12-13）：默认「在用」，停用的切到「已停用」才看 */
+type Only = 'active' | 'none' | 'inactive';
 
 /** 地址里的 ?sheet=：从各模块页面带过来，直接看、导这一张表 */
 function useModuleSheet(): PriceSheet | null {
@@ -266,12 +267,16 @@ function EntryList({ setId, entries, initialSheet }: { setId: number; entries: P
   };
   const [section, setSection] = useState('');
   const [q, setQ] = useState('');
-  const [only, setOnly] = useState<Only>('all');
+  const [only, setOnly] = useState<Only>('active');
   const sections: readonly string[] = sheet === 'massage' ? MASSAGE_SECTIONS : sheet === 'dish' ? DISH_SECTIONS : [];
   const rows = useMemo(
     () =>
       entries.filter(
-        (e) => (sheet === 'all' || e.sheet === sheet) && (!section || e.section === section) && (only === 'all' || (only === 'none' ? e.priceMode === 'none' : !e.active)) && matchesPriceSearch(e, q),
+        (e) =>
+          (sheet === 'all' || e.sheet === sheet) &&
+          (!section || e.section === section) &&
+          (only === 'inactive' ? !e.active : e.active && (only === 'active' || e.priceMode === 'none')) &&
+          matchesPriceSearch(e, q),
       ),
     [entries, sheet, section, q, only],
   );
@@ -360,7 +365,9 @@ function EntryList({ setId, entries, initialSheet }: { setId: number; entries: P
       ),
     },
   ];
-  const noneCount = entries.filter((e) => e.priceMode === 'none').length;
+  const noneCount = entries.filter((e) => e.active && e.priceMode === 'none').length;
+  const activeCount = entries.filter((e) => e.active).length;
+  const inactiveCount = entries.length - activeCount;
   return (
     <Card className="p-5">
       <SectionTitle
@@ -395,9 +402,9 @@ function EntryList({ setId, entries, initialSheet }: { setId: number; entries: P
           </Select>
         )}
         <Select fullWidth={false} value={only} onChange={(e) => setOnly(e.target.value as Only)} aria-label="只看" className="h-9" data-testid="price-catalog-only">
-          <option value="all">全部状态</option>
+          <option value="active">在用</option>
           <option value="none">只看待定价（{noneCount}）</option>
-          <option value="inactive">只看已停用</option>
+          <option value="inactive">已停用（{inactiveCount}）</option>
         </Select>
         <span className="relative min-w-0 flex-1 basis-56">
           <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="搜名称、编号、分类、房号" aria-label="搜索价目" data-testid="price-catalog-search" />
@@ -405,7 +412,7 @@ function EntryList({ setId, entries, initialSheet }: { setId: number; entries: P
       </div>
       {(sheet === 'store' || sheet === 'all') && <StoreLinkedPrices q={q} />}
       <p className="mt-2 text-[12.5px] text-ink-3" data-testid="price-catalog-shown">
-        共 {rows.length} 项{rows.length !== entries.length ? `（全部 ${entries.length} 项）` : ''}
+        共 {rows.length} 项{only !== 'inactive' && rows.length !== activeCount ? `（在用的一共 ${activeCount} 项）` : ''}
       </p>
       <DataTable
         className="mt-2"

@@ -185,11 +185,14 @@ test.describe('价目表录入 第三批：编辑与校验', () => {
     await expect(root.getByTestId('price-catalog-entry-notice')).toContainText('已新增「茱莉蔻 柑橘护理」');
     await expect(row('柑橘护理')).toHaveCount(2);
 
-    // 停用：写原因；停用不删除，标「已停用」
+    // 停用：写原因；停用不删除。列表只列在用的（LS13，店主 2026-12-13）：停用的从列表拿掉，「只看 → 已停用」里有，标「已停用」
     await row('肩颈放松').getByTestId('price-entry-toggle').click();
     await page.getByTestId('price-entry-off-reason').fill('暂不做');
     await page.getByTestId('price-entry-off-confirm').click();
+    await expect(row('肩颈放松')).toHaveCount(0);
+    await root.getByTestId('price-catalog-only').selectOption('inactive');
     await expect(row('肩颈放松')).toContainText('已停用');
+    await root.getByTestId('price-catalog-only').selectOption('active');
 
     // 切换生效：合成的表只有几项，条数对不上，要写原因
     await root.getByTestId('price-catalog-activate').click();

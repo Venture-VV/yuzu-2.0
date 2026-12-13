@@ -451,7 +451,7 @@ export interface DishSaveResult {
 
 /** 菜品维护的五种写入，各带一个操作编号（记在 dish_ops） */
 /** 8.1.17（迁移 196）多四种：批量上下架、删除、恢复、排序 */
-export const DISH_OP_TYPES = ['create', 'update', 'active', 'price', 'import', 'bulk_active', 'delete', 'restore', 'sort'] as const;
+export const DISH_OP_TYPES = ['create', 'update', 'active', 'price', 'import', 'bulk_active', 'delete', 'restore', 'sort', 'cleanup'] as const;
 export type DishOpType = (typeof DISH_OP_TYPES)[number];
 export const DISH_OP_LABELS: Record<DishOpType, string> = {
   create: '新增菜品',
@@ -463,7 +463,42 @@ export const DISH_OP_LABELS: Record<DishOpType, string> = {
   delete: '删除菜品',
   restore: '恢复菜品',
   sort: '菜品排序',
+  cleanup: '清理单删除',
 };
+
+/**
+ * 菜品理顺第 1 批「列表干净」（店主 2026-12-13，docs/DISH_UNIFY.md 第 3 节，LS6、LS12）：菜品管理顶上「要清理的菜」的一行。
+ * kind = dish：下架了、还没删的菜（id 是收银项目）；kind = entry：生效中的价目表里停用了的零点菜品条目、对接的菜已删或没有（id 是条目）
+ */
+export interface DishCleanupRow {
+  kind: 'dish' | 'entry';
+  id: number;
+  name: string;
+  /** 在哪：出品口 · 小类，或「价目表 · 餐段 · 分类」 */
+  where: string;
+  /** 为什么在单子上（下架了、价目表里已停用……） */
+  why: string[];
+  /** 最近卖出的营业日（YYYY-MM-DD；没卖过为空） */
+  lastSold: string | null;
+  /** 近 30 天卖了几份 */
+  sold30: number;
+  /** 菜的版本（kind = dish） */
+  rev?: string;
+  /** 条目的版本号（kind = entry） */
+  version?: number;
+}
+export interface DishCleanupList {
+  businessDate: string;
+  /** 「多少天没卖过」按几天算（30） */
+  quietDays: number;
+  rows: DishCleanupRow[];
+}
+export interface DishCleanupResult {
+  dishes: number;
+  /** 删掉的价目表条目（含草稿里同名的） */
+  entries: number;
+  replayed: boolean;
+}
 
 /**
  * 按编号查回（只读）：found = 这个编号已经办过（dish 是这道菜现在的样子，导入为空、result 里是新建 / 修改几道）；
