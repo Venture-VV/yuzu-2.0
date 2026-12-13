@@ -136,7 +136,7 @@ describe('OA-01 组织架构与员工档案', () => {
     expect(actions.map((a) => a.action)).toEqual(['employee_left', 'employee_rehired']);
   });
 
-  it('门店范围：人力行政部负责人只看、只改自己门店的员工，也不能给总裁办离职；总裁看全店', async () => {
+  it('不分门店（店主 2026-12-13 WO1「人事经理查不到池里商业的员工」）：人事在组织架构里查、改别的门店员工的档案、选他当主管、办离职复职；总裁、技术支持部的仍只有总裁能办；员工账号照旧按门店隔离', async () => {
     const entity = await api(ctx.app, ctx.owner, 'POST', '/api/admin/entities', { name: 'OA 二店主体', taxNo: '91440300MA5OAORG01' });
     expect(entity.status, JSON.stringify(entity.body)).toBe(201);
     const store = await api(ctx.app, ctx.owner, 'POST', '/api/admin/stores', { code: 'oab', name: 'OA 二店', entityId: (entity.body as { id: number }).id });
@@ -145,28 +145,48 @@ describe('OA-01 组织架构与员工档案', () => {
     const hrLead = await hire('oa_scope_hr', 'hr.lead');
     const other = await hire('oa_scope_b', 'male.staff');
     expect((await api(ctx.app, ctx.owner, 'PUT', `/api/staff/${other.id}/stores`, { storeIds: [storeB] })).status).toBe(200);
-    const mine = await hire('oa_scope_a', 'male.staff');
+    // 挂两家店的（一家人事进不去）也一样
+    const both = await hire('oa_scope_ab', 'male.staff');
+    expect((await api(ctx.app, ctx.owner, 'PUT', `/api/staff/${both.id}/stores`, { storeIds: [1, storeB] })).status).toBe(200);
+    const tech = await hire('oa_scope_tech', 'tech.staff');
+    expect((await api(ctx.app, ctx.owner, 'PUT', `/api/staff/${tech.id}/stores`, { storeIds: [storeB] })).status).toBe(200);
 
-    // 只挂本店的负责人：看不到二店员工（手机号等都不给），总裁看得到
+    // 只挂本店的人事：组织架构里看得到二店的员工，选主管也搜得到
     const seen = await org(hrLead.cookie);
-    expect(seen.employees.some((e) => e.staffId === other.id)).toBe(false);
-    expect(seen.employees.some((e) => e.staffId === mine.id)).toBe(true);
-    expect((await org()).employees.some((e) => e.staffId === other.id)).toBe(true);
-    // 二店员工：改档案、办离职都当不存在
-    let r = await api(ctx.app, hrLead.cookie, 'PUT', `/api/oa/employees/${other.id}/profile`, { empNo: 'B001', phone: null, hireDate: null, version: 0 });
-    expect(r.status).toBe(404);
-    r = await api(ctx.app, hrLead.cookie, 'POST', `/api/oa/employees/${other.id}/leave`, { leaveDate: '2026-11-22', version: 0 });
-    expect(r.status).toBe(404);
-    // 也不能把二店员工指定成部门主管
+    expect(seen.employees.some((e) => e.staffId === other.id)).toBe(true);
+    expect(seen.employees.some((e) => e.staffId === both.id)).toBe(true);
+    const hits = await api(ctx.app, hrLead.cookie, 'GET', '/api/oa/org/staff-search?q=oa_scope_b');
+    expect((hits.body as { staffId: number }[]).map((h) => h.staffId)).toContain(other.id);
+    // 改档案（工号、入职日期）
+    let r = await api(ctx.app, hrLead.cookie, 'PUT', `/api/oa/employees/${other.id}/profile`, { empNo: 'B001', phone: null, hireDate: '2026-03-01', version: 0 });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(emp(r.body as OrgOverview, other.id)).toMatchObject({ empNo: 'B001', hireDate: '2026-03-01' });
+    // 指定成部门主管
     r = await api(ctx.app, hrLead.cookie, 'PUT', '/api/oa/org/departments/male', { parentKey: 'gmo', headStaffId: other.id, version: await deptVersion('male') });
-    expect((r.body as { error: { code: string } }).error.code).toBe('HEAD_INVALID');
-    // 总裁：负责人不能办离职
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    r = await api(ctx.app, hrLead.cookie, 'PUT', '/api/oa/org/departments/male', { parentKey: 'gmo', headStaffId: null, version: await deptVersion('male') });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    // 办离职、复职
+    r = await api(ctx.app, hrLead.cookie, 'POST', `/api/oa/employees/${both.id}/leave`, { leaveDate: '2026-11-22', version: 0 });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    r = await api(ctx.app, hrLead.cookie, 'POST', `/api/oa/employees/${both.id}/rehire`, { version: emp(r.body as OrgOverview, both.id).version });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+
+    // 总裁、技术支持部（不管挂哪家店）：人事不能办离职、改档案
     const [ownerRow] = await ctx.sql<{ id: number }[]>`SELECT id FROM staff WHERE username = 'owner'`;
     r = await api(ctx.app, hrLead.cookie, 'POST', `/api/oa/employees/${ownerRow!.id}/leave`, { leaveDate: '2026-11-22', version: 0 });
     expect(r.status).toBe(403);
-    // 本店员工照常能改
-    r = await api(ctx.app, hrLead.cookie, 'PUT', `/api/oa/employees/${mine.id}/profile`, { empNo: 'A001', phone: null, hireDate: null, version: 0 });
+    r = await api(ctx.app, hrLead.cookie, 'PUT', `/api/oa/employees/${tech.id}/profile`, { empNo: 'T001', phone: null, hireDate: null, version: 0 });
+    expect(r.status).toBe(403);
+    r = await api(ctx.app, ctx.owner, 'PUT', `/api/oa/employees/${tech.id}/profile`, { empNo: 'T001', phone: null, hireDate: null, version: 0 });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
+
+    // 账号本身照旧按门店隔离：员工账号里看不到二店员工，也不能重置他的密码
+    const accounts = await api(ctx.app, hrLead.cookie, 'GET', '/api/staff');
+    expect(accounts.status).toBe(200);
+    expect((accounts.body as { id: number }[]).some((a) => a.id === other.id)).toBe(false);
+    r = await api(ctx.app, hrLead.cookie, 'POST', `/api/staff/${other.id}/reset-password`, {});
+    expect(r.status).toBe(404);
   });
 });
 

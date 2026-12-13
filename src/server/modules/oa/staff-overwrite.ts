@@ -1,12 +1,12 @@
 // 员工信息导入覆盖（8.3.64，docs/OA_APPROVAL_V2.md 第 7 节；需求文档第七章（二））：在「批量开通」之外，按手机号匹配已有员工、补全或更新信息。
-//   · 匹配：手机号（员工档案里的，或登录账号就是手机号的）唯一匹配；只匹配组织架构里自己范围内的员工（门店范围，同 OA-01）。
+//   · 匹配：手机号（员工档案里的，或登录账号就是手机号的）唯一匹配；全公司的员工都能匹配（店主 2026-12-13 WO1 起不分门店，同 OA-01）。
 //   · 覆盖：只改表里非空的字段，空的保留原值：姓名、职位（职位字典里在用的）、职级、工号、入职日期。
 //     部门、所属门店、在职状态牵涉岗位权限与离职手续：与现在不一样的只提醒，请到「员工账号」「组织架构」里改（OW1）。
 //     总裁、技术支持部的账号只有总裁能改（同 OA-01）。
 //   · 没匹配到的行：跳过并列出来，页面上可以一键带去「批量开通」新增（沿用批量开通的权限规矩与临时密码，OW2）。
 //   · 预览：逐行核对，给出覆盖 / 没变 / 没匹配 / 有问题的条数与改前改后；确认后执行，有问题的行不改、其余照常。
 //   · 留痕：批次记导入人、时间、文件、结果；每个员工的改前改后（只追加）；可整批回滚（还等于「改后」的字段改回「改前」，之后又被改过的不动）。
-// 导入记录：管全店的（总裁）看全部批次，只管本门店的只看自己导入的（结果里有文件里的手机号）。回滚：锁住员工以后核对门店范围与总裁、技术支持部账号。
+// 导入记录：管全店的（总裁）看全部批次，人事只看自己导入的（结果里有文件里的手机号）。回滚：锁住员工以后核对总裁、技术支持部账号。
 // 加锁：同一时间只跑一批（咨询锁）→ 要改的员工按 id 升序锁住（staff FOR NO KEY UPDATE、档案 FOR UPDATE）→ 锁住以后重算一遍再写。
 
 import type { FastifyInstance } from 'fastify';
@@ -26,7 +26,7 @@ import { assertNotFenced, fenceKey, isFenced } from '../../lib/fences';
 import { setTxTimeouts } from '../../lib/tx';
 import { idParam, parse } from '../../lib/validate';
 import { buildXlsx } from '../../lib/xlsx';
-import { loadOrg, managesOrg, orgScope } from './org';
+import { isTopActor, loadOrg, managesOrg, orgScope } from './org';
 
 const FileInput = z
   .object({
@@ -47,14 +47,20 @@ interface Planned {
   writes: { staffId: number; row: number; name?: string; jobTitleId?: number | null; jobTitle?: string; grade?: string; empNo?: string; hireDate?: string; before: Record<string, unknown> }[];
 }
 
+/** 总裁、技术支持部的账号：全部权限的岗位，或没写岗位的店主账号（档案上没有旧岗位，另查一次） */
+async function topAccountsOf(db: Db): Promise<(e: EmployeeProfile) => boolean> {
+  const owners = new Set((await db<{ id: number }[]>`SELECT id FROM staff WHERE role = 'owner'`).map((r) => Number(r.id)));
+  return (e) => owners.has(e.staffId) || isTopAccount('staff', e.position);
+}
+
 async function plan(db: Db, f: z.infer<typeof FileInput>, actor: Actor): Promise<Planned> {
   const sheet = readSheet(f, { findHeader: (c) => c.includes('手机号'), headerScan: 10, dateColumns: ['入职日期'] });
   const col = (name: string) => sheet.header.indexOf(name);
   if (col('手机号') < 0) throw unprocessable('IMPORT_HEADER', `表头缺少「手机号」列（模板的列：${STAFF_OVERWRITE_COLUMNS.join('、')}）`);
   if (!sheet.rows.length) throw unprocessable('IMPORT_EMPTY', '文件里只有表头，没有要导入的行');
   if (sheet.rows.length > STAFF_OVERWRITE_MAX_ROWS) throw unprocessable('IMPORT_TOO_LARGE', `一份最多 ${STAFF_OVERWRITE_MAX_ROWS} 行，请分批导入`);
-  const scope = await orgScope(db, actor);
-  const org = await loadOrg(db, scope);
+  const org = await loadOrg(db);
+  const top = await topAccountsOf(db);
   const byPhone = new Map<string, EmployeeProfile>();
   for (const e of org.employees) if (e.phone && e.status === 'active') byPhone.set(e.phone, e);
   // 登录账号就是手机号、档案里还没填手机号的也认（8.2.41 起登录名是手机号）
@@ -96,7 +102,7 @@ async function plan(db: Db, f: z.infer<typeof FileInput>, actor: Actor): Promise
       continue;
     }
     if (!e.active) errors.push('账号已停用');
-    if (!scope.all && isTopAccount('staff', e.position)) errors.push('总裁、技术支持部的信息只有总裁能改');
+    if (!isTopActor(actor) && top(e)) errors.push('总裁、技术支持部的信息只有总裁能改');
     const write: Planned['writes'][number] = { staffId: e.staffId, row: r.row, before: {} };
     if (raw.name && raw.name !== e.name) {
       if ([...raw.name].length > 20) errors.push('姓名最多 20 个字');
@@ -273,11 +279,11 @@ async function rollback(deps: Deps, id: number, actor: Actor, ip?: string): Prom
       tx,
       rows.map((r) => Number(r.staffId)),
     );
-    // 锁住以后再核对（与导入时 plan() 同一套）：都在自己的门店范围里；总裁、技术支持部的账号只有总裁能改（Codex 审查 d7b33b9）
-    const scope = await orgScope(tx, actor);
-    const visible = new Map((await loadOrg(tx, scope)).employees.map((e) => [e.staffId, e]));
-    if (rows.some((r) => !visible.has(Number(r.staffId)))) throw forbidden('这一批里有不在你范围里的员工，请总裁回滚');
-    if (!scope.all && rows.some((r) => isTopAccount('staff', visible.get(Number(r.staffId))!.position))) throw forbidden('这一批里有总裁、技术支持部的账号，只有总裁能回滚');
+    // 锁住以后再核对（与导入时 plan() 同一套）：总裁、技术支持部的账号只有总裁能改（Codex 审查 d7b33b9）；不分门店（店主 2026-12-13 WO1）
+    const visible = new Map((await loadOrg(tx)).employees.map((e) => [e.staffId, e]));
+    const top = await topAccountsOf(tx);
+    if (rows.some((r) => !visible.has(Number(r.staffId)))) throw forbidden('这一批里有已经不在组织架构里的账号，请总裁回滚');
+    if (!isTopActor(actor) && rows.some((r) => top(visible.get(Number(r.staffId))!))) throw forbidden('这一批里有总裁、技术支持部的账号，只有总裁能回滚');
     for (const r of rows) {
       const sid = Number(r.staffId);
       if (r.after.name !== undefined) await tx`UPDATE staff SET display_name = ${r.before.name as string} WHERE id = ${sid} AND display_name = ${r.after.name as string}`;

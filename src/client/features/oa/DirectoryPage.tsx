@@ -1,7 +1,7 @@
 // OA-16 员工端「办公 → 通讯录」（docs/OA.md 第 19 节）：部门按上下级排成树，每个部门下列本部门在职员工；搜索姓名、工号、手机号。
-//   · 点一个人出资料卡（姓名、部门、岗位、工号、手机号），「发消息」打开与他的单聊。
+//   · 点一个人出资料卡（姓名、部门、岗位、职务、工号、手机号、入职日期），「发消息」打开与他的单聊。
 //   · 部门旁边「部门群」：有、我在里面的直接打开；管组织架构的人与部门主管能建（已经有的拉自己进去再打开）。
-//   · 管组织架构的人在页面顶上选手机号谁能看（OA19）。
+//   · 管组织架构的人在页面底下选手机号、入职日期谁能看（OA19；默认所有员工，店主 2026-12-13 WO3）。
 
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
@@ -189,7 +189,7 @@ export function DirectoryPage() {
           )}
           {d?.canConfigure && (
             <div className="mt-4 border-t border-line pt-4">
-              <Field label="手机号谁能看" hint="自己的手机号自己总能看；看不到的显示打码的号码">
+              <Field label="手机号、入职日期谁能看" hint="自己的总能看；看不到的手机号显示打码的号码，入职日期不显示">
                 <Select value={d.phoneScope} disabled={busy === 'scope'} onChange={(e) => void saveScope(e.target.value as DirectoryPhoneScope)} data-testid="dir-phone-scope">
                   {DIRECTORY_PHONE_SCOPES.map((s) => (
                     <option key={s.value} value={s.value}>
@@ -218,6 +218,7 @@ export function DirectoryPage() {
           <dl className="grid grid-cols-2 gap-3" data-testid="dir-card">
             <InfoItem label="部门">{deptName(person.department)}</InfoItem>
             <InfoItem label="岗位">{person.positionName}</InfoItem>
+            {person.jobTitleName && <InfoItem label="职务">{person.jobTitleName}</InfoItem>}
             <InfoItem label="工号">{person.empNo ?? '—'}</InfoItem>
             <InfoItem label="手机号">
               {person.phone ? (
@@ -232,6 +233,7 @@ export function DirectoryPage() {
                 '—'
               )}
             </InfoItem>
+            <InfoItem label="入职日期">{person.hireDateHidden ? <span className="text-ink-3">看不到</span> : <span className="num">{person.hireDate ?? '—'}</span>}</InfoItem>
             {person.headOf.length > 0 && (
               <InfoItem label="主管" full>
                 {person.headOf.map((k) => deptName(k)).join('、')}

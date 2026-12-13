@@ -1,15 +1,18 @@
-// OA-16 通讯录（docs/OA.md 第 19 节）：部门树、员工资料卡、手机号可见范围。服务端与页面共用。
+// OA-16 通讯录（docs/OA.md 第 19 节）：部门树、员工资料卡、手机号与入职日期的可见范围。服务端与页面共用。
 
 import type { PositionDepartment, PositionKey } from './positions';
 
-/** 手机号谁能看（OA19）：managers 主管以上（默认）/ all 所有员工 / hr 只有管组织架构的人；自己的总能看 */
+/**
+ * 手机号、入职日期谁能看（OA19）：all 所有员工（默认，店主 2026-12-13 WO3「普通员工之间也可以看到其他员工的手机号码和入职日期」）/
+ * managers 主管以上 / hr 只有管组织架构的人；自己的总能看。经营设置 oa_directory_phone 里存过的照存的
+ */
 export type DirectoryPhoneScope = 'managers' | 'all' | 'hr';
 export const DIRECTORY_PHONE_SCOPES: readonly { value: DirectoryPhoneScope; label: string }[] = [
   { value: 'managers', label: '主管以上（部门主管、管组织架构的人）' },
   { value: 'all', label: '所有员工' },
   { value: 'hr', label: '只有管组织架构的人' },
 ];
-export const DEFAULT_DIRECTORY_PHONE_SCOPE: DirectoryPhoneScope = 'managers';
+export const DEFAULT_DIRECTORY_PHONE_SCOPE: DirectoryPhoneScope = 'all';
 
 export interface DirectoryPerson {
   staffId: number;
@@ -21,6 +24,11 @@ export interface DirectoryPerson {
   /** 看不到的给打码的（138****0000），没填的为空 */
   phone: string | null;
   phoneMasked: boolean;
+  /** 入职日期（YYYY-MM-DD，WO3）：与手机号同一个可见范围，看不到的为空、hireDateHidden 为真；没填的为空 */
+  hireDate: string | null;
+  hireDateHidden: boolean;
+  /** 职务（8.3.64 的职位字典；没配的为空，WO3）：在职员工都能看 */
+  jobTitleName: string | null;
   /** 是哪个部门的主管 */
   /** 是哪些部门的主管（部门的 key；后台新建的部门也可能在里面，WCP RD-04） */
   headOf: string[];
@@ -44,9 +52,9 @@ export interface Directory {
   departments: DirectoryDepartment[];
   people: DirectoryPerson[];
   phoneScope: DirectoryPhoneScope;
-  /** 我能看别人的手机号 */
+  /** 我能看别人的手机号、入职日期 */
   canSeePhones: boolean;
-  /** 我能改手机号的可见范围（管组织架构的人） */
+  /** 我能改手机号、入职日期的可见范围（管组织架构的人） */
   canConfigure: boolean;
 }
 

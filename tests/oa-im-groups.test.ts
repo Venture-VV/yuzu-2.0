@@ -50,26 +50,52 @@ afterAll(async () => {
 });
 
 describe('OA-16 通讯录', () => {
-  it('在职员工按部门列出；手机号默认主管以上能看，自己的总能看，看不到的打码；管组织架构的人能改成所有员工', async () => {
-    await api(ctx.app, ctx.owner, 'PUT', `/api/oa/employees/${e.a!.id}/profile`, { empNo: 'G001', phone: '13900000001', hireDate: null, version: 0 });
-    await api(ctx.app, ctx.owner, 'PUT', `/api/oa/employees/${e.x!.id}/profile`, { empNo: 'G002', phone: '13900000002', hireDate: null, version: 0 });
-    const asX = (await api<Directory>(ctx.app, e.x!.cookie, 'GET', '/api/oa/directory')).body;
+  it('在职员工按部门列出；手机号、入职日期默认所有员工都能看（店主 2026-12-13 WO3），职务都能看；改成主管以上后普通员工看到打码的、不给入职日期，自己的总能看', async () => {
+    await api(ctx.app, ctx.owner, 'PUT', `/api/oa/employees/${e.a!.id}/profile`, { empNo: 'G001', phone: '13900000001', hireDate: '2026-03-01', version: 0 });
+    await api(ctx.app, ctx.owner, 'PUT', `/api/oa/employees/${e.x!.id}/profile`, { empNo: 'G002', phone: '13900000002', hireDate: '2026-05-06', version: 0 });
+    const [job] = await ctx.sql<{ id: number }[]>`INSERT INTO oa_job_titles (name, category, created_by) SELECT '工程技术员', 'service', id FROM staff WHERE username = 'owner' RETURNING id`;
+    await ctx.sql`UPDATE staff_profiles SET job_title_id = ${job!.id} WHERE staff_id = ${e.a!.id}`;
+    // 没设过：所有员工
+    let asX = (await api<Directory>(ctx.app, e.x!.cookie, 'GET', '/api/oa/directory')).body;
+    expect(asX).toMatchObject({ phoneScope: 'all', canSeePhones: true, canConfigure: false });
+    expect(asX.people.find((p) => p.staffId === e.a!.id)).toMatchObject({
+      department: 'eng',
+      empNo: 'G001',
+      phone: '13900000001',
+      phoneMasked: false,
+      hireDate: '2026-03-01',
+      hireDateHidden: false,
+      jobTitleName: '工程技术员',
+    });
+    // 改设置：只有管组织架构的人
+    expect((await api(ctx.app, e.x!.cookie, 'PUT', '/api/oa/directory/settings', { phoneScope: 'managers' })).status).toBe(403);
+    expect((await api(ctx.app, ctx.owner, 'PUT', '/api/oa/directory/settings', { phoneScope: 'managers' })).status).toBe(200);
+    asX = (await api<Directory>(ctx.app, e.x!.cookie, 'GET', '/api/oa/directory')).body;
     expect(asX).toMatchObject({ phoneScope: 'managers', canSeePhones: false, canConfigure: false });
-    expect(asX.people.find((p) => p.staffId === e.a!.id)).toMatchObject({ department: 'eng', empNo: 'G001', phone: '139****0001', phoneMasked: true });
-    expect(asX.people.find((p) => p.staffId === e.x!.id)).toMatchObject({ phone: '13900000002', phoneMasked: false });
+    expect(asX.people.find((p) => p.staffId === e.a!.id)).toMatchObject({
+      department: 'eng',
+      empNo: 'G001',
+      phone: '139****0001',
+      phoneMasked: true,
+      hireDate: null,
+      hireDateHidden: true,
+      jobTitleName: '工程技术员',
+    });
+    expect(asX.people.find((p) => p.staffId === e.x!.id)).toMatchObject({ phone: '13900000002', phoneMasked: false, hireDate: '2026-05-06', hireDateHidden: false });
+    // 没填入职日期的不算看不到
+    expect(asX.people.find((p) => p.staffId === e.b!.id)).toMatchObject({ hireDate: null, hireDateHidden: false });
     expect(asX.departments.find((d) => d.key === 'eng')).toMatchObject({ headId: e.lead!.id, group: null, canCreateGroup: false });
     // 部门主管能看
     const asLead = (await api<Directory>(ctx.app, e.lead!.cookie, 'GET', '/api/oa/directory')).body;
     expect(asLead.canSeePhones).toBe(true);
-    expect(asLead.people.find((p) => p.staffId === e.x!.id)).toMatchObject({ phone: '13900000002', phoneMasked: false });
+    expect(asLead.people.find((p) => p.staffId === e.x!.id)).toMatchObject({ phone: '13900000002', phoneMasked: false, hireDate: '2026-05-06' });
     expect(asLead.people.find((p) => p.staffId === e.lead!.id)?.headOf).toEqual(['eng']);
     expect(asLead.departments.find((d) => d.key === 'eng')?.canCreateGroup).toBe(true);
-    // 改设置：只有管组织架构的人
-    expect((await api(ctx.app, e.x!.cookie, 'PUT', '/api/oa/directory/settings', { phoneScope: 'all' })).status).toBe(403);
     expect((await api(ctx.app, ctx.owner, 'PUT', '/api/oa/directory/settings', { phoneScope: 'all' })).status).toBe(200);
     expect((await api<Directory>(ctx.app, e.x!.cookie, 'GET', '/api/oa/directory')).body.people.find((p) => p.staffId === e.a!.id)?.phone).toBe('13900000001');
     expect((await api(ctx.app, ctx.owner, 'PUT', '/api/oa/directory/settings', { phoneScope: 'hr' })).status).toBe(200);
     expect((await api<Directory>(ctx.app, e.lead!.cookie, 'GET', '/api/oa/directory')).body.canSeePhones).toBe(false);
+    // 后面的用例按「主管以上」验
     await api(ctx.app, ctx.owner, 'PUT', '/api/oa/directory/settings', { phoneScope: 'managers' });
     // 专用账号打不开
     await createStaff(ctx.sql, { username: 'g_tablet', displayName: 'g_tablet', role: 'tablet', password: PASSWORD, mustChangePassword: false });
