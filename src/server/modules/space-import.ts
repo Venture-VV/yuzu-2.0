@@ -280,19 +280,26 @@ export async function applySpaceImport(deps: Deps, raw: unknown, actor: Actor, i
   return { import: r.import, replayed: r.replayed, hotel };
 }
 
-const TEMPLATES = {
-  rooms: () => listTemplate(ROOM_LIST_COLUMNS, ROOM_LIST_NOTES, 174),
-  tables: () => listTemplate(TABLE_LIST_COLUMNS, TABLE_LIST_NOTES, 174),
-  devices: () => listTemplate(DEVICE_COLUMNS, DEVICE_NOTES, 249),
-} as const;
+type TemplateKind = 'rooms' | 'tables' | 'devices';
+/** 三张模版（照门店的表）；按名字逐个写明，不按请求里的字拿对象上的方法 */
+function templateOf(kind: TemplateKind): Buffer {
+  switch (kind) {
+    case 'tables':
+      return listTemplate(TABLE_LIST_COLUMNS, TABLE_LIST_NOTES, 174);
+    case 'devices':
+      return listTemplate(DEVICE_COLUMNS, DEVICE_NOTES, 249);
+    default:
+      return listTemplate(ROOM_LIST_COLUMNS, ROOM_LIST_NOTES, 174);
+  }
+}
 const TemplateQuery = z.object({ kind: z.enum(['rooms', 'tables', 'devices']).default('rooms') });
 
 export function registerSpaceImportRoutes(app: FastifyInstance, deps: Deps) {
   const admin = guardAny('settings.manage', 'catalog.manage');
   const bodyLimit = 4 * 1024 * 1024;
-  const template = (kind: keyof typeof TEMPLATES) => async (_req: unknown, reply: Parameters<typeof attachment>[0]) => {
+  const template = (kind: TemplateKind) => async (_req: unknown, reply: Parameters<typeof attachment>[0]) => {
     attachment(reply, SPACE_TEMPLATE_FILES[kind], XLSX_TYPE);
-    return reply.send(TEMPLATES[kind]());
+    return reply.send(templateOf(kind));
   };
   app.get('/api/admin/spaces/import/template', { preHandler: admin }, async (req, reply) => template(parse(TemplateQuery, req.query ?? {}).kind)(req, reply));
   // 原来的「下载模版」：店主 2026-12-13 起是《房间列表》（TZ3）
