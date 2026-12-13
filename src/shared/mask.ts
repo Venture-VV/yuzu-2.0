@@ -19,3 +19,12 @@ export function maskPhoneCompact(phone: string): string {
 export function maskAccount(value: string): string {
   return value.length <= 4 ? '*'.repeat(value.length) : `****${value.slice(-4)}`;
 }
+
+// 自由文字里的手机号与 18 位证件号（中间夹着空格、横线的也认：「139 1234 5678」「139-1234-5678」，测试会话 e25d122 复验）
+const PHONE_IN_TEXT = /(?<!\d)(1[3-9]\d)[\s-]?\d{4}[\s-]?(\d{4})(?!\d)/g;
+const ID_CARD_IN_TEXT = /(?<![\dXx])\d{6}[\s-]?\d{8}[\s-]?\d{3}[\dXx](?![\dXx])/g;
+
+/** 文字里的证件号去掉、手机号只留前三后四（发给模型的文字 ai/mask.ts、探针汇总 ops/probe-*.ts 共用） */
+export function maskText(text: string): string {
+  return text.replace(ID_CARD_IN_TEXT, '[证件号已隐去]').replace(PHONE_IN_TEXT, '$1****$2');
+}

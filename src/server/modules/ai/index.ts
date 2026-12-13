@@ -48,6 +48,9 @@ import { allowedStores } from '../stores';
 import { postWecom, truncateBytes, weeklyDigestLines } from '../wecom';
 import { buildDailyFacts, factsHash, SUMMARY_SYSTEM, summaryPrompt } from './facts';
 import { aiMaskText, mapStrings, maskForAi, memberTextGuard } from './mask';
+
+// 别的领域要打码自由文字（探针汇总 ops/probe-report.ts）从这里引
+export { aiMaskText, memberTextGuard } from './mask';
 import { AI_MAX_DAYS, aiTools, questionSystem } from './tools';
 
 export const AI_RULES_KEY = 'ai_rules';
