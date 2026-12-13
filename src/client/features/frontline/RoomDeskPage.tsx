@@ -1290,6 +1290,11 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
                 now={now}
                 dispatchedAt={dispatchedAt}
                 acts={acts}
+                primary={
+                  sel.hotel && (sel.status === 'free' || sel.status === 'booked') && can('room.operate')
+                    ? { label: forBooking ? '按预约入住（回车）' : '入住（回车）', run: () => void mainAct(), disabled: !!kit.ask || hotel.ops.checkin.locked, testId: 'room-checkin' }
+                    : undefined
+                }
                 showMoney={showMoney}
                 canBook={can('booking.manage')}
                 onOvernight={canNight ? (g) => void toggleNight(sel, g) : undefined}

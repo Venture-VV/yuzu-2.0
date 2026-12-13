@@ -87,6 +87,7 @@ import {
 } from './kitchenDeskModel';
 import {
   ActButtons,
+  shownActs,
   CellDetail,
   CFG_LOG_KEY,
   CfgLogCard,
@@ -555,7 +556,7 @@ export function KitchenDeskPage() {
               { key: 'Tab', name: '换传菜口', soon: true },
             ];
   const keyHelp = () =>
-    keyList()
+    shownActs(keyList())
       .map((k) => `${KEY_LABEL[k.key] ?? k.key} ${k.name}${k.soon ? `（${SOON}）` : ''}`)
       .join('、') + '；Alt+1 档口屏、Alt+2 传菜口';
 
@@ -989,7 +990,7 @@ export function KitchenDeskPage() {
           </div>
           {/* 窄屏（商米 V3 没有键盘）照样显示这排键，一行横着滚 */}
           <div className="mt-2 flex items-center gap-1.5 overflow-x-auto pb-0.5 md:flex-wrap md:overflow-visible md:pb-0" data-testid="kitchen-keys">
-            {keyList().map((k) => (
+            {shownActs(keyList()).map((k) => (
               <button
                 key={k.key}
                 type="button"
