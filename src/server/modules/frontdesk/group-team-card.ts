@@ -5,6 +5,7 @@
 import { quotaTotal, type VisitTeamCard } from '@shared/group-reception';
 import type { Db } from '../../db';
 import { currentStoreId } from '../../lib/store-context';
+import { loadFrontdeskRules } from './common';
 import { rulesOf } from './group-reception';
 
 export async function teamCardOf(db: Db, visitId: number): Promise<VisitTeamCard | null> {
@@ -56,6 +57,8 @@ export async function teamCardOf(db: Db, visitId: number): Promise<VisitTeamCard
     // 店主 2026-12-11（TD2/TD3）：预订上记的每人成交价与保底人数，收银台、点单页对照用
     dealPriceCents: rules.lines && row.dealPriceCents !== null ? Number(row.dealPriceCents) : null,
     minCount: rules.lines && row.minCount !== null ? Number(row.minCount) : null,
+    // 店主 2026-12-13：清单套餐的门市价含服务费（成交价是含服务费的一口价），卡片照它比
+    serviceFeeBp: (await loadFrontdeskRules(db)).serviceFeeBp,
     ticketTypeName: row.ticketTypeName,
     payMode: row.payMode,
     quota: rules.lines ?? null,

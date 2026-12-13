@@ -19,6 +19,8 @@ import {
   MAX_IMPORT_ROWS,
   MAX_PACKAGE_LINES,
   MAX_PACKAGE_QTY,
+  packageListCents,
+  packageListText,
   quotaText,
   quotaTotal,
   type GroupBookingSummary,
@@ -420,7 +422,7 @@ function PackagesTab() {
               </span>
               <span className="text-[12.5px] text-ink-2">
                 {GROUP_PAY_MODE_LABELS[p.defaultPayMode]}
-                {p.perPersonPriceCents !== null ? ` · ${p.dealPriceCents !== null ? dealPriceText(p.dealPriceCents, p.perPersonPriceCents) : `每人 ${formatYuan(p.perPersonPriceCents)}`}` : ''}
+                {p.perPersonPriceCents !== null ? ` · ${packagePriceText(p, p.perPersonPriceCents)}` : ''}
               </span>
               {p.listed ? (
                 <span className="text-[12px] text-ink-3" data-testid="group-package-lines-text">
@@ -448,6 +450,17 @@ function PackagesTab() {
       />
     </div>
   );
+}
+
+/**
+ * 套餐卡片上的每人价：清单套餐的门市价含服务费（店主 2026-12-13「原价应该包含服务费，团队套餐是一口价」），
+ * 「每人 ¥688.00（门市价 ¥1,040.60，6.6 折）」；没设优惠价的照门市价收。旧版套餐写录的每人参考价
+ */
+function packagePriceText(p: GroupPackage, perPerson: number): string {
+  if (!p.listed) return `每人 ${formatYuan(perPerson)}`;
+  const list = packageListCents(perPerson, p.serviceFeeBp);
+  const fee = list > perPerson ? '（含服务费）' : '';
+  return p.dealPriceCents !== null && p.dealPriceCents < list ? dealPriceText(p.dealPriceCents, list) : `每人 ${formatYuan(list)}${fee}`;
 }
 
 interface PackageDraft {
@@ -489,7 +502,8 @@ const FIND_LIMIT = 8;
 
 /**
  * 套餐 = 一张清单（1206-10，店主 2026-12-06「照美团套餐那样」）：门票 × 数量 + 项目（带档位）× 数量，每人一份。
- * 每人套餐价是清单合计（按现在的价目表）；发牌用清单里的第一种门票；部分自付时清单里的份数挂主手牌，超出的各自付
+ * 每人门市价 = 清单合计（按现在的价目表）+ 服务费（前台规则的比例，店主 2026-12-13：优惠价是含服务费的一口价，原价也含服务费才能比）；
+ * 发牌用清单里的第一种门票；部分自付时清单里的份数挂主手牌，超出的各自付
  */
 function PackageDialog({ editing, onClose, onSaved }: { editing: GroupPackage | 'new' | null; onClose: () => void; onSaved: () => void }) {
   const open = editing !== null;
@@ -511,7 +525,9 @@ function PackageDialog({ editing, onClose, onSaved }: { editing: GroupPackage | 
   const set = <K extends keyof PackageDraft>(k: K, v: PackageDraft[K]) => setD((x) => ({ ...x, [k]: v }));
   const priced = d.lines.map((l) => pricedLine(opts.data, l));
   const gone = priced.some((l) => l === null);
-  const total = quotaTotal(priced.flatMap((l) => (l ? [l] : [])));
+  const sum = quotaTotal(priced.flatMap((l) => (l ? [l] : [])));
+  const total = packageListCents(sum, opts.data?.serviceFeeBp);
+  const totalHow = packageListText(sum, opts.data?.serviceFeeBp);
   const tickets = priced.filter((l) => l?.kind === 'ticket');
   const add = (l: Omit<GroupQuotaLine, 'qty'>) => {
     const i = d.lines.findIndex((y) => y.kind === l.kind && y.refId === l.refId && y.tier === l.tier);
@@ -670,12 +686,17 @@ function PackageDialog({ editing, onClose, onSaved }: { editing: GroupPackage | 
                   {tickets.length === 0 ? '清单里没有门票：发牌用默认票种' : tickets.length > 1 ? `发牌用第一种门票「${tickets[0]!.name}」` : '按现在的价目表算；建预订时照这一份记下'}
                 </span>
                 <span>
-                  每人门市价{' '}
+                  每人门市价{totalHow ? '（含服务费）' : ''}{' '}
                   <b className="num text-[15px]" data-testid="group-package-total">
                     {formatYuan(total)}
                   </b>
                 </span>
               </p>
+              {totalHow && (
+                <p className="num -mt-1 text-right text-[12px] text-ink-3" data-testid="group-package-total-how">
+                  {totalHow}
+                </p>
+              )}
             </>
           )}
         </div>
@@ -688,7 +709,7 @@ function PackageDialog({ editing, onClose, onSaved }: { editing: GroupPackage | 
                 门市价 {formatYuan(total)} → 优惠价 {formatYuan(deal)}，每人省 {formatYuan(total - deal)}（{discountRateText(deal, total)}）
               </span>
             ) : (
-              '可以不填，照门市价；建预订时管家还能按团再改'
+              '一口价，含服务费，结账不再另加；可以不填，照门市价；建预订时管家还能按团再改'
             )
           }
         >

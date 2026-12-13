@@ -2,7 +2,7 @@
 // 保存后列表写明「含 …」，建预订时选这个套餐，预订弹窗写明每人价与清单。数据库一半在 tests/group-package-1206.test.ts。
 import { randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
-import type { GroupPackageOptions } from '../src/shared/group-reception';
+import { packageListCents, type GroupPackageOptions } from '../src/shared/group-reception';
 import { formatYuan } from '../src/shared/money';
 import { passPortal } from './portal';
 
@@ -40,7 +40,8 @@ test('套餐清单：加门票、加项目、改数量，合计就是每人价�
   await expect(page.getByTestId('group-package-line-qty').nth(1)).toHaveValue('2');
   // 数量直接输
   await page.getByTestId('group-package-line-qty').nth(1).fill('3');
-  const total = ticket.price12h! + 3 * item.price;
+  // 每人门市价 = 清单合计 + 服务费（店主 2026-12-13；演示库默认不收服务费，就是清单合计）
+  const total = packageListCents(ticket.price12h! + 3 * item.price, opts.serviceFeeBp);
   await expect(page.getByTestId('group-package-total')).toHaveText(formatYuan(total));
 
   await page.getByTestId('group-package-save').click();
