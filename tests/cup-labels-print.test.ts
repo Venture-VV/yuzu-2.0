@@ -135,6 +135,7 @@ describe('杯贴打到标签机', () => {
     expect(draft.body.details.name).toBe('柠檬茶');
     expect((await api(ctx.app, ctx.clerk, 'GET', url)).status).toBe(403);
     const input = {
+      clientKey: randomUUID(),
       storeId: 1,
       version: 0,
       origin: 'https://tea.example',
@@ -147,7 +148,10 @@ describe('杯贴打到标签机', () => {
     expect(saved.status, JSON.stringify(saved.body)).toBe(200);
     const link = saved.body.link;
     expect(link).toMatch(/^https:\/\/tea\.example\/d\//);
-    expect((await api(ctx.app, ctx.owner, 'PUT', url, input)).status).toBe(409);
+    expect((await api(ctx.app, ctx.owner, 'PUT', url, input)).body).toEqual(saved.body);
+    expect((await api(ctx.app, ctx.owner, 'PUT', url, { ...input, cancel: true })).body).toEqual(saved.body);
+    expect((await api(ctx.app, ctx.owner, 'PUT', url, { ...input, publish: false })).status).toBe(409);
+    expect((await api(ctx.app, ctx.owner, 'PUT', url, { ...input, clientKey: randomUUID() })).status).toBe(409);
     const publicUrl = '/api/public/drinks/' + link.split('/').pop();
     const details = await api(ctx.app, null, 'GET', publicUrl);
     expect(details.body).toEqual(input.details);
@@ -166,7 +170,7 @@ describe('杯贴打到标签机', () => {
     expect(text.match(/BITMAP /g)).toHaveLength(4);
     expect(text).toContain('"A1"');
     expect(text).not.toContain('"桌台"');
-    expect((await api(ctx.app, ctx.owner, 'PUT', url, { ...input, publish: false, version: 1 })).body.link).toBeNull();
+    expect((await api(ctx.app, ctx.owner, 'PUT', url, { ...input, clientKey: randomUUID(), publish: false, version: 1 })).body.link).toBeNull();
     expect((await api(ctx.app, null, 'GET', publicUrl)).status).toBe(404);
     expect((await api(ctx.app, ctx.clerk, 'GET', labelUrl)).body.labels[0]).not.toHaveProperty('drinkUrl');
   });
@@ -175,7 +179,7 @@ describe('杯贴打到标签机', () => {
     const url = '/api/admin/print-design/compact';
     const layout = originalLayout('compact');
     const get = async () => (await api(ctx.app, ctx.clerk, 'GET', '/api/dining/cup-labels/' + orderNo)).body.prints?.compact;
-    const update = (action: string, version: number) => api(ctx.app, ctx.owner, 'PUT', url, { action, version, layout, storeId: 1 });
+    const update = (action: string, version: number) => api(ctx.app, ctx.owner, 'PUT', url, { clientKey: randomUUID(), action, version, layout, storeId: 1 });
     expect((await api(ctx.app, ctx.owner, 'GET', url)).body.draft).toEqual(layout);
     expect((await api(ctx.app, ctx.clerk, 'GET', url)).status).toBe(403);
     expect((await update('save', 0)).body.version).toBe(1);
@@ -195,6 +199,11 @@ describe('杯贴打到标签机', () => {
     expect((await update('restore', 3)).status).toBe(200);
     expect(await get()).toEqual(layout);
     expect((await update('disable', 4)).status).toBe(200);
+    const pending = { action: 'publish', layout, storeId: 1, version: 5, clientKey: randomUUID() };
+    const cancelled = await api(ctx.app, ctx.owner, 'PUT', url, { ...pending, cancel: true });
+    expect(cancelled.body.operation.cancelled).toBe(true);
+    expect((await api(ctx.app, ctx.owner, 'PUT', url, pending)).body).toEqual(cancelled.body);
+    expect(await get()).toBeUndefined();
   });
   it('杯贴不能打到小票机，别的单据不能打到标签机；没有这一单 404；要「打印单据到小票机」', async () => {
     const toReceipt = await printDoc({ type: 'cup_labels', orderNo }, receiptId);

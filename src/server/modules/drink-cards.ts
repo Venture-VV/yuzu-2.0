@@ -8,6 +8,7 @@ import { guard } from '../auth/guard';
 import { ctxOf, type Deps } from '../lib/context';
 import { currentStoreId } from '../lib/store-context';
 import { badRequest, conflict, notFound } from '../lib/errors';
+import { publicationFields, applyPublication } from './print-operation';
 import { saveRuleSetting } from '../lib/rule-settings';
 import { idParam, parse } from '../lib/validate';
 import { loadDiningOutlets } from './dining-v8139';
@@ -37,6 +38,7 @@ const detailsSchema = z.object({
     .refine((value) => !value || https(value), '报告请填 HTTPS 链接'),
 });
 const cardInput = z.object({
+  ...publicationFields,
   storeId: z.number().int().positive(),
   version: z.number().int().nonnegative(),
   publish: z.boolean(),
@@ -80,7 +82,7 @@ export function registerDrinkCards(app: FastifyInstance, { sql }: Deps) {
     const store = currentStoreId();
     if (input.storeId !== store) throw conflict('VERSION_CONFLICT', '门店已切换，请刷新');
     const { details, origin, publish } = input;
-    if (publish) {
+    if (!input.cancel && publish) {
       if (!https(origin) || new URL(origin).origin !== origin) throw badRequest('请填写本店顾客可访问的 HTTPS 域名，不带路径');
       if (!details.intro && !details.ingredients.length) throw badRequest('请填写饮品介绍或原料');
       if (Object.keys(details.measures).length && !details.portion) throw badRequest('请填写营养数据对应的规格和依据');
@@ -89,13 +91,13 @@ export function registerDrinkCards(app: FastifyInstance, { sql }: Deps) {
       sql,
       cardKey(store, id),
       async (tx) => loadCard(tx, store, id, await waterItem(tx, id)),
-      (before) => {
-        if (before.version !== input.version) throw conflict('VERSION_CONFLICT', '资料已修改，请刷新后重试');
-        const path = '/d/' + store + '-' + id + '-';
-        const link = publish ? (before.link?.startsWith(origin + path) ? before.link : origin + path + randomBytes(9).toString('base64url')) : null;
-        if (link && link.length > 80) throw badRequest('网址过长，请使用较短的顾客端域名');
-        return { version: before.version + 1, origin, link, details };
-      },
+      (before) =>
+        applyPublication<DrinkCard>(before, input, () => {
+          const path = '/d/' + store + '-' + id + '-';
+          const link = publish ? (before.link?.startsWith(origin + path) ? before.link : origin + path + randomBytes(9).toString('base64url')) : null;
+          if (link && link.length > 80) throw badRequest('网址过长，请使用较短的顾客端域名');
+          return { version: before.version + 1, origin, link, details };
+        }),
       ctxOf(req),
     );
   });

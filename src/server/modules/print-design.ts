@@ -5,7 +5,8 @@ import type { Db } from '../db';
 import { guardAny } from '../auth/guard';
 import { ctxOf, type Deps } from '../lib/context';
 import { currentStoreId } from '../lib/store-context';
-import { badRequest, conflict } from '../lib/errors';
+import { publicationFields, applyPublication } from './print-operation';
+import { badRequest } from '../lib/errors';
 import { saveRuleSetting } from '../lib/rule-settings';
 import { parse } from '../lib/validate';
 
@@ -57,7 +58,7 @@ const layout = z.object({
     .min(1)
     .max(26),
 });
-const input = z.object({ storeId: z.number().int().positive(), version: z.number().int().nonnegative(), action: z.enum(['save', 'publish', 'restore', 'disable']), layout });
+const input = z.object({ ...publicationFields, storeId: z.number().int().positive(), version: z.number().int().nonnegative(), action: z.enum(['save', 'publish', 'restore', 'disable']), layout });
 async function load(db: Db, type: PrintType): Promise<PrintRevision> {
   const [row] = await db<{ value: PrintRevision }[]>`SELECT value FROM settings WHERE key=${layoutKey(type)}`;
   return row?.value ?? { version: 0, draft: originalLayout(type), published: null, previous: null };
@@ -77,24 +78,24 @@ export function registerPrintDesign(app: FastifyInstance, { sql }: Deps) {
     const { type } = parse(z.object({ type: paper }), req.params);
     const request = parse(input, req.body);
     if (request.storeId !== currentStoreId() || request.layout.type !== type) throw badRequest('门店或纸张发生变化，请重新载入');
-    if (JSON.stringify(request.layout).length > 110000) throw badRequest('矢量图太复杂，请先简化路径');
+    if (!request.cancel && JSON.stringify(request.layout).length > 110000) throw badRequest('矢量图太复杂，请先简化路径');
     const problem = layoutIssue(request.layout);
-    if (problem && request.action === 'publish') throw badRequest(problem);
+    if (!request.cancel && problem && request.action === 'publish') throw badRequest(problem);
     return saveRuleSetting<PrintRevision>(
       sql,
       layoutKey(type),
       (tx) => load(tx, type),
-      (before) => {
-        if (request.version !== before.version) throw conflict('VERSION_CONFLICT', '其他人已修改版式，请重新载入后编辑');
-        const version = before.version + 1;
-        if (request.action === 'restore') {
-          if (!before.previous) throw badRequest('没有可恢复的版本');
-          return { version, draft: before.previous, published: before.previous, previous: before.published };
-        }
-        if (request.action === 'disable') return { ...before, version, published: null, previous: before.published ?? before.previous };
-        if (request.action === 'publish') return { version, draft: request.layout, published: request.layout, previous: before.published };
-        return { ...before, version, draft: request.layout };
-      },
+      (before) =>
+        applyPublication<PrintRevision>(before, request, () => {
+          const version = before.version + 1;
+          if (request.action === 'restore') {
+            if (!before.previous) throw badRequest('没有可恢复的版本');
+            return { version, draft: before.previous, published: before.previous, previous: before.published };
+          }
+          if (request.action === 'disable') return { ...before, version, published: null, previous: before.published ?? before.previous };
+          if (request.action === 'publish') return { version, draft: request.layout, published: request.layout, previous: before.published };
+          return { ...before, version, draft: request.layout };
+        }),
       ctxOf(req),
     );
   });

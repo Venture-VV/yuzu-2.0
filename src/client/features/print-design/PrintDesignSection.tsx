@@ -24,11 +24,12 @@ import { useSession, useCan } from '../../lib/session';
 import { AdminPage } from '../admin/AdminShell';
 import { PaperCanvas } from './PaperCanvas';
 import { readMark, transformMark } from './vector';
+import { PublicationGate, usePublication } from './PublicationGate';
 import { DrinkEditor } from './DrinkEditor';
 import './design.css';
 
 export function PrintDesignSection() {
-  const store = useSession().store;
+  const { store, staff } = useSession();
   const can = useCan();
   const [type, choose] = useState<PrintType | 'drinks'>('compact');
   const dirty = useRef(false);
@@ -40,19 +41,21 @@ export function PrintDesignSection() {
   return (
     <AdminPage section="printDesign" wide description="按本店的纸张和出单用途排版。发布后，已启用汤崎版式的设备会在下一次出单时使用。">
       <div className="tp-design">
-        <div className="tp-row tp-tabs">
-          {printKeys.map((key) => (
-            <button key={key} aria-pressed={key === type} onClick={() => select(key)}>
-              {printTypes[key]}
-            </button>
-          ))}
-          {can('settings.manage') && (
-            <button aria-pressed={type === 'drinks'} onClick={() => select('drinks')}>
-              饮品扫码页
-            </button>
-          )}
-        </div>
-        {type === 'drinks' ? <DrinkEditor key={store.id} storeId={store.id} dirty={dirty} /> : <Loader key={store.id + type} type={type} storeId={store.id} dirty={dirty} />}
+        <PublicationGate key={store.id + '-' + staff.id}>
+          <div className="tp-row tp-tabs">
+            {printKeys.map((key) => (
+              <button key={key} aria-pressed={key === type} onClick={() => select(key)}>
+                {printTypes[key]}
+              </button>
+            ))}
+            {can('settings.manage') && (
+              <button aria-pressed={type === 'drinks'} onClick={() => select('drinks')}>
+                饮品扫码页
+              </button>
+            )}
+          </div>
+          {type === 'drinks' ? <DrinkEditor key={store.id} storeId={store.id} dirty={dirty} /> : <Loader key={store.id + type} type={type} storeId={store.id} dirty={dirty} />}
+        </PublicationGate>
       </div>
     </AdminPage>
   );
@@ -60,6 +63,7 @@ export function PrintDesignSection() {
 type Props = { type: PrintType; storeId: number; dirty: { current: boolean } };
 function Loader(props: Props) {
   const { type, storeId } = props;
+  const send = usePublication();
   const url = '/api/admin/print-design/' + type;
   const queryKey = ['print-design', storeId, type];
   const client = useQueryClient();
@@ -70,7 +74,7 @@ function Loader(props: Props) {
       {...props}
       initial={q.data}
       update={async (body) => {
-        const next = await api.put<PrintRevision>(url, { ...body, storeId });
+        const next = await send<PrintRevision>(url, printTypes[type] + ' · ' + ({ save: '存草稿', publish: '发布', disable: '停用', restore: '恢复' }[body.action] ?? ''), { ...body, storeId });
         client.setQueryData(queryKey, next);
         return next;
       }}

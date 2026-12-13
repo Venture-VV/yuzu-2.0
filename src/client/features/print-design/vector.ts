@@ -3,7 +3,9 @@ import type { VectorMark } from '@shared/print-design';
 // 只提取单色轮廓，不把上传的文档挂到页面或保存。
 export async function readMark(file: File): Promise<VectorMark> {
   if (file.size > 128000) throw Error('请将 SVG 简化至 128 KB 以内');
-  const doc = new DOMParser().parseFromString(await file.text(), 'image/svg+xml');
+  const source = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer());
+  if (/<!DOCTYPE|<!ENTITY|<\?xml-stylesheet|\b(?:href|src)\s*=|\bon[a-z]+\s*=|<(?:script|foreignObject|image|style)\b/i.test(source)) throw Error('请只保留本地的单色矢量路径');
+  const doc = new DOMParser().parseFromString(source, 'image/svg+xml');
   const svg = doc.documentElement as unknown as SVGSVGElement;
   if (svg.localName !== 'svg' || !svg.viewBox || doc.querySelector('parsererror')) throw Error('请使用有效的 SVG 文件');
   const { x, y, width, height } = svg.viewBox.baseVal;

@@ -113,7 +113,7 @@ describe('业务单据打到小票机', () => {
   it('自定义结账单共用原单金额、保留签字和出单信息', async () => {
     const layout = originalLayout('checkout');
     const url = '/api/admin/print-design/checkout';
-    const update = async (action: string, version: number) => api(ctx.app, ctx.owner, 'PUT', url, { action, layout, storeId: 1, version });
+    const update = async (action: string, version: number) => api(ctx.app, ctx.owner, 'PUT', url, { clientKey: randomUUID(), action, layout, storeId: 1, version });
     expect((await update('publish', 0)).status).toBe(200);
     try {
       const { body } = await api(ctx.app, ctx.clerk, 'GET', '/api/print/checkouts/' + checkoutId);

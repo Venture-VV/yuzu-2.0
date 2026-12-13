@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { DiningAdmin } from '@shared/dining';
 import { drinkMeasures, measureKeys, type DrinkDetails, type DrinkCard } from '@shared/drink-card';
 import { api, errorMessage } from '../../lib/api';
+import { usePublication } from './PublicationGate';
 import { DrinkView } from './DrinkPublicPage';
 type Props = { storeId: number; dirty: { current: boolean } };
 export function DrinkEditor({ storeId, dirty }: Props) {
@@ -38,6 +39,7 @@ export function DrinkEditor({ storeId, dirty }: Props) {
   );
 }
 function Card({ id, storeId, dirty }: Props & { id: number }) {
+  const send = usePublication();
   const url = '/api/admin/dining/drinks/' + id;
   const queryKey = ['print-drink', storeId, id];
   const client = useQueryClient();
@@ -57,7 +59,7 @@ function Card({ id, storeId, dirty }: Props & { id: number }) {
     if ((link || publish) && !window.confirm(publish ? '将所填资料公开给扫码顾客？' : '撤下这款饮品的资料？已印出的链接也会失效。')) return;
     lock(true);
     try {
-      const next = await api.put<DrinkCard>(url, { storeId, version, publish, details: d, origin: origin.trim().replace(/\/$/, '') });
+      const next = await send<DrinkCard>(url, d.name + ' · ' + (publish ? '发布' : link ? '撤下' : '保存'), { storeId, version, publish, details: d, origin: origin.trim().replace(/\/$/, '') });
       client.setQueryData(queryKey, next);
       set(next);
       dirty.current = false;
