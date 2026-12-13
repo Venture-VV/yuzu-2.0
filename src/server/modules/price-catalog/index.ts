@@ -31,8 +31,6 @@ import { activePriceCatalog, entriesOf, priceCatalogOverview, priceCatalogSet, r
 import { backfillStoreLinkedCodes, storeLinkedRows } from './store-linked';
 import type { Db, Tx } from '../../db';
 import { emenuImage, saveEmenuImage } from '../emenu';
-// 电子菜单「按价目表覆盖」（emenu/replace.ts）要的：哪些是能点的菜、餐厅里哪些算酒水饮品、电子菜单菜名的长度
-export { DRINK_GROUP, emenuDishName, NOT_ITEMS, sellable } from './materialize';
 // 商品库（modules/product-library）读门票、餐段连同它们的门店编码用 storeLinkedRows
 export { activePriceCatalog, backfillPriceItemCodes, backfillStoreLinkedCodes, storeLinkedRows };
 export { assertNotPriceLinked, priceLinkedItemIds } from './linked';

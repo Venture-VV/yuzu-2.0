@@ -276,7 +276,7 @@ export interface DishRow {
   active: boolean;
   /** 今天的沽清：null 不限量，0 已沽清 */
   remaining: number | null;
-  /** 菜品自己的图；imageUrl 是显示用的地址（自己没有图时带出电子菜单里的） */
+  /** 菜品的图；imageUrl 是显示用的地址（菜品理顺第 2 批起平板也读这张，不再另带电子菜单里的） */
   imageId: number | null;
   imageUrl: string | null;
   /** 放进了电子菜单的哪道菜（展示名）；没放为 null */
@@ -302,6 +302,8 @@ export interface DishRow {
   roomSet?: RoomSet;
   /** 导入成的草稿还缺哪几样（店主 2026-12-11「不用填完也能导」）：有的不能上架；没有这一项或空的不是草稿 */
   draft?: DishDraftField[];
+  /** 平板上的图文（菜品理顺第 2 批，迁移 929）：英文名、单位、图片在上面的 nameEn、unit、imageId */
+  media: DishMedia;
   deleted: boolean;
   /** 版本：保存时带回来，别人先改过会被拒绝 */
   rev: string;
@@ -319,6 +321,52 @@ export interface DishesBoard {
   mealPeriods?: { key: MealPeriodKey; start: number; end: number }[];
   /** 2026-12-11：这家店的分区（表单里「能点的分区」；停用的照样能选） */
   zones?: { id: number; name: string; active: boolean }[];
+}
+
+/**
+ * 平板上的图文（菜品理顺第 2 批，店主 2026-12-13 LS3、LS10，docs/DISH_UNIFY.md 第 4 节，迁移 929）：菜名、英文、单位、图片、介绍只存在菜品上，
+ * 平板的一张卡读它第一个规格的那道菜。菜品管理里改；有「电子菜单」权限的人也能改（只改图文，平板菜名除外）
+ */
+export interface DishMedia {
+  /** 平板上显示的菜名；空 = 用菜名（升级时电子菜单里不一样的写在这里） */
+  menuName: string;
+  /** 菜名后面的小字（卖点） */
+  tagline: string;
+  taglineEn: string;
+  intro: string;
+  introEn: string;
+  /** 属性行（口味标签），最多 3 行 */
+  attrs: string[];
+  attrsEn: string[];
+  unitEn: string;
+  /** 详情大图；空 = 用列表那张图 */
+  detailImageId: number | null;
+  detailImageUrl: string | null;
+}
+
+export const DISH_MEDIA_LIMITS = { menuName: 32, nameEn: 80, unit: 4, unitEn: 12, tagline: 40, taglineEn: 80, intro: 200, introEn: 400, attrs: 3, attr: 24, attrEn: 48 } as const;
+
+/** 只改图文要提交的：带上页面看到的版本（rev） */
+export interface DishMediaInput {
+  menuName: string;
+  nameEn: string;
+  unit: string;
+  unitEn: string;
+  tagline: string;
+  taglineEn: string;
+  intro: string;
+  introEn: string;
+  attrs: string[];
+  attrsEn: string[];
+  imageId: number | null;
+  detailImageId: number | null;
+}
+
+/** 升级时搬图文的清单（settings 的 dish_media_moved，迁移 929）：以电子菜单为准改了的菜、几个收银项目合成一张卡的 */
+export interface DishMediaMoved {
+  at: string;
+  moved: { itemId: number; name: string; emenuName: string; fields: string[] }[];
+  combined: { emenuName: string; items: string[] }[];
 }
 
 export type DishStatusFilter = 'all' | 'on' | 'off' | 'soldout';
@@ -451,7 +499,7 @@ export interface DishSaveResult {
 
 /** 菜品维护的五种写入，各带一个操作编号（记在 dish_ops） */
 /** 8.1.17（迁移 196）多四种：批量上下架、删除、恢复、排序 */
-export const DISH_OP_TYPES = ['create', 'update', 'active', 'price', 'import', 'bulk_active', 'delete', 'restore', 'sort', 'cleanup'] as const;
+export const DISH_OP_TYPES = ['create', 'update', 'active', 'price', 'import', 'bulk_active', 'delete', 'restore', 'sort', 'cleanup', 'media'] as const;
 export type DishOpType = (typeof DISH_OP_TYPES)[number];
 export const DISH_OP_LABELS: Record<DishOpType, string> = {
   create: '新增菜品',
@@ -464,6 +512,7 @@ export const DISH_OP_LABELS: Record<DishOpType, string> = {
   restore: '恢复菜品',
   sort: '菜品排序',
   cleanup: '清理单删除',
+  media: '改图文',
 };
 
 /**

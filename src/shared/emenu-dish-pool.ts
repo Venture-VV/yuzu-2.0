@@ -7,10 +7,13 @@
 //     菜在哪几段卖照菜品管理：勾了全天的、没按餐段卖也没设售卖时段的每段都卖；夜宵算「晚」（电子菜单的晚餐一直到第二天早餐）；
 //     没按餐段卖、设了售卖时段的，看时段与电子菜单的哪几段（设置里的早中晚时间）有重叠。
 //   · 名称搜索：中文名、英文名、菜品管理里的名称都认，不分大小写；空格隔开的几个词都要有。
+//     菜品理顺第 2 批（店主 2026-12-13 LS11）：拼音首字母（酸菜鱼 → scy）、商品库的 SKU 编码也认；每项带小图、出品口。
+//   · 卡停用了的（「菜品图文」页签取消以后没处开回来）按菜品管理的那道菜列，选它时门店系统把卡开回来。
 
 import { EMENU_LAYOUT_INFO, EMENU_PERIODS, periodWindow, sortPeriods, type EmenuAdmin, type EmenuItemOption, type EmenuPageAdmin, type EmenuPeriod, type EmenuPeriodKey } from './emenu';
 import { cropsWithoutDish } from './emenu-crops';
 import { minutesOf, type DishWindow } from './dining-v8139';
+import { pinyinInitials } from './pinyin-initials';
 
 export interface EmenuPoolEntry {
   /** d12：已经配了图文的菜；i34：菜品管理上架了、还没配图文的（价目项目编号） */
@@ -26,9 +29,17 @@ export interface EmenuPoolEntry {
   periods: EmenuPeriodKey[] | null;
   /** 在不在这一页所在分类的餐段里（分类全天的都算在） */
   inPeriod: boolean;
-  /** 搜索用：中文名、英文名、菜品管理里的名称，小写 */
+  /** 搜索用：中文名、英文名、菜品管理里的名称、拼音首字母、SKU 编码，小写 */
   haystack: string;
+  /** 小图（菜品管理里传的；几个规格的取第一个规格的）；没有为 null */
+  imageUrl: string | null;
+  /** 出品口 · 编码（列表第二行） */
+  detail: string;
 }
+
+/** 名称的拼音首字母也放进去：「酸菜鱼」搜 scy */
+const haystackOf = (names: readonly string[], codes: readonly string[]) => [...names, ...names.map((n) => pinyinInitials(n)), ...codes].filter(Boolean).join(' ').toLowerCase();
+const detailOf = (station: string, code: string) => [station, code].filter(Boolean).join(' · ');
 
 /** 选菜的范围：period 只列这一页的餐段（默认），all 列全部上架的 */
 export type EmenuPoolScope = 'period' | 'all';
@@ -85,6 +96,7 @@ export function emenuDishPool(data: Pick<EmenuAdmin, 'dishes' | 'items' | 'rules
     if (live.length === 0) return;
     seen.add(dishId);
     const periods = periodsOf(live.map((s) => s.itemId));
+    const first = itemById.get(live[0]!.itemId);
     out.push({
       key: `d${d.id}`,
       kind: 'dish',
@@ -94,11 +106,17 @@ export function emenuDishPool(data: Pick<EmenuAdmin, 'dishes' | 'items' | 'rules
       prices: live.map((s) => s.price),
       periods,
       inPeriod: inFilter(periods, filter),
-      haystack: [d.name, d.nameEn, ...d.specs.map((s) => s.itemName)].join(' ').toLowerCase(),
+      haystack: haystackOf(
+        [d.name, d.nameEn, ...d.specs.map((s) => s.itemName)],
+        live.map((s) => itemById.get(s.itemId)?.code ?? ''),
+      ),
+      imageUrl: first?.imageUrl ?? null,
+      detail: detailOf(first?.stationName ?? '', d.specs.length === 1 ? (first?.code ?? '') : `${d.specs.length} 个规格`),
     });
   };
   for (const item of data.items) {
-    if (item.dishId !== null) {
+    // 卡停用了的照还没配图文的列（选它时开回来）
+    if (item.dishId !== null && dishById.get(item.dishId)?.active !== false) {
       addDish(item.dishId);
       continue;
     }
@@ -112,7 +130,9 @@ export function emenuDishPool(data: Pick<EmenuAdmin, 'dishes' | 'items' | 'rules
       prices: [item.price],
       periods,
       inPeriod: inFilter(periods, filter),
-      haystack: item.name.toLowerCase(),
+      haystack: haystackOf([item.name], [item.code]),
+      imageUrl: item.imageUrl,
+      detail: detailOf(item.stationName, item.code),
     });
   }
   // 能点的规格都在菜品管理的上架名单里（同一个条件）；万一没对上（两次读之间刚上架）也列在最后，不漏

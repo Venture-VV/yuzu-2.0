@@ -359,7 +359,7 @@ export function DishEditor({
               ))}
             </datalist>
           </Field>
-          <Field label="图片" hint={dish?.emenuDish && !f.imageId ? `现在带出的是电子菜单「${dish.emenuDish}」的图；这里传了就用这里的` : '选填；菜品表上显示'}>
+          <Field label="图片" hint="选填；菜品表、点单页、平板都用这张（平板的介绍、详情大图在「图文」里）">
             <div className="flex items-center gap-3">
               {shownImage ? (
                 <img src={shownImage} alt="" className="size-14 rounded-md border border-line object-cover" data-testid="dish-image-preview" />

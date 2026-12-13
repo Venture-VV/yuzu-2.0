@@ -22,12 +22,7 @@ import {
   emenuNoteWorstCase,
   EMENU_LAYOUT_INFO,
   EMENU_LAYOUTS,
-  EMENU_ATTR_EN_MAX,
-  EMENU_ATTR_SEPARATOR,
-  EMENU_ENGLISH_COLUMNS,
-  EMENU_ENGLISH_MAX_ROWS,
   emenuHasZh,
-  emenuSheetCellOut,
   EMENU_MAX_AVOID_OPTIONS,
   EMENU_MAX_FOOTER,
   EMENU_MAX_IDLE_MINUTES,
@@ -44,12 +39,12 @@ import {
   type EmenuAdmin,
   type EmenuCategoryAdmin,
   type EmenuDishAdmin,
-  type EmenuEnglishResult,
   type EmenuItemOption,
   type EmenuLayout,
   type EmenuPageAdmin,
   type EmenuRules,
   EMENU_OPS_RULES,
+  emenuImageUrl,
   type DiningTabletAdmin,
   type EmenuOpsRules,
 } from '@shared/emenu';
@@ -57,14 +52,13 @@ import { isForeignKeyViolation, isUniqueViolation, type Db, type Tx } from '../.
 import { writeAudit } from '../../lib/audit';
 import type { Deps, OpContext } from '../../lib/context';
 import { conflict, forbidden, notFound, unprocessable } from '../../lib/errors';
-import { toCsv } from '../../lib/csv';
 import { hashRequest } from '../../lib/idempotency';
 import { saveRuleSetting } from '../../lib/rule-settings';
 import { setTxTimeouts } from '../../lib/tx';
 import { parse } from '../../lib/validate';
 import { loadDiningRules } from '../dining';
 import { pricesColumn } from '../pricing';
-import { emenuTables, loadEmenuRules } from './core';
+import { EMENU_CARD_COLUMNS, EMENU_CARD_JOIN, emenuTables, loadEmenuRules } from './core';
 
 const changed = (what: string) => conflict('EMENU_CHANGED', `${what}刚刚被别人改过，请点「重新载入」看最新的再改`);
 
@@ -114,9 +108,10 @@ async function loadCategories(db: Db): Promise<EmenuCategoryAdmin[]> {
 }
 
 async function loadDishes(db: Db, categories: EmenuCategoryAdmin[]): Promise<EmenuDishAdmin[]> {
+  // 图文照平板读的那样（菜品理顺第 2 批：跟着第一个规格的那道菜，emenu/core.ts EMENU_CARD_COLUMNS）
   const dishes = await db<Omit<EmenuDishAdmin, 'specs' | 'usedIn'>[]>`
-    SELECT id, name, name_en, tagline, description, attrs, unit, tagline_en, description_en, attrs_en, unit_en, image_id, detail_image_id, active, version
-    FROM emenu_dishes WHERE deleted_at IS NULL ORDER BY active DESC, id`;
+    SELECT ${db.unsafe(EMENU_CARD_COLUMNS)}, d.version FROM emenu_dishes d ${db.unsafe(EMENU_CARD_JOIN)}
+    WHERE d.deleted_at IS NULL ORDER BY d.active DESC, d.id`;
   const specs = await db<{ dishId: number; itemId: number; label: string; labelEn: string; itemName: string; prices: TierPrice[]; orderable: boolean; deleted: boolean }[]>`
     SELECT sp.dish_id, sp.item_id, sp.label, sp.label_en, i.name AS item_name, ${pricesColumn(db)} AS prices,
            (i.active AND NOT i.technician_required AND st.id IS NOT NULL) AS orderable, i.dish_deleted_at IS NOT NULL AS deleted
@@ -142,18 +137,33 @@ async function loadDishes(db: Db, categories: EmenuCategoryAdmin[]): Promise<Eme
 /** 能放进电子菜单的价目项目：在售、挂在启用的出品档口上、不需要技师（与点单页的菜单同一个范围） */
 async function loadItemOptions(db: Db): Promise<EmenuItemOption[]> {
   const rows = await db<
-    { id: number; name: string; category: string; prices: TierPrice[]; stationName: string; dishId: number | null; salePeriods: string[] | null; saleWindows: DishWindow[] | null }[]
+    {
+      id: number;
+      name: string;
+      category: string;
+      prices: TierPrice[];
+      stationName: string;
+      dishId: number | null;
+      code: string | null;
+      imageId: number | null;
+      salePeriods: string[] | null;
+      saleWindows: DishWindow[] | null;
+    }[]
   >`
     SELECT i.id, i.name, i.category, s.name AS station_name, ${pricesColumn(db)} AS prices,
-           (SELECT sp.dish_id FROM emenu_dish_specs sp WHERE sp.item_id = i.id) AS dish_id, i.sale_periods, i.sale_windows
+           (SELECT sp.dish_id FROM emenu_dish_specs sp WHERE sp.item_id = i.id) AS dish_id,
+           (SELECT ps.sku_code FROM product_skus ps WHERE ps.source_kind = 'service_item' AND ps.source_key = i.id::text) AS code,
+           i.dish_image_id AS image_id, i.sale_periods, i.sale_windows
     FROM service_items i JOIN kitchen_stations s ON s.id = i.station_id AND s.active
     WHERE i.active AND NOT i.technician_required ORDER BY i.dish_sort NULLS LAST, s.sort_order, s.id, i.sort_order, i.id`;
   // 8.1.17（BW10）：照菜品表里排的先后（从价目表生成初稿也是这个顺序）
-  return rows.map(({ prices, salePeriods, saleWindows, ...r }) => ({
+  return rows.map(({ prices, code, imageId, salePeriods, saleWindows, ...r }) => ({
     ...r,
     id: Number(r.id),
     dishId: r.dishId === null ? null : Number(r.dishId),
     price: defaultPrice(prices),
+    code: code ?? '',
+    imageUrl: emenuImageUrl(imageId === null ? null : Number(imageId)),
     // 店主 2026-12-13：选菜按餐段筛用（与菜品管理读法一样：不认识的餐段丢掉，空的算没按餐段卖）
     salePeriods: normalizeSalePeriods((salePeriods ?? []).filter(isSalePeriod)),
     saleWindows: saleWindows ?? [],
@@ -439,23 +449,10 @@ export async function saveEmenuPages(deps: Deps, id: number, raw: unknown, ctx: 
 
 // ───────────────────────── 菜品图文 ─────────────────────────
 
-const imageId = z.number().int().positive().nullable().default(null);
+// 菜品理顺第 2 批（迁移 929）：卡上只剩名称（几个规格合成一张卡时平板显示它）、上下架与规格；菜名、英文、单位、图片、介绍都在菜品上，
+// 菜品管理里改（dish-media.ts）。旧页面、旧脚本带来的那几项不认（不报错、不写）
 const DishFields = z.object({
   name: z.string('请填写菜名').trim().min(1, '请填写菜名').max(32, '菜名最多 32 个字'),
-  nameEn: z.string().trim().max(80, '英文名最多 80 个字').default(''),
-  tagline: z.string().trim().max(40, '名称后的小字最多 40 个字').default(''),
-  description: z.string().trim().max(200, '介绍最多 200 个字').default(''),
-  attrs: z.array(z.string().trim().min(1, '属性行不能为空').max(24, '属性行最多 24 个字')).max(3, '属性行最多 3 行').default([]),
-  unit: z.string().trim().min(1, '请填写单位').max(4, '单位最多 4 个字').default('份'),
-  taglineEn: z.string().trim().max(80, '小字的英文最多 80 个字符').default(''),
-  descriptionEn: z.string().trim().max(400, '英文介绍最多 400 个字符').default(''),
-  attrsEn: z
-    .array(z.string().trim().min(1, '属性行的英文不能有空行').max(EMENU_ATTR_EN_MAX, `属性行的英文每行最多 ${EMENU_ATTR_EN_MAX} 个字符`))
-    .max(3, '属性行的英文最多 3 行')
-    .default([]),
-  unitEn: z.string().trim().max(12, '单位的英文最多 12 个字符').default(''),
-  imageId,
-  detailImageId: imageId,
   active: z.boolean().default(true),
   specs: z
     .array(
@@ -507,9 +504,7 @@ export async function createEmenuDish(deps: Deps, raw: unknown, ctx: OpContext):
   try {
     await deps.sql.begin(async (tx) => {
       const [row] = await tx<{ id: number }[]>`
-        INSERT INTO emenu_dishes (name, name_en, tagline, description, attrs, unit, tagline_en, description_en, attrs_en, unit_en, image_id, detail_image_id, active, created_by, updated_by)
-        VALUES (${d.name}, ${d.nameEn}, ${d.tagline}, ${d.description}, ${d.attrs}, ${d.unit}, ${d.taglineEn}, ${d.descriptionEn}, ${d.attrsEn}, ${d.unitEn},
-                ${d.imageId}, ${d.detailImageId}, ${d.active}, ${ctx.actor.id}, ${ctx.actor.id})
+        INSERT INTO emenu_dishes (name, active, created_by, updated_by) VALUES (${d.name}, ${d.active}, ${ctx.actor.id}, ${ctx.actor.id})
         RETURNING id`;
       await writeSpecs(tx, Number(row!.id), d);
       await writeAudit(tx, { staffId: ctx.actor.id, action: 'emenu_saved', targetType: 'emenu_dish', targetId: row!.id, detail: { summary: `新建电子菜单菜品「${d.name}」` }, ip: ctx.ip });
@@ -524,11 +519,11 @@ const FromItemInput = z.object({ itemId: z.number('请选择菜品').int().posit
 
 /**
  * 从菜品管理上架的菜建一道菜品图文（店主 2026-12-13《品牌部菜单需求》，docs/EMENU_DISH_POOL_1213.md 第 3 节）：
- * 「分类与版面」里选菜的下拉也列菜品管理里上架了、还没配图文的菜，选它时走这里——名称照菜品管理，英文名、单位、图照菜品管理自己的
- * （与「从价目表生成初稿」一样），一个规格。
+ * 「分类与版面」里选菜的下拉也列菜品管理里上架了、还没配图文的菜，选它时走这里——名称照菜品管理，一个规格；
+ * 平板上的英文名、单位、图、介绍都读菜品上的（菜品理顺第 2 批，迁移 929），卡上不再存。
  *
  * 不带操作编号：价目项目就是天然的编号——这个项目已经在某道菜里（刚才那次其实成了、或别人刚建过）直接返回那道菜，
- * 重提多少次都是同一道，不会多建；那道菜在「菜品图文」里停用了的拒绝（要先在那里改回上架）。
+ * 重提多少次都是同一道，不会多建；那张卡停用了的开回来（菜品理顺第 2 批取消了「菜品图文」页签，停用的卡没处改回来；上下架看菜品管理）。
  * 加锁（docs/LOCKING.md 第 6 节）：「生成初稿」咨询锁（与生成初稿、按价目表覆盖、删菜串行，不会两边各给同一个项目建一道菜）→
  * 锁住以后再读这个项目在不在售、在不在别的菜里（价目项目只读、不加锁，与菜品图文的新建一样）→ 新建菜与规格（唯一索引兜底）。
  */
@@ -537,25 +532,30 @@ export async function createEmenuDishFromItem(deps: Deps, raw: unknown, ctx: OpC
   const made = await deps.sql.begin(async (tx) => {
     await setTxTimeouts(tx);
     await tx`SELECT pg_advisory_xact_lock(hashtext('emenu_draft'))`;
-    const [item] = await tx<
-      { name: string; onShelf: boolean; dishNameEn: string; dishUnit: string; dishImageId: number | null; dishId: number | null; dishName: string | null; dishActive: boolean | null }[]
-    >`
-      SELECT i.name, (i.active AND NOT i.technician_required AND s.id IS NOT NULL) AS on_shelf, i.dish_name_en, i.dish_unit, i.dish_image_id,
-             d.id AS dish_id, d.name AS dish_name, d.active AS dish_active
+    const [item] = await tx<{ name: string; onShelf: boolean; dishId: number | null; dishActive: boolean | null }[]>`
+      SELECT i.name, (i.active AND NOT i.technician_required AND s.id IS NOT NULL) AS on_shelf, d.id AS dish_id, d.active AS dish_active
       FROM service_items i LEFT JOIN kitchen_stations s ON s.id = i.station_id AND s.active
       LEFT JOIN emenu_dish_specs sp ON sp.item_id = i.id LEFT JOIN emenu_dishes d ON d.id = sp.dish_id
       WHERE i.id = ${itemId}`;
     if (!item) throw notFound('这道菜在菜品管理里找不到了，请重新载入');
+    if (!item.onShelf) throw unprocessable('ITEM_NOT_ON_SHELF', `「${item.name}」在「餐饮 → 菜品管理」里还没上架（或没挂启用的出品档口），先去那里上架再选`);
     if (item.dishId !== null) {
-      if (!item.dishActive) throw conflict('EMENU_DISH_INACTIVE', `「${item.name}」在「菜品图文」里是「${item.dishName}」，已经停用：先在「菜品图文」里改成上架再选`);
+      if (!item.dishActive) {
+        await tx`UPDATE emenu_dishes SET active = true, version = version + 1, updated_by = ${ctx.actor.id}, updated_at = now() WHERE id = ${item.dishId}`;
+        await writeAudit(tx, {
+          staffId: ctx.actor.id,
+          action: 'emenu_saved',
+          targetType: 'emenu_dish',
+          targetId: Number(item.dishId),
+          detail: { summary: `版面里选了「${item.name}」，平板上的卡开回来`, itemId },
+          ip: ctx.ip,
+        });
+      }
       return { dishId: Number(item.dishId), created: false };
     }
-    if (!item.onShelf) throw unprocessable('ITEM_NOT_ON_SHELF', `「${item.name}」在「餐饮 → 菜品管理」里还没上架（或没挂启用的出品档口），先去那里上架再选`);
     const name = item.name.trim().slice(0, 32);
     const [row] = await tx<{ id: number }[]>`
-      INSERT INTO emenu_dishes (name, name_en, unit, image_id, created_by, updated_by)
-      VALUES (${name}, ${(item.dishNameEn ?? '').trim().slice(0, 80)}, ${(item.dishUnit ?? '').trim().slice(0, 4) || '份'}, ${item.dishImageId}, ${ctx.actor.id}, ${ctx.actor.id})
-      RETURNING id`;
+      INSERT INTO emenu_dishes (name, created_by, updated_by) VALUES (${name}, ${ctx.actor.id}, ${ctx.actor.id}) RETURNING id`;
     await tx`INSERT INTO emenu_dish_specs (dish_id, item_id) VALUES (${row!.id}, ${itemId})`;
     await writeAudit(tx, {
       staffId: ctx.actor.id,
@@ -580,9 +580,7 @@ export async function updateEmenuDish(deps: Deps, id: number, raw: unknown, ctx:
       if (!cur || cur.deleted) throw notFound(cur ? `菜品「${cur.name}」已经删掉了，请重新载入` : '菜品不存在');
       if (cur.version !== d.version) throw changed(`菜品「${cur.name}」`);
       await tx`
-        UPDATE emenu_dishes SET name = ${d.name}, name_en = ${d.nameEn}, tagline = ${d.tagline}, description = ${d.description}, attrs = ${d.attrs}, unit = ${d.unit},
-               tagline_en = ${d.taglineEn}, description_en = ${d.descriptionEn}, attrs_en = ${d.attrsEn}, unit_en = ${d.unitEn},
-               image_id = ${d.imageId}, detail_image_id = ${d.detailImageId}, active = ${d.active}, version = version + 1, updated_by = ${ctx.actor.id}, updated_at = now()
+        UPDATE emenu_dishes SET name = ${d.name}, active = ${d.active}, version = version + 1, updated_by = ${ctx.actor.id}, updated_at = now()
         WHERE id = ${id}`;
       await writeSpecs(tx, id, d);
       await writeAudit(tx, {
@@ -654,110 +652,28 @@ export async function deleteEmenuDish(deps: Deps, id: number, raw: unknown, ctx:
   return { ...(await emenuAdmin(deps.sql)), deleted };
 }
 
-// ───────────────────────── 英文对照表（8.0.13） ─────────────────────────
-
-/** 导出：每道菜一行，中文各列给翻译的人看、英文各列填好再导入（列名见 EMENU_ENGLISH_COLUMNS） */
-export async function emenuEnglishCsv(db: Db): Promise<string> {
-  const dishes = await db<
-    { id: number; name: string; nameEn: string; tagline: string; taglineEn: string; description: string; descriptionEn: string; attrs: string[]; attrsEn: string[]; unit: string; unitEn: string }[]
-  >`
-    SELECT id, name, name_en, tagline, tagline_en, description, description_en, attrs, attrs_en, unit, unit_en FROM emenu_dishes WHERE deleted_at IS NULL ORDER BY active DESC, id`;
-  return toCsv([
-    [...EMENU_ENGLISH_COLUMNS],
-    // 文字各列过一遍 emenuSheetCellOut：防表格公式的单引号读回来时能原样去掉（见 @shared/emenu）
-    ...dishes.map((d) => [
-      Number(d.id),
-      ...[d.name, d.nameEn, d.tagline, d.taglineEn, d.description, d.descriptionEn, d.attrs.join(EMENU_ATTR_SEPARATOR), d.attrsEn.join(EMENU_ATTR_SEPARATOR), d.unit, d.unitEn].map(emenuSheetCellOut),
-    ]),
-  ]);
-}
-
-const englishText = (max: number, label: string) => z.string().trim().max(max, `${label}最多 ${max} 个字符`).optional();
-const EnglishInput = z.object({
-  rows: z
-    .array(
-      z.object({
-        id: z.number('编号不对').int('编号不对').positive('编号不对'),
-        nameEn: englishText(80, '英文名'),
-        taglineEn: englishText(80, '小字的英文'),
-        descriptionEn: englishText(400, '英文介绍'),
-        attrsEn: z
-          .array(z.string().trim().min(1).max(EMENU_ATTR_EN_MAX, `属性行的英文每条最多 ${EMENU_ATTR_EN_MAX} 个字符`))
-          .max(3, '属性行的英文最多 3 条')
-          .optional(),
-        unitEn: englishText(12, '单位的英文'),
-      }),
-      '没有要导入的内容',
-    )
-    .min(1, '没有要导入的内容')
-    .max(EMENU_ENGLISH_MAX_ROWS, `一次最多导入 ${EMENU_ENGLISH_MAX_ROWS} 行`),
-});
-
-/**
- * 导入英文对照表：只更新英文各列、只认给了字的项（空着的不动原来的英文）；编号对不上的跳过、在结果里列出。
- * 一个事务里按编号升序锁菜品一行；有变化的版本号加一（开着的修改菜品窗口再保存会被拒绝、要重新载入）。
- */
-export async function importEmenuEnglish(deps: Deps, raw: unknown, ctx: OpContext): Promise<EmenuAdmin & { english: EmenuEnglishResult }> {
-  const { rows } = parse(EnglishInput, raw);
-  const ids = rows.map((r) => r.id);
-  if (new Set(ids).size !== ids.length) throw unprocessable('ENGLISH_DUPLICATE_ID', '同一个编号出现了两次，请检查文件');
-  const english = await deps.sql.begin(async (tx): Promise<EmenuEnglishResult> => {
-    await setTxTimeouts(tx);
-    const current = await tx<{ id: number; nameEn: string; taglineEn: string; descriptionEn: string; attrsEn: string[]; unitEn: string }[]>`
-      SELECT id, name_en, tagline_en, description_en, attrs_en, unit_en FROM emenu_dishes WHERE id IN ${tx(ids)} AND deleted_at IS NULL ORDER BY id FOR UPDATE`;
-    const byId = new Map(current.map((c) => [Number(c.id), c]));
-    let updated = 0;
-    for (const r of [...rows].sort((a, b) => a.id - b.id)) {
-      const cur = byId.get(r.id);
-      if (!cur) continue;
-      const next = {
-        nameEn: r.nameEn || cur.nameEn,
-        taglineEn: r.taglineEn || cur.taglineEn,
-        descriptionEn: r.descriptionEn || cur.descriptionEn,
-        attrsEn: r.attrsEn?.length ? r.attrsEn : cur.attrsEn,
-        unitEn: r.unitEn || cur.unitEn,
-      };
-      if (
-        next.nameEn === cur.nameEn &&
-        next.taglineEn === cur.taglineEn &&
-        next.descriptionEn === cur.descriptionEn &&
-        next.unitEn === cur.unitEn &&
-        JSON.stringify(next.attrsEn) === JSON.stringify(cur.attrsEn)
-      )
-        continue;
-      await tx`
-        UPDATE emenu_dishes SET name_en = ${next.nameEn}, tagline_en = ${next.taglineEn}, description_en = ${next.descriptionEn}, attrs_en = ${next.attrsEn}, unit_en = ${next.unitEn},
-               version = version + 1, updated_by = ${ctx.actor.id}, updated_at = now()
-        WHERE id = ${r.id}`;
-      updated += 1;
-    }
-    const missing = ids.filter((id) => !byId.has(id)).sort((a, b) => a - b);
-    if (updated > 0) {
-      await writeAudit(tx, {
-        staffId: ctx.actor.id,
-        action: 'emenu_saved',
-        targetType: 'emenu',
-        detail: { summary: `导入电子菜单的英文对照表：更新 ${updated} 道菜${missing.length ? `，${missing.length} 个编号对不上` : ''}`, updated, missing: missing.slice(0, 50) },
-        ip: ctx.ip,
-      });
-    }
-    return { updated, unchanged: current.length - updated, missing };
-  });
-  return { ...(await emenuAdmin(deps.sql)), english };
-}
-
 // ───────────────────────── 从价目表生成初稿 ─────────────────────────
 
 /**
- * 还没进电子菜单的进厨房的菜，各建一道（展示名用项目名）；按价目表的分类归到同名的电子菜单分类（没有就建），
- * 新建的菜按 10 道一页排成「文字陈列」接在这个分类后面。已经有的菜、已经排好的页都不动，可以重复点。
+ * 「待上平板 → 按分类排进去」（菜品理顺第 2 批 LS11；原「从价目表生成初稿」）：还没上平板的在售的菜——还没有卡的各建一张（只有这一个规格），
+ * 有卡（只有这一个规格）但哪一页都没排的用原来那张；按价目表的分类归到同名的电子菜单分类（没有就建），
+ * 按 10 道一页排成「文字陈列」接在这个分类后面（没图的菜多，文字陈列不缺图；要图的页在版面里换）。已经排好的页都不动，可以重复点。
  */
 export async function generateEmenuDraft(deps: Deps, ctx: OpContext): Promise<EmenuAdmin & { draft: { dishes: number; categories: number; pages: number } }> {
   const draft = await deps.sql
     .begin(async (tx) => {
       await setTxTimeouts(tx);
       await tx`SELECT pg_advisory_xact_lock(hashtext('emenu_draft'))`;
-      const items = (await loadItemOptions(tx)).filter((i) => i.dishId === null);
+      // 有卡、只有这一个规格、哪一页都没排的（版面里搜到放上去、又拿下来的）：用原来那张
+      const idle = new Map(
+        (
+          await tx<{ itemId: number; dishId: number }[]>`
+          SELECT sp.item_id, sp.dish_id FROM emenu_dish_specs sp JOIN emenu_dishes d ON d.id = sp.dish_id AND d.deleted_at IS NULL
+          WHERE NOT EXISTS (SELECT 1 FROM emenu_dish_specs x WHERE x.dish_id = sp.dish_id AND x.item_id <> sp.item_id)
+            AND NOT EXISTS (SELECT 1 FROM emenu_page_dishes pd WHERE pd.dish_id = sp.dish_id)`
+        ).map((r) => [Number(r.itemId), Number(r.dishId)]),
+      );
+      const items = (await loadItemOptions(tx)).filter((i) => i.dishId === null || idle.has(i.id));
       // 价目表零点菜品建的菜按「餐段·分类」分（品牌部的新菜单：取消原来的「餐饮」一类，照表格里的板块分，docs/PRICE_CATALOG.md 第 11 节），
       // 照价目表的先后排；别的照旧按收银项目的分类
       const meta = new Map<number, { group: string; name: string; sort: number }>();
@@ -781,13 +697,15 @@ export async function generateEmenuDraft(deps: Deps, ctx: OpContext): Promise<Em
       for (const [name, list] of byCategory) {
         const dishIds: number[] = [];
         for (const item of list) {
-          // 菜品自己的英文名、单位、图（价目表零点菜品落库时写的，迁移 922）一起带过去；没有的照旧空着、单位默认「份」
-          const [own] = await tx<{ dishNameEn: string; dishUnit: string; dishImageId: number | null }[]>`
-          SELECT dish_name_en, dish_unit, dish_image_id FROM service_items WHERE id = ${item.id}`;
-          const unit = own?.dishUnit.trim() || '份';
+          const had = idle.get(item.id);
+          if (had !== undefined) {
+            await tx`UPDATE emenu_dishes SET active = true, version = version + 1, updated_by = ${ctx.actor.id}, updated_at = now() WHERE id = ${had} AND NOT active`;
+            dishIds.push(had);
+            continue;
+          }
+          // 只建卡：平板上的英文名、单位、图、介绍都读菜品上的（菜品理顺第 2 批，迁移 929）
           const [d] = await tx<{ id: number }[]>`
-          INSERT INTO emenu_dishes (name, name_en, unit, image_id, created_by, updated_by)
-          VALUES (${item.name}, ${own?.dishNameEn ?? ''}, ${unit}, ${own?.dishImageId ?? null}, ${ctx.actor.id}, ${ctx.actor.id}) RETURNING id`;
+          INSERT INTO emenu_dishes (name, created_by, updated_by) VALUES (${item.name.trim().slice(0, 32)}, ${ctx.actor.id}, ${ctx.actor.id}) RETURNING id`;
           await tx`INSERT INTO emenu_dish_specs (dish_id, item_id) VALUES (${d!.id}, ${item.id})`;
           dishIds.push(Number(d!.id));
         }
@@ -817,7 +735,7 @@ export async function generateEmenuDraft(deps: Deps, ctx: OpContext): Promise<Em
           staffId: ctx.actor.id,
           action: 'emenu_draft',
           targetType: 'emenu',
-          detail: { summary: `从价目表生成电子菜单初稿：${items.length} 道菜、新建 ${categories} 个分类、${pages} 页`, dishes: items.length, categories, pages },
+          detail: { summary: `待上平板的菜按分类排进去：${items.length} 道菜、新建 ${categories} 个分类、${pages} 页`, dishes: items.length, categories, pages },
           ip: ctx.ip,
         });
       }

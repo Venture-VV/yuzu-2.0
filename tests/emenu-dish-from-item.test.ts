@@ -97,7 +97,7 @@ describe('选了还没配图文的菜：照菜品管理建一道图文', () => {
     expect(await dishCount(item['龙虾班尼迪蛋']!)).toBe(1);
   });
 
-  it('下架的、没挂档口的拒绝；找不到的 404；在菜品图文里停用了的拒绝、写明去哪改', async () => {
+  it('下架的、没挂档口的拒绝；找不到的 404；卡停用了的开回来（菜品理顺第 2 批：「菜品图文」页签取消，没处改回来）', async () => {
     const off = await fromItem(item['没挂档口的菜']!);
     expect(off.status).toBe(422);
     expect(off.body.error?.code).toBe('ITEM_NOT_ON_SHELF');
@@ -112,10 +112,12 @@ describe('选了还没配图文的菜：照菜品管理建一道图文', () => {
       specs: dishId.specs.map((s) => ({ itemId: s.itemId })),
     });
     expect(put.status, JSON.stringify(put.body)).toBe(200);
-    const inactive = await fromItem(item['陈皮普洱']!);
-    expect(inactive.status).toBe(409);
-    expect(inactive.body.error?.code).toBe('EMENU_DISH_INACTIVE');
-    expect(inactive.body.error?.message).toContain('菜品图文');
+    // 停用的卡在菜池里按菜品管理的那道菜列（选得到），选它就开回来，还是原来那一张
+    expect(emenuDishPool(await admin(), []).find((e) => e.name === '陈皮普洱')).toMatchObject({ kind: 'item', id: item['陈皮普洱'] });
+    const back = await fromItem(item['陈皮普洱']!);
+    expect(back.status, JSON.stringify(back.body)).toBe(200);
+    expect(back.body).toMatchObject({ dishId: dishId.id, created: false });
+    expect(back.body.dishes.find((d) => d.id === dishId.id)).toMatchObject({ active: true });
     expect(await dishCount(item['陈皮普洱']!)).toBe(1);
   });
 

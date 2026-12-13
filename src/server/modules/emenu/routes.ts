@@ -9,7 +9,6 @@ import { can } from '@shared/permissions';
 import { guard, guardAny } from '../../auth/guard';
 import { readSnapshot } from '../../db';
 import { ctxOf, type Deps } from '../../lib/context';
-import { csvReply } from '../../lib/csv';
 import { conflict, notFound } from '../../lib/errors';
 import { currentStoreId } from '../../lib/store-context';
 import { idParam, parse } from '../../lib/validate';
@@ -20,15 +19,12 @@ import {
   deleteEmenuDish,
   diningTabletAdmin,
   emenuAdmin,
-  emenuEnglishCsv,
   generateEmenuDraft,
-  importEmenuEnglish,
   saveEmenuPages,
   saveEmenuRules,
   updateEmenuCategory,
   updateEmenuDish,
 } from './admin';
-import { replaceEmenuFromCatalog } from './replace';
 import { abandonEmenuOrder, checkEmenuTable, emenuGuest, emenuImage, emenuMenu, emenuOpLookup, placeEmenuOrder, saveEmenuImage } from './core';
 import { clearOrderPin, orderPinStatus, resolveWaiter, setOrderPin } from './pins';
 import { brandFontStatus, readBrandFont } from './fonts';
@@ -146,11 +142,8 @@ export function registerEmenuRoutes(app: FastifyInstance, deps: Deps) {
     return img;
   });
   app.post('/api/admin/emenu/draft', { preHandler: manage }, async (req) => generateEmenuDraft(deps, ctxOf(req)));
-  // 按价目表覆盖（品牌部菜单覆盖，店主 2026-12-10）：零点菜品每道一一对应（名称、英文、图片照表），表外的餐厅菜撤下（replace.ts）
-  app.post('/api/admin/emenu/replace', { preHandler: manage }, async (req) => replaceEmenuFromCatalog(deps, ctxOf(req)));
-  // 英文对照表（8.0.13）：导出所有菜的中文与英文各列；填好再导入（只更新英文、空着的不动）
-  app.get('/api/admin/emenu/english.csv', { preHandler: manage }, async (_req, reply) => csvReply(reply, '电子菜单英文对照表.csv', await readSnapshot(sql, emenuEnglishCsv)));
-  app.post('/api/admin/emenu/english', { preHandler: manage, bodyLimit: 4_000_000 }, async (req) => importEmenuEnglish(deps, req.body, ctxOf(req)));
+  // 「按价目表覆盖」2026-12-13 取消（菜品理顺第 2 批，LS11）：菜名、英文、图片跟着菜品走、价目表切换生效时就照表改了；排版用「待上平板 → 按分类排进去」
+  // 英文对照表（8.0.13）的导出、导入 2026-12-13 取消（菜品理顺第 2 批，docs/DISH_UNIFY.md 第 4 节）：英文跟着菜品，在菜品管理里改
 
   // ── 点单密码 ──
   // 店主给一位员工生成 / 重置（当场显示一次）、收回
