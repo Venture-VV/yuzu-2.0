@@ -31,6 +31,7 @@ import {
   PencilLine,
   Plus,
   Search,
+  SlidersHorizontal,
   Tag,
   Trash2,
 } from 'lucide-react';
@@ -57,7 +58,7 @@ import { LoadFailed } from '../../components/LoadFailed';
 import { Money } from '../../components/Money';
 import { Dialog } from '../../components/Overlay';
 import { useToast } from '../../components/Toast';
-import { Badge, Button, Card, Input, Notice, Segmented, Skeleton } from '../../components/ui';
+import { Badge, Button, Card, Input, Notice, Segmented, Select, Skeleton } from '../../components/ui';
 import { StatusChip } from './DishChips';
 import { DishEditor } from './DishEditor';
 import { DishImportDialog } from './DishImportDialog';
@@ -68,6 +69,7 @@ import { DishPriceDialog, PriceHistoryDialog } from './DishPriceDialog';
 import { sendDishOp, stateBlockerOf, useDishPending } from './dishPendingStore';
 import type { DishCostRow } from '@shared/dish-cost';
 import { useDishCosts, useDishes, useRefreshDishes } from './dishQueries';
+import { DishBulkFieldsDialog } from './DishBulkFieldsDialog';
 import { DishCostText, needsRecipe } from './DishCost';
 import { DishSortDialog } from './DishSortDialog';
 import { DeletedDishesDialog, DishCleanupDialog, useDishCleanup } from './DishCleanupDialog';
@@ -76,6 +78,15 @@ import { useStableOrder } from './stableOrder';
 
 const NO_DISHES: DishRow[] = [];
 const STATUS_OPTIONS = (['on', 'off', 'soldout', 'all'] as const).map((value) => ({ value, label: DISH_STATUS_LABELS[value] }));
+
+/** 只看缺的（菜品理顺第 3c 批）：图文都在菜品管理里补，补齐了再排上平板 */
+const LACK_KEYS = ['image', 'nameEn', 'tablet'] as const;
+type Lack = (typeof LACK_KEYS)[number];
+const LACKS: Record<Lack, { label: string; test: (d: DishRow) => boolean }> = {
+  image: { label: '没有图的', test: (d) => d.imageId === null },
+  nameEn: { label: '没有英文名的', test: (d) => !d.nameEn?.trim() },
+  tablet: { label: '没上平板的', test: (d) => d.emenuDish === null },
+};
 
 /** 行里的按钮：手指点得到（高 44 像素） */
 const ROW_BUTTON = 'min-h-11';
@@ -120,6 +131,9 @@ export function DishesTab() {
   const [noRecipeOnly, setNoRecipeOnly] = useState(false);
   /** 菜单配置第 1 批（MC18）：逐道菜改档口的卡去掉以后，在这里筛出档口停用了的菜（下单进不了能用的厨房屏） */
   const [stationOffOnly, setStationOffOnly] = useState(false);
+  /** 菜品理顺第 3c 批：批量改档口、售卖餐段、能点的分区；只看缺图文、没上平板的 */
+  const [bulkFieldsOpen, setBulkFieldsOpen] = useState(false);
+  const [lack, setLack] = useState<Lack | ''>('');
 
   const mine = DINING_OUTLET_KEYS.filter((o) => can(DISH_OUTLET_PERMISSIONS[o]));
   const canPrice = can(DISH_PRICE_PERMISSION);
@@ -141,9 +155,10 @@ export function DishesTab() {
   const shown = useMemo(() => {
     const list = filterDishes(everything, { q, outlet, status: 'all' })
       .filter((d) => status === 'all' || stay.has(d.id) || filterDishes([d], { q: '', outlet: null, status }).length > 0)
-      .filter((d) => !stationOffOnly || !d.stationActive);
+      .filter((d) => !stationOffOnly || !d.stationActive)
+      .filter((d) => !lack || LACKS[lack].test(d));
     return noRecipeOnly ? list.filter((d) => needsRecipe(d, costOf.get(d.id))) : list;
-  }, [everything, q, outlet, status, stay, noRecipeOnly, stationOffOnly, costOf]);
+  }, [everything, q, outlet, status, stay, noRecipeOnly, stationOffOnly, lack, costOf]);
   const counts: Partial<Record<DiningOutlet | 'all', number>> = { all: all.length };
   for (const d of all) counts[d.outlet] = (counts[d.outlet] ?? 0) + 1;
   // 只勾得上能维护、没删除、还在表里的
@@ -394,6 +409,14 @@ export function DishesTab() {
               只看没有成本卡的（{noRecipeCount}）
             </label>
           )}
+          <Select aria-label="只看缺的" className="min-h-11 w-auto text-[13.5px]" value={lack} onChange={(e) => setLack(e.target.value as Lack | '')} data-testid="dishes-lack">
+            <option value="">缺什么都看</option>
+            {LACK_KEYS.map((k) => (
+              <option key={k} value={k}>
+                只看{LACKS[k].label}（{all.filter(LACKS[k].test).length}）
+              </option>
+            ))}
+          </Select>
           {(stationOffCount > 0 || stationOffOnly) && (
             <label className="inline-flex min-h-11 items-center gap-2 text-[13.5px] font-semibold text-clay" data-testid="dishes-station-off">
               <input type="checkbox" className="size-4" checked={stationOffOnly} onChange={(e) => setStationOffOnly(e.target.checked)} />
@@ -437,7 +460,17 @@ export function DishesTab() {
             >
               批量下架
             </Button>
-            {picked.length === 0 && <span className="text-[12.5px] text-ink-3">勾上下面的菜，或点「全选」，再批量上架、下架</span>}
+            <Button
+              size="sm"
+              className="min-h-11"
+              icon={<SlidersHorizontal className="size-4" />}
+              disabled={!!bulkBusy || picked.length === 0}
+              onClick={() => setBulkFieldsOpen(true)}
+              data-testid="dishes-bulk-fields"
+            >
+              批量改档口、餐段、分区
+            </Button>
+            {picked.length === 0 && <span className="text-[12.5px] text-ink-3">勾上下面的菜，或点「全选」，再批量上架、下架，或一次改档口、售卖餐段、能点的分区</span>}
             <Button size="sm" variant="ghost" className="min-h-11 sm:ml-auto" disabled={!!bulkBusy} onClick={exitMulti} data-testid="dishes-bulk-clear">
               退出多选
             </Button>
@@ -608,6 +641,23 @@ export function DishesTab() {
           <p className="text-[13px] text-ink-3">这道菜现在没被别的菜当加料、也不在套餐里。</p>
         )}
       </Dialog>
+      <DishBulkFieldsDialog
+        open={bulkFieldsOpen}
+        dishes={picked}
+        board={data}
+        onClose={() => setBulkFieldsOpen(false)}
+        onRejected={refresh}
+        onSaved={(changed) => {
+          setBulkFieldsOpen(false);
+          setSelected(new Set());
+          refresh();
+          toast({
+            tone: 'success',
+            title: `已改 ${changed} 道`,
+            body: changed < picked.length ? `另外 ${picked.length - changed} 道本来就是这样的。` : '点单页、厨房屏马上按新的走。',
+          });
+        }}
+      />
       <DishSortDialog
         open={sorting}
         dishes={everything}

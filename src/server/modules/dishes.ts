@@ -1199,6 +1199,76 @@ async function setDishesActive(deps: Deps, raw: unknown, ctx: OpContext): Promis
 }
 
 /**
+ * 批量设档口、售卖餐段、能点的分区（菜品理顺第 3c 批，店主 2026-12-13 LS1，docs/DISH_UNIFY.md 第 5 节）：多选里勾几道，一次改一样或几样；
+ * 每一道带页面看到的版本，在锁里核对，有一道对不上整批拒绝；照每一道的出品口核对维护权限。不带的那一样不改，本来就是这样的那道不动
+ */
+const BulkFieldsInput = z
+  .object({
+    clientKey,
+    ids: idList,
+    revs: z.array(revInput, '缺少版本，请刷新后重试'),
+    stationId: z.number('请选出品档口').int().positive().optional(),
+    // 批量只按餐段设（勾全天或几个餐段）；改回自定钟点在单道菜里改
+    salePeriods: z.array(z.enum(SALE_PERIOD_KEYS, '售卖餐段不正确')).min(1, '至少勾一项：全天，或卖的餐段').max(SALE_PERIOD_KEYS.length).optional(),
+    zoneIds: DishFields.shape.zoneIds,
+  })
+  .refine((v) => v.revs.length === v.ids.length, '版本与菜品对不上，请刷新后重试')
+  .refine((v) => v.stationId !== undefined || v.salePeriods !== undefined || v.zoneIds !== undefined, '请选要批量改的一样（档口、售卖餐段或能点的分区）');
+
+async function setDishesFields(deps: Deps, raw: unknown, ctx: OpContext): Promise<{ changed: number; replayed: boolean }> {
+  const { clientKey: key, ids, revs, stationId, salePeriods, zoneIds } = parse(BulkFieldsInput, raw);
+  const revOf = new Map(ids.map((id, i) => [id, revs[i]!]));
+  const sorted = [...ids].sort((a, b) => a - b);
+  const requestHash = hashRequest({ ids: sorted, revs: sorted.map((id) => revOf.get(id)), stationId, salePeriods, zoneIds });
+  const run = await runDishOp(deps, { key, opType: 'bulk_fields', requestHash, staffId: ctx.actor.id }, async (tx) => {
+    const locked = await lockItems(tx, ids);
+    const denied: string[] = [];
+    for (const id of sorted) {
+      const cur = locked.get(id);
+      if (!cur || !isDishState(cur) || cur.deleted) throw notDish();
+      if (!can(ctx.actor, DISH_OUTLET_PERMISSIONS[slotOfState(cur).outlet])) denied.push(`「${cur.name}」`);
+    }
+    if (denied.length) throw forbidden(`没有这几道菜所在出品口的维护权限，不能批量改：${denied.join('')}`);
+    for (const id of sorted) {
+      const cur = locked.get(id)!;
+      if (revOf.get(id) !== cur.rev) throw changedSince(cur, '批量改');
+    }
+    let station: { id: number; name: string } | null = null;
+    if (stationId !== undefined) {
+      const [s] = await tx<{ id: number; name: string; active: boolean }[]>`SELECT id, name, active FROM kitchen_stations WHERE id = ${stationId}`;
+      if (!s) throw notFound('出品档口不存在，请刷新后重试');
+      if (!s.active) throw unprocessable('STATION_INACTIVE', `档口「${s.name}」已停用，请换一个`);
+      station = s;
+    }
+    const lines: string[] = [];
+    for (const id of sorted) {
+      const cur = locked.get(id)!;
+      const changes: FieldChange[] = [];
+      if (station && cur.stationId !== station.id) {
+        changes.push({ label: '档口', before: cur.stationName ?? '', after: station.name });
+        await tx`UPDATE service_items SET station_id = ${station.id}, station_pinned = ${await pinnedForStation(tx, slotOfState(cur), station.id)} WHERE id = ${id}`;
+      }
+      changes.push(...(await writeSalePeriods(tx, id, salePeriods)));
+      changes.push(...(await writeZoneLimits(tx, id, zoneIds, ctx.actor.id)));
+      if (changes.length === 0) continue;
+      await tx`UPDATE service_items SET updated_at = clock_timestamp() WHERE id = ${id}`;
+      lines.push(`「${cur.name}」${changes.map((c) => `${c.label} ${c.before} → ${c.after}`).join('，')}`);
+    }
+    if (lines.length) {
+      await writeAudit(tx, {
+        staffId: ctx.actor.id,
+        action: 'dishes_fields_bulk',
+        targetType: 'dishes',
+        detail: { count: lines.length, summary: `批量改 ${lines.length} 道：${lines.join('；')}`.slice(0, 500) },
+        ip: ctx.ip,
+      });
+    }
+    return { itemId: null, result: { changed: lines.length } };
+  });
+  return { changed: Number(run.result.changed), replayed: run.replayed };
+}
+
+/**
  * 删除 = 下架并从菜品表默认隐藏（价目项目不删：以前的订单、账单、报表照旧）；恢复 = 回到菜品表（还是下架的，要卖再点上架）。
  * 要这道菜所在出品口的维护权限；本来就是这个样子的不动
  */
@@ -1412,6 +1482,7 @@ export function registerDishRoutes(app: FastifyInstance, deps: Deps) {
   // 8.1.17（BW10）：排序、批量上下架、删除（下架并隐藏）与恢复
   app.post('/api/dining/dishes/sort', { preHandler: manage }, async (req) => sortDishes(deps, req.body, ctxOf(req)));
   app.post('/api/dining/dishes/active-bulk', { preHandler: manage }, async (req) => setDishesActive(deps, req.body, ctxOf(req)));
+  app.post('/api/dining/dishes/fields-bulk', { preHandler: manage }, async (req) => setDishesFields(deps, req.body, ctxOf(req)));
   app.post('/api/dining/dishes/:id/delete', { preHandler: manage }, async (req) => setDishDeleted(deps, parse(idParam, req.params).id, req.body, ctxOf(req), true));
   app.post('/api/dining/dishes/:id/restore', { preHandler: manage }, async (req) => setDishDeleted(deps, parse(idParam, req.params).id, req.body, ctxOf(req), false));
   app.get('/api/dining/dishes/price-changes', { preHandler: view }, async (req) => dishPriceChanges(sql, req.query));

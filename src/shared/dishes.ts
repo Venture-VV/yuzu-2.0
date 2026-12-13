@@ -516,7 +516,7 @@ export interface DishSaveResult {
 
 /** 菜品维护的五种写入，各带一个操作编号（记在 dish_ops） */
 /** 8.1.17（迁移 196）多四种：批量上下架、删除、恢复、排序 */
-export const DISH_OP_TYPES = ['create', 'update', 'active', 'price', 'import', 'bulk_active', 'delete', 'restore', 'sort', 'cleanup', 'media'] as const;
+export const DISH_OP_TYPES = ['create', 'update', 'active', 'price', 'import', 'bulk_active', 'delete', 'restore', 'sort', 'cleanup', 'media', 'bulk_fields'] as const;
 export type DishOpType = (typeof DISH_OP_TYPES)[number];
 export const DISH_OP_LABELS: Record<DishOpType, string> = {
   create: '新增菜品',
@@ -530,6 +530,7 @@ export const DISH_OP_LABELS: Record<DishOpType, string> = {
   sort: '菜品排序',
   cleanup: '清理单删除',
   media: '改图文',
+  bulk_fields: '批量改档口、餐段、分区',
 };
 
 /**

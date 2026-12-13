@@ -262,6 +262,7 @@ const ACTION_LABELS: Record<string, { label: string; tone: 'neutral' | 'pine' | 
   store_price_changed: { label: '改本店价', tone: 'ember' },
   dishes_sorted: { label: '菜品排序', tone: 'neutral' },
   dishes_active_bulk: { label: '菜品批量上下架', tone: 'neutral' },
+  dishes_fields_bulk: { label: '菜品批量改档口、餐段、分区', tone: 'neutral' },
   dish_deleted: { label: '删除菜品', tone: 'clay' },
   dish_restored: { label: '恢复菜品', tone: 'neutral' },
 };

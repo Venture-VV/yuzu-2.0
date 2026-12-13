@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Link } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
 import { Plus, RotateCcw, Search, Trash2 } from 'lucide-react';
 import {
@@ -56,8 +57,11 @@ const CATALOG_TABS = [
   { key: 'plans', label: '充值套餐' },
 ];
 
-/** 1206-03：以前按价目表的门票、夜间票、餐票建出来又停用了的收银项目不再列（门票只在「门票」页配） */
-const listed = (i: ServiceItem) => i.active || !PRICE_MOVED_CATEGORY_CODES.includes(i.catalogCategory?.code ?? '');
+/**
+ * 1206-03：以前按价目表的门票、夜间票、餐票建出来又停用了的收银项目不再列（门票只在「门票」页配）；
+ * 菜品理顺第 3b 批（LS1）：菜只在「餐饮 → 菜品管理」改，这里不列
+ */
+const listed = (i: ServiceItem) => !i.dish && (i.active || !PRICE_MOVED_CATEGORY_CODES.includes(i.catalogCategory?.code ?? ''));
 
 /** 搜索比对：不分大小写、不管空格 */
 const searchKey = (s: string) => s.replace(/\s+/g, '').toLowerCase();
@@ -119,6 +123,13 @@ export function CatalogTab() {
           </SectionTitle>
           <p className="mt-1 text-[12.5px] text-ink-3">
             价目表里有的项目（带分类编码）名称、价格以「全品类价目表」为准，这里只改属性；价目表管不到的收银项目（如房费、开台费）在这里新增和改价。改价后，正在登记的消费会提示重新核对。门票在「门票」页配，不在这里建。
+          </p>
+          <p className="mt-1 text-[12.5px] text-ink-3" data-testid="catalog-items-dishes-moved">
+            菜（餐厅、水吧、果吧的菜品）不在这里列，改价、改名、上下架、删除都在
+            <Link to="/admin/dining/dishes" className="mx-0.5 font-semibold text-pine hover:underline">
+              餐饮 → 菜品管理
+            </Link>
+            。
           </p>
           {(inactiveCount > 0 || state === 'inactive') && (
             <Segmented

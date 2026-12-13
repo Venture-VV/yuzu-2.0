@@ -1,10 +1,11 @@
 // 菜品理顺第 3 批（店主 2026-12-13 LS1、LS5，docs/DISH_UNIFY.md 第 5 节）的浏览器验收：后台 → 餐饮 → 菜品管理——
 //   对接了全品类价目表的菜：行上写「价目表 · 早餐」；点「改价」弹窗写明价目表同时改；改完价目表里那一项是新价。
 //   新增餐厅的菜：表单里选「记进全品类价目表的哪一节」，保存后价目表里多一项、行上写着那一节。
-// 店主 linlan（密码 yuzu2026）。已经有生效中的价目表时用接口往里加一道（不换掉别的用例导的那份），没有时导入、切换生效一份只有零点菜品的
+// 店主 linlan（密码 yuzu2026）。已经有生效中的价目表时用菜品管理的接口新增一道记进去（不换掉别的用例导的那份），没有时导入、切换生效一份只有零点菜品的
 // 合成价目表；菜名带这一次的后缀，可重复执行。只在门店电脑尺寸跑。
 import { expect, test, type Page } from '@playwright/test';
 import { buildWorkbook } from '../src/server/lib/xlsx';
+import { allDiningSlots, diningOutletsOf, slotKey, type DiningRules } from '../src/shared/dining';
 import { passPortal } from './portal';
 
 const RUN = `${Date.now() % 100000}`;
@@ -66,30 +67,31 @@ test.describe('菜品理顺第 3 批：菜品管理里改，价目表同时改',
 
 async function steps(page: Page) {
   // 价目表建菜要挂一个在用的出品档口（演示库里可能一个都没有）：没有就建一个
-  const admin = (await (await page.request.get('/api/admin/dining')).json()) as { stations: { id: number; name: string; active: boolean; sortOrder: number }[] };
+  type Admin = { stations: { id: number; name: string; active: boolean; sortOrder: number }[]; rules: DiningRules };
+  let admin = (await (await page.request.get('/api/admin/dining')).json()) as Admin;
   if (!admin.stations.some((s) => s.active)) {
     const old = admin.stations.find((s) => s.name === '回写热菜');
-    if (old) {
-      const r = await page.request.put(`/api/admin/dining/stations/${old.id}`, { data: { name: old.name, sortOrder: old.sortOrder, active: true } });
-      expect(r.ok(), await r.text()).toBe(true);
-    } else await post(page, '/api/admin/dining/stations', { name: '回写热菜' });
+    if (old) await put(page, `/api/admin/dining/stations/${old.id}`, { name: old.name, sortOrder: old.sortOrder, active: true });
+    else await post(page, '/api/admin/dining/stations', { name: '回写热菜' });
+    admin = (await (await page.request.get('/api/admin/dining')).json()) as Admin;
   }
-  // 这道粥进生效中的价目表（对接上、建成菜）：已经有生效中的就加一项，没有就导入一份只有零点菜品的、切换生效
+  // 这道粥进生效中的价目表（对接上、建成菜）：已经有生效中的，用菜品管理的「新增菜品」记进「早餐」（生效中价目表的零点菜品不能在价目表里加，第 3b 批）；
+  // 没有就导入一份只有零点菜品的、切换生效
   const active = (await (await page.request.get('/api/admin/price-catalog')).json()).active as { id: number } | null;
   if (active) {
-    await post(page, `/api/admin/price-catalog/sets/${active.id}/entries`, {
-      opKey: crypto.randomUUID(),
-      sheet: 'dish',
-      kind: 'dish',
-      section: '早餐',
-      category: '生滚粥',
-      code: '',
-      unit: '份',
+    const slot = allDiningSlots(diningOutletsOf(admin.rules)).find((s) => s.outlet === 'restaurant')!;
+    await post(page, '/api/dining/dishes', {
+      clientKey: crypto.randomUUID(),
       name: PORRIDGE,
-      priceMode: 'single',
-      priceCents: 3800,
-      orderable: true,
-      confirmSameName: true,
+      category: '餐饮',
+      slot: slotKey(slot),
+      stationId: admin.stations.find((s) => s.active)!.id,
+      imageId: null,
+      methods: [],
+      addons: [],
+      combo: [],
+      prices: { standard: 3800 },
+      priceSection: '早餐',
     });
   } else {
     const xlsxBase64 = book();

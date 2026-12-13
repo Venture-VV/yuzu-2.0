@@ -381,14 +381,23 @@ describe('平板上的菜单', () => {
     expect(await specOf(item['砂锅焗溪鳗（小份）']!)).toMatchObject({ state: 'sold_out', remaining: 0 });
     expect((await specOf(item['砂锅焗溪鳗（大份）']!)).state).toBe('ok');
     await api(ctx.app, ctx.owner, 'PUT', `/api/kitchen/limits/${item['砂锅焗溪鳗（小份）']}`, { remaining: null });
-    // 改价
-    const cur = (await api(ctx.app, ctx.owner, 'GET', '/api/catalog?all=1')).body.items.find((i: { id: number }) => i.id === item['陈皮普洱']);
-    await api(ctx.app, ctx.owner, 'PUT', `/api/items/${cur.id}`, { name: cur.name, category: cur.category, price: 7800 });
+    // 改价、下架（菜品理顺第 3b 批起菜只在菜品管理改）
+    const dishRow = async () => ((await api(ctx.app, ctx.owner, 'GET', '/api/dining/dishes')).body as DishesBoard).dishes.find((d) => d.id === item['陈皮普洱'])!;
+    const cur = await dishRow();
+    const priced = await api(ctx.app, ctx.owner, 'POST', `/api/dining/dishes/${cur.id}/price`, {
+      clientKey: randomUUID(),
+      prices: { standard: 7800 },
+      expected: Object.fromEntries(cur.prices.map((p) => [p.tier, p.price])),
+      rev: cur.rev,
+      reason: '用例调价',
+    });
+    expect(priced.status, JSON.stringify(priced.body)).toBe(200);
     expect((await specOf(item['陈皮普洱']!)).price).toBe(7800);
-    // 价目项目停用 → 已下架
-    await api(ctx.app, ctx.owner, 'PUT', `/api/items/${cur.id}`, { name: cur.name, category: cur.category, price: 7800, active: false });
+    const setActive = async (active: boolean) =>
+      expect((await api(ctx.app, ctx.owner, 'POST', `/api/dining/dishes/${cur.id}/active`, { clientKey: randomUUID(), active, rev: (await dishRow()).rev })).status).toBe(200);
+    await setActive(false);
     expect((await specOf(item['陈皮普洱']!)).state).toBe('off');
-    await api(ctx.app, ctx.owner, 'PUT', `/api/items/${cur.id}`, { name: cur.name, category: cur.category, price: 7800, active: true });
+    await setActive(true);
     expect((await specOf(item['陈皮普洱']!)).state).toBe('ok');
     // 不再挂出品档口 → 已下架
     const stationId = (await api(ctx.app, ctx.owner, 'GET', '/api/admin/dining')).body.stations[0].id;

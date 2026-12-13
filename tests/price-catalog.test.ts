@@ -1497,19 +1497,25 @@ describe('价目表重做 第一批：分类与落库到收银项目', () => {
     checks = (await api(ctx.app, ctx.owner, 'GET', '/api/admin/price-catalog/category-checks')).body as PriceCategoryCheck[];
     expect(checks.filter((c) => c.items !== null && c.items !== c.sellable)).toEqual([]);
     expect(checks.every((c) => c.hidden.length === 0)).toBe(true);
-    // 价目表里把粥改成不可下单：原有的收银项目不跟着停用、还在点单页上——分类核对查得出来、写明
+    // 价目表里这碗粥成了不可下单：原有的收银项目不跟着停用、还在点单页上——分类核对查得出来、写明。
+    // 菜品理顺第 3b 批起生效中价目表里对接了菜的零点菜品不能在价目表里改（接口拒绝），这种样子只会由导入切换生效来；这里直接改库摆出来
     const overview = (await api(ctx.app, ctx.owner, 'GET', '/api/admin/price-catalog')).body as { active: { id: number } };
     const current = (await api(ctx.app, ctx.owner, 'GET', `/api/admin/price-catalog/sets/${overview.active.id}`)).body as PriceCatalogSet;
     const beef = current.entries.find((e) => e.name === '生滚牛肉粥')!;
-    expect((await api(ctx.app, ctx.owner, 'POST', `/api/admin/price-catalog/entries/${beef.id}`, { ...beef, orderable: false, opKey: randomUUID() })).status).toBe(200);
+    const refused = await api(ctx.app, ctx.owner, 'POST', `/api/admin/price-catalog/entries/${beef.id}`, { ...beef, orderable: false, opKey: randomUUID() });
+    expect(refused.body.error?.code).toBe('PRICE_DISH_IN_DISHES');
+    await ctx.sql`UPDATE price_catalog_entries SET orderable = false, version = version + 1 WHERE id = ${beef.id!}`;
     checks = (await api(ctx.app, ctx.owner, 'GET', '/api/admin/price-catalog/category-checks')).body as PriceCategoryCheck[];
     const congee2 = checks.find((c) => c.name === '生滚粥')!;
     expect(congee2).toMatchObject({ sellable: 1, items: 2 });
     expect(congee2.hidden).toEqual([{ name: '生滚牛肉粥', reason: expect.stringMatching(/不能卖.*还在点单页上/) }]);
     // 再把这一项在价目表里停用：原有的收银项目照样还在点单页上，分类核对照样查得出（停用的项不在「在用」里，按对接的收银项目数）
+    // （同上：停用也只会由导入来，价目表里点「停用」被拒，直接改库摆出来）
     const set3 = (await api(ctx.app, ctx.owner, 'GET', `/api/admin/price-catalog/sets/${overview.active.id}`)).body as PriceCatalogSet;
     const beef3 = set3.entries.find((e) => e.name === '生滚牛肉粥')!;
-    expect((await api(ctx.app, ctx.owner, 'POST', `/api/admin/price-catalog/entries/${beef3.id}/active`, { version: beef3.version, active: false, opKey: randomUUID() })).status).toBe(200);
+    const off = await api(ctx.app, ctx.owner, 'POST', `/api/admin/price-catalog/entries/${beef3.id}/active`, { version: beef3.version, active: false, opKey: randomUUID() });
+    expect(off.body.error?.code).toBe('PRICE_DISH_IN_DISHES');
+    await ctx.sql`UPDATE price_catalog_entries SET active = false, version = version + 1 WHERE id = ${beef3.id!}`;
     checks = (await api(ctx.app, ctx.owner, 'GET', '/api/admin/price-catalog/category-checks')).body as PriceCategoryCheck[];
     const congee3 = checks.find((c) => c.name === '生滚粥')!;
     expect(congee3).toMatchObject({ entries: 1, sellable: 1, items: 2 });

@@ -10,7 +10,7 @@
 // 店主 2026-12-11（PL1）：门店价格里再列出门票、夜间票与餐价（只看、带编码，StoreLinkedPrices.tsx），改还是去门票页、餐段。
 
 import { useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, Download, FileUp, History, Plus, Undo2 } from 'lucide-react';
 import {
@@ -153,7 +153,7 @@ export function PriceCatalogPane() {
           ) : set.isError && !set.data ? (
             <LoadFailed title="条目取不回来" onRetry={() => void set.refetch()} />
           ) : set.data ? (
-            <EntryList key={set.data.id} setId={set.data.id} entries={set.data.entries} initialSheet={moduleSheet} />
+            <EntryList key={set.data.id} setId={set.data.id} active={set.data.status === 'active'} entries={set.data.entries} initialSheet={moduleSheet} />
           ) : null}
           {/* 第四批：生效中的价目表对接收银项目（开单、房态点单取价） */}
           {shown.status === 'active' && <PriceCategoryChecks />}
@@ -234,9 +234,12 @@ function CountTable({ counts, total }: { counts: PriceCountCheck[]; total: { exp
 
 const UNCERTAIN_ENTRY = '这一笔结果待确认：已记在本机，请在页面上方查回、按原内容重新提交或作废，确认之前先不改别的项';
 
-function EntryList({ setId, entries, initialSheet }: { setId: number; entries: PriceCatalogEntry[]; initialSheet: PriceSheet | null }) {
+function EntryList({ setId, active, entries, initialSheet }: { setId: number; active: boolean; entries: PriceCatalogEntry[]; initialSheet: PriceSheet | null }) {
   const qc = useQueryClient();
   const session = useSession();
+  // 菜品理顺第 3b 批（店主 2026-12-13 LS1、LS5）：生效中价目表的零点菜品在「餐饮 → 菜品管理」里改价、改名、删除、新增（那边同时改这里）；
+  // 草稿（导入核对）与第二家店照旧在这里改
+  const dishesElsewhere = active && session.store.id === 1;
   // 单条改动、导入（会替换整份草稿）、切换 / 放弃 / 回滚有结果待确认的：查回、重提或作废之前不再改，
   // 不然原请求晚到会把刚改的连同草稿一起换掉（AGENTS.md「结果待确认」）
   const locked = useErpRecorded(PENDING_TYPES).length > 0;
@@ -352,12 +355,20 @@ function EntryList({ setId, entries, initialSheet }: { setId: number; entries: P
       dataLabel: '操作',
       cell: (e) => (
         <span className="flex justify-end gap-1">
-          <Button size="sm" variant="ghost" disabled={locked} onClick={() => setEditing(e)} data-testid="price-entry-edit">
-            改
-          </Button>
-          <Button size="sm" variant="ghost" disabled={locked} onClick={() => setToggling(e)} data-testid="price-entry-toggle">
-            {e.active ? '停用' : '启用'}
-          </Button>
+          {dishesElsewhere && e.sheet === 'dish' ? (
+            <Link to="/admin/dining/dishes" className="tap relative inline-flex h-8 items-center px-2 text-[12.5px] font-semibold text-pine hover:underline" data-testid="price-entry-dishes">
+              去菜品管理
+            </Link>
+          ) : (
+            <>
+              <Button size="sm" variant="ghost" disabled={locked} onClick={() => setEditing(e)} data-testid="price-entry-edit">
+                改
+              </Button>
+              <Button size="sm" variant="ghost" disabled={locked} onClick={() => setToggling(e)} data-testid="price-entry-toggle">
+                {e.active ? '停用' : '启用'}
+              </Button>
+            </>
+          )}
           <Button size="sm" variant="ghost" icon={<History className="size-3.5" />} onClick={() => setHistory(e)} data-testid="price-entry-history-open">
             记录
           </Button>
@@ -429,7 +440,8 @@ function EntryList({ setId, entries, initialSheet }: { setId: number; entries: P
           open={editing !== null}
           setId={setId}
           entry={editing === 'new' ? null : editing}
-          defaultSheet={sheet === 'all' || sheet === 'store' ? 'massage' : sheet}
+          defaultSheet={sheet === 'all' || sheet === 'store' || (dishesElsewhere && sheet === 'dish') ? 'massage' : sheet}
+          noDish={dishesElsewhere}
           onClose={() => setEditing(null)}
           onUncertain={() => {
             setNotice({ tone: 'error', text: UNCERTAIN_ENTRY });

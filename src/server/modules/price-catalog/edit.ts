@@ -47,7 +47,7 @@ import { ctxOf, type Deps, type OpContext } from '../../lib/context';
 import { AppError, conflict, notFound, unprocessable } from '../../lib/errors';
 import { assertNotFenced, lockOpKey } from '../../lib/fences';
 import { erpOpAbandoned } from '../erp-ops';
-import { currentStoreId } from '../../lib/store-context';
+import { currentStoreId, DEFAULT_STORE_ID } from '../../lib/store-context';
 import { parse } from '../../lib/validate';
 import { assignItemCodes, registerRenamedItemCode, usedItemCodes } from './item-codes';
 import { syncLeisureTables } from '../leisure';
@@ -261,6 +261,7 @@ export async function createPriceEntry(deps: Deps, setId: number, raw: unknown, 
     const set = await lockSet(tx, setId);
     const draft: PriceCatalogEntry = withDerivedPrice({ ...fieldsOf(f), sheet: f.sheet, kind: f.kind, active: true, sourceRow: null, sortOrder: 0 });
     assertValid(draft);
+    await assertNotDishManaged(tx, set, draft, true);
     await assertUniqueName(tx, set.id, draft, null);
     await assertSameNameConfirmed(tx, set.id, draft, f.confirmSameName === true);
     // 项目编码（2026-12-09 需求 11）：同名的以前有过编码就用回它（这一份里没被别的项用着），否则取新号；页面上不能填
@@ -295,6 +296,24 @@ async function syncEntry(tx: Tx, ctx: OpContext, set: LockedSet, before: PriceCa
   await syncLinkedPrices(tx, ctx, { keys: [to], why: `改价「${after.name}」` });
 }
 
+/**
+ * 菜品理顺第 3b 批（店主 2026-12-13 LS1、LS5，docs/DISH_UNIFY.md 第 5 节）：生效中价目表里对接了菜的零点菜品只在「餐饮 → 菜品管理」改
+ * （那边改了同一个事务里写回这一项），新增零点菜品也走菜品管理；草稿（导入核对）、没对接菜的条目、第二家店照旧在这里改。调用前已锁住这份价目表
+ */
+async function assertNotDishManaged(tx: Tx, set: LockedSet, e: PriceCatalogEntry, isNew: boolean) {
+  if (set.status !== 'active' || e.sheet !== 'dish' || currentStoreId() !== DEFAULT_STORE_ID) return;
+  if (!isNew) {
+    const linked = await tx`SELECT 1 FROM price_catalog_links WHERE store_id = ${currentStoreId()} AND entry_key = ${priceNameKey(e)}`;
+    if (!linked.length) return;
+  }
+  throw unprocessable(
+    'PRICE_DISH_IN_DISHES',
+    isNew
+      ? '零点菜品在「餐饮 → 菜品管理」里新增：那里点「新增菜品」选记进价目表的哪一节，保存后价目表里同时多一项；成批的照旧导入价目表'
+      : `「${e.name}」在「餐饮 → 菜品管理」里改：改价、改名、删除都在那里，改了价目表这一项同时改`,
+  );
+}
+
 /** 先找到这一项属于哪份价目表（不加锁），再按「价目表 → 这一项」的顺序锁 */
 async function lockEntry(tx: Tx, entryId: number, version: number): Promise<{ set: LockedSet; before: PriceCatalogEntry }> {
   const [where] = await tx<{ setId: number }[]>`
@@ -316,6 +335,7 @@ export async function updatePriceEntry(deps: Deps, entryId: number, raw: unknown
     const again = await replayed(tx, f.opKey);
     if (again) return again;
     const { set, before } = await lockEntry(tx, entryId, f.version);
+    await assertNotDishManaged(tx, set, before, false);
     // 主价格由分档推出来的（轰趴房、餐饮包房、客房）按分档重算；项目编码照旧（改名、改价都不变，页面上改不了）
     const next: PriceCatalogEntry = withDerivedPrice({ ...before, ...fieldsOf(f), itemCode: before.itemCode ?? null });
     assertValid(next);
@@ -342,6 +362,7 @@ export async function setPriceEntryActive(deps: Deps, entryId: number, raw: unkn
     if (again) return again;
     const { set, before } = await lockEntry(tx, entryId, f.version);
     if (before.active === f.active) return before;
+    await assertNotDishManaged(tx, set, before, false);
     // 门票、夜间票、餐票（1206-03）不在价目表里管：读条目时已略过，这里只防旧页面把它启用回来（停用照常）
     if (f.active && priceKindMoved(before.kind)) throw unprocessable('PRICE_INVALID', PRICE_MOVED_HINT);
     if (f.active) await assertUniqueName(tx, set.id, { ...before, active: true }, entryId);

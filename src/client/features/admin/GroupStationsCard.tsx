@@ -1,8 +1,10 @@
 // 后台「餐饮 → 档口与出品」：菜单分组的默认档口与核对列表（8.2.4，docs/V8224_DINING.md 第 1 节）。
 // 给一个点单分类（例如「餐厅 · 点心」）设默认档口（茶点），没「单独设档口」的菜按分组走；核对列表列出菜自己的档口与分组默认不一致的菜：
-// 「跟分组」的按分组的档口出，「单独设」的照菜自己的档口出（例如虾饼确实在中厨做），可以一道道切换。
+// 「跟分组」的按分组的档口出，「单独设」的照菜自己的档口出（例如虾饼确实在中厨做）。菜品理顺第 3b 批（店主 2026-12-13 LS1）起这里只核对，
+// 一道菜在哪个档口出到菜品管理的编辑框里改。
 
 import { useState } from 'react';
+import { Link } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { allDiningSlots, slotKey, slotLabel, type DiningOutletDef, type KitchenStation } from '@shared/dining';
 import type { GroupStationsAdmin } from '@shared/dining-v8224';
@@ -41,8 +43,6 @@ export function GroupStationsCard({ outlets, stations, editable }: { outlets: re
     }
   };
   const save = () => run(() => api.put<GroupStationsAdmin>('/api/admin/dining/group-stations', { groupStations: current }), '分组默认档口已保存');
-  const pin = (itemId: number, pinned: boolean) =>
-    run(() => api.put<GroupStationsAdmin>('/api/admin/dining/items/pinned', { items: [{ id: itemId, pinned }] }), pinned ? '这道菜照自己的档口出' : '这道菜跟分组的档口出');
 
   return (
     <Card className="p-5" data-testid="dining-group-stations">
@@ -108,11 +108,10 @@ export function GroupStationsCard({ outlets, stations, editable }: { outlets: re
                 {m.hasStationWindows ? ' · 设了档口时段' : ''}
               </span>
               <Badge tone={m.pinned ? 'clay' : 'pine'}>{m.pinned ? `单独设：在${m.ownStationName}出` : `跟分组：在${m.groupStationName}出`}</Badge>
-              {editable && (
-                <Button size="sm" variant="ghost" disabled={busy} onClick={() => pin(m.itemId, !m.pinned)} data-testid={`group-station-pin-${m.itemId}`}>
-                  {m.pinned ? '改成跟分组' : '改成单独设'}
-                </Button>
-              )}
+              {/* 菜品理顺第 3b 批（LS1）：一道菜在哪个档口出只在菜品管理改（编辑框里选分组默认的档口就是跟分组，选别的就是单独设） */}
+              <Link to="/admin/dining/dishes" className="text-[12.5px] font-semibold text-pine hover:underline" data-testid={`group-station-dishes-${m.itemId}`}>
+                去菜品管理改
+              </Link>
             </li>
           ))}
         </ul>

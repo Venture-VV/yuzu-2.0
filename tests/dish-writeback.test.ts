@@ -245,3 +245,75 @@ describe('单道新增记进价目表', () => {
     expect(d.priceEntry).toMatchObject({ section: '午餐' });
   });
 });
+
+describe('别处不再改菜（第 3b 批，LS1）', () => {
+  it('生效中价目表：对接了菜的零点菜品不能改、停用，零点菜品不能新增；没对接菜的、草稿里的照旧能改', async () => {
+    const linked = (await entryNamed(activeId, '皮蛋瘦肉粥'))!;
+    const edit = await api(ctx.app, ctx.owner, 'POST', `/api/admin/price-catalog/entries/${linked.id}`, { ...linked, priceCents: 9900, opKey: randomUUID() });
+    expect(edit.status).toBe(422);
+    expect(edit.body.error.code).toBe('PRICE_DISH_IN_DISHES');
+    const off = await api(ctx.app, ctx.owner, 'POST', `/api/admin/price-catalog/entries/${linked.id}/active`, { version: linked.version, active: false, opKey: randomUUID() });
+    expect(off.body.error.code).toBe('PRICE_DISH_IN_DISHES');
+    expect((await entryNamed(activeId, '皮蛋瘦肉粥'))!).toMatchObject({ priceCents: linked.priceCents, active: true, version: linked.version });
+    const add = await api(ctx.app, ctx.owner, 'POST', `/api/admin/price-catalog/sets/${activeId}/entries`, {
+      opKey: randomUUID(),
+      sheet: 'dish',
+      kind: 'dish',
+      section: '午餐',
+      category: '中式零点',
+      code: '',
+      unit: '份',
+      name: '价目表里加的菜',
+      priceMode: 'single',
+      priceCents: 100,
+      orderable: true,
+      confirmSameName: true,
+    });
+    expect(add.body.error.code).toBe('PRICE_DISH_IN_DISHES');
+    expect(await entryNamed(activeId, '价目表里加的菜')).toBeUndefined();
+
+    // 没对接菜的条目（取消了对接）照旧能在价目表里改
+    const d = await dishNamed('皮蛋瘦肉粥');
+    const unlink = await api(ctx.app, ctx.owner, 'POST', '/api/admin/price-catalog/links', { opKey: randomUUID(), entryKey: (await linkOf(d.id))!, itemId: null });
+    expect(unlink.status, JSON.stringify(unlink.body)).toBe(200);
+    const free = (await entryNamed(activeId, '皮蛋瘦肉粥'))!;
+    const freeEdit = await api(ctx.app, ctx.owner, 'POST', `/api/admin/price-catalog/entries/${free.id}`, { ...free, priceCents: 4400, opKey: randomUUID() });
+    expect(freeEdit.status, JSON.stringify(freeEdit.body)).toBe(200);
+
+    // 草稿里的零点菜品照旧能改、能新增（导入核对用）
+    const draft = await importDishes('第 3b 批草稿');
+    const inDraft = (await entryNamed(draft.id, '玻璃脆皮妙龄乳鸽'))!;
+    const draftEdit = await api(ctx.app, ctx.owner, 'POST', `/api/admin/price-catalog/entries/${inDraft.id}`, { ...inDraft, priceCents: 19900, opKey: randomUUID() });
+    expect(draftEdit.status, JSON.stringify(draftEdit.body)).toBe(200);
+    const draftAdd = await api(ctx.app, ctx.owner, 'POST', `/api/admin/price-catalog/sets/${draft.id}/entries`, {
+      opKey: randomUUID(),
+      sheet: 'dish',
+      kind: 'dish',
+      section: '午餐',
+      category: '中式零点',
+      code: '',
+      unit: '份',
+      name: '草稿里加的菜',
+      priceMode: 'single',
+      priceCents: 100,
+      orderable: true,
+      confirmSameName: true,
+    });
+    expect(draftAdd.status, JSON.stringify(draftAdd.body)).toBe(201);
+  });
+
+  it('消费项目不列菜，也不能改、删、恢复菜；不是菜的照常', async () => {
+    const d = await dishNamed('玻璃脆皮妙龄乳鸽');
+    const catalog = (await api(ctx.app, ctx.owner, 'GET', '/api/catalog?all=1')).body as { items: { id: number; dish?: boolean }[] };
+    expect(catalog.items.find((i) => i.id === d.id)?.dish).toBe(true);
+    const put = await api(ctx.app, ctx.owner, 'PUT', `/api/items/${d.id}`, { name: '改个名', category: '餐饮', price: 100 });
+    expect(put.body.error.code).toBe('ITEM_IS_DISH');
+    expect((await dishNamed('玻璃脆皮妙龄乳鸽')).price).toBe(d.price);
+    const del = await api(ctx.app, ctx.owner, 'POST', `/api/items/${d.id}/delete`, { rev: d.rev });
+    expect(del.body.error.code).toBe('ITEM_IS_DISH');
+    const [plain] = await ctx.sql<{ id: number }[]>`INSERT INTO service_items (name, category, price) VALUES ('合成开台费', '娱乐', 2000) RETURNING id`;
+    const ok = await api(ctx.app, ctx.owner, 'PUT', `/api/items/${plain!.id}`, { name: '合成开台费', category: '娱乐', price: 2500 });
+    expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+    expect((ok.body as { items: { id: number; dish?: boolean }[] }).items.find((i) => i.id === plain!.id)?.dish).toBe(false);
+  });
+});
