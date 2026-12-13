@@ -94,6 +94,12 @@ async function steps(page: Page) {
       priceSection: '早餐',
     });
   } else {
+    // 菜品理顺第 4a 批（LS8）起价目表新建的菜挂小类的默认档口，没设的成草稿、先不上架（菜品管理默认不列）：餐厅第一个小类没设的设上
+    const first = slotKey(allDiningSlots(diningOutletsOf(admin.rules)).find((s) => s.outlet === 'restaurant')!);
+    const groupStations = (admin.rules.groupStations ?? {}) as Record<string, number>;
+    if (!admin.stations.some((s) => s.active && s.id === groupStations[first])) {
+      await put(page, '/api/admin/dining/group-stations', { groupStations: { ...groupStations, [first]: admin.stations.find((s) => s.active)!.id } });
+    }
     const xlsxBase64 = book();
     const preview = await post(page, '/api/admin/price-catalog/import/preview', { fileName: 'dish.xlsx', xlsxBase64, sheet: 'dish' });
     const draft = await post(page, '/api/admin/price-catalog/import', {

@@ -43,6 +43,12 @@ afterAll(async () => ctx.close());
 
 const preview = async (xlsxBase64: string, cookie = ctx.owner) => api(ctx.app, cookie, 'POST', '/api/admin/price-catalog/import/preview', { fileName: '汤崎宝安全品类价目表1119.xlsx', xlsxBase64 });
 const find = (p: { entries: PriceCatalogEntry[] }, name: string) => p.entries.find((e) => e.name === name)!;
+/** 菜品理顺第 4 批（LS8）：价目表新建的菜挂小类的默认档口——给「餐厅 · 餐饮」设第一个在用的档口 */
+const setRestaurantStation = async () => {
+  const [st] = await ctx.sql<{ id: number }[]>`SELECT id FROM kitchen_stations WHERE active ORDER BY sort_order, id LIMIT 1`;
+  const r = await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/group-stations', { groupStations: { 'restaurant:餐饮': Number(st!.id) } });
+  expect(r.status, JSON.stringify(r.body)).toBe(200);
+};
 
 describe('价目表录入 第一批：数据模型与导入', () => {
   it('写法拆字段：元 → 分、时长换算成分钟、时段、房号清单', () => {
@@ -1285,6 +1291,8 @@ describe('价目表重做 第一批：分类与落库到收银项目', () => {
     await ctx.sql`DELETE FROM price_catalog_links`;
     await ctx.sql`UPDATE service_items SET active = false, catalog_managed = false, catalog_key = NULL`;
     await ctx.sql`INSERT INTO kitchen_stations (name) SELECT '演练热菜' WHERE NOT EXISTS (SELECT 1 FROM kitchen_stations WHERE active)`;
+    // 菜品理顺第 4 批（LS8）起价目表新建的菜挂小类的默认档口（没设的成草稿、先不上架）：给「餐厅 · 餐饮」设一个
+    await setRestaurantStation();
     const file = workbook();
     const p = (await preview(file)).body as PriceImportPreview & { digest: string };
     const draft = (
@@ -1486,6 +1494,8 @@ describe('价目表重做 第一批：分类与落库到收银项目', () => {
     // 建了档口以后再切换生效一次：粥挂上档口、归到餐厅，别的菜也建出来；分类核对都对得上
     await ctx.sql`UPDATE kitchen_stations SET active = true WHERE id IN ${ctx.sql(stations.length ? stations : [0])}`;
     if (!stations.length) await ctx.sql`INSERT INTO kitchen_stations (name) VALUES ('演练热菜')`;
+    // 菜品理顺第 4 批（LS8）：价目表新建的菜挂小类的默认档口
+    await setRestaurantStation();
     await activateNew('原有同名·有档口');
     // 只挂上档口；点单分区没写的照旧按类别归到默认分区（「餐饮」→ 餐厅），不改
     const [pr] = await ctx.sql<{ stationId: number | null; diningOutlet: string | null; catalogManaged: boolean }[]>`

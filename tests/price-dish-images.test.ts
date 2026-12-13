@@ -123,6 +123,8 @@ describe('品牌部新菜单：中英、单元格图片、覆盖原有的菜', (
   it('导入：图没传完不能导；按路径传好以后预览带图片编号；勾「覆盖」切换生效，图片、英文、单位写到菜品，餐厅里没对上的菜下架、酒水不动', async () => {
     // 餐厅原有的菜（不在新菜单里）与一瓶酒
     const [station] = await ctx.sql<{ id: number }[]>`INSERT INTO kitchen_stations (name) VALUES ('合成热菜') RETURNING id`;
+    // 菜品理顺第 4 批（LS8）：价目表新建的菜挂小类的默认档口（没设的成草稿、先不上架）
+    expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/group-stations', { groupStations: { 'restaurant:餐饮': station!.id } })).status).toBe(200);
     const [old] = await ctx.sql<{ id: number }[]>`
       INSERT INTO service_items (name, category, price, station_id, dining_outlet, dining_group) VALUES ('合成旧菜·干炒牛河', '餐饮', 4800, ${station!.id}, 'restaurant', '餐饮') RETURNING id`;
     const [wine] = await ctx.sql<{ id: number }[]>`

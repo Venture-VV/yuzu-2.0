@@ -179,7 +179,7 @@ describe('改名、删除写回价目表', () => {
 });
 
 describe('单道新增记进价目表', () => {
-  it('餐厅的菜：在生效中的价目表加一项（选的那一节）、对接上，以后改价照样写回；水吧的菜只建菜', async () => {
+  it('餐厅的菜：在生效中的价目表加一项（选的那一节）、对接上，以后改价照样写回；水吧的菜记进「水吧」那一节', async () => {
     const b = await board();
     expect(b.priceSections).toEqual(['2楼零点', '早餐', '午餐', '晚餐']);
     const stationId = b.stations[0]!.id;
@@ -210,8 +210,9 @@ describe('单道新增记进价目表', () => {
 
     const bar = await make('合成柠檬茶', 'water:手作饮料');
     expect(bar.status, JSON.stringify(bar.body)).toBe(201);
-    expect(await entryNamed(activeId, '合成柠檬茶')).toBeUndefined();
-    expect(await linkOf(bar.body.dish.id)).toBeNull();
+    // 菜品理顺第 4 批（LS7）：水吧、果吧在价目表里各占一节，水吧新增的菜也记进去、对接上
+    expect(await entryNamed(activeId, '合成柠檬茶')).toMatchObject({ section: '水吧', priceCents: 5800, active: true });
+    expect(await linkOf(bar.body.dish.id)).not.toBeNull();
   });
 
   it('有导好还没切换的草稿：草稿里同时加一项，草稿切换生效以后这道菜还在价目表里、还对接着', async () => {
