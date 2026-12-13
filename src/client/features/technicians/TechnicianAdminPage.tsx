@@ -1,11 +1,12 @@
 // 技师管理（8.1.15，《浴族系统需求汇总》技师 3，docs/TECHNICIANS_V8115.md 第 4 节）：门店页面，五个页签——
 // 技师名册、技师组别、技师班次（班次、排班表、临时调班）、休假名册（申请、审批），技师榜单（docs/TECH_RANKING.md）；
 // 有「看提成」的多一个「扩钟提成」（12.08，docs/TECH_COMMISSION_1208.md 第 4.4 节）。
+// 12.13（docs/TECH_1213.md）：「离职」页签（第 4 条，名册只列在职的）；有「技师提成绩效」的多一个「提成绩效」（第 3 条）。
 // 看：有「维护技师名册」或钟房权限的都能进；改名册、组别、班次、排班与审批休假要「维护技师名册」，申请与撤回休假钟房的岗位就能做。
 // 技师的规则、提成、哪些项目需要技师仍在「后台 → 技师」（当班不会动的）。
 
 import { Link, Navigate } from 'react-router';
-import { Hourglass, Settings2, TabletSmartphone } from 'lucide-react';
+import { CalendarClock, Hourglass, Settings2, TabletSmartphone } from 'lucide-react';
 import { ADMIN_SECTIONS } from '@shared/admin';
 import { useCan, useSession } from '../../lib/session';
 import { PageHeader } from '../../components/AppShell';
@@ -15,6 +16,8 @@ import { Notice, Skeleton } from '../../components/ui';
 import { CallCommissionTab } from './CallCommissionTab';
 import { GroupsTab } from './GroupsTab';
 import { LeavesTab } from './LeavesTab';
+import { LeftTab } from './LeftTab';
+import { PerformanceTab } from './PerformanceTab';
 import { useTechAdmin } from './queries';
 import { RankingTab } from './RankingTab';
 import { RosterTab } from './RosterTab';
@@ -63,8 +66,11 @@ export function TechnicianAdminPage() {
     { key: 'shifts', label: '技师班次', testId: 'tech-tab-shifts' },
     { key: 'leaves', label: '休假名册', badge: v?.pendingLeaves, testId: 'tech-tab-leaves' },
     { key: 'ranking', label: '技师榜单', testId: 'tech-tab-ranking' },
+    { key: 'left', label: '离职', testId: 'tech-tab-left' },
     // 12.08：扩钟提成待确认（看要「看提成」）
     ...(can('report.commission') ? [{ key: 'calls', label: '扩钟提成', testId: 'tech-tab-calls' }] : []),
+    // 12.13 第 3 条：只有保健部高级管理员与店长（「技师提成绩效」）看得到
+    ...(can('technician.performance') ? [{ key: 'performance', label: '提成绩效', testId: 'tech-tab-performance' }] : []),
   ];
   return (
     <>
@@ -81,6 +87,13 @@ export function TechnicianAdminPage() {
               <Link to="/crm/clockroom" className={headerLink} data-testid="tech-admin-clockroom-link">
                 <Hourglass className="size-4" />
                 钟房
+              </Link>
+            )}
+            {/* 预约技师（12.13 第 5 条，docs/TECH_1213.md 第 6 节）：要「技师预约」 */}
+            {can('booking.technician') && (
+              <Link to="/crm/bookings/technicians" className={headerLink} data-testid="tech-admin-bookings-link">
+                <CalendarClock className="size-4" />
+                预约技师
               </Link>
             )}
             {/* 包房终端（docs/ROOM_TERMINAL.md 第 6 节）：主导航技师组放不下，从这里进；要的权限与这一页相同 */}
@@ -125,6 +138,14 @@ export function TechnicianAdminPage() {
               <SubPane tab="ranking" lazy>
                 <RankingTab />
               </SubPane>
+              <SubPane tab="left" lazy>
+                <LeftTab view={v} />
+              </SubPane>
+              {can('technician.performance') && (
+                <SubPane tab="performance" lazy>
+                  <PerformanceTab />
+                </SubPane>
+              )}
               {can('report.commission') && (
                 <SubPane tab="calls" lazy>
                   <CallCommissionTab />

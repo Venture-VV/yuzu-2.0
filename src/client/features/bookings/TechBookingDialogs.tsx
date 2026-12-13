@@ -1,0 +1,278 @@
+// 预约技师的两个弹窗（docs/TECH_1213.md 第 6 节）：
+//   · 新建：预约类型、手牌号、技师号、项目与等级、日期时间、联系电话、姓名、提成人、备注、先付款；姓名、电话、技师号、预约时间必填；
+//   · 一张单的下一步（登记已付款、技师接单、钟房确认）、小程序单的确认、到店、取消。
+// 写操作都走前台的「结果待确认」（超时、断网、服务器出错：查回 / 原样重提 / 确认作废，不给「重试」）。
+
+import { useState } from 'react';
+import { useNavigate } from 'react-router';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { normalizeTagCode, TAG_CODE_PATTERN } from '@shared/frontdesk';
+import { describeDate } from '@shared/labels';
+import { TECH_GRADE_LABELS, TECH_GRADES, type TechGrade } from '@shared/technicians';
+import {
+  MAX_CREDIT_NO,
+  TECH_BOOKING_STEP_LABELS,
+  TECH_BOOKING_TYPE_LABELS,
+  TECH_BOOKING_TYPES,
+  type TechBookingList,
+  type TechBookingRow,
+  type TechBookingStep,
+  type TechBookingType,
+} from '@shared/tech-bookings';
+import { MAX_BOOKING_NOTE } from '@shared/bookings';
+import { api } from '../../lib/api';
+import { useReasons, useSession } from '../../lib/session';
+import { formatTime } from '../../lib/utils';
+import { ReasonChips } from '../../components/ReasonChips';
+import { Dialog } from '../../components/Overlay';
+import { useToast } from '../../components/Toast';
+import { Button, Field, Input, Notice, Segmented, Select, Skeleton } from '../../components/ui';
+import { PendingPanel, useFrontdeskOp } from '../frontdesk/pending';
+
+export type TechBookingAction = TechBookingStep | 'mp_confirm' | 'arrive' | 'cancel';
+
+/** 新建、改动返回的单与「结果待确认」查回的单（前台预约的形状）共有的几项 */
+type Done = { id: number; bookingNo: string; businessDate: string };
+
+const ACTION_TITLES: Record<TechBookingAction, string> = { ...TECH_BOOKING_STEP_LABELS, mp_confirm: '确认预约', arrive: '到店', cancel: '取消预约' };
+const PHONE = /^1\d{10}$/;
+
+export function TechBookingCreateDialog({ today, onClose }: { today: string; onClose: (createdOn: string | null) => void }) {
+  const session = useSession();
+  const qc = useQueryClient();
+  const toast = useToast();
+  const options = useQuery({ queryKey: ['tech-bookings', today, today], queryFn: () => api.get<TechBookingList>(`/api/tech-bookings?from=${today}&to=${today}`) });
+  const [type, setType] = useState<TechBookingType>('store');
+  const [tag, setTag] = useState('');
+  const [techNo, setTechNo] = useState('');
+  const [itemId, setItemId] = useState<number | null>(null);
+  const [tier, setTier] = useState<TechGrade | null>(null);
+  const [day, setDay] = useState(today);
+  const [time, setTime] = useState('');
+  const [phone, setPhone] = useState('');
+  const [name, setName] = useState('');
+  const [creditNo, setCreditNo] = useState('');
+  const [note, setNote] = useState('');
+  const [payFirst, setPayFirst] = useState(false);
+  const op = useFrontdeskOp<Done>({ type: 'booking_create', visitId: null, staffName: session.staff.displayName, pick: (f) => (f.type === 'booking_create' ? f.booking : null) });
+  const list = options.data;
+  const tech = list?.technicians.find((t) => t.techNo === techNo.trim()) ?? null;
+  const items = list ? list.items.filter((i) => !tech || !tech.itemIds || tech.itemIds.includes(i.id)) : [];
+  const item = items.find((i) => i.id === itemId) ?? null;
+  const tagCode = normalizeTagCode(tag);
+  const phoneText = phone.replace(/[\s-]/g, '');
+  const missing = [!name.trim() && '姓名', !PHONE.test(phoneText) && '联系电话', !tech && '技师号', !item && '项目', !time && '预约时间'].filter(Boolean) as string[];
+  const tagBad = !!tagCode && !/^[A-Z]{0,2}[0-9]{1,5}$/.test(tagCode);
+  const finish = (b: Done) => {
+    void qc.invalidateQueries({ queryKey: ['tech-bookings'] });
+    void qc.invalidateQueries({ queryKey: ['bookings'] });
+    toast({ tone: 'success', title: `已预约 ${b.bookingNo}`, body: `${describeDate(b.businessDate).md} ${tech ? `${tech.techNo} 号 ${tech.name}` : ''}` });
+    onClose(b.businessDate);
+  };
+  const submit = async () => {
+    if (missing.length || tagBad || !tech || !item) return;
+    const startsAt = new Date(`${day}T${time}:00`).toISOString();
+    const body = {
+      bookingType: type,
+      tagCode,
+      technicianId: tech.id,
+      itemId: item.id,
+      itemTier: item.tiered ? (tier ?? (tech.grade === 'premium' ? 'premium' : 'professional')) : null,
+      startsAt,
+      guestPhone: phoneText,
+      guestName: name.trim(),
+      creditNo: creditNo.trim(),
+      note: note.trim(),
+      payFirst,
+    };
+    const b = await op.submit((key) => ({
+      url: '/api/tech-bookings',
+      body: { clientKey: key, ...body },
+      tagCodes: ['预约技师'],
+      summary: `预约技师 ${tech.techNo} 号 ${describeDate(day).md} ${time}`,
+      amount: null,
+    }));
+    if (b) finish(b);
+  };
+  return (
+    <Dialog
+      open
+      onClose={op.busy ? () => {} : () => onClose(null)}
+      title="新建技师预约"
+      description="姓名、联系电话、技师号、预约时间必填"
+      footer={
+        <>
+          <Button variant="ghost" onClick={() => onClose(null)} disabled={op.busy}>
+            取消
+          </Button>
+          <Button variant="primary" size="lg" disabled={missing.length > 0 || tagBad || op.locked} loading={op.busy} onClick={submit} data-testid="tb-create-submit">
+            预约
+          </Button>
+        </>
+      }
+    >
+      <PendingPanel op={op} onResolved={finish} />
+      {!list ? (
+        <Skeleton className="h-60" />
+      ) : (
+        <div className="grid gap-3 sm:grid-cols-2" data-testid="tb-create">
+          <Field label="预约类型" className="sm:col-span-2">
+            <Segmented ariaLabel="预约类型" value={type} onChange={setType} options={TECH_BOOKING_TYPES.map((t) => ({ value: t, label: TECH_BOOKING_TYPE_LABELS[t] }))} />
+          </Field>
+          <Field
+            label="技师号（必填）"
+            htmlFor="tb-tech"
+            hint={techNo.trim() ? (tech ? `${tech.techNo} 号 ${tech.name}${tech.nickname ? `（${tech.nickname}）` : ''}` : '没有这个工号的在职技师') : undefined}
+          >
+            <Input id="tb-tech" value={techNo} onChange={(e) => setTechNo(e.target.value)} inputMode="numeric" placeholder="例如 18" data-autofocus data-testid="tb-tech" />
+          </Field>
+          <Field label="手牌号" htmlFor="tb-tag" error={tagBad ? '手牌号格式不对（例如 A023、118）' : null}>
+            <Input id="tb-tag" value={tag} onChange={(e) => setTag(e.target.value)} placeholder="选填，例如 A023" data-testid="tb-tag" />
+          </Field>
+          <Field label="项目名称（必填）" htmlFor="tb-item" hint={tech && tech.itemIds ? '只列这位技师能做的项目' : undefined}>
+            <Select
+              id="tb-item"
+              value={itemId ?? ''}
+              onChange={(e) => {
+                setItemId(Number(e.target.value) || null);
+                setTier(null);
+              }}
+              data-testid="tb-item"
+            >
+              <option value="">选项目</option>
+              {items.map((i) => (
+                <option key={i.id} value={i.id}>
+                  {i.category} · {i.name}（{i.minutes} 分钟）
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Field label="项目等级" hint={item && !item.tiered ? '这个项目只有一个价' : '默认按技师的等级'}>
+            <Segmented
+              ariaLabel="项目等级"
+              value={tier ?? (tech?.grade === 'premium' ? 'premium' : 'professional')}
+              onChange={setTier}
+              options={TECH_GRADES.map((g) => ({ value: g, label: TECH_GRADE_LABELS[g], disabled: !item?.tiered }))}
+            />
+          </Field>
+          <Field label="预约日期（必填）" htmlFor="tb-day">
+            <Input id="tb-day" type="date" value={day} min={today} onChange={(e) => setDay(e.target.value)} data-testid="tb-day" />
+          </Field>
+          <Field label="预约时间（必填）" htmlFor="tb-time">
+            <Input id="tb-time" type="time" value={time} onChange={(e) => setTime(e.target.value)} data-testid="tb-time" />
+          </Field>
+          <Field label="姓名（必填）" htmlFor="tb-name">
+            <Input id="tb-name" value={name} maxLength={32} onChange={(e) => setName(e.target.value)} data-testid="tb-name" />
+          </Field>
+          <Field label="联系电话（必填）" htmlFor="tb-phone" error={phoneText && !PHONE.test(phoneText) ? '请输入 11 位手机号' : null}>
+            <Input id="tb-phone" value={phone} inputMode="tel" onChange={(e) => setPhone(e.target.value)} data-testid="tb-phone" />
+          </Field>
+          <Field label="提成人" htmlFor="tb-credit" hint="工号：员工、技师都行（选填）">
+            <Input id="tb-credit" value={creditNo} maxLength={MAX_CREDIT_NO} onChange={(e) => setCreditNo(e.target.value)} data-testid="tb-credit" />
+          </Field>
+          <Field label="备注" htmlFor="tb-note">
+            <Input id="tb-note" value={note} maxLength={MAX_BOOKING_NOTE} onChange={(e) => setNote(e.target.value)} data-testid="tb-note" />
+          </Field>
+          <label className="flex items-center gap-2 text-[13.5px] sm:col-span-2">
+            <input type="checkbox" checked={payFirst} onChange={(e) => setPayFirst(e.target.checked)} className="size-4" data-testid="tb-pay-first" />
+            先付款（从「待支付」开始；前台收款后点「登记已付款」）
+          </label>
+          {missing.length > 0 && (
+            <p className="text-[13px] text-ink-3 sm:col-span-2" data-testid="tb-missing">
+              还要填：{missing.join('、')}
+            </p>
+          )}
+          {op.state.phase === 'error' && (
+            <Notice tone="error" className="sm:col-span-2">
+              {op.state.message}
+            </Notice>
+          )}
+        </div>
+      )}
+    </Dialog>
+  );
+}
+
+export function TechBookingActionDialog({ row: b, action, onClose }: { row: TechBookingRow; action: TechBookingAction; onClose: () => void }) {
+  const session = useSession();
+  const qc = useQueryClient();
+  const toast = useToast();
+  const navigate = useNavigate();
+  const cancelReasons = useReasons('bookingCancelReasons');
+  const [tag, setTag] = useState(b.tagCode);
+  const [reason, setReason] = useState('');
+  const op = useFrontdeskOp<Done>({
+    type: 'booking_change',
+    visitId: null,
+    bookingId: b.id,
+    staffName: session.staff.displayName,
+    pick: (f) => (f.type === 'booking_change' ? f.booking : null),
+  });
+  const tagCode = normalizeTagCode(tag);
+  const ok = action === 'arrive' ? TAG_CODE_PATTERN.test(tagCode) : action === 'cancel' ? reason.trim().length >= 2 : true;
+  const finish = () => {
+    void qc.invalidateQueries({ queryKey: ['tech-bookings'] });
+    void qc.invalidateQueries({ queryKey: ['bookings'] });
+    toast({ tone: 'success', title: `${b.bookingNo} 已${ACTION_TITLES[action]}` });
+    onClose();
+    // 到店以后直接去钟房派钟（与「预约」页一样，手牌、项目、技师带过去）
+    if (action === 'arrive') navigate(`/crm/clockroom?booking=${b.id}`);
+  };
+  const submit = async () => {
+    if (!ok) return;
+    const step = action === 'pay' || action === 'accept' || action === 'confirm';
+    const body = step
+      ? { action, expectedVersion: b.version }
+      : action === 'mp_confirm'
+        ? { action: 'confirm', expectedVersion: b.version }
+        : action === 'arrive'
+          ? { action, tagCode }
+          : { action, reason: reason.trim() };
+    const r = await op.submit((key) => ({
+      url: step ? `/api/tech-bookings/${b.id}/step` : `/api/bookings/${b.id}/change`,
+      body: { clientKey: key, ...body },
+      tagCodes: [b.bookingNo],
+      summary: `${ACTION_TITLES[action]} ${b.bookingNo}`,
+      amount: null,
+    }));
+    if (r) finish();
+  };
+  return (
+    <Dialog
+      open
+      onClose={op.busy ? () => {} : onClose}
+      title={`${ACTION_TITLES[action]} · ${b.bookingNo}`}
+      description={`${formatTime(b.startsAt)} · ${b.techNo ? `${b.techNo} 号 ${b.techName}` : '不指定'} · ${b.memberName ?? b.guestName}`}
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose} disabled={op.busy}>
+            关闭
+          </Button>
+          <Button variant={action === 'cancel' ? 'danger' : 'primary'} size="lg" disabled={!ok || op.locked} loading={op.busy} onClick={submit} data-testid="tb-action-submit">
+            {ACTION_TITLES[action]}
+          </Button>
+        </>
+      }
+    >
+      <PendingPanel op={op} onResolved={finish} />
+      <div className="space-y-3" data-testid="tb-action">
+        {action === 'pay' && <p className="text-[13.5px]">只登记「已付款」（谁、几点登记的），钱照常在前台收；登记后到「待接单」。</p>}
+        {action === 'accept' && <p className="text-[13.5px]">技师已同意接这张单；接单后到「待确认」，钟房确认后才能到店。</p>}
+        {action === 'confirm' && <p className="text-[13.5px]">钟房确认这张单：确认后是「待使用」，客人来了点到店。</p>}
+        {action === 'mp_confirm' && <p className="text-[13.5px]">确认后顾客在小程序看到「已预约」。</p>}
+        {action === 'arrive' && (
+          <Field label="客人的手牌号（先在前台接待开手牌）" htmlFor="tb-arrive-tag">
+            <Input id="tb-arrive-tag" value={tag} onChange={(e) => setTag(e.target.value)} placeholder="例如 A023" data-autofocus data-testid="tb-arrive-tag" />
+          </Field>
+        )}
+        {action === 'cancel' && (
+          <Field label="取消原因" htmlFor="tb-cancel-reason">
+            <ReasonChips reasons={cancelReasons} value={reason} onPick={setReason} />
+            <Input id="tb-cancel-reason" value={reason} maxLength={200} onChange={(e) => setReason(e.target.value)} placeholder="例如 客人改天" data-testid="tb-cancel-reason" />
+          </Field>
+        )}
+        {op.state.phase === 'error' && <Notice tone="error">{op.state.message}</Notice>}
+      </div>
+    </Dialog>
+  );
+}

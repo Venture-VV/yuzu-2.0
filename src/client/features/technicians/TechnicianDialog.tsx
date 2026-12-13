@@ -3,6 +3,7 @@
 // 8.2.2：手机（只显示打码的，留空不改）、身高、体重、星级。
 // 1205-10：挂牌 / 未挂牌（未挂牌的不能上牌、排班、派钟）；挂牌的选「能做的项目」。
 // 1206-04：「能做的项目」只列要技师的项目（按摩及助浴），按单个项目勾（SkillPicker）；等级做不了的项目灰掉。
+// 12.13 第 4 条：「离职」页签点「复职」也用它（rehire）：原来的个人信息与岗位照原样带出来、状态先放成在职，改好保存就回到名册。
 
 import { useRef, useState } from 'react';
 import { ImagePlus, Trash2, UserRound } from 'lucide-react';
@@ -40,9 +41,12 @@ export function TechnicianDialog({
   skillOptions,
   tierByGrade,
   kinds,
+  rehire = false,
   onClose,
 }: {
   target: EditableTechnician | 'new' | null;
+  /** 从「离职」页签复职：状态预先放成在职，标题、提示按复职写 */
+  rehire?: boolean;
   /** 能做的项目的选项（1206-04）：在用、要技师的项目，按分类分组 */
   skillOptions: TechSkillGroup[];
   /** 价格跟技师等级（技师规则）：开着时等级对不上档位的项目派不到，勾选处灰掉 */
@@ -88,7 +92,7 @@ export function TechnicianDialog({
     setPicked(new Set(pickedSkillIds(existing, skillOptions)));
     setHiredOn(existing?.hiredOn ?? '');
     setNote(existing?.note ?? '');
-    setActive(existing?.active ?? true);
+    setActive(rehire || (existing?.active ?? true));
     setListed(existing?.listed ?? true);
     setSortOrder(String(existing?.sortOrder ?? 0));
     setPhone('');
@@ -148,7 +152,10 @@ export function TechnicianDialog({
         : await api.put<TechnicianAdmin>(`/api/admin/technicians/${existing!.id}`, body);
       qc.setQueryData(['admin', 'technicians'], next);
       refresh();
-      toast({ tone: 'success', title: isNew ? `已添加技师 ${techNo.trim()} 号 ${name.trim()}` : '已保存' });
+      toast({
+        tone: 'success',
+        title: isNew ? `已添加技师 ${techNo.trim()} 号 ${name.trim()}` : rehire && active ? `${existing!.techNo} 号 ${name.trim()} 已复职，回到技师名册` : '已保存',
+      });
       onClose();
     } catch (e) {
       setError(errorMessage(e));
@@ -161,13 +168,15 @@ export function TechnicianDialog({
     <Dialog
       open={!!target}
       onClose={onClose}
-      title={isNew ? '新建技师' : `编辑技师 · ${existing?.techNo} 号`}
+      title={isNew ? '新建技师' : rehire ? `复职 · ${existing?.techNo} 号` : `编辑技师 · ${existing?.techNo} 号`}
       description={
         isNew
           ? '工号保存后不能改；离职的技师停用即可，不删除。'
-          : existing?.lineCount !== undefined
-            ? `${existing.lineCount} 项明细记在这位技师名下，改名字后历史明细也显示新名字。`
-            : '工号保存后不能改；改名字后历史明细也显示新名字。'
+          : rehire
+            ? '原来的个人信息、类型、等级、组别与能做的项目都照原样带出来了；核对、改好后保存，回到技师名册（离职日期清掉，工号不变）。'
+            : existing?.lineCount !== undefined
+              ? `${existing.lineCount} 项明细记在这位技师名下，改名字后历史明细也显示新名字。`
+              : '工号保存后不能改；改名字后历史明细也显示新名字。'
       }
       footer={
         <>

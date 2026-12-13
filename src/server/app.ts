@@ -173,6 +173,8 @@ import { registerOaAnnouncementRoutes } from './modules/oa/announcements';
 import { registerOaAttachmentRoutes } from './modules/oa/attachments';
 import { registerTechnicianRoutes } from './modules/technicians';
 import { registerTechnicianAdminRoutes } from './modules/technician-admin';
+import { registerTechnicianPerformanceRoutes } from './modules/technician-performance';
+import { registerShiftEndRoutes } from './modules/technician-shift-end';
 import { registerTechnicianRankingRoutes } from './modules/technician-ranking';
 import { registerClockroomRoutes } from './modules/clockroom-routes';
 import { registerDiningRoutes } from './modules/dining';
@@ -203,6 +205,7 @@ import { registerPlayPassRoutes } from './modules/play-pass';
 import { registerPoolRoutes } from './modules/pool';
 import { registerRoomTerminalRoutes } from './modules/room-terminal';
 import { registerBookingRoutes } from './modules/bookings';
+import { registerTechBookingRoutes } from './modules/tech-bookings';
 import { registerCountCardRoutes } from './modules/count-cards';
 import { registerMemberCardRoutes } from './modules/member-cards';
 import { registerPlatformRoutes } from './modules/platform-redemptions';
@@ -657,6 +660,8 @@ export async function buildApp(sql: Sql, config: AppConfig): Promise<FastifyInst
   registerPoolRoutes(app, deps);
   registerRoomTerminalRoutes(app, deps);
   registerBookingRoutes(app, deps);
+  // 12.13 预约技师（docs/TECH_1213.md 第 6 节）：「预约技师」「技师预约查询」两个页签
+  registerTechBookingRoutes(app, deps);
   registerCountCardRoutes(app, deps);
   registerMemberCardRoutes(app, deps);
   registerPlatformRoutes(app, deps);
@@ -699,6 +704,10 @@ export async function buildApp(sql: Sql, config: AppConfig): Promise<FastifyInst
   registerSpaceDeleteRoutes(app, deps);
   // 技师管理（8.1.15，docs/TECHNICIANS_V8115.md）：组别、班次与排班、休假；名册与钟房的接口在各自原来的模块里
   registerTechnicianAdminRoutes(app, deps);
+  // 技师提成绩效（12.13 第 3 条，docs/TECH_1213.md 第 4 节）：按岗位、按提成板块看提成与上钟数，导出
+  registerTechnicianPerformanceRoutes(app, deps);
+  // 班次结束自动下牌（12.13 第 6 条）：技师管理里的开关
+  registerShiftEndRoutes(app, deps);
   // 技师榜单（docs/TECH_RANKING.md）：名册 + 钟房状态的只读榜单、技师照片
   registerTechnicianRankingRoutes(app, deps);
 

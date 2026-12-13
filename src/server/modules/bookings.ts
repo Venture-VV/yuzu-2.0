@@ -60,6 +60,7 @@ import { settingRow } from '../lib/store-settings';
 import { currentStoreId, forEachStore } from '../lib/store-context';
 import { eachIsolated } from '../lib/throttle';
 import { pausedMsAt } from '@shared/clockroom';
+import { TECH_ORDER_STATUS_LABELS, type TechBookingStage, type TechBookingType } from '@shared/tech-bookings';
 
 // ───────────────────────── 规则 ─────────────────────────
 
@@ -391,7 +392,7 @@ export async function bookingSlots(db: Db, deps: Pick<Deps, 'config'>, raw: Book
 
 // ───────────────────────── 新建 ─────────────────────────
 
-const PhoneField = z
+export const PhoneField = z
   .string()
   .transform((s) => s.replace(/[\s-]/g, ''))
   .pipe(z.string().regex(/^(1\d{10})?$/, '请输入 11 位手机号'));
@@ -414,13 +415,13 @@ const CreateInput = z.object({
 });
 
 /** 预约时报的手牌号（8.2.2，可空）：与发牌同一个格式 */
-const TagCodeField = z
+export const TagCodeField = z
   .string()
   .transform(normalizeTagCode)
   .pipe(z.string().regex(/^$|^[A-Z]{0,2}[0-9]{1,5}$/, '手牌号格式不对（例如 A023、118）'))
   .default('');
 
-interface CreateArgs {
+export interface CreateArgs {
   kind: BookingKind;
   source: BookingSource;
   memberId: number | null;
@@ -510,8 +511,8 @@ function assertInWindow(start: Date, duration: number, date: string, rules: Book
   }
 }
 
-/** 新建（调用方的事务里，已核对过重提）：返回预约单编号 */
-async function createBookingTx(tx: Tx, deps: Pick<Deps, 'config'>, a: CreateArgs, actor: { id: number }, clientKey: string, requestHash: string, at: Date): Promise<number> {
+/** 新建（调用方的事务里，已核对过重提）：返回预约单编号（12.13 预约技师 tech-bookings.ts 也走这里） */
+export async function createBookingTx(tx: Tx, deps: Pick<Deps, 'config'>, a: CreateArgs, actor: { id: number }, clientKey: string, requestHash: string, at: Date): Promise<number> {
   return (await createBookingTxFull(tx, deps, a, actor, clientKey, requestHash, at)).id;
 }
 
@@ -695,24 +696,28 @@ interface LockedBooking {
   guests: number;
   version: number;
   businessDate: string;
+  /** 12.13 预约技师的几步（迁移 974）：以前的预约为空 */
+  stage: TechBookingStage | null;
+  bookingType: TechBookingType;
 }
 
-async function lockBooking(tx: Tx, id: number): Promise<LockedBooking> {
+/** 锁预约单一行（确认、改时间、取消、爽约、到店；12.13 预约技师的登记付款、接单、确认也锁这一行） */
+export async function lockBooking(tx: Tx, id: number): Promise<LockedBooking> {
   const [b] = await tx<LockedBooking[]>`
     SELECT id, booking_no, kind, source, status, member_id, item_id, technician_id, space_id, room_type_id, starts_at, ends_at, guests, version,
-           business_date::text AS business_date
+           business_date::text AS business_date, stage, booking_type
     FROM bookings WHERE id = ${id} AND store_id = ${currentStoreId()} FOR UPDATE`;
   if (!b) throw notFound('预约单不存在');
   return { ...b, id: Number(b.id) };
 }
 
-const stillOpen = (b: LockedBooking) => {
+export const stillOpen = (b: LockedBooking) => {
   if (b.status !== 'pending' && b.status !== 'confirmed') {
     const label = { arrived: '已到店', cancelled: '已取消', no_show: '已记爽约' }[b.status] ?? b.status;
     throw conflict('BOOKING_CLOSED', `预约 ${b.bookingNo} ${label}，请刷新`);
   }
 };
-const checkVersion = (b: LockedBooking, expected: number) => {
+export const checkVersion = (b: LockedBooking, expected: number) => {
   if (b.version !== expected) throw conflict('BOOKING_CHANGED', `预约 ${b.bookingNo} 刚刚被改过，请刷新后再操作`);
 };
 
@@ -819,6 +824,8 @@ async function changeBookingTx(tx: Tx, deps: Deps, id: number, p: ChangePayload,
   }
   // 到店：客人要先接待开手牌；派对房直接开使用单
   stillOpen(b);
+  // 12.13 预约技师（TO9）：待支付、待接单、待确认的还不能到店；以前的预约（没有这几步）照原来
+  if (b.stage && b.stage !== 'ready') throw conflict('BOOKING_STAGE_NOT_READY', `预约 ${b.bookingNo} 还${TECH_ORDER_STATUS_LABELS[b.stage]}，走完前面几步才能到店`);
   const [v] = await tx<{ id: number }[]>`
     SELECT v.id FROM visits v JOIN hand_tags h ON h.id = v.tag_id WHERE h.code = ${p.tagCode} AND v.status = 'open' AND h.store_id = ${currentStoreId()}`;
   if (!v) throw conflict('TAG_NOT_IN_STORE', `手牌 ${p.tagCode} 没有在店客人：请先接待开手牌，再点到店`);

@@ -38,6 +38,7 @@ import { releaseQueued } from './room-center-queue';
 import { markPrepLateOnStart, prepDeadline } from './clockroom-prep';
 import { endPauseLocked, pausedSql } from './clockroom-pause';
 import type { SessionLine, SessionPostOptions } from './clockroom-types';
+import { crossedIntoNext, shiftEndMark } from './clockroom-shift-end';
 
 export async function loadClockroomRules(db: Db): Promise<ClockroomRules> {
   const row = await settingRow<Partial<ClockroomRules>>(db, 'clockroom_rules');
@@ -117,14 +118,22 @@ export async function busySessionOf(tx: Tx, technicianId: number) {
 
 /**
  * 整班下班记了「下钟后下牌」的（技师 12.02）：手上的钟都结束了就下牌，钟房日志记「整班下班：下钟后自动下牌」。
+ * 12.13 第 6 条：班次结束自动记的，日志写「班次结束·自动下牌」；下钟时已进了下一个班次的不下牌、留在牌上（TO13，人工下牌）。
  * 调用前已拿技师队列锁、钟单已收尾、技师状态已写好；只看当天记下的状态。返回下了牌没有（调用方据此记位置：下钟即离店）
  */
 export async function signOutIfDone(tx: Tx, technicianId: number, today: string, actor: Actor, at: Date): Promise<boolean> {
   const s = (await recordedStatusMap(tx, today)).get(technicianId);
   if (!s?.offAfter || s.state === 'off') return false;
   if (await busySessionOf(tx, technicianId)) return false;
+  const mark = await shiftEndMark(tx, technicianId, today);
+  const shift = mark ? { auto: 'shift_end', shiftId: mark.shiftId, shift: mark.shift } : { auto: 'shift_off' };
+  if (crossedIntoNext(mark, at)) {
+    await writeStatus(tx, technicianId, today, { ...s, offAfter: false }, actor.id, at);
+    await logEvent(tx, { technicianId, kind: 'roll', detail: { ...shift, kept: mark!.nextShift ?? '' }, staffId: actor.id, businessDate: today, at });
+    return false;
+  }
   await writeStatus(tx, technicianId, today, { state: 'off', queueKey: s.queueKey, rejectStreak: s.rejectStreak }, actor.id, at);
-  await logEvent(tx, { technicianId, kind: 'sign_out', detail: { auto: 'shift_off', from: s.state }, staffId: actor.id, businessDate: today, at });
+  await logEvent(tx, { technicianId, kind: 'sign_out', detail: { ...shift, from: s.state }, staffId: actor.id, businessDate: today, at });
   return true;
 }
 
@@ -355,6 +364,8 @@ export async function attachSessions(
     if (!t.listed) throw unprocessable('TECHNICIAN_UNLISTED', unlistedText(t));
     if (t.suspendedAt) throw unprocessable('TECHNICIAN_SUSPENDED', `${t.techNo} 号 ${t.name}停牌中（${t.suspendedReason ?? ''}），复牌后才能派钟`);
     if (status.state === 'leave') throw unprocessable('TECHNICIAN_ON_LEAVE', `${t.techNo} 号 ${t.name}今天休假，请换一位技师`);
+    // 12.13 第 6 条：记了「下钟后下牌」的（班次结束、整班下班时还在钟上）不再接新的派钟、轮钟（加钟、换项目不走这里）
+    if (status.offAfter && status.state !== 'off') throw unprocessable('TECHNICIAN_OFF_AFTER', `${t.techNo} 号 ${t.name}已到下班（下钟后下牌），不再接新的钟，请换一位技师`);
     // 叫号时念的排位号（8.1.15）：派钟之前在轮钟队列里排第几
     const calledPosition = status.state === 'on' ? (queuePositions(statuses, techs).get(t.id) ?? null) : null;
     let start = false;
@@ -629,7 +640,7 @@ export async function startLocked(tx: Tx, deps: Deps, s: SessionRow, actor: Acto
  * 下钟（钟单已锁、已拿技师队列锁）：记实际时长；轮钟按规则排到队尾，连续被退钟的次数清零。
  * auto 为自动下钟的原因；还没上钟的（只有结账时一起收尾才会）上钟、下钟都记在这一刻，实际 0 分钟。
  */
-async function finishLocked(tx: Tx, deps: Deps, s: SessionRow, actor: Actor, at: Date, auto?: string, locate = true): Promise<boolean> {
+export async function finishLocked(tx: Tx, deps: Deps, s: SessionRow, actor: Actor, at: Date, auto?: string, locate = true): Promise<boolean> {
   const start = s.startedAt ? new Date(s.startedAt) : at;
   const end = new Date(Math.max(at.getTime(), start.getTime()));
   // 包房终端暂停计时（迁移 990）：下钟时还在暂停的，这一次暂停到下钟为止；记的实际分钟不算暂停的时间

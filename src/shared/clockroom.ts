@@ -52,6 +52,11 @@ export interface ClockroomRules {
   prepFemaleMinutes: number | null;
   /** 过了准备截止还没确认到岗：只提醒（再叫一次号）/ 提醒并标迟到（默认，TK12）/ 自动上钟 */
   prepOverdue: PrepOverdue;
+  /**
+   * 班次结束自动下牌（店主 2026-12-13 第一份技师需求第 6 条，docs/TECH_1213.md 第 7 节；默认关，TO11）：班次结束时空闲的马上下牌，
+   * 还在钟上的下钟后下牌（期间不接新的派钟、轮钟）；下钟时已进了下一个班次的留在牌上、人工下牌。关掉时下牌全靠人工
+   */
+  shiftEndAutoOff: boolean;
 }
 
 export const PREP_OVERDUE = ['remind', 'late', 'start'] as const;
@@ -88,6 +93,7 @@ export const DEFAULT_CLOCKROOM_RULES: ClockroomRules = {
   prepMaleMinutes: null,
   prepFemaleMinutes: null,
   prepOverdue: 'late',
+  shiftEndAutoOff: false,
 };
 
 /** 点钟按哪个时机排到队尾：「与轮钟相同」跟着轮钟的设置（12.08） */

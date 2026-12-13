@@ -7,7 +7,7 @@
 「只追加」的表（账本、流水、审批动作、归档表）有触发器拒绝改删，改错走冲正或作废登记。
 列表里「键」：`PK` 主键；「引用」是外键指向的表。
 
-共 581 张表、6958 列。
+共 581 张表、6967 列。
 
 ## 目录
 
@@ -1210,6 +1210,15 @@ v0.7.28 ③（主线）：预约（设计见 docs/SCHEDULE_FINISH.md 第 4 节�
 | store_id | bigint |  |  | yuzu_store() | stores |  |
 | tag_code | text |  |  | ''::text |  | 预约时报的手牌号（8.2.2 一报多，可空）：到店时参考，不锁手牌 |
 | technician_overlap | boolean |  |  | false |  | 8.2.5：一报多（8.2.2）建的技师预约——指定技师时有意不查他同一时段别的预约；前台自检「预约不重叠」不把它当错误 |
+| booking_type | text |  |  | 'store'::text |  | 12.13 预约技师：预约类型 store 到店 / outside 店外 / invite 技师邀约（技师自己约的，不用技师接单） |
+| item_tier | text |  | 是 |  |  | 12.13 预约技师：项目等级（专业 / 资深，默认技师的等级）；以前的预约为空 |
+| credit_no | text |  |  | ''::text |  | 12.13 预约技师：提成人工号（找法同房态的提成人）；没有为空字符串 |
+| credit_name | text |  |  | ''::text |  | 12.13 预约技师：提成人名字（新建时按工号找到的，留底） |
+| stage | text |  | 是 |  |  | 12.13 预约技师：订单进度 unpaid 待支付 / accepting 待接单 / confirming 待确认 / ready 待使用；以前的预约为空（照原来）。到店只认 ready 或空 |
+| paid_at | timestamp with time zone |  | 是 |  |  | 12.13 预约技师：登记已付款的时刻（只记一笔，不在这里收钱，TO7） |
+| paid_by | bigint |  | 是 |  | staff |  |
+| accepted_at | timestamp with time zone |  | 是 |  |  | 12.13 预约技师：技师接单的时刻（到店、店外两类） |
+| accepted_by | bigint |  | 是 |  | staff |  |
 
 ### buffet_tray_events
 

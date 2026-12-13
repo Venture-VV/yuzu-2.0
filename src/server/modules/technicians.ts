@@ -247,6 +247,8 @@ const ClockroomRulesInput = z.object({
   prepMaleMinutes: prepMinutesInput.nullable(),
   prepFemaleMinutes: prepMinutesInput.nullable(),
   prepOverdue: z.enum(PREP_OVERDUE, '准备超时的处理不正确'),
+  // 12.13 第 6 条：班次结束自动下牌
+  shiftEndAutoOff: z.boolean(),
 });
 
 const ItemsInput = z.object({

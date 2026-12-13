@@ -316,8 +316,9 @@ describe('申请交钟房、钟房替终端恢复、呼叫服务', () => {
     expect((await view(rt2)).sessions.find((x) => x.id === g.sessionId)!.pausedAt).toBeNull();
   });
 
-  it('呼叫服务：同一处没完成的不重复；原样重提拿回原来那一个；前台响应、完成；终端取消', async () => {
-    const body = { clientKey: randomUUID(), target: 'bar', note: '续一壶茶' };
+  it('呼叫服务：只剩「呼叫服务顾问」一种（12.13 第 2 条）；没完成的不重复；原样重提拿回原来那一个；前台响应、完成；终端取消', async () => {
+    expect((await term(rt2, 'POST', '/api/room-terminal/calls', { clientKey: randomUUID(), target: 'bar', note: '' })).body.error!.code).toBe('CALL_TARGET_CLOSED');
+    const body = { clientKey: randomUUID(), note: '续一壶茶' };
     const r = await term(rt2, 'POST', '/api/room-terminal/calls', body);
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     expect((await term(rt2, 'POST', '/api/room-terminal/calls', body)).body.calls).toHaveLength(1);
@@ -327,8 +328,9 @@ describe('申请交钟房、钟房替终端恢复、呼叫服务', () => {
     expect((await view(rt2)).calls[0]).toMatchObject({ status: 'acked', ackedByName: '测试店员' });
     expect((await term(ctx.clerk, 'POST', `/api/room-terminals/calls/${id}/done`)).status).toBe(200);
     expect((await term(rt2, 'POST', `/api/room-terminal/calls/${id}/cancel`)).body.error!.code).toBe('CALL_CLOSED');
-    const c2 = await term(rt2, 'POST', '/api/room-terminal/calls', { clientKey: randomUUID(), target: 'cleaning', note: '' });
-    const id2 = c2.body.calls.find((x) => x.target === 'cleaning')!.id;
+    const c2 = await term(rt2, 'POST', '/api/room-terminal/calls', { clientKey: randomUUID(), target: 'service', note: '' });
+    const id2 = c2.body.calls.find((x) => x.status === 'pending')!.id;
+    expect(c2.body.calls.find((x) => x.id === id)).toMatchObject({ target: 'service', roomCode: 'F312' });
     // 别的终端不能取消
     expect((await term(rt1, 'POST', `/api/room-terminal/calls/${id2}/cancel`)).status).toBe(404);
     expect((await term(rt2, 'POST', `/api/room-terminal/calls/${id2}/cancel`)).status).toBe(200);
@@ -339,7 +341,7 @@ describe('申请交钟房、钟房替终端恢复、呼叫服务', () => {
     const t = (await adminView()).terminals.find((x) => x.room.code === 'F311')!;
     expect((await term(ctx.owner, 'POST', `/api/room-terminals/${t.id}/unbind`)).status).toBe(200);
     expect((await view(rt1)).terminal).toBeNull();
-    expect((await term(rt1, 'POST', '/api/room-terminal/calls', { clientKey: randomUUID(), target: 'front', note: '' })).body.error!.code).toBe('TERMINAL_NOT_BOUND');
+    expect((await term(rt1, 'POST', '/api/room-terminal/calls', { clientKey: randomUUID(), note: '' })).body.error!.code).toBe('TERMINAL_NOT_BOUND');
     const actions = (await ctx.sql<{ action: string }[]>`SELECT DISTINCT action FROM audit_logs WHERE action LIKE 'room_terminal_%'`).map((x) => x.action).sort();
     expect(actions).toEqual([
       'room_terminal_bind',
@@ -350,5 +352,44 @@ describe('申请交钟房、钟房替终端恢复、呼叫服务', () => {
       'room_terminal_resume',
       'room_terminal_unbind',
     ]);
+  });
+});
+
+describe('12.13 第 1、2 条：终端下钟；呼叫弹窗的长轮询', () => {
+  it('终端下钟：解绑了的终端、店员拦下；下完技师业绩同步到钟房；重提当成功', async () => {
+    // F312 上一组用例上了钟的那一张
+    const g2 = { sessionId: (await view(rt2)).sessions.find((x) => x.status === 'serving')!.id };
+    const fin = (cookie: string) => term(cookie, 'POST', `/api/room-terminal/sessions/${g2.sessionId}/finish`);
+    // 解绑了的终端（上一条用例解绑了 F311）、店员都不能用终端的下钟
+    expect((await fin(rt1)).status).toBeGreaterThanOrEqual(400);
+    expect((await fin(ctx.clerk)).status).toBe(403);
+    const r = await fin(rt2);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body.sessions.find((x) => x.id === g2.sessionId)).toBeUndefined();
+    const [row] = await ctx.sql<{ status: string }[]>`SELECT status FROM technician_sessions WHERE id = ${g2.sessionId}`;
+    expect(row!.status).toBe('done');
+    const ev = await ctx.sql`SELECT kind FROM technician_events WHERE session_id = ${g2.sessionId} AND kind = 'finish'`;
+    expect(ev).toHaveLength(1);
+    // 回答丢了原样重提：已经下了，当成功，不再记一次
+    expect((await fin(rt2)).status).toBe(200);
+    expect(await ctx.sql`SELECT kind FROM technician_events WHERE session_id = ${g2.sessionId} AND kind = 'finish'`).toHaveLength(1);
+  });
+
+  it('长轮询：没变化就等着，终端一呼叫马上回来（0.5 秒内），带房号；没权限的看不到', async () => {
+    type Live = import('../src/shared/room-terminal').ServiceCallLive;
+    const first = await term<Live>(ctx.clerk, 'GET', '/api/room-terminals/calls/live?wait=0');
+    expect(first.status, JSON.stringify(first.body)).toBe(200);
+    expect((await term<Live>(rt2, 'GET', '/api/room-terminals/calls/live?wait=0')).status).toBe(403);
+    const t0 = Date.now();
+    const waiting = term<Live>(ctx.clerk, 'GET', `/api/room-terminals/calls/live?wait=1&since=${first.body.version}`);
+    await new Promise((r) => setTimeout(r, 300));
+    const c = await term(rt2, 'POST', '/api/room-terminal/calls', { clientKey: randomUUID(), note: '' });
+    expect(c.status, JSON.stringify(c.body)).toBe(200);
+    const calledAt = Date.now();
+    const live = await waiting;
+    expect(Date.now() - calledAt).toBeLessThan(500);
+    expect(Date.now() - t0).toBeGreaterThanOrEqual(300);
+    expect(live.body.version).not.toBe(first.body.version);
+    expect(live.body.calls.find((x) => x.status === 'pending')).toMatchObject({ roomCode: 'F312', target: 'service' });
   });
 });

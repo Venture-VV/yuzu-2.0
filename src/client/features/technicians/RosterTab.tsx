@@ -1,5 +1,6 @@
 // 技师管理 · 技师名册（8.1.15）：工号、名字与花名、类型、等级、可做项目、组别、入职时间、状态，今天的班与休假。
 // 搜索与钟房一样（姓名、工号、花名、拼音首字母）。新建、编辑走与后台同一个对话框、同一组接口；类型的清单在这里改。
+// 12.13 第 4 条：名册只列在职的；离职的归档到「离职」页签（LeftTab），在那里搜、复职。
 
 import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
@@ -25,16 +26,15 @@ const COLUMNS = 'lg:grid lg:grid-cols-[56px_minmax(130px,1.1fr)_84px_64px_minmax
 export function RosterTab({ view }: { view: TechnicianAdminView }) {
   const [text, setText] = useState('');
   const [kind, setKind] = useState<string | null>(null);
-  const [showInactive, setShowInactive] = useState(false);
   const [editing, setEditing] = useState<RosterTechnician | 'new' | null>(null);
   const [editingKinds, setEditingKinds] = useState(false);
   const [linking, setLinking] = useState<RosterTechnician | null>(null);
   const query = normalizeQuery(text);
   const all = view.technicians;
-  const inactive = all.filter((t) => !t.active).length;
-  const list = all.filter((t) => (showInactive || t.active) && (kind === null || t.kind === kind) && matchesTechnician(query, t));
+  const active = all.filter((t) => t.active);
+  const list = active.filter((t) => (kind === null || t.kind === kind) && matchesTechnician(query, t));
   // 类型的选项：清单里的，加上名册里还在用的
-  const kinds = [...new Set([...view.kinds, ...all.map((t) => t.kind).filter(Boolean)])];
+  const kinds = [...new Set([...view.kinds, ...active.map((t) => t.kind).filter(Boolean)])];
 
   return (
     <Card className="p-5" data-testid="tech-roster">
@@ -63,32 +63,22 @@ export function RosterTab({ view }: { view: TechnicianAdminView }) {
           </>
         )}
       </div>
-      {view.canManage && <GradeMigration technicians={all.filter((t) => t.active)} />}
+      {view.canManage && <GradeMigration technicians={active} />}
       <div className="mt-3 flex flex-wrap items-center gap-1.5" role="group" aria-label="按类型看">
         <KindChip on={kind === null} onClick={() => setKind(null)}>
-          全部 <span className="num">{all.filter((t) => showInactive || t.active).length}</span>
+          全部 <span className="num">{active.length}</span>
         </KindChip>
         {kinds.map((k) => (
           <KindChip key={k} on={kind === k} onClick={() => setKind(kind === k ? null : k)}>
-            {k} <span className="num">{all.filter((t) => (showInactive || t.active) && t.kind === k).length}</span>
+            {k} <span className="num">{active.filter((t) => t.kind === k).length}</span>
           </KindChip>
         ))}
-        {inactive > 0 && (
-          <button
-            type="button"
-            className="ml-auto h-9 px-2 text-[13px] font-semibold text-ink-3 underline-offset-2 hover:underline"
-            onClick={() => setShowInactive((v) => !v)}
-            data-testid="tech-roster-inactive"
-          >
-            {showInactive ? '不看' : '也看'}离职的 {inactive} 人
-          </button>
-        )}
       </div>
-      {all.length === 0 ? (
+      {active.length === 0 ? (
         <EmptyState
           art="leaf"
-          title="还没有技师"
-          description={view.canManage ? '点「新建技师」录入工号、名字、类型与等级。' : '请有「维护技师名册」权限的同事录入。'}
+          title={all.length ? '没有在职的技师' : '还没有技师'}
+          description={all.length ? '离职的在「离职」页签，可以复职。' : view.canManage ? '点「新建技师」录入工号、名字、类型与等级。' : '请有「维护技师名册」权限的同事录入。'}
           action={
             view.canManage && (
               <Button variant="primary" size="lg" icon={<Plus className="size-4" />} onClick={() => setEditing('new')}>
@@ -177,7 +167,7 @@ export function RosterTab({ view }: { view: TechnicianAdminView }) {
           </ul>
         </div>
       )}
-      <p className="mt-3 text-[12.5px] text-ink-3">工号保存后不变；离职的停用（不删除，历史明细照常显示）。规则与提成在「后台 → 技师」。</p>
+      <p className="mt-3 text-[12.5px] text-ink-3">工号保存后不变；编辑里状态选「离职」的归档到「离职」页签（不删除，历史明细照常显示，可以复职）。规则与提成在「后台 → 技师」。</p>
       <TechnicianDialog target={editing} skillOptions={view.skillOptions} tierByGrade={view.tierByGrade} kinds={view.kinds} onClose={() => setEditing(null)} />
       <KindsDialog open={editingKinds} kinds={view.kinds} onClose={() => setEditingKinds(false)} />
       <StaffLinkDialog target={linking} onClose={() => setLinking(null)} />

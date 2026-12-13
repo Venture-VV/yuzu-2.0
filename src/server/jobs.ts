@@ -41,6 +41,7 @@ import { runBlobVerify } from './modules/blobs';
 import { runBlobGcScheduled } from './modules/blob-gc';
 import { sweepReturnedPhoneLockers } from './modules/lockers';
 import { sweepLeaveReturns } from './modules/technician-leave-return';
+import { sweepShiftEnds } from './modules/technician-shift-end';
 import { sweepQueuedClocks } from './modules/room-center-queue';
 import { sweepPrepOverdue } from './modules/clockroom-prep';
 import { sweepRoomWaits } from './modules/room-waits';
@@ -207,6 +208,11 @@ export async function runMinuteJobs(deps: { sql: Sql; config: AppConfig }, log: 
   await step('技师休假到期上牌', '技师休假到期上牌失败，下一分钟重试', async () => {
     const n = await sweepLeaveReturns({ sql, config }, now);
     if (n > 0) log.info(`技师休假到期自动上牌：${n} 位`);
+  });
+  // 班次结束自动下牌（12.13 第 6 条，默认关）：班次刚结束的技师，空闲的下牌，还在钟上的记下钟后下牌
+  await step('班次结束自动下牌', '班次结束自动下牌没做完，下一分钟重试', async () => {
+    const n = await sweepShiftEnds({ sql, config }, now);
+    if (n > 0) log.info(`班次结束自动下牌：${n} 位`);
   });
   // 排队的钟（8.3.57 FL3，房2）：前一个下钟时那一次没派成的、钟在别处结束的，到点了就派（派不成的记下原因）
   await step('排队的钟', '排队的钟没派完，下一分钟重试', async () => {

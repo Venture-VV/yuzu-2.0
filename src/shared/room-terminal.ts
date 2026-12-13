@@ -34,16 +34,21 @@ export const TERMINAL_REQUEST_STATUS_LABELS: Record<TerminalRequestStatus, strin
   cancelled: '已撤回',
 };
 
-/** 呼叫服务 */
+/**
+ * 呼叫服务。12.13 起（技师需求汇总·功能优化 1 第 2 条，docs/TECH_1213.md 第 3 节）不再分类别：终端只有一个「呼叫服务顾问」，
+ * 库里记原来「服务台」那一类（service，TO2）；前台、水吧、保洁是以前的呼叫，照常显示、照常能响应，新的不再收
+ */
 export const SERVICE_CALL_TARGETS = ['front', 'bar', 'cleaning', 'service'] as const;
 export type ServiceCallTarget = (typeof SERVICE_CALL_TARGETS)[number];
-export const SERVICE_CALL_TARGET_LABELS: Record<ServiceCallTarget, string> = { front: '前台', bar: '水吧', cleaning: '保洁', service: '服务台' };
-export const SERVICE_CALL_NOTES: Record<ServiceCallTarget, readonly string[]> = {
-  front: ['客人有事找前台', '客人要换手牌'],
-  bar: ['续一壶茶', '送热水', '送水果'],
-  cleaning: ['换毛巾', '换床单', '打扫一下'],
-  service: ['客人要拖鞋', '空调调一下', '需要帮忙'],
-};
+export const SERVICE_CALL_TARGET_LABELS: Record<ServiceCallTarget, string> = { front: '前台', bar: '水吧', cleaning: '保洁', service: '服务顾问' };
+/** 现在唯一能呼叫的一类 */
+export const UNIFIED_CALL_TARGET = 'service' satisfies ServiceCallTarget;
+export const CALL_BUTTON_LABEL = '呼叫服务顾问';
+/** 呼叫时点一下就填进说明的几条（选填，也可以自己写） */
+export const UNIFIED_CALL_NOTES: readonly string[] = ['续一壶茶', '送热水', '换毛巾', '客人要拖鞋', '空调调一下', '客人有事找前台'];
+
+/** 康美养生页右上角的呼叫提示：「208房呼叫服务顾问」（房号本来就以「房」结尾的不再加） */
+export const callAlertText = (roomCode: string) => `${roomCode}${roomCode.endsWith('房') ? '' : '房'}${CALL_BUTTON_LABEL}`;
 export const SERVICE_CALL_STATUSES = ['pending', 'acked', 'done', 'cancelled'] as const;
 export type ServiceCallStatus = (typeof SERVICE_CALL_STATUSES)[number];
 export const SERVICE_CALL_STATUS_LABELS: Record<ServiceCallStatus, string> = { pending: '待响应', acked: '已响应', done: '已完成', cancelled: '已取消' };
@@ -109,6 +114,8 @@ export interface TerminalRequest {
 export interface ServiceCall {
   id: number;
   spaceId: number;
+  /** 房号（床位号或空间编码）：弹窗写「208房呼叫服务顾问」 */
+  roomCode: string;
   roomLabel: string;
   target: ServiceCallTarget;
   note: string;
@@ -184,6 +191,15 @@ export interface TerminalAdminView {
   /** 绑定用（有「维护技师名册」权限才给）：还没绑房间的「包房终端」账号、还没绑终端的技师房 */
   bindable: { accounts: { id: number; username: string; displayName: string }[]; rooms: TerminalRoom[] } | null;
 }
+
+/** GET /api/room-terminals/calls/live：康美养生页的呼叫弹窗（长轮询，TO3）。version 没变时服务端最多等 LIVE_CALL_WAIT_SECONDS 秒再回 */
+export interface ServiceCallLive {
+  serverTime: string;
+  version: string;
+  /** 还没完成的呼叫，与最近 2 小时完成、取消的（弹窗上写「已由 ×× 响应」用） */
+  calls: ServiceCall[];
+}
+export const LIVE_CALL_WAIT_SECONDS = 20;
 
 /** 手牌号只露后两位：房间里的屏幕客人看得到 */
 export const maskTag = (code: string) => (code.length <= 2 ? code : `${'•'.repeat(Math.min(4, code.length - 2))}${code.slice(-2)}`);
