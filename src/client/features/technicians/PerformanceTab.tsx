@@ -20,11 +20,11 @@ import {
 } from '@shared/technician-performance';
 import { api } from '../../lib/api';
 import { useSession } from '../../lib/session';
-import { cn } from '../../lib/utils';
+import { downloadUrl } from '../../lib/utils';
 import { DataTable, type DataColumn } from '../../components/DataTable';
 import { EmptyState } from '../../components/EmptyState';
 import { LoadFailed } from '../../components/LoadFailed';
-import { Badge, Card, Input, Segmented, Skeleton } from '../../components/ui';
+import { Badge, Button, Card, Input, Segmented, Skeleton } from '../../components/ui';
 
 type Range = PerformancePreset | 'custom';
 
@@ -47,7 +47,7 @@ export function PerformanceTab() {
   const groups = p ? groupByKind(rows, p.kinds) : [];
   const total = sumPerformance(rows);
   const chosen = p ? p.rows.filter((r) => picked.has(r.technicianId)) : [];
-  const exportHref = `/api/technician-admin/performance.csv?from=${from}&to=${to}${chosen.length ? `&ids=${chosen.map((r) => r.technicianId).join(',')}` : ''}`;
+  const exportQuery = new URLSearchParams({ from, to, ...(chosen.length ? { ids: chosen.map((r) => r.technicianId).join(',') } : {}) }).toString();
   const toggle = (ids: number[], on: boolean) => {
     const next = new Set(picked);
     for (const id of ids) {
@@ -105,19 +105,15 @@ export function PerformanceTab() {
             data-testid="perf-search"
           />
         </div>
-        <a
-          href={bad || !p ? undefined : exportHref}
-          download
-          aria-disabled={bad || !p}
-          className={cn(
-            'inline-flex h-11 items-center gap-1.5 rounded-md border border-line-strong bg-card px-3.5 text-[13.5px] font-bold',
-            bad || !p ? 'pointer-events-none text-ink-4' : 'text-pine hover:border-ink-3',
-          )}
+        <Button
+          variant="secondary"
+          icon={<Download className="size-4" />}
+          disabled={bad || !p}
+          onClick={() => downloadUrl(`/api/technician-admin/performance.csv?${exportQuery}`)}
           data-testid="perf-export"
         >
-          <Download className="size-4" />
           {chosen.length ? `导出勾选的 ${chosen.length} 位` : '导出全部'}
-        </a>
+        </Button>
       </div>
       <p className="mt-2 text-[12.5px] text-ink-3">
         {from === to ? from : `${from} 至 ${to}`} · 结账时刻的提成规则（后台「技师提成」），反结账的冲回；扩钟待确认的按建议金额算进合计
