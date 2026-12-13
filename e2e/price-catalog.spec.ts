@@ -201,6 +201,10 @@ test.describe('价目表录入 第三批：编辑与校验', () => {
     await page.getByTestId('price-catalog-activate-confirm').click();
     await expect(root.getByTestId('price-catalog-meta')).toContainText('切换生效');
     await expect(root.getByTestId('price-catalog-activate')).toHaveCount(0);
+    // 菜品理顺第 3b 批（LS1）：生效中的零点菜品只在菜品管理改——行上只有「去菜品管理」，没有「改」「停用」；按摩照旧能改
+    await expect(row('蚝皇扣鲍鱼').getByTestId('price-entry-dishes')).toBeVisible();
+    await expect(row('蚝皇扣鲍鱼').getByTestId('price-entry-edit')).toHaveCount(0);
+    await expect(row('古法中式').getByTestId('price-entry-edit')).toBeVisible();
 
     // 再导一份、切换：刚才那份成了上一版；整体回滚回到它（改过的价还在）
     await importDraft(root);

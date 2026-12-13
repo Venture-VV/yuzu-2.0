@@ -200,6 +200,7 @@ export function PriceEntryDialog({
   setId,
   entry,
   defaultSheet,
+  noDish = false,
   onClose,
   onSaved,
   onUncertain,
@@ -208,6 +209,8 @@ export function PriceEntryDialog({
   setId: number;
   entry: PriceCatalogEntry | null;
   defaultSheet: PriceSheet;
+  /** 生效中的价目表（总店）：零点菜品在菜品管理新增（菜品理顺第 3b 批，LS5），这里不能选 */
+  noDish?: boolean;
   onClose: () => void;
   onSaved: (e: PriceCatalogEntry) => void;
   /** 结果不确定（断网、超时、服务器出错）：这一笔已记在本机，页面上方查回、重提或作废 */
@@ -279,9 +282,9 @@ export function PriceEntryDialog({
       <div className="grid gap-4 sm:grid-cols-2" data-testid="price-entry-form">
         {creating && (
           <>
-            <Field label="工作表" htmlFor="pe-sheet">
+            <Field label="工作表" htmlFor="pe-sheet" hint={noDish ? '零点菜品在「餐饮 → 菜品管理」点「新增菜品」，选记进哪一节，价目表里同时多一项' : undefined}>
               <Select id="pe-sheet" value={form.sheet} onChange={(e) => changeSheet(e.target.value as PriceSheet)} data-testid="price-entry-sheet">
-                {PRICE_ADDABLE_SHEETS.map((s) => (
+                {PRICE_ADDABLE_SHEETS.filter((s) => !noDish || s !== 'dish').map((s) => (
                   <option key={s} value={s}>
                     {PRICE_SHEET_NAMES[s]}
                   </option>

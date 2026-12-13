@@ -17,7 +17,7 @@ import type { Db, Tx } from '../db';
 import { guard } from '../auth/guard';
 import { writeAudit } from '../lib/audit';
 import type { Deps } from '../lib/context';
-import { badRequest, conflict, notFound } from '../lib/errors';
+import { badRequest, conflict, notFound, unprocessable } from '../lib/errors';
 import { cents, idParam, parse, positiveCents } from '../lib/validate';
 import { pricesColumn } from './pricing';
 import { currentStoreId, DEFAULT_STORE_ID } from '../lib/store-context';
@@ -91,7 +91,7 @@ export type ItemData = z.output<typeof ItemInput>;
 const ITEM_COLUMNS = (db: Db, base = false) => db`
   i.id, i.name, i.category, i.price, i.duration_minutes, i.clock_kind, i.prep_minutes, i.gender, i.strength, i.essential_oil, i.heat_therapy, i.popular,
   i.technician_required, i.room_category_ids, i.room_space_ids, i.note, i.active, i.sort_order, i.catalog_code, i.catalog_managed,
-  i.dish_deleted_at IS NOT NULL AS deleted, (extract(epoch FROM i.updated_at) * 1000000)::bigint::text AS rev,
+  i.dish_deleted_at IS NOT NULL AS deleted, (i.station_id IS NOT NULL AND NOT i.technician_required) AS dish, (extract(epoch FROM i.updated_at) * 1000000)::bigint::text AS rev,
   EXISTS (SELECT 1 FROM price_catalog_links l WHERE l.item_id = i.id AND l.store_id = ${DEFAULT_STORE_ID}) AS catalog_linked, ${pricesColumn(db, { base })} AS prices,
   CASE WHEN i.catalog_category_code IS NULL THEN NULL
        ELSE json_build_object('code', i.catalog_category_code, 'name', i.catalog_category_name, 'group', coalesce(i.catalog_group, ''), 'sort', coalesce(i.catalog_sort, 0)) END AS catalog_category`;
@@ -274,9 +274,22 @@ export function registerCatalogRoutes(app: FastifyInstance, { sql }: Deps) {
   app.put('/api/items/:id', { preHandler: guard('catalog.manage') }, async (req) => {
     const { id } = parse(idParam, req.params);
     const i = parse(ItemInput, req.body);
-    await sql.begin(async (tx) => updateItemTx(tx, id, i, { staffId: req.actor.id, ip: req.ip, reason: '在后台价目里修改' }));
+    await sql.begin(async (tx) => {
+      await assertNotDish(tx, id);
+      await updateItemTx(tx, id, i, { staffId: req.actor.id, ip: req.ip, reason: '在后台价目里修改' });
+    });
     return loadCatalog(sql, true);
   });
+
+  /**
+   * 菜品理顺第 3b 批（店主 2026-12-13 LS1、LS13，docs/DISH_UNIFY.md 第 5 节）：菜（挂了出品档口、不要技师的）只在「餐饮 → 菜品管理」改，
+   * 消费项目的保存、删除、恢复拒绝。先锁这一行（与保存同一把锁，保存里再锁一次不用等），锁住以后再看是不是菜
+   */
+  const assertNotDish = async (tx: Tx, id: number) => {
+    const [r] = await tx<{ name: string; dish: boolean }[]>`
+      SELECT name, station_id IS NOT NULL AND NOT technician_required AS dish FROM service_items WHERE id = ${id} FOR UPDATE`;
+    if (r?.dish) throw unprocessable('ITEM_IS_DISH', `「${r.name}」是菜，在「餐饮 → 菜品管理」里改：改价、改名、上下架、删除都在那里`);
+  };
 
   // 删除、恢复（店主 2026-12-11《餐饮后台管理需求汇总》第 1 条，PENDING_DECISIONS CY2、CY3）：与菜品管理的删除同一个标记
   // （迁移 196 的 dish_deleted_at：删了的一定是停用的，从哪里重新启用都自动清掉）。项目不真删，以前的单据、报表照旧；
@@ -291,6 +304,7 @@ export function registerCatalogRoutes(app: FastifyInstance, { sql }: Deps) {
         SELECT name, active, dish_deleted_at IS NOT NULL AS deleted, (extract(epoch FROM updated_at) * 1000000)::bigint::text AS rev
         FROM service_items WHERE id = ${id} FOR UPDATE`;
       if (!cur) throw notFound('项目不存在');
+      await assertNotDish(tx, id);
       if (cur.deleted === deleted) return;
       if (cur.rev !== rev) throw conflict('VERSION_CONFLICT', `「${cur.name}」刚被别人改过，刷新后看一下现在的样子再操作`);
       if (deleted) {
