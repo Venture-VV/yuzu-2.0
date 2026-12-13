@@ -1,6 +1,7 @@
 // 空间台账「导入」一个入口认三张表（店主 2026-12-13，TZ3–TZ13，docs/SPACES.md 第 14 节）：
 //   · 三张模版照门店的表（第一行填写须知、第二行表头），按表头认出是哪一张（八列房型台账也认）；
-//   · 《房间列表》：区域认得出的照认（名字对得上 / 推测 / 这个房型已有的房间在的区），认不出来的要导入的人选——已有的、新建、先不分；
+//   · 《房间列表》：每个房型放进房态页哪个页签（大类，TZ15）——已有的照现在的，新房型认这些房间现在在的、名字对得上的，认不出来的单独一个，
+//     可以选已有的、新建；「楼层与区域」不再问（表里写的、名字一样的照写，推测的不算，已有房间不动；原来的页面带区域选择的照旧认）；
 //     房间名称、英文名、描述写进空间；客房那几间建客房房间（房价用「客房 → 房型」里已有的，没有的写明）；
 //   · 《桌台列表》：七列新表，不像包房的桌台类型建成普通桌台、提醒一句；
 //   · 《娱乐设备》：一行一台建台位，新业态设成台位（要「系统设置」权限），区域同上，字母 O 与价目表对不上的提醒。
@@ -39,8 +40,6 @@ const space = async (code: string) =>
       SELECT f.code AS floor, z.name AS zone, s.display_name, s.name_en, s.note, s.business_type
       FROM spaces s JOIN floors f ON f.id = s.floor_id LEFT JOIN zones z ON z.id = s.zone_id WHERE s.code = ${code}`
   )[0];
-const zoneIdOf = async (floor: string, name: string) =>
-  Number((await ctx.sql<{ id: number }[]>`SELECT z.id FROM zones z JOIN floors f ON f.id = z.floor_id WHERE f.code = ${floor} AND z.name = ${name}`)[0]!.id);
 
 describe('模版与认表', () => {
   it('三张模版照门店的表：第一行填写须知、第二行表头；「下载模版」就是《房间列表》；没有权限的拒绝', async () => {
@@ -73,85 +72,115 @@ describe('模版与认表', () => {
   });
 });
 
-describe('房间列表：区域', () => {
+describe('房间列表：房态页的页签（大类）与区域', () => {
+  const cats = async () =>
+    Object.fromEntries(
+      (await ctx.sql<{ name: string; groupName: string; crmModule: string }[]>`SELECT name, group_name, crm_module FROM room_categories WHERE name LIKE '合成%' AND deleted_at IS NULL`).map((c) => [
+        c.name,
+        c,
+      ]),
+    );
   const rows = [
     ['Z601', '合成SPA房', '三楼', '1', '梅园', 'Plum', '安静'],
     ['Z602', '合成足浴娱乐房', '3F', '2', '', '', ''],
     ['Z603', '合成茶室', '三层', '4', '', '', ''],
     ['Z604', '合成棋牌房', '二楼', '4', '', '', ''],
     ['Z605', '合成SPA房', '合成足浴区', '1', '', '', ''],
+    ['Z607', '合成泰式房', '三楼', '2', '', '', ''],
+    ['Z608', '合成按摩房', '三楼', '2', '', '', ''],
   ];
-  const types = ['合成SPA房', '合成足浴娱乐房', '合成茶室', '合成棋牌房'];
+  const types = ['合成SPA房', '合成足浴娱乐房', '合成茶室', '合成棋牌房', '合成泰式房', '合成按摩房'];
 
-  it('认得出的照认（名字对得上、推测、表里写了区域），认不出来的要选；选已有的、新建、先不分都行；名称、英文名、描述写进空间；同一编号重提不再写', async () => {
+  it('新房型认页签（这些房间现在在的、名字对得上），认不出来的单独一个，可以选已有的、新建；「楼层与区域」不再问：表里写的、名字一样的照写，推测的不算', async () => {
     await ctx.sql`INSERT INTO zones (floor_id, name) SELECT id, n FROM floors, unnest(ARRAY['合成SPA区', '合成足浴区']) AS n WHERE code = 'L3'`;
+    // 先建一个页签「合成按摩区」：两个房型新建同一个页签名
+    const first = csvOf(ROOM_HEAD, [
+      ['Z606', '合成按摩中式', '三楼', '1', '', '', ''],
+      ['Z607', '合成按摩泰式', '三楼', '1', '', '', ''],
+    ]);
+    const made = await writeRooms(first, {
+      confirmNew: ['合成按摩中式', '合成按摩泰式'],
+      tabs: [
+        { key: '合成按摩中式', tab: '合成按摩区' },
+        { key: '合成按摩泰式', tab: '合成按摩区' },
+      ],
+    });
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
+    expect((await cats())['合成按摩中式']).toMatchObject({ groupName: '合成按摩区', crmModule: '房态中心' });
+
     const csv = csvOf(ROOM_HEAD, rows);
     const p = await preview(csv);
     expect(p.status, JSON.stringify(p.body)).toBe(200);
     if (p.body.kind !== 'rooms') throw new Error(p.body.kind);
     expect(p.body.rooms.issues).toEqual([]);
-    const g = Object.fromEntries(p.body.zones.map((x) => [x.key, x]));
-    expect(Object.keys(g).sort()).toEqual(['合成SPA房@L3', '合成棋牌房@L2', '合成茶室@L3', '合成足浴娱乐房@L3'].sort());
-    expect(g['合成SPA房@L3']).toMatchObject({ zoneName: '合成SPA区', how: 'name', rooms: ['Z601'] });
-    expect(g['合成足浴娱乐房@L3']).toMatchObject({ zoneName: '合成足浴区', how: 'guess' });
-    expect(g['合成茶室@L3']).toMatchObject({ zoneId: null, how: null, suggestName: '合成茶室区' });
-    expect(g['合成茶室@L3']!.options.map((o) => o.name).sort()).toEqual(['合成SPA区', '合成足浴区']);
-    expect(g['合成棋牌房@L2']).toMatchObject({ zoneId: null, options: [], floorName: '二层' });
+    expect(p.body.tabOptions.find((o) => o.name === '合成按摩区')).toEqual({ name: '合成按摩区', department: 'kangmei', types: ['合成按摩中式', '合成按摩泰式'] });
+    const g = Object.fromEntries(p.body.tabs.map((x) => [x.type, x]));
+    expect(Object.keys(g).sort()).toEqual([...types].sort());
+    expect(g['合成按摩房']).toMatchObject({ tab: '合成按摩区', how: 'name', isNew: true });
+    expect(g['合成泰式房']).toMatchObject({ tab: '合成按摩区', how: 'rooms', rooms: ['Z607'] });
+    expect(g['合成茶室']).toMatchObject({ tab: null, how: null });
 
-    // 带了选择、还有认不出来的没选：拒绝，什么都不写
-    const missing = await writeRooms(csv, { confirmNew: types, zones: [] });
-    expect(missing.status).toBe(422);
-    expect(JSON.stringify(missing.body)).toContain('ZONE_CHOICE_REQUIRED');
+    // 原来的页面带「楼层与区域」的选择（结果待确认的旧请求）：照旧认，没选完拒绝
+    const old = await writeRooms(csv, { confirmNew: types, zones: [] });
+    expect(old.status).toBe(422);
+    expect(JSON.stringify(old.body)).toContain('ZONE_CHOICE_REQUIRED');
     expect(await space('Z601')).toBeUndefined();
-    // 选的区域不在这一层：拒绝
-    const wrong = await writeRooms(csv, {
-      confirmNew: types,
-      zones: [
-        { key: '合成棋牌房@L2', zoneId: await zoneIdOf('L3', '合成SPA区') },
-        { key: '合成茶室@L3', later: true },
-      ],
-    });
-    expect(wrong.status).toBe(409);
 
     const key = randomUUID();
-    const zones = [
-      { key: '合成茶室@L3', newZone: '合成茶室区' },
-      { key: '合成棋牌房@L2', later: true },
+    const tabs = [
+      { key: '合成茶室', tab: '合成休闲区' },
+      { key: '合成棋牌房', tab: '合成休闲区' },
+      { key: '合成spa房', tab: '' },
     ];
-    const r = await writeRooms(csv, { confirmNew: types, zones }, key);
+    const r = await writeRooms(csv, { confirmNew: types, tabs }, key);
     expect(r.status, JSON.stringify(r.body)).toBe(201);
-    expect(r.body.import).toMatchObject({ createdTypes: 4, createdRooms: 5 });
+    expect(r.body.import).toMatchObject({ createdTypes: 6, createdRooms: 6 });
+    const c = await cats();
+    expect(c['合成SPA房']!.groupName).toBe('');
+    expect(c['合成茶室']!.groupName).toBe('合成休闲区');
+    expect(c['合成棋牌房']!.groupName).toBe('合成休闲区');
+    // 放进已有的页签：板块跟着那一页
+    expect(c['合成按摩房']).toMatchObject({ groupName: '合成按摩区', crmModule: '康美养生' });
+    expect(c['合成泰式房']).toMatchObject({ groupName: '合成按摩区', crmModule: '康美养生' });
+    // 「楼层与区域」：名字一样的（合成SPA房 ↔ 合成SPA区）、表里写的照写；推测的（合成足浴娱乐房 ⊃ 合成足浴区）不算；已有的房间不动
     expect(await space('Z601')).toMatchObject({ floor: 'L3', zone: '合成SPA区', displayName: '梅园', nameEn: 'Plum', note: '安静', businessType: 'SPA' });
-    expect(await space('Z602')).toMatchObject({ floor: 'L3', zone: '合成足浴区' });
-    expect(await space('Z603')).toMatchObject({ floor: 'L3', zone: '合成茶室区' });
+    expect(await space('Z602')).toMatchObject({ floor: 'L3', zone: null });
+    expect(await space('Z603')).toMatchObject({ floor: 'L3', zone: null });
     expect(await space('Z604')).toMatchObject({ floor: 'L2', zone: null });
     expect(await space('Z605')).toMatchObject({ floor: 'L3', zone: '合成足浴区' });
-    expect((await ctx.sql`SELECT 1 FROM audit_logs WHERE action = 'space_zone_saved' AND detail->>'summary' LIKE '%合成茶室区%'`).length).toBe(1);
+    expect(await space('Z607')).toMatchObject({ zone: null });
+    // 房态页：同一个大类合成一个页签
+    const board = await api<{ categories: { name: string; group: string }[] }>(ctx.app, ctx.owner, 'GET', '/api/room-center');
+    expect(board.status).toBe(200);
+    expect(
+      board.body.categories
+        .filter((x) => x.group === '合成按摩区')
+        .map((x) => x.name)
+        .sort(),
+    ).toEqual(['合成按摩中式', '合成按摩房', '合成按摩泰式', '合成泰式房'].sort());
     // 同一编号原样重提：不再写
-    const again = await writeRooms(csv, { confirmNew: types, zones }, key);
+    const again = await writeRooms(csv, { confirmNew: types, tabs }, key);
     expect(again.status).toBe(200);
     expect(again.body.replayed).toBe(true);
   });
 
-  it('再导一次：已有房间在的区就是认出来的；先不分的已有房间区域不动；改了名称的记「更新」；空着的选填不改', async () => {
+  it('再导一次：已有的房型照现在的页签；改页签记「大类」更新；改了名称的记「更新」；空着的选填不改；已有房间的区域不动', async () => {
     const csv = csvOf(ROOM_HEAD, [['Z601', '合成SPA房', '三楼', '1', '兰园', '', ''], ...rows.slice(1)]);
     const p = await preview(csv);
     if (p.body.kind !== 'rooms') throw new Error(p.body.kind);
-    const g = Object.fromEntries(p.body.zones.map((x) => [x.key, x]));
-    expect(g['合成茶室@L3']).toMatchObject({ zoneName: '合成茶室区', how: 'rooms' });
-    expect(g['合成棋牌房@L2']).toMatchObject({ zoneId: null });
+    const g = Object.fromEntries(p.body.tabs.map((x) => [x.type, x]));
+    expect(g['合成棋牌房']).toMatchObject({ tab: '合成休闲区', how: 'current', isNew: false });
+    expect(g['合成SPA房']).toMatchObject({ tab: '合成SPA房', how: 'current' });
     const spa = p.body.rooms.rows.find((x) => x.name === '合成SPA房')!;
     expect(spa.change).toBe('updated');
     expect(spa.rooms.find((x) => x.code === 'Z601')!.changes).toContain('名称');
-    const r = await writeRooms(csv, {
-      zones: [
-        { key: '合成棋牌房@L2', later: true },
-        { key: '合成足浴娱乐房@L3', later: true },
-      ],
-    });
+    expect(p.body.rooms.rows.find((x) => x.name === '合成棋牌房')!.change).toBe('unchanged');
+    const r = await writeRooms(csv, { tabs: [{ key: '合成棋牌房', tab: '合成按摩区' }] });
     expect(r.status, JSON.stringify(r.body)).toBe(201);
-    expect(await space('Z601')).toMatchObject({ displayName: '兰园', nameEn: 'Plum', note: '安静' });
-    expect(await space('Z602')).toMatchObject({ zone: '合成足浴区' });
+    expect((await cats())['合成棋牌房']!.groupName).toBe('合成按摩区');
+    expect((await cats())['合成茶室']!.groupName).toBe('合成休闲区');
+    expect(await space('Z601')).toMatchObject({ displayName: '兰园', nameEn: 'Plum', note: '安静', zone: '合成SPA区' });
+    expect(await space('Z602')).toMatchObject({ zone: null });
     expect(await space('Z604')).toMatchObject({ zone: null });
   });
 });
@@ -205,7 +234,7 @@ describe('桌台列表', () => {
       ['T801', '自助餐台', '三楼', '2', '', '', ''],
       ['T802', '散台', '三楼', '4', '梅园', 'Plum', '靠窗'],
     ]);
-    const r = await api<TableImportResult>(ctx.app, ctx.owner, 'POST', '/api/admin/dining/tables/import', { fileName: '桌台列表.csv', csv });
+    const r = await api<TableImportResult>(ctx.app, ctx.owner, 'POST', '/api/admin/dining/tables/import', { fileName: '桌台列表.csv', csv, clientKey: randomUUID() });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     expect(r.body).toMatchObject({ created: 2, newZones: ['三楼'] });
     const t = await ctx.sql<

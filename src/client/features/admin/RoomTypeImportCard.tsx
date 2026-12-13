@@ -11,13 +11,15 @@
 //   「覆盖房型」可以勾「跳过有问题的行」先写其余的（服务端 skipInvalid；表头缺列这类整份的问题、「以新表为准」照旧要整份没有问题）。
 // 写入带操作编号：先存本机再发，结果不明时在页面上方查回、按原内容重新提交或作废（与空间清单导入同一套）。
 // 2026-12-13 店主：一个入口认三张表（TZ3–TZ13，docs/SPACES.md 第 14 节）——「下载模版」是《房间列表导入模板》，也能下《桌台列表》《娱乐设备》；
-//   预览按表头认出是哪一张：《房间列表》与八列房型台账走下面这一套（《房间列表》多一块「区域」：认出来的照认、认不出来的由导入的人选
-//   已有的、新建、先不分，SpaceImportZones.tsx；客房那几间导入以后建客房房间），《桌台列表》《娱乐设备》见 SpaceImportOthers.tsx。
+//   预览按表头认出是哪一张：《房间列表》与八列房型台账走下面这一套（《房间列表》多一块，客房那几间导入以后建客房房间），
+//   《桌台列表》《娱乐设备》见 SpaceImportOthers.tsx。
+// 2026-12-13 店主（第二次，TZ15）：《房间列表》多的那一块原来问「楼层与区域」，店主说「这里手动分区对应的应该指的是前端这里的区域」——
+//   改成每个房型放进房态页哪个页签（大类：SPA区、按摩区、足浴区……），认出来的照认、认不出来的先单独一个页签，都可以改（SpaceImportTabs.tsx）。
 
 import { useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { CircleCheck, Download, FileSearch, FileUp } from 'lucide-react';
-import { SPACE_TEMPLATE_FILES, type HotelImportResult, type SpaceImportPreview, type SpaceImportResult, type SpaceZoneGroup } from '@shared/space-import';
+import { SPACE_TEMPLATE_FILES, type HotelImportResult, type RoomTabOption, type SpaceImportPreview, type SpaceImportResult, type SpaceTabGroup } from '@shared/space-import';
 import {
   ROOM_TYPE_MODE_HINTS,
   ROOM_TYPE_MODE_LABELS,
@@ -38,7 +40,7 @@ import { useToast } from '../../components/Toast';
 import { Badge, Button, Card, ConfirmCheck, Notice, SectionTitle, Segmented, Skeleton } from '../../components/ui';
 import { useInvalidateSpaces } from '../spaces/queries';
 import { DeviceListPreview, TableListPreview } from './SpaceImportOthers';
-import { SpaceImportZones, missingZones, zoneChoicesOf, type ZonePicks } from './SpaceImportZones';
+import { SpaceImportTabs, missingTabs, tabChoicesOf, type TabPicks } from './SpaceImportTabs';
 
 const STATE_TONE = { new: 'pine', same: 'neutral', moved: 'yuzu', inactive: 'ember' } as const;
 const CHANGE_LABEL = { new: '新建', updated: '更新', unchanged: '未变' } as const;
@@ -115,10 +117,11 @@ export function RoomTypeImportCard() {
   const history = useQuery({ queryKey: importsKey, queryFn: () => api.get<RoomTypeImportRecord[]>('/api/admin/spaces/room-types/imports') });
   const [file, setFile] = useState<LoadedTable | null>(null);
   const [preview, setPreview] = useState<RoomTypePreview | null>(null);
-  /** 《房间列表》的区域分组与提醒（八列房型台账没有） */
-  const [zones, setZones] = useState<SpaceZoneGroup[]>([]);
+  /** 《房间列表》每个房型放进哪个页签、房态页现在的页签与提醒（八列房型台账没有） */
+  const [tabs, setTabs] = useState<SpaceTabGroup[]>([]);
+  const [tabOptions, setTabOptions] = useState<RoomTabOption[]>([]);
   const [notices, setNotices] = useState<string[]>([]);
-  const [picks, setPicks] = useState<ZonePicks>({});
+  const [picks, setPicks] = useState<TabPicks>({});
   const [isList, setIsList] = useState(false);
   /** 《桌台列表》《娱乐设备》的预览 */
   const [other, setOther] = useState<Extract<SpaceImportPreview, { kind: 'tables' | 'devices' }> | null>(null);
@@ -137,7 +140,8 @@ export function RoomTypeImportCard() {
     selection.current += 1;
     setFile(null);
     setPreview(null);
-    setZones([]);
+    setTabs([]);
+    setTabOptions([]);
     setNotices([]);
     setPicks({});
     setIsList(false);
@@ -180,7 +184,8 @@ export function RoomTypeImportCard() {
           setOther(null);
           setPreview(result.rooms);
           setIsList(result.kind === 'rooms');
-          setZones(result.kind === 'rooms' ? result.zones : []);
+          setTabs(result.kind === 'rooms' ? result.tabs : []);
+          setTabOptions(result.kind === 'rooms' ? result.tabOptions : []);
           setNotices(result.kind === 'rooms' ? result.notices : []);
         }
         setPicks({});
@@ -209,14 +214,14 @@ export function RoomTypeImportCard() {
       return next;
     });
   const kept = validRows.filter((r) => !r.isNew || confirmNew.has(r.name));
-  /** 这个房型这次写不写（区域只给要写的那几组选） */
+  /** 这个房型这次写不写（页签只给要写的那几个选） */
   const written = (type: string) => kept.some((r) => r.name === type);
-  const zonesMissing = missingZones(zones, picks, written);
+  const tabsMissing = missingTabs(tabs, picks, tabOptions, written);
   const replace = preview?.replace;
   const blocked = mode === 'replace' && !!replace?.blockers.length;
   const hasIssues = !!preview && preview.issues.length > 0;
   const issuesBlock = hasIssues && (fileIssues.length > 0 || mode === 'replace' || !skipInvalid);
-  const canApply = !!preview && !issuesBlock && kept.length > 0 && pending.length === 0 && !blocked && zonesMissing.length === 0;
+  const canApply = !!preview && !issuesBlock && kept.length > 0 && pending.length === 0 && !blocked && tabsMissing.length === 0;
   /** 写入按钮为什么不能点：写在按钮旁边（原来有问题时整块写入不显示，勾了新房型找不到保存，店主 2026-12-08） */
   const whyNot = !preview
     ? ''
@@ -230,8 +235,8 @@ export function RoomTypeImportCard() {
             ? newRows.length > 0
               ? '还没勾选要创建的新房型：至少勾一个才能写入'
               : '没有能写入的行'
-            : zonesMissing.length > 0
-              ? `还有 ${zonesMissing.length} 组房间没选区域：在上面「区域」里选一个、新建一个，或选「先不分」`
+            : tabsMissing.length > 0
+              ? `新建页签的名字没填：${tabsMissing.map((g) => g.type).join('、')}`
               : pending.length > 0
                 ? '上一次导入结果待确认：先在页面上方处理'
                 : blocked
@@ -257,8 +262,8 @@ export function RoomTypeImportCard() {
           confirmNew: [...confirmNew],
           skipInvalid: mode === 'overlay' && hasIssues && skipInvalid,
           replaceCount: mode === 'replace' ? { types: preview.replace.types, rooms: preview.replace.rooms } : null,
-          // 《房间列表》每组房间放哪个区域（八列房型台账没有这一项，不带）
-          ...(isList ? { zones: zoneChoicesOf(zones, picks, written) } : {}),
+          // 《房间列表》每个房型放进房态页哪个页签（八列房型台账没有这一项，不带）
+          ...(isList ? { tabs: tabChoicesOf(tabs, picks, tabOptions, written) } : {}),
           clientKey,
           // 提交时的门店：切了店再重提的服务端拒绝（STORE_MISMATCH），不写进另一家店
           storeId: session.store.id,
@@ -308,7 +313,7 @@ export function RoomTypeImportCard() {
           </a>
         </div>
         <p className="text-[12.5px] text-ink-3">
-          认三张表，选了文件按表头认出是哪一张：《房间列表》（「下载模版」就是这张）一行一间，房间类型就是房型，消费分区写楼层（如「三楼」）或已有的区域； 还有
+          认三张表，选了文件按表头认出是哪一张：《房间列表》（「下载模版」就是这张）一行一间，房间类型就是房型（预览里选每个房型放进房态页哪个页签），消费分区写楼层（如「三楼」）或已有的区域； 还有
           <a className="mx-1 text-pine underline" href="/api/admin/spaces/import/template?kind=tables" download={SPACE_TEMPLATE_FILES.tables} data-testid="space-template-tables">
             《桌台列表》
           </a>
@@ -466,7 +471,7 @@ export function RoomTypeImportCard() {
                 </div>
               )}
 
-              <SpaceImportZones groups={zones} picks={picks} onChange={setPicks} written={written} disabled={busy !== null} />
+              <SpaceImportTabs groups={tabs} options={tabOptions} picks={picks} onChange={setPicks} written={written} disabled={busy !== null} />
 
               {mode === 'overlay' ? (
                 <p className="text-[13px]" data-testid="room-type-overlay-summary">

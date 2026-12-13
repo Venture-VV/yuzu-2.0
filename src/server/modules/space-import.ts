@@ -2,9 +2,10 @@
 //   · 预览 POST /api/admin/spaces/import/preview：按表头认出是《房间列表》《桌台列表》《娱乐设备》还是八列的房型台账，各回各的预览（只读）；
 //   · 《房间列表》与八列房型台账写入同一条路（POST /api/admin/spaces/room-types/imports，room-types.ts 的 applyRoomTypeImport：
 //     操作编号 → 台账咨询锁 → 房型咨询锁 → 要改的空间 id 升序 FOR UPDATE）。《房间列表》一行一间，按「房间类型」合成房型行
-//     （几人间照可容纳人数），房型上的收费参考等五样不改（keepFields）；楼层照消费分区，区域照认出来的或导入的人选的
-//     （space-import-zones.ts），房间名称、英文名、房间描述写进空间（空着的已有房间不改）。客房那几间提交以后另起一个事务建客房房间
-//     （room-hotel-sync.ts，TZ5）；
+//     （几人间照可容纳人数），房型上的收费参考等五样不改（keepFields）；每个房型放进房态页哪个页签（大类）照认出来的或导入的人选的
+//     （space-import-tabs.ts，TZ15）；楼层照消费分区，「楼层与区域」不再问（表里写的、这个房型在那一层已有房间的、名字一样的，都没有的
+//     已有房间不动、新房间不分区，space-import-zones.ts）；房间名称、英文名、房间描述写进空间（空着的已有房间不改）。客房那几间提交以后
+//     另起一个事务建客房房间（room-hotel-sync.ts，TZ5）；
 //   · 《桌台列表》写入走餐饮桌台的批量导入（tables-import.ts），《娱乐设备》走 space-device-import.ts；
 //   · 模版下载 GET /api/admin/spaces/import/template?kind=rooms|tables|devices（照店主给的三张表原样），原来的
 //     GET /api/admin/spaces/room-types/template 也给《房间列表》（「下载模版」就是这张）。
@@ -26,7 +27,8 @@ import {
   type SpaceImportKind,
   type SpaceImportPreview,
   type SpaceImportResult,
-  type SpaceZoneGroup,
+  type RoomTabOption,
+  type SpaceTabGroup,
 } from '@shared/space-import';
 import { MAX_BUSINESS_TYPE, ROOM_BUSINESS_TYPE, SPACE_BUSINESS_TYPES, TECHNICIAN_BUSINESS_TYPES } from '@shared/spaces';
 import type { Db } from '../db';
@@ -41,6 +43,8 @@ import { parse } from '../lib/validate';
 import { applyRoomTypeImport, plan as planLedger, planRows, previewOfPlan, type Plan, type State } from './room-types';
 import { syncHotelRoomsFromImport } from './room-hotel-sync';
 import { loadRoomRules } from './rooms';
+import { loadRoomCenterRules } from './room-center-fees';
+import { applyTabChoices, tabGroupsOf, tabOptionsOf, type TabChoices } from './space-import-tabs';
 import { createChosenZones, loadFloorsZones, newZoneKey, nextZoneOf, resolveArea, zoneGroupsOf, zoneTargetsOf, type FloorRow, type ZoneChoices } from './space-import-zones';
 import { previewDevices, registerDeviceImportRoutes } from './space-device-import';
 import { planTableImport } from './tables-import';
@@ -83,13 +87,14 @@ function businessTypeOfList(row: RoomTypeRow, state: State): string {
   return hit ?? [...(row.name.replace(/(包房|房间|房|间)$/, '') || row.name)].slice(0, MAX_BUSINESS_TYPE).join('');
 }
 
-type RoomListPlan = Plan & { zoneGroups: SpaceZoneGroup[]; notices: string[] };
+type RoomListPlan = Plan & { tabGroups: SpaceTabGroup[]; tabOptions: RoomTabOption[]; notices: string[] };
 
 /**
  * 《房间列表》→ 导入计划（预览、导入共用；导入时在锁里算）。choices 为 undefined 是预览。
- * 楼层与区域、名称、英文名、描述要改的记进每间的 changes（导入时一起锁住），写在 finish 里
+ * 页签（大类）、板块要改的记进房型的 changes；楼层与区域、名称、英文名、描述要改的记进每间的 changes（导入时一起锁住），写在 finish 里。
+ * choices.zones 只有 TZ15 以前的页面带（结果待确认的旧请求原样重提）：带了照旧按选的写、没选完拒绝；不带的「楼层与区域」不问，推测的不算
  */
-export async function planRoomList(db: Db, sheet: Sheet, choices: ZoneChoices | undefined): Promise<RoomListPlan> {
+export async function planRoomList(db: Db, sheet: Sheet, choices: { zones?: ZoneChoices; tabs?: TabChoices } | undefined): Promise<RoomListPlan> {
   const parsed = parseRoomList(sheet.header, sheet.rows);
   const { floors, zones } = await loadFloorsZones(db);
   const issues = [...parsed.issues];
@@ -166,7 +171,9 @@ export async function planRoomList(db: Db, sheet: Sheet, choices: ZoneChoices | 
   }
   const zoneGroups = zoneGroupsOf(groupsIn, zones);
   const floorIdOf = (code: string) => floors.find((f) => f.code === code)!.id;
-  const targets = zoneTargetsOf(zoneGroups, choices, zones, floorIdOf);
+  // 页面不再问区域（TZ15）：推测的（足浴娱乐房 ⊃ 足浴区）没人核对，不算，那几组照「先不分」——已有房间区域不动，新房间不分区
+  const asked = choices?.zones;
+  const targets = zoneTargetsOf(asked === undefined ? zoneGroups.map((g) => (g.how === 'guess' ? { ...g, zoneId: null, zoneName: null, how: null } : g)) : zoneGroups, asked, zones, floorIdOf);
   const groupOf = new Map(zoneGroups.flatMap((g) => g.rooms.map((c) => [c, g.key] as const)));
   const targetOf = (l: Line) => (l.zoneId !== null ? ({ kind: 'zone', zoneId: l.zoneId } as const) : targets.get(groupOf.get(l.code)!)!);
 
@@ -244,14 +251,20 @@ export async function planRoomList(db: Db, sheet: Sheet, choices: ZoneChoices | 
   const hotelOf: Plan['hotelOf'] = (rows) =>
     new Map(rows.flatMap((row) => row.rooms.filter((x) => (state.roomOf(x.code)?.businessType ?? row.businessType) === ROOM_BUSINESS_TYPE).map((x) => [x.code, row.name] as const)));
 
-  return { ...p, issues: [...issues, ...p.issues], droppedLines: dropped, keepFields: true, finish, hotelOf, zoneGroups, notices };
+  // 每个房型放进房态页哪个页签（大类）、板块跟着哪一页（TZ15）
+  const rules = await loadRoomCenterRules(db);
+  const tabOptions = tabOptionsOf(state, rules);
+  const tabGroups = tabGroupsOf(p, tabOptions);
+  const tabWrite = applyTabChoices(p, tabGroups, tabOptions, choices?.tabs, rules);
+
+  return { ...p, issues: [...issues, ...p.issues], droppedLines: dropped, keepFields: true, finish, hotelOf, ...tabWrite, tabGroups, tabOptions, notices };
 }
 
 /** 写入时的计划：八列房型台账照原来的算，《房间列表》照上面；桌台、设备不走这条路 */
-async function planAny(db: Db, f: { csv?: string; xlsxBase64?: string }, zones: ZoneChoices | undefined): Promise<Plan> {
+async function planAny(db: Db, f: { csv?: string; xlsxBase64?: string }, choices: { zones?: ZoneChoices; tabs?: TabChoices } | undefined): Promise<Plan> {
   const { sheet, kind } = readSpaceSheet(f);
   if (kind === 'ledger') return planLedger(db, f);
-  if (kind === 'rooms') return planRoomList(db, sheet, zones);
+  if (kind === 'rooms') return planRoomList(db, sheet, choices);
   throw unprocessable('IMPORT_KIND', `这是《${kind === 'tables' ? '桌台列表' : '娱乐设备'}》，不是房间：请重新选择文件、预览以后再导入`);
 }
 
@@ -262,7 +275,7 @@ export async function previewSpaceImport(deps: Deps, raw: unknown, actor: Actor)
   if (kind === 'tables') return { kind, tables: await planTableImport(deps.sql, f) };
   if (kind === 'devices') return { kind, devices: await previewDevices(deps.sql, sheet, f.fileName, actor) };
   const p = await planRoomList(deps.sql, sheet, undefined);
-  return { kind, rooms: await previewOfPlan(deps, p, f.fileName), zones: p.zoneGroups, notices: p.notices };
+  return { kind, rooms: await previewOfPlan(deps, p, f.fileName), tabs: p.tabGroups, tabOptions: p.tabOptions, notices: p.notices };
 }
 
 /** 房型台账、《房间列表》导入；《房间列表》里有客房的，提交以后建客房房间（没建成不影响已经写好的房间，写明原因） */

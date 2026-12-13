@@ -1,24 +1,30 @@
 // skill 体检（scripts/check-skills.mjs，docs/SKILLS.md）：硬条件认得出坏的、放得过好的；软指标报得出过期与重叠。不要数据库。
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error 脚本是 .mjs，没有类型声明
 import * as skillsCheck from '../scripts/check-skills.mjs';
 
 type Report = { dir: string; kind: string; autoInvoke: boolean; lines: number; warnings: string[] }[];
-type History = (path: string) => { since: number | null; isNew?: boolean; changedAfter: (file: string, since: number) => number };
-const { escapeRegExp, parseFrontmatter, repoPaths, npmScripts, skillNames, skillDirs, vendoredSkillDirs, similarity, skillProblems, skillReport, machineScore, SKILL_LINES_SOFT_MAX } = skillsCheck as {
-  escapeRegExp: (text: string) => string;
-  parseFrontmatter: (text: string) => { fields: Record<string, string>; bodyStart: number } | null;
-  repoPaths: (text: string) => string[];
-  npmScripts: (text: string) => string[];
-  skillNames: (text: string) => string[];
-  skillDirs: (files: string[]) => string[];
-  vendoredSkillDirs: (files: string[]) => string[];
-  similarity: (a: string, b: string) => number;
-  skillProblems: (files: string[], read: (p: string) => string | null, pkgScripts: string[]) => string[];
-  skillReport: (files: string[], read: (p: string) => string | null, opts?: { history?: History | null }) => Report;
-  machineScore: (hardCount: number, warningCount: number) => number;
-  SKILL_LINES_SOFT_MAX: number;
-};
+type History = (path: string) => { since: number | string | null; isNew?: boolean; changedAfter: (file: string, since: number | string) => number };
+const { escapeRegExp, parseFrontmatter, repoPaths, npmScripts, skillNames, skillDirs, vendoredSkillDirs, similarity, skillProblems, skillReport, machineScore, gitHistory, SKILL_LINES_SOFT_MAX } =
+  skillsCheck as {
+    gitHistory: (opts: { cwd: string; mainRef?: string }) => History;
+    escapeRegExp: (text: string) => string;
+    parseFrontmatter: (text: string) => { fields: Record<string, string>; bodyStart: number } | null;
+    repoPaths: (text: string) => string[];
+    npmScripts: (text: string) => string[];
+    skillNames: (text: string) => string[];
+    skillDirs: (files: string[]) => string[];
+    vendoredSkillDirs: (files: string[]) => string[];
+    similarity: (a: string, b: string) => number;
+    skillProblems: (files: string[], read: (p: string) => string | null, pkgScripts: string[]) => string[];
+    skillReport: (files: string[], read: (p: string) => string | null, opts?: { history?: History | null }) => Report;
+    machineScore: (hardCount: number, warningCount: number) => number;
+    SKILL_LINES_SOFT_MAX: number;
+  };
 
 const DEMO_DESC = '柚子 yuzu 演示用的项目 skill：往独立演示库里写演示数据、核对固定预期之前用，照着它选命令与数据集。不用于门店试用库与正式库，也不用于写功能。';
 const PROJECT = ['---', 'name: yuzu-demo', `description: ${DEMO_DESC}`, '---', '', '# 演示', '', '规则在 `docs/DEMO.md`，跑 `npm run check:docs`；交 PR 用 `yuzu-demo`。'].join('\n');
@@ -195,5 +201,67 @@ describe('skill 体检 · 软指标', () => {
 
   it('第三方副本的 SOURCE.md 没记完整提交号：报 ！', () => {
     expect(of(reportOf({ '.claude/skills/upstream/SOURCE.md': '# 来源\n\n- 提交：abc123\n' }), 'upstream').warnings[0]).toContain('完整提交号');
+  });
+});
+
+describe('gitHistory：「引用的文件又改过」按合并到 main 的先后算', () => {
+  it('同一个 PR 里先改 skill、后改引用文件不算；之后另一次合并改了才算；没合进的分支当一个 PR', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'skills-history-'));
+    const g = (...args: string[]) => execFileSync('git', args, { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+    const put = (file: string, text: string) => {
+      mkdirSync(join(dir, file, '..'), { recursive: true });
+      writeFileSync(join(dir, file), text);
+    };
+    const commit = (msg: string) => {
+      g('add', '-A');
+      g('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', msg);
+    };
+    const merge = (branch: string) => g('-c', 'user.name=t', '-c', 'user.email=t@t', 'merge', '-q', '--no-ff', '-m', `merge ${branch}`, branch);
+    const SKILL = '.claude/skills/yuzu-demo/SKILL.md';
+    const DOC = 'docs/DEMO.md';
+    try {
+      g('init', '-q', '-b', 'main');
+      put(SKILL, 'v1');
+      put(DOC, 'v1');
+      commit('init');
+      // PR 1：先改 skill，再改它引用的文档（两个提交），合并
+      g('checkout', '-q', '-b', 'pr1');
+      put(SKILL, 'v2');
+      commit('skill');
+      put(DOC, 'v2');
+      commit('doc');
+      g('checkout', '-q', 'main');
+      merge('pr1');
+      let h = gitHistory({ cwd: dir, mainRef: 'main' })(SKILL);
+      expect(h.isNew).toBe(false);
+      expect(h.changedAfter(DOC, h.since as string)).toBe(0);
+      // PR 2：只改文档，合并 → 1 次
+      g('checkout', '-q', '-b', 'pr2');
+      put(DOC, 'v3');
+      commit('doc again');
+      put(DOC, 'v4');
+      commit('doc once more');
+      g('checkout', '-q', 'main');
+      merge('pr2');
+      h = gitHistory({ cwd: dir, mainRef: 'main' })(SKILL);
+      expect(h.changedAfter(DOC, h.since as string)).toBe(1);
+      // 没合进的分支：改文档的两个提交算 1 次；分支里改了 skill 就当这次正在改它，不报
+      g('checkout', '-q', '-b', 'pr3');
+      put(DOC, 'v5');
+      commit('pending doc');
+      put(DOC, 'v6');
+      commit('pending doc 2');
+      h = gitHistory({ cwd: dir, mainRef: 'main' })(SKILL);
+      expect(h.changedAfter(DOC, h.since as string)).toBe(2);
+      put(SKILL, 'v3');
+      commit('pending skill');
+      h = gitHistory({ cwd: dir, mainRef: 'main' })(SKILL);
+      expect(h.isNew).toBe(true);
+      // 没有 mainRef（CI 的合并提交）：退回只看 HEAD 的第一父链
+      h = gitHistory({ cwd: dir, mainRef: 'no-such-ref' })(SKILL);
+      expect(h.isNew).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

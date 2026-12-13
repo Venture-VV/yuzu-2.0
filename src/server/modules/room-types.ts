@@ -50,6 +50,7 @@ import { loadRoomFacts, statusOfFacts } from './room-center-core';
 import { lockCategories } from './table-types';
 import { lockLedger } from './spaces';
 import { ZoneChoiceInput, type ZoneChoices } from './space-import-zones';
+import { TabChoiceInput, type TabChoices } from './space-import-tabs';
 import { loadUsageRules } from './usages';
 
 const XLSX_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
@@ -82,8 +83,11 @@ const ApplyInput = z
     clientKey: z.uuid('缺少有效的操作编号，请刷新页面后重试'),
     /** 页面提交时的门店（#332 room-type-import-wrong-store-on-retry）：切了店再重提的拒绝，不写进另一家店；升级前的页面不带 */
     storeId: z.number().int().positive().optional(),
-    /** 《房间列表》每组房间放哪个区域（店主 2026-12-13，TZ13）：已有的、新建、先不分；八列的房型台账不带 */
+    /** 《房间列表》每组房间放哪个区域（店主 2026-12-13，TZ13）：已有的、新建、先不分；八列的房型台账不带。
+     *  同日（TZ15）起页面不再问「楼层与区域」、不带这一项（照旧收，结果待确认的旧请求原样重提照样认） */
     zones: z.array(ZoneChoiceInput).max(300).optional(),
+    /** 《房间列表》每个房型放进房态页哪个页签（大类，店主 2026-12-13，TZ15）：没带的照认出来的，认不出来的单独一个页签 */
+    tabs: z.array(TabChoiceInput).max(300).optional(),
   })
   .refine(oneFile, { message: '请选择一个 Excel 或 CSV 文件', path: ['xlsxBase64'] })
   .refine((f) => f.mode !== 'replace' || !f.skipInvalid, { message: '「以新表为准」要整份文件没有问题，不能跳过有问题的行', path: ['skipInvalid'] })
@@ -178,11 +182,14 @@ export interface Plan {
   finish?: (tx: Db, actor: Actor, rows: Plan['rows'], ip?: string) => Promise<void>;
   /** 《房间列表》：写了的行里客房那几间（房号 → 房间类型），导入提交以后建客房房间（TZ5） */
   hotelOf?: (rows: Plan['rows']) => Map<string, string>;
+  /** 《房间列表》：每个房型放进房态页哪个页签（大类）、板块跟着哪一页（TZ15，space-import-tabs.ts），写房型时照它 */
+  groupOf?: (row: RoomTypeRow) => string;
+  fieldsOf?: (row: RoomTypeRow) => { area?: string; crmModule?: string };
 }
-/** 算导入计划的：八列房型台账（plan）或《房间列表》（space-import.ts）；zones 是页面上选的区域（预览时为 undefined） */
-export type RoomTypePlanner = (db: Db, f: { csv?: string; xlsxBase64?: string }, zones: ZoneChoices | undefined) => Promise<Plan>;
+/** 算导入计划的：八列房型台账（plan）或《房间列表》（space-import.ts）；choices 是页面上选的区域、页签（预览时为 undefined） */
+export type RoomTypePlanner = (db: Db, f: { csv?: string; xlsxBase64?: string }, choices: { zones?: ZoneChoices; tabs?: TabChoices } | undefined) => Promise<Plan>;
 
-/** 《房间列表》来的行（店主 2026-12-13，space-import.ts）与房型台账文件的不同处；groupOf、fieldsOf 原来给价目表「房间价格」用（2026-12-13 起价目表不建房间，TZ2），现在没人传 */
+/** 《房间列表》来的行（店主 2026-12-13，space-import.ts）与房型台账文件的不同处；groupOf、fieldsOf 原来给价目表「房间价格」用（2026-12-13 起价目表不建房间，TZ2），这里现在没人传（《房间列表》的大类、板块在计划算好以后定，挂在 Plan 上） */
 export interface PlanOpts {
   /** 新房间放哪一层（楼层编码）；推不出为 null。默认按房号推（SL2） */
   floorOf?: (row: RoomTypeRow, code: string, state: State) => string | null;
@@ -402,7 +409,7 @@ export async function applyRoomTypeImport(
     await assertNotFenced(tx, f.clientKey, 'space_import', erpOpAbandoned);
     await lockLedger(tx);
     await lockCategories(tx);
-    const p = await planner(tx, f, f.zones);
+    const p = await planner(tx, f, { zones: f.zones, tabs: f.tabs });
     // 跳过有问题的行（只限覆盖）：问题落在某一行的跳过那一行；不在任何一行上的（表头、空文件、行数超限）照旧整份拦。
     // 《房间列表》一行一间：有问题的那几行解析时已经没算进来（droppedLines），跳过的就是这几行
     const dropped = p.droppedLines ?? new Set<number>();
@@ -448,7 +455,7 @@ export async function applyRoomTypeImport(
       if (beds.length) throw conflict('SPACE_CODE_TAKEN', `房号 ${beds.map((b) => `${b.bedNo}（床位 ${b.code} 的床位号）`).join('、')} 已被占用，请换一个`);
     }
 
-    const { counts } = await writeRoomTypeRows(tx, p, rows, actor, { note: `房型台账导入「${f.fileName}」`, keepFields: p.keepFields });
+    const { counts } = await writeRoomTypeRows(tx, p, rows, actor, { note: `房型台账导入「${f.fileName}」`, keepFields: p.keepFields, groupOf: p.groupOf, fieldsOf: p.fieldsOf });
     await p.finish?.(tx, actor, rows, ip);
     // 以新表为准：文件里没有的删掉（店主 2026-12-12，迁移 987：停用并记删除，台账、停用列表都不再列）
     for (const c of removeTypes)
@@ -530,7 +537,8 @@ export async function writeRoomTypeRows(
       sort = Math.min(9999, sort + 10);
       const [c] = await tx<{ id: number }[]>`
         INSERT INTO room_categories (name, source, business_types, sort_order, fee_ref, fee_note, area, crm_module, other_note, group_name, created_by, created_at, updated_by, updated_at)
-        VALUES (${row.name}, ${roomKindOf(row.businessType, usageTypes)}, ${[]}::text[], ${sort}, ${fields.feeRef}, ${fields.feeNote}, ${fields.area}, ${fields.crmModule},
+        VALUES (${row.name}, ${roomKindOf(row.businessType, usageTypes)}, ${[]}::text[], ${sort}, ${fields.feeRef}, ${fields.feeNote},
+                ${opts.fieldsOf?.(row).area ?? fields.area}, ${opts.fieldsOf?.(row).crmModule ?? fields.crmModule},
                 ${fields.otherNote}, ${opts.groupOf?.(row) ?? ''}, ${actor.id}, now(), ${actor.id}, now())
         RETURNING id`;
       catId = Number(c!.id);
