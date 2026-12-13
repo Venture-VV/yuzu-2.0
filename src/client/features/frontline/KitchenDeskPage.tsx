@@ -85,22 +85,7 @@ import {
   type UndoStep,
   type Gone,
 } from './kitchenDeskModel';
-import {
-  ActButtons,
-  shownActs,
-  CellDetail,
-  CfgLogCard,
-  DishDetail,
-  GoneCard,
-  HintCard,
-  PassRuleCard,
-  RecentCard,
-  RowDetail,
-  StationDetail,
-  StuckCard,
-  type Act,
-  type Recent,
-} from './kitchenDeskSide';
+import { ActButtons, shownActs, CellDetail, CfgLogCard, DishDetail, GoneCard, HintCard, PassRuleCard, RecentCard, RowDetail, StationDetail, StuckCard, type Act, type Recent } from './kitchenDeskSide';
 import { AllDayStrip, CfgTable, PassGrid, StationTable, SummaryTable } from './kitchenDeskViews';
 import { createDigitHold } from './roomDeskModel';
 import { KitchenPrintBanner } from '../dining/KitchenPrintBanner';
