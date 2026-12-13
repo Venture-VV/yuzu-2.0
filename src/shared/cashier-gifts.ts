@@ -3,9 +3,10 @@
 // 水吧赠饮（取代 8.2.19 的首杯免费）：选了门票（不是免票）的客人，水吧勾了「参与水吧赠送」的收费饮品，入场后第一杯就免；
 //   从上一杯免费的那一单下单起满 N 小时（默认 2）以后点的才能再免一杯，不累计；一次点几杯免最贵的那一杯（一行几杯只免一杯的钱）。
 // 按摩礼遇：结账时每张手牌按摩（价目表「按摩及助浴」）的金额，挂了会员的每满 ¥1600、没挂的每满 ¥1800 得一张，
-//   减「对应时长的裸票」：12 小时档减 12 小时裸票价、24 小时档减 24 小时裸票价，减到这张票的档位价为止（含餐票只减裸票那部分）；
+//   减「对应时长的裸票」：12 小时档减 12 小时裸票价、24 小时档减 24 小时裸票价（跟后台选的那张门票此刻的价走），减到这张票的档位价为止（含餐票只减裸票那部分）；
 //   先减本牌的几张（价高的先），剩下的给同一张结账单里的同行（价高的先），抵不完的作废。
 
+import type { TicketType } from './checkout';
 import { formatYuan } from './money';
 
 /** 水吧赠饮：这一单（一次挂账）里能免的饮品行（已筛过水吧、参与赠送） */
@@ -30,22 +31,76 @@ export function waterGiftLine<T extends WaterGiftLine>(lines: readonly T[], last
 
 // ───────────────────────── 按摩礼遇 ─────────────────────────
 
-/** 后台「前台规则」里的按摩礼遇（AY15）：金额都是分 */
+/**
+ * 后台「前台规则」里的按摩礼遇（AY15）：门槛是分。
+ * 裸票跟门票价走（店主 2026-12-13）：12 小时、24 小时裸票各对到一张门票（按门票的编码，「全品类价目表 → 门店价格」那一行），
+ * 减多少 = 那张票此刻的价，门票改价自动跟着变；没选的（null）自动取在用的不含餐票里最便宜的那张
+ */
 export interface MassageGiftRules {
   enabled: boolean;
   /** 挂了会员的每满多少得一张（默认 ¥1600） */
   memberEvery: number;
   /** 没挂会员的每满多少得一张（默认 ¥1800） */
   guestEvery: number;
-  /** 12 小时档、24 小时档的裸票价（默认 ¥499 / ¥599）：每张票最多减这么多 */
+  /** 12 小时裸票是哪张门票（门票编码）；null = 自动。8.4.155 存的是固定价，升级后没有这一项，当 null */
+  bare12hCode?: string | null;
+  /** 24 小时裸票是哪张门票（门票编码）；null = 自动 */
+  bare24hCode?: string | null;
+}
+
+export const DEFAULT_MASSAGE_GIFT_RULES: MassageGiftRules = { enabled: true, memberEvery: 160_000, guestEvery: 180_000, bare12hCode: null, bare24hCode: null };
+/** 门槛最多 ¥100,000 */
+export const MAX_MASSAGE_GIFT_EVERY = 10_000_000;
+
+/** 算礼遇时用的裸票价（分）：结账那一刻按选的门票取 */
+export interface MassageGiftPrices {
   bare12h: number;
   bare24h: number;
 }
 
-export const DEFAULT_MASSAGE_GIFT_RULES: MassageGiftRules = { enabled: true, memberEvery: 160_000, guestEvery: 180_000, bare12h: 49_900, bare24h: 59_900 };
-/** 门槛最多 ¥100,000、裸票价最多 ¥10,000 */
-export const MAX_MASSAGE_GIFT_EVERY = 10_000_000;
-export const MAX_MASSAGE_GIFT_BARE = 1_000_000;
+/** 能当裸票的门票要的几项（门票列表 /api/frontdesk/ticket-types 的一行） */
+export type MassageGiftBareTicket = Pick<TicketType, 'id' | 'name' | 'hours' | 'price12h' | 'price24h' | 'meals12h' | 'meals24h' | 'windowStart' | 'active' | 'itemCode'>;
+
+/**
+ * 能当 12 / 24 小时裸票的门票（列表顺序）：在用、不含餐、不是夜间时段票、不是 6 小时票、不是免票；
+ * 12 小时裸票取 12 小时票与升级前的两档票（看 12 小时档），24 小时裸票取 24 小时票与两档票（看 24 小时档）
+ */
+export function massageGiftBareOptions<T extends MassageGiftBareTicket>(tickets: readonly T[], hours: 12 | 24): T[] {
+  return tickets.filter((t) => {
+    if (!t.active || t.windowStart !== null || t.hours === 6) return false;
+    if (hours === 12) return (t.hours ?? 12) === 12 && t.meals12h === 0 && t.price12h > 0;
+    return (t.hours ?? 24) === 24 && t.meals24h === 0 && t.price24h > 0;
+  });
+}
+
+/** 这一档的裸票此刻是哪张票：price 是减多少；auto = 没选、自动取的；stale = 选了编码却对不上能用的票（停用了、改成含餐了），按自动取的减 */
+export interface MassageGiftBareOf {
+  ticket: { id: number; name: string; itemCode: string | null } | null;
+  price: number;
+  auto: boolean;
+  stale: boolean;
+}
+
+/** 按后台选的编码对到门票，取这一档的裸票（没有能用的门票时 ticket 为 null、price 为 0：礼遇减不了票） */
+export function massageGiftBareOf(rules: Pick<MassageGiftRules, 'bare12hCode' | 'bare24hCode'>, tickets: readonly MassageGiftBareTicket[], hours: 12 | 24): MassageGiftBareOf {
+  const options = massageGiftBareOptions(tickets, hours);
+  const priceOf = (t: MassageGiftBareTicket) => (hours === 12 ? t.price12h : t.price24h);
+  const code = (hours === 12 ? rules.bare12hCode : rules.bare24hCode) ?? null;
+  const chosen = code ? options.find((t) => t.itemCode === code) : undefined;
+  const pick = chosen ?? options.reduce<MassageGiftBareTicket | undefined>((best, t) => (!best || priceOf(t) < priceOf(best) ? t : best), undefined);
+  return {
+    ticket: pick ? { id: pick.id, name: pick.name, itemCode: pick.itemCode ?? null } : null,
+    price: pick ? priceOf(pick) : 0,
+    auto: !chosen,
+    stale: code !== null && !chosen,
+  };
+}
+
+/** 结账时的两档裸票价 */
+export const massageGiftPrices = (rules: Pick<MassageGiftRules, 'bare12hCode' | 'bare24hCode'>, tickets: readonly MassageGiftBareTicket[]): MassageGiftPrices => ({
+  bare12h: massageGiftBareOf(rules, tickets, 12).price,
+  bare24h: massageGiftBareOf(rules, tickets, 24).price,
+});
 
 /** 价目表「按摩及助浴」的 9 个板块（AY5）：收银项目的分类是这几个之一、或对接的是这张表的，就算按摩 */
 export const MASSAGE_GIFT_CATEGORIES = ['康疗', 'SPA', '中医', '面护', '头疗房', '大堂按摩', '加项', '助浴', '护理', '康美'] as const;
@@ -101,14 +156,13 @@ export interface MassageGiftPlan {
 }
 
 /** 这张票最多减多少：这段时长的裸票价，不超过档位价（AY1、AY2、AY10） */
-export const massageGiftCap = (rules: Pick<MassageGiftRules, 'bare12h' | 'bare24h'>, t: Pick<MassageGiftTicket, 'base' | 'segments'>) =>
-  Math.max(0, Math.min(t.base, t.segments === 2 ? rules.bare24h : rules.bare12h));
+export const massageGiftCap = (rules: MassageGiftPrices, t: Pick<MassageGiftTicket, 'base' | 'segments'>) => Math.max(0, Math.min(t.base, t.segments === 2 ? rules.bare24h : rules.bare12h));
 
 /**
  * 按摩礼遇怎么减（AY3、AY8、AY9）：每张手牌按自己的按摩金额得几张；先减本牌的票（减得多的先），剩下的合在一起减同行的票（减得多的先，
  * 一样多的按手牌顺序、第几张）。没开、门槛不对的不减
  */
-export function massageGiftPlan(rules: MassageGiftRules, visits: readonly MassageGiftVisit[]): MassageGiftPlan {
+export function massageGiftPlan(rules: Pick<MassageGiftRules, 'enabled' | 'memberEvery' | 'guestEvery'> & MassageGiftPrices, visits: readonly MassageGiftVisit[]): MassageGiftPlan {
   const empty: MassageGiftPlan = { visits: [], total: 0, earned: 0, used: 0 };
   if (!rules.enabled || rules.memberEvery <= 0 || rules.guestEvery <= 0) return empty;
   const out = new Map<number, MassageGiftOfVisit>();

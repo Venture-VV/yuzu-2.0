@@ -13,7 +13,7 @@ import { MAX_TAG_DEPOSIT } from '@shared/tag-deposit';
 import { MAX_SERVICE_FEE_BP } from '@shared/table-charges';
 import { ROUND_OFF_MODES } from '@shared/frontdesk-billing';
 import { PRICE_TIERS } from '@shared/catalog';
-import { MAX_MASSAGE_GIFT_BARE, MAX_MASSAGE_GIFT_EVERY } from '@shared/cashier-gifts';
+import { MAX_MASSAGE_GIFT_EVERY, massageGiftBareOptions, type MassageGiftRules } from '@shared/cashier-gifts';
 import { checkoutDaySummary } from '../settlement';
 import type { Deps } from '../../lib/context';
 import { badRequest, forbidden, notFound } from '../../lib/errors';
@@ -94,12 +94,14 @@ const giftEvery = (who: string) =>
     .int(`${who}每满多少要是整数（分）`)
     .min(100, `${who}每满多少至少 ¥1`)
     .max(MAX_MASSAGE_GIFT_EVERY, `${who}每满多少最多 ¥${MAX_MASSAGE_GIFT_EVERY / 100}`);
-const giftBare = (hours: string) =>
+/** 裸票对到哪张门票（门票编码）；空、不带的为自动（店主 2026-12-13：裸票价跟门票价走） */
+const giftBareCode = (hours: string) =>
   z
-    .number(`${hours}裸票价要是整数（分）`)
-    .int(`${hours}裸票价要是整数（分）`)
-    .min(0, `${hours}裸票价不能为负`)
-    .max(MAX_MASSAGE_GIFT_BARE, `${hours}裸票价最多 ¥${MAX_MASSAGE_GIFT_BARE / 100}`);
+    .string(`${hours}裸票请选一张门票`)
+    .trim()
+    .max(32, `${hours}裸票的门票编码太长`)
+    .nullish()
+    .transform((v) => v || null);
 
 const RulesInput = z.object({
   selfVoidMinutes: z.number().int().min(0, '分钟数不能为负').max(120, '最多 120 分钟'),
@@ -170,15 +172,29 @@ const RulesInput = z.object({
     .min(0, '服务费比例不能为负')
     .max(MAX_SERVICE_FEE_BP, `服务费最多 ${MAX_SERVICE_FEE_BP / 100}%`),
   roundOff: z.enum(ROUND_OFF_MODES, '请选抹零的档'),
-  // 按摩礼遇（店主 2026-12-12 至 12-13，AY15，docs/CASHIER_GIFTS.md）：开关、会员 / 非会员每满多少得一张、12 / 24 小时裸票价（分）
+  // 按摩礼遇（店主 2026-12-12 至 12-13，AY15，docs/CASHIER_GIFTS.md）：开关、会员 / 非会员每满多少得一张（分）、12 / 24 小时裸票对到哪张门票（编码）
   massageGift: z.object({
     enabled: z.boolean('请选开或关'),
     memberEvery: giftEvery('会员'),
     guestEvery: giftEvery('非会员'),
-    bare12h: giftBare('12 小时'),
-    bare24h: giftBare('24 小时'),
+    bare12hCode: giftBareCode('12 小时'),
+    bare24hCode: giftBareCode('24 小时'),
   }),
 });
+
+/** 按摩礼遇选的裸票（保存时核对）：编码要对到一张能当这一档裸票的门票；之后那张票停用了，结账按自动取的减（massageGiftBareOf 的 stale） */
+async function assertGiftBareTickets(tx: Tx, g: Pick<MassageGiftRules, 'bare12hCode' | 'bare24hCode'>) {
+  if (!g.bare12hCode && !g.bare24hCode) return;
+  const tickets = await listTicketTypes(tx);
+  for (const [hours, code] of [
+    [12, g.bare12hCode],
+    [24, g.bare24hCode],
+  ] as const) {
+    if (code && !massageGiftBareOptions(tickets, hours).some((t) => t.itemCode === code)) {
+      throw badRequest(`${hours} 小时裸票选的门票（编码 ${code}）不是在用的、不含餐的 ${hours} 小时票，请重新选择`);
+    }
+  }
+}
 
 /** 买角的代号对到的项目要在售、有这一档价格（保存时核对；之后项目停用了，收银台敲到时照挂账的规矩拒绝） */
 async function assertBuyCodeItems(tx: Tx, codes: readonly BuyCode[]) {
@@ -589,6 +605,7 @@ export function registerFrontdeskRoutes(app: FastifyInstance, deps: Deps) {
       async (before, tx) => {
         const after = parse(RulesInput, { ...before, ...patch });
         if (patch.buyCodes) await assertBuyCodeItems(tx, after.buyCodes);
+        if (patch.massageGift) await assertGiftBareTickets(tx, after.massageGift);
         return after;
       },
       ctxOf(req),

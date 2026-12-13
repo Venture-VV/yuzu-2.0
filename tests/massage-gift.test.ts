@@ -8,9 +8,10 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { CheckoutPreview } from '../src/shared/checkout';
+import type { CheckoutPreview, TicketType } from '../src/shared/checkout';
 import type { CountCardType } from '../src/shared/count-cards';
 import { frontdeskChecks } from '../src/server/modules/frontdesk/checks';
+import { backfillStoreLinkedCodes } from '../src/server/modules/price-catalog/store-linked';
 import { api, createMember, setup, type TestContext } from './helpers';
 
 let ctx: TestContext;
@@ -202,7 +203,7 @@ describe('按摩礼遇', () => {
     const v = await enter({ ticket: '不含餐', lines: [['全身按摩', 1]] });
     expect((await preview([v.id])).lineDiscountAmount).toBe(0);
     const rules = (await api(ctx.app, ctx.owner, 'GET', '/api/frontdesk/rules')).body;
-    expect(rules.massageGift).toEqual({ enabled: true, memberEvery: 160_000, guestEvery: 180_000, bare12h: 49_900, bare24h: 59_900 });
+    expect(rules.massageGift).toEqual({ enabled: true, memberEvery: 160_000, guestEvery: 180_000, bare12hCode: null, bare24hCode: null });
     expect((await api(ctx.app, ctx.clerk, 'PUT', '/api/frontdesk/rules', { massageGift: { ...rules.massageGift, guestEvery: 80_000 } })).status).toBe(403);
     expect((await api(ctx.app, ctx.owner, 'PUT', '/api/frontdesk/rules', { massageGift: { ...rules.massageGift, guestEvery: 0 } })).status).toBe(400);
     try {
@@ -214,6 +215,51 @@ describe('按摩礼遇', () => {
       expect(closed.lineDiscountAmount).toBe(0);
     } finally {
       await api(ctx.app, ctx.owner, 'PUT', '/api/frontdesk/rules', { massageGift: rules.massageGift });
+    }
+  });
+
+  it('裸票跟门票价走（店主 2026-12-13）：没选的自动取最便宜的不含餐票；按编码选了的跟那张票改价；选含餐票、12 小时票当 24 小时的保存不了', async () => {
+    // 升级前就有的票种在应用启动时补编码；测试库不走启动这一步，照样补一遍
+    await backfillStoreLinkedCodes(ctx.sql);
+    const rules = (await api(ctx.app, ctx.owner, 'GET', '/api/frontdesk/rules')).body.massageGift;
+    const types = async () => (await api<TicketType[]>(ctx.app, ctx.clerk, 'GET', '/api/frontdesk/ticket-types')).body;
+    const codeOf = async (name: string) => (await types()).find((t) => t.name === name)!.itemCode!;
+    const save = (g: Record<string, unknown>) => api(ctx.app, ctx.owner, 'PUT', '/api/frontdesk/rules', { massageGift: { ...rules, ...g } });
+    const m = await createMember(ctx, '裸票会员');
+    // 含餐门票 ¥699 比裸票贵：减多少就是裸票价
+    const v = await enter({ ticket: '含餐门票', memberId: m.id, lines: [['全身按摩', 2]] });
+    const cut = async () => (await preview([v.id])).visits[0]!.ticket!.gift?.amount ?? 0;
+    expect(await cut()).toBe(49_900);
+    const made = await api(ctx.app, ctx.owner, 'POST', '/api/frontdesk/ticket-types', {
+      note: '',
+      active: true,
+      isDefault: false,
+      sortOrder: 95,
+      autoPick: false,
+      name: '12 不含餐促销票',
+      hours: 12,
+      price: 45_900,
+      meals: 0,
+    });
+    expect(made.status, JSON.stringify(made.body)).toBeLessThan(300);
+    try {
+      // 没选：自动取在用的不含餐票里最便宜的
+      expect(await cut()).toBe(45_900);
+      const bare = await codeOf('不含餐');
+      expect(bare).toMatch(/^MD/);
+      expect((await save({ bare12hCode: bare })).status).toBe(200);
+      expect(await cut()).toBe(49_900);
+      // 门票改价，礼遇跟着变
+      await ctx.sql`UPDATE ticket_types SET price_12h = 52900 WHERE name = '不含餐'`;
+      expect(await cut()).toBe(52_900);
+      // 含餐票不能当裸票；12 小时票不能当 24 小时裸票
+      expect((await save({ bare12hCode: await codeOf('含餐门票') })).status).toBe(400);
+      expect((await save({ bare24hCode: await codeOf('12 不含餐促销票') })).status).toBe(400);
+      expect((await api(ctx.app, ctx.owner, 'GET', '/api/frontdesk/rules')).body.massageGift.bare12hCode).toBe(bare);
+    } finally {
+      await ctx.sql`UPDATE ticket_types SET price_12h = 49900 WHERE name = '不含餐'`;
+      await ctx.sql`UPDATE ticket_types SET active = false WHERE name = '12 不含餐促销票'`;
+      await api(ctx.app, ctx.owner, 'PUT', '/api/frontdesk/rules', { massageGift: rules });
     }
   });
 });

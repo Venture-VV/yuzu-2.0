@@ -115,7 +115,7 @@ beforeAll(async () => {
   // 现版本结账时按价目表「房间价格」补收房费（店主 2026-12-11，默认开；登记单的开房时间、房费记录 470 以后才有）：写入期间把这个开关关上，迁移前删掉
   await sql`INSERT INTO settings (key, value) VALUES ('room_center_rules', '{"roomPrice": {"enabled": false, "graceMinutes": 10}}'::jsonb)`;
   // 现版本结账时按价目表「按摩及助浴」算按摩礼遇（店主 2026-12-13，默认开；手牌明细认价目表的那一列 240 才有）：写入期间在前台规则里把这个开关关上，迁移前去掉
-  await sql`UPDATE settings SET value = value || '{"massageGift": {"enabled": false, "memberEvery": 160000, "guestEvery": 180000, "bare12h": 49900, "bare24h": 59900}}'::jsonb WHERE key = 'frontdesk_rules'`;
+  await sql`UPDATE settings SET value = value || '{"massageGift": {"enabled": false, "memberEvery": 160000, "guestEvery": 180000, "bare12hCode": null, "bare24hCode": null}}'::jsonb WHERE key = 'frontdesk_rules'`;
   // 现版本按门店找手牌、来访、班次与结账单（154 才有）：写入期间临时加列（都是本店），迁移前删掉
   for (const t of ['hand_tags', 'visits', 'shifts', 'checkouts']) await sql.unsafe(`ALTER TABLE ${t} ADD COLUMN store_id bigint NOT NULL DEFAULT 1`);
   // 现版本发牌时在来访上记风控放行的授权人、时间、原因（187 才有这三列），发完读回这次顺带标成到店的预约（预约表 053 才有）：
