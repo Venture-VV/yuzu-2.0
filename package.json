@@ -46,6 +46,7 @@
     "@fastify/cookie": "^11.1.3",
     "@fastify/static": "^10.1.7",
     "@fontsource/playfair-display": "5.3.0",
+    "@free-fonts/zhuque-fangsong": "1.0.0",
     "@mlightcad/libredwg-web": "0.8.1",
     "@napi-rs/canvas": "1.0.11",
     "fastify": "^5.12.7",
@@ -54,7 +55,6 @@
     "pdfjs-dist": "6.5.438",
     "postgres": "^3.4.9",
     "uqr": "0.1.3",
-    "@free-fonts/zhuque-fangsong": "1.0.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
@@ -82,6 +82,7 @@
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-router": "^8.5.3",
+    "saxes": "6.0.0",
     "tailwindcss": "^4.3.3",
     "tsx": "^4.23.15",
     "typescript": "^6.0.3",
