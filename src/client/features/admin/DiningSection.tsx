@@ -34,6 +34,7 @@ import { DISH_OUTLET_PERMISSIONS, DISH_PERMISSIONS } from '@shared/dishes';
 import type { Permission } from '@shared/permissions';
 import { cn, formatDateTime } from '../../lib/utils';
 import { Dialog } from '../../components/Overlay';
+import { ErpPendingPanel } from '../../components/ErpPendingPanel';
 import { useToast } from '../../components/Toast';
 import { Badge, Button, Card, Field, Input, MoneyInput, Notice, PendingBadge, SectionTitle, Segmented, Select, Skeleton } from '../../components/ui';
 import { AdminPage } from './AdminShell';
@@ -734,6 +735,7 @@ function TablesCard() {
   const [editing, setEditing] = useState<DiningTable | 'new' | null>(null);
   /** 2026-12-11：批量导入（下载模板 → 选文件 → 预览 → 导入） */
   const [importing, setImporting] = useState(false);
+  const qc = useQueryClient();
   if (!tables.data) return <Skeleton className="h-40" />;
   const editable = can('catalog.manage');
   const list = tables.data.tables;
@@ -756,8 +758,10 @@ function TablesCard() {
         桌台
       </SectionTitle>
       <p className="mt-1 text-[12.5px] text-ink-3">
-        不洗浴的客人（只来吃饭）在桌台上开台、点单，单独结账；洗浴客人的菜照常挂在手牌上。可按区域分组（大厅、包间……）。正在用餐的桌不能停用；桌台不删除，历史结账单照常显示桌号。
+        不洗浴的客人（只来吃饭）在桌台上开台、点单，单独结账；洗浴客人的菜照常挂在手牌上。可按区域分组（大厅、包间……）。正在用餐的桌不能停用；这里不删桌台（空间台账导入《桌台列表》选「以新表为准」会删掉表里没有的），历史结账单照常显示桌号。
       </p>
+      {/* 批量导入没收到结果（2026-12-13 起带操作编号，与空间台账的导入同一类）：在这里查回、按原内容重提或作废 */}
+      {editable && <ErpPendingPanel types={['space_import']} className="mt-3 space-y-2" onFound={() => void qc.invalidateQueries({ queryKey: tablesAdminKey })} />}
       {list.length === 0 ? (
         <p className="mt-4 rounded-lg border border-dashed border-line-strong px-4 py-8 text-center text-[13px] text-ink-3">
           还没有桌台。{editable ? '点「新建桌台」，例如「A1」「包间 1」；桌多的点「批量导入」，下载模板填好再导进来。' : ''}

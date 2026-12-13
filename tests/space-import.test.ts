@@ -234,7 +234,7 @@ describe('桌台列表', () => {
       ['T801', '自助餐台', '三楼', '2', '', '', ''],
       ['T802', '散台', '三楼', '4', '梅园', 'Plum', '靠窗'],
     ]);
-    const r = await api<TableImportResult>(ctx.app, ctx.owner, 'POST', '/api/admin/dining/tables/import', { fileName: '桌台列表.csv', csv });
+    const r = await api<TableImportResult>(ctx.app, ctx.owner, 'POST', '/api/admin/dining/tables/import', { fileName: '桌台列表.csv', csv, clientKey: randomUUID() });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     expect(r.body).toMatchObject({ created: 2, newZones: ['三楼'] });
     const t = await ctx.sql<

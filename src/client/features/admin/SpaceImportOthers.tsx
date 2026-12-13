@@ -8,7 +8,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { CircleCheck } from 'lucide-react';
 import type { DeviceImportResult, DevicePreview } from '@shared/space-import';
 import { TABLE_IMPORT_MODE_HINTS, TABLE_IMPORT_MODE_LABELS, TABLE_IMPORT_MODES, type TableImportMode, type TableImportPreview, type TableImportResult } from '@shared/tables-import';
-import { api, ApiError, errorMessage, UncertainError } from '../../lib/api';
+import { ApiError, errorMessage, UncertainError } from '../../lib/api';
 import { ErpPendingStoreError, sendErpOp, useErpPending } from '../../lib/erpPending';
 import type { LoadedTable } from '../../lib/import-file';
 import { useSession } from '../../lib/session';
@@ -50,8 +50,10 @@ const fileBody = (file: LoadedTable) => ({ fileName: file.fileName, csv: file.cs
 
 /** 《桌台列表》→ 餐饮桌台（店主 2026-12-13，TZ14：已有的照表改；「以新表为准」删掉表里没有的） */
 export function TableListPreview({ file, preview, onDone }: { file: LoadedTable; preview: TableImportPreview; onDone: () => void }) {
+  const session = useSession();
   const toast = useToast();
   const qc = useQueryClient();
+  const pending = useErpPending(['space_import']);
   const [mode, setMode] = useState<TableImportMode>('overlay');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -68,29 +70,46 @@ export function TableListPreview({ file, preview, onDone }: { file: LoadedTable;
         ? `有客人在用的桌不能删：${blockers.map((r) => r.name).join('、')}，结账或转台以后再导入`
         : writes === 0
           ? '表里的桌都已经有了、一样，没有要写的'
-          : '';
+          : pending.length > 0
+            ? '上一次导入结果待确认：先在页面上方处理'
+            : '';
   const apply = async () => {
+    // 带操作编号（2026-12-13）：提交前记在本机、读回核对，记不下就不发；没收到结果的在页面上方查回、原样重提或作废
+    const clientKey = uuid();
     setBusy(true);
     setError(null);
     try {
-      const r = await api.post<TableImportResult>(
-        '/api/admin/dining/tables/import',
-        { ...fileBody(file), mode, replaceCount: mode === 'replace' ? { tables: preview.current, removes: preview.removes.length } : null },
-        { timeoutMs: 60_000 },
-      );
+      const r = await sendErpOp<TableImportResult>({
+        key: clientKey,
+        type: 'space_import',
+        url: '/api/admin/dining/tables/import',
+        body: {
+          ...fileBody(file),
+          mode,
+          replaceCount: mode === 'replace' ? { tables: preview.current, removes: preview.removes.length } : null,
+          clientKey,
+          storeId: session.store.id,
+        },
+        summary: `桌台列表 · ${TABLE_IMPORT_MODE_LABELS[mode]} · ${file.fileName} · 新建 ${preview.createCount}、照表改 ${preview.updateCount}${mode === 'replace' ? `、删 ${preview.removes.length}` : ''}`,
+        staffName: session.staff.displayName,
+        timeoutMs: 60_000,
+      });
       void qc.invalidateQueries({ queryKey: ['dining'] });
       void qc.invalidateQueries({ queryKey: ['admin', 'dining'] });
       toast({
         tone: 'success',
-        title: `桌台：新建 ${r.created}、照表改 ${r.updated}${r.mode === 'replace' ? `、删掉 ${r.removed.length}` : ''}`,
+        title: r.replayed ? '这次导入之前已经写过了' : `桌台：新建 ${r.created}、照表改 ${r.updated}${r.mode === 'replace' ? `、删掉 ${r.removed.length}` : ''}`,
         body: [r.unchanged ? `${r.unchanged} 张已有、没变` : '', r.newZones.length ? `新加分区：${r.newZones.join('、')}` : ''].filter(Boolean).join('；') || undefined,
       });
       setConfirmOpen(false);
       onDone();
     } catch (e) {
       setConfirmOpen(false);
-      // 没收到结果：同一份表再导一次，建过、改过的都是「已有，不变」，删过的不在了，重新预览一次就知道写没写上
-      setError(e instanceof UncertainError ? '没收到结果：请重新预览，已经写好的桌会显示「已有，不变」，没写的照常导入' : errorMessage(e));
+      if (e instanceof UncertainError) {
+        toast({ tone: 'info', title: '导入结果待确认', body: '已记在本机：请在页面上方查回、按原内容重新提交或作废，不要改了文件再导入。' });
+        onDone();
+      } else if (e instanceof ErpPendingStoreError) setError(e.message);
+      else setError(e instanceof ApiError ? e.message : errorMessage(e));
     } finally {
       setBusy(false);
     }

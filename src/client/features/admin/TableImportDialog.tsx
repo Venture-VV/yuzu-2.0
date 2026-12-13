@@ -17,6 +17,9 @@ import {
   type TableImportResult,
 } from '@shared/tables-import';
 import { api, errorMessage, UncertainError } from '../../lib/api';
+import { ErpPendingStoreError, sendErpOp, useErpPending } from '../../lib/erpPending';
+import { useSession } from '../../lib/session';
+import { uuid } from '../../lib/utils';
 import { loadTableFile, type LoadedTable } from '../../lib/import-file';
 import { useResetOnOpen } from '../../lib/useResetOnOpen';
 import { Dialog } from '../../components/Overlay';
@@ -31,6 +34,9 @@ const ACTION_TONE = { create: 'pine', update: 'yuzu', unchanged: 'neutral' } as 
 export function TableImportDialog({ open, roomTypes, queryKey, onClose }: { open: boolean; roomTypes: TablesAdmin['roomTypes']; queryKey: readonly unknown[]; onClose: () => void }) {
   const qc = useQueryClient();
   const toast = useToast();
+  const session = useSession();
+  /** 上一次导入（这里或空间台账）结果待确认：先在桌台卡片上方处理（ErpPendingPanel），再导新的 */
+  const pending = useErpPending(['space_import']);
   const [file, setFile] = useState<LoadedTable | null>(null);
   const [preview, setPreview] = useState<TableImportPreview | null>(null);
   const [busy, setBusy] = useState<'read' | 'preview' | 'apply' | null>(null);
@@ -83,25 +89,44 @@ export function TableImportDialog({ open, roomTypes, queryKey, onClose }: { open
   };
 
   const nothing = !!preview && preview.createCount + preview.updateCount === 0;
-  const blocked = !preview ? '先预览' : preview.issues.length > 0 ? '有问题的行要先改好' : nothing ? '表里的桌都已经有了、一样' : null;
+  const blocked = !preview
+    ? '先预览'
+    : preview.issues.length > 0
+      ? '有问题的行要先改好'
+      : nothing
+        ? '表里的桌都已经有了、一样'
+        : pending.length > 0
+          ? '上一次导入结果待确认：先在桌台上方查回、按原内容重新提交或作废'
+          : null;
 
   const apply = async () => {
     if (!file || !preview || blocked) return;
     setBusy('apply');
     setError(null);
     setUncertain(false);
+    // 带操作编号（2026-12-13）：提交前记在本机、读回核对，记不下就不发；没收到结果的在桌台上方查回、原样重提或作废
+    const clientKey = uuid();
     try {
-      const r = await api.post<TableImportResult>('/api/admin/dining/tables/import', body(), { timeoutMs: 60_000 });
+      const r = await sendErpOp<TableImportResult>({
+        key: clientKey,
+        type: 'space_import',
+        url: '/api/admin/dining/tables/import',
+        body: { ...body(), clientKey, storeId: session.store.id },
+        summary: `桌台批量导入 · ${file.fileName} · 新建 ${preview.createCount}、照表改 ${preview.updateCount}`,
+        staffName: session.staff.displayName,
+        timeoutMs: 60_000,
+      });
       qc.setQueryData(queryKey, r.admin);
       void qc.invalidateQueries({ queryKey: ['dining'] });
       toast({
         tone: 'success',
-        title: `桌台：新建 ${r.created} 张${r.updated ? `、照表改 ${r.updated} 张` : ''}`,
+        title: r.replayed ? '这次导入之前已经写过了' : `桌台：新建 ${r.created} 张${r.updated ? `、照表改 ${r.updated} 张` : ''}`,
         body: [r.unchanged ? `${r.unchanged} 张已有、没变` : '', r.newZones.length ? `新加分区：${r.newZones.join('、')}` : ''].filter(Boolean).join('；') || undefined,
       });
       onClose();
     } catch (e) {
       if (e instanceof UncertainError) setUncertain(true);
+      else if (e instanceof ErpPendingStoreError) setError(e.message);
       else setError(errorMessage(e));
       // 拒绝（预览以后有人改过）或没收到结果：都要重新预览再导
       setPreview(null);
@@ -187,8 +212,8 @@ export function TableImportDialog({ open, roomTypes, queryKey, onClose }: { open
         </div>
 
         {uncertain && (
-          <Notice tone="warning" title="没收到导入结果，这次可能已经导入了" data-testid="table-import-uncertain">
-            关掉窗口看桌台列表里有没有这些桌；没有或不全的，把同一份文件原样再预览、导入一次——已经建好的会显示「已有，不变」，不会重复建。
+          <Notice tone="warning" title="导入结果待确认：已记在本机" data-testid="table-import-uncertain">
+            关掉窗口，在桌台上方点「查回」看写没写上；没写上的「按原内容重新提交」（同一个编号只写一次），或确认作废以后再重新导入。不要改了文件再导。
           </Notice>
         )}
         {error && <Notice tone="error" title={error} data-testid="table-import-error" />}

@@ -7,7 +7,9 @@
 // （与开台、转台、结账锁桌台同一个「桌台 → 开台」），锁住以后核对要删的没有客人在用 → 一句插入新桌台 → 改、删。房型只读、不加锁（同「新建桌台」）。
 // 保存桌台、分区增改也先拿「分区」咨询锁，导入的计划在锁里算，不会被改；开台不拿分区锁，但开台先锁桌台一行，所以在锁住桌台以后再核对在不在用。
 // 同一家店同时导两份、或导入时别人新建了同名的桌，桌号的唯一索引兜底，报「已有桌台」请重新预览。
-// 没有另记操作编号：同一份表再导一次，建过的、改过的都是「已有，不变」，删过的不在了，不会重复写。
+// 操作编号（2026-12-13，审查 P1：会改、会删以后，没收到结果再导一次可能盖掉别人这期间的修改）：业务类型沿用 space_import
+// （与房间、娱乐设备的导入同一套「结果待确认」，权限「管理价目」也在它的查回、作废名单里），最先拿编号的锁（lockOpKey，在分区锁之前，
+// 与房型台账导入一样）：同一编号、同一内容原样重提只回第一次的结果、不再写；作废过的编号拒绝（OP_ABANDONED）。编号指向这次的审计记录。
 
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
@@ -24,6 +26,7 @@ import {
   TABLE_IMPORT_TEMPLATE_FILE,
   type TableImportColumn,
   type TableImportIssue,
+  type TableImportMode,
   type TableImportPreview,
   type TableImportRemove,
   type TableImportResult,
@@ -35,12 +38,15 @@ import { writeAudit } from '../lib/audit';
 import { ctxOf, type Deps, type OpContext } from '../lib/context';
 import { attachment } from '../lib/csv';
 import { conflict, unprocessable } from '../lib/errors';
+import { assertNotFenced, lockOpKey } from '../lib/fences';
+import { hashRequest } from '../lib/idempotency';
 import { readSheet } from '../lib/sheet-read';
 import { currentStoreId } from '../lib/store-context';
 import { setTxTimeouts } from '../lib/tx';
 import { parse } from '../lib/validate';
 import { listTemplate } from '../lib/list-template';
 import { ensureZone, lockZones } from './dining-zones';
+import { erpOpAbandoned } from './erp-ops';
 import { tablesAdmin } from './tables';
 
 const XLSX_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
@@ -65,6 +71,9 @@ const ApplyInput = z
       .object({ tables: z.number().int().min(0), removes: z.number().int().min(0) })
       .nullable()
       .default(null),
+    clientKey: z.uuid('缺少有效的操作编号，请刷新页面后重试'),
+    /** 提交时的门店：切了店再重提的拒绝（STORE_MISMATCH），不写进另一家店 */
+    storeId: z.number().int().positive().optional(),
   })
   .refine((f) => (f.csv === undefined) !== (f.xlsxBase64 === undefined), '请选择一个 Excel 或 CSV 文件')
   .refine((f) => f.mode !== 'replace' || f.replaceCount !== null, { message: '「以新表为准」要先二次确认', path: ['replaceCount'] });
@@ -229,11 +238,45 @@ export async function previewTableImport(deps: Deps, raw: unknown): Promise<Tabl
   return planTableImport(deps.sql, parse(FileInput, raw));
 }
 
+/** 审计记录里存的这次导入（原样重提时从这里回第一次的结果） */
+interface ImportDetail {
+  mode?: TableImportMode;
+  names?: string[];
+  updated?: unknown[];
+  removed?: string[];
+  unchanged?: number;
+  newZones?: string[];
+}
+
 export async function applyTableImport(deps: Deps, raw: unknown, ctx: OpContext): Promise<TableImportResult> {
   const f = parse(ApplyInput, raw);
-  const out = await deps.sql.begin(async (tx) => {
+  if (f.storeId !== undefined && f.storeId !== currentStoreId()) {
+    throw conflict('STORE_MISMATCH', '这次导入是在另一家门店提交的：请切回原来的门店再查回或重提');
+  }
+  const requestHash = hashRequest({ ...f, clientKey: undefined });
+  const out = await deps.sql.begin(async (tx): Promise<Omit<TableImportResult, 'admin'>> => {
     await setTxTimeouts(tx);
-    // 分区锁先拿（与新建桌台、分区增改同一把），在锁里重新算一遍：预览以后别人改过的照这一刻的算
+    // 操作编号最先（与房型台账导入一样）：同一编号原样重提回第一次的结果；作废过的拒绝
+    await lockOpKey(tx, f.clientKey);
+    const [seen] = await tx<{ opType: string; requestHash: string; refId: number }[]>`
+      SELECT op_type, request_hash, ref_id FROM idempotency_keys WHERE key = ${f.clientKey}`;
+    if (seen) {
+      if (seen.opType !== 'space_import' || seen.requestHash !== requestHash) throw conflict('IDEMPOTENCY_CONFLICT', '该操作编号已用于另一次导入，请刷新页面后重新选择文件');
+      const [a] = await tx<{ detail: ImportDetail }[]>`SELECT detail FROM audit_logs WHERE id = ${seen.refId}`;
+      const d = a?.detail ?? {};
+      return {
+        import: { id: Number(seen.refId) },
+        replayed: true,
+        mode: d.mode ?? f.mode,
+        created: d.names?.length ?? 0,
+        updated: d.updated?.length ?? 0,
+        unchanged: d.unchanged ?? 0,
+        removed: d.removed ?? [],
+        newZones: d.newZones ?? [],
+      };
+    }
+    await assertNotFenced(tx, f.clientKey, 'space_import', erpOpAbandoned);
+    // 分区锁（与新建桌台、分区增改同一把），在锁里重新算一遍：预览以后别人改过的照这一刻的算
     await lockZones(tx);
     const plan = await planTableImport(tx, f);
     if (plan.issues.length) {
@@ -301,33 +344,43 @@ export async function applyTableImport(deps: Deps, raw: unknown, ctx: OpContext)
     // 以新表为准：表里没有的删掉（停用并记删除，后台不列，历史单据照旧）
     if (removeIds.length) await tx`UPDATE dining_tables SET active = false, deleted_at = now(), deleted_by = ${ctx.actor.id}, updated_at = now() WHERE id IN ${tx(removeIds)}`;
 
+    // 审计每次都记（什么都没变的也记一条），操作编号指向它
     const touched = firstId ?? (updates.length ? idOf(updates[0]!.name) : (removeIds[0] ?? null));
-    if (touched !== null) {
-      const list = (xs: string[]) => `${xs.slice(0, 20).join('、')}${xs.length > 20 ? '……' : ''}`;
-      const parts = [
-        creates.length ? `新建 ${creates.length} 张（${list(creates.map((r) => r.name))}）` : '',
-        updates.length ? `照表改 ${updates.length} 张（${list(updates.map((r) => r.name))}）` : '',
-        removes.length ? `删掉 ${removes.length} 张（${list(removes.map((r) => r.name))}）` : '',
-      ].filter(Boolean);
-      await writeAudit(tx, {
-        staffId: ctx.actor.id,
-        action: 'dining_tables_imported',
-        targetType: 'dining_table',
-        targetId: touched,
-        detail: {
-          summary: `批量导入桌台（${f.mode === 'replace' ? '以新表为准' : '覆盖'}，${f.fileName}）：${parts.join('；')}`,
-          fileName: f.fileName,
-          mode: f.mode,
-          names: creates.map((r) => r.name),
-          updated: updates.map((r) => ({ name: r.name, changes: r.changes })),
-          removed: removes.map((r) => r.name),
-          unchanged: plan.unchangedCount,
-          newZones: plan.newZones,
-        },
-        ip: ctx.ip,
-      });
-    }
-    return { mode: f.mode, created: creates.length, updated: updates.length, unchanged: plan.unchangedCount, removed: removes.map((r) => r.name), newZones: plan.newZones };
+    const list = (xs: string[]) => `${xs.slice(0, 20).join('、')}${xs.length > 20 ? '……' : ''}`;
+    const parts = [
+      creates.length ? `新建 ${creates.length} 张（${list(creates.map((r) => r.name))}）` : '',
+      updates.length ? `照表改 ${updates.length} 张（${list(updates.map((r) => r.name))}）` : '',
+      removes.length ? `删掉 ${removes.length} 张（${list(removes.map((r) => r.name))}）` : '',
+    ].filter(Boolean);
+    const auditId = await writeAudit(tx, {
+      staffId: ctx.actor.id,
+      action: 'dining_tables_imported',
+      targetType: 'dining_table',
+      targetId: touched ?? undefined,
+      detail: {
+        summary: `批量导入桌台（${f.mode === 'replace' ? '以新表为准' : '覆盖'}，${f.fileName}）：${parts.join('；') || '表里的桌都已经有了、一样，没有改'}`,
+        fileName: f.fileName,
+        mode: f.mode,
+        clientKey: f.clientKey,
+        names: creates.map((r) => r.name),
+        updated: updates.map((r) => ({ name: r.name, changes: r.changes })),
+        removed: removes.map((r) => r.name),
+        unchanged: plan.unchangedCount,
+        newZones: plan.newZones,
+      },
+      ip: ctx.ip,
+    });
+    await tx`INSERT INTO idempotency_keys (key, op_type, request_hash, ref_id, staff_id) VALUES (${f.clientKey}, 'space_import', ${requestHash}, ${auditId}, ${ctx.actor.id})`;
+    return {
+      import: { id: auditId },
+      replayed: false,
+      mode: f.mode,
+      created: creates.length,
+      updated: updates.length,
+      unchanged: plan.unchangedCount,
+      removed: removes.map((r) => r.name),
+      newZones: plan.newZones,
+    };
   });
   return { ...out, admin: await tablesAdmin(deps.sql) };
 }

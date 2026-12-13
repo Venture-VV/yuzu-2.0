@@ -111,6 +111,10 @@ export interface TableImportPreview {
 }
 
 export interface TableImportResult {
+  /** 这一次导入的记录（审计那一条）：操作编号指向它，页面上方「查回」认它（REF_OBJECT space_import → import） */
+  import: { id: number };
+  /** 同一个操作编号之前已经写过（原样重提）：下面是第一次写的结果，这一次什么都没写 */
+  replayed: boolean;
   mode: TableImportMode;
   created: number;
   updated: number;

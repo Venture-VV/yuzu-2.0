@@ -4,6 +4,7 @@
 //   · 桌台类型写房型名就是挂这个房型的包房，写「散台」或空着不是包房；消费分区不在列表里的导入时加进去；人数空着按 4；
 //   · 已有、三样都一样的算「已有，不变」：同一份文件再导一次不重复建；已有、不一样的照表改，停用的启用（店主 2026-12-13，TZ14）；
 //   · 「以新表为准」：表里没有的桌删掉（后台不列，同号再导入、新建时恢复），有客人在用的整份拒绝，确认时的张数对不上拒绝；
+//   · 带操作编号（业务类型 space_import）：原样重提只回第一次的结果（这期间别人改了也不盖掉），内容不同、作废过、别家店的拒绝，查回认得出；
 //   · Excel 与 CSV 都认；表头少列、空表、门店改过的表头写法；只有「管理价目」能导。
 // 全部是合成数据。
 
@@ -28,7 +29,7 @@ const preview = async (file: { csv?: string; xlsxBase64?: string }, cookie = ctx
   return r.body;
 };
 const apply = (file: { csv?: string; xlsxBase64?: string }, cookie = ctx.owner, extra: Record<string, unknown> = {}) =>
-  api<TableImportResult>(ctx.app, cookie, 'POST', '/api/admin/dining/tables/import', { fileName: '桌台.xlsx', ...file, ...extra });
+  api<TableImportResult>(ctx.app, cookie, 'POST', '/api/admin/dining/tables/import', { fileName: '桌台.xlsx', ...file, clientKey: randomUUID(), ...extra });
 const tables = async () => (await api<TablesAdmin>(ctx.app, ctx.owner, 'GET', '/api/admin/dining/tables')).body.tables;
 const zones = async () => (await api<DiningZonesAdmin>(ctx.app, ctx.owner, 'GET', '/api/admin/dining/zones')).body.zones;
 
@@ -296,5 +297,48 @@ describe('照表改、以新表为准（店主 2026-12-13，TZ14）', () => {
     expect(JSON.stringify(clash.body)).toContain('删掉过');
     const b2 = before.find((t) => t.name === 'B2')!;
     expect((await api(ctx.app, ctx.owner, 'PUT', `/api/admin/dining/tables/${b2.id}`, { name: 'B2', area: '散桌', seats: 4 })).status).toBe(404);
+  });
+});
+
+describe('操作编号（2026-12-13 审查：会改、会删以后，没收到结果再导不能盖掉别人这期间的修改）', () => {
+  it('原样重提只回第一次的结果、不再写；内容不同、作废过、别家店的拒绝；查回认得出；不带编号拒绝', async () => {
+    const made = await api(ctx.app, ctx.owner, 'POST', '/api/admin/dining/tables', { name: 'G1', area: '散桌', seats: 4 });
+    expect(made.status, JSON.stringify(made.body)).toBe(200);
+    const g1 = made.body.tables.find((t: { name: string }) => t.name === 'G1');
+    const file = { xlsxBase64: xlsxOf([['G1', '', '散桌', 8]]) };
+    const key = randomUUID();
+    const first = await apply(file, ctx.owner, { clientKey: key });
+    expect(first.status, JSON.stringify(first.body)).toBe(200);
+    expect(first.body).toMatchObject({ replayed: false, updated: 1 });
+    expect(first.body.import.id).toBeGreaterThan(0);
+
+    // 别人随后把 G1 改成 5 座；没收到结果的那次原样重提：只回第一次的结果，不再照表改
+    expect((await api(ctx.app, ctx.owner, 'PUT', `/api/admin/dining/tables/${g1.id}`, { name: 'G1', area: '散桌', seats: 5 })).status).toBe(200);
+    const again = await apply(file, ctx.owner, { clientKey: key });
+    expect(again.status, JSON.stringify(again.body)).toBe(200);
+    expect(again.body).toMatchObject({ replayed: true, updated: 1, import: { id: first.body.import.id } });
+    expect((await tables()).find((t) => t.name === 'G1')!.seats).toBe(5);
+    // 页面上方「查回」认得出（权限「管理价目」在 space_import 的名单里）
+    expect((await api(ctx.app, ctx.owner, 'GET', `/api/erp/ops/${key}?type=space_import`)).body).toMatchObject({ found: true, refId: first.body.import.id });
+
+    // 同一个编号换了内容：拒绝
+    const other = await apply({ xlsxBase64: xlsxOf([['G1', '', '散桌', 9]]) }, ctx.owner, { clientKey: key });
+    expect(other.status).toBe(409);
+    expect(code(other)).toBe('IDEMPOTENCY_CONFLICT');
+
+    // 作废过的编号：迟到的原请求不写
+    const lost = randomUUID();
+    expect((await api(ctx.app, ctx.owner, 'POST', `/api/erp/ops/${lost}/abandon`, { type: 'space_import' })).body).toMatchObject({ found: false, abandoned: true });
+    const late = await apply(file, ctx.owner, { clientKey: lost });
+    expect(late.status).toBe(409);
+    expect(code(late)).toBe('OP_ABANDONED');
+    expect((await tables()).find((t) => t.name === 'G1')!.seats).toBe(5);
+
+    // 切了店再重提的、不带编号的拒绝
+    const store = await apply(file, ctx.owner, { storeId: 987654 });
+    expect(store.status).toBe(409);
+    expect(code(store)).toBe('STORE_MISMATCH');
+    expect((await api(ctx.app, ctx.owner, 'POST', '/api/admin/dining/tables/import', { fileName: '桌台.xlsx', ...file })).status).toBe(400);
+    expect((await tables()).find((t) => t.name === 'G1')!.seats).toBe(5);
   });
 });
