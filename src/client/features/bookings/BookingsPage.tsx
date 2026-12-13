@@ -49,9 +49,10 @@ const STATUS_TONE: Record<BookingStatus, 'lake' | 'pine' | 'ember' | 'clay' | 'i
 };
 
 export function BookingsPage() {
+  const can = useCan();
   const session = useSession();
   // 8.2.3：技师预约要「技师预约」，派对房、客房要「预约」；只列这个人能做的那几种
-  const kinds = bookingKindsOf(useCan());
+  const kinds = bookingKindsOf(can);
   const [params, setParams] = useSearchParams();
   const date = params.get('d') ?? session.today;
   const focus = Number(params.get('b')) || null;
@@ -119,6 +120,17 @@ export function BookingsPage() {
           <div className="flex flex-wrap items-center gap-2">
             {viewSwitch}
             <DateNav value={date} today={session.today} max={lastDay} onChange={setDate} />
+            {/* 12.13 第 5 条：技师预约的下单、接单、确认与查询（docs/TECH_1213.md 第 6 节） */}
+            {can('booking.technician') && (
+              <Link
+                to="/crm/bookings/technicians"
+                className="flex h-11 items-center gap-1.5 rounded-md border border-line-strong bg-card px-3.5 text-[13.5px] font-bold text-ink-2 hover:border-ink-3"
+                data-testid="booking-tech-link"
+              >
+                <CalendarClock className="size-4" />
+                预约技师
+              </Link>
+            )}
             <Button variant="secondary" icon={<Plus className="size-4" />} onClick={() => setBatching(true)} data-testid="booking-batch">
               一报多
             </Button>

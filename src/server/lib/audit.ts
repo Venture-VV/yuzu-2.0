@@ -297,6 +297,8 @@ export type AuditAction =
   | 'booking_cancel'
   | 'booking_no_show'
   | 'booking_arrive'
+  // 12.13 预约技师（docs/TECH_1213.md 第 6 节）：登记已付款、技师接单、钟房确认
+  | 'booking_step'
   // 迁移 740：8.2.4 的一报多预约补「有意重叠」标记（迁移写的，经办人为空）
   | 'booking_overlap_backfill'
   // 次卡（v0.7.28 ④）
@@ -626,16 +628,18 @@ export interface AuditEntry {
   businessDate?: string;
 }
 
-/** 审计记在当前门店（8.0.22）：不在事务里写的也记对（门店显式传，不靠事务开头的设置） */
-export async function writeAudit(db: Db, entry: AuditEntry & { storeId?: number }): Promise<void> {
+/** 审计记在当前门店（8.0.22）：不在事务里写的也记对（门店显式传，不靠事务开头的设置）。返回这一条的编号（桌台导入的操作编号指向它，2026-12-13） */
+export async function writeAudit(db: Db, entry: AuditEntry & { storeId?: number }): Promise<number> {
   const storeId = entry.storeId ?? currentStoreId();
   // 本店照旧不写这一列（默认值就是本店，只有一家店时与以往完全一样）
   const storeCol = storeId === DEFAULT_STORE_ID ? db`` : db`, store_id`;
   const storeVal = storeId === DEFAULT_STORE_ID ? db`` : db`, ${storeId}`;
   // 请求编号（8.1.48，迁移 490）：请求里写的记上，日志与审计能对上；自动任务里没有
-  await db`
+  const [row] = await db<{ id: number }[]>`
     INSERT INTO audit_logs (staff_id, action, target_type, target_id, detail, ip, business_date, request_id ${storeCol})
     VALUES (${entry.staffId}, ${entry.action}, ${entry.targetType ?? null},
             ${entry.targetId == null ? null : String(entry.targetId)},
-            ${db.json((entry.detail ?? {}) as never)}, ${entry.ip ?? null}, ${entry.businessDate ?? null}, ${currentRequestId() ?? null} ${storeVal})`;
+            ${db.json((entry.detail ?? {}) as never)}, ${entry.ip ?? null}, ${entry.businessDate ?? null}, ${currentRequestId() ?? null} ${storeVal})
+    RETURNING id`;
+  return Number(row!.id);
 }

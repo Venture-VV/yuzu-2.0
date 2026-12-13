@@ -607,6 +607,7 @@ const TECH_VIEW: TechnicianAdminView = {
     { ...LATE, sortOrder: 1, active: true },
   ],
   pendingLeaves: 1,
+  shiftEndAutoOff: false,
 };
 const LEAVE_PENDING = 990_552;
 const techLeave = (id: number, techIndex: number, over: Partial<TechLeave>): TechLeave => ({

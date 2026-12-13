@@ -105,6 +105,8 @@
   - 按 `docs/DEPLOY_MAC_MINI.md` 的做法装，演练库 `YUZU_INSTANCE=test`，演示库 `APP_ENV=development`、`YUZU_INSTANCE=demo`；
   - 再做 Tailscale 子网路由（打印机）与员工食堂的局域网转发；
   - 接收正式服备份的异地副本、做恢复演练。
+- **探针推送（进化线 E18，8.4 上线周起；正式服、影子、测试服演练库都放）：** `.env` 加四项——`FEISHU_APP_ID`、`FEISHU_APP_SECRET`（飞书自建应用，与云端会话读需求文档的是同一个应用）、`YUZU_PROBE_BITABLE`、`YUZU_PROBE_TABLE`（多维表格「柚子 · 操作与配置探针（E18）」的 app_token 与「每小时汇总」表的 table_id，值见 `.env.example`）。四项配齐后应用每小时推一行汇总（`docs/EVOLUTION.md` 第 15 节）；缺一项只记日志「探针汇总未推送」，不影响业务。服务器要能访问 `open.feishu.cn`（出站 443）。改完 `.env` 用 `./scripts/update.sh <标签>` 或重启 app 容器生效；看有没有推出去：`docker compose logs app | grep 探针汇总`。
+  - 建表字段（重建时照这个建，第一列是主字段）：实例（文本）、时间（日期）、版本（文本）、小时数、请求、4xx、5xx、页面报错、撤销作废、其他手填、确认作废、来回修改、保存失败、关着的开关、绕路写法、重复项（以上数字）、摘要、明细（文本）。
 - **切换：**
   - 影子运行放正式服那台的 `yuzu-shadow`；
   - 期初余额（`import-opening` 带控制总数）、柜号、价目表只在正式服导入，要店主同意；

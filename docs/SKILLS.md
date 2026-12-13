@@ -52,7 +52,7 @@ skill 是 `.claude/skills/<名字>/SKILL.md`：Claude Code 按 description 判�
 - description 不到 60 个字（写不清什么时候用、什么时候别用）；
 - 两个会自动触发的 skill 触发描述重叠（相似度 ≥ 0.18）；
 - 项目 skill 写到已经退役或暂停的说法（Codex 审查、`@codex review`、Antigravity 等，脚本里的 `RETIRED_TERMS`）；
-- 项目 skill 引用的写做法的文件（`docs/`、`scripts/`、`.github/`、`.claude/`）在 skill 上次修改之后又改过；一直在追加别的事的大文件（`PENDING_DECISIONS.md`、`ROADMAP.md`、`docs/README.md`、`CHANGELOG.md`）不算；
+- 项目 skill 引用的写做法的文件（`docs/`、`scripts/`、`.github/`、`.claude/`）在 skill 上次修改之后又改过：按合并进 `main` 的次数算（顺着第一父提交），同一个 PR 里先改 skill、后改引用文件的提交不算，还没合进的分支当一个 PR（2026-12-13 周检改）；一直在追加别的事的大文件（`PENDING_DECISIONS.md`、`ROADMAP.md`、`docs/README.md`、`CHANGELOG.md`）不算；
 - 原样副本的 `SOURCE.md` 没记上游的完整提交号。
 
 **四道判断题**（周检会话读完 skill 与它引用的文件后逐个答，写进每周记录）：

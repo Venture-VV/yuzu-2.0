@@ -72,6 +72,7 @@ const RoomTerminalAdminPage = lazyPage(() => import('./features/room-terminal/Ro
 const TechnicianAdminPage = lazyPage(() => import('./features/technicians/TechnicianAdminPage').then((m) => m.TechnicianAdminPage));
 const DiningPage = lazyPage(() => import('./features/dining/DiningPage').then((m) => m.DiningPage));
 const BookingsPage = lazyPage(() => import('./features/bookings/BookingsPage').then((m) => m.BookingsPage));
+const TechBookingsPage = lazyPage(() => import('./features/bookings/TechBookingsPage').then((m) => m.TechBookingsPage));
 const ParkingLogPage = lazyPage(() => import('./features/membership/ParkingLogCard').then((m) => m.ParkingLogPage));
 const CouponIssuePage = lazyPage(() => import('./features/coupons/CouponIssuePage').then((m) => m.CouponIssuePage));
 const ConciergePage = lazyPage(() => import('./features/concierge/ConciergePage').then((m) => m.ConciergePage));
@@ -650,6 +651,8 @@ const router = createBrowserRouter([
       { path: 'dining/:tab?', element: <DiningPage /> },
       { path: 'rooms', element: <RoomsMoved /> },
       { path: 'bookings', element: <BookingsPage /> },
+      // 预约技师（店主 2026-12-13 技师需求第 5 条，docs/TECH_1213.md 第 6 节）：「预约技师」「技师预约查询」两个页签；准入跟着主导航的「预约」
+      { path: 'bookings/technicians/:tab?', element: <TechBookingsPage /> },
       // 发券（8.0.19，IA4）：批量发券、无记名券从后台「券」挪到门店，会员工作台右上角进
       { path: 'coupon-issue/:tab?', element: <CouponIssuePage /> },
       // 停车登记（8.0.19，IA4）：从后台「会员权益」最下面挪到门店

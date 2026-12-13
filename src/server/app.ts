@@ -6,13 +6,14 @@ import { resolve } from 'node:path';
 import cookie from '@fastify/cookie';
 import { z } from 'zod';
 import fastifyStatic from '@fastify/static';
-import Fastify, { type FastifyInstance } from 'fastify';
+import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import type { AppConfig } from './config';
 import type { Sql } from './db';
 import { registerGrantRoutes } from './auth/grants';
 import { registerAuthRoutes } from './auth/routes';
 import { SESSION_COOKIE, resolveSession } from './auth/session';
 import { AppError } from './lib/errors';
+import { parse } from './lib/validate';
 import { initBlobStore } from './lib/blob-store';
 import { blobHealthOf, blobOffloadMode } from './modules/blobs';
 import { createProtection } from './lib/protect';
@@ -29,6 +30,8 @@ import type { PingReply } from '@shared/resilience';
 import { DEFAULT_BRIDGE_PORT } from '@shared/devices';
 import { registerAuditRoutes } from './modules/audit';
 import { registerClientErrorRoutes } from './modules/client-errors';
+import { opsMemorySummary, recordResponse } from './ops/probe-metrics';
+import { probeReport } from './ops/probe-report';
 import { registerCatalogRoutes } from './modules/catalog';
 import { registerCatalogOfficialRoutes } from './modules/catalog-official';
 import { registerFrontdeskRoutes } from './modules/frontdesk/routes';
@@ -170,6 +173,8 @@ import { registerOaAnnouncementRoutes } from './modules/oa/announcements';
 import { registerOaAttachmentRoutes } from './modules/oa/attachments';
 import { registerTechnicianRoutes } from './modules/technicians';
 import { registerTechnicianAdminRoutes } from './modules/technician-admin';
+import { registerTechnicianPerformanceRoutes } from './modules/technician-performance';
+import { registerShiftEndRoutes } from './modules/technician-shift-end';
 import { registerTechnicianRankingRoutes } from './modules/technician-ranking';
 import { registerClockroomRoutes } from './modules/clockroom-routes';
 import { registerDiningRoutes } from './modules/dining';
@@ -191,6 +196,7 @@ import { registerStudioRoutes } from './modules/studio';
 import { registerRoomRoutes } from './modules/rooms';
 import { registerSpaceRoutes } from './modules/spaces';
 import { registerRoomTypeRoutes } from './modules/room-types';
+import { registerSpaceImportRoutes } from './modules/space-import';
 import { registerFloorplanRoutes } from './modules/floorplans';
 import { registerFloorMapRoutes } from './modules/floormap';
 import { registerUsageRoutes } from './modules/usages';
@@ -199,6 +205,7 @@ import { registerPlayPassRoutes } from './modules/play-pass';
 import { registerPoolRoutes } from './modules/pool';
 import { registerRoomTerminalRoutes } from './modules/room-terminal';
 import { registerBookingRoutes } from './modules/bookings';
+import { registerTechBookingRoutes } from './modules/tech-bookings';
 import { registerCountCardRoutes } from './modules/count-cards';
 import { registerMemberCardRoutes } from './modules/member-cards';
 import { registerPlatformRoutes } from './modules/platform-redemptions';
@@ -262,6 +269,8 @@ const PAGE_CSP = [
   "form-action 'self'",
   'report-uri /api/csp-report',
 ].join('; ');
+/** 探针汇总看最近几小时（1–336，默认 24） */
+const ProbeQuery = z.object({ hours: z.coerce.number().int().min(1).max(336).default(24) });
 const CspReports = z.union([z.object({ 'csp-report': z.record(z.string(), z.unknown()) }), z.array(z.object({ body: z.record(z.string(), z.unknown()) })).max(5)]);
 
 export async function buildApp(sql: Sql, config: AppConfig): Promise<FastifyInstance> {
@@ -291,6 +300,22 @@ export async function buildApp(sql: Sql, config: AppConfig): Promise<FastifyInst
   app.addHook('onResponse', protection.done);
   app.addHook('onRequestAbort', protection.done);
   app.addHook('onClose', async () => protection.close());
+
+  // 操作探针（进化线 E18，ops/probe-metrics.ts）：每个接口请求按路由记次数、耗时、错误码，只在内存里（不进库、不记内容）。
+  // 出错时先记下错误码（AppError 的 code），回完以后一起记；记数出错不影响请求
+  const probeCode = new WeakMap<FastifyRequest, string>();
+  app.addHook('onError', async (req, _reply, error) => {
+    const code = error instanceof AppError ? error.code : (error as { code?: unknown }).code;
+    if (typeof code === 'string' && /^[A-Z][A-Z0-9_]{1,40}$/.test(code)) probeCode.set(req, code);
+  });
+  app.addHook('onResponse', async (req, reply) => {
+    try {
+      if (!req.url.startsWith('/api/')) return;
+      recordResponse({ method: req.method, route: req.routeOptions.url ?? null, status: reply.statusCode, ms: reply.elapsedTime, code: probeCode.get(req) ?? null, body: req.body });
+    } catch (error) {
+      req.log.warn({ err: error }, '操作探针记数失败（不影响业务）');
+    }
+  });
 
   app.addHook('onRequest', async (req) => {
     // 按解码后的路径认接口：/%61pi/… 与 /api/… 进的是同一个接口，来源检查、读会话都要一样
@@ -405,6 +430,13 @@ export async function buildApp(sql: Sql, config: AppConfig): Promise<FastifyInst
     return { ok: true, version: config.version, commit: config.commit, instance: config.instance, client: clientEntry, time: new Date().toISOString() };
   });
   registerClientErrorRoutes(app);
+  // 操作与配置探针的汇总（进化线 E18，ops/probe-report.ts）：只读快照。汇总是整个实例的（几家店合在一起，内存那一段也分不出店），
+  // 所以只给店主：店长等有「看审计」的岗位只能看自己的店，这里不给（PR #491 审查 P1）
+  app.get('/api/admin/probe-report', { preHandler: guard('audit.read') }, async (req) => {
+    if (req.actor.role !== 'owner') throw new AppError(403, 'FORBIDDEN', '探针汇总是全实例的，只有店主能看');
+    const { hours } = parse(ProbeQuery, req.query);
+    return probeReport(sql, config, { hours, memory: opsMemorySummary(Math.min(hours, 48)) });
+  });
 
   // ERP 关闭的模块：按接口前缀统一拦截（先于各接口注册，所有接口都经过它）
   registerErpModuleGate(app, deps);
@@ -618,6 +650,7 @@ export async function buildApp(sql: Sql, config: AppConfig): Promise<FastifyInst
   registerRoomRoutes(app, deps);
   registerSpaceRoutes(app, deps);
   registerRoomTypeRoutes(app, deps);
+  registerSpaceImportRoutes(app, deps);
   registerFloorplanRoutes(app, deps);
   registerFloorMapRoutes(app, deps);
   // 派对房等「开单即占用」的使用单（v0.7.19）
@@ -627,6 +660,8 @@ export async function buildApp(sql: Sql, config: AppConfig): Promise<FastifyInst
   registerPoolRoutes(app, deps);
   registerRoomTerminalRoutes(app, deps);
   registerBookingRoutes(app, deps);
+  // 12.13 预约技师（docs/TECH_1213.md 第 6 节）：「预约技师」「技师预约查询」两个页签
+  registerTechBookingRoutes(app, deps);
   registerCountCardRoutes(app, deps);
   registerMemberCardRoutes(app, deps);
   registerPlatformRoutes(app, deps);
@@ -669,6 +704,10 @@ export async function buildApp(sql: Sql, config: AppConfig): Promise<FastifyInst
   registerSpaceDeleteRoutes(app, deps);
   // 技师管理（8.1.15，docs/TECHNICIANS_V8115.md）：组别、班次与排班、休假；名册与钟房的接口在各自原来的模块里
   registerTechnicianAdminRoutes(app, deps);
+  // 技师提成绩效（12.13 第 3 条，docs/TECH_1213.md 第 4 节）：按岗位、按提成板块看提成与上钟数，导出
+  registerTechnicianPerformanceRoutes(app, deps);
+  // 班次结束自动下牌（12.13 第 6 条）：技师管理里的开关
+  registerShiftEndRoutes(app, deps);
   // 技师榜单（docs/TECH_RANKING.md）：名册 + 钟房状态的只读榜单、技师照片
   registerTechnicianRankingRoutes(app, deps);
 

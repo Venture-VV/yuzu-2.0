@@ -56,7 +56,7 @@ import { saveRuleSetting } from '../lib/rule-settings';
 import { currentStoreId, DEFAULT_STORE_ID } from '../lib/store-context';
 import { setTxTimeouts } from '../lib/tx';
 import { idParam, parse } from '../lib/validate';
-import { lockQueue, syncLeaveToday } from './clockroom';
+import { loadClockroomRules, lockQueue, syncLeaveToday } from './clockroom';
 import { businessDate } from './frontdesk/common';
 import { approvedLeavesOn, groupNames, scheduleOn } from './technician-day';
 import { ApplyInput, loadRotas, rotaPlanCells, saveRotas } from './technician-rota';
@@ -134,6 +134,7 @@ async function adminView(db: Db, deps: Deps, canManage: boolean, canPhone = fals
     groups: await loadGroups(db),
     shifts: await loadShifts(db),
     pendingLeaves: pending!.n,
+    shiftEndAutoOff: (await loadClockroomRules(db)).shiftEndAutoOff,
   };
 }
 

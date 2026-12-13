@@ -1,6 +1,7 @@
 // OA-16 通讯录（docs/OA.md 第 19 节；需求文档六（二））：员工端「办公 → 通讯录」。
 //   · 在职员工都能看（与即时通讯同一个名单），全公司一份、不分门店；部门按组织架构的上下级排成树，员工按岗位归部门。
-//   · 手机号可见范围（OA19，经营设置 oa_directory_phone）：主管以上（默认）/ 所有员工 / 只有管组织架构的人；自己的总能看，看不到的给打码的。
+//   · 手机号、入职日期的可见范围（OA19，经营设置 oa_directory_phone）：所有员工（默认，店主 2026-12-13 WO3）/ 主管以上 / 只有管组织架构的人；
+//     自己的总能看，看不到的手机号给打码的、入职日期不给。职务（WO3）在职员工都能看。
 //   · 每个部门标出有没有部门群、我能不能建（建群接口在 im-groups.ts）。
 
 import type { FastifyInstance } from 'fastify';
@@ -60,6 +61,9 @@ export async function loadDirectory(db: Db, actor: Actor): Promise<Directory> {
       positionName: positionLabel(e.position),
       phone: e.phone ? (visible ? e.phone : maskPhone(e.phone)) : null,
       phoneMasked: !!e.phone && !visible,
+      hireDate: visible ? e.hireDate : null,
+      hireDateHidden: !!e.hireDate && !visible,
+      jobTitleName: e.jobTitleName,
       headOf: heads.get(e.staffId) ?? [],
       avatarUrl: null,
     };
@@ -92,10 +96,10 @@ export async function loadDirectory(db: Db, actor: Actor): Promise<Directory> {
 export function registerOaDirectoryRoutes(app: FastifyInstance, { sql }: Deps) {
   app.get('/api/oa/directory', { preHandler: employeeOnly(sql) }, async (req) => loadDirectory(sql, req.actor));
 
-  // 手机号可见范围：管组织架构的人改
+  // 手机号、入职日期的可见范围：管组织架构的人改
   app.put('/api/oa/directory/settings', { preHandler: guardAny('hr.org', 'staff.manage') }, async (req) => {
     const { phoneScope } = parse(SettingsInput, req.body);
-    if (!(await managesOrg(sql, req.actor))) throw forbidden('你的岗位还没由后台核实，不能改手机号可见范围');
+    if (!(await managesOrg(sql, req.actor))) throw forbidden('你的岗位还没由后台核实，不能改手机号、入职日期的可见范围');
     await sql.begin(async (tx) => {
       await tx`
         INSERT INTO settings (key, value, updated_at, updated_by) VALUES (${SETTING_KEY}, ${tx.json(phoneScope)}, now(), ${req.actor.id})

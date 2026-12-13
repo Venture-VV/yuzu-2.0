@@ -10,12 +10,17 @@
 // 2026-12-08 店主（第二次）：预览里有问题时「写入」也一直显示，按钮旁写明为什么不能点；有问题的行在自己下面列出问题、不给勾创建；
 //   「覆盖房型」可以勾「跳过有问题的行」先写其余的（服务端 skipInvalid；表头缺列这类整份的问题、「以新表为准」照旧要整份没有问题）。
 // 写入带操作编号：先存本机再发，结果不明时在页面上方查回、按原内容重新提交或作废（与空间清单导入同一套）。
+// 2026-12-13 店主：一个入口认三张表（TZ3–TZ13，docs/SPACES.md 第 14 节）——「下载模版」是《房间列表导入模板》，也能下《桌台列表》《娱乐设备》；
+//   预览按表头认出是哪一张：《房间列表》与八列房型台账走下面这一套（《房间列表》多一块，客房那几间导入以后建客房房间），
+//   《桌台列表》《娱乐设备》见 SpaceImportOthers.tsx。
+// 2026-12-13 店主（第二次，TZ15）：《房间列表》多的那一块原来问「楼层与区域」，店主说「这里手动分区对应的应该指的是前端这里的区域」——
+//   改成每个房型放进房态页哪个页签（大类：SPA区、按摩区、足浴区……），认出来的照认、认不出来的先单独一个页签，都可以改（SpaceImportTabs.tsx）。
 
 import { useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { CircleCheck, Download, FileSearch, FileUp } from 'lucide-react';
+import { SPACE_TEMPLATE_FILES, type HotelImportResult, type RoomTabOption, type SpaceImportPreview, type SpaceImportResult, type SpaceTabGroup } from '@shared/space-import';
 import {
-  ROOM_TYPE_COLUMNS,
   ROOM_TYPE_MODE_HINTS,
   ROOM_TYPE_MODE_LABELS,
   ROOM_TYPE_MODES,
@@ -34,6 +39,8 @@ import { Dialog } from '../../components/Overlay';
 import { useToast } from '../../components/Toast';
 import { Badge, Button, Card, ConfirmCheck, Notice, SectionTitle, Segmented, Skeleton } from '../../components/ui';
 import { useInvalidateSpaces } from '../spaces/queries';
+import { DeviceListPreview, TableListPreview } from './SpaceImportOthers';
+import { SpaceImportTabs, missingTabs, tabChoicesOf, type TabPicks } from './SpaceImportTabs';
 
 const STATE_TONE = { new: 'pine', same: 'neutral', moved: 'yuzu', inactive: 'ember' } as const;
 const CHANGE_LABEL = { new: '新建', updated: '更新', unchanged: '未变' } as const;
@@ -110,6 +117,16 @@ export function RoomTypeImportCard() {
   const history = useQuery({ queryKey: importsKey, queryFn: () => api.get<RoomTypeImportRecord[]>('/api/admin/spaces/room-types/imports') });
   const [file, setFile] = useState<LoadedTable | null>(null);
   const [preview, setPreview] = useState<RoomTypePreview | null>(null);
+  /** 《房间列表》每个房型放进哪个页签、房态页现在的页签与提醒（八列房型台账没有） */
+  const [tabs, setTabs] = useState<SpaceTabGroup[]>([]);
+  const [tabOptions, setTabOptions] = useState<RoomTabOption[]>([]);
+  const [notices, setNotices] = useState<string[]>([]);
+  const [picks, setPicks] = useState<TabPicks>({});
+  const [isList, setIsList] = useState(false);
+  /** 《桌台列表》《娱乐设备》的预览 */
+  const [other, setOther] = useState<Extract<SpaceImportPreview, { kind: 'tables' | 'devices' }> | null>(null);
+  /** 上一次《房间列表》导入里客房那一步（建的客房房间、没建成的原因） */
+  const [hotel, setHotel] = useState<HotelImportResult | null>(null);
   const [mode, setMode] = useState<RoomTypeMode>('overlay');
   const [confirmNew, setConfirmNew] = useState<Set<string>>(new Set());
   const [skipInvalid, setSkipInvalid] = useState(false);
@@ -123,6 +140,12 @@ export function RoomTypeImportCard() {
     selection.current += 1;
     setFile(null);
     setPreview(null);
+    setTabs([]);
+    setTabOptions([]);
+    setNotices([]);
+    setPicks({});
+    setIsList(false);
+    setOther(null);
     setConfirmNew(new Set());
     setSkipInvalid(false);
     setReplaceOpen(false);
@@ -133,6 +156,7 @@ export function RoomTypeImportCard() {
   const choose = async (f: File | undefined) => {
     reset();
     if (!f) return;
+    setHotel(null);
     const ticket = selection.current;
     setBusy('read');
     try {
@@ -151,9 +175,20 @@ export function RoomTypeImportCard() {
     setBusy('preview');
     setError(null);
     try {
-      const result = await api.post<RoomTypePreview>('/api/admin/spaces/room-types/preview', { fileName: file.fileName, csv: file.csv, xlsxBase64: file.xlsxBase64 });
+      const result = await api.post<SpaceImportPreview>('/api/admin/spaces/import/preview', { fileName: file.fileName, csv: file.csv, xlsxBase64: file.xlsxBase64 }, { timeoutMs: 60_000 });
       if (selection.current === ticket) {
-        setPreview(result);
+        if (result.kind === 'tables' || result.kind === 'devices') {
+          setPreview(null);
+          setOther(result);
+        } else {
+          setOther(null);
+          setPreview(result.rooms);
+          setIsList(result.kind === 'rooms');
+          setTabs(result.kind === 'rooms' ? result.tabs : []);
+          setTabOptions(result.kind === 'rooms' ? result.tabOptions : []);
+          setNotices(result.kind === 'rooms' ? result.notices : []);
+        }
+        setPicks({});
         setConfirmNew(new Set());
         setSkipInvalid(false);
       }
@@ -179,11 +214,14 @@ export function RoomTypeImportCard() {
       return next;
     });
   const kept = validRows.filter((r) => !r.isNew || confirmNew.has(r.name));
+  /** 这个房型这次写不写（页签只给要写的那几个选） */
+  const written = (type: string) => kept.some((r) => r.name === type);
+  const tabsMissing = missingTabs(tabs, picks, tabOptions, written);
   const replace = preview?.replace;
   const blocked = mode === 'replace' && !!replace?.blockers.length;
   const hasIssues = !!preview && preview.issues.length > 0;
   const issuesBlock = hasIssues && (fileIssues.length > 0 || mode === 'replace' || !skipInvalid);
-  const canApply = !!preview && !issuesBlock && kept.length > 0 && pending.length === 0 && !blocked;
+  const canApply = !!preview && !issuesBlock && kept.length > 0 && pending.length === 0 && !blocked && tabsMissing.length === 0;
   /** 写入按钮为什么不能点：写在按钮旁边（原来有问题时整块写入不显示，勾了新房型找不到保存，店主 2026-12-08） */
   const whyNot = !preview
     ? ''
@@ -197,11 +235,13 @@ export function RoomTypeImportCard() {
             ? newRows.length > 0
               ? '还没勾选要创建的新房型：至少勾一个才能写入'
               : '没有能写入的行'
-            : pending.length > 0
-              ? '上一次导入结果待确认：先在页面上方处理'
-              : blocked
-                ? '有人用着的房间不能删，先处理再导入'
-                : '';
+            : tabsMissing.length > 0
+              ? `新建页签的名字没填：${tabsMissing.map((g) => g.type).join('、')}`
+              : pending.length > 0
+                ? '上一次导入结果待确认：先在页面上方处理'
+                : blocked
+                  ? '有人用着的房间不能删，先处理再导入'
+                  : '';
 
   const apply = async () => {
     if (!file || !preview) return;
@@ -210,7 +250,7 @@ export function RoomTypeImportCard() {
     setBusy('apply');
     setError(null);
     try {
-      const r = await sendErpOp<{ import: RoomTypeImportRecord; replayed: boolean }>({
+      const r = await sendErpOp<SpaceImportResult>({
         key: clientKey,
         type: 'space_import',
         url: '/api/admin/spaces/room-types/imports',
@@ -222,11 +262,13 @@ export function RoomTypeImportCard() {
           confirmNew: [...confirmNew],
           skipInvalid: mode === 'overlay' && hasIssues && skipInvalid,
           replaceCount: mode === 'replace' ? { types: preview.replace.types, rooms: preview.replace.rooms } : null,
+          // 《房间列表》每个房型放进房态页哪个页签（八列房型台账没有这一项，不带）
+          ...(isList ? { tabs: tabChoicesOf(tabs, picks, tabOptions, written) } : {}),
           clientKey,
           // 提交时的门店：切了店再重提的服务端拒绝（STORE_MISMATCH），不写进另一家店
           storeId: session.store.id,
         },
-        summary: `房型台账 · ${ROOM_TYPE_MODE_LABELS[mode]} · ${file.fileName} · ${kept.length} 个房型`,
+        summary: `${isList ? '房间列表' : '房型台账'} · ${ROOM_TYPE_MODE_LABELS[mode]} · ${file.fileName} · ${kept.length} 个房型`,
         staffName: session.staff.displayName,
       });
       await Promise.all([invalidateSpaces(), qc.invalidateQueries({ queryKey: importsKey }), qc.invalidateQueries({ queryKey: ['room-center'] })]);
@@ -237,6 +279,7 @@ export function RoomTypeImportCard() {
         body: `${i.fileName}${i.removedTypes || i.removedRooms ? `；删掉 ${i.removedTypes} 个房型 / ${i.removedRooms} 间` : ''}${i.skippedTypes.length ? `；没写入：${i.skippedTypes.join('、')}` : ''}`,
       });
       reset();
+      setHotel(r.hotel);
     } catch (e) {
       if (e instanceof UncertainError) {
         toast({ tone: 'info', title: '导入结果待确认', body: '已记在本机：请在页面上方查回、按原内容重新提交或作废，不要改了文件再导入。' });
@@ -257,8 +300,8 @@ export function RoomTypeImportCard() {
     <div className="space-y-4">
       <Card className="space-y-3 p-5" data-testid="room-type-import">
         <div className="flex flex-wrap items-center gap-2">
-          <SectionTitle>房型台账导入</SectionTitle>
-          <a className="ml-auto" href="/api/admin/spaces/room-types/template" download data-testid="room-type-template">
+          <SectionTitle>导入房间、桌台、娱乐设备</SectionTitle>
+          <a className="ml-auto" href="/api/admin/spaces/room-types/template" download={SPACE_TEMPLATE_FILES.rooms} data-testid="room-type-template">
             <Button size="sm" variant="ghost" icon={<Download className="size-4" />}>
               下载模版
             </Button>
@@ -270,8 +313,15 @@ export function RoomTypeImportCard() {
           </a>
         </div>
         <p className="text-[12.5px] text-ink-3">
-          列：{ROOM_TYPE_COLUMNS.join('、')}。一行一个房型（房型名不能重复）；总数写「8间」或 8；房间备注一行一种几人房，如「单人间：S310—S311（2间）」，区间用 —、-、~，多个房号用顿号隔开；
-          括号里的间数要与房号对得上，各行加起来要等于总数。
+          认三张表，选了文件按表头认出是哪一张：《房间列表》（「下载模版」就是这张）一行一间，房间类型就是房型（预览里选每个房型放进房态页哪个页签），消费分区写楼层（如「三楼」）或已有的区域； 还有
+          <a className="mx-1 text-pine underline" href="/api/admin/spaces/import/template?kind=tables" download={SPACE_TEMPLATE_FILES.tables} data-testid="space-template-tables">
+            《桌台列表》
+          </a>
+          （建餐饮桌台）与
+          <a className="mx-1 text-pine underline" href="/api/admin/spaces/import/template?kind=devices" download={SPACE_TEMPLATE_FILES.devices} data-testid="space-template-devices">
+            《娱乐设备》
+          </a>
+          （建休闲娱乐台位）。红色表头必填，灰色表头选填、空着也能导入。八列的房型台账（导出现有房型就是这种）也照样认。
         </p>
         <label className="flex cursor-pointer flex-wrap items-center gap-3 rounded-md border border-dashed border-line-strong px-4 py-3 text-[13px] hover:border-ink-3">
           <FileUp className="size-5 text-ink-3" />
@@ -280,7 +330,7 @@ export function RoomTypeImportCard() {
             type="file"
             accept=".csv,.xlsx,text/csv"
             className="sr-only"
-            aria-label="选择房型台账文件"
+            aria-label="选择要导入的文件"
             disabled={busy !== null}
             onChange={(e) => void choose(e.target.files?.[0])}
             data-testid="room-type-file"
@@ -293,7 +343,25 @@ export function RoomTypeImportCard() {
         </div>
         {pending.length > 0 && <Notice tone="warning" title="上一次导入结果待确认：请先在页面上方处理，再写入新的一份" />}
         {error && <Notice tone="error" title={error} />}
+        {hotel && (hotel.created.length > 0 || hotel.updated.length > 0 || hotel.removed.length > 0 || hotel.blocked.length > 0) && (
+          <Notice
+            tone={hotel.blocked.length ? 'warning' : 'success'}
+            title={`客房房间：新建 ${hotel.created.length}、更新 ${hotel.updated.length}${hotel.removed.length ? `、停用 ${hotel.removed.length}` : ''}`}
+            data-testid="space-import-hotel"
+          >
+            {hotel.blocked.length > 0 && (
+              <ul className="space-y-1">
+                {hotel.blocked.map((b) => (
+                  <li key={b}>· {b}</li>
+                ))}
+              </ul>
+            )}
+          </Notice>
+        )}
       </Card>
+
+      {file && other?.kind === 'tables' && <TableListPreview file={file} preview={other.tables} onDone={reset} />}
+      {file && other?.kind === 'devices' && <DeviceListPreview file={file} preview={other.devices} onDone={reset} />}
 
       {preview && s && (
         <section className="space-y-3" data-testid="room-type-result">
@@ -345,6 +413,15 @@ export function RoomTypeImportCard() {
                 options={ROOM_TYPE_MODES.map((m) => ({ value: m, label: ROOM_TYPE_MODE_LABELS[m], disabled: busy !== null }))}
               />
               <p className="text-[12.5px] text-ink-3">{ROOM_TYPE_MODE_HINTS[mode]}</p>
+              {notices.length > 0 && (
+                <Notice tone="warning" title="导入前请看一眼" data-testid="space-import-rooms-notices">
+                  <ul className="space-y-1">
+                    {notices.map((n) => (
+                      <li key={n}>· {n}</li>
+                    ))}
+                  </ul>
+                </Notice>
+              )}
 
               {hasIssues && fileIssues.length === 0 && mode === 'overlay' && (
                 <div className="max-w-xl" data-testid="room-type-skip-invalid">
@@ -393,6 +470,8 @@ export function RoomTypeImportCard() {
                   </div>
                 </div>
               )}
+
+              <SpaceImportTabs groups={tabs} options={tabOptions} picks={picks} onChange={setPicks} written={written} disabled={busy !== null} />
 
               {mode === 'overlay' ? (
                 <p className="text-[13px]" data-testid="room-type-overlay-summary">

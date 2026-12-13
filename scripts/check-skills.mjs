@@ -229,7 +229,7 @@ export function skillProblems(files, read, pkgScripts) {
 
 /**
  * 软指标：每个 skill 一份 { dir, kind, autoInvoke, lines, warnings: [文字] }。
- * history(path) 返回 { since: 这个 skill 上次修改的提交时间（秒）或 null（浅克隆截断，没法算）, isNew: 还没提交过, changedAfter(file, since) => 次数 }；不给就不算「过期」这一项。
+ * history(path) 返回 { since: 这个 skill 上次进 main 的提交或 null（浅克隆截断，没法算）, isNew: 还没进过 main 或这次正在改, changedAfter(file, since) => 合并次数 }（见 gitHistory）；不给就不算「过期」这一项。
  */
 export function skillReport(files, read, { history = null } = {}) {
   const present = [...new Set(files)];
@@ -295,20 +295,40 @@ function listFiles() {
   return git(['ls-files', '-z', '--cached', '--others', '--exclude-standard']).split('\0').filter(Boolean);
 }
 
-/** 读 git 历史：skill 上次修改的提交时间；那个提交是浅克隆的边界（历史截断）时返回 null */
-function gitHistory() {
+/**
+ * 读 git 历史，按「合并到 main 的先后」算（docs/SKILLS.md 第 4 节）：顺着第一父提交走，一次合并算一次，
+ * 同一个 PR 里先改 skill、后改引用文件的几个提交不算「之后又改过」。
+ * - base：HEAD 与 mainRef 的分叉点（没有 mainRef 就用 HEAD）；base..HEAD 是还没合进 main 的提交，当作同一个 PR。
+ * - skill 在没合进的提交里改过：这次正在改它，不报；引用的文件在没合进的提交里改过：算 1 次。
+ * - since 是 skill 最后一次进 main 的那个第一父提交；它是浅克隆的边界（历史截断）时返回 null。
+ */
+export function gitHistory({ cwd = ROOT, mainRef = 'origin/main' } = {}) {
+  const g = (args) => execFileSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
   let shallow = new Set();
   try {
-    const shallowFile = git(['rev-parse', '--git-path', 'shallow']);
-    const abs = resolve(ROOT, shallowFile);
+    const abs = resolve(cwd, g(['rev-parse', '--git-path', 'shallow']));
     if (existsSync(abs)) shallow = new Set(readFileSync(abs, 'utf8').split('\n').filter(Boolean));
   } catch {
     // 读不到就当不是浅克隆
   }
+  const head = g(['rev-parse', 'HEAD']);
+  let base = head;
+  try {
+    base = g(['merge-base', 'HEAD', mainRef]) || head;
+  } catch {
+    // 没有 mainRef（比如 CI 的 PR 合并提交）：HEAD 本身就在第一父链上
+  }
+  const pending = (file) => base !== head && Number(g(['rev-list', '--count', `${base}..HEAD`, '--', file]) || 0) > 0;
   return (path) => {
-    const [sha, ts] = (git(['log', '-1', '--format=%H %ct', '--', path]) || ' ').split(' ');
-    const since = !sha || shallow.has(sha) ? null : Number(ts);
-    return { since, isNew: !sha, changedAfter: (file, t) => Number(git(['rev-list', '--count', `--since=${t + 1}`, 'HEAD', '--', file]) || 0) };
+    if (pending(path)) return { since: null, isNew: true, changedAfter: () => 0 };
+    const sha = g(['log', '--first-parent', '-1', '--format=%H', base, '--', path]);
+    if (!sha) return { since: null, isNew: true, changedAfter: () => 0 };
+    const since = shallow.has(sha) ? null : sha;
+    return {
+      since,
+      isNew: false,
+      changedAfter: (file, from) => Number(g(['rev-list', '--count', '--first-parent', `${from}..${base}`, '--', file]) || 0) + (pending(file) ? 1 : 0),
+    };
   };
 }
 

@@ -1,0 +1,352 @@
+// 空间台账导入《娱乐设备》→ 休闲娱乐的台位（店主 2026-12-13，TZ11、TZ12、TZ13，docs/SPACES.md 第 14 节）：
+//   · 一行一台：位置号就是台位编码（空着用设备号）；设备类型是台位的业态——还不是台位的导入时设成台位（改的是开单即占用的规则，
+//     要「系统设置」权限，没有的那几行写明、不写）；消费分区是楼层或已有的区域，区域照认出来的或导入的人选的（space-import-zones.ts）；
+//     设备名称写进显示名（空着「类型 编码」），英文名、设备描述写进英文名、备注；mac 地址、设备分组、品牌、型号不存；
+//   · 只新建与更新（楼层、区域、名称、启用），不删；位置号在台账里已经是别的业态（房间、别的台位）的那一行报错；
+//   · 带操作编号（业务类型沿用 space_import），记一条导入记录（方式记「覆盖」，文件名前面加「娱乐设备：」）；
+//   · 提交以后对一遍价目表「娱乐价格」同名那一行，设台位的计费（leisure.ts 的 syncLeisureTables，只看这份文件里的业态，TZ12）。
+// 加锁（docs/LOCKING.md 第 5 节）：操作编号 → 规则设置的锁（与休闲娱乐「按价目表一键建」、开单即占用规则的保存同一把）→
+// 台账咨询锁 → 房型咨询锁（新设成台位的业态核对不在房型里）→ 要改的空间 id 升序 FOR UPDATE → 建区域、插入新台位。
+
+import { createHash } from 'node:crypto';
+import type { FastifyInstance } from 'fastify';
+import { z } from 'zod';
+import { can } from '@shared/permissions';
+import { hasLetterO, parseDeviceList, type DeviceImportResult, type DevicePreview, type DevicePreviewRow } from '@shared/space-import';
+import type { Db } from '../db';
+import { guardAny } from '../auth/guard';
+import { writeAudit } from '../lib/audit';
+import type { Actor, Deps } from '../lib/context';
+import { AppError, conflict, unprocessable } from '../lib/errors';
+import { assertNotFenced, lockOpKey } from '../lib/fences';
+import { hashRequest } from '../lib/idempotency';
+import { lockSettings } from '../lib/rule-settings';
+import type { Sheet } from '../lib/sheet-read';
+import { upsertSetting } from '../lib/store-settings';
+import { currentStoreId } from '../lib/store-context';
+import { setTxTimeouts } from '../lib/tx';
+import { parse } from '../lib/validate';
+import { erpOpAbandoned } from './erp-ops';
+import { leisurePlan, syncLeisureTables } from './leisure';
+import { readSpaceSheet } from './space-import';
+import {
+  ZoneChoiceInput,
+  createChosenZones,
+  loadFloorsZones,
+  newZoneKey,
+  nextZoneOf,
+  resolveArea,
+  zoneGroupsOf,
+  zoneTargetsOf,
+  type FloorRow,
+  type ZoneChoices,
+  type ZoneTarget,
+} from './space-import-zones';
+import { lockLedger } from './spaces';
+import { assertNewTableTypes, assertTableTypeKind } from './table-types';
+import { loadUsageRules } from './usages';
+
+/** 开单即占用的业态最多几个（与后台规则的保存一样） */
+const MAX_USAGE_TYPES = 20;
+
+const ApplyInput = z
+  .object({
+    fileName: z.string().trim().min(1, '缺少文件名').max(200, '文件名太长'),
+    csv: z.string().max(2_000_000, '文件太大，请分批导入').optional(),
+    xlsxBase64: z.string().max(2_800_000, '文件太大，请分批导入').optional(),
+    /** 跳过有问题的行、先写其余的 */
+    skipInvalid: z.boolean().default(false),
+    zones: z.array(ZoneChoiceInput).max(300).optional(),
+    clientKey: z.uuid('缺少有效的操作编号，请刷新页面后重试'),
+    storeId: z.number().int().positive().optional(),
+  })
+  .refine((f) => !!f.csv !== !!f.xlsxBase64, { message: '请选择一个 Excel 或 CSV 文件', path: ['xlsxBase64'] });
+
+interface Existing {
+  id: number;
+  code: string;
+  businessType: string;
+  floorId: number;
+  zoneId: number | null;
+  displayName: string;
+  nameEn: string;
+  note: string;
+  active: boolean;
+  roomCategoryId: number | null;
+}
+
+type Line = ReturnType<typeof parseDeviceList>['rows'][number] & { floor: FloorRow; zoneId: number | null };
+
+interface DevicePlan extends DevicePreview {
+  lines: Line[];
+  had: Map<string, Existing>;
+  targetOf: (l: Line) => ZoneTarget;
+  /** 导入时要设成台位的业态 */
+  newTypes: string[];
+  /** 有问题、没算进来的行（跳过有问题的行时只跳这几行；没有行号的整份问题记在第 1 行之前的 0） */
+  dropped: Set<number>;
+}
+
+/** 按这家店此刻的台账算一遍（预览与导入共用；导入时在锁里算）。choices 为 undefined 是预览 */
+async function planDevices(db: Db, sheet: Sheet, fileName: string, actor: Actor, choices: ZoneChoices | undefined): Promise<DevicePlan> {
+  const parsed = parseDeviceList(sheet.header, sheet.rows);
+  const issues = [...parsed.issues];
+  const dropped = new Set(parsed.issues.filter((i) => parsed.rows.length > 0 || i.row > 1).map((i) => i.row));
+  const drop = (row: number, message: string) => {
+    issues.push({ row, message });
+    dropped.add(row);
+  };
+  const { floors, zones } = await loadFloorsZones(db);
+  const rules = await loadUsageRules(db);
+  const tableTypes = new Set(rules.leisureTypes ?? []);
+  const codes = parsed.rows.map((r) => r.code);
+  const had = new Map(
+    (codes.length
+      ? await db<Existing[]>`
+          SELECT id, code, business_type, floor_id, zone_id, display_name, name_en, note, active, room_category_id
+          FROM spaces WHERE store_id = ${currentStoreId()} AND (code IN ${db(codes)} OR bed_no IN ${db(codes)})`
+      : []
+    ).map((x) => [x.code, { ...x, id: Number(x.id), floorId: Number(x.floorId), zoneId: x.zoneId === null ? null : Number(x.zoneId) }]),
+  );
+  // 新设成台位的业态：种类不对的（客房、技师服务、休息大厅）、超过 20 个的、没有「系统设置」权限的，那几行不写
+  const typeProblem = new Map<string, string | null>();
+  let room = MAX_USAGE_TYPES - rules.businessTypes.length;
+  for (const t of new Set(parsed.rows.map((r) => r.type))) {
+    if (tableTypes.has(t)) continue;
+    let problem: string | null = null;
+    try {
+      assertTableTypeKind(t);
+    } catch (e) {
+      if (!(e instanceof AppError)) throw e;
+      problem = e.message;
+    }
+    if (!problem && !can(actor, 'settings.manage')) problem = `「${t}」还不是台位：设成台位改的是开单即占用的规则，要「系统设置」权限，请店长来导`;
+    if (!problem && !rules.businessTypes.includes(t) && room-- <= 0) problem = `开单即占用的业态已经 ${MAX_USAGE_TYPES} 个，「${t}」加不进去：先到后台去掉不用的`;
+    typeProblem.set(t, problem);
+  }
+  const lines: Line[] = [];
+  for (const r of parsed.rows) {
+    const at = resolveArea(r.area, floors, zones);
+    if ('error' in at) {
+      drop(r.row, at.error);
+      continue;
+    }
+    const tp = typeProblem.get(r.type);
+    if (tp) {
+      drop(r.row, tp);
+      continue;
+    }
+    const x = had.get(r.code);
+    if (x && x.businessType !== r.type) {
+      drop(r.row, `位置号 ${r.code} 在台账里已是「${x.businessType}」的${x.roomCategoryId !== null ? '房间' : ''}，不能改成「${r.type}」的台位：换一个位置号，或先在空间台账里改它`);
+      continue;
+    }
+    if (x && x.roomCategoryId !== null) {
+      drop(r.row, `位置号 ${r.code} 在台账里是房型里的房间，台位不归房型：先在房间详情里改成「按业态归」`);
+      continue;
+    }
+    lines.push({ ...r, floor: at.floor, zoneId: at.zone?.id ?? null });
+  }
+
+  // 消费分区写楼层的：按「设备类型@楼层」认区域（这种台位在那一层已有的多数在哪个区）
+  const lineTypes = [...new Set(lines.map((l) => l.type))];
+  const zoneOfType = lineTypes.length
+    ? await db<{ businessType: string; floorId: number; zoneId: number }[]>`
+        SELECT business_type, floor_id, zone_id FROM spaces WHERE store_id = ${currentStoreId()} AND active AND zone_id IS NOT NULL AND business_type IN ${db(lineTypes)}`
+    : [];
+  const groupsIn = new Map<string, { type: string; floor: FloorRow; codes: string[] }>();
+  for (const l of lines.filter((x) => x.zoneId === null)) {
+    const k = `${l.type}@${l.floor.code}`;
+    if (!groupsIn.has(k)) groupsIn.set(k, { type: l.type, floor: l.floor, codes: [] });
+    groupsIn.get(k)!.codes.push(l.code);
+  }
+  const zoneGroups = zoneGroupsOf(
+    [...groupsIn.values()].map((g) => ({
+      ...g,
+      existingZones: zoneOfType.filter((x) => x.businessType === g.type && Number(x.floorId) === g.floor.id).map((x) => Number(x.zoneId)),
+    })),
+    zones,
+  );
+  const targets = zoneTargetsOf(zoneGroups, choices, zones, (code) => floors.find((f) => f.code === code)!.id);
+  const targetOf = (l: Line): ZoneTarget => (l.zoneId !== null ? { kind: 'zone', zoneId: l.zoneId } : targets.get(`${l.type}@${l.floor.code}`)!);
+
+  const rows: DevicePreviewRow[] = lines.map((l) => {
+    const x = had.get(l.code);
+    const name = l.name ?? x?.displayName ?? `${l.type} ${l.code}`;
+    if (!x) return { row: l.row, code: l.code, type: l.type, floor: l.floor.code, name, state: 'new', changes: [] };
+    const changes: string[] = [];
+    if (!x.active) changes.push('启用');
+    if (x.floorId !== l.floor.id) changes.push('楼层');
+    const next = nextZoneOf(targetOf(l), x, l.floor.id);
+    if (next === 'new' || next !== x.zoneId) changes.push('区域');
+    if (l.name !== null && l.name !== x.displayName) changes.push('名称');
+    if (l.nameEn !== null && l.nameEn !== x.nameEn) changes.push('英文名');
+    if (l.note !== null && l.note !== x.note) changes.push('描述');
+    return { row: l.row, code: l.code, type: l.type, floor: l.floor.code, name, state: changes.length ? 'updated' : 'same', changes };
+  });
+
+  const priced = new Set((await leisurePlan(db)).rows.map((r) => r.name));
+  const typeNames = lineTypes;
+  const notices: string[] = [];
+  const withO = lines.filter((l) => hasLetterO(l.code)).map((l) => l.code);
+  if (withO.length) notices.push(`位置号里有字母 O：${withO.join('、')}——是不是想写数字 0？照表里的原样建，要改先改表`);
+  const unpriced = typeNames.filter((t) => !priced.has(t));
+  if (unpriced.length)
+    notices.push(
+      `价目表「娱乐价格」里没有${unpriced.map((t) => `「${t}」`).join('')}这一行：台位照建，计费不设（开台不收台费）。设备类型与价目表这一行写成同一个名字就对上了${priced.size ? `（价目表里有：${[...priced].join('、')}）` : ''}`,
+    );
+  return {
+    fileName,
+    fileSha256: sheet.sha256,
+    rows,
+    types: typeNames.map((t) => ({ name: t, count: lines.filter((l) => l.type === t).length, isTable: tableTypes.has(t), priced: priced.has(t) })),
+    zones: zoneGroups,
+    issues,
+    notices,
+    summary: {
+      total: rows.length,
+      created: rows.filter((r) => r.state === 'new').length,
+      updated: rows.filter((r) => r.state === 'updated').length,
+      unchanged: rows.filter((r) => r.state === 'same').length,
+    },
+    lines,
+    had,
+    targetOf,
+    newTypes: typeNames.filter((t) => !tableTypes.has(t)),
+    dropped,
+  };
+}
+
+/** 预览（只读）：页面上「空间台账 → 导入」选了《娱乐设备》 */
+export async function previewDevices(db: Db, sheet: Sheet, fileName: string, actor: Actor): Promise<DevicePreview> {
+  const { lines: _l, had: _h, targetOf: _t, newTypes: _n, dropped: _d, ...preview } = await planDevices(db, sheet, fileName, actor, undefined);
+  return preview;
+}
+
+export async function applyDeviceImport(deps: Deps, raw: unknown, actor: Actor, ip?: string): Promise<DeviceImportResult> {
+  const f = parse(ApplyInput, raw);
+  if (f.storeId !== undefined && f.storeId !== currentStoreId()) throw conflict('STORE_MISMATCH', '这次导入是在另一家门店提交的：请切回原来的门店再查回或重提');
+  const requestHash = hashRequest({ ...f, clientKey: undefined });
+  const { sheet, kind } = readSpaceSheet(f);
+  if (kind !== 'devices') throw unprocessable('IMPORT_KIND', '这不是《娱乐设备》：请重新选择文件、预览以后再导入');
+  const r = await deps.sql.begin(async (tx) => {
+    await setTxTimeouts(tx);
+    await lockOpKey(tx, f.clientKey);
+    const [seen] = await tx<{ opType: string; requestHash: string; refId: number }[]>`SELECT op_type, request_hash, ref_id FROM idempotency_keys WHERE key = ${f.clientKey}`;
+    if (seen) {
+      if (seen.opType !== 'space_import' || seen.requestHash !== requestHash) throw conflict('IDEMPOTENCY_CONFLICT', '该操作编号已用于另一次导入，请刷新页面后重新选择文件');
+      return { importId: Number(seen.refId), replayed: true, created: [], updated: [], newTypes: [], types: [] };
+    }
+    await assertNotFenced(tx, f.clientKey, 'space_import', erpOpAbandoned);
+    // 规则设置的锁在台账锁之前（与「按价目表一键建」同一个顺序）
+    await lockSettings(tx);
+    await lockLedger(tx);
+    const p = await planDevices(tx, sheet, f.fileName, actor, f.zones);
+    const blocking = f.skipInvalid ? p.issues.filter((i) => !p.dropped.has(i.row)) : p.issues;
+    if (blocking.length) {
+      throw unprocessable(
+        'IMPORT_INVALID',
+        `有 ${blocking.length} 处要先改好才能导入：${blocking
+          .slice(0, 3)
+          .map((i) => `第 ${i.row} 行 ${i.message}`)
+          .join('；')}`,
+        { issues: blocking },
+      );
+    }
+    if (p.lines.length === 0) throw unprocessable('IMPORT_NOTHING_NEW', '没有要写的：每一行都有问题');
+    // 新设成台位的业态：核对不在房型里（拿房型锁），写进开单即占用的规则
+    const newTypes = p.newTypes.filter((t) => p.lines.some((l) => l.type === t));
+    if (newTypes.length) {
+      await assertNewTableTypes(tx, newTypes);
+      const before = await loadUsageRules(tx);
+      const after = {
+        ...before,
+        businessTypes: [...before.businessTypes, ...newTypes.filter((t) => !before.businessTypes.includes(t))],
+        leisureTypes: [...(before.leisureTypes ?? []), ...newTypes.filter((t) => !(before.leisureTypes ?? []).includes(t))],
+      };
+      await upsertSetting(tx, 'usage_rules', after, actor.id);
+      await writeAudit(tx, { staffId: actor.id, action: 'settings_updated', targetType: 'settings', detail: { key: 'usage_rules', before, after, source: 'space_device_import' }, ip });
+    }
+    // 要改的已有空间按 id 升序锁住，锁住以后照锁住时的样子写
+    const changed = p.rows.filter((x) => x.state === 'updated');
+    const ids = changed.map((x) => p.had.get(x.code)!.id).sort((a, b) => a - b);
+    if (ids.length) await tx`SELECT id FROM spaces WHERE id IN ${tx(ids)} ORDER BY id FOR UPDATE`;
+    const fresh = await createChosenZones(
+      tx,
+      p.lines.flatMap((l) => {
+        const t = p.targetOf(l);
+        return t.kind === 'new' ? [{ floorId: l.floor.id, name: t.name }] : [];
+      }),
+      actor,
+      ip,
+    );
+    const zoneOf = (l: Line, cur: { floorId: number; zoneId: number | null } | null) => {
+      const t = p.targetOf(l);
+      const z0 = nextZoneOf(t, cur, l.floor.id);
+      return z0 === 'new' ? fresh.get(newZoneKey(l.floor.id, (t as { name: string }).name))! : z0;
+    };
+    const created: string[] = [];
+    const updated: string[] = [];
+    for (const row of p.rows) {
+      const l = p.lines.find((x) => x.code === row.code)!;
+      const x = p.had.get(row.code);
+      if (!x) {
+        await tx`
+          INSERT INTO spaces (code, floor_id, zone_id, business_type, capacity, display_name, name_en, note, sellable, verify_status, verified_by, verified_at, created_by)
+          VALUES (${l.code}, ${l.floor.id}, ${zoneOf(l, null)}, ${l.type}, 1, ${row.name}, ${l.nameEn ?? ''}, ${l.note ?? `空间台账导入《娱乐设备》「${f.fileName}」`.slice(0, 200)},
+                  true, 'confirmed', ${actor.id}, now(), ${actor.id})`;
+        created.push(l.code);
+      } else if (row.state === 'updated') {
+        await tx`
+          UPDATE spaces SET floor_id = ${l.floor.id}, zone_id = ${zoneOf(l, x)}, display_name = ${l.name ?? x.displayName}, name_en = ${l.nameEn ?? x.nameEn},
+                 note = ${l.note ?? x.note}, active = true, version = version + 1, updated_at = now()
+          WHERE id = ${x.id}`;
+        updated.push(l.code);
+      }
+    }
+    const skipped = [...new Set(p.issues.map((i) => i.row))].map((line) => `第 ${line} 行（有问题，没写）`);
+    const types = [...new Set(p.lines.map((l) => l.type))];
+    const [imp] = await tx<{ id: number }[]>`
+      INSERT INTO room_type_imports (mode, file_name, file_sha256, type_count, created_types, unchanged_types, created_rooms, updated_rooms, skipped_types, client_key, request_hash, created_by)
+      VALUES ('overlay', ${`娱乐设备：${f.fileName}`.slice(0, 200)}, ${createHash('sha256').update(p.fileSha256).digest('hex')}, ${types.length}, ${newTypes.length},
+              ${types.length - newTypes.length}, ${created.length}, ${updated.length}, ${skipped}, ${f.clientKey}, ${requestHash}, ${actor.id})
+      RETURNING id`;
+    const importId = Number(imp!.id);
+    await tx`INSERT INTO idempotency_keys (key, op_type, request_hash, ref_id, staff_id) VALUES (${f.clientKey}, 'space_import', ${requestHash}, ${importId}, ${actor.id})`;
+    await writeAudit(tx, {
+      staffId: actor.id,
+      action: 'space_import',
+      targetType: 'room_type_import',
+      targetId: importId,
+      detail: {
+        summary: `导入娱乐设备「${f.fileName}」：新建台位 ${created.length}、更新 ${updated.length}${newTypes.length ? `，设成台位 ${newTypes.join('、')}` : ''}${skipped.length ? `；没写入：${skipped.join('、')}` : ''}`,
+        fileName: f.fileName,
+        created,
+        updated,
+        newTypes,
+        skipped,
+      },
+      ip,
+    });
+    return { importId, replayed: false, created, updated, newTypes, types };
+  });
+  let pricing: DeviceImportResult['pricing'] = null;
+  if (!r.replayed && r.types.length) {
+    try {
+      const s = await syncLeisureTables(deps, { actor, ip }, { pricingOnly: true, types: r.types });
+      pricing = { types: s.types, blocked: s.skippedAll ? [{ name: '台位计费', reason: s.skippedAll }] : s.blocked };
+    } catch (e) {
+      pricing = { types: [], blocked: [{ name: '台位计费', reason: `没跟着价目表设（${e instanceof AppError ? e.message : '服务器出错'}）：到休闲娱乐的台位里核对` }] };
+    }
+  }
+  return { importId: r.importId, replayed: r.replayed, created: r.created, updated: r.updated, newTypes: r.newTypes, pricing };
+}
+
+export function registerDeviceImportRoutes(app: FastifyInstance, deps: Deps) {
+  const admin = guardAny('settings.manage', 'catalog.manage');
+  app.post('/api/admin/spaces/devices/imports', { preHandler: admin, bodyLimit: 4 * 1024 * 1024 }, async (req, reply) => {
+    const r = await applyDeviceImport(deps, req.body, req.actor, req.ip);
+    reply.code(r.replayed ? 200 : 201);
+    return r;
+  });
+}

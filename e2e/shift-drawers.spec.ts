@@ -100,6 +100,9 @@ test('按钱箱交班：后台切换 → 选钱箱开班 → 别人加入、收�
     await page.getByTestId('shift-counted-cash').fill('5200');
     await expect(page.getByTestId('shift-blind')).toBeVisible();
     await page.getByTestId('shift-reveal').click();
+    // 提交实点前再确认一次（S2 流程测试 #7）：写着实点金额，确认了才提交
+    await expect(page.getByTestId('shift-reveal-summary')).toContainText('¥5,200.00');
+    await page.getByTestId('shift-reveal-confirm').click();
     await expect(page.getByTestId('shift-diff')).toContainText('与应有一致');
     await expect(page.getByTestId('shift-operators')).toContainText('阿杰');
     await page.getByTestId('shift-close').click();

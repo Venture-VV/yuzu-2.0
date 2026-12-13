@@ -194,14 +194,30 @@ const MAX_TABLE_NO = 99;
  * 默认做法（待确认，PENDING_DECISIONS RF31）：建在这种业态已有台位的那一层，没有的建在别的台位最多的那一层，再没有的建在第一层；
  * 没写设备号的按台数编号：前缀沿用已有台位的，没有的用默认前缀（台球 TQ、乒乓球 PP……），序号从 01 起跳过已用的编码。
  */
-export async function syncLeisureTables(deps: Deps, ctx: OpContext): Promise<LeisureSyncResult> {
+export async function syncLeisureTables(deps: Deps, ctx: OpContext, opts: { pricingOnly?: boolean; types?: readonly string[] } = {}): Promise<LeisureSyncResult> {
   const out: LeisureSyncResult = { types: [], created: [], blocked: [], skippedAll: null };
   const plan = await leisurePlan(deps.sql);
+  // pricingOnly（店主 2026-12-13，TZ2、TZ12：价目表只管价格）：不建台位，只给台账里已有在用台位的业态设台位与计费；
+  // types：只看这几种（空间台账导入《娱乐设备》以后对一遍刚导进来的业态）
+  const only = opts.types ? new Set(opts.types) : null;
+  if (only) plan.rows = plan.rows.filter((r) => only.has(r.name));
   if (plan.rows.length === 0) return out;
   if (!can(ctx.actor, 'settings.manage')) {
-    out.skippedAll = '台位没自动建：要「系统设置」权限（改的是开单即占用的规则）。请店长到休闲娱乐点「按价目表一键建」';
+    out.skippedAll = opts.pricingOnly
+      ? '台位计费没跟着价目表改：要「系统设置」权限（改的是开单即占用的规则）。请店长到休闲娱乐的台位里核对'
+      : '台位没自动建：要「系统设置」权限（改的是开单即占用的规则）。请店长到休闲娱乐点「按价目表一键建」';
     return out;
   }
+  /** 台账里有在用台位（这个业态的空间）的业态：pricingOnly 只给这些设 */
+  const placed = new Set(
+    opts.pricingOnly
+      ? (
+          await deps.sql<{ businessType: string }[]>`
+          SELECT DISTINCT business_type FROM spaces WHERE store_id = ${currentStoreId()} AND active AND deleted_at IS NULL AND room_category_id IS NULL`
+        ).map((x) => x.businessType)
+      : [],
+  );
+  const noTables = (name: string) => `台账里还没有「${name}」的台位，计费没设：在空间台账导入《娱乐设备》（设备类型写「${name}」），名字要与价目表这一行一样`;
   // 都已经是台位、计费一样、台数够的什么都不写
   const before = await loadUsageRules(deps.sql);
   const allCodes = plan.rows.flatMap((r) => r.codes);
@@ -215,9 +231,16 @@ export async function syncLeisureTables(deps: Deps, ctx: OpContext): Promise<Lei
   );
   // 设备号里有还没建的、被别的业态占了的、停用着的：都要进事务（建上，或写明原因）
   const short = (r: LeisurePlanRow) => (r.codes.length ? r.codes.some((c) => had.get(c)?.businessType !== r.name || !had.get(c)!.active) : r.existing < r.units);
-  const todo = plan.rows.filter((r) => !r.problem && r.itemId !== null && (!(before.leisureTypes ?? []).includes(r.name) || !samePricing(before.pricing[r.name], r) || short(r)));
+  const todo = plan.rows.filter(
+    (r) =>
+      !r.problem &&
+      r.itemId !== null &&
+      (!opts.pricingOnly || placed.has(r.name)) &&
+      (!(before.leisureTypes ?? []).includes(r.name) || !samePricing(before.pricing[r.name], r) || (!opts.pricingOnly && short(r))),
+  );
   if (todo.length === 0) {
     out.blocked = plan.rows.filter((r) => r.problem).map((r) => ({ name: r.name, reason: r.problem! }));
+    if (opts.pricingOnly) for (const r of plan.rows.filter((x) => !x.problem && !placed.has(x.name))) out.blocked.push({ name: r.name, reason: noTables(r.name) });
     return out;
   }
   await saveRuleSetting<UsageRules>(
@@ -239,9 +262,13 @@ export async function syncLeisureTables(deps: Deps, ctx: OpContext): Promise<Lei
       ).map((x) => ({ ...x, floorId: Number(x.floorId) }));
       const taken = new Set(spaces.map((x) => x.code));
       const next: UsageRules = { businessTypes: [...cur.businessTypes], pricing: { ...cur.pricing }, leisureTypes: [...(cur.leisureTypes ?? [])] };
-      for (const row of fresh.rows) {
+      for (const row of fresh.rows.filter((r) => !only || only.has(r.name))) {
         if (row.problem || row.itemId === null) {
           out.blocked.push({ name: row.name, reason: row.problem ?? '没对接收银项目' });
+          continue;
+        }
+        if (opts.pricingOnly && !spaces.some((x) => x.active && x.businessType === row.name)) {
+          out.blocked.push({ name: row.name, reason: noTables(row.name) });
           continue;
         }
         if (!next.leisureTypes!.includes(row.name)) {
@@ -262,6 +289,7 @@ export async function syncLeisureTables(deps: Deps, ctx: OpContext): Promise<Lei
         const was = cur.pricing[row.name];
         next.pricing[row.name] = { feeItemId: row.itemId, minMinutes: row.minMinutes, stepMinutes: row.stepMinutes, openFeeItemId: was?.openFeeItemId ?? null, extraPrice: row.extraPrice };
         if (!(cur.leisureTypes ?? []).includes(row.name) || !samePricing(was, row)) out.types.push(row.name);
+        if (opts.pricingOnly) continue;
         const mine = spaces.filter((x) => x.businessType === row.name);
         // 价目表写了设备号的：要的就是这几个编码；已经有了的不动，被别的业态占了、停用了的写明原因
         const codesLeft = row.codes.filter((code) => {
@@ -307,7 +335,14 @@ export async function syncLeisureTables(deps: Deps, ctx: OpContext): Promise<Lei
         staffId: ctx.actor.id,
         action: 'leisure_setup',
         targetType: 'settings',
-        detail: { source: 'price_catalog_activate', catalog: fresh.catalogTitle, types: out.types, created: out.created, blocked: out.blocked },
+        detail: {
+          source: opts.types ? 'space_device_import' : 'price_catalog_activate',
+          pricingOnly: !!opts.pricingOnly,
+          catalog: fresh.catalogTitle,
+          types: out.types,
+          created: out.created,
+          blocked: out.blocked,
+        },
         ip: ctx.ip,
       });
       return next;

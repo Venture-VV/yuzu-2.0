@@ -543,7 +543,7 @@ async function runImport(tx: Tx, ctx: OpContext, sheet: Sheet, reason: string, o
       const st = stationByName.get(norm(stationText));
       if (st) p.stationId = st.id;
       else if (lenient) p.stationMiss = stationText;
-      else bad(`档口「${stationText}」不存在（先在后台「餐饮 → 出品档口与菜品」里建）`);
+      else bad(`档口「${stationText}」不存在（先在后台「餐饮 → 餐饮设置 → 出品档口」里建）`);
     } else if (lenient) {
       // 门店模板：出品档口空着的新菜用这个小类的默认档口（小类建完再挑，见下面）
       p.stationMiss = '';
@@ -728,7 +728,7 @@ async function runImport(tx: Tx, ctx: OpContext, sheet: Sheet, reason: string, o
         } else if (activeStations[0]) {
           p.stationId = activeStations[0].id;
           addDraft(p, '出品档口', p.stationMiss ? `出品档口「${p.stationMiss}」不存在` : `出品档口没写，「${slotLabel(p.slot)}」也没设默认档口`);
-        } else p.problems.push('还没有启用的出品档口：先在后台「餐饮 → 出品档口与菜品」里建一个');
+        } else p.problems.push('还没有启用的出品档口：先在后台「餐饮 → 餐饮设置 → 出品档口」里建一个');
       }
       // 草稿先下架（补齐以前不能上架）
       if (p.draft.length) p.active = false;

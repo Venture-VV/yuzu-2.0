@@ -1,7 +1,7 @@
-// 各模块单独的价目表模板与「按模板导出」（店主 2026-11-24《价目表模板替换与页面维护需求说明》）：
-// 门店价格 / 娱乐价格 / 房间价格 / 零点菜品价格 / 按摩及助浴价格各一个文件，格式照店主从总表拆出来的五个表格
-// （第 1 行门店名、表头、分类只在组首行写）。导出把页面上改过的价目按同一个格式写回去：导出的文件原样再导入，
-// 条目不丢、不重复（tests/price-catalog-sheets.test.ts 逐项核对）。
+// 价目表的导入模板与「按模板导出」：整份、各张表都照店主 2026-12-13 给的《价目表 1119》的版式（TZ1，docs/PRICE_CATALOG.md 第 15 节）——
+// 门店价格、娱乐价格第 1 行门店名；娱乐四列；房间价格没有标题行、表头「房型 总数 收费参考 （空） 备注 （空）」；零点菜品四节、每节八列；
+// 按摩及助浴十二列；分类只在组首行写。模板就是这几张表的表头、数据留空；导出多一列「项目编码（系统生成）」，
+// 把页面上改过的价目按同一个格式写回去：导出的文件原样再导入，条目不丢、不重复（tests/price-catalog-sheets.test.ts 逐项核对）。
 // 写法与 parse.ts 的读法一一对应：「39/2h」「加钟/19.9」「399/2H起开」「超时199/H」「999封顶」「6小时：999」「S301-S339」……
 
 import { DISH_SECTIONS, PRICE_SHEET_NAMES, STORED_VALUE_SHEET_NAME, type PriceCatalogEntry, type PriceSheet, type PriceVariant } from '@shared/price-catalog';
@@ -99,20 +99,26 @@ function storeRows(entries: PriceCatalogEntry[], linked: readonly StoreLinkedRow
 
 // ───────────────────────── 娱乐价格 ─────────────────────────
 
-/** 店主 2026-12-11 新模版：类型、数量、价格、备注、其他备注（设备号 / 房间号，「设备号：PS01-PS03 PS05-PS13」，导回去照样认） */
+/**
+ * 《价目表 1119》的四列：类型、数量、价格、备注。以前导入时记下的设备号写在备注最后（「设备号：PS01-PS03 PS05-PS13」），
+ * 导回去照样认（parse.ts 的 deviceCodesOf）；台位不再按它建（TZ2），在空间台账导入《娱乐设备》
+ */
 function entertainmentRows(entries: PriceCatalogEntry[]): Cell[][] {
   return live(entries, 'entertainment').map((e) => {
     const base = e.priceCents !== null ? yuan(e.priceCents) : '';
     const price = e.durationMinutes !== null && base !== '' ? `${base}/${dur(e.durationMinutes).toLowerCase()}` : base;
-    const note = [e.note, e.extraPriceCents !== null ? `加钟/${yuan(e.extraPriceCents)}` : ''].filter(Boolean).join(' ');
-    return [e.name, e.unitsCount ?? '', price, note, e.roomNumbers.length ? `设备号：${roomsText(e.roomNumbers)}` : '', code(e)];
+    const note = [e.note, e.extraPriceCents !== null ? `加钟/${yuan(e.extraPriceCents)}` : '', e.roomNumbers.length ? `设备号：${roomsText(e.roomNumbers)}` : ''].filter(Boolean).join(' ');
+    return [e.name, e.unitsCount ?? '', price, note, code(e)];
   });
 }
 
 // ───────────────────────── 房间价格 ─────────────────────────
 
-/** 新版式（店主 2026-12-11「房间价格新模版按我这个来」，与房型台账同一个版式）的表头；最后多一列项目编码（系统生成，导入时不读） */
-export const ROOM_SHEET_HEAD = ['房型', '总数', '收费参考', '费用备注', '区域', 'CRM模块', '房间备注', '其他备注'];
+/**
+ * 《价目表 1119》的表头：第四列（超时、封顶、钟点房价）与第六列（说明）表头空着，照原表（TZ1）。
+ * 2026-12-11 那一版八列的（区域、CRM模块、房间备注）导入照样认，不再给模板：房间在空间台账导入（TZ2）
+ */
+const ROOM_SHEET_HEAD = ['房型', '总数', '收费参考', '', '备注', ''];
 
 /** 房间备注：导入时的原文还对得上房号的照原样写（几人间、按楼层写的都在里面），页面上改过房号的按房号重写 */
 function roomNoteOf(e: PriceCatalogEntry): string {
@@ -121,13 +127,21 @@ function roomNoteOf(e: PriceCatalogEntry): string {
   return note && same([...new Set(roomCodesNoFour(note))], e.roomNumbers) ? note : roomsText(e.roomNumbers);
 }
 
-/** 一项房型 → 表里的几行：[房型, 总数, 收费参考, 费用备注, 区域, CRM模块, 房间备注, 其他备注, 项目编码] */
+/**
+ * 原来的版式（parse.ts 的 roomSheet）：备注第一行认房号，后面几行是说明（存进这一项的备注），第六列不读。
+ * 所以第一行写房号（导入时的原文第一行就对得上房号的照写），说明写在下面几行
+ */
+function roomNoteLines(e: PriceCatalogEntry): string {
+  const first = roomNoteOf(e).split('\n')[0] ?? '';
+  const codes = [...new Set(roomCodesNoFour(first))];
+  const line = codes.length === e.roomNumbers.length && codes.every((c) => e.roomNumbers.includes(c)) ? first : roomsText(e.roomNumbers);
+  return [line, e.note].filter(Boolean).join('\n');
+}
+
+/** 一项房型 → 表里的几行：[房型, 总数, 收费参考, （超时、封顶、钟点房）, 备注（房号）, （说明）, 项目编码] */
 function roomEntryRows(e: PriceCatalogEntry): Cell[][] {
   const units = e.unitsCount !== null ? `${e.unitsCount}间` : '';
   const y = (c: number | null) => (c === null ? '' : String(yuan(c)));
-  const area = e.roomArea ?? '';
-  // CRM模块：导入时写了的照写，没写的空着（再导入也是空、不改房型的板块）
-  const module = e.roomModule ?? '';
   if (/轰趴/.test(e.name)) {
     // 一个面积一行：6 / 12 小时与包天的价、面积（房号）几人位
     const groups = new Map<string, PriceVariant[]>();
@@ -140,7 +154,7 @@ function roomEntryRows(e: PriceCatalogEntry): Cell[][] {
       const seats = vs.find((v) => v.seats)?.seats;
       const rooms = roomsText(vs.find((v) => v.roomNumbers?.length)?.roomNumbers ?? []);
       const desc = [size ? `${size}平${rooms ? `（${rooms})` : ''}` : rooms, seats ? `${seats}人位` : ''].filter(Boolean).join(' ');
-      return [e.name, i === 0 ? units : '', prices, '', i === 0 ? area : '', module, desc, i === 0 ? e.note : '', i === 0 ? code(e) : ''];
+      return [e.name, i === 0 ? units : '', prices, '', desc, i === 0 ? e.note : '', i === 0 ? code(e) : ''];
     });
   }
   if (/餐饮包房/.test(e.name)) {
@@ -150,12 +164,12 @@ function roomEntryRows(e: PriceCatalogEntry): Cell[][] {
       ...e.variants.filter((v) => v.label === '低消').map((v) => (v.note && v.note.includes(String(y(v.priceCents))) ? v.note : `低消：${y(v.priceCents)}元起`)),
       ...(e.extraPriceCents !== null ? [`超出按照${y(e.extraPriceCents)}元/小时收费。`] : []),
     ];
-    return [[e.name, units, lines.join('\n'), '', area, module, roomNoteOf(e), e.note, code(e)]];
+    return [[e.name, units, lines.join('\n'), '', roomNoteOf(e), e.note, code(e)]];
   }
   if (/客房/.test(e.name)) {
     const nights = e.variants.filter((v) => v.unit === '晚').map((v) => `${v.label.replace(/\s*过夜$/, '')} ${y(v.priceCents)}/晚`.trim());
     const hours = e.variants.filter((v) => v.unit !== '晚' && v.minutes !== null).map((v) => `${y(v.priceCents)}/${v.minutes! / 60}小时`);
-    return [[e.name, units, nights.join('\n'), hours.join('\n'), area, module, roomNoteOf(e), e.note, code(e)]];
+    return [[e.name, units, nights.join('\n'), hours.join('\n'), roomNoteOf(e), e.note, code(e)]];
   }
   // 没有价格的（休息大厅「不收费」）写回「不收费」，再导入照样认
   const start = e.priceCents === null ? '不收费' : e.durationMinutes !== null ? `${y(e.priceCents)}/${dur(e.durationMinutes)}起开` : y(e.priceCents);
@@ -164,7 +178,7 @@ function roomEntryRows(e: PriceCatalogEntry): Cell[][] {
     ...e.variants.filter((v) => v.minutes !== null).map((v) => `${y(v.priceCents)}/${v.minutes! / 60}H`),
     e.capCents !== null ? `${y(e.capCents)}封顶` : '',
   ].filter(Boolean);
-  return [[e.name, units, start, rule.join('\n'), area, module, roomNoteOf(e), e.note, code(e)]];
+  return [[e.name, units, start, rule.join('\n'), roomNoteLines(e), '', code(e)]];
 }
 
 const roomRows = (entries: PriceCatalogEntry[]) => live(entries, 'room').flatMap(roomEntryRows);
@@ -177,24 +191,39 @@ const DISH_TITLES: Record<(typeof DISH_SECTIONS)[number], string> = {
   午餐: '午餐自助零点菜品',
   晚餐: '晚餐自助零点菜品',
 };
-const DISH_HEAD = ['序号', '菜品分类', '菜品名称', '售价', '单位', ITEM_CODE_HEAD];
+/** 《价目表 1119》每节八列：成本、成本率、标签系统不存（导入不读），导出空着 */
+const DISH_HEAD = ['序号', '菜品分类', '菜品名称', '售价', '单位', '成本', '成本率', '标签'];
 
-function dishSheet(entries: PriceCatalogEntry[], withEmpty: boolean): Pick<WbSheet, 'rows' | 'merges'> {
+function dishSheet(entries: PriceCatalogEntry[], withEmpty: boolean, template: boolean): Pick<WbSheet, 'rows' | 'merges'> {
+  const head8 = template ? DISH_HEAD : [...DISH_HEAD, ITEM_CODE_HEAD];
+  const last = String.fromCharCode(64 + head8.length);
   const rows: WbSheet['rows'] = [];
   const merges: string[] = [];
   const dishes = live(entries, 'dish');
   for (const section of DISH_SECTIONS) {
     const mine = dishes.filter((d) => d.section === section);
     if (!mine.length && !withEmpty) continue;
-    rows.push(banner(DISH_TITLES[section], 6));
-    merges.push(`A${rows.length}:F${rows.length}`);
-    rows.push(head(DISH_HEAD));
-    let last = '';
+    rows.push(banner(DISH_TITLES[section], head8.length));
+    merges.push(`A${rows.length}:${last}${rows.length}`);
+    rows.push(head(head8));
+    let prev = '';
     for (const d of mine) {
       // 有英文的照品牌部的表写成一格「中文 换行 英文」，导回来分得开（图片导不出来，导回来没图的行不动原来的图）
       const bi = (zh: string, en: string | undefined) => (en ? `${zh}\n${en}` : zh);
-      rows.push(row([d.code, d.category === last ? '' : bi(d.category, d.categoryEn), bi(d.name, d.nameEn), d.priceCents !== null ? yuan(d.priceCents) : '', d.unit, code(d)]));
-      last = d.category;
+      rows.push(
+        row([
+          d.code,
+          d.category === prev ? '' : bi(d.category, d.categoryEn),
+          bi(d.name, d.nameEn),
+          d.priceCents !== null ? yuan(d.priceCents) : '',
+          d.unit,
+          '',
+          '',
+          '',
+          ...(template ? [] : [code(d)]),
+        ]),
+      );
+      prev = d.category;
     }
     if (!mine.length) rows.push({ cells: [] });
   }
@@ -203,7 +232,8 @@ function dishSheet(entries: PriceCatalogEntry[], withEmpty: boolean): Pick<WbShe
 
 // ───────────────────────── 按摩及助浴价格 ─────────────────────────
 
-const MASSAGE_HEAD = ['板块分类', '编号', '项目名称', '类型', '时长', '专业价', '资深价', '核心针对人群', '服务操作内容', '项目亮点', ITEM_CODE_HEAD];
+/** 《价目表 1119》十二列：核心定位、思路系统不存（导入不读），导出空着 */
+const MASSAGE_HEAD = ['板块分类', '编号', '项目名称', '类型', '时长', '专业价', '资深价', '核心针对人群', '服务操作内容', '项目亮点', '核心定位', '思路'];
 const VENUE_TEXT = { room: '房间', lobby: '大堂', bath: '浴区' } as const;
 
 function massageRows(entries: PriceCatalogEntry[]): Cell[][] {
@@ -233,6 +263,8 @@ function massageRows(entries: PriceCatalogEntry[]): Cell[][] {
       e.audience,
       e.content,
       e.highlight,
+      '',
+      '',
       code(e),
     ];
   });
@@ -240,38 +272,47 @@ function massageRows(entries: PriceCatalogEntry[]): Cell[][] {
 
 // ───────────────────────── 一张表 ─────────────────────────
 
-/** 一张表的工作表：entries 为空就是导入模板（表头照门店的表格、数据留空） */
-export function priceSheet(sheet: PriceSheet, entries: PriceCatalogEntry[], storeName: string, linked: readonly StoreLinkedRow[] = []): WbSheet {
+/**
+ * 一张表的工作表。template：导入模板——照《价目表 1119》的表头、数据留空、不要项目编码一列（TZ1）；
+ * 否则是「按模板导出」：同一个版式，每行最后多一列项目编码
+ */
+export function priceSheet(sheet: PriceSheet, entries: PriceCatalogEntry[], storeName: string, linked: readonly StoreLinkedRow[] = [], template = false): WbSheet {
   const name = PRICE_SHEET_NAMES[sheet];
   const title = storeName || name;
+  /** 模板去掉最后一列（项目编码） */
+  const cut = (cells: Cell[]) => (template ? cells.slice(0, -1) : cells);
+  const withCode = (h: string[]) => (template ? h : [...h, ITEM_CODE_HEAD]);
+  const colEnd = (n: number) => String.fromCharCode(64 + n);
   if (sheet === 'store') {
+    const h = withCode(['类型', '项目', '价格', '备注', '时间']);
     return {
       name,
       widths: [10, 16, 10, 24, 28, 12],
-      rows: [banner(title, 6), head(['类型', '项目', '价格', '备注', '时间', ITEM_CODE_HEAD]), ...storeRows(entries, linked).map(row)],
-      merges: ['A1:F1'],
+      rows: [banner(title, h.length), head(h), ...storeRows(entries, linked).map((r) => row(cut(r)))],
+      merges: [`A1:${colEnd(h.length)}1`],
     };
   }
   if (sheet === 'entertainment') {
+    const h = withCode(['类型', '数量', '价格', '备注']);
     return {
       name,
-      widths: [14, 8, 12, 18, 48, 12],
-      rows: [banner(title, 6), head(['类型', '数量', '价格', '备注', '其他备注', ITEM_CODE_HEAD]), ...entertainmentRows(entries).map(row)],
-      merges: ['A1:F1'],
+      widths: [14, 8, 12, 40, 12],
+      rows: [banner(title, h.length), head(h), ...entertainmentRows(entries).map((r) => row(cut(r)))],
+      merges: [`A1:${colEnd(h.length)}1`],
     };
   }
   if (sheet === 'room') {
-    return { name, widths: [12, 8, 26, 20, 10, 10, 40, 30, 12], rows: [head([...ROOM_SHEET_HEAD, ITEM_CODE_HEAD]), ...roomRows(entries).map(row)] };
+    return { name, widths: [12, 8, 26, 20, 40, 30, 12], rows: [head(withCode(ROOM_SHEET_HEAD)), ...roomRows(entries).map((r) => row(cut(r)))] };
   }
   if (sheet === 'dish') {
-    return { name, widths: [6, 12, 30, 8, 6, 12], ...dishSheet(entries, entries.length === 0) };
+    return { name, widths: [6, 12, 30, 8, 6, 8, 8, 10, 12], ...dishSheet(entries, entries.length === 0, template) };
   }
-  return { name, widths: [10, 6, 22, 10, 8, 8, 8, 30, 30, 30, 12], rows: [head(MASSAGE_HEAD), ...massageRows(entries).map(row)] };
+  return { name, widths: [10, 6, 22, 10, 8, 8, 8, 30, 30, 30, 16, 20, 12], rows: [head(withCode(MASSAGE_HEAD)), ...massageRows(entries).map((r) => row(cut(r)))] };
 }
 
-/** 整份（五张表 + 储值政策那一句）：与六张表的总模板同一个格式 */
-export function priceSheets(entries: PriceCatalogEntry[], storeName: string, notes: Record<string, string>, linked: readonly StoreLinkedRow[] = []): WbSheet[] {
-  const sheets: WbSheet[] = (['store', 'entertainment', 'room', 'dish', 'massage'] as const).map((s) => priceSheet(s, entries, storeName, s === 'store' ? linked : []));
+/** 整份（五张表 + 储值政策那一句），与《价目表 1119》同一个格式；template 见 priceSheet */
+export function priceSheets(entries: PriceCatalogEntry[], storeName: string, notes: Record<string, string>, linked: readonly StoreLinkedRow[] = [], template = false): WbSheet[] {
+  const sheets: WbSheet[] = (['store', 'entertainment', 'room', 'dish', 'massage'] as const).map((s) => priceSheet(s, entries, storeName, s === 'store' ? linked : [], template));
   sheets.push({ name: STORED_VALUE_SHEET_NAME, widths: [40], rows: [banner(STORED_VALUE_SHEET_NAME, 1), ...(notes[STORED_VALUE_SHEET_NAME] ? [row([notes[STORED_VALUE_SHEET_NAME]])] : [])] });
   sheets[0]!.active = true;
   return sheets;

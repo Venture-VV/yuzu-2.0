@@ -103,10 +103,14 @@ const row = (guestName: string, itemId: number, technicianId: number | null, sta
   note: '',
 });
 
-/** 预约整行快照（technician_overlap 另外看） */
-async function snapshot(db: Db) {
+/**
+ * 预约整行快照（technician_overlap 另外看）。like 给了只取升级前那份快照里有的列：升级到最新以后，后来的迁移给预约加的列
+ * （974 预约技师的类型、等级、进度等，都带默认值或为空）不算改了原有的行；原有的每一列仍要一模一样
+ */
+async function snapshot(db: Db, like?: string[]) {
+  const keys = like?.[0] ? Object.keys(JSON.parse(like[0]) as Record<string, unknown>) : null;
   const rows = await db<Record<string, unknown>[]>`SELECT * FROM bookings ORDER BY id`;
-  return rows.map(({ technicianOverlap: _, ...rest }) => JSON.stringify(rest));
+  return rows.map(({ technicianOverlap: _, ...rest }) => JSON.stringify(keys ? Object.fromEntries(keys.map((k) => [k, rest[k]])) : rest));
 }
 const flags = async (db: Db) =>
   (await db<{ bookingNo: string; technicianOverlap: boolean }[]>`SELECT booking_no, technician_overlap FROM bookings ORDER BY id`).map((r) => `${r.bookingNo}:${r.technicianOverlap}`);
@@ -174,7 +178,7 @@ describe('a）8.2.4 的库直接升级到最新', () => {
     // 三行都是一报多建的（不指定技师的那行现在的代码也写 true），每张一条审计；别的列一个不变
     expect((await flags(sql)).every((f) => f.endsWith(':true'))).toBe(true);
     expect(await backfillAudits(sql)).toBe(3);
-    expect(await snapshot(sql)).toEqual(snap);
+    expect(await snapshot(sql, snap)).toEqual(snap);
     expect(await diagnose(sql)).toEqual([]);
   }, 180_000);
 });
@@ -265,7 +269,7 @@ describe('b）已经跑过 570 的库（8.2.5–8.2.17）', () => {
       SELECT target_id, staff_id, detail FROM audit_logs WHERE action = 'booking_overlap_backfill' ORDER BY id`;
     expect(audits.map((a) => [Number(a.targetId), a.staffId, a.detail.row, a.detail.migration])).toEqual(legit.map((id, i) => [id, null, i, M740]));
     // 别的列一个不变
-    expect(await snapshot(sql)).toEqual(snap);
+    expect(await snapshot(sql, snap)).toEqual(snap);
 
     // 只读核对：逐对列出还在报的，写清出处
     const pairs = await diagnose(sql);
@@ -285,7 +289,7 @@ describe('b）已经跑过 570 的库（8.2.5–8.2.17）', () => {
     const text = await readFile(new URL(M740, MIGRATIONS), 'utf8');
     await sql.unsafe(text);
     await sql.unsafe(text);
-    expect(await snapshot(sql)).toEqual(snap);
+    expect(await snapshot(sql, snap)).toEqual(snap);
     expect(await flags(sql)).toEqual(f);
     expect(await backfillAudits(sql)).toBe(n);
   });

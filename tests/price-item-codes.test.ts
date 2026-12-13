@@ -89,7 +89,7 @@ describe('价目表的项目编码（2026-12-09 需求 11）', () => {
     expect(new Set(renamed.entries.map((e) => e.itemCode)).size).toBe(renamed.entries.length);
   });
 
-  it('导出（清单与按模板导出）带项目编码；导入模板里这一列空着', async () => {
+  it('导出（清单与按模板导出）带项目编码；导入模板照《价目表 1119》没有这一列（TZ1）', async () => {
     const draft = await importDraft('编码导出');
     const flat = await ctx.app.inject({ method: 'GET', url: `/api/admin/price-catalog/sets/${draft.id}/export`, headers: { cookie: ctx.owner } });
     expect(flat.statusCode).toBe(200);

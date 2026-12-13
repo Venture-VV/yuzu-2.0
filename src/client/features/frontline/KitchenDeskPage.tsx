@@ -377,7 +377,7 @@ export function KitchenDeskPage() {
   // ───────────── 设置：菜去哪个档口（需求方第 7 条 A） ─────────────
 
   const cfgDish = async (d: MenuDish) => {
-    if (!canCfg) return deny(NEED_CFG, `别人改要店长当场授权，${SOON}；先请店长在这里改，或在后台「餐饮 → 出品档口与菜品」改`);
+    if (!canCfg) return deny(NEED_CFG, `别人改要店长当场授权，${SOON}；先请店长在这里改，或在后台「餐饮 → 菜品管理」里编辑这道菜改`);
     if (blocked()) return;
     const what = await askOpts(`出品设置 · ${d.name}`, '改哪一样', [
       { label: '出品档口', sub: `现在 ${d.stationName}`, value: 'station' },
@@ -916,7 +916,7 @@ export function KitchenDeskPage() {
                 list={sumHits}
                 selId={selSum?.station.id ?? null}
                 onPick={(s) => setSelKey(`s${s.station.id}`)}
-                empty={text.trim() ? `没有对得上「${text.trim()}」的档口` : '还没有后厨档口（店长在后台「餐饮 → 出品档口与菜品」建）'}
+                empty={text.trim() ? `没有对得上「${text.trim()}」的档口` : '还没有后厨档口（店长在后台「餐饮 → 餐饮设置 → 出品档口」建）'}
               />
             )}
             {view === 'cfg' && (

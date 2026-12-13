@@ -32,6 +32,7 @@ import { useToast } from '../../components/Toast';
 import { Badge, Button, Card, Field, Input, Notice, SectionTitle, Segmented, Select, Skeleton } from '../../components/ui';
 import { scheduleKey, scheduleUrl, techViewKey, useSchedule, useTechAdminRefresh } from './queries';
 import { RotaCard } from './RotaCard';
+import { ShiftEndToggle } from './ShiftEndToggle';
 
 const DAYS = 7;
 
@@ -51,6 +52,8 @@ export function ShiftsTab({ view }: { view: TechnicianAdminView }) {
   const shifts = view.shifts;
   return (
     <div className="space-y-4" data-testid="tech-shifts">
+      {/* 12.13 第 6 条 */}
+      <ShiftEndToggle view={view} />
       <Card className="p-5">
         <SectionTitle
           aside={

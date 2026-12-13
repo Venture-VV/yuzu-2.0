@@ -71,10 +71,10 @@ describe('娱乐价格新模版', () => {
     expect(dupe.issues.find((i) => i.level === 'error')).toMatchObject({ row: 4, field: '其他备注' });
   });
 
-  it('按模板导出：其他备注写回设备号，导回去一样', () => {
+  it('按模板导出照《价目表 1119》四列（TZ1）：设备号写在备注最后，导回去一样', () => {
     const p = parse([['PS5游戏机', 17, '39/2h', '加钟/19.9', '设备号：PS01～PS03、P S05～P S13、PS15～PS19']]);
     const sheet = exportSheet('entertainment', p.entries, '合成门店');
-    expect(sheet.rows[1]!.cells.map((c) => (c && typeof c === 'object' && 'v' in c ? c.v : c))).toEqual(['类型', '数量', '价格', '备注', '其他备注', '项目编码（系统生成）']);
+    expect(sheet.rows[1]!.cells.map((c) => (c && typeof c === 'object' && 'v' in c ? c.v : c))).toEqual(['类型', '数量', '价格', '备注', '项目编码（系统生成）']);
     const back = parsePriceCatalog(readXlsx(buildWorkbook([sheet])), { only: 'entertainment' });
     expect(back.issues).toEqual([]);
     expect(back.entries[0]!.roomNumbers).toEqual(p.entries[0]!.roomNumbers);

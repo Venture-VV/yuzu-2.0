@@ -87,6 +87,13 @@ test.describe('前端线 · 钟房（新版）', () => {
       await page.keyboard.press('F8');
       await expect(page.getByText('「今天的班」暂未开放')).toBeVisible();
       await expect(page.locator('[role="dialog"]')).toHaveCount(0);
+      // 用鼠标点「qb 全部上牌」= 输 qb 回车（S2 流程测试 #10）：先说清上谁、跳过谁，再点一次或回车才上；这里只点一次、不上
+      if (!isMobile) {
+        await page.getByTestId('clock-all-on').click();
+        await expect(page.getByText(/^全部上牌：.*共 \d+ 位|^没有可以上牌的/).first()).toBeVisible();
+        await page.keyboard.press('Escape');
+        await page.keyboard.press('Escape');
+      }
       await expectFits(page);
 
       // 8.3.23 起旧版删了：/crm/new/clockroom 与 -old（书签、站内通知里还有）跳回原地址，查询参数照带

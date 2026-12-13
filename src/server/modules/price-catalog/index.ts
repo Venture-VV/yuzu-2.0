@@ -19,14 +19,14 @@ import { assertNotFenced, lockOpKey } from '../../lib/fences';
 import { erpOpAbandoned } from '../erp-ops';
 import { currentStoreId } from '../../lib/store-context';
 import { parse } from '../../lib/validate';
-import { buildWorkbook, type WbSheet } from '../../lib/xlsx';
+import { buildWorkbook } from '../../lib/xlsx';
 import { readXlsx, XlsxReadError } from '../../lib/xlsx-read';
 import { exportPriceCatalog, priceCategoryChecks } from './checks';
 import { assignItemCodes, backfillPriceItemCodes } from './item-codes';
 import { registerPriceCatalogEditRoutes } from './edit';
 import { lockStoreCatalog, registerPriceLinkRoutes } from './links';
 import { parsePriceCatalog, PriceFileError } from './parse';
-import { priceSheet, priceSheets, ROOM_SHEET_HEAD } from './sheet-io';
+import { priceSheet, priceSheets } from './sheet-io';
 import { activePriceCatalog, entriesOf, priceCatalogOverview, priceCatalogSet, rowOf } from './read';
 import { backfillStoreLinkedCodes, storeLinkedRows } from './store-linked';
 import type { Db, Tx } from '../../db';
@@ -35,7 +35,6 @@ import { emenuImage, saveEmenuImage } from '../emenu';
 export { DRINK_GROUP, emenuDishName, NOT_ITEMS, sellable } from './materialize';
 // 商品库（modules/product-library）读门票、餐段连同它们的门店编码用 storeLinkedRows
 export { activePriceCatalog, backfillPriceItemCodes, backfillStoreLinkedCodes, storeLinkedRows };
-export { floorHintsOf, roomCodesNoFour, roomLabelsOf } from './parse';
 export { priceLinkedItemIds } from './linked';
 
 /** 一份表最多多少张图（品牌部的零点总表 61 张） */
@@ -220,8 +219,8 @@ export async function importPriceCatalog(deps: Deps, raw: unknown, ctx: OpContex
       });
     }
     if (old) await tx`DELETE FROM price_catalog_sets WHERE id = ${old.id}`;
-    // 以新表为准导进了「房间价格」（整份或只导这一张）：切换生效时表里写到的房型大类里、表里没有的房间停用（迁移 984，店主 2026-12-11）。
-    // 「房间价格」照原来的草稿带过来的（接着导别的表、或只追加）：照那份草稿的记法，不因为后导了一张娱乐价格就丢了
+    // 以新表为准导进了「房间价格」（迁移 984）：原来切换生效时按它停用表里没有的房间；店主 2026-12-13（TZ2）起价目表不再建、停房间
+    // （在空间台账导入），这一项照旧记下、不再有别的作用
     const replaceRooms = (!append && (!f.sheet || f.sheet === 'room')) || (old?.replaceRooms ?? false);
     const stem = baseTitle.replace(/（(导入|追加)[^）]*）$/, '') || '价目表';
     const title = (
@@ -272,32 +271,9 @@ export async function importPriceCatalog(deps: Deps, raw: unknown, ctx: OpContex
 
 // ───────────────────────── 导入模板 ─────────────────────────
 
-/** 与《价目表 1119》同结构的六张表（表头照原表；数据行留空） */
-export function priceCatalogTemplate(): Buffer {
-  const head = (cells: string[]) => ({ height: 22, cells: cells.map((v) => ({ v, style: 'optional' as const })) });
-  const title = (v: string, span: number) => ({ height: 28, cells: [{ v, style: 'title' as const }, ...Array.from({ length: span - 1 }, () => null)] });
-  const dishHead = ['序号', '菜品分类', '菜品名称', '售价', '单位'];
-  const sheets: WbSheet[] = [
-    { name: PRICE_SHEET_NAMES.store, widths: [10, 16, 10, 16, 24], rows: [title('门店价格', 5), head(['类型', '项目', '价格', '备注', '时间'])], merges: ['A1:E1'] },
-    // 店主 2026-12-11 新模版：多一列「其他备注」写设备号 / 房间号（休闲娱乐的台位按它建）
-    { name: PRICE_SHEET_NAMES.entertainment, widths: [14, 8, 12, 16, 48], rows: [title('娱乐价格', 5), head(['类型', '数量', '价格', '备注', '其他备注'])], merges: ['A1:E1'] },
-    // 店主 2026-12-11 新版式：与房型台账同一个版式（区域、CRM模块、房间备注）
-    { name: PRICE_SHEET_NAMES.room, widths: [12, 8, 22, 18, 10, 10, 40, 30], rows: [head(ROOM_SHEET_HEAD)] },
-    {
-      name: PRICE_SHEET_NAMES.dish,
-      widths: [6, 12, 30, 8, 6],
-      rows: ['2楼餐厅零点菜品', '早餐自助零点菜品', '午餐自助零点菜品', '晚餐自助零点菜品'].flatMap((t) => [title(t, 5), head(dishHead), { cells: [] }]),
-      merges: [0, 1, 2, 3].map((i) => `A${i * 3 + 1}:E${i * 3 + 1}`),
-    },
-    {
-      name: PRICE_SHEET_NAMES.massage,
-      widths: [10, 6, 22, 10, 8, 8, 8, 30, 30, 30],
-      rows: [head(['板块分类', '编号', '项目名称', '类型', '时长', '专业价', '资深价', '核心针对人群', '服务操作内容', '项目亮点'])],
-    },
-    { name: '储值政策', widths: [40], rows: [title('储值政策', 1)] },
-  ];
-  sheets[0]!.active = true;
-  return buildWorkbook(sheets);
+/** 与《价目表 1119》同结构的六张表（表头照原表；数据行留空、没有项目编码一列，TZ1） */
+export function priceCatalogTemplate(storeName = ''): Buffer {
+  return buildWorkbook(priceSheets([], storeName, {}, [], true));
 }
 
 export function registerPriceCatalogRoutes(app: FastifyInstance, deps: Deps) {
@@ -313,10 +289,10 @@ export function registerPriceCatalogRoutes(app: FastifyInstance, deps: Deps) {
     const { sheet } = parse(SheetQuery, req.query ?? {});
     if (sheet) {
       attachment(reply, `${PRICE_SHEET_NAMES[sheet]}.xlsx`, XLSX);
-      return reply.send(buildWorkbook([{ ...priceSheet(sheet, [], await storeName()), active: true }]));
+      return reply.send(buildWorkbook([{ ...priceSheet(sheet, [], await storeName(), [], true), active: true }]));
     }
     attachment(reply, '价目表导入模板.xlsx', XLSX);
-    return reply.send(priceCatalogTemplate());
+    return reply.send(priceCatalogTemplate(await storeName()));
   });
   // 按导入模板的格式导出（?sheet= 只导这一张）：页面改过的也在里面，导出的文件原样再导入不丢、不重复
   app.get('/api/admin/price-catalog/sets/:id/export-sheets', { preHandler: manage }, async (req, reply) => {

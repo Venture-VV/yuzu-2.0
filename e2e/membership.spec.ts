@@ -32,6 +32,10 @@ test.describe('会员体系 v2', () => {
     await expect(page.getByTestId('member-grade-label')).toHaveText('L0 青溪');
 
     await page.getByRole('button', { name: /^充值/ }).first().click();
+    // 低于首充最低的套餐灰掉、就地写原因（S2 流程测试 #4）：默认最低 5,000，演示套餐都在它下面
+    const low = page.getByTestId('recharge-plan-below-min');
+    await expect(low.first()).toBeDisabled();
+    await expect(low.first()).toContainText('不到首充最低 ¥5,000.00');
     await page.getByText('自定义金额').click();
     await page.fill('#paid', '1000');
     const preview = page.getByTestId('recharge-grade-preview');

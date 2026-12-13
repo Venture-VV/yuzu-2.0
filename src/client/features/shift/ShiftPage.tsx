@@ -12,6 +12,7 @@ import { useCan, useSession } from '../../lib/session';
 import { formatYuan } from '@shared/money';
 import { cn, formatDateTime, formatTime } from '../../lib/utils';
 import { PageHeader } from '../../components/AppShell';
+import { Dialog } from '../../components/Overlay';
 import { EmptyState } from '../../components/EmptyState';
 import { LocalPendingNotice } from '../../components/LocalPendingNotice';
 import { Money } from '../../components/Money';
@@ -134,6 +135,8 @@ function OpenShift({ shift }: { shift: ShiftRecord }) {
   const counted0 = !!shift.blindCount;
   const hidden = !!shift.blind || (blind && !counted0);
   const [counting, setCounting] = useState(false);
+  // 提交实点之前再确认一次（S2 流程测试 #7）：页面写着「提交以后不能再改」，原来点了直接提交
+  const [askCount, setAskCount] = useState(false);
   const countedCents = parseYuan(counted);
   // 港元（8.2.30）：本班次收过港元时分币种对实点
   const hkd = shift.summary.hkd ?? null;
@@ -145,6 +148,7 @@ function OpenShift({ shift }: { shift: ShiftRecord }) {
   const crossDrawer = Math.max(0, -shift.summary.cash.expected);
   const submitCount = async () => {
     if (!countsReady) return;
+    setAskCount(false);
     setCounting(true);
     setError(null);
     try {
@@ -272,9 +276,38 @@ function OpenShift({ shift }: { shift: ShiftRecord }) {
         <TagExceptionsNotice />
         <Input className="mt-3" value={note} onChange={(e) => setNote(e.target.value)} maxLength={200} placeholder="交班备注（选填），例如短款原因" aria-label="交班备注" />
         {hidden ? (
-          <Button className="mt-3" variant="primary" size="lg" disabled={!countsReady} loading={counting} onClick={() => void submitCount()} data-testid="shift-reveal">
-            提交实点
-          </Button>
+          <>
+            <Button className="mt-3" variant="primary" size="lg" disabled={!countsReady} loading={counting} onClick={() => setAskCount(true)} data-testid="shift-reveal">
+              提交实点
+            </Button>
+            <Dialog
+              open={askCount}
+              onClose={() => setAskCount(false)}
+              title="提交实点？"
+              description="提交以后不能再改；提交了才显示应有现金与差额。"
+              width="max-w-sm"
+              footer={
+                <>
+                  <Button variant="ghost" onClick={() => setAskCount(false)}>
+                    回去再点一遍
+                  </Button>
+                  <Button variant="primary" loading={counting} onClick={() => void submitCount()} data-autofocus data-testid="shift-reveal-confirm">
+                    确认提交
+                  </Button>
+                </>
+              }
+            >
+              <p className="text-[15px] text-ink" data-testid="shift-reveal-summary">
+                实点现金 <span className="num font-bold">{countedCents !== null ? formatYuan(countedCents) : '—'}</span>
+                {hkd && countedHkd !== null && (
+                  <>
+                    {' '}
+                    · 港元 <span className="num font-bold">{formatHkd(countedHkd)}</span>
+                  </>
+                )}
+              </p>
+            </Dialog>
+          </>
         ) : (
           <Button className="mt-3" variant="primary" size="lg" disabled={!countsReady} loading={busy} onClick={() => void close()} data-testid="shift-close">
             确认交班

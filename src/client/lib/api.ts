@@ -175,7 +175,8 @@ async function requestOnce<T>(method: 'GET' | 'POST' | 'PUT', url: string, body:
 }
 
 export const api = {
-  get: <T>(url: string) => request<T>('GET', url),
+  /** timeoutMs：长轮询（康美养生页的呼叫弹窗，服务端最多等 20 秒）要比默认的 15 秒长 */
+  get: <T>(url: string, options?: { timeoutMs?: number }) => request<T>('GET', url, undefined, options),
   post: <T>(url: string, body?: unknown, options?: { timeoutMs?: number }) => request<T>('POST', url, body ?? {}, options),
   put: <T>(url: string, body: unknown, options?: { timeoutMs?: number; keepalive?: boolean }) => request<T>('PUT', url, body, options),
 };

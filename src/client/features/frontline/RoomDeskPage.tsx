@@ -72,6 +72,7 @@ import { hallOrder } from './roomDeskHall';
 import { RoomOrdersBox, useOrderVoid } from './roomDeskOrders';
 import { LooseClocksBar, useLooseClocks } from './roomDeskLoose';
 import { roomOrderTarget, useRoomOrderOutlets } from './roomOutlets';
+import { RoomCallAlerts } from './RoomCallAlerts';
 import {
   askNote,
   askTag,
@@ -433,6 +434,12 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
     if (!hits.length) {
       if (tagErr) {
         fail(`手牌 ${normalizeTagCode(tok)}`, tagErr);
+        return false;
+      }
+      // 价目里有、却不是「需要技师的项目」的（S2 流程测试 #1）：说清为什么找不到、去哪配，不只说「没有找到」
+      const plain = !/^[#＃]/.test(tok) ? (catalog.data?.items ?? []).find((x) => x.active && !x.technicianRequired && matchesQuery(q, [x.name, x.catalogCode ?? ''])) : undefined;
+      if (plain) {
+        toast({ tone: 'error', title: `「${plain.name}」是普通项目，这里派不了技师`, body: '要派技师，先在后台「技师 → 需要技师的项目」把它勾上' });
         return false;
       }
       toast({ tone: 'error', title: `没有找到「${tok}」`, body: '可以输手牌号、房号、客人姓名、#工号（点钟），或项目名、首字母' });
@@ -1122,6 +1129,8 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-paper" data-testid="room-desk">
+      {/* 12.13 第 2 条：包房呼叫服务顾问，右上角弹窗、只能人工关（康美养生；休闲娱乐的房间没有包房终端） */}
+      {dept !== 'leisure' && (can('technician.dispatch') || can('technician.manage') || can('frontdesk.operate') || can('room.operate')) && <RoomCallAlerts />}
       <header className="flex shrink-0 flex-wrap items-center gap-x-6 gap-y-1 border-b border-line bg-paper-2 px-6 py-2.5">
         {/* 第二份文档需求 3：房态中心改名「康美养生」；休闲娱乐的房间另是一页（侧栏「休闲娱乐」，页头可换到台位） */}
         <h1 className="text-[16px] font-bold" data-testid="room-desk-title">
