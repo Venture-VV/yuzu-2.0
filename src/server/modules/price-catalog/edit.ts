@@ -156,7 +156,7 @@ const stable = (v: unknown): string =>
           .join(',')}}`
       : JSON.stringify(v);
 
-function assertValid(e: PriceCatalogEntry) {
+export function assertValid(e: PriceCatalogEntry) {
   const problems = priceEntryProblems(e);
   if (problems.length) throw unprocessable('PRICE_INVALID', problems.join('；'), { problems });
 }
@@ -193,7 +193,7 @@ async function assertSameNameConfirmed(tx: Tx, setId: number, e: PriceCatalogEnt
 }
 
 /** 名称重复：同一张表、同一个板块 / 餐段、同一个分类里在用的（不分大小写、不管空格）。调用前已锁住这份价目表 */
-async function assertUniqueName(tx: Tx, setId: number, e: PriceCatalogEntry, selfId: number | null) {
+export async function assertUniqueName(tx: Tx, setId: number, e: PriceCatalogEntry, selfId: number | null) {
   if (!e.active) return;
   const rows = await tx<{ id: number; sheet: PriceCatalogEntry['sheet']; section: string; category: string; name: string }[]>`
     SELECT id, sheet, section, category, name FROM price_catalog_entries
@@ -205,7 +205,7 @@ async function assertUniqueName(tx: Tx, setId: number, e: PriceCatalogEntry, sel
   }
 }
 
-async function readEntry(tx: Tx, id: number): Promise<PriceCatalogEntry> {
+export async function readEntry(tx: Tx, id: number): Promise<PriceCatalogEntry> {
   const [r] = await tx<Record<string, unknown>[]>`SELECT ${tx.unsafe(ENTRY_COLUMNS)} FROM price_catalog_entries WHERE id = ${id}`;
   return entryOf(r!);
 }

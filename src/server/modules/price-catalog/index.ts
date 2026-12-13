@@ -37,6 +37,8 @@ export { assertNotPriceLinked, priceLinkedItemIds } from './linked';
 // 菜品管理「要清理的菜」（modules/dish-cleanup.ts，菜品理顺 LS12）删零点菜品条目：与改条目同一个锁法、同一份改价留痕
 export { lockSets, logChange, type LockedSet } from './edit';
 export { ENTRY_COLUMNS, entryOf } from './read';
+// 菜品理顺第 3 批（LS1、LS5）：菜品管理改价、改名、删除、新增写回价目表
+export { dishPriceEntries, lockDishCatalog, writeBackDishDelete, writeBackDishName, writeBackDishPrice, writeBackNewDish, type DishCatalog } from './dish-writeback';
 
 /** 一份表最多多少张图（品牌部的零点总表 61 张） */
 const IMAGES_MAX = 500;

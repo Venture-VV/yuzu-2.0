@@ -555,10 +555,14 @@ export function DishesTab() {
         dish={pricing}
         onClose={() => setPricing(null)}
         onRejected={refresh}
-        onSaved={(dish) => {
+        onSaved={(dish, note) => {
           setPricing(null);
           refresh();
-          toast({ tone: 'success', title: `「${dish.name}」已改价`, body: `现在是 ${pricesText(dish.prices)}；以前的订单照下单时的价。` });
+          toast({
+            tone: note ? 'info' : 'success',
+            title: `「${dish.name}」已改价${dish.priceEntry ? '，价目表同时改了' : ''}`,
+            body: note ?? `现在是 ${pricesText(dish.prices)}；以前的订单照下单时的价。`,
+          });
         }}
       />
       <DishMediaDialog
@@ -719,6 +723,12 @@ function DishLine({
           <span className={cn('text-[15px] leading-snug font-bold', !d.active && 'text-ink-3')}>{d.name}</span>
           {d.combo.length > 0 && <Badge tone="lake">套餐</Badge>}
           {!d.stationActive && <Badge tone="ember">档口已停用</Badge>}
+          {/* 菜品理顺第 3 批（LS1）：对接了全品类价目表的，写明记在哪一节（改价、改名、删除同时改价目表） */}
+          {d.priceEntry && (
+            <span title="全品类价目表里的这一项：在这里改价、改名、删除，价目表同时改" data-testid={`dish-price-entry-${d.name}`}>
+              <Badge tone="lake">价目表 · {d.priceEntry.section}</Badge>
+            </span>
+          )}
           {/* 2026-12-11：导入成的草稿还缺什么（补齐以前不能上架） */}
           {d.draft && (
             <span title={dishDraftHowTo(d.draft)} data-testid={`dish-draft-${d.name}`}>

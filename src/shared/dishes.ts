@@ -304,10 +304,19 @@ export interface DishRow {
   draft?: DishDraftField[];
   /** 平板上的图文（菜品理顺第 2 批，迁移 929）：英文名、单位、图片在上面的 nameEn、unit、imageId */
   media: DishMedia;
+  /** 菜品理顺第 3 批（LS1）：对接了生效中「全品类价目表」的，记在哪一节、哪个分类（改价、改名、删除同时改价目表）；没对接的为空 */
+  priceEntry?: DishPriceEntry | null;
   deleted: boolean;
   /** 版本：保存时带回来，别人先改过会被拒绝 */
   rev: string;
   updatedAt: string;
+}
+
+/** 菜在生效中价目表里的那一项（只给菜品管理看：记在哪一节、分类，价目表里停用了没有） */
+export interface DishPriceEntry {
+  section: string;
+  category: string;
+  active: boolean;
 }
 
 export interface DishesBoard {
@@ -321,6 +330,8 @@ export interface DishesBoard {
   mealPeriods?: { key: MealPeriodKey; start: number; end: number }[];
   /** 2026-12-11：这家店的分区（表单里「能点的分区」；停用的照样能选） */
   zones?: { id: number; name: string; active: boolean }[];
+  /** 菜品理顺第 3 批（LS5）：单道新增（餐厅的菜）记进生效中价目表「零点菜品」的哪一节；没有生效中的价目表为空（只建菜） */
+  priceSections?: string[] | null;
 }
 
 /**
@@ -493,6 +504,8 @@ export interface DishSaveResult {
   dish: DishRow;
   /** 同一个操作编号已经办过：这是第一次的结果 */
   replayed: boolean;
+  /** 要提醒的一句（菜品理顺第 3 批：价目表草稿里这道另定了价，切换生效以后以草稿为准） */
+  note?: string;
 }
 
 // ───────────────────────── 操作编号与「结果待确认」（Codex 审查 d12390f 的 P1） ─────────────────────────
