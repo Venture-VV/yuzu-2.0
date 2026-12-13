@@ -2,8 +2,10 @@
 // ① 一张、收预付：F2 那一问回车 → 收款区（只收这张此刻的应收，会员卡、港元、挂账灰着）→ 现金收齐 → 结清汇总写「外出预付」→ 回车锁牌，
 //    结账区写已外出锁牌、放在哪；中栏写「外出中 … 按 F2 解锁」；F2 → 回车解锁（AW7）。
 // ② 同行两张（勾上另一张）、不收预付：F2 那一问选「不收预付，只锁牌」，两张一起锁（AW6，「几人一起外出」并进 F2）。
+// ③ 第二版（AW8–AW11，docs/CASHIER_REVAMP.md 第 17 节）：交班页列外出；左栏「外出」（和「风险」只开一个）；外出记录与导出；左栏点「回来」解锁。
 // 会收钱、改数据，只在门店电脑尺寸跑一次；自己发牌，用完都结掉，不留在店的牌给别的用例。数据库一半在 tests/away-prepay-aw3.test.ts。
 import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
 import type { CheckoutPreview } from '../src/shared/checkout';
 import type { VisitDetail } from '../src/shared/frontdesk';
@@ -165,4 +167,62 @@ test('同行两张勾上按 F2「不收预付，只锁牌」：两张一起锁',
     page,
     visits.map((x) => x.id),
   );
+});
+
+test('第二版（AW8–AW11）：交班页列着还在外出的；左栏「外出」列着、写放哪；外出记录写还锁着、能导出；左栏点「回来」解锁', async ({ page }, info) => {
+  test.skip(info.project.name !== '门店电脑', '会改数据：只在门店电脑尺寸跑一次');
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await login(page);
+  await ensureShift(page);
+  const [tag] = await freeTags(page, 1);
+  expect(tag).toBeTruthy();
+  const [v] = await checkin(page, [tag!]);
+  const r = await page.request.post(`/api/frontdesk/visits/${v!.id}/away-lock`, { data: { clientKey: randomUUID(), minutes: null, deposit: null, keepAt: '前台抽屉 9' } });
+  expect(r.status(), await r.text()).toBe(200);
+  // 外出记录一把锁一行（同一张牌一天可能锁过几次，按锁认）
+  const lockId = ((await r.json()) as VisitDetail).awayLock!.id;
+
+  // AW10：交班表上列着还在外出的（牌号、放哪、预付）
+  await page.goto('/crm/shift');
+  await expect(page.getByTestId(`shift-away-${tag}`)).toContainText('放前台抽屉 9 · 没收预付');
+
+  // AW8：左栏「风险」旁的「外出」，和「风险」只开一个
+  await page.goto('/crm/cashier');
+  await expect(page.getByTestId('cashier-desk')).toBeVisible();
+  await expect(page.getByTestId('desk-away-list')).toHaveCount(0);
+  await page.getByTestId('risk-toggle').click();
+  await expect(page.getByTestId('risk-toggle')).toHaveAttribute('aria-pressed', 'true');
+  await page.getByTestId('away-toggle').click();
+  await expect(page.getByTestId('away-toggle')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('risk-toggle')).toHaveAttribute('aria-pressed', 'false');
+  const row = page.getByTestId(`away-row-${tag}`);
+  await expect(row).toContainText('不限时 · 放前台抽屉 9');
+  await expect(row).toContainText('没收预付');
+
+  // AW11：外出记录在中栏打开，写着这一把还锁着；导出是这一天的 CSV
+  await page.getByTestId('away-records-open').click();
+  await expect(page.getByTestId('away-records')).toBeVisible();
+  await expect(page.getByTestId(`away-record-${lockId}`)).toContainText('还锁着');
+  await expect(page.getByTestId('away-records-totals')).toContainText('外出');
+  const [download] = await Promise.all([page.waitForEvent('download'), page.getByTestId('away-records-export').click()]);
+  const csv = (await readFile((await download.path())!)).toString('utf8');
+  expect(csv).toContain('营业日,牌号,客人,锁牌时刻');
+  expect(csv).toContain(`,${tag},`);
+  // 文件名在响应头里（无头浏览器的 suggestedFilename 不一定认 filename*）
+  const head = await page.request.get('/api/frontdesk/away-locks/history.csv');
+  expect(decodeURIComponent(head.headers()['content-disposition'] ?? '')).toMatch(/外出记录_\d{4}-\d{2}-\d{2}\.csv/);
+  await page.getByTestId('away-records-close').click();
+  await expect(page.getByTestId('away-records')).toHaveCount(0);
+
+  // 左栏点「回来」：问一句、回车解锁；左栏不再列它，外出记录写回来解锁
+  await row.getByTestId(`away-back-${tag}`).click();
+  const ask = page.getByTestId('ask-panel');
+  await expect(ask).toContainText(`手牌 ${tag} 的客人回来了？`);
+  await page.keyboard.press('Enter');
+  await expect(row).toHaveCount(0);
+  expect((await visitOf(page, v!.id)).awayLock ?? null).toBeNull();
+  await page.getByTestId('away-records-open').click();
+  await expect(page.getByTestId(`away-record-${lockId}`)).toContainText('回来解锁');
+
+  await settle(page, [v!.id]);
 });

@@ -61,8 +61,9 @@ export const CMDS: readonly Cmd[] = [
   { id: 'move', name: '转项', key: '' },
   { id: 'ticket', name: '改票种', key: '' },
   { id: 'deposit', name: '押金', key: '' },
-  // 收银台改版 ⑤b（CX31、CX37）：外出清单、取消本次超时提醒（cashierDeskAway.ts）
+  // 收银台改版 ⑤b（CX31、CX37）：外出清单、取消本次超时提醒（cashierDeskAway.ts）；外出改版 AW8 起外出清单在左栏，AW11 加外出记录
   { id: 'awayList', name: '外出清单', key: '' },
+  { id: 'awayRecords', name: '外出记录', key: '' },
   { id: 'overtime', name: '取消超时提醒', key: '' },
   { id: 'stay', name: '买单不离场', key: '⇧空格' },
   { id: 'benefit', name: '权益', key: '' },

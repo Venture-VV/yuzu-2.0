@@ -6,6 +6,8 @@ import { ClipboardCheck, Clock3, Coins, LogOut, Undo2, Users } from 'lucide-reac
 import { CHECKOUT_METHOD_LABELS, COUPON_PLATFORM_LABELS, type ShiftRecord, type ShiftSummary } from '@shared/checkout';
 import { PAYMENT_METHOD_LABELS } from '@shared/labels';
 import { TAG_EXCEPTION_LABELS, type TagException } from '@shared/frontdesk';
+import { awayDepositMethodsText, type AwayList } from '@shared/away-lock';
+import { TAG_DEPOSIT_METHOD_LABELS } from '@shared/tag-deposit';
 import { parseYuan } from '@shared/money';
 import { api, errorMessage } from '../../lib/api';
 import { useCan, useSession } from '../../lib/session';
@@ -274,6 +276,7 @@ function OpenShift({ shift }: { shift: ShiftRecord }) {
         )}
         <LocalPendingNotice action="交班" className="mt-3" />
         <TagExceptionsNotice />
+        <AwayHandoverNotice />
         <Input className="mt-3" value={note} onChange={(e) => setNote(e.target.value)} maxLength={200} placeholder="交班备注（选填），例如短款原因" aria-label="交班备注" />
         {hidden ? (
           <>
@@ -342,6 +345,31 @@ function TagExceptionsNotice() {
         .map((t) => `${t.code}（${TAG_EXCEPTION_LABELS[t.kind]}${t.guest ? ` · ${t.guest.name}` : ''}）`)
         .join('、')}
       {list.length > 8 ? ` 等 ${list.length} 张` : ''}。交班时请交接给下一班；找回了在前台「异常手牌」里点找回。
+    </Notice>
+  );
+}
+
+/**
+ * 外出改版 AW10（店主 2026-12-13，待确认的默认做法）：还在外出的客人一并交接——牌号、手牌放哪、预付。
+ * 只读收银台的外出清单（同一个接口），不动交班的账；没有外出的不显示
+ */
+function AwayHandoverNotice() {
+  const can = useCan();
+  const q = useQuery({ queryKey: ['frontdesk', 'away-locks'], queryFn: () => api.get<AwayList>('/api/frontdesk/away-locks'), enabled: can('frontdesk.read') });
+  const list = q.data?.items ?? [];
+  if (list.length === 0) return null;
+  const paid = list.filter((r) => r.deposit).reduce((sum, r) => sum + r.deposit!.amount, 0);
+  return (
+    <Notice tone="info" title={`还有 ${list.length} 位客人外出，手牌押在店里${paid ? `、预付共 ${formatYuan(paid)}` : ''}`} className="mt-3" data-testid="shift-away">
+      <ul className="mt-1 space-y-0.5">
+        {list.slice(0, 12).map((r) => (
+          <li key={r.lockId} data-testid={`shift-away-${r.tagCode}`}>
+            <b className="num">{r.tagCode}</b> {r.guest} · {r.keepAt ? `放${r.keepAt}` : '没写放哪'} ·{' '}
+            {r.deposit ? `预付 ${formatYuan(r.deposit.amount)}（${awayDepositMethodsText(r.deposit, TAG_DEPOSIT_METHOD_LABELS)}）` : '没收预付'}
+          </li>
+        ))}
+      </ul>
+      {list.length > 12 ? `等 ${list.length} 位（全部在收银台左栏「外出」里）。` : ''}交班时把这几张牌和保管条交接给下一班；客人回来在收银台打开手牌按 F2 解锁。
     </Notice>
   );
 }

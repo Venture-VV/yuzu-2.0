@@ -66,6 +66,7 @@ import { detachVisitMember } from './member-detach';
 import { setPayBy } from './pay-by';
 import { registerPayPinRoutes } from './pay-pin';
 import { registerAwayRoutes } from './away-batch';
+import { registerAwayHistoryRoutes } from './away-history';
 import { registerOvertimeRoutes } from './overtime';
 import { memberLockerGrades } from './vip';
 import {
@@ -626,6 +627,7 @@ export function registerFrontdeskRoutes(app: FastifyInstance, deps: Deps) {
   registerTeamLeaveRoutes(app, deps);
   // 收银台改版 ⑤b：外出清单、几个人一起外出（CX31、CX32），取消本次超时提醒（CX37）
   registerAwayRoutes(app, deps);
+  registerAwayHistoryRoutes(app, deps);
   registerOvertimeRoutes(app, deps);
   // 8.2.3：客人类别与偏好、全店刷手牌看的那一条、客诉台账、高风险提示、补单的出单员
   registerGuestRoutes(app, deps);

@@ -2,21 +2,22 @@
  * 收银台改版 ⑤b（店主 2026-12-07 CX30–CX37，docs/CASHIER_REVAMP.md 第 11 节）：外出在收银台。
  *
  *   · CX30 发卡台的「外出 / 返回」跳到这里（`?v=来访&do=away`）：打开那张手牌就直接进锁牌外出那一问，锁着的就是解锁那一问；
- *   · CX31 右上角「外出清单」：人数，有超时的变红；点开在中栏列出（CashierDeskAwayList.tsx），每行能打开手牌、点「回来」解锁；
+ *   · CX31 外出清单：人数，有超时的变红；每行能打开手牌、点「回来」解锁。外出改版第二版（AW8）起常驻左栏「风险」旁的「外出」，要处理的排前面
+ *     （CashierDeskAwayList.tsx 的 AwaySideList），右上角的按钮与盖住中栏的清单去掉；中栏只在看「外出记录」（AW11，按营业日、能导出）时打开；
  *   · CX32 几个人一起外出：时长选一次；预付「滴一张付一张」——各张此刻的应付加起来一次收，按张各记一笔；
  *   · 外出改版第一版（店主 2026-12-13 AW2–AW7，docs/CASHIER_REVAMP.md 第 16 节）：打开手牌按 F2 就是外出——一行写「不限时 · 手牌放前台 · 应收 ¥x」，
  *     回车进收款区收预付（「收钱方式跟收银一样就行」：扫码、现金找零、POS 机、微信、支付宝，几种合着收），收齐了锁牌；数字键改时长、放哪，
  *     或「不收预付，只锁牌」。照 CX78 按勾选：勾上几张按 F2 一次锁、一次收（AW6，「几人一起外出」一张张滴牌的问法去掉了）。
  *     锁着的按 F2 → 回车解锁（AW7）。会员储值收预付照旧单张收（AW4，问消费密码）；
- *   · CX34 限时外出到点不自动解锁：手牌上变橙（parts.tsx），每分钟的任务通知值班经理一次；
+ *   · CX34 限时外出到点不自动解锁：每分钟的任务通知值班经理一次；AW9 起和浴票超时一样标红、写清原因（parts.tsx，原来变橙）；
  *   · CX35 锁的时候问手牌放在哪（保管位置），锁完打一张保管条（/print/away/…）；
  *   · CX37 超时提醒按浴票：值班经理（前台更正）能「取消本次提醒」，写原因，下一张浴票开始时照旧提醒。
- * 状态在这里（外出清单开没开、取消提醒的「结果待确认」）；CashierDeskPage 只接线。
+ * 状态在这里（左栏外出开没开、外出记录看哪一天、取消提醒的「结果待确认」）；CashierDeskPage 只接线。
  */
 import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router';
-import { AWAY_KEEP_AT_DEFAULT, AWAY_KEEP_AT_MAX, AWAY_LOCK_MAX_HOURS, awayDueMinutes, type AwayList } from '@shared/away-lock';
+import { AWAY_KEEP_AT_DEFAULT, AWAY_KEEP_AT_MAX, AWAY_LOCK_MAX_HOURS, awayDueMinutes, type AwayHistory, type AwayHistoryItem, type AwayList, type AwayListItem } from '@shared/away-lock';
 import type { BoardTag, FrontdeskOpLookup, VisitDetail } from '@shared/frontdesk';
 import { overstayOf } from '@shared/frontdesk-risk';
 import { formatYuan } from '@shared/money';
@@ -193,6 +194,34 @@ export function awayOverdue(v: { checkedInAt: string; awayLockUntil?: string | n
   return !!o && !o.dismissed;
 }
 
+/**
+ * 左栏外出一行要处理的原因（AW8、AW9：都标红、写清原因）：限时的到点了几分钟（通知过值班经理的写上），到了新的一张浴票、提醒没取消的
+ */
+export function awayAlerts(r: Pick<AwayListItem, 'lockUntil' | 'dueNotifiedAt' | 'checkedInAt' | 'overtimeDismissedHours'>, now: number): string[] {
+  const due = awayDueMinutes(r.lockUntil, now);
+  const over = overstayOf(stayMinutes(r.checkedInAt, now), r.overtimeDismissedHours);
+  return [...(due !== null ? [`外出到点 ${due} 分钟${r.dueNotifiedAt ? '，已通知值班经理' : ''}`] : []), ...(over && !over.dismissed ? [over.label] : [])];
+}
+
+/** 左栏外出的先后（AW8）：要处理的排前面，其余照锁牌先后 */
+export function awaySideRows(items: readonly AwayListItem[], now: number): { item: AwayListItem; alerts: string[] }[] {
+  return items
+    .map((item) => ({ item, alerts: awayAlerts(item, now) }))
+    .sort((a, b) => Number(b.alerts.length > 0) - Number(a.alerts.length > 0) || Date.parse(a.item.lockedAt) - Date.parse(b.item.lockedAt) || a.item.lockId - b.item.lockId);
+}
+
+/** 外出记录一天的几个数：几次、收了几次预付合计多少、没收的几次、还锁着的几次 */
+export function awayRecordsTotals(items: readonly AwayHistoryItem[]) {
+  const paid = items.filter((r) => r.deposit);
+  return {
+    count: items.length,
+    paidCount: paid.length,
+    paidCents: paid.reduce((sum, r) => sum + r.deposit!.amount, 0),
+    unpaidCount: items.length - paid.length,
+    openCount: items.filter((r) => r.end === 'open').length,
+  };
+}
+
 /** 外出清单按钮上的数（CX31）：此刻锁着的几位、其中超时的几位（照手牌板算，手牌板每 10 秒取一次） */
 export function awaySummary(tags: readonly BoardTag[], now: number): { count: number; overdue: number } {
   let count = 0;
@@ -255,7 +284,7 @@ export function useAwayPayPlan(o: {
 
 export const AWAY_LIST_KEY = ['frontdesk', 'away-locks'] as const;
 
-/** 外出清单与外出那几条命令（CX30–CX32、CX37） */
+/** 外出清单与外出那几条命令（CX30–CX32、CX37；AW8 左栏外出、AW11 外出记录） */
 export function useCashierDeskAway(o: {
   v: VisitDetail | null;
   open: boolean;
@@ -271,21 +300,42 @@ export function useCashierDeskAway(o: {
   awayOp: VisitOp;
   cmdAway: (x: VisitDetail) => Promise<void>;
   select: (id: number | null) => void;
+  /** 左栏「风险」与「外出」只开一个（AW8） */
+  setRiskOnly: (on: boolean) => void;
 }) {
   const { askFor, toast } = o;
   const qc = useQueryClient();
-  const [listOpen, setListOpen] = useState(false);
-  const list = useQuery({ queryKey: AWAY_LIST_KEY, queryFn: () => api.get<AwayList>('/api/frontdesk/away-locks'), enabled: listOpen, staleTime: 5_000 });
+  // 左栏外出（AW8）：开着时取外出清单，跟着手牌板重取，不另开定时取
+  const [sideOpen, setSideOpen] = useState(false);
+  const list = useQuery({ queryKey: AWAY_LIST_KEY, queryFn: () => api.get<AwayList>('/api/frontdesk/away-locks'), enabled: sideOpen, staleTime: 5_000 });
   useEffect(() => {
-    if (listOpen) void qc.invalidateQueries({ queryKey: AWAY_LIST_KEY });
-  }, [listOpen, o.boardAt]);
+    if (sideOpen) void qc.invalidateQueries({ queryKey: AWAY_LIST_KEY });
+  }, [sideOpen, o.boardAt]);
+  // 外出记录（AW11）：在中栏打开；空串 = 本营业日（服务端按门店的营业日算）
+  const [recordsOpen, setRecordsOpen] = useState(false);
+  const [recordsDate, setRecordsDate] = useState('');
+  const records = useQuery({
+    queryKey: [...AWAY_LIST_KEY, 'history', recordsDate],
+    queryFn: () => api.get<AwayHistory>(`/api/frontdesk/away-locks/history${recordsDate ? `?date=${recordsDate}` : ''}`),
+    enabled: recordsOpen,
+  });
+  const toggleSide = () => {
+    const next = !sideOpen;
+    setSideOpen(next);
+    if (!next) return;
+    o.setRiskOnly(false);
+    if (o.v) o.select(null);
+  };
   const pick = (found: Extract<FrontdeskOpLookup, { found: true }>) => ('visit' in found ? found.visit : null);
   const dismissOp = useFrontdeskOp<VisitDetail>({ type: 'overtime_dismiss', visitId: o.v?.id ?? null, staffName: o.staffName, pick });
   // 外出清单里点「回来」（不先打开那张手牌）：编号记着是哪张（visitIds），打开那张手牌时它的「解锁」也认这一笔
   const listBackOp = useFrontdeskOp<VisitDetail>({ type: 'tag_away_unlock', visitId: null, staffName: o.staffName, pick });
   const summary = awaySummary(o.tags, o.now);
-  // 打开了别的手牌（滴牌、点清单里的「打开」）：清单收起，中栏回到明细
-  useEffect(() => setListOpen(false), [o.v?.id]);
+  // 打开了别的手牌（滴牌、点清单里的「打开」）：左栏回到这一组，外出记录收起、中栏回到明细
+  useEffect(() => {
+    setSideOpen(false);
+    setRecordsOpen(false);
+  }, [o.v?.id]);
   const after = (ids: number[]) => {
     o.refreshTeam(ids);
     void qc.invalidateQueries({ queryKey: AWAY_LIST_KEY });
@@ -345,10 +395,14 @@ export function useCashierDeskAway(o: {
     toast({ tone: 'success', title: `手牌 ${x.tag.code} 第 ${over.ticketNo} 张浴票的提醒取消了`, body: '下一张浴票开始时照旧提醒' });
   };
 
-  /** 命令栏里的两条（外出清单、取消超时提醒）；不是这两条回 false */
+  /** 命令栏里的三条（外出清单、外出记录、取消超时提醒）；不是这几条回 false */
   const run = (id: string): boolean => {
     if (id === 'awayList') {
-      setListOpen((x) => !x);
+      toggleSide();
+      return true;
+    }
+    if (id === 'awayRecords') {
+      setRecordsOpen((x) => !x);
       return true;
     }
     if (id !== 'overtime') return false;
@@ -417,9 +471,24 @@ export function useCashierDeskAway(o: {
   };
 
   return {
-    listOpen,
-    setListOpen,
+    sideOpen,
+    toggleSide,
+    /** 左栏的「风险」：开风险就收起外出 */
+    showRisk: (on: boolean) => {
+      o.setRiskOnly(on);
+      if (on) setSideOpen(false);
+    },
+    /** Esc：左栏回到在店手牌 */
+    closeSide: () => {
+      o.setRiskOnly(false);
+      setSideOpen(false);
+    },
     list,
+    recordsOpen,
+    setRecordsOpen,
+    recordsDate,
+    setRecordsDate,
+    records,
     summary,
     run,
     back,
@@ -429,7 +498,7 @@ export function useCashierDeskAway(o: {
     done,
     clearDone: () => setDone(null),
     open: (visitId: number) => {
-      setListOpen(false);
+      setSideOpen(false);
       o.select(visitId);
     },
     pending: [
