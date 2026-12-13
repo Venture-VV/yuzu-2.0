@@ -758,9 +758,9 @@ function TablesCard() {
         桌台
       </SectionTitle>
       <p className="mt-1 text-[12.5px] text-ink-3">
-        不洗浴的客人（只来吃饭）在桌台上开台、点单，单独结账；洗浴客人的菜照常挂在手牌上。可按区域分组（大厅、包间……）。正在用餐的桌不能停用；这里不删桌台（空间台账导入《桌台列表》选「以新表为准」会删掉表里没有的），历史结账单照常显示桌号。
+        不洗浴的客人（只来吃饭）在桌台上开台、点单，单独结账；洗浴客人的菜照常挂在手牌上。可按区域分组（大厅、包间……）。正在用餐的桌不能停用；这里不删桌台（「批量导入」选「以新表为准」会删掉表里没有的），历史结账单照常显示桌号。
       </p>
-      {/* 批量导入没收到结果（2026-12-13 起带操作编号，与空间台账的导入同一类）：在这里查回、按原内容重提或作废 */}
+      {/* 批量导入没收到结果（2026-12-13 起带操作编号，业务类型沿用空间台账导入的 space_import）：在这里查回、按原内容重提或作废 */}
       {editable && <ErpPendingPanel types={['space_import']} className="mt-3 space-y-2" onFound={() => void qc.invalidateQueries({ queryKey: tablesAdminKey })} />}
       {list.length === 0 ? (
         <p className="mt-4 rounded-lg border border-dashed border-line-strong px-4 py-8 text-center text-[13px] text-ink-3">

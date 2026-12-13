@@ -1,13 +1,15 @@
-// 空间台账「导入」一个入口认三张表（店主 2026-12-13，TZ3–TZ13，docs/SPACES.md 第 14 节；读法在 @shared/space-import）：
-//   · 预览 POST /api/admin/spaces/import/preview：按表头认出是《房间列表》《桌台列表》《娱乐设备》还是八列的房型台账，各回各的预览（只读）；
+// 空间台账「导入」一个入口认两张表（店主 2026-12-13，TZ3–TZ13，docs/SPACES.md 第 14 节；读法在 @shared/space-import）：
+//   · 预览 POST /api/admin/spaces/import/preview：按表头认出是《房间列表》《娱乐设备》还是八列的房型台账，各回各的预览（只读）；
 //   · 《房间列表》与八列房型台账写入同一条路（POST /api/admin/spaces/room-types/imports，room-types.ts 的 applyRoomTypeImport：
 //     操作编号 → 台账咨询锁 → 房型咨询锁 → 要改的空间 id 升序 FOR UPDATE）。《房间列表》一行一间，按「房间类型」合成房型行
 //     （几人间照可容纳人数），房型上的收费参考等五样不改（keepFields）；每个房型放进房态页哪个页签（大类）照认出来的或导入的人选的
 //     （space-import-tabs.ts，TZ15）；楼层照消费分区，「楼层与区域」不再问（表里写的、这个房型在那一层已有房间的、名字一样的，都没有的
 //     已有房间不动、新房间不分区，space-import-zones.ts）；房间名称、英文名、房间描述写进空间（空着的已有房间不改）。客房那几间提交以后
 //     另起一个事务建客房房间（room-hotel-sync.ts，TZ5）；
-//   · 《桌台列表》写入走餐饮桌台的批量导入（tables-import.ts），《娱乐设备》走 space-device-import.ts；
-//   · 模版下载 GET /api/admin/spaces/import/template?kind=rooms|tables|devices（照店主给的三张表原样），原来的
+//   · 《娱乐设备》写入走 space-device-import.ts；
+//   · 《桌台列表》店主 2026-12-13（第三次，TZ16）起不在这里导：「餐饮 → 桌台」的「批量导入」本来就有（tables-import.ts，
+//     模板、预览、两种写入方式都在那里），认出来的拒绝（IMPORT_KIND_TABLES），告诉导入的人去那里导；
+//   · 模版下载 GET /api/admin/spaces/import/template?kind=rooms|devices（照店主给的表原样），原来的
 //     GET /api/admin/spaces/room-types/template 也给《房间列表》（「下载模版」就是这张）。
 
 import type { FastifyInstance } from 'fastify';
@@ -19,8 +21,7 @@ import {
   ROOM_LIST_COLUMNS,
   ROOM_LIST_NOTES,
   SPACE_TEMPLATE_FILES,
-  TABLE_LIST_COLUMNS,
-  TABLE_LIST_NOTES,
+  isTableListHeader,
   parseRoomList,
   spaceImportKindOf,
   type HotelImportResult,
@@ -47,7 +48,6 @@ import { loadRoomCenterRules } from './room-center-fees';
 import { applyTabChoices, tabGroupsOf, tabOptionsOf, type TabChoices } from './space-import-tabs';
 import { createChosenZones, loadFloorsZones, newZoneKey, nextZoneOf, resolveArea, zoneGroupsOf, zoneTargetsOf, type FloorRow, type ZoneChoices } from './space-import-zones';
 import { previewDevices, registerDeviceImportRoutes } from './space-device-import';
-import { planTableImport } from './tables-import';
 
 const XLSX_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
@@ -63,11 +63,14 @@ type FileInput = z.infer<typeof FileInput>;
 /** 八列房型台账的表头（别名照 @shared/room-types）：有「房型」这一列就按它读，缺了哪几列由房型台账自己报 */
 const isLedgerHeader = (cells: readonly string[]) => cells.map(normalizeRoomTypeHeader).includes('房型');
 
-/** 读文件，按表头认出是哪一张（前 10 行里找表头：三张表第一行是填写须知）；三张表的表头先认，再认房型台账 */
+/** 读文件，按表头认出是哪一张（前 10 行里找表头：两张表第一行是填写须知）；两张表的表头先认，再认房型台账。
+ * 《桌台列表》也找得到表头，但不在这里导（TZ16）：拒绝，告诉导入的人去「餐饮 → 桌台」的「批量导入」 */
 export function readSpaceSheet(f: { csv?: string; xlsxBase64?: string }): { sheet: Sheet; kind: SpaceImportKind } {
-  const sheet = readSheet(f, { findHeader: (cells) => spaceImportKindOf(cells) !== null || isLedgerHeader(cells), headerScan: 10, anySheet: true });
+  const sheet = readSheet(f, { findHeader: (cells) => spaceImportKindOf(cells) !== null || isTableListHeader(cells) || isLedgerHeader(cells), headerScan: 10, anySheet: true });
+  if (spaceImportKindOf(sheet.header) === null && isTableListHeader(sheet.header))
+    throw unprocessable('IMPORT_KIND_TABLES', '这是《桌台列表》：桌台在「餐饮 → 桌台」点「批量导入」导（下载模板、预览、两种写入方式都在那里），空间台账只导房间与娱乐设备');
   const kind = spaceImportKindOf(sheet.header) ?? (isLedgerHeader(sheet.header) ? 'ledger' : null);
-  if (!kind) throw unprocessable('IMPORT_KIND', '认不出是哪一张表：请用「下载模版」的《房间列表》，或《桌台列表》《娱乐设备》（第一行填写须知、第二行表头），也认八列的房型台账');
+  if (!kind) throw unprocessable('IMPORT_KIND', '认不出是哪一张表：请用「下载模版」的《房间列表》，或《娱乐设备》（第一行填写须知、第二行表头），也认八列的房型台账');
   return { sheet, kind };
 }
 
@@ -260,19 +263,18 @@ export async function planRoomList(db: Db, sheet: Sheet, choices: { zones?: Zone
   return { ...p, issues: [...issues, ...p.issues], droppedLines: dropped, keepFields: true, finish, hotelOf, ...tabWrite, tabGroups, tabOptions, notices };
 }
 
-/** 写入时的计划：八列房型台账照原来的算，《房间列表》照上面；桌台、设备不走这条路 */
+/** 写入时的计划：八列房型台账照原来的算，《房间列表》照上面；设备不走这条路（桌台在 readSpaceSheet 就拒绝了） */
 async function planAny(db: Db, f: { csv?: string; xlsxBase64?: string }, choices: { zones?: ZoneChoices; tabs?: TabChoices } | undefined): Promise<Plan> {
   const { sheet, kind } = readSpaceSheet(f);
   if (kind === 'ledger') return planLedger(db, f);
   if (kind === 'rooms') return planRoomList(db, sheet, choices);
-  throw unprocessable('IMPORT_KIND', `这是《${kind === 'tables' ? '桌台列表' : '娱乐设备'}》，不是房间：请重新选择文件、预览以后再导入`);
+  throw unprocessable('IMPORT_KIND', '这是《娱乐设备》，不是房间：请重新选择文件、预览以后再导入');
 }
 
 export async function previewSpaceImport(deps: Deps, raw: unknown, actor: Actor): Promise<SpaceImportPreview> {
   const f = parse(FileInput, raw);
   const { sheet, kind } = readSpaceSheet(f);
   if (kind === 'ledger') return { kind, rooms: await previewOfPlan(deps, await planLedger(deps.sql, f), f.fileName) };
-  if (kind === 'tables') return { kind, tables: await planTableImport(deps.sql, f) };
   if (kind === 'devices') return { kind, devices: await previewDevices(deps.sql, sheet, f.fileName, actor) };
   const p = await planRoomList(deps.sql, sheet, undefined);
   return { kind, rooms: await previewOfPlan(deps, p, f.fileName), tabs: p.tabGroups, tabOptions: p.tabOptions, notices: p.notices };
@@ -293,19 +295,17 @@ export async function applySpaceImport(deps: Deps, raw: unknown, actor: Actor, i
   return { import: r.import, replayed: r.replayed, hotel };
 }
 
-type TemplateKind = 'rooms' | 'tables' | 'devices';
-/** 三张模版（照门店的表）；按名字逐个写明，不按请求里的字拿对象上的方法 */
+type TemplateKind = 'rooms' | 'devices';
+/** 两张模版（照门店的表；《桌台列表》的在「餐饮 → 桌台」）；按名字逐个写明，不按请求里的字拿对象上的方法 */
 function templateOf(kind: TemplateKind): Buffer {
   switch (kind) {
-    case 'tables':
-      return listTemplate(TABLE_LIST_COLUMNS, TABLE_LIST_NOTES, 174);
     case 'devices':
       return listTemplate(DEVICE_COLUMNS, DEVICE_NOTES, 249);
     default:
       return listTemplate(ROOM_LIST_COLUMNS, ROOM_LIST_NOTES, 174);
   }
 }
-const TemplateQuery = z.object({ kind: z.enum(['rooms', 'tables', 'devices']).default('rooms') });
+const TemplateQuery = z.object({ kind: z.enum(['rooms', 'devices'], '模版只有《房间列表》《娱乐设备》两张（《桌台列表》在「餐饮 → 桌台」的「批量导入」里下载）').default('rooms') });
 
 export function registerSpaceImportRoutes(app: FastifyInstance, deps: Deps) {
   const admin = guardAny('settings.manage', 'catalog.manage');
