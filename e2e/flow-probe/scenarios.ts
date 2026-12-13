@@ -52,7 +52,9 @@ async function openTagAtCashier(c: ProbeContext, code: string): Promise<void> {
 async function addItemAtCashier(c: ProbeContext, code: string, item: string): Promise<void> {
   const p = c.page;
   const hasButton = await p.getByRole('button', { name: /加项目|加项|添加项目/ }).count();
-  if (!hasButton) c.find('不好懂', '收银台没有看得见的「加项目」按钮，「更多」里也没有；只能在命令栏直接敲项目名（占位字只写「敲牌号回车或滴卡打开 · 敲 / 输命令」，没说能敲项目）');
+  // F1（#494）起命令栏占位字写了「敲项目名加项目」
+  const hinted = await p.getByPlaceholder(/敲项目名加项目/).count();
+  if (!hasButton && !hinted) c.find('不好懂', '收银台没有看得见的「加项目」按钮，「更多」里也没有；只能在命令栏直接敲项目名（占位字只写「敲牌号回车或滴卡打开 · 敲 / 输命令」，没说能敲项目）');
   await c.step(`在命令栏敲项目名「${item}」`, async () => {
     const box = p.getByPlaceholder(/敲牌号|敲项目|命令/);
     await box.click();
@@ -221,18 +223,28 @@ export const SCENARIOS: Scenario[] = [
       await ensureShift(c);
       await searchMember(c, '韩松');
       await c.step('点「充值」', () => p.getByRole('button', { name: /^充值/ }).first().click());
-      await c.step('先点一个套餐「常泡 500」、选现金、下一步', async () => {
-        await p.getByText('常泡 500').click();
-        await p.getByText('现金', { exact: true }).click();
-        await p.getByRole('button', { name: /下一步/ }).click();
+      // F1（#494）起低于续充最低的套餐灰掉、卡片上写原因：灰掉的点不了，就不点了
+      const greyed = await c.step('低于续充最低的套餐灰掉、写原因', async () => {
+        const low = p.getByTestId('recharge-plan-below-min');
+        return (await low.count()) > 0 && (await low.first().isDisabled());
       });
-      const blocked = await c.step('套餐低于续充最低时能不能往下走', () =>
-        p
-          .getByText(/不到续充最低/)
-          .first()
-          .isVisible({ timeout: 3_000 })
-          .catch(() => false),
-      );
+      if (greyed) c.find('经营规则', '老会员「续充最低 ¥5,000」高于全部四个套餐（300–2000）：套餐都灰掉了、写着原因，只能用自定义金额。续充最低（M4，飞书 Q35「待经营核对」）开业前要定', true);
+      else {
+        await c.step('先点一个套餐「常泡 500」、选现金、下一步', async () => {
+          await p.getByText('常泡 500').click();
+          await p.getByText('现金', { exact: true }).click();
+          await p.getByRole('button', { name: /下一步/ }).click();
+        });
+      }
+      const blocked =
+        !greyed &&
+        (await c.step('套餐低于续充最低时能不能往下走', () =>
+          p
+            .getByText(/不到续充最低/)
+            .first()
+            .isVisible({ timeout: 3_000 })
+            .catch(() => false),
+        ));
       if (blocked)
         c.find(
           '经营规则',
@@ -400,17 +412,21 @@ export const SCENARIOS: Scenario[] = [
   {
     id: 'C01',
     title: '配餐饮：新建出品档口「热菜」',
-    source: 'docs/MENU_CONFIG.md；厨房屏空状态的提示（「店长在后台『餐饮 → 出品档口与菜品』建」）',
+    source: 'docs/MENU_CONFIG.md；厨房屏空状态的提示（「店长在后台『餐饮 → 餐饮设置 → 出品档口』建」，F1 #494 起）',
     role: 'linlan',
     devices: ['d3'],
     run: async (c) => {
       const p = c.page;
       await c.step('从主导航进「CRM 设置」', () => openNav(p, 'CRM 设置'));
-      await c.step('照厨房屏的提示找「餐饮 → 出品档口与菜品」', async () => {
+      await c.step('照厨房屏的提示找「餐饮 → 餐饮设置 → 出品档口」', async () => {
         await p.getByRole('link', { name: '餐饮', exact: true }).first().click();
-        const named = await p.getByText('出品档口与菜品').count();
-        if (!named)
-          c.find('不好懂', '厨房屏、餐饮台账写「后台『餐饮 → 出品档口与菜品』」，后台没有这个名字：档口在「餐饮 → 餐饮设置」往下翻到「出品档口」（KitchenDeskPage.tsx、LedgerTab.tsx 三处旧说法）');
+        const named = await p
+          .getByText('出品档口', { exact: true })
+          .first()
+          .waitFor({ timeout: 5_000 })
+          .then(() => true)
+          .catch(() => false);
+        if (!named) c.find('不好懂', '厨房屏写「后台『餐饮 → 餐饮设置 → 出品档口』」，后台对不上这个路径');
         await p.getByRole('button', { name: '新建档口' }).waitFor();
       });
       if (
@@ -907,10 +923,20 @@ export const SCENARIOS: Scenario[] = [
       )
         c.find('小差距', '钟房：还没有技师（要先在后台技师名册建，C07）');
       await c.step('点底部「qb 全部上牌」', () => p.getByRole('button', { name: /全部上牌/ }).click());
+      // F1（#494）起鼠标点 = 输 qb 回车：先列出上谁、跳过谁，再点一次才上（和键盘一致）
+      if (
+        await p
+          .getByText(/^全部上牌：/)
+          .first()
+          .isVisible({ timeout: 3_000 })
+          .catch(() => false)
+      )
+        await c.step('再点一次「全部上牌」确认', () => p.getByRole('button', { name: /全部上牌/ }).click());
       const moved = await p
-        .getByText(/上牌了|已上牌/)
+        .getByText(/上牌了|已上牌|^上牌 \d+ 位|^没有可以上牌的/)
         .first()
-        .isVisible({ timeout: 3_000 })
+        .waitFor({ timeout: 3_000 })
+        .then(() => true)
         .catch(() => false);
       if (!moved) {
         c.find('不好懂', '钟房底部「qb 全部上牌」用鼠标点了只往输入框里填「qb」，没上牌也没提示要再按回车');
@@ -964,6 +990,19 @@ export const SCENARIOS: Scenario[] = [
         await box.pressSequentially('足疗', { delay: 90 });
         await box.press('Enter');
       });
+      if (
+        await p
+          .getByText(/是普通项目，这里派不了技师/)
+          .first()
+          .isVisible({ timeout: 3_000 })
+          .catch(() => false)
+      ) {
+        // F1（#494）起提示写清原因与去处；演示库没勾「需要技师的项目」，派钟照旧走不下去
+        c.find('小差距', '康美养生敲「足疗」：提示「是普通项目，这里派不了技师，先在后台『技师 → 需要技师的项目』勾上」——演示库要先配这一项（建议加一个配置场景）');
+        await c.step('项目找得到（要先配：需要技师的项目）', async () => {
+          throw new Error('「足疗」不是需要技师的项目');
+        });
+      }
       if (
         await p
           .getByText(/没有找到「足疗」/)

@@ -389,31 +389,41 @@ export function RechargeFlow({
         </div>
       ) : (
         <div className="mt-3 grid grid-cols-2 gap-2.5">
-          {plans.map((p) => (
-            <button
-              key={p.id}
-              type="button"
-              onClick={() => setPlanId(p.id)}
-              aria-pressed={planId === p.id}
-              className={cn(
-                'relative flex min-h-[84px] flex-col items-start rounded-lg border bg-card px-3.5 py-3 text-left transition-all',
-                planId === p.id ? 'border-pine shadow-[0_0_0_3px_rgb(36_73_58/0.12)]' : 'border-line hover:border-line-strong',
-              )}
-            >
-              <span className="text-[13px] font-semibold text-ink-2">{p.name}</span>
-              <Money cents={p.payAmount} className="mt-1 text-[20px] font-bold text-ink" />
-              {(outcomeOf(p.payAmount)?.bonusCents ?? 0) > 0 ? (
-                <span className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
-                  <span className="inline-flex items-center gap-1 rounded-full bg-yuzu-soft px-2 py-0.5 text-[12px] font-bold text-yuzu-deep">
-                    <Gift className="size-3" />送 <Money cents={outcomeOf(p.payAmount)!.bonusCents} />
+          {plans.map((p) => {
+            // 低于首充 / 续充最低的套餐灰掉、就地说原因（S2 流程测试 #4）：原来点了只在底部一行小字、「下一步」没反应
+            const low = minimum > 0 && p.payAmount < minimum;
+            return (
+              <button
+                key={p.id}
+                type="button"
+                onClick={() => setPlanId(p.id)}
+                aria-pressed={planId === p.id}
+                disabled={low}
+                data-testid={low ? 'recharge-plan-below-min' : undefined}
+                className={cn(
+                  'relative flex min-h-[84px] flex-col items-start rounded-lg border bg-card px-3.5 py-3 text-left transition-all',
+                  low ? 'cursor-not-allowed border-line opacity-55' : planId === p.id ? 'border-pine shadow-[0_0_0_3px_rgb(36_73_58/0.12)]' : 'border-line hover:border-line-strong',
+                )}
+              >
+                <span className="text-[13px] font-semibold text-ink-2">{p.name}</span>
+                <Money cents={p.payAmount} className="mt-1 text-[20px] font-bold text-ink" />
+                {low && g ? (
+                  <span className="mt-1 text-[12px] font-semibold text-clay">
+                    不到{g.firstRecharge ? '首充' : '续充'}最低 {formatYuan(minimum)}
                   </span>
-                  {p.bonusValidDays && <span className="text-[12px] font-semibold text-ink-3">{p.bonusValidDays} 天有效</span>}
-                </span>
-              ) : (
-                <span className="mt-1 text-[12px] text-ink-3">{g ? '这一档不赠送' : '　'}</span>
-              )}
-            </button>
-          ))}
+                ) : (outcomeOf(p.payAmount)?.bonusCents ?? 0) > 0 ? (
+                  <span className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                    <span className="inline-flex items-center gap-1 rounded-full bg-yuzu-soft px-2 py-0.5 text-[12px] font-bold text-yuzu-deep">
+                      <Gift className="size-3" />送 <Money cents={outcomeOf(p.payAmount)!.bonusCents} />
+                    </span>
+                    {p.bonusValidDays && <span className="text-[12px] font-semibold text-ink-3">{p.bonusValidDays} 天有效</span>}
+                  </span>
+                ) : (
+                  <span className="mt-1 text-[12px] text-ink-3">{g ? '这一档不赠送' : '　'}</span>
+                )}
+              </button>
+            );
+          })}
           <button
             type="button"
             onClick={() => setPlanId('custom')}

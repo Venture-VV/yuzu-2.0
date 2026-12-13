@@ -58,6 +58,8 @@ const TECH = { techNo: 'R96', name: 'E2E 前端线技师' };
 /** 8.3.23：加钟换别的项目用的第二个专用项目（名字里没有「前端线房态」，敲「前端线房态」照旧只对上 ITEM） */
 const ITEM2 = { name: 'E2E前端线加钟刮痧', category: 'E2E 前端线', price: 6600, durationMinutes: 30, technicianRequired: true };
 /** 店主 2026-12-12 自动排房（docs/CRM_ROOM_FLOW.md 第 43 节）：只在两间专用双人房里做的项目（名字里没有「前端线房态」），自动排房只会在这两间里挑 */
+// 不需要技师的普通项目（S2 流程测试 #1）：在这里敲到它，要说清是普通项目、去后台哪里勾
+const PLAIN_ITEM = { name: 'E2E前端线普通项目搓背', category: 'E2E 前端线', price: 3800, technicianRequired: false };
 const AUTO_ITEM = { name: 'E2E前端线自动排房泡脚', category: 'E2E 前端线', price: 8800, durationMinutes: 60, technicianRequired: true };
 /** 8.3.23：派对房开单、房内点单用的专用派对房与水吧饮品（名字里没有「房态奶茶」，旧版点单用例搜它只对上自己的） */
 const PARTY = 'Q396';
@@ -227,6 +229,7 @@ async function typeEnter(page: Page, text: string) {
 test.describe('前端线 · 房态（新版）', () => {
   test('原地址能打开：三块都在、F 键是 demo 的键位、没有「旧版」按钮、侧栏「新版」不再列；对不上的有提示；jl 打开安排记录', async ({ page, isMobile }) => {
     await login(page, 'linlan');
+    await ensureItem(page, PLAIN_ITEM);
     await page.goto(NEW_URL);
     const desk = page.getByTestId('room-desk');
     await expect(desk).toBeVisible();
@@ -243,6 +246,10 @@ test.describe('前端线 · 房态（新版）', () => {
 
     await typeEnter(page, 'zzqqx');
     await expect(page.getByText('没有找到「zzqqx」')).toBeVisible();
+    // 价目里有、但不是「需要技师的项目」：不只说「没有找到」，说清原因与去处（S2 流程测试 #1）
+    await typeEnter(page, PLAIN_ITEM.name);
+    await expect(page.getByText(`「${PLAIN_ITEM.name}」是普通项目，这里派不了技师`)).toBeVisible();
+    await expect(page.getByText('要派技师，先在后台「技师 → 需要技师的项目」把它勾上')).toBeVisible();
     // 8.3.57（FL4，房4）：jl 打开安排记录（默认今天，第一项看别的营业日：回车 = 前一天），Esc 关掉
     await typeEnter(page, 'jl');
     const records = page.getByRole('group', { name: /^安排记录 · 今天/ });
