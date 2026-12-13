@@ -434,7 +434,11 @@ export function DishEditor({
               </label>
               {/* 菜品理顺第 3 批（LS5）：餐厅的菜同时记进全品类价目表（生效中的那一份），以后在这里改价、改名、删除，价目表跟着改 */}
               {toCatalog && (
-                <Field label="记进全品类价目表的哪一节" htmlFor="dish-price-section" hint="价目表里一道菜一个价：几档请填同一个价。">
+                <Field
+                  label="记进全品类价目表的哪一节"
+                  htmlFor="dish-price-section"
+                  hint="先按售卖餐段选好：只卖早餐的记早餐、只卖晚餐的记晚餐，别的记午餐（待确认）。价目表里一道菜一个价：几档请填同一个价。"
+                >
                   <Select id="dish-price-section" value={f.priceSection || priceSectionOf(f.periods)} onChange={(e) => set({ priceSection: e.target.value })} data-testid="dish-price-section">
                     {(board.priceSections ?? []).map((s) => (
                       <option key={s} value={s}>
