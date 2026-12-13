@@ -594,7 +594,7 @@ export function ClockDeskPage() {
     const who = todo.map((t) => `${t.techNo} 号`).join('、');
     if (armed !== 'qb') {
       setArmed('qb');
-      return no(`全部上牌：${who}，共 ${todo.length} 位${skipped ? `；跳过 ${skipped}` : ''}`, '再按一次回车确认');
+      return no(`全部上牌：${who}，共 ${todo.length} 位${skipped ? `；跳过 ${skipped}` : ''}`, '再按一次回车（或再点「全部上牌」）确认');
     }
     setArmed(null);
     try {
@@ -1304,9 +1304,11 @@ export function ClockDeskPage() {
             <button
               type="button"
               onClick={() => {
+                // 鼠标点和键盘一样（S2 流程测试 #10）：点一下 = 输 qb 回车（先说清上谁、跳过谁），再点一下或回车才上；原来只往输入框里填 qb
                 setTab('techs');
                 setText('qb');
                 inputRef.current?.focus();
+                void signInAll();
               }}
               className="flex h-8 items-center gap-1.5 rounded-full border border-line bg-card px-2.5 text-[12.5px] font-semibold text-ink-2 hover:border-line-strong"
               data-testid="clock-all-on"

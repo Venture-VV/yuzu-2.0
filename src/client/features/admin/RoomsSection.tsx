@@ -210,7 +210,7 @@ function RulesCard() {
         )}
         {row(
           '入住默认押金',
-          '入住时默认收的押金，入住时可以改；填 0 为默认不收（住客都有手牌，离店前在前台结清）。',
+          '新版入住不收押金：要收押金，到收银台用「押金」命令收。这一项现在只是记下的默认金额，填 0 为默认不收（住客都有手牌，离店前在前台结清）。',
           <div className="w-[140px]">
             <MoneyInput value={draft.deposit} onChange={(e) => set({ deposit: e.target.value })} disabled={!editable} aria-label="默认押金" className="h-10" data-testid="rooms-default-deposit" />
           </div>,

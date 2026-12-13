@@ -435,6 +435,12 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
         fail(`手牌 ${normalizeTagCode(tok)}`, tagErr);
         return false;
       }
+      // 价目里有、却不是「需要技师的项目」的（S2 流程测试 #1）：说清为什么找不到、去哪配，不只说「没有找到」
+      const plain = !/^[#＃]/.test(tok) ? (catalog.data?.items ?? []).find((x) => x.active && !x.technicianRequired && matchesQuery(q, [x.name, x.catalogCode ?? ''])) : undefined;
+      if (plain) {
+        toast({ tone: 'error', title: `「${plain.name}」是普通项目，这里派不了技师`, body: '要派技师，先在后台「技师 → 需要技师的项目」把它勾上' });
+        return false;
+      }
       toast({ tone: 'error', title: `没有找到「${tok}」`, body: '可以输手牌号、房号、客人姓名、#工号（点钟），或项目名、首字母' });
       return false;
     }

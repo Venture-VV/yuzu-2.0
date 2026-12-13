@@ -177,7 +177,7 @@ export function CashierDeskCommandBar({
             ask
               ? (ask.placeholder ?? (ask.options?.length ? '按数字键选，或 ↑ ↓ 再回车' : ''))
               : !paying
-                ? '敲牌号回车或滴卡打开 · 敲 / 输命令'
+                ? '敲牌号回车或滴卡打开 · 敲项目名加项目 · 敲 / 输命令'
                 : payStep
                   ? payStep.kind === 'scan'
                     ? '等待扫码：扫客人的付款码'
@@ -613,7 +613,7 @@ export function CashierDeskCheckout({
                   <p className="mt-1 text-[12.5px] text-ink-2">这一单结账结果待确认：在上面「结果待确认」里查回或确认作废以后才能再收</p>
                 </div>
               ) : (
-                <Button variant="primary" size="lg" className="h-14 w-full text-[16px]" onClick={payGo} disabled={op.busy} data-testid="pay-go">
+                <Button variant="primary" size="lg" className="h-14 w-full text-[16px]" onClick={payGo} disabled={op.busy || reviewing === 'wait'} data-testid="pay-go">
                   {op.busy
                     ? '正在结账…'
                     : reviewing

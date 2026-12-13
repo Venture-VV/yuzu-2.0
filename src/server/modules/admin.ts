@@ -910,7 +910,7 @@ export async function ruleCatalog(db: Db): Promise<RuleEntry[]> {
     defaultValue: '默认不收',
     pending: true,
     section: 'rooms',
-    hint: '住客都有手牌、离店前在前台结清；入住时可以改',
+    hint: '新版入住不收押金，到收银台用「押金」命令收；住客都有手牌、离店前在前台结清',
     current: rm.defaultDeposit,
     dflt: rmd.defaultDeposit,
     metaKey: 'room_rules',
