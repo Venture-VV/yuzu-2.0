@@ -4,7 +4,8 @@
 //   3. 源码、文档里写到的 docs 目录下的文档都存在（文档改名、删掉以后别处还引用着的）；
 //   4. docs/README.md 的文档索引是最新的：每份文档都在里面、标题一致（npm run check:docs -- --fix 重新生成）；
 //   5. AGENTS.md 的「快测、门禁与高风险目录（oil-dev）」小节条目齐全，高风险、禁改的每条路径都匹配得到文件；
-//   6. .claude/skills/ 下的 skill 过硬条件（scripts/check-skills.mjs，docs/SKILLS.md 第 3 节）：格式对、来历清楚、第三方副本不自动触发、写到的路径与命令都在。
+//   6. .claude/skills/ 下的 skill 过硬条件（scripts/check-skills.mjs，docs/SKILLS.md 第 3 节）：格式对、来历清楚、第三方副本不自动触发、写到的路径与命令都在；
+//   7. docs/PENDING_DECISIONS.md 的决定编号不撞号：同一个编号不写两遍，新开一组决定不用别的组已经用过的前缀（JX、JH、M……）。
 // 小程序线自己的目录（miniprogram/）与品牌资料（brand/）不查。退出码：0 通过，1 有问题。
 
 import { execFileSync } from 'node:child_process';
@@ -163,6 +164,89 @@ export function devProfile(agents) {
   return profile;
 }
 
+export const DECISIONS_DOC = 'docs/PENDING_DECISIONS.md';
+
+/**
+ * 决定编号撞号的历史基线（进化线 E13，2026-12-13 实测）：这几个前缀在开这项检查之前就已经跨组重号了。
+ * 已写进文档、别处引用着的编号不改（改了出处就断），只许不变或变少：groups 是这个前缀最多出现在几组，repeat 是同一个编号最多写几遍。
+ * 别的前缀一律按规则查；这里不再往里加新的前缀。
+ */
+export const DECISION_PREFIX_BASELINE = {
+  V: { groups: 3, repeat: 2, why: '8.0.7 与 8.0.18 两组各列一遍 V1–V16' },
+  GJ: { groups: 4, repeat: 2, why: '8.0.15 的 GJ12 与管家部 8.0.12 的 GJ12' },
+  PC: { groups: 2, repeat: 2, why: '8.1.14 品牌部的 PC1–PC4 与价目表录入的 PC1–PC37' },
+  SP: { groups: 2, repeat: 2, why: '员工小程序的默认表与结论表各列一遍 SP01–SP18，第三版另起 SP3-1–SP3-4' },
+  MV: { groups: 2, repeat: 2, why: '采购商城 v0.2 与 8.2.12 两组各列一遍 MV1–MV12' },
+};
+
+/**
+ * 读出决定表里的编号：表格行第一格是「前缀 + 数字」（JX1、SP01、V71-a、**CX00**）的算一条；
+ * 一组 = 它上面最近的二到四级标题。代码块里的不算。
+ */
+export function decisionIds(markdown) {
+  const ids = [];
+  let group = { title: '（文档开头）', line: 0 };
+  let fenced = false;
+  markdown.split('\n').forEach((text, i) => {
+    if (/^\s*(```|~~~)/.test(text)) fenced = !fenced;
+    if (fenced) return;
+    const heading = text.match(/^#{2,4}\s+(.+?)\s*$/);
+    if (heading) {
+      group = { title: heading[1], line: i + 1 };
+      return;
+    }
+    const row = text.match(/^\|\s*\**([A-Z][A-Za-z]*)(\d+)((?:[.-][0-9A-Za-z]+)*)\**\s*\|/);
+    if (row) ids.push({ prefix: row[1], num: Number(row[2]), key: `${row[1]}${Number(row[2])}${row[3]}`, raw: `${row[1]}${row[2]}${row[3]}`, line: i + 1, group });
+  });
+  return ids;
+}
+
+/**
+ * 决定编号撞号（进化线 E13：统筹会话派 E1 时用了 8.0.20 已经占用的 JX）。返回问题清单：
+ *   - 同一个编号写了两遍；
+ *   - 同一个前缀出现在几组里、编号范围又叠在一起：新开的一组用了别的组的前缀（接着编号的续篇，如 FV1–FV9 之后另起一节写 FV10–FV14，不算）。
+ * 基线里的前缀只核对组数与重复次数不超过基线。
+ */
+export function decisionPrefixProblems(markdown, file = DECISIONS_DOC, baseline = DECISION_PREFIX_BASELINE) {
+  const byPrefix = new Map();
+  for (const id of decisionIds(markdown)) {
+    if (!byPrefix.has(id.prefix)) byPrefix.set(id.prefix, []);
+    byPrefix.get(id.prefix).push(id);
+  }
+  const at = (g) => `${file}:${g.line}「${g.title.length > 40 ? `${g.title.slice(0, 40)}…` : g.title}」`;
+  const problems = [];
+  for (const [prefix, ids] of byPrefix) {
+    const groups = new Map();
+    for (const id of ids) {
+      if (!groups.has(id.group.line)) groups.set(id.group.line, { group: id.group, ids: [] });
+      groups.get(id.group.line).ids.push(id);
+    }
+    const counts = new Map();
+    for (const id of ids) counts.set(id.key, [...(counts.get(id.key) ?? []), id]);
+    const known = Object.hasOwn(baseline, prefix) ? baseline[prefix] : null;
+    if (known) {
+      if (groups.size > known.groups)
+        problems.push(
+          `前缀 ${prefix} 出现在 ${groups.size} 组里，超过历史基线 ${known.groups} 组（${known.why}）：新开的一组换一个没用过的前缀。各组：${[...groups.values()].map((g) => at(g.group)).join('、')}`,
+        );
+      for (const [key, same] of counts)
+        if (same.length > known.repeat) problems.push(`编号 ${key} 写了 ${same.length} 遍，超过历史基线 ${known.repeat} 遍：${same.map((x) => `${file}:${x.line}`).join('、')}`);
+      continue;
+    }
+    for (const [key, same] of counts) if (same.length > 1) problems.push(`编号 ${key} 写了 ${same.length} 遍（同一个编号只能指一条决定）：${same.map((x) => `${file}:${x.line}`).join('、')}`);
+    const ranges = [...groups.values()].map((g) => ({ group: g.group, min: Math.min(...g.ids.map((x) => x.num)), max: Math.max(...g.ids.map((x) => x.num)) }));
+    for (let a = 0; a < ranges.length; a++)
+      for (let b = a + 1; b < ranges.length; b++) {
+        const [x, y] = [ranges[a], ranges[b]];
+        if (x.min <= y.max && y.min <= x.max)
+          problems.push(
+            `前缀 ${prefix} 撞号：${at(x.group)} 用了 ${prefix}${x.min}–${prefix}${x.max}，${at(y.group)} 又用 ${prefix}${y.min}–${prefix}${y.max}。新开一组决定先在全文搜一下前缀，换一个没用过的；确实是接着同一组往下写，编号接着上一组的最大号编`,
+          );
+      }
+  }
+  return problems;
+}
+
 function listFiles() {
   const out = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
   return out.split('\0').filter(Boolean);
@@ -247,6 +331,13 @@ export function checkDocs(files, read) {
   }
   const skillIssues = skillProblems(present, read, pkgScripts);
   if (skillIssues.length) problems.push(`skill 没过硬条件 ${skillIssues.length} 处（npm run check:skills 看详情，docs/SKILLS.md 第 3 节）：\n  ${skillIssues.join('\n  ')}`);
+
+  // 7. 决定编号不撞号
+  const decisions = read(DECISIONS_DOC);
+  if (decisions !== null) {
+    const clashes = decisionPrefixProblems(decisions);
+    if (clashes.length) problems.push(`${DECISIONS_DOC} 的决定编号撞号 ${clashes.length} 处：\n  ${clashes.join('\n  ')}`);
+  }
   return { problems, docs, wantedReadme: wanted };
 }
 
@@ -297,7 +388,7 @@ function main() {
   }
   const size = Buffer.byteLength(read('AGENTS.md') ?? '', 'utf8');
   console.log(
-    `✓ 文档检查通过：AGENTS.md ${size} 字节（预算 ${AGENTS_BUDGET_BYTES}）、相对链接与文档引用都指得到、索引里 ${result.docs.filter((d) => inIndex(d.rel)).length} 份文档（另有 ${result.docs.filter((d) => !inIndex(d.rel)).length} 份发版记录不逐份列）、开发约定小节齐全`,
+    `✓ 文档检查通过：AGENTS.md ${size} 字节（预算 ${AGENTS_BUDGET_BYTES}）、相对链接与文档引用都指得到、索引里 ${result.docs.filter((d) => inIndex(d.rel)).length} 份文档（另有 ${result.docs.filter((d) => !inIndex(d.rel)).length} 份发版记录不逐份列）、开发约定小节齐全、决定编号不撞号`,
   );
 }
 
