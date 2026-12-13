@@ -21,6 +21,7 @@ import {
   PRICE_NOT_ITEM_KINDS,
   priceCategoriesOf,
   priceNameKey,
+  priceNameNorm,
   widenedSalePeriods,
   type PriceCatalogEntry,
   type PriceCategory,
@@ -208,7 +209,9 @@ export async function materializeCatalog(
   });
   const wanted = opts.keys ? new Set(opts.keys) : null;
   const links = new Map((await tx<{ entryKey: string; itemId: number }[]>`SELECT entry_key, item_id FROM price_catalog_links WHERE store_id = ${storeId}`).map((l) => [l.entryKey, Number(l.itemId)]));
-  // 同名同价写在几节里的成一道（菜品理顺第 4d 批 LS4）：每一组留一项对接菜，别的几项跟着它、不另建菜；只同步其中一项时整组一起
+  // 同名同价写在几节里的成一道（菜品理顺第 4d 批 LS4）：每一组留一项对接菜，别的几项跟着它、不另建菜；只同步其中一项时整组一起。
+  // 对接菜的那一项这次没了、跟着它的还在的，先把对接挪过去（adoptOrphanLinks），菜还是那一道
+  await adoptOrphanLinks(tx, storeId, byKey, links);
   const twins = dishTwins(byKey, links);
   if (wanted) for (const [k, lead] of twins.leadOf) if (wanted.has(k)) wanted.add(lead);
   /** 这一组（对接菜的那一项与跟着它的几项）有没有能卖的 */
@@ -414,6 +417,54 @@ export function dishTwins(byKey: ReadonlyMap<string, { e: PriceCatalogEntry }>, 
     }
   }
   return { leadOf, of };
+}
+
+/**
+ * 对接菜的那一项这次没了、同名的几项还在（LS4）：同名同价写在几节里的只有一项对接了菜，跟着它的几项没有对接；
+ * 那一项删了（或改了名）以后剩下的几项对不上这道菜，会另建一道、原来那道停用，加料、成本卡、平板位置、次卡就都对不上了。
+ * 这里把对接挪到剩下的同一处、同名的那一组（剩下几组价不一样的，挑与这道菜现在的价一样的那组；挑不出来的不挪，照旧另建），
+ * 菜还是那一道，跟着在 materializeCatalog 里改名称、价、上下架。只挪价目表建的、没删的菜。改了 links（调用方接着用）
+ */
+async function adoptOrphanLinks(tx: Tx, storeId: number, byKey: ReadonlyMap<string, { e: PriceCatalogEntry }>, links: Map<string, number>) {
+  const orphans = [...links].filter(([k]) => !byKey.has(k));
+  if (orphans.length === 0) return;
+  const items = await tx<{ id: number; name: string; outlet: string }[]>`
+    SELECT id, name, coalesce(dining_outlet, 'restaurant') AS outlet FROM service_items
+    WHERE id IN ${tx(orphans.map(([, id]) => id))} AND catalog_managed AND dish_deleted_at IS NULL AND station_id IS NOT NULL AND NOT technician_required
+    ORDER BY id`;
+  if (items.length === 0) return;
+  const tiers = await tx<{ itemId: number; tier: string; price: number }[]>`
+    SELECT item_id, tier, price FROM service_item_prices WHERE item_id IN ${tx(items.map((i) => Number(i.id)))} ORDER BY item_id, tier`;
+  // 与新建时写的价格档一样：双价 → 专业 + 优选，单价 → 标准（按档名排）
+  const entrySig = (e: PriceCatalogEntry) => (e.priceMode === 'dual' && e.price2Cents !== null ? `premium:${e.price2Cents},professional:${e.priceCents}` : `standard:${e.priceCents}`);
+  const taken = new Set<string>();
+  for (const it of items) {
+    const id = Number(it.id);
+    const groups = new Map<string, string[]>();
+    for (const [k, { e }] of byKey) {
+      const t = dishTwinKey(e);
+      if (t === null || links.has(k) || taken.has(t)) continue;
+      if (dishOutletOfSection(e.section) !== it.outlet || priceNameNorm(e.name) !== priceNameNorm(it.name)) continue;
+      groups.set(t, [...(groups.get(t) ?? []), k]);
+    }
+    let pick = [...groups];
+    if (pick.length > 1) {
+      const sig = tiers
+        .filter((t) => Number(t.itemId) === id)
+        .map((t) => `${t.tier}:${t.price}`)
+        .sort()
+        .join(',');
+      pick = pick.filter(([, keys]) => entrySig(byKey.get(keys[0]!)!.e) === sig);
+    }
+    if (pick.length !== 1) continue;
+    const [twin, keys] = pick[0]!;
+    const lead = keys.find((k) => sellable(byKey.get(k)!.e)) ?? keys[0]!;
+    const from = orphans.find(([, itemId]) => itemId === id)![0];
+    await tx`UPDATE price_catalog_links SET entry_key = ${lead} WHERE store_id = ${storeId} AND entry_key = ${from}`;
+    links.delete(from);
+    links.set(lead, id);
+    taken.add(twin);
+  }
 }
 
 /** 收银项目上的时长：服务时长（按摩）/ 基础价含的时长（门票、娱乐）；超过一天的不写 */

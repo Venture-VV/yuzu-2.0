@@ -4,11 +4,13 @@
 // （LS13：不再列，历史账单照旧显示原名原价；删错了能在「已删除的菜」里找回）。挂在要合掉的那几道上的东西挪到留下的那道：
 //   · 别的菜的加料、别的套餐里放的菜与换菜选项（已经放了留下这道的，份数加上）；
 //   · 券模板（兑换、买一送一、限用这几样）——还没发出去的换成留下的那道；已经发出去的不能改，整组不合，先照提示办；
-//   · 次卡（种类与卖出去的卡）：加上留下的那道（原来的照旧留着，客人手里的卡两道都能用）；
+//   · 次卡（种类与卖出去的卡）：加上留下的那道（原来的照旧留着，客人手里的卡两道都能用）；卖出去的卡除了退了卡的都加，
+//     用完、过期的也加——反结账把次数退回去以后它又能用（returnCheckoutCountCards），得认得留下的那道；
 //   · 成本卡：留下的那道没有的，复制一份；平板位置：留下的那道没上平板的，用要合掉的那道的位置；
 //   · 本店价目表的对接：留下的那道没对接的接过来，别的拿掉——那几项与留下那道对接的那一项同名同价，切换生效时跟着它（不再另建菜）；
 //   · 售卖餐段：都按餐段卖的合起来；留下的那道下架了、要合掉的有在卖的，合完上架（还是草稿的不能合）。
 // 团队套餐、团队预订、第二家店的价目表对接里有这几道的不合（钱怎么算由那几处定，先在那里换成留下的那道）；
+// 第二家店设的本店价（service_item_store_prices）几道不一样的也不合：合了那家店按留下那道的本店价收钱，悄悄变价；
 // 小程序扫码点餐的菜单只提示（小程序线的设置不在这里改）。
 //
 // 加锁（docs/LOCKING.md 第 1 节「菜品管理」）：与别的菜品维护同一个开头——操作编号的咨询锁（dish_ops，类型 merge）→「菜品维护」咨询锁
@@ -142,11 +144,11 @@ async function planMerge(db: Db, keep: ItemState, others: ItemState[]): Promise<
     FROM count_card_types WHERE item_ids && ${ids}::bigint[]`;
   const cards = await db<{ n: number }[]>`
     SELECT cardinality(item_ids) + cardinality(ticket_type_ids) + (CASE WHEN ${keep.id}::bigint = ANY(item_ids) THEN 0 ELSE 1 END) AS n
-    FROM count_cards WHERE item_ids && ${ids}::bigint[] AND status = 'active'`;
+    FROM count_cards WHERE item_ids && ${ids}::bigint[] AND status <> 'refunded'`;
   if ([...cardTypes, ...cards].some((r) => Number(r.n) > COUNT_CARD_MAX)) blockers.push(`次卡里能用的项目加上留下的这道超过 ${COUNT_CARD_MAX} 样：先在次卡里减几样`);
   else if (cardTypes.length || cards.length) {
     moves.push(
-      `次卡：${[cardTypes.length ? `${cardTypes.length} 种次卡` : '', cards.length ? `${cards.length} 张卖出去还在用的次卡` : ''].filter(Boolean).join('、')}加上留下的这道（原来的照旧能用）`,
+      `次卡：${[cardTypes.length ? `${cardTypes.length} 种次卡` : '', cards.length ? `${cards.length} 张卖出去的次卡（用完、过期的也加：反结账退回次数后还能用）` : ''].filter(Boolean).join('、')}加上留下的这道（原来的照旧能用）`,
     );
   }
 
@@ -161,6 +163,20 @@ async function planMerge(db: Db, keep: ItemState, others: ItemState[]): Promise<
   const onTablet = new Set(specs.map((r) => Number(r.itemId)));
   const tabletFrom = others.find((o) => onTablet.has(o.id));
   if (!onTablet.has(keep.id) && tabletFrom) moves.push(`平板：留下的这道没上平板，用编号 ${tabletFrom.id} 的位置`);
+
+  // 第二家店的本店价：哪一档在哪家店算下来不一样的不合（合了那家店按留下那道的本店价收，悄悄变价）。
+  // 改本店价先锁这道菜的那一行（catalog.ts、links.ts），合并时这几道已经锁住，锁里重新核对的这一遍读到的就是合的时候的价
+  const overrides = await db<{ storeId: number; itemId: number; tier: string; price: number }[]>`
+    SELECT store_id, item_id, tier, price FROM service_item_store_prices WHERE item_id IN ${db(all)} ORDER BY store_id, item_id, tier`;
+  if (overrides.length) {
+    const effective = (storeId: number, s: ItemState) =>
+      s.prices.map((p) => `${p.tier}:${overrides.find((o) => Number(o.storeId) === storeId && Number(o.itemId) === s.id && o.tier === p.tier)?.price ?? p.price}`).join(',');
+    const differ = [...new Set(overrides.map((o) => Number(o.storeId)))].filter((storeId) => others.some((o) => effective(storeId, o) !== effective(storeId, keep)));
+    if (differ.length) {
+      const stores = await db<{ name: string }[]>`SELECT name FROM stores WHERE id IN ${db(differ)} ORDER BY id`;
+      blockers.push(`${names(stores)}设的本店价这几道不一样：合了那家店会按留下这道的本店价收钱。先在那家店把本店价改成一样，或给其中一道改个名区分`);
+    }
+  }
 
   // 价目表对接：第二家店对接了的不合
   const links = await db<{ storeId: number; itemId: number }[]>`SELECT store_id, item_id FROM price_catalog_links WHERE item_id IN ${db(all)}`;
@@ -365,10 +381,11 @@ async function moveReferences(tx: Tx, ctx: OpContext, keepId: number, gone: numb
   await tx`
     UPDATE count_card_types SET item_ids = item_ids || ${keepId}::bigint, version = version + 1
     WHERE item_ids && ${gone}::bigint[] AND NOT (${keepId}::bigint = ANY(item_ids))`;
-  await tx`SELECT id FROM count_cards WHERE item_ids && ${gone}::bigint[] AND NOT (${keepId}::bigint = ANY(item_ids)) AND status = 'active' ORDER BY id FOR UPDATE`;
+  // 卖出去的卡：退了卡的不加（不会再用）；用完、过期的也加，反结账退回次数以后照样认得留下的这道
+  await tx`SELECT id FROM count_cards WHERE item_ids && ${gone}::bigint[] AND NOT (${keepId}::bigint = ANY(item_ids)) AND status <> 'refunded' ORDER BY id FOR UPDATE`;
   await tx`
     UPDATE count_cards SET item_ids = item_ids || ${keepId}::bigint, version = version + 1
-    WHERE item_ids && ${gone}::bigint[] AND NOT (${keepId}::bigint = ANY(item_ids)) AND status = 'active'`;
+    WHERE item_ids && ${gone}::bigint[] AND NOT (${keepId}::bigint = ANY(item_ids)) AND status <> 'refunded'`;
   // 成本卡：留下的这道没有的，复制编号最小的那份
   const [own] = await tx`SELECT 1 FROM item_recipes WHERE item_id = ${keepId} AND status = 'active'`;
   if (!own) {

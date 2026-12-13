@@ -2,7 +2,8 @@
 //   · 价目表导入切换生效只建一道，售卖餐段是那几节合起来；同名不同价的照旧各建一道；
 //   · 菜品管理改价、改名、上下架、删除，几项一起改，导出再导回来、再切换生效还是一道；
 //   · 以后又多写在一节里（同价）：不另建，售卖餐段补上那一餐；
-//   · 要清理的菜：跟着的几项不另列，删菜时一起删。
+//   · 要清理的菜：跟着的几项不另列，删菜时一起删；
+//   · 对接菜的那一项（写在前面那节的）以后删了、跟着的还在：还是原来那道菜（编号不变，加料、成本卡、次卡照旧对得上）。
 // 全部是合成数据。
 
 import { randomUUID } from 'node:crypto';
@@ -189,5 +190,32 @@ describe('价目表导入：同名同价写在几节里只建一道', () => {
     expect(await activeEntries('合成老北京炸酱面')).toEqual([]);
     await exportAndActivate();
     expect(await dishes('合成老北京炸酱面')).toEqual([]);
+  });
+});
+
+describe('对接菜的那一项没了、跟着的还在', () => {
+  it('午餐那一行删了、晚餐还在：还是原来那道菜；同时改了价也是那一道', async () => {
+    await importAndActivate(
+      book([...lunch([1, '面食', '合成酸辣粉', 18, '碗'], [2, '面食', '合成凉皮', 12, '份']), ...dinner([1, '面食', '合成酸辣粉', 18, '碗'], [2, '面食', '合成凉皮', 12, '份'])]),
+    );
+    const noodle = await only('合成酸辣粉');
+    const cold = await only('合成凉皮');
+    await importAndActivate(book([...dinner([1, '面食', '合成酸辣粉', 18, '碗'], [2, '面食', '合成凉皮', 14, '份'])]));
+    expect(await only('合成酸辣粉')).toMatchObject({ id: noodle.id, active: true });
+    expect(await only('合成凉皮')).toMatchObject({ id: cold.id, active: true, prices: [{ tier: 'standard', price: 1400 }] });
+    // 再导出导回来、再切换生效：还是那一道
+    await exportAndActivate();
+    expect((await only('合成酸辣粉')).id).toBe(noodle.id);
+  });
+
+  it('剩下同名的几行价不一样：接到与这道菜现在的价一样的那行，别的另建', async () => {
+    await importAndActivate(book([...lunch([1, '面食', '合成拌面', 10, '碗']), ...dinner([1, '面食', '合成拌面', 10, '碗'])]));
+    const before = await only('合成拌面');
+    await importAndActivate(book([...breakfast([1, '面食', '合成拌面', 12, '碗']), ...dinner([1, '面食', '合成拌面', 10, '碗'])]));
+    const now = await dishes('合成拌面');
+    expect(now.map((d) => [d.id === before.id, d.prices[0]!.price]).sort()).toEqual([
+      [false, 1200],
+      [true, 1000],
+    ]);
   });
 });

@@ -2,7 +2,8 @@
 //   · 同一处、同名、同价的几道列成一组（留编号最小的），同名不同价的单列、不合；
 //   · 合并：别的菜的加料、套餐里放的（份数加上）、券、次卡、成本卡、平板位置挪到留下的那道，售卖餐段合起来，
 //     留下的那道下架着、要合掉的在卖的合完上架；要合掉的按删除处理；
-//   · 同一个操作编号再提返回第一次的结果；版本对不上拒绝；留下的那道还是草稿的不能合；没有「管理价目」权限的进不来。
+//   · 卖出去的次卡除了退了卡的都加上留下的那道（用完、过期的反结账退回次数后还能用）；
+//   · 同一个操作编号再提返回第一次的结果；版本对不上拒绝；留下的那道还是草稿的不能合；第二家店本店价不一样的不合；没有「管理价目」权限的进不来。
 // 全部是合成数据。
 
 import { randomUUID } from 'node:crypto';
@@ -71,6 +72,18 @@ beforeAll(async () => {
     INSERT INTO coupon_templates (name, kind, face_value, scope, scope_items, validity, valid_days, created_by)
     VALUES ('合成面食券', 'cash', 500, 'items', ${[id.gone]}::bigint[], 'days', 30, ${owner!.id})`;
   await ctx.sql`INSERT INTO count_card_types (name, item_ids, uses, price, created_by) VALUES ('合成面食次卡', ${[id.gone]}::bigint[], 5, 10000, ${owner!.id})`;
+  // 卖出去的次卡（期初录入的）：还在用、用完、过期、退了卡各一张
+  const [member] = await ctx.sql<{ id: number }[]>`INSERT INTO members (member_no, name, phone) VALUES ('HCM001', '合成会员', '13900009001') RETURNING id`;
+  for (const [no, status, remaining] of [
+    ['HCC-active', 'active', 2],
+    ['HCC-used-up', 'used_up', 0],
+    ['HCC-expired', 'expired', 0],
+    ['HCC-refunded', 'refunded', 0],
+  ] as const) {
+    await ctx.sql`
+      INSERT INTO count_cards (card_no, member_id, name, item_ids, total_uses, remaining, price, source, status, business_date, sold_by, sold_at)
+      VALUES (${no}, ${member!.id}, '合成面食次卡', ${[id.gone]}::bigint[], 5, ${remaining}, 0, 'opening', ${status}, CURRENT_DATE, ${owner!.id}, now())`;
+  }
   const [mat] = await ctx.sql<{ id: number }[]>`
     INSERT INTO materials (code, name, inventory_unit, purchase_unit, purchase_factor_milli) VALUES ('HC01', '合成面条', '克', '箱', 1000000) RETURNING id`;
   const [recipe] = await ctx.sql<{ id: number }[]>`
@@ -125,6 +138,14 @@ describe('确认合并', () => {
     expect(coupon!.scopeItems.map(Number)).toEqual([id.keep]);
     const [card] = await ctx.sql<{ itemIds: string[] }[]>`SELECT item_ids FROM count_card_types WHERE name = '合成面食次卡'`;
     expect(card!.itemIds.map(Number)).toEqual([id.gone, id.keep]);
+    // 卖出去的卡：退了卡的不加；用完、过期的也加（反结账把次数退回去以后它又能用，得认得留下的这道）
+    const cards = await ctx.sql<{ cardNo: string; itemIds: string[] }[]>`SELECT card_no, item_ids FROM count_cards WHERE card_no LIKE 'HCC-%' ORDER BY card_no`;
+    expect(Object.fromEntries(cards.map((c) => [c.cardNo, c.itemIds.map(Number)]))).toEqual({
+      'HCC-active': [id.gone, id.keep],
+      'HCC-expired': [id.gone, id.keep],
+      'HCC-refunded': [id.gone],
+      'HCC-used-up': [id.gone, id.keep],
+    });
     // 成本卡复制一份，原来那份留着（历史用料还连着它）
     const recipes = await ctx.sql<{ itemId: number; lines: number }[]>`
       SELECT r.item_id, (SELECT count(*)::int FROM item_recipe_lines l WHERE l.recipe_id = r.id) AS lines FROM item_recipes r WHERE r.status = 'active' ORDER BY r.item_id`;
@@ -150,6 +171,26 @@ describe('确认合并', () => {
     const stale = await merge(g);
     expect(stale.status).toBe(409);
     expect(stale.body.error.code).toBe('DISH_CHANGED');
+  });
+
+  it('第二家店设的本店价几道不一样：不能合（合了那家店悄悄变价）；改成一样以后能合', async () => {
+    const a = await create('合成凉皮', 1200);
+    const b = await twin('合成凉皮', 1200);
+    const [store2] = await ctx.sql<{ id: number }[]>`INSERT INTO stores (code, name, entity_id) VALUES ('HCB2', '合成乙店', 1) RETURNING id`;
+    const [owner] = await ctx.sql<{ id: number }[]>`SELECT id FROM staff WHERE username = 'owner'`;
+    await ctx.sql`INSERT INTO service_item_store_prices (store_id, item_id, tier, price, updated_by) VALUES (${store2!.id}, ${b}, 'standard', 1500, ${owner!.id})`;
+    const g = (await groupOf('合成凉皮'))!;
+    expect(g.ids).toEqual([a, b]);
+    expect(g.blockers.join('')).toContain('合成乙店');
+    const r = await merge(g);
+    expect(r.status).toBe(422);
+    expect(r.body.error.code).toBe('DISH_MERGE_BLOCKED');
+    expect((await board()).dishes.filter((d) => d.name === '合成凉皮' && !d.deleted).length).toBe(2);
+    // 本店价写成与全公司一样（算下来一样）：能合
+    await ctx.sql`UPDATE service_item_store_prices SET price = 1200 WHERE store_id = ${store2!.id} AND item_id = ${b}`;
+    const same = (await groupOf('合成凉皮'))!;
+    expect(same.blockers).toEqual([]);
+    expect((await merge(same)).status).toBe(200);
   });
 
   it('留下的那道还是草稿、下架着，要合掉的在卖：不能合，清单上写明', async () => {
