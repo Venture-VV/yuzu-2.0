@@ -22,7 +22,7 @@
 
 这份文件是**入口**：每个 AI 会话开工都整份读它，所以只放红线、核心规则和「去哪看」。专题内容放在下面这些文档里，用到哪份读哪份；新规则写进专题文档，这里只加一行指路（体积有预算，`npm run check:docs` 核对；来由见 `docs/GOVERNANCE.md`）。
 
-- 写事务、加锁、新的写入路径 → [`docs/LOCKING.md`](docs/LOCKING.md)：总则 + 自己模块那一节；做法用 `yuzu-write-path` skill
+- 写事务、加锁、新的写入路径、后台导入 → [`docs/LOCKING.md`](docs/LOCKING.md)：总则 + 自己模块那一节；做法用 `yuzu-write-path` skill；改「收多少钱」的规则（票种、畅玩券、房费、预付）用 `yuzu-charge-rule` skill
 - 分工、需求来源、分支与 PR、合并、版本标签、评论与报告格式 → [`docs/COLLAB.md`](docs/COLLAB.md)
 - 审查档位与名额、提交前验证、测试瘦身 → [`docs/REVIEW.md`](docs/REVIEW.md)
 - 找命令（演示数据、备份回滚、导入、硬件模拟、每个浏览器用例）→ [`docs/COMMANDS.md`](docs/COMMANDS.md)
