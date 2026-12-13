@@ -30,7 +30,7 @@ export function ShiftEndToggle({ view }: { view: TechnicianAdminView }) {
     }
   };
   return (
-    <Card className="flex flex-wrap items-start gap-x-4 gap-y-2 p-5" data-testid="tech-shift-end">
+    <Card className="flex flex-wrap items-start gap-x-4 gap-y-2 p-5" data-testid="tech-auto-off">
       <TimerOff className="mt-0.5 size-5 shrink-0 text-ink-3" aria-hidden />
       <div className="min-w-0 flex-1 basis-72">
         <p className="text-[15px] font-bold">班次结束自动下牌</p>
