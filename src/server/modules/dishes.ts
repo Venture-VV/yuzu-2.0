@@ -101,11 +101,12 @@ import { setDishPriceMode } from './dish-price-mode';
 import type { PriceMode } from '@shared/dish-price-mode';
 import { MAX_ROOM_SET_ITEMS, maxComboItems, type RoomSet } from '@shared/room-sets';
 import { loadRoomSets, RoomSetInput, writeRoomSet } from './room-sets';
-import { isSalePeriod, normalizeSalePeriods, SALE_PERIOD_KEYS, salePeriodsText, type SalePeriod } from '@shared/menu-rules';
+import { isSalePeriod, normalizeSalePeriods, SALE_PERIOD_KEYS, salePeriodsText } from '@shared/menu-rules';
 import { pinnedForStation } from './dining-v8224';
 import { loadDiningRules } from './dining';
 import { loadDiningOutlets, SaleWindowsInput, StationWindowsInput, stationWindowsOf, writeDishWindows } from './dining-v8139';
 import { lockZones } from './dining-zones';
+import { writeSalePeriods, writeWaterGift } from './dish-sale-fields';
 import { checkZoneIds, loadDishZoneLimits, storeZones, writeDishZoneLimits, zonesText } from './dish-zones';
 import { assertDraftComplete, clearDishDraft, effectiveDraft, groupStationsNow, loadDishDrafts } from './dish-drafts';
 import { skuCodesOf } from './product-sku-codes';
@@ -491,29 +492,6 @@ const DishFields = z.object({
   waterGift: z.boolean('参与水吧赠送不正确').optional(),
 });
 export type DishFieldsData = z.output<typeof DishFields>;
-
-const periodsText = (p: SalePeriod[] | null) => (p ? salePeriodsText(p) : '不按餐段（看售卖时段）');
-
-/** 按餐段卖（菜单配置第 3a 批，MC8）：不带的不改；有变化的直接写，返回改了什么（跟别的改动一起改版本） */
-async function writeSalePeriods(tx: Tx, id: number, raw: SalePeriod[] | null | undefined, opts: { fresh?: boolean } = {}) {
-  if (raw === undefined) return [];
-  const next = normalizeSalePeriods(raw);
-  const [row] = opts.fresh ? [{ salePeriods: null }] : await tx<{ salePeriods: string[] | null }[]>`SELECT sale_periods FROM service_items WHERE id = ${id}`;
-  const cur = normalizeSalePeriods((row?.salePeriods ?? []).filter(isSalePeriod));
-  if (periodsText(cur) === periodsText(next)) return [];
-  await tx`UPDATE service_items SET sale_periods = ${next}::text[] WHERE id = ${id}`;
-  return [{ label: '售卖餐段', before: periodsText(cur), after: periodsText(next) }];
-}
-
-/** 参与水吧赠送（WG5）：不带的不改；有变化的直接写，返回改了什么（跟别的改动一起改版本）。新建的菜库里默认参与 */
-async function writeWaterGift(tx: Tx, id: number, next: boolean | undefined, opts: { fresh?: boolean } = {}) {
-  if (next === undefined) return [];
-  const [row] = opts.fresh ? [{ waterGift: true }] : await tx<{ waterGift: boolean }[]>`SELECT water_gift FROM service_items WHERE id = ${id}`;
-  if (row?.waterGift === next) return [];
-  await tx`UPDATE service_items SET water_gift = ${next} WHERE id = ${id}`;
-  const text = (v: boolean | undefined) => (v === false ? '不参与' : '参与');
-  return [{ label: '参与水吧赠送', before: text(row?.waterGift), after: text(next) }];
-}
 
 /** 交上来的出品口与小类：要在现在的小分类名单里（8.1.39 名单可以在后台改；与格式不对一样是 400） */
 function slotIn(key: string, outlets: readonly DiningOutletDef[], what = '出品口与小类'): DiningSlot {
