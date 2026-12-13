@@ -33,12 +33,6 @@ export interface DishCatalog {
   entries: Map<string, { active?: Locked; draft?: Locked }>;
 }
 
-/** 这道菜对接的那一项（生效中的价目表里的）：没对接、或生效中的价目表里没有这一项的为空 */
-function linkedEntry(cat: DishCatalog | null, itemId: number): PriceCatalogEntry | null {
-  const key = cat?.keyOf.get(itemId);
-  return key ? (cat!.entries.get(key)?.active?.entry ?? null) : null;
-}
-
 const onlyStore = () => currentStoreId() === DEFAULT_STORE_ID;
 
 /**
