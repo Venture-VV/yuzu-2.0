@@ -140,6 +140,7 @@ interface DishBase {
   updatedAt: string;
   saleWindows: DishRow['saleWindows'] | null;
   salePeriods: string[] | null;
+  waterGift: boolean;
 }
 
 /** 草稿还缺的（没缺的不带这一项） */
@@ -156,7 +157,7 @@ async function loadDishRows(db: Db, today: string, onlyIds?: number[]): Promise<
            i.dish_image_id, i.dish_name_en, i.dish_unit, ${pricesColumn(db, { base: true })} AS prices,
            (SELECT d.remaining FROM dish_limits d WHERE d.item_id = i.id AND d.business_date = ${today}) AS remaining,
            ed.name AS emenu_name, ed.image_id AS emenu_image_id, ${REV(db)} AS rev, i.updated_at, i.dish_sort, i.dish_deleted_at AS deleted_at,
-           i.price_mode, i.sale_windows, i.sale_periods
+           i.price_mode, i.sale_windows, i.sale_periods, i.water_gift
     FROM service_items i JOIN kitchen_stations s ON s.id = i.station_id
     LEFT JOIN emenu_dish_specs sp ON sp.item_id = i.id LEFT JOIN emenu_dishes ed ON ed.id = sp.dish_id
     WHERE NOT i.technician_required ${onlyIds ? db`AND i.id IN ${db(onlyIds)}` : db``}
@@ -246,6 +247,7 @@ async function loadDishRows(db: Db, today: string, onlyIds?: number[]): Promise<
       stationWindows: stationWindows.get(r.id) ?? [],
       salePeriods: normalizeSalePeriods((r.salePeriods ?? []).filter(isSalePeriod)),
       zoneIds: zoneLimits.get(r.id) ?? [],
+      waterGift: r.waterGift,
       ...(roomSets.has(r.id) ? { roomSet: roomSets.get(r.id)! } : {}),
       ...draftOf(drafts.get(r.id), { prices, slot }, groupStations),
       deleted: r.deletedAt !== null,
@@ -447,6 +449,8 @@ const DishFields = z.object({
     .optional(),
   /** 包房套餐（店主 2026-12-12，docs/DINING_ROOM_SETS.md 第 4 节）：适合几个人；null 为不是包房套餐；不带的不改 */
   roomSet: RoomSetInput,
+  /** 参与水吧赠送（店主 2026-12-13 WG5，docs/CASHIER_GIFTS.md）：不带的不改；新建的默认参与 */
+  waterGift: z.boolean('参与水吧赠送不正确').optional(),
 });
 export type DishFieldsData = z.output<typeof DishFields>;
 
@@ -461,6 +465,16 @@ async function writeSalePeriods(tx: Tx, id: number, raw: SalePeriod[] | null | u
   if (periodsText(cur) === periodsText(next)) return [];
   await tx`UPDATE service_items SET sale_periods = ${next}::text[] WHERE id = ${id}`;
   return [{ label: '售卖餐段', before: periodsText(cur), after: periodsText(next) }];
+}
+
+/** 参与水吧赠送（WG5）：不带的不改；有变化的直接写，返回改了什么（跟别的改动一起改版本）。新建的菜库里默认参与 */
+async function writeWaterGift(tx: Tx, id: number, next: boolean | undefined, opts: { fresh?: boolean } = {}) {
+  if (next === undefined) return [];
+  const [row] = opts.fresh ? [{ waterGift: true }] : await tx<{ waterGift: boolean }[]>`SELECT water_gift FROM service_items WHERE id = ${id}`;
+  if (row?.waterGift === next) return [];
+  await tx`UPDATE service_items SET water_gift = ${next} WHERE id = ${id}`;
+  const text = (v: boolean | undefined) => (v === false ? '不参与' : '参与');
+  return [{ label: '参与水吧赠送', before: text(row?.waterGift), after: text(next) }];
 }
 
 /** 交上来的出品口与小类：要在现在的小分类名单里（8.1.39 名单可以在后台改；与格式不对一样是 400） */
@@ -746,6 +760,7 @@ export async function createDishTx(tx: Tx, ctx: OpContext, f: DishFieldsData & {
   await writeCombo(tx, id, resolveCombo(f.combo, [], refs), true);
   await writeDishWindows(tx, id, f, { fresh: true });
   await writeSalePeriods(tx, id, f.salePeriods, { fresh: true });
+  await writeWaterGift(tx, id, f.waterGift, { fresh: true });
   await writeZoneLimits(tx, id, f.zoneIds, ctx.actor.id, { fresh: true });
   await writeRoomSet(tx, id, null, f.roomSet, ctx.actor.id);
   await recordPriceChanges(tx, { itemId: id, itemName: f.name, before: [], after: f.prices, reason: opts.reason, source: opts.source, staffId: ctx.actor.id });
@@ -812,6 +827,7 @@ export async function updateDishTx(tx: Tx, ctx: OpContext, id: number, f: DishFi
   // 8.1.39：售卖时段、档口时段（不带的不改）：有变化的直接写，下面跟别的改动一起改版本
   changes.push(...(await writeDishWindows(tx, id, f)));
   changes.push(...(await writeSalePeriods(tx, id, f.salePeriods)));
+  changes.push(...(await writeWaterGift(tx, id, f.waterGift)));
   changes.push(...(await writeZoneLimits(tx, id, f.zoneIds, ctx.actor.id)));
   changes.push(...(await writeRoomSet(tx, id, roomSet, f.roomSet, ctx.actor.id)));
   if (changes.length === 0) return [];

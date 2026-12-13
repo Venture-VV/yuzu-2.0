@@ -74,10 +74,10 @@ async function lockLine(tx: Tx, visitId: number, lineId: number) {
   if (line.status !== 'active') throw conflict('ALREADY_VOIDED', `「${line.name}」已作废，不能打折`);
   const [current] = await tx<LockedDiscount[]>`
     SELECT id, final_amount, rate, tier FROM bill_line_discounts WHERE line_id = ${lineId} AND status = 'active' FOR UPDATE`;
-  // 8.2.8（Codex 安全审查）：系统按规则打的（含餐、自助、首杯赠）不能手动撤下、改折扣——那样等于绕过了含餐与入口登记；
+  // 8.2.8（Codex 安全审查）：系统按规则打的（含餐、自助、首杯赠、水吧赠饮）不能手动撤下、改折扣——那样等于绕过了含餐与入口登记；
   // 打错了把这一行作废（餐费作废时它带出来的自助折扣一并撤下），再按规则重新登记 / 点单
   if (current?.tier === 'auto') {
-    throw conflict('AUTO_DISCOUNT_LOCKED', `「${line.name}」是系统按规则折的（含餐、自助或首杯赠），不能手动改；不对的话请作废这一行再重新登记`);
+    throw conflict('AUTO_DISCOUNT_LOCKED', `「${line.name}」是系统按规则折的（含餐、自助、首杯赠或水吧赠饮），不能手动改；不对的话请作废这一行再重新登记`);
   }
   return { visit, line, current: current ?? null };
 }

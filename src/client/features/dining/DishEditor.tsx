@@ -9,7 +9,7 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { CircleOff, ImagePlus, Plus, Trash2, X } from 'lucide-react';
 import { PRICE_TIER_LABELS, PRICE_TIERS, type PriceTier } from '@shared/catalog';
-import { allDiningSlots, slotKey, slotLabel, type DiningOutlet, type DiningSlot } from '@shared/dining';
+import { allDiningSlots, slotKey, slotLabel, splitSlotKey, type DiningOutlet, type DiningSlot } from '@shared/dining';
 import {
   MAX_COMBO_ITEMS,
   MAX_COMBO_SWAP_DIFF,
@@ -73,6 +73,8 @@ interface Draft {
   periods: SalePeriod[] | null;
   /** 2026-12-11：限定能点的分区（分区编号）；空为哪个分区都能点 */
   zones: number[];
+  /** 参与水吧赠送（店主 2026-12-13 WG5）：只有水吧的菜显示，默认参与 */
+  waterGift: boolean;
 }
 
 const emptyDraft = (outlets: DiningOutlet[], slots: readonly DiningSlot[]): Draft => ({
@@ -92,6 +94,7 @@ const emptyDraft = (outlets: DiningOutlet[], slots: readonly DiningSlot[]): Draf
   station: [],
   periods: ['all'],
   zones: [],
+  waterGift: true,
 });
 
 const draftOf = (d: DishRow): Draft => ({
@@ -116,6 +119,7 @@ const draftOf = (d: DishRow): Draft => ({
   station: stationDraftOf(d.stationWindows),
   periods: d.salePeriods ? [...d.salePeriods] : null,
   zones: [...(d.zoneIds ?? [])],
+  waterGift: d.waterGift ?? true,
 });
 
 export function DishEditor({
@@ -253,6 +257,8 @@ export function DishEditor({
       addons: f.addons,
       combo,
       zoneIds: f.zones,
+      // 升级前的服务端没有这一项、读回来没带的不交（免得把没显示过的设置写回去）
+      ...(dish && dish.waterGift === undefined ? {} : { waterGift: f.waterGift }),
     };
     let extra: Record<string, unknown>;
     if (dish) extra = { rev: dish.rev };
@@ -574,6 +580,23 @@ export function DishEditor({
               : '所有分区都能点'}
           </p>
         </Section>
+
+        {splitSlotKey(f.slot).outlet === 'water' && (
+          <Section title="水吧赠饮" hint="门票客人（免票的除外）入场后第一杯免，之后每隔几小时（「餐饮规则」里设，默认 2 小时）再免一杯；勾上的饮品才算。">
+            <button
+              type="button"
+              aria-pressed={f.waterGift}
+              onClick={() => set({ waterGift: !f.waterGift })}
+              className={cn(
+                'tap relative flex min-h-11 items-center gap-2 rounded-lg border px-3 text-[14px] font-semibold',
+                f.waterGift ? 'border-pine bg-pine-tint text-pine' : 'border-line bg-card text-ink-2 hover:border-line-strong',
+              )}
+              data-testid="dish-water-gift"
+            >
+              {f.waterGift ? '参与水吧赠送' : '不参与水吧赠送'}
+            </button>
+          </Section>
+        )}
 
         <Section title={`加料 ${f.addons.length ? f.addons.length : ''}`} hint="另外的菜（各有各的价、沽清、档口）。点单时另起一行，出品单上写「配 这道菜」。">
           <ul className="space-y-1.5" data-testid="dish-addons">

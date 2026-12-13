@@ -11,6 +11,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import {
   DEFAULT_DINING_RULES,
+  MAX_WATER_GIFT_HOURS,
   OWNER_ONLY_DINING_RULES,
   mealPriceChanges,
   KITCHEN_STATUSES,
@@ -871,7 +872,8 @@ const OWNER_ONLY_RULE_LABELS: Record<(typeof OWNER_ONLY_DINING_RULES)[number], s
   serviceFeeBp: '服务费',
   serviceFeeScope: '服务费用在哪些桌',
   returnWindowMinutes: '返台时限',
-  firstCupFree: '水吧首杯免费',
+  firstCupFree: '水吧赠饮',
+  waterGiftHours: '水吧赠饮每几小时一杯',
 };
 const RulesInput = z.object({
   enabled: z.boolean(),
@@ -895,8 +897,14 @@ const RulesInput = z.object({
   serviceFeeBp: z.number('服务费比例不正确').int('服务费比例不正确').min(0, '服务费比例不能是负数').max(MAX_SERVICE_FEE_BP, '服务费最多 30%'),
   serviceFeeScope: z.enum(['rooms', 'all'], '服务费用在哪些桌不正确'),
   returnWindowMinutes: z.number('分钟数必须是整数').int('分钟数必须是整数').min(1, '至少 1 分钟').max(MAX_RETURN_WINDOW_MINUTES, `最多 ${MAX_RETURN_WINDOW_MINUTES} 分钟`),
-  // 8.2.19：水吧首杯免费
+  // 8.2.19 水吧首杯免费；店主 2026-12-13 起是「水吧赠饮」开关（WG7）与每几小时一杯（旧页面不带的按 2）
   firstCupFree: z.boolean(),
+  waterGiftHours: z
+    .number('小时数必须是整数')
+    .int('小时数必须是整数')
+    .min(1, '至少 1 小时')
+    .max(MAX_WATER_GIFT_HOURS, `最多 ${MAX_WATER_GIFT_HOURS} 小时`)
+    .default(DEFAULT_DINING_RULES.waterGiftHours),
   // 菜单配置第 3a 批（MC16）：餐厅点单必须填桌号
   requireTable: z.boolean(),
   // 8.2.8：餐厅的餐段与裸票餐费（四段各一条，价钱 0 = 这一段不供餐）

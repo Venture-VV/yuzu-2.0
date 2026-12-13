@@ -16,7 +16,7 @@ export const fk = {
   tags: ['frontdesk', 'tags'] as const,
   checks: ['frontdesk', 'checks'] as const,
   ticketTypes: (all: boolean) => ['frontdesk', 'ticket-types', all] as const,
-  checkoutPreview: (ids: number[], at?: string) => ['frontdesk', 'checkout-preview', ids.join(','), at ?? 'now'] as const,
+  checkoutPreview: (ids: number[], at?: string, giftOff = false) => ['frontdesk', 'checkout-preview', ids.join(','), at ?? 'now', giftOff ? 'gift-off' : 'gift'] as const,
   checkouts: (date: string) => ['frontdesk', 'checkouts', date] as const,
   checkout: (id: number) => ['frontdesk', 'checkout', id] as const,
   technicians: ['frontdesk', 'technicians'] as const,
@@ -32,11 +32,11 @@ export const useTicketTypes = (all = false) =>
   useQuery({ queryKey: fk.ticketTypes(all), queryFn: () => api.get<TicketType[]>(`/api/frontdesk/ticket-types${all ? '?all=1' : ''}`), staleTime: 60_000 });
 
 /** 结账前核对：按此刻计算门票；每 30 秒刷新一次，跳档时员工能看到新金额 */
-/** 结账前核对；at 为补录纸质单时的实际离店时间（按这个时间计价，不随时间刷新） */
-export const useCheckoutPreview = (ids: number[], enabled: boolean, at?: string) =>
+/** 结账前核对；at 为补录纸质单时的实际离店时间（按这个时间计价，不随时间刷新）；giftOff：收银员点了「不用按摩礼遇」（AY7） */
+export const useCheckoutPreview = (ids: number[], enabled: boolean, at?: string, giftOff = false) =>
   useQuery({
-    queryKey: fk.checkoutPreview(ids, at),
-    queryFn: () => api.get<CheckoutPreview>(`/api/frontdesk/checkout-preview?ids=${ids.join(',')}${at ? `&at=${encodeURIComponent(at)}` : ''}`),
+    queryKey: fk.checkoutPreview(ids, at, giftOff),
+    queryFn: () => api.get<CheckoutPreview>(`/api/frontdesk/checkout-preview?ids=${ids.join(',')}${at ? `&at=${encodeURIComponent(at)}` : ''}${giftOff ? '&massageGift=off' : ''}`),
     enabled: enabled && ids.length > 0,
     placeholderData: keepPreviousData,
     refetchInterval: at ? false : 30_000,

@@ -128,6 +128,8 @@ export function CashierDeskPage() {
   const navigate = useNavigate();
   /** 次卡：权益里选的每张卡这次抵几次（柚子的规矩：用了次卡就不打会员折扣、不能再用券和整单减免） */
   const [cardUses, setCardUses] = useState<{ key: string; uses: Record<number, number> }>({ key: '', uses: {} });
+  // 按摩礼遇（店主 2026-12-13 AY7）：收银员点了「不用按摩礼遇」（这一组这一次；换一组重来）——按摩要用次卡、券抵时点
+  const [giftOffFor, setGiftOffFor] = useState('');
   /** 速查：敲的牌号不在店里时，看这张牌现在怎样（空着、锁着、今天结过哪几单） */
   const [lookup, setLookup] = useState<string | null>(null);
   /** 左栏在店手牌只看有风险的（在店太久、外出中、有异常待办、挂账多） */
@@ -194,7 +196,8 @@ export function CashierDeskPage() {
   const setChoice = (id: number, c: MateChoice) => setPicks({ key: teamKey, map: { ...pickMap, [id]: c } });
   // 左栏每张手牌的金额也按此刻计价（含门票）；有没勾的手牌时另取一次全组的
   const allIds = useMemo(() => mates.map((m) => m.visitId), [mates]);
-  const allPreview = useCheckoutPreview(allIds, skipIds.length > 0 && allIds.length > 0 && !result, backfill.request?.at);
+  const giftOff = giftOffFor !== '' && giftOffFor === teamKey;
+  const allPreview = useCheckoutPreview(allIds, skipIds.length > 0 && allIds.length > 0 && !result, backfill.request?.at, giftOff);
   const toggleMate = (id: number) => {
     if (op.locked) return;
     if (payByMap[id]) return toast({ tone: 'info', title: `${codeOf(id)} 由 ${codeOf(payByMap[id]!)} 代付`, body: `跟着 ${codeOf(payByMap[id]!)} 一起结；要单独结，先在这张牌上按 F7 撤销代付` });
@@ -217,7 +220,7 @@ export function CashierDeskPage() {
   };
 
   // 小票：勾选的手牌按此刻计价（和柚子结账用同一个核对接口）
-  const preview = useCheckoutPreview(payIds, payIds.length > 0 && !result, backfill.request?.at);
+  const preview = useCheckoutPreview(payIds, payIds.length > 0 && !result, backfill.request?.at, giftOff);
   const p = preview.data;
   const needsTicket = p?.visits.some((x) => x.needsTicket) ?? false;
   const total = p && !needsTicket ? p.totalAmount : null;
@@ -401,6 +404,7 @@ export function CashierDeskPage() {
         payments,
         ...(pay.overScan > 0 ? { scanRefund: pay.overScan } : {}), // CX52：多扫的结账时原路退回（服务端核对同一个数）
         ...(p.lineDiscountAmount !== undefined ? { expectedLineDiscount: p.lineDiscountAmount } : {}),
+        ...(giftOff ? { massageGift: false } : {}), // AY7：点了「不用按摩礼遇」
         note: payByNote(payByMap, codeOf),
         ...(waitingNos.length ? { confirmUnstarted: waitingNos } : {}),
         ...(stayBody.length ? { stays: stayBody } : {}),
@@ -456,6 +460,7 @@ export function CashierDeskPage() {
     setExtra({ key: '', tags: [] });
     setPerk(null);
     setCardUses({ key: '', uses: {} });
+    setGiftOffFor('');
     select(next);
     if (next) setTab('lines');
     inputRef.current?.focus();
@@ -796,6 +801,7 @@ export function CashierDeskPage() {
     setPicks({ key: '', map: {} });
     setPerk(null);
     setCardUses({ key: '', uses: {} });
+    setGiftOffFor('');
     setLineId(null);
     setLineOp(null);
     setQ('');
@@ -1375,6 +1381,8 @@ export function CashierDeskPage() {
           change={change}
           dueShown={dueShown}
           depositSurplus={depositSurplus}
+          giftOff={giftOff}
+          onGiftOff={(off) => setGiftOffFor(off ? teamKey : '')}
           stays={stays.lines}
         />
       </main>

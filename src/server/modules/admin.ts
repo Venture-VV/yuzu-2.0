@@ -522,6 +522,23 @@ export async function ruleCatalog(db: Db): Promise<RuleEntry[]> {
     dflt: fdd.roundOff,
     metaKey: 'frontdesk_rules',
   });
+  // 按摩礼遇（店主 2026-12-12 至 12-13，AY15，docs/CASHIER_GIFTS.md）
+  const giftText = (g: typeof fd.massageGift) =>
+    g.enabled ? `会员每满 ${formatYuan(g.memberEvery)}、非会员每满 ${formatYuan(g.guestEvery)} 减一张裸票（12 小时 ${formatYuan(g.bare12h)}、24 小时 ${formatYuan(g.bare24h)}）` : '不送';
+  add({
+    key: 'frontdesk_rules.massageGift',
+    group: 'frontdesk',
+    label: '按摩礼遇',
+    value: giftText(fd.massageGift),
+    defaultValue: giftText(fdd.massageGift),
+    pending: true,
+    section: 'tags',
+    tab: 'rules',
+    hint: '先减本牌的票，多的减同一张结账单里同行的；按摩用了次卡或券就不送',
+    current: fd.massageGift,
+    dflt: fdd.massageGift,
+    metaKey: 'frontdesk_rules',
+  });
   // ── 技师（v0.7.0）──
   add({
     key: 'technician_rules.enabled',
