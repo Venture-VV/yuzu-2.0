@@ -9,7 +9,7 @@
 // 只在本店（编号 1）写回：菜的名称、价格全公司一份，只跟本店的价目表走（materialize.ts）；第二家店改到对接的菜照旧拒绝（PRICE_LINKED）。
 
 import type { DishPriceEntry } from '@shared/dishes';
-import { priceNameKey, RESTAURANT_DISH_SECTIONS, withDerivedPrice, type DishSection, type PriceCatalogEntry } from '@shared/price-catalog';
+import { dishTwinKey, priceNameKey, RESTAURANT_DISH_SECTIONS, withDerivedPrice, type DishSection, type PriceCatalogEntry } from '@shared/price-catalog';
 import type { TierPrice } from '@shared/catalog';
 import type { Db, Tx } from '../../db';
 import type { OpContext } from '../../lib/context';
@@ -25,12 +25,22 @@ interface Locked {
   entry: PriceCatalogEntry;
 }
 
-/** 锁好的价目表：这几道菜对接的名称键，与生效中 / 草稿里同名键的那一项 */
+/**
+ * 一道菜在价目表里的那几项：生效中 / 草稿里同名键的那一项，与同一份价目表里同名同价、跟着它的几项（菜品理顺第 4d 批 LS4，
+ * 写在午餐、晚餐两节的「炸酱面」是一道菜，改价、改名、上下架、删除几项一起改，不然下次切换生效又按不一样的那几项另建一道）
+ */
+interface DishEntries {
+  active?: Locked;
+  draft?: Locked;
+  along: { active: Locked[]; draft: Locked[] };
+}
+
+/** 锁好的价目表：这几道菜对接的名称键，与它们在生效中 / 草稿里的那几项 */
 export interface DishCatalog {
   active: LockedSet | null;
   draft: LockedSet | null;
   keyOf: Map<number, string>;
-  entries: Map<string, { active?: Locked; draft?: Locked }>;
+  entries: Map<string, DishEntries>;
 }
 
 const onlyStore = () => currentStoreId() === DEFAULT_STORE_ID;
@@ -51,23 +61,44 @@ export async function lockDishCatalog(tx: Tx, itemIds: number[], opts: { withSet
   // 锁住价目表以后再读对接（对接、取消对接都先锁价目表，这时读到的不会再变）
   const links = itemIds.length ? await tx<{ entryKey: string; itemId: number }[]>`SELECT entry_key, item_id FROM price_catalog_links WHERE store_id = ${storeId} AND item_id IN ${tx(itemIds)}` : [];
   const keyOf = new Map(links.map((l) => [Number(l.itemId), l.entryKey]));
-  const entries = new Map<string, { active?: Locked; draft?: Locked }>();
+  const entries = new Map<string, DishEntries>();
+  const slotOf = (k: string) => entries.get(k) ?? { along: { active: [], draft: [] } };
   if (keyOf.size && sets.length) {
     const keys = new Set(keyOf.values());
     const rows = await tx<Record<string, unknown>[]>`
       SELECT set_id, ${tx.unsafe(ENTRY_COLUMNS)} FROM price_catalog_entries
       WHERE set_id IN ${tx(sets.map((s) => s.id))} AND deleted_at IS NULL ORDER BY id`;
-    const hit = rows.map((r) => ({ setId: Number(r.setId), entry: entryOf(r) })).filter((r) => keys.has(priceNameKey(r.entry)));
+    const all = rows.map((r) => ({ setId: Number(r.setId), entry: entryOf(r) }));
+    const hit = all.filter((r) => keys.has(priceNameKey(r.entry)));
+    // 同名同价跟着对接那一项的几项（LS4，与 materialize 的 dishTwins 同一条）：同一份价目表里、没对接别的菜的
+    const linkedKeys = new Set((await tx<{ entryKey: string }[]>`SELECT entry_key FROM price_catalog_links WHERE store_id = ${storeId}`).map((l) => l.entryKey));
+    const leadOf = new Map<string, string>();
+    for (const h of hit) {
+      const t = dishTwinKey(h.entry);
+      if (t) leadOf.set(`${h.setId}|${t}`, priceNameKey(h.entry));
+    }
+    const twinOf = (r: { setId: number; entry: PriceCatalogEntry }) => {
+      const t = dishTwinKey(r.entry);
+      return t === null || linkedKeys.has(priceNameKey(r.entry)) ? undefined : leadOf.get(`${r.setId}|${t}`);
+    };
+    const along = all.filter((r) => twinOf(r) !== undefined);
     if (hit.length) {
-      await tx`SELECT id FROM price_catalog_entries WHERE id IN ${tx(hit.map((h) => h.entry.id!))} ORDER BY id FOR UPDATE`;
+      await tx`SELECT id FROM price_catalog_entries WHERE id IN ${tx([...hit, ...along].map((h) => h.entry.id!))} ORDER BY id FOR UPDATE`;
     }
     for (const h of hit) {
       const set = sets.find((s) => s.id === h.setId)!;
       const k = priceNameKey(h.entry);
-      const slot = entries.get(k) ?? {};
+      const slot = slotOf(k);
       const which = set.status === 'active' ? 'active' : 'draft';
       // 同名键在用的优先（与落库、对接同一个规则）；锁住以后重读一遍，读到的是锁里的
       if (!slot[which] || (!slot[which]!.entry.active && h.entry.active)) slot[which] = { set, entry: await readEntry(tx, h.entry.id!) };
+      entries.set(k, slot);
+    }
+    for (const r of along) {
+      const set = sets.find((s) => s.id === r.setId)!;
+      const k = twinOf(r)!;
+      const slot = slotOf(k);
+      slot.along[set.status === 'active' ? 'active' : 'draft'].push({ set, entry: await readEntry(tx, r.entry.id!) });
       entries.set(k, slot);
     }
   }
@@ -116,11 +147,15 @@ export async function writeBackDishPrice(
   }
   const why = `菜品管理改价${reason ? `：${reason}` : ''}`;
   const same = (e: PriceCatalogEntry) => e.priceMode === a.entry.priceMode && e.priceCents === a.entry.priceCents;
-  const entry = a.entry.priceCents === cents ? a.entry : await rewrite(tx, ctx, a, withDerivedPrice({ ...a.entry, priceMode: 'single', priceCents: cents, price2Cents: null }), why);
+  const reprice = (at: Locked) => rewrite(tx, ctx, at, withDerivedPrice({ ...at.entry, priceMode: 'single', priceCents: cents, price2Cents: null }), why);
+  const entry = a.entry.priceCents === cents ? a.entry : await reprice(a);
+  // 同名同价跟着的几项一起改（LS4：本来就与这一项同价）
+  for (const at of slot.along.active) if (at.entry.priceCents !== cents) await reprice(at);
   let draftKept: PriceCatalogEntry | null = null;
   if (slot.draft) {
     if (same(slot.draft.entry)) {
-      if (slot.draft.entry.priceCents !== cents) await rewrite(tx, ctx, slot.draft, withDerivedPrice({ ...slot.draft.entry, priceMode: 'single', priceCents: cents, price2Cents: null }), why);
+      if (slot.draft.entry.priceCents !== cents) await reprice(slot.draft);
+      for (const at of slot.along.draft) if (at.entry.priceCents !== cents) await reprice(at);
     } else draftKept = slot.draft.entry;
   }
   return { entry, draftKept };
@@ -135,7 +170,7 @@ export async function writeBackDishName(tx: Tx, ctx: OpContext, cat: DishCatalog
   const slot = key ? cat!.entries.get(key) : undefined;
   if (!slot?.active) return false;
   let to = key!;
-  for (const at of [slot.active, slot.draft]) {
+  for (const at of [slot.active, slot.draft, ...slot.along.active, ...slot.along.draft]) {
     if (!at || at.entry.name === name) continue;
     const next = { ...at.entry, name };
     await assertUniqueName(tx, at.set.id, next, at.entry.id!);
@@ -163,7 +198,7 @@ export async function writeBackDishDelete(tx: Tx, ctx: OpContext, cat: DishCatal
   if (!key) return false;
   await tx`DELETE FROM price_catalog_links WHERE store_id = ${currentStoreId()} AND entry_key = ${key}`;
   const slot = cat!.entries.get(key);
-  for (const at of [slot?.active, slot?.draft]) {
+  for (const at of [slot?.active, slot?.draft, ...(slot?.along.active ?? []), ...(slot?.along.draft ?? [])]) {
     if (!at) continue;
     await tx`
       UPDATE price_catalog_entries SET active = false, deleted_at = clock_timestamp(), deleted_by = ${ctx.actor.id}, version = version + 1, updated_at = now()
@@ -190,10 +225,12 @@ export async function writeBackDishActive(tx: Tx, ctx: OpContext, cat: DishCatal
   const slot = key ? cat!.entries.get(key) : undefined;
   if (!slot?.active) return false;
   const was = slot.active.entry.active;
-  for (const at of [slot.active, slot.draft]) {
+  // 草稿里另外停用、启用过的（与生效中原来的不一样）以草稿为准，跟着它的几项也不动
+  const draftFollows = slot.draft?.entry.active === was;
+  for (const at of [slot.active, ...slot.along.active, ...(draftFollows ? [slot.draft, ...slot.along.draft] : [])]) {
     if (!at || at.entry.active === active) continue;
-    // 草稿里另外停用、启用过的（与生效中原来的不一样）以草稿为准
-    if (at === slot.draft && at.entry.active !== was) continue;
+    // 跟着的几项（LS4）：原来与这一项一样的才跟着改（另外停用了某一节的不动）
+    if (at !== slot.active && at !== slot.draft && at.entry.active !== was) continue;
     await tx`UPDATE price_catalog_entries SET active = ${active}, version = version + 1, updated_at = now() WHERE id = ${at.entry.id!}`;
     const after = await readEntry(tx, at.entry.id!);
     await logChange(tx, ctx, { set: at.set, action: active ? 'reactivate' : 'deactivate', before: at.entry, after, reason: active ? '菜品管理上架' : '菜品管理下架', opKey: null });

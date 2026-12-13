@@ -18,7 +18,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { DINING_OUTLET_LABELS } from '@shared/dining';
 import { MAX_DISH_BATCH, type DishCleanupList, type DishCleanupResult, type DishCleanupRow } from '@shared/dishes';
-import { priceNameKey, type PriceCatalogEntry } from '@shared/price-catalog';
+import { dishTwinKey, priceNameKey, type PriceCatalogEntry } from '@shared/price-catalog';
 import type { Db, Tx } from '../db';
 import { guard } from '../auth/guard';
 import { writeAudit } from '../lib/audit';
@@ -86,6 +86,25 @@ async function linksOf(db: Db | Tx): Promise<Map<string, number>> {
   return new Map(rows.map((r) => [r.entryKey, Number(r.itemId)]));
 }
 
+/**
+ * 同名同价跟着对接那一项的几项（菜品理顺第 4d 批 LS4，与价目表落库的 dishTwins 同一条）：`价目表编号|名称键` → 对接菜的那一项的名称键。
+ * 同一份价目表里、自己没对接别的菜的才算；它们与对接的那一项是同一道菜，清理单上不另列、删菜时一起删
+ */
+function twinLeads(rows: EntryRow[], links: ReadonlyMap<string, number>): Map<string, string> {
+  const lead = new Map<string, string>();
+  for (const r of rows) {
+    const t = dishTwinKey(r.entry);
+    if (t && links.has(r.key)) lead.set(`${r.setId}|${t}`, r.key);
+  }
+  const out = new Map<string, string>();
+  for (const r of rows) {
+    const t = dishTwinKey(r.entry);
+    const l = t && !links.has(r.key) ? lead.get(`${r.setId}|${t}`) : undefined;
+    if (l) out.set(`${r.setId}|${r.key}`, l);
+  }
+  return out;
+}
+
 const entryWhere = (e: PriceCatalogEntry) => ['价目表', e.section, e.category].filter(Boolean).join(' · ');
 
 /** 清理单：下架了、没删的菜，加上生效中的价目表里停用了、没删、对接的菜不在卖的零点菜品条目 */
@@ -125,9 +144,12 @@ export async function dishCleanupList(deps: Deps): Promise<DishCleanupList> {
       rev: it.rev,
     });
   }
+  const twins = twinLeads(entries, links);
   for (const r of entries) {
-    if (r.entry.active || covered.has(r.key)) continue;
-    const itemId = links.get(r.key);
+    // 跟着对接那一项的（LS4）按那一项算：那道菜列了的不另列，对接的菜还在卖的也不列
+    const linkKey = twins.get(`${r.setId}|${r.key}`) ?? r.key;
+    if (r.entry.active || covered.has(linkKey)) continue;
+    const itemId = links.get(linkKey);
     const it = itemId ? items.get(itemId) : undefined;
     // 对接的菜还在卖（或是别的、没删的收银项目）：不列，删了条目就没人管它的价了
     if (it && !it.deleted) continue;
@@ -221,7 +243,9 @@ export async function cleanupDishes(deps: Deps, raw: unknown, ctx: OpContext): P
       dishes.map((d) => d.id),
       { what: '删除' },
     );
-    const doomed = all.filter((r) => keys.has(r.key));
+    // 跟着这几项的同名同价项（LS4）一起删，不然切换生效又按它们把菜建回来
+    const twins = twinLeads(all, links);
+    const doomed = all.filter((r) => keys.has(r.key) || keys.has(twins.get(`${r.setId}|${r.key}`) ?? ''));
     for (const r of doomed) {
       await tx`
         UPDATE price_catalog_entries SET active = false, deleted_at = clock_timestamp(), deleted_by = ${ctx.actor.id}, version = version + 1, updated_at = now()
