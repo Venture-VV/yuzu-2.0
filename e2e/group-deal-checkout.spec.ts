@@ -27,6 +27,11 @@ async function leavePlan(page: Page, ids: number[]) {
   return ((await r.json()) as { plan: TeamLeavePlan }).plan;
 }
 
+/** 左栏勾 / 不勾一张：点外面那层 label（平板、手机上 label 的触控区盖在勾选框上，直接点框会被挡住；收银员点的也是这一层） */
+async function tick(page: Page, tag: string) {
+  await page.getByTestId(`team-check-${tag}`).locator('..').click();
+}
+
 /** 两张空闲的男宾普通柜：从空牌的后四分之一挑（收银台的用例从中间挑，不撞） */
 async function freeTags(page: Page) {
   const board = (await (await page.request.get('/api/frontdesk/board')).json()) as {
@@ -133,7 +138,7 @@ test('套餐团的团员：门票与套餐内的明细标「套餐内」、列�
   await page.keyboard.press('Escape');
   await expect(page.getByTestId('pay-dock')).toHaveCount(0);
   // 勾上主手牌就是整团一起结（CX79）：照常写合计，套餐内抵掉的单列、不算进单项优惠（TD7）
-  await page.getByTestId(`team-check-${masterTag}`).click();
+  await tick(page, masterTag!);
   await expect(split).toHaveCount(0);
   await expect(page.getByTestId('checkout-start')).not.toContainText('先走');
   const both = (await (await page.request.get(`/api/frontdesk/checkout-preview?ids=${master.id},${member.id}`)).json()) as CheckoutPreview;
@@ -142,7 +147,7 @@ test('套餐团的团员：门票与套餐内的明细标「套餐内」、列�
   await expect(page.getByTestId('receipt-deal-covered')).toContainText(formatYuan(covered));
 
   // CX89：去掉主手牌的勾，团员照普通买单收现金结掉；收完写手牌已收回，中栏不冒「现在还不能结」（原来这时冒出来，看着像没结成）
-  await page.getByTestId(`team-check-${masterTag}`).click();
+  await tick(page, masterTag!);
   await expect(split).toBeVisible();
   await page.keyboard.press('F12');
   await expect(page.getByTestId('pay-dock')).toBeVisible();
