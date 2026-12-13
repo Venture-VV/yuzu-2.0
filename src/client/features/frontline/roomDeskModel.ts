@@ -91,6 +91,7 @@ export const ROOM_COMMANDS: Record<string, RoomCommand> = {
   cx: 'cx',
   查记录: 'cx',
   房态记录: 'cx',
+  记录查询: 'cx',
 };
 
 /** 派了钟多久还没到房算超时（分钟）：跟钟房统一（店主 2026-11-28 给钟房定的 5 分钟；需求方 2026-11-30 同意按默认做） */
