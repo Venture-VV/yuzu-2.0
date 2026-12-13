@@ -128,15 +128,18 @@ const RehireInput = z.object({ version: z.number().int().nonnegative() });
 const keyParam = z.object({ key: z.string().regex(/^[a-z]+$/, '部门不正确') });
 
 /**
- * 门店范围（Codex 安全审查 19dacb2，与 PUT /api/staff/:id 的负责人范围同一个规则）：总裁（staff.manage）看、改全店；
- * 只有 hr.org 的（人力行政部负责人）只看、只改挂的门店都在自己能进的门店里的员工（没挂门店的按本店算），
- * 也不能给总裁办离职、复职、改档案。部门的上下级与主管是全公司的，照旧能改，但指定的主管也要在自己的范围里。
+ * 最高权限的经办人（总裁、技术支持部）：总裁、技术支持部的档案、离职与复职只有他们能办，人事（hr.org）不行（Codex 安全审查 19dacb2）
+ */
+export const isTopActor = (actor: Actor): boolean => can(actor, 'staff.manage') && isTopAccount(actor.role, actor.position);
+
+/**
+ * 门店范围（Codex 安全审查 19dacb2）：总裁、技术支持部看全店；别人只看挂的门店都在自己能进的门店里的员工（没挂门店的按本店算）。
+ * WCP「组织架构」自己**不再用**（店主 2026-12-13 WO1，见下）；员工小程序的微信绑定管理（staffmp/admin.ts）、导入覆盖的批次名单照旧按它分。
  */
 export type OrgScope = { all: true } | { all: false; stores: number[] };
 
 export async function orgScope(db: Db, actor: Actor): Promise<OrgScope> {
-  // 全店：总裁、技术支持部（最高权限）；人事有「管理员工账号」（8.2.44）照旧只管自己门店的（多门店隔离，Codex 安全审查 19dacb2）
-  if (can(actor, 'staff.manage') && isTopAccount(actor.role, actor.position)) return { all: true };
+  if (isTopActor(actor)) return { all: true };
   return { all: false, stores: (await allowedStores(db, actor)).map((x) => Number(x.id)) };
 }
 
@@ -145,16 +148,6 @@ export function storeCond(db: Db, scope: OrgScope) {
   if (scope.all) return db`true`;
   return db`(NOT EXISTS (SELECT 1 FROM staff_stores x WHERE x.staff_id = s.id AND NOT (x.store_id = ANY(${scope.stores}::bigint[])))
     AND (EXISTS (SELECT 1 FROM staff_stores x WHERE x.staff_id = s.id) OR ${DEFAULT_STORE_ID}::bigint = ANY(${scope.stores}::bigint[])))`;
-}
-
-/**
- * 锁住员工行之后另起一句核对门店范围（Codex 审查 f036fc2）：调店（PUT /api/staff/:id/stores）先锁员工行再改 staff_stores，
- * 写在加锁那一句里的子查询用的是等锁之前的快照，等到锁以后照旧按调店前的门店放行；分开写，读到的是调店提交后的
- */
-async function inStoreScope(tx: Tx, staffId: number, scope: OrgScope): Promise<boolean> {
-  if (scope.all) return true;
-  const [row] = await tx<{ ok: boolean }[]>`SELECT ${storeCond(tx, scope)} AS ok FROM staff s WHERE s.id = ${staffId}`;
-  return row?.ok === true;
 }
 
 interface EmployeeRow {
@@ -173,15 +166,13 @@ interface EmployeeRow {
   jobTitleId: number | null;
   jobTitleName: string | null;
   grade: string | null;
-  inScope: boolean;
 }
 
-async function employeeRows(db: Db, scope: OrgScope): Promise<EmployeeRow[]> {
+async function employeeRows(db: Db): Promise<EmployeeRow[]> {
   return db<EmployeeRow[]>`
     SELECT s.id AS staff_id, s.username, s.display_name AS name, s.position, s.active, s.created_at,
            p.emp_no, p.phone, p.hire_date::text AS hire_date, p.leave_date::text AS leave_date, p.status, p.version,
-           p.job_title_id, j.name AS job_title_name, p.grade,
-           ${storeCond(db, scope)} AS in_scope
+           p.job_title_id, j.name AS job_title_name, p.grade
     FROM staff s LEFT JOIN staff_profiles p ON p.staff_id = s.id LEFT JOIN oa_job_titles j ON j.id = p.job_title_id
     WHERE NOT s.system AND s.role <> ALL(${NOT_EMPLOYEE_ROLES})
     ORDER BY s.id`;
@@ -220,11 +211,13 @@ export function effectiveHead(dept: { key: string; headStaffId: number | null },
   return lead ? { id: lead.staffId, name: lead.name, empNo: lead.empNo, designated: false } : null;
 }
 
-/** 整份组织架构；主管与人数按全店算，员工名单只给范围里的（看不到别的门店员工的手机号等） */
-export async function loadOrg(db: Db, scope: OrgScope = { all: true }): Promise<OrgOverview> {
-  const rows = await employeeRows(db, scope);
-  const employees = rows.map(toProfile);
-  const visible = new Set(rows.filter((r) => r.inScope).map((r) => r.staffId));
+/**
+ * 整份组织架构，全公司一份、不分门店（店主 2026-12-13 WO1：「人事经理查不到池里商业刘子权」——原来人事只看得到挂在自己门店里的员工，
+ * 别的门店的人在员工档案里查不到、部门人数却算着他）。管组织架构的人（总裁、核实过的人事）在这里查、改全公司员工的档案、办离职复职、选主管；
+ * 总裁、技术支持部的档案仍只有最高权限的人能办（lockEmployee）。账号本身（重置密码、权限、挂门店）照旧在「员工账号」里按门店隔离（staff.ts）。
+ */
+export async function loadOrg(db: Db): Promise<OrgOverview> {
+  const employees = (await employeeRows(db)).map(toProfile);
   const depts = await db<{ key: string; name: string; parentKey: string | null; headStaffId: number | null; version: number }[]>`
     SELECT key, name, parent_key, head_staff_id, version FROM org_departments ORDER BY sort, key`;
   // 岗位名里的自建部门名（只用来显示，lib/org-names.ts）：组织架构每次读写以后都是最新的
@@ -235,7 +228,7 @@ export async function loadOrg(db: Db, scope: OrgScope = { all: true }): Promise<
     builtin: BUILTIN.has(d.key),
     memberCount: employees.filter((e) => isOnDuty(e) && e.department === d.key).length,
   }));
-  return { departments, employees: employees.filter((e) => visible.has(e.staffId)) };
+  return { departments, employees };
 }
 
 /** 锁住在职店主行（与 PUT /api/staff/:id 同一个顺序），保证办理离职后至少还有一位在职总裁 */
@@ -243,10 +236,10 @@ async function lockOwners(tx: Tx) {
   await tx`SELECT id FROM staff WHERE role = 'owner' FOR NO KEY UPDATE`;
 }
 
-async function lockEmployee(tx: Tx, id: number, scope: OrgScope) {
+async function lockEmployee(tx: Tx, id: number, actor: Actor) {
   const [row] = await tx<{ id: number; system: boolean; role: string; position: string | null }[]>`SELECT id, system, role, position FROM staff WHERE id = ${id} FOR NO KEY UPDATE`;
-  if (!row || row.system || NOT_EMPLOYEE_ROLES.includes(row.role) || !(await inStoreScope(tx, id, scope))) throw notFound('员工不存在');
-  if (!scope.all && isTopAccount(row.role, row.position)) throw forbidden('总裁、技术支持部的档案、离职与复职只有总裁能办');
+  if (!row || row.system || NOT_EMPLOYEE_ROLES.includes(row.role)) throw notFound('员工不存在');
+  if (!isTopActor(actor) && isTopAccount(row.role, row.position)) throw forbidden('总裁、技术支持部的档案、离职与复职只有总裁能办');
   const [profile] = await tx<{ version: number; status: EmploymentStatus; hireDate: string | null }[]>`
     SELECT version, status, hire_date::text AS hire_date FROM staff_profiles WHERE staff_id = ${id} FOR UPDATE`;
   return profile ?? null;
@@ -271,13 +264,12 @@ async function lockDepartments(tx: Tx): Promise<DeptRow[]> {
 }
 
 /**
- * 要指定的主管：先锁住这位员工与他的档案（与办理离职互斥：离职先锁员工再清部门主管），在职、在门店范围里才行；
+ * 要指定的主管：先锁住这位员工与他的档案（与办理离职互斥：离职先锁员工再清部门主管），在职才行（全公司，店主 2026-12-13 WO1 起不分门店）；
  * 锁顺序（LOCKING 第 9 节）员工 → 员工档案 → 部门，所以在锁部门之前调
  */
-async function lockHead(tx: Tx, headStaffId: number | null, scope: OrgScope) {
+async function lockHead(tx: Tx, headStaffId: number | null) {
   if (!headStaffId) return;
   const [head] = await tx<{ id: number }[]>`SELECT id FROM staff WHERE id = ${headStaffId} AND active AND NOT system FOR SHARE`;
-  if (head && !(await inStoreScope(tx, head.id, scope))) throw unprocessable('HEAD_INVALID', '主管要选一位在职员工');
   const [profile] = head ? await tx<{ status: EmploymentStatus }[]>`SELECT status FROM staff_profiles WHERE staff_id = ${head.id} FOR SHARE` : [];
   if (!head || profile?.status === 'left') throw unprocessable('HEAD_INVALID', '主管要选一位在职员工');
 }
@@ -324,14 +316,13 @@ async function renameCustomPositions(tx: Tx, deptKey: string, name: string) {
 
 export function registerOaOrgRoutes(app: FastifyInstance, { sql }: Deps) {
   const canManage = canManageOrg(sql);
-  app.get('/api/oa/org', { preHandler: canManage }, async (req) => loadOrg(sql, await orgScope(sql, req.actor)));
+  app.get('/api/oa/org', { preHandler: canManage }, async () => loadOrg(sql));
 
   app.put('/api/oa/org/departments/:key', { preHandler: canManage }, async (req) => {
     const { key } = parse(keyParam, req.params);
     const input = parse(DeptInput, req.body);
-    const scope = await orgScope(sql, req.actor);
     await sql.begin(async (tx) => {
-      await lockHead(tx, input.headStaffId, scope);
+      await lockHead(tx, input.headStaffId);
       const rows = await lockDepartments(tx);
       const before = rows.find((r) => r.key === key);
       if (!before) throw notFound('部门不存在');
@@ -350,13 +341,12 @@ export function registerOaOrgRoutes(app: FastifyInstance, { sql }: Deps) {
         ip: req.ip,
       });
     });
-    return loadOrg(sql, scope);
+    return loadOrg(sql);
   });
 
   // 调整层级（店主 2026-12-07）：整棵树一次保存；锁顺序与改上级一样（按 key 锁全部部门）
   app.put('/api/oa/org/layout', { preHandler: canManage }, async (req) => {
     const input = parse(LayoutInput, req.body);
-    const scope = await orgScope(sql, req.actor);
     const requestHash = hashRequest({ op: 'oa_org_layout', items: input.items, versions: input.versions });
     await sql.begin(async (tx) => {
       // 同一个编号排队：原样重提返回现在的组织架构、不再改；内容不同拒绝；确认作废过的拒绝（晚到的原请求不生效）
@@ -408,7 +398,7 @@ export function registerOaOrgRoutes(app: FastifyInstance, { sql }: Deps) {
         });
       }
     });
-    return loadOrg(sql, scope);
+    return loadOrg(sql);
   });
 
   // 新建部门（WCP RD-04）：名称必填、不重名；上级可不选（建成顶级）；可以顺手指定主管。8.2.41 起同时建「负责人」「员工」两个岗位。
@@ -416,7 +406,6 @@ export function registerOaOrgRoutes(app: FastifyInstance, { sql }: Deps) {
   // 同一编号同样内容重提返回原来建的那一个（部门后来删了也不再建）；内容不同拒绝；确认作废过的拒绝。编号记在 idempotency_keys，ref_id 是新部门的 id
   app.post('/api/oa/org/departments', { preHandler: canManage }, async (req, reply) => {
     const input = parse(DeptCreateInput, req.body);
-    const scope = await orgScope(sql, req.actor);
     const requestHash = hashRequest({ op: 'oa_org_dept_create', name: input.name, parentKey: input.parentKey, headStaffId: input.headStaffId });
     let key: string | null = '';
     let id = 0;
@@ -434,7 +423,7 @@ export function registerOaOrgRoutes(app: FastifyInstance, { sql }: Deps) {
         return;
       }
       await assertNotFenced(tx, input.clientKey, 'oa_org_dept_create', erpOpAbandoned);
-      await lockHead(tx, input.headStaffId, scope);
+      await lockHead(tx, input.headStaffId);
       const rows = await lockDepartments(tx);
       if (input.parentKey && !rows.some((r) => r.key === input.parentKey)) throw unprocessable('PARENT_INVALID', '上级部门不存在');
       await assertNameFree(tx, input.name, null);
@@ -458,7 +447,7 @@ export function registerOaOrgRoutes(app: FastifyInstance, { sql }: Deps) {
     });
     reply.code(201);
     // id：新部门的数字编号（结果待确认的「按原内容重新提交」拿它认结果）；key：部门键（部门后来删了为空）
-    return { id, key, replayed, org: await loadOrg(sql, scope) };
+    return { id, key, replayed, org: await loadOrg(sql) };
   });
 
   // 删除部门（WCP RD-04，Q1）：有子部门、有账号用它的岗位（8.2.41 起含停用的）、写在代码里的部门、岗位权限改过（有变更记录）、
@@ -466,7 +455,6 @@ export function registerOaOrgRoutes(app: FastifyInstance, { sql }: Deps) {
   app.post('/api/oa/org/departments/:key/delete', { preHandler: canManage }, async (req) => {
     const { key } = parse(keyParam, req.params);
     const input = parse(DeptDeleteInput, req.body);
-    const scope = await orgScope(sql, req.actor);
     try {
       await sql.begin(async (tx) => {
         const rows = await lockDepartments(tx);
@@ -499,21 +487,19 @@ export function registerOaOrgRoutes(app: FastifyInstance, { sql }: Deps) {
       if (isForeignKeyViolation(error)) throw conflict('DEPT_IN_USE', '这个部门还被部门群、培训或学堂的内容引用着，不能删；不用了可以改名或换上级');
       throw error;
     }
-    return loadOrg(sql, scope);
+    return loadOrg(sql);
   });
 
   // 选主管（WCP RD-04）：全公司在职员工按姓名、工号、账号模糊搜（Q2 不限本部门），每次最多 20 个；
-  // 只有 hr.org 的（人力行政部负责人）只搜得到自己门店范围里的人（与保存时的核对一致）
+  // 不分门店（店主 2026-12-13 WO1，与保存时的核对一致）
   app.get('/api/oa/org/staff-search', { preHandler: canManage }, async (req): Promise<OrgStaffHit[]> => {
     const { q } = parse(StaffSearchQuery, req.query ?? {});
-    const scope = await orgScope(sql, req.actor);
     const like = likeContains(q);
     return sql<OrgStaffHit[]>`
       SELECT s.id AS staff_id, s.display_name AS name, s.username, p.emp_no, d.name AS department_name, pc.title AS position_title
       FROM staff s LEFT JOIN staff_profiles p ON p.staff_id = s.id
         LEFT JOIN position_catalog pc ON pc.key = s.position LEFT JOIN org_departments d ON d.key = pc.department
       WHERE s.active AND NOT s.system AND s.role <> ALL(${NOT_EMPLOYEE_ROLES}) AND coalesce(p.status, 'active') = 'active'
-        AND ${storeCond(sql, scope)}
         AND (${q === ''} OR s.display_name ILIKE ${like} OR s.username ILIKE ${like} OR coalesce(p.emp_no, '') ILIKE ${like})
       ORDER BY (p.emp_no ILIKE ${q}) DESC NULLS LAST, s.display_name, s.id
       LIMIT 20`;
@@ -522,10 +508,9 @@ export function registerOaOrgRoutes(app: FastifyInstance, { sql }: Deps) {
   app.put('/api/oa/employees/:id/profile', { preHandler: canManage }, async (req) => {
     const { id } = parse(idParam, req.params);
     const input = parse(ProfileInput, req.body);
-    const scope = await orgScope(sql, req.actor);
     try {
       await sql.begin(async (tx) => {
-        const profile = await lockEmployee(tx, id, scope);
+        const profile = await lockEmployee(tx, id, req.actor);
         assertVersion(profile, input.version);
         // 手机号就是登录账号的（8.2.41）：登录账号跟着改成新手机号；别的账号的登录账号已经是这个号的拒绝
         await applyLoginPhone(tx, id, input.phone);
@@ -554,17 +539,16 @@ export function registerOaOrgRoutes(app: FastifyInstance, { sql }: Deps) {
     } catch (error) {
       translateUnique(error);
     }
-    return loadOrg(sql, scope);
+    return loadOrg(sql);
   });
 
   app.post('/api/oa/employees/:id/leave', { preHandler: canManage }, async (req) => {
     const { id } = parse(idParam, req.params);
     const input = parse(LeaveInput, req.body);
-    const scope = await orgScope(sql, req.actor);
     if (id === req.actor.id) throw unprocessable('SELF_LEAVE', '不能给自己办理离职');
     await sql.begin(async (tx) => {
       await lockOwners(tx);
-      const profile = await lockEmployee(tx, id, scope);
+      const profile = await lockEmployee(tx, id, req.actor);
       assertVersion(profile, input.version);
       if (profile?.status === 'left') throw conflict('ALREADY_LEFT', '这位员工已经办过离职');
       if (profile?.hireDate && input.leaveDate < profile.hireDate) throw unprocessable('LEAVE_BEFORE_HIRE', '离职日期不能早于入职日期');
@@ -582,17 +566,16 @@ export function registerOaOrgRoutes(app: FastifyInstance, { sql }: Deps) {
       await destroyStaffSessions(tx, id);
       await writeAudit(tx, { staffId: req.actor.id, action: 'employee_left', targetType: 'staff', targetId: id, detail: { leaveDate: input.leaveDate }, ip: req.ip });
     });
-    return loadOrg(sql, scope);
+    return loadOrg(sql);
   });
 
   app.post('/api/oa/employees/:id/rehire', { preHandler: canManage }, async (req) => {
     const { id } = parse(idParam, req.params);
     const input = parse(RehireInput, req.body);
-    const scope = await orgScope(sql, req.actor);
     try {
       await sql.begin(async (tx) => {
         await lockOwners(tx);
-        const profile = await lockEmployee(tx, id, scope);
+        const profile = await lockEmployee(tx, id, req.actor);
         assertVersion(profile, input.version);
         if (!profile || profile.status !== 'left') throw conflict('NOT_LEFT', '这位员工没有办过离职');
         await tx`UPDATE staff_profiles SET status = 'active', leave_date = NULL, version = version + 1, updated_at = now(), updated_by = ${req.actor.id} WHERE staff_id = ${id}`;
@@ -602,6 +585,6 @@ export function registerOaOrgRoutes(app: FastifyInstance, { sql }: Deps) {
     } catch (error) {
       translateUnique(error);
     }
-    return loadOrg(sql, scope);
+    return loadOrg(sql);
   });
 }

@@ -133,6 +133,32 @@ describe('员工信息导入覆盖', () => {
     expect(t).toMatchObject({ displayName: '技术小李' });
   });
 
+  it('人事不分门店（店主 2026-12-13 WO1）：别的门店的员工也匹配得上、照常覆盖；没写岗位的店主账号只有总裁能改', async () => {
+    const hr = await login(ctx.app, 'ow_h');
+    const [b] = await ctx.sql<{ id: number }[]>`INSERT INTO stores (code, name, entity_id) VALUES ('OWB', '覆盖乙店', 1) RETURNING id`;
+    const far = await hire('ow_far', 'front.staff', '13900000008');
+    await ctx.sql`DELETE FROM staff_stores WHERE staff_id = ${far}`;
+    await ctx.sql`INSERT INTO staff_stores (staff_id, store_id) VALUES (${far}, ${b!.id})`;
+    const [owner] = await ctx.sql<{ id: number; position: string | null }[]>`SELECT id, position FROM staff WHERE username = 'owner'`;
+    await ctx.sql`UPDATE staff SET position = NULL WHERE id = ${owner!.id}`;
+    await ctx.sql`INSERT INTO staff_profiles (staff_id, phone) VALUES (${owner!.id}, '13900000009') ON CONFLICT (staff_id) DO UPDATE SET phone = EXCLUDED.phone`;
+    const p = await api<OverwritePreview>(
+      ctx.app,
+      hr,
+      'POST',
+      '/api/oa/staff-overwrites/preview',
+      csv([
+        ['13900000008', '', '', '', '', '2026-04-01', '', '', ''],
+        ['13900000009', '改店主', '', '', '', '', '', '', ''],
+      ]),
+    );
+    expect(p.status, JSON.stringify(p.body)).toBe(200);
+    const byPhone = new Map(p.body.rows.map((r) => [r.phone, r]));
+    expect(byPhone.get('13900000008')).toMatchObject({ staffId: far, errors: [] });
+    expect(byPhone.get('13900000009')!.errors).toContain('总裁、技术支持部的信息只有总裁能改');
+    await ctx.sql`UPDATE staff SET position = ${owner!.position} WHERE id = ${owner!.id}`;
+  });
+
   it('只管本门店的人事不能回滚别人导入的批次（猜到编号也不行，Codex 安全审查 713ae22）', async () => {
     const h1 = await login(ctx.app, 'ow_h');
     await hire('ow_h2', 'hr.lead', '13900000007');
