@@ -182,7 +182,7 @@ export function CashierDeskTeam({
                   >
                     <span className="min-w-0 flex-1">
                       {/* 团员先走以后牌号带「离」（原牌收回、可以再发，1205-11）：大字写原牌号，下面一行写牌收回了（收银改版第一批） */}
-                      <span className="num block text-[18px] leading-tight font-bold whitespace-nowrap">{m.teamLeft && !m.merged ? m.tagCode.replace(/离$/, '') : m.tagCode}</span>
+                      <span className="num block text-[18px] leading-tight font-bold whitespace-nowrap">{m.teamLeft && !m.merged ? m.tagCode.replace(/离[0-9]*$/, '') : m.tagCode}</span>
                       {m.teamLeft && !m.merged ? (
                         <span className="block truncate text-[12px] font-semibold text-pine" data-testid={`mate-released-${m.tagCode}`} title="已离场：牌已收回，可以发给下一位客人">
                           牌已收回，可再发
