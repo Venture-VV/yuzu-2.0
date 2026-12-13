@@ -6,7 +6,7 @@
 //
 // 每个场景像新员工一样只按界面上的字找路（getByRole / getByText，不用 data-testid、不直接调接口改数据），
 // 记：跑通没有、几步、每步耗时、卡在哪一步、页面报错与接口 4xx / 5xx、截图；结果写进 --out 目录的 report.json 与 report.md。
-// 红线：只连演示库（拒绝不是 127.0.0.1 / localhost 的地址）；会写数据（发牌、结账、充值……），绝不对着测试服、正式服跑。
+// 红线：只连演示库（拒绝不是本机的地址，并按 /api/public/info 核对 env=development、instance=dev、有演示数据）；会写数据（发牌、结账、充值……），绝不对着测试服、正式服跑。
 import type { Browser, BrowserContext, Page } from '@playwright/test';
 
 /** 三台目标设备的四个尺寸（docs/DEVICES.md） */
