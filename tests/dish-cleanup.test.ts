@@ -71,31 +71,27 @@ describe('要清理的菜', () => {
 
     const porridge = await takeOff('皮蛋瘦肉粥');
     expect(await linkOf(porridge.id)).not.toBeNull();
-    // 生效中的价目表里加两项名字叫「1」「2」的，再停用（演示服上那几条的样子）：加的时候建了菜，停用时菜跟着下架
+    // 生效中的价目表里有两项名字叫「1」「2」、已停用，菜也下架了（演示服上那几条的样子：试用时在价目表里加了又停用的）。
+    // 菜品理顺第 3b 批起价目表里不能再加、停用零点菜品：这里用菜品管理「新增菜品」（记进午餐、对接上），再直接改库把价目表那一项停用、菜下架
     const active = (await overview()).active!;
+    const stationId = (await board()).stations[0]!.id;
     for (const name of ['1', '2']) {
-      const made = await api(ctx.app, ctx.owner, 'POST', `/api/admin/price-catalog/sets/${active.id}/entries`, {
-        opKey: randomUUID(),
-        sheet: 'dish',
-        kind: 'dish',
-        section: '午餐',
-        category: '中式零点',
-        code: '',
-        unit: '份',
+      const made = await api(ctx.app, ctx.owner, 'POST', '/api/dining/dishes', {
+        clientKey: randomUUID(),
         name,
-        priceMode: 'single',
-        priceCents: 100,
-        orderable: true,
-        confirmSameName: true,
+        category: '餐饮',
+        slot: 'restaurant:餐饮',
+        stationId,
+        imageId: null,
+        methods: [],
+        addons: [],
+        combo: [],
+        prices: { standard: 100 },
+        priceSection: '午餐',
       });
       expect(made.status, JSON.stringify(made.body)).toBe(201);
-      const off = await api(ctx.app, ctx.owner, 'POST', `/api/admin/price-catalog/entries/${made.body.id}/active`, {
-        version: made.body.version,
-        active: false,
-        reason: '试用时录错的',
-        opKey: randomUUID(),
-      });
-      expect(off.status, JSON.stringify(off.body)).toBe(200);
+      await ctx.sql`UPDATE price_catalog_entries SET active = false, version = version + 1 WHERE set_id = ${active.id} AND sheet = 'dish' AND name = ${name}`;
+      await takeOff(name);
     }
     // 「2」先取消了对接、那道菜在菜品管理里删了：价目表那一项还挂着，没有对接的菜
     const two = await dishNamed('2');

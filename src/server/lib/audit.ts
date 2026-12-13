@@ -591,6 +591,8 @@ export type AuditAction =
   // 8.1.17 菜品（docs/DISHES_V8117.md 第 6 节）：排序、批量上下架、删除（下架并隐藏）、恢复
   | 'dishes_sorted'
   | 'dishes_active_bulk'
+  // 菜品理顺第 3c 批：批量改档口、售卖餐段、能点的分区
+  | 'dishes_fields_bulk'
   | 'dish_deleted'
   | 'dish_restored'
   // 菜品理顺第 1 批（docs/DISH_UNIFY.md 第 3 节，LS12）：要清理的菜成批删除

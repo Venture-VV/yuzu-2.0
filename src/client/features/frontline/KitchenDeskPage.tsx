@@ -85,23 +85,7 @@ import {
   type UndoStep,
   type Gone,
 } from './kitchenDeskModel';
-import {
-  ActButtons,
-  shownActs,
-  CellDetail,
-  CFG_LOG_KEY,
-  CfgLogCard,
-  DishDetail,
-  GoneCard,
-  HintCard,
-  PassRuleCard,
-  RecentCard,
-  RowDetail,
-  StationDetail,
-  StuckCard,
-  type Act,
-  type Recent,
-} from './kitchenDeskSide';
+import { ActButtons, shownActs, CellDetail, CfgLogCard, DishDetail, GoneCard, HintCard, PassRuleCard, RecentCard, RowDetail, StationDetail, StuckCard, type Act, type Recent } from './kitchenDeskSide';
 import { AllDayStrip, CfgTable, PassGrid, StationTable, SummaryTable } from './kitchenDeskViews';
 import { createDigitHold } from './roomDeskModel';
 import { KitchenPrintBanner } from '../dining/KitchenPrintBanner';
@@ -387,41 +371,8 @@ export function KitchenDeskPage() {
     ]);
     if (what === null) return;
     if (what !== 'station') return no(`${what === 'pot' ? '一锅最多几份' : '在后厨分还是传菜口分'}${SOON}`, '现在一道一道做、做好整道送出');
-    const list = (board?.stations ?? []).filter((s) => s.active && (stations.some((x) => x.id === s.id) || s.id === d.stationId));
-    const to = await askOpts(
-      `${d.name} 去哪个档口`,
-      '以后下的单到哪个档口的屏上',
-      list.map((s) => ({ label: s.name, sub: s.id === d.stationId ? '现在' : undefined, value: String(s.id) })),
-    );
-    if (to === null) return;
-    const target = list.find((s) => String(s.id) === to);
-    if (!target) return;
-    if (target.id === d.stationId) return no(`${d.name} 已经在「${target.name}」`, '没改');
-    if (blocked()) return;
-    begin();
-    try {
-      await api.put('/api/admin/dining/items', { items: [{ id: d.id, stationId: target.id }] });
-      void qc.invalidateQueries({ queryKey: kitchenKey });
-      void qc.invalidateQueries({ queryKey: CFG_LOG_KEY });
-      void qc.invalidateQueries({ queryKey: menuKey });
-      say({
-        tone: 'ok',
-        title: `${d.name} 改到「${target.name}」出品`,
-        sub: `${session.staff.displayName} 直接改的（店长）；已写进操作记录；以后下的单到「${target.name}」，已经下了的还在「${d.stationName}」`,
-      });
-    } catch (raw) {
-      const e = notSentAsRejection(raw);
-      if (isRejected(e)) {
-        say({ tone: 'err', title: `${d.name} 没改成`, sub: e.message });
-        toast({ tone: 'error', title: `${d.name} 没改成`, body: e.message });
-      } else
-        await recheck(`${d.name}：改了没有不确定`, e, (b) => {
-          const x = b.dishes.find((y) => y.id === d.id);
-          return x?.stationId === target.id ? `刚重新取了一次，已经在「${target.name}」了` : `刚重新取了一次，还在「${x?.stationName ?? d.stationName}」，要改再按 Enter`;
-        });
-    } finally {
-      end();
-    }
+    // 菜品理顺第 3b 批（店主 2026-12-13 LS1）：菜去哪个档口只在「餐饮 → 菜品管理」的编辑框里改，这里不再直接改
+    return no(`${d.name} 去哪个档口在后台改`, `后台「餐饮 → 菜品管理」里编辑这道菜，选「出品档口」；现在在「${d.stationName}」`);
   };
 
   // ───────────── 传菜口（F6 上菜；送出等暂未开放） ─────────────

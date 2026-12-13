@@ -28,6 +28,8 @@ test.describe('消费项目：搜索、删除与恢复（店主 2026-12-11）', 
     await page.goto('/admin/catalog');
     const list = page.getByTestId('catalog-items');
     await expect(list).toBeVisible();
+    // 菜品理顺第 3b 批（LS1）：菜不在这里列，写明去菜品管理
+    await expect(page.getByTestId('catalog-items-dishes-moved')).toContainText('餐饮 → 菜品管理');
     // 搜索：按名称里的一段；搜不到的给「清除搜索」
     await page.getByTestId('catalog-items-search').fill('不存在的项目名');
     await expect(list).toContainText('没有符合的项目');
