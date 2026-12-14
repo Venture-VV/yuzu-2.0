@@ -210,6 +210,7 @@ import { registerPoolRoutes } from './modules/pool';
 import { registerRoomTerminalRoutes } from './modules/room-terminal';
 import { registerBookingRoutes } from './modules/bookings';
 import { registerTechBookingRoutes } from './modules/tech-bookings';
+import { registerTechMobileAdminRoutes, registerTechMobileRoutes } from './modules/tech-mobile';
 import { registerCountCardRoutes } from './modules/count-cards';
 import { registerMemberCardRoutes } from './modules/member-cards';
 import { registerPlatformRoutes } from './modules/platform-redemptions';
@@ -673,6 +674,9 @@ export async function buildApp(sql: Sql, config: AppConfig): Promise<FastifyInst
   registerBookingRoutes(app, deps);
   // 12.13 预约技师（docs/TECH_1213.md 第 6 节）：「预约技师」「技师预约查询」两个页签
   registerTechBookingRoutes(app, deps);
+  // 技师手机端（docs/TECH_MOBILE.md）：WCP 应用工作台管理接口与个人接钟/钟单/提成/换机接口
+  registerTechMobileRoutes(app, deps);
+  registerTechMobileAdminRoutes(app, deps);
   registerCountCardRoutes(app, deps);
   registerMemberCardRoutes(app, deps);
   registerPlatformRoutes(app, deps);

@@ -60,7 +60,9 @@ import { settingRow } from '../lib/store-settings';
 import { currentStoreId, forEachStore } from '../lib/store-context';
 import { eachIsolated } from '../lib/throttle';
 import { pausedMsAt } from '@shared/clockroom';
-import { TECH_ORDER_STATUS_LABELS, type TechBookingStage, type TechBookingType } from '@shared/tech-bookings';
+import { TECH_ORDER_STATUS_LABELS, type TechBookingStage, type TechBookingType, type TechConfirmStatus } from '@shared/tech-bookings';
+import { normalizeTechMobileSettings, type TechMobileSettings } from '@shared/tech-mobile';
+import { notify } from './oa';
 
 // ───────────────────────── 规则 ─────────────────────────
 
@@ -699,13 +701,15 @@ interface LockedBooking {
   /** 12.13 预约技师的几步（迁移 974）：以前的预约为空 */
   stage: TechBookingStage | null;
   bookingType: TechBookingType;
+  /** 技师手机端接钟确认状态（迁移 977） */
+  techConfirmStatus: TechConfirmStatus | null;
 }
 
 /** 锁预约单一行（确认、改时间、取消、爽约、到店；12.13 预约技师的登记付款、接单、确认也锁这一行） */
 export async function lockBooking(tx: Tx, id: number): Promise<LockedBooking> {
   const [b] = await tx<LockedBooking[]>`
     SELECT id, booking_no, kind, source, status, member_id, item_id, technician_id, space_id, room_type_id, starts_at, ends_at, guests, version,
-           business_date::text AS business_date, stage, booking_type
+           business_date::text AS business_date, stage, booking_type, tech_confirm_status
     FROM bookings WHERE id = ${id} AND store_id = ${currentStoreId()} FOR UPDATE`;
   if (!b) throw notFound('预约单不存在');
   return { ...b, id: Number(b.id) };
@@ -803,10 +807,58 @@ async function changeBookingTx(tx: Tx, deps: Deps, id: number, p: ChangePayload,
       rules,
       id,
     );
-    await tx`
-      UPDATE bookings SET starts_at = ${startsAt}, ends_at = ${slot.end}, hold_until = ${slot.holdUntil}, business_date = ${slot.date},
-             technician_id = ${technicianId}, version = version + 1
-      WHERE id = ${id}`;
+    const prevTechId = b.technicianId === null ? null : Number(b.technicianId);
+    const techChanged = technicianId !== prevTechId;
+    const timeChanged = startsAt.getTime() !== Date.parse(b.startsAt);
+    // 技师预约改技师或改时间时：作废旧的手机端确认回执，并重置为待新技师本人确认（Codex 审查 #576 P1）
+    const invalidateReceipt = b.kind === 'technician' && (techChanged || timeChanged);
+    const shouldRePush = invalidateReceipt && technicianId !== null && b.stage !== 'unpaid' && (b.techConfirmStatus !== null || b.stage !== null);
+    const nextStage = invalidateReceipt && b.stage !== null && b.stage !== 'unpaid' && b.bookingType !== 'invite' && (b.stage === 'ready' || b.stage === 'confirming') ? 'accepting' : b.stage;
+
+    if (invalidateReceipt) {
+      await tx`
+        UPDATE bookings SET starts_at = ${startsAt}, ends_at = ${slot.end}, hold_until = ${slot.holdUntil}, business_date = ${slot.date},
+               technician_id = ${technicianId},
+               stage = ${nextStage},
+               accepted_at = CASE WHEN ${nextStage === 'accepting'} THEN NULL ELSE accepted_at END,
+               accepted_by = CASE WHEN ${nextStage === 'accepting'} THEN NULL ELSE accepted_by END,
+               tech_confirm_status = ${shouldRePush ? 'pending' : null},
+               tech_confirm_pushed_at = ${shouldRePush ? at : null},
+               tech_confirmed_at = NULL,
+               tech_confirmed_by = NULL,
+               tech_decline_reason = '',
+               version = version + 1
+        WHERE id = ${id}`;
+      if (shouldRePush && technicianId !== null) {
+        const [meta] = await tx<{ guestName: string; tagCode: string; note: string; itemName: string | null; staffId: number | null; techNo: string | null }[]>`
+          SELECT b.guest_name, b.tag_code, b.note, i.name AS item_name, t.staff_id, t.tech_no
+          FROM bookings b
+          LEFT JOIN service_items i ON i.id = b.item_id
+          LEFT JOIN technicians t ON t.id = b.technician_id
+          WHERE b.id = ${id}`;
+        const startLabel = startsAt.toISOString().slice(11, 16);
+        const summary = `预约 ${b.bookingNo} 已${techChanged ? '改派' : '调整时间'}：${meta?.itemName ?? '技师项目'} · 客人 ${meta?.guestName ?? ''}${meta?.tagCode ? `（手牌 ${meta.tagCode}）` : ''}，待 ${meta?.techNo ?? ''} 号本人重新确认接钟`;
+        await tx`
+          INSERT INTO tech_mobile_events (store_id, technician_id, booking_id, kind, source_side, target_side, ref_no, summary, actor_id)
+          VALUES (${currentStoreId()}, ${technicianId}, ${id}, 'booking_pushed', 'clockroom', 'mobile', ${b.bookingNo}, ${summary.slice(0, 300)}, ${ctx.actor.id})`;
+        const setting = await settingRow<Partial<TechMobileSettings>>(tx, 'tech_mobile_settings');
+        const tmSettings = normalizeTechMobileSettings(setting?.value);
+        if (tmSettings.notifyOnBooking && meta?.staffId != null) {
+          await notify(tx, [Number(meta.staffId)], {
+            kind: 'system',
+            title: `待确认接钟（${techChanged ? '改派' : '改时间'}）：${meta.itemName ?? '预约项目'}（${meta.guestName}）`,
+            body: `钟房已更新预约单 ${b.bookingNo}（预计 ${startLabel}${meta.tagCode ? ` · 手牌 ${meta.tagCode}` : ''}）${meta.note ? `，备注：${meta.note}` : ''}。请在技师手机端本人重新确认接钟。`,
+            link: '/pages/tech-mobile/index',
+            ref: { type: 'tech_booking_push', id },
+          });
+        }
+      }
+    } else {
+      await tx`
+        UPDATE bookings SET starts_at = ${startsAt}, ends_at = ${slot.end}, hold_until = ${slot.holdUntil}, business_date = ${slot.date},
+               technician_id = ${technicianId}, version = version + 1
+        WHERE id = ${id}`;
+    }
     await audit('booking_reschedule', { from: new Date(b.startsAt).toISOString(), to: startsAt.toISOString(), technicianId: technicianId ?? undefined });
     return;
   }

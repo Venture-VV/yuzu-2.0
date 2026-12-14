@@ -1,0 +1,41 @@
+-- yuzu:no-transaction
+-- 977_tech_mobile.sql 的外键与 CHECK 校验（新表与新列无旧数据，VALIDATE 很快）。
+-- 风险已知：bookings 新列全为可空或空串默认值，四张新表为空表，VALIDATE 不会失败。
+-- 回滚：docs/rollback/978_tech_mobile_validate.down.sql。
+
+ALTER TABLE bookings VALIDATE CONSTRAINT bookings_tech_confirm_status_check;
+ALTER TABLE bookings VALIDATE CONSTRAINT bookings_tech_confirmed_pair_check;
+ALTER TABLE bookings VALIDATE CONSTRAINT bookings_tech_decline_reason_check;
+ALTER TABLE bookings VALIDATE CONSTRAINT bookings_tech_confirmed_by_fkey;
+
+ALTER TABLE tech_mobile_devices VALIDATE CONSTRAINT tech_mobile_devices_staff_id_fkey;
+ALTER TABLE tech_mobile_devices VALIDATE CONSTRAINT tech_mobile_devices_revoked_by_fkey;
+ALTER TABLE tech_mobile_devices VALIDATE CONSTRAINT tech_mobile_devices_key_check;
+ALTER TABLE tech_mobile_devices VALIDATE CONSTRAINT tech_mobile_devices_meta_check;
+ALTER TABLE tech_mobile_devices VALIDATE CONSTRAINT tech_mobile_devices_revoke_check;
+
+ALTER TABLE tech_mobile_rebind_requests VALIDATE CONSTRAINT tech_mobile_rebind_requests_store_id_fkey;
+ALTER TABLE tech_mobile_rebind_requests VALIDATE CONSTRAINT tech_mobile_rebind_requests_staff_id_fkey;
+ALTER TABLE tech_mobile_rebind_requests VALIDATE CONSTRAINT tech_mobile_rebind_requests_old_device_id_fkey;
+ALTER TABLE tech_mobile_rebind_requests VALIDATE CONSTRAINT tech_mobile_rebind_requests_decided_by_fkey;
+ALTER TABLE tech_mobile_rebind_requests VALIDATE CONSTRAINT tech_mobile_rebind_requests_status_check;
+ALTER TABLE tech_mobile_rebind_requests VALIDATE CONSTRAINT tech_mobile_rebind_requests_reason_check;
+ALTER TABLE tech_mobile_rebind_requests VALIDATE CONSTRAINT tech_mobile_rebind_requests_device_check;
+ALTER TABLE tech_mobile_rebind_requests VALIDATE CONSTRAINT tech_mobile_rebind_requests_decided_pair_check;
+
+ALTER TABLE tech_mobile_disputes VALIDATE CONSTRAINT tech_mobile_disputes_store_id_fkey;
+ALTER TABLE tech_mobile_disputes VALIDATE CONSTRAINT tech_mobile_disputes_staff_id_fkey;
+ALTER TABLE tech_mobile_disputes VALIDATE CONSTRAINT tech_mobile_disputes_technician_id_fkey;
+ALTER TABLE tech_mobile_disputes VALIDATE CONSTRAINT tech_mobile_disputes_bill_line_id_fkey;
+ALTER TABLE tech_mobile_disputes VALIDATE CONSTRAINT tech_mobile_disputes_resolved_by_fkey;
+ALTER TABLE tech_mobile_disputes VALIDATE CONSTRAINT tech_mobile_disputes_status_check;
+ALTER TABLE tech_mobile_disputes VALIDATE CONSTRAINT tech_mobile_disputes_note_check;
+ALTER TABLE tech_mobile_disputes VALIDATE CONSTRAINT tech_mobile_disputes_resolved_pair_check;
+
+ALTER TABLE tech_mobile_events VALIDATE CONSTRAINT tech_mobile_events_store_id_fkey;
+ALTER TABLE tech_mobile_events VALIDATE CONSTRAINT tech_mobile_events_technician_id_fkey;
+ALTER TABLE tech_mobile_events VALIDATE CONSTRAINT tech_mobile_events_booking_id_fkey;
+ALTER TABLE tech_mobile_events VALIDATE CONSTRAINT tech_mobile_events_actor_id_fkey;
+ALTER TABLE tech_mobile_events VALIDATE CONSTRAINT tech_mobile_events_kind_check;
+ALTER TABLE tech_mobile_events VALIDATE CONSTRAINT tech_mobile_events_sides_check;
+ALTER TABLE tech_mobile_events VALIDATE CONSTRAINT tech_mobile_events_text_check;

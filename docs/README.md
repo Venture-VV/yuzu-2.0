@@ -190,6 +190,7 @@
 - [`TECH_1213.md`](TECH_1213.md)：技师需求汇总 · 功能优化 1（12.13）
 - [`TECH_COMMISSION_1208.md`](TECH_COMMISSION_1208.md)：汤崎技师项目与提成同步（12.08）：等级两档、分钟单价提成、泡池准备期、项目时长与分类快捷键
 - [`TECH_DEPT_1208.md`](TECH_DEPT_1208.md)：技师部前端需求汇总（12.08）：验收单
+- [`TECH_MOBILE.md`](TECH_MOBILE.md)：技师手机端（WCP 应用工作台 + 汤崎 OA 小程序）
 - [`TECH_RANKING.md`](TECH_RANKING.md)：技师榜单（店主 2026-11-24《技师榜单模块需求说明》）
 - [`TECH_V1202.md`](TECH_V1202.md)：技师 12.02：整班上下班、撤销调位、看技师电话、超时统计、员工端请假
 - [`TEST_AUDIT.md`](TEST_AUDIT.md)：用例体检（2026-11-18，工程治理三期）
