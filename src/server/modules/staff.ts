@@ -299,7 +299,7 @@ function assertDutiesCompatible(role: Role, duties: readonly Duty[]) {
   if (role === 'tablet' && duties.length) throw unprocessable('DUTY_CONFLICT', '「点餐平板」只用来打开点餐页，不能带库存与采购职责', { field: 'duties' });
   // 设计师（8.1.1）只进工作台，不带职责（带了就会多出 ERP 的权限）
   if (role === 'designer' && duties.length) throw unprocessable('DUTY_CONFLICT', '「设计师」只进工作台改版面，不能带库存与采购职责', { field: 'duties' });
-  // 包房终端（店主 2026-12-09）是技师房里的设备账号，只能打开包房终端，不带职责
+  // 包房终端（店主 2026-12-09；2026-12-14 起全店共用一个，叫终端号）是技师房里的设备登录用的账号，只能打开包房终端，不带职责
   if (role === 'room_terminal' && duties.length) throw unprocessable('DUTY_CONFLICT', '「包房终端」只用来打开包房终端，不能带库存与采购职责', { field: 'duties' });
   const groups = dutyConflict(role, duties);
   if (groups) {

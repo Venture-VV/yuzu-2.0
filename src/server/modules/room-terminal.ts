@@ -1,5 +1,8 @@
-// 包房技师终端第 1 批（店主 2026-12-09，docs/ROOM_TERMINAL.md）：每间技师房一台平板，「包房终端」设备账号（岗位 room_terminal）登录，
-// 只能看、只能操作后台绑给它的那一间房（BT5，店主 2026-12-09 定：每个平板只绑定一个房间）。
+// 包房技师终端第 1 批（店主 2026-12-09，docs/ROOM_TERMINAL.md）：每间技师房一台平板，只能看、只能操作绑给它的那一间房
+// （BT5，店主 2026-12-09 定：每个平板只绑定一个房间）。
+//   · 绑定（店主 2026-12-14《技师板块包房终端需求》）：全店共用一个终端号（岗位 room_terminal 的账号），每台设备用它登录，
+//     在设备上选房型、房号确认绑定（登录后 BIND_LOGIN_MINUTES 分钟内）；设备生成一把随机钥匙放进只发给 /api/room-terminal 的 Cookie，
+//     库里只存摘要；终端号 + 设备钥匙认出是哪间房。以前在后台按账号绑的（device_hash 为空）照旧按账号认，解绑以后不再有新的；
 //   · 到房上钟：刷工牌认技师 → 当面核对客人手牌 → 开始计时（与到房核对同一个函数 arriveCore，终端模式多核对房间与技师）；
 //   · 加钟：就是房态中心的续钟（extendRoom，操作编号类型 bill_post）：原项目再加一钟，价格照挂账，记到客人手牌上；
 //     「5 秒内可撤销」在终端上做：确认后 5 秒才发请求，撤销什么都不发；
@@ -12,9 +15,12 @@
 // 锁（docs/LOCKING.md「包房终端」）：暂停 / 恢复与上钟、下钟同一顺序——技师队列 → 钟单一行；申请与呼叫各锁自己那一行（不碰账、不碰钟单）。
 
 import { createHash } from 'node:crypto';
-import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import {
+  BIND_LOGIN_MINUTES,
+  DEVICE_KEY_PATTERN,
+  ROOM_TERMINAL_DEVICE_COOKIE,
   MAX_TERMINAL_NOTE,
   MAX_TERMINAL_REASON,
   maskTag,
@@ -32,6 +38,9 @@ import {
   type TerminalAdminRequest,
   type TerminalAdminView,
   type TerminalBill,
+  type TerminalBindOptions,
+  type TerminalBindRoom,
+  type TerminalDeviceState,
   type TerminalRequest,
   type TerminalRoom,
   type TerminalRow,
@@ -40,10 +49,11 @@ import {
 } from '@shared/room-terminal';
 import { plannedEndIso } from '@shared/clockroom';
 import { can } from '@shared/permissions';
-import { isTechnicianBusinessType, spaceLabel } from '@shared/spaces';
+import { isTechnicianBusinessType, spaceLabel, TECHNICIAN_BUSINESS_TYPES } from '@shared/spaces';
 import type { Db, Tx } from '../db';
 import { isUniqueViolation } from '../db';
 import { guard, guardAny } from '../auth/guard';
+import { hashSessionToken, SESSION_COOKIE } from '../auth/session';
 import { writeAudit } from '../lib/audit';
 import { ctxOf, type Actor, type Deps, type OpContext } from '../lib/context';
 import { conflict, notFound, unprocessable } from '../lib/errors';
@@ -68,6 +78,9 @@ const noteOf = (max: number) => z.string().trim().max(max, `说明最多 ${max} 
 const staffInStore = (db: Db, store: number) => db`(EXISTS (SELECT 1 FROM staff_stores x WHERE x.staff_id = s.id AND x.store_id = ${store})
   OR (NOT EXISTS (SELECT 1 FROM staff_stores x WHERE x.staff_id = s.id) AND ${store}::bigint = ${DEFAULT_STORE_ID}::bigint))`;
 
+/** 设备钥匙的 Cookie 留一年（终端每次取数据顺延；解绑、换设备时作废的是库里那一行） */
+const DEVICE_COOKIE_DAYS = 365;
+
 /** 终端取数据时最多每 15 秒记一次「最近在线」 */
 const SEEN_THROTTLE_SECONDS = 15;
 
@@ -75,18 +88,28 @@ interface Bound {
   id: number;
   spaceId: number;
   note: string;
+  byDevice: boolean;
 }
 
-/** 这个账号绑的终端（只认本店、还在用的）；没绑为 null */
-async function boundOf(db: Db, actor: Actor): Promise<Bound | null> {
+/** 设备钥匙的摘要（库里只存它）；没带、格式不对的为 null */
+const deviceHashOf = (key: string | undefined): string | null => (key && DEVICE_KEY_PATTERN.test(key) ? createHash('sha256').update(key).digest('hex') : null);
+const deviceOf = (req: FastifyRequest) => deviceHashOf(req.cookies[ROOM_TERMINAL_DEVICE_COOKIE]);
+
+/**
+ * 这台设备绑的终端（只认本店、还在用的）；没绑为 null。
+ * 按设备绑的：登录的账号（终端号）+ 这台设备的钥匙；旧做法（device_hash 为空）只认账号——一个账号有旧做法的那一行时绑不了设备（bindDevice 拦），两种不会同时有
+ */
+async function boundOf(db: Db, actor: Actor, device: string | null): Promise<Bound | null> {
   const [t] = await db<Bound[]>`
-    SELECT id, space_id, note FROM room_terminals WHERE staff_id = ${actor.id} AND active AND store_id = ${currentStoreId()}`;
-  return t ? { id: Number(t.id), spaceId: Number(t.spaceId), note: t.note } : null;
+    SELECT id, space_id, note, device_hash IS NOT NULL AS by_device FROM room_terminals
+    WHERE staff_id = ${actor.id} AND active AND store_id = ${currentStoreId()} AND (device_hash IS NULL OR device_hash = ${device})
+    ORDER BY device_hash NULLS FIRST LIMIT 1`;
+  return t ? { id: Number(t.id), spaceId: Number(t.spaceId), note: t.note, byDevice: t.byDevice } : null;
 }
 
-async function requireBound(db: Db, actor: Actor): Promise<Bound> {
-  const t = await boundOf(db, actor);
-  if (!t) throw conflict('TERMINAL_NOT_BOUND', '这台终端还没绑房间：请店长在后台「技师 → 包房终端」里绑一间房');
+async function requireBound(db: Db, actor: Actor, device: string | null): Promise<Bound> {
+  const t = await boundOf(db, actor, device);
+  if (!t) throw conflict('TERMINAL_NOT_BOUND', '这台终端还没绑房间：请用终端号登录后在这台设备上选房型、房号');
   return t;
 }
 
@@ -239,9 +262,9 @@ const callView = (c: CallRow): ServiceCall => ({
 // ───────────────────────── 终端 ─────────────────────────
 
 /** 终端整页：绑的房间、房里还没结束的钟、今天的申请与呼叫（顺便记「最近在线」） */
-export async function terminalView(deps: Deps, actor: Actor): Promise<TerminalView> {
+export async function terminalView(deps: Deps, actor: Actor, deviceHash: string | null): Promise<TerminalView> {
   const { sql } = deps;
-  const t = await boundOf(sql, actor);
+  const t = await boundOf(sql, actor, deviceHash);
   const serverTime = new Date().toISOString();
   if (!t) return { serverTime, terminal: null, room: null, sessions: [], requests: [], calls: [] };
   await sql`
@@ -256,7 +279,7 @@ export async function terminalView(deps: Deps, actor: Actor): Promise<TerminalVi
     ${callsSql(sql)} WHERE c.terminal_id = ${t.id} AND (c.status IN ('pending', 'acked') OR c.closed_at > now() - interval '12 hours') ORDER BY c.id DESC LIMIT 20`;
   return {
     serverTime,
-    terminal: { id: t.id, note: t.note },
+    terminal: { id: t.id, note: t.note, byDevice: t.byDevice },
     room: room ? roomOfRow(room) : null,
     sessions,
     requests: requests.map(requestView),
@@ -264,9 +287,194 @@ export async function terminalView(deps: Deps, actor: Actor): Promise<TerminalVi
   };
 }
 
+// ───────────────────────── 设备绑房间（店主 2026-12-14） ─────────────────────────
+
+/**
+ * 这次登录（会话建立）以后，还剩几秒可以在设备上绑房间；没有会话、过了时间的为 0。
+ * 频率限制在所有接口前面统一做（lib/protect.ts：每个会话每分钟有上限），这两个接口不另加
+ */
+interface BindWindow {
+  secondsLeft: number;
+}
+async function bindWindowOf(db: Db, req: FastifyRequest): Promise<BindWindow> {
+  const token = req.cookies[SESSION_COOKIE];
+  if (!token) return { secondsLeft: 0 };
+  const [row] = await db<{ secondsLeft: number }[]>`
+    SELECT floor(extract(epoch FROM created_at + make_interval(mins => ${BIND_LOGIN_MINUTES}) - now()))::int AS seconds_left
+    FROM sessions WHERE token_hash = ${hashSessionToken(token)}`;
+  return { secondsLeft: Math.max(0, row?.secondsLeft ?? 0) };
+}
+
+/** 这个账号还按旧做法（后台按账号绑）绑着的房间；没有为 null。不分门店：旧做法的账号本来就是一间房专用的 */
+async function legacyRoomOf(db: Db, staffId: number): Promise<string | null> {
+  const [r] = await db<{ code: string; displayName: string }[]>`
+    SELECT coalesce(sp.bed_no, sp.code) AS code, sp.display_name FROM room_terminals rt JOIN spaces sp ON sp.id = rt.space_id
+    WHERE rt.staff_id = ${staffId} AND rt.active AND rt.device_hash IS NULL LIMIT 1`;
+  return r ? spaceLabel(r.code, r.displayName) : null;
+}
+
+/** 这台设备现在能不能绑（换）房间：要终端号（岗位「包房终端」）、登录后 BIND_LOGIN_MINUTES 分钟内、这个账号没有旧做法的绑定 */
+async function deviceState(db: Db, actor: Actor, bindable: BindWindow): Promise<TerminalDeviceState> {
+  const no = (blocked: NonNullable<TerminalDeviceState['blocked']>): TerminalDeviceState => ({ account: actor.username, canBind: false, blocked, bindSecondsLeft: null });
+  if (actor.role !== 'room_terminal') return no('not_terminal_account');
+  if (await legacyRoomOf(db, actor.id)) return no('legacy');
+  if (bindable.secondsLeft <= 0) return no('relogin');
+  return { account: actor.username, canBind: true, blocked: null, bindSecondsLeft: bindable.secondsLeft };
+}
+
+/**
+ * 绑房间时的房型与房号：本店在用的技师服务房间，按房态中心的房型分（按房号直接指定的房型在先，没指定的按业态归第一个管它的在用房型，
+ * 与房态中心 categoryOfRoom 一样）；没归到房型的按业态分。已经有终端的房间带上那台在不在线（换成这台要确认）
+ */
+export async function bindOptions(db: Db, actor: Actor, bindable: BindWindow): Promise<TerminalBindOptions> {
+  const store = currentStoreId();
+  const rows = await db<
+    (RoomRow & { categoryId: number | null; categoryName: string | null; categorySort: number | null; terminalId: number | null; lastSeenAt: string | null; online: boolean; legacy: boolean })[]
+  >`
+    SELECT sp.id, coalesce(sp.bed_no, sp.code) AS code, sp.display_name, sp.business_type, sp.capacity, f.code AS floor_code,
+           c.id AS category_id, c.name AS category_name, c.sort_order AS category_sort,
+           rt.id AS terminal_id, rt.last_seen_at,
+           coalesce(rt.last_seen_at > now() - make_interval(secs => ${TERMINAL_OFFLINE_SECONDS}), false) AS online,
+           (rt.id IS NOT NULL AND rt.device_hash IS NULL) AS legacy
+    FROM spaces sp JOIN floors f ON f.id = sp.floor_id
+    LEFT JOIN LATERAL (
+      SELECT rc.id, rc.name, rc.sort_order FROM room_categories rc
+      WHERE rc.store_id = sp.store_id AND rc.active AND rc.deleted_at IS NULL
+        AND (rc.id = sp.room_category_id OR sp.business_type = ANY(rc.business_types))
+      ORDER BY (rc.id = sp.room_category_id) DESC NULLS LAST, rc.sort_order, rc.id LIMIT 1
+    ) c ON true
+    LEFT JOIN room_terminals rt ON rt.space_id = sp.id AND rt.active
+    WHERE sp.store_id = ${store} AND sp.active AND sp.deleted_at IS NULL
+    ORDER BY f.sort_order, f.code, coalesce(sp.bed_no, sp.code)`;
+  const types = new Map<string, { key: string; label: string; order: [number, number, number]; rooms: TerminalBindRoom[] }>();
+  for (const r of rows) {
+    if (!isTechnicianBusinessType(r.businessType)) continue;
+    const key = r.categoryId !== null ? `c${Number(r.categoryId)}` : `t:${r.businessType}`;
+    const order: [number, number, number] =
+      r.categoryId !== null ? [0, Number(r.categorySort ?? 0), Number(r.categoryId)] : [1, TECHNICIAN_BUSINESS_TYPES.indexOf(r.businessType as (typeof TECHNICIAN_BUSINESS_TYPES)[number]), 0];
+    const group = types.get(key) ?? { key, label: r.categoryName ?? r.businessType, order, rooms: [] };
+    group.rooms.push({ ...roomOfRow(r), taken: r.terminalId === null ? null : { online: r.online, lastSeenAt: r.lastSeenAt, legacy: r.legacy } });
+    types.set(key, group);
+  }
+  const sorted = [...types.values()].sort((a, b) => a.order[0] - b.order[0] || a.order[1] - b.order[1] || a.order[2] - b.order[2]);
+  return {
+    serverTime: new Date().toISOString(),
+    device: await deviceState(db, actor, bindable),
+    types: sorted.map(({ key, label, rooms }) => ({ key, label, rooms })),
+  };
+}
+
+const BindDeviceInput = z.object({
+  deviceKey: z.string('缺少设备钥匙，请刷新后重试').regex(DEVICE_KEY_PATTERN, '设备钥匙不正确，请刷新后重试'),
+  spaceId: z.number('请选择房号').int().positive('请选择房号'),
+  /** 这间房已经有一台终端：确认换成这一台（原来那台解绑） */
+  replace: z.boolean().default(false),
+});
+
+/**
+ * 在设备上绑房间（店主 2026-12-14「一个终端号绑多台设备，绑定时确认是哪个房型房号」）：终端号登录的设备，选好房号确认。
+ *   · 设备钥匙是页面为这一次绑定新生成的随机数（就是操作编号：先存进本机、读回核对再发），库里只存摘要，回复时写进 Cookie。
+ *     每次绑定一把新钥匙，绑定那一行解绑以后照旧留着，所以那一行就是这次操作的记录：原样重提按钥匙查（在用、不在用都算）——
+ *     还在用的算成功；已经解绑、被换下的明确拒绝（BIND_ENDED，不再抢回来）；同一把钥匙换了房间、账号的明确拒绝（BIND_KEY_USED）；
+ *   · 这台设备是谁：请求带的 Cookie（currentKey，上一次绑定的钥匙）。这台设备原来绑着别的房间：那一行解绑（换房间）；
+ *     这间房就是这台设备现在绑着的：什么都不改，钥匙照旧；这间房已经有别的终端（别的设备、旧做法的账号）：要 replace 确认，原来那台解绑；
+ *   · 只认终端号（岗位「包房终端」），要在登录后 BIND_LOGIN_MINUTES 分钟内——绑定就是用终端号确认这台设备属于哪一间房，登录久了的设备
+ *     （谁都可能碰到）换房间要重新登录；这个终端号还按旧做法绑着一间房的，先在后台解绑那一行。
+ * 锁：终端号一行 → 空间一行 → 这间房、这台设备（Cookie 与这把钥匙）在用的绑定（按编号）；部分唯一索引兜底。返回这台设备的钥匙（路由写进 Cookie）
+ */
+export async function bindDevice(deps: Deps, raw: unknown, ctx: OpContext, bindable: BindWindow, currentKey: string | null): Promise<string> {
+  const input = parse(BindDeviceInput, raw);
+  const hash = deviceHashOf(input.deviceKey)!;
+  const current = deviceHashOf(currentKey ?? undefined);
+  const store = currentStoreId();
+  const actor = ctx.actor;
+  /** 这把钥匙做过的那一次绑定：还在用 → 返回钥匙；解绑了、内容对不上 → 明确拒绝；没做过 → null */
+  const replay = async (db: Db): Promise<string | null> => {
+    const rows = await db<{ spaceId: number; staffId: number; storeId: number; active: boolean }[]>`
+      SELECT space_id, staff_id, store_id, active FROM room_terminals WHERE device_hash = ${hash} ORDER BY id DESC LIMIT 1`;
+    const r = rows[0];
+    if (!r) return null;
+    if (Number(r.spaceId) !== input.spaceId || Number(r.staffId) !== actor.id || Number(r.storeId) !== store) {
+      throw conflict('BIND_KEY_USED', '这次绑定的编号已经用过：请刷新页面后重新选房间');
+    }
+    if (!r.active) throw conflict('BIND_ENDED', '这台设备那次已经绑上了，后来又被解绑或换成了别的设备：请重新选房间');
+    return input.deviceKey;
+  };
+  // 原样重提排在最前：这把钥匙那一次已经生效（回复没收到），不再核对登录时长这些会变的前提
+  const done = await replay(deps.sql);
+  if (done) return done;
+  if (actor.role !== 'room_terminal') throw unprocessable('NOT_TERMINAL_ACCOUNT', '只有终端号（岗位「包房终端」的账号）能在设备上绑房间：请退出后用终端号登录');
+  if (bindable.secondsLeft <= 0) throw conflict('TERMINAL_RELOGIN', `绑房间要在用终端号登录以后 ${BIND_LOGIN_MINUTES} 分钟内：请点「重新登录」，用终端号登录后再选`);
+  let result = input.deviceKey;
+  try {
+    await deps.sql.begin(async (tx) => {
+      await setTxTimeouts(tx);
+      // 终端号一行：同一个终端号的绑定排队做，锁住以后再核对旧做法的那一行
+      const [acc] = await tx<{ active: boolean }[]>`SELECT active FROM staff WHERE id = ${actor.id} FOR UPDATE`;
+      if (!acc?.active) throw notFound('账号不存在');
+      const legacy = await legacyRoomOf(tx, actor.id);
+      if (legacy) throw conflict('LEGACY_BINDING', `终端号「${actor.username}」以前在后台按账号绑着 ${legacy}：请店长先在「技师 → 包房终端」里解绑那一行，再在设备上绑`);
+      const [sp] = await tx<{ businessType: string; active: boolean; deleted: boolean; code: string; displayName: string }[]>`
+        SELECT business_type, active, deleted_at IS NOT NULL AS deleted, coalesce(bed_no, code) AS code, display_name
+        FROM spaces WHERE id = ${input.spaceId} AND store_id = ${store} FOR UPDATE`;
+      if (!sp) throw notFound('房间不存在');
+      if (!sp.active || sp.deleted || !isTechnicianBusinessType(sp.businessType)) {
+        throw unprocessable('NOT_TECHNICIAN_ROOM', '只能绑在用的技师服务房间（按摩、足浴、SPA 等）', { field: 'spaceId' });
+      }
+      const room = spaceLabel(sp.code, sp.displayName);
+      // 这间房原来的终端、这台设备（Cookie 里上一次的钥匙）原来绑的房间（可能在别的门店）：都锁住再看。
+      // 这把钥匙的那一行（并发的同一次请求刚插入的）也锁上，锁住以后按钥匙再查一次
+      const held = await tx<{ id: number; spaceId: number; staffId: number; deviceHash: string | null }[]>`
+        SELECT id, space_id, staff_id, device_hash FROM room_terminals
+        WHERE active AND (space_id = ${input.spaceId} OR device_hash = ${hash} OR device_hash = ${current}) ORDER BY id FOR UPDATE`;
+      if (held.some((h) => h.deviceHash === hash)) {
+        await replay(tx);
+        return;
+      }
+      const thisDevice = (h: { deviceHash: string | null }) => current !== null && h.deviceHash === current;
+      const occupant = held.find((h) => Number(h.spaceId) === input.spaceId);
+      // 这间房就是这台设备现在绑着的：不换钥匙、不动那一行（终端上的申请、呼叫都挂在那一行上）
+      if (occupant && thisDevice(occupant) && Number(occupant.staffId) === actor.id) {
+        result = currentKey!;
+        return;
+      }
+      if (occupant && !thisDevice(occupant) && !input.replace) throw conflict('TERMINAL_TAKEN', `${room} 已经有一台终端了：确认换成这台，原来那台就解绑`, { field: 'spaceId' });
+      const moved = held.find((h) => thisDevice(h) && Number(h.spaceId) !== input.spaceId);
+      const replaced = occupant && !thisDevice(occupant) ? occupant : undefined;
+      const at = ctx.at ?? new Date();
+      if (held.length) await tx`UPDATE room_terminals SET active = false, ended_by = ${actor.id}, ended_at = ${at} WHERE id IN ${tx(held.map((h) => Number(h.id)))}`;
+      const [row] = await tx<{ id: number }[]>`
+        INSERT INTO room_terminals (store_id, staff_id, space_id, device_hash, created_by, created_at)
+        VALUES (${store}, ${actor.id}, ${input.spaceId}, ${hash}, ${actor.id}, ${at}) RETURNING id`;
+      await writeAudit(tx, {
+        staffId: actor.id,
+        action: 'room_terminal_bind',
+        targetType: 'room_terminal',
+        targetId: Number(row!.id),
+        detail: {
+          room,
+          byDevice: true,
+          ...(replaced ? { replaced: Number(replaced.id), replacedLegacy: replaced.deviceHash === null } : {}),
+          ...(moved ? { movedFrom: Number(moved.spaceId) } : {}),
+        },
+        ip: ctx.ip,
+        businessDate: await businessDate(tx, deps, at),
+      });
+    });
+  } catch (error) {
+    if (isUniqueViolation(error, 'room_terminals_space_active_uq') || isUniqueViolation(error, 'room_terminals_device_active_uq')) {
+      // 同一台设备的两次请求撞在一起：另一次已经绑好了就算成功
+      const again = await replay(deps.sql);
+      if (again) return again;
+      throw conflict('TERMINAL_TAKEN', '这间房刚刚被另一台设备绑了：请刷新后再选', { field: 'spaceId' });
+    }
+    throw error;
+  }
+  return result;
+}
+
 /** 只读账单：这间房里客人的有效挂账（手牌只露后两位；不显示提成） */
-export async function terminalBill(deps: Deps, actor: Actor): Promise<TerminalBill> {
-  const t = await requireBound(deps.sql, actor);
+export async function terminalBill(deps: Deps, t: Bound): Promise<TerminalBill> {
   const { visitIds } = await roomSessions(deps, t.spaceId);
   if (visitIds.length === 0) return { lines: [], total: 0 };
   const rows = await deps.sql<{ id: number; tagCode: string; name: string; quantity: number; amount: number; techNo: string | null; techName: string | null; postedAt: string }[]>`
@@ -290,8 +498,7 @@ export async function terminalBill(deps: Deps, actor: Actor): Promise<TerminalBi
 const StartInput = z.object({ technicianId: z.number('请先刷工牌').int().positive('请先刷工牌'), tagCode: z.string('请填写客人的手牌号') });
 
 /** 到房上钟：刷了工牌的技师、这间房的钟、当面核对客人的手牌 */
-export async function terminalStart(deps: Deps, sessionId: number, raw: unknown, ctx: OpContext): Promise<void> {
-  const t = await requireBound(deps.sql, ctx.actor);
+export async function terminalStart(deps: Deps, t: Bound, sessionId: number, raw: unknown, ctx: OpContext): Promise<void> {
   const input = parse(StartInput, raw);
   await arriveCore(deps, sessionId, { tagCode: input.tagCode }, ctx, { spaceId: t.spaceId, technicianId: input.technicianId });
 }
@@ -299,8 +506,7 @@ export async function terminalStart(deps: Deps, sessionId: number, raw: unknown,
 const ExtendInput = z.object({ clientKey, expectedTotal: z.number().int().positive('价格不正确') });
 
 /** 加钟：原项目再加一钟（与房态中心续钟同一个函数：价格核对、预约冲突、挂到客人手牌都在那里） */
-export async function terminalExtend(deps: Deps, sessionId: number, raw: unknown, ctx: OpContext): Promise<void> {
-  const t = await requireBound(deps.sql, ctx.actor);
+export async function terminalExtend(deps: Deps, t: Bound, sessionId: number, raw: unknown, ctx: OpContext): Promise<void> {
   const input = parse(ExtendInput, raw);
   await extendRoom(deps, t.spaceId, { clientKey: input.clientKey, sessionId, quantity: 1, expectedTotal: input.expectedTotal }, ctx);
 }
@@ -309,8 +515,7 @@ export async function terminalExtend(deps: Deps, sessionId: number, raw: unknown
  * 下钟（技师 12.13 第 1 条）：与钟房下钟同一个函数（技师队列 → 钟单一行，记实际分钟、排队尾、下钟后下牌），只认这间房里上钟中的钟。
  * 不带操作编号（TO1，与到房上钟一样）：原样重提时这张钟已经下了就算成功，刷新看到的就是结果
  */
-export async function terminalFinish(deps: Deps, sessionId: number, ctx: OpContext): Promise<void> {
-  const t = await requireBound(deps.sql, ctx.actor);
+export async function terminalFinish(deps: Deps, t: Bound, sessionId: number, ctx: OpContext): Promise<void> {
   const visitId = await deps.sql.begin(async (tx) => {
     await setTxTimeouts(tx);
     await lockQueue(tx);
@@ -340,8 +545,7 @@ async function lockRoomSession(tx: Tx, sessionId: number, spaceId: number | null
 }
 
 /** 暂停计时（BT2）：原样重提（同一个操作编号）不再暂停一次 */
-export async function terminalPause(deps: Deps, sessionId: number, raw: unknown, ctx: OpContext): Promise<void> {
-  const t = await requireBound(deps.sql, ctx.actor);
+export async function terminalPause(deps: Deps, t: Bound, sessionId: number, raw: unknown, ctx: OpContext): Promise<void> {
   const input = parse(PauseInput, raw);
   await deps.sql.begin(async (tx) => {
     await setTxTimeouts(tx);
@@ -416,8 +620,7 @@ const RequestInput = z.object({
 });
 
 /** 提交给钟房的申请（BT1）：同一张钟、同一类还有没处理的不重复提交；原样重提拿回原来那一条 */
-export async function createRequest(deps: Deps, raw: unknown, ctx: OpContext): Promise<number> {
-  const t = await requireBound(deps.sql, ctx.actor);
+export async function createRequest(deps: Deps, t: Bound, raw: unknown, ctx: OpContext): Promise<number> {
   const input = parse(RequestInput, raw);
   const run = () =>
     deps.sql.begin(async (tx) => {
@@ -470,8 +673,7 @@ async function retryOnKey<T>(run: () => Promise<T>, constraint: string): Promise
 }
 
 /** 终端撤回自己还没处理的申请 */
-export async function cancelRequest(deps: Deps, id: number, ctx: OpContext): Promise<void> {
-  const t = await requireBound(deps.sql, ctx.actor);
+export async function cancelRequest(deps: Deps, t: Bound, id: number, ctx: OpContext): Promise<void> {
   await deps.sql.begin(async (tx) => {
     await setTxTimeouts(tx);
     const [r] = await tx<{ status: string; terminalId: number }[]>`SELECT status, terminal_id FROM room_terminal_requests WHERE id = ${id} AND store_id = ${currentStoreId()} FOR UPDATE`;
@@ -515,8 +717,7 @@ const CallInput = z.object({ clientKey, target: z.enum(SERVICE_CALL_TARGETS, '�
  * 呼叫服务：同一间房还没完成的不重复呼叫；原样重提拿回原来那一条。12.13 起只有一个「呼叫服务顾问」（TO2）：
  * 新的呼叫只收这一类，别的类别是 12.13 以前本机「结果待确认」里留下的，按编号认出原来那一条就照旧拿回，没有的拒绝
  */
-export async function createCall(deps: Deps, raw: unknown, ctx: OpContext): Promise<number> {
-  const t = await requireBound(deps.sql, ctx.actor);
+export async function createCall(deps: Deps, t: Bound, raw: unknown, ctx: OpContext): Promise<number> {
   const input = parse(CallInput, raw);
   const run = () =>
     deps.sql.begin(async (tx) => {
@@ -592,11 +793,13 @@ const LiveQuery = z.object({ since: z.string().max(64).optional(), wait: z.enum(
 
 // ───────────────────────── 后台「技师 → 包房终端」 ─────────────────────────
 
-export async function adminView(deps: Deps, canBind: boolean): Promise<TerminalAdminView> {
+export async function adminView(deps: Deps, canManage: boolean): Promise<TerminalAdminView> {
   const { sql } = deps;
   const store = currentStoreId();
-  const rows = await sql<(RoomRow & { tid: number; staffId: number; username: string; accountName: string; note: string; lastSeenAt: string | null; createdAt: string; seenRecently: boolean })[]>`
-    SELECT rt.id AS tid, rt.staff_id, st.username, st.display_name AS account_name, rt.note, rt.last_seen_at, rt.created_at,
+  const rows = await sql<
+    (RoomRow & { tid: number; staffId: number; username: string; accountName: string; byDevice: boolean; note: string; lastSeenAt: string | null; createdAt: string; seenRecently: boolean })[]
+  >`
+    SELECT rt.id AS tid, rt.staff_id, st.username, st.display_name AS account_name, rt.device_hash IS NOT NULL AS by_device, rt.note, rt.last_seen_at, rt.created_at,
            coalesce(rt.last_seen_at > now() - make_interval(secs => ${TERMINAL_OFFLINE_SECONDS}), false) AS seen_recently,
            sp.id, coalesce(sp.bed_no, sp.code) AS code, sp.display_name, sp.business_type, sp.capacity, f.code AS floor_code
     FROM room_terminals rt JOIN staff st ON st.id = rt.staff_id JOIN spaces sp ON sp.id = rt.space_id JOIN floors f ON f.id = sp.floor_id
@@ -630,6 +833,7 @@ export async function adminView(deps: Deps, canBind: boolean): Promise<TerminalA
       staffId: Number(r.staffId),
       account: r.username,
       accountName: r.accountName,
+      byDevice: r.byDevice,
       room: roomOfRow(r),
       note: r.note,
       online: r.seenRecently,
@@ -650,22 +854,27 @@ export async function adminView(deps: Deps, canBind: boolean): Promise<TerminalA
     JOIN technician_session_pauses p ON p.session_id = s.id AND p.resumed_at IS NULL
     WHERE s.store_id = ${store} AND s.paused_at IS NOT NULL
     ORDER BY s.paused_at`;
-  let bindable: TerminalAdminView['bindable'] = null;
-  if (canBind) {
-    const accounts = await sql<{ id: number; username: string; displayName: string }[]>`
-      SELECT s.id, s.username, s.display_name FROM staff s
-      WHERE s.role = 'room_terminal' AND s.active AND NOT s.system
-        AND ${staffInStore(sql, store)}
-        AND NOT EXISTS (SELECT 1 FROM room_terminals rt WHERE rt.staff_id = s.id AND rt.active)
+  // 终端号：岗位「包房终端」的账号与各绑了几台设备（只给能解绑的看；绑定在设备上做，店主 2026-12-14）
+  let accounts: TerminalAdminView['accounts'] = null;
+  if (canManage) {
+    const list = await sql<{ id: number; username: string; displayName: string; devices: number; legacyCode: string | null; legacyName: string | null }[]>`
+      SELECT s.id, s.username, s.display_name,
+             (SELECT count(*)::int FROM room_terminals rt WHERE rt.staff_id = s.id AND rt.active AND rt.device_hash IS NOT NULL AND rt.store_id = ${store}) AS devices,
+             l.code AS legacy_code, l.display_name AS legacy_name
+      FROM staff s
+      LEFT JOIN LATERAL (
+        SELECT coalesce(sp.bed_no, sp.code) AS code, sp.display_name FROM room_terminals rt JOIN spaces sp ON sp.id = rt.space_id
+        WHERE rt.staff_id = s.id AND rt.active AND rt.device_hash IS NULL LIMIT 1
+      ) l ON true
+      WHERE s.role = 'room_terminal' AND s.active AND NOT s.system AND ${staffInStore(sql, store)}
       ORDER BY s.username`;
-    const rooms = await sql<RoomRow[]>`
-      ${roomsSql(sql)} WHERE sp.store_id = ${store} AND sp.active
-        AND NOT EXISTS (SELECT 1 FROM room_terminals rt WHERE rt.space_id = sp.id AND rt.active)
-      ORDER BY f.sort_order, f.code, coalesce(sp.bed_no, sp.code)`;
-    bindable = {
-      accounts: accounts.map((a) => ({ ...a, id: Number(a.id) })),
-      rooms: rooms.filter((r) => isTechnicianBusinessType(r.businessType)).map(roomOfRow),
-    };
+    accounts = list.map((a) => ({
+      id: Number(a.id),
+      username: a.username,
+      displayName: a.displayName,
+      devices: a.devices,
+      legacyRoom: a.legacyCode === null ? null : spaceLabel(a.legacyCode, a.legacyName ?? ''),
+    }));
   }
   return {
     serverTime: at.toISOString(),
@@ -681,65 +890,16 @@ export async function adminView(deps: Deps, canBind: boolean): Promise<TerminalA
       pausedAt: p.pausedAt,
       reason: p.reason,
     })),
-    bindable,
+    accounts,
   };
 }
 
-const BindInput = z.object({
-  staffId: z.number('请选择终端账号').int().positive('请选择终端账号'),
-  spaceId: z.number('请选择房间').int().positive('请选择房间'),
-  note: noteOf(MAX_TERMINAL_NOTE),
-});
-
-/** 绑定：「包房终端」账号绑一间技师房（一个账号一间、一间一台） */
-export async function bindTerminal(deps: Deps, raw: unknown, ctx: OpContext): Promise<void> {
-  const input = parse(BindInput, raw);
-  const store = currentStoreId();
-  try {
-    await deps.sql.begin(async (tx) => {
-      await setTxTimeouts(tx);
-      const [s] = await tx<{ role: string; active: boolean; system: boolean; inStore: boolean }[]>`
-        SELECT s.role, s.active, s.system, ${staffInStore(tx, store)} AS in_store
-        FROM staff s WHERE s.id = ${input.staffId} FOR UPDATE`;
-      if (!s || !s.inStore) throw notFound('账号不存在');
-      if (s.role !== 'room_terminal' || !s.active || s.system) throw unprocessable('NOT_TERMINAL_ACCOUNT', '只能绑岗位是「包房终端」、在用的账号（在后台「员工」里建）', { field: 'staffId' });
-      const [sp] = await tx<{ businessType: string; active: boolean; code: string; displayName: string }[]>`
-        SELECT business_type, active, coalesce(bed_no, code) AS code, display_name FROM spaces WHERE id = ${input.spaceId} AND store_id = ${store} FOR UPDATE`;
-      if (!sp) throw notFound('房间不存在');
-      if (!sp.active || !isTechnicianBusinessType(sp.businessType)) throw unprocessable('NOT_TECHNICIAN_ROOM', '只能绑在用的技师服务房间（按摩、足浴、SPA 等）', { field: 'spaceId' });
-      const [busy] = await tx<{ staffId: number; spaceId: number }[]>`
-        SELECT staff_id, space_id FROM room_terminals WHERE active AND (staff_id = ${input.staffId} OR space_id = ${input.spaceId}) LIMIT 1`;
-      if (busy) {
-        throw conflict('TERMINAL_TAKEN', Number(busy.staffId) === input.staffId ? '这个账号已经绑了一间房，先解绑再换' : `${spaceLabel(sp.code, sp.displayName)} 已经有一台终端了，先解绑原来那台`);
-      }
-      const at = ctx.at ?? new Date();
-      const [row] = await tx<{ id: number }[]>`
-        INSERT INTO room_terminals (store_id, staff_id, space_id, note, created_by, created_at)
-        VALUES (${store}, ${input.staffId}, ${input.spaceId}, ${input.note}, ${ctx.actor.id}, ${at}) RETURNING id`;
-      await writeAudit(tx, {
-        staffId: ctx.actor.id,
-        action: 'room_terminal_bind',
-        targetType: 'room_terminal',
-        targetId: Number(row!.id),
-        detail: { staffId: input.staffId, room: spaceLabel(sp.code, sp.displayName), ...(input.note ? { note: input.note } : {}) },
-        ip: ctx.ip,
-        businessDate: await businessDate(tx, deps, at),
-      });
-    });
-  } catch (error) {
-    if (isUniqueViolation(error, 'room_terminals_staff_active_uq') || isUniqueViolation(error, 'room_terminals_space_active_uq')) {
-      throw conflict('TERMINAL_TAKEN', '这个账号或这间房刚刚被绑了，请刷新');
-    }
-    throw error;
-  }
-}
-
-/** 解绑：只把 active 改成 false（历史留着）；解绑以后这台终端什么都看不到 */
+/** 解绑（后台，要「维护技师名册」）：只把 active 改成 false（历史留着）；解绑以后这台终端什么都看不到，要在设备上用终端号重新绑 */
 export async function unbindTerminal(deps: Deps, id: number, ctx: OpContext): Promise<void> {
   await deps.sql.begin(async (tx) => {
     await setTxTimeouts(tx);
-    const [t] = await tx<{ active: boolean; spaceId: number; staffId: number }[]>`
-      SELECT active, space_id, staff_id FROM room_terminals WHERE id = ${id} AND store_id = ${currentStoreId()} FOR UPDATE`;
+    const [t] = await tx<{ active: boolean; spaceId: number; staffId: number; byDevice: boolean }[]>`
+      SELECT active, space_id, staff_id, device_hash IS NOT NULL AS by_device FROM room_terminals WHERE id = ${id} AND store_id = ${currentStoreId()} FOR UPDATE`;
     if (!t) throw notFound('终端不存在');
     if (!t.active) return;
     const at = ctx.at ?? new Date();
@@ -749,7 +909,7 @@ export async function unbindTerminal(deps: Deps, id: number, ctx: OpContext): Pr
       action: 'room_terminal_unbind',
       targetType: 'room_terminal',
       targetId: id,
-      detail: { staffId: Number(t.staffId), spaceId: Number(t.spaceId) },
+      detail: { staffId: Number(t.staffId), spaceId: Number(t.spaceId), byDevice: t.byDevice },
       ip: ctx.ip,
       businessDate: await businessDate(tx, deps, at),
     });
@@ -759,15 +919,37 @@ export async function unbindTerminal(deps: Deps, id: number, ctx: OpContext): Pr
 // ───────────────────────── 路由 ─────────────────────────
 
 export function registerRoomTerminalRoutes(app: FastifyInstance, deps: Deps) {
-  const { sql } = deps;
+  const { sql, config } = deps;
   const terminal = guard('technician.roomTerminal');
-  const view = (req: FastifyRequest) => terminalView(deps, req.actor);
+  const view = (req: FastifyRequest) => terminalView(deps, req.actor, deviceOf(req));
+  const bound = (req: FastifyRequest) => requireBound(sql, req.actor, deviceOf(req));
   const id = (req: FastifyRequest) => parse(idParam, req.params).id;
+  /** 设备钥匙的 Cookie：只发给 /api/room-terminal 下的接口，脚本读不到；一年，设备每次取数据都顺延（与饭堂门口终端同一个写法） */
+  const setDeviceKey = (req: FastifyRequest, reply: FastifyReply, key: string) =>
+    reply.setCookie(ROOM_TERMINAL_DEVICE_COOKIE, key, {
+      httpOnly: true,
+      sameSite: 'strict',
+      secure: req.protocol === 'https' || config.cookieSecure,
+      path: '/api/room-terminal',
+      maxAge: DEVICE_COOKIE_DAYS * 86_400,
+    });
 
-  app.get('/api/room-terminal', { preHandler: terminal }, async (req) => view(req));
-  app.get('/api/room-terminal/bill', { preHandler: terminal }, async (req) => terminalBill(deps, req.actor));
+  app.get('/api/room-terminal', { preHandler: terminal }, async (req, reply) => {
+    const v = await view(req);
+    const key = req.cookies[ROOM_TERMINAL_DEVICE_COOKIE];
+    if (v.terminal?.byDevice && key) setDeviceKey(req, reply, key);
+    return v;
+  });
+  // 设备绑房间（店主 2026-12-14）：先取房型、房号与现在能不能绑，再确认绑定
+  app.get('/api/room-terminal/rooms', { preHandler: terminal }, async (req) => bindOptions(sql, req.actor, await bindWindowOf(sql, req)));
+  app.post('/api/room-terminal/bind', { preHandler: terminal }, async (req, reply) => {
+    const key = await bindDevice(deps, req.body, ctxOf(req), await bindWindowOf(sql, req), req.cookies[ROOM_TERMINAL_DEVICE_COOKIE] ?? null);
+    setDeviceKey(req, reply, key);
+    return terminalView(deps, req.actor, deviceHashOf(key));
+  });
+  app.get('/api/room-terminal/bill', { preHandler: terminal }, async (req) => terminalBill(deps, await bound(req)));
   app.get('/api/room-terminal/technician', { preHandler: terminal }, async (req) => {
-    await requireBound(sql, req.actor);
+    await bound(req);
     const q = parse(
       z.object({ code: z.string().trim().max(32).optional(), uid: z.string().trim().max(64).optional() }).refine((v) => !!v.code || !!v.uid, '请刷工牌或输入工号'),
       req.query,
@@ -775,43 +957,43 @@ export function registerRoomTerminalRoutes(app: FastifyInstance, deps: Deps) {
     return poolTechnician(sql, q);
   });
   app.post('/api/room-terminal/sessions/:id/start', { preHandler: terminal }, async (req) => {
-    await terminalStart(deps, id(req), req.body, ctxOf(req));
+    await terminalStart(deps, await bound(req), id(req), req.body, ctxOf(req));
     return view(req);
   });
   app.post('/api/room-terminal/sessions/:id/extend', { preHandler: terminal }, async (req) => {
-    await terminalExtend(deps, id(req), req.body, ctxOf(req));
+    await terminalExtend(deps, await bound(req), id(req), req.body, ctxOf(req));
     return view(req);
   });
   app.post('/api/room-terminal/sessions/:id/finish', { preHandler: terminal }, async (req) => {
-    await terminalFinish(deps, id(req), ctxOf(req));
+    await terminalFinish(deps, await bound(req), id(req), ctxOf(req));
     return view(req);
   });
   app.post('/api/room-terminal/sessions/:id/pause', { preHandler: terminal }, async (req) => {
-    await terminalPause(deps, id(req), req.body, ctxOf(req));
+    await terminalPause(deps, await bound(req), id(req), req.body, ctxOf(req));
     return view(req);
   });
   app.post('/api/room-terminal/sessions/:id/resume', { preHandler: terminal }, async (req) => {
-    await resumeSession(deps, id(req), req.body, ctxOf(req), await requireBound(sql, req.actor));
+    await resumeSession(deps, id(req), req.body, ctxOf(req), await bound(req));
     return view(req);
   });
   app.post('/api/room-terminal/requests', { preHandler: terminal }, async (req) => {
-    await createRequest(deps, req.body, ctxOf(req));
+    await createRequest(deps, await bound(req), req.body, ctxOf(req));
     return view(req);
   });
   app.post('/api/room-terminal/requests/:id/cancel', { preHandler: terminal }, async (req) => {
-    await cancelRequest(deps, id(req), ctxOf(req));
+    await cancelRequest(deps, await bound(req), id(req), ctxOf(req));
     return view(req);
   });
   app.post('/api/room-terminal/calls', { preHandler: terminal }, async (req) => {
-    await createCall(deps, req.body, ctxOf(req));
+    await createCall(deps, await bound(req), req.body, ctxOf(req));
     return view(req);
   });
   app.post('/api/room-terminal/calls/:id/cancel', { preHandler: terminal }, async (req) => {
-    await moveCall(deps, id(req), 'cancelled', ctxOf(req), await requireBound(sql, req.actor));
+    await moveCall(deps, id(req), 'cancelled', ctxOf(req), await bound(req));
     return view(req);
   });
 
-  // 后台：钟房看、处理；绑定与解绑要「维护技师名册」
+  // 后台：钟房看、处理；解绑要「维护技师名册」（绑定在设备上做，店主 2026-12-14）
   const dispatch = guard('technician.dispatch');
   const manage = guard('technician.manage');
   const callers = guardAny('technician.dispatch', 'frontdesk.operate', 'room.operate');
@@ -830,10 +1012,6 @@ export function registerRoomTerminalRoutes(app: FastifyInstance, deps: Deps) {
       if (live.version !== q.since || left <= 0 || gone) return live;
       await waitForCallChange(Math.min(LIVE_RECHECK_MS, left));
     }
-  });
-  app.post('/api/room-terminals', { preHandler: manage }, async (req) => {
-    await bindTerminal(deps, req.body, ctxOf(req));
-    return admin(req);
   });
   app.post('/api/room-terminals/:id/unbind', { preHandler: manage }, async (req) => {
     await unbindTerminal(deps, id(req), ctxOf(req));
