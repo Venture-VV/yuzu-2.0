@@ -33,7 +33,7 @@ export const drinkTones: Record<DrinkDetails['tone'], string> = { coconut: '椰�
 // ── 饮品资料批量导入（店主 2026-12-14，docs/PRINT_DESIGN.md 第 2 节） ──
 // 模板按「价目与套餐」导进来的在售水吧饮品一款一行预填好现在的资料；导回来按 SKU 编码（没写就按菜单名称）对上那一款。
 // 表里没有的列不改那一项；有这一列、格子空着就是清空。
-// 导入即发布（店主 2026-12-14「批量导入确认之后即就是发布了，不用再一个个发」）：还没公开的按本店的顾客端域名发布、生成扫码链接；
+// 导入即发布（店主 2026-12-14「批量导入确认之后即就是发布版式了，不用再一个个发版」）：还没公开的按本店的顾客端域名发布、生成扫码链接；
 // 已公开的只换资料，链接照旧（已印出的码照常能扫）。
 
 export type DrinkImportField = 'sku' | 'menu' | 'name' | 'tone' | 'intro' | 'ingredients' | 'portion' | DrinkMeasure | 'allergens' | 'report';
