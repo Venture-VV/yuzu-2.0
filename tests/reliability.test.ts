@@ -188,6 +188,8 @@ describe('清单里的触发条件（该命中的命中，不该命中的不命�
     ['R40', 'tests/tech-mobile.test.ts', '    const startsAt = new Date(Date.now() + 2 * 3600_000).toISOString();', true],
     ['R40', 'e2e/target-devices.spec.ts', '      startsAt: new Date(Date.now() + 3_600_000).toISOString(),', true],
     ['R40', 'tests/tech-mobile.test.ts', '    const startsAt = new Date(businessDayStart(tomorrow, ctx.config.timezone, 0).getTime() + 14 * 3600_000).toISOString();', false],
+    ['R40', 'e2e-canteen/terminal.spec.ts', "      m.meal === 'lunch' ? { ...m, enabled: true, start: '00:00', end: '23:59' } : { ...m, enabled: false },", true],
+    ['R40', 'tests/pinyin-initials.test.ts', "    expect(parseClock('23:59')).toBe(1439);", false],
     // 还没定的经营规则：不认「结果待确认」
     ['R32', 'src/shared/tunables.ts', '  // 待店主确认：超时费按 30 分钟一档', true],
     ['R32', 'src/client/lib/api.ts', '  /** 本机的待确认记录可以删，表单留着 */', false],
