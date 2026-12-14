@@ -42,6 +42,29 @@ export function checkoutLineView(l: Pick<CheckoutPrintLine, 'amount' | 'lineDisc
   };
 }
 
+/**
+ * 预结单上的一行已挂明细（店主 2026-12-14「按你推荐」：与结账单同一个标法）：按结账核对接口给的这一行折掉多少（discount）与哪条规则，
+ * 照结账单那一行写。团队套餐抵掉的（dealCovered）不在 discount 里，由预结单照旧写「套餐内」
+ */
+export function prebillLineView(l: { amount: number; discount: number; discountRule?: import('./dining-meals').AutoDiscountRule | null }): ReturnType<typeof checkoutLineView> {
+  return checkoutLineView({ amount: l.amount, lineDiscount: l.discount > 0 ? { finalAmount: l.amount - l.discount, rule: l.discountRule ?? null } : null });
+}
+
+/**
+ * 预结单上的门票那一行：按摩礼遇（结账时记成这一行的 massage_gift 折扣，AY14）或门票打折 / 赠送 / 改价（8.3.32，失效的改价按不打折）
+ * 照结账单那一行写；note 是按摩礼遇那一句，没有为 null
+ */
+export function prebillTicketView(t: {
+  amount: number;
+  discount?: import('./ticket-discount').TicketDiscountView | null;
+  gift?: { amount: number; note: string } | null;
+}): ReturnType<typeof checkoutLineView> & { note: string | null } {
+  if (t.gift && t.gift.amount > 0) return { ...checkoutLineView({ amount: t.amount, lineDiscount: { finalAmount: t.amount - t.gift.amount, rule: 'massage_gift' } }), note: t.gift.note };
+  const d = t.discount;
+  if (d && !d.stale && d.discount > 0) return { ...checkoutLineView({ amount: t.amount, lineDiscount: { finalAmount: t.amount - d.discount, rule: null } }), note: null };
+  return { ...checkoutLineView({ amount: t.amount, lineDiscount: null }), note: null };
+}
+
 export interface WalletBalance {
   principal: number;
   bonus: number;

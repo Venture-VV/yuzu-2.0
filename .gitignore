@@ -26,3 +26,4 @@ e2e-results/
 e2e-lanes/
 # 类型检查与排版的增量缓存（8.3.6，docs/TESTING.md 第 7 节；CI 用 actions/cache 带到下一次）
 .cache/
+probe-results/
