@@ -11,7 +11,7 @@ git fetch origin --tags --prune
 git log -1 origin/main
 ```
 
-前两条离线。状态中的 `upstream` 是本地缓存的 `origin/main`，`dependencies` 只比较安装记录和锁文件的版本及 Vitest 入口，不能证明某个本机扩展可用。联网后再查开放 PR、标签、归属和正在改的文件。分工与冲突处理见 [COLLAB](COLLAB.md)。工作树按任务独立，保持同步用的主库干净。
+前两条离线。状态中的 `upstream` 是本地缓存的 `origin/main`，`dependencies` 只比较安装记录和锁文件的版本及 Vitest 入口，不能证明某个本机扩展可用。版本标签在本提交的任一祖先上都可识别。尚未发版时，状态列出第一父线最近标签作为参考，打包会拒绝版本不符的标签。联网后再查开放 PR、标签、归属和正在改的文件。分工与冲突处理见 [COLLAB](COLLAB.md)。工作树按任务独立，保持同步用的主库干净。
 
 ## 2. 云端给出版本，本机重算
 

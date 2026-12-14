@@ -64,6 +64,18 @@ it('两份独立检出重算交接，离线包只有主线和正式标签，不�
     writeFileSync(transfer, JSON.stringify({ ...receipt, files: [] }));
     expect(() => cli(copy, 'check', base, transfer)).toThrow();
     expect(() => cli(copy, 'pack', join(root, 'untrusted'))).toThrow();
+
+    // 云端分支合入新版 main 时，正式标签在第二父线上。未发布版本不能借用旧标签打包。
+    writeFileSync(join(local, 'package.json'), '{"version":"1.0.1","engines":{"node":">=22"}}\n');
+    git('commit', '-qam', 'release');
+    const release = git('rev-parse', 'HEAD');
+    git('update-ref', 'refs/remotes/origin/main', release);
+    expect(() => cli(local, 'pack', join(root, 'missing-tag'))).toThrow();
+    git('tag', '-a', 'v1.0.1', '-m', 'release');
+    git('checkout', '-q', 'unpublished');
+    git('commit', '--allow-empty', '-qm', 'work');
+    git('merge', '-q', '--no-edit', 'main');
+    expect(JSON.parse(cli(local, 'status', '--json'))).toMatchObject({ version: '1.0.1', tag: 'v1.0.1', taggedCommit: release });
   } finally {
     rmSync(root, { force: true, recursive: true });
   }

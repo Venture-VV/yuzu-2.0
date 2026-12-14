@@ -39,8 +39,11 @@ export function revision(ref) {
 export function status() {
   const commit = revision('HEAD');
   const upstream = maybe('rev-parse', '--verify', 'refs/remotes/origin/main^{commit}');
-  const tag = maybe('describe', '--tags', '--first-parent', '--abbrev=0', '--match', 'v[0-9]*', commit);
   const pkg = JSON.parse(git('show', commit + ':package.json'));
+  // 开发分支合入 main 后，新标签常在第二父线上。未发布时仍展示最近祖先供定位，但不允许冒用它打包。
+  const expected = 'v' + pkg.version;
+  const tagged = maybe('rev-parse', '--verify', 'refs/tags/' + expected + '^{commit}');
+  const tag = tagged && maybe('merge-base', '--is-ancestor', tagged, commit) !== null ? expected : maybe('describe', '--tags', '--first-parent', '--abbrev=0', '--match', 'v[0-9]*', commit);
   const dirty = Boolean(git('status', '--porcelain', '--untracked-files=normal'));
   return {
     repository: REPO,
@@ -86,8 +89,8 @@ export function compareHandoff(expected, received) {
 
 export async function portable(destination) {
   const s = status();
-  if (!s.officialOrigin || s.dirty || s.branch !== 'main' || s.commit !== s.upstream || !s.tag || !/^v\d+\.\d+\.\d+$/.test(s.tag))
-    throw new Error('只从官方仓库中干净、与 origin/main 一致且有正式标签的 main 导出。先核对远端。');
+  if (!s.officialOrigin || s.dirty || s.branch !== 'main' || s.commit !== s.upstream || s.tag !== 'v' + s.version || !/^v\d+\.\d+\.\d+$/.test(s.tag))
+    throw new Error('只从官方仓库中干净、与 origin/main 一致且包版本有正式标签的 main 导出。先核对远端。');
   if (git('rev-parse', '--is-shallow-repository') !== 'false') throw new Error('浅克隆不含完整历史，请先补全。');
   const tagRef = 'refs/tags/' + s.tag;
   const tagObject = git('rev-parse', '--verify', tagRef);
