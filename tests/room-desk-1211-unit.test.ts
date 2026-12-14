@@ -14,6 +14,7 @@ import {
   planInspectAssign,
   MAX_RECORD_DAYS,
   recentRecordRange,
+  recordRangeProblem,
   recordMatches,
   reminderPhase,
   roomFeeText,
@@ -221,6 +222,19 @@ describe('只看一间房的「今天 / 近 7 天 / 近 31 天」（店主 2026-
     // 一次最多查的天数含两头：近 31 天正好是 31 个自然日
     const far = recentRecordRange('2026-12-13', '2026-12-13', MAX_RECORD_DAYS);
     expect((Date.parse(far.to) - Date.parse(far.from)) / 86_400_000 + 1).toBe(MAX_RECORD_DAYS);
+  });
+});
+
+describe('全店查询的起止日期：选超了才提示（店主 2026-12-14）', () => {
+  it('含两头最多 31 天：正好 31 天不提示，32 天提示；开始晚于结束提示；没填的不提示', () => {
+    expect(recordRangeProblem('2026-12-14', '2026-12-14')).toBeNull();
+    expect(recordRangeProblem('2026-11-14', '2026-12-14')).toBeNull();
+    expect(recordRangeProblem('2026-11-13', '2026-12-14')).toBe(`最多 ${MAX_RECORD_DAYS} 天`);
+    expect(recordRangeProblem('2026-12-15', '2026-12-14')).toBe('不能早于开始');
+    expect(recordRangeProblem('', '2026-12-14')).toBeNull();
+    // 跨年照算
+    expect(recordRangeProblem('2026-12-20', '2027-01-19')).toBeNull();
+    expect(recordRangeProblem('2026-12-20', '2027-01-20')).toBe(`最多 ${MAX_RECORD_DAYS} 天`);
   });
 });
 
