@@ -41,7 +41,7 @@ import { ColorField, NumberInput, PanelTitle, Row } from './panels';
 import { round1, type Box } from './model';
 import { ratioSize } from './snapping';
 import { pagesWithLayout } from './templateModel';
-import { CATS_MIN_W, editHeaderGap, headerGaps } from './headerGaps';
+import { CATS_MIN_W, editHeaderGap, headerGaps, roundSpot } from './headerGaps';
 import { HeaderQuick, ownOverride, PartPanel, ScopeBar, SlotExtras } from './elementPanel';
 import { AlignHint, AlignPanel } from './alignPanel';
 import type { TplEditor } from './tplEditor';
@@ -315,11 +315,11 @@ function HeaderGapsPanel({ boxes, big, onChange }: { boxes: ReadonlyMap<string, 
         const def = EMENU_HEADER_TEMPLATE.slots.find((x) => x.key === mv.key);
         if (!def) continue;
         const p = slotSpot(resolveSlot(def, next.templates?.[EMENU_HEADER_LAYOUT]?.[mv.key]), mode);
-        next = setSlotSpot(next, EMENU_HEADER_LAYOUT, mv.key, mode, { x: round1(p.x + mv.dx) });
+        next = setSlotSpot(next, EMENU_HEADER_LAYOUT, mv.key, mode, { x: roundSpot(p.x + mv.dx) });
       }
       // 分类那一块按画布上量到的范围收放（后台关了中英切换时没改过的分类排得宽一些，以看到的为准）
       const c = boxes.get('cats');
-      if (edit.cats && c) next = setSlotSpot(next, EMENU_HEADER_LAYOUT, 'cats', mode, { x: round1(c.x + edit.cats.dx), w: round1(c.w + edit.cats.dw) });
+      if (edit.cats && c) next = setSlotSpot(next, EMENU_HEADER_LAYOUT, 'cats', mode, { x: roundSpot(c.x + edit.cats.dx), w: roundSpot(c.w + edit.cats.dw) });
       return next;
     });
   };
