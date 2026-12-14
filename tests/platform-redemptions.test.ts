@@ -4,7 +4,9 @@
 //   · 平台打款与对账：店主、店总；补登记的应结 + 结账团购券 与 到账比对；日结单列、不算营业额；自检。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { businessDayStart } from '../src/shared/business-date';
+import { shiftDate } from '../src/shared/labels';
 import type { PlatformReconcile } from '../src/shared/platform';
 import { createStaff } from '../src/server/modules/staff';
 import { api, login, PASSWORD, setup, type TestContext } from './helpers';
@@ -14,7 +16,7 @@ let duty: string;
 let today: string;
 
 // 核销时刻固定一个（同一编号原样重提时请求要一模一样）
-const at = new Date(Date.now() - 60_000).toISOString();
+let at: string;
 const redeem = (body: Record<string, unknown>, cookie = ctx.clerk, clientKey = randomUUID()) =>
   api(ctx.app, cookie, 'POST', '/api/platform/redemptions', { clientKey, platform: 'meituan', dealName: '双人洗浴', faceValue: 19800, redeemedAt: at, ...body });
 
@@ -22,10 +24,16 @@ beforeAll(async () => {
   ctx = await setup();
   await createStaff(ctx.sql, { username: 'duty', displayName: '值班经理', role: 'duty_manager', password: PASSWORD, mustChangePassword: false });
   duty = await login(ctx.app, 'duty');
+  // 同日核销与日结共用一个时刻，避免倒退一分钟或执行途中跨过交班点。
+  vi.useFakeTimers({ toFake: ['Date'] });
+  at = new Date().toISOString();
   today = (await api(ctx.app, ctx.owner, 'GET', '/api/auth/me')).body.today;
   expect((await api(ctx.app, ctx.owner, 'POST', '/api/frontdesk/tags/batch', { prefix: 'P', from: 1, to: 10, width: 3, zone: 'male' })).status).toBe(200);
 });
-afterAll(async () => ctx?.close());
+afterAll(async () => {
+  vi.useRealTimers();
+  await ctx?.close();
+});
 
 describe('补登记', () => {
   it('登记一笔；同一编号重提返回原来那笔；同一张券不能再登；时间、应结不对拒绝', async () => {
@@ -105,4 +113,12 @@ describe('打款与对账', () => {
     const after = (await api(ctx.app, ctx.owner, 'GET', `/api/platform/reconcile?from=${today}&to=${today}`)).body as PlatformReconcile;
     expect(after.rows.find((r) => r.platform === 'meituan')!.settlements.count).toBe(0);
   });
+});
+
+it('交班后补登，按实际核销时刻分日。切换前一秒记上日，整点记当日', async () => {
+  const start = businessDayStart(today, ctx.config.timezone, 6);
+  const previous = await redeem({ code: 'MT06000001', redeemedAt: new Date(start.getTime() - 1000).toISOString() });
+  const current = await redeem({ code: 'MT06000002', redeemedAt: start.toISOString() });
+  expect(previous.body.redemption.businessDate).toBe(shiftDate(today, -1));
+  expect(current.body.redemption.businessDate).toBe(today);
 });

@@ -39,11 +39,11 @@ import { businessDate } from './frontdesk/common';
 import { settledTechnicianLines, withCommission } from './commission';
 import { loadClockroomRules, lockQueue, queueSnapshot, signOutOnDeactivate } from './clockroom';
 import { saveRuleSetting } from '../lib/rule-settings';
-import { settingRow } from '../lib/store-settings';
+import { settingRow, type SettingSource } from '../lib/store-settings';
 import { currentStoreId, storeIn } from '../lib/store-context';
 import { maskPhone } from '@shared/mask';
 
-export async function loadTechnicianRules(db: Db): Promise<TechnicianRules> {
+export async function loadTechnicianRules(db: SettingSource): Promise<TechnicianRules> {
   const row = await settingRow<Partial<TechnicianRules>>(db, 'technician_rules');
   return { ...DEFAULT_TECHNICIAN_RULES, ...row?.value };
 }

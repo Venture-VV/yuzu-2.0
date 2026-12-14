@@ -182,6 +182,8 @@ describe('清单里的触发条件（该命中的命中，不该命中的不命�
     ['R40', 'tests/cashier-cx73-74.test.ts', "    const r = await api(ctx.app, ctx.owner, 'GET', `/api/reports/manual-epay/export?date=${today}`);", true],
     ['R40', 'tests/shift-report.test.ts', '    const r = await report({ date: today });', true],
     ['R40', 'e2e/room-center.spec.ts', "  await page.goto('/api/business-day');", true],
+    ['R40', 'tests/platform-redemptions.test.ts', '  expect(r).toMatchObject({ businessDate: today });', true],
+    ['R40', 'tests/mp-recharge-quota.test.ts', '  const today = await mpToday(ctx.sql, ctx.config.timezone);', true],
     ['R40', 'tests/room-desk.test.ts', '  expect(row.day).toBe(today);', false],
     ['R40', 'src/server/auth/routes.ts', "  app.get('/api/business-day', { preHandler: sessionOnly }, async () => {", false],
     // 预约定在「现在 + 几小时」：夜里跑落到营业时段外；定在明天固定时刻的不算

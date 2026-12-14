@@ -41,6 +41,7 @@ it('两份独立检出重算交接，离线包只有主线和正式标签，不�
     const head = git('rev-parse', 'HEAD');
     git('update-ref', 'refs/remotes/origin/main', head);
     writeFileSync(join(local, 'local-only'), 'untracked');
+    expect(cli(local, 'status')).toContain('独立工作树');
     const transfer = join(root, 'handoff.json');
     writeFileSync(transfer, cli(local, 'handoff', base));
     const receipt = JSON.parse(readFileSync(transfer, 'utf8'));

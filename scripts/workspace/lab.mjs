@@ -9,27 +9,39 @@ import { ROOT } from './source.mjs';
 import { clients } from './pg-client.mjs';
 
 export function labArgs(args) {
-  const files = args.filter((arg) => !arg.startsWith('--workers='));
+  const files = args.filter((arg) => !arg.startsWith('--'));
   const option = args.find((arg) => arg.startsWith('--workers='));
+  const timezone = args.find((arg) => arg.startsWith('--timezone='))?.slice('--timezone='.length);
+  if (args.length !== files.length + Number(Boolean(option)) + Number(timezone !== undefined)) throw new Error('参数未知或重复');
+  if (timezone !== undefined) {
+    if (!/^(?:UTC|[A-Za-z_]+(?:[/][A-Za-z0-9_+-]+){1,2})$/.test(timezone)) throw new Error('请提供有效的门店时区名');
+    new Intl.DateTimeFormat('en', { timeZone: timezone });
+  }
   if (!files.length || !files.every((f) => /^tests\/(?:[\w-]+\/)*[\w.-]+\.test\.ts$/.test(f) && existsSync(join(ROOT, f)) && lstatSync(join(ROOT, f)).isFile()) || new Set(files).size !== files.length)
     throw new Error('请逐个指定 tests/ 下实际存在的 .test.ts，文件名不能重复');
-  if (option && (files.length !== args.length - 1 || !/^--workers=[1-4]$/.test(option))) throw new Error('只接受一个 --workers=1 到 --workers=4');
-  return { files, workers: Math.min(files.length, option ? Number(option.at(-1)) : Math.min(4, availableParallelism())) };
+  if (option && !/^--workers=[1-4]$/.test(option)) throw new Error('只接受一个 --workers=1 到 --workers=4');
+  return { files, ...(timezone ? { timezone } : {}), workers: Math.min(files.length, option ? Number(option.at(-1)) : Math.min(4, availableParallelism())) };
 }
 export function localPort(text) {
   const port = Number(/^127\.0\.0\.1:(\d+)$/.exec(text.trim())?.[1]);
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('未获得唯一的本机回环端口');
   return port;
 }
-function docker(args, extra = {}) {
+// 选择一次，后续启动、端口、就绪、备份和清理全部锁定到该套接字。
+export function localEndpoint(env, inspect) {
+  const endpoint = env.DOCKER_CONTEXT ? inspect(env.DOCKER_CONTEXT) : env.DOCKER_HOST || inspect();
+  if (!/^(?:unix:\/\/\/[^\r\n\0]+|npipe:\/\/\/\/\.\/pipe\/[\w.-]+)$/.test(endpoint)) throw new Error('测试只接受本机 Docker 套接字');
+  return endpoint;
+}
+function cli(args, extra = {}) {
   return execFileSync('docker', args, { env: { ...process.env, ...extra }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 45000 }).trim();
 }
 export async function lab(args) {
-  const { files, workers } = labArgs(args);
+  const { files, workers, timezone } = labArgs(args);
   if (!existsSync(join(ROOT, 'node_modules/vitest/vitest.mjs'))) throw new Error('先运行 npm ci');
   if (readdirSync(ROOT).some((f) => /^\.env(?:\.|$)/.test(f) && f !== '.env.example')) throw new Error('请在没有本地 .env 配置的独立工作树里运行');
-  const endpoint = process.env.DOCKER_HOST || docker(['context', 'inspect', '--format', '{{.Endpoints.docker.Host}}']);
-  if (!endpoint.startsWith('unix://') && !endpoint.startsWith('npipe://')) throw new Error('测试只接受本机 Docker 套接字');
+  const endpoint = localEndpoint(process.env, (name) => cli(['context', 'inspect', '--format', '{{.Endpoints.docker.Host}}', ...(name ? ['--', name] : [])]));
+  const docker = (args, extra) => cli(['--host', endpoint, ...args], { DOCKER_CONTEXT: undefined, DOCKER_HOST: undefined, ...extra });
   const key = randomBytes(24).toString('hex');
   const name = 'yuzu_test_' + randomBytes(6).toString('hex');
   const started = performance.now();
@@ -76,11 +88,12 @@ export async function lab(args) {
     }
     const env = Object.fromEntries(['PATH', 'HOME', 'USER', 'TMPDIR', 'TEMP', 'TMP', 'LANG', 'SystemRoot'].filter((k) => process.env[k]).map((k) => [k, process.env[k]]));
     if (process.platform !== 'win32') {
-      commands = clients(cid, port);
+      commands = clients(cid, port, endpoint);
       env.PATH = commands + delimiter + env.PATH;
     }
+    if (timezone) env.APP_TIMEZONE = timezone;
     Object.assign(env, { APP_ENV: 'test', TEST_DATABASE_URL: 'postgres://postgres:' + key + '@127.0.0.1:' + port + '/' + name, TEST_WORKERS: String(workers), TEST_DB_TEMPLATE: '1' });
-    console.log('一次性 PostgreSQL 16 · ' + workers + ' 个独立工作库 · ' + files.length + ' 个指定文件');
+    console.log('一次性 PostgreSQL 16 · ' + workers + ' 个独立工作库 · ' + files.length + ' 个指定文件' + (timezone ? ' · ' + timezone : ''));
     const exit = await new Promise((resolve, reject) => {
       const child = spawn(process.execPath, ['node_modules/vitest/vitest.mjs', 'run', ...files], { cwd: ROOT, env, stdio: 'inherit', signal: ctrl.signal });
       child.once('error', reject);

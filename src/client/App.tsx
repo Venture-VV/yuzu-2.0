@@ -31,7 +31,6 @@ import { LoginPage } from './features/auth/LoginPage';
 import { NetworkPage } from './features/network/NetworkPage';
 import { ChangePasswordPage } from './features/auth/ChangePasswordPage';
 import { ChoosePositionPage } from './features/auth/ChoosePositionPage';
-import { WorkbenchPage } from './features/workbench/WorkbenchPage';
 import { DeskLayout } from './features/frontdesk/desk';
 import { ADMIN_SECTIONS } from '@shared/admin';
 import { adminRoutes, erpBoardAdminRoutes } from './features/admin/AdminPage';
@@ -40,7 +39,8 @@ import { useCan, useOptionalSession } from './lib/session';
 import { useErpAccess } from './features/erp/access';
 import { lazyPage } from './lib/lazyPage';
 
-// 会员工作台随首屏加载；其余页面第一次打开时再下载（v0.7.22：收银台首屏更轻）
+// 通过会话与岗位判断、进入会员工作台时再下载会员与收款界面。网络诊断和前台布局仍随首屏加载。
+const WorkbenchPage = lazyPage(() => import('./features/workbench/WorkbenchPage').then((m) => m.WorkbenchPage));
 // 前端线 8.3.0（docs/FRONTLINE.md）：收银台、发卡台、点单整页换新的三页，先放 /crm/new/*
 const CashierDeskPage = lazyPage(() => import('./features/frontline/CashierDeskPage').then((m) => m.CashierDeskPage));
 const IssueDeskPage = lazyPage(() => import('./features/frontline/IssueDeskPage').then((m) => m.IssueDeskPage));
