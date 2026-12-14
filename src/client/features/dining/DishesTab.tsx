@@ -14,6 +14,7 @@
 // 记在本机、列在菜品表上方，这道菜上同类的操作先不能再做，只能查回、按原内容重新提交或确认作废。
 
 import { useMemo, useState } from 'react';
+import { useNavigate } from 'react-router';
 import {
   ArrowDownToLine,
   ArrowUpDown,
@@ -64,7 +65,6 @@ import { useToast } from '../../components/Toast';
 import { Badge, Button, Card, Input, Notice, Segmented, Select, Skeleton } from '../../components/ui';
 import { StatusChip } from './DishChips';
 import { DishEditor } from './DishEditor';
-import { DishMediaDialog } from './DishMediaDialog';
 import { DishMediaMovedNotice } from './DishMediaMovedNotice';
 import { DishPendingNotice } from './DishPendingNotice';
 import { DishPriceDialog, PriceHistoryDialog } from './DishPriceDialog';
@@ -83,7 +83,10 @@ import { useStableOrder } from './stableOrder';
 const NO_DISHES: DishRow[] = [];
 const STATUS_OPTIONS = (['on', 'off', 'soldout', 'all'] as const).map((value) => ({ value, label: DISH_STATUS_LABELS[value] }));
 
-/** 只看缺的（菜品理顺第 3c 批）：图文都在菜品管理里补，补齐了再排上平板 */
+/** 菜品图文在 Design 里（店主 2026-12-14 MU3）：「图文」跳过去、打开这道菜 */
+const DISH_MEDIA_PAGE = '/admin/emenu/dishes';
+
+/** 只看缺的（菜品理顺第 3c 批）：补齐了再排上平板 */
 const LACK_KEYS = ['image', 'nameEn', 'tablet'] as const;
 type Lack = (typeof LACK_KEYS)[number];
 const LACKS: Record<Lack, { label: string; test: (d: DishRow) => boolean }> = {
@@ -97,6 +100,7 @@ const ROW_BUTTON = 'min-h-11';
 
 export function DishesTab() {
   const can = useCan();
+  const navigate = useNavigate();
   const session = useSession();
   const toast = useToast();
   const refresh = useRefreshDishes();
@@ -120,8 +124,6 @@ export function DishesTab() {
   // 菜品 SKU 表（店主 2026-12-14）：上传、退回上一份
   const [sheetOpen, setSheetOpen] = useState(false);
   const [pricing, setPricing] = useState<DishRow | null>(null);
-  /** 平板图文（菜品理顺第 2 批） */
-  const [media, setMedia] = useState<DishRow | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [busy, setBusy] = useState<number | null>(null);
   /** 8.1.17（BW10）：勾选的几道（批量上下架）、排序弹窗 */
@@ -149,9 +151,9 @@ export function DishesTab() {
   const twinsData = useDishTwins(canCleanup).data;
   const twinsCount = (twinsData?.groups.length ?? 0) + (twinsData?.differentPrice.length ?? 0);
   const canEdit = (d: DishRow) => mine.includes(d.outlet);
-  // 平板图文（LS3）：有这一处菜品权限的全能改；有「维护电子菜单」的（设计师）只改图文
+  // 平板图文（店主 2026-12-14 MU3）：搬到 Design → 电子菜单 → 菜品图文，「图文」跳过去、打开这道菜；要有「维护电子菜单」
   const canMedia = can('emenu.manage');
-  const mediaable = (d: DishRow) => canEdit(d) || canMedia;
+  const mediaable = (_d: DishRow) => canMedia;
   // 上下架以后这一道留在原处、页面不跳（CY6）：这一页开着时按第一次取到的先后排，排序、导入以后重排
   const { rows: everything, rebase } = useStableOrder(board.data?.dishes ?? NO_DISHES, !!board.data);
   // 删除了的不算在表里，也不列（LS6）：要恢复的在最底下「已删除的菜」里
@@ -508,7 +510,7 @@ export function DishesTab() {
           {all.filter((d) => d.active && d.remaining === 0).length}（营业日 {data.businessDate}）。
           {mine.length === 0
             ? canMedia
-              ? '你能改每道菜在平板上的图文（图片、英文、介绍、口味标签），别的只能看。'
+              ? '你能点「图文」去 Design 改每道菜在平板上的图文（图片、英文、介绍、口味标签），别的只能看。'
               : '你没有哪个出品口的维护权限，只能看。'
             : `你能维护${mine.map((o) => DINING_OUTLET_LABELS[o]).join('、')}的菜${lockedOutlets.length ? `；${lockedOutlets.map((o) => DINING_OUTLET_LABELS[o]).join('、')}的看得到、改不了` : ''}。`}
           {canPrice ? '' : ' 没有「定价与改价」的权限：不能新增、不能改价。'}
@@ -572,7 +574,7 @@ export function DishesTab() {
                 onSelect={(on) => toggleSelect(d.id, on)}
                 waiting={!!stateBlockerOf(pending, d.id)}
                 onEdit={() => setEditing(d)}
-                onMedia={() => setMedia(d)}
+                onMedia={() => void navigate(`${DISH_MEDIA_PAGE}?dish=${d.id}`)}
                 onPrice={() => setPricing(d)}
                 onToggle={() => void toggle(d)}
               />
@@ -624,17 +626,6 @@ export function DishesTab() {
             title: `「${dish.name}」已改价${dish.priceEntry ? '，价目表同时改了' : ''}`,
             body: note ?? `现在是 ${pricesText(dish.prices)}；以前的订单照下单时的价。`,
           });
-        }}
-      />
-      <DishMediaDialog
-        dish={media}
-        mediaOnly={!!media && !canEdit(media)}
-        onClose={() => setMedia(null)}
-        onRejected={refresh}
-        onSaved={(dish) => {
-          setMedia(null);
-          refresh();
-          toast({ tone: 'success', title: `「${dish.name}」的平板图文已保存`, body: '平板上 15 秒内跟上。' });
         }}
       />
       <PriceHistoryDialog open={historyOpen} onClose={() => setHistoryOpen(false)} />
@@ -935,7 +926,7 @@ function DishActions({
         variant="ghost"
         icon={<Images className="size-4" />}
         disabled={!mediaable}
-        title={mediaable ? '平板上的图片、英文、介绍' : why}
+        title={mediaable ? '去 Design → 电子菜单 → 菜品图文 改平板上的图片、英文、介绍' : '图文在 Design → 电子菜单 → 菜品图文里改，要有「维护电子菜单」的权限'}
         aria-label={`图文 ${d.name}`}
         onClick={onMedia}
         data-testid={`dish-media-${d.name}`}

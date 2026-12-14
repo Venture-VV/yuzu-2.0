@@ -47,6 +47,7 @@ import {
   MAX_DISH_ADDONS,
   MAX_DISH_CATEGORY,
   MAX_DISH_METHOD_GROUP_LENGTH,
+  DISH_MEDIA_LIMITS,
   MAX_DISH_METHOD_GROUPS,
   MAX_DISH_METHOD_LENGTH,
   MAX_DISH_METHOD_PRICE,
@@ -101,7 +102,7 @@ import { loadDiningRules } from './dining';
 import { loadDiningOutlets, SaleWindowsInput, StationWindowsInput, stationWindowsOf, writeDishWindows } from './dining-v8139';
 import { PrintStationsInput, printStationsOf, writePrintStations } from './dish-print-stations';
 import { lockZones } from './dining-zones';
-import { writeSalePeriods, writeWaterGift } from './dish-sale-fields';
+import { writeDishUnit, writeSalePeriods, writeWaterGift } from './dish-sale-fields';
 import { checkZoneIds, loadDishZoneLimits, storeZones, writeDishZoneLimits, zonesText } from './dish-zones';
 import { assertDraftComplete, clearDishDraft, effectiveDraft, groupStationsNow, loadDishDrafts, writeDishDrafts } from './dish-drafts';
 import { dishesXlsx, dishPriceChanges } from './dishes-export';
@@ -490,6 +491,8 @@ const DishFields = z.object({
   roomSet: RoomSetInput,
   /** 参与水吧赠送（店主 2026-12-13 WG5，docs/CASHIER_GIFTS.md）：不带的不改；新建的默认参与 */
   waterGift: z.boolean('参与水吧赠送不正确').optional(),
+  /** 中文单位（店主 2026-12-14 MU33）：不带的不改 */
+  unit: z.string().trim().max(DISH_MEDIA_LIMITS.unit, `单位最多 ${DISH_MEDIA_LIMITS.unit} 个字`).optional(),
 });
 export type DishFieldsData = z.output<typeof DishFields>;
 
@@ -788,6 +791,7 @@ export async function createDishTx(tx: Tx, ctx: OpContext, f: DishFieldsData & {
   await writePrintStations(tx, id, f.printStations, f.stationId, ctx.actor.id, { fresh: true });
   await writeSalePeriods(tx, id, f.salePeriods, { fresh: true });
   await writeWaterGift(tx, id, f.waterGift, { fresh: true });
+  await writeDishUnit(tx, id, f.unit, { fresh: true });
   await writeZoneLimits(tx, id, f.zoneIds, ctx.actor.id, { fresh: true });
   await writeRoomSet(tx, id, null, f.roomSet, ctx.actor.id);
   await recordPriceChanges(tx, { itemId: id, itemName: f.name, before: [], after: f.prices, reason: opts.reason, source: opts.source, staffId: ctx.actor.id });
@@ -866,6 +870,7 @@ export async function updateDishTx(
   changes.push(...(await writePrintStations(tx, id, f.printStations, f.stationId, ctx.actor.id)));
   changes.push(...(await writeSalePeriods(tx, id, f.salePeriods)));
   changes.push(...(await writeWaterGift(tx, id, f.waterGift)));
+  changes.push(...(await writeDishUnit(tx, id, f.unit)));
   changes.push(...(await writeZoneLimits(tx, id, f.zoneIds, ctx.actor.id)));
   changes.push(...(await writeRoomSet(tx, id, roomSet, f.roomSet, ctx.actor.id)));
   if (changes.length === 0) return [];
@@ -1340,7 +1345,7 @@ async function abandonDishOp(deps: Deps, key: string, raw: unknown, ctx: OpConte
     throw forbidden(`作废${DISH_OP_LABELS[type]}要有「导入菜品表」的权限`);
   }
   // 作废的接口也放「维护电子菜单」的人进来（只改图文，LS3）：别的类型照旧要任一处的菜品维护权限
-  if (type !== 'media' && !Object.values(DISH_OUTLET_PERMISSIONS).some((p) => can(ctx.actor, p))) throw forbidden(`作废${DISH_OP_LABELS[type]}要有菜品维护权限`);
+  if (type !== 'media' && type !== 'media_bulk' && !Object.values(DISH_OUTLET_PERMISSIONS).some((p) => can(ctx.actor, p))) throw forbidden(`作废${DISH_OP_LABELS[type]}要有菜品维护权限`);
   const row = await deps.sql.begin(async (tx) => {
     await setTxTimeouts(tx);
     await lockOpKey(tx, key);

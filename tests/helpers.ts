@@ -640,6 +640,7 @@ export const ALL_MIGRATIONS: readonly string[] = [
   '894_price_catalog_print_stations.sql',
   '895_dish_sheet.sql',
   '896_dish_sheet_validate.sql',
+  '898_dish_media_bulk_op.sql',
   '900_kitchen_tickets.sql',
   '901_kitchen_tickets_validate.sql',
   '902_kitchen_pass.sql',

@@ -34,16 +34,32 @@ export const useFrontdeskTechnicians = (enabled = true) =>
 export const useTicketTypes = (all = false) =>
   useQuery({ queryKey: fk.ticketTypes(all), queryFn: () => api.get<TicketType[]>(`/api/frontdesk/ticket-types${all ? '?all=1' : ''}`), staleTime: 60_000 });
 
+/** 核对里的来访正好是这几张（不看先后、不看重复） */
+export function previewCovers(p: Pick<CheckoutPreview, 'visits'>, ids: readonly number[]): boolean {
+  const want = new Set(ids);
+  const got = new Set(p.visits.map((x) => x.visitId));
+  return want.size === got.size && [...want].every((id) => got.has(id));
+}
+
+/**
+ * 换了键时拿什么先顶着：只有来访还是这几张（改了补录时间、按摩礼遇开关）才留着上一次的核对；换了手牌、勾选变了就不顶，等新的回来。
+ * #537 P1（2026-12-14 验收）：切到下一张手牌、新核对还没回来时按 F12，收款区按上一单的核对带出了上一单的押金抵扣（应收 ¥1,646 显示待收 ¥1,098）。
+ */
+export const samePreviewPlaceholder =
+  (ids: readonly number[]) =>
+  (prev: CheckoutPreview | undefined): CheckoutPreview | undefined =>
+    prev && previewCovers(prev, ids) ? prev : undefined;
+
 /** 结账前核对：按此刻计算门票；每 30 秒刷新一次，跳档时员工能看到新金额 */
 /** 结账前核对；at 为补录纸质单时的实际离店时间（按这个时间计价，不随时间刷新）；giftOff：收银员点了「不用按摩礼遇」（AY7） */
-export const useCheckoutPreview = (ids: number[], enabled: boolean, at?: string, giftOff = false) =>
-  useQuery({
-    queryKey: fk.checkoutPreview(ids, at, giftOff),
-    queryFn: () => api.get<CheckoutPreview>(`/api/frontdesk/checkout-preview?ids=${ids.join(',')}${at ? `&at=${encodeURIComponent(at)}` : ''}${giftOff ? '&massageGift=off' : ''}`),
-    enabled: enabled && ids.length > 0,
-    placeholderData: keepPreviousData,
-    refetchInterval: at ? false : 30_000,
-  });
+export const checkoutPreviewOptions = (ids: number[], enabled: boolean, at?: string, giftOff = false) => ({
+  queryKey: fk.checkoutPreview(ids, at, giftOff),
+  queryFn: () => api.get<CheckoutPreview>(`/api/frontdesk/checkout-preview?ids=${ids.join(',')}${at ? `&at=${encodeURIComponent(at)}` : ''}${giftOff ? '&massageGift=off' : ''}`),
+  enabled: enabled && ids.length > 0,
+  placeholderData: samePreviewPlaceholder(ids),
+  refetchInterval: at ? (false as const) : 30_000,
+});
+export const useCheckoutPreview = (ids: number[], enabled: boolean, at?: string, giftOff = false) => useQuery(checkoutPreviewOptions(ids, enabled, at, giftOff));
 
 /** CX78、CX82：只勾了团员时，这几张此刻的离场核对（自己付多少、转给主手牌多少、拦着的原因）；没勾或不走离场时不取（定时重取见 cashierDeskTeamLeave 的 useLeaveView） */
 export const useTeamLeavePlan = (ids: readonly number[], enabled: boolean) =>

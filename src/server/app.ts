@@ -243,6 +243,7 @@ import { registerDishSheetRoutes } from './modules/dish-sheet';
 import { registerDishCleanupRoutes } from './modules/dish-cleanup';
 import { registerDishMergeRoutes } from './modules/dish-merge';
 import { registerDishMediaRoutes } from './modules/dish-media';
+import { registerDishMediaSheetRoutes } from './modules/dish-media-sheet';
 import { registerDishCostRoutes } from './modules/dish-cost';
 import { registerRoomCenterRoutes } from './modules/room-center';
 import { registerRoomRecordRoutes } from './modules/room-records';
@@ -713,6 +714,7 @@ export async function buildApp(sql: Sql, config: AppConfig): Promise<FastifyInst
   registerDishCleanupRoutes(app, deps);
   registerDishMergeRoutes(app, deps);
   registerDishMediaRoutes(app, deps);
+  registerDishMediaSheetRoutes(app, deps);
   registerDishRoutes(app, deps);
   registerDishSheetRoutes(app, deps);
   registerDishCostRoutes(app, deps);

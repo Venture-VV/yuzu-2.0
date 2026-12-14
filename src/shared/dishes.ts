@@ -471,6 +471,8 @@ export interface DishBody {
   waterGift?: boolean;
   /** 包房套餐（店主 2026-12-12）：适合几个人；null 为不是（或不再是）包房套餐；不带的不改 */
   roomSet?: RoomSet | null;
+  /** 中文单位（店主 2026-12-14 MU33）：不带的不改 */
+  unit?: string;
 }
 
 export interface DishSaveResult {
@@ -501,6 +503,7 @@ export const DISH_OP_TYPES = [
   'merge',
   'sheet',
   'sheet_rollback',
+  'media_bulk',
 ] as const;
 export type DishOpType = (typeof DISH_OP_TYPES)[number];
 export const DISH_OP_LABELS: Record<DishOpType, string> = {
@@ -520,6 +523,7 @@ export const DISH_OP_LABELS: Record<DishOpType, string> = {
   // 菜品 SKU 表（店主 2026-12-14，迁移 895，dish-sheet.ts）
   sheet: '上传菜品表',
   sheet_rollback: '退回上一份菜品表',
+  media_bulk: '批量上传图文',
 };
 
 /**
