@@ -13,7 +13,7 @@ import type { StoreRules } from '@shared/types';
 import type { Db } from '../db';
 import { writeAudit } from '../lib/audit';
 import { currentStoreId, DEFAULT_STORE_ID } from '../lib/store-context';
-import { storeOverrides, upsertSetting } from '../lib/store-settings';
+import { readSettingRows, upsertSetting } from '../lib/store-settings';
 import { badRequest } from '../lib/errors';
 import type { Deps } from '../lib/context';
 import { parse } from '../lib/validate';
@@ -113,23 +113,22 @@ const DEFAULTS: StoreSettings = {
 
 export const DEFAULT_SETTINGS: Readonly<StoreSettings> = DEFAULTS;
 
-export async function loadSettings(db: Db): Promise<StoreSettings> {
-  const rows = await db<{ key: string; value: unknown }[]>`SELECT key, value FROM settings`;
+const settingKeys = Object.keys(KEY_MAP) as (keyof typeof KEY_MAP)[];
+
+export async function loadSettingsWith(db: Db, extraKeys: string[]) {
+  const rows = await readSettingRows(db, [...settingKeys, ...extraKeys]);
   const settings: Record<string, unknown> = { ...DEFAULTS };
-  for (const row of rows) {
-    const prop = KEY_MAP[row.key as keyof typeof KEY_MAP];
-    if (prop) settings[prop] = prop === 'dictionaries' ? mergeDictionaries(row.value) : prop === 'memberForm' ? normalizeMemberFormRules(row.value) : row.value;
+  for (const key of settingKeys) {
+    const row = rows.row(key);
+    if (!row) continue;
+    const prop = KEY_MAP[key];
+    settings[prop] = prop === 'dictionaries' ? mergeDictionaries(row.value) : prop === 'memberForm' ? normalizeMemberFormRules(row.value) : row.value;
   }
-  // 第二家店（8.0.22，docs/MULTISTORE_V8022.md 第 4 节）：按店的那几项用它单独设的，门店名取门店档案
-  if (currentStoreId() !== DEFAULT_STORE_ID) {
-    for (const [key, value] of await storeOverrides(db)) {
-      const prop = KEY_MAP[key as keyof typeof KEY_MAP];
-      if (prop) settings[prop] = prop === 'memberForm' ? normalizeMemberFormRules(value) : value;
-    }
-    const [store] = await db<{ name: string }[]>`SELECT name FROM stores WHERE id = ${currentStoreId()}`;
-    if (store) settings.storeName = store.name;
-  }
-  return settings as unknown as StoreSettings;
+  return { settings: settings as unknown as StoreSettings, rows };
+}
+
+export async function loadSettings(db: Db): Promise<StoreSettings> {
+  return (await loadSettingsWith(db, [])).settings;
 }
 
 /** 可调的整数项（8.0.7 A1）：范围见 TUNABLE_LIMITS */

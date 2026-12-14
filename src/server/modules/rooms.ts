@@ -62,12 +62,12 @@ import type { RoomQuote } from '@shared/rooms';
 import { bestRoomDiscountRate } from './member-discounts';
 import { benefitState } from './member-trials';
 import { projectedGrade } from './membership';
-import { settingRow } from '../lib/store-settings';
+import { settingRow, type SettingSource } from '../lib/store-settings';
 import { currentStoreId } from '../lib/store-context';
 
 // ───────────────────────── 规则 ─────────────────────────
 
-export async function loadRoomRules(db: Db): Promise<RoomRules> {
+export async function loadRoomRules(db: SettingSource): Promise<RoomRules> {
   const row = await settingRow<Partial<RoomRules>>(db, 'room_rules');
   return { ...DEFAULT_ROOM_RULES, ...row?.value };
 }

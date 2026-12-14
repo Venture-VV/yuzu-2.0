@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
+import { MP_RULES_KEY } from '@shared/mp';
 import { businessDateOf } from '@shared/business-date';
 import { permissionsOf, VERIFIED_POSITION_PERMISSIONS, type Duty, type Role } from '@shared/permissions';
 import { ADMIN_LEVEL_LABELS, positionOf, selfSelectablePositions } from '@shared/positions';
@@ -9,7 +10,7 @@ import { writeAudit } from '../lib/audit';
 import type { Actor, Deps } from '../lib/context';
 import { AppError, badRequest, unauthorized, unprocessable } from '../lib/errors';
 import { parse } from '../lib/validate';
-import { loadSettings } from '../modules/settings';
+import { loadSettings, loadSettingsWith } from '../modules/settings';
 import { loadTechnicianRules } from '../modules/technicians';
 import { loadDiningRules } from '../modules/dining';
 import { loadRoomRules } from '../modules/rooms';
@@ -41,7 +42,7 @@ export async function buildSessionInfo(deps: Deps, actor: Actor): Promise<Sessio
 }
 
 async function sessionInfoInStore({ sql, config }: Deps, actor: Actor): Promise<SessionInfo> {
-  const settings = await loadSettings(sql);
+  const { settings, rows } = await loadSettingsWith(sql, ['technician_rules', 'dining_rules', 'room_rules', 'emenu_rules', 'erp_modules', MP_RULES_KEY]);
   const stores = await allowedStores(sql, actor);
   const storeId = actor.storeId ?? DEFAULT_STORE_ID;
   const [current] = stores.some((s) => s.id === storeId)
@@ -75,12 +76,12 @@ async function sessionInfoInStore({ sql, config }: Deps, actor: Actor): Promise<
     commit: config.commit,
     instance: config.instance,
     hasSyntheticData: synthetic?.exists ?? false,
-    technicians: (await loadTechnicianRules(sql)).enabled,
-    dining: (await loadDiningRules(sql)).enabled,
-    rooms: (await loadRoomRules(sql)).enabled,
-    emenu: await emenuEnabled(sql),
-    erpModules: [...(await enabledErpModules(sql))],
-    miniProgram: (await loadMpRules(sql)).enabled,
+    technicians: (await loadTechnicianRules(rows)).enabled,
+    dining: (await loadDiningRules(rows)).enabled,
+    rooms: (await loadRoomRules(rows)).enabled,
+    emenu: await emenuEnabled(rows),
+    erpModules: [...(await enabledErpModules(rows))],
+    miniProgram: (await loadMpRules(rows)).enabled,
     customDepartments: await sql<{ key: string; name: string }[]>`SELECT key, name FROM org_departments WHERE key ~ '^x[a-z]{9}$' ORDER BY sort, key`,
   };
 }

@@ -10,7 +10,8 @@ const SCOPED = new Set<string>(STORE_SCOPED_SETTING_KEYS);
 export const isStoreScopedKey = (key: string) => SCOPED.has(key);
 
 /** 读一项设置：按店的项，当前门店不是本店、又单独设过的用门店的；不然用全公司的 */
-export async function settingRow<T>(db: Db, key: string): Promise<{ value: T } | undefined> {
+export async function settingRow<T>(db: SettingSource, key: string): Promise<{ value: T } | undefined> {
+  if (db instanceof SettingRows) return db.row<T>(key);
   const storeId = currentStoreId();
   if (storeId !== DEFAULT_STORE_ID && SCOPED.has(key)) {
     const [own] = await db<{ value: T }[]>`SELECT value FROM store_settings WHERE store_id = ${storeId} AND key = ${key}`;
@@ -20,12 +21,37 @@ export async function settingRow<T>(db: Db, key: string): Promise<{ value: T } |
   return row;
 }
 
-/** 当前门店单独设过的那几项（本店是空的） */
-export async function storeOverrides(db: Db): Promise<Map<string, unknown>> {
-  const storeId = currentStoreId();
-  if (storeId === DEFAULT_STORE_ID) return new Map();
-  const rows = await db<{ key: string; value: unknown }[]>`SELECT key, value FROM store_settings WHERE store_id = ${storeId}`;
-  return new Map(rows.filter((r) => SCOPED.has(r.key)).map((r) => [r.key, r.value]));
+/** 只供本次读取。禁止跨店复用或把漏查的键当成「从未设置」。 */
+class SettingRows {
+  constructor(
+    private readonly store: number,
+    private readonly requested: ReadonlySet<string>,
+    private readonly values: ReadonlyMap<string, unknown>,
+  ) {}
+
+  row<T>(key: string): { value: T } | undefined {
+    if (this.store !== currentStoreId() || !this.requested.has(key)) throw new Error('设置读取范围不匹配');
+    return this.values.has(key) ? { value: this.values.get(key) as T } : undefined;
+  }
+}
+export type SettingSource = Db | SettingRows;
+
+/** 一次读取同一时点的公司设置、分店覆盖和分店名。JSON null 是有效覆盖，未设的项才回落。 */
+export async function readSettingRows(db: Db, keys: string[]): Promise<SettingRows> {
+  const store = currentStoreId();
+  type Row = { key: string; value: unknown };
+  const rows =
+    store === DEFAULT_STORE_ID
+      ? await db<Row[]>`SELECT key, value FROM settings WHERE key = ANY(${keys}::text[])`
+      : await db<Row[]>`
+        SELECT DISTINCT ON (key) key, value FROM (
+          SELECT key, value, 0 AS priority FROM settings WHERE key = ANY(${keys}::text[])
+          UNION ALL
+          SELECT key, value, 1 FROM store_settings WHERE store_id = ${store} AND key = ANY(${keys.filter(isStoreScopedKey)}::text[])
+          UNION ALL
+          SELECT 'store_name', to_jsonb(name), 2 FROM stores WHERE id = ${store} AND ${keys.includes('store_name')}::boolean
+        ) combined ORDER BY key, priority DESC`;
+  return new SettingRows(store, new Set(keys), new Map(rows.map((r) => [r.key, r.value])));
 }
 
 /** 写一项设置（调用方已经取了设置锁）：按店的项在第二家店里写进 store_settings；「不限」「全天」存 JSON null */

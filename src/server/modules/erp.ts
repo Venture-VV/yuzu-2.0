@@ -13,14 +13,15 @@ import { guard, guardAny } from '../auth/guard';
 import type { Deps } from '../lib/context';
 import { ctxOf } from '../lib/context';
 import { AppError } from '../lib/errors';
+import { settingRow, type SettingSource } from '../lib/store-settings';
 import { routePath } from '../lib/paths';
 import { parse } from '../lib/validate';
 import { executiveReport, reportClock, reportPeriod } from './reports';
 import { saveRuleSetting } from '../lib/rule-settings';
 
 /** 店主保存的模块开关（不认识的键忽略） */
-export async function loadErpSwitches(db: Db): Promise<ErpModuleSwitches> {
-  const [row] = await db<{ value: Record<string, unknown> }[]>`SELECT value FROM settings WHERE key = 'erp_modules'`;
+export async function loadErpSwitches(db: SettingSource): Promise<ErpModuleSwitches> {
+  const row = await settingRow<Record<string, unknown>>(db, 'erp_modules');
   const out: ErpModuleSwitches = {};
   for (const key of ERP_MODULE_KEYS) {
     const v = row?.value?.[key];
@@ -30,7 +31,7 @@ export async function loadErpSwitches(db: Db): Promise<ErpModuleSwitches> {
 }
 
 /** 实际能用的 ERP 模块（开关与依赖都满足） */
-export async function enabledErpModules(db: Db): Promise<Set<ErpModuleKey>> {
+export async function enabledErpModules(db: SettingSource): Promise<Set<ErpModuleKey>> {
   return effectiveErpModules(await loadErpSwitches(db));
 }
 
