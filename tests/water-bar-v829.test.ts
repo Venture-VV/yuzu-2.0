@@ -4,6 +4,9 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { VisitDetail } from '../src/shared/frontdesk';
+import { buildKitchenTicket } from '../src/server/devices/kitchen-slip';
+import { decodePrintedText } from '../src/server/devices/escpos';
+import { kitchenTicketDoc } from '../src/server/modules/kitchen-print';
 import { api, setup, type TestContext } from './helpers';
 
 let ctx: TestContext;
@@ -70,6 +73,41 @@ describe('水吧赠饮（店主 2026-12-13，取代首杯免费）', () => {
     expect(ls.find((l) => l.name === '柠檬茶')!.discount).toMatchObject({ listAmount: 7600, finalAmount: 3800, rule: 'water_gift' });
     expect(ls.find((l) => l.name === '双皮奶')!.discount).toBeNull();
     expect(ls.find((l) => l.name === '炒饭')!.discount).toBeNull();
+
+    // 水吧出品单（店主 2026-12-14 验收）：赠饮那一行标【赠】、写原价与实收；没赠的不写
+    const [row] = await ctx.sql<{ orderNo: string }[]>`
+      SELECT k.order_no FROM kitchen_items k JOIN bill_lines bl ON bl.id = k.bill_line_id JOIN visits v ON v.bill_id = bl.bill_id
+      WHERE v.id = ${v} ORDER BY k.id LIMIT 1`;
+    const orderNo = row!.orderNo;
+    const doc = await kitchenTicketDoc(
+      ctx.sql,
+      {
+        storeId: 1,
+        orderNo,
+        kind: 'station',
+        route: 'station',
+        stationId,
+        stationName: '水吧',
+        stationIds: null,
+        itemId: null,
+        kitchenItemId: null,
+        area: null,
+        changeKind: null,
+        changeLines: null,
+        changeNote: null,
+      },
+      'first',
+    );
+    expect(doc!.lines.map((l) => [l.name, l.gift ?? null])).toEqual([
+      ['双皮奶', null],
+      ['柠檬茶', { amount: 7600, finalAmount: 3800 }],
+      ['炒饭', null],
+    ]);
+    const slip = decodePrintedText(buildKitchenTicket(doc!, { instanceLabel: '测试库', production: false, timeZone: 'Asia/Shanghai' }));
+    expect(slip).toContain('【赠】柠檬茶');
+    // 小票机的字库里 ¥ 打成全角的 ￥
+    expect(slip).toMatch(/原价 [¥￥]76\.00 · 实收 [¥￥]38\.00/);
+    expect(slip).not.toContain('【赠】双皮奶');
 
     // 1 小时 59 分以后再点：照价
     await giftAgo(v, 119);

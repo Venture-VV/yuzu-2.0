@@ -4,7 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useParams } from 'react-router';
 import { CHECKOUT_METHOD_LABELS, COUPON_PLATFORM_LABELS, PERK_MARKS, perkOperatorsText, perksTotal, perkTitle, ticketTierLabel } from '@shared/checkout';
 import { minutesText } from '@shared/benefits';
-import { receiptPaid, type CheckoutPrint } from '@shared/print';
+import { checkoutLineView, receiptPaid, type CheckoutPrint } from '@shared/print';
 import { useLocalPrint } from './localPrint';
 import { TouchillLogo } from './TouchillLabel';
 import { api, errorMessage } from '../../lib/api';
@@ -16,6 +16,12 @@ import { PrintedAt, PrintFrame, Row, Rule, SignLine, SlipHeader, stamp, yuan } f
 
 /** 资金轨 R1.2 起「优惠 / 免单」记下当场授权的人（原因记在收款备注）；之前的版本没有这一项 */
 const approverOf = (p: CheckoutPrint['payments'][number]) => (p as { approvedByName?: string | null }).approvedByName ?? null;
+
+/** 单项打折那一行前面的【赠】/【折】（与小票同一个写法，checkoutLineView）；团队套餐照旧在名称后写「（套餐内）」 */
+const mark = (l: CheckoutPrint['bills'][number]['lines'][number]) => {
+  const m = checkoutLineView(l).mark;
+  return m ? <span data-testid="print-line-mark">{m}</span> : null;
+};
 
 export function CheckoutPrintPage() {
   const id = Number(useParams().id);
@@ -90,17 +96,19 @@ function CheckoutSlip({ d }: { d: CheckoutPrint }) {
                 {touchill ? (
                   <div className="grid grid-cols-[1fr_3em_6em] py-0.5 font-bold">
                     <span className="break-all">
+                      {mark(l)}
                       {l.name}
                       {l.lineDiscount?.rule === 'group_package' ? (l.lineDiscount.finalAmount === 0 ? '（套餐内）' : '（部分套餐内）') : ''}
                       {l.perks.length > 0 && <span data-testid="print-line-perk">[{l.perks.map((kind) => PERK_MARKS[kind]).join('')}]</span>}
                     </span>
                     <span className="text-center">{l.quantity}</span>
-                    <span className="text-right break-all">{yuan(l.lineDiscount?.finalAmount ?? l.amount)}</span>
+                    <span className="text-right break-all">{yuan(checkoutLineView(l).amount)}</span>
                   </div>
                 ) : (
                   <Row
                     left={
                       <>
+                        {mark(l)}
                         {l.name}
                         {l.lineDiscount?.rule === 'group_package' && (l.lineDiscount.finalAmount === 0 ? '（套餐内）' : '（部分套餐内）')}
                         {l.perks.length > 0 && (
@@ -110,12 +118,13 @@ function CheckoutSlip({ d }: { d: CheckoutPrint }) {
                         )}
                       </>
                     }
-                    right={yuan(l.amount)}
+                    right={yuan(checkoutLineView(l).amount)}
                   />
                 )}
-                {touchill && l.lineDiscount && (
-                  <p>
-                    原价 {yuan(l.amount)} · 实收 {yuan(l.lineDiscount.finalAmount)}
+                {/* 原价、实收：品牌版与通用版都写（店主 2026-12-14 验收：通用版缺赠饮行的实收），与小票一样 */}
+                {checkoutLineView(l).detail && (
+                  <p className={touchill ? undefined : 'pl-3 text-[11px]'} data-testid="print-line-final">
+                    {checkoutLineView(l).detail}
                   </p>
                 )}
                 {l.lineDiscount?.note && (

@@ -560,6 +560,13 @@ export const PERK_KIND_LABELS: Record<PerkKind, string> = { gift: '签赠', coup
 /** 小票、账单明细行上的短标记：这一行被哪一类权益抵到了（整单的优惠 / 免单不标在行上） */
 export const PERK_MARKS: Record<PerkKind, string> = { gift: '赠', coupon: '券', member_discount: '折', discount: '惠' };
 
+/**
+ * 单项打折那一行前面的标记（8.2.1；含餐、自助、首杯赠、水吧赠饮 8.2.8 / 8.2.19 / WG3）：折到 0、首杯或赠饮标【赠】，别的标【折】；
+ * 团队套餐（TD7）不当赠送，由调用方另写。小票（ESC/POS）与浏览器结账单共用，两处写法一样（店主 2026-12-14 验收：浏览器结账单漏标【赠】）
+ */
+export const lineDiscountMark = (ld: { rule?: string | null; finalAmount: number }): '【赠】' | '【折】' =>
+  ld.finalAmount === 0 || ld.rule === 'first_cup' || ld.rule === 'water_gift' ? '【赠】' : '【折】';
+
 export interface CheckoutPerk {
   /** 对应的那一笔收款明细（券抵扣、会员折扣、优惠 / 免单） */
   paymentId: number;

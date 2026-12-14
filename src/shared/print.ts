@@ -1,4 +1,5 @@
-import { isCashLike, type CheckoutDetail, type CheckoutPayment } from './checkout';
+import { isCashLike, lineDiscountMark, type CheckoutDetail, type CheckoutPayment } from './checkout';
+import { formatYuan } from './money';
 
 // 打印用的数据：80mm 结账单。交班表直接用班次记录（ShiftRecord）。
 
@@ -24,6 +25,21 @@ export interface CheckoutPrintLine {
    * note：按摩礼遇那一句（「按摩礼遇 −¥499（按摩 ¥1,640，满 ¥1,600）」，AY14），别的规则不带
    */
   lineDiscount?: { finalAmount: number; rule: import('./dining-meals').AutoDiscountRule | null; note?: string } | null;
+}
+
+/**
+ * 结账单上一行明细怎么写（小票 ESC/POS 与浏览器结账单的品牌版、通用版共用；店主 2026-12-14 验收：浏览器结账单漏标【赠】、通用版缺赠饮行的实收）：
+ * mark 是名称前的【赠】/【折】（团队套餐不标，由调用方写「套餐内」），amount 是右边那一栏（打了折的写实收），
+ * detail 是下面那一句「原价 ¥56.00 · 实收 ¥28.00」；没打折的 mark、detail 为 null、amount 是原价
+ */
+export function checkoutLineView(l: Pick<CheckoutPrintLine, 'amount' | 'lineDiscount'>): { mark: '【赠】' | '【折】' | null; amount: number; detail: string | null } {
+  const ld = l.lineDiscount;
+  if (!ld) return { mark: null, amount: l.amount, detail: null };
+  return {
+    mark: ld.rule === 'group_package' ? null : lineDiscountMark(ld),
+    amount: ld.finalAmount,
+    detail: `原价 ${formatYuan(l.amount)} · 实收 ${formatYuan(ld.finalAmount)}`,
+  };
 }
 
 export interface WalletBalance {
