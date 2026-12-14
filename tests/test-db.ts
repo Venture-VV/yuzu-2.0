@@ -3,11 +3,12 @@
 //   · 每个测试文件开始时，从开跑前迁移好的模板库（库名加 _tpl）整库复制出一份新的，不再整个删 public 模式：
 //     一句 DROP SCHEMA 删一个迁移好的模式，要在一个事务里拿下所有表、索引、类型的锁（v0.7.30 实测约 6500 把，表越多越多），
 //     数据库的共享锁表（默认 max_locks_per_transaction 64）快被占满，同一时刻别的进程要锁就报 out of shared memory；
-//   · 要清空模式的（升级测试从空库按旧版本迁移；不并行时每个测试文件开始时）分批删表（dropPublicSchema），每批一个事务、锁随事务放掉；
+//   · 要清空模式的（升级测试从空库按旧版本迁移；单库模式下每个测试文件开始时）分批删表（dropPublicSchema），每批一个事务、锁随事务放掉；
 //     并行时几个进程还排队（在基础库上取同一把咨询锁），同一时刻只有一个在删。
 // 只在名字含 test 的库上做这些（防止 TEST_DATABASE_URL 误指到演示库或正式库）。
 
 import postgres from 'postgres';
+import { useTemplate } from './test-db-mode';
 import { dropSchemaInBatches } from '../src/server/lib/drop-schema';
 
 export const BASE_TEST_DB = process.env.TEST_DATABASE_URL ?? 'postgres://yuzu:yuzu_dev_only@127.0.0.1:5432/yuzu_test';
@@ -27,8 +28,9 @@ export function assertTestDbName(url: string) {
   if (!/test/i.test(name)) throw new Error(`TEST_DATABASE_URL 的库名「${name}」不像测试库（应含 test），为防误清别的库，已停止`);
 }
 
-/** 是否按进程分库并行 */
-export const parallelDbs = () => (Number(process.env.TEST_WORKERS) || 1) > 1 && !!Number(process.env.VITEST_POOL_ID);
+/** 并行必分库。串行也能在一次性库里显式启用模板，默认仍支持没有建库权限的账号。 */
+export const useTemplateDb = () => useTemplate(Number(process.env.TEST_WORKERS) || 1, process.env.TEST_DB_TEMPLATE === '1', BASE_TEST_DB);
+const parallelDbs = () => useTemplateDb() && !!Number(process.env.VITEST_POOL_ID);
 
 /** 这个测试进程用的库 */
 export function testDbUrl(): string {
@@ -114,7 +116,7 @@ let snapshotKey: string | null = null;
  * 换成快照的一份整库复制（CREATE DATABASE … TEMPLATE，本机约 0.2 秒），不再一个一个执行几百个迁移。
  * 复制出来的库与重新建的一样（模式、数据、schema_migrations 都在）；之后照旧用 migrate 按生产的方式升级，升级的边界不变。
  * 换库要断开这个库的连接：传进来的 sql 先关掉，返回连着新库的 sql（open 新开），调用方换成它；用旧 sql 建的应用要重建。
- * 不并行（TEST_WORKERS=1：进程的库就是基础库，不能删）时不换库，照旧在 sql 上 build。
+ * 单库模式（进程的库就是基础库，不能删）时不换库，照旧在 sql 上 build。
  */
 export async function restoreOldSchema<S extends { end: (options?: { timeout?: number }) => Promise<void> }>(
   sql: S,
