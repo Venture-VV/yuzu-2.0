@@ -4,7 +4,7 @@
 
 import type { PaperData, PrintLayout } from '@shared/print-design';
 import { renderReceipt } from './print-raster';
-import { receiptPaid } from '@shared/print';
+import { checkoutLineView, receiptPaid } from '@shared/print';
 import { minutesText } from '@shared/benefits';
 import {
   businessBreakdown,
@@ -233,10 +233,10 @@ export function buildCheckoutSlip(d: CheckoutPrint, meta: SlipMeta, capture?: Pa
       // 单项打折（8.2.1）与含餐、自助、首杯赠、水吧赠饮（8.2.8 / 8.2.19 / WG3）：前面标【赠】（折到 0、首杯或赠饮）/【折】，写原价、实收
       const ld = l.lineDiscount;
       if (ld) {
-        // 团队套餐（店主 2026-12-11 TD7）：套餐内的标【套餐内】，不当赠送
-        const mark = ld.rule === 'group_package' ? '【套餐内】' : ld.finalAmount === 0 || ld.rule === 'first_cup' || ld.rule === 'water_gift' ? '【赠】' : '【折】';
-        itemRow(`${mark}${l.name}${perkMarks(l.perks)}`, String(l.quantity), yuan(ld.finalAmount));
-        s.text(`原价 ${yuan(l.amount)} · 实收 ${yuan(ld.finalAmount)}`, 2);
+        // 团队套餐（店主 2026-12-11 TD7）：套餐内的标【套餐内】，不当赠送；别的与浏览器结账单同一个写法（checkoutLineView）
+        const view = checkoutLineView(l);
+        itemRow(`${view.mark ?? '【套餐内】'}${l.name}${perkMarks(l.perks)}`, String(l.quantity), yuan(view.amount));
+        s.text(view.detail!, 2);
         // 按摩礼遇（AY14）：写减了多少、为什么
         if (ld.note) s.text(ld.note, 2);
       } else itemRow(`${l.name}${perkMarks(l.perks)}`, String(l.quantity), yuan(l.amount));

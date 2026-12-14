@@ -100,7 +100,15 @@ export function TeamSelfDue({ visitId, stamp }: { visitId: number; stamp: string
         <span className="shrink-0 text-right">
           {s.prepaid > 0 ? (
             <>
-              <span className="mr-2 text-[13px] font-semibold text-ink-2">自己付的已收</span>
+              <span className="mr-2 text-[13px] font-semibold text-ink-2">
+                自己付的已收
+                {/* CX95：团员结账时抹掉的零头 */}
+                {(s.prepaidRoundOff ?? 0) > 0 && (
+                  <span className="font-normal text-ink-3" data-testid="team-self-roundoff">
+                    （抹零 <Money cents={s.prepaidRoundOff!} />）
+                  </span>
+                )}
+              </span>
               <Money cents={s.prepaid} className="text-[22px] leading-none font-bold text-ink" />
             </>
           ) : (
@@ -116,7 +124,14 @@ export function TeamSelfDue({ visitId, stamp }: { visitId: number; stamp: string
         {s.dealPrice != null && <span>（含团队套餐 1 份）</span>}
       </span>
       <span className="shrink-0 text-right">
-        <span className="mr-2 text-[13px] font-semibold text-ink-2">本人应付</span>
+        <span className="mr-2 text-[13px] font-semibold text-ink-2">
+          本人应付
+          {(s.selfFee ?? 0) > 0 && (
+            <span className="font-normal text-ink-3" data-testid="team-self-fee">
+              （含服务费 <Money cents={s.selfFee!} />）
+            </span>
+          )}
+        </span>
         <Money cents={s.selfAmount} className="text-[22px] leading-none font-bold text-ink" />
       </span>
     </div>

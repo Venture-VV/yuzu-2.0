@@ -41,6 +41,8 @@ export interface ArrangeRow {
   overnight: boolean;
   /** 留夜确认单（店主 2026-12-11，选填）：过夜时拍的，已传成附件、还没挂；出单成功以后挂到这一位的登记单上 */
   photos: ImageRef[];
+  /** 这一位的开单员工号（店主 2026-12-14，选填）：空着的照最下面的开单员，那个也空着记登录账号 */
+  seller: string;
 }
 
 export const blankRow = (id: string): ArrangeRow => ({
@@ -57,6 +59,7 @@ export const blankRow = (id: string): ArrangeRow => ({
   autoRoom: false,
   overnight: false,
   photos: [],
+  seller: '',
 });
 
 /** 核对通过以后的一行：提交给服务端的就是这些 */
@@ -82,6 +85,8 @@ export interface PlannedRow {
   /** 这一位的价钱；候排的是按默认档估的，补排技师时按技师定价挂账 */
   unit: number;
   overnight: boolean;
+  /** 这一位自己填的开单员工号（去掉首尾空格）；空的提交时不带，服务端照这一批最下面的那一个 */
+  sellerNo: string;
 }
 
 export interface ArrangeEnv {
@@ -574,6 +579,7 @@ export function planArrange(rows: readonly ArrangeRow[], env: ArrangeEnv): { pla
       sendTier: price.sendTier,
       unit,
       overnight: d.r.overnight && !isLobbyBusinessType(d.room.businessType),
+      sellerNo: d.r.seller.trim(),
     });
   }
   return problems.length > 0 ? { plan: [], problems } : { plan, problems };

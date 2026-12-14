@@ -383,8 +383,11 @@ export async function kitchenTicketDoc(db: Db, t: DocTicket, reason: KitchenPrin
     if (lines.length === 0) return null;
     return { ...common, change: { kind: t.changeKind ?? 'void', note: t.changeNote ?? '' }, lines };
   }
-  const items = await db<{ id: number; name: string; quantity: number; note: string; urgent: boolean; hold: boolean; takeaway: boolean }[]>`
-    SELECT k.id, bl.name, k.quantity, k.note, k.urgent, k.hold, k.takeaway
+  // 水吧赠饮（WG3）：这一行此刻有效的赠饮折扣，出品单上标【赠】、写原价与实收（店主 2026-12-14 验收）
+  const items = await db<{ id: number; name: string; quantity: number; note: string; urgent: boolean; hold: boolean; takeaway: boolean; amount: number; giftFinal: number | null }[]>`
+    SELECT k.id, bl.name, k.quantity, k.note, k.urgent, k.hold, k.takeaway, bl.amount,
+           (SELECT d.final_amount FROM bill_line_discounts d
+             WHERE d.line_id = bl.id AND d.status = 'active' AND d.rule IN ('water_gift', 'first_cup') ORDER BY d.id DESC LIMIT 1) AS gift_final
     FROM kitchen_items k JOIN bill_lines bl ON bl.id = k.bill_line_id
     WHERE k.order_no = ${t.orderNo} AND k.store_id = ${t.storeId} AND ${scopeOfItems(db, t)} AND k.status <> 'cancelled'
     ORDER BY k.id`;
@@ -407,6 +410,7 @@ export async function kitchenTicketDoc(db: Db, t: DocTicket, reason: KitchenPrin
       hold: i.hold,
       takeaway: i.takeaway,
       parts: parts.filter((p) => Number(p.kitchenItemId) === Number(i.id)).map((p) => ({ name: p.name, quantity: p.quantity })),
+      ...(i.giftFinal === null ? {} : { gift: { amount: Number(i.amount), finalAmount: Number(i.giftFinal) } }),
     })),
     ...splits.map((p) => ({ name: p.name, quantity: p.quantity, note: p.note, urgent: p.urgent, hold: p.hold, takeaway: p.takeaway, parts: [], comboOf: p.comboName })),
   ];

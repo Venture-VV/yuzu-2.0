@@ -224,6 +224,17 @@ export const CHECKOUT_METHOD_LABELS: Record<CheckoutMethod, string> = {
  */
 export const isCashLike = (m: CheckoutMethod): m is PaymentMethod => (PAYMENT_METHODS as readonly string[]).includes(m);
 
+/** 收款里是优惠、不是客人付的（单项打折——含团队套餐抵扣、自动抹零、按摩礼遇——优惠 / 免单、券抵扣、会员折扣） */
+const PERK_METHODS: ReadonlySet<CheckoutMethod> = new Set(['line_discount', 'discount', 'store_coupon', 'member_discount']);
+
+/**
+ * 收银台结清以后写的「实收」（店主 2026-12-14 验收 CX96：原来写结账合计，把套餐抵扣、抹零也算进去了）：这张结账单客人付的——
+ * 现金、扫码、银行卡、会员储值、团购券、次卡、挂账、公司承担，押金、预付在这次抵的也算（钱之前收过）；不算上面那几样优惠
+ */
+export function checkoutReceivedOf(payments: readonly { method: CheckoutMethod; amount: number }[]): number {
+  return payments.reduce((n, p) => (PERK_METHODS.has(p.method) ? n : n + p.amount), 0);
+}
+
 /**
  * 营业口径的分列（店主 2026-10-29 签认：日结分列应收、优惠、净营业额、实收）：
  * 应收 = 结账合计 − 反结账；优惠 = 「优惠 / 免单」收款；券抵扣 = 结账用的券（v0.7.20，「优惠」下单列）；
@@ -559,6 +570,13 @@ export type PerkKind = (typeof PERK_KINDS)[number];
 export const PERK_KIND_LABELS: Record<PerkKind, string> = { gift: '签赠', coupon: '券抵扣', member_discount: '会员折扣', discount: '优惠 / 免单' };
 /** 小票、账单明细行上的短标记：这一行被哪一类权益抵到了（整单的优惠 / 免单不标在行上） */
 export const PERK_MARKS: Record<PerkKind, string> = { gift: '赠', coupon: '券', member_discount: '折', discount: '惠' };
+
+/**
+ * 单项打折那一行前面的标记（8.2.1；含餐、自助、首杯赠、水吧赠饮 8.2.8 / 8.2.19 / WG3）：折到 0、首杯或赠饮标【赠】，别的标【折】；
+ * 团队套餐（TD7）不当赠送，由调用方另写。小票（ESC/POS）与浏览器结账单共用，两处写法一样（店主 2026-12-14 验收：浏览器结账单漏标【赠】）
+ */
+export const lineDiscountMark = (ld: { rule?: string | null; finalAmount: number }): '【赠】' | '【折】' =>
+  ld.finalAmount === 0 || ld.rule === 'first_cup' || ld.rule === 'water_gift' ? '【赠】' : '【折】';
 
 export interface CheckoutPerk {
   /** 对应的那一笔收款明细（券抵扣、会员折扣、优惠 / 免单） */

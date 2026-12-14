@@ -119,7 +119,7 @@ describe('leaveRouteOf 与结账区显示', () => {
   });
   it('CX89 团员结账照普通买单收：应收只算本人这次要付的，不带折扣、券、抹零、服务费', () => {
     const p = plan([split(2, 'B02'), split(3, 'B03', { prepaid: 1000, needPrepay: 5800 })]);
-    expect(leavePayRows(p)).toEqual({ total: 12600, members: null, coupons: null, memberDiscount: null, countCard: null, roundOff: null, serviceFee: null, extra: 0 });
+    expect(leavePayRows(p)).toEqual({ total: 12600, members: null, coupons: null, memberDiscount: null, countCard: null, roundOff: null, serviceFee: null, extra: 0, waived: 0 });
     expect(leavePayRows(null)).toEqual({});
   });
   it('CX89 收的几笔：扫码、现金、POS 机、微信、支付宝照收；会员卡、港元、挂账、多扫的、挪别的牌扫的先不收', () => {

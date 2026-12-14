@@ -72,6 +72,7 @@ import { lineDiscountsOf } from './line-discount-read';
 import { insertAutoDiscount } from './line-discounts';
 import { giftMassageLines, massageGiftOf } from './massage-gift';
 import { prepayQuote } from './prepay';
+import { heldWaivedOf } from './tag-deposit-read';
 import { derivedKey, insertDeposit, settleDepositsAtCheckout } from './tag-deposits';
 import { assertPayByTogether } from './pay-by';
 import { verifyPayPinsForOp, walletPinsOf, withoutPins } from './pay-pin';
@@ -411,6 +412,8 @@ export async function checkout(deps: Deps, raw: CheckoutInputData, ctx: OpContex
     }
     // 门店需求 1205-18 自动抹零：收款只要收 应收 − 单项打折 − 抹零（抹零在会员折扣、券都记好以后记成那一行的自动折扣）
     const dealTickets = new Set([...dealPlan.visits].filter(([, d]) => d.ticketCovered > 0).map(([id]) => id));
+    // CX95：团员结账时已抹掉的零头（记在押着的预付上）算进全团的抹零，主手牌不再替团员补（来访已锁，押金的写入都先锁来访）
+    const waived = await heldWaivedOf(tx, ids);
     const round = await checkoutRoundOffOf(tx, rules.roundOff, {
       visitIds: ids,
       billIds,
@@ -420,6 +423,7 @@ export async function checkout(deps: Deps, raw: CheckoutInputData, ctx: OpContex
       serviceFees,
       due: total - lineDiscountTotal,
       payments: peeled.payments,
+      waived,
     });
     // CX52：多扫的部分从扫码那几笔里扣掉、结账时原路退回（页面带的多扫金额要对得上）
     const scan = absorbOverScan(peeled.payments, total - lineDiscountTotal - round.amount, input.scanRefund);

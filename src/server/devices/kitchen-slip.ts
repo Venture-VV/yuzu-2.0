@@ -7,6 +7,7 @@
 import { renderReceipt } from './print-raster';
 import { pickupLabel } from '@shared/dining-meals';
 import { KITCHEN_CHANGE_LABELS, KITCHEN_REPRINT_TITLES, type KitchenChangeKind, type KitchenPrintReason } from '@shared/kitchen-print';
+import { formatYuan } from '@shared/money';
 import { columnsOf, EscPos, textWidth } from './escpos';
 import { slipStamp, wrapByWidth } from './slips';
 
@@ -21,6 +22,11 @@ export interface KitchenTicketLine {
   parts: { name: string; quantity: number }[];
   /** 套餐里在这个档口单独出的一样：写是哪个套餐的 */
   comboOf?: string;
+  /**
+   * 水吧赠饮（WG3；升级前的首杯赠）：这一行的原价与实收（分）。出品单上菜名前标【赠】、下面写「原价 · 实收」
+   * （店主 2026-12-14 验收：水吧出品单缺【赠】、原价和实收）；没赠的不带
+   */
+  gift?: { amount: number; finalAmount: number };
 }
 
 export interface KitchenTicketDoc {
@@ -139,7 +145,8 @@ export function buildKitchenTicket(d: KitchenTicketDoc, meta: KitchenSlipMeta): 
   for (const l of d.lines) {
     const qty = `×${l.quantity}`;
     if (branded && l !== d.lines[0]) p.rule(cols, '-');
-    const name = `${branded ? '□  ' : ''}${l.urgent ? '【加急】' : ''}${l.comboOf ? `（${l.comboOf}）` : ''}${l.name}`;
+    const name = `${branded ? '□  ' : ''}${l.gift ? '【赠】' : ''}${l.urgent ? '【加急】' : ''}${l.comboOf ? `（${l.comboOf}）` : ''}${l.name}`;
+    const gift = l.gift ? `原价 ${formatYuan(l.gift.amount)} · 实收 ${formatYuan(l.gift.finalAmount)}` : '';
     // 菜名与份数：倍高加粗，份数靠右；放不下时菜名折行、份数单独一行靠右
     p.bold(true).size(1, 2);
     if (textWidth(name) + 1 + textWidth(qty) <= cols) p.pair(name, qty, cols);
@@ -148,9 +155,11 @@ export function buildKitchenTicket(d: KitchenTicketDoc, meta: KitchenSlipMeta): 
       p.line(`${' '.repeat(Math.max(0, cols - textWidth(qty)))}${qty}`);
     }
     p.size(1, 1).bold(false);
+    if (gift) text(gift, branded ? 4 : 2);
     if (l.note) text(l.note, branded ? 4 : 2);
     const marks = [l.hold ? '【等叫：服务员起菜后再做】' : '', l.takeaway ? '【打包】' : ''].filter(Boolean).join(' ');
-    if (branded && meta.layout) fields.items.push(...[name + '\t' + qty, l.note, marks, l.parts.length ? '含：' + l.parts.map((x) => x.name + ' ×' + x.quantity).join('、') : ''].filter(Boolean));
+    if (branded && meta.layout)
+      fields.items.push(...[name + '\t' + qty, gift, l.note, marks, l.parts.length ? '含：' + l.parts.map((x) => x.name + ' ×' + x.quantity).join('、') : ''].filter(Boolean));
     if (marks) {
       p.bold(true);
       text(marks, 2);

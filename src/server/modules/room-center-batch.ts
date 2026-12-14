@@ -10,6 +10,7 @@
 // 每一行的挂账用由它算出来的固定编号（derivedKey），原样重提得到同一个结果。
 // 店主 2026-12-10：轮钟此刻没有空闲、做得了的技师时不拦，那一行先开房候排（awaitTech，与单间登记的候排同一条路 registerAwaiting：
 // 不挂账、不派钟，房间进「待排钟」，钟房补排技师后卡片上写技师）；候排的行稍后上钟、排在最后做（不拿技师队列）。
+// 店主 2026-12-14（docs/CRM_ROOM_FLOW.md 第 51 节）：每一位可以填自己的开单员（行上的 sellerNo）；没填的照最下面那一个，那个也没填记登录账号。
 
 import { z } from 'zod';
 import { PRICE_TIERS } from '@shared/catalog';
@@ -41,13 +42,15 @@ const BatchRow = z.object({
   join: z.boolean().optional(),
   /** 店主 2026-12-12：房间是页面上「自动排房」排的，记进排房记录（与单间登记的 autoRoom 一样）；不带时与以前的请求一样（摘要不变） */
   autoRoom: z.boolean().optional(),
+  /** 店主 2026-12-14：这一位自己的开单员工号，空着照这一批最下面的那一个（batch.sellerNo）；不带时与以前的请求一样（摘要不变） */
+  sellerNo: z.string('开单员的工号不正确').trim().max(MAX_SELLER_NO, `工号最多 ${MAX_SELLER_NO} 位`).optional(),
   note: z.string().trim().max(MAX_ROOM_NOTE, `备注最多 ${MAX_ROOM_NOTE} 字`).default(''),
   expectedTotal: positiveCents('这一行的合计'),
 });
 
 export const BatchRegisterInput = z.object({
   clientKey: z.uuid('缺少有效的操作编号，请刷新页面后重试'),
-  /** 开单员的工号：店主 2026-12-14 起选填，空着记这次登录的系统账号（与单间登记同一条，`sellerOf`） */
+  /** 开单员的工号：店主 2026-12-14 起选填，空着记这次登录的系统账号（与单间登记同一条，`sellerOf`）；某一位填了自己的（行上的 sellerNo）照那一位的 */
   sellerNo: z.string('开单员的工号不正确').trim().max(MAX_SELLER_NO, `工号最多 ${MAX_SELLER_NO} 位`).default(''),
   /** 这一批都「现在开始」或都「稍后上钟」（技师到房核对开着时只能稍后上钟） */
   start: z.enum(['now', 'later'], '请选择开始时间'),
@@ -79,15 +82,17 @@ async function parseRows(batch: z.infer<typeof BatchRegisterInput>): Promise<Row
         if (dup !== undefined) throw badRequest(`手牌 ${tag} 和第 ${dup + 1} 位重复：一位客人一列`, { field: 'tagCode' });
         seen.set(tag, i);
         const key = derivedKey(batch.clientKey, `room-batch:${i}`);
-        const { spaceId, ...rest } = r;
+        const { spaceId, sellerNo: own, ...rest } = r;
+        // 这一位自己填的开单员（空的当没填）进这一行的摘要；没填的行摘要与以前一样
+        const mine = own ? { sellerNo: own } : {};
         const input = parse(RegisterInput, {
           ...rest,
           clientKey: key,
-          sellerNo: batch.sellerNo,
+          sellerNo: own || batch.sellerNo,
           // 候排的补排技师、技师到房以后才开始（与单间登记的候排一样），这一批「现在开始」也不例外
           start: rest.awaitTech ? 'later' : batch.start,
         });
-        return { spaceId, input, key, requestHash: hashRequest({ op: 'room_batch_row', batch: batch.clientKey, row: i, spaceId, ...rest }) };
+        return { spaceId, input, key, requestHash: hashRequest({ op: 'room_batch_row', batch: batch.clientKey, row: i, spaceId, ...rest, ...mine }) };
       }),
     );
   }
@@ -118,6 +123,8 @@ async function lockOpenRegistrations(tx: Tx, tags: string[]) {
     WHERE h.code IN ${tx(tags)} AND h.store_id = ${currentStoreId()} AND v.status = 'open' AND r.status = 'open'
     ORDER BY r.id FOR UPDATE OF r`;
 }
+
+const sellerText = (p: RegisterPlan) => `${p.seller.no} ${p.seller.name}`;
 
 /** 「项目安排」一次出单：整批在一个事务里，任何一行不过都不出；返回出了几单 */
 export async function registerBatch(deps: Deps, raw: unknown, ctx: OpContext): Promise<number> {
@@ -159,12 +166,14 @@ export async function registerBatch(deps: Deps, raw: unknown, ctx: OpContext): P
     await saveKey(tx, key, 'bill_post', requestHash, plans[0]!.visitId, ctx.actor.id);
     const detail = {
       count: plans.length,
-      seller: `${plans[0]!.seller.no} ${plans[0]!.seller.name}`,
+      // 每一位可以有自己的开单员（店主 2026-12-14）：这里写这一批出现过的几位，每一行另写自己的
+      seller: [...new Set(plans.map(sellerText))].join('、'),
       start: batch.start,
       rows: plans.map((p, i) => ({
         row: i + 1,
         room: p.x.label,
         tag: p.input.tagCode,
+        seller: sellerText(p),
         itemId: p.input.itemId,
         ...(p.input.awaitTech ? { awaitTech: true } : { technicianId: p.input.technicianId }),
         callType: p.input.callType,

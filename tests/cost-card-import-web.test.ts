@@ -4,7 +4,7 @@
 // 只有「成本卡：全部」能用（CC37），别人 403；查回、确认作废走 ERP 那一套（cost_card_import）。
 import { createHash, randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { CostCardImportPreview } from '../src/shared/cost-card-import';
+import { COST_TEMPLATE_COLUMNS, COST_TEMPLATE_FILE, type CostCardImportPreview } from '../src/shared/cost-card-import';
 import type { CostCardOptions } from '../src/shared/cost-cards';
 import { buildWorkbook } from '../src/server/lib/xlsx';
 import { costImportReport, costImportSummary, previewCostCardImport, readCostCardBook } from '../src/server/modules/cost-card-import/index';
@@ -88,7 +88,7 @@ describe('成本卡导入 · 后台入口', () => {
     expect(r.status).toBe(200);
     const p = r.body;
     const cli = await previewCostCardImport(ctx.sql, readCostCardBook(book()), 'kitchen', sha(book()));
-    expect(p).toEqual({ fileName: FILE, fileSha256: sha(book()), bytes: book().length, planHash: cli.planHash, ...costImportSummary(cli) });
+    expect(p).toEqual({ fileName: FILE, fileSha256: sha(book()), bytes: book().length, planHash: cli.planHash, format: 'kitchen', ...costImportSummary(cli) });
     expect(costImportReport(cli).join('\n')).toContain('认出 2 张成本卡');
     expect(p).toMatchObject({ dept: 'kitchen', deptName: '出品部', cards: 2, items: { total: 2, created: 1, reused: 1 }, quicks: { created: 2, replaced: 0, same: 0 } });
     expect(p.sheets).toEqual([{ name: '西厨房零点成本卡', cards: 2 }]);
@@ -183,5 +183,60 @@ describe('成本卡导入 · 后台入口', () => {
     expect(r.status).toBe(409);
     expect(r.body).toMatchObject({ error: { code: 'OP_ABANDONED' } });
     expect(await counts()).toEqual(before);
+  });
+});
+
+// 成本卡第四次优化（店主 2026-12-14，docs/COST_CARDS.md 第 13 节）：「下载模板」与导到哪个板块
+describe('成本卡导入 · 标准模板与板块', () => {
+  /** 按模板填的：娱乐部的两道小食 */
+  const tpl = () =>
+    buildWorkbook([
+      {
+        name: '成本卡',
+        widths: COST_TEMPLATE_COLUMNS.map((c) => c.width),
+        rows: [
+          { cells: COST_TEMPLATE_COLUMNS.map((c) => c.header) },
+          { cells: ['示例·番茄炒蛋', '鸡蛋', 30, '个', 26, 3, '个'] },
+          { cells: ['爆米花', '玉米粒', 1, '斤', 6, 100, '克'] },
+          { cells: [null, '黄油', 500, '克', 30, 10, '克'] },
+          { cells: ['果盘', '西瓜', 1, '斤', 3, 300, '克'] },
+        ],
+      },
+    ]);
+
+  it('下载模板：只有「成本卡：全部」能下；是 .xlsx，文件名「成本卡导入模板.xlsx」', async () => {
+    expect((await api(ctx.app, chef, 'GET', '/api/erp/cost-cards/import/template')).status).toBe(403);
+    const r = await ctx.app.inject({ method: 'GET', url: '/api/erp/cost-cards/import/template', headers: { cookie: ctx.owner } });
+    expect(r.statusCode).toBe(200);
+    expect(r.headers['content-type']).toContain('spreadsheetml');
+    expect(r.headers['content-disposition']).toContain(encodeURIComponent(COST_TEMPLATE_FILE));
+    expect(r.rawPayload.subarray(0, 2).toString()).toBe('PK');
+  });
+
+  it('按模板填的表导到娱乐板块：预览写明是标准模板、哪个板块；原料建在娱乐板块，快捷成本卡归娱乐部；预览与导入的板块不一样拒绝', async () => {
+    expect((await preview(tpl(), { board: 'spa' })).status).toBe(400);
+    const dining = (await preview(tpl(), { dept: 'ent' })).body;
+    const p = (await preview(tpl(), { board: 'ent', dept: 'ent' })).body;
+    expect(p).toMatchObject({ format: 'template', board: 'ent', dept: 'ent', deptName: '娱乐部', cards: 2, items: { total: 3, created: 3, reused: 0 } });
+    expect(p.list.map((c) => c.name)).toEqual(['爆米花', '果盘']);
+    // 板块进摘要：同一份表导到餐饮板块的摘要不一样（餐饮已有黄油，沿用）
+    expect(dining.planHash).not.toBe(p.planHash);
+    expect(dining.items).toMatchObject({ reused: 1 });
+    const before = await counts();
+    const wrong = await apply(tpl(), { clientKey: randomUUID(), planHash: p.planHash, dept: 'ent' });
+    expect(wrong.status).toBe(409);
+    expect(await counts()).toEqual(before);
+    const r = await apply(tpl(), { clientKey: randomUUID(), planHash: p.planHash, dept: 'ent', board: 'ent' });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body).toMatchObject({ board: 'ent', dept: 'ent', cards: 2, itemsCreated: 3, quicksCreated: 2 });
+    const quicks = await ctx.sql<{ name: string; board: string; dept: string }[]>`
+      SELECT name, board, dept FROM cost_card_quicks WHERE dept = 'ent' AND removed_at IS NULL ORDER BY name`;
+    expect(quicks).toEqual([
+      { name: '果盘', board: 'ent', dept: 'ent' },
+      { name: '爆米花', board: 'ent', dept: 'ent' },
+    ]);
+    expect((await ctx.sql<{ board: string }[]>`SELECT DISTINCT board FROM cost_items WHERE name IN ('玉米粒', '西瓜')`).map((x) => x.board)).toEqual(['ent']);
+    // 出品部（餐饮板块）看不到娱乐板块的快捷成本卡
+    expect((await options(chef)).quicks.some((q) => q.board === 'ent')).toBe(false);
   });
 });

@@ -10,6 +10,7 @@
 //   - 按部门看卡：卡记建卡人的部门（cost_cards.dept）；只管板块的人只看本部门建的卡与自己建的，「成本卡：全部」与没有岗位的账号不限；
 //   - 修改：原卡作废（原因记「修改」）、同一事务建一张改好的卡接替它（同一营业日、建卡人、部门与建单时刻照原卡，记谁改的）；
 //   - 快捷成本卡（cost_card_quicks）：建单、修改时勾「设为快捷成本卡」，按板块 + 部门 + 品名记下那张卡，下次点它带出全部原料；同名再设换成新卡。
+// · 第四次优化（店主 2026-12-14，docs/COST_CARDS.md 第 13 节）：快捷成本卡面板里能改原料与用量（另建一张随即作废的卡，快捷成本卡改指着它）。
 // · 写入带操作编号，查回、确认作废走 ERP 那一套（cost_card、cost_card_issue、cost_card_void、cost_item、cost_item_price、cost_item_delete、cost_card_send、
 //   cost_card_revise、cost_card_quick）。
 // · 金额：一张卡超过 MAX_CARD_CENTS 的建不了、出不了单（验收 P1 cost-card-unsafe-integer-stored-cents），存下的金额都是精确整数。
@@ -18,11 +19,14 @@
 //   · 建卡：操作编号（咨询锁）→ 用到的原料按 id 升序 FOR SHARE（与删除、改价串行）→ 单号计数 → 插入卡与行 →（设为快捷）快捷成本卡同名那一行（插入或换卡）。
 //   · 修改卡：操作编号（咨询锁）→ 原卡一行 FOR UPDATE → 用到的原料按 id 升序 FOR SHARE → 单号计数 → 插入新卡与行 → 原卡作废 →（设为快捷）快捷成本卡。
 //   · 移除快捷成本卡：操作编号（咨询锁）→ 那一行 FOR UPDATE。
+//   · 修改快捷成本卡（第四次优化）：操作编号（咨询锁）→ 读那一行（不加锁）→ 用到的原料按 id 升序 FOR SHARE → 单号计数 → 插入新卡与行 → 作废
+//     → 快捷成本卡那一行（UPDATE，带页面看到的卡再核对）。
 //   · 改价、删除原料：操作编号（咨询锁）→ 那样原料一行 FOR UPDATE。
 //   · 出单：操作编号（咨询锁）→ 所选的卡按 id 升序 FOR UPDATE → 读原料现价（不加锁）→ 单号计数 → 插入出单与明细。
 //   · 删除卡：操作编号（咨询锁）→ 那张卡一行 FOR UPDATE。
 //   · 转交（出单表）：操作编号（咨询锁）→ 插入一条记录，不锁别的行。
 
+import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import {
@@ -152,12 +156,12 @@ export async function costCardOptions(deps: Deps, actor: Actor): Promise<CostCar
   };
 }
 
-/** 看得到的快捷成本卡（按品名排），每张带那张卡的原料与用量 */
-export async function costQuicks(db: Db, actor: Actor): Promise<CostQuick[]> {
+/** 看得到的快捷成本卡（按品名排），每张带那张卡的原料与用量；onlyId：只要这一张（修改以后回给页面） */
+export async function costQuicks(db: Db, actor: Actor, onlyId?: number): Promise<CostQuick[]> {
   const rows = await db<{ id: number; board: CostBoard; dept: string | null; name: string; cardId: number; updatedBy: string; updatedAt: string }[]>`
     SELECT q.id, q.board, q.dept, q.name, q.card_id, st.display_name AS updated_by, q.updated_at
     FROM cost_card_quicks q JOIN staff st ON st.id = q.updated_by
-    WHERE q.store_id = ${currentStoreId()} AND q.removed_at IS NULL AND ${quickCond(db, actor)}
+    WHERE q.store_id = ${currentStoreId()} AND q.removed_at IS NULL AND ${quickCond(db, actor)} ${onlyId === undefined ? db`` : db`AND q.id = ${onlyId}`}
     ORDER BY q.board, q.name, q.id`;
   const cardIds = [...new Set(rows.map((r) => Number(r.cardId)))];
   const lines = cardIds.length
@@ -686,6 +690,67 @@ export async function removeCostQuick(deps: Deps, id: number, raw: unknown, ctx:
   });
 }
 
+/** 修改快捷成本卡时新建的那张卡随即作废的原因（同导入：卡本身不算进哪一天的成本，只给快捷成本卡带原料；fences.ts 查回按它认） */
+export const QUICK_EDIT_VOID_REASON = '修改快捷成本卡';
+
+const QuickEditInput = z.object({
+  clientKey: z.uuid('操作编号不正确'),
+  /** 页面打开修改时快捷成本卡指着的那张卡：别人先改了（换了卡）、移除了就拒绝，免得盖掉 */
+  cardId: z.number().int().positive(),
+  lines: LinesInput,
+});
+
+/**
+ * 修改快捷成本卡（店主 2026-12-14「成本卡第四次优化」，docs/COST_CARDS.md 第 13 节）：在快捷成本卡面板里点「修改」，原料与用量改好以后保存。
+ * 原来那张卡不动（可能是某一天真实建的卡，已生效的单据只追加）：按此刻的采购价另建一张卡随即作废（原因「修改快捷成本卡」，
+ * 不算进哪一天的成本、不进当日汇总与看板，同导入），快捷成本卡改指着它；品名、板块、部门照快捷成本卡，建卡人是改的人。
+ * 操作编号（咨询锁）→ 同编号改过的原样返回 → 没被确认作废 → 读快捷成本卡（看得到、没移除、还指着页面看到的那张卡）
+ * → 原料按 id 升序 FOR SHARE → 单号计数 → 插入新卡与原料行 → 作废 → 快捷成本卡那一行（UPDATE 时再核对一遍：读完以后别人改了、移除了整笔拒绝）。
+ * 顺序与建卡、导入一样（原料 → 单号 → 卡 → 快捷成本卡），不与它们成环。
+ */
+export async function updateCostQuick(deps: Deps, id: number, raw: unknown, ctx: OpContext): Promise<{ quick: CostQuick | null; cardId: number; replayed: boolean }> {
+  const input = parse(QuickEditInput, raw);
+  const { clientKey, ...body } = input;
+  const requestHash = hashRequest({ quick: id, ...body });
+  const changed = (name: string) => conflict('QUICK_CHANGED', `快捷成本卡「${name}」刚被别人改过或移除了，这次没有保存；请刷新后重新修改`);
+  return deps.sql.begin(async (tx) => {
+    await setTxTimeouts(tx);
+    await lockOpKey(tx, clientKey);
+    const [done] = await tx<{ id: number; requestHash: string; voidReason: string | null }[]>`SELECT id, request_hash, void_reason FROM cost_cards WHERE client_key = ${clientKey}`;
+    if (done) {
+      if (done.requestHash !== requestHash || done.voidReason !== QUICK_EDIT_VOID_REASON) {
+        throw conflict('IDEMPOTENCY_CONFLICT', '这个操作编号已经用在别的修改上了，请刷新页面后重新修改');
+      }
+      return { quick: (await costQuicks(tx, ctx.actor, id))[0] ?? null, cardId: Number(done.id), replayed: true };
+    }
+    await assertNotFenced(tx, clientKey, 'cost_card_quick', erpOpAbandoned);
+    const [q] = await tx<{ board: CostBoard; dept: string | null; name: string; cardId: number; removedAt: string | null; visible: boolean }[]>`
+      SELECT q.board, q.dept, q.name, q.card_id, q.removed_at, ${quickCond(tx, ctx.actor)} AS visible
+      FROM cost_card_quicks q WHERE q.id = ${id} AND q.store_id = ${currentStoreId()}`;
+    if (!q || !q.visible) throw notFound('没有这张快捷成本卡');
+    if (q.removedAt || Number(q.cardId) !== input.cardId) throw changed(q.name);
+    const { lines, total } = await priceLines(tx, q.board, q.name, input.lines);
+    const date = await businessDate(tx, deps, ctx.at ?? new Date());
+    const cardNo = await nextDocNo(tx, 'cost_card', 'CB', date);
+    const cardId = await insertCard(tx, { cardNo, board: q.board, name: q.name, date, total, clientKey, requestHash, createdBy: ctx.actor.id, dept: q.dept }, lines);
+    await tx`UPDATE cost_cards SET voided_at = now(), voided_by = ${ctx.actor.id}, void_reason = ${QUICK_EDIT_VOID_REASON}, void_key = ${randomUUID()} WHERE id = ${cardId}`;
+    // 锁住快捷成本卡这一行时再核对：读完以后别人设了同名的快捷成本卡、改了、移除了，都对不上，整笔回滚
+    const [moved] = await tx<{ id: number }[]>`
+      UPDATE cost_card_quicks SET card_id = ${cardId}, updated_by = ${ctx.actor.id}, updated_at = now()
+      WHERE id = ${id} AND card_id = ${input.cardId} AND removed_at IS NULL RETURNING id`;
+    if (!moved) throw changed(q.name);
+    await writeAudit(tx, {
+      staffId: ctx.actor.id,
+      action: 'cost_card_quick_update',
+      targetType: 'cost_card_quick',
+      targetId: id,
+      detail: { name: q.name, board: q.board, dept: q.dept, fromCardId: input.cardId, cardId, cardNo, totalCents: total, lines: lines.length },
+      ip: ctx.ip,
+    });
+    return { quick: (await costQuicks(tx, ctx.actor, id))[0] ?? null, cardId, replayed: false };
+  });
+}
+
 /** 删除成本卡（作废，原因记「删除」）：操作编号（咨询锁）→ 同编号删过的原样返回 → 那张卡 FOR UPDATE → 核对板块与经办人 → 写作废 */
 export async function deleteCostCard(deps: Deps, id: number, raw: unknown, ctx: OpContext): Promise<{ id: number; replayed: boolean }> {
   const { clientKey } = parse(KeyInput, raw);
@@ -924,6 +989,7 @@ export function registerCostCardRoutes(app: FastifyInstance, deps: Deps) {
   app.post('/api/erp/cost-cards/:id/delete', cardPre, async (req) => deleteCostCard(deps, idOf(req.params), req.body, ctxOf(req)));
   app.post('/api/erp/cost-cards/:id/revise', cardPre, async (req) => reviseCostCard(deps, idOf(req.params), req.body, ctxOf(req)));
   app.post('/api/erp/cost-cards/quicks/:id/remove', cardPre, async (req) => removeCostQuick(deps, idOf(req.params), req.body, ctxOf(req)));
+  app.post('/api/erp/cost-cards/quicks/:id/update', cardPre, async (req) => updateCostQuick(deps, idOf(req.params), req.body, ctxOf(req)));
   app.post('/api/erp/cost-cards/items', pricePre, async (req) => createCostItem(deps, req.body, ctxOf(req)));
   app.put('/api/erp/cost-cards/items/:id/price', pricePre, async (req) => changeCostItemPrice(deps, idOf(req.params), req.body, ctxOf(req)));
   app.post('/api/erp/cost-cards/items/:id/delete', pricePre, async (req) => deleteCostItem(deps, idOf(req.params), req.body, ctxOf(req)));
