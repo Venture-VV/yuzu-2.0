@@ -18,6 +18,7 @@ import {
   CS_STATUS_LABELS,
   type CsBatchResult,
   type CsDepartment,
+  type CsRankRange,
   type CsReviewDetail,
   type CsReviewRow,
   type CsSendLog,
@@ -154,9 +155,10 @@ function BoardTab({ today, depts, onOpen }: { today: string; depts: CsDepartment
       }
       return n;
     });
-  // TOP 3：点奖状筛到这个部门的近一个月，「查看完整公示」看近一个月全部；都滚到表格
-  const pickDept = (deptKey: string) => {
-    setFilter({ ...defaultFilter(today), ...(stats.data ? { from: stats.data.monthFrom, to: stats.data.monthTo } : {}), dept: deptKey });
+  // 改进关注榜（KF13）：点奖状筛到这个部门、关注榜同一段日期，「查看完整公示」只清部门；都滚到表格
+  const [rankRange, setRankRange] = useState<CsRankRange>('month');
+  const pickDept = (deptKey: string, dates: { from: string; to: string }) => {
+    setFilter({ ...defaultFilter(today), ...dates, dept: deptKey });
     setBarKey((k) => k + 1);
     setPicked(new Set());
     table.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -170,7 +172,7 @@ function BoardTab({ today, depts, onOpen }: { today: string; depts: CsDepartment
   return (
     <div className="flex flex-col gap-4">
       <StatsStrip q={stats} />
-      <CsPodium stats={stats.data} failed={!!stats.error} retrying={stats.isFetching} onRetry={() => void stats.refetch()} onPick={pickDept} />
+      <CsPodium range={rankRange} onRange={setRankRange} onPick={pickDept} />
       <div ref={table} className="flex scroll-mt-4 flex-col gap-4">
         <CsFilterBar
           key={barKey}

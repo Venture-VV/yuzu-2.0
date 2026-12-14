@@ -1,6 +1,6 @@
 // 实时动态（代码包第二版 2026-12-14「客服部 · 实时评查更新」下面那一栏）：全店差评的登记、评查、转发、部门回复按时间倒排，
 // 一次转发、一次批量闭环涉及几条的并成一条。页面每分钟刷一次（useLivePoll），自己写了以后马上重取（useCsRefresh），
-// 所以叫「实时」不靠推送。点差评跳到实时评查的那一条。
+// 所以叫「实时」不靠推送。店主 2026-12-14（KF16）：全店都可以看——差评公示（全店）里点差评打开那一条，差评评查里跳到实时评查的那一条。
 
 import { CS_EVENT_KIND_LABELS, type CsActivity } from '@shared/cs-reviews';
 import { cn, formatDateTime, relativeTime } from '../../lib/utils';

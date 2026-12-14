@@ -1,16 +1,20 @@
 // 差评公示（店主 2026-12-09，KF3）：全店员工都能看；部门负责人收到抄送后从通知点进来，看本部门的差评、回复整改（KF5），
 // 过了反馈时限还没回复、没闭环超过 48 小时的整行标红（KF9）。打开一条差评就算负责人看过（KF10）。
+// 店主 2026-12-14：改进关注榜（KF13「全店都能看，按时间实时更新」）与实时动态（KF16「全店都可以看」）也摆在这里，
+// 宽屏左右并排、窄屏上下排；点奖状把下面切到全店、这个部门，点动态里的差评打开那一条。
 
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
-import { CS_STATUS_LABELS } from '@shared/cs-reviews';
+import { CS_STATUS_LABELS, type CsRankRange } from '@shared/cs-reviews';
 import { useLivePoll } from '../../lib/livePoll';
 import { useBusinessToday } from '../../lib/revenue';
 import { PageHeader } from '../../components/AppShell';
 import { LoadFailed } from '../../components/LoadFailed';
 import { Notice, Segmented } from '../../components/ui';
 import { CsPendingPanel, useCsDepartments, useCsMe, useCsRefresh } from './csApi';
+import { CsActivityFeed } from './csActivity';
 import { CsDetailSheet, CsFilterBar, CsTable, defaultFilter, useCsList } from './csParts';
+import { CsPodium } from './csPodium';
 
 type View = 'mine' | 'all';
 
@@ -43,6 +47,16 @@ export function CsBoardPage() {
   const shownView: View = view ?? (myDepts.length ? 'mine' : 'all');
   const [filter, setFilter] = useState(() => defaultFilter(today));
   const [mineDept, setMineDept] = useState('');
+  const [rankRange, setRankRange] = useState<CsRankRange>('month');
+  const [barKey, setBarKey] = useState(0);
+  const table = useRef<HTMLDivElement>(null);
+  // 点奖状：切到全店、这个部门、关注榜同一段日期；「查看完整公示」只清部门。都滚到表格
+  const pickDept = (deptKey: string, dates: { from: string; to: string }) => {
+    setView('all');
+    setFilter({ ...defaultFilter(today), ...dates, dept: deptKey });
+    setBarKey((k) => k + 1);
+    table.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
   const dept = shownView === 'mine' ? mineDept || myDepts[0]?.key || '' : filter.dept;
   const effective = { ...filter, dept };
   const list = useCsList(effective, !!me.data && (shownView === 'all' || !!dept));
@@ -83,12 +97,18 @@ export function CsBoardPage() {
               点开差评填写整改措施，回复会回到客服部复核。标红的是超时的。
             </Notice>
           )}
-          <CsFilterBar filter={filter} onChange={setFilter} today={today} depts={depts.data ?? []} hideDept={shownView === 'mine'} />
-          <CsTable
-            q={list}
-            onOpen={(r) => setOpen(r.id)}
-            empty={filter.status === 'all' ? '这个范围里没有差评' : `这个范围里没有「${filter.status === 'open' ? '没闭环' : CS_STATUS_LABELS[filter.status]}」的差评`}
-          />
+          <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+            <CsPodium range={rankRange} onRange={setRankRange} onPick={pickDept} />
+            <CsActivityFeed onOpen={setOpen} />
+          </div>
+          <div ref={table} className="flex scroll-mt-4 flex-col gap-4">
+            <CsFilterBar key={barKey} filter={filter} onChange={setFilter} today={today} depts={depts.data ?? []} hideDept={shownView === 'mine'} />
+            <CsTable
+              q={list}
+              onOpen={(r) => setOpen(r.id)}
+              empty={filter.status === 'all' ? '这个范围里没有差评' : `这个范围里没有「${filter.status === 'open' ? '没闭环' : CS_STATUS_LABELS[filter.status]}」的差评`}
+            />
+          </div>
         </>
       )}
       <CsDetailSheet id={openId} onClose={() => setOpen(null)} />
