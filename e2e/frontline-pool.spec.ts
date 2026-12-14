@@ -10,6 +10,7 @@
 //      输工号 = 点钟，「排位 · 下钟」进二级点他回车下钟；没选项目先敲手牌提示先选项目；「换项目」回面板手牌留着、点别的项目接着下；
 //      两档价的在面板上点哪档就是哪档；Esc 一层层退（手牌 → 项目面板 → 取消这一单）；点钟派给别队 / 别类型的技师问一句；
 //      女宾手牌在男汤：右下问一句，Esc 不下单；再来一次回车确认能接着下单；只限女宾的项目点了直接到女汤、换不到男汤；
+//      认客人还没回话就换了单：回来的手牌不落到新的一单（Codex 审查 #562）；
 //      （12.08 第 2 批：门店开着泡池准备期时派的钟先「准备中」，下钟之前先按一下 F5 / 回车确认到岗上钟）
 //   ③ 刷卡（需求方 2026-12-01，只在门店电脑跑）：给这条用例的客人、另一位在店客人和一位技师绑专用的芯片号（E2ECC 开头），
 //      键盘式读卡器（快、慢）：项目面板上滴手牌提示先点选项目；选了项目还没刷手牌滴工牌提示先刷手牌；第二步滴手牌 = 敲牌号，框里不留卡号；
@@ -576,6 +577,49 @@ test.describe('前端线 · 泡池（新版）', () => {
       await expect(recent).toContainText(`P75 E2E前端线搓背丙 下钟（手牌 ${tagF}`);
       await expect(page.locator('[role="dialog"]')).toHaveCount(0);
     } finally {
+      await tearDown(page, kinds, tags);
+    }
+  });
+
+  test('认客人还没回话就换了单（回项目面板点了别的项目）：回来的手牌不落到新的一单，重新刷才认（Codex 审查 #562）', async ({ page }, testInfo) => {
+    test.skip(testInfo.project.name !== '门店电脑', '会建技师、项目，只在门店电脑尺寸跑一次');
+    test.setTimeout(90_000);
+    await login(page, 'linlan');
+    let kinds: string[] | null = null;
+    const tags: string[] = [];
+    const isGuestLookup = (url: URL) => url.pathname === '/api/pool/guest';
+    try {
+      kinds = await setUp(page);
+      tags.push(await checkin(page, 'male', 'E2E 前端线泡池慢回话'));
+      const tag = tags[0]!;
+      // 认客人的回话先扣住：等换好了单再放
+      let release!: () => void;
+      const gate = new Promise<void>((r) => (release = r));
+      let arrived!: () => void;
+      const asked = new Promise<void>((r) => (arrived = r));
+      await page.route(isGuestLookup, async (route) => {
+        arrived();
+        await gate;
+        await route.continue();
+      });
+      await openMale(page);
+      await typeEnter(page, tag);
+      await asked;
+      // 回话还没到：回项目面板，点了别的项目（给下一位客人开的单）
+      await page.getByTestId('pool-back').click();
+      await pick(page, ITEM_FOOT.name);
+      release();
+      await expect(page.getByTestId('pool-hint')).toContainText(`手牌 ${tag} 是在换单之前刷的，没用上`);
+      await expect(page.getByTestId('pool-order-item')).toContainText(ITEM_FOOT.name);
+      await expect(page.getByTestId('pool-order-tag')).toContainText('刷手牌或输牌号');
+      await expect(page.getByTestId('pool-input-label')).toHaveText('手牌');
+      // 放开以后重新刷：认上
+      await page.unroute(isGuestLookup);
+      await typeEnter(page, tag);
+      await expect(page.getByTestId('pool-order-tag')).toContainText(tag);
+      await page.keyboard.press('Escape');
+    } finally {
+      await page.unroute(isGuestLookup);
       await tearDown(page, kinds, tags);
     }
   });

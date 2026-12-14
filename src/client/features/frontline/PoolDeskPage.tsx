@@ -219,8 +219,16 @@ export function PoolDeskPage() {
 
   // ── 第二步：认客人（门店 2026-12-14 起先选项目再刷手牌） ──
   const takeTag = async (code: string) => {
-    if (!orderRef.current?.itemId) return no(level === 'menu' ? '先点选项目，再刷客人手牌' : `${TO_MENU}，再刷客人手牌`, 'warn');
-    if (orderRef.current.guest?.tagCode === code) return no(`${code} 本次已刷`, 'warn');
+    const start = orderRef.current;
+    if (!start?.itemId) return no(level === 'menu' ? '先点选项目，再刷客人手牌' : `${TO_MENU}，再刷客人手牌`, 'warn');
+    if (start.guest?.tagCode === code) return no(`${code} 本次已刷`, 'warn');
+    // 认客人、问男女的这一会儿这一单换过了（回了项目面板、取消、换了项目，Codex 审查 #562）：这张手牌是给原来那一单刷的，
+    // 不落到新的一单（会挂到别的客人手牌上）；每次改单都换一个新对象，比对象本身就行
+    const stale = (c: string) => {
+      if (orderRef.current === start) return false;
+      no(`手牌 ${c} 是在换单之前刷的，没用上：重新刷客人手牌`, 'warn');
+      return true;
+    };
     setLooking(true);
     let g: PoolGuest;
     try {
@@ -233,10 +241,8 @@ export function PoolDeskPage() {
     } finally {
       setLooking(false);
     }
-    // 认客人的这一会儿退回了项目面板（Esc）：这一单已经不在了，不落
-    const base = orderRef.current;
-    if (!base?.itemId) return;
-    const o: Order = { ...base, guest: g, zoneOk: null };
+    if (stale(g.tagCode)) return;
+    const o: Order = { ...start, guest: g, zoneOk: null };
     if (g.zone !== side) {
       const v = await kit.askFor({
         title: `手牌 ${g.tagCode} 是${g.zone === 'female' ? '女宾' : '男宾'}，这里是${POOL_SIDE_LABELS[side]}`,
@@ -247,6 +253,7 @@ export function PoolDeskPage() {
         ],
       });
       if (v !== 'yes') return no('重新刷客人手牌', 'warn');
+      if (stale(g.tagCode)) return;
       o.zoneOk = side;
     }
     setOrder(o);
