@@ -232,3 +232,40 @@ describe('连不上服务器时不发（WL4）', () => {
     expect(conn.connectionSnapshot().state).toBe('online');
   });
 });
+
+describe('响应头到了，正文还没收全', () => {
+  it('写请求收到截断的 200 保持待确认，不重发，不能当成拒绝', async () => {
+    const calls = server(() => new Response('{"ok":', { status: 200 }));
+    const error = await mod.request('POST', '/api/x', {}).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(mod.UncertainError);
+    expect(mod.isRejected(error)).toBe(false);
+    expect(calls).toHaveLength(1);
+  });
+
+  it('读正文计入整个超时，响应头不会提前关掉计时器', async () => {
+    vi.useFakeTimers();
+    const requests: string[] = [];
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+      if (url === '/api/ping') return json(200, PING);
+      requests.push(url);
+      return {
+        ok: true,
+        status: 200,
+        json: () =>
+          new Promise((resolve, reject) => {
+            init.signal!.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+            setTimeout(() => resolve({ late: true }), 100);
+          }),
+      };
+    });
+    const result = mod.request('PUT', '/api/x', {}, { timeoutMs: 50 }).catch((e: unknown) => e);
+    await vi.advanceTimersByTimeAsync(110);
+    expect(await result).toMatchObject({ reason: 'timeout' });
+    expect(requests).toHaveLength(1);
+  });
+
+  it('空错误对象仍保留 HTTP 状态，不抛属性访问错误', async () => {
+    server(() => json(404, {}));
+    await expect(mod.request('GET', '/api/x')).rejects.toMatchObject({ status: 404, code: 'HTTP_ERROR' });
+  });
+});

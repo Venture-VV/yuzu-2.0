@@ -27,6 +27,20 @@ async function enterErp(page: Page) {
   await expect(page.getByTestId('erp-shell')).toBeVisible();
 }
 
+/** 先确认回车会选中目标，再等焦点交到对应的数量框。慢加载时不能把数量打到搜索框里（#584）。 */
+async function pickQuantity(page: Page, name: string, code: string, label: string, value: string) {
+  const search = page.getByRole('combobox', { name: '添加物料' });
+  await search.fill(name);
+  const selected = page.getByRole('listbox').getByRole('option', { selected: true }).filter({ hasText: code });
+  await expect(selected).toContainText(name);
+  await expect(selected).toBeEnabled();
+  await search.press('Enter');
+  const quantity = page.getByRole('textbox', { name: new RegExp(`^${label}（`) });
+  await expect(quantity).toBeFocused();
+  await quantity.fill(value);
+  await expect(quantity).toHaveValue(value);
+}
+
 async function stockOf(page: Page, code: string): Promise<number> {
   const res = await page.request.get('/api/inventory/materials');
   const m = ((await res.json()) as { code: string; stockMilli: number }[]).find((x) => x.code === code)!;
@@ -127,9 +141,7 @@ test.describe('库存与采购流程', () => {
     await page.getByRole('link', { name: '部门领料' }).first().click();
     await page.getByRole('radio', { name: '水吧' }).click();
     await page.fill('#handler', '水吧小吴');
-    await page.getByLabel('添加物料').fill('饮用水');
-    await page.keyboard.press('Enter');
-    await page.keyboard.type('24');
+    await pickQuantity(page, '饮用水', 'M018', '领料数量', '24');
     // 「10 箱」与「10 瓶」一眼可辨：填了数再切到箱，先问换不换算（8.2.32 R9），换算后写清楚
     await page.getByRole('radio', { name: '箱' }).first().click();
     await expect(page.getByTestId('qty-unit-convert-text')).toHaveText('按 1 箱 = 24 瓶换算为 1 箱？');
@@ -159,10 +171,14 @@ test.describe('库存与采购流程', () => {
     await login(page, 'lixiao', '库存');
     const book = await stockOf(page, 'M013');
     await page.goto('/inventory/new/count');
-    await page.getByLabel('添加物料').fill('抽纸');
-    await page.keyboard.press('Enter');
-    await page.keyboard.type(String(book - 2));
-    await expect(page.getByText('待核差异').first()).toBeVisible();
+    await pickQuantity(page, '抽纸', 'M013', '实盘数', String(book - 2));
+    await expect(
+      page
+        .getByRole('listitem')
+        .filter({ has: page.getByLabel(/^实盘数（/) })
+        .filter({ hasText: '抽纸' })
+        .getByText('待核差异', { exact: true }),
+    ).toBeVisible();
     await page.getByRole('button', { name: /提交确认/ }).click();
     await expect(page.getByText('已提交，等待负责人确认')).toBeVisible();
     expect(await stockOf(page, 'M013')).toBe(book);
@@ -187,9 +203,7 @@ test.describe('库存与采购流程', () => {
     await nav(page, '采购').click();
     await page.getByRole('link', { name: '新建采购单' }).click();
     await page.selectOption('#po-sup', { label: 'S004 · 栖谷护理用品（模拟）' });
-    await page.getByLabel('添加物料').fill('护理床单');
-    await page.keyboard.press('Enter');
-    await page.keyboard.type('2');
+    await pickQuantity(page, '护理床单', 'M016', '采购数量', '2');
     await expect(page.getByText('= 1,000 张')).toBeVisible();
     await expect(page.getByText('持平')).toBeVisible();
     await page.getByRole('button', { name: /提交确认/ }).click();
