@@ -44,6 +44,7 @@ import { StatusChip } from './DishChips';
 import { DishPendingNotice } from './DishPendingNotice';
 import { pendingOf, sendDishOp, useDishPending } from './dishPendingStore';
 import { DishTimeFields, saleDraftOf, stationDraftOf, windowsFromDraft, type StationWindowDraft, type WindowDraft } from './DishTimeFields';
+import { DishPrintStationsField, printStationsFromDraft, type PrintStationDraft } from './DishPrintStationsField';
 import type { SalePeriod } from '@shared/menu-rules';
 import { useDiningOutlets } from './queries';
 
@@ -69,6 +70,8 @@ interface Draft {
   /** 8.1.39：售卖时段、档口时段（输入框里的「11:00」） */
   sale: WindowDraft[];
   station: StationWindowDraft[];
+  /** 同时出单档口（店主 2026-12-14，TS7） */
+  prints: PrintStationDraft[];
   /** 菜单配置第 3a 批：按餐段卖勾的（null 为自定钟点）；新建的默认按餐段、全天 */
   periods: SalePeriod[] | null;
   /** 2026-12-11：限定能点的分区（分区编号）；空为哪个分区都能点 */
@@ -102,6 +105,7 @@ const emptyDraft = (outlets: DiningOutlet[], slots: readonly DiningSlot[]): Draf
   combo: [],
   sale: [],
   station: [],
+  prints: [],
   periods: ['all'],
   zones: [],
   waterGift: true,
@@ -128,6 +132,7 @@ const draftOf = (d: DishRow): Draft => ({
   })),
   sale: saleDraftOf(d.saleWindows),
   station: stationDraftOf(d.stationWindows),
+  prints: (d.printStations ?? []).map((p) => ({ stationId: p.stationId, task: p.task })),
   periods: d.salePeriods ? [...d.salePeriods] : null,
   zones: [...(d.zoneIds ?? [])],
   waterGift: d.waterGift ?? true,
@@ -260,6 +265,10 @@ export function DishEditor({
     const windows = windowsFromDraft(f.periods ? [] : f.sale, f.station);
     if (typeof windows === 'string') return setError(windows);
     if (f.periods && f.periods.length === 0) return setError('售卖时间按餐段的，至少勾一项：全天，或卖的餐段');
+    // 升级前的服务端没有同时出单档口、读回来没带的不交（与水吧赠送同一个做法）
+    const sendPrints = !dish || dish.printStations !== undefined;
+    const prints = sendPrints ? printStationsFromDraft(f.prints, f.stationId, (id) => board.stations.find((s) => s.id === id)?.name ?? '') : [];
+    if (typeof prints === 'string') return setError(prints);
     const body: DishBody = {
       ...windows,
       // 按餐段卖的不看自定钟点（清掉，免得切回自定钟点时冒出旧的）；自定钟点的交 null
@@ -274,6 +283,7 @@ export function DishEditor({
       addons: f.addons,
       combo,
       zoneIds: f.zones,
+      ...(sendPrints ? { printStations: prints } : {}),
       // 升级前的服务端没有这一项、读回来没带的不交（免得把没显示过的设置写回去）
       ...(dish && dish.waterGift === undefined ? {} : { waterGift: f.waterGift }),
     };
@@ -374,6 +384,11 @@ export function DishEditor({
               ))}
             </Select>
           </Field>
+          {(!dish || dish.printStations !== undefined) && (
+            <div className="sm:col-span-2">
+              <DishPrintStationsField rows={f.prints} stations={board.stations} mainStationId={f.stationId} onChange={(prints) => set({ prints })} />
+            </div>
+          )}
           <Field label="分类" htmlFor="dish-category" hint="价目分类：管部门营业额、券与会员折扣的范围">
             <Input id="dish-category" value={f.category} onChange={(e) => set({ category: e.target.value })} maxLength={MAX_DISH_CATEGORY} list="dish-categories" data-testid="dish-category" />
             <datalist id="dish-categories">

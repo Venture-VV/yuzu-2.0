@@ -10,6 +10,7 @@
 import type { PriceMode } from './dish-price-mode';
 import { PRICE_TIER_LABELS, PRICE_TIERS, type PriceTier, type TierPrice } from './catalog';
 import type { DishStationWindow, DishWindow } from './dining-v8139';
+import type { DishPrintStation } from './dish-print-stations';
 import type { SalePeriod } from './menu-rules';
 import type { MealPeriodKey } from './dining-meals';
 import { DINING_OUTLET_LABELS, MAX_DISH_NOTE, type DiningOutlet } from './dining';
@@ -258,6 +259,8 @@ export interface DishRow {
   /** 8.1.39：售卖时段（空为全天卖）、档口时段（空为一直在 stationId 出品；docs/V8139_DINING_B.md） */
   saleWindows?: DishWindow[];
   stationWindows?: DishStationWindow[];
+  /** 同时出单档口（店主 2026-12-14，docs/DINING_BUFFET_ROOM.md 第 5.4 节）：主档口以外下单时也出单的档口；没有为空。升级前的服务端没有这一项 */
+  printStations?: DishPrintStation[];
   /** 菜单配置第 3a 批（MC8）：按餐段卖（'all' 为全天）；没勾的为 null，照旧看售卖时段 */
   salePeriods?: SalePeriod[] | null;
   /** 2026-12-11：限定能点的分区（这家店的分区编号，按分区的排序）；空为哪个分区都能点 */
@@ -458,6 +461,8 @@ export interface DishBody {
   /** 8.1.39：售卖时段、档口时段；不带的不改 */
   saleWindows?: DishWindow[];
   stationWindows?: { start: number; end: number; stationId: number }[];
+  /** 同时出单档口（店主 2026-12-14，TS7）：不带的不改；空数组为没有 */
+  printStations?: { stationId: number; task: string }[];
   /** 菜单配置第 3a 批（MC8）：按餐段卖；null 为不按餐段（看售卖时段）；不带的不改 */
   salePeriods?: SalePeriod[] | null;
   /** 2026-12-11：限定能点的分区（分区编号）；空数组为哪个分区都能点；不带的不改 */
