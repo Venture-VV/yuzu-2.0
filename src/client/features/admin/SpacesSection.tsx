@@ -1,46 +1,35 @@
-// 后台「空间台账」（飞书需求 RQ-004 第一段，v0.7.14，见 docs/SPACES.md）：楼层 → 区域 → 空间（编码图的编码做主键，建好后不能改，缺号不补）、
-// 别名（品牌名、编码图原始标注、旧名；只追加，不用了停用）、核对状态（已核对 / 推断 / 待现场核对，改状态要写说明）、
-// 空间清单与区域清单的导入、导出。客房房间在「客房 → 房间」里挂接空间（房号就是空间编码）。店主、店总可以改（与「客房」同一组权限）。
-// 店主 2026-12-11：「空间」页签删了（与「房态房型」重了）：空间在房态房型的树上看、改，台账总数与导出在它上面（SpaceLedgerBar），设区域在「楼层与区域」。
-// 「底图」（RQ-004 第二段，v0.7.15）：上传编码图 → 转换出每层底图与房间轮廓 → 与台账比对 → 启用（FloorplanCard）。
+// 后台「空间台账」（飞书需求 RQ-004 第一段，v0.7.14，见 docs/SPACES.md）：楼层 → 区域 → 空间（房号就是空间编码）。
+// 客房房间在「客房 → 房间」里挂接空间。店主、店总可以改（与「客房」同一组权限）。
+// 店主 2026-12-11：「空间」页签删了（与「房态房型」重了）：空间在房态房型的树上看、改，台账总数在它上面（SpaceLedgerBar），设区域在「楼层与区域」。
+// 店主 2026-12-14 瘦身（docs/SPACES.md 第 15 节，PENDING_DECISIONS KT1–KT7）：核对状态、别名面板、编码图原始标注、面积、旧模版导入、导出空间清单不再上页面，
+// 库里的字段与接口不动；「底图」（FloorplanCard）、「实时位置」（LocationsCard）照旧。
 
 import { useMemo, useState } from 'react';
 import { Plus, Search } from 'lucide-react';
 import {
   FLOOR_CODE_RE,
-  MAX_ALIAS,
   MAX_BUSINESS_TYPE,
   MAX_CAPACITY,
   MAX_DISPLAY_NAME,
   MAX_FLOOR_NAME,
   MAX_NAME_EN,
-  MAX_SOURCE_LABEL,
   MAX_SPACE_CODE,
   MAX_SPACE_NOTE,
   MAX_ZONE_NAME,
-  SPACE_ALIAS_KINDS,
-  SPACE_ALIAS_LABELS,
   SPACE_CODE_RE,
-  SPACE_VERIFY_LABELS,
-  SPACE_VERIFY_STATUSES,
-  areaText,
-  parseArea,
   type Floor,
   type Space,
-  type SpaceAliasKind,
   type SpaceLedger,
-  type SpaceVerifyStatus,
   type Zone,
 } from '@shared/spaces';
 import { api, errorMessage } from '../../lib/api';
-import { cn, formatDateTime } from '../../lib/utils';
+import { cn } from '../../lib/utils';
 import { Dialog } from '../../components/Overlay';
 import { ErpPendingPanel } from '../../components/ErpPendingPanel';
 import { useToast } from '../../components/Toast';
 import { Badge, Button, Card, Field, Input, Notice, SectionTitle, Segmented, Select, Skeleton, Textarea } from '../../components/ui';
 import { useInvalidateSpaces, useSpaceLedger } from '../spaces/queries';
 import { AdminPage } from './AdminShell';
-import { SpaceImportCard } from './SpaceImportCard';
 import { RoomTypeImportCard } from './RoomTypeImportCard';
 import { FloorplanCard } from './FloorplanCard';
 import { LocationsCard, useInvalidateLocations } from './LocationsCard';
@@ -50,8 +39,6 @@ import { HallZonesCard } from './HallZonesCard';
 import { useActiveSubTab } from '../../components/SubNav';
 
 type Tab = 'zones' | 'room-categories' | 'room-rules' | 'import' | 'plans' | 'locations';
-
-const VERIFY_TONE = { confirmed: 'pine', inferred: 'yuzu', site_check: 'ember' } as const;
 
 /**
  * 二级页签（8.0.17）：写进地址（/admin/spaces/plans）；清单在前，导入与工具在最后。
@@ -70,7 +57,7 @@ const SPACE_TABS = [
 
 export function SpacesSection() {
   return (
-    <AdminPage section="spaces" wide tabs={SPACE_TABS} description="房态页的房型、房间、台位与规则，门店的楼层区域。客房房间在「客房」里挂接。">
+    <AdminPage section="spaces" wide tabs={SPACE_TABS} description="房型、房间、台位与房态规则，门店的楼层区域。">
       <SpacesBody />
     </AdminPage>
   );
@@ -97,11 +84,8 @@ function SpacesBody() {
       ) : tab === 'plans' ? (
         <FloorplanCard />
       ) : tab === 'import' ? (
-        <>
-          {/* 新模版「房型台账」在前（店主 2026-12-07）；空间清单、区域清单的旧导入留在下面 */}
-          <RoomTypeImportCard />
-          <LegacySpaceImport />
-        </>
+        // 《房间列表》《娱乐设备》、八列房型台账（docs/SPACES.md 第 13、14 节）；旧模版（空间清单、区域清单）店主 2026-12-14 去掉（KT5）
+        <RoomTypeImportCard />
       ) : !ledger.data ? (
         <Skeleton className="h-64" />
       ) : (
@@ -117,14 +101,11 @@ interface SpaceDraft {
   zoneId: number | null;
   businessType: string;
   capacity: string;
-  area: string;
   displayName: string;
   nameEn: string;
   sellable: boolean;
-  sourceLabel: string;
   note: string;
   active: boolean;
-  verifyStatus: SpaceVerifyStatus;
 }
 
 const draftOf = (s: Space | null, ledger: SpaceLedger): SpaceDraft => ({
@@ -133,21 +114,18 @@ const draftOf = (s: Space | null, ledger: SpaceLedger): SpaceDraft => ({
   zoneId: s?.zoneId ?? null,
   businessType: s?.businessType ?? '',
   capacity: s?.capacity ? String(s.capacity) : '',
-  area: s ? areaText(s.areaCentiM2) : '',
   displayName: s?.displayName ?? '',
   nameEn: s?.nameEn ?? '',
   sellable: s?.sellable ?? true,
-  sourceLabel: s?.sourceLabel ?? '',
   note: s?.note ?? '',
   active: s?.active ?? true,
-  verifyStatus: s?.verifyStatus ?? 'confirmed',
 });
 
 export function SpaceDialog({ target, ledger, onClose }: { target: Space | 'new' | null; ledger: SpaceLedger; onClose: () => void }) {
   const toast = useToast();
   const invalidate = useInvalidateSpaces();
   const [draft, setDraft] = useState<SpaceDraft | null>(null);
-  // 打开时读到的版本号：保存、核对时原样带回，对不上（刚被改过）服务端拒绝；本对话框自己核对成功后跟着更新
+  // 打开时读到的版本号：保存时原样带回，对不上（刚被改过）服务端拒绝
   const [baseVersion, setBaseVersion] = useState(0);
   const [opened, setOpened] = useState<typeof target>(null);
   const [busy, setBusy] = useState(false);
@@ -158,14 +136,13 @@ export function SpaceDialog({ target, ledger, onClose }: { target: Space | 'new'
     setBaseVersion(target && target !== 'new' ? target.version : 0);
     setError(null);
   }
-  // 详情里显示最新的（核对、加别名后台账会刷新）
+  // 挂着客房房间的提示看最新的台账
   const current = target && target !== 'new' ? (ledger.spaces.find((s) => s.id === target.id) ?? target) : null;
   if (!target || !draft) return null;
   const set = (patch: Partial<SpaceDraft>) => setDraft({ ...draft, ...patch });
   const isNew = target === 'new';
   const code = draft.code.trim().toUpperCase();
   const capacity = draft.capacity.trim() === '' ? null : Number(draft.capacity);
-  const area = parseArea(draft.area);
   const problem =
     isNew && !SPACE_CODE_RE.test(code)
       ? '编码是大写字母开头、2 到 8 位的字母或数字，例如 S301'
@@ -175,11 +152,7 @@ export function SpaceDialog({ target, ledger, onClose }: { target: Space | 'new'
           ? '请填写业态'
           : capacity !== null && (!Number.isInteger(capacity) || capacity < 1 || capacity > MAX_CAPACITY)
             ? `容量要是 1 到 ${MAX_CAPACITY} 的整数（可以空着）`
-            : area === undefined
-              ? '面积要是大于 0 的数字，最多两位小数（可以空着）'
-              : !draft.displayName.trim()
-                ? '请填写显示名'
-                : null;
+            : null;
   const zones = ledger.zones.filter((z) => z.floorId === draft.floorId && (z.active || z.id === draft.zoneId));
 
   const save = async () => {
@@ -191,15 +164,17 @@ export function SpaceDialog({ target, ledger, onClose }: { target: Space | 'new'
         zoneId: draft.zoneId,
         businessType: draft.businessType.trim(),
         capacity,
-        areaCentiM2: area ?? null,
-        displayName: draft.displayName.trim(),
+        // 显示名空着用房号（与《房间列表》导入一样，TZ8）
+        displayName: draft.displayName.trim() || (isNew ? code : target.code),
         nameEn: draft.nameEn.trim(),
         sellable: draft.sellable,
-        sourceLabel: draft.sourceLabel.trim(),
         note: draft.note.trim(),
+        // 页面上不再有面积、编码图原始标注（KT4）：接口不带会清空，所以把库里原来的原样带回
+        areaCentiM2: current?.areaCentiM2 ?? null,
+        sourceLabel: current?.sourceLabel ?? '',
       };
       const next = isNew
-        ? await api.post<SpaceLedger>('/api/admin/spaces', { ...body, code, verifyStatus: draft.verifyStatus })
+        ? await api.post<SpaceLedger>('/api/admin/spaces', { ...body, code })
         : await api.put<SpaceLedger>(`/api/admin/spaces/${target.id}`, { ...body, active: draft.active, version: baseVersion });
       await invalidate(next);
       toast({ tone: 'success', title: isNew ? `已新建空间 ${code}` : `空间 ${target.code} 已保存` });
@@ -217,7 +192,7 @@ export function SpaceDialog({ target, ledger, onClose }: { target: Space | 'new'
       width="max-w-2xl"
       onClose={busy ? () => {} : onClose}
       title={isNew ? '新建空间' : `空间 ${target.code} · ${current?.displayName ?? ''}`}
-      description={isNew ? '编码按编码图写（如 S301），缺号不补；写错了到「房态房型」里点这一间「改房号」。' : '编码（房号）在「房态房型」里点这一间「改房号」，旧房号留作别名。'}
+      description={isNew ? '编码就是房号：大写字母开头、2 到 8 位，如 S301。' : '改房号在「房态房型」里点这一间的「改房号」。'}
       footer={
         <>
           <Button variant="ghost" onClick={onClose} disabled={busy}>
@@ -269,6 +244,9 @@ export function SpaceDialog({ target, ledger, onClose }: { target: Space | 'new'
           </Field>
         </div>
         <div className="grid gap-4 sm:grid-cols-3">
+          <Field label="显示名" htmlFor="space-name" hint="空着就用房号">
+            <Input id="space-name" value={draft.displayName} maxLength={MAX_DISPLAY_NAME} onChange={(e) => set({ displayName: e.target.value })} data-testid="space-name" />
+          </Field>
           <Field label="业态" htmlFor="space-type" hint={`最多 ${MAX_BUSINESS_TYPE} 个字，可以写新的`}>
             <Input id="space-type" value={draft.businessType} maxLength={MAX_BUSINESS_TYPE} list="space-types" onChange={(e) => set({ businessType: e.target.value })} data-testid="space-type" />
             <datalist id="space-types">
@@ -277,26 +255,15 @@ export function SpaceDialog({ target, ledger, onClose }: { target: Space | 'new'
               ))}
             </datalist>
           </Field>
-          <Field label="容量（人）" htmlFor="space-capacity" hint="可以空着">
+          <Field label="容量（人）" htmlFor="space-capacity" hint="核定人数，可以空着">
             <Input id="space-capacity" inputMode="numeric" value={draft.capacity} onChange={(e) => set({ capacity: e.target.value })} className="num" data-testid="space-capacity" />
-          </Field>
-          <Field label="面积（㎡）" htmlFor="space-area" hint="可以空着，最多两位小数">
-            <Input id="space-area" inputMode="decimal" value={draft.area} onChange={(e) => set({ area: e.target.value })} className="num" />
           </Field>
         </div>
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="显示名" htmlFor="space-name" hint="对客显示，通常是品牌图上的名字">
-            <Input id="space-name" value={draft.displayName} maxLength={MAX_DISPLAY_NAME} onChange={(e) => set({ displayName: e.target.value })} data-testid="space-name" />
-          </Field>
           <Field label="英文名" htmlFor="space-name-en" hint="可以空着">
             <Input id="space-name-en" value={draft.nameEn} maxLength={MAX_NAME_EN} onChange={(e) => set({ nameEn: e.target.value })} />
           </Field>
-        </div>
-        <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="编码图原始标注" htmlFor="space-source" hint="如「足浴 C301 2人间」">
-            <Input id="space-source" value={draft.sourceLabel} maxLength={MAX_SOURCE_LABEL} onChange={(e) => set({ sourceLabel: e.target.value })} />
-          </Field>
-          <Field label="备注" htmlFor="space-note">
+          <Field label="备注" htmlFor="space-note" hint="可以空着">
             <Input id="space-note" value={draft.note} maxLength={MAX_SPACE_NOTE} onChange={(e) => set({ note: e.target.value })} />
           </Field>
         </div>
@@ -310,15 +277,7 @@ export function SpaceDialog({ target, ledger, onClose }: { target: Space | 'new'
               { value: 'off', label: '不可售（暂停、改造）' },
             ]}
           />
-          {isNew ? (
-            <Select aria-label="核对状态" fullWidth={false} className="w-44" value={draft.verifyStatus} onChange={(e) => set({ verifyStatus: e.target.value as SpaceVerifyStatus })}>
-              {SPACE_VERIFY_STATUSES.map((s) => (
-                <option key={s} value={s}>
-                  {SPACE_VERIFY_LABELS[s]}
-                </option>
-              ))}
-            </Select>
-          ) : (
+          {!isNew && (
             <Segmented
               ariaLabel="在用"
               value={draft.active ? 'on' : 'off'}
@@ -333,180 +292,8 @@ export function SpaceDialog({ target, ledger, onClose }: { target: Space | 'new'
         {current?.room && <p className="text-[12.5px] text-ink-3">挂着客房房间「{current.room.roomNo}」：不能停用、不能改业态（先在「客房 → 房间」里取消挂接）。</p>}
         {problem && draft.code !== '' && <p className="text-[12.5px] text-clay">{problem}</p>}
         {error && <Notice tone="error" title={error} />}
-        {current && (
-          <>
-            <VerifyPanel space={current} version={baseVersion} onVerified={setBaseVersion} />
-            <AliasPanel space={current} />
-          </>
-        )}
       </div>
     </Dialog>
-  );
-}
-
-function VerifyPanel({ space, version, onVerified }: { space: Space; version: number; onVerified: (version: number) => void }) {
-  const toast = useToast();
-  const invalidate = useInvalidateSpaces();
-  const [status, setStatus] = useState<SpaceVerifyStatus>('confirmed');
-  const [note, setNote] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const save = async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      const next = await api.post<SpaceLedger>(`/api/admin/spaces/${space.id}/verify`, { status, note: note.trim(), version });
-      await invalidate(next);
-      const updated = next.spaces.find((s) => s.id === space.id);
-      if (updated) onVerified(updated.version);
-      toast({ tone: 'success', title: `${space.code} 改为${SPACE_VERIFY_LABELS[status]}` });
-      setNote('');
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <section className="space-y-2 rounded-lg border border-line p-3" data-testid="space-verify">
-      <p className="flex flex-wrap items-center gap-2 text-[13.5px] font-bold">
-        核对状态
-        <Badge tone={VERIFY_TONE[space.verifyStatus]}>{SPACE_VERIFY_LABELS[space.verifyStatus]}</Badge>
-        {space.verifiedAt && (
-          <span className="text-[12px] font-normal text-ink-3">
-            {space.verifiedByName ?? '系统'} · {formatDateTime(space.verifiedAt)}
-            {space.verifyNote ? ` · ${space.verifyNote}` : ''}
-          </span>
-        )}
-      </p>
-      <div className="flex flex-wrap items-end gap-2">
-        <Select aria-label="改为" fullWidth={false} className="w-40" value={status} onChange={(e) => setStatus(e.target.value as SpaceVerifyStatus)} data-testid="space-verify-status">
-          {SPACE_VERIFY_STATUSES.map((s) => (
-            <option key={s} value={s}>
-              改为{SPACE_VERIFY_LABELS[s]}
-            </option>
-          ))}
-        </Select>
-        <Input
-          fullWidth={false}
-          className="h-10 min-w-[200px] flex-1"
-          placeholder="核对说明（如：店长现场按门牌核对）"
-          aria-label="核对说明"
-          maxLength={200}
-          value={note}
-          onChange={(e) => setNote(e.target.value)}
-          data-testid="space-verify-note"
-        />
-        <Button size="sm" variant="secondary" loading={busy} disabled={note.trim().length < 2} onClick={save} data-testid="space-verify-save">
-          保存核对
-        </Button>
-      </div>
-      {error && <Notice tone="error" title={error} />}
-    </section>
-  );
-}
-
-function AliasPanel({ space }: { space: Space }) {
-  const toast = useToast();
-  const invalidate = useInvalidateSpaces();
-  const [alias, setAlias] = useState('');
-  const [kind, setKind] = useState<SpaceAliasKind>('brand');
-  const [showRetired, setShowRetired] = useState(false);
-  const [busy, setBusy] = useState<number | 'add' | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const active = space.aliases.filter((a) => a.active);
-  const retired = space.aliases.filter((a) => !a.active);
-  const run = async (key: number | 'add', fn: () => Promise<SpaceLedger>, done: string) => {
-    setBusy(key);
-    setError(null);
-    try {
-      await invalidate(await fn());
-      toast({ tone: 'success', title: done });
-      return true;
-    } catch (e) {
-      setError(errorMessage(e));
-      return false;
-    } finally {
-      setBusy(null);
-    }
-  };
-  return (
-    <section className="space-y-2 rounded-lg border border-line p-3" data-testid="space-aliases">
-      <p className="text-[13.5px] font-bold">别名</p>
-      <p className="text-[12px] text-ink-3">品牌名、编码图原始标注、旧名都可以搜到；改名时加新的、旧的停用（留着可以搜），不删不改。不同空间可以有一样的别名（如 4 间「客房 C5」）。</p>
-      {active.length === 0 ? (
-        <p className="text-[12.5px] text-ink-3">还没有别名。</p>
-      ) : (
-        <ul className="divide-y divide-line/70 rounded-md border border-line/70">
-          {active.map((a) => (
-            <li key={a.id} className="flex flex-wrap items-center gap-2 px-3 py-1.5 text-[13px]">
-              <Badge tone={a.kind === 'brand' ? 'lake' : 'neutral'}>{SPACE_ALIAS_LABELS[a.kind]}</Badge>
-              <span className="min-w-0 flex-1 truncate font-semibold">{a.alias}</span>
-              <span className="text-[12px] text-ink-4">
-                {a.createdByName ?? '系统'} · {formatDateTime(a.createdAt)}
-              </span>
-              <Button
-                size="sm"
-                variant="ghost"
-                loading={busy === a.id}
-                onClick={() => void run(a.id, () => api.post<SpaceLedger>(`/api/admin/spaces/${space.id}/aliases/${a.id}/retire`, {}), `已停用别名「${a.alias}」`)}
-              >
-                停用
-              </Button>
-            </li>
-          ))}
-        </ul>
-      )}
-      {retired.length > 0 && (
-        <div className="text-[12.5px] text-ink-3">
-          <button type="button" className="font-semibold text-pine hover:underline" onClick={() => setShowRetired(!showRetired)}>
-            {showRetired ? '收起' : `停用的别名 ${retired.length} 个`}
-          </button>
-          {showRetired && (
-            <ul className="mt-1 space-y-0.5">
-              {retired.map((a) => (
-                <li key={a.id}>
-                  {SPACE_ALIAS_LABELS[a.kind]}「{a.alias}」· {a.retiredByName ?? '系统'} {a.retiredAt ? formatDateTime(a.retiredAt) : ''} 停用
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-      )}
-      <div className="flex flex-wrap items-end gap-2">
-        <Select aria-label="别名类型" fullWidth={false} className="w-36" value={kind} onChange={(e) => setKind(e.target.value as SpaceAliasKind)} data-testid="space-alias-kind">
-          {SPACE_ALIAS_KINDS.map((k) => (
-            <option key={k} value={k}>
-              {SPACE_ALIAS_LABELS[k]}
-            </option>
-          ))}
-        </Select>
-        <Input
-          fullWidth={false}
-          className="h-10 min-w-[180px] flex-1"
-          placeholder="如：客房 C5"
-          aria-label="新别名"
-          maxLength={MAX_ALIAS}
-          value={alias}
-          onChange={(e) => setAlias(e.target.value)}
-          data-testid="space-alias-input"
-        />
-        <Button
-          size="sm"
-          variant="secondary"
-          loading={busy === 'add'}
-          disabled={!alias.trim()}
-          onClick={async () => {
-            if (await run('add', () => api.post<SpaceLedger>(`/api/admin/spaces/${space.id}/aliases`, { alias: alias.trim(), kind }), `已加${SPACE_ALIAS_LABELS[kind]}「${alias.trim()}」`))
-              setAlias('');
-          }}
-          data-testid="space-alias-add"
-        >
-          加别名
-        </Button>
-      </div>
-      {error && <Notice tone="error" title={error} />}
-    </section>
   );
 }
 
@@ -630,10 +417,7 @@ function FloorsZonesCard({ ledger }: { ledger: SpaceLedger }) {
       >
         楼层与区域
       </SectionTitle>
-      <p className="mt-1 text-[12.5px] text-ink-3">
-        系统基线是会所 1 至 3
-        层；公区（大堂、男汤、休息大厅……）只建区域、不建空间。楼层、区域不删除，不用了停用（里面没有在用的空间、区域时才能停用）。导入的空间没分区域的，点区域后面的「放空间」整批放进来。
-      </p>
+      <p className="mt-1 text-[12.5px] text-ink-3">楼层、区域不删除，不用了停用（里面没有在用的空间、区域才能停）。没分区域的房间，点区域后面的「放空间」整批放进来。</p>
       <div className="mt-3 space-y-3">
         {ledger.floors.map((f) => {
           const zones = ledger.zones.filter((z) => z.floorId === f.id);
@@ -843,25 +627,5 @@ function ZoneDialog({ target, ledger, onClose }: { target: Zone | { floorId: num
         {error && <Notice tone="error" title={error} />}
       </div>
     </Dialog>
-  );
-}
-
-/**
- * 旧模版（空间清单、区域清单）：点开才渲染。不用 <details>：收起的 <details> 里的内容不推进动画，
- * 里面卡片的入场动画一直结束不了（量页面宽度的用例等动画结束时会卡住）
- */
-function LegacySpaceImport() {
-  const [open, setOpen] = useState(false);
-  return (
-    <div className="rounded-lg border border-line bg-card px-4 py-3" data-testid="space-import-legacy">
-      <button type="button" className="text-[13px] font-semibold text-ink-2 hover:text-ink" aria-expanded={open} onClick={() => setOpen((o) => !o)} data-testid="space-import-legacy-toggle">
-        {open ? '收起' : '展开'}旧模版：空间清单、区域清单（逐个空间，CSV）
-      </button>
-      {open && (
-        <div className="mt-3">
-          <SpaceImportCard />
-        </div>
-      )}
-    </div>
   );
 }

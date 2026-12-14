@@ -1,12 +1,9 @@
-// 「空间台账 → 房态房型」上面的台账一栏（店主 2026-12-11：「空间」页签与房态房型重了，删掉，台账的总数与导出挪到这里，docs/CRM_ROOM_FLOW.md 第 24 节）。
-// 原来「空间」页签里离不开的几样：几个在用、停用，没核对的、客房没品牌名的，各列出房号点开详情（空间详情对话框，核对、别名、启用都在里面）；
-// 停用的空间不在树上，收在「停用的空间」里点开、改回在用；不要了的勾几个（或全选）删掉（店主 2026-12-12，docs/CRM_ROOM_FLOW.md 第 46 节）。
-// 导出空间清单、新建空间的按钮在房态房型的标题栏。
+// 「空间台账 → 房态房型」上面的台账一栏（店主 2026-12-11：「空间」页签与房态房型重了，删掉，台账的总数挪到这里，docs/CRM_ROOM_FLOW.md 第 24 节）：
+// 几个在用、停用；停用的空间不在树上，收在「停用的空间」里点开、改回在用；不要了的勾几个（或全选）删掉（店主 2026-12-12，第 46 节）。
+// 店主 2026-12-14 瘦身（docs/SPACES.md 第 15 节）：「没核对的」「客房没品牌名的」两条提醒去掉（KT2、KT3）。新建空间的按钮在房态房型的标题栏。
 
 import { useState } from 'react';
-import { Link } from 'react-router';
 import { ChevronRight } from 'lucide-react';
-import { ADMIN_SECTIONS } from '@shared/admin';
 import type { Space, SpaceLedger } from '@shared/spaces';
 import { api } from '../../lib/api';
 import { cn } from '../../lib/utils';
@@ -41,9 +38,6 @@ export function SpaceLedgerBar({ ledger, onOpen }: { ledger: SpaceLedger; onOpen
   const [showInactive, setShowInactive] = useState(false);
   const invalidate = useInvalidateSpaces();
   const c = ledger.counts;
-  const live = ledger.spaces.filter((s) => s.active).sort(byCode);
-  const unverified = live.filter((s) => s.verifyStatus !== 'confirmed');
-  const noBrand = live.filter((s) => s.businessType === '客房' && !s.aliases.some((a) => a.active && a.kind === 'brand'));
   const inactive = ledger.spaces.filter((s) => !s.active).sort(byCode);
   return (
     <div className="space-y-3" data-testid="spaces-summary">
@@ -55,28 +49,15 @@ export function SpaceLedgerBar({ ledger, onOpen }: { ledger: SpaceLedger; onOpen
         <span>
           区域 {ledger.zones.filter((z) => z.active).length} 个 · 楼层 {ledger.floors.filter((f) => f.active).length} 个
         </span>
-        <span>
-          客房 {c.roomSpaces} 间 · 已挂接客房房间 {c.roomSpacesLinked} 间
-        </span>
+        {c.roomSpaces > 0 && (
+          <span>
+            客房 {c.roomSpaces} 间 · 已挂接客房房间 {c.roomSpacesLinked} 间
+          </span>
+        )}
       </p>
       {c.spaces === 0 && (
         <Notice tone="info" title="台账还是空的">
-          先在「导入」里导入房型台账（或旧模版的区域清单、空间清单），也可以点上面「新建空间」逐个建。门店环境导入真实台账须店主同意。
-        </Notice>
-      )}
-      {unverified.length > 0 && (
-        <Notice tone="warning" title={`${unverified.length} 个空间还没核对（推断或待现场核对）`} data-testid="spaces-unverified">
-          导入时备注写了「推断」「近邻标签」的标为推断。现场核对后点房号，在详情里改成「已核对」并写明怎么核对的。
-          <CodeChips spaces={unverified} onOpen={onOpen} testId="spaces-unverified" />
-        </Notice>
-      )}
-      {noBrand.length > 0 && (
-        <Notice tone="info" title={`${noBrand.length} 间客房还没有品牌名`} data-testid="spaces-nobrand">
-          品牌图上的房名（如「客房 C5」，可能几间同名）要现场按门牌核对后，点房号在详情里加「品牌名」别名，系统不按图纸坐标推断。{' '}
-          <Link to={ADMIN_SECTIONS.rooms.path} className="font-semibold text-pine hover:underline">
-            去「客房」挂接房间
-          </Link>
-          <CodeChips spaces={noBrand} onOpen={onOpen} testId="spaces-nobrand" />
+          在「导入」里导入《房间列表》，或点上面「新建空间」逐个建。
         </Notice>
       )}
       {inactive.length > 0 && (
