@@ -1,5 +1,5 @@
 // 包房技师终端（店主 2026-12-09，docs/ROOM_TERMINAL.md）：每间技师房一台小维智能面板（显示区 155 × 88 毫米，按 1024 × 600 横屏做，BT4 / BT12），
-// 「包房终端」设备账号登录、绑一间房。技师到房核对上钟、加钟（确认后 5 秒内可撤销）、暂停计时、呼叫服务、看只读账单；
+// 2026-12-14 起（店主《技师板块包房终端需求》）全店共用一个终端号（岗位「包房终端」的账号）：每台设备用它登录后在设备上选房型、房号绑一间房。技师到房核对上钟、加钟（确认后 5 秒内可撤销）、暂停计时、呼叫服务、看只读账单；
 // 换技师 / 换项目 / 换房提交给钟房确认（BT1）；退钟、加项目店主 2026-12-10 定为从终端去掉、由钟房直接办（BT11）。
 // 终端上不显示提成（BT3），不收款、不改价。
 
@@ -60,6 +60,13 @@ export const PAUSE_REASONS = ['客人去洗手间', '客人接电话', '客人�
 export const EXTEND_UNDO_SECONDS = 5;
 /** 终端多少秒没来取数据，后台记离线 */
 export const TERMINAL_OFFLINE_SECONDS = 60;
+
+/** 在设备上绑房间要在用终端号登录以后这几分钟内（绑定就是「用终端号确认这台设备属于哪间房」：登录久了的设备换房间要重新登录） */
+export const BIND_LOGIN_MINUTES = 15;
+/** 设备钥匙的 Cookie（服务端只存 sha256；只发给 /api/room-terminal 下的接口） */
+export const ROOM_TERMINAL_DEVICE_COOKIE = 'yuzu_room_terminal';
+/** 设备钥匙：设备绑房间时自己生成的 32 字节随机数（base64url，43 位） */
+export const DEVICE_KEY_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 
 export const MAX_TERMINAL_REASON = 60;
 export const MAX_TERMINAL_NOTE = 40;
@@ -136,11 +143,41 @@ export interface TerminalRoom {
   floorCode: string;
 }
 
+/** 这台设备能不能绑房间、换房间（终端整页带着，页面按它决定绑定按钮能不能点） */
+export interface TerminalDeviceState {
+  /** 登录的账号（终端号） */
+  account: string;
+  /** 能不能现在在这台设备上绑（换）房间 */
+  canBind: boolean;
+  /** 不能绑的原因：不是终端号、登录太久要重新登录、这个账号还按旧做法绑着；能绑为 null */
+  blocked: null | 'not_terminal_account' | 'relogin' | 'legacy';
+  /** 登录以后还剩几秒可以绑（canBind 时才有，页面提示「请在 N 分钟内选好」） */
+  bindSecondsLeft: number | null;
+}
+
+/** 绑房间时选的一个房号 */
+export interface TerminalBindRoom extends TerminalRoom {
+  /** 这间房已经有终端（在用的）：换成这台要确认；没有为 null */
+  taken: { online: boolean; lastSeenAt: string | null; legacy: boolean } | null;
+}
+/** 绑房间时的一个房型（房态中心的房型；没归到房型的按业态） */
+export interface TerminalBindType {
+  key: string;
+  label: string;
+  rooms: TerminalBindRoom[];
+}
+/** GET /api/room-terminal/rooms：设备绑房间（换房间）时先选房型、再选房号；device 是现在能不能绑 */
+export interface TerminalBindOptions {
+  serverTime: string;
+  device: TerminalDeviceState;
+  types: TerminalBindType[];
+}
+
 /** GET /api/room-terminal：终端整页的数据 */
 export interface TerminalView {
   serverTime: string;
-  /** 这个账号没绑房间（后台「包房终端」里绑）为 null */
-  terminal: { id: number; note: string } | null;
+  /** 这台设备没绑房间为 null；byDevice：按设备绑的（false 是 2026-12-14 以前在后台按账号绑的旧做法） */
+  terminal: { id: number; note: string; byDevice: boolean } | null;
   room: TerminalRoom | null;
   sessions: TerminalSession[];
   requests: TerminalRequest[];
@@ -166,8 +203,11 @@ export interface TerminalBill {
 export interface TerminalRow {
   id: number;
   staffId: number;
+  /** 终端号（设备是用哪个账号绑的；旧做法时是那间房专用的账号） */
   account: string;
   accountName: string;
+  /** 按设备绑的（false：2026-12-14 以前在后台按账号绑的旧做法，解绑以后在设备上用终端号重新绑） */
+  byDevice: boolean;
   room: TerminalRoom;
   note: string;
   online: boolean;
@@ -188,8 +228,8 @@ export interface TerminalAdminView {
   calls: ServiceCall[];
   /** 正在暂停的钟（钟房能替终端恢复） */
   paused: { sessionId: number; pauseId: number; sessionNo: string; roomLabel: string; techLabel: string; pausedAt: string; reason: string }[];
-  /** 绑定用（有「维护技师名册」权限才给）：还没绑房间的「包房终端」账号、还没绑终端的技师房 */
-  bindable: { accounts: { id: number; username: string; displayName: string }[]; rooms: TerminalRoom[] } | null;
+  /** 终端号（有「维护技师名册」权限才给）：岗位「包房终端」的账号、各绑了几台设备；legacyRoom 是旧做法按账号绑着的房间 */
+  accounts: { id: number; username: string; displayName: string; devices: number; legacyRoom: string | null }[] | null;
 }
 
 /** GET /api/room-terminals/calls/live：康美养生页的呼叫弹窗（长轮询，TO3）。version 没变时服务端最多等 LIVE_CALL_WAIT_SECONDS 秒再回 */

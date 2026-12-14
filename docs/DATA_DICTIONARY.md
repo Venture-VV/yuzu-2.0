@@ -7,7 +7,7 @@
 「只追加」的表（账本、流水、审批动作、归档表）有触发器拒绝改删，改错走冲正或作废登记。
 列表里「键」：`PK` 主键；「引用」是外键指向的表。
 
-共 585 张表、7015 列。
+共 585 张表、7016 列。
 
 ## 目录
 
@@ -6333,21 +6333,22 @@ ERP 供应链优化需求 11：价目表项目编码登记——门店的一项�
 
 ### room_terminals
 
-包房技师终端：设备账号（岗位 room_terminal）绑哪一间技师房；解绑只把 active 改成 false（历史留着）。没有金额列
+包房技师终端：哪台设备（或旧做法的哪个账号）绑哪一间技师房；解绑只把 active 改成 false（历史留着）。没有金额列
 
 | 列 | 类型 | 键 | 可空 | 默认 | 引用 | 说明 |
 | --- | --- | --- | --- | --- | --- | --- |
 | id | bigint | PK |  | nextval('room_terminals_id_seq'::regclass) |  |  |
 | store_id | bigint |  |  | yuzu_store() | stores |  |
-| staff_id | bigint |  |  |  | staff |  |
+| staff_id | bigint |  |  |  | staff | 用哪个终端号（岗位 room_terminal 的账号）绑的；旧做法（device_hash 为空）时就是那间房专用的账号 |
 | space_id | bigint |  |  |  | spaces |  |
 | note | text |  |  | ''::text |  |  |
 | active | boolean |  |  | true |  |  |
 | last_seen_at | timestamp with time zone |  | 是 |  |  | 终端最近一次取数据的时刻（每 15 秒最多记一次）：后台看在不在线 |
-| created_by | bigint |  |  |  | staff |  |
+| created_by | bigint |  |  |  | staff | 谁绑的：设备上绑的是登录的终端号，旧做法是后台操作的店长 |
 | created_at | timestamp with time zone |  |  | now() |  |  |
 | ended_by | bigint |  | 是 |  | staff |  |
 | ended_at | timestamp with time zone |  | 是 |  |  |  |
+| device_hash | text |  | 是 |  |  | 设备钥匙的 sha256（十六进制）：设备在房间里用终端号登录、选房型房号绑定时生成，钥匙只在那台设备上；空 = 旧做法，按账号认（一个账号一间） |
 
 ### room_type_imports
 

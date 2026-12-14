@@ -1,5 +1,6 @@
 // CRM「技师 → 包房终端」（店主 2026-12-09，docs/ROOM_TERMINAL.md 第 6 节）：
-//   · 终端：每间房的终端在不在线、房里的钟（上钟中 / 暂停 / 待上钟）；有「维护技师名册」的绑定、解绑；
+//   · 终端：每间房的终端在不在线、房里的钟（上钟中 / 暂停 / 待上钟）；有「维护技师名册」的解绑。
+//     绑定 2026-12-14 起在设备上做（店主《技师板块包房终端需求》）：全店一个终端号，设备用它登录后选房型、房号；这里列终端号与各绑了几台；
 //   · 申请：终端提交的换技师 / 换项目 / 换房（BT1；退钟、加项目钟房直接办，终端不再提交，BT11）——钟房在房态里办好后点「已办好」，或驳回（写原因，终端看得到）；
 //   · 呼叫：前台、钟房、房务点「响应」「完成」；
 //   · 正在暂停的钟：钟房能替终端恢复计时（写一句说明）。
@@ -7,7 +8,7 @@
 
 import { useCallback, useState } from 'react';
 import { Link } from 'react-router';
-import { IdCard, Link2, Play, RefreshCw, Unlink2 } from 'lucide-react';
+import { IdCard, Play, RefreshCw, Unlink2 } from 'lucide-react';
 import { SERVICE_CALL_STATUS_LABELS, SERVICE_CALL_TARGET_LABELS, TERMINAL_REQUEST_LABELS, TERMINAL_REQUEST_STATUS_LABELS, type TerminalAdminView } from '@shared/room-terminal';
 import { api, errorMessage, isRejected } from '../../lib/api';
 import { useLivePoll } from '../../lib/livePoll';
@@ -17,9 +18,8 @@ import { formatTime, relativeTime, uuid } from '../../lib/utils';
 import { PageHeader } from '../../components/AppShell';
 import { LoadFailed } from '../../components/LoadFailed';
 import { ReasonDialog } from '../../components/ReasonDialog';
-import { Dialog } from '../../components/Overlay';
 import { DataTable } from '../../components/DataTable';
-import { Badge, Button, Card, Field, Input, Notice, SectionTitle, Select, Skeleton } from '../../components/ui';
+import { Badge, Button, Card, Notice, SectionTitle, Skeleton } from '../../components/ui';
 
 const POLL_MS = 10_000;
 
@@ -30,7 +30,6 @@ export function RoomTerminalAdminPage() {
   const [notice, setNotice] = useState<{ tone: 'success' | 'error' | 'warning'; text: string } | null>(null);
   const [reject, setReject] = useState<number | null>(null);
   const [resume, setResume] = useState<{ sessionId: number; pauseId: number } | null>(null);
-  const [binding, setBinding] = useState(false);
   const [busy, setBusy] = useState(false);
   const now = useServerNow(view?.serverTime, 30_000);
 
@@ -84,11 +83,6 @@ export function RoomTerminalAdminPage() {
             <Button variant="ghost" icon={<RefreshCw className="size-4" aria-hidden />} onClick={() => void load()}>
               刷新
             </Button>
-            {view?.bindable && (
-              <Button variant="primary" icon={<Link2 className="size-4" aria-hidden />} onClick={() => setBinding(true)} data-testid="rta-bind">
-                绑定终端
-              </Button>
-            )}
           </div>
         }
       />
@@ -112,7 +106,7 @@ export function RoomTerminalAdminPage() {
               <Card className="p-4">
                 <SectionTitle>终端</SectionTitle>
                 {view.terminals.length === 0 ? (
-                  <p className="text-[13px] text-ink-3">还没有终端。先在后台「员工」里建一个岗位为「包房终端」的专用账号，再点右上角「绑定终端」绑到一间技师房。</p>
+                  <p className="text-[13px] text-ink-3">还没有终端。在房间里的设备上打开门店系统，用终端号登录，选房型、房号确认，就绑好了。</p>
                 ) : (
                   <DataTable
                     variant="plain"
@@ -136,15 +130,24 @@ export function RoomTerminalAdminPage() {
                       {
                         key: 'account',
                         header: '终端',
-                        cell: (t) => (
-                          <>
-                            {t.accountName}
-                            <span className="block text-[12px] text-ink-3">
-                              {t.account}
-                              {t.note ? ` · ${t.note}` : ''}
-                            </span>
-                          </>
-                        ),
+                        cell: (t) =>
+                          t.byDevice ? (
+                            <>
+                              设备 · 终端号 {t.account}
+                              <span className="block text-[12px] text-ink-3">{formatTime(t.createdAt)} 在设备上绑的</span>
+                            </>
+                          ) : (
+                            <>
+                              <span className="flex flex-wrap items-center gap-1.5">
+                                {t.accountName}
+                                <Badge tone="yuzu">旧做法</Badge>
+                              </span>
+                              <span className="block text-[12px] text-ink-3">
+                                账号 {t.account}
+                                {t.note ? ` · ${t.note}` : ''}：解绑后在设备上用终端号重新绑
+                              </span>
+                            </>
+                          ),
                       },
                       {
                         key: 'online',
@@ -179,7 +182,7 @@ export function RoomTerminalAdminPage() {
                         header: '操作',
                         align: 'right',
                         cell: (t) =>
-                          view.bindable ? (
+                          view.accounts ? (
                             <Button
                               size="sm"
                               variant="ghost"
@@ -196,6 +199,8 @@ export function RoomTerminalAdminPage() {
                   />
                 )}
               </Card>
+
+              {view.accounts && <AccountsCard accounts={view.accounts} />}
 
               <Card className="p-4">
                 <SectionTitle
@@ -353,89 +358,37 @@ export function RoomTerminalAdminPage() {
           resume && (await act(`/api/room-terminals/sessions/${resume.sessionId}/resume`, { clientKey: uuid(), pauseId: resume.pauseId, note }, '已恢复计时')) && setResume(null)
         }
       />
-      {view?.bindable && (
-        <BindDialog
-          open={binding}
-          bindable={view.bindable}
-          busy={busy}
-          onClose={() => setBinding(false)}
-          onConfirm={async (body) => (await act('/api/room-terminals', body, '已绑定：在平板上用这个账号登录就进包房终端')) && setBinding(false)}
-        />
-      )}
     </div>
   );
 }
 
-function BindDialog({
-  open,
-  bindable,
-  busy,
-  onClose,
-  onConfirm,
-}: {
-  open: boolean;
-  bindable: NonNullable<TerminalAdminView['bindable']>;
-  busy: boolean;
-  onClose: () => void;
-  onConfirm: (body: { staffId: number; spaceId: number; note: string }) => Promise<unknown>;
-}) {
-  const [staffId, setStaffId] = useState('');
-  const [spaceId, setSpaceId] = useState('');
-  const [note, setNote] = useState('');
-  const [error, setError] = useState<string | null>(null);
+/** 终端号（店主 2026-12-14：不再给每间房建账号，全店一个终端号，设备上选房型房号绑定）：各绑了几台设备、还按旧做法绑着的提醒 */
+function AccountsCard({ accounts }: { accounts: NonNullable<TerminalAdminView['accounts']> }) {
   return (
-    <Dialog
-      open={open}
-      onClose={onClose}
-      title="绑定终端"
-      description="一个「包房终端」账号绑一间技师房；绑好以后那台平板只能看、只能操作这一间"
-      footer={
-        <>
-          <Button variant="ghost" onClick={onClose}>
-            不绑了
-          </Button>
-          <Button
-            variant="primary"
-            loading={busy}
-            onClick={() => {
-              if (!staffId || !spaceId) return setError('请选账号和房间');
-              setError(null);
-              void onConfirm({ staffId: Number(staffId), spaceId: Number(spaceId), note: note.trim() });
-            }}
-            data-testid="rta-bind-confirm"
-          >
-            绑定
-          </Button>
-        </>
-      }
-    >
-      <div className="space-y-4">
-        {bindable.accounts.length === 0 && <Notice tone="info">没有可绑的账号：在后台「员工」里添加员工，选「专用账号 → 包房终端」。</Notice>}
-        <Field label="终端账号" htmlFor="rta-account">
-          <Select id="rta-account" value={staffId} onChange={(e) => setStaffId(e.target.value)} data-testid="rta-account">
-            <option value="">请选择</option>
-            {bindable.accounts.map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.displayName}（{a.username}）
-              </option>
-            ))}
-          </Select>
-        </Field>
-        <Field label="房间" htmlFor="rta-room" hint="只列还没有终端的技师服务房间">
-          <Select id="rta-room" value={spaceId} onChange={(e) => setSpaceId(e.target.value)} data-testid="rta-room">
-            <option value="">请选择</option>
-            {bindable.rooms.map((r) => (
-              <option key={r.id} value={r.id}>
-                {r.label}（{r.floorCode}）
-              </option>
-            ))}
-          </Select>
-        </Field>
-        <Field label="备注（选填）" htmlFor="rta-note">
-          <Input id="rta-note" value={note} maxLength={40} onChange={(e) => setNote(e.target.value)} placeholder="例如：小维面板 #3" />
-        </Field>
-        {error && <Notice tone="error">{error}</Notice>}
-      </div>
-    </Dialog>
+    <Card className="p-4" data-testid="rta-accounts">
+      <SectionTitle>终端号</SectionTitle>
+      {accounts.length === 0 ? (
+        <Notice tone="info">还没有终端号：在后台「员工 → 添加员工 → 专用账号 → 包房终端」建一个（全店共用一个就够），房间里的每台设备都用它登录。</Notice>
+      ) : (
+        <ul className="divide-y divide-line">
+          {accounts.map((a) => (
+            <li key={a.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5" data-testid={`rta-account-${a.username}`}>
+              <span className="text-[14px] font-semibold">
+                {a.username}
+                <span className="ml-1.5 text-[12.5px] font-normal text-ink-3">{a.displayName}</span>
+              </span>
+              {a.legacyRoom ? (
+                <span className="text-[12.5px] text-ember-deep">按旧做法绑着 {a.legacyRoom}：在上面解绑那一行以后，才能用它绑设备</span>
+              ) : (
+                <Badge tone={a.devices > 0 ? 'pine' : 'neutral'}>{a.devices > 0 ? `绑了 ${a.devices} 台设备` : '还没绑设备'}</Badge>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      <p className="mt-2 text-[12px] text-ink-3">
+        绑设备：在房间里的设备上打开门店系统，用终端号登录，先选房型、再选房号，确认这台设备属于哪一间。一间房同时只有一台终端；换设备时在新设备上选这间房、确认替换，原来那台自动解绑。
+      </p>
+    </Card>
   );
 }

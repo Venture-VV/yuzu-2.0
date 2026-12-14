@@ -1,6 +1,7 @@
 // 包房技师终端（店主 2026-12-09，docs/ROOM_TERMINAL.md）：技师房里的小维智能面板（显示区 155 × 88 毫米），按 1024 × 600 横屏做（BT4 / BT12）；
 // 1280 宽以下两侧栏收窄、顶栏与边距变小，1280 宽起照原来的版式。
-// 整页没有门店系统的导航（bare 外壳）；「包房终端」设备账号登录后直接进来，只能看、只能操作后台绑给它的那一间房。
+// 整页没有门店系统的导航（bare 外壳）；终端号（「包房终端」账号）登录后直接进来，只能看、只能操作这台设备绑的那一间房。
+// 没绑房间的设备先在这里选房型、房号绑定（店主 2026-12-14，BindPanel.tsx）；顶栏「换房间」把这台设备换到别的房间。
 //   左：这间房里还没结束的钟；中：选中的那一张——待上钟的刷工牌、核对客人手牌、上钟并播报，上钟中的大倒计时（按服务器时间）与操作；
 //   右：提交给钟房的申请、呼叫服务的进度。
 // 加钟、下钟（12.13 第 1 条，docs/TECH_1213.md 第 2 节）确认后 5 秒才发（这段时间点「撤销」什么都不发）；换技师 / 换项目 / 换房只提交申请，钟房确认（BT1）；
@@ -9,7 +10,7 @@
 // 暂停的时间不计入提成（BT2）；不显示提成（BT3）。写操作不做乐观更新：没收到结果的进上方「结果待确认」，只能原样重提。
 
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import { BellRing, Clock3, Hand, LogOut, Pause, Play, Plus, ReceiptText, RefreshCw, Repeat2, TimerOff, TriangleAlert, UserRound } from 'lucide-react';
+import { BellRing, Clock3, DoorOpen, Hand, LogOut, Pause, Play, Plus, ReceiptText, RefreshCw, Repeat2, TimerOff, TriangleAlert, UserRound } from 'lucide-react';
 import { normalizeTagCode } from '@shared/frontdesk';
 import { CARD_UID_PATTERN, normalizeCardUid } from '@shared/frontdesk-risk';
 import { formatYuan } from '@shared/money';
@@ -40,7 +41,8 @@ import { cn, formatTime } from '../../lib/utils';
 import { Badge, Button, Field, Input, Notice, Spinner } from '../../components/ui';
 import { Dialog } from '../../components/Overlay';
 import { DataTable } from '../../components/DataTable';
-import { callOp, extendBlocked as extendBlockedBy, extendOp, pauseOp, requestOp, resumeOp, terminalOpLabel, terminalOps } from './terminalOps';
+import { bindOps, callOp, extendBlocked as extendBlockedBy, extendOp, pauseOp, requestOp, resumeOp, terminalOpLabel, terminalOps } from './terminalOps';
+import { BindPanel } from './BindPanel';
 
 const POLL_MS = 5_000;
 const CALL_TYPE_LABELS: Record<TerminalSession['callType'], string> = { designated: '点钟', rotation: '轮钟', call: '叫钟' };
@@ -86,6 +88,9 @@ export function RoomTerminalPage() {
   const speech = useSpeech();
   const allPending = terminalOps.useOps();
   const pending = allPending.filter((o) => o.staffId === staffId);
+  // 设备绑房间：没确认的绑定（没收到结果）留在绑定页上原样重提；换房间时打开绑定页
+  const bindPending = bindOps.useOps().filter((o) => o.staffId === staffId).length > 0;
+  const [changingRoom, setChangingRoom] = useState(false);
   // 正在发的加钟（本机记录在发出去的这段时间不列在「结果待确认」里）
   const [extending, setExtending] = useState<number | null>(null);
   const extendBlocked = (sessionId: number) => extendBlockedBy(sessionId, { counting: undo !== null, sending: extending !== null, pending: allPending });
@@ -177,20 +182,27 @@ export function RoomTerminalPage() {
       </Shell>
     );
   }
-  if (!view.terminal || !view.room) {
+  const bound = view.terminal && view.room ? view.room : null;
+  if (!bound || changingRoom || bindPending) {
     return (
-      <Shell roomLabel={null} onReload={() => void load()}>
-        <div className="grid flex-1 place-items-center p-8">
-          <Notice tone="warning" title="这台终端还没绑房间" data-testid="rt-unbound">
-            请店长在门店系统「技师 → 包房终端」里，把账号「{session.staff.displayName}」绑到这间房，绑好以后这里会自动刷新。
-          </Notice>
-        </div>
+      <Shell roomLabel={bound?.label ?? null} serverTime={view.serverTime} offline={!!loadError} onReload={() => void load()}>
+        <BindPanel
+          staffId={staffId}
+          currentSpaceId={bound?.id ?? null}
+          onCancel={bound ? () => setChangingRoom(false) : undefined}
+          onBound={(v) => {
+            setView(v);
+            setChangingRoom(false);
+            setSelected(null);
+            say('success', `已绑定：这台设备属于 ${v.room?.label ?? '这间房'}`);
+          }}
+        />
       </Shell>
     );
   }
 
   return (
-    <Shell roomLabel={view.room.label} serverTime={view.serverTime} offline={!!loadError} onReload={() => void load()}>
+    <Shell roomLabel={bound.label} serverTime={view.serverTime} offline={!!loadError} onReload={() => void load()} onChangeRoom={() => setChangingRoom(true)}>
       {pending.length > 0 && (
         <div className="border-b border-ember/40 bg-ember-soft px-5 py-2.5" data-testid="rt-pending">
           <p className="flex items-center gap-2 text-[13px] font-semibold text-ember-deep">
@@ -430,8 +442,22 @@ export function RoomTerminalPage() {
   );
 }
 
-/** 整页外框：顶栏写房间、服务器时间与「退出登录」 */
-function Shell({ roomLabel, serverTime, offline, onReload, children }: { roomLabel: string | null; serverTime?: string; offline?: boolean; onReload: () => void; children: ReactNode }) {
+/** 整页外框：顶栏写房间、服务器时间、「换房间」（绑好了才有）与「退出登录」 */
+function Shell({
+  roomLabel,
+  serverTime,
+  offline,
+  onReload,
+  onChangeRoom,
+  children,
+}: {
+  roomLabel: string | null;
+  serverTime?: string;
+  offline?: boolean;
+  onReload: () => void;
+  onChangeRoom?: () => void;
+  children: ReactNode;
+}) {
   const now = useServerNow(serverTime, 1000);
   return (
     <div className="flex h-dvh flex-col overflow-x-clip bg-paper text-ink" data-testid="room-terminal">
@@ -448,6 +474,11 @@ function Shell({ roomLabel, serverTime, offline, onReload, children }: { roomLab
           <Button size="sm" variant="ghost" icon={<RefreshCw className="size-3.5" aria-hidden />} onClick={onReload}>
             刷新
           </Button>
+          {onChangeRoom && (
+            <Button size="sm" variant="ghost" icon={<DoorOpen className="size-3.5" aria-hidden />} onClick={onChangeRoom} data-testid="rt-change-room">
+              换房间
+            </Button>
+          )}
           <Button size="sm" variant="ghost" icon={<LogOut className="size-3.5" aria-hidden />} onClick={() => void api.post('/api/auth/logout').finally(() => window.location.assign('/login'))}>
             退出登录
           </Button>
