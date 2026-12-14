@@ -25,10 +25,10 @@ const ROW_MID = 55.45;
 // 原来按字数估（英文一个字 8.2、中文 14），长的英文名估少了会被裁掉一截。现在用页面上的字体在画布上量；
 // 字体下载完（document.fonts 的 loadingdone）重新量一次。量不了（没有画布）时照旧按字数估。
 
-// 分类的英文是衬线展示体（8.1.14，品牌部，PC1；样式表的 --em-en-display）：量宽用同一串字体。
-// 8.3.9（PE1）起 Lusitana 排在最前（随应用打包），与样式表的 --em-en-display 同一串
-const EN_FONTS = "'Lusitana', 'Tangqi Brand En', 'Playfair Display', 'Average Sans', 'Zhuque Fangsong', 'FangSong', serif";
-const ZH_FONTS = "'Tangqi Brand Latin', 'Em Zh Num', 'Zhuque Fangsong', 'FangSong', 'STFangsong', 'Songti SC', 'Noto Serif CJK SC', serif";
+// 分类的英文是衬线展示体（8.1.14，品牌部，PC1；样式表的 --em-en-display）：量宽用同一串字体（去掉最前面只管行高的行框字体）。
+// 8.4.x（品牌部《工作台字体需求》，ZX1–ZX5）：数字 TW-Sung、英文 Source Serif Light 110%、中文 TW-Sung，与样式表同一串
+const EN_FONTS = "'Em Num', 'Em En', 'TW-Sung', 'Zhuque Fangsong', serif";
+const ZH_FONTS = "'Em Num', 'Em Latin', 'TW-Sung', 'Zhuque Fangsong', 'Songti SC', 'Noto Serif CJK SC', serif";
 /** 分类名最多缩到设计稿的几成：再长的末尾显示「…」（一般是后台的英文名太长，后台填英文名的地方有提示） */
 export const CAT_MIN_SCALE = 0.8;
 
@@ -249,7 +249,8 @@ export function Header({
   const spacingEn = 0.03;
   const enMain = { size: mainOv?.size ?? 12, ls: mainOv?.ls ?? spacingEn };
   const zhMain = { size: mainOv?.size ?? 14, ls: mainOv?.ls ?? 0 };
-  const zhSub = { size: subOv?.size ?? 9, ls: subOv?.ls ?? (lang === 'en' ? 0.027 : 0) };
+  // 切到英文时整页不再补字距（8.4.x，ZX6；以前给 Average Sans 补 0.027em）
+  const zhSub = { size: subOv?.size ?? 9, ls: subOv?.ls ?? 0 };
   const enSub = { size: subOv?.size ?? 8, ls: subOv?.ls ?? spacingEn };
   const widest = Math.max(
     1,

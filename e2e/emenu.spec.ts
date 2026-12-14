@@ -1020,7 +1020,7 @@ test.describe('8.0.10 点餐系统 · 平板电子菜单', () => {
     await clearEmenuStorage(page);
   });
 
-  test('8.1.5 授权的英文字体：门店服务器放了 en.woff2 就换上（根节点带 data-brand-en、去掉补的字距）；没放照旧用顶替的字体（合成菜单，只读）', async ({ page }, info) => {
+  test('8.1.5 授权的英文字体：门店服务器放了 en.woff2 就取（根节点带 data-brand-en）；8.4.x 起英文统一是 Source Serif，放没放都不补字距（合成菜单，只读）', async ({ page }, info) => {
     test.skip(info.project.name !== '门店电脑', '与屏幕尺寸无关，只跑一次');
     const writes = await mockEmenu(page, () => syntheticMenu());
     await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -1031,7 +1031,7 @@ test.describe('8.0.10 点餐系统 · 平板电子菜单', () => {
     await expect(page.getByTestId('emenu-start')).toBeVisible();
     await page.waitForTimeout(500);
     await expect(page.getByTestId('emenu')).not.toHaveAttribute('data-brand-en');
-    // 英文（.em-en）的字距：100 号字时顶替字体补 0.027em = 2.7px，换上授权字体后不补
+    // 英文（.em-en）的字距：以前 100 号字时给顶替字体补 0.027em = 2.7px；8.4.x 起英文是 Source Serif Light 110%，不补（ZX6）
     const spacing = () =>
       page.getByTestId('emenu').evaluate((root) => {
         const probe = document.createElement('span');
@@ -1042,7 +1042,7 @@ test.describe('8.0.10 点餐系统 · 平板电子菜单', () => {
         probe.remove();
         return value;
       });
-    expect(await spacing()).toBeCloseTo(2.7, 1);
+    expect(await spacing()).toBe(0);
     // 放了：用随应用打包的一个开源 WOFF2 当作授权文件
     const woff2 = readFileSync(fileURLToPath(new URL('../node_modules/@fontsource/average-sans/files/average-sans-latin-400-normal.woff2', import.meta.url)));
     await page.route('**/api/emenu/fonts/brand-en', (route) => route.fulfill({ status: 200, contentType: 'font/woff2', body: woff2 }));

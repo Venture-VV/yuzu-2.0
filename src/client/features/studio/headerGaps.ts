@@ -21,6 +21,14 @@ export interface HeaderGap {
 /** 分类那一块最窄多少 */
 export const CATS_MIN_W = 120;
 
+/**
+ * 改间距时挪的量、存下的位置取到 0.01（8.4.x）。以前取到 0.1：放大一档的默认位置本身不在 0.1 上（按 1.3 倍算出来的，
+ * 如订单 830.365），手牌的左边又跟着字宽走（右边贴住 984、往左长，字体一换就变），挪的量舍一次、存的位置再舍一次，
+ * 右边「间距」里填 30 会显示 29.9（2026-12-14 英文换 Source Serif 正体以后 CI 上碰到）。取到 0.01 两次加起来不到 0.01，
+ * 画布上量回来的间距照填的数显示（量的位置本身也只差几百分之一）。
+ */
+export const roundSpot = (v: number) => Math.round(v * 100) / 100;
+
 /** 从左到右排好的几块（按框的中心） */
 export function headerOrder(boxes: ReadonlyMap<string, Box>): string[] {
   return [...boxes.entries()].sort((a, b) => a[1].x + a[1].w / 2 - (b[1].x + b[1].w / 2)).map(([k]) => k);
@@ -55,8 +63,8 @@ export function editHeaderGap(boxes: ReadonlyMap<string, Box>, index: number, va
   const order = headerOrder(boxes);
   const c = order.indexOf(cats);
   if (!g || c < 0) return null;
-  // 挪的量取到 0.1（位置都存到 0.1）：挪动的几块与分类那一边一起挪同样的量，别的间距一点不变
-  const delta = Math.round((value - g.value) * 10) / 10;
+  // 挪的量取到 0.01（roundSpot）：挪动的几块与分类那一边一起挪同样的量，别的间距不变
+  const delta = roundSpot(value - g.value);
   if (Math.abs(delta) < 1e-9) return { moves: [], cats: null };
   const catsBox = boxes.get(cats)!;
   if (index <= c) {

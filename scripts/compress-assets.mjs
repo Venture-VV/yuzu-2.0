@@ -1,5 +1,8 @@
 // 前端构建产物预先压缩（gzip、brotli）：服务端按浏览器声明的 Accept-Encoding 直接发压缩好的文件
-// （@fastify/static 的 preCompressed），不在每次请求时压缩。只压缩文本类文件；字体、图片本身已经压缩过，不再处理。
+// （@fastify/static 的 preCompressed），不在每次请求时压缩。只压缩文本类文件；图片、WOFF2 字体本身已经压缩过，不再处理。
+// 没压缩过的 TTF / OTF 字体也压（品牌部《工作台字体需求》，docs/EMENU.md 第 26 节）：电子菜单的 TW-Sung 照品牌部给的原样发
+// （只修了一处表头），7.8 MB 的 TTF gzip 后约 4.3 MB；浏览器解开后与原文件逐字节一样。brotli 用 9 档（约 2 秒，
+// 11 档要 18 秒、只再小 4%），免得 CI 每次构建多等。
 // 测试服首次打开慢（主脚本约 1 MB、没有压缩传输），Codex 2026-10-30 实测 gzip 后约小 72%。
 // 8.3.6（CI 提速，docs/TESTING.md 第 7 节）：几个文件同时压（zlib 的异步接口在线程池里跑，按核数并发），压出来的字节与原来逐个同步压的一样；
 // 原来逐个同步压，brotli 最高档压 17 MB 文本要 30 多秒，比 vite 构建本身慢十倍，CI 里每个要构建的 job 都付一遍。
@@ -15,6 +18,8 @@ const brotliAsync = promisify(brotliCompress);
 
 const root = process.argv[2] ?? 'dist/client';
 const TEXT = new Set(['.js', '.mjs', '.css', '.html', '.svg', '.json', '.txt', '.webmanifest']);
+/** 没压缩过的字体：也压，brotli 降到 9 档 */
+const RAW_FONT = new Set(['.ttf', '.otf']);
 /** 太小的文件压缩后省不了多少，还多一次查找，不压 */
 const MIN_BYTES = 1024;
 
@@ -43,7 +48,7 @@ async function compress(path) {
   if (data.length < MIN_BYTES) return;
   const [gzipped, brotli] = await Promise.all([
     gzipAsync(data, { level: 9 }),
-    brotliAsync(data, { params: { [constants.BROTLI_PARAM_QUALITY]: 11, [constants.BROTLI_PARAM_SIZE_HINT]: data.length } }),
+    brotliAsync(data, { params: { [constants.BROTLI_PARAM_QUALITY]: RAW_FONT.has(extname(path)) ? 9 : 11, [constants.BROTLI_PARAM_SIZE_HINT]: data.length } }),
   ]);
   // 压缩后不比原文件小就不留（服务端找不到压缩文件时照常发原文件）
   if (gzipped.length < data.length) await writeFile(`${path}.gz`, gzipped);
@@ -56,7 +61,7 @@ async function compress(path) {
 
 // 大文件先压（最慢的那个先开始，总用时接近最大的一个文件），同时最多压「核数」个
 const queue = [];
-for (const path of all) if (TEXT.has(extname(path))) queue.push({ path, size: (await stat(path)).size });
+for (const path of all) if (TEXT.has(extname(path)) || RAW_FONT.has(extname(path))) queue.push({ path, size: (await stat(path)).size });
 queue.sort((a, b) => b.size - a.size || a.path.localeCompare(b.path));
 let next = 0;
 await Promise.all(

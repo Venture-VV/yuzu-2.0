@@ -1,0 +1,21 @@
+TW-Sung (全字庫正宋體), file TW-Sung-98-1-2-dev.ttf, font name TW-Sung / TW-Sung-98_1, Version 103.1
+
+Source: CNS11643 中文標準交換碼全字庫（全字庫）, Government Open Data Platform dataset 5961
+https://data.gov.tw/dataset/5961
+
+License used: 政府資料開放授權條款－第1版 (Open Government Data License, version 1.0)
+https://data.gov.tw/license
+The dataset page states that the fonts may be used under either the Open Government Data License version 1.0
+or the SIL Open Font License 1.1, one license at a time. This project uses the Open Government Data License 1.0.
+
+Attribution: 本字型取自政府資料開放平臺「CNS11643中文標準交換碼全字庫(簡稱全字庫)」資料集，依政府資料開放授權條款－第1版使用。
+
+Copyright notice embedded in the font (name table, ID 0), kept unchanged:
+(c) 2014 RDEC, Executive Yuan, ROC. These fonts are licensed under a Creative Commons "Attribution-NoDerivs 3.0 Taiwan" License, and allowed for redistribution, as long as they are passed along unchanged with the original font name and copyright notice.
+
+Change made (3 bytes, scripts/emenu-fonts.py sung): the vhea table version was 0x00010001, which is not a valid
+version, and the OpenType Sanitizer in Chrome and Firefox rejects the whole font because of it. It is set to
+0x00010000 (1.0) and the vhea table checksum and head.checkSumAdjustment are recomputed. Glyphs, metrics, names
+and the copyright notice are untouched.
+  file as received from the brand department: SHA-256 668c97e7fa4a4b86242fd7bf5c8be207c100e598b06d57d9a87267211410e0c1
+  file shipped here:                          SHA-256 b588adc33ff981bdfd5db91ab11275051d826448dd50e3807f01281ba960d44f

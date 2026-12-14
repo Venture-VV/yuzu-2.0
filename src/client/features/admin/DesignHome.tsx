@@ -60,7 +60,8 @@ export function DesignHome() {
               </span>
             </SectionTitle>
             <p className="mt-1 mb-3 text-[12.5px] text-ink-3">
-              平板菜单的英文标题用品牌字体 ABC Arizona Flare（授权文件放在门店服务器上，不进代码库）。在「素材库 → 用途」里换成库里的字体；没设时读服务器上的授权文件。
+              平板电子菜单（含工作台画布、后台版面预览）的中文与数字是 TW-Sung，英文是 Source Serif Light（字宽 110%），都随应用打包（品牌部《工作台字体需求》）。下面的 ABC Arizona Flare
+              是以前的品牌英文字体（授权文件放在门店服务器上，不进代码库），在「素材库 → 用途」里换成库里的字体；没设时读服务器上的授权文件。
             </p>
             <BrandFontNotice />
           </Card>

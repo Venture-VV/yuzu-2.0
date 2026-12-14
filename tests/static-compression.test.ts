@@ -1,6 +1,7 @@
 // 前端静态资源预压缩（测试服首次打开慢：主脚本约 1 MB、没有压缩传输）：
 //   构建时用 scripts/compress-assets.mjs 写出 .br / .gz，服务端按浏览器的 Accept-Encoding 直接发压缩好的文件；
-//   内容类型、缓存规则、nosniff 不变；不支持压缩的浏览器照常拿到原文件；小文件、字体不压缩。
+//   内容类型、缓存规则、nosniff 不变；不支持压缩的浏览器照常拿到原文件；小文件、WOFF2 字体不压缩，没压缩过的 TTF 字体压缩
+//   （电子菜单的 TW-Sung 照原样发 7.8 MB 的 TTF，docs/EMENU.md 第 26 节）。
 
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
@@ -17,6 +18,8 @@ let ctx: TestContext;
 let app: FastifyInstance;
 let dir: string;
 const js = 'console.log("柚子 yuzu");\n'.repeat(400);
+/** 没压缩过的字体：字形数据重复得多，压得动 */
+const ttf = Buffer.concat([Buffer.from([0, 1, 0, 0]), Buffer.alloc(8192, 3)]);
 
 beforeAll(async () => {
   ctx = await setup();
@@ -25,6 +28,7 @@ beforeAll(async () => {
   await writeFile(join(dir, 'index.html'), '<!doctype html><title>柚子</title>');
   await writeFile(join(dir, 'assets', 'app-abc123.js'), js);
   await writeFile(join(dir, 'assets', 'font-abc123.woff2'), Buffer.alloc(4096, 7));
+  await writeFile(join(dir, 'assets', 'sung-abc123.ttf'), ttf);
   // 与构建时同一个脚本
   execFileSync(process.execPath, ['scripts/compress-assets.mjs', dir]);
   const before = process.env.STATIC_DIR;
@@ -48,6 +52,20 @@ describe('静态资源预压缩', () => {
     expect(existsSync(join(dir, 'assets', 'app-abc123.js.gz'))).toBe(true);
     expect(existsSync(join(dir, 'index.html.br'))).toBe(false);
     expect(existsSync(join(dir, 'assets', 'font-abc123.woff2.gz'))).toBe(false);
+  });
+
+  it('没压缩过的 TTF 字体也预压缩；浏览器解开后与原文件逐字节一样，类型照旧是字体', async () => {
+    const br = await app.inject({ url: '/assets/sung-abc123.ttf', headers: { 'accept-encoding': 'gzip, br' } });
+    expect(br.statusCode).toBe(200);
+    expect(br.headers['content-encoding']).toBe('br');
+    expect(br.headers['content-type']).toMatch(/^font\/ttf/);
+    expect(br.headers['cache-control']).toBe('public, max-age=31536000, immutable');
+    expect(brotliDecompressSync(br.rawPayload).equals(ttf)).toBe(true);
+    const gz = await app.inject({ url: '/assets/sung-abc123.ttf', headers: { 'accept-encoding': 'gzip' } });
+    expect(gunzipSync(gz.rawPayload).equals(ttf)).toBe(true);
+    const plain = await app.inject({ url: '/assets/sung-abc123.ttf' });
+    expect(plain.headers['content-encoding']).toBeUndefined();
+    expect(plain.rawPayload.equals(ttf)).toBe(true);
   });
 
   it('浏览器支持 brotli 时发 .br，只支持 gzip 时发 .gz；内容与原文件一致，类型、长期缓存、nosniff 不变', async () => {

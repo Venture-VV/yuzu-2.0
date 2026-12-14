@@ -40,7 +40,7 @@ import { dragPosition, nextStable, rubberBand, settlePage, STAGE_H, STAGE_W, sta
 import { EMENU_HEADER_BIG, EMENU_HEADER_TEMPLATE, EMENU_LANG_ICON, EMENU_LOGO_TO_ICON, slotDefault } from '../src/shared/studio';
 import { BIG } from '../src/client/features/emenu/stage';
 import { LANG_ICON, LOGO_TO_ICON } from '../src/client/features/emenu/header';
-import { editHeaderGap, headerGaps, neighborGaps } from '../src/client/features/studio/headerGaps';
+import { editHeaderGap, headerGaps, neighborGaps, roundSpot } from '../src/client/features/studio/headerGaps';
 
 const view = (patch: Partial<ViewportNow> = {}): ViewportNow => ({ width: 1280, height: 800, visibleTop: 0, visibleHeight: patch.height ?? 800, editing: false, ...patch });
 
@@ -439,6 +439,49 @@ describe('顶栏的位置与间距（8.1.6，QZ8、QZ9）', () => {
     // 分类那一块会窄过 120：改不了
     expect(editHeaderGap(boxes, 2, 500)).toBeNull();
     expect(editHeaderGap(boxes, 3, 21.4)).toEqual({ moves: [], cats: null });
+  });
+  it('填的间距原样显示：放大一档的默认位置不在 0.1 上、手牌左边跟着字宽走（填 30 不会变 29.9，2026-12-14 CI 上碰到）', () => {
+    // 放大一档：订单绕 842 放大 1.3 倍（830.365），手牌右边贴住 984、往左长到字宽（字体决定，量到的是 1/64 像素的整数倍：每一种都试）
+    const big = (tagW: number) =>
+      new Map([
+        ['logo', { x: 40, y: 40, w: 147.23, h: 37.18 }],
+        ['cats', { x: 192, y: 27.1, w: 498, h: 59.8 }],
+        ['lang', { x: 749.705, y: 42.6, w: 28.99, h: 28.99 }],
+        ['search', { x: 782.675, y: 42.6, w: 26.65, h: 26.65 }],
+        ['order', { x: 830.365, y: 43.5, w: 23.27, h: 26.52 }],
+        ['tag', { x: 984 - tagW, y: 42.6, w: tagW, h: 28.99 }],
+      ]);
+    // 照工作台存位置：挪的几块存 round(原位置 + 挪的量)，分类存 round(左边)、round(宽)
+    type Boxes = ReturnType<typeof big>;
+    const store = (round: (v: number) => number, b: Boxes, edit: NonNullable<ReturnType<typeof editHeaderGap>>) => {
+      const next = new Map([...b].map(([k, v]) => [k, { ...v }]));
+      for (const m of edit.moves) next.get(m.key)!.x = round(next.get(m.key)!.x + m.dx);
+      if (edit.cats) {
+        const c = next.get('cats')!;
+        next.set('cats', { ...c, x: round(c.x + edit.cats.dx), w: round(c.w + edit.cats.dw) });
+      }
+      return next;
+    };
+    const r1 = (v: number) => Math.round(v * 10) / 10;
+    let oldWrong = 0;
+    for (let k = 0; k < 64; k++) {
+      const boxes = big(90 + k / 64);
+      const before = headerGaps(boxes).map((g) => g.value);
+      for (const index of [2, 3, 4, 5, 6]) {
+        for (const value of [20, 25.5, 30, 33.3, 40]) {
+          const edit = editHeaderGap(boxes, index, value);
+          if (!edit) continue;
+          const after = headerGaps(store(roundSpot, boxes, edit)).map((g) => g.value);
+          expect(r1(after[index]!), `手牌宽 90+${k}/64，第 ${index} 条填 ${value}`).toBe(value);
+          for (let i = 0; i < after.length; i++) if (i !== index) expect(Math.abs(after[i]! - before[i]!), `第 ${index} 条填 ${value} 时第 ${i} 条`).toBeLessThan(0.011);
+          // 以前（挪的量与位置都取到 0.1）：有的组合显示出来差 0.1——这条用例拦得住
+          const oldDelta = r1(value - before[index]!);
+          const oldEdit = { moves: edit.moves.map((m) => ({ ...m, dx: -oldDelta })), cats: edit.cats && { dx: 0, dw: -oldDelta } };
+          if (r1(headerGaps(store(r1, boxes, oldEdit)).map((g) => g.value)[index]!) !== value) oldWrong++;
+        }
+      }
+    }
+    expect(oldWrong).toBeGreaterThan(0);
   });
   it('拖着一块时它左右两边的间距：最近的那一块（没有就是屏幕边）', () => {
     expect(neighborGaps(boxes, 'search')).toEqual({ left: { from: 774, to: 795.4, with: 'lang' }, right: { from: 815.9, to: 837.5, with: 'order' } });

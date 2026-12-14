@@ -57,7 +57,6 @@ import { Dialog } from '../../components/Overlay';
 import { useToast } from '../../components/Toast';
 import { Badge, Button, Card, Field, Input, Notice, PendingBadge, SectionTitle, Segmented, Select, Skeleton } from '../../components/ui';
 import { AdminPage } from '../admin/AdminShell';
-import { BrandFontNotice } from './BrandFontNotice';
 import { hasCrops, type EmenuCrop } from '@shared/emenu-crops';
 import { PagePreview, PreviewLang } from './adminPreview';
 import { PageCropPanel, startCrop } from './pageCrop';
@@ -117,8 +116,7 @@ export function EmenuAdminSection() {
         </Notice>
       ) : (
         <div className="space-y-4">
-          {/* 品牌字体搬到 Design（店主 2026-11-24，docs/BOARDS.md 第 3 节）：这里只在没生效时提醒一行、指过去 */}
-          <BrandFontNotice compact />
+          {/* 品牌字体搬到 Design（店主 2026-11-24，docs/BOARDS.md 第 3 节）。8.4.x（ZX7）起平板菜单不用它，这里不再提醒 */}
           <EmenuAdminBody data={admin.data} apply={apply} tabs={tabs} />
         </div>
       )}

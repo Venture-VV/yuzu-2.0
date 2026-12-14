@@ -1,7 +1,8 @@
 // 8.1.14 品牌部《工作台需求汇总 1.2》的三条（docs/EMENU.md 第 17 节，docs/HANDOFF_V8114.md，PENDING_DECISIONS.md PC1–PC4）的浏览器验收。
 // 只在「门店电脑」这一组跑，平板那一段另开小米平板 6S Pro 12.4 大小的窗口（1355 × 903）；菜单、找客人、桌号用合成的（只读）。
-//   ① 顶栏分类的英文、菜品的英文名是衬线展示体（8.3.9 起是随应用打包的 Lusitana，排在门店授权的品牌英文字体前面，PE1）；别处的英文（介绍、价格、手牌）照旧；
-//      中文、英文两种语言都看，字体真的下载到、画出来的宽与这款字体量出来的一样（不是落到后面的字体上）；
+//   ① 顶栏分类的英文、菜品的英文名是衬线展示体（8.4.x 起与别处的英文一样，是品牌部《工作台字体需求》的 Source Serif Light 110%
+//      ——Em En，数字是 TW-Sung 的 Em Num，ZX1–ZX5；以前 8.3.9 是 Lusitana）；手牌、价格、封面大标题也是这一串；
+//      中文、英文两种语言都看，字体真的下载到、画出来的宽与这款字体量出来的一样（不是落到后面的字体上）；中文是 TW-Sung；
 //   ② 加号与菜名的间距：「大图 + 文字」「文字陈列」2 个加号，其余九种版式 3.5 个（放大一档、原样两种大小都看）；
 //   ③ 封面标题右下角是手绘的不规则圆环（矢量图）：颜色 #bf1d25，大小、中文的位置与原来一样；切到英文跟着在标题右下角、
 //      在最后一个字母的外面（不压字）；不出左半边、不被裁。
@@ -214,12 +215,18 @@ const pageFacts = (page: Page, i: number) =>
     };
   }, i);
 
-/** 页面上一段字用衬线展示体时的宽，与两款字体各自量出来的宽（画布上量，都换算成同一个字号） */
+/**
+ * 页面上一段字用衬线展示体时的宽，与英文字体（Em En）、兜底的朱雀仿宋各自量出来的宽（画布上量，都换算成同一个字号）；
+ * 一串数字的宽（TW-Sung 的数字是半个字宽，一个 0.5em）；几个字体文件下载到了没有（8.4.x，ZX1–ZX5）
+ */
 const probeDisplayFont = (page: Page) =>
   page.evaluate(async () => {
     const TEXT = 'Cantonese Pork Trotter Ginger Vinegar Fish Maw';
-    await document.fonts.load("40px 'Lusitana'", TEXT);
-    await document.fonts.load("40px 'Average Sans'", TEXT);
+    const DIGITS = '0123456789';
+    await document.fonts.load("40px 'Em En'", TEXT);
+    await document.fonts.load("40px 'Em Num'", DIGITS);
+    await document.fonts.load("40px 'TW-Sung'", '汤崎中式午餐');
+    await document.fonts.load("40px 'Zhuque Fangsong'", TEXT);
     const root = document.querySelector<HTMLElement>('.emenu')!;
     const probe = document.createElement('span');
     probe.className = 'em-en-display';
@@ -229,20 +236,27 @@ const probeDisplayFont = (page: Page) =>
     const shown = probe.getBoundingClientRect().width / (root.getBoundingClientRect().width / root.offsetWidth || 1);
     const style = getComputedStyle(probe);
     const facts = { family: style.fontFamily, spacing: style.letterSpacing, numeric: style.fontVariantNumeric, width: probe.offsetWidth };
+    probe.textContent = DIGITS;
+    const digits = probe.offsetWidth;
     probe.remove();
     const ctx = document.createElement('canvas').getContext('2d')!;
     const measure = (family: string) => {
       ctx.font = `40px ${family}`;
       return ctx.measureText(TEXT).width;
     };
+    const status = (family: string) => [...document.fonts].filter((f) => f.family.replace(/['"]/g, '') === family).map((f) => f.status);
     return {
       ...facts,
       shown,
-      lusitana: measure("'Lusitana'"),
-      averageSans: measure("'Average Sans'"),
-      loaded: [...document.fonts].filter((f) => f.family.replace(/['"]/g, '') === 'Lusitana').map((f) => f.status),
+      digits,
+      serif: measure("'Em En'"),
+      fallback: measure("'Zhuque Fangsong'"),
+      loaded: { en: status('Em En'), num: status('Em Num'), sung: status('TW-Sung') },
     };
   });
+
+/** 新的字体串：行框之后是数字（TW-Sung）、英文（Source Serif Light 110%）、中文（TW-Sung） */
+const NEW_EN = /^"Em Box En", "Em Num", "Em En", "?TW-Sung"?/;
 
 test.describe('8.1.14 品牌部：英文衬线展示体、加号间距 2 / 3.5、封面标题右下角的手绘圆环', () => {
   test('小米平板 6S Pro 12.4（放大一档）：11 种版式逐页核对字体与间距，封面的圆环；切到英文再核对一遍（只读）', async ({ browser, baseURL }, info) => {
@@ -254,31 +268,34 @@ test.describe('8.1.14 品牌部：英文衬线展示体、加号间距 2 / 3.5�
       const pages = Number(await page.getByTestId('emenu-dots').getAttribute('data-pages'));
       expect(pages).toBe(12);
 
-      // ① 衬线展示体真的用上了：这个类画出来的宽 = Lusitana 量出来的宽（8.3.9，PE1），与顶替字体 Average Sans 的不一样
+      // ① 衬线展示体真的用上了：这个类画出来的宽 = 英文字体 Em En（Source Serif Light 110%）量出来的宽（8.4.x，ZX3、ZX5），
+      // 与兜底的朱雀仿宋不一样；数字是 TW-Sung 的半角数字（一个 0.5em，ZX4）；几个字体文件都下载到了
       const probe = await probeDisplayFont(page);
-      expect(probe.family).toMatch(/^"Em Box En", Lusitana, "Tangqi Brand En", "Playfair Display"/);
-      expect(probe.loaded).toContain('loaded');
+      expect(probe.family).toMatch(NEW_EN);
+      expect(probe.loaded.en).toContain('loaded');
+      expect(probe.loaded.num).toContain('loaded');
+      expect(probe.loaded.sung).toContain('loaded');
       expect(probe.spacing).toBe('normal');
       expect(probe.numeric).toContain('lining-nums');
-      // 页面上排版与画布上量的会差千分之几（字偶间距的取整不一样），所以比的是「离哪一款近」：
-      // 两款字体在这段字上差 4%–5%（CI 的 Linux 上 837 对 801），页面的宽要贴着 Lusitana、离 Average Sans 远
-      console.log(`衬线展示体的宽：页面 ${probe.width}，Lusitana ${probe.lusitana.toFixed(1)}，Average Sans ${probe.averageSans.toFixed(1)}`);
-      expect(Math.abs(probe.lusitana - probe.averageSans)).toBeGreaterThan(probe.lusitana * 0.02);
-      expect(Math.abs(probe.width - probe.lusitana)).toBeLessThan(probe.lusitana * 0.01);
-      expect(Math.abs(probe.width - probe.lusitana)).toBeLessThan(Math.abs(probe.width - probe.averageSans) / 2);
+      // 页面上排版与画布上量的会差千分之几（字偶间距的取整不一样），所以比的是「离哪一款近」
+      console.log(`衬线展示体的宽：页面 ${probe.width}，Em En ${probe.serif.toFixed(1)}，朱雀仿宋 ${probe.fallback.toFixed(1)}；10 个数字 ${probe.digits}`);
+      expect(Math.abs(probe.serif - probe.fallback)).toBeGreaterThan(probe.serif * 0.02);
+      expect(Math.abs(probe.width - probe.serif)).toBeLessThan(probe.serif * 0.01);
+      expect(Math.abs(probe.width - probe.serif)).toBeLessThan(Math.abs(probe.width - probe.fallback) / 2);
+      expect(probe.digits).toBeCloseTo(10 * 0.5 * 40, -1);
 
       // ① 顶栏：英文那一行是衬线展示体，中文那一行不是
       const zhHead = await headerLines(page);
       expect(zhHead.filter((l) => l.display).map((l) => l.text)).toEqual(['CHINESE LUNCH', 'BEVERAGE', 'WESTERN LUNCH', 'CHINESE BREAKFAST']);
       for (const l of zhHead) {
-        if (l.display) expect(l.font, l.text).toMatch(/^"Em Box En", Lusitana, "Tangqi Brand En", "Playfair Display"/);
-        else expect(l.font, l.text).not.toContain('Lusitana');
+        if (l.display) expect(l.font, l.text).toMatch(NEW_EN);
+        else expect(l.font, l.text).toMatch(/^"Em Box Zh", "Em Num", "Em Latin", "?TW-Sung"?/);
       }
-      // 别处的英文照旧：手牌号、价格不是衬线展示体
+      // 别处的英文（手牌号、价格）8.4.x 起也是同一串（品牌部「工作台内所有英文字体」，ZX5）
       for (const sel of ['[data-testid=emenu-tag] .em-en', '[data-page="0"] [data-testid^=emenu-dish-] .em-en']) {
         const fonts = await page.locator(sel).evaluateAll((els) => els.map((e) => getComputedStyle(e).fontFamily));
         expect(fonts.length, sel).toBeGreaterThan(0);
-        for (const f of fonts) expect(f, sel).not.toContain('Lusitana');
+        for (const f of fonts) expect(f, sel).toMatch(NEW_EN);
       }
 
       const seen = new Set<string>();
@@ -297,7 +314,7 @@ test.describe('8.1.14 品牌部：英文衬线展示体、加号间距 2 / 3.5�
           // ① 中文时每道菜下面那一行英文名是衬线展示体
           expect(d.display, `第 ${i + 1} 页（${layout}）「${d.name}」的英文名`).toHaveLength(1);
           expect(d.display[0]!.text).toMatch(/^[A-Za-z ]+$/);
-          expect(d.display[0]!.font).toMatch(/^"Em Box En", Lusitana, "Tangqi Brand En", "Playfair Display"/);
+          expect(d.display[0]!.font).toMatch(NEW_EN);
         }
         // ③ 封面标题右下角的圆环
         if (layout === 'cover') {
@@ -333,13 +350,13 @@ test.describe('8.1.14 品牌部：英文衬线展示体、加号间距 2 / 3.5�
       await expect(page.getByTestId('emenu-dots')).toHaveAttribute('data-page', '0');
       const enHead = await headerLines(page);
       expect(enHead.filter((l) => l.display).map((l) => l.text)).toEqual(['CHINESE LUNCH', 'BEVERAGE', 'WESTERN LUNCH', 'CHINESE BREAKFAST']);
-      for (const l of enHead.filter((l) => l.display)) expect(l.font).toMatch(/^"Em Box En", Lusitana, "Tangqi Brand En", "Playfair Display"/);
+      for (const l of enHead.filter((l) => l.display)) expect(l.font).toMatch(NEW_EN);
       const en = await pageFacts(page, 0);
       expect(en.title!.text).toBe('CHINESE LUNCH');
-      // 封面的大标题不在这次改的范围里：照旧是原来的英文字体
-      expect(en.title!.family).not.toContain('Lusitana');
+      // 封面的大标题 8.4.x 起也是同一串英文字体（ZX5）
+      expect(en.title!.family).toMatch(NEW_EN);
       expect(en.dishes[0]!.display.map((d) => d.text)).toEqual(['Beef Noodles']);
-      expect(en.dishes[0]!.display[0]!.font).toMatch(/^"Em Box En", Lusitana, "Tangqi Brand En", "Playfair Display"/);
+      expect(en.dishes[0]!.display[0]!.font).toMatch(NEW_EN);
       // ③ 圆环跟着在英文标题的右下角：在最后一个字母的外面（不压字），下沿不低过这一行，不出左半边
       const dot = en.dot!;
       expect(dot.fill).toBe(DOT);

@@ -1,6 +1,8 @@
 // 授权的品牌英文字体（8.1.5，docs/EMENU.md 第 14.2 节，PENDING_DECISIONS.md PP4）：门店服务器上放了 brand-fonts/en.woff2（或 en.ttf 等，PD6）时，
 // 平板菜单、工作台、后台的版面预览用它显示英文（字体名 Tangqi Brand En，排在英文字体列表里 Average Sans 的前面）；
 // 没放、取不到时什么都不做，照旧用 Average Sans。取到以后根节点带 data-brand-en，样式表去掉给顶替字体补的字距。
+// 8.4.x（品牌部《工作台字体需求》，ZX7）起菜单的英文统一是随应用打包的 Source Serif Light 110%，这里取到的字体不在菜单的字体串里了；
+// 取字体、data-brand-en、Design 素材库的用途照旧留着（要换回品牌字体时只改样式表的字体串），停不停用等店主定。
 // 一个页面取到一次就记住；没取到的 10 分钟内不再取（页面开着时门店放上文件，刷新一下页面就用上）。
 
 import { useEffect, useState } from 'react';
@@ -98,14 +100,23 @@ export function useBrandFont(): boolean {
 }
 
 /**
- * 开机就把平板菜单的几款字体备好（8.1.6，QZ4、QZ5）：英文（Average Sans，顶替的那款；8.1.14 起加上衬线展示体 Playfair Display，
- * 顶栏分类的英文与菜品的英文名用）与两个行框字体。
- * 原来第一次切到英文时浏览器才去下载英文字体，那一下字先用别的字体画、下载完再换一次（闪一下、跳一下）。
- * 中文朱雀仿宋按用到的字分块下载，起始页、菜单一出来就用上了，不用另备；授权的品牌英文字体由 loadBrandFont 取。
+ * 开机就把平板菜单的几款字体备好（8.1.6，QZ4、QZ5）：原来第一次切到英文时浏览器才去下载英文字体，那一下字先用别的字体画、
+ * 下载完再换一次（闪一下、跳一下）。
+ * 8.4.x（品牌部《工作台字体需求》，ZX1–ZX5）起是：中文与数字 TW-Sung（一个 7.8 MB 的文件，Em Num 是同一个文件，第一次打开要下载一会儿，
+ * 下好以后长期缓存）、英文 Em En / Em Latin（Source Serif Light 110%，同一个文件）、两个行框字体。授权的品牌英文字体由 loadBrandFont 取，
+ * 这一版起不在菜单的字体串里（ZX7）。
  */
 let warmed = false;
 export function warmEmenuFonts(): void {
   if (warmed || typeof document === 'undefined' || !document.fonts?.load) return;
   warmed = true;
-  for (const spec of ["16px 'Average Sans'", "16px 'Lusitana'", "16px 'Playfair Display'", "16px 'Em Box En'", "16px 'Em Box Zh'"]) void document.fonts.load(spec, 'Ab0').catch(() => undefined);
+  for (const [spec, text] of [
+    ["16px 'TW-Sung'", '汤崎中'],
+    ["16px 'Em Num'", '0'],
+    ["16px 'Em En'", 'Ab'],
+    ["16px 'Em Latin'", 'Ab'],
+    ["16px 'Em Box En'", 'Ab0'],
+    ["16px 'Em Box Zh'", 'Ab0'],
+  ] as const)
+    void document.fonts.load(spec, text).catch(() => undefined);
 }

@@ -165,33 +165,42 @@ export const EMENU_SURFACE: StudioSurfaceDef = {
     // 所以 8.1.8 封面标题右下角小圆圈的颜色写死在样式表里（--em-dot），不加在这里（PB2；tests/studio-format.test.ts 核对这张表）
   ],
   fonts: {
+    // 8.4.x（品牌部《工作台字体需求》，PENDING_DECISIONS.md ZX1–ZX5，docs/EMENU.md 第 26 节）：工作台里所有中文与数字是 TW-Sung，
+    // 所有英文是 Source Serif Light 110%（emenu.css 的 'Em Num'、'Em Latin' / 'Em En'、'TW-Sung'）。几个选项的键不变（存过它们的版面
+    // 照常读、照常发布），都先用这两款；后面的系统字体只给它们缺的字兜底。默认的两项与样式表的 --em-zh / --em-en 同一串
     zh: [
       {
         key: 'fangsong',
-        label: '朱雀仿宋（品牌字体，默认）',
-        stack: "'Em Box Zh', 'Tangqi Brand Latin', 'Em Zh Num', 'Zhuque Fangsong', 'FangSong', 'STFangsong', 'Songti SC', 'Noto Serif CJK SC', serif",
+        label: 'TW-Sung 全字庫正宋體（品牌字体，默认；数字也是它，英文字母用 Source Serif）',
+        stack: "'Em Box Zh', 'Em Num', 'Em Latin', 'TW-Sung', 'Zhuque Fangsong', 'Songti SC', 'Noto Serif CJK SC', serif",
       },
-      { key: 'songti', label: '宋体（系统字体）', stack: "'Em Box Zh', 'Tangqi Brand Latin', 'Em Zh Num', 'Songti SC', 'STSong', 'Noto Serif CJK SC', 'Source Han Serif SC', serif" },
-      { key: 'heiti', label: '黑体（系统字体）', stack: "'Em Box Zh', 'Tangqi Brand Latin', 'Em Zh Num', 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" },
+      {
+        key: 'songti',
+        label: '宋体（系统字体；8.4.x 起中文统一用 TW-Sung，这一项只给它缺的字兜底）',
+        stack: "'Em Box Zh', 'Em Num', 'Em Latin', 'TW-Sung', 'Songti SC', 'STSong', 'Noto Serif CJK SC', 'Source Han Serif SC', serif",
+      },
+      {
+        key: 'heiti',
+        label: '黑体（系统字体；8.4.x 起中文统一用 TW-Sung，这一项只给它缺的字兜底）',
+        stack: "'Em Box Zh', 'Em Num', 'Em Latin', 'TW-Sung', 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif",
+      },
     ],
     en: [
-      // 8.1.5：门店服务器上放了授权的品牌英文字体（ABC Arizona Flare）就用它，没放用 Average Sans 顶替（docs/EMENU.md 第 14.2 节）
       {
         key: 'average',
-        label: 'ABC Arizona Flare（品牌字体，默认；服务器没放授权文件时用 Average Sans 顶替）',
-        stack: "'Em Box En', 'Tangqi Brand En', 'Average Sans', 'Optima', 'Zhuque Fangsong', 'FangSong', 'STFangsong', sans-serif",
+        label: 'Source Serif Light · 字宽 110%（品牌字体，默认；数字是 TW-Sung）',
+        stack: "'Em Box En', 'Em Num', 'Em En', 'TW-Sung', 'Zhuque Fangsong', serif",
       },
-      // 8.1.19（店主 2026-11-20「所有的英文字体都要替换为数据包提供的示例字体」，PD5）：电子菜单里的英文一律用品牌字体
-      // ABC Arizona Flare。这两项留着（存过它们的版面照常读、照常发布），授权字体排在最前；只在服务器没放授权文件时才用到后面的系统字体
+      // 8.1.19（PD5）起这两项就只在缺字时顶替；8.4.x 起最前面是 Source Serif Light 110%
       {
         key: 'serif',
-        label: '衬线（系统字体；8.1.19 起英文统一用品牌字体，这一项只在服务器没放授权文件时顶替）',
-        stack: "'Em Box En', 'Tangqi Brand En', Georgia, 'Times New Roman', 'Zhuque Fangsong', serif",
+        label: '衬线（系统字体；8.4.x 起英文统一用 Source Serif，这一项只给它缺的字兜底）',
+        stack: "'Em Box En', 'Em Num', 'Em En', 'TW-Sung', Georgia, 'Times New Roman', serif",
       },
       {
         key: 'sans',
-        label: '无衬线（系统字体；8.1.19 起英文统一用品牌字体，这一项只在服务器没放授权文件时顶替）',
-        stack: "'Em Box En', 'Tangqi Brand En', 'Helvetica Neue', Arial, 'PingFang SC', sans-serif",
+        label: '无衬线（系统字体；8.4.x 起英文统一用 Source Serif，这一项只给它缺的字兜底）',
+        stack: "'Em Box En', 'Em Num', 'Em En', 'TW-Sung', 'Helvetica Neue', Arial, 'PingFang SC', sans-serif",
       },
     ],
     default: { zh: 'fangsong', en: 'average' },
