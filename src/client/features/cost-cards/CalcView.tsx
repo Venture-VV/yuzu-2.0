@@ -3,6 +3,9 @@
 // 第三次开发（店主 2026-12-10）：上方一排快捷成本卡，点一下带出那张卡的全部原料与用量；底部可勾「设为快捷成本卡」；
 // 从历史记录点「修改」进来时上方有提示条，「保存修改」= 原卡作废、改好的卡接替它（服务端同一事务）。
 // 快捷成本卡多了以后（店主 2026-12-12 导入 93 张）那一排加搜索：按品名筛，只剩一张时回车带出，Esc 清空。
+// 第四次优化（店主 2026-12-14，docs/COST_CARDS.md 第 13 节）：那一排去掉，改成原料货架旁的「快捷成本卡」按钮与面板（QuickCards.tsx）；
+// 选用一张以后货架只列这张卡的原料（上方一条「已带出…」，可「显示全部原料」）；面板里「修改」进来时上方提示条，按钮变「保存快捷成本卡」，
+// 能填单换价的人每一行可以直接改原料的采购价。
 
 import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import {
@@ -21,11 +24,11 @@ import {
   type CostQuick,
 } from '@shared/cost-cards';
 import { parseQty } from '@shared/quantity';
-import { composing } from '../../lib/keymap';
 import { cn, uuid } from '../../lib/utils';
 import { emptyDraft, failText, unsettledText, useCc, useUnsettled, writeOp, type Draft } from './cc-context';
 import { BoardIc, boardCls, ConfirmModal, dayText, Ic, useHost } from './cc-kit';
 import { GeneratedModal } from './CardModals';
+import { PriceEditModal, QuickButton } from './QuickCards';
 
 /** 加减一下的步长与刚点进来的用量（千分之一）：按件 1 / 1，毫升 5 / 50，克 10 / 100 */
 const stepOf = (it: CostItem) => (it.unit === 'pc' ? 1000 : it.unit === 'ml' ? 5000 : 10_000);
@@ -49,17 +52,17 @@ export function CalcView({
   setDraft,
   shelfQuery,
   setShelfQuery,
-  quickQuery,
-  setQuickQuery,
+  shelfOnly,
+  setShelfOnly,
   focusName,
 }: {
   draft: Draft;
   setDraft: Dispatch<SetStateAction<Draft>>;
   shelfQuery: string;
   setShelfQuery: (q: string) => void;
-  /** 快捷成本卡的搜索（放在页面上，切页签回来还在） */
-  quickQuery: string;
-  setQuickQuery: (q: string) => void;
+  /** 货架只列单子里的原料（选用快捷成本卡以后） */
+  shelfOnly: boolean;
+  setShelfOnly: (v: boolean) => void;
   focusName: boolean;
 }) {
   const cc = useCc();
@@ -68,7 +71,6 @@ export function CalcView({
   const [nameBad, setNameBad] = useState(false);
   const [shelfBad, setShelfBad] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [manage, setManage] = useState(false);
   const cardPending = useUnsettled(cc, 'cost_card');
   const revisePending = useUnsettled(cc, 'cost_card_revise');
   const quickPending = useUnsettled(cc, 'cost_card_quick');
@@ -85,7 +87,16 @@ export function CalcView({
   const byId = useMemo(() => new Map(cc.items.map((i) => [i.id, i])), [cc.items]);
   const boardItems = cc.items.filter((i) => i.board === draft.board);
   const q = shelfQuery.trim().toLowerCase();
-  const shelf = q ? boardItems.filter((i) => i.name.toLowerCase().includes(q)) : boardItems;
+  // 选用快捷成本卡以后货架只列这张卡的原料（按卡里的先后）；搜索时照旧搜全部
+  const onlyDraft = shelfOnly && !q && draft.lines.length > 0;
+  const shelf = q
+    ? boardItems.filter((i) => i.name.toLowerCase().includes(q))
+    : onlyDraft
+      ? draft.lines.flatMap((l) => {
+          const it = byId.get(l.itemId);
+          return it && it.board === draft.board ? [it] : [];
+        })
+      : boardItems;
   // 原料被删了（别人在填单换价里删的）就不再算进单子
   const rows = draft.lines.flatMap((l) => {
     const it = byId.get(l.itemId);
@@ -94,17 +105,13 @@ export function CalcView({
   const total = rows.reduce((n, r) => n + r.cents, 0);
   const lineOf = (id: number) => draft.lines.find((l) => l.itemId === id);
   const editing = draft.editing;
+  const editingQuick = draft.editingQuick;
   // 这个板块的快捷成本卡；同名再设会换成新卡（同板块、同部门：新卡记在自己的部门，修改出来的卡照原卡）
   const quicks = cc.quicks.filter((qk) => qk.board === draft.board);
-  const qq = quickQuery.trim().toLowerCase();
-  const shownQuicks = qq ? quicks.filter((qk) => qk.name.toLowerCase().includes(qq)) : quicks;
   const cardDept = editing ? editing.dept : cc.me.dept;
   const sameQuick = quicks.find((qk) => qk.name === draft.name.trim() && qk.dept === cardDept);
   const quickOfCard = editing ? quicks.find((qk) => qk.cardId === editing.id) : undefined;
   const quickHint = sameQuick && sameQuick.cardId !== editing?.id ? `已有同名的快捷成本卡，勾上会换成这张` : quickOfCard ? `原卡是快捷成本卡「${quickOfCard.name}」，保存后跟着更新` : null;
-  useEffect(() => {
-    if (!quicks.length) setManage(false);
-  }, [quicks.length]);
   const missing = [
     ...(rows.length ? [] : [{ k: 'items' as const, t: '原料', d: '还没选原料', fix: '去点选' }]),
     ...(draft.name.trim() ? [] : [{ k: 'name' as const, t: '品名', d: '还没填写品名', fix: '去填写' }]),
@@ -130,14 +137,15 @@ export function CalcView({
   };
   const remove = (id: number) => setDraft((d) => ({ ...d, lines: d.lines.filter((l) => l.itemId !== id) }));
   const clear = (silent?: boolean) => {
-    setDraft((d) => ({ ...d, name: '', lines: [], quick: false }));
+    // 修改快捷成本卡时品名不动（快捷成本卡的名字）
+    setDraft((d) => ({ ...d, name: d.editingQuick ? d.name : '', lines: [], quick: false, from: null }));
     setTyping({});
     setHint(false);
     if (!silent) host.toast('单据已清空', 'info');
   };
   const switchBoard = (board: CostBoard) => {
     if (board === draft.board) return;
-    if (editing) return host.toast('修改成本卡时不能换板块，先「取消修改」', 'info');
+    if (editing || editingQuick) return host.toast(`修改${editing ? '成本卡' : '快捷成本卡'}时不能换板块，先「取消修改」`, 'info');
     if (!draft.lines.length) return setDraft((d) => ({ ...d, board }));
     host.open(
       <ConfirmModal
@@ -153,41 +161,11 @@ export function CalcView({
     );
   };
 
-  /** 点快捷成本卡：品名与全部原料、用量带进单子（原料删了的带不进来）；单子里已经有东西的先确认 */
-  const pickQuick = (qk: CostQuick) => {
-    const live = new Set(boardItems.map((i) => i.id));
-    const lines = qk.lines.filter((l) => live.has(l.itemId));
-    const apply = () => {
-      setDraft((d) => ({ ...d, name: qk.name, lines, quick: false }));
-      setTyping({});
-      setHint(false);
-      const dropped = qk.lines.length - lines.length;
-      host.toast(dropped ? `已带出「${qk.name}」的 ${lines.length} 样原料（${dropped} 样已删除，没带进来）` : `已带出「${qk.name}」的 ${lines.length} 样原料`, dropped ? 'info' : 'ok');
-    };
-    if (!draft.lines.length && (!draft.name.trim() || draft.name.trim() === qk.name)) return apply();
-    host.open(<ConfirmModal title="换成快捷成本卡？" text={`单子里的品名和 ${draft.lines.length} 项原料会换成「${qk.name}」的。`} okText="换成这张" onOk={apply} />);
-  };
-  const removeQuick = (qk: CostQuick) => {
-    if (quickPending) return host.toast(unsettledText('移除快捷成本卡'), 'info');
-    host.open(
-      <ConfirmModal
-        title="移除快捷成本卡？"
-        text={`「${qk.name}」不再出现在这里，已经建好的成本卡不受影响。`}
-        okText="移除"
-        onOk={() => {
-          writeOp(cc, { type: 'cost_card_quick', url: `/api/erp/cost-cards/quicks/${qk.id}/remove`, body: { clientKey: uuid() }, summary: `移除快捷成本卡 · ${qk.name}` })
-            .then(() => host.toast('已移除', 'info'))
-            .catch((e: unknown) => host.toast(failText(e, '移除'), 'info'))
-            .finally(() => void cc.refresh());
-        }}
-      />,
-    );
-  };
   const cancelEdit = () =>
     host.open(
       <ConfirmModal
         title="取消修改？"
-        text={`改动不保存，「${editing?.name ?? ''}」保持原样。`}
+        text={`改动不保存，${editingQuick ? '快捷成本卡' : ''}「${editing?.name ?? editingQuick?.name ?? ''}」保持原样。`}
         okText="取消修改"
         onOk={() => {
           setDraft((d) => emptyDraft(d.board));
@@ -216,14 +194,26 @@ export function CalcView({
       return;
     }
     setHint(false);
-    if (editing ? revisePending : cardPending) return host.toast(unsettledText(editing ? '修改' : '建卡'), 'info');
+    if (editingQuick ? quickPending : editing ? revisePending : cardPending) return host.toast(unsettledText(editingQuick ? '修改快捷成本卡' : editing ? '修改' : '建卡'), 'info');
     setSaving(true);
     const clientKey = uuid();
     const name = draft.name.trim();
     const lines = rows.map((r) => ({ itemId: r.it.id, qtyMilli: r.l.qtyMilli }));
     const quick = draft.quick;
     try {
-      if (editing) {
+      if (editingQuick) {
+        // 修改快捷成本卡：服务端另建一张随即作废的卡（不算进哪一天的成本），快捷成本卡改指着它；带回打开时它指着的那张卡核对
+        await writeOp<{ quick: CostQuick | null }>(cc, {
+          type: 'cost_card_quick',
+          url: `/api/erp/cost-cards/quicks/${editingQuick.id}/update`,
+          body: { clientKey, cardId: editingQuick.cardId, lines },
+          summary: `修改快捷成本卡 · ${editingQuick.name} · ${rows.length} 样原料`,
+        });
+        setDraft((d) => (d.editingQuick?.id === editingQuick.id ? emptyDraft(d.board) : d));
+        setTyping({});
+        void cc.refresh();
+        host.toast(`已保存快捷成本卡「${editingQuick.name}」：${rows.length} 样原料，按现价 ¥${yuanText(total)}`, 'ok');
+      } else if (editing) {
         const r = await writeOp<{ card: CostCard }>(cc, {
           type: 'cost_card_revise',
           url: `/api/erp/cost-cards/${editing.id}/revise`,
@@ -249,7 +239,7 @@ export function CalcView({
       }
     } catch (e) {
       void cc.refresh();
-      host.toast(failText(e, editing ? '这次修改' : '这张成本卡'), 'info');
+      host.toast(failText(e, editingQuick ? '这次修改' : editing ? '这次修改' : '这张成本卡'), 'info');
     } finally {
       setSaving(false);
     }
@@ -266,7 +256,7 @@ export function CalcView({
   return (
     <section className="view on" data-testid="cc-view-calc">
       <div className="page-head">
-        <h1 className="page-title">{editing ? '修改成本卡' : '我要建单'}</h1>
+        <h1 className="page-title">{editingQuick ? '修改快捷成本卡' : editing ? '修改成本卡' : '我要建单'}</h1>
       </div>
 
       {editing ? (
@@ -274,6 +264,20 @@ export function CalcView({
           <Ic n="edit" w={2} />
           <span>
             正在修改 <b>{editing.name}</b>（{editing.cardNo} · {dayText(editing.businessDate).md} · 经办人 {editing.createdBy}），保存后原卡作废、换成改好的这张
+          </span>
+          <button type="button" className="btn ghost sm" disabled={saving} onClick={cancelEdit} data-testid="cc-edit-cancel">
+            取消修改
+          </button>
+        </div>
+      ) : null}
+
+      {editingQuick ? (
+        <div className="cc-editing" data-testid="cc-editing-quick">
+          <Ic n="bolt" w={2} />
+          <span>
+            正在修改快捷成本卡 <b>{editingQuick.name}</b>（{COST_BOARD_LABELS[editingQuick.board]}
+            {editingQuick.deptName ? ` · ${editingQuick.deptName}` : ''}）：点货架加原料、改用量，保存后下次选用就是这几样；不生成成本卡。
+            {cc.canPrice ? '单价可以在每一行直接改（改的是原料的采购价）。' : '原料的价格由外联部在「填单换价」统一维护。'}
           </span>
           <button type="button" className="btn ghost sm" disabled={saving} onClick={cancelEdit} data-testid="cc-edit-cancel">
             取消修改
@@ -317,83 +321,36 @@ export function CalcView({
         </div>
       )}
 
-      <div className="cc-quick" data-testid="cc-quick">
-        <span className="cc-quick-lb">
-          <Ic n="bolt" w={2} />
-          快捷成本卡
-          {quicks.length ? <span className="cnt">{qq ? `${shownQuicks.length}/${quicks.length}` : quicks.length}</span> : null}
-        </span>
-        {quicks.length ? (
-          <div className="search cc-quick-search">
-            <Ic n="search" w={2} />
-            <input
-              type="text"
-              placeholder="搜索快捷成本卡"
-              aria-label="搜索快捷成本卡"
-              enterKeyHint="search"
-              value={quickQuery}
-              onChange={(e) => setQuickQuery(e.target.value)}
-              onKeyDown={(e) => {
-                if (composing(e)) return;
-                if (e.key === 'Enter' && !manage && qq && shownQuicks.length === 1) {
-                  e.preventDefault();
-                  pickQuick(shownQuicks[0]!);
-                } else if (e.key === 'Escape' && quickQuery) {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  setQuickQuery('');
-                }
-              }}
-              data-testid="cc-quick-search"
-            />
-          </div>
-        ) : null}
-        <div className="cc-quick-list">
-          {shownQuicks.length ? (
-            shownQuicks.map((qk) => (
-              <button
-                key={qk.id}
-                type="button"
-                className={cn('cc-quick-chip', manage && 'rm', !manage && qk.name === draft.name.trim() && 'on')}
-                title={`${qk.updatedBy} 设于 ${cc.fmt.full(qk.updatedAt)}`}
-                aria-label={manage ? `移除快捷成本卡${qk.name}` : undefined}
-                onClick={() => (manage ? removeQuick(qk) : pickQuick(qk))}
-                data-testid="cc-quick-chip"
-              >
-                {manage ? <Ic n="close" w={2.4} /> : null}
-                {qk.name}
-                <span className="n">{cc.dept || !qk.deptName ? `${qk.lines.length} 样` : `${qk.deptName} · ${qk.lines.length} 样`}</span>
-              </button>
-            ))
-          ) : quicks.length ? (
-            <span className="cc-quick-empty" role="status">
-              没有品名里带「{quickQuery.trim()}」的快捷成本卡
-              <button type="button" className="cc-quick-clear" onClick={() => setQuickQuery('')} data-testid="cc-quick-clear">
-                清除搜索
-              </button>
-            </span>
-          ) : (
-            <span className="cc-quick-empty">建单时勾「设为快捷成本卡」，下次点这里直接带出全部原料</span>
-          )}
-        </div>
-        {quicks.length ? (
-          <button type="button" className="btn ghost sm" aria-pressed={manage} onClick={() => setManage((m) => !m)} data-testid="cc-quick-manage">
-            {manage ? '完成' : '管理'}
-          </button>
-        ) : null}
-      </div>
-
       <div className="workspace">
         <section className="panel shelf-panel">
           <div className="panel-head">
             <div className="panel-title">
               原料货架 <span className="cnt">{shelf.length}</span>
             </div>
+            <QuickButton />
             <div className="search">
               <Ic n="search" w={2} />
               <input type="text" placeholder="搜索原料" aria-label="搜索原料" value={shelfQuery} onChange={(e) => setShelfQuery(e.target.value)} />
             </div>
           </div>
+          {onlyDraft ? (
+            <div className="cc-shelf-from" role="status" data-testid="cc-shelf-from">
+              <Ic n="bolt" w={2} />
+              <span>
+                {draft.from ? (
+                  <>
+                    快捷成本卡 <b>{draft.from.name}</b> 已带出 {shelf.length} 样原料，
+                  </>
+                ) : (
+                  <>只列单子里的 {shelf.length} 样原料，</>
+                )}
+                核对用量无误后点「{editing ? '保存修改' : '一键生成成本'}」
+              </span>
+              <button type="button" className="btn ghost sm" onClick={() => setShelfOnly(false)} data-testid="cc-shelf-all">
+                显示全部原料
+              </button>
+            </div>
+          ) : null}
           <div ref={gridRef} className={cn('shelf-grid', shelfBad && 'cc-shelf-bad')} data-testid="cc-shelf">
             {shelf.length ? (
               shelf.map((it) => {
@@ -449,6 +406,8 @@ export function CalcView({
                 placeholder="填写品名（必填），如：黄焖牛肉"
                 aria-label="品名"
                 maxLength={30}
+                readOnly={!!editingQuick}
+                title={editingQuick ? '快捷成本卡的品名不改' : undefined}
                 value={draft.name}
                 onChange={(e) => setDraft((d) => ({ ...d, name: e.target.value }))}
                 data-testid="cc-name"
@@ -464,7 +423,15 @@ export function CalcView({
                 <div key={it.id} className="row" data-testid="cc-row">
                   <div>
                     <div className="r-name">{it.name}</div>
-                    <div className="r-meta">{xrefText(it)}</div>
+                    <div className="r-meta">
+                      {xrefText(it)}
+                      {editingQuick && cc.canPrice ? (
+                        <button type="button" className="cc-price-btn" onClick={() => host.open(<PriceEditModal item={it} />)} aria-label={`改${it.name}的采购价`} data-testid="cc-row-price">
+                          <Ic n="edit" w={2} />
+                          改价
+                        </button>
+                      ) : null}
+                    </div>
                   </div>
                   <div className="qty">
                     <button type="button" aria-label="减少" onClick={() => step(it, -1)}>
@@ -513,18 +480,20 @@ export function CalcView({
               </span>
               <span className="total-note">共 {rows.length} 项</span>
             </div>
-            <button type="button" role="checkbox" aria-checked={draft.quick} className="cc-quick-opt" onClick={() => setDraft((d) => ({ ...d, quick: !d.quick }))} data-testid="cc-quick-opt">
-              <span className={cn('chk', draft.quick && 'on')}>
-                <Ic n="check" w={3} />
-              </span>
-              <span>
-                <b>设为快捷成本卡</b>
-                {quickHint ? <i>{quickHint}</i> : null}
-              </span>
-            </button>
+            {editingQuick ? null : (
+              <button type="button" role="checkbox" aria-checked={draft.quick} className="cc-quick-opt" onClick={() => setDraft((d) => ({ ...d, quick: !d.quick }))} data-testid="cc-quick-opt">
+                <span className={cn('chk', draft.quick && 'on')}>
+                  <Ic n="check" w={3} />
+                </span>
+                <span>
+                  <b>设为快捷成本卡</b>
+                  {quickHint ? <i>{quickHint}</i> : null}
+                </span>
+              </button>
+            )}
             <button type="button" className="btn primary lg block" disabled={saving} onClick={() => void generate()} data-testid="cc-generate">
-              <Ic n="check" w={2} />
-              {editing ? '保存修改' : '一键生成成本'}
+              <Ic n={editingQuick ? 'bolt' : 'check'} w={2} />
+              {editingQuick ? '保存快捷成本卡' : editing ? '保存修改' : '一键生成成本'}
             </button>
             <div className={cn('req-hint', hint && missing.length && 'on')} data-testid="cc-req-hint">
               {hint && missing.length ? (

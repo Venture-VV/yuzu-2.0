@@ -473,6 +473,109 @@ describe('成本卡：第三次开发（修改、快捷成本卡、金额上限�
   });
 });
 
+describe('成本卡：第四次优化（修改快捷成本卡）', () => {
+  const beef = () => item['牛肉']!.id;
+  const potato = () => item['土豆']!.id;
+  const edit = (id: number, body: Record<string, unknown>, cookie = chef, clientKey = randomUUID()) => api(ctx.app, cookie, 'POST', `/api/erp/cost-cards/quicks/${id}/update`, { clientKey, ...body });
+
+  it('修改：建一张随即作废的新卡（原因「修改快捷成本卡」）、快捷成本卡指过去；原来的卡不动，当天的成本不多算；同编号原样返回，换内容拒绝', async () => {
+    const made = await card({ board: 'dining', name: '宫保鸡丁', lines: [{ itemId: beef(), qtyMilli: 100_000 }], quick: true });
+    expect(made.status, JSON.stringify(made.body)).toBe(200);
+    const quick = (await options(chef)).quicks.find((q) => q.name === '宫保鸡丁')!;
+    const before = await cardsOn(chef);
+    const key = randomUUID();
+    const body = {
+      cardId: quick.cardId,
+      lines: [
+        { itemId: beef(), qtyMilli: 150_000 },
+        { itemId: potato(), qtyMilli: 50_000 },
+      ],
+    };
+    // 同部门的别人改：记谁改的；品名、部门照旧
+    const r = await edit(quick.id, body, cook, key);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body).toMatchObject({ replayed: false, quick: { id: quick.id, name: '宫保鸡丁', dept: 'kitchen', updatedBy: '李师傅', lines: body.lines } });
+    const newId: number = r.body.cardId;
+    expect(newId).not.toBe(quick.cardId);
+    expect(r.body.quick.cardId).toBe(newId);
+    const [row] = await ctx.sql<{ voidReason: string; name: string; dept: string; baseTotalCents: number }[]>`
+      SELECT void_reason, name, dept, base_total_cents FROM cost_cards WHERE id = ${newId}`;
+    // 150g × ¥66/500g = 1980；50g × ¥4/500g = 40
+    expect(row).toMatchObject({ voidReason: '修改快捷成本卡', name: '宫保鸡丁', dept: 'kitchen', baseTotalCents: 2020 });
+    // 当天的卡一张没多、一张没少（原来那张照旧在，新卡不算进哪一天的成本）
+    expect((await cardsOn(chef)).map((c) => c.id).sort()).toEqual(before.map((c) => c.id).sort());
+    expect((await options(chef)).quicks.find((q) => q.id === quick.id)).toMatchObject({ cardId: newId, lines: body.lines });
+    // 原样重提拿回原结果；同编号换内容拒绝
+    expect((await edit(quick.id, body, cook, key)).body).toMatchObject({ replayed: true, cardId: newId, quick: { cardId: newId } });
+    expect((await edit(quick.id, { ...body, lines: [{ itemId: beef(), qtyMilli: 1000 }] }, cook, key)).body.error.code).toBe('IDEMPOTENCY_CONFLICT');
+    // 别的写入用过的编号拿来修改也拒绝
+    const usedKey = randomUUID();
+    await card({ board: 'dining', name: '凉拌土豆丝', lines: [{ itemId: potato(), qtyMilli: 30_000 }] }, chef, usedKey);
+    expect((await edit(quick.id, { ...body, cardId: newId }, chef, usedKey)).body.error.code).toBe('IDEMPOTENCY_CONFLICT');
+    const [audit] = await ctx.sql<{ detail: { fromCardId: number; cardId: number } }[]>`
+      SELECT detail FROM audit_logs WHERE action = 'cost_card_quick_update' AND target_id = ${String(quick.id)} ORDER BY id DESC LIMIT 1`;
+    expect(audit?.detail).toMatchObject({ fromCardId: quick.cardId, cardId: newId });
+  });
+
+  it('打开修改以后别人先改了、移除了：这次不保存（QUICK_CHANGED），不留新卡；别的部门找不到，外联部不能用，别的板块的原料带不进来', async () => {
+    const quick = (await options(chef)).quicks.find((q) => q.name === '宫保鸡丁')!;
+    const cardsBefore = Number((await ctx.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM cost_cards`)[0]!.n);
+    const stale = await edit(quick.id, { cardId: quick.cardId - 1, lines: [{ itemId: beef(), qtyMilli: 1000 }] });
+    expect(stale.status).toBe(409);
+    expect(stale.body.error.code).toBe('QUICK_CHANGED');
+    expect((await edit(quick.id, { cardId: quick.cardId, lines: [{ itemId: beef(), qtyMilli: 1000 }] }, waiter)).status).toBe(404);
+    expect((await edit(quick.id, { cardId: quick.cardId, lines: [{ itemId: beef(), qtyMilli: 1000 }] }, buyer)).status).toBe(403);
+    const herb = (await addItem({ board: 'kangmei', name: '艾草包', unit: 'pc', sizeMilli: 1000, pack: '包', priceCents: 800 })).body.item as CostItem;
+    expect((await edit(quick.id, { cardId: quick.cardId, lines: [{ itemId: herb.id, qtyMilli: 1000 }] })).body.error.code).toBe('ITEM_BOARD');
+    expect(Number((await ctx.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM cost_cards`)[0]!.n)).toBe(cardsBefore);
+    await unquick(quick.id, cook);
+    const gone = await edit(quick.id, { cardId: quick.cardId, lines: [{ itemId: beef(), qtyMilli: 1000 }] });
+    expect(gone.body.error.code).toBe('QUICK_CHANGED');
+    expect(Number((await ctx.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM cost_cards`)[0]!.n)).toBe(cardsBefore);
+  });
+
+  it('结果待确认：修改的编号查得回（记在那张新卡上）；没登记的确认作废以后原请求到达被拒绝', async () => {
+    await card({ board: 'dining', name: '鱼香肉丝', lines: [{ itemId: beef(), qtyMilli: 80_000 }], quick: true });
+    const quick = (await options(chef)).quicks.find((q) => q.name === '鱼香肉丝')!;
+    const body = { cardId: quick.cardId, lines: [{ itemId: beef(), qtyMilli: 90_000 }] };
+    const lost = randomUUID();
+    expect((await api(ctx.app, chef, 'POST', `/api/erp/ops/${lost}/abandon`, { type: 'cost_card_quick' })).body).toMatchObject({ found: false, abandoned: true });
+    expect((await edit(quick.id, body, chef, lost)).body.error.code).toBe('OP_ABANDONED');
+    const done = randomUUID();
+    const r = await edit(quick.id, body, chef, done);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect((await api(ctx.app, chef, 'GET', `/api/erp/ops/${done}?type=cost_card_quick`)).body).toMatchObject({ found: true, refId: r.body.cardId });
+    // 查到了就不能再确认作废
+    expect((await api(ctx.app, chef, 'POST', `/api/erp/ops/${done}/abandon`, { type: 'cost_card_quick' })).body).toMatchObject({ found: true, abandoned: false });
+    // 建卡用过的编号不算修改快捷成本卡的
+    const plainKey = randomUUID();
+    await card({ board: 'dining', name: '拍黄瓜', lines: [{ itemId: potato(), qtyMilli: 10_000 }] }, chef, plainKey);
+    expect((await api(ctx.app, chef, 'GET', `/api/erp/ops/${plainKey}?type=cost_card_quick`)).body).toMatchObject({ found: false });
+    // 并发：两个人同时保存同一张（各自的编号）——一笔成，另一笔 QUICK_CHANGED，不留半截；同编号换内容并发来，一笔成、一笔拒绝
+    const now = (await options(chef)).quicks.find((q) => q.name === '鱼香肉丝')!;
+    const race = await Promise.all([
+      edit(now.id, { cardId: now.cardId, lines: [{ itemId: beef(), qtyMilli: 70_000 }] }, chef),
+      edit(now.id, { cardId: now.cardId, lines: [{ itemId: potato(), qtyMilli: 70_000 }] }, cook),
+    ]);
+    expect(race.map((x) => x.status).sort()).toEqual([200, 409]);
+    expect(race.find((x) => x.status === 409)!.body.error.code).toBe('QUICK_CHANGED');
+    const won = race.find((x) => x.status === 200)!.body.cardId as number;
+    expect((await options(chef)).quicks.find((q) => q.id === now.id)!.cardId).toBe(won);
+    const shared = randomUUID();
+    const twin = await Promise.all([
+      edit(now.id, { cardId: won, lines: [{ itemId: beef(), qtyMilli: 60_000 }] }, chef, shared),
+      edit(now.id, { cardId: won, lines: [{ itemId: beef(), qtyMilli: 50_000 }] }, chef, shared),
+    ]);
+    expect(twin.map((x) => x.status).sort()).toEqual([200, 409]);
+    expect(twin.find((x) => x.status === 409)!.body.error.code).toBe('IDEMPOTENCY_CONFLICT');
+    // 收拾：这几张卡不影响后面的看板
+    for (const name of ['凉拌土豆丝', '拍黄瓜', '鱼香肉丝']) {
+      const c = (await cardsOn(chef)).find((x) => x.name === name);
+      if (c) await api(ctx.app, chef, 'POST', `/api/erp/cost-cards/${c.id}/delete`, { clientKey: randomUUID() });
+    }
+  });
+});
+
 describe('成本卡：管理者看板（ERP「库存 → 成本」）', () => {
   it('按天、按板块汇总建单时的合计（删除的不算），按现价重算的合计；只有「全部」或「看成本」能看；能导出', async () => {
     const live = await cardsOn(ctx.owner);

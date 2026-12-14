@@ -36,6 +36,14 @@ export interface CcCtx {
   drafting: number | null;
   /** 历史记录里点「修改」：把这张卡带进「我要建单」改（返回带不进来的原料有几样：删掉了的） */
   edit: (card: CostCard) => number;
+  /** 「我要建单」里正在填的单子（快捷成本卡带出前要看里面有没有东西） */
+  draft: Draft;
+  /**
+   * 快捷成本卡（第四次优化，店主 2026-12-14）：选用 = 品名与全部原料、用量带到原料货架（货架只列这几样），跳到「我要建单」；
+   * 修改 = 带进「我要建单」改原料与用量，保存回快捷成本卡。都返回带进来几样、几样已删除没带进来
+   */
+  pickQuick: (qk: CostQuick) => { lines: number; dropped: number };
+  editQuick: (qk: CostQuick) => { lines: number; dropped: number };
   /** 修改好了：新卡接替原卡（当日汇总里原卡勾着的，新卡接着勾上） */
   replaced: (oldId: number, newId: number) => void;
 }
@@ -59,9 +67,13 @@ export interface Draft {
   quick: boolean;
   /** 正在修改的那张卡（历史记录里点的「修改」）；建新卡为空 */
   editing: { id: number; name: string; cardNo: string; businessDate: string; createdBy: string; dept: string | null } | null;
+  /** 从哪张快捷成本卡带出来的（货架上方写「已带出…」）；自己点的为空 */
+  from: { quickId: number; name: string } | null;
+  /** 正在修改的快捷成本卡（第四次优化）：cardId 是打开修改时它指着的那张卡，保存时带回去核对 */
+  editingQuick: { id: number; cardId: number; name: string; board: CostBoard; deptName: string } | null;
 }
 
-export const emptyDraft = (board: CostBoard): Draft => ({ board, name: '', lines: [], quick: false, editing: null });
+export const emptyDraft = (board: CostBoard): Draft => ({ board, name: '', lines: [], quick: false, editing: null, from: null, editingQuick: null });
 
 /** 写入：带操作编号，先存本机再发（lib/erpPending）；没收到结果时页面上方「结果待确认」里查回、原样重提或确认作废 */
 export function writeOp<T>(cc: CcCtx, op: { type: ErpOpType; url: string; method?: 'POST' | 'PUT'; body: { clientKey: string } & Record<string, unknown>; summary: string }): Promise<T> {

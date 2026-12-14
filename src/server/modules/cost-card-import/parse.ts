@@ -8,9 +8,11 @@
 // 规格齐全的照表里的采购价建原料；只写了成本的：写了每斤价的按每斤价建，没写的按成本卡反推成每斤（按件的反推成每件）的价；
 // 「酱汁」「配料」这类每道菜各是各的，原料名前面加菜名（宫保虾球·酱汁）；同名不同价的，有价格、用得多的那种用原名，别的加上价格后缀。
 // 西厨房的「总成本」在原料成本上加了损耗与调味料的百分比（5% + 2%）：每张卡多一行「损耗及调味料」（按件、每件 1 元，用量是这张卡原料成本的 7%）。
+// 2026-12-14 起也认「下载模板」下的标准模板（一行一样原料，菜品名称一列；见下「标准模板」），读成同样的卡，之后同一套。
 // 只读、不连数据库；预览与写入（index.ts）共用。
 
 import { MAX_CARD_LINES, MAX_CARD_NAME, MAX_ITEM_NAME, MAX_PACK, MAX_PC_LABEL, MAX_PRICE_CENTS, MAX_QTY_MILLI, MAX_SIZE_MILLI, itemLineCents, yuanText, type CostUnit } from '@shared/cost-cards';
+import { COST_TEMPLATE_COLUMNS, COST_TEMPLATE_SAMPLE, type CostTemplateKey } from '@shared/cost-card-import';
 import { readXlsx, type XlsxCell, type XlsxSheet } from '../../lib/xlsx-read';
 
 export class CostImportParseError extends Error {}
@@ -171,6 +173,10 @@ export interface RawCard {
   rawCents: number | null;
   /** 「原料损耗成本5%」这类行：百分比（万分比）与那一格的数 */
   extras: { bp: number; yuan: number | null }[];
+  /** 标准模板（第四次优化）读出来的卡：单价空着的按 0 建、算「没写价钱」 */
+  template?: boolean;
+  /** 标准模板里这张卡的行有不对的地方（整份不导） */
+  errors?: string[];
 }
 
 /** 一张工作表里的卡：认「材料名称」表头，往上找菜名，往下读到「原料成本」那几行或「图片」为止 */
@@ -236,15 +242,16 @@ const pcSpec = (label: string, sizeMilli: number, priceCents: number): ItemSpec 
 });
 
 /** 规格齐全的一行：照表里的采购价，成本 = 购入价钱 ÷ 规格 × 使用量（与表里的公式一样，单位只换算克、斤这类） */
-function specLine(cells: (XlsxCell | undefined)[], totalsByRow: Map<number, string>): Omit<Candidate, 'baseName' | 'sourceName' | 'row' | 'source' | 'sheetCents'> {
+function specLine(cells: (XlsxCell | undefined)[], totalsByRow: Map<number, string>, unpriced = false): Omit<Candidate, 'baseName' | 'sourceName' | 'row' | 'source' | 'sheetCents'> {
   const b = Number(cells[1]!.value);
-  const d = Number(cells[3]!.value);
+  const d = unpriced ? 0 : Number(cells[3]!.value);
   const e = Number(cells[4]!.value);
   const c = unitOf(text(cells[2]));
   const f = unitOf(text(cells[5]));
-  const ref = /^\$?G\$?(\d+)$/.exec(cells[3]!.formula ?? '');
+  const ref = /^\$?G\$?(\d+)$/.exec(cells[3]?.formula ?? '');
   const fromCard = ref ? totalsByRow.get(Number(ref[1])) : undefined;
-  const priceFrom = fromCard ? 'card' : 'sheet';
+  // 标准模板里单价空着的：按 0 建，算「没写价钱」（外联部在「填单换价」补）
+  const priceFrom = fromCard ? 'card' : unpriced ? 'none' : 'sheet';
   const priceCents = cents(d);
   // 规格写的是包装（一包 500 克），使用量按克：按克算、一「包」是采购单位
   if (c && c.dim === 'pc' && PACKS.has(c.word) && f && f.dim !== 'pc') {
@@ -322,11 +329,165 @@ function uniqueName(name: string, taken: Set<string>, max: number): string {
   }
 }
 
-/** 各工作表里的卡（按工作表、行的先后） */
+/** 各工作表里的卡（按工作表、行的先后）：有标准模板表头（菜品名称、原料名称……）的按模板读，别的按厨房成本卡读 */
 export function cardsOfSheets(sheets: readonly XlsxSheet[]): RawCard[] {
-  const cards = sheets.flatMap(cardsOf);
-  if (!cards.length) throw new CostImportParseError('表里没有认出成本卡：每张卡要有「材料名称 规格 单位 购入价钱 使用量 单位 成本价钱」这一行表头');
+  const cards = sheets.flatMap((sheet) => {
+    const header = templateHeaderOf(sheet);
+    return header ? templateCardsOf(sheet, header) : cardsOf(sheet);
+  });
+  if (!cards.length) {
+    throw new CostImportParseError(
+      '表里没有认出成本卡：请用「下载模板」里的标准模板（菜品名称、原料名称、规格、单位、单价、用量一行一样原料），或厨房成本卡表（每张卡有「材料名称 规格 单位 购入价钱 使用量 单位 成本价钱」这一行表头）',
+    );
+  }
   return cards;
+}
+
+// ───────────────────────── 标准模板（店主 2026-12-14「导入成本卡表增加模板下载」，docs/COST_CARDS.md 第 13 节） ─────────────────────────
+// 一行一样原料：菜品名称、原料名称、规格、单位、单价（元）、用量、用量单位、备注（列定义在 shared/cost-card-import.ts，下载的模板同一份）。
+// 同一道菜的几行菜品名称写一样，或只写第一行、下面空着跟上一行；菜品名称以「示例」开头的行不导入。
+// 每行折成厨房成本卡的七格（材料名称 规格 单位 购入价钱 使用量 单位 成本价钱），之后的合并、起名、沿用已有原料都同一套；
+// 模板要求严：规格、用量只能是数，单位要写，单位与用量单位对不上的、没写菜品名称的列出来，整份不导；单价空着的按 0 建（外联部补）。
+
+type TemplateCols = Partial<Record<CostTemplateKey | 'cost', number>>;
+
+/** 表头的写法放宽一点：去掉空格、星号与括号里的说明；几种常见叫法也认 */
+const HEADER_ALIASES: Record<string, CostTemplateKey | 'cost'> = {
+  菜品名称: 'dish',
+  菜名: 'dish',
+  菜品: 'dish',
+  品名: 'dish',
+  原料名称: 'item',
+  原料: 'item',
+  材料名称: 'item',
+  材料: 'item',
+  规格: 'size',
+  单位: 'unit',
+  规格单位: 'unit',
+  单价: 'price',
+  购入价钱: 'price',
+  采购价: 'price',
+  用量: 'qty',
+  使用量: 'qty',
+  用量单位: 'qtyUnit',
+  使用量单位: 'qtyUnit',
+  成本: 'cost',
+  成本价钱: 'cost',
+  备注: 'note',
+};
+const headerKey = (raw: string) =>
+  HEADER_ALIASES[
+    raw
+      .replace(/\s+/g, '')
+      .replace(/[*＊]/g, '')
+      .replace(/[（(][^）)]*[）)]/g, '')
+  ];
+
+/** 认模板的表头：同一行里既有「菜品名称」又有「原料名称」（厨房成本卡的表头没有菜品名称一列）；缺了必填列的报错 */
+function templateHeaderOf(sheet: XlsxSheet): { row: number; cols: TemplateCols } | null {
+  const rows = [...sheet.rows.keys()].sort((a, b) => a - b);
+  for (const r of rows) {
+    const cols: TemplateCols = {};
+    for (const [c, cell] of sheet.rows.get(r)!) {
+      const k = headerKey(text(cell));
+      if (k && cols[k] === undefined) cols[k] = c;
+    }
+    if (cols.dish === undefined || cols.item === undefined) continue;
+    const missing = COST_TEMPLATE_COLUMNS.filter((col) => col.required && cols[col.key] === undefined).map((col) => `「${col.header}」`);
+    if (missing.length) throw new CostImportParseError(`「${sheet.name}」第 ${r} 行的表头少了 ${missing.join('、')} 一列：请用「下载模板」里的标准模板填`);
+    return { row: r, cols };
+  }
+  return null;
+}
+
+/** 字写的数（「500」「1.5」）也认；别的为空 */
+function numberOf(c: XlsxCell | undefined): number | null {
+  if (!c || c.value === null || c.type === 'error' || c.type === 'boolean') return null;
+  const s = c.value.trim();
+  if (s === '' || !/^\d+(?:\.\d+)?$/.test(s)) return null;
+  const n = Number(s);
+  return Number.isFinite(n) ? n : null;
+}
+/** 折成厨房成本卡那几格时新造的格子（行号照原行，列号是厨房表里的列） */
+const madeCell = (row: number, col: number, v: number | string): XlsxCell => ({ row, col, type: typeof v === 'number' ? 'number' : 'string', value: String(v), formula: null });
+
+/** 单位与用量单位对得上：同是重量、同是体积（克与毫升照厨房的表一比一）、都按件，或按瓶 / 包买、按克 / 毫升用 */
+function unitsClash(unit: string, qtyUnit: string): boolean {
+  const u = unitOf(unit);
+  const f = unitOf(qtyUnit);
+  if (!u || !f) return false;
+  if (u.dim === 'pc') return f.dim === 'pc' ? false : !PACKS.has(u.word);
+  return f.dim === 'pc';
+}
+
+function templateCardsOf(sheet: XlsxSheet, header: { row: number; cols: TemplateCols }): RawCard[] {
+  const { cols } = header;
+  const at = (r: number, k: keyof TemplateCols) => (cols[k] === undefined ? undefined : cellAt(sheet, r, cols[k]));
+  const cards = new Map<string, RawCard>();
+  const orphan: string[] = [];
+  let last: string | null = null;
+  for (const r of [...sheet.rows.keys()].filter((x) => x > header.row).sort((a, b) => a - b)) {
+    const dishText = firstLine(text(at(r, 'dish')));
+    const itemText = firstLine(text(at(r, 'item')));
+    const filled = (['size', 'unit', 'price', 'qty', 'qtyUnit'] as const).some((k) => text(at(r, k)) !== '');
+    if (headerKey(dishText) === 'dish') continue;
+    if (dishText) last = dishText;
+    if (!itemText && !filled) continue;
+    const dish = dishText || last;
+    if (dish?.startsWith(COST_TEMPLATE_SAMPLE)) continue;
+    const where = `${sheet.name} 第 ${r} 行`;
+    if (!dish) {
+      orphan.push(`${where}：没写菜品名称`);
+      continue;
+    }
+    let card = cards.get(dish);
+    if (!card) {
+      card = { sheet: sheet.name, row: r, title: dish, totalRow: null, lines: [], totalCents: null, rawCents: null, extras: [], template: true, errors: [] };
+      cards.set(dish, card);
+    }
+    const bad = (msg: string) => card.errors!.push(`${where}${itemText ? `「${itemText}」` : ''}：${msg}`);
+    if (!itemText) {
+      bad('没写原料名称');
+      continue;
+    }
+    const size = numberOf(at(r, 'size'));
+    const unit = text(at(r, 'unit'));
+    const priceCell = at(r, 'price');
+    const price = text(priceCell) === '' ? null : amountOf(priceCell);
+    const qty = numberOf(at(r, 'qty'));
+    const qtyUnit = text(at(r, 'qtyUnit'));
+    const problems = [
+      size === null || size <= 0 ? '规格要填大于 0 的数字（单位写在「单位」一列）' : null,
+      unit ? null : '没写单位',
+      text(priceCell) !== '' && (price === null || price < 0) ? '单价要填数字（元）' : null,
+      qty === null ? '用量要填数字（单位写在「用量单位」一列）' : null,
+      unit && qtyUnit && unitsClash(unit, qtyUnit) ? `单位「${unit}」和用量单位「${qtyUnit}」对不上（重量、体积、按件不能混着写）` : null,
+    ].filter((x): x is string => x !== null);
+    if (problems.length) {
+      bad(problems.join('；'));
+      continue;
+    }
+    const cost = at(r, 'cost');
+    card.lines.push({
+      row: r,
+      // 厨房成本卡的七格：材料名称 规格 单位 购入价钱 使用量 单位 成本价钱（单价空着的那一格留空，按 0 建、算「没写价钱」）
+      cells: [
+        madeCell(r, 0, itemText),
+        madeCell(r, 1, size!),
+        madeCell(r, 2, unit),
+        price === null ? undefined : madeCell(r, 3, price),
+        madeCell(r, 4, qty!),
+        qtyUnit ? madeCell(r, 5, qtyUnit) : undefined,
+        cost,
+      ],
+    });
+  }
+  const list = [...cards.values()];
+  if (orphan.length) {
+    if (!list.length) throw new CostImportParseError(orphan.join('；'));
+    list[0]!.errors!.push(...orphan);
+  }
+  return list;
 }
 
 /** 读出表里的卡（只读文件，不连数据库） */
@@ -336,7 +497,8 @@ export function readCostCardBook(buf: Buffer): RawCard[] {
 
 /** 算出要建的原料与每张卡（existing：餐饮板块已有的原料，同名的沿用） */
 export function planCostCardImport(raw: RawCard[], existing: readonly ExistingItem[]): CostImportPlan {
-  const errors: string[] = [];
+  // 标准模板读表时发现的问题（规格不是数、没写单位……）先列上
+  const errors: string[] = raw.flatMap((c) => c.errors ?? []);
   // 本表「总成本」所在的行 → 那张卡（半成品的购入价钱引用它）
   const totalsBySheet = new Map<string, Map<number, string>>();
   for (const c of raw) {
@@ -350,8 +512,10 @@ export function planCostCardImport(raw: RawCard[], existing: readonly ExistingIt
     const dish = dishOf(card.title);
     return card.lines.map((l): Candidate => {
       const { name, count } = cleanName(text(l.cells[0]));
-      const structured = isNumber(l.cells[1]) && Number(l.cells[1]!.value) > 0 && isNumber(l.cells[3]) && isNumber(l.cells[4]);
-      const body = structured ? specLine(l.cells, totalsBySheet.get(card.sheet)!) : costLine(l.cells, count);
+      // 标准模板的行在读表时已核对过（规格、用量是数）：单价空着的也按规格建
+      const unpriced = card.template === true && l.cells[3] === undefined;
+      const structured = isNumber(l.cells[1]) && Number(l.cells[1]!.value) > 0 && (isNumber(l.cells[3]) || unpriced) && isNumber(l.cells[4]);
+      const body = structured ? specLine(l.cells, totalsBySheet.get(card.sheet)!, unpriced) : costLine(l.cells, count);
       const g = amountOf(l.cells[6]);
       return {
         ...body,

@@ -689,7 +689,7 @@ export const ERP_OP_LABELS: Record<ErpOpType, string> = {
   cost_item_delete: '删除原料',
   cost_card_send: '成本卡转交',
   cost_card_revise: '修改成本卡',
-  cost_card_quick: '移除快捷成本卡',
+  cost_card_quick: '修改或移除快捷成本卡',
   cost_card_import: '导入成本卡表',
   invoice_request: '开票申请',
   bank_import: '网银流水导入',

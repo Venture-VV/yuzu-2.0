@@ -5,7 +5,10 @@ import { describe, expect, it } from 'vitest';
 import { itemLineCents } from '../src/shared/cost-cards';
 import { buildWorkbook } from '../src/server/lib/xlsx';
 import type { XlsxCell, XlsxSheet } from '../src/server/lib/xlsx-read';
+import { readXlsx } from '../src/server/lib/xlsx-read';
 import { cardsOfSheets, CostImportParseError, planCostCardImport, readCostCardBook, type CostImportPlan } from '../src/server/modules/cost-card-import/parse';
+import { costCardTemplate } from '../src/server/modules/cost-card-import/template';
+import { COST_TEMPLATE_COLUMNS, COST_TEMPLATE_SHEET } from '../src/shared/cost-card-import';
 
 type V = string | number | null | { v: string | number | null; f: string };
 const HEADER: V[] = ['材料名称', '规格', '单位', '购入价钱', '使用量', '单位', '成本价钱'];
@@ -276,5 +279,99 @@ describe('成本卡导入：读表与计算', () => {
     expect(item(p, '脆皮乳鸽·酱料')).toMatchObject({ priceCents: 200 });
     const empty = buildWorkbook([{ name: 'x', widths: [10], rows: rows([['菜名'], ['原料']]) }]);
     expect(() => readCostCardBook(empty)).toThrow(CostImportParseError);
+  });
+});
+
+// 标准模板（店主 2026-12-14「成本卡第四次优化」第三条，docs/COST_CARDS.md 第 13 节）：一行一样原料
+describe('成本卡导入：标准模板', () => {
+  const TPL_HEADER = COST_TEMPLATE_COLUMNS.map((c) => (c.required ? `*${c.header}` : c.header));
+  const book = (body: (string | number | null)[][], header: (string | number | null)[] = TPL_HEADER) =>
+    buildWorkbook([
+      {
+        name: COST_TEMPLATE_SHEET,
+        widths: COST_TEMPLATE_COLUMNS.map((c) => c.width),
+        rows: [{ cells: ['成本卡导入模板'] }, { cells: ['填写说明见第二张表'] }, { cells: header }, ...body.map((cells) => ({ cells }))],
+      },
+    ]);
+
+  it('下载的模板：两张表，第三行是表头（与导入认的同一份列定义），只有示例——原样导入时说没认出成本卡', () => {
+    const wb = readXlsx(costCardTemplate());
+    expect(wb.sheets.map((x) => x.name)).toEqual([COST_TEMPLATE_SHEET, '填写说明']);
+    const header = [...wb.sheets[0]!.rows.get(3)!.values()].map((c) => c.value);
+    expect(header).toEqual(COST_TEMPLATE_COLUMNS.map((c) => c.header));
+    expect(() => readCostCardBook(costCardTemplate())).toThrow(CostImportParseError);
+  });
+
+  it('填好的模板：菜品名称空着跟上一行，示例不导；按单价 ÷ 规格 × 用量算，斤折克、升折毫升；单价空着的按 0 建、算没写价钱', () => {
+    const p = planCostCardImport(
+      readCostCardBook(
+        book([
+          ['示例·番茄炒蛋', '鸡蛋', 30, '个', 26, 3, '个', '示例行不导入'],
+          ['番茄炒蛋', '鸡蛋', 30, '个', 26, 3, '个', null],
+          [null, '番茄', 1, '斤', 4, 250, '克', null],
+          [null, '食用油', 5, '升', '75', '20', '毫升', '字写的数也认'],
+          [],
+          ['蜂蜜柠檬茶', '柠檬', 1, '斤', null, 50, '克', '单价空着'],
+          [null, '鸡蛋', 30, '个', 26, 1, '个', null],
+          [null, '白糖', 500, '克', 4.5, 10, null, '用量单位空着跟单位'],
+          [null, '蜂蜜', 500, '瓶', 38, 15, '毫升', '按瓶买、按毫升用'],
+        ]),
+      ),
+      [],
+    );
+    expect(p.errors).toEqual([]);
+    expect(p.cards.map((c) => [c.name, c.surchargeBp, c.sheetTotalCents])).toEqual([
+      ['番茄炒蛋', 0, null],
+      ['蜂蜜柠檬茶', 0, null],
+    ]);
+    // 鸡蛋 ¥26/30 个 × 3 = 260；番茄 ¥4/500 克 × 250 = 200；食用油 ¥75/5000 毫升 × 20 = 30
+    expect(linesOf(p, '番茄炒蛋')).toEqual([
+      { name: '鸡蛋', qty: 3, cents: 260 },
+      { name: '番茄', qty: 250, cents: 200 },
+      { name: '食用油', qty: 20, cents: 30 },
+    ]);
+    expect(yuan(p, '番茄炒蛋')).toBe(490);
+    expect(item(p, '番茄')).toMatchObject({ unit: 'g', sizeMilli: 500_000, priceCents: 400, priceFrom: 'sheet' });
+    expect(item(p, '食用油')).toMatchObject({ unit: 'ml', sizeMilli: 5_000_000, priceCents: 7500 });
+    expect(item(p, '柠檬')).toMatchObject({ priceCents: 0, priceFrom: 'none' });
+    // 同一样原料两道菜都用：一样原料
+    expect(item(p, '鸡蛋').cards).toBe(2);
+    // 鸡蛋 ¥26/30 个 × 1 = 87；白糖 ¥4.5/500 克 × 10 = 9；蜂蜜 ¥38/500 毫升（一瓶）× 15 = 114
+    expect(linesOf(p, '蜂蜜柠檬茶').slice(1)).toEqual([
+      { name: '鸡蛋', qty: 1, cents: 87 },
+      { name: '白糖', qty: 10, cents: 9 },
+      { name: '蜂蜜', qty: 15, cents: 114 },
+    ]);
+    expect(item(p, '蜂蜜')).toMatchObject({ unit: 'ml', sizeMilli: 500_000, priceCents: 3800 });
+    expect(yuan(p, '蜂蜜柠檬茶')).toBe(210);
+  });
+
+  it('填错的逐行列出（带行号与原料名），整份不导：规格不是数、没写单位、单位对不上、没写原料、第一行就没写菜品名称', () => {
+    const p = planCostCardImport(
+      readCostCardBook(
+        book([
+          [null, '无主的原料', 1, '斤', 4, 100, '克', null],
+          ['麻婆豆腐', '豆腐', '一块', '块', 3, 1, '块', null],
+          [null, '花椒', 100, null, 5, 2, '克', null],
+          [null, '牛肉末', 1, '斤', 30, 2, '个', null],
+          [null, null, 1, '斤', 4, 100, '克', null],
+          [null, '豆瓣酱', 500, '克', 12, 15, '克', null],
+        ]),
+      ),
+      [],
+    );
+    expect(p.errors).toEqual([
+      expect.stringMatching(/第 5 行「豆腐」：规格要填大于 0 的数字/),
+      expect.stringMatching(/第 6 行「花椒」：没写单位/),
+      expect.stringMatching(/第 7 行「牛肉末」：单位「斤」和用量单位「个」对不上/),
+      expect.stringMatching(/第 8 行：没写原料名称/),
+      expect.stringMatching(/第 4 行：没写菜品名称/),
+    ]);
+  });
+
+  it('表头少了必填的一列拒绝；没有菜品名称一列的照厨房成本卡读', () => {
+    const noSize = TPL_HEADER.filter((h) => h !== '*规格');
+    expect(() => readCostCardBook(book([['番茄炒蛋', '鸡蛋', '个', 26, 3, '个']], noSize))).toThrow(/少了 「规格」/);
+    expect(() => readCostCardBook(book([['番茄炒蛋', '鸡蛋', 30, '个', 26, 3, '个']], ['菜名X', '原料名称']))).toThrow(CostImportParseError);
   });
 });

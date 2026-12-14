@@ -79,7 +79,7 @@ export function GeneratedModal({ card, revisedFrom, quick }: { card: CostCard; r
       </div>
       {revisedFrom || quick ? (
         <p className="foot-note" data-testid="cc-generated-note">
-          {[revisedFrom ? `原卡 ${revisedFrom} 已作废，由这张接替` : '', quick ? `已设为快捷成本卡，下次建单点「${card.name}」带出全部原料` : ''].filter(Boolean).join('；')}
+          {[revisedFrom ? `原卡 ${revisedFrom} 已作废，由这张接替` : '', quick ? `已设为快捷成本卡，下次在原料货架旁的「快捷成本卡」里点「${card.name}」带出全部原料` : ''].filter(Boolean).join('；')}
         </p>
       ) : null}
     </Modal>
