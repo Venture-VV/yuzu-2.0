@@ -7,6 +7,8 @@ import type { VisitDetail } from '../src/shared/frontdesk';
 import { buildKitchenTicket } from '../src/server/devices/kitchen-slip';
 import { decodePrintedText } from '../src/server/devices/escpos';
 import { kitchenTicketDoc } from '../src/server/modules/kitchen-print';
+import type { CheckoutPreview } from '../src/shared/checkout';
+import { prebillLineView } from '../src/shared/print';
 import { api, setup, type TestContext } from './helpers';
 
 let ctx: TestContext;
@@ -125,6 +127,10 @@ describe('水吧赠饮（店主 2026-12-13，取代首杯免费）', () => {
     // 结账单：【赠】写原价与实收
     const pre = (await api(ctx.app, ctx.clerk, 'GET', `/api/frontdesk/checkout-preview?ids=${v}`)).body;
     expect(pre.lineDiscountAmount).toBe(3800 + 2800);
+    // 预结单：赠饮那一行带着是哪条规则，照结账单标【赠】、写实收（店主 2026-12-14「按你推荐」）
+    const preLine = (pre as CheckoutPreview).visits[0]!.lines.find((l) => l.name === '柠檬茶')!;
+    expect(preLine).toMatchObject({ discount: 3800, discountRule: 'water_gift' });
+    expect(prebillLineView(preLine)).toEqual({ mark: '【赠】', amount: 3800, detail: '原价 ¥76.00 · 实收 ¥38.00' });
     const due = pre.totalAmount - pre.lineDiscountAmount;
     const paid = await api(ctx.app, ctx.clerk, 'POST', '/api/frontdesk/checkouts', {
       clientKey: randomUUID(),

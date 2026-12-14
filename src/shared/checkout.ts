@@ -417,9 +417,10 @@ export interface CheckoutPreview {
     linesAmount: number;
     /**
      * discount：这一行单项打折 / 赠送折掉多少（分；amount 是原价，2026-12-04 收银需求 15 小票上标在这一行）；
-     * dealCovered：团队套餐抵掉多少（店主 2026-12-11 TD7，算进 lineDiscount，不在 discount 里；不是套餐团没有这一项）
+     * dealCovered：团队套餐抵掉多少（店主 2026-12-11 TD7，算进 lineDiscount，不在 discount 里；不是套餐团没有这一项）；
+     * discountRule：discount 是哪一类（水吧赠饮、首杯等自动的规则；手工打折为 null），预结单照它标【赠】【折】（店主 2026-12-14），升级前的服务端没有这一项
      */
-    lines: { id: number; name: string; quantity: number; amount: number; discount: number; dealCovered?: number }[];
+    lines: { id: number; name: string; quantity: number; amount: number; discount: number; discountRule?: import('./dining-meals').AutoDiscountRule | null; dealCovered?: number }[];
     ticket: {
       typeId: number;
       name: string;
