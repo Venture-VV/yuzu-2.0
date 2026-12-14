@@ -20,6 +20,9 @@ export interface DishPrintStation {
 export const printStationsText = (list: readonly { stationName: string; task: string }[]) =>
   list.length ? list.map((s) => (s.task ? `${s.stationName}（${s.task}）` : s.stationName)).join('、') : '（没有）';
 
+/** 总单管着这道菜的几个同时出单档口时只列一行（TS4）：这边做什么去掉空的与重复的，用「、」连起来 */
+export const mergeCopyTasks = (tasks: readonly string[]) => [...new Set(tasks.filter(Boolean))].join('、');
+
 /** 厨房单上这一行的菜名：烤鸭 · 饼 */
 export const copyLineName = (dish: string, task: string) => (task ? `${dish} · ${task}` : dish);
 

@@ -3,6 +3,7 @@
 //   · 菜品编辑：最多 3 个、不能选主档口、不重复、停用的不能新选；不带的不改；改了记进操作记录（TS7、TS9）；
 //   · 下单：按下单那一刻记下（kitchen_item_copies，只追加）；停用的档口不记（TS7）；
 //   · 出纸：独立档口并进厨房单、分档口一道菜一张分单、总单里主档口不在这张单管的档口里才列；传菜单不列（TS3、TS4）；
+//   · 总单管着同一道菜的几个同时出单档口：只列一行，做什么合在一起（TS4，退菜单同样）；
 //   · 退菜：同时出单档口那台也补退菜单（TS5）；钱不变（TS6）。全部是合成数据。
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -290,5 +291,42 @@ describe('下单出纸', () => {
     for (const s of ['退 菜 单', '烤鸭 · 饼', '同时出单 · 主档口 烤炉', '退菜原因：客人不要了']) expect(out['面点机']![0], s).toContain(s);
     await expect(ctx.sql`UPDATE kitchen_item_copies SET task = '改' WHERE kitchen_item_id IN (SELECT id FROM kitchen_items WHERE order_no = ${o.orderNo})`).rejects.toThrow();
     await expect(ctx.sql`DELETE FROM kitchen_item_copies WHERE kitchen_item_id IN (SELECT id FROM kitchen_items WHERE order_no = ${o.orderNo})`).rejects.toThrow();
+  });
+
+  it('总单管着这道菜的两个同时出单档口：只列一行、份数不翻倍，做什么合在一起；退菜单也只一行（TS4）', async () => {
+    await setPrints('烤鸭', [
+      { station: '中厨', task: '酱' },
+      { station: '炒锅', task: '葱丝' },
+    ]);
+    const t = await api(ctx.app, ctx.owner, 'POST', '/api/admin/dining/tables', { name: 'A2', area: '散桌' });
+    expect(t.status, JSON.stringify(t.body)).toBe(200);
+    const open = await api(ctx.app, ctx.clerk, 'POST', '/api/dining/tables/open', {
+      clientKey: randomUUID(),
+      tableId: t.body.tables.find((x: { name: string }) => x.name === 'A2').id,
+      guests: 2,
+    });
+    expect(open.status, JSON.stringify(open.body)).toBe(200);
+    const lines = [{ itemId: item['烤鸭']!, quantity: 1 }];
+    const posted = await api(ctx.app, ctx.clerk, 'POST', `/api/dining/tables/sessions/${open.body.id}/orders`, { clientKey: randomUUID(), lines, expectedTotal: sum(lines) });
+    expect(posted.status, JSON.stringify(posted.body)).toBe(200);
+    const [k] = await ctx.sql<{ billLineId: number; orderNo: string }[]>`
+      SELECT bill_line_id, order_no FROM kitchen_items WHERE table_session_id = ${open.body.id} ORDER BY id DESC LIMIT 1`;
+    expect(await tickets(k!.orderNo)).toEqual(['dish/station/炒锅', 'master/station/中厨', 'station/station/烤炉']);
+    const lineCount = (text: string) => text.split('烤鸭 · ').length - 1;
+    const out = await run();
+    expect(out['中厨机']).toHaveLength(1);
+    expect(lineCount(out['中厨机']![0]!)).toBe(1);
+    for (const s of ['总 单', '烤鸭 · 酱、葱丝', '同时出单 · 主档口 烤炉', '共 1 道 1 份']) expect(out['中厨机']![0], s).toContain(s);
+    expect(out['炒锅机']).toHaveLength(1);
+    expect(out['炒锅机']![0]).toContain('烤鸭 · 葱丝');
+    expect(out['炒锅机']![0]).not.toContain('酱、');
+    const v = await api(ctx.app, ctx.owner, 'POST', `/api/dining/tables/lines/${k!.billLineId}/void`, { reason: '客人不要了' });
+    expect(v.status, JSON.stringify(v.body)).toBe(200);
+    expect((await tickets(k!.orderNo)).filter((x) => x.startsWith('change'))).toEqual(['change/station/中厨/void', 'change/station/炒锅/void', 'change/station/烤炉/void']);
+    const voided = await run();
+    expect(voided['中厨机']).toHaveLength(1);
+    expect(lineCount(voided['中厨机']![0]!)).toBe(1);
+    expect(voided['中厨机']![0]).toContain('烤鸭 · 酱、葱丝');
+    await setPrints('烤鸭', [{ station: '面点', task: '饼' }]);
   });
 });

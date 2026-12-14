@@ -17,6 +17,7 @@ import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { DEVICE_ERROR_LABELS, NETWORK_CONNECTIONS, PRINT_PAYLOAD_MAX_BYTES, type DeviceErrorCode, type DeviceStatus } from '@shared/devices';
+import { mergeCopyTasks } from '@shared/dish-print-stations';
 import { INSTANCE_LABELS } from '@shared/instance';
 import {
   KITCHEN_AREA_OTHER,
@@ -249,16 +250,19 @@ export async function registerKitchenChanges(
         (r.kind === 'station' && s === Number(r.stationId)) ||
         (r.kind === 'dish' && s === Number(r.stationId) && (r.itemId !== null ? Number(k.itemId) === Number(r.itemId) : Number(k.id) === Number(r.kitchenItemId)));
       if (direct && !a.partIds) lines.push({ name: k.name, quantity: k.quantity, note: k.note });
-      // 同时出单档口的那一行：只在档口出单打印机的单上（总单里主档口也在这张单管的档口里的不重复）
+      // 同时出单档口的那一行：只在档口出单打印机的单上（总单里主档口也在这张单管的档口里的不重复；
+      // 这张总单管着其中几个的，也只列一行，这边做什么合在一起，TS4）
       if (r.route === 'station') {
-        for (const c of copies.filter((x) => Number(x.kitchenItemId) === Number(k.id))) {
+        const hits = copies.filter((c) => {
+          if (Number(c.kitchenItemId) !== Number(k.id)) return false;
           const cs = Number(c.stationId);
-          const hit =
+          return (
             (r.kind === 'master' && scope.includes(cs) && !scope.includes(s)) ||
             (r.kind === 'station' && cs === Number(r.stationId)) ||
-            (r.kind === 'dish' && cs === Number(r.stationId) && r.itemId !== null && Number(k.itemId) === Number(r.itemId));
-          if (hit) lines.push({ name: k.name, quantity: k.quantity, note: k.note, copy: { task: c.task, main: c.mainName } });
-        }
+            (r.kind === 'dish' && cs === Number(r.stationId) && r.itemId !== null && Number(k.itemId) === Number(r.itemId))
+          );
+        });
+        if (hits.length) lines.push({ name: k.name, quantity: k.quantity, note: k.note, copy: { task: mergeCopyTasks(hits.map((c) => c.task)), main: hits[0]!.mainName } });
       }
       // 套餐在别的档口单独出的子项：那个档口的单子上是单独一行（只补子项单的，整单那张上也写这几道）
       if (r.kind === 'order' && !a.partIds) continue;
@@ -459,12 +463,19 @@ export async function kitchenTicketDoc(db: Db, t: DocTicket, reason: KitchenPrin
     FROM kitchen_item_parts p JOIN kitchen_items k ON k.id = p.kitchen_item_id JOIN bill_lines bl ON bl.id = k.bill_line_id
     WHERE k.order_no = ${t.orderNo} AND k.store_id = ${t.storeId} AND p.split AND ${scopeOfParts(db, t)} AND p.status <> 'cancelled'
     ORDER BY p.id`;
-  const copies = await db<{ name: string; quantity: number; note: string; urgent: boolean; hold: boolean; takeaway: boolean; task: string; main: string }[]>`
-    SELECT bl.name, k.quantity, k.note, k.urgent, k.hold, k.takeaway, c.task, ms.name AS main
+  const copies = await db<{ kitchenItemId: number; name: string; quantity: number; note: string; urgent: boolean; hold: boolean; takeaway: boolean; task: string; main: string }[]>`
+    SELECT c.kitchen_item_id, bl.name, k.quantity, k.note, k.urgent, k.hold, k.takeaway, c.task, ms.name AS main
     FROM kitchen_item_copies c JOIN kitchen_items k ON k.id = c.kitchen_item_id JOIN bill_lines bl ON bl.id = k.bill_line_id
     JOIN kitchen_stations ms ON ms.id = k.station_id
     WHERE k.order_no = ${t.orderNo} AND k.store_id = ${t.storeId} AND ${scopeOfCopies(db, t)} AND k.status <> 'cancelled'
     ORDER BY c.id`;
+  // 总单管着同一道菜的几个同时出单档口：只列一行（TS4），这边做什么合在一起
+  const copyLines = new Map<number, (typeof copies)[number] & { tasks: string[] }>();
+  for (const c of copies) {
+    const line = copyLines.get(Number(c.kitchenItemId));
+    if (line) line.tasks.push(c.task);
+    else copyLines.set(Number(c.kitchenItemId), { ...c, tasks: [c.task] });
+  }
   const lines: KitchenTicketLine[] = [
     ...items.map((i) => ({
       name: i.name,
@@ -476,7 +487,16 @@ export async function kitchenTicketDoc(db: Db, t: DocTicket, reason: KitchenPrin
       parts: parts.filter((p) => Number(p.kitchenItemId) === Number(i.id)).map((p) => ({ name: p.name, quantity: p.quantity })),
     })),
     ...splits.map((p) => ({ name: p.name, quantity: p.quantity, note: p.note, urgent: p.urgent, hold: p.hold, takeaway: p.takeaway, parts: [], comboOf: p.comboName })),
-    ...copies.map((c) => ({ name: c.name, quantity: c.quantity, note: c.note, urgent: c.urgent, hold: c.hold, takeaway: c.takeaway, parts: [], copy: { task: c.task, main: c.main } })),
+    ...[...copyLines.values()].map((c) => ({
+      name: c.name,
+      quantity: c.quantity,
+      note: c.note,
+      urgent: c.urgent,
+      hold: c.hold,
+      takeaway: c.takeaway,
+      parts: [],
+      copy: { task: mergeCopyTasks(c.tasks), main: c.main },
+    })),
   ];
   if (lines.length === 0) return null;
   return { ...common, lines };
