@@ -180,6 +180,18 @@ describe('和飞书「待确认」表比对', () => {
     expect(plan.update.some((u: { record_id: string }) => u.record_id === rows.at(-1)!.record_id)).toBe(false);
   });
 
+  it('「说明」是店主写答复的地方：店主定了、写了答复，重跑不盖掉（Codex 审查 #538 P1）', () => {
+    const first = d.planPending([], ranked, { sha, today, docIds });
+    expect(first.create.every((r: Record<string, unknown>) => !('说明' in r))).toBe(true);
+    const rows = asRows([...first.create, { 去重键: 'PD#RD04', 编号: 'RD04', 状态: '待店主' }]);
+    const qy1 = rows.find((r) => r.fields.去重键 === 'PD#QY1')!;
+    Object.assign(qy1.fields, { 状态: '已定', 说明: '店主：值班经理两百以内' });
+    const plan = d.planPending(rows, ranked, { sha, today: '2026-12-15', docIds });
+    expect(plan.update.some((u: { record_id: string }) => u.record_id === qy1.record_id)).toBe(false);
+    expect(plan.update.every((u: { fields: Record<string, unknown> }) => !('说明' in u.fields))).toBe(true);
+    expect(plan.toLand.map((x: { id: string }) => x.id)).toEqual(['QY1']);
+  });
+
   it('同一去重键有几行（两个会话同时推）：留最早那一行，其余删掉', () => {
     const first = d.planPending([], ranked, { sha, today, docIds });
     const rows = asRows([...first.create, first.create[0]]);

@@ -221,7 +221,7 @@ const FLOOR = /发牌|手牌|柜|派钟|上牌|技师|钟房|点单|出品|厨�
  *   - 影响：其余碰到收钱或一线营业动作的（照推荐先营业、错了能改）；
  *   - 不影响：后台、办公、品牌、工程类。
  * 节名优先：节名是后台类的，正文提到钱也不升档（例如采购单的金额）。
- * 碰钱又不在阻断名单里的，说明里写「碰钱，未列阻断」，方便感知会话复核要不要补进名单。
+ * 碰钱又不在阻断名单里的，依据里写「碰钱，未列阻断」，方便感知会话复核要不要补进名单。
  */
 export function classify(it, triage) {
   const b = triage.blockers?.[it.key] ?? triage.blockers?.[it.id];
@@ -250,11 +250,12 @@ export function rank(items, triage) {
 export const cite = (it, sha) => [it.line ? `${PD_PATH}:${it.line}@${sha.slice(0, 12)}` : '', ...(it.issues ?? []).map((x) => `#${x.number} ${x.url}`)].filter(Boolean).join('；');
 
 /**
- * existing：飞书「待确认」表的行（fields 已解析成普通值）。本命令只管「去重键」以 PD#、Issue# 开头的行；需求探针登记的
+ * existing：飞书「待确认」表的行（fields 已解析成普通值）。「说明」留给店主与会话写答复，本命令从不写它
+ * （每天重跑会把人写的答复盖掉）；机器写的节名、档位理由、同步结论都在「依据」。本命令只管「去重键」以 PD#、Issue# 开头的行；需求探针登记的
  * （出处「需求文档 …」）只在「影响开业」空着时按同一规则补上档位。返回 { create, update, toLand, decided }：
  *   - 新的项 → 新增（状态「待店主」）；
  *   - 已有的项 → 更新出处、推荐、档位、排序（状态不动：店主、会话在表里改）；
- *   - 表里有、原处已经不标待确认 → 状态改「已定」，说明写原处已标；
+ *   - 表里有、原处已经不标待确认 → 状态改「已定」，依据写原处已标；
  *   - 表里店主改成「已定」、原处还标着待确认 → toLand（开发会话落地，在原处标「已定」）；
  *   - 同一去重键有几行 → 留最早那一行，其余 remove。
  */
@@ -282,7 +283,7 @@ export function planPending(existing, ranked, { sha, today, docIds }) {
       推荐: r.recommend.slice(0, 800),
       影响开业: r.impact,
       排序: r.order,
-      说明: `${r.section.slice(0, 80)}｜${r.why}${r.status && r.status !== '待确认' ? `｜原处状态：${r.status.slice(0, 80)}` : ''}`,
+      依据: `${r.section.slice(0, 80)}｜${r.why}${r.status && r.status !== '待确认' ? `｜原处状态：${r.status.slice(0, 80)}` : ''}`,
       同步日期: today,
     };
     const old = mine.get(r.key);
@@ -299,7 +300,7 @@ export function planPending(existing, ranked, { sha, today, docIds }) {
     const id = old.fields.编号 ?? '';
     const why = key.startsWith('PD#') && docIds.has(id) ? '原处已不再标待确认（已定）' : key.startsWith('PD#') ? '原处已经没有这一条' : 'Issue 已关或不再等店主定';
     decided.push(key);
-    update.push({ record_id: old.record_id, fields: { 状态: '已定', 说明: `${today} ${why}`, 同步日期: today } });
+    update.push({ record_id: old.record_id, fields: { 状态: '已定', 依据: `${today} ${why}`, 同步日期: today } });
   }
   return { create, update, toLand, decided, remove };
 }

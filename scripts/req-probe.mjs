@@ -452,7 +452,7 @@ export const HUB_TABLES = {
     T('说明'),
   ],
   复测记录: [T('问题'), T('去重键'), DATE('复测日期'), SEL('结果', ['信号消失', '仍在']), T('对照SHA'), T('说明')],
-  // 去重键、编号、排序、同步日期是 E12 待确认收口（scripts/pending-digest.mjs）加的
+  // 去重键、编号、排序、同步日期、依据是 E12 待确认收口（scripts/pending-digest.mjs）加的
   待确认: [
     T('事项'),
     T('出处'),
@@ -465,6 +465,7 @@ export const HUB_TABLES = {
     T('编号'),
     NUM('排序'),
     DATE('同步日期'),
+    T('依据'),
   ],
   周报: [T('周'), DATE('日期'), NUM('需求条目'), NUM('已覆盖'), NUM('未覆盖'), NUM('待分流问题'), NUM('复测通过'), T('摘要')],
 };
