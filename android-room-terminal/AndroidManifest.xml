@@ -12,6 +12,15 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- Android 10/11 后台开机自启豁免路径之一（授予「显示在其他应用上层」时允许 BootReceiver 直接拉起终端） -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+
+    <!-- Android 11 (API 30) 包可见性声明：允许发现系统已安装的语音合成（TTS）引擎 -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+    </queries>
 
     <!-- USB 读卡器主机模式支持（非强制，未插读卡器也可安装） -->
     <uses-feature
@@ -19,7 +28,7 @@
         android:required="false" />
 
     <application
-        android:allowBackup="true"
+        android:allowBackup="false"
         android:hardwareAccelerated="true"
         android:icon="@drawable/ic_launcher"
         android:label="柚子包房终端"
@@ -39,6 +48,13 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
+            <!-- Android 11 官方支持的商用面板开机直进方式：可在系统设置中设为默认主屏幕（HOME）应用 -->
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.HOME" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+
             <intent-filter>
                 <action android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED" />
             </intent-filter>
@@ -48,7 +64,7 @@
                 android:resource="@xml/usb_device_filter" />
         </activity>
 
-        <!-- 平板通电开机后自动拉起包房终端（可在外壳设置里开关） -->
+        <!-- 开机广播：仅在 Android 9 及以下，或 Android 10/11 已获 SYSTEM_ALERT_WINDOW 豁免时直接拉起；否则发高优先级通知引导进入 -->
         <receiver
             android:name=".BootReceiver"
             android:enabled="true"

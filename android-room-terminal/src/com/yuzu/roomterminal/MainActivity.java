@@ -12,6 +12,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.provider.Settings;
 import android.speech.tts.TextToSpeech;
 import android.text.InputType;
 import android.util.DisplayMetrics;
@@ -31,6 +32,7 @@ import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.FrameLayout;
@@ -176,14 +178,22 @@ public class MainActivity extends Activity implements UsbCardReader.Listener {
         view.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest request) {
-                return false;
+                if (request == null || request.getUrl() == null) {
+                    return false;
+                }
+                Uri target = request.getUrl();
+                if (isAllowedNavigationUri(target)) {
+                    return false;
+                }
+                Toast.makeText(MainActivity.this, "已拦截非受信任域名的跳转", Toast.LENGTH_SHORT).show();
+                return true;
             }
 
             @Override
             public void onPageFinished(WebView v, String url) {
                 super.onPageFinished(v, url);
                 CookieManager.getInstance().flush();
-                if (url != null && !url.startsWith("file:///android_asset/offline.html")) {
+                if (url != null && !url.startsWith(OFFLINE_PAGE)) {
                     injectRuntimeEnhancements();
                     pushUsbStatusToWeb();
                 }
@@ -198,14 +208,33 @@ public class MainActivity extends Activity implements UsbCardReader.Listener {
                             ? error.getDescription().toString()
                             : "无法连接到服务器";
                     if (!failingUrl.startsWith("file:///android_asset/")) {
-                        String offline = OFFLINE_PAGE
-                                + "?url=" + Uri.encode(config.getServerUrl())
-                                + "&err=" + Uri.encode(desc);
+                        String offline = OFFLINE_PAGE + "?err=" + Uri.encode(desc);
                         v.loadUrl(offline);
                     }
                 }
             }
         });
+    }
+
+    /** 仅允许加载当前配置的门店/云端同源地址与内置离线重连页，防止外部非受信任页面访问原生桥 */
+    private boolean isAllowedNavigationUri(Uri target) {
+        if (target == null) return false;
+        String url = target.toString();
+        if (url.startsWith(OFFLINE_PAGE)) {
+            return true;
+        }
+        Uri configured = Uri.parse(config.getServerUrl());
+        if (configured == null || configured.getScheme() == null || configured.getHost() == null) {
+            return false;
+        }
+        String tScheme = target.getScheme();
+        String tHost = target.getHost();
+        if (tScheme == null || tHost == null) {
+            return false;
+        }
+        return configured.getScheme().equalsIgnoreCase(tScheme)
+                && configured.getHost().equalsIgnoreCase(tHost)
+                && configured.getPort() == target.getPort();
     }
 
     private void loadTargetUrl() {
@@ -228,19 +257,33 @@ public class MainActivity extends Activity implements UsbCardReader.Listener {
                 + "window.__yuzuShellVersion='" + TerminalConfig.SHELL_VERSION_NAME + "';"
                 + "if(window.YuzuNative && typeof window.YuzuNative.speak==='function'){"
                 + "  try{"
+                + "    var origSynth=window.speechSynthesis;"
                 + "    var fakeVoice={lang:'zh-CN',name:'Android Native TTS',localService:true,default:true,voiceURI:'android-tts'};"
+                + "    var useNativeTts=function(){try{return !!(window.YuzuNative.isTtsReady && window.YuzuNative.isTtsReady());}catch(e){return false;}};"
                 + "    var bridgeSynth={"
                 + "      speaking:false,pending:false,paused:false,"
-                + "      getVoices:function(){return [fakeVoice];},"
-                + "      addEventListener:function(){},removeEventListener:function(){},"
-                + "      cancel:function(){try{window.YuzuNative.stopSpeak();}catch(e){}},"
-                + "      resume:function(){},pause:function(){},"
+                + "      getVoices:function(){"
+                + "        if(useNativeTts())return [fakeVoice];"
+                + "        return (origSynth&&origSynth.getVoices)?origSynth.getVoices():[];"
+                + "      },"
+                + "      addEventListener:function(t,fn){if(origSynth&&origSynth.addEventListener)origSynth.addEventListener(t,fn);},"
+                + "      removeEventListener:function(t,fn){if(origSynth&&origSynth.removeEventListener)origSynth.removeEventListener(t,fn);},"
+                + "      cancel:function(){"
+                + "        try{window.YuzuNative.stopSpeak();}catch(e){}"
+                + "        if(origSynth&&origSynth.cancel)try{origSynth.cancel();}catch(e){}"
+                + "      },"
+                + "      resume:function(){if(origSynth&&origSynth.resume)try{origSynth.resume();}catch(e){}},"
+                + "      pause:function(){if(origSynth&&origSynth.pause)try{origSynth.pause();}catch(e){}},"
                 + "      speak:function(u){"
                 + "        var txt=(u&&typeof u.text==='string')?u.text:String(u||'');"
                 + "        if(!txt)return;"
-                + "        try{u&&u.onstart&&u.onstart();}catch(e){}"
-                + "        try{window.YuzuNative.speak(txt);}catch(e){}"
-                + "        setTimeout(function(){try{u&&u.onend&&u.onend();}catch(e){}},400);"
+                + "        if(useNativeTts()){"
+                + "          try{u&&u.onstart&&u.onstart();}catch(e){}"
+                + "          try{window.YuzuNative.speak(txt);}catch(e){}"
+                + "          setTimeout(function(){try{u&&u.onend&&u.onend();}catch(e){}},400);"
+                + "          return;"
+                + "        }"
+                + "        if(origSynth&&origSynth.speak){origSynth.speak(u);}"
                 + "      }"
                 + "    };"
                 + "    try{Object.defineProperty(window,'speechSynthesis',{value:bridgeSynth,configurable:true});}catch(e){}"
@@ -345,13 +388,45 @@ public class MainActivity extends Activity implements UsbCardReader.Listener {
         String lastUid = (usbCardReader != null && !usbCardReader.getLastReadUid().isEmpty())
                 ? usbCardReader.getLastReadUid()
                 : "暂无";
+        boolean overlayGranted = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || Settings.canDrawOverlays(this);
         info.setText("外壳版本：v" + TerminalConfig.SHELL_VERSION_NAME + " (code " + TerminalConfig.SHELL_VERSION_CODE + ") · " + TerminalConfig.ENV_LABEL + "\n"
                 + "系统版本：Android " + Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")\n"
                 + "物理分辨率：" + dm.widthPixels + " × " + dm.heightPixels + " (density=" + dm.density + ")\n"
+                + "原生中文语音：" + (ttsReady ? "已就绪" : "未就绪（将回退浏览器朗读）") + "\n"
+                + "开机自启权限：" + (overlayGranted ? "已具备后台拉起豁免" : "建议设为默认主屏幕或授予上层显示权限") + "\n"
                 + "USB 读卡器：" + usbDesc + "\n"
                 + "最近刷卡 UID：" + lastUid + "\n"
                 + "当前页面：" + (webView != null && webView.getUrl() != null ? webView.getUrl() : "-"));
         box.addView(info);
+
+        LinearLayout bootTools = new LinearLayout(this);
+        bootTools.setOrientation(LinearLayout.HORIZONTAL);
+        bootTools.setPadding(0, dp(8), 0, 0);
+
+        Button btnHome = new Button(this);
+        btnHome.setText("设为默认主屏幕（推荐开机直进）");
+        btnHome.setOnClickListener(v -> {
+            try {
+                startActivity(new Intent(Settings.ACTION_HOME_SETTINGS));
+            } catch (Throwable ignored) {
+                Toast.makeText(this, "请在系统设置 → 默认应用中选择「柚子包房终端」", Toast.LENGTH_LONG).show();
+            }
+        });
+        bootTools.addView(btnHome);
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {
+            Button btnOverlay = new Button(this);
+            btnOverlay.setText("授予开机拉起权限");
+            btnOverlay.setOnClickListener(v -> {
+                try {
+                    Intent i = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName()));
+                    startActivity(i);
+                } catch (Throwable ignored) {
+                }
+            });
+            bootTools.addView(btnOverlay);
+        }
+        box.addView(bootTools);
 
         TextView lblUrl = new TextView(this);
         lblUrl.setText("\n云端 / 门店服务器地址（云端发版自动同步）：");
@@ -544,6 +619,11 @@ public class MainActivity extends Activity implements UsbCardReader.Listener {
      * 暴露给前端网页的原生桥（window.YuzuNative）
      */
     private class NativeBridge {
+        @JavascriptInterface
+        public boolean isTtsReady() {
+            return ttsReady;
+        }
+
         @JavascriptInterface
         public void speak(String text) {
             speakNow(text);
