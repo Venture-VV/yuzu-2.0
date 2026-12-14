@@ -38,7 +38,8 @@ export function hideScript(words: string[]): string {
 
 async function settle(page: Page): Promise<void> {
   await page.waitForLoadState('networkidle', { timeout: 8_000 }).catch(() => undefined);
-  await page.waitForTimeout(300);
+  // 等请求回来以后再等两帧画完（条件，不是固定的毫秒数；可靠性清单 R27）
+  await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
 }
 
 /** 打开一个候选入口：先到它所在的页面，再依次点页签（和人点的一样） */
