@@ -215,10 +215,11 @@ test.describe('8.0.17 后台的信息架构', () => {
     await expect(page.getByTestId('subnav-plans')).toHaveAttribute('aria-current', 'page');
     await page.goto('/admin/emenu/pages');
     await expect(page.getByTestId('subnav-pages')).toHaveAttribute('aria-current', 'page');
-    // 取消了的「菜品图文」的旧地址：到「餐饮 → 菜品管理」
+    // 「菜品图文」搬回 Design → 电子菜单（店主 2026-12-14 MU3，docs/EMENU_MENUS.md 第 5 节）：地址不再跳到菜品管理
     await page.goto('/admin/emenu/dishes');
-    await expect(page).toHaveURL(/\/admin\/dining\/dishes$/);
+    await expect(page).toHaveURL(/\/admin\/emenu\/dishes$/);
     await expect(page.getByTestId('subnav-dishes')).toHaveAttribute('aria-current', 'page');
+    await expect(page.getByTestId('dish-media-tab')).toBeVisible();
   });
 
   test('窄屏（平板竖屏）：一级分区横排在顶上、二级页签在标题下面，都能横向滑，页面不横向滚动', async ({ page }, info) => {
