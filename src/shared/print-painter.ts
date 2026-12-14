@@ -60,7 +60,7 @@ function drawMark(context: CanvasRenderingContext2D, entry: PrintBlock, width: n
           context.fillRect(Math.floor(offset + col * scale), Math.floor(row * scale), Math.ceil(scale), Math.ceil(scale));
   }
 }
-export function paint(context: CanvasRenderingContext2D, layout: PrintLayout, values: PaperData, Path: typeof Path2D) {
+export function paint(context: CanvasRenderingContext2D, layout: PrintLayout, values: PaperData, Path: typeof Path2D, resolveFont?: ((text: string) => string) | null) {
   const frame = rectangles(layout, values);
   context.fillStyle = '#fff';
   context.fillRect(0, 0, frame.width, frame.height);
@@ -100,9 +100,10 @@ export function paint(context: CanvasRenderingContext2D, layout: PrintLayout, va
       context.textBaseline = 'middle';
       const draw = (text: string, start: number, available: number, center: number, align: PrintBlock['align']) => {
         if (!text) return;
+        const family = resolveFont?.(text) ?? families[entry.face];
         let size = dot(entry.size);
         const setFont = () => {
-          context.font = (entry.bold ? '700 ' : '400 ') + size + 'px ' + families[entry.face];
+          context.font = (entry.bold ? '700 ' : '400 ') + size + 'px ' + family;
         };
         setFont();
         while (context.measureText(text).width > available && size > 16) {

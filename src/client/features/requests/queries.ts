@@ -27,7 +27,7 @@ export const useRequest = (id: number | null) => useQuery({ queryKey: rk.one(id 
 
 export const useRequestMeta = () => useQuery({ queryKey: rk.meta, queryFn: () => api.get<RequestMeta>('/api/erp/requests/meta'), staleTime: 60_000 });
 
-/** 替代品能选的物料（8.1.10 核库）：受管、在用、总仓有结存的 */
+/** 替代品能选的物料（8.1.10 核库）：库存物料、在用、总仓有结存的 */
 export const useStockMaterials = (enabled: boolean) =>
   useQuery({ queryKey: rk.stockMaterials, queryFn: () => api.get<StockMaterialOption[]>('/api/erp/requests/stock-materials'), enabled, staleTime: 30_000 });
 

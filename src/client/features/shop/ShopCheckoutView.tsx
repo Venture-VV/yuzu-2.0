@@ -5,6 +5,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { Link, Navigate } from 'react-router';
 import { Check, ChevronLeft, ChevronRight } from 'lucide-react';
 import { formatYuan } from '@shared/money';
+import { PRICE_HIDDEN_TEXT } from '@shared/request-prices';
 import { formatQty } from '@shared/quantity';
 import { PAYMENT_INTENT_LABELS, PRIORITY_LABELS, REQUEST_PRIORITIES, type MallPaymentIntent, type RequestPriority } from '@shared/requests';
 import { groupShopCart, shopCartCount, type ShopCart, type ShopCatalog } from '@shared/shop';
@@ -156,6 +157,8 @@ export function ShopCheckoutView({
 
   const summary = groupShopCart(c, cart);
   const bad = summary.issues.length > 0 || !summary.sameStore;
+  // 看不到价的人（店主 2026-12-13，shared/request-prices.ts）：不显示运费、小计与预计总额
+  const seesPrices = c.me.seesPrices;
 
   const update = (patch: Partial<CheckoutHeaderState>) => {
     setF((prev) => ({ ...prev, ...patch }));
@@ -427,9 +430,11 @@ export function ShopCheckoutView({
                 <div key={g.key} className="rounded-lg border border-line">
                   <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-paper-2/50 px-3 py-2 text-[13px]">
                     <span className="font-bold text-ink">{g.supplierName}</span>
-                    <span className="text-[12.5px] text-ink-2">
-                      {g.freightCents === 0 ? <Badge tone="pine">包邮</Badge> : `运费 ${formatYuan(g.freightCents)}`} · 小计 <strong className="text-ink">{formatYuan(g.subtotalCents)}</strong>
-                    </span>
+                    {seesPrices && (
+                      <span className="text-[12.5px] text-ink-2">
+                        {g.freightCents === 0 ? <Badge tone="pine">包邮</Badge> : `运费 ${formatYuan(g.freightCents)}`} · 小计 <strong className="text-ink">{formatYuan(g.subtotalCents)}</strong>
+                      </span>
+                    )}
                   </div>
                   <ul className="divide-y divide-line px-3 text-[13px]">
                     {g.rows.map((r) => (
@@ -439,7 +444,8 @@ export function ShopCheckoutView({
                           {r.offer && <span className="text-[12.5px] text-ink-3">（V{r.offer.priceVersion}）</span>}
                         </span>
                         <span className="font-semibold">
-                          {formatQty(r.line.qtyMilli)} {r.unit} · {formatYuan(r.totalCents)}
+                          {formatQty(r.line.qtyMilli)} {r.unit}
+                          {seesPrices && ` · ${formatYuan(r.totalCents)}`}
                         </span>
                       </li>
                     ))}
@@ -465,9 +471,15 @@ export function ShopCheckoutView({
                 </ul>
               </div>
             )}
-            <p className="text-right text-[15px] font-bold text-ink" data-testid="shop-checkout-total">
-              预计含税总额 <span className="text-clay">{formatYuan(summary.totalCents)}</span>
-            </p>
+            {seesPrices ? (
+              <p className="text-right text-[15px] font-bold text-ink" data-testid="shop-checkout-total">
+                预计含税总额 <span className="text-clay">{formatYuan(summary.totalCents)}</span>
+              </p>
+            ) : (
+              <p className="text-right text-[12.5px] text-ink-3" data-testid="shop-checkout-price-hidden">
+                {PRICE_HIDDEN_TEXT}
+              </p>
+            )}
           </Card>
 
           {renderRoutePreview(f)}
@@ -481,9 +493,9 @@ export function ShopCheckoutView({
       >
         <div className="min-w-0">
           <p className="text-[12.5px] text-ink-3">
-            共 {summary.lineCount} 行 · 运费 {summary.freightCents === 0 ? '包邮' : formatYuan(summary.freightCents)}
+            共 {summary.lineCount} 行{seesPrices ? ` · 运费 ${summary.freightCents === 0 ? '包邮' : formatYuan(summary.freightCents)}` : ` · ${PRICE_HIDDEN_TEXT}`}
           </p>
-          <p className="text-[16px] font-bold text-clay">{formatYuan(summary.totalCents)}</p>
+          {seesPrices && <p className="text-[16px] font-bold text-clay">{formatYuan(summary.totalCents)}</p>}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {step === 1 ? (

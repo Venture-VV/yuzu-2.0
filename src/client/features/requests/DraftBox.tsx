@@ -14,6 +14,7 @@ import { useToast } from '../../components/Toast';
 import { Badge, Button, Notice, Skeleton } from '../../components/ui';
 import { PriorityTag } from './parts';
 import { deleteDraft, fetchDraft, useDrafts, useInvalidateDrafts } from './drafts';
+import { useRequestMeta } from './queries';
 
 /** 还有几天过期（不足一天算今天） */
 export function daysLeft(expiresAt: string, now = Date.now()): number {
@@ -177,6 +178,8 @@ export function DraftBox({ open, onClose, currentKey }: { open: boolean; onClose
 
 function DraftDetail({ draft }: { draft: RequestDraft }) {
   const b = draft.body;
+  // 下单人暂时看不到价格（2026-12-09 需求 1）：草稿里以前填过的参考单价也不显示
+  const seesPrices = useRequestMeta().data?.me.seesPrices !== false;
   return (
     <div className="space-y-2.5">
       <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px] text-ink-2">
@@ -194,9 +197,9 @@ function DraftDetail({ draft }: { draft: RequestDraft }) {
                 {l.qty || '—'} {l.unit}
               </span>
             </p>
-            {(l.purpose || l.details || l.note || l.refPrice) && (
+            {(l.purpose || l.details || l.note || (seesPrices && l.refPrice)) && (
               <p className="text-[12.5px] text-ink-2">
-                {[l.purpose && `用途：${l.purpose}`, l.refPrice && `参考单价 ¥${l.refPrice}`, l.details, l.note && `备注：${l.note}`].filter(Boolean).join(' · ')}
+                {[l.purpose && `用途：${l.purpose}`, seesPrices && l.refPrice && `参考单价 ¥${l.refPrice}`, l.details, l.note && `备注：${l.note}`].filter(Boolean).join(' · ')}
               </p>
             )}
             {l.link && <p className="truncate text-[12.5px] text-lake">{l.link}</p>}

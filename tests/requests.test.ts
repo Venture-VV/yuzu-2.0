@@ -116,7 +116,7 @@ describe('提需求单', () => {
     expect((await submit(boss, [newLine({ imageIds: [img.id] })], { departmentId: deptB })).body.request.department.id).toBe(deptB);
   });
 
-  it('提单用的选项：用途、部门、受管物料；部门申购没有库存查看权限也能选物料', async () => {
+  it('提单用的选项：用途、部门、库存物料；部门申购没有库存查看权限也能选物料', async () => {
     expect((await api(ctx.app, reqA, 'GET', '/api/inventory/materials')).status).toBe(403);
     const meta = (await api(ctx.app, reqA, 'GET', '/api/erp/requests/meta')).body;
     expect(meta.purposes).toContain('客用消耗');

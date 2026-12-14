@@ -3,7 +3,7 @@
 //     打开「只能给已准入的供应商」后，待准入、暂停的采购单提交被拒（SUPPLIER_NOT_ADMITTED），关着不拦；到期提醒；
 //   · 2.2 季度评分：准时率、合格率、价格指数、分数、观察名单；导出；
 //   · 2.3 部门耗用的用途与经办人：用途只能从设置的列表选；耗用记录按用途筛、能导出；之前的单据为空；
-//   · 2.4 待滞与周转：超过天数没出库的标待滞；
+//   · 2.4 久未出库与周转：超过天数没出库的标「久未出库」；
 //   · 2.5 验收标准模板、逐条验收；最近一次不合格时付款挂起（ACCEPTANCE_HOLD），开关关掉以后照常；
 //   · 2.6 供应商在线对账确认：生成链接（只给一次）、不用登录打开、确认或有异议（只能回一次）、作废、过期、撤销登记后打不开；
 //   · A4 合同扫描件可以传 PDF。
@@ -279,8 +279,8 @@ describe('2.3 部门耗用的用途与经办人', () => {
   });
 });
 
-describe('2.4 待滞与周转', () => {
-  it('有结存、超过设置的天数没出库的标待滞；导出', async () => {
+describe('2.4 久未出库与周转', () => {
+  it('有结存、超过设置的天数没出库的标「久未出库」；导出（表头最后一列叫「久未出库」）', async () => {
     const m = await ok(
       api(ctx.app, ctx.owner, 'POST', '/api/inventory/materials', {
         code: 'S807-SLOW',
@@ -325,6 +325,8 @@ describe('2.4 待滞与周转', () => {
     expect(slowOnly.every((x) => x.slow)).toBe(true);
     const csv = await ctx.app.inject({ method: 'GET', url: '/api/inventory/slow-moving/export', headers: { cookie: keeper } });
     expect(csv.body).toContain('放着不用的物料');
+    expect(csv.body).toContain('周转天数,久未出库');
+    expect(String(csv.headers['content-disposition'])).toContain(encodeURIComponent('久未出库与周转'));
     await settings({ slowMovingDays: 90 });
     const later = (await api(ctx.app, keeper, 'GET', '/api/inventory/slow-moving?warehouseId=1')).body.rows.find((x: { materialId: number }) => x.materialId === m.id);
     expect(later.slow).toBe(false);
@@ -597,7 +599,7 @@ describe('CG10 采购不参与库管收货（店主 2026-11-10）', () => {
 });
 
 describe('3.3 批次与效期', () => {
-  it('管效期的物料收货要填到期日（或生产日期 + 保质期）；先进先出推算剩下的批次；临期进待办；生效后不能改', async () => {
+  it('管效期的物料收货要填到期日（或生产日期 + 保质期）；先进先出推算剩下的批次；快过期的进待办；生效后不能改', async () => {
     const m = await ok(
       api(ctx.app, ctx.owner, 'POST', '/api/inventory/materials', {
         code: 'S807-EXP',
@@ -643,7 +645,7 @@ describe('3.3 批次与效期', () => {
     expect(lots.filter((l) => l.batchNo.startsWith('B-'))).toEqual([expect.objectContaining({ batchNo: 'B-OLD', remainingMilli: q(5), daysLeft: 3 })]);
     let todo = (await api(ctx.app, keeper, 'GET', '/api/inventory/supply-todo')).body;
     expect(todo.expiringLots).toBeGreaterThanOrEqual(1);
-    // 用掉 6 盒（总仓直接耗用）：先进先出，剩下的 3 盒都是 B-NEW，临期的没了
+    // 用掉 6 盒（总仓直接耗用）：先进先出，剩下的 3 盒都是 B-NEW，快过期的没了
     await ok(
       api(ctx.app, ctx.owner, 'POST', '/api/inventory/docs', {
         clientKey: randomUUID(),

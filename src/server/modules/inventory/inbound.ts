@@ -2,7 +2,7 @@
 //
 // 货架位置只是一段说明文字，写这一行入库的东西放在哪（店主 2026-12-08：不建货架档案，IB3），记在 inv_doc_lines.shelf（迁移 950）。
 // 出库、盘点、调拨不记货架（需求「不改出库流程」），所以「这个货架上现在有多少」是按先进先出推算的只读数（IB6）：
-// 这个仓现有的结存从最近的一次入库往前分给各次入库填的货架位置，分不到的（期初、盘盈、调入等没填货架的入库）算「未填货架」。
+// 这个仓现有的结存从最近的一次入库往前分给各次入库填的货架位置，分不到的（初始库存、盘盈、调入等没填货架的入库）算「未填货架」。
 // 不另记账、不加锁、不影响成本。
 
 import type { FastifyInstance } from 'fastify';
@@ -80,7 +80,7 @@ export async function shelfStock(db: Db, warehouseId: number): Promise<ShelfStoc
     assigned.set(mid, (assigned.get(mid) ?? 0) + qty);
     add(mid, a.shelf, qty);
   }
-  // 入库记录分不完的（期初以前的老结存等）记在「未填货架」
+  // 入库记录分不完的（录入初始库存以前的老结存等）记在「未填货架」
   for (const b of balances) {
     const mid = Number(b.materialId);
     const rest = Number(b.stockMilli) - (assigned.get(mid) ?? 0);

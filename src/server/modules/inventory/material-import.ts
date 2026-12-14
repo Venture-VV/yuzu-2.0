@@ -445,7 +445,7 @@ async function plan(db: Db, f: { csv?: string; xlsxBase64?: string; columns?: Ma
       if (!l.quoteCell) continue;
       const hit = hits.get(l);
       const t = target.get(l)?.m;
-      // 按表更新的会重新启用，只看受管不受管；不动的那一样还要在用
+      // 按表更新的会重新启用，只看是不是库存物料；不动的那一样还要在用
       if (hit) quoteRes.set(l, quoteOf(l, { id: hit.id, name: hit.name, active: hit.active, tracked: hit.tracked }));
       else if (t) quoteRes.set(l, quoteOf(l, { id: t.id, name: t.name, active: true, tracked: t.tracked }));
       else if (fresh.has(l)) quoteRes.set(l, quoteOf(l, { id: null, name: l.name, active: true, tracked: true }));
@@ -560,7 +560,7 @@ async function quoteChecker(db: Db, today: string) {
     const warnings = q.warnings.map((x) => `报价：${x}`);
     if (!q.quote) return { problems, warnings, ready: null };
     const sup = q.quote.supplier;
-    if (!m.active || !m.tracked) problems.push(`报价：物料「${m.name}」已停用或不是受管物料，不能挂报价`);
+    if (!m.active || !m.tracked) problems.push(`报价：物料「${m.name}」已停用或不是库存物料，不能挂报价`);
     const key = `${l.code}|${sup.id}`;
     const first = seen.get(key);
     if (first !== undefined) problems.push(`报价：与第 ${first} 行是同一样物品、同一家供应商`);

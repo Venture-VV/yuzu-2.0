@@ -7,10 +7,12 @@ import { Link, useNavigate, useSearchParams } from 'react-router';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { ArrowLeft, Check, ChevronRight, Minus, PencilLine, Plus, ShoppingCart, Sparkles } from 'lucide-react';
 import { formatYuan } from '@shared/money';
+import { PRICE_HIDDEN_TEXT } from '@shared/request-prices';
 import { formatQty, parseQty } from '@shared/quantity';
 import {
   applyCompareCartSelection,
   filterAndSortCompareOffers,
+  keepOrderCompareOffers,
   findMaterialCartLine,
   formatTaxRate,
   lineGrossCents,
@@ -46,6 +48,11 @@ const ADMISSION_LABEL: Record<string, { text: string; tone: 'pine' | 'ember' | '
 const SORT_OPTIONS: { value: ShopCompareSort; label: string }[] = [
   { value: 'total', label: '含税总成本升序' },
   { value: 'unit', label: '单价最低' },
+  { value: 'lead', label: '交期最短' },
+];
+/** 看不到价的人（店主 2026-12-13）：没有按价格排的选项，默认照服务端排好的先后（便宜的在前） */
+const SORT_OPTIONS_NO_PRICE: { value: ShopCompareSort; label: string }[] = [
+  { value: 'total', label: '推荐顺序' },
   { value: 'lead', label: '交期最短' },
 ];
 
@@ -132,8 +139,13 @@ export function ShopComparePage({ materialId, storeId, cart, setCart, onSyncStor
   const currentSkuId = currentCartLine?.skuId ?? urlSkuId;
   const currentOffer = useMemo(() => result?.offers.find((o) => o.skuId === currentSkuId) ?? null, [result?.offers, currentSkuId]);
 
-  const visibleOffers = useMemo(() => (result ? filterAndSortCompareOffers(result.offers, sort, filters) : []), [result, sort, filters]);
-  const hasFilters = filters.freeShippingOnly || filters.purchasableOnly || filters.admittedOnly;
+  // 看不看得到价由服务端说了算（店主 2026-12-13，shared/request-prices.ts）：看不到时金额是空的，不显示价格、不按价格重排
+  const seesPrices = result?.seesPrices !== false;
+  const visibleOffers = useMemo(() => {
+    if (!result) return [];
+    return result.seesPrices ? filterAndSortCompareOffers(result.offers, sort, filters) : keepOrderCompareOffers(result.offers, sort, filters);
+  }, [result, sort, filters]);
+  const hasFilters = (seesPrices && filters.freeShippingOnly) || filters.purchasableOnly || filters.admittedOnly;
 
   const mobileSelectedOffer = useMemo(() => visibleOffers.find((o) => o.skuId === mobilePickedSkuId && o.purchasable) ?? null, [visibleOffers, mobilePickedSkuId]);
 
@@ -184,12 +196,13 @@ export function ShopComparePage({ materialId, storeId, cart, setCart, onSyncStor
     setCart(applied.cart);
     setMobilePickedSkuId(offer.skuId);
     const unitLabel = result.material.unit;
-    const summary = `${offer.supplierName} · ${formatQty(pricedQtyMilli)} ${unitLabel}（${formatYuan(offer.totalCents)}）`;
+    const sees = result.seesPrices;
+    const summary = `${offer.supplierName} · ${formatQty(pricedQtyMilli)} ${unitLabel}${sees ? `（${formatYuan(offer.totalCents)}）` : ''}`;
     setLastPickedText(summary);
     if (applied.kind === 'replaced') {
-      toast({ tone: 'success', title: `已替换为 ${offer.supplierName}`, body: `清单保留 1 行，含税总成本 ${formatYuan(offer.totalCents)}` });
+      toast({ tone: 'success', title: `已替换为 ${offer.supplierName}`, body: sees ? `清单保留 1 行，含税总成本 ${formatYuan(offer.totalCents)}` : '清单保留 1 行' });
     } else if (applied.kind === 'updated') {
-      toast({ tone: 'success', title: `已更新采购数量（${formatQty(pricedQtyMilli)} ${unitLabel}）`, body: `含税总成本 ${formatYuan(offer.totalCents)}` });
+      toast({ tone: 'success', title: `已更新采购数量（${formatQty(pricedQtyMilli)} ${unitLabel}）`, body: sees ? `含税总成本 ${formatYuan(offer.totalCents)}` : undefined });
     } else {
       toast({ tone: 'success', title: `已加入采购清单（${formatQty(pricedQtyMilli)} ${unitLabel}）`, body: `清单共 ${shopCartCount(applied.cart)} 行，可点顶部「查看清单」去结算` });
     }
@@ -213,7 +226,7 @@ export function ShopComparePage({ materialId, storeId, cart, setCart, onSyncStor
   const category = result?.material?.category || '未分类';
   const recommendedOffer = result?.offers.find((o) => o.skuId === result.recommendedSkuId) ?? null;
 
-  const columns: DataColumn<ShopCompareOffer>[] = [
+  const allColumns: DataColumn<ShopCompareOffer>[] = [
     {
       key: 'supplier',
       header: '供应商',
@@ -268,7 +281,7 @@ export function ShopComparePage({ materialId, storeId, cart, setCart, onSyncStor
     { key: 'arrival', header: '预计到货日', cell: (o) => <span className="text-[13px] whitespace-nowrap">{o.estimatedArrival}</span> },
     {
       key: 'validUntil',
-      header: '价格有效至',
+      header: seesPrices ? '价格有效至' : '报价有效至',
       cell: (o) => <span className={cn('text-[13px] whitespace-nowrap', o.blockReason === 'expired' && 'font-semibold text-clay')}>{o.validUntil}</span>,
     },
     {
@@ -318,6 +331,9 @@ export function ShopComparePage({ materialId, storeId, cart, setCart, onSyncStor
       },
     },
   ];
+  // 看不到价：未税 / 含税单价、税率、运费、含税总成本这几列不出
+  const PRICE_COLUMNS = new Set(['price', 'tax', 'gross', 'freight', 'total']);
+  const columns = seesPrices ? allColumns : allColumns.filter((col) => !PRICE_COLUMNS.has(col.key));
 
   // 面包屑与返回：无论加载中、空态还是接口失败都保持可用
   const breadcrumb = (
@@ -452,7 +468,8 @@ export function ShopComparePage({ materialId, storeId, cart, setCart, onSyncStor
               按本次采购数量横向比价
             </label>
             <p className="text-[12.5px] text-ink-3">
-              修改数量后即时重算各家含税总成本与起订量达成情况（共 {result.offers.length} 条报价，当前数量下 {purchasableCount} 家可采购）。
+              {seesPrices ? '修改数量后即时重算各家含税总成本与起订量达成情况' : `修改数量后即时重算各家的先后与起订量达成情况；${PRICE_HIDDEN_TEXT}`}（共 {result.offers.length} 条报价，当前数量下{' '}
+              {purchasableCount} 家可采购）。
             </p>
           </div>
           <div className="flex flex-col items-end gap-1">
@@ -484,7 +501,7 @@ export function ShopComparePage({ materialId, storeId, cart, setCart, onSyncStor
             )}
             {pricingStale && (
               <p className="text-[12.5px] text-ink-3" aria-live="polite" data-testid="compare-repricing">
-                正在按新数量重算各家含税总成本与起订量…
+                {seesPrices ? '正在按新数量重算各家含税总成本与起订量…' : '正在按新数量重算各家的先后与起订量…'}
               </p>
             )}
           </div>
@@ -493,7 +510,11 @@ export function ShopComparePage({ materialId, storeId, cart, setCart, onSyncStor
 
       {/* 推荐说明（仅解释，不自动选中、不隐藏其他行） */}
       {recommendedOffer && result.recommendReason && (
-        <Notice tone="info" title={`推荐参考：${recommendedOffer.supplierName}（含税总成本 ${formatYuan(recommendedOffer.totalCents)}）`} data-testid="compare-recommendation">
+        <Notice
+          tone="info"
+          title={seesPrices ? `推荐参考：${recommendedOffer.supplierName}（含税总成本 ${formatYuan(recommendedOffer.totalCents)}）` : `推荐参考：${recommendedOffer.supplierName}`}
+          data-testid="compare-recommendation"
+        >
           <span className="inline-flex items-center gap-1 text-[13px]">
             <Sparkles className="size-3.5 shrink-0 text-pine" aria-hidden />
             {result.recommendReason}；仅作成本对比参考，不自动选中、不隐藏其他供应商报价。
@@ -503,11 +524,19 @@ export function ShopComparePage({ materialId, storeId, cart, setCart, onSyncStor
 
       {/* 排序与筛选栏 */}
       <div className="flex flex-wrap items-center justify-between gap-2" data-testid="compare-toolbar">
-        <Segmented<ShopCompareSort> size="sm" value={sort} onChange={setSort} ariaLabel="排序方式" options={SORT_OPTIONS} />
+        <Segmented<ShopCompareSort>
+          size="sm"
+          value={seesPrices || sort !== 'unit' ? sort : 'total'}
+          onChange={setSort}
+          ariaLabel="排序方式"
+          options={seesPrices ? SORT_OPTIONS : SORT_OPTIONS_NO_PRICE}
+        />
         <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="筛选条件">
-          <FilterChip active={filters.freeShippingOnly} onClick={() => setFilters((f) => ({ ...f, freeShippingOnly: !f.freeShippingOnly }))} testId="compare-filter-free">
-            只看包邮
-          </FilterChip>
+          {seesPrices && (
+            <FilterChip active={filters.freeShippingOnly} onClick={() => setFilters((f) => ({ ...f, freeShippingOnly: !f.freeShippingOnly }))} testId="compare-filter-free">
+              只看包邮
+            </FilterChip>
+          )}
           <FilterChip active={filters.purchasableOnly} onClick={() => setFilters((f) => ({ ...f, purchasableOnly: !f.purchasableOnly }))} testId="compare-filter-purchasable">
             只看可立即下单
           </FilterChip>
@@ -576,16 +605,22 @@ export function ShopComparePage({ materialId, storeId, cart, setCart, onSyncStor
                           {o.skuCode} · V{o.priceVersion}
                         </p>
                       </div>
-                      <div className="shrink-0 text-right">
-                        <p className={cn('text-[16px] font-bold', o.purchasable ? 'text-clay' : 'text-ink-2')}>{formatYuan(o.totalCents)}</p>
-                        <p className="text-[12.5px] text-ink-3">{o.freightCents === 0 ? '包邮' : `含运费 ${formatYuan(o.freightCents)}`}</p>
-                      </div>
+                      {seesPrices && (
+                        <div className="shrink-0 text-right">
+                          <p className={cn('text-[16px] font-bold', o.purchasable ? 'text-clay' : 'text-ink-2')}>{formatYuan(o.totalCents)}</p>
+                          <p className="text-[12.5px] text-ink-3">{o.freightCents === 0 ? '包邮' : `含运费 ${formatYuan(o.freightCents)}`}</p>
+                        </div>
+                      )}
                     </div>
                     <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-[12.5px]">
-                      <dt className="text-ink-3">未税 / 含税单价</dt>
-                      <dd className="text-right text-ink">
-                        {formatYuan(o.priceCents)}（税 {formatTaxRate(o.taxRateBp)}）/ {formatYuan(o.grossCents)}
-                      </dd>
+                      {seesPrices && (
+                        <>
+                          <dt className="text-ink-3">未税 / 含税单价</dt>
+                          <dd className="text-right text-ink">
+                            {formatYuan(o.priceCents)}（税 {formatTaxRate(o.taxRateBp)}）/ {formatYuan(o.grossCents)}
+                          </dd>
+                        </>
+                      )}
                       <dt className="text-ink-3">起订量</dt>
                       <dd className={cn('text-right', o.blockReason === 'below_moq' ? 'font-semibold text-clay' : 'text-ink')}>
                         {formatQty(o.moqMilli)} {unit}
@@ -594,7 +629,7 @@ export function ShopComparePage({ materialId, storeId, cart, setCart, onSyncStor
                       <dd className="text-right text-ink">
                         {o.leadDays} 天 · {o.estimatedArrival}
                       </dd>
-                      <dt className="text-ink-3">价格有效至</dt>
+                      <dt className="text-ink-3">{seesPrices ? '价格有效至' : '报价有效至'}</dt>
                       <dd className="text-right text-ink">{o.validUntil}</dd>
                       <dt className="text-ink-3">适用门店</dt>
                       <dd className="text-right text-ink">{o.stores.length ? o.stores.map((s) => s.name).join('、') : '全部门店'}</dd>
@@ -630,10 +665,16 @@ export function ShopComparePage({ materialId, storeId, cart, setCart, onSyncStor
         </>
       )}
 
-      <p className="text-[12.5px] text-ink-3">
-        含税总成本 = 向上取整（未税单价 × 数量 ×（1 + 税率））+ 运费（每次采购一笔，不随数量叠加）；与采购清单行金额 0 分误差。提交后需求单行按含税参考单价留存供 ERP
-        预估，部门选的供应商为采购意向，最终由采购确认。
-      </p>
+      {seesPrices ? (
+        <p className="text-[12.5px] text-ink-3">
+          含税总成本 = 向上取整（未税单价 × 数量 ×（1 + 税率））+ 运费（每次采购一笔，不随数量叠加）；与采购清单行金额 0 分误差。提交后需求单行按含税参考单价留存供 ERP
+          预估，部门选的供应商为采购意向，最终由采购确认。
+        </p>
+      ) : (
+        <p className="text-[12.5px] text-ink-3" data-testid="compare-price-hidden">
+          {PRICE_HIDDEN_TEXT}：各家报价已经按这次的数量从便宜到贵排好（能下单的在前），这里不显示单价、运费与金额。部门选的供应商为采购意向，最终由采购确认。
+        </p>
+      )}
 
       {/* 移动端底部固定操作栏 */}
       <div className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-card/95 px-4 py-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] backdrop-blur md:hidden" data-testid="compare-mobile-bar">
@@ -644,7 +685,7 @@ export function ShopComparePage({ materialId, storeId, cart, setCart, onSyncStor
             ) : mobileSelectedOffer ? (
               <>
                 <p className="truncate text-[13px] font-bold text-ink">{mobileSelectedOffer.supplierName}</p>
-                <p className="text-[13.5px] font-bold text-clay">{formatYuan(mobileSelectedOffer.totalCents)}</p>
+                {seesPrices ? <p className="text-[13.5px] font-bold text-clay">{formatYuan(mobileSelectedOffer.totalCents)}</p> : <p className="text-[12.5px] text-ink-3">{PRICE_HIDDEN_TEXT}</p>}
               </>
             ) : (
               <p className="text-[13px] text-ink-3">请选择一家供应商</p>
@@ -693,7 +734,9 @@ export function ShopComparePage({ materialId, storeId, cart, setCart, onSyncStor
       >
         {replaceTarget && (
           <div className="space-y-3 text-[13px]" data-testid="compare-replace-dialog">
-            <p className="text-ink-2">清单中已有「{result.material.name}」的报价，确认后将在原位置替换为新供应商（清单保持 1 行，运费只计一次）。</p>
+            <p className="text-ink-2">
+              清单中已有「{result.material.name}」的报价，确认后将在原位置替换为新供应商（清单保持 1 行{seesPrices ? '，运费只计一次' : ''}）。
+            </p>
             <Card className="space-y-2 p-3 text-[13px]">
               <div className="flex justify-between gap-2">
                 <span className="text-ink-3">供应商</span>
@@ -701,7 +744,8 @@ export function ShopComparePage({ materialId, storeId, cart, setCart, onSyncStor
                   {currentOffer?.supplierName ?? '原供应商'} → {replaceTarget.supplierName}
                 </span>
               </div>
-              {currentOffer && (
+              {!seesPrices && <p className="text-[12.5px] text-ink-3">{PRICE_HIDDEN_TEXT}。</p>}
+              {currentOffer && seesPrices && (
                 <>
                   <div className="flex justify-between gap-2">
                     <span className="text-ink-3">含税单价</span>

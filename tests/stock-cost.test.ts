@@ -83,7 +83,7 @@ describe('算法（纯函数）', () => {
 });
 
 describe('随单据走', () => {
-  it('期初按参考价起算（估的）→ 收货重算（不再是估的）→ 耗用按当时的平均成本、不改成本 → 作废收货按原金额冲回', async () => {
+  it('初始库存按参考价起算（估的）→ 收货重算（不再是估的）→ 耗用按当时的平均成本、不改成本 → 作废收货按原金额冲回', async () => {
     const m = await material('C001', { refPriceCents: 1000 });
     expect(await cost(m.id)).toMatchObject({ avg: 0, estimated: true });
     await ok(doc(ctx.owner, { docType: 'opening', approveNow: true, lines: [{ materialId: m.id, qtyMilli: q(20) }] }));

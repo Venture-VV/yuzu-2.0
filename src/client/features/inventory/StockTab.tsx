@@ -42,7 +42,7 @@ export function StockTab() {
   const warehouseId = Number(params.get('wh')) || CENTRAL_WAREHOUSE_ID;
   const dept = warehouseId !== CENTRAL_WAREHOUSE_ID;
   const [q, setQ] = useState('');
-  // 库存筛选（8.3.12 FR-03）：全部 → 现有（结存 > 0）→ 数量为 0，另有低库存、未建期初；分类单独选，与它们叠加，再叠关键字
+  // 库存筛选（8.3.12 FR-03）：全部 → 有库存（结存 > 0）→ 无库存（结存为 0），另有低库存、未录初始库存；分类单独选，与它们叠加，再叠关键字
   const [filter, setFilter] = useState<'all' | 'has' | 'zero' | 'low' | 'empty'>('all');
   // 分类（店主 2026-12-11，ES34）：原来一排分类按钮，改成一级一级选的下拉（与「物品资料」同一个）
   const [catPick, setCatPick] = useState<CategoryPick>('');
@@ -148,7 +148,7 @@ export function StockTab() {
         {/* 概览与快捷入口 */}
         <div className="shrink-0 space-y-3 border-b border-line px-5 py-4 md:px-7">
           <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
-            <Tile label="受管物料" value={overview.data?.materialCount} sub={noOpening ? `${noOpening} 项未建期初` : '均已建期初'} onClick={() => setFilter(noOpening ? 'empty' : 'all')} />
+            <Tile label="物料种类" value={overview.data?.materialCount} sub={noOpening ? `${noOpening} 项未录初始库存` : '均已录初始库存'} onClick={() => setFilter(noOpening ? 'empty' : 'all')} />
             <Tile label="低库存提醒" value={overview.data?.lowCount} tone={overview.data?.lowCount ? 'clay' : undefined} sub="可用天数不足或低于提醒线" onClick={() => setFilter('low')} />
             <Tile
               label="待确认单据"
@@ -280,10 +280,10 @@ export function StockTab() {
                 全部 {catRows.length}
               </FilterChip>
               <FilterChip active={filter === 'has'} onClick={() => setFilter('has')} testId="stock-filter-has">
-                现有 {catRows.filter((m) => m.stockMilli > 0).length}
+                有库存 {catRows.filter((m) => m.stockMilli > 0).length}
               </FilterChip>
               <FilterChip active={filter === 'zero'} onClick={() => setFilter('zero')} testId="stock-filter-zero">
-                数量为0 {catRows.filter((m) => m.stockMilli === 0).length}
+                无库存 {catRows.filter((m) => m.stockMilli === 0).length}
               </FilterChip>
               <FilterChip active={filter === 'low'} onClick={() => setFilter('low')} tone="clay" testId="stock-filter-low">
                 低库存 {catRows.filter((m) => m.isLow).length}
@@ -306,7 +306,7 @@ export function StockTab() {
               <EmptyState
                 art="leaf"
                 title="这个部门小仓里还没有东西"
-                description="仓库登记领料、急采验收后，或者部门登记了期初，这里就会有结存。"
+                description="仓库登记领料、急采验收后，或者部门录入了初始库存，这里就会有结存。"
                 className="rounded-lg border border-dashed border-line-strong"
               />
             ) : (
@@ -327,8 +327,8 @@ export function StockTab() {
           ) : tracked.length === 0 ? (
             <EmptyState
               art="leaf"
-              title="还没有受管物料"
-              description={can('inventory.master') ? '先在「信息管理 → SKU 维护」里建立物料，再录入期初库存。' : '请采购经办或店主先建立物料档案。'}
+              title="还没有库存物料"
+              description={can('inventory.master') ? '先在「信息管理 → SKU 维护」里建立物料，再录入初始库存。' : '请采购经办或店主先建立物料档案。'}
               action={
                 can('inventory.master') && (
                   <Button variant="primary" onClick={() => navigate(MATERIAL_ARCHIVE_PATH)}>
@@ -418,7 +418,7 @@ function MaterialRow({ m, shelfQty, selected, onSelect }: { m: Material; shelfQt
               {m.name}
             </span>
             {m.isLow && <Badge tone="clay">低库存</Badge>}
-            {!m.hasMoves && <Badge tone="yuzu">未建期初</Badge>}
+            {!m.hasMoves && <Badge tone="yuzu">未录初始库存</Badge>}
           </span>
           <span className="block truncate text-[12px] text-ink-3">
             {m.specification || '—'} · {conversionText(m.purchaseUnit, m.purchaseFactorMilli, m.inventoryUnit)}
@@ -656,7 +656,7 @@ function MaterialDetail({ id, warehouseId: initialWarehouse, onClose, closable }
           <EmptyState
             art="leaf"
             title="还没有库存流水"
-            description="这项物料需要先建立经确认的期初，之后的每一笔收发都会记在这里。"
+            description="这项物料需要先录入经确认的初始库存，之后的每一笔收发都会记在这里。"
             action={
               can('inventory.operate') &&
               central && (
@@ -664,7 +664,7 @@ function MaterialDetail({ id, warehouseId: initialWarehouse, onClose, closable }
                   to={`/inventory/new/opening?m=${m.id}`}
                   className="tap relative inline-flex h-9 items-center gap-1.5 rounded-md bg-pine px-3.5 text-[13px] font-bold text-paper hover:bg-pine-hover"
                 >
-                  建立期初 <ArrowRight className="size-4" />
+                  录入初始库存 <ArrowRight className="size-4" />
                 </Link>
               )
             }

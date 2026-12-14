@@ -117,7 +117,7 @@ async function plan(db: Db, f: z.infer<typeof PreviewInput>, actor: Actor, timez
     if (!name) issues.push('物品名称：没填');
     if (code) {
       material = byCode.get(code.toUpperCase()) ?? null;
-      if (!material) issues.push(`物料编号：「${code}」不在物料档案里（或已停用、不是受管物料）`);
+      if (!material) issues.push(`物料编号：「${code}」不在物料档案里（或已停用、不是库存物料）`);
       else if (name && name !== material.name.trim()) {
         issues.push(`物料编号：「${code}」是「${material.name}」，与物品名称「${name}」对不上`);
         material = null;

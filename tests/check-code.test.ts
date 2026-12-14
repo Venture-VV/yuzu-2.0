@@ -63,12 +63,31 @@ describe('名词统一（8.1.15）', () => {
     expect(found[0]!.text).toContain('沽清');
   });
 
-  it('库存长期不动的写「待滞」（2026-12-09 需求 6）：旧写法逐行报出来，新写法不报', () => {
-    const old = '\u5446\u6ede';
-    const code = [`const a = '${old}与临期';`, "const b = '待滞与临期';", `// 只看${old}的`].join('\n');
+  it('库存长期不动的写「久未出库」（店主 2026-12-13）：两种旧写法都逐行报出来，新写法不报', () => {
+    // 两种旧写法（最早的、2026-12-09 定的）都用转义拼出来，这份用例自己不被查到
+    const older = '\u5446\u6ede';
+    const old = '\u5f85\u6ede';
+    const code = [`const a = '${older}与周转';`, "const b = '久未出库与快过期';", `// 只看${old}的`, `const c = '${old}与效期';`].join('\n');
+    const found = wrongTerms(code) as { line: number; text: string }[];
+    expect(found.map((f) => f.line)).toEqual([1, 3, 4]);
+    for (const f of found) expect(f.text).toContain('久未出库');
+  });
+
+  it('供应链术语（店主 2026-12-13）：纳入库存的物料写「库存物料」、没录过的写「未录初始库存」；财务的期初、「接受管理」不误报', () => {
+    const tracked = '\u53d7\u7ba1\u7269\u6599';
+    const noOpening = '\u672a\u5efa\u671f\u521d';
+    const code = [
+      `const a = '还没有${tracked}';`,
+      "const b = '还没有库存物料';",
+      `const c = '3 项${noOpening}';`,
+      "const d = '3 项未录初始库存';",
+      "const e = '登记期初未付、会员期初导入';",
+      "const f = '不接受管理员代办';",
+    ].join('\n');
     const found = wrongTerms(code) as { line: number; text: string }[];
     expect(found.map((f) => f.line)).toEqual([1, 3]);
-    expect(found[0]!.text).toContain('待滞');
+    expect(found[0]!.text).toContain('库存物料');
+    expect(found[1]!.text).toContain('未录初始库存');
   });
 });
 

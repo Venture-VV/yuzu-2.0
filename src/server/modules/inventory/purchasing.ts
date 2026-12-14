@@ -525,7 +525,7 @@ async function prepareLines(db: Db, body: z.infer<typeof PoBody>, existing: Map<
     if (!m) throw unprocessable('MATERIAL_NOT_FOUND', '有物料不存在，请刷新后重试');
     const prev = l.id ? existing.get(l.id) : undefined;
     if (l.id && !prev) throw unprocessable('PO_LINE_INVALID', '采购单明细已变化，请刷新后重试');
-    if (!prev && (!m.tracked || !m.active)) throw unprocessable('MATERIAL_INACTIVE', `「${m.name}」已停用或不是受管物料`);
+    if (!prev && (!m.tracked || !m.active)) throw unprocessable('MATERIAL_INACTIVE', `「${m.name}」已停用或不是库存物料`);
     // 已有明细沿用当时的采购单位与换算；新明细取物料当前包装
     const purchaseUnit = prev && prev.materialId === m.id ? prev.purchaseUnit : m.purchaseUnit;
     const factorMilli = prev && prev.materialId === m.id ? prev.factorMilli : m.purchaseFactorMilli;

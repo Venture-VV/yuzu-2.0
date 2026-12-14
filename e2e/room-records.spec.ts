@@ -80,6 +80,19 @@ test.describe('前端线 · 房态 · 记录查询的入口（店主 2026-12-13�
     await expect(dialog.getByTestId('room-records')).toBeVisible();
     for (const id of ['rr-from', 'rr-to', 'rr-room', 'rr-tag', 'rr-operator', 'rr-search', 'rr-export']) await expect(dialog.getByTestId(id), id).toBeVisible();
     await expect(dialog.locator('[data-testid^="rr-table"]')).toBeVisible();
+    // 店主 2026-12-14：平时不写「一次最多 31 天」，几个框齐平；选超了「到」旁边才写红字、先不让查
+    await expect(dialog.getByTestId('rr-range-problem')).toHaveCount(0);
+    const tops = await Promise.all(['rr-from', 'rr-to', 'rr-room'].map(async (id) => Math.round((await dialog.getByTestId(id).boundingBox())!.y)));
+    expect(new Set(tops).size, `三个框的上沿 ${tops.join(' / ')}`).toBe(1);
+    const to = await dialog.getByTestId('rr-to').inputValue();
+    const back = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) - n * 86_400_000).toISOString().slice(0, 10);
+    await dialog.getByTestId('rr-from').fill(back(to, 40));
+    await expect(dialog.getByTestId('rr-range-problem')).toHaveText('最多 31 天');
+    await expect(dialog.getByTestId('rr-search')).toBeDisabled();
+    await dialog.getByTestId('rr-from').fill(back(to, 30));
+    await expect(dialog.getByTestId('rr-range-problem')).toHaveCount(0);
+    await expect(dialog.getByTestId('rr-search')).toBeEnabled();
+    await dialog.getByTestId('rr-from').fill(to);
     await expect(dialog.getByTestId('rr-only-room')).toHaveCount(0);
     await stillOnDesk(page);
     // 窗口开着时敲的字进窗口的框，不进房态页底部的输入框

@@ -551,7 +551,7 @@ describe('成本报表（docs/ERP_V8020.md 第 1 节）', () => {
     expect(water.stockMilli).toBe(await stock(mat['瓶装水']!));
     expect(water.valueCents).toBe(Math.round((water.stockMilli * water.avgCostE4) / 10_000_000));
     expect(body.stock.totalCents).toBe(body.stock.rows.reduce((a, x) => a + x.valueCents, 0));
-    // 收过一次货的不再是估的；只做过期初的还是估的
+    // 收过一次货的不再是估的；只录过初始库存的还是估的
     expect(water.estimated).toBe(false);
     expect(body.stock.rows.find((x) => x.name === '鸡腿肉')!.estimated).toBe(true);
     // 耗用成本：总仓的销售出库、配方耗用都有，金额为正，都记了成本

@@ -202,7 +202,7 @@ export interface ApprovalCard {
   docId: number;
   docType: ApprovalDocType;
   docNo: string;
-  /** 算不出的（例如没有参考价的期初）为空 */
+  /** 算不出的（例如没有参考价的初始库存单）为空 */
   amountCents: number | null;
   departmentName: string | null;
   /** 一句话摘要：供应商、物料 */

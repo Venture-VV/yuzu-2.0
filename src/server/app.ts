@@ -54,6 +54,7 @@ import { registerErpOpsRoutes } from './modules/erp-ops';
 import { registerPurchaseLedgerRoutes } from './modules/purchase-ledger';
 import { registerLegacyRoutes } from './modules/legacy';
 import { registerRequestRoutes } from './modules/requests';
+import { registerRequesterPriceRoutes } from './modules/requester-prices';
 import { authenticateMall, isMallPath, registerMallRoutes } from './modules/mall';
 import { registerShopRoutes } from './modules/shop';
 import { registerDesignRoutes } from './modules/design';
@@ -103,6 +104,7 @@ import { registerCustomFieldRoutes } from './modules/custom-fields';
 import { registerSalesInvoiceRoutes } from './modules/sales-invoices';
 import { registerPrintDesign } from './modules/print-design';
 import { registerDrinkCards } from './modules/drink-cards';
+import { registerDrinkCardImport } from './modules/drink-card-import';
 import { registerInvoiceQrRoutes } from './modules/invoice-qr';
 import { registerBankRoutes } from './modules/bank';
 import { registerPaymentBatchRoutes } from './modules/payment-batches';
@@ -594,12 +596,15 @@ export async function buildApp(sql: Sql, config: AppConfig): Promise<FastifyInst
   registerSalesInvoiceRoutes(app, deps);
   registerInvoiceQrRoutes(app, deps);
   registerDrinkCards(app, deps);
+  registerDrinkCardImport(app, deps);
   registerPrintDesign(app, deps);
   // 银行账户与网银流水（8.0.21）
   registerBankRoutes(app, deps);
   // 批量付款（8.0.21）
   registerPaymentBatchRoutes(app, deps);
   registerRequestRoutes(app, deps);
+  // 下单人看不看得到价格（店主 2026-12-13）：规则的读写，以及商城、需求单接口回复里的藏价
+  registerRequesterPriceRoutes(app, deps);
   // 采购商城对接（8.1.31）
   registerMallRoutes(app, deps);
   // 采购商城页面（8.1.32）

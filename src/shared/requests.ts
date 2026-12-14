@@ -60,7 +60,7 @@ export type StockCheckLineInput =
   | { lineId: number; decision: 'substitute'; materialId: number; qtyMilli: number }
   | { lineId: number; decision: 'purchase' };
 
-/** 替代品能选的物料（8.1.10）：受管、在用、总仓有结存的 */
+/** 替代品能选的物料（8.1.10）：库存物料、在用、总仓有结存的 */
 export interface StockMaterialOption {
   id: number;
   code: string;
@@ -303,8 +303,11 @@ export interface PurchaseRequest extends PurchaseRequestSummary {
 
 export interface RequestsList {
   requests: PurchaseRequestSummary[];
-  /** 当前账号：所属部门、能不能审核；headOf 是我当主管的部门（8.0.17） */
-  me: { departmentId: number | null; departmentName: string | null; canReview: boolean; canCreate: boolean; headOf: number[]; canStock: boolean };
+  /**
+   * 当前账号：所属部门、能不能审核；headOf 是我当主管的部门（8.0.17）。
+   * seesPrices（店主 2026-12-13，shared/request-prices.ts）：看不看得到参考单价与金额；看不到的人拿到的这些字段是空的，填单页没有「参考单价」
+   */
+  me: { departmentId: number | null; departmentName: string | null; canReview: boolean; canCreate: boolean; headOf: number[]; canStock: boolean; seesPrices: boolean };
 }
 
 /** 已通过、还没下单的需求行（转采购单用） */

@@ -373,6 +373,7 @@ export const AREAS = [
       'tests/rooms*.test.ts',
       'tests/room-center.test.ts',
       'tests/room-center-v8237.test.ts',
+      'tests/room-inspectors.test.ts',
       'tests/futian-1126.test.ts',
       'tests/upgrade-room-center.test.ts',
       'tests/tag-scan.test.ts',
@@ -381,6 +382,7 @@ export const AREAS = [
     e2e: [
       'e2e/frontline-rooms.spec.ts',
       'e2e/room-records.spec.ts',
+      'e2e/room-inspectors.spec.ts',
       'e2e/room-categories.spec.ts',
       'e2e/frontline-cashier.spec.ts',
       'e2e/room-center-v8237.spec.ts',

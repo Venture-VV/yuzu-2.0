@@ -279,7 +279,7 @@ export async function reissueLine(deps: Deps, lineId: number, raw: unknown, acto
     const [line] = await loadReissueLines(tx, tx`l.id = ${lineId}`);
     if (!raw0 || !line) throw notFound('这一行申请不存在');
     if (raw0.terminated || raw0.status === 'rejected' || raw0.status === 'cancelled') throw conflict('REQUEST_ENDED', `需求单 ${line.docNo} 已终止，不再补发`);
-    if (line.materialId === null || !raw0.materialActive) throw unprocessable('NO_MATERIAL', `「${line.name}」还没对应到在用的受管物料，定了以后才能从总仓发`);
+    if (line.materialId === null || !raw0.materialActive) throw unprocessable('NO_MATERIAL', `「${line.name}」还没对应到在用的库存物料，定了以后才能从总仓发`);
     if (line.pendingMilli <= 0) throw conflict('REISSUE_NONE', `「${line.name}」没有到货待补发的数量（到货 ${formatQty(line.arrivedMilli)}、已补发 ${formatQty(line.reissuedMilli)} ${line.unit}）`);
     if (input.qtyMilli > line.pendingMilli) throw unprocessable('REISSUE_EXCEEDS', `「${line.name}」最多补发 ${formatQty(line.pendingMilli)} ${line.unit}（到货待补发）`);
     const receipt = input.receiptId ? line.receipts.find((r) => r.id === input.receiptId) : line.receipts.at(-1);

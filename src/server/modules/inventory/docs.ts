@@ -1,8 +1,8 @@
-// 库存单据：期初、收货、领用、领用退回、直接耗用、报损、盘点、退供应商。
+// 库存单据：初始库存、收货、领用、领用退回、直接耗用、报损、盘点、退供应商。
 //
 // 生命周期：草稿 → 提交 →（需要时）负责人确认 → 已生效；负责人可退回修改；生效后只能冲销。
 // 退供应商（#20，v0.7.12）：确认后先进「待供应商确认」，采购登记「供应商已同意」才生效（出库、扣款），「不同意」则撤回。
-// 免确认门槛（#18，v0.7.12）：设为需要确认的单据，金额不超过门槛的提交即生效（报损、期初按物料参考价估算）。
+// 免确认门槛（#18，v0.7.12）：设为需要确认的单据，金额不超过门槛的提交即生效（报损、初始库存按物料参考价估算）。
 // 只有「已生效」才写库存流水和应付流水；草稿、待确认、已退回都不影响库存或货款。
 // 新建单据带操作编号（幂等键），重复提交只得到同一张单；提交、确认、退回、冲销按状态幂等。
 
@@ -15,6 +15,8 @@ import {
   INV_DOC_META,
   isBigVariance,
   isWeightUnit,
+  MEASURE_FACTOR_MAX_MILLI,
+  MEASURE_UNIT_MAX,
   measureOf,
   RECEIPT_MEASURES,
   type CountReason,
@@ -31,7 +33,7 @@ import { isUniqueViolation, type Db, type Tx } from '../../db';
 import { guard } from '../../auth/guard';
 import { writeAudit } from '../../lib/audit';
 import type { Actor, Deps } from '../../lib/context';
-import { badRequest, conflict, forbidden, notFound, unprocessable } from '../../lib/errors';
+import { AppError, badRequest, conflict, forbidden, notFound, unprocessable } from '../../lib/errors';
 import { lockOpKey } from '../../lib/fences';
 import { idParam, parse } from '../../lib/validate';
 import {
@@ -61,7 +63,7 @@ import { hashRequest } from '../../lib/idempotency';
 import { approvalBrief, approveCurrent, closeApproval, returnCurrent, submitForApproval } from '../approvals/engine';
 import { docProcurement } from '../request-reissue';
 import { urgentPlan } from './urgent';
-import { priceGuard } from './price-guard';
+import { canSeePrices, priceGuard } from './price-guard';
 import { attachReceiptPhotos, receiptAttachments } from './attachments';
 import { currentMonths, loadSettings } from '../settings';
 import { loadPurchaseRules } from './purchase-rules';
@@ -82,7 +84,7 @@ const Entered = {
   enteredUnit: z.string().trim().max(8).nullable().default(null),
 };
 const QtyLine = z.object({ materialId: id, qtyMilli: positiveQty('数量'), ...Entered, note: note() });
-const OpeningLine = z.object({ materialId: id, qtyMilli: qty('期初数量'), note: note() });
+const OpeningLine = z.object({ materialId: id, qtyMilli: qty('初始库存数量'), note: note() });
 const CountLine = z.object({
   materialId: id,
   countedMilli: qty('实盘数量'),
@@ -104,14 +106,24 @@ const ReceiptLine = z.object({
   redeliverMilli: qty('待补数量').default(0),
   /** 待判 / 待检、暂不入库的（8.2.6，需求变更文档 v0.2 Q10：与供应商待补分开）：送达 = 合格实收 + 待判 + 拒收 */
   holdMilli: qty('待判数量').default(0),
-  /** 每采购单位价格（分）；关联采购单时以采购单价格为准 */
+  /**
+   * 每采购单位价格（分）；关联采购单时以采购单价格为准。
+   * 登记收货的页面不填、不显示单价（店主 2026-12-13，docs/ERP_SUPPLY_1209.md 第 22 节）：没有采购单的行不带时由系统取（prepare 里收货那一段：改单沿用原价，其余取物料参考价）；
+   * 急采（采购登记）、导入与旧请求照旧带着
+   */
   priceCents: z.number().int().nonnegative().max(100_000_000).nullable().default(null),
   /** 批次与效期（8.0.7 3.3）：管效期的物料到期日必填（填了生产日期、物料有保质期的可以不填，按生产日期 + 保质期算），批号选填 */
   batchNo: z.string().trim().max(40, '批号最多 40 个字').nullable().default(null),
   producedOn: docDateSchema.nullable().default(null),
   expiresOn: docDateSchema.nullable().default(null),
-  /** 计量方式（8.3.13 FR-02）：按数量（整数）或按重量（库存单位要是重量单位）；不填按物料推断（旧页面、导入） */
-  measure: z.enum(RECEIPT_MEASURES, '计量方式只能是按数量或按重量').nullable().default(null),
+  /** 计量方式（8.3.13 FR-02；2026-12-13 加自定义单位）：按台 / 件数（整数）、按重量或自定义单位；不填按物料推断（旧页面、导入） */
+  measure: z.enum(RECEIPT_MEASURES, '计量方式只能是按台 / 件数、按重量或自定义单位').nullable().default(null),
+  /**
+   * 点数用的单位与 1 个折合多少库存单位（milli）（2026-12-13，迁移 953）：自定义单位一定带；按重量、库存单位不是重量单位的要带（单位是 kg、斤等）；
+   * 送达、合格实收等数量照旧按库存单位传，这两项只记当时怎么点的
+   */
+  measureUnit: z.string().trim().min(1, '请填单位名称').max(MEASURE_UNIT_MAX, `单位最多 ${MEASURE_UNIT_MAX} 个字`).nullable().default(null),
+  measureFactorMilli: z.number().int().positive('换算要大于 0').max(MEASURE_FACTOR_MAX_MILLI, '换算过大').nullable().default(null),
   /**
    * 入到哪个仓、放在哪个货架（2026-12-07 库存入库优化，docs/INBOUND.md，IB3–IB5）：仓库要是这张单进的仓（不填按这张单的仓）；
    * 货架位置是一段说明文字（店主 2026-12-08：不建货架档案），选填（店主 2026-12-08，IB5）；台账导入与旧接口调用不带这一项，记空
@@ -131,7 +143,7 @@ const Header = {
 };
 /** 盘点库位的长度上限（物料档案的库位最多 20 个字，留余量） */
 const COUNT_LOCATION_MAX = 40;
-/** 期初、耗用、报损、盘点动哪个仓（v0.7.11 两级库存；不填是总仓） */
+/** 初始库存、耗用、报损、盘点动哪个仓（v0.7.11 两级库存；不填是总仓） */
 const WarehouseField = { warehouseId: id.default(CENTRAL_WAREHOUSE_ID) };
 
 const DocBody = z.discriminatedUnion('docType', [
@@ -231,7 +243,7 @@ const ApproveInput = ApprovalFence.extend({
 });
 const ReturnInput = ReasonInput.extend(ApprovalFence.shape);
 
-/** 走审批中心的物资单据（v0.7.30）：报损、退供应商、期初、盘点；急采的验收（仓库到部门验收）不在审批中心 */
+/** 走审批中心的物资单据（v0.7.30）：报损、退供应商、初始库存、盘点；急采的验收（仓库到部门验收）不在审批中心 */
 const APPROVAL_INV_TYPES: readonly InvDocType[] = ['damage', 'supplier_return', 'opening', 'count'];
 const inApprovalCenter = (doc: { docType: InvDocType; urgent: boolean }) => !doc.urgent && APPROVAL_INV_TYPES.includes(doc.docType);
 
@@ -262,7 +274,7 @@ export interface WarehouseRef {
 
 /**
  * 谁能登记（v0.7.11 两级库存，见 docs/WAREHOUSES.md）：总仓的单据与领料、退回要「物资经办」（退供应商：物资经办或采购经办）；
- * 部门小仓：本部门的部门申购（期初、耗用、报损、盘点、退供应商），财务成本岗可给任何部门盘点、登记耗用；店主不限。
+ * 部门小仓：本部门的部门申购（初始库存、耗用、报损、盘点、退供应商），财务成本岗可给任何部门盘点、登记耗用；店主不限。
  * 急采（进部门小仓的收货）8.0.1 起收拢到采购（采购组整改 05，CG05）：只有「编制与提交采购单」的（与店主）能登记，部门、仓库都不能。
  */
 export async function assertCanOperate(db: Db, actor: Actor, type: InvDocType, wh: WarehouseRef | null, urgent?: boolean) {
@@ -411,7 +423,7 @@ export async function getDoc(db: Db, docId: number, timeZone?: string): Promise<
            l.delivered_milli, l.rejected_milli, l.reject_reason, l.redeliver_milli, l.hold_milli, l.price_cents, l.amount_cents, l.po_line_id,
            l.book_milli, l.counted_milli, l.diff_reason, l.diff_note, l.source_line_id, l.note, m.counter_use, m.weighed,
            l.batch_no, l.produced_on::text AS produced_on, l.expires_on::text AS expires_on, l.measure, m.expiry_tracked,
-           l.shelf,
+           l.shelf, l.measure_unit, l.measure_factor_milli,
            CASE WHEN ${isDept} THEN coalesce(ws.stock_milli, 0) ELSE m.stock_milli END AS stock_milli,
            -- 台面日耗品（#14，v0.7.13）：领料、急采生效时在部门小仓自动记的耗用
            EXISTS (SELECT 1 FROM stock_moves am WHERE am.doc_line_id = l.id AND am.move_type = 'direct_use'
@@ -634,8 +646,10 @@ interface PreparedLine {
   batchNo?: string | null;
   producedOn?: string | null;
   expiresOn?: string | null;
-  /** 收货的计量方式（8.3.13 FR-02） */
+  /** 收货的计量方式（8.3.13 FR-02），点数用的单位与换算（2026-12-13） */
   measure?: ReceiptMeasure | null;
+  measureUnit?: string | null;
+  measureFactorMilli?: number | null;
   /** 收货行的货架位置（2026-12-07 库存入库优化） */
   shelf?: string;
 }
@@ -677,21 +691,52 @@ interface MaterialInfo {
   weighed: boolean;
   expiryTracked: boolean;
   shelfLifeDays: number | null;
+  /** 参考价（分 / 采购单位）：没有采购单的收货行不带单价时用它（2026-12-13） */
+  refPriceCents: number | null;
 }
 
 /**
- * 收货行的计量方式（8.3.13 FR-02）：按数量的送达、实收、待判、待补都要是整数（库存单位），按重量的要库存单位是重量单位（称重的物料也算）。
- * 不填按物料推断（称重或重量单位的按重量，其余按数量），不做整数核对，与旧页面、导入一样。
+ * 收货行的计量方式（8.3.13 FR-02；店主 2026-12-13 加自定义单位，docs/ERP_SUPPLY_1209.md 第 24 节）：
+ * · 按台 / 件数（count）：送达、实收、待判、待补都要是整数（库存单位），不带换算单位。
+ * · 按重量（weight）：库存单位本身是重量单位（或称重的物料）时不用带单位；不是的要带一个重量单位和 1 个折合多少库存单位。
+ * · 自定义单位（custom）：一定带单位名称和换算。
+ * 数量一律按库存单位传进来、按库存单位入账，单位与换算只记当时怎么点的。
+ * 不填计量方式的按物料推断（称重或重量单位的按重量，其余按台 / 件数），不做整数核对，与旧页面、导入一样。
  */
-function measureFor(m: MaterialInfo, l: { measure: ReceiptMeasure | null; deliveredMilli: number; acceptedMilli: number; holdMilli: number; redeliverMilli: number }): ReceiptMeasure {
-  if (l.measure === null) return measureOf({ inventoryUnit: m.inventoryUnit }, m.weighed);
-  if (l.measure === 'weight' && !m.weighed && !isWeightUnit(m.inventoryUnit)) {
-    throw unprocessable('MEASURE_NOT_WEIGHT', `「${m.name}」的库存单位是「${m.inventoryUnit}」，不是重量单位：请按数量登记（要按重量收，先在物料档案里把库存单位改成 kg、斤等）`);
+function measureFor(
+  m: MaterialInfo,
+  l: { measure: ReceiptMeasure | null; measureUnit: string | null; measureFactorMilli: number | null; deliveredMilli: number; acceptedMilli: number; holdMilli: number; redeliverMilli: number },
+): { measure: ReceiptMeasure; measureUnit: string | null; measureFactorMilli: number | null } {
+  const plain = { measureUnit: null, measureFactorMilli: null };
+  const hasUnit = l.measureUnit !== null || l.measureFactorMilli !== null;
+  if (l.measure === null) {
+    if (hasUnit) throw badRequest(`「${m.name}」带了换算单位，请同时选计量方式（按重量或自定义单位）`);
+    return { measure: measureOf({ inventoryUnit: m.inventoryUnit }, m.weighed), ...plain };
   }
-  if (l.measure === 'count' && [l.deliveredMilli, l.acceptedMilli, l.holdMilli, l.redeliverMilli].some((v) => v % 1000 !== 0)) {
-    throw unprocessable('MEASURE_COUNT_INTEGER', `「${m.name}」按数量登记要填整数（${m.inventoryUnit}）；有小数的请选按重量`);
+  if (l.measure === 'count') {
+    if (hasUnit) throw unprocessable('MEASURE_UNIT_NOT_ALLOWED', `「${m.name}」按台 / 件数登记不带换算单位；要按别的单位收请选「自定义单位」`);
+    if ([l.deliveredMilli, l.acceptedMilli, l.holdMilli, l.redeliverMilli].some((v) => v % 1000 !== 0)) {
+      throw unprocessable('MEASURE_COUNT_INTEGER', `「${m.name}」按台 / 件数登记要填整数（${m.inventoryUnit}）；有小数的请选按重量或自定义单位`);
+    }
+    return { measure: 'count', ...plain };
   }
-  return l.measure;
+  if (!hasUnit) {
+    if (l.measure === 'custom') throw unprocessable('MEASURE_UNIT_REQUIRED', `「${m.name}」按自定义单位登记：请填单位名称，和 1 个单位折合多少${m.inventoryUnit}`);
+    if (!m.weighed && !isWeightUnit(m.inventoryUnit)) {
+      throw unprocessable('MEASURE_NOT_WEIGHT', `「${m.name}」的库存单位是「${m.inventoryUnit}」，不是重量单位：按重量收请选一个重量单位（kg、斤等），并填 1 个单位折合多少${m.inventoryUnit}`);
+    }
+    return { measure: 'weight', ...plain };
+  }
+  if (l.measureUnit === null || l.measureFactorMilli === null) {
+    throw unprocessable('MEASURE_UNIT_REQUIRED', `「${m.name}」的单位名称和「1 个单位折合多少${m.inventoryUnit}」要一起填`);
+  }
+  if (l.measure === 'weight' && !isWeightUnit(l.measureUnit)) {
+    throw unprocessable('MEASURE_NOT_WEIGHT', `「${m.name}」按重量登记，单位要是重量单位（kg、斤等）；别的单位请选「自定义单位」`);
+  }
+  if (l.measureUnit === m.inventoryUnit) {
+    throw unprocessable('MEASURE_UNIT_SAME', `「${m.name}」填的单位和库存单位一样（${m.inventoryUnit}），不用换算：请直接按台 / 件数或按重量登记`);
+  }
+  return { measure: l.measure, measureUnit: l.measureUnit, measureFactorMilli: l.measureFactorMilli };
 }
 
 /**
@@ -738,7 +783,7 @@ async function loadMaterials(db: Db, ids: number[]): Promise<Map<number, Materia
   const rows = unique.length
     ? await db<MaterialInfo[]>`
         SELECT id, name, inventory_unit, decimals, purchase_unit, purchase_factor_milli, tracked, active, stock_milli, last_move_id,
-               counter_use, weighed, expiry_tracked, shelf_life_days
+               counter_use, weighed, expiry_tracked, shelf_life_days, ref_price_cents
         FROM materials WHERE id IN ${db(unique)}`
     : [];
   const map = new Map(rows.map((r) => [r.id, r]));
@@ -801,7 +846,7 @@ function assertUniqueMaterials(lines: { materialId: number }[], what: string) {
 }
 
 /**
- * 台面日耗品（#14，v0.7.13）领到部门即算耗用，部门小仓始终没有结存：部门小仓不登记它的期初、耗用、报损、盘点，
+ * 台面日耗品（#14，v0.7.13）领到部门即算耗用，部门小仓始终没有结存：部门小仓不登记它的初始库存、耗用、报损、盘点，
  * 也不能退回总仓（领错了冲销整张领料单再重新登记）。
  */
 export function assertNoCounterUse(mats: Map<number, { name: string; counterUse: boolean }>, what: 'dept' | 'return', status: 'prepare' | 'confirm' = 'prepare') {
@@ -811,7 +856,7 @@ export function assertNoCounterUse(mats: Map<number, { name: string; counterUse:
   const msg =
     what === 'return'
       ? `${names}是台面日耗品，领到部门时已经算耗用，不能退回；数量登记错了请冲销原领料单后重新登记`
-      : `${names}是台面日耗品，领到部门即算耗用，部门小仓不登记期初、耗用、报损、盘点；请从单据里去掉`;
+      : `${names}是台面日耗品，领到部门即算耗用，部门小仓不登记初始库存、耗用、报损、盘点；请从单据里去掉`;
   if (status === 'confirm') throw conflict('COUNTER_USE_NOT_ALLOWED', msg);
   throw unprocessable('COUNTER_USE_NOT_ALLOWED', msg);
 }
@@ -885,7 +930,12 @@ async function prepare(
   db: Db,
   deps: Deps,
   body: z.infer<typeof DocBody>,
-  existing: { id: number; lines: { materialId: number; bookMilli: number | null; bookMoveId: number | null }[] } | null,
+  existing: {
+    id: number;
+    lines: { materialId: number; bookMilli: number | null; bookMoveId: number | null }[];
+    /** 修改收货单：这张单上没有采购单的行原来的单价，按行号排（2026-12-13：页面不再带单价，没带的沿用原来的）；没记单价的是 null */
+    noPoPrices?: { materialId: number; priceCents: number | null }[];
+  } | null,
   wh: WarehouseRef | null,
   actor: Actor,
 ): Promise<Prepared> {
@@ -918,7 +968,7 @@ async function prepare(
 
   switch (body.docType) {
     case 'opening': {
-      assertUniqueMaterials(body.lines, '期初单');
+      assertUniqueMaterials(body.lines, '初始库存单');
       const mats = await loadMaterials(
         db,
         body.lines.map((l) => l.materialId),
@@ -928,7 +978,7 @@ async function prepare(
         ...empty,
         lines: body.lines.map((l) => {
           const m = mats.get(l.materialId)!;
-          checkDecimals(m, l.qtyMilli, '期初数量');
+          checkDecimals(m, l.qtyMilli, '初始库存数量');
           return { ...baseLine(m), qtyMilli: l.qtyMilli, note: l.note };
         }),
       };
@@ -1149,8 +1199,27 @@ async function prepare(
       // 逐行核对仓库、货架位置与扫到的条码（2026-12-07 库存入库优化 P02、P03）：有问题的行一起列出行号，整单不保存
       const problems = [...receiptLineProblems(wh?.id ?? CENTRAL_WAREHOUSE_ID, body.lines), ...(await barcodeProblems(db, body.lines))].sort((a, b) => a.row - b.row);
       if (problems.length > 0) throw rowProblemsError(problems);
+      // 没有采购单的行、请求里没带单价的（店主 2026-12-13：登记收货的页面不填、不显示单价，docs/ERP_SUPPLY_1209.md 第 22 节）：
+      // 修改已有的单沿用这张单上同一样物料原来的单价（采购登记或导入时带的成交价不被冲掉），其余取物料档案的参考价；
+      // 都没有的拒绝，不按 0 入账（应付与成本会记错）。
+      // 同一样物料可以有几行、各是各的价（导入、采购登记的）：按「这样物料没有采购单的第几行」对上原来的第几行，不合成一个价
+      // （Codex 审查 1875829：只改备注再保存，两行都变成第一行的价）；比原来多出来的行沿用这样物料原来最后一行的价。
+      // 请求里的行不带原明细的编号，删掉同一样物料中间的一行时后面的行按顺序对上（编辑页按原来的行号带回各行）。
+      const priorPrices = new Map<number, (number | null)[]>();
+      for (const x of existing?.noPoPrices ?? []) priorPrices.set(x.materialId, [...(priorPrices.get(x.materialId) ?? []), x.priceCents]);
+      const nthNoPo = new Map<number, number>();
+      const noPoOrdinal = body.lines.map((l) => {
+        if (l.poLineId !== null) return -1;
+        const k = nthNoPo.get(l.materialId) ?? 0;
+        nthNoPo.set(l.materialId, k + 1);
+        return k;
+      });
+      const priorPriceOf = (materialId: number, k: number): number | null => {
+        const list = priorPrices.get(materialId) ?? [];
+        return list.length && k >= 0 ? (list[Math.min(k, list.length - 1)] ?? null) : null;
+      };
       let amount = 0;
-      const prepared = body.lines.map((l) => {
+      const prepared = body.lines.map((l, i) => {
         const m = mats.get(l.materialId)!;
         checkDecimals(m, l.deliveredMilli, '送达数量');
         checkDecimals(m, l.acceptedMilli, '合格实收数量');
@@ -1165,7 +1234,8 @@ async function prepare(
         let factor = m.purchaseFactorMilli;
         let purchaseUnit = m.purchaseUnit;
         let inventoryUnit = m.inventoryUnit;
-        // 关联采购单时也能追加采购单以外的物品（2026-12-07 库存入库优化 IB7）：不带采购单行的按手填单价入库，不占采购单的未到数量
+        // 关联采购单时也能追加采购单以外的物品（2026-12-07 库存入库优化 IB7）：不带采购单行的不占采购单的未到数量，
+        // 单价带了按带的（急采、导入），没带按参考价（2026-12-13）
         if (body.purchaseOrderId && l.poLineId !== null) {
           const pl = poLines.get(l.poLineId);
           if (!pl || pl.materialId !== m.id) throw unprocessable('PO_LINE_MISMATCH', `「${m.name}」不在这张采购单里，请另做直接收货`);
@@ -1185,7 +1255,16 @@ async function prepare(
         } else if (poMaterialIds.has(m.id)) {
           throw unprocessable('PO_LINE_REQUIRED', `「${m.name}」在这张采购单里，请在采购单带出的那一行收（按采购单的单价、不超过未到数量）`, { materialId: m.id });
         } else if (price === null) {
-          throw badRequest(`「${m.name}」请填写成交价（每${m.purchaseUnit}）`);
+          // 急采是采购登记的，照旧要填成交价；库管登记的收货页面不填单价（店主 2026-12-13），由系统取
+          if (body.urgent) throw badRequest(`「${m.name}」请填写成交价（每${m.purchaseUnit}）`);
+          price = priorPriceOf(m.id, noPoOrdinal[i]!) ?? m.refPriceCents;
+          if (price === null) {
+            throw unprocessable(
+              'RECEIPT_PRICE_UNKNOWN',
+              `「${m.name}」没有采购单，物料档案里也没有参考价，系统不知道按什么价入账：请让采购先开采购单、再按采购单收货，或在「信息管理 → SKU 维护」里给它填上参考价`,
+              { materialId: m.id },
+            );
+          }
         }
         const amountCents = lineAmountCents(l.acceptedMilli, price!, factor);
         amount += amountCents;
@@ -1205,7 +1284,7 @@ async function prepare(
           poLineId: body.purchaseOrderId ? l.poLineId : null,
           note: l.note,
           ...expiryOf(m, l),
-          measure: measureFor(m, l),
+          ...measureFor(m, l),
           shelf: l.shelf ?? '',
         };
       });
@@ -1248,19 +1327,19 @@ async function insertLines(tx: Tx, docId: number, lines: PreparedLine[]) {
       INSERT INTO inv_doc_lines (doc_id, line_no, material_id, qty_milli, inventory_unit, purchase_unit, factor_milli,
                                  entered_qty_milli, entered_unit, delivered_milli, rejected_milli, reject_reason, redeliver_milli, hold_milli, price_cents,
                                  amount_cents, po_line_id, book_milli, counted_milli, book_move_id, source_line_id, note, diff_reason, diff_note,
-                                 batch_no, produced_on, expires_on, measure, shelf)
+                                 batch_no, produced_on, expires_on, measure, shelf, measure_unit, measure_factor_milli)
       VALUES (${docId}, ${i + 1}, ${l.materialId}, ${l.qtyMilli}, ${l.inventoryUnit}, ${l.purchaseUnit}, ${l.factorMilli},
               ${l.enteredQtyMilli}, ${l.enteredUnit}, ${l.deliveredMilli}, ${l.rejectedMilli}, ${l.rejectReason}, ${l.redeliverMilli}, ${l.holdMilli ?? 0}, ${l.priceCents},
               ${l.amountCents}, ${l.poLineId}, ${l.bookMilli}, ${l.countedMilli}, ${l.bookMoveId}, ${l.sourceLineId}, ${l.note},
               ${l.diffReason ?? null}, ${l.diffNote ?? ''}, ${l.batchNo ?? null}, ${l.producedOn ?? null}, ${l.expiresOn ?? null}, ${l.measure ?? null},
-              ${l.shelf ?? ''})`;
+              ${l.shelf ?? ''}, ${l.measureUnit ?? null}, ${l.measureFactorMilli ?? null})`;
   }
 }
 
 // ───────────────────────── 生效 ─────────────────────────
 
 /**
- * 单据金额（#18 免确认门槛用）：有金额的按金额；期初、报损没有价格，按物料参考价估算；有一行没有参考价返回 null（照旧要确认）。
+ * 单据金额（#18 免确认门槛用）：有金额的按金额；初始库存、报损没有价格，按物料参考价估算；有一行没有参考价返回 null（照旧要确认）。
  */
 async function approvalAmount(db: Db, docId: number): Promise<number | null> {
   const lines = await db<{ qtyMilli: number; factorMilli: number; amountCents: number | null; refPriceCents: number | null }[]>`
@@ -1400,7 +1479,7 @@ async function confirmDoc(tx: Tx, doc: DocRow & { docNo: string; amountCents: nu
     if (warehouseId === CENTRAL_WAREHOUSE_ID) assertEnoughStock(mats, outs);
     else await assertEnoughDeptStock(tx, warehouseId, wh?.name ?? '部门小仓', mats, outs);
   };
-  // 台面日耗品（#14，v0.7.13）：部门小仓不登记它的期初、耗用、报损、盘点，也不能退回（物料可能在单据提交后才改成台面日耗品）
+  // 台面日耗品（#14，v0.7.13）：部门小仓不登记它的初始库存、耗用、报损、盘点，也不能退回（物料可能在单据提交后才改成台面日耗品）
   if (isDept && ['opening', 'direct_use', 'damage', 'count'].includes(doc.docType)) assertNoCounterUse(mats, 'dept', 'confirm');
   if (doc.docType === 'issue_return' && isDept) assertNoCounterUse(mats, 'return', 'confirm');
   /** 领料、急采进部门小仓的台面日耗品，在同一张单里接着记一笔部门小仓的「耗用」流水，结存回到 0 */
@@ -1417,7 +1496,7 @@ async function confirmDoc(tx: Tx, doc: DocRow & { docNo: string; amountCents: nu
 
   switch (doc.docType) {
     case 'opening': {
-      // 每个仓每个物料只能建一次期初（这个仓已有流水或结存时用盘点调整）
+      // 每个仓每个物料只能录入一次初始库存（这个仓已有流水或结存时用盘点调整）
       const dept = isDept
         ? await deptBalances(
             tx,
@@ -1432,7 +1511,7 @@ async function confirmDoc(tx: Tx, doc: DocRow & { docNo: string; amountCents: nu
         const m = mats.get(l.materialId)!;
         const balance = dept ? dept.get(l.materialId)!.stockMilli : m.stockMilli;
         if ((other?.count ?? 0) > 0 || balance !== 0) {
-          throw conflict('OPENING_EXISTS', `「${m.name}」在${isDept ? wh!.name : '总仓'}已有库存记录，不能再建期初；请用盘点调整`);
+          throw conflict('OPENING_EXISTS', `「${m.name}」在${isDept ? wh!.name : '总仓'}已有库存记录，不能再录入初始库存；请用盘点调整`);
         }
         await applyMove(tx, m, l.qtyMilli, ref(l, 'opening'));
       }
@@ -1450,7 +1529,7 @@ async function confirmDoc(tx: Tx, doc: DocRow & { docNo: string; amountCents: nu
         for (const l of lines) {
           if (l.poLineId === null) {
             if (poMaterialIds.has(l.materialId)) {
-              throw conflict('PO_RECEIPT_STALE', `「${mats.get(l.materialId)!.name}」在这张采购单里，另加的这一行不能按手填单价收；请重新打开收货单，在采购单带出的那一行收`);
+              throw conflict('PO_RECEIPT_STALE', `「${mats.get(l.materialId)!.name}」在这张采购单里，不能当采购单以外的物品另收；请重新打开收货单，在采购单带出的那一行收`);
             }
             continue;
           }
@@ -1607,7 +1686,7 @@ async function lockDoc(tx: Tx, docId: number) {
 
 /**
  * 提交：不需要确认的单据直接生效；需要确认时进入待确认，提交人有确认权限且选择 approveNow 时一并确认。
- * v0.7.30 起报损、退供应商、期初、盘点走审批中心：命中审批规则的按规则的审批链，没有命中按现在的开关与门槛（默认规则）。
+ * v0.7.30 起报损、退供应商、初始库存、盘点走审批中心：命中审批规则的按规则的审批链，没有命中按现在的开关与门槛（默认规则）。
  */
 async function submitLocked(tx: Tx, doc: DocRow & { docNo: string; amountCents: number }, actor: Actor, approveNow: boolean, timeZone: string) {
   if (doc.status === 'submitted' || doc.status === 'awaiting_supplier' || doc.status === 'confirmed') return; // 幂等
@@ -1801,7 +1880,8 @@ export function docRequestHashes(body: z.infer<typeof DocBody>, meta: { action: 
   // 收货行的仓库、扫到的条码（2026-12-07）不填时也不进摘要、货架位置不带时不进摘要：升级前的请求没有这几个字段
   const noMeasure = <L extends object>(l: L): L => {
     const out = { ...l } as Record<string, unknown>;
-    for (const k of ['measure', 'warehouseId', 'barcode']) if (k in out && out[k] === null) out[k] = undefined;
+    // 点数用的单位与换算（2026-12-13）不带时同样不进摘要
+    for (const k of ['measure', 'warehouseId', 'barcode', 'measureUnit', 'measureFactorMilli']) if (k in out && out[k] === null) out[k] = undefined;
     return out as L;
   };
   const hashLines = receipt ? body.lines.map((l) => noMeasure('holdMilli' in l && !l.holdMilli ? { ...l, holdMilli: undefined } : l)) : body.lines;
@@ -1933,6 +2013,20 @@ async function withGroup(db: Db, doc: InvDoc, timeZone: string): Promise<InvDoc[
   return docs.sort((a, b) => a.id - b.id);
 }
 
+/**
+ * 没有采购单的收货行，请求里带的单价（合并前 Codex 安全审查 1875829）：店主 2026-12-13 起库管登记收货不填、看不到单价，
+ * 没有采购单的行由系统取价（docs/ERP_SUPPLY_1209.md 第 22 节）；看不到价格的人绕过页面直接带单价，等于自己定了应付与库存成本，拒绝。
+ * 看得到价格的人（采购、店主等）照旧能带：急采的成交价（急采只有店主与「采购」能登记）、改单定价。关联采购单的行按采购单价，带了也不用。
+ * 原样重提（操作编号查到原单）在这之前就返回原结果，升级前结果待确认的旧请求不会被这里拒掉。
+ * 库管入库导入、入库台账导入走各自的入口，照旧带单价（ES42 待店主定）。
+ */
+function assertReceiptPricesAllowed(body: z.infer<typeof DocBody>, actor: Actor) {
+  if (body.docType !== 'receipt' || canSeePrices(actor)) return;
+  if (body.lines.some((l) => l.poLineId === null && l.priceCents !== null)) {
+    throw new AppError(403, 'RECEIPT_PRICE_NOT_ALLOWED', '没有采购单的收货由系统按物料参考价入账；当前账号看不到价格，不能带单价。要按别的价入账，请让采购开采购单或改单');
+  }
+}
+
 export async function createDoc(deps: Deps, raw: CreateDocInput, actor: Actor, ip?: string): Promise<{ doc: InvDoc; docs: InvDoc[]; replayed: boolean }> {
   const meta = parse(CreateInput, raw);
   const body = normalizeReceipt(parse(DocBody, raw));
@@ -1956,6 +2050,7 @@ export async function createDoc(deps: Deps, raw: CreateDocInput, actor: Actor, i
       await lockOpKey(tx, meta.clientKey);
       const existing = await findExisting(tx);
       if (existing) return { id: existing, replayed: true };
+      assertReceiptPricesAllowed(body, actor);
       if (body.docType === 'receipt' && isReceiptBatch(body)) {
         const saved = await insertReceiptBatch(tx, deps, body, meta, requestHash, actor, ip);
         for (const d of saved) {
@@ -1997,6 +2092,7 @@ export async function updateDoc(deps: Deps, docId: number, raw: DocBodyInput & {
   const body = normalizeReceipt(parse(DocBody, raw));
   // 修改一张收货单只改它自己：不能借修改再拆成几张（几张采购单一起收、逐行选仓只在新建时，2026-12-12）
   if (body.docType === 'receipt' && isReceiptBatch(body)) throw badRequest('修改收货单时不能再加采购单、也不能分到几个仓；要一起收的请新建');
+  assertReceiptPricesAllowed(body, actor);
   const meta = parse(CreateInput.omit({ clientKey: true }), raw);
   await deps.sql.begin(async (tx) => {
     await setTxTimeouts(tx);
@@ -2011,11 +2107,13 @@ export async function updateDoc(deps: Deps, docId: number, raw: DocBodyInput & {
       const [cur] = await tx<{ direct: boolean }[]>`SELECT direct FROM inv_docs WHERE id = ${docId}`;
       if (cur!.direct !== body.direct) throw badRequest('库管入库与按采购单收货不能互相改，请撤回后重新登记');
     }
-    const existingLines = await tx<{ materialId: number; bookMilli: number | null; bookMoveId: number | null }[]>`
-      SELECT material_id, book_milli, book_move_id FROM inv_doc_lines WHERE doc_id = ${docId}`;
+    const existingLines = await tx<{ materialId: number; bookMilli: number | null; bookMoveId: number | null; priceCents: number | null; poLineId: number | null }[]>`
+      SELECT material_id, book_milli, book_move_id, price_cents, po_line_id FROM inv_doc_lines WHERE doc_id = ${docId} ORDER BY line_no`;
     // 盘点换了仓：原来记下的账面不能沿用
     const keepBook = (doc.warehouseId ?? CENTRAL_WAREHOUSE_ID) === (wh?.id ?? CENTRAL_WAREHOUSE_ID);
-    const prepared = await prepare(tx, deps, body, keepBook ? { id: docId, lines: existingLines } : { id: docId, lines: [] }, wh, actor);
+    // 收货单上没有采购单的行原来的单价：这次没带单价的沿用（2026-12-13 起页面不带单价）
+    const noPoPrices = existingLines.flatMap((l) => (l.poLineId === null ? [{ materialId: Number(l.materialId), priceCents: l.priceCents === null ? null : Number(l.priceCents) }] : []));
+    const prepared = await prepare(tx, deps, body, { id: docId, lines: keepBook ? existingLines : [], noPoPrices }, wh, actor);
     await tx`
       UPDATE inv_docs SET doc_date = ${body.docDate}, supplier_id = ${prepared.supplierId}, purchase_order_id = ${prepared.purchaseOrderId},
              department_id = ${prepared.departmentId}, handler = ${prepared.handler}, source_doc_id = ${prepared.sourceDocId},
@@ -2042,7 +2140,7 @@ export async function submitDoc(deps: Deps, docId: number, actor: Actor, approve
   return getDoc(deps.sql, docId, deps.config.timezone);
 }
 
-/** 同意（v0.7.30 起报损、退供应商、期初、盘点走审批中心）：同意的是当前这一级，最后一级同意后照旧生效 */
+/** 同意（v0.7.30 起报损、退供应商、初始库存、盘点走审批中心）：同意的是当前这一级，最后一级同意后照旧生效 */
 export async function approveDoc(deps: Deps, docId: number, raw: unknown, actor: Actor) {
   const { countReasons, comment, ...fence } = parse(ApproveInput, raw ?? {});
   await deps.sql.begin(async (tx) => {

@@ -25,7 +25,7 @@ export interface MaterialSearch {
 const norm = (s: string) => s.trim().toLowerCase();
 
 /**
- * 从物料档案里查（IB10、IB12）：只查受管、在用的物料；精确命中条码或编号的放在最前面。
+ * 从物料档案里查（IB10、IB12）：只查在用的库存物料；精确命中条码或编号的放在最前面。
  * 查不到（list 为空）时页面提示「物品未建档，请先到物品档案建档」，不另建临时物品。
  */
 export function searchMaterials(materials: readonly Material[], q: string, limit = 40): MaterialSearch {

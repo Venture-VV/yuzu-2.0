@@ -1,6 +1,6 @@
 // 采购商城 SKU 批量导入（8.3.60，店主 2026-12-05「采购商场板块里的SKU维护里也帮我增加批量导入功能」；docs/MALL_V8132.md 第 6 节）：
 // 下载模板 → 选 CSV 或 Excel → 预览逐行校验 → 写入。规矩与「新建 SKU」「改 SKU」一样：
-//   · 一行一条 SKU = 一个物料 × 一家供应商 × 一个价；物料要在用、受管，供应商要在用；含税单价不超过 100 万元；
+//   · 一行一条 SKU = 一个物料 × 一家供应商 × 一个价；物料要在用、是库存物料，供应商要在用；含税单价不超过 100 万元；
 //   · 建成草稿（可选「导入后一并提交审核」，同点「提交」）；上架照旧要另一位有「采购规则」权限的同事审核；
 //   · SKU 编码已有的：预览里问要不要覆盖（店主 2026-12-05）。不勾跳过；勾了按那条 SKU 的状态改——草稿直接按表改，
 //     提交以后的不能换物料、供应商，交期、备注直接改，价格等核心信息：已上架的提一张「改动」（审核通过才生效），待审核、已停用的改不了（有问题）；
@@ -201,7 +201,7 @@ async function plan(db: Db, f: { csv?: string; xlsxBase64?: string }, today: str
     if (!mCode && !mName) p.push('物料编码空着');
     else if (mHits.length > 1) p.push(`叫「${mName}」的物料有 ${mHits.length} 样，请写物料编码`);
     else if (!material) p.push(mCode ? `没有编码为 ${mCode} 的物料` : `没有叫「${mName}」的物料`);
-    else if (!material.active || !material.tracked) p.push(`物料 ${material.code}「${material.name}」已停用或不是受管物料`);
+    else if (!material.active || !material.tracked) p.push(`物料 ${material.code}「${material.name}」已停用或不是库存物料`);
 
     // 供应商与价格、税率、起订量、交期、运费、有效期、适用门店：与 SKU 物料信息导入同一套（shop-quote-row.ts）
     const q = readQuote(cell, refs, today);

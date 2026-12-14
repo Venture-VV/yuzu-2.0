@@ -14,6 +14,7 @@ import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } 
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, ChevronDown, ClipboardList, Download, Eye, LayoutDashboard, PencilLine, Search, ShoppingCart, Store as StoreIcon, Warehouse, X } from 'lucide-react';
 import { formatYuan } from '@shared/money';
+import { PRICE_HIDDEN_TEXT } from '@shared/request-prices';
 import { formatQty, parseQty } from '@shared/quantity';
 import { MALL_GROUP_LABELS, MALL_REQUEST_GROUPS, type MallRequest, type MallRequestBrief, type MallRequestGroup } from '@shared/mall';
 import { MATERIAL_ARCHIVE_PATH, SKU_ADMIN_PATH, SUPPLIER_ARCHIVE_PATH } from '@shared/erp';
@@ -511,7 +512,12 @@ function Home({ c, setStore, updatedAt, cart, setCart }: { c: ShopCatalog; setSt
                         {i.material.specification || `采购单位：${i.material.unit}`} · {i.material.code}
                       </span>
                       <div className="mt-2 flex items-baseline gap-1">
-                        {i.fromGrossCents !== null ? (
+                        {!c.me.seesPrices && i.purchasable > 0 ? (
+                          // 看不到价的人（店主 2026-12-13）：不出价格，写一句由采购确认
+                          <span className="text-[13px] font-semibold text-ink-3" data-testid={`shop-card-price-hidden-${i.material.id}`}>
+                            {PRICE_HIDDEN_TEXT}
+                          </span>
+                        ) : i.fromGrossCents !== null ? (
                           <>
                             <Price cents={i.fromGrossCents} />
                             <span className="text-[12px] text-ink-3">/ {i.material.unit} 起</span>
@@ -616,20 +622,28 @@ function Home({ c, setStore, updatedAt, cart, setCart }: { c: ShopCatalog; setSt
         {previewCompare && previewItem && (
           <div className="space-y-2.5 text-[13px]" data-testid="shop-quick-preview">
             <p className="text-[12.5px] text-ink-3">
-              只读快捷预览（按 {formatQty(previewCompare.qtyMilli)} {previewItem.material.unit} 试算）；完整横向比价与选供应商请进入独立比价页。
+              {c.me.seesPrices
+                ? `只读快捷预览（按 ${formatQty(previewCompare.qtyMilli)} ${previewItem.material.unit} 试算）；完整横向比价与选供应商请进入独立比价页。`
+                : `只读快捷预览：各家的交期、起订量与能不能下单；${PRICE_HIDDEN_TEXT}。选供应商请进入独立比价页。`}
             </p>
             <ul className="divide-y divide-line rounded-lg border border-line">
               {previewCompare.offers.slice(0, 5).map((o) => (
                 <li key={o.skuId} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5">
                   <div className="min-w-0">
                     <p className="truncate font-semibold text-ink">{o.supplierName}</p>
-                    <p className="text-[12.5px] text-ink-3">
-                      含税 {formatYuan(o.grossCents)}/{previewItem.material.unit}（税 {formatTaxRate(o.taxRateBp)}）· {o.freightCents === 0 ? '包邮' : `运费 ${formatYuan(o.freightCents)}`} · 交期{' '}
-                      {o.leadDays} 天
-                    </p>
+                    {c.me.seesPrices ? (
+                      <p className="text-[12.5px] text-ink-3">
+                        含税 {formatYuan(o.grossCents)}/{previewItem.material.unit}（税 {formatTaxRate(o.taxRateBp)}）· {o.freightCents === 0 ? '包邮' : `运费 ${formatYuan(o.freightCents)}`} · 交期{' '}
+                        {o.leadDays} 天
+                      </p>
+                    ) : (
+                      <p className="text-[12.5px] text-ink-3">
+                        起订 {formatQty(o.moqMilli)} {previewItem.material.unit} · 交期 {o.leadDays} 天
+                      </p>
+                    )}
                   </div>
                   <div className="text-right">
-                    <p className="font-bold text-clay">{formatYuan(o.totalCents)}</p>
+                    {c.me.seesPrices && <p className="font-bold text-clay">{formatYuan(o.totalCents)}</p>}
                     <Badge tone={o.purchasable ? 'pine' : 'ember'}>{o.purchasable ? '可采购' : SHOP_COMPARE_BLOCK_LABELS[o.blockReason!]}</Badge>
                   </div>
                 </li>
@@ -672,22 +686,30 @@ function Price({ cents, size = 'md' }: { cents: number; size?: 'md' | 'lg' }) {
   );
 }
 
-function OfferFacts({ o, unit }: { o: ShopOffer; unit: string }) {
+function OfferFacts({ o, unit, seesPrices }: { o: ShopOffer; unit: string; seesPrices: boolean }) {
   return (
     <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-[12.5px]">
-      <dt className="text-ink-3">未税单价</dt>
-      <dd className="text-right">
-        {formatYuan(o.priceCents)}（税 {formatTaxRate(o.taxRateBp)}）
-      </dd>
+      {seesPrices && (
+        <>
+          <dt className="text-ink-3">未税单价</dt>
+          <dd className="text-right">
+            {formatYuan(o.priceCents)}（税 {formatTaxRate(o.taxRateBp)}）
+          </dd>
+        </>
+      )}
       <dt className="text-ink-3">起订量</dt>
       <dd className="text-right">
         {formatQty(o.moqMilli)} {unit}
       </dd>
       <dt className="text-ink-3">交期</dt>
       <dd className="text-right">约 {o.leadDays} 天</dd>
-      <dt className="text-ink-3">运费</dt>
-      <dd className="text-right">{o.freightCents ? `${formatYuan(o.freightCents)} / 每次采购` : '包邮'}</dd>
-      <dt className="text-ink-3">价格有效至</dt>
+      {seesPrices && (
+        <>
+          <dt className="text-ink-3">运费</dt>
+          <dd className="text-right">{o.freightCents ? `${formatYuan(o.freightCents)} / 每次采购` : '包邮'}</dd>
+        </>
+      )}
+      <dt className="text-ink-3">{seesPrices ? '价格有效至' : '报价有效至'}</dt>
       <dd className="text-right">{o.validUntil}</dd>
       <dt className="text-ink-3">适用门店</dt>
       <dd className="text-right">{o.stores.length ? o.stores.map((s) => s.name).join('、') : '全部'}</dd>
@@ -701,7 +723,7 @@ function ItemPage({ c, materialId, cart, setCart }: { c: ShopCatalog; materialId
   const [qty, setQty] = useState<Record<number, string>>({});
   const [materialQty, setMaterialQty] = useState('1');
   const canInfo = useInfoArchives();
-  // 商城列着物品资料里在用的受管物品（ES37）：找不到就是停用了或不是受管物品
+  // 商城列着物品资料里在用的库存物料（ES37）：找不到就是停用了或不是库存物料
   if (!item)
     return (
       <Notice tone="info" title="商城里没有这样物品" data-testid="shop-item-missing">
@@ -774,9 +796,13 @@ function ItemPage({ c, materialId, cart, setCart }: { c: ShopCatalog; materialId
           </p>
           {item.material.note && <p className="mt-1 text-[12.5px] text-ink-3">{item.material.note}</p>}
           <div className="mt-5 rounded-2xl bg-gradient-to-br from-clay-soft/70 via-paper-2/60 to-yuzu-tint p-4 ring-1 ring-white/60">
-            <p className="text-[12px] text-ink-3">可采购最低含税价</p>
+            <p className="text-[12px] text-ink-3">{c.me.seesPrices ? '可采购最低含税价' : '价格'}</p>
             <div className="mt-1 flex items-baseline gap-1.5">
-              {item.fromGrossCents !== null ? (
+              {!c.me.seesPrices && item.purchasable > 0 ? (
+                <span className="text-[15px] font-semibold text-ink-2" data-testid="shop-item-price-hidden">
+                  {PRICE_HIDDEN_TEXT}
+                </span>
+              ) : item.fromGrossCents !== null ? (
                 <>
                   <Price cents={item.fromGrossCents} size="lg" />
                   <span className="text-[13px] text-ink-3">/ {item.material.unit} 起</span>
@@ -855,11 +881,13 @@ function ItemPage({ c, materialId, cart, setCart }: { c: ShopCatalog; materialId
                     </div>
                     <Badge tone={o.block ? (o.block === 'store' ? 'neutral' : 'ember') : 'pine'}>{o.block ? SHOP_BLOCK_LABELS[o.block] : '可采购'}</Badge>
                   </div>
-                  <p>
-                    <Price cents={o.grossCents} />
-                    <span className="text-[12.5px] font-normal text-ink-3"> / {item.material.unit}（含税）</span>
-                  </p>
-                  <OfferFacts o={o} unit={item.material.unit} />
+                  {c.me.seesPrices && (
+                    <p>
+                      <Price cents={o.grossCents} />
+                      <span className="text-[12.5px] font-normal text-ink-3"> / {item.material.unit}（含税）</span>
+                    </p>
+                  )}
+                  <OfferFacts o={o} unit={item.material.unit} seesPrices={c.me.seesPrices} />
                   <div className="mt-auto flex items-end gap-2">
                     <Field label={`数量（${item.material.unit}）`} htmlFor={`shop-qty-${o.skuId}`}>
                       <Input
@@ -879,7 +907,10 @@ function ItemPage({ c, materialId, cart, setCart }: { c: ShopCatalog; materialId
               </li>
             ))}
           </ul>
-          <p className="text-[12.5px] text-ink-3">部门选的供应商是采购意向，最终由采购确认；只能选已上架、价格没过期、适用这家门店、没有改价在审核的报价。</p>
+          <p className="text-[12.5px] text-ink-3">
+            部门选的供应商是采购意向，最终由采购确认；只能选已上架、价格没过期、适用这家门店、没有改价在审核的报价。
+            {!c.me.seesPrices && `各家报价已经按从便宜到贵排好，${PRICE_HIDDEN_TEXT}。`}
+          </p>
         </>
       ) : (
         <Notice tone="info" title="这样物品还没有供应商报价" data-testid="shop-item-no-quote">
