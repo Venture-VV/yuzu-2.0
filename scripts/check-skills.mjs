@@ -37,14 +37,15 @@ const HOWTO_ROOTS = ['docs/', 'scripts/', '.github/', '.claude/', 'AGENTS.md'];
 const PATH_ROOTS = ['docs/', 'scripts/', 'tests/', 'src/', 'e2e/', '.github/', '.claude/', 'changelog.d/'];
 
 /**
- * 已经退役或暂停的说法（AGENTS.md「Review guidelines」第一条：2026-12-10 起 Codex、Antigravity 退役、审查暂停）。
+ * 已经退役或暂停的说法（AGENTS.md「Review guidelines」第一条：2026-12-10 起自动审查暂停，本机运维另按实际分工）。
  * 项目 skill 里出现了只报 ！：可能是在说「不再这么做」，周检会话逐条看上下文，过期了就改。
  */
 export const RETIRED_TERMS = [
-  { re: /Codex 审查/g, why: 'Codex 2026-12-10 退役、审查暂停（AGENTS.md「Review guidelines」）' },
+  { re: /Codex 审查/g, why: '2026-12-10 起自动审查暂停（AGENTS.md「Review guidelines」）' },
   { re: /@codex review/g, why: '同上：不再发' },
-  { re: /@agy review/g, why: 'Antigravity 2026-12-10 退役' },
-  { re: /Antigravity/g, why: 'Antigravity 2026-12-10 退役' },
+  { re: /@agy review/g, why: '只暂停自动审查，本机运维继续' },
+  { re: /Antigravity/g, why: '确认指本机运维，不是恢复自动审查' },
+  { re: /本机运维 Claude/g, why: '本机由 Gemini 接手，Claude 负责云端开发' },
 ];
 
 const MARK = { ok: '✓', fail: '✗', warn: '！' };
@@ -215,13 +216,25 @@ export function skillProblems(files, read, pkgScripts) {
     const body = s.text;
     for (const p of repoPaths(body)) {
       if (exists(p)) continue;
-      // 写的是某个 skill 目录里的相对路径（比如 ui-ux-pro-max 的 scripts/search.py）也算
+      // 写的是某个 skill 目录里的相对路径（比如同目录下的 scripts/search.py）也算
       if (dirs.some((d) => exists(`${SKILLS_DIR}${d}/${p}`))) continue;
       problems.push(`${where}：写到的「${p}」在仓库里找不到（改名或删掉以后没跟着改）`);
     }
     for (const n of npmScripts(body)) if (!pkgScripts.includes(n)) problems.push(`${where}：写到的「npm run ${n}」在 package.json 里没有`);
     for (const n of skillNames(body)) if (!dirs.includes(n)) problems.push(`${where}：写到的 skill「${n}」不存在`);
   }
+  // 只认名册表的第二列。历史与许可段落提到已撤下的副本，不表示当前仍可调用。
+  if (!dirs.length && !fileSet.has('docs/SKILLS.md')) return problems;
+  const registry = read('docs/SKILLS.md') ?? '';
+  const section = registry.split(/^## 2\. 名册[ \t]*\r?$/m)[1]?.split(/^## /m)[0] ?? '';
+  const listed = new Set();
+  for (const [, name] of section.matchAll(/^\|[^|\r\n]*\|[ \t]*`([a-z0-9-]+)`[ \t]*\|/gm)) {
+    if (listed.has(name)) problems.push('docs/SKILLS.md：名册重复登记 ' + name);
+    if (!dirs.includes(name)) problems.push('docs/SKILLS.md：名册中的目录不存在 ' + name);
+    listed.add(name);
+  }
+  if (!listed.size) problems.push('docs/SKILLS.md：缺少第 2 节技能名册或入口列格式不正确');
+  for (const name of dirs) if (!listed.has(name)) problems.push('docs/SKILLS.md：名册未登记 ' + name);
   return problems;
 }
 

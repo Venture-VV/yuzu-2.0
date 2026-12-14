@@ -1,6 +1,6 @@
 ---
 name: yuzu-review
-description: 柚子 yuzu 交 PR 前后的验证与合并：写完一块准备推送、开 PR、改成待审，CI 红了要不要重跑，收到 P0/P1（本机运维 Claude 兜底看 PR 报的、安全审查报的）怎么处理，CI 绿了怎么上合并列车、到站后怎么收尾时用。定档位、跑测试计划、后台跑 verify、核对命中的可靠性清单；开发侧不开子代理自审（店主 2026-12-03），审查暂停期间合并只看 CI（店主 2026-12-10）。不用于写功能本身、工程巡检（用 `yuzu-govern`）、skill 周检（用 `yuzu-skills`）。
+description: 准备提交、开 PR、处理检查失败或 P0/P1、合并和收尾时，核对验证范围、完整提交与合并条件。不用于功能开发、治理巡检或技能周检。
 ---
 
 # yuzu 提交前验证与合并
@@ -11,10 +11,10 @@ description: 柚子 yuzu 交 PR 前后的验证与合并：写完一块准备推
 
 ```bash
 node scripts/review-tier.mjs     # 快审 / 标准 / 深审，以及依据
-npm run lint && npm run test:unit && npm run test:quick   # 再加这次新写的用例；整条门禁、浏览器全量交给 CI（店主 2026-12-03）
+npm run lint && npm run test:quick   # 再加这次新写的用例；整条门禁、浏览器全量交给 CI（店主 2026-12-03）
 ```
 
-把跑了哪些命令、结果如何记下来，第 3 步写进 PR 说明。只说「做完了」不算。
+写代码时随时跑 `npm run test:unit`。快测已含这批单元测试，不重复启动。提交前用独立合成库。在已准备好 PostgreSQL 16 镜像的本机可运行 `npm run test:quick -- --isolated`，见 `docs/WORKSPACE.md`。记录命令、结果和未测范围。
 
 `npm run test:plan` 的输出末尾是这次改动命中的**可靠性清单**：逐条对着代码核对（每条写着用哪个公共函数、跑哪条用例），拿不准的写进 PR 说明。
 
@@ -40,7 +40,7 @@ npm run verify        # 用 Bash 的 run_in_background 跑；一次性演示库 
 
 - 先开**草稿** PR（只跑「草稿快检」）；标题以【主线】开头、打「主线」标签（别的线照 `docs/COLLAB.md`）；一个会话同时只开一个 PR。
 - 照 `.github/pull_request_template.md` 填：改了什么、测试（命令与结果、新用例拦什么、verify 那一行、「审查暂停，未审」）、风险、怎么回退。
-- 会让版本号递增的（改到 `src/`、构建、运维脚本、依赖的）：写发版记录 `docs/releases/pr-<PR 号>.md` 与变更记录碎片 `changelog.d/<PR 号>.md`（写法见 `docs/releases/README.md`、`changelog.d/README.md`）；只改文档、测试、CI、skill 的不写。不手改版本号。
+- 会让版本号递增的（改到 `src/`、构建、运维脚本、依赖的）：写发版记录 `docs/releases/pr-<PR 号>.md` 与变更记录碎片 `changelog.d/<PR 号>.md`（写法见 `docs/releases/README.md`、`changelog.d/README.md`）；只改文档、测试、CI、skill 的不写。正常补丁版本由列车递增。店主明确要求跨次版本发布时按 `docs/COLLAB.md` 操作，标签交由列车创建。
 - 做完改成待审（`Ready for review`），自动跑完整 CI。
 
 ## 4. CI 红了
@@ -52,7 +52,7 @@ npm run verify        # 用 Bash 的 run_in_background 跑；一次性演示库 
 
 ## 5. 收到 P0/P1
 
-暂停期间不申请审查，但合并前已经报出来的 P0/P1（本机运维 Claude 兜底看 PR 报的、安全审查报的）照旧处理：
+暂停期间不申请审查，但合并前已经报出来的 P0/P1（本机 Gemini 复核报的、安全审查报的）照旧处理：
 
 1. 修好，回复那条评论写明哪个提交修的、怎么验证的；不是问题的写明理由。P2、「原有问题」不在本 PR 修（记进 `docs/REVIEW.md` 第 8 节的台账或排期）。
 2. **按类别修**：同一类问题在这次改动里别处也有的一起修。同一类问题第二次出现：写成检查（`check:code` / `check:gov`），台账加一行。
@@ -61,5 +61,7 @@ npm run verify        # 用 Bash 的 run_in_background 跑；一次性演示库 
 审查恢复以后（店主另行通知），名额、复审照 `docs/REVIEW.md` 第 4 节，不在这里抄。
 
 ## 6. 到站以后
+
+- 交接时记录原基线、PR 提交、列车正式提交和 CI。用 `node scripts/yuzu.mjs handoff <基线>` 在干净检出中导出，接手人在独立检出中重算。运行现场的完整提交单独回读。
 
 看 PR 上列车的留言：到站了就照 `docs/COLLAB.md` 第 5 节收尾——飞书「主线合并记录」追加一条（写不进去的贴 PR 评论）、留下的事开 Issue、退订 PR 动态、归档会话；被请下车的照留言修了再上车。

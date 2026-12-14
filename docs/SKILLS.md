@@ -15,23 +15,23 @@ skill 是 `.claude/skills/<名字>/SKILL.md`：Claude Code 按 description 判�
 
 ## 2. 名册
 
-现有 17 个（2026-12-13）。这里只写每个管什么、从哪进；**机器分、软指标、上周改了什么只在台账 #467 维护**（两处写状态，一定有一处过期）。
+名册按**实际检出的目录**维护。云端 Claude 和本机 Gemini 都可按任务直接读相应的 `SKILL.md`。机器分、反馈和周检状态只在 #467 维护。
 
-| skill                                                                                | 类别     | 管什么                                                                                                                                                             | 从哪进                       |
-| ------------------------------------------------------------------------------------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------- |
-| `yuzu-review`                                                                        | 项目     | 交 PR 前后的验证、CI 红了、P0/P1、上合并列车、到站收尾                                                                                                             | 自动                         |
-| `yuzu-govern`                                                                        | 项目     | 发版前的工程巡检（文档、治理基线、记分卡）                                                                                                                         | 自动                         |
-| `yuzu-ui`                                                                            | 项目     | 写、改、审、打磨页面与动效之前读什么；第三方 UI 副本的唯一入口                                                                                                     | 自动                         |
-| `yuzu-evolve`                                                                        | 项目     | 进化线四种会话的步骤（[`EVOLUTION.md`](EVOLUTION.md)）                                                                                                             | 自动（进化线会话）           |
-| `yuzu-skills`                                                                        | 项目     | 本文的周检步骤                                                                                                                                                     | 自动（周检会话）             |
-| `yuzu-grill`                                                                         | 项目     | 向店主提问之前：先查、决策树、一次一问带推荐、追问到成规则、记进待定决定（做法取自 grill-me）                                                                      | 自动；`AGENTS.md` 有一行指路 |
-| `yuzu-write-path`                                                                    | 项目     | 新加或改服务端写入路径：操作编号、加锁顺序、锁后核对、收款锁班次、结果待确认、并发与重提用例（2026-12-12 推荐，店主确认）                                          | 自动                         |
-| `yuzu-migration`                                                                     | 项目     | 新加迁移：占号、库结构规矩、约束追加写法、回滚脚本、升级用例、数据字典（2026-12-12 推荐，店主确认）                                                                | 自动                         |
-| `yuzu-charge-rule`                                                                   | 项目     | 加或改「收多少钱」的规则：列全算钱入口逐个对照、分次 / 先后 / 预览对照用例、接自检（2026-12-13 推荐，店主确认；同批的后台导入并进 `yuzu-write-path` 第 5 节，JN8） | 自动                         |
-| ui-ux-pro-max、impeccable、hallmark                                                  | 原样副本 | UI 检索库、已有页面的体检打磨、新页面设计（只在点名时）                                                                                                            | `yuzu-ui` 第 2 节，或点名    |
-| emil-design-eng、animate、choreograph、review-animations、mobile-native（emil 5 项） | 原样副本 | 动效、编排、动效评审、手机端细节                                                                                                                                   | `yuzu-ui` 第 2 节，或点名    |
+| 任务       | 入口               | 使用时机                       |
+| ---------- | ------------------ | ------------------------------ |
+| 需求澄清   | `yuzu-grill`       | 查完仓库仍需店主决定           |
+| 页面与设备 | `yuzu-ui`          | 从设计、输入、触控到多尺寸验收 |
+| 计费       | `yuzu-charge-rule` | 变更票价、套餐、房费或分摊     |
+| 写入       | `yuzu-write-path`  | 处理业务写入、并发、撤销与导入 |
+| 数据库     | `yuzu-migration`   | 增加迁移、覆盖旧版升级和回滚   |
+| 提交       | `yuzu-review`      | 核查用例、CI、合并和交还       |
+| 工程巡检   | `yuzu-govern`      | 复核质量、治理基线与记分卡     |
+| 进化线     | `yuzu-evolve`      | 仅限[进化线](EVOLUTION.md)会话 |
+| 技能周检   | `yuzu-skills`      | 仅限技能管理员和周检会话       |
 
-吸收进项目的部分在 [`UI_CRAFT.md`](UI_CRAFT.md)（2026-12-04）；那里写了「不采纳」的，照项目做。
+每行登记一个入口，路径为 `.claude/skills/<入口>/SKILL.md`。多项并用时先确认业务预期，再核对事务与迁移，最后验证页面和实际结果。
+
+2026-12-14 按店主的专项整理要求移除 8 份停用自动触发的第三方 UI 副本。门店适用的做法已在[界面规范](UI_CRAFT.md)，原始版本与许可可按该文的来源记录查阅。本次未引入新的第三方内容，后续引入仍按下文审核。
 
 ## 3. 硬条件（机器查，CI 拦）
 
@@ -39,9 +39,10 @@ skill 是 `.claude/skills/<名字>/SKILL.md`：Claude Code 按 description 判�
 
 1. 每个目录都有 `SKILL.md`，开头的 frontmatter 有 `name`（= 目录名；小写字母、数字、连字符）与 `description`（不超过 1024 个字）。
 2. 来历清楚：第 1 节的两类之一。原样副本有 `SOURCE.md` 与许可文件。
-3. 原样副本一律 `disable-model-invocation: true`。来由（第一轮周检，2026-12-12）：6 个副本会自动触发，description 写得比 `yuzu-ui` 还宽（ui-ux-pro-max「designing, building, reviewing, or fixing interfaces」），做页面时会先于项目 skill 被选中，带进 `UI_CRAFT.md` 里写了「不采纳」的做法（正文 16px、乐观更新、Undo 代替确认、动画库）。
+3. 若以后引入，原样副本一律 `disable-model-invocation: true`。来由（第一轮周检，2026-12-12）：6 个副本会自动触发，description 写得比 `yuzu-ui` 还宽（ui-ux-pro-max「designing, building, reviewing, or fixing interfaces」），做页面时会先于项目 skill 被选中，带进 `UI_CRAFT.md` 里写了「不采纳」的做法（正文 16px、乐观更新、Undo 代替确认、动画库）。
 4. 项目 skill 的 description 写「不用于……」：什么时候别用它，防误触发。
 5. 项目 skill 里写到的仓库路径、`npm run` 命令、`` `yuzu-*` `` skill 名都指得到。
+6. 第 2 节名册与技能目录逐一对应。新增、删除、改名时一起更新。
 
 硬条件只加不放宽；要放宽照 `AGENTS.md` 验证规则第 5 条单独一个提交、写明原因。
 
@@ -52,7 +53,7 @@ skill 是 `.claude/skills/<名字>/SKILL.md`：Claude Code 按 description 判�
 - `SKILL.md` 超过 500 行（细节该拆到同目录的参考文件）；
 - description 不到 60 个字（写不清什么时候用、什么时候别用）；
 - 两个会自动触发的 skill 触发描述重叠（相似度 ≥ 0.18）；
-- 项目 skill 写到已经退役或暂停的说法（Codex 审查、`@codex review`、Antigravity 等，脚本里的 `RETIRED_TERMS`）；
+- 项目 skill 写到已经退役或暂停的说法（旧的自动审查指令、过时的本机职责等，脚本里的 `RETIRED_TERMS`）；
 - 项目 skill 引用的写做法的文件（`docs/`、`scripts/`、`.github/`、`.claude/`）在 skill 上次修改之后又改过：按合并进 `main` 的次数算（顺着第一父提交），同一个 PR 里先改 skill、后改引用文件的提交不算，还没合进的分支当一个 PR（2026-12-13 周检改）；一直在追加别的事的大文件（`PENDING_DECISIONS.md`、`ROADMAP.md`、`docs/README.md`、`CHANGELOG.md`）不算；
 - 原样副本的 `SOURCE.md` 没记上游的完整提交号。
 

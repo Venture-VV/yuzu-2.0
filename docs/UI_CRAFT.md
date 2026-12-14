@@ -1,8 +1,8 @@
 # 界面手艺规范（2026-12-04 吸收 5 套 UI skill）
 
-店主 2026-12-04：把 ui-ux-pro-max、design-taste-frontend、impeccable、hallmark、emilkowalski 的 5 项（emil-design-eng、animate、choreograph、review-animations、mobile-native）学进项目。这份从中挑出适合门店操作型界面（收银台、前台大屏、平板、手持机）的规矩，一条一句，照着做。原样的 skill 放在 `.claude/skills/` 下供 Claude 查（怎么查见 `.claude/skills/yuzu-ui/SKILL.md`）；**冲突时以本文与 [`DESIGN.md`](DESIGN.md)、[`UI_V8016.md`](UI_V8016.md)、[`DEVICES.md`](DEVICES.md) 为准**，红线照 `AGENTS.md`。营销页、落地页、品牌视觉、配图、英文排版的规矩不收。
+本规范适用于收银台、前台大屏、平板与手持机。按 `yuzu-ui` 从当前任务定位章节。先遵守 `AGENTS.md`，具体界面按本文和[设计规范](DESIGN.md)、[动效与反馈](UI_V8016.md)、[目标设备](DEVICES.md)核对。营销页、品牌视觉与英文排版另查各自说明。
 
-**出处缩写**：UUPM = ui-ux-pro-max；TASTE = design-taste-frontend；IMP = impeccable（后面跟 reference 的名字）；HM = hallmark（`gates nn` 是 `references/gates.md` 的检查号）；EMIL = emilkowalski 5 项（后面跟哪一项）。「一致」= 现有文档已经这么定，这里重申；没写「一致」的是新加的。与现有文档冲突的只写我们的做法，并注「（skill 主张 X，不采纳：理由）」。
+2026-12-04 从五组设计资料中提取门店操作规则，2026-12-14 撤下仓库内八份参考副本。[旧版来源、原件与许可](https://github.com/tiebanyinshi/yuzu-2.0/tree/2a8f32ba955166c8eeb0ed53cfb46d7bae2f496a/.claude/skills)仅供追溯。文中 UUPM、TASTE、IMP、HM、EMIL 分别指 ui-ux-pro-max、design-taste-frontend、impeccable、hallmark、Emil Kowalski 的设计资料。括号中的出处编号对应当时的版本。
 
 写页面前先读 `DESIGN.md` 的「公共部件」与「字号」两节、`UI_V8016.md` 第 2 节、`DEVICES.md`；这份管「手艺」，不重复那几份已写的。
 
