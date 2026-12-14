@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>正在连接柚子服务器…</title>
+  <style>
+    :root {
+      --paper: #f6f3ec;
+      --card: #fffdf8;
+      --line: #e4ded1;
+      --ink: #1c231f;
+      --ink-2: #4a524c;
+      --ink-3: #616761;
+      --pine: #24493a;
+      --yuzu: #f2c230;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      height: 100%;
+      width: 100%;
+      background: var(--paper);
+      color: var(--ink);
+      font-family: 'PingFang SC', 'Noto Sans CJK SC', system-ui, sans-serif;
+      display: grid;
+      place-items: center;
+    }
+    .box {
+      width: min(620px, 90vw);
+      background: var(--card);
+      border: 1.5px solid var(--line);
+      border-radius: 22px;
+      padding: 40px 44px;
+      box-shadow: 0 20px 50px -24px rgb(28 35 31 / 0.25);
+      text-align: center;
+    }
+    .dot {
+      width: 56px;
+      height: 56px;
+      border-radius: 16px;
+      background: var(--pine);
+      margin: 0 auto 20px;
+      display: grid;
+      place-items: center;
+      color: var(--yuzu);
+      font-size: 26px;
+      font-weight: 800;
+    }
+    h1 { font-size: 24px; margin-bottom: 10px; }
+    p { font-size: 15px; color: var(--ink-2); line-height: 1.6; }
+    .detail {
+      margin-top: 14px;
+      padding: 12px 16px;
+      border-radius: 12px;
+      background: var(--paper);
+      font-size: 13.5px;
+      color: var(--ink-3);
+      word-break: break-all;
+      white-space: pre-line;
+    }
+    .actions {
+      margin-top: 26px;
+      display: flex;
+      gap: 14px;
+      justify-content: center;
+    }
+    button {
+      height: 52px;
+      padding: 0 26px;
+      border-radius: 12px;
+      border: none;
+      font-size: 16px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .primary { background: var(--pine); color: var(--paper); }
+    .secondary { background: var(--card); color: var(--ink); border: 1.5px solid #d3cbbb; }
+    .hint { margin-top: 16px; font-size: 13px; color: var(--ink-3); }
+  </style>
+</head>
+<body>
+  <div class="box">
+    <div class="dot">柚</div>
+    <h1>暂时连不上门店服务器</h1>
+    <p>正在自动重试连接云端包房终端，网络恢复后会自动进入。</p>
+    <div class="detail" id="info">正在读取配置…</div>
+    <div class="actions">
+      <button class="primary" id="btnRetry" type="button">立即重连</button>
+      <button class="secondary" id="btnSettings" type="button">终端外壳设置</button>
+    </div>
+    <p class="hint" id="cd">5 秒后自动重试…</p>
+  </div>
+  <script>
+    (function () {
+      'use strict';
+      const params = new URLSearchParams(window.location.search);
+      const err = params.get('err') || '网络未连接或服务器维护中';
+      let targetUrl = '';
+      try {
+        if (window.YuzuNative && typeof window.YuzuNative.getShellInfo === 'function') {
+          const shellInfo = JSON.parse(window.YuzuNative.getShellInfo());
+          if (shellInfo && typeof shellInfo.serverUrl === 'string') {
+            targetUrl = shellInfo.serverUrl;
+          }
+        }
+      } catch (_) {}
+
+      document.getElementById('info').textContent =
+        (targetUrl ? '目标地址：' + targetUrl + '\n' : '') + '原因：' + err;
+
+      // 仅经由原生桥按本地可信配置重连，不信任任何查询参数 URL 跳转
+      function retryNow() {
+        if (window.YuzuNative && typeof window.YuzuNative.reloadTarget === 'function') {
+          window.YuzuNative.reloadTarget();
+        }
+      }
+      function openSettings() {
+        if (window.YuzuNative && typeof window.YuzuNative.openSettings === 'function') {
+          window.YuzuNative.openSettings();
+        }
+      }
+
+      document.getElementById('btnRetry').addEventListener('click', retryNow);
+      document.getElementById('btnSettings').addEventListener('click', openSettings);
+
+      let left = 5;
+      setInterval(function () {
+        left -= 1;
+        if (left <= 0) {
+          left = 5;
+          retryNow();
+        }
+        document.getElementById('cd').textContent = left + ' 秒后自动重试…';
+      }, 1000);
+    })();
+  </script>
+</body>
+</html>
