@@ -1387,7 +1387,7 @@ test.describe('前端线 · 房态（新版）· CRM 房态流程优化 P01（�
     return ids;
   }
 
-  test('点房默认该房、F10 两位、Esc 上一步留着已填的、F8 自动排房先填房号回车确认、派完接着刷第二位、卡片 2/2 人、满了不让加人、F7 只换一位', async ({ page }, testInfo) => {
+  test('点房默认该房、一单一位不写人数、Esc 上一步留着已填的、F8 自动排房先填房号回车确认、F8 同房加人刷第二位、卡片 2/2 人、满了不让加人、F7 只换一位', async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== '门店电脑', '会登记、派钟、换房，只在门店电脑尺寸跑一次');
     const ids = await preparePair(page);
     const a = await checkin(page, 'E2E 房态 P01 甲');
@@ -1403,12 +1403,9 @@ test.describe('前端线 · 房态（新版）· CRM 房态流程优化 P01（�
       await typeEnter(page, a);
       await expect(order).toContainText(a);
       await expect(page.getByTestId('room-order-房间')).toContainText(PAIR[0]);
-      // 需求 3：F10 这间房安排两位
-      await page.keyboard.press('F10');
-      await expect(ask).toContainText('人数');
-      await expect(input).toHaveValue('1');
-      await typeEnter(page, '2');
-      await expect(page.getByTestId('room-order-人数')).toContainText('2 位');
+      // 店主 2026-12-14：一单就是一位——「这一单」不写人数，下面的键里没有 F10 人数
+      await expect(page.getByTestId('room-order-人数')).toHaveCount(0);
+      await expect(order).not.toContainText('F10');
       await typeEnter(page, '前端线房态');
       await typeEnter(page, `#${TECH.techNo}`);
       await expect(page.getByTestId('room-go')).toContainText(`派钟 · 通知 ${TECH.techNo} 号到 ${PAIR[0]}`);
@@ -1430,15 +1427,16 @@ test.describe('前端线 · 房态（新版）· CRM 房态流程优化 P01（�
       await expect(page.getByTestId('room-order-房间')).toContainText(PAIR[0]);
       await page.keyboard.press('Enter');
       await expect(page.getByTestId('room-recent')).toContainText('已派钟');
-      // 派完第一位：接着刷第二位，房间、项目照上一位
-      await expect(page.getByTestId('room-batch')).toContainText('第 2 位');
+      // 第二位单独一单：选中这间按 F8 同房加人，再刷第二位的手牌（店主 2026-12-14：一单一位，不再连着刷）
+      await typeEnter(page, PAIR[0]);
+      await page.keyboard.press('F8');
       await typeEnter(page, b);
       await expect(page.getByTestId('room-order-房间')).toContainText(PAIR[0]);
+      await typeEnter(page, '前端线房态');
       await expect(page.getByTestId('room-order-项目')).toContainText(ITEM.name);
       await typeEnter(page, `#${TECH2.techNo}`);
       await page.keyboard.press('Enter');
       await expect(page.getByTestId('room-recent')).toContainText(`已派钟：${TECH2.techNo} 号`);
-      await expect(page.getByTestId('room-batch')).toHaveCount(0);
       // 卡片（店主 2026-12-11）：标题行照旧写「2 人间」，右下角房态标签旁写「2/2」（满了标红）；满了 F8 同房加人说「已达房间人数上限」
       const pairCard = page.getByTestId(`room-${PAIR[0]}`);
       await expect(pairCard.getByTestId('rc-capacity')).toHaveText('2 人间');
@@ -1506,7 +1504,8 @@ test.describe('前端线 · 房态（新版）· CRM 房态流程优化 P01（�
       await page.getByTestId(`arrange-item-option-${itemId}`).click();
       await page.getByTestId('arrange-room-2').click();
       await page.getByTestId(`arrange-room-option-${PAIR[0]}`).click();
-      await expect(page.getByTestId('arrange-party-2')).toHaveText('2 位同房');
+      // 店主 2026-12-14：一列就是一位，不写人数
+      await expect(page.getByTestId('arrange-party-2')).toHaveCount(0);
       // 第 3 位：这间满了，选房里置灰写原因、点不了；改选另一间，项目先不选
       await page.getByTestId('arrange-room-3').click();
       await expect(page.getByTestId(`arrange-room-option-${PAIR[0]}`)).toBeDisabled();
@@ -1522,19 +1521,25 @@ test.describe('前端线 · 房态（新版）· CRM 房态流程优化 P01（�
       await expect(page.getByTestId('arrange-problem-3')).toContainText('请选项目');
       await expect(page.getByTestId('arrange-review')).toHaveCount(0);
       expect((await cardBySpace(page, ids[0]!)).guests).toEqual([]);
-      // 删掉第 3 位，再出单：确认框里第 1 位是点钟的 R96，第 2 位轮钟写出排到了谁；开单员（店主 2026-12-14，选填）空着记登录账号
+      // 删掉第 3 位，再出单：确认框里第 1 位是点钟的 R96，第 2 位轮钟写出排到了谁；开单员（店主 2026-12-14，选填）：
+      // 最下面空着、第 2 位填了自己的——第 1 位记登录账号，第 2 位记填的那一个
       await expect(page.getByTestId('arrange-seller')).toHaveValue('');
+      await expect(page.getByTestId('arrange-seller-1')).toHaveAttribute('placeholder', /不填记 linlan/);
+      await page.getByTestId('arrange-seller-2').fill('xiaozhou');
       await page.getByTestId('arrange-del-3').click();
       await page.getByTestId('arrange-submit').click();
       await expect(page.getByTestId('arrange-review-1')).toContainText(`${TECH.techNo} 号`);
       await expect(page.getByTestId('arrange-review-1')).toContainText('点钟');
       await expect(page.getByTestId('arrange-review-2')).toContainText('轮钟');
+      await expect(page.getByTestId('arrange-review-seller-1')).toHaveText('开单员 linlan');
+      await expect(page.getByTestId('arrange-review-seller-2')).toHaveText('开单员 xiaozhou');
       await page.getByTestId('arrange-confirm').click();
       await expect(page.getByTestId('arrange-done')).toContainText('2');
       const room = await cardBySpace(page, ids[0]!);
       expect(room.guests.map((g) => g.tagCode).sort()).toEqual(tags.slice(0, 2).sort());
       expect(room.guests.find((g) => g.tagCode === tags[0])!.sessions.map((x) => x.techNo)).toEqual([TECH.techNo]);
-      expect(room.guests.map((g) => g.sellerNo)).toEqual(['linlan', 'linlan']);
+      expect(room.guests.find((g) => g.tagCode === tags[0])!.sellerNo).toBe('linlan');
+      expect(room.guests.find((g) => g.tagCode === tags[1])!.sellerNo).toBe('xiaozhou');
       await expect(page.locator('[role="dialog"]')).toHaveCount(0);
     } finally {
       for (const id of ids) await clearRoom(page, id);

@@ -63,7 +63,7 @@ import { useRoomOps } from './roomDeskOps';
 import { useDesk1211 } from './roomDesk1211';
 import { awaitIsLate, CLEAN_DUTY_STAFF } from '@shared/room-center-1211';
 import { useRoomExtras } from './roomDeskExtras';
-import { newOrder, useArrange, type Order } from './roomDeskArrange';
+import { newOrder, useArrange } from './roomDeskArrange';
 import { OrderPickDialogs } from './roomArrangePickers';
 import { attachNightSlip, NightSlipDraft } from './NightSlip';
 import { seatsLeft } from './roomDeskCrm';
@@ -187,8 +187,6 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
   const guestOp = useFrontdeskOp<RoomCenterBoard | true>({ type: 'bill_post', visitId: null, staffName: session.staff.displayName, pick: foundPosted });
   /** 同房加人：按了 F8、还没刷第 2 位客人的手牌时记着是哪一间 */
   const [joinRoom, setJoinRoom] = useState<string | null>(null);
-  /** 一次安排几位（CRM 房态 P01 需求 3）：派完一位、还等下一位的手牌——这间房、项目、档次照上一位带过去 */
-  const [batch, setBatch] = useState<(Pick<Order, 'roomKey' | 'itemId' | 'tier' | 'party' | 'seat'> & { roomKey: string }) | null>(null);
   const say = (title: string, body: string | undefined, roomKey: string | null) => {
     setRecent({ text: body ? `${title}。${body}` : title, roomKey, at: Date.now() });
     toast({ tone: 'success', title, body });
@@ -238,7 +236,6 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
     refresh,
     cleared: () => setText(''),
     focusInput: () => inputRef.current?.focus(),
-    dispatched: (r, o) => setBatch(o.seat < o.party ? { roomKey: r.key, itemId: o.itemId, tier: o.tier, party: o.party, seat: o.seat + 1 } : null),
   });
   const { order, setOrder, item, op, waitOp } = arrange;
 
@@ -305,9 +302,6 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
     if (swap) {
       arrange.swapGuest(g);
       no(`换成手牌 ${g.tagCode}`, '项目、房间这些照旧；回车往下走');
-    } else if (batch) {
-      setOrder({ ...newOrder(g, batch.roomKey, true), itemId: batch.itemId, tier: batch.tier, party: batch.party, seat: batch.seat });
-      setBatch(null);
     } else if (joinRoom) {
       setOrder(newOrder(g, joinRoom, true));
       setJoinRoom(null);
@@ -1006,10 +1000,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
         if (op.locked) return;
         if (text) setText('');
         else if (order) arrange.back();
-        else if (batch) {
-          setBatch(null);
-          no(`剩下的不排了`, `这一批原定 ${batch.party} 位，安排了 ${batch.seat - 1} 位`);
-        } else if (joinRoom) {
+        else if (joinRoom) {
           setJoinRoom(null);
           no('不加人了');
         } else if (forBooking) {
@@ -1249,11 +1240,6 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
           {fresh && <RecentBox text={fresh.text} onClick={() => fresh.roomKey && setSelKey(fresh.roomKey)} />}
           {resume && <ResumeBox key={resume.sig} at={resume} staffName={session.staff.displayName} hidden={(k) => detailKeys.includes(k)} onDone={resumeDone} />}
           {forBooking && <BookingBox bk={forBooking} onCancel={() => setForBooking(null)} />}
-          {batch && !order && (
-            <Notice tone="info" title={`接着刷第 ${batch.seat} 位客人的手牌（这一批 ${batch.party} 位）`} data-testid="room-batch">
-              进 {rooms.find((r) => r.key === batch.roomKey)?.code ?? '同一间'}，项目照上一位（能换）；按 Esc 剩下的不排了
-            </Notice>
-          )}
           {order ? (
             <OrderBox
               need={need}
@@ -1273,7 +1259,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
                 >
                   <Kbd>F2</Kbd> 选技师
                 </button>
-                {(['F3 开单员', 'F4 档次', 'F5 过夜', 'F6 开始', 'F7 备注', 'F8 排房', 'F10 人数', 'F11 VIP'] as const).map((x) => (
+                {(['F3 开单员', 'F4 档次', 'F5 过夜', 'F6 开始', 'F7 备注', 'F8 排房', 'F11 VIP'] as const).map((x) => (
                   <button
                     key={x}
                     type="button"

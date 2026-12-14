@@ -7,7 +7,7 @@
 「只追加」的表（账本、流水、审批动作、归档表）有触发器拒绝改删，改错走冲正或作废登记。
 列表里「键」：`PK` 主键；「引用」是外键指向的表。
 
-共 585 张表、7013 列。
+共 585 张表、7014 列。
 
 ## 目录
 
@@ -7560,6 +7560,7 @@ v0.7.32（主线）付款流 第二部分（docs/PAYMENTS.md 第 4 节，默认 
 | refunded_at | timestamp with time zone |  | 是 |  |  | 退押金的时间 |
 | refund_reversal_id | bigint |  | 是 |  | reversals | 储值扣的押金退回原卡的那张撤销单 |
 | checkout_id | bigint |  | 是 |  | checkouts | 结账时退的：那张结账单 |
+| round_off | bigint |  |  | 0 |  | CX95：团员结账时自动抹掉的零头（分），记在那次收的第一笔预付上；结账时算进全团的自动抹零。没有为 0 |
 | kind | text |  |  | 'deposit'::text |  | 8.3.28 I05：deposit 押金 / current_bill_prepay 预付当前消费（防逃单，按此刻应收收）/ group_master_prepay 团队主牌先离场的预付（I09）；结账时都照押金抵扣 |
 | payer_note | text |  |  | ''::text |  | 8.3.28 I05：谁付的（例如「由 A8075 代付当前消费」），打在预付确认单上；不填为空串 |
 | pay_tx_id | bigint |  | 是 |  | pay_transactions | 这笔预付用的是哪笔扫码的钱：收银台改版 CX12 结账时替留下的手牌先付（paid_in_checkout_id 是那张结账单），或 CX89 团员结账离场、AW3 锁牌外出时自己扫码付的（paid_in_checkout_id 空）；多出的、单独退的原路退回付款人（CX13）。空 = 不是扫码的钱 |

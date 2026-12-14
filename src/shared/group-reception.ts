@@ -463,15 +463,22 @@ export interface TeamSplit {
   /** 已经离场的时刻（没离场为 null） */
   leftAt: string | null;
   lines: TeamSplitLine[];
-  /** 主手牌付的、自付的合计（折后） */
+  /** 主手牌付的、自付的合计（折后；自付的含 selfFee） */
   masterAmount: number;
   selfAmount: number;
+  /**
+   * 自付里含的服务费（分，CX94 店主 2026-12-14：自己付的那几行的服务费自己付，团员结账时一起收；也在 lines 里一行 payer 'self'）。
+   * 不收服务费、全部挂主的为 0；升级前的服务端没有
+   */
+  selfFee?: number;
   /** 这张牌上押着的预付（现金类；储值扣的结账时退回原卡，不算） */
   prepaid: number;
+  /** CX95：团员结账时已抹掉的零头（记在押着的预付上，分）；needPrepay 已扣掉它。没有为 0，升级前的服务端没有 */
+  prepaidRoundOff?: number;
   /** 主手牌先离场：全团此刻应收（在店的牌一起算，单项打折、团购券扣过）与全团押着的预付 */
   teamDue: number | null;
   teamPrepaid: number | null;
-  /** 离场前还要收的预付（部分自付：自付减已预付；主手牌：全团应收减全团已预付）；0 = 可以直接离场 */
+  /** 离场前还要收的预付（部分自付：自付减已预付、减已抹的零头；主手牌：全团应收减全团已预付）；0 = 可以直接离场。抹零以前的数（这次抹多少看 TeamLeavePlan.roundOffs） */
   needPrepay: number;
   /** 收预付时用的种类：成员收「预付当前消费」，主手牌收「团队主牌预付」 */
   prepayKind: 'current_bill_prepay' | 'group_master_prepay';
@@ -504,8 +511,15 @@ export interface TeamLeavePlan {
    * 几张合起来也只补到全团还差的（前一张收了，后一张就少补）
    */
   pays: number[];
-  /** pays 合计：这次一共收多少 */
+  /** pays 合计：自付还差的（抹零以前） */
   needPrepay: number;
+  /**
+   * CX95（店主 2026-12-14 验收：团员应付 ¥12.10、抹零到元，该收 ¥12）：这次按门店的自动抹零每张抹掉多少（与 splits 同序；几张合起来抹一次零，
+   * 零头按张记，leaveRoundOffs）。roundOff 是合计；collect = needPrepay − roundOff 是这次真收的钱。升级前的服务端没有（当 0）
+   */
+  roundOffs?: number[];
+  roundOff?: number;
+  collect?: number;
   /** 转给主手牌、自己付的合计（分） */
   masterAmount: number;
   selfAmount: number;

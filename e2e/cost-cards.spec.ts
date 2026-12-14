@@ -8,7 +8,10 @@
 //     快捷成本卡跟着换；「转交成本卡」去掉了。
 //   · 导入成本卡表（店主 2026-12-12，第 12.2 节）：顶栏按钮 → 选 .xlsx 自动预览 → 确认导入 → 快捷成本卡里搜得到；同一份再导全是没变跳过；
 //     老版 .xls 提示另存；外联部看不到按钮。
+//   · 第四次优化（店主 2026-12-14，第 13 节）：原料货架旁的「快捷成本卡」面板（搜索、选用后货架只列这张卡的原料、修改、删除）、
+//     当日汇总的卡片、导入弹窗的「下载模板」与板块。
 import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { expect, test, type Page, type Request } from '@playwright/test';
 import { buildWorkbook } from '../src/server/lib/xlsx';
 import { afterPasswordChange, passPortal } from './portal';
@@ -181,7 +184,7 @@ test.describe('成本卡', () => {
     expect(cards.filter((c) => c.name === cut)).toHaveLength(1);
   });
 
-  test('快捷成本卡：建单时设上，下次点它带出原料；历史记录里修改，快捷成本卡跟着换；移除', async ({ page }) => {
+  test('快捷成本卡：建单时设上；原料货架旁的按钮打开面板搜索、选用（货架只列这张卡的原料）；历史记录里修改卡跟着换；修改快捷成本卡；当日汇总的卡片；删除', async ({ page }) => {
     await login(page);
     const beef = await makeItem(page, `牛腱${stamp}`, 5000);
     const potato = await makeItem(page, `土豆${stamp}`, 300);
@@ -197,29 +200,37 @@ test.describe('成本卡', () => {
     await page.getByTestId('cc-generated').getByRole('button', { name: '关闭' }).click();
     await expect(opt).toHaveAttribute('aria-checked', 'false');
 
-    // 清空单子，点快捷成本卡：品名与原料带回来
+    // 清空单子
     await page.getByRole('button', { name: '清空', exact: true }).click();
     await page.getByTestId('cc-confirm-ok').click();
     await expect(page.getByTestId('cc-row')).toHaveCount(0);
-    const chip = page.getByTestId('cc-quick-chip').filter({ hasText: name });
-    await expect(chip).toContainText('1 样');
-    // 搜索（店主 2026-12-12）：搜不到的给「清除搜索」；只剩一张时回车带出；Esc 清空
-    const search = page.getByTestId('cc-quick-search');
+
+    // 原料货架旁的「快捷成本卡」（店主 2026-12-14）：面板打开就能打字；搜不到的给「清除搜索」；只剩一张时回车选用
+    const panel = page.getByTestId('cc-quick-panel');
+    const rowOf = () => panel.getByTestId('cc-quick-row').filter({ hasText: name });
+    await page.getByTestId('cc-quick-open').click();
+    const search = panel.getByTestId('cc-quick-search');
+    await expect(search).toBeFocused();
     await search.fill(`没有这张${stamp}`);
-    await expect(page.getByTestId('cc-quick-chip')).toHaveCount(0);
-    await page.getByTestId('cc-quick-clear').click();
+    await expect(panel.getByTestId('cc-quick-row')).toHaveCount(0);
+    await panel.getByTestId('cc-quick-clear').click();
     await expect(search).toHaveValue('');
-    await expect(chip).toHaveCount(1);
     await search.fill(name);
-    await expect(page.getByTestId('cc-quick-chip')).toHaveCount(1);
+    await expect(panel.getByTestId('cc-quick-row')).toHaveCount(1);
+    await expect(rowOf()).toContainText('1 样原料');
     await search.press('Enter');
+    await expect(panel).toHaveCount(0);
     await expect(page.getByTestId('cc-name')).toHaveValue(name);
     await expect(page.getByTestId('cc-row')).toHaveCount(1);
     await expect(page.getByTestId('cc-qty')).toHaveValue('100');
-    await search.press('Escape');
-    await expect(search).toHaveValue('');
+    // 原料货架只列这张卡的原料；「显示全部原料」回到整个货架
+    await expect(page.getByTestId('cc-shelf-from')).toContainText(name);
+    await expect(page.getByTestId('cc-shelf-item')).toHaveCount(1);
+    await page.getByTestId('cc-shelf-all').click();
+    await expect(page.getByTestId('cc-shelf-from')).toHaveCount(0);
+    await expect(page.getByTestId('cc-shelf-item').filter({ hasText: potato.name })).toHaveCount(1);
 
-    // 历史记录里修改：单子里有东西先确认；加一样原料，保存后原卡作废、新卡接替
+    // 历史记录里修改：单子里有东西先确认；加一样原料，保存后原卡作废、新卡接替，快捷成本卡跟着换
     await page.getByTestId('cc-tab-history').click();
     const histCard = page.getByTestId('cc-hist-card').filter({ hasText: name });
     await expect(histCard).toHaveCount(1);
@@ -234,28 +245,76 @@ test.describe('成本卡', () => {
     await expect(page.getByTestId('cc-generated-note')).toContainText('已作废');
     await done.getByRole('button', { name: '关闭' }).click();
     await expect(page.getByTestId('cc-editing')).toHaveCount(0);
-    await expect(chip).toContainText('2 样');
     await page.getByTestId('cc-tab-history').click();
     await expect(histCard).toHaveCount(1);
     await expect(histCard).toContainText('已修改');
+    const cardsBefore = await page.getByTestId('cc-hist-card').count();
 
-    // 移除快捷成本卡
+    // 修改快捷成本卡：品名不能改、不能再设快捷；能填单换价的每行有「改价」；去掉一样原料后保存，当天不多一张卡
     await page.getByTestId('cc-tab-calc').click();
-    await page.getByTestId('cc-quick-manage').click();
-    await page.getByRole('button', { name: `移除快捷成本卡${name}` }).click();
+    await page.getByTestId('cc-quick-open').click();
+    await search.fill(name);
+    await expect(rowOf()).toContainText('2 样原料');
+    await rowOf().getByTestId('cc-quick-edit').click();
+    await expect(page.getByTestId('cc-editing-quick')).toContainText(name);
+    await expect(page.getByTestId('cc-name')).toHaveAttribute('readonly', '');
+    await expect(page.getByTestId('cc-quick-opt')).toHaveCount(0);
+    await expect(page.getByTestId('cc-row-price')).toHaveCount(2);
+    await page.getByRole('button', { name: `移除${potato.name}` }).click();
+    await expect(page.getByTestId('cc-generate')).toContainText('保存快捷成本卡');
+    await page.getByTestId('cc-generate').click();
+    await expect(page.getByTestId('cc-editing-quick')).toHaveCount(0);
+    await page.getByTestId('cc-quick-open').click();
+    await search.fill(name);
+    await expect(rowOf()).toContainText('1 样原料');
+    await panel.getByRole('button', { name: '关闭' }).click();
+    await page.getByTestId('cc-tab-history').click();
+    await expect(page.getByTestId('cc-hist-card')).toHaveCount(cardsBefore);
+
+    // 当日汇总的卡片：搜得到，看明细，带到原料货架
+    await page.getByTestId('cc-tab-today').click();
+    const wall = page.getByTestId('cc-quick-wall');
+    await wall.getByTestId('cc-wall-search').fill(name);
+    const tile = wall.getByTestId('cc-quick-tile');
+    await expect(tile).toHaveCount(1);
+    await tile.getByTestId('cc-quick-tile-info').click();
+    await expect(page.getByTestId('cc-quick-detail')).toContainText(beef.name);
+    await page.getByTestId('cc-quick-detail-use').click();
+    await expect(page.getByTestId('cc-view-calc')).toBeVisible();
+    await expect(page.getByTestId('cc-shelf-from')).toContainText(name);
+    await expect(page.getByTestId('cc-row')).toHaveCount(1);
+
+    // 删除：确认以后回到面板，这张不再列出
+    await page.getByTestId('cc-quick-open').click();
+    await search.fill(name);
+    await rowOf().getByTestId('cc-quick-del').click();
     await page.getByTestId('cc-confirm-ok').click();
-    await expect(chip).toHaveCount(0);
+    await expect(panel).toBeVisible();
+    await expect(rowOf()).toHaveCount(0);
   });
 
-  test('导入成本卡表：预览 → 确认导入 → 快捷成本卡里搜得到；再导一次全是没变跳过；老版 .xls 提示另存', async ({ page }) => {
+  test('导入成本卡表：下载模板；预览 → 确认导入 → 快捷成本卡里搜得到；再导一次全是没变跳过；老版 .xls 提示另存', async ({ page }) => {
     await login(page);
     await page.goto('/erp/cost-cards');
     const file = { name: `成本卡${stamp}.xlsx`, mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: costBook() };
 
     await page.getByTestId('cc-import-open').click();
     const dialog = page.getByTestId('cc-import');
+    await expect(dialog.getByTestId('cc-import-board')).toHaveValue('dining');
     await expect(dialog.getByTestId('cc-import-dept')).toHaveValue('kitchen');
     await expect(dialog.getByTestId('cc-import-apply')).toBeDisabled();
+    // 下载模板（店主 2026-12-14）
+    const [download] = await Promise.all([page.waitForEvent('download'), dialog.getByTestId('cc-import-template').click()]);
+    expect((await readFile((await download.path())!)).subarray(0, 2).toString('latin1')).toBe('PK'); // .xlsx 是 zip
+    // 文件名在响应头里，链接上也写明（无头浏览器的 suggestedFilename 不一定认 filename*）
+    await expect(dialog.getByTestId('cc-import-template')).toHaveAttribute('download', '成本卡导入模板.xlsx');
+    const head = await page.request.get('/api/erp/cost-cards/import/template');
+    expect(decodeURIComponent(head.headers()['content-disposition'] ?? '')).toContain('成本卡导入模板.xlsx');
+    // 换板块，部门跟着换；换回来
+    await dialog.getByTestId('cc-import-board').selectOption('ent');
+    await expect(dialog.getByTestId('cc-import-dept')).toHaveValue('ent');
+    await dialog.getByTestId('cc-import-board').selectOption('dining');
+    await expect(dialog.getByTestId('cc-import-dept')).toHaveValue('kitchen');
     // 老版 .xls：不上传，直接说怎么办
     await dialog
       .getByTestId('cc-import-file')
@@ -271,12 +330,13 @@ test.describe('成本卡', () => {
     await expect(dialog.getByTestId('cc-import-done')).toContainText('2 张');
     await dialog.getByTestId('cc-import-go').click();
 
-    // 我要建单：快捷成本卡里搜得到，点了带出原料
-    const search = page.getByTestId('cc-quick-search');
-    await search.fill(`导入炒蛋${stamp}`);
-    await expect(page.getByTestId('cc-quick-chip')).toHaveCount(1);
-    await expect(page.getByTestId('cc-quick-chip')).toContainText('2 样');
-    await search.fill('');
+    // 我要建单：原料货架旁的快捷成本卡里搜得到
+    await page.getByTestId('cc-quick-open').click();
+    const panel = page.getByTestId('cc-quick-panel');
+    await panel.getByTestId('cc-quick-search').fill(`导入炒蛋${stamp}`);
+    await expect(panel.getByTestId('cc-quick-row')).toHaveCount(1);
+    await expect(panel.getByTestId('cc-quick-row')).toContainText('2 样原料');
+    await panel.getByRole('button', { name: '关闭' }).click();
 
     // 同一份再导一次：全是没变跳过，什么都不多建
     await page.getByTestId('cc-import-open').click();

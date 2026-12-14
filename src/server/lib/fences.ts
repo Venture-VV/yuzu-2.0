@@ -131,7 +131,8 @@ export const FENCED_OPS = [
   'cost_item_price',
   'cost_item_delete',
   'cost_card_send',
-  // 成本卡第三次开发（迁移 886）：修改卡、移除快捷成本卡；编号记在接替的新卡、快捷成本卡上（cost_cards.client_key、cost_card_quicks.remove_key）
+  // 成本卡第三次开发（迁移 886）：修改卡、移除快捷成本卡；编号记在接替的新卡、快捷成本卡上（cost_cards.client_key、cost_card_quicks.remove_key）；
+  // 第四次优化（2026-12-14）的修改快捷成本卡也用 cost_card_quick，编号记在随即作废的那张新卡上（cost_cards.client_key）
   'cost_card_revise',
   'cost_card_quick',
   // 成本卡导入的后台页面入口（迁移 888）：编号记在导入记录上（cost_card_imports.client_key）
@@ -572,7 +573,11 @@ export async function erpP2OpRef(db: Db, key: string, op: ErpP2Op): Promise<numb
                                   : op === 'cost_card_revise'
                                     ? await db<{ id: number }[]>`SELECT id FROM cost_cards WHERE client_key = ${key} AND revises_id IS NOT NULL`
                                     : op === 'cost_card_quick'
-                                      ? await db<{ id: number }[]>`SELECT id FROM cost_card_quicks WHERE remove_key = ${key}`
+                                      ? // 移除记在快捷成本卡上；修改（第四次优化）记在那张随即作废的新卡上（client_key，作废原因「修改快捷成本卡」）
+                                        await db<{ id: number }[]>`
+                                          SELECT id FROM cost_card_quicks WHERE remove_key = ${key}
+                                          UNION ALL SELECT id FROM cost_cards WHERE client_key = ${key} AND void_reason = '修改快捷成本卡'
+                                          LIMIT 1`
                                       : op === 'cost_card_import'
                                         ? await db<{ id: number }[]>`SELECT id FROM cost_card_imports WHERE client_key = ${key}`
                                         : await db<{ id: number }[]>`SELECT id FROM asset_cards WHERE client_key = ${key} ORDER BY id LIMIT 1`;

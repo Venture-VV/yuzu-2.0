@@ -7,11 +7,13 @@
 // 第三次开发（店主 2026-12-10，docs/COST_CARDS.md 第 11 节）：去掉右上角的账号按钮与几行重复的说明；只管板块的人只看本部门的卡（顶栏写部门）；
 // 建单时可以设快捷成本卡；历史记录里能修改卡；「转交成本卡」去掉了（出单表发给财务照旧）。
 // 2026-12-12：管理者（「成本卡：全部」）顶栏多一个「导入成本卡表」（ImportModal.tsx，docs/COST_CARDS.md 第 12.2 节）。
+// 第四次优化（店主 2026-12-14，第 13 节）：快捷成本卡改成原料货架旁的按钮与面板、「当日汇总」里排成卡片（QuickCards.tsx）；
+// 选用一张 → 跳到「我要建单」、货架只列这张卡的原料；面板里能修改、删除；导入加「下载模板」。
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Navigate, useNavigate } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { COST_BOARD_LABELS, costBoardsOf, type CostBoard, type CostCard, type CostCardDay, type CostCardOptions, type CostPriceChange } from '@shared/cost-cards';
+import { COST_BOARD_LABELS, costBoardsOf, type CostBoard, type CostCard, type CostCardDay, type CostCardOptions, type CostPriceChange, type CostQuick } from '@shared/cost-cards';
 import { ERP_MODULES, type ErpOpType } from '@shared/erp';
 import { versionText } from '@shared/instance';
 import { positionOf } from '@shared/positions';
@@ -85,6 +87,9 @@ function CostCardsApp({ boards, all, canPrice }: { boards: CostBoard[]; all: boo
   const [view, setView] = useState<CcView>(views[0]!);
   const [draft, setDraft] = useState<Draft>(() => emptyDraft(boards[0] ?? 'dining'));
   const [shelfQuery, setShelfQuery] = useState('');
+  /** 原料货架只列单子里的原料（选用快捷成本卡以后，「显示全部原料」关掉） */
+  const [shelfOnly, setShelfOnly] = useState(false);
+  /** 「当日汇总」里快捷成本卡的搜索（放在页面上，切页签回来还在） */
   const [quickQuery, setQuickQuery] = useState('');
   const [focusDone, setFocusDone] = useState(false);
   const [todayOwner, setTodayOwner] = useState<Owner>(all ? 'all' : 'mine');
@@ -146,6 +151,12 @@ function CostCardsApp({ boards, all, canPrice }: { boards: CostBoard[]; all: boo
   };
   const refresh = () => qc.invalidateQueries({ queryKey: ccKey });
   const items = options.data?.items ?? [];
+  /** 快捷成本卡的原料里还在货架上的（删掉了的带不进来） */
+  const liveLines = (qk: CostQuick) => {
+    const live = new Set(items.filter((i) => i.board === qk.board).map((i) => i.id));
+    const lines = qk.lines.filter((l) => live.has(l.itemId));
+    return { lines, dropped: qk.lines.length - lines.length };
+  };
   const ctx: CcCtx = {
     me,
     all,
@@ -159,23 +170,40 @@ function CostCardsApp({ boards, all, canPrice }: { boards: CostBoard[]; all: boo
     fmt,
     go,
     refresh,
-    drafting: draft.editing ? draft.editing.id : draft.lines.length || draft.name.trim() ? 0 : null,
+    drafting: draft.editing ? draft.editing.id : draft.editingQuick || draft.lines.length || draft.name.trim() ? 0 : null,
     edit: (card) => {
       // 删掉了的原料带不进来（货架上没有了）；用量照原卡
       const live = new Set(items.filter((i) => i.board === card.board).map((i) => i.id));
       const lines = card.lines.flatMap((l) => (l.itemId !== null && live.has(l.itemId) ? [{ itemId: l.itemId, qtyMilli: l.qtyMilli }] : []));
       setDraft({
-        board: card.board,
+        ...emptyDraft(card.board),
         name: card.name,
         lines,
-        quick: false,
         editing: { id: card.id, name: card.name, cardNo: card.cardNo, businessDate: card.businessDate, createdBy: card.createdBy, dept: card.dept },
       });
       setShelfQuery('');
+      setShelfOnly(false);
       go('calc');
       return card.lines.length - lines.length;
     },
     replaced: (oldId, newId) => setSel(({ [oldId]: was, ...rest }) => (was === undefined ? rest : { ...rest, [newId]: was })),
+    draft,
+    pickQuick: (qk) => {
+      const { lines, dropped } = liveLines(qk);
+      setDraft({ ...emptyDraft(qk.board), name: qk.name, lines, from: { quickId: qk.id, name: qk.name } });
+      setShelfQuery('');
+      setShelfOnly(true);
+      go('calc');
+      return { lines: lines.length, dropped };
+    },
+    editQuick: (qk) => {
+      const { lines, dropped } = liveLines(qk);
+      setDraft({ ...emptyDraft(qk.board), name: qk.name, lines, editingQuick: { id: qk.id, cardId: qk.cardId, name: qk.name, board: qk.board, deptName: qk.deptName } });
+      setShelfQuery('');
+      setShelfOnly(false);
+      go('calc');
+      return { lines: lines.length, dropped };
+    },
   };
 
   const body = () => {
@@ -195,9 +223,7 @@ function CostCardsApp({ boards, all, canPrice }: { boards: CostBoard[]; all: boo
       );
     switch (view) {
       case 'calc':
-        return (
-          <CalcView draft={draft} setDraft={setDraft} shelfQuery={shelfQuery} setShelfQuery={setShelfQuery} quickQuery={quickQuery} setQuickQuery={setQuickQuery} focusName={bizMode && !focusDone} />
-        );
+        return <CalcView draft={draft} setDraft={setDraft} shelfQuery={shelfQuery} setShelfQuery={setShelfQuery} shelfOnly={shelfOnly} setShelfOnly={setShelfOnly} focusName={bizMode && !focusDone} />;
       case 'today':
         return (
           <TodayView
@@ -210,6 +236,8 @@ function CostCardsApp({ boards, all, canPrice }: { boards: CostBoard[]; all: boo
             }}
             sel={sel}
             setSel={setSel}
+            quickQuery={quickQuery}
+            setQuickQuery={setQuickQuery}
           />
         );
       case 'history':

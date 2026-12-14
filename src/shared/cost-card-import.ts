@@ -54,6 +54,8 @@ export interface CostImportSummary {
 }
 
 export interface CostCardImportPreview extends CostImportSummary {
+  /** 认出来的是哪种表：标准模板（下载模板下的）还是厨房自己的成本卡表 */
+  format: 'template' | 'kitchen';
   fileName: string;
   fileSha256: string;
   bytes: number;
@@ -77,3 +79,57 @@ export interface CostCardImportResult {
   /** 同一个操作编号原样重提：返回第一次的结果，没有再写 */
   replayed: boolean;
 }
+
+// ───────────────────────── 标准成本卡模板（店主 2026-12-14「成本卡第四次优化」第三条，docs/COST_CARDS.md 第 13 节） ─────────────────────────
+// 「导入成本卡表」里「下载模板」下的那一份：一行一样原料，列固定；各部门按它填好再导入。服务端生成模板与认表用同一份列定义。
+
+/** 模板的文件名 */
+export const COST_TEMPLATE_FILE = '成本卡导入模板.xlsx';
+/** 模板里放成本卡的工作表 */
+export const COST_TEMPLATE_SHEET = '成本卡';
+/** 菜品名称以它开头的行是示例，不导入 */
+export const COST_TEMPLATE_SAMPLE = '示例';
+
+export type CostTemplateKey = 'dish' | 'item' | 'size' | 'unit' | 'price' | 'qty' | 'qtyUnit' | 'note';
+
+/** 模板的列（先后就是表里的先后）：required 是表头标成必填的橙色 */
+export const COST_TEMPLATE_COLUMNS: readonly { key: CostTemplateKey; header: string; required: boolean; width: number; tip: string }[] = [
+  { key: 'dish', header: '菜品名称', required: true, width: 20, tip: '同一道菜的几行写一样的菜品名称；只写第一行、下面几行空着也行（跟着上一行）。最多 30 个字' },
+  { key: 'item', header: '原料名称', required: true, width: 16, tip: '最多 20 个字；名称、规格、单价都一样的算同一样原料' },
+  { key: 'size', header: '规格', required: true, width: 9, tip: '买进来的一份有多少，只填数字，如 500' },
+  { key: 'unit', header: '单位', required: true, width: 9, tip: '规格的单位：克、斤、公斤、毫升、升，或按件的个、只、条、份……按瓶、包买而按毫升、克用的，填瓶、包' },
+  { key: 'price', header: '单价（元）', required: true, width: 11, tip: '这一份规格的价钱，如 500 克 30 元就填 30；不知道的空着，导入后由外联部在「填单换价」补' },
+  { key: 'qty', header: '用量', required: true, width: 9, tip: '做这道菜用多少，只填数字' },
+  { key: 'qtyUnit', header: '用量单位', required: false, width: 10, tip: '空着就跟「单位」一样；克、斤、两、公斤之间，毫升、升之间会自动换算' },
+  { key: 'note', header: '备注', required: false, width: 24, tip: '自己看的说明，不导入' },
+];
+
+/** 单位的下拉（模板里「单位」「用量单位」两列） */
+export const COST_TEMPLATE_UNITS = [
+  '克',
+  '斤',
+  '两',
+  '公斤',
+  '毫升',
+  '升',
+  '个',
+  '只',
+  '条',
+  '片',
+  '块',
+  '根',
+  '颗',
+  '粒',
+  '份',
+  '包',
+  '袋',
+  '瓶',
+  '盒',
+  '罐',
+  '桶',
+  '支',
+  '张',
+  '双',
+  '套',
+  '件',
+] as const;
