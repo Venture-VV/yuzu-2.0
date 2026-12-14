@@ -136,7 +136,7 @@ function ItemTile({ item, selected, tierByGrade, onPick }: { item: ServiceItem; 
       type="button"
       aria-pressed={selected}
       onClick={() => onPick(item, null)}
-      className={cn(frame, 'tap touch-manipulation transition-colors hover:border-pine active:scale-[0.98]')}
+      className={cn(frame, 'tap relative touch-manipulation transition-colors hover:border-pine active:scale-[0.98]')}
       data-testid={`pool-item-${item.id}`}
     >
       {head}
