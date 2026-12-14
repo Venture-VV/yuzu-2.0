@@ -623,8 +623,7 @@ export async function getMyCommission(db: Db, deps: Deps, actor: Actor, tech: Li
              l.item_id, l.name, l.tier, l.quantity, l.amount, l.call_type, l.tech_star AS star,
              i.category, i.duration_minutes AS duration
       FROM bill_lines l
-      JOIN bills bl ON bl.id = l.bill_id
-      JOIN visits v ON v.id = bl.visit_id AND v.status = 'open' AND v.store_id = ${currentStoreId()}
+      JOIN visits v ON v.bill_id = l.bill_id AND v.status = 'open' AND v.store_id = ${currentStoreId()}
       JOIN hand_tags h ON h.id = v.tag_id
       LEFT JOIN service_items i ON i.id = l.item_id
       WHERE l.technician_id = ${tech.id} AND l.status = 'active' AND v.business_date BETWEEN ${from} AND ${to}
@@ -730,7 +729,7 @@ export async function submitDispute(sql: Sql, actor: Actor, raw: unknown, meta: 
     let summary = input.summary;
     if (input.billLineId !== null) {
       const [line] = await tx<{ name: string; amount: number; technicianId: number | null }[]>`
-        SELECT l.name, l.amount, l.technician_id FROM bill_lines l JOIN bills b ON b.id = l.bill_id JOIN visits v ON v.id = b.visit_id
+        SELECT l.name, l.amount, l.technician_id FROM bill_lines l JOIN visits v ON v.bill_id = l.bill_id
         WHERE l.id = ${input.billLineId} AND v.store_id = ${storeId}`;
       if (!line || Number(line.technicianId) !== tech.id) throw notFound('关联的本人提成明细不存在');
       if (!summary) summary = `${line.name} · ¥${(line.amount / 100).toFixed(2)}`;
