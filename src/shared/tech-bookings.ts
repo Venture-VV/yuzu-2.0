@@ -100,6 +100,8 @@ export interface TechBookingRow {
   confirmedAt: string | null;
   arrivedAt: string | null;
   cancelReason: string | null;
+  /** 已到店、派了钟的：那一钟的单号；还没派的为 null（页面给「去派钟」，店主 2026-12-14 TB5） */
+  sessionNo: string | null;
   version: number;
 }
 

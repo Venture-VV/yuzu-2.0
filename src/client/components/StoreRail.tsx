@@ -194,7 +194,9 @@ export function StoreRail({ footer }: { footer: ReactNode }) {
       <div
         ref={pill.ref}
         data-testid="nav-list"
-        className={cn('scroll-thin relative flex min-h-0 w-full flex-1 flex-col overflow-y-auto', expanded ? 'gap-0.5 px-2' : 'items-center gap-1 short:gap-0.5')}
+        // 780 高以下收起、带名字的一列（1280 × 720、平板横屏）：组与组、组里的入口之间不再留 2px 空隙（每一项的大小与上下 3px 内边距不变）。
+        // 店主 2026-12-14 技师组多了「技师预约」（TB1、TB4），九组加当前组的六个入口要放得下（e2e/viewports.spec.ts 钟房那一条）；只有图标的台面不动
+        className={cn('scroll-thin relative flex min-h-0 w-full flex-1 flex-col overflow-y-auto', expanded ? 'gap-0.5 px-2' : cn('items-center gap-1 short:gap-0.5', !iconOnly && 'tiny:gap-0'))}
       >
         {pill.style && (
           <span
@@ -286,7 +288,7 @@ function Domain({ domain, ctx }: { domain: StoreNavDomain; ctx: DomainCtx }) {
       data-nav-domain={domain.key}
       data-testid={`nav-domain-${domain.key}`}
       // 收起时当前所在的组：组名和下面的入口放在一块浅底上，一眼看得出是一组
-      className={cn(ctx.expanded ? 'flex flex-col' : 'flex flex-col items-center gap-0.5', !ctx.expanded && here && open && 'rounded-[16px] bg-white/6 pb-0.5')}
+      className={cn(ctx.expanded ? 'flex flex-col' : cn('flex flex-col items-center gap-0.5', !ctx.iconOnly && 'tiny:gap-0'), !ctx.expanded && here && open && 'rounded-[16px] bg-white/6 pb-0.5')}
       onMouseLeave={ctx.onHover && !inline ? () => ctx.onHover!(domain, null) : undefined}
       onMouseEnter={ctx.onKeep && !inline ? ctx.onKeep : undefined}
     >
@@ -321,7 +323,13 @@ function Domain({ domain, ctx }: { domain: StoreNavDomain; ctx: DomainCtx }) {
         </button>
       </MaybeTip>
       {inline ? (
-        <div id={groupId} role="group" aria-label={domain.label} hidden={!open} className={cn(ctx.expanded ? 'flex flex-col gap-0.5 pb-1.5' : 'flex flex-col items-center gap-0.5 pb-1')}>
+        <div
+          id={groupId}
+          role="group"
+          aria-label={domain.label}
+          hidden={!open}
+          className={cn(ctx.expanded ? 'flex flex-col gap-0.5 pb-1.5' : cn('flex flex-col items-center gap-0.5 pb-1', !ctx.iconOnly && 'tiny:gap-0'))}
+        >
           {domain.items.map((item) => (
             <ItemLink key={item.to} item={item} ctx={ctx} level="sub" />
           ))}

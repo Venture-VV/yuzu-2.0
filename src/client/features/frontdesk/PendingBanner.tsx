@@ -9,6 +9,7 @@ import {
   CASHIER_OPS,
   FRONTDESK_OP_LABELS,
   isBookingOp,
+  isTechBookingOp,
   isCashierApproval,
   isRoomOp,
   isSpaceOp,
@@ -123,10 +124,11 @@ export function FrontdeskPendingBanner() {
       navigate(`${MERGE_PAGES.rooms.orig}?${params}`);
       return;
     }
-    // 预约（v0.7.28）到「预约」页处理：改动回到那张预约单
+    // 预约（v0.7.28）到「预约」页处理：改动回到那张预约单。
+    // 技师预约 12.14 起只在技师预约页（店主 TB5）：记了 bookingPage 的回那里；以前没记这一项的旧记录按地址、按新建的种类认
     if (isBookingOp(op.type)) {
       if (op.bookingIds?.[0]) params.set('b', String(op.bookingIds[0]));
-      navigate(`/crm/bookings?${params}`);
+      navigate(`${isTechBookingOp(op) ? '/crm/tech-bookings' : '/crm/bookings'}?${params}`);
       return;
     }
     // 技师停牌、复牌、休假（8.0.8）到钟房处理：打开那位技师的对话框
