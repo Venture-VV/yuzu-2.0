@@ -55,9 +55,12 @@ describe('岗位职权数据（P04）', () => {
     const groupManage = rows.filter((r) => r.permission === 'group.manage').map((r) => r.positionKey);
     expect([...groupManage].sort()).toEqual(['front.lead', 'gmo']);
     // 560（8.2.4 餐饮）：包房返台、公司承担授权，给餐饮部负责人、前厅负责人与总经办各记一条
-    // 550（8.2.3 前台）：技师预约单独一项（前厅部员工没有）、补单、客诉台账，给总经办与前厅负责人各记一条
-    const v8223 = rows.filter((r) => r.permission === 'booking.technician').map((r) => r.positionKey);
-    expect([...v8223].sort()).toEqual(['front.lead', 'gmo']);
+    // 550（8.2.3 前台）：技师预约单独一项（前厅部员工没有）、补单、客诉台账，给总经办与前厅负责人各记一条；
+    // 976（店主 2026-12-14 技师预约挪到钟房，TB2）：「技师预约」再给保健部负责人，保健部员工没有
+    const v8223 = ['front.lead', 'gmo'];
+    const techBooking = rows.filter((r) => r.permission === 'booking.technician').map((r) => r.positionKey);
+    expect([...techBooking].sort()).toEqual(['front.lead', 'gmo', 'wellness.lead']);
+    expect(rows.some((r) => r.positionKey === 'wellness.staff' && r.permission === 'booking.technician')).toBe(false);
     expect(rows.some((r) => r.positionKey === 'front.staff' && r.permission === 'booking.technician')).toBe(false);
     // 883（成本卡按店主样稿重做）：「成本卡：全部」只留总经办
     const costAll = rows.filter((r) => r.permission === 'costcard.all').map((r) => r.positionKey);
@@ -125,6 +128,8 @@ describe('岗位职权数据（P04）', () => {
         'kitchen.lead',
         // 974（12.13 技师需求第 3 条）：「技师提成绩效」给总经办与保健部负责人（高级管理员）
         'gmo',
+        'wellness.lead',
+        // 976（12.14 技师预约挪到钟房，TB2）：「技师预约」给保健部负责人
         'wellness.lead',
       ].map((k) => ['suggestions', k]),
     );

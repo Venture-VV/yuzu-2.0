@@ -536,6 +536,8 @@ const BASE_DEFAULTS: Record<Exclude<BuiltinPositionKey, 'president'>, readonly P
     'technician.phone',
     'coupon.issue',
     'technician.performance',
+    // 技师预约（店主 2026-12-14《技师预约功能需求》TB2）：入口挪到技师组，由保健部钟房录入；店主定只给负责人，员工要用在后台「岗位权限」里加
+    'booking.technician',
   ],
   'wellness.staff': [...BASE_OWN, 'member.read', 'frontdesk.read', 'frontdesk.operate', 'technician.dispatch', 'technician.announce', 'technician.board', 'benefit.use'],
   'eng.lead': [...BASE_OWN, ...LEAD_COMMON, ...DEPT_STOCK, 'room.housekeep', 'device.test', 'asset.read', 'asset.manage', 'linen.read', 'location.view', 'inventory.read'],

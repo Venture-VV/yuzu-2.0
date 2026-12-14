@@ -1,8 +1,10 @@
-// 预约技师（店主 2026-12-13 第一份技师需求第 5 条，docs/TECH_1213.md 第 6 节）：/crm/bookings/technicians，两个页签——
+// 预约技师（店主 2026-12-13 第一份技师需求第 5 条，docs/TECH_1213.md 第 6 节）：/crm/tech-bookings，两个页签——
 //   · 预约技师：一天的技师预约（默认今天）；
 //   · 技师预约查询：一段日期（最多 92 天，往前往后都行），看历史和以后的单。
 // 两个页签同样的筛选：搜技师（工号、名字、花名、拼音首字母）、组别、订单状态（待支付、待接单、待确认、待使用、已完成、已超时，旁边写条数）。
 // 每张单能做下一步（登记已付款、技师接单、钟房确认）、到店、取消；新建在右上角。权限「技师预约」。
+// 店主 2026-12-14（《技师预约功能需求》，TB1）：入口挪到主导航「技师」组（上钟轮播与技师管理之间），地址从「预约」下面的
+// /crm/bookings/technicians 换成 /crm/tech-bookings（旧地址跳过来），打开时侧栏停在技师组、不再落到前台；页面本身不改。
 
 import { useMemo, useState } from 'react';
 import { Link, Navigate } from 'react-router';
@@ -34,7 +36,7 @@ import { SubPane, SubTabPage, type SubTab } from '../../components/SubNav';
 import { Badge, Button, Card, Input, Select, Skeleton } from '../../components/ui';
 import { TechBookingActionDialog, TechBookingCreateDialog, type TechBookingAction } from './TechBookingDialogs';
 
-const BASE = '/crm/bookings/technicians';
+const BASE = '/crm/tech-bookings';
 const TABS: SubTab[] = [
   { key: 'list', label: '预约技师', testId: 'tb-tab-list' },
   { key: 'query', label: '技师预约查询', testId: 'tb-tab-query' },

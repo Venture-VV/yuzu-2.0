@@ -169,6 +169,10 @@ const STORE_NAV: StoreNavDomain[] = [
       { to: '/crm/pool', label: '泡池', icon: Bath, perm: 'technician.dispatch', when: (s) => s.technicians },
       // 回测整改 P09（回测 4-2）：技师上钟轮播，只读大屏；可单独授给值班经理、排位员
       { to: '/crm/tech-board', label: '上钟轮播', icon: MonitorPlay, perm: ['technician.board', 'technician.dispatch', 'technician.announce'], when: (s) => s.technicians },
+      // 技师预约（店主 2026-12-14《技师预约功能需求》，TB1–TB2）：原来在前台「预约」下面（/crm/bookings/technicians），挪到技师组、
+      // 由保健部钟房录入；店主指定放在上钟轮播与技师管理之间（不照「新页面加在组末尾」）。页面照旧（12.13 第 5 条，docs/TECH_1213.md 第 6 节），
+      // 地址换成 /crm/tech-bookings：打开时侧栏停在技师组，不再落到前台组、不收成前台的一列图标
+      { to: '/crm/tech-bookings', label: '技师预约', icon: CalendarClock, perm: 'booking.technician', when: (s) => s.technicians },
       // 技师管理（8.1.16 块 E，docs/TECHNICIANS_V8115.md）：技师名册、组别、班次与排班、休假；钟房的岗位能看、能替技师申请休假
       { to: '/crm/technicians', label: '技师管理', icon: IdCard, perm: ['technician.manage', 'technician.dispatch', 'technician.board'], when: (s) => s.technicians },
       // 包房终端（店主 2026-12-09，docs/ROOM_TERMINAL.md 第 6 节）：技师房平板的后台——在线、申请、呼叫、暂停、绑定。
@@ -295,6 +299,7 @@ const LEGACY_ORDER = [
   '/crm/pool',
   '/crm/announcer',
   '/crm/tech-board',
+  '/crm/tech-bookings',
   '/crm/dining',
   '/crm/room-center',
   '/crm/room-arrange',

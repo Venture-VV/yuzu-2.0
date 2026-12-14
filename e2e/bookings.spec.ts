@@ -3,7 +3,7 @@
 // 依赖四套演示数据（仅独立演示库）；账号：店主 linlan、前台 xiaozhou，密码 yuzu2026。
 // 与 requests-1114.spec 共用「E2E 技师足疗」项目与 E8 号技师（没有就建，做法与它一样），可重复执行。
 import { expect, test, type Page } from '@playwright/test';
-import { clickNav } from './nav';
+import { clickNav, navItem } from './nav';
 import { passPortal } from './portal';
 
 const PASSWORD = 'yuzu2026';
@@ -111,5 +111,37 @@ test.describe('v0.7.28 预约', () => {
     await expect(moved).toContainText('已取消', { timeout: 15_000 });
     await expect(moved).toContainText('E2E 客人改天');
     await expect(page.getByTestId(`booking-reschedule-${bookingNo}`)).toHaveCount(0);
+  });
+
+  // 店主 2026-12-14《技师预约功能需求》（docs/TECH_1213.md 第 10 节，TB1）：技师预约从前台「预约」下面挪到技师组（上钟轮播与技师管理之间），
+  // 点进去侧栏停在技师组、不落到前台；原来的地址跳到新地址。只看页面，不建预约
+  test('技师预约在技师组：上钟轮播与技师管理之间，点进去侧栏停在技师组；旧地址跳过来', async ({ page }) => {
+    await login(page, 'linlan');
+    const before = await getJson<{ rules: { enabled: boolean } }>(page, '/api/admin/technicians');
+    if (!before.rules.enabled) await send(page, 'put', '/api/admin/technicians/rules', { enabled: true });
+    try {
+      await page.goto('/crm/clockroom');
+      const group = page.getByTestId('nav-domain-technicians');
+      const labels = await group.locator('[data-nav-item]').evaluateAll((els) => els.map((e) => e.getAttribute('data-nav-item')));
+      expect(labels.indexOf('技师预约'), labels.join('、')).toBe(labels.indexOf('上钟轮播') + 1);
+      expect(labels.indexOf('技师管理'), labels.join('、')).toBe(labels.indexOf('技师预约') + 1);
+      await clickNav(page, '技师预约');
+      await expect(page).toHaveURL(/\/crm\/tech-bookings$/);
+      await expect(page.getByTestId('tb-new')).toBeVisible();
+      await expect(navItem(page, '技师预约')).toHaveAttribute('aria-current', 'page');
+      await expect(navItem(page, '预约')).not.toHaveAttribute('aria-current', 'page');
+      // 不再落到前台：侧栏不收成前台台面的一列图标
+      await expect(page.getByTestId('store-rail')).not.toHaveAttribute('data-icon-only', 'true');
+      // 旧地址（书签、浏览器历史）带着页签跳到新地址
+      await page.goto('/crm/bookings/technicians/query');
+      await expect(page).toHaveURL(/\/crm\/tech-bookings\/query$/);
+      await expect(page.getByTestId('tb-from')).toBeVisible();
+      // 前台「预约」页头的「预约技师」也到新地址
+      await page.goto('/crm/bookings');
+      await page.getByTestId('booking-tech-link').click();
+      await expect(page).toHaveURL(/\/crm\/tech-bookings$/);
+    } finally {
+      if (!before.rules.enabled) await send(page, 'put', '/api/admin/technicians/rules', { enabled: false });
+    }
   });
 });

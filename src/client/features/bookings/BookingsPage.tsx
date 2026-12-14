@@ -123,7 +123,7 @@ export function BookingsPage() {
             {/* 12.13 第 5 条：技师预约的下单、接单、确认与查询（docs/TECH_1213.md 第 6 节） */}
             {can('booking.technician') && (
               <Link
-                to="/crm/bookings/technicians"
+                to="/crm/tech-bookings"
                 className="flex h-11 items-center gap-1.5 rounded-md border border-line-strong bg-card px-3.5 text-[13.5px] font-bold text-ink-2 hover:border-ink-3"
                 data-testid="booking-tech-link"
               >
