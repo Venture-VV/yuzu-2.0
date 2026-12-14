@@ -1,6 +1,7 @@
 // CRM「客服」板块 · 差评评查（店主 2026-12-09，docs/CS_REVIEWS.md）：店主（带「差评评查 · 管理」）登记一条差评 →
 // 公示栏里有、负责人抄送一列有值 → 实时评查里按顺序改成「已核实」（待评查不能直接选已闭环）→ 差评公示（全店可看）里看得到。
-// 2026-12-14（第 8 节）：选部门以后写明抄送汤崎 WCP 里的哪位负责人（KF19）、实时评查下面的实时动态、公示栏的领奖台与日期快捷。
+// 2026-12-14（第 8 节）：选部门以后写明抄送汤崎 WCP 里的哪位负责人（KF19）、实时评查下面的实时动态、公示栏的领奖台与日期快捷；
+// 差评公示里的改进关注榜（可切近 7 天）与实时动态（KF13、KF16）。
 // 每次用新的内容，不依赖 seed-cs-reviews-demo。集成：tests/cs-reviews。
 
 import { expect, test, type Page } from '@playwright/test';
@@ -58,8 +59,14 @@ test.describe('客服：差评评查', () => {
     await expect(row).toBeVisible();
     await expect(row).toContainText('已核实');
 
-    // 差评公示：全店可看
+    // 差评公示：全店可看；改进关注榜与实时动态也在这里（KF13、KF16，店主 2026-12-14）
     await page.goto('/crm/cs-board');
+    const podium = page.getByTestId('cs-podium');
+    await expect(podium.getByTestId('cs-podium-1')).toBeVisible();
+    await podium.getByRole('radiogroup', { name: '关注榜的时间范围' }).getByRole('radio', { name: '近 7 天' }).click();
+    await expect(podium.getByRole('heading', { name: '近 7 天差评量 TOP 3' })).toBeVisible();
+    await expect(page.getByTestId('cs-podium-updated')).toContainText('每分钟自动更新');
+    await expect(page.getByTestId('cs-activity')).toContainText(content.slice(0, 12));
     const all = page.getByRole('radio', { name: '全店' });
     if (await all.isVisible()) await all.click();
     await page.locator('#cs-q').fill(content.slice(0, 12));

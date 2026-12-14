@@ -5,7 +5,19 @@
 //   · 只有部门负责人能回复整改，回复回到客服部；负责人打开这条差评算看过；转发时限过了没回复标红。
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { CsActivity, CsBatchResult, CsDepartment, CsMe, CsReviewDetail, CsReviewPage, CsSendPage, CsStats } from '../src/shared/cs-reviews';
+import {
+  CS_ALL_FROM,
+  type CsActivity,
+  type CsBatchResult,
+  type CsDepartment,
+  type CsMe,
+  type CsRanking,
+  type CsReviewDetail,
+  type CsReviewPage,
+  type CsSendPage,
+  type CsStats,
+} from '../src/shared/cs-reviews';
+import { shiftDate } from '../src/shared/labels';
 import type { Directory } from '../src/shared/oa-directory';
 import { createStaff } from '../src/server/modules/staff';
 import { api, login, PASSWORD, setup, type TestContext } from './helpers';
@@ -281,7 +293,7 @@ describe('公示栏、统计与抄送记录', () => {
     expect((await api(ctx.app, cs, 'GET', `/api/cs-reviews?ids=${many}`)).status).toBe(400);
   });
 
-  it('实时动态：新的在前，一次转发几条并成一条，带抄送；只有客服部能看', async () => {
+  it('实时动态：新的在前，一次转发几条并成一条，带抄送；全店都能看（KF16），平板看不到', async () => {
     const a = await submit(cs, 'kitchen', '动态 A：汤太咸');
     const b = await submit(cs, 'front', '动态 B：拖鞋太小');
     const fw = await api<{ sendId: number }>(ctx.app, cs, 'POST', '/api/cs-reviews/forward', { clientKey: randomUUID(), ids: [a.id, b.id], to: [], note: '一起看看', dueHours: null });
@@ -302,7 +314,46 @@ describe('公示栏、统计与抄送记录', () => {
     const times = r.body.map((x) => Date.parse(x.createdAt));
     expect([...times].sort((x, y) => y - x)).toEqual(times);
     expect((await api<CsActivity[]>(ctx.app, cs, 'GET', '/api/cs-reviews/activity?limit=3')).body).toHaveLength(3);
-    expect((await api(ctx.app, kitchenStaff, 'GET', '/api/cs-reviews/activity')).status).toBe(403);
+    // 店主 2026-12-14（KF16）：全店都可以看；平板这种专用账号照旧看不到
+    const staffView = await api<CsActivity[]>(ctx.app, kitchenStaff, 'GET', '/api/cs-reviews/activity');
+    expect(staffView.status).toBe(200);
+    expect(staffView.body[0]).toMatchObject({ kind: 'forward', note: '一起看看' });
+    await createStaff(ctx.sql, { username: 'pad2', displayName: '平板二', role: 'tablet', password: PASSWORD, mustChangePassword: false });
+    const pad = await login(ctx.app, 'pad2');
+    expect((await api(ctx.app, pad, 'GET', '/api/cs-reviews/activity')).status).toBe(403);
+    expect((await api(ctx.app, pad, 'GET', '/api/cs-reviews/ranking')).status).toBe(403);
+  });
+
+  it('改进关注榜：全店都能看，按近 7 天 / 近一个月 / 全部排（KF13）', async () => {
+    const get = async (range: string) => {
+      const r = await api<CsRanking>(ctx.app, kitchenStaff, 'GET', `/api/cs-reviews/ranking?range=${range}`);
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      return r.body;
+    };
+    const front = (r: CsRanking) => r.byDept.find((d) => d.deptKey === 'front')?.n ?? 0;
+    const before = { week: await get('week'), month: await get('month'), all: await get('all') };
+    await submit(cs, 'front', '关注榜：今天的');
+    await submit(cs, 'front', '关注榜：十天前的', { occurredOn: shiftDate(today(), -10) });
+    await submit(cs, 'front', '关注榜：四十天前的', { occurredOn: shiftDate(today(), -40) });
+    const after = { week: await get('week'), month: await get('month'), all: await get('all') };
+    // 今天的三个范围都算；十天前的不进近 7 天；四十天前的只进全部
+    expect(front(after.week) - front(before.week)).toBe(1);
+    expect(front(after.month) - front(before.month)).toBe(2);
+    expect(front(after.all) - front(before.all)).toBe(3);
+    expect(after.week).toMatchObject({ range: 'week', from: shiftDate(today(), -7), to: today() });
+    expect(after.month).toMatchObject({ range: 'month', from: shiftDate(today(), -30), to: today() });
+    expect(after.all).toMatchObject({ range: 'all', from: CS_ALL_FROM, to: today() });
+    for (const r of [after.week, after.month, after.all]) {
+      expect(r.total).toBe(r.byDept.reduce((a, d) => a + d.n, 0));
+      expect(r.depts).toBe(r.byDept.length);
+      expect(r.byDept.map((d) => d.n)).toEqual(r.byDept.map((d) => d.n).sort((a, b) => b - a));
+    }
+    // 不写范围按近一个月；和统计条的近一个月同一个口径
+    const plain = (await api<CsRanking>(ctx.app, kitchenStaff, 'GET', '/api/cs-reviews/ranking')).body;
+    expect(plain.range).toBe('month');
+    const stats = (await api<CsStats>(ctx.app, kitchenStaff, 'GET', '/api/cs-reviews/stats')).body;
+    expect(plain.byDept).toEqual(stats.byDept);
+    expect((await api(ctx.app, kitchenStaff, 'GET', '/api/cs-reviews/ranking?range=year')).status).toBe(400);
   });
 });
 

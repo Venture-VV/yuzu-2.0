@@ -36,6 +36,25 @@ export function csRangeDates(today: string, range: CsRange): { from: string; to:
   return null;
 }
 
+/**
+ * 改进关注榜（KF13，店主 2026-12-14「全店都能看，按时间实时更新」）：差评公示与差评评查都摆；
+ * 按「近 7 天 / 近一个月 / 全部」排，页面每分钟重取一次、写完马上重取。
+ */
+export type CsRankRange = Exclude<CsRange, 'custom'>;
+export const CS_RANK_RANGES: readonly CsRankRange[] = ['week', 'month', 'all'];
+
+export interface CsRanking {
+  range: CsRankRange;
+  /** 起止日期（服务端的今天往前数；「全部」从 CS_ALL_FROM 起） */
+  from: string;
+  to: string;
+  /** 这段时间的差评条数、涉及几个部门 */
+  total: number;
+  depts: number;
+  /** 按部门的条数（多的在前，同数按部门名） */
+  byDept: { deptKey: string; deptName: string; n: number }[];
+}
+
 /** 这段起止日期是哪个快捷范围；都不是算自定义 */
 export function csRangeOf(today: string, from: string, to: string): CsRange {
   for (const r of ['week', 'month', 'all'] as const) {

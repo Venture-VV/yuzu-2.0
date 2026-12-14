@@ -36,8 +36,10 @@ import {
   CS_MAX_SUMMARY,
   CS_MONTH_DAYS,
   CS_OVERDUE_HOURS,
+  CS_RANK_RANGES,
   CS_STATUS_LABELS,
   CS_STATUSES,
+  csRangeDates,
   rankDepts,
   type CsActivity,
   type CsBatchResult,
@@ -45,6 +47,8 @@ import {
   type CsEvent,
   type CsImage,
   type CsMe,
+  type CsRankRange,
+  type CsRanking,
   type CsRecipient,
   type CsReviewDetail,
   type CsReviewPage,
@@ -323,6 +327,24 @@ async function reviewDetail(db: Db, actor: Actor, id: number): Promise<CsReviewD
   };
 }
 
+/** 本店这段日期里按部门的差评条数（多的在前，同数按部门名）；部门名取最近一条记下的 */
+async function deptCounts(db: Db, from: string, to: string): Promise<CsRanking['byDept']> {
+  const rows = await db<{ deptKey: string; deptName: string; n: number }[]>`
+    SELECT r.dept_key, (array_agg(r.dept_name ORDER BY r.id DESC))[1] AS dept_name, count(*)::int AS n
+    FROM cs_reviews r WHERE r.store_id = ${currentStoreId()} AND r.occurred_on BETWEEN ${from} AND ${to}
+    GROUP BY r.dept_key`;
+  return rankDepts(rows.map((d) => ({ deptKey: d.deptKey, deptName: d.deptName, n: d.n })));
+}
+
+const RankingQuery = z.object({ range: z.enum(CS_RANK_RANGES).default('month') });
+
+/** 改进关注榜（KF13）：全店都能看，按近 7 天 / 近一个月 / 全部排 */
+async function ranking(db: Db, timeZone: string, range: CsRankRange): Promise<CsRanking> {
+  const { from, to } = csRangeDates(todayIn(timeZone), range)!;
+  const byDept = await deptCounts(db, from, to);
+  return { range, from, to, total: byDept.reduce((a, d) => a + d.n, 0), depts: byDept.length, byDept };
+}
+
 async function stats(db: Db, timeZone: string): Promise<CsStats> {
   const monthTo = todayIn(timeZone);
   const monthFrom = shiftDate(monthTo, -CS_MONTH_DAYS);
@@ -339,10 +361,7 @@ async function stats(db: Db, timeZone: string): Promise<CsStats> {
     WHERE r.store_id = ${store} AND r.status <> 'closed'
       AND (SELECT max(created_at) FROM cs_review_events e WHERE e.review_id = r.id AND e.kind = 'reply')
         > (SELECT max(created_at) FROM cs_review_events e WHERE e.review_id = r.id AND e.kind IN ('submit', 'review'))`;
-  const byDept = await db<{ deptKey: string; deptName: string; n: number }[]>`
-    SELECT r.dept_key, (array_agg(r.dept_name ORDER BY r.id DESC))[1] AS dept_name, count(*)::int AS n
-    FROM cs_reviews r WHERE r.store_id = ${store} AND r.occurred_on BETWEEN ${monthFrom} AND ${monthTo}
-    GROUP BY r.dept_key`;
+  const ranked = await deptCounts(db, monthFrom, monthTo);
   const [s] = await db<{ sends: number; ccRead: number; ccUnread: number; ccNoHead: number }[]>`
     SELECT (SELECT count(*)::int FROM cs_review_sends WHERE store_id = ${store}) AS sends,
            count(*) FILTER (WHERE rc.staff_id IS NOT NULL AND rc.read_at IS NOT NULL)::int AS cc_read,
@@ -350,7 +369,6 @@ async function stats(db: Db, timeZone: string): Promise<CsStats> {
            count(*) FILTER (WHERE rc.staff_id IS NULL)::int AS cc_no_head
     FROM cs_review_recipients rc JOIN cs_review_sends sd ON sd.id = rc.send_id
     WHERE sd.store_id = ${store} AND rc.role = 'cc'`;
-  const ranked = rankDepts(byDept.map((d) => ({ deptKey: d.deptKey, deptName: d.deptName, n: d.n })));
   return {
     monthFrom,
     monthTo,
@@ -793,6 +811,15 @@ export function registerCsReviewRoutes(app: FastifyInstance, deps: Deps) {
     assertEmployee(req.actor);
     return stats(sql, deps.config.timezone);
   });
+  // 改进关注榜与实时动态：全店都能看（KF13、KF16，店主 2026-12-14）
+  app.get('/api/cs-reviews/ranking', { preHandler: viewer }, async (req): Promise<CsRanking> => {
+    assertEmployee(req.actor);
+    return ranking(sql, deps.config.timezone, parse(RankingQuery, req.query ?? {}).range);
+  });
+  app.get('/api/cs-reviews/activity', { preHandler: viewer }, async (req): Promise<CsActivity[]> => {
+    assertEmployee(req.actor);
+    return activity(sql, parse(ActivityQuery, req.query ?? {}));
+  });
   app.get('/api/cs-reviews/:id', { preHandler: viewer }, async (req): Promise<CsReviewDetail> => {
     assertEmployee(req.actor);
     return reviewDetail(sql, req.actor, parse(idParam, req.params).id);
@@ -808,7 +835,6 @@ export function registerCsReviewRoutes(app: FastifyInstance, deps: Deps) {
   // 管（客服部，KF7）
   app.get('/api/cs-reviews/sends', { preHandler: guard(MANAGE) }, async (req): Promise<CsSendPage> => listSends(sql, parse(SendQuery, req.query ?? {})));
   app.get('/api/cs-reviews/staff', { preHandler: guard(MANAGE) }, async (): Promise<CsStaffOption[]> => staffOptions(sql));
-  app.get('/api/cs-reviews/activity', { preHandler: guard(MANAGE) }, async (req): Promise<CsActivity[]> => activity(sql, parse(ActivityQuery, req.query ?? {})));
   app.get('/api/cs-reviews/export.csv', { preHandler: guard(MANAGE) }, async (req, reply) => {
     const f = parse(ListQuery, req.query ?? {});
     const name = f.ids ? `差评公示-勾选${f.ids.length}条-${todayIn(deps.config.timezone)}` : `差评公示-${f.from ?? '全部'}-${f.to ?? todayIn(deps.config.timezone)}`;

@@ -5,9 +5,9 @@
 // 本机存储谁都能改（同 kitchenOps.tsx）：只认这五种请求的封闭格式；列表与确认里显示的说明按请求内容现写，就是要发出去的那些字。
 
 import { useCallback, useMemo, useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { RotateCw } from 'lucide-react';
-import { CS_STATUS_LABELS, CS_STATUSES, type CsActivity, type CsDepartment, type CsMe, type CsStats, type CsStatus } from '@shared/cs-reviews';
+import { CS_STATUS_LABELS, CS_STATUSES, type CsActivity, type CsDepartment, type CsMe, type CsRankRange, type CsRanking, type CsStats, type CsStatus } from '@shared/cs-reviews';
 import { api, errorMessage, UncertainError } from '../../lib/api';
 import { createLocalOps, type LocalOp } from '../../lib/localOps';
 import { useSession } from '../../lib/session';
@@ -30,7 +30,16 @@ export function useCsStats() {
   return useQuery({ queryKey: [...CS_KEY, 'stats'], queryFn: () => api.get<CsStats>('/api/cs-reviews/stats') });
 }
 
-/** 实时动态（客服部）：登记、评查、转发、部门回复，新的在前 */
+/** 改进关注榜（KF13）：按近 7 天 / 近一个月 / 全部排；换范围时先留着上一次的数，不闪成骨架 */
+export function useCsRanking(range: CsRankRange) {
+  return useQuery({
+    queryKey: [...CS_KEY, 'ranking', range],
+    queryFn: () => api.get<CsRanking>(`/api/cs-reviews/ranking?range=${range}`),
+    placeholderData: keepPreviousData,
+  });
+}
+
+/** 实时动态（全店都能看，KF16）：登记、评查、转发、部门回复，新的在前 */
 export function useCsActivity() {
   return useQuery({ queryKey: [...CS_KEY, 'activity'], queryFn: () => api.get<CsActivity[]>('/api/cs-reviews/activity') });
 }
