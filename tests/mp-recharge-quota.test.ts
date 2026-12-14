@@ -8,6 +8,7 @@ import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { MembershipRules } from '../src/shared/membership';
+import { businessDayStart } from '../src/shared/business-date';
 import { shiftDate } from '../src/shared/labels';
 import { MP_GATEWAY_HEADER, MP_OPENID_HEADER, type MpRechargeOrder } from '../src/shared/mp';
 import { buildMpApp } from '../src/server/modules/mp/app';
@@ -84,11 +85,16 @@ const quotaOf = async (memberId: number) => (await api(ctx.app, ctx.clerk, 'GET'
 const rechargesOf = (memberId: number) =>
   ctx.sql<{ paidAmount: number; channel: string; businessDate: string }[]>`
     SELECT paid_amount, channel, business_date::text AS business_date FROM recharges WHERE member_id = ${memberId} ORDER BY id`;
-/** 门店时间（东八区）某天几点几分 */
-const shopTime = (date: string, hm: string) => new Date(`${date}T${hm}:00+08:00`);
+// 使用测试门店的时区，覆盖配置为其他时区的开发机。
+const shopTime = (date: string, hm: string) => {
+  const hour = businessDayStart(date, ctx.config.timezone, Number(hm.slice(0, 2)));
+  return new Date(hour.getTime() + Number(hm.slice(3)) * 60_000);
+};
 
 describe('线上充值算进当天的充值', () => {
   it('到账通知重复、同时到只算一次；同一天线上两笔、前台一笔加在一起；前台用储值按额度拦；小程序充值不是储值消费', async () => {
+    // 这里验证同一营业日的累计额度。另一个场景明确跨过 06:00。
+    vi.useFakeTimers({ toFake: ['Date'] });
     const a = await bound('演示·额度线上');
     const first = await order(a.openid, yuan(1000));
     const msg = wx.pay(first);
@@ -141,12 +147,14 @@ describe('跨营业日晚到的入账', () => {
     vi.setSystemTime(shopTime(today, '05:50'));
     const late = await order(b.openid, yuan(1000));
     wx.pay(late, shopTime(today, '05:50'));
+    expect(await quotaOf(b.memberId)).toMatchObject({ recharged: yuan(800), remaining: yuan(560) });
+    vi.setSystemTime(shopTime(today, '06:00'));
+    expect(await quotaOf(b.memberId)).toBeNull(); // 新营业日尚无充值入账
     // 6:10 通知才到（微信重发）：门店先去微信查单，查到已付才入账，入账那一刻已经是今天的营业日
     vi.setSystemTime(shopTime(today, '06:10'));
     expect((await notify(wx.pay(late, shopTime(today, '06:10')))).statusCode).toBe(204);
     // 重发的同一条再到：不再入账
     expect((await notify(wx.pay(late, shopTime(today, '06:11')))).statusCode).toBe(204);
-    vi.useRealTimers();
 
     expect((await rechargesOf(b.memberId)).map((r) => [r.paidAmount, r.businessDate])).toEqual([
       [yuan(800), yesterday],

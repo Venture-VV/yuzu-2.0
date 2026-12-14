@@ -207,6 +207,19 @@ describe('打包体积', () => {
     expect(entryScripts(html)).toEqual(['assets/index-c.js']);
   });
 
+  it('首屏总量同时计入直接入口和模块预加载，重复链接只计一次，排除样式表和页面提示', () => {
+    const { initialScripts } = bundle as { initialScripts: (html: string) => string[] };
+    const html = [
+      '<link rel="stylesheet" href="/assets/one.css">',
+      '<link rel="modulepreload" href="/assets/vendor.js">',
+      '<link href="/assets/more.js" crossorigin rel="modulepreload">',
+      '<link rel="modulepreload" href="/assets/vendor.js">',
+      '<link rel="prefetch" href="/assets/other.js">',
+      '<script type="module" src="/assets/entry.js"></script>',
+    ].join('');
+    expect(initialScripts(html).sort()).toEqual(['assets/entry.js', 'assets/more.js', 'assets/vendor.js']);
+  });
+
   it('刚好在上限里通过，超了报出来', () => {
     expect(bundleProblem(900, 900)).toBeNull();
     expect(bundleProblem(901, 900)).toContain('901 KB');

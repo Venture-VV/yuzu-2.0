@@ -79,7 +79,7 @@ describe('只给应用用的环境变量不带进用例（两档共用）', () =
   it('全量与秒级两份配置都在加载时清一遍', () => {
     for (const file of ['vitest.config.ts', 'vitest.unit.config.ts']) {
       const code = readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
-      expect(code, file).toContain("import { clearAppOnlyEnv } from './tests/app-only-env';");
+      expect(code, file).toContain("import { clearAppOnlyEnv } from './tests/app-only-env.ts';");
       expect(code, file).toMatch(/^clearAppOnlyEnv\(\);$/m);
     }
   });

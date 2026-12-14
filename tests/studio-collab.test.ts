@@ -116,11 +116,11 @@ describe('定时发布的撤销与生效时间（PR #116 测试会话在 045560f
   /** 小程序这个界面直接写一版（不影响上面平板菜单的几版）；生效时间是「此刻 + 几秒」，空 = 发布时就生效 */
   async function insertVersion(version: number, inSeconds: number | null) {
     const [me] = await ctx.sql<{ id: number }[]>`SELECT id FROM staff WHERE username = 'sheji1'`;
-    const [row] = await ctx.sql<{ id: number; effectiveAt: string | null }[]>`
+    const [row] = await ctx.sql<{ id: number }[]>`
       INSERT INTO studio_versions (surface, store_id, version, kind, doc, doc_hash, note, screens_changed, client_key, request_hash, published_by, effective_at)
       VALUES ('mp', 1, ${version}, 'publish', ${ctx.sql.json(defaultStudioDoc('mp') as never)}, ${'c'.repeat(64)}, ${`第 ${version} 版`}, '{home}', ${randomUUID()}, 'x', ${me!.id},
               ${inSeconds === null ? null : ctx.sql`clock_timestamp() + make_interval(secs => ${inSeconds})`})
-      RETURNING id, effective_at`;
+      RETURNING id`;
     return row!;
   }
 
@@ -129,20 +129,27 @@ describe('定时发布的撤销与生效时间（PR #116 测试会话在 045560f
     const v2 = await insertVersion(2, 2);
     expect((await studioPublishedRef(ctx.sql, 'mp'))?.version).toBe(1);
     // 另一个连接占着「小程序 + 本店」的版本锁（像另一次发布正在进行）
-    const holder = await ctx.sql.reserve();
-    try {
-      await holder`SELECT pg_advisory_lock(hashtextextended(${'studio_versions:mp:1'}, 0))`;
+    const { pending } = await ctx.sql.begin(async (holder) => {
+      // 断言失败时事务自动回滚，连接回池之前一定放锁。
+      await holder`SELECT pg_advisory_xact_lock(hashtextextended(${'studio_versions:mp:1'}, 0))`;
       const pending = d('POST', '/api/studio/mp/versions/2/cancel', { reason: '排在锁后面' });
-      await waitFor(async () => (await ctx.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND NOT granted`)[0]!.n > 0, '撤销在等版本锁');
-      // 等到数据库的时钟过了生效时间，第 2 版已经是现在用的那一版
-      await waitFor(async () => (await ctx.sql<{ ok: boolean }[]>`SELECT ${v2.effectiveAt}::timestamptz <= clock_timestamp() AS ok`)[0]!.ok, '第 2 版到点');
+      await waitFor(async () => {
+        const [row] = await holder<{ waiting: boolean }[]>`
+          SELECT EXISTS (SELECT 1 FROM pg_locks
+            WHERE locktype = 'advisory' AND NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid))) AS waiting`;
+        return row!.waiting;
+      }, '撤销在等本连接的版本锁');
+      // 时间戳经 JS 往返会丢掉微秒，最多提前 999 微秒放行。直接用库里的原值和走动的时钟比较。
+      await waitFor(async () => {
+        const [row] = await holder<{ live: boolean }[]>`
+          SELECT effective_at <= clock_timestamp() AS live FROM studio_versions WHERE id = ${v2.id}`;
+        return row!.live;
+      }, '第 2 版到点');
       expect((await studioPublishedRef(ctx.sql, 'mp'))?.version).toBe(2);
-      await holder`SELECT pg_advisory_unlock(hashtextextended(${'studio_versions:mp:1'}, 0))`;
-      const res = await pending;
-      expect([res.status, res.body.error?.code]).toEqual([422, 'STUDIO_ALREADY_LIVE']);
-    } finally {
-      holder.release();
-    }
+      return { pending }; // 先提交持锁事务，再等撤销返回
+    });
+    const res = await pending;
+    expect([res.status, res.body.error?.code]).toEqual([422, 'STUDIO_ALREADY_LIVE']);
     expect((await ctx.sql`SELECT 1 FROM studio_version_cancels c JOIN studio_versions v ON v.id = c.version_id WHERE v.surface = 'mp'`).length).toBe(0);
     expect((await studioPublishedRef(ctx.sql, 'mp'))?.version).toBe(2);
   });

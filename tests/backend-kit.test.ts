@@ -36,6 +36,27 @@ describe('请求编号与统一的错误出口（不要数据库）', () => {
     return app;
   };
 
+  it('应用日志和响应中的请求编号一致，使用框架当前支持的配置', async () => {
+    const opts = baseServerOptions('info');
+    const messages: string[] = [];
+    const app = Fastify({ ...opts, logger: { ...(typeof opts.logger === 'object' ? opts.logger : {}), stream: { write: (line: string) => void messages.push(line) } } });
+    try {
+      installRequestId(app);
+      app.get('/trace', async (req) => {
+        req.log.info('trace-test');
+        return { id: req.id };
+      });
+      const reply = await app.inject({ method: 'GET', url: '/trace', headers: { 'x-request-id': 'gateway-trace-123' } });
+      const entry = messages.map((msg) => JSON.parse(msg)).find(({ msg }) => msg === 'trace-test');
+      expect(entry.reqId).toBe('gateway-trace-123');
+      expect(reply.headers['x-request-id']).toBe(entry.reqId);
+      expect(reply.json().id).toBe(entry.reqId);
+      expect(opts).not.toHaveProperty('requestIdLogLabel');
+    } finally {
+      await app.close();
+    }
+  });
+
   it('认上游带来的编号；格式不对的（换行、太短、太长）换成新生成的；响应头带回', async () => {
     const app = await build(true);
     const ok = await app.inject({ method: 'GET', url: '/app', headers: { 'x-request-id': 'gw-12345678' } });

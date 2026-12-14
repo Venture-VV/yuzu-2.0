@@ -60,7 +60,7 @@ import { pricesColumn } from './pricing';
 import { ctxOf } from '../lib/context';
 import { saveRuleSetting } from '../lib/rule-settings';
 import { recordPartUsage, recordRecipeUsage, reversePartUsage, reverseRecipeUsage } from './stock-usage';
-import { settingRow } from '../lib/store-settings';
+import { settingRow, type SettingSource } from '../lib/store-settings';
 import { currentStoreId } from '../lib/store-context';
 import { DeliverRoomField, findGuestByRoom, findGuestByTag, prepareDiningOrder } from './dining-order-v8115';
 import { comboPartsOf, withDishOptions } from './dish-options';
@@ -78,7 +78,7 @@ import { effectiveSaleWindows, isSalePeriod, normalizeSalePeriods, notInPeriodTe
 import { kitchenPassConfig, lockStationForParent, saveKitchenPass } from './kitchen-pass';
 import { cupLabelConfig, labelPrinterOptions, registerCupLabels, saveCupLabelConfig } from './cup-label-print';
 
-export async function loadDiningRules(db: Db): Promise<DiningRules> {
+export async function loadDiningRules(db: SettingSource): Promise<DiningRules> {
   const row = await settingRow<Partial<DiningRules>>(db, 'dining_rules');
   const rules = { ...DEFAULT_DINING_RULES, ...row?.value };
   // 1205-00 以前存的餐段没有「单独卖」：照以前的做法都能单买
