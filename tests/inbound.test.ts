@@ -26,7 +26,8 @@ const shelfB = '冷库二层';
 const stock = async (id: number) => Number((await ctx.sql<{ s: number }[]>`SELECT stock_milli AS s FROM materials WHERE id = ${id}`)[0]!.s);
 const docCount = async () => Number((await ctx.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM inv_docs WHERE doc_type = 'receipt'`)[0]!.n);
 
-async function material(code: string, barcode: string) {
+// 参考价 3 元（店主 2026-12-13 起库管不带单价，没有采购单的行按物料参考价入账，docs/ERP_SUPPLY_1209.md 第 22 节）
+async function material(code: string, barcode: string, refPriceCents: number | null = 300) {
   const res = await api(ctx.app, ctx.owner, 'POST', '/api/inventory/materials', {
     code,
     name: `入库测试${code}`,
@@ -34,12 +35,13 @@ async function material(code: string, barcode: string) {
     purchaseUnit: '瓶',
     purchaseFactorMilli: q(1),
     barcode,
+    refPriceCents,
   });
   if (res.status !== 201) throw new Error(`${res.status} ${JSON.stringify(res.body)}`);
   return { id: res.body.id as number, code, barcode };
 }
 
-const line = (m: { id: number }, over: Record<string, unknown> = {}) => ({ materialId: m.id, deliveredMilli: q(2), acceptedMilli: q(2), priceCents: 300, shelf: shelfA, ...over });
+const line = (m: { id: number }, over: Record<string, unknown> = {}) => ({ materialId: m.id, deliveredMilli: q(2), acceptedMilli: q(2), shelf: shelfA, ...over });
 const directReceipt = (lines: Record<string, unknown>[], extra: Record<string, unknown> = {}) =>
   api(ctx.app, keeper, 'POST', '/api/inventory/docs', { clientKey: randomUUID(), docType: 'receipt', docDate: today, supplierId, direct: true, lines, ...extra });
 
@@ -97,7 +99,7 @@ describe('P02 采购单选填、每行仓库 + 货架', () => {
     expect(wrongWh.body.error.message).toContain('第 2 行仓库与这张单进的仓不一致');
     expect(await docCount()).toBe(n);
     // 台账导入、升级前的页面不带货架位置：记空
-    const legacy = await directReceipt([{ materialId: mats[0]!.id, deliveredMilli: q(1), acceptedMilli: q(1), priceCents: 300 }]);
+    const legacy = await directReceipt([{ materialId: mats[0]!.id, deliveredMilli: q(1), acceptedMilli: q(1) }]);
     expect(legacy.status, JSON.stringify(legacy.body)).toBe(201);
     expect(legacy.body.doc.lines[0].shelf).toBe('');
   });
@@ -117,6 +119,8 @@ describe('P02 采购单选填、每行仓库 + 货架', () => {
     expect(po.status, JSON.stringify(po.body)).toBe(201);
     const poLines = po.body.po.lines as { id: number; materialId: number }[];
     const before = [await stock(a.id), await stock(b.id), await stock(c.id)];
+    // 追加的行库管不带单价，按物料参考价入账：这里的参考价 2.5 元
+    await ctx.sql`UPDATE materials SET ref_price_cents = 250 WHERE id = ${c.id}`;
     const res = await api(ctx.app, keeper, 'POST', '/api/inventory/docs', {
       clientKey: randomUUID(),
       docType: 'receipt',
@@ -126,8 +130,8 @@ describe('P02 采购单选填、每行仓库 + 货架', () => {
       lines: [
         // 采购单的第一行：数量从 10 改成 4
         { materialId: a.id, poLineId: poLines.find((l) => l.materialId === a.id)!.id, deliveredMilli: q(4), acceptedMilli: q(4), shelf: shelfA },
-        // 第二行删掉不收；追加采购单以外的物品，按手填单价
-        { materialId: c.id, poLineId: null, deliveredMilli: q(5), acceptedMilli: q(5), priceCents: 250, shelf: shelfB },
+        // 第二行删掉不收；追加采购单以外的物品，按参考价
+        { materialId: c.id, poLineId: null, deliveredMilli: q(5), acceptedMilli: q(5), shelf: shelfB },
       ],
     });
     expect(res.status, JSON.stringify(res.body)).toBe(201);
@@ -143,6 +147,7 @@ describe('P02 采购单选填、每行仓库 + 货架', () => {
     expect(pl.find((l) => l.materialId === a.id)!.receivedMilli).toBe(q(4));
     expect(pl.find((l) => l.materialId === b.id)!.receivedMilli).toBe(0);
     // 追加的行没写单价（店主 2026-12-13，docs/ERP_SUPPLY_1209.md 第 22 节：登记收货的页面不填单价）：物料没有参考价的拒收，不按 0 入账（原来一律 400）
+    await ctx.sql`UPDATE materials SET ref_price_cents = NULL WHERE id = ${c.id}`;
     const extra = () =>
       api(ctx.app, keeper, 'POST', '/api/inventory/docs', {
         clientKey: randomUUID(),
@@ -179,11 +184,11 @@ describe('P02 采购单选填、每行仓库 + 货架', () => {
     const fromPo = (n: number) => ({ materialId: a.id, poLineId: poLineA, deliveredMilli: q(n), acceptedMilli: q(n), shelf: shelfA });
     const n = await docCount();
     const before = await stock(a.id);
-    // 采购单的物料另加一行：手填 1 分、数量超过采购单——拒收，整单不保存
-    const dup = await post([fromPo(10), { materialId: a.id, poLineId: null, deliveredMilli: q(20), acceptedMilli: q(20), priceCents: 1, shelf: shelfB }]);
+    // 采购单的物料另加一行（数量超过采购单，不按采购单价）——拒收，整单不保存
+    const dup = await post([fromPo(10), { materialId: a.id, poLineId: null, deliveredMilli: q(20), acceptedMilli: q(20), shelf: shelfB }]);
     expect(dup.status, JSON.stringify(dup.body)).toBe(422);
     expect(dup.body.error.code).toBe('PO_LINE_REQUIRED');
-    const only = await post([{ materialId: a.id, poLineId: null, deliveredMilli: q(30), acceptedMilli: q(30), priceCents: 1, shelf: shelfB }]);
+    const only = await post([{ materialId: a.id, poLineId: null, deliveredMilli: q(30), acceptedMilli: q(30), shelf: shelfB }]);
     expect(only.body.error.code).toBe('PO_LINE_REQUIRED');
     expect(await docCount()).toBe(n);
     expect(await stock(a.id)).toBe(before);
@@ -192,7 +197,7 @@ describe('P02 采购单选填、每行仓库 + 货架', () => {
     expect((await api(ctx.app, ctx.owner, 'PUT', '/api/inventory/settings', { ...settings, directReceipt: false })).body.directReceipt).toBe(false);
     try {
       // 库管入库关着：采购单以外的物品不能另加
-      const extra = await post([fromPo(2), { materialId: c.id, poLineId: null, deliveredMilli: q(1), acceptedMilli: q(1), priceCents: 250, shelf: shelfB }]);
+      const extra = await post([fromPo(2), { materialId: c.id, poLineId: null, deliveredMilli: q(1), acceptedMilli: q(1), shelf: shelfB }]);
       expect(extra.status, JSON.stringify(extra.body)).toBe(422);
       expect(extra.body.error.code).toBe('DIRECT_RECEIPT_OFF');
       expect(await docCount()).toBe(n);

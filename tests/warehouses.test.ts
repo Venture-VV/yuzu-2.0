@@ -308,7 +308,8 @@ describe('部门小仓的盘点、耗用、报损与初始库存', () => {
 describe('收货必须有采购单（#19），采购和仓库一起验收（#17；店主 2026-11-10 CG10：采购不参与库管收货，改成选填）', () => {
   it('没有采购单不能收货；一起验收的选了就要是另一个在职的采购经办，不选也能收', async () => {
     const m = await material('W004', { name: '纸巾' });
-    const noPo = await doc(keeper, { docType: 'receipt', supplierId, lines: [{ materialId: m.id, deliveredMilli: q(10), acceptedMilli: q(10), priceCents: 1000 }] });
+    // 库管不带单价（店主 2026-12-13，docs/ERP_SUPPLY_1209.md 第 22 节）
+    const noPo = await doc(keeper, { docType: 'receipt', supplierId, lines: [{ materialId: m.id, deliveredMilli: q(10), acceptedMilli: q(10) }] });
     expect(noPo.status).toBe(422);
     expect(noPo.body.error.code).toBe('PO_REQUIRED');
     const po = await approvedPo(m.id, q(1), 1000);

@@ -33,7 +33,7 @@ import { isUniqueViolation, type Db, type Tx } from '../../db';
 import { guard } from '../../auth/guard';
 import { writeAudit } from '../../lib/audit';
 import type { Actor, Deps } from '../../lib/context';
-import { badRequest, conflict, forbidden, notFound, unprocessable } from '../../lib/errors';
+import { AppError, badRequest, conflict, forbidden, notFound, unprocessable } from '../../lib/errors';
 import { lockOpKey } from '../../lib/fences';
 import { idParam, parse } from '../../lib/validate';
 import {
@@ -63,7 +63,7 @@ import { hashRequest } from '../../lib/idempotency';
 import { approvalBrief, approveCurrent, closeApproval, returnCurrent, submitForApproval } from '../approvals/engine';
 import { docProcurement } from '../request-reissue';
 import { urgentPlan } from './urgent';
-import { priceGuard } from './price-guard';
+import { canSeePrices, priceGuard } from './price-guard';
 import { attachReceiptPhotos, receiptAttachments } from './attachments';
 import { currentMonths, loadSettings } from '../settings';
 import { loadPurchaseRules } from './purchase-rules';
@@ -2013,6 +2013,20 @@ async function withGroup(db: Db, doc: InvDoc, timeZone: string): Promise<InvDoc[
   return docs.sort((a, b) => a.id - b.id);
 }
 
+/**
+ * 没有采购单的收货行，请求里带的单价（合并前 Codex 安全审查 1875829）：店主 2026-12-13 起库管登记收货不填、看不到单价，
+ * 没有采购单的行由系统取价（docs/ERP_SUPPLY_1209.md 第 22 节）；看不到价格的人绕过页面直接带单价，等于自己定了应付与库存成本，拒绝。
+ * 看得到价格的人（采购、店主等）照旧能带：急采的成交价（急采只有店主与「采购」能登记）、改单定价。关联采购单的行按采购单价，带了也不用。
+ * 原样重提（操作编号查到原单）在这之前就返回原结果，升级前结果待确认的旧请求不会被这里拒掉。
+ * 库管入库导入、入库台账导入走各自的入口，照旧带单价（ES42 待店主定）。
+ */
+function assertReceiptPricesAllowed(body: z.infer<typeof DocBody>, actor: Actor) {
+  if (body.docType !== 'receipt' || canSeePrices(actor)) return;
+  if (body.lines.some((l) => l.poLineId === null && l.priceCents !== null)) {
+    throw new AppError(403, 'RECEIPT_PRICE_NOT_ALLOWED', '没有采购单的收货由系统按物料参考价入账；当前账号看不到价格，不能带单价。要按别的价入账，请让采购开采购单或改单');
+  }
+}
+
 export async function createDoc(deps: Deps, raw: CreateDocInput, actor: Actor, ip?: string): Promise<{ doc: InvDoc; docs: InvDoc[]; replayed: boolean }> {
   const meta = parse(CreateInput, raw);
   const body = normalizeReceipt(parse(DocBody, raw));
@@ -2036,6 +2050,7 @@ export async function createDoc(deps: Deps, raw: CreateDocInput, actor: Actor, i
       await lockOpKey(tx, meta.clientKey);
       const existing = await findExisting(tx);
       if (existing) return { id: existing, replayed: true };
+      assertReceiptPricesAllowed(body, actor);
       if (body.docType === 'receipt' && isReceiptBatch(body)) {
         const saved = await insertReceiptBatch(tx, deps, body, meta, requestHash, actor, ip);
         for (const d of saved) {
@@ -2077,6 +2092,7 @@ export async function updateDoc(deps: Deps, docId: number, raw: DocBodyInput & {
   const body = normalizeReceipt(parse(DocBody, raw));
   // 修改一张收货单只改它自己：不能借修改再拆成几张（几张采购单一起收、逐行选仓只在新建时，2026-12-12）
   if (body.docType === 'receipt' && isReceiptBatch(body)) throw badRequest('修改收货单时不能再加采购单、也不能分到几个仓；要一起收的请新建');
+  assertReceiptPricesAllowed(body, actor);
   const meta = parse(CreateInput.omit({ clientKey: true }), raw);
   await deps.sql.begin(async (tx) => {
     await setTxTimeouts(tx);

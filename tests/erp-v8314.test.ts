@@ -202,6 +202,42 @@ describe('FR-08 单价保密', () => {
     expect(Number((await ctx.sql<{ amountCents: number }[]>`SELECT amount_cents FROM inv_docs WHERE id = ${id}`)[0]!.amountCents)).toBe(9600);
   });
 
+  // Codex 安全审查 1875829：库管看不到价格，绕过页面直接在没有采购单的行上带单价，等于自己定了应付与库存成本
+  it('看不到价格的人不能在没有采购单的收货行上带单价：建单、改单都拒；店主照旧能带；原样重提照旧返回原单', async () => {
+    const m = await material('PX06', 2000);
+    const draft = { docDate: today, docType: 'receipt', supplierId, direct: true, action: 'save' };
+    const line = { materialId: m.id, deliveredMilli: q(12), acceptedMilli: q(12) };
+    const countDocs = async () => Number((await ctx.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM inv_doc_lines WHERE material_id = ${m.id}`)[0]!.n);
+    const key = randomUUID();
+    const forged = await api(ctx.app, keeper, 'POST', '/api/inventory/docs', { ...draft, clientKey: key, lines: [{ ...line, priceCents: 1 }] });
+    expect(forged.status, JSON.stringify(forged.body)).toBe(403);
+    expect(forged.body.error.code).toBe('RECEIPT_PRICE_NOT_ALLOWED');
+    expect(await countDocs()).toBe(0);
+    // 不带单价照常（按参考价）
+    const ok = await api(ctx.app, keeper, 'POST', '/api/inventory/docs', { ...draft, clientKey: randomUUID(), lines: [line] });
+    expect(ok.status, JSON.stringify(ok.body)).toBe(201);
+    const id = ok.body.doc.id;
+    const forgedEdit = await api(ctx.app, keeper, 'PUT', `/api/inventory/docs/${id}`, { ...draft, lines: [{ ...line, priceCents: 1 }] });
+    expect(forgedEdit.status, JSON.stringify(forgedEdit.body)).toBe(403);
+    expect(forgedEdit.body.error.code).toBe('RECEIPT_PRICE_NOT_ALLOWED');
+    const price = async () => Number((await ctx.sql<{ priceCents: number }[]>`SELECT price_cents FROM inv_doc_lines WHERE doc_id = ${id}`)[0]!.priceCents);
+    expect(await price()).toBe(2000);
+    // 看得到价格的人（店主）照旧能定价
+    const owner = await api(ctx.app, ctx.owner, 'PUT', `/api/inventory/docs/${id}`, { ...draft, lines: [{ ...line, priceCents: 2600 }] });
+    expect(owner.status, JSON.stringify(owner.body)).toBe(200);
+    expect(await price()).toBe(2600);
+    // 操作编号已经处理过的原样重提（升级前库管带价提交、结果待确认的请求）：先按操作编号查到原单返回，不被这条拦截拒掉——
+    // 拒掉的话页面当成没生效，再登一次就重复了。这里用一张带价的单模拟「已经处理过」，库管原样重提拿回的是这张单
+    const processed = { ...draft, clientKey: randomUUID(), lines: [{ ...line, priceCents: 1800 }] };
+    const first = await api(ctx.app, ctx.owner, 'POST', '/api/inventory/docs', processed);
+    expect(first.status, JSON.stringify(first.body)).toBe(201);
+    const replay = await api(ctx.app, keeper, 'POST', '/api/inventory/docs', processed);
+    expect(replay.status, JSON.stringify(replay.body)).toBe(200);
+    expect(replay.body.replayed).toBe(true);
+    expect(replay.body.doc.id).toBe(first.body.doc.id);
+    expect(replay.body.doc.lines[0].priceCents).toBeNull();
+  });
+
   it('补货建议：库管看到的单价、金额、合计为空，采购看得到', async () => {
     const m = await material('PX04', 6000);
     await api(ctx.app, ctx.owner, 'PUT', `/api/inventory/materials/${m.id}`, {

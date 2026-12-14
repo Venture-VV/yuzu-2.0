@@ -26,7 +26,7 @@ const direct = (body: Record<string, unknown> = {}, cookie = keeper) =>
     docDate: today,
     supplierId: cash.id,
     direct: true,
-    lines: [{ materialId: mat.id, deliveredMilli: q(5), acceptedMilli: q(5), priceCents: 2000 }],
+    lines: [{ materialId: mat.id, deliveredMilli: q(5), acceptedMilli: q(5) }],
     ...body,
   });
 const csvOf = (rows: string[][]) => rows.map((r) => r.map((c) => (/[",\n]/.test(c) ? `"${c.replace(/"/g, '""')}"` : c)).join(',')).join('\n');
@@ -52,6 +52,8 @@ beforeAll(async () => {
   mat.purchaseFactorMilli = Number(plain.find((m) => m.id === mat.id)!.purchaseFactorMilli);
   // 第二样：采购单位与库存单位一样（单价就是每个库存单位的价）
   mat2 = plain.find((m) => m.id !== mat.id && m.decimals === 0 && Number(m.purchaseFactorMilli) === 1000)!;
+  // 店主 2026-12-13 起库管不带单价，库管入库按物料参考价入账（docs/ERP_SUPPLY_1209.md 第 22 节）：参考价定成每采购单位 20 元，下面的金额照这个算
+  await ctx.sql`UPDATE materials SET ref_price_cents = 2000 WHERE id = ${mat.id}`;
 }, 120_000);
 afterAll(async () => ctx.close());
 
@@ -63,7 +65,7 @@ describe('库管入库', () => {
       docDate: today,
       supplierId: cash.id,
       direct: true,
-      lines: [{ materialId: mat.id, deliveredMilli: q(1), acceptedMilli: q(1), priceCents: 2000 }],
+      lines: [{ materialId: mat.id, deliveredMilli: q(1), acceptedMilli: q(1) }],
     };
     const first = await api(ctx.app, keeper, 'POST', '/api/inventory/docs', raw);
     expect([200, 201], JSON.stringify(first.body)).toContain(first.status);
@@ -116,7 +118,7 @@ describe('库管入库', () => {
     expect((await direct({ urgent: true, departmentId: 1 }, boss)).status).toBe(400);
     expect((await direct({ direct: false })).body.error.code).toBe('PO_REQUIRED');
     // 拒收要写原因
-    expect((await direct({ lines: [{ materialId: mat.id, deliveredMilli: q(5), acceptedMilli: q(4), priceCents: 2000 }] })).status).toBe(400);
+    expect((await direct({ lines: [{ materialId: mat.id, deliveredMilli: q(5), acceptedMilli: q(4) }] })).status).toBe(400);
     // 采购经办（没有收货权限）登记不了
     expect((await direct({}, buyer)).status).toBe(403);
   });
@@ -129,7 +131,7 @@ describe('库管入库', () => {
         docType: 'receipt',
         docDate: today,
         supplierId: cash.id,
-        lines: [{ materialId: mat.id, deliveredMilli: q(2), acceptedMilli: q(2), priceCents: 2000 }],
+        lines: [{ materialId: mat.id, deliveredMilli: q(2), acceptedMilli: q(2) }],
         ...body,
       });
     expect((await put({ direct: false })).status).toBe(400);
@@ -140,7 +142,7 @@ describe('库管入库', () => {
   });
 
   it('补采购单：补单只挂上采购单，不再入库', async () => {
-    const r = await direct({ lines: [{ materialId: mat.id, deliveredMilli: mat.purchaseFactorMilli * 2, acceptedMilli: mat.purchaseFactorMilli * 2, priceCents: 3000 }] });
+    const r = await direct({ lines: [{ materialId: mat.id, deliveredMilli: mat.purchaseFactorMilli * 2, acceptedMilli: mat.purchaseFactorMilli * 2 }] });
     const before = await stock(mat.id);
     const bf = await api(ctx.app, buyer, 'POST', '/api/purchase-orders/backfill', { receiptDocId: r.body.doc.id, clientKey: randomUUID() });
     expect(bf.status, JSON.stringify(bf.body)).toBe(201);
