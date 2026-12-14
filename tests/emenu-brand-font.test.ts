@@ -1,5 +1,5 @@
 // 电子菜单的字体（8.4.x，品牌部《工作台字体需求》，docs/EMENU.md 第 26 节，PENDING_DECISIONS.md「品牌部工作台字体」ZX1–ZX8）：
-//   中文与数字是 TW-Sung（品牌部给的 TTF，只修了竖排表的版本号），英文是 Source Serif 4 Italic 定在 Light、字宽 110% 另存的一份（Tangqi Serif Wide）。
+//   中文与数字是 TW-Sung（品牌部给的 TTF，只修了竖排表的版本号），英文是 Source Serif 4 18pt Light（正体，店主 12-14 换掉第一次的斜体）字宽 110% 另存的一份（Tangqi Serif Wide）。
 // 核对随应用打包的两个字体文件、授权文件、样式表里的字体声明与三串字体、工作台主题的每个字体选项、顶栏量字宽的字体串。
 // 以前（8.1.19 PD5、8.3.9 PE1、ZF1）这里核对的是授权的品牌英文字体、Lusitana、Average Sans 的数字，这一版起都换掉了。
 
@@ -30,7 +30,7 @@ const ranges = (face: string) =>
 const covers = (face: string, cp: number) => ranges(face).some(([a, b]) => cp >= a && cp <= b);
 
 const SUNG = 'TW-Sung-98-1-2-dev.ttf';
-const SERIF = 'TangqiSerifWide-LightItalic.woff2';
+const SERIF = 'TangqiSerifWide-Light.woff2';
 /** 三串字体共同的次序：行框之后是数字、英文、中文，TW-Sung 缺的字落到朱雀仿宋 */
 const EN_HEAD = ['Em Box En', 'Em Num', 'Em En', 'TW-Sung', 'Zhuque Fangsong'];
 const ZH_HEAD = ['Em Box Zh', 'Em Num', 'Em Latin', 'TW-Sung', 'Zhuque Fangsong'];
@@ -68,8 +68,8 @@ describe('英文：Source Serif Light、字宽 110%（品牌部《工作台字�
   it('随应用打包的是脚本生成的那一份（改名 Tangqi Serif Wide），OFL 许可跟着、写明改了什么', () => {
     const font = fontFile(SERIF);
     expect(font.subarray(0, 4).toString('latin1')).toBe('wOF2');
-    // scripts/emenu-fonts.py en 用品牌部给的 SourceSerif4-Italic-VariableFont_opsz,wght.ttf 生成，同样的输入出同样的文件
-    expect(sha256(font)).toBe('c879d6cc174e2b77308a0907a6296ef4650acae167a48e5c8facd95e0bf230e4');
+    // scripts/emenu-fonts.py en 用品牌部给的 SourceSerif4_18pt-Light.ttf 生成，同样的输入出同样的文件
+    expect(sha256(font)).toBe('9e97c5c8564322cbba61098fa1f0a47cb20c8ff478361a5cbbb36513b0771ee6');
     const ofl = readFileSync(new URL('../src/client/features/emenu/fonts/OFL-SourceSerif.txt', import.meta.url), 'utf8');
     expect(ofl).toContain("Reserved Font Name 'Source'");
     expect(ofl).toContain('SIL OPEN FONT LICENSE Version 1.1');
@@ -77,12 +77,17 @@ describe('英文：Source Serif Light、字宽 110%（品牌部《工作台字�
     const script = readFileSync(new URL('../scripts/emenu-fonts.py', import.meta.url), 'utf8');
     expect(script).toMatch(/^WGHT = 300\b/m);
     expect(script).toMatch(/^SCALE_X = 1\.1\b/m);
+    expect(script).toContain("SERIF_SHA256 = 'e4266050c1643f076efe541b54bd69ca11cd16c39e0c2c5f525a9fd836cb69b8'");
+    expect(ofl).toContain('Source Serif 4 18pt Light');
   });
 
-  it('Em En、Em Latin 正体斜体各一条，字重覆盖 1–1000（页面写了粗体也是这一款 Light），数字不在范围里', () => {
+  it('Em En、Em Latin 只有正体一条（勾了斜体的由浏览器斜过来），字重覆盖 1–1000（页面写了粗体也是这一款 Light），数字不在范围里', () => {
     for (const family of ['Em En', 'Em Latin']) {
       const faces = facesOf(family);
-      expect(faces.map((f) => descriptor(f, 'font-style')).sort(), family).toEqual(['italic', 'normal']);
+      expect(
+        faces.map((f) => descriptor(f, 'font-style')),
+        family,
+      ).toEqual(['normal']);
       for (const f of faces) {
         expect(descriptor(f, 'src'), family).toBe(`url('./fonts/${SERIF}') format('woff2')`);
         expect(descriptor(f, 'font-weight'), family).toBe('1 1000');

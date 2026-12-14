@@ -1,9 +1,8 @@
 Copyright 2014 - 2021 Adobe (http://www.adobe.com/), with Reserved Font Name 'Source'.
 
-TangqiSerifWide-LightItalic.woff2 is a Modified Version of Source Serif 4 Italic (version 4.004, the variable
-font SourceSerif4-Italic-VariableFont_opsz,wght.ttf): instanced at wght 300 / opsz 20, horizontally scaled to 110%,
-subset to Latin, and renamed "Tangqi Serif Wide" because "Source" is a Reserved Font Name. It is distributed under
-the same license. How it was made: scripts/emenu-fonts.py (en).
+TangqiSerifWide-Light.woff2 is a Modified Version of Source Serif 4 18pt Light (version 4.004, the static font
+SourceSerif4_18pt-Light.ttf): horizontally scaled to 110%, subset to Latin, and renamed "Tangqi Serif Wide" because
+"Source" is a Reserved Font Name. It is distributed under the same license. How it was made: scripts/emenu-fonts.py (en).
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:

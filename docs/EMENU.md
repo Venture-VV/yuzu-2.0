@@ -936,7 +936,7 @@
 
 ## 26. 8.4.x 品牌部：中文与数字换 TW-Sung，英文换 Source Serif Light 110%（店主 2026-12-14）
 
-店主转来品牌部 Word《品牌部工作台字体需求》与两个字体文件（`TW-Sung-98-1-2-dev.ttf`、`SourceSerif4-Italic-VariableFont_opsz,wght.ttf`）：「请你帮我根据这个最新文档中对应的字体需求进行开发」。原文两条：
+店主转来品牌部 Word《品牌部工作台字体需求》与两个字体文件（`TW-Sung-98-1-2-dev.ttf`、`SourceSerif4-Italic-VariableFont_opsz,wght.ttf`）：「请你帮我根据这个最新文档中对应的字体需求进行开发」。同一天又给了正体的 `SourceSerif4_18pt-Light.ttf`：「请你帮我把英文字体型号更改为这个字体包的型号，并给出预览图进行确认 字款110%」，英文换成它（ZX3）。原文两条：
 
 > 现状：工作台电子菜单内中文、数字字体不符合设计预期。需求：将工作台内所有中文及数字的字体统一替换为 TW-sung-98-1-2，英文字体保持原有样式不变。验收：工作台全部页面内，中文、数字字体均为 TW-sung-98-1-2；英文字体不受影响，样式保持原样。
 >
@@ -958,10 +958,10 @@
 
 ### 26.3 英文：Source Serif Light、字宽 110%（ZX3、ZX5、ZX6）
 
-- 字体文件：品牌部给的是 Source Serif 4 的**斜体**可变字体（Adobe，SIL OFL 1.1），照给的用斜体（ZX3）。
-- 「字重 Light」：可变字体的 wght 300；光学尺寸 opsz 定在 20（默认值，设计软件里选 Light 就是它）。
-- 「字宽 110%」：这款字体没有字宽轴，浏览器也不会把字拉宽（CSS 的 `font-stretch` 只在字体有字宽轴时起作用）。所以用 `scripts/emenu-fonts.py en`（fontTools）把字形、字宽、字偶距、附加符号的位置、斜体角度都横向放大 1.1 倍另存一份，只留拉丁字母一带，转 WOFF2（36 KB）。改过的字体照 OFL 第 3 条不能再用保留字体名「Source」，改名 Tangqi Serif Wide；版权与许可原样留着，许可原文 `fonts/OFL-SourceSerif.txt` 写明改了什么。同样的输入跑出来逐字节一样，测试核对摘要。
-- 页面上的名字：`Em En`（英文字体串用，带 “ ” ‘ ’ – — … 这些英文标点）、`Em Latin`（中文字体串用，只到拉丁字母，中文标点照旧 TW-Sung）。两条声明的字重都写成 1–1000、正体斜体各一条指向同一个文件：页面上写了粗体、斜体的地方英文也是这一款 Light，不再另加粗、另倾斜（ZX6）。
+- 字体文件：店主给的 `SourceSerif4_18pt-Light.ttf`——Source Serif 4 的静态字体，**正体**，字重 Light（300），光学尺寸 18pt（Adobe，SIL OFL 1.1，v4.004）。取代第一次给的斜体可变字体（ZX3）。
+- 「字重 Light」：文件本身就是 Light，不用再定字重；脚本只核对它是静态、正体、300。
+- 「字宽 110%」：这款字体没有字宽轴，浏览器也不会把字拉宽（CSS 的 `font-stretch` 只在字体有字宽轴时起作用）。所以用 `scripts/emenu-fonts.py en`（fontTools）把字形、字宽、字偶距、附加符号的位置都横向放大 1.1 倍另存一份，只留拉丁字母一带，转 WOFF2（46 KB，`TangqiSerifWide-Light.woff2`）；浏览器里同一段字实测宽 110.0%。改过的字体照 OFL 第 3 条不能再用保留字体名「Source」，改名 Tangqi Serif Wide；版权与许可原样留着，许可原文 `fonts/OFL-SourceSerif.txt` 写明改了什么。同样的输入跑出来逐字节一样，测试核对摘要。
+- 页面上的名字：`Em En`（英文字体串用，带 “ ” ‘ ’ – — … 这些英文标点）、`Em Latin`（中文字体串用，只到拉丁字母，中文标点照旧 TW-Sung）。两条声明的字重都写成 1–1000、只有正体一条：页面上写了粗体的地方英文也是这一款 Light，不再另加粗；Design 工作台里勾了「斜体」的文字由浏览器斜过来，与中文一样（ZX6）。
 - 「所有英文」（ZX5）：菜品英文名、顶栏分类英文（17.1 的衬线展示体那两处，原来是 20 节的 Lusitana）、介绍、属性、价格、按钮、弹窗、手牌、封面英文大标题、竖排小标题、切到英文时的整页、中文里夹的英文字母，都是它。三串字体（`--em-zh`、`--em-en`、`--em-en-display`）一样的次序：行框 → `Em Num` → `Em En`（中文串是 `Em Latin`）→ `TW-Sung` → 朱雀仿宋。
 - 字距（ZX6）：以前给顶替字体 Average Sans 每个字补的 0.027em（`.em-en`、切到英文的整页）去掉；全大写的小标题、顶栏分类另补的字距照旧。
 
@@ -979,9 +979,9 @@
 
 ### 26.6 验收要点
 
-1. 小米平板 6S Pro 12.4（或浏览器 1355 × 903）在门店 Wi-Fi 下打开电子菜单（第一次要下载约 4 MB 的中文字体，下好以后再开不用等）：中文是宋体（TW-Sung），菜名下面的英文、顶栏分类的英文、价格的「¥」与字母是斜体的 Source Serif、细、比原来宽；价格、手牌号里的数字是 TW-Sung 的数字。
+1. 小米平板 6S Pro 12.4（或浏览器 1355 × 903）在门店 Wi-Fi 下打开电子菜单（第一次要下载约 4 MB 的中文字体，下好以后再开不用等）：中文是宋体（TW-Sung），菜名下面的英文、顶栏分类的英文、价格的「¥」与字母是正体的 Source Serif、细、比原来宽；价格、手牌号里的数字是 TW-Sung 的数字。
 2. 切到 EN：英文整页同一款，数字仍是 TW-Sung；没录英文显示的中文是 TW-Sung。
 3. 工作台 `/studio/emenu` 画布、后台「电子菜单」版面预览、页面预览里是同样的字；「主题」的字体下拉默认是两款新字体，改选别的选项字体不变。
 4. 含「馄饨」这类二级字的菜名：这两个字落到朱雀仿宋（ZX2 写明的缺字），其余是 TW-Sung。
-5. 浏览器的控制台没有「OTS parsing error」；开发者工具「网络」里能看到 `TW-Sung-98-1-2-dev-*.ttf`（`content-encoding: br`）与 `TangqiSerifWide-LightItalic-*.woff2` 各下载一次；没有 Lusitana、Average Sans、Playfair Display 的请求。
+5. 浏览器的控制台没有「OTS parsing error」；开发者工具「网络」里能看到 `TW-Sung-98-1-2-dev-*.ttf`（`content-encoding: br`）与 `TangqiSerifWide-Light-*.woff2` 各下载一次；没有 Lusitana、Average Sans、Playfair Display 的请求。
 6. 自动化：`tests/emenu-brand-font.test.ts`（字体文件摘要、授权、三串字体、主题选项、量宽字体串）、`tests/static-compression.test.ts`（TTF 预压缩、解开逐字节一样）、`e2e/emenu-8114.spec.ts`（页面画出来的宽与 Em En 量的一样、10 个数字 = 5 个字宽、三个字体文件下载到）。

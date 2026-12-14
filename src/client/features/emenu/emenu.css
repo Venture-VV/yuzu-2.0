@@ -9,8 +9,8 @@
  *     别的原样：不切块、不转格式、不改名，7.8 MB 的 TTF，传输时服务端发预压缩的 .br / .gz，约 4 MB。授权说明在 fonts/TW-Sung-LICENSE.txt。
  *     数字（0–9）另以 'Em Num' 的名字指向同一个文件，排在英文字体前面：英文页面、价格、手牌号里的数字也是它。
  *     它缺的字（常用 3755 字都有；二级字库缺 1176 个，如「馄饨」）落到后面的朱雀仿宋。
- *   · 英文：Source Serif 4 Italic（品牌部给的可变字体，SIL OFL）定在 Light、字宽 110%——这款字体没有字宽轴、浏览器也不会把字拉宽，
- *     所以用 scripts/emenu-fonts.py en 横向放大 1.1 倍另存一份 WOFF2（改过的字体照 OFL 不能再叫 Source，改名 Tangqi Serif Wide；
+ *   · 英文：Source Serif 4 18pt Light（品牌部给的静态字体，正体，SIL OFL；店主 2026-12-14 换掉第一次给的斜体，ZX3）、字宽 110%——
+ *     这款字体没有字宽轴、浏览器也不会把字拉宽，所以用 scripts/emenu-fonts.py en 横向放大 1.1 倍另存一份 WOFF2（改过的字体照 OFL 不能再叫 Source，改名 Tangqi Serif Wide；
  *     许可在 fonts/OFL-SourceSerif.txt）。'Em En' 给英文字体串（含 “ ” — … 这些英文标点），'Em Latin' 给中文字体串（只含拉丁字母，
  *     中文标点照旧 TW-Sung）。字重不管页面写多少都是 Light（字体声明覆盖 1–1000，浏览器不会再加粗）。
  *   · 下面 DC14 到 8.3.9 的几段是以前的做法，留着查来历：Average Sans、Playfair Display、Lusitana、授权的品牌英文字体
@@ -66,9 +66,9 @@
 }
 
 /*
- * 英文：Source Serif 4 Italic 定在 Light、字宽 110%（品牌部《工作台字体需求》第 2 条，ZX3、ZX5；scripts/emenu-fonts.py en 生成）。
- * 字重写成 1–1000、正体斜体各一条指向同一个文件：页面上写了粗体、斜体的地方也不再另加粗、另倾斜，英文一律是这一款 Light。
- * 数字不在范围里（落到前面的 Em Num）。
+ * 英文：Source Serif 4 18pt Light、字宽 110%（品牌部《工作台字体需求》第 2 条，ZX3、ZX5；scripts/emenu-fonts.py en 生成）。
+ * 正体；字重写成 1–1000：页面上写了粗体的地方也不再另加粗，英文一律是这一款 Light。只有正体一条：Design 工作台里勾了「斜体」的
+ * 文字由浏览器斜过来（与中文一样）。数字不在范围里（落到前面的 Em Num）。
  * 'Em En'：英文字体串用，带英文标点（“ ” ‘ ’ – — … 这些）；'Em Latin'：中文字体串用，只到拉丁字母，中文标点照旧 TW-Sung
  */
 @font-face {
@@ -76,15 +76,7 @@
   font-style: normal;
   font-weight: 1 1000;
   font-display: swap;
-  src: url('./fonts/TangqiSerifWide-LightItalic.woff2') format('woff2');
-  unicode-range: U+0020-002F, U+003A-007E, U+00A0-036F, U+1E00-1EFF, U+2000-206F, U+20A0-20CF, U+2116, U+2122, U+2190, U+2192, U+2212, U+2215, U+FB01-FB02;
-}
-@font-face {
-  font-family: 'Em En';
-  font-style: italic;
-  font-weight: 1 1000;
-  font-display: swap;
-  src: url('./fonts/TangqiSerifWide-LightItalic.woff2') format('woff2');
+  src: url('./fonts/TangqiSerifWide-Light.woff2') format('woff2');
   unicode-range: U+0020-002F, U+003A-007E, U+00A0-036F, U+1E00-1EFF, U+2000-206F, U+20A0-20CF, U+2116, U+2122, U+2190, U+2192, U+2212, U+2215, U+FB01-FB02;
 }
 @font-face {
@@ -92,15 +84,7 @@
   font-style: normal;
   font-weight: 1 1000;
   font-display: swap;
-  src: url('./fonts/TangqiSerifWide-LightItalic.woff2') format('woff2');
-  unicode-range: U+0020-002F, U+003A-007E, U+00A0-024F, U+1E00-1EFF;
-}
-@font-face {
-  font-family: 'Em Latin';
-  font-style: italic;
-  font-weight: 1 1000;
-  font-display: swap;
-  src: url('./fonts/TangqiSerifWide-LightItalic.woff2') format('woff2');
+  src: url('./fonts/TangqiSerifWide-Light.woff2') format('woff2');
   unicode-range: U+0020-002F, U+003A-007E, U+00A0-024F, U+1E00-1EFF;
 }
 

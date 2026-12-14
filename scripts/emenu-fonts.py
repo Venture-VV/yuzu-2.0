@@ -3,14 +3,13 @@
 # 同样的输入、同一版 fonttools 出来的文件逐字节一样；tests/emenu-brand-font.test.ts 核对输出的摘要，换了输入或参数记得一起改。
 # 要 fonttools 与 brotli：pip install fonttools brotli
 #
-# 1. 英文：python3 scripts/emenu-fonts.py en <SourceSerif4-Italic-VariableFont_opsz,wght.ttf> [输出]
-#    把品牌部给的 Source Serif 4 Italic 可变字体（Adobe，SIL OFL 1.1）
-#      · 定在字重 Light（wght 300）、光学尺寸 20（opsz 的默认值，设计软件里选 Light 时就是它）；
-#      · 字宽放到 110%（这款字体没有字宽轴，浏览器也不会自己把字拉宽：字形、字宽、字偶距、附加符号的位置、斜体角度都按 1.1 横向放大）；
+# 1. 英文：python3 scripts/emenu-fonts.py en <SourceSerif4_18pt-Light.ttf> [输出]
+#    品牌部给的 Source Serif 4 18pt Light（Adobe，SIL OFL 1.1；静态字体，正体，字重 Light 300，光学尺寸 18pt，店主 2026-12-14 换的，ZX3）：
+#      · 字宽放到 110%（这款字体没有字宽轴，浏览器也不会自己把字拉宽：字形、字宽、字偶距、附加符号的位置都按 1.1 横向放大）；
 #      · 只留拉丁字母一带（基本拉丁、拉丁补充、扩展 A / B、扩展附加、常用标点与货币符号），转 WOFF2。
 #    改过的字体照 OFL 第 3 条不能再用保留字体名「Source」，所以改名 Tangqi Serif Wide；版权、许可原样留着，许可原文在
 #    src/client/features/emenu/fonts/OFL-SourceSerif.txt。页面上的字体名是 'Em En' / 'Em Latin'（emenu.css）。
-#    默认输出 src/client/features/emenu/fonts/TangqiSerifWide-LightItalic.woff2
+#    默认输出 src/client/features/emenu/fonts/TangqiSerifWide-Light.woff2
 #
 # 2. 中文与数字：python3 scripts/emenu-fonts.py sung <TW-Sung-98-1-2-dev.ttf> [输出]
 #    品牌部给的 TW-Sung（全字庫正宋體）竖排表 vhea 的版本号写成了 0x00010001（规范只有 1.0、1.1），Chrome / Firefox 的字体检查
@@ -20,22 +19,19 @@
 #    默认输出 src/client/features/emenu/fonts/TW-Sung-98-1-2-dev.ttf
 
 import hashlib
-import math
 import struct
 import sys
 
 from fontTools import subset
 from fontTools.ttLib import TTFont
-from fontTools.varLib import instancer
 
-WGHT = 300  # Light
-OPSZ = 20  # 光学尺寸的默认值（命名样式 Light Italic 就是 wght 300、opsz 20）
+WGHT = 300  # Light：输入文件本身就是这个字重，只核对、不改
 SCALE_X = 1.1  # 字宽 110%
-# 品牌部给的那份文件（Source Serif 4 v4.004，Google Fonts 的 SourceSerif4-Italic-VariableFont_opsz,wght.ttf）
-SERIF_SHA256 = 'b9d01bde7da209e796bf2e66b112d79fdfe74e70315d4b19eca03532dab62673'
+# 品牌部给的那份文件（Source Serif 4 v4.004 的静态字体 SourceSerif4_18pt-Light.ttf）
+SERIF_SHA256 = 'e4266050c1643f076efe541b54bd69ca11cd16c39e0c2c5f525a9fd836cb69b8'
 FAMILY = 'Tangqi Serif Wide'
-STYLE = 'Light Italic'
-PS_NAME = 'TangqiSerifWide-LightItalic'
+STYLE = 'Light'
+PS_NAME = 'TangqiSerifWide-Light'
 UNICODES = (
     list(range(0x20, 0x7F))  # 基本拉丁（数字也留着：分数、上下标这些排版功能要用，页面上的数字走 TW-Sung）
     + list(range(0xA0, 0x250))  # 拉丁补充、扩展 A、扩展 B
@@ -151,14 +147,6 @@ def scale_gdef(font):
                 cv.Coordinate = sx(cv.Coordinate)
 
 
-def scale_slant(font):
-    post = font['post']
-    angle = post.italicAngle
-    post.italicAngle = round(math.degrees(math.atan(math.tan(math.radians(angle)) * SCALE_X)), 2)
-    font['hhea'].caretSlopeRun = sx(font['hhea'].caretSlopeRun)
-    font['hhea'].caretOffset = sx(font['hhea'].caretOffset)
-
-
 def rename(font):
     name = font['name']
     copyright_ = name.getDebugName(0)
@@ -169,14 +157,14 @@ def rename(font):
     vendor_url = name.getDebugName(11)
     name.names = []
     note = (
-        f'Modified from Source Serif 4 Italic {version.replace("Version ", "")} for the Tangqi e-menu: '
-        f'instanced at wght {WGHT} / opsz {OPSZ}, horizontally scaled to {round(SCALE_X * 100)}%, subset to Latin. '
+        f'Modified from Source Serif 4 18pt Light {version.replace("Version ", "")} for the Tangqi e-menu: '
+        f'horizontally scaled to {round(SCALE_X * 100)}%, subset to Latin. '
         'Renamed as required by the SIL OFL (Reserved Font Name "Source").'
     )
     for nid, value in (
         (0, copyright_),
-        (1, FAMILY),
-        (2, STYLE),
+        (1, f'{FAMILY} {STYLE}'),  # 不是 Regular / Bold / Italic 的字重：族名带上字重，样式写 Regular（16、17 是完整的族名与样式）
+        (2, 'Regular'),
         (3, f'{version.replace("Version ", "")};TQ;{PS_NAME}'),
         (4, f'{FAMILY} {STYLE}'),
         (5, version),
@@ -193,12 +181,9 @@ def rename(font):
         if value:
             name.setName(value, nid, 3, 1, 0x409)
     os2 = font['OS/2']
-    os2.usWeightClass = WGHT
     os2.usWidthClass = 6  # 半扩展（SemiExpanded）
-    os2.fsSelection = (os2.fsSelection | 0x01) & ~0x40  # ITALIC，不是 REGULAR
     os2.achVendID = 'TQ  '
     os2.recalcAvgCharWidth(font)
-    font['head'].macStyle |= 0x02
 
 
 def build_en(src, out):
@@ -207,7 +192,8 @@ def build_en(src, out):
     if digest != SERIF_SHA256:
         print(f'注意：输入文件的摘要是 {digest}，不是品牌部给的那份（{SERIF_SHA256}）', file=sys.stderr)
     font = TTFont(src)
-    font = instancer.instantiateVariableFont(font, {'wght': WGHT, 'opsz': OPSZ})
+    if 'fvar' in font or font['OS/2'].usWeightClass != WGHT or font['post'].italicAngle != 0:
+        raise SystemExit('要的是静态、正体、字重 Light（300）的 Source Serif 4，这份不是：先看看是不是换了文件')
     for tag in ('STAT', 'BASE'):
         if tag in font:
             del font[tag]
@@ -224,7 +210,6 @@ def build_en(src, out):
     scale_glyf(font)
     scale_gpos(font)
     scale_gdef(font)
-    scale_slant(font)
     rename(font)
     font['head'].modified = font['head'].created  # 固定时间：同样的输入出同样的文件
     font.recalcTimestamp = False
@@ -270,7 +255,7 @@ def main():
     if len(sys.argv) < 3 or sys.argv[1] not in ('en', 'sung'):
         raise SystemExit('用法：python3 scripts/emenu-fonts.py en|sung <品牌部给的字体文件> [输出]（见文件开头）')
     kind, src = sys.argv[1], sys.argv[2]
-    default = 'TangqiSerifWide-LightItalic.woff2' if kind == 'en' else 'TW-Sung-98-1-2-dev.ttf'
+    default = 'TangqiSerifWide-Light.woff2' if kind == 'en' else 'TW-Sung-98-1-2-dev.ttf'
     out = sys.argv[3] if len(sys.argv) > 3 else f'src/client/features/emenu/fonts/{default}'
     (build_en if kind == 'en' else build_sung)(src, out)
     with open(out, 'rb') as f:
