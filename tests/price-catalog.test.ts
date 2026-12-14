@@ -244,10 +244,10 @@ describe('价目表录入 第一批：数据模型与导入', () => {
     expect(book.sheets.map((s) => s.name)).toEqual(['门店价格', '娱乐价格', '房间价格', '零点菜品价格', '按摩及助浴价格', '储值政策']);
     const line = (i: number, r: number) => [...(book.sheets[i]!.rows.get(r)?.values() ?? [])].map((c) => c.value).filter((v) => v !== '');
     expect(line(4, 1)).toEqual(['板块分类', '编号', '项目名称', '类型', '时长', '专业价', '资深价', '核心针对人群', '服务操作内容', '项目亮点', '核心定位', '思路']);
-    // 店主 2026-12-13（TZ1）：照《价目表 1119》——娱乐四列、房间价格六列（第四、六列表头空着）、零点菜品每节八列，模板里没有项目编码一列
+    // 店主 2026-12-13（TZ1）：照《价目表 1119》——娱乐四列、房间价格六列（第四、六列表头空着）、零点菜品每节八列（店主 2026-12-14 TS10 起多第九列「同时出单档口」），模板里没有项目编码一列
     expect(line(1, 2)).toEqual(['类型', '数量', '价格', '备注']);
     expect(line(2, 1)).toEqual(['房型', '总数', '收费参考', '备注']);
-    expect(line(3, 2)).toEqual(['序号', '菜品分类', '菜品名称', '售价', '单位', '成本', '成本率', '标签']);
+    expect(line(3, 2)).toEqual(['序号', '菜品分类', '菜品名称', '售价', '单位', '成本', '成本率', '标签', '同时出单档口']);
     // 空模板原样导回去：没有条目、每张表都在（没有「少了工作表」）
     const p = (await preview(res.rawPayload.toString('base64'))).body as PriceImportPreview;
     expect(p.issues.filter((i) => i.field === '工作表')).toEqual([]);
