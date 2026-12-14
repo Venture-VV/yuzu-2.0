@@ -8,6 +8,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { businessDayStart } from '@shared/business-date';
 import type { TechBookingRow } from '@shared/tech-bookings';
 import type {
   TechMobileAdminOverview,
@@ -289,7 +290,9 @@ describe('一人一机绑定与小程序换机审批', () => {
 
 describe('预约接钟确认闭环、钟单、收派钟提醒与提成申诉', () => {
   it('钟房建单推送技师 → 技师婉拒回传 → 钟房重推 → 技师本人确认回传钟房等待客人到来（他人不可代确认）', async () => {
-    const startsAt = new Date(Date.now() + 2 * 3600_000).toISOString();
+    // 定在明天营业日的 14:00：「现在 + 2 小时」北京时间晚上 10 点以后跑会落到预约时段（11:00–02:00）外被拒（#581 列车 23:26 撞上）
+    const tomorrow = new Date(Date.parse(`${today}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+    const startsAt = new Date(businessDayStart(tomorrow, ctx.config.timezone, 0).getTime() + 14 * 3600_000).toISOString();
     const created = await api<TechBookingRow>(ctx.app, wellnessLeadCookie, 'POST', '/api/tech-bookings', {
       clientKey: randomUUID(),
       bookingType: 'store',
