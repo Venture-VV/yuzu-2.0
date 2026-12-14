@@ -1,8 +1,8 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { Ban, CircleCheck, CircleX, CornerUpLeft, FilePlus2, Handshake, Pencil, RotateCcw, Send, Truck, Undo2, X } from 'lucide-react';
-import { COUNT_REASON_LABELS, COUNT_REASONS, INV_DOC_META, measureOf, RECEIPT_MEASURE_LABELS, type CountReason, type InvDoc } from '@shared/inventory';
-import { formatQty } from '@shared/quantity';
+import { COUNT_REASON_LABELS, COUNT_REASONS, INV_DOC_META, measureOf, receiptMeasureText, type CountReason, type InvDoc } from '@shared/inventory';
+import { conversionText, formatQty, toPurchaseQty } from '@shared/quantity';
 import { api, errorMessage } from '../../lib/api';
 import { useCan, useSession } from '../../lib/session';
 import { cn, formatDateTime, uuid } from '../../lib/utils';
@@ -69,7 +69,7 @@ function DocBody({ doc, onClose }: { doc: InvDoc; onClose: () => void }) {
 
   const meta = doc.urgent ? { ...INV_DOC_META[doc.docType], title: '急采收货' } : INV_DOC_META[doc.docType];
   const visual = DOC_VISUAL[doc.docType];
-  // v0.7.11：部门小仓的单据（耗用、报损、盘点、期初）由部门在「本部门小仓」登记，这里只看、冲销与确认；
+  // v0.7.11：部门小仓的单据（耗用、报损、盘点、初始库存）由部门在「本部门小仓」登记，这里只看、冲销与确认；
   // 急采 8.0.1 起由采购在「采购 → 急采」登记（CG05），这里能改、提交、撤回；库管收货选了部门小仓的（2026-12-09 需求 3）也是仓库的单据
   const deptDoc = doc.warehouse?.kind === 'department' && doc.docType !== 'issue' && doc.docType !== 'issue_return' && doc.docType !== 'receipt';
   const Icon = visual.icon;
@@ -78,7 +78,7 @@ function DocBody({ doc, onClose }: { doc: InvDoc; onClose: () => void }) {
   const canApprove = can('inventory.approve');
   // 急采按金额分级审批（8.0.1）：已提交、还没批的在审批中；批了以后等仓库到部门验收
   const urgentPending = doc.urgent && doc.status === 'submitted' && !doc.urgentApprovedAt;
-  // 审批中心（v0.7.30）：报损、退供应商、期初、盘点、急采同意的是当前这一级，带上看到的审批单与级别
+  // 审批中心（v0.7.30）：报损、退供应商、初始库存、盘点、急采同意的是当前这一级，带上看到的审批单与级别
   const gate = useApprovalGate(doc.urgent && !urgentPending ? null : doc.approval, 'inv_doc');
   const finalLevel = !doc.approval || doc.approval.currentLevel === doc.approval.levels;
   // #21：库存冲销由仓库或财务成本岗，只限当月（v0.7.11）
@@ -401,8 +401,11 @@ function DocBody({ doc, onClose }: { doc: InvDoc; onClose: () => void }) {
                     )}
                     {doc.docType === 'receipt' && (
                       <p className="col-span-full text-ink-3" data-testid="doc-line-measure">
-                        {RECEIPT_MEASURE_LABELS[measureOf(l, l.weighed)]}
-                        {measureOf(l, l.weighed) === 'weight' ? `（${l.inventoryUnit}）` : ''}
+                        {receiptMeasureText(measureOf(l, l.weighed), l.inventoryUnit, l.measureUnit)}
+                        {/* 按自定义单位（或另选的重量单位）点的（2026-12-13）：写明换算与当时点的数；入库数量照旧按库存单位 */}
+                        {l.measureUnit && l.measureFactorMilli
+                          ? `：${conversionText(l.measureUnit, l.measureFactorMilli, l.inventoryUnit)}${enteredText(l.deliveredMilli, l.qtyMilli, l.measureFactorMilli, l.measureUnit)}`
+                          : ''}
                       </p>
                     )}
                     {(l.batchNo || l.expiresOn) && (
@@ -751,6 +754,14 @@ function AgreeDialog({ open, doc, busy, onClose, onConfirm }: { open: boolean; d
       </div>
     </Dialog>
   );
+}
+
+/** 「，送达 2 包、合格实收 1.5 包」：按点数单位折回去是整的（千分之一以内）才写 */
+function enteredText(deliveredMilli: number | null, acceptedMilli: number, factorMilli: number, unit: string): string {
+  const delivered = deliveredMilli === null ? null : toPurchaseQty(Number(deliveredMilli), Number(factorMilli));
+  const accepted = toPurchaseQty(Number(acceptedMilli), Number(factorMilli));
+  if (delivered === null || accepted === null) return '';
+  return `，送达 ${formatQty(delivered)} ${unit}、合格实收 ${formatQty(accepted)} ${unit}`;
 }
 
 function Mini({ label, children }: { label: string; children: ReactNode }) {

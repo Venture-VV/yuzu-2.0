@@ -1,5 +1,5 @@
 // 8.3.12 浏览器验收：ERP 物品档案（店主 2026-12-02《ERP 模块开发需求文档 V1.1》）。
-//   · FR-03 库存列表：全部 → 现有 → 数量为0；「现有」+「数量为0」= 「全部」；选了分类后三者跟着分类算、照样对得上
+//   · FR-03 库存列表：全部 → 有库存 → 无库存；「有库存」+「无库存」= 「全部」；选了分类后三者跟着分类算、照样对得上
 //   · FR-06 收货单：表头有「入库日期」与「到货日期（选填）」
 // 只读（不登记单据），可以重复跑。账号：店主 linlan。
 import { expect, test, type Page } from '@playwright/test';
@@ -17,7 +17,7 @@ async function login(page: Page) {
 const countOf = async (page: Page, testId: string) => Number(((await page.getByTestId(testId).innerText()).match(/(\d+)\s*$/) ?? [])[1]);
 
 test.describe('8.3.12 ERP 物品档案', () => {
-  test('库存列表的「现有」「数量为0」与分类叠加；收货单有到货日期', async ({ page }) => {
+  test('库存列表的「有库存」「无库存」与分类叠加；收货单有到货日期', async ({ page }) => {
     await login(page);
     await page.goto('/inventory/stock');
     await expect(page.getByTestId('stock-filter-all')).toBeVisible();
@@ -29,7 +29,7 @@ test.describe('8.3.12 ERP 物品档案', () => {
 
     await page.getByTestId('stock-filter-has').click();
     await expect(page.getByTestId('stock-filter-has')).toHaveAttribute('aria-pressed', 'true');
-    // 分类与「现有」叠加（店主 2026-12-11 改成一级一级选的下拉，ES34）：第一列点一项，有子类的往右展开再点第一个子类；选回「全部分类」取消
+    // 分类与「有库存」叠加（店主 2026-12-11 改成一级一级选的下拉，ES34）：第一列点一项，有子类的往右展开再点第一个子类；选回「全部分类」取消
     const picker = page.getByTestId('stock-category');
     await expect(picker).toHaveText(/全部分类/);
     await picker.click();

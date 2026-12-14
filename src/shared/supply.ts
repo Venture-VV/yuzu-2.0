@@ -1,5 +1,5 @@
 // 8.0.7 供应链收尾（docs/ERP_V807.md 第 2 节）：供应商准入与证照、季度评分与观察名单、部门耗用的用途与经办人、
-// 待滞与周转、批次与效期。数值与开关在「门店基本规则 → 可调的数值」里改（@shared/tunables）。
+// 久未出库与周转、批次与效期。数值与开关在「门店基本规则 → 可调的数值」里改（@shared/tunables）。
 
 export const SUPPLIER_ADMISSIONS = ['pending', 'approved', 'suspended'] as const;
 export type SupplierAdmission = (typeof SUPPLIER_ADMISSIONS)[number];
@@ -190,7 +190,7 @@ export interface ConsumptionRecord {
   status: string;
 }
 
-// ───────────────────────── 待滞与周转（2.4） ─────────────────────────
+// ───────────────────────── 久未出库与周转（2.4） ─────────────────────────
 
 export interface SlowMovingRow {
   materialId: number;
@@ -248,9 +248,9 @@ export interface SupplyTodo {
   /** 到期前 N 天以内的证照（含已过期） */
   licensesDue: number;
   licensesExpired: number;
-  /** 待滞的物料行（按仓） */
+  /** 久未出库的物料行（按仓） */
   slowMoving: number;
-  /** 临期与过期的批次 */
+  /** 快过期与已过期的批次 */
   expiringLots: number;
   expiredLots: number;
   /** 急采要补合同、还没补上的（8.1.10，CK19） */
@@ -261,4 +261,16 @@ export interface SupplyTodo {
   dispatchReady: number;
   /** 没解除、到了提醒时间的低库存预警（8.3.16 FR-09） */
   stockAlerts: number;
+}
+
+// ───────────────────────── 准入抄送（店主 2026-12-13） ─────────────────────────
+
+/** 供应商准入通过后抄送给谁：规则设置的键（值 `{ staffIds: number[] }`，全公司一份） */
+export const ADMISSION_CC_KEY = 'supplier_admission_cc';
+/** 准入抄送最多设几个人 */
+export const ADMISSION_CC_MAX = 10;
+
+/** 准入抄送的名单（只给姓名与在不在职；不在职的不会收到，保存时要去掉） */
+export interface SupplierAdmissionCc {
+  staff: { id: number; name: string; active: boolean }[];
 }

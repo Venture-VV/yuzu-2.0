@@ -102,8 +102,14 @@ describe('库管入库', () => {
     expect(list.find((d: { id: number }) => d.id === r.body.doc.id)).toMatchObject({ direct: true });
   });
 
-  it('其余与收货一样：要单价、不能选采购单、不是急采；不标库管入库照旧要采购单', async () => {
-    expect((await direct({ lines: [{ materialId: mat.id, deliveredMilli: q(1), acceptedMilli: q(1) }] })).status).toBe(400);
+  it('其余与收货一样：不带单价的按物料参考价、不能选采购单、不是急采；不标库管入库照旧要采购单', async () => {
+    // 店主 2026-12-13（docs/ERP_SUPPLY_1209.md 第 22 节）：登记收货的页面不填单价，没带的按物料参考价（原来断言没带单价 400）；存成草稿，不动库存
+    const noPrice = await direct({ action: 'save', lines: [{ materialId: mat.id, deliveredMilli: q(1), acceptedMilli: q(1) }] });
+    expect(noPrice.status, JSON.stringify(noPrice.body)).toBe(201);
+    const [priced] = await ctx.sql<{ price: number; ref: number }[]>`
+      SELECT l.price_cents AS price, m.ref_price_cents AS ref FROM inv_doc_lines l JOIN materials m ON m.id = l.material_id WHERE l.doc_id = ${noPrice.body.doc.id}`;
+    expect(Number(priced!.ref)).toBeGreaterThan(0);
+    expect(Number(priced!.price)).toBe(Number(priced!.ref));
     expect((await direct({ purchaseOrderId: 1 })).status).toBe(400);
     // 急采只有采购能登记（物资经办直接 403）；店主带上急采也拒绝
     expect((await direct({ urgent: true, departmentId: 1 })).status).toBe(403);

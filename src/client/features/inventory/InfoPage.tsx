@@ -1,7 +1,8 @@
 // 信息管理（店主 2026-12-09《ERP 供应链模块优化》需求 4，docs/ERP_SUPPLY_1209.md 第 5 节）：
 // 物料档案、供应商档案、部门档案、用料与扣料原来在「库存」的「档案」「用料与扣料」两个页签里，采购商城还有一页供应商档案；
 // 现在收成一个 ERP 模块。每个页签里还是原来那一块（接口、权限、保存都没变），数据一条不动。
-// 旧地址 /inventory/master（带着查询参数，入库页「新建物料」靠它）、/inventory/usage、/erp/shop/suppliers 跳过来。
+// 旧地址 /inventory/master（带着查询参数，入库页「新建物料」靠它）、/erp/shop/suppliers 跳过来。
+// 店主 2026-12-13（第 26 节）：「用料与扣料」页签拎出去，做成导航里单独的一项（排在成本卡上面，/erp/usage）；/erp/info/usage 跳过去。
 // 店主 2026-12-10（第 13 节）：采购商城的「SKU 维护」（上架、改价审核）也收进来做一个页签，旧地址 /erp/shop/skus 跳过来。
 // 店主 2026-12-11（第 16 节）：供应商档案的「档案维护」「商城报价与 SKU」两个视图合成一个（ES33）。
 // 店主 2026-12-10（第 14 节）：「sku维护和物料档案功能冗余了、只保留SKU维护板块在信息管理模块」——物料档案页签拿掉，并进「SKU 维护」：
@@ -12,7 +13,7 @@
 import { useMemo } from 'react';
 import { Navigate, useParams, useSearchParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
-import { INFO_PATH, SKU_ADMIN_PATH } from '@shared/erp';
+import { INFO_PATH, SKU_ADMIN_PATH, USAGE_PATH } from '@shared/erp';
 import type { ShopCatalog, ShopSku } from '@shared/shop';
 import { api } from '../../lib/api';
 import { useCan, useSession } from '../../lib/session';
@@ -23,13 +24,11 @@ import { Segmented, Skeleton } from '../../components/ui';
 import { SkuAdmin } from '../shop/SkuAdmin';
 import { MasterSection, type MasterSectionKey, type MaterialQuotes } from './MasterTab';
 import { useMaterials } from './queries';
-import { UsageTab } from './UsageTab';
 
 /** SKU 维护（物品资料 + 供应商报价）排第一，地址就是 /erp/info；原来的 /erp/info/skus（报价）跳到 /erp/info?view=quotes */
 const SKUS: SubTab = { key: 'skus', label: 'SKU 维护', testId: 'info-tab-skus' };
 const SUPPLIERS: SubTab = { key: 'suppliers', label: '供应商档案', testId: 'info-tab-suppliers' };
 const DEPARTMENTS: SubTab = { key: 'departments', label: '部门档案', testId: 'info-tab-departments' };
-const USAGE: SubTab = { key: 'usage', label: '用料与扣料', testId: 'info-tab-usage' };
 
 /** 采购商城的目录（带着「我」能不能维护、审核 SKU）：ERP 开着采购商城才取；SKU 维护用 */
 function useShopCatalog(enabled: boolean) {
@@ -44,22 +43,23 @@ export function InfoPage() {
   const catalog = useShopCatalog(readable && shopOn);
   const c = catalog.data;
   const { tab } = useParams();
-  const tabs = readable ? [SKUS, SUPPLIERS, DEPARTMENTS, USAGE] : [];
+  const tabs = readable ? [SKUS, SUPPLIERS, DEPARTMENTS] : [];
   const { active, redirect } = useSubTabs(tabs, INFO_PATH);
+  // 用料与扣料 2026-12-13 拎成导航里单独的一项：旧地址 /erp/info/usage 跳过去（先于权限判断：没有「查看库存」的由那一页送回 ERP 首页）
+  if (tab === 'usage') return <Navigate to={USAGE_PATH} replace />;
   if (tabs.length === 0) return <Navigate to="/erp" replace />;
   if (tab === 'skus') return <Navigate to={SKU_ADMIN_PATH} replace />;
   if (redirect) return <Navigate to={redirect} replace />;
   let body;
   if (active === 'skus')
     body = <SkuViews catalog={c} shopOn={shopOn} loading={catalog.isPending && shopOn} failed={!!catalog.error} retry={() => void catalog.refetch()} retrying={catalog.isFetching} />;
-  else if (active === 'usage') body = <UsageTab />;
   // 供应商档案只有一个视图（店主 2026-12-11「档案维护和商城报价与SKU功能冗余、只留一个」，ES33）：商城那个视图独有的报价、历史采购并进档案；
   // 原来的 ?view=shop 地址照样打开这里
   else if (active === 'suppliers') body = <MasterSection section="suppliers" />;
   else body = <MasterSection section={active as MasterSectionKey} />;
   return (
     <>
-      <PageHeader dateMode="calendar" title="信息管理" subtitle="SKU（物品资料与供应商报价）、供应商与部门档案、用料扣料；入库、盘点、采购、成本卡都从这里取档案" />
+      <PageHeader dateMode="calendar" title="信息管理" subtitle="SKU（物品资料与供应商报价）、供应商与部门档案；入库、盘点、采购、成本卡都从这里取档案" />
       <SubNav tabs={tabs} base={INFO_PATH} active={active} label="信息管理的页签" className="shrink-0 px-5 md:px-7" />
       {body}
     </>

@@ -201,7 +201,7 @@ describe('台面日耗品（#14）', () => {
     await checksOk();
   });
 
-  it('部门小仓不登记台面日耗品的期初、耗用、报损、盘点；结存列表不提醒', async () => {
+  it('部门小仓不登记台面日耗品的初始库存、耗用、报损、盘点；结存列表不提醒', async () => {
     const m = await material('CU02', { counterUse: true, coverDays: 3 });
     await stockIn(m.id, 2);
     await ok(issue(m.id, q(5)));
@@ -220,7 +220,7 @@ describe('台面日耗品（#14）', () => {
     // 部门小仓的结存列表：标出台面日耗品，不按可用天数提醒
     const stock = (await api(ctx.app, bath, 'GET', `/api/erp/dept-stock/${bathId}/stock`)).body as { materialId: number; counterUse: boolean; isLow: boolean; stockMilli: number }[];
     expect(stock.find((x) => x.materialId === m.id)).toMatchObject({ counterUse: true, isLow: false, stockMilli: 0 });
-    // 部门的物料列表带上标记（页面上部门的期初、耗用、报损、盘点不列它）
+    // 部门的物料列表带上标记（页面上部门的初始库存、耗用、报损、盘点不列它）
     const meta = (await api(ctx.app, bath, 'GET', '/api/erp/dept-stock/meta')).body as { materials: { id: number; counterUse: boolean }[] };
     expect(meta.materials.find((x) => x.id === m.id)?.counterUse).toBe(true);
   });

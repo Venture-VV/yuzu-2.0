@@ -1,6 +1,6 @@
 import { NavLink, Navigate, useLocation, useParams } from 'react-router';
 import { ArrowRightLeft, BarChart3, BellRing, Boxes, Calculator, FileStack, Gift, Hourglass, PackageOpen, Truck } from 'lucide-react';
-import { INFO_PATH } from '@shared/erp';
+import { INFO_PATH, USAGE_PATH } from '@shared/erp';
 import { useCan } from '../../lib/session';
 import { cn } from '../../lib/utils';
 import { PageHeader } from '../../components/AppShell';
@@ -24,8 +24,8 @@ const TABS = [
   { key: 'summary', label: '收发汇总', icon: BarChart3 },
   // 物料发配记录（8.2.6，docs/MALL_V826.md）：部门申请的物料分批给、到货后补发
   { key: 'dispatch', label: '物料发配记录', icon: PackageOpen },
-  // 待滞与周转、临期批次（8.0.7）
-  { key: 'aging', label: '待滞与临期', icon: Hourglass },
+  // 久未出库与周转、快过期的批次（8.0.7）
+  { key: 'aging', label: '久未出库与快过期', icon: Hourglass },
   // 赠品台账（8.0.1 采购组整改 09）：只记台账，不进库存
   // 库存预警记录（8.3.16 FR-09）
   { key: 'alerts', label: '预警', icon: BellRing },
@@ -35,8 +35,8 @@ const TABS = [
   // 成本（8.0.20，docs/ERP_V8020.md）。用料与扣料、档案 2026-12-09 挪到「信息管理」（《ERP 供应链模块优化》需求 4）
   { key: 'cost', label: '成本', icon: Calculator },
 ] as const;
-// 挪走的页签：旧地址跳到信息管理（带着查询参数：入库页「新建物料」用 /inventory/master?name=…&returnTo=…）
-const MOVED: Record<string, string> = { master: INFO_PATH, usage: `${INFO_PATH}/usage` };
+// 挪走的页签：旧地址跳到信息管理（带着查询参数：入库页「新建物料」用 /inventory/master?name=…&returnTo=…）；用料与扣料 2026-12-13 起是单独一项
+const MOVED: Record<string, string> = { master: INFO_PATH, usage: USAGE_PATH };
 type TabKey = (typeof TABS)[number]['key'];
 
 export function InventoryPage() {

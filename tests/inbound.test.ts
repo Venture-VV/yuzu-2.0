@@ -142,16 +142,24 @@ describe('P02 采购单选填、每行仓库 + 货架', () => {
     const pl = (got.po ?? got).lines as { materialId: number; receivedMilli: number }[];
     expect(pl.find((l) => l.materialId === a.id)!.receivedMilli).toBe(q(4));
     expect(pl.find((l) => l.materialId === b.id)!.receivedMilli).toBe(0);
-    // 追加的行没写单价拒收
-    const noPrice = await api(ctx.app, keeper, 'POST', '/api/inventory/docs', {
-      clientKey: randomUUID(),
-      docType: 'receipt',
-      docDate: today,
-      supplierId,
-      purchaseOrderId: po.body.po.id,
-      lines: [{ materialId: c.id, poLineId: null, deliveredMilli: q(1), acceptedMilli: q(1), shelf: shelfB }],
-    });
-    expect(noPrice.status).toBe(400);
+    // 追加的行没写单价（店主 2026-12-13，docs/ERP_SUPPLY_1209.md 第 22 节：登记收货的页面不填单价）：物料没有参考价的拒收，不按 0 入账（原来一律 400）
+    const extra = () =>
+      api(ctx.app, keeper, 'POST', '/api/inventory/docs', {
+        clientKey: randomUUID(),
+        docType: 'receipt',
+        docDate: today,
+        supplierId,
+        purchaseOrderId: po.body.po.id,
+        lines: [{ materialId: c.id, poLineId: null, deliveredMilli: q(1), acceptedMilli: q(1), shelf: shelfB }],
+      });
+    const noPrice = await extra();
+    expect(noPrice.status).toBe(422);
+    expect(noPrice.body.error.code).toBe('RECEIPT_PRICE_UNKNOWN');
+    // 有参考价的按参考价入账
+    await ctx.sql`UPDATE materials SET ref_price_cents = 300 WHERE id = ${c.id}`;
+    const byRef = await extra();
+    expect(byRef.status, JSON.stringify(byRef.body)).toBe(201);
+    expect(Number((await ctx.sql<{ a: number }[]>`SELECT amount_cents AS a FROM inv_docs WHERE id = ${byRef.body.doc.id}`)[0]!.a)).toBe(300);
   });
 
   // 重点观察：关联采购单另加的行绕过库管入库开关与采购单控量控价；到期 2027-03-09；来源 Issue #332 ib7-po-extra-line-bypasses-direct-receipt-off-and-po-limits
@@ -246,7 +254,7 @@ describe('P03 批量入库与逐行校验', () => {
 describe('按货架看库存（先进先出推算）', () => {
   it('结存从最近的入库往前分给各次入库填的货架位置；出库以后先扣早的；没填货架的老结存算未填；同一位置合成一行；合计等于结存', async () => {
     const m = await material('IN099', '690000000099');
-    // 期初 3（没有货架）→ 收 4 到 J-1、6 到 J-1（同一位置）→ 收 5 到冷库二层 → 领料 8 到部门
+    // 初始库存 3（没有货架）→ 收 4 到 J-1、6 到 J-1（同一位置）→ 收 5 到冷库二层 → 领料 8 到部门
     const opening = await api(ctx.app, ctx.owner, 'POST', '/api/inventory/docs', {
       clientKey: randomUUID(),
       docType: 'opening',

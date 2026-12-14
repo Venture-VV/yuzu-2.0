@@ -40,7 +40,7 @@ describe('迁移 029 · 原有库存与还没生效的领料、退回', () => {
     const [dept] = await sql<{ id: number }[]>`SELECT id FROM departments WHERE name = '浴区'`;
     const [mat] = await sql<{ id: number }[]>`
       INSERT INTO materials (code, name, inventory_unit, purchase_unit, purchase_factor_milli) VALUES ('U001', '升级测试拖鞋', '双', '箱', 100000) RETURNING id`;
-    // 028 时期：期初 10 双 → 领给浴区 4 双（都已生效）；之后一张领料退回 2 双、一张领料 1 双都还是草稿
+    // 028 时期：初始库存 10 双 → 领给浴区 4 双（都已生效）；之后一张领料退回 2 双、一张领料 1 双都还是草稿
     const docAt = async (no: string, type: string, status: string, extra: { departmentId?: number; sourceDocId?: number } = {}) =>
       (
         await sql<{ id: number }[]>`

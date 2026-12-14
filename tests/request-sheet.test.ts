@@ -106,17 +106,22 @@ describe('部门表格导入（02）', () => {
     expect(p.issueCount).toBe(10);
     expect(p.groups).toEqual([]);
     const issue = (row: number) => p.rows.find((r) => r.row === row)!.issues.join('；');
-    // 第 1 行没问题：部门按自己的，物料按名称认，单位按档案的采购单位
+    // 第 1 行没问题：部门按自己的，物料按名称认，单位按档案的采购单位。
+    // 下单人暂时看不到价格（店主 2026-12-13，shared/request-prices.ts）：部门申购拿到的核对结果里参考单价是空的（文件里写的照样收，下面由店主核对）
     expect(p.rows[0]).toMatchObject({
       issues: [],
       department: { id: deptA },
       material: { id: m1!.id },
       unit: m1!.purchaseUnit,
       needBy: later,
-      refPriceCents: 3550,
+      refPriceCents: null,
       link: 'https://example.com/a',
       qtyMilli: q(20),
     });
+    // 看得到价的人（店主）核对同样的一行：参考单价按元读成分
+    const seen = (await sheetPreview(boss, csvOf(DEPT_SHEET_COLUMNS, [deptRow({ 序号: 1, 申请部门: '客房部', 物品名称: m1!.name, 用途: '客用消耗', 数量: 20, 参考单价: '35.5' })])))
+      .body as DeptSheetPreview;
+    expect(seen.rows[0]).toMatchObject({ issues: [], department: { id: deptA }, refPriceCents: 3550 });
     expect(issue(3)).toMatch(/^申请部门：只能给自己的部门（客房部）导入/);
     expect(issue(4)).toMatch(/^物品名称：「没有这种东西」不在物料档案里/);
     expect(issue(5)).toMatch(/^用途：「买着玩」不是固定选项/);

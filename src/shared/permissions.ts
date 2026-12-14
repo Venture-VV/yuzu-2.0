@@ -169,7 +169,7 @@ export const PERMISSIONS = {
   // ── 库存与采购 ──
   /** 查看库存数量、物料档案与库存单据 */
   'inventory.read': { roles: ['owner'], duties: ['stock', 'purchase', 'payable', 'approve', 'cost'] },
-  /** 期初录入、收货、领用、退回、直接耗用、报损申请、盘点录入 */
+  /** 初始库存录入、收货、领用、退回、直接耗用、报损申请、盘点录入 */
   // 8.0.20 成本核算（docs/ERP_V8020.md 第 1 节）：库存金额、耗用成本、项目毛利、用料的理论成本
   'inventory.cost': { roles: ['owner', 'store_manager'], duties: ['cost', 'payable', 'approve'] },
   'inventory.operate': { roles: ['owner'], duties: ['stock'] },
@@ -652,7 +652,7 @@ export const PERMISSION_LABELS: Record<Permission, string> = {
   'coupon.void': '作废会员没用过的券',
   'inventory.read': '查看库存与物资单据',
   'inventory.cost': '看成本：库存金额、耗用成本、项目毛利',
-  'inventory.operate': '期初、收货、领料、退回、耗用、报损、盘点录入（总仓）',
+  'inventory.operate': '初始库存、收货、领料、退回、耗用、报损、盘点录入（总仓）',
   'inventory.master': '维护物料、供应商、部门档案',
   'purchase.manage': '编制与提交采购单',
   'purchase.rules': '维护采购规则（截单、急采分级审批、询价门槛……）',

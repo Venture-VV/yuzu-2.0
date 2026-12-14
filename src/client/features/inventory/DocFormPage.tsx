@@ -10,9 +10,13 @@ import {
   INV_DOC_META,
   isBigVariance,
   isWeightUnit,
+  MEASURE_FACTOR_MAX_MILLI,
+  MEASURE_UNIT_MAX,
   measureOf,
   RECEIPT_MEASURE_LABELS,
   RECEIPT_MEASURES,
+  receiptMeasureText,
+  WEIGHT_UNIT_CHOICES,
   type CountReason,
   type DeptStockMeta,
   type InvDoc,
@@ -23,7 +27,7 @@ import {
   type WarehouseStockRow,
 } from '@shared/inventory';
 import { centsToInput, parseYuan } from '@shared/money';
-import { formatQty, lineAmountCents, parseQty } from '@shared/quantity';
+import { conversionText, formatQty, lineAmountCents, parseQty } from '@shared/quantity';
 import { api, ApiError, errorMessage, UncertainError } from '../../lib/api';
 import { useCan, useReasons, useSession } from '../../lib/session';
 import { ReasonChips } from '../../components/ReasonChips';
@@ -54,7 +58,7 @@ import { LedgerActions } from './LedgerActions';
 interface LineDraft {
   key: string;
   materialId: number;
-  /** 领料 / 耗用 / 报损 / 期初 / 退回数量；盘点为实盘数 */
+  /** 领料 / 耗用 / 报损 / 初始库存 / 退回数量；盘点为实盘数 */
   qty: QtyEntry;
   delivered: QtyEntry;
   accepted: QtyEntry;
@@ -71,7 +75,13 @@ interface LineDraft {
   expiresOn?: string;
   /** 收货的计量方式（8.3.13 FR-02）：不选按物料推断 */
   measure?: ReceiptMeasure;
-  /** 每采购单位价格（元） */
+  /**
+   * 点数用的单位与换算（2026-12-13，docs/ERP_SUPPLY_1209.md 第 24 节）：自定义单位，或按重量收、库存单位不是重量单位的才填。
+   * measureFactor 是「1 个单位 = 多少库存单位」填的那个数
+   */
+  measureUnit?: string;
+  measureFactor?: string;
+  /** 每采购单位价格（元）：只有急采（采购登记）填；库管登记的收货不填、不显示（2026-12-13） */
   price: string;
   sourceLineId: number | null;
   /** 按采购单收货：对应的采购单行（按采购单收货时另加的物料为空，2026-12-07 IB7） */
@@ -166,14 +176,50 @@ const blankForm = (date: string): FormState => ({
   lines: [],
 });
 
+// ───────────────────────── 收货的计量方式与点数单位（2026-12-13） ─────────────────────────
+
+type UnitTier = Pick<Material, 'inventoryUnit' | 'purchaseUnit' | 'purchaseFactorMilli' | 'decimals'>;
+
+/**
+ * 收货行怎么点数（店主 2026-12-13「按台数、按重量，或者自定义填写单位收货」，docs/ERP_SUPPLY_1209.md 第 24 节）：
+ * 自定义单位，或按重量收、库存单位又不是重量单位的，库管填单位与「1 个单位 = 多少库存单位」；
+ * 这个单位放在数量框「大单位」那一档（与采购单位同一套换算），入库照旧按库存单位记。
+ */
+function receiptMeasureInfo(m: Pick<Material, 'inventoryUnit' | 'weighed'>, l: Pick<LineDraft, 'measure' | 'measureUnit' | 'measureFactor'>) {
+  const measure = l.measure ?? measureOf({ inventoryUnit: m.inventoryUnit }, m.weighed);
+  /** 库存单位本身就是重量单位（或称重的物料）：按重量不用另填单位 */
+  const weightNative = m.weighed || isWeightUnit(m.inventoryUnit);
+  const needsUnit = measure === 'custom' || (measure === 'weight' && !weightNative);
+  if (!needsUnit) return { measure, weightNative, needsUnit, unit: null as string | null, factorMilli: null as number | null, error: null as string | null };
+  const unit = (l.measureUnit ?? '').trim();
+  const factorText = (l.measureFactor ?? '').trim();
+  const factorMilli = factorText ? parseQty(factorText, 3) : null;
+  let error: string | null = null;
+  if (!unit) error = measure === 'weight' ? '请选重量单位' : '请填单位名称（如 包、托、桶）';
+  else if (unit.length > MEASURE_UNIT_MAX) error = `单位最多 ${MEASURE_UNIT_MAX} 个字`;
+  else if (measure === 'weight' && !isWeightUnit(unit)) error = '按重量登记要选重量单位';
+  else if (unit === m.inventoryUnit) error = `单位和库存单位一样（${m.inventoryUnit}），不用换算：请直接选按台/件数`;
+  else if (!factorText) error = `请填 1 ${unit}折合多少${m.inventoryUnit}`;
+  else if (factorMilli === null || factorMilli <= 0 || factorMilli > MEASURE_FACTOR_MAX_MILLI) error = '换算要是大于 0 的数，最多 3 位小数';
+  return { measure, weightNative, needsUnit, unit: unit || null, factorMilli: error ? null : factorMilli, error };
+}
+type MeasureInfo = ReturnType<typeof receiptMeasureInfo>;
+
+/** 这一行数量框用的两档单位：有点数单位的换成「库存单位 / 点数单位」，还没填完整的只留库存单位，其余照物料档案（库存单位 / 采购单位） */
+function receiptUnitTier(m: UnitTier, info: MeasureInfo): UnitTier {
+  if (!info.needsUnit) return m;
+  if (info.unit && info.factorMilli) return { inventoryUnit: m.inventoryUnit, purchaseUnit: info.unit, purchaseFactorMilli: info.factorMilli, decimals: m.decimals };
+  return { inventoryUnit: m.inventoryUnit, purchaseUnit: m.inventoryUnit, purchaseFactorMilli: 1000, decimals: m.decimals };
+}
+
 // ───────────────────────── 入口：库存（总仓）或本部门小仓（v0.7.11） ─────────────────────────
 
 /**
- * 表单服务于哪个入口：库存页（总仓、领料与退回、按采购单收货）、本部门小仓（部门的期初、耗用、报损、盘点），
+ * 表单服务于哪个入口：库存页（总仓、领料与退回、按采购单收货）、本部门小仓（部门的初始库存、耗用、报损、盘点），
  * 或急采（8.0.1 起由采购在「采购 → 急采」登记，CG05：数据按总仓，给哪个部门买的在表头选）
  */
 export interface FormScope {
-  /** direct：库管入库（8.1.9，docs/ERP_V819.md 第 3 节）：与总仓收货一样，只是不选采购单、直接选物料填单价 */
+  /** direct：库管入库（8.1.9，docs/ERP_V819.md 第 3 节）：与总仓收货一样，只是不选采购单、直接选物料（单价由系统取，页面不填，2026-12-13） */
   kind: 'central' | 'dept' | 'urgent' | 'direct';
   dept: { id: number; name: string; warehouseId: number } | null;
   /** 单据接口 */
@@ -223,7 +269,7 @@ export function deptScope(dept: { id: number; name: string; warehouseId: number 
   };
 }
 
-/** 部门小仓能登记的单据：耗用、报损、盘点、期初（领料与退回由仓库登记；急采 8.0.1 起由采购登记） */
+/** 部门小仓能登记的单据：耗用、报损、盘点、初始库存（领料与退回由仓库登记；急采 8.0.1 起由采购登记） */
 export const DEPT_DOC_TYPES: InvDocType[] = ['direct_use', 'damage', 'count', 'opening'];
 
 /** 部门小仓的物料：部门的员工看不到总仓结存与参考价，库存按本部门小仓 */
@@ -338,10 +384,12 @@ function formFromDoc(doc: InvDoc, materials: Map<number, Material>): FormState {
     lines: doc.lines.map((l) => {
       const m = materials.get(l.materialId) ?? { purchaseFactorMilli: l.factorMilli };
       const enteredPack = l.enteredUnit && l.enteredUnit === l.purchaseUnit && l.enteredUnit !== l.inventoryUnit;
+      // 按自定义单位（或另选的重量单位）点的收货行（2026-12-13）：数量按当时的单位带回来
+      const tier = l.measureUnit && l.measureFactorMilli ? { purchaseFactorMilli: Number(l.measureFactorMilli) } : m;
       return blankLine(l.materialId, {
         qty: qtyEntryFromMilli(doc.docType === 'count' ? l.countedMilli : l.qtyMilli, m, enteredPack ? 'pack' : 'base'),
-        delivered: qtyEntryFromMilli(l.deliveredMilli, m, 'pack'),
-        accepted: qtyEntryFromMilli(l.qtyMilli, m, 'pack'),
+        delivered: qtyEntryFromMilli(l.deliveredMilli, tier, 'pack'),
+        accepted: qtyEntryFromMilli(l.qtyMilli, tier, 'pack'),
         acceptedTouched: true,
         rejectReason: l.rejectReason,
         redeliver: l.redeliverMilli ? formatQty(Number(l.redeliverMilli)).replace(/,/g, '') : '',
@@ -360,6 +408,7 @@ function formFromDoc(doc: InvDoc, materials: Map<number, Material>): FormState {
         diffNote: l.diffNote ?? '',
         // 收货登记过的计量方式（8.3.13 FR-02）照原样带回，不按物料重新推断（Codex 审查 b0dc8e4）
         ...(l.measure ? { measure: l.measure } : {}),
+        ...(l.measureUnit && l.measureFactorMilli ? { measureUnit: l.measureUnit, measureFactor: formatQty(Number(l.measureFactorMilli)).replace(/,/g, '') } : {}),
       });
     }),
   };
@@ -368,7 +417,7 @@ function formFromDoc(doc: InvDoc, materials: Map<number, Material>): FormState {
 // ───────────────────────── 每类单据的说明 ─────────────────────────
 
 const INTRO: Record<InvDocType, string> = {
-  opening: '经确认的期初数量，是这项物料库存流水的起点；每项物料只能建一次。',
+  opening: '开始用系统管库存时仓里实际有多少：经确认后是这项物料库存流水的起点；每项物料只能录入一次。',
   receipt: '按实际合格数量入库。拒收部分不入库、不形成货款；未到的货不能提前入库。',
   issue: '仓库登记领给哪个部门、谁来领：总仓出、进这个部门的小仓（当面交接即生效）；部门在「本部门小仓」签收，有差异写明。',
   issue_return: '部门小仓把没用完的东西退回总仓，关联原领料单：部门小仓出、总仓进。',
@@ -382,18 +431,19 @@ const INTRO: Record<InvDocType, string> = {
 };
 
 /** 本部门小仓的说明（v0.7.11） */
-const DIRECT_INTRO = '库管入库：没有采购单的到货直接入库（直接选物料、填单价），其余与收货入库一样：按合格数量入库、挂账供应商记应付、现付的货款走报销。之后可以在单据上「补采购单」。';
+const DIRECT_INTRO =
+  '库管入库：没有采购单的到货直接入库（直接选物料、填数量；不用填价格，系统按物料档案的参考价记账），其余与收货入库一样：按合格数量入库、挂账供应商记应付、现付的货款走报销。之后可以在单据上「补采购单」。';
 const URGENT_INTRO = '急采：没有采购单、临时给部门买的东西，由采购登记。合计不超过急采上限；提交后按金额分级审批，批了以后仓库到部门验收、进部门小仓，之后补采购单（提交即确认）。';
 
 const DEPT_INTRO: Partial<Record<InvDocType, string>> = {
   direct_use: '本部门小仓里用掉的东西（客用、日耗品等），从本部门小仓扣。',
   damage: '本部门小仓里已知损坏的东西，注明原因；报损要负责人确认。',
   count: '本部门小仓的盘点：差异由部门自己管，提交即生效，差异原因默认「耗用」（客用、日耗品用掉的）。',
-  opening: '本部门小仓现有的存货：每项物料只能建一次期初，要负责人确认。',
+  opening: '本部门小仓现有的存货：每项物料只能录入一次初始库存，要负责人确认。',
 };
 
 const QTY_LABEL: Partial<Record<InvDocType, string>> = {
-  opening: '期初数量',
+  opening: '初始库存数量',
   issue: '领料数量',
   issue_return: '退回数量',
   direct_use: '耗用数量',
@@ -540,7 +590,7 @@ function DocForm({
   const central = scope.kind === 'central';
   // 急采（8.0.1 起由采购登记）：总仓的数据，给哪个部门买的在表头选
   const urgent = scope.kind === 'urgent';
-  // 库管入库（8.1.9）：与总仓收货一样（一起验收的采购、收货人、单价），只是不选采购单
+  // 库管入库（8.1.9）：与总仓收货一样（一起验收的采购、收货人），只是不选采购单
   const direct = scope.kind === 'direct';
   const invalidate = () => (scope.kind === 'dept' ? invalidateDept() : invalidateInv());
   const data = useScopeData(scope);
@@ -662,7 +712,8 @@ function DocForm({
   });
   const addMaterial = (m: Material, over: Partial<LineDraft> = {}) => {
     const line = blankLine(m.id, {
-      price: type === 'receipt' && m.refPriceCents !== null ? centsToInput(m.refPriceCents) : '',
+      // 单价只有急采（采购登记）填；库管登记的收货不填、不显示（2026-12-13）
+      price: urgent && m.refPriceCents !== null ? centsToInput(m.refPriceCents) : '',
       ...over,
     });
     focusNext.current = line.key;
@@ -838,10 +889,15 @@ function DocForm({
         break;
       case 'receipt': {
         const pl = l.poLineId ? poLines.get(l.poLineId) : undefined;
-        delivered = resolveQty(l.delivered, m);
-        accepted = l.acceptedTouched ? resolveQty(l.accepted, m) : delivered;
-        price = pl ? (pl.priceCents ?? null) : parseYuan(l.price);
-        errorText = delivered.error ?? accepted.error;
+        // 点数单位（2026-12-13）：自定义单位、另选的重量单位放在数量框「大单位」那一档
+        const mi = receiptMeasureInfo(m, l);
+        const tier = receiptUnitTier(m, mi);
+        delivered = resolveQty(l.delivered, tier);
+        accepted = l.acceptedTouched ? resolveQty(l.accepted, tier) : delivered;
+        // 单价（店主 2026-12-13：登记收货不出现价格）：只有急采（采购登记）填；按采购单的由服务端取采购单价，
+        // 没有采购单的由服务端取物料参考价，页面上都不填、不显示
+        price = urgent ? parseYuan(l.price) : null;
+        errorText = mi.error ?? delivered.error ?? accepted.error;
         // 关联采购单后另加的行（IB7）：不能是采购单里有的物料（绕过采购单价与未到数量），库管入库关着时不能另加（服务端同样核对）
         if (!pl && posReady) {
           if (pos.some((p) => p.lines.some((x) => x.materialId === m.id))) errorText = '这个物品在采购单里，请在采购单带出的那一行收';
@@ -867,17 +923,21 @@ function DocForm({
           else if (l.redeliver.trim() && (parseQty(l.redeliver) === null || parseQty(l.redeliver)! > rejected)) errorText = errorText ?? '待补不能多于拒收数量';
           // 管效期的物料（8.0.7 3.3）：到期日必填，填了生产日期、有保质期的可以不填
           else if (m.expiryTracked && !l.expiresOn && !(l.producedOn && m.shelfLifeDays)) errorText = errorText ?? `「${m.name}」管效期，请填到期日`;
-          // 按数量登记要整数（8.3.13 FR-02）
-          else if ((l.measure ?? measureOf({ inventoryUnit: m.inventoryUnit }, m.weighed)) === 'count' && (delivered.milli % 1000 !== 0 || accepted.milli % 1000 !== 0))
-            errorText = errorText ?? `按数量登记要填整数（${m.inventoryUnit}）；有小数的请选按重量`;
+          // 按台 / 件数登记要整数（8.3.13 FR-02）
+          else if (mi.measure === 'count' && (delivered.milli % 1000 !== 0 || accepted.milli % 1000 !== 0))
+            errorText = errorText ?? `${receiptMeasureText('count', m.inventoryUnit)}登记要填整数（${m.inventoryUnit}）；有小数的请选按重量或自定义单位`;
           after = m.stockMilli + accepted.milli;
         }
         // 货架（P02、P03）：这个仓有货架档案时每行必选；选的货架停用了或不属于这个仓要重选（服务端同样逐行核对）
-        if (!pl && l.price.trim() && price === null) errorText = errorText ?? '单价格式不正确';
-        if (!pl && !l.price.trim()) errorText = errorText ?? `请填写单价（元/${m.purchaseUnit}）`;
-        if (accepted.milli !== null && price !== null) amount = lineAmountCents(accepted.milli, price, pl ? pl.factorMilli : m.purchaseFactorMilli);
-        // 按采购单收货的单价由采购单定（服务端取）：看不到单价的人（8.3.14 FR-08）这里是空的，照样能收
-        ready = delivered.milli !== null && delivered.milli > 0 && accepted.milli !== null && (price !== null || !!pl) && !errorText;
+        if (urgent) {
+          if (l.price.trim() && price === null) errorText = errorText ?? '单价格式不正确';
+          if (!l.price.trim()) errorText = errorText ?? `请填写单价（元/${m.purchaseUnit}）`;
+          if (accepted.milli !== null && price !== null) amount = lineAmountCents(accepted.milli, price, m.purchaseFactorMilli);
+        } else if (!pl && !editing && m.hasRefPrice === false) {
+          // 没有采购单的行按物料参考价记账：没有参考价的服务端会拒绝，这里先说明（修改已有的单沿用原来的单价，由服务端核对）
+          errorText = errorText ?? '这个物料没有采购单、也没有参考价，系统不知道按什么价入账：请让采购先开采购单，或在物料档案里填参考价';
+        }
+        ready = delivered.milli !== null && delivered.milli > 0 && accepted.milli !== null && (!urgent || price !== null) && !errorText;
         break;
       }
     }
@@ -1008,7 +1068,7 @@ function DocForm({
               : null);
 
   const buildBody = (action: 'save' | 'submit') => {
-    // 部门小仓的期初、耗用、报损、盘点记在本部门小仓（v0.7.11）
+    // 部门小仓的初始库存、耗用、报损、盘点记在本部门小仓（v0.7.11）
     const wh = scope.dept && type !== 'receipt' ? { warehouseId: scope.dept.warehouseId } : {};
     const base = { docType: type, docDate: form.docDate, note: form.note.trim(), action, ...wh };
     const lines = activeRows;
@@ -1081,17 +1141,24 @@ function DocForm({
             rejectReason: r.rejected && r.rejected > 0 ? r.line.rejectReason.trim() : '',
             redeliverMilli: r.rejected && r.rejected > 0 && r.line.redeliver.trim() ? (parseQty(r.line.redeliver) ?? 0) : 0,
             holdMilli: r.gap && r.gap > 0 && r.line.hold?.trim() ? (parseQty(r.line.hold) ?? 0) : 0,
-            priceCents: r.price,
+            // 单价只有急采带；别的收货由服务端取（采购单价 / 物料参考价 / 改单时原来的单价）
+            priceCents: urgent ? (r.price ?? null) : null,
             batchNo: r.line.batchNo?.trim() || null,
             producedOn: r.line.producedOn || null,
             expiresOn: r.line.expiresOn || null,
-            measure: r.line.measure ?? measureOf({ inventoryUnit: r.m!.inventoryUnit }, r.m!.weighed),
+            ...measureFields(r.m!, r.line),
             note: r.line.note,
           })),
         };
       }
     }
   };
+
+  /** 收货行交给服务端的计量方式、点数单位与换算（没有点数单位的不带后两项，与升级前的请求一样） */
+  function measureFields(m: Material, l: LineDraft) {
+    const mi = receiptMeasureInfo(m, l);
+    return { measure: mi.measure, ...(mi.unit && mi.factorMilli ? { measureUnit: mi.unit, measureFactorMilli: mi.factorMilli } : {}) };
+  }
 
   const finish = (doc: InvDoc, replayed: boolean, docs?: InvDoc[]) => {
     writeDraft(type, scope, null);
@@ -1456,7 +1523,7 @@ function DocForm({
           )}
           {type === 'receipt' && pos.length > 0 && (
             <Notice tone="info" title={`按采购单 ${pos.map((p) => p.docNo).join('、')} 收货`}>
-              单价与包装换算以采购单为准；本次合格实收不能超过未到数量，拒收部分不入库、不计货款。数量可以按实际改，没到的行可以删掉；采购单以外另加的物品按手填的单价入库，不算这张采购单的到货。
+              价格与包装换算以采购单为准（这里不用填价格）；本次合格实收不能超过未到数量，拒收部分不入库、不计货款。数量可以按实际改，没到的行可以删掉；采购单以外另加的物品按物料档案的参考价入账，不算这张采购单的到货。
               {pos.length > 1 && <> 几张一起验收：提交后按采购单和入库仓库各生成一张收货单，一起生效（有一张不过，整次都不保存）；另加的物品记在同一个仓里排在最前面的那张采购单的收货单上。</>}
               {pos.some((p) => p.lines.some((l) => l.weighed)) && <> 称重的物料按实际称重填，可以比订购数量多出 {data.weighTolerancePct}%，货款按实收重量算。</>}
             </Notice>
@@ -1500,7 +1567,7 @@ function DocForm({
               )}
             </div>
 
-            <LineHeader type={type} />
+            <LineHeader type={type} priced={urgent} />
 
             {rows.length === 0 && (isReturn ? !form.sourceDocId : true) && (
               <EmptyState
@@ -1532,6 +1599,7 @@ function DocForm({
                   row={r}
                   locked={locked}
                   qtyRef={(el) => qtyRefs.current.set(r.line.key, el)}
+                  priced={urgent}
                   onPatch={(p) => patchLine(r.line.key, p)}
                   onRemove={isReturn ? undefined : () => removeLine(r.line.key)}
                   place={
@@ -1587,14 +1655,14 @@ function DocForm({
                   materials={data.materials ?? []}
                   taken={takenMaterials}
                   disabledReason={(m) => {
-                    // 台面日耗品领到部门即算耗用，部门小仓不登记它的期初、耗用、报损、盘点（急采是收货，走上面的物品输入栏，v0.7.13）
+                    // 台面日耗品领到部门即算耗用，部门小仓不登记它的初始库存、耗用、报损、盘点（急采是收货，走上面的物品输入栏，v0.7.13）
                     if (!central && m.counterUse) return '台面日耗品，领到即耗用';
                     if (type === 'opening') return m.hasMoves ? '已有库存记录' : null;
                     if (OUTBOUND.includes(type)) return m.stockMilli <= 0 ? '无库存' : null;
                     return null;
                   }}
                   onPick={(m) => addMaterial(m)}
-                  placeholder={type === 'opening' ? '搜索还没有建期初的物料' : '搜索物料：编码 / 名称 / 规格，回车加入'}
+                  placeholder={type === 'opening' ? '搜索还没有录入初始库存的物料' : '搜索物料：编码 / 名称 / 规格，回车加入'}
                 />
               </div>
             )}
@@ -1645,7 +1713,8 @@ function DocForm({
       <footer className="shrink-0 border-t border-line bg-card/95 px-5 py-3 backdrop-blur md:px-7">
         <div className="mx-auto flex w-full max-w-[1180px] flex-wrap items-center gap-x-5 gap-y-2.5">
           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-1">
-            {(type === 'receipt' || type === 'supplier_return') && (
+            {/* 登记收货不出现价格（店主 2026-12-13）：合计货款只在急采（采购登记，要对上限）与退供应商上显示 */}
+            {(urgent || type === 'supplier_return') && (
               <span className="flex items-baseline gap-2">
                 <span className="text-[12.5px] font-semibold text-ink-3">{type === 'receipt' ? '确认货款' : '退货扣款'}</span>
                 <Money cents={totalAmount} className={cn('text-[20px] font-bold', type === 'receipt' ? 'text-pine' : 'text-clay')} />
@@ -1731,29 +1800,34 @@ const GRID: Record<InvDocType, string> = {
   issue_return: '@3xl:grid-cols-[minmax(0,1fr)_120px_200px_110px_minmax(0,0.5fr)_40px]',
   supplier_return: '@3xl:grid-cols-[minmax(0,1fr)_120px_200px_110px_110px_40px]',
   count: '@3xl:grid-cols-[minmax(0,1fr)_120px_200px_130px_minmax(0,0.5fr)_40px]',
-  // 收货列多：容器足够宽（≥1024px）才排成一行，平板上分两行并显示字段名
-  receipt: '@lg:grid-cols-3 @5xl:grid-cols-[minmax(0,1fr)_170px_170px_130px_140px_100px_40px]',
+  // 收货列多：容器足够宽（≥1024px）才排成一行，平板上分两行并显示字段名。登记收货不出现价格（店主 2026-12-13）：没有单价、金额两列
+  receipt: '@lg:grid-cols-3 @5xl:grid-cols-[minmax(0,1fr)_190px_190px_170px_40px]',
   transfer_out: '@3xl:grid-cols-[minmax(0,1fr)_200px_minmax(0,0.6fr)_40px]',
   transfer_in: '@3xl:grid-cols-[minmax(0,1fr)_200px_minmax(0,0.6fr)_40px]',
 };
 
+/** 急采（采购登记）的收货明细带单价、金额两列 */
+const RECEIPT_PRICED_GRID = '@lg:grid-cols-3 @5xl:grid-cols-[minmax(0,1fr)_170px_170px_130px_140px_100px_40px]';
+const RECEIPT_PRICED_HEADERS = ['物料', '送达数量', '合格实收', '拒收', '单价', '金额', ''];
+const gridOf = (type: InvDocType, priced?: boolean) => (type === 'receipt' && priced ? RECEIPT_PRICED_GRID : GRID[type]);
+
 const HEADERS: Record<InvDocType, string[]> = {
-  opening: ['物料', '期初数量', '备注', ''],
+  opening: ['物料', '初始库存数量', '备注', ''],
   issue: ['物料', '总仓库存', '领料数量', '领料后', '备注', ''],
   direct_use: ['物料', '当前库存', '耗用数量', '耗用后', '备注', ''],
   damage: ['物料', '当前库存', '报损数量', '报损后', '备注', ''],
   issue_return: ['物料（原领料）', '可退', '退回数量', '退回后总仓', '备注', ''],
   supplier_return: ['物料（原收货）', '可退', '退货数量', '退货后库存', '扣款', ''],
   count: ['物料', '账面数', '实盘数', '差异', '备注', ''],
-  receipt: ['物料', '送达数量', '合格实收', '拒收', '单价', '金额', ''],
+  receipt: ['物料', '送达数量', '合格实收', '拒收', ''],
   transfer_out: ['物料', '调出数量', '备注', ''],
   transfer_in: ['物料', '调入数量', '备注', ''],
 };
 
-function LineHeader({ type }: { type: InvDocType }) {
+function LineHeader({ type, priced }: { type: InvDocType; priced?: boolean }) {
   return (
-    <div className={cn('hidden gap-3 border-b border-line bg-paper-2/60 px-5 py-2 text-[12px] font-bold text-ink-3', type === 'receipt' ? '@5xl:grid' : '@3xl:grid', GRID[type])}>
-      {HEADERS[type].map((h, i) => (
+    <div className={cn('hidden gap-3 border-b border-line bg-paper-2/60 px-5 py-2 text-[12px] font-bold text-ink-3', type === 'receipt' ? '@5xl:grid' : '@3xl:grid', gridOf(type, priced))}>
+      {(type === 'receipt' && priced ? RECEIPT_PRICED_HEADERS : HEADERS[type]).map((h, i) => (
         <span key={i} className={cn(i > 0 && h && !['备注'].includes(h) && 'text-right')}>
           {h}
         </span>
@@ -1800,6 +1874,7 @@ function LineRow({
   type,
   row,
   locked,
+  priced,
   qtyRef,
   onPatch,
   onRemove,
@@ -1808,6 +1883,8 @@ function LineRow({
   type: InvDocType;
   row: Row;
   locked: boolean;
+  /** 收货明细带不带单价、金额（只有急采带，2026-12-13） */
+  priced?: boolean;
   qtyRef: (el: HTMLInputElement | null) => void;
   onPatch: (p: Partial<LineDraft>) => void;
   onRemove?: () => void;
@@ -1825,9 +1902,9 @@ function LineRow({
   const note = <Input value={line.note} onChange={(e) => onPatch({ note: e.target.value })} disabled={locked} placeholder="备注" aria-label="行备注" maxLength={100} className="h-10 text-[13px]" />;
 
   return (
-    <li className={cn('grid grid-cols-1 items-start gap-x-3 gap-y-2 px-5 py-3', type !== 'receipt' && '@lg:grid-cols-2', GRID[type], row.error && line.qty.text && 'bg-clay-soft/25')}>
+    <li className={cn('grid grid-cols-1 items-start gap-x-3 gap-y-2 px-5 py-3', type !== 'receipt' && '@lg:grid-cols-2', gridOf(type, priced), row.error && line.qty.text && 'bg-clay-soft/25')}>
       {type === 'receipt' ? (
-        <ReceiptCells row={row} locked={locked} qtyRef={qtyRef} onPatch={onPatch} remove={remove} place={place} />
+        <ReceiptCells row={row} locked={locked} priced={!!priced} qtyRef={qtyRef} onPatch={onPatch} remove={remove} place={place} />
       ) : (
         <>
           <div className="flex items-start justify-between gap-2 @lg:col-span-2 @3xl:col-span-1">
@@ -2019,6 +2096,7 @@ function BatchShelf({ listId, total, picked, onPickAll, onApply }: { listId: str
 function ReceiptCells({
   row,
   locked,
+  priced,
   qtyRef,
   onPatch,
   remove,
@@ -2026,6 +2104,8 @@ function ReceiptCells({
 }: {
   row: Row;
   locked: boolean;
+  /** 带单价、金额两格（只有急采，2026-12-13） */
+  priced: boolean;
   qtyRef: (el: HTMLInputElement | null) => void;
   onPatch: (p: Partial<LineDraft>) => void;
   remove: ReactNode;
@@ -2034,6 +2114,24 @@ function ReceiptCells({
   const { line, m } = row;
   if (!m) return null;
   const caption = (text: string) => <span className="mb-1 block text-[12px] font-semibold text-ink-3 @5xl:hidden">{text}</span>;
+  // 计量方式与点数单位（2026-12-13）：数量框的两档单位跟着走
+  const mi = receiptMeasureInfo(m, line);
+  const tier = receiptUnitTier(m, mi);
+  const pickMeasure = (k: ReceiptMeasure) => {
+    if (k === mi.measure) return;
+    const nextNeedsUnit = k === 'custom' || (k === 'weight' && !mi.weightNative);
+    // 换了点数单位：按原来的大单位填的数不能当成新单位的数，清掉重填（与数量框换单位先问一句是同一个顾虑，8.2.32 R9）
+    const tierChanges = mi.needsUnit || nextNeedsUnit;
+    const clear = (q: QtyEntry): QtyEntry => (tierChanges && q.unit === 'pack' && q.text.trim() ? { text: '', unit: 'pack' } : q);
+    onPatch({
+      measure: k,
+      measureUnit: nextNeedsUnit && k === 'weight' ? WEIGHT_UNIT_CHOICES[0] : '',
+      measureFactor: '',
+      delivered: clear(line.delivered),
+      accepted: clear(line.accepted),
+      ...(tierChanges ? { acceptedTouched: false } : {}),
+    });
+  };
   return (
     <>
       {place && (
@@ -2139,11 +2237,11 @@ function ReceiptCells({
       </div>
       <div className="min-w-0">
         {caption('送达数量')}
-        <QtyInput label="送达数量" material={m} value={line.delivered} inputRef={qtyRef} onChange={(v) => onPatch(line.acceptedTouched ? { delivered: v } : { delivered: v, accepted: v })} />
+        <QtyInput label="送达数量" material={tier} value={line.delivered} inputRef={qtyRef} onChange={(v) => onPatch(line.acceptedTouched ? { delivered: v } : { delivered: v, accepted: v })} />
       </div>
       <div className="min-w-0">
         {caption('合格实收')}
-        <QtyInput label="合格实收" material={m} value={line.acceptedTouched ? line.accepted : line.delivered} onChange={(v) => onPatch({ accepted: v, acceptedTouched: true })} />
+        <QtyInput label="合格实收" material={tier} value={line.acceptedTouched ? line.accepted : line.delivered} onChange={(v) => onPatch({ accepted: v, acceptedTouched: true })} />
       </div>
       <div className="min-w-0">
         {caption('拒收')}
@@ -2193,50 +2291,91 @@ function ReceiptCells({
           <span className="block text-ink-4 @5xl:pt-2.5 @5xl:text-right">无</span>
         )}
       </div>
-      <div className="min-w-0">
-        {caption(`单价（元/${row.poLine?.purchaseUnit ?? m.purchaseUnit}）`)}
-        <MoneyInput
-          value={row.poLine ? (row.poLine.priceCents == null ? '' : centsToInput(row.poLine.priceCents)) : line.price}
-          disabled={locked || !!row.poLine}
-          onChange={(e) => onPatch({ price: e.target.value })}
-          aria-label={`单价（元/${row.poLine?.purchaseUnit ?? m.purchaseUnit}）`}
-          className="h-10 text-right"
-        />
-        <p className="mt-1 hidden text-right text-[12px] text-ink-3 @5xl:block">{row.poLine ? '采购单价' : `元 / ${m.purchaseUnit}`}</p>
-      </div>
-      <div className="min-w-0 @5xl:text-right">
-        {caption('金额')}
-        {row.amount != null ? <Money cents={row.amount} className="text-[15px] font-bold text-pine @5xl:pt-2" /> : <span className="text-ink-4 @5xl:block @5xl:pt-2.5">—</span>}
-      </div>
+      {/* 单价、金额（店主 2026-12-13：登记收货不出现价格）：只有急采（采购登记）有这两格 */}
+      {priced && (
+        <>
+          <div className="min-w-0">
+            {caption(`单价（元/${m.purchaseUnit}）`)}
+            <MoneyInput value={line.price} disabled={locked} onChange={(e) => onPatch({ price: e.target.value })} aria-label={`单价（元/${m.purchaseUnit}）`} className="h-10 text-right" />
+            <p className="mt-1 hidden text-right text-[12px] text-ink-3 @5xl:block">元 / {m.purchaseUnit}</p>
+          </div>
+          <div className="min-w-0 @5xl:text-right">
+            {caption('金额')}
+            {row.amount != null ? <Money cents={row.amount} className="text-[15px] font-bold text-pine @5xl:pt-2" /> : <span className="text-ink-4 @5xl:block @5xl:pt-2.5">—</span>}
+          </div>
+        </>
+      )}
       <span className="hidden justify-self-end @5xl:block">{remove}</span>
       {/* 有效期（8.3.12 FR-01）：每行都能填；管效期的物料必填，其余选填 */}
-      {/* 计量方式（8.3.13 FR-02）：按数量（整数）或按重量（库存单位是重量单位才能选），同一条不混用 */}
+      {/* 计量方式（8.3.13 FR-02；店主 2026-12-13 加自定义单位）：按台 / 件数（整数）、按重量、自定义单位，同一条不混用 */}
       <div className="flex flex-wrap items-center gap-2 @lg:col-span-3 @5xl:col-span-full" data-testid="receipt-measure">
-        <span className="text-[12px] font-semibold text-ink-3">计量方式</span>
-        {RECEIPT_MEASURES.map((k) => {
-          const current = line.measure ?? measureOf({ inventoryUnit: m.inventoryUnit }, m.weighed);
-          const weightOk = m.weighed || isWeightUnit(m.inventoryUnit);
-          const off = k === 'weight' && !weightOk;
-          return (
-            <button
-              key={k}
-              type="button"
-              aria-pressed={current === k}
-              disabled={locked || off}
-              title={off ? `库存单位「${m.inventoryUnit}」不是重量单位，只能按数量` : undefined}
-              onClick={() => onPatch({ measure: k })}
-              className={cn(
-                'tap relative h-8 rounded-full px-3 text-[12.5px] font-semibold',
-                current === k ? 'bg-ink text-paper' : 'border border-line-strong bg-card text-ink-2',
-                off && 'opacity-40',
-              )}
-              data-testid={`receipt-measure-${k}`}
-            >
-              {RECEIPT_MEASURE_LABELS[k]}
-              {k === 'weight' && weightOk ? `（${m.inventoryUnit}）` : ''}
-            </button>
-          );
-        })}
+        <span className="text-[12px] font-semibold text-ink-3">怎么点数</span>
+        {RECEIPT_MEASURES.map((k) => (
+          <button
+            key={k}
+            type="button"
+            aria-pressed={mi.measure === k}
+            disabled={locked}
+            onClick={() => pickMeasure(k)}
+            className={cn('tap relative h-8 rounded-full px-3 text-[12.5px] font-semibold', mi.measure === k ? 'bg-ink text-paper' : 'border border-line-strong bg-card text-ink-2')}
+            data-testid={`receipt-measure-${k}`}
+          >
+            {k === 'count' || (k === 'weight' && mi.weightNative) ? receiptMeasureText(k, m.inventoryUnit) : RECEIPT_MEASURE_LABELS[k]}
+          </button>
+        ))}
+        {mi.needsUnit && (
+          <span className="flex flex-wrap items-center gap-1.5 text-[12.5px] text-ink-2" data-testid="receipt-measure-unit">
+            <span className="font-semibold">1</span>
+            {mi.measure === 'weight' ? (
+              <Select
+                fullWidth={false}
+                value={line.measureUnit ?? ''}
+                disabled={locked}
+                onChange={(e) => onPatch({ measureUnit: e.target.value })}
+                className="h-9 w-20 text-[13px]"
+                aria-label="重量单位"
+                data-testid="receipt-measure-unit-name"
+              >
+                {line.measureUnit && !(WEIGHT_UNIT_CHOICES as readonly string[]).includes(line.measureUnit) && <option value={line.measureUnit}>{line.measureUnit}</option>}
+                {WEIGHT_UNIT_CHOICES.map((u) => (
+                  <option key={u} value={u}>
+                    {u}
+                  </option>
+                ))}
+              </Select>
+            ) : (
+              <Input
+                fullWidth={false}
+                value={line.measureUnit ?? ''}
+                disabled={locked}
+                maxLength={MEASURE_UNIT_MAX}
+                onChange={(e) => onPatch({ measureUnit: e.target.value })}
+                placeholder="单位，如 包"
+                className="h-9 w-28 text-[13px]"
+                aria-label="自定义单位的名称"
+                data-testid="receipt-measure-unit-name"
+              />
+            )}
+            <span>=</span>
+            <Input
+              fullWidth={false}
+              value={line.measureFactor ?? ''}
+              disabled={locked}
+              inputMode="decimal"
+              onChange={(e) => onPatch({ measureFactor: e.target.value })}
+              placeholder="多少"
+              className="h-9 w-24 text-right text-[13px]"
+              aria-label={`1 个单位折合多少${m.inventoryUnit}`}
+              data-testid="receipt-measure-factor"
+            />
+            <span className="font-semibold">{m.inventoryUnit}</span>
+            <span className="text-[12px] text-ink-3">
+              {mi.unit && mi.factorMilli
+                ? `数量按「${mi.unit}」填，入库按 ${conversionText(mi.unit, mi.factorMilli, m.inventoryUnit)} 折成${m.inventoryUnit}`
+                : `填好单位和换算，再按这个单位填数量；库存仍按${m.inventoryUnit}记`}
+            </span>
+          </span>
+        )}
       </div>
       <div className="flex flex-wrap items-center gap-2 @lg:col-span-3 @5xl:col-span-full" data-testid="receipt-expiry">
         <span className="text-[12px] font-semibold text-ink-3">{m.expiryTracked ? '效期（必填）' : '有效期（选填）'}</span>
@@ -2277,7 +2416,7 @@ function ReceiptCells({
         </label>
         {m.shelfLifeDays && <span className="text-[12px] text-ink-3">保质期 {m.shelfLifeDays} 天（只填生产日期的按它算）</span>}
       </div>
-      {row.error && (line.delivered.text || line.price) && <p className="text-[12px] font-semibold text-clay @lg:col-span-3 @5xl:col-span-full">{row.error}</p>}
+      {row.error && (line.delivered.text || line.price || mi.needsUnit) && <p className="text-[12px] font-semibold text-clay @lg:col-span-3 @5xl:col-span-full">{row.error}</p>}
     </>
   );
 }

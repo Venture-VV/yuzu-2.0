@@ -155,7 +155,7 @@ export function centralStockOf(
   };
 }
 
-/** 替代品能选的物料：受管、在用、总仓有结存的；带分类，核库时同类的排前面当「平替」推荐（ES38） */
+/** 替代品能选的物料：库存物料、在用、总仓有结存的；带分类，核库时同类的排前面当「平替」推荐（ES38） */
 export async function stockMaterialOptions(db: Db): Promise<StockMaterialOption[]> {
   return db<StockMaterialOption[]>`
     SELECT id, code, name, specification, category, inventory_unit, decimals, stock_milli FROM materials
@@ -310,13 +310,13 @@ export async function submitStockCheck(deps: Deps, requestId: number, raw: unkno
         if (d.decision === 'purchase') {
           plans.push({ lineId: l.id, decision: 'purchase', issued: 0, subId: null, subQty: null });
         } else if (d.decision === 'issue') {
-          if (!m.active || !m.tracked) throw unprocessable('MATERIAL_INACTIVE', `「${m.name}」已停用或不是受管物料，不能领用，请选转采购`);
+          if (!m.active || !m.tracked) throw unprocessable('MATERIAL_INACTIVE', `「${m.name}」已停用或不是库存物料，不能领用，请选转采购`);
           const q = issueQty(l, m, d.qtyMilli);
           issues.push({ materialId: m.id, qtyMilli: q.base, enteredQtyMilli: q.enteredQtyMilli, enteredUnit: q.enteredUnit, note: `${r.docNo} 第 ${l.lineNo} 行` });
           plans.push({ lineId: l.id, decision: 'issue', issued: q.issued, subId: null, subQty: null });
         } else {
           const s = mats.get(d.materialId);
-          if (!s || !s.active || !s.tracked) throw unprocessable('MATERIAL_INACTIVE', '替代的物料不存在、已停用或不是受管物料');
+          if (!s || !s.active || !s.tracked) throw unprocessable('MATERIAL_INACTIVE', '替代的物料不存在、已停用或不是库存物料');
           if (s.id === m.id) throw badRequest(`第 ${l.lineNo} 行：替代要换一种物料，同一种请选「领用」`);
           if (!fitsDecimals(d.qtyMilli, s.decimals)) throw badRequest(`「${s.name}」最多 ${s.decimals} 位小数（单位：${s.inventoryUnit}）`);
           if (d.qtyMilli > s.stockMilli) throw unprocessable('INSUFFICIENT_STOCK', `「${s.name}」总仓只有 ${formatQty(s.stockMilli)} ${s.inventoryUnit}`);

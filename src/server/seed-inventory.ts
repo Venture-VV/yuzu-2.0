@@ -128,12 +128,12 @@ async function seedDocs(sql: Sql, config: AppConfig) {
     return l!.id;
   };
 
-  // 期初库存（店主确认）
+  // 初始库存（店主确认）
   const opening = demo.openingInventory;
   await doc(opening.id, owner, {
     docType: 'opening',
     docDate: opening.date,
-    note: '首轮试点期初盘点（模拟）',
+    note: '首轮试点初始库存盘点（模拟）',
     approveNow: true,
     lines: opening.lines.map((l) => ({ materialId: materials.get(l.materialCode)!, qtyMilli: q(l.quantity) })),
   });

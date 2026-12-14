@@ -112,7 +112,7 @@ function Materials({ editable, quotes }: { editable: boolean; quotes?: MaterialQ
     'material',
     list.map((m) => m.id),
   );
-  // 批量改分类（2026-12-09 需求 1，从采购商城「物料主档」挪过来）：只勾受管物料
+  // 批量改分类（2026-12-09 需求 1，从采购商城「物料主档」挪过来）：只勾库存物料
   const shopTools = useMaterialShopTools();
   const [picked, setPicked] = useState<number[]>([]);
   const togglePick = (id: number) => setPicked((ids) => (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]));
@@ -292,7 +292,7 @@ function Materials({ editable, quotes }: { editable: boolean; quotes?: MaterialQ
             headerClassName: 'w-[110px]',
             cell: (m) => (
               <span className="flex flex-wrap gap-1">
-                {!m.tracked ? <Badge tone="lake">候选</Badge> : m.active ? <Badge tone="pine">受管</Badge> : <Badge>已停用</Badge>}
+                {!m.tracked ? <Badge tone="lake">候选</Badge> : m.active ? <Badge tone="pine">库存物料</Badge> : <Badge>已停用</Badge>}
                 {m.replenishMode === 'on_demand' && <Badge tone="lake">按需采购</Badge>}
                 {m.replenishMode === 'stock' && <Badge tone="lake">常备</Badge>}
                 {m.counterUse && <Badge tone="lake">台面日耗品</Badge>}
@@ -350,7 +350,7 @@ export function MaterialDialog({
     setError(null);
   }
   const m = editing && editing !== 'new' ? editing : null;
-  // 任何一个仓有流水（部门小仓的期初、急采也算）就不能再改库存单位（v0.7.11）；小数位只能增加（例如改成称重，v0.7.13）
+  // 任何一个仓有流水（部门小仓的初始库存、急采也算）就不能再改库存单位（v0.7.11）；小数位只能增加（例如改成称重，v0.7.13）
   const unitLocked = !!m?.anyMoves;
   const minDecimals = unitLocked && m ? m.decimals : 0;
   const set = (p: Partial<typeof form>) => setForm((f) => ({ ...f, ...p }));
@@ -605,7 +605,7 @@ export function MaterialDialog({
             />
             <span>
               <span className="font-bold">效期管理</span>
-              <span className="block text-[12px] text-ink-3">食品、药品、化学品等：收货时填批号与到期日，库存「待滞与临期」里看快到期的批次（先进先出推算剩下的是哪几批）</span>
+              <span className="block text-[12px] text-ink-3">食品、药品、化学品等：收货时填批号与到期日，库存「久未出库与快过期」里看快过期的批次（先进先出推算剩下的是哪几批）</span>
               {form.expiryTracked && (
                 <span className="mt-1 flex items-center gap-1.5">
                   保质期
@@ -637,7 +637,7 @@ export function MaterialDialog({
             onChange={(v) => set({ tracked: v === 'on' })}
             className="w-full"
             options={[
-              { value: 'on', label: '受管物料' },
+              { value: 'on', label: '库存物料（管库存）' },
               { value: 'off', label: '候选（暂不管）', disabled: unitLocked },
             ]}
           />

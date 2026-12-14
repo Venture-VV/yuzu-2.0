@@ -28,7 +28,7 @@ export const MaterialPicker = forwardRef<
     onPick: (m: Material) => void;
     /** 已在单据里的物料：灰显并提示 */
     taken?: Set<number>;
-    /** 不可选的物料及原因（例如已有流水不能建期初） */
+    /** 不可选的物料及原因（例如已有流水不能再录入初始库存） */
     disabledReason?: (m: Material) => string | null;
     placeholder?: string;
     className?: string;
@@ -100,7 +100,7 @@ export const MaterialPicker = forwardRef<
           role="listbox"
           className="scroll-thin absolute top-[calc(100%+6px)] right-0 left-0 z-30 max-h-[320px] animate-rise overflow-y-auto rounded-lg border border-line bg-card p-1.5 shadow-pop"
         >
-          {list.length === 0 && <li className="px-3 py-6 text-center text-[13px] text-ink-3">没有匹配的受管物料</li>}
+          {list.length === 0 && <li className="px-3 py-6 text-center text-[13px] text-ink-3">没有匹配的库存物料</li>}
           {list.map((m, i) => {
             const reason = reasonOf(m);
             return (
