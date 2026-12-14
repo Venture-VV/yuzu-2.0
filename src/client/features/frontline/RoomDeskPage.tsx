@@ -41,7 +41,7 @@ import { useCan, useSession } from '../../lib/session';
 import { cn, isTypingTarget } from '../../lib/utils';
 import { LoadFailed } from '../../components/LoadFailed';
 import { useToast } from '../../components/Toast';
-import { Button, Kbd, Notice, Skeleton } from '../../components/ui';
+import { Badge, Button, Kbd, Notice, Skeleton } from '../../components/ui';
 import { PendingPanel, useFrontdeskOp } from '../frontdesk/pending';
 import { clockroomKey, foundPosted, useRefreshRoomCenter, useRoomAction, useRoomCenter } from './roomQueries';
 import { TodayBookings } from './TodayBookings';
@@ -1148,10 +1148,15 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
         <Button size="sm" className="ml-auto" icon={<Search className="size-4" aria-hidden />} onClick={() => setRecords('all')} data-testid="room-records-open">
           记录查询
         </Button>
-        {/* 店主 2026-12-14：先设今天的查房员（当天在班的康美部员工），待清的房只派给他们 */}
+        {/* 店主 2026-12-14：先设今天的查房员（当天在班的康美部员工），待清的房只派给他们；还没派的待清房、各人工作量、一键分配都在点开的窗口里，不在页面上常驻一行 */}
         {can('room.housekeep') && (
           <Button size="sm" variant="secondary" icon={<Brush className="size-4" aria-hidden />} onClick={d12.openInspectors} data-testid="room-inspectors-head">
-            查房员
+            查房
+            {d12.unassigned > 0 && (
+              <Badge tone="clay" className="num h-[18px] px-1.5 text-[12px]">
+                待派 {d12.unassigned}
+              </Badge>
+            )}
           </Button>
         )}
       </header>

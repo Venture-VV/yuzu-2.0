@@ -1,7 +1,8 @@
 /**
  * 查房员（店主 2026-12-14，docs/CRM_ROOM_FLOW.md 第 49 节）：主管从当天在班的康美部员工里点几位当今天的查房员，
- * 待清的技师房、床位只派给他们——选中那间输 qs 手动指派只在查房员里选，上面一条「一键分配」按床位均匀分。
- * 这里是设查房员的窗口：列出本店康美部的员工、在不在班、今天查完几间（几床）、手上几间，勾上的就是今天的查房员。
+ * 待清的技师房、床位只派给他们——选中那间输 qs 手动指派只在查房员里选，「一键分配」按床位均匀分。
+ * 这里是页头「查房」打开的窗口（店主 2026-12-14：不在房态页上常驻占一行，点入口弹窗看）：最上面是还没派查房员的待清房和「一键分配」，
+ * 下面列本店康美部的员工、在不在班、今天查完几间（几床）、手上几间，勾上的就是今天的查房员。
  * 每次保存带一个操作编号（R14 结果待确认）：发之前把编号与原请求存进本机浏览器并读回核对，存不下就不发；
  * 没收到回应（断网、超时、服务器出错）的留着，勾选锁住、按钮变「再试一次」原样重提同一个编号——关掉窗口、刷新页面回来照样在；
  * 服务端同编号只返回、不再改，所以不会把别人后来改的名单改回去。成功或明确被拒绝才删；别的营业日留下的不再提交，直接删。
@@ -10,7 +11,7 @@
  */
 import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { inspectorLoadText, MAX_INSPECTORS, type InspectorBoard, type InspectorStaff } from '@shared/room-center-1211';
+import { inspectorLoadText, MAX_INSPECTORS, type InspectorBoard } from '@shared/room-center-1211';
 import { api, isRejected } from '../../lib/api';
 import { useSession } from '../../lib/session';
 import { cn, uuid } from '../../lib/utils';
@@ -71,21 +72,33 @@ function writePending(p: InspectorsPending | null): boolean {
 
 const UNSURE = '没连上，不知道设没设好：点「再试一次」按那次的勾选原样核对一次（设过的不会重复设，也不会盖掉别人后来的改动）';
 
-/** 今天的查房员与工作量；stamp 变了（房间上的查房任务有变化）再取一次，不另外轮询 */
-export function useInspectors(enabled: boolean, stamp: string) {
-  return useQuery({ queryKey: [...KEY, stamp], queryFn: fetchBoard, enabled });
-}
-
 /** 设查房员、指派、一键分配以后：各处的查房员名单都重新取 */
 export function useRefreshInspectors() {
   const qc = useQueryClient();
   return () => void qc.invalidateQueries({ queryKey: KEY });
 }
 
-/** 一位查房员今天一共几间（查完的 + 手上的），用在上面一条的名单里 */
-export const inspectorShare = (s: InspectorStaff) => `${s.name} ${s.doneRooms + s.openRooms} 间 / ${s.doneBeds + s.openBeds} 床`;
+/** 一键分配的结果，写在窗口里 */
+export interface AutoOutcome {
+  ok: boolean;
+  title: string;
+  detail?: string;
+}
 
-export function InspectorsDialog({ onClose, onSaved }: { onClose: () => void; onSaved: (b: InspectorBoard) => void }) {
+export function InspectorsDialog({
+  waiting,
+  autoBusy,
+  onAuto,
+  onClose,
+  onSaved,
+}: {
+  /** 还没派查房员的待清房（房号） */
+  waiting: string[];
+  autoBusy: boolean;
+  onAuto: () => Promise<AutoOutcome | null>;
+  onClose: () => void;
+  onSaved: (b: InspectorBoard) => void;
+}) {
   const q = useQuery({ queryKey: [...KEY, 'dialog'], queryFn: fetchBoard, refetchOnMount: 'always' });
   const session = useSession();
   const me = session.staff.id;
@@ -96,6 +109,7 @@ export function InspectorsDialog({ onClose, onSaved }: { onClose: () => void; on
   // 结果不确定的那一次提交（本机记着的）：原样留着，再点就用同一个操作编号重提
   const [pending, setPending] = useState<InspectorsPending | null>(() => readPending(me, storeId));
   const [problem, setProblem] = useState<string | null>(() => (pending ? UNSURE : null));
+  const [autoNote, setAutoNote] = useState<AutoOutcome | null>(null);
   const b = q.data;
   const stale = !!(b && pending && pending.date !== b.date);
   useEffect(() => {
@@ -108,6 +122,13 @@ export function InspectorsDialog({ onClose, onSaved }: { onClose: () => void; on
   const seen = b ? b.staff.filter((s) => s.inspector).map((s) => s.id) : [];
   const on = pending ? new Set(pending.staffIds) : (picked ?? new Set(seen));
   const toggle = (id: number, yes: boolean) => setPicked(new Set([...on].filter((x) => x !== id).concat(yes ? [id] : [])));
+  const changed = on.size !== seen.length || seen.some((id) => !on.has(id));
+  // 一键分配按库里存着的名单分：勾了没保存的、结果待确认的先保存
+  const autoBlock = !b ? '正在取查房员…' : pending ? '上次保存还没确认：先点「再试一次」' : changed ? '勾选改了还没保存：先保存查房员' : !seen.length ? '今天还没设查房员：先在下面勾上、保存' : null;
+  const auto = async () => {
+    setAutoNote(null);
+    setAutoNote(await onAuto());
+  };
   const save = async () => {
     if (!b || busy || stale) return;
     const req = pending ?? { clientKey: uuid(), staffId: me, storeId, date: b.date, staffIds: [...on], seen };
@@ -147,12 +168,12 @@ export function InspectorsDialog({ onClose, onSaved }: { onClose: () => void; on
       open
       onClose={onClose}
       width="max-w-xl"
-      title="今天的查房员"
+      title="查房"
       description={b ? `${b.date} 营业日 · 勾上的是今天的查房员；待清的技师房、床位只派给他们，一键分配按床位均匀分` : '正在取本店康美部的员工…'}
       footer={
         <>
           <Button variant="secondary" onClick={onClose}>
-            取消
+            关闭
           </Button>
           <Button loading={busy} disabled={!b || on.size > MAX_INSPECTORS} onClick={() => void save()} data-testid="insp-save">
             {pending && !busy ? '再试一次' : `保存（${on.size} 位）`}
@@ -161,6 +182,27 @@ export function InspectorsDialog({ onClose, onSaved }: { onClose: () => void; on
       }
     >
       <div className="flex flex-col gap-2" data-testid="inspectors-dialog">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-[10px] border border-line bg-paper-2 px-3 py-2" data-testid="insp-waiting">
+          <span className="min-w-0 flex-1 text-[13px] text-ink-2">
+            {waiting.length ? (
+              <>
+                <b className="num text-ink">待清 {waiting.length} 间</b>还没派查房员：{waiting.slice(0, 12).join('、')}
+                {waiting.length > 12 ? ' 等' : ''}
+              </>
+            ) : (
+              '待清的房间都有人在查了'
+            )}
+          </span>
+          <Button size="sm" loading={autoBusy} disabled={!waiting.length || !!autoBlock} onClick={() => void auto()} data-testid="room-clean-auto">
+            一键分配
+          </Button>
+          {waiting.length > 0 && autoBlock && <span className="w-full text-[12px] text-ink-3">{autoBlock}</span>}
+        </div>
+        {autoNote && (
+          <Notice tone={autoNote.ok ? 'success' : 'error'} title={autoNote.title} data-testid="insp-auto-note">
+            {autoNote.detail}
+          </Notice>
+        )}
         {problem && <Notice tone="error" title={problem} />}
         {q.isError && <Notice tone="error" title="康美部的员工没取到：关掉再开一次" />}
         {b && b.staff.length === 0 && (

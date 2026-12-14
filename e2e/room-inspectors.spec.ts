@@ -78,7 +78,7 @@ async function setMine(page: Page, staffId: number, on: boolean) {
 }
 
 test.describe('前端线 · 房态 · 查房员（店主 2026-12-14）', () => {
-  test('页头「查房员」设今天的查房员；qs 只在查房员里选、写着今天查了几间；派了卡片写「查房中」', async ({ page }, testInfo) => {
+  test('页头「查房」（写着待派几间）弹窗里设今天的查房员；qs 只在查房员里选、写着今天查了几间；派了卡片写「查房中」', async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== '门店电脑', '要建账号、导入专用房间、改房态，只在门店电脑尺寸跑一次');
     await login(page, 'linlan');
     const spaceId = await ensureRoom(page);
@@ -95,10 +95,15 @@ test.describe('前端线 · 房态 · 查房员（店主 2026-12-14）', () => {
         staffId,
       ] as const);
 
-      // 页头「查房员」：列本店康美部的员工，勾上保存
+      // 店主 2026-12-14：还没派的待清房不在页面上常驻一行，页头「查房」上写待派几间，点开弹窗看
+      await expect(page.getByTestId('room-clean-bar')).toHaveCount(0);
+      await expect(page.getByTestId('room-inspectors-head')).toContainText('待派');
+
+      // 页头「查房」：最上面是还没派的待清房（有这间）与一键分配，下面列本店康美部的员工，勾上保存
       await page.getByTestId('room-inspectors-head').click();
       const dialog = page.getByRole('dialog');
       await expect(dialog.getByTestId('inspectors-dialog')).toBeVisible();
+      await expect(dialog.getByTestId('insp-waiting')).toContainText(ROOM);
       const row = dialog.getByTestId(`insp-row-${staffId}`);
       await expect(row).toContainText(KM_NAME);
       await expect(row).toContainText('今天查完');
@@ -106,6 +111,9 @@ test.describe('前端线 · 房态 · 查房员（店主 2026-12-14）', () => {
       await expect(dialog.getByTestId(`insp-check-${staffId}`)).toBeEnabled();
       await dialog.getByTestId(`insp-check-${staffId}`).check();
       await expect(dialog.getByTestId('insp-save')).toContainText('保存');
+      // 勾了还没保存：一键分配先不让点（按库里存着的名单分）
+      await expect(dialog.getByTestId('room-clean-auto')).toBeDisabled();
+      await expect(dialog.getByTestId('insp-waiting')).toContainText('先保存查房员');
       await expectFits(page);
       // 回应丢了（服务端已经设好、页面没收到）：窗口不关，勾选锁住、按钮变「再试一次」；刷新页面回来照样在（R14，存在本机）
       let lost = 0;
@@ -131,9 +139,13 @@ test.describe('前端线 · 房态 · 查房员（店主 2026-12-14）', () => {
       await expect(page.locator('[role="dialog"]')).toHaveCount(0);
       expect(lost).toBe(1);
 
-      // 上面一条：这间待清还没派，写着今天的查房员
-      await expect(page.getByTestId('room-clean-bar')).toBeVisible();
-      await expect(page.getByTestId('room-clean-crew')).toContainText(KM_NAME);
+      // 再打开「查房」：这位是今天的查房员、写着今天几间，这间还在待派里，一键分配能点了（这里不点，不动演示库里别的待清房）
+      await page.getByTestId('room-inspectors-head').click();
+      await expect(dialog.getByTestId(`insp-row-${staffId}`)).toContainText('今天的查房员');
+      await expect(dialog.getByTestId('insp-waiting')).toContainText(ROOM);
+      await expect(dialog.getByTestId('room-clean-auto')).toBeEnabled();
+      await page.keyboard.press('Escape');
+      await expect(page.locator('[role="dialog"]')).toHaveCount(0);
 
       // 选中这间输 qs：只在查房员里选，选项写今天查了几间
       await page.getByTestId(`room-${ROOM}`).click();
