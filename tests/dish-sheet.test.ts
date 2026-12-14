@@ -129,6 +129,24 @@ describe('菜品 SKU 表：导出', () => {
     expect(code(await apply(p.body))).toBe('IMPORT_NOTHING');
   });
 
+  it('商品库还没发编码的菜（刚建的、还没归类的）：编码空着的那一行按菜名对上，不当成新菜、不报重名', async () => {
+    const { header, rows } = await exported();
+    const pork = (await dishOf('回锅肉'))!;
+    // 让这道菜暂时没有编码：把商品库那一行挪开（测完挪回来）
+    const key = String(pork.id);
+    await ctx.sql`UPDATE product_skus SET source_key = ${'moved-' + key} WHERE source_kind = 'service_item' AND source_key = ${key}`;
+    try {
+      const records = rows.map((r) => asRecord(header, r)).map((r) => (r['菜品名称'] === '回锅肉' ? { ...r, SKU编码: '' } : r));
+      const p = await preview(sheetFile(header, records));
+      expect(p.status, JSON.stringify(p.body)).toBe(200);
+      expect(p.body.issues).toEqual([]);
+      expect(p.body.changes).toEqual([]);
+      expect(p.body.notes.some((n) => n.name === '回锅肉' && /还没发编码/.test(n.message))).toBe(true);
+    } finally {
+      await ctx.sql`UPDATE product_skus SET source_key = ${key} WHERE source_kind = 'service_item' AND source_key = ${'moved-' + key}`;
+    }
+  });
+
   it('只有水吧维护权限、没有「导入菜品表」的看不到、传不了', async () => {
     const r = await ctx.app.inject({ method: 'GET', url: '/api/dining/dishes/sheet.xlsx', headers: { cookie: waterOnly } });
     expect(r.statusCode).toBe(403);

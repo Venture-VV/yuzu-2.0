@@ -590,6 +590,9 @@ function planSheet(s: SheetState, rows: DishSheetRow[], opts: { actor: Actor; ex
   const issues: DishSheetIssue[] = [];
   const notes: DishSheetIssue[] = [];
   const byCode = new Map(s.dishes.filter((d) => d.code).map((d) => [d.code.toUpperCase(), d]));
+  // 还没有编码的菜（商品库每分钟发一次号；归不了类的要在商品库里先归类）：编码空着的行按菜名对上这一道
+  const uncodedByName = new Map<string, DishNow[]>();
+  for (const d of s.dishes.filter((x) => !x.code)) uncodedByName.set(d.name.toLowerCase(), [...(uncodedByName.get(d.name.toLowerCase()) ?? []), d]);
   const byId = new Map(s.dishes.map((d) => [d.id, d]));
   const stationByName = (n: string) => s.stations.find((x) => x.name.trim().toLowerCase() === n.trim().toLowerCase());
   const seenCodes = new Map<string, number>();
@@ -614,6 +617,9 @@ function planSheet(s: SheetState, rows: DishSheetRow[], opts: { actor: Actor; ex
       const dup = seenCodes.get(r.code.toUpperCase());
       if (dup !== undefined) bad(`SKU 编码「${r.code}」和第 ${dup} 行重复了`);
       seenCodes.set(r.code.toUpperCase(), r.row);
+    } else if (r.name && uncodedByName.get(r.name.toLowerCase())?.length === 1) {
+      cur = uncodedByName.get(r.name.toLowerCase())![0]!;
+      notes.push({ row: r.row, name: label, message: '这道菜商品库还没发编码：按菜名对上了（发了号以后导出的表里就有编码）' });
     }
     if (cur) {
       if (seenIds.has(cur.id)) bad(`「${cur.name}」在表里出现了两次`);
@@ -1087,6 +1093,8 @@ export function registerDishSheetRoutes(app: FastifyInstance, deps: Deps) {
   // 导出、上传、退回：「导入菜品表」或能管价目的人（与原来的价目表上传同一批人）；每道菜在锁里再按出品口、定价核对
   const sheet = guardAny('dish.import', 'catalog.manage');
   app.get('/api/dining/dishes/sheet.xlsx', { preHandler: sheet }, async (_req, reply) => {
+    // 先让商品库给刚建的菜发号（和每分钟的任务同一个；没有要发的只读不写），导出的表里尽量都有编码
+    await syncProductLibrary(sql).catch(() => undefined);
     const { buffer, fileName } = await dishSheetXlsx(sql);
     reply.header('content-type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet').header('content-disposition', `attachment; filename*=UTF-8''${encodeURIComponent(fileName)}`);
     return buffer;
