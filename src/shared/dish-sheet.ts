@@ -6,6 +6,8 @@ import { MEAL_PERIOD_KEYS, type MealPeriodKey } from './dining-meals';
 import type { DiningOutlet } from './dining';
 
 /** 工作表名（照店主的模板） */
+import type { TierPrice } from './catalog';
+
 export const DISH_SHEET_NAME = 'SKU餐段矩阵';
 export const DISH_SHEET_NOTES_NAME = '说明';
 export const DISH_SHEET_FILE = '菜品SKU表.xlsx';
@@ -66,6 +68,8 @@ export interface DishSheetRow {
   coStations: { name: string; task: string }[];
   /** 售价（分）；null = 待定价 */
   price: number | null;
+  /** 只在留底里有：几档价原样（分），退回时照它改回去（表里只有一个售价，SM11） */
+  tierPrices?: TierPrice[];
 }
 
 export const mealsText = (meals: readonly MealPeriodKey[]): string =>

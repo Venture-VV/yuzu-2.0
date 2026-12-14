@@ -204,6 +204,9 @@ describe('菜品 SKU 表：上传', () => {
     expect(after.zoneIds).toEqual([zone]);
     expect(after.printStations?.map((s) => [s.stationId, s.task])).toEqual([[station['面点档'], '饼']]);
     const noodle = (await dishOf('酸辣粉'))!;
+    // 价目分类按出品口（SM12：餐厅「餐饮」），点单分类「面食」另存——券按价目分类认（Codex #589 P1）
+    const [cat] = await ctx.sql<{ category: string; diningGroup: string }[]>`SELECT category, dining_group FROM service_items WHERE id = ${noodle.id}`;
+    expect(cat).toEqual({ category: '餐饮', diningGroup: '面食' });
     expect(noodle).toMatchObject({ active: true, outlet: 'restaurant', group: '面食', stationId: station['面点档'] });
     expect(noodle.prices).toEqual([{ tier: 'standard', price: 2250 }]);
     expect((await dishOf('拍黄瓜'))!.active).toBe(false);
@@ -275,5 +278,99 @@ describe('菜品 SKU 表：退回上一份', () => {
     // 退过的再退：拒绝
     const again = await api(ctx.app, ctx.owner, 'POST', '/api/dining/dishes/sheet/rollback/preview', { uploadId: latest.id });
     expect(code(again)).toBe('DISH_SHEET_ROLLED_BACK');
+  });
+});
+
+describe('菜品 SKU 表：审查补的（Codex #589）', () => {
+  const exportedRecords = async () => {
+    const { header, rows } = await exported();
+    return { header, records: rows.map((r) => asRecord(header, r)) };
+  };
+  const applyRecords = async (header: string[], records: Record<string, string>[]) => {
+    const p = await preview(sheetFile(header, records));
+    expect(p.status, JSON.stringify(p.body)).toBe(200);
+    expect(p.body.issues, JSON.stringify(p.body.issues)).toEqual([]);
+    const r = await apply(p.body);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    return p.body;
+  };
+  const porkId = async () => (await dishOf('回锅肉'))!.id;
+
+  it('第 3 个同时出单档口表里没有格子：原样留着；只改出餐时间也推进版本（之前打开的编辑框保存不会把旧值写回去）', async () => {
+    const r = await api(ctx.app, ctx.owner, 'POST', '/api/admin/dining/stations', { name: '凉菜档' });
+    station['凉菜档'] = r.body.stations.find((s: { name: string }) => s.name === '凉菜档').id;
+    const id = await porkId();
+    await ctx.sql`DELETE FROM dish_print_stations WHERE item_id = ${id}`;
+    for (const [n, at, task] of [
+      [0, '面点档', '饼'],
+      [1, '水吧台', ''],
+      [2, '凉菜档', ''],
+    ] as const) {
+      await ctx.sql`INSERT INTO dish_print_stations (item_id, station_id, task, sort_no) VALUES (${id}, ${station[at]!}, ${task}, ${n})`;
+    }
+    const { header, records } = await exportedRecords();
+    const pork = records.find((x) => x['菜品名称'] === '回锅肉')!;
+    expect([pork['档口2'], pork['档口3']]).toEqual(['面点档（饼）', '水吧台']);
+    const same = await preview(sheetFile(header, records));
+    expect(same.body.changes.filter((c) => c.name === '回锅肉')).toEqual([]);
+    expect(same.body.notes.some((n) => n.name === '回锅肉' && /第 3 个同时出单档口「凉菜档」/.test(n.message))).toBe(true);
+    const revOf = async () => (await ctx.sql<{ at: string }[]>`SELECT updated_at::text AS at FROM service_items WHERE id = ${id}`)[0]!.at;
+    const before = await revOf();
+    await applyRecords(
+      header,
+      records.map((x) => (x['菜品名称'] === '回锅肉' ? { ...x, 早: '' } : x)),
+    );
+    const kept = await ctx.sql<{ stationId: number }[]>`SELECT station_id FROM dish_print_stations WHERE item_id = ${id} ORDER BY sort_no`;
+    expect(kept.map((k) => k.stationId)).toEqual([station['面点档'], station['水吧台'], station['凉菜档']]);
+    expect((await revOf()) > before).toBe(true);
+  });
+
+  it('换了分类、档口1 没变：分组默认档口不改它，实际出到的还是档口1', async () => {
+    await ctx.sql`UPDATE settings SET value = jsonb_set(value, '{groupStations}', ${ctx.sql.json({ 'restaurant:面食': station['面点档'] })}) WHERE key = 'dining_rules'`;
+    try {
+      const { header, records } = await exportedRecords();
+      await applyRecords(
+        header,
+        records.map((x) => (x['菜品名称'] === '回锅肉' ? { ...x, 分类: '面食' } : x)),
+      );
+      const again = await exportedRecords();
+      expect(again.records.find((x) => x['菜品名称'] === '回锅肉')!['档口1']).toBe('热菜档');
+    } finally {
+      await ctx.sql`UPDATE settings SET value = jsonb_set(value, '{groupStations}', '{}'::jsonb) WHERE key = 'dining_rules'`;
+    }
+  });
+
+  it('只勾「其他包房」、桌上一处不勾，又没有叫「其他包房」的分区：这一批表示不了，整份不生效（不会变成哪都能点）', async () => {
+    await ctx.sql`UPDATE dining_zones SET name = '四楼包房' WHERE name = '其他包房'`;
+    try {
+      const { header, records } = await exportedRecords();
+      const zoneCols = header.slice(header.indexOf('宵夜') + 1, header.indexOf('档口1'));
+      const rows = records.map((x) => (x['菜品名称'] === '回锅肉' ? { ...x, ...Object.fromEntries(zoneCols.map((c) => [c, ''])), 其他包房: '√' } : x));
+      const p = await preview(sheetFile(header, rows));
+      expect(p.body.issues.some((i) => i.name === '回锅肉' && /只勾了「其他包房」/.test(i.message))).toBe(true);
+    } finally {
+      await ctx.sql`UPDATE dining_zones SET name = '其他包房' WHERE name = '四楼包房'`;
+    }
+  });
+
+  it('几档价不一样的菜：上传改成一个价，退回时几档照原样改回', async () => {
+    const id = await porkId();
+    await ctx.sql`INSERT INTO service_item_prices (item_id, tier, price) VALUES (${id}, 'premium', 3800)
+      ON CONFLICT (item_id, tier) DO UPDATE SET price = EXCLUDED.price`;
+    const { header, records } = await exportedRecords();
+    await applyRecords(
+      header,
+      records.map((x) => (x['菜品名称'] === '回锅肉' ? { ...x, '售价(元)': '50' } : x)),
+    );
+    expect((await dishOf('回锅肉'))!.prices.map((x) => x.price)).toEqual([5000, 5000]);
+    const latest = (await api<{ uploads: DishSheetUpload[] }>(ctx.app, ctx.owner, 'GET', '/api/dining/dishes/sheet/uploads')).body.uploads.find((u) => u.canRollback)!;
+    const p = await api<DishSheetPreview>(ctx.app, ctx.owner, 'POST', '/api/dining/dishes/sheet/rollback/preview', { uploadId: latest.id });
+    expect(p.body.issues).toEqual([]);
+    const r = await api(ctx.app, ctx.owner, 'POST', '/api/dining/dishes/sheet/rollback', { clientKey: randomUUID(), uploadId: latest.id, digest: p.body.digest });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect((await dishOf('回锅肉'))!.prices).toEqual([
+      { tier: 'standard', price: 4800 },
+      { tier: 'premium', price: 3800 },
+    ]);
   });
 });
