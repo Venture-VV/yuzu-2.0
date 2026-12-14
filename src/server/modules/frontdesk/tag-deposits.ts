@@ -219,9 +219,12 @@ export async function insertDeposit(
     link?: { checkoutId: number | null; payTxId: number | null };
     /** 收银台改版 CX61：事务外验过的消费密码（储值扣的、会员设了密码时必须有） */
     pinProofs?: PinProofs;
+    /** CX95：团员结账时自动抹掉的零头（分），记在那次收的第一笔预付上；别的不带 */
+    roundOff?: number;
   },
 ): Promise<number> {
   const { visit, input, key, shiftId, at, ctx, link } = a;
+  const roundOff = a.roundOff ?? 0;
   // 门店设的单笔上限（8.3.28 I05：默认 ¥100,000，后台「收银台」可调低）
   const max = Math.min(MAX_TAG_DEPOSIT, (await loadFrontdeskRules(tx)).tagDepositMaxCents);
   if (input.amount > max) throw unprocessable('DEPOSIT_TOO_LARGE', `一笔押金 / 预付最多 ${formatYuan(max)}（后台「收银台」设的上限）`);
@@ -239,9 +242,9 @@ export async function insertDeposit(
   }
   const [row] = await tx<{ id: number }[]>`
       INSERT INTO tag_deposits (deposit_no, visit_id, method, amount, member_id, consumption_id, reason, ref, client_key, shift_id, business_date, staff_id, created_at, kind, payer_note,
-                                pay_tx_id, paid_in_checkout_id)
+                                pay_tx_id, paid_in_checkout_id, round_off)
       VALUES (${depositNo}, ${visit.id}, ${input.method}, ${input.amount}, ${wallet?.memberId ?? null}, ${wallet?.consumptionId ?? null}, ${input.reason}, ${input.ref},
-              ${key}, ${shiftId}, ${date}, ${ctx.actor.id}, ${at}, ${input.kind}, ${input.payerNote}, ${link?.payTxId ?? null}, ${link?.checkoutId ?? null})
+              ${key}, ${shiftId}, ${date}, ${ctx.actor.id}, ${at}, ${input.kind}, ${input.payerNote}, ${link?.payTxId ?? null}, ${link?.checkoutId ?? null}, ${roundOff})
       RETURNING id`;
   await writeAudit(tx, {
     staffId: ctx.actor.id,
@@ -259,6 +262,7 @@ export async function insertDeposit(
       ...(input.payerNote ? { payerNote: input.payerNote } : {}),
       ...(link ? { ...(link.checkoutId ? { paidInCheckoutId: link.checkoutId } : {}), ...(link.payTxId ? { payTxId: link.payTxId } : {}) } : {}),
       ...(wallet ? { memberId: wallet.memberId, split: wallet.split } : {}),
+      ...(roundOff > 0 ? { roundOff } : {}),
     },
     ip: ctx.ip,
     businessDate: date,

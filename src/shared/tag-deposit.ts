@@ -75,6 +75,8 @@ export interface TagDeposit {
   /** 收银台改版 CX12：在别的手牌结账时替这张先付的（发票由付款人开，CX14）；扫码付的多出、单独退都原路退回付款人（CX13）。8.4.50 以前的服务端不带 */
   paidByOther?: boolean;
   byScan?: boolean;
+  /** CX95：团员结账时自动抹掉的零头（分），记在那次收的第一笔预付上；团队最后结账时算进自动抹零。没有为 0，682 以前的服务端不带 */
+  roundOff?: number;
   staffName: string;
   createdAt: string;
   status: 'held' | 'refunded';
@@ -82,6 +84,13 @@ export interface TagDeposit {
   refundedByName: string | null;
   refundedAt: string | null;
 }
+
+/**
+ * CX95：押着的预付上记的、团员结账时已抹掉的零头合计（分）。结账时算进这次的自动抹零（checkoutRoundOff 的 waived），
+ * 主手牌只按剩下的抹零；储值扣的结账时退回原卡、不抵，不算
+ */
+export const waivedOf = (ds: readonly Pick<TagDeposit, 'method' | 'status' | 'roundOff'>[] | null | undefined): number =>
+  (ds ?? []).reduce((n, d) => (d.status === 'held' && d.method !== 'wallet' ? n + (d.roundOff ?? 0) : n), 0);
 
 /**
  * CX58：一笔钱按各张此刻的应收拆开（最大余数法，分到的合计正好等于 amount）；各张都没有应收的平分。分到 0 的去掉

@@ -236,6 +236,8 @@ export function usePayRows(opts: {
    * 服务端从现金、银行卡、微信、支付宝那几笔里取出来，各记一笔预付
    */
   extra?: number;
+  /** CX95：押着的团员预付上记的、团员结账时已抹掉的零头合计（waivedOf），算进这次的抹零 */
+  waived?: number;
 }) {
   const session = useSession();
   const cashRules = useCashRules();
@@ -260,7 +262,7 @@ export function usePayRows(opts: {
   ];
   const serviceFee = checkoutServiceFee(opts.serviceFee, benefitPays);
   const billDue = opts.total === null ? null : opts.total + serviceFee.amount;
-  const roundOff = billDue === null ? 0 : checkoutRoundOff(billDue, benefitPays, withServiceFees(opts.roundOff, serviceFee.byVisit)).amount;
+  const roundOff = billDue === null ? 0 : checkoutRoundOff(billDue, benefitPays, withServiceFees(opts.roundOff, serviceFee.byVisit), opts.waived ?? 0).amount;
   const due = billDue === null ? null : billDue + (opts.extra ?? 0);
   const remaining = due === null ? null : due - roundOff - paid;
   // 收银台改版 CX52：多收的不超过扫码到账的那几笔时，是「多扫」：照样能结，多出的结账时自动原路退回（服务端核对同一个数）

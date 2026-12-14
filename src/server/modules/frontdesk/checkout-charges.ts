@@ -106,6 +106,8 @@ export async function checkoutRoundOffOf(
     serviceFees: Map<number, number>;
     due: number;
     payments: readonly CheckoutPaymentInput[];
+    /** CX95：押着的团员预付上记的零头合计（waivedOf），算进这次的抹零 */
+    waived?: number;
   },
 ): Promise<{ amount: number; target: string | null }> {
   if (mode === 'none') return { amount: 0, target: null };
@@ -121,7 +123,7 @@ export async function checkoutRoundOffOf(
     }),
     a.serviceFees,
   );
-  return checkoutRoundOff(a.due, a.payments, plan);
+  return checkoutRoundOff(a.due, a.payments, plan, a.waived ?? 0);
 }
 
 /** 收款合计要等于 应收 − 单项打折 − 自动抹零；收款还按没抹零的数收的，说清楚是抹零的缘故 */

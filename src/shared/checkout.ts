@@ -224,6 +224,17 @@ export const CHECKOUT_METHOD_LABELS: Record<CheckoutMethod, string> = {
  */
 export const isCashLike = (m: CheckoutMethod): m is PaymentMethod => (PAYMENT_METHODS as readonly string[]).includes(m);
 
+/** 收款里是优惠、不是客人付的（单项打折——含团队套餐抵扣、自动抹零、按摩礼遇——优惠 / 免单、券抵扣、会员折扣） */
+const PERK_METHODS: ReadonlySet<CheckoutMethod> = new Set(['line_discount', 'discount', 'store_coupon', 'member_discount']);
+
+/**
+ * 收银台结清以后写的「实收」（店主 2026-12-14 验收 CX96：原来写结账合计，把套餐抵扣、抹零也算进去了）：这张结账单客人付的——
+ * 现金、扫码、银行卡、会员储值、团购券、次卡、挂账、公司承担，押金、预付在这次抵的也算（钱之前收过）；不算上面那几样优惠
+ */
+export function checkoutReceivedOf(payments: readonly { method: CheckoutMethod; amount: number }[]): number {
+  return payments.reduce((n, p) => (PERK_METHODS.has(p.method) ? n : n + p.amount), 0);
+}
+
 /**
  * 营业口径的分列（店主 2026-10-29 签认：日结分列应收、优惠、净营业额、实收）：
  * 应收 = 结账合计 − 反结账；优惠 = 「优惠 / 免单」收款；券抵扣 = 结账用的券（v0.7.20，「优惠」下单列）；

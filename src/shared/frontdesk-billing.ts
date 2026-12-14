@@ -32,6 +32,27 @@ export function roundOffOf(payable: number, mode: RoundOffMode): number {
   return payable % unit;
 }
 
+/**
+ * CX95（店主 2026-12-14 验收：团员应付 ¥12.10、抹零到元，该收 ¥12）：团员结账（一张或几张一起）也照门店的自动抹零收。
+ * 几张一起的，自付合计抹一次零（与普通结账几张一起结一样）；抹掉的零头按张记，从要付最多的那张起，每张至少还收 1 分
+ * （每张都有一笔预付记得下它）。返回每张抹掉多少，合计 = roundOffOf(合计)；分不下（几乎不会）时都不抹
+ */
+export function leaveRoundOffs(needs: readonly number[], mode: RoundOffMode): number[] {
+  const out = needs.map(() => 0);
+  let left = roundOffOf(
+    needs.reduce((n, x) => n + x, 0),
+    mode,
+  );
+  const order = needs.map((_, i) => i).sort((a, b) => needs[b]! - needs[a]! || a - b);
+  for (const i of order) {
+    if (left <= 0) break;
+    const take = Math.min(left, Math.max(0, needs[i]! - 1));
+    out[i] = take;
+    left -= take;
+  }
+  return left > 0 ? needs.map(() => 0) : out;
+}
+
 /** 服务费：基数 × 比例（万分之几），四舍五入到分（与桌台服务费同一个算法）；比例为 0 或基数不是正数时为 0 */
 export function serviceFeeOf(net: number, bp: number): number {
   if (bp <= 0 || net <= 0) return 0;
@@ -123,9 +144,15 @@ function headroom(c: RoundOffCandidate, methods: Set<string>): number {
  * 这次结账自动抹掉多少、记在哪一行。due = 应收 − 单项打折；payments 是收款（会员折扣、券、次卡、团购券、优惠按已抵掉的算）。
  * 抹零记在能记得下的金额最大的那一行（一样大的取前面的）；一行都记不下时不抹（amount 为 0）
  */
-export function checkoutRoundOff(due: number, payments: readonly { method: string; amount: number }[], plan: RoundOffPlan | null | undefined): { amount: number; target: string | null } {
+export function checkoutRoundOff(
+  due: number,
+  payments: readonly { method: string; amount: number }[],
+  plan: RoundOffPlan | null | undefined,
+  /** CX95：押着的团员预付上记的、团员结账时已抹掉的零头合计（预付的 roundOff）；算进这次的抹零，剩下的再按档抹 */
+  waived = 0,
+): { amount: number; target: string | null } {
   if (!plan || plan.mode === 'none') return { amount: 0, target: null };
-  const amount = roundOffOf(due - benefitTotal(payments), plan.mode);
+  const amount = waived + roundOffOf(due - benefitTotal(payments) - waived, plan.mode);
   if (amount <= 0) return { amount: 0, target: null };
   const methods = new Set(payments.map((p) => p.method));
   let best: RoundOffCandidate | null = null;

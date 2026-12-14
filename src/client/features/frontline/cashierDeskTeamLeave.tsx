@@ -124,14 +124,21 @@ export function useLeaveView(payIds: readonly number[], on: boolean): TeamLeaveP
 
 /** CX89：团员结账收款时的应收只算本人这次要付的（还差的自付），不算会员折扣、券、抹零、服务费、买单不离场（这几样都在核对里算好了，或下一步再加） */
 export function leavePayRows(plan: TeamLeavePlan | null) {
-  return plan ? { total: plan.needPrepay, members: null, coupons: null, memberDiscount: null, countCard: null, roundOff: null, serviceFee: null, extra: 0 } : {};
+  // CX95：收的是抹零以后的（collect），抹掉多少服务端已按门店的规则算好；这里不再另抹
+  return plan ? { total: plan.collect ?? plan.needPrepay, members: null, coupons: null, memberDiscount: null, countCard: null, roundOff: null, serviceFee: null, extra: 0, waived: 0 } : {};
 }
+
+/** CX95：团员结账这次真收的钱（抹零以后）；升级前的服务端没有 collect，照 needPrepay */
+export const leaveCollectOf = (plan: TeamLeavePlan): number => plan.collect ?? plan.needPrepay;
+
+/** CX95：抹了零的写「，抹零 ¥x」（接在「自己付的 ¥y」后面）；没抹为空串 */
+export const leaveRoundOffText = (plan: TeamLeavePlan): string => ((plan.roundOff ?? 0) > 0 ? `，抹零 ${formatYuan(plan.roundOff!)}` : '');
 
 /** 结账区那一行：本人应付、转给主手牌多少（几张的写合计） */
 export function leaveDueNote(plan: TeamLeavePlan): string {
   const s0 = plan.splits[0];
   const prepaid = plan.splits.reduce((n, s) => n + s.prepaid, 0);
-  return `本人应付 ${formatYuan(plan.selfAmount)}${prepaid > 0 ? `（已预付 ${formatYuan(prepaid)}）` : ''} · 转给主手牌 ${s0?.masterTagCode ?? ''} ${formatYuan(plan.masterAmount)}`;
+  return `本人应付 ${formatYuan(plan.selfAmount)}${prepaid > 0 ? `（已预付 ${formatYuan(prepaid)}）` : ''}${leaveRoundOffText(plan)} · 转给主手牌 ${s0?.masterTagCode ?? ''} ${formatYuan(plan.masterAmount)}`;
 }
 
 export function useTeamLeave(o: { v: VisitDetail | null; askFor: AskFor; refreshTeam: (ids: number[]) => void; depositOp: VisitOp; maxCents: number | undefined }) {

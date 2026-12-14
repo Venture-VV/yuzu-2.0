@@ -185,8 +185,9 @@ describe('prepaidNote / settleDeltaNote：已预付与本次补退（收银需�
     expect(prepaidNote([d({}), d({ visitId: 8, amount: 300 })], 8)).toMatch(/^押金 ¥3\.00 · /);
   });
   it('应收减去抵的：补、退、正好抵完', () => {
-    expect(settleDeltaNote(8800, 5000)).toBe('本次补 ¥38.00');
-    expect(settleDeltaNote(3000, 5000)).toBe('本次退 ¥20.00');
-    expect(settleDeltaNote(5000, 5000)).toBe('已预付正好抵完，不用补');
+    // CX96：写清怎么算的（应收 − 押着的 = 本次补 / 退）
+    expect(settleDeltaNote(8800, 5000)).toBe('应收 ¥88.00 − 已预付 ¥50.00 = 本次补 ¥38.00');
+    expect(settleDeltaNote(3000, 5000, '押金')).toBe('应收 ¥30.00 − 押金 ¥50.00 = 本次退 ¥20.00');
+    expect(settleDeltaNote(5000, 5000, '预付')).toBe('应收 ¥50.00 − 预付 ¥50.00，正好抵完，不用补');
   });
 });

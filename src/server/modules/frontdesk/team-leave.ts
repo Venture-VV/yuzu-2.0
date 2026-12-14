@@ -51,11 +51,11 @@ import {
 import type { PriceTier } from '@shared/catalog';
 import { TAG_PLACEHOLDER_MARK } from '@shared/frontdesk';
 import { dealLineName } from '@shared/group-deal';
-import { serviceFeeOf } from '@shared/frontdesk-billing';
+import { leaveRoundOffs, serviceFeeOf } from '@shared/frontdesk-billing';
 import { formatYuan } from '@shared/money';
 import { splitPassFromTicket } from '@shared/play-pass';
 import { serviceFeeText } from '@shared/table-charges';
-import { allocatePayments, PREPAY_REASON, TAG_DEPOSIT_KIND_LABELS } from '@shared/tag-deposit';
+import { allocatePayments, PREPAY_REASON, TAG_DEPOSIT_KIND_LABELS, waivedOf } from '@shared/tag-deposit';
 import { cardPassAmounts, leisureExtraLineName, mealExtraName } from '@shared/ticket-pick';
 import { guard } from '../../auth/guard';
 import type { Db, Tx } from '../../db';
@@ -75,7 +75,7 @@ import { openUsagesOf } from '../usages';
 import { previewCheckout } from './checkout';
 import { LOST_TAG_PREFIX } from './checkout-charges';
 import { dutyManagers } from './away-lock';
-import { assertOpen, businessDate, hashRequest, lockGroups, lockVisits, runIdempotent, saveKey, setTxTimeouts } from './common';
+import { assertOpen, businessDate, hashRequest, loadFrontdeskRules, lockGroups, lockVisits, runIdempotent, saveKey, setTxTimeouts } from './common';
 import { rulesOf } from './group-reception';
 import { depositsOf } from './tag-deposit-read';
 import { derivedKey, insertDeposit, PrepayPayment } from './tag-deposits';
@@ -449,6 +449,8 @@ export async function teamSplitOf(tx: Tx, deps: Deps, visitId: number, at: Date)
   const cashDeposit = held.find((d) => d.method !== 'wallet' && (d.kind ?? 'deposit') === 'deposit');
   if (cashDeposit) blockers.push(`手牌 ${team.tagCode} 还押着押金 ${cashDeposit.depositNo}（${formatYuan(cashDeposit.amount)}），离场前先退给客人`);
   const prepaid = offsetOf(held, ['current_bill_prepay', 'group_master_prepay']);
+  // CX95：之前团员结账时已抹掉的零头（记在押着的预付上）算它付过了
+  const prepaidRoundOff = waivedOf(held);
 
   // 还没收尾的：在钟的钟单、住着的客房、开着的使用单（与结账前一样，先收尾）
   const [session] = await openSessionsOf(tx, [visitId]);
@@ -478,7 +480,7 @@ export async function teamSplitOf(tx: Tx, deps: Deps, visitId: number, at: Date)
     estimate = await estimateOf(tx, team, t.due);
     needPrepay = Math.max(0, estimate.amount - t.paid);
   } else if (team.payMode === 'partial_self') {
-    needPrepay = Math.max(0, selfAmount - prepaid);
+    needPrepay = Math.max(0, selfAmount - prepaid - prepaidRoundOff);
     // 主手牌已经先走（收银台排查 2026-12-05）：那时收的全团预付已含这位的自付部分，原来照样要这位另收、同一笔收两次。
     // 但主手牌走了以后新加的消费没人押着（Codex 安全审查 #223）：按全团此刻应收与全团押着的现金类预付比，
     // 只要这位补「自付还差的」与「全团还差的」里小的那个——押着的够全团就不用再收，不够就照样收、不让新加的没人付就放行
@@ -503,6 +505,7 @@ export async function teamSplitOf(tx: Tx, deps: Deps, visitId: number, at: Date)
     selfAmount,
     selfFee,
     prepaid,
+    prepaidRoundOff,
     teamDue,
     teamPrepaid,
     needPrepay,
@@ -542,7 +545,7 @@ export async function teamLeavePlanOf(tx: Tx, deps: Deps, visitIds: readonly num
   const first = splits[0]!;
   const masterLeft = first.members.some((m) => m.master && m.left);
   if (splits.length > 1 && masterLeft && first.payMode === 'partial_self' && blockers.length === 0) {
-    const selfNeeds = splits.map((s) => Math.max(0, s.selfAmount - s.prepaid));
+    const selfNeeds = splits.map((s) => Math.max(0, s.selfAmount - s.prepaid - (s.prepaidRoundOff ?? 0)));
     if (selfNeeds.some((n) => n > 0)) {
       const t = await teamDueOf(
         tx,
@@ -554,10 +557,17 @@ export async function teamLeavePlanOf(tx: Tx, deps: Deps, visitIds: readonly num
     }
   }
   const sum = (f: (s: TeamSplit) => number) => splits.reduce((n, s) => n + f(s), 0);
+  const needPrepay = pays.reduce((n, p) => n + p, 0);
+  // CX95：团员结账照门店的自动抹零收（几张合起来抹一次，零头按张记）；主手牌先走收定金不抹
+  const roundOffs = splits.some((s) => s.master) ? pays.map(() => 0) : leaveRoundOffs(pays, (await loadFrontdeskRules(tx)).roundOff);
+  const roundOff = roundOffs.reduce((n, r) => n + r, 0);
   return {
     splits,
     pays,
-    needPrepay: pays.reduce((n, p) => n + p, 0),
+    needPrepay,
+    roundOffs,
+    roundOff,
+    collect: needPrepay - roundOff,
     masterAmount: sum((s) => s.masterAmount),
     selfAmount: sum((s) => s.selfAmount),
     blockers: [...new Set(blockers)],
@@ -679,18 +689,21 @@ export async function teamLeave(deps: Deps, visitId: number, raw: unknown, ctx: 
         selfAmount: split.selfAmount,
       });
     }
-    let collected: { depositIds: number[]; total: number } | null = null;
+    let collected: { depositIds: number[]; total: number; roundOff: number } | null = null;
     if (payments) {
       const total = payments.reduce((n, p) => n + p.amount, 0);
       if (split.needPrepay === 0) throw unprocessable('TEAM_LEAVE_NO_PAY', '这张手牌离场不用收钱，直接离场');
-      // 成员：自付的部分照此刻还差的收，不多不少（CX20「自付的自己付」）；主手牌：定金不能少于估的数，可以多收（CX23）
-      if (split.master ? total < split.needPrepay : total !== split.needPrepay) {
+      // CX95：成员照门店的自动抹零收（锁住以后读的规则；与离场核对 teamLeavePlanOf 同一个算法），抹掉的零头记在第一笔预付上；主手牌的定金不抹
+      const roundOff = split.master ? 0 : leaveRoundOffs([split.needPrepay], (await loadFrontdeskRules(tx)).roundOff)[0]!;
+      const collect = split.needPrepay - roundOff;
+      // 成员：自付的部分照此刻还差的收（抹零以后），不多不少（CX20「自付的自己付」）；主手牌：定金不能少于估的数，可以多收（CX23）
+      if (split.master ? total < split.needPrepay : total !== collect) {
         throw conflict(
           'PREPAY_REQUIRED',
           split.master
             ? `定金不能少于估的数：还差 ${formatYuan(split.needPrepay)}，这次收 ${formatYuan(total)}；可以多收、不能少收`
-            : `自付的部分现在还差 ${formatYuan(split.needPrepay)}，这次收 ${formatYuan(total)} 对不上，请刷新后重新确认`,
-          { needPrepay: split.needPrepay },
+            : `自付的部分现在要收 ${formatYuan(collect)}${roundOff > 0 ? `（抹零 ${formatYuan(roundOff)}）` : ''}，这次收 ${formatYuan(total)} 对不上，请刷新后重新确认`,
+          { needPrepay: split.needPrepay, roundOff, collect },
         );
       }
       // CX89：扫码收的先锁住核对、记成被这次离场用掉；手工登记的微信、支付宝照结账的开关
@@ -716,10 +729,11 @@ export async function teamLeave(deps: Deps, visitId: number, raw: unknown, ctx: 
             at,
             ctx,
             ...(p.payTxId ? { link: { checkoutId: null, payTxId: p.payTxId } } : {}),
+            ...(i === 0 && roundOff > 0 ? { roundOff } : {}),
           }),
         );
       }
-      collected = { depositIds, total };
+      collected = { depositIds, total, roundOff };
       split = (await teamSplitOf(tx, deps, visitId, at))!;
     }
     if (split.needPrepay > 0) {
@@ -748,7 +762,7 @@ export async function teamLeave(deps: Deps, visitId: number, raw: unknown, ctx: 
         selfAmount: split.selfAmount,
         prepaid: split.prepaid,
         ...(split.master ? { teamDue: split.teamDue, teamPrepaid: split.teamPrepaid, ...(split.estimate ? { estimate: split.estimate.amount } : {}) } : {}),
-        ...(collected ? { collected: collected.total, depositIds: collected.depositIds } : {}),
+        ...(collected ? { collected: collected.total, depositIds: collected.depositIds, ...(collected.roundOff > 0 ? { roundOff: collected.roundOff } : {}) } : {}),
         ...(placeholder ? { releasedTag: tag!.code, placeholder: placeholder.code } : {}),
         ...(overage ? { overageAlerted: true } : {}),
       },
@@ -820,10 +834,15 @@ async function teamLeaveTogether(deps: Deps, leadId: number, input: TeamLeaveDat
     });
     const total = (payments ?? []).reduce((n, p) => n + p.amount, 0);
     if (payments && plan.needPrepay === 0) throw unprocessable('TEAM_LEAVE_NO_PAY', '这几张离场不用收钱，直接离场');
-    if (total !== plan.needPrepay) {
-      throw conflict('PREPAY_REQUIRED', `这几张自付的现在一共还差 ${formatYuan(plan.needPrepay)}，这次收 ${formatYuan(total)} 对不上，请刷新后重新确认；在离场时一起收（现金类），再离场`, {
-        needPrepay: plan.needPrepay,
-      });
+    // CX95：照门店的自动抹零收（teamLeavePlanOf 锁住以后按此刻的规则算好），抹掉的零头记在各张的第一笔预付上
+    const roundOffs = plan.roundOffs ?? plan.pays.map(() => 0);
+    const collect = plan.collect ?? plan.needPrepay;
+    if (total !== collect) {
+      throw conflict(
+        'PREPAY_REQUIRED',
+        `这几张自付的现在一共要收 ${formatYuan(collect)}${(plan.roundOff ?? 0) > 0 ? `（抹零 ${formatYuan(plan.roundOff!)}）` : ''}，这次收 ${formatYuan(total)} 对不上，请刷新后重新确认；在离场时一起收（现金类），再离场`,
+        { needPrepay: plan.needPrepay, roundOff: plan.roundOff ?? 0, collect },
+      );
     }
     // CX89：扫码收的先锁住核对、记成被这次离场用掉（一笔扫码拆给几张的，每张的预付都带这笔交易）；手工登记的微信、支付宝照结账的开关
     const scanRefs = payments ? await claimLeaveScans(tx, deps, { payments, visitIds: ids, leadId, master: false, ctx, date: await businessDate(tx, deps, at) }) : new Map<number, string>();
@@ -832,7 +851,7 @@ async function teamLeaveTogether(deps: Deps, leadId: number, input: TeamLeaveDat
     const pool = (payments ?? []).map((p) => ({ ...p, ref: p.payTxId ? scanRefs.get(p.payTxId)!.slice(0, 64) : p.ref }));
     const parts = allocatePayments(
       pool.map((p) => p.amount),
-      plan.pays,
+      plan.pays.map((n, i) => n - roundOffs[i]!),
     );
     for (const [i, part] of parts.entries()) {
       const s = plan.splits[part.card]!;
@@ -846,6 +865,8 @@ async function teamLeaveTogether(deps: Deps, leadId: number, input: TeamLeaveDat
         at,
         ctx,
         ...(p.payTxId ? { link: { checkoutId: null, payTxId: p.payTxId } } : {}),
+        // 每张抹掉的零头记在它的第一笔上（抹了零的那张至少还收 1 分，一定有一笔，leaveRoundOffs）
+        ...(n === 0 && roundOffs[part.card]! > 0 ? { roundOff: roundOffs[part.card]! } : {}),
       });
       const c = collected.get(s.visitId) ?? { depositIds: [], total: 0 };
       collected.set(s.visitId, { depositIds: [...c.depositIds, depositId], total: c.total + part.amount });
@@ -888,6 +909,7 @@ async function teamLeaveTogether(deps: Deps, leadId: number, input: TeamLeaveDat
           prepaid: s.prepaid,
           together,
           ...(got ? { collected: got.total, depositIds: got.depositIds } : {}),
+          ...(roundOffs[plan.splits.indexOf(s)]! > 0 ? { roundOff: roundOffs[plan.splits.indexOf(s)]! } : {}),
           ...(placeholder ? { releasedTag: tag.code, placeholder: placeholder.code } : {}),
         },
         ip: ctx.ip,

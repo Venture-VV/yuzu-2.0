@@ -5,6 +5,7 @@
 
 import type { CheckoutPreview } from './checkout';
 import { checkoutRoundOff, checkoutServiceFee, withServiceFees } from './frontdesk-billing';
+import { waivedOf } from './tag-deposit';
 
 export interface PreviewPayable {
   /** 应收（不含服务费） */
@@ -38,7 +39,8 @@ export function previewPayable(p: CheckoutPreview): PreviewPayable {
   ].filter((b) => b.amount > 0);
   const fee = checkoutServiceFee(p.serviceFee, benefits);
   const due = p.totalAmount + fee.amount - lineDiscount;
-  const round = checkoutRoundOff(due, benefits, withServiceFees(p.roundOff, fee.byVisit)).amount;
+  // CX95：押着的团员预付上记的零头算进这次的抹零（主手牌不再替团员补零头）
+  const round = checkoutRoundOff(due, benefits, withServiceFees(p.roundOff, fee.byVisit), waivedOf(p.deposits)).amount;
   return {
     gross: p.totalAmount,
     lineDiscount,

@@ -200,8 +200,20 @@ export function prepaidNote(deposits: readonly TagDeposit[] | undefined, visitId
   return `${word} ${formatYuan(amount)} · ${formatTime(last)}`;
 }
 
-/** 结账区「本次补 / 退」（CX08）：应收减去结账时抵的押金、预付；正好抵完写「不用补」 */
-export function settleDeltaNote(dueShown: number, offset: number): string {
+/**
+ * 结账区大字下面那一行（CX08；店主 2026-12-14 CX96 大字改成这次要收的）：写清怎么算的——应收 − 押着的 = 本次补 / 本次退；
+ * 正好抵完写「不用补」。word 是押着的是押金还是预付（depositWord）
+ */
+export function settleDeltaNote(dueShown: number, offset: number, word = '已预付'): string {
   const d = dueShown - offset;
-  return d > 0 ? `本次补 ${formatYuan(d)}` : d < 0 ? `本次退 ${formatYuan(-d)}` : '已预付正好抵完，不用补';
+  const head = `应收 ${formatYuan(dueShown)} − ${word} ${formatYuan(offset)}`;
+  return d > 0 ? `${head} = 本次补 ${formatYuan(d)}` : d < 0 ? `${head} = 本次退 ${formatYuan(-d)}` : `${head}，正好抵完，不用补`;
+}
+
+/**
+ * CX96（店主 2026-12-14 验收「结账前的大字也显示抵扣前金额」）：结账区大字写这次还要收的——应收（离场的几张）减掉押着的押金、预付
+ * （多出来的当面退，不算负数），再加上买单不离场的那几张；all 是 dueWithStays 的数（离场的应收 + 买单不离场的），leave 是离场的应收
+ */
+export function collectNowOf(all: number, leave: number | null, offset: number): number {
+  return all - Math.min(offset, Math.max(0, leave ?? 0));
 }

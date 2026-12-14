@@ -6,7 +6,7 @@ import type { ReactNode } from 'react';
 import { CircleCheck, ReceiptText, UserRound } from 'lucide-react';
 import { awayUntilText } from '@shared/away-lock';
 import { minutesText } from '@shared/benefits';
-import { CHECKOUT_METHOD_LABELS, COUPON_PLATFORM_LABELS, type CheckoutDetail, type CheckoutPreview, type CheckoutSummary, type MemberDiscountOption } from '@shared/checkout';
+import { CHECKOUT_METHOD_LABELS, checkoutReceivedOf, COUPON_PLATFORM_LABELS, type CheckoutDetail, type CheckoutPreview, type CheckoutSummary, type MemberDiscountOption } from '@shared/checkout';
 import type { CheckoutCouponOption } from '@shared/coupons';
 import { backfillText } from '@shared/backfill';
 import { KITCHEN_STATUS_LABELS } from '@shared/dining';
@@ -73,6 +73,7 @@ export function CashierDeskBill({
   setRecordsId,
   viewCheckout,
   result,
+  doneOffset,
   nextGuest,
   lookup,
   lookupInfo,
@@ -148,6 +149,8 @@ export function CashierDeskBill({
   /** 打开的手牌已结账：去历史账单里看那张结账单（补打、退款 / 反结账）；没有结账单是 null */
   viewCheckout: (() => void) | null;
   result: CheckoutDetail | null;
+  /** CX96：这次结清里押金、预付抵掉的 */
+  doneOffset: number;
   nextGuest: () => void;
   lookup: string | null;
   lookupInfo: LookupInfo;
@@ -330,9 +333,15 @@ export function CashierDeskBill({
         <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 p-6 text-center" data-testid="checkout-done">
           <CircleCheck className="size-10 text-pine" />
           <h2 className="text-[20px] font-bold">已结清 · {result.checkoutNo}</h2>
-          <p className="text-[13px] text-ink-2">
-            手牌 {result.bills.map((b) => b.tagCode ?? b.tableName).join('、')} 已释放，实收 <Money cents={result.totalAmount} size="key" />
+          {/* CX96（店主 2026-12-14 验收）：实收是客人付的（含押金、预付在这次抵的），不是结账合计——团队套餐抵扣、抹零、优惠不算 */}
+          <p className="text-[13px] text-ink-2" data-testid="checkout-done-received">
+            手牌 {result.bills.map((b) => b.tagCode ?? b.tableName).join('、')} 已释放，实收 <Money cents={checkoutReceivedOf(result.payments)} size="key" />
           </p>
+          {doneOffset > 0 && (
+            <p className="text-[12.5px] text-ink-3" data-testid="checkout-done-offset">
+              其中押着的押金、预付抵了 {formatYuan(doneOffset)}，这次收 {formatYuan(Math.max(0, checkoutReceivedOf(result.payments) - doneOffset))}
+            </p>
+          )}
           {result.perks.length > 0 && (
             // 这一单用了的优惠与赠送（同旧版结账单上的那一块）
             <div className="w-full max-w-[420px] space-y-1.5 rounded-[12px] border border-line bg-paper-2 px-4 py-2.5 text-left text-[13px]" data-testid="checkout-done-perks">
