@@ -53,6 +53,7 @@ import { assignItemCodes, registerRenamedItemCode, usedItemCodes } from './item-
 import { syncLeisureTables } from '../leisure';
 import { lockStoreCatalog, syncLinkedPrices } from './links';
 import { assertOnlyDishesChanged, dishOnlyActor, overviewForActor } from './dish-only';
+import { applyCatalogPrintStations } from './print-stations';
 import { ENTRY_COLUMNS, entriesOf, entryOf, priceCatalogOverview, rowOf } from './read';
 
 const KINDS = [
@@ -438,6 +439,8 @@ export async function activatePriceCatalog(deps: Deps, raw: unknown, ctx: OpCont
       VALUES (${f.opKey}, 'activate', ${old?.id ?? null}, ${draft.id}, ${ctx.actor.id})`;
     // 第四批：对接了的收银项目跟着换成这一份的价（PC17）
     await syncLinkedPrices(tx, ctx, { why: `切换生效「${draft.title}」` });
+    // 零点菜品表写了「同时出单档口」的写到对接的菜上（店主 2026-12-14，TS10）；只在切换生效时写，整体回滚不写（回滚只管价）
+    await applyCatalogPrintStations(tx, ctx, { id: draft.id, entries }, `价目表切换生效「${draft.title}」`);
     await writeAudit(tx, {
       staffId: ctx.actor.id,
       action: 'price_catalog',

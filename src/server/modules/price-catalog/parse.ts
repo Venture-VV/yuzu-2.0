@@ -22,6 +22,7 @@ import {
   type PriceVenue,
 } from '@shared/price-catalog';
 import { SPACE_CODE_RE } from '@shared/spaces';
+import { parsePrintStationsCell, PRINT_STATIONS_HEAD } from '@shared/dish-print-stations';
 import { dispImgId, type XlsxSheet, type XlsxWorkbook } from '../../lib/xlsx-read';
 
 type Grid = Map<number, Map<number, string>>;
@@ -823,6 +824,14 @@ function dishSheet(g: Grid, ctx: Ctx, images?: DishImages): PriceCatalogEntry[] 
     if (seen.has(key)) ctx.error(S, r, '菜品名称', `名称重复：「${name}」在${section}「${category}」里第 ${seen.get(key)} 行已经有了`);
     seen.set(key, r);
     if (!priceText) ctx.warn(S, r, '售价', `「${name}」暂无售价：录为「待定价」，不能下单，补价后启用`);
+    // 同时出单档口（店主 2026-12-14，TS10）：这一列可有可无；写法在这里查，档口在不在、在不在用由预览、导入对着库查
+    const printCol = cols.get(PRINT_STATIONS_HEAD);
+    let printStations = '';
+    if (printCol !== undefined) {
+      const cell = parsePrintStationsCell(at(g, r, printCol));
+      if (cell.ok) printStations = cell.text;
+      else ctx.error(S, r, PRINT_STATIONS_HEAD, `「${name}」：${cell.message}`);
+    }
     let imageRef: string | null = null;
     if (imageCol !== undefined && images) {
       if (imageId) {
@@ -840,6 +849,7 @@ function dishSheet(g: Grid, ctx: Ctx, images?: DishImages): PriceCatalogEntry[] 
       orderable: cents !== null,
       nameEn: named.en,
       categoryEn,
+      ...(printStations ? { printStations } : {}),
       ...(imageCol !== undefined && images ? { imageRef } : {}),
     });
   }

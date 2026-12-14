@@ -115,6 +115,12 @@ export function PriceDishPreview({ entries }: { entries: PriceCatalogEntry[] }) 
               {d.categoryEn}
             </span>
           ) : null}
+          {/* 同时出单档口（店主 2026-12-14，TS10）：切换生效时写到菜上；「无」是去掉 */}
+          {d.printStations ? (
+            <span className="block text-ink-2" data-testid="price-dish-prints">
+              同时出单：{d.printStations === '无' ? '去掉' : d.printStations}
+            </span>
+          ) : null}
         </span>
       ),
     },
