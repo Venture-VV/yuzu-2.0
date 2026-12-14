@@ -906,12 +906,19 @@ test.describe('前端线 · 房态（新版）· 8.3.23 第二批', () => {
     await expect(page).not.toHaveURL(/status=/);
     const party = board.categories.find((c) => c.source === 'party');
     if (party) {
-      // 第二份文档需求 3：派对房归休闲娱乐，旧链接带着页签跳到那一页（店主 2026-12-10：空的房型按它的板块，也在休闲娱乐）
+      // 第二份文档需求 3：派对房归休闲娱乐，旧链接带着页签跳到那一页
       await page.goto(`${NEW_URL}?tab=party`);
       const partyRooms = board.rooms.filter((r) => r.categoryKey === party.key);
-      if (partyRooms.length ? partyRooms.every((r) => r.department === 'leisure') : party.department === 'leisure') await expect(page).toHaveURL(/\/crm\/leisure\/rooms/);
-      await expect(page.getByTestId('room-tabs').getByRole('tab', { selected: true })).toContainText(party.name);
-      await expect(page).toHaveURL(new RegExp(`tab=${party.key}`));
+      if (partyRooms.length === 0) {
+        // 店主 2026-12-14：一间房都没有的房型哪一页都不出页签，不跳；旧链接上的页签当没写（看全部）
+        await expect(page).not.toHaveURL(/tab=/);
+        await expect(page).toHaveURL(/\/crm\/room-center/);
+        await expect(page.getByTestId('room-tabs').getByRole('tab', { name: party.name })).toHaveCount(0);
+      } else {
+        if (partyRooms.every((r) => r.department === 'leisure')) await expect(page).toHaveURL(/\/crm\/leisure\/rooms/);
+        await expect(page.getByTestId('room-tabs').getByRole('tab', { selected: true })).toContainText(party.name);
+        await expect(page).toHaveURL(new RegExp(`tab=${party.key}`));
+      }
     }
 
     // R-14：房间历史带日期；多于 8 条的先列 8 条，「看全部」列出取到的全部
