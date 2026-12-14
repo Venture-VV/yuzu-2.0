@@ -31,6 +31,7 @@ import { can, type Permission } from '@shared/permissions';
 import { fitsDecimals, formatQty, lineAmountCents, priceChangePercent, toBaseQty } from '@shared/quantity';
 import { isUniqueViolation, type Db, type Tx } from '../../db';
 import { guard } from '../../auth/guard';
+import { SYSTEM_STOCK_USERNAME } from '../system-staff';
 import { writeAudit } from '../../lib/audit';
 import type { Actor, Deps } from '../../lib/context';
 import { AppError, badRequest, conflict, forbidden, notFound, unprocessable } from '../../lib/errors';
@@ -2296,14 +2297,28 @@ async function voidDocLocked(tx: Tx, doc: Awaited<ReturnType<typeof lockDoc>>, r
   await logApproval(tx, 'inv_doc', docId, 'void', actor.id, reason);
 }
 
+// 旧版已提交的自动冲销。原因可手填，必须同时核对经办人。查询中的 d 为原耗用单。
+export const legacyWasteReversal = (db: Db) => db`
+  d.status = 'voided' AND d.void_reason = '厨房损耗撤销：这张耗用单整张冲回，没撤销的下一轮重新扣'
+  AND EXISTS (SELECT 1 FROM staff s WHERE s.id = d.voided_by AND s.username = ${SYSTEM_STOCK_USERNAME} AND s.system)`;
+
 /**
  * 自动损耗的原单冲销、剩余耗用入账与事件归属由同一事务提交。
  * 先建替代单取得单号，再按原单的物料锁顺序冲销，普通耗用不会看到中间结存。
+ * 续办旧版已提交的自动冲销时，在锁内验证原批次与经办人，跳过已记账的反向流水。
  */
-export async function replaceWasteUsageDoc(tx: Tx, deps: Deps, docId: number, replacement: CreateDocInput | null, reason: string, actor: Actor): Promise<number | null> {
+export async function replaceWasteUsageDoc(tx: Tx, deps: Deps, source: { docId: number; recoveredBatchId: number | null }, replacement: CreateDocInput | null, actor: Actor): Promise<number | null> {
+  const { docId, recoveredBatchId } = source;
   const original = await lockDoc(tx, docId);
-  if (original.docType !== 'direct_use' || original.status !== 'confirmed') {
+  if (original.docType !== 'direct_use' || original.status !== (recoveredBatchId === null ? 'confirmed' : 'voided')) {
     throw conflict('INVALID_STATE', '原自动耗用单已变动，请重新核对扣料批次');
+  }
+  if (recoveredBatchId !== null) {
+    const [prior] = await tx`
+      SELECT 1 FROM inv_docs d JOIN stock_usage_batches b ON b.inv_doc_id = d.id
+      WHERE d.id = ${docId} AND d.voided_by = ${actor.id} AND ${legacyWasteReversal(tx)}
+        AND b.id = ${recoveredBatchId} AND b.kind = 'waste' AND b.status = 'done' FOR UPDATE OF b`;
+    if (!prior) throw conflict('INVALID_STATE', '原批次不符合旧版自动冲销恢复条件');
   }
   let saved: Awaited<ReturnType<typeof insertNewDoc>> | null = null;
   if (replacement) {
@@ -2322,7 +2337,7 @@ export async function replaceWasteUsageDoc(tx: Tx, deps: Deps, docId: number, re
     await lockOpKey(tx, meta.clientKey);
     saved = await insertNewDoc(tx, deps, body, meta.clientKey, docRequestHashes(body, meta).requestHash, actor);
   }
-  await voidDocLocked(tx, original, reason, actor, deps.config.timezone);
+  if (recoveredBatchId === null) await voidDocLocked(tx, original, '厨房损耗撤销：原耗用单已冲销，剩余耗用同期入账', actor, deps.config.timezone);
   if (saved) {
     await submitLocked(tx, await lockDoc(tx, saved.id), actor, false, deps.config.timezone);
     if ((await lockDoc(tx, saved.id)).status !== 'confirmed') throw conflict('INVALID_STATE', '替代耗用单未生效');
