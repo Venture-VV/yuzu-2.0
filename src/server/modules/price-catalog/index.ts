@@ -39,6 +39,7 @@ import { registerPriceCatalogEditRoutes } from './edit';
 import { lockStoreCatalog, registerPriceLinkRoutes } from './links';
 import { parsePriceCatalog, PriceFileError } from './parse';
 import { priceSheet, priceSheets } from './sheet-io';
+import { catalogPrintStationIssues, withDishPrintStations } from './print-stations';
 import { assertDishSheet, overviewForActor, setForActor } from './dish-only';
 import { activePriceCatalog, entriesOf, priceCatalogOverview, priceCatalogSet, rowOf } from './read';
 import { backfillStoreLinkedCodes, storeLinkedRows } from './store-linked';
@@ -169,9 +170,15 @@ async function baseSet(db: Db | Tx, draft?: { id: number; title: string; notes: 
   );
 }
 
+/** 零点菜品「同时出单档口」写的档口对着库查（TS10）：有错算进预览的问题里（导入时同样查，有错整份不导） */
+async function withPrintStationIssues<T extends PriceImportPreview>(db: Db | Tx, p: T): Promise<T> {
+  const issues = await catalogPrintStationIssues(db, p.entries);
+  return issues.length ? { ...p, issues: [...p.issues, ...issues], errorCount: p.errorCount + issues.length } : p;
+}
+
 export async function previewPriceCatalog(deps: Deps, raw: unknown): Promise<PriceImportPreview & { digest: string }> {
   const f = parse(FileFields, raw);
-  const p = previewOf(f);
+  const p = await withPrintStationIssues(deps.sql, previewOf(f));
   await assertImages(deps.sql, p.entries);
   const hasDishes = p.entries.some((e) => e.sheet === 'dish');
   if (f.mode !== 'append' && !hasDishes) return p;
@@ -187,7 +194,7 @@ export async function previewPriceCatalog(deps: Deps, raw: unknown): Promise<Pri
 
 export async function importPriceCatalog(deps: Deps, raw: unknown, ctx: OpContext): Promise<PriceCatalogSet> {
   const f = parse(ImportInput, raw);
-  const p = previewOf(f, { strict: true });
+  const p = await withPrintStationIssues(deps.sql, previewOf(f, { strict: true }));
   if (p.digest !== f.previewDigest) throw unprocessable('IMPORT_STALE', '这份文件与预览时的不一样，请重新预览、核对后再导入');
   if (p.errorCount > 0) throw unprocessable('IMPORT_INVALID', `有 ${p.errorCount} 处问题，整份没有导入；请按预览里写的工作表、行号改好再导`);
   if (f.replaceDishes && f.sheet && f.sheet !== 'dish') throw unprocessable('IMPORT_INVALID', '「覆盖餐厅原有的菜」只在导零点菜品时用');
@@ -229,6 +236,8 @@ export async function importPriceCatalog(deps: Deps, raw: unknown, ctx: OpContex
         }
       }
     }
+    // 带过来的条目不带「同时出单档口」：只有这份文件里写的才在切换生效时写到菜上，别的一份记的早写过了，再写一遍会盖掉菜品管理后来的改动（TS10）
+    kept = kept.map((e) => (e.printStations ? { ...e, printStations: '' } : e));
     // 「覆盖餐厅原有的菜」只在新表写到餐厅那几节时有用：只导水吧、果吧的，餐厅的菜一道不动（LS9）
     const replaceDishes = f.replaceDishes && p.entries.some((e) => e.sheet === 'dish' && dishOutletOfSection(e.section) === 'restaurant');
     let incoming = p.entries;
@@ -335,8 +344,10 @@ export function registerPriceCatalogRoutes(app: FastifyInstance, deps: Deps) {
     const name = await storeName();
     // 门店价格里带上门票、夜间票与餐价（PL4：照门票页、餐段现在的；再导入时这几行跳过、逐行提示）
     const linked = !sheet || sheet === 'store' ? await storeLinkedRows(deps.sql) : [];
+    // 零点菜品「同时出单档口」写这道菜现在的设置（TS10）
+    const entries = !sheet || sheet === 'dish' ? await withDishPrintStations(deps.sql, set.entries, set.status === 'draft') : set.entries;
     attachment(reply, sheet ? `${PRICE_SHEET_NAMES[sheet]}.xlsx` : `${set.title}（导入格式）.xlsx`, XLSX);
-    return reply.send(buildWorkbook(sheet ? [{ ...priceSheet(sheet, set.entries, name, linked), active: true }] : priceSheets(set.entries, name, set.notes, linked)));
+    return reply.send(buildWorkbook(sheet ? [{ ...priceSheet(sheet, entries, name, linked), active: true }] : priceSheets(entries, name, set.notes, linked)));
   });
   // 门店价格里只看的门票、夜间票与餐价（店主 2026-12-11，PL1：在门票页、餐段改；带门店的项目编码）
   app.get('/api/admin/price-catalog/store-linked', { preHandler: manage }, async () => storeLinkedRows(deps.sql));

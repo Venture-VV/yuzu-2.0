@@ -6,6 +6,7 @@
 
 import { DISH_SECTIONS, PRICE_SHEET_NAMES, STORED_VALUE_SHEET_NAME, type PriceCatalogEntry, type PriceSheet, type PriceVariant } from '@shared/price-catalog';
 import type { WbCell, WbSheet } from '../../lib/xlsx';
+import { PRINT_STATIONS_HEAD } from '@shared/dish-print-stations';
 import { STORE_LINKED_KIND_LABELS, type StoreLinkedRow } from '@shared/price-store-linked';
 import { roomCodesNoFour } from './parse';
 
@@ -194,8 +195,11 @@ const DISH_TITLES: Record<(typeof DISH_SECTIONS)[number], string> = {
   水吧: '水吧零点菜品',
   果吧: '果吧零点菜品',
 };
-/** 《价目表 1119》每节八列：成本、成本率、标签系统不存（导入不读），导出空着 */
-const DISH_HEAD = ['序号', '菜品分类', '菜品名称', '售价', '单位', '成本', '成本率', '标签'];
+/**
+ * 《价目表 1119》每节八列：成本、成本率、标签系统不存（导入不读），导出空着。
+ * 第九列「同时出单档口」（店主 2026-12-14，TS10）：导出写这道菜现在的设置（index.ts 导出前换成菜上的），导回来空着是不改
+ */
+const DISH_HEAD = ['序号', '菜品分类', '菜品名称', '售价', '单位', '成本', '成本率', '标签', PRINT_STATIONS_HEAD];
 
 function dishSheet(entries: PriceCatalogEntry[], withEmpty: boolean, template: boolean): Pick<WbSheet, 'rows' | 'merges'> {
   const head8 = template ? DISH_HEAD : [...DISH_HEAD, ITEM_CODE_HEAD];
@@ -223,6 +227,7 @@ function dishSheet(entries: PriceCatalogEntry[], withEmpty: boolean, template: b
           '',
           '',
           '',
+          d.printStations ?? '',
           ...(template ? [] : [code(d)]),
         ]),
       );
@@ -308,7 +313,7 @@ export function priceSheet(sheet: PriceSheet, entries: PriceCatalogEntry[], stor
     return { name, widths: [12, 8, 26, 20, 40, 30, 12], rows: [head(withCode(ROOM_SHEET_HEAD)), ...roomRows(entries).map((r) => row(cut(r)))] };
   }
   if (sheet === 'dish') {
-    return { name, widths: [6, 12, 30, 8, 6, 8, 8, 10, 12], ...dishSheet(entries, entries.length === 0, template) };
+    return { name, widths: [6, 12, 30, 8, 6, 8, 8, 10, 24, 12], ...dishSheet(entries, entries.length === 0, template) };
   }
   return { name, widths: [10, 6, 22, 10, 8, 8, 8, 30, 30, 30, 16, 20, 12], rows: [head(withCode(MASSAGE_HEAD)), ...massageRows(entries).map((r) => row(cut(r)))] };
 }
