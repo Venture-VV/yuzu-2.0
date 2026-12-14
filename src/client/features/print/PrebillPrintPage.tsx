@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useParams } from 'react-router';
 import type { CheckoutPreview } from '@shared/checkout';
 import { previewPayable } from '@shared/checkout-payable';
+import { prebillLineView, prebillTicketView } from '@shared/print';
 import { serviceFeeText } from '@shared/table-charges';
 import { ticketExtraLines, ticketPassSuffix } from '@shared/ticket-pick';
 import { api, errorMessage } from '../../lib/api';
@@ -53,14 +54,24 @@ function PrebillSlip({ d }: { d: CheckoutPreview }) {
           <Row left={<span className="text-[13px] font-bold">手牌 {v.tagCode}</span>} right={v.memberName ? `会员 ${v.memberName}` : v.guestLabel || '散客'} />
           <p>入场 {stamp(v.checkedInAt, tz)}</p>
           <div className="mt-1 space-y-0.5">
-            {v.lines.map((l) => (
-              <Row key={l.id} left={`${l.name} × ${l.quantity}${l.dealCovered ? (l.dealCovered < l.amount ? '（部分套餐内）' : '（套餐内）') : ''}`} right={yuan(l.amount)} />
-            ))}
-            {v.ticket ? (
-              <Row left={`门票 · ${v.ticket.name}（${v.ticket.tierLabel}）${ticketPassSuffix(v.ticket)}`} right={yuan(v.ticket.amount)} />
-            ) : (
-              <Row left="门票（还没选票种，结账时选）" right="—" />
-            )}
+            {v.lines.map((l) => {
+              const view = prebillLineView(l);
+              return (
+                <div key={l.id}>
+                  <Row
+                    left={
+                      <>
+                        {lineMark(view.mark)}
+                        {`${l.name} × ${l.quantity}${l.dealCovered ? (l.dealCovered < l.amount ? '（部分套餐内）' : '（套餐内）') : ''}`}
+                      </>
+                    }
+                    right={yuan(view.amount)}
+                  />
+                  {lineDetail(view.detail)}
+                </div>
+              );
+            })}
+            {v.ticket ? <TicketRow t={v.ticket} /> : <Row left="门票（还没选票种，结账时选）" right="—" />}
             {ticketExtraLines(v.ticket).map((e) => (
               <Row key={e.kind} left={e.name} right={yuan(e.amount)} />
             ))}
@@ -82,6 +93,45 @@ function PrebillSlip({ d }: { d: CheckoutPreview }) {
       <Row left="应付" right={yuan(noTicket ? pay.payable + pay.roundOff : pay.payable)} strong />
       <p className="mt-1">门票按打单这一刻的在店时长（与吃了哪几餐）估算，结账时按结账那一刻重新计算；服务费按优惠都扣完以后算；店内券、次卡与另给的优惠在结账时扣，以结账单为准。</p>
       <PrintedAt />
+    </div>
+  );
+}
+
+// 预结单的明细与门票那一行照结账单写（店主 2026-12-14「按你推荐」）：打了折的名称前标【赠】/【折】、右边写实收、下面写「原价 · 实收」；
+// 小计、消费合计照旧是原价合计，折掉的在下面「单项打折」里扣（与结账单「应收合计」再扣优惠同一个写法）
+function lineMark(m: '【赠】' | '【折】' | null) {
+  return m && <span data-testid="print-line-mark">{m}</span>;
+}
+
+function lineDetail(detail: string | null) {
+  return (
+    detail && (
+      <p className="pl-3 text-[11px]" data-testid="print-line-final">
+        {detail}
+      </p>
+    )
+  );
+}
+
+function TicketRow({ t }: { t: NonNullable<CheckoutPreview['visits'][number]['ticket']> }) {
+  const view = prebillTicketView(t);
+  return (
+    <div>
+      <Row
+        left={
+          <>
+            {lineMark(view.mark)}
+            {`门票 · ${t.name}（${t.tierLabel}）${ticketPassSuffix(t)}`}
+          </>
+        }
+        right={yuan(view.amount)}
+      />
+      {lineDetail(view.detail)}
+      {view.note && (
+        <p className="pl-3 text-[11px]" data-testid="print-massage-gift">
+          {view.note}
+        </p>
+      )}
     </div>
   );
 }

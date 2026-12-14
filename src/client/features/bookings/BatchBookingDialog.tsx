@@ -2,6 +2,7 @@
 // 默认 3 行，可以再加，最多 MAX_BATCH_BOOKINGS 行；每行客人姓氏、手牌号（可空）、电话、项目、技师、时间。
 // 一个操作编号、一个事务：全部建好或一张都不建，哪一行不行标出来；结果不明时与单张新建同一套「结果待确认」。
 // 指定了技师的不查他同一时段别的预约（一位技师同时约几位客人不设上限）。
+// 店主 2026-12-14（TB5，docs/TECH_1213.md 第 10 节）：入口从前台「预约」挪到技师预约页的页头（TechBatchBookingDialog 取看板后打开这里）。
 
 import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
@@ -83,9 +84,12 @@ export function BatchBookingDialog({ board, date, lastDay, onClose }: { board: B
       tagCodes: ['预约'],
       summary: `一报多：${describeDate(day).md} ${filled.length} 位客人的技师预约`,
       amount: null,
+      // 一报多只约技师：「去处理」回技师预约页（12.14 TB5）
+      bookingPage: 'tech',
     }));
     if (res) {
       void qc.invalidateQueries({ queryKey: ['bookings'] });
+      void qc.invalidateQueries({ queryKey: ['tech-bookings'] });
       toast({ tone: 'success', title: `已预约 ${res.bookings.length} 位`, body: res.bookings.map((b) => b.bookingNo).join('、') });
       onClose(day);
     }
@@ -113,6 +117,7 @@ export function BatchBookingDialog({ board, date, lastDay, onClose }: { board: B
         op={op}
         onResolved={() => {
           void qc.invalidateQueries({ queryKey: ['bookings'] });
+          void qc.invalidateQueries({ queryKey: ['tech-bookings'] });
           onClose(day);
         }}
       />

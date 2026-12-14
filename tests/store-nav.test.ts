@@ -1,7 +1,8 @@
 // 门店主导航按业务域分组（8.1.15，《浴族系统需求汇总》系统整体，docs/YUZU_REQ_V8115.md 3.G；
 // 2026-12-09 差评评查、差评公示放在「会员」组末尾，docs/CS_REVIEWS.md）：七组的顺序与名字、每个页面在哪一组、按权限与功能开关筛、地址属于哪一组；ERP「返回门店」回到哪一页照旧。
 import { describe, expect, it } from 'vitest';
-import type { Permission } from '../src/shared/permissions';
+import { ALL_PERMISSIONS, type Permission } from '../src/shared/permissions';
+import { positionDefaults } from '../src/shared/positions';
 import { isStoreWorkPage, storeDomainOf, storePageDenied, storePageOf, visibleStoreNav } from '../src/client/components/storeNav';
 import { visibleAdminSections } from '../src/shared/admin';
 
@@ -220,5 +221,63 @@ describe('8.1.37：只有「餐饮台账」也进得了餐饮（Codex 审查 f26
     expect(nav.flatMap((d) => d.items.map((i) => i.to))).toContain('/crm/dining');
     const none = [] as Permission[];
     expect(visibleStoreNav(canOf(none), session({ permissions: none })).flatMap((d) => d.items.map((i) => i.to))).not.toContain('/crm/dining');
+  });
+});
+
+describe('技师预约挪到钟房（店主 2026-12-14《技师预约功能需求》，docs/TECH_1213.md 第 10 节，TB1–TB2、TB5）', () => {
+  it('技师组里排在上钟轮播与技师管理之间；地址属于技师组、按「技师预约」准入；技师功能没开不显示', () => {
+    const perms: Permission[] = [...OWNER, 'booking.technician'];
+    const tech = visibleStoreNav(canOf(perms), session({ permissions: perms })).find((d) => d.key === 'technicians')!;
+    expect(tech.items.map((i) => i.label)).toEqual(['钟房', '上钟播报', '泡池', '上钟轮播', '技师预约', '技师管理']);
+    expect(tech.items.find((i) => i.label === '技师预约')!.to).toBe('/crm/tech-bookings');
+    // 打开页面（两个页签）侧栏停在技师组、「技师预约」是当前项，不再落到前台组的「预约」
+    for (const path of ['/crm/tech-bookings', '/crm/tech-bookings/query']) {
+      expect(storeDomainOf(path), path).toBe('technicians');
+      expect(storePageOf(path)?.label, path).toBe('技师预约');
+    }
+    // 前台「预约」照旧在前台组，只剩派对房、客房（TB5：技师预约从那里撤掉）
+    expect(storeDomainOf('/crm/bookings')).toBe('frontdesk');
+    expect(storePageOf('/crm/bookings')?.label).toBe('预约');
+    // 准入：要「技师预约」；只有派对房、客房的「预约」进不去
+    expect(storePageDenied('/crm/tech-bookings', canOf(['booking.technician']))).toBe(false);
+    expect(storePageDenied('/crm/tech-bookings/query', canOf(['booking.manage', 'technician.dispatch']))).toBe(true);
+    // 没有「技师预约」的钟房岗位（保健部员工的默认）看不到这一项
+    const staff: Permission[] = ['technician.dispatch', 'technician.announce', 'technician.board'];
+    expect(
+      visibleStoreNav(canOf(staff), session({ permissions: staff }))
+        .flatMap((d) => d.items)
+        .map((i) => i.to),
+    ).not.toContain('/crm/tech-bookings');
+    // 技师功能没开：技师组整组不显示，这一项也没有
+    expect(
+      visibleStoreNav(canOf(perms), session({ technicians: false, permissions: perms }))
+        .flatMap((d) => d.items)
+        .map((i) => i.to),
+    ).not.toContain('/crm/tech-bookings');
+  });
+
+  it('保健部负责人默认看得到、员工默认看不到（TB2，迁移 976）', () => {
+    const lead = positionDefaults('wellness.lead', ALL_PERMISSIONS);
+    const staff = positionDefaults('wellness.staff', ALL_PERMISSIONS);
+    expect(lead).toContain('booking.technician');
+    expect(staff).not.toContain('booking.technician');
+    const leadNav = visibleStoreNav(canOf(lead), session({ permissions: lead })).find((d) => d.key === 'technicians')!;
+    expect(leadNav.items.map((i) => i.to)).toContain('/crm/tech-bookings');
+    expect(storePageDenied('/crm/tech-bookings', canOf(lead))).toBe(false);
+    expect(storePageDenied('/crm/tech-bookings', canOf(staff))).toBe(true);
+  });
+
+  it('前台「预约」只要「预约」权限：只有「技师预约」的（保健部负责人）前台组里没有「预约」、进不去（TB5）', () => {
+    const lead = positionDefaults('wellness.lead', ALL_PERMISSIONS);
+    expect(lead).not.toContain('booking.manage');
+    const items = visibleStoreNav(canOf(lead), session({ permissions: lead })).flatMap((d) => d.items);
+    expect(items.map((i) => i.to)).not.toContain('/crm/bookings');
+    expect(items.map((i) => i.to)).toContain('/crm/tech-bookings');
+    expect(storePageDenied('/crm/bookings', canOf(['booking.technician']))).toBe(true);
+    expect(storePageDenied('/crm/bookings', canOf(['booking.manage']))).toBe(false);
+    // 前厅部负责人两项都有：前台组「预约」（派对房、客房）与技师组「技师预约」都在
+    const front = positionDefaults('front.lead', ALL_PERMISSIONS);
+    const frontItems = visibleStoreNav(canOf(front), session({ permissions: front })).flatMap((d) => d.items);
+    expect(frontItems.map((i) => i.to)).toEqual(expect.arrayContaining(['/crm/bookings', '/crm/tech-bookings']));
   });
 });

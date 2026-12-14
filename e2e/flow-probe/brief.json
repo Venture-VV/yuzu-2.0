@@ -1,0 +1,124 @@
+{
+  "note": "AI 配置员的业务描述（进化线 E17，docs/EVOLUTION.md 第 19 节）：开业前要从空白配出来的东西，照 C01–C08 配置场景（第 16 节）与各自的出处写，只写通用的演示配置。keywords 是配置人员读了业务描述会去找的词，不是界面上的路径；门店真的业务描述放仓库外，用 --brief 指。",
+  "role": "linlan",
+  "tasks": [
+    {
+      "id": "C01",
+      "title": "新建出品档口「热菜」",
+      "source": "docs/MENU_CONFIG.md；厨房屏空状态的提示",
+      "keywords": ["出品档口", "档口", "餐饮"],
+      "create": "新建档口|新增档口|添加档口",
+      "fields": [{ "label": "档口名称", "value": "热菜{RUN}" }],
+      "expect": "热菜{RUN}"
+    },
+    {
+      "id": "C02",
+      "title": "新增一道菜，挂「热菜」档口，标准价 38",
+      "source": "docs/MENU_CONFIG.md",
+      "keywords": ["菜品", "菜", "餐饮"],
+      "needs": ["C01"],
+      "create": "新增菜品|新建菜品|添加菜品",
+      "fields": [
+        { "label": "^菜名", "value": "番茄牛腩饭{RUN}" },
+        { "label": "出品口", "option": "餐饮" },
+        { "label": "出品档口", "option": "热菜{RUN}" },
+        { "label": "^标准价", "value": "38" }
+      ],
+      "save": "^(新增|保存|确定)$",
+      "expect": "番茄牛腩饭{RUN}"
+    },
+    {
+      "id": "C03",
+      "title": "新增收银项目「拔罐」，价格 68",
+      "source": "docs/PRODUCT_LIBRARY.md；后台「价目与套餐 → 消费项目」说明",
+      "keywords": ["消费项目", "价目", "项目"],
+      "create": "新增项目|新建项目|添加项目",
+      "fields": [
+        { "label": "名称", "value": "拔罐{RUN}" },
+        { "label": "标准价|价格", "value": "68" }
+      ],
+      "expect": "拔罐{RUN}"
+    },
+    {
+      "id": "C04",
+      "title": "新增票种「夜场票」，票价 98",
+      "source": "docs/ROADMAP.md 第 8 节；后台「门票」说明",
+      "keywords": ["票种", "门票", "票价"],
+      "create": "新增票种|新建票种|添加票种",
+      "fields": [
+        { "label": "名称|票种", "value": "夜场票{RUN}" },
+        { "label": "票价|价格|价", "value": "98" }
+      ],
+      "expect": "夜场票{RUN}"
+    },
+    {
+      "id": "C05",
+      "title": "给新来的前台店员开账号（手机号登录，第一次登录改密码）",
+      "source": "docs/EVALUATION.md 第 2 节；docs/STAFF_MP.md",
+      "keywords": ["员工账号", "员工", "账号"],
+      "create": "添加员工|新建员工|新增员工",
+      "fields": [{ "label": "手机号", "value": "199000{RUN}" }, { "label": "姓名", "value": "新同事{RUN}" }, { "label": "部门", "option": "前台|前厅" }, { "choose": "前台店员" }],
+      "expect": "新同事{RUN}"
+    },
+    {
+      "id": "C06",
+      "title": "新建一张「满 300 减 30」代金券模板",
+      "source": "docs/COUPONS.md；后台「券」说明",
+      "keywords": ["券模板", "代金券", "券"],
+      "create": "新建券模板|新增券模板|新建模板|新增模板|添加模板",
+      "fields": [
+        { "label": "名称", "value": "满300减30·{RUN}" },
+        { "label": "面额|金额|减", "value": "30" },
+        { "label": "门槛|满", "value": "300" }
+      ],
+      "expect": "满300减30·{RUN}"
+    },
+    {
+      "id": "C07",
+      "title": "建一位技师（工号、姓名）",
+      "source": "docs/TECHNICIANS_V8115.md",
+      "keywords": ["技师名册", "技师"],
+      "create": "新建技师|新增技师|添加技师",
+      "fields": [
+        { "label": "工号", "value": "9{RUN}" },
+        { "label": "姓名|名字", "value": "技师{RUN}" }
+      ],
+      "expect": "技师{RUN}"
+    },
+    {
+      "id": "C08",
+      "title": "建一个客房房型「标准间」，全天房价 388",
+      "source": "后台「客房」说明（房型与房价）；飞书需求 Q17",
+      "keywords": ["房型", "房价", "客房"],
+      "create": "新建房型|新增房型|添加房型",
+      "fields": [
+        { "label": "名称|房型", "value": "标准间{RUN}" },
+        { "label": "全天|房价", "value": "388" }
+      ],
+      "expect": "标准间{RUN}"
+    },
+    {
+      "id": "C08b",
+      "title": "建一间客房，挂「标准间」房型",
+      "source": "后台「客房」说明（房间）",
+      "keywords": ["房间", "客房"],
+      "needs": ["C08"],
+      "create": "新建房间|新增房间|添加房间",
+      "fields": [
+        { "label": "房号", "value": "8{RUN}" },
+        { "label": "楼层", "value": "8" },
+        { "label": "房型", "option": "标准间{RUN}" }
+      ],
+      "expect": "8{RUN}"
+    },
+    {
+      "id": "C08c",
+      "title": "打开客房功能",
+      "source": "后台「客房」说明（客房开关）",
+      "kind": "switch",
+      "keywords": ["客房规则", "客房开关", "客房"],
+      "switch": "客房功能",
+      "option": "开启"
+    }
+  ]
+}
