@@ -311,3 +311,59 @@ describe('记分卡与该做的事', () => {
     expect(text).toContain('--quick');
   });
 });
+
+describe('合并列车的全量运行和 main 分开计数', () => {
+  const landed = 'a'.repeat(40);
+  const held = 'b'.repeat(40);
+  const candidate = { event: 'workflow_dispatch', head_branch: 'train/12-1', head_sha: landed, status: 'completed', conclusion: 'success', id: 8, run_attempt: 1 };
+  it('按运行去重，通过后按提交去重，未合并的失败或重跑不混入主线漏检', () => {
+    const stats = sc.trainSummary(
+      [
+        candidate,
+        candidate,
+        { ...candidate, id: 9, run_attempt: 2 },
+        { ...candidate, id: 10, head_sha: held },
+        { ...candidate, id: 11, head_sha: held, conclusion: 'failure' },
+        { ...candidate, id: 12, head_sha: held, conclusion: 'cancelled' },
+        { ...candidate, id: 13, head_sha: held, status: 'in_progress', conclusion: null },
+        { ...candidate, id: 14, event: 'push' },
+        { ...candidate, id: 15, head_branch: 'main' },
+        { ...candidate, id: 16, head_branch: 'v8.5.0' },
+        { ...candidate, id: 17, head_branch: 'train/bad' },
+      ],
+      new Set([landed]),
+    );
+    expect(stats).toEqual({ runs: 6, success: 3, failed: 1, cancelled: 1, running: 1, reruns: 1, commits: 2, landed: 1, pending: 1, unknown: 0 });
+    const card = sc.buildScorecard({ since: '2026-12-01', until: '2026-12-08', trains: stats, runs: [{ kind: 'first', sha: landed }] });
+    expect(card.escapes).toEqual([]);
+    expect(card.main.total).toBe(1);
+    expect(sc.renderScorecard(card)).toContain('已在 main 第一父历史 1');
+  });
+  it('浅克隆或主线未同步时既不声称合并，也不声称还没合并', () => {
+    const trains = sc.trainSummary([candidate], null);
+    expect(trains).toMatchObject({ commits: 1, landed: 0, pending: 0, unknown: 1 });
+    const card = sc.buildScorecard({ since: '2026-12-01', until: '2026-12-08', trains });
+    expect(sc.renderScorecard(card)).toContain('未能核对 1');
+    expect(card.main.total).toBe(0);
+  });
+  it('筛选窗口超过接口上限时两半覆盖原时间段，分页不重复计数，不取错分支', () => {
+    const items = Array.from({ length: 103 }, (_, id) => ({ ...candidate, id: id + 1 }));
+    const calls: string[] = [];
+    const got = sc.dispatchWindow(
+      (q: string) => {
+        calls.push(q);
+        const query = new URLSearchParams(q);
+        const span = query.get('created')!;
+        if (span === '2026-12-11T00:00:00Z..2026-12-11T00:00:03Z') return { total_count: 1001, workflow_runs: [] };
+        if (span === '2026-12-11T00:00:00Z..2026-12-11T00:00:01Z') return { total_count: 103, workflow_runs: query.get('page') === '1' ? items.slice(0, 100) : items.slice(100) };
+        if (span === '2026-12-11T00:00:02Z..2026-12-11T00:00:03Z') return { total_count: 1, workflow_runs: [{ ...candidate, id: 104 }] };
+        throw new Error(span);
+      },
+      '2026-12-11T00:00:00.000Z',
+      '2026-12-11T00:00:03.999Z',
+    );
+    expect(calls).toHaveLength(4);
+    expect(got).toHaveLength(104);
+    expect(() => sc.dispatchWindow(() => ({ total_count: 3, workflow_runs: [] }), '2026-12-11T00:00:00Z', '2026-12-11T00:00:01Z')).toThrow();
+  });
+});
