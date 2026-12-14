@@ -56,15 +56,21 @@ export async function fingerprintIn(tx: Tx, algorithm: FingerprintAlgorithm = FI
       FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
       WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')
       ORDER BY c.relname COLLATE "C"`;
+    // 表名仍由数据库按 C 排序。每批只返回各表的一行摘要，减少数百次往返。
+    // 用显式序号恢复表序，不依赖 UNION ALL 返回顺序，也不把表名拼成文本值。
+    const included = list.filter((t) => algorithm !== FINGERPRINT_ALGORITHM || t.name !== 'blob_manifests');
     const out: TableFingerprint[] = [];
-    for (const t of list) {
-      if (algorithm === FINGERPRINT_ALGORITHM && t.name === 'blob_manifests') continue;
-      const expr = algorithm === FINGERPRINT_ALGORITHM && t.name === 'blob_objects' ? 'md5(ROW(t.id, t.domain, t.key, t.sha256, t.size_bytes, t.created_at)::text)' : 'md5(t::text)';
-      const [row] = await tx.unsafe<{ rows: number; digest: string }[]>(
-        `SELECT count(*)::int AS rows, md5(coalesce(string_agg(h, '' ORDER BY h COLLATE "C"), '')) AS digest
-         FROM (SELECT ${expr} AS h FROM public.${ident(t.name)} t) r`,
-      );
-      out.push({ name: t.name, rows: row!.rows, digest: row!.digest });
+    const batchSize = 24;
+    for (let offset = 0; offset < included.length; offset += batchSize) {
+      const batch = included.slice(offset, offset + batchSize);
+      const statements = batch.map(({ name }, slot) => {
+        const expr = algorithm === FINGERPRINT_ALGORITHM && name === 'blob_objects' ? 'md5(ROW(t.id, t.domain, t.key, t.sha256, t.size_bytes, t.created_at)::text)' : 'md5(t::text)';
+        return `SELECT ${slot}::int AS slot, count(*)::int AS rows, md5(coalesce(string_agg(h, '' ORDER BY h COLLATE "C"), '')) AS digest
+          FROM (SELECT ${expr} AS h FROM public.${ident(name)} t) r`;
+      });
+      const rows = await tx.unsafe<{ slot: number; rows: number; digest: string }[]>(statements.join(' UNION ALL ') + ' ORDER BY slot');
+      if (rows.length !== batch.length || rows.some((r, i) => r.slot !== i)) throw new Error('备份指纹结果缺表或表序异常');
+      for (const row of rows) out.push({ name: batch[row.slot]!.name, rows: row.rows, digest: row.digest });
     }
     return out;
   })();
