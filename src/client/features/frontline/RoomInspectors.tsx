@@ -1,0 +1,115 @@
+/**
+ * 查房员（店主 2026-12-14，docs/CRM_ROOM_FLOW.md 第 49 节）：主管从当天在班的康美部员工里点几位当今天的查房员，
+ * 待清的技师房、床位只派给他们——选中那间输 qs 手动指派只在查房员里选，上面一条「一键分配」按床位均匀分。
+ * 这里是设查房员的窗口：列出本店康美部的员工、在不在班、今天查完几间（几床）、手上几间，勾上的就是今天的查房员。
+ */
+import { useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { inspectorLoadText, MAX_INSPECTORS, type InspectorBoard, type InspectorStaff } from '@shared/room-center-1211';
+import { api, isRejected } from '../../lib/api';
+import { cn } from '../../lib/utils';
+import { Dialog } from '../../components/Overlay';
+import { Badge, Button, Notice } from '../../components/ui';
+
+const KEY = ['room-inspectors'] as const;
+const fetchBoard = () => api.get<InspectorBoard>('/api/room-center/inspectors');
+
+/** 今天的查房员与工作量；stamp 变了（房间上的查房任务有变化）再取一次，不另外轮询 */
+export function useInspectors(enabled: boolean, stamp: string) {
+  return useQuery({ queryKey: [...KEY, stamp], queryFn: fetchBoard, enabled });
+}
+
+/** 设查房员、指派、一键分配以后：各处的查房员名单都重新取 */
+export function useRefreshInspectors() {
+  const qc = useQueryClient();
+  return () => void qc.invalidateQueries({ queryKey: KEY });
+}
+
+/** 一位查房员今天一共几间（查完的 + 手上的），用在上面一条的名单里 */
+export const inspectorShare = (s: InspectorStaff) => `${s.name} ${s.doneRooms + s.openRooms} 间 / ${s.doneBeds + s.openBeds} 床`;
+
+export function InspectorsDialog({ onClose, onSaved }: { onClose: () => void; onSaved: (b: InspectorBoard) => void }) {
+  const q = useQuery({ queryKey: [...KEY, 'dialog'], queryFn: fetchBoard, refetchOnMount: 'always' });
+  const refresh = useRefreshInspectors();
+  const [picked, setPicked] = useState<Set<number> | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const b = q.data;
+  const seen = b ? b.staff.filter((s) => s.inspector).map((s) => s.id) : [];
+  const on = picked ?? new Set(seen);
+  const toggle = (id: number, yes: boolean) => setPicked(new Set([...on].filter((x) => x !== id).concat(yes ? [id] : [])));
+  const save = async () => {
+    if (!b || busy) return;
+    setBusy(true);
+    setProblem(null);
+    try {
+      const r = await api.post<InspectorBoard>('/api/room-center/inspectors', { staffIds: [...on], seen });
+      refresh();
+      onSaved(r);
+    } catch (e) {
+      if (isRejected(e) && e.code === 'INSPECTORS_CHANGED') {
+        // 别人刚改过：显示库里现在的名单，再勾一遍
+        setPicked(null);
+        void q.refetch();
+      }
+      setProblem(isRejected(e) ? e.message : '没连上：可能已经设好了，再点一次保存核对（设成一样的不会重复记）');
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Dialog
+      open
+      onClose={onClose}
+      width="max-w-xl"
+      title="今天的查房员"
+      description={b ? `${b.date} 营业日 · 勾上的是今天的查房员；待清的技师房、床位只派给他们，一键分配按床位均匀分` : '正在取本店康美部的员工…'}
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose}>
+            取消
+          </Button>
+          <Button loading={busy} disabled={!b || on.size > MAX_INSPECTORS} onClick={() => void save()} data-testid="insp-save">
+            保存（{on.size} 位）
+          </Button>
+        </>
+      }
+    >
+      <div className="flex flex-col gap-2" data-testid="inspectors-dialog">
+        {problem && <Notice tone="error" title={problem} />}
+        {q.isError && <Notice tone="error" title="康美部的员工没取到：关掉再开一次" />}
+        {b && b.staff.length === 0 && (
+          <Notice tone="info" title="本店还没有康美部的员工">
+            在「员工」里把岗位设成康美部（康美部负责人 / 康美部员工），或给账号加「康美部」职责，就会列在这里。
+          </Notice>
+        )}
+        {b && !b.attendance && b.staff.length > 0 && <p className="text-[12.5px] text-ink-3">这家店最近没有考勤记录，康美部的员工都按在班算。</p>}
+        {b?.staff.map((s) => {
+          const yes = on.has(s.id);
+          return (
+            <label
+              key={s.id}
+              className={cn(
+                'tap relative flex cursor-pointer touch-manipulation items-center gap-3 rounded-[10px] border px-3 py-2 transition-colors select-none',
+                yes ? 'border-pine bg-pine-soft' : 'border-line bg-card hover:border-pine',
+              )}
+              data-testid={`insp-row-${s.id}`}
+            >
+              <input type="checkbox" className="size-4 accent-[var(--color-pine)]" checked={yes} onChange={(e) => toggle(s.id, e.target.checked)} data-testid={`insp-check-${s.id}`} />
+              <span className="flex min-w-0 flex-1 flex-col">
+                <span className="flex flex-wrap items-center gap-1.5 text-[14px] font-semibold text-ink">
+                  {s.name}
+                  <span className="text-[12px] font-normal text-ink-3">{s.username}</span>
+                  {b.attendance && !s.onDuty && <Badge tone="clay">没打上班卡</Badge>}
+                  {s.inspector && <Badge tone="pine">今天的查房员</Badge>}
+                </span>
+                <span className="num text-[12.5px] text-ink-2">{inspectorLoadText(s)}</span>
+              </span>
+            </label>
+          );
+        })}
+        {on.size > MAX_INSPECTORS && <Notice tone="error" title={`查房员最多 ${MAX_INSPECTORS} 位`} />}
+      </div>
+    </Dialog>
+  );
+}

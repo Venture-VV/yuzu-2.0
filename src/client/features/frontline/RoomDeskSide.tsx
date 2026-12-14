@@ -246,8 +246,8 @@ export function RoomDetailBox({
         {room.status === 'dirty' && room.cleanTask !== undefined && (
           <li data-testid="room-detail-clean">
             {room.cleanTask
-              ? `清扫：${room.cleanTask.assigneeName}（${CLEAN_MODE_LABELS[room.cleanTask.mode]}，${formatTime(room.cleanTask.assignedAt)} ${room.cleanTask.assignedByName} 派的）`
-              : '清扫：还没指派（输 qs 指派，或上面「一键分配」）'}
+              ? `查房员：${room.cleanTask.assigneeName}（${CLEAN_MODE_LABELS[room.cleanTask.mode]}，${formatTime(room.cleanTask.assignedAt)} ${room.cleanTask.assignedByName} 派的）`
+              : '查房员：还没派（输 qs 指派，或上面「一键分配」按床位均分）'}
           </li>
         )}
         {room.maintenance && (

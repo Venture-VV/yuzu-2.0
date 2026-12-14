@@ -1,5 +1,5 @@
 // 房态功能优化（店主 2026-12-11《房态功能优化需求开发文档》10 条 + 追加 3 条，docs/CRM_ROOM_FLOW.md 第 32–37 节）里不连数据库的计算：
-// 页签的先后（需求 8，店主 2026-12-12 改：要的是页签能排，不是卡片按房型 / 房态排）、提醒时间（需求 2）、VIP 先后（需求 6）、待清均分（需求 7）、记录筛选（需求 9）、按导入的房间价格算房费（追加第 3 条）、规则的默认值。
+// 页签的先后（需求 8，店主 2026-12-12 改：要的是页签能排，不是卡片按房型 / 房态排）、提醒时间（需求 2）、VIP 先后（需求 6）、待清按床位均分给查房员（需求 7，店主 2026-12-14 改）、记录筛选（需求 9）、按导入的房间价格算房费（追加第 3 条）、规则的默认值。
 import { describe, expect, it } from 'vitest';
 import { arrangeRooms, tabSortOrders } from '../src/shared/room-center';
 import { groupTabs, moveItem, tabOrderIds } from '../src/client/features/frontline/roomDeskMerge';
@@ -8,8 +8,10 @@ import {
   awaitOrder,
   catalogPriceText,
   catalogRoomFee,
+  bedsOf,
+  inspectorLoadText,
   parseRemindAt,
-  planCleanAssign,
+  planInspectAssign,
   MAX_RECORD_DAYS,
   recentRecordRange,
   recordMatches,
@@ -71,26 +73,65 @@ describe('需求 6 VIP 队列', () => {
   });
 });
 
-describe('需求 7 待清房均分', () => {
-  it('待清最久的先分，每一间给手上最少的；一样多按名单先后；没人可分为空', () => {
+describe('需求 7 待清房按床位均分给查房员（店主 2026-12-14）', () => {
+  const at = (m: number) => `2026-12-14T10:${String(m).padStart(2, '0')}:00Z`;
+  it('床位多的先分，每间给今天床位最少的；床位一样给间数少的，再一样按名单先后', () => {
     const rooms = [
-      { spaceId: 3, dirtySince: '2026-12-11T10:05:00Z' },
-      { spaceId: 1, dirtySince: '2026-12-11T10:00:00Z' },
-      { spaceId: 2, dirtySince: '2026-12-11T10:01:00Z' },
-      { spaceId: 4, dirtySince: '2026-12-11T10:09:00Z' },
+      { spaceId: 1, dirtySince: at(0), beds: 1 },
+      { spaceId: 2, dirtySince: at(1), beds: 4 },
+      { spaceId: 3, dirtySince: at(2), beds: 2 },
+      { spaceId: 4, dirtySince: at(3), beds: 2 },
+      { spaceId: 5, dirtySince: at(4), beds: 1 },
     ];
-    expect(
-      planCleanAssign(rooms, [
-        { id: 7, open: 1 },
-        { id: 8, open: 0 },
-      ]),
-    ).toEqual([
-      { spaceId: 1, staffId: 8 },
+    const plan = planInspectAssign(rooms, [
+      { id: 7, beds: 0, rooms: 0 },
+      { id: 8, beds: 0, rooms: 0 },
+    ]);
+    // 4 → 7；2 → 8；2 → 8（8 只有 2 床）；1 → 7（两人都 4 床、7 间数少）；1 → 8（7 有 5 床）
+    expect(plan).toEqual([
       { spaceId: 2, staffId: 7 },
       { spaceId: 3, staffId: 8 },
-      { spaceId: 4, staffId: 7 },
+      { spaceId: 4, staffId: 8 },
+      { spaceId: 1, staffId: 7 },
+      { spaceId: 5, staffId: 8 },
     ]);
-    expect(planCleanAssign(rooms, [])).toEqual([]);
+    const beds = (id: number) => plan.filter((p) => p.staffId === id).reduce((n, p) => n + rooms.find((r) => r.spaceId === p.spaceId)!.beds, 0);
+    expect([beds(7), beds(8)]).toEqual([5, 5]);
+  });
+
+  it('今天已经查完、手上还有的算进去：上午查得多的，下午少分', () => {
+    const rooms = [1, 2, 3, 4].map((i) => ({ spaceId: i, dirtySince: at(i), beds: 2 }));
+    const plan = planInspectAssign(rooms, [
+      { id: 7, beds: 6, rooms: 3 },
+      { id: 8, beds: 0, rooms: 0 },
+      { id: 9, beds: 2, rooms: 1 },
+    ]);
+    const share = (id: number) => plan.filter((p) => p.staffId === id).length;
+    // 8 先拿两间追到 4 床，9 拿一间到 4 床，最后一间给 8（与 9 都 4 床、8 间数少）：7 一间不分
+    expect([share(7), share(8), share(9)]).toEqual([0, 3, 1]);
+  });
+
+  it('只按间数会不公平：两间 4 床的和四间 1 床的分给两人，床位差不多', () => {
+    const rooms = [
+      { spaceId: 1, dirtySince: at(0), beds: 1 },
+      { spaceId: 2, dirtySince: at(1), beds: 1 },
+      { spaceId: 3, dirtySince: at(2), beds: 1 },
+      { spaceId: 4, dirtySince: at(3), beds: 1 },
+      { spaceId: 5, dirtySince: at(4), beds: 4 },
+      { spaceId: 6, dirtySince: at(5), beds: 4 },
+    ];
+    const plan = planInspectAssign(rooms, [
+      { id: 7, beds: 0, rooms: 0 },
+      { id: 8, beds: 0, rooms: 0 },
+    ]);
+    const beds = (id: number) => plan.filter((p) => p.staffId === id).reduce((n, p) => n + rooms.find((r) => r.spaceId === p.spaceId)!.beds, 0);
+    expect([beds(7), beds(8)]).toEqual([6, 6]);
+    expect(planInspectAssign(rooms, [])).toEqual([]);
+  });
+
+  it('床位：容量没填或 0 的算 1 张；工作量一句话', () => {
+    expect([bedsOf(null), bedsOf(undefined), bedsOf(0), bedsOf(1), bedsOf(4)]).toEqual([1, 1, 1, 1, 4]);
+    expect(inspectorLoadText({ doneRooms: 3, doneBeds: 5, openRooms: 0, openBeds: 0 })).toBe('今天查完 3 间（5 床） · 手上 0 间');
   });
 });
 

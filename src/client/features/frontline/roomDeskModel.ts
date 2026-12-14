@@ -72,7 +72,7 @@ export const ROOM_COMMANDS: Record<string, RoomCommand> = {
   wf: 'wf',
   没房间: 'wf',
   无房: 'wf',
-  // 房态优化 2026-12-11（roomDesk1211.tsx）：客人提醒、提成人 / 扩钟人、消费明细、打消费单、清扫指派
+  // 房态优化 2026-12-11（roomDesk1211.tsx）：客人提醒、提成人 / 扩钟人、消费明细、打消费单、清扫指派（2026-12-14 起派给查房员）
   tx: 'tx',
   提醒: 'tx',
   叫醒: 'tx',
@@ -88,6 +88,7 @@ export const ROOM_COMMANDS: Record<string, RoomCommand> = {
   打消费单: 'dy',
   qs: 'qs',
   清扫: 'qs',
+  查房: 'qs',
   cx: 'cx',
   查记录: 'cx',
   房态记录: 'cx',

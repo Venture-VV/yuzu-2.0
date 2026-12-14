@@ -171,7 +171,7 @@ function CardBody({ room, now, awaitAlert }: { room: Room; now: number; awaitAle
         {/* 房态优化需求 7：指派给了谁打扫 */}
         {room.cleanTask && (
           <p className="truncate text-[12.5px] font-semibold text-pine" data-testid="rc-clean">
-            {room.cleanTask.assigneeName} 打扫中
+            {room.cleanTask.assigneeName} 查房中
           </p>
         )}
       </>

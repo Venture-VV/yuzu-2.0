@@ -1,16 +1,20 @@
-// 待清房指排服务员清扫（房态功能优化需求 7，店主 2026-12-11；设计见 docs/CRM_ROOM_FLOW.md 第 35 节）：
-//   · 一键分配：没人在扫的待清房，按「待清最久的先分、给手上最少的那位」均匀分给当班的服务员（OA 考勤今天打了上班卡、没打下班卡的；
-//     这家店没用考勤的，能打扫的都算当班）——RF44 待确认；
-//   · 手动指派：主管在房间上指定一位，覆盖原来的（原来那一条记「已改派」）；
+// 待清房指派（房态功能优化需求 7，店主 2026-12-11；设计见 docs/CRM_ROOM_FLOW.md 第 35 节）。
+// 店主 2026-12-14 改成派给「查房员」（第 49 节，RF60–RF64）：
+//   · 主管先从当天在班的康美部员工里点几位当今天的查房员（room_inspectors，按营业日；过了营业日切换时刻要重新点）；
+//   · 手动指派：只能派给今天的查房员，原来有人在查的改派（原来那一条记「已改派」）；选人时看得到每位今天查完几间（几床）、手上几间；
+//   · 一键分配：没人在查的待清房按床位均匀分给今天的查房员——每人的工作量 = 今天查完的床位 + 手上没查完的床位，床位多的房先分、给最少的那位；
 //   · 点「清洁完成」时这一条记「已完成」（谁点的就是谁完成的），房间转空闲照旧；设了维修的记「没打扫就结束」
 //     （这两样写在 room-center-ops.ts 改房态的外壳里，房态行已锁）；别的路径让房间不再待清的，每分钟的任务收掉。
 // 只记分配，不改房态、不计费。手动指派带操作编号，照房态中心改房态的「结果待确认」（space_state，ref 是这一次的房间事件 clean_assign）；
-// 一键分配只分「还没人扫的」，原样再发一次结果一样（已经分了的不会再分），带一个编号记在每一行上，同一编号原样重提不重复分。
-// 加锁顺序（docs/LOCKING.md「房态中心」）：房态行（一间）→ 那间房的清扫行；一键分配一间一笔事务。
+// 一键分配只分「还没人查的」，原样再发一次结果一样（已经分了的不会再分），带一个编号记在每一行上，同一编号原样重提不重复分。
+// 设查房员是「设成这几位」：原样再提交一次结果一样；别人刚改过（和打开时看到的不一样）的拒绝，刷新再改。
+// 加锁顺序（docs/LOCKING.md「房态中心」）：房态行（一间）→ 那间房的清扫行；一键分配一间一笔事务；设查房员只拿「这家店这一营业日的查房员」咨询锁。
 
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { planCleanAssign, type CleanStaff, type CleanStaffList, type RoomCleanTaskView } from '@shared/room-center-1211';
+import { isRoomStatusOnly } from '@shared/room-center';
+import { bedsOf, MAX_INSPECTORS, planInspectAssign, type InspectorBoard, type InspectorStaff, type RoomCleanTaskView } from '@shared/room-center-1211';
+import { businessDayStart } from '@shared/business-date';
 import { guard } from '../auth/guard';
 import type { Db, Sql, Tx } from '../db';
 import { writeAudit } from '../lib/audit';
@@ -22,14 +26,21 @@ import { eachIsolated } from '../lib/throttle';
 import { setTxTimeouts } from '../lib/tx';
 import { parse } from '../lib/validate';
 import { businessDate } from './frontdesk';
+import { loadSettings } from './settings';
 import { loadRoomFacts, lockRoomStates, logRoomEvent, roomLabel, statusOfFacts, type RoomFacts } from './room-center-core';
 import { runRoomOp } from './room-center-ops';
-import { storeStaffWith } from './room-reminders';
 import { systemAutoStaffId } from './system-staff';
 
 const clientKey = z.uuid('缺少有效的操作编号，请刷新页面后重试');
-export const CleanAssignInput = z.object({ clientKey, staffId: z.number('请选服务员').int().positive('请选服务员') });
+export const CleanAssignInput = z.object({ clientKey, staffId: z.number('请选查房员').int().positive('请选查房员') });
 export const CleanAutoInput = z.object({ clientKey });
+const staffIds = z.array(z.number().int().positive()).max(200);
+export const InspectorsInput = z.object({
+  /** 今天的查房员设成这几位（空 = 全撤掉） */
+  staffIds: staffIds.refine((ids) => new Set(ids).size <= MAX_INSPECTORS, `查房员最多 ${MAX_INSPECTORS} 位`),
+  /** 打开时看到的今天的查房员：和库里现在的不一样说明别人刚改过 */
+  seen: staffIds,
+});
 
 /** 打考勤的口径：最近 16 小时里本店的上班 / 下班卡，最后一张是上班卡的算当班 */
 const DUTY_WINDOW_HOURS = 16;
@@ -41,9 +52,36 @@ function dirtyRoom(f: RoomFacts | undefined): { since: string } | null {
   return st.status === 'dirty' && st.dirtySince ? { since: st.dirtySince } : null;
 }
 
-/** 能打扫的员工、当班没有、手上还有几间没扫完 */
-export async function cleanStaffList(db: Db, at = new Date()): Promise<CleanStaffList> {
-  const staff = await storeStaffWith(db, ['room.housekeep']);
+/** 这个营业日的起止时刻（门店时区、营业日切换时刻） */
+async function dayRange(db: Db, deps: Pick<Deps, 'config'>, day: string): Promise<{ start: Date; end: Date }> {
+  const settings = await loadSettings(db);
+  const start = businessDayStart(day, deps.config.timezone, settings.businessDayStartHour);
+  return { start, end: new Date(start.getTime() + 86_400_000) };
+}
+
+/** 这一营业日在用的查房员（设的先后） */
+async function inspectorIds(db: Db, day: string): Promise<number[]> {
+  const rows = await db<{ staffId: number }[]>`
+    SELECT staff_id FROM room_inspectors WHERE store_id = ${currentStoreId()} AND business_date = ${day} AND removed_at IS NULL ORDER BY added_at, id`;
+  return rows.map((r) => Number(r.staffId));
+}
+
+/**
+ * 本店康美部的员工、今天的查房员是谁、在不在班，以及每位今天查完几间（几床）、手上几间（几床）。
+ * 在班照 OA 考勤：最近 16 小时里本店最后一张是上班卡；这家店没用考勤的都算在班。
+ */
+export async function inspectorBoard(db: Db, deps: Pick<Deps, 'config'>, at = new Date(), day?: string): Promise<InspectorBoard> {
+  const today = day ?? (await businessDate(db, deps as Deps, at));
+  const chosen = await inspectorIds(db, today);
+  const picked = new Set(chosen);
+  const people = (
+    await db<{ id: number; role: string; duties: string[] | null; position: string | null; displayName: string; username: string }[]>`
+      SELECT s.id, s.role, s.duties, s.position, s.display_name, s.username FROM staff s
+      WHERE s.active AND NOT s.system
+        AND (s.role = 'owner' OR EXISTS (SELECT 1 FROM staff_stores ss WHERE ss.staff_id = s.id AND ss.store_id = ${currentStoreId()})
+             OR NOT EXISTS (SELECT 1 FROM staff_stores ss WHERE ss.staff_id = s.id))
+      ORDER BY s.id`
+  ).filter((s) => picked.has(Number(s.id)) || isRoomStatusOnly({ role: s.role, position: s.position, duties: s.duties ?? [] }));
   const since = new Date(at.getTime() - DUTY_WINDOW_HOURS * 3600_000);
   const punches = await db<{ staffId: number; kind: 'in' | 'out' }[]>`
     SELECT DISTINCT ON (staff_id) staff_id, kind FROM oa_punches
@@ -51,15 +89,78 @@ export async function cleanStaffList(db: Db, at = new Date()): Promise<CleanStaf
     ORDER BY staff_id, punched_at DESC`;
   const attendance = punches.length > 0;
   const onDuty = new Set(punches.filter((p) => p.kind === 'in').map((p) => Number(p.staffId)));
-  const open = new Map(
+  // 今天查完的（派给他、这个营业日里点了清洁完成的）与手上还没查完的；床位按房间容量，没填的算 1 张
+  const { start, end } = await dayRange(db, deps, today);
+  const loads = new Map(
     (
-      await db<{ assigneeId: number; n: number }[]>`
-        SELECT assignee_id, count(*)::int AS n FROM room_clean_tasks WHERE store_id = ${currentStoreId()} AND status = 'assigned' GROUP BY assignee_id`
-    ).map((r) => [Number(r.assigneeId), r.n]),
+      await db<{ assigneeId: number; doneRooms: number; doneBeds: number; openRooms: number; openBeds: number }[]>`
+        SELECT t.assignee_id,
+          count(*) FILTER (WHERE t.status = 'done')::int AS done_rooms,
+          coalesce(sum(greatest(coalesce(sp.capacity, 1), 1)) FILTER (WHERE t.status = 'done'), 0)::int AS done_beds,
+          count(*) FILTER (WHERE t.status = 'assigned')::int AS open_rooms,
+          coalesce(sum(greatest(coalesce(sp.capacity, 1), 1)) FILTER (WHERE t.status = 'assigned'), 0)::int AS open_beds
+        FROM room_clean_tasks t JOIN spaces sp ON sp.id = t.space_id
+        WHERE t.store_id = ${currentStoreId()} AND (t.status = 'assigned' OR (t.status = 'done' AND t.ended_at >= ${start} AND t.ended_at < ${end}))
+        GROUP BY t.assignee_id`
+    ).map((r) => [Number(r.assigneeId), r]),
   );
-  const list: CleanStaff[] = staff.map((s) => ({ id: s.id, name: s.name, username: s.username, onDuty: !attendance || onDuty.has(s.id), open: open.get(s.id) ?? 0 }));
-  list.sort((a, b) => Number(b.onDuty) - Number(a.onDuty) || a.open - b.open || a.id - b.id);
-  return { staff: list, attendance };
+  const order = new Map(chosen.map((id, i) => [id, i]));
+  const list: InspectorStaff[] = people.map((s) => {
+    const id = Number(s.id);
+    const l = loads.get(id);
+    return {
+      id,
+      name: s.displayName,
+      username: s.username,
+      onDuty: !attendance || onDuty.has(id),
+      inspector: picked.has(id),
+      doneRooms: l?.doneRooms ?? 0,
+      doneBeds: l?.doneBeds ?? 0,
+      openRooms: l?.openRooms ?? 0,
+      openBeds: l?.openBeds ?? 0,
+    };
+  });
+  // 今天的查房员按设的先后排前面，其余在班的在前、再按工号
+  list.sort((a, b) => Number(b.inspector) - Number(a.inspector) || (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0) || Number(b.onDuty) - Number(a.onDuty) || a.id - b.id);
+  return { date: today, attendance, staff: list };
+}
+
+/** 设今天的查房员：设成 staffIds 这几位（只能是本店康美部的员工）；撤掉的记撤的人与时刻，手上还没查完的房照旧挂着、要换人选中那间改派 */
+export async function setInspectors(deps: Deps, raw: unknown, ctx: OpContext): Promise<InspectorBoard> {
+  const input = parse(InspectorsInput, raw);
+  const want = [...new Set(input.staffIds)];
+  const at = ctx.at ?? new Date();
+  return deps.sql.begin(async (tx) => {
+    await setTxTimeouts(tx);
+    const today = await businessDate(tx, deps, at);
+    // 同一家店同一营业日的查房员一次只让一个人改（两位主管同时改，后到的看到先改好的那份再比对）
+    await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`yuzu.room_inspectors:${currentStoreId()}:${today}`}, 0))`;
+    const now = await inspectorIds(tx, today);
+    const same = (a: readonly number[], b: readonly number[]) => a.length === b.length && a.every((x) => b.includes(x));
+    if (same(now, want)) return inspectorBoard(tx, deps, at, today);
+    if (!same(now, [...new Set(input.seen)])) throw conflict('INSPECTORS_CHANGED', '今天的查房员刚被别人改过，请刷新看一下再改');
+    const board = await inspectorBoard(tx, deps, at, today);
+    const known = new Map(board.staff.map((s) => [s.id, s]));
+    const bad = want.filter((id) => !now.includes(id) && !known.has(id));
+    if (bad.length) throw unprocessable('NOT_KANGMEI', '选的人里有不是本店康美部的员工（或已停用），请刷新后重选');
+    const added = want.filter((id) => !now.includes(id));
+    const removed = now.filter((id) => !want.includes(id));
+    if (removed.length)
+      await tx`UPDATE room_inspectors SET removed_by = ${ctx.actor.id}, removed_at = ${at}
+        WHERE store_id = ${currentStoreId()} AND business_date = ${today} AND removed_at IS NULL AND staff_id IN ${tx(removed)}`;
+    for (const id of added) await tx`INSERT INTO room_inspectors (business_date, staff_id, added_by, added_at) VALUES (${today}, ${id}, ${ctx.actor.id}, ${at})`;
+    const name = (id: number) => known.get(id)?.name ?? `#${id}`;
+    await writeAudit(tx, {
+      staffId: ctx.actor.id,
+      action: 'room_inspectors_set',
+      targetType: 'store',
+      targetId: currentStoreId(),
+      detail: { date: today, inspectors: want.map(name), added: added.map(name), removed: removed.map(name) },
+      ip: ctx.ip,
+      businessDate: today,
+    });
+    return inspectorBoard(tx, deps, at, today);
+  });
 }
 
 /** 看板：每间房上在做的清扫（还在待清的才给；房间不待清了的由每分钟的任务收掉） */
@@ -84,7 +185,7 @@ async function openTaskOf(tx: Tx, spaceId: number) {
   return t ?? null;
 }
 
-/** 手动指派（主管）：这间待清的房交给这位服务员，原来有人在扫的改派（原来那一条记「已改派」） */
+/** 手动指派（主管）：这间待清的房交给今天的一位查房员，原来有人在查的改派（原来那一条记「已改派」） */
 export async function assignClean(deps: Deps, spaceId: number, raw: unknown, ctx: OpContext): Promise<void> {
   const input = parse(CleanAssignInput, raw);
   await runRoomOp(deps, ctx, { key: input.clientKey, opType: 'space_state', requestHash: hashRequest({ op: 'room_clean_assign', spaceId, staffId: input.staffId }) }, async (tx, at, today) => {
@@ -92,10 +193,10 @@ export async function assignClean(deps: Deps, spaceId: number, raw: unknown, ctx
     const f = (await loadRoomFacts(tx, today, [spaceId])).get(spaceId);
     const dirty = dirtyRoom(f);
     if (!f || !dirty) throw conflict('ROOM_NOT_DIRTY', `${f ? roomLabel(f.space) : '这间房'} 现在不是待清，不用指派打扫，请刷新`);
-    const who = (await storeStaffWith(tx, ['room.housekeep'])).find((s) => s.id === input.staffId);
-    if (!who) throw unprocessable('CLEANER_NOT_FOUND', '选的人不在本店能打扫的员工里（要有「客房打扫、维修」权限），请刷新后重选');
+    const who = (await inspectorBoard(tx, deps, at, today)).staff.find((s) => s.id === input.staffId && s.inspector);
+    if (!who) throw unprocessable('NOT_INSPECTOR', '选的人不是今天的查房员：先在「查房员」里把他设上，或刷新后重选');
     const before = await openTaskOf(tx, spaceId);
-    if (before && Number(before.assigneeId) === who.id) throw conflict('CLEAN_SAME', `${roomLabel(f.space)} 已经是 ${who.name} 在扫`);
+    if (before && Number(before.assigneeId) === who.id) throw conflict('CLEAN_SAME', `${roomLabel(f.space)} 已经是 ${who.name} 在查`);
     if (before) await tx`UPDATE room_clean_tasks SET status = 'replaced', ended_by = ${ctx.actor.id}, ended_at = ${at} WHERE id = ${before.id}`;
     const [row] = await tx<{ id: number }[]>`
       INSERT INTO room_clean_tasks (client_key, space_id, dirty_since, assignee_id, mode, assigned_by, assigned_at)
@@ -106,24 +207,26 @@ export async function assignClean(deps: Deps, spaceId: number, raw: unknown, ctx
   });
 }
 
-/** 一键分配：没人在扫的待清房均匀分给当班的服务员；返回这次分了几间、分给了几位 */
+/** 一键分配：没人在查的待清房按床位均匀分给今天的查房员；返回这次分了几间、分给了几位 */
 export async function autoAssignClean(deps: Deps, raw: unknown, ctx: OpContext): Promise<{ assigned: number; staff: number }> {
   const input = parse(CleanAutoInput, raw);
   const at = ctx.at ?? new Date();
   const db = deps.sql;
   const today = await businessDate(db, deps, at);
-  const { staff } = await cleanStaffList(db, at);
-  const pool = staff.filter((s) => s.onDuty);
-  if (!pool.length) throw unprocessable('NO_CLEANER', '现在没有当班的服务员（能打扫、打了上班卡的）：请手动指派，或先让服务员打卡');
+  const pool = (await inspectorBoard(db, deps, at, today)).staff.filter((s) => s.inspector);
+  if (!pool.length) throw unprocessable('NO_INSPECTOR', '今天还没设查房员：先点「查房员」，从当天在班的康美部员工里选几位');
   const facts = await loadRoomFacts(db, today);
   const tasks = await openCleanTasks(db);
   const rooms = [...facts.values()].flatMap((f) => {
     const d = dirtyRoom(f);
     const id = Number(f.space.id);
     // 同一个编号原样重提：上一次已经分了的那几间不再分
-    return d && !tasks.has(id) ? [{ spaceId: id, dirtySince: d.since }] : [];
+    return d && !tasks.has(id) ? [{ spaceId: id, dirtySince: d.since, beds: bedsOf(f.space.capacity) }] : [];
   });
-  const plan = planCleanAssign(rooms, pool);
+  const plan = planInspectAssign(
+    rooms,
+    pool.map((s) => ({ id: s.id, beds: s.doneBeds + s.openBeds, rooms: s.doneRooms + s.openRooms })),
+  );
   const name = new Map(pool.map((s) => [s.id, s.name]));
   let assigned = 0;
   await eachIsolated(
@@ -146,7 +249,7 @@ export async function autoAssignClean(deps: Deps, raw: unknown, ctx: OpContext):
         return 1;
       });
     },
-    (p) => `一键分配清扫 ${p.spaceId}`,
+    (p) => `一键分配查房 ${p.spaceId}`,
   );
   return { assigned, staff: new Set(plan.map((p) => p.staffId)).size };
 }
@@ -186,10 +289,11 @@ export async function sweepCleanTasks(deps: Pick<Deps, 'sql' | 'config'>, at = n
   return n;
 }
 
-/** 路由：能打扫的人看名单、主管指派、一键分配（与清洁完成同一个权限「客房打扫、维修」） */
+/** 路由：查房员名单、设查房员、主管指派、一键分配（与清洁完成同一个权限「客房打扫、维修」） */
 export function registerCleanRoutes(app: FastifyInstance, deps: Deps, h: { board: (req: { actor: Actor }) => Promise<unknown>; space: (req: { params: unknown }) => Promise<number> }) {
   const housekeep = guard('room.housekeep');
-  app.get('/api/room-center/clean-staff', { preHandler: housekeep }, async () => cleanStaffList(deps.sql));
+  app.get('/api/room-center/inspectors', { preHandler: housekeep }, async () => inspectorBoard(deps.sql, deps));
+  app.post('/api/room-center/inspectors', { preHandler: housekeep }, async (req) => setInspectors(deps, req.body, ctxOf(req)));
   app.post('/api/room-center/rooms/:id/clean-assign', { preHandler: housekeep }, async (req) => {
     await assignClean(deps, await h.space(req), req.body, ctxOf(req));
     return h.board(req);

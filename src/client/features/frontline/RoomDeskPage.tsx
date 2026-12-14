@@ -22,7 +22,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Navigate, useNavigate, useSearchParams } from 'react-router';
-import { Search } from 'lucide-react';
+import { Brush, Search } from 'lucide-react';
 import { itemDurationText } from '@shared/catalog';
 import type { BookingDetail } from '@shared/bookings';
 import type { ClockroomBoard } from '@shared/clockroom';
@@ -630,7 +630,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
     setSelKey(r.key);
     f.reveal(r, false);
   };
-  // 房态优化 2026-12-11：提醒、提成人 / 扩钟人、消费明细、打消费单、清扫指派（roomDesk1211.tsx）
+  // 房态优化 2026-12-11：提醒、提成人 / 扩钟人、消费明细、打消费单、指派查房（roomDesk1211.tsx；2026-12-14 改成派给查房员）
   const d12 = useDesk1211({ kit, board, rooms, moves, state, can, now, say, no, fail, refresh, openRoom: (key) => openRoom(rooms.find((r) => r.key === key)) });
   const openAlertRoom = (spaceId: number | null) => openRoom(spaceId === null ? null : rooms.find((r) => r.spaceId === spaceId && r.kind !== 'hotel'));
   /**
@@ -1107,7 +1107,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
         { key: 'dy', name: '打消费单', on: sel.guests.length > 0 && can('frontdesk.read'), why: '房里有客人才有；要「前台查看」权限', run: () => void runCommand('dy') },
         {
           key: 'qs',
-          name: sel.cleanTask ? '改派清扫' : '指派清扫',
+          name: sel.cleanTask ? '改派查房员' : '指派查房员',
           on: sel.status === 'dirty' && !sel.hotel && can('room.housekeep'),
           why: '待清的技师房、床位才能派；要「客房打扫、维修」权限',
           run: () => void runCommand('qs'),
@@ -1148,6 +1148,12 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
         <Button size="sm" className="ml-auto" icon={<Search className="size-4" aria-hidden />} onClick={() => setRecords('all')} data-testid="room-records-open">
           记录查询
         </Button>
+        {/* 店主 2026-12-14：先设今天的查房员（当天在班的康美部员工），待清的房只派给他们 */}
+        {can('room.housekeep') && (
+          <Button size="sm" variant="secondary" icon={<Brush className="size-4" aria-hidden />} onClick={d12.openInspectors} data-testid="room-inspectors-head">
+            查房员
+          </Button>
+        )}
       </header>
       <main className="@container flex min-h-0 flex-1 flex-wrap content-start items-stretch gap-4 overflow-y-auto p-4 lg:flex-nowrap lg:overflow-hidden lg:p-6">
         {/* 左：房型页签、状态小块、房间卡片 */}

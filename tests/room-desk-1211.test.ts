@@ -3,17 +3,18 @@
 //   追加第 2、3 条：退房按导入的房间价格（足浴房）结房费，超时提示，不看过金额不许退，记进客人消费、收银台不再另收；
 //     同房加人先登记的那位先在收银台结了房费的，退房按整段算、只补差；
 //   需求 2 客人提醒（到点推送、完成、未处理的「待处理」）；需求 3 提成人 / 扩钟人（填、改要原因、留痕、补单带上）；
-//   需求 5 拆项；需求 6 VIP 队列；需求 7 待清房指派与一键均分；需求 9 记录查询与导出；需求 10 不加入自动排房的房间（规则）。
+//   需求 5 拆项；需求 6 VIP 队列；需求 7 待清房指派与一键均分（店主 2026-12-14 起派给当天的查房员，细的在 room-inspectors.test.ts）；需求 9 记录查询与导出；需求 10 不加入自动排房的房间（规则）。
 // 全部是合成数据；时间用改库里的时刻模拟。
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { VisitDetail } from '../src/shared/frontdesk';
 import type { RoomCenterBoard, RoomCheckoutPreview } from '../src/shared/room-center';
-import type { CleanStaffList, RoomRecordsResult } from '../src/shared/room-center-1211';
+import type { InspectorBoard, RoomRecordsResult } from '../src/shared/room-center-1211';
 import type { RoomCenterRules } from '../src/shared/room-center-rules';
 import type { SpaceLedger } from '../src/shared/spaces';
 import { sweepRoomReminders } from '../src/server/modules/room-reminders';
+import { createStaff } from '../src/server/modules/staff';
 import { api, setup, type TestContext } from './helpers';
 
 let ctx: TestContext;
@@ -489,9 +490,11 @@ describe('需求 7 待清房指派、需求 9 记录查询', () => {
     }
     // 两间待清：先标待清
     for (const code of ['S501', 'S502']) if ((await room(code)).status === 'free') expect((await act(code, 'dirty')).status).toBe(200);
-    const staff = ((await api(ctx.app, ctx.clerk, 'GET', '/api/room-center/clean-staff')).body as CleanStaffList).staff;
-    expect(staff.length).toBeGreaterThan(0);
-    const who = staff[0]!;
+    // 店主 2026-12-14：只派给今天的查房员（康美部的员工）——先设一位
+    await createStaff(ctx.sql, { username: 'rd-km', displayName: '康美小周', role: 'clerk', position: 'kangmei.staff', password: 'unused-Pass-1211', mustChangePassword: false });
+    const who = ((await api(ctx.app, ctx.clerk, 'GET', '/api/room-center/inspectors')).body as InspectorBoard).staff.find((x) => x.username === 'rd-km')!;
+    expect(who).toMatchObject({ inspector: false });
+    expect((await api(ctx.app, ctx.clerk, 'POST', '/api/room-center/inspectors', { staffIds: [who.id], seen: [] })).status).toBe(200);
     // 空闲的房间不能派
     expect((await post('S503', 'clean-assign', { staffId: who.id })).body.error.code).toBe('ROOM_NOT_DIRTY');
     expect((await post('S501', 'clean-assign', { staffId: who.id })).status).toBe(200);

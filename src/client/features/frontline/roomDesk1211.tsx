@@ -3,7 +3,8 @@
  *   tx 提醒（需求 2）：给房里一位客人设叫醒等提醒，几点、写什么；到点推送给服务员 / 钟房，上面一条「客人提醒」里点完成或取消；
  *   tc 提成人 / 扩钟人（需求 3）：这一单记给谁，改的要写原因、留痕；
  *   xf 消费明细（需求 4、5）：查这张手牌的每一项，赠送 / 打折 / 改价 / 退项 / 拆项 / 转项（RoomDeskBill.tsx）；dy 打消费单（补打）；
- *   qs 清扫指派（需求 7）：待清的房间派给一位服务员；上面一条「待清 N 间没人打扫」点「一键分配」按当班的人均分。
+ *   qs 指派查房（需求 7；店主 2026-12-14 改成派给查房员，第 49 节）：待清的房间派给今天的一位查房员（选人时看得到每位今天查了几间、几床）；
+ *      上面一条「待清 N 间还没派查房员」点「一键分配」按床位均匀分给今天的查房员，「查房员」设今天是哪几位（RoomInspectors.tsx）。
  * 房间上的写操作带操作编号走「结果待确认」（space_dispatch / space_state，roomQueries.ts）；
  * 提醒的完成 / 取消、一键分配本身就只生效一次（再点一次：已经处理过的直说），断网时照收银台退项的说法「再点一次核对」。
  */
@@ -17,7 +18,8 @@ import {
   creditText,
   parseRemindAt,
   reminderPhase,
-  type CleanStaffList,
+  inspectorLoadText,
+  type InspectorBoard,
   type CreditKind,
   type RoomReminderView,
 } from '@shared/room-center-1211';
@@ -29,6 +31,7 @@ import type { useAsk } from './deskKit';
 import type { useRoomAction } from './roomQueries';
 import { roomName } from './roomDeskModel';
 import { RoomBillDialog } from './RoomDeskBill';
+import { InspectorsDialog, inspectorShare, useInspectors, useRefreshInspectors } from './RoomInspectors';
 
 type Kit = ReturnType<typeof useAsk>;
 type RoomAct = ReturnType<typeof useRoomAction>;
@@ -37,7 +40,7 @@ export interface Desk1211Ctx {
   kit: Kit;
   board: RoomCenterBoard | undefined;
   rooms: Room[];
-  /** 选中这间房的调度动作（提醒、提成人）与房态动作（清扫指派） */
+  /** 选中这间房的调度动作（提醒、提成人）与房态动作（指派查房） */
   moves: RoomAct;
   state: RoomAct;
   can: (p: Permission) => boolean;
@@ -56,6 +59,13 @@ export function useDesk1211(c: Desk1211Ctx) {
   const { kit, no, say } = c;
   const [bill, setBill] = useState<{ visitId: number; title: string } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [inspectors, setInspectors] = useState(false);
+  const refreshInspectors = useRefreshInspectors();
+  const unassigned = c.rooms.filter((r) => r.status === 'dirty' && r.cleanTask === null);
+  // 上面一条列今天的查房员与各自今天几间：房间上的查房任务有变化（派了、查完了）再取一次
+  const stamp = c.rooms.flatMap((r) => (r.cleanTask ? [`${r.spaceId}:${r.cleanTask.assigneeId}`] : [])).join(',');
+  const team = useInspectors(unassigned.length > 0 && c.can('room.housekeep'), stamp);
+  const crew = team.data?.staff.filter((s) => s.inspector) ?? [];
 
   const pickGuest = async (r: Room, list: RoomGuestView[], what: string) => {
     if (list.length <= 1) return list[0] ?? null;
@@ -199,71 +209,104 @@ export function useDesk1211(c: Desk1211Ctx) {
     no(`正在打手牌 ${g.tagCode} 的消费单`, '项目、数量、单价、金额、技师都在单子上');
   };
 
-  /** qs 清扫指派：待清的房间派给一位服务员（已经有人的是改派） */
+  /** qs 指派查房：待清的房间派给今天的一位查房员（已经有人的是改派）；今天活少的排前面 */
   const clean = async (r: Room) => {
-    if (!c.can('room.housekeep')) return no('指派清扫要「客房打扫、维修」权限');
+    if (!c.can('room.housekeep')) return no('指派查房要「客房打扫、维修」权限');
     if (r.status !== 'dirty' || r.hotel) return no(`${roomName(r)}现在不是待清`, '客房的打扫在客房那边派；技师房、床位待清时才能指派');
-    let list: CleanStaffList;
+    let b: InspectorBoard;
     try {
-      list = await api.get<CleanStaffList>('/api/room-center/clean-staff');
+      b = await api.get<InspectorBoard>('/api/room-center/inspectors');
     } catch (e) {
-      return c.fail('能打扫的人没取到', e);
+      return c.fail('查房员没取到', e);
     }
-    if (!list.staff.length) return no('没有能打扫的人', '后台给服务员开「客房打扫、维修」权限');
+    const list = b.staff.filter((s) => s.inspector);
+    if (!list.length) {
+      setInspectors(true);
+      return no('今天还没设查房员', '先在「今天的查房员」里勾上当天在班的康美部员工，保存以后再输 qs');
+    }
     const now = r.cleanTask;
+    const options = list.filter((s) => s.id !== now?.assigneeId).sort((x, y) => x.doneBeds + x.openBeds - (y.doneBeds + y.openBeds) || x.doneRooms + x.openRooms - (y.doneRooms + y.openRooms));
+    if (!options.length) return no(`今天只有 ${now?.assigneeName ?? ''} 一位查房员`, '要换人先点上面的「查房员」多设几位');
     const v = await kit.askFor({
-      title: `${now ? '改派' : '指派'}清扫 · ${roomName(r)}`,
-      prompt: now ? `现在是 ${now.assigneeName} 在打扫；换给谁` : '派给谁打扫（当班的排前面，手上间数少的靠前）',
-      options: list.staff
-        .filter((s) => s.id !== now?.assigneeId)
-        .map((s) => ({ label: s.name, sub: `${list.attendance ? (s.onDuty ? '当班' : '没打卡') : '当班'} · 手上 ${s.open} 间`, value: String(s.id) })),
+      title: `${now ? '改派' : '指派'}查房 · ${roomName(r)}`,
+      prompt: now ? `现在是 ${now.assigneeName} 在查；换给谁（今天活少的排前面）` : '派给哪位查房员（今天活少的排前面）',
+      options: options.map((s) => ({ label: s.name, sub: `${b.attendance && !s.onDuty ? '没打上班卡 · ' : ''}${inspectorLoadText(s)}`, value: String(s.id) })),
       placeholder: '姓名',
     });
     if (!v) return;
-    const s = list.staff.find((x) => String(x.id) === v) ?? list.staff.find((x) => x.name === v.trim() || x.username === v.trim());
-    if (!s) return no(`没有「${v}」`);
-    const ok = await c.state.run('clean-assign', { staffId: s.id }, `${now ? '改派' : '指派'}清扫 ${r.code}：${s.name}`);
-    if (ok) say(`${roomName(r)}派给 ${s.name} 打扫`, '打扫好了在这里回车「清洁完成」，房间转空闲，任务自动结束', r.key);
+    const s = options.find((x) => String(x.id) === v) ?? options.find((x) => x.name === v.trim() || x.username === v.trim());
+    if (!s) return no(`今天的查房员里没有「${v}」`);
+    const ok = await c.state.run('clean-assign', { staffId: s.id }, `${now ? '改派' : '指派'}查房 ${r.code}：${s.name}`);
+    refreshInspectors();
+    if (ok) say(`${roomName(r)}派给 ${s.name} 查房`, '查好了在这里回车「清洁完成」，房间转空闲，任务自动结束、记进他今天查完的间数', r.key);
   };
 
-  /** 一键分配：没人打扫的待清房，按当班的人手上间数均分 */
+  /** 一键分配：没人查的待清房，按床位均匀分给今天的查房员（今天查完的 + 手上的床位最少的先拿） */
   const autoClean = async () => {
     if (busy) return;
+    if (team.data && !team.data.staff.some((s) => s.inspector)) {
+      setInspectors(true);
+      return no('今天还没设查房员', '先勾上当天在班的康美部员工，保存以后再点「一键分配」');
+    }
     setBusy('auto');
     try {
       const r = await api.post<{ assigned: number; staff: number; board: RoomCenterBoard }>('/api/room-center/clean-assign/auto', { clientKey: newKey() });
       c.refresh(r.board);
-      no(r.assigned ? `分好了：${r.assigned} 间分给 ${r.staff} 位` : '没有要分的', r.assigned ? '谁打扫哪间写在房间卡片上；要换人选中那间输 qs' : '待清的房间都有人在打扫了');
+      no(r.assigned ? `分好了：${r.assigned} 间按床位分给 ${r.staff} 位查房员` : '没有要分的', r.assigned ? '谁查哪间写在房间卡片上；要换人选中那间输 qs' : '待清的房间都有人在查了');
     } catch (e) {
+      if (e instanceof ApiError && e.code === 'NO_INSPECTOR') setInspectors(true);
       c.fail(isRejected(e) ? '没有分' : '可能已经分好了：再点一次核对（分过的不重复分）', e);
     } finally {
+      refreshInspectors();
       setBusy(null);
     }
   };
 
   const reminders = (c.board?.reminders ?? []).filter((x) => x.status === 'scheduled' || x.status === 'notified');
-  const unassigned = c.rooms.filter((r) => r.status === 'dirty' && r.cleanTask === null);
   const bars = (
     <>
       {reminders.length > 0 && <RemindersBar list={reminders} now={c.now} busy={busy} canEnd={c.can('technician.dispatch')} onOpen={c.openRoom} onEnd={endReminder} />}
       {unassigned.length > 0 && c.can('room.housekeep') && (
-        <p className="flex shrink-0 flex-wrap items-center gap-2 border-b border-line bg-paper-2 px-4 py-1.5 text-[12.5px] font-semibold text-ink-2" data-testid="room-clean-bar">
+        <div className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-line bg-paper-2 px-4 py-1.5 text-[12.5px] font-semibold text-ink-2" data-testid="room-clean-bar">
           <Brush className="size-3.5 text-ink-3" aria-hidden />
-          待清 {unassigned.length} 间还没人打扫：
+          待清 {unassigned.length} 间还没派查房员：
           {unassigned
             .slice(0, 8)
             .map((r) => roomName(r))
             .join('、')}
           {unassigned.length > 8 ? ' 等' : ''}
-          <Button size="sm" variant="secondary" className="ml-auto" loading={busy === 'auto'} onClick={() => void autoClean()} data-testid="room-clean-auto">
+          <span className="ml-auto font-normal text-ink-3" data-testid="room-clean-crew">
+            {team.data ? (crew.length ? `今天的查房员：${crew.map(inspectorShare).join('、')}` : '今天还没设查房员') : ''}
+          </span>
+          <Button size="sm" variant={team.data && !crew.length ? 'primary' : 'quiet'} onClick={() => setInspectors(true)} data-testid="room-inspectors-open">
+            查房员
+          </Button>
+          <Button size="sm" variant="secondary" loading={busy === 'auto'} onClick={() => void autoClean()} data-testid="room-clean-auto">
             一键分配
           </Button>
-        </p>
+        </div>
       )}
     </>
   );
-  const dialog = bill && <RoomBillDialog visitId={bill.visitId} title={bill.title} onClose={() => setBill(null)} onChanged={() => c.refresh()} />;
-  return { remind, credit, openBill, print, clean, bars, dialog, billOpen: !!bill };
+  const dialog = (
+    <>
+      {bill && <RoomBillDialog visitId={bill.visitId} title={bill.title} onClose={() => setBill(null)} onChanged={() => c.refresh()} />}
+      {inspectors && (
+        <InspectorsDialog
+          onClose={() => setInspectors(false)}
+          onSaved={(b) => {
+            setInspectors(false);
+            const crew = b.staff.filter((s) => s.inspector);
+            no(
+              crew.length ? `今天的查房员：${crew.map((s) => s.name).join('、')}` : '今天的查房员都撤掉了',
+              crew.length ? '待清的房间选中输 qs 指派，或点上面的「一键分配」按床位均分' : '撤掉的人手上没查完的房照旧挂着；要换人选中那间输 qs',
+            );
+          }}
+        />
+      )}
+    </>
+  );
+  return { remind, credit, openBill, print, clean, bars, dialog, billOpen: !!bill, openInspectors: () => setInspectors(true) };
 }
 
 /** 上面一条「客人提醒」：到点的标红（待处理），快到的标黄；点房号选中那间，完成 / 取消在这里点 */
