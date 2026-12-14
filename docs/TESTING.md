@@ -212,7 +212,7 @@ E2E_MP_PORT=<小程序端口> E2E_MP_GATEWAY_KEY=<网关密钥> E2E_BASE_URL=htt
 
 ### 6.7 维护
 
-- **用时表**：从 main 最近一次全量 CI 的 Artifacts 下载 `vitest-results-*`、`e2e-results-*`，解压到一个目录，`node scripts/ci/shards.mjs update <目录>`，提交 `scripts/ci/timings.json`。不更新也照样全跑，只是分得不够匀。
+- **更新用时表**。同步官方仓库的完整历史，选用当前 `main` 提交全量通过的 CI 编号（包括已合入的列车）。在独立工作树用 `node scripts/ci/shards.mjs refresh <编号>` 预览，核对提交和数量后加 `--write`，只提交 `scripts/ci/timings.json`。需要 GitHub CLI 和可读的计划、分组报告。旧提交只能预览，缺报告、重复、重试、统计不符或本地表有改动时不覆盖。已停用直接合并散落报告的 `update <目录>`。
 - **只重跑失败的任务**（8.3.35 起）：各组交回的结果（`vitest-results-*`、`e2e-results-*`、`e2e-failure-*`）上传时先删掉这次运行里同名的旧件（`overwrite: true`），汇总读到的是重跑那一次的；之前重跑会留下两份同名的，汇总把旧的（失败的）盖到新的上面（v8.3.33 `main` 重跑，测试会话报）。同一个提交照旧只重跑一次。用时表从这样的运行里取时，每组取最后一次的。
 - **补映射**：某个模块总被扩成全量，或挑漏了（main 全量才发现），在 `scripts/test-plan.config.mjs` 的 `AREAS` 里补一条；只许把规则加严或补全，不许为了快把高风险的挪出去。
 - **新加用例**：照模块名起文件名（`tests/<模块>-….test.ts`、`e2e/<模块>-….spec.ts`）就会被挑上；新写纯计算的用例不要引 `tests/helpers.ts`，它就进秒级一档。
@@ -293,7 +293,7 @@ DATABASE_URL=postgres://yuzu:<密码>@127.0.0.1:5432/yuzu_e2e APP_ENV=developmen
 ### 7.7 维护
 
 - **每台几条、每条多长**：`scripts/test-plan.mjs` 的 `E2E_LAYOUT`（`lanesPerJob`、`laneSeconds`、`storeLanes`、`otherLanes`）。两条同时跑出现不稳定（一条单独跑过、两条同时跑不过）时把 `lanesPerJob` 改成 1，就回到「一台一条」，分得比原来细，照样一项不少。
-- **用时表**照 6.7；通道的 json 也能直接拿来更新（`node scripts/ci/shards.mjs update`），两条同时跑记下的用时偏长约 15%，只影响分得匀不匀。
+- **用时表**按第 6.7 节刷新。两条通道同时跑时，记录的用时可能偏长约 15%。只影响分组，所有计划内的用例仍须核对，条件跳过单列。
 - 规则与脚本的用例：`tests/test-plan.test.ts`（通道与机器的分法、各通道的库名与端口）。
 
 ## 8. 随改动强度变、以瘦身为主（店主 2026-12-02）
