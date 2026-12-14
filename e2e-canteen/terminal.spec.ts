@@ -22,8 +22,19 @@ test('门口终端：配对、扫码成功、已打过、未通过（1920×1080�
   const req = adminCtx.request;
   expect((await req.put('/api/erp/modules', { data: { modules: { canteen: true } } })).status()).toBe(200);
   const before = await (await req.get('/api/erp/canteen/settings')).json();
-  const allDay = { ...before, meals: before.meals.map((m: { meal: string }) => (m.meal === 'lunch' ? { ...m, enabled: true, start: '00:00', end: '23:59' } : { ...m, enabled: false })) };
-  expect((await req.put('/api/erp/canteen/settings', { data: allDay })).status()).toBe(200);
+  // 午餐开饭时间放在「现在」前后各 1 小时（过午夜照跨夜算）：原来设成 00:00–23:59，结束那一分钟不算，
+  // 北京 23:59 跑「现在不是开饭时间」（#581 列车 23:59:32 撞上）
+  const [hh, mm] = new Intl.DateTimeFormat('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date()).split(':').map(Number);
+  const clock = (minute: number) => {
+    const m = (minute + 1440) % 1440;
+    return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+  };
+  const nowMinute = hh! * 60 + mm!;
+  const aroundNow = {
+    ...before,
+    meals: before.meals.map((m: { meal: string }) => (m.meal === 'lunch' ? { ...m, enabled: true, start: clock(nowMinute - 60), end: clock(nowMinute + 60) } : { ...m, enabled: false })),
+  };
+  expect((await req.put('/api/erp/canteen/settings', { data: aroundNow })).status()).toBe(200);
   try {
     const stamp = Date.now().toString(36).slice(-5).toUpperCase();
     const made = await req.post('/api/erp/canteen/employees', { data: { empNo: `TM${stamp}`, name: `终端测${stamp}`, role: 'staff', departmentId: null } });
@@ -94,8 +105,9 @@ test('门口终端：配对、扫码成功、已打过、未通过（1920×1080�
     await term.screenshot({ path: 'test-results/canteen-terminal-1280.png' });
 
     // 后台的用餐记录写「终端：门口…」
-    const today = new Intl.DateTimeFormat('en-CA', { timeZone: tz }).format(new Date());
-    const records = await (await req.get(`/api/erp/canteen/checkins?from=${today}&to=${today}`)).json();
+    // 跨夜的那一餐过了午夜记在前一天：查前后各一天
+    const day = (offset: number) => new Intl.DateTimeFormat('en-CA', { timeZone: tz }).format(new Date(Date.now() + offset * 86_400_000));
+    const records = await (await req.get(`/api/erp/canteen/checkins?from=${day(-1)}&to=${day(1)}`)).json();
     expect(JSON.stringify(records)).toContain(`终端：门口${stamp}`);
     await termCtx.close();
   } finally {
