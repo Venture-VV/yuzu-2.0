@@ -20,6 +20,8 @@ export const STAFFMP_PASSTHROUGH = [
   { outside: 'account', inside: 'auth' },
   // 业财法审批（员工小程序 1.5.0）
   { outside: 'gf', inside: 'gf' },
+  // 技师手机端（员工小程序 1.18.0，docs/TECH_MOBILE.md）
+  { outside: 'tech-mobile', inside: 'tech-mobile' },
 ] as const;
 
 /**
@@ -99,6 +101,9 @@ export type StaffMpEntryKey =
   | 'canteenHubLocked'
   | 'patrolHub'
   | 'patrolHubLocked'
+  /** 技师手机端模块（员工小程序 1.18.0，docs/TECH_MOBILE.md）：保健部技师、审批与管理岗位打开，其余部门给 Locked 格子写清楚 */
+  | 'techMobileHub'
+  | 'techMobileHubLocked'
   /** 敏感操作日报（员工小程序 1.11.0，店主 2026-12-04）：总裁、总经办、技术支持部与店主账号（shared/daily-sensitive.ts 的口径） */
   | 'dailySensitive';
 

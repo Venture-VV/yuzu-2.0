@@ -1,0 +1,189 @@
+<view class="page {{large ? 'large-text' : ''}}">
+  <nav-bar title="换机审批" />
+
+  <state-view wx:if="{{pageState !== 'ready'}}" state="{{pageState}}" message="{{errorText}}" rows="4" bindretry="onRetry" />
+
+  <view wx:elif="{{home}}" class="gutter">
+    <!-- 具有审批权限时显示切换：我的换机 / 待我审批 -->
+    <view wx:if="{{canUse && canApprove}}" class="mode-switch">
+      <view class="mode-btn {{mode === 'mine' ? 'on' : ''}}" data-mode="mine" bindtap="onSwitchMode">我的换机申请</view>
+      <view class="mode-btn {{mode === 'approve' ? 'on' : ''}}" data-mode="approve" bindtap="onSwitchMode">
+        待我审批
+        <text wx:if="{{pendingApproveCount > 0}}" class="mode-dot num">{{pendingApproveCount}}</text>
+      </view>
+    </view>
+
+    <!-- ══ 视角 1：员工提交 / 查看我的换机申请 ══ -->
+    <view wx:if="{{mode === 'mine'}}">
+      <view class="card card-pad top-card">
+        <view class="section-title">设备绑定对比（一人一机）</view>
+        <view class="device-compare">
+          <view class="t-caption">原绑定手机：{{home.device.active ? (home.device.active.deviceModel || '原工作机') + '（' + activeBoundAtText + '）' : '尚未绑定'}}</view>
+          <view class="t-caption">当前手机：{{localDeviceModel}}（{{localDeviceOs}}）</view>
+          <view class="t-caption num">当前设备码：{{localDeviceMask}}</view>
+        </view>
+      </view>
+
+      <!-- 若已有待审批申请 -->
+      <view wx:if="{{pendingMine}}" class="card card-pad top-card">
+        <view class="head-line">
+          <view class="tag warn-tag">审批中</view>
+          <view class="t-caption num">{{pendingMine.createdAtText}}</view>
+        </view>
+        <view class="t-body-l strong item-gap">换机原因：{{pendingMine.reason}}</view>
+        <view class="t-caption muted item-gap">
+          已推送给保健部负责人与人力行政部负责人审批；批准后原手机将自动解绑并退出会话，当前新手机直接生效。
+        </view>
+        <button class="btn secondary block action-top" hover-class="pressed" hover-stay-time="120" disabled="{{withdrawing}}" bindtap="onWithdraw">
+          {{withdrawing ? '撤回中…' : '撤回此换机申请'}}
+        </button>
+      </view>
+
+      <!-- 未绑定设备时提示直接回去绑定 -->
+      <view wx:elif="{{!home.device.active}}" class="notice info top-card">
+        你的账号目前尚未绑定任何手机，返回「技师手机端」首页即可直接确认绑定本机，无需走换机审批。
+      </view>
+
+      <!-- 当前就是已绑定手机的提示 -->
+      <view wx:elif="{{home.device.state === 'matched'}}" class="card card-pad top-card">
+        <view class="notice info">你当前正在使用已绑定的工作手机。如果计划更换新手机，请直接用新手机登录汤崎 OA 小程序并在此页提交换机审批，批准后将自动绑定新手机。</view>
+      </view>
+
+      <!-- 新手机发起换机表单 -->
+      <view wx:else class="card card-pad top-card">
+        <view class="section-title">发起换机审批</view>
+        <view class="t-caption muted item-gap">提交后自动附带当前新手机标识，保健部负责人或人事负责人批准后自动完成换绑。</view>
+
+        <view class="field">
+          <view class="field-label">换机原因</view>
+          <view class="chip-row">
+            <view
+              wx:for="{{reasonChips}}"
+              wx:key="*this"
+              class="chip {{pickedReason === item ? 'on' : ''}}"
+              data-reason="{{item}}"
+              bindtap="onPickReason"
+            >
+              {{item}}
+            </view>
+          </view>
+        </view>
+
+        <view class="field">
+          <view class="field-label">补充说明（选填，选「其他原因」时必填）</view>
+          <textarea
+            class="textarea"
+            value="{{extraNote}}"
+            maxlength="140"
+            placeholder="例如：旧手机电池鼓包送修，今日起更换本人新手机"
+            placeholder-class="input-placeholder"
+            bindinput="onNoteInput"
+          />
+        </view>
+
+        <view wx:if="{{submitError}}" class="field-error">{{submitError}}</view>
+
+        <button class="btn primary block action-top" hover-class="pressed" hover-stay-time="120" disabled="{{submitting}}" bindtap="onSubmitRebind">
+          {{submitting ? '提交中…' : '提交换机审批'}}
+        </button>
+      </view>
+
+      <!-- 历史换机记录 -->
+      <view wx:if="{{myHistory.length > 0}}" class="section">
+        <view class="section-head">
+          <view class="section-title">我的换机记录</view>
+        </view>
+        <view class="card">
+          <view wx:for="{{myHistory}}" wx:key="id" class="hist-row">
+            <view class="head-line">
+              <view class="tag {{item.status === 'pending' ? 'warn-tag' : item.status === 'approved' ? 'ok-tag' : item.status === 'rejected' ? 'err-tag' : 'neutral'}}">
+                {{item.statusLabel}}
+              </view>
+              <view class="t-caption num">{{item.createdAtText}}</view>
+            </view>
+            <view class="t-body item-gap">{{item.reason}}</view>
+            <view class="t-caption muted item-gap">新设备：{{item.newDeviceModel || '未携带新机'}}</view>
+            <view wx:if="{{item.decisionNote}}" class="t-caption wood item-gap">审批说明：{{item.decisionNote}}（{{item.decidedByName || '系统'}}）</view>
+          </view>
+        </view>
+      </view>
+    </view>
+
+    <!-- ══ 视角 2：主管 / 人事审批员工换机申请 ══ -->
+    <view wx:else>
+      <view wx:if="{{approveError}}" class="notice error top-card">{{approveError}}</view>
+      <view wx:if="{{approveLoading}}" class="card card-pad top-card muted">正在加载换机审批列表…</view>
+      <view wx:elif="{{approveList.length === 0}}" class="card card-pad top-card muted">暂无员工换机审批记录</view>
+      <view wx:else class="top-card">
+        <view wx:for="{{approveList}}" wx:key="id" class="card card-pad approve-card">
+          <view class="head-line">
+            <view class="t-body-l strong">
+              {{item.staffName}}
+              <text wx:if="{{item.techNo}}" class="wood"> · {{item.techNo}} 号</text>
+            </view>
+            <view class="tag {{item.status === 'pending' ? 'warn-tag' : item.status === 'approved' ? 'ok-tag' : item.status === 'rejected' ? 'err-tag' : 'neutral'}}">
+              {{item.statusLabel}}
+            </view>
+          </view>
+          <view class="t-caption muted item-gap">
+            {{item.department || '未分部门'}} · {{item.positionTitle || item.username}} · <text class="num">{{item.createdAtText}}</text>
+          </view>
+          <view class="device-compare item-gap">
+            <view class="t-caption">原设备：{{item.oldDeviceModel || '未记录型号'}}</view>
+            <view class="t-caption">新设备：{{item.newDeviceModel || '批准后由新机首次绑定'}} {{item.newDeviceKeyMask ? '(' + item.newDeviceKeyMask + ')' : ''}}</view>
+          </view>
+          <view class="t-body item-gap">换机原因：{{item.reason}}</view>
+          <view wx:if="{{item.decisionNote}}" class="t-caption wood item-gap">处理结果：{{item.decisionNote}}（{{item.decidedByName || '审批人'}}）</view>
+          <view wx:if="{{item.status === 'pending'}}" class="action-row">
+            <button
+              class="btn primary flex-1"
+              hover-class="pressed"
+              hover-stay-time="120"
+              disabled="{{decidingId === item.id}}"
+              data-id="{{item.id}}"
+              bindtap="onApproveItem"
+            >
+              {{decidingId === item.id ? '处理中…' : '批准换机'}}
+            </button>
+            <button
+              class="btn danger reject-btn"
+              hover-class="pressed"
+              hover-stay-time="120"
+              disabled="{{decidingId === item.id}}"
+              data-id="{{item.id}}"
+              bindtap="onOpenReject"
+            >
+              驳回
+            </button>
+          </view>
+        </view>
+      </view>
+    </view>
+  </view>
+
+  <!-- 底部弹层：驳回换机申请 -->
+  <view wx:if="{{rejectOpen}}" class="sheet-mask" bindtap="onCloseReject">
+    <view class="sheet" catchtap="noop">
+      <view class="t-title-s strong">驳回换机申请</view>
+      <view wx:if="{{rejectTarget}}" class="t-caption item-gap">申请人：{{rejectTarget.staffName}}</view>
+      <view class="field">
+        <view class="field-label">驳回原因（必填，至少 2 个字）</view>
+        <textarea
+          class="textarea"
+          value="{{rejectNote}}"
+          maxlength="200"
+          placeholder="例如：请先到前台或保健部现场核验本人身份后再申请"
+          placeholder-class="input-placeholder"
+          bindinput="onRejectNoteInput"
+        />
+      </view>
+      <view wx:if="{{rejectError}}" class="field-error">{{rejectError}}</view>
+      <view class="action-row">
+        <button class="btn secondary flex-1" hover-class="pressed" hover-stay-time="120" disabled="{{rejectSubmitting}}" bindtap="onCloseReject">取消</button>
+        <button class="btn danger flex-1 reject-confirm" hover-class="pressed" hover-stay-time="120" disabled="{{rejectSubmitting}}" bindtap="onSubmitReject">
+          {{rejectSubmitting ? '提交中…' : '确认驳回'}}
+        </button>
+      </view>
+    </view>
+  </view>
+</view>

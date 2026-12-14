@@ -1,0 +1,505 @@
+<view class="page {{large ? 'large-text' : ''}}">
+  <nav-bar title="技师手机端" />
+
+  <view wx:if="{{pageState === 'locked'}}" class="gutter">
+    <view class="notice info section">{{lockedText}}</view>
+  </view>
+
+  <state-view wx:elif="{{pageState !== 'ready'}}" state="{{pageState}}" message="{{errorText}}" rows="4" bindretry="onRetry" />
+
+  <view wx:elif="{{home}}" class="gutter">
+    <!-- 顶部身份与当前状态摘要 -->
+    <view class="card card-pad hero-card">
+      <view class="hero-top">
+        <view class="hero-id">
+          <view class="t-title-s strong">
+            <text wx:if="{{home.technician}}">{{home.technician.techNo}} 号 · {{home.technician.name}}</text>
+            <text wx:else>{{home.staff.displayName}}</text>
+          </view>
+          <view class="t-caption hero-sub">
+            {{home.storeName}} · {{home.staff.department || '未分部门'}} · {{home.staff.positionTitle || home.staff.username}}
+          </view>
+        </view>
+        <view class="pill {{home.technician && home.technician.todayState === 'serving' ? 'success' : home.technician && home.technician.todayState === 'idle' ? 'info' : 'neutral'}}">
+          {{techStateLabel}}
+        </view>
+      </view>
+      <view wx:if="{{home.technician}}" class="hero-meta">
+        <view class="meta-chip">工种：{{home.technician.kind || '未分类'}}</view>
+        <view class="meta-chip num" wx:if="{{home.technician.queueRank !== null}}">当前排位：第 {{home.technician.queueRank}} 位</view>
+        <view class="meta-chip" wx:else>今日暂未排位</view>
+      </view>
+    </view>
+
+    <!-- 主管快捷入口：待审批换机申请（保健部负责人 / 人事负责人 / 总经办） -->
+    <view wx:if="{{home.permissions.deviceApprove}}" class="card approve-banner" hover-class="row-pressed" hover-stay-time="120" bindtap="onOpenRebindApprove" aria-role="button">
+      <view class="row-main">
+        <view class="row-title strong">换机审批管理</view>
+        <view class="row-sub">
+          <text wx:if="{{home.pendingRebindApproveCount > 0}}">当前有 {{home.pendingRebindApproveCount}} 条待审批的员工换机申请</text>
+          <text wx:else>暂无待审批申请，点此查看历史换机记录</text>
+        </view>
+      </view>
+      <view wx:if="{{home.pendingRebindApproveCount > 0}}" class="badge-count num">{{home.pendingRebindApproveCount}}</view>
+      <image class="chevron" src="/assets/icons/chevron.png" />
+    </view>
+
+    <!-- 一人一机门禁：未绑定首次引导 -->
+    <view wx:if="{{home.permissions.use && home.device.state === 'unbound'}}" class="card card-pad gate-card">
+      <view class="t-body-l strong">首次使用请绑定本机（一人一机）</view>
+      <view class="t-body muted gate-desc">
+        为保护技师本人接钟与提成隐私，每个 WCP 员工账号同时只能绑定 1 台手机。确认绑定后，换手机需在小程序提交换机审批。
+      </view>
+      <view class="device-box">
+        <view class="t-caption">本机型号：{{localDeviceModel}}（{{localDeviceOs}}）</view>
+        <view class="t-caption num">设备标识：{{localDeviceMask}}</view>
+      </view>
+      <button class="btn primary block gate-btn" hover-class="pressed" hover-stay-time="120" disabled="{{binding}}" bindtap="onBindDevice">
+        {{binding ? '正在绑定…' : '确认绑定本机'}}
+      </button>
+    </view>
+
+    <!-- 一人一机门禁：设备不匹配，引导换机审批 -->
+    <view wx:elif="{{home.permissions.use && home.device.state === 'mismatch'}}" class="card card-pad gate-card">
+      <view class="notice warn">当前手机与你账号已绑定的工作手机不一致（一人一机规则），业务数据已锁定保护。</view>
+      <view class="device-box">
+        <view class="t-caption">已绑定设备：{{home.device.active.deviceModel || '原手机'}}（{{boundAtText}} 绑定）</view>
+        <view class="t-caption">当前新手机：{{localDeviceModel}} · {{localDeviceMask}}</view>
+      </view>
+      <view wx:if="{{home.device.pendingRebind}}" class="notice info gate-desc">
+        你已提交换机审批（原因：{{home.device.pendingRebind.reason}}），正等待保健部或人事负责人审批。
+      </view>
+      <button class="btn primary block gate-btn" hover-class="pressed" hover-stay-time="120" bindtap="onOpenRebind">
+        {{home.device.pendingRebind ? '查看换机审批进度' : '立即提交换机审批'}}
+      </button>
+    </view>
+
+    <!-- 已绑定但尚未关联技师档案 -->
+    <view wx:elif="{{home.permissions.use && !home.technician}}" class="card card-pad gate-card">
+      <view class="t-body-l strong">账号尚未关联门店技师档案</view>
+      <view class="t-body muted gate-desc">
+        你的 WCP 账号（{{home.staff.displayName}}）已就绪，但尚未在 WCP 后台关联对应的技师工号。请联系保健部负责人打开「WCP 应用工作台 → 技师手机端 → 技师账号关联」完成绑定后下拉刷新。
+      </view>
+    </view>
+
+    <!-- 正常进入：四页签工作区 -->
+    <view wx:elif="{{home.technician}}">
+      <!-- 内部四页签导航 -->
+      <view class="seg-tabs">
+        <view class="seg-tab {{activeTab === 'desk' ? 'on' : ''}}" data-tab="desk" bindtap="onSwitchTab" aria-role="tab">
+          工作台
+          <text wx:if="{{home.pendingBookingCount > 0}}" class="tab-dot num">{{home.pendingBookingCount}}</text>
+        </view>
+        <view class="seg-tab {{activeTab === 'work' ? 'on' : ''}}" data-tab="work" bindtap="onSwitchTab" aria-role="tab">预约与钟单</view>
+        <view class="seg-tab {{activeTab === 'commission' ? 'on' : ''}}" data-tab="commission" bindtap="onSwitchTab" aria-role="tab">提成</view>
+        <view class="seg-tab {{activeTab === 'mine' ? 'on' : ''}}" data-tab="mine" bindtap="onSwitchTab" aria-role="tab">我的</view>
+      </view>
+
+      <!-- ══ Tab 1：工作台 ══ -->
+      <view wx:if="{{activeTab === 'desk'}}" class="fade-in">
+        <!-- 待本人确认接钟高亮卡 -->
+        <view wx:if="{{pendingPreview}}" class="card card-pad pending-card">
+          <view class="card-head">
+            <view class="tag warn-tag">待本人确认接钟</view>
+            <view class="t-caption num">{{pendingPreview.bookingNo}}</view>
+          </view>
+          <view class="t-title-s strong pending-title">{{pendingPreview.itemName}}（{{pendingPreview.itemMinutes}} 分钟）</view>
+          <view class="t-body pending-meta">
+            预约时间：<text class="num strong">{{pendingPreview.startTimeText}}</text> · 客人：{{pendingPreview.guestName}}
+            <text wx:if="{{pendingPreview.tagCode}}"> · 手牌 {{pendingPreview.tagCode}}</text>
+          </view>
+          <view wx:if="{{pendingPreview.note}}" class="t-caption pending-note">钟房备注：{{pendingPreview.note}}</view>
+          <view wx:if="{{pendingPreview.commissionText}}" class="t-caption wood pending-note">
+            预计提成：<text class="num strong">{{pendingPreview.commissionText}}</text>
+          </view>
+          <view class="action-row">
+            <button
+              class="btn primary flex-1"
+              hover-class="pressed"
+              hover-stay-time="120"
+              disabled="{{actingBookingId === pendingPreview.id}}"
+              data-id="{{pendingPreview.id}}"
+              bindtap="onConfirmBooking"
+            >
+              {{actingBookingId === pendingPreview.id ? '确认中…' : '本人确认接钟'}}
+            </button>
+            <button
+              wx:if="{{home.settings.allowDecline}}"
+              class="btn secondary decline-btn"
+              hover-class="pressed"
+              hover-stay-time="120"
+              disabled="{{actingBookingId === pendingPreview.id}}"
+              data-id="{{pendingPreview.id}}"
+              bindtap="onOpenDecline"
+            >
+              婉拒
+            </button>
+          </view>
+          <view wx:if="{{home.pendingBookingCount > 1}}" class="more-link" bindtap="onGoWorkBookings">
+            共 {{home.pendingBookingCount}} 条待确认预约，点此查看全部
+          </view>
+        </view>
+
+        <!-- 最近一次接钟确认回执 -->
+        <view wx:if="{{latestReceipt}}" class="card card-pad receipt-card">
+          <view class="card-head">
+            <view class="section-title">最近一次回执</view>
+            <view class="tag {{latestReceipt.techConfirmStatus === 'confirmed' ? 'ok-tag' : 'err-tag'}}">
+              {{latestReceipt.confirmLabel}}
+            </view>
+          </view>
+          <view class="t-body receipt-line">
+            {{latestReceipt.bookingNo}} · {{latestReceipt.itemName}} · 客人 {{latestReceipt.guestName}}
+          </view>
+          <view class="t-caption">回执时间：<text class="num">{{latestReceipt.confirmedAtText}}</text>（已实时同步回钟房）</view>
+        </view>
+
+        <!-- 今日钟单与提成概览 -->
+        <view class="stats-grid">
+          <view class="card stat-tile" hover-class="row-pressed" hover-stay-time="120" bindtap="onGoWorkSessions" aria-role="button">
+            <view class="t-caption">今日钟单</view>
+            <view class="t-title num strong stat-val">{{home.todayStats.clocks}} 钟</view>
+            <view class="t-caption">在钟 {{home.todayStats.servingSessions}} · 待上 {{home.todayStats.waitingSessions}}</view>
+          </view>
+          <view class="card stat-tile stat-tile-right" hover-class="row-pressed" hover-stay-time="120" data-tab="commission" bindtap="onSwitchTab" aria-role="button">
+            <view class="t-caption">今日提成</view>
+            <view class="t-title num strong stat-val" wx:if="{{home.permissions.commission}}">{{todaySettledText}}</view>
+            <view class="t-body-l muted stat-val" wx:else>暂未开放</view>
+            <view class="t-caption" wx:if="{{home.permissions.commission}}">待结预计 {{todayPendingText}}</view>
+            <view class="t-caption" wx:else>受岗位/门店开关控制</view>
+          </view>
+        </view>
+
+        <!-- 收派钟提醒与同步流水 -->
+        <view class="section">
+          <view class="section-head">
+            <view class="section-title">收派钟提醒与同步流水</view>
+            <view class="t-caption">下拉可实时刷新</view>
+          </view>
+          <view wx:if="{{recentReminders.length === 0}}" class="card card-pad muted t-body">今日暂无收派钟或预约同步动态</view>
+          <view wx:else class="card">
+            <view wx:for="{{recentReminders}}" wx:key="id" class="rem-row">
+              <view class="rem-top">
+                <view class="strong t-body">{{item.title}}</view>
+                <view class="t-caption num">{{item.atText}}</view>
+              </view>
+              <view class="t-body muted rem-body">{{item.summary}}</view>
+              <view class="t-caption faint rem-meta">
+                {{item.fromLabel}} → {{item.toLabel}}
+                <text wx:if="{{item.refNo}}" class="num"> · {{item.refNo}}</text>
+              </view>
+            </view>
+          </view>
+        </view>
+      </view>
+
+      <!-- ══ Tab 2：预约与钟单 ══ -->
+      <view wx:elif="{{activeTab === 'work'}}" class="fade-in">
+        <view class="sub-switch">
+          <view class="sub-pill {{workMode === 'bookings' ? 'on' : ''}}" data-mode="bookings" bindtap="onSwitchWorkMode">预约接钟确认</view>
+          <view class="sub-pill {{workMode === 'sessions' ? 'on' : ''}}" data-mode="sessions" bindtap="onSwitchWorkMode">本人钟单明细</view>
+        </view>
+
+        <view wx:if="{{workMode === 'bookings'}}">
+          <view class="chip-row">
+            <view class="chip {{bookingFilter === 'all' ? 'on' : ''}}" data-filter="all" bindtap="onBookingFilter">全部</view>
+            <view class="chip {{bookingFilter === 'pending' ? 'on' : ''}}" data-filter="pending" bindtap="onBookingFilter">待确认</view>
+            <view class="chip {{bookingFilter === 'confirmed' ? 'on' : ''}}" data-filter="confirmed" bindtap="onBookingFilter">已确认</view>
+            <view class="chip {{bookingFilter === 'declined' ? 'on' : ''}}" data-filter="declined" bindtap="onBookingFilter">已婉拒</view>
+          </view>
+          <view wx:if="{{workError}}" class="notice error work-notice">{{workError}}</view>
+          <view wx:if="{{workLoading}}" class="card card-pad muted">正在加载预约单…</view>
+          <view wx:elif="{{bookings.length === 0}}" class="card card-pad muted">当前筛选下没有指定给你的预约单</view>
+          <view wx:else>
+            <view wx:for="{{bookings}}" wx:key="id" class="card card-pad item-card">
+              <view class="card-head">
+                <view class="tag {{item.techConfirmStatus === 'pending' ? 'warn-tag' : item.techConfirmStatus === 'confirmed' ? 'ok-tag' : 'err-tag'}}">
+                  {{item.confirmLabel}}
+                </view>
+                <view class="t-caption num">{{item.bookingNo}}</view>
+              </view>
+              <view class="t-body-l strong item-title">{{item.itemName}}（{{item.itemMinutes}} 分钟）</view>
+              <view class="t-body muted item-line">
+                预约时刻：<text class="num strong">{{item.startTimeText}}</text> · 客人：{{item.guestName}}
+                <text wx:if="{{item.tagCode}}"> · 手牌 {{item.tagCode}}</text>
+              </view>
+              <view wx:if="{{item.commissionText}}" class="t-caption wood item-line">
+                项目价 {{item.priceText}} · 预计提成 <text class="num strong">{{item.commissionText}}</text>
+              </view>
+              <view wx:if="{{item.note}}" class="t-caption item-line">备注：{{item.note}}</view>
+              <view wx:if="{{item.techDeclineReason}}" class="t-caption danger-text item-line">婉拒原因：{{item.techDeclineReason}}</view>
+              <view wx:if="{{item.stage === 'unpaid'}}" class="t-caption warn-text item-line">钟房尚未登记付款，付款后将开放接钟确认</view>
+              <view wx:if="{{item.canRespond}}" class="action-row">
+                <button
+                  class="btn primary flex-1"
+                  hover-class="pressed"
+                  hover-stay-time="120"
+                  disabled="{{actingBookingId === item.id}}"
+                  data-id="{{item.id}}"
+                  bindtap="onConfirmBooking"
+                >
+                  {{actingBookingId === item.id ? '确认中…' : '本人确认接钟'}}
+                </button>
+                <button
+                  wx:if="{{home.settings.allowDecline}}"
+                  class="btn secondary decline-btn"
+                  hover-class="pressed"
+                  hover-stay-time="120"
+                  disabled="{{actingBookingId === item.id}}"
+                  data-id="{{item.id}}"
+                  bindtap="onOpenDecline"
+                >
+                  婉拒
+                </button>
+              </view>
+            </view>
+          </view>
+        </view>
+
+        <view wx:else>
+          <view class="chip-row">
+            <view
+              wx:for="{{sessionDateOptions}}"
+              wx:key="date"
+              class="chip {{sessionDate === item.date ? 'on' : ''}}"
+              data-date="{{item.date}}"
+              bindtap="onPickSessionDate"
+            >
+              {{item.label}}
+            </view>
+          </view>
+          <view wx:if="{{workError}}" class="notice error work-notice">{{workError}}</view>
+          <view wx:if="{{workLoading}}" class="card card-pad muted">正在加载钟单…</view>
+          <view wx:elif="{{sessions.length === 0}}" class="card card-pad muted">{{sessionDate}} 暂无你的钟单记录</view>
+          <view wx:else>
+            <view wx:for="{{sessions}}" wx:key="id" class="card card-pad item-card">
+              <view class="card-head">
+                <view class="tag {{item.status === 'serving' ? 'ok-tag' : item.status === 'waiting' ? 'warn-tag' : 'neutral'}}">
+                  {{item.statusLabel}}
+                </view>
+                <view class="t-caption num">{{item.sessionNo}}</view>
+              </view>
+              <view class="t-body-l strong item-title">{{item.itemName}} × {{item.clocks}} 钟（{{item.callTypeLabel}}）</view>
+              <view class="t-body muted item-line">
+                手牌 <text class="num strong">{{item.tagCode}}</text>
+                <text wx:if="{{item.roomCode}}"> · 房间 {{item.roomCode}}</text>
+                · 预计 {{item.minutes}} 分钟
+              </view>
+              <view class="t-caption item-line num">
+                开始 {{item.startText}}<text wx:if="{{item.endText}}"> · 结束 {{item.endText}}</text>
+              </view>
+              <view wx:if="{{item.voidReason}}" class="t-caption danger-text item-line">说明：{{item.voidReason}}</view>
+            </view>
+          </view>
+        </view>
+      </view>
+
+      <!-- ══ Tab 3：提成 ══ -->
+      <view wx:elif="{{activeTab === 'commission'}}" class="fade-in">
+        <view wx:if="{{!home.permissions.commission}}" class="notice info">
+          当前门店设置或岗位权限未开放手机端查看提成明细，如有需要请联系保健部负责人确认权限配置。
+        </view>
+        <view wx:else>
+          <view class="chip-row">
+            <view class="chip {{commissionPeriod === 'today' ? 'on' : ''}}" data-period="today" bindtap="onPickPeriod">今日</view>
+            <view class="chip {{commissionPeriod === 'week' ? 'on' : ''}}" data-period="week" bindtap="onPickPeriod">近 7 天</view>
+            <view class="chip {{commissionPeriod === 'month' ? 'on' : ''}}" data-period="month" bindtap="onPickPeriod">本月</view>
+          </view>
+
+          <view wx:if="{{commError}}" class="notice error work-notice">{{commError}}</view>
+          <view wx:if="{{commLoading}}" class="card card-pad muted">正在核算提成明细…</view>
+          <view wx:elif="{{commView}}">
+            <!-- 汇总卡 -->
+            <view class="card card-pad comm-summary">
+              <view class="card-head">
+                <view class="t-caption">{{periodLabels[commissionPeriod]}}本人提成（{{commView.from}} 至 {{commView.to}}）</view>
+                <view class="tag neutral">只读</view>
+              </view>
+              <view class="t-display num strong comm-total">{{commTotalText}}</view>
+              <view class="comm-sub-row">
+                <view class="t-caption">已结算：<text class="num strong">{{commSettledText}}</text></view>
+                <view class="t-caption">待前台结账预计：<text class="num strong">{{commPendingText}}</text></view>
+              </view>
+            </view>
+
+            <!-- 明细列表 -->
+            <view class="section">
+              <view class="section-head">
+                <view class="section-title">提成明细（{{commLines.length}} 笔）</view>
+                <view wx:if="{{home.settings.allowDispute}}" class="link t-caption" bindtap="onOpenDispute">提交综合申诉</view>
+              </view>
+              <view wx:if="{{commLines.length === 0}}" class="card card-pad muted">该周期暂无提成明细</view>
+              <view wx:else>
+                <view wx:for="{{commLines}}" wx:key="lineId" class="card card-pad item-card">
+                  <view class="card-head">
+                    <view class="strong t-body">{{item.itemName}} · {{item.callTypeLabel}}</view>
+                    <view class="t-body-l num strong wood">{{item.commissionText}}</view>
+                  </view>
+                  <view class="t-caption item-line">
+                    手牌 {{item.tagCode}} · 实收 {{item.amountText}} · {{item.checkoutNo}}
+                  </view>
+                  <view class="t-caption faint item-line">{{item.formula}} · {{item.timeText}}</view>
+                  <view wx:if="{{item.callPending}}" class="t-caption warn-text item-line">扩钟提成待财务复核确认</view>
+                  <view wx:if="{{home.settings.allowDispute}}" class="dispute-link-row">
+                    <view
+                      class="link t-caption"
+                      data-line-id="{{item.lineId}}"
+                      data-summary="{{item.summaryForDispute}}"
+                      bindtap="onOpenDispute"
+                    >
+                      对此笔提成有异议？点此申诉
+                    </view>
+                  </view>
+                </view>
+              </view>
+            </view>
+
+            <!-- 生效提成规则 -->
+            <view class="section">
+              <view class="section-head">
+                <view class="section-title">当前生效提成规则</view>
+                <view class="t-caption num">{{commEffectiveAtText}}</view>
+              </view>
+              <view class="card card-pad">
+                <view wx:for="{{commRuleLines}}" wx:key="index" class="t-body muted rule-line">{{item}}</view>
+              </view>
+            </view>
+
+            <!-- 我的提成申诉 -->
+            <view wx:if="{{commDisputes.length > 0}}" class="section">
+              <view class="section-head">
+                <view class="section-title">我的提成申诉（{{commDisputes.length}}）</view>
+              </view>
+              <view class="card">
+                <view wx:for="{{commDisputes}}" wx:key="id" class="rem-row">
+                  <view class="rem-top">
+                    <view class="tag {{item.status === 'open' ? 'warn-tag' : item.status === 'resolved' ? 'ok-tag' : 'err-tag'}}">
+                      {{item.statusLabel}}
+                    </view>
+                    <view class="t-caption num">{{item.createdAtText}}</view>
+                  </view>
+                  <view wx:if="{{item.summary}}" class="t-caption item-line">{{item.summary}}</view>
+                  <view class="t-body item-line">{{item.note}}</view>
+                  <view wx:if="{{item.resolveNote}}" class="t-caption wood item-line">后台复核：{{item.resolveNote}}</view>
+                </view>
+              </view>
+            </view>
+          </view>
+        </view>
+      </view>
+
+      <!-- ══ Tab 4：我的（设备绑定、权限边界、护眼亮度） ══ -->
+      <view wx:elif="{{activeTab === 'mine'}}" class="fade-in">
+        <!-- 一人一机绑定信息 -->
+        <view class="card card-pad item-card">
+          <view class="card-head">
+            <view class="section-title">一人一机设备绑定</view>
+            <view class="tag ok-tag">{{home.device.active ? '已绑定本机' : '宽松模式'}}</view>
+          </view>
+          <view class="t-body muted item-line">当前手机：{{localDeviceModel}}（{{localDeviceOs}}）</view>
+          <view class="t-caption num item-line">设备标识：{{localDeviceMask}}</view>
+          <view wx:if="{{home.device.active}}" class="t-caption item-line">绑定时刻：{{boundAtText}}</view>
+          <button class="btn secondary block gate-btn" hover-class="pressed" hover-stay-time="120" bindtap="onOpenRebind">
+            {{home.device.pendingRebind ? '查看换机审批进度' : '更换手机 · 提交换机审批'}}
+          </button>
+        </view>
+
+        <!-- 早/晚班屏幕亮度调节 -->
+        <view class="card card-pad item-card">
+          <view class="card-head">
+            <view class="section-title">早 / 晚班屏幕亮度</view>
+            <view class="t-caption wood">{{brightnessHint}}</view>
+          </view>
+          <view class="t-caption muted item-line">包房灯光较暗时可切换晚班护眼亮度，仅在本机生效。</view>
+          <view class="chip-row brightness-chips">
+            <view
+              wx:for="{{brightnessOptions}}"
+              wx:key="key"
+              class="chip {{brightnessMode === item.key ? 'on' : ''}}"
+              data-mode="{{item.key}}"
+              bindtap="onPickBrightness"
+            >
+              {{item.label}}
+            </view>
+          </view>
+        </view>
+
+        <!-- 权限边界说明 -->
+        <view class="card card-pad item-card">
+          <view class="section-title">本人权限边界（跟随部门与岗位）</view>
+          <view class="t-body muted rule-line">所属部门：{{home.staff.department || '保健部'}} · 岗位：{{home.staff.positionTitle || '技师'}}</view>
+          <view class="t-body muted rule-line">已开放：本人钟单、实时收派钟提醒、本人预约接钟确认{{home.permissions.commission ? '、只读提成明细与申诉' : ''}}{{home.permissions.deviceApprove ? '、换机审批' : ''}}。</view>
+          <view class="t-caption faint rule-line">安全边界：仅可操作本人单据，不可跨人查看、不可自行修改提成、不可发起加钟/退钟/改房态或收银结账。</view>
+        </view>
+      </view>
+    </view>
+  </view>
+
+  <!-- ══ 底部弹层：婉拒预约 ══ -->
+  <view wx:if="{{declineOpen}}" class="sheet-mask" bindtap="onCloseDecline">
+    <view class="sheet" catchtap="noop">
+      <view class="t-title-s strong">婉拒接钟（回传钟房重派）</view>
+      <view wx:if="{{declineTarget}}" class="t-caption sheet-sub">
+        {{declineTarget.bookingNo}} · {{declineTarget.itemName}} · 客人 {{declineTarget.guestName}}
+      </view>
+      <view class="field">
+        <view class="field-label">选择婉拒原因</view>
+        <view class="chip-row">
+          <view
+            wx:for="{{declineChips}}"
+            wx:key="*this"
+            class="chip {{declineReason === item ? 'on' : ''}}"
+            data-reason="{{item}}"
+            bindtap="onPickDeclineChip"
+          >
+            {{item}}
+          </view>
+        </view>
+      </view>
+      <view class="field">
+        <view class="field-label">补充说明（选填，选「其他原因」时必填）</view>
+        <textarea
+          class="textarea"
+          value="{{declineNote}}"
+          maxlength="100"
+          placeholder="例如：上一单客人加钟，预计延后 20 分钟"
+          placeholder-class="input-placeholder"
+          bindinput="onDeclineNoteInput"
+        />
+      </view>
+      <view wx:if="{{declineError}}" class="field-error">{{declineError}}</view>
+      <view class="action-row sheet-actions">
+        <button class="btn secondary flex-1" hover-class="pressed" hover-stay-time="120" disabled="{{declineSubmitting}}" bindtap="onCloseDecline">取消</button>
+        <button class="btn danger flex-1 sheet-confirm" hover-class="pressed" hover-stay-time="120" disabled="{{declineSubmitting}}" bindtap="onSubmitDecline">
+          {{declineSubmitting ? '提交中…' : '确认婉拒'}}
+        </button>
+      </view>
+    </view>
+  </view>
+
+  <!-- ══ 底部弹层：提成异议申诉 ══ -->
+  <view wx:if="{{disputeOpen}}" class="sheet-mask" bindtap="onCloseDispute">
+    <view class="sheet" catchtap="noop">
+      <view class="t-title-s strong">提交提成异议申诉</view>
+      <view class="t-caption sheet-sub">{{disputeSummary || '综合提成异议（由保健部或前台后台复核）'}}</view>
+      <view class="field">
+        <view class="field-label">异议说明（钟型、时长、加项、点钟奖等）</view>
+        <textarea
+          class="textarea"
+          value="{{disputeNote}}"
+          maxlength="300"
+          placeholder="请写明具体单据与疑问，提交后将推送给保健部负责人复核"
+          placeholder-class="input-placeholder"
+          bindinput="onDisputeNoteInput"
+        />
+      </view>
+      <view wx:if="{{disputeError}}" class="field-error">{{disputeError}}</view>
+      <view class="action-row sheet-actions">
+        <button class="btn secondary flex-1" hover-class="pressed" hover-stay-time="120" disabled="{{disputeSubmitting}}" bindtap="onCloseDispute">取消</button>
+        <button class="btn primary flex-1 sheet-confirm" hover-class="pressed" hover-stay-time="120" disabled="{{disputeSubmitting}}" bindtap="onSubmitDispute">
+          {{disputeSubmitting ? '提交中…' : '提交申诉'}}
+        </button>
+      </view>
+    </view>
+  </view>
+</view>

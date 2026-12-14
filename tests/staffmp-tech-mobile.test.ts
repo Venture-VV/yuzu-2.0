@@ -1,0 +1,140 @@
+// 员工小程序端口 · 技师手机端挂载集成测试（docs/STAFF_MP.md、docs/TECH_MOBILE.md）：
+//   · /api/staffmp/me 按部门岗位与 tech_mobile_settings.enabled 给出 techMobileHub / techMobileHubLocked；
+//   · 白名单直通 /api/staffmp/tech-mobile/* 正常放行，直接打 /api/tech-mobile/* 或 /api/staffmp/admin/tech-mobile/* 一律 404；
+//   · 通过员工小程序端口完成：一人一机首次绑定 → 接收钟房预约并本人确认接钟回传钟房 → 换机审批通过后自动踢掉旧手机小程序会话。
+
+import { randomUUID } from 'node:crypto';
+import type { FastifyInstance } from 'fastify';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { StaffMpMe } from '../src/shared/staffmp';
+import { TECH_MOBILE_DEVICE_HEADER, TECH_MOBILE_MODEL_HEADER, TECH_MOBILE_OS_HEADER, type TechMobileDashboard, type TechMobileRebindRow } from '../src/shared/tech-mobile';
+import { createStaff } from '../src/server/modules/staff';
+import { buildStaffMpApp } from '../src/server/modules/staffmp';
+import { api, login, PASSWORD, setup, type TestContext } from './helpers';
+
+let ctx: TestContext;
+let staffApp: FastifyInstance;
+
+const DEV_OLD = 'tm-mp-device-old-0001';
+const DEV_NEW = 'tm-mp-device-new-0002';
+
+async function mpReq<T = any>(method: 'GET' | 'POST' | 'PUT', url: string, token?: string | null, payload?: unknown, device?: { key: string; model?: string; os?: string }) {
+  const headers: Record<string, string> = {};
+  if (token) headers.authorization = `Bearer ${token}`;
+  if (device) {
+    headers[TECH_MOBILE_DEVICE_HEADER] = device.key;
+    if (device.model) headers[TECH_MOBILE_MODEL_HEADER] = device.model;
+    if (device.os) headers[TECH_MOBILE_OS_HEADER] = device.os;
+  }
+  const res = await staffApp.inject({
+    method,
+    url,
+    headers,
+    ...(payload === undefined ? {} : { payload: payload as object }),
+  });
+  const body = res.headers['content-type']?.toString().includes('json') ? res.json() : res.body;
+  return { status: res.statusCode, body: body as T };
+}
+
+beforeAll(async () => {
+  ctx = await setup();
+  staffApp = await buildStaffMpApp(ctx.sql, ctx.config, { openCacheMs: 0 });
+  expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/technicians/rules', { enabled: true })).status).toBe(200);
+}, 90_000);
+
+afterAll(async () => {
+  await staffApp?.close();
+  await ctx?.close();
+});
+
+describe('员工小程序端口 · 技师手机端入口与白名单隔离', () => {
+  it('按部门岗位给出 techMobileHub / techMobileHubLocked，后台关开关后隐藏入口', async () => {
+    await createStaff(ctx.sql, { username: 'mp_tech1', displayName: '保健技师甲', role: 'clerk', position: 'wellness.staff', password: PASSWORD, mustChangePassword: false });
+    await createStaff(ctx.sql, { username: 'mp_hrlead', displayName: '人事主管甲', role: 'clerk', position: 'hr.lead', password: PASSWORD, mustChangePassword: false });
+    await createStaff(ctx.sql, { username: 'mp_front1', displayName: '前厅员工甲', role: 'clerk', position: 'front.staff', password: PASSWORD, mustChangePassword: false });
+
+    const tLogin = await mpReq<{ token: string; me: StaffMpMe }>('POST', '/api/staffmp/auth/login', null, { username: 'mp_tech1', password: PASSWORD });
+    const hLogin = await mpReq<{ token: string; me: StaffMpMe }>('POST', '/api/staffmp/auth/login', null, { username: 'mp_hrlead', password: PASSWORD });
+    const fLogin = await mpReq<{ token: string; me: StaffMpMe }>('POST', '/api/staffmp/auth/login', null, { username: 'mp_front1', password: PASSWORD });
+
+    expect(tLogin.body.me.entries).toContain('techMobileHub');
+    expect(hLogin.body.me.entries).toContain('techMobileHub');
+    expect(fLogin.body.me.entries).toContain('techMobileHubLocked');
+    expect(fLogin.body.me.entries).not.toContain('techMobileHub');
+
+    // 直接打内部路径或后台路径一律 404
+    expect((await mpReq('GET', '/api/tech-mobile/home', tLogin.body.token)).status).toBe(404);
+    expect((await mpReq('GET', '/api/staffmp/admin/tech-mobile/overview', tLogin.body.token)).status).toBe(404);
+    // 前厅员工直接调直通接口 403
+    expect((await mpReq('GET', '/api/staffmp/tech-mobile/home', fLogin.body.token)).status).toBe(403);
+
+    // WCP 后台关闭技师手机端开关后，/me 不再返回入口
+    expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/tech-mobile/settings', { enabled: false })).status).toBe(200);
+    const closedMe = await mpReq<StaffMpMe>('GET', '/api/staffmp/me', tLogin.body.token);
+    expect(closedMe.body.entries).not.toContain('techMobileHub');
+    expect(closedMe.body.entries).not.toContain('techMobileHubLocked');
+    // 恢复开启
+    expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/tech-mobile/settings', { enabled: true })).status).toBe(200);
+  });
+
+  it('经员工小程序端口完成绑定本机、确认预约接钟与换机审批踢下线旧会话', async () => {
+    const techStaffId = await createStaff(ctx.sql, { username: 'mp_tech2', displayName: '保健技师乙', role: 'clerk', position: 'wellness.staff', password: PASSWORD, mustChangePassword: false });
+    await createStaff(ctx.sql, { username: 'mp_wlead', displayName: '保健主管乙', role: 'clerk', position: 'wellness.lead', password: PASSWORD, mustChangePassword: false });
+
+    const itemRes = await api(ctx.app, ctx.owner, 'POST', '/api/items', { technicianRequired: true, name: '芳香理疗', category: 'SPA身体', durationMinutes: 60, price: 29800 });
+    const itemId = itemRes.body.items.find((i: { name: string }) => i.name === '芳香理疗').id as number;
+    const tRes = await api(ctx.app, ctx.owner, 'POST', '/api/admin/technicians', { techNo: '88', name: '保健技师乙', gender: 'female', grade: 'professional', kind: 'SPA' });
+    const techId = tRes.body.technicians.find((t: { techNo: string }) => t.techNo === '88').id as number;
+    expect((await api(ctx.app, ctx.owner, 'PUT', `/api/admin/tech-mobile/links/${techId}`, { staffId: techStaffId })).status).toBe(200);
+
+    // 技师在员工小程序登录并首次绑定 DEV_OLD
+    const oldLogin = await mpReq<{ token: string }>('POST', '/api/staffmp/auth/login', null, { username: 'mp_tech2', password: PASSWORD });
+    const leadLogin = await mpReq<{ token: string }>('POST', '/api/staffmp/auth/login', null, { username: 'mp_wlead', password: PASSWORD });
+    const wleadWebCookie = await login(ctx.app, 'mp_wlead');
+
+    expect((await mpReq('POST', '/api/staffmp/tech-mobile/device/bind', oldLogin.body.token, {}, { key: DEV_OLD, model: 'iPhone 14', os: 'iOS 17' })).status).toBe(200);
+
+    // 钟房录入预约自动推送至技师手机端
+    const startsAt = new Date(Date.now() + 3 * 3600_000).toISOString();
+    const booked = await api(ctx.app, wleadWebCookie, 'POST', '/api/tech-bookings', {
+      clientKey: randomUUID(),
+      bookingType: 'store',
+      guestName: '林女士',
+      guestPhone: '13900139000',
+      itemId,
+      technicianId: techId,
+      startsAt,
+    });
+    expect(booked.status, JSON.stringify(booked.body)).toBe(200);
+
+    // 小程序首页可见待本人确认预约，点击本人确认接钟
+    const home = await mpReq<TechMobileDashboard>('GET', '/api/staffmp/tech-mobile/home', oldLogin.body.token, undefined, { key: DEV_OLD });
+    expect(home.status).toBe(200);
+    expect(home.body.pendingBookingCount).toBe(1);
+    const preview = home.body.pendingBookingPreview!;
+    const conf = await mpReq('POST', `/api/staffmp/tech-mobile/bookings/${preview.id}/confirm`, oldLogin.body.token, { clientKey: randomUUID(), expectedVersion: preview.version }, { key: DEV_OLD });
+    expect(conf.status, JSON.stringify(conf.body)).toBe(200);
+    expect(conf.body.techConfirmStatus).toBe('confirmed');
+    expect(conf.body.stage).toBe('ready');
+
+    // 员工换新手机 DEV_NEW 提交换机审批 → 保健部主管在小程序端批准 → 旧会话立即失效（401）
+    const reqRes = await mpReq<TechMobileRebindRow>(
+      'POST',
+      '/api/staffmp/tech-mobile/device/rebind-request',
+      oldLogin.body.token,
+      { clientKey: randomUUID(), reason: '更换新手机使用' },
+      { key: DEV_NEW, model: 'iPhone 16', os: 'iOS 18' },
+    );
+    expect(reqRes.status, JSON.stringify(reqRes.body)).toBe(200);
+
+    const approveRes = await mpReq<TechMobileRebindRow>('POST', `/api/staffmp/tech-mobile/rebind-approvals/${reqRes.body.id}/decide`, leadLogin.body.token, {
+      decision: 'approve',
+      note: '小程序批准换绑',
+    });
+    expect(approveRes.status, JSON.stringify(approveRes.body)).toBe(200);
+    expect(approveRes.body.status).toBe('approved');
+
+    // 旧手机令牌已被强制退出，再访问 401
+    expect((await mpReq('GET', '/api/staffmp/tech-mobile/home', oldLogin.body.token, undefined, { key: DEV_OLD })).status).toBe(401);
+  });
+});

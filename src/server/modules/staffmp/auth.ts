@@ -9,10 +9,12 @@ import { can } from '@shared/permissions';
 import { canSeeDailySensitive } from '@shared/daily-sensitive';
 import { businessDateOf } from '@shared/business-date';
 import type { StaffMpEntryKey, StaffMpMe } from '@shared/staffmp';
+import { normalizeTechMobileSettings, type TechMobileSettings } from '@shared/tech-mobile';
 import type { Db, Sql, Tx } from '../../db';
 import { withTx } from '../../lib/tx';
 import type { Actor, Deps } from '../../lib/context';
 import { writeAudit } from '../../lib/audit';
+import { settingRow } from '../../lib/store-settings';
 import { createSession, hashSessionToken, resolveSession, resolveStaffActor, storeIdsOf } from '../../auth/session';
 import { NOT_EMPLOYEE_ROLES, notify, onDuty, resolveScheduleAccess } from '../oa';
 import { canteenEntries } from './canteen';
@@ -170,6 +172,15 @@ async function scheduleEntries(db: Db, actor: Actor, today: string): Promise<Sta
   return [...(summary.canView ? (['scheduleManage'] as const) : []), ...(summary.canGrant ? (['scheduleGrants'] as const) : [])];
 }
 
+/** 技师手机端模块入口（员工小程序 1.18.0，docs/TECH_MOBILE.md）：应用开启后，保健部技师、审批与管理岗位打开，其余部门给 Locked 格子 */
+async function techMobileEntries(db: Db, actor: Actor): Promise<StaffMpEntryKey[]> {
+  const row = await settingRow<Partial<TechMobileSettings>>(db, 'tech_mobile_settings');
+  const settings = normalizeTechMobileSettings(row?.value);
+  if (!settings.enabled) return [];
+  const open = can(actor, 'techMobile.use') || can(actor, 'techMobile.manage') || can(actor, 'techMobile.deviceApprove');
+  return [open ? 'techMobileHub' : 'techMobileHubLocked'];
+}
+
 /** 「我是谁」（第 8.1 节）：姓名、岗位、部门、门店、要不要先改密码、能用哪些入口 */
 /**
  * 「我是谁」。wechatBound 说的是**这一个会话**是不是这台手机的微信绑定登录的（绑定还在）——不是这个账号在哪台手机上绑过：
@@ -199,6 +210,7 @@ export async function buildMe({ sql, config }: Deps, actor: Actor, token: string
       ...(can(actor, 'academy.coach') || can(actor, 'academy.manage') ? (['academyCoach'] as const) : []),
       ...(await scheduleEntries(sql, actor, today)),
       ...(await canteenEntries(sql, config, actor)),
+      ...(await techMobileEntries(sql, actor)),
       // 敏感操作日报（1.11.0）：总裁、总经办、技术支持部与店主账号（主线的口径，接口另看在职、非系统账号）
       ...(canSeeDailySensitive(actor.role, actor.position) ? (['dailySensitive'] as const) : []),
     ],
