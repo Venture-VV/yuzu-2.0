@@ -330,29 +330,36 @@ describe('公示栏、统计与抄送记录', () => {
       expect(r.status, JSON.stringify(r.body)).toBe(200);
       return r.body;
     };
-    const front = (r: CsRanking) => r.byDept.find((d) => d.deptKey === 'front')?.n ?? 0;
-    const before = { week: await get('week'), month: await get('month'), all: await get('all') };
-    await submit(cs, 'front', '关注榜：今天的');
-    await submit(cs, 'front', '关注榜：十天前的', { occurredOn: shiftDate(today(), -10) });
-    await submit(cs, 'front', '关注榜：四十天前的', { occurredOn: shiftDate(today(), -40) });
-    const after = { week: await get('week'), month: await get('month'), all: await get('all') };
+    // 用别的用例都不登记的客服部，条数是绝对的（不拿前后两次的差，免得两次之间跨过零点、窗口挪了一天）；
+    // 三条的日期离范围边界都留了余量：用例与服务端的「今天」差一天（跨零点）时进哪个范围也不变（可靠性清单 R40）
+    const cs_ = (r: CsRanking) => r.byDept.find((d) => d.deptKey === 'cs')?.n ?? 0;
+    await submit(cs, 'cs', '关注榜：今天的');
+    await submit(cs, 'cs', '关注榜：十天前的', { occurredOn: shiftDate(today(), -10) });
+    await submit(cs, 'cs', '关注榜：四十天前的', { occurredOn: shiftDate(today(), -40) });
+    const week = await get('week');
+    const month = await get('month');
+    const all = await get('all');
     // 今天的三个范围都算；十天前的不进近 7 天；四十天前的只进全部
-    expect(front(after.week) - front(before.week)).toBe(1);
-    expect(front(after.month) - front(before.month)).toBe(2);
-    expect(front(after.all) - front(before.all)).toBe(3);
-    expect(after.week).toMatchObject({ range: 'week', from: shiftDate(today(), -7), to: today() });
-    expect(after.month).toMatchObject({ range: 'month', from: shiftDate(today(), -30), to: today() });
-    expect(after.all).toMatchObject({ range: 'all', from: CS_ALL_FROM, to: today() });
-    for (const r of [after.week, after.month, after.all]) {
+    expect([cs_(week), cs_(month), cs_(all)]).toEqual([1, 2, 3]);
+    // 起止日期按服务端的今天往前数（与公示栏日期快捷同一种数法）；服务端的今天与用例的今天最多差一天
+    expect([shiftDate(today(), -1), today(), shiftDate(today(), 1)]).toContain(month.to);
+    expect(week).toMatchObject({ range: 'week', from: shiftDate(week.to, -7) });
+    expect(month).toMatchObject({ range: 'month', from: shiftDate(month.to, -30) });
+    expect(all).toMatchObject({ range: 'all', from: CS_ALL_FROM });
+    for (const r of [week, month, all]) {
       expect(r.total).toBe(r.byDept.reduce((a, d) => a + d.n, 0));
       expect(r.depts).toBe(r.byDept.length);
       expect(r.byDept.map((d) => d.n)).toEqual(r.byDept.map((d) => d.n).sort((a, b) => b - a));
     }
-    // 不写范围按近一个月；和统计条的近一个月同一个口径
-    const plain = (await api<CsRanking>(ctx.app, kitchenStaff, 'GET', '/api/cs-reviews/ranking')).body;
-    expect(plain.range).toBe('month');
-    const stats = (await api<CsStats>(ctx.app, kitchenStaff, 'GET', '/api/cs-reviews/stats')).body;
-    expect(plain.byDept).toEqual(stats.byDept);
+    // 不写范围按近一个月；和统计条的近一个月同一个口径（两次请求之间跨了零点就再取一次，比的是同一天的窗口）
+    let plain: CsRanking | undefined;
+    let stats: CsStats | undefined;
+    for (let i = 0; i < 2 && (!plain || plain.to !== stats!.monthTo); i++) {
+      plain = (await api<CsRanking>(ctx.app, kitchenStaff, 'GET', '/api/cs-reviews/ranking')).body;
+      stats = (await api<CsStats>(ctx.app, kitchenStaff, 'GET', '/api/cs-reviews/stats')).body;
+    }
+    expect(plain!.range).toBe('month');
+    expect(plain!.byDept).toEqual(stats!.byDept);
     expect((await api(ctx.app, kitchenStaff, 'GET', '/api/cs-reviews/ranking?range=year')).status).toBe(400);
   });
 });
