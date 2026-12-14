@@ -587,6 +587,8 @@ export const kitchenElapsed = (from: string, now: number) => Math.max(0, Math.fl
 
 export const MAX_TABLE_NAME = 12;
 export const MAX_TABLE_AREA = 12;
+/** 桌台自己设的低消最多 ¥1,000,000（分；「新建桌台」与桌台批量导入同一个上限） */
+export const MAX_TABLE_MIN_SPEND = 100_000_000;
 /**
  * 桌台分区（8.1.7，CF5）：存在桌台的「区域」里，后台建桌、改桌时从这四个里选；
  * 原来写了别的区域的照旧（桌台页排在「其他区域」），接口照旧接受 12 个字以内的任何区域

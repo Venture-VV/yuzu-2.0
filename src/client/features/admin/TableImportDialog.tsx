@@ -4,11 +4,14 @@
 // 店主 2026-12-13（TZ14）：已有、不一样的照表改（原来报错、要在列表里改）；写入方式两种：「覆盖桌台」（表里没有的不动）、
 //   「以新表为准」（表里没有的删掉：预览下面列出会删的、有客人在用的拦下，勾「我已核对」才能导，提交带当时的「现有 N 张、删 M 张」）。
 // 店主 2026-12-13（第三次，TZ16）：桌台只在这里导——空间台账「导入」不再认《桌台列表》，原来只在那边的「以新表为准」挪到这里。
+// 店主 2026-12-14（TZ17）：模板改成与「新建桌台」一样的七列（桌号、分区、座位、排序、包房房型、低消、服务费），原来的《桌台列表》照样认。
 
 import { useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { CircleAlert, CircleCheck, Download, FileSearch, FileUp, Trash2 } from 'lucide-react';
 import type { TablesAdmin } from '@shared/dining';
+import { formatYuan } from '@shared/money';
+import { serviceFeeText } from '@shared/table-charges';
 import {
   MAX_TABLE_IMPORT_ROWS,
   TABLE_IMPORT_COLUMNS,
@@ -223,12 +226,12 @@ export function TableImportDialog({ open, roomTypes, queryKey, onClose }: { open
       <div className="space-y-3" data-testid="table-import">
         <ul className="list-disc space-y-0.5 pl-5 text-[12.5px] leading-relaxed text-ink-3">
           <li>
-            列：{TABLE_IMPORT_COLUMNS.join('、')}。第一行是表头，下面一行一张桌，一次最多 {MAX_TABLE_IMPORT_ROWS} 张。
+            列与「新建桌台」一样：{TABLE_IMPORT_COLUMNS.join('、')}。只有桌号必填，别的可以空着；表头在填写须知下面一行，一行一张桌，一次最多 {MAX_TABLE_IMPORT_ROWS} 张。
           </li>
-          <li>桌台号必填，最多 12 个字，表里别的行不能重名；已有的桌照表改分区、座位、包房房型（停用的启用）。表里没写的桌：「覆盖桌台」不动，「以新表为准」删掉。</li>
-          <li>桌台类型：包房写「包房房型」里的房型名{activeTypes.length ? `（现有：${activeTypes.join('、')}）` : '（还没有房型，先在上面「包房房型」里建）'}；不是包房写「散台」或空着。</li>
-          <li>消费分区：写「餐饮设置 → 分区」里的分区名，空着为不分区；列表里没有的导入时自动加进去。</li>
-          <li>标准用餐人数：就是座位数（1–99，开台时人数默认按它），空着按 {TABLE_IMPORT_DEFAULT_SEATS} 位。低消、服务费、排序导入后在列表里点「编辑」设。</li>
+          <li>桌号最多 12 个字，表里别的行不能重名；已有的桌号照表改（停用的启用），空着的格子按「空着」的意思写。表里没写的桌：「覆盖桌台」不动，「以新表为准」删掉。</li>
+          <li>分区：写「餐饮设置 → 分区」里的分区名，空着为不分区，列表里没有的导入时自动加进去。座位 1–99，空着按 {TABLE_IMPORT_DEFAULT_SEATS}；排序空着按 0。</li>
+          <li>包房房型：写房型名就是包房{activeTypes.length ? `（现有：${activeTypes.join('、')}）` : '（还没有房型，先在上面「包房房型」里建）'}，不是包房的空着。</li>
+          <li>低消（元）空着为不设；服务费（%）写 10 就是 10%，空着跟门店默认，填 0 为不收。原来的《桌台列表》（桌台号、桌台类型……）也认，它没有的几列已有的桌不改。</li>
         </ul>
         <div className="flex flex-wrap items-center gap-2">
           <label className="flex min-h-11 min-w-0 flex-1 basis-64 cursor-pointer items-center gap-3 rounded-md border border-dashed border-line-strong px-4 py-2 text-[13.5px] hover:border-ink-3">
@@ -304,6 +307,15 @@ export function TableImportDialog({ open, roomTypes, queryKey, onClose }: { open
                 ))}
               </ul>
             )}
+            {preview.notices.length > 0 && (
+              <Notice tone="warning" title="导入前看一眼" data-testid="table-import-notices">
+                <ul className="list-disc space-y-0.5 pl-5">
+                  {preview.notices.map((n) => (
+                    <li key={n}>{n}</li>
+                  ))}
+                </ul>
+              </Notice>
+            )}
             {preview.rows.length > 0 && (
               <ul className="max-h-80 divide-y divide-line/70 overflow-y-auto overscroll-contain rounded-lg border border-line bg-card text-[13px]" data-testid="table-import-rows">
                 {preview.rows.map((r) => (
@@ -314,6 +326,9 @@ export function TableImportDialog({ open, roomTypes, queryKey, onClose }: { open
                     <span className="min-w-0 flex-1 text-ink-2">
                       {r.area || '不分区'}
                       {r.newZone ? '（新分区）' : ''} · {r.seats} 座 · {r.roomTypeName ? `包房 ${r.roomTypeName}` : '散台'}
+                      {preview.columns.minSpend && r.minSpend > 0 ? ` · 低消 ${formatYuan(r.minSpend)}` : ''}
+                      {preview.columns.serviceFee && r.serviceFeeBp !== null ? ` · ${r.serviceFeeBp === 0 ? '不收服务费' : serviceFeeText(r.serviceFeeBp)}` : ''}
+                      {preview.columns.sortOrder && r.sortOrder > 0 ? ` · 排序 ${r.sortOrder}` : ''}
                     </span>
                     {r.changes.length > 0 && <span className="basis-full pl-[68px] text-[12px] text-ink-3">改：{r.changes.join('；')}</span>}
                   </li>

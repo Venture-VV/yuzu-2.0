@@ -10,6 +10,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { DeviceImportResult, SpaceImportPreview, SpaceImportResult } from '../src/shared/space-import';
+import { TABLE_IMPORT_COLUMNS } from '../src/shared/tables-import';
 import type { UsageRules } from '../src/shared/usages';
 import { readSheet } from '../src/server/lib/sheet-read';
 import { createStaff } from '../src/server/modules/staff';
@@ -70,6 +71,9 @@ describe('模版与认表', () => {
     const write = await writeRooms(csvOf(TABLE_HEAD, [['T690', '散台', '三楼', '4']]));
     expect((write.body as unknown as { error: { code: string } }).error.code).toBe('IMPORT_KIND_TABLES');
     expect((await ctx.sql`SELECT 1 FROM dining_tables WHERE name = 'T690'`).length).toBe(0);
+    // 2026-12-14 起的新模板（与「新建桌台」一样的七列，TZ17）放到这里也认得出、写明去哪导
+    const newTables = await preview(csvOf(TABLE_IMPORT_COLUMNS.join(','), [['T691', '三楼', '4', '', '', '', '']]));
+    expect((newTables.body as unknown as { error: { code: string } }).error.code).toBe('IMPORT_KIND_TABLES');
     expect((await preview(csvOf(DEVICE_HEAD, [['', '', '', '', '合成认表', '', 'R690', '三楼', '', '', '']]))).body.kind).toBe('devices');
     expect((await preview(['房型,总数,收费参考,费用备注,区域,CRM模块,房间备注,其他备注', '合成台账房,1间,,,SPA,,"S690（1间）",'].join('\r\n'))).body.kind).toBe('ledger');
     const bad = await preview('名字,数量\r\n甲,1');
