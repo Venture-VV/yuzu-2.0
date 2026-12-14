@@ -13,6 +13,8 @@ import { Dialog } from '../../components/Overlay';
 import { Badge, Button, ConfirmCheck, Field, Input, Notice } from '../../components/ui';
 import { StatusChip } from '../dining/DishChips';
 import { usePublication } from './PublicationGate';
+import { useSession } from '../../lib/session';
+import { defaultDrinkOrigin } from './drinkOrigin';
 
 const ACTION_LABEL = { publish: '新发布', update: '更新', unchanged: '不变' } as const;
 const ACTION_TONE = { publish: 'pine', update: 'yuzu', unchanged: 'neutral' } as const;
@@ -41,6 +43,8 @@ function blockedReason(p: DrinkImportPreview | null, s: { skip: boolean; checked
 
 export function DrinkImportDialog({ open, storeId, onClose, onDone }: { open: boolean; storeId: number; onClose: () => void; onDone: (r: DrinkImportRecord) => void }) {
   const send = usePublication();
+  const { instance } = useSession();
+  const defaultOrigin = defaultDrinkOrigin(instance, window.location.origin);
   const [file, setFile] = useState<LoadedTable | null>(null);
   const [preview, setPreview] = useState<DrinkImportPreview | null>(null);
   const [skip, setSkip] = useState(false);
@@ -73,7 +77,8 @@ export function DrinkImportDialog({ open, storeId, onClose, onDone }: { open: bo
       setPreview(result);
       setSkip(false);
       setChecked(false);
-      setOrigin((v) => v || result.origin);
+      // 只用本次手填地址或本服域名，避免把另一款饮品的自定义地址套到整批。
+      setOrigin((v) => v || defaultOrigin || result.origin);
     } catch (e) {
       if (selection.current === ticket) setError(errorMessage(e));
     } finally {
@@ -275,7 +280,7 @@ export function DrinkImportDialog({ open, storeId, onClose, onDone }: { open: bo
             )}
             {preview.publishCount > 0 && (
               <div className="max-w-xl" data-testid="drink-import-origin">
-                <Field label="部署了扫码页的顾客端域名（HTTPS）" htmlFor={originId} hint={`新发布的 ${preview.publishCount} 款按它生成扫码链接；已公开的链接不变。`}>
+                <Field label="顾客扫码域名（HTTPS）" htmlFor={originId} hint={`新发布的 ${preview.publishCount} 款按它生成扫码链接；已公开的链接不变。`}>
                   <Input
                     id={originId}
                     placeholder="https://…"

@@ -4,6 +4,8 @@ import { Download, FileUp } from 'lucide-react';
 import type { DiningAdmin } from '@shared/dining';
 import { DRINK_IMPORT_TEMPLATE_FILE, drinkMeasures, drinkTones, measureKeys, type DrinkDetails, type DrinkCard, type DrinkImportRecord } from '@shared/drink-card';
 import { api, errorMessage } from '../../lib/api';
+import { useSession } from '../../lib/session';
+import { defaultDrinkOrigin } from './drinkOrigin';
 import { usePublication } from './PublicationGate';
 import { DrinkView } from './DrinkPublicPage';
 import { DRINK_IMPORT_URL, DrinkImportDialog } from './DrinkImportDialog';
@@ -96,6 +98,7 @@ export function DrinkEditor({ storeId, dirty }: Props) {
 }
 function Card({ id, storeId, dirty }: Props & { id: number }) {
   const send = usePublication();
+  const { instance } = useSession();
   const url = '/api/admin/dining/drinks/' + id;
   const queryKey = ['print-drink', storeId, id];
   const client = useQueryClient();
@@ -105,17 +108,22 @@ function Card({ id, storeId, dirty }: Props & { id: number }) {
   const [busy, lock] = useState(false);
   const current = draft ?? q.data;
   if (!current) return <p>{q.error ? errorMessage(q.error) : '读取中…'}</p>;
-  const { details: d, origin, link, version } = current;
+  const { details: d, link, version } = current;
+  const defaultOrigin = defaultDrinkOrigin(instance, window.location.origin);
+  // 编辑时允许清空重填，切换饮品时按该款已保存的地址重新初始化。
+  const origin = draft?.origin ?? (current.origin.trim() || defaultOrigin);
   function edit(patch: Partial<DrinkDetails>, domain = origin) {
     dirty.current = true;
     say('');
     set({ version, origin: domain, link, details: { ...d, ...patch } });
   }
   async function submit(publish: boolean) {
-    if ((link || publish) && !window.confirm(publish ? '将所填资料公开给扫码顾客？' : '撤下这款饮品的资料？已印出的链接也会失效。')) return;
+    const domain = (origin.trim() || defaultOrigin).replace(/\/$/, '');
+    const confirmPublish = link && !link.startsWith(domain + '/') ? '更改域名会让已印出的二维码失效。确认更改并发布？' : '将所填资料公开给扫码顾客？';
+    if ((link || publish) && !window.confirm(publish ? confirmPublish : '撤下这款饮品的资料？已印出的链接也会失效。')) return;
     lock(true);
     try {
-      const next = await send<DrinkCard>(url, d.name + ' · ' + (publish ? '发布' : link ? '撤下' : '保存'), { storeId, version, publish, details: d, origin: origin.trim().replace(/\/$/, '') });
+      const next = await send<DrinkCard>(url, d.name + ' · ' + (publish ? '发布' : link ? '撤下' : '保存'), { storeId, version, publish, details: d, origin: domain });
       client.setQueryData(queryKey, next);
       set(next);
       dirty.current = false;
@@ -191,9 +199,10 @@ function Card({ id, storeId, dirty }: Props & { id: number }) {
           <input value={d.report} onChange={(e) => edit({ report: e.target.value })} />
         </label>
         <label>
-          部署了本页的顾客端域名（HTTPS）
-          <input placeholder="https://…" value={origin} onChange={(e) => edit({}, e.target.value)} />
+          顾客扫码域名（HTTPS）
+          <input placeholder={defaultOrigin || 'https://…'} value={origin} onChange={(e) => edit({}, e.target.value)} />
         </label>
+        <small>{defaultOrigin ? '默认使用本服域名，可手动修改。' : '填写顾客可访问的 HTTPS 域名。'}点击「发布扫码页」后自动生成链接。</small>
         <div className="tp-row">
           <button onClick={() => void submit(false)}>{link ? '撤下并保存' : '保存资料'}</button>
           <button className="tp-primary" onClick={() => void submit(true)}>
