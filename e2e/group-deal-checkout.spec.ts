@@ -103,9 +103,12 @@ test('套餐团的团员：门票与套餐内的明细标「套餐内」、列�
   await expect(page.getByTestId(/^line-\d+-deal$/)).toHaveText('部分套餐内');
   await expect(page.getByTestId('bill-deal')).toContainText('团队套餐（1 份，成交价含服务费）');
   await expect(page.getByTestId('bill-deal')).toContainText(formatYuan(deal));
+  // CX94：本人应付 = 套餐外自己付的 + 这部分的服务费（演示库收不收服务费都对）
+  const plan = await leavePlan(page, [member.id]);
+  expect(plan.selfAmount - (plan.splits[0]!.selfFee ?? 0)).toBe(item.price);
   const selfDue = page.getByTestId('team-self-due');
   await expect(selfDue).toContainText('本人应付');
-  await expect(selfDue).toContainText(formatYuan(item.price));
+  await expect(selfDue).toContainText(formatYuan(plan.selfAmount));
   await expect(selfDue).toContainText(`转给主手牌 ${masterTag}`);
   await expect(selfDue).toContainText(formatYuan(deal));
   // 右边的预结小票：列出 1 份成交价（套餐内抵掉的单列在合计里，勾上主手牌整团结时看，见下面）
@@ -113,7 +116,6 @@ test('套餐团的团员：门票与套餐内的明细标「套餐内」、列�
   await expect(page.getByTestId('receipt-ticket-deal')).toContainText('套餐内');
   // CX78、CX82：只勾了团员是团员离场——结账区大字写这次收的（套餐外自付的），下面写本人应付与转给主手牌；小票换成离场的清单；
   // 套餐的提醒不再写「现在还不能结」，结账区也不出 TD8 的红字
-  const plan = await leavePlan(page, [member.id]);
   expect(plan.splits.map((s) => s.tagCode)).toEqual([memberTag]);
   expect(plan.masterAmount).toBe(deal);
   const split = page.getByTestId('checkout-leave-split');

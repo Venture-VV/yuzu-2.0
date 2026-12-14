@@ -726,6 +726,12 @@ function LeaveReceipt({ leave }: { leave: TeamLeavePlan | 'loading' }) {
             </span>
             <Money cents={s.selfAmount} />
           </div>
+          {(s.selfFee ?? 0) > 0 && (
+            <div className="flex items-baseline justify-between gap-2 text-[12px] text-ink-3" data-testid={`receipt-leave-fee-${s.tagCode}`}>
+              <span>其中服务费（自己付的部分）</span>
+              <Money cents={s.selfFee!} />
+            </div>
+          )}
           <div className="flex items-baseline justify-between gap-2 text-[12px] text-ink-3">
             <span>转给主手牌{s.dealPrice != null && `（含团队套餐 1 份 ${formatYuan(s.dealPrice)}）`}</span>
             <Money cents={s.masterAmount} />

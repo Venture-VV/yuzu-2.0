@@ -21,8 +21,9 @@ import { assertSettled, type CheckoutPaymentInput } from './checkout-payments';
 import { groupBuyHoldsOf } from './group-buy-holds';
 import { insertAutoDiscount } from './line-discounts';
 
-/** 丢牌赔偿那一行（visits.ts 换牌时挂的，来源「其他」、没有项目）：不算服务费 */
-const LOST_TAG_LINE = '手牌丢失赔偿%';
+/** 丢牌赔偿那一行（visits.ts 换牌时挂的，来源「其他」、没有项目）名字的开头：不算服务费（团员结账的服务费 team-leave.ts 同一个条件） */
+export const LOST_TAG_PREFIX = '手牌丢失赔偿';
+const LOST_TAG_LINE = `${LOST_TAG_PREFIX}%`;
 
 /**
  * 服务费的算法输入：每位客人的计费基数 = 已挂的明细（扣掉单项打折；服务费、丢牌赔偿不算）+ 门票（扣掉门票打折）+ 房费 + 随票餐费

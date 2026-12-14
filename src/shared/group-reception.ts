@@ -463,9 +463,14 @@ export interface TeamSplit {
   /** 已经离场的时刻（没离场为 null） */
   leftAt: string | null;
   lines: TeamSplitLine[];
-  /** 主手牌付的、自付的合计（折后） */
+  /** 主手牌付的、自付的合计（折后；自付的含 selfFee） */
   masterAmount: number;
   selfAmount: number;
+  /**
+   * 自付里含的服务费（分，CX94 店主 2026-12-14：自己付的那几行的服务费自己付，团员结账时一起收；也在 lines 里一行 payer 'self'）。
+   * 不收服务费、全部挂主的为 0；升级前的服务端没有
+   */
+  selfFee?: number;
   /** 这张牌上押着的预付（现金类；储值扣的结账时退回原卡，不算） */
   prepaid: number;
   /** 主手牌先离场：全团此刻应收（在店的牌一起算，单项打折、团购券扣过）与全团押着的预付 */
