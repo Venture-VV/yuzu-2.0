@@ -89,6 +89,12 @@ test.describe('前端线 · 房态 · 查房员（店主 2026-12-14）', () => {
       await page.goto(DESK_URL);
       await expect(page.getByTestId('room-desk')).toBeVisible();
 
+      // 本机存储谁都能改（R15）：别人的、格式不对的「结果待确认」记录不认，不变「再试一次」
+      await page.evaluate(([k, id]) => localStorage.setItem(k, JSON.stringify({ clientKey: crypto.randomUUID(), staffId: 999999, storeId: 1, date: '2026-12-14', staffIds: [id], seen: [] })), [
+        'yuzu.roomInspectors.pending.v1',
+        staffId,
+      ] as const);
+
       // 页头「查房员」：列本店康美部的员工，勾上保存
       await page.getByTestId('room-inspectors-head').click();
       const dialog = page.getByRole('dialog');
@@ -97,6 +103,7 @@ test.describe('前端线 · 房态 · 查房员（店主 2026-12-14）', () => {
       await expect(row).toContainText(KM_NAME);
       await expect(row).toContainText('今天查完');
       await expect(dialog.getByTestId(`insp-check-${staffId}`)).not.toBeChecked();
+      await expect(dialog.getByTestId(`insp-check-${staffId}`)).toBeEnabled();
       await dialog.getByTestId(`insp-check-${staffId}`).check();
       await expect(dialog.getByTestId('insp-save')).toContainText('保存');
       await expectFits(page);

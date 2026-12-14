@@ -5,11 +5,14 @@
  * 每次保存带一个操作编号（R14 结果待确认）：发之前把编号与原请求存进本机浏览器并读回核对，存不下就不发；
  * 没收到回应（断网、超时、服务器出错）的留着，勾选锁住、按钮变「再试一次」原样重提同一个编号——关掉窗口、刷新页面回来照样在；
  * 服务端同编号只返回、不再改，所以不会把别人后来改的名单改回去。成功或明确被拒绝才删；别的营业日留下的不再提交，直接删。
+ * 本机存储谁都能改（R15）：读回来的只认封闭格式（编号是 UUID、营业日、员工编号去重且不超过 30 个、没有别的字段），
+ * 还得是本人（当前登录的员工）在本店存的才列、才重提；地址固定、请求按这几个字段重新拼，不照存着的原样发。
  */
 import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { inspectorLoadText, MAX_INSPECTORS, type InspectorBoard, type InspectorStaff } from '@shared/room-center-1211';
 import { api, isRejected } from '../../lib/api';
+import { useSession } from '../../lib/session';
 import { cn, uuid } from '../../lib/utils';
 import { Dialog } from '../../components/Overlay';
 import { Badge, Button, Notice } from '../../components/ui';
@@ -18,21 +21,37 @@ const KEY = ['room-inspectors'] as const;
 const PATH = '/api/room-center/inspectors';
 const fetchBoard = () => api.get<InspectorBoard>(PATH);
 
-/** 结果待确认的那一次保存：哪个营业日、操作编号、原请求 */
+/** 结果待确认的那一次保存：谁、哪家店、哪个营业日、操作编号、原请求 */
 interface InspectorsPending {
   clientKey: string;
+  staffId: number;
+  storeId: number;
   date: string;
   staffIds: number[];
   seen: number[];
 }
+const PENDING_FIELDS = ['clientKey', 'date', 'seen', 'staffId', 'staffIds', 'storeId'].join();
 const PENDING_KEY = 'yuzu.roomInspectors.pending.v1';
 const PENDING_STORE_FAILED = '本机浏览器存不下「结果待确认」的记录（存储空间已满或被禁用），为防止断网后把名单改错，这次没有保存。请联系店主清理浏览器数据，或换一台电脑。';
-const ids = (v: unknown) => Array.isArray(v) && v.every((x) => Number.isInteger(x));
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const posId = (x: unknown) => Number.isSafeInteger(x) && (x as number) > 0;
+const ids = (v: unknown) => Array.isArray(v) && v.length <= MAX_INSPECTORS && v.every(posId) && new Set(v).size === v.length;
 
-function readPending(): InspectorsPending | null {
+/** 本机记着的那一次：格式不对、不是本人在本店存的，一律不认（不列、不发） */
+function readPending(staffId: number, storeId: number): InspectorsPending | null {
   try {
-    const v = JSON.parse(localStorage.getItem(PENDING_KEY) ?? 'null') as Partial<InspectorsPending> | null;
-    return v && typeof v.clientKey === 'string' && typeof v.date === 'string' && ids(v.staffIds) && ids(v.seen) ? (v as InspectorsPending) : null;
+    const v = JSON.parse(localStorage.getItem(PENDING_KEY) ?? 'null') as Record<string, unknown> | null;
+    if (!v || typeof v !== 'object' || Array.isArray(v) || Object.keys(v).sort().join() !== PENDING_FIELDS) return null;
+    const ok =
+      typeof v.clientKey === 'string' &&
+      UUID.test(v.clientKey) &&
+      typeof v.date === 'string' &&
+      /^\d{4}-\d{2}-\d{2}$/.test(v.date) &&
+      v.staffId === staffId &&
+      v.storeId === storeId &&
+      ids(v.staffIds) &&
+      ids(v.seen);
+    return ok ? (v as unknown as InspectorsPending) : null;
   } catch {
     return null;
   }
@@ -68,11 +87,14 @@ export const inspectorShare = (s: InspectorStaff) => `${s.name} ${s.doneRooms + 
 
 export function InspectorsDialog({ onClose, onSaved }: { onClose: () => void; onSaved: (b: InspectorBoard) => void }) {
   const q = useQuery({ queryKey: [...KEY, 'dialog'], queryFn: fetchBoard, refetchOnMount: 'always' });
+  const session = useSession();
+  const me = session.staff.id;
+  const storeId = session.store.id;
   const refresh = useRefreshInspectors();
   const [picked, setPicked] = useState<Set<number> | null>(null);
   const [busy, setBusy] = useState(false);
   // 结果不确定的那一次提交（本机记着的）：原样留着，再点就用同一个操作编号重提
-  const [pending, setPending] = useState<InspectorsPending | null>(readPending);
+  const [pending, setPending] = useState<InspectorsPending | null>(() => readPending(me, storeId));
   const [problem, setProblem] = useState<string | null>(() => (pending ? UNSURE : null));
   const b = q.data;
   const stale = !!(b && pending && pending.date !== b.date);
@@ -88,7 +110,7 @@ export function InspectorsDialog({ onClose, onSaved }: { onClose: () => void; on
   const toggle = (id: number, yes: boolean) => setPicked(new Set([...on].filter((x) => x !== id).concat(yes ? [id] : [])));
   const save = async () => {
     if (!b || busy || stale) return;
-    const req = pending ?? { clientKey: uuid(), date: b.date, staffIds: [...on], seen };
+    const req = pending ?? { clientKey: uuid(), staffId: me, storeId, date: b.date, staffIds: [...on], seen };
     // 发之前存进本机并读回核对：存不下就不发（回应丢了以后找不回原编号）
     if (!pending && !writePending(req)) {
       setProblem(PENDING_STORE_FAILED);
