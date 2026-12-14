@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { layoutIssue, originalLayout, printKeys, sampleFields } from '../src/shared/print-design';
 import { printRaster } from '../src/server/devices/print-raster';
 import { encode } from 'uqr';
@@ -14,6 +14,39 @@ const order = { where: '手牌 B505', orderNo: 'CD20261213-0001', pickupNo: 1, c
 const opts = cupLabelOptionsOf({ touchill: true }, zone);
 
 describe('汤崎 C 款', () => {
+  it('无系统字体时，已发布的 40×30 杯贴在发给打印机的位图里逐字印出中文', () => {
+    // 模拟精简运行镜像。只检查整张图非空会漏掉只剩数字、分隔线和商标的情况。
+    vi.stubEnv('DISABLE_SYSTEM_FONTS_LOAD', '1');
+    try {
+      const compact = originalLayout('compact');
+      const name = '手打米麻薯水牛奶';
+      const data = { ...order, pickupNo: 4, total: 1, prints: { compact }, labels: [{ name, seq: 1, note: '少冰' }] };
+      const payload = buildCupLabels(data, { ...opts, labelWidthMm: 40, labelHeightMm: 30 });
+      const header = 'BITMAP 0,0,40,240,0,';
+      expect(payload.includes(header)).toBe(true);
+      const bitmap = payload.subarray(payload.indexOf(header) + header.length);
+      // TSPL 位图中 0 是黑点。按实际版式框截取，避免把附近的横线当作字。
+      for (const [role, text] of [
+        ['brand', '小天使水吧'],
+        ['drink', name],
+        ['note', '少冰'],
+        ['where', '手牌'],
+      ] as const) {
+        const block = compact.blocks.find((b) => b.role === role)!;
+        const left = Math.round(block.x * 8);
+        const top = Math.round(block.y * 8);
+        const advance = Math.min(Math.round(block.size * 8), Math.floor(Math.round(block.w * 8) / text.length));
+        for (let i = 0; i < text.length; i++) {
+          let ink = 0;
+          for (let y = top; y < top + Math.round(block.h * 8); y++)
+            for (let x = left + i * advance + 2; x < left + (i + 1) * advance - 2; x++) if (!(bitmap[y * 40 + (x >> 3)]! & (128 >> (x % 8)))) ink++;
+          expect(ink, role + ' ' + text[i]).toBeGreaterThan(8);
+        }
+      }
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
   it('桌号、房号、现场取餐号，没发号时显示完整出品单号', () => {
     expect(cupDestination({ ...order, where: '桌 D1004' })).toEqual({ head: 'D1004', kind: '桌台', place: '单号 0001' });
     expect(cupDestination({ ...order, deliverRoom: 'W301' })).toEqual({ head: 'W301', kind: '房间', place: '手牌 B505' });
