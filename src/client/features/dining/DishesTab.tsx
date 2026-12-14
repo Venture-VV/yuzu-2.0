@@ -1,7 +1,8 @@
 // 菜品管理（8.1.15，店主 2026-11-19《浴族系统需求汇总》餐饮第 4 条，docs/DISHES_V8115.md）：
 // 一张表看全部菜品——名称、分类、出品口与小类、档口、价格、上架 / 下架、今天的沽清、图片；能搜、能按出品口与状态筛。
 // 新增 / 编辑（DishEditor）、上下架（一点就生效）、改价（DishPriceDialog，单独一项权限、留改价记录）、Excel 导出。
-// 菜品理顺第 4c 批（店主 2026-12-13 需求 ①）：这里不再导入，菜只从「价目与套餐 → 全品类价目表」的零点菜品导入；有那边权限的这里有个按钮直接过去。
+// 菜品理顺第 4c 批（店主 2026-12-13 需求 ①）起菜从全品类价目表导入；菜品 SKU 表（店主 2026-12-14 SM7）起改在这里导出、上传（DishSheetDialog），
+// 价目表的零点菜品第 3 批删。
 // 维护权限按出品口分三项：没有某个出品口权限的看得到、改不了（按钮是灰的，写明原因；服务端照样逐项核对）。
 // 宽屏（平板、收银机）是一张表，窄屏（手持点单机）一道菜一张卡片，都不用横向滚动。
 // 8.1.17（BW10，docs/DISHES_V8117.md 第 6 节）：排序（DishSortDialog，点单页按这个排）；勾几道批量上架 / 下架；
@@ -73,6 +74,7 @@ import { useDishCosts, useDishes, useRefreshDishes } from './dishQueries';
 import { DishBulkFieldsDialog } from './DishBulkFieldsDialog';
 import { DishCostText, needsRecipe } from './DishCost';
 import { DishSortDialog } from './DishSortDialog';
+import { DishSheetDialog } from './DishSheetDialog';
 import { DeletedDishesDialog, DishCleanupDialog, useDishCleanup } from './DishCleanupDialog';
 import { DishTwinsDialog, useDishTwins } from './DishTwinsDialog';
 import { OutletFilter, SlotBadge } from './slots';
@@ -119,6 +121,8 @@ export function DishesTab() {
   const [twinsOpen, setTwinsOpen] = useState(false);
   /** 编辑哪一道（'new' 为新增） */
   const [editing, setEditing] = useState<DishRow | 'new' | null>(null);
+  // 菜品 SKU 表（店主 2026-12-14）：上传、退回上一份
+  const [sheetOpen, setSheetOpen] = useState(false);
   const [pricing, setPricing] = useState<DishRow | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [busy, setBusy] = useState<number | null>(null);
@@ -389,8 +393,13 @@ export function DishesTab() {
               </Button>
             )}
             {(can('catalog.manage') || can('dish.import')) && (
-              <Button className="min-h-11" icon={<FileUp className="size-4" />} onClick={() => navigate('/admin/catalog/full?sheet=dish')} data-testid="dishes-import-catalog">
-                导入菜品表
+              <Button className="min-h-11" icon={<FileUp className="size-4" />} onClick={() => setSheetOpen(true)} data-testid="dishes-sheet">
+                上传菜品表
+              </Button>
+            )}
+            {(can('catalog.manage') || can('dish.import')) && (
+              <Button className="min-h-11" icon={<Download className="size-4" />} onClick={() => downloadUrl('/api/dining/dishes/sheet.xlsx')} data-testid="dishes-sheet-export">
+                导出菜品表
               </Button>
             )}
             <Button className="min-h-11" icon={<Download className="size-4" />} onClick={() => downloadUrl('/api/dining/dishes/export.xlsx')} data-testid="dishes-export">
@@ -620,6 +629,7 @@ export function DishesTab() {
         }}
       />
       <PriceHistoryDialog open={historyOpen} onClose={() => setHistoryOpen(false)} />
+      {(can('catalog.manage') || can('dish.import')) && <DishSheetDialog open={sheetOpen} onClose={() => setSheetOpen(false)} onDone={refresh} />}
       <Dialog
         open={deleting !== null}
         onClose={() => setDeleting(null)}

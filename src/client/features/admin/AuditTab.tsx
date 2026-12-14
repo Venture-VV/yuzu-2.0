@@ -262,6 +262,8 @@ const ACTION_LABELS: Record<string, { label: string; tone: 'neutral' | 'pine' | 
   // 8.1.17 第二家店改本店价（BW-11）
   store_price_changed: { label: '改本店价', tone: 'ember' },
   dishes_sorted: { label: '菜品排序', tone: 'neutral' },
+  dish_sheet_uploaded: { label: '上传菜品表', tone: 'neutral' },
+  dish_sheet_rolled_back: { label: '退回菜品表', tone: 'neutral' },
   dishes_active_bulk: { label: '菜品批量上下架', tone: 'neutral' },
   dishes_fields_bulk: { label: '菜品批量改档口、餐段、分区', tone: 'neutral' },
   dish_deleted: { label: '删除菜品', tone: 'clay' },

@@ -1,0 +1,376 @@
+// 菜品 SKU 表第 1 批（店主 2026-12-14《菜品SKU-模版》，docs/DISH_SKU_MATRIX.md，docs/PENDING_DECISIONS.md SM1–SM27）：
+// 菜品管理里导出、上传、退回上一份。
+//   · 导出：一道在售的菜一行；出餐位置按分区名单生成，最后一列固定「其他包房」，叫「其他包房」的分区不另出一列（SM27）；
+//   · 上传：先核对、列变更清单（只读）；确认后一次生效——改价、出餐时间、出餐位置、同时出单档口、新菜（新分类先加进名单）、
+//     表里没有的停售（只看表里那几处，SM21）；有一处问题整份不生效；
+//   · 操作编号：原样重提拿回原结果，换内容拒绝；预览以后菜被改过 IMPORT_CHANGED；一样的表 IMPORT_NOTHING；
+//   · 退回上一份：改回上传前的样子，新加的停售；只能退最近一次、退过的不能再退；
+//   · 权限：要「导入菜品表」或能管价目的；表里动到没有维护权限的那一处，预览就列成问题。
+// 全部是合成数据。
+
+import { randomUUID } from 'node:crypto';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { DishSheetApplyResult, DishSheetPreview, DishSheetUpload } from '../src/shared/dish-sheet';
+import type { DiningZonesAdmin } from '../src/shared/dining';
+import type { DishesBoard } from '../src/shared/dishes';
+import { buildWorkbook } from '../src/server/lib/xlsx';
+import { readXlsx } from '../src/server/lib/xlsx-read';
+import { createStaff } from '../src/server/modules/staff';
+import { api, login, PASSWORD, setup, type TestContext } from './helpers';
+
+let ctx: TestContext;
+const station: Record<string, number> = {};
+let waterOnly: string;
+
+const code = (r: { body: unknown }) => (r.body as { error?: { code: string } }).error?.code;
+const board = async () => (await api<DishesBoard>(ctx.app, ctx.owner, 'GET', '/api/dining/dishes')).body;
+const dishOf = async (name: string) => (await board()).dishes.find((d) => d.name === name);
+const zoneId = async (name: string) => (await api<DiningZonesAdmin>(ctx.app, ctx.owner, 'GET', '/api/admin/dining/zones')).body.zones.find((z) => z.name === name)!.id;
+
+/** 导出的表读成「表头 + 每行文字」 */
+async function exported(cookie = ctx.owner) {
+  const r = await ctx.app.inject({ method: 'GET', url: '/api/dining/dishes/sheet.xlsx', headers: { cookie } });
+  expect(r.statusCode, r.body).toBe(200);
+  const book = readXlsx(r.rawPayload);
+  const ws = book.sheets.find((s) => s.name === 'SKU餐段矩阵')!;
+  const line = (n: number) => {
+    const row = ws.rows.get(n);
+    if (!row) return [];
+    return Array.from({ length: Math.max(...row.keys()) + 1 }, (_, c) => (row.get(c)?.value ?? '').trim());
+  };
+  const header = line(2);
+  const rows = [...ws.rows.keys()].filter((n) => n > 2).map((n) => line(n));
+  const notes = book.sheets.find((s) => s.name === '说明')!;
+  return { header, rows, notes };
+}
+
+/** 照表头写一份表（行是 { 列名: 值 }） */
+function sheetFile(header: string[], rows: Record<string, string | number>[]) {
+  const buf = buildWorkbook([
+    {
+      name: 'SKU餐段矩阵',
+      widths: header.map(() => 10),
+      rows: [{ cells: header.map(() => null) }, { cells: header }, ...rows.map((r) => ({ cells: header.map((h) => r[h] ?? null) }))],
+    },
+  ]);
+  return { fileName: '菜品SKU表.xlsx', xlsxBase64: buf.toString('base64') };
+}
+
+const preview = (file: object, cookie = ctx.owner) => api<DishSheetPreview>(ctx.app, cookie, 'POST', '/api/dining/dishes/sheet/preview', file);
+const apply = (p: DishSheetPreview, key: string = randomUUID(), cookie = ctx.owner) =>
+  api<DishSheetApplyResult & { replayed: boolean }>(ctx.app, cookie, 'POST', '/api/dining/dishes/sheet', {
+    clientKey: key,
+    fileName: p.fileName,
+    rows: p.rows,
+    exportedAt: p.exportedAt,
+    digest: p.digest,
+  });
+
+/** 导出的一行（按表头）变成 { 列名: 值 } */
+const asRecord = (header: string[], row: string[]) => Object.fromEntries(header.map((h, i) => [h, row[i] ?? '']));
+
+beforeAll(async () => {
+  ctx = await setup();
+  expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/rules', { enabled: true, tablesEnabled: true, clearAfterCheckout: false })).status).toBe(200);
+  for (const name of ['热菜档', '面点档', '水吧台']) {
+    const r = await api(ctx.app, ctx.owner, 'POST', '/api/admin/dining/stations', { name });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    station[name] = r.body.stations.find((s: { name: string }) => s.name === name).id;
+  }
+  for (const [name, price, slot, at] of [
+    ['回锅肉', 4800, 'restaurant:餐饮', '热菜档'],
+    ['拍黄瓜', 1800, 'restaurant:餐饮', '热菜档'],
+    ['柠檬茶', 1600, 'water:手作饮料', '水吧台'],
+  ] as const) {
+    const r = await api(ctx.app, ctx.owner, 'POST', '/api/dining/dishes', { clientKey: randomUUID(), name, category: '餐饮', slot, stationId: station[at], prices: { standard: price } });
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+  }
+  for (const name of ['2楼零点', '餐厅包房', '其他包房']) expect((await api(ctx.app, ctx.owner, 'POST', '/api/admin/dining/zones', { name })).status).toBe(200);
+  // 新菜要有 SKU 编码：商品库发号
+  const { syncProductLibrary } = await import('../src/server/modules/product-library/sync');
+  await syncProductLibrary(ctx.sql);
+  // 只有水吧维护权限、没有「导入菜品表」的人
+  await createStaff(ctx.sql, { username: 'sheetwater', displayName: '水吧主管', role: 'backoffice', password: PASSWORD, mustChangePassword: false });
+  await ctx.sql`INSERT INTO settings (key, value) VALUES ('role_permissions', ${ctx.sql.json({ backoffice: { add: ['dish.water'], remove: [] } })})
+    ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`;
+  waterOnly = await login(ctx.app, 'sheetwater');
+});
+afterAll(async () => ctx?.close());
+
+describe('菜品 SKU 表：导出', () => {
+  it('一道在售的菜一行；出餐位置按分区名单，「其他包房」只有最后固定的一列（SM27）；全天四格都勾', async () => {
+    const { header, rows } = await exported();
+    expect(header.slice(0, 7)).toEqual(['SKU编码', '菜品名称', '分类', '早', '中', '晚', '宵夜']);
+    expect(header.filter((h) => h === '其他包房')).toHaveLength(1);
+    expect(header.indexOf('其他包房')).toBe(header.indexOf('档口1') - 1);
+    expect(header).toContain('2楼零点');
+    expect(header.slice(-4)).toEqual(['档口1', '档口2', '档口3', '售价(元)']);
+    const byName = new Map(rows.map((r) => [r[1], asRecord(header, r)]));
+    expect([...byName.keys()].sort()).toEqual(['回锅肉', '拍黄瓜', '柠檬茶'].sort());
+    const pork = byName.get('回锅肉')!;
+    expect(pork['SKU编码']).toMatch(/^[A-Z]{2}\d+/);
+    expect([pork['早'], pork['中'], pork['晚'], pork['宵夜']]).toEqual(['√', '√', '√', '√']);
+    expect(pork['2楼零点']).toBe('√');
+    expect(pork['档口1']).toBe('热菜档');
+    expect(pork['售价(元)']).toBe('48');
+    // 水吧的菜：房态点单没限分类，「其他包房」勾上
+    expect(byName.get('柠檬茶')!['其他包房']).toBe('√');
+    expect(byName.get('柠檬茶')!['分类']).toBe('手作饮料');
+  });
+
+  it('导出的文件原样传回去：没有问题、没有要改的、不调先后（切换前后一样）', async () => {
+    const r = await ctx.app.inject({ method: 'GET', url: '/api/dining/dishes/sheet.xlsx', headers: { cookie: ctx.owner } });
+    const p = await preview({ fileName: '菜品SKU表.xlsx', xlsxBase64: r.rawPayload.toString('base64') });
+    expect(p.status, JSON.stringify(p.body)).toBe(200);
+    expect(p.body.issues).toEqual([]);
+    expect(p.body.changes).toEqual([]);
+    expect(p.body.reordered).toBe(0);
+    expect(p.body.exportedAt).toBeTruthy();
+    expect(code(await apply(p.body))).toBe('IMPORT_NOTHING');
+  });
+
+  it('商品库还没发编码的菜（刚建的、还没归类的）：编码空着的那一行按菜名对上，不当成新菜、不报重名', async () => {
+    const { header, rows } = await exported();
+    const pork = (await dishOf('回锅肉'))!;
+    // 让这道菜暂时没有编码：把商品库那一行挪开（测完挪回来）
+    const key = String(pork.id);
+    await ctx.sql`UPDATE product_skus SET source_key = ${'moved-' + key} WHERE source_kind = 'service_item' AND source_key = ${key}`;
+    try {
+      const records = rows.map((r) => asRecord(header, r)).map((r) => (r['菜品名称'] === '回锅肉' ? { ...r, SKU编码: '' } : r));
+      const p = await preview(sheetFile(header, records));
+      expect(p.status, JSON.stringify(p.body)).toBe(200);
+      expect(p.body.issues).toEqual([]);
+      expect(p.body.changes).toEqual([]);
+      expect(p.body.notes.some((n) => n.name === '回锅肉' && /还没发编码/.test(n.message))).toBe(true);
+    } finally {
+      await ctx.sql`UPDATE product_skus SET source_key = ${key} WHERE source_kind = 'service_item' AND source_key = ${'moved-' + key}`;
+    }
+  });
+
+  it('只有水吧维护权限、没有「导入菜品表」的看不到、传不了', async () => {
+    const r = await ctx.app.inject({ method: 'GET', url: '/api/dining/dishes/sheet.xlsx', headers: { cookie: waterOnly } });
+    expect(r.statusCode).toBe(403);
+    expect((await preview(sheetFile(['SKU编码'], []), waterOnly)).status).toBe(403);
+  });
+});
+
+describe('菜品 SKU 表：上传', () => {
+  it('有一处问题整份不生效：逐行写出哪一行、什么问题', async () => {
+    const { header, rows } = await exported();
+    const recs = rows.map((r) => asRecord(header, r));
+    recs[0]!['档口1'] = '';
+    recs[1]!['早'] = '要';
+    recs.push({ SKU编码: 'CP99999', 菜品名称: '不存在的菜', 分类: '餐饮', 中: '√', '2楼零点': '√', 档口1: '热菜档', '售价(元)': '10' });
+    recs.push({ 菜品名称: '新菜一', 分类: '餐饮', 中: '√', '2楼零点': '√', 档口1: '没有这个档', '售价(元)': '10' });
+    const r = await preview(sheetFile(header, recs));
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    const msgs = r.body.issues.map((i) => `${i.row}:${i.message}`);
+    expect(msgs.some((m) => m.startsWith('3:') && m.includes('档口1 必填'))).toBe(true);
+    expect(msgs.some((m) => m.startsWith('4:') && m.includes('「早」写的是「要」'))).toBe(true);
+    expect(msgs.some((m) => m.includes('CP99999') && m.includes('找不到'))).toBe(true);
+    expect(msgs.some((m) => m.includes('「没有这个档」不是现在的档口'))).toBe(true);
+    // 直接提交也一样拒绝，一道都不改
+    const before = await dishOf('回锅肉');
+    const a = await apply(r.body);
+    expect(a.status).toBe(422);
+    expect((await dishOf('回锅肉'))!.rev).toBe(before!.rev);
+  });
+
+  it('确认后一次生效：改价、出餐时间、出餐位置、同时出单档口、新菜（新分类加进名单）、表里没有的停售；原样重提只办一次', async () => {
+    const { header, rows } = await exported();
+    const recs = rows.map((r) => asRecord(header, r)).filter((r) => r['菜品名称'] !== '拍黄瓜');
+    const pork = recs.find((r) => r['菜品名称'] === '回锅肉')!;
+    // 出餐位置只勾 2楼零点（测试库里原有的分区也都去掉）
+    for (const h of header.slice(header.indexOf('宵夜') + 1, header.indexOf('档口1'))) pork[h] = '';
+    Object.assign(pork, { 早: '', 宵夜: '', '2楼零点': '√', 档口2: '面点档（饼）', '售价(元)': '52' });
+    recs.splice(1, 0, { 菜品名称: '酸辣粉', 分类: '面食', 中: '√', 晚: '√', '2楼零点': '√', 档口1: '面点档', '售价(元)': '22.5' });
+    const p = await preview(sheetFile(header, recs));
+    expect(p.status, JSON.stringify(p.body)).toBe(200);
+    expect(p.body.issues).toEqual([]);
+    expect(p.body.counts).toMatchObject({ new: 1, update: 1, stop: 1, resume: 0 });
+    expect(p.body.outlets.sort()).toEqual(['restaurant', 'water']);
+    const porkChange = p.body.changes.find((c) => c.name === '回锅肉')!;
+    expect(porkChange.details.join('；')).toContain('售价 48 → 52');
+    expect(porkChange.details.join('；')).toContain('出餐时间 全天 → 中、晚');
+
+    const key = randomUUID();
+    const r = await apply(p.body, key);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body).toMatchObject({ changed: 3, replayed: false });
+    const zone = await zoneId('2楼零点');
+    const after = (await dishOf('回锅肉'))!;
+    expect(after.prices).toEqual([{ tier: 'standard', price: 5200 }]);
+    expect(after.salePeriods).toEqual(['lunch', 'dinner']);
+    expect(after.zoneIds).toEqual([zone]);
+    expect(after.printStations?.map((s) => [s.stationId, s.task])).toEqual([[station['面点档'], '饼']]);
+    const noodle = (await dishOf('酸辣粉'))!;
+    // 价目分类按出品口（SM12：餐厅「餐饮」），点单分类「面食」另存——券按价目分类认（Codex #589 P1）
+    const [cat] = await ctx.sql<{ category: string; diningGroup: string }[]>`SELECT category, dining_group FROM service_items WHERE id = ${noodle.id}`;
+    expect(cat).toEqual({ category: '餐饮', diningGroup: '面食' });
+    expect(noodle).toMatchObject({ active: true, outlet: 'restaurant', group: '面食', stationId: station['面点档'] });
+    expect(noodle.prices).toEqual([{ tier: 'standard', price: 2250 }]);
+    expect((await dishOf('拍黄瓜'))!.active).toBe(false);
+    expect((await dishOf('柠檬茶'))!.active).toBe(true);
+    // 新分类排在表里的位置（第二行就是「面食」，排在「餐饮」之后）
+    const [rules] = await ctx.sql<{ groups: string[] }[]>`SELECT value->'outletGroups'->'restaurant' AS groups FROM settings WHERE key = 'dining_rules'`;
+    expect(rules!.groups.slice(0, 2)).toEqual(['餐饮', '面食']);
+
+    // 原样重提：拿回原结果，不再办一次
+    const again = await apply(p.body, key);
+    expect(again.status).toBe(200);
+    expect(again.body).toMatchObject({ uploadId: r.body.uploadId, replayed: true });
+    const counted = await ctx.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM dish_sheet_uploads WHERE id >= ${r.body.uploadId}`;
+    expect(counted[0]!.n).toBe(1);
+    // 同一个编号换了内容：拒绝
+    expect(code(await apply({ ...p.body, rows: p.body.rows.slice(1) }, key))).toBe('IDEMPOTENCY_CONFLICT');
+    // 一样的表再传：没有要改的
+    const same = await exported();
+    const p2 = await preview(
+      sheetFile(
+        same.header,
+        same.rows.map((x) => asRecord(same.header, x)),
+      ),
+    );
+    expect(p2.body.changes).toEqual([]);
+    expect(code(await apply(p2.body))).toBe('IMPORT_NOTHING');
+  });
+
+  it('预览以后菜在页面上又被改过：IMPORT_CHANGED，一道都不改', async () => {
+    const { header, rows } = await exported();
+    const recs = rows.map((r) => asRecord(header, r));
+    recs.find((r) => r['菜品名称'] === '柠檬茶')!['售价(元)'] = '18';
+    const p = await preview(sheetFile(header, recs));
+    expect(p.body.issues).toEqual([]);
+    const tea = (await dishOf('柠檬茶'))!;
+    const pr = await api(ctx.app, ctx.owner, 'POST', `/api/dining/dishes/${tea.id}/price`, {
+      clientKey: randomUUID(),
+      prices: { standard: 1700 },
+      expected: { standard: 1600 },
+      rev: tea.rev,
+      reason: '别人先改了',
+    });
+    expect(pr.status, JSON.stringify(pr.body)).toBe(200);
+    expect(code(await apply(p.body))).toBe('IMPORT_CHANGED');
+    expect((await dishOf('柠檬茶'))!.prices).toEqual([{ tier: 'standard', price: 1700 }]);
+  });
+});
+
+describe('菜品 SKU 表：退回上一份', () => {
+  it('改回上传前的样子：新加的停售、停售的重新上架、价改回去；只能退最近一次，退过的不能再退', async () => {
+    const list = (await api<{ uploads: DishSheetUpload[] }>(ctx.app, ctx.owner, 'GET', '/api/dining/dishes/sheet/uploads')).body.uploads;
+    const latest = list.find((u) => u.canRollback)!;
+    expect(latest).toBeDefined();
+    const p = await api<DishSheetPreview>(ctx.app, ctx.owner, 'POST', '/api/dining/dishes/sheet/rollback/preview', { uploadId: latest.id });
+    expect(p.status, JSON.stringify(p.body)).toBe(200);
+    expect(p.body.issues).toEqual([]);
+    expect(p.body.counts).toMatchObject({ stop: 1, resume: 1 });
+    const key = randomUUID();
+    const r = await api(ctx.app, ctx.owner, 'POST', '/api/dining/dishes/sheet/rollback', { clientKey: key, uploadId: latest.id, digest: p.body.digest });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect((await dishOf('回锅肉'))!.prices).toEqual([{ tier: 'standard', price: 4800 }]);
+    expect((await dishOf('回锅肉'))!.salePeriods).toEqual(['all']);
+    expect((await dishOf('回锅肉'))!.printStations ?? []).toEqual([]);
+    expect((await dishOf('拍黄瓜'))!.active).toBe(true);
+    expect((await dishOf('酸辣粉'))!.active).toBe(false);
+    const after = (await api<{ uploads: DishSheetUpload[] }>(ctx.app, ctx.owner, 'GET', '/api/dining/dishes/sheet/uploads')).body.uploads;
+    expect(after.find((u) => u.id === latest.id)!.rolledBackAt).not.toBeNull();
+    expect(after.some((u) => u.canRollback)).toBe(false);
+    // 退过的再退：拒绝
+    const again = await api(ctx.app, ctx.owner, 'POST', '/api/dining/dishes/sheet/rollback/preview', { uploadId: latest.id });
+    expect(code(again)).toBe('DISH_SHEET_ROLLED_BACK');
+  });
+});
+
+describe('菜品 SKU 表：审查补的（Codex #589）', () => {
+  const exportedRecords = async () => {
+    const { header, rows } = await exported();
+    return { header, records: rows.map((r) => asRecord(header, r)) };
+  };
+  const applyRecords = async (header: string[], records: Record<string, string>[]) => {
+    const p = await preview(sheetFile(header, records));
+    expect(p.status, JSON.stringify(p.body)).toBe(200);
+    expect(p.body.issues, JSON.stringify(p.body.issues)).toEqual([]);
+    const r = await apply(p.body);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    return p.body;
+  };
+  const porkId = async () => (await dishOf('回锅肉'))!.id;
+
+  it('第 3 个同时出单档口表里没有格子：原样留着；只改出餐时间也推进版本（之前打开的编辑框保存不会把旧值写回去）', async () => {
+    const r = await api(ctx.app, ctx.owner, 'POST', '/api/admin/dining/stations', { name: '凉菜档' });
+    station['凉菜档'] = r.body.stations.find((s: { name: string }) => s.name === '凉菜档').id;
+    const id = await porkId();
+    await ctx.sql`DELETE FROM dish_print_stations WHERE item_id = ${id}`;
+    for (const [n, at, task] of [
+      [0, '面点档', '饼'],
+      [1, '水吧台', ''],
+      [2, '凉菜档', ''],
+    ] as const) {
+      await ctx.sql`INSERT INTO dish_print_stations (item_id, station_id, task, sort_no) VALUES (${id}, ${station[at]!}, ${task}, ${n})`;
+    }
+    const { header, records } = await exportedRecords();
+    const pork = records.find((x) => x['菜品名称'] === '回锅肉')!;
+    expect([pork['档口2'], pork['档口3']]).toEqual(['面点档（饼）', '水吧台']);
+    const same = await preview(sheetFile(header, records));
+    expect(same.body.changes.filter((c) => c.name === '回锅肉')).toEqual([]);
+    expect(same.body.notes.some((n) => n.name === '回锅肉' && /第 3 个同时出单档口「凉菜档」/.test(n.message))).toBe(true);
+    const revOf = async () => (await ctx.sql<{ at: string }[]>`SELECT updated_at::text AS at FROM service_items WHERE id = ${id}`)[0]!.at;
+    const before = await revOf();
+    await applyRecords(
+      header,
+      records.map((x) => (x['菜品名称'] === '回锅肉' ? { ...x, 早: '' } : x)),
+    );
+    const kept = await ctx.sql<{ stationId: number }[]>`SELECT station_id FROM dish_print_stations WHERE item_id = ${id} ORDER BY sort_no`;
+    expect(kept.map((k) => k.stationId)).toEqual([station['面点档'], station['水吧台'], station['凉菜档']]);
+    expect((await revOf()) > before).toBe(true);
+  });
+
+  it('换了分类、档口1 没变：分组默认档口不改它，实际出到的还是档口1', async () => {
+    await ctx.sql`UPDATE settings SET value = jsonb_set(value, '{groupStations}', ${ctx.sql.json({ 'restaurant:面食': station['面点档'] })}) WHERE key = 'dining_rules'`;
+    try {
+      const { header, records } = await exportedRecords();
+      await applyRecords(
+        header,
+        records.map((x) => (x['菜品名称'] === '回锅肉' ? { ...x, 分类: '面食' } : x)),
+      );
+      const again = await exportedRecords();
+      expect(again.records.find((x) => x['菜品名称'] === '回锅肉')!['档口1']).toBe('热菜档');
+    } finally {
+      await ctx.sql`UPDATE settings SET value = jsonb_set(value, '{groupStations}', '{}'::jsonb) WHERE key = 'dining_rules'`;
+    }
+  });
+
+  it('只勾「其他包房」、桌上一处不勾，又没有叫「其他包房」的分区：这一批表示不了，整份不生效（不会变成哪都能点）', async () => {
+    await ctx.sql`UPDATE dining_zones SET name = '四楼包房' WHERE name = '其他包房'`;
+    try {
+      const { header, records } = await exportedRecords();
+      const zoneCols = header.slice(header.indexOf('宵夜') + 1, header.indexOf('档口1'));
+      const rows = records.map((x) => (x['菜品名称'] === '回锅肉' ? { ...x, ...Object.fromEntries(zoneCols.map((c) => [c, ''])), 其他包房: '√' } : x));
+      const p = await preview(sheetFile(header, rows));
+      expect(p.body.issues.some((i) => i.name === '回锅肉' && /只勾了「其他包房」/.test(i.message))).toBe(true);
+    } finally {
+      await ctx.sql`UPDATE dining_zones SET name = '其他包房' WHERE name = '四楼包房'`;
+    }
+  });
+
+  it('几档价不一样的菜：上传改成一个价，退回时几档照原样改回', async () => {
+    const id = await porkId();
+    await ctx.sql`INSERT INTO service_item_prices (item_id, tier, price) VALUES (${id}, 'premium', 3800)
+      ON CONFLICT (item_id, tier) DO UPDATE SET price = EXCLUDED.price`;
+    const { header, records } = await exportedRecords();
+    await applyRecords(
+      header,
+      records.map((x) => (x['菜品名称'] === '回锅肉' ? { ...x, '售价(元)': '50' } : x)),
+    );
+    expect((await dishOf('回锅肉'))!.prices.map((x) => x.price)).toEqual([5000, 5000]);
+    const latest = (await api<{ uploads: DishSheetUpload[] }>(ctx.app, ctx.owner, 'GET', '/api/dining/dishes/sheet/uploads')).body.uploads.find((u) => u.canRollback)!;
+    const p = await api<DishSheetPreview>(ctx.app, ctx.owner, 'POST', '/api/dining/dishes/sheet/rollback/preview', { uploadId: latest.id });
+    expect(p.body.issues).toEqual([]);
+    const r = await api(ctx.app, ctx.owner, 'POST', '/api/dining/dishes/sheet/rollback', { clientKey: randomUUID(), uploadId: latest.id, digest: p.body.digest });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect((await dishOf('回锅肉'))!.prices).toEqual([
+      { tier: 'standard', price: 4800 },
+      { tier: 'premium', price: 3800 },
+    ]);
+  });
+});
