@@ -190,13 +190,19 @@ test.describe('8.1.15 菜品管理', () => {
       const head = await page.request.get('/api/dining/dishes/export.xlsx');
       expect(decodeURIComponent(head.headers()['content-disposition'] ?? '')).toMatch(/菜品_\d{4}-\d{2}-\d{2}\.xlsx/);
 
-      // ⑨ 导入不在菜品管理了（菜品理顺第 4c 批，店主 2026-12-13 需求 ①）：「导入菜品表」直接去 价目与套餐 → 全品类价目表，选好「零点菜品」那一张
+      // ⑨ 菜品 SKU 表（店主 2026-12-14 SM7）：在菜品管理导出、上传；导出的表一道在售的菜一行，原样传回去「没有要改的」
       await expect(page.getByTestId('dishes-import')).toHaveCount(0);
-      await page.getByTestId('dishes-import-catalog').click();
-      await expect(page).toHaveURL(/\/admin\/catalog\/full\?sheet=dish/);
-      await expect(page.getByTestId('price-catalog-import')).toBeVisible();
-      await expect(page.getByTestId('price-catalog-target')).toHaveValue('dish');
+      const [sheet] = await Promise.all([page.waitForEvent('download'), page.getByTestId('dishes-sheet-export').click()]);
+      const sheetPath = (await sheet.path())!;
+      await page.getByTestId('dishes-sheet').click();
+      await expect(page.getByTestId('dish-sheet')).toBeVisible();
+      await page
+        .getByTestId('dish-sheet-file')
+        .setInputFiles({ name: '菜品SKU表.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: await readFile(sheetPath) });
+      await expect(page.getByTestId('dish-sheet-state')).toHaveText(/没有要改的/);
+      await expect(page.getByTestId('dish-sheet-apply')).toBeDisabled();
       await expectFits(page);
+      await page.keyboard.press('Escape');
 
       // ⑩ 点单（8.3.24 起点单是新版、旧版的选做法对话框随旧版删了，店主 2026-12-03 QM10；新版的做法、加料面板见 frontline-order.spec.ts）：
       //    新版菜单上牛肉面写着要选加料、套餐写着含哪几样；接待一位男宾，用接口下单——牛肉面微辣（备注多放葱）、加蛋 ×2 配牛肉面、套餐一份

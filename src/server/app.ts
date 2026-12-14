@@ -239,6 +239,7 @@ import { registerDiningZoneRoutes } from './modules/dining-zones';
 import { registerMenuRuleRoutes } from './modules/menu-rules';
 import { registerRoomCloseRoutes } from './modules/room-close';
 import { registerDishRoutes } from './modules/dishes';
+import { registerDishSheetRoutes } from './modules/dish-sheet';
 import { registerDishCleanupRoutes } from './modules/dish-cleanup';
 import { registerDishMergeRoutes } from './modules/dish-merge';
 import { registerDishMediaRoutes } from './modules/dish-media';
@@ -713,6 +714,7 @@ export async function buildApp(sql: Sql, config: AppConfig): Promise<FastifyInst
   registerDishMergeRoutes(app, deps);
   registerDishMediaRoutes(app, deps);
   registerDishRoutes(app, deps);
+  registerDishSheetRoutes(app, deps);
   registerDishCostRoutes(app, deps);
   // 房态中心（8.1.15，docs/ROOM_CENTER_V8115.md）：按房型看全店房间的五种状态，服务房间的登记、换房、续钟、并房、退房
   registerRoomCenterRoutes(app, deps);
