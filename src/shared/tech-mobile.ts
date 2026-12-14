@@ -124,7 +124,8 @@ export interface TechMobileBookingItem {
   itemName: string;
   itemMinutes: number;
   itemPriceCents: number;
-  estimatedCommissionCents: number;
+  /** 预计提成（分）；关闭「手机端展示提成」或无 techMobile.commission 权限时为空 */
+  estimatedCommissionCents: number | null;
   startsAt: string;
   endsAt: string;
   businessDate: string;

@@ -131,6 +131,11 @@ describe('岗位职权数据（P04）', () => {
         'wellness.lead',
         // 976（12.14 技师预约挪到钟房，TB2）：「技师预约」给保健部负责人
         'wellness.lead',
+        // 977（技师手机端）：四项权限按部门岗位写入总经办、人力行政部负责人、保健部负责人与保健部员工
+        'gmo',
+        'hr.lead',
+        'wellness.lead',
+        'wellness.staff',
       ].map((k) => ['suggestions', k]),
     );
     await expect(ctx.sql`DELETE FROM position_config_log`).rejects.toThrow();

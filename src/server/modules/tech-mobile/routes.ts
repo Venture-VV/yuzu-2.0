@@ -3,6 +3,7 @@
 
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
+import { can } from '@shared/permissions';
 import { guard, guardAny } from '../../auth/guard';
 import type { Deps } from '../../lib/context';
 import { idParam, parse } from '../../lib/validate';
@@ -79,11 +80,12 @@ export function registerTechMobileRoutes(app: FastifyInstance, deps: Deps) {
     return withdrawMyRebindRequest(sql, req.actor, parse(idParam, req.params).id, req.ip);
   });
 
-  // 预约确认列表（强制校验一人一机 + 已关联技师）
+  // 预约确认列表（强制校验一人一机 + 已关联技师；预计提成受 showCommission 与 techMobile.commission 权限双重控制）
   app.get('/api/tech-mobile/bookings', { preHandler: useGuard }, async (req) => {
-    const { tech } = await requireBoundTechnician(sql, req.actor, deviceMetaFromHeaders(req));
+    const { settings, tech } = await requireBoundTechnician(sql, req.actor, deviceMetaFromHeaders(req));
     const q = parse(BookingFilterQuery, req.query ?? {});
-    return { bookings: await listMyBookings(sql, deps, tech, q.filter) };
+    const showCommission = settings.showCommission && can(req.actor, 'techMobile.commission');
+    return { bookings: await listMyBookings(sql, deps, tech, q.filter, showCommission) };
   });
 
   // 技师本人确认接钟 → 推送回钟房等待客人到来

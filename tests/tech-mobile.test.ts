@@ -185,7 +185,7 @@ describe('一人一机绑定与小程序换机审批', () => {
     expect(home0.body.device.state).toBe('unbound');
     const blocked0 = await mobileApi(tech1Cookie, 'GET', '/api/tech-mobile/bookings', { key: DEV_1 });
     expect(blocked0.status).toBe(403);
-    expect(blocked0.body.code).toBe('DEVICE_UNBOUND');
+    expect(blocked0.body.error.code).toBe('DEVICE_UNBOUND');
 
     // 技师 1 绑定 DEV_1
     const bind1 = await mobileApi(tech1Cookie, 'POST', '/api/tech-mobile/device/bind', { key: DEV_1, model: 'iPhone 15', os: 'iOS 18' }, {});
@@ -194,7 +194,7 @@ describe('一人一机绑定与小程序换机审批', () => {
     // 技师 2 不能重复绑定 DEV_1
     const taken = await mobileApi(tech2Cookie, 'POST', '/api/tech-mobile/device/bind', { key: DEV_1, model: 'iPhone 15', os: 'iOS 18' }, {});
     expect(taken.status).toBe(409);
-    expect(taken.body.code).toBe('DEVICE_TAKEN');
+    expect(taken.body.error.code).toBe('DEVICE_TAKEN');
 
     // 技师 2 绑定 DEV_2 成功
     expect((await mobileApi(tech2Cookie, 'POST', '/api/tech-mobile/device/bind', { key: DEV_2, model: 'Xiaomi 14', os: 'Android 14' }, {})).status).toBe(200);
@@ -202,7 +202,7 @@ describe('一人一机绑定与小程序换机审批', () => {
     // 技师 1 换用未授权新机访问业务接口被拦截 DEVICE_MISMATCH
     const mismatch = await mobileApi(tech1Cookie, 'GET', '/api/tech-mobile/bookings', { key: DEV_NEW, model: 'iPhone 16', os: 'iOS 19' });
     expect(mismatch.status).toBe(403);
-    expect(mismatch.body.code).toBe('DEVICE_MISMATCH');
+    expect(mismatch.body.error.code).toBe('DEVICE_MISMATCH');
   });
 
   it('员工在小程序提交换机审批（幂等 / 撤回 / 驳回 / 批准自动换绑并清理旧小程序会话）', async () => {
@@ -276,7 +276,7 @@ describe('一人一机绑定与小程序换机审批', () => {
     // 批准后：旧设备失效，新设备直接生效放行
     const oldBlocked = await mobileApi(tech1Cookie, 'GET', '/api/tech-mobile/bookings', { key: DEV_1 });
     expect(oldBlocked.status).toBe(403);
-    expect(oldBlocked.body.code).toBe('DEVICE_MISMATCH');
+    expect(oldBlocked.body.error.code).toBe('DEVICE_MISMATCH');
 
     const newOk = await mobileApi(tech1Cookie, 'GET', '/api/tech-mobile/bookings', { key: DEV_NEW, model: 'iPhone 16 Pro', os: 'iOS 19' });
     expect(newOk.status, JSON.stringify(newOk.body)).toBe(200);
@@ -325,10 +325,21 @@ describe('预约接钟确认闭环、钟单、收派钟提醒与提成申诉', (
     expect(declined.body.techConfirmStatus).toBe('declined');
     expect(declined.body.techDeclineReason).toContain('当前钟单预计延后');
 
-    // 钟房再次推送确认
-    const repushed = await api<TechBookingRow>(ctx.app, wellnessLeadCookie, 'POST', `/api/tech-bookings/${created.body.id}/push-tech`, {});
+    // 钟房再次推送确认（带操作编号幂等与版本核对）
+    const pushKey = randomUUID();
+    const repushed = await api<TechBookingRow>(ctx.app, wellnessLeadCookie, 'POST', `/api/tech-bookings/${created.body.id}/push-tech`, {
+      clientKey: pushKey,
+      expectedVersion: declined.body.version,
+    });
     expect(repushed.status, JSON.stringify(repushed.body)).toBe(200);
     expect(repushed.body.techConfirmStatus).toBe('pending');
+    // 同一操作编号重提幂等返回，不重复递增版本
+    const repushedDup = await api<TechBookingRow>(ctx.app, wellnessLeadCookie, 'POST', `/api/tech-bookings/${created.body.id}/push-tech`, {
+      clientKey: pushKey,
+      expectedVersion: declined.body.version,
+    });
+    expect(repushedDup.status).toBe(200);
+    expect(repushedDup.body.version).toBe(repushed.body.version);
 
     // 技师 1 本人确认接钟 → stage 推进至 ready（待使用，等待客人到来），并回传钟房通知
     const confirmed = await mobileApi<TechMobileBookingItem>(
@@ -342,12 +353,34 @@ describe('预约接钟确认闭环、钟单、收派钟提醒与提成申诉', (
     expect(confirmed.body.techConfirmStatus).toBe('confirmed');
     expect(confirmed.body.stage).toBe('ready');
 
+    // 已确认后重推被拒（不覆盖技师已确认回执）
+    const pushAfterConfirm = await api(ctx.app, wellnessLeadCookie, 'POST', `/api/tech-bookings/${created.body.id}/push-tech`, {
+      clientKey: randomUUID(),
+      expectedVersion: confirmed.body.version,
+    });
+    expect(pushAfterConfirm.status).toBe(409);
+
     // 核对钟房（wellnessLead）收到确认回执通知
     const notices = await ctx.sql<{ title: string; link: string }[]>`
       SELECT title, link FROM oa_notifications
       WHERE staff_id = ${wellnessLeadId} AND ref_type = 'tech_booking_confirmed' AND ref_id = ${created.body.id}`;
     expect(notices.length).toBeGreaterThanOrEqual(1);
     expect(notices[0]!.link).toBe(`/crm/tech-bookings?b=${created.body.id}`);
+
+    // 钟房改派技师（tech1 → tech2）：旧回执作废、stage 重置回 accepting，并推送待确认给新技师 tech2
+    const reassigned = await api(ctx.app, wellnessLeadCookie, 'POST', `/api/bookings/${created.body.id}/change`, {
+      clientKey: randomUUID(),
+      action: 'reschedule',
+      expectedVersion: confirmed.body.version,
+      startsAt,
+      technicianId: tech2Id,
+    });
+    expect(reassigned.status, JSON.stringify(reassigned.body)).toBe(200);
+    const tech2List = await mobileApi<{ bookings: TechMobileBookingItem[] }>(tech2Cookie, 'GET', '/api/tech-mobile/bookings?filter=pending', { key: DEV_2 });
+    expect(tech2List.status).toBe(200);
+    const reassignedRow = tech2List.body.bookings.find((b) => b.id === created.body.id)!;
+    expect(reassignedRow.techConfirmStatus).toBe('pending');
+    expect(reassignedRow.stage).toBe('accepting');
   });
 
   it('钟房派钟触发收派钟提醒，结账后技师可查真实钟单与提成明细并提交申诉、后台复核', async () => {
@@ -415,8 +448,15 @@ describe('预约接钟确认闭环、钟单、收派钟提醒与提成申诉', (
     expect(resolved.status, JSON.stringify(resolved.body)).toBe(200);
     expect(resolved.body.status).toBe('resolved');
 
-    // 关闭「允许查看提成」开关后，技师端查询提成被拒 403
+    // 关闭「允许查看提成」开关后，技师端查询提成被拒 403，且预约列表与首页不泄露预计提成金额
     expect((await api(ctx.app, wellnessLeadCookie, 'PUT', '/api/admin/tech-mobile/settings', { showCommission: false })).status).toBe(200);
     expect((await mobileApi(tech1Cookie, 'GET', '/api/tech-mobile/commission?period=today', { key: DEV_NEW })).status).toBe(403);
+    const hiddenBookings = await mobileApi<{ bookings: TechMobileBookingItem[] }>(tech2Cookie, 'GET', '/api/tech-mobile/bookings?filter=all', { key: DEV_2 });
+    expect(hiddenBookings.status).toBe(200);
+    expect(hiddenBookings.body.bookings.length).toBeGreaterThan(0);
+    for (const item of hiddenBookings.body.bookings) expect(item.estimatedCommissionCents).toBeNull();
+    const hiddenHome = await mobileApi<TechMobileDashboard>(tech2Cookie, 'GET', '/api/tech-mobile/home', { key: DEV_2 });
+    expect(hiddenHome.status).toBe(200);
+    if (hiddenHome.body.pendingBookingPreview) expect(hiddenHome.body.pendingBookingPreview.estimatedCommissionCents).toBeNull();
   });
 });

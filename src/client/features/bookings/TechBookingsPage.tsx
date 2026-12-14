@@ -11,7 +11,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { Link, Navigate, useSearchParams } from 'react-router';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { Plus, Search, Smartphone } from 'lucide-react';
 import { shiftDate } from '@shared/labels';
 import { normalizeQuery } from '@shared/pinyin-initials';
@@ -30,7 +30,7 @@ import {
   type TechConfirmStatus,
   type TechOrderStatus,
 } from '@shared/tech-bookings';
-import { api, errorMessage } from '../../lib/api';
+import { api } from '../../lib/api';
 import { useCan, useSession } from '../../lib/session';
 import { cn, formatTime } from '../../lib/utils';
 import { PageHeader } from '../../components/AppShell';
@@ -38,7 +38,6 @@ import { DateNav } from '../../components/DateNav';
 import { EmptyState } from '../../components/EmptyState';
 import { LoadFailed } from '../../components/LoadFailed';
 import { SubPane, SubTabPage, type SubTab } from '../../components/SubNav';
-import { useToast } from '../../components/Toast';
 import { Badge, Button, Card, Input, Select, Skeleton } from '../../components/ui';
 import { TechBatchBookingDialog, TechBookingActionDialog, TechBookingChangeDialog, TechBookingCreateDialog, type TechBookingAction } from './TechBookingDialogs';
 
@@ -178,17 +177,7 @@ function QueryTab({ today }: { today: string }) {
 }
 
 function BookingBoard({ from, to, today, showDate }: { from: string; to: string; today: string; showDate?: boolean }) {
-  const qc = useQueryClient();
-  const toast = useToast();
   const q = useQuery({ queryKey: techBookingsKey(from, to), queryFn: () => api.get<TechBookingList>(`/api/tech-bookings?from=${from}&to=${to}`) });
-  const pushTech = useMutation({
-    mutationFn: (id: number) => api.post<TechBookingRow>(`/api/tech-bookings/${id}/push-tech`, {}),
-    onSuccess: () => {
-      toast({ tone: 'success', title: '已向技师手机端推送接钟确认' });
-      void qc.invalidateQueries({ queryKey: ['tech-bookings'] });
-    },
-    onError: (err) => toast({ tone: 'error', title: '推送失败', body: errorMessage(err) }),
-  });
   const [text, setText] = useState('');
   const [groupId, setGroupId] = useState<string>('');
   const [status, setStatus] = useState<TechOrderStatus | 'all'>('all');
@@ -254,17 +243,7 @@ function BookingBoard({ from, to, today, showDate }: { from: string; to: string;
       ) : (
         <div className="mt-4 divide-y divide-line rounded-md border border-line" data-testid="tb-rows">
           {shown.map(({ row, status: s }) => (
-            <BookingLine
-              key={row.id}
-              b={row}
-              status={s}
-              showDate={!!showDate}
-              today={today}
-              focused={row.id === focus}
-              pushing={pushTech.isPending && pushTech.variables === row.id}
-              onAction={(action) => setActing({ row, action })}
-              onPushTech={() => pushTech.mutate(row.id)}
-            />
+            <BookingLine key={row.id} b={row} status={s} showDate={!!showDate} today={today} focused={row.id === focus} onAction={(action) => setActing({ row, action })} />
           ))}
         </div>
       )}
@@ -284,18 +263,14 @@ function BookingLine({
   showDate,
   today,
   focused,
-  pushing,
   onAction,
-  onPushTech,
 }: {
   b: TechBookingRow;
   status: TechOrderStatus;
   showDate: boolean;
   today: string;
   focused: boolean;
-  pushing: boolean;
   onAction: (a: RowAction) => void;
-  onPushTech: () => void;
 }) {
   const open = b.status === 'pending' || b.status === 'confirmed';
   const next = b.status === 'confirmed' ? stepOf(b.stage) : null;
@@ -340,7 +315,7 @@ function BookingLine({
             </Button>
           )}
           {b.technicianId !== null && b.techConfirmStatus !== 'confirmed' && (
-            <Button size="sm" variant="secondary" icon={<Smartphone className="size-3.5" />} disabled={pushing} onClick={onPushTech} data-testid={`tb-push-tech-${b.bookingNo}`}>
+            <Button size="sm" variant="secondary" icon={<Smartphone className="size-3.5" />} onClick={() => onAction('push_tech')} data-testid={`tb-push-tech-${b.bookingNo}`}>
               {b.techConfirmStatus ? '重推技师' : '推送技师'}
             </Button>
           )}

@@ -237,6 +237,39 @@ async function rowOf(db: Db, id: number): Promise<TechBookingRow> {
   return row;
 }
 
+const PushTechInput = z.object({
+  clientKey: z.uuid('缺少有效的操作编号，请刷新后重试'),
+  expectedVersion: z.number().int().positive(),
+});
+
+/** 钟房手动向指定技师推送/重推手机端接钟确认（带操作编号幂等 + 版本核对，避免网络重试覆盖技师已确认回执） */
+async function pushTechBooking(deps: Deps, id: number, raw: unknown, ctx: OpContext): Promise<TechBookingRow> {
+  const input = parse(PushTechInput, raw);
+  const requestHash = hashRequest({ techBookingPush: true, id, expectedVersion: input.expectedVersion });
+  await runIdempotent(deps, { key: input.clientKey, opType: 'booking_change', requestHash }, async (tx) => {
+    const b = await lockBooking(tx, id);
+    if (b.kind !== 'technician') throw notFound('技师预约不存在');
+    checkVersion(b, input.expectedVersion);
+    stillOpen(b);
+    if (b.technicianId === null) throw badRequest('请先为预约指定技师后再推送确认');
+    if (b.techConfirmStatus === 'confirmed') throw conflict('ALREADY_CONFIRMED', `预约 ${b.bookingNo} 技师已确认接钟，无需重复推送`);
+    await pushBookingToTechTx(tx, id, ctx.actor.id, ctx.at ?? new Date());
+    await tx`UPDATE bookings SET version = version + 1 WHERE id = ${id}`;
+    await writeAudit(tx, {
+      staffId: ctx.actor.id,
+      action: 'tech_mobile_booking_push',
+      targetType: 'booking',
+      targetId: id,
+      detail: { bookingNo: b.bookingNo, technicianId: b.technicianId },
+      ip: ctx.ip,
+      businessDate: b.businessDate,
+    });
+    await saveKey(tx, input.clientKey, 'booking_change', requestHash, id, ctx.actor.id);
+    return id;
+  });
+  return rowOf(deps.sql, id);
+}
+
 export function registerTechBookingRoutes(app: FastifyInstance, deps: Deps) {
   const { sql } = deps;
   const op = guard('booking.technician');
@@ -251,27 +284,5 @@ export function registerTechBookingRoutes(app: FastifyInstance, deps: Deps) {
   });
   app.post('/api/tech-bookings', { preHandler: op }, async (req) => createTechBooking(deps, req.body, ctxOf(req)));
   app.post('/api/tech-bookings/:id/step', { preHandler: op }, async (req) => stepTechBooking(deps, parse(idParam, req.params).id, req.body, ctxOf(req)));
-  // 钟房手动向指定技师重推手机端接钟确认（锁预约单一行）
-  app.post('/api/tech-bookings/:id/push-tech', { preHandler: op }, async (req) => {
-    const id = parse(idParam, req.params).id;
-    const ctx = ctxOf(req);
-    await sql.begin(async (tx) => {
-      const b = await lockBooking(tx, id);
-      if (b.kind !== 'technician') throw notFound('技师预约不存在');
-      stillOpen(b);
-      if (b.technicianId === null) throw badRequest('请先为预约指定技师后再推送确认');
-      await pushBookingToTechTx(tx, id, ctx.actor.id, ctx.at ?? new Date());
-      await tx`UPDATE bookings SET version = version + 1 WHERE id = ${id}`;
-      await writeAudit(tx, {
-        staffId: ctx.actor.id,
-        action: 'tech_mobile_booking_push',
-        targetType: 'booking',
-        targetId: id,
-        detail: { bookingNo: b.bookingNo, technicianId: b.technicianId },
-        ip: ctx.ip,
-        businessDate: b.businessDate,
-      });
-    });
-    return rowOf(sql, id);
-  });
+  app.post('/api/tech-bookings/:id/push-tech', { preHandler: op }, async (req) => pushTechBooking(deps, parse(idParam, req.params).id, req.body, ctxOf(req)));
 }

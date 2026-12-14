@@ -217,7 +217,13 @@ interface BookingQueryRow {
   version: number;
 }
 
-export async function listMyBookings(db: Db, deps: Deps, tech: LinkedTechnician, filter: 'pending' | 'confirmed' | 'declined' | 'all' = 'all'): Promise<TechMobileBookingItem[]> {
+export async function listMyBookings(
+  db: Db,
+  deps: Deps,
+  tech: LinkedTechnician,
+  filter: 'pending' | 'confirmed' | 'declined' | 'all' = 'all',
+  showCommission = false,
+): Promise<TechMobileBookingItem[]> {
   const today = await businessDate(db, deps, new Date());
   const from = shiftDate(today, -7);
   const to = shiftDate(today, 14);
@@ -235,7 +241,7 @@ export async function listMyBookings(db: Db, deps: Deps, tech: LinkedTechnician,
         AND b.business_date BETWEEN ${from} AND ${to}
       ORDER BY (coalesce(b.tech_confirm_status, CASE WHEN b.stage = 'accepting' THEN 'pending' ELSE 'confirmed' END) = 'pending') DESC,
                b.starts_at ASC, b.id DESC`,
-    commissionSettings(db),
+    showCommission ? commissionSettings(db) : Promise.resolve(null),
   ]);
   const itemIds = [
     ...new Set(
@@ -253,16 +259,18 @@ export async function listMyBookings(db: Db, deps: Deps, tech: LinkedTechnician,
     const tier = r.itemTier ?? tech.grade;
     const priceCents = p ? (p.prices.find((x: { tier: string; price: number }) => x.tier === tier)?.price ?? p.prices[0]?.price ?? 0) : 0;
     const mins = r.durationMinutes ?? Math.max(30, Math.round((Date.parse(String(r.endsAt)) - Date.parse(String(r.startsAt))) / 60_000));
-    const est = lineCommission(comm.current.rules, {
-      itemId,
-      tier,
-      quantity: 1,
-      amount: priceCents,
-      callType: 'designated',
-      star: tech.star,
-      category: r.category,
-      minutes: mins,
-    });
+    const est = comm
+      ? lineCommission(comm.current.rules, {
+          itemId,
+          tier,
+          quantity: 1,
+          amount: priceCents,
+          callType: 'designated',
+          star: tech.star,
+          category: r.category,
+          minutes: mins,
+        })
+      : null;
     const effStatus: TechConfirmStatus = r.techConfirmStatus ?? (r.stage === 'accepting' || r.status === 'pending' ? 'pending' : 'confirmed');
     return {
       id: Number(r.id),
@@ -275,7 +283,7 @@ export async function listMyBookings(db: Db, deps: Deps, tech: LinkedTechnician,
       itemName: r.itemName ?? '技师项目',
       itemMinutes: mins,
       itemPriceCents: priceCents,
-      estimatedCommissionCents: est.base + est.bonus,
+      estimatedCommissionCents: est ? est.base + est.bonus : null,
       startsAt: iso(r.startsAt)!,
       endsAt: iso(r.endsAt)!,
       businessDate: r.businessDate,
@@ -299,7 +307,8 @@ const ConfirmBookingInput = z.object({
 
 /** 技师本人确认接钟：写入回执、推进预约到「待使用（等待客人到来）」并回传通知钟房 */
 export async function confirmMyBooking(deps: Deps, actor: Actor, bookingId: number, raw: unknown, meta: RequestDeviceMeta, ip: string): Promise<TechMobileBookingItem> {
-  const { tech } = await requireBoundTechnician(deps.sql, actor, meta);
+  const { settings, tech } = await requireBoundTechnician(deps.sql, actor, meta);
+  const showCommission = settings.showCommission && can(actor, 'techMobile.commission');
   const input = parse(ConfirmBookingInput, raw);
   const requestHash = hashRequest({ techMobileConfirm: true, bookingId, staffId: actor.id, expectedVersion: input.expectedVersion });
 
@@ -372,7 +381,7 @@ export async function confirmMyBooking(deps: Deps, actor: Actor, bookingId: numb
     return bookingId;
   });
 
-  const all = await listMyBookings(deps.sql, deps, tech, 'all');
+  const all = await listMyBookings(deps.sql, deps, tech, 'all', showCommission);
   const found = all.find((x) => x.id === bookingId);
   if (!found) throw notFound('预约单不存在');
   return found;
@@ -389,6 +398,7 @@ const DeclineBookingInput = z.object({
 export async function declineMyBooking(deps: Deps, actor: Actor, bookingId: number, raw: unknown, meta: RequestDeviceMeta, ip: string): Promise<TechMobileBookingItem> {
   const { settings, tech } = await requireBoundTechnician(deps.sql, actor, meta);
   if (!settings.allowDecline) throw forbidden('门店当前未开放手机端婉拒预约，请直接联系钟房协调');
+  const showCommission = settings.showCommission && can(actor, 'techMobile.commission');
   const input = parse(DeclineBookingInput, raw);
   const fullReason = (input.note ? `${input.reason}（${input.note}）` : input.reason).slice(0, 200);
   const requestHash = hashRequest({ techMobileDecline: true, bookingId, staffId: actor.id, expectedVersion: input.expectedVersion, fullReason });
@@ -451,7 +461,7 @@ export async function declineMyBooking(deps: Deps, actor: Actor, bookingId: numb
     return bookingId;
   });
 
-  const all = await listMyBookings(deps.sql, deps, tech, 'all');
+  const all = await listMyBookings(deps.sql, deps, tech, 'all', showCommission);
   const found = all.find((x) => x.id === bookingId);
   if (!found) throw notFound('预约单不存在');
   return found;
@@ -875,7 +885,7 @@ export async function getTechMobileDashboard(deps: Deps, actor: Actor, meta: Req
     if (tech && (devState.state === 'matched' || devState.state === 'bypass')) {
       const [snap, bookings, sessView, reminders] = await Promise.all([
         queueSnapshot(tx, today),
-        listMyBookings(tx, deps, tech, 'all'),
+        listMyBookings(tx, deps, tech, 'all', perms.commission),
         listMySessions(tx, deps, tech, today),
         listMyReminders(tx, tech),
       ]);

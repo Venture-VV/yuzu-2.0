@@ -27,4 +27,4 @@ ALTER TABLE bookings
 DELETE FROM position_suggestions
 WHERE permission IN ('techMobile.use', 'techMobile.commission', 'techMobile.manage', 'techMobile.deviceApprove');
 
-DELETE FROM schema_migrations WHERE name = '977_tech_mobile.sql';
+DELETE FROM schema_migrations WHERE version = '977_tech_mobile.sql';
