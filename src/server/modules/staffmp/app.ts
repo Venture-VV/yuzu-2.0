@@ -42,6 +42,7 @@ import { registerGfExpenseRoutes, registerGovflowRoutes } from '../govflow';
 import { ClientKinds, registerAcademyRoutes } from '../academy';
 import { registerAuthRoutes } from '../../auth/routes';
 import { registerDailySensitiveRoutes } from '../daily-sensitive-notice';
+import { registerTechMobileRoutes } from '../tech-mobile';
 import { passthroughAllowed, rewriteStaffMpUrl } from './allowlist';
 import { resolveStaffMpSession, resolveStaffMpSessionByHash } from './auth';
 import { registerStaffMpCanteenRoutes } from './canteen';
@@ -224,5 +225,7 @@ export async function buildStaffMpApp(sql: Sql, config: AppConfig, opts: StaffMp
   });
   // 账号：只放行老账号选新岗位的两个接口（登录、换门店等用 Cookie 的都不在白名单里）
   registerAuthRoutes(app, deps);
+  // 技师手机端（员工小程序 1.18.0，docs/TECH_MOBILE.md）：只放行 allowlist.ts 里的个人与主管换机审批接口
+  registerTechMobileRoutes(app, deps);
   return app;
 }

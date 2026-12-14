@@ -51,6 +51,23 @@ export const ENTRIES: EntryDef[] = [
   { key: 'canteenHubLocked', label: '员工食堂', icon: 'canteen', group: 'modules', page: '/pages/canteen-hub/index', keywords: ['食堂', '吃饭', '饭堂', '核餐', '菜单', '用餐人数'] },
   { key: 'patrolHub', label: '安保巡场', icon: 'patrol', group: 'modules', page: '/pages/patrol-hub/index', keywords: ['巡场', '安保', '巡逻', '保安', '巡场记录', '漏巡'] },
   { key: 'patrolHubLocked', label: '安保巡场', icon: 'patrol', group: 'modules', page: '/pages/patrol-hub/index', keywords: ['巡场', '安保', '巡逻', '保安'] },
+  // 技师手机端模块（1.18.0，docs/TECH_MOBILE.md）：保健部技师、审批与管理岗位打开，其余部门给 Locked 格子写清楚
+  {
+    key: 'techMobileHub',
+    label: '技师手机端',
+    icon: 'techMobile',
+    group: 'modules',
+    page: '/pages/tech-mobile/index',
+    keywords: ['技师', '手机端', '钟单', '提成', '接钟', '预约', '收派钟', '换机', '保健'],
+  },
+  {
+    key: 'techMobileHubLocked',
+    label: '技师手机端',
+    icon: 'techMobile',
+    group: 'modules',
+    page: '/pages/tech-mobile/index',
+    keywords: ['技师', '手机端', '钟单', '提成', '接钟', '换机', '保健'],
+  },
   // 敏感操作日报（1.11.0，店主 2026-12-04）：总裁、总经办、技术支持部与店主账号才有这个入口（服务端按主线的口径给）
   {
     key: 'dailySensitive',

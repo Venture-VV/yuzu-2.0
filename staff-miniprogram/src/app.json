@@ -42,6 +42,8 @@
     "pages/patrol-log/index",
     "pages/canteen-hub/index",
     "pages/patrol-hub/index",
+    "pages/tech-mobile/index",
+    "pages/tech-mobile-rebind/index",
     "pages/daily-sensitive/index",
     "pages/colleague/index",
     "pages/profile/index",
