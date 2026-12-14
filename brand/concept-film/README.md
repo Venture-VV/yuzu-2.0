@@ -6,6 +6,23 @@
 
 ## 成片
 
+[两支视频、配乐和 16 张封面](https://github.com/tiebanyinshi/yuzu-2.0/tree/2a8f32ba955166c8eeb0ed53cfb46d7bae2f496a/brand/concept-film/out)保存在原始提交。日常检出只取创作工程与[成片校验清单](out.sha256)。需要原件时，在含完整历史的仓库根目录执行下面的命令。使用新目录，避免覆盖正在渲染的作品。
+
+```sh
+(
+  set -eu
+  delivery=$(mktemp -d)
+  git archive --output="$delivery/original.tar" 2a8f32ba955166c8eeb0ed53cfb46d7bae2f496a:brand/concept-film out/
+  tar -xf "$delivery/original.tar" -C "$delivery"
+  cp brand/concept-film/out.sha256 "$delivery/"
+  cd "$delivery"
+  shasum -a 256 -c out.sha256
+  pwd
+)
+```
+
+浅克隆请通过上方的原件链接取用，或先补齐该提交。重新渲染的产物留在本地 `out/`。成片不参与产品构建。
+
 | 文件 | 规格 | 用在哪儿 |
 | --- | --- | --- |
 | `out/tangqi-concept-film-16x9-1080p.mp4` | 1920×1080，H.264，AAC 立体声，72 秒，28.7 MB | 门店屏幕、官网、发布会、视频号横版 |
