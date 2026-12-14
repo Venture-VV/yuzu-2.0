@@ -1,6 +1,7 @@
 /**
  * 前端线第三波：泡池新版的排位表与右栏几块（只管显示；动作都在 PoolDeskPage 里，按钮等于按对应的键）。
- * 右栏常驻（照 demo）：「刚刚」、选中的师傅、这一单（下面一排能点的项目，触屏不用打字，合并前补的）、等候（暂未开放）。
+ * 右栏常驻（照 demo）：「刚刚」、选中的师傅、这一单、等候（暂未开放）。
+ * 门店 2026-12-14 起项目在一级「项目面板」点选（poolDeskMenu.tsx），「这一单」按新的先后写：项目 → 手牌 → 技师，项目一行带「换项目」。
  */
 import type { ReactNode } from 'react';
 import { prepText, techFilterOf, type BoardSession, type BoardTechnician } from '@shared/clockroom';
@@ -131,7 +132,7 @@ export function RecentBox({ recent, onGo }: { recent: PoolRecent | null; onGo: (
     return (
       <div className={box} data-testid="pool-recent">
         <h2 className="text-[13px] font-bold">刚刚</h2>
-        <p className="mt-0.5 text-[12.5px] text-ink-3">还没有操作。刷手牌开一单，或选中在做的师傅按回车下钟；结果写在这里。</p>
+        <p className="mt-0.5 text-[12.5px] text-ink-3">还没有操作。点选项目开一单，或选中在做的师傅按回车下钟；结果写在这里。</p>
       </div>
     );
   }
@@ -215,7 +216,7 @@ export function TechBox({ t, s, queue, isNext, now, acts }: { t: BoardTechnician
   );
 }
 
-/** 这一单：手牌 → 项目 → 技师（第三步不刷工牌直接回车 = 轮钟派给轮到的） */
+/** 这一单：项目 → 手牌 → 技师（门店 2026-12-14 起先选项目；第三步不刷工牌直接回车 = 轮钟派给轮到的） */
 export function OrderBox({
   guest,
   side,
@@ -223,9 +224,7 @@ export function OrderBox({
   unit,
   tierLabel,
   techLine,
-  itemsHint,
-  noItems,
-  children,
+  onMenu,
 }: {
   guest: PoolGuest | null;
   side: PoolSide;
@@ -233,16 +232,36 @@ export function OrderBox({
   unit: number | null;
   tierLabel: string | null;
   techLine: string;
-  itemsHint: string;
-  noItems: boolean;
-  /** 「项目」一行下面放的东西（能点的项目，ItemChips） */
-  children?: ReactNode;
+  /** 回一级「项目面板」换项目（手上的手牌留着） */
+  onMenu: () => void;
 }) {
   const mismatch = !!guest && guest.zone !== side;
   return (
     <div className={box} data-testid="pool-order">
       <h2 className="text-[13px] font-bold">这一单</h2>
       <dl className="mt-1.5 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-[13px]">
+        <dt className="text-ink-3">项目</dt>
+        <dd className={cn('flex min-w-0 flex-wrap items-start gap-x-2 gap-y-1', !item && 'text-ink-3')} data-testid="pool-order-item">
+          <span className="min-w-0 flex-1 basis-32">
+            {item ? (
+              <>
+                <b>{item.name}</b>
+                {tierLabel ? `（${tierLabel}）` : ''} {unit !== null && <Money cents={unit} size="key" />}
+                <span className="block text-[12px] text-ink-3">{itemDurationText(item)} · 派了挂到手牌</span>
+              </>
+            ) : (
+              '还没选项目：回项目面板点选'
+            )}
+          </span>
+          <button
+            type="button"
+            onClick={onMenu}
+            className="tap relative h-8 shrink-0 rounded-full border border-line bg-paper-2 px-3 text-[12.5px] font-semibold text-ink-2 hover:border-line-strong"
+            data-testid="pool-order-menu"
+          >
+            {item ? '换项目' : '去选项目'}
+          </button>
+        </dd>
         <dt className="text-ink-3">手牌</dt>
         <dd className={cn('min-w-0', !guest && 'text-ink-3', mismatch && 'font-semibold text-clay')} data-testid="pool-order-tag">
           {guest ? (
@@ -253,24 +272,14 @@ export function OrderBox({
               {/* 1205-13：入场时间与在场时长 */}
               <GuestStay checkedInAt={guest.checkedInAt} className="block" />
             </>
-          ) : (
+          ) : item ? (
             '刷手牌或输牌号'
-          )}
-        </dd>
-        <dt className="text-ink-3">项目</dt>
-        <dd className={cn('min-w-0', !item && 'text-ink-3', noItems && 'font-semibold text-clay')} data-testid="pool-order-item">
-          {item ? (
-            <>
-              <b>{item.name}</b>
-              {tierLabel ? `（${tierLabel}）` : ''} {unit !== null && <Money cents={unit} size="key" />}
-              <span className="block text-[12px] text-ink-3">{itemDurationText(item)} · 派了挂到手牌</span>
-            </>
           ) : (
-            itemsHint
+            '选了项目再刷'
           )}
         </dd>
         <dt className="text-ink-3">技师</dt>
-        <dd className={cn('min-w-0', !item && 'text-ink-3')} data-testid="pool-order-tech">
+        <dd className={cn('min-w-0', !(item && guest) && 'text-ink-3')} data-testid="pool-order-tech">
           {techLine}
         </dd>
         <dt className="text-ink-3">男女</dt>
@@ -278,38 +287,6 @@ export function OrderBox({
         <dt className="text-ink-3">拦</dt>
         <dd className="min-w-0 text-[12px] text-ink-3">不在店的手牌认不到；锁牌外出的刷手牌就拦下，写锁到几点（没有前台查看权限的岗位到派钟时拦）</dd>
       </dl>
-      {children}
-    </div>
-  );
-}
-
-/**
- * 能点的项目（触屏不用打字，合并前补的，同旧版泡池的项目按钮）：名字和第一档的价，选中的高亮；
- * 还没刷手牌时画成灰的，点了由页面写「先刷客人手牌」。都是按钮，不是输入框（整页只有一个输入框）
- */
-export function ItemChips({ items, selectedId, disabled, onPick }: { items: ServiceItem[]; selectedId: number | null; disabled: boolean; onPick: (item: ServiceItem) => void }) {
-  if (!items.length) return null;
-  return (
-    <div className="mt-2 flex max-h-[132px] flex-wrap gap-1.5 overflow-y-auto border-t border-line pt-2" role="group" aria-label="点选项目" data-testid="pool-items">
-      {items.map((i) => (
-        <button
-          key={i.id}
-          type="button"
-          aria-pressed={i.id === selectedId}
-          aria-disabled={disabled || undefined}
-          onClick={() => onPick(i)}
-          className={cn(
-            'tap relative flex h-9 max-w-full items-center gap-1.5 rounded-full border px-3 text-[13px] font-semibold',
-            i.id === selectedId ? 'border-pine bg-pine-tint text-pine' : 'border-line bg-paper-2 text-ink hover:border-line-strong',
-            disabled && 'opacity-50',
-          )}
-          data-testid={`pool-item-${i.id}`}
-        >
-          <span className="truncate">{i.name}</span>
-          <span className="text-[12px] font-normal text-ink-3">{itemDurationText(i)}</span>
-          {i.prices[0] && <Money cents={i.prices[0].price} className="text-[12.5px] text-ink-2" />}
-        </button>
-      ))}
     </div>
   );
 }

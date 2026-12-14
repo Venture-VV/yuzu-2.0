@@ -20,8 +20,14 @@
  *   · 点钟派给别队、别类型的技师：问一句确认（只能点钟，不能轮钟：刷工牌 = 点钟，需求方 2 A）；
  *   · 读卡器连接状态那一行（共用的 ReaderStatusLine）。
  *
- * 版面：左边几队的页签、空闲 / 在做、规则一句、排位表；右边「刚刚」「选中的师傅」「这一单」「等候」；
- * 底部左是步骤（1 手牌 → 2 项目 → 3 技师）、整页唯一的输入框、提示一句和一排键，右是「就地问一句」与「结果待确认」。
+ * 门店 2026-12-14《泡池系统点单逻辑优化详细需求》（docs/FRONTLINE_POOL.md 第 8 节）：技师不会拼音，取消输项目首字母——
+ *   · 两级：一级「项目面板」（poolDeskMenu.tsx）按分类列全部能下的项目，点一下选上（几档价的点哪档就是哪档）；
+ *     二级是原来的男汤 / 女汤页（排位表、右栏、底部一个输入框，样式与功能不变），只限一边的项目直接到那一边；
+ *   · 固定四步：1 项目 → 2 手牌 → 3 技师 → 4 派钟上钟（原来是手牌在前）；派完回项目面板，「刚刚」写在面板上面；
+ *   · 下钟、到岗、绑工牌照旧在二级：项目面板右上「排位 · 下钟」的男汤 / 女汤直接进二级（不选项目）。
+ *
+ * 版面（二级）：左边几队的页签、空闲 / 在做、规则一句、排位表；右边「刚刚」「选中的师傅」「这一单」「等候」；
+ * 底部左是步骤（1 项目 → 2 手牌 → 3 技师 → 4 派钟上钟）、整页唯一的输入框、提示一句和一排键，右是「就地问一句」与「结果待确认」。
  * 接口都是柚子现成的：看板 GET /api/clockroom（10 秒刷新）、认客人 GET /api/pool/guest、认工牌 GET /api/pool/technician、
  * 锁牌外出 GET /api/frontdesk/visits/:id 的 awayLock（有 frontdesk.read 的第一步就拦）、派钟 POST /api/clockroom/dispatch（马上上钟、挂到手牌，带操作编号走「结果待确认」）、
  * 下钟 POST /api/clockroom/sessions/:id/finish（没有操作编号，不走结果待确认；回话没收到的重取看板以表里为准）、
@@ -30,13 +36,13 @@
  */
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
+import { ChevronLeft } from 'lucide-react';
 import { Navigate } from 'react-router';
 import { awayUntilText } from '@shared/away-lock';
 import type { PriceTier } from '@shared/catalog';
 import { techFilterOf, type BoardSession, type BoardTechnician, type ClockroomBoard } from '@shared/clockroom';
 import { normalizeTagCode, TAG_CODE_PATTERN } from '@shared/frontdesk';
 import { formatYuan } from '@shared/money';
-import { pinyinInitials } from '@shared/pinyin-initials';
 import { POOL_SIDE_LABELS, type PoolGuest, type PoolSide, type PoolTechnician } from '@shared/pool';
 import { CALL_TYPE_LABELS, canServe, TECH_TIER_LABELS, type CallType } from '@shared/technicians';
 import type { ServiceItem } from '@shared/types';
@@ -57,11 +63,9 @@ import {
   afterDispatchText,
   afterFinishText,
   JUST_MS,
-  matchItems,
   needsTier,
   nextStop,
-  POOL_CATEGORY,
-  poolItems,
+  poolMenu,
   poolPrice,
   poolQueues,
   poolStops,
@@ -71,21 +75,24 @@ import {
   ruleText,
   techNoOf,
 } from './poolDeskModel';
-import { ItemChips, OrderBox, QueueTable, RecentBox, TechBox, WaitBox, type DeskAct, type PoolRecent } from './poolDeskSide';
+import { PoolMenu } from './poolDeskMenu';
+import { OrderBox, QueueTable, RecentBox, TechBox, WaitBox, type DeskAct, type PoolRecent } from './poolDeskSide';
 import { createDigitHold } from './roomDeskModel';
 
 const DISPATCH_URL = '/api/clockroom/dispatch';
-/** 正在下的这一单：客人、项目（价格档），zoneOk 是「不是这一边的客人」问过、确认了的那一边 */
-type Order = { guest: PoolGuest; zoneOk: PoolGuest['zone'] | null; itemId: number | null; tier: PriceTier | null };
+/**
+ * 正在下的这一单：项目（价格档）、客人，zoneOk 是「不是这一边的客人」问过、确认了的那一边。
+ * 门店 2026-12-14 起先选项目再刷手牌：选了项目、还没刷手牌时 guest 为 null；回项目面板换项目时手牌留着、itemId 为 null
+ */
+type Order = { itemId: number | null; tier: PriceTier | null; guest: PoolGuest | null; zoneOk: PoolGuest['zone'] | null };
+/** 一级「项目面板」、二级「男汤 / 女汤」（原来的整页） */
+type Level = 'menu' | 'desk';
 type Hint = { text: string; tone: 'ok' | 'warn' | 'error' };
 const label = (t: Pick<BoardTechnician, 'techNo' | 'name' | 'nickname'>) => `${t.techNo} ${t.nickname || t.name}`;
-const noItemsText = (side: PoolSide) => `价目表里还没有需要技师、${POOL_SIDE_LABELS[side]}能做的项目：请在价目表把项目勾上「需要技师」`;
 const BIND_PERM = '绑工牌要「维护技师名册」权限（店长）';
-const itemsLine = (list: ServiceItem[]) =>
-  list
-    .slice(0, 6)
-    .map((i) => `${pinyinInitials(i.name)} ${i.name}`)
-    .join('、');
+const BUSY_ASK = '先完成右下这一步，或按 Esc 返回';
+const TO_MENU = '先回项目面板点选项目（Esc）';
+const genderText = (g: PoolSide) => (g === 'female' ? '只限女宾' : '只限男宾');
 
 export function PoolDeskPage() {
   const session = useSession();
@@ -105,11 +112,20 @@ export function PoolDeskPage() {
 
   // 男汤 / 女汤是两个常驻的按钮（合并前补的，不靠技师类型推）；每一边下面是这一边的几队（技师类型名带「男汤」「女汤」）
   const allQueues = useMemo(() => (board ? poolQueues(board.kinds, board.technicians) : []), [board]);
+  const [level, setLevel] = useState<Level>('menu');
   const [side, setSide] = useState<PoolSide>('male');
   const queues = allQueues.filter((q) => q.side === side);
   const [kind, setKind] = useState('');
   const cur = queues.find((q) => q.kind === kind) ?? queues[0] ?? null;
-  const stops = poolStops(allQueues);
+  const [order, setOrder] = useState<Order | null>(null);
+  /** 回项目面板换项目时，刚才选的那一项在面板上高亮 */
+  const [prevItem, setPrevItem] = useState<number | null>(null);
+  const orderRef = useRef(order);
+  orderRef.current = order;
+  const menu = useMemo(() => poolMenu(catalog.data?.items ?? []), [catalog.data]);
+  const item = order?.itemId ? (menu.find((i) => i.id === order.itemId) ?? null) : null;
+  // 只限一边的项目（只限女宾的牛奶浴）：Tab 只在那一边的几队里走，换不到另一边
+  const stops = poolStops(allQueues).filter((s) => !item?.gender || s.side === item.gender);
   const here: PoolStop = { side, kind: cur?.kind ?? null };
   const rows = useMemo(() => (board && cur ? queueTechs(board.technicians, cur.kind) : []), [board, cur]);
   const [selId, setSelId] = useState<number | null>(null);
@@ -117,12 +133,6 @@ export function PoolDeskPage() {
   const sel = rows.find((t) => t.id === selId) ?? board?.technicians.find((t) => t.id === selId && t.active) ?? rows[0] ?? null;
   const sessionOf = (t: BoardTechnician) => (t.busy ? (board?.sessions.find((s) => s.id === t.busy!.sessionId) ?? null) : null);
 
-  const [order, setOrder] = useState<Order | null>(null);
-  const orderRef = useRef(order);
-  orderRef.current = order;
-  const items = useMemo(() => poolItems(catalog.data?.items ?? [], side), [catalog.data, side]);
-  // 项目只从这一边能做的里取（换了一队、那一项不在这一边的就当没选，turnQueue 里清掉并提示）
-  const item = order?.itemId ? (items.find((i) => i.id === order.itemId) ?? null) : null;
   const next = rotationPick(rows, item, tierByGrade);
   const [text, setText] = useState('');
   const [hint, setHint] = useState<Hint | null>(null);
@@ -159,7 +169,7 @@ export function PoolDeskPage() {
   const waiting = useMemo(() => allPending.find((p) => p.type === 'bill_post' && p.url === DISPATCH_URL) ?? null, [allPending]);
   const op = useFrontdeskOp<ClockroomBoard | true>({
     type: 'bill_post',
-    visitId: waiting?.visitId ?? order?.guest.visitId ?? null,
+    visitId: waiting?.visitId ?? order?.guest?.visitId ?? null,
     staffName: session.staff.displayName,
     pick: () => true,
   });
@@ -200,16 +210,17 @@ export function PoolDeskPage() {
   };
 
   const stepHint = (o: Order | null, it: ServiceItem | null): string => {
-    if (!o) return '刷客人手牌或输牌号，回车';
-    if (!it) return items.length ? `手牌 ${o.guest.tagCode}：输项目首字母或点「这一单」下面的项目（${itemsLine(items)}）` : noItemsText(side);
+    if (!it) return o?.guest ? `手牌 ${o.guest.tagCode} 还在：${TO_MENU}接着下单` : `${TO_MENU}；选中在做的师傅回车是下钟`;
+    if (!o?.guest) return `已选「${it.name}」（${POOL_SIDE_LABELS[side]}）：刷客人手牌或输牌号，回车；男汤 / 女汤点上面两个按钮换`;
     if (!cur) return `${it.name}：刷技师工牌或输工号点钟（${POOL_SIDE_LABELS[side]}这一边还没有泡池的技师队，轮钟派不了）`;
     const n = rotationPick(rows, it, tierByGrade);
     return `${it.name}：刷技师工牌点钟，或直接回车按轮钟派${n ? `（轮到 ${label(n)}）` : '（现在没有空闲的师傅）'}`;
   };
 
-  // ── 第一步：认客人 ──
+  // ── 第二步：认客人（门店 2026-12-14 起先选项目再刷手牌） ──
   const takeTag = async (code: string) => {
-    if (orderRef.current?.guest.tagCode === code) return no(`${code} 本次已刷`, 'warn');
+    if (!orderRef.current?.itemId) return no(level === 'menu' ? '先点选项目，再刷客人手牌' : `${TO_MENU}，再刷客人手牌`, 'warn');
+    if (orderRef.current.guest?.tagCode === code) return no(`${code} 本次已刷`, 'warn');
     setLooking(true);
     let g: PoolGuest;
     try {
@@ -222,7 +233,10 @@ export function PoolDeskPage() {
     } finally {
       setLooking(false);
     }
-    const o: Order = { guest: g, zoneOk: null, itemId: null, tier: null };
+    // 认客人的这一会儿退回了项目面板（Esc）：这一单已经不在了，不落
+    const base = orderRef.current;
+    if (!base?.itemId) return;
+    const o: Order = { ...base, guest: g, zoneOk: null };
     if (g.zone !== side) {
       const v = await kit.askFor({
         title: `手牌 ${g.tagCode} 是${g.zone === 'female' ? '女宾' : '男宾'}，这里是${POOL_SIDE_LABELS[side]}`,
@@ -236,13 +250,14 @@ export function PoolDeskPage() {
       o.zoneOk = side;
     }
     setOrder(o);
-    setHint({ text: stepHint(o, null), tone: items.length ? 'ok' : 'error' });
+    setHint(null);
   };
 
-  // ── 第二步：项目（输首字母；有几档价的先问档） ──
-  const pickItem = async (o: Order, it: ServiceItem) => {
-    let tier: PriceTier | null = null;
-    if (needsTier(it, tierByGrade)) {
+  // ── 第一步：项目（一级「项目面板」点选；几档价的在面板上点哪档就是哪档，没带档的再问一句） ──
+  const pickItem = async (it: ServiceItem, picked: PriceTier | null) => {
+    if (kit.ask) return no(BUSY_ASK, 'warn');
+    let tier = picked;
+    if (!tier && needsTier(it, tierByGrade)) {
       const v = await kit.askFor({
         title: `${it.name} · 选价格档`,
         prompt: '这一项有几档价（价格不跟技师等级时要选）',
@@ -251,36 +266,51 @@ export function PoolDeskPage() {
       if (v === null) return;
       tier = v as PriceTier;
     }
-    const n: Order = { ...o, itemId: it.id, tier };
-    setOrder(n);
-    setHint({ text: stepHint(n, it), tone: 'ok' });
-  };
-  const takeItem = async (o: Order, raw: string): Promise<boolean> => {
-    const hits = matchItems(raw, items);
-    if (!hits.length) return false;
-    let it = hits[0]!;
-    if (hits.length > 1) {
-      const v = await kit.askFor({
-        title: `「${raw}」对上 ${hits.length} 项`,
-        prompt: '是哪一项？',
-        options: hits.slice(0, 9).map((h) => ({ label: h.name, sub: formatYuan(h.prices[0]?.price ?? 0), value: String(h.id) })),
-      });
-      if (v === null) return true;
-      it = hits.find((h) => String(h.id) === v) ?? it;
+    const o = orderRef.current;
+    // 二级是男汤还是女汤：只限一边的项目到那一边；回来换项目、手牌还在的到客人那一边；都不是的留在上一次那一边
+    const guestSide = o?.guest && (o.guest.zone === 'male' || o.guest.zone === 'female') ? o.guest.zone : null;
+    const to = it.gender ?? guestSide ?? side;
+    if (to !== side) {
+      setSide(to);
+      setKind('');
     }
-    await pickItem(o, it);
-    return true;
+    setOrder({ itemId: it.id, tier, guest: o?.guest ?? null, zoneOk: o?.zoneOk ?? null });
+    setText('');
+    setHint(null);
+    setLevel('desk');
+  };
+  /** 回一级「项目面板」：手上刷过的手牌留着（换个项目接着下），选的项目清掉 */
+  const goMenu = () => {
+    if (kit.ask) return no(BUSY_ASK, 'warn');
+    const o = orderRef.current;
+    setPrevItem(o?.itemId ?? null);
+    setOrder(o?.guest ? { ...o, itemId: null, tier: null } : null);
+    setText('');
+    setLevel('menu');
+    setHint(o?.guest ? { text: `手牌 ${o.guest.tagCode} 还在：点选新项目接着下单；Esc 取消这一单`, tone: 'ok' } : null);
+  };
+  /** 项目面板右上「排位 · 下钟」：不选项目，直接到这一边的二级（下钟、到岗、绑工牌） */
+  const goBoard = (to: PoolSide) => {
+    if (kit.ask) return no(BUSY_ASK, 'warn');
+    if (to !== side) {
+      setSide(to);
+      setKind('');
+    }
+    setSelId(null);
+    setLevel('desk');
+    setHint({ text: `${POOL_SIDE_LABELS[to]}排位：选中在做的师傅回车下钟；要开单按 Esc 回项目面板点选项目`, tone: 'ok' });
   };
 
   // ── 第三步：派钟（tech 为 null = 不刷工牌直接回车，轮钟派给轮到的；刷了工牌、输了工号 = 点钟） ──
   const dispatch = async (tech: BoardTechnician | null) => {
     const o = orderRef.current;
-    if (!o || !item || !board) return;
+    const guest = o?.guest;
+    if (!o || !guest || !item || !board) return;
     if (blocked()) return;
     if (!canDispatch) return no('只能看、下钟：派钟要前台「接待、挂账」权限');
-    if (o.guest.zone !== side && o.zoneOk !== side) {
+    if (guest.zone !== side && o.zoneOk !== side) {
       const v = await kit.askFor({
-        title: `手牌 ${o.guest.tagCode} 是${o.guest.zone === 'female' ? '女宾' : '男宾'}，这里是${POOL_SIDE_LABELS[side]}`,
+        title: `手牌 ${guest.tagCode} 是${guest.zone === 'female' ? '女宾' : '男宾'}，这里是${POOL_SIDE_LABELS[side]}`,
         prompt: '确认给这位客人派？回车继续；Esc 不派',
         options: [
           { label: '是这位客人，接着派', sub: '回车', value: 'yes' },
@@ -321,7 +351,7 @@ export function PoolDeskPage() {
       url: DISPATCH_URL,
       body: {
         clientKey: key,
-        visitId: o.guest.visitId,
+        visitId: guest.visitId,
         itemId: item.id,
         tier: p.sendTier,
         quantity: 1,
@@ -332,7 +362,7 @@ export function PoolDeskPage() {
         prep: true,
         expectedTotal: p.unit!,
       },
-      tagCodes: [o.guest.tagCode],
+      tagCodes: [guest.tagCode],
       summary: `泡池 ${item.name}（${label(picked)} · ${CALL_TYPE_LABELS[call]}）`,
       amount: p.unit,
     }));
@@ -340,10 +370,12 @@ export function PoolDeskPage() {
     refresh(done);
     setOrder(null);
     setSelId(picked.id);
+    // 派完回项目面板（下一单从第一步开始）；「刚刚」写在面板上面，点它回到排位、选中这位
+    setLevel('menu');
     // 查回核对过的（done 为 true）没带看板：照门店规则说
     const prep = done === true ? (board.rules.prepEnabled ? { prepUntil: null } : null) : done.sessions.find((x) => x.technicianId === picked.id && x.status === 'waiting' && x.prepUntil);
     say(
-      `${POOL_SIDE_LABELS[side]}：手牌 ${o.guest.tagCode} ${item.name} 派给 ${label(picked)}（${CALL_TYPE_LABELS[call]}）`,
+      `${POOL_SIDE_LABELS[side]}：手牌 ${guest.tagCode} ${item.name} 派给 ${label(picked)}（${CALL_TYPE_LABELS[call]}）`,
       `${prep ? `准备中${prep.prepUntil ? `，${formatTime(prep.prepUntil)} 前到岗` : ''}；到了选中他回车确认才上钟计时` : '已上钟计时'}，${afterDispatchText(call, board.rules)}；${formatYuan(p.unit)} 挂到手牌，记进技师业绩`,
       picked,
     );
@@ -453,74 +485,71 @@ export function PoolDeskPage() {
 
   /** 敲了工号：在全部技师里找（不只这一队，找到别队的提示不在这一队） */
   const techByNo = (no: string) => board?.technicians.find((t) => t.active && t.techNo.toUpperCase() === no) ?? null;
-  /** 换到一边的一队（kind 为 null：那一边本身，或那一边的第一队）；选好的项目不在新一边能做的里（例如只限女宾的换到男汤）就清掉，返回要提示的那一句 */
-  const switchTo = (to: PoolStop): string | null => {
+  /** 换到一边的一队（kind 为 null：那一边本身，或那一边的第一队） */
+  const switchTo = (to: PoolStop) => {
     setSide(to.side);
     setKind(to.kind ?? '');
-    const o = orderRef.current;
-    if (!o?.itemId || poolItems(catalog.data?.items ?? [], to.side).some((x) => x.id === o.itemId)) return null;
-    setOrder({ ...o, itemId: null, tier: null });
-    return `「${item?.name ?? '刚才那一项'}」不在${POOL_SIDE_LABELS[to.side]}这一边，重新选项目（手牌 ${o.guest.tagCode} 还在）`;
   };
   const stopName = (to: PoolStop) => to.kind ?? POOL_SIDE_LABELS[to.side];
   /** 点男汤 / 女汤按钮、点页签、按 Tab：换过去并写一句 */
   const goStop = (to: PoolStop) => {
     // 右下正问着一句（选档、问技师、绑工牌）时不换边换队：问完再落的单会落到换过去的那一队（#146 审查）
-    if (kit.ask) return no('先完成右下这一步，或按 Esc 返回', 'warn');
+    if (kit.ask) return no(BUSY_ASK, 'warn');
+    // 只限一边的项目不换到另一边（原来是清掉项目；2026-12-14 起项目在一级选，换项目回项目面板）
+    if (item?.gender && item.gender !== to.side) return no(`「${item.name}」${genderText(item.gender)}，只能在${POOL_SIDE_LABELS[item.gender]}下单；换项目点「换项目」或按 Esc 回项目面板`, 'warn');
     setSelId(null);
-    const cleared = switchTo(to);
-    if (cleared) return no(`换到 ${stopName(to)}：${cleared}`, 'warn');
-    no(`换到 ${stopName(to)}${order ? `（手上这一单还在：手牌 ${order.guest.tagCode}）` : ''}`, 'ok');
+    switchTo(to);
+    no(`换到 ${stopName(to)}${order?.guest ? `（手上这一单还在：手牌 ${order.guest.tagCode}）` : ''}`, 'ok');
   };
-  /** 选中一位师傅：他是泡池某一队的就换到那一队；别类型的只选中，不换队 */
-  const locate = (t: BoardTechnician): string | null => {
+  /** 选中一位师傅：他是泡池某一队的就换到那一队；别类型的、或手上的项目只限另一边的，只选中，不换队 */
+  const locate = (t: BoardTechnician) => {
     const q = allQueues.find((x) => x.kind === t.kind.trim());
     setSelId(t.id);
-    return q ? switchTo(q) : null;
+    if (q && !(item?.gender && item.gender !== q.side)) switchTo(q);
   };
 
   const enter = async () => {
     if (kit.ask) return kit.enter();
+    // 一级没有输入框：回车只提示点选（面板上的按钮自己接回车，见全页按键）
+    if (level === 'menu') return no(order?.guest ? `点选项目（手牌 ${order.guest.tagCode} 还在）` : '点选项目：不用打字，点一下就选上', 'warn');
     const raw = text.trim();
     const o = order;
     if (raw) {
       setText('');
       const tag = normalizeTagCode(raw);
       const asTag = TAG_CODE_PATTERN.test(tag);
-      if (!o) {
+      if (!o?.guest || !item) {
         if (raw.startsWith('#')) {
           const t = techNoOf(raw) ? techByNo(techNoOf(raw)!) : null;
           if (!t) return no(`没有工号 ${raw.slice(1)} 的在职技师`);
           locate(t);
           return no(`选中了 ${label(t)}`, 'ok');
         }
+        if (!item) return no(asTag ? `${TO_MENU}，再刷客人手牌` : `没有找到「${raw}」：${TO_MENU}；技师输 #工号`, 'warn');
         if (asTag) return takeTag(tag);
-        if (matchItems(raw, items).length) return no('先刷客人手牌，再输项目');
-        return no(`没有找到「${raw}」：手牌输 A8061 这样的牌号，项目输首字母，技师输 #工号`);
-      }
-      if (!item) {
-        if (await takeItem(o, raw)) return;
-        if (asTag) return takeTag(tag);
-        return no(items.length ? `没有对得上「${raw}」的项目：输项目首字母或点「这一单」下面的项目（${itemsLine(items)}）` : stepHint(o, null));
+        return no(`没有找到「${raw}」：刷客人手牌或输 A8061 这样的牌号；技师输 #工号`);
       }
       const no_ = techNoOf(raw);
       const t = no_ ? techByNo(no_) : null;
       if (t) return dispatch(t);
       if (asTag) return no(POOL_SWIPE_TEXT.notBadge(tag));
-      if (await takeItem(o, raw)) return;
       return no(`没有找到「${raw}」：第三步刷技师工牌或输工号（点钟），直接回车按轮钟派`);
     }
-    if (o && item) return dispatch(null);
-    if (o) return no(stepHint(o, null));
+    if (o?.guest && item) return dispatch(null);
+    if (item) return no(stepHint(o, item));
     if (sel?.busy) return finish(sel);
-    no('先刷客人手牌（或输牌号）；选中在做的师傅回车是下钟', 'warn');
+    no(`${TO_MENU}；选中在做的师傅回车是下钟`, 'warn');
   };
+  /** Esc 一层层退：问句 → 待确认收起 → 框里的字 → 手牌（回到第二步）→ 项目（回项目面板）→ 面板上留着的手牌 */
   const back = () => {
     if (waiting && !pendHidden) return setPendHidden(true);
     if (text) return setText('');
-    if (order?.itemId) {
-      setOrder({ ...order, itemId: null, tier: null });
-      return no(`退回到选项目：${stepHint(order, null)}`, 'warn');
+    if (level === 'desk') {
+      if (order?.guest && item) {
+        setOrder({ ...order, guest: null, zoneOk: null });
+        return no(`退回到刷手牌：「${item.name}」还在，刷客人手牌或输牌号`, 'warn');
+      }
+      return goMenu();
     }
     if (order) {
       setOrder(null);
@@ -530,13 +559,6 @@ export function PoolDeskPage() {
   };
   /** Tab：在「每一边 + 它的队」排平的一串里轮着走（两边各一队时就是男汤 ↔ 女汤；没建类型时也能换边） */
   const turnQueue = (delta: number) => goStop(nextStop(stops, here, delta));
-  /** 点「这一单」下面的项目（触屏）：同输首字母选中，几档价的照样问档；已经选了的换成这一项 */
-  const clickItem = (it: ServiceItem) => {
-    inputRef.current?.focus();
-    if (kit.ask) return no('先完成右下这一步，或按 Esc 返回', 'warn');
-    if (!order) return no('先刷客人手牌，再选项目', 'warn');
-    void pickItem(order, it);
-  };
   const moveSel = (delta: number) => {
     if (!rows.length) return;
     const i = rows.findIndex((t) => t.id === sel?.id);
@@ -545,7 +567,7 @@ export function PoolDeskPage() {
     setSelId(rows[Math.max(0, Math.min(rows.length - 1, i + delta))]!.id);
   };
 
-  // 认刷卡（共用部件 deskCard.ts）：第一步认手牌；手上有单时先认工牌（poolDeskCard.ts 的 lookup），刷到工牌算点钟
+  // 认刷卡（共用部件 deskCard.ts）：第二步认手牌；手上有单（选了项目）时先认工牌（poolDeskCard.ts 的 lookup），刷到工牌算点钟
   const badges = useRef(new Map<string, PoolTechnician>()).current;
   const mode = () => (bindRef.current !== null ? 'bind' : orderRef.current ? 'tech' : 'guest');
   const cardLookup = poolCardLookup({ mode: () => (orderRef.current ? 'tech' : 'guest'), canFrontdesk: can('frontdesk.read'), badges });
@@ -557,9 +579,9 @@ export function PoolDeskPage() {
     lookup: (uid) => (bindRef.current !== null ? bindLookup(uid) : cardLookup(uid)),
     // 绑工牌时像牌号的芯片号也不当手牌
     isTagCode: (c) => bindRef.current === null && TAG_CODE_PATTERN.test(c),
-    opKey: order ? `order:${order.guest.tagCode}` : 'idle',
+    opKey: order?.guest ? `order:${order.guest.tagCode}` : order ? `item:${order.itemId}` : 'idle',
     // 同一单（这张手牌）再刷不读：「A8061 本次已刷」
-    isDuplicate: (c) => orderRef.current?.guest.tagCode === c,
+    isDuplicate: (c) => orderRef.current?.guest?.tagCode === c,
     check: poolCardProblem,
     snapshot: () => ({ text, askText: kit.text }),
     restore: (x) => {
@@ -581,17 +603,20 @@ export function PoolDeskPage() {
           no(`刷到工牌（${b ? label(b) : hit.code}），钟房的名单里还没有这位，稍等再刷`, 'warn');
           return false;
         }
-        if (!o) return false;
-        if (!item) {
-          no(POOL_SWIPE_TEXT.badgeTooEarly(label(t)), 'warn');
+        if (!o?.guest || !item) {
+          no(item ? POOL_SWIPE_TEXT.badgeTooEarly(label(t)) : `刷到工牌（${label(t)}）：${level === 'menu' ? '先点选项目' : TO_MENU}，再刷客人手牌，第三步再刷工牌`, 'warn');
           return false;
         }
         void dispatch(t);
         return true;
       }
-      // 手牌：第一步认客人；第二步（还没选项目）换一位客人；第三步提示这是手牌，不是工牌
-      if (o && item) {
+      // 手牌：还没选项目的先去选（门店 2026-12-14 起项目在前）；第二步认客人；第三步提示这是手牌，不是工牌
+      if (o?.guest && item) {
         no(POOL_SWIPE_TEXT.notBadge(hit.code));
+        return false;
+      }
+      if (!item) {
+        no(level === 'menu' ? `刷到手牌 ${hit.code}：先点选项目，再刷客人手牌` : `刷到手牌 ${hit.code}：${TO_MENU}，再刷客人手牌`, 'warn');
         return false;
       }
       void takeTag(hit.code);
@@ -633,13 +658,15 @@ export function PoolDeskPage() {
     void kit.onInputKey(e);
   };
 
-  // 全页按键（照 demo）：直接敲字就进输入框；Enter 确定 / 派钟 / 下钟；F5 下钟；F9 派等候（暂未开放）；Tab 换一队；↑↓ 选师傅；Esc 一层层退
+  // 全页按键（照 demo）：直接敲字就进输入框；Enter 确定 / 派钟 / 下钟；F5 下钟；F9 派等候（暂未开放）；Tab 换一队；↑↓ 选师傅；Esc 一层层退。
+  // 一级项目面板没有输入框：只收 Esc（退一步）和落在空白处的回车（提示点选），Tab、方向键、面板按钮上的回车照浏览器原样走
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (document.querySelector('[role="dialog"]')) return;
       if (/^F([1-9]|1[0-2])$/.test(e.key)) {
         e.preventDefault();
-        if (kit.ask) return no('先完成右下这一步，或按 Esc 返回', 'warn');
+        if (kit.ask) return no(BUSY_ASK, 'warn');
+        if (level === 'menu') return no(`${e.key} 在项目面板没有用：先点选项目；下钟、绑工牌点右上「排位 · 下钟」的男汤 / 女汤`, 'warn');
         if (e.key === 'F5') return void finish(sel);
         if (e.key === 'F6') return void bindCard(sel);
         if (e.key === 'F9') return no('等候（没有空闲师傅时排队，派了才挂账）暂未开放：有人下钟再派', 'warn');
@@ -673,6 +700,17 @@ export function PoolDeskPage() {
       }
       if (kit.onWindowKey(e)) return;
       if (!plain) return;
+      if (level === 'menu') {
+        const onControl = e.target instanceof HTMLElement && !!e.target.closest('button, a, input, select, textarea');
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          back();
+        } else if (e.key === 'Enter' && !onControl) {
+          e.preventDefault();
+          void enter();
+        }
+        return;
+      }
       if (isTypingTarget(e.target) && e.target !== inputRef.current) return;
       if (e.key === 'Enter') {
         e.preventDefault();
@@ -701,27 +739,30 @@ export function PoolDeskPage() {
 
   if (!canRead) return <Navigate to="/crm" replace />;
   const fresh = recent && recent.tone !== 'error' && now - recent.at < JUST_MS ? recent : null;
-  const freeCount = rows.filter((t) => t.position !== null && techFilterOf(t) === 'idle' && !t.booking?.locked).length;
+  /** 排位里空闲、能接轮钟的（没约）：页签旁边的「空闲」与项目面板右上「排位 · 下钟」的数 */
+  const idleIn = (list: readonly BoardTechnician[]) => list.filter((t) => t.position !== null && techFilterOf(t) === 'idle' && !t.booking?.locked).length;
+  const freeCount = idleIn(rows);
   const busyCount = rows.filter((t) => t.busy).length;
-  const ready = !!order && !!item;
+  const ready = !!order?.guest && !!item;
   const price = item ? poolPrice(item, null, tierByGrade, order?.tier ?? null) : null;
-  const shownNext = ready ? next : rotationPick(rows, null, tierByGrade);
-  const step = !order ? 0 : !item ? 1 : 2;
+  const shownNext = item ? next : rotationPick(rows, null, tierByGrade);
+  /** 四步走到哪：0 项目、1 手牌、2 技师（第 4 步「派钟上钟」是第 3 步上按的回车） */
+  const step = !item ? 0 : !order?.guest ? 1 : 2;
   const tabTo = nextStop(stops, here, 1);
   const canBind = can('technician.manage');
+  const selPrep = !!sel && sessionOf(sel)?.status === 'waiting' && !!sessionOf(sel)?.prepUntil;
   const keys = [
-    { key: 'Enter', name: ready ? '派钟上钟' : !order && sel?.busy ? '下钟' : '确定', on: true },
+    { key: 'Enter', name: ready ? '派钟上钟' : !item && sel?.busy ? (selPrep ? '确认到岗' : '下钟') : '确定', on: true },
     { key: 'F5', name: '下钟', on: !!sel?.busy },
     { key: 'F6', name: '绑工牌', on: canBind },
     { key: 'F9', name: '派等候（暂未开放）', on: false },
-    { key: 'Escape', label: 'Esc', name: '退一步', on: true },
-    { key: 'Tab', name: tabTo.side !== side ? `换${POOL_SIDE_LABELS[tabTo.side]}` : '换一队', on: true },
+    { key: 'Escape', label: 'Esc', name: ready ? '退回刷手牌' : '回项目面板', on: true },
+    { key: 'Tab', name: tabTo.side !== side ? `换${POOL_SIDE_LABELS[tabTo.side]}` : '换一队', on: stops.length > 1 },
     { key: 'ArrowDown', label: '↑↓', name: '选师傅', on: rows.length > 1 },
   ];
-  const selPrep = !!sel && sessionOf(sel)?.status === 'waiting' && !!sessionOf(sel)?.prepUntil;
   const acts: DeskAct[] = sel
     ? [
-        { key: 'Enter', name: ready ? '派钟' : selPrep ? '确认到岗' : sel.busy ? '下钟' : '刷手牌开单', on: ready || !!sel.busy || !order },
+        { key: 'Enter', name: ready ? '派钟' : item ? '先刷手牌' : selPrep ? '确认到岗' : sel.busy ? '下钟' : '先选项目', on: ready || (!item && !!sel.busy) },
         { key: 'F5', name: selPrep ? '确认到岗' : '下钟', on: !!sel.busy, why: '没有在做的' },
         { key: 'F6', name: '绑工牌 / 解绑', on: canBind, why: BIND_PERM },
         { key: 'F9', name: '派等候的第一位（暂未开放）', on: false, why: '暂未开放' },
@@ -729,170 +770,277 @@ export function PoolDeskPage() {
     : [];
   const techLine = !cur
     ? '这一边没有泡池的队：刷工牌或输工号点钟'
-    : !order || !item
+    : !ready
       ? shownNext
-        ? `轮钟 · 轮到 ${label(shownNext)}`
-        : '现在没有空闲的师傅'
+        ? `轮钟 · 轮到 ${label(shownNext)}${item ? '（刷了手牌以后直接回车）' : ''}`
+        : item
+          ? '没有空闲、会做的师傅（等候暂未开放）'
+          : '现在没有空闲的师傅'
       : next
         ? `轮钟 · 轮到 ${label(next)}（直接回车）；刷工牌算点钟`
         : '没有空闲、会做的师傅（等候暂未开放）；刷工牌点钟';
   const placeholder = kit.ask
     ? (kit.ask.placeholder ?? '按数字键选，或 ↑↓ 再回车')
     : step === 0
-      ? '刷客人手牌或输牌号（例如 A8061）'
+      ? '先回项目面板点选项目（Esc）；输 #工号 选师傅'
       : step === 1
-        ? `项目首字母：${itemsLine(items) || '价目表还没有需要技师的项目'}`
+        ? '刷客人手牌或输牌号（例如 A8061）'
         : '刷技师工牌或输工号（点钟）；直接回车按轮钟派';
+  // 一级只在有话要说时写提示一句（面板上方已经写了怎么做）；二级没有话时写这一步怎么做
   const shownHint = hint ?? { text: stepHint(order, item), tone: 'ok' as const };
+  const goRecent = () => {
+    const t = board?.technicians.find((x) => x.id === recent?.techId);
+    if (!t) return;
+    locate(t);
+    setLevel('desk');
+    no(`选中了刚才那一位：${label(t)}`, 'ok');
+    // 焦点回到输入框：接着按回车是对选中的这位（下钟），不是再点一次「刚刚」
+    inputRef.current?.focus();
+  };
+  /** 选的项目（几档价的带上档）：步骤、页头「已选」用 */
+  const itemText = item ? `${item.name}${order?.tier && needsTier(item, tierByGrade) ? `（${TECH_TIER_LABELS[order.tier]}）` : ''}` : null;
+  const steps: [string, string | null | undefined][] = [
+    ['项目', itemText],
+    ['手牌', order?.guest?.tagCode],
+    ['技师', null],
+  ];
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-paper" data-testid="pool-desk">
-      <header className="flex shrink-0 flex-wrap items-center gap-x-6 gap-y-1 border-b border-line bg-paper-2 px-4 py-2.5 lg:px-6">
-        <h1 className="text-[16px] font-bold" data-testid="pool-title">
-          泡池 · {POOL_SIDE_LABELS[side]}
-        </h1>
-        <span className="text-[12.5px] text-ink-3">
-          {session.storeName} · {session.staff.displayName}
-          {!canDispatch && ' · 只能看、下钟'}
-        </span>
-      </header>
-      <main className="@container flex min-h-0 flex-1 flex-wrap content-start items-stretch gap-2 overflow-y-auto p-2 sm:gap-4 sm:p-4 lg:flex-nowrap lg:overflow-hidden lg:p-6">
-        {/* 左：几队的页签、空闲 / 在做、规则、排位表 */}
-        <section className="flex min-h-0 min-w-0 flex-1 basis-[560px] flex-col overflow-hidden rounded-[14px] border border-line bg-card" data-testid="pool-main">
-          <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-line px-4 py-2">
-            {/* 男汤 / 女汤两个常驻按钮（合并前补的，同旧版）：不靠技师类型，没建泡池的队也能换边 */}
-            <div role="radiogroup" aria-label="男汤 / 女汤" className="flex rounded-full border border-line bg-paper-2 p-0.5" data-testid="pool-sides">
-              {(['male', 'female'] as const).map((x) => (
-                <button
-                  key={x}
-                  type="button"
-                  role="radio"
-                  aria-checked={x === side}
-                  onClick={() => {
-                    if (x !== side) goStop({ side: x, kind: null });
-                    inputRef.current?.focus();
-                  }}
-                  className={cn('tap relative h-8 rounded-full px-3.5 text-[14px] font-bold', x === side ? 'bg-ink text-paper' : 'text-ink-2 hover:bg-paper-3')}
-                  data-testid={`pool-side-${x}`}
-                >
-                  {POOL_SIDE_LABELS[x]}
-                </button>
-              ))}
-            </div>
-            <div role="tablist" aria-label="泡池的队" className="flex flex-wrap gap-1" data-testid="pool-tabs">
-              {queues.map((q) => {
-                const list = board ? queueTechs(board.technicians, q.kind) : [];
+    <div className="flex h-full min-h-0 flex-col bg-paper" data-testid="pool-desk" data-level={level}>
+      {level === 'menu' ? (
+        <>
+          <header className="flex shrink-0 flex-wrap items-center gap-x-6 gap-y-2 border-b border-line bg-paper-2 px-4 py-2.5 lg:px-6">
+            <h1 className="text-[16px] font-bold" data-testid="pool-title">
+              泡池 · 选项目
+            </h1>
+            <span className="text-[12.5px] text-ink-3">
+              {session.storeName} · {session.staff.displayName}
+              {!canDispatch && ' · 只能看、下钟'}
+            </span>
+            {/* 不选项目直接进二级：下钟、确认到岗、绑工牌（原来的整页） */}
+            <div role="group" aria-label="排位 · 下钟" className="ml-auto flex items-center gap-2" data-testid="pool-boards">
+              <span className="text-[12.5px] font-semibold text-ink-3 max-sm:hidden">排位 · 下钟</span>
+              {(['male', 'female'] as const).map((x) => {
+                const mine = allQueues.filter((q) => q.side === x);
+                const idle = board ? mine.reduce((n, q) => n + idleIn(queueTechs(board.technicians, q.kind)), 0) : null;
                 return (
                   <button
-                    key={q.kind}
+                    key={x}
                     type="button"
-                    role="tab"
-                    aria-selected={q.kind === cur?.kind}
-                    onClick={() => {
-                      if (q.kind !== cur?.kind) goStop(q);
-                      inputRef.current?.focus();
-                    }}
-                    className={cn('tap relative h-9 rounded-full px-3.5 text-[14px] font-semibold', q.kind === cur?.kind ? 'bg-pine text-paper' : 'text-ink-2 hover:bg-paper-3')}
-                    data-testid={`pool-tab-${q.kind}`}
+                    onClick={() => goBoard(x)}
+                    className="tap relative flex h-9 items-center gap-1.5 rounded-full border border-line bg-card px-3.5 text-[14px] font-semibold hover:border-line-strong"
+                    data-testid={`pool-board-${x}`}
                   >
-                    {q.kind} <span className="num ml-1 opacity-80">{list.length} 位</span>
+                    {POOL_SIDE_LABELS[x]}
+                    {idle !== null && (
+                      <span className={cn('text-[12.5px] font-semibold', mine.length ? 'text-pine' : 'text-ink-3')}>
+                        {mine.length ? (
+                          <>
+                            空闲 <b className="num">{idle}</b>
+                          </>
+                        ) : (
+                          '没建队'
+                        )}
+                      </span>
+                    )}
                   </button>
                 );
               })}
             </div>
-            {cur && (
-              <span className="flex flex-wrap items-center gap-1.5 text-[13px]" data-testid="pool-stats">
-                <span className="rounded-full bg-pine-tint px-2.5 py-0.5 font-semibold text-pine">
-                  空闲 <b className="num">{freeCount}</b>
-                </span>
-                <span className="rounded-full bg-lake-soft px-2.5 py-0.5 font-semibold text-lake">
-                  在做 <b className="num">{busyCount}</b>
-                </span>
-                <span className="rounded-full bg-paper-3 px-2.5 py-0.5 font-semibold text-ink-3 max-sm:hidden">等候 暂未开放</span>
+          </header>
+          <main className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-2 sm:p-4 lg:p-6" data-testid="pool-menu-main">
+            <div className="mx-auto flex max-w-[1400px] flex-col gap-3 sm:gap-4">
+              {recent && <RecentBox recent={recent} onGo={goRecent} />}
+              {order?.guest && (
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-[14px] border border-pine bg-pine-tint px-4 py-2.5 text-[13px]" data-testid="pool-menu-guest">
+                  <span className="min-w-0 flex-1 basis-56">
+                    手牌 <b className="num text-[15px]">{order.guest.tagCode}</b> · {order.guest.zone === 'female' ? '女宾' : order.guest.zone === 'male' ? '男宾' : order.guest.zone}{' '}
+                    还在：点选新项目接着下单
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => (setOrder(null), no('已取消这一单', 'warn'))}
+                    className="tap relative h-8 shrink-0 rounded-full border border-line bg-card px-3 text-[12.5px] font-semibold text-ink-2 hover:border-line-strong"
+                    data-testid="pool-menu-cancel"
+                  >
+                    取消这一单（Esc）
+                  </button>
+                </div>
+              )}
+              <div>
+                <h2 className="text-[18px] font-bold">第一步 · 点选项目</h2>
+                <p className="mt-0.5 text-[13px] text-ink-3">不用打字：点一下项目，再确认男汤 / 女汤、刷客人手牌、选技师，回车派钟上钟。</p>
+              </div>
+              <PoolMenu
+                items={menu}
+                state={catalog.isError ? 'error' : catalog.isPending ? 'loading' : 'ready'}
+                onRetry={() => void catalog.refetch()}
+                selectedId={prevItem}
+                tierByGrade={tierByGrade}
+                onPick={(it, t) => void pickItem(it, t)}
+              />
+            </div>
+          </main>
+        </>
+      ) : (
+        <>
+          <header className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-b border-line bg-paper-2 px-4 py-2.5 lg:gap-x-6 lg:px-6">
+            {/* 二级：回一级「项目面板」（门店 2026-12-14）；手上刷过的手牌留着 */}
+            <button
+              type="button"
+              onClick={goMenu}
+              className="tap relative flex h-9 shrink-0 items-center gap-0.5 rounded-full border border-line bg-card pr-3.5 pl-2 text-[14px] font-semibold text-ink-2 hover:border-line-strong"
+              data-testid="pool-back"
+            >
+              <ChevronLeft className="size-4" aria-hidden />
+              项目面板
+            </button>
+            <h1 className="text-[16px] font-bold" data-testid="pool-title">
+              泡池 · {POOL_SIDE_LABELS[side]}
+            </h1>
+            {item && (
+              <span className="max-w-full min-w-0 truncate rounded-full bg-pine-tint px-3 py-1 text-[13px] font-bold text-pine" title={item.name} data-testid="pool-picked">
+                已选 {itemText}
+                {item.gender ? ` · ${genderText(item.gender)}` : ''}
               </span>
             )}
-            <span className="text-[12px] text-ink-3 max-sm:hidden">
-              <Kbd>Tab</Kbd> {tabTo.side !== side ? `换${POOL_SIDE_LABELS[tabTo.side]}` : '换一队'}
+            <span className="text-[12.5px] text-ink-3">
+              {session.storeName} · {session.staff.displayName}
+              {!canDispatch && ' · 只能看、下钟'}
             </span>
-          </div>
-          {cur && board && (
-            // 窄屏（商米 V3）收成一行，点开看全句；宽屏照常折行
-            <p
-              className={cn('shrink-0 border-b border-line px-4 py-1.5 text-[12.5px] text-ink-2', !ruleOpen && 'max-sm:truncate')}
-              onClick={() => (setRuleOpen((x) => !x), inputRef.current?.focus())}
-              title={ruleOpen ? undefined : '点开看全句'}
-              data-testid="pool-rule"
-            >
-              泡池队：技师类型「{cur.kind}」 · {ruleText(board.rules)}（钟房规则，全店一条；改成「点钟不动牌」要店主确认后在后台改）
-            </p>
-          )}
-          <div className="min-h-0 flex-1 overflow-y-auto p-2">
-            {boardQ.isError ? (
-              <LoadFailed title="排位没取到" onRetry={() => void boardQ.refetch()} />
-            ) : boardQ.isPending ? (
-              <Skeleton className="h-40" />
-            ) : !cur ? (
-              <Notice tone="info" title="这一边还没有泡池的技师队" data-testid="pool-empty">
-                {`轮钟派不了；刷工牌或输 #工号 点钟可以派给任何在岗技师。要排轮钟，先在「技师管理」建「搓背·${POOL_SIDE_LABELS[side]}」这样的技师类型，把搓背师傅设成这个类型（类型名里带「男汤」「女汤」的就是泡池的队，各排各的）。`}
-              </Notice>
-            ) : rows.length === 0 ? (
-              <Notice tone="info" title={`「${cur.kind}」这一队还没有技师`} data-testid="pool-empty">
-                在「技师管理」把搓背师傅的类型设成「{cur.kind}」，再到钟房上牌。
-              </Notice>
-            ) : (
-              <QueueTable
-                rows={rows}
-                selId={sel?.id ?? null}
-                justId={fresh?.techId ?? null}
-                nextId={shownNext?.id ?? null}
-                sessionOf={sessionOf}
-                now={now}
-                onPick={(t) => (setSelId(t.id), inputRef.current?.focus())}
+          </header>
+          <main className="@container flex min-h-0 flex-1 flex-wrap content-start items-stretch gap-2 overflow-y-auto p-2 sm:gap-4 sm:p-4 lg:flex-nowrap lg:overflow-hidden lg:p-6">
+            {/* 左：几队的页签、空闲 / 在做、规则、排位表 */}
+            <section className="flex min-h-0 min-w-0 flex-1 basis-[560px] flex-col overflow-hidden rounded-[14px] border border-line bg-card" data-testid="pool-main">
+              <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-line px-4 py-2">
+                {/* 男汤 / 女汤两个常驻按钮（合并前补的，同旧版）：不靠技师类型，没建泡池的队也能换边 */}
+                <div role="radiogroup" aria-label="男汤 / 女汤" className="flex rounded-full border border-line bg-paper-2 p-0.5" data-testid="pool-sides">
+                  {(['male', 'female'] as const).map((x) => (
+                    <button
+                      key={x}
+                      type="button"
+                      role="radio"
+                      aria-checked={x === side}
+                      aria-disabled={(!!item?.gender && item.gender !== x) || undefined}
+                      title={item?.gender && item.gender !== x ? `「${item.name}」${genderText(item.gender)}` : undefined}
+                      onClick={() => {
+                        if (x !== side) goStop({ side: x, kind: null });
+                        inputRef.current?.focus();
+                      }}
+                      className={cn(
+                        'tap relative h-8 rounded-full px-3.5 text-[14px] font-bold',
+                        x === side ? 'bg-ink text-paper' : item?.gender && item.gender !== x ? 'text-ink-4' : 'text-ink-2 hover:bg-paper-3',
+                      )}
+                      data-testid={`pool-side-${x}`}
+                    >
+                      {POOL_SIDE_LABELS[x]}
+                    </button>
+                  ))}
+                </div>
+                <div role="tablist" aria-label="泡池的队" className="flex flex-wrap gap-1" data-testid="pool-tabs">
+                  {queues.map((q) => {
+                    const list = board ? queueTechs(board.technicians, q.kind) : [];
+                    return (
+                      <button
+                        key={q.kind}
+                        type="button"
+                        role="tab"
+                        aria-selected={q.kind === cur?.kind}
+                        onClick={() => {
+                          if (q.kind !== cur?.kind) goStop(q);
+                          inputRef.current?.focus();
+                        }}
+                        className={cn('tap relative h-9 rounded-full px-3.5 text-[14px] font-semibold', q.kind === cur?.kind ? 'bg-pine text-paper' : 'text-ink-2 hover:bg-paper-3')}
+                        data-testid={`pool-tab-${q.kind}`}
+                      >
+                        {q.kind} <span className="num ml-1 opacity-80">{list.length} 位</span>
+                      </button>
+                    );
+                  })}
+                </div>
+                {cur && (
+                  <span className="flex flex-wrap items-center gap-1.5 text-[13px]" data-testid="pool-stats">
+                    <span className="rounded-full bg-pine-tint px-2.5 py-0.5 font-semibold text-pine">
+                      空闲 <b className="num">{freeCount}</b>
+                    </span>
+                    <span className="rounded-full bg-lake-soft px-2.5 py-0.5 font-semibold text-lake">
+                      在做 <b className="num">{busyCount}</b>
+                    </span>
+                    <span className="rounded-full bg-paper-3 px-2.5 py-0.5 font-semibold text-ink-3 max-sm:hidden">等候 暂未开放</span>
+                  </span>
+                )}
+                {stops.length > 1 && (
+                  <span className="text-[12px] text-ink-3 max-sm:hidden">
+                    <Kbd>Tab</Kbd> {tabTo.side !== side ? `换${POOL_SIDE_LABELS[tabTo.side]}` : '换一队'}
+                  </span>
+                )}
+              </div>
+              {cur && board && (
+                // 窄屏（商米 V3）收成一行，点开看全句；宽屏照常折行
+                <p
+                  className={cn('shrink-0 border-b border-line px-4 py-1.5 text-[12.5px] text-ink-2', !ruleOpen && 'max-sm:truncate')}
+                  onClick={() => (setRuleOpen((x) => !x), inputRef.current?.focus())}
+                  title={ruleOpen ? undefined : '点开看全句'}
+                  data-testid="pool-rule"
+                >
+                  泡池队：技师类型「{cur.kind}」 · {ruleText(board.rules)}（钟房规则，全店一条；改成「点钟不动牌」要店主确认后在后台改）
+                </p>
+              )}
+              <div className="min-h-0 flex-1 overflow-y-auto p-2">
+                {boardQ.isError ? (
+                  <LoadFailed title="排位没取到" onRetry={() => void boardQ.refetch()} />
+                ) : boardQ.isPending ? (
+                  <Skeleton className="h-40" />
+                ) : !cur ? (
+                  <Notice tone="info" title="这一边还没有泡池的技师队" data-testid="pool-empty">
+                    {`轮钟派不了；刷工牌或输 #工号 点钟可以派给任何在岗技师。要排轮钟，先在「技师管理」建「搓背·${POOL_SIDE_LABELS[side]}」这样的技师类型，把搓背师傅设成这个类型（类型名里带「男汤」「女汤」的就是泡池的队，各排各的）。`}
+                  </Notice>
+                ) : rows.length === 0 ? (
+                  <Notice tone="info" title={`「${cur.kind}」这一队还没有技师`} data-testid="pool-empty">
+                    在「技师管理」把搓背师傅的类型设成「{cur.kind}」，再到钟房上牌。
+                  </Notice>
+                ) : (
+                  <QueueTable
+                    rows={rows}
+                    selId={sel?.id ?? null}
+                    justId={fresh?.techId ?? null}
+                    nextId={shownNext?.id ?? null}
+                    sessionOf={sessionOf}
+                    now={now}
+                    onPick={(t) => (setSelId(t.id), inputRef.current?.focus())}
+                  />
+                )}
+              </div>
+            </section>
+
+            {/* 右：刚刚、选中的师傅、这一单、等候 */}
+            <aside className="flex min-h-0 w-full flex-col gap-3 overflow-y-auto lg:w-[clamp(270px,32cqw,400px)] lg:shrink-0" data-testid="pool-side">
+              <RecentBox recent={recent} onGo={goRecent} />
+              {sel && <TechBox t={sel} s={sessionOf(sel)} queue={sel.kind.trim() || '没设类型'} isNext={sel.id === shownNext?.id} now={now} acts={acts} />}
+              <OrderBox
+                guest={order?.guest ?? null}
+                side={side}
+                item={item}
+                unit={price?.unit ?? null}
+                tierLabel={item && order?.tier && needsTier(item, tierByGrade) ? TECH_TIER_LABELS[order.tier] : null}
+                techLine={techLine}
+                onMenu={() => {
+                  goMenu();
+                }}
               />
-            )}
-          </div>
-        </section>
+              <WaitBox freeCount={freeCount} />
+            </aside>
+          </main>
+        </>
+      )}
 
-        {/* 右：刚刚、选中的师傅、这一单、等候 */}
-        <aside className="flex min-h-0 w-full flex-col gap-3 overflow-y-auto lg:w-[clamp(270px,32cqw,400px)] lg:shrink-0" data-testid="pool-side">
-          <RecentBox
-            recent={recent}
-            onGo={() => {
-              const t = board?.technicians.find((x) => x.id === recent?.techId);
-              if (!t) return;
-              const cleared = locate(t);
-              no(`选中了刚才那一位：${label(t)}${cleared ? `；${cleared}` : ''}`, cleared ? 'warn' : 'ok');
-              // 焦点回到输入框：接着按回车是对选中的这位（下钟），不是再点一次「刚刚」
-              inputRef.current?.focus();
-            }}
-          />
-          {sel && <TechBox t={sel} s={sessionOf(sel)} queue={sel.kind.trim() || '没设类型'} isNext={sel.id === shownNext?.id} now={now} acts={acts} />}
-          <OrderBox
-            guest={order?.guest ?? null}
-            side={side}
-            item={item}
-            unit={price?.unit ?? null}
-            tierLabel={item && order?.tier && needsTier(item, tierByGrade) ? TECH_TIER_LABELS[order.tier] : null}
-            techLine={techLine}
-            itemsHint={items.length ? `输首字母或点下面的项目（价目表里需要技师的，「${POOL_CATEGORY}」分类在前）` : noItemsText(side)}
-            noItems={!items.length && !!catalog.data}
-          >
-            <ItemChips items={items} selectedId={item?.id ?? null} disabled={!order} onPick={clickItem} />
-          </OrderBox>
-          <WaitBox freeCount={freeCount} />
-        </aside>
-      </main>
-
-      {/* 底部：左步骤、输入框、提示、一排键；右「就地问一句」与「结果待确认」 */}
+      {/* 底部：左步骤、输入框（只在二级）、提示、一排键（只在二级）；右「就地问一句」与「结果待确认」（两级都有） */}
       <footer className="flex shrink-0 flex-wrap items-end gap-x-6 gap-y-3 border-t border-line bg-paper-2 px-4 pt-2 pb-2 sm:pt-3 sm:pb-4 lg:px-6" data-testid="pool-bar">
         <div className="min-w-0 flex-1 basis-full lg:basis-[420px]">
           <div className="mb-1.5 flex flex-wrap items-center gap-1.5 text-[12.5px] font-semibold sm:mb-2" data-testid="pool-steps">
-            {[
-              ['手牌', order?.guest.tagCode],
-              ['项目', item?.name],
-              ['技师', null],
-            ].map(([name, v], i) => (
-              <span key={name} className="flex items-center gap-1.5">
+            {/* 门店 2026-12-14 固定四步：1 项目 → 2 手牌 → 3 技师 → 4 派钟上钟（第 3 步上按回车） */}
+            {steps.map(([name, v], i) => (
+              <span key={name} className="flex items-center gap-1.5" data-step={i + 1}>
                 <span className={cn('rounded-full px-2.5 py-0.5', v ? 'bg-pine-tint text-pine' : i === step ? 'bg-yuzu-soft text-yuzu-deep ring-1 ring-yuzu' : 'bg-paper-3 text-ink-3')}>
                   {i + 1} {name}
                   {v ? `：${v}` : ''}
@@ -900,54 +1048,62 @@ export function PoolDeskPage() {
                 <span className="text-ink-4">→</span>
               </span>
             ))}
-            <span className="text-ink-3 max-sm:hidden">Enter 派钟上钟</span>
-          </div>
-          <div className={cn('flex h-12 items-center gap-3 rounded-[14px] border bg-card px-4 sm:h-14', kit.ask ? 'border-pine' : 'border-line-strong focus-within:border-pine')}>
-            <span className="shrink-0 rounded-md bg-paper-3 px-2 py-1 text-[12.5px] font-bold text-ink-2" data-testid="pool-input-label">
-              {kit.ask ? (kit.ask.options?.length ? '选择' : '输入') : ['手牌', '项目', '技师'][step]}
+            <span className={cn('rounded-full px-2.5 py-0.5', ready ? 'bg-yuzu text-on-bright' : 'bg-paper-3 text-ink-3')} data-step={4}>
+              4 派钟上钟{ready ? ' · Enter' : ''}
             </span>
-            <input
-              ref={inputRef}
-              autoFocus
-              value={kit.ask ? kit.text : text}
-              onChange={(e) => {
-                if (kit.ask) return onAskInput(e.target.value);
-                setText(e.target.value.slice(0, 40));
-              }}
-              onKeyDown={onAskKey}
-              placeholder={placeholder}
-              aria-label={kit.ask ? kit.ask.title : ['客人手牌号', '项目首字母', '技师工号'][step]}
-              autoComplete="off"
-              className="h-full min-w-0 flex-1 bg-transparent text-[20px] font-bold outline-none placeholder:text-[14px] placeholder:font-normal placeholder:text-ink-4"
-              data-testid="pool-input"
-            />
           </div>
-          <p
-            className={cn('mt-1.5 min-h-[18px] text-[13px] font-semibold', shownHint.tone === 'error' ? 'text-clay' : shownHint.tone === 'warn' ? 'text-yuzu-deep' : 'text-ink-2')}
-            role={shownHint.tone === 'error' ? 'alert' : 'status'}
-            data-testid="pool-hint"
-            data-tone={shownHint.tone}
-          >
-            {shownHint.text}
-          </p>
+          {(level === 'desk' || kit.ask) && (
+            <div className={cn('flex h-12 items-center gap-3 rounded-[14px] border bg-card px-4 sm:h-14', kit.ask ? 'border-pine' : 'border-line-strong focus-within:border-pine')}>
+              <span className="shrink-0 rounded-md bg-paper-3 px-2 py-1 text-[12.5px] font-bold text-ink-2" data-testid="pool-input-label">
+                {kit.ask ? (kit.ask.options?.length ? '选择' : '输入') : ['项目', '手牌', '技师'][step]}
+              </span>
+              <input
+                ref={inputRef}
+                autoFocus
+                value={kit.ask ? kit.text : text}
+                onChange={(e) => {
+                  if (kit.ask) return onAskInput(e.target.value);
+                  setText(e.target.value.slice(0, 40));
+                }}
+                onKeyDown={onAskKey}
+                placeholder={placeholder}
+                aria-label={kit.ask ? kit.ask.title : ['选师傅（#工号）', '客人手牌号', '技师工号'][step]}
+                autoComplete="off"
+                className="h-full min-w-0 flex-1 bg-transparent text-[20px] font-bold outline-none placeholder:text-[14px] placeholder:font-normal placeholder:text-ink-4"
+                data-testid="pool-input"
+              />
+            </div>
+          )}
+          {(level === 'desk' || hint) && (
+            <p
+              className={cn('mt-1.5 min-h-[18px] text-[13px] font-semibold', shownHint.tone === 'error' ? 'text-clay' : shownHint.tone === 'warn' ? 'text-yuzu-deep' : 'text-ink-2')}
+              role={shownHint.tone === 'error' ? 'alert' : 'status'}
+              data-testid="pool-hint"
+              data-tone={shownHint.tone}
+            >
+              {shownHint.text}
+            </p>
+          )}
           {/* 读卡器连没连上（共用的那一行，合并前补的）；刷卡的结果照旧写在上面那一句 */}
           <ReaderStatusLine className="mt-1.5 py-1" />
-          {/* 窄屏（商米 V3）一排键排成一行、横着滑，让排位表多露出几行 */}
-          <div className="mt-1.5 flex flex-wrap items-center gap-1.5 max-sm:flex-nowrap max-sm:overflow-x-auto sm:mt-2" data-testid="pool-keys">
-            {keys.map((k) => (
-              <button
-                key={k.key}
-                type="button"
-                onClick={() => window.dispatchEvent(new KeyboardEvent('keydown', { key: k.key, bubbles: true }))}
-                className={cn(
-                  'tap relative flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-line bg-card px-2.5 text-[12.5px] font-semibold',
-                  k.on ? 'text-ink-2 hover:border-line-strong' : 'text-ink-4',
-                )}
-              >
-                <Kbd>{k.label ?? k.key}</Kbd> {k.name}
-              </button>
-            ))}
-          </div>
+          {/* 窄屏（商米 V3）一排键排成一行、横着滑，让排位表多露出几行；一级项目面板不放（只点选） */}
+          {level === 'desk' && (
+            <div className="mt-1.5 flex flex-wrap items-center gap-1.5 max-sm:flex-nowrap max-sm:overflow-x-auto sm:mt-2" data-testid="pool-keys">
+              {keys.map((k) => (
+                <button
+                  key={k.key}
+                  type="button"
+                  onClick={() => window.dispatchEvent(new KeyboardEvent('keydown', { key: k.key, bubbles: true }))}
+                  className={cn(
+                    'tap relative flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-line bg-card px-2.5 text-[12.5px] font-semibold',
+                    k.on ? 'text-ink-2 hover:border-line-strong' : 'text-ink-4',
+                  )}
+                >
+                  <Kbd>{k.label ?? k.key}</Kbd> {k.name}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
         <div className="w-full min-w-0 lg:w-[400px]" data-testid="pool-ask">
           <AskPanel kit={kit} />
@@ -963,6 +1119,7 @@ export function PoolDeskPage() {
                   resolvedKey.current = waiting.key;
                   refresh(b);
                   setOrder(null);
+                  setLevel('menu');
                   say(`那一笔核对过了：已经派了（${waiting.summary}）`, `手牌 ${waiting.tagCodes.join('、')} 已上钟，挂到手牌`, null);
                 }}
               />
