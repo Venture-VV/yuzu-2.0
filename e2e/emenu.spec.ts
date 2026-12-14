@@ -1,6 +1,6 @@
 // 8.0.10 点餐系统 · 平板电子菜单的浏览器验收（docs/EMENU.md 第 10 节）。
 // ① 会写数据的整套流程（只在门店电脑这一组执行一次；平板那一段另开 1024×768 的浏览器窗口）：
-//    后台排菜单（分类、版面搜索选菜、设置；菜的图文在「餐饮 → 菜品管理」）→ 员工账号里给服务员生成点单密码、本人在「修改密码」页重新生成
+//    后台排菜单（分类、版面搜索选菜、设置；菜的图文在「菜品图文」页签，菜品管理的「图文」跳过去）→ 员工账号里给服务员生成点单密码、本人在「修改密码」页重新生成
 //    →「点餐平板」账号首次登录改密码后直接进点餐页，别的页面与接口进不去 → 输手牌、桌号、人数 → 翻页、加菜、
 //    多规格进详情选、搜索 → 未下单里加减、备注 → 旧的点单密码被拒、新的下单成功 → 已下单；
 //    前台账单与厨房屏有这一单（经办人是服务员、带桌号与整单备注）；沽清后平板标「已售罄」；点手牌结束点餐。
@@ -344,7 +344,7 @@ test.describe('8.0.10 点餐系统 · 平板电子菜单', () => {
       await expect(page.getByTestId('emenu-admin-page-0').getByTestId('emenu-admin-preview')).toContainText(TEA.name);
       await page.getByTestId('emenu-admin-pages-save').click();
       await expect(page.getByText(`「${CATEGORY}」的版面已保存`)).toBeVisible();
-      // 菜的图文在「餐饮 → 菜品管理」的「图文」里改（「菜品图文」页签取消了）：改小炒肉的小字与英文名
+      // 菜品管理的「图文」跳到 Design → 电子菜单 → 菜品图文、打开这道菜（店主 2026-12-14 MU3）：改小炒肉的小字与英文名
       await page.goto('/admin/dining/dishes');
       await page.getByTestId('dishes-search').fill(PORK.name);
       await page.getByTestId(`dish-media-${PORK.name}`).click();

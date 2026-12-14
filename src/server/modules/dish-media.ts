@@ -78,8 +78,11 @@ const LABELS: Record<keyof Media, string> = {
   imageId: '图片',
   detailImageId: '详情大图',
 };
-/** 只有「维护电子菜单」的人改不了的（LS3：名称跟着菜品走、单位跟着价格看） */
-const MANAGER_ONLY: readonly (keyof Media)[] = ['menuName', 'unit'];
+/**
+ * 只有「维护电子菜单」的人改不了的：中文单位跟着价格看（LS3；MU33 起在菜品编辑框里改）。
+ * 平板上的菜名 2026-12-14 起设计师能改（docs/EMENU_MENUS.md 第 3 节、MU17：名字两行放不下时写个短的）
+ */
+const MANAGER_ONLY: readonly (keyof Media)[] = ['unit'];
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -104,7 +107,7 @@ export async function saveDishMedia(deps: Deps, id: number, raw: unknown, ctx: O
     if (!manager) {
       if (!can(ctx.actor, DISH_MEDIA_PERMISSION)) throw forbidden(`没有${DINING_OUTLET_LABELS[outlet]}的菜品维护权限，也没有「维护电子菜单」的权限，不能改「${cur.name}」的图文`);
       const blocked = changed.filter((k) => MANAGER_ONLY.includes(k));
-      if (blocked.length) throw forbidden(`只能改图片、英文、介绍、卖点、口味标签；「${blocked.map((k) => LABELS[k]).join('」「')}」要有${DINING_OUTLET_LABELS[outlet]}的菜品维护权限`);
+      if (blocked.length) throw forbidden(`只能改平板上的菜名、图片、英文、介绍、卖点、口味标签；「${blocked.map((k) => LABELS[k]).join('」「')}」要有${DINING_OUTLET_LABELS[outlet]}的菜品维护权限`);
     }
     for (const img of [media.imageId, media.detailImageId]) {
       if (img === null || img === was.imageId || img === was.detailImageId) continue;

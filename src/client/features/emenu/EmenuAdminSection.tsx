@@ -1,8 +1,10 @@
 // 后台「电子菜单」（8.0.10，docs/EMENU.md 第 4 节）：餐桌平板上的菜单在这里排。
 //
 //   · 分类与版面：分类（名称、英文名、供应时段、排序）；每个分类一页一页排——选版面、往位置里放菜，右边是照平板样子画的预览；
-//   · 菜在「餐饮 → 菜品管理」里（菜品理顺第 2 批，店主 2026-12-13 LS3、LS11）：平板上的图文在每道菜的「图文」里改，
-//     这里「位置」一格搜菜名、拼音首字母、编码选菜；「待上平板」列出还没排上的、一键按分类排进去。原来的「菜品图文」页签取消。
+//   · 菜在「餐饮 → 菜品管理」里（菜品理顺第 2 批，店主 2026-12-13 LS3、LS11）：这里「位置」一格搜菜名、拼音首字母、编码选菜；
+//     「待上平板」列出还没排上的、一键按分类排进去。
+//   · 菜品图文（店主 2026-12-14 MU3，docs/EMENU_MENUS.md 第 5 节，dishMedia.tsx）：每道菜在平板上的图文搬回这里——中英对照表、
+//     筛英文不齐 / 缺照片 / 名字太长、导出图文表、按现有 SKU 批量上传图文与照片。菜品管理的「图文」跳到这里。
 //   · 设置：平板点餐的开关、起始页大图、版权行、忌口与起菜方式的选项、多久没人动回到起始页。
 // 8.0.13（docs/EMENU.md 第 11 节）：英文各项（外宾在平板上切到 EN 时显示；菜的英文在菜品管理里）、缺英文的标记；
 // 设置里多了中英切换、各选项的英文、动效；版面预览可以切中文 / EN。
@@ -11,7 +13,7 @@
 // 各页整批保存、带版本号：别人先改过会被拒绝（EMENU_CHANGED），重新载入再排。
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Link, useNavigate } from 'react-router';
+import { Link } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowDown, ArrowUp, ExternalLink, Eye, ImagePlus, Info, ListPlus, Pencil, Plus, Trash2, X } from 'lucide-react';
 import {
@@ -64,6 +66,7 @@ import { PagePreviewDialog } from './pagePreviewDialog';
 import { DishDeleteDialog } from './dishDelete';
 import { DISH_ADMIN_PATH, DishSlotPicker } from './dishPicker';
 import { PendingDishesDialog, pendingItems, placementsOf } from './pendingDishes';
+import { DishMediaTab } from './dishMedia';
 import { useLivePoll } from '../../lib/livePoll';
 import { onTabSignal } from '../../lib/tabSignal';
 import './emenu.css';
@@ -84,6 +87,7 @@ export function EmenuAdminSection() {
   const tabs = [
     { key: 'settings', label: '设置' },
     { key: 'pages', label: admin.data ? `分类与版面（${admin.data.categories.length}）` : '分类与版面' },
+    { key: 'dishes', label: '菜品图文' },
   ];
   const apply: Apply = (next) => {
     qc.setQueryData(adminKey, next);
@@ -94,7 +98,7 @@ export function EmenuAdminSection() {
       section="emenu"
       wide
       tabs={tabs}
-      description="餐桌平板上的电子菜单：分类与供应时段、每一页的版面放哪几道菜、忌口与起菜方式。菜的图片、英文、介绍在「餐饮 → 菜品管理」的「图文」里改；价格、沽清、上下架跟着菜品走。"
+      description="餐桌平板上的电子菜单：分类与供应时段、每一页的版面放哪几道菜、忌口与起菜方式；每道菜的图片、英文、介绍在「菜品图文」里补。价格、沽清、上下架跟着菜品走。"
       actions={
         <a
           href="/emenu"
@@ -130,11 +134,10 @@ function EmenuAdminBody({ data, apply, tabs }: { data: EmenuAdmin; apply: Apply;
   // 英文还缺的地方（8.1.6，QZ6）：点「去补」切到那个页签、打开那一处（分类、菜品的弹窗，设置里的那一格）
   const gaps = data.rules.langSwitch ? emenuEnglishGaps(data) : [];
   const [focus, setFocus] = useState<EnFocus | null>(null);
-  const navigate = useNavigate();
   const fix = (g: EmenuEnglishGap) => {
-    // 菜的英文在菜品管理里补（菜品理顺第 2 批）
+    // 菜的英文在「菜品图文」里补（店主 2026-12-14 MU3）
     if (g.kind === 'dishName' || g.kind === 'dishIntro') {
-      void navigate(DISHES_PAGE);
+      go('dishes');
       return;
     }
     setFocus({ ...g, n: Date.now() });
@@ -152,6 +155,9 @@ function EmenuAdminBody({ data, apply, tabs }: { data: EmenuAdmin; apply: Apply;
         </SubPane>
         <SubPane tab="pages" lazy>
           <PagesTab data={data} apply={apply} />
+        </SubPane>
+        <SubPane tab="dishes" lazy>
+          <DishMediaTab />
         </SubPane>
       </EnFocusContext.Provider>
     </div>
