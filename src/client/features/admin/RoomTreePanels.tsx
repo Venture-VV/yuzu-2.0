@@ -675,9 +675,12 @@ function SpacePanel({ d, node, ledger, open, onSaved, onLedger }: PanelProps & {
         <InfoItem label="业态">{s.businessType}</InfoItem>
         <InfoItem label="楼层 · 区域">{floor ? `${floor.code} ${floor.name}${zone ? ` · ${zone.name}` : ''}` : '—'}</InfoItem>
         <InfoItem label="容量">{sp?.capacity ? `${sp.capacity} 人` : '没填'}</InfoItem>
-        <InfoItem label="别名" wide>
-          {aliases.length ? aliases.map((a) => `${a.alias}（${SPACE_ALIAS_LABELS[a.kind]}）`).join('、') : '没有'}
-        </InfoItem>
+        {/* 别名只在有的时候写（改房号留下的旧房号、早先加的品牌名；店主 2026-12-14 起页面上不再加别名，KT3） */}
+        {aliases.length > 0 && (
+          <InfoItem label="别名" wide>
+            {aliases.map((a) => `${a.alias}（${SPACE_ALIAS_LABELS[a.kind]}）`).join('、')}
+          </InfoItem>
+        )}
       </dl>
       {s.table ? (
         <p className="rounded-lg border border-dashed border-line px-4 py-3 text-[13px] text-ink-3">台位不归房型；要当房间用，先在「台位」里把「{s.businessType}」去掉。</p>

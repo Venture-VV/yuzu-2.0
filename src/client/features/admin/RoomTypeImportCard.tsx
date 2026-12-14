@@ -322,15 +322,15 @@ export function RoomTypeImportCard() {
           </a>
         </div>
         <p className="text-[12.5px] text-ink-3">
-          选了文件按表头认出是哪一张：《房间列表》（「下载模版」就是这张）一行一间，房间类型就是房型（预览里选每个房型放进房态页哪个页签），消费分区写楼层（如「三楼」）或已有的区域；还有
+          按表头认：《房间列表》（「下载模版」就是这张）建房间，
           <a className="mx-1 text-pine underline" href="/api/admin/spaces/import/template?kind=devices" download={SPACE_TEMPLATE_FILES.devices} data-testid="space-template-devices">
             《娱乐设备》
           </a>
-          （建休闲娱乐台位）。红色表头必填，灰色表头选填、空着也能导入。八列的房型台账（导出现有房型就是这种）也照样认。桌台在
+          建台位，「导出现有房型」那份也认；红色表头必填，灰色选填。桌台在
           <Link className="mx-1 text-pine underline" to={`${ADMIN_SECTIONS.dining.path}/tables`} data-testid="space-import-tables-link">
             餐饮 → 桌台
           </Link>
-          的「批量导入」里导。
+          里导。
         </p>
         <label className="flex cursor-pointer flex-wrap items-center gap-3 rounded-md border border-dashed border-line-strong px-4 py-3 text-[13px] hover:border-ink-3">
           <FileUp className="size-5 text-ink-3" />
