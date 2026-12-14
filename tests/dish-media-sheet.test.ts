@@ -1,14 +1,14 @@
 // 电子菜单第 E1 批「菜品图文」批量上传（店主 2026-12-14 确认，docs/EMENU_MENUS.md 第 5 节、第 14 节验收要点，MU4、MU14、MU15、MU17、MU28）：
 //   · 照片按 SKU 编码、按菜名都对得上；两个同名的菜按菜名对不上、列出来；表里不存在的编码整行不收；SKU 一道都没多；空格子不动原来的；
 //   · 预览只读；生效在锁里重算，预览以后别人改过这几道菜回 IMPORT_CHANGED；原样重提拿回原结果、不多改一次；同编号换内容拒绝；
-//   · 设计师（只有「维护电子菜单」）能传；什么权限都没有的拒绝；英文齐、长菜名两条规则。
+//   · 设计师（只有「维护电子菜单」）能传；什么权限都没有的拒绝。英文齐、长菜名、照片文件名三条规则在 dish-media-rules.test.ts（不要数据库）。
 // 全部是合成数据。
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { slotKey } from '../src/shared/dining';
 import type { DishesBoard } from '../src/shared/dishes';
-import { dishEnglishGaps, longNameIssues, menuNameLines, parsePhotoName, type DishMediaSheetPlan } from '../src/shared/dish-media-sheet';
+import type { DishMediaSheetPlan } from '../src/shared/dish-media-sheet';
 import { syncProductLibrary } from '../src/server/modules/product-library/sync';
 import { createStaff } from '../src/server/modules/staff';
 import { api, login, PASSWORD, setup, type TestContext } from './helpers';
@@ -60,28 +60,6 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await ctx?.close();
-});
-
-describe('规则（MU14、MU15、MU17）', () => {
-  it('英文齐：英文名必填；写了中文的小字、介绍、口味标签要有英文', () => {
-    const base = { nameEn: 'Pork', tagline: '', taglineEn: '', intro: '', introEn: '', attrs: [] as string[], attrsEn: [] as string[] };
-    expect(dishEnglishGaps(base)).toEqual([]);
-    expect(dishEnglishGaps({ ...base, nameEn: '' })).toEqual(['英文名']);
-    expect(dishEnglishGaps({ ...base, intro: '慢炖两小时' })).toEqual(['介绍英文']);
-    expect(dishEnglishGaps({ ...base, attrs: ['微辣', '招牌'], attrsEn: ['Mild'] })).toEqual(['口味标签英文']);
-  });
-  it('长菜名：15 个字两行放得下，25 个字两行放不下；写了平板上的菜名看短名', () => {
-    expect(menuNameLines('一二三四五六七八九十一二三四五')).toBe(2);
-    const long = '一二三四五六七八九十一二三四五六七八九十一二三四五';
-    expect(longNameIssues({ name: long, menuName: '', nameEn: 'Pork' })).toEqual(['中文名两行放不下']);
-    expect(longNameIssues({ name: long, menuName: '短名', nameEn: 'Pork' })).toEqual([]);
-    expect(longNameIssues({ name: '红烧肉', menuName: '', nameEn: 'Braised pork belly with preserved mustard greens in soy' })).toEqual(['英文名两行放不下']);
-  });
-  it('照片文件名：编码、菜名都行，「-大图」是详情大图，不是图片的不收', () => {
-    expect(parsePhotoName('CP0123.jpg')).toEqual({ key: 'CP0123', slot: 'image' });
-    expect(parsePhotoName('红烧肉-大图.PNG')).toEqual({ key: '红烧肉', slot: 'detail' });
-    expect(parsePhotoName('说明.txt')).toBeNull();
-  });
 });
 
 describe('批量上传（MU4、MU28）', () => {
