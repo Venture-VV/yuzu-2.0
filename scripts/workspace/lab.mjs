@@ -21,15 +21,21 @@ export function localPort(text) {
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('未获得唯一的本机回环端口');
   return port;
 }
-function docker(args, extra = {}) {
+// 选择一次，后续启动、端口、就绪、备份和清理全部锁定到该套接字。
+export function localEndpoint(env, inspect) {
+  const endpoint = env.DOCKER_CONTEXT ? inspect(env.DOCKER_CONTEXT) : env.DOCKER_HOST || inspect();
+  if (!/^(?:unix:\/\/\/[^\r\n\0]+|npipe:\/\/\/\/\.\/pipe\/[\w.-]+)$/.test(endpoint)) throw new Error('测试只接受本机 Docker 套接字');
+  return endpoint;
+}
+function cli(args, extra = {}) {
   return execFileSync('docker', args, { env: { ...process.env, ...extra }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 45000 }).trim();
 }
 export async function lab(args) {
   const { files, workers } = labArgs(args);
   if (!existsSync(join(ROOT, 'node_modules/vitest/vitest.mjs'))) throw new Error('先运行 npm ci');
   if (readdirSync(ROOT).some((f) => /^\.env(?:\.|$)/.test(f) && f !== '.env.example')) throw new Error('请在没有本地 .env 配置的独立工作树里运行');
-  const endpoint = process.env.DOCKER_HOST || docker(['context', 'inspect', '--format', '{{.Endpoints.docker.Host}}']);
-  if (!endpoint.startsWith('unix://') && !endpoint.startsWith('npipe://')) throw new Error('测试只接受本机 Docker 套接字');
+  const endpoint = localEndpoint(process.env, (name) => cli(['context', 'inspect', '--format', '{{.Endpoints.docker.Host}}', ...(name ? ['--', name] : [])]));
+  const docker = (args, extra) => cli(['--host', endpoint, ...args], { DOCKER_CONTEXT: undefined, DOCKER_HOST: undefined, ...extra });
   const key = randomBytes(24).toString('hex');
   const name = 'yuzu_test_' + randomBytes(6).toString('hex');
   const started = performance.now();
@@ -76,7 +82,7 @@ export async function lab(args) {
     }
     const env = Object.fromEntries(['PATH', 'HOME', 'USER', 'TMPDIR', 'TEMP', 'TMP', 'LANG', 'SystemRoot'].filter((k) => process.env[k]).map((k) => [k, process.env[k]]));
     if (process.platform !== 'win32') {
-      commands = clients(cid, port);
+      commands = clients(cid, port, endpoint);
       env.PATH = commands + delimiter + env.PATH;
     }
     Object.assign(env, { APP_ENV: 'test', TEST_DATABASE_URL: 'postgres://postgres:' + key + '@127.0.0.1:' + port + '/' + name, TEST_WORKERS: String(workers), TEST_DB_TEMPLATE: '1' });
