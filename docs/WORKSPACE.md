@@ -44,7 +44,7 @@ npm run test:quick -- --isolated
 
 先准备本机的 `postgres:16-alpine` 镜像，按需自行执行 `docker pull postgres:16-alpine`。命令不拉取镜像，不挂载本机文件，不接受外部数据库地址。请用无个人配置的独立工作树。运行本机认可的代码，测试本身仍在本机执行。定向测试会创建随机命名的 PostgreSQL 16 临时库，仅映射到回环地址，默认至多 4 个工作进程。加 `--workers=1` 可在低资源机器串行运行。快测先跑无需数据库的用例，再用同一测试计划选择集成测试。运行完成或正常中断后检查容器已清除。进程遭强制终止时，用 `docker ps --filter label=org.yuzu.purpose=local-test` 识别遗留测试容器，只处理自己创建的实例。
 
-macOS 和 Linux 下备份用例用临时容器内同版的真实 pg_dump 与 pg_restore，数据经标准输入输出传递，原样保留失败状态。Windows 要先装 PostgreSQL 16 客户端。
+测试开始时按 Docker 的上下文选择规则锁定本机套接字，启动、就绪、备份与收尾共用。不会在切换默认上下文后误用另一台机器。macOS 和 Linux 下备份用例用临时容器内同版的真实 pg_dump 与 pg_restore，数据经标准输入输出传递，原样保留失败状态。Windows 要先装 PostgreSQL 16 客户端。
 
 共享验收设施按原有并发限制和独立验收流程执行。正式版本还需完整 CI、风险与迁移核对、浏览器、备份恢复与现场验收。参见 [TESTING](TESTING.md) 和 [VERIFICATION](VERIFICATION.md)。
 
