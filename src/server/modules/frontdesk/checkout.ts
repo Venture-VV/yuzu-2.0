@@ -30,7 +30,7 @@ import { applyGroupBuys } from '@shared/group-buy';
 import { checkoutServiceFee } from '@shared/frontdesk-billing';
 import { massageGiftNote } from '@shared/cashier-gifts';
 import { formatYuan } from '@shared/money';
-import { PREPAY_REASON, waivedOf } from '@shared/tag-deposit';
+import { PREPAY_REASON } from '@shared/tag-deposit';
 import { consumeDiscountGrant } from '../../auth/grants';
 import type { Tx } from '../../db';
 import { writeAudit } from '../../lib/audit';
@@ -72,7 +72,7 @@ import { lineDiscountsOf } from './line-discount-read';
 import { insertAutoDiscount } from './line-discounts';
 import { giftMassageLines, massageGiftOf } from './massage-gift';
 import { prepayQuote } from './prepay';
-import { depositsOf } from './tag-deposit-read';
+import { heldWaivedOf } from './tag-deposit-read';
 import { derivedKey, insertDeposit, settleDepositsAtCheckout } from './tag-deposits';
 import { assertPayByTogether } from './pay-by';
 import { verifyPayPinsForOp, walletPinsOf, withoutPins } from './pay-pin';
@@ -413,7 +413,7 @@ export async function checkout(deps: Deps, raw: CheckoutInputData, ctx: OpContex
     // 门店需求 1205-18 自动抹零：收款只要收 应收 − 单项打折 − 抹零（抹零在会员折扣、券都记好以后记成那一行的自动折扣）
     const dealTickets = new Set([...dealPlan.visits].filter(([, d]) => d.ticketCovered > 0).map(([id]) => id));
     // CX95：团员结账时已抹掉的零头（记在押着的预付上）算进全团的抹零，主手牌不再替团员补（来访已锁，押金的写入都先锁来访）
-    const waived = waivedOf(await depositsOf(tx, ids, true));
+    const waived = await heldWaivedOf(tx, ids);
     const round = await checkoutRoundOffOf(tx, rules.roundOff, {
       visitIds: ids,
       billIds,

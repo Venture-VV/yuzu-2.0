@@ -1,7 +1,7 @@
 // 手牌押金的只读部分（8.2.1，docs/V8221_CASHIER.md 第 5 节）：账单详情、结账核对从这里读，不加锁。
 // 单独一个文件：账单详情（visits.ts）要用，押金的写入（tag-deposits.ts）又要用账单详情，放在一起会互相引用。
 
-import type { TagDeposit } from '@shared/tag-deposit';
+import { waivedOf, type TagDeposit } from '@shared/tag-deposit';
 import type { Db } from '../../db';
 
 /** 这几次来访的押金（含已退的；按时间先后），储值扣的带本金、赠金构成。只读 */
@@ -19,4 +19,15 @@ export async function depositsOf(db: Db, visitIds: number[], onlyHeld = false): 
     roundOff: Number(d.roundOff ?? 0),
     split: principal === null ? null : { principal: Number(principal), bonus: Number(bonus) },
   }));
+}
+
+/**
+ * CX95：这几次来访押着的预付上记的、团员结账时抹掉的零头合计（分），结账在锁里读（来访已锁，押金的写入都先锁来访）。
+ * 只读算它要的三列（结账代码也跑在升级用例的旧库上，见 tests/upgrade-shift.test.ts）；条件与页面同一个函数 waivedOf
+ */
+export async function heldWaivedOf(db: Db, visitIds: number[]): Promise<number> {
+  if (visitIds.length === 0) return 0;
+  const rows = await db<{ method: string; status: 'held' | 'refunded'; roundOff: string | number }[]>`
+    SELECT method, status, round_off FROM tag_deposits WHERE visit_id IN ${db(visitIds)} AND status = 'held'`;
+  return waivedOf(rows.map((r) => ({ method: r.method as TagDeposit['method'], status: r.status, roundOff: Number(r.roundOff) })));
 }
