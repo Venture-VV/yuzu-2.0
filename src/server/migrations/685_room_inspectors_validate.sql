@@ -8,3 +8,7 @@ ALTER TABLE room_inspectors VALIDATE CONSTRAINT room_inspectors_staff_id_fkey;
 ALTER TABLE room_inspectors VALIDATE CONSTRAINT room_inspectors_added_by_fkey;
 ALTER TABLE room_inspectors VALIDATE CONSTRAINT room_inspectors_removed_by_fkey;
 ALTER TABLE room_inspectors VALIDATE CONSTRAINT room_inspectors_removed_check;
+ALTER TABLE room_inspector_saves VALIDATE CONSTRAINT room_inspector_saves_store_id_fkey;
+ALTER TABLE room_inspector_saves VALIDATE CONSTRAINT room_inspector_saves_saved_by_fkey;
+ALTER TABLE room_inspector_saves VALIDATE CONSTRAINT room_inspector_saves_staff_ids_check;
+ALTER TABLE room_inspector_saves VALIDATE CONSTRAINT room_inspector_saves_request_hash_check;

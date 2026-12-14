@@ -7,8 +7,9 @@
 //     （这两样写在 room-center-ops.ts 改房态的外壳里，房态行已锁）；别的路径让房间不再待清的，每分钟的任务收掉。
 // 只记分配，不改房态、不计费。手动指派带操作编号，照房态中心改房态的「结果待确认」（space_state，ref 是这一次的房间事件 clean_assign）；
 // 一键分配只分「还没人查的」，原样再发一次结果一样（已经分了的不会再分），带一个编号记在每一行上，同一编号原样重提不重复分。
-// 设查房员是「设成这几位」：原样再提交一次结果一样；别人刚改过（和打开时看到的不一样）的拒绝，刷新再改。
-// 加锁顺序（docs/LOCKING.md「房态中心」）：房态行（一间）→ 那间房的清扫行；一键分配一间一笔事务；设查房员只拿「这家店这一营业日的查房员」咨询锁。
+// 设查房员带操作编号（room_inspector_saves.client_key）：同一编号原样重提返回、内容不同拒绝；别人刚改过（和打开时看到的不一样）的拒绝，刷新再改。
+// 加锁顺序（docs/LOCKING.md「房态中心」）：房态行（一间）→「这家店这一营业日的查房员」咨询锁（共享）→ 那间房的清扫行；一键分配一间一笔事务；
+// 设查房员：操作编号锁 → 查房员咨询锁（独占）。派房时在共享锁里再核对这人还是查房员：撤掉的那一刻以后不会再派给他（Codex 审查 #541）。
 
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
@@ -20,6 +21,7 @@ import type { Db, Sql, Tx } from '../db';
 import { writeAudit } from '../lib/audit';
 import { ctxOf, type Actor, type Deps, type OpContext } from '../lib/context';
 import { conflict, unprocessable } from '../lib/errors';
+import { lockOpKey } from '../lib/fences';
 import { hashRequest } from '../lib/idempotency';
 import { currentStoreId, forEachStore } from '../lib/store-context';
 import { eachIsolated } from '../lib/throttle';
@@ -36,6 +38,7 @@ export const CleanAssignInput = z.object({ clientKey, staffId: z.number('请选�
 export const CleanAutoInput = z.object({ clientKey });
 const staffIds = z.array(z.number().int().positive()).max(200);
 export const InspectorsInput = z.object({
+  clientKey,
   /** 今天的查房员设成这几位（空 = 全撤掉） */
   staffIds: staffIds.refine((ids) => new Set(ids).size <= MAX_INSPECTORS, `查房员最多 ${MAX_INSPECTORS} 位`),
   /** 打开时看到的今天的查房员：和库里现在的不一样说明别人刚改过 */
@@ -64,6 +67,20 @@ async function inspectorIds(db: Db, day: string): Promise<number[]> {
   const rows = await db<{ staffId: number }[]>`
     SELECT staff_id FROM room_inspectors WHERE store_id = ${currentStoreId()} AND business_date = ${day} AND removed_at IS NULL ORDER BY added_at, id`;
   return rows.map((r) => Number(r.staffId));
+}
+
+/** 「这家店这一营业日的查房员」咨询锁：设查房员拿独占，派房拿共享（派房之间不互相等，和改名单串行） */
+const inspectorLock = (tx: Tx, day: string, shared: boolean) => {
+  const key = `yuzu.room_inspectors:${currentStoreId()}:${day}`;
+  return shared ? tx`SELECT pg_advisory_xact_lock_shared(hashtextextended(${key}, 0))` : tx`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))`;
+};
+
+/** 拿着查房员共享锁：这人此刻还是这一营业日的查房员 */
+async function stillInspector(tx: Tx, day: string, staffId: number): Promise<boolean> {
+  await inspectorLock(tx, day, true);
+  const [row] = await tx`
+    SELECT 1 FROM room_inspectors WHERE store_id = ${currentStoreId()} AND business_date = ${day} AND staff_id = ${staffId} AND removed_at IS NULL`;
+  return !!row;
 }
 
 /**
@@ -125,20 +142,40 @@ export async function inspectorBoard(db: Db, deps: Pick<Deps, 'config'>, at = ne
   return { date: today, attendance, staff: list };
 }
 
-/** 设今天的查房员：设成 staffIds 这几位（只能是本店康美部的员工）；撤掉的记撤的人与时刻，手上还没查完的房照旧挂着、要换人选中那间改派 */
-export async function setInspectors(deps: Deps, raw: unknown, ctx: OpContext): Promise<InspectorBoard> {
+/**
+ * 设今天的查房员：设成 staffIds 这几位（只能是本店康美部的员工）；撤掉的记撤的人与时刻，手上还没查完的房照旧挂着、要换人选中那间改派。
+ * 操作编号（咨询锁）→ 同编号保存过的原样返回（内容不同拒绝）→ 查房员咨询锁（独占）→ 和打开时看到的比对 → 撤掉、插入、记一次保存与审计
+ */
+export async function setInspectors(deps: Deps, raw: unknown, ctx: OpContext): Promise<InspectorBoard & { replayed: boolean }> {
   const input = parse(InspectorsInput, raw);
   const want = [...new Set(input.staffIds)];
+  const seen = [...new Set(input.seen)];
+  const requestHash = hashRequest({ op: 'room_inspectors_set', staffIds: [...want].sort((a, b) => a - b), seen: [...seen].sort((a, b) => a - b) });
   const at = ctx.at ?? new Date();
   return deps.sql.begin(async (tx) => {
     await setTxTimeouts(tx);
+    await lockOpKey(tx, input.clientKey);
+    const [done] = await tx<{ requestHash: string; businessDate: string }[]>`
+      SELECT request_hash, business_date::text AS business_date FROM room_inspector_saves WHERE client_key = ${input.clientKey}`;
+    if (done) {
+      if (done.requestHash !== requestHash) throw conflict('IDEMPOTENCY_CONFLICT', '这个操作编号已经用在另一次「设查房员」上了，请关掉窗口重新打开再设');
+      // 原样重提（上一次的回应没收到）：已经设好了，返回现在的名单，不再改
+      return { ...(await inspectorBoard(tx, deps, at, done.businessDate)), replayed: true };
+    }
     const today = await businessDate(tx, deps, at);
-    // 同一家店同一营业日的查房员一次只让一个人改（两位主管同时改，后到的看到先改好的那份再比对）
-    await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`yuzu.room_inspectors:${currentStoreId()}:${today}`}, 0))`;
+    // 同一家店同一营业日的查房员一次只让一个人改；派房拿的是同一把锁的共享锁
+    await inspectorLock(tx, today, false);
     const now = await inspectorIds(tx, today);
     const same = (a: readonly number[], b: readonly number[]) => a.length === b.length && a.every((x) => b.includes(x));
-    if (same(now, want)) return inspectorBoard(tx, deps, at, today);
-    if (!same(now, [...new Set(input.seen)])) throw conflict('INSPECTORS_CHANGED', '今天的查房员刚被别人改过，请刷新看一下再改');
+    const record = () => tx`
+      INSERT INTO room_inspector_saves (business_date, client_key, request_hash, staff_ids, saved_by, saved_at)
+      VALUES (${today}, ${input.clientKey}, ${requestHash}, ${want}, ${ctx.actor.id}, ${at})`;
+    // 库里已经是这几位（别人刚好设成一样的）：记下这一次，不改名单、不记审计
+    if (same(now, want)) {
+      await record();
+      return { ...(await inspectorBoard(tx, deps, at, today)), replayed: false };
+    }
+    if (!same(now, seen)) throw conflict('INSPECTORS_CHANGED', '今天的查房员刚被别人改过，请刷新看一下再改');
     const board = await inspectorBoard(tx, deps, at, today);
     const known = new Map(board.staff.map((s) => [s.id, s]));
     const bad = want.filter((id) => !now.includes(id) && !known.has(id));
@@ -149,6 +186,7 @@ export async function setInspectors(deps: Deps, raw: unknown, ctx: OpContext): P
       await tx`UPDATE room_inspectors SET removed_by = ${ctx.actor.id}, removed_at = ${at}
         WHERE store_id = ${currentStoreId()} AND business_date = ${today} AND removed_at IS NULL AND staff_id IN ${tx(removed)}`;
     for (const id of added) await tx`INSERT INTO room_inspectors (business_date, staff_id, added_by, added_at) VALUES (${today}, ${id}, ${ctx.actor.id}, ${at})`;
+    await record();
     const name = (id: number) => known.get(id)?.name ?? `#${id}`;
     await writeAudit(tx, {
       staffId: ctx.actor.id,
@@ -159,7 +197,7 @@ export async function setInspectors(deps: Deps, raw: unknown, ctx: OpContext): P
       ip: ctx.ip,
       businessDate: today,
     });
-    return inspectorBoard(tx, deps, at, today);
+    return { ...(await inspectorBoard(tx, deps, at, today)), replayed: false };
   });
 }
 
@@ -193,7 +231,8 @@ export async function assignClean(deps: Deps, spaceId: number, raw: unknown, ctx
     const f = (await loadRoomFacts(tx, today, [spaceId])).get(spaceId);
     const dirty = dirtyRoom(f);
     if (!f || !dirty) throw conflict('ROOM_NOT_DIRTY', `${f ? roomLabel(f.space) : '这间房'} 现在不是待清，不用指派打扫，请刷新`);
-    const who = (await inspectorBoard(tx, deps, at, today)).staff.find((s) => s.id === input.staffId && s.inspector);
+    // 拿着查房员共享锁核对：和撤掉查房员串行，撤掉以后不会再派给他
+    const who = (await stillInspector(tx, today, input.staffId)) ? (await inspectorBoard(tx, deps, at, today)).staff.find((s) => s.id === input.staffId) : undefined;
     if (!who) throw unprocessable('NOT_INSPECTOR', '选的人不是今天的查房员：先在「查房员」里把他设上，或刷新后重选');
     const before = await openTaskOf(tx, spaceId);
     if (before && Number(before.assigneeId) === who.id) throw conflict('CLEAN_SAME', `${roomLabel(f.space)} 已经是 ${who.name} 在查`);
@@ -238,6 +277,8 @@ export async function autoAssignClean(deps: Deps, raw: unknown, ctx: OpContext):
         const f = (await loadRoomFacts(tx, today, [p.spaceId])).get(p.spaceId);
         const d = dirtyRoom(f);
         if (!f || !d || (await openTaskOf(tx, p.spaceId))) return 0;
+        // 分的时候读的名单可能过时了：拿着查房员共享锁再核对，这一会儿被撤掉的不再派（这间留给下一次一键分配或手动指派）
+        if (!(await stillInspector(tx, today, p.staffId))) return 0;
         const [row] = await tx<{ id: number }[]>`
           INSERT INTO room_clean_tasks (client_key, space_id, dirty_since, assignee_id, mode, assigned_by, assigned_at)
           VALUES (${input.clientKey}, ${p.spaceId}, ${d.since}, ${p.staffId}, 'auto', ${ctx.actor.id}, ${at})

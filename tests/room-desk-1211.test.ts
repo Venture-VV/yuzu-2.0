@@ -494,7 +494,7 @@ describe('需求 7 待清房指派、需求 9 记录查询', () => {
     await createStaff(ctx.sql, { username: 'rd-km', displayName: '康美小周', role: 'clerk', position: 'kangmei.staff', password: 'unused-Pass-1211', mustChangePassword: false });
     const who = ((await api(ctx.app, ctx.clerk, 'GET', '/api/room-center/inspectors')).body as InspectorBoard).staff.find((x) => x.username === 'rd-km')!;
     expect(who).toMatchObject({ inspector: false });
-    expect((await api(ctx.app, ctx.clerk, 'POST', '/api/room-center/inspectors', { staffIds: [who.id], seen: [] })).status).toBe(200);
+    expect((await api(ctx.app, ctx.clerk, 'POST', '/api/room-center/inspectors', { clientKey: randomUUID(), staffIds: [who.id], seen: [] })).status).toBe(200);
     // 空闲的房间不能派
     expect((await post('S503', 'clean-assign', { staffId: who.id })).body.error.code).toBe('ROOM_NOT_DIRTY');
     expect((await post('S501', 'clean-assign', { staffId: who.id })).status).toBe(200);

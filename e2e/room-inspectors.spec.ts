@@ -74,7 +74,7 @@ async function setMine(page: Page, staffId: number, on: boolean) {
   const b = await json<InspectorBoard>(page, 'get', '/api/room-center/inspectors');
   const seen = b.staff.filter((s) => s.inspector).map((s) => s.id);
   const staffIds = seen.filter((id) => id !== staffId).concat(on ? [staffId] : []);
-  await json(page, 'post', '/api/room-center/inspectors', { staffIds, seen });
+  await json(page, 'post', '/api/room-center/inspectors', { clientKey: randomUUID(), staffIds, seen });
 }
 
 test.describe('前端线 · 房态 · 查房员（店主 2026-12-14）', () => {

@@ -2,12 +2,13 @@
  * 查房员（店主 2026-12-14，docs/CRM_ROOM_FLOW.md 第 49 节）：主管从当天在班的康美部员工里点几位当今天的查房员，
  * 待清的技师房、床位只派给他们——选中那间输 qs 手动指派只在查房员里选，上面一条「一键分配」按床位均匀分。
  * 这里是设查房员的窗口：列出本店康美部的员工、在不在班、今天查完几间（几床）、手上几间，勾上的就是今天的查房员。
+ * 每次保存带一个操作编号；没收到回应（结果不确定）时记住这次提交，勾选锁住，「再试一次」原样重提同一个编号，不会把别人后来改的名单改回去。
  */
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { inspectorLoadText, MAX_INSPECTORS, type InspectorBoard, type InspectorStaff } from '@shared/room-center-1211';
 import { api, isRejected } from '../../lib/api';
-import { cn } from '../../lib/utils';
+import { cn, uuid } from '../../lib/utils';
 import { Dialog } from '../../components/Overlay';
 import { Badge, Button, Notice } from '../../components/ui';
 
@@ -34,25 +35,35 @@ export function InspectorsDialog({ onClose, onSaved }: { onClose: () => void; on
   const [picked, setPicked] = useState<Set<number> | null>(null);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  // 结果不确定的那一次提交：原样留着，再点保存就用同一个操作编号重提
+  const [pending, setPending] = useState<{ clientKey: string; staffIds: number[]; seen: number[] } | null>(null);
   const b = q.data;
   const seen = b ? b.staff.filter((s) => s.inspector).map((s) => s.id) : [];
-  const on = picked ?? new Set(seen);
+  const on = pending ? new Set(pending.staffIds) : (picked ?? new Set(seen));
   const toggle = (id: number, yes: boolean) => setPicked(new Set([...on].filter((x) => x !== id).concat(yes ? [id] : [])));
   const save = async () => {
     if (!b || busy) return;
+    const req = pending ?? { clientKey: uuid(), staffIds: [...on], seen };
     setBusy(true);
     setProblem(null);
     try {
-      const r = await api.post<InspectorBoard>('/api/room-center/inspectors', { staffIds: [...on], seen });
+      const r = await api.post<InspectorBoard>('/api/room-center/inspectors', req);
+      setPending(null);
       refresh();
       onSaved(r);
     } catch (e) {
-      if (isRejected(e) && e.code === 'INSPECTORS_CHANGED') {
+      if (!isRejected(e)) {
+        setPending(req);
+        setProblem('没连上，不知道设没设好：点「再试一次」按刚才的勾选原样核对一次（设过的不会重复设）');
+        return;
+      }
+      setPending(null);
+      if (e.code === 'INSPECTORS_CHANGED') {
         // 别人刚改过：显示库里现在的名单，再勾一遍
         setPicked(null);
         void q.refetch();
       }
-      setProblem(isRejected(e) ? e.message : '没连上：可能已经设好了，再点一次保存核对（设成一样的不会重复记）');
+      setProblem(e.message);
     } finally {
       setBusy(false);
     }
@@ -70,7 +81,7 @@ export function InspectorsDialog({ onClose, onSaved }: { onClose: () => void; on
             取消
           </Button>
           <Button loading={busy} disabled={!b || on.size > MAX_INSPECTORS} onClick={() => void save()} data-testid="insp-save">
-            保存（{on.size} 位）
+            {pending ? '再试一次' : `保存（${on.size} 位）`}
           </Button>
         </>
       }
@@ -95,7 +106,14 @@ export function InspectorsDialog({ onClose, onSaved }: { onClose: () => void; on
               )}
               data-testid={`insp-row-${s.id}`}
             >
-              <input type="checkbox" className="size-4 accent-[var(--color-pine)]" checked={yes} onChange={(e) => toggle(s.id, e.target.checked)} data-testid={`insp-check-${s.id}`} />
+              <input
+                type="checkbox"
+                className="size-4 accent-[var(--color-pine)]"
+                checked={yes}
+                disabled={!!pending}
+                onChange={(e) => toggle(s.id, e.target.checked)}
+                data-testid={`insp-check-${s.id}`}
+              />
               <span className="flex min-w-0 flex-1 flex-col">
                 <span className="flex flex-wrap items-center gap-1.5 text-[14px] font-semibold text-ink">
                   {s.name}
