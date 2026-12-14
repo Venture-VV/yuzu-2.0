@@ -37,6 +37,7 @@
     "scorecard": "node scripts/scorecard.mjs",
     "evolve:preflight": "node scripts/evolve-preflight.mjs",
     "evolve:req-probe": "node scripts/req-probe.mjs",
+    "evolve:pending": "node scripts/pending-digest.mjs",
     "review:tier": "node scripts/review-tier.mjs",
     "check:migrations": "node scripts/check-migrations.mjs",
     "test:watch": "vitest",
