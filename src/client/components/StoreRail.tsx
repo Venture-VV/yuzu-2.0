@@ -306,12 +306,12 @@ function Domain({ domain, ctx }: { domain: StoreNavDomain; ctx: DomainCtx }) {
               ? 'flex h-11 w-full items-center gap-2.5 rounded-lg px-3 text-[13px] font-bold'
               : ctx.iconOnly
                 ? 'flex size-11 items-center justify-center rounded-[12px]'
-                : 'flex w-[64px] flex-col items-center gap-0.5 rounded-[14px] py-2 text-[12px] font-semibold short:gap-0 short:rounded-[12px] short:py-1 tiny:py-[3px]',
+                : 'flex w-[64px] flex-col items-center gap-0.5 rounded-[14px] py-2 text-[12px] font-semibold short:gap-0 short:rounded-[12px] short:py-1 tiny:py-[3px] tiny:leading-[13px]',
             headerOn ? cn('nav-on text-paper', !ctx.pillDrawn && 'bg-white/12') : here ? 'text-paper' : 'text-paper/60 hover:bg-white/6 hover:text-paper',
             flyoutOpen && 'bg-white/12 text-paper',
           )}
         >
-          <Icon className={cn(ctx.expanded ? 'size-[18px] shrink-0' : 'size-[21px] short:size-[18px]')} strokeWidth={here ? 2.2 : 1.8} />
+          <Icon className={cn(ctx.expanded ? 'size-[18px] shrink-0' : cn('size-[21px] short:size-[18px]', !ctx.iconOnly && 'tiny:size-4'))} strokeWidth={here ? 2.2 : 1.8} />
           <span className={cn(ctx.expanded && 'flex-1 text-left', ctx.iconOnly && 'sr-only')}>{domain.label}</span>
           {ctx.expanded ? (
             <ChevronDown className={cn('size-4 shrink-0 text-paper/50 transition-transform', open && 'rotate-180')} />
@@ -383,6 +383,8 @@ function ItemLink({ item, ctx, level, title }: { item: StoreNavItem; ctx: Domain
                 : cn(
                     'flex flex-col items-center gap-0.5 rounded-[14px] font-semibold short:gap-0 short:rounded-[12px]',
                     level === 'sub' ? 'w-[60px] py-1.5 text-[12px] short:py-1 tiny:py-[3px]' : 'w-[64px] py-2 text-[12px] short:py-1 tiny:py-[3px]',
+                    // 780 高以下（1280 × 720、平板横屏）：字的行高收到 13（原来 18.6），一组一个入口的组多了（店主 2026-12-14 拆成九组），九组加当前组的五个入口不用滚动
+                    'tiny:leading-[13px]',
                   ),
             isActive ? cn('nav-on text-paper', !ctx.pillDrawn && 'bg-white/12') : 'text-paper/60 hover:bg-white/6 hover:text-paper',
           )
@@ -392,7 +394,11 @@ function ItemLink({ item, ctx, level, title }: { item: StoreNavItem; ctx: Domain
           <>
             {isActive && !ctx.pillDrawn && <span className={cn('absolute top-1/2 h-6 w-1 -translate-y-1/2 rounded-r-full bg-yuzu', ctx.expanded ? '-left-2' : '-left-[10px]')} />}
             <Icon
-              className={cn('shrink-0', ctx.expanded ? 'size-[18px]' : level === 'sub' ? 'size-[17px] short:size-4' : 'size-[21px] short:size-[18px]', ctx.expanded && level === 'sub' && 'size-4')}
+              className={cn(
+                'shrink-0',
+                ctx.expanded ? 'size-[18px]' : level === 'sub' ? 'size-[17px] short:size-4' : cn('size-[21px] short:size-[18px]', !ctx.iconOnly && 'tiny:size-4'),
+                ctx.expanded && level === 'sub' && 'size-4',
+              )}
               strokeWidth={isActive ? 2.2 : 1.8}
             />
             <span className={cn(ctx.iconOnly && 'sr-only')}>{item.label}</span>

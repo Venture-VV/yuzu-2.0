@@ -4,6 +4,7 @@
 // 8.1.15（《浴族系统需求汇总》系统整体，docs/YUZU_REQ_V8115.md 3.G）：按业务域分成七组——前台、餐饮、房态、技师、
 // 会员、财务、设置；每一组下面是二级入口。主导航展开时是带分组标题的侧栏（分组能折起来），收起时是一列业务域的
 // 图标，点一下弹出这一组的二级入口（src/client/components/StoreRail.tsx）。新页面在对应的组里末尾加一行。
+// 店主 2026-12-14：「房态」组拆成康美养生、项目安排、休闲娱乐三组（各一个入口），一共九组。
 
 import {
   Banknote,
@@ -66,7 +67,7 @@ export interface StoreNavItem {
 /** 门店的工作页面（对客导览、全店公示不算）：ERP「返回门店」、门户的 CRM 落地页按它判断 */
 export const isStoreWorkPage = (n: StoreNavItem) => !n.guestFacing && !n.noticeBoard;
 
-export type StoreNavDomainKey = 'frontdesk' | 'dining' | 'rooms' | 'technicians' | 'members' | 'finance' | 'settings';
+export type StoreNavDomainKey = 'frontdesk' | 'dining' | 'kangmei' | 'arrange' | 'leisure' | 'technicians' | 'members' | 'finance' | 'settings';
 
 export interface StoreNavDomain {
   key: StoreNavDomainKey;
@@ -118,9 +119,11 @@ const STORE_NAV: StoreNavDomain[] = [
       // 菜品管理（8.1.15）菜单配置第 1 批（MC23）起在「后台 → 餐饮」：只有菜品权限的从「CRM 设置」进，主导航不再单列「菜品」
     ],
   },
+  // 店主 2026-12-14：原来「房态」组下的康美养生、项目安排、休闲娱乐各自单独成一组，「房态」这一组不要了
+  // （docs/CRM_ROOM_FLOW.md 第 50 节）。一组只有一个入口时侧栏上直接是那一页的链接（StoreRail 的 single）
   {
-    key: 'rooms',
-    label: '房态',
+    key: 'kangmei',
+    label: '康美养生',
     icon: BedDouble,
     items: [
       // 房态中心（8.1.16，docs/ROOM_CENTER_V8115.md）：按房型看全部房间的状态，原来的「客房」页（房态看板、平面图、派对房）并进来（/rooms 跳过去）。
@@ -136,6 +139,13 @@ const STORE_NAV: StoreNavDomain[] = [
         perm: ['room.operate', 'room.housekeep', 'technician.dispatch', 'frontdesk.checkout', 'dining.orderWater', 'dining.orderFruit'],
         when: (s) => s.rooms || ROOM_CENTER_DESK_PERMISSIONS.some((p) => s.permissions.includes(p)),
       },
+    ],
+  },
+  {
+    key: 'arrange',
+    label: '项目安排',
+    icon: ListChecks,
+    items: [
       // 项目安排（CRM 房态流程优化 P04 需求 12，店主 2026-12-08）：几位客人一张表、一次出单；与房态中心的登记同一组岗位（派钟 + 前台操作），技师功能开着才有
       {
         to: '/crm/room-arrange',
@@ -144,8 +154,16 @@ const STORE_NAV: StoreNavDomain[] = [
         perm: 'technician.dispatch',
         when: (s) => s.technicians && s.permissions.includes('frontdesk.operate'),
       },
+    ],
+  },
+  {
+    key: 'leisure',
+    label: '休闲娱乐',
+    icon: Gamepad2,
+    items: [
       // 休闲娱乐（8.2.20，docs/V82220_LEISURE.md）：网吧、桌球按台位刷手牌计时；有开单权限的岗位都有入口
       // 第二份文档需求 3：休闲娱乐板块（轰趴房、电竞房这些房间在页头「房间」，/crm/leisure/rooms）；没有开单权限、只看房态或打扫的岗位直接进「房间」
+      // （两个入口谁看得到互斥，这一组侧栏上总是一个链接）
       { to: '/crm/leisure', label: '休闲娱乐', icon: Gamepad2, perm: 'room.operate' },
       {
         to: '/crm/leisure/rooms',

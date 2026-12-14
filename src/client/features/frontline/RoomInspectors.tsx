@@ -1,8 +1,8 @@
 /**
- * 查房员（店主 2026-12-14，docs/CRM_ROOM_FLOW.md 第 49 节）：主管从当天在班的康美部员工里点几位当今天的查房员，
- * 待清的技师房、床位只派给他们——选中那间输 qs 手动指派只在查房员里选，「一键分配」按床位均匀分。
- * 这里是页头「查房」打开的窗口（店主 2026-12-14：不在房态页上常驻占一行，点入口弹窗看）：最上面是还没派查房员的待清房和「一键分配」，
- * 下面列本店康美部的员工、在不在班、今天查完几间（几床）、手上几间，勾上的就是今天的查房员。
+ * 清房员、查房员（店主 2026-12-14，docs/CRM_ROOM_FLOW.md 第 49、50 节）：主管从当天在班的康美部员工里点几位当今天的清房员 / 查房员，
+ * 待清的技师房、床位只派给清房员，待查的只派给查房员（两套一样的逻辑）——选中那间输 qs 手动指派只在那一套里选，「一键分配」按床位均匀分。
+ * 这里是房态页「待清」「待查」两个分类下的「派清房 / 派查房」打开的窗口（不在房态页上常驻占一行，点入口弹窗看）：
+ * 最上面是还没派人的待清 / 待查房和「一键分配」，下面列本店康美部的员工、在不在班、今天清完 / 查完几间（几床）、手上几间，勾上的就是今天的这一套。
  * 每次保存带一个操作编号（R14 结果待确认）：发之前把编号与原请求存进本机浏览器并读回核对，存不下就不发；
  * 没收到回应（断网、超时、服务器出错）的留着，勾选锁住、按钮变「再试一次」原样重提同一个编号——关掉窗口、刷新页面回来照样在；
  * 服务端同编号只返回、不再改，所以不会把别人后来改的名单改回去。成功或明确被拒绝才删；别的营业日留下的不再提交，直接删。
@@ -11,7 +11,7 @@
  */
 import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { inspectorLoadText, MAX_INSPECTORS, type InspectorBoard } from '@shared/room-center-1211';
+import { CLEAN_DUTY_STAFF, inspectorLoadText, MAX_INSPECTORS, type CleanDuty, type InspectorBoard } from '@shared/room-center-1211';
 import { api, isRejected } from '../../lib/api';
 import { useSession } from '../../lib/session';
 import { cn, uuid } from '../../lib/utils';
@@ -20,7 +20,9 @@ import { Badge, Button, Notice } from '../../components/ui';
 
 const KEY = ['room-inspectors'] as const;
 const PATH = '/api/room-center/inspectors';
-const fetchBoard = () => api.get<InspectorBoard>(PATH);
+const fetchBoard = (duty: CleanDuty) => api.get<InspectorBoard>(`${PATH}?duty=${duty}`);
+/** 这一套管的房（待清 / 待查）与做的事（清 / 查） */
+export const DUTY_WORDS: Record<CleanDuty, { status: string; verb: string }> = { clean: { status: '待清', verb: '清' }, inspect: { status: '待查', verb: '查' } };
 
 /** 结果待确认的那一次保存：谁、哪家店、哪个营业日、操作编号、原请求 */
 interface InspectorsPending {
@@ -32,16 +34,17 @@ interface InspectorsPending {
   seen: number[];
 }
 const PENDING_FIELDS = ['clientKey', 'date', 'seen', 'staffId', 'staffIds', 'storeId'].join();
-const PENDING_KEY = 'yuzu.roomInspectors.pending.v1';
+/** 两套各记各的（查房员沿用 684 以来的键：升级前留下的那一次照样认得） */
+const PENDING_KEY: Record<CleanDuty, string> = { inspect: 'yuzu.roomInspectors.pending.v1', clean: 'yuzu.roomCleaners.pending.v1' };
 const PENDING_STORE_FAILED = '本机浏览器存不下「结果待确认」的记录（存储空间已满或被禁用），为防止断网后把名单改错，这次没有保存。请联系店主清理浏览器数据，或换一台电脑。';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const posId = (x: unknown) => Number.isSafeInteger(x) && (x as number) > 0;
 const ids = (v: unknown) => Array.isArray(v) && v.length <= MAX_INSPECTORS && v.every(posId) && new Set(v).size === v.length;
 
 /** 本机记着的那一次：格式不对、不是本人在本店存的，一律不认（不列、不发） */
-function readPending(staffId: number, storeId: number): InspectorsPending | null {
+function readPending(duty: CleanDuty, staffId: number, storeId: number): InspectorsPending | null {
   try {
-    const v = JSON.parse(localStorage.getItem(PENDING_KEY) ?? 'null') as Record<string, unknown> | null;
+    const v = JSON.parse(localStorage.getItem(PENDING_KEY[duty]) ?? 'null') as Record<string, unknown> | null;
     if (!v || typeof v !== 'object' || Array.isArray(v) || Object.keys(v).sort().join() !== PENDING_FIELDS) return null;
     const ok =
       typeof v.clientKey === 'string' &&
@@ -59,12 +62,13 @@ function readPending(staffId: number, storeId: number): InspectorsPending | null
 }
 
 /** 存进本机并读回核对；存不下返回 false */
-function writePending(p: InspectorsPending | null): boolean {
+function writePending(duty: CleanDuty, p: InspectorsPending | null): boolean {
   const raw = p ? JSON.stringify(p) : null;
+  const key = PENDING_KEY[duty];
   try {
-    if (raw === null) localStorage.removeItem(PENDING_KEY);
-    else localStorage.setItem(PENDING_KEY, raw);
-    return localStorage.getItem(PENDING_KEY) === raw;
+    if (raw === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, raw);
+    return localStorage.getItem(key) === raw;
   } catch {
     return false;
   }
@@ -72,7 +76,7 @@ function writePending(p: InspectorsPending | null): boolean {
 
 const UNSURE = '没连上，不知道设没设好：点「再试一次」按那次的勾选原样核对一次（设过的不会重复设，也不会盖掉别人后来的改动）';
 
-/** 设查房员、指派、一键分配以后：各处的查房员名单都重新取 */
+/** 设清房员 / 查房员、指派、一键分配以后：各处的名单都重新取（两套一起） */
 export function useRefreshInspectors() {
   const qc = useQueryClient();
   return () => void qc.invalidateQueries({ queryKey: KEY });
@@ -86,20 +90,25 @@ export interface AutoOutcome {
 }
 
 export function InspectorsDialog({
+  duty,
   waiting,
   autoBusy,
   onAuto,
   onClose,
   onSaved,
 }: {
-  /** 还没派查房员的待清房（房号） */
+  /** 哪一套：clean 清房员（待清的房）/ inspect 查房员（待查的房） */
+  duty: CleanDuty;
+  /** 还没派人的待清 / 待查房（房号） */
   waiting: string[];
   autoBusy: boolean;
   onAuto: () => Promise<AutoOutcome | null>;
   onClose: () => void;
   onSaved: (b: InspectorBoard) => void;
 }) {
-  const q = useQuery({ queryKey: [...KEY, 'dialog'], queryFn: fetchBoard, refetchOnMount: 'always' });
+  const q = useQuery({ queryKey: [...KEY, duty, 'dialog'], queryFn: () => fetchBoard(duty), refetchOnMount: 'always' });
+  const who = CLEAN_DUTY_STAFF[duty];
+  const words = DUTY_WORDS[duty];
   const session = useSession();
   const me = session.staff.id;
   const storeId = session.store.id;
@@ -107,7 +116,7 @@ export function InspectorsDialog({
   const [picked, setPicked] = useState<Set<number> | null>(null);
   const [busy, setBusy] = useState(false);
   // 结果不确定的那一次提交（本机记着的）：原样留着，再点就用同一个操作编号重提
-  const [pending, setPending] = useState<InspectorsPending | null>(() => readPending(me, storeId));
+  const [pending, setPending] = useState<InspectorsPending | null>(() => readPending(duty, me, storeId));
   const [problem, setProblem] = useState<string | null>(() => (pending ? UNSURE : null));
   const [autoNote, setAutoNote] = useState<AutoOutcome | null>(null);
   const b = q.data;
@@ -115,16 +124,16 @@ export function InspectorsDialog({
   useEffect(() => {
     // 别的营业日留下的：那天的名单已经不用了，不再提交
     if (!stale) return;
-    writePending(null);
+    writePending(duty, null);
     setPending(null);
     setProblem(null);
-  }, [stale]);
+  }, [stale, duty]);
   const seen = b ? b.staff.filter((s) => s.inspector).map((s) => s.id) : [];
   const on = pending ? new Set(pending.staffIds) : (picked ?? new Set(seen));
   const toggle = (id: number, yes: boolean) => setPicked(new Set([...on].filter((x) => x !== id).concat(yes ? [id] : [])));
   const changed = on.size !== seen.length || seen.some((id) => !on.has(id));
   // 一键分配按库里存着的名单分：勾了没保存的、结果待确认的先保存
-  const autoBlock = !b ? '正在取查房员…' : pending ? '上次保存还没确认：先点「再试一次」' : changed ? '勾选改了还没保存：先保存查房员' : !seen.length ? '今天还没设查房员：先在下面勾上、保存' : null;
+  const autoBlock = !b ? `正在取${who}…` : pending ? '上次保存还没确认：先点「再试一次」' : changed ? `勾选改了还没保存：先保存${who}` : !seen.length ? `今天还没设${who}：先在下面勾上、保存` : null;
   const auto = async () => {
     setAutoNote(null);
     setAutoNote(await onAuto());
@@ -133,7 +142,7 @@ export function InspectorsDialog({
     if (!b || busy || stale) return;
     const req = pending ?? { clientKey: uuid(), staffId: me, storeId, date: b.date, staffIds: [...on], seen };
     // 发之前存进本机并读回核对：存不下就不发（回应丢了以后找不回原编号）
-    if (!pending && !writePending(req)) {
+    if (!pending && !writePending(duty, req)) {
       setProblem(PENDING_STORE_FAILED);
       return;
     }
@@ -141,8 +150,8 @@ export function InspectorsDialog({
     setBusy(true);
     setProblem(null);
     try {
-      const r = await api.post<InspectorBoard>(PATH, { clientKey: req.clientKey, staffIds: req.staffIds, seen: req.seen });
-      writePending(null);
+      const r = await api.post<InspectorBoard>(PATH, { clientKey: req.clientKey, duty, staffIds: req.staffIds, seen: req.seen });
+      writePending(duty, null);
       setPending(null);
       refresh();
       onSaved(r);
@@ -151,7 +160,7 @@ export function InspectorsDialog({
         setProblem(UNSURE);
         return;
       }
-      writePending(null);
+      writePending(duty, null);
       setPending(null);
       if (e.code === 'INSPECTORS_CHANGED') {
         // 别人刚改过：显示库里现在的名单，再勾一遍
@@ -168,8 +177,8 @@ export function InspectorsDialog({
       open
       onClose={onClose}
       width="max-w-xl"
-      title="查房"
-      description={b ? `${b.date} 营业日 · 勾上的是今天的查房员；待清的技师房、床位只派给他们，一键分配按床位均匀分` : '正在取本店康美部的员工…'}
+      title={who}
+      description={b ? `${b.date} 营业日 · 勾上的是今天的${who}；${words.status}的技师房、床位只派给他们，一键分配按床位均匀分` : '正在取本店康美部的员工…'}
       footer={
         <>
           <Button variant="secondary" onClick={onClose}>
@@ -181,16 +190,19 @@ export function InspectorsDialog({
         </>
       }
     >
-      <div className="flex flex-col gap-2" data-testid="inspectors-dialog">
+      <div className="flex flex-col gap-2" data-testid="inspectors-dialog" data-duty={duty}>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-[10px] border border-line bg-paper-2 px-3 py-2" data-testid="insp-waiting">
           <span className="min-w-0 flex-1 text-[13px] text-ink-2">
             {waiting.length ? (
               <>
-                <b className="num text-ink">待清 {waiting.length} 间</b>还没派查房员：{waiting.slice(0, 12).join('、')}
+                <b className="num text-ink">
+                  {words.status} {waiting.length} 间
+                </b>
+                还没派{who}：{waiting.slice(0, 12).join('、')}
                 {waiting.length > 12 ? ' 等' : ''}
               </>
             ) : (
-              '待清的房间都有人在查了'
+              `${words.status}的房间都有人在${words.verb}了`
             )}
           </span>
           <Button size="sm" loading={autoBusy} disabled={!waiting.length || !!autoBlock} onClick={() => void auto()} data-testid="room-clean-auto">
@@ -235,14 +247,14 @@ export function InspectorsDialog({
                   {s.name}
                   <span className="text-[12px] font-normal text-ink-3">{s.username}</span>
                   {b.attendance && !s.onDuty && <Badge tone="clay">没打上班卡</Badge>}
-                  {s.inspector && <Badge tone="pine">今天的查房员</Badge>}
+                  {s.inspector && <Badge tone="pine">今天的{who}</Badge>}
                 </span>
-                <span className="num text-[12.5px] text-ink-2">{inspectorLoadText(s)}</span>
+                <span className="num text-[12.5px] text-ink-2">{inspectorLoadText(s, duty)}</span>
               </span>
             </label>
           );
         })}
-        {on.size > MAX_INSPECTORS && <Notice tone="error" title={`查房员最多 ${MAX_INSPECTORS} 位`} />}
+        {on.size > MAX_INSPECTORS && <Notice tone="error" title={`${who}最多 ${MAX_INSPECTORS} 位`} />}
       </div>
     </Dialog>
   );

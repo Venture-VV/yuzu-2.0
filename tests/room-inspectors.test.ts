@@ -1,8 +1,10 @@
-// 查房员（店主 2026-12-14，docs/CRM_ROOM_FLOW.md 第 49 节、docs/PENDING_DECISIONS.md RF60–RF64）的服务端用例：
-//   先设今天的查房员（只能是本店康美部的员工；带操作编号，同编号原样重提只返回不再改，别人刚改过的拒绝），手动指派只派给查房员，
-//   一键分配按床位均匀分给查房员（今天查完的 + 手上的床位都算），查完的记进他今天的间数、床位数；撤掉的人手上的房照旧挂着；
-//   一键分配算好以后、落库以前被撤掉的查房员不再派（查房员咨询锁上核对）。
-// 全部是合成数据。
+// 查房员（店主 2026-12-14，docs/CRM_ROOM_FLOW.md 第 49 节、docs/PENDING_DECISIONS.md RF60–RF64）的服务端用例。
+// 同一天第二次（第 50 节，RF65–RF70）分成清房员、查房员两套、一样的逻辑：待清的房派给清房员，这里照第 49 节的用例改成清房员那一套
+// （duty: 'clean'）；待查与查房员那一套、两套互不相干的用例在 tests/room-inspect.test.ts。
+//   先设今天的清房员（只能是本店康美部的员工；带操作编号，同编号原样重提只返回不再改，别人刚改过的拒绝），手动指派只派给清房员，
+//   一键分配按床位均匀分给清房员（今天清完的 + 手上的床位都算），清完的记进他今天的间数、床位数；撤掉的人手上的房照旧挂着；
+//   一键分配算好以后、落库以前被撤掉的清房员不再派（清房员咨询锁上核对）。
+// 这里关着「待查」（tests/helpers.ts 的 setup），清洁完成直接空闲。全部是合成数据。
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -33,14 +35,14 @@ const room = async (code: string) => (await board()).rooms.find((r) => r.code ==
 const on = (code: string, action: string) => `/api/room-center/rooms/${spaceId[code]}/${action}`;
 const act = async (code: string, action: string) => api(ctx.app, ctx.clerk, 'POST', on(code, action), { clientKey: randomUUID(), expectedVersion: (await room(code)).version });
 const assign = (code: string, staffId: number) => api(ctx.app, ctx.clerk, 'POST', on(code, 'clean-assign'), { clientKey: randomUUID(), staffId });
-const auto = () => api(ctx.app, ctx.clerk, 'POST', '/api/room-center/clean-assign/auto', { clientKey: randomUUID() });
+const auto = () => api(ctx.app, ctx.clerk, 'POST', '/api/room-center/clean-assign/auto', { clientKey: randomUUID(), duty: 'clean' });
 const inspectors = async () => {
-  const r = await api(ctx.app, ctx.clerk, 'GET', '/api/room-center/inspectors');
+  const r = await api(ctx.app, ctx.clerk, 'GET', '/api/room-center/inspectors?duty=clean');
   expect(r.status, JSON.stringify(r.body)).toBe(200);
   return r.body as InspectorBoard;
 };
 const one = async (id: number) => (await inspectors()).staff.find((s) => s.id === id)!;
-const setTeam = (staffIds: number[], seen: number[], clientKey: string = randomUUID()) => api(ctx.app, ctx.clerk, 'POST', '/api/room-center/inspectors', { clientKey, staffIds, seen });
+const setTeam = (staffIds: number[], seen: number[], clientKey: string = randomUUID()) => api(ctx.app, ctx.clerk, 'POST', '/api/room-center/inspectors', { clientKey, duty: 'clean', staffIds, seen });
 const team = async () => (await inspectors()).staff.filter((s) => s.inspector).map((s) => s.id);
 const audits = async () => (await ctx.sql<{ detail: { inspectors: string[] } }[]>`SELECT detail FROM audit_logs WHERE action = 'room_inspectors_set' ORDER BY id`).map((x) => x.detail.inspectors);
 const dirty = async (code: string) => {
@@ -64,9 +66,10 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx?.close());
 
-describe('查房员（店主 2026-12-14）', () => {
-  it('名单只列本店康美部的员工；没设查房员时手动、一键都不派', async () => {
+describe('清房员（店主 2026-12-14，第 49 节的查房员改成待清派清房员）', () => {
+  it('名单只列本店康美部的员工；没设清房员时手动、一键都不派', async () => {
     const b = await inspectors();
+    expect(b.duty).toBe('clean');
     expect(b.date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
     expect(b.staff.map((s) => s.name).sort()).toEqual(['小安', '小白', '小陈']);
     expect(b.staff.every((s) => !s.inspector && s.onDuty && s.doneRooms === 0 && s.openRooms === 0)).toBe(true);
@@ -77,7 +80,7 @@ describe('查房员（店主 2026-12-14）', () => {
     expect((await assign('K601', who['km-an']!)).body.error.code).toBe('NOT_INSPECTOR');
   });
 
-  it('设查房员：同编号原样重提只返回；同编号换内容拒绝；别人刚改过的拒绝；不是康美部的不能设；记审计', async () => {
+  it('设清房员：同编号原样重提只返回；同编号换内容拒绝；别人刚改过的拒绝；不是康美部的不能设；记审计', async () => {
     const a = who['km-an']!;
     const b = who['km-bai']!;
     const key = randomUUID();
@@ -105,7 +108,7 @@ describe('查房员（店主 2026-12-14）', () => {
     expect(Number((await ctx.sql<{ n: string }[]>`SELECT count(*) AS n FROM room_inspector_saves`)[0]!.n)).toBe(2);
   });
 
-  it('一键分配按床位均分：10 床两人各 5 床；手动改派只能给查房员', async () => {
+  it('一键分配按床位均分：10 床两人各 5 床；手动改派只能给清房员', async () => {
     const a = who['km-an']!;
     const b = who['km-bai']!;
     const r = await auto();
@@ -120,7 +123,7 @@ describe('查房员（店主 2026-12-14）', () => {
     expect((await assign('K601', a)).body.error.code).toBe('CLEAN_SAME');
   });
 
-  it('查完的记进今天的间数、床位；撤掉的人手上的房照旧挂着；新来的查房员下一次一键分配先拿', async () => {
+  it('清完的记进今天的间数、床位；撤掉的人手上的房照旧挂着；新来的清房员下一次一键分配先拿', async () => {
     const a = who['km-an']!;
     const b = who['km-bai']!;
     const c = who['km-chen']!;
@@ -131,14 +134,14 @@ describe('查房员（店主 2026-12-14）', () => {
     const now = await inspectors();
     expect(now.staff.filter((s) => s.inspector).map((s) => s.id)).toEqual([a, c]);
     const bai = now.staff.find((s) => s.id === b)!;
-    // 撤掉的人手动也派不了（哪怕那间原来就是他在查）
+    // 撤掉的人手动也派不了（哪怕那间原来就是他在清）
     expect((await assign('K605', b)).body.error.code).toBe('NOT_INSPECTOR');
     expect(bai).toMatchObject({ inspector: false, openBeds: 5 });
     // 四人间又待清：小陈今天 0 床，给他
     await dirty('K601');
     expect((await auto()).body).toMatchObject({ assigned: 1, staff: 1 });
     expect((await room('K601')).cleanTask).toMatchObject({ assigneeId: c });
-    // 小白手上的照旧能清洁完成，记进他今天查完的
+    // 小白手上的照旧能清洁完成，记进他今天清完的
     const mine = (await board()).rooms.filter((x) => x.cleanTask?.assigneeId === b);
     expect(mine.length).toBeGreaterThan(0);
     for (const x of mine) expect((await act(x.code, 'cleaned')).status).toBe(200);
@@ -164,15 +167,15 @@ describe('查房员（店主 2026-12-14）', () => {
     expect((await assign('K602', a)).body.error.code).toBe('NOT_INSPECTOR');
   });
 
-  it('一键分配算好以后查房员被撤掉：落库前在查房员锁上核对，不再派给他', async () => {
+  it('一键分配算好以后清房员被撤掉：落库前在清房员锁上核对，不再派给他', async () => {
     const a = who['km-an']!;
     expect((await setTeam([a], [])).status).toBe(200);
     await dirty('K602');
     expect((await room('K602')).cleanTask).toBeFalsy();
     const day = (await inspectors()).date;
-    const lockKey = `yuzu.room_inspectors:${DEFAULT_STORE_ID}:${day}`;
+    const lockKey = `yuzu.room_cleaners:${DEFAULT_STORE_ID}:${day}`;
     let running: ReturnType<typeof auto> | undefined;
-    // 模拟「设查房员」拿着独占锁正在撤人：一键分配读完名单、到落库那一步等锁
+    // 模拟「设清房员」拿着独占锁正在撤人：一键分配读完名单、到落库那一步等锁
     await ctx.sql.begin(async (tx) => {
       await tx`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))`;
       running = auto();
@@ -187,7 +190,7 @@ describe('查房员（店主 2026-12-14）', () => {
         )
         .toBe(true);
       await tx`UPDATE room_inspectors SET removed_by = ${a}, removed_at = now()
-        WHERE business_date = ${day} AND staff_id = ${a} AND removed_at IS NULL`;
+        WHERE business_date = ${day} AND duty = 'clean' AND staff_id = ${a} AND removed_at IS NULL`;
     });
     const r = await running!;
     expect(r.status, JSON.stringify(r.body)).toBe(200);

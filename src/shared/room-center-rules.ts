@@ -80,6 +80,11 @@ export interface RoomCenterRules {
    * 关掉照旧按上面 roomFees 的规则（下钟后免费时长、按小时价）。默认开、宽限 10 分钟（待确认 RF45）
    */
   roomPrice: { enabled: boolean; graceMinutes: number };
+  /**
+   * 店主 2026-12-14：清洁完成以后要查房——待清 →（清洁完成）→ 待查 →（查房完成）→ 空闲，待查的派给当天的查房员（docs/CRM_ROOM_FLOW.md 第 50 节）。
+   * 关掉照旧：清洁完成直接空闲。默认开（待确认 RF65）；客房不在这里（照客房自己的房态）
+   */
+  inspectStep: boolean;
 }
 
 /** 默认归「休闲娱乐」的业态（第二份文档需求 3：轰趴房、电竞房等；娱乐室即棋牌房归康美养生） */
@@ -103,6 +108,7 @@ export const DEFAULT_ROOM_CENTER_RULES: RoomCenterRules = {
   vipQueue: { enabled: true, byGrade: true, alertMinutes: 10 },
   autoExcluded: [],
   roomPrice: { enabled: true, graceMinutes: 10 },
+  inspectStep: true,
 };
 /** 不加入自动排房的房间最多几间 */
 export const MAX_AUTO_EXCLUDED = 200;
@@ -145,6 +151,7 @@ export function normalizeRoomCenterRules(raw: unknown): RoomCenterRules {
       enabled: typeof r.roomPrice?.enabled === 'boolean' ? r.roomPrice.enabled : DEFAULT_ROOM_CENTER_RULES.roomPrice.enabled,
       graceMinutes: num(r.roomPrice?.graceMinutes, DEFAULT_ROOM_CENTER_RULES.roomPrice.graceMinutes),
     },
+    inspectStep: typeof r.inspectStep === 'boolean' ? r.inspectStep : DEFAULT_ROOM_CENTER_RULES.inspectStep,
   };
 }
 

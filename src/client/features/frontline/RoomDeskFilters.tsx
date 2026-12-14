@@ -9,11 +9,12 @@
  * 第二份文档需求 3（店主 2026-12-09）：两个部门各是侧栏上的一个入口——「康美养生」（/crm/room-center）、休闲娱乐的房间（/crm/leisure/rooms），
  * 页面里不再切；另一个部门的房间（敲房号、提醒点进来的）右边照样看详情，格子不动。
  * 店主 2026-12-10：同一个大类的房型合成一个页签（按摩房下有按摩中式房、按摩泰式房），选了大类下面一行再按房型分；
- * 一间房都没有的房型按它的板块放在那一页；不再有「其他」页签（没归到房型的房间只在「全部」里）。
+ * 一间房都没有的房型按它的板块放在那一页（店主 2026-12-14 改：一间房都没有的不出页签）；不再有「其他」页签（没归到房型的房间只在「全部」里）。
  * 店主 2026-12-11：休息大厅分区（第几排）只在休息大厅那个页签里出，只数休息大厅的床位；「全部」和别的页签（足浴房、轰趴房……）不出，
+ * （店主 2026-12-14：分区按床位号的排分，L101 在 L1排，不再用后台建的「第几排」；地址上 ?zone=L1）
  * 换页签清掉分区筛选（原来开单即占用的房间——棋牌房、轰趴房——也算进「床位」，那些页签里多出一行分区）。
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { SetURLSearchParams } from 'react-router';
 import { ArrowDownWideNarrow, ArrowUpNarrowWide } from 'lucide-react';
 import { arrangeRooms, ROOM_ORDER_LABELS, ROOM_STATUS_LABELS, ROOM_STATUSES, type RoomCard as Room, type RoomCenterBoard, type RoomOrder, type RoomStatus } from '@shared/room-center';
@@ -69,13 +70,14 @@ export function useRoomFilters(c: {
 }) {
   const { board, rooms: all, params, setParams, no, dept } = c;
   const rooms = useMemo(() => all.filter((r) => r.department === dept), [all, dept]);
-  // 需求 11：页签只列这个部门的房间所在的房型，数量也按这个部门的算；一间都没有的空房型按它的板块放（店主 2026-12-10：宠物轰趴房、派对房不在康美养生）
+  // 需求 11：页签只列这个部门的房间所在的房型，数量也按这个部门的算。
+  // 店主 2026-12-14：空间台账里一间房都没有的房型不出页签（原来 2026-12-10 按它的板块放在那一页）
   const cats = useMemo(
     () =>
       (board?.categories ?? []).flatMap((x) => {
         const mine = rooms.filter((r) => r.categoryKey === x.key);
         const n = mine.length;
-        if (!(n > 0 || (x.counts.total === 0 && x.department === dept))) return [];
+        if (n === 0) return [];
         // 第二份文档需求 3：一个房型的房间分在两个部门（旧的默认房型「派对房」里有娱乐室，娱乐室这一版起归康美养生）——页签写这个部门里的业态
         const split = n > 0 && all.some((r) => r.categoryKey === x.key && r.department !== dept);
         return [{ ...x, name: split ? [...new Set(mine.map((r) => r.businessType))].join('、') : x.name, counts: { ...x.counts, total: n } }];
@@ -90,7 +92,7 @@ export function useRoomFilters(c: {
   const [status, setStatus] = useState<RoomStatus | null>(first.status);
   const [extra, setExtra] = useState<Extra>(first.overnight ? 'overnight' : null);
   const [spend, setSpend] = useState<Spend | null>(null);
-  const [zone, setZone] = useState<number | 'none' | null>(null);
+  const [zone, setZone] = useState<string | 'none' | null>(null);
   const [view, setView] = useState<RoomView>(first.view);
   const [order, setOrderState] = useState<RoomOrder>(readRoomOrder);
   /** 房型页签、大厅区域要看板才认得：看板第一次取到时照地址摆好；摆好以前不往地址里写（免得把地址上的筛选先抹掉） */
@@ -275,7 +277,18 @@ function ViewChips({ f }: { f: Filters }) {
 }
 
 /** 房型页签、状态小块、房间消费、休息大厅分区（房间卡片上面那几行）；平面图只留一行 */
-export function RoomFilterBars({ f, board, showMoney }: { f: Filters; board: RoomCenterBoard | undefined; showMoney: boolean }) {
+export function RoomFilterBars({
+  f,
+  board,
+  showMoney,
+  below,
+}: {
+  f: Filters;
+  board: RoomCenterBoard | undefined;
+  showMoney: boolean;
+  /** 紧挨在状态小块下面的一行（选了「待清」「待查」时：几间、还没派人的几间、一键分配） */
+  below?: ReactNode;
+}) {
   const { tab, status, extra, spend, zone, inTab, lobbyBeds: hallBeds } = f;
   const total = f.rooms.length;
   if (f.view === 'map')
@@ -356,6 +369,7 @@ export function RoomFilterBars({ f, board, showMoney }: { f: Filters; board: Roo
           <Kbd>F12</Kbd> 按状态筛
         </span>
       </div>
+      {below}
       {showMoney && (
         <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-line px-4 py-1.5" data-testid="room-spend">
           <span className="text-[12px] text-ink-3">房间消费</span>
@@ -377,10 +391,11 @@ export function RoomFilterBars({ f, board, showMoney }: { f: Filters; board: Roo
       )}
       {hallBeds.length > 0 && board && board.hallZones.length > 0 && (
         <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-line px-4 py-1.5" data-testid="room-zones">
+          {/* 店主 2026-12-14：按床位号的排分（L1排、L2排……），不再是后台建的「第几排」 */}
           <span className="text-[12px] text-ink-3">休息大厅分区</span>
           {[
             // 店主 2026-12-12：「未分区」这个筛选不要（旧链接 ?zone=none 照旧认）
-            { id: null as number | 'none' | null, name: '全部', n: hallBeds.length },
+            { id: null as string | 'none' | null, name: '全部', n: hallBeds.length },
             ...board.hallZones.map((z) => ({ id: z.id, name: z.name, n: hallBeds.filter((r) => r.hallZone?.id === z.id).length })),
           ].map((z) => (
             <button key={String(z.id)} type="button" onClick={() => f.setZone(z.id)} aria-pressed={zone === z.id} className={chip(zone === z.id)}>

@@ -988,6 +988,7 @@ const rcCounts = (list: RoomCard[]) => ({
   free: list.filter((r) => r.status === 'free').length,
   inUse: list.filter((r) => r.status === 'in_use').length,
   dirty: list.filter((r) => r.status === 'dirty').length,
+  inspect: list.filter((r) => r.status === 'inspect').length,
   maintenance: list.filter((r) => r.status === 'maintenance').length,
   booked: list.filter((r) => r.status === 'booked').length,
 });

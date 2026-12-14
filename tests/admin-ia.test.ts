@@ -65,8 +65,6 @@ describe('后台的一级分组', () => {
       'tags',
       'technicians',
       'dining',
-      'emenu',
-      'printDesign',
       'rooms',
       'bookings',
       'spaces',
@@ -77,8 +75,13 @@ describe('后台的一级分组', () => {
     expect(of('wcp')).toEqual(['staff', 'org', 'attendance', 'oaApprovals', 'payroll', 'training', 'academy', 'announcements', 'staffmp', 'permissions', 'apps', 'canteen', 'patrol']);
     expect(adminSectionOfPath('/admin/apps')).toBe('apps');
     expect(boardOfSection('canteen')).toBe('wcp');
-    expect(of('design')).toEqual(['design', 'library', 'studio', 'guide']);
+    // 店主 2026-12-14：电子菜单、标签与票据从 CRM 设置挪到 Design（地址、权限不变）
+    expect(of('design')).toEqual(['design', 'library', 'studio', 'emenu', 'printDesign', 'guide']);
     expect(boardOfSection('guide')).toBe('design');
+    expect(boardOfSection('emenu')).toBe('design');
+    expect(boardOfSection('printDesign')).toBe('design');
+    expect(adminSectionOfPath('/admin/emenu/pages')).toBe('emenu');
+    expect(adminSectionOfPath('/admin/print-design')).toBe('printDesign');
     expect(adminSectionOfPath('/admin')).toBe('home');
     expect(adminSectionOfPath('/admin/rules/shift')).toBe('rules');
     expect(adminSectionOfPath('/admin/oa-approvals/templates')).toBe('oaApprovals');

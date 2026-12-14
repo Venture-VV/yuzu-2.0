@@ -1,9 +1,9 @@
 // Design 首页（店主 2026-11-24，docs/BOARDS.md 第 3 节）：门户的 Design 板块进到这里——品牌与设计有关的分区
-// （UI 工作台、对客导览）各一张卡片，加上平板菜单的品牌英文字体生效了没有。素材库（第二批）；官网（8.1.46 第三批）：首屏视频、分享图现在用的哪一份。
+// （UI 工作台、电子菜单、标签与票据〔店主 2026-12-14 从 CRM 设置挪来〕、对客导览）各一张卡片，加上平板菜单的品牌英文字体生效了没有。素材库（第二批）；官网（8.1.46 第三批）：首屏视频、分享图现在用的哪一份。
 
 import { Link } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowRight, ExternalLink, Globe, Images, Map as MapIcon, PenTool, Type, type LucideIcon } from 'lucide-react';
+import { ArrowRight, ExternalLink, Globe, Images, Map as MapIcon, PenTool, Printer, TabletSmartphone, Type, type LucideIcon } from 'lucide-react';
 import { ADMIN_SECTIONS, boardSections, type AdminSection } from '@shared/admin';
 import { isCompanySlot, type DesignSlotState } from '@shared/design';
 import { api } from '../../lib/api';
@@ -15,6 +15,9 @@ import { AdminPage, useAdminSections } from './AdminShell';
 const CARDS: Partial<Record<AdminSection, { icon: LucideIcon; hint: string }>> = {
   library: { icon: Images, hint: '字体、图片、视频存在这里；每个用途（平板菜单字体、门户横幅、大屏视频……）选一份当前用的，一点就换、随时切回' },
   studio: { icon: PenTool, hint: '平板菜单、员工食堂手机端的版面：拖、点、改颜色与字体，预览、检查、发布、回滚' },
+  // 店主 2026-12-14：电子菜单、标签与票据从 CRM 设置挪进 Design
+  emenu: { icon: TabletSmartphone, hint: '餐桌平板上的菜单：分类与版面、中英切换、动效与字号、早中晚时段' },
+  printDesign: { icon: Printer, hint: '杯贴、水吧果吧制作单、顾客结账单的版式：字体、位置、插图' },
   guide: { icon: MapIcon, hint: '对客导览图的区域色块与设施图标、门店大屏轮播' },
 };
 

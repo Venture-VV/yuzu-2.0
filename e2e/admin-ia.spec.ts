@@ -92,8 +92,13 @@ test.describe('8.0.17 后台的信息架构', () => {
     await expect(page.getByTestId('admin-board')).toHaveText('Design');
     await expect(page.getByTestId('admin-nav-guide')).toHaveText('对客导览');
     await expect(page.getByTestId('admin-exit')).toHaveCount(0);
+    // 店主 2026-12-14：电子菜单、标签与票据也在 Design（侧栏与首页卡片）
+    await expect(page.getByTestId('admin-nav-emenu')).toHaveText('电子菜单');
+    await expect(page.getByTestId('admin-nav-printDesign')).toHaveText('标签与票据');
     await page.getByTestId('admin-nav-design').click();
     await expect(page.getByTestId('design-card-studio')).toBeVisible();
+    await expect(page.getByTestId('design-card-emenu')).toBeVisible();
+    await expect(page.getByTestId('design-card-printDesign')).toBeVisible();
     await expect(page.getByTestId('design-fonts')).toBeVisible();
   });
 
@@ -191,7 +196,9 @@ test.describe('8.0.17 后台的信息架构', () => {
     await page.getByTestId('subnav-settings').click();
     await expect(pin.getByRole('radio', { name: now, exact: true })).toHaveAttribute('aria-checked', 'true');
     await expect(save).toBeEnabled();
-    await page.getByTestId('admin-nav-settings').click();
+    // 店主 2026-12-14 起电子菜单在 Design：侧栏只列 Design 的分区，换到「Design 首页」再回来
+    await expect(page.getByTestId('admin-board')).toHaveText('Design');
+    await page.getByTestId('admin-nav-design').click();
     await page.getByTestId('admin-nav-emenu').click();
     await expect(pin.getByRole('radio', { name: was, exact: true })).toHaveAttribute('aria-checked', 'true');
     await expect(save).toBeDisabled();

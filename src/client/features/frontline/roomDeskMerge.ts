@@ -83,7 +83,8 @@ export const voidableLines = (h: Pick<RoomOrderHistory, 'orders'>, can: (p: Perm
 export const ALL_TABS = 'all';
 /** 视图（R-17）：房间卡片 / 平面图（地址上 ?view=map） */
 export type RoomView = 'cards' | 'map';
-export type RoomFilterUrl = { tab: string; status: RoomStatus | null; overnight: boolean; zone: number | 'none' | null; view: RoomView };
+/** zone：休息大厅的排（店主 2026-12-14 起是床位号的排 L1、L2……，地址上 ?zone=L1）或 none（没分出排的床位，旧链接照认） */
+export type RoomFilterUrl = { tab: string; status: RoomStatus | null; overnight: boolean; zone: string | 'none' | null; view: RoomView };
 
 /** 页签上要的房型几样（地址、大类合页签都用）：group 没有的（旧数据、合成的看板）就是房型自己 */
 type TabCat = Pick<RoomCategoryView, 'key' | 'source'> & { group?: string; department?: RoomCard['department'] };
@@ -140,7 +141,7 @@ export function moveItem<T>(list: readonly T[], from: number, to: number): T[] {
 }
 
 /** 地址上的筛选：tab 是房型的键（或大类的「g:大类」），hotel / party 是第一个客房 / 派对房页签；对不上的一律当没写 */
-export function filtersFromUrl(p: URLSearchParams, cats: readonly TabCat[], zoneIds: readonly number[]): RoomFilterUrl {
+export function filtersFromUrl(p: URLSearchParams, cats: readonly TabCat[], zoneIds: readonly string[]): RoomFilterUrl {
   const t = p.get('tab');
   const wanted = t === 'hotel' || t === 'party' ? cats.find((c) => c.source === t)?.key : t;
   const s = p.get('status');
@@ -149,7 +150,8 @@ export function filtersFromUrl(p: URLSearchParams, cats: readonly TabCat[], zone
     tab: resolveTab(wanted, cats),
     status: (ROOM_STATUSES as readonly string[]).includes(s ?? '') ? (s as RoomStatus) : null,
     overnight: p.get('overnight') === '1',
-    zone: z === 'none' ? 'none' : zoneIds.some((id) => String(id) === z) ? Number(z) : null,
+    // 店主 2026-12-14 以前的链接写的是分区编号（数字）：排里没有，当没写
+    zone: z === 'none' ? 'none' : (zoneIds.find((id) => id === z) ?? null),
     view: p.get('view') === 'map' ? 'map' : 'cards',
   };
 }
@@ -157,16 +159,17 @@ export function filtersFromUrl(p: URLSearchParams, cats: readonly TabCat[], zone
 /**
  * 第二份文档需求 3：康美养生、休闲娱乐分成两页以后，旧链接（预约、别的页带过来的 ?tab=party 等）上的房型页签在这一页一间都没有、
  * 全在另一个部门：返回那个部门，页面带着地址上的筛选跳过去；别的为 null。
- * 店主 2026-12-10：一间房都没有的房型按它的板块放页签，所以没有房间时看房型的板块（宠物轰趴房空着也在休闲娱乐）
+ * 店主 2026-12-10：一间房都没有的房型按它的板块放页签，所以没有房间时看房型的板块（宠物轰趴房空着也在休闲娱乐）；
+ * 店主 2026-12-14 起一间房都没有的房型不出页签，没有房间的为 null
  */
 export function tabElsewhere(p: URLSearchParams, board: { categories: readonly TabCat[]; rooms: readonly Pick<RoomCard, 'categoryKey' | 'department'>[] }, dept: RoomCard['department']) {
   const { tab } = filtersFromUrl(p, board.categories, []);
   const keys = tabKeys(tab, board.categories);
   if (keys === null) return null;
   const rooms = board.rooms.filter((r) => keys.includes(r.categoryKey));
-  if (rooms.length > 0) return rooms.some((r) => r.department === dept) ? null : rooms[0]!.department;
-  const homes = board.categories.flatMap((c) => (keys.includes(c.key) && c.department ? [c.department] : []));
-  return homes.length > 0 && !homes.includes(dept) ? homes[0]! : null;
+  // 店主 2026-12-14：一间房都没有的房型哪一页都不出页签，不用跳（这一页看全部）
+  if (rooms.length === 0) return null;
+  return rooms.some((r) => r.department === dept) ? null : rooms[0]!.department;
 }
 
 /** 顶部「结果待确认」的「去处理」带来的那几样（PendingBanner）、预约页「去开房」带来的预约（?booking=，R-19）：页面认过以后从地址上去掉 */
@@ -180,7 +183,7 @@ export function filtersToUrl(p: URLSearchParams, f: RoomFilterUrl): URLSearchPar
   put('tab', f.tab === ALL_TABS ? null : f.tab);
   put('status', f.status);
   put('overnight', f.overnight ? '1' : null);
-  put('zone', f.zone === null ? null : String(f.zone));
+  put('zone', f.zone);
   put('view', f.view === 'map' ? 'map' : null);
   return next;
 }
@@ -250,11 +253,18 @@ export function roomsByGuestName(rooms: readonly RoomCard[], tok: string): RoomC
 
 // ── 改房态（R-11）：照柚子旧版房态的右键菜单（8.3.23 从 room-center/RoomStateMenu.tsx 挪到这里，新旧两版共用） ──
 
-/** 右键菜单里能选的目标房态（按这间房现在的状态给）；空的说明为什么不能改（客房的另见 hotelStateTargets） */
-export function stateTargets(room: RoomCard): { key: 'cleaned' | 'restore' | 'dirty' | 'maintenance'; label: string }[] {
+/** 改房态能选的几样（店主 2026-12-14 加了待查：清洁完成 → 待查，查房完成 → 空闲，查房没过标回待清） */
+export type StateTarget = 'cleaned' | 'inspected' | 'restore' | 'dirty' | 'maintenance';
+
+/**
+ * 右键菜单里能选的目标房态（按这间房现在的状态给）；空的说明为什么不能改（客房的另见 hotelStateTargets）。
+ * inspectStep：后台「清洁完成以后先待查」开着没有（看板的 inspectStep，没带的按开）；虫洞位不走待查
+ */
+export function stateTargets(room: RoomCard, inspectStep = true): { key: StateTarget; label: string }[] {
   if (room.kind === 'hotel' || room.status === 'in_use') return [];
-  const out: { key: 'cleaned' | 'restore' | 'dirty' | 'maintenance'; label: string }[] = [];
-  if (room.status === 'dirty') out.push({ key: 'cleaned', label: '空闲（清洁完成）' });
+  const out: { key: StateTarget; label: string }[] = [];
+  if (room.status === 'dirty') out.push({ key: 'cleaned', label: inspectStep && !room.wormhole ? '待查（清洁完成）' : '空闲（清洁完成）' });
+  if (room.status === 'inspect') out.push({ key: 'inspected', label: '空闲（查房完成）' }, { key: 'dirty', label: '待清（查房没过，标回去）' });
   if (room.status === 'maintenance') out.push({ key: 'restore', label: '恢复使用（结束维修）' });
   if (room.status === 'free' || room.status === 'booked') out.push({ key: 'dirty', label: '待清' });
   out.push({ key: 'maintenance', label: room.status === 'maintenance' ? '改维修信息' : '维修…' });

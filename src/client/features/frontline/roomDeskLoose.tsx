@@ -69,7 +69,10 @@ export function useLooseClocks(c: {
     const to = rooms.find((r) => r.key === v) ?? rooms.find((r) => r.code.toUpperCase() === v.trim().toUpperCase());
     if (!to) return no(`没有房间「${v}」`);
     if (!options.includes(to) || to.spaceId === null)
-      return no(`${roomName(to)}现在是「${ROOM_STATUS_LABELS[to.status]}」，不能排进去`, to.status === 'dirty' ? '先清洁完成再用' : '换一间空着的技师房或床位');
+      return no(
+        `${roomName(to)}现在是「${ROOM_STATUS_LABELS[to.status]}」，不能排进去`,
+        to.status === 'dirty' ? '先清洁完成再用' : to.status === 'inspect' ? '查房员点「查房完成」以后再用' : '换一间空着的技师房或床位',
+      );
     try {
       await api.post(`/api/clockroom/sessions/${s.id}/space`, { spaceId: to.spaceId, expectedVersion: s.spaceVersion });
       refresh();

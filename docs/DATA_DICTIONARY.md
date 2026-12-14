@@ -7,7 +7,7 @@
 「只追加」的表（账本、流水、审批动作、归档表）有触发器拒绝改删，改错走冲正或作废登记。
 列表里「键」：`PK` 主键；「引用」是外键指向的表。
 
-共 583 张表、6997 列。
+共 583 张表、7001 列。
 
 ## 目录
 
@@ -5963,7 +5963,7 @@ ERP 供应链优化需求 11：价目表项目编码登记——门店的一项�
 | store_id | bigint |  |  | yuzu_store() | stores |  |
 | client_key | uuid |  |  |  |  | 分配时的操作编号：一键分配一个编号分几间（每间一行），手动指定一个编号一间；同一编号原样重提返回原来那几行 |
 | space_id | bigint |  |  |  | spaces |  |
-| dirty_since | timestamp with time zone |  |  |  |  | 这间房从什么时候起待清（分配时看到的那一次；房间清洁完成、又待清是新的一次） |
+| dirty_since | timestamp with time zone |  |  |  |  | 打扫：这间房从什么时候起待清；查房：从什么时候起待查（清洁完成的那一刻）。分配时看到的那一次 |
 | assignee_id | bigint |  |  |  | staff |  |
 | mode | text |  |  |  |  |  |
 | status | text |  |  | 'assigned'::text |  | assigned 在做 / done 清洁完成 / replaced 被手动指定给了别人（新的一行接着做）/ dropped 房间不再待清（标维修等）没打扫就结束 |
@@ -5971,6 +5971,7 @@ ERP 供应链优化需求 11：价目表项目编码登记——门店的一项�
 | assigned_at | timestamp with time zone |  |  | now() |  |  |
 | ended_by | bigint |  | 是 |  | staff | 清洁完成：点「清洁完成」的人；replaced：改派的主管；dropped：让房间不再待清的人 |
 | ended_at | timestamp with time zone |  | 是 |  |  |  |
+| kind | text |  |  | 'clean'::text |  | clean 打扫待清的房（派给清房员，清洁完成时完成）/ inspect 查待查的房（派给查房员，查房完成时完成） |
 
 ### room_credit_marks
 
@@ -6056,6 +6057,7 @@ ERP 供应链优化需求 11：价目表项目编码登记——门店的一项�
 | staff_ids | bigint[] |  |  |  |  | 这次设成的查房员（员工编号，空 = 全撤掉） |
 | saved_by | bigint |  |  |  | staff | 谁保存的 |
 | saved_at | timestamp with time zone |  |  | now() |  |  |
+| duty | text |  |  | 'inspect'::text |  | 这一次设的是哪一套：clean 清房员 / inspect 查房员 |
 
 ### room_inspectors
 
@@ -6071,6 +6073,7 @@ ERP 供应链优化需求 11：价目表项目编码登记——门店的一项�
 | added_at | timestamp with time zone |  |  | now() |  |  |
 | removed_by | bigint |  | 是 |  | staff | 谁撤的；还在用的为空 |
 | removed_at | timestamp with time zone |  | 是 |  |  | 什么时候撤的；还在用的为空。同一天撤了再设是新的一行 |
+| duty | text |  |  | 'inspect'::text |  | clean 清房员（派待清的房去打扫）/ inspect 查房员（派待查的房去查）；684 以来设的都是查房员 |
 
 ### room_moves
 
@@ -6781,6 +6784,7 @@ v0.7.29 ERP 采购五项⑤（主线）：询价比价与定标（E5–E8，设�
 | version | integer |  |  | 0 |  |  |
 | updated_at | timestamp with time zone |  |  | now() |  |  |
 | updated_by | bigint |  | 是 |  | staff |  |
+| inspect_at | timestamp with time zone |  | 是 |  |  | 清洁完成、等查房的那一刻（店主 2026-12-14，待清 → 待查 → 空闲）；有值且房间没再用过的是「待查」，查房完成清掉；规则关了的清洁完成不记 |
 | auto_dirty_from | timestamp with time zone |  | 是 |  |  | 下钟后自动转待清（CRM 房态 P02 需求 2）：按哪一次下钟起算的（房里客人最后一个下钟的时刻）；没在倒计时为空 |
 | auto_dirty_at | timestamp with time zone |  | 是 |  |  | 下钟后自动转待清：到这个时刻自动按退房收尾、转待清（起算时刻 + 当时后台设的分钟数）；没在倒计时为空 |
 

@@ -89,7 +89,7 @@ export function CategoryDialog({
         ? '开头字母是 1–4 个英文字母，例如 U'
         : [...group.trim()].length > MAX_CATEGORY_GROUP
           ? `大类最多 ${MAX_CATEGORY_GROUP} 个字`
-          : (categoryProblem(source, types, direct > 0) ?? (taken ? `「${taken}」已经在房型「${takenBy.get(taken)}」里` : null));
+          : (categoryProblem(source, types, direct > 0, !active) ?? (taken ? `「${taken}」已经在房型「${takenBy.get(taken)}」里` : null));
   const save = async () => {
     if (problem) return;
     setBusy(true);

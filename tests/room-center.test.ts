@@ -159,6 +159,9 @@ describe('房型与数量', () => {
     expect(roomStatusOf({ ...f, booked: true })).toBe('booked');
     expect(roomStatusOf({ ...f, booked: true, dirty: true })).toBe('dirty');
     expect(roomStatusOf({ ...f, booked: true, dirty: true, inUse: true })).toBe('in_use');
+    // 店主 2026-12-14：待查在待清之后、已预订之前（清洁完成了、查房员还没看）
+    expect(roomStatusOf({ ...f, booked: true, inspect: true })).toBe('inspect');
+    expect(roomStatusOf({ ...f, dirty: true, inspect: true })).toBe('dirty');
     expect(roomStatusOf({ maintenance: true, inUse: true, dirty: true, booked: true })).toBe('maintenance');
     expect([roomKindOf('SPA', ['派对房']), roomKindOf('派对房', ['派对房']), roomKindOf('客房', ['派对房']), roomKindOf('茶室', ['派对房'])]).toEqual(['service', 'party', 'hotel', 'hall']);
     expect(categoryProblem('service', ['SPA', '足浴'])).toBeNull();
@@ -174,7 +177,7 @@ describe('房型与数量', () => {
     const b = await board();
     expect(b.categories.map((c) => c.name)).toEqual(['按摩房', '足浴房', 'SPA 房', '休息大厅', '宠物轰趴房', '派对房', '客房']);
     const of = (name: string) => b.categories.find((c) => c.name === name)!;
-    expect(of('SPA 房').counts).toEqual({ total: 6, free: 6, inUse: 0, dirty: 0, maintenance: 0, booked: 0 });
+    expect(of('SPA 房').counts).toEqual({ total: 6, free: 6, inUse: 0, dirty: 0, inspect: 0, maintenance: 0, booked: 0 });
     expect([of('按摩房').counts.total, of('足浴房').counts.total, of('休息大厅').counts.total, of('宠物轰趴房').counts.total, of('派对房').counts.total]).toEqual([2, 1, 1, 0, 2]);
     // 客房功能关着：客房页签在，一间都没有，写明原因；「客房」业态的空间不另出卡片
     expect(of('客房').counts.total).toBe(0);
@@ -183,7 +186,7 @@ describe('房型与数量', () => {
     // 店主 2026-12-10：不出「其他」页签；没归到房型的 Z201 在看板的房间里（「全部」），各页签加起来比总数少它一间
     expect(b.rooms.find((r) => r.code === 'Z201')).toMatchObject({ categoryKey: 'other', kind: 'hall', status: 'free' });
     expect(b.categories.reduce((n, c) => n + c.counts.total, 0)).toBe(b.total.total - 1);
-    expect(b.total).toEqual({ total: 13, free: 13, inUse: 0, dirty: 0, maintenance: 0, booked: 0 });
+    expect(b.total).toEqual({ total: 13, free: 13, inUse: 0, dirty: 0, inspect: 0, maintenance: 0, booked: 0 });
     expect(b.rooms.find((r) => r.code === 'S301')).toMatchObject({ kind: 'service', status: 'free', version: 0, guests: [], guestText: null, amount: null });
     expect(b.rooms.find((r) => r.code === 'P201')).toMatchObject({ kind: 'party', status: 'free' });
   });
@@ -215,8 +218,13 @@ describe('房型与数量', () => {
     expect((await room('Z201')).categoryKey).toBe('other');
     expect((await create({ name: '另一个茶室', source: 'hall', businessTypes: ['茶室'], active: false })).status).toBe(200);
     expect((await api(ctx.app, ctx.owner, 'POST', '/api/admin/room-categories/defaults')).body.error.code).toBe('CATEGORY_EXISTS');
+    // 店主 2026-12-14：一间房都没有的房型停用不要求选业态（业态全去掉也能停用）；启用照旧要选
+    expect((await put({ version: tea.version + 1, active: true, businessTypes: [] })).body.error.code).toBe('CATEGORY_TYPES');
+    const off = await put({ version: tea.version + 1, active: false, businessTypes: [] });
+    expect(off.status, JSON.stringify(off.body)).toBe(200);
+    expect((off.body as RoomCategoriesAdmin).categories.find((c) => c.id === tea.id)).toMatchObject({ active: false, businessTypes: [] });
     const [audit] = await ctx.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM audit_logs WHERE action = 'room_category'`;
-    expect(audit!.n).toBe(3);
+    expect(audit!.n).toBe(4);
   });
 
   it('房间编号开头字母（8.3.11）：1–4 个字母、转大写；不是字母的拒绝；修改时不带这个字段保留原来的，传空清掉', async () => {
@@ -242,15 +250,16 @@ describe('房型与数量', () => {
 });
 
 describe('卡片式登记', () => {
-  it('必填的没填、房间不对、客人不在店、出单员查不到、合计对不上：都不挂账、不派钟、不占房', async () => {
+  it('必填的没填、房间不对、客人不在店、开单员查不到、合计对不上：都不挂账、不派钟、不占房', async () => {
     const g = await enter();
     const before = await counts();
     const ok = { tagCode: g.tagCode, technicianId: tech['01'] };
-    for (const missing of ['tagCode', 'itemId', 'technicianId', 'callType', 'sellerNo', 'start', 'expectedTotal']) {
+    // 开单员选填（店主 2026-12-14），不在必填里；填了查不到的照样拒
+    for (const missing of ['tagCode', 'itemId', 'technicianId', 'callType', 'start', 'expectedTotal']) {
       const r = await register('S301', { ...ok, [missing]: undefined });
       expect(r.status, `${missing} ${JSON.stringify(r.body)}`).toBe(400);
     }
-    expect((await register('S301', { ...ok, sellerNo: '   ' })).status).toBe(400);
+    expect((await register('S301', { ...ok, sellerNo: 'x'.repeat(40) })).status).toBe(400);
     expect((await register('S301', { ...ok, start: 'at' })).status).toBe(400);
     expect((await register('S301', { ...ok, tagCode: 'F059' })).body.error.code).toBe('TAG_NOT_IN_STORE');
     expect((await register('S301', { ...ok, sellerNo: 'nobody' })).body.error.code).toBe('SELLER_NOT_FOUND');
@@ -296,7 +305,7 @@ describe('卡片式登记', () => {
     expect(h.rows[0]).toMatchObject({ label: '登记', kind: 'register', staffName: '测试店员' });
     expect(h.rows[0]!.text).toContain(`手牌 ${g.tagCode}`);
     expect(h.rows[0]!.text).toContain('01 号 技师01（点钟）');
-    expect(h.rows[0]!.text).toContain('出单员 E007 合成服务员');
+    expect(h.rows[0]!.text).toContain('开单员 E007 合成服务员');
     expect(h.rows[0]!.text).toContain('客人要靠窗');
     // 登记时建的钟单，派钟、上钟已经写在「登记」里，不重复列
     expect(h.rows.map((x) => x.label)).toEqual(['登记']);
@@ -322,7 +331,7 @@ describe('卡片式登记', () => {
     expect(found.body.visit.id).toBe(g.visitId);
   });
 
-  it('在用的房间不能再登记；「同房加人」可以；一位客人同时只登记在一间房', async () => {
+  it('在用的房间不能再登记；「同房加人」可以；一位客人同时只登记在一间房；开单员没填记登录账号', async () => {
     const before = await counts();
     const other = await enter();
     expect((await register('S302', { tagCode: other.tagCode, technicianId: tech['03'] })).body.error.code).toBe('ROOM_IN_USE');
@@ -331,10 +340,13 @@ describe('卡片式登记', () => {
     expect((await register('S303', { tagCode: first.tagCode, technicianId: tech['03'] })).body.error.code).toBe('GUEST_REGISTERED');
     expect(await counts()).toEqual(before);
     expect((await bill(other.visitId)).bill.amountCents).toBe(0);
-    const joined = await register('S302', { tagCode: other.tagCode, technicianId: tech['03'], join: true });
+    // 开单员选填（店主 2026-12-14）：只填了空格的当没填，记这次登录的系统账号（这里是店主登录办的）
+    const joined = await register('S302', { tagCode: other.tagCode, technicianId: tech['03'], join: true, sellerNo: '  ' }, randomUUID(), ctx.owner);
     expect(joined.status, JSON.stringify(joined.body)).toBe(200);
     const card = await room('S302');
     expect(card.guests.map((x) => x.tagCode)).toEqual([first.tagCode, other.tagCode]);
+    expect(card.guests[1]).toMatchObject({ sellerNo: 'owner', sellerName: '测试店主' });
+    expect((await history('S302')).rows[0]!.text).toContain('开单员 owner 测试店主');
     expect(card).toMatchObject({ status: 'in_use', amount: 39600, techText: '02 号 技师02、03 号 技师03' });
     expect((await category('SPA 房')).counts).toMatchObject({ free: 4, inUse: 2 });
   });
