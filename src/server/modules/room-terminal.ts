@@ -370,23 +370,39 @@ const BindDeviceInput = z.object({
 
 /**
  * 在设备上绑房间（店主 2026-12-14「一个终端号绑多台设备，绑定时确认是哪个房型房号」）：终端号登录的设备，选好房号确认。
- *   · 设备钥匙是这台设备生成的随机数（页面先存进本机、读回核对再发），库里只存摘要，回复时写进 Cookie；原样重提按钥匙认出原来那一行；
- *   · 这台设备原来绑着别的房间：那一行解绑（换房间）；这间房已经有一台终端（别的设备、旧做法的账号）：要 replace 确认，原来那台解绑；
+ *   · 设备钥匙是页面为这一次绑定新生成的随机数（就是操作编号：先存进本机、读回核对再发），库里只存摘要，回复时写进 Cookie。
+ *     每次绑定一把新钥匙，绑定那一行解绑以后照旧留着，所以那一行就是这次操作的记录：原样重提按钥匙查（在用、不在用都算）——
+ *     还在用的算成功；已经解绑、被换下的明确拒绝（BIND_ENDED，不再抢回来）；同一把钥匙换了房间、账号的明确拒绝（BIND_KEY_USED）；
+ *   · 这台设备是谁：请求带的 Cookie（currentKey，上一次绑定的钥匙）。这台设备原来绑着别的房间：那一行解绑（换房间）；
+ *     这间房就是这台设备现在绑着的：什么都不改，钥匙照旧；这间房已经有别的终端（别的设备、旧做法的账号）：要 replace 确认，原来那台解绑；
  *   · 只认终端号（岗位「包房终端」），要在登录后 BIND_LOGIN_MINUTES 分钟内——绑定就是用终端号确认这台设备属于哪一间房，登录久了的设备
  *     （谁都可能碰到）换房间要重新登录；这个终端号还按旧做法绑着一间房的，先在后台解绑那一行。
- * 锁：终端号一行 → 空间一行 → 这间房、这台设备在用的绑定（按编号）；部分唯一索引兜底。返回设备钥匙（路由写进 Cookie）
+ * 锁：终端号一行 → 空间一行 → 这间房、这台设备（Cookie 与这把钥匙）在用的绑定（按编号）；部分唯一索引兜底。返回这台设备的钥匙（路由写进 Cookie）
  */
-export async function bindDevice(deps: Deps, raw: unknown, ctx: OpContext, login: LoginAge): Promise<string> {
+export async function bindDevice(deps: Deps, raw: unknown, ctx: OpContext, login: LoginAge, currentKey: string | null): Promise<string> {
   const input = parse(BindDeviceInput, raw);
   const hash = deviceHashOf(input.deviceKey)!;
+  const current = deviceHashOf(currentKey ?? undefined);
   const store = currentStoreId();
   const actor = ctx.actor;
-  const already = async (db: Db) =>
-    (await db`SELECT 1 FROM room_terminals WHERE device_hash = ${hash} AND space_id = ${input.spaceId} AND staff_id = ${actor.id} AND store_id = ${store} AND active`).length > 0;
-  // 原样重提排在最前：这把钥匙已经绑在这间房上（之前那次生效了、回复没收到），不再核对登录时长这些会变的前提
-  if (await already(deps.sql)) return input.deviceKey;
+  /** 这把钥匙做过的那一次绑定：还在用 → 返回钥匙；解绑了、内容对不上 → 明确拒绝；没做过 → null */
+  const replay = async (db: Db): Promise<string | null> => {
+    const rows = await db<{ spaceId: number; staffId: number; storeId: number; active: boolean }[]>`
+      SELECT space_id, staff_id, store_id, active FROM room_terminals WHERE device_hash = ${hash} ORDER BY id DESC LIMIT 1`;
+    const r = rows[0];
+    if (!r) return null;
+    if (Number(r.spaceId) !== input.spaceId || Number(r.staffId) !== actor.id || Number(r.storeId) !== store) {
+      throw conflict('BIND_KEY_USED', '这次绑定的编号已经用过：请刷新页面后重新选房间');
+    }
+    if (!r.active) throw conflict('BIND_ENDED', '这台设备那次已经绑上了，后来又被解绑或换成了别的设备：请重新选房间');
+    return input.deviceKey;
+  };
+  // 原样重提排在最前：这把钥匙那一次已经生效（回复没收到），不再核对登录时长这些会变的前提
+  const done = await replay(deps.sql);
+  if (done) return done;
   if (actor.role !== 'room_terminal') throw unprocessable('NOT_TERMINAL_ACCOUNT', '只有终端号（岗位「包房终端」的账号）能在设备上绑房间：请退出后用终端号登录');
   if (login.secondsLeft <= 0) throw conflict('TERMINAL_RELOGIN', `绑房间要在用终端号登录以后 ${BIND_LOGIN_MINUTES} 分钟内：请点「重新登录」，用终端号登录后再选`);
+  let result = input.deviceKey;
   try {
     await deps.sql.begin(async (tx) => {
       await setTxTimeouts(tx);
@@ -403,14 +419,25 @@ export async function bindDevice(deps: Deps, raw: unknown, ctx: OpContext, login
         throw unprocessable('NOT_TECHNICIAN_ROOM', '只能绑在用的技师服务房间（按摩、足浴、SPA 等）', { field: 'spaceId' });
       }
       const room = spaceLabel(sp.code, sp.displayName);
-      // 这间房原来的终端、这台设备原来绑的房间（可能在别的门店）：都锁住再看
+      // 这间房原来的终端、这台设备（Cookie 里上一次的钥匙）原来绑的房间（可能在别的门店）：都锁住再看。
+      // 这把钥匙的那一行（并发的同一次请求刚插入的）也锁上，锁住以后按钥匙再查一次
       const held = await tx<{ id: number; spaceId: number; staffId: number; deviceHash: string | null }[]>`
         SELECT id, space_id, staff_id, device_hash FROM room_terminals
-        WHERE active AND (space_id = ${input.spaceId} OR device_hash = ${hash}) ORDER BY id FOR UPDATE`;
-      if (held.some((h) => h.deviceHash === hash && Number(h.spaceId) === input.spaceId && Number(h.staffId) === actor.id)) return;
+        WHERE active AND (space_id = ${input.spaceId} OR device_hash = ${hash} OR device_hash = ${current}) ORDER BY id FOR UPDATE`;
+      if (held.some((h) => h.deviceHash === hash)) {
+        await replay(tx);
+        return;
+      }
+      const thisDevice = (h: { deviceHash: string | null }) => current !== null && h.deviceHash === current;
       const occupant = held.find((h) => Number(h.spaceId) === input.spaceId);
-      if (occupant && !input.replace) throw conflict('TERMINAL_TAKEN', `${room} 已经有一台终端了：确认换成这台，原来那台就解绑`, { field: 'spaceId' });
-      const moved = held.find((h) => h.deviceHash === hash && Number(h.spaceId) !== input.spaceId);
+      // 这间房就是这台设备现在绑着的：不换钥匙、不动那一行（终端上的申请、呼叫都挂在那一行上）
+      if (occupant && thisDevice(occupant) && Number(occupant.staffId) === actor.id) {
+        result = currentKey!;
+        return;
+      }
+      if (occupant && !thisDevice(occupant) && !input.replace) throw conflict('TERMINAL_TAKEN', `${room} 已经有一台终端了：确认换成这台，原来那台就解绑`, { field: 'spaceId' });
+      const moved = held.find((h) => thisDevice(h) && Number(h.spaceId) !== input.spaceId);
+      const replaced = occupant && !thisDevice(occupant) ? occupant : undefined;
       const at = ctx.at ?? new Date();
       if (held.length) await tx`UPDATE room_terminals SET active = false, ended_by = ${actor.id}, ended_at = ${at} WHERE id IN ${tx(held.map((h) => Number(h.id)))}`;
       const [row] = await tx<{ id: number }[]>`
@@ -424,7 +451,7 @@ export async function bindDevice(deps: Deps, raw: unknown, ctx: OpContext, login
         detail: {
           room,
           byDevice: true,
-          ...(occupant ? { replaced: Number(occupant.id), replacedLegacy: occupant.deviceHash === null } : {}),
+          ...(replaced ? { replaced: Number(replaced.id), replacedLegacy: replaced.deviceHash === null } : {}),
           ...(moved ? { movedFrom: Number(moved.spaceId) } : {}),
         },
         ip: ctx.ip,
@@ -434,12 +461,13 @@ export async function bindDevice(deps: Deps, raw: unknown, ctx: OpContext, login
   } catch (error) {
     if (isUniqueViolation(error, 'room_terminals_space_active_uq') || isUniqueViolation(error, 'room_terminals_device_active_uq')) {
       // 同一台设备的两次请求撞在一起：另一次已经绑好了就算成功
-      if (await already(deps.sql)) return input.deviceKey;
+      const again = await replay(deps.sql);
+      if (again) return again;
       throw conflict('TERMINAL_TAKEN', '这间房刚刚被另一台设备绑了：请刷新后再选', { field: 'spaceId' });
     }
     throw error;
   }
-  return input.deviceKey;
+  return result;
 }
 
 /** 只读账单：这间房里客人的有效挂账（手牌只露后两位；不显示提成） */
@@ -912,7 +940,7 @@ export function registerRoomTerminalRoutes(app: FastifyInstance, deps: Deps) {
   // 设备绑房间（店主 2026-12-14）：先取房型、房号与现在能不能绑，再确认绑定
   app.get('/api/room-terminal/rooms', { preHandler: terminal }, async (req) => bindOptions(sql, req.actor, await loginAgeOf(sql, req)));
   app.post('/api/room-terminal/bind', { preHandler: terminal }, async (req, reply) => {
-    const key = await bindDevice(deps, req.body, ctxOf(req), await loginAgeOf(sql, req));
+    const key = await bindDevice(deps, req.body, ctxOf(req), await loginAgeOf(sql, req), req.cookies[ROOM_TERMINAL_DEVICE_COOKIE] ?? null);
     setDeviceKey(req, reply, key);
     return terminalView(deps, req.actor, deviceHashOf(key));
   });
