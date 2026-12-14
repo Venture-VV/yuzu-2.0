@@ -289,11 +289,14 @@ export async function terminalView(deps: Deps, actor: Actor, deviceHash: string 
 
 // ───────────────────────── 设备绑房间（店主 2026-12-14） ─────────────────────────
 
-/** 这次登录（会话建立）以后，还剩几秒可以在设备上绑房间；没有会话、过了时间的为 0 */
-interface LoginAge {
+/**
+ * 这次登录（会话建立）以后，还剩几秒可以在设备上绑房间；没有会话、过了时间的为 0。
+ * 频率限制在所有接口前面统一做（lib/protect.ts：每个会话每分钟有上限），这两个接口不另加
+ */
+interface BindWindow {
   secondsLeft: number;
 }
-async function loginAgeOf(db: Db, req: FastifyRequest): Promise<LoginAge> {
+async function bindWindowOf(db: Db, req: FastifyRequest): Promise<BindWindow> {
   const token = req.cookies[SESSION_COOKIE];
   if (!token) return { secondsLeft: 0 };
   const [row] = await db<{ secondsLeft: number }[]>`
@@ -311,19 +314,19 @@ async function legacyRoomOf(db: Db, staffId: number): Promise<string | null> {
 }
 
 /** 这台设备现在能不能绑（换）房间：要终端号（岗位「包房终端」）、登录后 BIND_LOGIN_MINUTES 分钟内、这个账号没有旧做法的绑定 */
-async function deviceState(db: Db, actor: Actor, login: LoginAge): Promise<TerminalDeviceState> {
+async function deviceState(db: Db, actor: Actor, bindable: BindWindow): Promise<TerminalDeviceState> {
   const no = (blocked: NonNullable<TerminalDeviceState['blocked']>): TerminalDeviceState => ({ account: actor.username, canBind: false, blocked, bindSecondsLeft: null });
   if (actor.role !== 'room_terminal') return no('not_terminal_account');
   if (await legacyRoomOf(db, actor.id)) return no('legacy');
-  if (login.secondsLeft <= 0) return no('relogin');
-  return { account: actor.username, canBind: true, blocked: null, bindSecondsLeft: login.secondsLeft };
+  if (bindable.secondsLeft <= 0) return no('relogin');
+  return { account: actor.username, canBind: true, blocked: null, bindSecondsLeft: bindable.secondsLeft };
 }
 
 /**
  * 绑房间时的房型与房号：本店在用的技师服务房间，按房态中心的房型分（按房号直接指定的房型在先，没指定的按业态归第一个管它的在用房型，
  * 与房态中心 categoryOfRoom 一样）；没归到房型的按业态分。已经有终端的房间带上那台在不在线（换成这台要确认）
  */
-export async function bindOptions(db: Db, actor: Actor, login: LoginAge): Promise<TerminalBindOptions> {
+export async function bindOptions(db: Db, actor: Actor, bindable: BindWindow): Promise<TerminalBindOptions> {
   const store = currentStoreId();
   const rows = await db<
     (RoomRow & { categoryId: number | null; categoryName: string | null; categorySort: number | null; terminalId: number | null; lastSeenAt: string | null; online: boolean; legacy: boolean })[]
@@ -356,7 +359,7 @@ export async function bindOptions(db: Db, actor: Actor, login: LoginAge): Promis
   const sorted = [...types.values()].sort((a, b) => a.order[0] - b.order[0] || a.order[1] - b.order[1] || a.order[2] - b.order[2]);
   return {
     serverTime: new Date().toISOString(),
-    device: await deviceState(db, actor, login),
+    device: await deviceState(db, actor, bindable),
     types: sorted.map(({ key, label, rooms }) => ({ key, label, rooms })),
   };
 }
@@ -379,7 +382,7 @@ const BindDeviceInput = z.object({
  *     （谁都可能碰到）换房间要重新登录；这个终端号还按旧做法绑着一间房的，先在后台解绑那一行。
  * 锁：终端号一行 → 空间一行 → 这间房、这台设备（Cookie 与这把钥匙）在用的绑定（按编号）；部分唯一索引兜底。返回这台设备的钥匙（路由写进 Cookie）
  */
-export async function bindDevice(deps: Deps, raw: unknown, ctx: OpContext, login: LoginAge, currentKey: string | null): Promise<string> {
+export async function bindDevice(deps: Deps, raw: unknown, ctx: OpContext, bindable: BindWindow, currentKey: string | null): Promise<string> {
   const input = parse(BindDeviceInput, raw);
   const hash = deviceHashOf(input.deviceKey)!;
   const current = deviceHashOf(currentKey ?? undefined);
@@ -401,7 +404,7 @@ export async function bindDevice(deps: Deps, raw: unknown, ctx: OpContext, login
   const done = await replay(deps.sql);
   if (done) return done;
   if (actor.role !== 'room_terminal') throw unprocessable('NOT_TERMINAL_ACCOUNT', '只有终端号（岗位「包房终端」的账号）能在设备上绑房间：请退出后用终端号登录');
-  if (login.secondsLeft <= 0) throw conflict('TERMINAL_RELOGIN', `绑房间要在用终端号登录以后 ${BIND_LOGIN_MINUTES} 分钟内：请点「重新登录」，用终端号登录后再选`);
+  if (bindable.secondsLeft <= 0) throw conflict('TERMINAL_RELOGIN', `绑房间要在用终端号登录以后 ${BIND_LOGIN_MINUTES} 分钟内：请点「重新登录」，用终端号登录后再选`);
   let result = input.deviceKey;
   try {
     await deps.sql.begin(async (tx) => {
@@ -938,9 +941,9 @@ export function registerRoomTerminalRoutes(app: FastifyInstance, deps: Deps) {
     return v;
   });
   // 设备绑房间（店主 2026-12-14）：先取房型、房号与现在能不能绑，再确认绑定
-  app.get('/api/room-terminal/rooms', { preHandler: terminal }, async (req) => bindOptions(sql, req.actor, await loginAgeOf(sql, req)));
+  app.get('/api/room-terminal/rooms', { preHandler: terminal }, async (req) => bindOptions(sql, req.actor, await bindWindowOf(sql, req)));
   app.post('/api/room-terminal/bind', { preHandler: terminal }, async (req, reply) => {
-    const key = await bindDevice(deps, req.body, ctxOf(req), await loginAgeOf(sql, req), req.cookies[ROOM_TERMINAL_DEVICE_COOKIE] ?? null);
+    const key = await bindDevice(deps, req.body, ctxOf(req), await bindWindowOf(sql, req), req.cookies[ROOM_TERMINAL_DEVICE_COOKIE] ?? null);
     setDeviceKey(req, reply, key);
     return terminalView(deps, req.actor, deviceHashOf(key));
   });
