@@ -283,7 +283,8 @@ test.describe('8.0.18 ERP 的信息架构', () => {
   test('物品资料按分类筛（店主 2026-12-11，ES31、ES34）：下拉一级一级选一个分类只剩这一种；筛不到给「清除筛选」，搜索与分类一起清', async ({ page }) => {
     await login(page, 'linlan');
     // 别的用例会同时建物品，不核总件数，只核留下的都是选的那一种、别的分类的不在了
-    const all = (await (await page.request.get('/api/inventory/materials?all=1')).json()) as { code: string; category: string }[];
+    // 列表只列在用的（店主 2026-12-13，LS13）：停用的默认不列，只从在用的里挑
+    const all = ((await (await page.request.get('/api/inventory/materials?all=1')).json()) as { code: string; category: string; active: boolean }[]).filter((m) => m.active);
     const counts = new Map<string, number>();
     for (const m of all) if (m.category.trim()) counts.set(m.category.trim(), (counts.get(m.category.trim()) ?? 0) + 1);
     test.skip(counts.size === 0, '演示库里的物品都没填分类');
@@ -316,6 +317,41 @@ test.describe('8.0.18 ERP 的信息架构', () => {
     await expect(box.getByLabel('搜索物品资料')).toHaveValue('');
     await expect(filter).toHaveText(/全部分类/);
     if (other) await expect(box.getByRole('cell', { name: other.code, exact: true })).toBeVisible();
+  });
+
+  test('物品资料只列在用的（店主 2026-12-13，LS13）：停用的默认不列、分类下拉里没有它，点「已停用 N」单独看，再点回到在用的', async ({ page }, info) => {
+    test.skip(info.project.name !== '门店电脑', '会建一样停用的物料，只在门店电脑这一组执行一次');
+    await login(page, 'linlan');
+    const run = Date.now().toString(36).slice(-5).toUpperCase();
+    const code = `E2E-OFF-${run}`;
+    const category = `E2E停用${run}`;
+    const made = await page.request.post('/api/inventory/materials', {
+      data: { code, name: `E2E 停用物料 ${run}`, category, inventoryUnit: '包', purchaseUnit: '包', purchaseFactorMilli: 1000, active: false },
+    });
+    expect(made.status(), await made.text()).toBe(201);
+    await page.goto('/erp/info');
+    const box = page.getByTestId('info-materials');
+    await expect(box.getByLabel('搜索物品资料')).toBeVisible({ timeout: 20_000 });
+    // 默认：分类下拉里没有它这一类，搜它的编码搜不到
+    const filter = box.getByTestId('material-category-filter');
+    await filter.click();
+    await expect(page.getByTestId('material-category-filter-option-all')).toBeVisible();
+    await expect(page.getByTestId(`material-category-filter-option-cat:${category}`)).toHaveCount(0);
+    await page.getByTestId('material-category-filter-option-all').click();
+    await box.getByLabel('搜索物品资料').fill(code);
+    await expect(box.getByText('没有符合条件的物品')).toBeVisible();
+    // 「已停用 N」单独看：搜到了，这一行标着已停用
+    const off = box.getByTestId('material-inactive-filter');
+    await expect(off).toHaveText(/^已停用 \d+$/);
+    await off.click();
+    await expect(off).toHaveAttribute('aria-pressed', 'true');
+    const row = box.getByRole('row').filter({ has: page.getByRole('cell', { name: code, exact: true }) });
+    await expect(row).toBeVisible();
+    await expect(row).toContainText('已停用');
+    // 再点一下回到在用的
+    await off.click();
+    await expect(off).toHaveAttribute('aria-pressed', 'false');
+    await expect(box.getByText('没有符合条件的物品')).toBeVisible();
   });
 
   test('供应商档案只留一个视图（店主 2026-12-11，ES33）：搜索、按状态筛，卡片写商城报价，打开一家看得到它的报价与历史采购', async ({ page }) => {
