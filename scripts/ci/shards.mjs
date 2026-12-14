@@ -70,7 +70,7 @@ export function validateRun(run, jobs, id, parents) {
   requireMatch(expected && run.id === id && run.path === '.github/workflows/ci.yml' && run.status === 'completed' && run.conclusion === 'success', '请提供已成功的主线 CI 运行编号');
   requireMatch(/^[a-f0-9]{40}$/.test(sha) && parents.has(sha), '候选提交不在 main 的第一父历史内');
   const full = jobs.filter((j) => j.name === 'CI 结论（全量）');
-  requireMatch(full.length === 1 && full[0].head_sha === sha && full[0].conclusion === 'success', '提交与全量结论不匹配');
+  requireMatch(full.length === 1 && full[0].run_id === id && full[0].status === 'completed' && full[0].head_sha === sha && full[0].conclusion === 'success', '提交与全量结论不匹配');
   return sha;
 }
 
@@ -169,7 +169,7 @@ async function refresh(id, write) {
     const fresh = checkedTimings(plan, reports('vitest-results-'), reports('e2e-results-'));
     const latest = api(url);
     requireMatch(latest.run_attempt === info.run_attempt && latest.updated_at === info.updated_at && latest.conclusion === 'success' && latest.head_sha === sha, '下载期间 CI 状态有变');
-    const sorted = (o) => Object.fromEntries(Object.entries(o).sort(([a], [b]) => a.localeCompare(b)));
+    const sorted = (o) => Object.fromEntries(Object.entries(o).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
     // 保留说明，只写全量清单中仍存在的项目。
     const next = { 说明: JSON.parse(previous).说明, vitest: sorted(fresh.vitest), e2e: sorted(fresh.e2e) };
     if (write) {

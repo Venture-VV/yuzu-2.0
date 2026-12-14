@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { checkedTimings, validateRun } from '../scripts/ci/shards.mjs';
 
 const ci = { id: 42, path: '.github/workflows/ci.yml', head_sha: 'a'.repeat(40), status: 'completed', conclusion: 'success', event: 'workflow_dispatch', head_branch: 'train/123-1' };
-const full = { name: 'CI 结论（全量）', conclusion: 'success', head_sha: ci.head_sha };
+const full = { name: 'CI 结论（全量）', status: 'completed', run_id: ci.id, conclusion: 'success', head_sha: ci.head_sha };
 it('只从本仓库已合入 main 且确有全量结论的同一提交更新用时', () => {
   expect(validateRun(ci, [full], 42, new Set([ci.head_sha]))).toBe(ci.head_sha);
   for (const run of [
@@ -19,6 +19,8 @@ it('只从本仓库已合入 main 且确有全量结论的同一提交更新用�
   expect(() => validateRun(ci, [full], 42, new Set())).toThrow();
   expect(() => validateRun(ci, [{ ...full, head_sha: 'f'.repeat(40) }], 42, new Set([ci.head_sha]))).toThrow();
   expect(() => validateRun(ci, [full, full], 42, new Set([ci.head_sha]))).toThrow();
+  expect(() => validateRun(ci, [{ ...full, run_id: ci.id + 1 }], 42, new Set([ci.head_sha]))).toThrow();
+  expect(() => validateRun(ci, [{ ...full, status: 'queued' }], 42, new Set([ci.head_sha]))).toThrow();
   expect(() => validateRun(ci, [{ ...full, conclusion: 'failure' }], 42, new Set([ci.head_sha]))).toThrow();
 });
 function input() {
