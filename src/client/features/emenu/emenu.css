@@ -3,7 +3,20 @@
  * 这套页面是给客人看的，用汤崎的品牌样式（暖白底、深棕字、卡其色按钮、朱雀仿宋），与门店系统自己的设计语言（docs/DESIGN.md）分开，
  * 所有规则都限定在 .emenu 里面，不影响别的页面。
  *
- * 字体（DC14）：
+ * 字体（8.4.x 起，品牌部《工作台字体需求》，docs/EMENU.md 第 26 节，PENDING_DECISIONS.md「品牌部工作台字体」ZX1–ZX8）：
+ *   · 中文与数字：TW-Sung（全字庫正宋體，品牌部给的 TW-Sung-98-1-2-dev.ttf）。它的竖排表版本号写错了，Chrome / Firefox 整款拒收，
+ *     所以照政府資料開放授權條款－第1版（全字庫资料集可选的授权）只改了这一处表头（3 个字节，scripts/emenu-fonts.py sung），
+ *     别的原样：不切块、不转格式、不改名，7.8 MB 的 TTF，传输时服务端发预压缩的 .br / .gz，约 4 MB。授权说明在 fonts/TW-Sung-LICENSE.txt。
+ *     数字（0–9）另以 'Em Num' 的名字指向同一个文件，排在英文字体前面：英文页面、价格、手牌号里的数字也是它。
+ *     它缺的字（常用 3755 字都有；二级字库缺 1176 个，如「馄饨」）落到后面的朱雀仿宋。
+ *   · 英文：Source Serif 4 Italic（品牌部给的可变字体，SIL OFL）定在 Light、字宽 110%——这款字体没有字宽轴、浏览器也不会把字拉宽，
+ *     所以用 scripts/emenu-fonts.py en 横向放大 1.1 倍另存一份 WOFF2（改过的字体照 OFL 不能再叫 Source，改名 Tangqi Serif Wide；
+ *     许可在 fonts/OFL-SourceSerif.txt）。'Em En' 给英文字体串（含 “ ” — … 这些英文标点），'Em Latin' 给中文字体串（只含拉丁字母，
+ *     中文标点照旧 TW-Sung）。字重不管页面写多少都是 Light（字体声明覆盖 1–1000，浏览器不会再加粗）。
+ *   · 下面 DC14 到 8.3.9 的几段是以前的做法，留着查来历：Average Sans、Playfair Display、Lusitana、授权的品牌英文字体
+ *     （Tangqi Brand En）、朱雀仿宋这一版起都不在三串字体的前面了（朱雀仿宋只给 TW-Sung 缺的字兜底）。
+ *
+ * 以前的字体（DC14）：
  *   · 中文：朱雀仿宋（设计稿用的，SIL OFL 开源，随应用打包；按字符区间分成小文件，用到哪些字才下载哪些）；
  *   · 英文与数字：设计稿用的是 ABC Arizona Flare 的试用版（商业字体，没有网页授权不能随应用发），用随应用打包的开源字体
  *     Average Sans 顶替（SIL OFL；字高、数字的宽窄与设计稿的最接近，数字 0 与字母 O 分得清）。字距是照 Average Sans 调的。
@@ -17,7 +30,7 @@
  *
  * 行框（Em Box Zh / Em Box En）：两个只有 612 字节的小字体，里面没有任何常用字的字形（只映射了私用区的一个码位），只规定
  * 一行字的上沿、下沿——中文 0.707 / 0.293、英文 0.745 / 0.255（都是 1em 的比例，加起来正好 1），与设计稿 PDF 里两种字体的
- * 文字框一模一样。它们排在字体列表最前面：浏览器按列表里第一个字体定一行的基线，字形照旧由后面的朱雀仿宋、Average Sans 出。
+ * 文字框一模一样。它们排在字体列表最前面：浏览器按列表里第一个字体定一行的基线，字形照旧由后面的字体出（8.4.x 起是 TW-Sung 与 Em En）。
  * 这样页面上「文字框的上沿」就是设计稿里量出来的那个位置，不用每处手调；也不受平台影响（朱雀仿宋自带的行高信息在苹果与
  * 安卓 / Windows 上取值不同，直接用会差 0.1em）。行高为 1 时一行只有 1em 高，字的上缘会略微伸出行框——裁剪溢出的单行文字
  * 要么给够行高、要么留上下内边距（见 .em-clip）。
@@ -28,37 +41,67 @@
  *   fb.setupOS2(version=4, sTypoAscender=707, sTypoDescender=-293, sTypoLineGap=0, usWinAscent=707, usWinDescent=293, fsSelection=0xC0, ...)
  *   fb.setupPost()          # 英文的把 707 / 293 换成 745 / 255
  */
+/* 朱雀仿宋：只给 TW-Sung 缺的字兜底（按字符区间分成小文件，用到哪些字才下载哪些） */
 @import '@free-fonts/zhuque-fangsong/zhuque-fangsong.css';
-@import '@fontsource/average-sans/latin-400.css';
-@import '@fontsource/playfair-display/latin-400.css';
 
 /*
- * 菜品英文名、顶栏分类英文的字体（8.3.9，品牌部《工作台需求汇总 · 菜单英文字体统一替换为 Lusitana》，PENDING_DECISIONS.md PE1）：
- * Lusitana Regular（Ana Paula Megda，2011，SIL OFL 1.1，许可在 fonts/OFL.txt；保留字体名 Lusitana，所以原样打包 TTF、不转格式不改名）。
- * 只有拉丁字母与常用符号（没有中文）：英文名里夹的中文照旧落到后面的朱雀仿宋
+ * 中文与数字：TW-Sung（品牌部《工作台字体需求》第 1 条，ZX2）。只修了竖排表的版本号（不然 Chrome 拒收），只有 Regular 一个字重：
+ * 写了粗体的地方（标题）照旧由浏览器加粗，与以前的朱雀仿宋一样
  */
 @font-face {
-  font-family: 'Lusitana';
+  font-family: 'TW-Sung';
   font-style: normal;
   font-weight: 400;
   font-display: swap;
-  src: url('./fonts/Lusitana-Regular.ttf') format('truetype');
+  src: url('./fonts/TW-Sung-98-1-2-dev.ttf') format('truetype');
+}
+/* 数字：同一个文件，只管 0–9（ZX4）。排在英文字体前面：英文页面、价格、手牌号里的数字也是 TW-Sung */
+@font-face {
+  font-family: 'Em Num';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('./fonts/TW-Sung-98-1-2-dev.ttf') format('truetype');
+  unicode-range: U+0030-0039;
 }
 
 /*
- * 中文里的数字（品牌部《工作台需求汇总 1.31》，PENDING_DECISIONS.md ZF1）：菜名、介绍、单位这些中文字体串里夹的数字，
- * 统一用参照图「手牌: A2245」里那款——就是随应用打包的 Average Sans（与手牌号、价格数字同一个文件）。只取 0–9
- * （unicode-range）：英文字母照旧（店主 2026-12-07：「英文字体不变，只用改变数字字体」；8.4.6 曾把字母也换了，这一版收回），
- * 汉字照旧落到后面的朱雀仿宋；门店放了授权的品牌字体时排在前面的 Tangqi Brand Latin 先用上，与以前一样。
- * 以前没放授权文件时，中文里的数字落到朱雀仿宋自带的拉丁字形，和手牌、价格的数字不是一款，参照图对不上
+ * 英文：Source Serif 4 Italic 定在 Light、字宽 110%（品牌部《工作台字体需求》第 2 条，ZX3、ZX5；scripts/emenu-fonts.py en 生成）。
+ * 字重写成 1–1000、正体斜体各一条指向同一个文件：页面上写了粗体、斜体的地方也不再另加粗、另倾斜，英文一律是这一款 Light。
+ * 数字不在范围里（落到前面的 Em Num）。
+ * 'Em En'：英文字体串用，带英文标点（“ ” ‘ ’ – — … 这些）；'Em Latin'：中文字体串用，只到拉丁字母，中文标点照旧 TW-Sung
  */
 @font-face {
-  font-family: 'Em Zh Num';
+  font-family: 'Em En';
   font-style: normal;
-  font-weight: 400;
+  font-weight: 1 1000;
   font-display: swap;
-  src: url('@fontsource/average-sans/files/average-sans-latin-400-normal.woff2') format('woff2');
-  unicode-range: U+0030-0039;
+  src: url('./fonts/TangqiSerifWide-LightItalic.woff2') format('woff2');
+  unicode-range: U+0020-002F, U+003A-007E, U+00A0-036F, U+1E00-1EFF, U+2000-206F, U+20A0-20CF, U+2116, U+2122, U+2190, U+2192, U+2212, U+2215, U+FB01-FB02;
+}
+@font-face {
+  font-family: 'Em En';
+  font-style: italic;
+  font-weight: 1 1000;
+  font-display: swap;
+  src: url('./fonts/TangqiSerifWide-LightItalic.woff2') format('woff2');
+  unicode-range: U+0020-002F, U+003A-007E, U+00A0-036F, U+1E00-1EFF, U+2000-206F, U+20A0-20CF, U+2116, U+2122, U+2190, U+2192, U+2212, U+2215, U+FB01-FB02;
+}
+@font-face {
+  font-family: 'Em Latin';
+  font-style: normal;
+  font-weight: 1 1000;
+  font-display: swap;
+  src: url('./fonts/TangqiSerifWide-LightItalic.woff2') format('woff2');
+  unicode-range: U+0020-002F, U+003A-007E, U+00A0-024F, U+1E00-1EFF;
+}
+@font-face {
+  font-family: 'Em Latin';
+  font-style: italic;
+  font-weight: 1 1000;
+  font-display: swap;
+  src: url('./fonts/TangqiSerifWide-LightItalic.woff2') format('woff2');
+  unicode-range: U+0020-002F, U+003A-007E, U+00A0-024F, U+1E00-1EFF;
 }
 
 @font-face {
@@ -92,11 +135,12 @@
    */
   --em-dot: #bf1d25;
   /*
-   * 8.1.19（PD5）：中文里夹的字母、数字也用授权的品牌英文字体（Tangqi Brand Latin 只含拉丁字母，见 brandFont.ts）；没放授权文件时跳过它，
-   * 数字落到 Em Zh Num（Average Sans 的 0–9，ZF1）——与手牌号、价格数字同一款；字母照旧落到朱雀仿宋
+   * 8.4.x（品牌部《工作台字体需求》，ZX1–ZX5）：三串字体一样的次序——行框 → 数字（Em Num，TW-Sung 的 0–9）→ 英文（Source Serif
+   * Light 110%）→ 中文（TW-Sung）→ TW-Sung 缺的字落到朱雀仿宋。中文字体串里的英文是只含拉丁字母的 Em Latin（中文标点照旧 TW-Sung）。
+   * 以前（8.1.19 PD5、ZF1）这里是授权的品牌英文字体、Average Sans 的数字、朱雀仿宋
    */
-  --em-zh: 'Em Box Zh', 'Tangqi Brand Latin', 'Em Zh Num', 'Zhuque Fangsong', 'FangSong', 'STFangsong', 'Songti SC', 'Noto Serif CJK SC', serif;
-  --em-en: 'Em Box En', 'Tangqi Brand En', 'Average Sans', 'Optima', 'Zhuque Fangsong', 'FangSong', 'STFangsong', sans-serif;
+  --em-zh: 'Em Box Zh', 'Em Num', 'Em Latin', 'TW-Sung', 'Zhuque Fangsong', 'Songti SC', 'Noto Serif CJK SC', serif;
+  --em-en: 'Em Box En', 'Em Num', 'Em En', 'TW-Sung', 'Zhuque Fangsong', serif;
   /*
    * 衬线展示体（8.1.14，品牌部，PC1）：顶栏分类的英文、菜品的英文名。行框照旧用 Em Box En（文字框的位置与原来一样）；
    * Playfair Display 里没有的字（英文名里夹的中文）落到后面几款。写在样式表里，不进工作台主题的字体（与 --em-dot 一样：
@@ -110,7 +154,11 @@
    * 8.3.9（品牌部《菜单英文字体统一替换为 Lusitana》，PE1）：这两处统一是 Lusitana（随应用打包），排在授权的品牌英文字体前面——
    * 门店服务器放没放 brand-fonts 都一样；其余英文（介绍、价格、按钮、手牌）照旧（品牌英文字体 / Average Sans）
    */
-  --em-en-display: 'Em Box En', 'Lusitana', 'Tangqi Brand En', 'Playfair Display', 'Average Sans', 'Zhuque Fangsong', 'FangSong', 'STFangsong', serif;
+  /*
+   * 8.4.x（品牌部《工作台字体需求》第 2 条「工作台内所有英文字体」，ZX5）：这两处也是 Source Serif Light 110%，与别处的英文同一串；
+   * 类名与变量留着（顶栏量宽、版面部件都认它），以后两处要再分开换一串就行
+   */
+  --em-en-display: 'Em Box En', 'Em Num', 'Em En', 'TW-Sung', 'Zhuque Fangsong', serif;
   /*
    * 动效（8.0.13，docs/EMENU.md 第 11.3 节）：整体舒缓。要调快慢改这几个数：
    *   --em-in 进入（弹窗、抽屉、菜品详情）；--em-out 退出；--em-page 翻页与分类切换；--em-micro 按下、选中这类小反馈。
@@ -132,13 +180,12 @@
   touch-action: manipulation;
 }
 
-/* 英文、数字、价格。顶替字体 Average Sans 比设计稿的原字体窄 5–7%：每个字补 0.027em，宽度就与设计稿对上了（全大写的小标题另补到 0.05em 左右） */
+/*
+ * 英文、数字、价格。以前给顶替字体 Average Sans 每个字补 0.027em（它比设计稿的原字体窄）；8.4.x 起英文是品牌部指定的
+ * Source Serif Light 110%，字宽已经放到 110%，不再补字距（ZX6；全大写的小标题另补的字距照旧）
+ */
 .emenu .em-en {
   font-family: var(--em-en);
-  letter-spacing: 0.027em;
-}
-/* 门店服务器上放了授权的原字体（8.1.5，brandFont.ts）：用的就是设计稿的字体，不用补字距 */
-.emenu[data-brand-en] .em-en {
   letter-spacing: 0;
 }
 /*
@@ -146,17 +193,16 @@
  * （顶栏全大写的那一行另给一点，见 header.tsx）；数字用等高的（它默认是高低错落的旧式数字，菜名里的年份、编号看着不齐）。
  * 写在 .em-en 两条后面：同一个元素两个类都带时以这一条为准
  */
-.emenu .em-en-display,
-.emenu[data-brand-en] .em-en-display {
+.emenu .em-en-display {
   font-family: var(--em-en-display);
   letter-spacing: 0;
   font-variant-numeric: lining-nums;
 }
 
-/* 切到英文（8.0.13）：整页的字默认用英文字体；中文（菜名的小字、没录英文的地方）照旧落到朱雀仿宋 */
+/* 切到英文（8.0.13）：整页的字默认用英文字体；中文（没录英文的地方）照旧落到 TW-Sung。不补字距（8.4.x，ZX6） */
 .emenu[data-lang='en'] {
   font-family: var(--em-en);
-  letter-spacing: 0.027em;
+  letter-spacing: 0;
 }
 
 .emenu button {
