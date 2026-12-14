@@ -100,8 +100,29 @@ test.describe('前端线 · 房态 · 查房员（店主 2026-12-14）', () => {
       await dialog.getByTestId(`insp-check-${staffId}`).check();
       await expect(dialog.getByTestId('insp-save')).toContainText('保存');
       await expectFits(page);
+      // 回应丢了（服务端已经设好、页面没收到）：窗口不关，勾选锁住、按钮变「再试一次」；刷新页面回来照样在（R14，存在本机）
+      let lost = 0;
+      await page.route('**/api/room-center/inspectors', async (route) => {
+        if (route.request().method() !== 'POST' || lost) return route.fallback();
+        lost += 1;
+        await route.fetch();
+        await route.abort('connectionreset');
+      });
       await dialog.getByTestId('insp-save').click();
+      await expect(dialog.getByTestId('insp-save')).toContainText('再试一次');
+      await expect(dialog.getByTestId(`insp-check-${staffId}`)).toBeDisabled();
+      await page.reload();
+      await expect(page.getByTestId('room-desk')).toBeVisible();
+      await page.getByTestId('room-inspectors-head').click();
+      await expect(dialog.getByTestId('insp-save')).toContainText('再试一次');
+      await expect(dialog.getByTestId(`insp-check-${staffId}`)).toBeChecked();
+      await expect(dialog.getByTestId(`insp-check-${staffId}`)).toBeDisabled();
+      // 再试一次：同一个编号原样重提，服务端只返回、不再设
+      const replay = page.waitForResponse((r) => r.url().endsWith('/api/room-center/inspectors') && r.request().method() === 'POST');
+      await dialog.getByTestId('insp-save').click();
+      expect(await (await replay).json()).toMatchObject({ replayed: true });
       await expect(page.locator('[role="dialog"]')).toHaveCount(0);
+      expect(lost).toBe(1);
 
       // 上面一条：这间待清还没派，写着今天的查房员
       await expect(page.getByTestId('room-clean-bar')).toBeVisible();

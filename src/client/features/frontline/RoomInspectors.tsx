@@ -2,9 +2,11 @@
  * 查房员（店主 2026-12-14，docs/CRM_ROOM_FLOW.md 第 49 节）：主管从当天在班的康美部员工里点几位当今天的查房员，
  * 待清的技师房、床位只派给他们——选中那间输 qs 手动指派只在查房员里选，上面一条「一键分配」按床位均匀分。
  * 这里是设查房员的窗口：列出本店康美部的员工、在不在班、今天查完几间（几床）、手上几间，勾上的就是今天的查房员。
- * 每次保存带一个操作编号；没收到回应（结果不确定）时记住这次提交，勾选锁住，「再试一次」原样重提同一个编号，不会把别人后来改的名单改回去。
+ * 每次保存带一个操作编号（R14 结果待确认）：发之前把编号与原请求存进本机浏览器并读回核对，存不下就不发；
+ * 没收到回应（断网、超时、服务器出错）的留着，勾选锁住、按钮变「再试一次」原样重提同一个编号——关掉窗口、刷新页面回来照样在；
+ * 服务端同编号只返回、不再改，所以不会把别人后来改的名单改回去。成功或明确被拒绝才删；别的营业日留下的不再提交，直接删。
  */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { inspectorLoadText, MAX_INSPECTORS, type InspectorBoard, type InspectorStaff } from '@shared/room-center-1211';
 import { api, isRejected } from '../../lib/api';
@@ -13,7 +15,42 @@ import { Dialog } from '../../components/Overlay';
 import { Badge, Button, Notice } from '../../components/ui';
 
 const KEY = ['room-inspectors'] as const;
-const fetchBoard = () => api.get<InspectorBoard>('/api/room-center/inspectors');
+const PATH = '/api/room-center/inspectors';
+const fetchBoard = () => api.get<InspectorBoard>(PATH);
+
+/** 结果待确认的那一次保存：哪个营业日、操作编号、原请求 */
+interface InspectorsPending {
+  clientKey: string;
+  date: string;
+  staffIds: number[];
+  seen: number[];
+}
+const PENDING_KEY = 'yuzu.roomInspectors.pending.v1';
+const PENDING_STORE_FAILED = '本机浏览器存不下「结果待确认」的记录（存储空间已满或被禁用），为防止断网后把名单改错，这次没有保存。请联系店主清理浏览器数据，或换一台电脑。';
+const ids = (v: unknown) => Array.isArray(v) && v.every((x) => Number.isInteger(x));
+
+function readPending(): InspectorsPending | null {
+  try {
+    const v = JSON.parse(localStorage.getItem(PENDING_KEY) ?? 'null') as Partial<InspectorsPending> | null;
+    return v && typeof v.clientKey === 'string' && typeof v.date === 'string' && ids(v.staffIds) && ids(v.seen) ? (v as InspectorsPending) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** 存进本机并读回核对；存不下返回 false */
+function writePending(p: InspectorsPending | null): boolean {
+  const raw = p ? JSON.stringify(p) : null;
+  try {
+    if (raw === null) localStorage.removeItem(PENDING_KEY);
+    else localStorage.setItem(PENDING_KEY, raw);
+    return localStorage.getItem(PENDING_KEY) === raw;
+  } catch {
+    return false;
+  }
+}
+
+const UNSURE = '没连上，不知道设没设好：点「再试一次」按那次的勾选原样核对一次（设过的不会重复设，也不会盖掉别人后来的改动）';
 
 /** 今天的查房员与工作量；stamp 变了（房间上的查房任务有变化）再取一次，不另外轮询 */
 export function useInspectors(enabled: boolean, stamp: string) {
@@ -34,29 +71,44 @@ export function InspectorsDialog({ onClose, onSaved }: { onClose: () => void; on
   const refresh = useRefreshInspectors();
   const [picked, setPicked] = useState<Set<number> | null>(null);
   const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
-  // 结果不确定的那一次提交：原样留着，再点保存就用同一个操作编号重提
-  const [pending, setPending] = useState<{ clientKey: string; staffIds: number[]; seen: number[] } | null>(null);
+  // 结果不确定的那一次提交（本机记着的）：原样留着，再点就用同一个操作编号重提
+  const [pending, setPending] = useState<InspectorsPending | null>(readPending);
+  const [problem, setProblem] = useState<string | null>(() => (pending ? UNSURE : null));
   const b = q.data;
+  const stale = !!(b && pending && pending.date !== b.date);
+  useEffect(() => {
+    // 别的营业日留下的：那天的名单已经不用了，不再提交
+    if (!stale) return;
+    writePending(null);
+    setPending(null);
+    setProblem(null);
+  }, [stale]);
   const seen = b ? b.staff.filter((s) => s.inspector).map((s) => s.id) : [];
   const on = pending ? new Set(pending.staffIds) : (picked ?? new Set(seen));
   const toggle = (id: number, yes: boolean) => setPicked(new Set([...on].filter((x) => x !== id).concat(yes ? [id] : [])));
   const save = async () => {
-    if (!b || busy) return;
-    const req = pending ?? { clientKey: uuid(), staffIds: [...on], seen };
+    if (!b || busy || stale) return;
+    const req = pending ?? { clientKey: uuid(), date: b.date, staffIds: [...on], seen };
+    // 发之前存进本机并读回核对：存不下就不发（回应丢了以后找不回原编号）
+    if (!pending && !writePending(req)) {
+      setProblem(PENDING_STORE_FAILED);
+      return;
+    }
+    setPending(req);
     setBusy(true);
     setProblem(null);
     try {
-      const r = await api.post<InspectorBoard>('/api/room-center/inspectors', req);
+      const r = await api.post<InspectorBoard>(PATH, { clientKey: req.clientKey, staffIds: req.staffIds, seen: req.seen });
+      writePending(null);
       setPending(null);
       refresh();
       onSaved(r);
     } catch (e) {
       if (!isRejected(e)) {
-        setPending(req);
-        setProblem('没连上，不知道设没设好：点「再试一次」按刚才的勾选原样核对一次（设过的不会重复设）');
+        setProblem(UNSURE);
         return;
       }
+      writePending(null);
       setPending(null);
       if (e.code === 'INSPECTORS_CHANGED') {
         // 别人刚改过：显示库里现在的名单，再勾一遍
@@ -81,7 +133,7 @@ export function InspectorsDialog({ onClose, onSaved }: { onClose: () => void; on
             取消
           </Button>
           <Button loading={busy} disabled={!b || on.size > MAX_INSPECTORS} onClick={() => void save()} data-testid="insp-save">
-            {pending ? '再试一次' : `保存（${on.size} 位）`}
+            {pending && !busy ? '再试一次' : `保存（${on.size} 位）`}
           </Button>
         </>
       }
