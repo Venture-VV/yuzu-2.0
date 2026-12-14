@@ -190,7 +190,7 @@ test.describe('8.1.15 菜品管理', () => {
       const head = await page.request.get('/api/dining/dishes/export.xlsx');
       expect(decodeURIComponent(head.headers()['content-disposition'] ?? '')).toMatch(/菜品_\d{4}-\d{2}-\d{2}\.xlsx/);
 
-      // ⑨ 菜品 SKU 表（店主 2026-12-14 SM7）：在菜品管理导出、上传；导出的表一道在售的菜一行，原样传回去「没有要改的」
+      // ⑨ 菜品 SKU 表（店主 2026-12-14 SM7）：在菜品管理导出、上传；导出的表一道在售的菜一行，原样传回去本用例的菜不改
       await expect(page.getByTestId('dishes-import')).toHaveCount(0);
       const [sheet] = await Promise.all([page.waitForEvent('download'), page.getByTestId('dishes-sheet-export').click()]);
       const sheetPath = (await sheet.path())!;
@@ -199,8 +199,12 @@ test.describe('8.1.15 菜品管理', () => {
       await page
         .getByTestId('dish-sheet-file')
         .setInputFiles({ name: '菜品SKU表.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: await readFile(sheetPath) });
-      await expect(page.getByTestId('dish-sheet-state')).toHaveText(/没有要改的/);
-      await expect(page.getByTestId('dish-sheet-apply')).toBeDisabled();
+      // 别的用例同时在这个库里建菜、改菜（并行跑），整份的「没有要改的」只在接口用例里核对（tests/dish-sheet.test.ts）；这里只看本用例的菜原样传回去不改、不报问题
+      await expect(page.getByTestId('dish-sheet-state')).toBeVisible();
+      for (const id of ['dish-sheet-changes', 'dish-sheet-issues']) {
+        const list = page.getByTestId(id);
+        if ((await list.count()) > 0) await expect(list).not.toContainText(RUN);
+      }
       await expectFits(page);
       await page.keyboard.press('Escape');
 
