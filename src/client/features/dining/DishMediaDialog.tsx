@@ -1,10 +1,12 @@
 // 菜品理顺第 2 批（店主 2026-12-13 LS3，docs/DISH_UNIFY.md 第 4 节）：一道菜在平板上的图文——平板菜名、英文、单位、小字、介绍、口味标签、图片与详情大图。
 // 原来在「电子菜单 → 菜品图文」里另存一份，现在只存在菜品上，平板 15 秒内跟着变。
-// 有这道菜所在出品口的菜品维护权限的，全都能改；只有「维护电子菜单」的（设计师）「只改图文」：平板菜名、单位改不了（服务端也拦）。
+// 店主 2026-12-14（docs/EMENU_MENUS.md 第 5 节）：在 Design → 电子菜单 → 菜品图文里打开；设计师也能改平板上的菜名（MU17），
+// 中文单位挪进菜品编辑（MU33），这里只显示；英文不齐（MU14）、名字两行放不下（MU17）当场提醒。
 // 写入照菜品的规矩：带操作编号与打开时的版本，没收到结果的进「结果待确认」，处理好之前这道菜的图文不能再改。
 
 import { useState } from 'react';
 import { ImagePlus, X } from 'lucide-react';
+import { dishEnglishGaps, longNameIssues } from '@shared/dish-media-sheet';
 import { DISH_MEDIA_LIMITS as L, type DishMediaInput, type DishRow, type DishSaveResult } from '@shared/dishes';
 import { api, ApiError, errorMessage, UncertainError } from '../../lib/api';
 import { useSession } from '../../lib/session';
@@ -59,14 +61,11 @@ const linesOf = (text: string) =>
 
 export function DishMediaDialog({
   dish,
-  mediaOnly,
   onClose,
   onSaved,
   onRejected,
 }: {
   dish: DishRow | null;
-  /** 只改图文（LS3）：平板菜名、单位改不了 */
-  mediaOnly: boolean;
   onClose: () => void;
   onSaved: (dish: DishRow) => void;
   /** 服务端明确拒绝了（别人刚改过……）：外面把菜品表刷新一下 */
@@ -109,6 +108,8 @@ export function DishMediaDialog({
 
   const attrs = linesOf(f.attrs);
   const attrsEn = linesOf(f.attrsEn);
+  const gaps = dishEnglishGaps({ ...f, attrs, attrsEn });
+  const long = longNameIssues({ name: dish.name, menuName: f.menuName, nameEn: f.nameEn });
   const problem = attrs.length > L.attrs ? `口味标签最多 ${L.attrs} 行` : attrsEn.length > L.attrs ? `口味标签的英文最多 ${L.attrs} 行` : null;
 
   const save = async () => {
@@ -183,22 +184,15 @@ export function DishMediaDialog({
     >
       <div className="space-y-4" data-testid="dish-media-dialog">
         {waiting && <DishPendingNotice op={waiting} onApplied={(saved) => (saved ? onSaved(saved) : onRejected())} onAbandoned={onRejected} />}
-        {mediaOnly && (
-          <Notice tone="info" title="你能改图片、英文、介绍与口味标签">
-            平板上的菜名、单位跟价格一起看，要有这道菜的菜品维护权限才能改。
+        {(gaps.length > 0 || long.length > 0) && (
+          <Notice tone="warning" title={gaps.length ? `英文还不齐：${gaps.join('、')}` : long.join('、')} data-testid="dish-media-gaps">
+            {gaps.length ? '英文齐了才能进菜单、上平板（写了中文的都要有英文；单位不用填）。' : ''}
+            {long.length ? `平板上最多两行：${long.join('、')}，请在「平板上的菜名」写个短的（小票、厨房照旧用菜名）。` : ''}
           </Notice>
         )}
         <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="平板上的菜名" htmlFor="dm-menu-name" hint={mediaOnly ? '要菜品维护权限才能改' : `空着就用菜名「${dish.name}」`}>
-            <Input
-              id="dm-menu-name"
-              value={f.menuName}
-              maxLength={L.menuName}
-              placeholder={dish.name}
-              disabled={mediaOnly}
-              onChange={(e) => set({ menuName: e.target.value })}
-              data-testid="dish-media-menu-name"
-            />
+          <Field label="平板上的菜名" htmlFor="dm-menu-name" hint={`空着就用菜名「${dish.name}」；名字长、平板上两行放不下时写个短的`}>
+            <Input id="dm-menu-name" value={f.menuName} maxLength={L.menuName} placeholder={dish.name} onChange={(e) => set({ menuName: e.target.value })} data-testid="dish-media-menu-name" />
           </Field>
           <Field label="英文名" htmlFor="dm-name-en" hint="外宾切到 EN 时显示；空着显示中文">
             <Input id="dm-name-en" value={f.nameEn} maxLength={L.nameEn} onChange={(e) => set({ nameEn: e.target.value })} data-testid="dish-media-name-en" />
@@ -209,10 +203,7 @@ export function DishMediaDialog({
           <Field label="小字的英文" htmlFor="dm-tagline-en">
             <Input id="dm-tagline-en" value={f.taglineEn} maxLength={L.taglineEn} onChange={(e) => set({ taglineEn: e.target.value })} data-testid="dish-media-tagline-en" />
           </Field>
-          <Field label="单位" htmlFor="dm-unit" hint={mediaOnly ? '要菜品维护权限才能改' : '如「份」「例」，最多 4 个字'}>
-            <Input id="dm-unit" value={f.unit} maxLength={L.unit} disabled={mediaOnly} onChange={(e) => set({ unit: e.target.value })} data-testid="dish-media-unit" />
-          </Field>
-          <Field label="单位的英文" htmlFor="dm-unit-en" hint="空着用系统自带的（份 → portion）">
+          <Field label="单位的英文" htmlFor="dm-unit-en" hint={`中文单位「${f.unit || '没有'}」在菜品编辑里改；英文空着用系统自带的（份 → portion）`}>
             <Input id="dm-unit-en" value={f.unitEn} maxLength={L.unitEn} onChange={(e) => set({ unitEn: e.target.value })} data-testid="dish-media-unit-en" />
           </Field>
           <Field label="介绍" htmlFor="dm-intro" hint={`点开这道菜时显示，最多 ${L.intro} 个字`}>

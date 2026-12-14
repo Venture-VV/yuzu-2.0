@@ -49,16 +49,21 @@ describe('askAwayPlan：F2 那一问（AW2、AW5）', () => {
     expect(r).toEqual({ how: 'pay', plan: { items, total: 12_800, minutes: null, keepAt: '前台' } });
     expect(asked[0]!.options![0]).toMatchObject({ value: 'pay', label: '收预付 ¥128.00' });
     expect(asked[0]!.prompt).toContain('2 张手牌（A01、A02）：不限时 · 手牌放前台');
-    // 几张一起不能用储值；不限时时不列「改成不限时」
-    expect(asked[0]!.options!.map((o) => o.value)).toEqual(['pay', 'none', 'h1', 'h2', 'h3', 'h4', 'keep']);
+    // 几张一起不能用储值；店主 2026-12-14（AW18）起没有「限时 1–4 小时」「改成不限时」
+    expect(asked[0]!.options!.map((o) => o.value)).toEqual(['pay', 'none', 'keep']);
+    expect(asked[0]!.options!.map((o) => o.label).join('、')).not.toContain('限时');
   });
-  it('改时长、改放哪以后再问一次，带着改好的', async () => {
-    const { askFor, asked } = answers('h2', 'keep', '抽屉 3', 'none');
+  it('改放哪以后再问一次，带着改好的；锁的照旧是不限时', async () => {
+    const { askFor, asked } = answers('keep', '抽屉 3', 'none');
     const r = await askAwayPlan(askFor, { items, walletOk: false });
-    expect(r).toMatchObject({ how: 'none', plan: { minutes: 120, keepAt: '抽屉 3' } });
-    expect(asked.at(-1)!.prompt).toContain('2 小时 · 手牌放抽屉 3');
-    expect(asked.at(-1)!.options!.map((o) => o.value)).toContain('h0');
-    expect(asked.at(-1)!.options!.map((o) => o.value)).not.toContain('h2');
+    expect(r).toMatchObject({ how: 'none', plan: { minutes: null, keepAt: '抽屉 3' } });
+    expect(asked.at(-1)!.prompt).toContain('不限时 · 手牌放抽屉 3');
+    expect(
+      asked
+        .at(-1)!
+        .options!.map((o) => o.label)
+        .join('、'),
+    ).not.toContain('限时');
   });
   it('此刻没有要收的：第一项就是只锁牌，没有「收预付」', async () => {
     const { askFor, asked } = answers('none');

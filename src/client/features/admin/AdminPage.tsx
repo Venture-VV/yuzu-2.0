@@ -91,7 +91,6 @@ export const adminRoutes: RouteObject[] = [
   { path: 'technicians/:tab?', element: <TechniciansSection /> },
   { path: 'dining/:tab?', element: <DiningSection /> },
   // 菜品理顺第 2 批（店主 2026-12-13）：「菜品图文」页签取消，图片、英文、介绍在「餐饮 → 菜品管理」改；旧地址跳过去
-  { path: 'emenu/dishes', element: <Navigate to="/admin/dining/dishes" replace /> },
   { path: 'emenu/:tab?', element: <EmenuAdminSection /> },
   { path: 'print-design/:tab?', element: <PrintDesignSection /> },
   { path: 'design', element: <DesignHome /> },

@@ -112,6 +112,18 @@ export interface PayRow {
   deposit?: string;
 }
 
+/**
+ * 手工登记的电子收款：扫码通道正常时不许手工登记微信、支付宝（CX74）；微信、支付宝、银行卡（没挂扫码收款的）必填参考号，4–32 位字母或数字（CX73，
+ * 8.2.27 起敲成金额、多敲了空格的这里拦下）。押金 / 预付的抵扣行（带押金单号）不是新收的钱，两样都不管，与服务端 isDepositOffset 一样（CX13）。
+ * #537 P1（2026-12-14 验收）：微信收的外出预付在结账时自动抵，这里没认抵扣行，要人改成原交易号才结得了。
+ */
+export function manualEpayProblem(r: Pick<PayRow, 'method' | 'ref' | 'payTx' | 'deposit'>, manualScanBlocked: boolean): string | null {
+  if (r.deposit) return null;
+  if (manualScanBlocked && (r.method === 'wechat' || r.method === 'alipay') && !r.payTx) return '扫码收款通道正常：微信、支付宝请点「扫码收款」扫客人的付款码';
+  if (isManualEpay({ method: r.method, payTxId: r.payTx?.id }) && !isPosRef(r.ref)) return MANUAL_EPAY_REF_REQUIRED;
+  return null;
+}
+
 let paySeq = 1;
 const newRow = (method: CheckoutMethod, amount: number): PayRow => ({
   id: paySeq++,
@@ -301,9 +313,8 @@ export function usePayRows(opts: {
       if (rows.filter((x) => x.method === 'on_account').length > 1) return '一张结账单只能挂一笔账，请合并金额';
     }
     if (r.method === 'other' && !r.ref.trim()) return '「其他」收款请在备注里写明收的是什么';
-    // 收银台改版 CX73：手工登记的微信、支付宝、银行卡（没挂扫码收款的）必填参考号，4–32 位字母或数字（8.2.27 起敲成金额、多敲了空格的这里拦下）
-    if (manualScanBlocked && (r.method === 'wechat' || r.method === 'alipay') && !r.payTx) return '扫码收款通道正常：微信、支付宝请点「扫码收款」扫客人的付款码';
-    if (isManualEpay({ method: r.method, payTxId: r.payTx?.id }) && !isPosRef(r.ref)) return MANUAL_EPAY_REF_REQUIRED;
+    const epay = manualEpayProblem(r, manualScanBlocked);
+    if (epay) return epay;
     if (r.method === 'cash' && r.hkd) {
       // 港元（8.2.30）：实给的港元要登记（交班按港元对实点），折成人民币要够这笔
       const rate = cashRules.hkdRatePpm;
@@ -756,7 +767,7 @@ function PayRowEditor({
         {(PAYMENT_METHODS as readonly string[]).includes(row.method) && (
           <Input
             fullWidth={false}
-            readOnly={!!row.payTx}
+            readOnly={!!row.payTx || !!row.deposit}
             value={row.ref}
             onChange={(e) => onChange({ ref: e.target.value })}
             placeholder={

@@ -371,9 +371,9 @@ export type CountCardPick = ReturnType<typeof countCardOf>;
 /** 命令栏直接加项目：只有不用选技师、只有一个价格档的项目能直接加；别的进补单台 */
 export const itemDirect = (i: ServiceItem) => !i.technicianRequired && i.prices.length <= 1;
 
-/** 收款行在小票和结账区里怎么叫：押金抵扣的那一笔写「押金抵扣」，港元写「港元」 */
-export const rowLabel = (r: { method: CheckoutMethod; hkd: boolean; ref: string }) =>
-  /^押金 .*抵扣$/.test(r.ref) ? `押金抵扣（${CHECKOUT_METHOD_LABELS[r.method]}）` : r.method === 'cash' && r.hkd ? '港元' : CHECKOUT_METHOD_LABELS[r.method];
+/** 收款行在小票和结账区里怎么叫：押金抵扣的那一笔（带押金单号，不看备注写了什么，#537）写「押金抵扣」，港元写「港元」 */
+export const rowLabel = (r: { method: CheckoutMethod; hkd: boolean; deposit?: string }) =>
+  r.deposit ? `押金抵扣（${CHECKOUT_METHOD_LABELS[r.method]}）` : r.method === 'cash' && r.hkd ? '港元' : CHECKOUT_METHOD_LABELS[r.method];
 
 /**
  * 一张在店手牌有哪些风险（照 demo 合成一处）：在店太久、临时外出、锁牌外出、有异常待办、挂账多。
