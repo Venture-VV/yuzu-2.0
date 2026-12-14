@@ -137,6 +137,8 @@ test.describe('v0.7.28 预约', () => {
     try {
       await page.goto('/crm/clockroom');
       const group = page.getByTestId('nav-domain-technicians');
+      // 等技师组的入口出来再读（evaluateAll 不等：页面还在取会话时读到的是空的，verify 在 4878af8 上碰到过）
+      await expect(group.locator('[data-nav-item="技师管理"]')).toBeAttached({ timeout: 30_000 });
       const labels = await group.locator('[data-nav-item]').evaluateAll((els) => els.map((e) => e.getAttribute('data-nav-item')));
       expect(labels.indexOf('技师预约'), labels.join('、')).toBe(labels.indexOf('上钟轮播') + 1);
       expect(labels.indexOf('技师管理'), labels.join('、')).toBe(labels.indexOf('技师预约') + 1);
