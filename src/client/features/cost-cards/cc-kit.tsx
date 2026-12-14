@@ -376,7 +376,10 @@ export function Modal({
 }) {
   const host = useHost();
   const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => ref.current?.focus({ preventScroll: true }), []);
+  // 打开时焦点进弹窗；里面的输入框自己抢了焦点（autoFocus，如快捷成本卡的搜索）的不再拉回弹窗本身
+  useEffect(() => {
+    if (!ref.current?.contains(document.activeElement)) ref.current?.focus({ preventScroll: true });
+  }, []);
   return (
     <div
       className="modal-backdrop on"
@@ -403,14 +406,21 @@ export function Modal({
   );
 }
 
-/** 样稿的确认框（删除、清空、切换板块） */
-export function ConfirmModal({ title, text, okText, onOk }: { title: string; text: string; okText: string; onOk: () => void }) {
+/** 样稿的确认框（删除、清空、切换板块）；onCancel：点「取消」以后再做的（从快捷成本卡面板点进来的，取消回到面板） */
+export function ConfirmModal({ title, text, okText, onOk, onCancel }: { title: string; text: string; okText: string; onOk: () => void; onCancel?: () => void }) {
   const host = useHost();
   return (
     <Modal width={420} badge="info" title={title} testId="cc-confirm">
       <p className="cc-confirm-text">{text}</p>
       <div className="confirm-actions">
-        <button type="button" className="btn ghost" onClick={host.close}>
+        <button
+          type="button"
+          className="btn ghost"
+          onClick={() => {
+            host.close();
+            onCancel?.();
+          }}
+        >
           取消
         </button>
         <button

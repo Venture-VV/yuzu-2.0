@@ -1,4 +1,5 @@
 // 「当日汇总」（照样稿）：今天（营业日）的成本卡，我建立的 / 部门他人 / 全部；勾选后一键出单（按现价记成本，可跨板块），导出表格。
+// 第四次优化（店主 2026-12-14，docs/COST_CARDS.md 第 13 节）：下面把所有快捷成本卡排成卡片（QuickWall），当天直接看、点一张带到原料货架。
 
 import { useState, type Dispatch, type SetStateAction } from 'react';
 import { COST_BOARD_LABELS, yuanText, type CostCard, type CostCardIssue } from '@shared/cost-cards';
@@ -8,6 +9,7 @@ import { failText, unsettledText, useCc, useUnsettled, writeOp, type Owner } fro
 import { boardCls, dayText, downloadCsv, Ic, useHost } from './cc-kit';
 import { BillModal, CardDetailModal } from './CardModals';
 import { OwnerSeg } from './HistoryView';
+import { QuickWall } from './QuickCards';
 
 export function TodayView({
   cards,
@@ -16,6 +18,8 @@ export function TodayView({
   setOwner,
   sel,
   setSel,
+  quickQuery,
+  setQuickQuery,
 }: {
   cards: { data?: CostCard[]; isPending: boolean; isError: boolean; isFetching: boolean; refetch: () => unknown };
   list: CostCard[];
@@ -23,6 +27,9 @@ export function TodayView({
   setOwner: (o: Owner) => void;
   sel: Record<number, boolean>;
   setSel: Dispatch<SetStateAction<Record<number, boolean>>>;
+  /** 快捷成本卡卡片的搜索（放在页面上，切页签回来还在） */
+  quickQuery: string;
+  setQuickQuery: (q: string) => void;
 }) {
   const cc = useCc();
   const host = useHost();
@@ -190,6 +197,8 @@ export function TodayView({
           )}
         </div>
       </div>
+
+      <QuickWall query={quickQuery} setQuery={setQuickQuery} />
     </section>
   );
 }
