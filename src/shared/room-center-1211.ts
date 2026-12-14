@@ -257,6 +257,17 @@ export function recordMatches(r: Pick<RoomRecordRow, 'room' | 'tags' | 'operator
   return has(r.room, f.room) && (!f.tag.trim() || r.tags.some((t) => has(t, f.tag))) && has(r.operator, f.operator);
 }
 
+/**
+ * 全店查询的起止日期对不对（含两头）：对的给 null；开始晚于结束、超过一次能查的天数给一句短话，
+ * 写在「到」那一格的标题旁边（店主 2026-12-14：平时不写「一次最多 31 天」，选超了再提示）。服务端照样核对（room-records.ts 的 rangeOf）
+ */
+export function recordRangeProblem(from: string, to: string): string | null {
+  if (!from || !to) return null;
+  if (from > to) return '不能早于开始';
+  const days = (Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000 + 1;
+  return days > MAX_RECORD_DAYS ? `最多 ${MAX_RECORD_DAYS} 天` : null;
+}
+
 /** 只看一间房时的「今天 / 近 7 天 / 近 31 天」 */
 export const RECORD_RANGE_DAYS = [1, 7, MAX_RECORD_DAYS] as const;
 

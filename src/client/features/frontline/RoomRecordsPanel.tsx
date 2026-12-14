@@ -10,13 +10,13 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ChevronRight, Download, Search, X } from 'lucide-react';
 import {
-  MAX_RECORD_DAYS,
   RECORD_RANGE_DAYS,
   ROOM_RECORD_ALL,
   ROOM_RECORD_KINDS,
   ROOM_RECORD_KIND_LABELS,
   ROOM_RECORD_SHORT_LABELS,
   recentRecordRange,
+  recordRangeProblem,
   type RoomRecordKind,
   type RoomRecordRow,
   type RoomRecordScope,
@@ -93,10 +93,12 @@ export function RoomRecordsAll() {
     setFilter((d) => ({ ...d, from: d.from === seenToday ? today : d.from, to: d.to === seenToday ? today : d.to }));
   }
   const q = useQuery({ queryKey: ['room-center', 'records-list', filter], queryFn: () => list(filter), retry: false });
+  // 选的日期超出一次能查的天数（或开始晚于结束）：「到」旁边写一句、先不查；平时不写，免得这一格比别的高（店主 2026-12-14）
+  const rangeProblem = recordRangeProblem(draft.from, draft.to);
   const search = (patch: Partial<Filter> = {}) => {
     const next = { ...draft, ...patch };
     setDraft(next);
-    setFilter(next);
+    if (!recordRangeProblem(next.from, next.to)) setFilter(next);
   };
   const problem = q.isError ? (q.error as Error).message : null;
   return (
@@ -118,7 +120,17 @@ export function RoomRecordsAll() {
           <Field label="营业日从" htmlFor="rr-from">
             <Input id="rr-from" type="date" value={draft.from} onChange={(e) => setDraft({ ...draft, from: e.target.value })} data-testid="rr-from" />
           </Field>
-          <Field label="到" htmlFor="rr-to" hint={`一次最多 ${MAX_RECORD_DAYS} 天`}>
+          <Field
+            label="到"
+            htmlFor="rr-to"
+            aside={
+              rangeProblem && (
+                <span className="text-[12px] leading-none font-medium whitespace-nowrap text-clay" role="alert" data-testid="rr-range-problem">
+                  {rangeProblem}
+                </span>
+              )
+            }
+          >
             <Input id="rr-to" type="date" value={draft.to} onChange={(e) => setDraft({ ...draft, to: e.target.value })} data-testid="rr-to" />
           </Field>
           <Field label="房号" htmlFor="rr-room">
@@ -130,7 +142,7 @@ export function RoomRecordsAll() {
           <Field label="操作人" htmlFor="rr-op">
             <Input id="rr-op" value={draft.operator} onChange={(e) => setDraft({ ...draft, operator: e.target.value })} placeholder="姓名" data-testid="rr-operator" />
           </Field>
-          <Button type="submit" variant="primary" icon={<Search className="size-4" aria-hidden />} data-testid="rr-search">
+          <Button type="submit" variant="primary" disabled={!!rangeProblem} icon={<Search className="size-4" aria-hidden />} data-testid="rr-search">
             查询
           </Button>
           <Button type="button" variant="secondary" icon={<Download className="size-4" aria-hidden />} onClick={() => exportCsv(filter)} data-testid="rr-export">
