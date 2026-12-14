@@ -94,9 +94,9 @@ const STORE_NAV: StoreNavDomain[] = [
       // 柜况（8.1.49，docs/LOCKERS_V8149.md）：全店手牌柜此刻的状态（空闲、在用、锁定、维修），能看在店手牌的都有。
       // 8.3.36（I10）起并进发卡台的「柜况」页签：看得到发卡台的由发卡台页头进，这里只给看不到发卡台的（只收银的）留一个入口
       { to: '/crm/frontdesk?tab=tags', label: '柜况', icon: LayoutGrid, perm: 'frontdesk.read', when: (s) => !deskEntries(s.permissions).issue },
-      // 预约（v0.7.28 ③）：技师、派对房等、客房电话预订的预约看板；小程序的预约在这里确认
-      // 8.2.3：技师预约单独一项权限，有两项之一就有入口（页里只列能做的那几种）
-      { to: '/crm/bookings', label: '预约', icon: CalendarClock, perm: ['booking.manage', 'booking.technician'] },
+      // 预约（v0.7.28 ③）：派对房等、客房电话预订的预约看板；小程序的预约在这里确认。
+      // 店主 2026-12-14（TB5）：技师预约从这一页撤掉、只在技师组的「技师预约」，入口只要「预约」权限（只有「技师预约」的看不到这一项）
+      { to: '/crm/bookings', label: '预约', icon: CalendarClock, perm: 'booking.manage' },
       // 团队预订（8.3.38 I09，docs/CASHIER_V8326.md 第 29 节）：管家套餐与团队预订（录入、导入、改、取消）；发卡台按预订发牌在发卡台的「团队」页签
       { to: '/crm/group-bookings', label: '团队预订', icon: UsersRound, perm: 'group.manage' },
       // 客诉台账（8.2.3，docs/V8223_FRONTDESK.md 第 3 条）
@@ -187,6 +187,10 @@ const STORE_NAV: StoreNavDomain[] = [
       { to: '/crm/pool', label: '泡池', icon: Bath, perm: 'technician.dispatch', when: (s) => s.technicians },
       // 回测整改 P09（回测 4-2）：技师上钟轮播，只读大屏；可单独授给值班经理、排位员
       { to: '/crm/tech-board', label: '上钟轮播', icon: MonitorPlay, perm: ['technician.board', 'technician.dispatch', 'technician.announce'], when: (s) => s.technicians },
+      // 技师预约（店主 2026-12-14《技师预约功能需求》，TB1–TB2）：原来在前台「预约」下面（/crm/bookings/technicians），挪到技师组、
+      // 由保健部钟房录入；店主指定放在上钟轮播与技师管理之间（不照「新页面加在组末尾」）。页面照旧（12.13 第 5 条，docs/TECH_1213.md 第 6 节），
+      // 地址换成 /crm/tech-bookings：打开时侧栏停在技师组，不再落到前台组、不收成前台的一列图标
+      { to: '/crm/tech-bookings', label: '技师预约', icon: CalendarClock, perm: 'booking.technician', when: (s) => s.technicians },
       // 技师管理（8.1.16 块 E，docs/TECHNICIANS_V8115.md）：技师名册、组别、班次与排班、休假；钟房的岗位能看、能替技师申请休假
       { to: '/crm/technicians', label: '技师管理', icon: IdCard, perm: ['technician.manage', 'technician.dispatch', 'technician.board'], when: (s) => s.technicians },
       // 包房终端（店主 2026-12-09，docs/ROOM_TERMINAL.md 第 6 节）：技师房平板的后台——在线、申请、呼叫、暂停、绑定。
@@ -313,6 +317,7 @@ const LEGACY_ORDER = [
   '/crm/pool',
   '/crm/announcer',
   '/crm/tech-board',
+  '/crm/tech-bookings',
   '/crm/dining',
   '/crm/room-center',
   '/crm/room-arrange',

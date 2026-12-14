@@ -91,7 +91,7 @@ export function TechnicianAdminPage() {
             )}
             {/* 预约技师（12.13 第 5 条，docs/TECH_1213.md 第 6 节）：要「技师预约」 */}
             {can('booking.technician') && (
-              <Link to="/crm/bookings/technicians" className={headerLink} data-testid="tech-admin-bookings-link">
+              <Link to="/crm/tech-bookings" className={headerLink} data-testid="tech-admin-bookings-link">
                 <CalendarClock className="size-4" />
                 预约技师
               </Link>

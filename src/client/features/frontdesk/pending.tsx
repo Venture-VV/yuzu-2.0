@@ -122,6 +122,8 @@ export interface FrontdeskPendingOp {
   checkoutIds?: number[];
   /** 预约的改动（v0.7.28）：那张预约单 */
   bookingIds?: number[];
+  /** 预约的「去处理」回哪一页：技师预约（12.14 起只在技师预约页处理，店主 TB5）记 'tech'，不记的回前台「预约」 */
+  bookingPage?: 'tech';
   /** 技师停牌、复牌、休假（8.0.8）：那位技师（同一位技师上不能另起一笔，上牌、休息等也要先处理） */
   technicianIds?: number[];
   /** 展示用：涉及的手牌（桌台为「桌 A1」）、内容摘要、金额 */
@@ -228,6 +230,16 @@ export const isRoomOp = (type: FrontdeskOpType) => type.startsWith('room_') && t
 export const isUsageOp = (type: FrontdeskOpType) => type.startsWith('usage_');
 /** 预约（v0.7.28）：在「预约」页处理 */
 export const isBookingOp = (type: FrontdeskOpType) => type.startsWith('booking_');
+/**
+ * 技师预约的那几笔（店主 2026-12-14 TB5：技师预约从前台「预约」撤掉，只在技师预约页处理）：记了 bookingPage 的；
+ * 以前没记的旧记录按地址（/api/tech-bookings、一报多 /api/bookings/batch）与新建的种类认
+ */
+export const isTechBookingOp = (op: { type: FrontdeskOpType; url: string; body: unknown; bookingPage?: 'tech' }) =>
+  isBookingOp(op.type) &&
+  (op.bookingPage === 'tech' ||
+    op.url.startsWith('/api/tech-bookings') ||
+    op.url === '/api/bookings/batch' ||
+    (typeof op.body === 'object' && op.body !== null && (op.body as { kind?: unknown }).kind === 'technician'));
 /** 技师停牌、复牌、休假（8.0.8）：对象是技师，在钟房处理 */
 export const isTechOp = (type: FrontdeskOpType) => type === 'technician_state';
 /** 房态中心的房间动作（8.1.16）：对象是房间（空间），在「房态中心」处理 */
@@ -681,6 +693,8 @@ export function useFrontdeskOp<T>(opts: {
         spaceIds?: number[];
         /** 一笔动到几位技师（整班点到、撤销调位，技师 12.02）：哪位技师上都认这一笔；不给就是 technicianId 那一位 */
         technicianIds?: number[];
+        /** 预约：「去处理」回技师预约页（TB5） */
+        bookingPage?: 'tech';
         /** 只在发的时候并进请求、不存进本机记录的内容（消费密码，CX61） */
         transient?: (body: unknown) => unknown;
       },

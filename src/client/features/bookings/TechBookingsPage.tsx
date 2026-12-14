@@ -1,13 +1,18 @@
-// 预约技师（店主 2026-12-13 第一份技师需求第 5 条，docs/TECH_1213.md 第 6 节）：/crm/bookings/technicians，两个页签——
+// 预约技师（店主 2026-12-13 第一份技师需求第 5 条，docs/TECH_1213.md 第 6 节）：/crm/tech-bookings，两个页签——
 //   · 预约技师：一天的技师预约（默认今天）；
 //   · 技师预约查询：一段日期（最多 92 天，往前往后都行），看历史和以后的单。
 // 两个页签同样的筛选：搜技师（工号、名字、花名、拼音首字母）、组别、订单状态（待支付、待接单、待确认、待使用、已完成、已超时，旁边写条数）。
 // 每张单能做下一步（登记已付款、技师接单、钟房确认）、到店、取消；新建在右上角。权限「技师预约」。
+// 店主 2026-12-14（《技师预约功能需求》，TB1）：入口挪到主导航「技师」组（上钟轮播与技师管理之间），地址从「预约」下面的
+// /crm/bookings/technicians 换成 /crm/tech-bookings（旧地址跳过来），打开时侧栏停在技师组、不再落到前台；页面本身不改。
+// 店主 2026-12-14（TB5）：技师预约从前台「预约」撤掉，只在这一页录入与处理；原来只在前台有的一报多（页头）、改时间、记爽约（每张单）、
+// 已到店没派钟的「去派钟」挪过来，用法与前台原来一样。页头原来回前台的「全部预约」去掉（前台「预约」不再列技师预约）。
+// 「结果待确认」的「去处理」带 ?b=那张单 回到这一页，那张单标出来。
 
-import { useMemo, useState } from 'react';
-import { Link, Navigate } from 'react-router';
+import { useEffect, useMemo, useState } from 'react';
+import { Link, Navigate, useSearchParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
-import { CalendarClock, Plus, Search } from 'lucide-react';
+import { Plus, Search } from 'lucide-react';
 import { shiftDate } from '@shared/labels';
 import { normalizeQuery } from '@shared/pinyin-initials';
 import { matchesTechnician } from '@shared/technician-admin';
@@ -32,9 +37,9 @@ import { EmptyState } from '../../components/EmptyState';
 import { LoadFailed } from '../../components/LoadFailed';
 import { SubPane, SubTabPage, type SubTab } from '../../components/SubNav';
 import { Badge, Button, Card, Input, Select, Skeleton } from '../../components/ui';
-import { TechBookingActionDialog, TechBookingCreateDialog, type TechBookingAction } from './TechBookingDialogs';
+import { TechBatchBookingDialog, TechBookingActionDialog, TechBookingChangeDialog, TechBookingCreateDialog, type TechBookingAction } from './TechBookingDialogs';
 
-const BASE = '/crm/bookings/technicians';
+const BASE = '/crm/tech-bookings';
 const TABS: SubTab[] = [
   { key: 'list', label: '预约技师', testId: 'tb-tab-list' },
   { key: 'query', label: '技师预约查询', testId: 'tb-tab-query' },
@@ -48,6 +53,9 @@ const STATUS_TONE: Record<TechOrderStatus, 'lake' | 'pine' | 'ember' | 'clay' | 
   overdue: 'clay',
   cancelled: 'ink',
 };
+/** 一张单上能点的：下一步、确认、到店、取消（TechBookingActionDialog），改时间、记爽约（前台同一个弹窗，TB5） */
+type RowAction = TechBookingAction | 'reschedule' | 'no_show';
+
 /** 六个筛选（已取消只在「全部」里列） */
 const FILTERS = TECH_ORDER_STATUSES.filter((s) => s !== 'cancelled');
 
@@ -57,6 +65,8 @@ export function TechBookingsPage() {
   const can = useCan();
   const session = useSession();
   const [creating, setCreating] = useState(false);
+  // 一报多（8.2.2；12.14 起入口在这里，TB5）
+  const [batching, setBatching] = useState(false);
   const [day, setDay] = useState(session.today);
   if (!can('booking.technician')) return <Navigate to="/crm/bookings" replace />;
   return (
@@ -66,14 +76,9 @@ export function TechBookingsPage() {
         subtitle="技师预约的下单、接单、确认与到店"
         actions={
           <div className="flex flex-wrap items-center gap-2">
-            <Link
-              to="/crm/bookings"
-              className="flex h-11 items-center gap-1.5 rounded-md border border-line-strong bg-card px-3.5 text-[13.5px] font-bold text-ink-2 hover:border-ink-3"
-              data-testid="tb-back"
-            >
-              <CalendarClock className="size-4" />
-              全部预约
-            </Link>
+            <Button variant="secondary" icon={<Plus className="size-4" />} onClick={() => setBatching(true)} data-testid="tb-batch">
+              一报多
+            </Button>
             <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setCreating(true)} data-testid="tb-new">
               新建预约
             </Button>
@@ -99,6 +104,16 @@ export function TechBookingsPage() {
             setCreating(false);
             // 新建了别的日子的单：「预约技师」跳到那一天
             if (day) setDay(day);
+          }}
+        />
+      )}
+      {batching && (
+        <TechBatchBookingDialog
+          day={day}
+          today={session.today}
+          onClose={(createdOn) => {
+            setBatching(false);
+            if (createdOn) setDay(createdOn);
           }}
         />
       )}
@@ -159,7 +174,13 @@ function BookingBoard({ from, to, today, showDate }: { from: string; to: string;
   const [text, setText] = useState('');
   const [groupId, setGroupId] = useState<string>('');
   const [status, setStatus] = useState<TechOrderStatus | 'all'>('all');
-  const [acting, setActing] = useState<{ row: TechBookingRow; action: TechBookingAction } | null>(null);
+  const [acting, setActing] = useState<{ row: TechBookingRow; action: RowAction } | null>(null);
+  // 「结果待确认」的「去处理」带过来的那张单（?b=编号）：标出来、滚到那里
+  const [params] = useSearchParams();
+  const focus = Number(params.get('b')) || null;
+  useEffect(() => {
+    if (focus && q.data?.rows.some((r) => r.id === focus)) document.getElementById(`tb-booking-${focus}`)?.scrollIntoView({ block: 'center' });
+  }, [focus, q.data]);
   const list = q.data;
   const nickname = useMemo(() => new Map((list?.technicians ?? []).map((t) => [t.id, t.nickname])), [list]);
   if (!list) {
@@ -215,21 +236,40 @@ function BookingBoard({ from, to, today, showDate }: { from: string; to: string;
       ) : (
         <div className="mt-4 divide-y divide-line rounded-md border border-line" data-testid="tb-rows">
           {shown.map(({ row, status: s }) => (
-            <BookingLine key={row.id} b={row} status={s} showDate={!!showDate} today={today} onAction={(action) => setActing({ row, action })} />
+            <BookingLine key={row.id} b={row} status={s} showDate={!!showDate} today={today} focused={row.id === focus} onAction={(action) => setActing({ row, action })} />
           ))}
         </div>
       )}
-      {acting && <TechBookingActionDialog row={acting.row} action={acting.action} onClose={() => setActing(null)} />}
+      {acting &&
+        (acting.action === 'reschedule' || acting.action === 'no_show' ? (
+          <TechBookingChangeDialog row={acting.row} action={acting.action} onClose={() => setActing(null)} />
+        ) : (
+          <TechBookingActionDialog row={acting.row} action={acting.action} onClose={() => setActing(null)} />
+        ))}
     </Card>
   );
 }
 
-function BookingLine({ b, status, showDate, today, onAction }: { b: TechBookingRow; status: TechOrderStatus; showDate: boolean; today: string; onAction: (a: TechBookingAction) => void }) {
+function BookingLine({
+  b,
+  status,
+  showDate,
+  today,
+  focused,
+  onAction,
+}: {
+  b: TechBookingRow;
+  status: TechOrderStatus;
+  showDate: boolean;
+  today: string;
+  focused: boolean;
+  onAction: (a: RowAction) => void;
+}) {
   const open = b.status === 'pending' || b.status === 'confirmed';
   const next = b.status === 'confirmed' ? stepOf(b.stage) : null;
   const ready = open && (b.stage === null || b.stage === 'ready') && b.status === 'confirmed';
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-4 py-3 text-[13.5px]" data-testid={`tb-row-${b.bookingNo}`}>
+    <div id={`tb-booking-${b.id}`} className={cn('flex flex-wrap items-center gap-x-3 gap-y-1.5 px-4 py-3 text-[13.5px]', focused && 'bg-yuzu-tint')} data-testid={`tb-row-${b.bookingNo}`}>
       <span className="num w-32 font-bold">
         {showDate && <span className="mr-1 font-normal text-ink-3">{b.businessDate === today ? '今天' : b.businessDate.slice(5)}</span>}
         {formatTime(b.startsAt)}
@@ -266,11 +306,30 @@ function BookingLine({ b, status, showDate, today, onAction }: { b: TechBookingR
               到店
             </Button>
           )}
+          {/* 改时间、记爽约：原来在前台「预约」（TB5） */}
+          <Button size="sm" variant="secondary" onClick={() => onAction('reschedule')} data-testid={`tb-reschedule-${b.bookingNo}`}>
+            改时间
+          </Button>
           <Button size="sm" variant="ghost" onClick={() => onAction('cancel')} data-testid={`tb-cancel-${b.bookingNo}`}>
             取消
           </Button>
+          <Button size="sm" variant="ghost" onClick={() => onAction('no_show')} data-testid={`tb-noshow-${b.bookingNo}`}>
+            爽约
+          </Button>
         </span>
       )}
+      {/* 已到店：派了钟的写哪一钟；还没派的点了带着手牌、项目、技师去钟房派钟（8.0.8 A04，原来在前台「预约」，TB5） */}
+      {b.status === 'arrived' &&
+        (b.sessionNo ? (
+          // Badge 不往下传 data-testid：外面包一层
+          <span data-testid={`tb-session-${b.bookingNo}`}>
+            <Badge tone="pine">已派钟 {b.sessionNo}</Badge>
+          </span>
+        ) : (
+          <Link to={`/crm/clockroom?booking=${b.id}`} className="text-[13px] font-semibold text-pine hover:underline" data-testid={`tb-go-dispatch-${b.bookingNo}`}>
+            去派钟 →
+          </Link>
+        ))}
     </div>
   );
 }

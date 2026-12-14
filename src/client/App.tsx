@@ -391,6 +391,13 @@ function DashboardMoved() {
   return <Navigate to={`${ADMIN_SECTIONS.dashboard.path}${tab ? `/${tab}` : ''}${search}`} replace />;
 }
 
+/** 预约技师的旧地址 /crm/bookings/technicians[/<页签>]（店主 2026-12-14 TB1 挪到技师组）：带上页签与查询参数跳到 /crm/tech-bookings */
+function TechBookingsMoved() {
+  const { tab } = useParams();
+  const { search, hash } = useLocation();
+  return <Navigate to={{ pathname: `/crm/tech-bookings${tab ? `/${tab}` : ''}`, search, hash }} replace />;
+}
+
 /** CRM 的页面搬到 /crm 以前的第一段地址（店主 2026-11-24，docs/BOARDS.md 第 8 节） */
 const CRM_MOVED = [
   'frontdesk',
@@ -659,8 +666,10 @@ const router = createBrowserRouter([
       { path: 'dining/:tab?', element: <DiningPage /> },
       { path: 'rooms', element: <RoomsMoved /> },
       { path: 'bookings', element: <BookingsPage /> },
-      // 预约技师（店主 2026-12-13 技师需求第 5 条，docs/TECH_1213.md 第 6 节）：「预约技师」「技师预约查询」两个页签；准入跟着主导航的「预约」
-      { path: 'bookings/technicians/:tab?', element: <TechBookingsPage /> },
+      // 预约技师（店主 2026-12-13 技师需求第 5 条，docs/TECH_1213.md 第 6 节）：「预约技师」「技师预约查询」两个页签。
+      // 店主 2026-12-14（TB1）：挪到主导航「技师」组的「技师预约」，准入跟着它；原来「预约」下面的地址跳过来（页签、查询参数照带）
+      { path: 'tech-bookings/:tab?', element: <TechBookingsPage /> },
+      { path: 'bookings/technicians/:tab?', element: <TechBookingsMoved /> },
       // 发券（8.0.19，IA4）：批量发券、无记名券从后台「券」挪到门店，会员工作台右上角进
       { path: 'coupon-issue/:tab?', element: <CouponIssuePage /> },
       // 停车登记（8.0.19，IA4）：从后台「会员权益」最下面挪到门店
