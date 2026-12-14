@@ -39,6 +39,7 @@ import { markPrepLateOnStart, prepDeadline } from './clockroom-prep';
 import { endPauseLocked, pausedSql } from './clockroom-pause';
 import type { SessionLine, SessionPostOptions } from './clockroom-types';
 import { crossedIntoNext, shiftEndMark } from './clockroom-shift-end';
+import { notifyClockEventTx } from './tech-mobile';
 
 export async function loadClockroomRules(db: Db): Promise<ClockroomRules> {
   const row = await settingRow<Partial<ClockroomRules>>(db, 'clockroom_rules');
@@ -144,6 +145,7 @@ export async function logEvent(
   await tx`
     INSERT INTO technician_events (technician_id, session_id, kind, detail, business_date, staff_id, created_at)
     VALUES (${e.technicianId}, ${e.sessionId ?? null}, ${e.kind}, ${tx.json((e.detail ?? {}) as never)}, ${e.businessDate}, ${e.staffId}, ${e.at})`;
+  await notifyClockEventTx(tx, e);
 }
 
 /** 在钟上或已派了钟（客人还在店）的钟单：技师编号 → 钟单 */

@@ -701,6 +701,8 @@ export const ALL_MIGRATIONS: readonly string[] = [
   '974_tech_1213.sql',
   '975_tech_1213_validate.sql',
   '976_tech_booking_wellness.sql',
+  '977_tech_mobile.sql',
+  '978_tech_mobile_validate.sql',
   '980_room_auto_dirty.sql',
   '981_room_category_group.sql',
   '982_room_category_group_validate.sql',

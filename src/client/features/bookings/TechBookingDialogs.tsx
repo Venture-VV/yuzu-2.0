@@ -35,12 +35,12 @@ import { PendingPanel, useFrontdeskOp } from '../frontdesk/pending';
 import { BatchBookingDialog } from './BatchBookingDialog';
 import { BookingActionDialog, bookingBoardKey } from './BookingActionDialog';
 
-export type TechBookingAction = TechBookingStep | 'mp_confirm' | 'arrive' | 'cancel';
+export type TechBookingAction = TechBookingStep | 'mp_confirm' | 'arrive' | 'cancel' | 'push_tech';
 
 /** 新建、改动返回的单与「结果待确认」查回的单（前台预约的形状）共有的几项 */
 type Done = { id: number; bookingNo: string; businessDate: string };
 
-const ACTION_TITLES: Record<TechBookingAction, string> = { ...TECH_BOOKING_STEP_LABELS, mp_confirm: '确认预约', arrive: '到店', cancel: '取消预约' };
+const ACTION_TITLES: Record<TechBookingAction, string> = { ...TECH_BOOKING_STEP_LABELS, mp_confirm: '确认预约', arrive: '到店', cancel: '取消预约', push_tech: '推送技师确认' };
 const PHONE = /^1\d{10}$/;
 
 export function TechBookingCreateDialog({ today, onClose }: { today: string; onClose: (createdOn: string | null) => void }) {
@@ -228,15 +228,18 @@ export function TechBookingActionDialog({ row: b, action, onClose }: { row: Tech
   const submit = async () => {
     if (!ok) return;
     const step = action === 'pay' || action === 'accept' || action === 'confirm';
-    const body = step
-      ? { action, expectedVersion: b.version }
-      : action === 'mp_confirm'
-        ? { action: 'confirm', expectedVersion: b.version }
-        : action === 'arrive'
-          ? { action, tagCode }
-          : { action, reason: reason.trim() };
+    const isPush = action === 'push_tech';
+    const body = isPush
+      ? { expectedVersion: b.version }
+      : step
+        ? { action, expectedVersion: b.version }
+        : action === 'mp_confirm'
+          ? { action: 'confirm', expectedVersion: b.version }
+          : action === 'arrive'
+            ? { action, tagCode }
+            : { action, reason: reason.trim() };
     const r = await op.submit((key) => ({
-      url: step ? `/api/tech-bookings/${b.id}/step` : `/api/bookings/${b.id}/change`,
+      url: isPush ? `/api/tech-bookings/${b.id}/push-tech` : step ? `/api/tech-bookings/${b.id}/step` : `/api/bookings/${b.id}/change`,
       body: { clientKey: key, ...body },
       tagCodes: [b.bookingNo],
       summary: `${ACTION_TITLES[action]} ${b.bookingNo}`,
@@ -267,6 +270,7 @@ export function TechBookingActionDialog({ row: b, action, onClose }: { row: Tech
         {action === 'pay' && <p className="text-[13.5px]">只登记「已付款」（谁、几点登记的），钱照常在前台收；登记后到「待接单」。</p>}
         {action === 'accept' && <p className="text-[13.5px]">技师已同意接这张单；接单后到「待确认」，钟房确认后才能到店。</p>}
         {action === 'confirm' && <p className="text-[13.5px]">钟房确认这张单：确认后是「待使用」，客人来了点到店。</p>}
+        {action === 'push_tech' && <p className="text-[13.5px]">向指定技师的手机端推送待确认接钟通知；技师本人确认后自动回传钟房等待客人到来。</p>}
         {action === 'mp_confirm' && <p className="text-[13.5px]">确认后顾客在小程序看到「已预约」。</p>}
         {action === 'arrive' && (
           <Field label="客人的手牌号（先在前台接待开手牌）" htmlFor="tb-arrive-tag">

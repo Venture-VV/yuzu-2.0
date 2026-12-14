@@ -72,7 +72,7 @@ describe('后台的一级分组', () => {
       'mp',
     ]);
     expect(of('erp')).toEqual(['stores', 'integrations', 'opening', 'audit']);
-    expect(of('wcp')).toEqual(['staff', 'org', 'attendance', 'oaApprovals', 'payroll', 'training', 'academy', 'announcements', 'staffmp', 'permissions', 'apps', 'canteen', 'patrol']);
+    expect(of('wcp')).toEqual(['staff', 'org', 'attendance', 'oaApprovals', 'payroll', 'training', 'academy', 'announcements', 'staffmp', 'permissions', 'apps', 'canteen', 'patrol', 'techMobile']);
     expect(adminSectionOfPath('/admin/apps')).toBe('apps');
     expect(boardOfSection('canteen')).toBe('wcp');
     // 店主 2026-12-14：电子菜单、标签与票据从 CRM 设置挪到 Design（地址、权限不变）

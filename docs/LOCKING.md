@@ -565,3 +565,18 @@
 - **确认作废**（`src/server/modules/staffmp/ops.ts`，打卡、发起申请、处理审批原样重提被拒时）：与网页的 `/api/erp/ops/:key/abandon` 同一个顺序：这个操作编号的锁（`lib/fences.ts` 的 `fenceKey`，与原接口的 `lockOpKey` 同一把）→ 读 `idempotency_keys` 与 `op_fences` 核对是自己的 → 写 `op_fences`；原接口在事务里锁同一个编号以后查 `op_fences`，所以作废登记上以后原请求才到也整笔回滚。
 - **会话**：登录发会话（`sessions` 一行，门店定在那时最近用过的那家 + `staffmp_sessions` 一行）在一个事务里，不锁别的；改密码与网页同一个做法（更新账号行、删别的会话）。员工小程序端口上挂着的 WCP、员工培训接口照各自一节的顺序（打卡、审批、附件、工资条签收……），员工小程序线不另加锁。
 - **用柚子饭堂账号登录**（过渡期，`src/server/modules/staffmp/canteen-login.ts`，迁移 652，`docs/ACCOUNT_UNIFY.md` 第 4 节）：WCP 账号不对时，照饭堂网页登录的做法另起一个事务核对饭堂账号——只锁那张饭卡一行（`findLoginRow` 的 `FOR UPDATE`，记失败计数），提交以后再往下走，不同时拿员工的锁。对上了 WCP 账号、还是临时密码的，把饭堂密码设成 WCP 密码在自己的事务里做（只更新账号行，带 `must_change_password` 条件，删别的会话），再照平常发会话。只给饭堂身份的：饭堂会话一行 + `staffmp_canteen_sessions` 一行在一个事务里，不锁别的。
+
+## 12. 技师手机端（`docs/TECH_MOBILE.md`）
+
+- **一人一机绑定与换机审批**（`src/server/modules/tech-mobile/devices.ts`，迁移 `977`–`978`）：
+  - 首次绑定（`bindDevice`）：设备标识咨询锁（`tech_mobile_device_key:<deviceKey>`）→ 员工咨询锁（`tech_mobile_staff:<staffId>`）→ 核对当前员工与当前设备是否已被占用（两个部分唯一索引兜底）→ 插入 `tech_mobile_devices` → 写 `tech_mobile_events` 与审计。固定先设备锁、后员工锁，与换机审批方向一致，不成环。
+  - 提交换机审批（`submitRebindRequest`）：员工咨询锁（`tech_mobile_staff:<staffId>`）→ 按 `client_key` 查重（原样重提直接返回原单，唯一索引兜底）→ 核对是否已有待审批单（`tech_mobile_rebind_requests_pending_uq` 兜底）→ 写申请单、流水与审批人站内通知。
+  - 审批换机（`decideRebindRequest`）：先只读申请单取 `staff_id` 与 `new_device_key` → 若带新设备标识先取设备标识咨询锁（`tech_mobile_device_key:<newDeviceKey>`）→ 员工咨询锁（`tech_mobile_staff:<staffId>`）→ 申请单一行（`tech_mobile_rebind_requests` `FOR UPDATE`）→ 批准时作废该员工旧生效绑定、插入新绑定（如带新设备）、删除旧 `staffmp_sessions`、写流水与通知。员工撤回（`withdrawRebindRequest`）只取员工咨询锁 → 申请单一行 `FOR UPDATE`。后台强解（`adminUnbindDevice`）先只读设备行取 `staff_id` → 员工咨询锁 → 设备一行 `FOR UPDATE` → 标作废并清会话。
+- **预约接钟确认与婉拒**（`src/server/modules/tech-mobile/service.ts`、`src/server/modules/tech-bookings.ts`）：
+  - 钟房新建预约 / 登记已付款 / 手动推送（`pushBookingToTechTx`）：沿用预约模块已持有的预约行锁（`lockBooking`，与确认、取消、到店同一把锁），在锁内更新 `tech_confirm_status = 'pending'` 与推送时刻、写只追加流水 `tech_mobile_events` 与站内通知，不额外加锁。
+  - 技师本人确认接钟 / 婉拒（`confirmMyBooking` / `declineMyBooking`）：先取操作编号咨询锁（`lockOpKey`，类型沿用 `booking_change`，与确认作废串行）→ 预约一行（`lockBooking` `FOR UPDATE`，在锁内核对状态、技师归属本人与未重复处理）→ 更新回执列与 `stage`（确认时推进为 `ready`）→ 写 `tech_mobile_events`、站内通知与审计。
+- **收派钟提醒与提成申诉**（`service.ts`、`clockroom.ts`、`admin.ts`）：
+  - 收派钟提醒（`notifyClockEventTx`）：在 `clockroom.ts` 的 `logEvent` 同一事务中只读技师关联的 `staff_id`、仅追加 `tech_mobile_events` 与 `oa_notifications`，不新取锁、不影响钟房原有加锁顺序。
+  - 技师关联 WCP 账号（`adminSetTechLink`）：先取技师咨询锁 / 技师行（`technicians` `FOR UPDATE`）→ 核对目标员工在职且未被其他技师占用（`technicians_staff_id_uq` 兜底）→ 更新 `technicians.staff_id`。
+  - 提成申诉提交（`submitCommissionDispute`）靠 `client_key` 唯一索引去重，只追加新行；后台复核（`adminResolveDispute`）只锁申诉单一行（`tech_mobile_disputes` `FOR UPDATE`）；应用设置保存沿用规则设置咨询锁（`saveRuleSetting`）。
+

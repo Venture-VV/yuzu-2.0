@@ -99,6 +99,9 @@ export const PERMISSION_COLUMN: Record<Permission, PermissionColumn> = {
   'print.network': 'own',
   'ledger.readToday': 'own',
   'member.lookup': 'own',
+  // 技师手机端（docs/TECH_MOBILE.md）：技师本人查自己钟单 / 提成 / 接钟确认，算本人经办
+  'techMobile.use': 'own',
+  'techMobile.commission': 'own',
   // 业务录入 / 下单
   'customer.read': 'entry',
   'customer.operate': 'entry',
@@ -195,6 +198,8 @@ export const PERMISSION_COLUMN: Record<Permission, PermissionColumn> = {
   'concierge.export': 'dept',
   'patrol.read': 'dept',
   'canteen.manage': 'dept',
+  // 技师手机端管理：保健部负责人与总经办配置应用、关联技师、复核提成申诉
+  'techMobile.manage': 'dept',
   'frontdesk.complaints': 'dept',
   // 跨部门数据
   'erp.revenue': 'cross',
@@ -236,6 +241,8 @@ export const PERMISSION_COLUMN: Record<Permission, PermissionColumn> = {
   'gift.authorize': 'approve',
   'customer.manage': 'approve',
   'concierge.manage': 'approve',
+  // 技师手机端换机审批：保健部负责人、人力行政部负责人与总经办审批换机与强解设备
+  'techMobile.deviceApprove': 'approve',
   // 会员与券管理
   'coupon.issue': 'member',
   'coupon.void': 'member',
@@ -399,6 +406,7 @@ const BASE_DEFAULTS: Record<Exclude<BuiltinPositionKey, 'president'>, readonly P
     'training.manage',
     'academy.manage',
     'oa.announce',
+    'techMobile.deviceApprove',
   ],
   // OA-04：人力行政部员工做考勤设置、排班（hr.attendance 算「业务录入」：只有总裁能有「基础数据 / 价格配置」那一列）
   'hr.staff': [...BASE_OWN, 'request.create', 'hr.attendance', 'canteen.mailbox', 'oa.templateCreate'],
@@ -538,8 +546,24 @@ const BASE_DEFAULTS: Record<Exclude<BuiltinPositionKey, 'president'>, readonly P
     'technician.performance',
     // 技师预约（店主 2026-12-14《技师预约功能需求》TB2）：入口挪到技师组，由保健部钟房录入；店主定只给负责人，员工要用在后台「岗位权限」里加
     'booking.technician',
+    // 技师手机端（docs/TECH_MOBILE.md）：门店技师挂在保健部，负责人可配置应用、关联账号并审批换机
+    'techMobile.use',
+    'techMobile.commission',
+    'techMobile.manage',
+    'techMobile.deviceApprove',
   ],
-  'wellness.staff': [...BASE_OWN, 'member.read', 'frontdesk.read', 'frontdesk.operate', 'technician.dispatch', 'technician.announce', 'technician.board', 'benefit.use'],
+  'wellness.staff': [
+    ...BASE_OWN,
+    'member.read',
+    'frontdesk.read',
+    'frontdesk.operate',
+    'technician.dispatch',
+    'technician.announce',
+    'technician.board',
+    'benefit.use',
+    'techMobile.use',
+    'techMobile.commission',
+  ],
   'eng.lead': [...BASE_OWN, ...LEAD_COMMON, ...DEPT_STOCK, 'room.housekeep', 'device.test', 'asset.read', 'asset.manage', 'linen.read', 'location.view', 'inventory.read'],
   'eng.staff': [...BASE_OWN, 'room.housekeep', 'device.test', 'deptStock.operate'],
   'finance.lead': [
