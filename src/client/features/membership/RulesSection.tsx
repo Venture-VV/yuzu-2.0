@@ -264,7 +264,7 @@ function RulesEditor() {
           <Field label="首充最低（元）" htmlFor="first-min" hint="没有充值、没有期初的会员；留空不限">
             <Input id="first-min" value={draft.firstMin} inputMode="decimal" disabled={!editable} data-testid="rule-first-min" onChange={(e) => setDraft({ ...draft, firstMin: e.target.value })} />
           </Field>
-          <Field label="续充最低（元）" htmlFor="topup-min" hint="建议 1,000 或不限（M4）">
+          <Field label="续充最低（元）" htmlFor="topup-min" hint="店主 12-13 定 5,000（M4）；留空不限">
             <Input id="topup-min" value={draft.topUpMin} inputMode="decimal" disabled={!editable} data-testid="rule-topup-min" onChange={(e) => setDraft({ ...draft, topUpMin: e.target.value })} />
           </Field>
           <Field label="到期提醒（到期前几天）" htmlFor="reminder-days" hint="用顿号分开">

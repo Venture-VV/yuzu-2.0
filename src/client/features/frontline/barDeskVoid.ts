@@ -79,7 +79,7 @@ export async function lineOfCup(k: KitchenItem): Promise<{ billLineId: number; a
   return line ? { billLineId: line.billLineId, amount: line.amount, withAddons: true } : null;
 }
 
-/** 退菜规则里这一页要用的两样：小额退菜上限、首杯赠开没开（看板带的 rules） */
+/** 退菜规则里这一页要用的两样：小额退菜上限、水吧赠饮开没开（看板带的 rules；键名沿用首杯赠） */
 export type VoidRules = Pick<DiningRules, 'voidFreeCents' | 'firstCupFree'>;
 
 export function useBarVoid(o: { kit: ReturnType<typeof useAsk>; say: VoidSay; busy: () => boolean; setBusy: (b: boolean) => void; rules: () => VoidRules | null; afterVoid?: () => void }) {
@@ -189,7 +189,7 @@ export function useBarVoid(o: { kit: ReturnType<typeof useAsk>; say: VoidSay; bu
     await qc.invalidateQueries({ queryKey: ['dining'] });
     if (qc.getQueryState(kitchenKey)?.isInvalidated) void qc.resetQueries({ queryKey: kitchenKey, exact: true });
     o.setBusy(false);
-    const tail = p.who.kind === 'guest' && p.outlet === 'water' && o.rules()?.firstCupFree ? '；要是这一杯是首杯赠的，这位客人同一小分类的下一杯算首杯' : '';
+    const tail = p.who.kind === 'guest' && p.outlet === 'water' && o.rules()?.firstCupFree ? '；要是这一杯是赠饮，就当没赠过，这位客人下一杯照样能赠' : '';
     say({
       tone: 'ok',
       title: `已撤 ${what} · ${whoText(p.who)}`,

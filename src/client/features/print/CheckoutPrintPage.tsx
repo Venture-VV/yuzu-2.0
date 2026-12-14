@@ -118,6 +118,11 @@ function CheckoutSlip({ d }: { d: CheckoutPrint }) {
                     原价 {yuan(l.amount)} · 实收 {yuan(l.lineDiscount.finalAmount)}
                   </p>
                 )}
+                {l.lineDiscount?.note && (
+                  <p className="pl-3 text-[11px]" data-testid="print-massage-gift">
+                    {l.lineDiscount.note}
+                  </p>
+                )}
                 {l.technician && <p className="pl-3 text-[11px]">技师 {l.technician}</p>}
                 {l.quantity > 1 && (
                   <p className="pl-3 text-[11px]">

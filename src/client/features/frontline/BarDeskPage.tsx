@@ -1220,7 +1220,7 @@ function BarDesk() {
           {mode === 'order' && ord.target && <GuestDrinks who={whoOf(ord.target)} list={guestList} labelOf={labelOf} />}
           {outlet === 'water' && <PickupPreview board={pickups ?? undefined} />}
           {outlet === 'water' && !missedCups && cupCard}
-          {outlet === 'fruit' && <SideNote>果吧不发取餐号、不打杯贴、不送首杯（柚子只给水吧）；做好了送到客人那里，送到了按空格记已取</SideNote>}
+          {outlet === 'fruit' && <SideNote>果吧不发取餐号、不打杯贴、不赠饮（柚子只给水吧）；做好了送到客人那里，送到了按空格记已取</SideNote>}
           {busy && <SideNote>正在提交…</SideNote>}
         </aside>
       </main>

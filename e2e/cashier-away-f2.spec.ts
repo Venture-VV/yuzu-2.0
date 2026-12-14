@@ -1,0 +1,299 @@
+// 外出改版第一版（店主 2026-12-13 AW2–AW7，docs/CASHIER_REVAMP.md 第 16 节）：收银台打开手牌按 F2 就是外出。
+// ① 一张、收预付：F2 那一问回车 → 收款区（只收这张此刻的应收，会员卡、港元、挂账灰着）→ 现金收齐 → 结清汇总写「外出预付」→ 回车锁牌，
+//    结账区写已外出锁牌、放在哪；中栏写「外出中 … 按 F2 解锁」；F2 → 回车解锁（AW7）。
+// ② 同行两张（勾上另一张）、不收预付：F2 那一问选「不收预付，只锁牌」，两张一起锁（AW6，「几人一起外出」并进 F2）。
+// ③ 第二版（AW8–AW11，docs/CASHIER_REVAMP.md 第 17 节）：交班页列外出；左栏「外出」（和「风险」只开一个）；外出记录与导出；左栏点「回来」解锁。
+// ④ 第三版（AW12–AW16，第 18 节）：外出满 24 小时没回来——左栏写「外出满 24 小时 · 待处理」、三个按钮；锁单以后这一张不再标红；
+//    结单打开手牌直接进收款，账单上写待处理。
+// 会收钱、改数据，只在门店电脑尺寸跑一次；自己发牌，用完都结掉，不留在店的牌给别的用例。数据库一半在 tests/away-prepay-aw3.test.ts。
+import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { expect, test, type Page } from '@playwright/test';
+import type { CheckoutPreview } from '../src/shared/checkout';
+import type { VisitDetail } from '../src/shared/frontdesk';
+import { checkoutServiceFee } from '../src/shared/frontdesk-billing';
+import { formatYuan } from '../src/shared/money';
+import type { PrepayQuote } from '../src/shared/tag-deposit';
+import { passPortal } from './portal';
+import { ensureShift } from './shift';
+
+/** 人手敲字的间隔：快于 50 毫秒的一串会被认成读卡器（同 frontline-cashier.spec.ts 的 HAND_DELAY） */
+const HAND_DELAY = 90;
+
+async function login(page: Page) {
+  await page.goto('/login');
+  await page.fill('#username', 'linlan');
+  await page.fill('#password', 'yuzu2026');
+  await page.getByRole('button', { name: '登录' }).click();
+  await passPortal(page);
+}
+
+/** 空闲的男宾普通柜：从空牌的八分之三处挑（团员结账用例从八分之五、套餐的从四分之三、收银台的从中间挑，不撞） */
+async function freeTags(page: Page, n: number) {
+  const board = (await (await page.request.get('/api/frontdesk/board')).json()) as {
+    tags: { code: string; zone: string; kind: string; active: boolean; locked: boolean; serviceStatus: string; visit: unknown }[];
+  };
+  const free = board.tags
+    .filter((t) => t.zone === 'male' && t.kind === 'normal' && t.active && !t.locked && t.serviceStatus === 'normal' && !t.visit)
+    .map((t) => t.code)
+    .sort();
+  const at = Math.floor((free.length * 3) / 8);
+  return free.slice(at, at + n);
+}
+
+async function checkin(page: Page, tags: string[]) {
+  const r = await page.request.post('/api/frontdesk/checkins', { data: { clientKey: randomUUID(), guests: tags.map((tagCode) => ({ tagCode, zone: 'male', guestLabel: 'E2E 外出' })) } });
+  expect(r.status(), await r.text()).toBe(201);
+  return ((await r.json()) as { visits: { id: number; tagCode: string }[] }).visits;
+}
+
+const visitOf = async (page: Page, id: number) => (await (await page.request.get(`/api/frontdesk/visits/${id}`)).json()) as VisitDetail;
+
+/** 收尾：照核对收现金结掉（结账时自动解锁，预付照押金处理） */
+async function settle(page: Page, ids: number[]) {
+  const p = (await (await page.request.get(`/api/frontdesk/checkout-preview?ids=${ids.join(',')}`)).json()) as CheckoutPreview;
+  const due = p.totalAmount - (p.lineDiscountAmount ?? 0);
+  const fee = p.serviceFee ? checkoutServiceFee(p.serviceFee, [{ method: 'cash', amount: due }]).amount : 0;
+  const r = await page.request.post('/api/frontdesk/checkouts', {
+    data: { clientKey: randomUUID(), visitIds: ids, expectedTotal: p.totalAmount + fee, expectedLineDiscount: p.lineDiscountAmount, payments: [{ method: 'cash', amount: due + fee }] },
+  });
+  expect(r.status(), await r.text()).toBe(200);
+}
+
+/** 补录一位 hours 小时前进店的客人（店主能补录）：那段时间空着的牌才行，被占过的换下一张 */
+async function checkinAgo(page: Page, hours: number, skip: string[]) {
+  const board = (await (await page.request.get('/api/frontdesk/board')).json()) as {
+    tags: { code: string; zone: string; kind: string; active: boolean; locked: boolean; serviceStatus: string; visit: unknown }[];
+  };
+  const free = board.tags
+    .filter((t) => t.zone === 'male' && t.kind === 'normal' && t.active && !t.locked && t.serviceStatus === 'normal' && !t.visit && !skip.includes(t.code))
+    .map((t) => t.code)
+    .sort()
+    .reverse();
+  for (const code of free) {
+    const res = await page.request.post('/api/frontdesk/checkins', {
+      data: {
+        clientKey: randomUUID(),
+        guests: [{ tagCode: code, zone: 'male', guestLabel: 'E2E 外出满 24' }],
+        backfill: { slipNo: `E2E-AW12-${Date.now()}`, at: new Date(Date.now() - hours * 3_600_000).toISOString() },
+      },
+    });
+    if (res.status() === 201) return { code, id: ((await res.json()) as { visits: { id: number }[] }).visits[0]!.id };
+    expect(((await res.json()) as { error: { code: string } }).error.code).toBe('BACKFILL_TAG_BUSY');
+  }
+  throw new Error('没有那段时间空着的手牌');
+}
+
+async function open(page: Page, tag: string) {
+  await page.keyboard.type(tag, { delay: HAND_DELAY });
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('bill-tag')).toHaveText(tag);
+}
+
+test('F2 外出收预付：收款区现金收齐了锁牌；中栏写按 F2 解锁，F2 → 回车解锁', async ({ page }, info) => {
+  test.skip(info.project.name !== '门店电脑', '会收钱、改数据：只在门店电脑尺寸跑一次');
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await login(page);
+  await ensureShift(page);
+  const [tag] = await freeTags(page, 1);
+  expect(tag).toBeTruthy();
+  const [v] = await checkin(page, [tag!]);
+  const quote = (await (await page.request.get(`/api/frontdesk/visits/${v!.id}/prepay-quote`)).json()) as PrepayQuote;
+  const due = quote.currentDueCents;
+  test.skip(due <= 0, '这家店入场不收门票、此刻没有应收（收预付那条走不到）');
+
+  await page.goto('/crm/cashier');
+  await expect(page.getByTestId('cashier-desk')).toBeVisible();
+  await open(page, tag!);
+
+  // AW5：F2 那一问一行写时长、放哪、应收；第一项是收预付（回车）
+  await page.keyboard.press('F2');
+  const ask = page.getByTestId('ask-panel');
+  await expect(ask).toContainText('外出');
+  await expect(ask).toContainText(`手牌 ${tag}：不限时 · 手牌放前台 · 应收 ${formatYuan(due)}`);
+  await expect(ask).toContainText(`收预付 ${formatYuan(due)}`);
+  await expect(ask).toContainText('不收预付，只锁牌');
+  await page.keyboard.press('Enter');
+
+  // AW3：收款区只收这张此刻的应收；会员卡、港元、挂账灰着；人民币现金收齐
+  await expect(page.getByTestId('pay-dock')).toBeVisible();
+  await expect(page.getByTestId('pay-away-note')).toContainText(`外出收预付 · ${tag} · 不限时 · 手牌放前台 · 收齐了锁牌`);
+  await expect(page.getByTestId('checkout-due')).toHaveText(formatYuan(due));
+  for (const m of ['wallet', 'hkd', 'account']) await expect(page.locator(`[data-testid="pay-methods"] [data-pay="${m}"]`)).toBeDisabled();
+  await page.locator('[data-testid="pay-methods"] [data-pay="cash"]').click();
+  await page.getByTestId('cashier-search').focus();
+  await page.keyboard.press('Enter');
+  const summary = page.getByTestId('settle-summary');
+  await expect(summary).toContainText('外出预付');
+  await expect(summary).toHaveAttribute('data-ripe', 'true');
+  await expect(page.getByTestId('pay-go')).toContainText(`收预付并锁牌 ${formatYuan(due)}`);
+  await page.keyboard.press('Enter');
+
+  // 锁好了：结账区写收了多少、锁了哪张、放在哪；问打不打保管条（Esc 不打）
+  const done = page.getByTestId('pay-done');
+  await expect(done).toHaveAttribute('data-route', 'away');
+  await expect(done).toContainText(formatYuan(due));
+  await expect(page.getByTestId('pay-done-tag')).toContainText(`手牌 ${tag} 已外出锁牌（不限时）`);
+  await expect(done).toContainText('手牌放前台');
+  await expect(ask).toContainText('打一张保管条？');
+  await page.keyboard.press('Escape');
+  await expect(ask).toHaveCount(0);
+  const locked = await visitOf(page, v!.id);
+  expect(locked.awayLock).toMatchObject({ keepAt: '前台', lockUntil: null, deposit: { amount: due, method: 'cash', methods: ['cash'] } });
+
+  // 回车下一位；再打开这张：中栏写外出中、按 F2 解锁（AW7）；F2 → 回车解锁
+  await page.keyboard.press('Enter');
+  await expect(done).toHaveCount(0);
+  await open(page, tag!);
+  await expect(page.getByTestId('bill-away')).toContainText('外出中，不限时，手牌放前台 · 按 F2 解锁');
+  await page.keyboard.press('F2');
+  await expect(ask).toContainText(`手牌 ${tag} 外出中`);
+  await expect(ask).toContainText('回来了，解锁');
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('bill-away')).toHaveCount(0);
+  expect((await visitOf(page, v!.id)).awayLock ?? null).toBeNull();
+
+  await settle(page, [v!.id]);
+});
+
+test('同行两张勾上按 F2「不收预付，只锁牌」：两张一起锁', async ({ page }, info) => {
+  test.skip(info.project.name !== '门店电脑', '会改数据：只在门店电脑尺寸跑一次');
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await login(page);
+  await ensureShift(page);
+  const tags = await freeTags(page, 2);
+  expect(tags).toHaveLength(2);
+  const [a, b] = tags as [string, string];
+  const visits = await checkin(page, tags);
+
+  await page.goto('/crm/cashier');
+  await expect(page.getByTestId('cashier-desk')).toBeVisible();
+  await open(page, a);
+  // 打开的那张默认勾着，同行的另一张勾上：F2 锁勾上的两张（AW6，照 CX78 按勾选）
+  await expect(page.getByTestId(`team-check-${a}`)).toBeChecked();
+  await page.getByTestId(`team-check-${b}`).check();
+  await expect(page.getByTestId(`team-check-${b}`)).toBeChecked();
+  await page.keyboard.press('F2');
+  const ask = page.getByTestId('ask-panel');
+  await expect(ask).toContainText(`2 张手牌（${a}、${b}）：不限时 · 手牌放前台`);
+  // 此刻有应收的是「不收预付，只锁牌」，没有应收的第一项就是「锁牌 · 此刻没有要收的，只锁牌」
+  await ask.getByRole('button').filter({ hasText: '只锁牌' }).first().click();
+
+  const done = page.getByTestId('pay-done');
+  await expect(done).toHaveAttribute('data-route', 'away');
+  await expect(done).toContainText('没收预付');
+  await expect(page.getByTestId('pay-done-tag')).toContainText(`手牌 ${a}、${b} 已外出锁牌`);
+  await expect(ask).toContainText('打一张保管条？');
+  await page.keyboard.press('Escape');
+  for (const x of visits) expect((await visitOf(page, x.id)).awayLock, x.tagCode).toMatchObject({ deposit: null, keepAt: '前台' });
+  await page.keyboard.press('Enter');
+  await expect(done).toHaveCount(0);
+
+  await settle(
+    page,
+    visits.map((x) => x.id),
+  );
+});
+
+test('第二版（AW8–AW11）：交班页列着还在外出的；左栏「外出」列着、写放哪；外出记录写还锁着、能导出；左栏点「回来」解锁', async ({ page }, info) => {
+  test.skip(info.project.name !== '门店电脑', '会改数据：只在门店电脑尺寸跑一次');
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await login(page);
+  await ensureShift(page);
+  const [tag] = await freeTags(page, 1);
+  expect(tag).toBeTruthy();
+  const [v] = await checkin(page, [tag!]);
+  const r = await page.request.post(`/api/frontdesk/visits/${v!.id}/away-lock`, { data: { clientKey: randomUUID(), minutes: null, deposit: null, keepAt: '前台抽屉 9' } });
+  expect(r.status(), await r.text()).toBe(200);
+  // 外出记录一把锁一行（同一张牌一天可能锁过几次，按锁认）
+  const lockId = ((await r.json()) as VisitDetail).awayLock!.id;
+
+  // AW10：交班表上列着还在外出的（牌号、放哪、预付）
+  await page.goto('/crm/shift');
+  await expect(page.getByTestId(`shift-away-${tag}`)).toContainText('放前台抽屉 9 · 没收预付');
+
+  // AW8：左栏「风险」旁的「外出」，和「风险」只开一个
+  await page.goto('/crm/cashier');
+  await expect(page.getByTestId('cashier-desk')).toBeVisible();
+  await expect(page.getByTestId('desk-away-list')).toHaveCount(0);
+  await page.getByTestId('risk-toggle').click();
+  await expect(page.getByTestId('risk-toggle')).toHaveAttribute('aria-pressed', 'true');
+  await page.getByTestId('away-toggle').click();
+  await expect(page.getByTestId('away-toggle')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('risk-toggle')).toHaveAttribute('aria-pressed', 'false');
+  const row = page.getByTestId(`away-row-${tag}`);
+  await expect(row).toContainText('不限时 · 放前台抽屉 9');
+  await expect(row).toContainText('没收预付');
+
+  // AW11：外出记录在中栏打开，写着这一把还锁着；导出是这一天的 CSV
+  await page.getByTestId('away-records-open').click();
+  await expect(page.getByTestId('away-records')).toBeVisible();
+  await expect(page.getByTestId(`away-record-${lockId}`)).toContainText('还锁着');
+  await expect(page.getByTestId('away-records-totals')).toContainText('外出');
+  const [download] = await Promise.all([page.waitForEvent('download'), page.getByTestId('away-records-export').click()]);
+  const csv = (await readFile((await download.path())!)).toString('utf8');
+  expect(csv).toContain('营业日,牌号,客人,锁牌时刻');
+  expect(csv).toContain(`,${tag},`);
+  // 文件名在响应头里（无头浏览器的 suggestedFilename 不一定认 filename*）
+  const head = await page.request.get('/api/frontdesk/away-locks/history.csv');
+  expect(decodeURIComponent(head.headers()['content-disposition'] ?? '')).toMatch(/外出记录_\d{4}-\d{2}-\d{2}\.csv/);
+  await page.getByTestId('away-records-close').click();
+  await expect(page.getByTestId('away-records')).toHaveCount(0);
+
+  // 左栏点「回来」：问一句、回车解锁；左栏不再列它，外出记录写回来解锁
+  await row.getByTestId(`away-back-${tag}`).click();
+  const ask = page.getByTestId('ask-panel');
+  await expect(ask).toContainText(`手牌 ${tag} 的客人回来了？`);
+  await page.keyboard.press('Enter');
+  await expect(row).toHaveCount(0);
+  expect((await visitOf(page, v!.id)).awayLock ?? null).toBeNull();
+  await page.getByTestId('away-records-open').click();
+  await expect(page.getByTestId(`away-record-${lockId}`)).toContainText('回来解锁');
+
+  await settle(page, [v!.id]);
+});
+
+test('第三版（AW12–AW16）：外出满 24 小时没回来——左栏写待处理、三个按钮；锁单以后这一张不再标红；结单打开手牌直接进收款', async ({ page }, info) => {
+  test.skip(info.project.name !== '门店电脑', '会改数据：只在门店电脑尺寸跑一次');
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await login(page);
+  await ensureShift(page);
+  const a = await checkinAgo(page, 25, []);
+  const b = await checkinAgo(page, 25, [a.code]);
+  for (const v of [a, b]) {
+    const r = await page.request.post(`/api/frontdesk/visits/${v.id}/away-lock`, { data: { clientKey: randomUUID(), minutes: null, deposit: null, keepAt: '前台抽屉 7' } });
+    expect(r.status(), await r.text()).toBe(200);
+  }
+  try {
+    await page.goto('/crm/cashier');
+    await expect(page.getByTestId('cashier-desk')).toBeVisible();
+    await expect(page.getByTestId('away-toggle')).toHaveAttribute('data-overdue', 'true');
+    await page.getByTestId('away-toggle').click();
+    const rowA = page.getByTestId(`away-row-${a.code}`);
+    await expect(page.getByTestId(`away-alert-${a.code}`)).toContainText('外出满 24 小时 · 待处理');
+    // 店主三样都能做
+    await expect(page.getByTestId(`away-dismiss-${a.code}`)).toBeVisible();
+    await expect(page.getByTestId(`away-settle-${a.code}`)).toBeVisible();
+
+    // 锁单：问一句、回车；这一张算处理了，不再标红、三个按钮收起；账单锁着（门票照常计时）
+    await rowA.getByTestId(`away-lockbill-${a.code}`).click();
+    await expect(page.getByTestId('ask-panel')).toContainText(`手牌 ${a.code} 的客人外出满 24 小时还没回来：锁单？`);
+    await page.keyboard.press('Enter');
+    await expect(page.getByTestId(`away-ticket-${a.code}`)).toHaveCount(0);
+    await expect(page.getByTestId(`away-alert-${a.code}`)).toHaveCount(0);
+    const va = await visitOf(page, a.id);
+    expect(va.billLock).not.toBeNull();
+    expect(va.overtimeDismissedHours).toBe(24);
+
+    // 结单：打开这张手牌直接进收款；账单抬头写待处理
+    await page.getByTestId(`away-settle-${b.code}`).click();
+    await expect(page.getByTestId('bill-tag')).toHaveText(b.code);
+    await expect(page.getByTestId('pay-dock')).toBeVisible();
+    await expect(page.getByTestId('bill-away-ticket')).toContainText('外出满 24 小时 · 待处理');
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('pay-dock')).toHaveCount(0);
+  } finally {
+    await settle(page, [a.id]);
+    await settle(page, [b.id]);
+  }
+});

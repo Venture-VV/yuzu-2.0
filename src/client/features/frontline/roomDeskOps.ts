@@ -543,7 +543,7 @@ export function useRoomOps(c: RoomOpsCtx) {
     const OTHER_DAY = 'other-day';
     const v = await kit.askFor({
       title: `安排记录 · ${dayText} ${list.length} 张`,
-      prompt: `${list.length ? '选一张看改过的记录、改做完的安排（数字或 ↑↓）' : `${dayText}没有安排：登记、派了钟以后这里按时间倒排列出来`}；排房、下单、提醒、清扫记录按时间、房号、手牌、操作人查、导出：输 cx`,
+      prompt: `${list.length ? '选一张看改过的记录、改做完的安排（数字或 ↑↓）' : `${dayText}没有安排：登记、派了钟以后这里按时间倒排列出来`}；排房、下单、提醒、清扫记录按时间、房号、手牌、操作人查、导出：点页头的「记录查询」`,
       options: [
         { label: '看别的营业日', sub: `现在是${dayText}`, value: OTHER_DAY },
         ...list.map((r) => ({

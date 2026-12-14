@@ -125,7 +125,14 @@
     "invoiceQrBaseUrl": "",
     "cabinetParity": "none",
     "serviceFeeBp": 0,
-    "roundOff": "none"
+    "roundOff": "none",
+    "massageGift": {
+      "enabled": true,
+      "memberEvery": 160000,
+      "guestEvery": 180000,
+      "bare12hCode": null,
+      "bare24hCode": null
+    }
   },
   "walletRule": "全部前台操作后，以上四位会员余额与充值后一致；consumptions / reversals 中没有任何前台产生的记录",
   "checks": [

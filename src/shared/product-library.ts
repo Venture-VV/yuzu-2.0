@@ -461,8 +461,8 @@ export const PRODUCT_RULES: readonly { title: string; lines: readonly string[] }
     lines: [
       '商品库「导出」的「商品清单」就是导入的表：改完原样导回来；新商品在最后加一行，登记号与 SKU 编码留空。先预览，再导入。',
       '已有的按登记号或 SKU 编码（以前的编码也认）对上；格子空着是不改，备注、某一档价格写「无」是清掉。',
-      '所有商品都能改类目与备注；消费项目（康美、零售、菜品等）还能改名称、价格、在用 / 停用，与后台价目的保存同一套规矩（对接了全品类价目表的不改价，菜品改价进改价记录）；门票、充值套餐、次卡、券、管家套餐的名称、价格、状态在各自的页面改。「导入能改」一列写着每一行能改什么。',
-      '新商品放在康美理疗、零售商品或门店自己加的一级下面的，导入时建成消费项目、马上发编码；菜品、门票、充值套餐、券等有自己的必填项，在各自的页面建（菜品用菜品导入，按 SKU 编码对），一分钟内自动进商品库。',
+      '所有商品都能改类目与备注；消费项目（康美、零售等）还能改名称、价格、在用 / 停用，与后台价目的保存同一套规矩（对接了全品类价目表的不改价）；菜也只改类目与备注，名称、价格、上下架在「餐饮 → 菜品管理」改；门票、充值套餐、次卡、券、管家套餐的名称、价格、状态在各自的页面改。「导入能改」一列写着每一行能改什么。',
+      '新商品放在康美理疗、零售商品或门店自己加的一级下面的，导入时建成消费项目、马上发编码；菜品、门票、充值套餐、券等有自己的必填项，在各自的页面建（菜从全品类价目表的「零点菜品」导入），一分钟内自动进商品库。',
       '有问题的行跳过、别的照导，预览上逐行写明；有换到另一个一级类目（要换编码）的，勾了「确认换编码」才导。',
     ],
   },
@@ -517,9 +517,11 @@ export const PRODUCT_CREATE_ELSEWHERE: Record<string, string> = {
 export const createNeedsTechnician = (categoryCode: string): boolean => categoryRootOf(categoryCode) === 'AM' && !categoryCode.startsWith('AM-10');
 
 /** 导入里一样商品能改什么（导出的「导入能改」一列） */
-export type ProductEditable = 'all' | 'no_price' | 'no_name_price' | 'library' | 'note';
+export type ProductEditable = 'all' | 'no_price' | 'no_name_price' | 'dish' | 'library' | 'note';
 export const PRODUCT_EDITABLE_TEXT: Record<ProductEditable, string> = {
   all: '类目、名称、价格、状态、备注',
+  // 菜品理顺第 4c 批（店主 2026-12-13 LS1）：菜只在「餐饮 → 菜品管理」改，商品库导入只改它自己的类目、备注
+  dish: '类目、备注（菜的名称、价格、状态在「餐饮 → 菜品管理」改）',
   no_price: '类目、名称、状态、备注（价格在全品类价目表改）',
   no_name_price: '类目、状态、备注（名称、价格在全品类价目表改）',
   library: '类目、备注（名称、价格、状态在原来的页面改）',

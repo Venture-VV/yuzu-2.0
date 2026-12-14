@@ -3,11 +3,11 @@
 
 import { useQuery } from '@tanstack/react-query';
 import { Users } from 'lucide-react';
-import { discountRateText, GROUP_PAY_MODE_LABELS, quotaText, teamPayText, type TeamSplit, type VisitTeamCard } from '@shared/group-reception';
+import { discountRateText, GROUP_PAY_MODE_LABELS, packageListCents, quotaText, teamPayText, type TeamSplit, type VisitTeamCard } from '@shared/group-reception';
 import { formatYuan } from '@shared/money';
 import { Money } from '../../components/Money';
 import { api } from '../../lib/api';
-import { cn } from '../../lib/utils';
+import { cn, formatTime } from '../../lib/utils';
 
 const teamCardKey = (visitId: number) => ['frontdesk', 'visit-team', visitId] as const;
 
@@ -25,6 +25,8 @@ export function TeamCard({ visitId, className }: { visitId: number | null; class
   const q = useVisitTeam(visitId);
   const t = q.data?.team;
   if (!t) return null;
+  // 店主 2026-12-13：成交价是含服务费的一口价，清单套餐的门市价也含服务费（清单合计 + 服务费）才能比
+  const list = t.perPersonPriceCents === null ? null : t.quota ? packageListCents(t.perPersonPriceCents, t.serviceFeeBp) : t.perPersonPriceCents;
   return (
     <div className={cn('rounded-[10px] border border-lake/30 bg-lake/5 px-3 py-2 text-[12.5px] text-ink-2', className)} data-testid="team-card">
       <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-semibold text-ink">
@@ -37,10 +39,10 @@ export function TeamCard({ visitId, className }: { visitId: number | null; class
       <p className="mt-0.5" data-testid="team-card-package">
         套餐：{t.packageName ?? '没选套餐'}
         {/* 店主 2026-12-11（TD2/TD3）：预订上记了成交价的写成交价，收银对照 */}
-        {t.dealPriceCents != null && t.perPersonPriceCents !== null ? (
+        {t.dealPriceCents != null && list !== null ? (
           <span data-testid="team-card-deal">
             （成交价每人 {formatYuan(t.dealPriceCents)}
-            {t.dealPriceCents < t.perPersonPriceCents && ` · 门市价 ${formatYuan(t.perPersonPriceCents)} · ${discountRateText(t.dealPriceCents, t.perPersonPriceCents)}`}
+            {t.dealPriceCents < list && ` · 门市价 ${formatYuan(list)} · ${discountRateText(t.dealPriceCents, list)}`}
             {t.minCount != null && ` · 保底 ${t.minCount} 人`}）
           </span>
         ) : (
@@ -86,7 +88,27 @@ export function TeamSelfDue({ visitId, stamp }: { visitId: number; stamp: string
     staleTime: 30_000,
   });
   const s = q.data?.split;
-  if (!member || !s || s.master || s.leftAt) return null;
+  if (!member || !s || s.master) return null;
+  // 收银改版第一批：已离场的不再写离场前的「本人应付」（看着像还欠钱），写几点走的、收了多少、转给主手牌多少
+  if (s.leftAt)
+    return (
+      <div className="flex shrink-0 items-end justify-between gap-3 border-t border-line bg-pine-tint px-5 py-2.5" data-testid="team-self-due" data-left="1">
+        <span className="min-w-0 text-[12.5px] text-ink-2">
+          <span className="font-semibold text-pine">{formatTime(s.leftAt)} 已离场</span> · 转给主手牌 {s.masterTagCode ?? ''} <Money cents={s.masterAmount} className="font-semibold" />
+          ，等主手牌一起结
+        </span>
+        <span className="shrink-0 text-right">
+          {s.prepaid > 0 ? (
+            <>
+              <span className="mr-2 text-[13px] font-semibold text-ink-2">自己付的已收</span>
+              <Money cents={s.prepaid} className="text-[22px] leading-none font-bold text-ink" />
+            </>
+          ) : (
+            <span className="text-[13px] font-semibold text-ink-2">不用自己付</span>
+          )}
+        </span>
+      </div>
+    );
   return (
     <div className="flex shrink-0 items-end justify-between gap-3 border-t border-line bg-lake/5 px-5 py-2.5" data-testid="team-self-due">
       <span className="min-w-0 text-[12.5px] text-ink-3">

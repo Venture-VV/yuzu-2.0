@@ -16,6 +16,7 @@ import {
   diningOutletsOf,
   MAX_STATION_NAME,
   MAX_VOID_FREE_CENTS,
+  MAX_WATER_GIFT_HOURS,
   MAX_TABLE_AREA,
   MAX_TABLE_NAME,
   OWNER_ONLY_DINING_RULES,
@@ -68,7 +69,8 @@ const canStations = (can: (p: Permission) => boolean) => can('catalog.manage') |
 export function diningAdminTabs(can: (p: Permission) => boolean): SubTab[] {
   return [
     ...(can('settings.manage') || can('catalog.manage') || can('dining.settings') ? [{ key: 'settings', label: '餐饮设置' }] : []),
-    ...(DISH_PERMISSIONS.some((p) => can(p)) ? [{ key: 'dishes', label: '菜品管理' }] : []),
+    // 菜品理顺第 2 批（LS3）：「维护电子菜单」的（设计师）也进，只改平板图文
+    ...(DISH_PERMISSIONS.some((p) => can(p)) || can('emenu.manage') ? [{ key: 'dishes', label: '菜品管理' }] : []),
     // 餐饮菜单与包房套餐第 2 批（店主 2026-12-12，docs/DINING_ROOM_SETS.md 第 4 节）：包房套餐在餐厅，有「餐厅菜品」权限的进
     ...(can(DISH_OUTLET_PERMISSIONS.restaurant) ? [{ key: 'room-sets', label: '包房菜品管理' }] : []),
     ...(can('settings.manage') || can('catalog.manage') ? [{ key: 'tables', label: '桌台' }] : []),
@@ -186,6 +188,8 @@ function RulesCard() {
   // 8.2.4：门店的服务费默认（%）、返台时限
   const feeOk = Number.isInteger(draft.serviceFeeBp) && draft.serviceFeeBp >= 0 && draft.serviceFeeBp <= MAX_SERVICE_FEE_BP;
   const returnOk = Number.isInteger(draft.returnWindowMinutes) && draft.returnWindowMinutes >= 1 && draft.returnWindowMinutes <= MAX_RETURN_WINDOW_MINUTES;
+  // 水吧赠饮每几小时一杯（WG7）
+  const giftHoursOk = Number.isInteger(draft.waterGiftHours) && draft.waterGiftHours >= 1 && draft.waterGiftHours <= MAX_WATER_GIFT_HOURS;
   const mapped = admin.data.items.filter((i) => i.stationId !== null && !i.technicianRequired).length;
   // 8.1.39（R4）：菜单的小分类
   const groupsBad = groupsProblem(draft.outletGroups);
@@ -398,18 +402,33 @@ function RulesCard() {
           true,
         )}
         {row(
-          '水吧首杯免费',
-          '每位客人水吧每个小分类（手作饮料、糖水、调酒……）第一杯自动折掉、小票上标【赠】写原价与实收 0，第二杯起照价收（走场 2026-11-27）。',
-          <Segmented
-            ariaLabel="水吧首杯免费"
-            value={draft.firstCupFree ? 'on' : 'off'}
-            onChange={(v) => full && set({ firstCupFree: v === 'on' })}
-            options={[
-              { value: 'on', label: '首杯免费', disabled: !full },
-              { value: 'off', label: '都照价', disabled: !full },
-            ]}
-          />,
-          true,
+          '水吧赠饮',
+          '选了门票的客人（免票的除外），水吧勾了「参与水吧赠送」的收费饮品：入场后第一杯就免，从免费那一单下单起满这么多小时以后点的再免一杯，不累计；一次点几杯免最贵的一杯，小票上标【赠】（店主 2026-12-13，取代首杯免费）。哪些饮品参与在「菜品管理」里勾。',
+          <span className="flex shrink-0 items-center gap-2 whitespace-nowrap">
+            <Segmented
+              ariaLabel="水吧赠饮"
+              value={draft.firstCupFree ? 'on' : 'off'}
+              onChange={(v) => full && set({ firstCupFree: v === 'on' })}
+              options={[
+                { value: 'on', label: '赠饮', disabled: !full },
+                { value: 'off', label: '都照价', disabled: !full },
+              ]}
+            />
+            <span className="text-[13px] text-ink-3">每</span>
+            <Input
+              type="number"
+              inputMode="numeric"
+              min={1}
+              max={MAX_WATER_GIFT_HOURS}
+              value={Number.isNaN(draft.waterGiftHours) ? '' : draft.waterGiftHours}
+              disabled={!full || !draft.firstCupFree}
+              onChange={(e) => set({ waterGiftHours: e.target.value === '' ? NaN : Number(e.target.value) })}
+              className="num h-10 w-16"
+              aria-label="水吧赠饮每几小时一杯"
+              data-testid="dining-water-gift-hours"
+            />
+            <span className="text-[13px] text-ink-3">小时一杯</span>
+          </span>,
         )}
         <MealPeriodsEditor value={draft.mealPeriods} saved={admin.data.rules.mealPeriods} onChange={(mealPeriods) => set({ mealPeriods })} timesEditable={editable} pricesEditable={full} />
         <OutletGroupsEditor value={draft.outletGroups} onChange={(outletGroups) => set({ outletGroups })} editable={editable} items={admin.data.items} saved={admin.data.rules.outletGroups} />
@@ -438,6 +457,7 @@ function RulesCard() {
       {!freeOk && <Notice tone="error" title={`小额退菜上限填 0 到 ${formatYuan(MAX_VOID_FREE_CENTS)} 之间的金额`} className="mt-3" />}
       {!feeOk && <Notice tone="error" title={`服务费填 0 到 ${MAX_SERVICE_FEE_BP / 100} 之间的比例`} className="mt-3" />}
       {!returnOk && <Notice tone="error" title={`返台时限填 1 到 ${MAX_RETURN_WINDOW_MINUTES} 分钟`} className="mt-3" />}
+      {!giftHoursOk && <Notice tone="error" title={`水吧赠饮填每 1 到 ${MAX_WATER_GIFT_HOURS} 小时一杯`} className="mt-3" />}
       {mealsBad && <Notice tone="error" title={mealsBad} className="mt-3" />}
       {groupsBad && <Notice tone="error" title={groupsBad} className="mt-3" />}
       {error && <Notice tone="error" title={error} className="mt-3" />}
@@ -472,7 +492,7 @@ function RulesCard() {
           <Button
             variant="primary"
             loading={busy}
-            disabled={!dirty || !minutesOk || !freeOk || !dirtyOk || !feeOk || !returnOk || !!groupsBad || !!mealsBad}
+            disabled={!dirty || !minutesOk || !freeOk || !dirtyOk || !feeOk || !returnOk || !giftHoursOk || !!groupsBad || !!mealsBad}
             onClick={save}
             data-testid="dining-rules-save"
           >
@@ -758,9 +778,9 @@ function TablesCard() {
         桌台
       </SectionTitle>
       <p className="mt-1 text-[12.5px] text-ink-3">
-        不洗浴的客人（只来吃饭）在桌台上开台、点单，单独结账；洗浴客人的菜照常挂在手牌上。可按区域分组（大厅、包间……）。正在用餐的桌不能停用；这里不删桌台（空间台账导入《桌台列表》选「以新表为准」会删掉表里没有的），历史结账单照常显示桌号。
+        不洗浴的客人（只来吃饭）在桌台上开台、点单，单独结账；洗浴客人的菜照常挂在手牌上。可按区域分组（大厅、包间……）。正在用餐的桌不能停用；这里不删桌台（「批量导入」选「以新表为准」会删掉表里没有的），历史结账单照常显示桌号。
       </p>
-      {/* 批量导入没收到结果（2026-12-13 起带操作编号，与空间台账的导入同一类）：在这里查回、按原内容重提或作废 */}
+      {/* 批量导入没收到结果（2026-12-13 起带操作编号，业务类型沿用空间台账导入的 space_import）：在这里查回、按原内容重提或作废 */}
       {editable && <ErpPendingPanel types={['space_import']} className="mt-3 space-y-2" onFound={() => void qc.invalidateQueries({ queryKey: tablesAdminKey })} />}
       {list.length === 0 ? (
         <p className="mt-4 rounded-lg border border-dashed border-line-strong px-4 py-8 text-center text-[13px] text-ink-3">

@@ -14,6 +14,7 @@ import type { Deps, OpContext } from '../../lib/context';
 import { badRequest, conflict, forbidden, unprocessable } from '../../lib/errors';
 import { redeemCountCards } from '../count-cards';
 import { couponLines, redeemCoupon } from '../coupon-checkout';
+import { assertNoGiftConflict } from './massage-gift';
 import type { MemberDiscountEntry } from '../member-discounts';
 import { assertManualScanPayAllowed, lockPayTxForUse, markPayTxUsed, refundOverScan } from '../pay-terminal';
 import { lockPlatformCode, redemptionOfCode } from '../platform-redemptions';
@@ -216,6 +217,8 @@ export async function recordCheckoutPayments(
     stayVisitIds?: readonly number[];
     /** 收银台改版 CX61：事务外验过的消费密码（会员 → 那一版密码）；设了密码的会员用储值必须有 */
     pinProofs?: PinProofs;
+    /** 按摩礼遇（AY7）：得了礼遇的牌算进按摩的明细，这几行不能再用次卡、券抵（手牌结账才有） */
+    giftLines?: ReadonlySet<number>;
   },
 ) {
   // 收银台改版 CX74：扫码通道正常时不能手工登记微信 / 支付宝（后台开关默认开；通道故障时自动放开）。在结账的事务里、操作编号核对之后：
@@ -297,6 +300,7 @@ export async function recordCheckoutPayments(
       staffId: a.ctx.actor.id,
       timeZone: deps.config.timezone,
     });
+    if (a.giftLines) assertNoGiftConflict(a.giftLines, r.lineIds, '券');
     await tx`
       INSERT INTO checkout_payments (checkout_id, method, amount, ref, store_coupon_id, coupon_lines)
       VALUES (${a.checkoutId}, 'store_coupon', ${r.amount}, ${r.ref}, ${r.couponId}, ${r.lineIds}::bigint[])`;
@@ -313,6 +317,12 @@ export async function recordCheckoutPayments(
       at: a.at,
       staffId: a.ctx.actor.id,
     });
+    if (a.giftLines)
+      assertNoGiftConflict(
+        a.giftLines,
+        used.flatMap((u) => u.lineIds),
+        '次卡',
+      );
     for (const u of used) {
       await tx`
         INSERT INTO checkout_payments (checkout_id, method, amount, ref, count_card_id, count_card_uses)

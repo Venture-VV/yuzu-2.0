@@ -315,7 +315,7 @@ function RemindersBar({
           </span>
         );
       })}
-      {sorted.length > 6 && <span className="text-ink-3">还有 {sorted.length - 6} 条，在「房态记录 → 提醒记录」里看</span>}
+      {sorted.length > 6 && <span className="text-ink-3">还有 {sorted.length - 6} 条，在页头的「记录查询 → 提醒记录」里看</span>}
     </div>
   );
 }

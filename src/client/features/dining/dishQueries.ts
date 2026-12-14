@@ -7,6 +7,7 @@ import type { DishCosts } from '@shared/dish-cost';
 import type { DishPriceChange, DishesBoard } from '@shared/dishes';
 import type { PriceChangeStoreFilter } from '@shared/frontdesk-v8117';
 import { api } from '../../lib/api';
+import { announce } from '../../lib/tabSignal';
 import { menuKey } from './queries';
 
 export const dishesKey = ['dining', 'dishes'] as const;
@@ -29,9 +30,18 @@ export const useDishPriceChanges = (itemId: number | null, enabled = true, store
     enabled,
   });
 
-/** 菜品改了以后：菜品表、改价记录、点单页的菜单一起刷新（上下架、做法、加料、套餐马上到点单页） */
+/**
+ * 菜品改了以后：菜品表、改价记录、点单页的菜单一起刷新（上下架、做法、加料、套餐马上到点单页）。
+ * 店主 2026-12-13《品牌部菜单需求》：电子菜单「分类与版面」选菜的下拉、工作台的菜单也跟上——这个标签页里的标记过期，
+ * 别的标签页（开着电子菜单、工作台的）收到「菜变了」马上再取（tabSignal.ts）
+ */
 export function useRefreshDishes() {
   const qc = useQueryClient();
   // 取回来以后才结束（排序、导入以后要等新数据到了再按服务端的先后重排，stableOrder.ts）
-  return () => Promise.all([qc.invalidateQueries({ queryKey: dishesKey }), qc.invalidateQueries({ queryKey: menuKey })]).then(() => undefined);
+  return () => {
+    announce('dishes');
+    void qc.invalidateQueries({ queryKey: ['admin', 'emenu'] });
+    void qc.invalidateQueries({ queryKey: ['studio', 'menu'] });
+    return Promise.all([qc.invalidateQueries({ queryKey: dishesKey }), qc.invalidateQueries({ queryKey: menuKey })]).then(() => undefined);
+  };
 }

@@ -29,6 +29,7 @@ import {
   type StudioVersionView,
 } from '@shared/studio';
 import { api, ApiError, errorMessage, UncertainError } from '../../lib/api';
+import { onTabSignal } from '../../lib/tabSignal';
 import { sendErpOp } from '../../lib/erpPending';
 import { useCan, useSession } from '../../lib/session';
 import { cn, uuid } from '../../lib/utils';
@@ -112,6 +113,8 @@ export function StudioPage() {
     enabled: isEmenu,
     placeholderData: keepPreviousData,
   });
+  // 店主 2026-12-13《品牌部菜单需求》：同一台电脑别的标签页在菜品管理里上下架了，画布上的菜单马上再取一次（下架的标「已下架」）
+  useEffect(() => (isEmenu ? onTabSignal('dishes', () => void qc.invalidateQueries({ queryKey: ['studio', 'menu'] })) : undefined), [isEmenu, qc]);
   const assetsQ = useQuery({ queryKey: ['studio', 'assets'], queryFn: () => api.get<StudioAssetView[]>('/api/studio/assets') });
 
   const history = useDocHistory(defaultStudioDoc(surface));

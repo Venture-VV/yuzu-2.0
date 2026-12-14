@@ -7,7 +7,7 @@
 「只追加」的表（账本、流水、审批动作、归档表）有触发器拒绝改删，改错走冲正或作废登记。
 列表里「键」：`PK` 主键；「引用」是外键指向的表。
 
-共 581 张表、6969 列。
+共 581 张表、6981 列。
 
 ## 目录
 
@@ -965,7 +965,7 @@ R1.9 按实际时间补录纸质单（店主 2026-10-29 决定要做，见 docs/
 | revoked_by | bigint |  | 是 |  | staff | 撤下的人 |
 | revoked_at | timestamp with time zone |  | 是 |  |  | 撤下的时间 |
 | revoke_reason | text |  | 是 |  |  | 撤下的原因 |
-| rule | text |  | 是 |  |  | 8.2.8：系统按规则打的自动折扣（档 auto）是哪条规则：included_meal 含餐、buffet 自助、first_cup 首杯赠、round_off 手牌结账自动抹零（迁移 854）、play_pass 随门票结的娱乐与新生乐园门票（迁移 878）；人工打的为空 |
+| rule | text |  | 是 |  |  | 8.2.8：系统按规则打的自动折扣（档 auto）是哪条规则：included_meal 含餐、buffet 自助、first_cup 首杯赠（8.2.19，945 起不再记）、round_off 手牌结账自动抹零（迁移 854）、play_pass 随门票结的娱乐与新生乐园门票（迁移 878）、group_package 团队套餐内用掉的明细（迁移 876）、water_gift 水吧赠饮、massage_gift 按摩礼遇减掉的门票（迁移 945）；人工打的为空 |
 
 ### bill_line_moves
 
@@ -4855,7 +4855,7 @@ Batch 2.4d：旧系统（EBC）会员余额期初导入（店主 2026-10-27 #5 #
 | paid_at | timestamp with time zone |  | 是 |  |  |  |
 | fail_reason | text |  | 是 |  |  |  |
 | refund_cents | bigint |  |  | 0 |  | 单位：分 |
-| consumed_kind | text |  | 是 |  |  |  |
+| consumed_kind | text |  | 是 |  |  | 这笔扫码收款被什么用掉：checkout 结账（consumed_id 是结账单）、recharge 充值（充值单）、team_leave 团员结账离场（离场第一张牌的来访）、away_lock 锁牌外出收预付（这次外出第一张牌的来访）；后两种的钱记在 tag_deposits.pay_tx_id 指向它的预付上 |
 | consumed_id | bigint |  | 是 |  |  |  |
 | client_key | uuid |  |  |  |  |  |
 | request_hash | text |  |  |  |  |  |
@@ -6462,6 +6462,16 @@ Batch 2.3：消费项目多档价格与属性（店主 2026-10-27 #8） · 同�
 | dish_name_en | text |  |  | ''::text |  | 菜品的英文名（价目表零点菜品落库时写）：菜品管理里显示，生成电子菜单初稿时带到电子菜单；空 = 没有英文 |
 | dish_unit | text |  |  | ''::text |  | 菜品的单位（份、位……，价目表零点菜品落库时写）：生成电子菜单初稿时带过去；空 = 没写 |
 | sale_periods | text[] |  | 是 |  |  | 按餐段卖（菜单配置 MC8）：空 = 照旧看 sale_windows（没设的全天）；{all} = 全天；其余为卖的几个餐段（早 breakfast、午 lunch、晚 dinner、夜宵 supper），两个餐段中间的空档不卖 |
+| dish_menu_name | text |  |  | ''::text |  | 平板上显示的菜名（菜品理顺 LS10）：空 = 用菜名；升级时电子菜单里的菜名与菜名不一样的写在这里（平板不变）。账单、出品单照旧记菜名 |
+| dish_tagline | text |  |  | ''::text |  | 平板上菜名后面的小字（卖点）：（煎档）、(2只)；最多 40 个字 |
+| dish_tagline_en | text |  |  | ''::text |  | 小字的英文；空着时平板英文模式显示中文 |
+| dish_intro | text |  |  | ''::text |  | 平板上的介绍；最多 200 个字 |
+| dish_intro_en | text |  |  | ''::text |  | 介绍的英文；最多 400 个字符 |
+| dish_attrs | text[] |  |  | '{}'::text[] |  | 平板上的属性行（口味标签）：产地：法国 / 年份：NV，最多 3 行 |
+| dish_attrs_en | text[] |  |  | '{}'::text[] |  | 属性行的英文（一行一条，最多 3 条） |
+| dish_unit_en | text |  |  | ''::text |  | 单位的英文（份 → portion）；空 = 用内置的常见单位英文 |
+| dish_detail_image_id | bigint |  | 是 |  | emenu_images | 平板上点开一道菜看的详情大图（菜品理顺 LS3）；空 = 用列表那张图 |
+| water_gift | boolean |  |  | true |  | 参与水吧赠送（WG5，迁移 945）：水吧出品口的收费菜品勾上的，门票客人每 2 小时免一杯时算它；默认 true，别的出品口的菜不看它 |
 | clock_kind | text |  | 是 |  |  | 钟型（12.08）：single 单钟、double 双钟（正式表时长后的括号）；空 = 没标 |
 | prep_minutes | integer |  | 是 |  |  | 泡池派钟后的准备分钟（12.08）：空 = 按区域、门店默认（钟房规则） |
 
@@ -7492,7 +7502,7 @@ v0.7.32（主线）付款流 第二部分（docs/PAYMENTS.md 第 4 节，默认 
 | checkout_id | bigint |  | 是 |  | checkouts | 结账时退的：那张结账单 |
 | kind | text |  |  | 'deposit'::text |  | 8.3.28 I05：deposit 押金 / current_bill_prepay 预付当前消费（防逃单，按此刻应收收）/ group_master_prepay 团队主牌先离场的预付（I09）；结账时都照押金抵扣 |
 | payer_note | text |  |  | ''::text |  | 8.3.28 I05：谁付的（例如「由 A8075 代付当前消费」），打在预付确认单上；不填为空串 |
-| pay_tx_id | bigint |  | 是 |  | pay_transactions | 收银台改版 CX12：这笔预付用的是哪笔扫码的钱（结账时替留下的手牌先付）；多出的、单独退的原路退回付款人（CX13）。空 = 不是扫码的钱 |
+| pay_tx_id | bigint |  | 是 |  | pay_transactions | 这笔预付用的是哪笔扫码的钱：收银台改版 CX12 结账时替留下的手牌先付（paid_in_checkout_id 是那张结账单），或 CX89 团员结账离场、AW3 锁牌外出时自己扫码付的（paid_in_checkout_id 空）；多出的、单独退的原路退回付款人（CX13）。空 = 不是扫码的钱 |
 | paid_in_checkout_id | bigint |  | 是 |  | checkouts | 收银台改版 CX12：在哪张结账单里和离场的手牌一起收的（买单不离场）；空 = 单独收的 |
 
 ### team_overage_alerts
@@ -10487,6 +10497,8 @@ OA-02 账号与批量开通（docs/OA.md 第 5 节）：后台「组织架构 �
 | name_en | text |  |  | ''::text |  | 零点菜品的英文名（品牌部的表一格里「中文 换行 英文」的英文那行）；只由导入写，空 = 没有英文 |
 | category_en | text |  |  | ''::text |  | 零点菜品分类的英文（「中餐零点 换行 Chinese À La Carte」的英文那行）；空 = 没有英文 |
 | image_id | bigint |  | 是 |  | emenu_images | 零点菜品的图（emenu_images，按内容存、只追加）：表格这一格里的图，在浏览器里压缩后逐张上传、按格子的图片编号对回；空 = 表里没有图 |
+| deleted_at | timestamp with time zone |  | 是 |  |  | 删掉的时刻（菜品理顺 LS6、LS12，店主 2026-12-13）：删了的一定停用；列表、条数、导出、同步收银项目都不再有它，改价留痕照旧 |
+| deleted_by | bigint |  | 是 |  | staff | 谁删的（与 deleted_at 同有同无） |
 | room_area | text |  |  | ''::text |  | 房间价格新版式的「区域」（如 SPA、按摩区，最多 8 字）：切换生效时同一区域的房型归一个大类；别的表、原来版式的为空 |
 | room_module | text |  |  | ''::text |  | 房间价格新版式的「CRM模块」（房态中心 / 康美养生 / 休闲娱乐，最多 12 字）：切换生效写进房型的板块；为空不改 |
 | room_note | text |  |  | ''::text |  | 房间价格新版式的「房间备注」原文（「单人间：S301，S302（2间）」一行一种）：切换生效按它记每间几人间，导出照原样写回 |

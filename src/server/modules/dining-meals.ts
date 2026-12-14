@@ -16,6 +16,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { minuteOfDay } from '@shared/business-date';
+import { waterGiftLine } from '@shared/cashier-gifts';
 import { diningSlotOf } from '@shared/dining';
 import { normalizeTagCode } from '@shared/frontdesk';
 import type { FrontdeskOpLookup } from '@shared/frontdesk';
@@ -201,7 +202,7 @@ export async function createMealEntry(deps: Deps, raw: unknown, ctx: OpContext):
 
 /**
  * 餐台点菜折零（点单页下单，挂账的事务里、写完明细以后）：这位客人登记了此刻这一餐的，餐厅出品口的菜自动折成 0（「自助」）。
- * 水吧、果吧的照价收（8.2.19 另有首杯免费）；没登记的照价收
+ * 水吧、果吧的照价收（水吧另有赠饮，见 applyWaterGift）；没登记的照价收
  */
 export async function applyBuffetZero(
   tx: Tx,
@@ -225,51 +226,52 @@ export async function applyBuffetZero(
 }
 
 /**
- * 水吧首杯免费（8.2.19，走场「饮料首杯免费，同类第二杯开始结账」）：挂账的事务里、写完明细以后调用（所有挂到手牌上的入口都走）。
- * 这位客人水吧的每个小分类（手作饮料、糖水、调酒……）第一杯自动折掉一杯的钱（一行只点一杯的折成 0、标「赠」）；
- * 同一个小分类已经有过首杯（那一行没作废）的照价收。门店在「餐饮规则」里能关
+ * 水吧赠饮（店主 2026-12-13 WG1–WG8，取代 8.2.19 的首杯免费；docs/CASHIER_GIFTS.md）：挂账的事务里、写完明细以后调用（所有挂到手牌上的入口都走，
+ * 来访已锁）。选了门票、不是免票的客人，这一单里水吧勾了「参与水吧赠送」的收费饮品：入场后第一杯就免；从上一杯免费的那一单下单起满 N 小时
+ * （「餐饮规则」里设，默认 2）以后点的才能再免一杯，不累计；免最贵的那一杯（一行几杯只折一杯的钱，标「赠」）。
+ * 上一杯免费的作废了就不算（下一单照免）；升级以前记的首杯赠当作上一杯免费的（WG8）。门店在「餐饮规则」里能关
  */
-export async function applyFirstCup(
+export async function applyWaterGift(
   tx: Tx,
   a: { visitId: number; billId: number; date: string; at: Date; opKey: string; staffId: number; lines: { lineId: number; itemId: number; unitPrice: number; amount: number }[] },
 ) {
   if (a.lines.length === 0) return;
-  if (!(await loadDiningRules(tx)).firstCupFree) return;
+  const rules = await loadDiningRules(tx);
+  if (!rules.firstCupFree) return;
+  // 只给选了门票的客人；免票（两档都是 0）不送（WG4）
+  const [v] = await tx<{ ticketTypeId: number | null; ticketPrice12h: number | null; ticketPrice24h: number | null }[]>`
+    SELECT ticket_type_id, ticket_price_12h, ticket_price_24h FROM visits WHERE id = ${a.visitId}`;
+  const free = v?.ticketPrice12h !== null && v?.ticketPrice24h !== null && Number(v?.ticketPrice12h) === 0 && Number(v?.ticketPrice24h) === 0;
+  if (!v || v.ticketTypeId === null || free) return;
   const slots = await loadDiningOutlets(tx);
-  const items = await tx<{ id: number; category: string; diningOutlet: string | null; diningGroup: string; stationName: string | null }[]>`
-    SELECT i.id, i.category, i.dining_outlet, i.dining_group, s.name AS station_name
+  const items = await tx<{ id: number; category: string; diningOutlet: string | null; diningGroup: string; stationName: string | null; waterGift: boolean }[]>`
+    SELECT i.id, i.category, i.dining_outlet, i.dining_group, i.water_gift, s.name AS station_name
     FROM service_items i LEFT JOIN kitchen_stations s ON s.id = i.station_id WHERE i.id IN ${tx([...new Set(a.lines.map((l) => l.itemId))])}`;
-  const slotOf = new Map(items.map((i) => [Number(i.id), diningSlotOf({ outlet: i.diningOutlet, group: i.diningGroup, category: i.category, stationName: i.stationName }, slots)]));
-  // 这次来访已经用过首杯的小分类（那一行还有效的）
-  const used = await tx<{ itemId: number }[]>`
-    SELECT l.item_id FROM bill_line_discounts d JOIN bill_lines l ON l.id = d.line_id
-    WHERE d.bill_id = ${a.billId} AND d.rule = 'first_cup' AND d.status = 'active' AND l.status = 'active' AND l.item_id IS NOT NULL`;
-  const usedItems = used.map((u) => Number(u.itemId)).filter((id) => !slotOf.has(id));
-  const more = usedItems.length
-    ? await tx<{ id: number; category: string; diningOutlet: string | null; diningGroup: string; stationName: string | null }[]>`
-        SELECT i.id, i.category, i.dining_outlet, i.dining_group, s.name AS station_name
-        FROM service_items i LEFT JOIN kitchen_stations s ON s.id = i.station_id WHERE i.id IN ${tx(usedItems)}`
-    : [];
-  for (const i of more) slotOf.set(Number(i.id), diningSlotOf({ outlet: i.diningOutlet, group: i.diningGroup, category: i.category, stationName: i.stationName }, slots));
-  const taken = new Set(used.map((u) => slotOf.get(Number(u.itemId))?.group ?? ''));
-  for (const l of a.lines) {
-    const slot = slotOf.get(l.itemId);
-    if (!slot || slot.outlet !== 'water' || taken.has(slot.group)) continue;
-    taken.add(slot.group);
-    // 一杯的钱折掉（点了几杯的只折一杯）：折到 amount − unitPrice
-    await insertAutoDiscount(tx, {
-      lineId: l.lineId,
-      billId: a.billId,
-      amount: l.amount,
-      finalAmount: l.amount - l.unitPrice,
-      rule: 'first_cup',
-      reason: '首杯赠',
-      staffId: a.staffId,
-      opKey: a.opKey,
-      date: a.date,
-      at: a.at,
-    });
-  }
+  const giftable = new Set(
+    items
+      .filter((i) => i.waterGift && diningSlotOf({ outlet: i.diningOutlet, group: i.diningGroup, category: i.category, stationName: i.stationName }, slots).outlet === 'water')
+      .map((i) => Number(i.id)),
+  );
+  const lines = a.lines.filter((l) => giftable.has(l.itemId));
+  if (lines.length === 0) return;
+  // 上一杯免费的那一单（那一行没作废的）：记折扣的时刻就是那一单下单的时刻
+  const [last] = await tx<{ at: Date | null }[]>`
+    SELECT max(d.created_at) AS at FROM bill_line_discounts d JOIN bill_lines l ON l.id = d.line_id
+    WHERE d.bill_id = ${a.billId} AND d.rule IN ('water_gift', 'first_cup') AND d.status = 'active' AND l.status = 'active'`;
+  const pick = waterGiftLine(lines, last?.at ? new Date(last.at) : null, a.at, rules.waterGiftHours);
+  if (!pick) return;
+  await insertAutoDiscount(tx, {
+    lineId: pick.lineId,
+    billId: a.billId,
+    amount: pick.amount,
+    finalAmount: pick.amount - pick.unitPrice,
+    rule: 'water_gift',
+    reason: '水吧赠饮',
+    staffId: a.staffId,
+    opKey: a.opKey,
+    date: a.date,
+    at: a.at,
+  });
 }
 
 /** 当天登记过的（最新的在前） */

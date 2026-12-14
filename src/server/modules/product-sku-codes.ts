@@ -1,5 +1,4 @@
 // 商品库（product-library/）的只读一角：别的模块按 SKU 编码找档案、给档案带上 SKU 编码（docs/PRODUCT_LIBRARY.md 第 7、12 节）。只读、不加锁。
-//   · 菜品导入按「SKU 编码」一列找菜（改了名也对得上）；以前的编码（换过一级类目作废的）也认，找到的是它现在那一样；
 //   · 菜品导出、账单明细、营业报表、点单与前台的搜索带上 SKU 编码。
 // 单独放在 modules/ 下、只依赖共用的类型与数据库：桌台、来访、打印、报表、消费项目、菜品都引它，
 // 从商品库的入口引会把商品库的导入（它又引消费项目）带进这些模块，形成循环引用，模块顶层用到的东西（如桌台结账的收款格式）还没初始化。
@@ -8,24 +7,6 @@
 import { SURCHARGE_LINE_NAME } from '@shared/frontdesk-risk';
 import type { ProductSourceKind } from '@shared/product-library';
 import type { Db } from '../db';
-
-export interface SkuHit {
-  /** 来源里的键（消费项目是它的编号） */
-  sourceKey: string;
-  /** 现在的编码（按以前的编码找到时与写的不一样） */
-  skuCode: string;
-}
-
-/** 编码（含以前用过的）→ 这一类来源里的哪一样；档案已删的不算 */
-export async function sourcesBySkuCode(db: Db, kind: ProductSourceKind): Promise<Map<string, SkuHit>> {
-  const rows = await db<{ sourceKey: string; skuCode: string; formerCodes: string[] }[]>`
-    SELECT source_key, sku_code, former_codes FROM product_skus WHERE source_kind = ${kind} AND sku_code IS NOT NULL AND NOT gone`;
-  const out = new Map<string, SkuHit>();
-  // 以前的编码先放、现在的后放：万一同一个编码既是谁的现在、又是谁的以前（不该发生：发过的号不重用），以现在的为准
-  for (const r of rows) for (const c of r.formerCodes) out.set(c, { sourceKey: r.sourceKey, skuCode: r.skuCode });
-  for (const r of rows) out.set(r.skuCode, { sourceKey: r.sourceKey, skuCode: r.skuCode });
-  return out;
-}
 
 /** 这一类来源里每一样的 SKU 编码（还没编码的不在里面） */
 export async function skuCodesOf(db: Db, kind: ProductSourceKind): Promise<Map<string, string>> {

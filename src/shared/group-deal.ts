@@ -101,6 +101,6 @@ export interface GroupDealView {
 /** TD8：选了套餐的团，团员不能撇开主手牌结（团员离场照旧），套餐由主手牌最后一起结 */
 export function dealMasterBlocker(teamName: string, masterTag: string | null): string {
   return masterTag
-    ? `团队「${teamName}」选了套餐，套餐由主手牌最后一起结：把主手牌 ${masterTag} 一起勾上；团员要先走的办「团员离场」`
+    ? `团队「${teamName}」选了套餐，套餐由主手牌最后一起结：把主手牌 ${masterTag} 一起勾上；团员要先走的，左边只勾要走的团员按「结账」，只收他自己付的`
     : `团队「${teamName}」选了套餐，还没有主手牌：先在团队里指定主手牌，套餐由主手牌最后一起结`;
 }

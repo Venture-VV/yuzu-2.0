@@ -9,7 +9,19 @@
 import type { FastifyInstance } from 'fastify';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import { PRICE_IMPORT_MODES, PRICE_SHEET_NAMES, PRICE_SHEETS, priceCounts, splitAppend, type PriceCatalogEntry, type PriceCatalogSet, type PriceImportPreview } from '@shared/price-catalog';
+import {
+  carriedDishEntries,
+  dishImportChanges,
+  dishOutletOfSection,
+  PRICE_IMPORT_MODES,
+  PRICE_SHEET_NAMES,
+  PRICE_SHEETS,
+  priceCounts,
+  splitAppend,
+  type PriceCatalogEntry,
+  type PriceCatalogSet,
+  type PriceImportPreview,
+} from '@shared/price-catalog';
 import { guard, guardAny } from '../../auth/guard';
 import { writeAudit } from '../../lib/audit';
 import { ctxOf, type Deps, type OpContext } from '../../lib/context';
@@ -27,15 +39,19 @@ import { registerPriceCatalogEditRoutes } from './edit';
 import { lockStoreCatalog, registerPriceLinkRoutes } from './links';
 import { parsePriceCatalog, PriceFileError } from './parse';
 import { priceSheet, priceSheets } from './sheet-io';
+import { assertDishSheet, overviewForActor, setForActor } from './dish-only';
 import { activePriceCatalog, entriesOf, priceCatalogOverview, priceCatalogSet, rowOf } from './read';
 import { backfillStoreLinkedCodes, storeLinkedRows } from './store-linked';
 import type { Db, Tx } from '../../db';
 import { emenuImage, saveEmenuImage } from '../emenu';
-// 电子菜单「按价目表覆盖」（emenu/replace.ts）要的：哪些是能点的菜、餐厅里哪些算酒水饮品、电子菜单菜名的长度
-export { DRINK_GROUP, emenuDishName, NOT_ITEMS, sellable } from './materialize';
 // 商品库（modules/product-library）读门票、餐段连同它们的门店编码用 storeLinkedRows
 export { activePriceCatalog, backfillPriceItemCodes, backfillStoreLinkedCodes, storeLinkedRows };
-export { priceLinkedItemIds } from './linked';
+export { assertNotPriceLinked } from './linked';
+// 菜品管理「要清理的菜」（modules/dish-cleanup.ts，菜品理顺 LS12）删零点菜品条目：与改条目同一个锁法、同一份改价留痕
+export { lockSets, logChange, type LockedSet } from './edit';
+export { ENTRY_COLUMNS, entryOf } from './read';
+// 菜品理顺第 3 批（LS1、LS5）：菜品管理改价、改名、删除、新增写回价目表
+export { dishPriceEntries, lockDishCatalog, writeBackDishActive, writeBackDishDelete, writeBackDishName, writeBackDishPrice, writeBackNewDish, type DishCatalog } from './dish-writeback';
 
 /** 一份表最多多少张图（品牌部的零点总表 61 张） */
 const IMAGES_MAX = 500;
@@ -157,11 +173,15 @@ export async function previewPriceCatalog(deps: Deps, raw: unknown): Promise<Pri
   const f = parse(FileFields, raw);
   const p = previewOf(f);
   await assertImages(deps.sql, p.entries);
-  if (f.mode !== 'append') return p;
+  const hasDishes = p.entries.some((e) => e.sheet === 'dish');
+  if (f.mode !== 'append' && !hasDishes) return p;
   const [draft] = await deps.sql<{ id: number; title: string; notes: Record<string, string> | null }[]>`
     SELECT id, title, notes FROM price_catalog_sets WHERE store_id = ${currentStoreId()} AND status = 'draft'`;
   const base = await baseSet(deps.sql, draft);
-  const { added, existing } = splitAppend(base ? await entriesOf(deps.sql, Number(base.id)) : [], p.entries);
+  const baseEntries = base ? await entriesOf(deps.sql, Number(base.id)) : [];
+  // 以新表为准：零点菜品的变更清单（对着导入时会换掉的那一份；只是给人看，导入照旧以摘要为准）
+  if (f.mode !== 'append') return { ...p, dishChanges: dishImportChanges(baseEntries, p.entries) };
+  const { added, existing } = splitAppend(baseEntries, p.entries);
   return { ...p, append: { base: base?.title ?? null, added: added.length, existing: existing.map((e) => e.name) } };
 }
 
@@ -192,18 +212,25 @@ export async function importPriceCatalog(deps: Deps, raw: unknown, ctx: OpContex
     // 只导一张表：别的表照现在的草稿（没有草稿就照生效中的那份）原样带过来，只换这一张。
     // 只追加（店主 2026-12-11）：那一份的项目全都带过来、不动，新表里只加原来没有的（排在同一张表的后面）
     const append = f.mode === 'append';
+    // 以新表为准换零点菜品（只导这一张或整份）：新表里没写到的那几处（餐厅那几节算一处、水吧、果吧）照原来的带过来（菜品理顺第 4 批 LS9）
+    const dishCarry = !append && (!f.sheet || f.sheet === 'dish');
     let kept: PriceCatalogEntry[] = [];
     let keptNotes: Record<string, string> = {};
     let baseTitle = '';
-    if (f.sheet || append) {
+    if (f.sheet || append || dishCarry) {
       const base = await baseSet(tx, old);
       if (base) {
         const all = await entriesOf(tx, Number(base.id));
-        kept = append ? all : all.filter((e) => e.sheet !== f.sheet);
-        keptNotes = base.notes ?? {};
-        baseTitle = base.title;
+        kept = append ? all : f.sheet ? all.filter((e) => e.sheet !== f.sheet) : [];
+        if (dishCarry) kept.push(...carriedDishEntries(all, p.entries));
+        if (f.sheet || append) {
+          keptNotes = base.notes ?? {};
+          baseTitle = base.title;
+        }
       }
     }
+    // 「覆盖餐厅原有的菜」只在新表写到餐厅那几节时有用：只导水吧、果吧的，餐厅的菜一道不动（LS9）
+    const replaceDishes = f.replaceDishes && p.entries.some((e) => e.sheet === 'dish' && dishOutletOfSection(e.section) === 'restaurant');
     let incoming = p.entries;
     let existing: PriceCatalogEntry[] = [];
     if (append) {
@@ -228,7 +255,7 @@ export async function importPriceCatalog(deps: Deps, raw: unknown, ctx: OpContex
     ).slice(0, 60);
     const [set] = await tx<{ id: number }[]>`
       INSERT INTO price_catalog_sets (status, title, file_name, file_sha256, notes, created_by, replace_dishes, replace_rooms)
-      VALUES ('draft', ${title}, ${f.fileName}, ${p.sha256}, ${tx.json(append ? { ...p.notes, ...keptNotes } : { ...keptNotes, ...p.notes })}, ${ctx.actor.id}, ${f.replaceDishes},
+      VALUES ('draft', ${title}, ${f.fileName}, ${p.sha256}, ${tx.json(append ? { ...p.notes, ...keptNotes } : { ...keptNotes, ...p.notes })}, ${ctx.actor.id}, ${replaceDishes},
               ${replaceRooms}) RETURNING id`;
     const setId = Number(set!.id);
     await tx`INSERT INTO price_catalog_import_ops (op_key, set_id, file_sha256, staff_id) VALUES (${f.opKey}, ${setId}, ${p.sha256}, ${ctx.actor.id})`;
@@ -278,15 +305,20 @@ export function priceCatalogTemplate(storeName = ''): Buffer {
 
 export function registerPriceCatalogRoutes(app: FastifyInstance, deps: Deps) {
   const manage = guard('catalog.manage');
+  // 只有「导入菜品表」的（菜品理顺第 4b 批 LS2）也进得来的那几个：看、导入导出零点菜品、上传菜品的图；里面再按 dish-only.ts 只给零点菜品
+  const dishImport = guardAny('catalog.manage', 'dish.import');
   const bodyLimit = 8_500_000;
   const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
-  app.get('/api/admin/price-catalog', { preHandler: manage }, async () => priceCatalogOverview(deps.sql));
-  app.get('/api/admin/price-catalog/sets/:id', { preHandler: manage }, async (req) => priceCatalogSet(deps.sql, parse(z.object({ id: z.coerce.number().int().positive() }), req.params).id));
+  app.get('/api/admin/price-catalog', { preHandler: dishImport }, async (req) => overviewForActor(req.actor, await priceCatalogOverview(deps.sql)));
+  app.get('/api/admin/price-catalog/sets/:id', { preHandler: dishImport }, async (req) =>
+    setForActor(req.actor, await priceCatalogSet(deps.sql, parse(z.object({ id: z.coerce.number().int().positive() }), req.params).id)),
+  );
   const SheetQuery = z.object({ sheet: z.enum(PRICE_SHEETS, '工作表不对').optional() });
   const storeName = async () => (await deps.sql<{ name: string }[]>`SELECT name FROM stores WHERE id = ${currentStoreId()}`)[0]?.name ?? '';
-  app.get('/api/admin/price-catalog/template', { preHandler: manage }, async (req, reply) => {
+  app.get('/api/admin/price-catalog/template', { preHandler: dishImport }, async (req, reply) => {
     // 各模块单独的模板（?sheet=room……）：照门店从总表拆出来的那张表的格式，数据留空
     const { sheet } = parse(SheetQuery, req.query ?? {});
+    assertDishSheet(req.actor, sheet);
     if (sheet) {
       attachment(reply, `${PRICE_SHEET_NAMES[sheet]}.xlsx`, XLSX);
       return reply.send(buildWorkbook([{ ...priceSheet(sheet, [], await storeName(), [], true), active: true }]));
@@ -295,9 +327,10 @@ export function registerPriceCatalogRoutes(app: FastifyInstance, deps: Deps) {
     return reply.send(priceCatalogTemplate(await storeName()));
   });
   // 按导入模板的格式导出（?sheet= 只导这一张）：页面改过的也在里面，导出的文件原样再导入不丢、不重复
-  app.get('/api/admin/price-catalog/sets/:id/export-sheets', { preHandler: manage }, async (req, reply) => {
+  app.get('/api/admin/price-catalog/sets/:id/export-sheets', { preHandler: dishImport }, async (req, reply) => {
     const id = parse(z.object({ id: z.coerce.number().int().positive() }), req.params).id;
     const { sheet } = parse(SheetQuery, req.query ?? {});
+    assertDishSheet(req.actor, sheet);
     const set = await priceCatalogSet(deps.sql, id);
     const name = await storeName();
     // 门店价格里带上门票、夜间票与餐价（PL4：照门票页、餐段现在的；再导入时这几行跳过、逐行提示）
@@ -307,20 +340,24 @@ export function registerPriceCatalogRoutes(app: FastifyInstance, deps: Deps) {
   });
   // 门店价格里只看的门票、夜间票与餐价（店主 2026-12-11，PL1：在门票页、餐段改；带门店的项目编码）
   app.get('/api/admin/price-catalog/store-linked', { preHandler: manage }, async () => storeLinkedRows(deps.sql));
-  app.post('/api/admin/price-catalog/import/preview', { preHandler: manage, bodyLimit }, async (req) => previewPriceCatalog(deps, req.body));
+  app.post('/api/admin/price-catalog/import/preview', { preHandler: dishImport, bodyLimit }, async (req) => {
+    assertDishSheet(req.actor, parse(FileFields.pick({ sheet: true }), req.body).sheet);
+    return previewPriceCatalog(deps, req.body);
+  });
   // 零点菜品的图：页面从表格里取出一张、压缩好再传（与电子菜单、菜品管理同一张图片表，按内容去重）；预览、条目里按编号看
-  app.post('/api/admin/price-catalog/images', { preHandler: manage, bodyLimit: 1_600_000 }, async (req, reply) => {
+  app.post('/api/admin/price-catalog/images', { preHandler: dishImport, bodyLimit: 1_600_000 }, async (req, reply) => {
     const img = await saveEmenuImage(deps.sql, deps.config, req.body, req.actor);
     reply.code(201);
     return { id: img.id };
   });
-  app.get('/api/admin/price-catalog/images/:id', { preHandler: manage }, async (req, reply) => {
+  app.get('/api/admin/price-catalog/images/:id', { preHandler: dishImport }, async (req, reply) => {
     const img = await emenuImage(deps.sql, deps.config, parse(z.object({ id: z.coerce.number().int().positive() }), req.params).id, req.actor.id);
     reply.header('content-type', img.mime).header('cache-control', 'private, max-age=31536000, immutable');
     return reply.send(img.data);
   });
-  app.post('/api/admin/price-catalog/import', { preHandler: manage, bodyLimit }, async (req, reply) => {
-    const set = await importPriceCatalog(deps, req.body, ctxOf(req));
+  app.post('/api/admin/price-catalog/import', { preHandler: dishImport, bodyLimit }, async (req, reply) => {
+    assertDishSheet(req.actor, parse(FileFields.pick({ sheet: true }), req.body).sheet);
+    const set = setForActor(req.actor, await importPriceCatalog(deps, req.body, ctxOf(req)));
     reply.code(201);
     return set;
   });

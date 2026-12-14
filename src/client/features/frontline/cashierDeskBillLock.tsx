@@ -160,12 +160,22 @@ export function useBillLock(o: {
 
 /** 中栏抬头的锁单条：谁、几点锁的，原因，「解锁」 */
 export function BillLockStrip({ lock, onUnlock }: { lock: BillLock; onUnlock?: () => void }) {
+  // 团员先走以后（收银改版第一批）：一行写完——几点走的、牌收回了、账锁到团队最后一起结（原来折成两三行，把下面的明细挤掉）
+  if (lock.teamLeft)
+    return (
+      <span className="flex w-full min-w-0 items-center gap-2 rounded-sm bg-ember-soft px-2 py-1 text-[12.5px] font-semibold text-ember" data-testid="bill-lock-strip" data-team-left="1">
+        <Lock className="size-3.5 shrink-0" />
+        <span className="min-w-0 truncate" title="团队成员已离场：不能再改账，团队最后一起结账时自动解开">
+          {formatTime(lock.lockedAt)} 已离场 · 牌已收回 · <span className="font-normal text-ink-3">账锁着，团队最后一起结账时解开</span>
+        </span>
+      </span>
+    );
   return (
     <span className="flex w-full items-center gap-2 rounded-sm bg-ember-soft px-2 py-1 text-[12.5px] font-semibold text-ember" data-testid="bill-lock-strip">
       <Lock className="size-3.5" />
       已锁单 · {lock.lockedByName} {formatTime(lock.lockedAt)} 锁{lock.reason ? ` · ${lock.reason}` : ''}
-      <span className="font-normal text-ink-3">{lock.teamLeft ? '（团队成员已离场：不能再改账，最后一起结账时自动解开）' : '（客人核对过预打单，不能再挂账、转单、退项、打折）'}</span>
-      {onUnlock && !lock.teamLeft && (
+      <span className="font-normal text-ink-3">（客人核对过预打单，不能再挂账、转单、退项、打折）</span>
+      {onUnlock && (
         <button type="button" className="ml-auto rounded-sm border border-ember px-1.5 text-[12px] hover:bg-paper" onClick={onUnlock} data-testid="bill-unlock">
           解锁
         </button>

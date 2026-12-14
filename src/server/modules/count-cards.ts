@@ -418,7 +418,7 @@ export async function countCardOptions(db: Db, memberIds: number[], lines: Count
 export async function redeemCountCards(
   tx: Tx,
   o: { payments: { cardId: number; uses: number; amount: number }[]; memberIds: number[]; lines: CountCardLine[]; checkoutId: number; date: string; at: Date; staffId: number },
-): Promise<{ cardId: number; uses: number; amount: number; ref: string }[]> {
+): Promise<{ cardId: number; uses: number; amount: number; ref: string; lineIds: number[] }[]> {
   if (o.payments.length === 0) return [];
   const ids = o.payments.map((p) => p.cardId).sort((a, b) => a - b);
   const rows = await tx<OpenCardRow[]>`
@@ -443,7 +443,7 @@ export async function redeemCountCards(
     }),
     o.lines,
   );
-  const out: { cardId: number; uses: number; amount: number; ref: string }[] = [];
+  const out: { cardId: number; uses: number; amount: number; ref: string; lineIds: number[] }[] = [];
   for (const a of alloc) {
     const p = o.payments.find((x) => x.cardId === a.cardId)!;
     const r = byId.get(a.cardId)!;
@@ -465,7 +465,7 @@ export async function redeemCountCards(
     await tx`
       UPDATE count_cards SET remaining = remaining - ${p.uses}, status = CASE WHEN remaining - ${p.uses} = 0 THEN 'used_up' ELSE status END, version = version + 1
       WHERE id = ${a.cardId}`;
-    out.push({ cardId: a.cardId, uses: p.uses, amount: a.amount, ref: `${r.name}（${r.cardNo}）× ${p.uses}`.slice(0, 64) });
+    out.push({ cardId: a.cardId, uses: p.uses, amount: a.amount, ref: `${r.name}（${r.cardNo}）× ${p.uses}`.slice(0, 64), lineIds: a.units.map((u) => u.lineId) });
   }
   return out;
 }

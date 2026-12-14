@@ -8,10 +8,11 @@ import type { QueryClient } from '@tanstack/react-query';
 import { DEFAULT_FRONTDESK_RULES, normalizeTagCode, tagBlockedText, uniqueTagMatch, ZONE_LABELS, type BillLine, type BoardTag, type VisitDetail } from '@shared/frontdesk';
 import { AUTH_CODE_PATTERN, type PayProvider, type PayTxView } from '@shared/integrations';
 import { CHECKOUT_METHOD_LABELS, ticketChangeNeedsGrant, ticketPriceText, type CheckoutDetail, type CheckoutMethod, type CheckoutPreview } from '@shared/checkout';
-import { awayUntilText } from '@shared/away-lock';
+import { AWAY_BATCH_MAX, awayUntilText } from '@shared/away-lock';
 import { splitDeduction } from '@shared/deduction';
-import { MAX_TAG_DEPOSIT, PREPAY_REASON, TAG_DEPOSIT_METHOD_LABELS, TAG_DEPOSIT_METHODS, TAG_DEPOSIT_REASONS, type TagDeposit, type TagDepositMethod } from '@shared/tag-deposit';
+import { MAX_TAG_DEPOSIT, PREPAY_REASON, TAG_DEPOSIT_METHOD_LABELS, TAG_DEPOSIT_METHODS, TAG_DEPOSIT_REASONS, type PrepayQuote, type TagDeposit, type TagDepositMethod } from '@shared/tag-deposit';
 import type { CheckoutCouponOption } from '@shared/coupons';
+import type { TeamLeavePlan } from '@shared/group-reception';
 import { centsToInput, formatYuan, parseYuan } from '@shared/money';
 import { ROUND_OFF_LABELS } from '@shared/frontdesk-billing';
 import { api, errorMessage, UncertainError } from '../../lib/api';
@@ -41,12 +42,12 @@ import { discountAmountOf } from '@shared/bill-adjust';
 import type { ReduceDraft } from './cashierDeskAdjust';
 import { moveBlock } from '../frontdesk/MoveLinesDialog';
 import { askPrepay, openPrepayReceipt } from './cashierDeskPrepay';
-import { askAwayMinutes, askKeepAt, awayMinutesLabel, offerAwaySlip } from './cashierDeskAway';
+import { askAwayPlan, awayMinutesLabel, awayPendingOf, awayTargetsOf, awayWalletOk, offerAwaySlip, type AwayPlan } from './cashierDeskAway';
 import { useFrontlineAltKeys } from './frontlineAltKeys';
 import { pinInto } from './deskMember';
 import type { PayRow, usePayRows } from '../frontdesk/payments';
 import { seedPresetsFor } from './cashierDeskPay';
-import type { useFrontdeskOp } from '../frontdesk/pending';
+import { frontdeskPendingNow, type useFrontdeskOp } from '../frontdesk/pending';
 import type { useBoard, useRefreshFrontdesk, useTicketTypes } from '../frontdesk/queries';
 
 type VisitOp = ReturnType<typeof useFrontdeskOp<VisitDetail>>;
@@ -86,6 +87,8 @@ export function cashierDeskCommands({
   ticketTypes,
   backOp,
   awayOp,
+  startAwayPay,
+  lockAwayOnly,
   swapOp,
   depositOp,
   refundOp,
@@ -134,6 +137,10 @@ export function cashierDeskCommands({
   ticketTypes: ReturnType<typeof useTicketTypes>;
   backOp: VisitOp;
   awayOp: VisitOp;
+  /** 外出改版 AW3：F2 那一问回车——进收款区收这几张的预付，收齐了锁牌（CashierDeskPage） */
+  startAwayPay: (plan: AwayPlan) => void;
+  /** 外出改版 AW2：不收预付，只锁牌（cashierDeskAway.ts lockOnly） */
+  lockAwayOnly: (plan: AwayPlan) => Promise<void>;
   swapOp: VisitOp;
   depositOp: VisitOp;
   refundOp: VisitOp;
@@ -160,19 +167,18 @@ export function cashierDeskCommands({
   const fail = (e: unknown, title: string) => toast({ tone: 'error', title, body: errorMessage(e) });
 
   /**
-   * 锁牌外出（接口同柚子收银台的锁牌外出）：锁多久（默认不限时）→ 收不收押金（回车 = 只锁牌）→ 收的问金额、怎么收 → 手牌放在哪；
-   * 已经锁着的，再按一次就是解锁。
-   * 8.3.28 I05：默认不限时，只能人工解锁或结账时解锁（8.3.45 起不做逾期提醒）；限时的最多 4 小时。
-   * 店主 2026-12-04 FL2（收18）：押金可收可不收、和锁牌不绑在一起，有应收也能只锁牌不收钱。
-   * 收银台改版 ⑤b（cashierDeskAway.ts）：限时的到点不自动解锁（CX34，变橙、通知值班经理）；锁的时候问手牌放在哪、锁完打保管条（CX35）；
+   * F2 外出（店主 2026-12-13 外出改版 AW2–AW7，cashierDeskAway.ts）：锁着的按 F2 就是「客人回来了？」→ 回车解锁（AW7）；
+   * 没锁的照 CX78 按勾选（勾上的几张一起，一张都没勾就是开着的这张，AW6）：取各张此刻应收 → 「外出」那一问（一行写时长、放哪、应收）→
+   * 回车进收款区收预付（startAwayPay，收齐了锁牌，AW3）；「不收预付，只锁牌」直接锁（AW2）；「会员储值收预付」照旧单张收（AW4，问消费密码）。
+   * 8.3.28 I05 起默认不限时；限时的最多 4 小时，到点不自动解锁（CX34）；锁的时候写手牌放在哪、锁完打保管条（CX35）；
    * 发卡台的「外出 / 返回」也跳到这一问（CX30）
    */
   const cmdAway = async (x: VisitDetail) => {
     if (x.awayLock) {
       const r = await askFor({
-        title: '锁牌外出',
-        prompt: `手牌 ${x.tag.code} 锁牌外出（${awayUntilText(x.awayLock.lockUntil, formatTime)}），客人回来了？`,
-        options: [{ label: '解锁', sub: '可以接着消费；预付的钱留着结账时抵', value: 'unlock' }],
+        title: '外出',
+        prompt: `手牌 ${x.tag.code} 外出中（${awayUntilText(x.awayLock.lockUntil, formatTime)}${x.awayLock.keepAt ? `，手牌放在${x.awayLock.keepAt}` : ''}），客人回来了？`,
+        options: [{ label: '回来了，解锁', sub: '可以接着消费；预付的钱留着结账时抵', value: 'unlock' }],
       });
       if (r !== 'unlock') return;
       const done = await backOp.submit((key) => ({
@@ -184,43 +190,59 @@ export function cashierDeskCommands({
       }));
       if (done) {
         refreshTeam([x.id]);
-        toast({ tone: 'success', title: `手牌 ${x.tag.code} 已解锁` });
+        toast({ tone: 'success', title: `手牌 ${x.tag.code} 已解锁`, body: '客人可以接着消费；预付留着结账时抵' });
       }
       return;
     }
+    if (paying) return toast({ tone: 'info', title: '正在收款', body: '先 Esc 退出这一笔，再按 F2 外出' });
     if (depositStop()) return;
-    const label = awayMinutesLabel;
-    const minutes = await askAwayMinutes(askFor, '锁牌外出', `手牌 ${x.tag.code} `);
-    if (minutes === undefined) return;
+    const targets = awayTargetsOf(x, mates, payIds);
+    // Codex 审查 #534 P1：上一笔外出没有结果（含正在发的）就不再收钱，先查回或确认作废
+    const unsure = awayOp.locked ? x.tag.code : awayPendingOf(frontdeskPendingNow(), targets);
+    if (unsure) return toast({ tone: 'error', title: `手牌 ${unsure} 上一笔外出还没有结果`, body: '先在顶上「结果待确认」里查回或确认作废，再按 F2；不要再收客人的钱' });
+    const held = targets.filter((t) => t.visitId !== x.id && board.data?.tags.some((b) => b.visit?.id === t.visitId && (b.visit.awayLocked || b.visit.awayLockUntil)));
+    if (held.length) return toast({ tone: 'error', title: `手牌 ${held.map((t) => t.tagCode).join('、')} 已经外出锁着了`, body: '先把它的勾去掉；要解锁就打开那张按 F2' });
+    if (targets.length > AWAY_BATCH_MAX) return toast({ tone: 'error', title: `一次最多 ${AWAY_BATCH_MAX} 张`, body: '先锁一部分，剩下的再按 F2' });
+    let items: AwayPlan['items'];
+    try {
+      const qs = await Promise.all(targets.map((t) => api.get<PrepayQuote>(`/api/frontdesk/visits/${t.visitId}/prepay-quote`)));
+      items = targets.map((t, i) => ({ ...t, amount: qs[i]!.currentDueCents }));
+    } catch (e) {
+      return fail(e, '各张此刻的应收没取回来');
+    }
+    const walletOk = awayWalletOk(x, targets, can('consume.create'));
+    const r = await askAwayPlan(askFor, { items, walletOk });
+    if (!r) return;
+    if (r.how === 'pay') return startAwayPay(r.plan);
+    if (r.how === 'none') return void lockAwayOnly(r.plan);
+    // AW4：会员储值收预付照旧单张收（问金额、消费密码），在收款区接上会员卡之前不倒退
     const pay = await askPrepay({
       x,
-      title: '锁牌外出',
+      title: '外出 · 会员储值收预付',
       askFor,
       toast,
-      walletOk: !!x.member && x.member.status === 'active' && can('consume.create'),
+      walletOk,
       deductionRule: session.rules.deductionRule,
       maxCents: board.data?.rules.tagDepositMaxCents,
-      allowNone: true,
       askPin,
+      onlyWallet: true,
     });
-    if (!pay) return;
-    // CX35：手牌放在前台，问放在哪（打在保管条上）
-    const keepAt = await askKeepAt(askFor, '锁牌外出', `手牌 ${x.tag.code} `);
-    if (keepAt === null) return;
-    const deposit = pay === 'none' ? null : { amount: pay.amount, method: pay.method, ref: '', kind: 'current_bill_prepay', ...(pay.expectedSplit ? { expectedSplit: pay.expectedSplit } : {}) };
-    const paid = pay === 'none' ? '没收押金' : `预付 ${formatYuan(pay.amount)}（${TAG_DEPOSIT_METHOD_LABELS[pay.method]}）`;
+    if (!pay || pay === 'none') return;
+    const { minutes, keepAt } = r.plan;
+    const deposit = { amount: pay.amount, method: pay.method, ref: '', kind: 'current_bill_prepay', ...(pay.expectedSplit ? { expectedSplit: pay.expectedSplit } : {}) };
+    const paid = `预付 ${formatYuan(pay.amount)}（${TAG_DEPOSIT_METHOD_LABELS[pay.method]}）`;
     const done = await awayOp.submit((key) => ({
       url: `/api/frontdesk/visits/${x.id}/away-lock`,
       body: { clientKey: key, minutes, deposit, keepAt },
-      transient: pinInto(pay === 'none' ? undefined : pay.pin, 'deposit'),
+      transient: pinInto(pay.pin, 'deposit'),
       tagCodes: [x.tag.code],
-      summary: `锁牌外出 ${label(minutes)}，${paid}，手牌放在${keepAt}`,
-      amount: pay === 'none' ? null : pay.amount,
+      summary: `外出锁牌 ${awayMinutesLabel(minutes)}，${paid}，手牌放在${keepAt}`,
+      amount: pay.amount,
     }));
     if (done) {
       refreshTeam([x.id]);
-      toast({ tone: 'success', title: `手牌 ${x.tag.code} 已锁牌外出（${label(minutes)}）`, body: `${paid}；手牌放在${keepAt}，锁着期间这张牌不能再挂账` });
-      await offerAwaySlip(askFor, toast, '锁牌外出', [x.id]);
+      toast({ tone: 'success', title: `手牌 ${x.tag.code} 已外出锁牌（${awayMinutesLabel(minutes)}）`, body: `${paid}；手牌放在${keepAt}，锁着期间这张牌不能再挂账` });
+      await offerAwaySlip(askFor, toast, '外出', [x.id]);
     }
   };
   /**
@@ -1107,8 +1129,17 @@ export function usePayDueGuard(o: { paying: boolean; due: number | null; fetchin
 }
 
 /** 打开着的手牌不能直接收款的原因（写清为什么、先去做什么）；能收为 null */
-export function checkoutBlock(o: { p: CheckoutPreview | undefined; picked: number; needsTicket: boolean; backfillBlocked: boolean; canCheckout: boolean }): string | null {
+export function checkoutBlock(o: {
+  p: CheckoutPreview | undefined;
+  picked: number;
+  needsTicket: boolean;
+  backfillBlocked: boolean;
+  canCheckout: boolean;
+  /** CX79：勾了主手牌、团里还没勾的在店团员（主手牌要最后结） */
+  unticked?: readonly string[];
+}): string | null {
   if (o.picked === 0) return '左边一张手牌都没勾，这次不买单';
+  if (o.unticked?.length) return `团里还在店的 ${o.unticked.join('、')} 没勾：勾上由主手牌一起付，或先让他们走（只付自己的）`;
   if (o.needsTicket)
     return `有手牌还没选票种（${(o.p?.visits ?? [])
       .filter((x) => x.needsTicket)
@@ -1122,6 +1153,13 @@ export function checkoutBlock(o: { p: CheckoutPreview | undefined; picked: numbe
   if (o.backfillBlocked) return '正在补录纸质单，先填好实际离店时间';
   if (!o.canCheckout) return '这个账号没有结账权限';
   return null;
+}
+
+/** CX82：走团员离场时只拦离场核对给的原因（套餐的 TD8 等结账的拦截不适用）；取着时不拦（F12 时再取一次）；否则照 checkoutBlock */
+export function deskBlockOf(open: boolean, leave: TeamLeavePlan | 'loading' | null, o: Parameters<typeof checkoutBlock>[0]): string | null {
+  if (!open || leave === 'loading') return null;
+  if (leave) return leave.blockers[0] ?? (o.canCheckout ? null : '这个账号没有结账权限');
+  return checkoutBlock(o);
 }
 
 /** 收款开始时自动带上的几笔：整单减免（优惠 / 免单，要授权）、记下的团购券、预付的渠道订单、现金类押金抵扣（后两样和柚子结账弹窗里的做法一样）、自动抹零 */

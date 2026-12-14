@@ -4,8 +4,6 @@
 export const AWAY_LOCK_MAX_HOURS = 4;
 /** 「锁到 20:30」或「不限时」（8.3.28 起 lockUntil 可以为 null = 不限时外出） */
 export const awayUntilText = (lockUntil: string | null, hm: (iso: string) => string) => (lockUntil ? `锁到 ${hm(lockUntil)}` : '不限时');
-/** 页面上能选的时长（分钟）：半小时一档，最多 4 小时 */
-export const AWAY_LOCK_MINUTE_OPTIONS = [30, 60, 90, 120, 150, 180, 210, 240] as const;
 /** 刷牌预览里带的锁牌外出（8.3.47，餐厅入口 入2、泡池 池4）：只说锁到几点；没锁为 null，lockUntil 为 null = 不限时外出 */
 export type AwayLockBrief = Pick<AwayLock, 'lockUntil'>;
 /** 锁牌前收的预售记成手牌押金，原因写这个（结账时照押金抵扣）。预售至少预填门店设的默认押金金额（后台「前台规则」可改） */
@@ -21,7 +19,7 @@ export const AWAY_KEEP_AT_DEFAULT = '前台';
 export const AWAY_BATCH_MAX = 30;
 
 /**
- * 限时外出到点了没有（CX34）：到点不自动解锁，变橙、通知值班经理；返回过了几分钟（没到点、不限时为 null）
+ * 限时外出到点了没有（CX34）：到点不自动解锁，通知值班经理（AW9 起标红，原来变橙）；返回过了几分钟（没到点、不限时为 null）
  */
 export function awayDueMinutes(lockUntil: string | null, now: number): number | null {
   if (!lockUntil) return null;
@@ -37,10 +35,18 @@ export interface AwayLock {
   lockUntil: string | null;
   reason: string;
   lockedByName: string;
-  /** 锁之前收的预售 / 预付当前消费（手牌押金）；当前消费为 ¥0 只锁牌不收钱的为 null（8.3.28 I05） */
-  deposit: { id: number; depositNo: string; method: import('./tag-deposit').TagDepositMethod; amount: number } | null;
+  /**
+   * 锁之前收的预售 / 预付当前消费（手牌押金）；当前消费为 ¥0 只锁牌不收钱的为 null（8.3.28 I05）。
+   * AW3 起收款区几种方式合着收的记成几笔：id、单号、method 是第一笔，amount 是这把锁收的合计，methods 是各笔的方式（按先后去重）
+   */
+  deposit: { id: number; depositNo: string; method: import('./tag-deposit').TagDepositMethod; amount: number; methods: import('./tag-deposit').TagDepositMethod[] } | null;
   /** 手牌放在哪（CX35）；CX35 以前锁的为空串 */
   keepAt: string;
+}
+
+/** 预付是怎么收的：「现金」「扫码微信 + 现金」（AW3 起几种合着收；老记录没有 methods 的照第一笔） */
+export function awayDepositMethodsText(d: Pick<NonNullable<AwayLock['deposit']>, 'method' | 'methods'>, labels: Record<string, string>): string {
+  return (d.methods?.length ? d.methods : [d.method]).map((m) => labels[m] ?? m).join(' + ');
 }
 
 /** 外出清单的一行（CX31，GET /api/frontdesk/away-locks）：本店此刻锁着的外出 */
@@ -59,13 +65,63 @@ export interface AwayListItem {
   lockedByName: string;
   /** 到点已经通知过值班经理（CX34）的时刻；没到点或还没通知为 null */
   dueNotifiedAt: string | null;
-  /** 值班经理取消过的超时提醒到第几小时（CX37，没有为 0） */
+  /** 值班经理取消过的超时提醒到第几小时（CX37，没有为 0；外出改版 AW12 起外出满一张浴票时锁单也算处理了这一张） */
   overtimeDismissedHours: number;
+  /** 结账锁单的时刻（外出改版 AW13，左栏「锁单」按钮）；没锁为 null，升级前的服务端没有这一项 */
+  billLockedAt?: string | null;
 }
 
 export interface AwayList {
   items: AwayListItem[];
   serverTime: string;
+}
+
+/** 外出记录里「怎么结束的」（外出改版 AW11）：解锁的方式，没解锁的看来访还开不开着 */
+export type AwayHistoryEnd = AwayLockReleaseKind | 'open' | 'closed';
+export const AWAY_HISTORY_END_LABELS: Record<AwayHistoryEnd, string> = {
+  return: '回来解锁',
+  checkout: '结账时解锁',
+  expired: '到点自动解锁',
+  open: '还锁着',
+  closed: '来访已结束、没解锁',
+};
+
+/** 外出记录的一行（AW11，GET /api/frontdesk/away-locks/history?date=）：这个营业日锁的外出，按锁牌时刻算，含已经解锁的 */
+export interface AwayHistoryItem {
+  lockId: number;
+  visitId: number;
+  /** 锁的是哪张牌（锁牌时那张） */
+  tagCode: string;
+  guest: string;
+  lockedAt: string;
+  /** 锁到几点；null = 不限时 */
+  lockUntil: string | null;
+  keepAt: string;
+  lockedByName: string;
+  /** 解锁的时刻；没解锁为 null */
+  releasedAt: string | null;
+  /** 谁解的锁；没解锁、或以前到点自动解的为 null */
+  releasedByName: string | null;
+  end: AwayHistoryEnd;
+  deposit: AwayLock['deposit'];
+}
+
+export interface AwayHistory {
+  /** 查的哪个营业日 */
+  date: string;
+  items: AwayHistoryItem[];
+  serverTime: string;
+}
+
+/** 外出了多久（分钟）：解锁了算到解锁，还锁着的算到此刻 */
+export function awayLengthMinutes(lockedAt: string, releasedAt: string | null, now: number): number {
+  return Math.max(0, Math.floor(((releasedAt ? new Date(releasedAt).getTime() : now) - new Date(lockedAt).getTime()) / 60_000));
+}
+
+/** 「2时05分」「35分」 */
+export function awayLengthText(minutes: number): string {
+  const h = Math.floor(minutes / 60);
+  return h ? `${h}时${String(minutes % 60).padStart(2, '0')}分` : `${minutes}分`;
 }
 
 /**

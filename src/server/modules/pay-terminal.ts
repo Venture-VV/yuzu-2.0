@@ -18,6 +18,7 @@ import {
   DEFAULT_INTEGRATION_SWITCHES,
   type IntegrationSwitches,
   type PayProvider,
+  type PayConsumeKind,
   type PayPurpose,
   type PayRefundView,
   type PayTerminalStatus,
@@ -144,7 +145,7 @@ async function refundsOf(db: Db, txIds: number[]): Promise<PayRefundView[]> {
 async function views(db: Db, where: Fragment): Promise<PayTxView[]> {
   const rows = await db<
     (Omit<PayTxView, 'consumed' | 'refunds' | 'scope'> & {
-      consumedKind: PayPurpose | null;
+      consumedKind: PayConsumeKind | null;
       consumedId: number | null;
       consumedNo: string | null;
       visitIds: string[] | null;
@@ -158,7 +159,9 @@ async function views(db: Db, where: Fragment): Promise<PayTxView[]> {
            (SELECT array_agg(h.code ORDER BY h.code) FROM visits v JOIN hand_tags h ON h.id = v.tag_id WHERE v.id = ANY (t.visit_ids)) AS scope_tags,
            (SELECT array_agg(dt.name ORDER BY dt.name) FROM table_sessions ts JOIN dining_tables dt ON dt.id = ts.table_id WHERE ts.id = ANY (t.table_session_ids)) AS scope_tables,
            CASE t.consumed_kind WHEN 'checkout' THEN (SELECT checkout_no FROM checkouts WHERE id = t.consumed_id)
-                                WHEN 'recharge' THEN (SELECT doc_no FROM recharges WHERE id = t.consumed_id) END AS consumed_no,
+                                WHEN 'recharge' THEN (SELECT doc_no FROM recharges WHERE id = t.consumed_id)
+                                WHEN 'team_leave' THEN (SELECT visit_no FROM visits WHERE id = t.consumed_id)
+                                WHEN 'away_lock' THEN (SELECT visit_no FROM visits WHERE id = t.consumed_id) END AS consumed_no,
            t.staff_id, s.display_name AS staff_name, t.created_at
     FROM pay_transactions t JOIN staff s ON s.id = t.staff_id
     WHERE ${where}
@@ -498,9 +501,42 @@ export async function lockPayTxForUse(
   return t.providerTradeNo!;
 }
 
-export async function markPayTxUsed(tx: Tx, id: number, kind: PayPurpose, targetId: number, staffId: number) {
+export async function markPayTxUsed(tx: Tx, id: number, kind: PayConsumeKind, targetId: number, staffId: number) {
   await tx`UPDATE pay_transactions SET consumed_kind = ${kind}, consumed_id = ${targetId}, updated_at = now() WHERE id = ${id}`;
   await tx`INSERT INTO pay_tx_events (tx_id, action, kind, target_id, staff_id) VALUES (${id}, 'consume', ${kind}, ${targetId}, ${staffId})`;
+}
+
+/**
+ * 收款区收预付时的扫码与手工登记（团员结账离场 CX89、锁牌外出 AW3，收款方式「和普通买单完全一样」）：手工登记的微信、支付宝在扫码通道正常时
+ * 不收（CX74，与结账同一个开关）；扫码收的在锁住来访以后按交易 id 升序锁住核对——到账、没用过、没退过、方式与金额一致、是这几张牌扫的
+ * （别的手牌扫的钱不能挪来，CX54）——记成被这次用掉（consumed_id 是第一张牌的来访）。返回每笔扫码的支付方单号（记在预付的参考号上）
+ */
+export async function claimPrepayScans(
+  tx: Tx,
+  deps: Deps,
+  a: {
+    payments: readonly { method: string; amount: number; payTxId?: number | undefined }[];
+    visitIds: readonly number[];
+    kind: Extract<PayConsumeKind, 'team_leave' | 'away_lock'>;
+    consumedId: number;
+    actor: Actor;
+    date: string;
+  },
+): Promise<Map<number, string>> {
+  await assertManualScanPayAllowed(
+    tx,
+    deps,
+    a.payments.filter((p) => !p.payTxId).map((p) => p.method),
+  );
+  const scans = a.payments.filter((p): p is typeof p & { payTxId: number } => !!p.payTxId);
+  if (new Set(scans.map((p) => p.payTxId)).size !== scans.length) throw unprocessable('PAY_TX_USED', '同一笔扫码收款写了两次，请刷新后重试');
+  const refs = new Map<number, string>();
+  for (const p of [...scans].sort((x, y) => x.payTxId - y.payTxId)) {
+    const target = { visitIds: a.visitIds, tableSessionIds: [], docNo: '', date: a.date, actor: a.actor };
+    refs.set(p.payTxId, await lockPayTxForUse(tx, p.payTxId, { provider: p.method, amountCents: p.amount, kind: 'checkout', target }));
+    await markPayTxUsed(tx, p.payTxId, a.kind, a.consumedId, a.actor.id);
+  }
+  return refs;
 }
 
 /** 反结账：解开这张结账单用过的扫码收款（id 升序锁），回到「没入账」；不自动退钱 */

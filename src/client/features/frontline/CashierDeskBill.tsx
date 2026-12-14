@@ -38,6 +38,7 @@ import { CheckoutReceipt, PerkRow } from '../frontdesk/CheckoutReceipt';
 import { BillPerks } from '../frontdesk/desk';
 import { CashierDeskNotices } from './CashierDeskNotices';
 import { MemberPayStrip, useMateStream, type MateStream } from './CashierDeskMates';
+import { awayTicketDue, awayTicketLabel } from './cashierDeskAway';
 import { BillLockStrip } from './cashierDeskBillLock';
 import { CashierTrail, type ReduceDraft } from './cashierDeskAdjust';
 import { openPrepayReceipt, prepaidNote } from './cashierDeskPrepay';
@@ -45,6 +46,7 @@ import { GroupMark } from '../frontdesk/parts';
 import { PaymentsSection, type usePayRows } from '../frontdesk/payments';
 import { PendingPanel, type useFrontdeskOp } from '../frontdesk/pending';
 import { CashierMemberActs } from './cashierDeskMember';
+import { teamLeftPrepay } from './cashierDeskTeam';
 import { stayText, type useBoard, type useCheckout, type useCheckoutPreview, type useCheckouts, type useRefreshFrontdesk, type useVisit } from '../frontdesk/queries';
 
 /** 中：照 demo——页签「消费明细 / 操作记录 / 历史账单」一直在；明细行能选、能就地做单项操作；收款时这一栏上面多出收款要确认的几块 */
@@ -58,6 +60,7 @@ export function CashierDeskBill({
   toast,
   can,
   refresh,
+  leaving = false,
   tab,
   goTab,
   hist,
@@ -206,6 +209,8 @@ export function CashierDeskBill({
   setRoomDlg: (open: boolean) => void;
   /** 收银台改版 CX31：外出清单在中栏打开时盖住明细（关掉回到明细） */
   cover?: ReactNode;
+  /** CX82：只勾了团员、走团员离场：套餐的提醒不再写「现在还不能结」。团员结完账、按「下一位」之前也是（这几张已离场，原来这时冒出「现在还不能结」，看着像没结成） */
+  leaving?: boolean;
 }) {
   const refundedDeposits = (v?.deposits ?? []).filter((d) => d.status === 'refunded');
   const mateStream = useMateStream(v, open, mates, stream, pickLine);
@@ -215,7 +220,8 @@ export function CashierDeskBill({
   const dealTicket = dv?.deal?.covered.some((c) => c.ref === 'ticket' || c.ref.startsWith('pass:')) ?? false;
   if (cover) return cover;
   return (
-    <section className="flex min-h-0 min-w-0 flex-1 basis-[420px] flex-col rounded-[14px] border border-line bg-card" data-testid="bill-main">
+    // 收银改版第一批：抬头（锁单条、预付）、明细、底下的本人应付加起来比这一栏高时整栏滚（原来明细区撑出栏外、本人应付被切掉）
+    <section className="flex min-h-0 min-w-0 flex-1 basis-[420px] flex-col overflow-y-auto rounded-[14px] border border-line bg-card" data-testid="bill-main">
       <div role="tablist" aria-label="中间面板" className="flex shrink-0 flex-wrap items-center gap-1 border-b border-line px-4 py-2">
         {(
           [
@@ -443,7 +449,12 @@ export function CashierDeskBill({
                   coupons={{
                     options: p?.storeCoupons ?? [],
                     check: async (code) => {
-                      const r = await api.post<{ found: boolean; option?: CheckoutCouponOption }>('/api/frontdesk/checkout-coupon', { visitIds, code });
+                      const r = await api.post<{ found: boolean; option?: CheckoutCouponOption }>('/api/frontdesk/checkout-coupon', {
+                        visitIds,
+                        code,
+                        // AY7：点了「不用按摩礼遇」时减过礼遇的门票才能用券
+                        ...(p?.massageGift?.off ? { massageGift: false } : {}),
+                      });
                       return r.found ? r.option! : null;
                     },
                   }}
@@ -503,7 +514,18 @@ export function CashierDeskBill({
               ) : (
                 <span className="rounded-sm bg-paper-3 px-1.5 text-[12px] font-bold text-ink-2">{v.status === 'cancelled' ? '已撤销' : '已结账'}</span>
               ))}
-            {v.awayLock && <span className="rounded-sm bg-clay-soft px-1.5 text-[12px] font-bold text-clay">锁牌外出，{awayUntilText(v.awayLock.lockUntil, formatTime)}</span>}
+            {v.awayLock && (
+              <span className="rounded-sm bg-clay-soft px-1.5 text-[12px] font-bold text-clay" data-testid="bill-away">
+                外出中，{awayUntilText(v.awayLock.lockUntil, formatTime)}
+                {v.awayLock.keepAt ? `，手牌放${v.awayLock.keepAt}` : ''} · 按 F2 解锁
+              </span>
+            )}
+            {/* 外出改版 AW12–AW16：外出满一张浴票没回来，人手三选一 */}
+            {open && v.awayLock && awayTicketDue(v, now) && (
+              <span className="rounded-sm bg-clay px-1.5 text-[12px] font-bold text-paper" data-testid="bill-away-ticket">
+                {awayTicketLabel(awayTicketDue(v, now)!.hours)}：「/」锁单、F12 结单，或值班经理「/」取消超时提醒
+              </span>
+            )}
             {/* 结账锁单（8.3.27 I04）：客人核对过预打单，锁着不能再挂账、转单、退项、打折 */}
             {open && v.billLock && <BillLockStrip lock={v.billLock} onUnlock={stream.unlock} />}
             {canEdit && (
@@ -517,7 +539,9 @@ export function CashierDeskBill({
             {/* 2026-12-04 收银需求 10：团队手牌的套餐与备注（买单、补单都看得到） */}
             <TeamCard visitId={v.id} className="mx-5 my-2" />
             {/* 结账前的提醒：钟单、出菜、客房、房间使用单（能就地退房、结束使用、确认没上钟的） */}
-            {open && p && <CashierDeskNotices p={p} unstartedOk={unstartedOk} setUnstartedOk={setUnstartedOk} locked={op.locked} onRoomDone={() => refreshTeam([v.id])} onDialog={setRoomDlg} />}
+            {open && p && (
+              <CashierDeskNotices p={p} unstartedOk={unstartedOk} setUnstartedOk={setUnstartedOk} locked={op.locked} onRoomDone={() => refreshTeam([v.id])} onDialog={setRoomDlg} leaving={leaving} />
+            )}
             {/* 已结的手牌：这张结账单用了的优惠与赠送（柚子原来的那一块，没用就不画） */}
             {!open && v.checkout && (
               <div className="px-5 pb-3">
@@ -750,7 +774,10 @@ export function CashierDeskBill({
             {mateStream.after}
             {(activeReduce || Object.keys(payByMap).length > 0 || activeCoupons.length > 0 || heldDeposits.length > 0 || refundedDeposits.length > 0 || perkCoupon || autoDiscount || countCard) && (
               <div className="border-t border-line bg-paper-2 px-5 py-2.5" data-testid="bill-adjust">
-                <div className="text-[12px] font-semibold text-ink-3">整单优惠与调整</div>
+                {/* 收银改版第一批：押金、预付是开着的这张的，几张一起时写清是哪张（原来写「整单」，看着像整单的或下一张的） */}
+                <div className="text-[12px] font-semibold text-ink-3">
+                  优惠、押金与预付{mates.length > 1 && heldDeposits.length + refundedDeposits.length > 0 ? ` · 押金、预付是手牌 ${v.tag.code} 的` : ''}
+                </div>
                 {activeReduce && (
                   <div className="mt-1 flex items-center gap-3 text-[13.5px]">
                     <span className="min-w-0 flex-1 truncate">
@@ -824,9 +851,16 @@ export function CashierDeskBill({
                         确认单
                       </Button>
                     )}
-                    <Button variant="secondary" size="sm" disabled={paying || refundOp.busy || op.locked} onClick={() => void refundDeposit(v, d)}>
-                      {d.kind && d.kind !== 'deposit' ? '退预付' : '退押金'}
-                    </Button>
+                    {/* 团员先走时收的预付（或主手牌先走了）不能单独退（服务端 TEAM_LEFT）：不给按钮，写清什么时候抵（原来点了要授权，授权完才被拒） */}
+                    {teamLeftPrepay(d, mates, v.id) ? (
+                      <span className="shrink-0 text-[12px] font-semibold text-ink-3" data-testid={`deposit-team-left-${d.id}`}>
+                        团队一起结账时抵
+                      </span>
+                    ) : (
+                      <Button variant="secondary" size="sm" disabled={paying || refundOp.busy || op.locked} onClick={() => void refundDeposit(v, d)}>
+                        {d.kind && d.kind !== 'deposit' ? '退预付' : '退押金'}
+                      </Button>
+                    )}
                   </div>
                 ))}
                 {/* 退过的押金也列着（同旧版押金框的列表）：金额划掉，写怎么退的、谁退的、几点 */}
@@ -863,7 +897,8 @@ export function CashierDeskBill({
             )}
           </div>
           {/* 团员的账单最下面大字写本人应付（店主 2026-12-11）：转给主手牌的另列；主手牌、不是团队的不画 */}
-          {open && <TeamSelfDue visitId={v.id} stamp={`${v.bill.amountCents}:${v.bill.lineCount}:${v.ticket?.amount ?? 0}`} />}
+          {/* 离场以后金额不变、牌号变了（带「离」）、账锁上了：都算进去，离场后马上重取 */}
+          {open && <TeamSelfDue visitId={v.id} stamp={`${v.bill.amountCents}:${v.bill.lineCount}:${v.ticket?.amount ?? 0}:${v.tag.code}:${v.billLock?.lockedAt ?? ''}`} />}
           {/* 几张手牌一起结时每张的小计在区块头上，这一行不再重复（收银台抢救，店主 2026-12-05） */}
           {mates.length <= 1 && (
             <div className="flex shrink-0 items-center justify-between gap-3 border-t border-line px-5 py-2.5 text-[12.5px] text-ink-3">

@@ -473,12 +473,12 @@ export async function postChargesTx(tx: Tx, deps: Deps, visitId: number, input: 
   if (backfill) await recordBackfill(tx, backfill, { kind: 'charges', opKey: key, visitId: visit.id, businessDate: date, actor: ctx.actor });
   // 补单（8.2.3）：记下出单员（明细上标「补单 · 出单员」）
   if (backfill?.issuerId) await recordSupplement(tx, { opKey: key, visitId: visit.id, issuerId: backfill.issuerId, at, staffId: ctx.actor.id });
-  // 水吧首杯免费（8.2.19）：每个小分类第一杯折掉一杯的钱（挂到手牌上的入口都走）
+  // 水吧赠饮（店主 2026-12-13 WG1–WG8，取代 8.2.19 的首杯免费）：门票客人每 2 小时免一杯（挂到手牌上的入口都走）
   {
     const drinks = lines.flatMap((l) => (l.itemId !== null && l.source === 'dining' ? [{ lineId: lineIds.get(l)!, itemId: l.itemId, unitPrice: l.unitPrice, amount: l.amount }] : []));
     if (drinks.length) {
-      const { applyFirstCup } = await import('../dining-meals');
-      await applyFirstCup(tx, { visitId: visit.id, billId: visit.billId, date, at, opKey: key, staffId: ctx.actor.id, lines: drinks });
+      const { applyWaterGift } = await import('../dining-meals');
+      await applyWaterGift(tx, { visitId: visit.id, billId: visit.billId, date, at, opKey: key, staffId: ctx.actor.id, lines: drinks });
       // 水吧取餐号（8.2.19）：这一单有水吧饮品的发一个当天的号。收银台补单、补录纸质单的已经做过、上过，不发号
       // （2026-12-04 收银需求 13：收银台下单等于补单，接待台、后厨档口不出单；原来厨房不出单，水吧照样叫号）
       if (!served) {

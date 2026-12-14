@@ -61,6 +61,8 @@ describe('只有「餐饮设置」', () => {
       serviceFeeScope: before.rules.serviceFeeScope === 'rooms' ? 'all' : 'rooms',
       returnWindowMinutes: before.rules.returnWindowMinutes + 1,
       firstCupFree: !before.rules.firstCupFree,
+      // 店主 2026-12-13 WG7：水吧赠饮每几小时一杯
+      waterGiftHours: before.rules.waterGiftHours + 1,
     };
     for (const [k, v] of Object.entries(money)) {
       const r = await api(ctx.app, lead, 'PUT', '/api/admin/dining/rules', { warnMinutes: 30, [k]: v });

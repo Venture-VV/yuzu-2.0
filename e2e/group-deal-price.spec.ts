@@ -3,7 +3,7 @@
 // 列表里点「确认单」生成图片，图片的替代文字里有预计总价与附加优惠，「保存图片」下载一张 PNG；用完取消预订、停用套餐。数据库一半在 tests/group-deal-price.test.ts。
 import { randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
-import type { GroupBookingSummary, GroupPackage, GroupPackageOptions } from '../src/shared/group-reception';
+import { packageListCents, type GroupBookingSummary, type GroupPackage, type GroupPackageOptions } from '../src/shared/group-reception';
 import { formatYuan } from '../src/shared/money';
 import { passPortal } from './portal';
 
@@ -19,12 +19,13 @@ test('套餐优惠价 → 预订成交价、保底与预计总价 → 确认单�
   await login(page);
   const opts = (await (await page.request.get('/api/group-packages/options')).json()) as GroupPackageOptions;
   const ticket = opts.ticketTypes.find((t) => (t.price12h ?? 0) >= 2000)!;
-  const list = ticket.price12h!;
+  // 门市价 = 清单合计 + 服务费（店主 2026-12-13：套餐是含服务费的一口价；演示库默认不收服务费）
+  const list = packageListCents(ticket.price12h!, opts.serviceFeeBp);
   const deal = list - 1000;
   const code = `Q${randomUUID().slice(0, 6)}`;
   const team = `确认单团${randomUUID().slice(0, 4)}`;
 
-  // 套餐：只放一张门票，门市价就是它的 12 小时价
+  // 套餐：只放一张门票，门市价就是它的 12 小时价（加服务费）
   await page.goto('/crm/group-bookings');
   await page.getByRole('radio', { name: '套餐' }).click();
   await page.getByTestId('group-package-new').click();

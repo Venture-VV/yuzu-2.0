@@ -1,16 +1,15 @@
-// 空间台账「导入」一个入口认三张表（店主 2026-12-13，TZ3–TZ13，docs/SPACES.md 第 14 节）：
-//   · 三张模版照门店的表（第一行填写须知、第二行表头），按表头认出是哪一张（八列房型台账也认）；
+// 空间台账「导入」一个入口认两张表（店主 2026-12-13，TZ3–TZ13，docs/SPACES.md 第 14 节）：
+//   · 两张模版照门店的表（第一行填写须知、第二行表头），按表头认出是哪一张（八列房型台账也认）；
 //   · 《房间列表》：每个房型放进房态页哪个页签（大类，TZ15）——已有的照现在的，新房型认这些房间现在在的、名字对得上的，认不出来的单独一个，
 //     可以选已有的、新建；「楼层与区域」不再问（表里写的、名字一样的照写，推测的不算，已有房间不动；原来的页面带区域选择的照旧认）；
 //     房间名称、英文名、描述写进空间；客房那几间建客房房间（房价用「客房 → 房型」里已有的，没有的写明）；
-//   · 《桌台列表》：七列新表，不像包房的桌台类型建成普通桌台、提醒一句；
+//   · 《桌台列表》：店主 2026-12-13（第三次，TZ16）起不在这里导，认出来的拒绝、写明去「餐饮 → 桌台」（七列新表的导法在 dining-tables-import.test.ts）；
 //   · 《娱乐设备》：一行一台建台位，新业态设成台位（要「系统设置」权限），区域同上，字母 O 与价目表对不上的提醒。
 // 文件内容是合成样例。
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { DeviceImportResult, SpaceImportPreview, SpaceImportResult } from '../src/shared/space-import';
-import type { TableImportResult } from '../src/shared/tables-import';
 import type { UsageRules } from '../src/shared/usages';
 import { readSheet } from '../src/server/lib/sheet-read';
 import { createStaff } from '../src/server/modules/staff';
@@ -42,10 +41,9 @@ const space = async (code: string) =>
   )[0];
 
 describe('模版与认表', () => {
-  it('三张模版照门店的表：第一行填写须知、第二行表头；「下载模版」就是《房间列表》；没有权限的拒绝', async () => {
+  it('两张模版照门店的表：第一行填写须知、第二行表头；「下载模版」就是《房间列表》；《桌台列表》不在这里下；没有权限的拒绝', async () => {
     const heads = {
       rooms: ['房号', '房间类型', '消费分区', '可容纳人数', '房间名称', '英文名', '房间描述'],
-      tables: ['桌台号', '桌台类型', '消费分区', '标准用餐人数', '桌台名称', '英文名', '桌台描述'],
       devices: ['设备号', '设备名称', 'mac地址', '英文名', '设备类型', '设备分组', '位置号', '消费分区', '设备描述', '设备品牌', '型号'],
     };
     for (const [kind, head] of Object.entries(heads)) {
@@ -59,11 +57,19 @@ describe('模版与认表', () => {
     const main = await ctx.app.inject({ method: 'GET', url: '/api/admin/spaces/room-types/template', headers: { cookie: ctx.owner } });
     expect(readSheet({ xlsxBase64: main.rawPayload.toString('base64') }, { findHeader: (c) => c.includes('房号') }).header).toEqual(heads.rooms);
     expect((await ctx.app.inject({ method: 'GET', url: '/api/admin/spaces/import/template?kind=devices', headers: { cookie: ctx.clerk } })).statusCode).toBe(403);
+    // 《桌台列表》的模板在「餐饮 → 桌台」（TZ16）
+    expect((await ctx.app.inject({ method: 'GET', url: '/api/admin/spaces/import/template?kind=tables', headers: { cookie: ctx.owner } })).statusCode).toBe(400);
   });
 
-  it('按表头认出是哪一张；认不出来的拒绝', async () => {
+  it('按表头认出是哪一张；《桌台列表》拒绝、写明去「餐饮 → 桌台」；认不出来的拒绝', async () => {
     expect((await preview(csvOf(ROOM_HEAD, [['Z690', '合成认表房', '三层', '2']]))).body.kind).toBe('rooms');
-    expect((await preview(csvOf(TABLE_HEAD, [['T690', '散台', '三楼', '4']]))).body.kind).toBe('tables');
+    // 店主 2026-12-13（第三次，TZ16）：桌台交给餐饮模块，这里预览、写入都不收
+    const tables = await preview(csvOf(TABLE_HEAD, [['T690', '散台', '三楼', '4']]));
+    expect(tables.status).toBe(422);
+    expect((tables.body as unknown as { error: { code: string; message: string } }).error).toMatchObject({ code: 'IMPORT_KIND_TABLES', message: expect.stringContaining('餐饮 → 桌台') });
+    const write = await writeRooms(csvOf(TABLE_HEAD, [['T690', '散台', '三楼', '4']]));
+    expect((write.body as unknown as { error: { code: string } }).error.code).toBe('IMPORT_KIND_TABLES');
+    expect((await ctx.sql`SELECT 1 FROM dining_tables WHERE name = 'T690'`).length).toBe(0);
     expect((await preview(csvOf(DEVICE_HEAD, [['', '', '', '', '合成认表', '', 'R690', '三楼', '', '', '']]))).body.kind).toBe('devices');
     expect((await preview(['房型,总数,收费参考,费用备注,区域,CRM模块,房间备注,其他备注', '合成台账房,1间,,,SPA,,"S690（1间）",'].join('\r\n'))).body.kind).toBe('ledger');
     const bad = await preview('名字,数量\r\n甲,1');
@@ -216,34 +222,6 @@ describe('房间列表：客房', () => {
     expect(await space('G903')).toMatchObject({ businessType: '客房', zone: '合成客房区' });
     // 两组新建同一个区域：只建一个
     expect((await ctx.sql`SELECT 1 FROM zones WHERE name = '合成客房区'`).length).toBe(1);
-  });
-});
-
-describe('桌台列表', () => {
-  it('七列新表：不像包房的类型建成普通桌台、提醒一句；带「包」字又对不上房型的报错；选填三列不存', async () => {
-    const withBad = csvOf(TABLE_HEAD, [
-      ['T801', '自助餐台', '三楼', '2', '', '', ''],
-      ['T802', '散台', '三楼', '4', '梅园', 'Plum', '靠窗'],
-      ['T803', '豪华包', '三楼', '8', '', '', ''],
-    ]);
-    const p = await preview(withBad);
-    if (p.body.kind !== 'tables') throw new Error(p.body.kind);
-    expect(p.body.tables.issues).toEqual([{ row: 5, message: expect.stringContaining('不认识') }]);
-    expect(p.body.tables.notices.join('')).toContain('「自助餐台」');
-    const csv = csvOf(TABLE_HEAD, [
-      ['T801', '自助餐台', '三楼', '2', '', '', ''],
-      ['T802', '散台', '三楼', '4', '梅园', 'Plum', '靠窗'],
-    ]);
-    const r = await api<TableImportResult>(ctx.app, ctx.owner, 'POST', '/api/admin/dining/tables/import', { fileName: '桌台列表.csv', csv, clientKey: randomUUID() });
-    expect(r.status, JSON.stringify(r.body)).toBe(200);
-    expect(r.body).toMatchObject({ created: 2, newZones: ['三楼'] });
-    const t = await ctx.sql<
-      { name: string; area: string; seats: number; roomTypeId: number | null }[]
-    >`SELECT name, area, seats, room_type_id FROM dining_tables WHERE name IN ('T801', 'T802') ORDER BY name`;
-    expect(t.map((x) => [x.name, x.area, x.seats, x.roomTypeId])).toEqual([
-      ['T801', '三楼', 2, null],
-      ['T802', '三楼', 4, null],
-    ]);
   });
 });
 

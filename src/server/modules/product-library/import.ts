@@ -3,8 +3,9 @@
 // 表就是商品库导出的「商品清单」：改完原样导回来，新商品在最后加一行（登记号、SKU 编码留空）。先预览再导入：
 //   · 已有的按「登记号」或「SKU 编码」（以前的编码也认）对上；能改什么看它是哪一类（导出的「导入能改」一列）：
 //       - 所有商品：类目（换一级类目要多确认一句、换新编码，价目表发的编码不能换一级）、建档备注；
-//       - 消费项目（康美、零售、菜品等）：名称、各档价格、在用 / 停用，与后台价目的保存同一套核对（updateItemTx）——
-//         对接了全品类价目表的不改价、价目表建的不改名，菜品的改价进改价记录，导入的菜品草稿补齐以前不能上架；
+//       - 消费项目（康美、零售等）：名称、各档价格、在用 / 停用，与后台价目的保存同一套核对（updateItemTx）——
+//         对接了全品类价目表的不改价、价目表建的不改名；
+//       - 菜（菜品理顺第 4c 批，店主 2026-12-13 LS1）：名称、价格、状态只在「餐饮 → 菜品管理」改，这几格改了的在预览上写「没用上」；
 //       - 门票、充值套餐、次卡、券、管家套餐、价目表条目：名称、价格、状态在各自的页面改，这几格改了的在预览上写「没用上」。
 //   · 新商品（两样编号都空着）：放在康美理疗、零售商品或门店自己加的一级下面的建成消费项目，导入时就取号、归到写的类目；
 //     别的一级有自己的必填项（出品档口、时段、赠金……），在各自的页面建（PRODUCT_CREATE_ELSEWHERE），一分钟内自动进商品库。
@@ -47,13 +48,12 @@ import type { ServiceItem } from '@shared/types';
 import type { Db } from '../../db';
 import { writeAudit } from '../../lib/audit';
 import type { Deps, OpContext } from '../../lib/context';
-import { AppError, conflict, unprocessable } from '../../lib/errors';
+import { conflict, unprocessable } from '../../lib/errors';
 import { hashRequest } from '../../lib/idempotency';
 import { readSheet, type Sheet } from '../../lib/sheet-read';
 import { withTx } from '../../lib/tx';
 import { parse } from '../../lib/validate';
 import { createItemTx, loadItems, updateItemTx, type ItemData } from '../catalog';
-import { assertDraftComplete, loadDishDrafts } from '../dish-drafts';
 import { loadSources, snapshotName, sourceId, type SourceProduct } from './sources';
 import { CodeCounters, loadCategoryRows, lockLibrary, writeChanges, type CategoryRow, type ChangeRow } from './sync';
 
@@ -114,8 +114,6 @@ interface State {
   skus: SkuState[];
   sources: Map<string, SourceProduct>;
   items: Map<number, ServiceItem>;
-  /** 停用着的导入菜品草稿：还缺东西、不能上架的（编号 → 原因） */
-  draftBlocks: Map<number, string>;
 }
 
 async function loadState(db: Db): Promise<State> {
@@ -126,27 +124,18 @@ async function loadState(db: Db): Promise<State> {
   ).map((r) => ({ ...r, id: Number(r.id), categoryId: r.categoryId === null ? null : Number(r.categoryId), version: Number(r.version) }));
   const sources = new Map((await loadSources(db)).map((s) => [sourceId(s.kind, s.key), s]));
   const items = new Map((await loadItems(db, true, true)).map((i) => [Number(i.id), { ...i, id: Number(i.id) }]));
-  const draftBlocks = new Map<number, string>();
-  for (const id of (await loadDishDrafts(db)).keys()) {
-    if (items.get(id)?.active !== false) continue;
-    try {
-      await assertDraftComplete(db, id);
-    } catch (error) {
-      if (!(error instanceof AppError)) throw error;
-      draftBlocks.set(id, error.message);
-    }
-  }
-  return { categories, skus, sources, items, draftBlocks };
+  return { categories, skus, sources, items };
 }
 
 /** 一样商品在导入里能改什么（导出的「导入能改」一列也用它） */
 export function editableOf(
   sku: Pick<SkuState, 'sourceKind' | 'sourceKey' | 'gone'>,
-  item: Pick<ServiceItem, 'catalogLinked' | 'catalogManaged' | 'deleted'> | undefined,
+  item: Pick<ServiceItem, 'catalogLinked' | 'catalogManaged' | 'deleted' | 'dish'> | undefined,
   deleted: boolean,
 ): ProductEditable {
   if (sku.gone || deleted) return 'note';
   if (sku.sourceKind !== 'service_item' || !item || item.deleted) return 'library';
+  if (item.dish) return 'dish';
   if (item.catalogManaged) return 'no_name_price';
   if (item.catalogLinked) return 'no_price';
   return 'all';
@@ -392,10 +381,7 @@ function planImport(sheet: Sheet, state: State): Plan {
         else if (wanted.length === 0) bad('至少要留一档价格');
         else tiers = wanted;
       }
-      if (status !== undefined && status !== item.active) {
-        if (status && state.draftBlocks.has(item.id)) bad(state.draftBlocks.get(item.id)!);
-        else active = status;
-      }
+      if (status !== undefined && status !== item.active) active = status;
       // 启用时编号不能与别的在用项目重（与后台价目的保存同一条，ITEM_CODE_TAKEN）
       const code = item.catalogCode?.toUpperCase();
       if (active && !item.active && code) {
@@ -425,6 +411,14 @@ function planImport(sheet: Sheet, state: State): Plan {
         };
         a.name = name;
       }
+    } else if (item && editable === 'dish') {
+      // 菜（菜品理顺第 4c 批 LS1）：名称、价格、状态只在菜品管理改，这几格不用、提示一句；类目、备注照改
+      const changed: string[] = [];
+      if (nameText && nameText !== item.name) changed.push('名称');
+      const now = (tier: PriceTier) => item.prices.find((p) => p.tier === tier)?.price ?? null;
+      if (PRICE_TIERS.some((t) => tierCells.get(t) !== undefined && tierCells.get(t) !== now(t))) changed.push('价格');
+      if (status !== undefined && status !== item.active) changed.push('状态');
+      if (changed.length > 0) notes.push(`「${item.name}」是菜：${changed.join('、')}在「餐饮 → 菜品管理」改，这几格没用上`);
     } else if (src && !deleted) {
       // 别的来源：名称、价格、状态在原来的页面改
       const changed: string[] = [];

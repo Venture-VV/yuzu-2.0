@@ -3,6 +3,7 @@
 // 手牌账单只汇总消费明细，不是第二套会员钱包：本阶段（S2）挂账不收款、不扣会员余额。
 
 import { toHalfWidth } from './halfwidth';
+import { DEFAULT_MASSAGE_GIFT_RULES } from './cashier-gifts';
 import type { BackfillMark } from './backfill';
 import type { PriceTier } from './catalog';
 import type { CheckoutDetail } from './checkout';
@@ -113,6 +114,11 @@ export interface FrontdeskRules {
   serviceFeeBp: number;
   /** 手牌结账自动抹零（门店需求 1205-18，默认不抹，待店主确认）：抹掉哪一档的零头，见 @shared/frontdesk-billing */
   roundOff: import('./frontdesk-billing').RoundOffMode;
+  /**
+   * 按摩礼遇（店主 2026-12-12 至 12-13，AY15，docs/CASHIER_GIFTS.md）：开关、会员 / 非会员每满多少得一张、12 / 24 小时裸票价（分）。
+   * 升级前存的规则里没有这一项，按默认（开，¥1600 / ¥1800，¥499 / ¥599）
+   */
+  massageGift: import('./cashier-gifts').MassageGiftRules;
 }
 
 // ───────── 柜子类型（上柜 / 下柜 / 通柜）与空闲时长（8.3.36 I10，店主 2026-12-04 扩为三种，docs/CASHIER_V8326.md 第 25 节）─────────
@@ -182,6 +188,7 @@ export const DEFAULT_FRONTDESK_RULES: FrontdeskRules = {
   cabinetParity: 'none',
   serviceFeeBp: 0,
   roundOff: 'none',
+  massageGift: DEFAULT_MASSAGE_GIFT_RULES,
 };
 
 /** 牌号：0–2 位大写字母前缀 + 1–5 位数字 */
@@ -497,6 +504,10 @@ export interface GroupMate {
   checkedInAt: string;
   /** 收银台改版 CX49：由哪张来访代付（只认在店的）；没有为 null，升级前的服务端没有这一项 */
   payByVisitId?: number | null;
+  /** CX79（店主 2026-12-12）：团队的主手牌；升级前的服务端没有这一项 */
+  master?: boolean;
+  /** CX79：已办团员离场（团员离场、负责人先离场），等主手牌最后一起结；升级前的服务端没有这一项 */
+  teamLeft?: boolean;
 }
 
 export interface VisitHistoryEvent {

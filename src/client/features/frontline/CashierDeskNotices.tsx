@@ -51,6 +51,7 @@ export function CashierDeskNotices({
   locked,
   onRoomDone,
   onDialog,
+  leaving = false,
 }: {
   p: CheckoutPreview;
   /** 已确认的「没上钟的钟单」（钟单号用逗号连起来）；和收款时再按一次回车是同一个确认 */
@@ -61,6 +62,8 @@ export function CashierDeskNotices({
   onRoomDone: () => void;
   /** 退房、结束使用的框开着没有：开着时页面不认刷卡（同别的框，免得滴卡换掉框后面的客人、卡号敲不进框里） */
   onDialog: (open: boolean) => void;
+  /** CX82：只勾了团员、走团员离场：套餐的拦截不适用（团员离场只收套餐外的，套餐由主手牌最后一起结），不写「现在还不能结」 */
+  leaving?: boolean;
 }) {
   const can = useCan();
   const roomOk = can('room.operate');
@@ -81,7 +84,7 @@ export function CashierDeskNotices({
   const priced = (p.usages ?? []).filter((u) => u.priced);
   const plain = (p.usages ?? []).filter((u) => !u.priced);
   const dishes = p.dishes ?? [];
-  const deals = (p.groupDeals ?? []).filter((g) => g.note || g.blockers.length > 0);
+  const deals = (p.groupDeals ?? []).map((g) => (leaving ? { ...g, blockers: [] } : g)).filter((g) => g.note || g.blockers.length > 0);
   const noRoomRight = <span className="text-[12px] text-ink-3">请有客房权限的同事处理</span>;
   const done = () => {
     setStayId(null);

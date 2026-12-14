@@ -266,6 +266,7 @@ export const PERMISSION_COLUMN: Record<Permission, PermissionColumn> = {
   'dish.water': 'base',
   'dish.fruit': 'base',
   'dish.price': 'base',
+  'dish.import': 'base',
   'technician.manage': 'base',
   'inventory.master': 'base',
   'purchase.rules': 'base',
@@ -875,11 +876,21 @@ function gmoDefaults(all: readonly Permission[]): Permission[] {
   return all.filter((p) => cols.includes(PERMISSION_COLUMN[p]) && !GMO_EXCLUDE.includes(p));
 }
 
+/**
+ * 表 3 以外、店主另定的岗位默认权限：表 3 里「基础数据 / 价格配置」那一列没有岗位默认有，下面这几项是店主点名给的例外
+ * （tests/positions.test.ts 只放过这里列的）。导入菜品表：店主 2026-12-13 LS2「出品部负责人及以上岗位有权限更改」（总裁本来全有）
+ */
+export const OWNER_GRANTS: Partial<Record<BuiltinPositionKey, readonly Permission[]>> = { 'kitchen.lead': ['dish.import'], gmo: ['dish.import'] };
+
 /** 岗位的默认权限（总裁、技术支持部返回全部；自建部门按 CUSTOM_DEFAULTS） */
 export function positionDefaults(key: PositionKey, all: readonly Permission[]): Permission[] {
   if (hasAllPermissions(key)) return [...all];
-  if (key === 'gmo') return gmoDefaults(all);
-  const set = new Set(isCustomPosition(key) ? CUSTOM_DEFAULTS[key.endsWith('.lead') ? 'lead' : 'staff'] : POSITION_DEFAULTS[key as Exclude<BuiltinPositionKey, 'president'>]);
+  if (isCustomPosition(key)) {
+    const set = new Set(CUSTOM_DEFAULTS[key.endsWith('.lead') ? 'lead' : 'staff']);
+    return all.filter((p) => set.has(p));
+  }
+  const builtin = key as Exclude<BuiltinPositionKey, 'president'>;
+  const set = new Set([...(builtin === 'gmo' ? gmoDefaults(all) : POSITION_DEFAULTS[builtin]), ...(OWNER_GRANTS[builtin] ?? [])]);
   return all.filter((p) => set.has(p));
 }
 

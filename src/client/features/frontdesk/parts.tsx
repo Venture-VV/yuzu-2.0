@@ -155,7 +155,7 @@ export function VisitStatusChips({
   testId?: string;
 }) {
   const over = overstayOf(stayMinutes(visit.checkedInAt, now), visit.overtimeDismissedHours);
-  // CX34：限时外出到点不自动解锁，变橙
+  // CX34：限时外出到点不自动解锁；外出改版 AW9 起和浴票超时一样标红、写清「外出到点」（原来变橙）
   const due = awayDueMinutes(visit.awayLockUntil ?? null, now);
   const rules = useGuestRules();
   const mark = categoryMark(visit.guestCategory, rules);
@@ -180,13 +180,14 @@ export function VisitStatusChips({
           title={`在店 ${stayText(visit.checkedInAt, now)}，满 ${over.hours} 小时开始第 ${over.ticketNo} 张浴票${over.dismissed ? '（这一张的提醒值班经理已取消）' : '，请去看看客人、提醒结账或续时'}`}
           testId={testId && `${testId}-overstay`}
         >
-          {over.label}
+          {/* 外出改版 AW12：锁着牌外出、这一张没处理的写「外出满 24 小时 · 待处理」 */}
+          {(visit.awayLocked || visit.awayLockUntil) && !over.dismissed ? `外出满 ${over.hours} 小时 · 待处理` : over.label}
         </StatusChip>
       )}
       {visit.awayLocked || visit.awayLockUntil ? (
-        // 锁牌外出（8.2.7）：锁着期间不能挂账；8.3.28 起另有不限时外出（只能人工解锁）；CX34 起限时的到点不自动解锁、变橙
+        // 锁牌外出（8.2.7）：锁着期间不能挂账；8.3.28 起另有不限时外出（只能人工解锁）；CX34 起限时的到点不自动解锁，AW9 起与超时同一种红、字写「外出到点」
         <StatusChip
-          tone={due === null ? 'clay' : 'ember'}
+          tone="clay"
           icon={<LockKeyhole className="size-4 shrink-0" />}
           className={chipClass}
           title={`锁牌外出，${awayUntilText(visit.awayLockUntil ?? null, formatTime)}${due === null ? '' : `，已到点 ${due} 分钟，不自动解锁`}；锁着不能挂账，客人回来在收银台解锁`}

@@ -5,6 +5,7 @@ import type { CheckoutDetail, CheckoutPreview, CheckoutSummary, TicketType } fro
 import type { FrontdeskBoard, FrontdeskCheck, VisitBatchItem, VisitDetail } from '@shared/frontdesk';
 import type { IncidentTodoList } from '@shared/frontdesk-risk';
 import { DEFAULT_GUEST_RULES, type GuestRules } from '@shared/frontdesk-v8223';
+import type { TeamLeavePlan } from '@shared/group-reception';
 import type { FrontdeskTechnicians } from '@shared/technicians';
 import { api } from '../../lib/api';
 import { useServerNow as useServerNowAt } from '../../lib/serverClock';
@@ -16,7 +17,9 @@ export const fk = {
   tags: ['frontdesk', 'tags'] as const,
   checks: ['frontdesk', 'checks'] as const,
   ticketTypes: (all: boolean) => ['frontdesk', 'ticket-types', all] as const,
-  checkoutPreview: (ids: number[], at?: string) => ['frontdesk', 'checkout-preview', ids.join(','), at ?? 'now'] as const,
+  checkoutPreview: (ids: number[], at?: string, giftOff = false) => ['frontdesk', 'checkout-preview', ids.join(','), at ?? 'now', giftOff ? 'gift-off' : 'gift'] as const,
+  /** CX78：勾的几张团员此刻的离场核对；挂在结账核对下面，结账核对重取时一起重取 */
+  teamLeavePlan: (ids: readonly number[]) => ['frontdesk', 'checkout-preview', 'team-leave', ids.join(',')] as const,
   checkouts: (date: string) => ['frontdesk', 'checkouts', date] as const,
   checkout: (id: number) => ['frontdesk', 'checkout', id] as const,
   technicians: ['frontdesk', 'technicians'] as const,
@@ -32,14 +35,22 @@ export const useTicketTypes = (all = false) =>
   useQuery({ queryKey: fk.ticketTypes(all), queryFn: () => api.get<TicketType[]>(`/api/frontdesk/ticket-types${all ? '?all=1' : ''}`), staleTime: 60_000 });
 
 /** 结账前核对：按此刻计算门票；每 30 秒刷新一次，跳档时员工能看到新金额 */
-/** 结账前核对；at 为补录纸质单时的实际离店时间（按这个时间计价，不随时间刷新） */
-export const useCheckoutPreview = (ids: number[], enabled: boolean, at?: string) =>
+/** 结账前核对；at 为补录纸质单时的实际离店时间（按这个时间计价，不随时间刷新）；giftOff：收银员点了「不用按摩礼遇」（AY7） */
+export const useCheckoutPreview = (ids: number[], enabled: boolean, at?: string, giftOff = false) =>
   useQuery({
-    queryKey: fk.checkoutPreview(ids, at),
-    queryFn: () => api.get<CheckoutPreview>(`/api/frontdesk/checkout-preview?ids=${ids.join(',')}${at ? `&at=${encodeURIComponent(at)}` : ''}`),
+    queryKey: fk.checkoutPreview(ids, at, giftOff),
+    queryFn: () => api.get<CheckoutPreview>(`/api/frontdesk/checkout-preview?ids=${ids.join(',')}${at ? `&at=${encodeURIComponent(at)}` : ''}${giftOff ? '&massageGift=off' : ''}`),
     enabled: enabled && ids.length > 0,
     placeholderData: keepPreviousData,
     refetchInterval: at ? false : 30_000,
+  });
+
+/** CX78、CX82：只勾了团员时，这几张此刻的离场核对（自己付多少、转给主手牌多少、拦着的原因）；没勾或不走离场时不取（定时重取见 cashierDeskTeamLeave 的 useLeaveView） */
+export const useTeamLeavePlan = (ids: readonly number[], enabled: boolean) =>
+  useQuery({
+    queryKey: fk.teamLeavePlan(ids),
+    queryFn: async () => (await api.get<{ plan: TeamLeavePlan | null }>(`/api/frontdesk/team-leave-plan?ids=${ids.join(',')}`)).plan,
+    enabled: enabled && ids.length > 0,
   });
 
 /** live（8.0.8，A02）：看的是今天时每 15 秒刷新，别的电脑结的账也会出现 */

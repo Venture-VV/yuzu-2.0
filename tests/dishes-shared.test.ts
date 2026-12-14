@@ -1,5 +1,5 @@
 // 8.1.15 菜品管理（docs/DISHES_V8115.md）的纯函数：出品备注怎么拼、套餐内容怎么写、改价的前后对比、菜品表的筛选、
-// 导入表格里一格一格怎么读。不连数据库。
+// 表格里价格一格怎么读、菜品草稿。不连数据库。
 
 import { describe, expect, it } from 'vitest';
 import { MAX_DISH_NOTE } from '../src/shared/dining';
@@ -8,20 +8,15 @@ import {
   composeDishNote,
   dishDraftHowTo,
   dishDraftText,
-  guessGroupOutlet,
   isDraftPrice,
   dishNoteFits,
   filterDishes,
-  parseComboPart,
-  parseSheetOutlet,
   parseSheetPrice,
-  parseSheetStatus,
   partsText,
   priceChangeText,
   priceDiff,
   pricesText,
   remainingText,
-  splitSheetList,
 } from '../src/shared/dishes';
 
 describe('点单：做法、加料、套餐写在出品单上的样子', () => {
@@ -121,24 +116,8 @@ describe('菜品表：搜索与筛选', () => {
   });
 });
 
-describe('导入表格：一格一格怎么读', () => {
-  it('做法、加料：顿号、逗号、分号、斜杠、换行都算分隔；去掉空的与重复的', () => {
-    expect(splitSheetList('微辣、中辣，特辣,  去冰;少冰/热的\n常温')).toEqual(['微辣', '中辣', '特辣', '去冰', '少冰', '热的', '常温']);
-    expect(splitSheetList('微辣、、微辣、 ')).toEqual(['微辣']);
-    expect(splitSheetList('')).toEqual([]);
-  });
-
-  it('套餐内容的一项：菜名×份数（×、x、X、* 都认），不写份数是 1；份数不对的不认', () => {
-    expect(parseComboPart('柠檬茶×2')).toEqual({ name: '柠檬茶', quantity: 2 });
-    expect(parseComboPart('柠檬茶 x 2')).toEqual({ name: '柠檬茶', quantity: 2 });
-    expect(parseComboPart('柠檬茶*12')).toEqual({ name: '柠檬茶', quantity: 12 });
-    expect(parseComboPart(' 薯条 ')).toEqual({ name: '薯条', quantity: 1 });
-    expect(parseComboPart('柠檬茶×0')).toBeNull();
-    expect(parseComboPart('柠檬茶×100')).toBeNull();
-    expect(parseComboPart('×2')).toBeNull();
-    expect(parseComboPart('  ')).toBeNull();
-  });
-
+// 菜品理顺第 4c 批起菜品管理不再导入；价格一格的读法商品库导入还在用
+describe('表格里的价格一格怎么读', () => {
   it('价格写元：整数、一两位小数、带 ¥ 与千分位都认；Excel 带出来的一长串小数按整分算；多于两位小数、0、负数、不是数的不认', () => {
     expect(parseSheetPrice('38')).toBe(3800);
     expect(parseSheetPrice('38.5')).toBe(3850);
@@ -147,22 +126,10 @@ describe('导入表格：一格一格怎么读', () => {
     expect(parseSheetPrice('0.1')).toBe(10);
     for (const bad of ['38.555', '0', '-5', '三十八', '', '1e3', '38元']) expect(parseSheetPrice(bad), bad).toBeNull();
   });
-
-  it('状态：上架 / 下架；空着是不改，认不出的单独报', () => {
-    expect(parseSheetStatus('上架')).toBe(true);
-    expect(parseSheetStatus(' 下架 ')).toBe(false);
-    expect(parseSheetStatus('')).toBeUndefined();
-    expect(parseSheetStatus('暂停')).toBeNull();
-  });
-
-  it('出品口：餐厅 / 水吧 / 果吧（或它们的编码）', () => {
-    expect(['餐厅', '水吧', '果吧', 'water'].map(parseSheetOutlet)).toEqual(['restaurant', 'water', 'fruit', 'water']);
-    expect(parseSheetOutlet('吧台')).toBeNull();
-  });
 });
 
-// 店主 2026-12-11「不用填完也能导，成草稿」：草稿怎么写、怎么补齐，新小类按名字猜放哪
-describe('导入成的草稿', () => {
+// 草稿（菜品理顺第 4a 批起价目表新建、缺出品档口的菜）：草稿怎么写、怎么补齐
+describe('菜品草稿', () => {
   it('缺什么、怎么补齐：价格用改价，别的在编辑里保存', () => {
     expect(dishDraftText(['价格', '出品档口'])).toBe('草稿 · 缺价格、出品档口');
     expect(dishDraftHowTo(['价格', '出品档口'])).toBe('价格在菜品表里点「改价」；出品档口在「编辑」里补好、保存');
@@ -175,10 +142,5 @@ describe('导入成的草稿', () => {
     expect(isDraftPrice([{ price: 1 }, { price: 1200 }])).toBe(false);
     expect(isDraftPrice([{ price: 1200 }])).toBe(false);
     expect(isDraftPrice([])).toBe(false);
-  });
-
-  it('新小类没写明哪一处：带茶、咖啡、饮的放水吧，别的放餐厅', () => {
-    expect(['鲜泡茶', '手冲咖啡', '手作饮品', '铜锅奶茶'].map(guessGroupOutlet)).toEqual(['water', 'water', 'water', 'water']);
-    expect(['中餐零点', '早餐粥', '包房套餐', '甜品'].map(guessGroupOutlet)).toEqual(['restaurant', 'restaurant', 'restaurant', 'restaurant']);
   });
 });
