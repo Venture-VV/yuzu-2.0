@@ -9,8 +9,6 @@ import type {
   TechMobileCommissionPeriod,
   TechMobileCommissionView,
   TechMobileDashboard,
-  TechMobileDeviceInfo,
-  TechMobileDisputeRow,
   TechMobileRebindRow,
   TechMobileReminderItem,
   TechMobileSessionItem,
@@ -18,6 +16,7 @@ import type {
 import { call } from './api';
 import { deviceHeaders, getDeviceIdentity } from './device';
 import { yuan } from './money';
+import type { PendingOp } from './pending';
 import { uuid } from './uuid';
 
 export const TECH_MOBILE_LOCKED_TEXT = '技师手机端面向保健部技师及相关审批管理岗位开放。如需开通使用，请联系保健部负责人或人事在 WCP「岗位权限」中调整岗位与权限。';
@@ -142,57 +141,12 @@ export function summarizeCommissionRules(rules: CommissionRules): string[] {
   return lines;
 }
 
-// ── API 封装（全部自动附带一人一机设备请求头） ──
+// ── API 读取封装（全部自动附带一人一机设备请求头） ──
 
 export const loadTechMobileHome = () => call<TechMobileDashboard>('GET', '/tech-mobile/home', undefined, deviceHeaders());
 
-export const bindCurrentDevice = () => {
-  const id = getDeviceIdentity();
-  return call<TechMobileDeviceInfo>(
-    'POST',
-    '/tech-mobile/device/bind',
-    { deviceKey: id.deviceKey, deviceModel: id.deviceModel, deviceOs: id.deviceOs },
-    deviceHeaders(),
-  );
-};
-
-export const submitRebindRequest = (reason: string, clientKey = uuid()) => {
-  const id = getDeviceIdentity();
-  return call<TechMobileRebindRow>(
-    'POST',
-    '/tech-mobile/device/rebind-request',
-    {
-      clientKey,
-      reason,
-      newDeviceKey: id.deviceKey,
-      newDeviceModel: id.deviceModel,
-      newDeviceOs: id.deviceOs,
-    },
-    deviceHeaders(),
-  );
-};
-
-export const withdrawRebindRequest = (id: number) =>
-  call<TechMobileRebindRow>('POST', `/tech-mobile/device/rebind-requests/${id}/withdraw`, {}, deviceHeaders());
-
 export const loadMyBookings = (filter: 'all' | 'pending' | 'confirmed' | 'declined' = 'all') =>
   call<{ bookings: TechMobileBookingItem[] }>('GET', `/tech-mobile/bookings?filter=${filter}`, undefined, deviceHeaders());
-
-export const confirmMyBooking = (bookingId: number, expectedVersion: number, clientKey = uuid()) =>
-  call<TechMobileBookingItem>(
-    'POST',
-    `/tech-mobile/bookings/${bookingId}/confirm`,
-    { clientKey, expectedVersion },
-    deviceHeaders(),
-  );
-
-export const declineMyBooking = (bookingId: number, expectedVersion: number, reason: string, note: string, clientKey = uuid()) =>
-  call<TechMobileBookingItem>(
-    'POST',
-    `/tech-mobile/bookings/${bookingId}/decline`,
-    { clientKey, expectedVersion, reason, note },
-    deviceHeaders(),
-  );
 
 export const loadMySessions = (date?: string) =>
   call<{ date: string; today: string; sessions: TechMobileSessionItem[] }>(
@@ -207,20 +161,137 @@ export const loadMyReminders = () => call<{ items: TechMobileReminderItem[] }>('
 export const loadMyCommission = (period: TechMobileCommissionPeriod = 'today') =>
   call<TechMobileCommissionView>('GET', `/tech-mobile/commission?period=${period}`, undefined, deviceHeaders());
 
-export const submitCommissionDispute = (input: { billLineId: number | null; summary: string; note: string; clientKey?: string }) =>
-  call<TechMobileDisputeRow>(
-    'POST',
-    '/tech-mobile/disputes',
-    {
-      clientKey: input.clientKey || uuid(),
+export const loadRebindApprovals = () => call<{ requests: TechMobileRebindRow[] }>('GET', '/tech-mobile/rebind-approvals', undefined, deviceHeaders());
+
+// ── 写操作「结果待确认」请求构造器（提交前由 sendPending 持久化原编号、原请求体与设备头并读回核对） ──
+
+export function buildBindDeviceOp(staffId: number, clientKey = uuid()): PendingOp {
+  const id = getDeviceIdentity();
+  return {
+    staffId,
+    kind: 'tech_device_bind',
+    key: clientKey,
+    path: '/tech-mobile/device/bind',
+    body: { deviceKey: id.deviceKey, deviceModel: id.deviceModel, deviceOs: id.deviceOs },
+    headers: deviceHeaders(),
+    at: Date.now(),
+    label: `绑定本机（${id.deviceModel || '工作手机'}）`,
+  };
+}
+
+export function buildConfirmBookingOp(
+  staffId: number,
+  booking: { id: number; version: number; bookingNo: string; itemName: string },
+  clientKey = uuid(),
+): PendingOp {
+  return {
+    staffId,
+    kind: 'tech_booking_confirm',
+    ref: booking.id,
+    key: clientKey,
+    path: `/tech-mobile/bookings/${booking.id}/confirm`,
+    body: { clientKey, expectedVersion: booking.version },
+    headers: deviceHeaders(),
+    at: Date.now(),
+    label: `确认接钟 ${booking.bookingNo}（${booking.itemName}）`,
+  };
+}
+
+export function buildDeclineBookingOp(
+  staffId: number,
+  booking: { id: number; version: number; bookingNo: string; itemName: string },
+  reason: string,
+  note: string,
+  clientKey = uuid(),
+): PendingOp {
+  return {
+    staffId,
+    kind: 'tech_booking_decline',
+    ref: booking.id,
+    key: clientKey,
+    path: `/tech-mobile/bookings/${booking.id}/decline`,
+    body: { clientKey, expectedVersion: booking.version, reason, note },
+    headers: deviceHeaders(),
+    at: Date.now(),
+    label: `婉拒预约 ${booking.bookingNo}（${reason.slice(0, 10)}）`,
+  };
+}
+
+export function buildDisputeOp(
+  staffId: number,
+  input: { billLineId: number | null; summary: string; note: string },
+  clientKey = uuid(),
+): PendingOp {
+  const ref = input.billLineId ?? 'general';
+  return {
+    staffId,
+    kind: 'tech_dispute_submit',
+    ref,
+    key: clientKey,
+    path: '/tech-mobile/disputes',
+    body: {
+      clientKey,
       billLineId: input.billLineId,
       summary: input.summary,
       note: input.note,
     },
-    deviceHeaders(),
-  );
+    headers: deviceHeaders(),
+    at: Date.now(),
+    label: `提成异议申诉「${input.note.slice(0, 12)}${input.note.length > 12 ? '…' : ''}」`,
+  };
+}
 
-export const loadRebindApprovals = () => call<{ requests: TechMobileRebindRow[] }>('GET', '/tech-mobile/rebind-approvals', undefined, deviceHeaders());
+export function buildRebindSubmitOp(staffId: number, reason: string, clientKey = uuid()): PendingOp {
+  const id = getDeviceIdentity();
+  return {
+    staffId,
+    kind: 'tech_rebind_submit',
+    key: clientKey,
+    path: '/tech-mobile/device/rebind-request',
+    body: {
+      clientKey,
+      reason,
+      newDeviceKey: id.deviceKey,
+      newDeviceModel: id.deviceModel,
+      newDeviceOs: id.deviceOs,
+    },
+    headers: deviceHeaders(),
+    at: Date.now(),
+    label: `提交换机审批「${reason.slice(0, 12)}${reason.length > 12 ? '…' : ''}」`,
+  };
+}
 
-export const decideRebindApproval = (id: number, decision: 'approve' | 'reject', note: string) =>
-  call<TechMobileRebindRow>('POST', `/tech-mobile/rebind-approvals/${id}/decide`, { decision, note }, deviceHeaders());
+export function buildRebindWithdrawOp(staffId: number, requestId: number, clientKey = uuid()): PendingOp {
+  return {
+    staffId,
+    kind: 'tech_rebind_withdraw',
+    ref: requestId,
+    key: clientKey,
+    path: `/tech-mobile/device/rebind-requests/${requestId}/withdraw`,
+    body: {},
+    headers: deviceHeaders(),
+    at: Date.now(),
+    label: `撤回换机申请 #${requestId}`,
+  };
+}
+
+export function buildRebindDecideOp(
+  staffId: number,
+  requestId: number,
+  staffName: string,
+  decision: 'approve' | 'reject',
+  note: string,
+  clientKey = uuid(),
+): PendingOp {
+  return {
+    staffId,
+    kind: 'tech_rebind_decide',
+    ref: requestId,
+    key: clientKey,
+    path: `/tech-mobile/rebind-approvals/${requestId}/decide`,
+    body: { decision, note },
+    headers: deviceHeaders(),
+    at: Date.now(),
+    label: `${decision === 'approve' ? '批准' : '驳回'}${staffName}换机申请`,
+  };
+}

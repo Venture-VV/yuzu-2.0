@@ -31,6 +31,24 @@
       </view>
     </view>
 
+    <!-- 结果待确认：断网、超时、门店出错 5xx 或重启小程序后，保留原编号与原请求供原样重提 -->
+    <view wx:for="{{pendingOps}}" wx:key="key" class="notice warn gate-card">
+      <view>{{item.text}}</view>
+      <view class="t-caption">只能按原内容与原操作编号重新提交（门店按编号识别，不会重复提交）。</view>
+      <button
+        class="btn secondary block gate-btn"
+        hover-class="pressed"
+        hover-stay-time="120"
+        loading="{{resendingKey === item.key}}"
+        disabled="{{resendingKey !== ''}}"
+        data-kind="{{item.kind}}"
+        data-key="{{item.key}}"
+        bindtap="onResendPending"
+      >
+        原样重提
+      </button>
+    </view>
+
     <!-- 主管快捷入口：待审批换机申请（保健部负责人 / 人事负责人 / 总经办） -->
     <view wx:if="{{home.permissions.deviceApprove}}" class="card approve-banner" hover-class="row-pressed" hover-stay-time="120" bindtap="onOpenRebindApprove" aria-role="button">
       <view class="row-main">

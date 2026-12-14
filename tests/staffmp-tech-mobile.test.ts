@@ -94,8 +94,9 @@ describe('员工小程序端口 · 技师手机端入口与白名单隔离', () 
 
     expect((await mpReq('POST', '/api/staffmp/tech-mobile/device/bind', oldLogin.body.token, {}, { key: DEV_OLD, model: 'iPhone 14', os: 'iOS 17' })).status).toBe(200);
 
-    // 钟房录入预约自动推送至技师手机端
-    const startsAt = new Date(Date.now() + 3 * 3600_000).toISOString();
+    // 钟房录入预约自动推送至技师手机端（固定取次日北京时间 14:00，避开夜间关门时间窗）
+    const tomorrowCst = new Date(Date.now() + 32 * 3600_000).toISOString().slice(0, 10);
+    const startsAt = `${tomorrowCst}T14:00:00+08:00`;
     const booked = await api(ctx.app, wleadWebCookie, 'POST', '/api/tech-bookings', {
       clientKey: randomUUID(),
       bookingType: 'store',

@@ -6,6 +6,7 @@
 //   · 提成：今日/近 7 天/本月只读提成明细、当前生效规则、提成异议申诉；
 //   · 我的：部门岗位权限边界、一人一机绑定与换机审批入口、主管换机审批入口、早/晚班护眼屏幕亮度调节。
 
+import type { StaffMpMe } from '../../../../src/shared/staffmp';
 import type {
   TechMobileBookingItem,
   TechMobileCommissionPeriod,
@@ -25,16 +26,20 @@ import {
   maskDeviceKey,
   saveBrightnessMode,
 } from '../../utils/device';
+import { shortTime } from '../../utils/format';
 import { requireMe, toLogin } from '../../utils/guard';
 import { openPage } from '../../utils/nav';
+import type { PendingKind, PendingOp } from '../../utils/pending';
+import { listPending, loadPending, SAVE_FAILED, sendPending } from '../../utils/pending';
 import { buzz, largeTextOn } from '../../utils/prefs';
 import {
-  bindCurrentDevice,
+  buildBindDeviceOp,
+  buildConfirmBookingOp,
+  buildDeclineBookingOp,
+  buildDisputeOp,
   CALL_TYPE_LABELS,
   CONFIRM_STATUS_LABELS,
-  confirmMyBooking,
   DECLINE_REASON_CHIPS,
-  declineMyBooking,
   DISPUTE_STATUS_LABELS,
   formatDateTimeShort,
   formatShortTime,
@@ -45,14 +50,12 @@ import {
   PERIOD_LABELS,
   shiftIsoDate,
   SESSION_STATUS_LABELS,
-  submitCommissionDispute,
   summarizeCommissionRules,
   TECH_MOBILE_LOCKED_TEXT,
   TECH_STATE_LABELS,
   techMobileEntryOpen,
   yuanText,
 } from '../../utils/tech-mobile';
-import { uuid } from '../../utils/uuid';
 
 type InnerTab = 'desk' | 'work' | 'commission' | 'mine';
 type WorkMode = 'bookings' | 'sessions';
@@ -133,6 +136,15 @@ function mapDispute(d: TechMobileDisputeRow): DisputeCardView {
 }
 
 let homeSeq = 0;
+let me: StaffMpMe | null = null;
+
+const PAGE_PENDING_KINDS: readonly PendingKind[] = ['tech_device_bind', 'tech_booking_confirm', 'tech_booking_decline', 'tech_dispute_submit'];
+
+interface PendingBannerView {
+  kind: PendingKind;
+  key: string;
+  text: string;
+}
 
 Page({
   data: {
@@ -188,9 +200,11 @@ Page({
       { key: 'night' as BrightnessMode, label: BRIGHTNESS_LABELS.night },
     ],
 
-    // 操作中状态
+    // 操作中状态与「结果待确认」恢复列表
     binding: false,
     actingBookingId: 0,
+    resendingKey: '',
+    pendingOps: [] as PendingBannerView[],
 
     // 婉拒弹窗
     declineOpen: false,
@@ -198,7 +212,6 @@ Page({
     declineChips: [...DECLINE_REASON_CHIPS],
     declineReason: DECLINE_REASON_CHIPS[0] as string,
     declineNote: '',
-    declineClientKey: '',
     declineSubmitting: false,
     declineError: '',
 
@@ -207,7 +220,6 @@ Page({
     disputeLineId: null as number | null,
     disputeSummary: '',
     disputeNote: '',
-    disputeClientKey: '',
     disputeSubmitting: false,
     disputeError: '',
   },
@@ -228,13 +240,105 @@ Page({
 
   async onShow() {
     this.setData({ large: largeTextOn() });
-    const me = await requireMe();
+    me = await requireMe();
     if (!me) return;
     if (!techMobileEntryOpen(me.entries)) {
-      this.setData({ pageState: 'locked', lockedText: TECH_MOBILE_LOCKED_TEXT });
+      this.setData({ pageState: 'locked', lockedText: TECH_MOBILE_LOCKED_TEXT, pendingOps: [] });
       return;
     }
+    this.showPending();
     await this.refreshHome();
+  },
+
+  showPending() {
+    if (!me) return;
+    const all: PendingOp[] = [];
+    for (const kind of PAGE_PENDING_KINDS) {
+      all.push(...listPending(me.staff.id, kind));
+    }
+    all.sort((a, b) => b.at - a.at);
+    this.setData({
+      pendingOps: all.map((p) => ({
+        kind: p.kind,
+        key: p.key,
+        text: `${shortTime(new Date(p.at).toISOString())} 的「${p.label}」没收到门店系统的回复，可能已经生效。`,
+      })),
+    });
+  },
+
+  async onResendPending(e: WechatMiniprogram.TouchEvent) {
+    if (!me || this.data.resendingKey || this.data.binding || this.data.actingBookingId || this.data.declineSubmitting || this.data.disputeSubmitting) return;
+    const ds = e.currentTarget.dataset as { kind?: PendingKind; key?: string };
+    if (!ds.kind || !ds.key) return;
+    const op = listPending(me.staff.id, ds.kind).find((x) => x.key === ds.key);
+    if (!op) return this.showPending();
+    this.setData({ resendingKey: op.key });
+    try {
+      await this.dispatchPending(op, { fromBanner: true });
+    } finally {
+      this.setData({ resendingKey: '' });
+      this.showPending();
+    }
+  },
+
+  async dispatchPending(op: PendingOp, opts: { fromBanner?: boolean; formField?: 'declineError' | 'disputeError' } = {}) {
+    const r = await sendPending<unknown>(op);
+    if (r.status === 'ok' || r.status === 'confirmed') {
+      buzz();
+      if (op.kind === 'tech_device_bind') {
+        wx.showToast({ title: '本机绑定成功', icon: 'success' });
+        await this.refreshHome();
+      } else if (op.kind === 'tech_booking_confirm') {
+        wx.showToast({ title: '已确认并回传钟房', icon: 'success' });
+        await this.refreshHome();
+        if (this.data.activeTab === 'work') await this.loadWorkData();
+      } else if (op.kind === 'tech_booking_decline') {
+        this.setData({ declineOpen: false, declineTarget: null, declineError: '' });
+        wx.showToast({ title: '已婉拒并通知钟房', icon: 'success' });
+        await this.refreshHome();
+        if (this.data.activeTab === 'work') await this.loadWorkData();
+      } else if (op.kind === 'tech_dispute_submit') {
+        this.setData({ disputeOpen: false, disputeError: '' });
+        wx.showToast({ title: '提成申诉已提交', icon: 'success' });
+        if (this.data.activeTab === 'commission') await this.loadCommissionData();
+      }
+      return;
+    }
+    if (r.status === 'signed_out') {
+      toLogin();
+      return;
+    }
+    if (r.status === 'not_sent') {
+      if (opts.formField === 'declineError') this.setData({ declineError: SAVE_FAILED });
+      else if (opts.formField === 'disputeError') this.setData({ disputeError: SAVE_FAILED });
+      else wx.showModal({ title: '未能发出', content: SAVE_FAILED, showCancel: false });
+      return;
+    }
+    if (r.status === 'blocked') {
+      const tip = '这项操作上一笔还没收到结果：请先点页面顶部的「原样重提」';
+      if (opts.formField === 'declineError') this.setData({ declineOpen: false, declineTarget: null });
+      if (opts.formField === 'disputeError') this.setData({ disputeOpen: false });
+      wx.showToast({ title: tip, icon: 'none' });
+      return;
+    }
+    if (r.status === 'rejected') {
+      const msg = messageOf(r.error);
+      if (!opts.fromBanner && opts.formField === 'declineError') {
+        this.setData({ declineError: msg });
+      } else if (!opts.fromBanner && opts.formField === 'disputeError') {
+        this.setData({ disputeError: msg });
+      } else {
+        wx.showModal({ title: '操作未成功', content: msg, showCancel: false });
+      }
+      if (op.kind === 'tech_booking_confirm' || op.kind === 'tech_booking_decline' || op.kind === 'tech_device_bind') {
+        void this.refreshHome();
+      }
+      return;
+    }
+    // unknown（断网、超时、HTTP 5xx 或门禁挡下）：原请求已持久化在手机上，只能按原编号原样重提
+    if (op.kind === 'tech_booking_decline') this.setData({ declineOpen: false, declineTarget: null, declineError: '' });
+    if (op.kind === 'tech_dispute_submit') this.setData({ disputeOpen: false, disputeError: '' });
+    wx.showToast({ title: '没收到门店系统的回复：请在上方点「原样重提」', icon: 'none' });
   },
 
   async onPullDownRefresh() {
@@ -289,18 +393,17 @@ Page({
   // ── 一人一机首次绑定与换机跳转 ──
 
   async onBindDevice() {
-    if (this.data.binding) return;
+    if (!me || this.data.binding || this.data.resendingKey) return;
+    if (loadPending(me.staff.id, 'tech_device_bind')) {
+      wx.showToast({ title: '上一次绑机还没收到结果：请先点上方的「原样重提」', icon: 'none' });
+      return;
+    }
     this.setData({ binding: true });
     try {
-      await bindCurrentDevice();
-      buzz();
-      wx.showToast({ title: '本机绑定成功', icon: 'success' });
-      await this.refreshHome();
-    } catch (e) {
-      if (isApiError(e) && e.status === 401) return toLogin();
-      wx.showModal({ title: '无法绑定本机', content: messageOf(e), showCancel: false });
+      await this.dispatchPending(buildBindDeviceOp(me.staff.id));
     } finally {
       this.setData({ binding: false });
+      this.showPending();
     }
   },
 
@@ -381,14 +484,19 @@ Page({
     }
   },
 
-  // ── 预约本人确认接钟（二次确认，带 UUID 幂等） ──
+  // ── 预约本人确认接钟（二次确认 + 提交前持久化原请求与操作编号） ──
 
   onConfirmBooking(e: WechatMiniprogram.TouchEvent) {
+    if (!me) return;
     const id = Number((e.currentTarget.dataset as { id: number }).id);
     const target =
       this.data.bookings.find((b) => b.id === id) ||
       (this.data.pendingPreview && this.data.pendingPreview.id === id ? this.data.pendingPreview : null);
-    if (!target || this.data.actingBookingId) return;
+    if (!target || this.data.actingBookingId || this.data.resendingKey) return;
+    if (loadPending(me.staff.id, 'tech_booking_confirm', target.id) || loadPending(me.staff.id, 'tech_booking_decline', target.id)) {
+      wx.showToast({ title: '这张预约单上一笔操作还没收到结果：请先点上方的「原样重提」', icon: 'none' });
+      return;
+    }
 
     wx.showModal({
       title: '本人确认接钟',
@@ -396,55 +504,40 @@ Page({
       confirmText: '确认接钟',
       success: (res) => {
         if (!res.confirm) return;
-        void this.execConfirmBooking(target, uuid());
+        void this.execConfirmBooking(target);
       },
     });
   },
 
-  async execConfirmBooking(target: BookingCardView, clientKey: string) {
+  async execConfirmBooking(target: BookingCardView) {
+    if (!me) return;
     this.setData({ actingBookingId: target.id });
     try {
-      await confirmMyBooking(target.id, target.version, clientKey);
-      buzz();
-      wx.showToast({ title: '已确认并回传钟房', icon: 'success' });
-      await this.refreshHome();
-      if (this.data.activeTab === 'work') await this.loadWorkData();
-    } catch (e) {
-      if (isApiError(e) && e.status === 401) return toLogin();
-      if (isOffline(e)) {
-        wx.showModal({
-          title: '网络中断 · 结果待确认',
-          content: '无法确认门店系统是否已收到本次接钟确认，点击「原样重提」会沿用原操作编号安全重试，不会重复确认。',
-          confirmText: '原样重提',
-          cancelText: '稍后刷新',
-          success: (m) => {
-            if (m.confirm) void this.execConfirmBooking(target, clientKey);
-            else void this.refreshHome();
-          },
-        });
-      } else {
-        wx.showModal({ title: '确认失败', content: messageOf(e), showCancel: false });
-        void this.refreshHome();
-      }
+      await this.dispatchPending(buildConfirmBookingOp(me.staff.id, target));
     } finally {
       this.setData({ actingBookingId: 0 });
+      this.showPending();
     }
   },
 
-  // ── 预约婉拒弹窗（必填原因回传钟房重派） ──
+  // ── 预约婉拒弹窗（必填原因回传钟房重派 + 提交前持久化原请求与操作编号） ──
 
   onOpenDecline(e: WechatMiniprogram.TouchEvent) {
+    if (!me) return;
     const id = Number((e.currentTarget.dataset as { id: number }).id);
     const target =
       this.data.bookings.find((b) => b.id === id) ||
       (this.data.pendingPreview && this.data.pendingPreview.id === id ? this.data.pendingPreview : null);
     if (!target) return;
+    if (loadPending(me.staff.id, 'tech_booking_confirm', target.id) || loadPending(me.staff.id, 'tech_booking_decline', target.id)) {
+      wx.showToast({ title: '这张预约单上一笔操作还没收到结果：请先点上方的「原样重提」', icon: 'none' });
+      return;
+    }
     this.setData({
       declineOpen: true,
       declineTarget: target,
       declineReason: DECLINE_REASON_CHIPS[0],
       declineNote: '',
-      declineClientKey: uuid(),
       declineError: '',
     });
   },
@@ -465,7 +558,11 @@ Page({
 
   async onSubmitDecline() {
     const target = this.data.declineTarget;
-    if (!target || this.data.declineSubmitting) return;
+    if (!me || !target || this.data.declineSubmitting || this.data.resendingKey) return;
+    if (loadPending(me.staff.id, 'tech_booking_confirm', target.id) || loadPending(me.staff.id, 'tech_booking_decline', target.id)) {
+      this.setData({ declineError: '这张预约单上一笔操作还没收到结果：请关闭弹窗点顶部的「原样重提」' });
+      return;
+    }
     const reason = this.data.declineReason.trim();
     const note = this.data.declineNote.trim();
     if (reason.length < 2) {
@@ -476,21 +573,12 @@ Page({
       this.setData({ declineError: '选择「其他原因」时请填写补充说明（至少 2 个字）' });
       return;
     }
-    const clientKey = this.data.declineClientKey || uuid();
-    this.setData({ declineSubmitting: true, declineError: '', declineClientKey: clientKey });
+    this.setData({ declineSubmitting: true, declineError: '' });
     try {
-      await declineMyBooking(target.id, target.version, reason, note, clientKey);
-      buzz();
-      this.setData({ declineOpen: false, declineTarget: null, declineSubmitting: false });
-      wx.showToast({ title: '已婉拒并通知钟房', icon: 'success' });
-      await this.refreshHome();
-      if (this.data.activeTab === 'work') await this.loadWorkData();
-    } catch (e) {
-      if (isApiError(e) && e.status === 401) return toLogin();
-      this.setData({
-        declineSubmitting: false,
-        declineError: isOffline(e) ? '网络中断，点击「确认婉拒」会沿用同一编号安全重试' : messageOf(e),
-      });
+      await this.dispatchPending(buildDeclineBookingOp(me.staff.id, target, reason, note), { formField: 'declineError' });
+    } finally {
+      this.setData({ declineSubmitting: false });
+      this.showPending();
     }
   },
 
@@ -541,14 +629,19 @@ Page({
   },
 
   onOpenDispute(e: WechatMiniprogram.TouchEvent) {
+    if (!me) return;
     const ds = e.currentTarget.dataset as { lineId?: number; summary?: string };
     const lineId = ds.lineId ? Number(ds.lineId) : null;
+    const ref = lineId ?? 'general';
+    if (loadPending(me.staff.id, 'tech_dispute_submit', ref)) {
+      wx.showToast({ title: '上一笔提成申诉还没收到结果：请先点页面顶部的「原样重提」', icon: 'none' });
+      return;
+    }
     this.setData({
       disputeOpen: true,
       disputeLineId: lineId,
       disputeSummary: ds.summary || '',
       disputeNote: '',
-      disputeClientKey: uuid(),
       disputeError: '',
     });
   },
@@ -563,31 +656,30 @@ Page({
   },
 
   async onSubmitDispute() {
-    if (this.data.disputeSubmitting) return;
+    if (!me || this.data.disputeSubmitting || this.data.resendingKey) return;
+    const ref = this.data.disputeLineId ?? 'general';
+    if (loadPending(me.staff.id, 'tech_dispute_submit', ref)) {
+      this.setData({ disputeError: '上一笔提成申诉还没收到结果：请关闭弹窗点顶部的「原样重提」' });
+      return;
+    }
     const note = this.data.disputeNote.trim();
     if (note.length < 2) {
       this.setData({ disputeError: '请填写异议说明（至少 2 个字）' });
       return;
     }
-    const clientKey = this.data.disputeClientKey || uuid();
-    this.setData({ disputeSubmitting: true, disputeError: '', disputeClientKey: clientKey });
+    this.setData({ disputeSubmitting: true, disputeError: '' });
     try {
-      await submitCommissionDispute({
-        billLineId: this.data.disputeLineId,
-        summary: this.data.disputeSummary,
-        note,
-        clientKey,
-      });
-      buzz();
-      this.setData({ disputeOpen: false, disputeSubmitting: false });
-      wx.showToast({ title: '提成申诉已提交', icon: 'success' });
-      await this.loadCommissionData();
-    } catch (e) {
-      if (isApiError(e) && e.status === 401) return toLogin();
-      this.setData({
-        disputeSubmitting: false,
-        disputeError: isOffline(e) ? '网络中断，点击「提交申诉」会沿用同一编号安全重试' : messageOf(e),
-      });
+      await this.dispatchPending(
+        buildDisputeOp(me.staff.id, {
+          billLineId: this.data.disputeLineId,
+          summary: this.data.disputeSummary,
+          note,
+        }),
+        { formField: 'disputeError' },
+      );
+    } finally {
+      this.setData({ disputeSubmitting: false });
+      this.showPending();
     }
   },
 

@@ -3,27 +3,38 @@
 //   · 一人一机本机标识持久生成与脱敏、早/晚班护眼屏幕亮度策略
 //   · 提成规则摘要、金额展示与日期偏移纯函数
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { installFakeWx } from './fake-wx';
+import { clearToken, saveToken, setRelogin, setRetryDelayForTest } from '../src/utils/api';
 import { entryGroups } from '../src/utils/entries';
 import {
   ensureDeviceKey,
+  HEADER_DEVICE_KEY,
   maskDeviceKey,
   resetDeviceKeyCacheForTest,
   resolveBrightness,
 } from '../src/utils/device';
-import { shiftIsoDate, summarizeCommissionRules, techMobileEntryOpen, yuanText } from '../src/utils/tech-mobile';
+import { loadPending, sendPending } from '../src/utils/pending';
+import {
+  buildConfirmBookingOp,
+  buildDeclineBookingOp,
+  buildDisputeOp,
+  buildRebindSubmitOp,
+  shiftIsoDate,
+  summarizeCommissionRules,
+  techMobileEntryOpen,
+  yuanText,
+} from '../src/utils/tech-mobile';
 
-const storage = new Map<string, unknown>();
+let fake: ReturnType<typeof installFakeWx>;
 
 beforeEach(() => {
-  storage.clear();
+  fake = installFakeWx();
+  clearToken();
+  saveToken('tok-tech');
+  setRelogin(null);
+  setRetryDelayForTest(() => 0);
   resetDeviceKeyCacheForTest();
-  (globalThis as Record<string, unknown>).wx = {
-    getStorageSync: vi.fn((k: string) => storage.get(k) ?? ''),
-    setStorageSync: vi.fn((k: string, v: unknown) => storage.set(k, v)),
-    getDeviceInfo: vi.fn(() => ({ brand: 'Apple', model: 'iPhone 15', system: 'iOS 18.2' })),
-    setScreenBrightness: vi.fn(),
-  };
 });
 
 describe('工作台功能模块：技师手机端入口', () => {
@@ -76,5 +87,78 @@ describe('技师手机端纯函数展示辅助', () => {
     expect(lines[0]).toContain('40%');
     expect(lines[1]).toContain('¥20.00');
     expect(lines.some((l) => l.includes('1 项单项目专项提成规则'))).toBe(true);
+  });
+});
+
+describe('写操作「结果待确认」：提交前持久化与 5xx/断网/跨重启原样重提', () => {
+  it('存储失败（读回对不上）时阻止发出提成申诉与接钟确认，不产生网络请求', async () => {
+    const devKey = ensureDeviceKey();
+    expect(devKey.length).toBeGreaterThanOrEqual(8);
+    const wxObj = (globalThis as unknown as { wx: { setStorageSync: (k: string, v: unknown) => void } }).wx;
+    wxObj.setStorageSync = () => {
+      throw new Error('storage full');
+    };
+    const op = buildDisputeOp(12, { billLineId: 99, summary: '测试明细', note: '提成少算了' }, 'k-dispute-1');
+    expect(await sendPending(op)).toEqual({ status: 'not_sent' });
+    expect(fake.sent).toHaveLength(0);
+  });
+
+  it('HTTP 5xx 保留原编号、原请求体与设备头，拦截重复新编号，原样重提成功后清除', async () => {
+    const devKey = ensureDeviceKey();
+    const op1 = buildDisputeOp(12, { billLineId: 88, summary: '足浴', note: '点钟奖励未计入' }, 'k-dispute-5xx');
+    fake.reply({ status: 502, data: { error: { code: 'INTERNAL', message: '网关异常' } } });
+    expect((await sendPending(op1)).status).toBe('unknown');
+
+    // 本机持久保存了原请求和设备请求头
+    const saved = loadPending(12, 'tech_dispute_submit', 88);
+    expect(saved).not.toBeNull();
+    expect(saved!.key).toBe('k-dispute-5xx');
+    expect(saved!.headers?.[HEADER_DEVICE_KEY]).toBe(devKey);
+
+    // 关闭重开弹层尝试用新编号发同一条申诉 → 被 blocked 拦住，不会发重复请求
+    const opDup = buildDisputeOp(12, { billLineId: 88, summary: '足浴', note: '点钟奖励未计入' }, 'k-dispute-new');
+    const blocked = await sendPending(opDup);
+    expect(blocked.status).toBe('blocked');
+    expect(fake.sent).toHaveLength(1);
+
+    // 跨重启读回 saved 原样重提 → 携带原 clientKey 与原设备头成功并清除记录
+    fake.reply({ status: 200, data: { id: 501, status: 'open' } });
+    const res = await sendPending(saved!);
+    expect(res).toEqual({ status: 'ok', data: { id: 501, status: 'open' } });
+    expect(fake.sent[1]!.data).toMatchObject({ clientKey: 'k-dispute-5xx', billLineId: 88 });
+    expect(fake.sent[1]!.header[HEADER_DEVICE_KEY]).toBe(devKey);
+    expect(loadPending(12, 'tech_dispute_submit', 88)).toBeNull();
+  });
+
+  it('预约接钟确认/婉拒与换机审批：断网与设备门禁不误删，明确拒绝或成功后清除', async () => {
+    const confirmOp = buildConfirmBookingOp(12, { id: 301, version: 4, bookingNo: 'YY-301', itemName: '中式推拿' }, 'k-confirm-1');
+    fake.reply({ status: 0, fail: true });
+    expect((await sendPending(confirmOp)).status).toBe('unknown');
+    expect(loadPending(12, 'tech_booking_confirm', 301)?.key).toBe('k-confirm-1');
+
+    // 原样重提遇到设备不匹配门禁：保留不误删
+    fake.reply({ status: 403, data: { error: { code: 'DEVICE_MISMATCH', message: '请用已绑定手机操作' } } });
+    expect((await sendPending(confirmOp)).status).toBe('unknown');
+    expect(loadPending(12, 'tech_booking_confirm', 301)?.key).toBe('k-confirm-1');
+
+    // 换回绑定设备后重提成功 → 清除
+    fake.reply({ status: 200, data: { id: 301, techConfirmStatus: 'confirmed' } });
+    expect((await sendPending(confirmOp)).status).toBe('ok');
+    expect(loadPending(12, 'tech_booking_confirm', 301)).toBeNull();
+
+    // 预约婉拒 409 明确业务拒绝 → 清除并交出拒绝原因
+    const declineOp = buildDeclineBookingOp(12, { id: 302, version: 2, bookingNo: 'YY-302', itemName: '泰式SPA' }, '身体不适', '', 'k-decline-1');
+    fake.reply({ status: 409, data: { error: { code: 'BOOKING_STALE', message: '预约已变更' } } });
+    expect((await sendPending(declineOp)).status).toBe('rejected');
+    expect(loadPending(12, 'tech_booking_decline', 302)).toBeNull();
+
+    // 换机审批提交遇到 500 → 保留，原样重提成功 → 清除
+    const rebindOp = buildRebindSubmitOp(12, '更换新手机', 'k-rebind-1');
+    fake.reply({ status: 500, data: { error: { code: 'INTERNAL', message: '服务暂不可用' } } });
+    expect((await sendPending(rebindOp)).status).toBe('unknown');
+    expect(loadPending(12, 'tech_rebind_submit')?.key).toBe('k-rebind-1');
+    fake.reply({ status: 200, data: { id: 77, status: 'pending' } });
+    expect((await sendPending(loadPending(12, 'tech_rebind_submit')!)).status).toBe('ok');
+    expect(loadPending(12, 'tech_rebind_submit')).toBeNull();
   });
 });

@@ -2,24 +2,36 @@
 //   · 员工提交换机申请（换机原因快捷芯片 + 补充说明，带 UUID 幂等键）、查看进度与撤回待审申请；
 //   · 具备 techMobile.deviceApprove 权限的保健部负责人 / 人力行政部负责人 / 总经办可切换「待我审批」页签，在手机上直接批准或驳回换机申请。
 
+import type { StaffMpMe } from '../../../../src/shared/staffmp';
 import type { TechMobileDashboard, TechMobileRebindRow } from '../../../../src/shared/tech-mobile';
 import { isApiError, isOffline, messageOf } from '../../utils/api';
 import { getDeviceIdentity, maskDeviceKey } from '../../utils/device';
+import { shortTime } from '../../utils/format';
 import { requireMe, toLogin } from '../../utils/guard';
+import type { PendingKind, PendingOp } from '../../utils/pending';
+import { listPending, loadPending, SAVE_FAILED, sendPending } from '../../utils/pending';
 import { buzz, largeTextOn } from '../../utils/prefs';
 import {
-  decideRebindApproval,
+  buildRebindDecideOp,
+  buildRebindSubmitOp,
+  buildRebindWithdrawOp,
   formatDateTimeShort,
   loadRebindApprovals,
   loadTechMobileHome,
   REBIND_REASON_CHIPS,
   REBIND_STATUS_LABELS,
-  submitRebindRequest,
-  withdrawRebindRequest,
 } from '../../utils/tech-mobile';
-import { uuid } from '../../utils/uuid';
 
 type PageMode = 'mine' | 'approve';
+
+const REBIND_PENDING_KINDS: readonly PendingKind[] = ['tech_rebind_submit', 'tech_rebind_withdraw', 'tech_rebind_decide'];
+let me: StaffMpMe | null = null;
+
+interface PendingBannerView {
+  kind: PendingKind;
+  key: string;
+  text: string;
+}
 
 interface RebindCardView extends TechMobileRebindRow {
   statusLabel: string;
@@ -59,10 +71,11 @@ Page({
     reasonChips: [...REBIND_REASON_CHIPS],
     pickedReason: REBIND_REASON_CHIPS[0] as string,
     extraNote: '',
-    submitClientKey: '',
     submitting: false,
     submitError: '',
     withdrawing: false,
+    resendingKey: '',
+    pendingOps: [] as PendingBannerView[],
 
     // 主管审批视角
     approveLoading: false,
@@ -87,15 +100,96 @@ Page({
       localDeviceModel: dev.deviceModel,
       localDeviceOs: dev.deviceOs,
       localDeviceMask: maskDeviceKey(dev.deviceKey),
-      submitClientKey: uuid(),
     });
   },
 
   async onShow() {
     this.setData({ large: largeTextOn() });
-    const me = await requireMe();
+    me = await requireMe();
     if (!me) return;
+    this.showPending();
     await this.loadAll();
+  },
+
+  showPending() {
+    if (!me) return;
+    const all: PendingOp[] = [];
+    for (const kind of REBIND_PENDING_KINDS) {
+      all.push(...listPending(me.staff.id, kind));
+    }
+    all.sort((a, b) => b.at - a.at);
+    this.setData({
+      pendingOps: all.map((p) => ({
+        kind: p.kind,
+        key: p.key,
+        text: `${shortTime(new Date(p.at).toISOString())} 的「${p.label}」没收到门店系统的回复，可能已经提交。`,
+      })),
+    });
+  },
+
+  async onResendPending(e: WechatMiniprogram.TouchEvent) {
+    if (!me || this.data.resendingKey || this.data.submitting || this.data.withdrawing || this.data.decidingId || this.data.rejectSubmitting) return;
+    const ds = e.currentTarget.dataset as { kind?: PendingKind; key?: string };
+    if (!ds.kind || !ds.key) return;
+    const op = listPending(me.staff.id, ds.kind).find((x) => x.key === ds.key);
+    if (!op) return this.showPending();
+    this.setData({ resendingKey: op.key });
+    try {
+      await this.dispatchPending(op, { fromBanner: true });
+    } finally {
+      this.setData({ resendingKey: '' });
+      this.showPending();
+    }
+  },
+
+  async dispatchPending(op: PendingOp, opts: { fromBanner?: boolean; formField?: 'submitError' | 'rejectError' } = {}) {
+    const r = await sendPending<unknown>(op);
+    if (r.status === 'ok' || r.status === 'confirmed') {
+      buzz();
+      if (op.kind === 'tech_rebind_submit') {
+        this.setData({ extraNote: '', submitError: '' });
+        wx.showToast({ title: '换机审批已提交', icon: 'success' });
+        await this.loadAll();
+      } else if (op.kind === 'tech_rebind_withdraw') {
+        wx.showToast({ title: '已撤回换机申请', icon: 'success' });
+        await this.loadAll();
+      } else if (op.kind === 'tech_rebind_decide') {
+        const isReject = (op.body as { decision?: string }).decision === 'reject';
+        if (isReject) this.setData({ rejectOpen: false, rejectTarget: null, rejectError: '' });
+        wx.showToast({ title: isReject ? '已驳回换机申请' : '已批准换机', icon: 'success' });
+        await this.loadApprovals();
+      }
+      return;
+    }
+    if (r.status === 'signed_out') {
+      toLogin();
+      return;
+    }
+    if (r.status === 'not_sent') {
+      if (opts.formField === 'submitError') this.setData({ submitError: SAVE_FAILED });
+      else if (opts.formField === 'rejectError') this.setData({ rejectError: SAVE_FAILED });
+      else wx.showModal({ title: '未能发出', content: SAVE_FAILED, showCancel: false });
+      return;
+    }
+    if (r.status === 'blocked') {
+      const tip = '这项操作上一笔还没收到结果：请先点页面顶部的「原样重提」';
+      if (opts.formField === 'submitError') this.setData({ submitError: tip });
+      else if (opts.formField === 'rejectError') this.setData({ rejectOpen: false, rejectTarget: null });
+      wx.showToast({ title: tip, icon: 'none' });
+      return;
+    }
+    if (r.status === 'rejected') {
+      const msg = messageOf(r.error);
+      if (!opts.fromBanner && opts.formField === 'submitError') this.setData({ submitError: msg });
+      else if (!opts.fromBanner && opts.formField === 'rejectError') this.setData({ rejectError: msg });
+      else wx.showModal({ title: '操作未成功', content: msg, showCancel: false });
+      if (op.kind === 'tech_rebind_decide') void this.loadApprovals();
+      else void this.loadAll();
+      return;
+    }
+    // unknown（断网、超时、HTTP 5xx 等）：原请求已留在本机，关闭弹层并引导点顶部「原样重提」
+    if (op.kind === 'tech_rebind_decide') this.setData({ rejectOpen: false, rejectTarget: null, rejectError: '' });
+    wx.showToast({ title: '没收到门店系统的回复：请在上方点「原样重提」', icon: 'none' });
   },
 
   async onPullDownRefresh() {
@@ -170,7 +264,11 @@ Page({
   },
 
   async onSubmitRebind() {
-    if (this.data.submitting) return;
+    if (!me || this.data.submitting || this.data.resendingKey) return;
+    if (loadPending(me.staff.id, 'tech_rebind_submit')) {
+      this.setData({ submitError: '上一笔换机申请还没收到结果：请先点页面顶部的「原样重提」' });
+      return;
+    }
     const base = this.data.pickedReason.trim();
     const extra = this.data.extraNote.trim();
     if (base === '其他原因' && extra.length < 2) {
@@ -178,26 +276,22 @@ Page({
       return;
     }
     const reason = extra ? `${base}：${extra}`.slice(0, 200) : base;
-    const clientKey = this.data.submitClientKey || uuid();
-    this.setData({ submitting: true, submitError: '', submitClientKey: clientKey });
+    this.setData({ submitting: true, submitError: '' });
     try {
-      await submitRebindRequest(reason, clientKey);
-      buzz();
-      wx.showToast({ title: '换机审批已提交', icon: 'success' });
-      this.setData({ extraNote: '', submitClientKey: uuid(), submitting: false });
-      await this.loadAll();
-    } catch (e) {
-      if (isApiError(e) && e.status === 401) return toLogin();
-      this.setData({
-        submitting: false,
-        submitError: isOffline(e) ? '网络中断，再次点击「提交换机审批」会沿用同一编号安全重试' : messageOf(e),
-      });
+      await this.dispatchPending(buildRebindSubmitOp(me.staff.id, reason), { formField: 'submitError' });
+    } finally {
+      this.setData({ submitting: false });
+      this.showPending();
     }
   },
 
   onWithdraw() {
     const pending = this.data.pendingMine;
-    if (!pending || this.data.withdrawing) return;
+    if (!me || !pending || this.data.withdrawing || this.data.resendingKey) return;
+    if (loadPending(me.staff.id, 'tech_rebind_withdraw', pending.id)) {
+      wx.showToast({ title: '上一次撤回还没收到结果：请先点上方的「原样重提」', icon: 'none' });
+      return;
+    }
     wx.showModal({
       title: '撤回换机申请',
       content: '确认撤回这条待审批的换机申请吗？撤回后如需换机可重新提交。',
@@ -210,56 +304,58 @@ Page({
   },
 
   async execWithdraw(id: number) {
+    if (!me) return;
     this.setData({ withdrawing: true });
     try {
-      await withdrawRebindRequest(id);
-      buzz();
-      wx.showToast({ title: '已撤回换机申请', icon: 'success' });
-      await this.loadAll();
-    } catch (e) {
-      if (isApiError(e) && e.status === 401) return toLogin();
-      wx.showModal({ title: '撤回失败', content: messageOf(e), showCancel: false });
+      await this.dispatchPending(buildRebindWithdrawOp(me.staff.id, id));
     } finally {
       this.setData({ withdrawing: false });
+      this.showPending();
     }
   },
 
-  // ── 主管审批换机（批准 / 驳回） ──
+  // ── 主管审批换机（批准 / 驳回，提交前持久化原请求） ──
 
   onApproveItem(e: WechatMiniprogram.TouchEvent) {
+    if (!me) return;
     const id = Number((e.currentTarget.dataset as { id: number }).id);
     const target = this.data.approveList.find((x) => x.id === id);
-    if (!target || this.data.decidingId) return;
+    if (!target || this.data.decidingId || this.data.resendingKey) return;
+    if (loadPending(me.staff.id, 'tech_rebind_decide', target.id)) {
+      wx.showToast({ title: '这条审批上一笔操作还没收到结果：请先点上方的「原样重提」', icon: 'none' });
+      return;
+    }
     wx.showModal({
       title: '批准换机审批',
       content: `批准「${target.staffName}${target.techNo ? `（${target.techNo} 号）` : ''}」的换机申请？批准后将自动解绑其原手机、退出旧手机会话${target.newDeviceModel ? `，并绑定新设备 ${target.newDeviceModel}` : ''}。`,
       confirmText: '确认批准',
       success: (res) => {
         if (!res.confirm) return;
-        void this.execApprove(target.id);
+        void this.execApprove(target);
       },
     });
   },
 
-  async execApprove(id: number) {
-    this.setData({ decidingId: id });
+  async execApprove(target: RebindCardView) {
+    if (!me) return;
+    this.setData({ decidingId: target.id });
     try {
-      await decideRebindApproval(id, 'approve', '小程序端审批通过');
-      buzz();
-      wx.showToast({ title: '已批准换机', icon: 'success' });
-      await this.loadApprovals();
-    } catch (e) {
-      if (isApiError(e) && e.status === 401) return toLogin();
-      wx.showModal({ title: '审批失败', content: messageOf(e), showCancel: false });
+      await this.dispatchPending(buildRebindDecideOp(me.staff.id, target.id, target.staffName, 'approve', '小程序端审批通过'));
     } finally {
       this.setData({ decidingId: 0 });
+      this.showPending();
     }
   },
 
   onOpenReject(e: WechatMiniprogram.TouchEvent) {
+    if (!me) return;
     const id = Number((e.currentTarget.dataset as { id: number }).id);
     const target = this.data.approveList.find((x) => x.id === id);
     if (!target) return;
+    if (loadPending(me.staff.id, 'tech_rebind_decide', target.id)) {
+      wx.showToast({ title: '这条审批上一笔操作还没收到结果：请先点上方的「原样重提」', icon: 'none' });
+      return;
+    }
     this.setData({ rejectOpen: true, rejectTarget: target, rejectNote: '', rejectError: '' });
   },
 
@@ -274,7 +370,11 @@ Page({
 
   async onSubmitReject() {
     const target = this.data.rejectTarget;
-    if (!target || this.data.rejectSubmitting) return;
+    if (!me || !target || this.data.rejectSubmitting || this.data.resendingKey) return;
+    if (loadPending(me.staff.id, 'tech_rebind_decide', target.id)) {
+      this.setData({ rejectError: '这条审批上一笔操作还没收到结果：请关闭弹窗点顶部的「原样重提」' });
+      return;
+    }
     const note = this.data.rejectNote.trim();
     if (note.length < 2) {
       this.setData({ rejectError: '请填写驳回原因（至少 2 个字）' });
@@ -282,14 +382,10 @@ Page({
     }
     this.setData({ rejectSubmitting: true, rejectError: '' });
     try {
-      await decideRebindApproval(target.id, 'reject', note);
-      buzz();
-      this.setData({ rejectOpen: false, rejectTarget: null, rejectSubmitting: false });
-      wx.showToast({ title: '已驳回换机申请', icon: 'success' });
-      await this.loadApprovals();
-    } catch (e) {
-      if (isApiError(e) && e.status === 401) return toLogin();
-      this.setData({ rejectSubmitting: false, rejectError: messageOf(e) });
+      await this.dispatchPending(buildRebindDecideOp(me.staff.id, target.id, target.staffName, 'reject', note), { formField: 'rejectError' });
+    } finally {
+      this.setData({ rejectSubmitting: false });
+      this.showPending();
     }
   },
 

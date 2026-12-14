@@ -4,6 +4,24 @@
   <state-view wx:if="{{pageState !== 'ready'}}" state="{{pageState}}" message="{{errorText}}" rows="4" bindretry="onRetry" />
 
   <view wx:elif="{{home}}" class="gutter">
+    <!-- 结果待确认：断网、超时、门店出错 5xx 或重启小程序后，保留原编号与原请求供原样重提 -->
+    <view wx:for="{{pendingOps}}" wx:key="key" class="notice warn top-card">
+      <view>{{item.text}}</view>
+      <view class="t-caption">只能按原内容与原操作编号重新提交（门店按编号识别，不会重复提交）。</view>
+      <button
+        class="btn secondary block action-top"
+        hover-class="pressed"
+        hover-stay-time="120"
+        loading="{{resendingKey === item.key}}"
+        disabled="{{resendingKey !== ''}}"
+        data-kind="{{item.kind}}"
+        data-key="{{item.key}}"
+        bindtap="onResendPending"
+      >
+        原样重提
+      </button>
+    </view>
+
     <!-- 具有审批权限时显示切换：我的换机 / 待我审批 -->
     <view wx:if="{{canUse && canApprove}}" class="mode-switch">
       <view class="mode-btn {{mode === 'mine' ? 'on' : ''}}" data-mode="mine" bindtap="onSwitchMode">我的换机申请</view>
