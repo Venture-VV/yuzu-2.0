@@ -1,0 +1,161 @@
+import { resolve } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { useTemplate } from './test-db-mode';
+// @ts-expect-error CLI 只需 Node 内置模块
+import { pgArgs } from '../scripts/workspace/pg-client.mjs';
+// @ts-expect-error CLI 只需 Node 内置模块
+import { compareHandoff, officialOrigin } from '../scripts/workspace/source.mjs';
+// @ts-expect-error CLI 只需 Node 内置模块
+import { originOf, probe } from '../scripts/workspace/probe.mjs';
+// @ts-expect-error CLI 只需 Node 内置模块
+import { labArgs, localPort } from '../scripts/workspace/lab.mjs';
+
+describe('跨机器交接', () => {
+  const fact = { schema: 1, repository: 'tiebanyinshi/yuzu-2.0', head: 'a'.repeat(40), base: 'b'.repeat(40), files: ['a.ts'], tree: 'tree', lockSha256: 'lock' };
+  it('交接不依赖 JSON 字段先后，也不接受额外字段或遗漏', () => {
+    expect(compareHandoff(fact, Object.fromEntries(Object.entries(fact).reverse()))).toEqual({ match: true, head: fact.head, base: fact.base, files: 1 });
+    for (const change of [{ head: fact.base }, { base: fact.head }, { files: [] }, { lockSha256: 'other' }, { tree: null }, { action: 'run' }, { repository: undefined }])
+      expect(() => compareHandoff(fact, { ...fact, ...change })).toThrow('交接不一致');
+  });
+  it('打包只接受官方 Git 仓库', () => {
+    for (const prefix of ['https://github.com/', 'git@github.com:', 'ssh://git@github.com/']) expect(officialOrigin(prefix + fact.repository + '.git')).toBe(true);
+    for (const other of [null, 'yuzu.bundle', 'https://github.com/other/yuzu-2.0', 'https://github.com/' + fact.repository + '-old']) expect(officialOrigin(other)).toBe(false);
+  });
+});
+
+const expected = { instance: 'demo', commit: 'c'.repeat(40), version: '8.4.0' };
+const client = '/assets/index_1-2.js';
+const root = 'https://app.example.test';
+const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json; charset=utf-8' } });
+const js = (value: string) => new Response(value, { headers: { 'content-type': 'application/javascript' } });
+function transport(changes: Record<string, () => Response> = {}) {
+  const requests: string[] = [];
+  const get = async (url: string, options: RequestInit) => {
+    expect(options.method).toBe('GET');
+    expect(options.redirect).toBe('error');
+    expect(options.signal).toBeInstanceOf(AbortSignal);
+    expect(url.startsWith(root + '/')).toBe(true);
+    const path = url.slice(root.length);
+    requests.push(path);
+    if (changes[path]) return changes[path]();
+    switch (path) {
+      case '/api/ping':
+        return json({ ...expected, ok: true, client });
+      case '/api/health':
+        return json({ ...expected, ok: true, blobStore: { ok: true } });
+      case '/':
+        return new Response('<html><script type="module" src="' + client + '"></script>', { headers: { 'content-type': 'text/html' } });
+      case client:
+        return js('export {}');
+      default:
+        throw new Error('请求路径不正确');
+    }
+  };
+  return { get, requests };
+}
+
+describe('检查页面、心跳、查库与附件状态', () => {
+  it('同一版本、完整提交、实例与实际客户端脚本，附件未配置单独表示', async () => {
+    const { get, requests } = transport();
+    expect(await probe(root, expected, get)).toMatchObject({ ...expected, ok: true, db: true, blob: true, client, retries: [] });
+    expect(requests).toEqual(['/api/ping', '/api/health', '/', client]);
+    const noBlob = transport({ '/api/health': () => json({ ...expected, ok: true, blobStore: null }) });
+    expect((await probe(root, expected, noBlob.get)).blob).toBeNull();
+  });
+  it('仅一次连接重试并保留首错', async () => {
+    let count = 0;
+    const { get } = transport({
+      '/api/ping': () => {
+        if (!count++) throw new DOMException('超时', 'TimeoutError');
+        return json({ ...expected, ok: true, client });
+      },
+    });
+    expect((await probe(root, expected, get)).retries).toEqual([{ path: '/api/ping', code: 'TimeoutError' }]);
+    expect(count).toBe(2);
+    const failed = transport({
+      '/api/ping': () => {
+        throw new DOMException('无法连接', 'TimeoutError');
+      },
+    });
+    await expect(probe(root, expected, failed.get)).rejects.toThrow('重试次数 1');
+    expect(failed.requests).toHaveLength(2);
+  });
+  it('接口失败、字段漂移、正文异常、附件异常都不能报通过', async () => {
+    const changes: Record<string, () => Response>[] = [
+      { '/api/ping': () => json({ message: '不回显响应正文' }, 503) },
+      { '/api/ping': () => json({ ...expected, ok: true, client: '/assets/wrong.js' }) },
+      { '/api/health': () => json({ ...expected, ok: true, blobStore: { ok: false } }) },
+      { '/api/health': () => json({ ...expected, ok: true, instance: 'prod', blobStore: null }) },
+      { '/api/health': () => json({ ...expected, ok: true, commit: 'd'.repeat(40), blobStore: null }) },
+      { '/api/health': () => json({ ...expected, ok: true, version: '8.4.1', blobStore: null }) },
+      { '/api/health': () => json({ ...expected, ok: false, blobStore: null }) },
+      { '/api/health': () => new Response('{', { headers: { 'content-type': 'application/json' } }) },
+      { '/api/health': () => json('a'.repeat(524289)) },
+      { '/': () => new Response('<script src="/assets/../wrong.js"></script>', { headers: { 'content-type': 'text/html' } }) },
+      { [client]: () => js(' \n <html>') },
+      { [client]: () => js('   ') },
+      { [client]: () => json('fallback') },
+    ];
+    for (const change of changes) {
+      const { get, requests } = transport(change);
+      await expect(probe(root, expected, get)).rejects.toThrow(/响应|内容|超时|入口|附件|实例|脚本|JSON/);
+      expect(new Set(requests).size).toBe(requests.length);
+    }
+  });
+  it('不接受带参数、路径、登录信息或外部明文 HTTP 的地址', () => {
+    for (const u of ['http://app.example.test', root + '/path', root + '?x=1', root + '#x', 'https://test@app.example.test', 'file:///tmp']) expect(() => originOf(u)).toThrow();
+    expect(originOf('http://127.0.0.1:3333/')).toBe('http://127.0.0.1:3333');
+  });
+});
+
+describe('一次性库边界', () => {
+  it('逐个指定实际测试文件，按文件数限并发', () => {
+    const file = 'tests/inventory.test.ts';
+    expect(labArgs(['--workers=4', file])).toEqual({ files: [file], workers: 1 });
+    for (const args of [
+      [],
+      [file, file],
+      ['--workers=0', file],
+      ['--workers=2', '--workers=4', file],
+      ['--workers=8', file],
+      ['tests/none-unlisted.test.ts'],
+      ['tests/../inventory.test.ts'],
+      ['--watch'],
+    ])
+      expect(() => labArgs(args)).toThrow();
+  });
+  it('端口只接受唯一 IPv4 回环映射', () => {
+    expect(localPort('127.0.0.1:50123\n')).toBe(50123);
+    for (const port of ['0.0.0.0:1201', '127.0.0.1:2\n127.0.0.1:3', '127.0.0.1:0', '127.0.0.1:65536', '']) expect(() => localPort(port)).toThrow();
+  });
+  it('保留单库默认与并行配置，显式模板另限一次性库', () => {
+    const legacy = 'postgres://localhost:5432/yuzu-ci-test';
+    const temp = 'postgres://127.0.0.1:50000/yuzu_test_0123456789ab';
+    expect(useTemplate(1, false, legacy)).toBe(false);
+    expect(useTemplate(2, false, legacy)).toBe(true);
+    expect(useTemplate(1, true, temp)).toBe(true);
+    for (const url of [legacy, temp.replace('127.0.0.1', 'db.example.test'), temp + '?host=other', temp.replace('0123456789ab', 'prod')]) expect(() => useTemplate(1, true, url)).toThrow();
+    for (const url of [legacy + 'a'.repeat(53), legacy + '%22']) expect(() => useTemplate(4, false, url)).toThrow();
+  });
+});
+
+describe('测试容器内的 PostgreSQL 客户端', () => {
+  const port = 49001;
+  const db = 'yuzu_test_abc';
+  const file = resolve('test.dump');
+  const env = { PGHOST: '127.0.0.1', PGPORT: '49001', PGUSER: 'postgres', PGDATABASE: db };
+  const restore = (addr: string) => ['--no-owner', '--exit-on-error', '-d', addr, file];
+  it('只向同一个容器传合法库名，文件通过标准流', () => {
+    expect(pgArgs('pg_dump', ['-Fc', '-f', file], env, port)).toEqual({ dump: true, file, client: ['pg_dump', '-U', 'postgres', '-Fc', '-d', db] });
+    const fromUrl = pgArgs('pg_restore', restore('postgres://postgres@127.0.0.1:49001/' + db), {}, port);
+    expect(fromUrl).toEqual(pgArgs('pg_restore', restore(db), env, port));
+    expect(fromUrl.client).toEqual(['pg_restore', '-U', 'postgres', '--no-owner', '--exit-on-error', '-d', db]);
+  });
+  it('拒绝外部地址、错误端口、非测试库及不认识的参数', () => {
+    for (const input of ['prod', 'postgres://postgres@127.0.0.1:49002/' + db, 'postgres://postgres@db.example.test:49001/' + db, 'postgres://postgres@127.0.0.1:49001/' + db + '?x=1'])
+      expect(() => pgArgs('pg_restore', restore(input), env, port)).toThrow();
+    expect(() => pgArgs('pg_dump', ['-Fc', '-f', file], { ...env, PGPORT: '49003' }, port)).toThrow();
+    expect(() => pgArgs('pg_dump', ['-Fc', '-f', 'relative'], env, port)).toThrow();
+    expect(() => pgArgs('pg_restore', [...restore(db), 'extra'], env, port)).toThrow();
+  });
+});
