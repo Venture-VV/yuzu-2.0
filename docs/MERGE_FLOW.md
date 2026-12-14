@@ -52,7 +52,7 @@
 
 成熟团队的做法（第 4 节）：**不要求每个 PR 追上 `main`；改成先把「`main` + 这几个 PR」合在一起测，过了 `main` 才往前走。**
 
-在哪：`.github/workflows/merge-train.yml`（发车）、`scripts/ci/merge-train.mjs`（编组到到站）、`scripts/merge-pr.mjs`（上车、下车、直接合并）、`.github/workflows/ci.yml` 的列车模式（候选提交的全量）；用例 `tests/merge-train.test.ts`（拿临时的 git 仓当远端，把下面每种情形真跑一遍）。
+在哪：`.github/workflows/merge-train.yml`（发车）、`scripts/ci/merge-train.mjs`（编组到到站）、`scripts/merge-pr.mjs`（上车、下车、直接合并）、`.github/workflows/ci.yml` 的列车模式（候选提交的全量）；用例 `tests/merge-train*.test.ts`（拿临时的 git 仓当远端，把下面每种情形真跑一遍）。
 
 1. **上车**：PR 改成待审、自己的 CI（按改动挑选）通过后，`node scripts/merge-pr.mjs <PR 号> --queue`：核对通过就给 PR 加「上车」标签。**落后 `main` 不用管。** 上车以后不要再往分支推提交（推了就下车）。店主在 PR 页面右边直接加「上车」标签也一样。
 2. **编组**：加了标签就发车；同时只跑一趟，已经有一趟在跑时，后上车的由它接着带。列车按上车先后取最多 6 个 PR（带「插队」标签的排最前，只给修 `main` 红了与线上故障的 PR），在最新 `main` 上依次做合并提交（标题和 GitHub 的合并提交一样，`Merge pull request #号 from …`），把这一班的变更记录碎片并进 `CHANGELOG.md`（第 3.3 节），该递增版本号的再加一个版本号提交，得到一个候选提交。出不出版本的判断与 `release-tag.yml` 是同一套（`scripts/ci/next-release.mjs`）：有会进镜像的改动才递增末位；PR 自己升了中版本的直接用它。
