@@ -124,6 +124,13 @@ describe('一次性库边界', () => {
     ])
       expect(() => labArgs(args)).toThrow();
   });
+  it('门店时区仅接受一个有效的时区名，允许独立选择并发数', () => {
+    const file = 'tests/inventory.test.ts';
+    expect(labArgs([file, '--workers=2', '--timezone=Etc/GMT-1'])).toEqual({ files: [file], workers: 1, timezone: 'Etc/GMT-1' });
+    expect(labArgs(['--timezone=Asia/Shanghai', file]).timezone).toBe('Asia/Shanghai');
+    for (const args of [['--timezone='], ['--timezone=Nowhere/Shop'], ['--timezone=UTC', '--timezone=UTC'], ['--timezone=+18:00'], ['--timezone=Asia/Shanghai', '--workers=0']])
+      expect(() => labArgs([...args, file])).toThrow();
+  });
   it('已选 Docker 上下文优先，测试和备份固定到同一个本机套接字', () => {
     const local = 'unix:///var/run/docker.sock';
     const pipe = 'npipe:////./pipe/docker_engine';
