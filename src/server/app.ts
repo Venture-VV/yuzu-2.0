@@ -103,6 +103,7 @@ import { registerCustomFieldRoutes } from './modules/custom-fields';
 import { registerSalesInvoiceRoutes } from './modules/sales-invoices';
 import { registerPrintDesign } from './modules/print-design';
 import { registerDrinkCards } from './modules/drink-cards';
+import { registerDrinkCardImport } from './modules/drink-card-import';
 import { registerInvoiceQrRoutes } from './modules/invoice-qr';
 import { registerBankRoutes } from './modules/bank';
 import { registerPaymentBatchRoutes } from './modules/payment-batches';
@@ -594,6 +595,7 @@ export async function buildApp(sql: Sql, config: AppConfig): Promise<FastifyInst
   registerSalesInvoiceRoutes(app, deps);
   registerInvoiceQrRoutes(app, deps);
   registerDrinkCards(app, deps);
+  registerDrinkCardImport(app, deps);
   registerPrintDesign(app, deps);
   // 银行账户与网银流水（8.0.21）
   registerBankRoutes(app, deps);
