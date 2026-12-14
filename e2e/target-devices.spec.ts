@@ -1235,16 +1235,7 @@ const PAGES: Record<PageKey, (page: Page) => Promise<void>> = {
     await expect(page.getByTestId('dishes-list')).toBeVisible();
     await expect(page.getByTestId(`dish-row-${COMBO_DISH.name}`)).toContainText('套餐');
     await expectFits(page);
-    await expectOnScreen(page, [
-      'dishes-search',
-      'dishes-new',
-      'dishes-import-catalog',
-      'dishes-export',
-      'dishes-history',
-      `dish-edit-${SPICY.name}`,
-      `dish-price-${SPICY.name}`,
-      `dish-toggle-${SPICY.name}`,
-    ]);
+    await expectOnScreen(page, ['dishes-search', 'dishes-new', 'dishes-sheet', 'dishes-export', 'dishes-history', `dish-edit-${SPICY.name}`, `dish-price-${SPICY.name}`, `dish-toggle-${SPICY.name}`]);
     await expectOnScreen(page, [`dish-state-${COMBO_DISH.name}`, `dish-limit-${COMBO_DISH.name}`, `dish-price-text-${COMBO_DISH.name}`, `dish-toggle-${COMBO_DISH.name}`]);
     await page.getByTestId(`dish-edit-${SPICY.name}`).click();
     await expect(page.getByTestId('dish-editor')).toBeVisible();

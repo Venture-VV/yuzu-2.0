@@ -40,6 +40,8 @@ export const STORE_SCOPED_SETTING_KEYS = [
   'technician_rotas',
   // 菜品按菜限制能点的分区（2026-12-11，dish-zones.ts）：存的是这家店的分区编号，只读本店自己的那一份、不回落到全公司的
   'dish_zone_limits',
+  // 菜品 SKU 表的「其他包房」一列（店主 2026-12-14 SM4、SM27，dish-sheet.ts）：哪些菜在房态中心的房间里能点；按店存、不回落
+  'dish_room_orders',
 ] as const;
 
 export const STORE_CODE_PATTERN = /^[A-Z0-9]{2,8}$/;

@@ -603,6 +603,9 @@ export type AuditAction =
   | 'dish_restored'
   // 菜品理顺第 1 批（docs/DISH_UNIFY.md 第 3 节，LS12）：要清理的菜成批删除
   | 'dishes_cleanup'
+  // 菜品 SKU 表（店主 2026-12-14，dish-sheet.ts）：上传一份表、退回上一份
+  | 'dish_sheet_uploaded'
+  | 'dish_sheet_rolled_back'
   // 菜品理顺第 4d 批（docs/DISH_UNIFY.md 第 6 节，LS4）：同名菜确认合并
   | 'dishes_merged'
   // 8.1.16 菜品维护的「结果待确认」：确认作废一个操作编号（Codex 审查 d12390f 的 P1，docs/DISHES_V8115.md 第 9 节）
