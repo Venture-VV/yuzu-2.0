@@ -121,7 +121,7 @@ export const vipText = (g: { vip: boolean; vipLevel: number }) => (g.vip ? (g.vi
 
 export const CLEAN_TASK_STATUSES = ['assigned', 'done', 'replaced', 'dropped'] as const;
 export type CleanTaskStatus = (typeof CLEAN_TASK_STATUSES)[number];
-export const CLEAN_TASK_STATUS_LABELS: Record<CleanTaskStatus, string> = { assigned: '清扫中', done: '已完成', replaced: '已改派', dropped: '没打扫就结束' };
+export const CLEAN_TASK_STATUS_LABELS: Record<CleanTaskStatus, string> = { assigned: '查房中', done: '已完成', replaced: '已改派', dropped: '没打扫就结束' };
 export const CLEAN_MODE_LABELS: Record<'auto' | 'manual', string> = { auto: '一键分配', manual: '手动指派' };
 
 /** 待清的房间上挂着的清扫任务（看板卡片、详情用） */
@@ -134,34 +134,66 @@ export interface RoomCleanTaskView {
   assignedByName: string;
 }
 
-/** 能接清扫的服务员（选人、一键分配用）：当班的排前面；open 是手上还没做完的几间 */
-export interface CleanStaff {
+// ───────────── 查房员（店主 2026-12-14，docs/CRM_ROOM_FLOW.md 第 49 节） ─────────────
+// 待清的技师房、床位不再派给「能打扫的服务员」，改派给主管当天点的查房员（当天在班的康美部员工）；
+// 手动指派只在查房员里选，一键分配按床位均匀分给当天的查房员。
+
+/** 一张名单最多几位查房员 */
+export const MAX_INSPECTORS = 30;
+
+/** 一间房算几张床：房间容量（人），没填或填 0 的按 1 张算 */
+export const bedsOf = (capacity: number | null | undefined): number => Math.max(1, Math.floor(capacity ?? 1));
+
+/** 康美部的一位员工（设查房员、选人用）；查房员带着今天的工作量 */
+export interface InspectorStaff {
   id: number;
   name: string;
   username: string;
-  /** 今天排了班、打了上班卡没打下班卡（OA 考勤）；门店没用考勤的都算当班 */
+  /** OA 考勤：最近 16 小时里最后一张是上班卡；门店没用考勤的都算在班 */
   onDuty: boolean;
-  open: number;
+  /** 今天（营业日）的查房员 */
+  inspector: boolean;
+  /** 今天查完的：间数、床位数（派给他、点了「清洁完成」的） */
+  doneRooms: number;
+  doneBeds: number;
+  /** 手上还没查完的：间数、床位数 */
+  openRooms: number;
+  openBeds: number;
 }
 
-export interface CleanStaffList {
-  staff: CleanStaff[];
-  /** 这家店今天有没有考勤数据（没有的话当班就是全部能打扫的人） */
+export interface InspectorBoard {
+  /** 哪个营业日 */
+  date: string;
+  /** 这家店最近有没有考勤数据（没有的话康美部的都算在班） */
   attendance: boolean;
+  /** 本店康美部的员工（今天的查房员排前面，再按在班、工号先后）；今天的查房员后来调出康美部的也列着 */
+  staff: InspectorStaff[];
+}
+
+/** 查房员的工作量一句话：「今天查完 3 间（5 床）· 手上 1 间（2 床）」 */
+export function inspectorLoadText(s: Pick<InspectorStaff, 'doneRooms' | 'doneBeds' | 'openRooms' | 'openBeds'>): string {
+  const part = (rooms: number, beds: number) => `${rooms} 间${rooms ? `（${beds} 床）` : ''}`;
+  return `今天查完 ${part(s.doneRooms, s.doneBeds)} · 手上 ${part(s.openRooms, s.openBeds)}`;
 }
 
 /**
- * 一键均匀分配（需求 7）：待清最久的先分，每一间给手上任务最少的那位（一样多的按名单先后），分了就加一。
- * 已经有人在做的房间不动（手动指派覆盖自动分配，这里不改手动的结果）
+ * 一键分配（店主 2026-12-14：按床位、公平、每人每天差不多）：每位查房员的工作量 = 今天查完的床位 + 手上没查完的床位；
+ * 床位多的房先分（大的先放，最后几间小的用来找平），每一间给工作量最少的那位（床位一样少的给间数少的，再一样按名单先后），分了就加上这间的床位。
+ * 已经有人在查的房间不动（手动指派覆盖自动分配，这里不改手动的结果）
  */
-export function planCleanAssign(rooms: readonly { spaceId: number; dirtySince: string }[], staff: readonly { id: number; open: number }[]): { spaceId: number; staffId: number }[] {
+export function planInspectAssign(
+  rooms: readonly { spaceId: number; dirtySince: string; beds: number }[],
+  staff: readonly { id: number; beds: number; rooms: number }[],
+): { spaceId: number; staffId: number }[] {
   if (!staff.length) return [];
-  const load = staff.map((s, i) => ({ id: s.id, n: s.open, i }));
+  const load = staff.map((s, i) => ({ id: s.id, beds: s.beds, rooms: s.rooms, i }));
+  const lighter = (a: (typeof load)[number], b: (typeof load)[number]) => a.beds - b.beds || a.rooms - b.rooms || a.i - b.i;
   return [...rooms]
-    .sort((a, b) => new Date(a.dirtySince).getTime() - new Date(b.dirtySince).getTime() || a.spaceId - b.spaceId)
+    .sort((a, b) => b.beds - a.beds || new Date(a.dirtySince).getTime() - new Date(b.dirtySince).getTime() || a.spaceId - b.spaceId)
     .map((r) => {
-      const pick = load.reduce((best, s) => (s.n < best.n || (s.n === best.n && s.i < best.i) ? s : best));
-      pick.n += 1;
+      const pick = load.reduce((best, s) => (lighter(s, best) < 0 ? s : best));
+      pick.beds += r.beds;
+      pick.rooms += 1;
       return { spaceId: r.spaceId, staffId: pick.id };
     });
 }
