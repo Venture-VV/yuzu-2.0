@@ -83,7 +83,7 @@ async function setUp(page: Page): Promise<UsageRules> {
   return original;
 }
 
-/** 收拾：专用台位上开着的撤单、结束以后房态记的「待清」点清洁完成；规则放回原样；这位客人的明细作废、来访撤销 */
+/** 收拾：专用台位上开着的撤单、结束以后房态记的「待清」点清洁完成（待查的再查房完成）；规则放回原样；这位客人的明细作废、来访撤销 */
 async function tearDown(page: Page, original: UsageRules | null, tag: string | null) {
   const board = await getJson<UsageBoard>(page, '/api/usages/board');
   for (const s of board.spaces) if (SPACES.includes(s.code) && s.usage) await send(page, 'post', `/api/usages/${s.usage.id}/cancel`, { clientKey: randomUUID(), reason: 'E2E 收拾' });
@@ -92,6 +92,11 @@ async function tearDown(page: Page, original: UsageRules | null, tag: string | n
   for (const r of [...rc.tables, ...rc.rooms])
     if (SPACES.includes(r.code) && r.status === 'dirty' && r.spaceId !== null)
       await send(page, 'post', `/api/room-center/rooms/${r.spaceId}/cleaned`, { clientKey: randomUUID(), expectedVersion: r.version });
+  // 店主 2026-12-14：后台开着「先待查」（演示库默认开）的清洁完成以后待查，再点查房完成回到空闲
+  const after = await getJson<RoomCenterBoard>(page, '/api/room-center');
+  for (const r of [...after.tables, ...after.rooms])
+    if (SPACES.includes(r.code) && r.status === 'inspect' && r.spaceId !== null)
+      await send(page, 'post', `/api/room-center/rooms/${r.spaceId}/inspected`, { clientKey: randomUUID(), expectedVersion: r.version });
   if (original) {
     const pricing = Object.fromEntries(Object.entries(original.pricing).filter(([t]) => t !== TYPE));
     await send(page, 'put', '/api/admin/usage-rules', {

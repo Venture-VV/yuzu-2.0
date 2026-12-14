@@ -1,7 +1,7 @@
 /**
  * 房态新版（RoomDeskPage）的「这一单」：刷了手牌以后一步步定项目、房间、技师，回车派钟（或先开房候排）。
  * 8.3.23 从页面里拿出来（页面文件快到 1500 行的上限）；算法照柚子的登记框（room-center/RegisterDialog.tsx），后端还会再核一遍。
- * 正在安排时的 F 键：F2 选技师、F3 出单员、F4 档次、F5 过夜、F6 开始时间、F7 备注、F8 自动排房（看候选）、F10 人数。
+ * 正在安排时的 F 键：F2 选技师、F3 开单员（选填，店主 2026-12-14）、F4 档次、F5 过夜、F6 开始时间、F7 备注、F8 自动排房（看候选）、F10 人数。
  * CRM 房态流程优化 P01（店主 2026-12-08，docs/CRM_ROOM_FLOW.md）：需求 3 一次安排几位（人数、每位一张手牌，连着刷）、
  * 需求 5 自动排房（推荐的房号先填进输入框，回车确认）、需求 7 Esc 回到上一步（填过的都留着）。
  * 8.3.23 照旧版登记框补的（docs/FRONTLINE_ROOMS.md 第 2.10 节）：选了双价项目问专业价 / 资深价（跟技师等级走时只派这一档的技师）、
@@ -29,7 +29,7 @@ import {
 import { CALL_TYPE_LABELS, type CallType } from '@shared/technicians';
 import type { ImageRef } from '@shared/requests';
 import type { ServiceItem } from '@shared/types';
-import { api, errorMessage } from '../../lib/api';
+import { api } from '../../lib/api';
 import { serverNowMs } from '../../lib/serverClock';
 import { formatTime } from '../../lib/utils';
 import { stayLabel } from '../../components/GuestStay';
@@ -131,7 +131,7 @@ export interface ArrangeCtx {
   techs: BoardTechnician[];
   clock: ClockroomBoard | undefined;
   catalogItems: readonly ServiceItem[];
-  /** 出单员默认是自己（页面按登录名查好的） */
+  /** 登录账号自己的工号与名字（页面按登录名查好的）：开单员没填时记的就是它 */
   seller: { data?: RoomSellerLookup; isError: boolean; error: unknown };
   staffName: string;
   now: number;
@@ -168,8 +168,13 @@ export function useArrange(c: ArrangeCtx) {
   const waiting = !!order?.awaitTech || noneFree;
   const tech = waiting ? null : (named ?? queue[0] ?? null);
   const price = item ? priceFor(item, tech, rules, order?.tier ?? null) : null;
-  /** 出单员：默认是自己，F3 改（业绩记在出单员名下） */
+  /**
+   * 开单员（原「出单员」，店主 2026-12-14 改成选填、写在这一单最下面）：F3 或点那一行填，没填的服务端记这次登录的系统账号。
+   * sellerNow 照旧给休息大厅、加项那几处用（填了的是填的，没填的是自己）
+   */
   const sellerNow = order?.seller ?? c.seller.data ?? null;
+  /** 没填开单员时记的那个登录账号（页面按登录名查好的；还没查回来写显示名） */
+  const selfText = c.seller.data ? `${c.seller.data.no} ${c.seller.data.name}` : c.staffName;
   const askNight = !!room && asksOvernight(room.kind, room.businessType);
   const op = useFrontdeskOp<RoomCenterBoard | true>({ type: 'bill_post', visitId: order?.guest.visitId ?? null, staffName: c.staffName, pick: foundPosted });
   /** 留夜确认单还在上传（店主 2026-12-11）：传完才派钟，免得照片没跟上这一单 */
@@ -332,7 +337,11 @@ export function useArrange(c: ArrangeCtx) {
       if (!(await askJoin(p, cur))) return;
       return setOrder((o) => (o ? { ...o, roomKey: typed.key, join: true, back: null, autoRoom: false } : o));
     }
-    if (!canHost(typed)) return no(`${roomName(typed)}现在是「${ROOM_STATUS_LABELS[typed.status]}」，不能安排`, typed.status === 'dirty' ? '先清洁完成再用' : '换一间空着的技师房或床位');
+    if (!canHost(typed))
+      return no(
+        `${roomName(typed)}现在是「${ROOM_STATUS_LABELS[typed.status]}」，不能安排`,
+        typed.status === 'dirty' ? '先清洁完成再用' : typed.status === 'inspect' ? '查房员点「查房完成」以后再用' : '换一间空着的技师房或床位',
+      );
     if (typed.booking && bookingClash(typed, nowMs, minutes)) {
       return no(
         `${roomName(typed)}这个时段已有预约 ${typed.booking.bookingNo}（${typed.booking.guest}，${formatTime(typed.booking.startsAt)}–${formatTime(typed.booking.endsAt)}）`,
@@ -472,15 +481,20 @@ export function useArrange(c: ArrangeCtx) {
     if (c.clock?.rules.skipNeedsReason && reason.trim().length < 2) return c.bad('写一下原因，至少 2 个字');
     setOrder({ ...order, techId: t.id, call: 'rotation', skipReason: reason.trim() || null, awaitTech: false, back: null });
   };
-  /** F3 改出单员：输工号（或系统账号的登录名），柚子核对是谁 */
+  /** F3（或点「开单员」那一行）填开单员：输工号（或系统账号的登录名），柚子核对是谁；清空了回到「没填，记登录账号」 */
   const pickSeller = async () => {
     if (!order) return;
-    const v = await kit.askFor({ title: '出单员', prompt: `输出单员的工号（现在是 ${sellerNow ? `${sellerNow.no} ${sellerNow.name}` : '没有'}；业绩记在出单员名下）`, placeholder: '工号' });
-    if (!v?.trim()) return;
+    const now = order.seller ? `${order.seller.no} ${order.seller.name}` : `没填（记登录账号 ${selfText}）`;
+    const v = await kit.askFor({ title: '开单员（选填）', prompt: `输开单员的工号（现在：${now}；不填记这次登录的系统账号）`, placeholder: '工号，空着记登录账号' });
+    if (v === null) return;
+    if (!v.trim()) {
+      setOrder((o) => (o ? { ...o, seller: null } : o));
+      return no(`开单员没填：记登录账号 ${selfText}`);
+    }
     try {
       const got = await api.get<RoomSellerLookup>(`/api/room-center/seller?no=${encodeURIComponent(v.trim())}`);
       setOrder((o) => (o ? { ...o, seller: got } : o));
-      no(`出单员改成 ${got.no} ${got.name}`);
+      no(`开单员：${got.no} ${got.name}`);
     } catch (e) {
       c.fail(`员工名单里没有「${v.trim()}」`, e);
     }
@@ -618,7 +632,6 @@ export function useArrange(c: ArrangeCtx) {
   /** 派钟（或先开房候排）：项目挂到手牌、房间占住、通知技师到房；技师到房核对手牌以后才开始计时 */
   const dispatch = async () => {
     if (!order || !item || !room || !price || price.unit === null) return;
-    if (!sellerNow) return c.bad('出单员的工号没核对上', c.seller.isError ? errorMessage(c.seller.error) : '稍等一下再按回车');
     const where = roomName(room);
     if (!waiting && !tech) return;
     const start = startModeOf(order.start, { tagCheck: !!c.board?.tagCheck, awaitTech: waiting });
@@ -636,7 +649,8 @@ export function useArrange(c: ArrangeCtx) {
         callType: waiting ? 'rotation' : order.call,
         skipReason: !waiting && order.call === 'rotation' && order.skipReason ? order.skipReason : undefined,
         awaitTech: waiting ? true : undefined,
-        sellerNo: sellerNow.no,
+        // 开单员选填：没填的送空，服务端记这次登录的系统账号
+        sellerNo: order.seller?.no ?? '',
         overnight: askNight && order.overnight,
         note: order.note,
         start,
@@ -647,7 +661,7 @@ export function useArrange(c: ArrangeCtx) {
         ...(order.autoRoom && !order.join ? { autoRoom: true } : {}),
       },
       tagCodes: [order.guest.tagCode],
-      summary: `房态登记 ${where}：${item.name}（${waiting ? '暂不指定技师 · 候排' : `${techLabel(tech!)} · ${CALL_TYPE_LABELS[order.call]}`}，出单员 ${sellerNow.no}）${askNight && order.overnight ? '（过夜）' : ''}${start === 'later' ? '' : `（${ROOM_START_LABELS[start]}）`}`,
+      summary: `房态登记 ${where}：${item.name}（${waiting ? '暂不指定技师 · 候排' : `${techLabel(tech!)} · ${CALL_TYPE_LABELS[order.call]}`}，开单员 ${order.seller?.no ?? '没填（记登录账号）'}）${askNight && order.overnight ? '（过夜）' : ''}${start === 'later' ? '' : `（${ROOM_START_LABELS[start]}）`}`,
       amount: waiting ? null : price.unit,
     }));
     if (!done) return;
@@ -739,7 +753,7 @@ export function useArrange(c: ArrangeCtx) {
     }
     if (key === 'F10') return void pickParty();
     if (key === 'F11') return turnVip();
-    no('正在安排项目', 'F2 选技师 / 改点钟，F3 出单员，F4 档次，F5 过夜，F6 开始时间，F7 备注，F8 自动排房，F10 人数，F11 VIP 队列，Enter 确认，Esc 上一步');
+    no('正在安排项目', 'F2 选技师 / 改点钟，F3 开单员（选填），F4 档次，F5 过夜，F6 开始时间，F7 备注，F8 自动排房，F10 人数，F11 VIP 队列，Enter 确认，Esc 上一步');
   };
 
   const need = missing ? ORDER_STEP_LABELS[missing] : null;
@@ -774,7 +788,9 @@ export function useArrange(c: ArrangeCtx) {
         // 店主 2026-12-12：项目、房间两行点一下开弹窗按分类点选（与敲字并存）
         {
           k: '项目',
-          v: item ? `${item.name} · ${item.durationMinutes ?? '—'} 分钟${price?.unit != null ? ` · ${formatYuan(price.unit)}` : ''}` : '还没定：敲项目名或首字母',
+          v: item
+            ? `${item.name} · ${item.durationMinutes ?? '—'} 分钟${price?.unit != null ? ` · ${formatYuan(price.unit)}` : ''}${price && item.prices.length > 1 ? ` · ${tierLabel(item, price.tier)}` : ''}`
+            : '还没定：敲项目名或首字母',
           ok: !!item,
           pick: () => openPick('item'),
         },
@@ -819,20 +835,18 @@ export function useArrange(c: ArrangeCtx) {
           ok: (!!tech || waiting) && !!item,
         },
         {
-          k: '出单',
-          v: sellerNow
-            ? `${sellerNow.no} ${sellerNow.name}${order.seller ? '' : '（自己）'}${price && item && item.prices.length > 1 ? ` · ${tierLabel(item, price.tier)}` : ''}`
-            : c.seller.isError
-              ? '工号没核对上：按 F3 填出单员'
-              : '核对中…',
-          ok: !!sellerNow,
-        },
-        {
           k: '开始',
           v: `${startText(order.start, order.ago, c.now, startRules)}${startProblem(startModeOf(order.start, startRules), tech) ? `（${tech?.techNo} 号在钟上，不能补记：按 F6 换）` : ''}`,
           ok: true,
         },
         { k: '备注', v: order.note || '没写（选填：F7 写，例如客人的偏好）', ok: true },
+        // 店主 2026-12-14：开单员写在最下面，选填；没填的记这次登录的系统账号
+        {
+          k: '开单员',
+          v: order.seller ? `${order.seller.no} ${order.seller.name}` : `没填：记登录账号 ${selfText}（选填）`,
+          ok: true,
+          fill: { run: () => void pickSeller(), kbd: 'F3' },
+        },
       ];
 
   return {

@@ -34,7 +34,7 @@ import {
 } from '@shared/room-center';
 import { CALL_TYPE_LABELS, CALL_TYPES } from '@shared/technicians';
 import type { UsageDetail } from '@shared/usages';
-import type { RoomCenterRules } from '@shared/room-center-rules';
+import { isWormholeType, type RoomCenterRules } from '@shared/room-center-rules';
 import type { Db, Tx } from '../db';
 import { writeAudit } from '../lib/audit';
 import type { Deps, OpContext } from '../lib/context';
@@ -112,6 +112,8 @@ export function assertOpenable(x: { room: RoomFacts; st: RoomStatusFacts; label:
     throw conflict('ROOM_IN_USE', `${label} 这个时段已有有效订单${who}，请换一间；同一间房再加一位客人，点开这间房用「同房加人」`, { conflicts: list });
   }
   if (st.dirty) throw conflict('ROOM_DIRTY', `${label} 待清，点「清洁完成」以后才能用`);
+  // 店主 2026-12-14：待清 → 待查 → 空闲，查房完成以前同样不能开
+  if (st.inspect) throw conflict('ROOM_INSPECT', `${label} 待查，查房员点「查房完成」以后才能用`);
 }
 
 const tagsOf = (guests: GuestFact[]) => guests.map((g) => g.visit.tagCode);
@@ -183,13 +185,21 @@ export async function roomActionOf(db: Db, eventId: number): Promise<RoomActionR
  */
 export async function findSeller(db: Db, no: string): Promise<RoomSellerLookup> {
   const key = no.trim();
-  if (!key) throw unprocessable('SELLER_REQUIRED', '请填写出单员的工号');
+  if (!key) throw unprocessable('SELLER_REQUIRED', '请填写开单员的工号');
   const [emp] = await db<{ empNo: string; name: string }[]>`SELECT emp_no, name FROM canteen_employees WHERE emp_no = upper(${key}) AND active`;
   if (emp) return { no: emp.empNo, name: emp.name };
   const [st] = await db<{ username: string; displayName: string }[]>`
     SELECT username, display_name FROM staff WHERE username = lower(${key}) AND active AND NOT system`;
   if (st) return { no: st.username, name: st.displayName };
-  throw unprocessable('SELLER_NOT_FOUND', `没有工号「${key}」的在职员工：出单员填员工名单里的工号，或系统账号的登录名`);
+  throw unprocessable('SELLER_NOT_FOUND', `没有工号「${key}」的在职员工：开单员填员工名单里的工号，或系统账号的登录名（不填记登录账号）`);
+}
+
+/**
+ * 开单员（店主 2026-12-14：开房、项目安排出单时在下面填「开单员」，选填）：填了的照 findSeller 核对，
+ * 没填的记这次登录的系统账号（登录名、显示名），不再要求页面先核对自己的工号
+ */
+export async function sellerOf(db: Db, no: string, ctx: Pick<OpContext, 'actor'>): Promise<RoomSellerLookup> {
+  return no.trim() ? findSeller(db, no) : { no: ctx.actor.username, name: ctx.actor.displayName };
 }
 
 // ───────────────────────── 登记 ─────────────────────────
@@ -211,7 +221,8 @@ export const RegisterInput = z
     skipReason: z.string().trim().max(100, '原因最多 100 字').optional(),
     /** 8.2.37 5.1：轮钟先开房、暂不指定技师（候排），房间进「待排钟」，有空闲技师时再补排。不带时与以前的请求一样（摘要不变） */
     awaitTech: z.boolean().optional(),
-    sellerNo: z.string('请填写出单员的工号').trim().min(1, '请填写出单员的工号').max(MAX_SELLER_NO, `工号最多 ${MAX_SELLER_NO} 位`),
+    /** 开单员（原「出单员」）的工号。店主 2026-12-14：选填，空着记这次登录的系统账号（`sellerOf`） */
+    sellerNo: z.string('开单员的工号不正确').trim().max(MAX_SELLER_NO, `工号最多 ${MAX_SELLER_NO} 位`).default(''),
     note: z.string().trim().max(MAX_ROOM_NOTE, `备注最多 ${MAX_ROOM_NOTE} 字`).default(''),
     /** 开始时间：现在开始 / 已经开始了（补记几点开始的）/ 稍后上钟（先占房，技师到了再点上钟） */
     start: z.enum(['now', 'at', 'later'], '请选择开始时间'),
@@ -315,7 +326,7 @@ export async function prepareRegister(
   if (rules.tagCheck && input.start !== 'later') {
     throw unprocessable('TAG_CHECK_REQUIRED', '技师到房与客人核对手牌后才开始计时：开始时间请选「稍后上钟」（后台「房态中心规则」里可以关掉到房核对）');
   }
-  const seller = await findSeller(tx, input.sellerNo);
+  const seller = await sellerOf(tx, input.sellerNo, ctx);
   // 价目表的项目（重做第五批，PC23）：时长由项目带出，不自选钟数——一次登记一个项目
   const [picked] = await tx<{ catalogKey: string | null; durationMinutes: number | null; name: string }[]>`
     SELECT catalog_key, duration_minutes, name FROM service_items WHERE id = ${input.itemId}`;
@@ -1050,10 +1061,10 @@ export const MaintenanceInput = z.object({
   expectedVersion,
 });
 
-type StateChange = 'maintenance' | 'restore' | 'dirty' | 'cleaned';
+type StateChange = 'maintenance' | 'restore' | 'dirty' | 'cleaned' | 'inspected';
 
 /**
- * 改房态的四样共用的外壳：带操作编号（space_state）；锁房态行、核对版本号与房间种类（客房不在这里改），写完加版本号、记事件与审计。
+ * 改房态的五样共用的外壳：带操作编号（space_state）；锁房态行、核对版本号与房间种类（客房不在这里改），写完加版本号、记事件与审计。
  * request 是原请求（摘要按除操作编号以外的内容算：同一个编号换了内容拒绝）
  */
 async function changeState(
@@ -1070,9 +1081,14 @@ async function changeState(
     assertRoomVersion(x.version, request.expectedVersion, x.label);
     if (x.kind === 'hotel') throw unprocessable('ROOM_IS_HOTEL', HOTEL_ELSEWHERE);
     const detail = { room: x.label, ...(await apply(tx, x, at)) };
-    // 待清指排（房态优化需求 7，room-clean.ts）：清洁完成的记「已完成」（点的人），设了维修的记「没打扫就结束」
-    if (kind === 'cleaned' || kind === 'maintenance') {
-      await tx`UPDATE room_clean_tasks SET status = ${kind === 'cleaned' ? 'done' : 'dropped'}, ended_by = ${ctx.actor.id}, ended_at = ${at} WHERE space_id = ${spaceId} AND status = 'assigned'`;
+    // 待清、待查的指派（房态优化需求 7，店主 2026-12-14 分清房员、查房员两套；room-clean.ts）：清洁完成的打扫、查房完成的查房记「已完成」（点的人），
+    // 设了维修、查房不合格标回待清的记「没打扫就结束」（还挂着的别的指派一起结束；每分钟的任务也会收）
+    if (kind === 'cleaned' || kind === 'inspected') {
+      await tx`UPDATE room_clean_tasks SET status = 'done', ended_by = ${ctx.actor.id}, ended_at = ${at}
+        WHERE space_id = ${spaceId} AND status = 'assigned' AND kind = ${kind === 'cleaned' ? 'clean' : 'inspect'}`;
+    }
+    if (kind !== 'restore') {
+      await tx`UPDATE room_clean_tasks SET status = 'dropped', ended_by = ${ctx.actor.id}, ended_at = ${at} WHERE space_id = ${spaceId} AND status = 'assigned'`;
     }
     await bumpRoomVersion(tx, [spaceId], ctx.actor.id, at);
     const eventId = await logRoomEvent(tx, { spaceId, kind, detail, staffId: ctx.actor.id, at });
@@ -1124,19 +1140,25 @@ export async function restoreRoom(deps: Deps, spaceId: number, raw: unknown, ctx
 
 export const DirtyInput = z.object({ clientKey, expectedVersion, note: z.string().trim().max(MAX_ROOM_NOTE, `说明最多 ${MAX_ROOM_NOTE} 字`).default('') });
 
-/** 手动标成待清（客人弄脏了、借用过）：空闲、已预订的房间才用得着 */
+/**
+ * 手动标成待清（客人弄脏了、借用过）：空闲、已预订的房间才用得着。
+ * 店主 2026-12-14：待查的也能标回待清（查房不合格，重新打扫；查房的指派没查就结束）
+ */
 export async function markDirty(deps: Deps, spaceId: number, raw: unknown, ctx: OpContext): Promise<void> {
   const input = parse(DirtyInput, raw);
   await changeState(deps, spaceId, input, 'dirty', ctx, async (tx, x, at) => {
     // 店主 2026-12-11 追加第 1 条：有登记的客人、钟都做完了的房间也能马上转待清——那是退房（按规则结房费），页面走退房；这里只收空闲、已预订的
     if (x.st.inUse) throw conflict('ROOM_NOT_FREE', `${x.label} 还有客人：钟都做完了的点「退房」马上转待清（按规则结房费），不用等自动转待清`);
-    if (x.st.status !== 'free' && x.st.status !== 'booked') throw conflict('ROOM_NOT_FREE', `${x.label} 现在不是空闲，不用标待清，请刷新`);
-    await tx`UPDATE space_room_states SET dirty_at = ${at}, dirty_note = ${input.note} WHERE space_id = ${spaceId}`;
-    return input.note ? { note: input.note } : {};
+    if (x.st.status !== 'free' && x.st.status !== 'booked' && x.st.status !== 'inspect') throw conflict('ROOM_NOT_FREE', `${x.label} 现在不是空闲，不用标待清，请刷新`);
+    await tx`UPDATE space_room_states SET dirty_at = ${at}, dirty_note = ${input.note}, inspect_at = NULL WHERE space_id = ${spaceId}`;
+    return { ...(input.note ? { note: input.note } : {}), ...(x.st.status === 'inspect' ? { fromInspect: true } : {}) };
   });
 }
 
-/** 清洁完成：待清 → 空闲（今天有预订的回到已预订） */
+/**
+ * 清洁完成：待清 → 空闲（今天有预订的回到已预订）。
+ * 店主 2026-12-14：房态中心规则「清洁完成以后要查房」开着（默认）时转「待查」，等查房员查房完成；虫洞位按清洁时段打扫，不查房
+ */
 export async function markCleaned(deps: Deps, spaceId: number, raw: unknown, ctx: OpContext): Promise<void> {
   const input = parse(VersionInput, raw);
   await changeState(deps, spaceId, input, 'cleaned', ctx, async (tx, x, at) => {
@@ -1144,7 +1166,19 @@ export async function markCleaned(deps: Deps, spaceId: number, raw: unknown, ctx
     if (!x.st.dirty) throw conflict('ROOM_NOT_DIRTY', `${x.label} 不是待清，请刷新`);
     // 记成「最近一次用完」以后的时刻（两台电脑的钟差一点也不会刚点完又变回待清）
     const cleanedAt = new Date(Math.max(at.getTime(), x.room.lastUsedAt ? new Date(x.room.lastUsedAt).getTime() : 0));
-    await tx`UPDATE space_room_states SET cleaned_at = ${cleanedAt}, dirty_at = NULL, dirty_note = '' WHERE space_id = ${spaceId}`;
-    return { since: x.room.lastUsedAt };
+    const rules = await loadRoomCenterRules(tx);
+    const inspect = rules.inspectStep && !isWormholeType(rules, x.room.space.businessType);
+    await tx`UPDATE space_room_states SET cleaned_at = ${cleanedAt}, dirty_at = NULL, dirty_note = '', inspect_at = ${inspect ? cleanedAt : null} WHERE space_id = ${spaceId}`;
+    return { since: x.room.lastUsedAt, ...(inspect ? { inspect: true } : {}) };
+  });
+}
+
+/** 查房完成（店主 2026-12-14）：待查 → 空闲（今天有预订的回到已预订）；查房的指派记「已完成」（点的人） */
+export async function markInspected(deps: Deps, spaceId: number, raw: unknown, ctx: OpContext): Promise<void> {
+  const input = parse(VersionInput, raw);
+  await changeState(deps, spaceId, input, 'inspected', ctx, async (tx, x) => {
+    if (x.st.status !== 'inspect') throw conflict('ROOM_NOT_INSPECT', `${x.label} 不是待查，请刷新`);
+    await tx`UPDATE space_room_states SET inspect_at = NULL WHERE space_id = ${spaceId}`;
+    return { since: x.st.inspectSince };
   });
 }

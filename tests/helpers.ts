@@ -80,6 +80,10 @@ export async function setup(options: { keepDefaultSwitches?: boolean } = {}): Pr
   // 8.1.15 的实体卡押金默认 20 元：之前的用例发卡不收押金（也不开班），这里设成不收，
   // 押金的行为由 tests/member-card-types.test.ts 单独验证（那里改回 20 元）
   await sql`INSERT INTO settings (key, value) VALUES ('member_form_rules', ${sql.json({ cardDeposit: 0 })})`;
+  // 房态「待查」（店主 2026-12-14，docs/CRM_ROOM_FLOW.md 第 50 节）默认开：清洁完成以后先待查、查房完成才空闲。之前的用例按清洁完成即空闲编写，
+  // 这里关上（只改这一项，规则里别的照默认），待查的行为由 tests/room-inspect.test.ts 打开了验证
+  await sql`INSERT INTO settings (key, value) VALUES ('room_center_rules', ${sql.json({ inspectStep: false })})
+    ON CONFLICT (key) DO UPDATE SET value = settings.value || EXCLUDED.value`;
   // 交班盲点（收银台改版 CX72，迁移 930）默认开：之前的用例按交班直接看应有现金的口径编写，这里关上，
   // 默认开由 tests/cashier-cx72-75.test.ts（那里去掉这一项再看默认）、迁移 930 由 tests/upgrade-shift-blind.test.ts 单独验证。
   // 扫码通道正常时不许手工登记微信 / 支付宝（CX74）默认开：用例里的扫码收款是模拟的、一直「正常」，之前的用例按手工登记微信的口径编写，
@@ -627,6 +631,8 @@ export const ALL_MIGRATIONS: readonly string[] = [
   '887_cost_card_quick_validate.sql',
   '888_cost_card_imports.sql',
   '889_cost_card_imports_validate.sql',
+  '890_room_inspect_step.sql',
+  '891_room_inspect_step_validate.sql',
   '900_kitchen_tickets.sql',
   '901_kitchen_tickets_validate.sql',
   '902_kitchen_pass.sql',
@@ -698,6 +704,7 @@ export const ALL_MIGRATIONS: readonly string[] = [
   '986_room_desk_1211_validate.sql',
   '987_space_delete.sql',
   '988_space_delete_validate.sql',
+  '989_room_clean_task_kind.sql',
   '990_room_terminal.sql',
   '991_room_terminal_validate.sql',
 ];

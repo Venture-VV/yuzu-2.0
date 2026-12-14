@@ -31,17 +31,21 @@ const OWNER: Permission[] = [
 const canOf = (perms: Permission[]) => (p: Permission) => perms.includes(p);
 
 describe('主导航的业务域', () => {
-  it('七组按需求的顺序：前台、餐饮、房态、技师、会员、财务、设置；每页在对的组里', () => {
+  it('九组按需求的顺序：前台、餐饮、康美养生、项目安排、休闲娱乐、技师、会员、财务、设置；每页在对的组里（店主 2026-12-14：「房态」拆成三组）', () => {
     const nav = visibleStoreNav(canOf(OWNER), session({ permissions: OWNER }));
-    expect(nav.map((d) => d.label)).toEqual(['前台', '餐饮', '房态', '技师', '会员', '财务', '设置']);
+    expect(nav.map((d) => d.label)).toEqual(['前台', '餐饮', '康美养生', '项目安排', '休闲娱乐', '技师', '会员', '财务', '设置']);
+    // 「房态」这一组不要了：三组各只有一个入口（侧栏上直接是那一页的链接）
+    expect(nav.find((d) => d.label === '房态')).toBeUndefined();
+    for (const key of ['kangmei', 'arrange', 'leisure']) expect(nav.find((d) => d.key === key)!.items, key).toHaveLength(1);
     const where = Object.fromEntries(nav.flatMap((d) => d.items.map((i) => [i.label, d.label])));
     expect(where).toMatchObject({
       发卡台: '前台',
       收银台: '前台',
       预约: '前台',
       餐饮: '餐饮',
-      康美养生: '房态',
-      休闲娱乐: '房态',
+      康美养生: '康美养生',
+      项目安排: '项目安排',
+      休闲娱乐: '休闲娱乐',
       钟房: '技师',
       会员: '会员',
       客户部: '会员',
@@ -60,11 +64,10 @@ describe('主导航的业务域', () => {
   it('功能没开、没有权限的入口不显示，空了的组整组不显示', () => {
     const off = visibleStoreNav(canOf(OWNER), session({ technicians: false, dining: false, rooms: false, permissions: OWNER }));
     // 房态中心（8.1.16）不看客房功能开没开：技师服务的房间、派对房、大厅都在里面
-    expect(off.map((d) => d.label)).toEqual(['前台', '房态', '会员', '财务', '设置']);
-    // 休闲娱乐（8.2.20）：有房态操作就有，不看客房功能
+    // 休闲娱乐（8.2.20）：有房态操作就有，不看客房功能；项目安排要技师功能开着
     // 第二份文档需求 3（店主 2026-12-09）：房态中心改名「康美养生」
-    expect(off.find((d) => d.label === '房态')!.items.map((i) => i.label)).toEqual(['康美养生', '休闲娱乐']);
-    // 只管打扫的后勤：房态这一组是康美养生（原来的「客房」页并进来了）与休闲娱乐的房间（没有开单权限，直接进「房间」那一页）
+    expect(off.map((d) => d.label)).toEqual(['前台', '康美养生', '休闲娱乐', '会员', '财务', '设置']);
+    // 只管打扫的后勤：康美养生（原来的「客房」页并进来了）与休闲娱乐的房间（没有开单权限，直接进「房间」那一页）
     const housekeep: Permission[] = ['room.housekeep'];
     const hk = visibleStoreNav(canOf(housekeep), session({ permissions: housekeep })).flatMap((d) => d.items);
     expect(hk.map((i) => [i.label, i.to])).toEqual([
@@ -80,9 +83,11 @@ describe('主导航的业务域', () => {
       const perms: Permission[] = ['room.housekeep', perm];
       expect(visibleStoreNav(canOf(perms), session({ rooms: false, permissions: perms })).flatMap((d) => d.items.map((i) => i.label))).toContain('康美养生');
     }
-    expect(storeDomainOf('/crm/room-center')).toBe('rooms');
+    expect(storeDomainOf('/crm/room-center')).toBe('kangmei');
     expect(storePageOf('/crm/room-center')?.label).toBe('康美养生');
-    expect(storeDomainOf('/crm/leisure/rooms')).toBe('rooms');
+    expect(storeDomainOf('/crm/room-arrange')).toBe('arrange');
+    expect(storeDomainOf('/crm/leisure')).toBe('leisure');
+    expect(storeDomainOf('/crm/leisure/rooms')).toBe('leisure');
     // 只有管家职责的后勤：会员这一组只剩「管家」，加上所有岗位都能看的差评公示与导览
     const concierge: Permission[] = ['concierge.read', 'guide.view'];
     const nav = visibleStoreNav(canOf(concierge), session({ permissions: concierge }));

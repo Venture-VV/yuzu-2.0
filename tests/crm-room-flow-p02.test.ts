@@ -300,7 +300,8 @@ describe('需求 12「项目安排」一次出单', () => {
     callType,
     expectedTotal: 19800,
   });
-  const batch = (rows: unknown[], clientKey = randomUUID()) => api(ctx.app, ctx.clerk, 'POST', '/api/room-center/arrange-batch', { clientKey, sellerNo: 'clerk', start: 'now', rows });
+  const batch = (rows: unknown[], clientKey = randomUUID(), cookie = ctx.clerk, sellerNo = 'clerk') =>
+    api(ctx.app, cookie, 'POST', '/api/room-center/arrange-batch', { clientKey, sellerNo, start: 'now', rows });
   const idleQueue = async (except: number[]) =>
     ((await api(ctx.app, ctx.clerk, 'GET', '/api/clockroom')).body as ClockroomBoard).technicians
       .filter((t) => t.state === 'on' && !t.busy && !t.suspendedAt && !except.includes(t.id))
@@ -337,15 +338,20 @@ describe('需求 12「项目安排」一次出单', () => {
     for (const code of ['S401', 'S403']) await release(code);
   });
 
-  it('同一间房：轮钟的行写在点钟的前面——点钟的先派、先进房，轮钟的那位按同房加人，照样出单', async () => {
+  it('同一间房：轮钟的行写在点钟的前面——点钟的先派、先进房，轮钟的那位按同房加人，照样出单；开单员没填记登录账号', async () => {
     const [a, b] = [await enter(), await enter()];
     const rotation = (await idleQueue([tech['01']!]))[0]!;
-    const r = await batch([row(a.tagCode, 'S401', rotation.id, 'rotation'), row(b.tagCode, 'S401', tech['01']!)]);
+    // 开单员选填（店主 2026-12-14）：这一批没填，每一单都记这次登录的系统账号（店主登录出的单）
+    const r = await batch([row(a.tagCode, 'S401', rotation.id, 'rotation'), row(b.tagCode, 'S401', tech['01']!)], randomUUID(), ctx.owner, '');
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     const s401 = await room('S401');
     expect(s401.guests.map((g) => g.tagCode).sort()).toEqual([a.tagCode, b.tagCode].sort());
     expect(s401.guests.find((g) => g.tagCode === a.tagCode)!.sessions[0]!.techNo).toBe(rotation.techNo);
     expect(s401.guests.find((g) => g.tagCode === b.tagCode)!.sessions[0]!.techNo).toBe('01');
+    expect(s401.guests.map((g) => [g.sellerNo, g.sellerName])).toEqual([
+      ['owner', '测试店主'],
+      ['owner', '测试店主'],
+    ]);
     await release('S401');
   });
 

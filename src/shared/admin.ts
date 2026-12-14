@@ -139,7 +139,8 @@ export const ADMIN_GROUPS: readonly { key: string; title: string; board: AdminBo
   { key: 'overview', title: '概览', board: 'crm', items: ['home', 'dashboard'] },
   { key: 'rules', title: '规则中心', board: 'crm', items: ['settings', 'rules', 'dictionaries'] },
   { key: 'members', title: '会员与营销', board: 'crm', items: ['membership', 'coupons', 'gifts'] },
-  { key: 'business', title: '营业项目', board: 'crm', items: ['products', 'catalog', 'tags', 'technicians', 'dining', 'emenu', 'printDesign', 'rooms', 'bookings'] },
+  // 店主 2026-12-14：「电子菜单」「标签与票据」从这里挪到 Design 的「品牌与设计」（地址、权限不变，docs/BOARDS.md 第 2 节）
+  { key: 'business', title: '营业项目', board: 'crm', items: ['products', 'catalog', 'tags', 'technicians', 'dining', 'rooms', 'bookings'] },
   { key: 'venue', title: '场地、设备与线上', board: 'crm', items: ['spaces', 'devices', 'mp'] },
   { key: 'erpSystem', title: '主体、接口与审计', board: 'erp', items: ['stores', 'integrations', 'opening', 'audit'] },
   {
@@ -150,7 +151,7 @@ export const ADMIN_GROUPS: readonly { key: string; title: string; board: AdminBo
   },
   // 8.2.42（店主 2026-11-30）：柚子饭堂、安保巡场从「人员与行政」移进「应用工作台」
   { key: 'apps', title: '应用工作台', board: 'wcp', items: ['apps', 'canteen', 'patrol'] },
-  { key: 'design', title: '品牌与设计', board: 'design', items: ['design', 'library', 'studio', 'guide'] },
+  { key: 'design', title: '品牌与设计', board: 'design', items: ['design', 'library', 'studio', 'emenu', 'printDesign', 'guide'] },
 ];
 
 /** 分区归哪个板块 */

@@ -50,6 +50,8 @@ type OrderRow = {
   night?: { on: boolean; set: (on: boolean) => void };
   /** 滑动开关（店主 2026-12-12：VIP 队列），v 写在开关右边；label 给读屏，kbd 是同样能切换的键 */
   toggle?: { on: boolean; set: (on: boolean) => void; label: string; kbd: string };
+  /** 点一下填写（店主 2026-12-14：开单员，选填）；kbd 是同样能填的键 */
+  fill?: { run: () => void; kbd: string };
 };
 
 /** 滑动开关：开是松林绿、圆钮在右，关是灰底、圆钮在左；点一下切换（role=switch，空格、回车照按钮的规矩） */
@@ -86,7 +88,7 @@ export function OrderBox({
   nightSlip,
   children,
 }: {
-  /** pick：这一行点一下开弹窗点选（项目、房间，店主 2026-12-12）；night：「过夜」一行的两个按钮（店主 2026-12-10）；toggle：滑动开关（VIP 队列，店主 2026-12-12）；head：客人信息，放在最上面那一块 */
+  /** pick：这一行点一下开弹窗点选（项目、房间，店主 2026-12-12）；fill：点一下填写（开单员，店主 2026-12-14）；night：「过夜」一行的两个按钮（店主 2026-12-10）；toggle：滑动开关（VIP 队列，店主 2026-12-12）；head：客人信息，放在最上面那一块 */
   rows: OrderRow[];
   /** 选了过夜时接在「过夜」一行下面的留夜确认单（店主 2026-12-11，选填） */
   nightSlip?: ReactNode;
@@ -126,7 +128,7 @@ export function OrderBox({
                 data-testid={`room-order-${r.k}`}
                 aria-current={at === r.k ? 'step' : undefined}
               >
-                <span className="w-10 shrink-0 text-ink-3">{r.k}</span>
+                <span className="w-11 shrink-0 text-ink-3">{r.k}</span>
                 {r.toggle ? (
                   <span className="-my-0.5 flex min-w-0 flex-1 items-center gap-2">
                     <SlideSwitch on={r.toggle.on} onChange={r.toggle.set} label={r.toggle.label} testId={`room-order-${r.k}-switch`} />
@@ -138,6 +140,20 @@ export function OrderBox({
                     <NightPick value={r.night.on} onChange={r.night.set} label="这一单过夜" small testId="room-order-night" />
                     <span className="shrink-0 text-[12px] text-ink-3">F5</span>
                   </span>
+                ) : r.fill ? (
+                  <button
+                    type="button"
+                    onClick={r.fill.run}
+                    aria-label={`${r.k}：${r.v}。点一下填写`}
+                    className="tap relative -my-0.5 flex min-w-0 flex-1 touch-manipulation items-start justify-between gap-2 rounded px-1 py-0.5 text-left transition-colors hover:bg-paper-2"
+                    data-testid={`room-order-${r.k}-fill`}
+                  >
+                    <span className={cn('min-w-0', r.ok ? 'text-ink' : 'text-ink-3')}>{r.v}</span>
+                    <span className="flex shrink-0 items-center gap-1 text-[12px] font-semibold text-pine">
+                      填写
+                      <span className="font-normal text-ink-3">{r.fill.kbd}</span>
+                    </span>
+                  </button>
                 ) : r.pick ? (
                   <button
                     type="button"
@@ -242,12 +258,18 @@ export function RoomDetailBox({
             {room.dirtyOvernight ? ' · 上次的客人留宿' : ''}
           </li>
         )}
-        {/* 房态优化需求 7：待清房指派给了谁（输 qs 指派 / 改派，清洁完成自动结束） */}
-        {room.status === 'dirty' && room.cleanTask !== undefined && (
+        {room.status === 'inspect' && (
+          <li data-testid="room-detail-inspect">
+            待查{room.inspectSince ? `，${formatTime(room.inspectSince)} 清洁完成、已经等了 ${elapsedText(room.inspectSince, now)}` : ''}：查房员看过回车「查房完成」转空闲；没过按 F10 标回待清
+          </li>
+        )}
+        {/* 房态优化需求 7：待清房指派给了谁（输 qs 指派 / 改派，清洁完成自动结束）；店主 2026-12-14 起待清派清房员、待查派查房员 */}
+        {(room.status === 'dirty' || room.status === 'inspect') && room.cleanTask !== undefined && (
           <li data-testid="room-detail-clean">
+            {room.status === 'dirty' ? '清房员' : '查房员'}：
             {room.cleanTask
-              ? `查房员：${room.cleanTask.assigneeName}（${CLEAN_MODE_LABELS[room.cleanTask.mode]}，${formatTime(room.cleanTask.assignedAt)} ${room.cleanTask.assignedByName} 派的）`
-              : '查房员：还没派（输 qs 指派，或页头「查房」里一键分配、按床位均分）'}
+              ? `${room.cleanTask.assigneeName}（${CLEAN_MODE_LABELS[room.cleanTask.mode]}，${formatTime(room.cleanTask.assignedAt)} ${room.cleanTask.assignedByName} 派的）`
+              : `还没派（输 qs 指派，或在「${room.status === 'dirty' ? '待清' : '待查'}」下面一键分配、按床位均分）`}
           </li>
         )}
         {room.maintenance && (

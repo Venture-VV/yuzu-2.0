@@ -15,6 +15,7 @@ import { formatYuan } from '@shared/money';
 import { can } from '@shared/permissions';
 import {
   categoryProblem,
+  compareLobbyRows,
   defaultCategoriesWithout,
   EMPTY_ROOM_COUNTS,
   MAX_CATEGORY_GROUP,
@@ -25,6 +26,8 @@ import {
   ROOM_EVENT_LABELS,
   isLobbyBusinessType,
   isRoomStatusOnly,
+  lobbyRowName,
+  lobbyRowOf,
   ROOM_SOURCES,
   ROOM_START_LABELS,
   roomKindOf,
@@ -46,7 +49,7 @@ import {
   type RoomStartMode,
   type RoomStatus,
 } from '@shared/room-center';
-import type { RoomCreditView } from '@shared/room-center-1211';
+import { dutyOfStatus, type RoomCreditView } from '@shared/room-center-1211';
 import type { RoomBoardStatus } from '@shared/rooms';
 import { MAX_BUSINESS_TYPE, ROOM_BUSINESS_TYPE, SPACE_BATCH_PREFIX_RE, SPACE_BUSINESS_TYPES } from '@shared/spaces';
 import { durationText } from '@shared/usages';
@@ -76,6 +79,7 @@ import {
   finishedLobbyRegSql,
   markCleaned,
   markDirty,
+  markInspected,
   mergeRooms,
   moveRoom,
   openRoomUsage,
@@ -91,7 +95,7 @@ import { loadUsageRules, usageBoard } from './usages';
 import { lockCategories } from './table-types';
 import { effectiveOrderSwitches, ORDER_SWITCHES, type OrderSwitch, type RoomOrderSummary } from '@shared/room-orders';
 import { roomOrderSums } from './room-orders';
-import { addRoomItem, leaveWormhole, loadHallZones, openWormhole, openWormholeStays, postRoomGoods, registerHallZoneRoutes, wormholeStatus } from './room-center-hall';
+import { addRoomItem, leaveWormhole, openWormhole, openWormholeStays, postRoomGoods, registerHallZoneRoutes, wormholeStatus } from './room-center-hall';
 import { attachOvernightPhoto, backfillRoom, overnightPhotos, registerRoomCenterRulesRoutes, revokeRoom, swapTechnician } from './room-center-futian';
 import { restOnBed } from './room-center-rest';
 import { registerBatch } from './room-center-batch';
@@ -249,7 +253,8 @@ function moduleSql(tx: Tx, department: RoomDepartment | null | undefined) {
 /** 新建（id 为 null）或修改一个房型：名称不重复；来源与业态对得上；同一种业态同时只在一个在用的房型里 */
 async function saveCategory(deps: Deps, id: number | null, raw: unknown, ctx: OpContext): Promise<RoomCategoriesAdmin> {
   const input = parse(CategoryInput, raw);
-  const problem = categoryProblem(input.source, input.businessTypes);
+  // 停用的（多半是一间房都没有的房型）不要求选业态（店主 2026-12-14）
+  const problem = categoryProblem(input.source, input.businessTypes, false, !input.active);
   // 房型台账导入建的房型按房号直接管房间（迁移 910），可以一种业态都不管：有直接指定的房间时不要求选业态
   const direct = async () =>
     id !== null && input.businessTypes.length === 0 && (await deps.sql`SELECT 1 FROM spaces WHERE room_category_id = ${id} AND store_id = ${currentStoreId()} LIMIT 1`).length > 0;
@@ -464,15 +469,8 @@ export async function roomCenterBoard(deps: Deps, actor: Actor): Promise<RoomCen
   const memberIds = [...facts.values()].flatMap((f) => f.guests.flatMap((g) => (g.visit.memberId === null ? [] : [Number(g.visit.memberId)])));
   const grades = showGuests ? await memberGradeBadges(db, memberIds, today) : new Map();
 
-  // 休息大厅分区（FT-15）、虫洞（FT-18）
-  const hallZones = await loadHallZones(db);
-  const zoneName = new Map(hallZones.map((z) => [z.id, z.name]));
-  const zoneOf = new Map(
-    (await db<{ id: number; hallZoneId: number }[]>`SELECT id, hall_zone_id FROM spaces WHERE store_id = ${currentStoreId()} AND hall_zone_id IS NOT NULL`).map((r) => [
-      Number(r.id),
-      Number(r.hallZoneId),
-    ]),
-  );
+  // 休息大厅分区（FT-15）：店主 2026-12-14 起按床位号的排（L1排、L2排……），不再用后台建的分区（hall_zones 照存、不再出在房态上）；虫洞（FT-18）
+  const rowOf = (businessType: string, code: string) => (isLobbyBusinessType(businessType) ? lobbyRowOf(code) : null);
   const stays = await openWormholeStays(db);
   const [feeItem] = rules.wormhole.feeItemId
     ? await db<{ id: number; name: string; price: number }[]>`SELECT id, name, price FROM service_items WHERE id = ${rules.wormhole.feeItemId} AND active`
@@ -625,7 +623,13 @@ export async function roomCenterBoard(deps: Deps, actor: Actor): Promise<RoomCen
       dirtySince: st.dirtySince,
       dirtyNote: st.status === 'dirty' ? (f.state?.dirtyNote ?? '') : '',
       dirtyOvernight: st.status === 'dirty' && dirtyOvernight.has(id),
-      cleanTask: st.status === 'dirty' ? (cleanTasks.get(id) ?? null) : null,
+      // 待清的看打扫的指派（清房员），待查的看查房的指派（查房员，店主 2026-12-14）
+      cleanTask: (() => {
+        const duty = dutyOfStatus(st.status);
+        const t = duty ? cleanTasks.get(id) : undefined;
+        return t && t.kind === duty ? t : null;
+      })(),
+      inspectSince: st.inspectSince,
       booking: f.booking
         ? {
             id: Number(f.booking.id),
@@ -638,7 +642,10 @@ export async function roomCenterBoard(deps: Deps, actor: Actor): Promise<RoomCen
         : null,
       merged: (groupOf.get(id) ?? []).map((m) => ({ spaceId: m, code: facts.get(m)!.space.code })),
       guestText: guests.length ? guests.map((g) => g.guest).join('、') : usage ? `手牌 ${usage.tagCode} · ${usage.guests} 人` : stay ? `手牌 ${stay.tagCode}` : null,
-      hallZone: zoneOf.has(id) && zoneName.has(zoneOf.get(id)!) ? { id: zoneOf.get(id)!, name: zoneName.get(zoneOf.get(id)!)! } : null,
+      hallZone: (() => {
+        const row = kind === 'hall' ? rowOf(sp.businessType, sp.code) : null;
+        return row ? { id: row, name: lobbyRowName(row) } : null;
+      })(),
       wormhole: wormholeSpace
         ? { stay: stay ? { id: stay.id, tagCode: stay.tagCode, gender: stay.gender, fee: showGuests ? stay.feeCents : 0, openedAt: new Date(stay.openedAt).toISOString() } : null }
         : null,
@@ -738,12 +745,13 @@ export async function roomCenterBoard(deps: Deps, actor: Actor): Promise<RoomCen
     todayBookings: fullRead && !statusOnly ? await todayBookings(db, today, showGuests) : [],
     limits: { swapTechMinutes: rules.swapTechMinutes, revokeMinutes: rules.revokeMinutes, freeAfterClockOffMinutes: rules.freeAfterClockOffMinutes },
     statusOnly,
-    hallZones,
+    hallZones: [...new Set(roomCards.flatMap((r) => (r.hallZone ? [r.hallZone.id] : [])))].sort(compareLobbyRows).map((id) => ({ id, name: lobbyRowName(id) })),
     wormholeFee: feeItem ? { itemId: Number(feeItem.id), name: feeItem.name, price: Number(feeItem.price) } : null,
     goodsCategories: rules.goodsCategories,
     tagCheck: rules.tagCheck,
     awaitTechAlertMinutes: rules.awaitTechAlertMinutes,
     capacityCheck: rules.capacityCheck,
+    inspectStep: rules.inspectStep,
     autoDirtyMinutes: rules.autoDirtyMinutes,
     designatedIdleOnly: rules.designatedIdleOnly,
     tagAlerts: fullRead && !statusOnly ? await openTagAlerts(db) : [],
@@ -838,7 +846,7 @@ export function eventText(kind: RoomEventKind, d: Record<string, unknown>, tz: s
         `手牌 ${s('tag')}${d.join ? '（同房加人）' : ''}`,
         `${s('item')}${s('tier') ? `（${s('tier')}）` : ''} × ${n('clocks') || 1}`,
         s('technician'),
-        `出单员 ${s('seller')}`,
+        `开单员 ${s('seller')}`,
         d.awaitTech ? '先开房，补排技师时挂账' : formatYuan(n('amount')),
         // 房态功能优化（迁移 985）：VIP 队列、自动排的房间
         d.vip ? `VIP 队列${n('vipLevel') > 0 ? ` L${n('vipLevel')}` : ''}` : '',
@@ -861,9 +869,11 @@ export function eventText(kind: RoomEventKind, d: Record<string, unknown>, tz: s
     case 'unmerge':
       return `解除并房：${list('rooms').filter(Boolean).join('、')}`;
     case 'dirty':
-      return s('note') || '手动标为待清';
+      return parts([d.fromInspect ? '查房没过，标回待清' : '', s('note') || (d.fromInspect ? '' : '手动标为待清')]);
     case 'cleaned':
-      return typeof d.since === 'string' ? `${monthDayTime(new Date(d.since), tz)} 起待清，现在清洁完成` : '清洁完成';
+      return `${typeof d.since === 'string' ? `${monthDayTime(new Date(d.since), tz)} 起待清，现在清洁完成` : '清洁完成'}${d.inspect ? '，转待查' : ''}`;
+    case 'inspected':
+      return typeof d.since === 'string' ? `${monthDayTime(new Date(d.since), tz)} 起待查，现在查房完成` : '查房完成';
     case 'maintenance':
       return parts([d.update ? '改维修信息' : '', s('reason'), typeof d.expectedAt === 'string' ? `预计 ${monthDayTime(new Date(d.expectedAt), tz)} 完成` : '']);
     case 'restore':
@@ -1152,7 +1162,7 @@ export function registerRoomCenterRoutes(app: FastifyInstance, deps: Deps) {
     return board(req);
   });
   app.get('/api/room-center/seller', { preHandler: dispatch }, async (req) =>
-    findSeller(sql, parse(z.object({ no: z.string('请填写出单员的工号').trim().min(1, '请填写出单员的工号').max(32) }), req.query).no),
+    findSeller(sql, parse(z.object({ no: z.string('请填写开单员的工号').trim().min(1, '请填写开单员的工号').max(32) }), req.query).no),
   );
 
   app.post('/api/room-center/rooms/:id/register', { preHandler: post }, async (req) => {
@@ -1225,6 +1235,12 @@ export function registerRoomCenterRoutes(app: FastifyInstance, deps: Deps) {
   app.post('/api/room-center/rooms/:id/cleaned', { preHandler: housekeep }, async (req) => {
     await markCleaned(deps, await space(req), req.body, ctxOf(req));
     // 1206-05：清洁完成就空了，接着按排队等房的先后留一次房（留不成不影响清洁完成，每分钟还会再留）
+    await settleQuietly(deps);
+    return board(req);
+  });
+  // 店主 2026-12-14：查房完成（待查 → 空闲），与清洁完成同一个权限；空了接着给排队等房的留一次房（清洁完成转待查时还没空，留不上）
+  app.post('/api/room-center/rooms/:id/inspected', { preHandler: housekeep }, async (req) => {
+    await markInspected(deps, await space(req), req.body, ctxOf(req));
     await settleQuietly(deps);
     return board(req);
   });

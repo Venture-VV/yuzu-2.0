@@ -145,7 +145,8 @@ describe('第三项 床位自定义编号', () => {
     expect((await api(ctx.app, ctx.owner, 'POST', '/api/admin/hall-zones/beds/new', { clientKey: k2, bedNo: 'B99' })).status).toBe(409);
     expect((await setBedNo('H201', null)).status).toBe(200);
     expect((await api(ctx.app, ctx.owner, 'POST', '/api/admin/hall-zones/beds/new', { bedNo: 'A08', clientKey: randomUUID() })).status).toBe(409);
-    expect((await board()).rooms.some((r) => r.code === 'A08' && r.hallZone?.id === a)).toBe(true);
+    // 店主 2026-12-14：房态上的分区按床位号的排（A08 → A0排），不再是后台建的分区
+    expect((await board()).rooms.find((r) => r.code === 'A08')!.hallZone).toEqual({ id: 'A0', name: 'A0排' });
     // 按数量建（房型里设床位数）：自动编号同样跳过被床位号占了的编码，照样编够（Codex 审查 #85）
     expect((await setBedNo('H202', 'H207')).status).toBe(200);
     const ledger = (await api(ctx.app, ctx.owner, 'GET', '/api/admin/spaces')).body as SpaceLedger;

@@ -2,6 +2,7 @@
 //   VIP 队列（需求 6）——开不开、同是 VIP 按不按等级、候排多久标红；
 //   不加入自动排房的房间（需求 10）——敲房号，顿号分开；
 //   按导入的房间价格结房费（店主追加第 2、3 条）——开不开、超时宽限几分钟。默认值都是「待确认」（PENDING_DECISIONS RF42、RF43、RF45）。
+// 店主 2026-12-14 加一项：清洁完成以后要查房（待清 → 待查 → 空闲，第 50 节，RF65）。
 
 import type { RoomCategoriesAdmin } from '@shared/room-center';
 import type { RoomCenterRules } from '@shared/room-center-rules';
@@ -16,6 +17,8 @@ export interface ExtraDraft {
   excluded: string;
   priceEnabled: boolean;
   priceGrace: string;
+  /** 清洁完成以后要查房（待查） */
+  inspectStep: boolean;
 }
 
 type Space = RoomCategoriesAdmin['spaces'][number];
@@ -28,6 +31,7 @@ export const toExtraDraft = (r: RoomCenterRules, spaces: readonly Space[] = []):
   excluded: r.autoExcluded.map((id) => spaces.find((s) => s.spaceId === id)?.code ?? `#${id}`).join('、'),
   priceEnabled: r.roomPrice.enabled,
   priceGrace: String(r.roomPrice.graceMinutes),
+  inspectStep: r.inspectStep,
 });
 
 const splitCodes = (v: string) => [
@@ -45,7 +49,11 @@ const resolve = (c: string, spaces: readonly Space[]) => {
 };
 
 /** 房号 → 空间编号；写错的抛出来让页面提示 */
-export function fromExtraDraft(d: ExtraDraft, spaces: readonly Space[], minutes: (v: string, label: string) => number): Pick<RoomCenterRules, 'vipQueue' | 'autoExcluded' | 'roomPrice'> {
+export function fromExtraDraft(
+  d: ExtraDraft,
+  spaces: readonly Space[],
+  minutes: (v: string, label: string) => number,
+): Pick<RoomCenterRules, 'vipQueue' | 'autoExcluded' | 'roomPrice' | 'inspectStep'> {
   const ids: number[] = [];
   const unknown: string[] = [];
   for (const c of splitCodes(d.excluded)) {
@@ -59,6 +67,7 @@ export function fromExtraDraft(d: ExtraDraft, spaces: readonly Space[], minutes:
     vipQueue: { enabled: d.vipEnabled, byGrade: d.vipByGrade, alertMinutes: minutes(d.vipAlert, 'VIP 候排提醒') },
     autoExcluded: [...new Set(ids)],
     roomPrice: { enabled: d.priceEnabled, graceMinutes: minutes(d.priceGrace, '房费超时宽限') },
+    inspectStep: d.inspectStep,
   };
 }
 
@@ -111,6 +120,13 @@ export function RoomCenterRulesExtra({ draft, spaces, onChange }: { draft: Extra
             data-testid="rc-rule-price-grace"
           />
         </Field>
+      </div>
+      <div className="space-y-3 border-t border-line pt-4" data-testid="rc-rule-inspect">
+        <h3 className="text-[14px] font-bold text-ink">待查（店主 2026-12-14）</h3>
+        <ConfirmCheck checked={draft.inspectStep} onChange={(v) => set({ inspectStep: v })}>
+          清洁完成以后要查房：待清 → 清洁完成 → 待查 → 查房完成 →
+          空闲。待清的派给清房员、待查的派给查房员（房态页上各有名单、一键分配）；查房完成以前不能开房。关掉以后清洁完成直接空闲（默认开，待确认）
+        </ConfirmCheck>
       </div>
     </>
   );

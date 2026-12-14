@@ -100,6 +100,8 @@ export const RoomCenterRulesInput = z.object({
   autoExcluded: z.array(z.number().int().positive()).max(MAX_AUTO_EXCLUDED, `不加入自动排房的房间最多 ${MAX_AUTO_EXCLUDED} 间`).optional(),
   /** 店主 2026-12-11 追加第 2、3 条：按导入的房间价格结房费；旧页面不带时保持原值 */
   roomPrice: z.object({ enabled: z.boolean(), graceMinutes: minutesField('超时宽限') }).optional(),
+  /** 店主 2026-12-14：清洁完成以后要查房（待查）；旧页面不带时保持原值 */
+  inspectStep: z.boolean().optional(),
 });
 
 async function saveRoomCenterRules(deps: Deps, raw: unknown, ctx: OpContext): Promise<RoomCenterRules> {
@@ -128,6 +130,7 @@ async function saveRoomCenterRules(deps: Deps, raw: unknown, ctx: OpContext): Pr
         leisure: { ...(input.leisure ?? before.leisure), rev: 2 },
         vipQueue: input.vipQueue ?? before.vipQueue,
         roomPrice: input.roomPrice ?? before.roomPrice,
+        inspectStep: input.inspectStep ?? before.inspectStep,
         autoExcluded: input.autoExcluded ? await activeSpaceIds(tx, input.autoExcluded) : before.autoExcluded,
       });
     },

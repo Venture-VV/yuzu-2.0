@@ -168,7 +168,20 @@ function CardBody({ room, now, awaitAlert }: { room: Room; now: number; awaitAle
           )}
         </p>
         {room.dirtyNote && <p className="truncate text-[12.5px] text-ink-3">{room.dirtyNote}</p>}
-        {/* 房态优化需求 7：指派给了谁打扫 */}
+        {/* 房态优化需求 7：指派给了谁打扫（店主 2026-12-14 起待清的派清房员） */}
+        {room.cleanTask && (
+          <p className="truncate text-[12.5px] font-semibold text-pine" data-testid="rc-clean">
+            {room.cleanTask.assigneeName} 清房中
+          </p>
+        )}
+      </>
+    );
+  }
+  if (room.status === 'inspect') {
+    // 店主 2026-12-14：收拾好了等查房员看（待清 → 待查 → 空闲）
+    return (
+      <>
+        <p className="text-[13px] font-semibold text-ink-2">{room.inspectSince ? `${formatTime(room.inspectSince)} 清洁完成，待查` : '待查'}</p>
         {room.cleanTask && (
           <p className="truncate text-[12.5px] font-semibold text-pine" data-testid="rc-clean">
             {room.cleanTask.assigneeName} 查房中
@@ -317,9 +330,9 @@ export function RoomCard({
             )
           )}
         </span>
-        {/* 需求 10：房型（与大厅分区）；没归房型的写房间名 */}
+        {/* 需求 10：房型；没归房型的写房间名。店主 2026-12-14：休息大厅的床位卡片不写第几排（分区只在上面那一行筛） */}
         <span className="min-w-0 truncate text-[12px] text-ink-3" data-testid="rc-area">
-          {[area ?? room.name, room.hallZone?.name].filter(Boolean).join(' · ')}
+          {area ?? room.name}
         </span>
         {room.merged.length > 1 && (
           <Badge tone="lake" icon={<Link2 className="size-3" />} className="mt-0.5 self-start">
