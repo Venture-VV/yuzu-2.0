@@ -26,11 +26,10 @@ import {
 } from '@shared/mp';
 import type { Db } from '../../db';
 import { AppError } from '../../lib/errors';
-import { settingRow, type SettingSource } from '../../lib/store-settings';
 import { loadDiningRules } from '../dining';
 
-export async function loadMpRules(db: SettingSource): Promise<MpRules> {
-  const row = await settingRow<Partial<MpRules> | null>(db, MP_RULES_KEY);
+export async function loadMpRules(db: Db): Promise<MpRules> {
+  const [row] = await db<{ value: Partial<MpRules> | null }[]>`SELECT value FROM settings WHERE key = ${MP_RULES_KEY}`;
   return { ...DEFAULT_MP_RULES, ...(row?.value ?? {}) };
 }
 

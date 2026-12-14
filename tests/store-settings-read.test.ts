@@ -4,6 +4,7 @@ import { buildSessionInfo } from '../src/server/auth/routes';
 import type { Actor } from '../src/server/lib/context';
 import { runInStore } from '../src/server/lib/store-context';
 import { readSettingRows, settingRow } from '../src/server/lib/store-settings';
+import { loadMpRules } from '../src/server/modules/mp/rules';
 import { loadSettings } from '../src/server/modules/settings';
 import { setup } from './helpers';
 
@@ -44,6 +45,14 @@ it('并发读取本店与分店的会话，设置各读一次。电子菜单依�
     await sql`DELETE FROM store_settings WHERE store_id=${id} AND key='dining_rules'`;
     expect((await read(id)).info.emenu).toBe(true);
     expect([hq.reads, ft.reads]).toEqual([1, 1]);
+    // 主线只取开关。与顾客小程序公开读取结果逐项比对，缺项、空值与关闭时都不能沿用上次结果。
+    for (const value of ['{"enabled":true}', '{"enabled":false}', '{"version":1}', 'null', undefined]) {
+      if (value === undefined) await sql`DELETE FROM settings WHERE key='mp_rules'`;
+      else await sql`UPDATE settings SET value=${value}::text::jsonb WHERE key='mp_rules'`;
+      const current = await read(id);
+      expect(current.info.miniProgram).toBe((await loadMpRules(sql)).enabled);
+      expect(current.reads).toBe(1);
+    }
     await sql`INSERT INTO store_settings (store_id,key,value) VALUES (${id},'room_rules','null')`;
     const first = await runInStore(id, () => readSettingRows(sql, ['room_rules', 'business_hours', 'store_name']));
     await runInStore(id, async () => {
