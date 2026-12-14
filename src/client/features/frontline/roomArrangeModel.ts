@@ -159,6 +159,7 @@ function roomBlock(r: RoomCard, item: ServiceItem | null, mates: number, env: Pi
   if (item && !fitsItem(item, r)) return `「${item.name}」不在这间做`;
   if (r.status === 'maintenance') return `维修中${r.maintenance?.reason ? `：${r.maintenance.reason}` : ''}`;
   if (r.status === 'dirty') return '待清：打扫完成后才能用';
+  if (r.status === 'inspect') return '待查：查房完成后才能用';
   if (r.status === 'in_use') {
     const tags = r.guests.map((g) => g.tagCode);
     const busy = tags.length ? `该房间已被手牌 ${tags.join('、')} 占用` : '有人在用';
@@ -516,7 +517,7 @@ export function planArrange(rows: readonly ArrangeRow[], env: ArrangeEnv): { pla
       );
     }
     if (!inUse && earlier === 0 && !canHost(room))
-      return say(row, `${roomName(room)} 现在不是空房（${room.status === 'dirty' ? '待清' : room.status === 'maintenance' ? '维修' : '有人在用'}），请换一间`);
+      return say(row, `${roomName(room)} 现在不是空房（${room.status === 'dirty' ? '待清' : room.status === 'inspect' ? '待查' : room.status === 'maintenance' ? '维修' : '有人在用'}），请换一间`);
     if (earlier > 0 && isLobbyBusinessType(room.businessType)) return say(row, `${roomName(room)} 是休息大厅的床位，一个床位一位客人`);
     const here = inUse ? room.guests.length : 0;
     if (env.capacityCheck && room.capacity && room.capacity > 0 && here + earlier + 1 > room.capacity) {

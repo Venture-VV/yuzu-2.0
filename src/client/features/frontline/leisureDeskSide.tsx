@@ -25,6 +25,7 @@ export function statusOf(s: Space, room: RoomCard | undefined): DeskStatus {
   if (s.usage) return 'in_use';
   if (room?.maintenance || room?.status === 'maintenance') return 'maintenance';
   if (room?.status === 'dirty') return 'dirty';
+  if (room?.status === 'inspect') return 'inspect';
   return 'free';
 }
 
@@ -96,6 +97,8 @@ export function SpaceCard({ space: s, room, now, selected, just, onPick }: { spa
           <span className={cn('text-[13px] font-bold whitespace-nowrap', STATUS_META.free.text)}>可开台</span>
         ) : st === 'dirty' ? (
           <span className={cn('text-[13px] font-bold whitespace-nowrap', STATUS_META.dirty.text)}>可开台 · 还没收拾</span>
+        ) : st === 'inspect' ? (
+          <span className={cn('text-[13px] font-bold whitespace-nowrap', STATUS_META.inspect.text)}>可开台 · 还没查房</span>
         ) : null}
         <StatusChip status={st} compact className="ml-auto" />
       </span>
@@ -198,6 +201,7 @@ export function DetailBox({
           <>
             <Row k="价格">{p ? pricingText(p, formatYuan) : noFeeText(s, canSetup)}</Row>
             {st === 'dirty' && <Row k="房态">待清：上一位用完还没收拾（能开台；收拾完在房态点「清洁完成」）</Row>}
+            {st === 'inspect' && <Row k="房态">待查：收拾好了，查房员还没看（能开台；看过在房态点「查房完成」）</Row>}
             {st === 'maintenance' && room?.maintenance && (
               <Row k="维修">
                 {room.maintenance.reason}，预计 {formatTime(room.maintenance.expectedAt)} 修好（在房态改维修）

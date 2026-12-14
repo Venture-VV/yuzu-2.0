@@ -61,7 +61,7 @@ import { bookingProblem, parseDateRange, parseResume, resumeRoomOf, roomsByGuest
 import { useHotelOps } from './roomDeskHotel';
 import { useRoomOps } from './roomDeskOps';
 import { useDesk1211 } from './roomDesk1211';
-import { awaitIsLate } from '@shared/room-center-1211';
+import { awaitIsLate, CLEAN_DUTY_STAFF } from '@shared/room-center-1211';
 import { useRoomExtras } from './roomDeskExtras';
 import { newOrder, useArrange, type Order } from './roomDeskArrange';
 import { OrderPickDialogs } from './roomArrangePickers';
@@ -388,7 +388,11 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
         sub: ROOM_STATUS_LABELS[r.status],
         run: () => {
           if (order && canHost(r)) setOrder({ ...order, roomKey: r.key });
-          else if (order) no(`${roomName(r)}现在是「${ROOM_STATUS_LABELS[r.status]}」，不能安排`, r.status === 'dirty' ? '先清洁完成再用' : '换一间空着的技师房或床位');
+          else if (order)
+            no(
+              `${roomName(r)}现在是「${ROOM_STATUS_LABELS[r.status]}」，不能安排`,
+              r.status === 'dirty' ? '先清洁完成再用' : r.status === 'inspect' ? '查房员点「查房完成」以后再用' : '换一间空着的技师房或床位',
+            );
           setSelKey(r.key);
           f.reveal(r, false);
         },
@@ -529,13 +533,14 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
   };
   /**
    * 房态动作（柚子现成的）：清洁完成、标待清、恢复使用。标待清、恢复使用照旧版先问一句选填的说明（R-8；恢复使用回车两下 = 不写说明、确认）；
-   * note 给了就不问（右键改房态照旧版写「右键设置房态」）。客房走客房自己的改房态（R-19：已打扫、待打扫，改错了能撤回一次）
+   * note 给了就不问（右键改房态照旧版写「右键设置房态」）。客房走客房自己的改房态（R-19：已打扫、待打扫，改错了能撤回一次）。
+   * 店主 2026-12-14：清洁完成以后先转待查（后台规则，默认开），查房员查好了回车「查房完成」才空闲；查房没过的 F10 标回待清
    */
-  const roomState = async (r: Room, action: 'cleaned' | 'dirty' | 'restore', note?: string) => {
-    if (r.hotel) return hotel.housekeep(r, action === 'dirty' ? 'dirty' : 'clean', note !== undefined ? 'menu' : action === 'cleaned' ? 'quick' : 'ask');
-    if (!can('room.housekeep')) return no(`${roomName(r)}：${{ cleaned: '清洁完成', dirty: '标待清', restore: '恢复使用' }[action]}要「客房打扫、维修」权限`);
+  const roomState = async (r: Room, action: 'cleaned' | 'inspected' | 'dirty' | 'restore', note?: string) => {
+    if (r.hotel) return action === 'inspected' ? undefined : hotel.housekeep(r, action === 'dirty' ? 'dirty' : 'clean', note !== undefined ? 'menu' : action === 'cleaned' ? 'quick' : 'ask');
+    if (!can('room.housekeep')) return no(`${roomName(r)}：${{ cleaned: '清洁完成', inspected: '查房完成', dirty: '标待清', restore: '恢复使用' }[action]}要「客房打扫、维修」权限`);
     const why =
-      action === 'cleaned' || note !== undefined
+      action === 'cleaned' || action === 'inspected' || note !== undefined
         ? (note ?? '')
         : await askNote(
             kit,
@@ -543,9 +548,19 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
             action === 'dirty' ? '说明，例如 客人打翻了茶' : `${r.maintenance ? `「${r.maintenance.reason}」修好了？` : ''}说明，例如 配件换好了`,
           );
     if (why === null) return;
-    const name = { cleaned: '清洁完成', dirty: '标了待清', restore: '恢复使用' }[action];
-    const okDone = await state.run(action, { expectedVersion: r.version, ...(action === 'cleaned' ? {} : { note: why }) }, `${name} ${roomName(r)}`);
-    if (okDone) say(`${roomName(r)}${name}`, action === 'cleaned' ? '可以排房了' : action === 'dirty' ? '保洁那边会看到；清洁完成后选中它按回车' : '回到维修以前的样子', r.key);
+    const name = { cleaned: '清洁完成', inspected: '查房完成', dirty: r.status === 'inspect' ? '标回待清' : '标了待清', restore: '恢复使用' }[action];
+    const okDone = await state.run(action, { expectedVersion: r.version, ...(action === 'cleaned' || action === 'inspected' ? {} : { note: why }) }, `${name} ${roomName(r)}`);
+    const after =
+      action === 'cleaned'
+        ? board?.inspectStep === false
+          ? '可以排房了'
+          : '转待查：查房员查好了选中它回车「查房完成」（虫洞位直接空闲）'
+        : action === 'inspected'
+          ? '可以排房了'
+          : action === 'dirty'
+            ? '清房员那边会看到；清洁完成后选中它按回车'
+            : '回到维修以前的样子';
+    if (okDone) say(`${roomName(r)}${name}`, after, r.key);
   };
   const handleAlert = async (a: RoomTagAlert) => {
     setAlertBusy(a.id);
@@ -748,9 +763,11 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
         ? `刷手牌安排项目，F8 ${r.kind === 'hall' ? '安排休息' : '指定这间'}，F10 标待清，F11 维修`
         : r.status === 'dirty'
           ? '回车清洁完成，F11 报修'
-          : r.status === 'maintenance'
-            ? '回车恢复使用，F11 改维修信息'
-            : '回车打开客人的操作；钟都做完了按 F10 马上转待清';
+          : r.status === 'inspect'
+            ? '回车查房完成，F10 标回待清，F11 报修'
+            : r.status === 'maintenance'
+              ? '回车恢复使用，F11 改维修信息'
+              : '回车打开客人的操作；钟都做完了按 F10 马上转待清';
   /** 点单的餐饮：带着手牌、房号去新版点单页（几位客人先问挂到谁） */
   const goDining = async (r: Room) => {
     const picked =
@@ -803,6 +820,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
     if (order) return arrange.step();
     if (!sel) return no('刷手牌开始安排，或选中一间房');
     if (sel.status === 'dirty') return roomState(sel, 'cleaned');
+    if (sel.status === 'inspect') return roomState(sel, 'inspected');
     if (sel.status === 'maintenance') return roomState(sel, 'restore');
     if (sel.status === 'in_use') {
       // 整间都在候排：回车就是排技师；有别的客人在做项目时回车打开客人的操作（候排的那位在里面「排技师」）
@@ -964,11 +982,11 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
         if (e.key === 'F5') return void toggleClock(sel);
         // 店主 2026-12-11 追加第 1 条：有客人的技师房钟都做完了，F10 马上退房转待清（按规则结房费），不用等自动转待清
         if (e.key === 'F10')
-          return sel.status === 'free' || sel.status === 'booked'
+          return sel.status === 'free' || sel.status === 'booked' || sel.status === 'inspect'
             ? void roomState(sel, 'dirty')
             : sel.status === 'in_use' && isServiceRoom(sel) && !sel.usage
               ? void ops.checkout(sel, 'state')
-              : no(`${roomName(sel)}现在${ROOM_STATUS_LABELS[sel.status]}`, '只有空闲、已预订的房间，和钟都做完了的房间能标待清');
+              : no(`${roomName(sel)}现在${ROOM_STATUS_LABELS[sel.status]}`, '只有空闲、已预订、待查的房间，和钟都做完了的房间能标待清');
         return;
       }
       // 就地问一句有选项、光标不在输入框里：数字键选哪一项也先等一下
@@ -1063,7 +1081,12 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
         { key: 'F9', name: '排候排的技师', on: awaitingOf(sel).length > 0, why: '这间没有候排的客人' },
         sel.status === 'in_use'
           ? { key: 'F10', name: '转待清', on: isServiceRoom(sel) && !sel.usage && openSessionsOf(sel).length === 0 && dispatcher, why: '钟都做完了才能转待清（走退房、结房费）；要「钟房派钟」权限' }
-          : { key: 'F10', name: '标待清', on: (sel.status === 'free' || sel.status === 'booked') && can('room.housekeep'), why: '空闲、已预订的才能标；要「客房打扫、维修」权限' },
+          : {
+              key: 'F10',
+              name: sel.status === 'inspect' ? '标回待清' : '标待清',
+              on: (sel.status === 'free' || sel.status === 'booked' || sel.status === 'inspect') && can('room.housekeep'),
+              why: '空闲、已预订、待查的才能标；要「客房打扫、维修」权限',
+            },
         {
           key: 'F11',
           name: sel.status === 'maintenance' && !sel.hotel ? '改维修信息' : '维修',
@@ -1107,9 +1130,9 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
         { key: 'dy', name: '打消费单', on: sel.guests.length > 0 && can('frontdesk.read'), why: '房里有客人才有；要「前台查看」权限', run: () => void runCommand('dy') },
         {
           key: 'qs',
-          name: sel.cleanTask ? '改派查房员' : '指派查房员',
-          on: sel.status === 'dirty' && !sel.hotel && can('room.housekeep'),
-          why: '待清的技师房、床位才能派；要「客房打扫、维修」权限',
+          name: `${sel.cleanTask ? '改派' : '指派'}${sel.status === 'inspect' ? '查房员' : '清房员'}`,
+          on: (sel.status === 'dirty' || sel.status === 'inspect') && !sel.hotel && can('room.housekeep'),
+          why: '待清（派清房员）、待查（派查房员）的技师房、床位才能派；要「客房打扫、维修」权限',
           run: () => void runCommand('qs'),
         },
         { key: 'dd', name: '点单', on: sel.status === 'in_use' && sel.orderOutlets.length > 0, why: '有客人、开了点单的房间才能点', run: () => void runCommand('dd') },
@@ -1148,22 +1171,24 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
         <Button size="sm" className="ml-auto" icon={<Search className="size-4" aria-hidden />} onClick={() => setRecords('all')} data-testid="room-records-open">
           记录查询
         </Button>
-        {/* 店主 2026-12-14：先设今天的查房员（当天在班的康美部员工），待清的房只派给他们；还没派的待清房、各人工作量、一键分配都在点开的窗口里，不在页面上常驻一行 */}
-        {can('room.housekeep') && (
-          <Button size="sm" variant="secondary" icon={<Brush className="size-4" aria-hidden />} onClick={d12.openInspectors} data-testid="room-inspectors-head">
-            查房
-            {d12.unassigned > 0 && (
-              <Badge tone="clay" className="num h-[18px] px-1.5 text-[12px]">
-                待派 {d12.unassigned}
-              </Badge>
-            )}
-          </Button>
-        )}
+        {/* 店主 2026-12-14：先设今天的清房员、查房员（当天在班的康美部员工），待清的房只派给清房员、待查的只派给查房员；
+            还没派的房、各人工作量、一键分配在点开的窗口里，状态小块选「待清」「待查」时下面一行也有，不在页面上常驻一行 */}
+        {can('room.housekeep') &&
+          (['clean', 'inspect'] as const).map((d) => (
+            <Button key={d} size="sm" variant="secondary" icon={<Brush className="size-4" aria-hidden />} onClick={() => d12.openRoster(d)} data-testid={`room-roster-head-${d}`}>
+              {CLEAN_DUTY_STAFF[d]}
+              {d12.unassigned[d] > 0 && (
+                <Badge tone="clay" className="num h-[18px] px-1.5 text-[12px]">
+                  待派 {d12.unassigned[d]}
+                </Badge>
+              )}
+            </Button>
+          ))}
       </header>
       <main className="@container flex min-h-0 flex-1 flex-wrap content-start items-stretch gap-4 overflow-y-auto p-4 lg:flex-nowrap lg:overflow-hidden lg:p-6">
         {/* 左：房型页签、状态小块、房间卡片 */}
         <section className="flex min-h-0 min-w-0 flex-1 basis-[560px] flex-col overflow-hidden rounded-[14px] border border-line bg-card" data-testid="room-main">
-          <RoomFilterBars f={f} board={board} showMoney={showMoney} />
+          <RoomFilterBars f={f} board={board} showMoney={showMoney} below={d12.assignBar(f.status)} />
           {f.view === 'map' ? (
             <div className="min-h-0 flex-1 overflow-y-auto p-3" data-testid="room-map">
               <FloorMapView board={hotelBoard} onAction={mapAction} onSelect={mapPick} simpleStay />
@@ -1248,7 +1273,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
                 >
                   <Kbd>F2</Kbd> 选技师
                 </button>
-                {(['F3 出单员', 'F4 档次', 'F5 过夜', 'F6 开始', 'F7 备注', 'F8 排房', 'F10 人数', 'F11 VIP'] as const).map((x) => (
+                {(['F3 开单员', 'F4 档次', 'F5 过夜', 'F6 开始', 'F7 备注', 'F8 排房', 'F10 人数', 'F11 VIP'] as const).map((x) => (
                   <button
                     key={x}
                     type="button"

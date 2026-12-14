@@ -68,7 +68,8 @@ export function RoomArrangePage() {
   const clock: ClockroomBoard | undefined = clockQ.data;
   const techs = useMemo(() => [...(clock?.technicians ?? [])].filter(dispatchable).sort(byTechNo), [clock]);
   const [rows, setRows] = useState<ArrangeRow[]>(() => [nextRow(), nextRow()]);
-  const [seller, setSeller] = useState(session.staff.username);
+  /** 开单员（店主 2026-12-14：写在最下面、选填）：空着的服务端记这次登录的系统账号 */
+  const [seller, setSeller] = useState('');
   const [start, setStart] = useState<'later' | 'now'>('later');
   const [problems, setProblems] = useState<RowProblem[]>([]);
   const [confirm, setConfirm] = useState<PlannedRow[] | null>(null);
@@ -237,7 +238,7 @@ export function RoomArrangePage() {
         })),
       },
       tagCodes: plan.map((p) => p.tagCode),
-      summary: `项目安排 · ${plan.length} 位${waiting ? `（${waiting} 位候排）` : ''}：${plan.map((p) => `${p.tagCode} ${roomName(p.room)}`).join('、')}`,
+      summary: `项目安排 · ${plan.length} 位${waiting ? `（${waiting} 位候排）` : ''}：${plan.map((p) => `${p.tagCode} ${roomName(p.room)}`).join('、')}；开单员 ${seller.trim() || '没填（记登录账号）'}`,
       amount: total,
       visitIds: plan.map((p) => p.visitId),
     }));
@@ -333,9 +334,6 @@ export function RoomArrangePage() {
           <h1 className="text-[18px] font-semibold text-ink">项目安排</h1>
           <p className="text-[12.5px] text-ink-3">几位客人一起来：一列一位，刷手牌、选房间、项目、技师，填完一次出单。技师默认轮排：没人空的先开房候排，钟房补排。</p>
         </div>
-        <Field label="出单员工号" htmlFor="arrange-seller" className="w-40">
-          <Input id="arrange-seller" value={seller} onChange={(e) => setSeller(e.target.value)} maxLength={32} data-testid="arrange-seller" />
-        </Field>
         <Field label="开始时间" hint={tagCheck ? '技师到房核对手牌后开始计时' : undefined}>
           {tagCheck ? (
             <span className="flex h-11 items-center text-[13px] font-semibold text-ink-2">稍后上钟</span>
@@ -425,7 +423,10 @@ export function RoomArrangePage() {
         <span className="mr-auto text-[12.5px] text-ink-3">{rows.filter((r) => r.tag.trim() || r.itemId !== null || r.roomKey !== null).length} 位已填</span>
         {/* 店主 2026-12-12：先勾房型再点自动排房；没动过的按还没选房间的几位的项目勾 */}
         <AutoRoomTypes box={typesBox(rows.filter((r) => r.roomKey === null && r.itemId !== null).map((r) => itemById(r.itemId)))} testId="arrange-auto-types" />
-        <div className="flex flex-wrap justify-end gap-3">
+        <div className="flex flex-wrap items-end justify-end gap-3">
+          <Field label="开单员（选填）" htmlFor="arrange-seller" className="w-48">
+            <Input id="arrange-seller" value={seller} onChange={(e) => setSeller(e.target.value)} maxLength={32} placeholder={`工号；不填记 ${session.staff.username}`} data-testid="arrange-seller" />
+          </Field>
           <Button size="lg" icon={<WandSparkles className="size-4" aria-hidden />} onClick={autoAll} disabled={op.locked} data-testid="arrange-auto">
             自动排房
           </Button>

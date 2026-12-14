@@ -47,7 +47,8 @@ const BatchRow = z.object({
 
 export const BatchRegisterInput = z.object({
   clientKey: z.uuid('缺少有效的操作编号，请刷新页面后重试'),
-  sellerNo: z.string('请填写出单员的工号').trim().min(1, '请填写出单员的工号').max(MAX_SELLER_NO, `工号最多 ${MAX_SELLER_NO} 位`),
+  /** 开单员的工号：店主 2026-12-14 起选填，空着记这次登录的系统账号（与单间登记同一条，`sellerOf`） */
+  sellerNo: z.string('开单员的工号不正确').trim().max(MAX_SELLER_NO, `工号最多 ${MAX_SELLER_NO} 位`).default(''),
   /** 这一批都「现在开始」或都「稍后上钟」（技师到房核对开着时只能稍后上钟） */
   start: z.enum(['now', 'later'], '请选择开始时间'),
   rows: z.array(z.unknown()).min(1, '至少填一行').max(ROOM_BATCH_MAX, `一次最多安排 ${ROOM_BATCH_MAX} 位，多的分两批出单`),

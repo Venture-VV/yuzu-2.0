@@ -168,7 +168,7 @@ describe('「原地址-old」（8.3.25 起只剩一条规则：去掉 -old 跳�
     }
     expect(storePageOf('/crm/cashier-requests')?.label).not.toBe('收银台');
     expect(storePageOf('/crm/clockroom')?.label).toBe('钟房');
-    expect(storeDomainOf('/crm/room-center')).toBe('rooms');
+    expect(storeDomainOf('/crm/room-center')).toBe('kangmei');
   });
 });
 

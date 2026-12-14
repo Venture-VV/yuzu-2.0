@@ -124,9 +124,30 @@ export type CleanTaskStatus = (typeof CLEAN_TASK_STATUSES)[number];
 export const CLEAN_TASK_STATUS_LABELS: Record<CleanTaskStatus, string> = { assigned: '查房中', done: '已完成', replaced: '已改派', dropped: '没打扫就结束' };
 export const CLEAN_MODE_LABELS: Record<'auto' | 'manual', string> = { auto: '一键分配', manual: '手动指派' };
 
-/** 待清的房间上挂着的清扫任务（看板卡片、详情用） */
+// ───────────── 清房员与查房员两套（店主 2026-12-14 第二次，docs/CRM_ROOM_FLOW.md 第 50 节） ─────────────
+// 待清 →（清洁完成）→ 待查 →（查房完成）→ 空闲：待清的派给当天的清房员，待查的派给当天的查房员；两套一样的逻辑（名单、手动指派、一键按床位均分）
+
+export const CLEAN_DUTIES = ['clean', 'inspect'] as const;
+/** clean 清房员（管待清的房）/ inspect 查房员（管待查的房） */
+export type CleanDuty = (typeof CLEAN_DUTIES)[number];
+export const CLEAN_DUTY_STAFF: Record<CleanDuty, string> = { clean: '清房员', inspect: '查房员' };
+/** 这一套管的房态 */
+export const CLEAN_DUTY_STATUS = { clean: 'dirty', inspect: 'inspect' } as const satisfies Record<CleanDuty, string>;
+/** 做完点的那个动作 */
+export const CLEAN_DUTY_DONE: Record<CleanDuty, string> = { clean: '清洁完成', inspect: '查房完成' };
+/** 房态对应哪一套（待清 → 清房员、待查 → 查房员，别的没有） */
+export const dutyOfStatus = (status: string): CleanDuty | null => (status === 'dirty' ? 'clean' : status === 'inspect' ? 'inspect' : null);
+/** 指派这一条的状态怎么写：在做的写「清房中 / 查房中」，没打扫就结束的查房写「没查就结束」 */
+export function cleanTaskStatusText(status: CleanTaskStatus, kind: CleanDuty): string {
+  if (status === 'assigned') return kind === 'clean' ? '清房中' : '查房中';
+  if (status === 'dropped') return kind === 'clean' ? '没打扫就结束' : '没查就结束';
+  return CLEAN_TASK_STATUS_LABELS[status];
+}
+
+/** 待清、待查的房间上挂着的指派（看板卡片、详情用）：kind 是打扫（清房员）还是查房（查房员） */
 export interface RoomCleanTaskView {
   id: number;
+  kind: CleanDuty;
   assigneeId: number;
   assigneeName: string;
   mode: 'auto' | 'manual';
@@ -138,22 +159,22 @@ export interface RoomCleanTaskView {
 // 待清的技师房、床位不再派给「能打扫的服务员」，改派给主管当天点的查房员（当天在班的康美部员工）；
 // 手动指派只在查房员里选，一键分配按床位均匀分给当天的查房员。
 
-/** 一张名单最多几位查房员 */
+/** 一张名单最多几位（清房员、查房员各一张） */
 export const MAX_INSPECTORS = 30;
 
 /** 一间房算几张床：房间容量（人），没填或填 0 的按 1 张算 */
 export const bedsOf = (capacity: number | null | undefined): number => Math.max(1, Math.floor(capacity ?? 1));
 
-/** 康美部的一位员工（设查房员、选人用）；查房员带着今天的工作量 */
+/** 康美部的一位员工（设清房员 / 查房员、选人用）；名单上的带着今天这一套的工作量 */
 export interface InspectorStaff {
   id: number;
   name: string;
   username: string;
   /** OA 考勤：最近 16 小时里最后一张是上班卡；门店没用考勤的都算在班 */
   onDuty: boolean;
-  /** 今天（营业日）的查房员 */
+  /** 今天（营业日）这一套名单上的（清房员或查房员，看 InspectorBoard.duty） */
   inspector: boolean;
-  /** 今天查完的：间数、床位数（派给他、点了「清洁完成」的） */
+  /** 今天做完的：间数、床位数（这一套派给他、点了「清洁完成」/「查房完成」的） */
   doneRooms: number;
   doneBeds: number;
   /** 手上还没查完的：间数、床位数 */
@@ -162,6 +183,8 @@ export interface InspectorStaff {
 }
 
 export interface InspectorBoard {
+  /** 哪一套名单：清房员 / 查房员 */
+  duty: CleanDuty;
   /** 哪个营业日 */
   date: string;
   /** 这家店最近有没有考勤数据（没有的话康美部的都算在班） */
@@ -170,14 +193,14 @@ export interface InspectorBoard {
   staff: InspectorStaff[];
 }
 
-/** 查房员的工作量一句话：「今天查完 3 间（5 床）· 手上 1 间（2 床）」 */
-export function inspectorLoadText(s: Pick<InspectorStaff, 'doneRooms' | 'doneBeds' | 'openRooms' | 'openBeds'>): string {
+/** 工作量一句话：查房员「今天查完 3 间（5 床）· 手上 1 间（2 床）」，清房员「今天清完 …」 */
+export function inspectorLoadText(s: Pick<InspectorStaff, 'doneRooms' | 'doneBeds' | 'openRooms' | 'openBeds'>, duty: CleanDuty = 'inspect'): string {
   const part = (rooms: number, beds: number) => `${rooms} 间${rooms ? `（${beds} 床）` : ''}`;
-  return `今天查完 ${part(s.doneRooms, s.doneBeds)} · 手上 ${part(s.openRooms, s.openBeds)}`;
+  return `今天${duty === 'clean' ? '清' : '查'}完 ${part(s.doneRooms, s.doneBeds)} · 手上 ${part(s.openRooms, s.openBeds)}`;
 }
 
 /**
- * 一键分配（店主 2026-12-14：按床位、公平、每人每天差不多）：每位查房员的工作量 = 今天查完的床位 + 手上没查完的床位；
+ * 一键分配（店主 2026-12-14：按床位、公平、每人每天差不多；清房员、查房员一样算）：每位的工作量 = 今天做完的床位 + 手上没做完的床位；
  * 床位多的房先分（大的先放，最后几间小的用来找平），每一间给工作量最少的那位（床位一样少的给间数少的，再一样按名单先后），分了就加上这间的床位。
  * 已经有人在查的房间不动（手动指派覆盖自动分配，这里不改手动的结果）
  */

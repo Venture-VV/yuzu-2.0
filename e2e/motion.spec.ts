@@ -136,7 +136,7 @@ test.describe('8.0.16 动效套件', () => {
     await group.getByRole('radio', { name: from }).click();
     await expect.poll(() => covers(from)).toBe(true);
 
-    // 后台导航：底块在当前分区上；换分区跟过去
+    // 后台导航：底块在当前分区上；换分区跟过去（店主 2026-12-14 起电子菜单归 Design 板块，侧栏只列「品牌与设计」这一组）
     const nav = page.getByRole('navigation', { name: '后台导航' });
     const pill = nav.locator('.mo-indicator');
     const on = async (testId: string) => {
@@ -146,12 +146,12 @@ test.describe('8.0.16 动效套件', () => {
       return !!a && !!b && Math.abs(a.x - b.x) < 1 && Math.abs(a.y - b.y) < 1 && Math.abs(a.width - b.width) < 1;
     };
     await expect.poll(() => on('admin-nav-emenu')).toBe(true);
-    await page.getByTestId('admin-nav-rooms').click();
-    await expect(page).toHaveURL(/\/admin\/rooms/);
-    await expect.poll(() => on('admin-nav-rooms')).toBe(true);
-    await page.getByTestId('admin-nav-home').click();
-    await expect.poll(() => on('admin-nav-home')).toBe(true);
+    await page.getByTestId('admin-nav-printDesign').click();
+    await expect(page).toHaveURL(/\/admin\/print-design/);
+    await expect.poll(() => on('admin-nav-printDesign')).toBe(true);
+    await page.getByTestId('admin-nav-design').click();
+    await expect.poll(() => on('admin-nav-design')).toBe(true);
     // 当前分区的字在底块上面、仍是浅色（看得清）
-    await expect(page.getByTestId('admin-nav-home')).toHaveClass(/nav-on/);
+    await expect(page.getByTestId('admin-nav-design')).toHaveClass(/nav-on/);
   });
 });

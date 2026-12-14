@@ -10,10 +10,12 @@
  * 店主 2026-12-02 新老页面合并（docs/FRONTLINE_MERGE.md 第 3 节「泡池」）改掉了两处：
  *   · 项目不再只列「泡池」分类：价目表里「需要技师」的项目都能下（同旧版，服务端派钟也只收需要技师的），「泡池」分类排在前面；
  *   · 男汤 / 女汤是两个常驻的按钮，不靠技师类型推：每一边下面是这一边的几队（poolStops 排成 Tab 轮着走的一串）。
+ *
+ * 门店 2026-12-14《泡池系统点单逻辑优化详细需求》（docs/FRONTLINE_POOL.md 第 8 节）：技师不会拼音，取消输项目首字母，
+ * 改成一级「项目面板」按分类点选（poolMenu、menuGroups）→ 二级男汤 / 女汤（原页面）→ 刷手牌 → 技师 → 派钟。
  */
 import { AFTER_DESIGNATED_LABELS, AFTER_ROTATION_LABELS, designatedToEndAt, type BoardSession, type BoardTechnician, type ClockroomRules } from '@shared/clockroom';
 import { tierPrice, type PriceTier } from '@shared/catalog';
-import { matchesQuery, normalizeQuery } from '@shared/pinyin-initials';
 import type { PoolSide } from '@shared/pool';
 import { canServe, tierFor, type CallType } from '@shared/technicians';
 import type { ServiceItem } from '@shared/types';
@@ -81,12 +83,32 @@ export function rotationPick<T extends Pick<BoardTechnician, 'position' | 'skill
 export const isPoolCategory = (i: Pick<ServiceItem, 'category' | 'catalogCategory'>) => i.category.trim() === POOL_CATEGORY || i.catalogCategory?.name.trim() === POOL_CATEGORY;
 
 /**
- * 这一边能下的项目：在用、价目表里「需要技师」、性别不限或同性别（同旧版泡池；服务端派钟碰到不需要技师的会拒绝）。
- * 「泡池」分类的排在前面（需求方 5 C 的意思留着：首字母提示、点选的按钮先列泡池项目），其余照价目表原来的先后
+ * 项目面板（一级）列的项目：在用、价目表里「需要技师」的（同旧版泡池；服务端派钟碰到不需要技师的会拒绝），男女都列（限性别的标出来）。
+ * 「泡池」分类的排在前面（需求方 5 C 的意思留着），其余照价目表原来的先后
  */
-export function poolItems(items: readonly ServiceItem[], side: PoolSide): ServiceItem[] {
-  const list = items.filter((i) => i.active && i.technicianRequired && (!i.gender || i.gender === side));
+export function poolMenu(items: readonly ServiceItem[]): ServiceItem[] {
+  const list = items.filter((i) => i.active && i.technicianRequired);
   return [...list.filter(isPoolCategory), ...list.filter((i) => !isPoolCategory(i))];
+}
+
+/** 这一边能下的项目：项目面板里性别不限或同性别的 */
+export function poolItems(items: readonly ServiceItem[], side: PoolSide): ServiceItem[] {
+  return poolMenu(items).filter((i) => !i.gender || i.gender === side);
+}
+
+/** 项目在面板上归哪一类：价目表的分类名，没有的用项目自己的分类；都空的归「其他」 */
+export const menuGroupOf = (i: Pick<ServiceItem, 'category' | 'catalogCategory'>) => i.catalogCategory?.name.trim() || i.category.trim() || '其他';
+
+/** 项目面板的分类（一级的页签与分段）：照 poolMenu 的先后，每类第一次出现的位置定先后，所以「泡池」在前 */
+export function menuGroups(list: readonly ServiceItem[]): { name: string; items: ServiceItem[] }[] {
+  const groups = new Map<string, ServiceItem[]>();
+  for (const i of list) {
+    const g = menuGroupOf(i);
+    const mine = groups.get(g);
+    if (mine) mine.push(i);
+    else groups.set(g, [i]);
+  }
+  return [...groups].map(([name, items]) => ({ name, items }));
 }
 
 /** Tab 轮着走的一站：一边的一队；那一边没有泡池的队时就是那一边本身（kind 为 null） */
@@ -108,15 +130,6 @@ export function nextStop(stops: readonly PoolStop[], at: PoolStop, delta: number
     stops.findIndex((s) => s.side === at.side && s.kind === at.kind),
   );
   return stops[(i + delta + stops.length) % stops.length] ?? at;
-}
-
-/** 敲的字对上哪几项：名字完全一样的先；再按名字、拼音首字母、价目表编号（cb → 搓背） */
-export function matchItems(raw: string, items: readonly ServiceItem[]): ServiceItem[] {
-  const q = normalizeQuery(raw);
-  if (!q) return [];
-  const exact = items.filter((i) => normalizeQuery(i.name) === q);
-  if (exact.length) return exact;
-  return items.filter((i) => matchesQuery(q, [i.name, i.catalogCode ?? '']));
 }
 
 /** 这一项要不要先问价格档：价格不跟技师等级、又有几档价（每项一个价的不问，需求方 5 C） */
