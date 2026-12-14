@@ -933,8 +933,8 @@ async function prepare(
   existing: {
     id: number;
     lines: { materialId: number; bookMilli: number | null; bookMoveId: number | null }[];
-    /** 修改收货单：这张单上没有采购单的行原来的单价（2026-12-13：页面不再带单价，没带的沿用原来的） */
-    noPoPrices?: { materialId: number; priceCents: number }[];
+    /** 修改收货单：这张单上没有采购单的行原来的单价，按行号排（2026-12-13：页面不再带单价，没带的沿用原来的）；没记单价的是 null */
+    noPoPrices?: { materialId: number; priceCents: number | null }[];
   } | null,
   wh: WarehouseRef | null,
   actor: Actor,
@@ -1201,11 +1201,25 @@ async function prepare(
       if (problems.length > 0) throw rowProblemsError(problems);
       // 没有采购单的行、请求里没带单价的（店主 2026-12-13：登记收货的页面不填、不显示单价，docs/ERP_SUPPLY_1209.md 第 22 节）：
       // 修改已有的单沿用这张单上同一样物料原来的单价（采购登记或导入时带的成交价不被冲掉），其余取物料档案的参考价；
-      // 都没有的拒绝，不按 0 入账（应付与成本会记错）
-      const priorPrices = new Map<number, number>();
-      for (const x of existing?.noPoPrices ?? []) if (!priorPrices.has(x.materialId)) priorPrices.set(x.materialId, x.priceCents);
+      // 都没有的拒绝，不按 0 入账（应付与成本会记错）。
+      // 同一样物料可以有几行、各是各的价（导入、采购登记的）：按「这样物料没有采购单的第几行」对上原来的第几行，不合成一个价
+      // （Codex 审查 1875829：只改备注再保存，两行都变成第一行的价）；比原来多出来的行沿用这样物料原来最后一行的价。
+      // 请求里的行不带原明细的编号，删掉同一样物料中间的一行时后面的行按顺序对上（编辑页按原来的行号带回各行）。
+      const priorPrices = new Map<number, (number | null)[]>();
+      for (const x of existing?.noPoPrices ?? []) priorPrices.set(x.materialId, [...(priorPrices.get(x.materialId) ?? []), x.priceCents]);
+      const nthNoPo = new Map<number, number>();
+      const noPoOrdinal = body.lines.map((l) => {
+        if (l.poLineId !== null) return -1;
+        const k = nthNoPo.get(l.materialId) ?? 0;
+        nthNoPo.set(l.materialId, k + 1);
+        return k;
+      });
+      const priorPriceOf = (materialId: number, k: number): number | null => {
+        const list = priorPrices.get(materialId) ?? [];
+        return list.length && k >= 0 ? (list[Math.min(k, list.length - 1)] ?? null) : null;
+      };
       let amount = 0;
-      const prepared = body.lines.map((l) => {
+      const prepared = body.lines.map((l, i) => {
         const m = mats.get(l.materialId)!;
         checkDecimals(m, l.deliveredMilli, '送达数量');
         checkDecimals(m, l.acceptedMilli, '合格实收数量');
@@ -1243,7 +1257,7 @@ async function prepare(
         } else if (price === null) {
           // 急采是采购登记的，照旧要填成交价；库管登记的收货页面不填单价（店主 2026-12-13），由系统取
           if (body.urgent) throw badRequest(`「${m.name}」请填写成交价（每${m.purchaseUnit}）`);
-          price = priorPrices.get(m.id) ?? m.refPriceCents;
+          price = priorPriceOf(m.id, noPoOrdinal[i]!) ?? m.refPriceCents;
           if (price === null) {
             throw unprocessable(
               'RECEIPT_PRICE_UNKNOWN',
@@ -2082,7 +2096,7 @@ export async function updateDoc(deps: Deps, docId: number, raw: DocBodyInput & {
     // 盘点换了仓：原来记下的账面不能沿用
     const keepBook = (doc.warehouseId ?? CENTRAL_WAREHOUSE_ID) === (wh?.id ?? CENTRAL_WAREHOUSE_ID);
     // 收货单上没有采购单的行原来的单价：这次没带单价的沿用（2026-12-13 起页面不带单价）
-    const noPoPrices = existingLines.flatMap((l) => (l.poLineId === null && l.priceCents !== null ? [{ materialId: Number(l.materialId), priceCents: Number(l.priceCents) }] : []));
+    const noPoPrices = existingLines.flatMap((l) => (l.poLineId === null ? [{ materialId: Number(l.materialId), priceCents: l.priceCents === null ? null : Number(l.priceCents) }] : []));
     const prepared = await prepare(tx, deps, body, { id: docId, lines: keepBook ? existingLines : [], noPoPrices }, wh, actor);
     await tx`
       UPDATE inv_docs SET doc_date = ${body.docDate}, supplier_id = ${prepared.supplierId}, purchase_order_id = ${prepared.purchaseOrderId},

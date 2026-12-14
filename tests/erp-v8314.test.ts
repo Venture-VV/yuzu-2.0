@@ -154,6 +154,54 @@ describe('FR-08 单价保密', () => {
     expect(listed.find((x) => x.id === bare.id)).toMatchObject({ refPriceCents: null, hasRefPrice: false });
   });
 
+  // Codex 审查 1875829：同一样物料两行、各是各的价（导入或采购登记带的），原来按物料只记第一行的价，库管只改备注再保存，两行都变成第一行的价
+  it('改单沿用原价按行对上：同一样物料两行不同价，库管只改备注再保存各留各的价；多加的一行沿用这样物料原来最后一行的价', async () => {
+    const m = await material('PX05', 2000);
+    const draft = { docDate: today, docType: 'receipt', supplierId, direct: true, action: 'save' };
+    const two = [
+      { materialId: m.id, deliveredMilli: q(12), acceptedMilli: q(12) },
+      { materialId: m.id, deliveredMilli: q(24), acceptedMilli: q(24) },
+    ];
+    // 看得到单价的人（店主）登记两行：一箱 18 元、一箱 26 元
+    const r = await api(ctx.app, ctx.owner, 'POST', '/api/inventory/docs', {
+      ...draft,
+      clientKey: randomUUID(),
+      lines: [
+        { ...two[0], priceCents: 1800 },
+        { ...two[1], priceCents: 2600 },
+      ],
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    const id = r.body.doc.id;
+    const stored = async () =>
+      (await ctx.sql<{ priceCents: number; amountCents: number }[]>`SELECT price_cents, amount_cents FROM inv_doc_lines WHERE doc_id = ${id} ORDER BY line_no`).map((x) => [
+        Number(x.priceCents),
+        Number(x.amountCents),
+      ]);
+    expect(await stored()).toEqual([
+      [1800, 1800],
+      [2600, 5200],
+    ]);
+    // 库管只改备注（页面不带单价）：两行各留各的价，不变成第一行的价，也不退回参考价
+    const noted = await api(ctx.app, keeper, 'PUT', `/api/inventory/docs/${id}`, { ...draft, note: '只改备注', lines: two });
+    expect(noted.status, JSON.stringify(noted.body)).toBe(200);
+    expect(await stored()).toEqual([
+      [1800, 1800],
+      [2600, 5200],
+    ]);
+    // 多加一行同一样物料：沿用原来最后一行的价
+    const more = await api(ctx.app, keeper, 'PUT', `/api/inventory/docs/${id}`, { ...draft, lines: [...two, { materialId: m.id, deliveredMilli: q(12), acceptedMilli: q(12) }] });
+    expect(more.status, JSON.stringify(more.body)).toBe(200);
+    expect(await stored()).toEqual([
+      [1800, 1800],
+      [2600, 5200],
+      [2600, 2600],
+    ]);
+    const sub = await api(ctx.app, keeper, 'POST', `/api/inventory/docs/${id}/submit`, {});
+    expect(sub.status, JSON.stringify(sub.body)).toBe(200);
+    expect(Number((await ctx.sql<{ amountCents: number }[]>`SELECT amount_cents FROM inv_docs WHERE id = ${id}`)[0]!.amountCents)).toBe(9600);
+  });
+
   it('补货建议：库管看到的单价、金额、合计为空，采购看得到', async () => {
     const m = await material('PX04', 6000);
     await api(ctx.app, ctx.owner, 'PUT', `/api/inventory/materials/${m.id}`, {

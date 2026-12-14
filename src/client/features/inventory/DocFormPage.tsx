@@ -189,7 +189,10 @@ function receiptMeasureInfo(m: Pick<Material, 'inventoryUnit' | 'weighed'>, l: P
   const measure = l.measure ?? measureOf({ inventoryUnit: m.inventoryUnit }, m.weighed);
   /** 库存单位本身就是重量单位（或称重的物料）：按重量不用另填单位 */
   const weightNative = m.weighed || isWeightUnit(m.inventoryUnit);
-  const needsUnit = measure === 'custom' || (measure === 'weight' && !weightNative);
+  // 这样的物料明细上已经记了另一个重量单位的（接口登记的，如 kg 的肉按斤收）：照原单位与换算，不丢——丢了以后按斤带回来的数
+  // 会被当成采购单位的数（Codex 审查 1875829）；单位下拉里选回「kg（不换算）」才去掉
+  const otherWeightUnit = measure === 'weight' && weightNative && !!(l.measureUnit ?? '').trim();
+  const needsUnit = measure === 'custom' || (measure === 'weight' && (!weightNative || otherWeightUnit));
   if (!needsUnit) return { measure, weightNative, needsUnit, unit: null as string | null, factorMilli: null as number | null, error: null as string | null };
   const unit = (l.measureUnit ?? '').trim();
   const factorText = (l.measureFactor ?? '').trim();
@@ -198,7 +201,7 @@ function receiptMeasureInfo(m: Pick<Material, 'inventoryUnit' | 'weighed'>, l: P
   if (!unit) error = measure === 'weight' ? '请选重量单位' : '请填单位名称（如 包、托、桶）';
   else if (unit.length > MEASURE_UNIT_MAX) error = `单位最多 ${MEASURE_UNIT_MAX} 个字`;
   else if (measure === 'weight' && !isWeightUnit(unit)) error = '按重量登记要选重量单位';
-  else if (unit === m.inventoryUnit) error = `单位和库存单位一样（${m.inventoryUnit}），不用换算：请直接选按台/件数`;
+  else if (unit === m.inventoryUnit) error = weightNative ? `单位和库存单位一样，请选「${m.inventoryUnit}（不换算）」` : `单位和库存单位一样（${m.inventoryUnit}），不用换算：请直接选按台/件数`;
   else if (!factorText) error = `请填 1 ${unit}折合多少${m.inventoryUnit}`;
   else if (factorMilli === null || factorMilli <= 0 || factorMilli > MEASURE_FACTOR_MAX_MILLI) error = '换算要是大于 0 的数，最多 3 位小数';
   return { measure, weightNative, needsUnit, unit: unit || null, factorMilli: error ? null : factorMilli, error };
@@ -2117,12 +2120,13 @@ function ReceiptCells({
   // 计量方式与点数单位（2026-12-13）：数量框的两档单位跟着走
   const mi = receiptMeasureInfo(m, line);
   const tier = receiptUnitTier(m, mi);
+  // 换了点数单位：按原来的大单位填的数不能当成新单位的数，清掉重填（与数量框换单位先问一句是同一个顾虑，8.2.32 R9）
+  const clearPack = (q: QtyEntry): QtyEntry => (q.unit === 'pack' && q.text.trim() ? { text: '', unit: 'pack' } : q);
   const pickMeasure = (k: ReceiptMeasure) => {
     if (k === mi.measure) return;
     const nextNeedsUnit = k === 'custom' || (k === 'weight' && !mi.weightNative);
-    // 换了点数单位：按原来的大单位填的数不能当成新单位的数，清掉重填（与数量框换单位先问一句是同一个顾虑，8.2.32 R9）
     const tierChanges = mi.needsUnit || nextNeedsUnit;
-    const clear = (q: QtyEntry): QtyEntry => (tierChanges && q.unit === 'pack' && q.text.trim() ? { text: '', unit: 'pack' } : q);
+    const clear = (q: QtyEntry): QtyEntry => (tierChanges ? clearPack(q) : q);
     onPatch({
       measure: k,
       measureUnit: nextNeedsUnit && k === 'weight' ? WEIGHT_UNIT_CHOICES[0] : '',
@@ -2331,11 +2335,17 @@ function ReceiptCells({
                 fullWidth={false}
                 value={line.measureUnit ?? ''}
                 disabled={locked}
-                onChange={(e) => onPatch({ measureUnit: e.target.value })}
-                className="h-9 w-20 text-[13px]"
+                onChange={(e) =>
+                  // 选回库存单位本身（不换算）：数量框换回物料档案的两档单位，按原来的重量单位填的数清掉重填
+                  e.target.value
+                    ? onPatch({ measureUnit: e.target.value })
+                    : onPatch({ measureUnit: '', measureFactor: '', delivered: clearPack(line.delivered), accepted: clearPack(line.accepted), acceptedTouched: false })
+                }
+                className={cn('h-9 text-[13px]', mi.weightNative ? 'w-32' : 'w-20')}
                 aria-label="重量单位"
                 data-testid="receipt-measure-unit-name"
               >
+                {mi.weightNative && <option value="">{m.inventoryUnit}（不换算）</option>}
                 {line.measureUnit && !(WEIGHT_UNIT_CHOICES as readonly string[]).includes(line.measureUnit) && <option value={line.measureUnit}>{line.measureUnit}</option>}
                 {WEIGHT_UNIT_CHOICES.map((u) => (
                   <option key={u} value={u}>
