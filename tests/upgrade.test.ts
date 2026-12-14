@@ -180,7 +180,7 @@ describe('升级后', () => {
     for (const check of st.body.checks) expect(check, check.label).toMatchObject({ ok: true });
   });
 
-  it('库存模块可用：默认部门与规则已就绪，店主可建档与期初', async () => {
+  it('库存模块可用：默认部门与规则已就绪，店主可建档与录入初始库存', async () => {
     const owner = await login(app, 'owner');
     const deps = await api(app, owner, 'GET', '/api/inventory/departments');
     expect(deps.body.map((d: { name: string }) => d.name)).toContain('浴区');

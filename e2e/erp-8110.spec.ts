@@ -4,7 +4,7 @@
 //      第 2 行提议替代品 → 等部门确认替代 → 同意替代 → 进采购审核、通过 → 待转采购单里第 1 行写着已领多少、还要买多少；
 //      总仓少了领走的那些；
 //   ③ 急采「待补合同」一栏打得开。
-// 依赖演示数据（seed-demo 与 seed-inventory-demo：店主 linlan，密码 yuzu2026）。会登记单据（新建两样物料并建期初，物料编号带时间），
+// 依赖演示数据（seed-demo 与 seed-inventory-demo：店主 linlan，密码 yuzu2026）。会登记单据（新建两样物料并录入初始库存，物料编号带时间），
 // 只在门店电脑尺寸执行；提需核库默认开着，这里照样确认一次是开的（不关）。
 import { randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';

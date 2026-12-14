@@ -237,7 +237,7 @@ describe('领料：总仓出、部门小仓进；部门签收（#17）', () => {
   });
 });
 
-describe('部门小仓的盘点、耗用、报损与期初', () => {
+describe('部门小仓的盘点、耗用、报损与初始库存', () => {
   it('部门盘点只有小差异的提交即生效、差异默认「耗用」；大差异要写原因、走审批（v0.7.30）；成本岗可给任何部门盘点；越权与总仓单据被拒绝', async () => {
     const m = await material('W002', { name: '洗发水小瓶', inventoryUnit: '瓶' });
     await opening(m.id, q(500));
@@ -283,7 +283,7 @@ describe('部门小仓的盘点、耗用、报损与期初', () => {
     expect(list.find((x: { id: number }) => x.id === dmg.id)).toMatchObject({ partyName: '浴区', warehouseName: '浴区小仓' });
   });
 
-  it('部门小仓的期初：每个仓每个物料只能一次，要负责人确认', async () => {
+  it('部门小仓的初始库存：每个仓每个物料只能一次，要负责人确认', async () => {
     const m = await material('W003', { name: '柠檬片' });
     const o = await ok(deptDoc(bar, { docType: 'opening', warehouseId: barWh, lines: [{ materialId: m.id, qtyMilli: q(5) }] }));
     expect(o.status).toBe('submitted');
@@ -293,13 +293,13 @@ describe('部门小仓的盘点、耗用、报损与期初', () => {
     const again = await ok(deptDoc(bar, { docType: 'opening', warehouseId: barWh, lines: [{ materialId: m.id, qtyMilli: q(1) }] }));
     const r = await api(ctx.app, approver, 'POST', `/api/inventory/docs/${again.id}/approve`, {});
     expect(r.body.error.code).toBe('OPENING_EXISTS');
-    // 只在部门小仓有流水：库存单位、精度、是否受管同样不能再改（Codex 复审 P1）
+    // 只在部门小仓有流水：库存单位、精度、是不是库存物料同样不能再改（Codex 复审 P1）
     const before = (await api(ctx.app, ctx.owner, 'GET', `/api/inventory/materials/${m.id}`)).body;
     expect(before).toMatchObject({ hasMoves: false, anyMoves: true });
     const body = { code: 'W003', name: '柠檬片', inventoryUnit: '个', purchaseUnit: '箱', purchaseFactorMilli: q(10) };
     expect((await api(ctx.app, ctx.owner, 'PUT', `/api/inventory/materials/${m.id}`, { ...body, inventoryUnit: '片' })).body.error.code).toBe('UNIT_LOCKED');
     expect((await api(ctx.app, ctx.owner, 'PUT', `/api/inventory/materials/${m.id}`, { ...body, tracked: false })).body.error.code).toBe('TRACKED_LOCKED');
-    // 总仓的期初不受部门小仓影响
+    // 总仓的初始库存不受部门小仓影响
     await opening(m.id, q(3));
     expect(await central(m.id)).toBe(q(3));
   });
@@ -308,7 +308,8 @@ describe('部门小仓的盘点、耗用、报损与期初', () => {
 describe('收货必须有采购单（#19），采购和仓库一起验收（#17；店主 2026-11-10 CG10：采购不参与库管收货，改成选填）', () => {
   it('没有采购单不能收货；一起验收的选了就要是另一个在职的采购经办，不选也能收', async () => {
     const m = await material('W004', { name: '纸巾' });
-    const noPo = await doc(keeper, { docType: 'receipt', supplierId, lines: [{ materialId: m.id, deliveredMilli: q(10), acceptedMilli: q(10), priceCents: 1000 }] });
+    // 库管不带单价（店主 2026-12-13，docs/ERP_SUPPLY_1209.md 第 22 节）
+    const noPo = await doc(keeper, { docType: 'receipt', supplierId, lines: [{ materialId: m.id, deliveredMilli: q(10), acceptedMilli: q(10) }] });
     expect(noPo.status).toBe(422);
     expect(noPo.body.error.code).toBe('PO_REQUIRED');
     const po = await approvedPo(m.id, q(1), 1000);
@@ -595,7 +596,7 @@ describe('按仓的收发汇总与自检', () => {
     const [m] = await ctx.sql<{ id: number }[]>`SELECT id FROM materials WHERE code = 'W001'`;
     const row = async (warehouse: string) =>
       ((await api(ctx.app, keeper, 'GET', `/api/inventory/summary?from=${today}&to=${today}&warehouse=${warehouse}`)).body as { materialId: number }[]).find((r) => r.materialId === m!.id);
-    // 总仓：期初 100 − 领料 30 + 退回 10 = 80
+    // 总仓：初始库存 100 − 领料 30 + 退回 10 = 80
     expect(await row('1')).toMatchObject({ opening: q(100), issued: q(30), issueReturned: q(10), closing: q(80) });
     // 浴区小仓：领进 30 − 耗用 1 − 退回 10 − 耗用 15 = 4（部门小仓的领料是进、退回是出）
     expect(await row(String(bathWh))).toMatchObject({ begin: 0, issued: q(30), issueReturned: q(10), directUsed: q(16), closing: q(4) });

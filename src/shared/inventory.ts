@@ -9,7 +9,7 @@ export const INV_DOC_TYPES = ['opening', 'receipt', 'issue', 'issue_return', 'di
 export type InvDocType = (typeof INV_DOC_TYPES)[number];
 
 export const INV_DOC_META: Record<InvDocType, { title: string; prefix: string; verb: string; direction: 'in' | 'out' | 'both' }> = {
-  opening: { title: '期初库存', prefix: 'QC', verb: '建立期初', direction: 'in' },
+  opening: { title: '初始库存', prefix: 'QC', verb: '录入初始库存', direction: 'in' },
   receipt: { title: '收货入库', prefix: 'RK', verb: '收货', direction: 'in' },
   issue: { title: '部门领料', prefix: 'LY', verb: '领料', direction: 'out' },
   issue_return: { title: '领料退回', prefix: 'LT', verb: '退回', direction: 'in' },
@@ -48,7 +48,7 @@ export const MOVE_TYPES = ['opening', 'receipt', 'issue', 'issue_return', 'direc
 export type MoveType = (typeof MOVE_TYPES)[number];
 
 export const MOVE_TYPE_LABELS: Record<MoveType, string> = {
-  opening: '期初',
+  opening: '初始库存',
   receipt: '收货入库',
   issue: '部门领料',
   issue_return: '领料退回',
@@ -180,13 +180,13 @@ export interface DeptStockMeta {
   departments: { id: number; name: string; warehouseId: number }[];
   /** 员工档案里的所属部门 */
   myDepartmentId: number | null;
-  /** 能登记本部门的急采、期初、报损、签收（部门申购或店主） */
+  /** 能登记本部门的急采、初始库存、报损、签收（部门申购或店主） */
   canOperate: boolean;
   /** 能给所有部门盘点、登记耗用（财务成本岗） */
   canAudit: boolean;
   urgentCapCents: number;
   signDueDays: number;
-  /** 期初、报损要不要负责人确认（与库存规则一致） */
+  /** 初始库存、报损要不要负责人确认（与库存规则一致） */
   approvalRules: ApprovalRules;
   /** 盘点大差异（v0.7.30，A8）：差异超过账面的百分比、差异金额（分） */
   countBigPct: number;
@@ -201,7 +201,7 @@ export interface DeptStockMeta {
     decimals: number;
     purchaseUnit: string;
     purchaseFactorMilli: number;
-    /** 台面日耗品（v0.7.13）：部门小仓不登记它的期初、耗用、报损、盘点 */
+    /** 台面日耗品（v0.7.13）：部门小仓不登记它的初始库存、耗用、报损、盘点 */
     counterUse: boolean;
     weighed: boolean;
   }[];
@@ -226,7 +226,7 @@ export const APPROVAL_RULE_LABELS: Record<keyof ApprovalRules, string> = {
   damage: '报损',
   supplier_return: '退供应商',
   payment: '付款登记',
-  opening: '期初库存与期初未付',
+  opening: '初始库存与期初未付',
 };
 
 export interface InventorySettings {
@@ -375,6 +375,11 @@ export interface Material {
   purchaseUnit: string;
   purchaseFactorMilli: number;
   refPriceCents: number | null;
+  /**
+   * 物料档案里有没有参考价（2026-12-13）：看不到单价的人参考价是空的，但登记没有采购单的收货时要先知道「这样东西系统取不取得到价」，
+   * 所以另给一个只说有没有、不带金额的标记。旧接口与部门小仓的物料不带这一项
+   */
+  hasRefPrice?: boolean;
   defaultSupplierId: number | null;
   defaultSupplierName: string | null;
   lowStockMilli: number | null;
@@ -413,7 +418,7 @@ export interface Material {
   dailyUsageMilli: number;
   /** 总仓可用天数（结存 ÷ 日均用量，一位小数；没有用量为空） */
   daysOfCover: number | null;
-  /** 总仓已有库存流水（总仓的期初只能在没有流水时建立） */
+  /** 总仓已有库存流水（总仓的初始库存只能在没有流水时录入） */
   hasMoves: boolean;
   /** 任何一个仓已有流水（库存单位、精度不能再改，也不能改成候选物料；v0.7.11） */
   anyMoves: boolean;
@@ -481,6 +486,9 @@ export interface InvDocLine {
   expiresOn: string | null;
   /** 收货的计量方式（8.3.13 FR-02）：旧行为空（按物料推断，见 measureOf） */
   measure?: ReceiptMeasure | null;
+  /** 收货时点数用的单位与 1 个折合多少库存单位（milli）（2026-12-13）：自定义单位，或按重量收、库存单位不是重量单位的；其余为空 */
+  measureUnit?: string | null;
+  measureFactorMilli?: number | null;
   /** 收货行的货架位置（2026-12-07 库存入库优化，docs/INBOUND.md）：放在哪的一段说明；别的单据与旧行为空字符串 */
   shelf?: string;
   expiryTracked: boolean;
@@ -678,7 +686,7 @@ export interface StockSummaryRow {
   active: boolean;
   /** 期间开始前的结存 */
   begin: number;
-  /** 本期期初建账 */
+  /** 本期录入的初始库存 */
   opening: number;
   received: number;
   issued: number;
@@ -746,16 +754,35 @@ export interface CoAcceptor {
   receiving: boolean;
 }
 
-/** 收货的计量方式（8.3.13 ERP V1.1 FR-02）：按数量（整数）或按重量（带单位，可有小数）；同一条收货不混用 */
-export const RECEIPT_MEASURES = ['count', 'weight'] as const;
+/**
+ * 收货的计量方式（8.3.13 ERP V1.1 FR-02；店主 2026-12-13 加自定义单位，docs/ERP_SUPPLY_1209.md 第 24 节）：
+ * 按台 / 件数（count，整数）、按重量（weight，可有小数）、自定义单位（custom，库管自己填单位名称与折合多少库存单位）；同一条收货不混用。
+ * 入库数量一律按库存单位记；按重量（库存单位不是重量单位的）与自定义单位另记「用什么单位点的、1 个折合多少库存单位」
+ */
+export const RECEIPT_MEASURES = ['count', 'weight', 'custom'] as const;
 export type ReceiptMeasure = (typeof RECEIPT_MEASURES)[number];
-export const RECEIPT_MEASURE_LABELS: Record<ReceiptMeasure, string> = { count: '按数量', weight: '按重量' };
-/** 算重量单位的库存单位（按重量登记要库存单位是其中之一） */
+export const RECEIPT_MEASURE_LABELS: Record<ReceiptMeasure, string> = { count: '按台/件数', weight: '按重量', custom: '自定义单位' };
+/** 算重量单位的库存单位（按重量登记要库存单位是其中之一，或另选一个重量单位并填换算） */
 export const WEIGHT_UNITS = ['kg', 'KG', '公斤', '千克', 'g', '克', '斤', '两', '吨'] as const;
 export const isWeightUnit = (unit: string) => (WEIGHT_UNITS as readonly string[]).includes(unit.trim());
-/** 收货行没记计量方式（旧行）时：称重的物料或库存单位是重量单位的按重量，其余按数量 */
+/** 按重量收、库存单位不是重量单位时，页面给选的重量单位 */
+export const WEIGHT_UNIT_CHOICES = ['kg', '斤', 'g', '两', '吨'] as const;
+/** 收货的录入单位（自定义单位的名称）最多几个字；换算最大到 1 个单位 = 100 万库存单位 */
+export const MEASURE_UNIT_MAX = 8;
+export const MEASURE_FACTOR_MAX_MILLI = 1_000_000_000;
+/** 收货行没记计量方式（旧行）时：称重的物料或库存单位是重量单位的按重量，其余按台 / 件数 */
 export const measureOf = (line: { measure?: ReceiptMeasure | null; inventoryUnit: string }, weighed = false): ReceiptMeasure =>
   line.measure ?? (weighed || isWeightUnit(line.inventoryUnit) ? 'weight' : 'count');
+/**
+ * 计量方式写给人看的说法：按台 / 件数的带上库存单位（「按台数」「按瓶数」；单位长或本身是重量单位的写「按件数」），
+ * 按重量与自定义单位的带上点数用的单位
+ */
+export function receiptMeasureText(measure: ReceiptMeasure, inventoryUnit: string, measureUnit?: string | null): string {
+  const unit = inventoryUnit.trim();
+  if (measure === 'count') return unit && unit.length <= 2 && !isWeightUnit(unit) ? `按${unit}数` : '按件数';
+  if (measure === 'weight') return `按重量（${measureUnit || unit}）`;
+  return measureUnit ? `自定义单位（${measureUnit}）` : '自定义单位';
+}
 
 // ───────────────────────── 物料批量导入（8.3.14 ERP V1.1 FR-04，docs/ERP_V11.md 第 4 节） ─────────────────────────
 

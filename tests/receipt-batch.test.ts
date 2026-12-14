@@ -25,8 +25,9 @@ const deptStock = async (id: number) =>
   Number((await ctx.sql<{ s: number }[]>`SELECT coalesce((SELECT stock_milli FROM warehouse_stock WHERE warehouse_id = ${deptWarehouseId} AND material_id = ${id}), 0) AS s`)[0]!.s);
 const receiptCount = async () => Number((await ctx.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM inv_docs WHERE doc_type = 'receipt'`)[0]!.n);
 
-async function material(code: string) {
-  const res = await api(ctx.app, ctx.owner, 'POST', '/api/inventory/materials', { code, name: `一起收${code}`, inventoryUnit: '个', purchaseUnit: '个', purchaseFactorMilli: q(1) });
+// 参考价（店主 2026-12-13 起库管不带单价，采购单以外的行按物料参考价入账，docs/ERP_SUPPLY_1209.md 第 22 节）
+async function material(code: string, refPriceCents = 100) {
+  const res = await api(ctx.app, ctx.owner, 'POST', '/api/inventory/materials', { code, name: `一起收${code}`, inventoryUnit: '个', purchaseUnit: '个', purchaseFactorMilli: q(1), refPriceCents });
   if (res.status !== 201) throw new Error(`${res.status} ${JSON.stringify(res.body)}`);
   return { id: res.body.id as number };
 }
@@ -68,7 +69,8 @@ beforeAll(async () => {
   const d = await api(ctx.app, ctx.owner, 'POST', '/api/inventory/departments', { name: '一起收测试部' });
   const departmentId = d.body.find((x: { name: string }) => x.name === '一起收测试部').id;
   deptWarehouseId = Number((await ctx.sql<{ id: number }[]>`SELECT id FROM warehouses WHERE department_id = ${departmentId}`)[0]!.id);
-  for (let i = 1; i <= 6; i++) mats.push(await material(`RB00${i}`));
+  // 第 4 样（第一条用例里采购单以外另加的那样）参考价 1.5 元，其余 1 元
+  for (let i = 1; i <= 6; i++) mats.push(await material(`RB00${i}`, i === 4 ? 150 : 100));
 });
 afterAll(async () => ctx.close());
 
@@ -89,7 +91,7 @@ describe('几张采购单一起验收、逐行选仓', () => {
         { materialId: b.id, poLineId: p1.lineOf(b), deliveredMilli: q(4), acceptedMilli: q(4), warehouseId: deptWarehouseId },
         { materialId: c.id, poLineId: p2.lineOf(c), deliveredMilli: q(6), acceptedMilli: q(6), warehouseId: CENTRAL_WAREHOUSE_ID },
         // 采购单以外另加：跟着总仓里的第一张采购单 p1
-        { materialId: x.id, poLineId: null, deliveredMilli: q(2), acceptedMilli: q(2), priceCents: 150, warehouseId: CENTRAL_WAREHOUSE_ID },
+        { materialId: x.id, poLineId: null, deliveredMilli: q(2), acceptedMilli: q(2), warehouseId: CENTRAL_WAREHOUSE_ID },
       ],
     };
     const res = await receive(body, key);
@@ -149,8 +151,8 @@ describe('几张采购单一起验收、逐行选仓', () => {
     const res = await receive({
       direct: true,
       lines: [
-        { materialId: a.id, deliveredMilli: q(1), acceptedMilli: q(1), priceCents: 100, warehouseId: deptWarehouseId },
-        { materialId: b.id, deliveredMilli: q(1), acceptedMilli: q(1), priceCents: 100, warehouseId: CENTRAL_WAREHOUSE_ID },
+        { materialId: a.id, deliveredMilli: q(1), acceptedMilli: q(1), warehouseId: deptWarehouseId },
+        { materialId: b.id, deliveredMilli: q(1), acceptedMilli: q(1), warehouseId: CENTRAL_WAREHOUSE_ID },
       ],
     });
     expect(res.status, JSON.stringify(res.body)).toBe(201);
@@ -160,7 +162,7 @@ describe('几张采购单一起验收、逐行选仓', () => {
     ]);
     const single = await receive({
       direct: true,
-      lines: [{ materialId: a.id, deliveredMilli: q(1), acceptedMilli: q(1), priceCents: 100, warehouseId: deptWarehouseId }],
+      lines: [{ materialId: a.id, deliveredMilli: q(1), acceptedMilli: q(1), warehouseId: deptWarehouseId }],
       warehouseId: deptWarehouseId,
     });
     expect(single.status, JSON.stringify(single.body)).toBe(201);
@@ -196,12 +198,12 @@ describe('几张采购单一起验收、逐行选仓', () => {
     const p2 = await po(supplierId, [{ m: c, qty: 5, price: 200 }]);
     const p3 = await po(supplierId, [{ m: b, qty: 5, price: 300 }]);
     const n = await receiptCount();
-    // c 在 p2 里，不能按手填单价另加
+    // c 在 p2 里，不能另加一行（不按采购单价）
     const extra = await receive({
       purchaseOrderIds: [p1.id, p2.id],
       lines: [
         { materialId: a.id, poLineId: p1.lineOf(a), deliveredMilli: q(1), acceptedMilli: q(1) },
-        { materialId: c.id, poLineId: null, deliveredMilli: q(1), acceptedMilli: q(1), priceCents: 1 },
+        { materialId: c.id, poLineId: null, deliveredMilli: q(1), acceptedMilli: q(1) },
       ],
     });
     expect(extra.status).toBe(422);
@@ -250,7 +252,7 @@ describe('几张采购单一起验收、逐行选仓', () => {
       purchaseOrderId: p1.id,
       lines: [
         { materialId: a.id, poLineId: p1.lineOf(a), deliveredMilli: q(1), acceptedMilli: q(1), warehouseId: CENTRAL_WAREHOUSE_ID },
-        { materialId: mats[5]!.id, deliveredMilli: q(1), acceptedMilli: q(1), priceCents: 1, warehouseId: deptWarehouseId },
+        { materialId: mats[5]!.id, deliveredMilli: q(1), acceptedMilli: q(1), warehouseId: deptWarehouseId },
       ],
     });
     expect(put.status).toBe(400);

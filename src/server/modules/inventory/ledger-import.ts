@@ -352,7 +352,7 @@ async function plan(db: Db, f: z.infer<typeof PreviewInput>, timezone: string): 
     let material: Mat | null = null;
     if (code) {
       material = matByCode.get(code.toUpperCase()) ?? null;
-      if (!material) issues.push(`物料编号：「${code}」不在物料档案里（或已停用、不是受管物料）`);
+      if (!material) issues.push(`物料编号：「${code}」不在物料档案里（或已停用、不是库存物料）`);
     } else if (!name) issues.push('物料名称：没填');
     else {
       let found = matByName.get(name) ?? [];

@@ -259,7 +259,7 @@ export async function createSourcing(deps: Deps, raw: unknown, actor: Actor, ip?
       for (const l of input.lines) {
         const m = mats.get(l.materialId);
         if (!m) throw unprocessable('MATERIAL_NOT_FOUND', '有物料不存在，请刷新后重试');
-        if (!m.tracked || !m.active) throw unprocessable('MATERIAL_INACTIVE', `「${m.name}」已停用或不是受管物料`);
+        if (!m.tracked || !m.active) throw unprocessable('MATERIAL_INACTIVE', `「${m.name}」已停用或不是库存物料`);
         const base = toBaseQty(l.purchaseQtyMilli, Number(m.purchaseFactorMilli));
         if (base === null || !fitsDecimals(base, m.decimals)) throw badRequest(`「${m.name}」的数量换算后不是整${m.inventoryUnit}，请调整数量`);
         lineNo += 1;

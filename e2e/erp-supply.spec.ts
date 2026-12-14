@@ -56,10 +56,6 @@ test.describe('ERP 供应链优化 P03（2026-12-09）', () => {
       .getByRole('textbox', { name: /^送达数量/ })
       .first()
       .fill('2');
-    await page
-      .getByLabel(/^单价（元\//)
-      .first()
-      .fill('12.5');
     await expect(page.getByTestId('receipt-warehouse').first()).toContainText(whName);
     await page.getByTestId('receipt-shelf').first().fill(shelf);
     await addReceiptPhoto(page);

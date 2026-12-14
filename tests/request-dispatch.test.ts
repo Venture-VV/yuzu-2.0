@@ -195,7 +195,7 @@ describe('分批发配：毛巾 100 条，先发 60，到货 40 再补发', () =
 });
 
 describe('Codex 审查修正', () => {
-  // 用盘点把总仓结存调到某个数（期初只能建一次）
+  // 用盘点把总仓结存调到某个数（初始库存只能录入一次）
   const setStock = async (target: number, material = towel) => {
     const d = await ok<{ doc: { id: number; status: string } }>(
       api(ctx.app, ctx.owner, 'POST', '/api/inventory/docs', {

@@ -147,7 +147,7 @@ describe('按物品下单（ES38）', () => {
     expect(mixed.request.stockCheck).toBe('pending');
   });
 
-  it('停用的、不受管的、同一样物品两行的拒绝；原样重提给同一张', async () => {
+  it('停用的、不是库存物料的、同一样物品两行的拒绝；原样重提给同一张', async () => {
     expect(
       (
         await order([

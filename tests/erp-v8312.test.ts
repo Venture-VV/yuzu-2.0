@@ -121,7 +121,7 @@ describe('FR-06 到货日期、FR-01 有效期选填', () => {
     expect(card.material.barcode).toBe('E001-CODE');
     // 先进先出：后收的那 24 瓶有有效期，先收的没填（不列）
     expect(card.expiryLots).toEqual([expect.objectContaining({ expiresOn: expires, remainingMilli: q(24), daysLeft: 20, batchNo: 'L2026' })]);
-    // 临期批次报表也带上不管效期、但填过有效期的物料
+    // 快过期批次报表也带上不管效期、但填过有效期的物料
     const lots = (await api(ctx.app, ctx.owner, 'GET', '/api/inventory/expiry-lots')).body as { materialId: number }[];
     expect(lots.some((l) => l.materialId === m.id)).toBe(true);
   });

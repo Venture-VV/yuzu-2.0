@@ -1,4 +1,4 @@
-// 库存第一段：期初、收货（含拒收）、领用 / 退回、直接耗用、报损、盘点（待核差异 → 负责人确认）、
+// 库存第一段：初始库存、收货（含拒收）、领用 / 退回、直接耗用、报损、盘点（待核差异 → 负责人确认）、
 // 退供应商、冲销，以及幂等、并发、权限与账实自检。
 
 import { randomUUID } from 'node:crypto';
@@ -179,7 +179,7 @@ describe('核心案例（库存部分）：拖鞋 箱入双出、拒收、领用
     expect(card.body.moves.map((m: { moveType: string }) => m.moveType).reverse()).toEqual(['opening', 'receipt', 'receipt', 'issue', 'count_adjust', 'supplier_return']);
     expect(card.body.moves[0].qtyAfterMilli).toBe(q(967));
 
-    // 期间汇总：期初 100 + 入库 1000 − 领用 120 − 3 − 退货 10 = 967
+    // 期间汇总：初始库存 100 + 入库 1000 − 领用 120 − 3 − 退货 10 = 967
     const sum = await api(ctx.app, ctx.owner, 'GET', `/api/inventory/summary?from=${today}&to=${today}`);
     const row = sum.body.find((r: { materialId: number }) => r.materialId === slipper.id);
     expect(row).toMatchObject({ begin: 0, opening: q(100), received: q(1000), issued: q(120), countAdjusted: q(-3), supplierReturned: q(10), closing: q(967) });
@@ -255,8 +255,8 @@ describe('包装换算与退回', () => {
   });
 });
 
-describe('期初、库存不足与冲销', () => {
-  it('期初只能建一次；不足时阻止出库；冲销按原流水反向', async () => {
+describe('初始库存、库存不足与冲销', () => {
+  it('初始库存只能录入一次；不足时阻止出库；冲销按原流水反向', async () => {
     const m = await material('M050', { name: '一次性浴帽' });
     await opening(m.id, q(10));
     const again = await doc(ctx.owner, { docType: 'opening', approveNow: true, lines: [{ materialId: m.id, qtyMilli: q(5) }] });
@@ -432,7 +432,7 @@ describe('职责权限', () => {
     expect(me.body.permissions).not.toContain('inventory.approve');
   });
 
-  it('期初提交后由负责人确认；撤回只限本人或负责人', async () => {
+  it('初始库存提交后由负责人确认；撤回只限本人或负责人', async () => {
     const m = await material('M071', { name: '润肤乳', inventoryUnit: '瓶' });
     const d = await okDoc(keeper, { docType: 'opening', lines: [{ materialId: m.id, qtyMilli: q(6) }] });
     expect(d.status).toBe('submitted');

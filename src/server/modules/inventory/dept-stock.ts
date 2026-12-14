@@ -1,5 +1,5 @@
 // 本部门小仓（v0.7.11，飞书需求 RQ-002 第一步，见 docs/WAREHOUSES.md）：部门申购看本部门小仓的结存、签收仓库登记的领料、
-// 本部门的期初、耗用、报损、盘点；财务成本岗（deptStock.audit）看所有部门，给部门盘点、登记耗用。
+// 本部门的初始库存、耗用、报损、盘点；财务成本岗（deptStock.audit）看所有部门，给部门盘点、登记耗用。
 // 急采与补采购单 8.0.1 起收拢到采购（采购组整改 05，CG05）：部门只看给本部门买的急采，不能登记、补单。
 // 部门的员工没有「查看库存与物资单据」，这组接口只给能看的部门的小仓，不含总仓的参考价与结存；
 // 单据的登记、生效、冲销都走库存单据的同一套逻辑（docs.ts），权限在那里再按仓核对一次。
@@ -74,10 +74,10 @@ async function deptSafeDoc(db: Db, doc: InvDoc): Promise<InvDoc> {
   };
 }
 
-/** 部门能登记的单据：本部门小仓的期初、耗用、报损、盘点（按采购单收货、领料、退回由仓库办理；急采 8.0.1 起由采购登记） */
+/** 部门能登记的单据：本部门小仓的初始库存、耗用、报损、盘点（按采购单收货、领料、退回由仓库办理；急采 8.0.1 起由采购登记） */
 const DEPT_DOC_TYPES = ['opening', 'direct_use', 'damage', 'count'] as const;
 const DeptBodyHead = z.looseObject({
-  docType: z.enum(INV_DOC_TYPES).refine((t) => (DEPT_DOC_TYPES as readonly string[]).includes(t), '部门只能登记期初、耗用、报损、盘点；领料、退回由仓库登记，急采由采购在「采购 → 急采」登记'),
+  docType: z.enum(INV_DOC_TYPES).refine((t) => (DEPT_DOC_TYPES as readonly string[]).includes(t), '部门只能登记初始库存、耗用、报损、盘点；领料、退回由仓库登记，急采由采购在「采购 → 急采」登记'),
   warehouseId: z.number().int().positive().optional(),
   urgent: z.boolean().optional(),
   departmentId: z.number().int().positive().nullable().optional(),
@@ -104,7 +104,7 @@ export async function deptStockMeta(db: Db, actor: Actor): Promise<DeptStockMeta
     // 盘点大差异（v0.7.30，A8）：页面提示要写原因（部门看不到参考价，只按比例；服务端照两样核对）
     countBigPct: settings.countBigPct,
     countBigCents: settings.countBigCents,
-    // 台面日耗品（v0.7.13）：部门小仓不登记它的期初、耗用、报损、盘点，急采照常（验收后即算耗用）
+    // 台面日耗品（v0.7.13）：部门小仓不登记它的初始库存、耗用、报损、盘点，急采照常（验收后即算耗用）
     materials: await db<DeptStockMeta['materials']>`
       SELECT id, code, name, category, specification, inventory_unit, decimals, purchase_unit, purchase_factor_milli, counter_use, weighed
       FROM materials WHERE active AND tracked ORDER BY code`,

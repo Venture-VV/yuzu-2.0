@@ -34,7 +34,8 @@ async function ok<T = any>(res: Promise<{ status: number; body: any }>, status =
 
 async function material(code: string, location = '') {
   const m = await ok<{ id: number }>(
-    api(ctx.app, ctx.owner, 'POST', '/api/inventory/materials', { code, name: `P03${code}`, inventoryUnit: '瓶', purchaseUnit: '瓶', purchaseFactorMilli: q(1), location }),
+    // 参考价 2 元：店主 2026-12-13 起库管收货不带单价，没有采购单的行按物料参考价入账（docs/ERP_SUPPLY_1209.md 第 22 节）
+    api(ctx.app, ctx.owner, 'POST', '/api/inventory/materials', { code, name: `P03${code}`, inventoryUnit: '瓶', purchaseUnit: '瓶', purchaseFactorMilli: q(1), location, refPriceCents: 200 }),
     201,
   );
   return m.id;
@@ -64,7 +65,7 @@ afterAll(async () => ctx.close());
 describe('需求 3 收货入库位置可选', () => {
   const receipt = (lines: Record<string, unknown>[], extra: Record<string, unknown> = {}, who = () => keeper) =>
     api(ctx.app, who(), 'POST', '/api/inventory/docs', { clientKey: randomUUID(), docType: 'receipt', docDate: today, supplierId, direct: true, lines, ...extra });
-  const line = (materialId: number, n: number, over: Record<string, unknown> = {}) => ({ materialId, deliveredMilli: q(n), acceptedMilli: q(n), priceCents: 200, ...over });
+  const line = (materialId: number, n: number, over: Record<string, unknown> = {}) => ({ materialId, deliveredMilli: q(n), acceptedMilli: q(n), ...over });
 
   it('库管收货选部门小仓：数量记到那个小仓、总仓不动；单据记着这个仓；按仓查库存查得到', async () => {
     const m = await material('R01');

@@ -33,7 +33,7 @@ function columnsFor(warehouse: WarehouseSel): Column[] {
 
 const COLUMNS: Column[] = [
   { key: 'begin', label: '期初结存' },
-  { key: 'opening', label: '期初建账', sign: '+' },
+  { key: 'opening', label: '初始库存', sign: '+' },
   { key: 'received', label: '收货入库', sign: '+' },
   { key: 'issued', label: '部门领料', sign: '−' },
   { key: 'issueReturned', label: '领料退回', sign: '+' },
@@ -175,7 +175,7 @@ export function SummaryTab() {
           retrying={summary.isFetching}
           rowKey={(r) => r.materialId}
           rowClassName={() => 'hover:bg-pine-tint/40'}
-          empty="还没有受管物料"
+          empty="还没有库存物料"
           columns={[
             {
               key: 'material',

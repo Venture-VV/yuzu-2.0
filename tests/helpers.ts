@@ -674,6 +674,8 @@ export const ALL_MIGRATIONS: readonly string[] = [
   '950_inbound_shelf.sql',
   '951_inbound_shelf_validate.sql',
   '952_receipt_group.sql',
+  '953_receipt_measure_unit.sql',
+  '954_receipt_measure_unit_validate.sql',
   '955_dish_merge_op.sql',
   '956_pay_tx_away_lock.sql',
   '957_pay_tx_away_lock_validate.sql',

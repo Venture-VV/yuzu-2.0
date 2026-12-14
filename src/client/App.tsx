@@ -154,6 +154,7 @@ const PaymentRequestFormPage = lazyPage(() => import('./features/payments/Paymen
 const DocFormPage = lazyPage(() => import('./features/inventory/DocFormPage').then((m) => m.DocFormPage));
 const InventoryPage = lazyPage(() => import('./features/inventory/InventoryPage').then((m) => m.InventoryPage));
 const InfoPage = lazyPage(() => import('./features/inventory/InfoPage').then((m) => m.InfoPage));
+const UsagePage = lazyPage(() => import('./features/inventory/UsagePage').then((m) => m.UsagePage));
 const TodoPage = lazyPage(() => import('./features/inventory/TodoPage').then((m) => m.TodoPage));
 const ApprovalsPage = lazyPage(() => import('./features/approvals/ApprovalsPage').then((m) => m.ApprovalsPage));
 const PurchasingPage = lazyPage(() => import('./features/purchasing/PurchasingPage').then((m) => m.PurchasingPage));
@@ -533,6 +534,8 @@ const router = createBrowserRouter([
           { path: 'requests', element: <RequestsPage /> },
           // 信息管理（店主 2026-12-09《ERP 供应链模块优化》需求 4）：物料、供应商、部门档案与用料扣料
           { path: 'info/:tab?', element: <InfoPage /> },
+          // 用料与扣料（店主 2026-12-13：从信息管理拎出来，导航里单独一项、排在成本卡上面）
+          { path: 'usage', element: <UsagePage /> },
           // 采购商城（8.1.32，docs/MALL_V8132.md）：选品比价、清单、自主申请、我的需求、需求池、SKU 维护
           { path: 'shop/*', element: <ShopPage /> },
           { path: 'dept-stock', element: <DeptStockPage /> },

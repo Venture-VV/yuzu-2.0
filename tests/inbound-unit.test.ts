@@ -24,11 +24,11 @@ const list = [
   mat({ id: 2, code: 'M002', name: '苏打水', specification: '330ml', barcode: '6909999000011' }),
   mat({ id: 3, code: 'M003', name: '矿泉水（大桶）', specification: '18.9L' }),
   mat({ id: 4, code: 'M004', name: '停用的矿泉水', active: false }),
-  mat({ id: 5, code: 'M005', name: '不受管的矿泉水', tracked: false }),
+  mat({ id: 5, code: 'M005', name: '候选的矿泉水', tracked: false }),
 ];
 
 describe('searchMaterials（P01）', () => {
-  it('按名称模糊查：只查受管、在用的', () => {
+  it('按名称模糊查：只查在用的库存物料', () => {
     const r = searchMaterials(list, '矿泉');
     expect(r.list.map((m) => m.id)).toEqual([1, 3]);
     expect(r.exact).toEqual([]);

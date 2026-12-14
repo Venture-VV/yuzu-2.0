@@ -517,7 +517,7 @@ export function registerReportRoutes(app: FastifyInstance, deps: Deps) {
       '规格',
       '库存单位',
       '期初结存',
-      '期初建账',
+      '初始库存',
       '收货入库',
       dept ? '从总仓领料（进）' : '部门领料（出）',
       dept ? '退回总仓（出）' : '领料退回（进）',

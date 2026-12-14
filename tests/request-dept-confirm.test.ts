@@ -98,11 +98,15 @@ describe('哪些需求单要主管确认（LC11、LC12）', () => {
     expect(big.deptConfirm).toMatchObject({ state: 'pending', head: { id: headAId, name: '王主管' }, confirmedAt: null });
     expect(requestStatusLabel(big)).toBe('待主管确认');
     expect(big.canDeptConfirm).toBe(false);
-    // 没填参考价：估不出来，不算进去
-    const unpriced = await api(ctx.app, reqA, 'POST', '/api/erp/requests', {
+    // 没填参考价：估不出来，不算进去。下单人暂时看不到价格（店主 2026-12-13，shared/request-prices.ts）以后，部门申购填单时没有参考单价可填，
+    // 空着的由系统按物料档案的参考价补、照样算门槛（tests/requester-price-hidden.test.ts）；真的没有参考价的是看得到价的人自己不填——
+    // 这里改由店主替浴区提（他提的达到门槛算已确认，下面有；没填参考价的达不到门槛，不用确认）
+    const unpriced = await api(ctx.app, boss, 'POST', '/api/erp/requests', {
       clientKey: randomUUID(),
+      departmentId: deptA,
       lines: [{ materialId: mat.id, name: mat.name, purpose: '客用消耗', qtyMilli: q(40), unit: '箱' }],
     });
+    expect(unpriced.status, JSON.stringify(unpriced.body)).toBe(201);
     expect(unpriced.body.request.deptConfirm.state).toBe('none');
     // 水吧没设主管
     expect((await submit(reqB, 10)).body.request.deptConfirm.state).toBe('none');
