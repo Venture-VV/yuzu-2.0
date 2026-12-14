@@ -103,6 +103,7 @@ const ICONS: Record<AdminSection, LucideIcon> = {
   apps: Blocks,
   canteen: Soup,
   patrol: Footprints,
+  techMobile: Smartphone,
   opening: ArchiveRestore,
   audit: ClipboardList,
 };

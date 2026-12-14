@@ -1,0 +1,958 @@
+// 技师手机端核心业务服务（docs/TECH_MOBILE.md）：
+//   · 本人技师身份解析（复用 technicians.staff_id，迁移 793）；
+//   · 工作台概览（状态、排位、待确认预约、最近回执、今日钟数与提成概览、收派钟提醒）；
+//   · 预约接钟确认闭环（钟房推送 → 技师本人确认接钟 / 婉拒 → 状态与通知回传钟房等待客人到来）；
+//   · 钟单查询（今日/近期真实 technician_sessions）、收派钟提醒（technician_events + tech_mobile_events）；
+//   · 提成明细与当前生效规则（直接复用 commission.ts，与财务/技师提成绩效 100% 同口径）；
+//   · 提成申诉（技师提交，保健部/管理员在后台复核处理）。
+
+import { z } from 'zod';
+import { ISO_DATE } from '@shared/business-date';
+import { CALL_TYPE_LABELS, type CallType } from '@shared/technicians';
+import { EVENT_KIND_LABELS, lineCommission, type ClockEventKind } from '@shared/clockroom';
+import { shiftDate } from '@shared/labels';
+import { can } from '@shared/permissions';
+import { departmentName, isPositionKey, positionOf } from '@shared/positions';
+import type { TechBookingStage, TechBookingType, TechConfirmStatus } from '@shared/tech-bookings';
+import {
+  TECH_MOBILE_COMMISSION_PERIODS,
+  TECH_MOBILE_SIDE_LABELS,
+  type TechMobileBookingItem,
+  type TechMobileCommissionLine,
+  type TechMobileCommissionPeriod,
+  type TechMobileCommissionView,
+  type TechMobileDashboard,
+  type TechMobileDisputeRow,
+  type TechMobileDisputeStatus,
+  type TechMobileReminderItem,
+  type TechMobileSessionItem,
+  type TechMobileSide,
+} from '@shared/tech-mobile';
+import { readSnapshot, type Db, type Sql, type Tx } from '../../db';
+import { writeAudit } from '../../lib/audit';
+import type { Actor, Deps } from '../../lib/context';
+import { AppError, conflict, forbidden, notFound } from '../../lib/errors';
+import { hashRequest } from '../../lib/idempotency';
+import { currentStoreId } from '../../lib/store-context';
+import { withTx } from '../../lib/tx';
+import { parse } from '../../lib/validate';
+import { checkVersion, lockBooking, stillOpen } from '../bookings';
+import { queueSnapshot } from '../clockroom';
+import { commissionSettings, settledTechnicianLines, withCommission } from '../commission';
+import { businessDate, runIdempotent, saveKey } from '../frontdesk';
+import { notify, orgScope, storeCond } from '../oa';
+import { loadPricedItems } from '../pricing';
+import { assertDeviceReady, getDeviceState, listAdminRebindRequests, listMyRebindRequests, type RequestDeviceMeta } from './devices';
+import { loadTechMobileSettings, storeNameOf, storeRecipientsFor } from './settings';
+
+const iso = (v: Date | string | null | undefined) => (v == null ? null : new Date(v).toISOString());
+
+export interface LinkedTechnician {
+  id: number;
+  storeId: number;
+  techNo: string;
+  name: string;
+  nickname: string;
+  kind: string;
+  grade: 'standard' | 'professional' | 'premium';
+  star: number | null;
+}
+
+/** 找当前 WCP 员工在本店绑定的在职技师档案（复用 technicians.staff_id） */
+export async function myTechnician(db: Db, staffId: number): Promise<LinkedTechnician | null> {
+  const [row] = await db<LinkedTechnician[]>`
+    SELECT id, store_id, tech_no, name, nickname, kind, grade, star
+    FROM technicians
+    WHERE staff_id = ${staffId} AND active AND store_id = ${currentStoreId()}
+    LIMIT 1`;
+  return row ? { ...row, id: Number(row.id), storeId: Number(row.storeId) } : null;
+}
+
+/** 校验应用已开启，并返回设置 */
+export async function requireTechMobileOpen(db: Db) {
+  const settings = await loadTechMobileSettings(db);
+  if (!settings.enabled) {
+    throw new AppError(503, 'TECH_MOBILE_CLOSED', '技师手机端尚未开启：请联系管理员在「WCP 设置 → 应用工作台 → 技师手机端」中开启');
+  }
+  return settings;
+}
+
+export async function requireBoundTechnician(db: Db, actor: Actor, meta: RequestDeviceMeta) {
+  const settings = await requireTechMobileOpen(db);
+  await assertDeviceReady(db, actor.id, meta);
+  const tech = await myTechnician(db, actor.id);
+  if (!tech) {
+    throw new AppError(409, 'TECH_NOT_LINKED', '你的员工账号尚未关联技师档案：请联系保健部负责人或管理员在「WCP 应用工作台 → 技师手机端 → 技师关联」完成绑定');
+  }
+  return { settings, tech };
+}
+
+// ───────────────────────── 钟房推送与收派钟提醒钩子 ─────────────────────────
+
+/**
+ * 钟房新建或推进技师预约时推送到技师手机端（供 tech-bookings.ts 在已持 bookings 锁的事务里调用）。
+ * 写入 tech_confirm_status = 'pending'、同步流水，并向已关联 WCP 账号的技师发站内通知。
+ */
+export async function pushBookingToTechTx(tx: Tx, bookingId: number, actorId: number, at: Date): Promise<void> {
+  const settings = await loadTechMobileSettings(tx);
+  const [b] = await tx<
+    {
+      id: number;
+      storeId: number;
+      bookingNo: string;
+      technicianId: number | null;
+      guestName: string;
+      tagCode: string;
+      itemName: string | null;
+      startsAt: Date | string;
+      note: string;
+      staffId: number | null;
+      techNo: string | null;
+      techName: string | null;
+    }[]
+  >`
+    SELECT b.id, b.store_id, b.booking_no, b.technician_id, b.guest_name, b.tag_code,
+           i.name AS item_name, b.starts_at, b.note,
+           t.staff_id, t.tech_no, t.name AS tech_name
+    FROM bookings b
+    LEFT JOIN technicians t ON t.id = b.technician_id
+    LEFT JOIN service_items i ON i.id = b.item_id
+    WHERE b.id = ${bookingId}`;
+  if (!b || b.technicianId === null) return;
+  const techId = Number(b.technicianId);
+  await tx`
+    UPDATE bookings
+    SET tech_confirm_status = 'pending',
+        tech_confirm_pushed_at = ${at},
+        tech_confirmed_at = NULL,
+        tech_confirmed_by = NULL,
+        tech_decline_reason = ''
+    WHERE id = ${bookingId}`;
+  const startLabel = new Date(b.startsAt).toISOString().slice(11, 16);
+  const summary = `预约 ${b.bookingNo}：${b.itemName ?? '技师项目'} · 客人 ${b.guestName}${b.tagCode ? `（手牌 ${b.tagCode}）` : ''}，待 ${b.techNo ?? ''} 号本人确认接钟`;
+  await tx`
+    INSERT INTO tech_mobile_events (store_id, technician_id, booking_id, kind, source_side, target_side, ref_no, summary, actor_id)
+    VALUES (${b.storeId}, ${techId}, ${bookingId}, 'booking_pushed', 'clockroom', 'mobile', ${b.bookingNo}, ${summary.slice(0, 300)}, ${actorId})`;
+  if (settings.notifyOnBooking && b.staffId !== null) {
+    await notify(tx, [Number(b.staffId)], {
+      kind: 'system',
+      title: `待确认接钟：${b.itemName ?? '预约项目'}（${b.guestName}）`,
+      body: `钟房已为你安排预约单 ${b.bookingNo}（预计 ${startLabel}${b.tagCode ? ` · 手牌 ${b.tagCode}` : ''}）${b.note ? `，备注：${b.note}` : ''}。请在技师手机端本人确认接钟。`,
+      link: '/pages/tech-mobile/index',
+      ref: { type: 'tech_booking_push', id: bookingId },
+    });
+  }
+}
+
+const DISPATCH_NOTIFY_KINDS: ReadonlySet<ClockEventKind> = new Set(['dispatch', 'extend', 'start', 'finish', 'cancel', 'reject', 'call', 'transfer', 'change']);
+
+/**
+ * 钟房收派钟提醒钩子（由 clockroom.ts 的 logEvent 在同一事务内调用，无新增锁）：
+ * 当发生派钟、上钟、下钟、加钟、退钟、取消、转钟、换项目、叫号且技师已绑定 WCP 账号时，实时写站内通知与同步流水。
+ */
+export async function notifyClockEventTx(
+  tx: Tx,
+  e: { technicianId: number | null; sessionId?: number | null; kind: ClockEventKind; detail?: Record<string, unknown>; staffId: number; at: Date },
+): Promise<void> {
+  if (!e.technicianId || !DISPATCH_NOTIFY_KINDS.has(e.kind)) return;
+  if (e.detail?.backfill) return;
+  const [tech] = await tx<{ id: number; storeId: number; staffId: number | null; techNo: string; name: string }[]>`
+    SELECT id, store_id, staff_id, tech_no, name FROM technicians WHERE id = ${e.technicianId} AND active`;
+  if (!tech || tech.staffId === null) return;
+  const settings = await loadTechMobileSettings(tx);
+  if (!settings.notifyOnDispatch) return;
+  const d = e.detail ?? {};
+  const str = (k: string) => (typeof d[k] === 'string' ? (d[k] as string) : '');
+  const label = EVENT_KIND_LABELS[e.kind] ?? '钟房动态';
+  let body = '';
+  if (e.kind === 'dispatch') {
+    body = `${str('tag') ? `手牌 ${str('tag')} ` : ''}${str('item')} × ${d.clocks ?? 1}（${CALL_TYPE_LABELS[d.callType as CallType] ?? ''}）${str('room') ? `，房间 ${str('room')}` : ''}`;
+  } else if (e.kind === 'call') {
+    body = `钟房叫号${str('room') ? `，请前往 ${str('room')}` : ''}`;
+  } else if (e.kind === 'extend') {
+    body = `加钟 × ${d.clocks ?? 1}（${CALL_TYPE_LABELS[d.callType as CallType] ?? ''}）`;
+  } else if (e.kind === 'finish') {
+    body = `已下钟，实际 ${d.minutes ?? '?'} 分钟`;
+  } else if (e.kind === 'cancel' || e.kind === 'reject') {
+    body = `${label}${str('reason') ? `：${str('reason')}` : ''}`;
+  } else {
+    body = `${label}${str('reason') ? `：${str('reason')}` : ''}`;
+  }
+  const refNo = e.sessionId ? `ZD-${e.sessionId}` : '';
+  await tx`
+    INSERT INTO tech_mobile_events (store_id, technician_id, kind, source_side, target_side, ref_no, summary, actor_id)
+    VALUES (${tech.storeId}, ${tech.id}, 'dispatch', 'clockroom', 'mobile', ${refNo.slice(0, 40)}, ${`${label}：${body}`.slice(0, 300)}, ${e.staffId})`;
+  await notify(tx, [Number(tech.staffId)], {
+    kind: 'system',
+    title: `收派钟提醒 · ${label}`,
+    body: body || `钟房更新了你的钟单状态（${label}）`,
+    link: '/pages/tech-mobile/index',
+    ...(e.sessionId ? { ref: { type: `clock_${e.kind}`, id: e.sessionId } } : {}),
+  });
+}
+
+// ───────────────────────── 预约列表与接钟确认闭环 ─────────────────────────
+
+interface BookingQueryRow {
+  id: number;
+  bookingNo: string;
+  status: string;
+  stage: TechBookingStage | null;
+  bookingType: TechBookingType;
+  guestName: string;
+  tagCode: string;
+  itemId: number | null;
+  itemName: string | null;
+  itemTier: 'standard' | 'professional' | 'premium' | null;
+  category: string | null;
+  durationMinutes: number | null;
+  startsAt: Date | string;
+  endsAt: Date | string;
+  businessDate: string;
+  note: string;
+  techConfirmStatus: TechConfirmStatus | null;
+  techConfirmPushedAt: Date | string | null;
+  techConfirmedAt: Date | string | null;
+  techDeclineReason: string;
+  version: number;
+}
+
+export async function listMyBookings(db: Db, deps: Deps, tech: LinkedTechnician, filter: 'pending' | 'confirmed' | 'declined' | 'all' = 'all'): Promise<TechMobileBookingItem[]> {
+  const today = await businessDate(db, deps, new Date());
+  const from = shiftDate(today, -7);
+  const to = shiftDate(today, 14);
+  const [rows, comm] = await Promise.all([
+    db<BookingQueryRow[]>`
+      SELECT b.id, b.booking_no, b.status, b.stage, b.booking_type, b.guest_name, b.tag_code,
+             b.item_id, i.name AS item_name, b.item_tier, i.category, i.duration_minutes,
+             b.starts_at, b.ends_at, b.business_date::text AS business_date, b.note,
+             b.tech_confirm_status, b.tech_confirm_pushed_at, b.tech_confirmed_at, b.tech_decline_reason, b.version
+      FROM bookings b
+      LEFT JOIN service_items i ON i.id = b.item_id
+      WHERE b.kind = 'technician' AND b.store_id = ${currentStoreId()}
+        AND b.technician_id = ${tech.id}
+        AND b.status IN ('pending', 'confirmed', 'arrived')
+        AND b.business_date BETWEEN ${from} AND ${to}
+      ORDER BY (coalesce(b.tech_confirm_status, CASE WHEN b.stage = 'accepting' THEN 'pending' ELSE 'confirmed' END) = 'pending') DESC,
+               b.starts_at ASC, b.id DESC`,
+    commissionSettings(db),
+  ]);
+  const itemIds = [
+    ...new Set(
+      rows
+        .map((r) => r.itemId)
+        .filter((x): x is number => x !== null)
+        .map(Number),
+    ),
+  ];
+  const priced = itemIds.length ? await loadPricedItems(db, itemIds) : new Map();
+
+  const items: TechMobileBookingItem[] = rows.map((r) => {
+    const itemId = r.itemId === null ? null : Number(r.itemId);
+    const p = itemId !== null ? priced.get(itemId) : null;
+    const tier = r.itemTier ?? tech.grade;
+    const priceCents = p ? (p.prices.find((x: { tier: string; price: number }) => x.tier === tier)?.price ?? p.prices[0]?.price ?? 0) : 0;
+    const mins = r.durationMinutes ?? Math.max(30, Math.round((Date.parse(String(r.endsAt)) - Date.parse(String(r.startsAt))) / 60_000));
+    const est = lineCommission(comm.current.rules, {
+      itemId,
+      tier,
+      quantity: 1,
+      amount: priceCents,
+      callType: 'designated',
+      star: tech.star,
+      category: r.category,
+      minutes: mins,
+    });
+    const effStatus: TechConfirmStatus = r.techConfirmStatus ?? (r.stage === 'accepting' || r.status === 'pending' ? 'pending' : 'confirmed');
+    return {
+      id: Number(r.id),
+      bookingNo: r.bookingNo,
+      status: r.status,
+      stage: r.stage,
+      bookingType: r.bookingType,
+      guestName: r.guestName,
+      tagCode: r.tagCode,
+      itemName: r.itemName ?? '技师项目',
+      itemMinutes: mins,
+      itemPriceCents: priceCents,
+      estimatedCommissionCents: est.base + est.bonus,
+      startsAt: iso(r.startsAt)!,
+      endsAt: iso(r.endsAt)!,
+      businessDate: r.businessDate,
+      note: r.note,
+      techConfirmStatus: effStatus,
+      techConfirmPushedAt: iso(r.techConfirmPushedAt),
+      techConfirmedAt: iso(r.techConfirmedAt),
+      techDeclineReason: r.techDeclineReason,
+      version: r.version,
+    };
+  });
+
+  if (filter === 'all') return items;
+  return items.filter((b) => b.techConfirmStatus === filter);
+}
+
+const ConfirmBookingInput = z.object({
+  clientKey: z.uuid('缺少有效的操作编号，请刷新后重试'),
+  expectedVersion: z.number().int().positive(),
+});
+
+/** 技师本人确认接钟：写入回执、推进预约到「待使用（等待客人到来）」并回传通知钟房 */
+export async function confirmMyBooking(deps: Deps, actor: Actor, bookingId: number, raw: unknown, meta: RequestDeviceMeta, ip: string): Promise<TechMobileBookingItem> {
+  const { tech } = await requireBoundTechnician(deps.sql, actor, meta);
+  const input = parse(ConfirmBookingInput, raw);
+  const requestHash = hashRequest({ techMobileConfirm: true, bookingId, staffId: actor.id, expectedVersion: input.expectedVersion });
+
+  await runIdempotent(deps, { key: input.clientKey, opType: 'booking_change', requestHash }, async (tx) => {
+    const at = new Date();
+    const b = await lockBooking(tx, bookingId);
+    if (b.kind !== 'technician') throw notFound('技师预约不存在');
+    if (b.technicianId === null || Number(b.technicianId) !== tech.id) {
+      throw forbidden('这张预约单不是指定给你的，只有指定技师本人才能确认接钟');
+    }
+    checkVersion(b, input.expectedVersion);
+    stillOpen(b);
+    const [extra] = await tx<{ techConfirmStatus: TechConfirmStatus | null; createdBy: number; guestName: string; tagCode: string; itemName: string | null }[]>`
+      SELECT b.tech_confirm_status, b.created_by, b.guest_name, b.tag_code, i.name AS item_name
+      FROM bookings b LEFT JOIN service_items i ON i.id = b.item_id WHERE b.id = ${bookingId}`;
+    if (extra?.techConfirmStatus === 'confirmed') {
+      throw conflict('ALREADY_CONFIRMED', `预约 ${b.bookingNo} 已经确认接钟，请刷新`);
+    }
+    if (b.stage === 'unpaid') {
+      throw conflict('BOOKING_UNPAID', `预约 ${b.bookingNo} 尚未完成付款登记，请等待钟房更新后再确认`);
+    }
+    // 技师本人确认后推进至「待使用（ready）」，回传钟房等待客人到来
+    const nextStage = b.stage === 'accepting' || b.stage === 'confirming' ? 'ready' : b.stage;
+    const nextStatus = b.status === 'pending' ? 'confirmed' : b.status;
+    await tx`
+      UPDATE bookings
+      SET status = ${nextStatus},
+          stage = ${nextStage},
+          accepted_at = coalesce(accepted_at, ${at}),
+          accepted_by = coalesce(accepted_by, ${actor.id}),
+          confirmed_at = coalesce(confirmed_at, ${at}),
+          confirmed_by = coalesce(confirmed_by, ${actor.id}),
+          tech_confirm_status = 'confirmed',
+          tech_confirmed_at = ${at},
+          tech_confirmed_by = ${actor.id},
+          tech_decline_reason = '',
+          version = version + 1
+      WHERE id = ${bookingId}`;
+    const storeId = currentStoreId();
+    await tx`
+      INSERT INTO tech_mobile_events (store_id, technician_id, booking_id, kind, source_side, target_side, ref_no, summary, actor_id)
+      VALUES
+        (${storeId}, ${tech.id}, ${bookingId}, 'booking_confirmed', 'mobile', 'system', ${b.bookingNo},
+         ${`${tech.techNo} 号 ${tech.name} 本人确认接钟（${extra?.itemName ?? '预约项目'} · ${extra?.guestName ?? ''}）`.slice(0, 300)}, ${actor.id}),
+        (${storeId}, ${tech.id}, ${bookingId}, 'booking_confirmed', 'system', 'clockroom', ${b.bookingNo},
+         ${`已回传钟房：技师已确认接钟，等待客人到来`.slice(0, 300)}, ${actor.id})`;
+    await writeAudit(tx, {
+      staffId: actor.id,
+      action: 'tech_mobile_booking_confirm',
+      targetType: 'booking',
+      targetId: bookingId,
+      detail: { bookingNo: b.bookingNo, technicianId: tech.id, techNo: tech.techNo, fromStage: b.stage, toStage: nextStage },
+      ip,
+      businessDate: b.businessDate,
+    });
+    // 推送确认回执回钟房（建单人 + 保健部负责人/总经办）
+    const clockRecipients = new Set<number>(await storeRecipientsFor(tx, storeId, 'booking.technician'));
+    if (extra?.createdBy) clockRecipients.add(Number(extra.createdBy));
+    clockRecipients.delete(actor.id);
+    if (clockRecipients.size > 0) {
+      await notify(tx, [...clockRecipients], {
+        kind: 'system',
+        title: `技师已确认接钟：${tech.techNo} 号 ${tech.name}（${b.bookingNo}）`,
+        body: `${tech.techNo} 号 ${tech.name} 已在手机端本人确认预约 ${b.bookingNo}（${extra?.itemName ?? '预约项目'} · 客人 ${extra?.guestName ?? ''}${extra?.tagCode ? ` · 手牌 ${extra.tagCode}` : ''}），状态已回传钟房等待客人到来。`,
+        link: `/crm/tech-bookings?b=${bookingId}`,
+        ref: { type: 'tech_booking_confirmed', id: bookingId },
+      });
+    }
+    await saveKey(tx, input.clientKey, 'booking_change', requestHash, bookingId, actor.id);
+    return bookingId;
+  });
+
+  const all = await listMyBookings(deps.sql, deps, tech, 'all');
+  const found = all.find((x) => x.id === bookingId);
+  if (!found) throw notFound('预约单不存在');
+  return found;
+}
+
+const DeclineBookingInput = z.object({
+  clientKey: z.uuid('缺少有效的操作编号，请刷新后重试'),
+  expectedVersion: z.number().int().positive(),
+  reason: z.string('请选择或填写婉拒原因').trim().min(2, '婉拒原因至少 2 个字').max(150, '婉拒原因过长'),
+  note: z.string().trim().max(100, '补充说明最多 100 字').default(''),
+});
+
+/** 技师本人婉拒预约：必填原因，回传钟房重新指派 */
+export async function declineMyBooking(deps: Deps, actor: Actor, bookingId: number, raw: unknown, meta: RequestDeviceMeta, ip: string): Promise<TechMobileBookingItem> {
+  const { settings, tech } = await requireBoundTechnician(deps.sql, actor, meta);
+  if (!settings.allowDecline) throw forbidden('门店当前未开放手机端婉拒预约，请直接联系钟房协调');
+  const input = parse(DeclineBookingInput, raw);
+  const fullReason = (input.note ? `${input.reason}（${input.note}）` : input.reason).slice(0, 200);
+  const requestHash = hashRequest({ techMobileDecline: true, bookingId, staffId: actor.id, expectedVersion: input.expectedVersion, fullReason });
+
+  await runIdempotent(deps, { key: input.clientKey, opType: 'booking_change', requestHash }, async (tx) => {
+    const at = new Date();
+    const b = await lockBooking(tx, bookingId);
+    if (b.kind !== 'technician') throw notFound('技师预约不存在');
+    if (b.technicianId === null || Number(b.technicianId) !== tech.id) {
+      throw forbidden('这张预约单不是指定给你的，不能操作');
+    }
+    checkVersion(b, input.expectedVersion);
+    stillOpen(b);
+    const [extra] = await tx<{ techConfirmStatus: TechConfirmStatus | null; createdBy: number; guestName: string; itemName: string | null }[]>`
+      SELECT b.tech_confirm_status, b.created_by, b.guest_name, i.name AS item_name
+      FROM bookings b LEFT JOIN service_items i ON i.id = b.item_id WHERE b.id = ${bookingId}`;
+    if (extra?.techConfirmStatus === 'confirmed') {
+      throw conflict('ALREADY_CONFIRMED', `预约 ${b.bookingNo} 已确认接钟，不能再婉拒，请联系钟房处理`);
+    }
+    const nextStage = b.stage === 'ready' ? 'accepting' : b.stage;
+    await tx`
+      UPDATE bookings
+      SET stage = ${nextStage},
+          tech_confirm_status = 'declined',
+          tech_confirmed_at = ${at},
+          tech_confirmed_by = ${actor.id},
+          tech_decline_reason = ${fullReason},
+          version = version + 1
+      WHERE id = ${bookingId}`;
+    const storeId = currentStoreId();
+    await tx`
+      INSERT INTO tech_mobile_events (store_id, technician_id, booking_id, kind, source_side, target_side, ref_no, summary, actor_id)
+      VALUES
+        (${storeId}, ${tech.id}, ${bookingId}, 'booking_declined', 'mobile', 'system', ${b.bookingNo},
+         ${`${tech.techNo} 号 ${tech.name} 婉拒接钟：${fullReason}`.slice(0, 300)}, ${actor.id}),
+        (${storeId}, ${tech.id}, ${bookingId}, 'booking_declined', 'system', 'clockroom', ${b.bookingNo},
+         ${`已回传钟房：技师已婉拒，请重新指派技师（${fullReason}）`.slice(0, 300)}, ${actor.id})`;
+    await writeAudit(tx, {
+      staffId: actor.id,
+      action: 'tech_mobile_booking_decline',
+      targetType: 'booking',
+      targetId: bookingId,
+      detail: { bookingNo: b.bookingNo, technicianId: tech.id, techNo: tech.techNo, reason: fullReason },
+      ip,
+      businessDate: b.businessDate,
+    });
+    const clockRecipients = new Set<number>(await storeRecipientsFor(tx, storeId, 'booking.technician'));
+    if (extra?.createdBy) clockRecipients.add(Number(extra.createdBy));
+    clockRecipients.delete(actor.id);
+    if (clockRecipients.size > 0) {
+      await notify(tx, [...clockRecipients], {
+        kind: 'system',
+        title: `技师已婉拒预约：${tech.techNo} 号 ${tech.name}（${b.bookingNo}）`,
+        body: `${tech.techNo} 号 ${tech.name} 婉拒了预约 ${b.bookingNo}（${extra?.itemName ?? '预约项目'} · 客人 ${extra?.guestName ?? ''}），原因：${fullReason}。请尽快在钟房重新指派技师。`,
+        link: `/crm/tech-bookings?b=${bookingId}`,
+        ref: { type: 'tech_booking_declined', id: bookingId },
+      });
+    }
+    await saveKey(tx, input.clientKey, 'booking_change', requestHash, bookingId, actor.id);
+    return bookingId;
+  });
+
+  const all = await listMyBookings(deps.sql, deps, tech, 'all');
+  const found = all.find((x) => x.id === bookingId);
+  if (!found) throw notFound('预约单不存在');
+  return found;
+}
+
+// ───────────────────────── 钟单与收派钟提醒 ─────────────────────────
+
+export async function listMySessions(db: Db, deps: Deps, tech: LinkedTechnician, dateInput?: string): Promise<{ date: string; today: string; sessions: TechMobileSessionItem[] }> {
+  const today = await businessDate(db, deps, new Date());
+  const date = dateInput && ISO_DATE.test(dateInput) ? dateInput : today;
+  const rows = await db<
+    {
+      id: number;
+      sessionNo: string;
+      status: TechMobileSessionItem['status'];
+      callType: CallType;
+      clocks: number;
+      minutes: number;
+      itemName: string;
+      roomCode: string | null;
+      roomName: string | null;
+      tagCode: string;
+      businessDate: string;
+      createdAt: Date | string;
+      startedAt: Date | string | null;
+      endedAt: Date | string | null;
+      voidReason: string | null;
+    }[]
+  >`
+    SELECT s.id, s.session_no, s.status, s.call_type, s.clocks, s.minutes,
+           i.name AS item_name, coalesce(sp.bed_no, sp.code) AS room_code, sp.display_name AS room_name,
+           h.code AS tag_code, s.business_date::text AS business_date,
+           s.created_at, s.started_at, s.ended_at, s.void_reason
+    FROM technician_sessions s
+    JOIN service_items i ON i.id = s.item_id
+    JOIN visits v ON v.id = s.visit_id
+    JOIN hand_tags h ON h.id = v.tag_id
+    LEFT JOIN spaces sp ON sp.id = s.space_id
+    WHERE s.technician_id = ${tech.id} AND s.business_date = ${date} AND v.store_id = ${currentStoreId()}
+    ORDER BY (s.status = 'serving') DESC, (s.status = 'waiting') DESC, s.id DESC`;
+  return {
+    date,
+    today,
+    sessions: rows.map((r) => ({
+      ...r,
+      id: Number(r.id),
+      createdAt: iso(r.createdAt)!,
+      startedAt: iso(r.startedAt),
+      endedAt: iso(r.endedAt),
+    })),
+  };
+}
+
+export async function listMyReminders(db: Db, tech: LinkedTechnician): Promise<TechMobileReminderItem[]> {
+  const [mobileEvs, clockEvs] = await Promise.all([
+    db<{ id: number; kind: string; sourceSide: TechMobileSide; targetSide: TechMobileSide; refNo: string; summary: string; createdAt: Date | string }[]>`
+      SELECT id, kind, source_side, target_side, ref_no, summary, created_at
+      FROM tech_mobile_events
+      WHERE technician_id = ${tech.id} AND store_id = ${currentStoreId()}
+      ORDER BY id DESC LIMIT 40`,
+    db<{ id: number; kind: ClockEventKind; detail: Record<string, unknown>; sessionNo: string | null; createdAt: Date | string }[]>`
+      SELECT e.id, e.kind, e.detail, s.session_no, e.created_at
+      FROM technician_events e
+      LEFT JOIN technician_sessions s ON s.id = e.session_id
+      WHERE e.technician_id = ${tech.id}
+        AND e.kind IN ('dispatch', 'start', 'finish', 'extend', 'cancel', 'reject', 'call', 'transfer', 'change')
+      ORDER BY e.id DESC LIMIT 30`,
+  ]);
+
+  const KIND_TITLE: Record<string, string> = {
+    booking_pushed: '钟房预约推送',
+    booking_confirmed: '预约确认回执',
+    booking_declined: '预约婉拒回执',
+    dispatch: '收派钟提醒',
+    dispute_created: '提成申诉提交',
+    dispute_resolved: '提成申诉复核',
+    device_bound: '设备绑定',
+    device_rebind_requested: '发起换机审批',
+    device_rebind_decided: '换机审批结果',
+  };
+
+  const out: TechMobileReminderItem[] = [];
+  for (const m of mobileEvs) {
+    out.push({
+      id: `m-${m.id}`,
+      source: 'mobile',
+      kind: m.kind,
+      title: KIND_TITLE[m.kind] ?? m.kind,
+      summary: m.summary,
+      fromLabel: TECH_MOBILE_SIDE_LABELS[m.sourceSide] ?? m.sourceSide,
+      toLabel: TECH_MOBILE_SIDE_LABELS[m.targetSide] ?? m.targetSide,
+      refNo: m.refNo,
+      at: iso(m.createdAt)!,
+    });
+  }
+  // 如果没有对应的 mobile dispatch 记录，补充原始钟房事件（如历史钟房记录）
+  for (const c of clockEvs) {
+    const label = EVENT_KIND_LABELS[c.kind] ?? c.kind;
+    const d = c.detail ?? {};
+    const str = (k: string) => (typeof d[k] === 'string' ? (d[k] as string) : '');
+    const summary =
+      c.kind === 'dispatch'
+        ? `${str('tag') ? `手牌 ${str('tag')} ` : ''}${str('item')} × ${d.clocks ?? 1}${str('room') ? ` · 房间 ${str('room')}` : ''}`
+        : c.kind === 'finish'
+          ? `实际 ${d.minutes ?? '?'} 分钟（计划 ${d.planned ?? '?'} 分钟）`
+          : str('reason') || `${label}${c.sessionNo ? ` · ${c.sessionNo}` : ''}`;
+    out.push({
+      id: `c-${c.id}`,
+      source: 'clock',
+      kind: c.kind,
+      title: `钟房 · ${label}`,
+      summary,
+      fromLabel: '钟房',
+      toLabel: '技师',
+      refNo: c.sessionNo ?? '',
+      at: iso(c.createdAt)!,
+    });
+  }
+  out.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+  return out.slice(0, 50);
+}
+
+// ───────────────────────── 提成明细、规则与申诉 ─────────────────────────
+
+export function periodRange(today: string, period: TechMobileCommissionPeriod): { from: string; to: string } {
+  if (period === 'today') return { from: today, to: today };
+  if (period === 'week') return { from: shiftDate(today, -6), to: today };
+  return { from: `${today.slice(0, 7)}-01`, to: today };
+}
+
+export async function getMyCommission(db: Db, deps: Deps, actor: Actor, tech: LinkedTechnician, period: TechMobileCommissionPeriod = 'today'): Promise<TechMobileCommissionView> {
+  const settings = await requireTechMobileOpen(db);
+  if (!settings.showCommission || !can(actor, 'techMobile.commission')) {
+    throw forbidden('当前岗位或门店设置未开放手机端查看提成明细');
+  }
+  const today = await businessDate(db, deps, new Date());
+  const { from, to } = periodRange(today, period);
+  const [settledRaw, comm, unsettledRows, disputes] = await Promise.all([
+    settledTechnicianLines(db, from, to),
+    commissionSettings(db),
+    db<
+      {
+        lineId: number;
+        postedAt: Date | string;
+        businessDate: string;
+        tagCode: string;
+        itemId: number | null;
+        name: string;
+        tier: 'standard' | 'professional' | 'premium' | null;
+        quantity: number;
+        amount: number;
+        callType: CallType;
+        star: number | null;
+        category: string | null;
+        duration: number | null;
+      }[]
+    >`
+      SELECT l.id AS line_id, l.posted_at, v.business_date::text AS business_date, h.code AS tag_code,
+             l.item_id, l.name, l.tier, l.quantity, l.amount, l.call_type, l.tech_star AS star,
+             i.category, i.duration_minutes AS duration
+      FROM bill_lines l
+      JOIN bills bl ON bl.id = l.bill_id
+      JOIN visits v ON v.id = bl.visit_id AND v.status = 'open' AND v.store_id = ${currentStoreId()}
+      JOIN hand_tags h ON h.id = v.tag_id
+      LEFT JOIN service_items i ON i.id = l.item_id
+      WHERE l.technician_id = ${tech.id} AND l.status = 'active' AND v.business_date BETWEEN ${from} AND ${to}
+      ORDER BY l.id DESC`,
+    listDisputes(db, actor, { technicianId: tech.id }),
+  ]);
+
+  const mineSettled = await withCommission(
+    db,
+    settledRaw.filter((l) => Number(l.technicianId) === tech.id),
+  );
+  const lines: TechMobileCommissionLine[] = mineSettled.map((l) => ({
+    lineId: Number(l.lineId),
+    checkoutNo: l.checkoutNo,
+    businessDate: l.businessDate,
+    checkoutAt: iso(l.checkoutAt)!,
+    tagCode: l.tagCode,
+    itemName: l.name,
+    callType: l.callType,
+    quantity: l.sign * l.quantity,
+    minutes: l.minutes,
+    amountCents: l.sign * l.amount,
+    commissionCents: l.base + l.bonus,
+    formula: l.formula,
+    settled: true,
+    callPending: l.call?.status === 'pending',
+  }));
+
+  let pendingCents = 0;
+  for (const u of unsettledRows) {
+    const mins = u.duration ? u.duration * u.quantity : null;
+    const c = lineCommission(comm.current.rules, {
+      itemId: u.itemId === null ? null : Number(u.itemId),
+      tier: u.tier,
+      quantity: u.quantity,
+      amount: u.amount,
+      callType: u.callType,
+      star: u.star,
+      category: u.category,
+      minutes: mins,
+    });
+    const amt = c.base + c.bonus;
+    pendingCents += amt;
+    lines.push({
+      lineId: Number(u.lineId),
+      checkoutNo: '待前台结账',
+      businessDate: u.businessDate,
+      checkoutAt: iso(u.postedAt)!,
+      tagCode: u.tagCode,
+      itemName: u.name,
+      callType: u.callType,
+      quantity: u.quantity,
+      minutes: mins,
+      amountCents: u.amount,
+      commissionCents: amt,
+      formula: `${c.formula}（预计）`,
+      settled: false,
+      callPending: false,
+    });
+  }
+
+  lines.sort((a, b) => Date.parse(b.checkoutAt) - Date.parse(a.checkoutAt));
+  const settledCents = mineSettled.reduce((sum, l) => sum + l.base + l.bonus, 0);
+  return {
+    period,
+    from,
+    to,
+    totalCents: settledCents + pendingCents,
+    settledCents,
+    pendingCents,
+    count: lines.length,
+    lines,
+    rules: {
+      versionId: comm.current.id,
+      effectiveAt: comm.current.effectiveAt,
+      note: comm.current.note,
+      rules: comm.current.rules,
+    },
+    disputes,
+  };
+}
+
+const DisputeCreateInput = z.object({
+  clientKey: z.uuid('缺少有效的操作编号，请刷新后重试'),
+  billLineId: z.number().int().positive().nullable().default(null),
+  summary: z.string().trim().max(120).default(''),
+  note: z.string('请填写申诉说明').trim().min(2, '申诉说明至少 2 个字').max(300, '申诉说明最多 300 字'),
+});
+
+export async function submitDispute(sql: Sql, actor: Actor, raw: unknown, meta: RequestDeviceMeta, ip: string): Promise<TechMobileDisputeRow> {
+  const { settings, tech } = await requireBoundTechnician(sql, actor, meta);
+  if (!settings.allowDispute || !settings.showCommission || !can(actor, 'techMobile.commission')) {
+    throw forbidden('当前设置或岗位权限不允许提交提成申诉');
+  }
+  const input = parse(DisputeCreateInput, raw);
+  const storeId = currentStoreId();
+  const id = await withTx(sql, async (tx) => {
+    const [existing] = await tx<{ id: number; staffId: number }[]>`SELECT id, staff_id FROM tech_mobile_disputes WHERE client_key = ${input.clientKey}`;
+    if (existing) {
+      if (Number(existing.staffId) !== actor.id) throw conflict('IDEMPOTENCY_CONFLICT', '操作编号冲突，请刷新后重试');
+      return Number(existing.id);
+    }
+    let summary = input.summary;
+    if (input.billLineId !== null) {
+      const [line] = await tx<{ name: string; amount: number; technicianId: number | null }[]>`
+        SELECT l.name, l.amount, l.technician_id FROM bill_lines l JOIN bills b ON b.id = l.bill_id JOIN visits v ON v.id = b.visit_id
+        WHERE l.id = ${input.billLineId} AND v.store_id = ${storeId}`;
+      if (!line || Number(line.technicianId) !== tech.id) throw notFound('关联的本人提成明细不存在');
+      if (!summary) summary = `${line.name} · ¥${(line.amount / 100).toFixed(2)}`;
+    }
+    const [row] = await tx<{ id: number }[]>`
+      INSERT INTO tech_mobile_disputes (store_id, staff_id, technician_id, bill_line_id, summary, note, client_key)
+      VALUES (${storeId}, ${actor.id}, ${tech.id}, ${input.billLineId}, ${summary.slice(0, 120)}, ${input.note}, ${input.clientKey})
+      RETURNING id`;
+    const disputeId = Number(row!.id);
+    await tx`
+      INSERT INTO tech_mobile_events (store_id, technician_id, kind, source_side, target_side, ref_no, summary, actor_id)
+      VALUES (${storeId}, ${tech.id}, 'dispute_created', 'mobile', 'admin', ${`SS-${disputeId}`},
+              ${`提交提成申诉：${summary ? `${summary} · ` : ''}${input.note}`.slice(0, 300)}, ${actor.id})`;
+    await writeAudit(tx, {
+      staffId: actor.id,
+      action: 'tech_mobile_dispute_created',
+      targetType: 'tech_mobile_dispute',
+      targetId: disputeId,
+      detail: { technicianId: tech.id, billLineId: input.billLineId, summary, note: input.note },
+      ip,
+    });
+    const managers = (await storeRecipientsFor(tx, storeId, 'techMobile.manage')).filter((sid) => sid !== actor.id);
+    if (managers.length) {
+      await notify(tx, managers, {
+        kind: 'system',
+        title: `技师提成申诉：${tech.techNo} 号 ${tech.name}`,
+        body: `${summary ? `${summary}：` : ''}${input.note}`,
+        link: '/admin/tech-mobile?tab=disputes',
+        ref: { type: 'tech_mobile_dispute', id: disputeId },
+      });
+    }
+    return disputeId;
+  });
+  const rows = await listDisputes(sql, actor, { id });
+  if (!rows[0]) throw notFound('提成申诉不存在');
+  return rows[0];
+}
+
+const ResolveDisputeInput = z.object({
+  status: z.enum(['resolved', 'rejected'], '请选择处理结论'),
+  resolveNote: z.string('请填写复核说明').trim().min(2, '复核说明至少 2 个字').max(300, '复核说明最多 300 字'),
+});
+
+export async function resolveDispute(sql: Sql, actor: Actor, id: number, raw: unknown, ip: string): Promise<TechMobileDisputeRow> {
+  const input = parse(ResolveDisputeInput, raw);
+  const storeId = currentStoreId();
+  await withTx(sql, async (tx) => {
+    const [d] = await tx<{ id: number; staffId: number; technicianId: number; status: string; summary: string }[]>`
+      SELECT id, staff_id, technician_id, status, summary FROM tech_mobile_disputes WHERE id = ${id} AND store_id = ${storeId} FOR UPDATE`;
+    if (!d) throw notFound('提成申诉不存在');
+    if (d.status !== 'open') throw conflict('DISPUTE_CLOSED', '这条提成申诉已经复核处理过，请刷新');
+    await tx`
+      UPDATE tech_mobile_disputes
+      SET status = ${input.status}, resolved_by = ${actor.id}, resolved_at = now(), resolve_note = ${input.resolveNote}
+      WHERE id = ${id}`;
+    await tx`
+      INSERT INTO tech_mobile_events (store_id, technician_id, kind, source_side, target_side, ref_no, summary, actor_id)
+      VALUES (${storeId}, ${d.technicianId}, 'dispute_resolved', 'admin', 'mobile', ${`SS-${id}`},
+              ${`提成申诉${input.status === 'resolved' ? '已处理' : '已驳回'}：${input.resolveNote}`.slice(0, 300)}, ${actor.id})`;
+    await writeAudit(tx, {
+      staffId: actor.id,
+      action: 'tech_mobile_dispute_resolved',
+      targetType: 'tech_mobile_dispute',
+      targetId: id,
+      detail: { status: input.status, resolveNote: input.resolveNote },
+      ip,
+    });
+    await notify(tx, [Number(d.staffId)], {
+      kind: 'system',
+      title: `提成申诉${input.status === 'resolved' ? '已复核处理' : '未通过'}`,
+      body: `${d.summary ? `${d.summary}：` : ''}${actor.displayName} 复核说明：${input.resolveNote}`,
+      link: '/pages/tech-mobile/index',
+      ref: { type: 'tech_mobile_dispute_result', id },
+    });
+  });
+  const rows = await listDisputes(sql, actor, { id });
+  if (!rows[0]) throw notFound('提成申诉不存在');
+  return rows[0];
+}
+
+export async function listDisputes(db: Db, actor: Actor, filter: { technicianId?: number; id?: number; adminAll?: boolean } = {}): Promise<TechMobileDisputeRow[]> {
+  const scope = filter.adminAll ? await orgScope(db, actor) : null;
+  const rows = await db<
+    {
+      id: number;
+      staffId: number;
+      staffName: string;
+      technicianId: number;
+      techNo: string;
+      techName: string;
+      billLineId: number | null;
+      summary: string;
+      note: string;
+      status: TechMobileDisputeStatus;
+      resolvedByName: string | null;
+      resolvedAt: Date | string | null;
+      resolveNote: string;
+      createdAt: Date | string;
+    }[]
+  >`
+    SELECT d.id, d.staff_id, s.display_name AS staff_name, d.technician_id, t.tech_no, t.name AS tech_name,
+           d.bill_line_id, d.summary, d.note, d.status, rs.display_name AS resolved_by_name, d.resolved_at, d.resolve_note, d.created_at
+    FROM tech_mobile_disputes d
+    JOIN staff s ON s.id = d.staff_id
+    JOIN technicians t ON t.id = d.technician_id
+    LEFT JOIN staff rs ON rs.id = d.resolved_by
+    WHERE d.store_id = ${currentStoreId()}
+      ${filter.id === undefined ? db`` : db`AND d.id = ${filter.id}`}
+      ${filter.technicianId === undefined ? db`` : db`AND d.technician_id = ${filter.technicianId}`}
+      ${scope ? db`AND ${storeCond(db, scope)}` : db``}
+    ORDER BY (d.status = 'open') DESC, d.id DESC
+    LIMIT 100`;
+  return rows.map((r) => ({
+    ...r,
+    id: Number(r.id),
+    staffId: Number(r.staffId),
+    technicianId: Number(r.technicianId),
+    billLineId: r.billLineId === null ? null : Number(r.billLineId),
+    resolvedAt: iso(r.resolvedAt),
+    createdAt: iso(r.createdAt)!,
+  }));
+}
+
+// ───────────────────────── 工作台首页聚合 ─────────────────────────
+
+export async function getTechMobileDashboard(deps: Deps, actor: Actor, meta: RequestDeviceMeta): Promise<TechMobileDashboard> {
+  return readSnapshot(deps.sql, async (tx) => {
+    const today = await businessDate(tx, deps, new Date());
+    const [settings, storeName, tech, devState, myRebinds] = await Promise.all([
+      loadTechMobileSettings(tx),
+      storeNameOf(tx),
+      myTechnician(tx, actor.id),
+      getDeviceState(tx, actor.id, meta.deviceKey),
+      listMyRebindRequests(tx, actor.id),
+    ]);
+    const pos = isPositionKey(actor.position) ? positionOf(actor.position) : null;
+    const perms = {
+      use: can(actor, 'techMobile.use'),
+      commission: can(actor, 'techMobile.commission') && settings.showCommission,
+      manage: can(actor, 'techMobile.manage'),
+      deviceApprove: can(actor, 'techMobile.deviceApprove'),
+    };
+    const pendingRebindApproveCount = perms.deviceApprove ? (await listAdminRebindRequests(tx, actor)).filter((r) => r.status === 'pending').length : 0;
+
+    let techView: TechMobileDashboard['technician'] = null;
+    let pendingBookingCount = 0;
+    let pendingBookingPreview: TechMobileBookingItem | null = null;
+    let latestReceipt: TechMobileBookingItem | null = null;
+    let recentReminders: TechMobileReminderItem[] = [];
+    const todayStats = { clocks: 0, waitingSessions: 0, servingSessions: 0, doneSessions: 0, settledCommissionCents: 0, pendingCommissionCents: 0 };
+
+    if (tech && (devState.state === 'matched' || devState.state === 'bypass')) {
+      const [snap, bookings, sessView, reminders] = await Promise.all([
+        queueSnapshot(tx, today),
+        listMyBookings(tx, deps, tech, 'all'),
+        listMySessions(tx, deps, tech, today),
+        listMyReminders(tx, tech),
+      ]);
+      const st = snap.get(tech.id);
+      const activeCount = sessView.sessions.filter((s) => s.status === 'waiting' || s.status === 'serving').length;
+      techView = {
+        id: tech.id,
+        techNo: tech.techNo,
+        name: tech.name,
+        nickname: tech.nickname,
+        kind: tech.kind,
+        grade: tech.grade,
+        todayState: st?.state ?? 'off',
+        queueRank: st?.position ?? null,
+        activeSessionCount: activeCount,
+      };
+      const pending = bookings.filter((b) => b.techConfirmStatus === 'pending' && b.status !== 'arrived');
+      pendingBookingCount = pending.length;
+      pendingBookingPreview = pending[0] ?? null;
+      latestReceipt = bookings.filter((b) => b.techConfirmedAt !== null).sort((a, b) => Date.parse(b.techConfirmedAt!) - Date.parse(a.techConfirmedAt!))[0] ?? null;
+      recentReminders = reminders.slice(0, 12);
+      for (const s of sessView.sessions) {
+        if (s.status === 'waiting') todayStats.waitingSessions += 1;
+        else if (s.status === 'serving') todayStats.servingSessions += 1;
+        else if (s.status === 'done') {
+          todayStats.doneSessions += 1;
+          todayStats.clocks += s.clocks;
+        }
+      }
+      if (perms.commission) {
+        const comm = await getMyCommission(tx, deps, actor, tech, 'today');
+        todayStats.settledCommissionCents = comm.settledCents;
+        todayStats.pendingCommissionCents = comm.pendingCents;
+      }
+    } else if (tech) {
+      techView = {
+        id: tech.id,
+        techNo: tech.techNo,
+        name: tech.name,
+        nickname: tech.nickname,
+        kind: tech.kind,
+        grade: tech.grade,
+        todayState: 'off',
+        queueRank: null,
+        activeSessionCount: 0,
+      };
+    }
+
+    return {
+      today,
+      storeName,
+      settings,
+      permissions: perms,
+      staff: {
+        id: actor.id,
+        displayName: actor.displayName,
+        username: actor.username,
+        department: pos ? departmentName(pos.department) || null : null,
+        positionTitle: pos?.title ?? null,
+      },
+      technician: techView,
+      device: {
+        state: devState.state,
+        active: devState.active,
+        pendingRebind: myRebinds.find((r) => r.status === 'pending') ?? null,
+        recentRebinds: myRebinds.slice(0, 5),
+      },
+      pendingBookingCount,
+      pendingBookingPreview,
+      latestReceipt,
+      todayStats,
+      recentReminders,
+      pendingRebindApproveCount,
+    };
+  });
+}
+
+export const BookingFilterQuery = z.object({ filter: z.enum(['pending', 'confirmed', 'declined', 'all']).default('all') });
+export const SessionDateQuery = z.object({ date: z.string().regex(ISO_DATE, '日期格式应为 YYYY-MM-DD').optional() });
+export const CommissionPeriodQuery = z.object({ period: z.enum(TECH_MOBILE_COMMISSION_PERIODS).default('today') });

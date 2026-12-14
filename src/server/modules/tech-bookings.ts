@@ -36,17 +36,20 @@ import { checkVersion, createBookingTx, loadBookingRules, lockBooking, stillOpen
 import { businessDate, runIdempotent, saveKey } from './frontdesk';
 import { loadPricedItems } from './pricing';
 import { findCreditPerson } from './room-credits';
+import { pushBookingToTechTx } from './tech-mobile';
 import { loadTechnicianRules, loadTechnicians } from './technicians';
 
 const iso = (v: Date | string | null) => (v === null ? null : new Date(v).toISOString());
 
-type Row = Omit<TechBookingRow, 'startsAt' | 'endsAt' | 'paidAt' | 'acceptedAt' | 'confirmedAt' | 'arrivedAt'> & {
+type Row = Omit<TechBookingRow, 'startsAt' | 'endsAt' | 'paidAt' | 'acceptedAt' | 'confirmedAt' | 'arrivedAt' | 'techConfirmPushedAt' | 'techConfirmedAt'> & {
   startsAt: Date;
   endsAt: Date;
   paidAt: Date | null;
   acceptedAt: Date | null;
   confirmedAt: Date | null;
   arrivedAt: Date | null;
+  techConfirmPushedAt: Date | null;
+  techConfirmedAt: Date | null;
 };
 
 /** 这一段日期（营业日）里本店的技师预约，按开始时刻排 */
@@ -56,10 +59,12 @@ export async function techBookingRows(db: Db, from: string, to: string, id?: num
            b.technician_id, t.tech_no, t.name AS tech_name, t.group_id, b.item_id, i.name AS item_name, b.item_tier,
            b.starts_at, b.ends_at, b.business_date::text AS business_date, b.note, b.credit_no, b.credit_name, st.display_name AS created_by_name,
            b.paid_at, b.accepted_at, b.confirmed_at, b.arrived_at, b.cancel_reason, b.version,
+           b.tech_confirm_status, b.tech_confirm_pushed_at, b.tech_confirmed_at, tcs.display_name AS tech_confirmed_by_name, b.tech_decline_reason,
            -- 已到店的派了哪一钟（与前台预约看板同一个取法，bookings.ts）：没派的页面给「去派钟」（店主 2026-12-14 TB5）
            (SELECT s.session_no FROM technician_sessions s WHERE s.booking_id = b.id AND s.status IN ('waiting', 'serving', 'done') ORDER BY s.id DESC LIMIT 1) AS session_no
     FROM bookings b JOIN staff st ON st.id = b.created_by
     LEFT JOIN members m ON m.id = b.member_id LEFT JOIN technicians t ON t.id = b.technician_id LEFT JOIN service_items i ON i.id = b.item_id
+    LEFT JOIN staff tcs ON tcs.id = b.tech_confirmed_by
     WHERE b.kind = 'technician' AND b.store_id = ${currentStoreId()}
       AND ${id === undefined ? db`b.business_date BETWEEN ${from} AND ${to}` : db`b.id = ${id}`}
     ORDER BY b.starts_at, b.id`;
@@ -75,6 +80,8 @@ export async function techBookingRows(db: Db, from: string, to: string, id?: num
     acceptedAt: iso(r.acceptedAt),
     confirmedAt: iso(r.confirmedAt),
     arrivedAt: iso(r.arrivedAt),
+    techConfirmPushedAt: iso(r.techConfirmPushedAt),
+    techConfirmedAt: iso(r.techConfirmedAt),
   }));
 }
 
@@ -169,10 +176,13 @@ export async function createTechBooking(deps: Deps, raw: unknown, ctx: OpContext
       requestHash,
       ctx.at ?? new Date(),
     );
+    const initStage = firstStage(payload.bookingType, payload.payFirst);
     await tx`
       UPDATE bookings SET booking_type = ${payload.bookingType}, item_tier = ${tier}, credit_no = ${credit?.no ?? ''}, credit_name = ${(credit?.name ?? '').slice(0, MAX_CREDIT_NAME)},
-             stage = ${firstStage(payload.bookingType, payload.payFirst)}
+             stage = ${initStage}
       WHERE id = ${id}`;
+    // 钟房录入预约并指定技师后（非待支付），自动推送到技师本人手机端待确认接钟
+    if (initStage !== 'unpaid') await pushBookingToTechTx(tx, id, ctx.actor.id, ctx.at ?? new Date());
     await saveKey(tx, key, 'booking_create', requestHash, id, ctx.actor.id);
     return id;
   });
@@ -200,8 +210,11 @@ export async function stepTechBooking(deps: Deps, id: number, raw: unknown, ctx:
       const now = b.stage ? TECH_ORDER_STATUS_LABELS[b.stage] : '待使用';
       throw conflict('BOOKING_STAGE', `预约 ${b.bookingNo} 现在是「${now}」，不能「${TECH_BOOKING_STEP_LABELS[p.action]}」，请刷新`);
     }
-    if (p.action === 'pay') await tx`UPDATE bookings SET stage = ${next}, paid_at = ${at}, paid_by = ${ctx.actor.id}, version = version + 1 WHERE id = ${id}`;
-    else if (p.action === 'accept') await tx`UPDATE bookings SET stage = ${next}, accepted_at = ${at}, accepted_by = ${ctx.actor.id}, version = version + 1 WHERE id = ${id}`;
+    if (p.action === 'pay') {
+      await tx`UPDATE bookings SET stage = ${next}, paid_at = ${at}, paid_by = ${ctx.actor.id}, version = version + 1 WHERE id = ${id}`;
+      // 完成付款登记进入待接单/待确认时，自动推送到技师本人手机端
+      await pushBookingToTechTx(tx, id, ctx.actor.id, at);
+    } else if (p.action === 'accept') await tx`UPDATE bookings SET stage = ${next}, accepted_at = ${at}, accepted_by = ${ctx.actor.id}, version = version + 1 WHERE id = ${id}`;
     else await tx`UPDATE bookings SET stage = ${next}, confirmed_at = ${at}, confirmed_by = ${ctx.actor.id}, version = version + 1 WHERE id = ${id}`;
     await writeAudit(tx, {
       staffId: ctx.actor.id,
@@ -238,4 +251,27 @@ export function registerTechBookingRoutes(app: FastifyInstance, deps: Deps) {
   });
   app.post('/api/tech-bookings', { preHandler: op }, async (req) => createTechBooking(deps, req.body, ctxOf(req)));
   app.post('/api/tech-bookings/:id/step', { preHandler: op }, async (req) => stepTechBooking(deps, parse(idParam, req.params).id, req.body, ctxOf(req)));
+  // 钟房手动向指定技师重推手机端接钟确认（锁预约单一行）
+  app.post('/api/tech-bookings/:id/push-tech', { preHandler: op }, async (req) => {
+    const id = parse(idParam, req.params).id;
+    const ctx = ctxOf(req);
+    await sql.begin(async (tx) => {
+      const b = await lockBooking(tx, id);
+      if (b.kind !== 'technician') throw notFound('技师预约不存在');
+      stillOpen(b);
+      if (b.technicianId === null) throw badRequest('请先为预约指定技师后再推送确认');
+      await pushBookingToTechTx(tx, id, ctx.actor.id, ctx.at ?? new Date());
+      await tx`UPDATE bookings SET version = version + 1 WHERE id = ${id}`;
+      await writeAudit(tx, {
+        staffId: ctx.actor.id,
+        action: 'tech_mobile_booking_push',
+        targetType: 'booking',
+        targetId: id,
+        detail: { bookingNo: b.bookingNo, technicianId: b.technicianId },
+        ip: ctx.ip,
+        businessDate: b.businessDate,
+      });
+    });
+    return rowOf(sql, id);
+  });
 }

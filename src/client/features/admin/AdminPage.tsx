@@ -49,6 +49,7 @@ const StaffMpSection = lazyPage(() => import('../staffmp/StaffMpSection').then((
 const AppsWorkbench = lazyPage(() => import('./AppsWorkbench').then((m) => m.AppsWorkbench));
 const CanteenPage = lazyPage(() => import('../canteen/CanteenPage').then((m) => m.CanteenPage));
 const PatrolPage = lazyPage(() => import('../patrol/PatrolPage').then((m) => m.PatrolPage));
+const TechMobileAdminPage = lazyPage(() => import('../tech-mobile/TechMobileAdminPage').then((m) => m.TechMobileAdminPage));
 // OA 办公（docs/OA.md）：组织架构与员工档案
 const OrgSection = lazyPage(() => import('../oa/OrgSection').then((m) => m.OrgSection));
 const AttendanceSetupSection = lazyPage(() => import('../oa/AttendanceSetupSection').then((m) => m.AttendanceSetupSection));
@@ -122,6 +123,7 @@ export const adminRoutes: RouteObject[] = [
   { path: 'apps', element: <AppsWorkbench /> },
   { path: 'canteen', element: <CanteenPage /> },
   { path: 'patrol', element: <PatrolPage /> },
+  { path: 'tech-mobile', element: <TechMobileAdminPage /> },
   { path: '*', element: <Navigate to="/admin" replace /> },
 ];
 

@@ -1,0 +1,132 @@
+// 技师手机端个人接口（/api/tech-mobile/*，docs/TECH_MOBILE.md）：
+// 主端口与员工小程序端口（/api/staffmp/tech-mobile/* 白名单直通）共用同一套路由与业务规则。
+
+import type { FastifyInstance } from 'fastify';
+import { z } from 'zod';
+import { guard, guardAny } from '../../auth/guard';
+import type { Deps } from '../../lib/context';
+import { idParam, parse } from '../../lib/validate';
+import { bindMyDevice, decideRebindRequest, deviceMetaFromHeaders, listAdminRebindRequests, submitRebindRequest, withdrawMyRebindRequest } from './devices';
+import {
+  BookingFilterQuery,
+  CommissionPeriodQuery,
+  confirmMyBooking,
+  declineMyBooking,
+  getMyCommission,
+  getTechMobileDashboard,
+  listMyBookings,
+  listMyReminders,
+  listMySessions,
+  requireBoundTechnician,
+  requireTechMobileOpen,
+  SessionDateQuery,
+  submitDispute,
+} from './service';
+
+const BodyRecord = z.record(z.string(), z.unknown());
+const parseBodyRecord = (raw: unknown): Record<string, unknown> => (raw === undefined || raw === null ? {} : parse(BodyRecord, raw));
+
+export function registerTechMobileRoutes(app: FastifyInstance, deps: Deps) {
+  const { sql } = deps;
+  const anyEntry = guardAny('techMobile.use', 'techMobile.manage', 'techMobile.deviceApprove');
+  const useGuard = guard('techMobile.use');
+  const approveGuard = guard('techMobile.deviceApprove');
+
+  // 概览首页（含设备绑定状态、换机进度；不拦未绑定设备，以便页面直接引导绑定或提交换机审批）
+  app.get('/api/tech-mobile/home', { preHandler: anyEntry }, async (req) => {
+    await requireTechMobileOpen(sql);
+    return getTechMobileDashboard(deps, req.actor, deviceMetaFromHeaders(req));
+  });
+
+  // 首次绑定本机（一人一机）
+  app.post('/api/tech-mobile/device/bind', { preHandler: useGuard }, async (req) => {
+    await requireTechMobileOpen(sql);
+    const meta = deviceMetaFromHeaders(req);
+    const body = parseBodyRecord(req.body);
+    return bindMyDevice(
+      sql,
+      req.actor,
+      {
+        deviceKey: body.deviceKey ?? meta.deviceKey,
+        deviceModel: body.deviceModel ?? meta.deviceModel,
+        deviceOs: body.deviceOs ?? meta.deviceOs,
+      },
+      req.ip,
+    );
+  });
+
+  // 员工提交换机审批
+  app.post('/api/tech-mobile/device/rebind-request', { preHandler: useGuard }, async (req) => {
+    await requireTechMobileOpen(sql);
+    const meta = deviceMetaFromHeaders(req);
+    const body = parseBodyRecord(req.body);
+    return submitRebindRequest(
+      sql,
+      req.actor,
+      {
+        ...body,
+        newDeviceKey: body.newDeviceKey ?? meta.deviceKey,
+        newDeviceModel: body.newDeviceModel ?? meta.deviceModel,
+        newDeviceOs: body.newDeviceOs ?? meta.deviceOs,
+      },
+      req.ip,
+    );
+  });
+
+  // 员工撤回待审批换机申请
+  app.post('/api/tech-mobile/device/rebind-requests/:id/withdraw', { preHandler: useGuard }, async (req) => {
+    await requireTechMobileOpen(sql);
+    return withdrawMyRebindRequest(sql, req.actor, parse(idParam, req.params).id, req.ip);
+  });
+
+  // 预约确认列表（强制校验一人一机 + 已关联技师）
+  app.get('/api/tech-mobile/bookings', { preHandler: useGuard }, async (req) => {
+    const { tech } = await requireBoundTechnician(sql, req.actor, deviceMetaFromHeaders(req));
+    const q = parse(BookingFilterQuery, req.query ?? {});
+    return { bookings: await listMyBookings(sql, deps, tech, q.filter) };
+  });
+
+  // 技师本人确认接钟 → 推送回钟房等待客人到来
+  app.post('/api/tech-mobile/bookings/:id/confirm', { preHandler: useGuard }, async (req) =>
+    confirmMyBooking(deps, req.actor, parse(idParam, req.params).id, req.body, deviceMetaFromHeaders(req), req.ip),
+  );
+
+  // 技师本人婉拒预约 → 原因回传钟房重新指派
+  app.post('/api/tech-mobile/bookings/:id/decline', { preHandler: useGuard }, async (req) =>
+    declineMyBooking(deps, req.actor, parse(idParam, req.params).id, req.body, deviceMetaFromHeaders(req), req.ip),
+  );
+
+  // 本人钟单（今日或指定营业日）
+  app.get('/api/tech-mobile/sessions', { preHandler: useGuard }, async (req) => {
+    const { tech } = await requireBoundTechnician(sql, req.actor, deviceMetaFromHeaders(req));
+    const q = parse(SessionDateQuery, req.query ?? {});
+    return listMySessions(sql, deps, tech, q.date);
+  });
+
+  // 本人收派钟提醒与同步流水
+  app.get('/api/tech-mobile/reminders', { preHandler: useGuard }, async (req) => {
+    const { tech } = await requireBoundTechnician(sql, req.actor, deviceMetaFromHeaders(req));
+    return { items: await listMyReminders(sql, tech) };
+  });
+
+  // 本人提成明细与当前生效规则（只读）
+  app.get('/api/tech-mobile/commission', { preHandler: useGuard }, async (req) => {
+    const { tech } = await requireBoundTechnician(sql, req.actor, deviceMetaFromHeaders(req));
+    const q = parse(CommissionPeriodQuery, req.query ?? {});
+    return getMyCommission(sql, deps, req.actor, tech, q.period);
+  });
+
+  // 提交提成申诉
+  app.post('/api/tech-mobile/disputes', { preHandler: useGuard }, async (req) => submitDispute(sql, req.actor, req.body, deviceMetaFromHeaders(req), req.ip));
+
+  // 主管/人事在手机端直接查看与审批换机申请（techMobile.deviceApprove）
+  app.get('/api/tech-mobile/rebind-approvals', { preHandler: approveGuard }, async (req) => {
+    await requireTechMobileOpen(sql);
+    return { requests: await listAdminRebindRequests(sql, req.actor) };
+  });
+
+  app.post('/api/tech-mobile/rebind-approvals/:id/decide', { preHandler: approveGuard }, async (req) => {
+    await requireTechMobileOpen(sql);
+    return decideRebindRequest(sql, req.actor, parse(idParam, req.params).id, req.body, req.ip);
+  });
+}

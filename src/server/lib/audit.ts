@@ -628,7 +628,18 @@ export type AuditAction =
   | 'staffmp_settings_changed'
   // 员工小程序线 E：员工账号与柚子饭堂账号对上、解开（docs/STAFF_MP.md 第 5.4 节）
   | 'staffmp_canteen_linked'
-  | 'staffmp_canteen_unlinked';
+  | 'staffmp_canteen_unlinked'
+  // 技师手机端（docs/TECH_MOBILE.md）：设置、一人一机绑定与强解、换机审批、预约接钟确认与婉拒、提成申诉
+  | 'tech_mobile_settings_saved'
+  | 'tech_mobile_device_bound'
+  | 'tech_mobile_device_unbound'
+  | 'tech_mobile_rebind_requested'
+  | 'tech_mobile_rebind_decided'
+  | 'tech_mobile_booking_push'
+  | 'tech_mobile_booking_confirm'
+  | 'tech_mobile_booking_decline'
+  | 'tech_mobile_dispute_created'
+  | 'tech_mobile_dispute_resolved';
 
 export interface AuditEntry {
   staffId: number | null;

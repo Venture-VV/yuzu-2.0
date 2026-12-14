@@ -1,0 +1,348 @@
+// 技师手机端（docs/TECH_MOBILE.md）：WCP 应用工作台、一人一机绑定与换机审批、预约接钟确认闭环、钟单、提成与收派钟提醒的共用类型与纯函数。
+// 门店技师挂在保健部（wellness），权限跟随部门与岗位；手机端只展示本人数据，提成明细只读（异议走申诉）。
+
+import type { CallType } from './technicians';
+import type { CommissionRules } from './clockroom';
+import type { TechBookingStage, TechBookingType, TechConfirmStatus } from './tech-bookings';
+
+export const TECH_MOBILE_DEVICE_HEADER = 'x-device-key';
+export const TECH_MOBILE_MODEL_HEADER = 'x-device-model';
+export const TECH_MOBILE_OS_HEADER = 'x-device-os';
+
+export const TECH_MOBILE_COMMISSION_PERIODS = ['today', 'week', 'month'] as const;
+export type TechMobileCommissionPeriod = (typeof TECH_MOBILE_COMMISSION_PERIODS)[number];
+
+export const TECH_MOBILE_REBIND_STATUSES = ['pending', 'approved', 'rejected', 'withdrawn'] as const;
+export type TechMobileRebindStatus = (typeof TECH_MOBILE_REBIND_STATUSES)[number];
+export const TECH_MOBILE_REBIND_STATUS_LABELS: Record<TechMobileRebindStatus, string> = {
+  pending: '待审批',
+  approved: '已批准',
+  rejected: '已驳回',
+  withdrawn: '已撤回',
+};
+
+export const TECH_MOBILE_DISPUTE_STATUSES = ['open', 'resolved', 'rejected'] as const;
+export type TechMobileDisputeStatus = (typeof TECH_MOBILE_DISPUTE_STATUSES)[number];
+export const TECH_MOBILE_DISPUTE_STATUS_LABELS: Record<TechMobileDisputeStatus, string> = {
+  open: '待复核',
+  resolved: '已处理',
+  rejected: '已驳回',
+};
+
+export type TechMobileSide = 'clockroom' | 'system' | 'mobile' | 'admin';
+
+export const TECH_MOBILE_SIDE_LABELS: Record<TechMobileSide, string> = {
+  clockroom: '钟房',
+  system: '系统端',
+  mobile: '技师手机端',
+  admin: '管理后台',
+};
+
+export interface TechMobileSettings {
+  /** 总开关：关闭后员工小程序与手机端接口暂停开放 */
+  enabled: boolean;
+  /** 强制一人一机：开启后必须在已绑定设备上使用，换机需走小程序换机审批 */
+  strictDeviceBind: boolean;
+  /** 手机端允许查看提成明细与规则（同时仍受 techMobile.commission 权限控制） */
+  showCommission: boolean;
+  /** 允许技师在手机端婉拒预约单（必填原因） */
+  allowDecline: boolean;
+  /** 允许技师在手机端提交提成申诉 */
+  allowDispute: boolean;
+  /** 钟房派钟、上钟、下钟、退钟、转钟时向技师本人发站内通知 */
+  notifyOnDispatch: boolean;
+  /** 钟房录入或完成预约并指定技师时向技师本人推送确认提醒 */
+  notifyOnBooking: boolean;
+}
+
+export const DEFAULT_TECH_MOBILE_SETTINGS: TechMobileSettings = {
+  enabled: true,
+  strictDeviceBind: true,
+  showCommission: true,
+  allowDecline: true,
+  allowDispute: true,
+  notifyOnDispatch: true,
+  notifyOnBooking: true,
+};
+
+const boolOr = (v: unknown, fallback: boolean) => (typeof v === 'boolean' ? v : fallback);
+
+export function normalizeTechMobileSettings(raw: Record<string, unknown> | Partial<TechMobileSettings> | null | undefined): TechMobileSettings {
+  const r = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  return {
+    enabled: boolOr(r.enabled, DEFAULT_TECH_MOBILE_SETTINGS.enabled),
+    strictDeviceBind: boolOr(r.strictDeviceBind, DEFAULT_TECH_MOBILE_SETTINGS.strictDeviceBind),
+    showCommission: boolOr(r.showCommission, DEFAULT_TECH_MOBILE_SETTINGS.showCommission),
+    allowDecline: boolOr(r.allowDecline, DEFAULT_TECH_MOBILE_SETTINGS.allowDecline),
+    allowDispute: boolOr(r.allowDispute, DEFAULT_TECH_MOBILE_SETTINGS.allowDispute),
+    notifyOnDispatch: boolOr(r.notifyOnDispatch, DEFAULT_TECH_MOBILE_SETTINGS.notifyOnDispatch),
+    notifyOnBooking: boolOr(r.notifyOnBooking, DEFAULT_TECH_MOBILE_SETTINGS.notifyOnBooking),
+  };
+}
+
+export type TechMobileDeviceState = 'unbound' | 'matched' | 'mismatch' | 'bypass';
+
+export interface TechMobileDeviceInfo {
+  id: number;
+  deviceKeyMask: string;
+  deviceModel: string;
+  deviceOs: string;
+  boundAt: string;
+  lastSeenAt: string;
+}
+
+export interface TechMobileRebindRow {
+  id: number;
+  staffId: number;
+  staffName: string;
+  username: string;
+  department: string | null;
+  positionTitle: string | null;
+  techNo: string | null;
+  techName: string | null;
+  oldDeviceModel: string;
+  oldBoundAt: string | null;
+  newDeviceKeyMask: string;
+  newDeviceModel: string;
+  newDeviceOs: string;
+  reason: string;
+  status: TechMobileRebindStatus;
+  decidedByName: string | null;
+  decidedAt: string | null;
+  decisionNote: string;
+  createdAt: string;
+}
+
+export interface TechMobileBookingItem {
+  id: number;
+  bookingNo: string;
+  status: string;
+  stage: TechBookingStage | null;
+  bookingType: TechBookingType;
+  guestName: string;
+  tagCode: string;
+  itemName: string;
+  itemMinutes: number;
+  itemPriceCents: number;
+  estimatedCommissionCents: number;
+  startsAt: string;
+  endsAt: string;
+  businessDate: string;
+  note: string;
+  techConfirmStatus: TechConfirmStatus;
+  techConfirmPushedAt: string | null;
+  techConfirmedAt: string | null;
+  techDeclineReason: string;
+  version: number;
+}
+
+export interface TechMobileSessionItem {
+  id: number;
+  sessionNo: string;
+  status: 'waiting' | 'serving' | 'done' | 'cancelled' | 'rejected';
+  callType: CallType;
+  clocks: number;
+  minutes: number;
+  itemName: string;
+  roomCode: string | null;
+  roomName: string | null;
+  tagCode: string;
+  businessDate: string;
+  createdAt: string;
+  startedAt: string | null;
+  endedAt: string | null;
+  voidReason: string | null;
+}
+
+export interface TechMobileReminderItem {
+  id: string;
+  source: 'clock' | 'mobile';
+  kind: string;
+  title: string;
+  summary: string;
+  fromLabel: string;
+  toLabel: string;
+  refNo: string;
+  at: string;
+}
+
+export interface TechMobileCommissionLine {
+  lineId: number;
+  checkoutNo: string;
+  businessDate: string;
+  checkoutAt: string;
+  tagCode: string;
+  itemName: string;
+  callType: CallType;
+  quantity: number;
+  minutes: number | null;
+  amountCents: number;
+  commissionCents: number;
+  formula: string;
+  settled: boolean;
+  callPending: boolean;
+}
+
+export interface TechMobileDisputeRow {
+  id: number;
+  staffId: number;
+  staffName: string;
+  technicianId: number;
+  techNo: string;
+  techName: string;
+  billLineId: number | null;
+  summary: string;
+  note: string;
+  status: TechMobileDisputeStatus;
+  resolvedByName: string | null;
+  resolvedAt: string | null;
+  resolveNote: string;
+  createdAt: string;
+}
+
+export interface TechMobileCommissionView {
+  period: TechMobileCommissionPeriod;
+  from: string;
+  to: string;
+  totalCents: number;
+  settledCents: number;
+  pendingCents: number;
+  count: number;
+  lines: TechMobileCommissionLine[];
+  rules: {
+    versionId: number | null;
+    effectiveAt: string | null;
+    note: string;
+    rules: CommissionRules;
+  };
+  disputes: TechMobileDisputeRow[];
+}
+
+export interface TechMobileDashboard {
+  today: string;
+  storeName: string;
+  settings: TechMobileSettings;
+  permissions: {
+    use: boolean;
+    commission: boolean;
+    manage: boolean;
+    deviceApprove: boolean;
+  };
+  staff: {
+    id: number;
+    displayName: string;
+    username: string;
+    department: string | null;
+    positionTitle: string | null;
+  };
+  technician: {
+    id: number;
+    techNo: string;
+    name: string;
+    nickname: string;
+    kind: string;
+    grade: string;
+    todayState: string;
+    queueRank: number | null;
+    activeSessionCount: number;
+  } | null;
+  device: {
+    state: TechMobileDeviceState;
+    active: TechMobileDeviceInfo | null;
+    pendingRebind: TechMobileRebindRow | null;
+    recentRebinds: TechMobileRebindRow[];
+  };
+  pendingBookingCount: number;
+  pendingBookingPreview: TechMobileBookingItem | null;
+  latestReceipt: TechMobileBookingItem | null;
+  todayStats: {
+    clocks: number;
+    waitingSessions: number;
+    servingSessions: number;
+    doneSessions: number;
+    settledCommissionCents: number;
+    pendingCommissionCents: number;
+  };
+  recentReminders: TechMobileReminderItem[];
+  pendingRebindApproveCount: number;
+}
+
+/** 后台：技师手机端概览 */
+export interface TechMobileAdminOverview {
+  today: string;
+  settings: TechMobileSettings;
+  counts: {
+    activeTechnicians: number;
+    linkedTechnicians: number;
+    boundDevices: number;
+    pendingRebinds: number;
+    openDisputes: number;
+    todayBookingsPending: number;
+    todayBookingsConfirmed: number;
+    todayBookingsDeclined: number;
+  };
+  todayBookings: {
+    id: number;
+    bookingNo: string;
+    startsAt: string;
+    guestName: string;
+    tagCode: string;
+    techNo: string | null;
+    techName: string | null;
+    itemName: string;
+    status: string;
+    stage: TechBookingStage | null;
+    techConfirmStatus: TechConfirmStatus | null;
+    techConfirmPushedAt: string | null;
+    techConfirmedAt: string | null;
+    techConfirmedByName: string | null;
+    techDeclineReason: string;
+  }[];
+}
+
+/** 后台：技师与 WCP 员工账号关联行 */
+export interface TechMobileLinkRow {
+  technicianId: number;
+  techNo: string;
+  name: string;
+  nickname: string;
+  kind: string;
+  phoneMask: string;
+  linked: { staffId: number; displayName: string; username: string; positionTitle: string | null; department: string | null; deviceBound: boolean } | null;
+  suggestion: { staffId: number; displayName: string; username: string; positionTitle: string | null } | null;
+}
+
+export interface TechMobileLinksView {
+  rows: TechMobileLinkRow[];
+  staffOptions: { id: number; displayName: string; username: string; positionTitle: string | null; department: string | null; linkedTechNo: string | null }[];
+}
+
+export interface TechMobileDeviceAdminRow {
+  id: number;
+  staffId: number;
+  displayName: string;
+  username: string;
+  department: string | null;
+  positionTitle: string | null;
+  techNo: string | null;
+  techName: string | null;
+  deviceKeyMask: string;
+  deviceModel: string;
+  deviceOs: string;
+  boundAt: string;
+  lastSeenAt: string;
+}
+
+export interface TechMobileDevicesAdminView {
+  strictDeviceBind: boolean;
+  devices: TechMobileDeviceAdminRow[];
+  rebindRequests: TechMobileRebindRow[];
+}
+
+/** 设备标识脱敏展示（只留前 4 位与后 4 位） */
+export function maskDeviceKey(key: string): string {
+  const s = key.trim();
+  if (!s) return '';
+  if (s.length <= 10) return `${s.slice(0, 2)}***${s.slice(-2)}`;
+  return `${s.slice(0, 4)}…${s.slice(-4)}`;
+}

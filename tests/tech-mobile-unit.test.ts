@@ -1,0 +1,90 @@
+// 技师手机端纯逻辑与权限配置单元测试（不需要数据库）：
+//   · 设置归一化（normalizeTechMobileSettings）与设备标识脱敏（maskDeviceKey）
+//   · 4 项新权限（techMobile.use / techMobile.commission / techMobile.manage / techMobile.deviceApprove）的列归属与默认岗位分配
+//   · WCP 应用工作台入口与权限检查（ADMIN_SECTIONS.techMobile / ADMIN_SECTIONS.apps）
+
+import { describe, expect, it } from 'vitest';
+import { ADMIN_GROUPS, ADMIN_SECTIONS, adminSectionOfPath, boardOfSection } from '../src/shared/admin';
+import { ALL_PERMISSIONS, PERMISSION_GROUPS, PERMISSION_LABELS } from '../src/shared/permissions';
+import { PERMISSION_COLUMN, positionDefaults } from '../src/shared/positions';
+import { DEFAULT_TECH_MOBILE_SETTINGS, maskDeviceKey, normalizeTechMobileSettings } from '../src/shared/tech-mobile';
+
+describe('技师手机端配置与工具函数', () => {
+  it('normalizeTechMobileSettings 缺省回落默认值并忽略非法字段类型', () => {
+    expect(normalizeTechMobileSettings(null)).toEqual(DEFAULT_TECH_MOBILE_SETTINGS);
+    expect(normalizeTechMobileSettings(undefined)).toEqual(DEFAULT_TECH_MOBILE_SETTINGS);
+    expect(
+      normalizeTechMobileSettings({
+        enabled: false,
+        strictDeviceBind: false,
+        showCommission: 'yes',
+        allowDecline: false,
+      }),
+    ).toEqual({
+      ...DEFAULT_TECH_MOBILE_SETTINGS,
+      enabled: false,
+      strictDeviceBind: false,
+      showCommission: true,
+      allowDecline: false,
+    });
+  });
+
+  it('maskDeviceKey 对短串、空串和长设备码正确脱敏', () => {
+    expect(maskDeviceKey('')).toBe('');
+    expect(maskDeviceKey('   ')).toBe('');
+    expect(maskDeviceKey('12345678')).toBe('12***78');
+    expect(maskDeviceKey('tm-device-abcdef123456')).toBe('tm-d…3456');
+  });
+});
+
+describe('技师手机端权限与部门岗位默认分配', () => {
+  const four = ['techMobile.use', 'techMobile.commission', 'techMobile.manage', 'techMobile.deviceApprove'] as const;
+
+  it('4 项权限均已注册中文名称、分组与权限列', () => {
+    for (const p of four) {
+      expect(ALL_PERMISSIONS).toContain(p);
+      expect(PERMISSION_LABELS[p]).toBeTruthy();
+      expect(PERMISSION_COLUMN[p]).toBeTruthy();
+    }
+    expect(PERMISSION_COLUMN['techMobile.use']).toBe('own');
+    expect(PERMISSION_COLUMN['techMobile.commission']).toBe('own');
+    expect(PERMISSION_COLUMN['techMobile.manage']).toBe('dept');
+    expect(PERMISSION_COLUMN['techMobile.deviceApprove']).toBe('approve');
+    const wbGroup = PERMISSION_GROUPS.find((g) => g.title === '员工工作台');
+    expect(wbGroup).toBeTruthy();
+    for (const p of four) expect(wbGroup!.items).toContain(p);
+  });
+
+  it('保健部员工含使用与看提成；保健部负责人与总经办含四项；人力行政负责人含换机审批；其他部门默认不含', () => {
+    const wellnessStaff = positionDefaults('wellness.staff', ALL_PERMISSIONS);
+    expect(wellnessStaff).toContain('techMobile.use');
+    expect(wellnessStaff).toContain('techMobile.commission');
+    expect(wellnessStaff).not.toContain('techMobile.manage');
+    expect(wellnessStaff).not.toContain('techMobile.deviceApprove');
+
+    for (const pos of ['wellness.lead', 'gmo', 'president', 'tech.lead', 'tech.staff'] as const) {
+      const perms = positionDefaults(pos, ALL_PERMISSIONS);
+      for (const p of four) expect(perms, `${pos} ${p}`).toContain(p);
+    }
+
+    const hrLead = positionDefaults('hr.lead', ALL_PERMISSIONS);
+    expect(hrLead).toContain('techMobile.deviceApprove');
+    expect(hrLead).not.toContain('techMobile.manage');
+
+    const frontStaff = positionDefaults('front.staff', ALL_PERMISSIONS);
+    for (const p of four) expect(frontStaff).not.toContain(p);
+  });
+
+  it('WCP 应用工作台已挂载技师手机端分区', () => {
+    expect(ADMIN_SECTIONS.techMobile).toMatchObject({
+      path: '/admin/tech-mobile',
+      label: '技师手机端',
+      perms: ['techMobile.manage', 'techMobile.deviceApprove'],
+    });
+    expect(ADMIN_SECTIONS.apps.perms).toContain('techMobile.manage');
+    expect(ADMIN_SECTIONS.apps.perms).toContain('techMobile.deviceApprove');
+    expect(ADMIN_GROUPS.find((g) => g.key === 'apps')!.items).toContain('techMobile');
+    expect(boardOfSection('techMobile')).toBe('wcp');
+    expect(adminSectionOfPath('/admin/tech-mobile')).toBe('techMobile');
+  });
+});

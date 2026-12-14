@@ -3,7 +3,7 @@
 // 员工在员工小程序的工作台里用这些应用（看菜单、亮饭卡码、巡场扫码）；这里是管理与设置。
 
 import { Link } from 'react-router';
-import { ArrowRight, Settings2, ShieldCheck, UtensilsCrossed, type LucideIcon } from 'lucide-react';
+import { ArrowRight, Settings2, ShieldCheck, Smartphone, UtensilsCrossed, type LucideIcon } from 'lucide-react';
 import { ADMIN_SECTIONS, type AdminSection } from '@shared/admin';
 import type { Permission } from '@shared/permissions';
 import { useCan } from '../../lib/session';
@@ -33,6 +33,13 @@ const APPS: readonly AppCard[] = [
     tone: 'bg-lake-soft text-lake',
     hint: '每天的巡场清单与记录、场所与二维码、巡场间隔',
     settingsPerm: 'patrol.manage',
+  },
+  {
+    section: 'techMobile',
+    icon: Smartphone,
+    tone: 'bg-pine-soft text-pine',
+    hint: '技师账号关联、一人一机与换机审批、预约接钟回执、提成申诉',
+    settingsPerm: 'techMobile.manage',
   },
 ];
 
