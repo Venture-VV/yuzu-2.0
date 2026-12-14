@@ -1,6 +1,7 @@
 /**
  * 第二份文档 P03 需求 1（店主 2026-12-09，docs/CRM_ROOM_FLOW.md 第 15 节）：「项目安排」的一列 = 一位客人。
- * 从上到下：手牌（带出姓名）、房间、项目（选档）、人数、技师、过夜；核对不过的这一列描红、写原因。
+ * 从上到下：手牌（带出姓名）、房间、项目（选档）、技师、开单员、过夜；核对不过的这一列描红、写原因。
+ * 店主 2026-12-14（docs/CRM_ROOM_FLOW.md 第 51 节）：一列就是一位，不再写「人数」；每一位能填自己的开单员，空着照最下面那一个。
  * 鼠标移上去、焦点在这一列里时边框加深（看得出正在填哪一位）。
  * 店主 2026-12-10：技师不填就轮排（没人空的先开房候排，钟房补排），点钟在框里敲工号回车或点下面列出来的；过夜是两个按钮。
  * 店主 2026-12-11：选了过夜可以拍「留夜确认单」（选填，NightSlip.tsx），出单成功以后挂到这一位的登记单上。
@@ -10,7 +11,7 @@ import { Copy, Trash2, X } from 'lucide-react';
 import type { PriceTier } from '@shared/catalog';
 import type { ImageRef } from '@shared/requests';
 import type { BoardTechnician } from '@shared/clockroom';
-import { asksOvernight, type RoomCard } from '@shared/room-center';
+import { asksOvernight, MAX_SELLER_NO, type RoomCard } from '@shared/room-center';
 import type { TechnicianRules } from '@shared/technicians';
 import type { ServiceItem } from '@shared/types';
 import { IconButton, Input, Segmented } from '../../components/ui';
@@ -28,8 +29,6 @@ export interface ArrangeColumnProps {
   row: ArrangeRow;
   item: ServiceItem | null;
   room: RoomCard | null;
-  /** 这一批排在同一间房的位数（含这一位） */
-  party: number;
   techs: readonly BoardTechnician[];
   rules: TechnicianRules | undefined;
   designatedIdleOnly: boolean;
@@ -45,6 +44,10 @@ export interface ArrangeColumnProps {
   onTech: (id: number | null) => void;
   /** 技师框里敲的字（没选定的也记在这一列上，出单前核对） */
   onTechText: (text: string) => void;
+  /** 这一位的开单员工号（选填） */
+  onSeller: (seller: string) => void;
+  /** 这一位不填开单员时记谁：最下面填的工号，那个也没填是登录账号（框里的提示照它写） */
+  sellerFallback: string;
   onNight: (on: boolean) => void;
   /** 留夜确认单拍好、删掉了几张；busy：还有没有在上传的（传完才出单） */
   onPhotos: (photos: ImageRef[]) => void;
@@ -191,13 +194,6 @@ export function ArrangeColumn(p: ArrangeColumnProps) {
         )}
       </div>
 
-      <div className="flex items-baseline justify-between text-[13px]">
-        <span className={cn(label, 'mb-0')}>人数</span>
-        <span className="font-semibold text-ink" data-testid={`arrange-party-${n}`}>
-          {room && p.party > 1 ? `${p.party} 位同房` : '1 位'}
-        </span>
-      </div>
-
       <div>
         <label className={label} htmlFor={`arrange-tech-${r.id}`}>
           技师
@@ -266,6 +262,23 @@ export function ArrangeColumn(p: ArrangeColumnProps) {
             </p>
           </>
         )}
+      </div>
+
+      {/* 店主 2026-12-14：每一位可以有自己的开单员（选填），空着的照最下面那一个 */}
+      <div>
+        <label className={label} htmlFor={`arrange-seller-${r.id}`}>
+          开单员（选填）
+        </label>
+        <Input
+          id={`arrange-seller-${r.id}`}
+          value={r.seller}
+          onChange={(e) => p.onSeller(e.target.value)}
+          maxLength={MAX_SELLER_NO}
+          placeholder={`工号；不填记 ${p.sellerFallback}`}
+          autoComplete="off"
+          enterKeyHint="done"
+          data-testid={`arrange-seller-${n}`}
+        />
       </div>
 
       {/* 店主 2026-12-10：两个按钮本身写着「不过夜 / 过夜」，左边不再另写「过夜」，按钮靠左与上面几项对齐 */}

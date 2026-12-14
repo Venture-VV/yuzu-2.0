@@ -12,13 +12,14 @@
  * 每一位的选房弹窗里也有，点一下给这一位排（与整批排的是同一个结果）。
  * 店主 2026-12-12（第 45 节）：「自动排房」前面勾房型（底部与每一位的选房弹窗是同一份勾选）：没动过时每一位按自己的项目排进对得上的房型
  * （头疗项目进头疗房），勾过的这一批都只排进勾的那几类；出单以后回到按项目。
+ * 店主 2026-12-14（第 51 节）：每一列能填这一位自己的开单员（选填），空着的照最下面的开单员，那个也空着记登录账号；一列就是一位，不写人数。
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { Plus, WandSparkles } from 'lucide-react';
 import type { ClockroomBoard } from '@shared/clockroom';
 import { formatYuan } from '@shared/money';
-import { asksOvernight, NIGHT_SLIP, ROOM_BATCH_MAX, type RoomCard, type RoomCenterBoard, type RoomGuestLookup } from '@shared/room-center';
+import { asksOvernight, MAX_SELLER_NO, NIGHT_SLIP, ROOM_BATCH_MAX, type RoomCard, type RoomCenterBoard, type RoomGuestLookup } from '@shared/room-center';
 import type { ImageRef } from '@shared/requests';
 import type { ServiceItem } from '@shared/types';
 import { CALL_TYPE_LABELS } from '@shared/technicians';
@@ -68,7 +69,7 @@ export function RoomArrangePage() {
   const clock: ClockroomBoard | undefined = clockQ.data;
   const techs = useMemo(() => [...(clock?.technicians ?? [])].filter(dispatchable).sort(byTechNo), [clock]);
   const [rows, setRows] = useState<ArrangeRow[]>(() => [nextRow(), nextRow()]);
-  /** 开单员（店主 2026-12-14：写在最下面、选填）：空着的服务端记这次登录的系统账号 */
+  /** 开单员（店主 2026-12-14：写在最下面、选填）：哪一位没填自己的就记这个，这个也空着的服务端记这次登录的系统账号 */
   const [seller, setSeller] = useState('');
   const [start, setStart] = useState<'later' | 'now'>('later');
   const [problems, setProblems] = useState<RowProblem[]>([]);
@@ -234,11 +235,13 @@ export function RoomArrangePage() {
           ...(p.join ? { join: true } : {}),
           // 店主 2026-12-12：房间是「自动排房」排的，记进排房记录
           ...(p.autoRoom ? { autoRoom: true } : {}),
+          // 店主 2026-12-14：这一位自己填了开单员的才带；没带的服务端照上面的 sellerNo
+          ...(p.sellerNo ? { sellerNo: p.sellerNo } : {}),
           expectedTotal: p.unit,
         })),
       },
       tagCodes: plan.map((p) => p.tagCode),
-      summary: `项目安排 · ${plan.length} 位${waiting ? `（${waiting} 位候排）` : ''}：${plan.map((p) => `${p.tagCode} ${roomName(p.room)}`).join('、')}；开单员 ${seller.trim() || '没填（记登录账号）'}`,
+      summary: `项目安排 · ${plan.length} 位${waiting ? `（${waiting} 位候排）` : ''}：${plan.map((p) => `${p.tagCode} ${roomName(p.room)}${p.sellerNo ? `（开单员 ${p.sellerNo}）` : ''}`).join('、')}；开单员 ${seller.trim() || '没填（记登录账号）'}`,
       amount: total,
       visitIds: plan.map((p) => p.visitId),
     }));
@@ -303,6 +306,8 @@ export function RoomArrangePage() {
   }
 
   const items = catalog.data.items;
+  /** 哪一位没填自己的开单员时记谁（每一列框里的提示）：最下面填的，那个也没填是登录账号 */
+  const sellerFallback = seller.trim() || session.staff.username;
   const problemOf = (i: number) =>
     problems.find((p) => p.row === i + 1)?.text ?? (badRow === i + 1 && op.state.phase === 'error' ? op.state.message.replace(/^第 \d+ [位行]：/, '') : null) ?? rows[i]!.lookupError;
   const itemOf = (r: ArrangeRow) => items.find((x) => x.id === r.itemId) ?? null;
@@ -371,7 +376,6 @@ export function RoomArrangePage() {
             row={r}
             item={itemOf(r)}
             room={roomOf(r)}
-            party={r.roomKey ? rows.filter((x) => x.roomKey === r.roomKey).length : 1}
             techs={techs}
             rules={clock.techRules}
             designatedIdleOnly={board.designatedIdleOnly}
@@ -386,6 +390,8 @@ export function RoomArrangePage() {
             onTier={(tier) => patch(r.id, { tier })}
             onTech={(techId) => patch(r.id, { techId, techText: '' })}
             onTechText={(techText) => patch(r.id, { techText })}
+            onSeller={(seller) => patch(r.id, { seller })}
+            sellerFallback={sellerFallback}
             onNight={(overnight) => patch(r.id, { overnight })}
             onPhotos={(photos) => patch(r.id, { photos })}
             onSlipBusy={(busy) =>
@@ -401,7 +407,7 @@ export function RoomArrangePage() {
               setRows((list) =>
                 list.length >= ROOM_BATCH_MAX
                   ? list
-                  : list.flatMap((x) => (x.id === r.id ? [x, { ...nextRow(), itemId: x.itemId, tier: x.tier, roomKey: x.roomKey, join: x.join, overnight: x.overnight }] : [x])),
+                  : list.flatMap((x) => (x.id === r.id ? [x, { ...nextRow(), itemId: x.itemId, tier: x.tier, roomKey: x.roomKey, join: x.join, overnight: x.overnight, seller: x.seller }] : [x])),
               )
             }
             onDelete={() => setRows((list) => (list.length > 1 ? list.filter((x) => x.id !== r.id) : [nextRow()]))}
@@ -424,8 +430,15 @@ export function RoomArrangePage() {
         {/* 店主 2026-12-12：先勾房型再点自动排房；没动过的按还没选房间的几位的项目勾 */}
         <AutoRoomTypes box={typesBox(rows.filter((r) => r.roomKey === null && r.itemId !== null).map((r) => itemById(r.itemId)))} testId="arrange-auto-types" />
         <div className="flex flex-wrap items-end justify-end gap-3">
-          <Field label="开单员（选填）" htmlFor="arrange-seller" className="w-48">
-            <Input id="arrange-seller" value={seller} onChange={(e) => setSeller(e.target.value)} maxLength={32} placeholder={`工号；不填记 ${session.staff.username}`} data-testid="arrange-seller" />
+          <Field label="开单员（选填）" hint="每一位没填自己的就记这个" htmlFor="arrange-seller" className="w-48">
+            <Input
+              id="arrange-seller"
+              value={seller}
+              onChange={(e) => setSeller(e.target.value)}
+              maxLength={MAX_SELLER_NO}
+              placeholder={`工号；不填记 ${session.staff.username}`}
+              data-testid="arrange-seller"
+            />
           </Field>
           <Button size="lg" icon={<WandSparkles className="size-4" aria-hidden />} onClick={autoAll} disabled={op.locked} data-testid="arrange-auto">
             自动排房
@@ -506,6 +519,9 @@ export function RoomArrangePage() {
                 <span>{roomName(p.room)}</span>
                 {p.join && <Badge tone="yuzu">同房加人</Badge>}
                 {p.overnight && <Badge tone="lake">过夜</Badge>}
+                <span className="text-ink-3" data-testid={`arrange-review-seller-${p.row}`}>
+                  开单员 {p.sellerNo || sellerFallback}
+                </span>
                 {p.awaitTech ? <span className="ml-auto text-[12.5px] text-ink-3">钟房补排技师时挂账</span> : <span className="num ml-auto font-semibold">{formatYuan(p.unit)}</span>}
               </li>
             ))}
