@@ -80,6 +80,8 @@ describe('下载模板', () => {
     ]);
     expect((await ctx.app.inject({ method: 'GET', url: URL + '/template', headers: { cookie: ctx.clerk } })).statusCode).toBe(403);
     expect((await api(ctx.app, ctx.clerk, 'POST', URL + '/preview', { fileName: 'x.csv', csv: csvOf(HEAD, []) })).status).toBe(403);
+    expect((await api(ctx.app, ctx.clerk, 'GET', URL)).status).toBe(403);
+    expect((await api(ctx.app, ctx.clerk, 'PUT', URL, { fileName: 'x.csv', csv: 'a', storeId: 1, version: 0, clientKey: randomUUID(), digest: '0'.repeat(64) })).status).toBe(403);
   });
 
   it('没填过的模板原样导回：都没有简介、原料，不能发布', async () => {
