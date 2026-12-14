@@ -72,6 +72,7 @@ import { pendingPartsColumn, releaseHeldParts } from './part-hold';
 import { dishLimitChanges } from './dining-limit-log';
 import { loadSettings } from './settings';
 import { assertStationPrinter, kitchenPrintAlerts, kitchenPrinterOptions, registerKitchenChanges, registerKitchenTickets } from './kitchen-print';
+import { recordKitchenCopies } from './dish-print-stations';
 import { MEAL_PERIOD_KEYS, MEAL_PERIOD_LABELS, type MealPeriod } from '@shared/dining-meals';
 import { effectiveSaleWindows, isSalePeriod, normalizeSalePeriods, notInPeriodText, onSaleNow, salePeriodWindows, type SalePeriod } from '@shared/menu-rules';
 import { kitchenPassConfig, lockStationForParent, saveKitchenPass } from './kitchen-pass';
@@ -220,6 +221,8 @@ export async function createKitchenItems(
   const done = args.backfill ? args.at : null;
   const deliverTo = args.deliverTo || (args.deliverRoom ? `房 ${args.deliverRoom}` : '');
   const made: number[] = [];
+  // 同时出单档口（店主 2026-12-14，TS7）：这一份出品单的菜与主档口，登记厨房单以前按菜此刻的设置记下
+  const copies: { kitchenItemId: number; itemId: number | null; stationId: number }[] = [];
   // 套餐（8.1.15 菜品管理）：下单当时含哪几样记在出品单上（只读、不加锁；以后改了套餐，已经下的单还是当时的）
   const combos = await comboPartsOf(
     tx,
@@ -254,6 +257,7 @@ export async function createKitchenItems(
               ${!args.backfill && !!l.flags?.hold}, ${!!l.flags?.urgent}, ${!!l.flags?.takeaway})
       RETURNING id`;
     made.push(Number(row!.id));
+    copies.push({ kitchenItemId: Number(row!.id), itemId: l.itemId, stationId: l.stationId });
     // 套餐按子项出品（8.1.17 BW7）：每一样一行子项单；档口与套餐的不一样的在那个档口单独出（split），一样的跟着套餐那一张；
     // 包房套餐每一样都单独出，下单时勾了等叫的那几道先等着（2026-12-12，RS4）
     for (const p of l.parts ?? []) {
@@ -274,7 +278,8 @@ export async function createKitchenItems(
     await recordPartUsage(tx, madeParts);
   } else {
     // 餐厅第 1、2 批（docs/DINING_BUFFET_ROOM.md 第 4、5 节）：这一单要出的厨房单（独立档口、总单、分档口一道菜一张、传菜口、区域），
-    // 配了打印机的各登记一张；补录纸质单的菜早已上过，不出单
+    // 配了打印机的各登记一张；补录纸质单的菜早已上过，不出单。同时出单档口（第 5.4 节）先记下，厨房单按它把这一行并进那几个档口的单
+    await recordKitchenCopies(tx, copies);
     await registerKitchenTickets(tx, { orderNo, date: args.date, at: args.at, actorId: args.actor.id });
     // 水吧下单自动出杯贴（店主 2026-12-12，docs/HARDWARE.md 第 11.4 节）：这一单有水吧的饮品、店里选了杯贴标签机的登记一张杯贴
     await registerCupLabels(tx, { orderNo, date: args.date, at: args.at, actorId: args.actor.id });

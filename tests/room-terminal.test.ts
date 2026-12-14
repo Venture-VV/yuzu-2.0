@@ -1,12 +1,13 @@
 // 包房技师终端第 1 批（店主 2026-12-09，docs/ROOM_TERMINAL.md）的服务端用例：
-//   绑定（只认「包房终端」账号、技师房，一个账号一间、一间一台）；终端只能看、只能操作绑的那一间；
+//   绑定（店主 2026-12-14：一个终端号绑多台设备，在设备上选房型房号；只认终端号、技师房、登录后几分钟内；一间一台，换成这台要确认；
+//   换房间、换设备、旧做法按账号绑的照旧能用）；终端只能看、只能操作绑的那一间；
 //   到房上钟（刷工牌的技师、这间房的钟、当面核对手牌）；加钟（与房态续钟同一套，原样重提不重复记账）；
 //   暂停计时（顺延下钟、不算提成分钟、下钟时自动结束、钟房替终端恢复）；申请交钟房（BT1）；呼叫服务；只读账单。
 // 全部是合成数据。
 
-import { randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { TerminalAdminView, TerminalBill, TerminalView } from '../src/shared/room-terminal';
+import type { TerminalAdminView, TerminalBill, TerminalBindOptions, TerminalView } from '../src/shared/room-terminal';
 import type { RoomCenterBoard } from '../src/shared/room-center';
 import type { SpaceLedger } from '../src/shared/spaces';
 import { createStaff } from '../src/server/modules/staff';
@@ -15,10 +16,19 @@ import { api, login, PASSWORD, setup, type TestContext } from './helpers';
 
 let ctx: TestContext;
 let foot = 0;
+/** 两台设备：同一个终端号登录两次（两个会话），各带自己的设备钥匙 */
 let rt1 = '';
 let rt2 = '';
-let rt1Id = 0;
-let rt2Id = 0;
+let rtId = 0;
+const k1 = randomBytes(32).toString('base64url');
+const k2 = randomBytes(32).toString('base64url');
+/** 设备钥匙的 Cookie 拼到会话 Cookie 后面（浏览器只把它发给 /api/room-terminal 下的接口） */
+const withDevice = (session: string, key: string) => `${session}; yuzu_room_terminal=${key}`;
+const hashOf = (key: string) => createHash('sha256').update(key).digest('hex');
+const sidOf = (cookie: string) => /yuzu_sid=([^;]+)/.exec(cookie)![1]!;
+/** 把这个会话的登录时刻往前拨（模拟登录了很久的设备） */
+const ageLogin = (cookie: string, minutes: number) =>
+  ctx.sql`UPDATE sessions SET created_at = now() - make_interval(mins => ${minutes}) WHERE token_hash = ${createHash('sha256').update(sidOf(cookie)).digest('hex')}`;
 const tech: Record<string, number> = {};
 const spaceId: Record<string, number> = {};
 let tagNo = 0;
@@ -34,6 +44,9 @@ type Res<T> = { status: number; body: T & { error?: { code: string; message: str
 const term = <T = TerminalView>(cookie: string, method: 'GET' | 'POST', url: string, body?: unknown) => api(ctx.app, cookie, method, url, body) as Promise<Res<T>>;
 const view = async (cookie = rt1) => (await term(cookie, 'GET', '/api/room-terminal')).body;
 const adminView = async (cookie = ctx.owner) => (await term<TerminalAdminView>(cookie, 'GET', '/api/room-terminals')).body;
+const rooms = async (cookie: string) => (await term<TerminalBindOptions>(cookie, 'GET', '/api/room-terminal/rooms')).body;
+const bindRoom = (cookie: string, key: string, code: string, replace?: boolean) =>
+  term(cookie, 'POST', '/api/room-terminal/bind', { deviceKey: key, spaceId: spaceId[code], ...(replace === undefined ? {} : { replace }) });
 const enter = async () => {
   tagNo += 1;
   const tagCode = `F${String(tagNo).padStart(3, '0')}`;
@@ -77,10 +90,10 @@ beforeAll(async () => {
   }
   expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/technicians/rules', { enabled: true })).status).toBe(200);
   for (const no of Object.keys(tech)) expect((await api(ctx.app, ctx.clerk, 'POST', `/api/clockroom/technicians/${tech[no]}/state`, { action: 'sign_in' })).status).toBe(200);
-  rt1Id = await createStaff(ctx.sql, { username: 'rt311', displayName: '终端 F311', role: 'room_terminal', password: PASSWORD, mustChangePassword: false });
-  rt2Id = await createStaff(ctx.sql, { username: 'rt312', displayName: '终端 F312', role: 'room_terminal', password: PASSWORD, mustChangePassword: false });
-  rt1 = await login(ctx.app, 'rt311');
-  rt2 = await login(ctx.app, 'rt312');
+  // 全店一个终端号（店主 2026-12-14），两台设备都用它登录
+  rtId = await createStaff(ctx.sql, { username: 'rt0001', displayName: '包房终端号', role: 'room_terminal', password: PASSWORD, mustChangePassword: false });
+  rt1 = withDevice(await login(ctx.app, 'rt0001'), k1);
+  rt2 = withDevice(await login(ctx.app, 'rt0001'), k2);
 });
 afterAll(async () => ctx.close());
 
@@ -97,26 +110,77 @@ describe('账号与绑定', () => {
     expect((await api(ctx.app, ctx.clerk, 'GET', '/api/room-terminal')).status).toBe(403);
   });
 
-  it('只能绑「包房终端」账号与技师房；一个账号一间、一间一台；店员不能绑', async () => {
-    const bindable = (await adminView()).bindable!;
-    expect(bindable.accounts.map((a) => a.username).sort()).toEqual(['rt311', 'rt312']);
-    expect(bindable.rooms.map((r) => r.code)).toEqual(expect.arrayContaining(['F311', 'F312']));
-    expect(bindable.rooms.map((r) => r.code)).not.toContain('H201');
-    const bind = (staffId: number, code: string, cookie = ctx.owner) => term<TerminalAdminView>(cookie, 'POST', '/api/room-terminals', { staffId, spaceId: spaceId[code], note: '小米平板 #1' });
-    expect((await bind(ctx.clerkId, 'F311')).status).toBe(422);
-    expect((await bind(rt1Id, 'H201')).status).toBe(422);
-    expect((await bind(rt1Id, 'F311', ctx.clerk)).status).toBe(403);
-    const ok = await bind(rt1Id, 'F311');
+  it('设备上先取房型、房号：只列技师房、按房态中心的房型分，终端号登录后能绑；店员进不来，店主不是终端号', async () => {
+    const o = await rooms(rt1);
+    expect(o.device).toMatchObject({ account: 'rt0001', canBind: true, blocked: null });
+    expect(o.device.bindSecondsLeft).toBeGreaterThan(14 * 60);
+    expect(o.types.map((t) => t.label)).toEqual(['足浴房']);
+    expect(o.types[0]!.rooms.map((r) => [r.code, r.taken])).toEqual([
+      ['F311', null],
+      ['F312', null],
+    ]);
+    expect((await api(ctx.app, ctx.clerk, 'GET', '/api/room-terminal/rooms')).status).toBe(403);
+    expect((await rooms(ctx.owner)).device).toMatchObject({ canBind: false, blocked: 'not_terminal_account' });
+  });
+
+  it('一个终端号绑多台设备：各选一间、钥匙进只发给终端接口的 Cookie；一间一台，换成这台要确认；不是终端号、不是技师房、钥匙不对的拦下', async () => {
+    const ok = await bindRoom(rt1, k1, 'F311');
     expect(ok.status, JSON.stringify(ok.body)).toBe(200);
-    expect(ok.body.terminals).toHaveLength(1);
-    expect((await bind(rt1Id, 'F312')).body.error!.code).toBe('TERMINAL_TAKEN');
-    expect((await bind(rt2Id, 'F311')).body.error!.code).toBe('TERMINAL_TAKEN');
-    expect((await bind(rt2Id, 'F312')).status).toBe(200);
-    const v = await view();
-    expect(v.terminal).toMatchObject({ note: '小米平板 #1' });
-    expect(v.room).toMatchObject({ code: 'F311' });
-    // 取过数据就算在线
-    expect((await adminView()).terminals.find((t) => t.room.code === 'F311')!.online).toBe(true);
+    expect(ok.body.room).toMatchObject({ code: 'F311' });
+    expect(ok.body.terminal).toMatchObject({ byDevice: true });
+    const res = await ctx.app.inject({ method: 'POST', url: '/api/room-terminal/bind', headers: { cookie: rt1 }, payload: { deviceKey: k1, spaceId: spaceId.F311 } });
+    // 原样重提：认出原来那一行，不多绑一行，照样写 Cookie
+    expect(res.statusCode).toBe(200);
+    const cookie = res.cookies.find((c) => c.name === 'yuzu_room_terminal')!;
+    expect(cookie).toMatchObject({ value: k1, path: '/api/room-terminal', httpOnly: true, sameSite: 'Strict' });
+    expect(await ctx.sql`SELECT 1 FROM room_terminals WHERE active AND space_id = ${spaceId.F311!}`).toHaveLength(1);
+    // 库里只存摘要
+    expect(await ctx.sql`SELECT 1 FROM room_terminals WHERE device_hash = ${hashOf(k1)} AND staff_id = ${rtId}`).toHaveLength(1);
+
+    const taken = await bindRoom(rt2, k2, 'F311');
+    expect(taken.status).toBe(409);
+    expect(taken.body.error!.code).toBe('TERMINAL_TAKEN');
+    expect((await bindRoom(rt2, k2, 'H201')).body.error!.code).toBe('NOT_TECHNICIAN_ROOM');
+    expect((await bindRoom(ctx.owner, k2, 'F312')).body.error!.code).toBe('NOT_TERMINAL_ACCOUNT');
+    expect((await bindRoom(rt2, 'short-key', 'F312')).status).toBe(400);
+    expect((await bindRoom(ctx.clerk, k2, 'F312')).status).toBe(403);
+    expect((await bindRoom(rt2, k2, 'F312')).status).toBe(200);
+
+    // 同一个终端号的两台设备各看各的房间；同一个终端号的第三台设备（没绑过）、没带钥匙的都是没绑
+    expect((await view(rt1)).room).toMatchObject({ code: 'F311' });
+    expect((await view(rt2)).room).toMatchObject({ code: 'F312' });
+    const third = withDevice(await login(ctx.app, 'rt0001'), randomBytes(32).toString('base64url'));
+    expect((await view(third)).terminal).toBeNull();
+    expect((await view(rt1.split(';')[0]!)).terminal).toBeNull();
+    expect((await rooms(third)).types[0]!.rooms.map((r) => [r.code, r.taken?.online])).toEqual([
+      ['F311', true],
+      ['F312', true],
+    ]);
+
+    // 后台：两台都在、都是按设备绑的；终端号绑了 2 台；不能再在后台按账号绑
+    const admin = await adminView();
+    expect(admin.terminals.map((t) => [t.room.code, t.account, t.byDevice, t.online])).toEqual([
+      ['F311', 'rt0001', true, true],
+      ['F312', 'rt0001', true, true],
+    ]);
+    expect(admin.accounts).toEqual([{ id: rtId, username: 'rt0001', displayName: '包房终端号', devices: 2, legacyRoom: null }]);
+    expect((await adminView(ctx.clerk)).accounts).toBeNull();
+    expect((await term(ctx.owner, 'POST', '/api/room-terminals', { staffId: rtId, spaceId: spaceId.F311, note: '' })).status).toBe(404);
+  });
+
+  it('登录久了要用终端号重新登录才能绑；原样重提不看登录时长；重新登录以后设备照旧认得自己的房间', async () => {
+    const stale = withDevice(await login(ctx.app, 'rt0001'), randomBytes(32).toString('base64url'));
+    await ageLogin(stale, 16);
+    expect((await rooms(stale)).device).toMatchObject({ canBind: false, blocked: 'relogin', bindSecondsLeft: null });
+    const r = await bindRoom(stale, randomBytes(32).toString('base64url'), 'F311', true);
+    expect(r.status).toBe(409);
+    expect(r.body.error!.code).toBe('TERMINAL_RELOGIN');
+    // 设备 1 退出后又登录（新会话，钥匙还在）：照旧是 F311；登录久了以后原样重提那次绑定，按钥匙认出来算成功
+    const again = withDevice(await login(ctx.app, 'rt0001'), k1);
+    expect((await view(again)).room).toMatchObject({ code: 'F311' });
+    await ageLogin(again, 60);
+    expect((await bindRoom(again, k1, 'F311')).status).toBe(200);
+    expect(await ctx.sql`SELECT 1 FROM room_terminals WHERE active AND device_hash = ${hashOf(k1)}`).toHaveLength(1);
   });
 });
 
@@ -265,10 +329,10 @@ describe('申请交钟房、钟房替终端恢复、呼叫服务', () => {
     expect(await ctx.sql`SELECT 1 FROM room_terminal_requests WHERE session_id = ${g.sessionId} AND kind IN ('void', 'add_item')`).toHaveLength(0);
     // 2026-12-10 以前终端提交的退钟（库里已有、本机还在「结果待确认」）：原样重提拿回原来那一条，不报错
     const old = { clientKey: randomUUID(), sessionId: g.sessionId, kind: 'void', reason: '客人临时有事', detail: '' };
-    const [t] = await ctx.sql<{ id: number; spaceId: number; storeId: number }[]>`SELECT id, space_id, store_id FROM room_terminals WHERE staff_id = ${rt2Id}`;
+    const [t] = await ctx.sql<{ id: number; spaceId: number; storeId: number }[]>`SELECT id, space_id, store_id FROM room_terminals WHERE device_hash = ${hashOf(k2)} AND active`;
     const [row] = await ctx.sql<{ id: number }[]>`
       INSERT INTO room_terminal_requests (store_id, terminal_id, space_id, session_id, kind, reason, detail, client_key, created_by)
-      VALUES (${t!.storeId}, ${t!.id}, ${t!.spaceId}, ${g.sessionId}, 'void', ${old.reason}, '', ${old.clientKey}, ${rt2Id}) RETURNING id`;
+      VALUES (${t!.storeId}, ${t!.id}, ${t!.spaceId}, ${g.sessionId}, 'void', ${old.reason}, '', ${old.clientKey}, ${rtId}) RETURNING id`;
     const replay = await term(rt2, 'POST', '/api/room-terminal/requests', old);
     expect(replay.status, JSON.stringify(replay.body)).toBe(200);
     expect(replay.body.requests.find((x) => x.id === row!.id)).toMatchObject({ kind: 'void', status: 'pending' });
@@ -391,5 +455,93 @@ describe('12.13 第 1、2 条：终端下钟；呼叫弹窗的长轮询', () => 
     expect(Date.now() - t0).toBeGreaterThanOrEqual(300);
     expect(live.body.version).not.toBe(first.body.version);
     expect(live.body.calls.find((x) => x.status === 'pending')).toMatchObject({ roomCode: 'F312', target: 'service' });
+  });
+});
+
+describe('换设备、换房间、旧做法（店主 2026-12-14：一个终端号绑多台设备）', () => {
+  const newDevice = async () => {
+    const key = randomBytes(32).toString('base64url');
+    return { key, cookie: withDevice(await login(ctx.app, 'rt0001'), key) };
+  };
+  const activeSpaces = async (key: string) => (await ctx.sql<{ spaceId: string }[]>`SELECT space_id FROM room_terminals WHERE active AND device_hash = ${hashOf(key)}`).map((r) => Number(r.spaceId));
+
+  it('新设备选已有终端的房间：要确认，确认以后换成它、原来那台解绑；同一台设备再选别的房间就是换房间', async () => {
+    const d = await newDevice();
+    expect((await bindRoom(d.cookie, d.key, 'F312')).body.error!.code).toBe('TERMINAL_TAKEN');
+    const r = await bindRoom(d.cookie, d.key, 'F312', true);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect((await view(rt2)).terminal).toBeNull();
+    expect((await view(d.cookie)).room).toMatchObject({ code: 'F312' });
+    // F311 上面解绑了、空着：这台设备点「换房间」换过去（页面为这次绑定新生成一把钥匙，Cookie 里还是上一把），F312 空出来、不留一台虚的
+    const devicesBefore = (await adminView()).accounts!.find((a) => a.username === 'rt0001')!.devices;
+    expect((await bindRoom(d.cookie, d.key, 'F311')).body.error!.code).toBe('BIND_KEY_USED');
+    const moveKey = randomBytes(32).toString('base64url');
+    const mv = await ctx.app.inject({ method: 'POST', url: '/api/room-terminal/bind', headers: { cookie: d.cookie }, payload: { deviceKey: moveKey, spaceId: spaceId.F311, replace: false } });
+    expect(mv.statusCode, mv.body).toBe(200);
+    expect(mv.cookies.find((c) => c.name === 'yuzu_room_terminal')!.value).toBe(moveKey);
+    const moved = withDevice(d.cookie.split(';')[0]!, moveKey);
+    expect((await view(moved)).room).toMatchObject({ code: 'F311' });
+    expect(await activeSpaces(d.key)).toEqual([]);
+    expect(await activeSpaces(moveKey)).toEqual([spaceId.F311]);
+    expect(await ctx.sql`SELECT 1 FROM room_terminals WHERE active AND space_id = ${spaceId.F312!}`).toHaveLength(0);
+    expect((await adminView()).accounts!.find((a) => a.username === 'rt0001')!.devices).toBe(devicesBefore);
+    // 再选自己现在这一间（又一把新钥匙）：什么都不改，Cookie 照旧是现在这把
+    const fresh = randomBytes(32).toString('base64url');
+    const same = await ctx.app.inject({ method: 'POST', url: '/api/room-terminal/bind', headers: { cookie: moved }, payload: { deviceKey: fresh, spaceId: spaceId.F311, replace: false } });
+    expect(same.statusCode, same.body).toBe(200);
+    expect(same.cookies.find((c) => c.name === 'yuzu_room_terminal')!.value).toBe(moveKey);
+    expect(await activeSpaces(moveKey)).toEqual([spaceId.F311]);
+    expect(await ctx.sql`SELECT 1 FROM room_terminals WHERE device_hash = ${hashOf(fresh)}`).toHaveLength(0);
+    // 原样重提：换房间那一次照旧算成功；换房间以前那一次（F312，已经解绑）明确拒绝，不再绑回去
+    expect((await bindRoom(moved, moveKey, 'F311')).status).toBe(200);
+    expect((await bindRoom(moved, d.key, 'F312', true)).body.error!.code).toBe('BIND_ENDED');
+    expect(await ctx.sql`SELECT 1 FROM room_terminals WHERE active AND space_id = ${spaceId.F312!}`).toHaveLength(0);
+    const audits = await ctx.sql<{ detail: Record<string, unknown> }[]>`SELECT detail FROM audit_logs WHERE action = 'room_terminal_bind' ORDER BY id DESC LIMIT 2`;
+    expect(audits[0]!.detail).toMatchObject({ byDevice: true, movedFrom: spaceId.F312 });
+    expect(audits[1]!.detail).toMatchObject({ byDevice: true, replacedLegacy: false });
+  });
+
+  it('旧做法（后台按账号绑的）照旧能用、不用设备钥匙；那个账号不能再绑设备；终端号的设备确认替换以后，旧账号什么都看不到', async () => {
+    const oldId = await createStaff(ctx.sql, { username: 'rt312old', displayName: '终端 F312（旧）', role: 'room_terminal', password: PASSWORD, mustChangePassword: false });
+    await ctx.sql`INSERT INTO room_terminals (staff_id, space_id, note, created_by) VALUES (${oldId}, ${spaceId.F312!}, '旧平板', ${ctx.ownerId})`;
+    const old = await login(ctx.app, 'rt312old');
+    expect((await view(old)).terminal).toMatchObject({ byDevice: false, note: '旧平板' });
+    expect((await view(old)).room).toMatchObject({ code: 'F312' });
+    expect((await rooms(old)).device).toMatchObject({ canBind: false, blocked: 'legacy' });
+    expect((await bindRoom(old, randomBytes(32).toString('base64url'), 'F311', true)).body.error!.code).toBe('LEGACY_BINDING');
+    const admin = await adminView();
+    expect(admin.terminals.find((t) => t.room.code === 'F312')).toMatchObject({ byDevice: false, account: 'rt312old' });
+    expect(admin.accounts!.find((a) => a.username === 'rt312old')).toMatchObject({ devices: 0, legacyRoom: 'F312 · 合成足浴二号' });
+
+    const d = await newDevice();
+    expect((await rooms(d.cookie)).types[0]!.rooms.find((r) => r.code === 'F312')!.taken).toMatchObject({ legacy: true });
+    expect((await bindRoom(d.cookie, d.key, 'F312', true)).status).toBe(200);
+    expect((await view(old)).terminal).toBeNull();
+    expect((await rooms(old)).device).toMatchObject({ canBind: true, blocked: null });
+    const [audit] = await ctx.sql<{ detail: Record<string, unknown> }[]>`SELECT detail FROM audit_logs WHERE action = 'room_terminal_bind' ORDER BY id DESC LIMIT 1`;
+    expect(audit!.detail).toMatchObject({ byDevice: true, replacedLegacy: true });
+  });
+
+  it('两台设备同时选同一间空房：一台绑上，另一台明确拒绝（换成这台要确认），只留一行', async () => {
+    const t = (await adminView()).terminals.find((x) => x.room.code === 'F311')!;
+    expect((await term(ctx.owner, 'POST', `/api/room-terminals/${t.id}/unbind`)).status).toBe(200);
+    const [a, b] = [await newDevice(), await newDevice()];
+    const res = await Promise.all([bindRoom(a.cookie, a.key, 'F311'), bindRoom(b.cookie, b.key, 'F311')]);
+    expect(res.map((r) => r.status).sort()).toEqual([200, 409]);
+    expect(res.find((r) => r.status === 409)!.body.error!.code).toBe('TERMINAL_TAKEN');
+    expect(await ctx.sql`SELECT 1 FROM room_terminals WHERE active AND space_id = ${spaceId.F311!}`).toHaveLength(1);
+  });
+
+  it('一次绑定生效以后被另一台换下：那一次原样重提（回复没收到）明确拒绝，不再把后来那台挤掉', async () => {
+    const [x, y] = [await newDevice(), await newDevice()];
+    expect((await bindRoom(x.cookie, x.key, 'F311', true)).status).toBe(200);
+    expect((await bindRoom(y.cookie, y.key, 'F311', true)).status).toBe(200);
+    const again = await bindRoom(x.cookie, x.key, 'F311', true);
+    expect(again.status).toBe(409);
+    expect(again.body.error!.code).toBe('BIND_ENDED');
+    expect((await view(y.cookie)).room).toMatchObject({ code: 'F311' });
+    expect((await view(x.cookie)).terminal).toBeNull();
+    expect(await activeSpaces(y.key)).toEqual([spaceId.F311]);
+    expect(await activeSpaces(x.key)).toEqual([]);
   });
 });

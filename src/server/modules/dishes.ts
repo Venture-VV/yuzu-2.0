@@ -99,6 +99,7 @@ import { isSalePeriod, normalizeSalePeriods, SALE_PERIOD_KEYS } from '@shared/me
 import { pinnedForStation } from './dining-v8224';
 import { loadDiningRules } from './dining';
 import { loadDiningOutlets, SaleWindowsInput, StationWindowsInput, stationWindowsOf, writeDishWindows } from './dining-v8139';
+import { PrintStationsInput, printStationsOf, writePrintStations } from './dish-print-stations';
 import { lockZones } from './dining-zones';
 import { writeSalePeriods, writeWaterGift } from './dish-sale-fields';
 import { checkZoneIds, loadDishZoneLimits, storeZones, writeDishZoneLimits, zonesText } from './dish-zones';
@@ -218,6 +219,8 @@ async function loadDishRows(db: Db, today: string, onlyIds?: number[]): Promise<
   // 8.1.39：小分类按后台设的名单；售卖时段、档口时段
   const outlets = await loadDiningOutlets(db);
   const stationWindows = await stationWindowsOf(db, ids);
+  // 同时出单档口（店主 2026-12-14，docs/DINING_BUFFET_ROOM.md 第 5.4 节）
+  const printStations = await printStationsOf(db, ids);
   // 2026-12-11：限定能点的分区（按店的设置，dish-zones.ts）
   const zoneLimits = await loadDishZoneLimits(db);
   // 2026-12-11：导入成的草稿还缺什么（dish-drafts.ts；价格、默认档口按现在的样子算）
@@ -276,6 +279,7 @@ async function loadDishRows(db: Db, today: string, onlyIds?: number[]): Promise<
       sort: r.dishSort,
       saleWindows: r.saleWindows ?? [],
       stationWindows: stationWindows.get(r.id) ?? [],
+      printStations: printStations.get(Number(r.id)) ?? [],
       salePeriods: normalizeSalePeriods((r.salePeriods ?? []).filter(isSalePeriod)),
       zoneIds: zoneLimits.get(r.id) ?? [],
       waterGift: r.waterGift,
@@ -472,6 +476,8 @@ const DishFields = z.object({
   /** 8.1.39：售卖时段、档口时段（不带的不改：旧页面、导入） */
   saleWindows: SaleWindowsInput,
   stationWindows: StationWindowsInput,
+  /** 同时出单档口（店主 2026-12-14，TS7）：不带的不改（旧页面、导入）；空数组为没有 */
+  printStations: PrintStationsInput,
   /** 菜单配置第 3a 批（MC8）：按餐段卖（全天 / 早午晚夜宵）；null 为不按餐段；不带的不改 */
   salePeriods: z.array(z.enum(SALE_PERIOD_KEYS, '售卖餐段不正确')).max(SALE_PERIOD_KEYS.length).nullable().optional(),
   /** 2026-12-11：限定能点的分区（这家店的分区编号）；空数组为哪个分区都能点；不带的不改 */
@@ -779,6 +785,7 @@ export async function createDishTx(tx: Tx, ctx: OpContext, f: DishFieldsData & {
   await writeAddons(tx, id, f.addons, true);
   await writeCombo(tx, id, resolveCombo(f.combo, [], refs), true);
   await writeDishWindows(tx, id, f, { fresh: true });
+  await writePrintStations(tx, id, f.printStations, f.stationId, ctx.actor.id, { fresh: true });
   await writeSalePeriods(tx, id, f.salePeriods, { fresh: true });
   await writeWaterGift(tx, id, f.waterGift, { fresh: true });
   await writeZoneLimits(tx, id, f.zoneIds, ctx.actor.id, { fresh: true });
@@ -856,6 +863,7 @@ export async function updateDishTx(
   }
   // 8.1.39：售卖时段、档口时段（不带的不改）：有变化的直接写，下面跟别的改动一起改版本
   changes.push(...(await writeDishWindows(tx, id, f)));
+  changes.push(...(await writePrintStations(tx, id, f.printStations, f.stationId, ctx.actor.id)));
   changes.push(...(await writeSalePeriods(tx, id, f.salePeriods)));
   changes.push(...(await writeWaterGift(tx, id, f.waterGift)));
   changes.push(...(await writeZoneLimits(tx, id, f.zoneIds, ctx.actor.id)));

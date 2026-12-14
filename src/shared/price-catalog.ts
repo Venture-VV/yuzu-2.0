@@ -4,6 +4,7 @@
 
 import type { DiningOutlet } from './dining';
 import { MEAL_PERIOD_KEYS, type MealPeriodKey } from './dining-meals';
+import { PRINT_STATIONS_CELL_MAX } from './dish-print-stations';
 import type { LeisureSyncResult } from './leisure';
 
 /** 六张表（储值政策本次不录入，只记下那一句） */
@@ -172,6 +173,11 @@ export interface PriceCatalogEntry {
    */
   nameEn?: string;
   categoryEn?: string;
+  /**
+   * 零点菜品「同时出单档口」一格整理过的写法（店主 2026-12-14，TS10，迁移 894）：「面点（饼）、凉菜」，「无」= 去掉，空 = 不改。
+   * 只由导入写；切换生效时写到对接的菜上（@shared/dish-print-stations parsePrintStationsCell）；从别的一份带过来的清空
+   */
+  printStations?: string;
   /** 菜品图（emenu_images，按内容存、只追加）：表格这一格里的图，导入时在浏览器里压缩、逐张上传后按格子对回来 */
   imageId?: number | null;
   /** 只在导入预览里：这一格的图在表格文件里的路径（xl/media/image13.jpeg），页面按它逐张上传 */
@@ -554,6 +560,7 @@ export function priceEntryProblems(e: PriceCatalogEntry): string[] {
   len(e.categoryEn ?? '', 32, '分类英文');
   len(e.note, 400, '备注');
   len(e.roomArea ?? '', 8, '区域');
+  len(e.printStations ?? '', PRINT_STATIONS_CELL_MAX, '同时出单档口');
   len(e.roomModule ?? '', 12, 'CRM模块');
   len(e.roomNote ?? '', 800, '房间备注');
   len(e.audience, 400, '核心人群');

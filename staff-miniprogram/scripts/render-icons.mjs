@@ -70,6 +70,7 @@ const ICONS = {
   knowledge: 'book-open-text',
   academy: 'graduation-cap',
   dailySensitive: 'shield-alert',
+  techMobile: 'smartphone',
 };
 
 const browser = await chromium.launch();

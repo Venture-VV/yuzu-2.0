@@ -43,7 +43,16 @@ export type PendingKind =
   // 柚子信箱回信（ref 写留言编号；能确认作废 canteen_reply）
   | 'feedback_submit'
   | 'menu_save'
-  | 'mailbox_reply';
+  | 'mailbox_reply'
+  // 技师手机端（1.18.0）：预约接钟确认/婉拒（ref 写预约编号）、提成异议申诉（ref 写账单明细编号或 'general'）、
+  // 首次绑机（单人同时一笔）、员工换机审批（单人同时一笔）、撤回与主管审批换机（ref 写换机申请编号）
+  | 'tech_device_bind'
+  | 'tech_booking_confirm'
+  | 'tech_booking_decline'
+  | 'tech_dispute_submit'
+  | 'tech_rebind_submit'
+  | 'tech_rebind_withdraw'
+  | 'tech_rebind_decide';
 
 export interface PendingOp {
   /** 谁发的（按人分开存） */
@@ -55,6 +64,8 @@ export interface PendingOp {
   /** 默认 POST；改菜单是 PUT */
   method?: 'POST' | 'PUT';
   body: Record<string, unknown>;
+  /** 额外请求头（例如技师手机端一人一机设备标识头，原样持久化并原样重提） */
+  headers?: Record<string, string>;
   /** 什么时候发的（毫秒） */
   at: number;
   /** 给人看的：这是哪一次操作 */
@@ -86,7 +97,12 @@ export function savePending(op: PendingOp): boolean {
   try {
     wx.setStorageSync(k, op);
     const back = wx.getStorageSync(k) as PendingOp | '';
-    return !!back && back.key === op.key && JSON.stringify(back.body) === JSON.stringify(op.body);
+    return (
+      !!back &&
+      back.key === op.key &&
+      JSON.stringify(back.body) === JSON.stringify(op.body) &&
+      JSON.stringify(back.headers ?? null) === JSON.stringify(op.headers ?? null)
+    );
   } catch {
     return false;
   }
@@ -132,7 +148,16 @@ export const SAVE_FAILED = '手机上存不下这次操作的记录，为了不�
  * 原样重提时被这些挡下的：门店系统还没看这一笔（要先改密码、选岗位，换了门店，没这个权限、没这个接口），
  * 不能断定之前那次没生效（AGENTS.md「结果待确认」）——留着，等挡的原因解决了再原样重提
  */
-const GATE_CODES = ['PASSWORD_CHANGE_REQUIRED', 'POSITION_REQUIRED', 'STORE_SWITCHED', 'FORBIDDEN', 'NOT_FOUND'];
+const GATE_CODES = [
+  'PASSWORD_CHANGE_REQUIRED',
+  'POSITION_REQUIRED',
+  'STORE_SWITCHED',
+  'FORBIDDEN',
+  'NOT_FOUND',
+  'DEVICE_UNBOUND',
+  'DEVICE_MISMATCH',
+  'TECH_MOBILE_CLOSED',
+];
 
 export type SendOutcome<T> =
   | { status: 'ok'; data: T }
@@ -154,7 +179,7 @@ export async function sendPending<T>(op: PendingOp): Promise<SendOutcome<T>> {
   if (before && before.key !== op.key) return { status: 'blocked', pending: before };
   if (!savePending(op)) return { status: 'not_sent' };
   try {
-    const data = await call<T>(op.method ?? 'POST', op.path, op.body);
+    const data = await call<T>(op.method ?? 'POST', op.path, op.body, op.headers);
     clearPending(op.staffId, op.kind, op.ref);
     return { status: 'ok', data };
   } catch (e) {
@@ -187,7 +212,7 @@ async function settleRejectedResend<T>(op: PendingOp, type: string, rejection: u
   }
   if (fenced.found) {
     try {
-      const data = await call<T>(op.method ?? 'POST', op.path, op.body);
+      const data = await call<T>(op.method ?? 'POST', op.path, op.body, op.headers);
       clearPending(op.staffId, op.kind, op.ref);
       return { status: 'ok', data };
     } catch (e) {

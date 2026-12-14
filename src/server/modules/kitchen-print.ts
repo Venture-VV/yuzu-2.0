@@ -17,6 +17,7 @@ import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { DEVICE_ERROR_LABELS, NETWORK_CONNECTIONS, PRINT_PAYLOAD_MAX_BYTES, type DeviceErrorCode, type DeviceStatus } from '@shared/devices';
+import { mergeCopyTasks } from '@shared/dish-print-stations';
 import { INSTANCE_LABELS } from '@shared/instance';
 import {
   KITCHEN_AREA_OTHER,
@@ -82,6 +83,10 @@ export async function registerKitchenTickets(tx: Tx, a: { orderNo: string; date:
     WHERE k.order_no = ${a.orderNo} AND k.store_id = yuzu_store() AND p.split
     ORDER BY 1`;
   if (dishes.length === 0) return;
+  // 同时出单档口（店主 2026-12-14，第 5.4 节）：只进档口出单打印机的厨房单、总单、分单，不进传菜单、区域单
+  const copies = await tx<{ itemId: number; stationId: number }[]>`
+    SELECT k.item_id, c.station_id FROM kitchen_item_copies c JOIN kitchen_items k ON k.id = c.kitchen_item_id
+    WHERE k.order_no = ${a.orderNo} AND k.store_id = yuzu_store() ORDER BY c.id`;
   // 这家店（与厨房单 store_id 的默认值同一个 yuzu_store()）配的打印机：档口的出单打印机、传菜方案与传菜口、区域打印机
   const [stationPrinters, [pass], passPrinters, [head]] = await Promise.all([
     tx<{ stationId: number }[]>`SELECT station_id FROM kitchen_station_printers WHERE store_id = yuzu_store()`,
@@ -109,19 +114,22 @@ export async function registerKitchenTickets(tx: Tx, a: { orderNo: string; date:
   const topOf = (s: number) => parentOf.get(s) ?? s;
   const plans: TicketPlan[] = [];
   const base = { stationIds: null, itemId: null, kitchenItemId: null, area: null };
-  // 总档口（没有上级的）：这一单落到它和它管着的分档口的，出一张总单（独立档口出第 1 批那样的一单一张）
+  // 总档口（没有上级的）：这一单落到它和它管着的分档口的，出一张总单（独立档口出第 1 批那样的一单一张）。
+  // 同时出单档口只算进档口出单打印机的那张（copyTops），传菜口照旧只看主档口的菜（tops）
   const tops = new Map<number, Set<number>>();
-  for (const d of dishes) {
-    const s = Number(d.stationId);
-    const top = topOf(s);
-    tops.set(top, (tops.get(top) ?? new Set([top])).add(s));
-  }
-  for (const [top, members] of [...tops].sort((x, y) => x[0] - y[0])) {
+  const copyTops = new Map<number, Set<number>>();
+  const addTo = (map: Map<number, Set<number>>, s: number) => map.set(topOf(s), (map.get(topOf(s)) ?? new Set([topOf(s)])).add(s));
+  for (const d of dishes) addTo(tops, Number(d.stationId));
+  for (const c of copies) addTo(copyTops, Number(c.stationId));
+  const sortedIds = (set: Iterable<number>) => [...set].sort((x, y) => x - y);
+  for (const top of sortedIds(new Set([...tops.keys(), ...copyTops.keys()]))) {
+    const members = tops.get(top);
     const master = hasChildren.has(top);
-    const scope = master ? { kind: 'master' as const, stationIds: [...members].sort((x, y) => x - y) } : { kind: 'station' as const, stationIds: null };
+    const printed = new Set([...(members ?? []), ...(copyTops.get(top) ?? [])]);
+    const scope = master ? { kind: 'master' as const, stationIds: sortedIds(printed) } : { kind: 'station' as const, stationIds: null };
     if (printing.has(top)) plans.push({ ...base, ...scope, route: 'station', stationId: top });
-    // 传菜口：一样的总单
-    if (passing.has(top)) plans.push({ ...base, kind: 'master', stationIds: [...members].sort((x, y) => x - y), route: 'pass', stationId: top });
+    // 传菜口：一样的总单（只有主档口的菜）
+    if (members && passing.has(top)) plans.push({ ...base, kind: 'master', stationIds: sortedIds(members), route: 'pass', stationId: top });
   }
   // 分档口（有上级的）：一道菜一张
   const seen = new Set<string>();
@@ -139,6 +147,15 @@ export async function registerKitchenTickets(tx: Tx, a: { orderNo: string; date:
       itemId: d.itemId === null ? null : Number(d.itemId),
       kitchenItemId: d.itemId === null ? Number(d.kitchenItemId) : null,
     });
+  }
+  // 同时出单档口是分档口的：这道菜在那里也一张分单（同一单同一道菜一张，与上面同一个去重）
+  for (const c of copies) {
+    const s = Number(c.stationId);
+    if (parentOf.get(s) == null || !printing.has(s)) continue;
+    const key = `i${c.itemId}`;
+    if (seen.has(`${s}:${key}`)) continue;
+    seen.add(`${s}:${key}`);
+    plans.push({ ...base, kind: 'dish', route: 'station', stationId: s, itemId: Number(c.itemId) });
   }
   // 区域：一单全部的菜合成一张（区域记桌台当时的，打的时候区域没配就打到「其他」）
   if (areaPrinter) plans.push({ ...base, kind: 'order', route: 'area', stationId: null, area });
@@ -182,6 +199,13 @@ export async function registerKitchenChanges(
     SELECT kitchen_item_id, item_id, station_id, name, quantity FROM kitchen_item_parts
     WHERE kitchen_item_id IN ${tx(ids)} AND split ${a.partIds ? tx`AND id IN ${tx(a.partIds.length ? a.partIds : [0])}` : tx``}
       ${a.kind === 'fire' && !a.partIds ? tx`AND NOT hold` : tx``} ORDER BY id`;
+  // 同时出单档口（第 5.4 节）：整道菜的小单也补到那几个档口出过的单上（只补子项单的不算）
+  const copies = a.partIds
+    ? []
+    : await tx<{ kitchenItemId: number; stationId: number; task: string; mainName: string }[]>`
+        SELECT c.kitchen_item_id, c.station_id, c.task, s.name AS main_name
+        FROM kitchen_item_copies c JOIN kitchen_items k ON k.id = c.kitchen_item_id JOIN kitchen_stations s ON s.id = k.station_id
+        WHERE c.kitchen_item_id IN ${tx(ids)} ORDER BY c.id`;
   const orders = [...new Set(items.map((k) => k.orderNo))].sort();
   const refs = await tx<
     {
@@ -226,6 +250,20 @@ export async function registerKitchenChanges(
         (r.kind === 'station' && s === Number(r.stationId)) ||
         (r.kind === 'dish' && s === Number(r.stationId) && (r.itemId !== null ? Number(k.itemId) === Number(r.itemId) : Number(k.id) === Number(r.kitchenItemId)));
       if (direct && !a.partIds) lines.push({ name: k.name, quantity: k.quantity, note: k.note });
+      // 同时出单档口的那一行：只在档口出单打印机的单上（总单里主档口也在这张单管的档口里的不重复；
+      // 这张总单管着其中几个的，也只列一行，这边做什么合在一起，TS4）
+      if (r.route === 'station') {
+        const hits = copies.filter((c) => {
+          if (Number(c.kitchenItemId) !== Number(k.id)) return false;
+          const cs = Number(c.stationId);
+          return (
+            (r.kind === 'master' && scope.includes(cs) && !scope.includes(s)) ||
+            (r.kind === 'station' && cs === Number(r.stationId)) ||
+            (r.kind === 'dish' && cs === Number(r.stationId) && r.itemId !== null && Number(k.itemId) === Number(r.itemId))
+          );
+        });
+        if (hits.length) lines.push({ name: k.name, quantity: k.quantity, note: k.note, copy: { task: mergeCopyTasks(hits.map((c) => c.task)), main: hits[0]!.mainName } });
+      }
       // 套餐在别的档口单独出的子项：那个档口的单子上是单独一行（只补子项单的，整单那张上也写这几道）
       if (r.kind === 'order' && !a.partIds) continue;
       for (const p of parts.filter((x) => Number(x.kitchenItemId) === Number(k.id))) {
@@ -263,6 +301,8 @@ interface KitchenChangeLine {
   quantity: number;
   note: string;
   comboOf?: string;
+  /** 同时出单档口的那一行（第 5.4 节）：这边做什么、主档口 */
+  copy?: { task: string; main: string };
 }
 
 interface TicketRow {
@@ -333,6 +373,21 @@ const scopeOfParts = (db: Db, t: Pick<TicketRow, 'kind' | 'stationId' | 'station
           : db`false`
         : db`p.station_id = ${t.stationId}`;
 
+/**
+ * 这张单管的同时出单档口那几行（别名 c，出品单 k；第 5.4 节）：只在档口出单打印机的单上——独立档口、分档口按档口（分档口再按菜），
+ * 总单按下单时算进来的档口、主档口也在里面的不重复列；传菜单、区域单不列
+ */
+const scopeOfCopies = (db: Db, t: Pick<TicketRow, 'kind' | 'route' | 'stationId' | 'stationIds' | 'itemId'>) =>
+  t.route !== 'station' || t.kind === 'order' || t.kind === 'change'
+    ? db`false`
+    : t.kind === 'master'
+      ? db`c.station_id IN ${db((t.stationIds ?? []).map(Number))} AND k.station_id NOT IN ${db((t.stationIds ?? []).map(Number))}`
+      : t.kind === 'dish'
+        ? t.itemId !== null
+          ? db`c.station_id = ${t.stationId} AND k.item_id = ${t.itemId}`
+          : db`false`
+        : db`c.station_id = ${t.stationId}`;
+
 type DocTicket = Pick<
   TicketRow,
   'storeId' | 'orderNo' | 'kind' | 'route' | 'stationId' | 'stationName' | 'stationIds' | 'itemId' | 'kitchenItemId' | 'area' | 'changeKind' | 'changeLines' | 'changeNote'
@@ -379,7 +434,17 @@ export async function kitchenTicketDoc(db: Db, t: DocTicket, reason: KitchenPrin
     reason,
   };
   if (t.kind === 'change') {
-    const lines = (t.changeLines ?? []).map((l) => ({ name: l.name, quantity: l.quantity, note: l.note, urgent: false, hold: false, takeaway: false, parts: [], comboOf: l.comboOf }));
+    const lines = (t.changeLines ?? []).map((l) => ({
+      name: l.name,
+      quantity: l.quantity,
+      note: l.note,
+      urgent: false,
+      hold: false,
+      takeaway: false,
+      parts: [],
+      comboOf: l.comboOf,
+      ...(l.copy ? { copy: l.copy } : {}),
+    }));
     if (lines.length === 0) return null;
     return { ...common, change: { kind: t.changeKind ?? 'void', note: t.changeNote ?? '' }, lines };
   }
@@ -401,6 +466,19 @@ export async function kitchenTicketDoc(db: Db, t: DocTicket, reason: KitchenPrin
     FROM kitchen_item_parts p JOIN kitchen_items k ON k.id = p.kitchen_item_id JOIN bill_lines bl ON bl.id = k.bill_line_id
     WHERE k.order_no = ${t.orderNo} AND k.store_id = ${t.storeId} AND p.split AND ${scopeOfParts(db, t)} AND p.status <> 'cancelled'
     ORDER BY p.id`;
+  const copies = await db<{ kitchenItemId: number; name: string; quantity: number; note: string; urgent: boolean; hold: boolean; takeaway: boolean; task: string; main: string }[]>`
+    SELECT c.kitchen_item_id, bl.name, k.quantity, k.note, k.urgent, k.hold, k.takeaway, c.task, ms.name AS main
+    FROM kitchen_item_copies c JOIN kitchen_items k ON k.id = c.kitchen_item_id JOIN bill_lines bl ON bl.id = k.bill_line_id
+    JOIN kitchen_stations ms ON ms.id = k.station_id
+    WHERE k.order_no = ${t.orderNo} AND k.store_id = ${t.storeId} AND ${scopeOfCopies(db, t)} AND k.status <> 'cancelled'
+    ORDER BY c.id`;
+  // 总单管着同一道菜的几个同时出单档口：只列一行（TS4），这边做什么合在一起
+  const copyLines = new Map<number, (typeof copies)[number] & { tasks: string[] }>();
+  for (const c of copies) {
+    const line = copyLines.get(Number(c.kitchenItemId));
+    if (line) line.tasks.push(c.task);
+    else copyLines.set(Number(c.kitchenItemId), { ...c, tasks: [c.task] });
+  }
   const lines: KitchenTicketLine[] = [
     ...items.map((i) => ({
       name: i.name,
@@ -413,6 +491,16 @@ export async function kitchenTicketDoc(db: Db, t: DocTicket, reason: KitchenPrin
       ...(i.giftFinal === null ? {} : { gift: { amount: Number(i.amount), finalAmount: Number(i.giftFinal) } }),
     })),
     ...splits.map((p) => ({ name: p.name, quantity: p.quantity, note: p.note, urgent: p.urgent, hold: p.hold, takeaway: p.takeaway, parts: [], comboOf: p.comboName })),
+    ...[...copyLines.values()].map((c) => ({
+      name: c.name,
+      quantity: c.quantity,
+      note: c.note,
+      urgent: c.urgent,
+      hold: c.hold,
+      takeaway: c.takeaway,
+      parts: [],
+      copy: { task: mergeCopyTasks(c.tasks), main: c.main },
+    })),
   ];
   if (lines.length === 0) return null;
   return { ...common, lines };
@@ -507,7 +595,7 @@ interface Candidate {
   deviceId: number | null;
 }
 
-/** 还有可打的菜（没全退）：这张单管的出品单，或套餐在它管的档口单独出的子项（与 kitchenTicketDoc 的 scopeOfItems、scopeOfParts 同一套）；小单是快照，总能打 */
+/** 还有可打的菜（没全退）：这张单管的出品单，或套餐在它管的档口单独出的子项，或同时出单档口的那一行（与 kitchenTicketDoc 的 scopeOfItems、scopeOfParts、scopeOfCopies 同一套）；小单是快照，总能打 */
 const liveSql = (db: Db) => db`
   (t.kind = 'change'
    OR EXISTS (SELECT 1 FROM kitchen_items k WHERE k.order_no = t.order_no AND k.store_id = t.store_id AND k.status <> 'cancelled'
@@ -524,7 +612,16 @@ const liveSql = (db: Db) => db`
                     WHEN 'master' THEN p.station_id = ANY (t.station_ids)
                     WHEN 'dish' THEN p.station_id = t.station_id AND p.item_id = t.item_id
                     ELSE p.station_id = t.station_id
-                  END))`;
+                  END)
+   OR (t.route = 'station' AND EXISTS (
+         SELECT 1 FROM kitchen_item_copies c JOIN kitchen_items k ON k.id = c.kitchen_item_id
+         WHERE k.order_no = t.order_no AND k.store_id = t.store_id AND k.status <> 'cancelled'
+         AND CASE t.kind
+               WHEN 'order' THEN false
+               WHEN 'master' THEN c.station_id = ANY (t.station_ids) AND NOT (k.station_id = ANY (t.station_ids))
+               WHEN 'dish' THEN c.station_id = t.station_id AND k.item_id = t.item_id
+               ELSE c.station_id = t.station_id
+             END)))`;
 
 /** 一页最多几张：不能派发的（打印机停用、没配好）不进候选，每一轮按厨房单 id 往后翻页扫完，不会被同一批旧单占满 */
 export const KITCHEN_DISPATCH_PAGE = 200;

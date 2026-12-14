@@ -287,6 +287,8 @@ yuzu 数据库（员工账号、WCP、员工培训 / 汤崎学堂、饭堂、巡
 
 汤崎学堂（第二版）：`GET academy/me`（我的：证书、掌握度、能不能带教）、`GET academy/rank`（榜单）、`POST academy/courses/:id/feedback`（评分，学完才能评）、`GET academy/courses/:id/tutor`、`POST academy/courses/:id/tutor`（问柚子，带操作编号）、`GET academy/coach`（待签的实操）、`POST academy/signoffs`（签核，带操作编号与检查项版本）。地图列表（`GET academy/paths`）没有页面，不挂。
 
+技师手机端（1.18.0，主线 #576，`docs/TECH_MOBILE.md`，工作台「功能模块」新增「技师手机端」格子 `techMobileHub` / `techMobileHubLocked`，外面是 `tech-mobile/…`）：`GET tech-mobile/home`（工作台首页与设备绑定状态）、`POST tech-mobile/device/bind`（一人一机首次绑定本机）、`POST tech-mobile/device/rebind-request`（员工提交换机审批，带操作编号）、`POST tech-mobile/device/rebind-requests/:id/withdraw`（撤回待审批换机）、`GET tech-mobile/bookings`（指定给本人的预约单）、`POST tech-mobile/bookings/:id/confirm`（本人确认接钟回传钟房，带操作编号与版本）、`POST tech-mobile/bookings/:id/decline`（婉拒预约必填原因回传钟房）、`GET tech-mobile/sessions`（本人钟单）、`GET tech-mobile/reminders`（实时收派钟与预约同步提醒）、`GET tech-mobile/commission`（只读提成明细与生效规则）、`POST tech-mobile/disputes`（提交提成异议申诉，带操作编号）、`GET tech-mobile/rebind-approvals`、`POST tech-mobile/rebind-approvals/:id/decide`（具备 `techMobile.deviceApprove` 的主管 / 人事审批换机）。WCP 后台管理接口（`/api/admin/tech-mobile/*`）不挂、一律 404；一人一机校验与部门岗位权限由主线技师手机端模块当场核对。
+
 ### 8.3 数据（迁移 `650`–`659`）
 
 | 迁移  | 表                      | 是什么                                                                                                                                                            |

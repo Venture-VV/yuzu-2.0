@@ -12,7 +12,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, Navigate, useSearchParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
-import { Plus, Search } from 'lucide-react';
+import { Plus, Search, Smartphone } from 'lucide-react';
 import { shiftDate } from '@shared/labels';
 import { normalizeQuery } from '@shared/pinyin-initials';
 import { matchesTechnician } from '@shared/technician-admin';
@@ -22,10 +22,12 @@ import {
   TECH_BOOKING_MAX_DAYS,
   TECH_BOOKING_STEP_LABELS,
   TECH_BOOKING_TYPE_LABELS,
+  TECH_CONFIRM_STATUS_LABELS,
   TECH_ORDER_STATUS_LABELS,
   TECH_ORDER_STATUSES,
   type TechBookingList,
   type TechBookingRow,
+  type TechConfirmStatus,
   type TechOrderStatus,
 } from '@shared/tech-bookings';
 import { api } from '../../lib/api';
@@ -52,6 +54,11 @@ const STATUS_TONE: Record<TechOrderStatus, 'lake' | 'pine' | 'ember' | 'clay' | 
   done: 'pine',
   overdue: 'clay',
   cancelled: 'ink',
+};
+const CONFIRM_TONE: Record<TechConfirmStatus, 'ember' | 'pine' | 'clay'> = {
+  pending: 'ember',
+  confirmed: 'pine',
+  declined: 'clay',
 };
 /** 一张单上能点的：下一步、确认、到店、取消（TechBookingActionDialog），改时间、记爽约（前台同一个弹窗，TB5） */
 type RowAction = TechBookingAction | 'reschedule' | 'no_show';
@@ -277,11 +284,17 @@ function BookingLine({
       <Badge tone={STATUS_TONE[status]} data-testid={`tb-row-status-${b.bookingNo}`}>
         {TECH_ORDER_STATUS_LABELS[status]}
       </Badge>
+      {b.techConfirmStatus && (
+        <span data-testid={`tb-row-tech-confirm-${b.bookingNo}`}>
+          <Badge tone={CONFIRM_TONE[b.techConfirmStatus]}>{TECH_CONFIRM_STATUS_LABELS[b.techConfirmStatus]}</Badge>
+        </span>
+      )}
       <span className="min-w-0 flex-1 truncate">
         <span className="font-semibold">{b.techNo ? `${b.techNo} 号 ${b.techName}` : '不指定'}</span> · {b.itemName ?? '—'}
         {b.itemTier && b.itemTier !== 'standard' && <span className="text-ink-3">（{b.itemTier === 'premium' ? '资深' : '专业'}）</span>} · {b.memberName ?? b.guestName}{' '}
         <span className="num">{b.guestPhone}</span>
         {b.note && <span className="text-ink-3"> · {b.note}</span>}
+        {b.techDeclineReason && <span className="text-clay"> · 技师婉拒：{b.techDeclineReason}</span>}
       </span>
       <span className="text-[12px] text-ink-3">
         {TECH_BOOKING_TYPE_LABELS[b.bookingType]} · {b.bookingNo}
@@ -299,6 +312,11 @@ function BookingLine({
           {next && (
             <Button size="sm" variant="primary" onClick={() => onAction(next)} data-testid={`tb-step-${b.bookingNo}`}>
               {TECH_BOOKING_STEP_LABELS[next]}
+            </Button>
+          )}
+          {b.technicianId !== null && b.techConfirmStatus !== 'confirmed' && (
+            <Button size="sm" variant="secondary" icon={<Smartphone className="size-3.5" />} onClick={() => onAction('push_tech')} data-testid={`tb-push-tech-${b.bookingNo}`}>
+              {b.techConfirmStatus ? '重推技师' : '推送技师'}
             </Button>
           )}
           {ready && (

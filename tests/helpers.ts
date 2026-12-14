@@ -635,6 +635,9 @@ export const ALL_MIGRATIONS: readonly string[] = [
   '889_cost_card_imports_validate.sql',
   '890_room_inspect_step.sql',
   '891_room_inspect_step_validate.sql',
+  '892_dish_print_stations.sql',
+  '893_dish_print_stations_validate.sql',
+  '894_price_catalog_print_stations.sql',
   '900_kitchen_tickets.sql',
   '901_kitchen_tickets_validate.sql',
   '902_kitchen_pass.sql',
@@ -698,6 +701,8 @@ export const ALL_MIGRATIONS: readonly string[] = [
   '974_tech_1213.sql',
   '975_tech_1213_validate.sql',
   '976_tech_booking_wellness.sql',
+  '977_tech_mobile.sql',
+  '978_tech_mobile_validate.sql',
   '980_room_auto_dirty.sql',
   '981_room_category_group.sql',
   '982_room_category_group_validate.sql',
@@ -710,6 +715,8 @@ export const ALL_MIGRATIONS: readonly string[] = [
   '989_room_clean_task_kind.sql',
   '990_room_terminal.sql',
   '991_room_terminal_validate.sql',
+  '992_room_terminal_device.sql',
+  '993_room_terminal_device_validate.sql',
 ];
 
 /** 从 first（含）起到最后一个迁移：升级用例从某个版本的库升级时应该应用的迁移 */

@@ -70,6 +70,15 @@ export function orderStatusOf(b: { status: BookingStatus; stage: TechBookingStag
   return b.stage && b.stage !== 'ready' ? b.stage : 'ready';
 }
 
+/** 技师手机端接钟确认状态（迁移 977，docs/TECH_MOBILE.md） */
+export const TECH_CONFIRM_STATUSES = ['pending', 'confirmed', 'declined'] as const;
+export type TechConfirmStatus = (typeof TECH_CONFIRM_STATUSES)[number];
+export const TECH_CONFIRM_STATUS_LABELS: Record<TechConfirmStatus, string> = {
+  pending: '待技师手机确认',
+  confirmed: '技师已确认 · 等客到',
+  declined: '技师已婉拒',
+};
+
 export interface TechBookingRow {
   id: number;
   bookingNo: string;
@@ -102,6 +111,12 @@ export interface TechBookingRow {
   cancelReason: string | null;
   /** 已到店、派了钟的：那一钟的单号；还没派的为 null（页面给「去派钟」，店主 2026-12-14 TB5） */
   sessionNo: string | null;
+  /** 技师手机端接钟确认回执（迁移 977） */
+  techConfirmStatus: TechConfirmStatus | null;
+  techConfirmPushedAt: string | null;
+  techConfirmedAt: string | null;
+  techConfirmedByName: string | null;
+  techDeclineReason: string;
   version: number;
 }
 

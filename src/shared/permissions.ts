@@ -215,6 +215,14 @@ export const PERMISSIONS = {
   'canteen.checkin': { roles: ['owner', 'store_manager'] },
   /** 柚子信箱（8.2.44，店主「信箱人事来回」）：看、回员工在「跟柚子说」里的留言，小程序里收新留言提醒；岗位默认给人力行政部 */
   'canteen.mailbox': { roles: ['owner', 'store_manager'] },
+  /** 技师手机端（docs/TECH_MOBILE.md）：查看本人钟单、收派钟提醒、预约接钟确认与婉拒、发起换机审批；岗位默认给保健部与总经办 */
+  'techMobile.use': { roles: ['owner', 'store_manager', 'duty_manager', 'clerk'] },
+  /** 技师手机端：查看本人提成明细与当前生效提成规则、提交提成申诉；岗位默认给保健部与总经办 */
+  'techMobile.commission': { roles: ['owner', 'store_manager', 'duty_manager', 'clerk'] },
+  /** 技师手机端后台管理：WCP 应用工作台配置应用设置、技师与员工账号关联、查看全店接钟回执、复核提成申诉；岗位默认给保健部负责人与总经办 */
+  'techMobile.manage': { roles: ['owner', 'store_manager'] },
+  /** 技师手机端换机审批：审批员工在汤崎 OA 小程序提交的换机申请、强制解绑设备；岗位默认给保健部负责人、人力行政部负责人与总经办 */
+  'techMobile.deviceApprove': { roles: ['owner', 'store_manager'] },
   // ── 费用报销与备用金（v0.7.7，飞书需求 RQ-005；D10：按现有的岗位 + 职责，见 docs/EXPENSES.md）──
   /** 查看费用报销、备用金与每日平账（物资经办、采购经办、负责人只读） */
   'expense.read': { roles: ['owner'], duties: ['stock', 'purchase', 'payable', 'cost', 'approve'] },
@@ -680,6 +688,10 @@ export const PERMISSION_LABELS: Record<Permission, string> = {
   'canteen.menu': '柚子饭堂：改菜单（员工小程序）',
   'canteen.checkin': '柚子饭堂：核餐（扫饭卡码、手动登记、撤销）',
   'canteen.mailbox': '柚子饭堂：柚子信箱（看、回员工留言）',
+  'techMobile.use': '技师手机端：本人钟单、收派钟提醒、预约接钟确认与发起换机',
+  'techMobile.commission': '技师手机端：查看本人提成明细、提成规则与提交申诉',
+  'techMobile.manage': '技师手机端：应用设置、技师关联、预约回执看板与提成申诉复核',
+  'techMobile.deviceApprove': '技师手机端：审批换机申请与强制解绑设备（一人一机）',
   'expense.read': '查看费用报销、备用金与每日平账',
   'expense.manage': '登记费用报销（发票、税点、科目）',
   'petty.manage': '登记备用金打款、退回、补付',
@@ -740,7 +752,7 @@ export const PERMISSION_LABELS: Record<Permission, string> = {
   'technician.announce': '上钟播报：看排位、手动叫号、由本机播报',
   'technician.board': '技师上钟轮播：只读大屏，看谁在上钟、上什么、排在哪',
   'technician.performance': '技师提成绩效：按岗位与提成板块看提成、上钟数、扩钟并导出；开关「班次结束自动下牌」',
-  'technician.roomTerminal': '包房技师终端：技师房里的平板，到房上钟、加钟、暂停计时、呼叫服务、提交换技师等申请（只能操作绑定的那间房）',
+  'technician.roomTerminal': '包房技师终端：技师房里的平板，到房上钟、加钟、暂停计时、呼叫服务、提交换技师等申请（只能操作这台设备绑定的那间房）',
   'dining.order': '餐饮点单、催单、上菜',
   'dining.ledger': '餐饮台账：全店每道菜的明细、金额、退菜，导出',
   'dining.kitchen': '厨房出品屏：开始做、出餐、沽清',
@@ -926,7 +938,21 @@ export const PERMISSION_GROUPS: { title: string; items: Permission[] }[] = [
       'costcard.all',
     ],
   },
-  { title: '员工工作台', items: ['canteen.manage', 'canteen.menu', 'canteen.checkin', 'canteen.mailbox', 'patrol.read', 'patrol.manage'] },
+  {
+    title: '员工工作台',
+    items: [
+      'canteen.manage',
+      'canteen.menu',
+      'canteen.checkin',
+      'canteen.mailbox',
+      'patrol.read',
+      'patrol.manage',
+      'techMobile.use',
+      'techMobile.commission',
+      'techMobile.manage',
+      'techMobile.deviceApprove',
+    ],
+  },
   { title: '客服', items: ['csReview.manage'] },
   {
     title: '人事与办公',
