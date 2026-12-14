@@ -184,6 +184,7 @@ describe('文档检查', () => {
     const vendored = {
       '.claude/skills/upstream/SKILL.md': '---\nname: upstream\ndescription: x\ndisable-model-invocation: true\n---\n[上游的](../gone/SKILL.md)\n',
       '.claude/skills/upstream/SOURCE.md': '# 来源\n',
+      'docs/SKILLS.md': '# 技能\n\n## 2. 名册\n\n| 外部 | `upstream` | 参考 |\n',
       '.claude/skills/upstream/LICENSE': 'MIT\n',
     };
     expect(problemsOf(vendored)).toEqual([]);

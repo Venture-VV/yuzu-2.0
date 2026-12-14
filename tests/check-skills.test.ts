@@ -43,6 +43,7 @@ const VENDORED = [
 /** 一个刚好能过硬条件的小仓库 */
 function repo(overrides: Record<string, string | null> = {}) {
   const base: Record<string, string> = {
+    'docs/SKILLS.md': '## 2. 名册\n| 动作 | `yuzu-demo` | 使用时机 |\n| 外部 | `upstream` | 参考 |\n\n## 3. 硬条件',
     'docs/DEMO.md': '# 演示\n',
     '.claude/skills/yuzu-demo/SKILL.md': PROJECT,
     '.claude/skills/upstream/SKILL.md': VENDORED,
@@ -100,6 +101,18 @@ describe('skill 体检 · 解析', () => {
 });
 
 describe('skill 体检 · 硬条件', () => {
+  it('技能名册与检出精确对应。删除、漏登、重复或把历史段落算进来都不能通过', () => {
+    const registry = 'docs/SKILLS.md';
+    const entry = '| 动作 | `yuzu-demo` | 条件 |\n';
+    const head = '## 2. 名册\n';
+    const other = '| 外部 | `upstream` | 参考 |\n';
+    expect(problemsOf({ [registry]: null }).join()).toContain('名册');
+    expect(problemsOf({ [registry]: head + entry + '## 3. 历史\n' + other }).join()).toContain('未登记 upstream');
+    expect(problemsOf({ [registry]: head + entry + entry + other }).join()).toContain('重复登记 yuzu-demo');
+    expect(problemsOf({ [registry]: head + entry + other + '| 旧 | `stale` | 参考 |' }).join()).toContain('目录不存在 stale');
+    expect(problemsOf({ [registry]: head + entry + other + '## 3. 历史\n' + entry })).toEqual([]);
+  });
+
   it('小仓库整套通过；第三方副本里指向上游没收的文件不查', () => {
     expect(problemsOf()).toEqual([]);
   });
@@ -114,8 +127,9 @@ describe('skill 体检 · 硬条件', () => {
 
   it('来历不清的（不叫 yuzu-*、又没有 SOURCE.md）不许放进来', () => {
     const p = problemsOf({ '.claude/skills/random/SKILL.md': '---\nname: random\ndescription: something\n---\n' });
-    expect(p).toHaveLength(1);
+    expect(p).toHaveLength(2);
     expect(p[0]).toContain('来历不清');
+    expect(p[1]).toContain('名册未登记 random');
   });
 
   it('第三方副本：缺许可文件、会自动触发，都报出来', () => {
