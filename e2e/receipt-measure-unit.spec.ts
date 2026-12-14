@@ -52,7 +52,9 @@ test.describe('收货怎么点数（2026-12-13）', () => {
     await page.getByTestId('receipt-measure-unit-name').fill('袋');
     await addReceiptPhoto(page);
     const confirm = page.getByRole('button', { name: /确认收货/ });
-    await expect(page.getByText('请填 1 袋折合多少条')).toBeVisible();
+    // 行上写明缺什么，底部的提示也点出是第几行（两处同一句话，按整句认行上那一处）
+    await expect(page.getByText('请填 1 袋折合多少条', { exact: true })).toBeVisible();
+    await expect(page.getByText('第 1 行需要修改：请填 1 袋折合多少条')).toBeVisible();
     await expect(confirm).toBeDisabled();
     await page.getByTestId('receipt-measure-factor').fill('10');
     await expect(page.getByTestId('receipt-measure-unit')).toContainText('数量按「袋」填，入库按 1 袋 = 10 条 折成条');
