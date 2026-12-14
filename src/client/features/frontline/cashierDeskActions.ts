@@ -48,7 +48,7 @@ import { pinInto } from './deskMember';
 import type { PayRow, usePayRows } from '../frontdesk/payments';
 import { seedPresetsFor } from './cashierDeskPay';
 import { frontdeskPendingNow, type useFrontdeskOp } from '../frontdesk/pending';
-import type { useBoard, useRefreshFrontdesk, useTicketTypes } from '../frontdesk/queries';
+import { previewCovers, type useBoard, type useRefreshFrontdesk, type useTicketTypes } from '../frontdesk/queries';
 
 type VisitOp = ReturnType<typeof useFrontdeskOp<VisitDetail>>;
 
@@ -1160,6 +1160,14 @@ export function deskBlockOf(open: boolean, leave: TeamLeavePlan | 'loading' | nu
   if (!open || leave === 'loading') return null;
   if (leave) return leave.blockers[0] ?? (o.canCheckout ? null : '这个账号没有结账权限');
   return checkoutBlock(o);
+}
+
+/**
+ * 收款开始时带出抵扣用哪一份核对：只认已经取回来的、来访正好是这次勾选的几张的那一份；换键时顶着的（placeholder）不认。
+ * #537 P1（2026-12-14 验收）：切牌后新核对还没回来就按 F12，按上一单的核对带出了上一单的押金抵扣。
+ */
+export function seedPreviewOf<T extends Pick<CheckoutPreview, 'visits'>>(q: { data?: T; isPlaceholderData: boolean }, payIds: readonly number[]): T | undefined {
+  return q.data && !q.isPlaceholderData && previewCovers(q.data, payIds) ? q.data : undefined;
 }
 
 /** 收款开始时自动带上的几笔：整单减免（优惠 / 免单，要授权）、记下的团购券、预付的渠道订单、现金类押金抵扣（后两样和柚子结账弹窗里的做法一样）、自动抹零 */

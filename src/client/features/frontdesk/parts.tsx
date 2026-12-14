@@ -107,10 +107,32 @@ const STATUS_TONES = {
 } as const;
 export type StatusTone = keyof typeof STATUS_TONES;
 
-export function StatusChip({ tone, icon, children, className, title, testId }: { tone: StatusTone; icon?: ReactNode; children: ReactNode; className?: string; title?: string; testId?: string }) {
+export function StatusChip({
+  tone,
+  icon,
+  children,
+  className,
+  title,
+  testId,
+  wrap = false,
+}: {
+  tone: StatusTone;
+  icon?: ReactNode;
+  children: ReactNode;
+  className?: string;
+  title?: string;
+  testId?: string;
+  /** 放不下时折成两行（手牌卡片底下的色带：卡片最窄 118 像素，「外出满 24 小时 · 待处理」一行放不下，#537 P2） */
+  wrap?: boolean;
+}) {
   return (
     <span
-      className={cn('inline-flex min-h-[26px] shrink-0 items-center gap-1 rounded-md px-2 text-[16px] leading-none font-bold whitespace-nowrap', STATUS_TONES[tone], className)}
+      className={cn(
+        'inline-flex min-h-[26px] shrink-0 items-center gap-1 rounded-md px-2 text-[16px] font-bold',
+        wrap ? 'py-1 text-center leading-tight whitespace-normal' : 'leading-none whitespace-nowrap',
+        STATUS_TONES[tone],
+        className,
+      )}
       title={title}
       data-testid={testId}
       data-tone={tone}
@@ -136,6 +158,7 @@ export function VisitStatusChips({
   now,
   chipClass,
   testId,
+  wrap = false,
 }: {
   visit: {
     checkedInAt: string;
@@ -153,6 +176,8 @@ export function VisitStatusChips({
   chipClass?: string;
   /** 浏览器用例用：三样分别是 `${testId}-overstay`、`-away`、`-todo` */
   testId?: string;
+  /** 小标放不下时折成两行（手牌卡片） */
+  wrap?: boolean;
 }) {
   const over = overstayOf(stayMinutes(visit.checkedInAt, now), visit.overtimeDismissedHours);
   // CX34：限时外出到点不自动解锁；外出改版 AW9 起和浴票超时一样标红、写清「外出到点」（原来变橙）
@@ -163,12 +188,19 @@ export function VisitStatusChips({
   return (
     <>
       {mark && (
-        <StatusChip tone="lake" icon={<Sparkles className="size-4 shrink-0" />} className={chipClass} title={`客人类别：${mark}`} testId={testId && `${testId}-category`}>
+        <StatusChip tone="lake" icon={<Sparkles className="size-4 shrink-0" />} className={chipClass} wrap={wrap} title={`客人类别：${mark}`} testId={testId && `${testId}-category`}>
           {mark}
         </StatusChip>
       )}
       {risk && (
-        <StatusChip tone="clay" icon={<ShieldAlert className="size-4 shrink-0" />} className={chipClass} title={`${risk.text}：请去看看客人、提醒结账，防止跑单`} testId={testId && `${testId}-risk`}>
+        <StatusChip
+          tone="clay"
+          icon={<ShieldAlert className="size-4 shrink-0" />}
+          className={chipClass}
+          wrap={wrap}
+          title={`${risk.text}：请去看看客人、提醒结账，防止跑单`}
+          testId={testId && `${testId}-risk`}
+        >
           高风险
         </StatusChip>
       )}
@@ -177,6 +209,7 @@ export function VisitStatusChips({
           tone={overstayTone(over.dismissed)}
           icon={<AlarmClock className="size-4 shrink-0" />}
           className={chipClass}
+          wrap={wrap}
           title={`在店 ${stayText(visit.checkedInAt, now)}，满 ${over.hours} 小时开始第 ${over.ticketNo} 张浴票${over.dismissed ? '（这一张的提醒值班经理已取消）' : '，请去看看客人、提醒结账或续时'}`}
           testId={testId && `${testId}-overstay`}
         >
@@ -190,6 +223,7 @@ export function VisitStatusChips({
           tone="clay"
           icon={<LockKeyhole className="size-4 shrink-0" />}
           className={chipClass}
+          wrap={wrap}
           title={`锁牌外出，${awayUntilText(visit.awayLockUntil ?? null, formatTime)}${due === null ? '' : `，已到点 ${due} 分钟，不自动解锁`}；锁着不能挂账，客人回来在收银台解锁`}
           testId={testId && `${testId}-away-lock`}
         >
@@ -197,13 +231,20 @@ export function VisitStatusChips({
         </StatusChip>
       ) : (
         visit.awaySince && (
-          <StatusChip tone="lake" icon={<DoorOpen className="size-4 shrink-0" />} className={chipClass} title="临时外出，手牌仍占用，不能发给别人" testId={testId && `${testId}-away`}>
+          <StatusChip tone="lake" icon={<DoorOpen className="size-4 shrink-0" />} className={chipClass} wrap={wrap} title="临时外出，手牌仍占用，不能发给别人" testId={testId && `${testId}-away`}>
             外出
           </StatusChip>
         )
       )}
       {visit.openTodos > 0 && (
-        <StatusChip tone="clay" icon={<TriangleAlert className="size-4 shrink-0" />} className={chipClass} title={`${visit.openTodos} 条异常待办没处理完`} testId={testId && `${testId}-todo`}>
+        <StatusChip
+          tone="clay"
+          icon={<TriangleAlert className="size-4 shrink-0" />}
+          className={chipClass}
+          wrap={wrap}
+          title={`${visit.openTodos} 条异常待办没处理完`}
+          testId={testId && `${testId}-todo`}
+        >
           待办{visit.openTodos > 1 ? ` ${visit.openTodos}` : ''}
         </StatusChip>
       )}
@@ -289,7 +330,7 @@ export function TagCard({
             {v.amountCents > 0 ? <CardMoney cents={v.amountCents} /> : <span className="text-[12px] text-ink-4">未挂账</span>}
           </span>
           {/* 超时在店、临时外出、异常待办（8.1.15）：卡片底下各一条带字、带图标的色带（卡片窄，放不下并排的标记） */}
-          <VisitStatusChips visit={v} now={now} chipClass="w-full justify-center rounded-none" testId={`tag-${tag.code}`} />
+          <VisitStatusChips visit={v} now={now} chipClass="w-full justify-center rounded-none" testId={`tag-${tag.code}`} wrap />
         </>
       ) : (
         // 卡片上的当前状态不小于 16 像素（8.1.17 YS-2）

@@ -57,6 +57,8 @@ type TagNav = {
   primary: BoardTag | undefined;
   inStore: BoardTag[];
   tags: readonly BoardTag[];
+  /** 手牌板第一次取回来了没有（没取回来时 tags 是空的，不能据此说「没有牌号」，#537 P2） */
+  boardReady: boolean;
   histRows: readonly { tagCodes: readonly string[] }[];
   v: VisitDetail | null | undefined;
   open: boolean;
@@ -73,7 +75,7 @@ type TagNav = {
 export function deskSearchHandlers(a: AskPay, b: CmdItem, c: TagNav) {
   const { ask, askPick, askDone, askEnter, setAskText, setAskCur, paying, payStep, payMs, payIdx, setPayM, setPayText, payGo, payEsc } = a;
   const { cmd, setCmd, cmdMatches, setCmdCur, cmdPick, runCmd, itemQ, setItemQ, setItemCur, itemPick, itemMatches, addItem } = b;
-  const { q, setQ, setCursor, matches, primary, inStore, tags, histRows, v, open, result, addScanned, openTag, setLookup, setRiskOnly, goTab, toast, inputRef } = c;
+  const { q, setQ, setCursor, matches, primary, inStore, tags, boardReady, histRows, v, open, result, addScanned, openTag, setLookup, setRiskOnly, goTab, toast, inputRef } = c;
   /** 敲字：就地问一句、收款、「/」命令、项目、牌号，各走各的 */
   const onSearchChange = (e: ChangeEvent<HTMLInputElement>) => {
     if (ask) {
@@ -166,6 +168,8 @@ export function deskSearchHandlers(a: AskPay, b: CmdItem, c: TagNav) {
     if (e.key === 'Enter' && q) {
       e.preventDefault();
       e.stopPropagation();
+      // 收银台刚打开、手牌板还没取回来：先别下结论（原来报「没有牌号」，取回来又要再按一次回车，#537 P2）；敲的字留着
+      if (!boardReady) return void toast({ tone: 'info', title: '手牌还在取', body: `取回来以后再按一次回车打开「${q}」` });
       if (v && open && !result) {
         const t = primary ?? uniqueTagMatch(inStore, q);
         if (t) addScanned(t);

@@ -6,8 +6,8 @@
  *     （CashierDeskAwayList.tsx 的 AwaySideList），右上角的按钮与盖住中栏的清单去掉；中栏只在看「外出记录」（AW11，按营业日、能导出）时打开；
  *   · CX32 几个人一起外出：时长选一次；预付「滴一张付一张」——各张此刻的应付加起来一次收，按张各记一笔；
  *   · 外出改版第一版（店主 2026-12-13 AW2–AW7，docs/CASHIER_REVAMP.md 第 16 节）：打开手牌按 F2 就是外出——一行写「不限时 · 手牌放前台 · 应收 ¥x」，
- *     回车进收款区收预付（「收钱方式跟收银一样就行」：扫码、现金找零、POS 机、微信、支付宝，几种合着收），收齐了锁牌；数字键改时长、放哪，
- *     或「不收预付，只锁牌」。照 CX78 按勾选：勾上几张按 F2 一次锁、一次收（AW6，「几人一起外出」一张张滴牌的问法去掉了）。
+ *     回车进收款区收预付（「收钱方式跟收银一样就行」：扫码、现金找零、POS 机、微信、支付宝，几种合着收），收齐了锁牌；数字键改放哪，
+ *     或「不收预付，只锁牌」。店主 2026-12-14（AW18）：「限时 1–4 小时」「改成不限时」几个选项去掉，F2 锁的都是不限时。照 CX78 按勾选：勾上几张按 F2 一次锁、一次收（AW6，「几人一起外出」一张张滴牌的问法去掉了）。
  *     锁着的按 F2 → 回车解锁（AW7）。会员储值收预付照旧单张收（AW4，问消费密码）；
  *   · CX34 限时外出到点不自动解锁：每分钟的任务通知值班经理一次；AW9 起和浴票超时一样标红、写清原因（parts.tsx，原来变橙）；
  *   · CX35 锁的时候问手牌放在哪（保管位置），锁完打一张保管条（/print/away/…）；
@@ -20,7 +20,7 @@
 import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router';
-import { AWAY_KEEP_AT_DEFAULT, AWAY_KEEP_AT_MAX, AWAY_LOCK_MAX_HOURS, awayDueMinutes, type AwayHistory, type AwayHistoryItem, type AwayList, type AwayListItem } from '@shared/away-lock';
+import { AWAY_KEEP_AT_DEFAULT, AWAY_KEEP_AT_MAX, awayDueMinutes, type AwayHistory, type AwayHistoryItem, type AwayList, type AwayListItem } from '@shared/away-lock';
 import type { BoardTag, FrontdeskOpLookup, VisitDetail } from '@shared/frontdesk';
 import { overstayOf } from '@shared/frontdesk-risk';
 import { formatYuan } from '@shared/money';
@@ -52,9 +52,6 @@ export function issueDeskAwayAct(x: Pick<VisitDetail, 'awaySince' | 'awayLock'>)
 
 /** 锁多久的说法：「不限时」「1 小时」「1 小时半」「30 分钟」 */
 export const awayMinutesLabel = (m: number | null) => (m === null ? '不限时' : m % 60 === 0 ? `${m / 60} 小时` : m > 60 ? `${Math.floor(m / 60)} 小时半` : `${m} 分钟`);
-
-/** 外出改版（AW5）：F2 那一问里限时的几档（小时，最多 AWAY_LOCK_MAX_HOURS） */
-export const AWAY_HOUR_KEYS = [1, 2, 3, 4].filter((h) => h <= AWAY_LOCK_MAX_HOURS);
 
 /** 外出改版（AW3、AW6）：这次要锁的几张、各张此刻应收（页面看到的，服务端锁里重算核对）、锁多久、手牌放哪 */
 export interface AwayPlan {
@@ -131,13 +128,13 @@ export interface AwayDone {
 }
 
 /**
- * 外出改版（AW5、AW6）：F2 那一问——一行写这几张、时长、放哪、应收；回车（第一项）进收款区收预付，数字键选不收预付、限时几小时、改放哪、储值收。
- * 改了时长、放哪再问一次。返回选的是哪种与定好的时长、放哪；Esc 回 null
+ * 外出改版（AW5、AW6）：F2 那一问——一行写这几张、时长、放哪、应收；回车（第一项）进收款区收预付，数字键选不收预付、改放哪、储值收。
+ * 时长都是不限时（AW18 去掉了限时几档）。改了放哪再问一次。返回选的是哪种与定好的放哪；Esc 回 null
  */
 export async function askAwayPlan(askFor: AskFor, o: { items: AwayPlan['items']; walletOk: boolean }): Promise<{ how: 'pay' | 'none' | 'wallet'; plan: AwayPlan } | null> {
   const total = o.items.reduce((n, i) => n + i.amount, 0);
   const codes = o.items.map((i) => i.tagCode);
-  let minutes: number | null = null;
+  const minutes = null;
   let keepAt: string = AWAY_KEEP_AT_DEFAULT;
   for (;;) {
     const due =
@@ -150,19 +147,12 @@ export async function askAwayPlan(askFor: AskFor, o: { items: AwayPlan['items'];
           ? { label: `收预付 ${formatYuan(total)}`, sub: '进收款区：扫码、现金、POS 机、微信、支付宝，收齐了锁牌', value: 'pay' }
           : { label: '锁牌', sub: '此刻没有要收的，只锁牌', value: 'none' },
         ...(total > 0 ? [{ label: '不收预付，只锁牌', sub: '进日报「外出没收预付」', value: 'none' }] : []),
-        ...(minutes === null ? [] : [{ label: '改成不限时', sub: '只能人工解锁或结账时解锁', value: 'h0' }]),
-        ...AWAY_HOUR_KEYS.filter((h) => h * 60 !== minutes).map((h) => ({ label: `限时 ${h} 小时`, sub: '到点不自动解锁，提醒值班经理', value: `h${h}` })),
         { label: '改手牌放哪', sub: `现在放${keepAt}（打在保管条上）`, value: 'keep' },
         ...(o.walletOk && total > 0 ? [{ label: '会员储值收预付', sub: '只这一张；客人输消费密码', value: 'wallet' }] : []),
       ],
     });
     if (!r) return null;
     if (r === 'pay' || r === 'none' || r === 'wallet') return { how: r, plan: { items: o.items, total, minutes, keepAt } };
-    if (/^h\d$/.test(r)) {
-      const h = Number(r.slice(1));
-      minutes = h === 0 ? null : h * 60;
-      continue;
-    }
     if (r === 'keep') {
       const k = await askKeepAt(askFor, '外出', `${whoOf(codes)} `);
       if (k !== null) keepAt = k;
