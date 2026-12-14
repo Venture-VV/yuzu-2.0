@@ -33,10 +33,7 @@ export function HallZonesCard() {
   return (
     <Card className="space-y-4 p-5" data-testid="hall-zones">
       <SectionTitle>休息大厅分区与床位</SectionTitle>
-      <p className="text-[13px] text-ink-2">
-        分区按床位号自动分：L101～L109 是 L1 排，L201～L212 是 L2
-        排……（字母加第一位数字），改了床位号就跟着换排，不用另外设；房态的休息大厅页签按它筛，开单选床位时按它列。要加床位用上面房型的「设数量」（休息大厅）或下面的「加床位」。
-      </p>
+      <p className="text-[13px] text-ink-2">按床位号自动分排：L101～L109 是 L1 排（字母加第一位数字），改床位号就跟着换排。</p>
       {d.beds.length === 0 ? (
         <p className="text-[13px] text-ink-3">空间台账里还没有休息大厅的床位</p>
       ) : (

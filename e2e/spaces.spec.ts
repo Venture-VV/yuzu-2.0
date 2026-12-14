@@ -1,10 +1,12 @@
-// v0.7.14 空间台账浏览器验收（飞书需求 RQ-004 第一段）：后台「空间台账」导入区域清单、空间清单（备注写「推断」「近邻标签」的标为推断）
-// → 只看没核对的 → 核对 → 加品牌名别名 → 「客房」里新建房间挂接空间（房号 = 编码）→ 导出；导入结果不明时查回、按原内容重新提交。
-// 文件内容是合成样例、编码带时间戳（可重复执行）；结束时取消挂接、停用这次的「客房」空间与房间，免得之后新建房间被要求选空间。
+// 空间台账浏览器验收（RQ-004 第一段；店主 2026-12-14 瘦身后，docs/SPACES.md 第 15 节、PENDING_DECISIONS KT1–KT7）：
+// 页面上不再有核对状态、品牌名提醒、别名面板、面积、编码图原始标注、导出空间清单、旧模版导入；
+// 留下的每一样走一遍：新建空间（显示名空着用房号）→「楼层与区域」建区域、放空间 → 树上修改详情（库里原来的面积、原始标注原样留着）
+// → 停用、在「停用的空间」里改回在用 →「客房」里新建房间挂接空间（房号 = 编码）；导入结果不明时在页面上方查回、按原内容重新提交，只写一次。
+// 编码带时间戳（可重复执行）；结束时取消挂接、停用这次的空间与区域，免得之后新建客房房间被要求选空间。
 // 依赖演示数据（仅独立演示库），账号店主 linlan，密码 yuzu2026。
 import { expect, test, type Page } from '@playwright/test';
 import type { RoomsAdmin } from '../src/shared/rooms';
-import type { SpaceLedger } from '../src/shared/spaces';
+import type { Space, SpaceLedger } from '../src/shared/spaces';
 import { passPortal } from './portal';
 
 const PASSWORD = 'yuzu2026';
@@ -24,17 +26,32 @@ async function send<T = Record<string, unknown>>(page: Page, method: 'POST' | 'P
   expect(res.ok(), `${url} ${await res.text()}`).toBe(true);
   return (await res.json()) as T;
 }
+const ledgerOf = (page: Page) => getJson<SpaceLedger>(page, '/api/admin/spaces');
+const spaceOf = async (page: Page, code: string) => (await ledgerOf(page)).spaces.find((x) => x.code === code)!;
+/** 改一个空间：其余几样原样带回 */
+const putSpace = (page: Page, s: Space, patch: Partial<Space>) =>
+  send<SpaceLedger>(page, 'PUT', `/api/admin/spaces/${s.id}`, {
+    floorId: s.floorId,
+    zoneId: s.zoneId,
+    businessType: s.businessType,
+    capacity: s.capacity,
+    areaCentiM2: s.areaCentiM2,
+    displayName: s.displayName,
+    nameEn: s.nameEn,
+    sellable: s.sellable,
+    sourceLabel: s.sourceLabel,
+    note: s.note,
+    active: s.active,
+    version: s.version,
+    ...patch,
+  });
 
-/** 选文件：CSV 文字直接塞给文件框 */
-const chooseCsv = (page: Page, name: string, csv: string) => page.getByTestId('space-import-file').setInputFiles({ name, mimeType: 'text/csv', buffer: Buffer.from(`﻿${csv}`, 'utf8') });
-
-/** 结束时收尾：这次的客房房间取消挂接并停用，「客房」空间停用（台账里没有在用的客房时，新建房间不要求选空间） */
-async function cleanup(page: Page, code: string) {
+/** 结束时收尾：这次的客房房间取消挂接并停用，这次的空间、区域停用（台账里没有在用的客房时，新建房间不要求选空间） */
+async function cleanup(page: Page, codes: string[], zoneName: string) {
   const admin = await getJson<RoomsAdmin>(page, '/api/admin/rooms');
-  const room = admin.rooms.find((r) => r.spaceCode === code);
-  if (room) {
+  for (const room of admin.rooms.filter((r) => r.spaceCode && codes.includes(r.spaceCode))) {
     await send(page, 'PUT', `/api/admin/rooms/rooms/${room.id}`, {
-      roomNo: `X${code.slice(1)}`,
+      roomNo: `X${room.spaceCode!.slice(1)}`,
       floor: room.floor,
       roomTypeId: room.roomTypeId,
       sortOrder: room.sortOrder,
@@ -43,111 +60,96 @@ async function cleanup(page: Page, code: string) {
       linkReason: 'E2E 结束清理',
     });
   }
-  const ledger = await getJson<SpaceLedger>(page, '/api/admin/spaces');
-  for (const s of ledger.spaces.filter((x) => x.code === code && x.active)) {
-    await send(page, 'PUT', `/api/admin/spaces/${s.id}`, {
-      floorId: s.floorId,
-      zoneId: s.zoneId,
-      businessType: s.businessType,
-      capacity: s.capacity,
-      areaCentiM2: s.areaCentiM2,
-      displayName: s.displayName,
-      nameEn: s.nameEn,
-      sellable: s.sellable,
-      sourceLabel: s.sourceLabel,
-      note: s.note,
-      active: false,
-      version: s.version,
-    });
-  }
+  const ledger = await ledgerOf(page);
+  for (const s of ledger.spaces.filter((x) => codes.includes(x.code) && x.active)) await putSpace(page, s, { active: false });
+  const zone = (await ledgerOf(page)).zones.find((z) => z.name === zoneName && z.active);
+  if (zone) await send(page, 'PUT', `/api/admin/spaces/zones/${zone.id}`, { name: zone.name, nameEn: zone.nameEn, note: zone.note, sortOrder: zone.sortOrder, active: false, version: zone.version });
 }
 
-test.describe('空间台账（v0.7.14）', () => {
+test.describe('空间台账（店主 2026-12-14 瘦身后）', () => {
   test.skip(({ viewport }) => (viewport?.width ?? 0) < 1280, '会写入台账的流程只在门店电脑尺寸执行一次');
 
-  test('导入区域、空间 → 推断标出 → 核对 → 加品牌名 → 客房房间挂接空间（房号 = 编码）→ 导出', async ({ page }) => {
+  test('新建空间 → 建区域、放空间 → 改详情（面积、原始标注不丢）→ 停用、改回在用 → 客房房间挂接空间；去掉的几样不再出现', async ({ page }) => {
     const s = String(Date.now()).slice(-5);
-    const [spa, back, foot, room] = [1, 2, 3, 4].map((n) => `E${s}${n}`) as [string, string, string, string];
-    const zoneSpa = `E2E SPA 区 ${s}`;
-    const zoneRoom = `E2E 客房区 ${s}`;
+    const [spa, room] = [1, 2].map((n) => `E${s}${n}`) as [string, string];
+    const zoneName = `E2E 区 ${s}`;
     await login(page, 'linlan');
     try {
       await page.goto('/admin/spaces');
       await expect(page.getByRole('heading', { name: '空间台账' })).toBeVisible();
-      await page.getByTestId('subnav-import').click();
-      // 2026-12-07 起主入口是新模版「房型台账」，空间清单、区域清单收在「旧模版」里
-      await page.getByTestId('space-import-legacy-toggle').click();
+      await expect(page.getByTestId('spaces-summary')).toBeVisible();
+      // 去掉的几样（KT2、KT3、KT6）
+      await expect(page.getByTestId('spaces-export')).toHaveCount(0);
+      await expect(page.getByTestId('spaces-unverified')).toHaveCount(0);
+      await expect(page.getByTestId('spaces-nobrand')).toHaveCount(0);
+      const l3 = (await ledgerOf(page)).floors.find((f) => f.code === 'L3')!;
 
-      // 区域清单
-      await chooseCsv(page, `区域清单-${s}.csv`, ['楼层,区域名(中文),区域名(英文),备注', `L3,${zoneSpa},E2E SPA,合成样例`, `L3,${zoneRoom},E2E Rooms,`].join('\r\n'));
-      await expect(page.getByTestId('space-import')).toContainText(`区域清单-${s}.csv`);
-      await page.getByTestId('space-import-preview').click();
-      await expect(page.getByTestId('space-import-result')).toContainText('新建 2 个区域');
-      await page.getByTestId('space-import-apply').click();
-      await expect(page.getByText('已新建 2 个区域')).toBeVisible();
+      // 新建空间：没有面积、编码图原始标注、核对状态；显示名空着用房号
+      for (const [code, type, name] of [
+        [spa, 'SPA', `E2E SPA ${s}`],
+        [room, '客房', ''],
+      ] as const) {
+        await page.getByTestId('spaces-new').click();
+        const dialog = page.getByRole('dialog', { name: '新建空间' });
+        await expect(dialog).not.toContainText('面积');
+        await expect(dialog).not.toContainText('编码图原始标注');
+        await expect(dialog).not.toContainText('核对');
+        await dialog.getByTestId('space-code').fill(code);
+        await dialog.getByTestId('space-floor').selectOption(String(l3.id));
+        await dialog.getByTestId('space-type').fill(type);
+        await dialog.getByTestId('space-capacity').fill('2');
+        if (name) await dialog.getByTestId('space-name').fill(name);
+        await dialog.getByTestId('space-save').click();
+        await expect(page.getByText(`已新建空间 ${code}`)).toBeVisible();
+        await expect(dialog).toHaveCount(0);
+      }
+      const created = await spaceOf(page, room);
+      expect([created.displayName, created.verifyStatus, created.capacity]).toEqual([room, 'confirmed', 2]);
 
-      // 空间清单：踩背写「近邻标签」、足浴写「推断」，导入后标为推断
-      await page.getByRole('radio', { name: '空间清单' }).click();
-      const spacesCsv = [
-        '楼层,区域字母,编码,业态,容量(人),建议显示名,面积,编码图原始标注,备注,区域',
-        `L3,E,${spa},SPA,1,E2E SPA 1人间,,E2E SPA ${spa},,${zoneSpa}`,
-        `L3,E,${back},踩背,2,E2E 踩背 2人间,,E2E ${back},近邻标签 踩背2人间,`,
-        `L3,E,${foot},足浴,4,E2E 足浴 4人间,,E2E ${foot},按品牌平面图推断,`,
-        `L3,E,${room},客房,2,E2E 客房,,E2E 客房 ${room},,${zoneRoom}`,
-      ].join('\r\n');
-      await chooseCsv(page, `空间清单-${s}.csv`, spacesCsv);
-      await expect(page.getByTestId('space-import')).toContainText(`空间清单-${s}.csv`);
-      await page.getByTestId('space-import-preview').click();
-      const result = page.getByTestId('space-import-result');
-      await expect(result).toContainText('新建 4 个空间');
-      await expect(result).toContainText('推断 2 个');
-      // 写入时结果不明（响应丢了）：页面记下待确认，查回不到就按原内容重新提交，只写一次
-      let dropped = false;
-      await page.route('**/api/admin/spaces/imports', (r) => {
-        if (dropped || r.request().method() !== 'POST') return r.fallback();
-        dropped = true;
-        return r.abort('connectionreset');
-      });
-      await page.getByTestId('space-import-apply').click();
-      await expect(page.getByText('导入结果待确认', { exact: true })).toBeVisible();
-      await page.unroute('**/api/admin/spaces/imports');
-      const pending = page.getByTestId('erp-pending');
-      await expect(pending).toContainText('空间台账导入结果待确认');
-      await pending.getByTestId('erp-pending-resend').click();
-      await expect(page.getByText('空间台账导入已登记')).toBeVisible();
-      await expect(pending).toHaveCount(0);
-      const ledger = await getJson<SpaceLedger>(page, '/api/admin/spaces');
-      expect(ledger.spaces.filter((x) => x.code.startsWith(`E${s}`)).map((x) => [x.code, x.verifyStatus])).toEqual([
-        [spa, 'confirmed'],
-        [back, 'inferred'],
-        [foot, 'inferred'],
-        [room, 'confirmed'],
-      ]);
+      // 楼层与区域：L3 建区域，再把两间放进来
+      await page.getByTestId('subnav-zones').click();
+      await page.getByTestId('zone-new-L3').click();
+      await page.getByTestId('zone-name').fill(zoneName);
+      await page.getByTestId('zone-save').click();
+      await expect(page.getByText(`已新建区域「${zoneName}」`)).toBeVisible();
+      await page.getByTestId(`zone-fill-${zoneName}`).click();
+      const fill = page.getByRole('dialog', { name: `给「${zoneName}」放空间` });
+      await fill.getByTestId('zone-spaces-search').fill(`E${s}`);
+      await fill.getByTestId(`zone-space-${spa}`).click();
+      await fill.getByTestId(`zone-space-${room}`).click();
+      await fill.getByTestId('zone-spaces-save').click();
+      await expect(page.getByText(`2 个空间放进了「${zoneName}」`)).toBeVisible();
+      await expect(page.getByTestId('floor-L3')).toContainText(zoneName);
+      const zoneId = (await ledgerOf(page)).zones.find((z) => z.name === zoneName)!.id;
+      expect((await spaceOf(page, spa)).zoneId).toBe(zoneId);
 
-      // 没核对的列在「房态房型」上面的台账一栏（店主 2026-12-11 删了「空间」页签）→ 点踩背那间核对
+      // 库里原来有面积、编码图原始标注的（以前导入的）：页面上不显示，改详情保存以后原样留着（KT4）
+      await putSpace(page, await spaceOf(page, spa), { areaCentiM2: 1250, sourceLabel: `E2E 标注 ${s}` });
       await page.getByTestId('subnav-room-categories').click();
-      const unverified = page.getByTestId('spaces-unverified');
-      await expect(unverified.getByTestId(`spaces-unverified-${back}`)).toBeVisible();
-      await expect(unverified.getByTestId(`spaces-unverified-${foot}`)).toBeVisible();
-      await expect(unverified.getByTestId(`spaces-unverified-${spa}`)).toHaveCount(0);
-      await unverified.getByTestId(`spaces-unverified-${back}`).click();
-      const dialog = page.getByRole('dialog');
-      await expect(dialog.getByTestId('space-verify')).toContainText('推断');
-      await dialog.getByTestId('space-verify-note').fill('E2E 店长现场按门牌核对');
-      await dialog.getByTestId('space-verify-save').click();
-      await expect(page.getByText(`${back} 改为已核对`)).toBeVisible();
-      await expect(dialog.getByTestId('space-verify')).toContainText('E2E 店长现场按门牌核对');
-      await dialog.getByText('关闭', { exact: true }).click();
-      await expect(page.getByTestId(`spaces-unverified-${back}`)).toHaveCount(0);
+      await page.getByTestId('room-tree-search').fill(spa);
+      await page.getByTestId(`room-tree-room-${spa}`).click();
+      await expect(page.getByTestId('room-tree-space-code')).toHaveText(spa);
+      await page.getByTestId('room-tree-space-edit').click();
+      const edit = page.getByRole('dialog', { name: new RegExp(`空间 ${spa}`) });
+      await expect(edit).not.toContainText('别名');
+      await edit.getByTestId('space-name').fill(`E2E SPA 改 ${s}`);
+      await edit.getByTestId('space-capacity').fill('3');
+      await edit.getByTestId('space-save').click();
+      await expect(page.getByText(`空间 ${spa} 已保存`)).toBeVisible();
+      const edited = await spaceOf(page, spa);
+      expect([edited.displayName, edited.capacity, edited.areaCentiM2, edited.sourceLabel, edited.zoneId]).toEqual([`E2E SPA 改 ${s}`, 3, 1250, `E2E 标注 ${s}`, zoneId]);
 
-      // 客房空间加品牌名（品牌图上可能几间同名）：没品牌名的客房也列在台账一栏
-      await page.getByTestId('spaces-nobrand').getByTestId(`spaces-nobrand-${room}`).click();
-      await dialog.getByTestId('space-alias-input').fill('E2E 客房 C5');
-      await dialog.getByTestId('space-alias-add').click();
-      await expect(page.getByText('已加品牌名「E2E 客房 C5」')).toBeVisible();
-      await expect(dialog.getByTestId('space-aliases')).toContainText('E2E 客房 C5');
-      await dialog.getByText('关闭', { exact: true }).click();
-      await expect(page.getByTestId(`spaces-nobrand-${room}`)).toHaveCount(0);
+      // 停用（树上）→ 收进「停用的空间」→ 点开改回在用
+      await page.getByTestId('room-tree-space-stop').click();
+      await page.getByTestId('room-tree-space-stop-confirm').click();
+      await expect(page.getByText(`${spa} 已停用`)).toBeVisible();
+      await page.getByTestId('spaces-inactive-toggle').click();
+      await page.getByTestId(`spaces-inactive-${spa}`).click();
+      const back = page.getByRole('dialog', { name: new RegExp(`空间 ${spa}`) });
+      await back.getByRole('radio', { name: '在用', exact: true }).click();
+      await back.getByTestId('space-save').click();
+      await expect(page.getByText(`空间 ${spa} 已保存`)).toBeVisible();
+      expect((await spaceOf(page, spa)).active).toBe(true);
 
       // 「客房」里新建房间：选空间，房号就是编码
       let admin = await getJson<RoomsAdmin>(page, '/api/admin/rooms');
@@ -165,19 +167,51 @@ test.describe('空间台账（v0.7.14）', () => {
       await roomDialog.getByTestId('rooms-room-save').click();
       await expect(page.getByText(`已新建房间「${room}」`)).toBeVisible();
       await expect(page.getByTestId(`rooms-room-${room}`)).toContainText(`空间 ${room}`);
-      await expect(page.getByTestId(`rooms-room-${room}`)).toContainText('E2E 客房');
-
-      // 导出：带别名与核对状态（按钮在「房态房型」的标题栏，空间台账默认就是这个页签）
+      // 回到台账：一栏写着客房已挂接
       await page.goto('/admin/spaces');
-      await expect(page.getByTestId('subnav-room-categories')).toHaveAttribute('aria-current', 'page');
-      const [download] = await Promise.all([page.waitForEvent('download'), page.getByTestId('spaces-export').click()]);
-      const path = await download.path();
-      const text = (await import('node:fs')).readFileSync(path!, 'utf8');
-      expect(text).toContain(`L3,${zoneRoom},${room},客房,2,,E2E 客房,,E2E 客房 ${room},E2E 客房 C5,是,已核对,,是`);
-      expect(text).toContain(`L3,,${foot},足浴,4,,E2E 足浴 4人间,,E2E ${foot},,是,推断,按品牌平面图推断,是`);
+      await expect(page.getByTestId('spaces-summary')).toContainText('已挂接客房房间');
     } finally {
-      await cleanup(page, room);
+      await cleanup(page, [spa, room], zoneName);
     }
     expect((await getJson<RoomsAdmin>(page, '/api/admin/rooms')).spaces.some((x) => x.code === room && x.active)).toBe(false);
+  });
+
+  test('导入：没有旧模版了；写入时结果不明（响应丢了）→ 页面上方查回、按原内容重新提交，只写一次', async ({ page }) => {
+    const s = String(Date.now()).slice(-5);
+    const name = `E2E台账${s.slice(-3)}`;
+    const code = `Q3${s}`;
+    await login(page, 'linlan');
+    try {
+      await page.goto('/admin/spaces/import');
+      await expect(page.getByTestId('room-type-import')).toBeVisible();
+      await expect(page.getByTestId('space-import-legacy')).toHaveCount(0);
+      const csv = ['房型,总数,收费参考,费用备注,区域,CRM模块,房间备注', `${name},1间,99/H,,SPA,房态中心,"单人间：${code}（1间）"`].join('\r\n');
+      await page.getByTestId('room-type-file').setInputFiles({ name: `e2e-spaces-${s}.csv`, mimeType: 'text/csv', buffer: Buffer.from(`﻿${csv}`, 'utf8') });
+      await page.getByTestId('room-type-preview').click();
+      await page.getByTestId(`room-type-confirm-${name}`).getByText('该房型系统中不存在，是否确定创建？').click();
+      await expect(page.getByTestId('room-type-overlay-summary')).toContainText('新建 1');
+
+      // 请求没到服务端就断了：页面记下待确认，查回不到就按原内容重新提交
+      let dropped = false;
+      await page.route('**/api/admin/spaces/room-types/imports', (r) => {
+        if (dropped || r.request().method() !== 'POST') return r.fallback();
+        dropped = true;
+        return r.abort('connectionreset');
+      });
+      await page.getByTestId('room-type-apply').click();
+      await expect(page.getByText('导入结果待确认', { exact: true })).toBeVisible();
+      await page.unroute('**/api/admin/spaces/room-types/imports');
+      const pending = page.getByTestId('erp-pending');
+      await expect(pending).toContainText('空间台账导入结果待确认');
+      await pending.getByTestId('erp-pending-resend').click();
+      await expect(page.getByText('空间台账导入已登记')).toBeVisible();
+      await expect(pending).toHaveCount(0);
+      await expect(page.getByTestId('room-type-history')).toContainText(`e2e-spaces-${s}.csv`);
+      const ledger = await ledgerOf(page);
+      expect(ledger.spaces.filter((x) => x.code === code).map((x) => x.active)).toEqual([true]);
+    } finally {
+      const sp = (await ledgerOf(page)).spaces.find((x) => x.code === code && x.active);
+      if (sp) await putSpace(page, sp, { active: false });
+    }
   });
 });
