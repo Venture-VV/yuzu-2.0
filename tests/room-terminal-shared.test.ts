@@ -1,10 +1,11 @@
 // 包房技师终端（docs/ROOM_TERMINAL.md）不要数据库的部分：暂停计时怎么顺延计划下钟、手牌号打码、
-// 终端本机「结果待确认」记录只认哪几种请求（本机存储谁都能改，认不得的不列、不发）、登录后哪些账号直接进终端。
+// 终端本机「结果待确认」记录只认哪几种请求（本机存储谁都能改，认不得的不列、不发）、登录后哪些账号直接进终端、
+// 设备绑房间（店主 2026-12-14）的设备钥匙与本机记录的格式。
 
 import { describe, expect, it } from 'vitest';
 import { pausedMsAt, plannedEndIso, plannedEndMs } from '../src/shared/clockroom';
-import { isTerminalSubmitKind, maskTag, TERMINAL_REQUEST_LABELS, TERMINAL_REQUEST_REASONS, TERMINAL_SUBMIT_KINDS } from '../src/shared/room-terminal';
-import { extendBlocked, extendOp, terminalOpLabel } from '../src/client/features/room-terminal/terminalOps';
+import { DEVICE_KEY_PATTERN, isTerminalSubmitKind, maskTag, TERMINAL_REQUEST_LABELS, TERMINAL_REQUEST_REASONS, TERMINAL_SUBMIT_KINDS } from '../src/shared/room-terminal';
+import { bindOp, bindOpLabel, BIND_URL, extendBlocked, extendOp, newDeviceKey, terminalOpLabel } from '../src/client/features/room-terminal/terminalOps';
 import { homeIsRoomTerminal } from '../src/client/lib/landing';
 import { type Permission, permissionsOf, ROLES } from '../src/shared/permissions';
 
@@ -60,6 +61,36 @@ describe('终端本机记录只认这几种请求', () => {
     expect(ok('/api/room-terminal/calls', { target: 'manager', note: '' })).toBeNull();
     expect(terminalOpLabel({ key: KEY, method: 'POST', url: '/api/room-terminal/calls', body: { clientKey: 'x', target: 'bar', note: '' } })).toBeNull();
     expect(terminalOpLabel({ key: KEY, method: 'PUT', url: '/api/room-terminal/calls', body: { clientKey: KEY, target: 'bar', note: '' } })).toBeNull();
+  });
+});
+
+describe('设备绑房间（店主 2026-12-14）：设备钥匙与本机记录', () => {
+  it('每次生成一把新的 32 字节钥匙（base64url，43 位），服务端认得的格式', () => {
+    const a = newDeviceKey();
+    const b = newDeviceKey();
+    expect(a).toMatch(DEVICE_KEY_PATTERN);
+    expect(b).toMatch(DEVICE_KEY_PATTERN);
+    expect(a).not.toBe(b);
+  });
+
+  it('一次绑定：钥匙就是编号；说明按内容生成', () => {
+    const op = bindOp(21, false, 9);
+    expect(op).toMatchObject({ method: 'POST', url: BIND_URL, staffId: 9, body: { deviceKey: op.key, spaceId: 21, replace: false } });
+    expect(op.summary).toBe('绑定这台设备（房间 #21）');
+    expect(bindOpLabel(bindOp(21, true, 9))).toBe('绑定这台设备（房间 #21，换掉原来那台）');
+  });
+
+  it('认不得的不列、不发：编号与钥匙对不上、钥匙格式不对、多了字段、地址或方法不对', () => {
+    const op = bindOp(21, false, 9);
+    const body = op.body as Record<string, unknown>;
+    expect(bindOpLabel({ ...op, key: newDeviceKey() })).toBeNull();
+    expect(bindOpLabel({ ...op, key: 'x', body: { ...body, deviceKey: 'x' } })).toBeNull();
+    expect(bindOpLabel({ ...op, body: { ...body, staffId: 1 } })).toBeNull();
+    expect(bindOpLabel({ ...op, body: { ...body, replace: 'yes' } })).toBeNull();
+    expect(bindOpLabel({ ...op, url: '/api/room-terminal/calls' })).toBeNull();
+    expect(bindOpLabel({ ...op, method: 'PUT' })).toBeNull();
+    // 终端那一套记录不认绑定请求（两套各认各的）
+    expect(terminalOpLabel(op)).toBeNull();
   });
 });
 

@@ -740,7 +740,7 @@ export const PERMISSION_LABELS: Record<Permission, string> = {
   'technician.announce': '上钟播报：看排位、手动叫号、由本机播报',
   'technician.board': '技师上钟轮播：只读大屏，看谁在上钟、上什么、排在哪',
   'technician.performance': '技师提成绩效：按岗位与提成板块看提成、上钟数、扩钟并导出；开关「班次结束自动下牌」',
-  'technician.roomTerminal': '包房技师终端：技师房里的平板，到房上钟、加钟、暂停计时、呼叫服务、提交换技师等申请（只能操作绑定的那间房）',
+  'technician.roomTerminal': '包房技师终端：技师房里的平板，到房上钟、加钟、暂停计时、呼叫服务、提交换技师等申请（只能操作这台设备绑定的那间房）',
   'dining.order': '餐饮点单、催单、上菜',
   'dining.ledger': '餐饮台账：全店每道菜的明细、金额、退菜，导出',
   'dining.kitchen': '厨房出品屏：开始做、出餐、沽清',
