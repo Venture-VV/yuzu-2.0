@@ -90,3 +90,20 @@ describe('单条用例的时限', () => {
     expect(task.timeout).toBe(30_000);
   });
 });
+
+describe('快测不把全量计划误当成无筛选再跑一遍', () => {
+  const files = ['tests/pure.test.ts', 'tests/direct.test.ts', 'tests/deep.test.ts'];
+  const repo = { tests: files, unitTests: files.slice(0, 1) };
+  it('全量两份清单不交叠，合起来是全部文件', () => {
+    const { unit, related } = tiers.quickFiles(repo, { integration: { all: true, files: files.slice(1) } });
+    expect([...unit, ...related]).toEqual(files);
+    expect(related).toEqual(files.slice(1));
+  });
+  it('按需和空清单都不扩大范围', () => {
+    for (const picked of [[], files.slice(2)]) expect(tiers.quickFiles(repo, { integration: { all: false, files: picked } })).toEqual({ unit: repo.unitTests, related: picked });
+  });
+  it('漏跑、重复、重复同名替代缺失文件都报错', () => {
+    for (const picked of [files, files.slice(2), [files[2], files[2]], [files[1], 'tests/other.test.ts']])
+      expect(() => tiers.quickFiles(repo, { integration: { all: true, files: picked } })).toThrow('清单');
+  });
+});

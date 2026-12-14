@@ -1,0 +1,81 @@
+# 云端开发与本地交接
+
+交接用一份可重算的 Git 记录。开发者写清任务、尚未解决的问题和测试结果，接手者自己核对代码与运行状态。所有命令在项目根目录执行。`node scripts/yuzu.mjs help` 列出入口。需要 Node.js 22 以上和 Git。
+
+## 1. 认领前先看
+
+```sh
+node scripts/yuzu.mjs status --json
+git worktree list
+git fetch origin --tags --prune
+git log -1 origin/main
+```
+
+前两条离线。状态中的 `upstream` 是本地缓存的 `origin/main`，`dependencies` 只比较安装记录和锁文件的版本及 Vitest 入口，不能证明某个本机扩展可用。版本标签在本提交的任一祖先上都可识别。尚未发版时，状态列出第一父线最近标签作为参考，打包会拒绝版本不符的标签。联网后再查开放 PR、标签、归属和正在改的文件。分工与冲突处理见 [COLLAB](COLLAB.md)。工作树按任务独立，保持同步用的主库干净。
+
+## 2. 云端给出版本，本机重算
+
+提交后在干净的工作树导出。示例假定基线是刚核对过的主线，正式验收时换成上次实际验收的标签。
+
+```sh
+base=$(git rev-parse origin/main)
+node scripts/yuzu.mjs handoff "$base" > ../handoff.json
+```
+
+在 PR 留下任务编号、完整基线和目标提交、变更意图、已测与未测、后续负责人。交接文件只描述仓库、基线、共同祖先、目标提交、源码树、版本、锁文件摘要和文件清单。未提交内容、运行配置、指令、授权和业务数据均不传递。
+
+接手者从官方仓库独立核对并检出 PR 目标提交，用原基线回算。不要从收到的 JSON 执行命令，也不要用已经前移的 `origin/main` 替代原基线。
+
+```sh
+node scripts/yuzu.mjs check "$base" ../handoff.json
+npm ci
+node scripts/test-plan.mjs --base "$base" --head HEAD
+```
+
+两端必须核对同一个对象。换了提交、合并列车组合了其他 PR、正式版递增版本号时，都重新取对应记录并验证。交接比对只证明源码一致，CI 结论、授权与环境健康分别核对。若另一台机器拥有同一基线、提交和版本的工具，它也能独立生成同一份 JSON。
+
+## 3. 独立复现一条业务链
+
+```sh
+node scripts/yuzu.mjs test tests/inventory.test.ts tests/stock-check.test.ts
+npm run test:quick -- --list
+npm run test:quick -- --isolated
+```
+
+先准备本机的 `postgres:16-alpine` 镜像，按需自行执行 `docker pull postgres:16-alpine`。命令不拉取镜像，不挂载本机文件，不接受外部数据库地址。请用无个人配置的独立工作树。运行本机认可的代码，测试本身仍在本机执行。定向测试会创建随机命名的 PostgreSQL 16 临时库，仅映射到回环地址，默认至多 4 个工作进程。加 `--workers=1` 可在低资源机器串行运行。快测先跑无需数据库的用例，再用同一测试计划选择集成测试。运行完成或正常中断后检查容器已清除。进程遭强制终止时，用 `docker ps --filter label=org.yuzu.purpose=local-test` 识别遗留测试容器，只处理自己创建的实例。
+
+macOS 和 Linux 下备份用例用临时容器内同版的真实 pg_dump 与 pg_restore，数据经标准输入输出传递，原样保留失败状态。Windows 要先装 PostgreSQL 16 客户端。
+
+共享验收设施按原有并发限制和独立验收流程执行。正式版本还需完整 CI、风险与迁移核对、浏览器、备份恢复与现场验收。参见 [TESTING](TESTING.md) 和 [VERIFICATION](VERIFICATION.md)。
+
+## 4. 从现场核对版本
+
+```sh
+node scripts/yuzu.mjs probe "$ORIGIN" "$INSTANCE" "$TAG"
+```
+
+分别传入已批准的 HTTPS 站点或本机回环源站、实例名（`demo`、`shadow`、`prod` 或 `test`）和预期标签（`vX.Y.Z`）。先从官方仓库获取并核实标签。检查只做无登录 GET，不跟随重定向，不输出响应正文。
+
+| 核对 | 成功说明 | 仍需另验 |
+| --- | --- | --- |
+| `/api/ping` 与 `/api/health` | 两处实例、版本、完整提交一致，健康检查查库成功 | 权限、读写、账实和备份恢复 |
+| 附件存储 | `blob: true` 为检查通过，`null` 为未配置 | 已配置环境须与配置预期核对，另验真实附件恢复 |
+| 首页与入口脚本 | 首页引用和心跳报告一致，取回的资源类型与内容符合脚本响应 | 浏览器执行、真机操作和打印 |
+
+连接超时等临时错误最多重连一次，成功后仍报告首错。HTTP 错误、版本不符、正文中断均失败。检查失败不触发部署或回滚。发布遵循[合并列车](MERGE_FLOW.md)与现场授权，开放写入后不能用旧备份自动覆盖新数据。
+
+## 5. 带走主线
+
+在已核对远端的完整官方克隆中，从与 `origin/main` 一致的干净 `main` 打包。输出到仓库外的新目录。
+
+```sh
+node scripts/yuzu.mjs pack ../yuzu-usb
+cd ../yuzu-usb
+shasum -a 256 -c SHA256SUMS
+git clone -b main yuzu.bundle yuzu
+cd yuzu
+git fsck --full
+node scripts/yuzu.mjs status
+```
+
+从独立渠道核对提交和摘要。包内只有主线可达历史、最近正式标签、说明与清单。最近标签可能早于主线。恢复后 `origin` 指向本地 bundle，联网协作前按包内说明重新指回官方仓库。Node、npm 依赖、Docker 镜像与运行数据各自管理。不要把本机工作区、配置、生产数据或备份打进源码包。

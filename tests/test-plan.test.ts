@@ -157,6 +157,8 @@ describe('改动分级', () => {
       'e2e/nav.ts',
       'package-lock.json',
       'scripts/test-plan.mjs',
+      'tests/test-db-mode.ts',
+      'scripts/workspace/lab.mjs',
       'mystery.toml',
     ])
       expect(p.classifyFile(f).level, f).toBe('high');

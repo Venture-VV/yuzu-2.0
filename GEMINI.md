@@ -1,8 +1,14 @@
-# GEMINI.md · 给 Gemini（小程序线开发）的补充说明
+# 本机 Gemini
 
-店主 2026-11-15 起，柚子 yuzu 的**小程序线**交给 Gemini 开发。所有 AI 共用的约定在 [`AGENTS.md`](AGENTS.md)，以它为准；本文件只写 Gemini 专用的几条。交接说明、现状与验收流程见 [`docs/HANDOFF_MP_GEMINI.md`](docs/HANDOFF_MP_GEMINI.md)。
+先读 [AGENTS.md](AGENTS.md) 与 [交接步骤](docs/WORKSPACE.md)，再核对本机现行指示和任务归属。协调、验收、修复、部署、数据录入和小程序送审各由既有角色处理。先查任务是否已接手，别重复执行。凭据、真实数据和部署参数都留在授权环境。
 
-（Gemini CLI 按 `.gemini/settings.json` 同时读 `AGENTS.md` 与本文件；Antigravity 本来就读这两个文件。）
+- 接代码时，从官方仓库核对基线与完整提交，干净检出后重算交接记录。独立验收以正式标签和同提交 CI 为准。
+- 接现场工作时，逐个核对实例、运行版本和备份恢复结果。只在授权范围内推进。开放写入后不能用旧快照自动覆盖。
+- 只在符合 [协作 §4](docs/COLLAB.md) 时用 `codex/bugfix/*` 提独立小修。开发交还云端 Claude。模型名称不决定分支所属工作线。
+
+---
+
+**以下各节仅用于明确分配的顾客小程序开发任务。** 沿用 `gemini/*` 分支及原目录边界，参见 [小程序交接](docs/HANDOFF_MP_GEMINI.md)。其他本机任务读到这里即可。
 
 ## 先读
 

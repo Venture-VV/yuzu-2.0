@@ -4,7 +4,7 @@ import { defineConfig } from 'vitest/config';
 import { clearAppOnlyEnv } from './tests/app-only-env';
 
 // 集成测试按文件并行：每个并行进程用自己的测试库（库名加进程编号，见 tests/helpers.ts 的 TEST_DB），互不清库；
-// 开跑前由 tests/global-setup.ts 建好这些库。TEST_WORKERS=1 时回到原来的单库串行（库名不加编号）。
+// 开跑前由 tests/global-setup.ts 建好这些库。TEST_WORKERS=1 默认单库串行，另设 TEST_DB_TEMPLATE=1 则串行使用单独的 _w1 副本。
 const workers = Math.max(1, Number(process.env.TEST_WORKERS) || Math.min(4, availableParallelism()));
 process.env.TEST_WORKERS = String(workers);
 

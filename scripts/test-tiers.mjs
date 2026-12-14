@@ -91,13 +91,7 @@ export function matchesKeyword(testFile, keyword) {
   return [...stems].some((s) => s.length >= 3 && name.includes(s));
 }
 
-function main() {
-  const [tier, ...rest] = process.argv.slice(2);
-  const listOnly = rest.includes('--list');
-  if (tier !== 'unit' && tier !== 'quick') {
-    console.error('用法：node scripts/test-tiers.mjs unit|quick [--list]');
-    process.exit(2);
-  }
+function localUnit() {
   const cache = new Map();
   const read = (path) => {
     if (!cache.has(path)) {
@@ -115,30 +109,60 @@ function main() {
     .map((f) => `tests/${String(f).split('\\').join('/')}`)
     .filter((f) => f.endsWith('.test.ts'))
     .sort();
-  const unit = tests.filter((t) => !needsDatabase(t, read, exists));
-
-  if (tier === 'unit') {
-    console.log(`秒级这一档：${unit.length} 个文件不要数据库（一共 ${tests.length} 个用例文件）`);
-    if (listOnly) return console.log(unit.join('\n'));
-    process.exit(spawnSync(process.execPath, ['node_modules/vitest/vitest.mjs', 'run', '-c', 'vitest.unit.config.ts', ...unit], { cwd: ROOT, stdio: 'inherit' }).status ?? 1);
-  }
-
-  // 快测 = 测试计划（与 CI 的 PR 同一套挑法），只是在本机跑
-  import('./test-plan.mjs').then(({ collectRepo, makePlan, describePlan }) => {
-    const plan = makePlan(collectRepo({ base: 'origin/main', head: null }));
-    console.log(describePlan(plan));
-    const related = plan.integration.files;
-    if (listOnly) return;
-    const unitRun = spawnSync(process.execPath, ['node_modules/vitest/vitest.mjs', 'run', '-c', 'vitest.unit.config.ts', ...unit], { cwd: ROOT, stdio: 'inherit' });
-    if (unitRun.status !== 0) process.exit(unitRun.status ?? 1);
-    if (!related.length) return;
-    if (!process.env.TEST_DATABASE_URL) {
-      console.error('✗ 挑出的集成测试要数据库：TEST_DATABASE_URL 指向独立测试库（会清空该库）');
-      process.exit(1);
-    }
-    const args = plan.integration.all ? [] : related;
-    process.exit(spawnSync(process.execPath, ['node_modules/vitest/vitest.mjs', 'run', ...args], { cwd: ROOT, stdio: 'inherit' }).status ?? 1);
-  });
+  const unitTests = tests.filter((t) => !needsDatabase(t, read, exists));
+  return { tests, unitTests };
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main();
+// Vitest 没有文件参数时会跑全部测试。分开传明确的两份清单，空清单绝不启动。
+export function quickFiles({ tests, unitTests }, { integration }) {
+  const selected = new Set([...unitTests, ...integration.files]);
+  if (selected.size !== unitTests.length + integration.files.length || (integration.all && (selected.size !== tests.length || tests.some((f) => !selected.has(f))))) {
+    throw new Error('测试清单缺失或重复，请检查分档');
+  }
+  return { unit: unitTests, related: integration.files };
+}
+
+function run(files, options = []) {
+  if (!files.length) return;
+  const result = spawnSync(process.execPath, ['node_modules/vitest/vitest.mjs', 'run', ...options, ...files], { cwd: ROOT, stdio: 'inherit' });
+  if (result.status !== 0) {
+    if (result.error) console.error('Vitest 启动失败', result.error.code);
+    process.exit(result.status ?? 1);
+  }
+}
+
+async function main() {
+  const [tier, ...rest] = process.argv.slice(2);
+  const listOnly = rest.includes('--list');
+  if (tier !== 'unit' && tier !== 'quick') {
+    console.error('用法：node scripts/test-tiers.mjs unit|quick [--list] [--isolated]');
+    process.exit(2);
+  }
+  const isolated = rest.includes('--isolated');
+  if (rest.some((k) => k !== '--list' && k !== '--isolated') || (isolated && tier !== 'quick')) throw new Error('只支持 --list，quick 另支持 --isolated');
+  if (tier === 'unit') {
+    const { tests, unitTests } = localUnit();
+    console.log(`秒级这一档：${unitTests.length} 个文件不要数据库（一共 ${tests.length} 个用例文件）`);
+    if (listOnly) return console.log(unitTests.join('\n'));
+    return run(unitTests, ['-c', 'vitest.unit.config.ts']);
+  }
+
+  // 快测与 CI 共用一次收集结果。即使全量也只再跑需要数据库的那一份。
+  const { collectRepo, makePlan, describePlan } = await import('./test-plan.mjs');
+  const repo = collectRepo({ base: 'origin/main', head: null });
+  const plan = makePlan(repo);
+  const { unit, related } = quickFiles(repo, plan);
+  console.log(describePlan(plan));
+  if (listOnly) return;
+  run(unit, ['-c', 'vitest.unit.config.ts']);
+  if (!related.length) return;
+  if (isolated) return (await import('./workspace/lab.mjs')).lab(related);
+  if (!process.env.TEST_DATABASE_URL) throw new Error('挑出的集成测试要数据库。加 --isolated 启动一次性 PostgreSQL 或设置 TEST_DATABASE_URL 指向独立测试库（会清空该库）');
+  run(related);
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url))
+  main().catch((e) => {
+    console.error(e?.cmd ? '外部命令失败，请检查 Git 或 Docker' : e.message);
+    process.exitCode = 1;
+  });
