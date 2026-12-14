@@ -54,6 +54,7 @@ import { loadPurchaseRules } from './inventory/purchase-rules';
 import { nextDocNo, setTxTimeouts } from '../lib/tx';
 import { hashRequest } from '../lib/idempotency';
 import { CENTRAL_STOCK_SQL, centralStockOf, clearStockDecisions, closeOpenStockCheck, enterStockCheck, hasIssuedLines, LINE_STOCK_SQL, lineStockOf } from './request-stock';
+import { seesRequestPricesNow } from './requester-prices';
 import { reissueByLines } from './request-reissue';
 
 const id = z.number().int().positive();
@@ -358,7 +359,7 @@ export async function listRequests(
 ): Promise<RequestsList> {
   const me = await myContext(db, actor);
   const rows = await summaries(db, { ...f, requesterOrDept: me.canReview || me.canStock ? undefined : { staffId: actor.id, departmentId: me.departmentId } });
-  return { requests: rows.map(toSummary), me };
+  return { requests: rows.map(toSummary), me: { ...me, seesPrices: await seesRequestPricesNow(db, actor) } };
 }
 
 export async function getRequest(db: Db, actor: Actor, requestId: number, timezone?: string): Promise<PurchaseRequest> {
@@ -470,7 +471,7 @@ export async function openLines(db: Db, ids?: number[]): Promise<OpenRequestLine
   return rows.map(({ departmentId, departmentName, ...r }) => ({ ...r, issuedQtyMilli: Number(r.issuedQtyMilli), department: { id: departmentId, name: departmentName } }));
 }
 
-/** 提需求单要用的选项。物料只列受管、在用的（采购单只能下这些） */
+/** 提需求单要用的选项。物料只列库存物料里在用的（采购单只能下这些） */
 export async function requestMeta(db: Db, actor: Actor): Promise<RequestMeta> {
   const me = await myContext(db, actor);
   const rules = await loadExpenseRules(db);
@@ -480,7 +481,14 @@ export async function requestMeta(db: Db, actor: Actor): Promise<RequestMeta> {
   const purchase = await loadPurchaseRules(db);
   // 申请人选供应商用（2026-12-09 需求 5）：只给在用供应商的编号与名称，不带价格、账户
   const suppliers = await db<RequestMeta['suppliers']>`SELECT id, code, name FROM suppliers WHERE active ORDER BY code, id`;
-  return { purposes: rules.purposes, departments, materials, suppliers, me, cutoff: { enabled: purchase.cutoffEnabled, time: purchase.cutoffTime } };
+  return {
+    purposes: rules.purposes,
+    departments,
+    materials,
+    suppliers,
+    me: { ...me, seesPrices: await seesRequestPricesNow(db, actor) },
+    cutoff: { enabled: purchase.cutoffEnabled, time: purchase.cutoffTime },
+  };
 }
 
 // ───────────────────────── 提交与修改 ─────────────────────────
@@ -546,7 +554,7 @@ export async function validateLines(db: Db, lines: LineWrite[], opts: { mall?: b
     if (!rules.purposes.includes(l.purpose)) throw unprocessable('PURPOSE_INVALID', `用途只能从固定选项里选：${rules.purposes.join('、')}`);
     if (l.materialId !== null) {
       const m = mats.get(l.materialId);
-      if (!m || !m.active || !m.tracked) throw unprocessable('MATERIAL_INACTIVE', '选的物料不存在、已停用或不是受管物料');
+      if (!m || !m.active || !m.tracked) throw unprocessable('MATERIAL_INACTIVE', '选的物料不存在、已停用或不是库存物料');
     } else if (!opts.mall) {
       // 新产品：图片与链接为必填（12 条自检第 12 条）
       if (!/^https?:\/\/\S+$/i.test(l.link)) throw unprocessable('LINK_REQUIRED', `「${l.name}」是新产品，请填写参考链接（http 或 https 开头）`);
@@ -632,6 +640,38 @@ export async function approvableOnFor(db: Db, timezone: string, at: Date = new D
   return clockIn(timezone, at) >= rules.cutoffTime ? shiftDate(todayIn(timezone), 1) : null;
 }
 
+/**
+ * 看不到价的人提的行（店主 2026-12-13，shared/request-prices.ts）：填单页上没有「参考单价」可填，行上空着的参考单价由系统补——
+ * 改单时沿用原单上同一样东西（同物料、同名、同单位）的参考单价，再不然取物料档案的参考价（按采购单位，单位对得上才取）；都没有就空着。
+ * 主管确认的金额门槛、之后的询价与转采购单照样有数可依。看得到价的人填什么是什么，不动。
+ * 请求的摘要在这之前按页面原样提交的内容算，原样重提认得出来。
+ */
+async function withRefPrices<T extends { materialId: number | null; name: string; unit: string; refPriceCents: number | null }>(tx: Db, actor: Actor, lines: T[], requestId?: number): Promise<T[]> {
+  if (lines.every((l) => l.refPriceCents !== null) || (await seesRequestPricesNow(tx, actor))) return lines;
+  const old = requestId
+    ? await tx<{ materialId: number | null; name: string; unit: string; refPriceCents: number }[]>`
+        SELECT material_id, name, unit, ref_price_cents FROM purchase_request_lines WHERE request_id = ${requestId} AND ref_price_cents IS NOT NULL ORDER BY line_no`
+    : [];
+  const matIds = [...new Set(lines.map((l) => l.materialId).filter((x): x is number => x !== null))];
+  const mats = matIds.length
+    ? new Map(
+        (
+          await tx<{ id: number; unit: string; refPriceCents: number }[]>`
+          SELECT id, purchase_unit AS unit, ref_price_cents FROM materials WHERE id IN ${tx(matIds)} AND ref_price_cents IS NOT NULL`
+        ).map((m) => [Number(m.id), m]),
+      )
+    : new Map<number, { id: number; unit: string; refPriceCents: number }>();
+  return lines.map((l) => {
+    if (l.refPriceCents !== null) return l;
+    const at = old.findIndex((o) => (o.materialId === null ? null : Number(o.materialId)) === l.materialId && o.name === l.name && o.unit === l.unit);
+    // 原单上的一行只沿用一次（同一样东西拆成两行的各对各的）
+    const kept = at >= 0 ? old.splice(at, 1)[0]! : null;
+    const m = l.materialId === null ? undefined : mats.get(l.materialId);
+    const price = kept ? Number(kept.refPriceCents) : m && m.unit === l.unit ? Number(m.refPriceCents) : null;
+    return price === null ? l : { ...l, refPriceCents: price };
+  });
+}
+
 /** 后加的、取默认值的字段不进摘要（2026-12-09 需求 5 的供应商两项）：升级前提交、「结果待确认」的需求单升级后原样重提照样认得出 */
 const lineForHash = (l: z.infer<typeof LineInput>) => ({ ...l, supplierId: l.supplierId ?? undefined, supplierInfo: l.supplierInfo || undefined });
 
@@ -658,16 +698,17 @@ export async function createRequest(deps: Deps, raw: unknown, actor: Actor, ip?:
       await assertNotFenced(tx, input.clientKey, 'purchase_request', erpOpAbandoned);
       const deptId = await resolveDepartment(tx, actor, input.departmentId);
       await validateLines(tx, input.lines);
+      const lines = await withRefPrices(tx, actor, input.lines);
       const docNo = await nextDocNo(tx, 'purchase_request', 'XQ', todayIn(deps.config.timezone));
       const approvableOn = await approvableOnFor(tx, deps.config.timezone);
-      const confirm = await deptConfirmFor(tx, deptId, actor, input.lines);
+      const confirm = await deptConfirmFor(tx, deptId, actor, lines);
       const [row] = await tx<{ id: number }[]>`
         INSERT INTO purchase_requests (doc_no, department_id, requester_id, need_by, note, status, client_key, priority, approvable_on,
                                        dept_confirm, dept_head_id, dept_confirmed_by, dept_confirmed_at)
         VALUES (${docNo}, ${deptId}, ${actor.id}, ${input.needBy}, ${input.note}, 'submitted', ${input.clientKey}, ${input.priority}, ${approvableOn},
                 ${confirm.state}, ${confirm.headId}, ${confirm.state === 'confirmed' ? actor.id : null}, ${confirm.state === 'confirmed' ? tx`now()` : null})
         RETURNING id`;
-      await writeLines(tx, row!.id, input.lines);
+      await writeLines(tx, row!.id, lines);
       // 核库（8.1.10，CK13）：不用主管确认的提交就看要不要核库
       await enterStockCheck(tx, row!.id);
       await tx`INSERT INTO idempotency_keys (key, op_type, request_hash, ref_id, staff_id) VALUES (${input.clientKey}, 'purchase_request', ${requestHash}, ${row!.id}, ${actor.id})`;
@@ -730,14 +771,16 @@ export async function updateRequest(deps: Deps, requestId: number, raw: unknown,
     // 核库（8.1.10）：已经有行从库存领用的不能再改（数据库守卫兜底）；没领用的核库结果随明细一起换掉，改完重新看要不要核库
     if (await hasIssuedLines(tx, requestId)) throw conflict('STOCK_ISSUED_LOCKED', '这张需求单已经有行从库存领用，不能再改；剩下的不要了可以撤回');
     await validateLines(tx, input.lines);
+    // 看不到价的人改单：原来的参考单价页面没带回来，删行之前先照原单补上
+    const lines = await withRefPrices(tx, actor, input.lines, requestId);
     await clearStockDecisions(tx, requestId);
     await tx`DELETE FROM purchase_request_line_images WHERE request_line_id IN (SELECT id FROM purchase_request_lines WHERE request_id = ${requestId})`;
     await tx`DELETE FROM purchase_request_lines WHERE request_id = ${requestId}`;
-    await writeLines(tx, requestId, input.lines);
+    await writeLines(tx, requestId, lines);
     // 修改、退回后再提交都算重新提交：提交时间与截单后的最早可通过日期按这一次算（03）
     const approvableOn = await approvableOnFor(tx, deps.config.timezone);
     // 主管确认（8.0.17）：重新提交按这一次的内容与现在的规则、主管重新算；原来确认过的要重新确认
-    const confirm = await deptConfirmFor(tx, r.departmentId, actor, input.lines);
+    const confirm = await deptConfirmFor(tx, r.departmentId, actor, lines);
     await tx`
       UPDATE purchase_requests SET need_by = ${input.needBy}, note = ${input.note}, priority = ${input.priority}, status = 'submitted', reason = NULL,
              submitted_at = now(), approvable_on = ${approvableOn}, updated_at = now(),
@@ -945,7 +988,13 @@ const PROGRESS_LABELS: Record<RequestLineProgress['state'], string> = {
 };
 
 /** 需求单导出：每一行需求一行，带下单 / 到货 / 退货与采购单号。能导出的是有「导出费用」权限的人（店主、对账付款、成本核算、负责人），导出全部部门 */
-async function requestsCsv(db: Db, timezone: string, f: { from: string; to: string; status?: RequestStatus; stock?: boolean; convert?: boolean; departmentId?: number; q?: string }) {
+async function requestsCsv(
+  db: Db,
+  timezone: string,
+  f: { from: string; to: string; status?: RequestStatus; stock?: boolean; convert?: boolean; departmentId?: number; q?: string },
+  /** 导出的人看不看得到价（店主 2026-12-13，shared/request-prices.ts）：看不到的没有「参考单价」这一列 */
+  seesPrices = true,
+) {
   const [n] = await db<{ count: number }[]>`
     SELECT count(*)::int AS count FROM purchase_request_lines l JOIN purchase_requests r ON r.id = l.request_id
     WHERE (r.created_at AT TIME ZONE ${timezone})::date BETWEEN ${f.from} AND ${f.to}
@@ -1050,7 +1099,8 @@ async function requestsCsv(db: Db, timezone: string, f: { from: string; to: stri
       issued > 0 ? formatQty(issued).replace(/,/g, '') : '',
     ]);
   }
-  return toCsv(out);
+  const priceCol = out[0]!.indexOf('参考单价（元）');
+  return toCsv(seesPrices ? out : out.map((row) => row.filter((_cell, i) => i !== priceCol)));
 }
 
 // ───────────────────────── 路由 ─────────────────────────
@@ -1104,7 +1154,7 @@ export function registerRequestRoutes(app: FastifyInstance, deps: Deps) {
     const f = parse(ExportQuery, req.query);
     if (f.from > f.to) throw badRequest('开始日期不能晚于结束日期');
     const { stock, convert, ...q } = f;
-    const csv = await readSnapshot(sql, (tx) => requestsCsv(tx, deps.config.timezone, { ...q, stock: stock === 'open', convert: convert === 'open' }));
+    const csv = await readSnapshot(sql, async (tx) => requestsCsv(tx, deps.config.timezone, { ...q, stock: stock === 'open', convert: convert === 'open' }, await seesRequestPricesNow(tx, req.actor)));
     await writeAudit(sql, { staffId: req.actor.id, action: 'export', targetType: 'purchase_requests', detail: f, ip: req.ip });
     attachment(reply, `采购需求单_${f.from}_${f.to}.csv`, CSV_TYPE);
     return csv;

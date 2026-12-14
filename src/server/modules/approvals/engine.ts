@@ -165,7 +165,7 @@ export async function describeDoc(db: Db, kind: ApprovalDocKind, docId: number):
         docType,
         docNo: d.docNo,
         amountCents: await invDocAmount(db, docId, d.docType === 'count'),
-        // 部门小仓的报损、期初、盘点取那个部门；退供应商只在总仓
+        // 部门小仓的报损、初始库存、盘点取那个部门；退供应商只在总仓
         departmentId: docType === 'supplier_return' || d.departmentId === null ? null : Number(d.departmentId),
         submittedBy: Number(d.submittedBy),
       };

@@ -3,6 +3,7 @@
 // 店主 2026-12-10（docs/ERP_SUPPLY_1209.md 第 13 节）：证照由新增供应商的人在「新增供应商」里一并填好（LicenseDraftsEditor），
 // 档案里打开一家供应商是管理与审批：证照只读、负责人准入或暂停；到期换证、补登收在「补登 / 换证」后面，维护档案的人点开才有。
 // 接口不变（证照照旧一张一张登记，撤下写原因、留记录）。
+// 店主 2026-12-13：准入通过后抄送给设置里的人（ERP 设置「采购规则」里设）；准入按钮下面、批量准入对话框里写明这次会抄送给谁。
 
 import { useRef, useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -30,6 +31,7 @@ import { ReasonDialog } from '../../components/ReasonDialog';
 import { useToast } from '../../components/Toast';
 import { Badge, Button, Field, IconButton, Input, Notice, Select, Skeleton } from '../../components/ui';
 import { useInvalidateInventory } from './queries';
+import { AdmissionCcLine } from './SupplierAdmissionCcCard';
 
 const toBase64 = (file: File) =>
   new Promise<string>((resolve, reject) => {
@@ -282,6 +284,8 @@ export function AdmissionSection({ supplier, openForm = false }: { supplier: Sup
           准入前要有一张没过期（或长期）的营业执照：请新增这家供应商的同事补登。
         </p>
       )}
+      {/* 还能点「准入」的时候告诉负责人：通过后会抄送给谁 */}
+      {v && approver && v.admission !== 'approved' && <AdmissionCcLine />}
       {!v ? (
         <Skeleton className="h-16" />
       ) : v.licenses.length === 0 ? (
@@ -533,6 +537,7 @@ export function BatchAdmissionDialog({ open, onClose }: { open: boolean; onClose
                 </li>
               ))}
             </ul>
+            <AdmissionCcLine enabled={open} />
           </>
         )}
         {error && <Notice tone="error" title={error} />}

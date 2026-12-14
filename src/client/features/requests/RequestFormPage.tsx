@@ -22,6 +22,7 @@ import {
   type RequestMeta,
   type RequestPriority,
 } from '@shared/requests';
+import { PRICE_HIDDEN_TEXT } from '@shared/request-prices';
 import { api, errorMessage, UncertainError } from '../../lib/api';
 import { sendErpOp, useErpPending } from '../../lib/erpPending';
 import { useCan, useSession } from '../../lib/session';
@@ -325,10 +326,13 @@ function RequestForm({
       return next;
     });
   const materials = new Map(meta.materials.map((m) => [m.id, m]));
+  // 下单人暂时看不到价格（2026-12-09 需求 1）：不出「参考单价」一栏，也不带草稿里以前填过的参考价；参考价由服务端按物料档案补
+  const seesPrices = meta.me.seesPrices;
 
   const rows = lines.map((l) => {
     const qty = parseQty(l.qty, 3);
-    const price = l.refPrice.trim() ? parseYuan(l.refPrice) : null;
+    const refPrice = seesPrices ? l.refPrice.trim() : '';
+    const price = refPrice ? parseYuan(refPrice) : null;
     const isNew = l.kind === 'new';
     const err =
       l.kind === 'material' && !l.materialId
@@ -341,7 +345,7 @@ function RequestForm({
               ? '请填写数量'
               : !l.unit.trim()
                 ? '请填写单位'
-                : l.refPrice.trim() && price === null
+                : refPrice && price === null
                   ? '参考单价格式不正确'
                   : isNew && !LINK.test(l.link.trim())
                     ? '新产品要填参考链接（http 或 https 开头）'
@@ -690,7 +694,7 @@ function RequestForm({
                       ))}
                     </Select>
                   </Field>
-                  <Field label="数量" className="sm:col-span-2">
+                  <Field label="数量" className={seesPrices ? 'sm:col-span-2' : 'sm:col-span-3'}>
                     <Input
                       aria-label={`第 ${i + 1} 行数量`}
                       inputMode="decimal"
@@ -701,7 +705,7 @@ function RequestForm({
                       data-testid={`rq-qty-${i}`}
                     />
                   </Field>
-                  <Field label="单位" className="sm:col-span-2">
+                  <Field label="单位" className={seesPrices ? 'sm:col-span-2' : 'sm:col-span-3'}>
                     <Input
                       aria-label={`第 ${i + 1} 行单位`}
                       value={l.unit}
@@ -712,9 +716,11 @@ function RequestForm({
                       data-testid={`rq-unit-${i}`}
                     />
                   </Field>
-                  <Field label="参考单价" hint="选填" className="sm:col-span-2">
-                    <MoneyInput aria-label={`第 ${i + 1} 行参考单价`} value={l.refPrice} disabled={busy} onChange={(e) => setLine(l.key, { refPrice: e.target.value })} className="h-10 text-right" />
-                  </Field>
+                  {seesPrices && (
+                    <Field label="参考单价" hint="选填" className="sm:col-span-2">
+                      <MoneyInput aria-label={`第 ${i + 1} 行参考单价`} value={l.refPrice} disabled={busy} onChange={(e) => setLine(l.key, { refPrice: e.target.value })} className="h-10 text-right" />
+                    </Field>
+                  )}
                   <Field label="参考链接" hint={l.kind === 'new' ? '新产品必填' : '选填'} className="sm:col-span-6">
                     <Input
                       aria-label={`第 ${i + 1} 行参考链接`}
@@ -814,9 +820,14 @@ function RequestForm({
         <div className="mx-auto flex w-full max-w-[1080px] flex-wrap items-center gap-x-5 gap-y-2.5">
           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-1">
             <span className="text-[12.5px] font-semibold text-ink-3">{rows.length} 行</span>
-            {rows.some((r) => r.price !== null && r.qty !== null) && (
+            {seesPrices && rows.some((r) => r.price !== null && r.qty !== null) && (
               <span className="text-[12.5px] text-ink-3">
                 参考金额约 ¥{formatAmount(rows.reduce((t, r) => t + (r.price !== null && r.qty !== null ? Math.round((r.price * r.qty) / 1000) : 0), 0))}
+              </span>
+            )}
+            {!seesPrices && (
+              <span className="text-[12.5px] text-ink-3" data-testid="rq-price-hidden">
+                {PRICE_HIDDEN_TEXT}
               </span>
             )}
             {blocking && <span className="text-[12.5px] font-semibold text-clay">{blocking}</span>}

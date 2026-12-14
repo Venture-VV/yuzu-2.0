@@ -13,6 +13,7 @@ import { deptPettyToday } from './mall';
 import { pettyBalances, pettyOccupied } from './petty-uses';
 import { allowedStores } from './stores';
 import { myContext } from './requests';
+import { seesRequestPricesNow } from './requester-prices';
 
 const RoutePreviewQuery = z.object({
   storeId: z.coerce.number().int().positive('门店编号不正确'),
@@ -48,7 +49,8 @@ export async function routePreview(deps: Deps, actor: Actor, raw: unknown): Prom
   const allowed = (await allowedStores(db, actor)).map((s) => Number(s.id));
   if (!allowed.includes(q.storeId)) throw forbidden('你不能查看这家门店的审批路由');
 
-  const [rules, me] = await Promise.all([loadPurchaseRules(db), myContext(db, actor)]);
+  // 看不到价的人（店主 2026-12-13，shared/request-prices.ts）：门槛、额度照样按金额判断，提示里不写本单的金额；estimateCents 由藏价钩子换成空
+  const [rules, me, seesPrices] = await Promise.all([loadPurchaseRules(db), myContext(db, actor), seesRequestPricesNow(db, actor)]);
   const canPickDept = actor.role === 'owner' || me.canReview;
   const deptId = canPickDept ? (q.departmentId ?? me.departmentId) : me.departmentId;
 
@@ -88,7 +90,7 @@ export async function routePreview(deps: Deps, actor: Actor, raw: unknown): Prom
     });
   } else {
     const lineSpecs = parsePreviewLines(q.lines);
-    // 按物品下单的行（ES38）：在用的受管物品不看结存都先核库（与 enterStockCheck 同口径）
+    // 按物品下单的行（ES38）：在用的库存物料不看结存都先核库（与 enterStockCheck 同口径）
     const materialIds = [...new Set(parsePreviewLines(q.materials).map((l) => l.skuId))];
     const byMaterial = materialIds.length ? (await db<{ n: number }[]>`SELECT count(*)::int AS n FROM materials WHERE id IN ${db(materialIds)} AND active AND tracked`)[0]!.n : 0;
     const skuIds = [...new Set(lineSpecs.map((l) => l.skuId))];
@@ -167,7 +169,9 @@ export async function routePreview(deps: Deps, actor: Actor, raw: unknown): Prom
         hints.push({
           code: 'same_day_merge',
           tone: 'info',
-          text: `可能触发同日同供应商累计合并：「${cur.name}」今日已有 ${prev.count} 张需求单，含本单预计累计 ${formatYuan(prev.cents + cur.cents)}（以 ERP 核验为准）。`,
+          text: seesPrices
+            ? `可能触发同日同供应商累计合并：「${cur.name}」今日已有 ${prev.count} 张需求单，含本单预计累计 ${formatYuan(prev.cents + cur.cents)}（以 ERP 核验为准）。`
+            : `可能触发同日同供应商累计合并：「${cur.name}」今日已有 ${prev.count} 张需求单（累计金额以 ERP 核验为准）。`,
         });
       }
     }
@@ -176,7 +180,9 @@ export async function routePreview(deps: Deps, actor: Actor, raw: unknown): Prom
       hints.push({
         code: 'quote_threshold',
         tone: 'info',
-        text: `本单预计金额已达询价门槛（${formatYuan(rules.quoteThresholdCents)}），采购环节按规则需至少 ${rules.minQuotes} 家比价核验。`,
+        text: seesPrices
+          ? `本单预计金额已达询价门槛（${formatYuan(rules.quoteThresholdCents)}），采购环节按规则需至少 ${rules.minQuotes} 家比价核验。`
+          : `本单预计金额已达询价门槛，采购环节按规则需至少 ${rules.minQuotes} 家比价核验。`,
       });
     }
   }
@@ -201,13 +207,15 @@ export async function routePreview(deps: Deps, actor: Actor, raw: unknown): Prom
         text: `拟用部门备用金支付：当前可用余额 ${formatYuan(avail)}，实际占用与报销核销由 ERP 核验。`,
       });
       const after = quota.taken + (estimateCents ?? 0);
+      // 日额度的上限是规定，照写；今日已用、含本单多少都是按价格算出来的（只提过一张单就能倒推出单价），看不到价的人不给，只说超没超
+      const used = seesPrices ? `：今日已用 ${formatYuan(quota.taken)}，含本单 ${formatYuan(after)}` : '';
       hints.push({
         code: 'dept_daily_quota',
         tone: after > quota.limit ? 'warning' : 'info',
         text:
           after > quota.limit
-            ? `超过部门零星采购日额度 ${formatYuan(quota.limit)}：今日已用 ${formatYuan(quota.taken)}，含本单 ${formatYuan(after)}。不能用部门备用金提交，请改公司直付，或按业财法走紧急特批。`
-            : `部门零星采购日额度 ${formatYuan(quota.limit)}：今日已用 ${formatYuan(quota.taken)}，含本单 ${formatYuan(after)}。`,
+            ? `${seesPrices ? '' : '今日已用的加上本单，'}超过部门零星采购日额度 ${formatYuan(quota.limit)}${used}。不能用部门备用金提交，请改公司直付，或按业财法走紧急特批。`
+            : `部门零星采购日额度 ${formatYuan(quota.limit)}${seesPrices ? used : '：今日已用的加上本单还没有超'}。`,
       });
     } else {
       hints.push({ code: 'petty_cash', tone: 'info', text: '拟用部门备用金支付：备用金额度与可用余额由 ERP 按所属部门核验。' });

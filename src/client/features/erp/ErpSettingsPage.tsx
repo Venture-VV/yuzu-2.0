@@ -16,6 +16,8 @@ import { PaymentRulesCard } from '../payments/PaymentRulesCard';
 import { PurchaseRulesCard } from '../purchasing/PurchaseRulesCard';
 import { AutoReplenishCard } from '../purchasing/AutoReplenishCard';
 import { UsageRulesCard } from '../inventory/UsageTab';
+import { SupplierAdmissionCcCard } from '../inventory/SupplierAdmissionCcCard';
+import { RequesterPriceCard } from '../requests/RequesterPriceCard';
 import { erpSettingsTabs } from './settingsTabs';
 import { ERP_SETTINGS_PATH } from '@shared/erp';
 
@@ -39,12 +41,16 @@ export function ErpSettingsPage() {
             <PurchaseRulesCard />
             {/* 8.0.20：自动补货的开关与时间（「采购 → 补货建议」顶上是同一张卡片，两处都能改） */}
             <AutoReplenishCard />
+            {/* 店主 2026-12-13：供应商准入通过后抄送给谁 */}
+            <SupplierAdmissionCcCard />
+            {/* 店主 2026-12-13：下单人（部门提需人、核库的库管）在采购商城、需求单上看不看得到价格 */}
+            <RequesterPriceCard />
           </SubPane>
         )}
         {has('inventory') && (
           <SubPane tab="inventory" lazy className="space-y-5">
             <InventoryRules />
-            {/* 8.0.20：按用料扣库存的开关（「信息管理 → 用料与扣料」顶上是同一张卡片） */}
+            {/* 8.0.20：按用料扣库存的开关（ERP「用料与扣料」页顶上是同一张卡片） */}
             <UsageRulesCard />
           </SubPane>
         )}

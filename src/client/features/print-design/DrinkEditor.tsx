@@ -1,14 +1,34 @@
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Download, FileUp } from 'lucide-react';
 import type { DiningAdmin } from '@shared/dining';
-import { drinkMeasures, measureKeys, type DrinkDetails, type DrinkCard } from '@shared/drink-card';
+import { DRINK_IMPORT_TEMPLATE_FILE, drinkMeasures, drinkTones, measureKeys, type DrinkDetails, type DrinkCard, type DrinkImportRecord } from '@shared/drink-card';
 import { api, errorMessage } from '../../lib/api';
 import { usePublication } from './PublicationGate';
 import { DrinkView } from './DrinkPublicPage';
+import { DRINK_IMPORT_URL, DrinkImportDialog } from './DrinkImportDialog';
 type Props = { storeId: number; dirty: { current: boolean } };
+const names = (xs: string[]) => `（${xs.slice(0, 8).join('、')}${xs.length > 8 ? '……' : ''}）`;
+/** 导入以后的一句话：新发布、更新了哪几款，几款不变，跳过几行 */
+const importNotice = ({ last }: DrinkImportRecord) =>
+  last
+    ? `已导入并发布「${last.fileName}」：${[
+        last.published.length ? `新发布 ${last.published.length} 款${names(last.published)}` : '',
+        last.updated.length ? `更新已公开的 ${last.updated.length} 款${names(last.updated)}` : '',
+        last.unchanged ? `${last.unchanged} 款不变` : '',
+        last.skipped ? `跳过有问题的 ${last.skipped} 行` : '',
+      ]
+        .filter(Boolean)
+        .join('，')}`
+    : '';
 export function DrinkEditor({ storeId, dirty }: Props) {
   const list = useQuery({ queryKey: ['print-drinks', storeId], queryFn: () => api.get<DiningAdmin>('/api/admin/dining') });
+  const client = useQueryClient();
   const [picked, select] = useState<number>();
+  const [importing, showImport] = useState(false);
+  // 导入以后重新读当前这一款（丢掉编辑页里的旧资料）
+  const [round, reload] = useState(0);
+  const [notice, say] = useState('');
   const items = list.data?.items.filter((i) => i.slot.outlet === 'water' && !i.technicianRequired) ?? [];
   const id = picked ?? items[0]?.id;
   if (!id) return <p>{list.error ? errorMessage(list.error) : list.isPending ? '读取中…' : '请先在餐饮设置添加在售水吧饮品。'}</p>;
@@ -33,8 +53,44 @@ export function DrinkEditor({ storeId, dirty }: Props) {
           ))}
         </select>
         每款饮品共用一个码，顾客无需登录。
+        <span className="tp-tools">
+          <a className="tp-link" href={DRINK_IMPORT_URL + '/template'} download={DRINK_IMPORT_TEMPLATE_FILE} data-testid="drink-template">
+            <Download />
+            下载导入模板
+          </a>
+          <button
+            data-testid="drink-import-open"
+            onClick={() => {
+              // 导入成功后重新读这一款，编辑页里没保存的修改会丢：先问；取消导入的话修改还在
+              if (!dirty.current || window.confirm('导入后会重新读取饮品资料，当前饮品尚未保存的修改将放弃。继续？')) {
+                say('');
+                showImport(true);
+              }
+            }}
+          >
+            <FileUp />
+            批量导入
+          </button>
+        </span>
       </div>
-      <Card key={id} id={id} storeId={storeId} dirty={dirty} />
+      {notice && (
+        <p className="tp-notice" role="status" data-testid="drink-import-notice">
+          {notice}
+        </p>
+      )}
+      <DrinkImportDialog
+        open={importing}
+        storeId={storeId}
+        onClose={() => showImport(false)}
+        onDone={(record) => {
+          showImport(false);
+          dirty.current = false;
+          say(importNotice(record));
+          client.removeQueries({ queryKey: ['print-drink', storeId] });
+          reload((n) => n + 1);
+        }}
+      />
+      <Card key={id + '-' + round} id={id} storeId={storeId} dirty={dirty} />
     </div>
   );
 }
@@ -82,10 +138,11 @@ function Card({ id, storeId, dirty }: Props & { id: number }) {
           <label>
             杯身配色
             <select value={d.tone} onChange={(e) => edit({ tone: e.target.value as DrinkDetails['tone'] })}>
-              <option value="coconut">椰白</option>
-              <option value="tea">青茶</option>
-              <option value="coffee">咖啡</option>
-              <option value="fruit">果橙</option>
+              {Object.entries(drinkTones).map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
             </select>
           </label>
         </div>

@@ -170,7 +170,7 @@ describe('目录列出物品资料里的物品（ES37）', () => {
     return Number((r.body as { id: number }).id);
   };
 
-  it('在用的受管物品没有报价、没有库存也列出来（空报价、没有价）；排在能下单的后面；停用的、候选物料不列；比价接口给空报价', async () => {
+  it('在用的库存物料没有报价、没有库存也列出来（空报价、没有价）；排在能下单的后面；停用的、候选物料不列；比价接口给空报价', async () => {
     const s = await listed((await sku()).id);
     const stamp = randomUUID().slice(0, 6).toUpperCase();
     const bare = await make(`E${stamp}A`);
@@ -186,7 +186,7 @@ describe('目录列出物品资料里的物品（ES37）', () => {
     const at = (id: number) => items.findIndex((i) => i.material.id === id);
     for (const id of [bare, drafted]) expect(items[at(id)], `物品 ${id} 应该在目录里`).toMatchObject({ offers: [], fromGrossCents: null, purchasable: 0 });
     expect(at(off), '停用的不列').toBe(-1);
-    expect(at(candidate), '候选物料（不受管）不列').toBe(-1);
+    expect(at(candidate), '候选物料（不是库存物料）不列').toBe(-1);
     // 能下单的排前面，没有报价的排最后（同一档里照分类、编码）
     const withSku = at(mat.id);
     expect(items[withSku]!.offers.some((o) => o.skuId === s.id)).toBe(true);
@@ -210,7 +210,9 @@ describe('提交', () => {
     const req = r.body.request;
     expect(req).toMatchObject({ source: 'mall', priority: 'high', contactName: '王小明', budgetProject: '布草消耗预算' });
     expect(req.externalNo).toMatch(/^YZ-/);
-    expect(req.lines[0]).toMatchObject({ materialId: mat.id, supplier: { id: supA }, priceVersion: 'V1', refPriceCents: 1130 });
+    // 下单人暂时看不到价格（店主 2026-12-13，shared/request-prices.ts）：部门申购拿到的含税参考价是空的，采购看到的照旧
+    expect(req.lines[0]).toMatchObject({ materialId: mat.id, supplier: { id: supA }, priceVersion: 'V1', refPriceCents: null });
+    expect((await api(ctx.app, buyer, 'GET', `/api/erp/requests/${req.id}`)).body.lines[0]).toMatchObject({ materialId: mat.id, refPriceCents: 1130 });
     const checks = await requestChecks(ctx.sql);
     expect(checks[0]!.ok, checks[0]!.detail).toBe(true);
     // ERP 的填单页改不了商城的单
@@ -400,11 +402,16 @@ describe('SKU 的边界（Codex 审查）', () => {
     const sHighMoq = await listed((await sku({ supplierId: supB, priceCents: 900, taxRateBp: 1300, freightCents: 0, moqMilli: q(50), leadDays: 3 })).id);
     const r = await api(ctx.app, reqA, 'GET', `/api/erp/shop/offers?materialId=${mat.id}&qtyMilli=${q(10)}&storeId=${storeId}`);
     expect(r.status, JSON.stringify(r.body)).toBe(200);
-    const offers = r.body.offers as { skuId: number; purchasable: boolean; blockReason: string | null; totalCents: number }[];
+    type OfferRow = { skuId: number; purchasable: boolean; blockReason: string | null; totalCents: number | null };
+    const offers = r.body.offers as OfferRow[];
     const freeRow = offers.find((o) => o.skuId === sFree.id)!;
     const moqRow = offers.find((o) => o.skuId === sHighMoq.id)!;
-    expect(freeRow).toMatchObject({ purchasable: true, blockReason: null, totalCents: 11_300 });
-    expect(moqRow).toMatchObject({ purchasable: false, blockReason: 'below_moq', totalCents: 10_170 });
+    // 下单人暂时看不到价格（店主 2026-12-13，shared/request-prices.ts）：能不能买、为什么不能照给，金额是空的；采购看到的金额照旧
+    expect(freeRow).toMatchObject({ purchasable: true, blockReason: null, totalCents: null });
+    expect(moqRow).toMatchObject({ purchasable: false, blockReason: 'below_moq', totalCents: null });
+    const seen = (await api(ctx.app, buyer, 'GET', `/api/erp/shop/offers?materialId=${mat.id}&qtyMilli=${q(10)}&storeId=${storeId}`)).body.offers as OfferRow[];
+    expect(seen.find((o) => o.skuId === sFree.id)).toMatchObject({ purchasable: true, blockReason: null, totalCents: 11_300 });
+    expect(seen.find((o) => o.skuId === sHighMoq.id)).toMatchObject({ purchasable: false, blockReason: 'below_moq', totalCents: 10_170 });
     // 提高到 50：高起订量行解锁
     const r50 = await api(ctx.app, reqA, 'GET', `/api/erp/shop/offers?materialId=${mat.id}&qtyMilli=${q(50)}&storeId=${storeId}`);
     expect((r50.body.offers as { skuId: number; purchasable: boolean; blockReason: string | null }[]).find((o) => o.skuId === sHighMoq.id)).toMatchObject({
@@ -669,8 +676,13 @@ describe('SKU 的边界（Codex 审查）', () => {
       .trim()
       .split(/\r?\n/);
     expect(lines).toHaveLength(2);
-    expect(lines[0]).toContain('需求单号,门店,部门,预估金额（元）,状态,紧急程度,更新时间,摘要');
+    // 下单人暂时看不到价格（店主 2026-12-13，shared/request-prices.ts）：部门申购导出的表没有「预估金额（元）」一列，店主导出的照旧
+    expect(lines[0]).toContain('需求单号,门店,部门,状态,紧急程度,更新时间,摘要');
+    expect(lines[0]).not.toContain('预估金额');
     expect(lines[1]).toContain(docNo);
+    const bossExp = await ctx.app.inject({ method: 'GET', url: `/api/erp/shop/requests/export?scope=pool&q=${encodeURIComponent(tag)}`, headers: { cookie: boss } });
+    expect(bossExp.statusCode).toBe(200);
+    expect(bossExp.body.replace(/^\uFEFF/, '').split(/\r?\n/)[0]).toContain('需求单号,门店,部门,预估金额（元）,状态,紧急程度,更新时间,摘要');
     // 普通申购人无权导出需求池
     expect((await api(ctx.app, reqA, 'GET', '/api/erp/shop/requests/export?scope=pool')).status).toBe(403);
 
@@ -853,7 +865,7 @@ describe('商品图（8.1.50，迁移 510）', () => {
     expect((await api(ctx.app, keeper, 'GET', '/api/erp/shop/materials')).status).toBe(403);
     // 部门申购既没有「物料档案」也不是采购：取不到编号
     expect((await api(ctx.app, reqA, 'GET', `/api/erp/shop/materials/${mat.id}/images`)).status).toBe(403);
-    // 不是受管物料、没有这样物料：404
+    // 不是库存物料、没有这样物料：404
     const [untracked] = await ctx.sql<{ id: number }[]>`SELECT id FROM materials WHERE NOT tracked ORDER BY id LIMIT 1`;
     if (untracked) expect((await api(ctx.app, boss, 'GET', `/api/erp/shop/materials/${untracked.id}/images`)).status).toBe(404);
     expect((await api(ctx.app, boss, 'GET', '/api/erp/shop/materials/99999999/images')).status).toBe(404);
@@ -905,7 +917,16 @@ describe('部门日额度（8.1.55，店主 K27-4「用 1 万」）', () => {
 
     const over = await api(ctx.app, reqB, 'POST', '/api/erp/shop/requests', { ...header({ paymentIntent: 'dept_petty' }), kind: 'catalog', lines });
     expect(over.status).toBe(422);
-    expect(over.body.error).toMatchObject({ code: 'DEPT_DAILY_QUOTA', details: { limitCents: 1_000_000, takenCents: 600_000, requestCents: 600_000 } });
+    // 下单人暂时看不到价格（店主 2026-12-13，shared/request-prices.ts）：照样拦；原因里只写日额度的上限，今日已用、本单多少钱不写，明细里的金额是空的
+    expect(over.body.error).toMatchObject({ code: 'DEPT_DAILY_QUOTA', details: { limitCents: null, takenCents: null, requestCents: null } });
+    expect(over.body.error.message).toContain('10,000');
+    expect(over.body.error.message).not.toContain('6,000');
+    // 看得到价的人（店主替水吧提同样的一单）：数额照旧写明
+    const deptB = Number((await ctx.sql<{ id: number }[]>`SELECT id FROM departments WHERE name = '水吧'`)[0]!.id);
+    const seen = await api(ctx.app, boss, 'POST', '/api/erp/shop/requests', { ...header({ paymentIntent: 'dept_petty', departmentId: deptB }), kind: 'catalog', lines });
+    expect(seen.status).toBe(422);
+    expect(seen.body.error).toMatchObject({ code: 'DEPT_DAILY_QUOTA', details: { limitCents: 1_000_000, takenCents: 600_000, requestCents: 600_000 } });
+    expect(seen.body.error.message).toContain('今日已用 ¥6,000');
 
     const direct = await api(ctx.app, reqB, 'POST', '/api/erp/shop/requests', { ...header({ paymentIntent: 'company_direct' }), kind: 'catalog', lines });
     expect(direct.status, JSON.stringify(direct.body)).toBe(201);

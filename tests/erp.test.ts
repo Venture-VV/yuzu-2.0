@@ -89,6 +89,8 @@ describe('ERP 模块开关', () => {
         ['inventory', false, false],
         // 信息管理（2026-12-09）依赖库存（档案的接口是库存的）
         ['info', true, false],
+        // 用料与扣料（2026-12-13 从信息管理拎成单独一项）依赖库存（接口是库存的）
+        ['usage', true, false],
         ['purchasing', true, false],
         ['requests', true, false],
         // 采购商城（8.1.32）依赖采购需求单

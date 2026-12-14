@@ -22,7 +22,7 @@ function outstanding(prefix: string, storeId: number): Pending | null {
     !request?.body ||
     request.body.storeId !== storeId ||
     name !== prefix + request.body.clientKey ||
-    !/^\/api\/admin\/(?:print-design\/(compact|portrait|water|fruit|checkout)|dining\/drinks\/[1-9]\d*)$/.test(request.url)
+    !/^\/api\/admin\/(?:print-design\/(compact|portrait|water|fruit|checkout)|dining\/drinks\/(?:[1-9]\d*|import))$/.test(request.url)
   )
     throw Error('待确认记录损坏');
   return request;

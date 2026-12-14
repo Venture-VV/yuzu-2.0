@@ -22,6 +22,7 @@ import {
   LineChart,
   Monitor,
   Package,
+  PackageMinus,
   ReceiptText,
   ShieldCheck,
   Shirt,
@@ -57,6 +58,7 @@ import { ErrorBoundary } from '../../components/ErrorBoundary';
 const ICONS: Record<ErpModuleKey, LucideIcon> = {
   inventory: Boxes,
   info: Archive,
+  usage: PackageMinus,
   purchasing: ShoppingCart,
   requests: ClipboardList,
   shop: Store,
@@ -146,7 +148,7 @@ export function ErpShell() {
     enabled: access.modules.includes('bank') && can('payable.read'),
     refetchInterval: 300_000,
   });
-  // 供应链（8.0.7）：库存——待滞、临期与过期的批次；采购——待准入的供应商、快到期与过期的证照
+  // 供应链（8.0.7）：库存——久未出库的物料、快过期与已过期的批次；采购——待准入的供应商、快到期与过期的证照
   const supplyTodo = useQuery({
     queryKey: ['inv', 'supply-todo'],
     queryFn: () => api.get<SupplyTodo>('/api/inventory/supply-todo'),

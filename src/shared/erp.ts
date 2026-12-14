@@ -7,6 +7,7 @@ import type { Permission } from './permissions';
 export const ERP_MODULE_KEYS = [
   'inventory',
   'info',
+  'usage',
   'purchasing',
   'requests',
   'shop',
@@ -56,7 +57,7 @@ export const ERP_MODULES: Record<ErpModuleKey, ErpModuleDef> = {
   inventory: {
     label: '库存',
     group: '供应链',
-    description: '总仓与部门小仓两级库存；期初、收货、领料、退回、报损、盘点；库存报表',
+    description: '总仓与部门小仓两级库存；初始库存、收货、领料、退回、报损、盘点；库存报表',
     path: '/inventory',
     pages: ['/inventory'],
     apis: ['/api/inventory'],
@@ -71,9 +72,23 @@ export const ERP_MODULES: Record<ErpModuleKey, ErpModuleDef> = {
   info: {
     label: '信息管理',
     group: '供应链',
-    description: '物料档案、供应商档案、商城 SKU 维护、部门档案、用料与扣料（菜品与项目扣哪些物料）；档案停用而不删除，历史单据始终可追溯',
+    description: '物料档案、供应商档案、商城 SKU 维护、部门档案；档案停用而不删除，历史单据始终可追溯',
     path: '/erp/info',
     pages: ['/erp/info'],
+    apis: [],
+    perms: ['inventory.read'],
+    defaultEnabled: true,
+    requires: ['inventory'],
+  },
+  // 用料与扣料（店主 2026-12-13「用料与扣料这个帮我拎出来放在成本卡上面」，docs/ERP_SUPPLY_1209.md 第 26 节）：
+  // 原来是「信息管理」的一个页签，拎出来做成导航里单独的一项，排在「成本卡」上面。页面还是原来那一页，
+  // 接口照旧是库存的（/api/inventory/usage、/api/inventory/recipes，跟着库存模块拦），这里不另列接口
+  usage: {
+    label: '用料与扣料',
+    group: '供应链',
+    description: '菜品、项目卖出去时扣哪些物料、扣多少（配方与损耗），待扣料与最近的扣料记录；出品或结账时自动扣库存',
+    path: '/erp/usage',
+    pages: ['/erp/usage'],
     apis: [],
     perms: ['inventory.read'],
     defaultEnabled: true,
@@ -133,7 +148,7 @@ export const ERP_MODULES: Record<ErpModuleKey, ErpModuleDef> = {
   deptStock: {
     label: '本部门小仓',
     group: '供应链',
-    description: '部门自己的小仓：结存、签收仓库登记的领料、急采与补采购单、本部门的期初、耗用、报损、盘点；财务成本岗可看所有部门、给部门盘点（v0.7.11，飞书需求 RQ-002）',
+    description: '部门自己的小仓：结存、签收仓库登记的领料、急采与补采购单、本部门的初始库存、耗用、报损、盘点；财务成本岗可看所有部门、给部门盘点（v0.7.11，飞书需求 RQ-002）',
     path: '/erp/dept-stock',
     pages: ['/erp/dept-stock'],
     apis: ['/api/erp/dept-stock'],
@@ -345,8 +360,8 @@ export const ERP_MODULES: Record<ErpModuleKey, ErpModuleDef> = {
 export const ERP_NAV_GROUPS: readonly { key: string; title: string; modules: readonly ErpModuleKey[] }[] = [
   { key: 'approvals', title: '审批', modules: ['approvals'] },
   // 采购商城排第一（店主 2026-11-26：「采购商城是目前进采购的第一项」，8.1.50）
-  // 信息管理（2026-12-09）排在库存后面
-  { key: 'supply', title: '供应链', modules: ['shop', 'inventory', 'info', 'purchasing', 'requests', 'deptStock', 'assets', 'linen', 'costCards'] },
+  // 信息管理（2026-12-09）排在库存后面；用料与扣料（2026-12-13 从信息管理拎出来）排在成本卡上面
+  { key: 'supply', title: '供应链', modules: ['shop', 'inventory', 'info', 'purchasing', 'requests', 'deptStock', 'assets', 'linen', 'usage', 'costCards'] },
   { key: 'finance', title: '财务', modules: ['payments', 'payables', 'expenses', 'invoices', 'salesInvoices', 'receivables', 'bank'] },
   { key: 'contracts', title: '合同', modules: ['contracts'] },
   // 已经挪到后台的：页面不在 ERP 里。8.0.18 在 ERP 导航里各留了一条跳转，8.0.19 去掉；这一组留着是为了「每个模块都有归属」，
@@ -354,8 +369,10 @@ export const ERP_NAV_GROUPS: readonly { key: string; title: string; modules: rea
   { key: 'moved', title: '已挪到后台', modules: ['revenue', 'canteen', 'patrol'] },
 ];
 
-/** 信息管理的地址（2026-12-09 需求 4）：页签写进地址，/erp/info 是 SKU 维护（2026-12-10 物料档案并进来），/erp/info/suppliers、departments、usage */
+/** 信息管理的地址（2026-12-09 需求 4）：页签写进地址，/erp/info 是 SKU 维护（2026-12-10 物料档案并进来），/erp/info/suppliers、departments */
 export const INFO_PATH = '/erp/info';
+/** 用料与扣料的地址（2026-12-13 从信息管理的页签拎成单独一项）：旧地址 /erp/info/usage、/inventory/usage 跳过来 */
+export const USAGE_PATH = '/erp/usage';
 
 /**
  * 物料档案的入口（店主 2026-12-09《ERP 供应链模块优化》需求 1，docs/ERP_SUPPLY_1209.md；2026-12-10 起是「SKU 维护」的物品资料）：采购商城原来的「物料主档」与库存的物料档案去重，

@@ -238,6 +238,8 @@ export type AuditAction =
   | 'dining_table_saved'
   // 2026-12-11：桌台批量导入
   | 'dining_tables_imported'
+  // 饮品扫码页资料批量导入（店主 2026-12-14，docs/PRINT_DESIGN.md 第 2 节）
+  | 'drink_cards_imported'
   // 菜单配置第 2 批：分区（增改、停用、自助开关、排序、删除）
   | 'dining_zone_saved'
   | 'dining_zone_deleted'

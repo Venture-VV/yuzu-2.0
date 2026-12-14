@@ -20,7 +20,7 @@ import { ErpPendingPanel } from '../../components/ErpPendingPanel';
 import { useToast } from '../../components/Toast';
 import { Button, ConfirmCheck, Notice } from '../../components/ui';
 import { PriorityDot } from './parts';
-import { useInvalidateRequests } from './queries';
+import { useInvalidateRequests, useRequestMeta } from './queries';
 
 export function RequestSheetImportPage() {
   const can = useCan();
@@ -36,6 +36,8 @@ export function RequestSheetImportPage() {
   const selection = useRef(0);
   const [busy, setBusy] = useState<'read' | 'preview' | 'apply' | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // 下单人暂时看不到价格（2026-12-09 需求 1）：核对表里不出「参考单价」一列
+  const seesPrices = useRequestMeta().data?.me.seesPrices !== false;
   if (!can('request.create')) return <Navigate to="/erp/requests" replace />;
 
   const reset = () => {
@@ -258,7 +260,17 @@ export function RequestSheetImportPage() {
                     ),
                   },
                   { key: 'needBy', header: '期望到货', cellClassName: 'num whitespace-nowrap', cell: (r) => r.needBy ?? '—' },
-                  { key: 'refPrice', header: '参考单价', numeric: true, cellClassName: 'whitespace-nowrap', cell: (r) => (r.refPriceCents !== null ? `¥${formatAmount(r.refPriceCents)}` : '—') },
+                  ...(seesPrices
+                    ? [
+                        {
+                          key: 'refPrice',
+                          header: '参考单价',
+                          numeric: true,
+                          cellClassName: 'whitespace-nowrap',
+                          cell: (r: DeptSheetPreview['rows'][number]) => (r.refPriceCents !== null ? `¥${formatAmount(r.refPriceCents)}` : '—'),
+                        },
+                      ]
+                    : []),
                   { key: 'issues', header: '问题', headerClassName: 'w-[36%]', cellClassName: 'text-[12.5px] font-semibold text-clay', cell: (r) => r.issues.join('；') },
                 ]}
               />

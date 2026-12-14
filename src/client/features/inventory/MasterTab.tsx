@@ -47,7 +47,7 @@ import { profileForm, profilePayload, SupplierProfileFields, SupplierProfileSumm
 import { usePurchaseRules } from '../purchasing/queries';
 import { MaterialImagesSection, MaterialShopPending, MaterialShopToolbar, useMaterialShopTools } from './MaterialExtras';
 import { CategoryCascader } from './CategoryCascader';
-import { categoryTree, inCategory, validPick, type CategoryPick } from './materialCategories';
+import { categoryTree, inCategory, materialsInView, validPick, type CategoryPick } from './materialCategories';
 import { SupplierShopSection, useShopQuoteAccess, useShopSupplierRows } from '../shop/SupplierShopSection';
 
 export type MasterSectionKey = 'materials' | 'suppliers' | 'departments';
@@ -93,16 +93,21 @@ function Materials({ editable, quotes }: { editable: boolean; quotes?: MaterialQ
     setEditing('new');
     setParams({}, { replace: true });
   }, [params, editable, setParams]);
+  // 列表只列在用的（店主 2026-12-13，LS13，docs/CONVENTIONS.md 第 4 节）：停用的默认不列、不算进分类与「全部」的件数，点「已停用 N」单独看
+  const [inactiveOnly, setInactiveOnly] = useState(false);
+  const inactiveCount = (materials.data ?? []).filter((m) => !m.active).length;
+  const inactiveOn = inactiveOnly && inactiveCount > 0;
+  const pool = useMemo(() => materialsInView(materials.data ?? [], inactiveOn), [materials.data, inactiveOn]);
   // 分类下拉（店主 2026-12-11，ES31；一级一级选，ES34）：与搜索一起筛；选的分类已经没有了（改了分类）回到全部
   const [catPick, setCatPick] = useState<CategoryPick>('');
-  const tree = useMemo(() => categoryTree(materials.data ?? []), [materials.data]);
+  const tree = useMemo(() => categoryTree(pool), [pool]);
   const cat = validPick(tree, catPick);
   // 新编号待确认（店主 2026-12-11，ES35）：先用原物品编号导入、备注开头记了这几个字的，单独筛出来看还有几样没定
   const [pendingOnly, setPendingOnly] = useState(false);
-  const pendingCount = (materials.data ?? []).filter((m) => hasPendingCode(m.note)).length;
+  const pendingCount = pool.filter((m) => hasPendingCode(m.note)).length;
   const pendingOn = pendingOnly && pendingCount > 0;
-  const filtered = !!q.trim() || !!cat || pendingOn;
-  const list = (materials.data ?? []).filter(
+  const filtered = !!q.trim() || !!cat || pendingOn || inactiveOn;
+  const list = pool.filter(
     (m) =>
       inCategory(m.category, cat) &&
       (!pendingOn || hasPendingCode(m.note)) &&
@@ -112,7 +117,7 @@ function Materials({ editable, quotes }: { editable: boolean; quotes?: MaterialQ
     'material',
     list.map((m) => m.id),
   );
-  // 批量改分类（2026-12-09 需求 1，从采购商城「物料主档」挪过来）：只勾受管物料
+  // 批量改分类（2026-12-09 需求 1，从采购商城「物料主档」挪过来）：只勾库存物料
   const shopTools = useMaterialShopTools();
   const [picked, setPicked] = useState<number[]>([]);
   const togglePick = (id: number) => setPicked((ids) => (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]));
@@ -130,7 +135,7 @@ function Materials({ editable, quotes }: { editable: boolean; quotes?: MaterialQ
             className="h-9 w-full rounded-md border border-line-strong bg-card pr-3 pl-9 text-[13px] outline-none focus:border-pine"
           />
         </div>
-        <CategoryCascader tree={tree} total={materials.data?.length ?? 0} value={cat} onChange={setCatPick} disabled={!materials.data} className="w-48" testId="material-category-filter" />
+        <CategoryCascader tree={tree} total={pool.length} value={cat} onChange={setCatPick} disabled={!materials.data} className="w-48" testId="material-category-filter" />
         {pendingCount > 0 && (
           <button
             type="button"
@@ -143,6 +148,20 @@ function Materials({ editable, quotes }: { editable: boolean; quotes?: MaterialQ
             )}
           >
             新编号待确认 {pendingCount}
+          </button>
+        )}
+        {inactiveCount > 0 && (
+          <button
+            type="button"
+            aria-pressed={inactiveOn}
+            onClick={() => setInactiveOnly((v) => !v)}
+            data-testid="material-inactive-filter"
+            className={cn(
+              'tap relative h-9 rounded-md px-3 text-[13px] font-semibold whitespace-nowrap transition-colors',
+              inactiveOn ? 'bg-ink text-paper' : 'border border-line-strong bg-card text-ink-2 hover:border-ink-3',
+            )}
+          >
+            已停用 {inactiveCount}
           </button>
         )}
         <span className="flex-1" />
@@ -174,8 +193,8 @@ function Materials({ editable, quotes }: { editable: boolean; quotes?: MaterialQ
         rowKey={(m) => m.id}
         onRowClick={editable ? (m) => setEditing(m) : undefined}
         rowClassName={(m) => (!m.active ? 'opacity-55' : undefined)}
-        empty={filtered ? '没有符合条件的物品' : '还没有物品资料'}
-        emptyDescription={filtered ? '换个分类或关键词再找。' : '先建立首批试点物料：明确名称、规格、库存单位与采购包装换算。'}
+        empty={filtered ? '没有符合条件的物品' : inactiveCount > 0 ? '没有在用的物品' : '还没有物品资料'}
+        emptyDescription={filtered ? '换个分类或关键词再找。' : inactiveCount > 0 ? '停用的点上面「已停用」看。' : '先建立首批试点物料：明确名称、规格、库存单位与采购包装换算。'}
         emptyAction={
           filtered ? (
             <Button
@@ -184,6 +203,7 @@ function Materials({ editable, quotes }: { editable: boolean; quotes?: MaterialQ
                 setQ('');
                 setCatPick('');
                 setPendingOnly(false);
+                setInactiveOnly(false);
               }}
               data-testid="material-filter-clear"
             >
@@ -292,7 +312,7 @@ function Materials({ editable, quotes }: { editable: boolean; quotes?: MaterialQ
             headerClassName: 'w-[110px]',
             cell: (m) => (
               <span className="flex flex-wrap gap-1">
-                {!m.tracked ? <Badge tone="lake">候选</Badge> : m.active ? <Badge tone="pine">受管</Badge> : <Badge>已停用</Badge>}
+                {!m.tracked ? <Badge tone="lake">候选</Badge> : m.active ? <Badge tone="pine">库存物料</Badge> : <Badge>已停用</Badge>}
                 {m.replenishMode === 'on_demand' && <Badge tone="lake">按需采购</Badge>}
                 {m.replenishMode === 'stock' && <Badge tone="lake">常备</Badge>}
                 {m.counterUse && <Badge tone="lake">台面日耗品</Badge>}
@@ -350,7 +370,7 @@ export function MaterialDialog({
     setError(null);
   }
   const m = editing && editing !== 'new' ? editing : null;
-  // 任何一个仓有流水（部门小仓的期初、急采也算）就不能再改库存单位（v0.7.11）；小数位只能增加（例如改成称重，v0.7.13）
+  // 任何一个仓有流水（部门小仓的初始库存、急采也算）就不能再改库存单位（v0.7.11）；小数位只能增加（例如改成称重，v0.7.13）
   const unitLocked = !!m?.anyMoves;
   const minDecimals = unitLocked && m ? m.decimals : 0;
   const set = (p: Partial<typeof form>) => setForm((f) => ({ ...f, ...p }));
@@ -605,7 +625,7 @@ export function MaterialDialog({
             />
             <span>
               <span className="font-bold">效期管理</span>
-              <span className="block text-[12px] text-ink-3">食品、药品、化学品等：收货时填批号与到期日，库存「待滞与临期」里看快到期的批次（先进先出推算剩下的是哪几批）</span>
+              <span className="block text-[12px] text-ink-3">食品、药品、化学品等：收货时填批号与到期日，库存「久未出库与快过期」里看快过期的批次（先进先出推算剩下的是哪几批）</span>
               {form.expiryTracked && (
                 <span className="mt-1 flex items-center gap-1.5">
                   保质期
@@ -637,7 +657,7 @@ export function MaterialDialog({
             onChange={(v) => set({ tracked: v === 'on' })}
             className="w-full"
             options={[
-              { value: 'on', label: '受管物料' },
+              { value: 'on', label: '库存物料（管库存）' },
               { value: 'off', label: '候选（暂不管）', disabled: unitLocked },
             ]}
           />

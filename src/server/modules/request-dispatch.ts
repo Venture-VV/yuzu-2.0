@@ -437,7 +437,7 @@ export async function issueDispatch(deps: Deps, lineId: number, raw: unknown, ac
     if (!l) throw notFound('这一行申请不存在');
     if (l.terminated || l.status === 'rejected' || l.status === 'cancelled') throw conflict('REQUEST_ENDED', `需求单 ${l.docNo} 已终止，不再发配`);
     if (!DISPATCHABLE.has(l.status)) throw conflict('REQUEST_NOT_APPROVED', `需求单 ${l.docNo} 还没审核通过，通过以后再发配`);
-    if (l.materialId === null || !l.materialActive) throw unprocessable('NO_MATERIAL', `「${l.name}」还没对应到在用的受管物料（转采购单时会定），定了以后才能从总仓发`);
+    if (l.materialId === null || !l.materialActive) throw unprocessable('NO_MATERIAL', `「${l.name}」还没对应到在用的库存物料（转采购单时会定），定了以后才能从总仓发`);
     const pending = Number(l.appliedMilli) - Number(l.issuedMilli);
     if (pending <= 0) throw conflict('DISPATCH_DONE', `「${l.name}」已经发齐了`);
     if (input.qtyMilli > pending) throw unprocessable('DISPATCH_EXCEEDS', `「${l.name}」最多再发 ${formatQty(pending)} ${l.unit}（待发配量）`);

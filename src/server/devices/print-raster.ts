@@ -1,14 +1,38 @@
 import { EscPos } from './escpos';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
-import { readdirSync } from 'node:fs';
 import { PRINT_PAYLOAD_MAX_BYTES } from '@shared/devices';
 import type { PrintLayout, PaperData } from '@shared/print-design';
 import { rectangles, paint } from '@shared/print-painter';
 
 // 只有启用定制版式时才加载绘图引擎，短缺字体或过长单据继续使用原生指令。
 const load = createRequire(import.meta.url);
-let ready = false;
+// 朱雀网页字体每 256 个码位一个文件。同名字体在 Canvas 中不会按 unicode-range
+// 自动拼成一套，量得出字宽也可能画不出字。每片用独立别名，按行选取并复用。
+type FontRegistry = typeof import('@napi-rs/canvas').GlobalFonts;
+function fontResolver(fonts: FontRegistry) {
+  if (fonts.has('Heiti TC') || fonts.has('Noto Sans CJK SC')) return null;
+  const dir = join(dirname(load.resolve('@free-fonts/zhuque-fangsong/package.json')), 'fonts');
+  const aliases = new Map<number, string>();
+  return (text: string) => {
+    const names = new Set<string>();
+    for (const char of text) {
+      const page = char.codePointAt(0)! & ~255;
+      let alias = aliases.get(page);
+      if (!alias) {
+        const suffix = page.toString(16).padStart(6, '0');
+        alias = 'Zhuque' + suffix;
+        // 缺片时让 printRaster 回到原生指令，避免把缺字位图当成成功。
+        if (!fonts.registerFromPath(join(dir, 'ZhuqueFangsong-400-' + suffix + '.woff2'), alias)) throw new Error('缺少打印字体分片 ' + suffix);
+        aliases.set(page, alias);
+      }
+      names.add(alias);
+    }
+    return [...names].join(', ');
+  };
+}
+let resolveFont: ReturnType<typeof fontResolver> | undefined;
+
 export function printRaster(layout: PrintLayout, values: PaperData) {
   const { width, height } = rectangles(layout, values);
   const trim = layout.type === 'portrait' ? 8 : 0;
@@ -16,16 +40,9 @@ export function printRaster(layout: PrintLayout, values: PaperData) {
   if (height > 4096) return null;
   try {
     const { createCanvas, GlobalFonts, Path2D } = load('@napi-rs/canvas') as typeof import('@napi-rs/canvas');
-    if (!ready) {
-      if (!GlobalFonts.has('Heiti TC') && !GlobalFonts.has('Noto Sans CJK SC')) {
-        const dir = join(dirname(load.resolve('@free-fonts/zhuque-fangsong/package.json')), 'fonts');
-        for (const file of readdirSync(dir)) if (file.endsWith('.woff2')) GlobalFonts.registerFromPath(join(dir, file));
-        if (!GlobalFonts.has('Zhuque Fangsong (technical preview)')) return null;
-      }
-      ready = true;
-    }
+    if (resolveFont === undefined) resolveFont = fontResolver(GlobalFonts);
     const ctx = createCanvas(width, height).getContext('2d');
-    const issue = paint(ctx as unknown as CanvasRenderingContext2D, layout, values, Path2D as unknown as typeof globalThis.Path2D);
+    const issue = paint(ctx as unknown as CanvasRenderingContext2D, layout, values, Path2D as unknown as typeof globalThis.Path2D, resolveFont);
     if (issue) return null;
     const rgba = ctx.getImageData(trim, 0, printable, height).data;
     const bytes = new Uint8Array((printable * height) / 8);

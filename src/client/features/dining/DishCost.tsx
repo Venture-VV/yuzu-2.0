@@ -1,10 +1,10 @@
 // 8.1.41 菜品管理里的成本卡与毛利（docs/V8141.md 第 2 节）：价格下面一行小字。
-// 成本卡在「信息管理 → 用料与扣料」里配；这里只读，有「查看库存」权限的点得过去。
+// 成本卡在「用料与扣料」（2026-12-13 起是 ERP 导航里单独的一项）里配；这里只读，有「查看库存」权限的点得过去。
 
 import { Link } from 'react-router';
 import { dishMarginBp, marginText, type DishCostRow } from '@shared/dish-cost';
 import type { DishRow } from '@shared/dishes';
-import { INFO_PATH } from '@shared/erp';
+import { USAGE_PATH } from '@shared/erp';
 import { formatYuan } from '@shared/money';
 import { useCan } from '../../lib/session';
 
@@ -17,7 +17,7 @@ export function DishCostText({ d, row, canSeeCost }: { d: DishRow; row: DishCost
   if (!row.hasRecipe) {
     const text = <span className="text-[12px] font-semibold text-clay">没有成本卡</span>;
     return can('inventory.read') ? (
-      <Link to={`${INFO_PATH}/usage`} className="underline-offset-2 hover:underline" data-testid={`dish-cost-${d.name}`}>
+      <Link to={USAGE_PATH} className="underline-offset-2 hover:underline" data-testid={`dish-cost-${d.name}`}>
         {text}
       </Link>
     ) : (

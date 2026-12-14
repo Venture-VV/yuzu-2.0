@@ -68,6 +68,7 @@ import { docDateSchema, logApproval } from './inventory/common';
 import { loadPurchaseRules } from './inventory/purchase-rules';
 import { deptDailyQuota } from './govflow/petty';
 import { enterStockCheck } from './request-stock';
+import { seesRequestPricesNow } from './requester-prices';
 import { fixItemsOf, saveVersion, terminationOf, versionsOf } from './mall-fix';
 import { canConfirmPlan, canSeeDealPrices, CustomSpecInput, requestQuotes, sourcingOwner, terminationAbility } from './mall-pilot';
 import {
@@ -246,17 +247,20 @@ export async function deptPettyToday(db: Db, deptId: number, tz: string, day: st
 }
 
 /** 拟用部门备用金的：在额度锁里（与业财法零星采购同一把）核对日额度，超了拒绝 */
-async function checkDeptPettyQuota(tx: Db, deptId: number | null, lines: { qtyMilli: number; refPriceCents: number | null }[], tz: string, day: string) {
+async function checkDeptPettyQuota(tx: Db, deptId: number | null, lines: { qtyMilli: number; refPriceCents: number | null }[], tz: string, day: string, actor: Actor) {
   if (!deptId) throw unprocessable('DEPARTMENT_REQUIRED', '拟用部门备用金支付要先有所属部门');
   await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`gf_quota:${deptId}`}, 0))`;
   const quota = await deptPettyToday(tx, deptId, tz, day);
   const cents = lines.reduce((sum, l) => sum + Math.round((l.qtyMilli * (l.refPriceCents ?? 0)) / 1000), 0);
   if (quota.taken + cents > quota.limit) {
-    throw unprocessable(
-      'DEPT_DAILY_QUOTA',
-      `超过部门零星采购日额度 ¥${formatAmount(quota.limit)}（今日已用 ¥${formatAmount(quota.taken)}，本单 ¥${formatAmount(cents)}）：请改公司直付，或按业财法走紧急特批`,
-      { limitCents: quota.limit, takenCents: quota.taken, requestCents: cents },
-    );
+    // 看不到价的人（店主 2026-12-13，shared/request-prices.ts）：照样拦，原因里只写日额度的上限（是规定，不是价格），
+    // 不写今日已用、本单多少钱（都是按价格算出来的；details 里的金额由藏价钩子换成空）
+    const why = (await seesRequestPricesNow(tx, actor)) ? `今日已用 ¥${formatAmount(quota.taken)}，本单 ¥${formatAmount(cents)}` : '今日已用的加上本单就超了';
+    throw unprocessable('DEPT_DAILY_QUOTA', `超过部门零星采购日额度 ¥${formatAmount(quota.limit)}（${why}）：请改公司直付，或按业财法走紧急特批`, {
+      limitCents: quota.limit,
+      takenCents: quota.taken,
+      requestCents: cents,
+    });
   }
 }
 
@@ -297,7 +301,7 @@ export async function createMallRequest(
       const deptId = await resolveDepartment(tx, actor, input.departmentId);
       const lines = await withPurposes(tx, input.lines);
       await validateLines(tx, lines, { mall: true });
-      if (input.paymentIntent === 'dept_petty') await checkDeptPettyQuota(tx, deptId, lines, deps.config.timezone, today);
+      if (input.paymentIntent === 'dept_petty') await checkDeptPettyQuota(tx, deptId, lines, deps.config.timezone, today, actor);
       const docNo = await nextDocNo(tx, 'purchase_request', 'XQ', today);
       const approvableOn = await approvableOnFor(tx, deps.config.timezone);
       // 全部需求单都要部门主管确认（店主 2026-11-24）：商城来的不看金额门槛
@@ -823,13 +827,15 @@ export async function exportMallCsv(deps: Deps, actor: Actor, raw: unknown, opts
     if (Number.isNaN(d.getTime())) return iso;
     return d.toLocaleString('sv-SE', { timeZone: tz }).slice(0, 16);
   };
-  const header = ['需求单号', '门店', '部门', '预估金额（元）', '状态', '紧急程度', '更新时间', '摘要'];
+  // 看不到价的人（店主 2026-12-13，shared/request-prices.ts）：导出里没有「预估金额」这一列
+  const seesPrices = await seesRequestPricesNow(deps.sql, actor);
+  const header = ['需求单号', '门店', '部门', ...(seesPrices ? ['预估金额（元）'] : []), '状态', '紧急程度', '更新时间', '摘要'];
   const rows: (string | number)[][] = [
     header,
     ...requests.map((r) => {
       const m = metaById.get(r.id);
       const yuan = m?.hasPrice && m.estimateCents !== null ? formatAmount(Number(m.estimateCents)).replace(/,/g, '') : '';
-      return [r.docNo, m?.storeName ?? '', r.department.name, yuan, r.displayLabel, PRIORITY_LABELS[r.priority], fmtAt(r.progressUpdatedAt), r.summary];
+      return [r.docNo, m?.storeName ?? '', r.department.name, ...(seesPrices ? [yuan] : []), r.displayLabel, PRIORITY_LABELS[r.priority], fmtAt(r.progressUpdatedAt), r.summary];
     }),
   ];
   await writeAudit(deps.sql, {

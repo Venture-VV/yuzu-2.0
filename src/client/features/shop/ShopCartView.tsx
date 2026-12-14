@@ -6,6 +6,7 @@ import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { AlertTriangle, CheckCircle2, Minus, PackageSearch, Plus, Store as StoreIcon, Trash2 } from 'lucide-react';
 import { formatYuan } from '@shared/money';
+import { PRICE_HIDDEN_TEXT } from '@shared/request-prices';
 import { formatQty } from '@shared/quantity';
 import { formatTaxRate, groupShopCart, SHOP_MAX_QTY_MILLI, shopCartCount, type ShopCart, type ShopCatalog } from '@shared/shop';
 import { cn } from '../../lib/utils';
@@ -44,6 +45,8 @@ export function ShopCartView({ c, cart, setCart }: { c: ShopCatalog; cart: ShopC
   }
 
   const summary = groupShopCart(c, cart);
+  // 看不看得到价由服务端说了算（店主 2026-12-13，shared/request-prices.ts）：看不到时目录里的金额是空的，这里不显示单价、运费、小计与合计
+  const seesPrices = c.me.seesPrices;
   const updateQty = (skuId: number, nextMilli: number) => {
     const safe = Math.max(1, Math.min(SHOP_MAX_QTY_MILLI, Math.round(nextMilli)));
     setCart({ ...cart, lines: cart.lines.map((l) => (l.skuId === skuId ? { ...l, qtyMilli: safe } : l)) });
@@ -147,7 +150,7 @@ export function ShopCartView({ c, cart, setCart }: { c: ShopCatalog; cart: ShopC
           {summary.priceChangedSkuIds.length > 1 && (
             <div className="mt-2">
               <Button size="sm" variant="primary" onClick={() => confirmPrice(summary.priceChangedSkuIds)} data-testid="shop-cart-confirm-all-prices">
-                全部确认新价（{summary.priceChangedSkuIds.length} 行）
+                {seesPrices ? '全部确认新价' : '全部确认'}（{summary.priceChangedSkuIds.length} 行）
               </Button>
             </div>
           )}
@@ -164,11 +167,13 @@ export function ShopCartView({ c, cart, setCart }: { c: ShopCatalog; cart: ShopC
                   <StoreIcon className="size-4 text-pine" aria-hidden />
                   <span className="text-[14px] font-bold text-ink">{g.supplierName}</span>
                   <Badge tone="neutral">{g.rows.length} 行</Badge>
-                  <span className="text-[12.5px] text-ink-3">{g.freightCents === 0 ? '包邮' : `运费 ${formatYuan(g.freightCents)}（每次采购一笔）`}</span>
+                  {seesPrices && <span className="text-[12.5px] text-ink-3">{g.freightCents === 0 ? '包邮' : `运费 ${formatYuan(g.freightCents)}（每次采购一笔）`}</span>}
                 </div>
-                <span className="text-[13.5px] font-bold text-ink" data-testid={`shop-cart-group-subtotal-${g.supplierId ?? 'unknown'}`}>
-                  组小计 {formatYuan(g.subtotalCents)}
-                </span>
+                {seesPrices && (
+                  <span className="text-[13.5px] font-bold text-ink" data-testid={`shop-cart-group-subtotal-${g.supplierId ?? 'unknown'}`}>
+                    组小计 {formatYuan(g.subtotalCents)}
+                  </span>
+                )}
               </div>
 
               <div className="divide-y divide-line">
@@ -178,12 +183,17 @@ export function ShopCartView({ c, cart, setCart }: { c: ShopCatalog; cart: ShopC
                       {r.item && <ProductImage imageIds={r.item.material.imageIds} name={r.item.material.name} category={r.item.material.category} className="size-16 shrink-0" rounded="rounded-xl" />}
                       <div className="min-w-0 flex-1 space-y-1">
                         <p className="truncate text-[14.5px] font-bold text-ink">{r.item?.material.name ?? `SKU ${r.line.skuId}`}</p>
-                        {r.offer && (
-                          <p className="text-[12.5px] text-ink-3">
-                            {r.offer.skuCode} · V{r.offer.priceVersion} · 含税 {formatYuan(r.offer.grossCents)} / {r.unit}（税 {formatTaxRate(r.offer.taxRateBp)}）·{' '}
-                            {r.freightCents === 0 ? '包邮' : `运费 ${formatYuan(r.freightCents)}`}
-                          </p>
-                        )}
+                        {r.offer &&
+                          (seesPrices ? (
+                            <p className="text-[12.5px] text-ink-3">
+                              {r.offer.skuCode} · V{r.offer.priceVersion} · 含税 {formatYuan(r.offer.grossCents)} / {r.unit}（税 {formatTaxRate(r.offer.taxRateBp)}）·{' '}
+                              {r.freightCents === 0 ? '包邮' : `运费 ${formatYuan(r.freightCents)}`}
+                            </p>
+                          ) : (
+                            <p className="text-[12.5px] text-ink-3">
+                              {r.offer.skuCode} · V{r.offer.priceVersion} · 交期约 {r.offer.leadDays} 天
+                            </p>
+                          ))}
                         {/* 起订量达成进度 */}
                         {r.offer && (
                           <div className="flex flex-wrap items-center gap-2 pt-0.5" data-testid={`shop-cart-moq-${r.line.skuId}`}>
@@ -241,14 +251,14 @@ export function ShopCartView({ c, cart, setCart }: { c: ShopCatalog; cart: ShopC
                           </Button>
                           {r.unit && <span className="text-[12.5px] text-ink-3">{r.unit}</span>}
                         </div>
-                        <span className="w-28 text-right text-[14.5px] font-bold text-ink">{formatYuan(r.totalCents)}</span>
+                        {seesPrices && <span className="w-28 text-right text-[14.5px] font-bold text-ink">{formatYuan(r.totalCents)}</span>}
                       </div>
                     </div>
 
                     <div className="flex flex-wrap items-center justify-end gap-2">
                       {r.offer && r.offer.priceVersion !== r.line.priceVersion && !r.offer.block && (
                         <Button size="sm" variant="primary" onClick={() => confirmPrice([r.line.skuId])} data-testid={`shop-cart-confirm-price-${r.line.skuId}`}>
-                          确认新价
+                          {seesPrices ? '确认新价' : '确认变动'}
                         </Button>
                       )}
                       {r.item && (
@@ -390,23 +400,31 @@ export function ShopCartView({ c, cart, setCart }: { c: ShopCatalog; cart: ShopC
               <span>{summary.materialRows.length} 行</span>
             </p>
           )}
-          <p className="flex justify-between text-[13px]">
-            <span className="text-ink-3">货款含税小计</span>
-            <span>{formatYuan(summary.goodsCents)}</span>
-          </p>
-          <p className="flex justify-between text-[13px]">
-            <span className="text-ink-3">预计运费合计</span>
-            <span>{summary.freightCents === 0 ? '包邮' : formatYuan(summary.freightCents)}</span>
-          </p>
-          <p className="flex justify-between border-t border-line pt-2 text-[16px] font-bold">
-            <span>预计含税总额</span>
-            <span className="text-clay" data-testid="shop-cart-total">
-              {formatYuan(summary.totalCents)}
-            </span>
-          </p>
-          <p className="text-[12.5px] text-ink-3">
-            预估金额不作为合同或付款依据；采购执行时可能按供应商拆成几张采购单。{summary.materialRows.length > 0 && '按物品下单的行没有价，不算在预计总额里。'}
-          </p>
+          {seesPrices ? (
+            <>
+              <p className="flex justify-between text-[13px]">
+                <span className="text-ink-3">货款含税小计</span>
+                <span>{formatYuan(summary.goodsCents)}</span>
+              </p>
+              <p className="flex justify-between text-[13px]">
+                <span className="text-ink-3">预计运费合计</span>
+                <span>{summary.freightCents === 0 ? '包邮' : formatYuan(summary.freightCents)}</span>
+              </p>
+              <p className="flex justify-between border-t border-line pt-2 text-[16px] font-bold">
+                <span>预计含税总额</span>
+                <span className="text-clay" data-testid="shop-cart-total">
+                  {formatYuan(summary.totalCents)}
+                </span>
+              </p>
+              <p className="text-[12.5px] text-ink-3">
+                预估金额不作为合同或付款依据；采购执行时可能按供应商拆成几张采购单。{summary.materialRows.length > 0 && '按物品下单的行没有价，不算在预计总额里。'}
+              </p>
+            </>
+          ) : (
+            <p className="border-t border-line pt-2 text-[12.5px] text-ink-3" data-testid="shop-cart-price-hidden">
+              {PRICE_HIDDEN_TEXT}：这里不显示单价、运费与金额。采购执行时可能按供应商拆成几张采购单。
+            </p>
+          )}
           {disabledReason && (
             <p className="text-[12.5px] font-semibold text-clay" data-testid="shop-cart-block-reason">
               {disabledReason}

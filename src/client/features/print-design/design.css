@@ -25,6 +25,7 @@
 .tp-design .tp-row,
 .tp-design h3,
 .tp-design button,
+.tp-design .tp-link,
 .tp-design .tp-import {
   display: flex;
   gap: 7px;
@@ -32,6 +33,7 @@
   flex-wrap: wrap;
 }
 .tp-design button,
+.tp-design .tp-link,
 .tp-design .tp-import {
   border-radius: 8px;
   border: 1px solid var(--line);
@@ -45,7 +47,11 @@
   justify-content: center;
   gap: 5px;
 }
+.tp-design .tp-link {
+  text-decoration: none;
+}
 .tp-design button:hover,
+.tp-design .tp-link:hover,
 .tp-design button[aria-pressed='true'] {
   background: #e5f0e9;
   color: #124536;
@@ -70,6 +76,7 @@
   border-radius: 22px;
 }
 .tp-design button svg,
+.tp-design .tp-link svg,
 .tp-design h3 svg,
 .tp-import svg {
   width: 16px;
@@ -83,6 +90,21 @@
 .tp-status,
 .tp-foot span {
   margin-right: auto;
+}
+.tp-design .tp-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-left: auto;
+}
+.tp-design .tp-notice {
+  margin: 0;
+  padding: 10px 18px;
+  border-bottom: 1px solid var(--line);
+  background: #e5f0e9;
+  color: #124536;
+  font-size: 13px;
+  overflow-wrap: anywhere;
 }
 .tp-status:before {
   content: '';

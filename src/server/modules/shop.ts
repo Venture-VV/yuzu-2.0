@@ -1,6 +1,6 @@
 // 采购商城（8.1.32，店主 2026-11-24：商城模块并进柚子、由我们开发，docs/MALL_V8132.md）。
 //
-// · 目录：在用的受管物料（没有报价的也列，店主 2026-12-11 ES37）× 已上架的供应商 SKU；按门店（业态）判断能不能采购（供应商准入、SKU 上架、没有改价在审、价格没过期、适用这家门店）。
+// · 目录：在用的库存物料（没有报价的也列，店主 2026-12-11 ES37）× 已上架的供应商 SKU；按门店（业态）判断能不能采购（供应商准入、SKU 上架、没有改价在审、价格没过期、适用这家门店）。
 // · 提交：选品清单与商城外自主申请都生成采购需求单（来源「商城」），走 270 的建单写法（操作编号幂等、主管确认、核库）。
 //   选品在建单的事务里按 SKU 编号升序锁住（FOR SHARE）再核对：价格版本对不上（加清单以后改过价）拒绝 PRICE_CHANGED，
 //   不能采购了拒绝 SKU_UNAVAILABLE，数量低于起订量拒绝 BELOW_MOQ。商城单号用「YZ-操作编号」（柚子里提的）。
@@ -62,6 +62,7 @@ import { assertNotFenced } from '../lib/fences';
 import { hashRequest } from '../lib/idempotency';
 import { erpOpAbandoned } from './erp-ops';
 import { myContext, saveImage } from './requests';
+import { seesRequestPricesNow } from './requester-prices';
 
 const id = z.number().int().positive();
 
@@ -114,7 +115,11 @@ async function catalog(deps: Deps, actor: Actor, storeIdRaw: unknown): Promise<S
     byMaterial.set(Number(k.materialId), list);
   }
   const imagesOf = await materialImages(db);
-  // 物品资料里在用的受管物品都列出来（店主 2026-12-11 ES37「导入 SKU 以后商城里就该有，仓库没货也要有」）：
+  // 下单人看不到价时（店主 2026-12-13，shared/request-prices.ts）：页面没有价可排，各家报价在这里先排好——
+  // 这家门店能下单的在前，含税单价从低到高，再看交期；回复里的金额随后由藏价钩子换成空。看得到价的人照原来的先后（页面自己排）
+  const seesPrices = await seesRequestPricesNow(db, actor);
+  if (!seesPrices) for (const list of byMaterial.values()) list.sort(offerRank);
+  // 物品资料里在用的库存物料都列出来（店主 2026-12-11 ES37「导入 SKU 以后商城里就该有，仓库没货也要有」）：
   // 没有报价的照样列、写「暂无报价」，只能走自主申请；以前只列有报价的（docs/ERP_SUPPLY_1209.md 第 15.2、19 节）
   const items: ShopItem[] = materials.map((m) => {
     const offers = byMaterial.get(Number(m.id)) ?? [];
@@ -150,10 +155,14 @@ async function catalog(deps: Deps, actor: Actor, storeIdRaw: unknown): Promise<S
       canManageSku: can(actor, 'purchase.manage'),
       canApproveSku: can(actor, 'purchase.rules') || actor.role === 'owner',
       canEditMaster: can(actor, 'inventory.master'),
+      seesPrices,
     },
     today,
   };
 }
+
+/** 看不到价的人看到的各家报价先后：能下单的在前，含税单价低的在前，交期短的在前（同样的按 SKU 编号，稳定） */
+const offerRank = (a: ShopOffer, b: ShopOffer) => Number(a.block !== null) - Number(b.block !== null) || a.grossCents - b.grossCents || a.leadDays - b.leadDays || a.skuId - b.skuId;
 
 /** 目录里的排法：能下单的 0，有报价但这家门店现在买不了的 1，没有报价的 2（Array.sort 稳定，同一档保留分类、编码的顺序） */
 const catalogRank = (i: ShopItem) => (i.purchasable > 0 ? 0 : i.offers.length > 0 ? 1 : 2);
@@ -181,8 +190,10 @@ async function compareOffers(deps: Deps, actor: Actor, raw: unknown): Promise<Sh
 
   const [material] = await db<{ id: number; code: string; name: string; category: string; specification: string; unit: string; note: string }[]>`
     SELECT id, code, name, category, specification, purchase_unit AS unit, note FROM materials WHERE id = ${q.materialId} AND active AND tracked`;
+  // 看不到价的人（店主 2026-12-13）：先后与推荐照样在这里按含税总成本算好，推荐的说明里不带金额；金额字段由藏价钩子换成空
+  const seesPrices = await seesRequestPricesNow(db, actor);
   if (!material) {
-    return { material: null, storeId, storeName, today, updatedAt: new Date().toISOString(), qtyMilli: q.qtyMilli ?? 1000, offers: [], recommendedSkuId: null, recommendReason: null };
+    return { material: null, storeId, storeName, today, updatedAt: new Date().toISOString(), qtyMilli: q.qtyMilli ?? 1000, offers: [], recommendedSkuId: null, recommendReason: null, seesPrices };
   }
 
   const skus = await db<(SkuRow & { updatedAt: string })[]>`
@@ -244,7 +255,8 @@ async function compareOffers(deps: Deps, actor: Actor, raw: unknown): Promise<Sh
     qtyMilli,
     offers: sorted,
     recommendedSkuId: ok[0]?.skuId ?? null,
-    recommendReason: compareRecommendReason(ok),
+    recommendReason: compareRecommendReason(ok, { amounts: seesPrices }),
+    seesPrices,
   };
 }
 
@@ -388,7 +400,7 @@ async function submit(deps: Deps, raw: unknown, actor: Actor, ip?: string) {
   };
   const now = await read(deps.sql, false);
   check(now);
-  // 按物品下单的行（ES38）：物品要在用、受管（建单时 validateLines 在事务里再核一遍，与 ERP 填单一样不另锁物料）；
+  // 按物品下单的行（ES38）：物品要在用、是库存物料（建单时 validateLines 在事务里再核一遍，与 ERP 填单一样不另锁物料）；
   // 同一样物品只能一行，也不能同时按报价、按物品各加一行（数量合在一起，免得采购对着两行重复买）
   const mats = await shopMaterials(
     deps.sql,
@@ -433,7 +445,7 @@ async function submit(deps: Deps, raw: unknown, actor: Actor, ip?: string) {
   );
 }
 
-/** 按物品下单（ES38）要用的物品资料：名称、采购单位、在用、受管 */
+/** 按物品下单（ES38）要用的物品资料：名称、采购单位、在用、是不是库存物料 */
 async function shopMaterials(db: Db, ids: number[]): Promise<Map<number, { id: number; name: string; unit: string; active: boolean; tracked: boolean }>> {
   const unique = [...new Set(ids)];
   if (!unique.length) return new Map();
@@ -470,7 +482,7 @@ const NoteInput = z.object({ note: z.string().trim().max(200).default('') });
 
 async function checkSkuRefs(db: Db, v: { materialId: number; supplierId: number; storeIds: number[] }) {
   const [m] = await db<{ active: boolean; tracked: boolean }[]>`SELECT active, tracked FROM materials WHERE id = ${v.materialId}`;
-  if (!m?.active || !m.tracked) throw unprocessable('MATERIAL_INACTIVE', '物料不存在、已停用或不是受管物料');
+  if (!m?.active || !m.tracked) throw unprocessable('MATERIAL_INACTIVE', '物料不存在、已停用或不是库存物料');
   const [s] = await db<{ active: boolean }[]>`SELECT active FROM suppliers WHERE id = ${v.supplierId}`;
   if (!s?.active) throw unprocessable('SUPPLIER_INACTIVE', '供应商不存在或已停用');
   if (v.storeIds.length) {
@@ -944,7 +956,7 @@ export function registerShopRoutes(app: FastifyInstance, deps: Deps) {
   app.get(`${P}/materials/:id/images`, { preHandler: guardAny('inventory.master', 'purchase.manage', 'purchase.rules') }, async (req) => {
     const id = parse(idParam, req.params).id;
     const [m] = await sql<{ id: number }[]>`SELECT id FROM materials WHERE id = ${id} AND tracked`;
-    if (!m) throw notFound('受管物料不存在');
+    if (!m) throw notFound('库存物料不存在');
     return { imageIds: (await materialImages(sql, [id])).get(id) ?? [] };
   });
   const patchMaterial = async (req: { params: unknown; body: unknown; actor: Actor; ip: string }) => {
@@ -964,7 +976,7 @@ export function registerShopRoutes(app: FastifyInstance, deps: Deps) {
       }
       const [cur] = await tx<{ id: number; category: string; note: string; active: boolean }[]>`
         SELECT id, category, note, active FROM materials WHERE id = ${materialId} AND tracked FOR UPDATE`;
-      if (!cur) throw notFound('受管物料不存在');
+      if (!cur) throw notFound('库存物料不存在');
       await tx`
         UPDATE materials SET category = ${v.category ?? cur.category}, note = ${v.note ?? cur.note}, active = ${v.active ?? cur.active}, updated_at = now()
         WHERE id = ${materialId}`;
@@ -1007,7 +1019,7 @@ export function registerShopRoutes(app: FastifyInstance, deps: Deps) {
         return { id: Number(done.refId), updated: Number(cnt?.n ?? 0) };
       }
       const locked = await tx<{ id: number }[]>`SELECT id FROM materials WHERE id IN ${tx(ids)} AND tracked ORDER BY id FOR UPDATE`;
-      if (locked.length === 0) throw notFound('未找到可修改的受管物料');
+      if (locked.length === 0) throw notFound('未找到可修改的库存物料');
       const foundIds = locked.map((r) => Number(r.id));
       await tx`UPDATE materials SET category = ${category}, updated_at = now() WHERE id IN ${tx(foundIds)}`;
       await writeAudit(tx, {

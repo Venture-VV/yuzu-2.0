@@ -6,21 +6,40 @@
 //   · 采购单提交时：供应商不是「已准入」的，打开了「采购单只能给已准入的供应商」（V2，默认关）就拒绝（SUPPLIER_NOT_ADMITTED），
 //     关着只在页面上提醒；补单（急采后补）、演示数据不拦。
 //   · 证照到期前 N 天（V3，默认 30）进 ERP 待办，已过期的标红。
+//   · 准入抄送（店主 2026-12-13「同意供应商准入后，能够抄送这个通知给到哪个管理者这个设置」）：规则设置 supplier_admission_cc
+//     存要抄送的人（最多 10 个，在 ERP 设置「采购规则」里设，要「维护采购规则」）；供应商真的从待准入 / 暂停变成已准入时，
+//     在同一个事务里给名单里当时在职的人发一条站内通知（批量准入每人只发一条汇总）。重提、暂停、没设都不发。
 // 加锁：照片、PDF 先按内容存（唯一索引去重，不加锁），再锁供应商一行（FOR NO KEY UPDATE）写证照；撤下：供应商一行 → 证照一行；
-// 准入、暂停只锁供应商一行（FOR NO KEY UPDATE，锁里读证照）。采购单提交在采购单的锁里只读供应商，不加锁。
+// 准入、暂停只锁供应商一行（FOR NO KEY UPDATE，锁里读证照）；准入时锁住以后读抄送设置（只读、不加锁）、写站内通知（只插入 oa_notifications）。
+// 采购单提交在采购单的锁里只读供应商，不加锁。保存抄送设置只取规则设置那一把咨询锁（saveRuleSetting），不碰供应商。
 
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { BATCH_ADMISSION_MAX, LICENSE_KINDS, type BatchAdmissionResult, type LicenseDueItem, type SupplierAdmissionView, type SupplierLicense, type SupplierPendingAdmission } from '@shared/supply';
+import { SUPPLIER_ARCHIVE_PATH } from '@shared/erp';
+import {
+  ADMISSION_CC_KEY,
+  ADMISSION_CC_MAX,
+  BATCH_ADMISSION_MAX,
+  LICENSE_KINDS,
+  type BatchAdmissionResult,
+  type LicenseDueItem,
+  type SupplierAdmissionCc,
+  type SupplierAdmissionView,
+  type SupplierLicense,
+  type SupplierPendingAdmission,
+} from '@shared/supply';
 import type { Db, Tx } from '../../db';
 import { guard } from '../../auth/guard';
 import { writeAudit } from '../../lib/audit';
 import { attachment } from '../../lib/csv';
-import type { Actor, Deps } from '../../lib/context';
+import { ctxOf, type Actor, type Deps, type OpContext } from '../../lib/context';
 import { notFound, unprocessable } from '../../lib/errors';
+import { saveRuleSetting } from '../../lib/rule-settings';
+import { settingRow } from '../../lib/store-settings';
 import { dateSchema, idParam, parse } from '../../lib/validate';
 import { todayIn } from '../../lib/dates';
 import { setTxTimeouts } from '../../lib/tx';
+import { notify, onDuty, onDutyIds } from '../oa';
 import { saveImage } from '../requests';
 import { loadSettings } from '../settings';
 import { readFile, storePdf } from './files';
@@ -49,6 +68,15 @@ const AdmissionInput = z.object({
 const BatchAdmissionInput = z.object({
   ids: z.array(z.number().int().positive()).min(1, '请勾选要准入的供应商').max(BATCH_ADMISSION_MAX, `一次最多准入 ${BATCH_ADMISSION_MAX} 家`),
   note: z.string().trim().max(200, '说明最多 200 个字').default(''),
+});
+
+/** 准入抄送给谁：先去重再数人数（同一个人勾了两次不算超） */
+const AdmissionCcInput = z.object({
+  staffIds: z
+    .array(z.number().int().positive(), '请选择要抄送的人')
+    .max(100, `抄送最多 ${ADMISSION_CC_MAX} 个人`)
+    .transform((ids) => [...new Set(ids)])
+    .pipe(z.array(z.number()).max(ADMISSION_CC_MAX, `抄送最多 ${ADMISSION_CC_MAX} 个人`)),
 });
 
 const licenseUrl = (id: number) => `/api/inventory/supplier-licenses/${id}/download`;
@@ -112,6 +140,86 @@ async function lockSupplier(tx: Tx, supplierId: number) {
     SELECT id, name, code, admission, active FROM suppliers WHERE id = ${supplierId} FOR NO KEY UPDATE`;
   if (!s) throw notFound('供应商不存在');
   return s;
+}
+
+// ───────────────────────── 准入抄送（店主 2026-12-13） ─────────────────────────
+
+/** 设置里存的抄送人编号（没设过是空的；存坏了的、重复的不算） */
+async function loadAdmissionCc(db: Db): Promise<{ staffIds: number[] }> {
+  const row = await settingRow<{ staffIds?: unknown }>(db, ADMISSION_CC_KEY);
+  const stored: unknown = row?.value?.staffIds;
+  const raw: unknown[] = Array.isArray(stored) ? stored : [];
+  const ids = raw.map(Number).filter((n) => Number.isInteger(n) && n > 0);
+  return { staffIds: [...new Set(ids)].slice(0, ADMISSION_CC_MAX) };
+}
+
+/** 抄送名单：姓名与现在在不在职（离职、停用、改成专用账号的算不在职，收不到；账号删不掉，所以名字一直在） */
+async function admissionCcView(db: Db): Promise<SupplierAdmissionCc> {
+  const { staffIds } = await loadAdmissionCc(db);
+  if (!staffIds.length) return { staff: [] };
+  const rows = await db<{ id: number; name: string; active: boolean }[]>`
+    SELECT s.id, s.display_name AS name, (${onDuty(db)}) AS active
+    FROM staff s LEFT JOIN staff_profiles p ON p.staff_id = s.id WHERE s.id IN ${db(staffIds)}`;
+  const byId = new Map(rows.map((r) => [Number(r.id), r]));
+  // 照设置里的先后排
+  return { staff: staffIds.flatMap((id) => (byId.has(id) ? [{ id, name: byId.get(id)!.name, active: byId.get(id)!.active }] : [])) };
+}
+
+/** 这次准入要抄送给谁：设置里的人当中现在在职的（准入的事务里读，只读、不加锁） */
+async function admissionCcNow(tx: Tx): Promise<number[]> {
+  const { staffIds } = await loadAdmissionCc(tx);
+  const on = new Set(await onDutyIds(tx, staffIds));
+  return staffIds.filter((id) => on.has(id));
+}
+
+/**
+ * 给抄送人发站内通知（在准入的事务里，供应商一行已经锁住、状态已经改成准入）：
+ * 一家发「供应商已准入：<名称>」，挂在这家供应商上（同一个人没读的只留一条）；几家（批量准入）每人只发一条汇总。
+ */
+async function notifyAdmissionCc(tx: Tx, cc: number[], approved: { id: number; code: string; name: string }[], actor: Actor, note: string) {
+  if (!cc.length || !approved.length) return;
+  // 供应商档案还不能按地址直接打开某一家，先到档案列表
+  const link = SUPPLIER_ARCHIVE_PATH;
+  const tail = `准入人：${actor.displayName}${note ? `；说明：${note}` : ''}`;
+  if (approved.length === 1) {
+    const s = approved[0]!;
+    await notify(tx, cc, {
+      kind: 'system',
+      title: `供应商已准入：${s.name}`,
+      body: `编码 ${s.code}；${tail}`,
+      link,
+      ref: { type: 'supplier_admission', id: Number(s.id) },
+    });
+    return;
+  }
+  const head = approved
+    .slice(0, 5)
+    .map((s) => `${s.code}「${s.name}」`)
+    .join('、');
+  await notify(tx, cc, {
+    kind: 'system',
+    title: `批量准入了 ${approved.length} 家供应商`,
+    body: `${head}${approved.length > 5 ? ` 等 ${approved.length} 家` : ''}；${tail}`,
+    link,
+  });
+}
+
+/** 保存抄送名单：每个人都要是在职员工（不是专用、系统账号）；与别的规则保存同一把咨询锁，审计记成 settings_updated */
+async function saveAdmissionCc(deps: Deps, raw: unknown, ctx: OpContext): Promise<SupplierAdmissionCc> {
+  const input = parse(AdmissionCcInput, raw);
+  await saveRuleSetting(
+    deps.sql,
+    ADMISSION_CC_KEY,
+    loadAdmissionCc,
+    async (_before, tx) => {
+      if ((await onDutyIds(tx, input.staffIds)).length !== input.staffIds.length) {
+        throw unprocessable('CC_STAFF_INVALID', '抄送的人要是在职员工：名单里有人已经离职、停用或不是员工账号，请去掉再保存');
+      }
+      return { staffIds: input.staffIds };
+    },
+    ctx,
+  );
+  return admissionCcView(deps.sql);
 }
 
 export async function addLicense(deps: Deps, supplierId: number, raw: unknown, actor: Actor, ip?: string) {
@@ -192,14 +300,17 @@ export async function setAdmission(deps: Deps, supplierId: number, raw: unknown,
     await tx`
       UPDATE suppliers SET admission = ${next}, admission_note = ${input.note}, admission_by = ${actor.id}, admission_at = now(), updated_at = now()
       WHERE id = ${supplierId}`;
+    // 真的变成已准入了才抄送（已经准入的上面就返回了；暂停不抄送）
+    const cc = next === 'approved' ? await admissionCcNow(tx) : null;
     await writeAudit(tx, {
       staffId: actor.id,
       action: 'supplier_admission',
       targetType: 'supplier',
       targetId: supplierId,
-      detail: { supplier: s.name, from: s.admission, to: next, note: input.note },
+      detail: { supplier: s.name, from: s.admission, to: next, note: input.note, ...(cc ? { cc } : {}) },
       ip,
     });
+    if (cc) await notifyAdmissionCc(tx, cc, [{ id: supplierId, code: s.code, name: s.name }], actor, input.note);
   });
   return admissionView(deps.sql, supplierId, today);
 }
@@ -221,6 +332,7 @@ export async function pendingAdmissions(db: Db, today: string): Promise<Supplier
  * 每一家都要有没过期的营业执照；有一家不够、或已暂停（要逐家打开看过再准入）整批不写。已经准入了的不重复记。
  * 锁：勾的这几家按编号升序一句锁住（FOR NO KEY UPDATE），再读证照、再改——与逐家准入、补登 / 撤下证照同样先锁供应商这一行，
  * 证照在这期间改不了；不锁表（与按模板导入的锁表、先锁行的顺序见 docs/LOCKING.md）。按状态天然幂等：重提只会把还没准入的准入。
+ * 抄送（店主 2026-12-13）：锁住以后读抄送设置（只读、不加锁），改完写站内通知（只插入 oa_notifications）；重提时没有新准入的，不再发。
  */
 export async function batchApprove(deps: Deps, raw: unknown, actor: Actor, ip?: string): Promise<BatchAdmissionResult> {
   const input = parse(BatchAdmissionInput, raw);
@@ -254,6 +366,8 @@ export async function batchApprove(deps: Deps, raw: unknown, actor: Actor, ip?: 
         ids: lacking.map((r) => Number(r.id)),
       });
     }
+    // 这一批真的有要准入的才读抄送名单；每位抄送人只发一条汇总（只准入一家时与逐家准入发的一样）
+    const cc = todo.length ? await admissionCcNow(tx) : [];
     for (const r of todo) {
       await tx`
         UPDATE suppliers SET admission = 'approved', admission_note = ${input.note}, admission_by = ${actor.id}, admission_at = now(), updated_at = now()
@@ -263,10 +377,11 @@ export async function batchApprove(deps: Deps, raw: unknown, actor: Actor, ip?: 
         action: 'supplier_admission',
         targetType: 'supplier',
         targetId: r.id,
-        detail: { supplier: r.name, from: r.admission, to: 'approved', note: input.note, batch: ids.length },
+        detail: { supplier: r.name, from: r.admission, to: 'approved', note: input.note, batch: ids.length, cc },
         ip,
       });
     }
+    await notifyAdmissionCc(tx, cc, todo.map(brief), actor, input.note);
     return { approved: todo.map(brief), already: rows.filter((r) => r.admission === 'approved').map(brief) };
   });
 }
@@ -330,6 +445,9 @@ export function registerAdmissionRoutes(app: FastifyInstance, deps: Deps) {
   // 批量准入（店主 2026-12-10）：名单与一次准入几家
   app.get('/api/inventory/supplier-admissions/pending', { preHandler: guard('inventory.approve') }, async () => pendingAdmissions(sql, today()));
   app.post('/api/inventory/supplier-admissions/batch', { preHandler: guard('inventory.approve') }, async (req) => batchApprove(deps, req.body, req.actor, req.ip));
+  // 准入抄送（店主 2026-12-13）：看得到库存的都能看抄送给谁（只有姓名与在不在职）；改要「维护采购规则」
+  app.get('/api/inventory/supplier-admission-cc', { preHandler: guard('inventory.read') }, async () => admissionCcView(sql));
+  app.put('/api/inventory/supplier-admission-cc', { preHandler: guard('purchase.rules') }, async (req) => saveAdmissionCc(deps, req.body, ctxOf(req)));
   app.get('/api/inventory/supplier-licenses/due', { preHandler: guard('inventory.read') }, async () => {
     const { licenseRemindDays } = await loadSettings(sql);
     return licensesDue(sql, today(), licenseRemindDays);

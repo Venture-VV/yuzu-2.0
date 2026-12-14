@@ -1,6 +1,6 @@
 // 8.3.14 ERP V1.1（店主 2026-12-02《ERP 模块开发需求文档 V1.1》）：
 //   · FR-08 单价保密：有「看成本」「编采购单」「看供应商货款」之一的人看得到单价与金额；库管（只有收发）在物料、单据、采购单、
-//     补货建议里看到的单价与金额为空，台账导出与下单物料导出不带单价、金额列；自己开的、还能改的无采购单收货单例外
+//     补货建议里看到的单价与金额为空，台账导出与下单物料导出不带单价、金额列；自己开的无采购单收货单也一样（2026-12-13 起不再例外）
 //   · FR-04 物料批量导入：模板下载；预览逐行校验（能建、编码已存在跳过、有问题的行）；写入建能建的、跳过与失败的写明行号与原因，
 //     导入记录里留着；同一个文件只写一次；只有能维护物料档案的人能导入
 
@@ -17,7 +17,6 @@ let buyer: string;
 let today: string;
 let supplierId: number;
 let buyerId: number;
-let keeperId: number;
 const q = (n: number) => Math.round(n * 1000);
 
 async function material(code: string, refPriceCents: number | null = 3000) {
@@ -41,7 +40,7 @@ async function approvedPo(materialId: number, priceCents = 2400) {
 beforeAll(async () => {
   ctx = await setup();
   today = todayIn(ctx.config.timezone);
-  keeperId = await createStaff(ctx.sql, { username: 'keeper', displayName: '物资小林', role: 'backoffice', duties: ['stock'], password: PASSWORD, mustChangePassword: false });
+  await createStaff(ctx.sql, { username: 'keeper', displayName: '物资小林', role: 'backoffice', duties: ['stock'], password: PASSWORD, mustChangePassword: false });
   buyerId = await createStaff(ctx.sql, { username: 'buyer1', displayName: '采购小陈', role: 'backoffice', duties: ['purchase'], password: PASSWORD, mustChangePassword: false });
   keeper = await login(ctx.app, 'keeper');
   buyer = await login(ctx.app, 'buyer1');
@@ -96,8 +95,10 @@ describe('FR-08 单价保密', () => {
     expect(Number(db!.amountCents)).toBe(4800);
   });
 
-  it('库管自己开的无采购单收货草稿看得到自己填的单价；提交生效后看不到', async () => {
-    const m = await material('PX03');
+  // 店主 2026-12-13（docs/ERP_SUPPLY_1209.md 第 22 节）：登记收货不出现价格。原来「自己开的草稿看得到自己填的单价」的例外去掉——
+  // 库管不再填单价，没有采购单的行由系统取物料参考价
+  it('库管开的无采购单收货不带单价：按物料参考价入账，自己的草稿上也看不到单价；定过的成交价改单时沿用；没有参考价的拒绝', async () => {
+    const m = await material('PX03', 2000);
     // 先有一张别人收的（生效的）单子：库管的草稿里不能借「与此前成交价比较」看到它的价
     const prior = await api(ctx.app, ctx.owner, 'POST', '/api/inventory/docs', {
       clientKey: randomUUID(),
@@ -109,31 +110,132 @@ describe('FR-08 单价保密', () => {
     });
     expect(prior.status, JSON.stringify(prior.body)).toBe(201);
     expect((await api(ctx.app, ctx.owner, 'GET', `/api/inventory/docs/${prior.body.doc.id}`)).body.status).toBe('confirmed');
-    const r = await api(ctx.app, keeper, 'POST', '/api/inventory/docs', {
-      clientKey: randomUUID(),
-      docDate: today,
-      docType: 'receipt',
-      supplierId,
-      direct: true,
-      action: 'save',
-      lines: [{ materialId: m.id, deliveredMilli: q(12), acceptedMilli: q(12), priceCents: 2000 }],
-    });
+    const draft = { docDate: today, docType: 'receipt', supplierId, direct: true, action: 'save' };
+    const r = await api(ctx.app, keeper, 'POST', '/api/inventory/docs', { ...draft, clientKey: randomUUID(), lines: [{ materialId: m.id, deliveredMilli: q(12), acceptedMilli: q(12) }] });
     expect(r.status, JSON.stringify(r.body)).toBe(201);
     expect(r.body.doc.status).toBe('draft');
-    expect(r.body.doc.lines[0].priceCents).toBe(2000);
-    expect(r.body.doc.amountCents).toBe(2000);
-    const id = r.body.doc.id;
+    // 自己的草稿也看不到单价、金额与此前成交价的比较
+    expect(r.body.doc.amountCents).toBeNull();
+    expect(r.body.doc.lines[0]).toMatchObject({ priceCents: null, amountCents: null });
     expect(r.body.doc.lines[0]).not.toHaveProperty('compare');
-    expect((await api(ctx.app, ctx.owner, 'GET', `/api/inventory/docs/${id}`)).body.lines[0].compare).toBeTruthy();
-    expect((await api(ctx.app, keeper, 'GET', `/api/inventory/docs/${id}`)).body.lines[0].priceCents).toBe(2000);
-    // 别人开的草稿看不到
-    await ctx.sql`UPDATE inv_docs SET created_by = ${buyerId} WHERE id = ${id}`;
+    const id = r.body.doc.id;
     expect((await api(ctx.app, keeper, 'GET', `/api/inventory/docs/${id}`)).body.lines[0].priceCents).toBeNull();
-    await ctx.sql`UPDATE inv_docs SET created_by = ${keeperId} WHERE id = ${id}`;
+    // 库里按参考价记：12 瓶 = 1 箱 × 20 元；店主、采购照常看得到
+    const stored = async () =>
+      (await ctx.sql<{ priceCents: number; amountCents: number }[]>`SELECT price_cents, amount_cents FROM inv_doc_lines WHERE doc_id = ${id}`).map((x) => [
+        Number(x.priceCents),
+        Number(x.amountCents),
+      ]);
+    expect(await stored()).toEqual([[2000, 2000]]);
+    const asOwner = (await api(ctx.app, ctx.owner, 'GET', `/api/inventory/docs/${id}`)).body;
+    expect(asOwner.lines[0]).toMatchObject({ priceCents: 2000, amountCents: 2000 });
+    expect(asOwner.lines[0].compare).toBeTruthy();
+    // 看得到单价的人（店主）把这张单的成交价改成 26 元；库管再改数量（页面不带单价）：沿用 26 元，不退回参考价
+    const priced = await api(ctx.app, ctx.owner, 'PUT', `/api/inventory/docs/${id}`, { ...draft, lines: [{ materialId: m.id, deliveredMilli: q(12), acceptedMilli: q(12), priceCents: 2600 }] });
+    expect(priced.status, JSON.stringify(priced.body)).toBe(200);
+    const more = await api(ctx.app, keeper, 'PUT', `/api/inventory/docs/${id}`, { ...draft, lines: [{ materialId: m.id, deliveredMilli: q(24), acceptedMilli: q(24) }] });
+    expect(more.status, JSON.stringify(more.body)).toBe(200);
+    expect(more.body.lines[0]).toMatchObject({ qtyMilli: q(24), priceCents: null, amountCents: null });
+    expect(await stored()).toEqual([[2600, 5200]]);
     const sub = await api(ctx.app, keeper, 'POST', `/api/inventory/docs/${id}/submit`, {});
     expect(sub.status, JSON.stringify(sub.body)).toBe(200);
     expect(sub.body.status).not.toBe('draft');
     expect(sub.body.lines[0].priceCents).toBeNull();
+
+    // 物料档案里没有参考价、又没有采购单：不知道按什么价入账，拒绝（不按 0 记应付与成本）
+    const bare = await material('PX03B', null);
+    const refused = await api(ctx.app, keeper, 'POST', '/api/inventory/docs', { ...draft, clientKey: randomUUID(), lines: [{ materialId: bare.id, deliveredMilli: q(12), acceptedMilli: q(12) }] });
+    expect(refused.status, JSON.stringify(refused.body)).toBe(422);
+    expect(refused.body.error.code).toBe('RECEIPT_PRICE_UNKNOWN');
+    expect(refused.body.error.message).toContain('参考价');
+    // 物料列表告诉页面「这样东西有没有参考价」，但不带金额
+    const listed = (await api(ctx.app, keeper, 'GET', '/api/inventory/materials')).body as { id: number; refPriceCents: number | null; hasRefPrice: boolean }[];
+    expect(listed.find((x) => x.id === m.id)).toMatchObject({ refPriceCents: null, hasRefPrice: true });
+    expect(listed.find((x) => x.id === bare.id)).toMatchObject({ refPriceCents: null, hasRefPrice: false });
+  });
+
+  // Codex 审查 1875829：同一样物料两行、各是各的价（导入或采购登记带的），原来按物料只记第一行的价，库管只改备注再保存，两行都变成第一行的价
+  it('改单沿用原价按行对上：同一样物料两行不同价，库管只改备注再保存各留各的价；多加的一行沿用这样物料原来最后一行的价', async () => {
+    const m = await material('PX05', 2000);
+    const draft = { docDate: today, docType: 'receipt', supplierId, direct: true, action: 'save' };
+    const two = [
+      { materialId: m.id, deliveredMilli: q(12), acceptedMilli: q(12) },
+      { materialId: m.id, deliveredMilli: q(24), acceptedMilli: q(24) },
+    ];
+    // 看得到单价的人（店主）登记两行：一箱 18 元、一箱 26 元
+    const r = await api(ctx.app, ctx.owner, 'POST', '/api/inventory/docs', {
+      ...draft,
+      clientKey: randomUUID(),
+      lines: [
+        { ...two[0], priceCents: 1800 },
+        { ...two[1], priceCents: 2600 },
+      ],
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    const id = r.body.doc.id;
+    const stored = async () =>
+      (await ctx.sql<{ priceCents: number; amountCents: number }[]>`SELECT price_cents, amount_cents FROM inv_doc_lines WHERE doc_id = ${id} ORDER BY line_no`).map((x) => [
+        Number(x.priceCents),
+        Number(x.amountCents),
+      ]);
+    expect(await stored()).toEqual([
+      [1800, 1800],
+      [2600, 5200],
+    ]);
+    // 库管只改备注（页面不带单价）：两行各留各的价，不变成第一行的价，也不退回参考价
+    const noted = await api(ctx.app, keeper, 'PUT', `/api/inventory/docs/${id}`, { ...draft, note: '只改备注', lines: two });
+    expect(noted.status, JSON.stringify(noted.body)).toBe(200);
+    expect(await stored()).toEqual([
+      [1800, 1800],
+      [2600, 5200],
+    ]);
+    // 多加一行同一样物料：沿用原来最后一行的价
+    const more = await api(ctx.app, keeper, 'PUT', `/api/inventory/docs/${id}`, { ...draft, lines: [...two, { materialId: m.id, deliveredMilli: q(12), acceptedMilli: q(12) }] });
+    expect(more.status, JSON.stringify(more.body)).toBe(200);
+    expect(await stored()).toEqual([
+      [1800, 1800],
+      [2600, 5200],
+      [2600, 2600],
+    ]);
+    const sub = await api(ctx.app, keeper, 'POST', `/api/inventory/docs/${id}/submit`, {});
+    expect(sub.status, JSON.stringify(sub.body)).toBe(200);
+    expect(Number((await ctx.sql<{ amountCents: number }[]>`SELECT amount_cents FROM inv_docs WHERE id = ${id}`)[0]!.amountCents)).toBe(9600);
+  });
+
+  // Codex 安全审查 1875829：库管看不到价格，绕过页面直接在没有采购单的行上带单价，等于自己定了应付与库存成本
+  it('看不到价格的人不能在没有采购单的收货行上带单价：建单、改单都拒；店主照旧能带；原样重提照旧返回原单', async () => {
+    const m = await material('PX06', 2000);
+    const draft = { docDate: today, docType: 'receipt', supplierId, direct: true, action: 'save' };
+    const line = { materialId: m.id, deliveredMilli: q(12), acceptedMilli: q(12) };
+    const countDocs = async () => Number((await ctx.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM inv_doc_lines WHERE material_id = ${m.id}`)[0]!.n);
+    const key = randomUUID();
+    const forged = await api(ctx.app, keeper, 'POST', '/api/inventory/docs', { ...draft, clientKey: key, lines: [{ ...line, priceCents: 1 }] });
+    expect(forged.status, JSON.stringify(forged.body)).toBe(403);
+    expect(forged.body.error.code).toBe('RECEIPT_PRICE_NOT_ALLOWED');
+    expect(await countDocs()).toBe(0);
+    // 不带单价照常（按参考价）
+    const ok = await api(ctx.app, keeper, 'POST', '/api/inventory/docs', { ...draft, clientKey: randomUUID(), lines: [line] });
+    expect(ok.status, JSON.stringify(ok.body)).toBe(201);
+    const id = ok.body.doc.id;
+    const forgedEdit = await api(ctx.app, keeper, 'PUT', `/api/inventory/docs/${id}`, { ...draft, lines: [{ ...line, priceCents: 1 }] });
+    expect(forgedEdit.status, JSON.stringify(forgedEdit.body)).toBe(403);
+    expect(forgedEdit.body.error.code).toBe('RECEIPT_PRICE_NOT_ALLOWED');
+    const price = async () => Number((await ctx.sql<{ priceCents: number }[]>`SELECT price_cents FROM inv_doc_lines WHERE doc_id = ${id}`)[0]!.priceCents);
+    expect(await price()).toBe(2000);
+    // 看得到价格的人（店主）照旧能定价
+    const owner = await api(ctx.app, ctx.owner, 'PUT', `/api/inventory/docs/${id}`, { ...draft, lines: [{ ...line, priceCents: 2600 }] });
+    expect(owner.status, JSON.stringify(owner.body)).toBe(200);
+    expect(await price()).toBe(2600);
+    // 操作编号已经处理过的原样重提（升级前库管带价提交、结果待确认的请求）：先按操作编号查到原单返回，不被这条拦截拒掉——
+    // 拒掉的话页面当成没生效，再登一次就重复了。这里用一张带价的单模拟「已经处理过」，库管原样重提拿回的是这张单
+    const processed = { ...draft, clientKey: randomUUID(), lines: [{ ...line, priceCents: 1800 }] };
+    const first = await api(ctx.app, ctx.owner, 'POST', '/api/inventory/docs', processed);
+    expect(first.status, JSON.stringify(first.body)).toBe(201);
+    const replay = await api(ctx.app, keeper, 'POST', '/api/inventory/docs', processed);
+    expect(replay.status, JSON.stringify(replay.body)).toBe(200);
+    expect(replay.body.replayed).toBe(true);
+    expect(replay.body.doc.id).toBe(first.body.doc.id);
+    expect(replay.body.doc.lines[0].priceCents).toBeNull();
   });
 
   it('补货建议：库管看到的单价、金额、合计为空，采购看得到', async () => {

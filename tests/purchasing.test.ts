@@ -272,13 +272,13 @@ describe('采购单', () => {
     const material = async () => (await api(ctx.app, boss, 'GET', '/api/inventory/materials')).body.find((m: { id: number }) => m.id === mat.id);
     const before = await material();
     const balance = async () => (await api(ctx.app, boss, 'GET', '/api/payables/overview')).body.suppliers.find((s: { supplierId: number }) => s.supplierId === sup).balanceCents;
-    // 没有采购单不能收货（#19）
+    // 没有采购单不能收货（#19）；库管不带单价（店主 2026-12-13，docs/ERP_SUPPLY_1209.md 第 22 节）
     const direct = await api(ctx.app, keeper, 'POST', '/api/inventory/docs', {
       clientKey: randomUUID(),
       docType: 'receipt',
       docDate: today,
       supplierId: sup,
-      lines: [{ materialId: mat.id, deliveredMilli: q(500), acceptedMilli: q(500), priceCents: 45000 }],
+      lines: [{ materialId: mat.id, deliveredMilli: q(500), acceptedMilli: q(500) }],
     });
     expect(direct.status).toBe(422);
     expect(direct.body.error.code).toBe('PO_REQUIRED');

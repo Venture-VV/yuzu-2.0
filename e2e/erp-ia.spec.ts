@@ -33,8 +33,9 @@ test.describe('8.0.18 ERP 的信息架构', () => {
     const group = (title: string) => nav.locator('div', { has: page.locator('p', { hasText: new RegExp(`^${title}$`) }) }).getByRole('link');
     // 链接里可能带着待办的数字
     await expect(group('审批')).toHaveText([/^审批中心/]);
-    // 8.0.20 加了布草洗涤，8.1.32 加了采购商城（8.1.50 排到第一），2026-12-06 加了成本卡；8.1.9 加的零采备用金 8.1.42 并进了「费用与备用金」
-    await expect(group('供应链')).toHaveText([/^采购商城/, /^库存/, /^信息管理/, /^采购(\d|$)/, /^采购需求单/, /^本部门小仓/, /^资产与易耗/, /^布草洗涤/, /^成本卡/]);
+    // 8.0.20 加了布草洗涤，8.1.32 加了采购商城（8.1.50 排到第一），2026-12-06 加了成本卡；8.1.9 加的零采备用金 8.1.42 并进了「费用与备用金」；
+    // 2026-12-13「用料与扣料」从信息管理拎出来，排在成本卡上面
+    await expect(group('供应链')).toHaveText([/^采购商城/, /^库存/, /^信息管理/, /^采购(\d|$)/, /^采购需求单/, /^本部门小仓/, /^资产与易耗/, /^布草洗涤/, /^用料与扣料/, /^成本卡/]);
     await expect(group('财务')).toHaveText([/^付款/, /应付货款/, /费用与备用金/, /发票台账/, /^开票/, /应收与挂账/, /银行流水/]);
     await expect(group('合同')).toHaveText([/合同/]);
     await expect(page.getByTestId('erp-nav-settings')).toHaveText('ERP 设置');
@@ -215,12 +216,15 @@ test.describe('8.0.18 ERP 的信息架构', () => {
     await expect(page.getByLabel('每月盘点日')).toBeVisible();
   });
 
-  test('信息管理（2026-12-09 需求 4）：SKU 维护（物品资料 + 供应商报价）、供应商、部门档案与用料扣料四个页签；库存里没有「档案」「用料与扣料」，旧地址带着参数跳过来', async ({ page }) => {
+  test('信息管理（2026-12-09 需求 4）：SKU 维护（物品资料 + 供应商报价）、供应商、部门档案三个页签；库存里没有「档案」「用料与扣料」，旧地址带着参数跳过来；用料与扣料（2026-12-13）是导航里单独一项、排在成本卡上面', async ({
+    page,
+  }) => {
     await login(page, 'linlan');
     await page.goto('/erp/info');
     await expect(page.getByTestId('erp-nav-info')).toHaveClass(/nav-on/);
     // 店主 2026-12-10：物料档案并进「SKU 维护」，排第一（物品资料）；商城的 SKU 维护是里面的「供应商报价」
-    await expect(page.getByTestId('subnav').getByRole('link')).toHaveText(['SKU 维护', '供应商档案', '部门档案', '用料与扣料']);
+    // 店主 2026-12-13：「用料与扣料」拎出去做成导航里单独的一项，信息管理剩三个页签
+    await expect(page.getByTestId('subnav').getByRole('link')).toHaveText(['SKU 维护', '供应商档案', '部门档案']);
     await expect(page.getByTestId('info-materials')).toBeVisible();
     await page.getByRole('radiogroup', { name: 'SKU 维护的视图' }).getByRole('radio', { name: '供应商报价' }).click();
     await expect(page).toHaveURL(/\/erp\/info\?view=quotes$/);
@@ -235,7 +239,6 @@ test.describe('8.0.18 ERP 的信息架构', () => {
     for (const [tab, testId] of [
       ['suppliers', 'info-suppliers'],
       ['departments', 'departments'],
-      ['usage', 'usage-tab'],
     ] as const) {
       await page.getByTestId(`info-tab-${tab}`).click();
       await expect(page).toHaveURL(new RegExp(`/erp/info/${tab}$`));
@@ -250,8 +253,18 @@ test.describe('8.0.18 ERP 的信息架构', () => {
     await expect(page.getByRole('dialog', { name: '新增物料' })).toBeVisible();
     await expect(page).toHaveURL(/\/erp\/info(\?|$)/);
     await expect(page.getByRole('dialog', { name: '新增物料' }).getByRole('textbox', { name: '名称', exact: true })).toHaveValue('信息管理验收');
+    // 用料与扣料（店主 2026-12-13）：导航里单独一项，紧排在成本卡上面；库存、信息管理的旧地址都跳过来
     await page.goto('/inventory/usage');
-    await expect(page).toHaveURL(/\/erp\/info\/usage$/);
+    await expect(page).toHaveURL(/\/erp\/usage$/);
+    await expect(page.getByTestId('usage-tab')).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId('erp-nav-usage')).toHaveClass(/nav-on/);
+    await expect(page.getByTestId('erp-nav-info')).not.toHaveClass(/nav-on/);
+    const navOrder = await page.locator('[data-testid^="erp-nav-"]').evaluateAll((els) => els.map((el) => el.getAttribute('data-testid')));
+    expect(navOrder.indexOf('erp-nav-usage')).toBeGreaterThanOrEqual(0);
+    expect(navOrder.indexOf('erp-nav-usage')).toBe(navOrder.indexOf('erp-nav-costCards') - 1);
+    await page.goto('/erp/info/usage');
+    await expect(page).toHaveURL(/\/erp\/usage$/);
+    await expect(page.getByTestId('usage-tab')).toBeVisible({ timeout: 20_000 });
     // 采购商城原来的「供应商档案」并进来，商城的页签里没有了；店主 2026-12-11（ES33）两个视图合成一个，没有切换
     await page.goto('/erp/shop/suppliers');
     await expect(page).toHaveURL(/\/erp\/info\/suppliers$/);
@@ -270,7 +283,8 @@ test.describe('8.0.18 ERP 的信息架构', () => {
   test('物品资料按分类筛（店主 2026-12-11，ES31、ES34）：下拉一级一级选一个分类只剩这一种；筛不到给「清除筛选」，搜索与分类一起清', async ({ page }) => {
     await login(page, 'linlan');
     // 别的用例会同时建物品，不核总件数，只核留下的都是选的那一种、别的分类的不在了
-    const all = (await (await page.request.get('/api/inventory/materials?all=1')).json()) as { code: string; category: string }[];
+    // 列表只列在用的（店主 2026-12-13，LS13）：停用的默认不列，只从在用的里挑
+    const all = ((await (await page.request.get('/api/inventory/materials?all=1')).json()) as { code: string; category: string; active: boolean }[]).filter((m) => m.active);
     const counts = new Map<string, number>();
     for (const m of all) if (m.category.trim()) counts.set(m.category.trim(), (counts.get(m.category.trim()) ?? 0) + 1);
     test.skip(counts.size === 0, '演示库里的物品都没填分类');
@@ -303,6 +317,41 @@ test.describe('8.0.18 ERP 的信息架构', () => {
     await expect(box.getByLabel('搜索物品资料')).toHaveValue('');
     await expect(filter).toHaveText(/全部分类/);
     if (other) await expect(box.getByRole('cell', { name: other.code, exact: true })).toBeVisible();
+  });
+
+  test('物品资料只列在用的（店主 2026-12-13，LS13）：停用的默认不列、分类下拉里没有它，点「已停用 N」单独看，再点回到在用的', async ({ page }, info) => {
+    test.skip(info.project.name !== '门店电脑', '会建一样停用的物料，只在门店电脑这一组执行一次');
+    await login(page, 'linlan');
+    const run = Date.now().toString(36).slice(-5).toUpperCase();
+    const code = `E2E-OFF-${run}`;
+    const category = `E2E停用${run}`;
+    const made = await page.request.post('/api/inventory/materials', {
+      data: { code, name: `E2E 停用物料 ${run}`, category, inventoryUnit: '包', purchaseUnit: '包', purchaseFactorMilli: 1000, active: false },
+    });
+    expect(made.status(), await made.text()).toBe(201);
+    await page.goto('/erp/info');
+    const box = page.getByTestId('info-materials');
+    await expect(box.getByLabel('搜索物品资料')).toBeVisible({ timeout: 20_000 });
+    // 默认：分类下拉里没有它这一类，搜它的编码搜不到
+    const filter = box.getByTestId('material-category-filter');
+    await filter.click();
+    await expect(page.getByTestId('material-category-filter-option-all')).toBeVisible();
+    await expect(page.getByTestId(`material-category-filter-option-cat:${category}`)).toHaveCount(0);
+    await page.getByTestId('material-category-filter-option-all').click();
+    await box.getByLabel('搜索物品资料').fill(code);
+    await expect(box.getByText('没有符合条件的物品')).toBeVisible();
+    // 「已停用 N」单独看：搜到了，这一行标着已停用
+    const off = box.getByTestId('material-inactive-filter');
+    await expect(off).toHaveText(/^已停用 \d+$/);
+    await off.click();
+    await expect(off).toHaveAttribute('aria-pressed', 'true');
+    const row = box.getByRole('row').filter({ has: page.getByRole('cell', { name: code, exact: true }) });
+    await expect(row).toBeVisible();
+    await expect(row).toContainText('已停用');
+    // 再点一下回到在用的
+    await off.click();
+    await expect(off).toHaveAttribute('aria-pressed', 'false');
+    await expect(box.getByText('没有符合条件的物品')).toBeVisible();
   });
 
   test('供应商档案只留一个视图（店主 2026-12-11，ES33）：搜索、按状态筛，卡片写商城报价，打开一家看得到它的报价与历史采购', async ({ page }) => {

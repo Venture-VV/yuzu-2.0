@@ -35,7 +35,7 @@ import { canSeePrices, priceGuard } from './price-guard';
 
 const MATERIAL_COLUMNS = (db: Db) => db`
   m.id, m.code, m.name, m.category, m.specification, m.inventory_unit, m.decimals, m.purchase_unit,
-  m.purchase_factor_milli, m.ref_price_cents, m.default_supplier_id, s.name AS default_supplier_name,
+  m.purchase_factor_milli, m.ref_price_cents, (m.ref_price_cents IS NOT NULL) AS has_ref_price, m.default_supplier_id, s.name AS default_supplier_name,
   m.low_stock_milli, m.cover_days, m.counter_use, m.weighed, m.expiry_tracked, m.shelf_life_days, m.replenish_mode, m.replenish_rev, m.tracked, m.active, m.stock_milli, m.location, m.barcode, m.low_stock_remind_at, m.expiry_remind_days,
   (SELECT mi.image_id FROM material_images mi WHERE mi.material_id = m.id AND mi.sort_no = 1) AS cover_image_id,
   (SELECT coalesce(sum(ws.stock_milli), 0) FROM warehouse_stock ws WHERE ws.material_id = m.id) AS dept_stock_milli,
@@ -327,7 +327,7 @@ export async function saveMaterial(db: Sql, id: number | null, raw: MaterialInpu
     }
     return await db.begin(async (tx) => {
       // 锁物料行：与库存收发串行（改成台面日耗品时核对的部门小仓结存不会在核对后又变）
-      // 任何一个仓有流水都算（部门小仓的期初、急采也会先于总仓有流水，v0.7.11）
+      // 任何一个仓有流水都算（部门小仓的初始库存、急采也会先于总仓有流水，v0.7.11）
       const [before] = await tx<{ inventoryUnit: string; decimals: number; hasMoves: boolean; tracked: boolean; counterUse: boolean; replenishMode: string }[]>`
         SELECT inventory_unit, decimals, (last_move_id IS NOT NULL OR EXISTS (SELECT 1 FROM stock_moves WHERE material_id = ${id})) AS has_moves,
                tracked, counter_use, replenish_mode

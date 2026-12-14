@@ -109,6 +109,11 @@ export interface ShopCatalog {
     canManageSku: boolean;
     canApproveSku: boolean;
     canEditMaster: boolean;
+    /**
+     * 看不看得到价（店主 2026-12-13，shared/request-prices.ts）：看不到的人，目录、比价、清单里的单价、运费、金额都是空的（类型上仍写数字），
+     * 各家报价的先后由服务端排好（能下单的在前、便宜的在前）；页面按这一项不显示价格、不按价格重排
+     */
+    seesPrices: boolean;
   };
   today: string;
 }
@@ -191,6 +196,8 @@ export interface ShopCompareResult {
   offers: ShopCompareOffer[];
   recommendedSkuId: number | null;
   recommendReason: string | null;
+  /** 看不看得到价（同 ShopCatalog.me.seesPrices）：看不到时 offers 里的金额是空的，先后与推荐由服务端按总成本排好 */
+  seesPrices: boolean;
 }
 
 /** 比价页初始数量（与提交上限一致）：优先取 URL ?qty=（超上限按 SHOP_MAX_QTY_MILLI 截断并标记 clamped），否则取可采购报价最小起订量，兜底 1 单位 */
@@ -272,8 +279,11 @@ export interface ShopCompareFilters {
   admittedOnly: boolean;
 }
 
-/** 构造推荐解释（只解释，不自动选中、不隐藏其他行）；服务端 GET /api/erp/shop/offers 与前端聚合共用 */
-export function compareRecommendReason(sortedPurchasable: readonly ShopCompareOffer[]): string | null {
+/**
+ * 构造推荐解释（只解释，不自动选中、不隐藏其他行）；服务端 GET /api/erp/shop/offers 与前端聚合共用。
+ * amounts: false（下单人看不到价，店主 2026-12-13）：照样按总成本比，说明里不写省了多少钱
+ */
+export function compareRecommendReason(sortedPurchasable: readonly ShopCompareOffer[], opts: { amounts?: boolean } = {}): string | null {
   const best = sortedPurchasable[0];
   if (!best) return null;
   const second = sortedPurchasable[1];
@@ -281,7 +291,7 @@ export function compareRecommendReason(sortedPurchasable: readonly ShopCompareOf
   const saved = second.totalCents - best.totalCents;
   const leadDiff = best.leadDays - second.leadDays;
   const leadText = leadDiff > 0 ? `，交期多 ${leadDiff} 天` : leadDiff < 0 ? `，交期少 ${Math.abs(leadDiff)} 天` : '，交期相同';
-  if (saved > 0) return `比次低省 ${formatYuan(saved)}${leadText}`;
+  if (saved > 0) return opts.amounts === false ? `综合成本最低${leadText}` : `比次低省 ${formatYuan(saved)}${leadText}`;
   if (leadDiff < 0) return `与次低总成本相同，交期少 ${Math.abs(leadDiff)} 天`;
   return '当前含税总成本最低';
 }
@@ -307,6 +317,18 @@ export function filterAndSortCompareOffers(offers: readonly ShopCompareOffer[], 
       if (a.leadDays !== b.leadDays) return a.leadDays - b.leadDays;
     }
     return a.skuId - b.skuId;
+  });
+}
+
+/**
+ * 看不到价的人的比价页排序与筛选（店主 2026-12-13）：报价已经由服务端按「可采购优先 → 含税总成本 → 交期」排好、金额是空的，
+ * 这里不碰价格：默认照来的先后（只保证可采购的在前），选「交期最短」才按交期重排；没有「只看包邮」
+ */
+export function keepOrderCompareOffers(offers: readonly ShopCompareOffer[], sort: ShopCompareSort, filters: Omit<ShopCompareFilters, 'freeShippingOnly'>): ShopCompareOffer[] {
+  const filtered = offers.filter((o) => (!filters.purchasableOnly || o.purchasable) && (!filters.admittedOnly || o.admitted));
+  return [...filtered].sort((a, b) => {
+    if (a.purchasable !== b.purchasable) return a.purchasable ? -1 : 1;
+    return sort === 'lead' ? a.leadDays - b.leadDays : 0;
   });
 }
 
@@ -364,8 +386,9 @@ export function applyCompareCartSelection(
 export function buildCompareOffers(catalog: ShopCatalog, materialId: number, qtyMilli: number, updatedAt: string): ShopCompareResult {
   const storeName = catalog.stores.find((s) => s.id === catalog.storeId)?.name ?? `门店 ${catalog.storeId}`;
   const item = catalog.items.find((i) => i.material.id === materialId);
+  const seesPrices = catalog.me.seesPrices;
   if (!item) {
-    return { material: null, storeId: catalog.storeId, storeName, today: catalog.today, updatedAt, qtyMilli, offers: [], recommendedSkuId: null, recommendReason: null };
+    return { material: null, storeId: catalog.storeId, storeName, today: catalog.today, updatedAt, qtyMilli, offers: [], recommendedSkuId: null, recommendReason: null, seesPrices };
   }
   const offers: ShopCompareOffer[] = item.offers.map((o) => {
     const blockReason: ShopCompareBlock | null = o.block ?? (qtyMilli < o.moqMilli ? 'below_moq' : null);
@@ -395,7 +418,10 @@ export function buildCompareOffers(catalog: ShopCatalog, materialId: number, qty
       totalCents,
     };
   });
-  const sorted = filterAndSortCompareOffers(offers, 'total', { freeShippingOnly: false, purchasableOnly: false, admittedOnly: false });
+  // 看不到价（店主 2026-12-13）：这里没有价可比，照目录里服务端排好的先后，只把这个数量下买不了的挪到后面；推荐等服务端的比价结果
+  const sorted = seesPrices
+    ? filterAndSortCompareOffers(offers, 'total', { freeShippingOnly: false, purchasableOnly: false, admittedOnly: false })
+    : keepOrderCompareOffers(offers, 'total', { purchasableOnly: false, admittedOnly: false });
   const ok = sorted.filter((o) => o.purchasable);
   return {
     material: item.material,
@@ -405,8 +431,9 @@ export function buildCompareOffers(catalog: ShopCatalog, materialId: number, qty
     updatedAt,
     qtyMilli,
     offers: sorted,
-    recommendedSkuId: ok[0]?.skuId ?? null,
-    recommendReason: compareRecommendReason(ok),
+    recommendedSkuId: seesPrices ? (ok[0]?.skuId ?? null) : null,
+    recommendReason: seesPrices ? compareRecommendReason(ok) : null,
+    seesPrices,
   };
 }
 
@@ -552,7 +579,8 @@ export function groupShopCart(catalog: ShopCatalog, cart: ShopCart): ShopCartSum
       problem = SHOP_BLOCK_LABELS[offer.block];
     } else if (offer.priceVersion !== line.priceVersion) {
       problemKind = 'price_changed';
-      problem = '加清单以后改过价：请确认新价';
+      // 看不到价的人（店主 2026-12-13）：不说「新价」，只说报价变了要再确认一次
+      problem = catalog.me.seesPrices ? '加清单以后改过价：请确认新价' : '加清单以后这家的报价有变动：请确认后再提交';
       priceChangedSkuIds.push(line.skuId);
     } else if (line.qtyMilli < offer.moqMilli) {
       problemKind = 'below_moq';

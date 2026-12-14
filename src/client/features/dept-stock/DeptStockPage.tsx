@@ -1,5 +1,5 @@
 // 本部门小仓（v0.7.11，飞书需求 RQ-002 第一步，docs/WAREHOUSES.md）：部门申购看本部门小仓的结存、签收仓库登记的领料、
-// 本部门的期初、耗用、报损、盘点；财务成本岗可看所有部门、给部门盘点、登记耗用。
+// 本部门的初始库存、耗用、报损、盘点；财务成本岗可看所有部门、给部门盘点、登记耗用。
 // 急采 8.0.1 起由采购在「采购 → 急采」登记、补采购单（采购组整改 05，CG05）：这里只看给本部门买的急采。
 // 数据都从 /api/erp/dept-stock 取：部门的员工没有「查看库存」，看不到总仓的结存与参考价。
 
@@ -34,7 +34,7 @@ const ACTIONS: { type: InvDocType; label: string; icon: typeof PackagePlus; audi
   { type: 'direct_use', label: '耗用', icon: Droplets, audit: true },
   { type: 'damage', label: '报损', icon: PackageX },
   { type: 'count', label: '盘点', icon: ClipboardCheck, audit: true },
-  { type: 'opening', label: '期初', icon: Flag },
+  { type: 'opening', label: '初始库存', icon: Flag },
 ];
 
 const docTitle = (d: { docType: InvDocType; urgent: boolean }) => (d.urgent ? '急采' : INV_DOC_META[d.docType].title);
@@ -135,7 +135,7 @@ function StockList({ deptId }: { deptId: number }) {
   if (stock.isPending) return <Skeleton className="h-64" />;
   if (stock.error) return <Notice tone="error" title={errorMessage(stock.error)} />;
   if (stock.data!.length === 0) {
-    return <EmptyState art="leaf" title="小仓里还没有东西" description="仓库登记领料、急采验收后，或者登记了期初，这里就会有结存。" />;
+    return <EmptyState art="leaf" title="小仓里还没有东西" description="仓库登记领料、急采验收后，或者录入了初始库存，这里就会有结存。" />;
   }
   return (
     <Card className="overflow-hidden">
