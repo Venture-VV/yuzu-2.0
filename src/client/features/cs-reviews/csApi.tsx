@@ -7,7 +7,7 @@
 import { useCallback, useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { RotateCw } from 'lucide-react';
-import { CS_STATUS_LABELS, CS_STATUSES, type CsDepartment, type CsMe, type CsStatus } from '@shared/cs-reviews';
+import { CS_STATUS_LABELS, CS_STATUSES, type CsActivity, type CsDepartment, type CsMe, type CsStats, type CsStatus } from '@shared/cs-reviews';
 import { api, errorMessage, UncertainError } from '../../lib/api';
 import { createLocalOps, type LocalOp } from '../../lib/localOps';
 import { useSession } from '../../lib/session';
@@ -25,6 +25,16 @@ export function useCsDepartments() {
   return useQuery({ queryKey: [...CS_KEY, 'departments'], queryFn: () => api.get<CsDepartment[]>('/api/cs-reviews/departments'), staleTime: 60_000 });
 }
 
+/** 统计：近一个月、没闭环、超时、按部门的条数（公示栏的统计条与 TOP 3 共用一次取数） */
+export function useCsStats() {
+  return useQuery({ queryKey: [...CS_KEY, 'stats'], queryFn: () => api.get<CsStats>('/api/cs-reviews/stats') });
+}
+
+/** 实时动态（客服部）：登记、评查、转发、部门回复，新的在前 */
+export function useCsActivity() {
+  return useQuery({ queryKey: [...CS_KEY, 'activity'], queryFn: () => api.get<CsActivity[]>('/api/cs-reviews/activity') });
+}
+
 /** 写完以后差评的各处都重取（公示栏、队列、统计、抄送记录、详情） */
 export function useCsRefresh() {
   const qc = useQueryClient();
@@ -39,6 +49,9 @@ export interface CsFilter {
   status: CsStatus | 'open' | 'all';
   q: string;
 }
+
+/** 勾选的这几条（导出 CSV、打印用）：不带别的筛选 */
+export const pickedQuery = (ids: readonly number[]) => new URLSearchParams({ status: 'all', ids: [...ids].sort((a, b) => a - b).join(',') }).toString();
 
 export function listQuery(f: CsFilter, extra: Record<string, string> = {}): string {
   const p = new URLSearchParams();

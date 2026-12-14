@@ -4,10 +4,10 @@
 import { useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ImagePlus, Send, X } from 'lucide-react';
-import { CS_MAX_CONTENT, CS_MAX_FORWARD_NOTE, CS_MAX_IMAGES, CS_MAX_RECIPIENTS, CS_MAX_SUMMARY, type CsDepartment, type CsReviewRow, type CsStaffOption } from '@shared/cs-reviews';
+import { CS_MAX_CONTENT, CS_MAX_FORWARD_NOTE, CS_MAX_IMAGES, CS_MAX_RECIPIENTS, CS_MAX_SUMMARY, csHeadNote, type CsDepartment, type CsReviewRow, type CsStaffOption } from '@shared/cs-reviews';
 import type { OaAttachment } from '@shared/oa';
 import { api, errorMessage, isRejected } from '../../lib/api';
-import { uuid } from '../../lib/utils';
+import { cn, uuid } from '../../lib/utils';
 import { Dialog, Sheet } from '../../components/Overlay';
 import { StaffPicker } from '../../components/StaffPicker';
 import { useToast } from '../../components/Toast';
@@ -27,6 +27,8 @@ export function SubmitDialog({ open, onClose, depts, today, onSaved }: { open: b
   const [summary, setSummary] = useState('');
   const [images, setImages] = useState<OaAttachment[]>([]);
   const [uploading, setUploading] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const [imageNote, setImageNote] = useState<string | null>(null);
   const [errors, setErrors] = useState<{ dept?: string; content?: string; form?: string }>({});
   const [busy, setBusy] = useState(false);
   const file = useRef<HTMLInputElement>(null);
@@ -39,14 +41,27 @@ export function SubmitDialog({ open, onClose, depts, today, onSaved }: { open: b
     setContent('');
     setSummary('');
     setImages([]);
+    setImageNote(null);
     setErrors({});
   };
+  // 选图片、拖图片进来（代码包第二版「点击选择图片，或把图片拖到这里」）：只收图片，最多 4 张，多的说一声
   const addImages = async (files: FileList | null) => {
-    if (!files?.length) return;
+    if (!files?.length || uploading) return;
+    const all = [...files];
+    const pics = all.filter((f) => f.type.startsWith('image/'));
+    const room = CS_MAX_IMAGES - images.length;
+    const take = pics.slice(0, Math.max(0, room));
+    const notes = [
+      all.length > pics.length ? `${all.length - pics.length} 个不是图片，没加` : '',
+      pics.length > take.length ? `最多 ${CS_MAX_IMAGES} 张，多的 ${pics.length - take.length} 张没加` : '',
+    ]
+      .filter(Boolean)
+      .join('；');
+    setImageNote(notes || null);
+    if (!take.length) return;
     setUploading(true);
     try {
-      const room = CS_MAX_IMAGES - images.length;
-      for (const f of [...files].slice(0, room)) {
+      for (const f of take) {
         const a = await uploadPhoto(f, `差评-${occurredOn}.jpg`);
         setImages((old) => [...old, a]);
       }
@@ -112,21 +127,40 @@ export function SubmitDialog({ open, onClose, depts, today, onSaved }: { open: b
               <option value="">选择部门</option>
               {depts.map((d) => (
                 <option key={d.key} value={d.key}>
-                  {d.name}
+                  {d.name}（{d.head ? `负责人 ${d.head.name}` : '没有负责人'}）
                 </option>
               ))}
             </Select>
           </Field>
         </div>
-        {dept && <p className="text-[12.5px] text-ink-3">{dept.head ? `将抄送负责人：${dept.head.name}` : '这个部门没有负责人：抄送记为「没有负责人」，请人事在组织架构里指定'}</p>}
+        {dept && <HeadCcNote dept={dept} />}
         <Field label="差评内容" htmlFor="cs-new-content" error={errors.content}>
           <Textarea id="cs-new-content" value={content} maxLength={CS_MAX_CONTENT} onChange={(e) => setContent(e.target.value)} className="min-h-28" placeholder="客人原话或平台评价原文" />
         </Field>
         <Field label="总结（可不填）" htmlFor="cs-new-summary">
           <Textarea id="cs-new-summary" value={summary} maxLength={CS_MAX_SUMMARY} onChange={(e) => setSummary(e.target.value)} placeholder="例：出菜慢、服务态度" />
         </Field>
-        <Field label={`图片（最多 ${CS_MAX_IMAGES} 张）`}>
-          <div className="flex flex-wrap items-center gap-2">
+        <Field label={`图片（最多 ${CS_MAX_IMAGES} 张）`} hint={imageNote ?? '点「加图片」选，或把图片拖到这一块；传之前在浏览器里压缩'}>
+          <div
+            className={cn('flex flex-wrap items-center gap-2 rounded-lg border border-dashed p-2 transition-colors', dragging ? 'border-pine bg-pine-tint' : 'border-line')}
+            onDragEnter={(e) => {
+              if (!e.dataTransfer.types.includes('Files')) return;
+              e.preventDefault();
+              setDragging(true);
+            }}
+            onDragOver={(e) => {
+              if (e.dataTransfer.types.includes('Files')) e.preventDefault();
+            }}
+            onDragLeave={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false);
+            }}
+            onDrop={(e) => {
+              e.preventDefault();
+              setDragging(false);
+              void addImages(e.dataTransfer.files);
+            }}
+            data-testid="cs-new-images"
+          >
             {images.map((img) => (
               <div key={img.id} className="relative size-16 overflow-hidden rounded-md border border-line">
                 <img src={img.thumbUrl ?? img.url} alt="" className="size-full object-cover" width={64} height={64} />
@@ -140,11 +174,31 @@ export function SubmitDialog({ open, onClose, depts, today, onSaved }: { open: b
                 加图片
               </Button>
             )}
-            <input ref={file} type="file" accept="image/*" multiple className="hidden" onChange={(e) => void addImages(e.target.files)} />
+            {images.length >= CS_MAX_IMAGES && <span className="text-[12.5px] text-ink-3">已经 {CS_MAX_IMAGES} 张，要换先删一张</span>}
+            <input ref={file} type="file" accept="image/*" multiple className="hidden" onChange={(e) => void addImages(e.target.files)} data-testid="cs-new-images-input" />
           </div>
         </Field>
       </div>
     </Dialog>
+  );
+}
+
+/**
+ * 选了部门以后，抄送给谁（KF19，店主 2026-12-14）：汤崎 WCP 小程序通讯录里这个部门的主管——指定的、还是按负责人岗位带出的，
+ * 绑没绑小程序（绑了在小程序「通知」里收得到）。没有负责人照样能登记，抄送记「没有负责人」（KF8）
+ */
+function HeadCcNote({ dept }: { dept: CsDepartment }) {
+  if (!dept.head)
+    return (
+      <Notice tone="warning" title={`${dept.name}在汤崎 WCP 组织架构里没有负责人`} data-testid="cs-new-head">
+        照样能登记，抄送记为「没有负责人」；请人事在「组织架构」里给这个部门指定主管。
+      </Notice>
+    );
+  return (
+    <p className="flex flex-wrap items-center gap-1.5 text-[12.5px] text-ink-3" data-testid="cs-new-head">
+      <Badge tone="pine">抄送负责人</Badge>
+      <span className="[overflow-wrap:anywhere]">{csHeadNote(dept.head)}</span>
+    </p>
   );
 }
 
@@ -208,11 +262,12 @@ export function ForwardSheet({ rows, depts, onClose, onDone }: { rows: CsReviewR
         </div>
         <div className="scroll-thin flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto overscroll-contain px-5 py-4" data-testid="cs-forward">
           {error && <Notice tone="error" title={error} />}
-          <Field label="自动抄送的部门负责人" hint="按差评所在的部门从组织架构带出，不能去掉">
+          <Field label="自动抄送的部门负责人" hint="按差评所在的部门，从汤崎 WCP 组织架构的部门主管带出，不能去掉；没绑小程序的只在门户铃铛里收得到">
             <div className="flex flex-wrap gap-1.5">
               {heads.map((h) => (
                 <Badge key={h.key} tone={h.head ? 'pine' : 'neutral'}>
                   {h.name}：{h.head?.name ?? '没有负责人'}
+                  {h.head && !h.head.wcp ? '（没绑小程序）' : ''}
                 </Badge>
               ))}
             </div>

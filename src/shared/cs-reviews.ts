@@ -2,6 +2,8 @@
 // 客服部登记各部门差评 → 公示栏全店可看 → 客服部按顺序评查 → 每次登记、转发、评查更新都强制抄送差评所在部门的负责人（站内通知）
 // → 负责人在「差评公示」里看、回复整改，回传到客服部的评查流水。页面、接口、演示数据共用这里的口径。
 
+import { shiftDate } from './labels';
+
 export const CS_STATUSES = ['pending', 'checking', 'rectifying', 'closed'] as const;
 export type CsStatus = (typeof CS_STATUSES)[number];
 export const CS_STATUS_LABELS: Record<CsStatus, string> = { pending: '待评查', checking: '已核实', rectifying: '整改中', closed: '已闭环' };
@@ -17,6 +19,34 @@ export const CS_OVERDUE_HOURS = 48;
 export const CS_DUE_HOURS = [24, 48] as const;
 /** 近一个月：今天往前 30 天（含今天） */
 export const CS_MONTH_DAYS = 30;
+/** 近 7 天：今天往前 7 天（含今天，与「近一个月」同一种数法，代码包 daysAgo(7)） */
+export const CS_WEEK_DAYS = 7;
+/** 「全部」从哪天起（差评日期不早于系统上线） */
+export const CS_ALL_FROM = '2000-01-01';
+
+/** 公示栏的日期范围快捷键（代码包第二版 2026-12-14：全部 / 近 7 天 / 近一个月 / 自定义） */
+export type CsRange = 'week' | 'month' | 'all' | 'custom';
+export const CS_RANGE_LABELS: Record<CsRange, string> = { week: '近 7 天', month: '近一个月', all: '全部', custom: '自定义' };
+
+/** 快捷范围对应的起止日期（到今天为止）；自定义返回 null */
+export function csRangeDates(today: string, range: CsRange): { from: string; to: string } | null {
+  if (range === 'week') return { from: shiftDate(today, -CS_WEEK_DAYS), to: today };
+  if (range === 'month') return { from: shiftDate(today, -CS_MONTH_DAYS), to: today };
+  if (range === 'all') return { from: CS_ALL_FROM, to: today };
+  return null;
+}
+
+/** 这段起止日期是哪个快捷范围；都不是算自定义 */
+export function csRangeOf(today: string, from: string, to: string): CsRange {
+  for (const r of ['week', 'month', 'all'] as const) {
+    const d = csRangeDates(today, r)!;
+    if (d.from === from && d.to === to) return r;
+  }
+  return 'custom';
+}
+
+/** 勾选的差评导出、打印时一次最多几条（与批量操作同一个上限） */
+export const CS_MAX_PICK = 100;
 
 export const CS_MAX_CONTENT = 1000;
 export const CS_MAX_SUMMARY = 1000;
@@ -37,11 +67,32 @@ export const CS_SEND_KIND_LABELS: Record<CsSendKind, string> = { submit: '登记
 export type CsEventKind = 'submit' | 'review' | 'forward' | 'reply';
 export const CS_EVENT_KIND_LABELS: Record<CsEventKind, string> = { submit: '登记', review: '评查', forward: '转发', reply: '部门回复' };
 
-/** 组织架构里的一个部门与它现在的负责人（KF5：指定的在职主管，没指定按本部门在职负责人里最早建的） */
+/**
+ * 组织架构里的一个部门与它现在的负责人（KF5：指定的在职主管，没指定按本部门在职负责人里最早建的）。
+ * 负责人就是汤崎 WCP 小程序通讯录里这个部门的「主管」（店主 2026-12-14，KF19，同一个函数 oa/org.ts effectiveHead）
+ */
 export interface CsDepartment {
   key: string;
   name: string;
-  head: { id: number; name: string } | null;
+  head: CsHead | null;
+}
+
+export interface CsHead {
+  id: number;
+  name: string;
+  empNo: string | null;
+  /** 组织架构里指定的主管（false = 没指定，按本部门负责人岗位带出来的） */
+  designated: boolean;
+  /** 绑着汤崎 WCP 小程序：小程序「通知」里收得到抄送；没绑的只在门户铃铛里 */
+  wcp: boolean;
+}
+
+/** 负责人是怎么定的、抄送在哪儿收得到（登记、转发、详情里写给客服部看） */
+export function csHeadNote(h: CsHead): string {
+  const who = `${h.name}${h.empNo ? `（工号 ${h.empNo}）` : ''}`;
+  const how = h.designated ? '汤崎 WCP 组织架构里指定的主管' : '汤崎 WCP 组织架构里没指定主管，按本部门负责人岗位带出';
+  const where = h.wcp ? '小程序「通知」与门户铃铛都收得到' : '还没绑汤崎 WCP 小程序，只在门户铃铛里收得到';
+  return `${who} · ${how} · ${where}`;
 }
 
 /** 这位员工在差评这件事上是谁：所在部门、是哪几个部门的负责人、能不能管 */
@@ -120,7 +171,7 @@ export interface CsReviewDetail extends CsReviewRow {
   /** 我能不能回复（我是这个部门现在的负责人、还没闭环） */
   canReply: boolean;
   /** 这个部门现在的负责人 */
-  head: { id: number; name: string } | null;
+  head: CsHead | null;
 }
 
 export interface CsStats {
@@ -160,6 +211,26 @@ export interface CsSendPage {
   items: CsSendLog[];
   nextCursor: string | null;
 }
+
+/**
+ * 实时动态的一条（代码包第二版「实时动态」）：登记、评查、转发、部门回复按时间倒排。
+ * 一次转发、一次批量闭环涉及几条差评的并成一条（同一次发送），reviews 列出涉及的差评。
+ */
+export interface CsActivity {
+  /** 这一条里最新那步流水的编号（列表的 key） */
+  id: number;
+  kind: CsEventKind;
+  status: CsStatus | null;
+  note: string;
+  staffName: string;
+  createdAt: string;
+  reviews: { id: number; deptName: string; content: string }[];
+  /** 这一步发给了谁、抄送了哪位负责人（部门回复没有） */
+  recipients: CsRecipient[];
+}
+
+/** 实时动态默认取几条 */
+export const CS_ACTIVITY_LIMIT = 40;
 
 /** 收件人候选：在职员工 */
 export interface CsStaffOption {

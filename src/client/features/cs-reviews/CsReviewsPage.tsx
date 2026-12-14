@@ -5,40 +5,42 @@
 //   · 抄送记录：每次登记、转发、评查更新发给了谁、看过没有。
 
 import { useMemo, useRef, useState } from 'react';
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router';
-import { Download, Forward, ListChecks, Plus } from 'lucide-react';
+import { Download, Forward, ListChecks, Plus, Printer } from 'lucide-react';
 import {
+  CS_ALL_FROM,
   CS_MAX_NOTE,
   CS_MAX_OWNER,
+  CS_MAX_PICK,
   CS_NEXT,
   CS_SEND_KIND_LABELS,
   CS_STATUS_LABELS,
-  rankDepts,
   type CsBatchResult,
   type CsDepartment,
   type CsReviewDetail,
   type CsReviewRow,
   type CsSendLog,
   type CsSendPage,
-  type CsStats,
   type CsStatus,
 } from '@shared/cs-reviews';
 import { api, errorMessage, isRejected } from '../../lib/api';
 import { useLivePoll } from '../../lib/livePoll';
 import { useBusinessToday } from '../../lib/revenue';
 import { useCan } from '../../lib/session';
-import { cn, downloadUrl, formatDateTime, uuid } from '../../lib/utils';
+import { cn, downloadUrl, formatDateTime, relativeTime, uuid } from '../../lib/utils';
 import { PageHeader } from '../../components/AppShell';
 import { DataTable, type DataColumn } from '../../components/DataTable';
 import { LoadFailed } from '../../components/LoadFailed';
 import { Dialog } from '../../components/Overlay';
 import { SubPane, SubTabPage, useGoSubTab, type SubTab } from '../../components/SubNav';
 import { useToast } from '../../components/Toast';
-import { Badge, Button, Card, Field, Input, Notice, Select, Textarea } from '../../components/ui';
-import { CS_KEY, CsPendingPanel, listQuery, useCsDepartments, useCsOp, useCsRefresh, type CsFilter } from './csApi';
+import { Badge, Button, Card, Field, Input, Notice, Segmented, Select, Textarea } from '../../components/ui';
+import { CS_KEY, CsPendingPanel, listQuery, pickedQuery, useCsDepartments, useCsOp, useCsRefresh, useCsStats, type CsFilter } from './csApi';
+import { CsActivityFeed } from './csActivity';
 import { ForwardSheet, SubmitDialog } from './csDialogs';
-import { CsDetailBody, CsFilterBar, CsTable, CsTimeline, defaultFilter, isRed, ReplyCell, StatusBadge, useCsDetail, useCsList } from './csParts';
+import { CsDetailBody, CsFilterBar, CsTable, CsTimeline, defaultFilter, isRed, RecipientBadges, ReplyCell, StatusBadge, useCsDetail, useCsList } from './csParts';
+import { CsPodium } from './csPodium';
 
 const BASE = '/crm/cs-reviews';
 const TABS: readonly SubTab[] = [
@@ -60,12 +62,15 @@ export function CsReviewsPage() {
     go('review');
     setParams({ review: String(id) }, { replace: true });
   };
+  const stats = useCsStats();
+  // 「实时评查」页签上写没闭环的条数（代码包第二版的区块导航带数）
+  const tabs = useMemo(() => TABS.map((t) => (t.key === 'review' ? { ...t, badge: stats.data?.open } : t)), [stats.data?.open]);
   useLivePoll(async () => void (await refresh()), [refresh], { intervalMs: 60_000 });
   if (!can('csReview.manage')) return null;
   return (
     <div className="flex flex-col gap-5 px-4 py-5 sm:px-8 sm:py-7">
       <SubTabPage
-        tabs={TABS}
+        tabs={tabs}
         base={BASE}
         label="差评评查的页签"
         header={
@@ -100,11 +105,9 @@ export function CsReviewsPage() {
 
 // ───────────────────────── 公示栏 ─────────────────────────
 
-function StatsStrip() {
-  const q = useQuery({ queryKey: [...CS_KEY, 'stats'], queryFn: () => api.get<CsStats>('/api/cs-reviews/stats') });
+function StatsStrip({ q }: { q: ReturnType<typeof useCsStats> }) {
   const s = q.data;
   if (q.error && !s) return <LoadFailed title="统计没取回来" onRetry={() => void q.refetch()} retrying={q.isFetching} />;
-  const top = s ? rankDepts(s.byDept).slice(0, 3) : [];
   const item = (label: string, value: string | number, tone?: string) => (
     <div className="flex flex-col gap-0.5">
       <span className="text-[12.5px] text-ink-3">{label}</span>
@@ -121,23 +124,6 @@ function StatsStrip() {
           {item('闭环率', `${s.closeRate}%`)}
           {item('负责人抄送', `已读 ${s.ccRead} · 未读 ${s.ccUnread}`)}
           {item('部门回复', `${s.replied} 条 · 待复核 ${s.replyToCheck}`, s.replyToCheck ? 'text-lake' : undefined)}
-          <div className="flex min-w-48 flex-col gap-1">
-            <span className="text-[12.5px] text-ink-3">近一个月差评最多</span>
-            {top.length ? (
-              <ol className="flex flex-col gap-0.5 text-[13px]">
-                {top.map((d, i) => (
-                  <li key={d.deptKey} className="flex justify-between gap-4">
-                    <span>
-                      {i + 1}. {d.deptName}
-                    </span>
-                    <span className="num">{d.n} 条</span>
-                  </li>
-                ))}
-              </ol>
-            ) : (
-              <span className="text-[13px] text-ink-3">没有</span>
-            )}
-          </div>
         </>
       ) : (
         <p className="text-[13px] text-ink-3">正在取统计…</p>
@@ -147,7 +133,12 @@ function StatsStrip() {
 }
 
 function BoardTab({ today, depts, onOpen }: { today: string; depts: CsDepartment[]; onOpen: (r: CsReviewRow) => void }) {
+  const toast = useToast();
+  const stats = useCsStats();
   const [filter, setFilter] = useState<CsFilter>(() => defaultFilter(today));
+  // 点 TOP 3 的奖状换筛选时重建筛选条（关键词输入框、「自定义」跟着清掉）
+  const [barKey, setBarKey] = useState(0);
+  const table = useRef<HTMLDivElement>(null);
   const list = useCsList(filter);
   const rows = useMemo(() => list.data?.pages.flatMap((p) => p.items) ?? [], [list.data]);
   const [picked, setPicked] = useState<Set<number>>(new Set());
@@ -163,37 +154,83 @@ function BoardTab({ today, depts, onOpen }: { today: string; depts: CsDepartment
       }
       return n;
     });
+  // TOP 3：点奖状筛到这个部门的近一个月，「查看完整公示」看近一个月全部；都滚到表格
+  const pickDept = (deptKey: string) => {
+    setFilter({ ...defaultFilter(today), ...(stats.data ? { from: stats.data.monthFrom, to: stats.data.monthTo } : {}), dept: deptKey });
+    setBarKey((k) => k + 1);
+    setPicked(new Set());
+    table.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+  // 打印公示单（A4）：现在的筛选，或勾选的那几条；新窗口打开、读到数据自动调出打印
+  const print = (query: string) => {
+    const w = window.open(`/print/cs-reviews?${query}&auto=1`, '_blank', 'popup,width=900,height=1000');
+    if (!w) toast({ tone: 'error', title: '打印窗口被浏览器拦下了', body: '请在地址栏右侧允许本站弹出窗口，再点一次「打印公示单」' });
+  };
+  const tooMany = picked.size > CS_MAX_PICK;
   return (
     <div className="flex flex-col gap-4">
-      <StatsStrip />
-      <CsFilterBar
-        filter={filter}
-        onChange={(f) => {
-          setFilter(f);
-          setPicked(new Set());
-        }}
-        depts={depts}
-        extra={
-          <Button icon={<Download className="size-4" aria-hidden />} onClick={() => downloadUrl(`/api/cs-reviews/export.csv?${listQuery(filter)}`)} data-testid="cs-export">
-            导出 CSV
-          </Button>
-        }
-      />
-      {picked.size > 0 && (
-        <div className="sticky top-0 z-[2] flex flex-wrap items-center gap-3 rounded-lg border border-line bg-card px-4 py-2.5 shadow-sm" data-testid="cs-batch-bar">
-          <span className="text-[13px] font-semibold">已选 {picked.size} 条</span>
-          <Button size="sm" icon={<Forward className="size-4" aria-hidden />} onClick={() => setForwarding(pickedRows)} data-testid="cs-batch-forward">
-            转发抄送
-          </Button>
-          <Button size="sm" icon={<ListChecks className="size-4" aria-hidden />} onClick={() => setClosing(true)} data-testid="cs-batch-close">
-            批量闭环
-          </Button>
-          <Button size="sm" variant="ghost" onClick={() => setPicked(new Set())}>
-            取消选择
-          </Button>
-        </div>
-      )}
-      <CsTable q={list} onOpen={onOpen} selected={picked} onSelect={select} />
+      <StatsStrip q={stats} />
+      <CsPodium stats={stats.data} failed={!!stats.error} retrying={stats.isFetching} onRetry={() => void stats.refetch()} onPick={pickDept} />
+      <div ref={table} className="flex scroll-mt-4 flex-col gap-4">
+        <CsFilterBar
+          key={barKey}
+          filter={filter}
+          today={today}
+          onChange={(f) => {
+            setFilter(f);
+            setPicked(new Set());
+          }}
+          depts={depts}
+          extra={
+            <div className="flex flex-wrap gap-2">
+              <Button className="h-11" icon={<Download className="size-4" aria-hidden />} onClick={() => downloadUrl(`/api/cs-reviews/export.csv?${listQuery(filter)}`)} data-testid="cs-export">
+                导出 CSV
+              </Button>
+              <Button className="h-11" icon={<Printer className="size-4" aria-hidden />} onClick={() => print(listQuery(filter))} data-testid="cs-print">
+                打印公示单
+              </Button>
+            </div>
+          }
+        />
+        {picked.size > 0 && (
+          <div className="sticky top-0 z-[2] flex flex-wrap items-center gap-3 rounded-lg border border-line bg-card px-4 py-2.5 shadow-sm" data-testid="cs-batch-bar">
+            <span className="text-[13px] font-semibold">已选 {picked.size} 条</span>
+            <Button size="sm" icon={<Forward className="size-4" aria-hidden />} onClick={() => setForwarding(pickedRows)} data-testid="cs-batch-forward">
+              转发抄送
+            </Button>
+            <Button size="sm" icon={<ListChecks className="size-4" aria-hidden />} onClick={() => setClosing(true)} data-testid="cs-batch-close">
+              批量闭环
+            </Button>
+            <Button
+              size="sm"
+              icon={<Download className="size-4" aria-hidden />}
+              disabled={tooMany}
+              onClick={() => downloadUrl(`/api/cs-reviews/export.csv?${pickedQuery([...picked])}`)}
+              data-testid="cs-batch-export"
+            >
+              导出这 {picked.size} 条
+            </Button>
+            <Button size="sm" icon={<Printer className="size-4" aria-hidden />} disabled={tooMany} onClick={() => print(pickedQuery([...picked]))} data-testid="cs-batch-print">
+              打印这 {picked.size} 条
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => setPicked(new Set())}>
+              取消选择
+            </Button>
+            {tooMany && <span className="text-[12.5px] text-ink-3">导出、打印勾选的一次最多 {CS_MAX_PICK} 条；多的请按筛选导出</span>}
+          </div>
+        )}
+        <CsTable
+          q={list}
+          onOpen={onOpen}
+          selected={picked}
+          onSelect={select}
+          actions={(r) => (
+            <Button size="sm" variant="ghost" icon={<Forward className="size-4" aria-hidden />} onClick={() => setForwarding([r])} data-testid={`cs-row-forward-${r.id}`}>
+              转发
+            </Button>
+          )}
+        />
+      </div>
       <ForwardSheet
         rows={forwarding}
         depts={depts}
@@ -269,78 +306,111 @@ function BatchCloseDialog({ open, rows, onClose, onDone }: { open: boolean; rows
 
 // ───────────────────────── 实时评查 ─────────────────────────
 
+type QueueScope = 'open' | 'all';
+
 function ReviewTab({ today, selected, onSelect }: { today: string; selected: number | null; onSelect: (id: number | null) => void }) {
-  const filter = useMemo(() => defaultFilter(today, { from: '2000-01-01', status: 'open' }), [today]);
+  // 左边的队列：没闭环的（默认）或全部（代码包第二版「未闭环 / 全部」）
+  const [scope, setScope] = useState<QueueScope>('open');
+  const filter = useMemo(() => defaultFilter(today, { from: CS_ALL_FROM, status: scope }), [today, scope]);
   const list = useCsList(filter);
   const rows = list.data?.pages.flatMap((p) => p.items);
   const current = selected ?? rows?.[0]?.id ?? null;
   const detail = useCsDetail(current);
+  // 保存并下一条：按保存前的队列顺序取下面一条，最后一条就取上面一条
+  const goNext = () => {
+    if (!rows?.length) return;
+    const i = rows.findIndex((r) => r.id === current);
+    const next = i < 0 ? rows[0] : (rows[i + 1] ?? rows[i - 1]);
+    onSelect(next ? next.id : null);
+  };
+  const queueLabel = scope === 'open' ? '没闭环的差评' : '全部差评';
   return (
-    <div className="flex flex-col gap-4 lg:flex-row lg:items-start">
-      <section className="flex w-full flex-col gap-2 lg:w-[clamp(240px,24vw,340px)]" aria-label="没闭环的差评" data-testid="cs-queue">
-        <p className="text-[13px] font-semibold text-ink-2">没闭环的差评 {rows ? `（${rows.length}${list.hasNextPage ? '+' : ''}）` : ''}</p>
-        {list.error && !rows ? (
-          <LoadFailed title="队列没取回来" onRetry={() => void list.refetch()} retrying={list.isFetching} />
-        ) : !rows ? (
-          <p className="text-[13px] text-ink-3">正在取…</p>
-        ) : rows.length === 0 ? (
-          <p className="rounded-lg border border-dashed border-line p-4 text-[13px] text-ink-3">没有要评查的差评</p>
-        ) : (
-          <ul className="scroll-thin flex max-h-[70dvh] flex-col gap-1.5 overflow-y-auto overscroll-contain pr-1">
-            {rows.map((r) => (
-              <li key={r.id}>
-                <button
-                  type="button"
-                  onClick={() => onSelect(r.id)}
-                  aria-current={r.id === current || undefined}
-                  className={cn(
-                    'tap relative flex min-h-14 w-full flex-col gap-1 rounded-lg border px-3 py-2 text-left transition-colors',
-                    r.id === current ? 'border-pine bg-pine-soft' : isRed(r) ? 'border-clay/50 bg-clay-soft/60 hover:border-clay' : 'border-line bg-card hover:border-ink-4',
-                  )}
-                  data-testid={`cs-queue-${r.id}`}
-                >
-                  <span className="flex flex-wrap items-center gap-1.5 text-[12.5px] text-ink-3">
-                    <StatusBadge status={r.status} />
-                    <span>{r.deptName}</span>
-                    <span className="num">{r.occurredOn}</span>
-                    <ReplyCell row={r} />
-                  </span>
-                  <span className="line-clamp-2 text-[13px] [overflow-wrap:anywhere]">{r.content}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-        {list.hasNextPage && (
-          <Button size="sm" loading={list.isFetchingNextPage} onClick={() => void list.fetchNextPage()}>
-            再取 50 条
-          </Button>
-        )}
-      </section>
-      <Card className="flex min-w-0 flex-1 flex-col gap-5 p-5" data-testid="cs-review-panel">
-        {current === null ? (
-          <p className="text-[13px] text-ink-3">左边选一条差评开始评查</p>
-        ) : detail.error && !detail.data ? (
-          <LoadFailed title="差评没取回来" onRetry={() => void detail.refetch()} retrying={detail.isFetching} />
-        ) : !detail.data ? (
-          <p className="text-[13px] text-ink-3">正在取…</p>
-        ) : (
-          <>
-            <CsDetailBody detail={detail.data} />
-            <ReviewForm key={`${detail.data.id}-${detail.data.version}`} detail={detail.data} />
-          </>
-        )}
-      </Card>
-      <section className="w-full lg:w-[clamp(240px,24vw,360px)]" aria-label="处理记录">
-        <p className="mb-2 text-[13px] font-semibold text-ink-2">处理记录</p>
-        {detail.data ? <CsTimeline detail={detail.data} /> : <p className="text-[13px] text-ink-3">—</p>}
-      </section>
+    <div className="flex flex-col gap-4">
+      <div className="flex flex-col gap-4 lg:flex-row lg:items-start">
+        <section className="flex w-full flex-col gap-2 lg:w-[clamp(240px,24vw,340px)]" aria-label={queueLabel} data-testid="cs-queue">
+          <div className="flex flex-wrap items-center gap-2">
+            <Segmented<QueueScope>
+              ariaLabel="队列里看哪些差评"
+              size="sm"
+              value={scope}
+              onChange={setScope}
+              options={[
+                { value: 'open', label: '没闭环' },
+                { value: 'all', label: '全部' },
+              ]}
+            />
+            <span className="num ml-auto text-[12.5px] text-ink-3">{rows ? `${rows.length}${list.hasNextPage ? '+' : ''} 条` : ''}</span>
+          </div>
+          {list.error && !rows ? (
+            <LoadFailed title="队列没取回来" onRetry={() => void list.refetch()} retrying={list.isFetching} />
+          ) : !rows ? (
+            <p className="text-[13px] text-ink-3">正在取…</p>
+          ) : rows.length === 0 ? (
+            <p className="rounded-lg border border-dashed border-line p-4 text-[13px] text-ink-3">{scope === 'open' ? '没闭环的差评都处理完了' : '还没有差评'}</p>
+          ) : (
+            <ul className="scroll-thin flex max-h-[70dvh] flex-col gap-1.5 overflow-y-auto overscroll-contain pr-1">
+              {rows.map((r) => (
+                <li key={r.id}>
+                  <button
+                    type="button"
+                    onClick={() => onSelect(r.id)}
+                    aria-current={r.id === current || undefined}
+                    className={cn(
+                      'tap relative flex min-h-14 w-full flex-col gap-1 rounded-lg border px-3 py-2 text-left transition-colors',
+                      r.id === current ? 'border-pine bg-pine-soft' : isRed(r) ? 'border-clay/50 bg-clay-soft/60 hover:border-clay' : 'border-line bg-card hover:border-ink-4',
+                    )}
+                    data-testid={`cs-queue-${r.id}`}
+                  >
+                    <span className="flex flex-wrap items-center gap-1.5 text-[12.5px] text-ink-3">
+                      <StatusBadge status={r.status} />
+                      <span>{r.deptName}</span>
+                      <span className="num">{r.occurredOn}</span>
+                      <ReplyCell row={r} />
+                    </span>
+                    <span className="line-clamp-2 text-[13px] [overflow-wrap:anywhere]">{r.content}</span>
+                    <span className="text-[12px] text-ink-3">
+                      <time dateTime={r.createdAt} title={formatDateTime(r.createdAt)}>
+                        {relativeTime(r.createdAt)}登记
+                      </time>
+                      {r.note && ' · 已有结论'}
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          {list.hasNextPage && (
+            <Button size="sm" loading={list.isFetchingNextPage} onClick={() => void list.fetchNextPage()}>
+              再取 50 条
+            </Button>
+          )}
+        </section>
+        <Card className="flex min-w-0 flex-1 flex-col gap-5 p-5" data-testid="cs-review-panel">
+          {current === null ? (
+            <p className="text-[13px] text-ink-3">左边选一条差评开始评查</p>
+          ) : detail.error && !detail.data ? (
+            <LoadFailed title="差评没取回来" onRetry={() => void detail.refetch()} retrying={detail.isFetching} />
+          ) : !detail.data ? (
+            <p className="text-[13px] text-ink-3">正在取…</p>
+          ) : (
+            <>
+              <CsDetailBody detail={detail.data} />
+              <ReviewForm key={`${detail.data.id}-${detail.data.version}`} detail={detail.data} onNext={(rows?.length ?? 0) > 1 ? goNext : undefined} />
+            </>
+          )}
+        </Card>
+        <section className="w-full lg:w-[clamp(240px,24vw,360px)]" aria-label="处理记录">
+          <p className="mb-2 text-[13px] font-semibold text-ink-2">处理记录</p>
+          {detail.data ? <CsTimeline detail={detail.data} /> : <p className="text-[13px] text-ink-3">—</p>}
+        </section>
+      </div>
+      <CsActivityFeed onOpen={(id) => onSelect(id)} />
     </div>
   );
 }
 
 /** 评查结果：状态只能按顺序往下走（KF4）；改成已核实及以后要填结论 */
-function ReviewForm({ detail }: { detail: CsReviewDetail }) {
+function ReviewForm({ detail, onNext }: { detail: CsReviewDetail; onNext?: () => void }) {
   const send = useCsOp();
   const refresh = useCsRefresh();
   const toast = useToast();
@@ -351,15 +421,18 @@ function ReviewForm({ detail }: { detail: CsReviewDetail }) {
   const [owner, setOwner] = useState(detail.ownerName);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [busyNext, setBusyNext] = useState(false);
   if (detail.status === 'closed') return <Notice tone="success" title="这条差评已闭环" />;
-  const submit = async () => {
+  const submit = async (next = false) => {
     if (status !== 'pending' && !note.trim()) return setError('请填写评查结论');
     setBusy(true);
+    setBusyNext(next);
     setError(null);
     try {
       await send(`/api/cs-reviews/${detail.id}/review`, { clientKey: key.current, version: detail.version, status, note: note.trim(), ownerName: owner.trim() });
       toast({ tone: 'success', title: detail.head ? `已保存，已抄送${detail.deptName}负责人 ${detail.head.name}` : '已保存' });
       void refresh();
+      if (next) onNext?.();
     } catch (e) {
       setError(isRejected(e) ? errorMessage(e) : `没收到结果：${errorMessage(e)}。页面上方会列出这一笔，原样重提核对。`);
     } finally {
@@ -390,9 +463,16 @@ function ReviewForm({ detail }: { detail: CsReviewDetail }) {
       <Field label="评查结论" htmlFor="cs-note" error={error}>
         <Textarea id="cs-note" value={note} maxLength={CS_MAX_NOTE} onChange={(e) => setNote(e.target.value)} className="min-h-24" placeholder="核实情况、处理办法" />
       </Field>
-      <Button variant="primary" className="self-end" loading={busy} onClick={() => void submit()} data-testid="cs-review-submit">
-        保存并抄送负责人
-      </Button>
+      <div className="flex flex-wrap justify-end gap-3">
+        {onNext && (
+          <Button loading={busy && busyNext} disabled={busy} onClick={() => void submit(true)} data-testid="cs-review-submit-next">
+            保存并下一条
+          </Button>
+        )}
+        <Button variant="primary" loading={busy && !busyNext} disabled={busy} onClick={() => void submit()} data-testid="cs-review-submit">
+          保存并抄送负责人
+        </Button>
+      </div>
     </div>
   );
 }
@@ -428,16 +508,7 @@ function SendsTab({ onOpen }: { onOpen: (id: number) => void }) {
     {
       key: 'to',
       header: '发给 / 抄送',
-      cell: (s) => (
-        <span className="flex max-w-[26rem] flex-wrap gap-1">
-          {s.recipients.map((r, i) => (
-            <Badge key={`${r.role}-${r.staffId ?? r.deptKey}-${i}`} tone={r.staffId === null ? 'neutral' : r.readAt ? 'moss' : 'ember'}>
-              {r.role === 'cc' ? '抄送' : '发给'} {r.name}
-              {r.staffId === null ? '' : r.readAt ? ' · 已读' : ' · 未读'}
-            </Badge>
-          ))}
-        </span>
-      ),
+      cell: (s) => <RecipientBadges recipients={s.recipients} className="max-w-[26rem]" />,
       dataLabel: '发给 / 抄送',
     },
     {

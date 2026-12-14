@@ -67,6 +67,7 @@ const ScreenDeskPage = lazyPage(() => import('./features/frontline/ScreenDeskPag
 const BarDeskPage = lazyPage(() => import('./features/frontline/BarDeskPage').then((m) => m.BarDeskPage));
 const CashierRequestsPage = lazyPage(() => import('./features/frontdesk/CashierRequests').then((m) => m.CashierRequestsPage));
 const ComplaintsPrintPage = lazyPage(() => import('./features/print/ComplaintsPrintPage').then((m) => m.ComplaintsPrintPage));
+const CsReviewsPrintPage = lazyPage(() => import('./features/print/CsReviewsPrintPage').then((m) => m.CsReviewsPrintPage));
 const RoomTerminalPage = lazyPage(() => import('./features/room-terminal/RoomTerminalPage').then((m) => m.RoomTerminalPage));
 const RoomTerminalAdminPage = lazyPage(() => import('./features/room-terminal/RoomTerminalAdminPage').then((m) => m.RoomTerminalAdminPage));
 const TechnicianAdminPage = lazyPage(() => import('./features/technicians/TechnicianAdminPage').then((m) => m.TechnicianAdminPage));
@@ -453,6 +454,8 @@ const router = createBrowserRouter([
       { path: 'cashier-keys', element: <CashierKeysPrintPage /> },
       // 客诉台账（8.2.3，A4）
       { path: 'complaints/:from/:to/:status', element: <ComplaintsPrintPage /> },
+      // 差评公示单（代码包第二版 2026-12-14，A4）：公示栏的筛选或勾选的几条
+      { path: 'cs-reviews', element: <CsReviewsPrintPage /> },
       { path: 'shift/:id', element: <ShiftPrintPage /> },
       { path: 'settlement/:date', element: <SettlementPrintPage /> },
       // 员工食堂的开通卡片（A4）
