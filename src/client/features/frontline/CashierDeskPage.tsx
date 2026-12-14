@@ -40,7 +40,7 @@ import { composing } from '../../lib/keymap';
 import { useBoard, useCheckout, useCheckoutPreview, useCheckouts, useRefreshFrontdesk, useServerNow, useTicketTypes, useVisit } from '../frontdesk/queries';
 import { useBusinessToday } from '../../lib/revenue';
 import { curLineOf, type LineOp } from './CashierLineOps';
-import { cashierDeskCommands, deskBlockOf, deskLeavePay, useCashierDeskPayKeys, useCashierDeskScan, usePayDueGuard, useSeedPresets } from './cashierDeskActions';
+import { cashierDeskCommands, deskBlockOf, deskLeavePay, seedPreviewOf, useCashierDeskPayKeys, useCashierDeskScan, usePayDueGuard, useSeedPresets } from './cashierDeskActions';
 import { CashierDeskBill } from './CashierDeskBill';
 import { CashierDeskCheckout, CashierDeskCommandBar } from './CashierDeskFooter';
 import { CMDS, countCardOf, LOCKED_CMDS, giftMemberOf, itemDirect, lookupInfoOf, payMethodsOf, TICKET_GUARD, TICKET_LINE, type Ask, type Mate, type MidTab, type PayStep } from './cashierDeskModel';
@@ -767,7 +767,7 @@ export function CashierDeskPage() {
     }
     setPayText('');
   };
-  useSeedPresets(paying, leavePlan || awayPlan ? undefined : p, due, { reduce: activeReduce, perkCoupon, coupons: activeCoupons, autoDiscount, countCard }, pay);
+  useSeedPresets(paying, leavePlan || awayPlan ? undefined : seedPreviewOf(preview, payIds), due, { reduce: activeReduce, perkCoupon, coupons: activeCoupons, autoDiscount, countCard }, pay);
   useSettleAuto(settle, { autoSubmit, paying, remaining: pay.remaining, ready: ready && !op.busy }); // 这一笔收完正好收齐：先出结清汇总（CX41）
   // 收款中应收变了：不再「收齐就结清」，已登记的几笔留着、展开给收银员核对（2026-12-04 收银需求 09，cashierDeskActions.ts）
   const dueChange = usePayDueGuard({
@@ -1088,7 +1088,7 @@ export function CashierDeskPage() {
   const { onSearchChange, onSearchKeyDown } = deskSearchHandlers(
     { ask, askPick, askDone, askEnter, setAskText, setAskCur, paying, payStep, payMs, payIdx, setPayM, setPayText, payGo, payEsc },
     { cmd, setCmd, cmdMatches, setCmdCur, cmdPick, runCmd, itemQ, setItemQ, setItemCur, itemPick, itemMatches, addItem },
-    { q, setQ, setCursor, matches, primary, inStore, tags, histRows, v, open, result, addScanned, openTag, setLookup, setRiskOnly, goTab, toast, inputRef },
+    { q, setQ, setCursor, matches, primary, inStore, tags, boardReady: !!board.data, histRows, v, open, result, addScanned, openTag, setLookup, setRiskOnly, goTab, toast, inputRef },
   );
 
   // 命令（cmdXxx，在 cashierDeskActions.ts）：每次渲染拿此刻的状态现做一份。放在最后调，是因为它要用的状态这时都声明完了

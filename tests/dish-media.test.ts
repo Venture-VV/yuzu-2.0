@@ -1,5 +1,5 @@
 // 菜品理顺第 2 批（店主 2026-12-13 LS3、LS10、LS11，docs/DISH_UNIFY.md 第 4 节，迁移 929）：
-//   · 平板上的图文存在菜品上，在菜品管理的「图文」里改；有「维护电子菜单」、没有这一处菜品权限的（设计师）只改图文——平板菜名、单位、上下架改不了；
+//   · 平板上的图文存在菜品上；有「维护电子菜单」、没有这一处菜品权限的（设计师）只改图文——单位、上下架改不了（平板菜名 2026-12-14 起能改，MU17）；
 //   · 平板读菜品上的那一份；版面「位置」搜到的菜没有卡的建一张、再选一次返回同一张，下架的不能选；「待上平板」把哪一页都没排的也排进去；
 //   · 升级搬数据：以电子菜单为准，改了哪几道记一张清单，几个收银项目合成的卡不把卡名写到第一个规格的菜上。
 // 全部是合成数据。
@@ -57,7 +57,7 @@ afterAll(async () => {
 });
 
 describe('只改图文（LS3）', () => {
-  it('设计师看得到菜品表，能改英文、介绍、图片；平板菜名、单位、上下架改不了；菜品维护的都能改', async () => {
+  it('设计师看得到菜品表，能改英文、介绍、图片、平板菜名；单位、上下架改不了；菜品维护的都能改', async () => {
     const fish = item['清蒸鲈鱼']!;
     expect((await api(ctx.app, designer, 'GET', '/api/dining/dishes')).status).toBe(200);
     const img = (await api(ctx.app, designer, 'POST', '/api/dining/dishes/images', { mime: 'image/png', data: PNG })).body.id as number;
@@ -66,11 +66,13 @@ describe('只改图文（LS3）', () => {
     expect(ok.status, JSON.stringify(ok.body)).toBe(200);
     let d = await dishRow(fish);
     expect([d.nameEn, d.media.intro, d.media.introEn, d.media.attrs, d.imageId]).toEqual(['Steamed Sea Bass', '现杀现蒸。', 'Steamed to order.', ['微辣'], img]);
-    // 平板菜名、单位：要菜品维护权限
-    const name = await media(designer, fish, { ...mediaOf(d), menuName: '招牌鲈鱼' });
-    expect(name.status).toBe(403);
-    expect(name.body.error.message).toContain('平板上的菜名');
-    expect((await media(designer, fish, { ...mediaOf(d), unit: '条' })).status).toBe(403);
+    // 单位：要菜品维护权限（MU33 起在菜品编辑里改）；平板菜名 2026-12-14 起设计师能改（docs/EMENU_MENUS.md 第 3 节、MU17）
+    const unit = await media(designer, fish, { ...mediaOf(d), unit: '条' });
+    expect(unit.status).toBe(403);
+    expect(unit.body.error.message).toContain('单位');
+    expect((await media(designer, fish, { ...mediaOf(d), menuName: '鲈鱼' })).status).toBe(200);
+    d = await dishRow(fish);
+    expect(d.media.menuName).toBe('鲈鱼');
     // 上下架、改价、改名（菜品编辑）、删除照旧不行：直接调接口也拒绝
     expect((await api(ctx.app, designer, 'POST', `/api/dining/dishes/${fish}/active`, { clientKey: randomUUID(), active: false, rev: d.rev })).status).toBe(403);
     const price = { clientKey: randomUUID(), prices: [{ tier: 'standard', price: 100 }], expected: d.prices, rev: d.rev, reason: '设计师试改价' };

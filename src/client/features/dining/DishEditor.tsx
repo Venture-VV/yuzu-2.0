@@ -1,5 +1,5 @@
 // 菜品管理：新增 / 编辑一道菜（8.1.15，docs/DISHES_V8115.md 第 7 节）。
-// 名称、分类、出品口与小类、档口、图片；规格与价格（新增时定价，沿用价目里的档；以后改价走「改价」，要写原因）；
+// 名称、分类、出品口与小类、档口、单位；规格与价格（新增时定价，沿用价目里的档；以后改价走「改价」，要写原因）；
 // 做法（点单时选了写进出品备注；8.1.17 起可以分组、设必选、加价，docs/DISHES_V8117.md 第 2 节）、
 // 加料（另外的菜，点单时另起一行、备注「配 某菜」）、套餐内容（含哪几样、每样几份；8.1.17 起每一样可以标「可换」，
 // 列出能换成哪几样与每份补的差价，docs/DISHES_V8117.md 第 7 节）。
@@ -7,11 +7,12 @@
 // 弹窗里列着那一笔，查回、按原内容重新提交（同一个编号）或确认作废之前不能再保存。
 
 import { useMemo, useState, type ReactNode } from 'react';
-import { CircleOff, ImagePlus, Plus, Trash2, X } from 'lucide-react';
+import { CircleOff, Plus, Trash2, X } from 'lucide-react';
 import { PRICE_TIER_LABELS, PRICE_TIERS, type PriceTier } from '@shared/catalog';
 import { allDiningSlots, slotKey, slotLabel, splitSlotKey, type DiningOutlet, type DiningSlot } from '@shared/dining';
 import {
   MAX_COMBO_ITEMS,
+  DISH_MEDIA_LIMITS,
   MAX_COMBO_SWAP_DIFF,
   MAX_COMBO_SWAPS,
   MAX_DISH_ADDONS,
@@ -32,11 +33,10 @@ import {
   type DishesBoard,
 } from '@shared/dishes';
 import { centsToInput, formatYuan, parseYuan } from '@shared/money';
-import { api, ApiError, errorMessage, UncertainError } from '../../lib/api';
+import { ApiError, errorMessage, UncertainError } from '../../lib/api';
 import { useSession } from '../../lib/session';
 import { useResetOnOpen } from '../../lib/useResetOnOpen';
 import { cn, uuid } from '../../lib/utils';
-import { imagePayload } from '../../components/Images';
 import { Dialog } from '../../components/Overlay';
 import { QtyInput } from '../../components/QtyInput';
 import { Button, Field, Input, MoneyInput, Notice, Select } from '../../components/ui';
@@ -56,9 +56,10 @@ interface Draft {
   category: string;
   slot: string;
   stationId: number | null;
+  /** 菜的图在 Design → 电子菜单 → 菜品图文里改（店主 2026-12-14 MU3）：这里不显示，保存时原样带回 */
   imageId: number | null;
-  /** 新传的图的预览地址（已有的图用菜品上的地址） */
-  imageUrl: string | null;
+  /** 中文单位（份、例，MU33：小票、出品单要用） */
+  unit: string;
   prices: Record<PriceTier, string>;
   active: boolean;
   /** 做法（8.1.17：所在的组、加价——加价是输入框里的元） */
@@ -96,7 +97,7 @@ const emptyDraft = (outlets: DiningOutlet[], slots: readonly DiningSlot[]): Draf
   slot: slotKey(slots.find((s) => outlets.includes(s.outlet)) ?? slots[0]!),
   stationId: null,
   imageId: null,
-  imageUrl: null,
+  unit: '',
   prices: { standard: '', professional: '', premium: '' },
   active: true,
   methods: [],
@@ -118,7 +119,7 @@ const draftOf = (d: DishRow): Draft => ({
   slot: slotKey(d),
   stationId: d.stationId,
   imageId: d.imageId,
-  imageUrl: d.imageUrl,
+  unit: d.unit ?? '',
   prices: { standard: '', professional: '', premium: '' },
   active: d.active,
   methods: d.methodOptions.map((m) => ({ name: m.name, group: m.group, price: m.price ? centsToInput(m.price) : '' })),
@@ -165,7 +166,7 @@ export function DishEditor({
   const [f, setF] = useState<Draft>(() => emptyDraft(outlets, allSlots));
   const [method, setMethod] = useState('');
   const [groupName, setGroupName] = useState('');
-  const [busy, setBusy] = useState<'save' | 'image' | null>(null);
+  const [busy, setBusy] = useState<'save' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [qtyHint, setQtyHint] = useState<string | null>(null);
   const session = useSession();
@@ -223,20 +224,6 @@ export function DishEditor({
   };
   const setMethodAt = (name: string, patch: Partial<Draft['methods'][number]>) => set({ methods: f.methods.map((m) => (m.name === name ? { ...m, ...patch } : m)) });
 
-  const upload = async (file: File | undefined) => {
-    if (!file) return;
-    setBusy('image');
-    setError(null);
-    try {
-      const img = await api.post<{ id: number; url: string }>('/api/dining/dishes/images', await imagePayload(file), { timeoutMs: 30_000 });
-      set({ imageId: img.id, imageUrl: img.url });
-    } catch (e) {
-      setError(`图片没传上去：${errorMessage(e)}`);
-    } finally {
-      setBusy(null);
-    }
-  };
-
   const save = async () => {
     const name = f.name.trim();
     if (!name) return setError('请填写菜名');
@@ -278,6 +265,7 @@ export function DishEditor({
       slot: f.slot,
       stationId: f.stationId,
       imageId: f.imageId,
+      unit: f.unit.trim(),
       methods,
       methodGroups: f.groups,
       addons: f.addons,
@@ -326,13 +314,12 @@ export function DishEditor({
     }
   };
 
-  const shownImage = f.imageUrl;
   return (
     <Dialog
       open={target !== null}
       onClose={onClose}
       title={dish ? `编辑菜品 · ${dish.name}` : '新增菜品'}
-      description={dish ? '改价、上下架在菜品表里另点；这里改名称、分类、出品口、档口、图片、做法、加料与套餐内容。' : '菜品就是一个餐饮价目项目：建好以后点单页、后台价目里都有它。'}
+      description={dish ? '改价、上下架在菜品表里另点；这里改名称、分类、出品口、档口、单位、做法、加料与套餐内容。' : '菜品就是一个餐饮价目项目：建好以后点单页、后台价目里都有它。'}
       width="max-w-2xl"
       footer={
         <>
@@ -344,7 +331,7 @@ export function DishEditor({
           <Button variant="ghost" className="min-h-11" onClick={onClose}>
             取消
           </Button>
-          <Button variant="primary" className="min-h-11 min-w-[112px]" loading={busy === 'save'} disabled={busy === 'image' || !!waiting} onClick={() => void save()} data-testid="dish-save">
+          <Button variant="primary" className="min-h-11 min-w-[112px]" loading={busy === 'save'} disabled={!!waiting} onClick={() => void save()} data-testid="dish-save">
             {dish ? '保存' : '新增'}
           </Button>
         </>
@@ -397,37 +384,8 @@ export function DishEditor({
               ))}
             </datalist>
           </Field>
-          <Field label="图片" hint="选填；菜品表、点单页、平板都用这张（平板的介绍、详情大图在「图文」里）">
-            <div className="flex items-center gap-3">
-              {shownImage ? (
-                <img src={shownImage} alt="" className="size-14 rounded-md border border-line object-cover" data-testid="dish-image-preview" />
-              ) : (
-                <span className="flex size-14 items-center justify-center rounded-md border border-dashed border-line-strong text-[12px] text-ink-3">没有图</span>
-              )}
-              <label
-                className={cn(
-                  'inline-flex h-11 cursor-pointer items-center gap-1.5 rounded-md border border-line-strong bg-card px-3 text-[13.5px] font-semibold text-ink-2 hover:border-ink-3',
-                  busy === 'image' && 'opacity-60',
-                )}
-              >
-                <ImagePlus className="size-4" />
-                {busy === 'image' ? '上传中…' : f.imageId ? '换一张' : '传一张'}
-                <input
-                  type="file"
-                  accept="image/*"
-                  className="sr-only"
-                  aria-label="选择菜品图片"
-                  disabled={busy !== null}
-                  onChange={(e) => void upload(e.target.files?.[0])}
-                  data-testid="dish-image-file"
-                />
-              </label>
-              {f.imageId !== null && (
-                <Button variant="ghost" className="min-h-11" onClick={() => set({ imageId: null, imageUrl: null })}>
-                  去掉
-                </Button>
-              )}
-            </div>
+          <Field label="单位" htmlFor="dish-unit" hint="选填：份、例、杯……小票、出品单上跟在数量后面；平板上的英文在 Design → 电子菜单 → 菜品图文">
+            <Input id="dish-unit" value={f.unit} onChange={(e) => set({ unit: e.target.value })} maxLength={DISH_MEDIA_LIMITS.unit} className="w-28" data-testid="dish-unit" />
           </Field>
         </section>
 

@@ -471,6 +471,8 @@ export interface DishBody {
   waterGift?: boolean;
   /** 包房套餐（店主 2026-12-12）：适合几个人；null 为不是（或不再是）包房套餐；不带的不改 */
   roomSet?: RoomSet | null;
+  /** 中文单位（店主 2026-12-14 MU33）：不带的不改 */
+  unit?: string;
 }
 
 export interface DishSaveResult {
@@ -485,7 +487,7 @@ export interface DishSaveResult {
 
 /** 菜品维护的五种写入，各带一个操作编号（记在 dish_ops） */
 /** 8.1.17（迁移 196）多四种：批量上下架、删除、恢复、排序 */
-export const DISH_OP_TYPES = ['create', 'update', 'active', 'price', 'import', 'bulk_active', 'delete', 'restore', 'sort', 'cleanup', 'media', 'bulk_fields', 'merge'] as const;
+export const DISH_OP_TYPES = ['create', 'update', 'active', 'price', 'import', 'bulk_active', 'delete', 'restore', 'sort', 'cleanup', 'media', 'bulk_fields', 'merge', 'media_bulk'] as const;
 export type DishOpType = (typeof DISH_OP_TYPES)[number];
 export const DISH_OP_LABELS: Record<DishOpType, string> = {
   create: '新增菜品',
@@ -501,6 +503,7 @@ export const DISH_OP_LABELS: Record<DishOpType, string> = {
   media: '改图文',
   bulk_fields: '批量改档口、餐段、分区',
   merge: '合并同名菜',
+  media_bulk: '批量上传图文',
 };
 
 /**

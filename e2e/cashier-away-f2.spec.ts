@@ -5,15 +5,17 @@
 // ③ 第二版（AW8–AW11，docs/CASHIER_REVAMP.md 第 17 节）：交班页列外出；左栏「外出」（和「风险」只开一个）；外出记录与导出；左栏点「回来」解锁。
 // ④ 第三版（AW12–AW16，第 18 节）：外出满 24 小时没回来——左栏写「外出满 24 小时 · 待处理」、三个按钮；锁单以后这一张不再标红；
 //    结单打开手牌直接进收款，账单上写待处理。
+// ⑤ #537 验收（2026-12-14）的两个 P1：微信收的外出预付结账时自动抵、不要参考号；结完一单、下一张的核对还没回来就按 F12，
+//    不能按上一单的核对带出上一单的押金抵扣（拖住下一张的核对请求，去掉修复这一条会红）。
 // 会收钱、改数据，只在门店电脑尺寸跑一次；自己发牌，用完都结掉，不留在店的牌给别的用例。数据库一半在 tests/away-prepay-aw3.test.ts。
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
 import type { CheckoutPreview } from '../src/shared/checkout';
 import type { VisitDetail } from '../src/shared/frontdesk';
-import { checkoutServiceFee } from '../src/shared/frontdesk-billing';
+import { checkoutRoundOff, checkoutServiceFee, withServiceFees } from '../src/shared/frontdesk-billing';
 import { formatYuan } from '../src/shared/money';
-import type { PrepayQuote } from '../src/shared/tag-deposit';
+import { waivedOf, type PrepayQuote } from '../src/shared/tag-deposit';
 import { passPortal } from './portal';
 import { ensureShift } from './shift';
 
@@ -49,13 +51,24 @@ async function checkin(page: Page, tags: string[]) {
 
 const visitOf = async (page: Page, id: number) => (await (await page.request.get(`/api/frontdesk/visits/${id}`)).json()) as VisitDetail;
 
-/** 收尾：照核对收现金结掉（结账时自动解锁，预付照押金处理） */
+/**
+ * 收尾：照核对收现金结掉（结账时自动解锁，预付照押金处理）。服务费、自动抹零照收款区的算法（seedPresetsFor）：
+ * #537 验收在开了自动抹零的演示库上跑，原来只加服务费、不抹零，多收几毛被 NOT_SETTLED 拒
+ */
 async function settle(page: Page, ids: number[]) {
   const p = (await (await page.request.get(`/api/frontdesk/checkout-preview?ids=${ids.join(',')}`)).json()) as CheckoutPreview;
   const due = p.totalAmount - (p.lineDiscountAmount ?? 0);
-  const fee = p.serviceFee ? checkoutServiceFee(p.serviceFee, [{ method: 'cash', amount: due }]).amount : 0;
+  const pays = [{ method: 'cash', amount: due }];
+  const fee = checkoutServiceFee(p.serviceFee, pays);
+  const round = checkoutRoundOff(due + fee.amount, pays, withServiceFees(p.roundOff, fee.byVisit), waivedOf(p.deposits)).amount;
   const r = await page.request.post('/api/frontdesk/checkouts', {
-    data: { clientKey: randomUUID(), visitIds: ids, expectedTotal: p.totalAmount + fee, expectedLineDiscount: p.lineDiscountAmount, payments: [{ method: 'cash', amount: due + fee }] },
+    data: {
+      clientKey: randomUUID(),
+      visitIds: ids,
+      expectedTotal: p.totalAmount + fee.amount,
+      expectedLineDiscount: p.lineDiscountAmount,
+      payments: [{ method: 'cash', amount: due + fee.amount - round }],
+    },
   });
   expect(r.status(), await r.text()).toBe(200);
 }
@@ -295,5 +308,65 @@ test('第三版（AW12–AW16）：外出满 24 小时没回来——左栏写�
   } finally {
     await settle(page, [a.id]);
     await settle(page, [b.id]);
+  }
+});
+
+test('#537 P1：微信收的外出预付结账时自动抵、不要参考号；结完切到下一张、核对没回来就按 F12，不带上一单的押金抵扣', async ({ page }, info) => {
+  test.skip(info.project.name !== '门店电脑', '会收钱、改数据：只在门店电脑尺寸跑一次');
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await login(page);
+  await ensureShift(page);
+  const tags = await freeTags(page, 2);
+  expect(tags).toHaveLength(2);
+  const [a, b] = tags as [string, string];
+  // 分两次发牌：两位不是同行（换的是另一组，不是同组换焦点）
+  const [va] = await checkin(page, [a]);
+  const [vb] = await checkin(page, [b]);
+  const quote = (await (await page.request.get(`/api/frontdesk/visits/${va!.id}/prepay-quote`)).json()) as PrepayQuote;
+  // 手工登记的微信预付（扫码通道没开），多收 ¥100：结账时抵到应收为止，多的照原方式退
+  const lock = await page.request.post(`/api/frontdesk/visits/${va!.id}/away-lock`, {
+    data: { clientKey: randomUUID(), minutes: null, keepAt: '前台', deposit: { amount: quote.currentDueCents + 10_000, method: 'wechat', ref: 'E2E537WX01', kind: 'current_bill_prepay' } },
+  });
+  expect(lock.status(), await lock.text()).toBe(200);
+  let release: () => void = () => {};
+  try {
+    await page.goto('/crm/cashier');
+    await expect(page.getByTestId('cashier-desk')).toBeVisible();
+    await open(page, a);
+    // P1-2：F12 自动带出押金抵扣（写「押金抵扣（微信）」），不要参考号，回车就结
+    await page.keyboard.press('F12');
+    await expect(page.getByTestId('pay-dock')).toContainText('押金抵扣（微信）');
+    await page.getByTestId('cashier-search').focus();
+    await page.keyboard.press('Enter');
+    await expect(page.getByTestId('settle-summary')).toHaveAttribute('data-ripe', 'true');
+    await expect(page.getByTestId('settle-summary')).toContainText('押金抵扣（微信）');
+    await page.keyboard.press('Enter');
+    await expect(page.getByTestId('pay-done')).toBeVisible();
+    expect((await visitOf(page, va!.id)).status).not.toBe('open');
+
+    // P1-1：下一位；B 的核对拖住不回，打开 B 马上按 F12——不能按 A 的核对带出 A 的押金抵扣
+    const held = new Promise<void>((r) => (release = r));
+    await page.route(
+      (url) => url.pathname === '/api/frontdesk/checkout-preview' && url.searchParams.get('ids') === String(vb!.id),
+      async (route) => {
+        await held;
+        await route.continue();
+      },
+    );
+    await page.keyboard.press('Enter');
+    await expect(page.getByTestId('pay-done')).toHaveCount(0);
+    await open(page, b);
+    await page.keyboard.press('F12');
+    await expect(page.getByTestId('pay-dock')).toBeVisible();
+    // 修之前这一下就按 A 的核对带出了「押金抵扣（微信）」，B 的核对回来以后也一直在（验收时放了 48 秒）
+    release();
+    const pb = (await (await page.request.get(`/api/frontdesk/checkout-preview?ids=${vb!.id}`)).json()) as CheckoutPreview;
+    await expect(page.getByTestId('checkout-due')).toHaveText(formatYuan(pb.totalAmount - (pb.lineDiscountAmount ?? 0)));
+    await expect(page.getByText('押金抵扣')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+  } finally {
+    release();
+    if ((await visitOf(page, va!.id)).status === 'open') await settle(page, [va!.id]);
+    await settle(page, [vb!.id]);
   }
 });

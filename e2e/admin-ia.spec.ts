@@ -155,7 +155,7 @@ test.describe('8.0.17 后台的信息架构', () => {
     // 店主 2026-12-11：「空间」页签与房态房型重了，删掉；房态房型排第一个
     await tabs('/admin/spaces', ['房态房型', '房态规则', '楼层与区域', '底图', '实时位置', '导入']);
     // 菜品理顺第 2 批（店主 2026-12-13）：「菜品图文」取消，图文在「餐饮 → 菜品管理」改
-    await tabs('/admin/emenu', ['设置', /^分类与版面（\d+）$/]);
+    await tabs('/admin/emenu', ['设置', /^分类与版面（\d+）$/, '菜品图文']);
   });
 
   test('换页签不丢填到一半的东西；旧地址照旧能用', async ({ page }, info) => {
@@ -215,10 +215,11 @@ test.describe('8.0.17 后台的信息架构', () => {
     await expect(page.getByTestId('subnav-plans')).toHaveAttribute('aria-current', 'page');
     await page.goto('/admin/emenu/pages');
     await expect(page.getByTestId('subnav-pages')).toHaveAttribute('aria-current', 'page');
-    // 取消了的「菜品图文」的旧地址：到「餐饮 → 菜品管理」
+    // 「菜品图文」搬回 Design → 电子菜单（店主 2026-12-14 MU3，docs/EMENU_MENUS.md 第 5 节）：地址不再跳到菜品管理
     await page.goto('/admin/emenu/dishes');
-    await expect(page).toHaveURL(/\/admin\/dining\/dishes$/);
+    await expect(page).toHaveURL(/\/admin\/emenu\/dishes$/);
     await expect(page.getByTestId('subnav-dishes')).toHaveAttribute('aria-current', 'page');
+    await expect(page.getByTestId('dish-media-tab')).toBeVisible();
   });
 
   test('窄屏（平板竖屏）：一级分区横排在顶上、二级页签在标题下面，都能横向滑，页面不横向滚动', async ({ page }, info) => {
