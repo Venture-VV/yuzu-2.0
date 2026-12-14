@@ -83,7 +83,7 @@ export function CsBoardPage() {
               点开差评填写整改措施，回复会回到客服部复核。标红的是超时的。
             </Notice>
           )}
-          <CsFilterBar filter={filter} onChange={setFilter} depts={depts.data ?? []} hideDept={shownView === 'mine'} />
+          <CsFilterBar filter={filter} onChange={setFilter} today={today} depts={depts.data ?? []} hideDept={shownView === 'mine'} />
           <CsTable
             q={list}
             onOpen={(r) => setOpen(r.id)}

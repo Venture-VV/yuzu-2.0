@@ -5,7 +5,8 @@
 //   · 只有部门负责人能回复整改，回复回到客服部；负责人打开这条差评算看过；转发时限过了没回复标红。
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { CsBatchResult, CsMe, CsReviewDetail, CsReviewPage, CsSendPage, CsStats } from '../src/shared/cs-reviews';
+import type { CsActivity, CsBatchResult, CsDepartment, CsMe, CsReviewDetail, CsReviewPage, CsSendPage, CsStats } from '../src/shared/cs-reviews';
+import type { Directory } from '../src/shared/oa-directory';
 import { createStaff } from '../src/server/modules/staff';
 import { api, login, PASSWORD, setup, type TestContext } from './helpers';
 
@@ -33,7 +34,8 @@ async function submit(cookie: string, deptKey: string, content: string, extra: R
 
 const detail = async (cookie: string, id: number) => (await api<CsReviewDetail>(ctx.app, cookie, 'GET', `/api/cs-reviews/${id}`)).body;
 const review = (cookie: string, id: number, body: Record<string, unknown>) => api<CsReviewDetail>(ctx.app, cookie, 'POST', `/api/cs-reviews/${id}/review`, { clientKey: randomUUID(), ...body });
-const notices = (staffId: number) => ctx.sql<{ title: string; link: string }[]>`SELECT title, link FROM oa_notifications WHERE staff_id = ${staffId} AND kind = 'cs_review' ORDER BY id`;
+const notices = (staffId: number) =>
+  ctx.sql<{ title: string; body: string; link: string }[]>`SELECT title, body, link FROM oa_notifications WHERE staff_id = ${staffId} AND kind = 'cs_review' ORDER BY id`;
 
 beforeAll(async () => {
   ctx = await setup();
@@ -87,6 +89,39 @@ describe('登记与抄送', () => {
     expect(n.at(-1)).toMatchObject({ title: '出品部有一条新差评', link: `/crm/cs-board?review=${id}` });
     // 登记的人自己不收
     expect(await notices(csId)).toEqual([]);
+  });
+
+  it('抄送的负责人就是汤崎 WCP 通讯录里的部门主管：组织架构指定的优先，标明绑没绑小程序（店主 2026-12-14，KF19）', async () => {
+    const heads = async () => {
+      const dir = (await api<Directory>(ctx.app, cs, 'GET', '/api/oa/directory')).body;
+      const mine = (await api<CsDepartment[]>(ctx.app, cs, 'GET', '/api/cs-reviews/departments')).body;
+      return { dir: new Map(dir.departments.map((d) => [d.key, d.headId])), mine };
+    };
+    let h = await heads();
+    // 每个部门（公司以外）的负责人与通讯录标的主管一样
+    expect(h.mine.length).toBeGreaterThan(5);
+    for (const d of h.mine) expect(d.head?.id ?? null, d.key).toBe(h.dir.get(d.key) ?? null);
+    expect(h.mine.find((d) => d.key === 'kitchen')?.head).toMatchObject({ id: kitchenLeadId, designated: false, wcp: false });
+
+    // 组织架构里给前厅部指定一位主管（不是负责人岗位）：通讯录与差评都改成他，抄送也发给他
+    const fs = await account('fs', '前厅值班长', 'front.staff');
+    await ctx.sql`UPDATE org_departments SET head_staff_id = ${fs.id}, version = version + 1 WHERE key = 'front'`;
+    await ctx.sql`INSERT INTO staffmp_bindings (staff_id, openid) VALUES (${fs.id}, ${`o-test-${fs.id}`})`;
+    try {
+      h = await heads();
+      expect(h.dir.get('front')).toBe(fs.id);
+      expect(h.mine.find((d) => d.key === 'front')?.head).toMatchObject({ id: fs.id, name: '前厅值班长', designated: true, wcp: true });
+      const { id } = await submit(cs, 'front', '前台登记慢，排了二十分钟');
+      const d = await detail(cs, id);
+      expect(d.head).toMatchObject({ id: fs.id, designated: true, wcp: true });
+      expect(d.events[0]!.recipients).toEqual([expect.objectContaining({ role: 'cc', deptKey: 'front', staffId: fs.id, name: '前厅值班长' })]);
+      // 小程序「通知」里只看得到字：写明去哪儿看全
+      const n = (await notices(fs.id)).at(-1)!;
+      expect(n.title).toBe('前厅部有一条新差评');
+      expect(n.body).toContain('差评公示');
+    } finally {
+      await ctx.sql`UPDATE org_departments SET head_staff_id = NULL, version = version + 1 WHERE key = 'front'`;
+    }
   });
 
   it('没有负责人的部门记「没有负责人」', async () => {
@@ -227,6 +262,47 @@ describe('公示栏、统计与抄送记录', () => {
     const csv = await ctx.app.inject({ method: 'GET', url: '/api/cs-reviews/export.csv', headers: { cookie: cs } });
     expect(csv.statusCode).toBe(200);
     expect(csv.body).toContain('负责人抄送');
+  });
+
+  it('勾选的几条：公示栏只取这几条，导出 CSV 只导这几条（代码包第二版）', async () => {
+    const a = await submit(cs, 'kitchen', '勾选导出 A：米饭夹生');
+    const b = await submit(cs, 'front', '勾选导出 B：毛巾有味');
+    const list = (await api<CsReviewPage>(ctx.app, kitchenStaff, 'GET', `/api/cs-reviews?status=all&ids=${b.id},${a.id}`)).body;
+    expect(list.items.map((i) => i.id).sort()).toEqual([a.id, b.id].sort());
+    const csv = await ctx.app.inject({ method: 'GET', url: `/api/cs-reviews/export.csv?status=all&ids=${a.id},${b.id}`, headers: { cookie: cs } });
+    expect(csv.statusCode).toBe(200);
+    expect(csv.body).toContain('米饭夹生');
+    expect(csv.body).toContain('毛巾有味');
+    expect(csv.body.trim().split('\n')).toHaveLength(3);
+    expect(decodeURIComponent(String(csv.headers['content-disposition']))).toContain('勾选2条');
+    // 格式不对、超过上限的拒绝
+    expect((await api(ctx.app, cs, 'GET', '/api/cs-reviews?ids=1,x')).status).toBe(400);
+    const many = Array.from({ length: 101 }, (_, i) => i + 1).join(',');
+    expect((await api(ctx.app, cs, 'GET', `/api/cs-reviews?ids=${many}`)).status).toBe(400);
+  });
+
+  it('实时动态：新的在前，一次转发几条并成一条，带抄送；只有客服部能看', async () => {
+    const a = await submit(cs, 'kitchen', '动态 A：汤太咸');
+    const b = await submit(cs, 'front', '动态 B：拖鞋太小');
+    const fw = await api<{ sendId: number }>(ctx.app, cs, 'POST', '/api/cs-reviews/forward', { clientKey: randomUUID(), ids: [a.id, b.id], to: [], note: '一起看看', dueHours: null });
+    expect(fw.status, JSON.stringify(fw.body)).toBe(200);
+    const r = await api<CsActivity[]>(ctx.app, cs, 'GET', '/api/cs-reviews/activity');
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    const [first, second] = r.body;
+    expect(first).toMatchObject({ kind: 'forward', note: '一起看看', staffName: '客服小王' });
+    expect(first!.reviews.map((x) => x.id)).toEqual([a.id, b.id].sort((x, y) => x - y));
+    expect(
+      first!.recipients
+        .filter((x) => x.role === 'cc')
+        .map((x) => x.deptKey)
+        .sort(),
+    ).toEqual(['front', 'kitchen']);
+    expect(second).toMatchObject({ kind: 'submit', status: 'pending', reviews: [expect.objectContaining({ id: b.id, content: '动态 B：拖鞋太小' })] });
+    // 时间倒排
+    const times = r.body.map((x) => Date.parse(x.createdAt));
+    expect([...times].sort((x, y) => y - x)).toEqual(times);
+    expect((await api<CsActivity[]>(ctx.app, cs, 'GET', '/api/cs-reviews/activity?limit=3')).body).toHaveLength(3);
+    expect((await api(ctx.app, kitchenStaff, 'GET', '/api/cs-reviews/activity')).status).toBe(403);
   });
 });
 

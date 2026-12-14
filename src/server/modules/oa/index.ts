@@ -6,6 +6,8 @@ export { onDuty, onDutyIds } from './im';
 
 // 员工小程序线（docs/STAFF_MP.md 第 5.3 节）：员工小程序端口把这些员工端接口原样挂上（只放行白名单里的），在职员工的判定与网页同一条
 export { managesOrg, NOT_EMPLOYEE_ROLES, orgScope, storeCond } from './org';
+// CRM 客服差评评查的「部门负责人」与汤崎 WCP 通讯录同一个算法（docs/CS_REVIEWS.md，KF19）
+export { loadOrg } from './org';
 export type { OrgScope } from './org';
 export { registerOaPunchRoutes } from './punches';
 export { registerOaScheduleRoutes } from './schedules';

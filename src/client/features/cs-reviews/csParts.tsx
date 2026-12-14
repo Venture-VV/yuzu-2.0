@@ -2,15 +2,31 @@
 
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
-import { AlertTriangle, CheckCheck, Clock3, Search } from 'lucide-react';
-import { shiftDate } from '@shared/labels';
-import { CS_EVENT_KIND_LABELS, CS_MAX_NOTE, CS_STATUS_LABELS, CS_STATUSES, type CsDepartment, type CsReviewDetail, type CsReviewPage, type CsReviewRow, type CsStatus } from '@shared/cs-reviews';
+import { AlertTriangle, CheckCheck, Clock3, Search, X } from 'lucide-react';
+import {
+  CS_EVENT_KIND_LABELS,
+  CS_MAX_NOTE,
+  CS_RANGE_LABELS,
+  CS_STATUS_LABELS,
+  CS_STATUSES,
+  csHeadNote,
+  csRangeDates,
+  csRangeOf,
+  type CsDepartment,
+  type CsRange,
+  type CsRecipient,
+  type CsReviewDetail,
+  type CsReviewPage,
+  type CsReviewRow,
+  type CsStatus,
+} from '@shared/cs-reviews';
 import { api, errorMessage } from '../../lib/api';
 import { cn, formatDateTime, uuid } from '../../lib/utils';
 import { DataTable, type DataColumn } from '../../components/DataTable';
 import { LoadFailed } from '../../components/LoadFailed';
+import { ImageThumbs } from '../../components/Images';
 import { Sheet } from '../../components/Overlay';
-import { Badge, Button, Field, Input, Notice, Select, Textarea } from '../../components/ui';
+import { Badge, Button, Field, Input, Notice, Segmented, Select, Textarea } from '../../components/ui';
 import { CS_KEY, listQuery, useCsOp, useCsRefresh, type CsFilter } from './csApi';
 
 export const STATUS_TONES: Record<CsStatus, 'ember' | 'lake' | 'yuzu' | 'moss'> = { pending: 'ember', checking: 'lake', rectifying: 'yuzu', closed: 'moss' };
@@ -55,25 +71,68 @@ export function ReplyCell({ row }: { row: CsReviewRow }) {
   return <span className="text-ink-4">—</span>;
 }
 
+/** 默认：近一个月（与统计、TOP 3 同一个口径：今天往前 30 天）、全部部门与状态 */
 export function defaultFilter(today: string, over: Partial<CsFilter> = {}): CsFilter {
-  return { from: shiftDate(today, -29), to: today, dept: '', status: 'all', q: '', ...over };
+  return { ...csRangeDates(today, 'month')!, dept: '', status: 'all', q: '', ...over };
 }
 
-/** 筛选条：日期、部门、状态、关键词 */
-export function CsFilterBar({ filter, onChange, depts, hideDept, extra }: { filter: CsFilter; onChange: (f: CsFilter) => void; depts: CsDepartment[]; hideDept?: boolean; extra?: ReactNode }) {
+const RANGES: CsRange[] = ['week', 'month', 'all', 'custom'];
+
+/** 筛选条：日期（近 7 天 / 近一个月 / 全部 / 自定义）、部门、状态、关键词；和默认不一样时给「清除筛选」 */
+export function CsFilterBar({
+  filter,
+  onChange,
+  today,
+  depts,
+  hideDept,
+  extra,
+}: {
+  filter: CsFilter;
+  onChange: (f: CsFilter) => void;
+  today: string;
+  depts: CsDepartment[];
+  hideDept?: boolean;
+  extra?: ReactNode;
+}) {
   const [q, setQ] = useState(filter.q);
   const set = (p: Partial<CsFilter>) => onChange({ ...filter, ...p });
   // 关键词边打边查，停 300ms 再取
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => void (timer.current && clearTimeout(timer.current)), []);
+  // 点了「自定义」就露出起止日期，日期改到正好是哪个快捷范围也照旧显示自定义
+  const [customOn, setCustomOn] = useState(false);
+  const range: CsRange = customOn ? 'custom' : csRangeOf(today, filter.from, filter.to);
+  const pickRange = (r: CsRange) => {
+    setCustomOn(r === 'custom');
+    const d = csRangeDates(today, r);
+    if (d) set(d);
+  };
+  const base = defaultFilter(today);
+  const changed = filter.from !== base.from || filter.to !== base.to || (!hideDept && filter.dept !== '') || filter.status !== 'all' || filter.q.trim() !== '';
+  const clear = () => {
+    setCustomOn(false);
+    setQ('');
+    if (timer.current) clearTimeout(timer.current);
+    onChange({ ...base, dept: hideDept ? filter.dept : '' });
+  };
   return (
     <div className="flex flex-wrap items-end gap-3" data-testid="cs-filter">
-      <Field label="从" htmlFor="cs-from">
-        <Input id="cs-from" type="date" fullWidth={false} className="w-40" value={filter.from} max={filter.to} onChange={(e) => set({ from: e.target.value })} />
-      </Field>
-      <Field label="到" htmlFor="cs-to">
-        <Input id="cs-to" type="date" fullWidth={false} className="w-40" value={filter.to} min={filter.from} onChange={(e) => set({ to: e.target.value })} />
-      </Field>
+      <div className="flex flex-col gap-1.5">
+        <span className="text-[13px] font-semibold text-ink-2" aria-hidden>
+          日期
+        </span>
+        <Segmented<CsRange> ariaLabel="日期范围" value={range} onChange={pickRange} options={RANGES.map((r) => ({ value: r, label: CS_RANGE_LABELS[r] }))} />
+      </div>
+      {range === 'custom' && (
+        <>
+          <Field label="从" htmlFor="cs-from">
+            <Input id="cs-from" type="date" fullWidth={false} className="w-40" value={filter.from} max={filter.to} onChange={(e) => set({ from: e.target.value })} />
+          </Field>
+          <Field label="到" htmlFor="cs-to">
+            <Input id="cs-to" type="date" fullWidth={false} className="w-40" value={filter.to} min={filter.from} max={today} onChange={(e) => set({ to: e.target.value })} />
+          </Field>
+        </>
+      )}
       {!hideDept && (
         <Field label="部门" htmlFor="cs-dept">
           <Select id="cs-dept" fullWidth={false} className="h-11 w-36" value={filter.dept} onChange={(e) => set({ dept: e.target.value })}>
@@ -114,6 +173,11 @@ export function CsFilterBar({ filter, onChange, depts, hideDept, extra }: { filt
           />
         </div>
       </Field>
+      {changed && (
+        <Button variant="ghost" icon={<X className="size-4" aria-hidden />} className="h-11" onClick={clear} data-testid="cs-filter-clear">
+          清除筛选
+        </Button>
+      )}
       {extra}
     </div>
   );
@@ -136,6 +200,7 @@ export function CsTable({
   onOpen,
   selected,
   onSelect,
+  actions,
   empty = '这个范围里没有差评',
   testId = 'cs-table',
 }: {
@@ -143,6 +208,8 @@ export function CsTable({
   onOpen: (row: CsReviewRow) => void;
   selected?: Set<number>;
   onSelect?: (ids: number[], on: boolean) => void;
+  /** 每行最后一列的按钮（客服部的「转发」） */
+  actions?: (row: CsReviewRow) => ReactNode;
   empty?: string;
   testId?: string;
 }) {
@@ -186,6 +253,7 @@ export function CsTable({
       ),
       dataLabel: '差评内容',
     },
+    { key: 'images', header: '图片', cell: (r) => <CsThumbs images={r.images} />, dataLabel: '图片' },
     {
       key: 'status',
       header: '状态',
@@ -204,6 +272,7 @@ export function CsTable({
     { key: 'cc', header: '负责人抄送', cell: (r) => <CcCell row={r} />, dataLabel: '负责人抄送' },
     { key: 'reply', header: '部门回复', cell: (r) => <ReplyCell row={r} />, dataLabel: '部门回复' },
     { key: 'owner', header: '责任人', cell: (r) => r.ownerName || <span className="text-ink-4">—</span>, dataLabel: '责任人', className: 'whitespace-nowrap' },
+    ...(actions ? [{ key: 'actions', header: '操作', cell: (r: CsReviewRow) => actions(r), dataLabel: '操作', className: 'whitespace-nowrap' }] : []),
   ];
   return (
     <div className="flex flex-col gap-3">
@@ -223,7 +292,7 @@ export function CsTable({
         empty={empty}
         caption="差评列表"
         testId={testId}
-        tableClassName="min-w-[960px]"
+        tableClassName="min-w-[1080px]"
       />
       {q.hasNextPage && (
         <Button className="self-center" loading={q.isFetchingNextPage} onClick={() => void q.fetchNextPage()}>
@@ -231,6 +300,21 @@ export function CsTable({
         </Button>
       )}
     </div>
+  );
+}
+
+/**
+ * 表格里的附图缩略图（代码包第二版「图片」一列）：最多显示 2 张，多的写 +N；点开看大图。
+ * 大图弹窗挂在 body 上，但点击照样沿着 React 的组件树冒泡到这一行：在这里拦下，免得点大图、点遮罩也算点了这一行
+ */
+function CsThumbs({ images }: { images: CsReviewRow['images'] }) {
+  if (!images.length) return <span className="text-ink-4">—</span>;
+  const shown = images.slice(0, 2).map((i) => ({ id: i.id, url: i.url, thumb: i.thumbUrl }));
+  return (
+    <span className="inline-flex items-center gap-1.5" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+      <ImageThumbs images={shown} size={40} className="flex-nowrap" />
+      {images.length > 2 && <span className="num text-[12px] text-ink-3">+{images.length - 2}</span>}
+    </span>
   );
 }
 
@@ -245,6 +329,20 @@ export function CsImageRow({ images }: { images: CsReviewDetail['images'] }) {
         </a>
       ))}
     </div>
+  );
+}
+
+/** 一次发送发给了谁、抄送了哪位负责人、看过没有（处理记录、抄送记录、实时动态共用） */
+export function RecipientBadges({ recipients, className }: { recipients: CsRecipient[]; className?: string }) {
+  return (
+    <span className={cn('flex flex-wrap gap-1', className)}>
+      {recipients.map((r, i) => (
+        <Badge key={`${r.role}-${r.staffId ?? r.deptKey}-${i}`} tone={r.staffId === null ? 'neutral' : r.readAt ? 'moss' : 'ember'}>
+          {r.role === 'cc' ? '抄送' : '发给'} {r.name}
+          {r.staffId === null ? '' : r.readAt ? ' · 已读' : ' · 未读'}
+        </Badge>
+      ))}
+    </span>
   );
 }
 
@@ -268,16 +366,7 @@ export function CsTimeline({ detail }: { detail: CsReviewDetail }) {
               {e.planDate && `预计完成：${e.planDate}`}
             </p>
           )}
-          {e.recipients.length > 0 && (
-            <p className="mt-1 flex flex-wrap gap-1.5 text-[12px]">
-              {e.recipients.map((r, i) => (
-                <Badge key={`${r.role}-${r.staffId ?? r.deptKey}-${i}`} tone={r.staffId === null ? 'neutral' : r.readAt ? 'moss' : 'ember'}>
-                  {r.role === 'cc' ? '抄送' : '发给'} {r.name}
-                  {r.staffId === null ? '' : r.readAt ? ' · 已读' : ' · 未读'}
-                </Badge>
-              ))}
-            </p>
-          )}
+          {e.recipients.length > 0 && <RecipientBadges recipients={e.recipients} className="mt-1" />}
         </li>
       ))}
     </ol>
@@ -366,7 +455,7 @@ export function CsDetailBody({ detail }: { detail: CsReviewDetail }) {
         <dt className="text-ink-3">责任人</dt>
         <dd>{detail.ownerName || '—'}</dd>
         <dt className="text-ink-3">部门负责人</dt>
-        <dd>{detail.head?.name ?? '没有负责人（请人事在组织架构里指定）'}</dd>
+        <dd className="[overflow-wrap:anywhere]">{detail.head ? csHeadNote(detail.head) : '没有负责人（请人事在组织架构里指定）'}</dd>
         {detail.replyDueAt && (
           <>
             <dt className="text-ink-3">反馈时限</dt>

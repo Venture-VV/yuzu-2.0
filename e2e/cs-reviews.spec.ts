@@ -1,5 +1,6 @@
 // CRM「客服」板块 · 差评评查（店主 2026-12-09，docs/CS_REVIEWS.md）：店主（带「差评评查 · 管理」）登记一条差评 →
 // 公示栏里有、负责人抄送一列有值 → 实时评查里按顺序改成「已核实」（待评查不能直接选已闭环）→ 差评公示（全店可看）里看得到。
+// 2026-12-14（第 8 节）：选部门以后写明抄送汤崎 WCP 里的哪位负责人（KF19）、实时评查下面的实时动态、公示栏的领奖台与日期快捷。
 // 每次用新的内容，不依赖 seed-cs-reviews-demo。集成：tests/cs-reviews。
 
 import { expect, test, type Page } from '@playwright/test';
@@ -25,6 +26,8 @@ test.describe('客服：差评评查', () => {
     await page.goto('/crm/cs-reviews');
     await page.getByTestId('cs-add').click();
     await page.locator('#cs-new-dept').selectOption('front');
+    // 选好部门就写明会抄送谁（汤崎 WCP 组织架构里的负责人），没有负责人时提醒照样能登记
+    await expect(page.getByTestId('cs-new-head')).toContainText(/抄送|没有负责人/);
     await page.locator('#cs-new-content').fill(content);
     await page.getByTestId('cs-submit').click();
 
@@ -39,9 +42,17 @@ test.describe('客服：差评评查', () => {
     await page.getByTestId('cs-review-submit').click();
     await expect(panel.getByText('已核实').first()).toBeVisible();
     await expect(page.getByTestId('cs-timeline')).toContainText('查了监控，情况属实');
+    // 实时动态：刚才的登记与评查都在
+    await expect(page.getByTestId('cs-activity')).toContainText(content.slice(0, 12));
 
     // 公示栏：负责人抄送一列有值（有负责人写名字、没有写「没有负责人」）
     await page.getByRole('link', { name: '公示栏' }).click();
+    // 领奖台：近一个月至少有刚登记的这一条，第一名有部门
+    await expect(page.getByTestId('cs-podium-1')).toBeVisible();
+    // 日期快捷：选「全部」再清除筛选回到近一个月
+    await page.getByRole('radiogroup', { name: '日期范围' }).getByRole('radio', { name: '全部' }).click();
+    await page.getByTestId('cs-filter-clear').click();
+    await expect(page.getByTestId('cs-filter-clear')).toHaveCount(0);
     await page.locator('#cs-q').fill(content.slice(0, 12));
     const row = page.getByTestId('cs-table').locator('tr', { hasText: content });
     await expect(row).toBeVisible();

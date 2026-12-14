@@ -23,6 +23,7 @@ import {
   canMoveStatus,
   CS_BATCH_CLOSE_NOTE,
   CS_BATCH_CLOSE_OWNER,
+  CS_ACTIVITY_LIMIT,
   CS_DUE_HOURS,
   CS_MAX_BATCH,
   CS_MAX_CONTENT,
@@ -30,6 +31,7 @@ import {
   CS_MAX_IMAGES,
   CS_MAX_NOTE,
   CS_MAX_OWNER,
+  CS_MAX_PICK,
   CS_MAX_RECIPIENTS,
   CS_MAX_SUMMARY,
   CS_MONTH_DAYS,
@@ -37,6 +39,7 @@ import {
   CS_STATUS_LABELS,
   CS_STATUSES,
   rankDepts,
+  type CsActivity,
   type CsBatchResult,
   type CsDepartment,
   type CsEvent,
@@ -66,7 +69,7 @@ import { conflict, forbidden, notFound, unprocessable } from '../lib/errors';
 import { lockOpKey } from '../lib/fences';
 import { currentStoreId } from '../lib/store-context';
 import { dateSchema, idParam, parse } from '../lib/validate';
-import { bindAttachments, notify, NOT_EMPLOYEE_ROLES, registerAttachmentRef } from './oa/index';
+import { bindAttachments, loadOrg, notify, NOT_EMPLOYEE_ROLES, registerAttachmentRef } from './oa/index';
 
 const IMAGE_REF = 'cs_review';
 const MANAGE = 'csReview.manage' as const;
@@ -96,27 +99,25 @@ registerAttachmentRef(
 // ───────────────────────── 部门与负责人 ─────────────────────────
 
 /**
- * 部门现在的负责人（KF5）：与 oa/org.ts 的 effectiveHead 同一个口径——指定的主管在职就用他；没指定或不在职，
- * 按本部门在职负责人岗位里最早建的账号；总经办取总经办岗位。在职 = 账号启用、档案不是离职（没有档案的算在职）
+ * 部门现在的负责人（KF5；店主 2026-12-14「登记差评时选部门，按汤崎 OA 小程序里的部门负责人抄送」）：
+ * 直接用 OA 组织架构的 loadOrg / effectiveHead——汤崎 WCP 小程序通讯录给每个部门标的「主管」、WCP 审批找的主管都是它，
+ * 不在这里另写一份同口径的查询，免得两边以后改得不一样。指定的主管在职就用他；没指定或不在职，按本部门在职负责人岗位里
+ * 最早建的账号；总经办取总经办岗位。组织架构全公司一份、不分门店（WO1）。
+ * wcp：这位负责人现在绑着汤崎 WCP 小程序（没解绑）——绑了的在小程序「通知」里收得到抄送，没绑的只在门户铃铛里。
  */
-function headJoin(db: Db) {
-  return db`LEFT JOIN LATERAL (
-    SELECT s.id, s.display_name AS name FROM staff s LEFT JOIN staff_profiles p ON p.staff_id = s.id
-    WHERE s.active AND NOT s.system AND s.role <> ALL(${NOT_EMPLOYEE_ROLES}) AND COALESCE(p.status, 'active') = 'active'
-      AND (s.id = d.head_staff_id OR s.position = CASE WHEN d.key = 'gmo' THEN 'gmo' ELSE d.key || '.lead' END)
-    ORDER BY (s.id IS NOT DISTINCT FROM d.head_staff_id) DESC, s.id
-    LIMIT 1) h ON true`;
-}
-
-/** 组织架构里的部门（公司以外，KF11）与现在的负责人 */
 export async function csDepartments(db: Db, keys?: readonly string[]): Promise<CsDepartment[]> {
   if (keys && !keys.length) return [];
-  const rows = await db<{ key: string; name: string; headId: number | null; headName: string | null }[]>`
-    SELECT d.key, d.name, h.id AS head_id, h.name AS head_name
-    FROM org_departments d ${headJoin(db)}
-    WHERE d.key <> 'company' ${keys ? db`AND d.key IN ${db([...keys])}` : db``}
-    ORDER BY d.sort, d.key`;
-  return rows.map((r) => ({ key: r.key, name: r.name, head: r.headId === null ? null : { id: Number(r.headId), name: r.headName ?? '' } }));
+  const org = await loadOrg(db);
+  const list = org.departments.filter((d) => d.key !== 'company' && (!keys || keys.includes(d.key)));
+  const headIds = [...new Set(list.flatMap((d) => (d.head ? [d.head.id] : [])))];
+  const bound = new Set(
+    headIds.length ? (await db<{ staffId: number }[]>`SELECT DISTINCT staff_id FROM staffmp_bindings WHERE revoked_at IS NULL AND staff_id IN ${db(headIds)}`).map((r) => Number(r.staffId)) : [],
+  );
+  return list.map((d) => ({
+    key: d.key,
+    name: d.name,
+    head: d.head ? { id: d.head.id, name: d.head.name, empNo: d.head.empNo, designated: d.head.designated, wcp: bound.has(d.head.id) } : null,
+  }));
 }
 
 async function csMe(db: Db, actor: Actor): Promise<CsMe> {
@@ -141,6 +142,12 @@ const ListQuery = z.object({
     .optional(),
   status: z.enum([...CS_STATUSES, 'open', 'all'] as const).default('all'),
   q: z.string().trim().max(50, '关键词太长').optional(),
+  /** 只看这几条（勾选的导出、打印，代码包第二版）：逗号分隔的编号 */
+  ids: z
+    .string()
+    .regex(new RegExp(`^\\d{1,12}(,\\d{1,12}){0,${CS_MAX_PICK - 1}}$`), `勾选的差评不正确（一次最多 ${CS_MAX_PICK} 条）`)
+    .transform((v) => [...new Set(v.split(',').map(Number))])
+    .optional(),
   /** 上一页最后一条：日期_编号 */
   before: z
     .string()
@@ -157,7 +164,8 @@ function filterSql(db: Db, f: Omit<ListFilter, 'before' | 'limit'>) {
     ${f.to ? db`AND r.occurred_on <= ${f.to}` : db``}
     ${f.dept ? db`AND r.dept_key = ${f.dept}` : db``}
     ${f.status === 'open' ? db`AND r.status <> 'closed'` : f.status !== 'all' ? db`AND r.status = ${f.status}` : db``}
-    ${like ? db`AND (r.content ILIKE ${like} OR r.summary ILIKE ${like})` : db``}`;
+    ${like ? db`AND (r.content ILIKE ${like} OR r.summary ILIKE ${like})` : db``}
+    ${f.ids ? db`AND r.id IN ${db(f.ids)}` : db``}`;
 }
 
 interface RowDb {
@@ -407,6 +415,52 @@ async function staffOptions(db: Db): Promise<CsStaffOption[]> {
   });
 }
 
+const ActivityQuery = z.object({ limit: z.coerce.number().int().min(1).max(100).default(CS_ACTIVITY_LIMIT) });
+
+/**
+ * 实时动态（代码包第二版）：本店差评的登记、评查、转发、部门回复，新的在前。
+ * 同一次发送（一次转发几条、一次批量闭环几条）的流水并成一条；多取几倍的流水再并，并完取前 limit 条。
+ */
+async function activity(db: Db, q: z.infer<typeof ActivityQuery>): Promise<CsActivity[]> {
+  const events = await db<
+    { id: number; kind: CsActivity['kind']; status: CsStatus | null; note: string; staffName: string; createdAt: Date; sendId: number | null; reviewId: number; deptName: string; content: string }[]
+  >`
+    SELECT e.id, e.kind, e.status, e.note, s.display_name AS staff_name, e.created_at, e.send_id, r.id AS review_id, r.dept_name, left(r.content, 60) AS content
+    FROM cs_review_events e JOIN cs_reviews r ON r.id = e.review_id JOIN staff s ON s.id = e.staff_id
+    WHERE r.store_id = ${currentStoreId()}
+    ORDER BY e.id DESC LIMIT ${q.limit * 5}`;
+  const out: (CsActivity & { sendId: number | null })[] = [];
+  const bySend = new Map<string, CsActivity>();
+  for (const e of events) {
+    const review = { id: Number(e.reviewId), deptName: e.deptName, content: clip(e.content, 40) };
+    const group = e.sendId === null ? null : `${e.kind}:${e.sendId}`;
+    const seen = group ? bySend.get(group) : undefined;
+    if (seen) {
+      seen.reviews.push(review);
+      continue;
+    }
+    if (out.length >= q.limit) continue;
+    const item = {
+      id: Number(e.id),
+      kind: e.kind,
+      status: e.status,
+      note: e.note,
+      staffName: e.staffName,
+      createdAt: iso(e.createdAt)!,
+      reviews: [review],
+      recipients: [],
+      sendId: e.sendId === null ? null : Number(e.sendId),
+    };
+    out.push(item);
+    if (group) bySend.set(group, item);
+  }
+  const recipients = await recipientsOf(
+    db,
+    out.flatMap((a) => (a.sendId === null ? [] : [a.sendId])),
+  );
+  return out.map(({ sendId, ...a }) => ({ ...a, reviews: a.reviews.sort((x, y) => x.id - y.id), recipients: sendId === null ? [] : (recipients.get(sendId) ?? []) }));
+}
+
 // ───────────────────────── 写：共用 ─────────────────────────
 
 /** 记一次发送：收件人（to）+ 涉及部门的负责人（cc，强制）；返回发送编号与该发通知的员工 */
@@ -435,8 +489,11 @@ async function recordSend(
 
 const boardLink = (reviewIds: readonly number[]) => (reviewIds.length === 1 ? `/crm/cs-board?review=${reviewIds[0]}` : '/crm/cs-board');
 
+/** 汤崎 WCP 小程序的「通知」里只看得到这几个字（小程序还没有差评的页面，点开不跳），写明去哪儿看全、回复（KF19） */
+const WHERE_TO_SEE = '在门户「CRM → 差评公示」打开这一条看全文与图片';
+
 async function notifySend(tx: Tx, staffIds: readonly number[], sendId: number, title: string, body: string, reviewIds: readonly number[]) {
-  await notify(tx, staffIds, { kind: 'cs_review', title, body, link: boardLink(reviewIds), ref: { type: 'cs_review_send', id: sendId } });
+  await notify(tx, staffIds, { kind: 'cs_review', title, body: `${body}（${WHERE_TO_SEE}）`, link: boardLink(reviewIds), ref: { type: 'cs_review_send', id: sendId } });
 }
 
 const clip = (text: string, n: number) => ([...text].length > n ? `${[...text].slice(0, n).join('')}…` : text);
@@ -751,9 +808,11 @@ export function registerCsReviewRoutes(app: FastifyInstance, deps: Deps) {
   // 管（客服部，KF7）
   app.get('/api/cs-reviews/sends', { preHandler: guard(MANAGE) }, async (req): Promise<CsSendPage> => listSends(sql, parse(SendQuery, req.query ?? {})));
   app.get('/api/cs-reviews/staff', { preHandler: guard(MANAGE) }, async (): Promise<CsStaffOption[]> => staffOptions(sql));
+  app.get('/api/cs-reviews/activity', { preHandler: guard(MANAGE) }, async (req): Promise<CsActivity[]> => activity(sql, parse(ActivityQuery, req.query ?? {})));
   app.get('/api/cs-reviews/export.csv', { preHandler: guard(MANAGE) }, async (req, reply) => {
     const f = parse(ListQuery, req.query ?? {});
-    return csvReply(reply, `差评公示-${f.from ?? '全部'}-${f.to ?? todayIn(deps.config.timezone)}.csv`, await exportCsv(sql, f));
+    const name = f.ids ? `差评公示-勾选${f.ids.length}条-${todayIn(deps.config.timezone)}` : `差评公示-${f.from ?? '全部'}-${f.to ?? todayIn(deps.config.timezone)}`;
+    return csvReply(reply, `${name}.csv`, await exportCsv(sql, f));
   });
   app.post('/api/cs-reviews', { preHandler: guard(MANAGE) }, async (req) => submitReview(deps, req.actor, req.body, req.ip));
   app.post('/api/cs-reviews/:id/review', { preHandler: guard(MANAGE) }, async (req) => updateReview(deps, req.actor, parse(idParam, req.params).id, req.body, req.ip));
