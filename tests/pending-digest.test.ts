@@ -101,7 +101,7 @@ describe('拆出待确认的项', () => {
 
   it('每项能追到原处：行号对得上原文、节名是最近的标题', () => {
     const lines = DOC.split('\n');
-    for (const it of items) expect(lines[it.line - 1]).toContain(it.id.replace('R1.2-b', 'R1.2-b'));
+    for (const it of items) expect(lines[it.line - 1]).toContain(it.id);
     expect(items.find((x: { id: string }) => x.id === 'ES20').section).toBe('采购（ERP）');
     expect(d.cite(items[0], 'abcdef0123456789')).toBe(`docs/PENDING_DECISIONS.md:${items[0].line}@abcdef012345`);
   });
