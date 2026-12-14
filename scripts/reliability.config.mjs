@@ -416,11 +416,11 @@ export const RELIABILITY = [
     line: '主线',
     paths: ['tests/**', 'e2e/**', 'e2e-canteen/**'],
     except: ['tests/reliability.test.ts'],
-    added: [/\/api\/business-day\b/, /[?&](?:from|to|date)=\$\{today\}/, /\b(?:from|to|date):\s*today\b/],
+    added: [/\/api\/business-day\b/, /[?&](?:from|to|date)=\$\{today\}/, /\b(?:from|to|date):\s*today\b/, /\bstartsAt\b.*\bDate\.now\(\)\s*\+/],
     check:
-      '拿「今天」（营业日或自然日）去查，同一条用例里又把时刻放在「现在」前后（`Date.now() ± …`、`now() - interval …`）：北京时间 23 点以后会跨过零点，零点到营业日切换（默认 6 点）之间营业日还是昨天，这两段时间跑会少几条、后面的用例跟着红。查的范围放宽到前后各一天，或者把时刻定在当天中午。本机用 `APP_TIMEZONE` 换个时区，让门店的「现在」落在 23 点多、2 点多各跑一次（时区 Etc/GMT-N 是 UTC+N），都过了再交。',
+      '拿「今天」（营业日或自然日）去查，同一条用例里又把时刻放在「现在」前后（`Date.now() ± …`、`now() - interval …`）：北京时间 23 点以后会跨过零点，零点到营业日切换（默认 6 点）之间营业日还是昨天，这两段时间跑会少几条、后面的用例跟着红。查的范围放宽到前后各一天，或者把时刻定在当天中午。预约、订房这类有营业时段的，开始时刻别放在「现在 + 几小时」（`startsAt: Date.now() + …`）：北京时间晚上 10 点以后跑会落到时段外（技师预约 11:00–02:00）被拒，定在明天营业日的固定时刻（照 `tests/tech-1213.test.ts` 的 `startAt`）。本机用 `APP_TIMEZONE` 换个时区，让门店的「现在」落在 23 点多、2 点多各跑一次（时区 Etc/GMT-N 是 UTC+N），都过了再交。',
     source:
-      'docs/VERIFICATION.md 第 6 节台账（2026-12-11 合并列车 23:07 撞上 `tests/room-desk-1211.test.ts`；同日 #436 列车撞上 `tests/menu-rules.test.ts` 跨零点；同日 #446 的 CI 06:03 撞上 `tests/cashier-cx73-74.test.ts` 按 `date=${today}` 导出，起止不叫 from / to 没认出来）',
+      'docs/VERIFICATION.md 第 6 节台账（2026-12-11 合并列车 23:07 撞上 `tests/room-desk-1211.test.ts`；同日 #436 列车撞上 `tests/menu-rules.test.ts` 跨零点；同日 #446 的 CI 06:03 撞上 `tests/cashier-cx73-74.test.ts` 按 `date=${today}` 导出，起止不叫 from / to 没认出来；2026-12-14 #581 列车 23:26 撞上 `tests/tech-mobile.test.ts` 预约定在「现在 + 2 小时」）',
   },
   {
     id: 'R31',
