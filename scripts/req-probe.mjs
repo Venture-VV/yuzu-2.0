@@ -394,7 +394,7 @@ async function call(method, path, body, token) {
   return json.data ?? json;
 }
 
-async function token() {
+export async function token() {
   const { FEISHU_APP_ID: app_id, FEISHU_APP_SECRET: app_secret } = process.env;
   if (!app_id || !app_secret) throw new Error('没有 FEISHU_APP_ID / FEISHU_APP_SECRET（云端环境设置里配好后新开会话才载入）');
   return (await call('POST', '/auth/v3/tenant_access_token/internal', { app_id, app_secret })).tenant_access_token;
@@ -452,11 +452,25 @@ export const HUB_TABLES = {
     T('说明'),
   ],
   复测记录: [T('问题'), T('去重键'), DATE('复测日期'), SEL('结果', ['信号消失', '仍在']), T('对照SHA'), T('说明')],
-  待确认: [T('事项'), T('出处'), T('推荐'), SEL('影响开业', ['阻断', '影响', '不影响']), SEL('状态', ['待店主', '已定', '照推荐']), DATE('登记日期'), T('说明')],
+  // 去重键、编号、排序、同步日期、依据是 E12 待确认收口（scripts/pending-digest.mjs）加的
+  待确认: [
+    T('事项'),
+    T('出处'),
+    T('推荐'),
+    SEL('影响开业', ['阻断', '影响', '不影响']),
+    SEL('状态', ['待店主', '已定', '照推荐']),
+    DATE('登记日期'),
+    T('说明'),
+    T('去重键'),
+    T('编号'),
+    NUM('排序'),
+    DATE('同步日期'),
+    T('依据'),
+  ],
   周报: [T('周'), DATE('日期'), NUM('需求条目'), NUM('已覆盖'), NUM('未覆盖'), NUM('待分流问题'), NUM('复测通过'), T('摘要')],
 };
 
-async function listTables(app, t) {
+export async function listTables(app, t) {
   const out = [];
   let pt = '';
   do {
@@ -470,6 +484,15 @@ async function listTables(app, t) {
 async function listFields(app, table, t) {
   const d = await call('GET', `/bitable/v1/apps/${app}/tables/${table}/fields?page_size=100`, undefined, t);
   return d.items ?? [];
+}
+
+/** 给一张已有的表补齐 HUB_TABLES 里的字段（没有的才建，已有的不动） */
+export async function ensureFields(app, name, t) {
+  const tb = (await listTables(app, t)).find((x) => x.name === name);
+  if (!tb) throw new Error(`多维表格里没有「${name}」表：先跑 node scripts/req-probe.mjs --setup`);
+  const have = new Set((await listFields(app, tb.table_id, t)).map((f) => f.field_name));
+  for (const f of HUB_TABLES[name]) if (!have.has(f.field_name)) await call('POST', `/bitable/v1/apps/${app}/tables/${tb.table_id}/fields`, f, t);
+  return tb.table_id;
 }
 
 /** 建多维表格（没有时）、建表、补字段；已有的不动 */
@@ -516,7 +539,7 @@ export function plain(v) {
   return v ?? '';
 }
 
-async function listRecords(app, table, t) {
+export async function listRecords(app, table, t) {
   const out = [];
   let pt = '';
   do {
@@ -534,12 +557,35 @@ const toDate = (fields) => {
   return out;
 };
 
-async function batch(app, table, op, rows, t) {
+export async function batch(app, table, op, rows, t) {
   for (let i = 0; i < rows.length; i += 400) {
     const chunk = rows.slice(i, i + 400);
     const body = op === 'batch_update' ? { records: chunk.map((r) => ({ record_id: r.record_id, fields: toDate(r.fields) })) } : { records: chunk.map((f) => ({ fields: toDate(f) })) };
     await call('POST', `/bitable/v1/apps/${app}/tables/${table}/records/${op}`, body, t);
   }
+}
+
+/**
+ * 建（或改）一个只列某几项的视图：conditions 是 [字段名, 'is' | 'isNot', 选项名]，都是单选字段。已有同名视图只改筛选。
+ * 返回视图链接。
+ */
+export async function ensureView(app, table, name, conditions, t) {
+  const fields = await listFields(app, table, t);
+  const cond = conditions.map(([field, operator, option]) => {
+    const f = fields.find((x) => x.field_name === field);
+    const o = f?.property?.options?.find((x) => x.name === option);
+    if (!o) throw new Error(`字段「${field}」没有选项「${option}」`);
+    return { field_id: f.field_id, operator, value: JSON.stringify([o.id]) };
+  });
+  const views = (await call('GET', `/bitable/v1/apps/${app}/tables/${table}/views?page_size=100`, undefined, t)).items ?? [];
+  const v = views.find((x) => x.view_name === name) ?? (await call('POST', `/bitable/v1/apps/${app}/tables/${table}/views`, { view_name: name, view_type: 'grid' }, t)).view;
+  await call('PATCH', `/bitable/v1/apps/${app}/tables/${table}/views/${v.view_id}`, { property: { filter_info: { conjunction: 'and', conditions: cond } } }, t);
+  return `https://vcnuaf02d9z2.feishu.cn/base/${app}?table=${table}&view=${v.view_id}`;
+}
+
+/** 按 record_id 删行（每批最多 500） */
+export async function batchDelete(app, table, ids, t) {
+  for (let i = 0; i < ids.length; i += 500) await call('POST', `/bitable/v1/apps/${app}/tables/${table}/records/batch_delete`, { records: ids.slice(i, i + 500) }, t);
 }
 
 /** 读回、比对、写入；返回各类行数 */
