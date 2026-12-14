@@ -152,7 +152,9 @@ export async function previewCheckout(deps: Deps, visitIds: number[], at = new D
         checkedInAt: r.checkedInAt,
         groupId: r.groupId,
         linesAmount: r.linesAmount,
-        lines: lines.filter((l) => l.billId === r.billId).map(({ billId: _b, ...l }) => ({ ...l, discount: lineDiscounts.byLine.get(Number(l.id)) ?? 0 })),
+        lines: lines
+          .filter((l) => l.billId === r.billId)
+          .map(({ billId: _b, ...l }) => ({ ...l, discount: lineDiscounts.byLine.get(Number(l.id)) ?? 0, discountRule: lineDiscounts.ruleByLine.get(Number(l.id)) ?? null })),
         ticket: t
           ? {
               typeId: t.typeId,
