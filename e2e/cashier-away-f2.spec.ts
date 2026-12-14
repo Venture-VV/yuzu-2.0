@@ -13,9 +13,9 @@ import { readFile } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
 import type { CheckoutPreview } from '../src/shared/checkout';
 import type { VisitDetail } from '../src/shared/frontdesk';
-import { checkoutServiceFee } from '../src/shared/frontdesk-billing';
+import { checkoutRoundOff, checkoutServiceFee, withServiceFees } from '../src/shared/frontdesk-billing';
 import { formatYuan } from '../src/shared/money';
-import type { PrepayQuote } from '../src/shared/tag-deposit';
+import { waivedOf, type PrepayQuote } from '../src/shared/tag-deposit';
 import { passPortal } from './portal';
 import { ensureShift } from './shift';
 
@@ -51,13 +51,24 @@ async function checkin(page: Page, tags: string[]) {
 
 const visitOf = async (page: Page, id: number) => (await (await page.request.get(`/api/frontdesk/visits/${id}`)).json()) as VisitDetail;
 
-/** 收尾：照核对收现金结掉（结账时自动解锁，预付照押金处理） */
+/**
+ * 收尾：照核对收现金结掉（结账时自动解锁，预付照押金处理）。服务费、自动抹零照收款区的算法（seedPresetsFor）：
+ * #537 验收在开了自动抹零的演示库上跑，原来只加服务费、不抹零，多收几毛被 NOT_SETTLED 拒
+ */
 async function settle(page: Page, ids: number[]) {
   const p = (await (await page.request.get(`/api/frontdesk/checkout-preview?ids=${ids.join(',')}`)).json()) as CheckoutPreview;
   const due = p.totalAmount - (p.lineDiscountAmount ?? 0);
-  const fee = p.serviceFee ? checkoutServiceFee(p.serviceFee, [{ method: 'cash', amount: due }]).amount : 0;
+  const pays = [{ method: 'cash', amount: due }];
+  const fee = checkoutServiceFee(p.serviceFee, pays);
+  const round = checkoutRoundOff(due + fee.amount, pays, withServiceFees(p.roundOff, fee.byVisit), waivedOf(p.deposits)).amount;
   const r = await page.request.post('/api/frontdesk/checkouts', {
-    data: { clientKey: randomUUID(), visitIds: ids, expectedTotal: p.totalAmount + fee, expectedLineDiscount: p.lineDiscountAmount, payments: [{ method: 'cash', amount: due + fee }] },
+    data: {
+      clientKey: randomUUID(),
+      visitIds: ids,
+      expectedTotal: p.totalAmount + fee.amount,
+      expectedLineDiscount: p.lineDiscountAmount,
+      payments: [{ method: 'cash', amount: due + fee.amount - round }],
+    },
   });
   expect(r.status(), await r.text()).toBe(200);
 }
