@@ -16,6 +16,8 @@
 - 两个 `sticky top-0` 叠在一起时，第二个的 `top` 等于第一个的高度（HM gates 56）。
 - 要横向裁掉的容器用 `overflow-x-clip`，不用 `overflow-hidden`（后者让里面的 sticky 失效）（HM gates 34）。
 - 下拉、气泡、浮层要逃出 `overflow` 的祖先：用 `Overlay` 或 `fixed` 定位，不在卡片里绝对定位（IMP operate）。
+- 贴着输入框、按钮弹出的下拉（物料搜索、分类级联这类）不只往下开：用 `lib/dropPlacement` 的 `useDropPlacement` 按看得见的范围（屏幕减去会裁剪它的滚动区）算，下面放不下、上面更宽敞就往上翻，高度收到放得下为止（2026-12-14：单据页的「添加物料」在 1280 × 720 上被底部操作条盖住、只露出一行；`e2e/inventory-layers.spec.ts`）。
+- 同一行里「一组说明 + 按钮」：说明那组写 `flex-1 basis-*`（起始宽，例如 `basis-56`），窄屏放不下时整组换到按钮上面一行；只写 `flex-1` 起始宽是 0，永远不换行，手机上被按钮挤成一列一个字（2026-12-14，单据页底部操作条）。
 - 新浮层的层级跟着同类公共部件用，不写 `z-[9999]` 这类随手的大数（UUPM z-index-management）。
 - 内层滚动区（抽屉内容、长列表、侧栏）加 `overscroll-contain`，滚到头不带动整页（EMIL mobile-native；与 CONVENTIONS「侧边栏划不动」同一类）。
 - 侧栏里的卡片不压缩，矮屏时整栏滚（一致 DESIGN「布局」）。
@@ -33,6 +35,7 @@
 - 同一角色全站同字号同字重，层级靠字号、字重、间距一起拉开（IMP typeset、TASTE）。
 - 金额、数量、时间、单号用等宽数字（`.num`、`<Money>`），表格里右对齐（UUPM number-tabular、HM craft；一致 DESIGN、`DataTable`）。
 - 关键信息不靠截断藏：先换行再收起；单号、手机号这类长串用 `[overflow-wrap:anywhere]`，父级加 `min-w-0`；金额不截断不缩略（UUPM、IMP harden；一致 DESIGN）。
+- 放进表单格子、表头的小标签与徽标：整块 `max-w-full min-w-0`，单号 `shrink-0 whitespace-nowrap`，可长可短的摘要 `min-w-0 truncate` 并给 `title`；实例标识、状态章、图标按钮 `shrink-0`，不被挤窄、不折行（2026-12-14：收货页的采购单小标签单号折成两行压到「入库仓库」；ERP 顶栏的实例标识在手机上被挤成一列压在标题上）。
 - 用最长的真实内容压一遍：长会员名、长菜名、百万级金额、空值（IMP harden）。
 - 间距用 Tailwind 的 4 的倍数（`gap-2`、`p-4`），组内紧、组间松；新代码不写 `px-[13px]` 这类零碎值（IMP layout、TASTE）。
 - 一个盒子里最多再套一层盒子：分组先用留白、细线、浅底，最后才用卡片，卡片里不套卡片（IMP craft-floor、HM gates 4、TASTE）。

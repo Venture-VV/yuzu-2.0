@@ -11,6 +11,7 @@ import { FilePlus2, Plus, ScanLine, Search } from 'lucide-react';
 import { MATERIAL_ARCHIVE_PATH } from '@shared/erp';
 import type { Material } from '@shared/inventory';
 import { feedScanKey, searchMaterials, type ScanBurst } from '@shared/inbound';
+import { useDropPlacement } from '../../lib/dropPlacement';
 import { cn } from '../../lib/utils';
 
 /** 去建档以前搜索框里的字（回来时放回去，IB10） */
@@ -74,6 +75,8 @@ export const InboundPicker = forwardRef<
   const result = useMemo(() => searchMaterials(materials, q), [materials, q]);
   const list = result.list;
   const notFound = q.trim() !== '' && list.length === 0;
+  // 入库页的输入栏在明细最下面：下面放不下就往上翻，不被底部操作条盖住（lib/dropPlacement）
+  const place = useDropPlacement(open && (notFound || list.length > 0), wrap, 340);
 
   useEffect(() => setCursor(0), [q]);
   useEffect(() => {
@@ -158,7 +161,12 @@ export const InboundPicker = forwardRef<
         <div
           id={listId}
           role="listbox"
-          className="scroll-thin absolute top-[calc(100%+6px)] right-0 left-0 z-30 max-h-[340px] animate-rise overflow-y-auto rounded-lg border border-line bg-card p-1.5 shadow-pop"
+          data-drop={place.up ? 'up' : 'down'}
+          style={{ maxHeight: place.maxHeight }}
+          className={cn(
+            'scroll-thin absolute right-0 left-0 z-30 animate-rise overflow-y-auto overscroll-contain rounded-lg border border-line bg-card p-1.5 shadow-pop',
+            place.up ? 'bottom-[calc(100%+6px)]' : 'top-[calc(100%+6px)]',
+          )}
         >
           {notFound ? (
             <div className="px-3 py-4 text-center" data-testid="inbound-not-found">
