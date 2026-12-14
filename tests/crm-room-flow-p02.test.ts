@@ -355,6 +355,36 @@ describe('需求 12「项目安排」一次出单', () => {
     await release('S401');
   });
 
+  it('店主 2026-12-14：每一位能填自己的开单员——填了的记它，没填的照这一批最下面的；审计每一行写自己的；填错的拦下写第几位，一单都不出', async () => {
+    const [a, b, c] = [await enter(), await enter(), await enter()];
+    const lines = await lineCount();
+    // 第 2 位填了查不到的工号：整批不出，错误写第 2 位
+    const bad = await batch([row(a.tagCode, 'S401', tech['01']!), { ...row(b.tagCode, 'S401', tech['02']!), sellerNo: 'nobody' }]);
+    expect(bad.status).toBe(422);
+    expect(bad.body.error).toMatchObject({ code: 'SELLER_NOT_FOUND', details: { row: 2 } });
+    expect(bad.body.error.message).toMatch(/^第 2 位：/);
+    expect(await lineCount()).toBe(lines);
+    // 最下面填 clerk；第 2 位填自己的（大小写、空格照单间登记的口径），第 3 位空着的照最下面的
+    const key = randomUUID();
+    const rows = [row(a.tagCode, 'S401', tech['01']!), { ...row(b.tagCode, 'S401', tech['02']!), sellerNo: ' OWNER ' }, { ...row(c.tagCode, 'S403', tech['03']!), sellerNo: '' }];
+    const r = await batch(rows, key);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    const s401 = await room('S401');
+    expect(s401.guests.find((g) => g.tagCode === a.tagCode)).toMatchObject({ sellerNo: 'clerk', sellerName: '测试店员' });
+    expect(s401.guests.find((g) => g.tagCode === b.tagCode)).toMatchObject({ sellerNo: 'owner', sellerName: '测试店主' });
+    expect((await room('S403')).guests[0]).toMatchObject({ tagCode: c.tagCode, sellerNo: 'clerk' });
+    const [audit] = await ctx.sql<{ detail: { seller: string; rows: { seller: string }[] } }[]>`
+      SELECT detail FROM audit_logs WHERE action = 'room_center_batch_register' ORDER BY id DESC LIMIT 1`;
+    expect(audit!.detail.rows.map((x) => x.seller)).toEqual(['clerk 测试店员', 'owner 测试店主', 'clerk 测试店员']);
+    expect(audit!.detail.seller).toBe('clerk 测试店员、owner 测试店主');
+    // 原样重提：同一个结果，不再出单；只改了某一位的开单员算换了内容，拒绝
+    const after = await lineCount();
+    expect((await batch(rows, key)).status).toBe(200);
+    expect(await lineCount()).toBe(after);
+    expect((await batch([rows[0]!, { ...rows[1]!, sellerNo: 'clerk' }, rows[2]!], key)).status).toBe(409);
+    for (const code of ['S401', 'S403']) await release(code);
+  });
+
   it('店主 2026-12-10 先轮排：没人空的那一位先开房候排（待排钟、不挂账、不派钟），钟房补排以后挂账派钟；候排的不能带技师', async () => {
     const [a, b] = [await enter(), await enter()];
     const lines = await lineCount();
