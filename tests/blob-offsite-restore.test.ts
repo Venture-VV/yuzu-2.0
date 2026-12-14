@@ -112,61 +112,52 @@ describe('S5 异地加密增量副本与空盘灾难恢复（私有 OSS 模拟 +
     for (const d of dirs) await rm(d, { recursive: true, force: true });
   });
 
-  it('密钥门禁（BLOB_OFFSITE_REQUIRE_KEY_CHECK）：默认关闭不影响备份；开启后缺公钥、误填私钥、私钥不配对均标 verified=false', async () => {
-    const backupDir = await tempDir('yuzu-s5-gate-');
-    const kp1 = generateAgeKeyPair();
-    const kp2 = generateAgeKeyPair();
+  // 五个配置都实际跑导出、临时恢复、指纹与自检。每份有独立目录和时限，避免前四份耗尽第五份的时间。
+  describe('密钥门禁（BLOB_OFFSITE_REQUIRE_KEY_CHECK）', () => {
     const basePolicy = { hourlyKeepHours: 48, keepDays: 30 };
+    const required = { ...basePolicy, requireOffsiteKeyCheck: true };
+    const create = async (label: string, minute: number, enabled: boolean, opts: NonNullable<Parameters<typeof createBackup>[5]>) => {
+      const dir = await tempDir('yuzu-s5-gate-');
+      return createBackup(ctx.config, dir, label, new Date(Date.UTC(2026, 11, 5, 4, minute)), enabled ? required : { ...basePolicy, requireOffsiteKeyCheck: false }, opts);
+    };
 
-    // 1. 默认关：不传 AGE_RECIPIENT 照旧 verified=true
-    const mDefault = await createBackup(ctx.config, backupDir, 's5-off', new Date('2026-12-05T04:00:00Z'), { ...basePolicy, requireOffsiteKeyCheck: false }, { offsiteKeyEnv: {} });
-    expect(mDefault.verified).toBe(true);
-    expect(mDefault.offsiteKeyVerified).toBeUndefined();
+    it('默认关闭，未设公钥仍可通过', async () => {
+      const mDefault = await create('s5-off', 0, false, { offsiteKeyEnv: {} });
+      expect(mDefault.verified).toBe(true);
+      expect(mDefault.offsiteKeyVerified).toBeUndefined();
+    }, 120_000);
 
-    // 2. 开启门禁但缺公钥 → verified=false
-    const mMissing = await createBackup(ctx.config, backupDir, 's5-nokey', new Date('2026-12-05T04:01:00Z'), { ...basePolicy, requireOffsiteKeyCheck: true }, { offsiteKeyEnv: {} });
-    expect(mMissing.verified).toBe(false);
-    expect(mMissing.offsiteKeyVerified).toBe(false);
-    expect(mMissing.offsiteCheckError).toContain('AGE_RECIPIENT');
+    it('开启但缺少公钥', async () => {
+      const mMissing = await create('s5-nokey', 1, true, { offsiteKeyEnv: {} });
+      expect(mMissing.verified).toBe(false);
+      expect(mMissing.offsiteKeyVerified).toBe(false);
+      expect(mMissing.offsiteCheckError).toContain('AGE_RECIPIENT');
+    }, 120_000);
 
-    // 3. 开启门禁但误填私钥 → verified=false
-    const mPriv = await createBackup(
-      ctx.config,
-      backupDir,
-      's5-priv',
-      new Date('2026-12-05T04:02:00Z'),
-      { ...basePolicy, requireOffsiteKeyCheck: true },
-      { offsiteKeyEnv: { AGE_RECIPIENT: kp1.identity } },
-    );
-    expect(mPriv.verified).toBe(false);
-    expect(mPriv.offsiteKeyVerified).toBe(false);
-    expect(mPriv.offsiteCheckError).toContain('严禁把私钥');
+    it('开启但误填私钥', async () => {
+      const kp1 = generateAgeKeyPair();
+      const mPriv = await create('s5-priv', 2, true, { offsiteKeyEnv: { AGE_RECIPIENT: kp1.identity } });
+      expect(mPriv.verified).toBe(false);
+      expect(mPriv.offsiteKeyVerified).toBe(false);
+      expect(mPriv.offsiteCheckError).toContain('严禁把私钥');
+    }, 120_000);
 
-    // 4. 开启门禁但提供不配对的私钥 → verified=false
-    const mMismatch = await createBackup(
-      ctx.config,
-      backupDir,
-      's5-mismatch',
-      new Date('2026-12-05T04:03:00Z'),
-      { ...basePolicy, requireOffsiteKeyCheck: true },
-      { offsiteKeyEnv: { AGE_RECIPIENT: kp1.recipient }, offsiteIdentities: [parseAgeIdentity(kp2.identity)] },
-    );
-    expect(mMismatch.verified).toBe(false);
-    expect(mMismatch.offsiteKeyVerified).toBe(false);
-    expect(mMismatch.offsiteCheckError).toContain('不匹配');
+    it('开启但公私钥不匹配', async () => {
+      const kp1 = generateAgeKeyPair();
+      const kp2 = generateAgeKeyPair();
+      const mMismatch = await create('s5-mismatch', 3, true, { offsiteKeyEnv: { AGE_RECIPIENT: kp1.recipient }, offsiteIdentities: [parseAgeIdentity(kp2.identity)] });
+      expect(mMismatch.verified).toBe(false);
+      expect(mMismatch.offsiteKeyVerified).toBe(false);
+      expect(mMismatch.offsiteCheckError).toContain('不匹配');
+    }, 120_000);
 
-    // 5. 开启门禁且公私钥配对 → verified=true、offsiteKeyVerified=true
-    const mOk = await createBackup(
-      ctx.config,
-      backupDir,
-      's5-ok',
-      new Date('2026-12-05T04:04:00Z'),
-      { ...basePolicy, requireOffsiteKeyCheck: true },
-      { offsiteKeyEnv: { AGE_RECIPIENT: kp1.recipient }, offsiteIdentities: [parseAgeIdentity(kp1.identity)] },
-    );
-    expect(mOk.verified).toBe(true);
-    expect(mOk.offsiteKeyVerified).toBe(true);
-  }, 120_000);
+    it('开启且公私钥匹配', async () => {
+      const kp1 = generateAgeKeyPair();
+      const mOk = await create('s5-ok', 4, true, { offsiteKeyEnv: { AGE_RECIPIENT: kp1.recipient }, offsiteIdentities: [parseAgeIdentity(kp1.identity)] });
+      expect(mOk.verified).toBe(true);
+      expect(mOk.offsiteKeyVerified).toBe(true);
+    }, 120_000);
+  });
 
   it('端到端空盘恢复：备份 → 加密增量上传到模拟 OSS → 销毁本地备份与原专用卷 → 仅凭密文与离线 age 私钥在空盘完整恢复并核验', async () => {
     const originBackupDir = await tempDir('yuzu-s5-bak-');
