@@ -10,6 +10,7 @@ import { INVOICE_QR_BASE_URL, INVOICE_QR_BASE_URL_MAX } from '@shared/sales-invo
 import { getVisitsBatch } from './visits-batch';
 import { HKD_RATE_MAX_PPM, HKD_RATE_MIN_PPM } from '@shared/cashier-v8230';
 import { MAX_TAG_DEPOSIT } from '@shared/tag-deposit';
+import { MAX_COMP_LIMIT_CENTS } from '@shared/line-discount';
 import { MAX_SERVICE_FEE_BP } from '@shared/table-charges';
 import { ROUND_OFF_MODES } from '@shared/frontdesk-billing';
 import { PRICE_TIERS } from '@shared/catalog';
@@ -104,6 +105,13 @@ const giftBareCode = (hours: string) =>
     .nullish()
     .transform((v) => v || null);
 
+const compLimitCents = (who: string) =>
+  z
+    .number(`${who}的限额要是整数（分）`)
+    .int(`${who}的限额要是整数（分）`)
+    .min(0, `${who}的限额不能为负`)
+    .max(MAX_COMP_LIMIT_CENTS, `${who}的限额最多 ¥${MAX_COMP_LIMIT_CENTS / 100}`);
+
 const RulesInput = z.object({
   selfVoidMinutes: z.number().int().min(0, '分钟数不能为负').max(120, '最多 120 分钟'),
   lostTagFeeCents: z.number().int().min(0, '赔偿金额不能为负').max(10_000_00, '赔偿金额最多 10,000 元'),
@@ -129,6 +137,8 @@ const RulesInput = z.object({
   lineDiscountFloors: z
     .object({ cashier: floorPct, duty: floorPct, lead: floorPct, owner: floorPct })
     .refine((f) => f.cashier >= f.duty && f.duty >= f.lead && f.lead >= f.owner, '高一档的下限不能比低一档还高（前台收银 ≥ 值班经理 ≥ 部门负责人 ≥ 店主）'),
+  // QY1（店主 2026-12-14）：赠送与减免的单笔限额（分）；值班经理不能比店总高
+  compLimits: z.object({ duty: compLimitCents('值班经理'), lead: compLimitCents('部门负责人、店总') }).refine((c) => c.duty <= c.lead, '值班经理的限额不能比部门负责人、店总还高'),
   // 8.2.1 手牌押金：收押金时先填好的金额（分），0 = 不预填
   tagDepositDefaultCents: z
     .number('金额必须是整数（分）')

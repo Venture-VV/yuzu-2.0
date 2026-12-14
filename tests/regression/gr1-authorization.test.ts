@@ -112,7 +112,8 @@ describe('D5 授权一次有效', () => {
 describe('D6 优惠超过应收', () => {
   it('优惠 500 元结 499 元的单：NOT_SETTLED，授权没有用掉', async () => {
     const v = await enter('G006');
-    const grant = await discountGrant([v], 50000);
+    // QY1（店主 2026-12-14）：¥500 超过值班经理的单笔限额 ¥200，由店主授权，这条只测「优惠超过应收」
+    const grant = await discountGrant([v], 50000, 'owner');
     const r = await pay(ctx.clerk, { clientKey: randomUUID(), visitIds: [v], expectedTotal: 49900, payments: [{ method: 'discount', amount: 50000, grantId: grant }] });
     expect(r.body.error?.code, JSON.stringify(r.body)).toBe('NOT_SETTLED');
     expect((await grantRow(grant)).usedAt).toBeNull();

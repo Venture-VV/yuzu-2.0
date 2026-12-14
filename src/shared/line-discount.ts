@@ -3,6 +3,7 @@
 
 import type { Role } from './permissions';
 import type { PositionKey } from './positions';
+import { formatYuan } from './money';
 
 /** 折扣档：前台收银、值班经理、部门负责人（含店总、总经办）、店主 */
 export const LINE_DISCOUNT_TIERS = ['cashier', 'duty', 'lead', 'owner'] as const;
@@ -26,6 +27,44 @@ export function lineDiscountTierOf(a: { role: Role; position?: PositionKey | nul
   if (a.role === 'duty_manager') return 'duty';
   return 'cashier';
 }
+
+/**
+ * 赠送与减免的单笔限额（QY1，店主 2026-12-14「做成可配，默认经理 ¥200 / 店总 ¥1,000」）：整单「减免 / 免单 / 整单打折」与单项赠送（打到 0 元）
+ * 都按单笔金额（分）分档；值班经理、部门负责人（店总）两档在后台「收银台规则」改，前台收银等员工不能批（0），店主不限。
+ * 超过自己那一档的，请额度够的人当场授权；授权人那一档也要够（签发、核销时都核对）
+ */
+export type CompLimits = { duty: number; lead: number };
+export const DEFAULT_COMP_LIMITS: CompLimits = { duty: 20_000, lead: 100_000 };
+/** 后台能填的上限：¥1,000,000 */
+export const MAX_COMP_LIMIT_CENTS = 100_000_000;
+
+/** 这一档单笔能批多少（分）；null = 不限（店主） */
+export function compLimitOf(tier: LineDiscountTier, limits: CompLimits | undefined): number | null {
+  if (tier === 'owner') return null;
+  if (tier === 'cashier') return 0;
+  return (limits ?? DEFAULT_COMP_LIMITS)[tier];
+}
+
+/** 这一档能不能批这么多的赠送 / 减免（分） */
+export function withinCompLimit(tier: LineDiscountTier, limits: CompLimits | undefined, amount: number): boolean {
+  const cap = compLimitOf(tier, limits);
+  return cap === null || amount <= cap;
+}
+
+/** 限额的说法：「不能批赠送、减免」「单笔 ¥200.00 以内」「不限金额」 */
+export function compLimitLabel(tier: LineDiscountTier, limits: CompLimits | undefined): string {
+  const cap = compLimitOf(tier, limits);
+  return cap === null ? '赠送、减免不限金额' : cap === 0 ? '不能批赠送、减免' : `赠送、减免单笔 ${formatYuan(cap)} 以内`;
+}
+
+/** 单项打折这一价这一档能不能定：打到 0 元（赠送）按单笔限额（赠送的就是原价），其余按下限 */
+export function lineDiscountAllowed(tier: LineDiscountTier, floors: LineDiscountFloors, limits: CompLimits | undefined, listAmount: number, finalAmount: number): boolean {
+  return finalAmount === 0 ? withinCompLimit(tier, limits, listAmount) : withinFloor(listAmount, finalAmount, floors[tier]);
+}
+
+/** 单项打折这一价对应的那条规矩的说法（赠送说限额，打折说下限） */
+export const lineDiscountRuleLabel = (tier: LineDiscountTier, floors: LineDiscountFloors, limits: CompLimits | undefined, finalAmount: number | null) =>
+  finalAmount === 0 ? compLimitLabel(tier, limits) : `单项打折${floorLabel(floors[tier])}`;
 
 /** 按折扣算折后价：四舍五入到分 */
 export const discountedAmount = (listAmount: number, rate: number) => Math.floor((listAmount * rate + 50) / 100);

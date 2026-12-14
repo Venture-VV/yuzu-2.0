@@ -133,6 +133,8 @@ describe('会员档级与 VIP 柜（会员体系 v2，v0.7.23）', () => {
       buyCodes: [],
       // 8.2.1：单项折扣按岗位的下限（几折，×10）与手牌押金的预填金额
       lineDiscountFloors: { cashier: 90, duty: 70, lead: 50, owner: 0 },
+      // QY1：赠送与减免的单笔限额（分）
+      compLimits: { duty: 20000, lead: 100000 },
       tagDepositDefaultCents: 10000,
       tagDepositMaxCents: 10_000_000,
       // 8.3.31：解开锁单、门票降档要不要经理授权（默认不要）

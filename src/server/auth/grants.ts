@@ -2,7 +2,8 @@
 //
 //   · 用途 vip_tag：散客或等级不够的会员使用 VIP 柜（值班经理及以上，「会员权益 → VIP 柜」开启当场授权后才可用）；
 //     用途 over_limit：超过单笔上限的充值 / 消费（店总、店主）；
-//     用途 checkout_discount：结账时的「优惠 / 免单」，绑定一起结账的来访与金额（值班经理及以上，R1.2）；
+//     用途 checkout_discount：结账时的「优惠 / 免单」，绑定一起结账的来访与金额（值班经理及以上，R1.2）；QY1（店主 2026-12-14）起授权人那一档的
+//     单笔限额要够这个金额（默认值班经理 ¥200、店总 ¥1,000、店主不限，后台「收银台规则」改），签发、核销时都核对；整单调整记的时候也走它；
 //     用途 ticket_discount：改成更便宜的票种或免票（接待时直接选免票也算），绑定手牌与票种（值班经理及以上，R1.2）；
 //     优惠与降档的原因由申请的员工在弹窗里填写，随授权签发，核销后记到单据上；
 //     用途 member_refund：退储值（店总、店主，v0.7.26，M69），绑定会员与退的本金；
@@ -65,7 +66,7 @@ import { loadDiningRules } from '../modules/dining';
 import { assertLineVoidPermission, canEnterLineVoid } from '../modules/dining-v8117';
 import { loadRiskRules, unsettledDebts } from '../modules/frontdesk/risk';
 import { settingRow } from '../lib/store-settings';
-import { floorLabel, lineDiscountTierOf, LINE_DISCOUNT_TIER_LABELS, withinFloor, type LineDiscountScope } from '@shared/line-discount';
+import { compLimitLabel, lineDiscountAllowed, lineDiscountRuleLabel, lineDiscountTierOf, LINE_DISCOUNT_TIER_LABELS, withinCompLimit, type LineDiscountScope } from '@shared/line-discount';
 import type { PositionKey } from '@shared/positions';
 import { currentStoreId } from '../lib/store-context';
 import { guard } from './guard';
@@ -213,10 +214,16 @@ const PURPOSE_RULES: Record<GrantPurpose, { approver: Permission; approverText: 
   member_detach: { approver: GRANT_APPROVER_PERMISSION.member_detach, approverText: '撤下会员，请值班经理、店总或店主授权' },
 };
 
-/** 单项打折各档的下限（前台规则里的 lineDiscountFloors，与 frontdesk/common 的 loadFrontdeskRules 同一份） */
-async function lineDiscountFloors(db: Db) {
-  const row = await settingRow<Partial<FrontdeskRules>>(db, 'frontdesk_rules');
-  return { ...DEFAULT_FRONTDESK_RULES.lineDiscountFloors, ...row?.value?.lineDiscountFloors };
+/**
+ * 单项打折各档的下限与赠送、减免的单笔限额（前台规则里的 lineDiscountFloors、compLimits，与 frontdesk/common 的 loadFrontdeskRules 同一份；
+ * 按店读，改了以后下一次签发、核销就按新的）
+ */
+async function discountRules(db: Db) {
+  const v = (await settingRow<Partial<FrontdeskRules>>(db, 'frontdesk_rules'))?.value;
+  return {
+    floors: { ...DEFAULT_FRONTDESK_RULES.lineDiscountFloors, ...v?.lineDiscountFloors },
+    limits: { ...DEFAULT_FRONTDESK_RULES.compLimits, ...v?.compLimits },
+  };
 }
 
 /** 收银台的两个授权开关（8.3.31 D2；前台规则里的，默认都关） */
@@ -225,12 +232,35 @@ async function cashierAuthSwitches(db: Db) {
   return { billUnlock: v?.billUnlockRequireAuth ?? false, ticketDowngrade: v?.ticketDowngradeRequireAuth ?? false };
 }
 
-/** 单项打折：这位员工那一档的下限够不够打到这个价（授权人签发时、核销时都核对） */
+const approverTier = (approver: { role: Role; position: unknown }) => lineDiscountTierOf({ role: approver.role, position: (approver.position as PositionKey | null) ?? null });
+
+/** 单项打折：这位员工那一档够不够打到这个价（打到 0 元按赠送的单笔限额，QY1；其余按下限）；授权人签发时、核销时都核对 */
 async function assertLineDiscountApprover(db: Db, approver: { displayName: string; role: Role; position: unknown }, s: Pick<LineDiscountScope, 'listAmount' | 'finalAmount'>) {
-  const tier = lineDiscountTierOf({ role: approver.role, position: (approver.position as PositionKey | null) ?? null });
-  const floor = (await lineDiscountFloors(db))[tier];
-  if (!withinFloor(s.listAmount, s.finalAmount, floor)) {
-    throw new AppError(403, 'AUTH_NOT_ALLOWED', `「${approver.displayName}」是${LINE_DISCOUNT_TIER_LABELS[tier]}，单项打折${floorLabel(floor)}，授权不了这个价；请岗位更高的人授权`);
+  const tier = approverTier(approver);
+  const { floors, limits } = await discountRules(db);
+  if (!lineDiscountAllowed(tier, floors, limits, s.listAmount, s.finalAmount)) {
+    throw new AppError(
+      403,
+      'AUTH_NOT_ALLOWED',
+      `「${approver.displayName}」是${LINE_DISCOUNT_TIER_LABELS[tier]}，${lineDiscountRuleLabel(tier, floors, limits, s.finalAmount)}，授权不了这个价；请额度更高的人授权`,
+    );
+  }
+}
+
+/**
+ * 整单减免 / 免单 / 整单打折（checkout_discount，QY1 店主 2026-12-14）：授权人那一档的单笔限额够不够这个金额（分）；签发时、核销时都核对。
+ * 超了返回 COMP_LIMIT_EXCEEDED（签发 403；核销 422，授权以后限额改低了）
+ */
+export async function assertCompApprover(db: Db, approver: { displayName: string; role: Role; position: unknown }, amount: number, status: 403 | 422) {
+  const tier = approverTier(approver);
+  const { limits } = await discountRules(db);
+  if (!withinCompLimit(tier, limits, amount)) {
+    throw new AppError(
+      status,
+      'COMP_LIMIT_EXCEEDED',
+      `「${approver.displayName}」是${LINE_DISCOUNT_TIER_LABELS[tier]}，${compLimitLabel(tier, limits)}，授权不了 ${formatYuan(amount)}${status === 422 ? '（授权以后限额改了）' : ''}；请额度够的店总或店主${status === 422 ? '重新' : ''}授权`,
+      { amount, tier },
+    );
   }
 }
 const KIND_PERMISSION: Record<OverLimitScope['kind'], Permission> = { recharge: 'recharge.create', consume: 'consume.create' };
@@ -335,8 +365,10 @@ export function registerGrantRoutes(app: FastifyInstance, deps: Deps) {
       const listAmount = Number(line.amount);
       if (v.finalAmount >= listAmount) throw badRequest('折后价要比原价低');
       const tier = lineDiscountTierOf(req.actor);
-      const floor = (await lineDiscountFloors(sql))[tier];
-      if (withinFloor(listAmount, v.finalAmount, floor)) throw conflict('GRANT_NOT_NEEDED', `没有超过你的下限（${floorLabel(floor)}），可以直接打`);
+      const { floors, limits } = await discountRules(sql);
+      if (lineDiscountAllowed(tier, floors, limits, listAmount, v.finalAmount)) {
+        throw conflict('GRANT_NOT_NEEDED', `没有超过你的额度（${lineDiscountRuleLabel(tier, floors, limits, v.finalAmount)}），可以直接打`);
+      }
       scope = { lineId: v.lineId, name: line.name, listAmount, finalAmount: v.finalAmount, reason: v.reason };
     } else if (input.purpose === 'bill_unlock') {
       // 解开结账锁单（8.3.31 D2）：后台打开开关以后才要；值班经理以上自己就能解
@@ -460,6 +492,7 @@ export function registerGrantRoutes(app: FastifyInstance, deps: Deps) {
     }
     if (selfDiscount(input.purpose, req.actor.id, approver)) throw selfDiscountError();
     if (input.purpose === 'line_discount') await assertLineDiscountApprover(sql, approver, scope as LineDiscountScope);
+    if (input.purpose === 'checkout_discount') await assertCompApprover(sql, approver, (scope as DiscountScope).amount, 403);
     const grant = await sql.begin(async (tx) => {
       const row = await insertGrant(tx, { purpose: input.purpose, requestedBy: req.actor.id, approvedBy: approver.id, scope });
       await writeAudit(tx, {
@@ -650,6 +683,8 @@ export async function consumeDiscountGrant(
   if (s.amount !== opts.amount || !same(s.visitIds, opts.visitIds) || !same(s.tableSessionIds ?? [], opts.tableSessionIds ?? [])) {
     throw unprocessable('GRANT_SCOPE', `授权的是优惠 ${formatYuan(s.amount)}，与这次结账的优惠 ${formatYuan(opts.amount)}（或结账的手牌）不一致，请按当前内容重新授权`);
   }
+  // QY1：授权人那一档此刻的单笔限额仍然够（授权以后后台改低了的，要重新授权）
+  await assertCompApprover(tx, { displayName: g.approverName, role: g.role, position: g.position }, s.amount, 422);
   await tx`UPDATE auth_grants SET used_at = now(), used_ref = ${opts.usedRef} WHERE id = ${opts.grantId}`;
   return { approverId: g.approvedBy, approverName: g.approverName, reason: s.reason };
 }

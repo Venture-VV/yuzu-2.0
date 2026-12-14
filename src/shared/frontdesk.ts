@@ -74,6 +74,11 @@ export interface FrontdeskRules {
    * 部门负责人 50、店主 0 = 能免单）；在后台「手牌与前台」改
    */
   lineDiscountFloors: import('./line-discount').LineDiscountFloors;
+  /**
+   * 赠送与减免的单笔限额（QY1，店主 2026-12-14）：值班经理、部门负责人（店总）单笔最多批多少（分），默认 ¥200 / ¥1,000；
+   * 前台收银不能批、店主不限。整单减免 / 免单 / 整单打折（checkout_discount 授权）与单项赠送（打到 0 元）都按它；在后台「收银台规则」改
+   */
+  compLimits: import('./line-discount').CompLimits;
   /** 手牌押金（8.2.1）：收押金时先填好的金额（分），可以改；0 = 不预填 */
   tagDepositDefaultCents: number;
   /** 一笔押金 / 预付最多多少（分，8.3.28 I05）：默认 ¥100,000，不能超过 MAX_TAG_DEPOSIT */
@@ -176,6 +181,7 @@ export const DEFAULT_FRONTDESK_RULES: FrontdeskRules = {
   overtimeSurchargeHourlyCents: 0,
   buyCodes: [],
   lineDiscountFloors: { cashier: 90, duty: 70, lead: 50, owner: 0 },
+  compLimits: { duty: 20_000, lead: 100_000 },
   tagDepositDefaultCents: 10000,
   tagDepositMaxCents: 10_000_000,
   billUnlockRequireAuth: false,

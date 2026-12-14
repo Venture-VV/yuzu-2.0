@@ -12,7 +12,7 @@
 // 结账在来访、账单的锁里只读这几张账单的折扣，不另加锁（打折、撤下都要先锁来访，与结账排队）。
 
 import { z } from 'zod';
-import { floorLabel, lineDiscountTierOf, LINE_DISCOUNT_TIER_LABELS, rateLabel, discountedAmount, withinFloor } from '@shared/line-discount';
+import { compLimitOf, lineDiscountAllowed, lineDiscountRuleLabel, lineDiscountTierOf, LINE_DISCOUNT_TIER_LABELS, rateLabel, discountedAmount } from '@shared/line-discount';
 import { formatYuan } from '@shared/money';
 import type { Db, Tx } from '../../db';
 import { writeAudit } from '../../lib/audit';
@@ -109,13 +109,15 @@ export async function discountLine(deps: Deps, lineId: number, raw: unknown, ctx
     const tier = lineDiscountTierOf(ctx.actor);
     const floor = rules.lineDiscountFloors[tier];
     let approval: { approverId: number; approverName: string } | null = null;
-    if (!withinFloor(listAmount, finalAmount, floor)) {
+    // QY1（店主 2026-12-14）：打到 0 元（赠送）按单笔限额，其余按下限；收银员不能直接赠送
+    if (!lineDiscountAllowed(tier, rules.lineDiscountFloors, rules.compLimits, listAmount, finalAmount)) {
       if (!input.grantId) {
-        throw unprocessable('LINE_DISCOUNT_AUTH_REQUIRED', `你是${LINE_DISCOUNT_TIER_LABELS[tier]}，单项打折${floorLabel(floor)}；打到 ${formatYuan(finalAmount)} 要请值班经理、店总或店主当场授权`, {
-          floor,
-          listAmount,
-          finalAmount,
-        });
+        const what = finalAmount === 0 ? `赠送「${line.name}」（${formatYuan(listAmount)}）` : `打到 ${formatYuan(finalAmount)}`;
+        throw unprocessable(
+          'LINE_DISCOUNT_AUTH_REQUIRED',
+          `你是${LINE_DISCOUNT_TIER_LABELS[tier]}，${lineDiscountRuleLabel(tier, rules.lineDiscountFloors, rules.compLimits, finalAmount)}；${what}要请额度够的值班经理、店总或店主当场授权`,
+          { floor, listAmount, finalAmount, ...(finalAmount === 0 ? { compLimit: compLimitOf(tier, rules.compLimits) } : {}) },
+        );
       }
       approval = await consumeLineDiscountGrant(tx, { grantId: input.grantId, actor: ctx.actor, lineId, listAmount, finalAmount, usedRef: `line_discount:${key}` });
     }
