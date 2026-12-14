@@ -15,6 +15,7 @@ import {
   MAX_BILL_LINE_QUANTITY,
   MAX_DISH_NOTE,
   MAX_TABLE_AREA,
+  MAX_TABLE_MIN_SPEND,
   MAX_TABLE_NAME,
   MAX_TABLES_PER_CHECKOUT,
   type PendingDish,
@@ -71,7 +72,7 @@ const TableInput = z.object({
   sortOrder: z.number().int().min(0).max(9999).default(0),
   active: z.boolean().default(true),
   /** 8.1.39：低消（分，0 为不设）、服务费比例（万分之几，0 为不收）；不带的不改（新建按 0） */
-  minSpend: z.number('低消不正确').int('低消不正确').min(0, '低消不能是负数').max(100_000_000, '低消最多 ¥1,000,000').optional(),
+  minSpend: z.number('低消不正确').int('低消不正确').min(0, '低消不能是负数').max(MAX_TABLE_MIN_SPEND, '低消最多 ¥1,000,000').optional(),
   /** 8.2.4：空为跟门店默认（0 为这张桌不收） */
   serviceFeeBp: z.number('服务费比例不正确').int('服务费比例不正确').min(0, '服务费比例不能是负数').max(MAX_SERVICE_FEE_BP, '服务费最多 30%').nullable().optional(),
   /** 8.2.4：包房的房型（空为不是包房）；不带的不改（新建按不是包房） */

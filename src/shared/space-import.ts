@@ -81,10 +81,10 @@ export function spaceImportKindOf(header: readonly string[]): SpaceImportKind | 
   return null;
 }
 
-/** 是《桌台列表》（「桌台号 + 桌台类型」）：空间台账不导，告诉导入的人去「餐饮 → 桌台」的「批量导入」（TZ16） */
+/** 是《桌台列表》（「桌台号 + 桌台类型」，2026-12-14 起的新模板「桌号 + 包房房型」）：空间台账不导，告诉导入的人去「餐饮 → 桌台」的「批量导入」（TZ16、TZ17） */
 export function isTableListHeader(header: readonly string[]): boolean {
   const h = new Set(header.map(importHeadKey));
-  return h.has('桌台号') && h.has('桌台类型');
+  return (h.has('桌台号') && h.has('桌台类型')) || (h.has('桌号') && h.has('包房房型'));
 }
 
 // ───────────────────────── 消费分区：楼层 ─────────────────────────

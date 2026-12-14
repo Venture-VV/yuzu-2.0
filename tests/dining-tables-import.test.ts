@@ -7,13 +7,15 @@
 //   · 带操作编号（业务类型 space_import）：原样重提只回第一次的结果（这期间别人改了也不盖掉），内容不同、作废过、别家店的拒绝，查回认得出；
 //   · Excel 与 CSV 都认；表头少列、空表、门店改过的表头写法；只有「管理价目」能导；
 //   · 门店的七列新表（第一行填写须知）：不像包房的桌台类型建成普通桌台、提醒一句，带「包」字又对不上房型的报错，选填三列不存
-//     （原来在 space-import.test.ts，店主 2026-12-13 第三次起桌台只在「餐饮 → 桌台」导，TZ16）。
+//     （原来在 space-import.test.ts，店主 2026-12-13 第三次起桌台只在「餐饮 → 桌台」导，TZ16）；
+//   · 2026-12-14 起的模板与「新建桌台」一样（TZ17）：下载的模板填好就能导，排序、低消、服务费写进去；已有的桌空着的格子按「空着」改；
+//     读不准的服务费（Excel 百分比格式存的 0.1）报错；开着台的桌改了低消提醒一句。上面几段用 2026-12-13 的表头（桌台号……），旧表照样认。
 // 全部是合成数据。
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { DiningZonesAdmin, TablesAdmin } from '../src/shared/dining';
-import { TABLE_IMPORT_COLUMNS, type TableImportPreview, type TableImportResult } from '../src/shared/tables-import';
+import { TABLE_IMPORT_COLUMNS, TABLE_LIST_NOTES, type TableImportPreview, type TableImportResult } from '../src/shared/tables-import';
 import { readSheet } from '../src/server/lib/sheet-read';
 import { buildWorkbook } from '../src/server/lib/xlsx';
 import { api, setup, type TestContext } from './helpers';
@@ -22,8 +24,10 @@ let ctx: TestContext;
 let bigRoom: number;
 
 const code = (r: { body: unknown }) => (r.body as { error?: { code: string } }).error?.code;
-const csvOf = (rows: (string | number)[][], head: readonly string[] = TABLE_IMPORT_COLUMNS) => [head, ...rows].map((r) => r.join(',')).join('\r\n');
-const xlsxOf = (rows: (string | number | null)[][], head: readonly string[] = TABLE_IMPORT_COLUMNS) =>
+/** 2026-12-13 的《桌台列表》表头（四列）：下面多数用例用它，旧表照样认（TZ17） */
+const OLD_HEAD = ['桌台号', '桌台类型', '消费分区', '标准用餐人数'] as const;
+const csvOf = (rows: (string | number)[][], head: readonly string[] = OLD_HEAD) => [head, ...rows].map((r) => r.join(',')).join('\r\n');
+const xlsxOf = (rows: (string | number | null)[][], head: readonly string[] = OLD_HEAD) =>
   buildWorkbook([{ name: '桌台列表', widths: [15, 13, 13, 13], rows: [{ cells: [...head] }, ...rows.map((cells) => ({ cells }))] }]).toString('base64');
 const preview = async (file: { csv?: string; xlsxBase64?: string }, cookie = ctx.owner) => {
   const r = await api<TableImportPreview>(ctx.app, cookie, 'POST', '/api/admin/dining/tables/import/preview', { fileName: '桌台.xlsx', ...file });
@@ -55,13 +59,13 @@ afterAll(async () => {
 });
 
 describe('下载模板', () => {
-  it('门店的《桌台列表导入模板》（店主 2026-12-13：第一行填写须知、第二行七列表头），读回来认得出；没有「管理价目」的下载不了', async () => {
+  it('与「新建桌台」一样的七列（店主 2026-12-14，TZ17：第一行填写须知、第二行表头），读回来认得出；没有「管理价目」的下载不了', async () => {
     const r = await ctx.app.inject({ method: 'GET', url: '/api/admin/dining/tables/import/template', headers: { cookie: ctx.owner } });
     expect(r.statusCode).toBe(200);
     expect(r.headers['content-type']).toContain('spreadsheetml');
     expect(decodeURIComponent(String(r.headers['content-disposition']))).toContain('桌台列表导入模板.xlsx');
-    const sheet = readSheet({ xlsxBase64: r.rawPayload.toString('base64') }, { findHeader: (c) => c.includes('桌台号') });
-    expect(sheet.header).toEqual([...TABLE_IMPORT_COLUMNS, '桌台名称', '英文名', '桌台描述']);
+    const sheet = readSheet({ xlsxBase64: r.rawPayload.toString('base64') }, { findHeader: (c) => c.includes('桌号') });
+    expect(sheet.header).toEqual([...TABLE_IMPORT_COLUMNS]);
     expect(sheet.headerRow).toBe(2);
     expect(sheet.rows).toEqual([]);
     const clerk = await ctx.app.inject({ method: 'GET', url: '/api/admin/dining/tables/import/template', headers: { cookie: ctx.clerk } });
@@ -178,7 +182,7 @@ describe('预览与导入', () => {
     const short = await api(ctx.app, ctx.owner, 'POST', '/api/admin/dining/tables/import/preview', { fileName: 'x.csv', csv: csvOf([['C2', '散桌']], ['桌台号', '消费分区']) });
     expect(short.status).toBe(422);
     expect(code(short)).toBe('IMPORT_COLUMNS');
-    expect(JSON.stringify(short.body)).toContain('桌台类型');
+    expect(JSON.stringify(short.body)).toContain('包房房型');
 
     const empty = await api(ctx.app, ctx.owner, 'POST', '/api/admin/dining/tables/import/preview', { fileName: 'x.xlsx', xlsxBase64: xlsxOf([]) });
     expect(empty.status).toBe(422);
@@ -369,5 +373,109 @@ describe('操作编号（2026-12-13 审查：会改、会删以后，没收到�
     expect(code(store)).toBe('STORE_MISMATCH');
     expect((await api(ctx.app, ctx.owner, 'POST', '/api/admin/dining/tables/import', { fileName: '桌台.xlsx', ...file })).status).toBe(400);
     expect((await tables()).find((t) => t.name === 'G1')!.seats).toBe(5);
+  });
+});
+
+describe('与「新建桌台」一样的模板（店主 2026-12-14，TZ17）', () => {
+  /** 下载的模板原样填：第一行填写须知、第二行表头（从下载的文件里读出来），下面一行一张桌 */
+  const templateFile = async (rows: (string | number | null)[][]) => {
+    const r = await ctx.app.inject({ method: 'GET', url: '/api/admin/dining/tables/import/template', headers: { cookie: ctx.owner } });
+    const head = readSheet({ xlsxBase64: r.rawPayload.toString('base64') }, { findHeader: (c) => c.includes('桌号') }).header;
+    const notes = { cells: [TABLE_LIST_NOTES, ...head.slice(1).map(() => null)] };
+    return { xlsxBase64: buildWorkbook([{ name: 'Sheet1', widths: head.map(() => 15), rows: [notes, { cells: head }, ...rows.map((cells) => ({ cells }))] }]).toString('base64') };
+  };
+  const issuesOf = (p: TableImportPreview, row: number) =>
+    p.issues
+      .filter((i) => i.row === row)
+      .map((i) => i.message)
+      .join('；');
+
+  it('下载的模板照「新建桌台」填好就能导：排序、低消、服务费都写进去；只有桌号必填', async () => {
+    const file = await templateFile([
+      ['N1', '散桌', 6, 2, '', 800, 10],
+      ['N2', '', '', '', '大包', '', ''],
+      ['N3', '露台', '2', '', '', '¥1,280.50', '0'],
+      ['N4', '散桌', 4, 1, '', '', '12.5%'],
+    ]);
+    const p = await preview(file);
+    expect(p.issues).toEqual([]);
+    expect(p.columns).toEqual({ sortOrder: true, minSpend: true, serviceFee: true });
+    expect(p.rows.map((r) => [r.name, r.area, r.seats, r.sortOrder, r.roomTypeName, r.minSpend, r.serviceFeeBp, r.action])).toEqual([
+      ['N1', '散桌', 6, 2, null, 80000, 1000, 'create'],
+      ['N2', '', 4, 0, '大包', 0, null, 'create'],
+      ['N3', '露台', 2, 0, null, 128050, 0, 'create'],
+      ['N4', '散桌', 4, 1, null, 0, 1250, 'create'],
+    ]);
+    const r = await apply(file);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body.created).toBe(4);
+    const list = await tables();
+    expect(list.find((t) => t.name === 'N1')).toMatchObject({ area: '散桌', seats: 6, sortOrder: 2, minSpend: 80000, serviceFeeBp: 1000, roomTypeId: null });
+    expect(list.find((t) => t.name === 'N2')).toMatchObject({ area: '', seats: 4, sortOrder: 0, minSpend: 0, serviceFeeBp: null, roomTypeId: bigRoom });
+    expect(list.find((t) => t.name === 'N3')).toMatchObject({ seats: 2, minSpend: 128050, serviceFeeBp: 0 });
+    expect(list.find((t) => t.name === 'N4')).toMatchObject({ sortOrder: 1, minSpend: 0, serviceFeeBp: 1250 });
+    // 同一份再导一次：都已有、没变
+    const again = await preview(file);
+    expect([again.createCount, again.updateCount, again.unchangedCount]).toEqual([0, 0, 4]);
+  });
+
+  it('已有的桌：新模板空着的格子按「空着」改（低消不设、服务费跟门店默认、排序 0），预览写明；旧表没有这三列的不动', async () => {
+    const made = await api(ctx.app, ctx.owner, 'POST', '/api/admin/dining/tables', { name: 'N5', area: '散桌', seats: 4, sortOrder: 3, minSpend: 5000, serviceFeeBp: 1000 });
+    expect(made.status, JSON.stringify(made.body)).toBe(200);
+    // 旧表（桌台号、桌台类型、消费分区、标准用餐人数）：只改座位，排序、低消、服务费不动
+    const old = await apply({ csv: csvOf([['N5', '', '散桌', 6]]) });
+    expect(old.status, JSON.stringify(old.body)).toBe(200);
+    expect((await tables()).find((t) => t.name === 'N5')).toMatchObject({ seats: 6, sortOrder: 3, minSpend: 5000, serviceFeeBp: 1000 });
+
+    const file = await templateFile([['N5', '散桌', 6, '', '', '', '']]);
+    const p = await preview(file);
+    expect(p.rows[0]).toMatchObject({ action: 'update', changes: ['排序 3 → 0', '低消 ¥50.00 → 不设低消', '服务费 10% → 服务费跟门店默认'] });
+    const r = await apply(file);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body.updated).toBe(1);
+    expect((await tables()).find((t) => t.name === 'N5')).toMatchObject({ seats: 6, sortOrder: 0, minSpend: 0, serviceFeeBp: null });
+  });
+
+  it('读不出的格子逐行报（用表里写的列名）；Excel 百分比格式存的服务费 0.1 看不准、报错不猜；带「%」的 0.5% 认', async () => {
+    const before = (await tables()).length;
+    const file = await templateFile([
+      ['N6', '', 100, '', '', '', ''],
+      ['N7', '', '', '一', '', '', ''],
+      ['N8', '', '', '', '', '八百', ''],
+      ['N9', '', '', '', '', '2000000', ''],
+      ['N10', '', '', '', '', '', 31],
+      ['N11', '', '', '', '', '', 0.1],
+      ['N12', '', '', '', '', '', '0.5%'],
+    ]);
+    const p = await preview(file);
+    expect(issuesOf(p, 3)).toContain('座位「100」不对');
+    expect(issuesOf(p, 4)).toContain('排序「一」不对');
+    expect(issuesOf(p, 5)).toContain('低消（元）「八百」不对');
+    expect(issuesOf(p, 6)).toContain('低消（元）「2000000」不对');
+    expect(issuesOf(p, 7)).toContain('服务费（%）「31」不对');
+    expect(issuesOf(p, 8)).toContain('看不准');
+    expect(issuesOf(p, 9)).toBe('');
+    expect(p.rows.find((r) => r.name === 'N12')?.serviceFeeBp).toBe(50);
+    const r = await apply(file);
+    expect(code(r)).toBe('IMPORT_INVALID');
+    expect((await tables()).length).toBe(before);
+  });
+
+  it('开着台的桌照表改了低消：不拦（与「编辑桌台」一样），预览提醒结账时按改过的算；只改座位的不提醒', async () => {
+    expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/rules', { enabled: true, tablesEnabled: true, clearAfterCheckout: false })).status).toBe(200);
+    const n1 = (await tables()).find((t) => t.name === 'N1')!;
+    const o = await api(ctx.app, ctx.owner, 'POST', '/api/dining/tables/open', { clientKey: randomUUID(), tableId: n1.id, guests: 2 });
+    expect(o.status, JSON.stringify(o.body)).toBe(200);
+    try {
+      const p = await preview(await templateFile([['N1', '散桌', 6, 2, '', 900, 10]]));
+      expect(p.issues).toEqual([]);
+      expect(p.rows[0]?.changes).toEqual(['低消 ¥800.00 → 低消 ¥900.00']);
+      expect(p.notices.join('')).toContain('「N1」正开着台');
+      const seatsOnly = await preview(await templateFile([['N1', '散桌', 8, 2, '', 800, 10]]));
+      expect(seatsOnly.notices).toEqual([]);
+    } finally {
+      const cancel = await api(ctx.app, ctx.owner, 'POST', `/api/dining/tables/sessions/${o.body.id}/cancel`, { reason: '测试撤台' });
+      expect(cancel.status, JSON.stringify(cancel.body)).toBe(200);
+    }
   });
 });

@@ -1,5 +1,5 @@
 // 「餐饮 → 桌台」的批量导入（店主 2026-12-11；2026-12-13 第三次起桌台只在这里导，TZ16）浏览器验收：
-// 门店的七列《桌台列表》预览——已有的桌照表改、写明改了什么；写入方式两种，「以新表为准」写明现有几张、会删哪几张，
+// 与「新建桌台」一样的七列模板（2026-12-14，TZ17）预览——已有的桌照表改、写明改了什么；写入方式两种，「以新表为准」写明现有几张、会删哪几张，
 // 勾「我已核对」才能导（TZ14，原来只在空间台账那一页，挪到这里）。只预览、关掉不导；用例自己建两张桌（E2E 在表里、X2E 不在表里），
 // 不靠演示库里原有的桌，用完停用这两张。账号：店主 linlan，密码 yuzu2026（仅独立演示库）。
 import { expect, test, type Page } from '@playwright/test';
@@ -9,7 +9,7 @@ import { passPortal } from './portal';
 test.describe('餐饮 → 桌台：批量导入', () => {
   test.skip(({ viewport }) => (viewport?.width ?? 0) < 1280, '只在门店电脑尺寸跑一次');
 
-  test('《桌台列表》：已有的照表改；以新表为准写明删几张、勾「我已核对」才能导（店主 2026-12-13，TZ14、TZ16；这里关掉，不写）', async ({ page }) => {
+  test('《桌台列表》（与新建桌台一样的七列）：已有的照表改；以新表为准写明删几张、勾「我已核对」才能导（店主 2026-12-13，TZ14、TZ16；这里关掉，不写）', async ({ page }) => {
     const stamp = String(Date.now()).slice(-5);
     await page.goto('/login');
     await page.fill('#username', 'linlan');
@@ -36,7 +36,8 @@ test.describe('餐饮 → 桌台：批量导入', () => {
 async function previewAndClose(page: Page, stamp: string) {
   await page.goto('/admin/dining/tables');
   await page.getByTestId('dining-table-import').click();
-  const csv = ['填写须知：请勿修改表格结构', '桌台号,桌台类型,消费分区,标准用餐人数,桌台名称,英文名,桌台描述', `E2E${stamp},散台,,6,,,`, `N2E${stamp},散台,,4,,,`].join('\r\n');
+  // 2026-12-14 起的模板：与「新建桌台」一样的七列（TZ17）；空着的低消、服务费、排序与原来一样，不算改
+  const csv = ['填写须知：各列与「新建桌台」一样', '桌号,分区,座位,排序,包房房型,低消（元）,服务费（%）', `E2E${stamp},,6,,,,`, `N2E${stamp},,4,,,,`].join('\r\n');
   await page.getByTestId('table-import-file').setInputFiles({ name: '桌台列表.csv', mimeType: 'text/csv', buffer: Buffer.from(`\ufeff${csv}`, 'utf8') });
   await page.getByTestId('table-import-preview').click();
   const result = page.getByTestId('table-import-result');
