@@ -8,11 +8,11 @@
 // 整单打折的金额与收银台页面共用一份算法（收银台抢救 2026-12-05）
 import { discountAmountOf } from '@shared/bill-adjust';
 import { z } from 'zod';
-import { can } from '@shared/permissions';
+import { can, type Role } from '@shared/permissions';
 import { sortedVisitIds } from '@shared/grants';
 import { MAX_BATCH_VISITS, type BillAdjustmentView } from '@shared/frontdesk';
 import { formatYuan } from '@shared/money';
-import { consumeDiscountGrant } from '../../auth/grants';
+import { assertCompApprover, consumeDiscountGrant } from '../../auth/grants';
 import type { Db, Tx } from '../../db';
 import { writeAudit } from '../../lib/audit';
 import type { Deps, OpContext } from '../../lib/context';
@@ -174,6 +174,9 @@ export async function takeAdjustment(
     throw conflict('ADJUSTMENT_SCOPE', '整单调整是按另外几张手牌一起记的，这次结的不一样；请先撤销它，按这次要结的重新记');
   }
   if (Number(used.amountCents) !== a.amount) throw conflict('ADJUSTMENT_SCOPE', `整单调整是 ${formatYuan(Number(used.amountCents))}，与这次收款的优惠不一致，请刷新后重新核对`);
+  // QY1（店主 2026-12-14）：记的时候授权人的限额够，结账时按此刻的限额再核对一次（后台改低了的，撤销后请额度够的人重新授权）
+  const [approver] = await tx<{ role: Role; position: unknown }[]>`SELECT role, position FROM staff WHERE id = ${used.approvedBy}`;
+  await assertCompApprover(tx, { displayName: used.approverName, ...approver! }, Number(used.amountCents), 422);
   return {
     adjustmentId: Number(used.id),
     approverId: Number(used.approvedBy),

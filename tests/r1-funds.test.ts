@@ -139,11 +139,15 @@ describe('优惠 / 免单：值班经理及以上当场授权', () => {
       { method: 'cash', amount: 47800 },
     ]);
     expect(reuse.body.error.code).toBe('GRANT_USED');
+    // QY1（店主 2026-12-14）：值班经理单笔 ¥200 以内，¥499 的免单授权不了，要店总或店主
+    const overDuty = await authorize(ctx.clerk, 'duty', 'checkout_discount', { visitIds: [v2], amount: 49900, reason: '投诉补偿' });
+    expect(overDuty.status).toBe(403);
+    expect(overDuty.body.error.code).toBe('COMP_LIMIT_EXCEEDED');
     // 授权的客人不一致
-    const g2 = await authorize(ctx.clerk, 'duty', 'checkout_discount', { visitIds: [v], amount: 49900, reason: '投诉补偿' });
+    const g2 = await authorize(ctx.clerk, 'owner', 'checkout_discount', { visitIds: [v], amount: 49900, reason: '投诉补偿' });
     expect((await pay(ctx.clerk, [v2], 49900, [{ method: 'discount', amount: 49900, grantId: g2.body.grantId }])).body.error.code).toBe('GRANT_SCOPE');
     // 免单：优惠等于应收，没有其他收款
-    const g3 = await authorize(ctx.clerk, 'duty', 'checkout_discount', { visitIds: [v2], amount: 49900, reason: '投诉补偿' });
+    const g3 = await authorize(ctx.clerk, 'owner', 'checkout_discount', { visitIds: [v2], amount: 49900, reason: '投诉补偿' });
     expect((await pay(ctx.clerk, [v2], 49900, [{ method: 'discount', amount: 49900, grantId: g3.body.grantId }])).status).toBe(200);
   });
 

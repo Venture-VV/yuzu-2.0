@@ -9,7 +9,17 @@
 import { useEffect, useRef, useState } from 'react';
 import { ShieldCheck } from 'lucide-react';
 import { DEFAULT_FRONTDESK_RULES, type BillLine, type FrontdeskBoardRules, type VisitDetail } from '@shared/frontdesk';
-import { DEFAULT_LINE_DISCOUNT_FLOORS, discountedAmount, floorLabel, lineDiscountTierOf, LINE_DISCOUNT_TIER_LABELS, rateLabel, withinFloor, type LineDiscountScope } from '@shared/line-discount';
+import {
+  DEFAULT_COMP_LIMITS,
+  DEFAULT_LINE_DISCOUNT_FLOORS,
+  discountedAmount,
+  lineDiscountAllowed,
+  lineDiscountRuleLabel,
+  lineDiscountTierOf,
+  LINE_DISCOUNT_TIER_LABELS,
+  rateLabel,
+  type LineDiscountScope,
+} from '@shared/line-discount';
 import type { LineDiscountGrant, LineVoidGrantRequest } from '@shared/grants';
 import { formatYuan, parseYuan } from '@shared/money';
 import { api, ApiError, errorMessage, isRejected } from '../../lib/api';
@@ -95,7 +105,8 @@ export function LineOpStrip({
   const list = line.amount;
   const floors = rules?.lineDiscountFloors ?? DEFAULT_LINE_DISCOUNT_FLOORS;
   const tier = lineDiscountTierOf(session.staff);
-  const floor = floors[tier];
+  // QY1：赠送（打到 0 元）按单笔限额，其余按下限；与服务端同一份判断（shared/line-discount 的 lineDiscountAllowed）
+  const limits = rules?.compLimits ?? DEFAULT_COMP_LIMITS;
   // 打折按「几折」输：8 = 八折，8.5 = 八五折
   const zhe = Number(text);
   const rate = kind === 'free' ? 0 : kind === 'rate' && text.trim() !== '' && Number.isFinite(zhe) && zhe >= 0 && zhe < 10 && Number.isInteger(zhe * 10) ? Math.round(zhe * 10) : null;
@@ -103,7 +114,7 @@ export function LineOpStrip({
   const discounting = kind === 'free' || kind === 'rate' || kind === 'price';
   const problem =
     !discounting || finalAmount === null ? null : finalAmount >= list ? `折后价要比原价 ${formatYuan(list)} 低` : line.discount && line.discount.finalAmount === finalAmount ? '已经是这个价了' : null;
-  const needsGrant = discounting && finalAmount !== null && !problem && !withinFloor(list, finalAmount, floor);
+  const needsGrant = discounting && finalAmount !== null && !problem && !lineDiscountAllowed(tier, floors, limits, list, finalAmount);
   const grantOk = !needsGrant || (!!grant && grant.scope.lineId === line.id && grant.scope.finalAmount === finalAmount && new Date(grant.expiresAt).getTime() > Date.now());
   const reasonOk = reason.trim().length >= 2;
   const busy = op.busy || voiding;
@@ -325,15 +336,19 @@ export function LineOpStrip({
                 {kind === 'restore' && `恢复成原价 ${formatYuan(list)}，回车确认。`}
                 {discounting &&
                   (finalAmount !== null && !problem
-                    ? `原价 ${formatYuan(list)} → 收 ${formatYuan(finalAmount)}，优惠 ${formatYuan(list - finalAmount)}。你是${LINE_DISCOUNT_TIER_LABELS[tier]}，${floorLabel(floor)}。`
-                    : `原价 ${formatYuan(list)}。你是${LINE_DISCOUNT_TIER_LABELS[tier]}，${floorLabel(floor)}；超过的要岗位够的人当场授权。`)}
+                    ? `原价 ${formatYuan(list)} → 收 ${formatYuan(finalAmount)}，优惠 ${formatYuan(list - finalAmount)}。你是${LINE_DISCOUNT_TIER_LABELS[tier]}，${lineDiscountRuleLabel(tier, floors, limits, finalAmount)}。`
+                    : `原价 ${formatYuan(list)}。你是${LINE_DISCOUNT_TIER_LABELS[tier]}，${lineDiscountRuleLabel(tier, floors, limits, kind === 'free' ? 0 : null)}；超过的要额度够的人当场授权。`)}
               </p>
               {problem && <Notice tone="error" title={problem} />}
               {needsGrant && (
                 <Notice
                   tone={grantOk ? 'success' : 'warning'}
                   icon={<ShieldCheck className="size-4" />}
-                  title={grantOk && grant ? `已由${grant.approverName}当场授权，${formatTime(grant.expiresAt)} 前有效，再按回车确认` : `超过你的下限（${floorLabel(floor)}），回车请经理授权`}
+                  title={
+                    grantOk && grant
+                      ? `已由${grant.approverName}当场授权，${formatTime(grant.expiresAt)} 前有效，再按回车确认`
+                      : `超过你的额度（${lineDiscountRuleLabel(tier, floors, limits, finalAmount)}），回车请经理授权`
+                  }
                 />
               )}
             </>
