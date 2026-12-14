@@ -11,14 +11,13 @@
 //   node scripts/reliability.mjs --base v8.3.80 --head <SHA>
 //   node scripts/reliability.mjs --all                    # 整份清单
 //   node scripts/reliability.mjs --json | --md
-import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { resolve } from 'node:path';
+import { collectFiles as collectChanges } from './ci/changes.mjs';
 import { fileURLToPath } from 'node:url';
 import { matchAny } from './plan-rules.mjs';
 import { RELIABILITY } from './reliability.config.mjs';
 
-const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+export { collectChanges };
 
 /** 一条命中最多带几处位置（够找到地方就行，不把评论撑长） */
 export const MAX_HITS = 3;
@@ -125,31 +124,6 @@ export function renderMarkdown(matches) {
 }
 
 // ───────────────────────── 读仓库（本机） ─────────────────────────
-
-function git(args) {
-  return execFileSync('git', args, { cwd: ROOT, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
-}
-
-/** 两个提交之间（给了 head），或相对 base 的分叉点、含没提交与没跟踪的（没给 head）：[{ path, patch, untracked? }] */
-export function collectChanges(base, head) {
-  const range = head ? `${base}...${head}` : git(['merge-base', base, 'HEAD']).trim();
-  const files = git(['diff', '--name-only', range])
-    .split('\n')
-    .filter(Boolean)
-    .map((path) => ({ path, patch: git(['diff', '-U0', range, '--', path]) }));
-  if (!head) {
-    for (const path of git(['ls-files', '--others', '--exclude-standard']).split('\n').filter(Boolean)) {
-      let text = '';
-      try {
-        text = readFileSync(resolve(ROOT, path), 'utf8');
-      } catch {
-        continue; // 目录、读不了的：不算
-      }
-      files.push({ path, patch: text.replace(/^/gm, '+'), untracked: true });
-    }
-  }
-  return files;
-}
 
 function main() {
   const argv = process.argv.slice(2);

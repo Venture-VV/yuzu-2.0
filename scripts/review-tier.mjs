@@ -12,7 +12,8 @@
 //   深审 deep      3 轮：碰到资金、账本、加锁幂等、权限登录、迁移、CI 与运维脚本、审查规则本身；或改得很多（超过 DEEP_LINES 行 / DEEP_FILES 个代码文件）
 
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, readFileSync } from 'node:fs';
+import { appendFileSync } from 'node:fs';
+import { collectFiles } from './ci/changes.mjs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { classifyFile, hasDataWrite, matchGlob } from './plan-rules.mjs';
@@ -130,23 +131,7 @@ function git(args) {
   return execFileSync('git', args, { cwd: ROOT, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
 }
 
-/** 两个提交之间（或相对 base 的分叉点、含没提交的）改了哪些文件、各多少行、改动内容 */
-export function collectFiles(base, head) {
-  const range = head ? [`${base}...${head}`] : [git(['merge-base', base, 'HEAD']).trim()];
-  const files = [];
-  // 本机：没跟踪的新文件也算（还没 git add 的）
-  if (!head)
-    for (const path of git(['ls-files', '--others', '--exclude-standard']).split('\n').filter(Boolean)) {
-      const text = readFileSync(resolve(ROOT, path), 'utf8');
-      files.push({ path, additions: text.split('\n').length, deletions: 0, patch: text.replace(/^/gm, '+') });
-    }
-  for (const line of git(['diff', '--numstat', ...range]).split('\n')) {
-    if (!line.trim()) continue;
-    const [a, d, path] = line.split('\t');
-    files.push({ path, additions: a === '-' ? 0 : Number(a), deletions: d === '-' ? 0 : Number(d), patch: git(['diff', '-U0', ...range, '--', path]) });
-  }
-  return files;
-}
+export { collectFiles };
 
 function main() {
   const argv = process.argv.slice(2);

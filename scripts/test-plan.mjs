@@ -20,6 +20,7 @@ import { execFileSync } from 'node:child_process';
 import { appendFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { changesSince } from './ci/changes.mjs';
 import { estimate, loadTimings, pack, shardCount } from './ci/shards.mjs';
 import { AFFECT_DEPTH, ALWAYS, AREAS, BROAD_KEYWORDS, BROAD_SHARE, CANTEEN, DATA_WRITE_TESTS, HUBS, PACKAGE_JOBS } from './test-plan.config.mjs';
 import { classifyFile, hasDataWrite, isVersionOnlyPackageChange, matchAny } from './plan-rules.mjs';
@@ -377,18 +378,6 @@ export function playwrightArgs(projects, files) {
 
 // ───────────────────────── 读仓库 ─────────────────────────
 
-/** git 命令；失败就抛错（拿不到改动就不能断定「没改」：比对失败时整份计划作废，不输出空计划。Codex 审查 9ef7126） */
-function git(args) {
-  try {
-    return execFileSync('git', args, { cwd: ROOT, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
-  } catch (e) {
-    const detail = String(e.stderr ?? e.message ?? '')
-      .trim()
-      .split('\n')[0];
-    throw new Error(`比对失败：git ${args.join(' ')}（${detail}）。先 git fetch 拿到这个提交或标签（CI 里要 fetch-depth: 0），再算测试计划`);
-  }
-}
-
 function listFiles(dir, pattern) {
   if (!existsSync(resolve(ROOT, dir))) return [];
   return readdirSync(resolve(ROOT, dir), { recursive: true })
@@ -409,34 +398,25 @@ function gitShowSafe(ref, file) {
 
 /** 改到的文件与每个文件的改动内容：给了 head 用两个提交之间的；没给就是相对 base 的已提交 + 没提交 + 没跟踪的 */
 function readChanges(base, head) {
-  // 两头都先核对存在，不存在直接报错（不当成没改动）
-  git(['rev-parse', '--verify', '--quiet', `${base}^{commit}`]);
-  if (head) {
-    git(['rev-parse', '--verify', '--quiet', `${head}^{commit}`]);
-    const compareBase = git(['merge-base', base, head]).trim();
-    const changed = git(['diff', '--name-only', `${base}...${head}`])
-      .split('\n')
-      .filter(Boolean);
-    const diffs = Object.fromEntries(changed.map((f) => [f, git(['diff', '-U0', `${base}...${head}`, '--', f])]));
-    const packageContents = {};
-    for (const f of VERSION_EXEMPT_FILES) {
-      if (changed.includes(f)) packageContents[f] = { base: gitShowSafe(compareBase, f), head: gitShowSafe(head, f) };
-    }
-    return { changed, diffs, packageContents };
+  let result;
+  try {
+    result = changesSince(base, head);
+  } catch (e) {
+    throw new Error(
+      '比对失败。请核对提交、完整历史与工作树。' +
+        String(e.stderr || e.message)
+          .trim()
+          .split('\n')[0],
+      { cause: e },
+    );
   }
-  // 本机：相对分叉点的已提交 + 暂存 + 没暂存 + 没跟踪的
-  const forkPoint = git(['merge-base', base, 'HEAD']).trim();
-  const tracked = git(['diff', '--name-only', forkPoint]).split('\n').filter(Boolean);
-  const untracked = git(['ls-files', '--others', '--exclude-standard']).split('\n').filter(Boolean);
-  const changed = [...new Set([...tracked, ...untracked])].sort();
-  const diffs = {};
-  for (const f of changed) {
-    if (untracked.includes(f)) diffs[f] = (readFileSafe(f) ?? '').replace(/^/gm, '+');
-    else diffs[f] = git(['diff', '-U0', forkPoint, '--', f]);
-  }
+  const { fork, target, files } = result;
+  const changed = files.map((f) => f.path);
+  if (!head) changed.sort();
+  const diffs = Object.fromEntries(files.map((f) => [f.path, f.patch]));
   const packageContents = {};
   for (const f of VERSION_EXEMPT_FILES) {
-    if (changed.includes(f)) packageContents[f] = { base: gitShowSafe(forkPoint, f), head: readFileSafe(f) };
+    if (changed.includes(f)) packageContents[f] = { base: gitShowSafe(fork, f), head: head ? gitShowSafe(target, f) : readFileSafe(f) };
   }
   return { changed, diffs, packageContents };
 }
