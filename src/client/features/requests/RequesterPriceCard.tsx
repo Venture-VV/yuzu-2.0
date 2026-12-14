@@ -10,7 +10,7 @@ import { api, errorMessage } from '../../lib/api';
 import { useCan } from '../../lib/session';
 import { LoadFailed } from '../../components/LoadFailed';
 import { useToast } from '../../components/Toast';
-import { Button, Card, Notice, Segmented, Skeleton } from '../../components/ui';
+import { Button, Card, Notice, PendingBadge, Segmented, Skeleton } from '../../components/ui';
 
 const RULE_KEY = ['inv', 'requester-prices'] as const;
 const RULE_URL = '/api/inventory/requester-prices';
@@ -60,6 +60,7 @@ export function RequesterPriceCard() {
     <Card className="space-y-4 p-5" data-testid="requester-prices-card">
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="text-[15px] font-bold">下单人看不看得到价格</h2>
+        <PendingBadge title="部门主管看不看得到价、商城报价要不要按便宜到贵排是按推荐先做的，待确认（docs/PENDING_DECISIONS.md ES50）" />
         <span className="text-[12.5px] text-ink-3">{editable ? '改了之后马上生效' : '只能看：改这一条要「维护采购规则」（默认只有店主）'}</span>
         {editable && (
           <Button variant="primary" size="sm" className="ml-auto" loading={busy} disabled={!dirty} onClick={() => void save()} data-testid="requester-prices-save">
