@@ -7,14 +7,17 @@
 // 8.3.6（CI 提速，docs/TESTING.md 第 7 节）：几个文件同时压（zlib 的异步接口在线程池里跑，按核数并发），压出来的字节与原来逐个同步压的一样；
 // 原来逐个同步压，brotli 最高档压 17 MB 文本要 30 多秒，比 vite 构建本身慢十倍，CI 里每个要构建的 job 都付一遍。
 // 用法：node scripts/compress-assets.mjs [目录，默认 dist/client]
-import { readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
+import { lstat, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { availableParallelism } from 'node:os';
 import { extname, join } from 'node:path';
 import { promisify } from 'node:util';
-import { brotliCompress, constants, gzip } from 'node:zlib';
+import { brotliCompress, brotliDecompress, constants, gzip, gunzip } from 'node:zlib';
 
 const gzipAsync = promisify(gzip);
 const brotliAsync = promisify(brotliCompress);
+const gunzipAsync = promisify(gunzip);
+const decompressAsync = promisify(brotliDecompress);
 
 const root = process.argv[2] ?? 'dist/client';
 const TEXT = new Set(['.js', '.mjs', '.css', '.html', '.svg', '.json', '.txt', '.webmanifest']);
@@ -43,13 +46,64 @@ let count = 0;
 let raw = 0;
 let gz = 0;
 let br = 0;
+// Vite 每次清空 dist。只为默认构建在产物目录外保存大文件的压缩结果。
+// 缓存可随时丢弃，版本、参数与原文共同决定键。命中也要完整解压比对。
+const cache = join('.cache', 'compression-v1');
+const live = new Set();
+let hits = 0;
+async function prepareCache() {
+  if (process.argv[2]) return false;
+  try {
+    for (const dir of ['.cache', cache]) {
+      await mkdir(dir, { recursive: true });
+      if (!(await lstat(dir)).isDirectory()) return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+const cacheOk = await prepareCache();
+async function cached(path, data, unpack) {
+  const info = await lstat(path);
+  if (!info.isFile() || info.size > data.length) throw new Error('缓存尺寸异常');
+  const compressed = await readFile(path);
+  const actual = await unpack(compressed, { maxOutputLength: data.length });
+  if (!actual.equals(data)) throw new Error('缓存与当前内容不同');
+  return compressed;
+}
+async function save(path, content) {
+  const tmp = path + '.' + randomUUID();
+  try {
+    await writeFile(tmp, content, { flag: 'wx' });
+    await rename(tmp, path);
+  } catch {
+    await rm(tmp, { force: true }).catch(() => {});
+  }
+}
+async function encode(data, quality) {
+  let gzPath, brPath;
+  if (cacheOk && data.length >= 32 * 1024) {
+    const key = createHash('sha256').update([process.version, process.versions.zlib, process.versions.brotli, 9, quality, ''].join('/')).update(data).digest('hex');
+    live.add(key);
+    gzPath = join(cache, key + '.gz');
+    brPath = join(cache, key + '.br');
+    try {
+      const result = await Promise.all([cached(gzPath, data, gunzipAsync), cached(brPath, data, decompressAsync)]);
+      hits++;
+      return result;
+    } catch {
+      // 首次构建、内容变化或任一份损坏，都从原文件重新生成。
+    }
+  }
+  const pair = await Promise.all([gzipAsync(data, { level: 9 }), brotliAsync(data, { params: { [constants.BROTLI_PARAM_QUALITY]: quality, [constants.BROTLI_PARAM_SIZE_HINT]: data.length } })]);
+  if (gzPath && pair.every((b) => b.length < data.length)) await Promise.all([save(gzPath, pair[0]), save(brPath, pair[1])]);
+  return pair;
+}
 async function compress(path) {
   const data = await readFile(path);
   if (data.length < MIN_BYTES) return;
-  const [gzipped, brotli] = await Promise.all([
-    gzipAsync(data, { level: 9 }),
-    brotliAsync(data, { params: { [constants.BROTLI_PARAM_QUALITY]: RAW_FONT.has(extname(path)) ? 9 : 11, [constants.BROTLI_PARAM_SIZE_HINT]: data.length } }),
-  ]);
+  const [gzipped, brotli] = await encode(data, RAW_FONT.has(extname(path)) ? 9 : 11);
   // 压缩后不比原文件小就不留（服务端找不到压缩文件时照常发原文件）
   if (gzipped.length < data.length) await writeFile(`${path}.gz`, gzipped);
   if (brotli.length < data.length) await writeFile(`${path}.br`, brotli);
@@ -70,5 +124,12 @@ await Promise.all(
   }),
 );
 
+// 最多保留本轮产物，仅读写本工具自己的文件。
+if (cacheOk) {
+  for (const file of await readdir(cache).catch(() => [])) {
+    const key = /^([a-f0-9]{64})\.(gz|br)$/.exec(file)?.[1];
+    if (key && !live.has(key)) await rm(join(cache, file), { force: true }).catch(() => {});
+  }
+}
 const kb = (n) => `${(n / 1024).toFixed(0)} KB`;
-console.log(`预压缩 ${count} 个文件：原 ${kb(raw)} → gzip ${kb(gz)}，brotli ${kb(br)}`);
+console.log(`预压缩 ${count} 个文件（复用 ${hits} 个）：原 ${kb(raw)} → gzip ${kb(gz)}，brotli ${kb(br)}`);
