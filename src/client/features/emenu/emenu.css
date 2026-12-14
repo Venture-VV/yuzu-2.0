@@ -45,21 +45,22 @@
 @import '@free-fonts/zhuque-fangsong/zhuque-fangsong.css';
 
 /*
- * 中文与数字：TW-Sung（品牌部《工作台字体需求》第 1 条，ZX2）。只修了竖排表的版本号（不然 Chrome 拒收），只有 Regular 一个字重：
- * 写了粗体的地方（标题）照旧由浏览器加粗，与以前的朱雀仿宋一样
+ * 中文与数字：TW-Sung（品牌部《工作台字体需求》第 1 条，ZX2）。只修了竖排表的版本号（不然 Chrome 拒收），只有 Regular 一个字重。
+ * 字重写成 1–1000（店主 2026-12-14「预览图中的中文和数字太粗了」，ZX9）：页面、Design 工作台里写了粗体的地方浏览器也不再
+ * 自己加粗（它加粗是把笔画描粗，不是字体本来的样子），中文与数字一律是这个文件原本的笔画粗细
  */
 @font-face {
   font-family: 'TW-Sung';
   font-style: normal;
-  font-weight: 400;
+  font-weight: 1 1000;
   font-display: swap;
   src: url('./fonts/TW-Sung-98-1-2-dev.ttf') format('truetype');
 }
-/* 数字：同一个文件，只管 0–9（ZX4）。排在英文字体前面：英文页面、价格、手牌号里的数字也是 TW-Sung */
+/* 数字：同一个文件，只管 0–9（ZX4）。排在英文字体前面：英文页面、价格、手牌号里的数字也是 TW-Sung；字重同样 1–1000（ZX9） */
 @font-face {
   font-family: 'Em Num';
   font-style: normal;
-  font-weight: 400;
+  font-weight: 1 1000;
   font-display: swap;
   src: url('./fonts/TW-Sung-98-1-2-dev.ttf') format('truetype');
   unicode-range: U+0030-0039;

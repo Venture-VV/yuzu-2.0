@@ -53,14 +53,16 @@ describe('中文与数字：TW-Sung（品牌部《工作台字体需求》第 1 
     expect(license).toContain('b588adc33ff981bdfd5db91ab11275051d826448dd50e3807f01281ba960d44f');
   });
 
-  it('TW-Sung 管中文；Em Num 是同一个文件、只管 0–9', () => {
+  it('TW-Sung 管中文；Em Num 是同一个文件、只管 0–9；字重都覆盖 1–1000（写了粗体浏览器也不描粗，ZX9）', () => {
     const [sung] = facesOf('TW-Sung');
     expect(facesOf('TW-Sung')).toHaveLength(1);
     expect(descriptor(sung!, 'src')).toBe(`url('./fonts/${SUNG}') format('truetype')`);
     expect(descriptor(sung!, 'unicode-range')).toBeUndefined();
+    expect(descriptor(sung!, 'font-weight')).toBe('1 1000');
     const [num] = facesOf('Em Num');
     expect(descriptor(num!, 'src')).toBe(`url('./fonts/${SUNG}') format('truetype')`);
     expect(descriptor(num!, 'unicode-range')).toBe('U+0030-0039');
+    expect(descriptor(num!, 'font-weight')).toBe('1 1000');
   });
 });
 
