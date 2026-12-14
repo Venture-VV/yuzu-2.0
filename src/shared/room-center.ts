@@ -18,19 +18,22 @@ import type { BookingKind, BookingSource, BookingStatus } from './bookings';
 import type { RoomDepartment } from './room-center-rules';
 import type { RoomCleanTaskView, RoomCreditView, RoomReminderView } from './room-center-1211';
 
-export const ROOM_STATUSES = ['free', 'in_use', 'dirty', 'maintenance', 'booked'] as const;
+/** 店主 2026-12-14：待清后面加「待查」（待清 → 待查 → 空闲，docs/CRM_ROOM_FLOW.md 第 50 节）；数组的先后就是房态页上分类的先后 */
+export const ROOM_STATUSES = ['free', 'in_use', 'dirty', 'inspect', 'maintenance', 'booked'] as const;
 export type RoomStatus = (typeof ROOM_STATUSES)[number];
-export const ROOM_STATUS_LABELS: Record<RoomStatus, string> = { free: '空闲', in_use: '在用', dirty: '待清', maintenance: '维修', booked: '已预订' };
+export const ROOM_STATUS_LABELS: Record<RoomStatus, string> = { free: '空闲', in_use: '在用', dirty: '待清', inspect: '待查', maintenance: '维修', booked: '已预订' };
 
 /**
- * 几样同时成立时显示哪一个：维修 > 在用 > 待清 > 已预订 > 空闲。
+ * 几样同时成立时显示哪一个：维修 > 在用 > 待清 > 待查 > 已预订 > 空闲。
  * 维修的房间不该有人用（设维修时核对过），真有（两台终端同时操作）也照维修显示，提醒先处理；
  * 用着的房间不算待清（退房、下钟以后才是）；待清的房间今天有预订照样先显示待清——清洁完成之前不能开。
+ * 待查（店主 2026-12-14）：清洁完成了、还没查房；查房完成之前同样不能开。查房以前又用了的照待清算（再清洁完成又是待查）
  */
-export function roomStatusOf(f: { maintenance: boolean; inUse: boolean; dirty: boolean; booked: boolean }): RoomStatus {
+export function roomStatusOf(f: { maintenance: boolean; inUse: boolean; dirty: boolean; inspect?: boolean; booked: boolean }): RoomStatus {
   if (f.maintenance) return 'maintenance';
   if (f.inUse) return 'in_use';
   if (f.dirty) return 'dirty';
+  if (f.inspect) return 'inspect';
   return f.booked ? 'booked' : 'free';
 }
 
@@ -60,9 +63,10 @@ export function roomKindOf(businessType: string, usageTypes: readonly string[]):
 }
 
 /** 房型上选的来源与它管的业态对不对得上：对不上返回原因（保存时用，页面上也先提示） */
-export function categoryProblem(source: RoomSource, businessTypes: readonly string[], directRooms = false): string | null {
+export function categoryProblem(source: RoomSource, businessTypes: readonly string[], directRooms = false, inactive = false): string | null {
   // 房型台账导入建的房型按房号直接管房间（迁移 910）：有直接指定的房间时可以一种业态都不管（服务端同一条，店主 2026-12-10 后台改细分房型的大类、板块）
-  if (businessTypes.length === 0) return directRooms ? null : '请至少选一种业态';
+  // 店主 2026-12-14：停用的房型（多半是一间房都没有的）不要求选业态，直接能停用（docs/CRM_ROOM_FLOW.md 第 50 节）
+  if (businessTypes.length === 0) return directRooms || inactive ? null : '请至少选一种业态';
   if (source === 'hotel') return businessTypes.length === 1 && businessTypes[0] === ROOM_BUSINESS_TYPE ? null : `「客房」这一类只管空间台账里的「${ROOM_BUSINESS_TYPE}」业态`;
   if (businessTypes.includes(ROOM_BUSINESS_TYPE)) return `「${ROOM_BUSINESS_TYPE}」业态按入住单算占用，只能放在来源是「客房」的房型里`;
   const tech = businessTypes.filter(isTechnicianBusinessType);
@@ -162,12 +166,14 @@ export interface RoomCounts {
   free: number;
   inUse: number;
   dirty: number;
+  /** 待查（店主 2026-12-14） */
+  inspect: number;
   maintenance: number;
   booked: number;
 }
-export const EMPTY_ROOM_COUNTS: RoomCounts = { total: 0, free: 0, inUse: 0, dirty: 0, maintenance: 0, booked: 0 };
+export const EMPTY_ROOM_COUNTS: RoomCounts = { total: 0, free: 0, inUse: 0, dirty: 0, inspect: 0, maintenance: 0, booked: 0 };
 /** 状态 → 数量里的哪一项 */
-export const ROOM_COUNT_KEY: Record<RoomStatus, keyof RoomCounts> = { free: 'free', in_use: 'inUse', dirty: 'dirty', maintenance: 'maintenance', booked: 'booked' };
+export const ROOM_COUNT_KEY: Record<RoomStatus, keyof RoomCounts> = { free: 'free', in_use: 'inUse', dirty: 'dirty', inspect: 'inspect', maintenance: 'maintenance', booked: 'booked' };
 
 export interface RoomCategoryView {
   /** 页签的键：房型是 c<编号> */
@@ -320,8 +326,11 @@ export interface RoomCard {
   dirtyOvernight: boolean;
   /** 今天订了这间、还没到店的预约（最早的一张） */
   booking: RoomBookingView | null;
-  /** 休息大厅的分区（福田店 FT-15）；不是床位或没分区的为 null */
-  hallZone: { id: number; name: string } | null;
+  /**
+   * 休息大厅的分区（福田店 FT-15）。店主 2026-12-14：不再用后台自己建的「第几排」，按床位号分「L1 排」（L101 → { id: 'L1', name: 'L1排' }，`lobbyRowOf`）；
+   * 不是休息大厅的床位、床位号分不出排的为 null
+   */
+  hallZone: { id: string; name: string } | null;
   /** 虫洞位（福田店 FT-18）：这个空间是不是虫洞位；在用的那一张使用单 */
   wormhole: { stay: { id: number; tagCode: string; gender: 'male' | 'female'; fee: number; openedAt: string } | null } | null;
   /** 并房：一起的几间（含自己；第一间是主房）；没并房为空 */
@@ -341,9 +350,13 @@ export interface RoomCard {
   department: RoomDepartment;
   /** 房态点单（回测整改 P07）：房里现在的客人从房态点了几单、多少钱（退掉的不算）；没点过为 null */
   orders: RoomOrderSummary | null;
-  /** 房态优化需求 7：待清的房间交给了谁打扫（在做的那一条）；没指排、不是待清的为 null */
-  /** 需求 7：待清的房间上谁在扫（没指派为 null） */
+  /**
+   * 房态优化需求 7：待清的房间交给了谁打扫（在做的那一条）；店主 2026-12-14 起待查的房间交给了谁查（kind 写是哪一套）。
+   * 没指派、不是待清 / 待查的为 null
+   */
   cleanTask?: RoomCleanTaskView | null;
+  /** 待查（店主 2026-12-14）：从什么时候起等查房（清洁完成的那一刻）；不是待查的为 null */
+  inspectSince?: string | null;
   /** 这间房开放的点单（8.2.37 第六项：房型 / 单间的开关；账号还要有对应的下单权限） */
   orderOutlets: OrderSwitch[];
 }
@@ -362,8 +375,8 @@ export interface RoomCenterBoard {
   todayBookings: RoomCenterBooking[];
   /** 福田店整改：后台设的三个时限（分钟）——换技师（FT-06）、撤房（FT-09）、下钟后免房费（FT-10） */
   limits: { swapTechMinutes: number; revokeMinutes: number; freeAfterClockOffMinutes: number };
-  /** 休息大厅的分区（FT-15，后台设的；开单选床位按分区列） */
-  hallZones: { id: number; name: string }[];
+  /** 休息大厅的分区（FT-15；店主 2026-12-14 起是床位号的排：L1排、L2排……，按字母、数字排；开单选床位按分区列） */
+  hallZones: { id: string; name: string }[];
   /** 虫洞的费用项目（FT-18，后台「房态中心规则」里设的）；没设的为 null（不收费） */
   wormholeFee: { itemId: number; name: string; price: number } | null;
   /** 零售与杂项能挂的分类（FT-17，后台「房态中心规则」里设的） */
@@ -375,6 +388,8 @@ export interface RoomCenterBoard {
   awaitTechAlertMinutes: number;
   /** CRM 房态 P01 需求 3：登记、同房加人、换房按房间核定人数拦（后台「房态中心规则」，默认开） */
   capacityCheck: boolean;
+  /** 店主 2026-12-14：清洁完成以后先转「待查」、查房员点「查房完成」才空闲（后台「房态中心规则」，默认开；虫洞位不走这一步） */
+  inspectStep?: boolean;
   /** CRM 房态 P02 需求 2、9：下钟后几分钟自动转待清（0 不自动）；点钟只选当班空闲的 */
   autoDirtyMinutes: number;
   designatedIdleOnly: boolean;
@@ -456,6 +471,8 @@ export const ROOM_EVENT_KINDS = [
   'remind_end',
   'credit',
   'clean_assign',
+  // 店主 2026-12-14（迁移 890）：查房完成（待查 → 空闲）
+  'inspected',
 ] as const;
 export type RoomEventKind = (typeof ROOM_EVENT_KINDS)[number];
 export const ROOM_EVENT_LABELS: Record<RoomEventKind, string> = {
@@ -485,6 +502,7 @@ export const ROOM_EVENT_LABELS: Record<RoomEventKind, string> = {
   remind_end: '提醒处理',
   credit: '提成人 / 扩钟人',
   clean_assign: '指派清扫',
+  inspected: '查房完成',
 };
 
 /** 登记单的种类（福田店整改 FT-07 括单、FT-19 补单；8.3.57 FL5 休息：休息大厅床位上休息、不带项目的客人） */
@@ -730,6 +748,19 @@ export const BED_NO_RE = /^[0-9A-Z]{2,10}$/;
 export const normalizeBedNo = (v: string): string => v.trim().toUpperCase();
 /** 床位显示的编号：自定义的床位号，没有就是空间编码 */
 export const bedLabel = (b: { code: string; bedNo: string | null }): string => b.bedNo ?? b.code;
+/**
+ * 休息大厅床位的「排」（店主 2026-12-14：「不要分第几排了，直接按导入的 L1 排这样去分」，docs/CRM_ROOM_FLOW.md 第 50 节）：
+ * 床位号（没有就是空间编码）的字母 + 第一位数字——L101～L109 是 L1 排、A205 是 A2 排（L201 的 2 是第几排，第 29 节）；
+ * 只有字母、数字不到两位的（S1、BED）分不出，为 null
+ */
+export function lobbyRowOf(label: string): string | null {
+  const m = /^([A-Z]+\d)\d/.exec(label.trim().toUpperCase());
+  return m ? m[1]! : null;
+}
+/** 排的名字：L1 → L1排 */
+export const lobbyRowName = (row: string): string => `${row}排`;
+/** 排的先后：字母再数字（L1 排、L2 排……L9 排、M1 排） */
+export const compareLobbyRows = (a: string, b: string): number => a.localeCompare(b, 'en', { numeric: true });
 /** 改床位号的结果：最新的分区与床位；notice 为提醒（有进行中的手牌时） */
 export interface HallBedSaved {
   admin: HallZonesAdmin;

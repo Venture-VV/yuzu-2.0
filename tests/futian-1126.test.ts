@@ -713,12 +713,15 @@ describe('FT-15 休息大厅分区 + FT-16 大厅开单 + FT-12 下钟即空', (
       ],
     });
     expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    // 店主 2026-12-14：房态上的分区不再用后台建的（A 区、第二排），按床位号的排分——H201～H203 都在 H2排；只有床位有排（S301 不是床位）
     const bd = await board();
-    expect(bd.hallZones.map((z) => z.name)).toEqual(['A 区', '第二排']);
-    expect(bd.rooms.find((r) => r.code === 'H203')!.hallZone).toEqual({ id: b, name: '第二排' });
-    // 停用第二排：H203 挪出来
+    expect(bd.hallZones).toEqual([{ id: 'H2', name: 'H2排' }]);
+    expect(bd.rooms.find((r) => r.code === 'H203')!.hallZone).toEqual({ id: 'H2', name: 'H2排' });
+    expect(bd.rooms.find((r) => r.code === 'S301')!.hallZone).toBeNull();
+    // 停用后台的第二排：后台里 H203 挪出来，房态上照旧按床位号在 H2排
     expect((await api(ctx.app, ctx.owner, 'PUT', `/api/admin/hall-zones/${b}`, { name: '第二排', sortOrder: 2, active: false })).status).toBe(200);
-    expect((await room('H203')).hallZone).toBeNull();
+    expect((await room('H203')).hallZone).toEqual({ id: 'H2', name: 'H2排' });
+    expect(((await api(ctx.app, ctx.owner, 'GET', '/api/admin/hall-zones')).body as { beds: { code: string; zoneId: number | null }[] }).beds.find((x) => x.code === 'H203')!.zoneId).toBeNull();
   });
 
   it('大厅床位能登记（选床位、项目、技师）；技师下钟床位马上空闲（不转待清）；这位客人再去别的床位登记，原来那张自动收尾', async () => {

@@ -2,13 +2,13 @@
  * 新版泡池认刷卡（需求方 2026-12-01：新版里所有敲手牌号的地方都认刷卡；共用部件 deskCard.ts 的 useDeskCardSwipe）。
  *
  * 这一页有两种卡：
- *   · 第一步刷客人的手牌：照 deskCard 的规矩，按芯片号查手牌（前台的 /api/frontdesk/tags/by-card），等于敲了这个牌号；
- *   · 第三步（选好项目以后）刷技师工牌：工牌绑在技师身上（technicians.card_uid），按工牌芯片号认技师，一律算点钟。
+ *   · 刷客人的手牌（门店 2026-12-14 起是第二步，第一步在项目面板点选项目）：照 deskCard 的规矩，按芯片号查手牌（前台的 /api/frontdesk/tags/by-card），等于敲了这个牌号；
+ *   · 第三步（刷了手牌以后）刷技师工牌：工牌绑在技师身上（technicians.card_uid），按工牌芯片号认技师，一律算点钟。
  *     工牌在这一页绑（店主 2026-12-02 新老页面合并补的，改掉了需求方 7 A）：选中师傅按 F6，刷卡时 lookup 换成 bindCardLookup——
  *     不查手牌也不查工牌，原样的芯片号填进问句的框里，回车才绑（同旧版「先填、再点绑上」）。
  *
  * 第三步怎么和手牌分开（lookup / onTag，不把工牌当手牌去查）：
- *   · lookup：手上有一单（mode = 'tech'）时，先按工牌芯片号查技师（GET /api/pool/technician?uid=）。查到了，交回一张「工牌」
+ *   · lookup：手上有一单（选了项目，mode = 'tech'）时，先按工牌芯片号查技师（GET /api/pool/technician?uid=）。查到了，交回一张「工牌」
  *     ——牌号写成 `工牌#工号`（BADGE_PREFIX 开头，手牌号不会这样写），并把这位技师记进 badges；查不到（404）才按手牌的芯片号查。
  *     没有手上的单（mode = 'guest'）时只按手牌查，工牌芯片号查出来是「没绑手牌」；
  *   · onTag：牌号是 BADGE_PREFIX 开头的就是工牌（badgeOf 取出技师），算点钟；其余是手牌——第三步刷到手牌提示「这是手牌，不是工牌」。
@@ -29,7 +29,7 @@ export const POOL_SWIPE_TEXT = {
   badgeUnbound: '这张卡没绑技师工牌（也不是手牌）：工牌要店长绑（在这一页选中师傅按 F6）；这一次可以输工号，或直接回车按轮钟派',
   bindRead: '刷到芯片号，回车绑上',
   notBadge: (code: string) => `这是手牌 ${code}，不是工牌：第三步刷技师工牌（点钟），或直接回车按轮钟派`,
-  badgeTooEarly: (label: string) => `刷到工牌（${label}）：先输项目首字母，第三步再刷工牌`,
+  badgeTooEarly: (label: string) => `刷到工牌（${label}）：先刷客人手牌，第三步再刷工牌`,
   noGuest: (code: string) => `手牌 ${code} 没有在店的客人（还没发出去、已经结账，或已离店），不能在泡池下单`,
 } as const;
 

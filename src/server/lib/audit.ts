@@ -572,7 +572,7 @@ export type AuditAction =
   // 房态功能优化（店主 2026-12-11，docs/CRM_ROOM_FLOW.md 第 32–37 节）：客人提醒、待清指排、提成人 / 扩钟人、拆项
   | 'room_reminder'
   | 'room_clean_assign'
-  // 查房员（店主 2026-12-14，docs/CRM_ROOM_FLOW.md 第 49 节）：设今天的查房员
+  // 查房员（店主 2026-12-14，docs/CRM_ROOM_FLOW.md 第 49 节）：设今天的查房员；第 50 节起清房员也是这一种（detail.duty）
   | 'room_inspectors_set'
   | 'room_credit'
   | 'frontdesk_line_split'

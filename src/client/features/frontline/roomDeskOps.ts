@@ -962,11 +962,11 @@ export function useRoomOps(c: RoomOpsCtx) {
    * 改房态（输 ft，或在房间卡片上点右键）：能改成什么、要什么权限照柚子旧版房态的右键菜单（stateTargets，R-11）。
    * 右键（menu）的照旧版选了马上生效、说明写「右键设置房态」；输 ft 的标待清、恢复使用再问一句选填的说明（mark 里问）
    */
-  const changeState = async (r: Room, mark: (r: Room, a: 'cleaned' | 'dirty' | 'restore', note?: string) => Promise<void>, menu = false) => {
+  const changeState = async (r: Room, mark: (r: Room, a: 'cleaned' | 'inspected' | 'dirty' | 'restore', note?: string) => Promise<void>, menu = false) => {
     if (r.hotel) return r.hotel.stay ? no(`${roomName(r)}有客人在住`, '退房以后自动转待打扫') : c.hotelState(r, undefined, menu ? 'menu' : 'ask');
     // 店主 2026-12-11 追加第 1 条：有客人的技师房，钟都做完了随时能转待清（走退房，按规则结房费），不用等自动转待清
     if (r.status === 'in_use' && isServiceRoom(r) && !r.usage) return checkout(r, 'state');
-    const targets = stateTargets(r);
+    const targets = stateTargets(r, c.board?.inspectStep !== false);
     if (!targets.length) return no(`${roomName(r)}有客人在用，不能改房态`, '结束使用以后自动转待清');
     if (!c.can('room.housekeep')) return no(`改${roomName(r)}的房态要「客房打扫、维修」权限`);
     const v = await kit.askFor({
@@ -975,7 +975,7 @@ export function useRoomOps(c: RoomOpsCtx) {
       options: targets.map((t) => ({ label: t.label, value: t.key })),
     });
     if (v === 'maintenance') return maintenance(r);
-    if (v === 'cleaned' || v === 'dirty' || v === 'restore') return mark(r, v, menu ? '右键设置房态' : undefined);
+    if (v === 'cleaned' || v === 'inspected' || v === 'dirty' || v === 'restore') return mark(r, v, menu ? '右键设置房态' : undefined);
   };
 
   /** 在用的房间回车：先选客人，再列他能做的事（照 demo） */
@@ -1058,7 +1058,7 @@ export function useRoomOps(c: RoomOpsCtx) {
   const join = (r: Room) => {
     if (r.kind === 'hall' && isServiceRoom(r) && (r.status === 'free' || r.status === 'booked')) return void restBed(r);
     if (!isServiceRoom(r)) return no(`${roomName(r)}不是技师房`, '包房、客房不能同房加人');
-    if (r.status === 'dirty' || r.status === 'maintenance') return no(`${roomName(r)}现在${ROOM_STATUS_LABELS[r.status]}`);
+    if (r.status === 'dirty' || r.status === 'inspect' || r.status === 'maintenance') return no(`${roomName(r)}现在${ROOM_STATUS_LABELS[r.status]}`);
     if (r.kind === 'hall') return no('休息大厅的床位不能同房加人', '一个床位一位客人；空床位按 F8 安排休息');
     c.startJoin(r);
   };

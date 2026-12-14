@@ -1,6 +1,7 @@
 // 房型的大类与板块（店主 2026-12-10，docs/CRM_ROOM_FLOW.md 第 18 节）浏览器验收：后台「空间台账 → 房态房型」按板块、大类列房型，
 // 修改里能改大类与板块；康美养生的页签按大类合并、下面一行是细分房型，没有「其他」页签；改到休闲娱乐的房型去休闲娱乐的房间页。
-// 自己建两个空房型（编造的业态，不建房间），做完停用。账号：店主 linlan，密码 yuzu2026（仅独立演示库）。
+// 自己建三个房型（编造的业态）：两个各建一间房，一个空着（店主 2026-12-14：一间房都没有的房型不出页签，停用不要求选业态），做完房间、房型都停用。
+// 账号：店主 linlan，密码 yuzu2026（仅独立演示库）。
 // 店主 2026-12-10 改成左树右详情（第 22 节）：自己建一间编造业态的空间，搜出来、改房号、按房号归房型、把它的业态设成台位再去掉，做完停用、规则还原。
 import { expect, test, type Page } from '@playwright/test';
 import type { RoomCategoriesAdmin } from '../src/shared/room-center';
@@ -30,12 +31,15 @@ test.describe('房型的大类与板块（店主 2026-12-10）', () => {
     test.skip(info.project.name !== '门店电脑', '会建房型、改板块（做完停用），只在门店电脑尺寸跑一次');
     await login(page);
     const s = String(Date.now()).slice(-4);
-    const [G, A, B] = [`E2E大类${s}`, `E2E甲${s}`, `E2E乙${s}`];
+    const [G, A, B, E] = [`E2E大类${s}`, `E2E甲${s}`, `E2E乙${s}`, `E2E空${s}`];
     const made: number[] = [];
+    const spaces: number[] = [];
+    const floorId = (await call<SpaceLedger>(page, 'get', '/api/admin/spaces')).floors.find((f) => f.active)!.id;
     try {
-      for (const [name, type] of [
-        [A, `E${s}甲`],
-        [B, `E${s}乙`],
+      for (const [name, type, room] of [
+        [A, `E${s}甲`, `EA${s}`],
+        [B, `E${s}乙`, `EB${s}`],
+        [E, `E${s}空`, null],
       ] as const) {
         const d = await call<RoomCategoriesAdmin>(page, 'post', '/api/admin/room-categories', {
           name,
@@ -47,6 +51,24 @@ test.describe('房型的大类与板块（店主 2026-12-10）', () => {
           department: 'kangmei',
         });
         made.push(d.categories.find((c) => c.name === name)!.id);
+        // 店主 2026-12-14：一间房都没有的房型不出页签——甲、乙各建一间房，「空」一间都不建
+        if (room) {
+          const l = await call<SpaceLedger>(page, 'post', '/api/admin/spaces', {
+            code: room,
+            floorId,
+            zoneId: null,
+            businessType: type,
+            capacity: 1,
+            areaCentiM2: null,
+            displayName: `${name}房`,
+            nameEn: '',
+            sellable: true,
+            sourceLabel: '',
+            note: '',
+            verifyStatus: 'confirmed',
+          });
+          spaces.push(l.spaces.find((x) => x.code === room)!.id);
+        }
       }
 
       // 后台：康美养生下面一个大类，两个细分房型
@@ -64,6 +86,8 @@ test.describe('房型的大类与板块（店主 2026-12-10）', () => {
       await expect(tabNamed(page, '其他')).toHaveCount(0);
       await expect(tabNamed(page, A)).toHaveCount(0);
       await tabNamed(page, G).click();
+      // 一间房都没有的「空」不在下面那一行（店主 2026-12-14）
+      await expect(page.getByTestId('room-subtabs').getByRole('button', { name: new RegExp(`^${E}\\s`) })).toHaveCount(0);
       const sub = page.getByTestId('room-subtabs');
       await expect(sub.getByRole('button', { name: new RegExp(`^全部${G}\\s`) })).toHaveAttribute('aria-pressed', 'true');
       await sub.getByRole('button', { name: new RegExp(`^${B}\\s`) }).click();
@@ -91,12 +115,35 @@ test.describe('房型的大类与板块（店主 2026-12-10）', () => {
       await expect(tabNamed(page, B)).toHaveCount(0);
       await page.goto('/crm/leisure/rooms');
       await expect(tabNamed(page, B)).toBeVisible();
+
+      // 店主 2026-12-14：没有房间的房型停用不要求选业态——业态全去掉、直接停用
+      const empty = (await call<RoomCategoriesAdmin>(page, 'get', '/api/admin/room-categories')).categories.find((c) => c.name === E)!;
+      await call(page, 'put', `/api/admin/room-categories/${empty.id}`, { name: E, source: empty.source, businessTypes: [], sortOrder: empty.sortOrder, active: false, version: empty.version });
     } finally {
-      // 房型不删，停用
+      // 房间、房型不删，停用
+      const l = await call<SpaceLedger>(page, 'get', '/api/admin/spaces');
+      for (const id of spaces) {
+        const sp = l.spaces.find((x) => x.id === id)!;
+        await call(page, 'put', `/api/admin/spaces/${id}`, {
+          floorId: sp.floorId,
+          zoneId: sp.zoneId,
+          businessType: sp.businessType,
+          capacity: sp.capacity,
+          areaCentiM2: sp.areaCentiM2,
+          displayName: sp.displayName,
+          nameEn: sp.nameEn,
+          sellable: sp.sellable,
+          sourceLabel: sp.sourceLabel,
+          note: sp.note,
+          active: false,
+          version: sp.version,
+        });
+      }
       const d = await call<RoomCategoriesAdmin>(page, 'get', '/api/admin/room-categories');
       for (const id of made) {
         const c = d.categories.find((x) => x.id === id)!;
-        await call(page, 'put', `/api/admin/room-categories/${id}`, { name: c.name, source: c.source, businessTypes: c.businessTypes, sortOrder: c.sortOrder, active: false, version: c.version });
+        if (c.active)
+          await call(page, 'put', `/api/admin/room-categories/${id}`, { name: c.name, source: c.source, businessTypes: c.businessTypes, sortOrder: c.sortOrder, active: false, version: c.version });
       }
     }
   });

@@ -273,7 +273,7 @@ describe('地址上的筛选（照旧版房态认的那几样，R-13）', () => 
     { key: 'c8', source: 'party' },
     { key: 'c9', source: 'hotel' },
   ] as Pick<RoomCategoryView, 'key' | 'source'>[];
-  const read = (s: string) => filtersFromUrl(new URLSearchParams(s), cats, [3, 4]);
+  const read = (s: string) => filtersFromUrl(new URLSearchParams(s), cats, ['L3', 'L4']);
   it('tab 是房型的键；hotel / party 是第一个客房 / 派对房页签；对不上的当「全部」', () => {
     expect(read('tab=c8').tab).toBe('c8');
     expect(read('tab=party').tab).toBe('c7');
@@ -281,9 +281,11 @@ describe('地址上的筛选（照旧版房态认的那几样，R-13）', () => 
     expect(read('tab=c99').tab).toBe(ALL_TABS);
     expect(read('').tab).toBe(ALL_TABS);
   });
-  it('status、overnight=1、zone（分区编号或 none）；对不上的当没写', () => {
-    expect(read('status=dirty&overnight=1&zone=4')).toEqual({ tab: ALL_TABS, status: 'dirty', overnight: true, zone: 4, view: 'cards' });
-    expect(read('status=nope&overnight=yes&zone=5')).toEqual({ tab: ALL_TABS, status: null, overnight: false, zone: null, view: 'cards' });
+  it('status、overnight=1、zone（床位号的排或 none，店主 2026-12-14）；对不上的当没写', () => {
+    expect(read('status=dirty&overnight=1&zone=L4')).toEqual({ tab: ALL_TABS, status: 'dirty', overnight: true, zone: 'L4', view: 'cards' });
+    expect(read('status=nope&overnight=yes&zone=L5')).toEqual({ tab: ALL_TABS, status: null, overnight: false, zone: null, view: 'cards' });
+    // 以前的链接写的是分区编号：当没写
+    expect(read('zone=4').zone).toBeNull();
     expect(read('zone=none').zone).toBe('none');
   });
   it('view=map 是平面图（R-17），别的都是房间卡片', () => {
@@ -294,10 +296,10 @@ describe('地址上的筛选（照旧版房态认的那几样，R-13）', () => 
   it('写回地址：「全部」与没筛的不写，「去处理」与预约（booking）带来的去掉，别的照留', () => {
     const p = new URLSearchParams('resume=space_state&sp=12&r=1&s=2&u=3&v=4&rk=s1&booking=8&view=map&status=free&x=1');
     expect(filtersToUrl(p, { tab: 'c7', status: null, overnight: true, zone: 'none', view: 'cards' }).toString()).toBe('x=1&tab=c7&overnight=1&zone=none');
-    expect(filtersToUrl(p, { tab: ALL_TABS, status: 'maintenance', overnight: false, zone: 3, view: 'map' }).toString()).toBe('view=map&status=maintenance&x=1&zone=3');
+    expect(filtersToUrl(p, { tab: ALL_TABS, status: 'maintenance', overnight: false, zone: 'L3', view: 'map' }).toString()).toBe('view=map&status=maintenance&x=1&zone=L3');
     // 读进来再写回去不变
-    const back = filtersToUrl(new URLSearchParams('tab=c8&status=dirty&overnight=1&zone=4'), read('tab=c8&status=dirty&overnight=1&zone=4'));
-    expect(back.toString()).toBe('tab=c8&status=dirty&overnight=1&zone=4');
+    const back = filtersToUrl(new URLSearchParams('tab=c8&status=dirty&overnight=1&zone=L4'), read('tab=c8&status=dirty&overnight=1&zone=L4'));
+    expect(back.toString()).toBe('tab=c8&status=dirty&overnight=1&zone=L4');
   });
 });
 
@@ -312,6 +314,13 @@ describe('右键改房态能改成什么（照旧版房态的右键菜单 stateT
   it('有客人在用的不能改；客房不走这一张（客房按自己的房态改，R-19）', () => {
     expect(keys({ status: 'in_use' })).toEqual([]);
     expect(keys({ kind: 'hotel', status: 'free' })).toEqual([]);
+  });
+  it('店主 2026-12-14 待查：查房完成（空闲）、标回待清、维修；待清的清洁完成按规则写转待查还是空闲（虫洞位直接空闲）', () => {
+    expect(keys({ status: 'inspect' })).toEqual(['inspected', 'dirty', 'maintenance']);
+    const label = (x: Partial<RoomCard>, step?: boolean) => stateTargets(room(x), step).find((t) => t.key === 'cleaned')?.label;
+    expect(label({ status: 'dirty' })).toBe('待查（清洁完成）');
+    expect(label({ status: 'dirty' }, false)).toBe('空闲（清洁完成）');
+    expect(label({ status: 'dirty', wormhole: { stay: null } })).toBe('空闲（清洁完成）');
   });
 });
 

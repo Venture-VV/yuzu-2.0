@@ -162,13 +162,6 @@ export async function postRoomGoods(deps: Deps, spaceId: number, raw: unknown, c
 
 // ───────────────────────── FT-15 休息大厅分区 ─────────────────────────
 
-export async function loadHallZones(db: Db): Promise<{ id: number; name: string }[]> {
-  return (await db<{ id: number; name: string }[]>`SELECT id, name FROM hall_zones WHERE store_id = ${currentStoreId()} AND active ORDER BY sort_order, id`).map((z) => ({
-    id: Number(z.id),
-    name: z.name,
-  }));
-}
-
 async function hallZonesAdmin(db: Db): Promise<HallZonesAdmin> {
   const zones = await db<{ id: number; name: string; sortOrder: number; active: boolean; beds: number }[]>`
     SELECT z.id, z.name, z.sort_order, z.active, (SELECT count(*)::int FROM spaces s WHERE s.hall_zone_id = z.id AND s.active) AS beds

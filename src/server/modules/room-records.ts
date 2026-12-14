@@ -16,7 +16,8 @@ import { formatYuan } from '@shared/money';
 import { ROOM_EVENT_LABELS, type RoomEventKind } from '@shared/room-center';
 import {
   CLEAN_MODE_LABELS,
-  CLEAN_TASK_STATUS_LABELS,
+  cleanTaskStatusText,
+  type CleanDuty,
   MAX_RECORD_DAYS,
   MAX_RECORD_ROWS,
   REMINDER_STATUS_LABELS,
@@ -240,6 +241,7 @@ async function cleanRows(db: Db, { from, to, tz, space, limit }: Range): Promise
       id: number;
       room: string;
       mode: 'auto' | 'manual';
+      kind: CleanDuty;
       status: CleanTaskStatus;
       assignedAt: Date;
       dirtySince: Date;
@@ -249,7 +251,7 @@ async function cleanRows(db: Db, { from, to, tz, space, limit }: Range): Promise
       endedBy: string | null;
     }[]
   >`
-    SELECT t.id, coalesce(sp.bed_no, sp.code) AS room, t.mode, t.status, t.assigned_at, t.dirty_since, t.ended_at,
+    SELECT t.id, coalesce(sp.bed_no, sp.code) AS room, t.mode, t.kind, t.status, t.assigned_at, t.dirty_since, t.ended_at,
            a.display_name AS assignee, b.display_name AS assigned_by, e.display_name AS ended_by
     FROM room_clean_tasks t JOIN spaces sp ON sp.id = t.space_id JOIN staff a ON a.id = t.assignee_id JOIN staff b ON b.id = t.assigned_by LEFT JOIN staff e ON e.id = t.ended_by
     WHERE t.store_id = ${currentStoreId()}
@@ -263,15 +265,19 @@ async function cleanRows(db: Db, { from, to, tz, space, limit }: Range): Promise
       key: `c${t.id}`,
       kind: 'clean' as const,
       at: new Date(t.assignedAt).toISOString(),
-      action: CLEAN_MODE_LABELS[t.mode],
+      // 店主 2026-12-14：打扫（清房员）与查房（查房员）两种指派都列在这里，写清是哪一种
+      action: `${CLEAN_MODE_LABELS[t.mode]} · ${t.kind === 'inspect' ? '查房' : '打扫'}`,
       room: t.room,
       tags: [],
       operator: t.assignedBy,
-      text: `${t.room} 交给 ${t.assignee} 打扫${minutes !== null ? `，${minutes} 分钟扫完` : ''}`,
-      result: CLEAN_TASK_STATUS_LABELS[t.status],
+      text:
+        t.kind === 'inspect'
+          ? `${t.room} 交给 ${t.assignee} 查房${minutes !== null ? `，${minutes} 分钟查完` : ''}`
+          : `${t.room} 交给 ${t.assignee} 打扫${minutes !== null ? `，${minutes} 分钟扫完` : ''}`,
+      result: cleanTaskStatusText(t.status, t.kind),
       detail: [
-        { label: '打扫的人', value: t.assignee },
-        { label: '待清起', value: hm(t.dirtySince) },
+        { label: t.kind === 'inspect' ? '查房员' : '清房员', value: t.assignee },
+        { label: t.kind === 'inspect' ? '待查起' : '待清起', value: hm(t.dirtySince) },
         ...(t.endedAt ? [{ label: '结束', value: `${hm(t.endedAt)}${t.endedBy ? `（${t.endedBy}）` : ''}` }] : []),
       ],
     };

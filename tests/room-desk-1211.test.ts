@@ -3,7 +3,7 @@
 //   追加第 2、3 条：退房按导入的房间价格（足浴房）结房费，超时提示，不看过金额不许退，记进客人消费、收银台不再另收；
 //     同房加人先登记的那位先在收银台结了房费的，退房按整段算、只补差；
 //   需求 2 客人提醒（到点推送、完成、未处理的「待处理」）；需求 3 提成人 / 扩钟人（填、改要原因、留痕、补单带上）；
-//   需求 5 拆项；需求 6 VIP 队列；需求 7 待清房指派与一键均分（店主 2026-12-14 起派给当天的查房员，细的在 room-inspectors.test.ts）；需求 9 记录查询与导出；需求 10 不加入自动排房的房间（规则）。
+//   需求 5 拆项；需求 6 VIP 队列；需求 7 待清房指派与一键均分（店主 2026-12-14 起派给当天的查房员；同一天第二次改成待清派清房员、待查派查房员，细的在 room-inspectors.test.ts、room-inspect.test.ts）；需求 9 记录查询与导出；需求 10 不加入自动排房的房间（规则）。
 // 全部是合成数据；时间用改库里的时刻模拟。
 
 import { randomUUID } from 'node:crypto';
@@ -490,23 +490,23 @@ describe('需求 7 待清房指派、需求 9 记录查询', () => {
     }
     // 两间待清：先标待清
     for (const code of ['S501', 'S502']) if ((await room(code)).status === 'free') expect((await act(code, 'dirty')).status).toBe(200);
-    // 店主 2026-12-14：只派给今天的查房员（康美部的员工）——先设一位
+    // 店主 2026-12-14：待清的只派给今天的清房员（康美部的员工）——先设一位
     await createStaff(ctx.sql, { username: 'rd-km', displayName: '康美小周', role: 'clerk', position: 'kangmei.staff', password: 'unused-Pass-1211', mustChangePassword: false });
-    const who = ((await api(ctx.app, ctx.clerk, 'GET', '/api/room-center/inspectors')).body as InspectorBoard).staff.find((x) => x.username === 'rd-km')!;
+    const who = ((await api(ctx.app, ctx.clerk, 'GET', '/api/room-center/inspectors?duty=clean')).body as InspectorBoard).staff.find((x) => x.username === 'rd-km')!;
     expect(who).toMatchObject({ inspector: false });
-    expect((await api(ctx.app, ctx.clerk, 'POST', '/api/room-center/inspectors', { clientKey: randomUUID(), staffIds: [who.id], seen: [] })).status).toBe(200);
+    expect((await api(ctx.app, ctx.clerk, 'POST', '/api/room-center/inspectors', { clientKey: randomUUID(), duty: 'clean', staffIds: [who.id], seen: [] })).status).toBe(200);
     // 空闲的房间不能派
     expect((await post('S503', 'clean-assign', { staffId: who.id })).body.error.code).toBe('ROOM_NOT_DIRTY');
     expect((await post('S501', 'clean-assign', { staffId: who.id })).status).toBe(200);
     expect((await room('S501')).cleanTask).toMatchObject({ assigneeId: who.id, mode: 'manual' });
     expect((await post('S501', 'clean-assign', { staffId: who.id })).body.error.code).toBe('CLEAN_SAME');
     // 一键分配：只分没人打扫的那一间
-    const auto = await api(ctx.app, ctx.clerk, 'POST', '/api/room-center/clean-assign/auto', { clientKey: randomUUID() });
+    const auto = await api(ctx.app, ctx.clerk, 'POST', '/api/room-center/clean-assign/auto', { clientKey: randomUUID(), duty: 'clean' });
     expect(auto.status, JSON.stringify(auto.body)).toBe(200);
     expect(auto.body.assigned).toBe(1);
     expect((await room('S502')).cleanTask).toMatchObject({ mode: 'auto' });
     // 再点一次：没有要分的
-    expect((await api(ctx.app, ctx.clerk, 'POST', '/api/room-center/clean-assign/auto', { clientKey: randomUUID() })).body.assigned).toBe(0);
+    expect((await api(ctx.app, ctx.clerk, 'POST', '/api/room-center/clean-assign/auto', { clientKey: randomUUID(), duty: 'clean' })).body.assigned).toBe(0);
     // 清洁完成：任务结束、房间空闲
     for (const code of ['S501', 'S502']) expect((await act(code, 'cleaned')).status).toBe(200);
     const tasks = await ctx.sql<{ status: string }[]>`SELECT status FROM room_clean_tasks WHERE space_id IN (${spaceId.S501!}, ${spaceId.S502!}) AND status = 'assigned'`;

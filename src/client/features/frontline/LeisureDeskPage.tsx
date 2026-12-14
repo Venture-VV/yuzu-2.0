@@ -742,6 +742,7 @@ export function LeisureDeskPage() {
     inUse: spaces.filter((s) => s.usage).length,
     free: freeIn(spaces).length,
     dirty: spaces.filter((s) => statusOf(s, roomOf.get(s.id)) === 'dirty').length,
+    inspect: spaces.filter((s) => statusOf(s, roomOf.get(s.id)) === 'inspect').length,
     maint: spaces.filter((s) => !s.usage && maintOf(s)).length,
   };
   const full = spaces.length > 0 && counts.free === 0;
@@ -829,7 +830,9 @@ export function LeisureDeskPage() {
               )}
               <span>
                 在用 <b className="num text-ink">{counts.inUse}</b> · 空闲 <b className="num text-ink">{counts.free}</b>
-                {counts.dirty > 0 && <span className="text-ink-3">（其中待清 {counts.dirty}）</span>}
+                {(counts.dirty > 0 || counts.inspect > 0) && (
+                  <span className="text-ink-3">（其中{[counts.dirty ? `待清 ${counts.dirty}` : '', counts.inspect ? `待查 ${counts.inspect}` : ''].filter(Boolean).join('、')}）</span>
+                )}
                 {counts.maint > 0 && (
                   <>
                     {' '}

@@ -234,7 +234,7 @@ const ACTION_LABELS: Record<string, { label: string; tone: 'neutral' | 'pine' | 
   // 房态功能优化（店主 2026-12-11）
   room_reminder: { label: '房态中心 · 客人提醒', tone: 'lake' },
   room_clean_assign: { label: '房态中心 · 指派查房', tone: 'pine' },
-  room_inspectors_set: { label: '房态中心 · 设查房员', tone: 'pine' },
+  room_inspectors_set: { label: '房态中心 · 设清房员 / 查房员', tone: 'pine' },
   room_credit: { label: '房态中心 · 提成人 / 扩钟人', tone: 'yuzu' },
   frontdesk_line_split: { label: '前台 · 拆项', tone: 'yuzu' },
   room_wait: { label: '房态中心 · 排队等房', tone: 'lake' },

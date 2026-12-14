@@ -12,10 +12,11 @@ import { blockUsageFee, durationText, MAX_USAGE_NOTE, usageEstimate, usageFee, u
 export type Space = UsageBoardSpace;
 export type Pricing = NonNullable<UsageDetail['pricing']>;
 /**
- * 卡片的四种样子（照房态的四色：空闲绿、在用蓝、待清黄、维修红）。
- * 待清（开单即占用的台结束以后房态记的）照柚子能开台（openUsageTx 不拦），只是提醒一下还没收拾。
+ * 卡片的五种样子（照房态的四色：空闲绿、在用蓝、待清黄、维修红；待查湖蓝）。
+ * 待清（开单即占用的台结束以后房态记的）照柚子能开台（openUsageTx 不拦），只是提醒一下还没收拾；
+ * 待查（店主 2026-12-14：清洁完成以后等查房员看）一样能开台，只是提醒一下还没查。
  */
-export type DeskStatus = 'free' | 'in_use' | 'dirty' | 'maintenance';
+export type DeskStatus = 'free' | 'in_use' | 'dirty' | 'inspect' | 'maintenance';
 
 /** 「刚刚」角标留多久（原型 wkLast：2 分钟） */
 export const JUST_MS = 2 * 60_000;

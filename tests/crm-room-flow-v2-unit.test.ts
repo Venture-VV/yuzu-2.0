@@ -290,9 +290,9 @@ describe('店主 2026-12-10 房型按大类合页签', () => {
     };
     expect(tabElsewhere(new URLSearchParams('tab=g:轰趴'), board, 'kangmei')).toBe('leisure');
     expect(tabElsewhere(new URLSearchParams('tab=g:轰趴'), board, 'leisure')).toBeNull();
-    // 一间房都没有的房型：看房型的板块
+    // 一间房都没有的房型：店主 2026-12-14 起哪一页都不出页签，不跳（原来看房型的板块）
     const empty = { categories: [{ key: 'c3', source: 'party' as const, department: 'leisure' as const }], rooms: [] };
-    expect(tabElsewhere(new URLSearchParams('tab=c3'), empty, 'kangmei')).toBe('leisure');
+    expect(tabElsewhere(new URLSearchParams('tab=c3'), empty, 'kangmei')).toBeNull();
     expect(tabElsewhere(new URLSearchParams('tab=c3'), empty, 'leisure')).toBeNull();
   });
 });
@@ -330,5 +330,8 @@ describe('店主 2026-12-10 后台改细分房型', () => {
     expect(categoryProblem('service', [])).toBe('请至少选一种业态');
     expect(categoryProblem('service', [], false)).toBe('请至少选一种业态');
     expect(categoryProblem('service', ['茶室'], true)).toContain('茶室');
+    // 店主 2026-12-14：停用的不要求选业态（没有房间的房型直接停用）
+    expect(categoryProblem('service', [], false, true)).toBeNull();
+    expect(categoryProblem('service', ['茶室'], false, true)).toContain('茶室');
   });
 });

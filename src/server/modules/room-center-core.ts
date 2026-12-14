@@ -45,6 +45,8 @@ export interface StateRow {
   /** CRM 房态 P02 需求 2：自动转待清按哪一次下钟起算、到点时刻（每分钟的任务记的；没在倒计时为空） */
   autoDirtyFrom: string | null;
   autoDirtyAt: string | null;
+  /** 店主 2026-12-14（迁移 890）：清洁完成、等查房的那一刻；没在等查房的为空 */
+  inspectAt: string | null;
 }
 
 export interface SessionFact {
@@ -157,7 +159,7 @@ export async function loadRoomFacts(db: Db, today: string, spaceIds?: number[]):
   const states = await db<StateRow[]>`
     SELECT st.space_id, st.cleaned_at, st.dirty_at, st.dirty_note, st.maintenance, st.maintenance_reason, st.maintenance_until, st.maintenance_at,
            ms.display_name AS maintenance_by_name, st.merged_into, st.version,
-           st.auto_dirty_from, st.auto_dirty_at
+           st.auto_dirty_from, st.auto_dirty_at, st.inspect_at
     FROM space_room_states st LEFT JOIN staff ms ON ms.id = st.maintenance_by
     WHERE st.store_id = ${store} ${only('st.space_id')}`;
   // 开着的登记单（客人还在店；结账、撤销来访时登记单一起结束，这里再按来访核对一次）
@@ -273,6 +275,10 @@ export interface RoomStatusFacts {
   dirty: boolean;
   /** 从什么时候起待清（最近一次用完的时刻） */
   dirtySince: string | null;
+  /** 待查（店主 2026-12-14）：清洁完成了、还没查房，又没再用过 */
+  inspect: boolean;
+  /** 从什么时候起待查（清洁完成的那一刻） */
+  inspectSince: string | null;
 }
 
 /** 从事实推出状态（先后见 @shared/room-center 的 roomStatusOf） */
@@ -280,8 +286,17 @@ export function statusOfFacts(f: RoomFacts): RoomStatusFacts {
   const inUse = f.guests.length > 0 || f.usageOpen;
   const cleaned = new Date(f.state?.cleanedAt ?? f.space.createdAt).getTime();
   const dirty = f.lastUsedAt !== null && new Date(f.lastUsedAt).getTime() > cleaned;
-  const status = roomStatusOf({ maintenance: f.state?.maintenance ?? false, inUse, dirty, booked: f.booking !== null });
-  return { status, inUse, dirty, dirtySince: status === 'dirty' ? f.lastUsedAt : null };
+  // 待查：清洁完成时记下了等查房的时刻；查房以前又用了的是待清（再清洁完成重新记）
+  const inspect = !dirty && !!f.state?.inspectAt;
+  const status = roomStatusOf({ maintenance: f.state?.maintenance ?? false, inUse, dirty, inspect, booked: f.booking !== null });
+  return {
+    status,
+    inUse,
+    dirty,
+    dirtySince: status === 'dirty' ? f.lastUsedAt : null,
+    inspect,
+    inspectSince: status === 'inspect' && f.state?.inspectAt ? new Date(f.state.inspectAt).toISOString() : null,
+  };
 }
 
 export const roomLabel = (sp: Pick<SpaceRow, 'code' | 'displayName'>) => spaceLabel(sp.code, sp.displayName);

@@ -1,5 +1,6 @@
 // 新版泡池（src/client/features/frontline/poolDeskModel.ts、poolDeskCard.ts，需求方 2026-12-01）：按技师类型分队、轮到谁、泡池项目、
 // 价钱、排位规则那一句；认刷卡第三步怎么把工牌和手牌分开（lookup 先认工牌，onTag 按「工牌#」认出来）。秒级，不连数据库。
+// 门店 2026-12-14 起项目在一级「项目面板」点选（取消首字母）：poolMenu 列全部能下的、menuGroups 按分类分好。
 // 认读卡器、去重、恢复框里的字是共用部件 deskCard.ts 的事（tests/frontline-deskcard.test.ts）。
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -15,7 +16,7 @@ vi.mock('../src/client/lib/api', async (orig) => ({ ...(await orig<typeof import
 const { ApiError } = await import('../src/client/lib/api');
 const { SWIPE_TEXT } = await import('../src/client/features/frontline/deskCard');
 const { badgeCode, bindCardLookup, bindUidOf, isBadgeCode, POOL_SWIPE_TEXT, poolCardLookup, poolCardProblem, swipeMessageFor } = await import('../src/client/features/frontline/poolDeskCard');
-const { afterDispatchText, afterFinishText, matchItems, needsTier, nextStop, poolItems, poolPrice, poolQueues, poolStops, queueTechs, rotationPick, sideOfKind, techNoOf } =
+const { afterDispatchText, afterFinishText, menuGroupOf, menuGroups, needsTier, nextStop, poolItems, poolMenu, poolPrice, poolQueues, poolStops, queueTechs, rotationPick, sideOfKind, techNoOf } =
   await import('../src/client/features/frontline/poolDeskModel');
 
 type T = Pick<BoardTechnician, 'id' | 'techNo' | 'kind' | 'active' | 'position' | 'state' | 'busy' | 'suspendedAt' | 'booking' | 'skills' | 'skillItems' | 'grade'>;
@@ -153,12 +154,21 @@ describe('泡池 · 项目与价钱（需求方 5 C；合并前改成「需要�
     expect(poolItems(list, 'male').some((i) => i.id === 7)).toBe(false);
     expect(poolItems(list, 'female').some((i) => i.id === 7)).toBe(false);
   });
-  it('输首字母选：cb → 搓背；名字完全一样的优先；对不上为空', () => {
-    const pool = poolItems(list, 'female');
-    expect(matchItems('cb', pool).map((i) => i.name)).toEqual(['搓背']);
-    expect(matchItems('搓背', pool).map((i) => i.name)).toEqual(['搓背']);
-    expect(matchItems('zzq', pool)).toEqual([]);
-    expect(matchItems('  ', pool)).toEqual([]);
+  it('项目面板（门店 2026-12-14，取消首字母）：男女都列、限性别的留着标出来；「泡池」分类在前；不需要技师的、停用的不列', () => {
+    expect(poolMenu(list).map((i) => i.id)).toEqual([1, 2, 3, 6, 4, 8]);
+    // 每一边能下的照旧是面板里性别不限或同性别的
+    expect(poolItems(list, 'male').every((i) => poolMenu(list).includes(i))).toBe(true);
+  });
+  it('项目面板按分类分段：价目表的分类优先、没有的用项目自己的分类、都空的归「其他」；先后照第一次出现，「泡池」在前', () => {
+    const groups = menuGroups(poolMenu(list));
+    expect(groups.map((g) => [g.name, g.items.map((i) => i.id)])).toEqual([
+      ['泡池', [1, 2, 3, 6]],
+      ['足浴', [4]],
+      ['推拿', [8]],
+    ]);
+    expect(menuGroupOf(item({ category: ' ', catalogCategory: null }))).toBe('其他');
+    expect(menuGroupOf(item({ category: '洗浴', catalogCategory: { code: 'P', name: ' 泡池 ', group: '技师', sort: 1 } }))).toBe('泡池');
+    expect(menuGroups([])).toEqual([]);
   });
   it('一项一个价不问档；几档价、价格不跟等级的要问；跟等级的按技师等级取价，提交时不带档', () => {
     const one = item({});
