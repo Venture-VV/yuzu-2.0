@@ -306,7 +306,7 @@ function Domain({ domain, ctx }: { domain: StoreNavDomain; ctx: DomainCtx }) {
               ? 'flex h-11 w-full items-center gap-2.5 rounded-lg px-3 text-[13px] font-bold'
               : ctx.iconOnly
                 ? 'flex size-11 items-center justify-center rounded-[12px]'
-                : 'flex w-[64px] flex-col items-center gap-0.5 rounded-[14px] py-2 text-[12px] font-semibold short:gap-0 short:rounded-[12px] short:py-1 tiny:py-[3px]',
+                : 'flex w-[64px] flex-col items-center gap-0.5 rounded-[14px] py-2 text-[12px] font-semibold short:gap-0 short:rounded-[12px] short:py-1 tiny:py-[3px] tiny:leading-[15px]',
             headerOn ? cn('nav-on text-paper', !ctx.pillDrawn && 'bg-white/12') : here ? 'text-paper' : 'text-paper/60 hover:bg-white/6 hover:text-paper',
             flyoutOpen && 'bg-white/12 text-paper',
           )}
@@ -381,7 +381,9 @@ function ItemLink({ item, ctx, level, title }: { item: StoreNavItem; ctx: Domain
               : ctx.iconOnly
                 ? cn('flex items-center justify-center rounded-[12px]', level === 'sub' ? 'size-10' : 'size-11')
                 : cn(
-                    'flex flex-col items-center gap-0.5 rounded-[14px] font-semibold short:gap-0 short:rounded-[12px]',
+                    // 780 高以下（1280 × 720）名字的行高收到 15px（字号不变，12px 是下限）：技师组 2026-12-14 多了「技师预约」（店主 TB1、TB4），
+                    // 店主账号在钟房上技师组六项全列，原来的行高（18.6px）主导航要滚动 27px，收紧以后一列放得下（e2e/viewports.spec.ts 钟房那一条）
+                    'flex flex-col items-center gap-0.5 rounded-[14px] font-semibold short:gap-0 short:rounded-[12px] tiny:leading-[15px]',
                     level === 'sub' ? 'w-[60px] py-1.5 text-[12px] short:py-1 tiny:py-[3px]' : 'w-[64px] py-2 text-[12px] short:py-1 tiny:py-[3px]',
                   ),
             isActive ? cn('nav-on text-paper', !ctx.pillDrawn && 'bg-white/12') : 'text-paper/60 hover:bg-white/6 hover:text-paper',
