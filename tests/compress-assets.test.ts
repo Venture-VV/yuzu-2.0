@@ -37,6 +37,10 @@ it('再次构建逐字节一致。内容有变则失效，同名旧缓存、压�
   expect(run()).toContain('复用 1');
   expect(gz.equals(readFileSync(asset + '.gz'))).toBe(true);
   expect(br.equals(readFileSync(asset + '.br'))).toBe(true);
+  const cachedBr = readdirSync(cache).find((p) => p.endsWith('.br'))!;
+  writeFileSync(join(cache, cachedBr), Buffer.concat([br, Buffer.from('extra')]));
+  expect(run()).toContain('复用 0');
+  expect(readFileSync(asset + '.br').equals(br)).toBe(true);
   const previous = readdirSync(cache);
   expect(previous.length).toBe(2);
   writeFileSync(asset, current);

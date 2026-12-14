@@ -68,8 +68,8 @@ async function cached(path, data, unpack) {
   const info = await lstat(path);
   if (!info.isFile() || info.size > data.length) throw new Error('缓存尺寸异常');
   const compressed = await readFile(path);
-  const actual = await unpack(compressed, { maxOutputLength: data.length });
-  if (!actual.equals(data)) throw new Error('缓存与当前内容不同');
+  const { engine, buffer } = await unpack(compressed, { info: true, maxOutputLength: data.length });
+  if (engine.bytesWritten !== compressed.length || !buffer.equals(data)) throw new Error('缓存与当前内容不同');
   return compressed;
 }
 async function save(path, content) {
