@@ -91,9 +91,11 @@ export function DispatchTab() {
       {/* 到货待补发（8.2.32 R1）：库存首页待办点进来的列表 */}
       <ReissuePanel focused={params.get('view') === 'reissue'} />
       <Card className="space-y-3 p-4">
-        <div className="flex flex-wrap items-center gap-2">
+        {/* 五个页签放不下时（手机宽度）在这一行里左右滑，不被卡片边缘切掉、「全部」点不到（2026-12-14） */}
+        <div className="scroll-thin -mx-1 flex overflow-x-auto overscroll-x-contain px-1">
           <Segmented<Tab>
             ariaLabel="发配状态"
+            className="shrink-0"
             value={f.tab}
             onChange={(tab) => set({ tab })}
             options={DISPATCH_TABS.map((t) => ({ value: t, label: `${DISPATCH_TAB_LABELS[t]}${board.data ? ` ${board.data.counts[t]}` : ''}` }))}

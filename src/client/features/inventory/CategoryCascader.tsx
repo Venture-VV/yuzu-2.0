@@ -4,6 +4,7 @@
 
 import { useState } from 'react';
 import { Check, ChevronDown, ChevronRight } from 'lucide-react';
+import { useDropPlacement } from '../../lib/dropPlacement';
 import { cn } from '../../lib/utils';
 import { useDismissable } from '../../components/UserMenu';
 import { pickLabel, trailOf, type CategoryNode, type CategoryPick } from './materialCategories';
@@ -32,6 +33,8 @@ export function CategoryCascader({ tree, total, value, onChange, disabled, label
     setOpenRaw(v);
   };
   const ref = useDismissable(open, setOpenRaw);
+  // 筛选条靠近屏幕底边时往上翻、高度跟着收，不被滚动区裁掉（lib/dropPlacement）
+  const place = useDropPlacement(open, ref, 320);
   const text = pickLabel(tree, value);
   const pick = (v: CategoryPick) => {
     onChange(v);
@@ -65,11 +68,20 @@ export function CategoryCascader({ tree, total, value, onChange, disabled, label
         <div
           role="group"
           aria-label={label}
-          className="absolute top-[calc(100%+6px)] left-0 z-30 flex max-w-[calc(100vw-2.5rem)] origin-top-left animate-menu-in overflow-x-auto rounded-lg border border-line bg-card text-ink shadow-pop"
+          data-drop={place.up ? 'up' : 'down'}
+          className={cn(
+            'absolute left-0 z-30 flex max-w-[calc(100vw-2.5rem)] animate-menu-in overflow-x-auto overscroll-contain rounded-lg border border-line bg-card text-ink shadow-pop',
+            place.up ? 'bottom-[calc(100%+6px)] origin-bottom-left' : 'top-[calc(100%+6px)] origin-top-left',
+          )}
           data-testid={`${testId}-panel`}
         >
           {columns.map((col, level) => (
-            <ul key={col.all.value || 'root'} className="scroll-thin max-h-80 w-[172px] shrink-0 overflow-y-auto border-r border-line/70 p-1.5 last:border-r-0" data-testid={`${testId}-col-${level}`}>
+            <ul
+              key={col.all.value || 'root'}
+              style={{ maxHeight: place.maxHeight }}
+              className="scroll-thin w-[172px] shrink-0 overflow-y-auto overscroll-contain border-r border-line/70 p-1.5 last:border-r-0"
+              data-testid={`${testId}-col-${level}`}
+            >
               <Item label={col.all.label} count={col.all.count} selected={value === col.all.value} onClick={() => pick(col.all.value)} testId={`${testId}-option-${col.all.value || 'all'}`} />
               {col.items.map((n) => {
                 const branch = n.children.length > 0;

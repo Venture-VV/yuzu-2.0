@@ -477,18 +477,19 @@ function RequestForm({
       <PageHeader
         dateMode="calendar"
         title={
-          <span className="flex items-center gap-2.5">
+          // 返回按钮与图标不被压缩；标题放不下就换行，不在半个字处切掉（2026-12-14，360 宽的部门小仓单据页）
+          <span className="flex min-w-0 items-center gap-2.5">
             <Link
               to={existing ? `/erp/requests?request=${existing.id}` : '/erp/requests'}
-              className="tap relative -ml-1 flex size-8 items-center justify-center rounded-md text-ink-3 hover:bg-paper-2 hover:text-ink"
+              className="tap relative -ml-1 flex size-8 shrink-0 items-center justify-center rounded-md text-ink-3 hover:bg-paper-2 hover:text-ink"
               aria-label="返回需求单"
             >
               <ArrowLeft className="size-[18px]" />
             </Link>
-            <span className="flex size-8 items-center justify-center rounded-full bg-pine-soft text-pine">
+            <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-pine-soft text-pine">
               <ClipboardList className="size-4" />
             </span>
-            {title}
+            <span className="min-w-0 leading-tight whitespace-normal">{title}</span>
           </span>
         }
         subtitle="已有的物料从档案里选；新产品写名称，必须带参考链接和图片。提交后由采购审核。"
@@ -818,7 +819,8 @@ function RequestForm({
       </div>
       <footer className="shrink-0 border-t border-line bg-card/95 px-5 py-3 backdrop-blur md:px-7">
         <div className="mx-auto flex w-full max-w-[1080px] flex-wrap items-center gap-x-5 gap-y-2.5">
-          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-1">
+          {/* 起始宽 basis-56：手机宽度放不下时整组换到按钮上面一行，不被按钮挤成一列一个字（2026-12-14） */}
+          <div className="flex min-w-0 flex-1 basis-56 flex-wrap items-center gap-x-4 gap-y-1">
             <span className="text-[12.5px] font-semibold text-ink-3">{rows.length} 行</span>
             {seesPrices && rows.some((r) => r.price !== null && r.qty !== null) && (
               <span className="text-[12.5px] text-ink-3">

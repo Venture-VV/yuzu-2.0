@@ -57,15 +57,21 @@ export function ReceiptPoPicker({
       }
     >
       {chosen.length > 0 && (
-        <div className="mb-2 flex flex-wrap gap-1.5" data-testid="receipt-po-chosen">
+        // 小标签不超出这一格（2026-12-14：单号折成两行、整块压到右边的「入库仓库」）：单号不折行，摘要放不下就截断，悬停看全文
+        <div className="mb-2 flex min-w-0 flex-wrap gap-1.5" data-testid="receipt-po-chosen">
           {chosen.map((p) => (
-            <span key={p.id} className="inline-flex h-8 items-center gap-1 rounded-full bg-lake-soft pr-1 pl-3 text-[12.5px] font-semibold text-lake" data-testid="receipt-po-chip">
-              <span className="num">{p.docNo}</span>
-              {p.summary && <span className="max-w-40 truncate font-normal text-ink-2">· {p.summary}</span>}
+            <span
+              key={p.id}
+              className="inline-flex h-8 max-w-full min-w-0 items-center gap-1 rounded-full bg-lake-soft pr-1 pl-3 text-[12.5px] font-semibold text-lake"
+              title={p.summary ? `${p.docNo} · ${p.summary}` : p.docNo}
+              data-testid="receipt-po-chip"
+            >
+              <span className="num shrink-0 whitespace-nowrap">{p.docNo}</span>
+              {p.summary && <span className="min-w-0 truncate font-normal text-ink-2">· {p.summary}</span>}
               {!editing && (
                 <button
                   type="button"
-                  className="tap relative flex size-6 items-center justify-center rounded-full text-lake hover:bg-lake/15 disabled:opacity-40"
+                  className="tap relative flex size-6 shrink-0 items-center justify-center rounded-full text-lake hover:bg-lake/15 disabled:opacity-40"
                   disabled={disabled}
                   onClick={() => onRemove(p.id)}
                   aria-label={`移出采购单 ${p.docNo}`}

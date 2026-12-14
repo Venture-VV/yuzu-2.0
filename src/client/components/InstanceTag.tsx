@@ -19,7 +19,8 @@ const toneOf = (instance: InstanceKind) => TONE[instance] ?? TONE.unset;
 /** 登录页：一行标识 */
 export function InstanceBadge({ instance, className }: { instance: InstanceKind; className?: string }) {
   return (
-    <span data-testid="instance-badge" className={cn('inline-flex h-6 items-center rounded-full px-2.5 text-[12.5px] leading-none font-bold', toneOf(instance), className)}>
+    // 不折行、不被挤窄：窄屏顶栏里被右边的按钮挤成一列一个字、压到标题上过（2026-12-14，ERP 顶栏 360 宽）；标识显示错是阻断项
+    <span data-testid="instance-badge" className={cn('inline-flex h-6 shrink-0 items-center rounded-full px-2.5 text-[12.5px] leading-none font-bold whitespace-nowrap', toneOf(instance), className)}>
       {labelOf(instance)}
     </span>
   );

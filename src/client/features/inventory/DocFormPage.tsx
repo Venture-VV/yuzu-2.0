@@ -1240,19 +1240,22 @@ function DocForm({
       <PageHeader
         dateMode="calendar"
         title={
-          <span className="flex items-center gap-2.5">
+          // 返回按钮与图标不被压缩；标题放不下就换行，不在半个字处切掉（2026-12-14，360 宽的部门小仓单据页）
+          <span className="flex min-w-0 items-center gap-2.5">
             <Link
               to={scope.home}
-              className="tap relative -ml-1 flex size-8 items-center justify-center rounded-md text-ink-3 hover:bg-paper-2 hover:text-ink"
+              className="tap relative -ml-1 flex size-8 shrink-0 items-center justify-center rounded-md text-ink-3 hover:bg-paper-2 hover:text-ink"
               aria-label={central || direct ? '返回库存' : urgent ? '返回急采' : '返回本部门小仓'}
             >
               <ArrowLeft className="size-[18px]" />
             </Link>
-            <span className={cn('flex size-8 items-center justify-center rounded-full', visual.tone)}>
+            <span className={cn('flex size-8 shrink-0 items-center justify-center rounded-full', visual.tone)}>
               <Icon className="size-4" />
             </span>
-            {scope.dept && `${scope.dept.name}小仓 · `}
-            {editing ? `修改${urgent ? '急采' : direct ? '库管入库' : meta.title} · ${editing.docNo}` : urgent ? '新建急采' : direct ? '库管入库' : `新建${meta.title}`}
+            <span className="min-w-0 leading-tight whitespace-normal">
+              {scope.dept && `${scope.dept.name}小仓 · `}
+              {editing ? `修改${urgent ? '急采' : direct ? '库管入库' : meta.title} · ${editing.docNo}` : urgent ? '新建急采' : direct ? '库管入库' : `新建${meta.title}`}
+            </span>
           </span>
         }
         subtitle={urgent ? URGENT_INTRO : direct ? DIRECT_INTRO : (scope.dept && DEPT_INTRO[type]) || INTRO[type]}
@@ -1715,7 +1718,8 @@ function DocForm({
       {/* ── 底部操作条 ── */}
       <footer className="shrink-0 border-t border-line bg-card/95 px-5 py-3 backdrop-blur md:px-7">
         <div className="mx-auto flex w-full max-w-[1180px] flex-wrap items-center gap-x-5 gap-y-2.5">
-          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-1">
+          {/* 起始宽 basis-56：手机宽度放不下时整组换到按钮上面一行，不被按钮挤成一列一个字（2026-12-14） */}
+          <div className="flex min-w-0 flex-1 basis-56 flex-wrap items-center gap-x-4 gap-y-1">
             {/* 登记收货不出现价格（店主 2026-12-13）：合计货款只在急采（采购登记，要对上限）与退供应商上显示 */}
             {(urgent || type === 'supplier_return') && (
               <span className="flex items-baseline gap-2">

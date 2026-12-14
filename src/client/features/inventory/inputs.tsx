@@ -2,6 +2,7 @@ import { forwardRef, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Plus, Search } from 'lucide-react';
 import type { Material } from '@shared/inventory';
 import { formatQty, packText, parseQty, planQtyUnitSwitch, toBaseQty, toPurchaseQty, type QtyUnitSwitch } from '@shared/quantity';
+import { useDropPlacement } from '../../lib/dropPlacement';
 import { cn } from '../../lib/utils';
 import { Qty } from './parts';
 
@@ -40,6 +41,8 @@ export const MaterialPicker = forwardRef<
   const listId = useId();
   const wrap = useRef<HTMLDivElement>(null);
   const list = useMemo(() => materials.filter((m) => m.tracked && m.active && matches(m, q.trim())).slice(0, 40), [materials, q]);
+  // 单据页的搜索框在页面底部：下面放不下就往上翻，不被底部操作条盖住（lib/dropPlacement）
+  const place = useDropPlacement(open, wrap, 320);
 
   useEffect(() => setCursor(0), [q]);
   useEffect(() => {
@@ -98,7 +101,12 @@ export const MaterialPicker = forwardRef<
         <ul
           id={listId}
           role="listbox"
-          className="scroll-thin absolute top-[calc(100%+6px)] right-0 left-0 z-30 max-h-[320px] animate-rise overflow-y-auto rounded-lg border border-line bg-card p-1.5 shadow-pop"
+          data-drop={place.up ? 'up' : 'down'}
+          style={{ maxHeight: place.maxHeight }}
+          className={cn(
+            'scroll-thin absolute right-0 left-0 z-30 animate-rise overflow-y-auto overscroll-contain rounded-lg border border-line bg-card p-1.5 shadow-pop',
+            place.up ? 'bottom-[calc(100%+6px)]' : 'top-[calc(100%+6px)]',
+          )}
         >
           {list.length === 0 && <li className="px-3 py-6 text-center text-[13px] text-ink-3">没有匹配的库存物料</li>}
           {list.map((m, i) => {

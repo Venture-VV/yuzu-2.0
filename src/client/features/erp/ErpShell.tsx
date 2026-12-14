@@ -279,13 +279,15 @@ export function ErpShell() {
         {/* 返回门户（店主 2026-11-24，docs/PORTAL.md）：回到四大板块切换系统 */}
         <PortalBackButton />
         {access.storeHome ? (
+          // 手机宽度只留箭头（同「门户」按钮）：把地方让给实例标识，不把它挤成一列压在标题上（2026-12-14）
           <NavLink
             to={access.storeHome}
-            className="tap relative flex h-9 items-center gap-1.5 rounded-full bg-white/10 px-3.5 text-[13px] font-semibold text-paper hover:bg-white/18"
+            aria-label="返回门店"
+            className="tap relative flex h-9 shrink-0 items-center gap-1.5 rounded-full bg-white/10 px-2.5 text-[13px] font-semibold text-paper hover:bg-white/18 sm:px-3.5"
             data-testid="erp-exit"
           >
-            <ArrowLeft className="size-4" />
-            返回门店
+            <ArrowLeft className="size-4" aria-hidden />
+            <span className="hidden sm:inline">返回门店</span>
           </NavLink>
         ) : (
           <NavLink to="/crm/password" className="tap relative flex h-9 items-center rounded-full bg-white/10 px-3.5 text-[13px] font-semibold text-paper hover:bg-white/18">
