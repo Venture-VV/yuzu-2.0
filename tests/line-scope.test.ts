@@ -111,6 +111,15 @@ describe('线范围检查 · 汇总与结果', () => {
     'C80\tsrc/gateway/b.ts\tsrc/gateway/c.ts',
   ].join('\n');
 
+  it('NUL 清单保留移出前的归属，拒绝残缺的路径与类型', () => {
+    const file = 'src/server/modules/mp/传递.ts';
+    const text = `R100\0${file}\0src/server/modules/read.ts\0`;
+    const changes = parseNameStatus(text);
+    expect(changes).toEqual([{ status: 'R', from: file, path: 'src/server/modules/read.ts' }]);
+    expect(report({ title: '【主线】改名' }, changes).text).toContain(file);
+    for (const bad of [text.slice(0, -1), 'R100\0name\0', 'Z\0name\0', 'D\0\0']) expect(() => parseNameStatus(bad)).toThrow();
+  });
+
   it('解析 git diff --name-status：改名、复制两头都认出来', () => {
     expect(parseNameStatus(`${diff}\n`)).toEqual([
       { status: 'M', path: 'miniprogram/src/app.ts' },
@@ -177,6 +186,8 @@ describe('线范围检查 · 命令行（在临时 git 仓库里走一遍）', (
   git('commit', '-q', '-m', 'base');
   git('checkout', '-q', '-b', 'gemini/ok');
   put('miniprogram/src/app.ts', 'b\n');
+  put('miniprogram/src/顾客 入口.ts', 'c\n');
+  put('miniprogram/src/一\t二\n三.ts', 'd\n');
   put('src/server/app.ts', 'app\nmp\n');
   put('src/server/migrations/170_mp_feedback.sql', 'select 1;\n');
   git('add', '-A');
@@ -198,6 +209,13 @@ describe('线范围检查 · 命令行（在临时 git 仓库里走一遍）', (
     expect(r.out).toContain('170_mp_feedback.sql');
     expect(r.out).toContain('src/server/app.ts');
     expect(r.out).not.toContain('frontdesk.ts');
+  });
+
+  it('主线误触顾客小程序时，带中文、制表符、换行的路径仍然完整且每项只占一行', () => {
+    const r = run('gemini/ok', { PR_BRANCH: 'claude/x', PR_TITLE: '【主线】x' });
+    expect(r.code).toBe(0);
+    expect(r.out).toContain('miniprogram/src/顾客 入口.ts');
+    expect(r.out).toContain('miniprogram/src/一\\t二\\n三.ts');
   });
 
   it('改了核心：退出码 1；标签认出来的也一样', () => {

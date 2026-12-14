@@ -51,18 +51,32 @@ export function isMpLinePr({ branch = '', title = '', labels = [] } = {}) {
   return branch.startsWith(MP_LINE_BRANCH) || title.trim().startsWith(MP_LINE_TITLE) || labels.some((l) => l.trim() === MP_LINE_LABEL);
 }
 
-/** 解析 git diff --name-status -M 的输出：[{ status: 'A'|'M'|'D'|'R'|'C'|'T', path, from? }] */
+/** Git 用 -z 保留中文、制表符和换行，已存的纯文本清单仍可读。 */
 export function parseNameStatus(text) {
+  const zero = text.includes('\0');
+  const fields = zero
+    ? text.split('\0')
+    : text
+        .split('\n')
+        .filter(Boolean)
+        .flatMap((line) => line.split('\t'));
+  if (zero && fields.pop() !== '') throw new Error('变更清单不完整');
   const changes = [];
-  for (const line of text.split('\n')) {
-    if (!line.trim()) continue;
-    const [code, a, b] = line.split('\t');
+  for (let i = 0; i < fields.length; ) {
+    const code = fields[i++];
+    if (!/^(?:[AMDT]|[RC]\d*)$/.test(code)) throw new Error('Git 变更类型无效');
     const status = code[0];
-    if ((status === 'R' || status === 'C') && b) changes.push({ status, from: a, path: b });
-    else changes.push({ status, path: a });
+    const moved = status === 'R' || status === 'C';
+    const from = moved ? fields[i++] : undefined;
+    const path = fields[i++];
+    if (!path || (moved && !from) || path.includes('\uFFFD') || from?.includes('\uFFFD')) throw new Error('变更清单的路径不完整');
+    changes.push(moved ? { status, from, path } : { status, path });
   }
   return changes;
 }
+
+/** 路径在终端和检查摘要里只占一行，文件归属仍按原值判断。 */
+export const showPath = (path) => JSON.stringify(path).slice(1, -1).replaceAll('`', '\\u0060');
 
 function isFree(path) {
   if (MAINLINE_LOOKALIKES.has(path)) return false;
@@ -212,7 +226,7 @@ export function checkLineScope(changes, classifyFn = classify) {
   const result = { free: [], registry: [], migrations: [], blocked: [] };
   for (const c of changes) {
     const r = classifyFn(c);
-    const shown = c.from && c.status === 'R' ? `${c.from} → ${c.path}` : c.path;
+    const shown = c.from && c.status === 'R' ? `${showPath(c.from)} → ${showPath(c.path)}` : showPath(c.path);
     if (r.kind === 'free') result.free.push(shown);
     else if (r.kind === 'registry') result.registry.push({ path: shown, note: r.note });
     else if (r.kind === 'migration') result.migrations.push(shown);
@@ -223,7 +237,8 @@ export function checkLineScope(changes, classifyFn = classify) {
 
 /** 主线等别的 PR 改到了小程序线的目录：只提醒，不拦（测试会话加用例、合并冲突时会碰到） */
 export function mpFilesTouched(changes) {
-  return changes.filter((c) => [c.path, c.from].some((p) => p && !MAINLINE_LOOKALIKES.has(p) && (FREE_DIRS.some((d) => p.startsWith(d)) || p === 'src/shared/mp.ts'))).map((c) => c.path);
+  const paths = changes.flatMap(({ from, path }) => (from ? [from, path] : [path]));
+  return [...new Set(paths.filter((p) => FREE_DIRS.some((d) => p.startsWith(d)) || p === 'src/shared/mp.ts'))];
 }
 
 /** 写给人看的结果（Markdown，检查的摘要页与日志共用） */
@@ -235,18 +250,18 @@ export function report(pr, changes) {
     lines.push(`不是小程序线的 PR（分支 \`${pr.branch || '—'}\`），这个检查不管，通过。`);
     const touched = mpFilesTouched(changes);
     if (touched.length) {
-      lines.push('', `提醒：这个 PR 改到了小程序线的文件（${touched.length} 个），小程序线由 Gemini 开发，请在 PR 说明里写明为什么：`);
-      for (const p of touched.slice(0, 30)) lines.push(`- \`${p}\``);
+      lines.push('', `提醒：这个 PR 改到了顾客小程序线的文件（${touched.length} 个），主线禁改。请核对工作线，若为合并冲突等例外请在 PR 说明中写明依据：`);
+      for (const p of touched.slice(0, 30)) lines.push(`- \`${showPath(p)}\``);
     }
     const staff = staffFilesTouched(changes);
     if (staff.length) {
-      lines.push('', `提醒：这个 PR 改到了员工小程序线的文件（${staff.length} 个），员工小程序线由 Claude 员工小程序开发会话开发，请在 PR 说明里写明为什么：`);
-      for (const p of staff.slice(0, 30)) lines.push(`- \`${p}\``);
+      lines.push('', `提醒：这个 PR 改到了员工小程序线的文件（${staff.length} 个），请在 PR 说明里写明为什么：`);
+      for (const p of staff.slice(0, 30)) lines.push(`- \`${showPath(p)}\``);
     }
     const front = frontFilesTouched(changes);
     if (front.length) {
-      lines.push('', `提醒：这个 PR 改到了前端线的文件（${front.length} 个），前端线由同事的 Claude 会话开发，请在 PR 说明里写明为什么：`);
-      for (const p of front.slice(0, 30)) lines.push(`- \`${p}\``);
+      lines.push('', `提醒：这个 PR 改到了前端线的文件（${front.length} 个），请在 PR 说明里写明为什么：`);
+      for (const p of front.slice(0, 30)) lines.push(`- \`${showPath(p)}\``);
     }
     return { ok: true, text: lines.join('\n') };
   }
@@ -330,7 +345,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   let diff;
   try {
     // 三个点：从两边的分叉点算起，只看 PR 这边改了什么
-    diff = execFileSync('git', ['diff', '--name-status', '-M', `${base}...${head}`], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+    diff = execFileSync('git', ['diff', '--name-status', '-z', '--no-ext-diff', '--no-textconv', '-M', `${base}...${head}`, '--'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
   } catch (e) {
     console.error(`✗ git diff 出错：${e instanceof Error ? e.message : String(e)}`);
     process.exit(2);

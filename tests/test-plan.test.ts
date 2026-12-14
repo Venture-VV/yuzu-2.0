@@ -70,6 +70,7 @@ const p = planModule as {
   affectsClientLayout: (perFile: { file: string; level: string; why?: string }[]) => boolean;
   TABLET_PROJECTS: string[];
   makePlan: (input: PlanInput) => Plan;
+  describePlan: (plan: Plan) => string;
   shardPlan: (plan: Plan, timings: { vitest: Record<string, number>; e2e: Record<string, number> }) => { integration: Shard[]; e2e: Shard[]; e2eJobs: Job[] };
   buildExpectedE2eCounts: (
     plan: Plan,
@@ -139,6 +140,15 @@ const base: PlanInput = {
 const plan = (changed: string[], extra: Partial<PlanInput> = {}) => p.makePlan({ ...base, changed, ...extra });
 
 describe('改动分级', () => {
+  it('交接前点出顾客小程序专属文件与不可改的 OCR 资源，主线用例和形似的目录不受影响', () => {
+    const paths = ['src/server/modules/mp/rules.ts', 'miniprogram/顾客端.ts', 'src/gateway/a.ts', 'src/client/features/mp/admin.tsx', 'src/shared/mp.ts'];
+    const text = p.describePlan(plan([...paths, 'src/client/public/concierge/ocr/worker.js']));
+    expect(text).toContain('主线禁改');
+    for (const file of paths) expect(text).toContain(file);
+    expect(text).toContain('第三方 OCR');
+    expect(p.describePlan(plan(['tests/mp-entries.test.ts', 'src/server/modules/mp-entries.ts', 'src/shared/mp-other.ts']))).not.toContain('主线禁改');
+  });
+
   it('glob：** 跨目录、* 不跨目录', () => {
     expect(p.globToRegExp('src/server/migrations/**').test('src/server/migrations/200_x.sql')).toBe(true);
     expect(p.globToRegExp('scripts/*.sh').test('scripts/lib/common.sh')).toBe(false);

@@ -20,6 +20,7 @@ import { execFileSync } from 'node:child_process';
 import { appendFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { mpFilesTouched, showPath } from './check-line-scope.mjs';
 import { changesSince } from './ci/changes.mjs';
 import { estimate, loadTimings, pack, shardCount } from './ci/shards.mjs';
 import { AFFECT_DEPTH, ALWAYS, AREAS, BROAD_KEYWORDS, BROAD_SHARE, CANTEEN, DATA_WRITE_TESTS, HUBS, PACKAGE_JOBS } from './test-plan.config.mjs';
@@ -524,6 +525,17 @@ export function describePlan(plan, shards) {
   const modeText = MODE_LABEL[plan.mode] ?? (plan.full ? '全量' : '按改动挑选');
   lines.push(`风险：${RISK_LABEL[plan.risk]}　方式：${modeText}　改到 ${plan.changed.length} 个文件`);
   for (const r of plan.reasons) lines.push(`  · ${r}`);
+  const paths = plan.changed.map(({ file }) => ({ path: file }));
+  const mp = mpFilesTouched(paths);
+  if (mp.length) lines.push(`顾客小程序线（主线禁改）共 ${mp.length} 项 · ${mp.slice(0, 8).map(showPath).join('、')}`);
+  const ocr = paths.filter(({ path }) => path.startsWith('src/client/public/concierge/ocr/'));
+  if (ocr.length)
+    lines.push(
+      `第三方 OCR 资源禁止改动 · ${ocr
+        .slice(0, 8)
+        .map(({ path }) => showPath(path))
+        .join('、')}`,
+    );
   lines.push(`秒级用例（不要数据库）：每次全跑`);
   lines.push(`集成测试（要数据库）：${plan.integration.all ? '全量 ' : ''}${plan.integration.files.length} 个文件`);
   if (!plan.integration.all && plan.integration.files.length) lines.push(`  ${plan.integration.files.map((f) => posix.basename(f, '.test.ts')).join('、')}`);
