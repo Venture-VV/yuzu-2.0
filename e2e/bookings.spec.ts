@@ -1,5 +1,5 @@
-// v0.7.28 ③ 浏览器验收：预约。前台从门店导航进「预约」，给明天建一个电话预约（技师项目、指定技师、选时段、客人姓名电话）
-// → 看板上「已预约」→ 改时间（换一个时段）→ 取消（写原因）→「已取消」；后台「预约」有规则卡片。
+// v0.7.28 ③ 浏览器验收：预约。后台「预约」有规则卡片；前台从门店导航进「预约」（12.14 起只有派对房、客房，TB5）；
+// 给明天约一张技师预约（指定技师、能约的时段）→ 技师预约页改时间（换一个时段）→ 取消（写原因）→「已取消」；另一张记爽约 →「已超时」。
 // 依赖四套演示数据（仅独立演示库）；账号：店主 linlan、前台 xiaozhou，密码 yuzu2026。
 // 与 requests-1114.spec 共用「E2E 技师足疗」项目与 E8 号技师（没有就建，做法与它一样），可重复执行。
 import { expect, test, type Page } from '@playwright/test';
@@ -42,7 +42,7 @@ test.describe('v0.7.28 预约', () => {
   test.skip(({ viewport }) => (viewport?.width ?? 0) < 1280, '会建预约的流程只在门店电脑尺寸执行一次');
   test.setTimeout(150_000);
 
-  test('电话预约技师：选时段建预约 → 改时间 → 取消；后台「预约」规则', async ({ page }) => {
+  test('技师预约：前台「预约」不再有技师；技师预约页改时间 → 取消、记爽约；后台「预约」规则', async ({ page }) => {
     // ① 店主准备：需要技师的专用项目与 E8 号技师（与钟房验收共用）
     await login(page, 'linlan');
     const itemBody = { name: ITEM, category: 'E2E 技师', prices: { standard: 19800, professional: 23800, premium: 29800 } };
@@ -64,36 +64,45 @@ test.describe('v0.7.28 预约', () => {
     await expect(page.getByTestId('booking-rules')).toContainText('预约规则');
     await expect(page.getByTestId('booking-rule-open')).toHaveValue(/\d{2}:\d{2}/);
 
-    // ② 前台：门店导航进「预约」，翻到明天（8.2.3 起技师预约单独一项权限、收银员没有，用值班经理）
+    // ② 前台「预约」：门店导航进去（8.2.3 起技师预约单独一项权限、收银员没有，用值班经理）。
+    // 店主 2026-12-14（TB5）：技师预约从这一页撤掉——没有技师那一栏、没有「一报多」与「预约技师」
     await relogin(page, 'zhangjl');
     const me = await getJson<{ today: string }>(page, '/api/auth/me');
     const tomorrow = new Date(Date.parse(`${me.today}T12:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
     await clickNav(page, '预约');
     await expect(page.getByTestId('bookings')).toBeVisible();
-    await page.goto(`/crm/bookings?d=${tomorrow}`);
-    await expect(page.getByTestId('bookings-technician')).toBeVisible();
+    await expect(page.getByTestId('bookings-space')).toBeVisible();
+    await expect(page.getByTestId('bookings-technician')).toHaveCount(0);
+    await expect(page.getByTestId('booking-batch')).toHaveCount(0);
+    await expect(page.getByTestId('booking-tech-link')).toHaveCount(0);
 
-    // ③ 新建：技师 → 项目、E8 → 第一个能约的时段 → 客人姓名、电话
-    await page.getByTestId('booking-new').click();
-    const dialog = page.getByTestId('booking-create');
-    await dialog.getByTestId('booking-item').selectOption(String(item.id));
-    await dialog.getByTestId('booking-technician').selectOption(String(tech.id));
-    const slots = dialog.getByTestId('booking-slots');
-    await expect(slots).toBeVisible();
-    const first = slots.locator('button:enabled').first();
-    const firstTime = (await first.textContent())!.trim();
-    await first.click();
-    await dialog.getByTestId('booking-guest-name').fill('E2E 电话客人');
-    await dialog.getByTestId('booking-guest-phone').fill('13900001234');
-    await page.getByTestId('booking-create-submit').click();
-    await expect(page.getByText(/^已预约 YY/)).toBeVisible({ timeout: 15_000 });
-    const row = page.getByTestId('bookings-technician').locator('[data-testid^="booking-row-"]').filter({ hasText: 'E2E 电话客人' }).filter({ hasText: '已预约' }).first();
-    await expect(row).toContainText(firstTime);
+    // ③ 明天两张技师预约（E8、能约的第一个与最后一个时段；技师预约页的新建弹窗不在这一条里点）
+    const free = (await getJson<{ startsAt: string; free: number }[]>(page, `/api/bookings/slots?kind=technician&date=${tomorrow}&itemId=${item.id}&technicianId=${tech.id}`)).filter(
+      (x) => x.free > 0,
+    );
+    expect(free.length, '明天 E8 能约的时段').toBeGreaterThan(4);
+    const book = async (startsAt: string, guestName: string) =>
+      (await (
+        await send(page, 'post', '/api/tech-bookings', {
+          clientKey: crypto.randomUUID(),
+          bookingType: 'store',
+          technicianId: tech.id,
+          itemId: item.id,
+          guestName,
+          guestPhone: '13900001234',
+          startsAt,
+        })
+      ).json()) as { id: number; bookingNo: string };
+    const first = await book(free[0]!.startsAt, 'E2E 电话客人');
+    const late = await book(free.at(-1)!.startsAt, 'E2E 爽约客人');
+
+    // ④ 技师预约页翻到明天：改时间（前台原来的弹窗，跟着挪过来，TB5）——换一个能约的时段
+    await page.goto('/crm/tech-bookings');
+    await page.getByRole('button', { name: '后一天' }).click();
+    const row = page.getByTestId(`tb-row-${first.bookingNo}`);
+    await expect(row).toContainText('E2E 电话客人');
     await expect(row).toContainText(`${TECH.techNo} 号 ${TECH.name}`);
-    const bookingNo = (await row.getAttribute('data-testid'))!.replace('booking-row-', '');
-
-    // ④ 改时间：换一个能约的时段
-    await page.getByTestId(`booking-reschedule-${bookingNo}`).click();
+    await page.getByTestId(`tb-reschedule-${first.bookingNo}`).click();
     const action = page.getByTestId('booking-action');
     const options = action.getByTestId('booking-slots').locator('button:enabled');
     await expect(options.first()).toBeVisible();
@@ -101,16 +110,22 @@ test.describe('v0.7.28 预约', () => {
     const targetTime = (await target.textContent())!.trim();
     await target.click();
     await page.getByTestId('booking-action-submit').click();
-    const moved = page.getByTestId(`booking-row-${bookingNo}`);
-    await expect(moved).toContainText(targetTime, { timeout: 15_000 });
+    await expect(row).toContainText(targetTime, { timeout: 15_000 });
 
     // ⑤ 取消：写原因
-    await page.getByTestId(`booking-cancel-${bookingNo}`).click();
-    await page.getByTestId('booking-cancel-reason').fill('E2E 客人改天');
+    await page.getByTestId(`tb-cancel-${first.bookingNo}`).click();
+    await page.getByTestId('tb-cancel-reason').fill('E2E 客人改天');
+    await page.getByTestId('tb-action-submit').click();
+    await expect(row).toContainText('已取消', { timeout: 15_000 });
+    await expect(row).toContainText('E2E 客人改天');
+    await expect(page.getByTestId(`tb-reschedule-${first.bookingNo}`)).toHaveCount(0);
+
+    // ⑥ 记爽约（前台原来的弹窗）：这张记成「已超时」，不再有改时间、爽约
+    await page.getByTestId(`tb-noshow-${late.bookingNo}`).click();
+    await expect(page.getByTestId('booking-action')).toContainText('不再占时段');
     await page.getByTestId('booking-action-submit').click();
-    await expect(moved).toContainText('已取消', { timeout: 15_000 });
-    await expect(moved).toContainText('E2E 客人改天');
-    await expect(page.getByTestId(`booking-reschedule-${bookingNo}`)).toHaveCount(0);
+    await expect(page.getByTestId(`tb-row-${late.bookingNo}`)).toContainText('已超时', { timeout: 15_000 });
+    await expect(page.getByTestId(`tb-noshow-${late.bookingNo}`)).toHaveCount(0);
   });
 
   // 店主 2026-12-14《技师预约功能需求》（docs/TECH_1213.md 第 10 节，TB1）：技师预约从前台「预约」下面挪到技师组（上钟轮播与技师管理之间），
@@ -136,10 +151,12 @@ test.describe('v0.7.28 预约', () => {
       await page.goto('/crm/bookings/technicians/query');
       await expect(page).toHaveURL(/\/crm\/tech-bookings\/query$/);
       await expect(page.getByTestId('tb-from')).toBeVisible();
-      // 前台「预约」页头的「预约技师」也到新地址
-      await page.goto('/crm/bookings');
-      await page.getByTestId('booking-tech-link').click();
-      await expect(page).toHaveURL(/\/crm\/tech-bookings$/);
+      // TB5：一报多在技师预约页的页头（前台原来的弹窗），页头不再有回前台的「全部预约」
+      await page.goto('/crm/tech-bookings');
+      await expect(page.getByTestId('tb-back')).toHaveCount(0);
+      await page.getByTestId('tb-batch').click();
+      await expect(page.getByTestId('batch-booking-rows')).toBeVisible();
+      await page.getByRole('dialog').getByRole('button', { name: '取消' }).click();
     } finally {
       if (!before.rules.enabled) await send(page, 'put', '/api/admin/technicians/rules', { enabled: false });
     }

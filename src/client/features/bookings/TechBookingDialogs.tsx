@@ -2,10 +2,12 @@
 //   · 新建：预约类型、手牌号、技师号、项目与等级、日期时间、联系电话、姓名、提成人、备注、先付款；姓名、电话、技师号、预约时间必填；
 //   · 一张单的下一步（登记已付款、技师接单、钟房确认）、小程序单的确认、到店、取消。
 // 写操作都走前台的「结果待确认」（超时、断网、服务器出错：查回 / 原样重提 / 确认作废，不给「重试」）。
+// 店主 2026-12-14（TB5，docs/TECH_1213.md 第 10 节）：技师预约从前台「预约」撤掉，原来只在那里的一报多、改时间、记爽约挪过来——
+// 用前台同一个弹窗（BatchBookingDialog、BookingActionDialog），先取那一天的预约看板（技师名单、项目、预约规则）再打开。
 
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
 import { normalizeTagCode, TAG_CODE_PATTERN } from '@shared/frontdesk';
 import { describeDate } from '@shared/labels';
 import { TECH_GRADE_LABELS, TECH_GRADES, type TechGrade } from '@shared/technicians';
@@ -19,7 +21,8 @@ import {
   type TechBookingStep,
   type TechBookingType,
 } from '@shared/tech-bookings';
-import { MAX_BOOKING_NOTE } from '@shared/bookings';
+import { MAX_BOOKING_NOTE, type BookingBoard } from '@shared/bookings';
+import { shiftDate } from '@shared/labels';
 import { api } from '../../lib/api';
 import { useReasons, useSession } from '../../lib/session';
 import { formatTime } from '../../lib/utils';
@@ -27,7 +30,10 @@ import { ReasonChips } from '../../components/ReasonChips';
 import { Dialog } from '../../components/Overlay';
 import { useToast } from '../../components/Toast';
 import { Button, Field, Input, Notice, Segmented, Select, Skeleton } from '../../components/ui';
+import { LoadFailed } from '../../components/LoadFailed';
 import { PendingPanel, useFrontdeskOp } from '../frontdesk/pending';
+import { BatchBookingDialog } from './BatchBookingDialog';
+import { BookingActionDialog, bookingBoardKey } from './BookingActionDialog';
 
 export type TechBookingAction = TechBookingStep | 'mp_confirm' | 'arrive' | 'cancel';
 
@@ -91,6 +97,7 @@ export function TechBookingCreateDialog({ today, onClose }: { today: string; onC
       tagCodes: ['预约技师'],
       summary: `预约技师 ${tech.techNo} 号 ${describeDate(day).md} ${time}`,
       amount: null,
+      bookingPage: 'tech',
     }));
     if (b) finish(b);
   };
@@ -234,6 +241,7 @@ export function TechBookingActionDialog({ row: b, action, onClose }: { row: Tech
       tagCodes: [b.bookingNo],
       summary: `${ACTION_TITLES[action]} ${b.bookingNo}`,
       amount: null,
+      bookingPage: 'tech',
     }));
     if (r) finish();
   };
@@ -275,4 +283,52 @@ export function TechBookingActionDialog({ row: b, action, onClose }: { row: Tech
       </div>
     </Dialog>
   );
+}
+
+/** 那一天的预约看板（一报多、改时间、记爽约要它给的技师名单、项目与预约规则） */
+function useBookingBoard(date: string) {
+  return useQuery({ queryKey: bookingBoardKey(date), queryFn: () => api.get<BookingBoard>(`/api/bookings?date=${date}`) });
+}
+
+/** 看板还没取回来（或没取回来、单子不在那一天了）时先占着的弹窗 */
+function BoardWait({ title, query, missing, onClose }: { title: string; query: UseQueryResult<BookingBoard>; missing: boolean; onClose: () => void }) {
+  return (
+    <Dialog
+      open
+      onClose={onClose}
+      title={title}
+      footer={
+        <Button variant="ghost" onClick={onClose}>
+          关闭
+        </Button>
+      }
+    >
+      <div data-testid="tb-board-wait">
+        {missing ? (
+          <Notice tone="warning">这张单在那一天的预约里找不到了（可能刚改过时间），关掉后再从列表里点一次。</Notice>
+        ) : query.isError ? (
+          <LoadFailed title="预约看板没取回来" onRetry={() => void query.refetch()} retrying={query.isFetching} testId="tb-board-failed" />
+        ) : (
+          <Skeleton className="h-40" />
+        )}
+      </div>
+    </Dialog>
+  );
+}
+
+/** 改时间、记爽约（TB5：原来在前台「预约」，跟着技师预约挪过来）：前台同一个弹窗，换技师、选时段、爽约提示都照旧 */
+export function TechBookingChangeDialog({ row, action, onClose }: { row: TechBookingRow; action: 'reschedule' | 'no_show'; onClose: () => void }) {
+  const board = useBookingBoard(row.businessDate);
+  const booking = board.data?.bookings.find((x) => x.id === row.id);
+  if (board.data && booking) return <BookingActionDialog board={board.data} booking={booking} action={action} onClose={onClose} />;
+  return <BoardWait title={`${action === 'reschedule' ? '改时间' : '记爽约'} · ${row.bookingNo}`} query={board} missing={!!board.data} onClose={onClose} />;
+}
+
+/** 一报多（TB5：原来在前台「预约」页头，挪到技师预约页头）：约正在看的那一天，过了的日子约今天，超出能约的天数约最远那一天 */
+export function TechBatchBookingDialog({ day, today, onClose }: { day: string; today: string; onClose: (createdOn: string | null) => void }) {
+  const board = useBookingBoard(today);
+  if (!board.data) return <BoardWait title="一报多 · 技师预约" query={board} missing={false} onClose={() => onClose(null)} />;
+  const lastDay = shiftDate(today, board.data.rules.maxDaysAhead);
+  const date = day < today ? today : day > lastDay ? lastDay : day;
+  return <BatchBookingDialog board={board.data} date={date} lastDay={lastDay} onClose={onClose} />;
 }

@@ -55,7 +55,9 @@ export async function techBookingRows(db: Db, from: string, to: string, id?: num
     SELECT b.id, b.booking_no, b.source, b.status, b.stage, b.booking_type, b.guest_name, b.guest_phone, m.name AS member_name, b.tag_code,
            b.technician_id, t.tech_no, t.name AS tech_name, t.group_id, b.item_id, i.name AS item_name, b.item_tier,
            b.starts_at, b.ends_at, b.business_date::text AS business_date, b.note, b.credit_no, b.credit_name, st.display_name AS created_by_name,
-           b.paid_at, b.accepted_at, b.confirmed_at, b.arrived_at, b.cancel_reason, b.version
+           b.paid_at, b.accepted_at, b.confirmed_at, b.arrived_at, b.cancel_reason, b.version,
+           -- 已到店的派了哪一钟（与前台预约看板同一个取法，bookings.ts）：没派的页面给「去派钟」（店主 2026-12-14 TB5）
+           (SELECT s.session_no FROM technician_sessions s WHERE s.booking_id = b.id AND s.status IN ('waiting', 'serving', 'done') ORDER BY s.id DESC LIMIT 1) AS session_no
     FROM bookings b JOIN staff st ON st.id = b.created_by
     LEFT JOIN members m ON m.id = b.member_id LEFT JOIN technicians t ON t.id = b.technician_id LEFT JOIN service_items i ON i.id = b.item_id
     WHERE b.kind = 'technician' AND b.store_id = ${currentStoreId()}

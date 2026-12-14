@@ -224,7 +224,7 @@ describe('8.1.37：只有「餐饮台账」也进得了餐饮（Codex 审查 f26
   });
 });
 
-describe('技师预约挪到钟房（店主 2026-12-14《技师预约功能需求》，docs/TECH_1213.md 第 10 节，TB1–TB2）', () => {
+describe('技师预约挪到钟房（店主 2026-12-14《技师预约功能需求》，docs/TECH_1213.md 第 10 节，TB1–TB2、TB5）', () => {
   it('技师组里排在上钟轮播与技师管理之间；地址属于技师组、按「技师预约」准入；技师功能没开不显示', () => {
     const perms: Permission[] = [...OWNER, 'booking.technician'];
     const tech = visibleStoreNav(canOf(perms), session({ permissions: perms })).find((d) => d.key === 'technicians')!;
@@ -235,7 +235,7 @@ describe('技师预约挪到钟房（店主 2026-12-14《技师预约功能需�
       expect(storeDomainOf(path), path).toBe('technicians');
       expect(storePageOf(path)?.label, path).toBe('技师预约');
     }
-    // 前台「预约」照旧在前台组（派对房、客房与技师的预约看板，TB3）
+    // 前台「预约」照旧在前台组，只剩派对房、客房（TB5：技师预约从那里撤掉）
     expect(storeDomainOf('/crm/bookings')).toBe('frontdesk');
     expect(storePageOf('/crm/bookings')?.label).toBe('预约');
     // 准入：要「技师预约」；只有派对房、客房的「预约」进不去
@@ -265,5 +265,19 @@ describe('技师预约挪到钟房（店主 2026-12-14《技师预约功能需�
     expect(leadNav.items.map((i) => i.to)).toContain('/crm/tech-bookings');
     expect(storePageDenied('/crm/tech-bookings', canOf(lead))).toBe(false);
     expect(storePageDenied('/crm/tech-bookings', canOf(staff))).toBe(true);
+  });
+
+  it('前台「预约」只要「预约」权限：只有「技师预约」的（保健部负责人）前台组里没有「预约」、进不去（TB5）', () => {
+    const lead = positionDefaults('wellness.lead', ALL_PERMISSIONS);
+    expect(lead).not.toContain('booking.manage');
+    const items = visibleStoreNav(canOf(lead), session({ permissions: lead })).flatMap((d) => d.items);
+    expect(items.map((i) => i.to)).not.toContain('/crm/bookings');
+    expect(items.map((i) => i.to)).toContain('/crm/tech-bookings');
+    expect(storePageDenied('/crm/bookings', canOf(['booking.technician']))).toBe(true);
+    expect(storePageDenied('/crm/bookings', canOf(['booking.manage']))).toBe(false);
+    // 前厅部负责人两项都有：前台组「预约」（派对房、客房）与技师组「技师预约」都在
+    const front = positionDefaults('front.lead', ALL_PERMISSIONS);
+    const frontItems = visibleStoreNav(canOf(front), session({ permissions: front })).flatMap((d) => d.items);
+    expect(frontItems.map((i) => i.to)).toEqual(expect.arrayContaining(['/crm/bookings', '/crm/tech-bookings']));
   });
 });

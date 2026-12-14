@@ -3,7 +3,17 @@
 
 import { describe, expect, it } from 'vitest';
 import { CLIENT_ERROR_CODES } from '../src/shared/error-codes';
-import { CASH_RULES_STALE_CODES, isCashierApproval, isTrustedPending, opsPath, pendingFor, ROOM_WAIT_URL, roomWaitRequest, type FrontdeskPendingOp } from '../src/client/features/frontdesk/pending';
+import {
+  CASH_RULES_STALE_CODES,
+  isCashierApproval,
+  isTechBookingOp,
+  isTrustedPending,
+  opsPath,
+  pendingFor,
+  ROOM_WAIT_URL,
+  roomWaitRequest,
+  type FrontdeskPendingOp,
+} from '../src/client/features/frontdesk/pending';
 
 describe('结果待确认的查回、作废地址', () => {
   it('点单页的下单走 /api/dining/ops；前台加项目、桌台点单、发牌照旧走 /api/frontdesk/ops', () => {
@@ -37,6 +47,22 @@ describe('结果待确认的查回、作废地址', () => {
     expect(pendingFor(list, 'cashier_void_approve', null, { checkoutId: 4 })?.key).toBe('v');
     expect(pendingFor(list, 'cashier_void_approve', null, { checkoutId: 3 })).toBeUndefined();
     expect(opsPath(list[1]!)).toBe('/api/frontdesk/ops/v');
+  });
+
+  it('技师预约的「去处理」回技师预约页（店主 2026-12-14 TB5）：记了 bookingPage 的；旧记录按地址、按新建的种类认；派对房、客房回前台「预约」', () => {
+    const op = (type: FrontdeskPendingOp['type'], url: string, body: unknown = {}, bookingPage?: 'tech') => ({ type, url, body, bookingPage });
+    // 技师预约页发起的：新建、下一步、到店 / 取消 / 确认（走 /api/bookings/:id/change）、改时间、记爽约、一报多
+    expect(isTechBookingOp(op('booking_create', '/api/tech-bookings', {}, 'tech'))).toBe(true);
+    expect(isTechBookingOp(op('booking_change', '/api/bookings/7/change', { action: 'arrive' }, 'tech'))).toBe(true);
+    // 没记 bookingPage 的旧记录：技师预约的地址、一报多、新建技师预约
+    expect(isTechBookingOp(op('booking_change', '/api/tech-bookings/7/step'))).toBe(true);
+    expect(isTechBookingOp(op('booking_create', '/api/bookings/batch'))).toBe(true);
+    expect(isTechBookingOp(op('booking_create', '/api/bookings', { kind: 'technician' }))).toBe(true);
+    // 前台「预约」的派对房、客房照旧回前台
+    expect(isTechBookingOp(op('booking_create', '/api/bookings', { kind: 'space' }))).toBe(false);
+    expect(isTechBookingOp(op('booking_change', '/api/bookings/8/change', { action: 'cancel' }))).toBe(false);
+    // 不是预约的不算
+    expect(isTechBookingOp(op('technician_state', '/api/tech-bookings', {}, 'tech'))).toBe(false);
   });
 
   it('结账因港元规则变了被拒（汇率改了、停收港元）：重新取收银台规则（8.2.30 Codex 审查 1d6d77e）', () => {

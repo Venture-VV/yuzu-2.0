@@ -316,6 +316,13 @@ describe('预约技师（第 5 条）', () => {
     const ok = await arrive(b, tag!.code);
     expect(ok.status, JSON.stringify(ok.body)).toBe(200);
     expect(ok.body.status).toBe('arrived');
+    // 店主 2026-12-14（TB5）：技师预约页给已到店的写派了哪一钟——没派的为空（页面给「去派钟」），按预约派了以后是那一钟的单号
+    const listed = async () => (await api<TechBookingList>(ctx.app, ctx.owner, 'GET', `/api/tech-bookings?from=${tomorrow}&to=${tomorrow}`)).body.rows.find((x) => x.id === b.id)!;
+    expect((await listed()).sessionNo).toBeNull();
+    const d = await dispatch({ visitId: visit, itemId: spa, technicianId: tech['71'], callType: 'designated', expectedTotal: 39800, bookingId: b.id });
+    expect(d.status, JSON.stringify(d.body)).toBe(200);
+    const [session] = await ctx.sql<{ sessionNo: string }[]>`SELECT session_no FROM technician_sessions WHERE booking_id = ${b.id}`;
+    expect((await listed()).sessionNo).toBe(session!.sessionNo);
   });
 
   it('技师邀约跳过接单；不先付款的到店、店外从待接单开始；列表按日期、带组别与技师；最多查 92 天', async () => {
