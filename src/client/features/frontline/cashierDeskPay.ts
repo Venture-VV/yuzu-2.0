@@ -10,7 +10,7 @@ import type { CheckoutCouponOption } from '@shared/coupons';
 import type { CheckoutMethod, CheckoutPreview } from '@shared/checkout';
 import type { MemberAvailable } from '@shared/frontdesk';
 import { checkoutRoundOff, checkoutServiceFee, withServiceFees, type RoundOffPlan, type ServiceFeePlan } from '@shared/frontdesk-billing';
-import type { TagDeposit } from '@shared/tag-deposit';
+import { waivedOf, type TagDeposit } from '@shared/tag-deposit';
 import type { PayMember, PayRow } from '../frontdesk/payments';
 import type { StagedCoupon, StagedReduce } from './cashierDeskModel';
 
@@ -111,7 +111,7 @@ export function seedPresets(
     const pays = [...round.pays, ...out.map(([method, amount]) => ({ method, amount }))];
     const fee = checkoutServiceFee(round.fee, pays);
     left += fee.amount;
-    left -= checkoutRoundOff(due + fee.amount, pays, withServiceFees(round.plan, fee.byVisit)).amount;
+    left -= checkoutRoundOff(due + fee.amount, pays, withServiceFees(round.plan, fee.byVisit), waivedOf(p.deposits)).amount; // CX95：团员结账已抹的零头
   }
   for (const d of p.deposits ?? []) {
     if (d.method === 'wallet') continue;
@@ -164,7 +164,7 @@ export function serviceFeeView(
  * due 是应收（不含服务费）− 单项打折；没取到核对为 0
  */
 export function stagedCharges(
-  p: Pick<CheckoutPreview, 'roundOff' | 'serviceFee'> | null | undefined,
+  p: (Pick<CheckoutPreview, 'roundOff' | 'serviceFee'> & { deposits?: TagDeposit[] }) | null | undefined,
   due: number | null,
   s: {
     autoDiscount: { amount: number } | null;
@@ -181,7 +181,8 @@ export function stagedCharges(
     ...(s.reduce ? [{ method: 'discount', amount: s.reduce.amount }] : s.perkCoupon ? [{ method: 'store_coupon', amount: s.perkCoupon.amount }] : []),
   ];
   const fee = checkoutServiceFee(p.serviceFee, pays);
-  const roundOff = checkoutRoundOff(due + fee.amount, pays, withServiceFees(p.roundOff, fee.byVisit)).amount;
+  // CX95：押着的团员预付上记的零头（团员结账时已抹）算进这次的抹零
+  const roundOff = checkoutRoundOff(due + fee.amount, pays, withServiceFees(p.roundOff, fee.byVisit), waivedOf(p.deposits)).amount;
   return { serviceFee: fee.amount, serviceFeeBase: fee.base, roundOff };
 }
 

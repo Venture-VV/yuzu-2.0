@@ -28,6 +28,7 @@ import { MATE_CHOICE_LABELS } from './cashierDeskTeam';
 import type { CashierDeskAway } from './cashierDeskAway';
 import { AwaySideList, AwaySideToggle } from './CashierDeskAwayList';
 import type { TeamLeavePlan } from '@shared/group-reception';
+import { leaveCollectOf, leaveRoundOffText } from './cashierDeskTeamLeave';
 
 /** 一张在店手牌的风险：「挂账多」的门槛跟后台「客人规则」走（收银台抢救 2026-12-05，原来写死 ¥2,000）；取不到时按默认规则 */
 /** 团队套餐抵掉的门票（含并进门票的畅玩券，店主 2026-12-11 TD7、TD12）：没有为 0 */
@@ -679,7 +680,7 @@ export function CashierDeskReceipt({
                 {leave === 'loading' ? (
                   <span className="text-[13px] text-ink-3">算着…</span>
                 ) : (
-                  <Money cents={leave ? leave.needPrepay : (dueWithStays(dueShown, payIds.length, stays) ?? dueShown ?? 0)} className="text-[15px] font-bold" />
+                  <Money cents={leave ? leaveCollectOf(leave) : (dueWithStays(dueShown, payIds.length, stays) ?? dueShown ?? 0)} className="text-[15px] font-bold" />
                 )}
               </span>
             )}
@@ -689,7 +690,7 @@ export function CashierDeskReceipt({
             <p className="mt-0.5 text-right text-[12px] text-ink-3">
               {/* CX89：团员结账只收自己付的，不写整张单的应收 */}
               {leave && leave !== 'loading' ? (
-                `自己付的 ${formatYuan(leave.needPrepay)} · 挂主的 ${formatYuan(leave.masterAmount)} 转给主手牌`
+                `自己付的 ${formatYuan(leave.needPrepay)}${leaveRoundOffText(leave)} · 挂主的 ${formatYuan(leave.masterAmount)} 转给主手牌`
               ) : (
                 <>
                   应收 {dueShown !== null ? formatYuan(dueShown + staysTotal) : '—'}
@@ -726,6 +727,12 @@ function LeaveReceipt({ leave }: { leave: TeamLeavePlan | 'loading' }) {
             </span>
             <Money cents={s.selfAmount} />
           </div>
+          {(s.selfFee ?? 0) > 0 && (
+            <div className="flex items-baseline justify-between gap-2 text-[12px] text-ink-3" data-testid={`receipt-leave-fee-${s.tagCode}`}>
+              <span>其中服务费（自己付的部分）</span>
+              <Money cents={s.selfFee!} />
+            </div>
+          )}
           <div className="flex items-baseline justify-between gap-2 text-[12px] text-ink-3">
             <span>转给主手牌{s.dealPrice != null && `（含团队套餐 1 份 ${formatYuan(s.dealPrice)}）`}</span>
             <Money cents={s.masterAmount} />

@@ -10,6 +10,8 @@ import { formatYuan } from '@shared/money';
 import type { CheckoutDetail } from '@shared/checkout';
 import type { PrepayQuote, TagDeposit } from '@shared/tag-deposit';
 import { api } from '../../lib/api';
+import type { useToast } from '../../components/Toast';
+import type { Ask } from './cashierDeskModel';
 
 export interface StayLine {
   visitId: number;
@@ -70,6 +72,28 @@ export function cashReturnsOf(deposits: readonly TagDeposit[] | undefined, offse
     const surplus = d.amount - (offsets.get(d.depositNo) ?? 0);
     return surplus > 0 ? [{ depositNo: d.depositNo, payerNote: d.payerNote, surplus }] : [];
   });
+}
+
+/**
+ * CX13：别人付的现金类预付多出来要当面退，结账前问一句退给了谁（从 CashierDeskPage 的结账搬出来）。
+ * 没有多出来的返回 undefined；问了没写（或少于 2 个字）提示一句、返回 null（这次先不结）
+ */
+export async function askDepositReturn(
+  deposits: readonly TagDeposit[] | undefined,
+  offsets: ReadonlyMap<string, number>,
+  askFor: (a: Omit<Ask, 'resolve'>) => Promise<string | null>,
+  toast: ReturnType<typeof useToast>,
+): Promise<string | undefined | null> {
+  const returns = cashReturnsOf(deposits, offsets);
+  if (!returns.length) return undefined;
+  const t = await askFor({
+    title: '多出的预付退给谁',
+    prompt: `${returns.map((r) => `${r.depositNo}（${r.payerNote}）多 ${formatYuan(r.surplus)}`).join('；')}：当面退现金，写一句退给了谁`,
+    placeholder: '例如：退给 A8075 本人',
+  });
+  if (t && t.trim().length >= 2) return t.trim().slice(0, 64);
+  toast({ tone: 'info', title: '没写退给谁，先不结', body: '多出的预付是别人付的，要写一句退给了谁（至少 2 个字）' });
+  return null;
 }
 
 /**
