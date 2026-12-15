@@ -240,7 +240,7 @@ describe('改动分级', () => {
 
 describe('挑用例', () => {
   it('高风险：全量，四个 job 都跑', () => {
-    for (const file of ['src/server/modules/wallet.ts', 'src/server/cli.ts', 'src/server/cli/arguments.ts', 'src/server/cli/database.ts']) {
+    for (const file of ['src/server/modules/wallet.ts', 'src/server/cli.ts', 'src/server/cli/arguments.ts', 'src/server/cli/database.ts', 'src/server/cli/demo.ts']) {
       const r = plan([file]);
       expect(r.full, file).toBe(true);
       expect(r.integration.all && r.e2e.all).toBe(true);

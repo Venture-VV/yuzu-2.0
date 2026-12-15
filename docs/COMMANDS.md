@@ -5,6 +5,8 @@
 
 源码检出后运行 `node --import tsx src/server/cli.ts --help` 查看运维命令。构建后用 `node dist/server/cli.js --help`。例如 `node dist/server/cli.js demo-reset --help` 只显示参数和限制，不读环境配置、不连库，也不执行重建。
 
+新增命令时先在 `src/server/cli/arguments.ts` 写用法。需要数据库的命令在 `cli/database.ts` 登记，按职责在 `store`、`prepare`、`demo`、`imports`、`blobs` 或 `reports` 模块实现。入口统一处理门店选择和关闭连接。离线命令从 `src/server/cli.ts` 进入，不加载数据库处理模块。改好运行 `node scripts/yuzu.mjs test tests/cli-help.test.ts tests/test-plan.test.ts`。
+
 ## 1. 检查、构建与测试
 
 ```bash

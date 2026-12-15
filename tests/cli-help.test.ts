@@ -2,11 +2,13 @@ import { execFile } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import { expect, it } from 'vitest';
+import { databaseCommands } from '../src/server/cli/database';
 import { usage } from '../src/server/cli/arguments';
 
 it('运维命令各有一条用法，问重建命令的用法不读取配置或操作数据库', async () => {
-  const sources = await Promise.all(['cli.ts', 'cli/database.ts'].map((file) => readFile(new URL('../src/server/' + file, import.meta.url), 'utf8')));
-  const commands = sources.flatMap((source) => [...source.matchAll(/^\s*case '([a-z][a-z-]+)':/gm)].map((match) => match[1]!));
+  const entry = await readFile(new URL('../src/server/cli.ts', import.meta.url), 'utf8');
+  const offline = [...entry.matchAll(/^\s*case '([a-z][a-z-]+)':/gm)].map((match) => match[1]!);
+  const commands = [...offline, ...databaseCommands.keys()];
   const listed = usage()
     .split('\n')
     .filter((line) => /^[a-z][a-z-]+$/.test(line));
