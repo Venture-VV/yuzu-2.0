@@ -445,4 +445,20 @@ test('只填桌号的单晚到（#332 buffet-order-stale-session）', async ({ s
     expect((await order('Z2', undefined)).status).toBe(200);
     expect((await order('Z2', seen.checkedAt, randomUUID(), seen.tableRevision)).status).toBe(200);
   });
+  await step('核对桌号后换台：旧单不跟到新桌，也不重新开出已经换走的空桌', async () => {
+    const from = await check('Z2');
+    const to = await check('Z1');
+    expect(to.guest?.table?.sessionNo).toBeNull();
+    const [session] = await openSessionOf(table.Z2!);
+    const before = (await detail(session!.id)).lines;
+    const moved = await api(ctx.app, ctx.clerk, 'POST', `/api/dining/tables/sessions/${session!.id}/move`, { toTableId: table.Z1, reason: '两位客人换桌' });
+    expect(moved.status, JSON.stringify(moved.body)).toBe(200);
+    expect(code(await order('Z2', from.checkedAt, randomUUID(), from.tableRevision))).toBe('TABLE_TURNED_OVER');
+    expect(await openSessionOf(table.Z2!)).toHaveLength(0);
+    expect(code(await order('Z1', to.checkedAt, randomUUID(), to.tableRevision))).toBe('TABLE_TURNED_OVER');
+    expect((await detail(session!.id)).lines).toEqual(before);
+    const now = await check('Z1');
+    expect((await order('Z1', now.checkedAt, randomUUID(), now.tableRevision)).status).toBe(200);
+    expect((await detail(session!.id)).lines).toHaveLength(before.length + 1);
+  });
 });
