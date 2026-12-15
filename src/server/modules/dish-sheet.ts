@@ -6,9 +6,10 @@
 //     档口1 = 现在实际出到的档口（跟分组默认档口走的照它），档口2、3 = 同时出单档口；售价 = 默认档的价（几档不一样的列进「算不出来」）。
 //     只导在售的菜：表就是在卖的菜单（下架的、导入的草稿不在表里）；
 //   · 上传：先核对、列变更清单（只读），有一处问题整份不生效；确认后一次生效（新增、修改、表里没有的停售、重新上架，SM21），
-//     留一份上传前的样子，能整份退回上一份（SM9）。第 1 批只把表写进现有的设置（菜品、限定分区、同时出单档口、售卖餐段、小分类名单），
-//     点单照旧按这些设置核对；「分类在哪能点」等几张卡第 3 批才删（勾了但那里设了不能点的，预览里提醒）；
-//   · 出餐位置的「其他包房」第 2 批起房态点单才按它核对，第 1 批只记下来。
+//     留一份上传前的样子，能整份退回上一份（SM9）；
+//   · 第 2 批（SM28「更新版本就换」）：出餐位置（含「其他包房」）写进每道菜自己的出餐位置（dish-locations.ts），点单按它核对。
+//     应用启动时 ensureDishLocations 换算一次：按当时实际生效的「分类在哪能点」×「能点的分区」×「房态点单能点的分类」算出每道菜的位置，
+//     与默认不一样的才存（换算前后点单结果不变）；还没换算的门店第一次上传时先换算。
 //
 // 加锁（docs/LOCKING.md「菜品管理」）：操作编号 →「菜品维护」咨询锁（runDishOp）→ 价目表（lockDishCatalog）→ 菜品行（id 升序）→
 // 规则锁（小分类名单）→ 门店的「分区」锁（限定分区）→ 菜品草稿那一行设置（最后）；锁住以后按同一份代码重算，摘要对不上 IMPORT_CHANGED。
@@ -62,8 +63,10 @@ import {
 } from '@shared/dish-sheet';
 import { DISH_DRAFT_PRICE, DISH_OUTLET_PERMISSIONS, DISH_PRICE_PERMISSION, MAX_DISH_NAME } from '@shared/dishes';
 import { can } from '@shared/permissions';
+import { defaultRooms, defaultZoneAllowed, type DishLocation } from '@shared/dish-locations';
+import { effectiveAccess, isCategoryAccess } from '@shared/menu-rules';
 import { isRoomOrderOutlet, roomOrderCategoryOf as roomOrderCategoryOfDish } from '@shared/room-orders';
-import type { Db, Tx } from '../db';
+import type { Db, Sql, Tx } from '../db';
 import { guardAny } from '../auth/guard';
 import { writeAudit } from '../lib/audit';
 import { ctxOf, type Actor, type Deps, type OpContext } from '../lib/context';
@@ -71,8 +74,9 @@ import { conflict, notFound, unprocessable } from '../lib/errors';
 import { hashRequest } from '../lib/idempotency';
 import { lockSettings } from '../lib/rule-settings';
 import { readSheet } from '../lib/sheet-read';
-import { currentStoreId, DEFAULT_STORE_ID } from '../lib/store-context';
+import { currentStoreId, DEFAULT_STORE_ID, forEachStore } from '../lib/store-context';
 import { settingRow, upsertSetting } from '../lib/store-settings';
+import { withTx } from '../lib/tx';
 import { parse } from '../lib/validate';
 import { buildWorkbook, colName, type WbCell, type WbSheet } from '../lib/xlsx';
 import { loadDiningRules } from './dining';
@@ -80,10 +84,11 @@ import { saleWindowsOf } from './dining-v8139';
 import { groupStationOverrides, pinnedForStation } from './dining-v8224';
 import { lockZones } from './dining-zones';
 import { loadDishDrafts, writeDishDrafts } from './dish-drafts';
+import { loadDishLocations, saveDishLocations, writeDishLocations, type DishLocations } from './dish-locations';
 import { printStationsOf, writePrintStations } from './dish-print-stations';
 import { writeSalePeriods } from './dish-sale-fields';
-import { loadDishZoneLimits, writeDishZoneLimits } from './dish-zones';
-import { assertOutlet, changeDishPriceTx, createDishTx, lockItems, runDishOp, setDishActiveTx } from './dishes';
+import { loadDishZoneLimits } from './dish-zones';
+import { assertOutlet, changeDishPriceTx, createDishTx, lockDishLedger, lockItems, runDishOp, setDishActiveTx } from './dishes';
 import { assertNotPriceLinked, lockDishCatalog, writeBackDishName, writeBackNewDish, type DishCatalog } from './price-catalog';
 import { skuCodesOf } from './product-sku-codes';
 import { syncProductLibrary } from './product-library';
@@ -117,8 +122,10 @@ interface DishNow {
   meals: MealPeriodKey[];
   /** 存着的售卖餐段（null = 不按餐段卖） */
   salePeriods: string[] | null;
-  /** 勾了的出餐位置（分区编号，不含合成「其他包房」的那个分区） */
+  /** 勾了的出餐位置（在用的分区编号，不含合成「其他包房」的那个分区）——表里的那几格 */
   zoneIds: number[];
+  /** 能点的分区（停用的也算，不含「其他包房」那个分区）：换算、上传时停用分区上的照原样留着 */
+  locZoneIds: number[];
   rooms: boolean;
   price: number;
   prices: TierPrice[];
@@ -142,6 +149,8 @@ interface SheetState {
   /** 存着的「其他包房」（店里传过表以后有） */
   storedRooms: Map<number, boolean>;
   limits: Map<number, number[]>;
+  /** 已按表点单的门店：每道菜自己的出餐位置；null = 还没换算（按老规则推算） */
+  locations: DishLocations | null;
   /** 分区编号 → 点单分类 → 能不能点（设过的格子） */
   cells: Map<number, Map<string, string>>;
 }
@@ -205,7 +214,7 @@ export async function loadSheetState(db: Db): Promise<SheetState> {
     WHERE NOT i.technician_required AND i.dish_deleted_at IS NULL
     ORDER BY i.id`;
   const ids = rows.map((r) => Number(r.id));
-  const [stationRows, zoneRows, codes, overrides, co, windows, limits, storedRooms, drafts, cellRows, roomCfg] = await Promise.all([
+  const [stationRows, zoneRows, codes, overrides, co, windows, limits, storedRooms, drafts, cellRows, roomCfg, locations] = await Promise.all([
     db<{ id: number; name: string; active: boolean; outlet: string | null }[]>`SELECT id, name, active, outlet FROM kitchen_stations ORDER BY sort_order, id`,
     db<ZoneNow[]>`SELECT id, name, active, buffet FROM dining_zones WHERE store_id = ${currentStoreId()} ORDER BY sort_order, id`,
     skuCodesOf(db, 'service_item'),
@@ -217,10 +226,13 @@ export async function loadSheetState(db: Db): Promise<SheetState> {
     loadDishDrafts(db),
     db<{ zoneId: number; slot: string; access: string }[]>`SELECT zone_id, slot, access FROM dining_category_rules WHERE store_id = ${currentStoreId()}`,
     db<{ outlet: string; categories: string[] | null }[]>`SELECT outlet, categories FROM room_order_outlets WHERE store_id = ${currentStoreId()}`,
+    loadDishLocations(db),
   ]);
   const allZones = zoneRows.map((z) => ({ ...z, id: Number(z.id) }));
   const roomsZone = allZones.find((z) => z.name === DISH_SHEET_ROOMS) ?? null;
   const zones = allZones.filter((z) => z.active && z.id !== roomsZone?.id);
+  const locZones = allZones.filter((z) => z.id !== roomsZone?.id);
+  const activeIds = new Set(zones.map((z) => z.id));
   const cells = new Map<number, Map<string, string>>();
   for (const c of cellRows) {
     const m = cells.get(Number(c.zoneId)) ?? new Map<string, string>();
@@ -262,24 +274,34 @@ export async function loadSheetState(db: Db): Promise<SheetState> {
       if (meals.length === 0) meals = [...MEAL_PERIOD_KEYS];
       notes.push('原来按自定钟点卖，表里按重叠的餐段勾的；不改这几格，上传后照旧按自定钟点卖');
     } else meals = [...MEAL_PERIOD_KEYS];
-    // 出餐位置：限定的分区 ∩「分类在哪能点」里能点的（自助位置「收钱，记手牌」没做，算不能点）
-    const limit = limits.get(id);
-    const allowedIn = (z: ZoneNow) => {
-      if (limit && !limit.includes(z.id)) return false;
-      const stored = cells.get(z.id)?.get(slotKey(slot));
-      const access = stored ?? (z.buffet && slot.outlet !== 'restaurant' ? 'off' : 'on');
-      if (z.buffet && access === 'charge') notes.push(`「${z.name}」里设的是「收钱，记手牌」（还没做，现在点不了），表里没勾`);
-      return access === 'on';
-    };
-    const zoneIds = zones.filter(allowedIn).map((z) => z.id);
-    // 其他包房：存过的照存的；没存过的按房态点单能点的分类（餐厅的菜房态点单点不了）；叫「其他包房」的分区能点也算（SM27）
-    const derived = isRoomOrderOutlet(slot.outlet) && (roomCats(slot.outlet) === null || roomCats(slot.outlet)!.includes(roomOrderCategoryOfDish({ group: slot.group, category: r.category })));
-    const fromZone = roomsZone ? allowedIn(roomsZone) : false;
-    const stored = storedRooms.get(id);
-    const roomBase = stored ?? derived;
-    if (roomsZone && stored === undefined && derived !== fromZone)
-      notes.push(`「${DISH_SHEET_ROOMS}」原来分区与房间不一样（${fromZone ? '分区里能点、房间里不能点' : '房间里能点、分区里不能点'}），表里按勾了算`);
-    const rooms = roomBase || fromZone;
+    // 出餐位置。已按表点单的门店：每道菜自己存的（没写的照默认）
+    let locZoneIds: number[];
+    let rooms: boolean;
+    if (locations) {
+      const loc: DishLocation | undefined = locations.get(id);
+      locZoneIds = loc?.zones ? locZones.filter((z) => loc.zones!.includes(z.id)).map((z) => z.id) : locZones.filter((z) => defaultZoneAllowed(slot.outlet, z.buffet)).map((z) => z.id);
+      rooms = loc?.rooms ?? defaultRooms(slot.outlet, roomsZone);
+    } else {
+      // 还没换算：限定的分区 ∩「分类在哪能点」里能点的（与 menu-rules.ts 下单核对同一个算法；自助位置「收钱，记手牌」没做，算不能点）
+      const limit = limits.get(id);
+      const allowedIn = (z: ZoneNow) => {
+        if (limit && !limit.includes(z.id)) return false;
+        const stored = cells.get(z.id)?.get(slotKey(slot));
+        const access = effectiveAccess(stored !== undefined && isCategoryAccess(stored) ? stored : undefined, slot, z.buffet);
+        if (z.buffet && access === 'charge' && z.active) notes.push(`「${z.name}」里设的是「收钱，记手牌」（还没做，现在点不了），表里没勾`);
+        return access === 'on';
+      };
+      locZoneIds = locZones.filter(allowedIn).map((z) => z.id);
+      // 其他包房：存过的照存的；没存过的按房态点单能点的分类（餐厅的菜房态点单点不了）；叫「其他包房」的分区能点也算（SM27）
+      const derived = isRoomOrderOutlet(slot.outlet) && (roomCats(slot.outlet) === null || roomCats(slot.outlet)!.includes(roomOrderCategoryOfDish({ group: slot.group, category: r.category })));
+      const fromZone = roomsZone ? allowedIn(roomsZone) : false;
+      const stored = storedRooms.get(id);
+      const roomBase = stored ?? derived;
+      if (roomsZone && stored === undefined && derived !== fromZone)
+        notes.push(`「${DISH_SHEET_ROOMS}」原来分区与房间不一样（${fromZone ? '分区里能点、房间里不能点' : '房间里能点、分区里不能点'}），表里按勾了算`);
+      rooms = roomBase || fromZone;
+    }
+    const zoneIds = locZoneIds.filter((z) => activeIds.has(z));
     const prices = sortTiers(r.prices);
     const values = [...new Set(prices.map((p) => p.price))];
     const price = prices[0]?.price ?? 0;
@@ -306,6 +328,7 @@ export async function loadSheetState(db: Db): Promise<SheetState> {
       meals,
       salePeriods: periods,
       zoneIds,
+      locZoneIds,
       rooms,
       price,
       prices,
@@ -316,7 +339,7 @@ export async function loadSheetState(db: Db): Promise<SheetState> {
       notes,
     };
   });
-  return { stations, zones, allZones, roomsZone, outlets, rules, dishes, storedRooms, limits, cells };
+  return { stations, zones, allZones, roomsZone, outlets, rules, dishes, storedRooms, limits, cells, locations };
 }
 
 /** 表里一行的样子（现在的设置） */
@@ -655,10 +678,6 @@ function planSheet(s: SheetState, rows: DishSheetRow[], opts: { actor: Actor; ex
       if (!z) bad(`出餐位置「${zn}」现在没有了`);
       else zoneIds.push(z.id);
     }
-    // 只勾了「其他包房」、桌上一处都不勾：分区限制里「一处都不限」就是不限，这一批表示不了（第 2 批出餐位置自己存）
-    if (zoneIds.length === 0 && r.zones.length === 0 && r.rooms && !s.roomsZone && (!cur || cur.zoneIds.length > 0)) {
-      bad(`只勾了「${DISH_SHEET_ROOMS}」：桌上都不能点的这一种第 2 批才能设，这一批请至少勾一个桌的出餐位置`);
-    }
     // 档口：档口1 必填；停用的档口只有原来就挂着的能留
     const main = r.station ? stationByName(r.station) : undefined;
     if (!r.station) bad('档口1 必填（主档口）');
@@ -746,18 +765,6 @@ function planSheet(s: SheetState, rows: DishSheetRow[], opts: { actor: Actor; ex
         if (cur.draft) notes.push({ row: r.row, name: label, message: '是导入的草稿：先在菜品管理里补齐，再上架' });
         else write.active = true;
       }
-    }
-    // 勾了但「分类在哪能点」里设了不能点的：第 3 批删掉那张卡以前，那里照旧点不了
-    for (const id of zoneIds) {
-      const z = s.allZones.find((x) => x.id === id)!;
-      const stored = s.cells.get(id)?.get(slotKey(slot));
-      const access = stored ?? (z.buffet && slot.outlet !== 'restaurant' ? 'off' : 'on');
-      if (access !== 'on' && (!cur || !cur.zoneIds.includes(id))) {
-        notes.push({ row: r.row, name: label, message: `「${z.name}」在餐饮设置「分类在哪能点」里设了不能点，那张卡删掉以前那里还点不了` });
-      }
-    }
-    if (r.rooms && (!cur || !cur.rooms) && slot.outlet === 'restaurant' && !s.roomsZone) {
-      notes.push({ row: r.row, name: label, message: `「${DISH_SHEET_ROOMS}」先记下来，房态点单第 2 批起按这一列` });
     }
     if (!cur && r.price === null) notes.push({ row: r.row, name: label, message: '新菜没填售价：先记成草稿（不上架），补了价才能上架' });
     const kind: DishSheetChangeKind | null = !cur ? 'new' : write.active ? 'resume' : Object.values(write).some(Boolean) ? 'update' : null;
@@ -896,6 +903,51 @@ const ApplyInput = z.object({
   digest: z.string().regex(/^[0-9a-f]{64}$/, '摘要不对，请重新上传'),
 });
 
+/**
+ * 换成按表点单（SM28「更新版本就换」）：这家店还没有每道菜自己的出餐位置的，按此刻实际生效的老规则算一遍
+ * （loadSheetState 的推算，与导出的表一样），和默认不一样的才存；换算过的不再换。
+ * 事务里；调用方已取「菜品维护」咨询锁（启动时）或菜品行（上传时），这里取门店的「分区」锁。返回这一次换算了没有
+ */
+export async function ensureDishLocations(tx: Tx, staffId: number | null): Promise<boolean> {
+  await lockZones(tx);
+  if ((await loadDishLocations(tx)) !== null) return false;
+  const s = await loadSheetState(tx);
+  const locZones = s.allZones.filter((z) => z.id !== s.roomsZone?.id);
+  const map = new Map<number, DishLocation>();
+  for (const d of s.dishes) {
+    const def = locZones.filter((z) => defaultZoneAllowed(d.slot.outlet, z.buffet)).map((z) => z.id);
+    const loc: DishLocation = {};
+    if (def.length !== d.locZoneIds.length || def.some((z) => !d.locZoneIds.includes(z))) loc.zones = d.locZoneIds;
+    if (d.rooms !== defaultRooms(d.slot.outlet, s.roomsZone)) loc.rooms = d.rooms;
+    if (loc.zones !== undefined || loc.rooms !== undefined) map.set(d.id, loc);
+  }
+  await saveDishLocations(tx, map, staffId);
+  await writeAudit(tx, {
+    staffId,
+    action: 'dish_locations_converted',
+    targetType: 'dish',
+    detail: { summary: `换成按菜品表点单：${s.dishes.length} 道菜按原来的设置换算成出餐位置（${map.size} 道和默认不一样）`, dishes: s.dishes.length, explicit: map.size },
+  });
+  return true;
+}
+
+/**
+ * 应用启动时（开端口之前）每家店换算一次；出错只记一行、不拦启动——没换算的门店照旧按老规则核对，下一次启动或第一次上传菜品表时再换
+ */
+export async function convertDishLocationsAtStartup(sql: Sql, log: (msg: string) => void, onError: (msg: string, error: unknown) => void): Promise<void> {
+  try {
+    await forEachStore(sql, async (storeId) => {
+      const done = await withTx(sql, async (tx) => {
+        await lockDishLedger(tx);
+        return ensureDishLocations(tx, null);
+      });
+      if (done) log(`菜品出餐位置：门店 ${storeId} 换成按菜品表点单（按原来的设置换算，点单结果不变）`);
+    });
+  } catch (error) {
+    onError('菜品出餐位置换算失败（这家店照旧按原来的设置核对，下次启动再换）', error);
+  }
+}
+
 /** 在锁里重算、对摘要、写进去；返回改了几道 */
 async function applyPlan(
   tx: Tx,
@@ -1010,31 +1062,19 @@ async function applyPlan(
       if (made) await tx`UPDATE service_items SET dish_sort = ${slotOrder(i.slot, nextOutlets) * 1000 + order.get(k)!} WHERE id = ${made.id}`;
     }
   }
-  // ③ 限定的分区（门店的「分区」锁）：全勾 = 不限；「其他包房」那个分区跟着这一列（SM27）
-  const zoneChanges = new Map<number, number[] | null>();
-  const allIds = s.allZones.map((z) => z.id);
-  const limitOf = (i: PlanItem) => {
-    const ids = [...i.zoneIds, ...(s.roomsZone && i.rooms ? [s.roomsZone.id] : [])];
-    const covers = s.allZones.filter((z) => z.active).every((z) => ids.includes(z.id));
-    return covers ? null : allIds.filter((id) => ids.includes(id));
-  };
+  // ③ 出餐位置（门店的「分区」锁）：写进每道菜自己的出餐位置（第 2 批，dish-locations.ts）；还没换算的门店先换算。
+  //    停用分区上原来能点的照原样留着（表里只有在用的位置）
+  const locChanges = new Map<number, { zones: number[]; rooms: boolean }>();
   for (const i of p.items) {
-    if (i.id === null || i.write.zones || (s.roomsZone && i.write.rooms)) {
+    if (i.id === null || i.write.zones || i.write.rooms) {
       const id = i.id ?? created.find((c) => c.row === i.row)!.id;
-      zoneChanges.set(id, limitOf(i));
+      const kept = (i.id === null ? [] : (byId.get(i.id)?.locZoneIds ?? [])).filter((z) => !s.zones.some((x) => x.id === z));
+      locChanges.set(id, { zones: [...i.zoneIds, ...kept], rooms: i.rooms });
     }
   }
-  if (zoneChanges.size) {
-    await lockZones(tx);
-    await writeDishZoneLimits(tx, zoneChanges, ctx.actor.id);
-  }
-  // ④「其他包房」（房间）：按店存，第 2 批起房态点单按它
-  const roomChanges = p.items.filter((i) => i.id === null || i.write.rooms);
-  if (roomChanges.length) {
-    const next = Object.fromEntries([...(await ownRooms(tx))].map(([k, v]) => [String(k), v]));
-    for (const i of roomChanges) next[String(i.id ?? created.find((c) => c.row === i.row)!.id)] = i.rooms;
-    await upsertSetting(tx, DISH_ROOM_ORDERS_KEY, next, ctx.actor.id);
-  }
+  await lockZones(tx);
+  await ensureDishLocations(tx, ctx.actor.id);
+  await writeDishLocations(tx, locChanges, ctx.actor.id);
   // 改过的菜都推进版本（只改了出餐时间、同时出单档口、出餐位置的也算）：上传以前打开的编辑框再保存会被拒，不会把旧值写回去（Codex #589 P1）
   const touchedIds = p.items.filter((i) => i.id !== null && i.kind).map((i) => i.id!);
   if (touchedIds.length) await tx`UPDATE service_items SET updated_at = clock_timestamp() WHERE id = ANY(${touchedIds})`;

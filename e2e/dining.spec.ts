@@ -1,14 +1,16 @@
-// S5 餐饮第一步浏览器验收：后台建出品档口、把菜挂到档口、开启餐饮 → 限量（接口设）→ 点单页按手牌点菜（限量写剩几份）
+// S5 餐饮第一步浏览器验收：后台建出品档口、把菜挂到档口、开启餐饮 → 限量（接口设）→ 点单页按桌点菜（限量写剩几份）
 // → 厨房开始做、出餐、上菜、退菜（接口，限量份数加回）→ 沽清（接口设）后点单页点不了 → 账单里出品状态对。
 // 8.3.23 起旧版沽清、发卡台、收银台删了（店主 2026-12-03 QM9）：限量与沽清改用接口设，账单与结账核对不再在旧版页面上看。
 // 8.3.24 起旧版点单、厨房出品删了（QM10）：点单在新版上点；厨房、上菜、退菜用接口（新版各自的用例见 frontline-kitchen / frontline-tablet.spec.ts），
 // 口味备注、出品口切换、已点菜品的列表见 frontline-order.spec.ts；服务端的规则见 tests/dining.test.ts。
 // 依赖四套演示数据（仅独立演示库）；账号：店主 linlan、前台 xiaozhou，密码 yuzu2026。
 // 专用菜品与档口（E2E 开头）留着下次沿用；结束时关闭餐饮功能、取消沽清，可重复执行。
+// 菜品 SKU 表第 2 批（SM17）：点单页只刷手牌不能点餐厅的菜，要先开台、在桌上点——主流程在一张专用桌上点（e2e/dining-table.ts）。
 import { randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
 import type { DiningAdmin, DiningMenu, KitchenBoard } from '../src/shared/dining';
 import { formatYuan } from '../src/shared/money';
+import { closeOrderTable, ensureOrderTable } from './dining-table';
 import { clickNav } from './nav';
 import { passPortal } from './portal';
 
@@ -80,6 +82,7 @@ test.describe('S5 餐饮', () => {
 
   test('后台建档口、挂菜、开启 → 限量 → 点单 → 厨房出餐 → 上菜 → 退菜 → 沽清 → 账单', async ({ page }) => {
     await login(page, 'linlan');
+    let table: { name: string; sessionId: number } | null = null;
     try {
       // ① 店主：专用菜品（没有就建）；后台「餐饮」里建档口、把菜挂到档口、开启餐饮（规则先恢复默认）
       for (const d of DISHES) {
@@ -129,17 +132,12 @@ test.describe('S5 餐饮', () => {
       await page.getByTestId('subnav-dishes').click();
       await expect(page).toHaveURL(/\/admin\/dining\/dishes$/);
       for (const d of DISHES) await expect(page.getByTestId(`dish-row-${d.name}`)).toBeVisible();
+      // ② 一张专用桌开台（店主，接口）：餐厅的菜要先开台、在桌上点（菜品 SKU 表第 2 批 SM17）
+      table = await ensureOrderTable(page.request, 'E2E点单桌', { guestLabel: 'E2E 点单客人' });
+      const tableBill = `/api/dining/tables/sessions/${table.sessionId}`;
       await page.request.post('/api/auth/logout');
-
-      // ② 前台：接待一位男宾；主导航有「餐饮」
+      // 前台：主导航有「餐饮」
       await login(page, 'xiaozhou');
-      const board = await getJson<{ tags: BoardTag[] }>(page, '/api/frontdesk/board');
-      const tag = board.tags
-        .filter((t) => t.zone === 'male' && t.kind === 'normal' && t.active && !t.locked && !t.visit)
-        .map((t) => t.code)
-        .reverse()[0]!;
-      await send(page, 'post', '/api/frontdesk/checkins', { clientKey: randomUUID(), guests: [{ tagCode: tag, zone: 'male', guestLabel: 'E2E 点单客人' }] });
-      const visitId = (await getJson<{ tags: BoardTag[] }>(page, '/api/frontdesk/board')).tags.find((t) => t.code === tag)!.visit!.id;
       // ③ 柠檬茶今天限量 2 份（上一轮留下的先取消）。8.3.23 起旧版沽清删了（店主 2026-12-03 QM9）：限量用接口设，新版沽清页见 frontline-soldout.spec.ts
       const teaId = (await getJson<DiningMenu>(page, '/api/dining/menu')).dishes.find((d) => d.name === TEA.name)!.id;
       await send(page, 'put', `/api/kitchen/limits/${teaId}`, { remaining: null });
@@ -148,7 +146,7 @@ test.describe('S5 餐饮', () => {
       const hotId = menu0.dishes.find((d) => d.name === HOT.name)!.id;
 
       // ④ 点单（8.3.24 起点单是新版、旧版删了，店主 2026-12-03 QM10；键盘的完整流程见 frontline-order.spec.ts）：侧栏「餐饮」落到点单，
-      //    敲牌号回车选中客人，搜菜点一下加进这一单（限量的写着剩几份），下单就是挂账
+      //    敲桌号回车选中这一桌，搜菜点一下加进这一单（限量的写着剩几份），下单就记到这桌的账单上
       await page.goto('/crm');
       await clickNav(page, '餐饮');
       await expect(page).toHaveURL(/\/crm\/dining\/order$/);
@@ -156,8 +154,8 @@ test.describe('S5 餐饮', () => {
       await expect(page.getByTestId('order-outlets').getByRole('tab').first()).toBeVisible();
       const input = page.getByTestId('order-input');
       await input.click();
-      await page.keyboard.type(tag, { delay: 40 });
-      await expect(input).toHaveValue(tag);
+      await page.keyboard.type(table.name, { delay: 40 });
+      await expect(input).toHaveValue(table.name);
       await page.keyboard.press('Enter');
       await expect(page.getByTestId('order-target')).toContainText('E2E 点单客人');
       for (const [id, initials] of [
@@ -172,10 +170,10 @@ test.describe('S5 餐饮', () => {
         if (id === teaId) await expect(page.getByTestId(`dish-${id}`)).toContainText('剩 2 份');
         await page.getByTestId(`dish-${id}`).click();
       }
-      await expect(page.getByTestId('order-go')).toContainText(`下单 2 道 · ${formatYuan(HOT.price + TEA.price)} · 挂手牌 ${tag}`);
+      await expect(page.getByTestId('order-go')).toContainText(`下单 2 道 · ${formatYuan(HOT.price + TEA.price)} · 记到桌 ${table.name}`);
       await page.getByTestId('order-go').click();
-      await expect(page.getByText(`已下单 2 道，挂到手牌 ${tag}`)).toBeVisible({ timeout: 30_000 });
-      let lines = (await getJson<{ lines: Line[] }>(page, `/api/frontdesk/visits/${visitId}`)).lines;
+      await expect(page.getByText(`已下单 2 道，记到桌 ${table.name}`)).toBeVisible({ timeout: 30_000 });
+      let lines = (await getJson<{ lines: Line[] }>(page, tableBill)).lines;
       expect(lines.filter((l) => l.source === 'dining').map((l) => [l.name, l.kitchen?.status])).toEqual([
         [HOT.name, 'queued'],
         [TEA.name, 'queued'],
@@ -189,13 +187,13 @@ test.describe('S5 餐饮', () => {
       await page.keyboard.press('Escape');
 
       // ⑤–⑥ 厨房开始做 → 出餐 → 上菜、柠檬茶退菜（接口；厨房屏、平板上菜的新版见 frontline-kitchen / frontline-tablet.spec.ts）：退菜按原份数加回
-      const kitchenOf = async () => (await getJson<KitchenBoard>(page, '/api/kitchen')).items.filter((k) => k.visitId === visitId);
+      const kitchenOf = async () => (await getJson<KitchenBoard>(page, '/api/kitchen')).items.filter((k) => k.tableSessionId === table!.sessionId);
       const hotItem = (await kitchenOf()).find((k) => k.name === HOT.name)!;
       await page.request.post('/api/auth/logout');
       await login(page, 'linlan');
       for (const action of ['start', 'done', 'serve'] as const) await send(page, 'post', `/api/kitchen/items/${hotItem.id}/${action}`, {});
       const teaLine = lines.find((l) => l.name === TEA.name)!;
-      await send(page, 'post', `/api/frontdesk/lines/${teaLine.id}/void`, { reason: 'E2E：客人不要了', blame: 'water' });
+      await send(page, 'post', `/api/dining/tables/lines/${teaLine.id}/void`, { reason: 'E2E：客人不要了', blame: 'water' });
       expect((await kitchenOf()).map((k) => [k.name, k.status]).sort()).toEqual(
         [
           [HOT.name, 'served'],
@@ -221,18 +219,16 @@ test.describe('S5 餐饮', () => {
 
       // ⑧ 账单上的出品状态与结账核对原来在旧版发卡台、收银台上看，8.3.23 随旧版删了（店主 2026-12-03 QM9）；
       // 收银台新版明细行写出菜、列出没上齐的菜见 frontline-cashier.spec.ts。这里按接口核对账单
-      lines = (await getJson<{ lines: Line[] }>(page, `/api/frontdesk/visits/${visitId}`)).lines;
+      lines = (await getJson<{ lines: Line[] }>(page, tableBill)).lines;
       expect(lines.filter((l) => l.source === 'dining').map((l) => [l.name, l.status])).toEqual([
         [HOT.name, 'active'],
         [TEA.name, 'voided'],
       ]);
-      // 收尾：还在账上的菜退掉，客人撤销离店（不结账、不碰钱箱）
-      for (const l of lines.filter((x) => x.status === 'active')) await send(page, 'post', `/api/frontdesk/lines/${l.id}/void`, { reason: 'E2E：收尾' });
-      await send(page, 'post', `/api/frontdesk/visits/${visitId}/cancel`, { reason: 'E2E：餐饮流程收尾' });
     } finally {
-      // 关闭餐饮功能（不影响其他流程）；档口与专用菜品留着，下次沿用
+      // 收尾：还在账上的菜退掉、撤台（不结账、不碰钱箱）；关闭餐饮功能（不影响其他流程）；档口与专用菜品留着，下次沿用
       await page.request.post('/api/auth/logout');
       await login(page, 'linlan');
+      if (table) await closeOrderTable(page.request, table.name);
       const res = await page.request.put('/api/admin/dining/rules', { data: { enabled: false } });
       expect(res.ok(), await res.text()).toBe(true);
     }
@@ -263,8 +259,9 @@ test.describe('S5 餐饮', () => {
       await page.route('**/api/frontdesk/ops/*', (route) => route.abort('connectionreset'));
       // 8.1.15 起点单页下单的查回、作废走餐饮的地址（康美部没有前台权限，Codex 审查 f6327a4）：一样先连不上
       await page.route('**/api/dining/ops/*', (route) => route.abort('connectionreset'));
-      // 8.3.24 起点单是新版（店主 2026-12-03 QM10）：敲牌号回车选中客人，搜菜点一下加上，点下单
-      const hotId = (await getJson<DiningMenu>(page, '/api/dining/menu')).dishes.find((d) => d.name === HOT.name)!.id;
+      // 8.3.24 起点单是新版（店主 2026-12-03 QM10）：敲牌号回车选中客人，搜菜点一下加上，点下单。
+      // 只刷手牌点的是水吧的柠檬茶（餐厅的菜要先开台，菜品 SKU 表第 2 批 SM17；这里核对的是结果待确认的处理）
+      const teaId = (await getJson<DiningMenu>(page, '/api/dining/menu')).dishes.find((d) => d.name === TEA.name)!.id;
       await page.goto('/crm/dining/order');
       await expect(page.getByTestId('order-desk')).toBeVisible();
       await expect(page.getByTestId('order-outlets').getByRole('tab').first()).toBeVisible();
@@ -275,20 +272,20 @@ test.describe('S5 餐饮', () => {
       await page.keyboard.press('Enter');
       await expect(page.getByTestId('order-target')).toContainText(tag);
       await input.click();
-      await page.keyboard.type('e2egbjd', { delay: 40 });
+      await page.keyboard.type('e2enmc', { delay: 40 });
       // 敲得快的几个字先当读卡器的头几个字压着（orderDeskCard.ts），放回框里以后再点菜，免得点完又冒出来
-      await expect(page.getByTestId('order-input')).toHaveValue('e2egbjd');
-      await page.getByTestId(`dish-${hotId}`).click();
-      await expect(page.getByTestId('cart-0')).toContainText(HOT.name);
+      await expect(page.getByTestId('order-input')).toHaveValue('e2enmc');
+      await page.getByTestId(`dish-${teaId}`).click();
+      await expect(page.getByTestId('cart-0')).toContainText(TEA.name);
       await page.getByTestId('order-go').click();
       const summary = `点单 1 份（手牌 ${tag}）`;
       await expect(page.getByTestId('order-cart').getByTestId('pending-op')).toContainText(summary);
       // 结果待确认时加不了菜（先查回、原样重提或确认作废）
       await input.click();
-      await page.keyboard.type('e2egbjd', { delay: 40 });
+      await page.keyboard.type('e2enmc', { delay: 40 });
       // 敲得快的几个字先当读卡器的头几个字压着（orderDeskCard.ts），放回框里以后再点菜，免得点完又冒出来
-      await expect(page.getByTestId('order-input')).toHaveValue('e2egbjd');
-      await page.getByTestId(`dish-${hotId}`).click();
+      await expect(page.getByTestId('order-input')).toHaveValue('e2enmc');
+      await page.getByTestId(`dish-${teaId}`).click();
       await expect(page.getByText('上一笔点单结果待确认').first()).toBeVisible();
       // 刷新后顶部提醒仍在 → 去前台处理 → 按原内容重新提交（同一编号，只生效一次）
       await page.reload();
@@ -306,8 +303,8 @@ test.describe('S5 餐饮', () => {
       await page.unroute('**/api/frontdesk/ops/*');
       await page.unroute('**/api/dining/ops/*');
       const lines = (await getJson<{ lines: Line[] }>(page, `/api/frontdesk/visits/${visitId}`)).lines;
-      expect(lines.map((l) => [l.name, l.source, l.status, l.kitchen?.status])).toEqual([[HOT.name, 'dining', 'active', 'queued']]);
-      await expect(page.getByRole('main')).toContainText(HOT.name);
+      expect(lines.map((l) => [l.name, l.source, l.status, l.kitchen?.status])).toEqual([[TEA.name, 'dining', 'active', 'queued']]);
+      await expect(page.getByRole('main')).toContainText(TEA.name);
       // 收尾：退菜、撤销来访
       for (const l of lines) await send(page, 'post', `/api/frontdesk/lines/${l.id}/void`, { reason: 'E2E：收尾' });
       await send(page, 'post', `/api/frontdesk/visits/${visitId}/cancel`, { reason: 'E2E：餐饮流程收尾' });

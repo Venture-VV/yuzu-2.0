@@ -334,14 +334,18 @@ test('菜品 SKU 表：审查补的（Codex #589）', async ({ step }) => {
       await ctx.sql`UPDATE settings SET value = jsonb_set(value, '{groupStations}', '{}'::jsonb) WHERE key = 'dining_rules'`;
     }
   });
-  await step('只勾「其他包房」、桌上一处不勾，又没有叫「其他包房」的分区：这一批表示不了，整份不生效（不会变成哪都能点）', async () => {
+
+  // 第 2 批（SM28）起每道菜自己存出餐位置，「只在房间里能点」存得下：照写，桌上哪都不能点（第 1 批这一行整份不生效）
+  await step('只勾「其他包房」、桌上一处不勾，又没有叫「其他包房」的分区：照写，不报问题（不会变成哪都能点）', async () => {
     await ctx.sql`UPDATE dining_zones SET name = '四楼包房' WHERE name = '其他包房'`;
     try {
       const { header, records } = await exportedRecords();
       const zoneCols = header.slice(header.indexOf('宵夜') + 1, header.indexOf('档口1'));
       const rows = records.map((x) => (x['菜品名称'] === '回锅肉' ? { ...x, ...Object.fromEntries(zoneCols.map((c) => [c, ''])), 其他包房: '√' } : x));
       const p = await preview(sheetFile(header, rows));
-      expect(p.body.issues.some((i) => i.name === '回锅肉' && /只勾了「其他包房」/.test(i.message))).toBe(true);
+      expect(p.body.issues).toEqual([]);
+      const pork = p.body.changes.find((c) => c.name === '回锅肉')!;
+      expect(pork.details.some((d) => d.startsWith('出餐位置') && d.endsWith('→ 其他包房'))).toBe(true);
     } finally {
       await ctx.sql`UPDATE dining_zones SET name = '其他包房' WHERE name = '四楼包房'`;
     }

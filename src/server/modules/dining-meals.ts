@@ -44,6 +44,7 @@ import { conflict, notFound, unprocessable } from '../lib/errors';
 import { parse } from '../lib/validate';
 import { currentStoreId } from '../lib/store-context';
 import { loadDiningOutlets } from './dining-v8139';
+import { sheetRulesOn } from './dish-locations';
 import { loadDiningRules } from './dining';
 import { findGuestByTag } from './dining-order-v8115';
 import {
@@ -202,7 +203,9 @@ export async function createMealEntry(deps: Deps, raw: unknown, ctx: OpContext):
 
 /**
  * 餐台点菜折零（点单页下单，挂账的事务里、写完明细以后）：这位客人登记了此刻这一餐的，餐厅出品口的菜自动折成 0（「自助」）。
- * 水吧、果吧的照价收（水吧另有赠饮，见 applyWaterGift）；没登记的照价收
+ * 水吧、果吧的照价收（水吧另有赠饮，见 applyWaterGift）；没登记的照价收。
+ * 菜品 SKU 表第 2 批（SM17）：按表点单的门店不再折（自助只看桌所在的位置，在自助位置的桌上点、勾了的才免费；餐厅的菜要选桌才能点）。
+ * 已经折过的照旧（结账时按已记的折扣算，不看此刻的规则）
  */
 export async function applyBuffetZero(
   tx: Tx,
@@ -210,6 +213,7 @@ export async function applyBuffetZero(
   a: { visitId: number; billId: number; at: Date; date: string; opKey: string; staffId: number; lines: { lineId: number; itemId: number; amount: number }[] },
 ) {
   if (a.lines.length === 0) return;
+  if (await sheetRulesOn(tx)) return;
   const p = await periodNow(tx, deps, a.at);
   if (!p) return;
   const { entered } = await entryState(tx, a.visitId, a.date, p.key);

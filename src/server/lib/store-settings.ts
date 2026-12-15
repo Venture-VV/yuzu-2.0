@@ -54,8 +54,8 @@ export async function readSettingRows(db: Db, keys: string[]): Promise<SettingRo
   return new SettingRows(store, new Set(keys), new Map(rows.map((r) => [r.key, r.value])));
 }
 
-/** 写一项设置（调用方已经取了设置锁）：按店的项在第二家店里写进 store_settings；「不限」「全天」存 JSON null */
-export async function upsertSetting(tx: Tx, key: string, value: unknown, staffId: number): Promise<void> {
+/** 写一项设置（调用方已经取了设置锁）：按店的项在第二家店里写进 store_settings；「不限」「全天」存 JSON null；staffId 为空的是启动时的一次性换算 */
+export async function upsertSetting(tx: Tx, key: string, value: unknown, staffId: number | null): Promise<void> {
   const storeId = currentStoreId();
   const json = value === null ? tx`'null'::jsonb` : tx.json(value as never);
   if (storeId !== DEFAULT_STORE_ID && SCOPED.has(key)) {
