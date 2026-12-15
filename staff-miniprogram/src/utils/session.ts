@@ -7,6 +7,7 @@
 import type { StaffMpInfo, StaffMpLoginReply, StaffMpMe, StaffMpWechatReply } from '../../../src/shared/staffmp';
 import { envVersion } from '../config/env';
 import { apiError, call, callAs, clearToken, hasToken, isOffline, messageOf, publicCall, saveToken, setGate, setRelogin, tokenNow } from './api';
+import { syncServerBuild } from './version';
 
 const ME_KEY = 'wcp_me';
 const SIGNED_OUT_KEY = 'wcp_signed_out';
@@ -51,8 +52,12 @@ function setMe(next: StaffMpMe | null): void {
   const prev = me ?? read<StaffMpMe>(ME_KEY);
   if ((prev ? prev.staff.id : null) !== (next ? next.staff.id : null)) for (const k of USER_CACHES) remove(k);
   me = next;
-  if (next) write(ME_KEY, next);
-  else remove(ME_KEY);
+  if (next) {
+    write(ME_KEY, next);
+    if (next.build && next.build.version) syncServerBuild(next.build);
+  } else {
+    remove(ME_KEY);
+  }
   for (const fn of listeners.slice()) {
     try {
       fn(next);
@@ -87,6 +92,9 @@ let infoCache: StaffMpInfo | null = null;
 export async function info(fresh = false): Promise<StaffMpInfo> {
   if (infoCache && !fresh) return infoCache;
   infoCache = await publicCall<StaffMpInfo>('GET', '/info');
+  if (infoCache && infoCache.version) {
+    syncServerBuild({ version: infoCache.version, commit: infoCache.commit || '', instance: infoCache.instance });
+  }
   return infoCache;
 }
 
