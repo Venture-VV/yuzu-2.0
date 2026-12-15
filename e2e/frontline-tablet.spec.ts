@@ -321,19 +321,42 @@ test.describe('前端线 · 平板点餐与上菜（新版）· 刷卡', () => {
       // 平时：滴卡 = 敲了牌号，选中这张手牌的那一行；框里没有卡号
       await page.getByTestId('tablet-recent').click();
       await swipe(page, CARD.a);
+      // 只有一行时本来就高亮。等到读卡确实完成，再验慢回包不会把上一张带进新桌。
+      await expect(page.getByText(`选中了手牌 ${a!.code}`).first()).toBeVisible();
       await expect(rowA).toHaveAttribute('data-selected', 'true');
       await expect(input).toHaveValue('');
       await expect(page.getByTestId('ask-panel')).toHaveCount(0);
 
-      // F2 平板开台：选桌、刷手牌（快的、慢的），重复的不再读
-      await page.keyboard.press('F2');
-      await expect(ask).toContainText('在哪一桌开台');
-      await typeEnter(page, table!.name);
-      // 桌台那边已经开着的先问一句，选 1 接着刷
-      if (table!.session) {
-        await expect(ask).toContainText('已经开台了');
-        await page.keyboard.press('1');
+      // 再刷 A 找桌。这次特意让「找桌」结果晚于进入 F2 开台问手牌。
+      let allowLookup!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        allowLookup = resolve;
+      });
+      await page.route(
+        '**/tags/by-card?*',
+        async (route) => {
+          await gate;
+          await route.continue();
+        },
+        { times: 1 },
+      );
+      const lookup = page.waitForRequest('**/tags/by-card?*');
+      try {
+        await swipe(page, CARD.a);
+        await lookup;
+        await page.keyboard.press('F2');
+        await expect(ask).toContainText('在哪一桌开台');
+        await typeEnter(page, table!.name);
+        // 桌台那边已经开着的先问一句，选 1 接着刷
+        if (table!.session) {
+          await expect(ask).toContainText('已经开台了');
+          await page.keyboard.press('1');
+        }
+        await expect(ask).toContainText('刷这一桌客人的手牌');
+      } finally {
+        allowLookup();
       }
+      await expect(page.getByText('操作已切换，请重新刷卡').first()).toBeVisible();
       await expect(ask).toContainText('刷这一桌客人的手牌');
       // 只敲数字：补成全号
       await typeEnter(page, b!.code.replace(/^[A-Z]+/, ''));
