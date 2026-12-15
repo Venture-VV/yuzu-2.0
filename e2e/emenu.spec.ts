@@ -114,17 +114,15 @@ async function prepareByApi(page: Page) {
       detailImageId: null,
     });
   }
-  // 平板要有一份启用的菜单（电子菜单第 E2 批）：别的用例（emenu-menus.spec）可能只留下一份停用的菜单，这时后台默认排的是那一份、
-  // 平板却用不上它。照服务端新建分类时的做法（emenu/menus.ts 的 defaultMenuId）把「现在的菜单」开回来或建一份
+  // 平板要有一份启用的菜单（电子菜单第 E2 批）：别的用例（emenu-menus.spec）可能只留下停用的、只管午餐的菜单。电子菜单第 E3 批起平板每餐只列管这一餐的菜单：别的用例建的菜单可能只管午餐，什么时候跑都要有一份管全天的排在最前——
+  // 「现在的菜单」开回来、全天全位置、排在最前（没有就建一份）
   const menusNow = await getJson<{ menus: EmenuMenuAdmin[]; tabletMenuId: number | null }>(page, '/api/admin/emenu/menus');
-  let tabletMenuId = menusNow.tabletMenuId;
-  if (tabletMenuId === null) {
-    const named = menusNow.menus.find((m) => m.name === '现在的菜单');
-    if (named) await send(page, 'put', `/api/admin/emenu/menus/${named.id}`, { ...named, active: true });
-    else await send(page, 'post', '/api/admin/emenu/menus', { name: '现在的菜单', nameEn: 'Menu', rooms: true, allZones: true, periods: [...MEAL_PERIOD_KEYS] });
-    tabletMenuId = (await getJson<{ tabletMenuId: number | null }>(page, '/api/admin/emenu/menus')).tabletMenuId;
-    expect(tabletMenuId).not.toBeNull();
-  }
+  const allDay = { nameEn: 'Menu', rooms: true, allZones: true, periods: [...MEAL_PERIOD_KEYS], active: true, sortOrder: -1000 };
+  const named = menusNow.menus.find((m) => m.name === '现在的菜单');
+  if (named) await send(page, 'put', `/api/admin/emenu/menus/${named.id}`, { ...named, ...allDay });
+  else await send(page, 'post', '/api/admin/emenu/menus', { name: '现在的菜单', ...allDay });
+  const tabletMenuId = (await getJson<{ tabletMenuId: number | null }>(page, '/api/admin/emenu/menus')).tabletMenuId;
+  expect(tabletMenuId).toBe(named?.id ?? (await getJson<{ menus: EmenuMenuAdmin[] }>(page, '/api/admin/emenu/menus')).menus.find((m) => m.name === '现在的菜单')!.id);
   let admin = await getJson<EmenuAdmin>(page, '/api/admin/emenu');
   for (const d of [FISH, PORK, TEA]) {
     // 规格的英文（小份 → Half）仍写在卡上：大份 / 小份合一张卡是老做法，新菜在价目表里写成规格（MC28）
