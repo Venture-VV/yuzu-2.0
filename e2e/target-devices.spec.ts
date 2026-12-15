@@ -1241,7 +1241,7 @@ const PAGES: Record<PageKey, (page: Page) => Promise<void>> = {
     await expect(page.getByTestId('dish-editor')).toBeVisible();
     await expect(page.getByTestId('dish-methods')).toContainText('免香菜');
     await expectFits(page);
-    await expectOnScreen(page, ['dish-save', 'dish-name', 'dish-slot', 'dish-station', 'dish-method-add', 'dish-addon-search']);
+    await expectOnScreen(page, ['dish-save', 'dish-name', 'dish-station', 'dish-group', 'dish-method-add', 'dish-addon-search']);
     await page.keyboard.press('Escape');
     await expect(page.getByTestId('dish-editor')).toHaveCount(0);
     await page.getByTestId(`dish-price-${SPICY.name}`).click();
