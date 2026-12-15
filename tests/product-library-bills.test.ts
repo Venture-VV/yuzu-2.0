@@ -4,8 +4,7 @@
 //   · 前台加项目（/api/catalog）带编码，按编码搜得到。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, expect } from 'vitest';
-import { test } from './steps';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { matchesItemSearch } from '../src/shared/catalog';
 import type { VisitDetail } from '../src/shared/frontdesk';
 import type { ProductLibrary } from '../src/shared/product-library';
@@ -39,8 +38,8 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx.close());
 
-test('账单、报表带 SKU 编码（店主 2026-12-11）', async ({ step }) => {
-  await step('明细对到商品库的哪一样：项目、门票、结账自动记的几种钱、手牌赔偿、超时加收、手动金额；服务费、房费不对', async () => {
+describe('账单、报表带 SKU 编码（店主 2026-12-11）', () => {
+  it('明细对到商品库的哪一样：项目、门票、结账自动记的几种钱、手牌赔偿、超时加收、手动金额；服务费、房费不对', async () => {
     const ref = lineSkuRefSql(ctx.sql, 'l');
     const rows = await ctx.sql<{ name: string; kind: string | null; key: string | null }[]>`
       SELECT l.name, ${ref.kind} AS kind, ${ref.key} AS key
@@ -67,7 +66,8 @@ test('账单、报表带 SKU 编码（店主 2026-12-11）', async ({ step }) =>
       ['临时果盘', 'builtin', 'fee:manual'],
     ]);
   });
-  await step('来访明细、结账单每一行带编码（还没编码的为空）；经营总览的项目带编码，按商品类目分组与部门项目明细合计一样；导出 CSV', async () => {
+
+  it('来访明细、结账单每一行带编码（还没编码的为空）；经营总览的项目带编码，按商品类目分组与部门项目明细合计一样；导出 CSV', async () => {
     expect(code['编码泳裤']).toMatch(/^SP\d{4}$/);
     expect(code['编码打火机']).toMatch(/^SP\d{4}$/);
     expect(code['编码神秘']).toBeNull();
@@ -130,7 +130,8 @@ test('账单、报表带 SKU 编码（店主 2026-12-11）', async ({ step }) =>
     expect(audit!.n).toBe(1);
     expect((await ctx.app.inject({ method: 'GET', url: `/api/reports/executive/skus.csv?from=${today}&to=${today}`, headers: { cookie: ctx.clerk } })).statusCode).toBe(403);
   });
-  await step('前台加项目：/api/catalog 带编码，按编码搜得到（不分大小写）', async () => {
+
+  it('前台加项目：/api/catalog 带编码，按编码搜得到（不分大小写）', async () => {
     const items = (await api(ctx.app, ctx.clerk, 'GET', '/api/catalog')).body.items as ServiceItem[];
     const trunks = items.find((i) => i.id === item['编码泳裤'])!;
     expect(trunks.skuCode).toBe(code['编码泳裤']);

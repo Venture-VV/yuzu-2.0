@@ -144,7 +144,7 @@ describe('饭卡码与核餐', () => {
     boss = await hire('M001', '陈姐');
   });
 
-  test('场景 1–5', async ({ step }) => {
+  test('9 个场景', async ({ step }) => {
     await step('扫码：午餐记一次；同一餐再扫提示已经打过卡；同一编号重提返回原来那条', async () => {
       clock = at('12:00');
       const code = makeCanteenCode(SECRET, emp.id, emp.codeEpoch, clock);
@@ -204,9 +204,6 @@ describe('饭卡码与核餐', () => {
       const now = await call(() => canteenToday(ctx.sql, config, clock));
       expect([now.body.current.meal, now.body.counts.lunch]).toEqual(['lunch', 2]);
     });
-  });
-
-  test('场景 6–9', async ({ step }) => {
     await step('打卡记录只能撤销，不能改、不能删', async () => {
       const [row] = await ctx.sql<{ id: number }[]>`SELECT id FROM canteen_checkins WHERE voided_at IS NULL LIMIT 1`;
       await expect(ctx.sql`UPDATE canteen_checkins SET employee_name = '改名' WHERE id = ${row!.id}`).rejects.toThrow(/只能撤销/);

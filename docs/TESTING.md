@@ -12,7 +12,7 @@
 
 `vitest -t` 选择规则，按步骤名找原文件可用 `git grep -nF '盘点期间' -- 'tests/*.test.ts'`。用 `node scripts/yuzu.mjs test tests/inventory.test.ts` 复现。分步测试在 JSON 的 `meta.steps` 记录实际步骤。汇总中的「项」是独立注册数，「场景」是展开后的检查路径数，两者均不代表断言数。实现使用 [Vitest 测试夹具](https://vitest.dev/api/test)，借鉴了 [Playwright 的命名步骤](https://playwright.dev/docs/api/class-test#test-step)。
 
-本机一次性库通过 [Vitest 的批量运行接口](https://vitest.dev/api/advanced/vitest#runtestspecifications) 共用发现、转换和迁移。按最近的耗时先排长文件，每批最多为并发数的十倍，批末回收进程。复用时每个文件先[重置模块](https://vitest.dev/api/vi#vi-resetmodules)。每次 `setup()` 都从[模板](https://www.postgresql.org/docs/16/sql-createdatabase.html)复制工作库并重新启动应用、登录两个账号。模板只含共同的初始数据。升级从空库或旧版快照开始，生产迁移仍照常执行。仅本次随机创建、无持久卷、结束即销毁的临时 PostgreSQL 使用[非持久化参数](https://www.postgresql.org/docs/16/non-durability.html)，不用于崩溃恢复验收。普通 `npm test` 与 CI 仍逐文件隔离。
+本机一次性库通过 [Vitest 的批量运行接口](https://vitest.dev/api/advanced/vitest#runtestspecifications) 共用发现、转换和迁移。按最近的耗时先排长文件，每批最多为并发数的十倍，批末回收进程。复用时每个文件先[重置模块](https://vitest.dev/api/vi#vi-resetmodules)。每次 `setup()` 都从[模板](https://www.postgresql.org/docs/16/sql-createdatabase.html)复制工作库并重新启动应用、登录两个账号。模板只含共同的初始数据。升级从空库或旧版快照开始，生产迁移仍照常执行。仅本次随机创建、无持久卷、结束即销毁的临时 PostgreSQL 使用[非持久化参数](https://www.postgresql.org/docs/16/non-durability.html)，不用于崩溃恢复验收。普通 `npm test` 与 CI 仍逐文件隔离。本机的 `npm run test:unit` 复用进程，按文件重置模块、时钟和环境变量。可用 `npx vitest run -c vitest.unit.config.ts --isolate tests/workspace.test.ts` 对照。
 
 ## 1. 现状（实测）
 

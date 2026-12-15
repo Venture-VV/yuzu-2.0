@@ -14,7 +14,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterAll, describe, expect, it } from 'vitest';
-import { test } from './steps';
 import {
   ageDecryptBuffer,
   ageDecryptStream,
@@ -96,8 +95,8 @@ const CCTV_HMAC_BAD = Buffer.concat([
   CCTV_X25519_PAYLOAD,
 ]);
 
-test('age v1（X25519）流式加解密与官方测试向量', async ({ step }) => {
-  await step('字节级兼容官方 C2SP/CCTV x25519 向量，并拒绝低阶点、坏 MAC 与截断载荷', () => {
+describe('age v1（X25519）流式加解密与官方测试向量', () => {
+  it('字节级兼容官方 C2SP/CCTV x25519 向量，并拒绝低阶点、坏 MAC 与截断载荷', () => {
     const id = parseAgeIdentity(CCTV_IDENTITY);
     expect(id.recipient).toBe('age1xmwwc06ly3ee5rytxm9mflaz2u56jjj36s0mypdrwsvlul66mv4q47ryef');
 
@@ -113,7 +112,8 @@ test('age v1（X25519）流式加解密与官方测试向量', async ({ step }) 
     expect(() => ageDecryptBuffer(CCTV_X25519_VALID.subarray(0, CCTV_X25519_VALID.length - 1), [id])).toThrow();
     expect(() => ageDecryptBuffer(Buffer.concat([CCTV_X25519_VALID, Buffer.from([0])]), [id])).toThrow();
   });
-  await step('0 字节、17 字节、恰好 64 KiB、64 KiB + 1、恰好 192 KiB 与 210 KiB：内存与流式加解密完全互通', async () => {
+
+  it('0 字节、17 字节、恰好 64 KiB、64 KiB + 1、恰好 192 KiB 与 210 KiB：内存与流式加解密完全互通', async () => {
     const dir = await tempDir();
     const kp = generateAgeKeyPair();
     const rec = parseAgeRecipient(kp.recipient);
@@ -149,7 +149,8 @@ test('age v1（X25519）流式加解密与官方测试向量', async ({ step }) 
       expect(verifyOnly).toEqual({ plainBytes: size, plainSha256: sha(plain) });
     }
   });
-  await step('多公钥加密（密钥轮换）、拒绝把私钥填进 AGE_RECIPIENT、校验密文篡改与坏 Bech32', () => {
+
+  it('多公钥加密（密钥轮换）、拒绝把私钥填进 AGE_RECIPIENT、校验密文篡改与坏 Bech32', () => {
     const kp1 = generateAgeKeyPair();
     const kp2 = generateAgeKeyPair();
     const kpOther = generateAgeKeyPair();
@@ -370,7 +371,7 @@ describe('阿里云 OSS V4 签名、SSRF 白名单与 HTTP 模拟交互', () => 
   });
 });
 
-test('S5 编排层：增量加密推送、缺损拒传、解密取回、B9 防护与 CLI 安全', async ({ step }) => {
+describe('S5 编排层：增量加密推送、缺损拒传、解密取回、B9 防护与 CLI 安全', () => {
   async function seedLocalBackup(backupDir: string, backupName: string, items: Buffer[]) {
     const manifestObjs = [];
     for (const data of items) {
@@ -399,7 +400,7 @@ test('S5 编排层：增量加密推送、缺损拒传、解密取回、B9 防�
     return { manifest, dumpBytes };
   }
 
-  await step('完整取回缺一个附件时不发布备份文件，远端补齐后可以重试', async () => {
+  it('完整取回缺一个附件时不发布备份文件，远端补齐后可以重试', async () => {
     const backupDir = await tempDir();
     const target = await tempDir();
     const store = new SimOffsiteStore(await tempDir());
@@ -425,7 +426,8 @@ test('S5 编排层：增量加密推送、缺损拒传、解密取回、B9 防�
     expect(retry.pulledDumpFiles).toEqual([`${name}.blobs.json`, `${name}.json`, name]);
     expect(await readFile(join(target, name))).toEqual(dumpBytes);
   });
-  await step('干跑 → 增量加密上传 → 删本地状态仍靠 HEAD/forbidHead 去重 → 本地损坏拒传清单与 .dump', async () => {
+
+  it('干跑 → 增量加密上传 → 删本地状态仍靠 HEAD/forbidHead 去重 → 本地损坏拒传清单与 .dump', async () => {
     const backupDir = await tempDir('yuzu-s5-bak-');
     const simDir = await tempDir('yuzu-s5-sim-');
     const kp = generateAgeKeyPair();
@@ -523,7 +525,8 @@ test('S5 编排层：增量加密推送、缺损拒传、解密取回、B9 防�
     expect(okVol.ok).toBe(true);
     expect(okVol.pulled).toHaveLength(2);
   });
-  await step('checkOffsiteStore 探针上传回读 + checkOffsiteEncryptionKey + CLI 拒绝 --identity 明文私钥参数', async () => {
+
+  it('checkOffsiteStore 探针上传回读 + checkOffsiteEncryptionKey + CLI 拒绝 --identity 明文私钥参数', async () => {
     const simDir = await tempDir('yuzu-s5-check-');
     const kp = generateAgeKeyPair();
     const other = generateAgeKeyPair();
@@ -557,7 +560,8 @@ test('S5 编排层：增量加密推送、缺损拒传、解密取回、B9 防�
       execFileAsync(process.execPath, ['--import', 'tsx', 'src/server/cli.ts', 'blob-offsite-pull', '--identity', kp.identity, '--backup', 'yuzu-20261205-040000-daily.dump']),
     ).rejects.toThrow('禁止通过命令行明文传入私钥');
   });
-  await step('上传状态标记按异地目标隔离：切换前缀/桶/地域/端点后不沿用旧标记跳过，且 targetId 绝不含密钥', async () => {
+
+  it('上传状态标记按异地目标隔离：切换前缀/桶/地域/端点后不沿用旧标记跳过，且 targetId 绝不含密钥', async () => {
     const backupDir = await tempDir('yuzu-s5-ns-bk-');
     const simDirA = await tempDir('yuzu-s5-ns-a-');
     const simDirB = await tempDir('yuzu-s5-ns-b-');
