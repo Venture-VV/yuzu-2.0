@@ -87,7 +87,8 @@ ON CONFLICT (key) DO NOTHING;
 -- ⑥ 前台「买角」代号：对到菜的档位改成标准（全公司的 settings 与各店的 store_settings）
 CREATE OR REPLACE FUNCTION pg_temp.buy_codes_one_price(rules jsonb) RETURNS jsonb LANGUAGE sql STABLE AS $$
   SELECT CASE
-    WHEN jsonb_typeof(rules -> 'buyCodes') <> 'array' THEN rules
+    -- 没设过买角代号（没有这一项）的原样不动：jsonb_typeof 对没有的键是 NULL，用 IS DISTINCT FROM，不补出一个空的 buyCodes
+    WHEN jsonb_typeof(rules -> 'buyCodes') IS DISTINCT FROM 'array' THEN rules
     ELSE jsonb_set(rules, '{buyCodes}', coalesce((
       SELECT jsonb_agg(
                CASE WHEN c ->> 'tier' IS DISTINCT FROM 'standard' AND jsonb_typeof(c -> 'itemId') = 'number'
