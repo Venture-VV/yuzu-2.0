@@ -550,6 +550,7 @@
 - **技师需求同步（2026-12-15《技师需求开发》，主线与员工小程序线两步合入）**：迁移号 `686`–`687`（已放回的空号段，在 Issue #384 占号登记）：
   - `686`（`686_tech_sync_extend_dispatch.sql`）：账单明细 `bill_lines` 加单双钟加钟方式 `clock_extend_mode`（`single` / `double`）与计划时长 `planned_minutes`（1–1440 分钟）并更新 `yuzu_bill_line_guard()`；钟单 `technician_sessions` 加手机端派单接钟与超时追踪列（`mobile_dispatch_status`、`mobile_accept_deadline`、`mobile_accepted_at`、`mobile_accepted_by`、`mobile_start_deadline`、`mobile_start_overdue_at`、`mobile_expired_at`）及扫检部分索引；约束先 `NOT VALID`。回滚 `docs/rollback/686_tech_sync_extend_dispatch.down.sql`。
   - `687`（`687_tech_sync_extend_dispatch_validate.sql`，`yuzu:no-transaction`）：`VALIDATE CONSTRAINT` 全部新约束。回滚 `docs/rollback/687_tech_sync_extend_dispatch_validate.down.sql`。
+- **房间开房计费与后台归一（店主 2026-12-15，主线会话，设计见 `docs/ROOM_BILLING_1215.md`，决定 FJ1–FJ48）**：后台「客房」改名「房间」集中所有房间配置，空间台账只留楼层与区域、底图、实时位置；房价只挂在房型的收费方案上；开房登记手牌、开始 / 暂不计费、起开、满额转套餐、项目安排的房默认不计费。分四批：① 后台搬家 ② 收费方案与价格总览（这两批不动钱）③ 开房与计费（资金版本独立验收，门店开关「新房费计价」默认关）④ 清理。客房大小房间（FJ28）、餐饮包房（FJ29）待店主与业务确认。迁移号开工时在 Issue #384 占号后补在这里。
 
 ## 8. 店主决策（2026-10-29 已签认）
 

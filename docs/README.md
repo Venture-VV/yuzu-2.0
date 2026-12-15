@@ -178,6 +178,7 @@
 - [`RESILIENCE_V813.md`](RESILIENCE_V813.md)：8.1.3 · 代码整洁与网络波动防护
 - [`ROOMMAP.md`](ROOMMAP.md)：房态图（RQ-004 第三段，v0.7.16）与第一级实时位置（v0.7.17）
 - [`ROOMS.md`](ROOMS.md)：S7 客房（v0.7.4）
+- [`ROOM_BILLING_1215.md`](ROOM_BILLING_1215.md)：房间开房计费与后台归一（店主 2026-12-15）
 - [`ROOM_CENTER_V8115.md`](ROOM_CENTER_V8115.md)：8.1.15 / 8.1.16 · 房态中心（《浴族系统需求汇总》房态中心 1–4）
 - [`ROOM_FL_V8357.md`](ROOM_FL_V8357.md)：8.3.57 一线几条按需求方（店主 2026-12-04 FL2–FL6）
 - [`ROOM_TERMINAL.md`](ROOM_TERMINAL.md)：包房技师终端（第 1 批）
