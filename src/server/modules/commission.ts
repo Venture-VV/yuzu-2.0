@@ -13,6 +13,7 @@ import {
   MAX_MINUTE_BOARDS,
   MAX_MINUTE_RATE,
   MAX_RATE_BP,
+  sessionMinutes,
   splitMinutes,
   type CommissionRules,
   type CommissionSettings,
@@ -141,15 +142,7 @@ export async function settledTechnicianLines(db: Db, from: string, to: string): 
     ORDER BY k.created_at, k.id, l.id`;
 }
 
-/**
- * 钟单的实际分钟：下钟 − 上钟 − 暂停的时间，四舍五入到分钟（与下钟日志同一算法）；没上钟的 0（TK6）；结账时还没下钟的算到结账那一刻。
- * 暂停（包房终端，迁移 990，RT2）：暂停的时间不计入技师按分钟的提成
- */
-export function sessionMinutes(startedAt: string | null, endedAt: string | null, checkoutAt: string, pausedSeconds: number | null = 0): number {
-  if (!startedAt) return 0;
-  const end = new Date(endedAt ?? checkoutAt).getTime();
-  return Math.max(0, Math.round((end - new Date(startedAt).getTime() - Math.max(0, Number(pausedSeconds ?? 0)) * 1000) / 60_000));
-}
+export { sessionMinutes };
 
 /** 计划分钟：明细显式计划时长优先（如双钟加单钟半时长），否则项目时长 × 钟数；没设时长的为空 */
 const plannedOf = (l: CommissionLine) => l.plannedMinutes ?? (l.duration ? l.duration * l.quantity : null);
@@ -302,6 +295,7 @@ export const CommissionInput = z.object({
     stars: z.record(z.string().regex(/^([1-9]|10)$/, '星级应为 1–10'), baseInput).default({}),
     // 12.08：按分钟（实际分钟 × 板块单价）；不填照原来的规则
     perMinute: perMinuteInput.nullable().default(null),
+    calcVersion: z.union([z.literal(1), z.literal(2)]).optional(),
   }),
   note: z.string().trim().max(100, '说明最多 100 字').default(''),
 });
@@ -318,6 +312,8 @@ export function registerCommissionRoutes(app: FastifyInstance, deps: Deps) {
       const found = await sql<{ id: number }[]>`SELECT id FROM service_items WHERE id IN ${sql(itemIds)}`;
       if (found.length !== itemIds.length) throw badRequest('有项目不存在，请刷新后重试');
     }
+    // 新保存的版本显式打上 calcVersion: 2（按分钟扩钟叠加 callBonus + 两档优先序），历史版本不改写
+    const savedRules: CommissionRules = { ...rules, calcVersion: 2 };
     await sql.begin(async (tx) => {
       await lockSettings(tx);
       const before = (await commissionSettings(tx)).current.rules;
@@ -326,13 +322,13 @@ export function registerCommissionRoutes(app: FastifyInstance, deps: Deps) {
       const effectiveAt = new Date();
       const [row] = await tx<{ id: number }[]>`
         INSERT INTO commission_rule_versions (rules, note, created_by, effective_at, store_id)
-        VALUES (${tx.json(rules as never)}, ${note}, ${req.actor.id}, ${effectiveAt}, ${currentStoreId()}) RETURNING id`;
+        VALUES (${tx.json(savedRules as never)}, ${note}, ${req.actor.id}, ${effectiveAt}, ${currentStoreId()}) RETURNING id`;
       await writeAudit(tx, {
         staffId: req.actor.id,
         action: 'settings_updated',
         targetType: 'settings',
         targetId: row!.id,
-        detail: { key: 'commission_rules', before, after: rules, note },
+        detail: { key: 'commission_rules', before, after: savedRules, note },
         ip: req.ip,
       });
     });

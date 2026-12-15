@@ -577,12 +577,21 @@ export interface CommissionRules {
   /** 按星级覆盖默认（8.2.2，键为星级 1–10）：项目覆盖优先，其次星级，最后默认 */
   stars?: Record<string, CommissionBase>;
   /**
-   * 按分钟（12.08，2026-12-15 补齐扩钟固定提成）：设了就是「实际分钟 × 板块单价」；如有扩钟（callType = 'call'）且设了 callBonus > 0，
+   * 按分钟（12.08，2026-12-15 补齐扩钟固定提成）：设了就是「实际分钟 × 板块单价」；新版（calcVersion ≥ 2）如有扩钟（callType = 'call'）且设了 callBonus > 0，
    * 额外加上扩钟提成（callBonus × 钟数），并到「扩钟提成」页签确认金额；没归板块的项目照两档固定金额规则算（不加点钟奖励，TK5）。
    * 没设（null）照每钟固定金额（或历史比例）规则
    */
   perMinute?: PerMinuteRules | null;
+  /**
+   * 提成计算语义版本（2026-12-15）：
+   * - 未写 / 1（历史版本）：保持旧语义（按分钟模式扩钟不加 callBonus、fixedPerClockOf 沿用旧兜底序），保证历史报表与反结账分文不差；
+   * - 2（本次起新保存的版本）：按分钟模式扩钟叠加 callBonus、固定金额两档优先专业/资深。
+   */
+  calcVersion?: 1 | 2;
 }
+
+/** 当前规则版本是否采用 2026-12-15 新版提成语义 */
+export const isV2Commission = (rules: CommissionRules): boolean => (rules.calcVersion ?? 1) >= 2;
 
 export const DEFAULT_COMMISSION_RULES: CommissionRules = {
   base: { kind: 'percent', rateBp: 4000 },
@@ -616,11 +625,13 @@ export interface LineCommission {
   board: string | null;
 }
 
-/** 两档每钟固定金额取值：资深优先资深，专业或单价项目（standard / null）优先专业，兼容历史 standard */
-function fixedPerClockOf(perClock: Partial<Record<PriceTier, number>>, tier: PriceTier | null): number {
+/** 每钟固定金额取值：v2（新版两档）优先专业/资深；v1（历史版本）严格沿用旧兜底顺序，保证历史报表与反结账分文不差 */
+function fixedPerClockOf(perClock: Partial<Record<PriceTier, number>>, tier: PriceTier | null, v2: boolean): number {
+  if (!v2) {
+    return (tier ? perClock[tier] : undefined) ?? perClock.standard ?? perClock.professional ?? perClock.premium ?? 0;
+  }
   if (tier === 'premium') return perClock.premium ?? perClock.professional ?? perClock.standard ?? 0;
-  if (tier === 'professional') return perClock.professional ?? perClock.standard ?? perClock.premium ?? 0;
-  return perClock.standard ?? perClock.professional ?? perClock.premium ?? 0;
+  return perClock.professional ?? perClock.standard ?? perClock.premium ?? 0;
 }
 
 /**
@@ -640,8 +651,9 @@ export function lineCommission(
     minutes?: number | null;
   },
 ): LineCommission {
+  const v2 = isV2Commission(rules);
   if (rules.perMinute) {
-    const callPer = line.callType === 'call' && (rules.callBonus ?? 0) > 0 ? rules.callBonus! : 0;
+    const callPer = v2 && line.callType === 'call' && (rules.callBonus ?? 0) > 0 ? rules.callBonus! : 0;
     const callBonus = callPer * line.quantity;
     const board = minuteBoardOf(rules.perMinute, { itemId: line.itemId, category: line.category ?? null });
     if (board && line.minutes !== null && line.minutes !== undefined) {
@@ -660,13 +672,13 @@ export function lineCommission(
     base = Math.round((line.amount * rule.rateBp) / 10_000);
     formula = `${yuan2(line.amount)} × ${(rule.rateBp / 100).toFixed(rule.rateBp % 100 ? 2 : 0)}% = ${yuan2(base)}`;
   } else {
-    const per = fixedPerClockOf(rule.perClock, line.tier);
+    const per = fixedPerClockOf(rule.perClock, line.tier, v2);
     base = per * line.quantity;
     formula = `${line.quantity} 钟 × ${yuan2(per)} = ${yuan2(base)}`;
   }
-  // 按分钟的版本里没归板块的项目：基本提成按每钟固定（不加点钟奖励，TK5），扩钟若设了扩钟提成则加上
+  // 按分钟的版本里没归板块的项目：基本提成按每钟固定（不加点钟奖励，TK5），新版若设了扩钟提成则加上
   if (rules.perMinute) {
-    const callPer = line.callType === 'call' && (rules.callBonus ?? 0) > 0 ? rules.callBonus! : 0;
+    const callPer = v2 && line.callType === 'call' && (rules.callBonus ?? 0) > 0 ? rules.callBonus! : 0;
     const callBonus = callPer * line.quantity;
     if (callBonus > 0) formula += ` + 扩钟提成 ${line.quantity} × ${yuan2(callPer)} = ${yuan2(base + callBonus)}`;
     return { base, bonus: callBonus, formula: `${formula}（没归板块，按原规则）`, minutes: null, board: null };
@@ -676,6 +688,16 @@ export function lineCommission(
   const bonus = perBonus * line.quantity;
   if (bonus) formula += ` + ${line.callType === 'call' ? '扩钟' : '点钟'} ${line.quantity} × ${yuan2(perBonus)}`;
   return { base, bonus, formula, minutes: null, board: null };
+}
+
+/**
+ * 钟单的实际分钟：下钟 − 上钟 − 暂停的时间，四舍五入到分钟（与下钟日志同一算法）；没上钟的 0（TK6）；结账时还没下钟的算到截止时刻。
+ * 暂停（包房终端，迁移 990，RT2）：暂停的时间不计入技师按分钟的提成
+ */
+export function sessionMinutes(startedAt: string | null, endedAt: string | null, fallbackAt: string, pausedSeconds: number | null = 0): number {
+  if (!startedAt) return 0;
+  const end = new Date(endedAt ?? fallbackAt).getTime();
+  return Math.max(0, Math.round((end - new Date(startedAt).getTime() - Math.max(0, Number(pausedSeconds ?? 0)) * 1000) / 60_000));
 }
 
 /**

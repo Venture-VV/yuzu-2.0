@@ -17,12 +17,13 @@ import {
   TECH_COMMISSION_TIERS,
   type CommissionRules,
 } from '@shared/clockroom';
-import { MOBILE_DISPATCH_ACCEPT_MINUTES, MOBILE_DISPATCH_START_MINUTES } from '@shared/tech-mobile';
+import { DEFAULT_TECH_MOBILE_SETTINGS, distributeUnsettledMinutes, MOBILE_DISPATCH_ACCEPT_MINUTES, MOBILE_DISPATCH_START_MINUTES, normalizeTechMobileSettings } from '@shared/tech-mobile';
 import { extendOp, terminalOpLabel } from '../src/client/features/room-terminal/terminalOps';
 
 describe('需求 1：两档提成与按分钟 + 扩钟固定提成纯函数', () => {
   const perMinuteRules: CommissionRules = {
     ...DEFAULT_COMMISSION_RULES,
+    calcVersion: 2,
     base: { kind: 'fixed', perClock: { professional: 8000, premium: 10000 } },
     designatedBonus: 0,
     callBonus: 3000,
@@ -99,6 +100,69 @@ describe('需求 1：两档提成与按分钟 + 扩钟固定提成纯函数', ()
     expect(describePerMinute(perMinuteRules.perMinute!, 3000)).toContain('扩钟提成另加 ¥30.00/钟');
     expect(describePerMinute(perMinuteRules.perMinute!, 0)).not.toContain('扩钟提成');
   });
+
+  it('历史规则版本（未带 calcVersion: 2）保持旧计算语义，不回溯改写已结历史扩钟单与旧档位兜底', () => {
+    const legacyPerMinute: CommissionRules = {
+      ...perMinuteRules,
+      calcVersion: undefined,
+      base: { kind: 'fixed', perClock: { standard: 5000, professional: 6000 } },
+    };
+    // 历史按分钟版本虽带正 callBonus，但仍按旧语义不叠加 callBonus
+    const legacyCall = lineCommission(legacyPerMinute, {
+      itemId: 1,
+      tier: 'professional',
+      quantity: 1,
+      amount: 39800,
+      callType: 'call',
+      category: 'SPA身体',
+      minutes: 60,
+    });
+    expect(legacyCall.base).toBe(11400);
+    expect(legacyCall.bonus).toBe(0);
+
+    // 历史固定金额版本保留原 standard 档位优先序
+    const legacyFixed: CommissionRules = {
+      base: { kind: 'fixed', perClock: { standard: 5000, professional: 6000 } },
+      designatedBonus: 0,
+      callBonus: 0,
+      items: {},
+      perMinute: null,
+    };
+    expect(
+      lineCommission(legacyFixed, {
+        itemId: 2,
+        tier: 'standard',
+        quantity: 1,
+        amount: 20000,
+        callType: 'rotation',
+      }).base,
+    ).toBe(5000);
+  });
+
+  it('distributeUnsettledMinutes 对同一张未结账钟单的多条明细按计划分钟分摊，绝不重复计入整单耗时', () => {
+    const startedAt = '2026-12-15T06:00:00.000Z';
+    const endedAt = '2026-12-15T08:00:00.000Z'; // 120 分钟
+    const two60 = distributeUnsettledMinutes(
+      [
+        { sessionId: 50, quantity: 1, duration: 60, plannedMinutes: 60, startedAt, endedAt, pausedSeconds: 0 },
+        { sessionId: 50, quantity: 1, duration: 60, plannedMinutes: 60, startedAt, endedAt, pausedSeconds: 0 },
+      ],
+      endedAt,
+    );
+    expect(two60).toEqual([60, 60]);
+
+    const doublePlusSingle = distributeUnsettledMinutes(
+      [
+        { sessionId: 51, quantity: 1, duration: 90, plannedMinutes: 90, startedAt, endedAt: '2026-12-15T08:15:00.000Z', pausedSeconds: 0 },
+        { sessionId: 51, quantity: 1, duration: 90, plannedMinutes: 45, startedAt, endedAt: '2026-12-15T08:15:00.000Z', pausedSeconds: 0 },
+      ],
+      '2026-12-15T08:15:00.000Z',
+    );
+    expect(doublePlusSingle).toEqual([90, 45]);
+
+    const waiting = distributeUnsettledMinutes([{ sessionId: 52, quantity: 1, duration: 60, plannedMinutes: null, startedAt: null, endedAt: null, pausedSeconds: 0 }], endedAt);
+    expect(waiting).toEqual([60]);
+  });
 });
 
 describe('需求 2：单双钟分区规则与加钟价格/时长计算', () => {
@@ -141,9 +205,12 @@ describe('需求 2：单双钟分区规则与加钟价格/时长计算', () => {
 });
 
 describe('需求 3：派单 5 分钟接钟与 10 分钟未起钟告警聚合', () => {
-  it('默认常量分别为 5 分钟接钟、10 分钟起钟', () => {
+  it('默认常量分别为 5 分钟接钟、10 分钟起钟，且灰度开关默认关闭避免误罚旧版客户端', () => {
     expect(MOBILE_DISPATCH_ACCEPT_MINUTES).toBe(5);
     expect(MOBILE_DISPATCH_START_MINUTES).toBe(10);
+    expect(DEFAULT_TECH_MOBILE_SETTINGS.dispatchAcceptEnabled).toBe(false);
+    expect(normalizeTechMobileSettings({}).dispatchAcceptEnabled).toBe(false);
+    expect(normalizeTechMobileSettings({ dispatchAcceptEnabled: true }).dispatchAcceptEnabled).toBe(true);
   });
 
   it('仅筛选 status=waiting 且已触发 mobileStartOverdueAt 的钟单用于钟房标红和右上角弹窗', () => {

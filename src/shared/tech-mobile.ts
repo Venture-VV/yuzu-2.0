@@ -2,7 +2,7 @@
 // 门店技师挂在保健部（wellness），权限跟随部门与岗位；手机端只展示本人数据，提成明细只读（异议走申诉）。
 
 import type { CallType } from './technicians';
-import type { CommissionRules } from './clockroom';
+import { sessionMinutes, splitMinutes, type CommissionRules } from './clockroom';
 import type { TechBookingStage, TechBookingType, TechConfirmStatus } from './tech-bookings';
 
 export const TECH_MOBILE_DEVICE_HEADER = 'x-device-key';
@@ -58,6 +58,8 @@ export interface TechMobileSettings {
   notifyOnDispatch: boolean;
   /** 钟房录入或完成预约并指定技师时向技师本人推送确认提醒 */
   notifyOnBooking: boolean;
+  /** 开房派单 5 分钟占屏接钟与超时倒牌/标红（需门店汤崎 OA 员工小程序升级至 1.19.0 且放行接口后再开启） */
+  dispatchAcceptEnabled: boolean;
 }
 
 export const DEFAULT_TECH_MOBILE_SETTINGS: TechMobileSettings = {
@@ -68,6 +70,7 @@ export const DEFAULT_TECH_MOBILE_SETTINGS: TechMobileSettings = {
   allowDispute: true,
   notifyOnDispatch: true,
   notifyOnBooking: true,
+  dispatchAcceptEnabled: false,
 };
 
 const boolOr = (v: unknown, fallback: boolean) => (typeof v === 'boolean' ? v : fallback);
@@ -82,6 +85,7 @@ export function normalizeTechMobileSettings(raw: Record<string, unknown> | Parti
     allowDispute: boolOr(r.allowDispute, DEFAULT_TECH_MOBILE_SETTINGS.allowDispute),
     notifyOnDispatch: boolOr(r.notifyOnDispatch, DEFAULT_TECH_MOBILE_SETTINGS.notifyOnDispatch),
     notifyOnBooking: boolOr(r.notifyOnBooking, DEFAULT_TECH_MOBILE_SETTINGS.notifyOnBooking),
+    dispatchAcceptEnabled: boolOr(r.dispatchAcceptEnabled, DEFAULT_TECH_MOBILE_SETTINGS.dispatchAcceptEnabled),
   };
 }
 
@@ -382,4 +386,45 @@ export function maskDeviceKey(key: string): string {
   if (!s) return '';
   if (s.length <= 10) return `${s.slice(0, 2)}***${s.slice(-2)}`;
   return `${s.slice(0, 4)}…${s.slice(-4)}`;
+}
+
+export interface UnsettledCommissionRow {
+  sessionId: number | null;
+  quantity: number;
+  duration: number | null;
+  plannedMinutes: number | null;
+  startedAt: string | null;
+  endedAt: string | null;
+  pausedSeconds: number | null;
+}
+
+const plannedMinutesOf = (row: UnsettledCommissionRow): number | null => {
+  if (row.plannedMinutes !== null && row.plannedMinutes > 0) return row.plannedMinutes;
+  return row.duration !== null && row.duration > 0 ? row.duration * row.quantity : null;
+};
+
+/**
+ * 为未结账技师明细分配分钟数（与结账后 commission.lineMinutes 同源）：
+ * 同一张已上钟钟单含原钟 + 加钟多行时，先算整单实际耗时再按各行计划分钟分摊，避免每行重复计入整单耗时导致提成翻倍。
+ */
+export function distributeUnsettledMinutes(rows: readonly UnsettledCommissionRow[], nowIso: string): (number | null)[] {
+  const out: (number | null)[] = rows.map((r) => plannedMinutesOf(r));
+  const groups = new Map<number, number[]>();
+  rows.forEach((r, i) => {
+    if (r.sessionId === null || !r.startedAt) return;
+    const g = groups.get(r.sessionId) ?? groups.set(r.sessionId, []).get(r.sessionId)!;
+    g.push(i);
+  });
+  for (const idx of groups.values()) {
+    const first = rows[idx[0]!]!;
+    const actual = sessionMinutes(first.startedAt, first.endedAt, nowIso, first.pausedSeconds ?? 0);
+    const split = splitMinutes(
+      actual,
+      idx.map((i) => plannedMinutesOf(rows[i]!) ?? 0),
+    );
+    idx.forEach((i, k) => {
+      out[i] = split[k]!;
+    });
+  }
+  return out;
 }

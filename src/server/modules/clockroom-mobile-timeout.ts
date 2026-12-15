@@ -36,7 +36,7 @@ export async function armMobileDispatchTx(
   },
 ): Promise<boolean> {
   const settings = await loadTechMobileSettings(tx);
-  if (!settings.enabled) return false;
+  if (!settings.enabled || !settings.dispatchAcceptEnabled) return false;
   const [tech] = await tx<{ id: number; storeId: number; staffId: number | null; techNo: string; name: string }[]>`
     SELECT id, store_id, staff_id, tech_no, name FROM technicians WHERE id = ${args.technicianId} AND active`;
   if (!tech || tech.staffId === null) return false;

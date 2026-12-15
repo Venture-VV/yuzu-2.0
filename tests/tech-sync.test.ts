@@ -218,6 +218,40 @@ describe('需求 1：两档提成 + 扩钟固定提成 + 扩钟页确认 + 同�
     expect(postComm.body.settledCents).toBe(16000);
     const line = postComm.body.lines.find((l) => l.lineId === callList.rows[0]!.lineId)!;
     expect(line).toMatchObject({ commissionCents: 16000, baseCents: 16000, callBonusCents: 0, callPending: false, callStatus: 'confirmed' });
+
+    // 未结账同一张钟单含原钟（60 分钟）+ 加钟（60 分钟）实做 120 分钟：手机端按计划分钟分摊 [60, 60]，绝不重复翻倍为 240 分钟
+    const g2 = await checkinGuest();
+    const disp2 = await api(ctx.app, ctx.clerk, 'POST', '/api/clockroom/dispatch', {
+      clientKey: randomUUID(),
+      visitId: g2.visitId,
+      itemId: item60Id,
+      quantity: 1,
+      technicianId: tech1Id,
+      callType: 'rotation',
+      startNow: true,
+      expectedTotal: 20000,
+    });
+    expect(disp2.status).toBe(200);
+    const s2 = (disp2.body as ClockroomBoard).sessions.find((s) => s.visitId === g2.visitId)!;
+    expect(
+      (
+        await api(ctx.app, ctx.clerk, 'POST', `/api/clockroom/sessions/${s2.id}/extend`, {
+          clientKey: randomUUID(),
+          quantity: 1,
+          extendMode: 'single',
+          expectedTotal: 20000,
+        })
+      ).status,
+    ).toBe(200);
+    await ctx.sql`UPDATE technician_sessions SET started_at = now() - interval '120 minutes' WHERE id = ${s2.id}`;
+    expect((await api(ctx.app, ctx.clerk, 'POST', `/api/clockroom/sessions/${s2.id}/finish`, {})).status).toBe(200);
+
+    const multiComm = await mobileApi<TechMobileCommissionView>(tech1Cookie, 'GET', '/api/tech-mobile/commission?period=today', DEV_1);
+    expect(multiComm.status).toBe(200);
+    const unsettledForG2 = multiComm.body.lines.filter((l) => !l.settled && l.tagCode === g2.tagCode);
+    expect(unsettledForG2).toHaveLength(2);
+    expect(unsettledForG2.reduce((sum, l) => sum + (l.minutes ?? 0), 0)).toBe(120);
+    expect(multiComm.body.pendingCents).toBe(120 * 190);
   });
 });
 
@@ -324,13 +358,59 @@ describe('需求 2：单双钟加钟规则（≤70 单钟 / >70 双钟）全端�
 });
 
 describe('需求 3：开房派单 → 手机端 5 分钟接钟/倒牌 → 接单 10 分钟未起钟钟房标红 + 右上角弹窗 + 日志', () => {
-  it('5 分钟未接单自动倒牌至队尾并记钟房日志', async () => {
+  it('默认关闭 dispatchAcceptEnabled 时不误挂 5 分钟倒牌；开启后 5 分钟未接单自动倒牌至队尾并记钟房日志', async () => {
     // 清理 S301/S302 房态，让 11 号排第 1、12 号排第 2
     const now = new Date();
     await ctx.sql`UPDATE technician_status SET queue_key = ${new Date(now.getTime() - 600_000)} WHERE technician_id = ${tech1Id}`;
     await ctx.sql`UPDATE technician_status SET queue_key = ${new Date(now.getTime() - 300_000)} WHERE technician_id = ${tech2Id}`;
     const boardBefore = (await api(ctx.app, ctx.clerk, 'GET', '/api/clockroom')).body as ClockroomBoard;
     expect(boardBefore.technicians.find((t) => t.id === tech1Id)!.position).toBe(1);
+
+    // 默认关闭开关时派单不触发手机端待接钟与自动倒牌（保护尚未升级小程序客户端的门店）
+    const gOff = await checkinGuest();
+    const regOff = await api(ctx.app, ctx.clerk, 'POST', `/api/room-center/rooms/${spaceId.S302}/register`, {
+      clientKey: randomUUID(),
+      itemId: item60Id,
+      quantity: 1,
+      callType: 'designated',
+      sellerNo: 'clerk',
+      note: '',
+      start: 'later',
+      expectedTotal: 20000,
+      tagCode: gOff.tagCode,
+      technicianId: tech1Id,
+    });
+    expect(regOff.status, JSON.stringify(regOff.body)).toBe(200);
+    const pendOff = await mobileApi<{ dispatches: TechMobilePendingDispatch[] }>(tech1Cookie, 'GET', '/api/tech-mobile/dispatches/pending', DEV_1);
+    expect(pendOff.body.dispatches).toHaveLength(0);
+    const offSid = ((await api(ctx.app, ctx.clerk, 'GET', '/api/clockroom')).body as ClockroomBoard).sessions.find((s) => s.visitId === gOff.visitId)!.id;
+    expect((await api(ctx.app, ctx.clerk, 'POST', `/api/clockroom/sessions/${offSid}/void`, { reason: '验证关闭开关后清理' })).status).toBe(200);
+    // 退掉 S302 以便下一步开启开关实测
+    const s302Before = ((await api(ctx.app, ctx.clerk, 'GET', '/api/room-center')).body as RoomCenterBoard).rooms.find((r) => r.spaceId === spaceId.S302)!;
+    const s302Pv = (await api(ctx.app, ctx.clerk, 'GET', `/api/room-center/rooms/${spaceId.S302}/checkout-preview`)).body as { unpaidTotal: number };
+    expect(
+      (
+        await api(ctx.app, ctx.clerk, 'POST', `/api/room-center/rooms/${spaceId.S302}/checkout`, {
+          clientKey: randomUUID(),
+          expectedVersion: s302Before.version,
+          seenUnpaid: s302Pv.unpaidTotal,
+          inHouse: true,
+        })
+      ).status,
+    ).toBe(200);
+    const s302Dirty = ((await api(ctx.app, ctx.clerk, 'GET', '/api/room-center')).body as RoomCenterBoard).rooms.find((r) => r.spaceId === spaceId.S302)!;
+    expect((await api(ctx.app, ctx.clerk, 'POST', `/api/room-center/rooms/${spaceId.S302}/cleaned`, { clientKey: randomUUID(), expectedVersion: s302Dirty.version })).status).toBe(200);
+    const s302AfterClean = ((await api(ctx.app, ctx.clerk, 'GET', '/api/room-center')).body as RoomCenterBoard).rooms.find((r) => r.spaceId === spaceId.S302)!;
+    if (s302AfterClean.status === 'inspect') {
+      expect((await api(ctx.app, ctx.clerk, 'POST', `/api/room-center/rooms/${spaceId.S302}/inspected`, { clientKey: randomUUID(), expectedVersion: s302AfterClean.version })).status).toBe(200);
+    }
+
+    // 后台开启「开房派单 5 分钟占屏接钟与超时倒牌/标红」开关
+    const enableRes = await api(ctx.app, ctx.owner, 'PUT', '/api/admin/tech-mobile/settings', { dispatchAcceptEnabled: true });
+    expect(enableRes.status, JSON.stringify(enableRes.body)).toBe(200);
+    expect(enableRes.body.dispatchAcceptEnabled).toBe(true);
+    await ctx.sql`UPDATE technician_status SET queue_key = ${new Date(now.getTime() - 600_000)} WHERE technician_id = ${tech1Id}`;
+    await ctx.sql`UPDATE technician_status SET queue_key = ${new Date(now.getTime() - 300_000)} WHERE technician_id = ${tech2Id}`;
 
     // 康美部在 S302 开房点钟派给 11 号（稍后上钟，待手机端接钟）
     const g = await checkinGuest();

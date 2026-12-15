@@ -16,6 +16,7 @@ import {
   type TechCommissionTier,
   describeCommissionBase,
   describePerMinute,
+  isV2Commission,
   lineCommission,
   tangqiMinutePreset,
   type ClockroomRules,
@@ -460,11 +461,11 @@ export function CommissionCard() {
     if (callCents === null) return '扩钟提成金额不正确';
     const pm = perMinute ? fromMinuteDraft(perMinute) : null;
     if (typeof pm === 'string') return `按分钟：${pm}`;
-    return { base: b, designatedBonus: bonusCents, items: map, callBonus: callCents, stars: {}, perMinute: pm } satisfies CommissionRules;
+    return { base: b, designatedBonus: bonusCents, items: map, callBonus: callCents, stars: {}, perMinute: pm, calcVersion: 2 } satisfies CommissionRules;
   })();
   const problem = typeof built === 'string' ? built : null;
   const rules = typeof built === 'string' ? null : built;
-  const comparable = (r: CommissionRules) => JSON.stringify({ ...r, callBonus: r.callBonus ?? 0, stars: r.stars ?? {}, perMinute: r.perMinute ?? null });
+  const comparable = (r: CommissionRules) => JSON.stringify({ ...r, callBonus: r.callBonus ?? 0, stars: r.stars ?? {}, perMinute: r.perMinute ?? null, calcVersion: r.calcVersion ?? 1 });
   const dirty = rules ? comparable(rules) !== comparable(q.data.current.rules) : true;
   // 试算：每个需要技师的项目、每档价格的一钟，轮钟 / 点钟 / 扩钟（建议）各多少
   const sample = rules
@@ -651,7 +652,10 @@ export function CommissionCard() {
       {error && <Notice tone="error" title={error} className="mt-3" />}
       <div className="mt-4 flex flex-wrap items-center justify-end gap-3">
         <span className="mr-auto text-[12px] text-ink-4">
-          现在：{q.data.current.rules.perMinute ? describePerMinute(q.data.current.rules.perMinute, q.data.current.rules.callBonus) : describeCommissionBase(q.data.current.rules.base)}
+          现在：
+          {q.data.current.rules.perMinute
+            ? describePerMinute(q.data.current.rules.perMinute, isV2Commission(q.data.current.rules) ? q.data.current.rules.callBonus : null)
+            : describeCommissionBase(q.data.current.rules.base)}
           {q.data.current.effectiveAt ? ` · ${formatDateTime(q.data.current.effectiveAt)} 起，${q.data.current.createdByName ?? ''}` : ' · 默认规则'}
         </span>
         {problem && <span className="text-[13px] text-clay">{problem}</span>}
@@ -669,7 +673,7 @@ export function CommissionCard() {
               <li key={v.id}>
                 第 {v.id} 版 · {v.effectiveAt && formatDateTime(v.effectiveAt)} · {v.createdByName} ·{' '}
                 {v.rules.perMinute
-                  ? describePerMinute(v.rules.perMinute, v.rules.callBonus)
+                  ? describePerMinute(v.rules.perMinute, isV2Commission(v.rules) ? v.rules.callBonus : null)
                   : `${describeCommissionBase(v.rules.base)}${v.rules.callBonus ? `，扩钟另加 ¥${(v.rules.callBonus / 100).toFixed(2)}` : ''}`}
                 {Object.keys(v.rules.items).length ? `，${Object.keys(v.rules.items).length} 个项目单独设置` : ''}
                 {v.note && ` · ${v.note}`}

@@ -16,6 +16,7 @@ import { departmentName, isPositionKey, positionOf } from '@shared/positions';
 import type { TechBookingStage, TechBookingType, TechConfirmStatus } from '@shared/tech-bookings';
 import { spaceLabel } from '@shared/spaces';
 import {
+  distributeUnsettledMinutes,
   MOBILE_DISPATCH_START_MINUTES,
   TECH_MOBILE_COMMISSION_PERIODS,
   TECH_MOBILE_SIDE_LABELS,
@@ -42,7 +43,7 @@ import { withTx } from '../../lib/tx';
 import { parse } from '../../lib/validate';
 import { checkVersion, lockBooking, stillOpen } from '../bookings';
 import { lockQueue, logEvent, queueSnapshot } from '../clockroom';
-import { commissionSettings, sessionMinutes, settledTechnicianLines, withCommission } from '../commission';
+import { commissionSettings, settledTechnicianLines, withCommission } from '../commission';
 import { businessDate, runIdempotent, saveKey } from '../frontdesk';
 import { notify, orgScope, storeCond } from '../oa';
 import { loadPricedItems } from '../pricing';
@@ -775,6 +776,7 @@ export async function getMyCommission(db: Db, deps: Deps, actor: Actor, tech: Li
     db<
       {
         lineId: number;
+        sessionId: number | null;
         postedAt: Date | string;
         businessDate: string;
         tagCode: string;
@@ -793,7 +795,7 @@ export async function getMyCommission(db: Db, deps: Deps, actor: Actor, tech: Li
         pausedSeconds: number | null;
       }[]
     >`
-      SELECT l.id AS line_id, l.posted_at, v.business_date::text AS business_date, h.code AS tag_code,
+      SELECT l.id AS line_id, l.session_id, l.posted_at, v.business_date::text AS business_date, h.code AS tag_code,
              l.item_id, l.name, l.tier, l.quantity, l.amount, l.call_type, l.tech_star AS star,
              i.category, i.duration_minutes AS duration, l.planned_minutes,
              s.started_at, s.ended_at, s.paused_seconds
@@ -833,8 +835,20 @@ export async function getMyCommission(db: Db, deps: Deps, actor: Actor, tech: Li
 
   let pendingCents = 0;
   const nowIso = new Date().toISOString();
-  for (const u of unsettledRows) {
-    const mins = u.startedAt ? sessionMinutes(iso(u.startedAt), iso(u.endedAt), nowIso, u.pausedSeconds ?? 0) : (u.plannedMinutes ?? (u.duration ? u.duration * u.quantity : null));
+  const unsettledMinutes = distributeUnsettledMinutes(
+    unsettledRows.map((u) => ({
+      sessionId: u.sessionId === null ? null : Number(u.sessionId),
+      quantity: u.quantity,
+      duration: u.duration,
+      plannedMinutes: u.plannedMinutes,
+      startedAt: iso(u.startedAt),
+      endedAt: iso(u.endedAt),
+      pausedSeconds: u.pausedSeconds,
+    })),
+    nowIso,
+  );
+  unsettledRows.forEach((u, idx) => {
+    const mins = unsettledMinutes[idx] ?? null;
     const c = lineCommission(comm.current.rules, {
       itemId: u.itemId === null ? null : Number(u.itemId),
       tier: u.tier,
@@ -867,7 +881,7 @@ export async function getMyCommission(db: Db, deps: Deps, actor: Actor, tech: Li
       callPending: isPerMinCall,
       callStatus: isPerMinCall ? 'pending' : null,
     });
-  }
+  });
 
   lines.sort((a, b) => Date.parse(b.checkoutAt) - Date.parse(a.checkoutAt));
   const settledCents = mineSettled.reduce((sum, l) => sum + l.base + l.bonus, 0);
