@@ -554,11 +554,39 @@ describe('集成测试汇总', () => {
     success: status === 'passed',
     numTotalTests: files.length,
     numFailedTests: status === 'passed' ? 0 : 1,
-    testResults: files.map((f) => ({ name: `${process.cwd()}/${f}`, status })),
+    numPassedTests: status === 'passed' ? files.length : 0,
+    numPendingTests: 0,
+    numTodoTests: 0,
+    testResults: files.map((f) => ({ name: `${process.cwd()}/${f}`, status, assertionResults: [{ status }] })),
   });
 
   it('一项不少、没有失败：通过', () => {
     expect(run(planJson, { i1: report(['tests/a.test.ts']), i2: report(['tests/b.test.ts']) })).toBe(0);
+  });
+  it('同组步骤全部通过才计入场景，不能用成功的外层包装掩盖失败或缺项', () => {
+    const left = report(['tests/a.test.ts']);
+    const check = (r: object) => run(planJson, { i1: r, i2: report(['tests/b.test.ts']) });
+    const detail = (assertionResults: object[]) => ({ ...left, testResults: [{ ...left.testResults[0], assertionResults }] });
+    const group = (steps: unknown) => detail([{ status: 'passed', meta: { steps } }]);
+    expect(check(group(['打款', '冲销']))).toBe(0);
+    for (const r of [
+      { ...left, numTotalTests: 2 },
+      { ...left, numFailedTests: 1 },
+      { ...left, numPendingTests: 1 },
+      { ...left, numTodoTests: 1 },
+      { ...left, numFailedTestSuites: 1 },
+      { ...left, numPendingTestSuites: 1 },
+      { ...left, testResults: {} },
+      detail([{ status: 'passed', failureMessages: ['出错'] }]),
+      detail([]),
+      detail([{ status: 'skipped' }]),
+      group([]),
+      group(['打款', '打款']),
+      group([' ']),
+      group([false]),
+      group('不是数组'),
+    ])
+      expect(check(r), JSON.stringify(r)).toBe(1);
   });
   it('少一组、少一个文件、有失败、跑了两次：都不通过', () => {
     expect(run(planJson, { i1: report(['tests/a.test.ts']) })).toBe(1);
