@@ -34,6 +34,7 @@ import { setTxTimeouts } from '../lib/tx';
 import { idParam, parse } from '../lib/validate';
 import { businessDate } from './frontdesk/common';
 import { loadDiningRules } from './dining';
+import { assertNotBuffet, type SessionKind } from './buffet-tables';
 
 // ───────────────────────── 给 tables.ts 用的核对与加锁 ─────────────────────────
 
@@ -338,8 +339,11 @@ export async function mergeTables(deps: Deps, mainId: number, raw: unknown, ctx:
     const main = locked.get(mainId)!;
     for (const s of locked.values()) assertOpen(s);
     // 餐厅第 3 批（ZB23）：自助桌不经收银，不用并台（与 buffet-tables.ts 的 assertNotBuffet 同一句话）
-    const buffet = [...locked.values()].find((s) => s.kind === 'buffet');
-    if (buffet) throw conflict('BUFFET_TABLE', `${buffet.sessionNo} 是自助桌，不能并台：自助桌不用并台`);
+    // 手牌开台（电子菜单第 E3 批）一样不并台：桌台账单是空的，菜在手牌上
+    assertNotBuffet(
+      [...locked.values()].map((s) => ({ kind: s.kind as SessionKind, sessionNo: s.sessionNo })),
+      '并台',
+    );
     if (main.mergedInto !== null) throw conflict('TABLE_MERGED', `桌 ${main.tableName} 已并入别的桌，不能当主台；请先拆台`);
     for (const id of subs) {
       const s = locked.get(id)!;

@@ -63,9 +63,13 @@ export async function tabletTables(db: Db, menuId: number): Promise<TabletTables
   if (rows.length === 0) return { menuId, tables: [] };
   const ids = rows.map((r) => Number(r.id));
   const sessions = await db<SessionRow[]>`
-    SELECT s.table_id, s.kind, s.guests, s.opened_at,
-           (SELECT count(*)::int FROM emenu_orders o WHERE o.table_session_id = s.id) AS orders
+    SELECT s.id, s.table_id, s.kind, s.guests, s.opened_at, h.code AS tag_code, (v.status = 'open') AS tag_here,
+           CASE WHEN s.kind = 'tag'
+                THEN (SELECT count(*)::int FROM emenu_orders o WHERE o.visit_id = s.visit_id AND o.created_at >= s.opened_at)
+                ELSE (SELECT count(*)::int FROM emenu_orders o WHERE o.table_session_id = s.id) END AS orders
       FROM table_sessions s
+      LEFT JOIN visits v ON v.id = s.visit_id
+      LEFT JOIN hand_tags h ON h.id = v.tag_id
      WHERE s.store_id = ${store} AND s.status = 'open' AND s.parked_at IS NULL AND s.table_id = ANY(${ids}::bigint[])
      ORDER BY s.shared, s.id`;
   const tagged = await taggedOrders(db);
@@ -75,7 +79,7 @@ export async function tabletTables(db: Db, menuId: number): Promise<TabletTables
 
 type TableRow = { id: number; name: string; area: string; state: string };
 type TaggedRow = { tableKey: string; visitId: number; code: string; guests: number; createdAt: string };
-type SessionRow = { tableId: number; kind: string; guests: number; openedAt: string; orders: number };
+type SessionRow = { id: number; tableId: number; kind: string; guests: number; openedAt: string; orders: number; tagCode: string | null; tagHere: boolean | null };
 
 /** 手牌在这张桌下过单、客人还在店（12 小时内的单；桌名照下单时写的，不分大小写与首尾空格） */
 async function taggedOrders(db: Db): Promise<TaggedRow[]> {
@@ -96,6 +100,11 @@ async function tableRows(_db: Db, rows: TableRow[], buffet: Set<string>, tagged:
     if (s) {
       const since = new Date(s.openedAt).toISOString();
       if (s.kind === 'buffet') return { ...base, state: 'dining', guests: s.guests, since, orders: s.orders };
+      // 平板手牌开台（第 E3 批第三步）：客人在店是用餐中；手牌结账离店了是待清台（MU21）
+      if (s.kind === 'tag') {
+        const tags = s.tagCode ? [maskTag(s.tagCode)] : [];
+        return { ...base, state: s.tagHere ? 'dining' : 'dirty', guests: s.guests, tags, since, orders: s.orders, tablet: true, sessionId: Number(s.id) };
+      }
       return { ...base, state: 'cashier', guests: s.guests, since };
     }
     const mine = tagged.filter((t) => t.tableKey === r.name.trim().toLowerCase());
@@ -118,8 +127,15 @@ export async function tabletResume(db: Db, tableId: number): Promise<TabletResum
   const buffet = (await activeBuffetAreas(db)).includes(t.area);
   const key = t.name.trim().toLowerCase();
   const mine = (await taggedOrders(db)).filter((x) => x.tableKey === key);
-  const [s] = await db<{ kind: string; guests: number }[]>`
-    SELECT kind, guests FROM table_sessions WHERE table_id = ${tableId} AND status = 'open' AND parked_at IS NULL ORDER BY shared, id LIMIT 1`;
+  const [s] = await db<{ kind: string; guests: number; visitId: number | null; code: string | null; here: boolean | null }[]>`
+    SELECT s.kind, s.guests, s.visit_id, h.code, (v.status = 'open') AS here
+      FROM table_sessions s LEFT JOIN visits v ON v.id = s.visit_id LEFT JOIN hand_tags h ON h.id = v.tag_id
+     WHERE s.table_id = ${tableId} AND s.status = 'open' AND s.parked_at IS NULL ORDER BY s.shared, s.id LIMIT 1`;
+  // 平板手牌开台：就是开台时连上的那张手牌（离店了是待清台，不能接着点）
+  if (s && s.kind === 'tag') {
+    if (!s.here) throw conflict('TABLE_NOT_DINING', `桌 ${t.name} 的客人已经结账离店：请清台后再开台`);
+    return { tableName: t.name, buffet: false, guests: s.guests, tags: [{ visitId: Number(s.visitId), code: s.code! }] };
+  }
   if (s && s.kind !== 'buffet') throw conflict('TABLE_CASHIER_OPENED', `桌 ${t.name} 是收银开的收费台，平板上不能点：请在点单页点`);
   const tags = [...new Map(mine.map((x) => [Number(x.visitId), { visitId: Number(x.visitId), code: x.code }])).values()];
   if (!s && tags.length === 0) throw conflict('TABLE_NOT_DINING', `桌 ${t.name} 现在没有客人在用餐：请点空桌交给客人`);
