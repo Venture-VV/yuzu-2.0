@@ -6,7 +6,8 @@ import { createHash } from 'node:crypto';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect } from 'vitest';
+import { test } from './steps';
 import { newTrainingUploadKey, TRAINING_CHUNK_BYTES } from '../src/shared/training';
 import { buildApp } from '../src/server/app';
 import { buildXlsx } from '../src/server/lib/xlsx';
@@ -77,8 +78,8 @@ const failures = async () =>
     ...r.detail,
   }));
 
-describe('迁移 794 / 795', () => {
-  it('training_blobs 新加 storage（默认 db）与 object_id；约束都核对过；external 必须有 object_id', async () => {
+test('迁移 794 / 795', async ({ step }) => {
+  await step('training_blobs 新加 storage（默认 db）与 object_id；约束都核对过；external 必须有 object_id', async () => {
     const [col] = await ctx.sql<{ d: string }[]>`
       SELECT column_default AS d FROM information_schema.columns WHERE table_name = 'training_blobs' AND column_name = 'storage'`;
     expect(col!.d).toContain("'db'");
@@ -91,8 +92,7 @@ describe('迁移 794 / 795', () => {
     await expect(ctx.sql`UPDATE training_blobs SET storage = 'oss' WHERE sha256 = ${h}`).rejects.toThrow(/training_blobs_storage_check/);
     await ctx.sql`DELETE FROM training_blobs WHERE sha256 = ${h}`;
   });
-
-  it('blob_objects：key 必须是 <安全域>/<前两位>/<摘要>；同一安全域同一份内容只登记一行（并发登记也是一行）', async () => {
+  await step('blob_objects：key 必须是 <安全域>/<前两位>/<摘要>；同一安全域同一份内容只登记一行（并发登记也是一行）', async () => {
     const h = sha(Buffer.from('register'));
     await expect(ctx.sql`INSERT INTO blob_objects (domain, key, sha256, size_bytes) VALUES ('oa', ${'oa/xx/' + h}, ${h}, 8)`).rejects.toThrow(/blob_objects_check/);
     const register = (digest: string, sizeBytes = 8) => ctx.sql.begin((tx) => registerBlobObject(tx, { domain: 'oa', sha256: digest, sizeBytes }));
@@ -123,8 +123,7 @@ describe('迁移 794 / 795', () => {
       await ctx.sql`DELETE FROM blob_objects WHERE sha256 IN ${ctx.sql(keys)} AND domain IN ('oa', 'erp')`;
     }
   });
-
-  it('blob_manifests：清单写下以后对象列表与摘要不能改', async () => {
+  await step('blob_manifests：清单写下以后对象列表与摘要不能改', async () => {
     const d = sha(Buffer.from('[]'));
     await ctx.sql`INSERT INTO blob_manifests (backup, object_count, total_bytes, objects, digest) VALUES ('t.dump', 0, 0, '[]'::jsonb, ${d})`;
     await expect(ctx.sql`UPDATE blob_manifests SET objects = '[{"key":"x"}]'::jsonb WHERE backup = 't.dump'`).rejects.toThrow('备份的对象清单写下以后不能改');
@@ -133,8 +132,8 @@ describe('迁移 794 / 795', () => {
   });
 });
 
-describe('开关 blob_offload', () => {
-  it('默认 off；没配专用卷只能是 off（read、write 都拒绝，write 在 S2 开放）；卷能用时换成 read 记审计', async () => {
+test('开关 blob_offload', async ({ step }) => {
+  await step('默认 off；没配专用卷只能是 off（read、write 都拒绝，write 在 S2 开放）；卷能用时换成 read 记审计', async () => {
     expect(await blobOffloadMode(ctx.sql)).toBe('off');
     setBlobStoreForTest(ctx.config, null);
     await expect(setBlobOffloadMode(ctx.sql, null, 'read', ctx.ownerId)).rejects.toMatchObject({ code: 'BLOB_STORE_NOT_CONFIGURED' });
@@ -148,8 +147,7 @@ describe('开关 blob_offload', () => {
     expect(a!.detail).toEqual({ key: 'blob_offload', before: { mode: 'off' }, after: { mode: 'read' } });
     expect(await setBlobOffloadMode(ctx.sql, null, 'off', ctx.ownerId)).toEqual({ before: 'read', after: 'off' });
   });
-
-  it('后台核对只在 read / write 时跑；off 时什么也不做', async () => {
+  await step('后台核对只在 read / write 时跑；off 时什么也不做', async () => {
     setBlobStoreForTest(ctx.config, store);
     expect(await runBlobVerify({ sql: ctx.sql, config: ctx.config })).toBeNull();
     await setBlobOffloadMode(ctx.sql, store, 'read', ctx.ownerId);
@@ -179,91 +177,89 @@ describe('培训文件的兼容读（开关 off 时也读库外）', () => {
     xlsxId = await upload(xlsx, '合成表格.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
   });
 
-  it('搬到库外以前读库里；搬到库外以后整份、Range、表格预览照旧，响应头不变', async () => {
-    const before = await content(pdfId);
-    const beforeRange = await content(pdfId, `bytes=${TRAINING_CHUNK_BYTES - 5}-${TRAINING_CHUNK_BYTES + 4}`);
-    expect(sha(before.rawPayload)).toBe(sha(pdf));
-    pdfKey = await moveOut(pdf);
-    await moveOut(xlsx);
-    expect(await blobOffloadMode(ctx.sql)).toBe('off');
-    const after = await content(pdfId);
-    expect(after.statusCode).toBe(200);
-    expect(sha(after.rawPayload)).toBe(sha(pdf));
-    for (const h of ['content-type', 'content-disposition', 'content-length', 'accept-ranges', 'cache-control', 'x-content-type-options']) {
-      expect(after.headers[h], h).toBe(before.headers[h]);
-    }
-    const range = await content(pdfId, `bytes=${TRAINING_CHUNK_BYTES - 5}-${TRAINING_CHUNK_BYTES + 4}`);
-    expect(range.statusCode).toBe(206);
-    expect(range.headers['content-range']).toBe(beforeRange.headers['content-range']);
-    expect(range.rawPayload).toEqual(pdf.subarray(TRAINING_CHUNK_BYTES - 5, TRAINING_CHUNK_BYTES + 5));
-    const sheet = await api(ctx.app, ctx.clerk, 'GET', `/api/training/files/${xlsxId}/sheet`);
-    expect(sheet.status, JSON.stringify(sheet.body)).toBe(200);
-    expect(JSON.stringify(sheet.body)).toContain('合成题 2');
-  });
-
-  it('没配专用卷（或卷用不了）：库外的那份回「附件存储不可用」（JSON，不是半截文件）；库里的照旧能读', async () => {
-    const inDb = await upload(PDF(2000, 41), '库里的.pdf', 'application/pdf');
-    setBlobStoreForTest(ctx.config, null);
-    try {
+  test('旧内容与库外内容的读取和损坏核对', async ({ step }) => {
+    await step('搬到库外以前读库里；搬到库外以后整份、Range、表格预览照旧，响应头不变', async () => {
+      const before = await content(pdfId);
+      const beforeRange = await content(pdfId, `bytes=${TRAINING_CHUNK_BYTES - 5}-${TRAINING_CHUNK_BYTES + 4}`);
+      expect(sha(before.rawPayload)).toBe(sha(pdf));
+      pdfKey = await moveOut(pdf);
+      await moveOut(xlsx);
+      expect(await blobOffloadMode(ctx.sql)).toBe('off');
+      const after = await content(pdfId);
+      expect(after.statusCode).toBe(200);
+      expect(sha(after.rawPayload)).toBe(sha(pdf));
+      for (const h of ['content-type', 'content-disposition', 'content-length', 'accept-ranges', 'cache-control', 'x-content-type-options']) {
+        expect(after.headers[h], h).toBe(before.headers[h]);
+      }
+      const range = await content(pdfId, `bytes=${TRAINING_CHUNK_BYTES - 5}-${TRAINING_CHUNK_BYTES + 4}`);
+      expect(range.statusCode).toBe(206);
+      expect(range.headers['content-range']).toBe(beforeRange.headers['content-range']);
+      expect(range.rawPayload).toEqual(pdf.subarray(TRAINING_CHUNK_BYTES - 5, TRAINING_CHUNK_BYTES + 5));
+      const sheet = await api(ctx.app, ctx.clerk, 'GET', `/api/training/files/${xlsxId}/sheet`);
+      expect(sheet.status, JSON.stringify(sheet.body)).toBe(200);
+      expect(JSON.stringify(sheet.body)).toContain('合成题 2');
+    });
+    await step('没配专用卷（或卷用不了）：库外的那份回「附件存储不可用」（JSON，不是半截文件）；库里的照旧能读', async () => {
+      const inDb = await upload(PDF(2000, 41), '库里的.pdf', 'application/pdf');
+      setBlobStoreForTest(ctx.config, null);
+      try {
+        const r = await content(pdfId);
+        expect(r.statusCode).toBe(503);
+        expect(r.headers['content-type']).toMatch(/json/);
+        expect(r.json().error).toMatchObject({ code: 'BLOB_STORE_UNAVAILABLE', message: '附件存储不可用，请联系管理员' });
+        expect((await content(inDb)).statusCode).toBe(200);
+      } finally {
+        setBlobStoreForTest(ctx.config, store);
+      }
+    });
+    await step('读到坏字节：整份读回 BLOB_CORRUPT（不给半截内容）并记审计；后台核对列出来、改状态，同一个坏对象只记一次', async () => {
+      const path = store.pathOf(pdfKey);
+      const bad = Buffer.from(pdf);
+      bad[TRAINING_CHUNK_BYTES + 100] = bad[TRAINING_CHUNK_BYTES + 100]! ^ 0xff;
+      await writeFile(path, bad);
       const r = await content(pdfId);
-      expect(r.statusCode).toBe(503);
+      expect(r.statusCode).toBe(500);
       expect(r.headers['content-type']).toMatch(/json/);
-      expect(r.json().error).toMatchObject({ code: 'BLOB_STORE_UNAVAILABLE', message: '附件存储不可用，请联系管理员' });
-      expect((await content(inDb)).statusCode).toBe(200);
-    } finally {
-      setBlobStoreForTest(ctx.config, store);
-    }
-  });
-
-  it('读到坏字节：整份读回 BLOB_CORRUPT（不给半截内容）并记审计；后台核对列出来、改状态，同一个坏对象只记一次', async () => {
-    const path = store.pathOf(pdfKey);
-    const bad = Buffer.from(pdf);
-    bad[TRAINING_CHUNK_BYTES + 100] = bad[TRAINING_CHUNK_BYTES + 100]! ^ 0xff;
-    await writeFile(path, bad);
-    const r = await content(pdfId);
-    expect(r.statusCode).toBe(500);
-    expect(r.headers['content-type']).toMatch(/json/);
-    expect(r.json().error.code).toBe('BLOB_CORRUPT');
-    expect(await failures()).toEqual([{ key: pdfKey, code: 'BLOB_CORRUPT', via: 'training.content' }]);
-    const v1 = await verifyBlobObjects(ctx.sql, store);
-    expect(v1.problems).toEqual([{ key: pdfKey, domain: 'training', status: 'corrupt' }]);
-    const v2 = await verifyBlobObjects(ctx.sql, store);
-    expect(v2.problems).toEqual([{ key: pdfKey, domain: 'training', status: 'corrupt' }]);
-    expect((await failures()).filter((f) => f.via === 'verify')).toHaveLength(1);
-    const [o] = await ctx.sql<{ status: string }[]>`SELECT status FROM blob_objects WHERE key = ${pdfKey}`;
-    expect(o!.status).toBe('corrupt');
-    // 修好（重新放回正确的内容）以后核对改回 stored
-    await writeFile(path, pdf);
-    expect((await verifyBlobObjects(ctx.sql, store)).problems).toEqual([]);
-    const [fixed] = await ctx.sql<{ status: string }[]>`SELECT status FROM blob_objects WHERE key = ${pdfKey}`;
-    expect(fixed!.status).toBe('stored');
-  });
-
-  it('对象丢了：整份、Range 都回 BLOB_MISSING 并记审计；后台核对列出来', async () => {
-    await store.remove(pdfKey);
-    const whole = await content(pdfId);
-    expect([whole.statusCode, whole.json().error.code]).toEqual([500, 'BLOB_MISSING']);
-    const part = await content(pdfId, 'bytes=0-9');
-    expect([part.statusCode, part.json().error.code]).toEqual([500, 'BLOB_MISSING']);
-    expect((await failures()).filter((f) => f.code === 'BLOB_MISSING' && f.via === 'training.content')).toHaveLength(2);
-    expect((await verifyBlobObjects(ctx.sql, store)).problems).toEqual([{ key: pdfKey, domain: 'training', status: 'missing' }]);
-    await store.put('training', sha(pdf), pdf, pdf.length);
-    expect(sha((await content(pdfId)).rawPayload)).toBe(sha(pdf));
-    expect((await verifyBlobObjects(ctx.sql, store)).problems).toEqual([]);
-  });
-
-  it('后台核对时卷用不了：停在半路、报出来，不把对象误记成丢了', async () => {
-    const broken = Object.assign(new FsBlobStore({ kind: 'sim', dir }), { get: () => Promise.reject(Object.assign(new Error('EIO'), { code: 'EIO' })) });
-    const r = await verifyBlobObjects(ctx.sql, broken);
-    expect(r.unavailable).toBe('EIO');
-    expect(r.checked).toBe(0);
-    const [o] = await ctx.sql<{ status: string }[]>`SELECT status FROM blob_objects WHERE key = ${pdfKey}`;
-    expect(o!.status).toBe('stored');
+      expect(r.json().error.code).toBe('BLOB_CORRUPT');
+      expect(await failures()).toEqual([{ key: pdfKey, code: 'BLOB_CORRUPT', via: 'training.content' }]);
+      const v1 = await verifyBlobObjects(ctx.sql, store);
+      expect(v1.problems).toEqual([{ key: pdfKey, domain: 'training', status: 'corrupt' }]);
+      const v2 = await verifyBlobObjects(ctx.sql, store);
+      expect(v2.problems).toEqual([{ key: pdfKey, domain: 'training', status: 'corrupt' }]);
+      expect((await failures()).filter((f) => f.via === 'verify')).toHaveLength(1);
+      const [o] = await ctx.sql<{ status: string }[]>`SELECT status FROM blob_objects WHERE key = ${pdfKey}`;
+      expect(o!.status).toBe('corrupt');
+      // 修好（重新放回正确的内容）以后核对改回 stored
+      await writeFile(path, pdf);
+      expect((await verifyBlobObjects(ctx.sql, store)).problems).toEqual([]);
+      const [fixed] = await ctx.sql<{ status: string }[]>`SELECT status FROM blob_objects WHERE key = ${pdfKey}`;
+      expect(fixed!.status).toBe('stored');
+    });
+    await step('对象丢了：整份、Range 都回 BLOB_MISSING 并记审计；后台核对列出来', async () => {
+      await store.remove(pdfKey);
+      const whole = await content(pdfId);
+      expect([whole.statusCode, whole.json().error.code]).toEqual([500, 'BLOB_MISSING']);
+      const part = await content(pdfId, 'bytes=0-9');
+      expect([part.statusCode, part.json().error.code]).toEqual([500, 'BLOB_MISSING']);
+      expect((await failures()).filter((f) => f.code === 'BLOB_MISSING' && f.via === 'training.content')).toHaveLength(2);
+      expect((await verifyBlobObjects(ctx.sql, store)).problems).toEqual([{ key: pdfKey, domain: 'training', status: 'missing' }]);
+      await store.put('training', sha(pdf), pdf, pdf.length);
+      expect(sha((await content(pdfId)).rawPayload)).toBe(sha(pdf));
+      expect((await verifyBlobObjects(ctx.sql, store)).problems).toEqual([]);
+    });
+    await step('后台核对时卷用不了：停在半路、报出来，不把对象误记成丢了', async () => {
+      const broken = Object.assign(new FsBlobStore({ kind: 'sim', dir }), { get: () => Promise.reject(Object.assign(new Error('EIO'), { code: 'EIO' })) });
+      const r = await verifyBlobObjects(ctx.sql, broken);
+      expect(r.unavailable).toBe('EIO');
+      expect(r.checked).toBe(0);
+      const [o] = await ctx.sql<{ status: string }[]>`SELECT status FROM blob_objects WHERE key = ${pdfKey}`;
+      expect(o!.status).toBe('stored');
+    });
   });
 });
 
-describe('健康检查与启动', () => {
-  it('/api/health：没配为 null；配了报卷能不能写（只报代号）；卷不对 HTTP 照旧 200', async () => {
+test('健康检查与启动', async ({ step }) => {
+  await step('/api/health：没配为 null；配了报卷能不能写（只报代号）；卷不对 HTTP 照旧 200', async () => {
     setBlobStoreForTest(ctx.config, null);
     expect((await api(ctx.app, null, 'GET', '/api/health')).body.blobStore).toBeNull();
     setBlobStoreForTest(ctx.config, store);
@@ -276,8 +272,7 @@ describe('健康检查与启动', () => {
     const runtime = await api(ctx.app, ctx.owner, 'GET', '/api/admin/runtime');
     expect(runtime.body.blobStore).toEqual({ mode: 'off', health: { ok: true, problem: null } });
   });
-
-  it('YUZU_BLOB_DIR 指错目录：应用起不来；没设照旧起得来、没有对象存储', async () => {
+  await step('YUZU_BLOB_DIR 指错目录：应用起不来；没设照旧起得来、没有对象存储', async () => {
     await expect(buildApp(ctx.sql, { ...ctx.config, blobDir: join(dir, 'no-such-dir') })).rejects.toThrow('YUZU_BLOB_DIR 指的目录不存在');
     const plain = { ...ctx.config, blobDir: null };
     const app = await buildApp(ctx.sql, plain);

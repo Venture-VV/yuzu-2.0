@@ -7,6 +7,7 @@
 //   · 店主 2026-12-13「原价应该包含服务费，团队套餐是一口价」：门市价 = 清单合计 + 服务费（前台规则的比例），优惠价、成交价不高于它。
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import type { GroupBookingDetail, GroupPackage, GroupPackageOptions, VisitTeamCard } from '@shared/group-reception';
 import { api, setup, type TestContext } from './helpers';
 
@@ -63,8 +64,8 @@ beforeAll(async () => {
 }, 60_000);
 afterAll(async () => ctx?.close());
 
-describe('套餐每人优惠价（TD1）', () => {
-  it('不高于门市价；旧页面改套餐留着原来的；带 null 去掉', async () => {
+test('套餐每人优惠价（TD1）', async ({ step }) => {
+  await step('不高于门市价；旧页面改套餐留着原来的；带 null 去掉', async () => {
     expect(code(await savePkg({ code: 'D-HI', name: '太贵', lines: LINES(), dealPriceCents: list + 1 }))).toBe('DEAL_PRICE_ABOVE_LIST');
     const r = await savePkg({ code: 'D-1', name: '优惠套餐', defaultPayMode: 'all_master', lines: LINES(), dealPriceCents: list - 5000 });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
@@ -82,22 +83,20 @@ describe('套餐每人优惠价（TD1）', () => {
     // 等于门市价可以（不打折）
     expect((await savePkg({ code: 'D-3', name: '原价', lines: LINES(), dealPriceCents: list })).status).toBe(200);
   });
-
-  it('旧版套餐（没有清单）不能设优惠价', async () => {
+  await step('旧版套餐（没有清单）不能设优惠价', async () => {
     const r = await savePkg({ code: 'D-OLD', name: '旧版', defaultPayMode: 'partial_self', rules: { coverTicket: true }, dealPriceCents: 1000 });
     expect(code(r)).toBe('DEAL_PRICE_NEEDS_LINES');
   });
 });
 
-describe('预订的每人成交价、保底人数、附加优惠（TD2、TD3、TD10）', () => {
-  it('不带的照套餐优惠价抄，套餐没设优惠价照门市价，没选套餐为空', async () => {
+test('预订的每人成交价、保底人数、附加优惠（TD2、TD3、TD10）', async ({ step }) => {
+  await step('不带的照套餐优惠价抄，套餐没设优惠价照门市价，没选套餐为空', async () => {
     expect((await book({ teamName: '照优惠价', expectedCount: 5, packageId: pkgId })).dealPriceCents).toBe(list - 5000);
     expect((await book({ teamName: '照门市价', expectedCount: 5, packageId: plainPkgId })).dealPriceCents).toBe(list);
     const none = await book({ teamName: '没套餐', expectedCount: 5 });
     expect(none).toMatchObject({ dealPriceCents: null, minCount: null, extras: [] });
   });
-
-  it('管家能改价、设保底与附加优惠；不能高于门市价、保底不能多于预计人数、没选套餐的不能设', async () => {
+  await step('管家能改价、设保底与附加优惠；不能高于门市价、保底不能多于预计人数、没选套餐的不能设', async () => {
     const b = await book({ teamName: '议价团', expectedCount: 20, packageId: pkgId, dealPriceCents: 66000 > list ? list - 100 : 66000, minCount: 18, extras: [' 包房 1 间，赠送 ', '', 'PS5 2 小时'] });
     expect(b).toMatchObject({ minCount: 18, extras: ['包房 1 间，赠送', 'PS5 2 小时'] });
     expect(code(await post(ctx.owner, { teamName: '太贵', expectedCount: 5, packageId: pkgId, dealPriceCents: list + 1 }))).toBe('DEAL_PRICE_ABOVE_LIST');
@@ -106,8 +105,7 @@ describe('预订的每人成交价、保底人数、附加优惠（TD2、TD3、T
     expect(code(await post(ctx.owner, { teamName: '没套餐保底', expectedCount: 5, minCount: 3 }))).toBe('MIN_COUNT_NEEDS_PACKAGE');
     expect((await post(ctx.owner, { teamName: '附加太多', expectedCount: 5, extras: Array.from({ length: 11 }, (_, i) => `第 ${i} 条`) })).status).toBe(400);
   });
-
-  it('发卡台没有「团队预订」权限：现场新建照套餐优惠价，带成交价、保底、附加优惠的拒绝', async () => {
+  await step('发卡台没有「团队预订」权限：现场新建照套餐优惠价，带成交价、保底、附加优惠的拒绝', async () => {
     const walk = { source: 'walkin', teamName: '现场团', expectedCount: 3, packageId: pkgId };
     expect((await post(ctx.clerk, { ...walk, dealPriceCents: 1000 })).status).toBe(403);
     expect((await post(ctx.clerk, { ...walk, minCount: 2 })).status).toBe(403);
@@ -117,8 +115,8 @@ describe('预订的每人成交价、保底人数、附加优惠（TD2、TD3、T
   });
 });
 
-describe('改预订（TD2、TD5）', () => {
-  it('改价记操作记录（原价）；旧页面不带的留着；带 null 回到套餐优惠价；换套餐回到新套餐的价、保底去掉', async () => {
+test('改预订（TD2、TD5）', async ({ step }) => {
+  await step('改价记操作记录（原价）；旧页面不带的留着；带 null 回到套餐优惠价；换套餐回到新套餐的价、保底去掉', async () => {
     const b = await book({ teamName: '改价团', expectedCount: 10, packageId: pkgId, minCount: 8 });
     const r = await put(b, { dealPriceCents: 50000 > list ? list - 200 : 50000 });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
@@ -139,8 +137,7 @@ describe('改预订（TD2、TD5）', () => {
     const withMin = (await put(swapped.body, { minCount: 6 })).body;
     expect(code(await put(withMin, { expectedCount: 5 }))).toBe('MIN_COUNT_ABOVE_EXPECTED');
   });
-
-  it('发过牌也能改价；发卡台调人数不能调到保底以下（TD4）', async () => {
+  await step('发过牌也能改价；发卡台调人数不能调到保底以下（TD4）', async () => {
     const b = await book({ teamName: '调人数团', expectedCount: 6, packageId: pkgId, minCount: 4 });
     const ci = await api(ctx.app, ctx.clerk, 'POST', '/api/frontdesk/checkins', { clientKey: randomUUID(), guests: [{ tagCode: 'D001', zone: 'male' }], groupBookingId: b.id });
     expect(ci.status, JSON.stringify(ci.body)).toBe(201);

@@ -1,6 +1,7 @@
 // OA-04 考勤组、班次、打卡点（docs/OA.md 第 7 节，OA9）：权限、班次的时间与打卡窗口核对、打卡点、考勤组的成员（一人一组）与打卡点、版本、审计。
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { shiftProblem, SHIFT_WINDOW_DEFAULTS, type AttendanceSetup, type AttendanceSetupSaved } from '../src/shared/oa';
 import { DEFAULT_STORE_ID } from '../src/server/lib/store-context';
 import { api, login, PASSWORD, setup, type TestContext } from './helpers';
@@ -37,8 +38,8 @@ describe('OA-04 班次的时间与打卡窗口', () => {
   });
 });
 
-describe('OA-04 考勤设置', () => {
-  it('权限：人力行政部负责人、员工与总裁能用；前台员工不能', async () => {
+test('OA-04 考勤设置', async ({ step }) => {
+  await step('权限：人力行政部负责人、员工与总裁能用；前台员工不能', async () => {
     const hrStaff = await hire('att_hr_staff', 'hr.staff');
     const front = await hire('att_front', 'front.staff');
     expect((await api(ctx.app, hrStaff.cookie, 'GET', '/api/oa/attendance/setup')).status).toBe(200);
@@ -46,8 +47,7 @@ describe('OA-04 考勤设置', () => {
     expect((await api(ctx.app, front.cookie, 'GET', '/api/oa/attendance/setup')).status).toBe(403);
     expect((await api(ctx.app, front.cookie, 'POST', '/api/oa/attendance/shifts', { clientKey: randomUUID(), storeId: STORE, name: 'x', startMinute: 0, endMinute: 480 })).status).toBe(403);
   });
-
-  it('班次：新建（窗口取默认值）、说不通的不让存、同名拒绝、带版本修改与停用、记审计', async () => {
+  await step('班次：新建（窗口取默认值）、说不通的不让存、同名拒绝、带版本修改与停用、记审计', async () => {
     let r = await api(ctx.app, ctx.owner, 'POST', '/api/oa/attendance/shifts', { clientKey: randomUUID(), storeId: STORE, name: '夜班', startMinute: 0, endMinute: 480 });
     expect(r.status, JSON.stringify(r.body)).toBe(201);
     let s = (r.body as AttendanceSetup).shifts.find((x) => x.name === '夜班')!;
@@ -70,8 +70,7 @@ describe('OA-04 考勤设置', () => {
     const audit = await ctx.sql`SELECT 1 FROM audit_logs WHERE action = 'oa_shift_saved' AND target_id = ${String(s.id)}`;
     expect(audit).toHaveLength(3);
   });
-
-  it('打卡点：经纬度与半径；考勤组：要 GPS 的至少一个启用的打卡点；成员一人一组、只能是本店在职员工；停用的组不留成员', async () => {
+  await step('打卡点：经纬度与半径；考勤组：要 GPS 的至少一个启用的打卡点；成员一人一组、只能是本店在职员工；停用的组不留成员', async () => {
     let r = await api(ctx.app, ctx.owner, 'POST', '/api/oa/attendance/locations', {
       clientKey: randomUUID(),
       storeId: STORE,
@@ -125,8 +124,7 @@ describe('OA-04 考勤设置', () => {
     expect(l2.locations.find((x) => x.id === loc.id)!.active).toBe(false);
     expect(code(await api(ctx.app, ctx.owner, 'POST', '/api/oa/attendance/groups', { clientKey: randomUUID(), storeId: STORE, name: '后厨组', locationIds: [loc.id] }))).toBe('LOCATION_REQUIRED');
   });
-
-  it('新建带操作编号：原样重提只建一个；换了内容拒绝；没带编号拒绝；确认作废后原请求晚到也不建', async () => {
+  await step('新建带操作编号：原样重提只建一个；换了内容拒绝；没带编号拒绝；确认作废后原请求晚到也不建', async () => {
     const key = randomUUID();
     const body = { clientKey: key, storeId: STORE, name: '早班', startMinute: 480, endMinute: 960 };
     let r = await api(ctx.app, ctx.owner, 'POST', '/api/oa/attendance/shifts', body);
@@ -152,8 +150,7 @@ describe('OA-04 考勤设置', () => {
     expect(code(await api(ctx.app, ctx.owner, 'POST', '/api/oa/attendance/groups', { clientKey: late, storeId: STORE, name: '晚到组', gpsRequired: false }))).toBe('OP_ABANDONED');
     expect((await ctx.sql`SELECT 1 FROM oa_attendance_groups WHERE name = '晚到组'`).length).toBe(0);
   });
-
-  it('把员工从别的组挪过来：那个组的版本加一，照着旧页面保存那个组会被拒绝', async () => {
+  await step('把员工从别的组挪过来：那个组的版本加一，照着旧页面保存那个组会被拒绝', async () => {
     const c = await hire('att_c', 'front.staff');
     let r = await api(ctx.app, ctx.owner, 'POST', '/api/oa/attendance/groups', { clientKey: randomUUID(), storeId: STORE, name: '甲组', gpsRequired: false, memberIds: [c.id] });
     const a = (r.body as AttendanceSetup).groups.find((g) => g.name === '甲组')!;
@@ -164,8 +161,7 @@ describe('OA-04 考勤设置', () => {
     expect(code(await api(ctx.app, ctx.owner, 'PUT', `/api/oa/attendance/groups/${a.id}`, { name: '甲组改名', gpsRequired: false, memberIds: [c.id], version: a.version }))).toBe('VERSION_CONFLICT');
     expect(setup.employees.find((e) => e.staffId === c.id)!.groupId).toBe(setup.groups.find((g) => g.name === '乙组')!.id);
   });
-
-  it('别的门店：还挂在那家店的员工不能挪过来；调店以后原门店留下的旧关联不挡新门店', async () => {
+  await step('别的门店：还挂在那家店的员工不能挪过来；调店以后原门店留下的旧关联不挡新门店', async () => {
     const entity = await api(ctx.app, ctx.owner, 'POST', '/api/admin/entities', { name: '考勤二店公司', taxNo: '91440300MA5XXXXK04' });
     expect(entity.status, JSON.stringify(entity.body)).toBe(201);
     const store = await api(ctx.app, ctx.owner, 'POST', '/api/admin/stores', { code: 'kq', name: '考勤二店', entityId: entity.body.id });

@@ -7,7 +7,8 @@
 //   · 导出：一行一个消费项目，金额相加 = 这些结账单的金额相加；退款单的行是负数；记审计。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import { allocateLineDiscounts, linesFromItems, orderPhoneQuery, orderStatusLabel, type CheckoutOrderDetail, type OrderSearchResult, type RawOrderLine } from '../src/shared/orders';
 import type { CheckoutPrint } from '../src/shared/print';
 import type { RefundDetail } from '../src/shared/checkout';
@@ -156,7 +157,7 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx.close());
 
-describe('摊优惠与搜索词（不连数据库）', () => {
+test('摊优惠与搜索词（不连数据库）', async ({ step }) => {
   const line = (lineId: number, name: string, quantity: number, unitPrice: number, category = '洗浴'): RawOrderLine => ({
     lineId,
     itemName: name,
@@ -168,8 +169,7 @@ describe('摊优惠与搜索词（不连数据库）', () => {
     unitPrice,
     amount: quantity * unitPrice,
   });
-
-  it('同一个项目的优惠按金额比例摊到行，尾差按舍去的部分从大到小补 1 分；各行相加 = 这个项目的优惠', () => {
+  await step('同一个项目的优惠按金额比例摊到行，尾差按舍去的部分从大到小补 1 分；各行相加 = 这个项目的优惠', () => {
     const lines = [line(1, '搓澡', 1, 6800), line(2, '搓澡', 2, 6800), line(3, '按摩', 1, 19800, '按摩')];
     const out = allocateLineDiscounts(lines, [
       { category: '洗浴', name: '搓澡', quantity: 3, amount: 20400, discount: 100 },
@@ -179,8 +179,7 @@ describe('摊优惠与搜索词（不连数据库）', () => {
     expect(out.map((l) => l.discount)).toEqual([33, 67, 7]);
     expect(out[0]).toEqual({ holder: '手牌 A1', name: '搓澡', category: '洗浴', technician: null, quantity: 1, unitPrice: 6800, amount: 6800, discount: 33 });
   });
-
-  it('房费按种类合并的项目：行上的名称照账单，按它归到的项目摊', () => {
+  await step('房费按种类合并的项目：行上的名称照账单，按它归到的项目摊', () => {
     const lines: RawOrderLine[] = [
       { ...line(1, '山景大床房 11-12', 1, 39900, '客房'), itemName: '房费（全天房）' },
       { ...line(2, '山景大床房 11-13', 1, 39900, '客房'), itemName: '房费（全天房）' },
@@ -191,8 +190,7 @@ describe('摊优惠与搜索词（不连数据库）', () => {
       ['山景大床房 11-13', 400],
     ]);
   });
-
-  it('按行算出来的与快照对不上（多一项、少一项、数量或金额不一样）：返回 null，改按快照显示', () => {
+  await step('按行算出来的与快照对不上（多一项、少一项、数量或金额不一样）：返回 null，改按快照显示', () => {
     const lines = [line(1, '搓澡', 1, 6800)];
     expect(allocateLineDiscounts(lines, [])).toBeNull();
     expect(allocateLineDiscounts(lines, [{ category: '洗浴', name: '搓澡', quantity: 2, amount: 13600, discount: 0 }])).toBeNull();
@@ -210,8 +208,7 @@ describe('摊优惠与搜索词（不连数据库）', () => {
       ['', '门票 · 不含餐', null, 2, null, 159700, 0],
     ]);
   });
-
-  it('只有 4 位数字、1 开头的 11 位数字按手机号找；状态文字', () => {
+  await step('只有 4 位数字、1 开头的 11 位数字按手机号找；状态文字', () => {
     expect(orderPhoneQuery('5566')).toBe('tail');
     expect(orderPhoneQuery('13800005566')).toBe('full');
     for (const q of ['556', '55667', '0000556', '23800005566', 'A8067', '']) expect(orderPhoneQuery(q)).toBeNull();
@@ -223,8 +220,8 @@ describe('摊优惠与搜索词（不连数据库）', () => {
   });
 });
 
-describe('订单查询', () => {
-  it('不输搜索词：列所选营业日的全部结账单（含这一天反结账的）与退款单，时间倒序', async () => {
+test('订单查询', async ({ step }) => {
+  await step('不输搜索词：列所选营业日的全部结账单（含这一天反结账的）与退款单，时间倒序', async () => {
     const r = await search({});
     expect(r).toMatchObject({ q: '', date: today, historyAllowed: true, truncated: false });
     expect(docNos(r)).toEqual([refund.refundNo, table.checkoutNo, voided.checkoutNo, wang.checkoutNo, zhang.checkoutNo]);
@@ -268,8 +265,7 @@ describe('订单查询', () => {
     expect(y.rows.filter((x) => x.kind === 'checkout')).toHaveLength(expected.checkouts.length);
     expect(y.rows.some((x) => x.docNo === zhang.checkoutNo)).toBe(false);
   });
-
-  it('手牌号：整号不分大小写，或只输数字；别的手牌不带出来', async () => {
+  await step('手牌号：整号不分大小写，或只输数字；别的手牌不带出来', async () => {
     for (const q of ['Q9001', 'q9001', '9001', '  Q9001 ']) {
       const r = await search({ q });
       expect(r.q).toBe(q.trim());
@@ -280,8 +276,7 @@ describe('订单查询', () => {
     expect(docNos(await search({ q: 'Q900' }))).toEqual([]);
     expect(docNos(await search({ q: '900' }))).toEqual([]);
   });
-
-  it('结账单号、退款单号：整号或一部分', async () => {
+  await step('结账单号、退款单号：整号或一部分', async () => {
     expect(docNos(await search({ q: wang.checkoutNo }))).toEqual([wang.checkoutNo]);
     expect(docNos(await search({ q: wang.checkoutNo.toLowerCase() }))).toEqual([wang.checkoutNo]);
     expect(docNos(await search({ q: refund.refundNo }))).toEqual([refund.refundNo]);
@@ -289,8 +284,7 @@ describe('订单查询', () => {
     const part = zhang.checkoutNo.slice(0, zhang.checkoutNo.indexOf('-'));
     expect(docNos(await search({ q: part }))).toEqual([refund.refundNo, table.checkoutNo, voided.checkoutNo, wang.checkoutNo, zhang.checkoutNo]);
   });
-
-  it('会员手机号后 4 位或 11 位全号、会员姓名、客人称呼、桌号；中间几位不算', async () => {
+  await step('会员手机号后 4 位或 11 位全号、会员姓名、客人称呼、桌号；中间几位不算', async () => {
     expect(docNos(await search({ q: '5566' }))).toEqual([wang.checkoutNo]);
     expect(docNos(await search({ q: PHONE }))).toEqual([wang.checkoutNo]);
     expect(docNos(await search({ q: '0000556' }))).toEqual([]);
@@ -305,16 +299,14 @@ describe('订单查询', () => {
     expect(shen.rows.length).toBeGreaterThan(0);
     expect(shen.rows.every((x) => x.kind === 'refund' || x.tagCodes.includes('A8066'))).toBe(true);
   });
-
-  it('通配符当普通字；搜索词太长被拒', async () => {
+  await step('通配符当普通字；搜索词太长被拒', async () => {
     expect(docNos(await search({ q: '%' }))).toEqual([]);
     expect(docNos(await search({ q: '_' }))).toEqual([]);
     expect(docNos(await search({ q: 'Q9%' }))).toEqual([]);
     expect((await api(ctx.app, duty, 'GET', `/api/ledger/orders?q=${'x'.repeat(33)}`)).status).toBe(400);
     expect((await api(ctx.app, duty, 'GET', '/api/ledger/orders?date=2026-13')).status).toBe(400);
   });
-
-  it('没有「查看历史营业日」的岗位：只查得到当天的；之前的营业日、之前的单的明细被拒', async () => {
+  await step('没有「查看历史营业日」的岗位：只查得到当天的；之前的营业日、之前的单的明细被拒', async () => {
     const [old] = await ctx.sql<{ id: number; checkoutNo: string; date: string }[]>`
       SELECT c.id, c.checkout_no, to_char(c.business_date, 'YYYY-MM-DD') AS date FROM checkouts c
       JOIN checkout_bills cb ON cb.checkout_id = c.id JOIN visits v ON v.id = cb.visit_id JOIN hand_tags t ON t.id = v.tag_id
@@ -345,8 +337,8 @@ describe('订单查询', () => {
   });
 });
 
-describe('逐行明细', () => {
-  it('与打印的结账单同一批行，另加所属部门与摊到每一行的优惠；各行相加 = 这张单的优惠', async () => {
+test('逐行明细', async ({ step }) => {
+  await step('与打印的结账单同一批行，另加所属部门与摊到每一行的优惠；各行相加 = 这张单的优惠', async () => {
     const d = await detail(zhang.id);
     expect(d.source).toBe('lines');
     expect(d.amount).toBe(zhang.totalAmount);
@@ -381,8 +373,7 @@ describe('逐行明细', () => {
     );
     expect(d.doc.refunds.map((r) => r.refundNo)).toEqual([refund.refundNo]);
   });
-
-  it('桌台结账单的行记在桌台上；已反结账的单照样看得到当时的门票', async () => {
+  await step('桌台结账单的行记在桌台上；已反结账的单照样看得到当时的门票', async () => {
     const t = await detail(table.id);
     expect(t.lines).toEqual([{ holder: '桌台 查1', name: '查询炒饭', category: '查询餐饮', technician: null, quantity: 2, unitPrice: 2800, amount: 5600, discount: 0 }]);
     const v = await detail(voided.id);
@@ -391,8 +382,7 @@ describe('逐行明细', () => {
     expect(v.lines).toHaveLength(1);
     expect(v.lines[0]).toMatchObject({ holder: '手牌 Q9003', category: '门票', amount: 49900, discount: 0 });
   });
-
-  it('退款单：退了哪几项、退款方式、原因', async () => {
+  await step('退款单：退了哪几项、退款方式、原因', async () => {
     const r = await api<RefundDetail>(ctx.app, duty, 'GET', `/api/ledger/orders/refunds/${refund.id}`);
     expect(r.status).toBe(200);
     expect(r.body).toMatchObject({
@@ -404,8 +394,7 @@ describe('逐行明细', () => {
       payments: [{ method: 'cash', amount: 6000 }],
     });
   });
-
-  it('每一张结账单（前一天的结账演示 + 今天的）：按行算出来的「部门 × 项目」与结账时记下的快照一致，优惠合计相同', async () => {
+  await step('每一张结账单（前一天的结账演示 + 今天的）：按行算出来的「部门 × 项目」与结账时记下的快照一致，优惠合计相同', async () => {
     const all = await ctx.sql<{ id: number; checkoutNo: string; totalAmount: number }[]>`SELECT id, checkout_no, total_amount FROM checkouts ORDER BY id`;
     expect(all.length).toBeGreaterThanOrEqual(expected.checkouts.length + 4);
     for (const c of all) {
@@ -423,7 +412,7 @@ describe('逐行明细', () => {
   });
 });
 
-describe('导出明细 CSV', () => {
+test('导出明细 CSV', async ({ step }) => {
   const parseCsv = (text: string) =>
     text
       .replace(/^﻿/, '')
@@ -437,7 +426,7 @@ describe('导出明细 CSV', () => {
       );
   const cents = (s: string) => Math.round(Number(s.replace(/,/g, '')) * 100);
 
-  it('一行一个消费项目；金额相加 = 这些结账单的金额相加；退款单的行是负数；记审计', async () => {
+  await step('一行一个消费项目；金额相加 = 这些结账单的金额相加；退款单的行是负数；记审计', async () => {
     const res = await ctx.app.inject({ method: 'GET', url: '/api/ledger/orders/export', headers: { cookie: duty } });
     expect(res.statusCode).toBe(200);
     expect(res.headers['content-type']).toContain('text/csv');
@@ -494,8 +483,7 @@ describe('导出明细 CSV', () => {
       SELECT target_id, detail FROM audit_logs WHERE action = 'export' AND target_type = 'orders' ORDER BY id DESC LIMIT 1`;
     expect(audit).toMatchObject({ targetId: today, detail: { q: '', orders: 5, lines: 8 } });
   });
-
-  it('带搜索词：导出的就是页面上列出来的那几张', async () => {
+  await step('带搜索词：导出的就是页面上列出来的那几张', async () => {
     const res = await ctx.app.inject({ method: 'GET', url: `/api/ledger/orders/export?q=${encodeURIComponent('张先生')}`, headers: { cookie: duty } });
     expect(res.statusCode).toBe(200);
     expect(decodeURIComponent(String(res.headers['content-disposition']))).toContain('柚子订单明细-搜索结果.csv');

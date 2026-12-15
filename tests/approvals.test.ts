@@ -9,6 +9,7 @@
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { approvalChecks } from '../src/server/modules/approvals/engine';
 import { todayIn } from '../src/server/modules/inventory/common';
 import { createStaff } from '../src/server/modules/staff';
@@ -183,8 +184,8 @@ describe('默认规则：没建规则时与 v0.7.29 一样', () => {
   });
 });
 
-describe('审批规则与审批链', () => {
-  it('两级（负责人 → 店主）：逐级同意，级别对不上拒绝、重复同意不重复记、不是这一级的人不能审；最后一级同意后才生效', async () => {
+test('审批规则与审批链', async ({ step }) => {
+  await step('两级（负责人 → 店主）：逐级同意，级别对不上拒绝、重复同意不重复记、不是这一级的人不能审；最后一级同意后才生效', async () => {
     const r = await rule({ docType: 'purchase_order', minCents: 100_000, steps: [{ group: 'manager' }, { group: 'owner' }], note: '一千以上两级' });
     try {
       const p = await po(5, 300); // ¥1,500：门槛以内，但命中规则
@@ -221,8 +222,7 @@ describe('审批规则与审批链', () => {
       await deactivate(r);
     }
   });
-
-  it('任何一级可退回（原因至少 2 个字），单据回到「已退回」；改了再提交按当时的规则从第一级重新走；撤回时审批单一起关掉', async () => {
+  await step('任何一级可退回（原因至少 2 个字），单据回到「已退回」；改了再提交按当时的规则从第一级重新走；撤回时审批单一起关掉', async () => {
     const r = await rule({ docType: 'purchase_order', minCents: 100_000, steps: [{ group: 'manager' }, { group: 'store_manager' }] });
     try {
       const p = await po(4, 300); // ¥1,200
@@ -254,8 +254,7 @@ describe('审批规则与审批链', () => {
       await deactivate(r);
     }
   });
-
-  it('新建的规则默认提交人不能审自己的单（哪一级都不行、也不能借代理）；默认规则照旧可以「提交并确认」', async () => {
+  await step('新建的规则默认提交人不能审自己的单（哪一级都不行、也不能借代理）；默认规则照旧可以「提交并确认」', async () => {
     const r = await rule({ docType: 'payment', minCents: 0, steps: [{ group: 'finance' }] });
     try {
       const p = await payment(1_000);
@@ -284,8 +283,7 @@ describe('审批规则与审批链', () => {
     });
     expect(p2.body.po).toMatchObject({ status: 'approved', approval: { status: 'approved', ruleId: null } });
   });
-
-  it('会签：指定的人都同意这一级才通过；代理期间代理人替被代理人审（记「代 某某」），收回后不能', async () => {
+  await step('会签：指定的人都同意这一级才通过；代理期间代理人替被代理人审（记「代 某某」），收回后不能', async () => {
     const r = await rule({ docType: 'damage', minCents: 0, steps: [{ staffIds: [ids.mgr_a!, ids.mgr_b!], mode: 'all' }] });
     try {
       const d1 = await damage();
@@ -358,8 +356,8 @@ describe('审批规则与审批链', () => {
   });
 });
 
-describe('批量同意（A5）与规则维护', () => {
-  it('同一种单据、每张不超过 ¥5,000 的可以一起同意，每张单独成功或失败；不同种单据拒绝', async () => {
+test('批量同意（A5）与规则维护', async ({ step }) => {
+  await step('同一种单据、每张不超过 ¥5,000 的可以一起同意，每张单独成功或失败；不同种单据拒绝', async () => {
     const a = await payment(2_500);
     const b = await payment(3_000);
     const c = await payment(6_000);
@@ -384,8 +382,7 @@ describe('批量同意（A5）与规则维护', () => {
     });
     expect(mixed.status).toBe(400);
   });
-
-  it('规则：只有店主能建；操作编号重提返回原来那条；修改带版本号；指定的人要有审批中心的权限；停用后不再命中', async () => {
+  await step('规则：只有店主能建；操作编号重提返回原来那条；修改带版本号；指定的人要有审批中心的权限；停用后不再命中', async () => {
     const body = { docType: 'purchase_order', minCents: 0, maxCents: 50_000, steps: [{ group: 'owner' }], note: '五百以内店主审' };
     expect((await api(ctx.app, mgrA, 'POST', '/api/approvals/rules', { clientKey: randomUUID(), ...body })).status).toBe(403);
     const key = randomUUID();
@@ -416,8 +413,8 @@ describe('批量同意（A5）与规则维护', () => {
   });
 });
 
-describe('Codex 自动审查 2cfd28b：新建规则与设代理人的「结果待确认」、模块开关', () => {
-  it('新建规则、设代理人：按操作编号查回；已建好的不能作废；先作废的原请求晚到也不登记（OP_ABANDONED）；作废按原业务的权限', async () => {
+test('Codex 自动审查 2cfd28b：新建规则与设代理人的「结果待确认」、模块开关', async ({ step }) => {
+  await step('新建规则、设代理人：按操作编号查回；已建好的不能作废；先作废的原请求晚到也不登记（OP_ABANDONED）；作废按原业务的权限', async () => {
     const body = { docType: 'damage', minCents: 900_000, maxCents: 900_001, steps: [{ group: 'owner' }], note: '结果待确认' };
     const key = randomUUID();
     const created = await api(ctx.app, boss, 'POST', '/api/approvals/rules', { clientKey: key, ...body });
@@ -447,8 +444,7 @@ describe('Codex 自动审查 2cfd28b：新建规则与设代理人的「结果�
     expect((await api(ctx.app, mgrA, 'POST', `/api/approvals/delegations/${delegation.body.id}/revoke`, {})).status).toBe(200);
     await deactivate({ id: created.body.id, version: 1 });
   });
-
-  it('单据所属的 ERP 模块关着时，审批中心不列、不给看、不能审（单张与批量都拒绝 ERP_MODULE_DISABLED）；开回来照常', async () => {
+  await step('单据所属的 ERP 模块关着时，审批中心不列、不给看、不能审（单张与批量都拒绝 ERP_MODULE_DISABLED）；开回来照常', async () => {
     const p = await payment(2_600);
     expect(p.status).toBe('submitted');
     const rid = p.approval!.requestId;
@@ -480,8 +476,8 @@ describe('Codex 自动审查 2cfd28b：新建规则与设代理人的「结果�
   });
 });
 
-describe('Codex 自动审查 c0acccf：没收到结果时按原级别重新提交、店主的代理人会签', () => {
-  it('按原审批单与级别原样再发：上次已经生效的不重复记（单张、批量、退回都一样），不会多同意一级；不是自己审过的这一级拒绝（APPROVAL_MOVED）', async () => {
+test('Codex 自动审查 c0acccf：没收到结果时按原级别重新提交、店主的代理人会签', async ({ step }) => {
+  await step('按原审批单与级别原样再发：上次已经生效的不重复记（单张、批量、退回都一样），不会多同意一级；不是自己审过的这一级拒绝（APPROVAL_MOVED）', async () => {
     const r = await rule({ docType: 'payment', minCents: 432_100, maxCents: 432_101, steps: [{ group: 'manager' }, { group: 'owner' }] });
     try {
       const p = await payment(4_321);
@@ -514,8 +510,7 @@ describe('Codex 自动审查 c0acccf：没收到结果时按原级别重新提�
       await deactivate(r);
     }
   });
-
-  it('店主请假设了代理人：会签这一级代理人能替店主同意（店主同意即这一级通过，记「代 店主」），待我审批里也有；收回后不能', async () => {
+  await step('店主请假设了代理人：会签这一级代理人能替店主同意（店主同意即这一级通过，记「代 店主」），待我审批里也有；收回后不能', async () => {
     const [owner] = await ctx.sql<{ id: number; displayName: string }[]>`SELECT id, display_name FROM staff WHERE username = 'linlan'`;
     const set = await api(ctx.app, boss, 'POST', '/api/approvals/delegations', {
       clientKey: randomUUID(),
@@ -558,8 +553,8 @@ describe('Codex 自动审查 c0acccf：没收到结果时按原级别重新提�
   });
 });
 
-describe('盘点差异审批（A8）、急采待补单（A10）、数据隔离（A9）', () => {
-  it('总仓盘点的大差异要写原因类别与说明才能提交；提交后在审批中心看到账面、实盘、差异、比例与原因', async () => {
+test('盘点差异审批（A8）、急采待补单（A10）、数据隔离（A9）', async ({ step }) => {
+  await step('总仓盘点的大差异要写原因类别与说明才能提交；提交后在审批中心看到账面、实盘、差异、比例与原因', async () => {
     const stock = (await api(ctx.app, keeper, 'GET', `/api/inventory/materials/${mat.id}`)).body.stockMilli as number;
     const counted = stock - q(100);
     const line = { materialId: mat.id, countedMilli: counted, expectedBookMilli: stock };
@@ -592,8 +587,7 @@ describe('盘点差异审批（A8）、急采待补单（A10）、数据隔离�
     expect(done.body.status).toBe('approved');
     expect((await api(ctx.app, keeper, 'GET', `/api/inventory/docs/${ok.body.doc.id}`)).body.lines[0]).toMatchObject({ diffReason: 'unknown', diffNote: '仓库漏雨泡坏' });
   });
-
-  it('急采待验收算进负责人的数字、列出来，验收后消失；急采收货生效后超过 3 天没补采购单的进负责人待办，补单后消失', async () => {
+  await step('急采待验收算进负责人的数字、列出来，验收后消失；急采收货生效后超过 3 天没补采购单的进负责人待办，补单后消失', async () => {
     const roomsWh = (await ctx.sql<{ id: number }[]>`SELECT id FROM warehouses WHERE department_id = ${ids.rooms!}`)[0]!.id;
     // 8.0.1 起急采由采购登记（采购组整改 05，CG05），部门不能登记
     expect(
@@ -637,8 +631,7 @@ describe('盘点差异审批（A8）、急采待补单（A10）、数据隔离�
     expect(bf.status, JSON.stringify(bf.body)).toBe(201);
     expect(await listed()).toBeUndefined();
   });
-
-  it('部门账号只能看自己上传的、本部门与自己提的需求单里的图片；需求单自检只给审核的人', async () => {
+  await step('部门账号只能看自己上传的、本部门与自己提的需求单里的图片；需求单自检只给审核的人', async () => {
     const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from(`yuzu-approvals-${randomUUID()}`)]).toString('base64');
     const img = (await api(ctx.app, reqA, 'POST', '/api/erp/images', { mime: 'image/jpeg', data: jpeg })).body as { id: number };
     expect((await api(ctx.app, reqA, 'GET', `/api/erp/images/${img.id}`)).status).toBe(200);
@@ -662,8 +655,7 @@ describe('盘点差异审批（A8）、急采待补单（A10）、数据隔离�
       expect((await api(ctx.app, reqA, 'GET', url)).status, url).toBe(403);
     }
   });
-
-  it('自检：待确认的单据各有一张在审的审批单；缺了的报出来', async () => {
+  await step('自检：待确认的单据各有一张在审的审批单；缺了的报出来', async () => {
     const checks = async () => ((await api(ctx.app, boss, 'GET', '/api/inventory/checks')).body as { key: string; ok: boolean; detail: string }[]).find((c) => c.key === 'approval_requests')!;
     expect(await checks()).toMatchObject({ ok: true });
     const p = await po(10, 300);

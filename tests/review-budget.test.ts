@@ -3,6 +3,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { test } from './steps';
 // @ts-expect-error 脚本是 .mjs，没有类型声明
 import * as tierModule from '../scripts/review-tier.mjs';
 // @ts-expect-error 同上
@@ -141,8 +142,8 @@ const agyComment = ({
   ...(updatedAt ? { updated_at: updatedAt } : {}),
 });
 
-describe('Antigravity PR 审查官计数、安全阻断与增量收敛', () => {
-  it('无问题（p0=0, p1=0, security=0）计 1 轮且可合并；存在未决安全发现时不占名额但禁写「可以合并」', () => {
+test('Antigravity PR 审查官计数、安全阻断与增量收敛', async ({ step }) => {
+  await step('无问题（p0=0, p1=0, security=0）计 1 轮且可合并；存在未决安全发现时不占名额但禁写「可以合并」', () => {
     const tier = t.reviewTier([{ path: '.github/workflows/review-budget.yml', additions: 4, deletions: 2 }]);
     const cleanAll = b.countRounds({
       comments: [agyComment({ sha: SHA_A, at: '2026-12-08T10:00:00Z', p0: 0, p1: 0, securityFindings: 0 })],
@@ -171,8 +172,7 @@ describe('Antigravity PR 审查官计数、安全阻断与增量收敛', () => {
     expect(blockedText).toContain('未决安全发现');
     expect(blockedText).toContain('**2** 项');
   });
-
-  it('有问题（p0/p1>0）计 1 轮，支持 @agy review 增量多轮直到用满或无问题', () => {
+  await step('有问题（p0/p1>0）计 1 轮，支持 @agy review 增量多轮直到用满或无问题', () => {
     const r1 = b.countRounds({
       comments: [agyComment({ sha: SHA_A, at: '2026-12-08T10:00:00Z', p0: 1, p1: 2 })],
     });
@@ -217,8 +217,7 @@ describe('Antigravity PR 审查官计数、安全阻断与增量收敛', () => {
     expect(r3Findings.used).toBe(3);
     expect(b.renderBudget({ tier, rounds: r3Findings, head: SHA_C })).toContain('名额用完了');
   });
-
-  it('复用 in_progress 占位原地 PATCH（updated_at / completedAt）晚于期间申请时不误判 pending=true', () => {
+  await step('复用 in_progress 占位原地 PATCH（updated_at / completedAt）晚于期间申请时不误判 pending=true', () => {
     const viaUpdatedAt = b.countRounds({
       comments: [
         agyComment({ sha: SHA_A, at: '2026-12-08T10:00:00Z', updatedAt: '2026-12-08T10:15:00Z', p0: 0, p1: 0 }),
@@ -235,8 +234,7 @@ describe('Antigravity PR 审查官计数、安全阻断与增量收敛', () => {
     });
     expect(viaCompletedAt).toMatchObject({ used: 1, pending: false, outcomes: [{ at: '2026-12-08T10:15:00Z', sha: SHA_A, findings: false }] });
   });
-
-  it('in_progress / blocked / 缺失 code.status 与仅安全审查不占名额，仅安全审查完成后可阻断与解除', () => {
+  await step('in_progress / blocked / 缺失 code.status 与仅安全审查不占名额，仅安全审查完成后可阻断与解除', () => {
     const tier = t.reviewTier([{ path: 'scripts/review-budget.mjs', additions: 10 }]);
     const pendingPlaceholder = b.countRounds({
       comments: [
@@ -283,8 +281,7 @@ describe('Antigravity PR 审查官计数、安全阻断与增量收敛', () => {
     expect(secCleared.securityFindings).toBe(0);
     expect(b.renderBudget({ tier, rounds: secCleared, head: SHA_A })).toContain('可以合并');
   });
-
-  it('同一 sha 的已完成 Antigravity 评论不重复计数（含大小写归一化），跨 PR 复制注释按 pr 过滤', () => {
+  await step('同一 sha 的已完成 Antigravity 评论不重复计数（含大小写归一化），跨 PR 复制注释按 pr 过滤', () => {
     const rounds = b.countRounds({
       pr: 324,
       comments: [
@@ -302,8 +299,7 @@ describe('Antigravity PR 审查官计数、安全阻断与增量收敛', () => {
       { at: '2026-12-08T10:20:00Z', sha: SHA_B, findings: true },
     ]);
   });
-
-  it('陌生人、无信任关联身份、Bot 与畸形 JSON 均无法伪造刷名额', () => {
+  await step('陌生人、无信任关联身份、Bot 与畸形 JSON 均无法伪造刷名额', () => {
     const rounds = b.countRounds({
       draft: true,
       comments: [
@@ -331,8 +327,8 @@ describe('Antigravity PR 审查官计数、安全阻断与增量收敛', () => {
   });
 });
 
-describe('Codex 额度用尽兜底、延迟摘要与不卡死 reservedNative', () => {
-  it('Codex 摘要 status=failed 且已有 Antigravity 无问题/有问题结果时，reservedNative 为 false 且不误加 Codex 轮次', () => {
+test('Codex 额度用尽兜底、延迟摘要与不卡死 reservedNative', async ({ step }) => {
+  await step('Codex 摘要 status=failed 且已有 Antigravity 无问题/有问题结果时，reservedNative 为 false 且不误加 Codex 轮次', () => {
     const cleanAfterFailed = b.countRounds({
       comments: [codexSummary(SHA_A, true, 'failed', '2026-12-08T08:42:41Z'), codexQuotaLimit('2026-12-08T08:42:44Z'), agyComment({ sha: SHA_A, at: '2026-12-08T09:00:00Z', p0: 0, p1: 0 })],
     });
@@ -355,8 +351,7 @@ describe('Codex 额度用尽兜底、延迟摘要与不卡死 reservedNative', (
     expect(findingsThenRetry).toMatchObject({ used: 2, pending: true, reservedNative: false });
     expect(findingsThenRetry.outcomes).toHaveLength(1);
   });
-
-  it('PR 仅有额度用尽提示且 Antigravity 接管时，reservedNative 为 false；接管前仍为首审预留 1 轮', () => {
+  await step('PR 仅有额度用尽提示且 Antigravity 接管时，reservedNative 为 false；接管前仍为首审预留 1 轮', () => {
     const beforeAgy = b.countRounds({
       comments: [codexSummary(SHA_A, true, 'failed', '2026-12-08T08:42:41Z'), codexQuotaLimit('2026-12-08T08:42:44Z')],
     });
@@ -383,8 +378,7 @@ describe('Codex 额度用尽兜底、延迟摘要与不卡死 reservedNative', (
       securityFindings: 0,
     });
   });
-
-  it('Antigravity 无问题首审后 Codex 复审才首次创建 completed summary 时，不额外多计 1 轮', () => {
+  await step('Antigravity 无问题首审后 Codex 复审才首次创建 completed summary 时，不额外多计 1 轮', () => {
     const delayedSummaryAfterAgy = b.countRounds({
       comments: [
         codexQuotaLimit('2026-12-08T08:15:00Z'),
@@ -403,8 +397,7 @@ describe('Codex 额度用尽兜底、延迟摘要与不卡死 reservedNative', (
     });
     expect(cleanPlusSummarySameSha.used).toBe(1);
   });
-
-  it('Codex 开审静默通过后，第 2 轮 @codex review 因额度失败改由 Antigravity 接管时共算 2 轮', () => {
+  await step('Codex 开审静默通过后，第 2 轮 @codex review 因额度失败改由 Antigravity 接管时共算 2 轮', () => {
     const rounds = b.countRounds({
       comments: [
         codexSummary(SHA_A, false, 'failed', '2026-12-08T08:00:00Z'),
@@ -419,8 +412,8 @@ describe('Codex 额度用尽兜底、延迟摘要与不卡死 reservedNative', (
   });
 });
 
-describe('申请口令识别、权限隔离、全角防自触发与原 Codex 兼容性', () => {
-  it('同时支持 @agy review 与 @codex review；全角 ＠、陌生人申请、名额评论、Antigravity 审查评论自身与 Bot 均不触发', () => {
+test('申请口令识别、权限隔离、全角防自触发与原 Codex 兼容性', async ({ step }) => {
+  await step('同时支持 @agy review 与 @codex review；全角 ＠、陌生人申请、名额评论、Antigravity 审查评论自身与 Bot 均不触发', () => {
     const noneTriggered = b.countRounds({
       comments: [
         agyComment({ sha: SHA_A, at: '2026-12-08T10:00:00Z', p1: 1 }),
@@ -441,8 +434,7 @@ describe('申请口令识别、权限隔离、全角防自触发与原 Codex 兼
       expect(hit, text).toMatchObject({ used: 2, pending: true });
     }
   });
-
-  it('renderBudget 清晰说明 Codex / Antigravity、包含全角 ＠agy review 与 ＠codex review 且不含半角审查口令', () => {
+  await step('renderBudget 清晰说明 Codex / Antigravity、包含全角 ＠agy review 与 ＠codex review 且不含半角审查口令', () => {
     const tier = t.reviewTier([{ path: 'src/server/modules/dishes.ts', additions: 300 }]);
     const r1 = b.countRounds({
       comments: [agyComment({ sha: SHA_A, at: '2026-12-08T10:00:00Z', p1: 1 })],
@@ -453,8 +445,7 @@ describe('申请口令识别、权限隔离、全角防自触发与原 Codex 兼
     expect(body).toContain('＠codex review');
     expect(body).not.toMatch(/(?<![\w.])@(?:codex|agy)\s+review\b/i);
   });
-
-  it('审查暂停：名额评论写不申请、CI 全绿即可合并，不写怎么申请；已报的问题照旧提醒，可靠性清单照旧列', () => {
+  await step('审查暂停：名额评论写不申请、CI 全绿即可合并，不写怎么申请；已报的问题照旧提醒，可靠性清单照旧列', () => {
     const tier = t.reviewTier([{ path: 'src/server/modules/dishes.ts', additions: 300 }]);
     const pause = { since: '2026-12-10', reason: '审查额度用完' };
     const none = b.countRounds({ comments: [], draft: false });
@@ -473,15 +464,13 @@ describe('申请口令识别、权限隔离、全角防自触发与原 Codex 兼
     // 不传 pause：照旧是名额的写法（恢复以后用）
     expect(b.renderBudget({ tier, rounds: found, head: SHA_B })).toContain('＠agy review');
   });
-
-  it('暂停开关与规则文档一致：REVIEW_PAUSE 开着时 AGENTS.md、docs/REVIEW.md 都写着审查暂停，关了两处都不该再写', () => {
+  await step('暂停开关与规则文档一致：REVIEW_PAUSE 开着时 AGENTS.md、docs/REVIEW.md 都写着审查暂停，关了两处都不该再写', () => {
     const read = (rel: string) => readFileSync(fileURLToPath(new URL(`../${rel}`, import.meta.url)), 'utf8');
     const paused = Boolean(b.REVIEW_PAUSE);
     expect(read('AGENTS.md').includes('**审查暂停（')).toBe(paused);
     expect(read('docs/REVIEW.md').includes('**审查暂停（')).toBe(paused);
   });
-
-  it('原 Codex 机器人路径与 budgetFor 无回归', () => {
+  await step('原 Codex 机器人路径与 budgetFor 无回归', () => {
     const budget = b.budgetFor({
       pull: { number: 329, draft: false, head: { sha: SHA_B }, labels: [] },
       files: [{ path: 'src/server/modules/dishes.ts', additions: 300, deletions: 0, patch: '+const x = 1;' }],

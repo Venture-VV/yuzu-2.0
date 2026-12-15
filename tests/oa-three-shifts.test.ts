@@ -7,6 +7,7 @@
 //   · 覆盖：全部边界分钟、连班交接（早+晚 16:00、晚+夜 00:00）、未发布草稿不可打卡、nextPunch 提示流转、三班日结归属。
 import { randomUUID } from 'node:crypto';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { test } from './steps';
 import {
   epochMinuteOf,
   matchPunch,
@@ -72,8 +73,8 @@ const mkView = (date: string, shiftId: number, def: (typeof SHIFT_DEF)[keyof typ
   out: hasOut ? fakePunch('15:30', earlyOut) : null,
 });
 
-describe('三班倒打卡窗口与 nextPunchHint 纯函数回归', () => {
-  it('早 / 晚 / 夜三班全部窗口边界精确匹配，不按自然日硬切', () => {
+test('三班倒打卡窗口与 nextPunchHint 纯函数回归', async ({ step }) => {
+  await step('早 / 晚 / 夜三班全部窗口边界精确匹配，不按自然日硬切', () => {
     const night = { date: D, shiftId: 3, windows: punchWindows(D, SHIFT_DEF.night), hasIn: false, hasOut: false };
     const nightIn = { ...night, hasIn: true };
     // 夜班 00:00–08:00：前一日 21:59 归不到这一班（前一日没有排班），22:00 起归这一班，00:00 不迟到，00:01 迟到 1 分；
@@ -101,8 +102,7 @@ describe('三班倒打卡窗口与 nextPunchHint 纯函数回归', () => {
     expect(matchPunch(epochMinuteOf(D_NEXT, 2 * 60), [eve])).toMatchObject({ kind: 'out', earlyMinutes: 0, slot: { date: D } });
     expect(matchPunch(epochMinuteOf(D_NEXT, 2 * 60 + 1), [eve])).toEqual({ kind: 'rest' });
   });
-
-  it('跨午夜连班交接（D 晚班 16:00–00:00 + D+1 夜班 00:00–08:00）：00:00 先打前班下班卡再打次班上班卡', () => {
+  await step('跨午夜连班交接（D 晚班 16:00–00:00 + D+1 夜班 00:00–08:00）：00:00 先打前班下班卡再打次班上班卡', () => {
     const eve = { date: D, shiftId: 2, windows: punchWindows(D, SHIFT_DEF.evening), hasIn: true, hasOut: false };
     const night = { date: D_NEXT, shiftId: 3, windows: punchWindows(D_NEXT, SHIFT_DEF.night), hasIn: false, hasOut: false };
     const midnight = epochMinuteOf(D_NEXT, 0);
@@ -121,8 +121,7 @@ describe('三班倒打卡窗口与 nextPunchHint 纯函数回归', () => {
     // 8.3.69：打过上班卡就可以打下班卡（现在打记早退）
     expect(nextPunchHint(midnight + 5, D_NEXT, [vEveDone, vNightIn], GROUP_INFO)).toMatchObject({ action: 'out', label: '打下班卡', shiftName: '夜班' });
   });
-
-  it('nextPunchHint：早退重打提示「更新下班卡」、未入组与休息日提示准确', () => {
+  await step('nextPunchHint：早退重打提示「更新下班卡」、未入组与休息日提示准确', () => {
     const earlyEarlyOut = mkView(D, 1, SHIFT_DEF.early, true, true, 30);
     expect(nextPunchHint(epochMinuteOf(D, 16 * 60 + 5), D, [earlyEarlyOut], GROUP_INFO)).toMatchObject({ action: 'out', label: '更新下班卡', inWindow: true });
     expect(nextPunchHint(epochMinuteOf(D, 10 * 60), D, [], null)).toMatchObject({ action: 'no_group', label: '未入考勤组', outworkAllowed: false });

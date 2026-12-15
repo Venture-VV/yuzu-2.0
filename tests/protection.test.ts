@@ -2,6 +2,7 @@
 // 死锁与串行化冲突当「系统忙」、页面报错接口。防护的拒绝都发生在处理之前，页面据此原样自动重发。
 import { Readable } from 'node:stream';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../src/server/app';
 import { loadConfig } from '../src/server/config';
@@ -57,8 +58,8 @@ describe('页面问「连不连得上」：/api/ping', () => {
   });
 });
 
-describe('过载保护（WL8）', () => {
-  it('同时在处理的请求到了上限：新来的回 503 OVERLOADED + Retry-After（没处理）；/api/ping 不受影响；处理完以后恢复', async () => {
+test('过载保护（WL8）', async ({ step }) => {
+  await step('同时在处理的请求到了上限：新来的回 503 OVERLOADED + Retry-After（没处理）；/api/ping 不受影响；处理完以后恢复', async () => {
     const app = await appWith({ maxInFlight: 1 });
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));
@@ -82,8 +83,7 @@ describe('过载保护（WL8）', () => {
     const after = await app.inject({ method: 'GET', url: '/api/auth/me', headers: { cookie: owner } });
     expect(after.statusCode).toBe(200);
   });
-
-  it('出错的请求、被拒的请求都不会占着名额（上限 2，连发 10 个出错的以后照常能用）', async () => {
+  await step('出错的请求、被拒的请求都不会占着名额（上限 2，连发 10 个出错的以后照常能用）', async () => {
     const app = await appWith({ maxInFlight: 2 });
     app.get('/api/test/boom', async () => {
       throw new Error('boom');
@@ -93,8 +93,7 @@ describe('过载保护（WL8）', () => {
     for (let i = 0; i < 5; i++) expect((await app.inject({ method: 'GET', url: '/api/members?q=x', headers: { cookie: 'yuzu_sid=bad' } })).statusCode).toBe(401);
     expect((await app.inject({ method: 'GET', url: '/api/auth/me', headers: { cookie: owner } })).statusCode).toBe(200);
   });
-
-  it('边读边送的回应送到一半被取消：名额照样放掉（Codex 安全审查；上限 2，取消 6 次以后照常能用）', async () => {
+  await step('边读边送的回应送到一半被取消：名额照样放掉（Codex 安全审查；上限 2，取消 6 次以后照常能用）', async () => {
     const app = await appWith({ maxInFlight: 2 });
     // 送出第一段以后就不再送（像很大的视频）：只能由对方取消结束
     app.get('/api/test/stream', async (_req, reply) => {
@@ -123,8 +122,8 @@ describe('过载保护（WL8）', () => {
   });
 });
 
-describe('频率限制（WL9）', () => {
-  it('登录了的按会话算：超了回 429 RATE_LIMITED + Retry-After，另一位不受影响', async () => {
+test('频率限制（WL9）', async ({ step }) => {
+  await step('登录了的按会话算：超了回 429 RATE_LIMITED + Retry-After，另一位不受影响', async () => {
     const app = await appWith({ sessionPerMin: 5 });
     const owner = await login(app, 'owner');
     const clerk = await login(app, 'clerk');
@@ -137,8 +136,7 @@ describe('频率限制（WL9）', () => {
     // 问「连不连得上」不算次数
     for (let i = 0; i < 10; i++) expect((await app.inject({ method: 'GET', url: '/api/ping', headers: { cookie: owner } })).statusCode).toBe(200);
   });
-
-  it('没登录的按 IP 算；写请求被限时确定没处理', async () => {
+  await step('没登录的按 IP 算；写请求被限时确定没处理', async () => {
     const app = await appWith({ ipPerMin: 3 });
     for (let i = 0; i < 3; i++) expect((await app.inject({ method: 'GET', url: '/api/public/info', remoteAddress: '10.1.2.3' })).statusCode).toBe(200);
     const limited = await app.inject({ method: 'POST', url: '/api/auth/login', remoteAddress: '10.1.2.3', payload: { username: 'owner', password: 'x' } });
@@ -147,8 +145,7 @@ describe('频率限制（WL9）', () => {
     // 别的地址不受影响
     expect((await app.inject({ method: 'GET', url: '/api/public/info', remoteAddress: '10.1.2.4' })).statusCode).toBe(200);
   });
-
-  it('令牌桶：按时间补、算出要等几秒；早就补满的会被清掉；键太多先丢最早的', () => {
+  await step('令牌桶：按时间补、算出要等几秒；早就补满的会被清掉；键太多先丢最早的', () => {
     const b = new TokenBuckets(2, 1);
     expect(b.take('a', 0).ok).toBe(true);
     expect(b.take('a', 0).ok).toBe(true);
@@ -161,8 +158,7 @@ describe('频率限制（WL9）', () => {
     for (let i = 0; i < 25; i++) small.take(`k${i}`, 0);
     expect(small.size).toBeLessThanOrEqual(10);
   });
-
-  it('令牌桶：系统时间往回调（校时）不倒扣，照常能用', () => {
+  await step('令牌桶：系统时间往回调（校时）不倒扣，照常能用', () => {
     const b = new TokenBuckets(2, 1);
     expect(b.take('a', 100_000).ok).toBe(true);
     // 往回调了一天：经过的时间按 0 算，桶里还剩 1 个
@@ -172,8 +168,8 @@ describe('频率限制（WL9）', () => {
   });
 });
 
-describe('访问网段（WL10）', () => {
-  it('设了以后：网段外的接口回 403 ACCESS_DENIED；/api/ping、/api/health、供应商与对账链接照常；网段里的照常', async () => {
+test('访问网段（WL10）', async ({ step }) => {
+  await step('设了以后：网段外的接口回 403 ACCESS_DENIED；/api/ping、/api/health、供应商与对账链接照常；网段里的照常', async () => {
     const app = await appWith({ allowCidrs: ['10.9.0.0/16', '100.64.0.0/10'] });
     const out = await app.inject({ method: 'GET', url: '/api/public/info', remoteAddress: '203.0.113.9' });
     expect(out.statusCode).toBe(200); // /api/public/* 对外
@@ -189,16 +185,14 @@ describe('访问网段（WL10）', () => {
     const tailscale = await app.inject({ method: 'GET', url: '/api/auth/me', remoteAddress: '100.101.1.2' });
     expect(tailscale.statusCode).toBe(401); // 进来了，只是没登录
   });
-
-  it('前面有反向代理时按它转来的地址认（TRUST_PROXY）', async () => {
+  await step('前面有反向代理时按它转来的地址认（TRUST_PROXY）', async () => {
     const app = await appWith({ allowCidrs: ['10.9.0.0/16'] }, { trustProxy: ['127.0.0.1'] });
     const via = await app.inject({ method: 'GET', url: '/api/auth/me', remoteAddress: '127.0.0.1', headers: { 'x-forwarded-for': '10.9.1.1' } });
     expect(via.statusCode).toBe(401);
     const spoofed = await app.inject({ method: 'GET', url: '/api/auth/me', remoteAddress: '198.51.100.7', headers: { 'x-forwarded-for': '10.9.1.1' } });
     expect(spoofed.statusCode).toBe(403); // 不信任的来源自己写的转发头不算
   });
-
-  it('网段的写法：单个地址、IPv6、IPv4 映射；写错的启动就报错', () => {
+  await step('网段的写法：单个地址、IPv6、IPv4 映射；写错的启动就报错', () => {
     const list = buildAllowList(['192.168.1.0/24', '10.0.0.5', 'fd7a:115c:a1e0::/48'])!;
     expect(ipAllowed(list, '192.168.1.77')).toBe(true);
     expect(ipAllowed(list, '::ffff:192.168.1.77')).toBe(true);
@@ -217,8 +211,8 @@ describe('访问网段（WL10）', () => {
   });
 });
 
-describe('死锁、串行化冲突当「系统忙」（WL5）', () => {
-  it('40P01、40001 与等锁超时一样回 409 BUSY（事务已回滚，页面带原编号自动重发）', async () => {
+test('死锁、串行化冲突当「系统忙」（WL5）', async ({ step }) => {
+  await step('40P01、40001 与等锁超时一样回 409 BUSY（事务已回滚，页面带原编号自动重发）', async () => {
     const app = await appWith({});
     app.get('/api/test/deadlock', async () => {
       throw Object.assign(new Error('deadlock detected'), { code: '40P01' });
@@ -232,8 +226,7 @@ describe('死锁、串行化冲突当「系统忙」（WL5）', () => {
       expect(res.json().error.code).toBe('BUSY');
     }
   });
-
-  it('真的死锁：两个事务反着顺序锁两行，数据库判一个死锁、回滚，接口回 BUSY', async () => {
+  await step('真的死锁：两个事务反着顺序锁两行，数据库判一个死锁、回滚，接口回 BUSY', async () => {
     const app = await appWith({});
     const [a, b] = await ctx.sql<{ id: number }[]>`INSERT INTO settings (key, value) VALUES ('test_deadlock_a', '1'::jsonb), ('test_deadlock_b', '1'::jsonb) RETURNING 1 AS id`;
     expect(a && b).toBeTruthy();
@@ -276,8 +269,8 @@ describe('卡住的事务（WL11）', () => {
   });
 });
 
-describe('页面报错（WL7）', () => {
-  it('不用登录也能报；店主看得到（地址去掉查询参数、带上是谁），店员看不到；格式不对、太长的不收', async () => {
+test('页面报错（WL7）', async ({ step }) => {
+  await step('不用登录也能报；店主看得到（地址去掉查询参数、带上是谁），店员看不到；格式不对、太长的不收', async () => {
     const app = await appWith({});
     const sent = await app.inject({
       method: 'POST',
@@ -302,8 +295,7 @@ describe('页面报错（WL7）', () => {
     const cross = await app.inject({ method: 'POST', url: '/api/client-errors', headers: { origin: 'https://evil.example' }, payload: { kind: 'error', message: 'x', path: '/' } });
     expect(cross.statusCode).toBe(403);
   });
-
-  it('每个 IP 每分钟最多 20 条', async () => {
+  await step('每个 IP 每分钟最多 20 条', async () => {
     const app = await appWith({});
     const send = () => app.inject({ method: 'POST', url: '/api/client-errors', remoteAddress: '10.20.30.41', payload: { kind: 'error', message: 'x', path: '/' } });
     for (let i = 0; i < 20; i++) expect((await send()).statusCode).toBe(200);

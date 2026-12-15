@@ -7,6 +7,7 @@
 
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import type { TerminalAdminView, TerminalBill, TerminalBindOptions, TerminalView } from '../src/shared/room-terminal';
 import type { RoomCenterBoard } from '../src/shared/room-center';
 import type { SpaceLedger } from '../src/shared/spaces';
@@ -97,8 +98,8 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx.close());
 
-describe('账号与绑定', () => {
-  it('没绑房间：看得到「没绑」，什么都做不了；终端账号进不了别的页面，店员进不了终端', async () => {
+test('账号与绑定', async ({ step }) => {
+  await step('没绑房间：看得到「没绑」，什么都做不了；终端账号进不了别的页面，店员进不了终端', async () => {
     const v = await view();
     expect(v).toMatchObject({ terminal: null, room: null, sessions: [] });
     const bill = await term(rt1, 'GET', '/api/room-terminal/bill');
@@ -109,8 +110,7 @@ describe('账号与绑定', () => {
     expect((await api(ctx.app, rt1, 'GET', '/api/room-terminals')).status).toBe(403);
     expect((await api(ctx.app, ctx.clerk, 'GET', '/api/room-terminal')).status).toBe(403);
   });
-
-  it('设备上先取房型、房号：只列技师房、按房态中心的房型分，终端号登录后能绑；店员进不来，店主不是终端号', async () => {
+  await step('设备上先取房型、房号：只列技师房、按房态中心的房型分，终端号登录后能绑；店员进不来，店主不是终端号', async () => {
     const o = await rooms(rt1);
     expect(o.device).toMatchObject({ account: 'rt0001', canBind: true, blocked: null });
     expect(o.device.bindSecondsLeft).toBeGreaterThan(14 * 60);
@@ -122,8 +122,7 @@ describe('账号与绑定', () => {
     expect((await api(ctx.app, ctx.clerk, 'GET', '/api/room-terminal/rooms')).status).toBe(403);
     expect((await rooms(ctx.owner)).device).toMatchObject({ canBind: false, blocked: 'not_terminal_account' });
   });
-
-  it('一个终端号绑多台设备：各选一间、钥匙进只发给终端接口的 Cookie；一间一台，换成这台要确认；不是终端号、不是技师房、钥匙不对的拦下', async () => {
+  await step('一个终端号绑多台设备：各选一间、钥匙进只发给终端接口的 Cookie；一间一台，换成这台要确认；不是终端号、不是技师房、钥匙不对的拦下', async () => {
     const ok = await bindRoom(rt1, k1, 'F311');
     expect(ok.status, JSON.stringify(ok.body)).toBe(200);
     expect(ok.body.room).toMatchObject({ code: 'F311' });
@@ -167,8 +166,7 @@ describe('账号与绑定', () => {
     expect((await adminView(ctx.clerk)).accounts).toBeNull();
     expect((await term(ctx.owner, 'POST', '/api/room-terminals', { staffId: rtId, spaceId: spaceId.F311, note: '' })).status).toBe(404);
   });
-
-  it('登录久了要用终端号重新登录才能绑；原样重提不看登录时长；重新登录以后设备照旧认得自己的房间', async () => {
+  await step('登录久了要用终端号重新登录才能绑；原样重提不看登录时长；重新登录以后设备照旧认得自己的房间', async () => {
     const stale = withDevice(await login(ctx.app, 'rt0001'), randomBytes(32).toString('base64url'));
     await ageLogin(stale, 16);
     expect((await rooms(stale)).device).toMatchObject({ canBind: false, blocked: 'relogin', bindSecondsLeft: null });
@@ -184,17 +182,16 @@ describe('账号与绑定', () => {
   });
 });
 
-describe('到房上钟', () => {
+test('到房上钟', async ({ step }) => {
   let g: Awaited<ReturnType<typeof register>>;
-  it('派到这间房的钟出现在终端上；待上钟的不显示手牌号', async () => {
+  await step('派到这间房的钟出现在终端上；待上钟的不显示手牌号', async () => {
     g = await register('F311', '01');
     const s = (await view()).sessions.find((x) => x.id === g.sessionId)!;
     expect(s).toMatchObject({ status: 'waiting', techNo: '01', tagHint: '', plannedEnd: null, unitPrice: 19800, perClockMinutes: 90 });
     // 别的房间的终端看不到
     expect((await view(rt2)).sessions).toHaveLength(0);
   });
-
-  it('刷工牌认技师；别的技师、别的房间的终端、填错手牌都拦下；对上了开始计时', async () => {
+  await step('刷工牌认技师；别的技师、别的房间的终端、填错手牌都拦下；对上了开始计时', async () => {
     const t = await term<{ id: number; techNo: string }>(rt1, 'GET', '/api/room-terminal/technician?code=01');
     expect(t.body).toMatchObject({ id: tech['01'], techNo: '01' });
     const start = (cookie: string, technicianId: number, tagCode: string) => term(cookie, 'POST', `/api/room-terminal/sessions/${g.sessionId}/start`, { technicianId, tagCode });
@@ -210,8 +207,7 @@ describe('到房上钟', () => {
     // 重提：已上钟
     expect((await start(rt1, tech['01']!, g.tagCode)).body.error!.code).toBe('SESSION_NOT_WAITING');
   });
-
-  it('加钟：原项目再加一钟，记到客人手牌；同一个操作编号原样重提不重复记账；价格对不上拒绝', async () => {
+  await step('加钟：原项目再加一钟，记到客人手牌；同一个操作编号原样重提不重复记账；价格对不上拒绝', async () => {
     const key = randomUUID();
     const wrong = await term(rt1, 'POST', `/api/room-terminal/sessions/${g.sessionId}/extend`, { clientKey: randomUUID(), expectedTotal: 100 });
     expect(wrong.status).toBeGreaterThanOrEqual(400);
@@ -230,8 +226,7 @@ describe('到房上钟', () => {
     // 别的房间的终端不能给这一张加钟
     expect((await term(rt2, 'POST', `/api/room-terminal/sessions/${g.sessionId}/extend`, { clientKey: randomUUID(), expectedTotal: 19800 })).body.error!.code).toBe('SESSION_NOT_IN_ROOM');
   });
-
-  it('暂停计时：原样重提不再暂停；暂停的时间顺延下钟；恢复后累计；钟房看得到', async () => {
+  await step('暂停计时：原样重提不再暂停；暂停的时间顺延下钟；恢复后累计；钟房看得到', async () => {
     const before = (await view()).sessions.find((x) => x.id === g.sessionId)!;
     const key = randomUUID();
     const p = await term(rt1, 'POST', `/api/room-terminal/sessions/${g.sessionId}/pause`, { clientKey: key, reason: '客人去洗手间' });
@@ -259,8 +254,7 @@ describe('到房上钟', () => {
     expect(s.pausedSeconds).toBeLessThan(660);
     expect(Date.parse(s.plannedEnd!) - Date.parse(before.plannedEnd!)).toBeGreaterThanOrEqual(600_000);
   });
-
-  it('下钟时还在暂停：这一次暂停一并结束；记的实际分钟不算暂停的时间', async () => {
+  await step('下钟时还在暂停：这一次暂停一并结束；记的实际分钟不算暂停的时间', async () => {
     expect((await term(rt1, 'POST', `/api/room-terminal/sessions/${g.sessionId}/pause`, { clientKey: randomUUID(), reason: '客人接电话' })).status).toBe(200);
     await ctx.sql`UPDATE technician_sessions SET paused_at = paused_at - interval '5 minutes', started_at = started_at - interval '60 minutes' WHERE id = ${g.sessionId}`;
     await ctx.sql`UPDATE technician_session_pauses SET paused_at = paused_at - interval '5 minutes' WHERE session_id = ${g.sessionId} AND resumed_at IS NULL`;
@@ -290,9 +284,9 @@ describe('提成分钟不算暂停（BT2）', () => {
   });
 });
 
-describe('申请交钟房、钟房替终端恢复、呼叫服务', () => {
+test('申请交钟房、钟房替终端恢复、呼叫服务', async ({ step }) => {
   let g: Awaited<ReturnType<typeof register>>;
-  it('提交申请：原样重提拿回原来那一条；同一张同一类没处理的不重复；钟房驳回要写原因，终端看得到；撤回', async () => {
+  await step('提交申请：原样重提拿回原来那一条；同一张同一类没处理的不重复；钟房驳回要写原因，终端看得到；撤回', async () => {
     g = await register('F312', '02');
     const body = { clientKey: randomUUID(), sessionId: g.sessionId, kind: 'transfer', reason: '客人要求换技师', detail: '想换 03 号' };
     const r = await term(rt2, 'POST', '/api/room-terminal/requests', body);
@@ -320,7 +314,7 @@ describe('申请交钟房、钟房替终端恢复、呼叫服务', () => {
   });
 
   // 店主 2026-12-10（BT11）：退钟、加项目从终端去掉、由钟房直接办
-  it('退钟、加项目终端不能再提交；以前提交的那一条原样重提照旧拿回来，钟房照常能办', async () => {
+  await step('退钟、加项目终端不能再提交；以前提交的那一条原样重提照旧拿回来，钟房照常能办', async () => {
     for (const kind of ['void', 'add_item'] as const) {
       const r = await term(rt2, 'POST', '/api/room-terminal/requests', { clientKey: randomUUID(), sessionId: g.sessionId, kind, reason: '客人临时有事', detail: '' });
       expect(r.status, JSON.stringify(r.body)).toBe(422);
@@ -339,8 +333,7 @@ describe('申请交钟房、钟房替终端恢复、呼叫服务', () => {
     const done = await term<TerminalAdminView>(ctx.clerk, 'POST', `/api/room-terminals/requests/${row!.id}/handle`, { status: 'done', note: '' });
     expect(done.status, JSON.stringify(done.body)).toBe(200);
   });
-
-  it('钟房替终端恢复计时：要写说明；别的房间的终端不能恢复这一张', async () => {
+  await step('钟房替终端恢复计时：要写说明；别的房间的终端不能恢复这一张', async () => {
     expect((await term(rt2, 'POST', `/api/room-terminal/sessions/${g.sessionId}/start`, { technicianId: tech['02'], tagCode: g.tagCode })).status).toBe(200);
     expect((await term(rt2, 'POST', `/api/room-terminal/sessions/${g.sessionId}/pause`, { clientKey: randomUUID(), reason: '客人临时休息' })).status).toBe(200);
     const pauseId = (await adminView()).paused.find((x) => x.sessionId === g.sessionId)!.pauseId;
@@ -355,7 +348,7 @@ describe('申请交钟房、钟房替终端恢复、呼叫服务', () => {
   });
 
   // 重点观察：恢复请求只结束点名的那一次暂停；来源 PR #355 Codex 第 1 轮 P1
-  it('旧的恢复请求重提碰不到以后的暂停：终端那次没生效（钟房先恢复了）、钟房那次已恢复，重提都不结束新的一次', async () => {
+  await step('旧的恢复请求重提碰不到以后的暂停：终端那次没生效（钟房先恢复了）、钟房那次已恢复，重提都不结束新的一次', async () => {
     const old = (await ctx.sql<{ id: number }[]>`SELECT id FROM technician_session_pauses WHERE session_id = ${g.sessionId} ORDER BY id DESC LIMIT 1`)[0]!.id;
     // 终端点恢复时钟房已经先恢复了：算成功、不记编号
     const tkey = randomUUID();
@@ -379,8 +372,7 @@ describe('申请交钟房、钟房替终端恢复、呼叫服务', () => {
     expect((await term(rt2, 'POST', `/api/room-terminal/sessions/${g.sessionId}/resume`, { clientKey: randomUUID(), pauseId: fresh.pauseId, note: '' })).status).toBe(200);
     expect((await view(rt2)).sessions.find((x) => x.id === g.sessionId)!.pausedAt).toBeNull();
   });
-
-  it('呼叫服务：只剩「呼叫服务顾问」一种（12.13 第 2 条）；没完成的不重复；原样重提拿回原来那一个；前台响应、完成；终端取消', async () => {
+  await step('呼叫服务：只剩「呼叫服务顾问」一种（12.13 第 2 条）；没完成的不重复；原样重提拿回原来那一个；前台响应、完成；终端取消', async () => {
     expect((await term(rt2, 'POST', '/api/room-terminal/calls', { clientKey: randomUUID(), target: 'bar', note: '' })).body.error!.code).toBe('CALL_TARGET_CLOSED');
     const body = { clientKey: randomUUID(), note: '续一壶茶' };
     const r = await term(rt2, 'POST', '/api/room-terminal/calls', body);
@@ -400,8 +392,7 @@ describe('申请交钟房、钟房替终端恢复、呼叫服务', () => {
     expect((await term(rt2, 'POST', `/api/room-terminal/calls/${id2}/cancel`)).status).toBe(200);
     expect((await adminView()).calls.find((x) => x.id === id2)!.status).toBe('cancelled');
   });
-
-  it('解绑以后终端什么都看不到；审计里有记录', async () => {
+  await step('解绑以后终端什么都看不到；审计里有记录', async () => {
     const t = (await adminView()).terminals.find((x) => x.room.code === 'F311')!;
     expect((await term(ctx.owner, 'POST', `/api/room-terminals/${t.id}/unbind`)).status).toBe(200);
     expect((await view(rt1)).terminal).toBeNull();
@@ -419,8 +410,8 @@ describe('申请交钟房、钟房替终端恢复、呼叫服务', () => {
   });
 });
 
-describe('12.13 第 1、2 条：终端下钟；呼叫弹窗的长轮询', () => {
-  it('终端下钟：解绑了的终端、店员拦下；下完技师业绩同步到钟房；重提当成功', async () => {
+test('12.13 第 1、2 条：终端下钟；呼叫弹窗的长轮询', async ({ step }) => {
+  await step('终端下钟：解绑了的终端、店员拦下；下完技师业绩同步到钟房；重提当成功', async () => {
     // F312 上一组用例上了钟的那一张
     const g2 = { sessionId: (await view(rt2)).sessions.find((x) => x.status === 'serving')!.id };
     const fin = (cookie: string) => term(cookie, 'POST', `/api/room-terminal/sessions/${g2.sessionId}/finish`);
@@ -438,8 +429,7 @@ describe('12.13 第 1、2 条：终端下钟；呼叫弹窗的长轮询', () => 
     expect((await fin(rt2)).status).toBe(200);
     expect(await ctx.sql`SELECT kind FROM technician_events WHERE session_id = ${g2.sessionId} AND kind = 'finish'`).toHaveLength(1);
   });
-
-  it('长轮询：没变化就等着，终端一呼叫马上回来（0.5 秒内），带房号；没权限的看不到', async () => {
+  await step('长轮询：没变化就等着，终端一呼叫马上回来（0.5 秒内），带房号；没权限的看不到', async () => {
     type Live = import('../src/shared/room-terminal').ServiceCallLive;
     const first = await term<Live>(ctx.clerk, 'GET', '/api/room-terminals/calls/live?wait=0');
     expect(first.status, JSON.stringify(first.body)).toBe(200);
@@ -458,14 +448,14 @@ describe('12.13 第 1、2 条：终端下钟；呼叫弹窗的长轮询', () => 
   });
 });
 
-describe('换设备、换房间、旧做法（店主 2026-12-14：一个终端号绑多台设备）', () => {
+test('换设备、换房间、旧做法（店主 2026-12-14：一个终端号绑多台设备）', async ({ step }) => {
   const newDevice = async () => {
     const key = randomBytes(32).toString('base64url');
     return { key, cookie: withDevice(await login(ctx.app, 'rt0001'), key) };
   };
   const activeSpaces = async (key: string) => (await ctx.sql<{ spaceId: string }[]>`SELECT space_id FROM room_terminals WHERE active AND device_hash = ${hashOf(key)}`).map((r) => Number(r.spaceId));
 
-  it('新设备选已有终端的房间：要确认，确认以后换成它、原来那台解绑；同一台设备再选别的房间就是换房间', async () => {
+  await step('新设备选已有终端的房间：要确认，确认以后换成它、原来那台解绑；同一台设备再选别的房间就是换房间', async () => {
     const d = await newDevice();
     expect((await bindRoom(d.cookie, d.key, 'F312')).body.error!.code).toBe('TERMINAL_TAKEN');
     const r = await bindRoom(d.cookie, d.key, 'F312', true);
@@ -500,8 +490,7 @@ describe('换设备、换房间、旧做法（店主 2026-12-14：一个终端�
     expect(audits[0]!.detail).toMatchObject({ byDevice: true, movedFrom: spaceId.F312 });
     expect(audits[1]!.detail).toMatchObject({ byDevice: true, replacedLegacy: false });
   });
-
-  it('旧做法（后台按账号绑的）照旧能用、不用设备钥匙；那个账号不能再绑设备；终端号的设备确认替换以后，旧账号什么都看不到', async () => {
+  await step('旧做法（后台按账号绑的）照旧能用、不用设备钥匙；那个账号不能再绑设备；终端号的设备确认替换以后，旧账号什么都看不到', async () => {
     const oldId = await createStaff(ctx.sql, { username: 'rt312old', displayName: '终端 F312（旧）', role: 'room_terminal', password: PASSWORD, mustChangePassword: false });
     await ctx.sql`INSERT INTO room_terminals (staff_id, space_id, note, created_by) VALUES (${oldId}, ${spaceId.F312!}, '旧平板', ${ctx.ownerId})`;
     const old = await login(ctx.app, 'rt312old');
@@ -521,8 +510,7 @@ describe('换设备、换房间、旧做法（店主 2026-12-14：一个终端�
     const [audit] = await ctx.sql<{ detail: Record<string, unknown> }[]>`SELECT detail FROM audit_logs WHERE action = 'room_terminal_bind' ORDER BY id DESC LIMIT 1`;
     expect(audit!.detail).toMatchObject({ byDevice: true, replacedLegacy: true });
   });
-
-  it('两台设备同时选同一间空房：一台绑上，另一台明确拒绝（换成这台要确认），只留一行', async () => {
+  await step('两台设备同时选同一间空房：一台绑上，另一台明确拒绝（换成这台要确认），只留一行', async () => {
     const t = (await adminView()).terminals.find((x) => x.room.code === 'F311')!;
     expect((await term(ctx.owner, 'POST', `/api/room-terminals/${t.id}/unbind`)).status).toBe(200);
     const [a, b] = [await newDevice(), await newDevice()];
@@ -531,8 +519,7 @@ describe('换设备、换房间、旧做法（店主 2026-12-14：一个终端�
     expect(res.find((r) => r.status === 409)!.body.error!.code).toBe('TERMINAL_TAKEN');
     expect(await ctx.sql`SELECT 1 FROM room_terminals WHERE active AND space_id = ${spaceId.F311!}`).toHaveLength(1);
   });
-
-  it('一次绑定生效以后被另一台换下：那一次原样重提（回复没收到）明确拒绝，不再把后来那台挤掉', async () => {
+  await step('一次绑定生效以后被另一台换下：那一次原样重提（回复没收到）明确拒绝，不再把后来那台挤掉', async () => {
     const [x, y] = [await newDevice(), await newDevice()];
     expect((await bindRoom(x.cookie, x.key, 'F311', true)).status).toBe(200);
     expect((await bindRoom(y.cookie, y.key, 'F311', true)).status).toBe(200);

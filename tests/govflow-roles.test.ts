@@ -1,6 +1,7 @@
 // 8.2.14 业财法角色映射可改、变更记录、提交时快照审批人（《业财法审批与 WCP 需求变更》A1，WB1、WB2，docs/V8214_GF_ROLES.md）。
 
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import { act, newDoc, setupPeople, yuan, type People } from './govflow-helpers';
 import { api, setup, type TestContext } from './helpers';
 
@@ -26,8 +27,8 @@ afterAll(async () => {
   await ctx.sql.end();
 });
 
-describe('角色映射可改', () => {
-  it('列表带工号与部门；修改要写原因、角色不能改、没改动拒绝、只有店主能改', async () => {
+test('角色映射可改', async ({ step }) => {
+  await step('列表带工号与部门；修改要写原因、角色不能改、没改动拒绝、只有店主能改', async () => {
     const fin = await finRow();
     expect(fin.staffNo).toBe('gf_fin');
     expect(fin.departmentName).toBe('合成业务部');
@@ -38,8 +39,7 @@ describe('角色映射可改', () => {
     // 角色字段不收：传了也不改角色
     expect((await edit(ctx.owner, { staffId: p.ids.gf_fin, role: 'cfo', reason: '没改' })).body.error.code).toBe('GF_ROLE_SAME');
   });
-
-  it('改映射不影响在途单（按提交时的快照），之后提交的按新的；变更记录写清楚谁换成谁、原因', async () => {
+  await step('改映射不影响在途单（按提交时的快照），之后提交的按新的；变更记录写清楚谁换成谁、原因', async () => {
     const before = await toFinance();
     const fin = await finRow();
     const r = await api(ctx.app, ctx.owner, 'POST', `/api/gf/roles/${fin.id}/edit`, { staffId: p.ids.gf_clerk2, reason: '岗位调整，由经办二接手' });
@@ -63,8 +63,7 @@ describe('角色映射可改', () => {
     expect(log[0]).toMatchObject({ op: 'edit', role: 'finance_reviewer', staffName: '合成经办二', replacedStaffName: '合成财务审核', reason: '岗位调整，由经办二接手' });
     expect((await api(ctx.app, c('gf_clerk'), 'GET', '/api/gf/roles/changes')).status).toBe(403);
   });
-
-  it('快照里的人停用了：这一席改按现在的映射，不卡死；撤销写原因进变更记录', async () => {
+  await step('快照里的人停用了：这一席改按现在的映射，不卡死；撤销写原因进变更记录', async () => {
     const doc = await toFinance(); // 快照：财务审核 = 经办二
     expect((await act(ctx, c('gf_perf'), doc, 2)).status).toBe(200);
     const fin = await finRow();

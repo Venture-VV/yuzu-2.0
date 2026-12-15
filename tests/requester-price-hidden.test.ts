@@ -7,6 +7,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { todayIn } from '../src/server/modules/inventory/common';
 import { createStaff } from '../src/server/modules/staff';
 import { seedInventoryDemo } from '../src/server/seed-inventory';
@@ -145,8 +146,8 @@ describe('规则 requester_prices', () => {
   });
 });
 
-describe('规则开着：部门申购、库管在采购商城看不到价', () => {
-  it('目录：金额全是空的，seesPrices 为否；各家报价便宜的排前面；店主、采购照样看得到', async () => {
+test('规则开着：部门申购、库管在采购商城看不到价', async ({ step }) => {
+  await step('目录：金额全是空的，seesPrices 为否；各家报价便宜的排前面；店主、采购照样看得到', async () => {
     for (const cookie of [reqA, keeper]) {
       const c = await catalogOf(cookie);
       expect(c.me.seesPrices).toBe(false);
@@ -165,8 +166,7 @@ describe('规则开着：部门申购、库管在采购商城看不到价', () =
       expect(item.offers.find((o) => o.skuId === dear.id)!.grossCents).toBe(1130);
     }
   });
-
-  it('比价：金额全是空的，先后与推荐照样按总成本算好，推荐的说明里没有金额', async () => {
+  await step('比价：金额全是空的，先后与推荐照样按总成本算好，推荐的说明里没有金额', async () => {
     const url = `/api/erp/shop/offers?materialId=${mat.id}&storeId=${storeId}&qtyMilli=${q(20)}`;
     const mine = (await api(ctx.app, reqA, 'GET', url)).body;
     expect(mine.seesPrices).toBe(false);
@@ -184,8 +184,7 @@ describe('规则开着：部门申购、库管在采购商城看不到价', () =
     ]);
     expect(full.recommendReason).toContain('¥');
   });
-
-  it('提交前的路由预览：没有预计金额，提示里没有金额', async () => {
+  await step('提交前的路由预览：没有预计金额，提示里没有金额', async () => {
     const url = `/api/erp/shop/route-preview?storeId=${storeId}&kind=catalog&paymentIntent=dept_petty&lines=${dear.id}:${q(20)}`;
     // 询价门槛压到 1 分：一定触发「已达询价门槛」的提示
     const [rules] = await ctx.sql<{ value: Record<string, unknown> }[]>`SELECT value FROM settings WHERE key = 'purchase_rules'`;
@@ -212,8 +211,7 @@ describe('规则开着：部门申购、库管在采购商城看不到价', () =
       else await ctx.sql`DELETE FROM settings WHERE key = 'purchase_rules'`;
     }
   });
-
-  it('照常提交：回复、我的需求、详情、版本、导出都没有金额；库里的金额照记，店主与采购看得到', async () => {
+  await step('照常提交：回复、我的需求、详情、版本、导出都没有金额；库里的金额照记，店主与采购看得到', async () => {
     const made = await submitCatalog(reqA, dear.id);
     const id = made.request.id;
     expect(moneyLeaks(made)).toEqual([]);
@@ -249,8 +247,7 @@ describe('规则开着：部门申购、库管在采购商城看不到价', () =
     }
     expect((await api(ctx.app, buyer, 'GET', '/api/erp/requests')).body.me.seesPrices).toBe(true);
   });
-
-  it('同一个操作编号原样重提：还是那一张，回复照样没有金额', async () => {
+  await step('同一个操作编号原样重提：还是那一张，回复照样没有金额', async () => {
     const body = { ...header(), kind: 'catalog', lines: [{ skuId: cheap.id, priceVersion: 1, qtyMilli: q(10) }] };
     const first = await api(ctx.app, reqA, 'POST', '/api/erp/shop/requests', body);
     expect(first.status, JSON.stringify(first.body)).toBe(201);
@@ -258,8 +255,7 @@ describe('规则开着：部门申购、库管在采购商城看不到价', () =
     expect(again.body).toMatchObject({ replayed: true, request: { id: first.body.request.id } });
     expect(moneyLeaks(again.body)).toEqual([]);
   });
-
-  it('定制申请里自己填的预算不是物料价格，提单人照样看得到（改单重提要原样带回来）', async () => {
+  await step('定制申请里自己填的预算不是物料价格，提单人照样看得到（改单重提要原样带回来）', async () => {
     const line = {
       name: '定制迎宾地垫',
       expectedCategory: '',
@@ -280,8 +276,8 @@ describe('规则开着：部门申购、库管在采购商城看不到价', () =
   });
 });
 
-describe('规则开着：ERP 采购需求单', () => {
-  it('看不到价的人不填参考单价：按物料档案的参考价补；改单沿用原单的；回复里没有金额', async () => {
+test('规则开着：ERP 采购需求单', async ({ step }) => {
+  await step('看不到价的人不填参考单价：按物料档案的参考价补；改单沿用原单的；回复里没有金额', async () => {
     await ctx.sql`UPDATE materials SET ref_price_cents = 4200 WHERE id = ${mat.id}`;
     const matLine = { materialId: mat.id, name: mat.name, purpose: '客用消耗', qtyMilli: q(3), unit: mat.unit };
     const made = await api(ctx.app, reqA, 'POST', '/api/erp/requests', { clientKey: randomUUID(), lines: [matLine] });
@@ -309,8 +305,7 @@ describe('规则开着：ERP 采购需求单', () => {
     expect((await api(ctx.app, reqA, 'GET', '/api/erp/requests/meta')).body.me.seesPrices).toBe(false);
     expect((await api(ctx.app, boss, 'GET', '/api/erp/requests/meta')).body.me.seesPrices).toBe(true);
   });
-
-  it('看得到价的人填什么是什么：不填的不补', async () => {
+  await step('看得到价的人填什么是什么：不填的不补', async () => {
     await ctx.sql`UPDATE materials SET ref_price_cents = 4200 WHERE id = ${mat.id}`;
     const made = await api(ctx.app, boss, 'POST', '/api/erp/requests', {
       clientKey: randomUUID(),
@@ -352,8 +347,8 @@ describe('规则关掉：照原来的样子看得到价', () => {
   });
 });
 
-describe('规则开回来以后：用到价格的判断照样在服务端算', () => {
-  it('部门日额度：超了照样拦；提示与原因里只写上限，不写今日已用、本单多少钱', async () => {
+test('规则开回来以后：用到价格的判断照样在服务端算', async ({ step }) => {
+  await step('部门日额度：超了照样拦；提示与原因里只写上限，不写今日已用、本单多少钱', async () => {
     const big = await listedSku({ supplierId: supA, priceCents: 5000, taxRateBp: 0, freightCents: 0, moqMilli: q(1) });
     const lines = [{ skuId: big.id, priceVersion: 1, qtyMilli: q(120) }]; // ¥6,000
     const first = await api(ctx.app, reqA, 'POST', '/api/erp/shop/requests', { ...header({ paymentIntent: 'dept_petty' }), kind: 'catalog', lines });
@@ -374,8 +369,7 @@ describe('规则开回来以后：用到价格的判断照样在服务端算', (
     expect(full).toContain('6,000');
     expect(full).toContain('12,000');
   });
-
-  it('主管确认的金额门槛：部门申购不填参考单价，按补出来的物料参考价估；补不出来的不算', async () => {
+  await step('主管确认的金额门槛：部门申购不填参考单价，按补出来的物料参考价估；补不出来的不算', async () => {
     const headId = await createStaff(ctx.sql, { username: 'hide_head', displayName: '运营主管', role: 'backoffice', duties: ['request'], password: PASSWORD, mustChangePassword: false });
     const setHead = async (id: number | null) => {
       const d = ((await api(ctx.app, boss, 'GET', '/api/inventory/departments?all=1')).body as { id: number; name: string; active: boolean; sortOrder: number }[]).find((x) => x.id === deptA)!;

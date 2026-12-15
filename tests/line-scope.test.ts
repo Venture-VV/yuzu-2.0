@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 // @ts-expect-error 检查脚本是 .mjs，没有类型声明
 import { checkLineScope, classify, isMpLinePr, parseNameStatus, report } from '../scripts/check-line-scope.mjs';
 
@@ -51,35 +52,37 @@ describe('线范围检查 · 每个文件归哪一类', () => {
     expect(kindOf('M', 'src/server/modules/mp-entries.ts')).toBe('blocked');
   });
 
-  it('登记处：允许改，列出来复核；但不能删', () => {
-    for (const p of [
-      'src/server/app.ts',
-      'src/shared/permissions.ts',
-      'src/client/App.tsx',
-      'src/server/lib/audit.ts',
-      'src/shared/admin.ts',
-      'src/server/config.ts',
-      'src/shared/types.ts',
-      'tests/helpers.ts',
-      '.env.example',
-      'docs/ROADMAP.md',
-      'docs/PENDING_DECISIONS.md',
-      'docs/DEPLOY_MAC_MINI.md',
-      'docs/DEPLOY_TEST_SERVER.md',
-      'GEMINI.md',
-      '.gemini/settings.json',
-    ])
-      expect(kindOf('M', p), p).toBe('registry');
-    expect(kindOf('D', 'src/server/app.ts')).toBe('blocked');
-    expect(kindOf('R', 'src/server/app2.ts', 'src/server/app.ts')).toBe('blocked');
-  });
+  test('登记与迁移只允许符合规则的增量', async ({ step }) => {
+    await step('登记处：允许改，列出来复核；但不能删', () => {
+      for (const p of [
+        'src/server/app.ts',
+        'src/shared/permissions.ts',
+        'src/client/App.tsx',
+        'src/server/lib/audit.ts',
+        'src/shared/admin.ts',
+        'src/server/config.ts',
+        'src/shared/types.ts',
+        'tests/helpers.ts',
+        '.env.example',
+        'docs/ROADMAP.md',
+        'docs/PENDING_DECISIONS.md',
+        'docs/DEPLOY_MAC_MINI.md',
+        'docs/DEPLOY_TEST_SERVER.md',
+        'GEMINI.md',
+        '.gemini/settings.json',
+      ])
+        expect(kindOf('M', p), p).toBe('registry');
+      expect(kindOf('D', 'src/server/app.ts')).toBe('blocked');
+      expect(kindOf('R', 'src/server/app2.ts', 'src/server/app.ts')).toBe('blocked');
+    });
 
-  it('迁移：只能新加 NNN_mp_<用途>.sql；已有的改、删、改名都不行', () => {
-    expect(kindOf('A', 'src/server/migrations/170_mp_feedback.sql')).toBe('migration');
-    expect(kindOf('A', 'src/server/migrations/170_feedback.sql')).toBe('blocked');
-    expect(kindOf('M', 'src/server/migrations/063_mp_bookings.sql')).toBe('blocked');
-    expect(kindOf('D', 'src/server/migrations/063_mp_bookings.sql')).toBe('blocked');
-    expect(kindOf('R', 'src/server/migrations/170_mp_x.sql', 'src/server/migrations/063_mp_bookings.sql')).toBe('blocked');
+    await step('迁移：只能新加 NNN_mp_<用途>.sql；已有的改、删、改名都不行', () => {
+      expect(kindOf('A', 'src/server/migrations/170_mp_feedback.sql')).toBe('migration');
+      expect(kindOf('A', 'src/server/migrations/170_feedback.sql')).toBe('blocked');
+      expect(kindOf('M', 'src/server/migrations/063_mp_bookings.sql')).toBe('blocked');
+      expect(kindOf('D', 'src/server/migrations/063_mp_bookings.sql')).toBe('blocked');
+      expect(kindOf('R', 'src/server/migrations/170_mp_x.sql', 'src/server/migrations/063_mp_bookings.sql')).toBe('blocked');
+    });
   });
 
   it('核心与其余文件：不许改；改名进出小程序线目录也不行', () => {
@@ -111,52 +114,50 @@ describe('线范围检查 · 汇总与结果', () => {
     'C80\tsrc/gateway/b.ts\tsrc/gateway/c.ts',
   ].join('\n');
 
-  it('NUL 清单保留移出前的归属，拒绝残缺的路径与类型', () => {
-    const file = 'src/server/modules/mp/传递.ts';
-    const text = `R100\0${file}\0src/server/modules/read.ts\0`;
-    const changes = parseNameStatus(text);
-    expect(changes).toEqual([{ status: 'R', from: file, path: 'src/server/modules/read.ts' }]);
-    expect(report({ title: '【主线】改名' }, changes).text).toContain(file);
-    for (const bad of [text.slice(0, -1), 'R100\0name\0', 'Z\0name\0', 'D\0\0']) expect(() => parseNameStatus(bad)).toThrow();
-  });
-
-  it('解析 git diff --name-status：改名、复制两头都认出来', () => {
-    expect(parseNameStatus(`${diff}\n`)).toEqual([
-      { status: 'M', path: 'miniprogram/src/app.ts' },
-      { status: 'A', path: 'src/server/migrations/170_mp_feedback.sql' },
-      { status: 'M', path: 'src/server/app.ts' },
-      { status: 'R', from: 'src/gateway/a.ts', path: 'src/gateway/b.ts' },
-      { status: 'C', from: 'src/gateway/b.ts', path: 'src/gateway/c.ts' },
-    ]);
-  });
-
-  it('都在范围里：通过，迁移与登记处单独列出来', () => {
-    const r = checkLineScope(parseNameStatus(diff)) as { ok: boolean; free: string[]; registry: { path: string }[]; migrations: string[]; blocked: unknown[] };
-    expect(r.ok).toBe(true);
-    expect(r.free).toEqual(['miniprogram/src/app.ts', 'src/gateway/a.ts → src/gateway/b.ts', 'src/gateway/c.ts']);
-    expect(r.registry.map((g) => g.path)).toEqual(['src/server/app.ts']);
-    expect(r.migrations).toEqual(['src/server/migrations/170_mp_feedback.sql']);
-    expect(r.blocked).toEqual([]);
-  });
-
-  it('小程序线的 PR 改了核心：不通过，写明哪个文件、为什么、该怎么办', () => {
-    const { ok, text } = report({ branch: 'gemini/mp-x', title: '【小程序线】x', labels: [] }, parseNameStatus(`${diff}\nM\tsrc/server/modules/wallet.ts`)) as { ok: boolean; text: string };
-    expect(ok).toBe(false);
-    expect(text).toContain('**不通过**');
-    expect(text).toContain('`src/server/modules/wallet.ts`（M）');
-    expect(text).toContain('在主线开着的 PR 上留言');
-    expect(text).toContain('src/server/migrations/170_mp_feedback.sql');
-  });
-
-  it('主线的 PR：这个检查不管、通过；改到小程序线目录的只提醒', () => {
-    const quiet = report({ branch: 'claude/epic-edison-qhc43r', title: '【主线】8.1.0', labels: ['主线'] }, parseNameStatus('M\tsrc/server/modules/wallet.ts')) as { ok: boolean; text: string };
-    expect(quiet.ok).toBe(true);
-    expect(quiet.text).toContain('不是小程序线的 PR');
-    expect(quiet.text).not.toContain('提醒');
-    const touched = report({ branch: 'claude/x', title: '【主线】x', labels: [] }, parseNameStatus('M\tsrc/server/modules/mp/coupons.ts')) as { ok: boolean; text: string };
-    expect(touched.ok).toBe(true);
-    expect(touched.text).toContain('提醒');
-    expect(touched.text).toContain('src/server/modules/mp/coupons.ts');
+  test('路径清单、越界判定与主线归属', async ({ step }) => {
+    await step('NUL 清单保留移出前的归属，拒绝残缺的路径与类型', () => {
+      const file = 'src/server/modules/mp/传递.ts';
+      const text = `R100\0${file}\0src/server/modules/read.ts\0`;
+      const changes = parseNameStatus(text);
+      expect(changes).toEqual([{ status: 'R', from: file, path: 'src/server/modules/read.ts' }]);
+      expect(report({ title: '【主线】改名' }, changes).text).toContain(file);
+      for (const bad of [text.slice(0, -1), 'R100\0name\0', 'Z\0name\0', 'D\0\0']) expect(() => parseNameStatus(bad)).toThrow();
+    });
+    await step('解析 git diff --name-status：改名、复制两头都认出来', () => {
+      expect(parseNameStatus(`${diff}\n`)).toEqual([
+        { status: 'M', path: 'miniprogram/src/app.ts' },
+        { status: 'A', path: 'src/server/migrations/170_mp_feedback.sql' },
+        { status: 'M', path: 'src/server/app.ts' },
+        { status: 'R', from: 'src/gateway/a.ts', path: 'src/gateway/b.ts' },
+        { status: 'C', from: 'src/gateway/b.ts', path: 'src/gateway/c.ts' },
+      ]);
+    });
+    await step('都在范围里：通过，迁移与登记处单独列出来', () => {
+      const r = checkLineScope(parseNameStatus(diff)) as { ok: boolean; free: string[]; registry: { path: string }[]; migrations: string[]; blocked: unknown[] };
+      expect(r.ok).toBe(true);
+      expect(r.free).toEqual(['miniprogram/src/app.ts', 'src/gateway/a.ts → src/gateway/b.ts', 'src/gateway/c.ts']);
+      expect(r.registry.map((g) => g.path)).toEqual(['src/server/app.ts']);
+      expect(r.migrations).toEqual(['src/server/migrations/170_mp_feedback.sql']);
+      expect(r.blocked).toEqual([]);
+    });
+    await step('小程序线的 PR 改了核心：不通过，写明哪个文件、为什么、该怎么办', () => {
+      const { ok, text } = report({ branch: 'gemini/mp-x', title: '【小程序线】x', labels: [] }, parseNameStatus(`${diff}\nM\tsrc/server/modules/wallet.ts`)) as { ok: boolean; text: string };
+      expect(ok).toBe(false);
+      expect(text).toContain('**不通过**');
+      expect(text).toContain('`src/server/modules/wallet.ts`（M）');
+      expect(text).toContain('在主线开着的 PR 上留言');
+      expect(text).toContain('src/server/migrations/170_mp_feedback.sql');
+    });
+    await step('主线的 PR：这个检查不管、通过；改到小程序线目录的只提醒', () => {
+      const quiet = report({ branch: 'claude/epic-edison-qhc43r', title: '【主线】8.1.0', labels: ['主线'] }, parseNameStatus('M\tsrc/server/modules/wallet.ts')) as { ok: boolean; text: string };
+      expect(quiet.ok).toBe(true);
+      expect(quiet.text).toContain('不是小程序线的 PR');
+      expect(quiet.text).not.toContain('提醒');
+      const touched = report({ branch: 'claude/x', title: '【主线】x', labels: [] }, parseNameStatus('M\tsrc/server/modules/mp/coupons.ts')) as { ok: boolean; text: string };
+      expect(touched.ok).toBe(true);
+      expect(touched.text).toContain('提醒');
+      expect(touched.text).toContain('src/server/modules/mp/coupons.ts');
+    });
   });
 });
 
@@ -202,33 +203,32 @@ describe('线范围检查 · 命令行（在临时 git 仓库里走一遍）', (
   git('add', '-A');
   git('commit', '-q', '-m', 'main moves on');
 
-  it('只改了小程序线的文件与登记处：退出码 0，列出迁移与登记处', () => {
-    const r = run('gemini/ok', { PR_BRANCH: 'gemini/ok' });
-    expect(r.code).toBe(0);
-    expect(r.out).toContain('**通过**');
-    expect(r.out).toContain('170_mp_feedback.sql');
-    expect(r.out).toContain('src/server/app.ts');
-    expect(r.out).not.toContain('frontdesk.ts');
-  });
-
-  it('主线误触顾客小程序时，带中文、制表符、换行的路径仍然完整且每项只占一行', () => {
-    const r = run('gemini/ok', { PR_BRANCH: 'claude/x', PR_TITLE: '【主线】x' });
-    expect(r.code).toBe(0);
-    expect(r.out).toContain('miniprogram/src/顾客 入口.ts');
-    expect(r.out).toContain('miniprogram/src/一\\t二\\n三.ts');
-  });
-
-  it('改了核心：退出码 1；标签认出来的也一样', () => {
-    expect(run('gemini/bad', { PR_BRANCH: 'gemini/bad' }).code).toBe(1);
-    const viaLabel = run('gemini/bad', { PR_BRANCH: 'feature/x', PR_LABELS: '小程序线,其他' });
-    expect(viaLabel.code).toBe(1);
-    expect(viaLabel.out).toContain('src/server/modules/wallet.ts');
-  });
-
-  it('不是小程序线的 PR：退出码 0；参数不全：退出码 2', () => {
-    expect(run('gemini/bad', { PR_BRANCH: 'claude/x', PR_TITLE: '【主线】x' }).code).toBe(0);
-    const r = spawnSync('node', [script], { cwd: repo, encoding: 'utf8' });
-    expect(r.status).toBe(2);
+  test('特殊路径、标签与退出码', async ({ step }) => {
+    await step('只改了小程序线的文件与登记处：退出码 0，列出迁移与登记处', () => {
+      const r = run('gemini/ok', { PR_BRANCH: 'gemini/ok' });
+      expect(r.code).toBe(0);
+      expect(r.out).toContain('**通过**');
+      expect(r.out).toContain('170_mp_feedback.sql');
+      expect(r.out).toContain('src/server/app.ts');
+      expect(r.out).not.toContain('frontdesk.ts');
+    });
+    await step('主线误触顾客小程序时，带中文、制表符、换行的路径仍然完整且每项只占一行', () => {
+      const r = run('gemini/ok', { PR_BRANCH: 'claude/x', PR_TITLE: '【主线】x' });
+      expect(r.code).toBe(0);
+      expect(r.out).toContain('miniprogram/src/顾客 入口.ts');
+      expect(r.out).toContain('miniprogram/src/一\\t二\\n三.ts');
+    });
+    await step('改了核心：退出码 1；标签认出来的也一样', () => {
+      expect(run('gemini/bad', { PR_BRANCH: 'gemini/bad' }).code).toBe(1);
+      const viaLabel = run('gemini/bad', { PR_BRANCH: 'feature/x', PR_LABELS: '小程序线,其他' });
+      expect(viaLabel.code).toBe(1);
+      expect(viaLabel.out).toContain('src/server/modules/wallet.ts');
+    });
+    await step('不是小程序线的 PR：退出码 0；参数不全：退出码 2', () => {
+      expect(run('gemini/bad', { PR_BRANCH: 'claude/x', PR_TITLE: '【主线】x' }).code).toBe(0);
+      const r = spawnSync('node', [script], { cwd: repo, encoding: 'utf8' });
+      expect(r.status).toBe(2);
+    });
   });
 });
 

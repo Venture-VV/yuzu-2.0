@@ -1,6 +1,7 @@
 // 门店的日期、钟点按门店时区与门店系统的钟（店主 2026-12-15「饭卡码一个都刷不上」之后，docs/CONVENTIONS.md 第 7 节；skill yuzu-time）：
 // 用例进程固定在 UTC（tests/app-only-env.ts），门店时区（上海）与进程时区不同，按进程时区算的写法在这里会算错。
 import { describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { calendarDateOf, clockTextOf, DEFAULT_STORE_TIMEZONE, isValidTimeZone, offsetTextOf, zonedParts, zonedTime } from '../src/shared/business-date';
 import { loadTimeZone } from '../src/server/lib/dates';
 import { clockSkewText, localClockSkewMs, noteServerTime } from '../src/client/lib/serverClock';
@@ -21,25 +22,27 @@ describe('用例进程的时区', () => {
 });
 
 describe('门店时区的日子与钟点（@shared/business-date）', () => {
-  it('北京时间凌晨 1 点半：门店是 15 号，UTC 的日子是 14 号', () => {
-    expect(calendarDateOf(EARLY, SH)).toBe('2026-12-15');
-    expect(new Date(EARLY).toISOString().slice(0, 10)).toBe('2026-12-14');
-    expect(clockTextOf(EARLY, SH)).toBe('01:30');
-    expect(zonedParts(EARLY, SH)).toEqual({ year: 2026, month: 12, day: 15, hour: 1, minute: 30, second: 0, weekday: 2 });
-  });
-  it('门店时区里某天几点是哪一刻；跨年、别的时区照算', () => {
-    expect(zonedTime('2026-12-15', 7, 30, SH).toISOString()).toBe('2026-12-14T23:30:00.000Z');
-    expect(zonedTime('2027-01-01', 0, 0, SH).toISOString()).toBe('2026-12-31T16:00:00.000Z');
-    expect(zonedTime('2026-12-15', 7, 30, 'Etc/GMT+5').toISOString()).toBe('2026-12-15T12:30:00.000Z');
-    expect(offsetTextOf(EARLY, SH)).toBe('+08:00');
-    expect(offsetTextOf(EARLY, 'Etc/GMT+5')).toBe('-05:00');
-  });
-  it('时区名认不认得；缺省是上海', () => {
-    expect(DEFAULT_STORE_TIMEZONE).toBe(SH);
-    expect(isValidTimeZone(SH)).toBe(true);
-    expect(isValidTimeZone('Etc/GMT-8')).toBe(true);
-    expect(isValidTimeZone('Asia/Shanghia')).toBe(false);
-    expect(isValidTimeZone('')).toBe(false);
+  test('跨日、跨年和默认时区', async ({ step }) => {
+    await step('北京时间凌晨 1 点半：门店是 15 号，UTC 的日子是 14 号', () => {
+      expect(calendarDateOf(EARLY, SH)).toBe('2026-12-15');
+      expect(new Date(EARLY).toISOString().slice(0, 10)).toBe('2026-12-14');
+      expect(clockTextOf(EARLY, SH)).toBe('01:30');
+      expect(zonedParts(EARLY, SH)).toEqual({ year: 2026, month: 12, day: 15, hour: 1, minute: 30, second: 0, weekday: 2 });
+    });
+    await step('门店时区里某天几点是哪一刻；跨年、别的时区照算', () => {
+      expect(zonedTime('2026-12-15', 7, 30, SH).toISOString()).toBe('2026-12-14T23:30:00.000Z');
+      expect(zonedTime('2027-01-01', 0, 0, SH).toISOString()).toBe('2026-12-31T16:00:00.000Z');
+      expect(zonedTime('2026-12-15', 7, 30, 'Etc/GMT+5').toISOString()).toBe('2026-12-15T12:30:00.000Z');
+      expect(offsetTextOf(EARLY, SH)).toBe('+08:00');
+      expect(offsetTextOf(EARLY, 'Etc/GMT+5')).toBe('-05:00');
+    });
+    await step('时区名认不认得；缺省是上海', () => {
+      expect(DEFAULT_STORE_TIMEZONE).toBe(SH);
+      expect(isValidTimeZone(SH)).toBe(true);
+      expect(isValidTimeZone('Etc/GMT-8')).toBe(true);
+      expect(isValidTimeZone('Asia/Shanghia')).toBe(false);
+      expect(isValidTimeZone('')).toBe(false);
+    });
   });
 });
 
@@ -54,36 +57,38 @@ describe('APP_TIMEZONE（src/server/lib/dates.ts，config 启动时调用）', (
 });
 
 describe('页面的门店时间（lib/storeTime、lib/serverClock）', () => {
-  it('按门店时区：输入框的「YYYY-MM-DDTHH:MM」来回换算，和这台设备的时区无关', () => {
-    expect(displayTimeZone()).toBe(SH);
-    expect(parseStoreWall('2026-12-15T01:30')?.toISOString()).toBe('2026-12-14T17:30:00.000Z');
-    expect(parseStoreWall('2026-12-15T01:30:15')?.toISOString()).toBe('2026-12-14T17:30:15.000Z');
-    expect(parseStoreWall('2026-12-15')).toBeNull();
-    expect(storeWallValue(EARLY)).toBe('2026-12-15T01:30');
-    expect(storeMinuteOfDay(EARLY)).toBe(90);
-    // 登录后换成会话里的门店时区，跟着换
-    setDisplayTimeZone('Etc/GMT+5');
-    try {
-      expect(storeWallValue(EARLY)).toBe('2026-12-14T12:30');
-    } finally {
-      setDisplayTimeZone(SH);
-    }
-  });
-  it('「今天」按门店系统的钟：本机慢了 3 分钟、门店已经过了零点，也算新的一天', () => {
-    const realNow = Date.now;
-    const local = Date.parse('2026-12-14T15:58:00Z'); // 本机：北京时间 23:58
-    try {
-      Date.now = () => local;
-      noteServerTime('2026-12-14T16:01:00.000Z', local); // 门店系统：北京时间次日 00:01
-      expect(storeToday()).toBe('2026-12-15');
-      expect(localClockSkewMs()).toBe(-3 * 60_000);
-      expect(clockSkewText(localClockSkewMs())).toBe('本机钟慢 3 分钟，已按门店系统时间');
-      expect(clockSkewText(20_000)).toBeNull();
-      expect(clockSkewText(null)).toBeNull();
-      expect(clockSkewText(5 * 60_000)).toBe('本机钟快 5 分钟，已按门店系统时间');
-    } finally {
-      noteServerTime(new Date(realNow()).toISOString(), realNow());
-      Date.now = realNow;
-    }
+  test('输入与当前日期采用门店系统的时间', async ({ step }) => {
+    await step('按门店时区：输入框的「YYYY-MM-DDTHH:MM」来回换算，和这台设备的时区无关', () => {
+      expect(displayTimeZone()).toBe(SH);
+      expect(parseStoreWall('2026-12-15T01:30')?.toISOString()).toBe('2026-12-14T17:30:00.000Z');
+      expect(parseStoreWall('2026-12-15T01:30:15')?.toISOString()).toBe('2026-12-14T17:30:15.000Z');
+      expect(parseStoreWall('2026-12-15')).toBeNull();
+      expect(storeWallValue(EARLY)).toBe('2026-12-15T01:30');
+      expect(storeMinuteOfDay(EARLY)).toBe(90);
+      // 登录后换成会话里的门店时区，跟着换
+      setDisplayTimeZone('Etc/GMT+5');
+      try {
+        expect(storeWallValue(EARLY)).toBe('2026-12-14T12:30');
+      } finally {
+        setDisplayTimeZone(SH);
+      }
+    });
+    await step('「今天」按门店系统的钟：本机慢了 3 分钟、门店已经过了零点，也算新的一天', () => {
+      const realNow = Date.now;
+      const local = Date.parse('2026-12-14T15:58:00Z'); // 本机：北京时间 23:58
+      try {
+        Date.now = () => local;
+        noteServerTime('2026-12-14T16:01:00.000Z', local); // 门店系统：北京时间次日 00:01
+        expect(storeToday()).toBe('2026-12-15');
+        expect(localClockSkewMs()).toBe(-3 * 60_000);
+        expect(clockSkewText(localClockSkewMs())).toBe('本机钟慢 3 分钟，已按门店系统时间');
+        expect(clockSkewText(20_000)).toBeNull();
+        expect(clockSkewText(null)).toBeNull();
+        expect(clockSkewText(5 * 60_000)).toBe('本机钟快 5 分钟，已按门店系统时间');
+      } finally {
+        noteServerTime(new Date(realNow()).toISOString(), realNow());
+        Date.now = realNow;
+      }
+    });
   });
 });

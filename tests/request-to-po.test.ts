@@ -4,7 +4,8 @@
 //   · 都转成采购单后 openLineIds 为空、显示「已转采购单」、不在筛选里；再转一次被拒（REQUEST_LINE_ORDERED）；采购单撤回后回到待转。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import { requestStatusLabel, type PurchaseRequest, type RequestsList } from '../src/shared/requests';
 import { todayIn } from '../src/server/modules/inventory/common';
 import { createStaff } from '../src/server/modules/staff';
@@ -60,8 +61,8 @@ const submitApproved = async () => {
   return approved.body as PurchaseRequest;
 };
 
-describe('需求单 · 转采购单', () => {
-  it('还没通过的单没有待转的行、不在「待转采购单」里；通过以后列表与详情都带上待转的行', async () => {
+test('需求单 · 转采购单', async ({ step }) => {
+  await step('还没通过的单没有待转的行、不在「待转采购单」里；通过以后列表与详情都带上待转的行', async () => {
     const pending = (
       await api(ctx.app, requester, 'POST', '/api/erp/requests', {
         clientKey: randomUUID(),
@@ -87,8 +88,7 @@ describe('需求单 · 转采购单', () => {
     expect(String(csv.body)).toContain(r.docNo);
     expect(String(csv.body)).not.toContain(pending.docNo);
   });
-
-  it('只转一部分：还有待转的行时照旧「已通过」、还在筛选里；转完后「已转采购单」、写着采购单号、不在筛选里；再转被拒；撤回后回到待转', async () => {
+  await step('只转一部分：还有待转的行时照旧「已通过」、还在筛选里；转完后「已转采购单」、写着采购单号、不在筛选里；再转被拒；撤回后回到待转', async () => {
     const r = await submitApproved();
     const [l1, l2] = r.lines;
     const first = await po([{ materialId: mat.id, purchaseQtyMilli: q(2), priceCents: 45_000, requestLineIds: [l1!.id] }]);
@@ -119,8 +119,7 @@ describe('需求单 · 转采购单', () => {
     expect(d.openLineIds).toEqual([l2!.id]);
     expect(requestStatusLabel(d)).toBe('已通过');
   });
-
-  it('一行下了采购单、另一行还在询价单里：不算转完，照旧「已通过」，也没有待转的行（Codex 审查 b4ab05b）', async () => {
+  await step('一行下了采购单、另一行还在询价单里：不算转完，照旧「已通过」，也没有待转的行（Codex 审查 b4ab05b）', async () => {
     const r = await submitApproved();
     const [l1, l2] = r.lines;
     expect((await po([{ materialId: mat.id, purchaseQtyMilli: q(2), priceCents: 45_000, requestLineIds: [l1!.id] }])).status).toBe(201);

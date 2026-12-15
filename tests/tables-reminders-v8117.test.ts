@@ -5,6 +5,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import type { TablesBoard } from '../src/shared/dining';
 import type { TableHistory } from '../src/shared/dining-v8115';
 import { tableReminderOf, tableTodos } from '../src/shared/frontdesk-v8117';
@@ -45,8 +46,8 @@ describe('BW-2 餐饮规则：到点自动恢复、待清台多久算久了', ()
   });
 });
 
-describe('BW-2 维修过了预计恢复时间', () => {
-  it('看板上算得出「已过预计恢复时间」、进待办数；没开自动恢复时任务不动它', async () => {
+test('BW-2 维修过了预计恢复时间', async ({ step }) => {
+  await step('看板上算得出「已过预计恢复时间」、进待办数；没开自动恢复时任务不动它', async () => {
     expect((await maintain('R1', 60)).status).toBe(200);
     const t = await tile('R1');
     expect(t.state).toBe('maintenance');
@@ -56,8 +57,7 @@ describe('BW-2 维修过了预计恢复时间', () => {
     expect(await sweep(75)).toBe(0);
     expect((await tile('R1')).state).toBe('maintenance');
   });
-
-  it('开了「到点自动恢复」：到点的桌恢复（走手动恢复的同一条路），桌台记录的经办人写「系统」；没到点的不动', async () => {
+  await step('开了「到点自动恢复」：到点的桌恢复（走手动恢复的同一条路），桌台记录的经办人写「系统」；没到点的不动', async () => {
     expect((await rules({ autoRestore: true })).status).toBe(200);
     expect((await maintain('R2', 180)).status).toBe(200);
     expect(await sweep(30)).toBe(0);
@@ -74,8 +74,7 @@ describe('BW-2 维修过了预计恢复时间', () => {
     const [n] = await ctx.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM table_events WHERE table_id = ${table.R1!} AND kind = 'restore'`;
     expect(n!.n).toBe(1);
   });
-
-  it('几个进程同时跑：每一桌只恢复一次（同一个操作编号，后到的原样返回）', async () => {
+  await step('几个进程同时跑：每一桌只恢复一次（同一个操作编号，后到的原样返回）', async () => {
     expect((await maintain('R3', 60)).status).toBe(200);
     expect((await maintain('R4', 60)).status).toBe(200);
     const runs = await Promise.all([sweep(240), sweep(240), sweep(240)]);
@@ -87,8 +86,7 @@ describe('BW-2 维修过了预计恢复时间', () => {
       expect(n!.n, name).toBe(1);
     }
   });
-
-  it('锁住以后再核对：恢复后又重新报修、还没到点的，自动恢复拒绝（MAINTENANCE_NOT_DUE），手动恢复照常', async () => {
+  await step('锁住以后再核对：恢复后又重新报修、还没到点的，自动恢复拒绝（MAINTENANCE_NOT_DUE），手动恢复照常', async () => {
     expect((await maintain('R3', 120)).status).toBe(200);
     const t = await tile('R3');
     const actor = await systemAutoActor(ctx.sql);

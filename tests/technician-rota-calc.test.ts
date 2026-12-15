@@ -1,7 +1,8 @@
 // 轮班周期的格子怎么算（8.1.41，docs/V8141_ROTA.md）：按周期轮转跨月、往回推、错开几段；
 // 每月 1 日固定转班遇上 28／29／30／31 天的月份；不要数据库（秒级这一档）。
 
-import { describe, expect, it } from 'vitest';
+import { expect, it } from 'vitest';
+import { test } from './steps';
 import { shiftDate } from '../src/shared/labels';
 import { rotaCellOn, rotaSummary, rotaTotalDays, type TechRota } from '../src/shared/technician-rota';
 
@@ -11,7 +12,7 @@ const LATE = 2;
 const segmentsFrom = (rota: Pick<TechRota, 'mode' | 'anchor' | 'segments'>, from: string, days: number, offset = 0) =>
   Array.from({ length: days }, (_, i) => rotaCellOn(rota, shiftDate(from, i), offset).segment);
 
-describe('按周期轮转', () => {
+test('按周期轮转', async ({ step }) => {
   const week = {
     mode: 'cycle' as const,
     anchor: '2026-11-02',
@@ -21,7 +22,7 @@ describe('按周期轮转', () => {
     ],
   };
 
-  it('7 天一轮：从起算日起首尾相接，跨月不受影响', () => {
+  await step('7 天一轮：从起算日起首尾相接，跨月不受影响', () => {
     expect(rotaTotalDays(week)).toBe(7);
     expect(segmentsFrom(week, '2026-11-02', 14)).toEqual([0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 1, 1]);
     // 11-28、11-29 是周末休息；11-30 起新的一轮，跨进 12 月照常接着排
@@ -29,13 +30,11 @@ describe('按周期轮转', () => {
     expect(rotaCellOn(week, '2026-11-07')).toEqual({ segment: 1, shiftId: null, rest: true });
     expect(rotaCellOn(week, '2026-11-02')).toEqual({ segment: 0, shiftId: EARLY, rest: false });
   });
-
-  it('起算日以前按同一个节奏往回推', () => {
+  await step('起算日以前按同一个节奏往回推', () => {
     expect(segmentsFrom(week, '2026-10-26', 7)).toEqual([0, 0, 0, 0, 0, 1, 1]);
     expect(rotaCellOn(week, '2026-11-01').segment).toBe(1);
   });
-
-  it('10 天一转：不看大小月，31 日也照常往下数', () => {
+  await step('10 天一转：不看大小月，31 日也照常往下数', () => {
     const tcm = {
       mode: 'cycle' as const,
       anchor: '2026-12-01',
@@ -53,8 +52,7 @@ describe('按周期轮转', () => {
     expect(rotaCellOn(tcm, '2027-01-01').segment).toBe(0);
     expect(rotaCellOn(tcm, '2027-01-10').segment).toBe(1);
   });
-
-  it('错开几段：从第 k 段开始；负数、超过段数的取余', () => {
+  await step('错开几段：从第 k 段开始；负数、超过段数的取余', () => {
     const tcm = {
       mode: 'cycle' as const,
       anchor: '2026-12-01',
@@ -70,8 +68,7 @@ describe('按周期轮转', () => {
     expect(rotaCellOn(tcm, '2026-12-01', -1).segment).toBe(2);
     expect(rotaCellOn(tcm, '2026-12-01', 4).segment).toBe(1);
   });
-
-  it('长短不一的几段错开：按错开后的顺序首尾相接', () => {
+  await step('长短不一的几段错开：按错开后的顺序首尾相接', () => {
     const r = {
       mode: 'cycle' as const,
       anchor: '2026-11-01',
@@ -84,7 +81,7 @@ describe('按周期轮转', () => {
   });
 });
 
-describe('每月 1 日固定转班', () => {
+test('每月 1 日固定转班', async ({ step }) => {
   const tcm = {
     mode: 'monthly' as const,
     anchor: null,
@@ -97,30 +94,26 @@ describe('每月 1 日固定转班', () => {
   const blocks = (from: string, days: number, offset = 0) => segmentsFrom(tcm, from, days, offset);
   const expected = (days: number, order: number[]) => Array.from({ length: days }, (_, i) => order[Math.min(Math.floor(i / 10), 2)]!);
 
-  it('31 天的月份：第三段多排一天，下个月 1 日回到第一段', () => {
+  await step('31 天的月份：第三段多排一天，下个月 1 日回到第一段', () => {
     expect(blocks('2026-12-01', 31)).toEqual(expected(31, [0, 1, 2]));
     expect(rotaCellOn(tcm, '2026-12-31')).toEqual({ segment: 2, shiftId: null, rest: true });
     expect(rotaCellOn(tcm, '2027-01-01')).toEqual({ segment: 0, shiftId: EARLY, rest: false });
   });
-
-  it('30 天的月份正好排完', () => {
+  await step('30 天的月份正好排完', () => {
     expect(blocks('2026-11-01', 30)).toEqual(expected(30, [0, 1, 2]));
     expect(rotaCellOn(tcm, '2026-12-01').segment).toBe(0);
   });
-
-  it('2 月 28 天：第三段排到 28 日为止，3 月 1 日重新开始；闰年 29 天同理', () => {
+  await step('2 月 28 天：第三段排到 28 日为止，3 月 1 日重新开始；闰年 29 天同理', () => {
     expect(blocks('2027-02-01', 28)).toEqual(expected(28, [0, 1, 2]));
     expect(rotaCellOn(tcm, '2027-03-01').segment).toBe(0);
     expect(blocks('2028-02-01', 29)).toEqual(expected(29, [0, 1, 2]));
   });
-
-  it('错开几段：每月 1 日从第 k 段开始，排完了按错开后的最后一段', () => {
+  await step('错开几段：每月 1 日从第 k 段开始，排完了按错开后的最后一段', () => {
     expect(blocks('2026-12-01', 31, 1)).toEqual(expected(31, [1, 2, 0]));
     expect(blocks('2026-12-01', 31, 2)).toEqual(expected(31, [2, 0, 1]));
     expect(blocks('2027-02-01', 28, 2)).toEqual(expected(28, [2, 0, 1]));
   });
-
-  it('各段加起来超过一个月的：月底截断，下个月照旧从第一段开始', () => {
+  await step('各段加起来超过一个月的：月底截断，下个月照旧从第一段开始', () => {
     const long = {
       mode: 'monthly' as const,
       anchor: null,

@@ -14,7 +14,7 @@ import { cartKey, type CartLine } from './store';
 /** 「未下单」一行要知道的：哪道菜、哪个规格、现在能不能点（收起来的分类里的菜只给菜名与规格） */
 export interface CartHit {
   dish: Pick<EmenuDishView, 'name' | 'nameEn' | 'tagline' | 'taglineEn'>;
-  spec: Pick<EmenuSpecView, 'label' | 'labelEn' | 'price' | 'state' | 'remaining' | 'options'>;
+  spec: Pick<EmenuSpecView, 'label' | 'labelEn' | 'price' | 'state' | 'remaining' | 'options' | 'opensAt'>;
   open: boolean;
 }
 
@@ -53,13 +53,15 @@ export function cartRows(cart: CartLine[], hitOf: (itemId: number) => CartHit | 
         ? why('off')
         : spec.state === 'unavailable'
           ? why('unavailable')
-          : !open
-            ? why('closed')
-            : spec.state === 'sold_out'
-              ? why('sold_out')
-              : spec.remaining !== null && l.quantity > spec.remaining
-                ? m.leftProblem(spec.remaining)
-                : null;
+          : spec.state === 'closed'
+            ? m.blockedProblem(blockLabel('closed', lang, { specs: [spec] }).main)
+            : !open
+              ? why('closed')
+              : spec.state === 'sold_out'
+                ? why('sold_out')
+                : spec.remaining !== null && l.quantity > spec.remaining
+                  ? m.leftProblem(spec.remaining)
+                  : null;
     const chosen = spec.options && l.methods?.length ? pickedMethods(spec.options.methods, l.methods) : [];
     const swaps = swapsOf(spec, l.swaps);
     const texts = [...chosen.map(methodText), ...swaps.texts];

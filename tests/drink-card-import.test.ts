@@ -7,7 +7,8 @@
 // 全部是合成数据。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import { DRINK_IMPORT_COLUMNS, type DrinkCard, type DrinkImportPreview, type DrinkImportRecord } from '../src/shared/drink-card';
 import { readSheet } from '../src/server/lib/sheet-read';
 import { syncProductLibrary } from '../src/server/modules/product-library';
@@ -64,8 +65,8 @@ afterAll(async () => {
   await ctx?.close();
 });
 
-describe('下载模板', () => {
-  it('在售的水吧饮品一款一行，带 SKU 编码；读回来认得出；店员下载不了', async () => {
+test('下载模板', async ({ step }) => {
+  await step('在售的水吧饮品一款一行，带 SKU 编码；读回来认得出；店员下载不了', async () => {
     const r = await ctx.app.inject({ method: 'GET', url: URL + '/template', headers: { cookie: ctx.owner } });
     expect(r.statusCode).toBe(200);
     expect(r.headers['content-type']).toContain('spreadsheetml');
@@ -83,8 +84,7 @@ describe('下载模板', () => {
     expect((await api(ctx.app, ctx.clerk, 'GET', URL)).status).toBe(403);
     expect((await api(ctx.app, ctx.clerk, 'PUT', URL, { fileName: 'x.csv', csv: 'a', storeId: 1, version: 0, clientKey: randomUUID(), digest: '0'.repeat(64) })).status).toBe(403);
   });
-
-  it('没填过的模板原样导回：都没有简介、原料，不能发布', async () => {
+  await step('没填过的模板原样导回：都没有简介、原料，不能发布', async () => {
     const r = await ctx.app.inject({ method: 'GET', url: URL + '/template', headers: { cookie: ctx.owner } });
     const p = await preview({ xlsxBase64: r.rawPayload.toString('base64') });
     expect(p.rowCount).toBe(3);
@@ -93,7 +93,7 @@ describe('下载模板', () => {
   });
 });
 
-describe('预览与导入即发布', () => {
+test('预览与导入即发布', async ({ step }) => {
   // 编码在 beforeAll 里才有：用到时再取
   const good = () => [
     [skuOf('柠檬茶'), '柠檬茶', '', '青茶', '茶汤与柠檬', '柠檬：广东香水柠檬；红茶:锡兰红茶;冰块', '500 毫升一杯，按配方计算', '120 千卡', 18, '', ''],
@@ -110,7 +110,7 @@ describe('预览与导入即发布', () => {
   let file: { csv: string };
   let p: DrinkImportPreview;
 
-  it('预览逐行报问题，什么都不写', async () => {
+  await step('预览逐行报问题，什么都不写', async () => {
     file = { csv: csvOf(HEAD, [...good(), ...bad()]) };
     p = await preview(file);
     expect(p).toMatchObject({ rowCount: 8, publishCount: 2, updateCount: 0, unchangedCount: 0, origin: '', untouched: [] });
@@ -131,8 +131,7 @@ describe('预览与导入即发布', () => {
     expect(msg(9)).toBe('和第 3 行是同一款「椰子水」');
     expect((await card('柠檬茶')).version).toBe(0);
   });
-
-  it('有问题的行整份不写；勾「跳过」以后还要域名；新发布的按域名生成扫码链接', async () => {
+  await step('有问题的行整份不写；勾「跳过」以后还要域名；新发布的按域名生成扫码链接', async () => {
     const strict = await apply(file, p);
     expect(strict.r.status).toBe(422);
     expect(code(strict.r)).toBe('IMPORT_INVALID');
@@ -173,8 +172,7 @@ describe('预览与导入即发布', () => {
     expect((await card('柠檬茶')).version).toBe(lemon.version);
     expect(await record()).toEqual(r.body);
   });
-
-  it('同一份再导一次：都已公开、资料一样，没有要改的；模板带上导入的资料，原样导回也一样', async () => {
+  await step('同一份再导一次：都已公开、资料一样，没有要改的；模板带上导入的资料，原样导回也一样', async () => {
     const again = await preview({ csv: csvOf(HEAD, good()) });
     expect(again).toMatchObject({ publishCount: 0, updateCount: 0, unchangedCount: 2, origin: ORIGIN, issues: [], untouched: ['冰美式'] });
     const nothing = await apply({ csv: csvOf(HEAD, good()) }, again);
@@ -188,8 +186,7 @@ describe('预览与导入即发布', () => {
     ]);
     expect(round.issues.map((i) => i.label)).toEqual(['冰美式']);
   });
-
-  it('已公开的只换资料、链接不变；表里没有的列不改', async () => {
+  await step('已公开的只换资料、链接不变；表里没有的列不改', async () => {
     const before = await card('柠檬茶');
     const f = { csv: csvOf(['菜单名称', '过敏原提示'], [['柠檬茶', '含咖啡因']]) };
     const q = await preview(f);
@@ -200,8 +197,7 @@ describe('预览与导入即发布', () => {
     const after = await card('柠檬茶');
     expect(after).toMatchObject({ link: before.link, origin: ORIGIN, version: before.version + 1, details: { ...before.details, allergens: '含咖啡因' } });
   });
-
-  it('预览以后单款编辑页改过资料：整份拒绝，不盖掉', async () => {
+  await step('预览以后单款编辑页改过资料：整份拒绝，不盖掉', async () => {
     const f = { csv: csvOf(['菜单名称', '简介'], [['椰子水', '导入的简介']]) };
     const q = await preview(f);
     const c = await card('椰子水');
@@ -219,8 +215,7 @@ describe('预览与导入即发布', () => {
     expect(code(r)).toBe('IMPORT_CHANGED');
     expect((await card('椰子水')).details.intro).toBe('店长改的简介');
   });
-
-  it('确认作废以后，晚到的原请求不写；别的门店、旧版本拒绝', async () => {
+  await step('确认作废以后，晚到的原请求不写；别的门店、旧版本拒绝', async () => {
     const f = { csv: csvOf(['菜单名称', '简介'], [['椰子水', '晚到的简介']]) };
     const q = await preview(f);
     const rec = await record();
@@ -235,8 +230,7 @@ describe('预览与导入即发布', () => {
     // 拿旧版本另起一个编号：版本对不上拒绝
     expect((await api(ctx.app, ctx.owner, 'PUT', URL, { ...body, clientKey: randomUUID() })).status).toBe(409);
   });
-
-  it('表头认不出、只有名称没有资料列、空表', async () => {
+  await step('表头认不出、只有名称没有资料列、空表', async () => {
     const noHead = await api(ctx.app, ctx.owner, 'POST', URL + '/preview', { fileName: 'x.csv', csv: csvOf(['名字', '简介'], [['柠檬茶', 'x']]) });
     expect(code(noHead)).toBe('IMPORT_COLUMNS');
     const onlyName = await api(ctx.app, ctx.owner, 'POST', URL + '/preview', { fileName: 'x.csv', csv: csvOf(['菜单名称'], [['柠檬茶']]) });

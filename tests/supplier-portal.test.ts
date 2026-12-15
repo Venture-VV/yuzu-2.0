@@ -1,6 +1,7 @@
 // 8.0.21 供应商门户（docs/FINANCE_V8021.md 第 7 节，CW-F / CW6；迁移 147）：报价、订单确认、发货预告三种链接。
 import { createHash, randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { todayIn } from '../src/server/modules/inventory/common';
 import { seedInventoryDemo } from '../src/server/seed-inventory';
 import { shiftDate } from '../src/shared/labels';
@@ -103,8 +104,8 @@ describe('报价链接', () => {
   });
 });
 
-describe('订单确认与发货预告', () => {
-  it('已确认的采购单发确认链接 → 供应商确认、承诺到货日（流程图用承诺日）→ 发货预告可以分批 → 不能超过下单数量；作废以后打不开', async () => {
+test('订单确认与发货预告', async ({ step }) => {
+  await step('已确认的采购单发确认链接 → 供应商确认、承诺到货日（流程图用承诺日）→ 发货预告可以分批 → 不能超过下单数量；作废以后打不开', async () => {
     const s = await supplier('S005');
     const mat = await material('M016');
     const created = await api(ctx.app, buyer, 'POST', '/api/purchase-orders', {
@@ -167,8 +168,7 @@ describe('订单确认与发货预告', () => {
     // 乱写的链接、试太多次限次
     expect((await pub('x'.repeat(30))).statusCode).toBe(404);
   });
-
-  it('采购单改版（换了供应商）：发出去的链接都作废、改版前的确认不算；新供应商重新确认，以新的承诺日为准；版次对不上的链接不能回复', async () => {
+  await step('采购单改版（换了供应商）：发出去的链接都作废、改版前的确认不算；新供应商重新确认，以新的承诺日为准；版次对不上的链接不能回复', async () => {
     const a = await supplier('S005');
     const b = await supplier('S006');
     const mat = await material('M016');
@@ -221,8 +221,7 @@ describe('订单确认与发货预告', () => {
     const lineId = stale.snapshot.lines[0].lineId;
     expect((await reply(dB, { clientKey: randomUUID(), name: '乙', shipDate: today, lines: [{ lineId, qtyMilli: q(1) }] })).json().error.code).toBe('LINK_CLOSED');
   });
-
-  it('采购模块关着：链接打不开（PORTAL_PAUSED，与作废、过期分开）', async () => {
+  await step('采购模块关着：链接打不开（PORTAL_PAUSED，与作废、过期分开）', async () => {
     const s = await supplier('S005');
     const mat = await material('M016');
     let po = (
@@ -248,8 +247,7 @@ describe('订单确认与发货预告', () => {
     }
     expect((await pub(token)).statusCode).toBe(200);
   });
-
-  it('原样重提先认原编号：采购模块关着、链接作废以后，登记过的那一份照样返回，不报「没有」（Codex 审查 970c95c 后补）', async () => {
+  await step('原样重提先认原编号：采购模块关着、链接作废以后，登记过的那一份照样返回，不报「没有」（Codex 审查 970c95c 后补）', async () => {
     const s = await supplier('S005');
     const mat = await material('M016');
     let po = (

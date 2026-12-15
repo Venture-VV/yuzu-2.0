@@ -7,6 +7,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { api, setup, type TestContext } from './helpers';
 
 let ctx: TestContext;
@@ -110,8 +111,8 @@ describe('等级两档（TK1）', () => {
   });
 });
 
-describe('按分钟提成', () => {
-  it('规则写错的拒绝：归到不存在的板块、单价超上限', async () => {
+test('按分钟提成', async ({ step }) => {
+  await step('规则写错的拒绝：归到不存在的板块、单价超上限', async () => {
     const put = (perMinute: unknown) =>
       api(ctx.app, ctx.owner, 'PUT', '/api/admin/technicians/commission', { rules: { base: { kind: 'percent', rateBp: 4000 }, designatedBonus: 0, items: {}, perMinute } });
     expect((await put({ ...PER_MINUTE, categories: { SPA身体: 'nope' } })).status).toBe(400);
@@ -121,8 +122,7 @@ describe('按分钟提成', () => {
     expect(ok.status, JSON.stringify(ok.body)).toBe(200);
     expect(ok.body.current.rules.perMinute.boards).toHaveLength(2);
   });
-
-  it('实际分钟 × 板块单价；资深档用资深价；点钟不另加；原钟与加钟按计划分钟分；反结账正负相抵；导出带计算式', async () => {
+  await step('实际分钟 × 板块单价；资深档用资深价；点钟不另加；原钟与加钟按计划分钟分；反结账正负相抵；导出带计算式', async () => {
     const before61 = await commissionOf('61');
     const before62 = await commissionOf('62');
     // 61 专业 · 瑞典点钟，做了 70 分钟：70 × 1.90 = 133.00，点钟不另加
@@ -161,8 +161,7 @@ describe('按分钟提成', () => {
     expect((await api(ctx.app, ctx.owner, 'POST', `/api/frontdesk/checkouts/${paidA.id}/void`, { reason: '用例反结账' })).status).toBe(200);
     expect((await commissionOf('61')).base).toBe(before61.base);
   });
-
-  it('扩钟：建议金额待确认，报表另列；改金额要原因、核对上一次确认、原样重提不重复记；确认后按确认金额', async () => {
+  await step('扩钟：建议金额待确认，报表另列；改金额要原因、核对上一次确认、原样重提不重复记；确认后按确认金额', async () => {
     const before = await commissionOf('63');
     const v = await enter();
     expect((await dispatch({ visitId: v, itemId: spa, tier: 'professional', technicianId: tech['63'], callType: 'call', expectedTotal: 39800 })).status).toBe(200);
@@ -209,8 +208,7 @@ describe('按分钟提成', () => {
     const [audit] = await ctx.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM audit_logs WHERE action = 'commission_call_confirmed'`;
     expect(audit!.n).toBe(2);
   });
-
-  it('同一个操作编号并发提交不同内容：只记一笔，另一笔 409（验收 commission-confirm-concurrent-replay-different-amount）', async () => {
+  await step('同一个操作编号并发提交不同内容：只记一笔，另一笔 409（验收 commission-confirm-concurrent-replay-different-amount）', async () => {
     const seen = new Set<number>();
     const pendingLine = async () => {
       const v = await enter();

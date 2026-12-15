@@ -4,6 +4,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { localMinuteAt, type StayDetail } from '../src/shared/rooms';
 import { shiftDate } from '../src/shared/labels';
 import type { Actor } from '../src/server/lib/context';
@@ -77,8 +78,8 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx.close());
 
-describe('后台：客房规则、房型、房间', () => {
-  it('客房功能默认关闭：入住拒绝；店主开启；店总能建房型、房间，不能改规则；店员不能建', async () => {
+test('后台：客房规则、房型、房间', async ({ step }) => {
+  await step('客房功能默认关闭：入住拒绝；店主开启；店总能建房型、房间，不能改规则；店员不能建', async () => {
     expect((await api(ctx.app, ctx.owner, 'GET', '/api/auth/me')).body.rooms).toBe(false);
     expect((await api(ctx.app, boss, 'PUT', '/api/admin/rooms/rules', { enabled: true, checkoutMinute: 720, lateFullMinute: 1080, hourlyGraceMinutes: 15, defaultDeposit: 0 })).status).toBe(403);
     expect((await api(ctx.app, ctx.clerk, 'POST', '/api/admin/rooms/types', { name: '豪华单间', kind: 'daily', price: 38800 })).status).toBe(403);
@@ -133,8 +134,7 @@ describe('后台：客房规则、房型、房间', () => {
       ['8A', 'vacant'],
     ]);
   });
-
-  it('权限：客户经理看不到客房；后勤（客房服务员）能看房态、打扫，不能入住', async () => {
+  await step('权限：客户经理看不到客房；后勤（客房服务员）能看房态、打扫，不能入住', async () => {
     expect((await api(ctx.app, am, 'GET', '/api/rooms')).status).toBe(403);
     expect((await api(ctx.app, cleaner, 'GET', '/api/rooms')).status).toBe(200);
     expect((await checkin({ roomId: room['303'], expectedRate: 28800, tagCode: 'R010' }, cleaner)).status).toBe(403);
@@ -376,7 +376,7 @@ describe('交班、日结、对账包与看板', () => {
   });
 });
 
-describe('并发与核对（v0.7.5：v0.7.4 代码审查的修正）', () => {
+test('并发与核对（v0.7.5：v0.7.4 代码审查的修正）', async ({ step }) => {
   type Preview = { dueAmount: number; depositBalance: number; depositByMethod: { method: string; balance: number }[] };
   const preview = async (id: number) => (await api(ctx.app, ctx.clerk, 'GET', `/api/rooms/stays/${id}/checkout-preview`)).body as Preview;
   const close = (id: number, p: Preview, cookie = ctx.clerk) =>
@@ -391,7 +391,7 @@ describe('并发与核对（v0.7.5：v0.7.4 代码审查的修正）', () => {
     throw new Error(`等待锁超时：${pattern}`);
   };
 
-  it('退房按员工确认时看到的押金核对：其他终端刚退、刚收过押金都拒绝，核对后按现在的余额原路退', async () => {
+  await step('退房按员工确认时看到的押金核对：其他终端刚退、刚收过押金都拒绝，核对后按现在的余额原路退', async () => {
     expect((await housekeep('301', 'clean')).status).toBe(200);
     await guest('R011');
     const s = (await checkin({ roomId: room['301'], expectedRate: 38800, tagCode: 'R011', deposit: { method: 'cash', amount: 20000 } })).body as StayDetail;
@@ -446,8 +446,7 @@ describe('并发与核对（v0.7.5：v0.7.4 代码审查的修正）', () => {
     expect(done.body).toMatchObject({ status: 'checked_out', depositBalance: 0 });
     await checks();
   });
-
-  it('押金在住期间已经全部退完：退房不再要求开班；还有押金要退时照常要求先开班', async () => {
+  await step('押金在住期间已经全部退完：退房不再要求开班；还有押金要退时照常要求先开班', async () => {
     expect((await api(ctx.app, ctx.owner, 'PUT', '/api/settings', { requireOpenShift: true })).status).toBe(200);
     try {
       // 店员当班收、退押金；店总没开班
@@ -472,8 +471,7 @@ describe('并发与核对（v0.7.5：v0.7.4 代码审查的修正）', () => {
       expect((await api(ctx.app, ctx.owner, 'PUT', '/api/settings', { requireOpenShift: false })).status).toBe(200);
     }
   });
-
-  it('两台终端同时给同一位客人换房：后到的那次发现入住单已经换过房就拒绝（不报 500、不再去锁第三间房）', async () => {
+  await step('两台终端同时给同一位客人换房：后到的那次发现入住单已经换过房就拒绝（不报 500、不再去锁第三间房）', async () => {
     const d = (await tile('303')).stay!;
     expect((await housekeep('305', 'clean')).status).toBe(200);
     // 后到的那次（换到 305）读到入住单在 303，然后卡在 303 的房间锁上；先到的那次此时把入住单换到 301 并提交

@@ -8,7 +8,8 @@
 // 全部是合成数据。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import { slotKey, type DiningMenu, type KitchenBoard } from '../src/shared/dining';
 import type { DishRow, DishesBoard } from '../src/shared/dishes';
 import { api, setup, type TestContext } from './helpers';
@@ -112,8 +113,8 @@ beforeAll(async () => {
 }, 60_000);
 afterAll(async () => ctx.close());
 
-describe('BW7 维护：可换的子项与差价', () => {
-  it('建套餐时标「可换」、能换成哪几样与差价；菜品表带出来，被换成的菜写「套餐里可换成的菜」；审计写可换的内容', async () => {
+test('BW7 维护：可换的子项与差价', async ({ step }) => {
+  await step('建套餐时标「可换」、能换成哪几样与差价；菜品表带出来，被换成的菜写「套餐里可换成的菜」；审计写可换的内容', async () => {
     const r = await create({
       name: '午餐套餐',
       category: '餐饮',
@@ -189,8 +190,7 @@ describe('BW7 维护：可换的子项与差价', () => {
     });
     expect(back.status, JSON.stringify(back.body)).toBe(200);
   });
-
-  it('只交份数的老写法（8.1.15 的页面、导入）：保留原来的可换设置，什么都没改不动这一行；标了不可换的清掉换成的菜', async () => {
+  await step('只交份数的老写法（8.1.15 的页面、导入）：保留原来的可换设置，什么都没改不动这一行；标了不可换的清掉换成的菜', async () => {
     const set = await dishOf('午餐套餐');
     const same = await update(set, {});
     expect(same.status, JSON.stringify(same.body)).toBe(200);
@@ -221,8 +221,7 @@ describe('BW7 维护：可换的子项与差价', () => {
     expect(on.status, JSON.stringify(on.body)).toBe(200);
     expect(on.body.dish.combo[1]).toMatchObject({ swappable: true, swaps: [{ name: '橙汁', priceDiff: 300 }, { name: '雪碧' }] });
   });
-
-  it('换成的菜的规矩：至少一样、不换成它自己、不是这个套餐自己、要是菜品、不能是套餐；被换成的菜不能再做成套餐（数据库也兜底）', async () => {
+  await step('换成的菜的规矩：至少一样、不换成它自己、不是这个套餐自己、要是菜品、不能是套餐；被换成的菜不能再做成套餐（数据库也兜底）', async () => {
     const set = await dishOf('午餐套餐');
     const keep = { itemId: dish['牛肉面'], quantity: 1 };
     const tryCombo = (cola: Record<string, unknown>) => update(set, { combo: [keep, { itemId: dish['可乐'], quantity: 1, ...cola }] });
@@ -268,8 +267,8 @@ describe('BW7 维护：可换的子项与差价', () => {
   });
 });
 
-describe('BW7 点单：换菜与差价、子项出品单', () => {
-  it('菜单上套餐带每一样与能换成的；点单按维护时的核对，差价按份加进单价，出品单写「可乐换橙汁 +¥3」，子项各一行', async () => {
+test('BW7 点单：换菜与差价、子项出品单', async ({ step }) => {
+  await step('菜单上套餐带每一样与能换成的；点单按维护时的核对，差价按份加进单价，出品单写「可乐换橙汁 +¥3」，子项各一行', async () => {
     const m = await menu();
     const set = m.dishes.find((d) => d.name === '午餐套餐')!;
     expect(set.combo).toEqual([
@@ -320,8 +319,7 @@ describe('BW7 点单：换菜与差价、子项出品单', () => {
       ],
     });
   });
-
-  it('换菜的规矩：不可换的、没设过的、不是套餐的、换成的下架了的都拒绝；同价的换不加钱', async () => {
+  await step('换菜的规矩：不可换的、没设过的、不是套餐的、换成的下架了的都拒绝；同价的换不加钱', async () => {
     const v = await enter();
     const set = dish['午餐套餐']!;
     const noodleSwap = await orderTag(v.id, [{ itemId: set, quantity: 1, swaps: [{ from: dish['牛肉面']!, to: dish['小菜']! }] }], LUNCH);
@@ -360,8 +358,7 @@ describe('BW7 点单：换菜与差价、子项出品单', () => {
     expect(line.unitPrice).toBe(LUNCH);
     expect((await kitchen()).items.find((k) => k.parts.some((p) => p.from === '可乐' && p.name === '雪碧'))!.note).toBe('可乐换雪碧');
   });
-
-  it('子项单在自己的档口：开始做、出餐、撤回一步；页面上看到的状态不对拒绝；跟着套餐的子项随套餐那一张出餐、撤回', async () => {
+  await step('子项单在自己的档口：开始做、出餐、撤回一步；页面上看到的状态不对拒绝；跟着套餐的子项随套餐那一张出餐、撤回', async () => {
     const v = await enter();
     expect((await orderTag(v.id, [{ itemId: dish['午餐套餐']!, quantity: 1 }], LUNCH)).status).toBe(200);
     const line = await lineOf(v.id, '午餐套餐');
@@ -394,8 +391,8 @@ describe('BW7 点单：换菜与差价、子项出品单', () => {
   });
 });
 
-describe('BW7 子项的沽清与用料', () => {
-  it('子项各扣各的沽清（换过的扣换成的），不够整笔拒绝；菜单上套餐还能卖几份按子项里最少的', async () => {
+test('BW7 子项的沽清与用料', async ({ step }) => {
+  await step('子项各扣各的沽清（换过的扣换成的），不够整笔拒绝；菜单上套餐还能卖几份按子项里最少的', async () => {
     await setLimit(dish['牛肉面']!, 3);
     await setLimit(dish['可乐']!, 1);
     // 可乐可以换：可乐只剩 1，橙汁、雪碧不限量，套餐还能卖几份看牛肉面
@@ -454,8 +451,7 @@ describe('BW7 子项的沽清与用料', () => {
     for (const name of ['牛肉面', '可乐', '橙汁', '雪碧']) await setLimit(dish[name]!, null);
     expect((await menu()).dishes.find((d) => d.name === '午餐套餐')!.remaining).toBeNull();
   });
-
-  it('用料：套餐自己的与跟着出的子项在套餐出餐时记，单独出的子项在自己出餐时记（分开记），撤回出餐冲回', async () => {
+  await step('用料：套餐自己的与跟着出的子项在套餐出餐时记，单独出的子项在自己出餐时记（分开记），撤回出餐冲回', async () => {
     const before = (await events()).length;
     const v = await enter();
     expect((await orderTag(v.id, [{ itemId: dish['午餐套餐']!, quantity: 2, swaps: [{ from: dish['可乐']!, to: dish['橙汁']! }] }], (LUNCH + 300) * 2)).status).toBe(200);
@@ -483,8 +479,8 @@ describe('BW7 子项的沽清与用料', () => {
   });
 });
 
-describe('BW7 桌台与老套餐', () => {
-  it('桌台点单同一套：换菜加差价，子项单按档口拆', async () => {
+test('BW7 桌台与老套餐', async ({ step }) => {
+  await step('桌台点单同一套：换菜加差价，子项单按档口拆', async () => {
     const t = await api(ctx.app, ctx.owner, 'POST', '/api/admin/dining/tables', { name: 'C1', seats: 4 });
     const tableId = t.body.tables.find((x: { name: string }) => x.name === 'C1').id;
     const open = await api(ctx.app, ctx.clerk, 'POST', '/api/dining/tables/open', { clientKey: randomUUID(), tableId, guests: 2 });
@@ -504,8 +500,7 @@ describe('BW7 桌台与老套餐', () => {
     expect((await partsOf(lineId)).every((p) => p.status === 'cancelled')).toBe(true);
     expect((await kitchen()).parts!.some((p) => p.id === ticket.id)).toBe(false);
   });
-
-  it('没设可换的套餐、子项都在同一个档口的套餐：价钱、出品单上的内容与以前一样，没有单独的子项单', async () => {
+  await step('没设可换的套餐、子项都在同一个档口的套餐：价钱、出品单上的内容与以前一样，没有单独的子项单', async () => {
     const v = await enter();
     const breakfast = (await dishOf('早餐套餐')).id;
     expect((await orderTag(v.id, [{ itemId: breakfast, quantity: 1 }], 2000)).status).toBe(200);

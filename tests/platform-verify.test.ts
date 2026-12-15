@@ -1,7 +1,8 @@
 // 8.0.21 平台验券（docs/INTEGRATIONS_V8021.md 第 3 节，CW-H / CW8；迁移 149）。用的是模拟实现：
 // 券码尾号 0000 不存在、2222 两份 ¥398、9999 撤销不了、5555 第一次撤销平台没回应、7777 平台对账单上没有；其余美团 ¥99（应结 ¥92）、抖音 ¥88。
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import { mockPlatformBillAdd, mockPlatformBillFailNext, mockPlatformVoucher } from '../src/server/integrations/platform-voucher';
 import { hashRequest } from '../src/server/lib/idempotency';
 import { runVoucherReconcile, sweepVerifying } from '../src/server/modules/platform-verify';
@@ -38,8 +39,8 @@ beforeAll(async () => {
 }, 60_000);
 afterAll(async () => ctx.close());
 
-describe('平台验券', () => {
-  it('先问平台（只读）→ 核销 → 结账带验券编号（金额 = 面值、项目跟平台）→ 同一张不能再验、不能手输、不能补录', async () => {
+test('平台验券', async ({ step }) => {
+  await step('先问平台（只读）→ 核销 → 结账带验券编号（金额 = 面值、项目跟平台）→ 同一张不能再验、不能手输、不能补录', async () => {
     expect((await api(ctx.app, ctx.clerk, 'GET', '/api/platform/verify/status')).body).toEqual({ mode: 'mock', enabled: true });
     expect((await api(ctx.app, ctx.clerk, 'POST', '/api/platform/verify/prepare', { platform: 'meituan', code: code('0000') })).body.error.code).toBe('VOUCHER_INVALID');
     expect((await api(ctx.app, ctx.clerk, 'POST', '/api/platform/verify/prepare', { platform: 'dianping', code: code('1234') })).status).toBe(400);
@@ -104,8 +105,7 @@ describe('平台验券', () => {
     ]);
     expect(again.status, JSON.stringify(again.body)).toBe(200);
   });
-
-  it('核了没结账：撤销核销；平台不让撤的转补录（不算营业额）；补录里不能再登记验过的券', async () => {
+  await step('核了没结账：撤销核销；平台不让撤的转补录（不算营业额）；补录里不能再登记验过的券', async () => {
     const a = (await verify('douyin', code('2001'))).body;
     expect(a.faceCents).toBe(8_800);
     expect((await api(ctx.app, ctx.clerk, 'POST', `/api/platform/verifications/${a.id}/cancel`, { reason: '客人不用了' })).status).toBe(403);
@@ -134,8 +134,7 @@ describe('平台验券', () => {
     expect(r).toMatchObject({ faceValue: 9_900, settleAmount: 9_200 });
     await expect(ctx.sql`UPDATE platform_verifications SET status = 'verified' WHERE id = ${b.id}`).rejects.toThrow(/不能这样改/);
   });
-
-  it('撤销核销先在锁里占住（「撤销中」）再问平台：占住时结账用不了、转补录不了；平台没回应留着「撤销中」，再撤一次问清；同一张同时只有一个撤销', async () => {
+  await step('撤销核销先在锁里占住（「撤销中」）再问平台：占住时结账用不了、转补录不了；平台没回应留着「撤销中」，再撤一次问清；同一张同时只有一个撤销', async () => {
     const c = code('5555');
     const v = (await verify('meituan', c)).body;
     // 别人正在撤（撤销锁被占着）：直接告诉他
@@ -177,8 +176,7 @@ describe('平台验券', () => {
     // 用在结账单上的不让撤（不去问平台）
     expect((await api(ctx.app, duty, 'POST', `/api/platform/verifications/${nine.id}/cancel`, { reason: '客人走了' })).body.error.code).toBe('COUPON_USED');
   });
-
-  it('停在「核销中」（写了以后进程停了）：过 2 分钟去平台查——平台核销了的补成已核销，平台上没有的记没成功；原样重提也会去查；刚写的不碰', async () => {
+  await step('停在「核销中」（写了以后进程停了）：过 2 分钟去平台查——平台核销了的补成已核销，平台上没有的记没成功；原样重提也会去查；刚写的不碰', async () => {
     const [me] = await ctx.sql<{ id: number }[]>`SELECT id FROM staff ORDER BY id LIMIT 1`;
     const stuck = async (c: string, minutesAgo: number, clientKey = randomUUID(), hash = 'x') =>
       Number(
@@ -214,16 +212,14 @@ describe('平台验券', () => {
     expect(replay.status, JSON.stringify(replay.body)).toBe(200);
     expect(replay.body).toMatchObject({ id: id4, status: 'failed' });
   });
-
-  it('确认作废：请求没到时作废，原请求晚到也不核销', async () => {
+  await step('确认作废：请求没到时作废，原请求晚到也不核销', async () => {
     const key = randomUUID();
     expect((await api(ctx.app, ctx.clerk, 'GET', `/api/platform/verifications/by-key/${key}`)).status).toBe(404);
     expect((await api(ctx.app, ctx.clerk, 'POST', `/api/platform/verifications/by-key/${key}/abandon`, {})).body).toEqual({ abandoned: true, verification: null });
     const late = await api(ctx.app, ctx.clerk, 'POST', '/api/platform/verify', { clientKey: key, platform: 'meituan', code: code('3001'), expectedFaceCents: 9_900 });
     expect(late.body.error.code).toBe('OP_ABANDONED');
   });
-
-  it('每天对账：平台有系统没有、系统有平台没有、金额不同；标已处理；自动对账每天只跑一次', async () => {
+  await step('每天对账：平台有系统没有、系统有平台没有、金额不同；标已处理；自动对账每天只跑一次', async () => {
     const today = (await api(ctx.app, ctx.owner, 'GET', '/api/auth/me')).body.today as string;
     // 系统有、平台没有：验券（尾号 7777 不进模拟的对账单）后结账
     const v = (await verify('meituan', code('7777'))).body;
@@ -269,8 +265,7 @@ describe('平台验券', () => {
     expect(n2).toBe(0);
     expect([0, 2]).toContain(n1);
   });
-
-  it('今天验券、明天才结账的：按验券那天对账，两天都不报差异（营收照旧按结账日）', async () => {
+  await step('今天验券、明天才结账的：按验券那天对账，两天都不报差异（营收照旧按结账日）', async () => {
     const today = (await api(ctx.app, ctx.owner, 'GET', '/api/auth/me')).body.today as string;
     const [next] = await ctx.sql<{ d: string }[]>`SELECT to_char(${today}::date + 1, 'YYYY-MM-DD') AS d`;
     const c = code('6601');

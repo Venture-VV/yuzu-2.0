@@ -5,6 +5,7 @@
 //   · 离开再回来菜篮还在：记着这间房，普通点餐的菜篮不放进房间点单；
 //   · 康美部开房去项目安排：手牌、房间带过去。
 import { describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { roomDishFilter, roomOrderHref, roomRoute, roomSpotOf, ROOM_SPOT_PARAMS, type RoomSpot } from '../src/client/features/frontline/orderDeskRoom';
 import { parseSaved, savedTargetOf, urlMatches, type SavedCart } from '../src/client/features/frontline/orderDeskCart';
 import { arrangeHref, arrangePreset, ARRANGE_PATH } from '../src/client/features/frontline/roomArrangeModel';
@@ -15,8 +16,8 @@ const ROOMS = '/crm/room-center';
 const spot = (p: Partial<RoomSpot> = {}): RoomSpot => ({ key: 'r12', code: 'H605', outlets: ['water', 'fruit'], back: ROOMS, ...p });
 const paramsOf = (href: string) => new URL(href, 'http://x').searchParams;
 
-describe('康美养生「点单」去点单页的地址', () => {
-  it('带上手牌、房号、卡片的 key、开着的出品口、回哪一页；点单页认出来是同一间房', () => {
+test('康美养生「点单」去点单页的地址', async ({ step }) => {
+  await step('带上手牌、房号、卡片的 key、开着的出品口、回哪一页；点单页认出来是同一间房', () => {
     const href = roomOrderHref(ORDER, 'A8188', { key: 'r12', code: 'H605', orderOutlets: ['water', 'fruit'] }, ROOMS);
     expect(href.startsWith(`${ORDER}?`)).toBe(true);
     const q = paramsOf(href);
@@ -31,8 +32,7 @@ describe('康美养生「点单」去点单页的地址', () => {
       back: '/crm/leisure/rooms',
     });
   });
-
-  it('地址上带得不对的不认（照普通的手牌 + 送到房号点）：key 不对、出品口不认得、回到别的页、没有房号', () => {
+  await step('地址上带得不对的不认（照普通的手牌 + 送到房号点）：key 不对、出品口不认得、回到别的页、没有房号', () => {
     const q = (over: Record<string, string>) => new URLSearchParams({ tag: 'A1', room: 'H605', rk: 'r12', ro: 'water', back: ROOMS, ...over });
     expect(roomSpotOf(q({}))).not.toBeNull();
     expect(roomSpotOf(q({ rk: 'x12' }))).toBeNull();
@@ -48,15 +48,14 @@ describe('康美养生「点单」去点单页的地址', () => {
   });
 });
 
-describe('这一单怎么交', () => {
-  it('水吧、果吧照房态点单；餐饮照点单页挂手牌；空的不交', () => {
+test('这一单怎么交', async ({ step }) => {
+  await step('水吧、果吧照房态点单；餐饮照点单页挂手牌；空的不交', () => {
     expect(roomRoute(spot(), [])).toBeNull();
     expect(roomRoute(spot(), ['water', 'water'])).toEqual({ kind: 'room', outlet: 'water' });
     expect(roomRoute(spot(), ['fruit'])).toEqual({ kind: 'room', outlet: 'fruit' });
     expect(roomRoute(spot({ outlets: ['restaurant', 'water'] }), ['restaurant'])).toEqual({ kind: 'dining' });
   });
-
-  it('一次只点一处；这间房没开的不让下，说清楚是哪间、哪一处', () => {
+  await step('一次只点一处；这间房没开的不让下，说清楚是哪间、哪一处', () => {
     const mixed = roomRoute(spot({ outlets: ['restaurant', 'water', 'fruit'] }), ['water', 'fruit']);
     expect(mixed).toMatchObject({ kind: 'problem' });
     expect(mixed && 'text' in mixed && mixed.text).toContain('一次只点一处');
@@ -64,8 +63,7 @@ describe('这一单怎么交', () => {
     expect(roomRoute(spot({ outlets: ['water'] }), ['fruit'])).toEqual({ kind: 'problem', text: '房 H605 没有开果吧点单' });
     expect(roomRoute(spot(), ['restaurant'])).toEqual({ kind: 'problem', text: '房 H605 没有开餐饮点单' });
   });
-
-  it('列哪些菜：这间房开着的出品口；水吧、果吧只列房态点单能点的，还没取到时先不列', () => {
+  await step('列哪些菜：这间房开着的出品口；水吧、果吧只列房态点单能点的，还没取到时先不列', () => {
     const dishes = [
       { id: 1, outlet: 'water' as const },
       { id: 2, outlet: 'water' as const },
@@ -84,24 +82,25 @@ describe('离开再回来菜篮还在（记着这间房）', () => {
   const guest: DiningGuest = { visitId: 31, tagCode: 'A8188', zone: 'male', guest: '男宾', checkedInAt: '2026-12-15T02:00:00.000Z', pending: [], roomNo: null, via: 'tag', deliverRoom: 'H605' };
   const cart = (target: SavedCart['target']): SavedCart => ({ staffId: 7, at: NOW - 60_000, target, lines: [{ key: 'k1', dishId: 11, quantity: 1, note: '' }], orderNote: '', toRoom: false });
 
-  it('记着房号与这间房；读回来原样', () => {
-    const t = savedTargetOf({ kind: 'guest', g: guest, room: spot() });
-    expect(t).toMatchObject({ kind: 'guest', visitId: 31, tag: 'A8188', room: 'H605', label: '房 H605 · 手牌 A8188', spot: spot() });
-    expect(parseSaved(JSON.stringify(cart(t)), 7, NOW)?.target).toEqual(t);
-  });
-
-  it('普通点餐的菜篮不放进房间点单，房间点单的不放进普通点餐，别的房间也不放', () => {
-    const roomCart = cart(savedTargetOf({ kind: 'guest', g: guest, room: spot() }));
-    const plainCart = cart(savedTargetOf({ kind: 'guest', g: guest }));
-    const fromRoom = paramsOf(roomOrderHref(ORDER, 'A8188', { key: 'r12', code: 'H605', orderOutlets: ['water'] }, ROOMS));
-    const plain = new URLSearchParams({ tag: 'A8188', room: 'H605' });
-    expect(urlMatches(roomCart, fromRoom)).toBe(true);
-    expect(urlMatches(plainCart, plain)).toBe(true);
-    expect(urlMatches(plainCart, fromRoom)).toBe(false);
-    expect(urlMatches(roomCart, plain)).toBe(false);
-    expect(urlMatches(roomCart, paramsOf(roomOrderHref(ORDER, 'A8188', { key: 'r13', code: 'H605', orderOutlets: ['water'] }, ROOMS)))).toBe(false);
-    // 什么都没带（从侧栏、刷新）照旧放回
-    expect(urlMatches(roomCart, new URLSearchParams())).toBe(true);
+  test('按房间保留菜篮并隔离普通点餐', async ({ step }) => {
+    await step('记着房号与这间房；读回来原样', () => {
+      const t = savedTargetOf({ kind: 'guest', g: guest, room: spot() });
+      expect(t).toMatchObject({ kind: 'guest', visitId: 31, tag: 'A8188', room: 'H605', label: '房 H605 · 手牌 A8188', spot: spot() });
+      expect(parseSaved(JSON.stringify(cart(t)), 7, NOW)?.target).toEqual(t);
+    });
+    await step('普通点餐的菜篮不放进房间点单，房间点单的不放进普通点餐，别的房间也不放', () => {
+      const roomCart = cart(savedTargetOf({ kind: 'guest', g: guest, room: spot() }));
+      const plainCart = cart(savedTargetOf({ kind: 'guest', g: guest }));
+      const fromRoom = paramsOf(roomOrderHref(ORDER, 'A8188', { key: 'r12', code: 'H605', orderOutlets: ['water'] }, ROOMS));
+      const plain = new URLSearchParams({ tag: 'A8188', room: 'H605' });
+      expect(urlMatches(roomCart, fromRoom)).toBe(true);
+      expect(urlMatches(plainCart, plain)).toBe(true);
+      expect(urlMatches(plainCart, fromRoom)).toBe(false);
+      expect(urlMatches(roomCart, plain)).toBe(false);
+      expect(urlMatches(roomCart, paramsOf(roomOrderHref(ORDER, 'A8188', { key: 'r13', code: 'H605', orderOutlets: ['water'] }, ROOMS)))).toBe(false);
+      // 什么都没带（从侧栏、刷新）照旧放回
+      expect(urlMatches(roomCart, new URLSearchParams())).toBe(true);
+    });
   });
 });
 

@@ -6,7 +6,8 @@
 //   · 规则总表列出这些项。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import { DEFAULT_TUNABLES, TUNABLE_LIMITS } from '../src/shared/tunables';
 import { checkDevicesOnce, recoverJobs, resumeWaitingJobs } from '../src/server/modules/devices';
 import { createStaff } from '../src/server/modules/staff';
@@ -25,8 +26,8 @@ beforeAll(async () => {
 }, 60_000);
 afterAll(async () => ctx.close());
 
-describe('可调的数值（8.0.7 A1）', () => {
-  it('默认与原来写死的一样，会话里带着；只改提交的项，不合格的拒绝，改动进规则总表', async () => {
+test('可调的数值（8.0.7 A1）', async ({ step }) => {
+  await step('默认与原来写死的一样，会话里带着；只改提交的项，不合格的拒绝，改动进规则总表', async () => {
     const s = (await api(ctx.app, ctx.owner, 'GET', '/api/settings')).body;
     // 企业微信周推 8.0.20 起默认开；用例的基线把它关着（tests/helpers.ts 的 legacySwitchesOff），默认值在 switches-default 里核对
     // 确认收货至少几张验收照片 8.3.13 起默认 1；用例的基线设成 0（免拍，tests/helpers.ts）
@@ -94,8 +95,7 @@ describe('可调的数值（8.0.7 A1）', () => {
     }
     expect((await settings({ approvalOverdueHours: 24, contractRemindDays: 60 })).status).toBe(200);
   });
-
-  it('代理人最多几天（A7）按设置', async () => {
+  await step('代理人最多几天（A7）按设置', async () => {
     const me = (await api(ctx.app, ctx.owner, 'GET', '/api/auth/me')).body;
     const today = me.calendarToday as string;
     // 代理人要有审批中心的权限：负责人职责
@@ -113,8 +113,7 @@ describe('可调的数值（8.0.7 A1）', () => {
     expect(long.status, JSON.stringify(long.body)).toBeLessThan(300);
     await settings({ delegationMaxDays: DEFAULT_TUNABLES.delegationMaxDays });
   });
-
-  it('库里的约束跟得上可调的上限：批量发券最多 20,000 位、代理最长 366 天（迁移 105，Codex 审查 d8b314b）', async () => {
+  await step('库里的约束跟得上可调的上限：批量发券最多 20,000 位、代理最长 366 天（迁移 105，Codex 审查 d8b314b）', async () => {
     const defs = await ctx.sql<{ def: string }[]>`
       SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint
       WHERE conrelid IN ('coupon_campaigns'::regclass, 'approval_delegations'::regclass) AND contype = 'c'`;
@@ -125,8 +124,7 @@ describe('可调的数值（8.0.7 A1）', () => {
     expect(span).toHaveLength(1);
     expect(span[0]!.def).toContain(`<= ${TUNABLE_LIMITS.delegationMaxDays.max - 1}`);
   });
-
-  it('平台核销补录最早补到几天前（N6）按设置', async () => {
+  await step('平台核销补录最早补到几天前（N6）按设置', async () => {
     await settings({ platformBackfillDays: 2 });
     const redeemedAt = new Date(Date.now() - 3 * 86_400_000).toISOString();
     const r = await api(ctx.app, ctx.owner, 'POST', '/api/platform/redemptions', { clientKey: randomUUID(), platform: 'meituan', code: '1234567890', faceValue: 9_900, redeemedAt });
@@ -136,8 +134,7 @@ describe('可调的数值（8.0.7 A1）', () => {
     const ok = await api(ctx.app, ctx.owner, 'POST', '/api/platform/redemptions', { clientKey: randomUUID(), platform: 'meituan', code: '1234567890', faceValue: 9_900, redeemedAt });
     expect(ok.status, JSON.stringify(ok.body)).toBeLessThan(300);
   });
-
-  it('打印方式：默认本机打印，服务器不发、不探测网口小票机；改成服务器直连以后照旧', async () => {
+  await step('打印方式：默认本机打印，服务器不发、不探测网口小票机；改成服务器直连以后照旧', async () => {
     // 一台连不上的网口小票机（端口没人听）
     const created = await api(ctx.app, ctx.owner, 'POST', '/api/devices', {
       clientKey: randomUUID(),
@@ -171,8 +168,7 @@ describe('可调的数值（8.0.7 A1）', () => {
       expectedVersion: (await ctx.sql<{ version: number }[]>`SELECT version FROM devices WHERE id = ${id}`)[0]!.version,
     });
   });
-
-  it('打印方式改成本机打印以后，之前排着、等打印机恢复的任务不再发（升级前留下的也一样；Codex 审查 9ad0f56）', async () => {
+  await step('打印方式改成本机打印以后，之前排着、等打印机恢复的任务不再发（升级前留下的也一样；Codex 审查 9ad0f56）', async () => {
     const created = await api(ctx.app, ctx.owner, 'POST', '/api/devices', {
       clientKey: randomUUID(),
       code: 'PRN-TUN-2',
@@ -202,8 +198,7 @@ describe('可调的数值（8.0.7 A1）', () => {
       expectedVersion: (await ctx.sql<{ version: number }[]>`SELECT version FROM devices WHERE id = ${id}`)[0]!.version,
     });
   });
-
-  it('财务账号看营销成本（HY14）：默认看不到，关掉以后按岗位权限给', async () => {
+  await step('财务账号看营销成本（HY14）：默认看不到，关掉以后按岗位权限给', async () => {
     await createStaff(ctx.sql, { username: 'sm_cost', displayName: '店总兼成本', role: 'store_manager', duties: ['cost'], password: PASSWORD, mustChangePassword: false });
     const sm = await login(ctx.app, 'sm_cost');
     const perms = async () => (await api(ctx.app, sm, 'GET', '/api/auth/me')).body.permissions as string[];
@@ -213,8 +208,7 @@ describe('可调的数值（8.0.7 A1）', () => {
     await settings({ financeHidesMarketingCost: true });
     expect(await perms()).not.toContain('marketing.cost');
   });
-
-  it('次卡售卖（HY05）在设置里开关', async () => {
+  await step('次卡售卖（HY05）在设置里开关', async () => {
     expect((await api(ctx.app, duty, 'GET', '/api/auth/me')).body.rules.countCardSales).toBe(false);
     await settings({ countCardSales: true });
     expect((await api(ctx.app, duty, 'GET', '/api/auth/me')).body.rules.countCardSales).toBe(true);

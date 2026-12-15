@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { changesSince, changesSinceLines } from '../src/server/ops/changes-since';
 import { parseLocalTime } from '../src/server/ops/balance-changes';
 import { api, setup, type TestContext } from './helpers';
@@ -75,8 +76,8 @@ describe('rollback.sh 用的 json_str：从备份说明里取 createdAt', () => 
   });
 });
 
-describe('运维脚本在 macOS 自带的 bash 3.2 上（测试会话 3b58876 复验的 P1）', () => {
-  it('紧跟着中文等非 ASCII 字符的 $变量 一律加花括号：bash 3.2 在 UTF-8 下会把后面的字当成变量名的一部分（set -u 下 unbound variable）', () => {
+test('运维脚本在 macOS 自带的 bash 3.2 上（测试会话 3b58876 复验的 P1）', async ({ step }) => {
+  await step('紧跟着中文等非 ASCII 字符的 $变量 一律加花括号：bash 3.2 在 UTF-8 下会把后面的字当成变量名的一部分（set -u 下 unbound variable）', () => {
     const files = [
       ...readdirSync('scripts')
         .filter((f) => f.endsWith('.sh'))
@@ -96,8 +97,7 @@ describe('运维脚本在 macOS 自带的 bash 3.2 上（测试会话 3b58876 �
     }
     expect(bad).toEqual([]);
   });
-
-  it('回退：恢复升级前的备份之前一律当面确认，不看清单的合计跳过', () => {
+  await step('回退：恢复升级前的备份之前一律当面确认，不看清单的合计跳过', () => {
     const s = readFileSync('scripts/rollback.sh', 'utf8');
     const block = s.slice(s.indexOf('changes=$('), s.indexOf('mark_dirty\nif $restore'));
     expect(block).toContain('DISCARD-AFTER-UPGRADE');

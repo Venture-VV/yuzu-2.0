@@ -1,6 +1,7 @@
 // 后厨总览的现算（店主 2026-12-05，docs/KITCHEN_OVERVIEW.md）：等了多久分三档、按档口合计、同一道菜合起来、水吧果吧。不要数据库。
 
 import { describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { agingOf, allDayOf, summarizeKitchen, trayState } from '../src/shared/kitchen-overview';
 
 const NOW = Date.parse('2026-12-05T12:00:00Z');
@@ -42,36 +43,35 @@ describe('summarizeKitchen', () => {
   ];
   const s = summarizeKitchen(items, NOW, 15);
 
-  it('后厨按档口：份数按数量加、三档分开、暂缓与出餐另算；水吧果吧、已上、已退的不算；超时多的档口排前', () => {
-    expect(s.stations).toEqual([
-      { stationId: 1, name: '热菜', fresh: 2, aging: 1, late: 1, held: 1, ready: 3, oldestMinutes: 20 },
-      { stationId: 2, name: '凉菜', fresh: 1, aging: 0, late: 0, held: 0, ready: 0, oldestMinutes: 3 },
-    ]);
-  });
-
-  it('同一道菜合起来：只算在做的（待做、制作中，不含暂缓与出了餐的），份数多的在前，一样多的按拼音', () => {
-    expect(s.allDay).toEqual([
-      { name: '小炒肉', quantity: 3 },
-      { name: '炒饭', quantity: 1 },
-      { name: '拍黄瓜', quantity: 1 },
-    ]);
-  });
-
-  it('水吧、果吧：在做与待取的杯数、最久的一杯、在做最多的几样', () => {
-    expect(s.bars).toEqual([
-      { outlet: 'water', making: 2, ready: 1, oldestMinutes: 6, top: [{ name: '杨枝甘露', quantity: 2 }] },
-      { outlet: 'fruit', making: 1, ready: 0, oldestMinutes: 4, top: [{ name: '西瓜汁', quantity: 1 }] },
-    ]);
-  });
-
-  it('没有在做的：没有档口、没有合计，吧台都是 0', () => {
-    const empty = summarizeKitchen([], NOW, 15);
-    expect(empty.stations).toEqual([]);
-    expect(empty.allDay).toEqual([]);
-    expect(empty.bars.map((b) => [b.making, b.ready, b.oldestMinutes])).toEqual([
-      [0, 0, null],
-      [0, 0, null],
-    ]);
+  test('后厨档口、水吧与果吧的在做份数', async ({ step }) => {
+    await step('后厨按档口：份数按数量加、三档分开、暂缓与出餐另算；水吧果吧、已上、已退的不算；超时多的档口排前', () => {
+      expect(s.stations).toEqual([
+        { stationId: 1, name: '热菜', fresh: 2, aging: 1, late: 1, held: 1, ready: 3, oldestMinutes: 20 },
+        { stationId: 2, name: '凉菜', fresh: 1, aging: 0, late: 0, held: 0, ready: 0, oldestMinutes: 3 },
+      ]);
+    });
+    await step('同一道菜合起来：只算在做的（待做、制作中，不含暂缓与出了餐的），份数多的在前，一样多的按拼音', () => {
+      expect(s.allDay).toEqual([
+        { name: '小炒肉', quantity: 3 },
+        { name: '炒饭', quantity: 1 },
+        { name: '拍黄瓜', quantity: 1 },
+      ]);
+    });
+    await step('水吧、果吧：在做与待取的杯数、最久的一杯、在做最多的几样', () => {
+      expect(s.bars).toEqual([
+        { outlet: 'water', making: 2, ready: 1, oldestMinutes: 6, top: [{ name: '杨枝甘露', quantity: 2 }] },
+        { outlet: 'fruit', making: 1, ready: 0, oldestMinutes: 4, top: [{ name: '西瓜汁', quantity: 1 }] },
+      ]);
+    });
+    await step('没有在做的：没有档口、没有合计，吧台都是 0', () => {
+      const empty = summarizeKitchen([], NOW, 15);
+      expect(empty.stations).toEqual([]);
+      expect(empty.allDay).toEqual([]);
+      expect(empty.bars.map((b) => [b.making, b.ready, b.oldestMinutes])).toEqual([
+        [0, 0, null],
+        [0, 0, null],
+      ]);
+    });
   });
 });
 

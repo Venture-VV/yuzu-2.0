@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { test } from './steps';
 // @ts-expect-error 脚本是 .mjs，没有类型声明
 import * as planModule from '../scripts/test-plan.mjs';
 // @ts-expect-error 同上
@@ -211,6 +212,20 @@ describe('改动分级', () => {
     expect(p.classifyFile('src/server/modules/dishes.ts').level).toBe('code');
   });
 
+  it('共用执行器、步骤、时限或初始数据单独修改也跑全量', () => {
+    for (const file of [
+      'scripts/workspace/run-lab.mjs',
+      'tests/steps.ts',
+      'tests/upgrade-timeout.ts',
+      'tests/setup-timeouts.ts',
+      'tests/setup-database.ts',
+      'tests/setup-worker.ts',
+      'tests/store-fixture.ts',
+    ]) {
+      expect(p.classifyFile(file).level, file).toBe('high');
+    }
+  });
+
   it('模块名：目录与文件两层、去掉版本后缀、连字符取第一段；mp 这样的短词只认文件名开头', () => {
     expect(p.moduleKeywords('src/server/modules/dining-v8117.ts')).toEqual(expect.arrayContaining(['dining-v8117', 'dining']));
     expect(p.moduleKeywords('src/server/modules/mp/recharge.ts')).toEqual(expect.arrayContaining(['mp', 'recharge']));
@@ -250,15 +265,17 @@ describe('挑用例', () => {
     }
   });
 
-  it('要全量（main 上、ci:full、[ci full]）：照全量', () => {
-    expect(plan(['docs/TESTING.md'], { forceFull: 'main 上的推送' }).full).toBe(true);
-  });
+  test('显式全量与纯文档改动', async ({ step }) => {
+    await step('要全量（main 上、ci:full、[ci full]）：照全量', () => {
+      expect(plan(['docs/TESTING.md'], { forceFull: 'main 上的推送' }).full).toBe(true);
+    });
 
-  it('只改文档：不跑集成测试与浏览器验收', () => {
-    const r = plan(['docs/TESTING.md']);
-    expect(r.risk).toBe('docs');
-    expect(r.integration.files).toEqual([]);
-    expect(r.e2e.units).toEqual([]);
+    await step('只改文档：不跑集成测试与浏览器验收', () => {
+      const r = plan(['docs/TESTING.md']);
+      expect(r.risk).toBe('docs');
+      expect(r.integration.files).toEqual([]);
+      expect(r.e2e.units).toEqual([]);
+    });
   });
 
   it('一般代码：受影响的 + 模块名对上的 + 核心回归；浏览器用例按模块名找，加完整收银流程', () => {
@@ -269,61 +286,63 @@ describe('挑用例', () => {
     expect(r.jobs.upgrade).toBe(false);
   });
 
-  it('数据写入：单列出来，另加数据一致性的用例', () => {
-    const r = plan(['src/server/modules/dishes.ts'], { diffs: { 'src/server/modules/dishes.ts': '+ await tx`INSERT INTO dishes (name) VALUES (${n})`' } });
-    expect(r.risk).toBe('data');
-    expect(r.dataWrites).toEqual(['src/server/modules/dishes.ts']);
-    expect(r.reasons.join()).toContain('数据写入');
-  });
+  test('数据写入、跨模块与页面改动的选测范围', async ({ step }) => {
+    await step('数据写入：单列出来，另加数据一致性的用例', () => {
+      const r = plan(['src/server/modules/dishes.ts'], { diffs: { 'src/server/modules/dishes.ts': '+ await tx`INSERT INTO dishes (name) VALUES (${n})`' } });
+      expect(r.risk).toBe('data');
+      expect(r.dataWrites).toEqual(['src/server/modules/dishes.ts']);
+      expect(r.reasons.join()).toContain('数据写入');
+    });
 
-  it('拿不准就扩大：改了服务端却对不上集成测试 → 集成测试全量；改了页面却对不上浏览器用例 → 浏览器验收全量', () => {
-    const g = new Map(graph).set('src/server/modules/linen.ts', []).set('src/client/features/linen/LinenPage.tsx', []);
-    const server = plan(['src/server/modules/linen.ts'], { graph: g });
-    expect(server.integration.all).toBe(true);
-    const client = plan(['src/client/features/linen/LinenPage.tsx'], { graph: g });
-    expect(client.e2e.all).toBe(true);
-  });
+    await step('拿不准就扩大：改了服务端却对不上集成测试 → 集成测试全量；改了页面却对不上浏览器用例 → 浏览器验收全量', () => {
+      const g = new Map(graph).set('src/server/modules/linen.ts', []).set('src/client/features/linen/LinenPage.tsx', []);
+      const server = plan(['src/server/modules/linen.ts'], { graph: g });
+      expect(server.integration.all).toBe(true);
+      const client = plan(['src/client/features/linen/LinenPage.tsx'], { graph: g });
+      expect(client.e2e.all).toBe(true);
+    });
 
-  it('影响面太广（模块数超过上限）：真按全量——mode、full、四个 job 与说明一致（本机运维 2026-12-11：说明写「全量」、结果却是挑选）', () => {
-    const ab = 'abcdefghijklmnopqrstuvwxyz';
-    const files = Array.from({ length: 30 }, (_, i) => `src/server/modules/q${ab[i % 26]}${ab[Math.floor(i / 26)]}z.ts`);
-    const r = plan(files, { graph: new Map([...graph, ...files.map((f) => [f, []] as [string, string[]])]) });
-    expect(r.reasons.join()).toContain('影响面太广');
-    expect(r).toMatchObject({ mode: 'full', full: true, jobs: { upgrade: true, demo: true, canteen: true } });
-    expect(r.integration.all && r.e2e.all).toBe(true);
-    expect(r.e2e.units).toHaveLength(base.e2eUnits.length);
-    expect(p.makePlan({ ...base, changed: files, draft: true }).mode).toBe('draft'); // 草稿照旧只快检
-  });
+    await step('影响面太广（模块数超过上限）：真按全量——mode、full、四个 job 与说明一致（本机运维 2026-12-11：说明写「全量」、结果却是挑选）', () => {
+      const ab = 'abcdefghijklmnopqrstuvwxyz';
+      const files = Array.from({ length: 30 }, (_, i) => `src/server/modules/q${ab[i % 26]}${ab[Math.floor(i / 26)]}z.ts`);
+      const r = plan(files, { graph: new Map([...graph, ...files.map((f) => [f, []] as [string, string[]])]) });
+      expect(r.reasons.join()).toContain('影响面太广');
+      expect(r).toMatchObject({ mode: 'full', full: true, jobs: { upgrade: true, demo: true, canteen: true } });
+      expect(r.integration.all && r.e2e.all).toBe(true);
+      expect(r.e2e.units).toHaveLength(base.e2eUnits.length);
+      expect(p.makePlan({ ...base, changed: files, draft: true }).mode).toBe('draft'); // 草稿照旧只快检
+    });
 
-  it('员工食堂有自己的浏览器验收（门口终端、staff 域名提示页）：改到就跑那个 job（Codex 审查 001ebb4；8.2.47 起巡场、设计台不在里面）', () => {
-    for (const f of [
-      'src/server/modules/canteen/portal.ts',
-      'src/client/features/canteen-terminal/CanteenTerminalPage.tsx',
-      'src/client/canteen-kit/voice.ts',
-      'src/shared/canteen.ts',
-      'e2e-canteen/retired.spec.ts',
-    ])
-      expect(plan([f]).jobs.canteen, f).toBe(true);
-    for (const f of ['src/server/modules/dishes.ts', 'src/server/modules/patrol/routes.ts', 'src/client/features/studio/StudioPage.tsx']) expect(plan([f]).jobs.canteen, f).toBe(false);
-  });
+    await step('员工食堂有自己的浏览器验收（门口终端、staff 域名提示页）：改到就跑那个 job（Codex 审查 001ebb4；8.2.47 起巡场、设计台不在里面）', () => {
+      for (const f of [
+        'src/server/modules/canteen/portal.ts',
+        'src/client/features/canteen-terminal/CanteenTerminalPage.tsx',
+        'src/client/canteen-kit/voice.ts',
+        'src/shared/canteen.ts',
+        'e2e-canteen/retired.spec.ts',
+      ])
+        expect(plan([f]).jobs.canteen, f).toBe(true);
+      for (const f of ['src/server/modules/dishes.ts', 'src/server/modules/patrol/routes.ts', 'src/client/features/studio/StudioPage.tsx']) expect(plan([f]).jobs.canteen, f).toBe(false);
+    });
 
-  it('文件名对不上的用例靠对照表补上：改预约页要跑 requests-1114（Codex 审查 a88acd1）', () => {
-    const extra = { specs: [...base.specs, 'e2e/requests-1114.spec.ts'], e2eUnits: [...base.e2eUnits, { project: '门店电脑', file: 'e2e/requests-1114.spec.ts' }] };
-    const r = plan(['src/client/features/bookings/BookingsPage.tsx'], extra);
-    expect(r.e2e.units.map((u) => u.file)).toContain('e2e/requests-1114.spec.ts');
-  });
+    await step('文件名对不上的用例靠对照表补上：改预约页要跑 requests-1114（Codex 审查 a88acd1）', () => {
+      const extra = { specs: [...base.specs, 'e2e/requests-1114.spec.ts'], e2eUnits: [...base.e2eUnits, { project: '门店电脑', file: 'e2e/requests-1114.spec.ts' }] };
+      const r = plan(['src/client/features/bookings/BookingsPage.tsx'], extra);
+      expect(r.e2e.units.map((u) => u.file)).toContain('e2e/requests-1114.spec.ts');
+    });
 
-  it('改建档表单要跑建档渠道与目标设备的浏览器用例（Codex 审查 a28c2c9）', () => {
-    const more = ['e2e/admin-v060.spec.ts', 'e2e/target-devices.spec.ts'];
-    const extra = { specs: [...base.specs, ...more], e2eUnits: [...base.e2eUnits, ...more.map((file) => ({ project: '门店电脑', file }))] };
-    const files = plan(['src/client/features/workbench/MemberFormDialog.tsx'], extra).e2e.units.map((u) => u.file);
-    expect(files).toEqual(expect.arrayContaining(more));
-  });
+    await step('改建档表单要跑建档渠道与目标设备的浏览器用例（Codex 审查 a28c2c9）', () => {
+      const more = ['e2e/admin-v060.spec.ts', 'e2e/target-devices.spec.ts'];
+      const extra = { specs: [...base.specs, ...more], e2eUnits: [...base.e2eUnits, ...more.map((file) => ({ project: '门店电脑', file }))] };
+      const files = plan(['src/client/features/workbench/MemberFormDialog.tsx'], extra).e2e.units.map((u) => u.file);
+      expect(files).toEqual(expect.arrayContaining(more));
+    });
 
-  it('改了页面：另加目标设备与视口冒烟（各尺寸都跑）', () => {
-    const units = plan(['src/client/features/dining/DishesPage.tsx']).e2e.units;
-    expect(units.filter((u) => u.file === 'e2e/viewports.spec.ts')).toHaveLength(2);
-    expect(units.map((u) => u.file)).toContain('e2e/dishes.spec.ts');
+    await step('改了页面：另加目标设备与视口冒烟（各尺寸都跑）', () => {
+      const units = plan(['src/client/features/dining/DishesPage.tsx']).e2e.units;
+      expect(units.filter((u) => u.file === 'e2e/viewports.spec.ts')).toHaveLength(2);
+      expect(units.map((u) => u.file)).toContain('e2e/dishes.spec.ts');
+    });
   });
 
   it('改了用例文件本身：跑它', () => {
@@ -403,78 +422,80 @@ describe('挑用例', () => {
 });
 
 describe('分组', () => {
-  it('最长的先放、放进最空的一组；同样的输入分法一样；组数不超过项数', () => {
-    const items = [
-      { key: 'a', seconds: 10 },
-      { key: 'b', seconds: 9 },
-      { key: 'c', seconds: 5 },
-      { key: 'd', seconds: 4 },
-      { key: 'e', seconds: 1 },
-    ];
-    const g = s.pack(items, 2);
-    expect(g.map((x) => x.seconds).sort()).toEqual([14, 15]);
-    expect(g.flatMap((x) => x.keys).sort()).toEqual(['a', 'b', 'c', 'd', 'e']);
-    expect(s.pack(items, 2)).toEqual(g);
-    expect(s.pack(items.slice(0, 1), 4)).toHaveLength(1);
-    expect(s.shardCount(items, 10, 4)).toBe(3);
-    expect(s.shardCount(items, 1, 4)).toBe(4);
-    expect(s.estimate(['a', 'z'], { a: 3, b: 7, c: 5 })).toEqual([
-      { key: 'a', seconds: 3 },
-      { key: 'z', seconds: 5 },
-    ]);
-  });
+  test('分组用时与文件覆盖', async ({ step }) => {
+    await step('最长的先放、放进最空的一组；同样的输入分法一样；组数不超过项数', () => {
+      const items = [
+        { key: 'a', seconds: 10 },
+        { key: 'b', seconds: 9 },
+        { key: 'c', seconds: 5 },
+        { key: 'd', seconds: 4 },
+        { key: 'e', seconds: 1 },
+      ];
+      const g = s.pack(items, 2);
+      expect(g.map((x) => x.seconds).sort()).toEqual([14, 15]);
+      expect(g.flatMap((x) => x.keys).sort()).toEqual(['a', 'b', 'c', 'd', 'e']);
+      expect(s.pack(items, 2)).toEqual(g);
+      expect(s.pack(items.slice(0, 1), 4)).toHaveLength(1);
+      expect(s.shardCount(items, 10, 4)).toBe(3);
+      expect(s.shardCount(items, 1, 4)).toBe(4);
+      expect(s.estimate(['a', 'z'], { a: 3, b: 7, c: 5 })).toEqual([
+        { key: 'a', seconds: 3 },
+        { key: 'z', seconds: 5 },
+      ]);
+    });
 
-  it('全量时各组合起来一项不少、不重复；一条通道只跑一个尺寸；文件名转义并锚在结尾', () => {
-    const r = plan(['src/server/modules/wallet.ts']);
-    const sh = p.shardPlan(r, { vitest: {}, e2e: {} });
-    const files = sh.integration.flatMap((x) => String(x.files).split(' '));
-    expect(files.sort()).toEqual([...r.integration.files].sort());
-    expect(new Set(files).size).toBe(files.length);
-    // 用时表是空的：每个尺寸一条通道，全量时只写尺寸不列文件（新加的用例文件一定跑到）
-    expect(sh.e2e.map((x) => [x.id, x.args])).toEqual([
-      ['s1', "'--project=门店电脑'"],
-      ['o1', "'--project=手机'"],
-    ]);
-    expect(sh.e2eJobs).toEqual([{ id: 'b1', name: '1/1：门店电脑、手机', lanes: ['s1', 'o1'], seconds: 4 }]);
-    expect(p.playwrightArgs(['门店电脑'], ['e2e/erp.spec.ts'])).toBe("'--project=门店电脑' 'e2e/erp\\.spec\\.ts$'");
-  });
+    await step('全量时各组合起来一项不少、不重复；一条通道只跑一个尺寸；文件名转义并锚在结尾', () => {
+      const r = plan(['src/server/modules/wallet.ts']);
+      const sh = p.shardPlan(r, { vitest: {}, e2e: {} });
+      const files = sh.integration.flatMap((x) => String(x.files).split(' '));
+      expect(files.sort()).toEqual([...r.integration.files].sort());
+      expect(new Set(files).size).toBe(files.length);
+      // 用时表是空的：每个尺寸一条通道，全量时只写尺寸不列文件（新加的用例文件一定跑到）
+      expect(sh.e2e.map((x) => [x.id, x.args])).toEqual([
+        ['s1', "'--project=门店电脑'"],
+        ['o1', "'--project=手机'"],
+      ]);
+      expect(sh.e2eJobs).toEqual([{ id: 'b1', name: '1/1：门店电脑、手机', lanes: ['s1', 'o1'], seconds: 4 }]);
+      expect(p.playwrightArgs(['门店电脑'], ['e2e/erp.spec.ts'])).toBe("'--project=门店电脑' 'e2e/erp\\.spec\\.ts$'");
+    });
 
-  it('一个尺寸要分成几条通道时逐个列文件，合起来一项不少、不重复；两条通道放一台机器', () => {
-    const r = plan(['src/server/modules/wallet.ts']);
-    const e2e = {
-      '门店电脑|e2e/dishes.spec.ts': 300,
-      '门店电脑|e2e/flows.spec.ts': 250,
-      '门店电脑|e2e/frontdesk.spec.ts': 200,
-      '门店电脑|e2e/viewports.spec.ts': 100,
-      '手机|e2e/viewports.spec.ts': 50,
-    };
-    const sh = p.shardPlan(r, { vitest: {}, e2e });
-    const store = sh.e2e.filter((x) => x.id.startsWith('s'));
-    expect(store.length).toBeGreaterThan(1);
-    const storeFiles = store.flatMap((x) => x.files as string[]);
-    expect(storeFiles.sort()).toEqual(['e2e/dishes.spec.ts', 'e2e/flows.spec.ts', 'e2e/frontdesk.spec.ts', 'e2e/viewports.spec.ts']);
-    for (const lane of sh.e2e) expect(String(lane.args).match(/--project=/g)).toHaveLength(1);
-    expect(store.every((x) => String(x.args).startsWith("'--project=门店电脑' "))).toBe(true);
-    // 每条通道正好在一台机器上；每台至多 2 条
-    const placed = sh.e2eJobs.flatMap((j) => j.lanes);
-    expect(placed.sort()).toEqual(sh.e2e.map((x) => x.id).sort());
-    expect(sh.e2eJobs.every((j) => j.lanes.length <= 2)).toBe(true);
-    expect(p.shardPlan(r, { vitest: {}, e2e })).toEqual(sh);
-  });
+    await step('一个尺寸要分成几条通道时逐个列文件，合起来一项不少、不重复；两条通道放一台机器', () => {
+      const r = plan(['src/server/modules/wallet.ts']);
+      const e2e = {
+        '门店电脑|e2e/dishes.spec.ts': 300,
+        '门店电脑|e2e/flows.spec.ts': 250,
+        '门店电脑|e2e/frontdesk.spec.ts': 200,
+        '门店电脑|e2e/viewports.spec.ts': 100,
+        '手机|e2e/viewports.spec.ts': 50,
+      };
+      const sh = p.shardPlan(r, { vitest: {}, e2e });
+      const store = sh.e2e.filter((x) => x.id.startsWith('s'));
+      expect(store.length).toBeGreaterThan(1);
+      const storeFiles = store.flatMap((x) => x.files as string[]);
+      expect(storeFiles.sort()).toEqual(['e2e/dishes.spec.ts', 'e2e/flows.spec.ts', 'e2e/frontdesk.spec.ts', 'e2e/viewports.spec.ts']);
+      for (const lane of sh.e2e) expect(String(lane.args).match(/--project=/g)).toHaveLength(1);
+      expect(store.every((x) => String(x.args).startsWith("'--project=门店电脑' "))).toBe(true);
+      // 每条通道正好在一台机器上；每台至多 2 条
+      const placed = sh.e2eJobs.flatMap((j) => j.lanes);
+      expect(placed.sort()).toEqual(sh.e2e.map((x) => x.id).sort());
+      expect(sh.e2eJobs.every((j) => j.lanes.length <= 2)).toBe(true);
+      expect(p.shardPlan(r, { vitest: {}, e2e })).toEqual(sh);
+    });
 
-  it('通道放上机器：按用时从长到短蛇形配对，最长的几条不在同一台，且最重通道优先配最轻或独占', () => {
-    const lanes = [300, 290, 280, 100, 90].map((seconds, i) => ({ id: `l${i + 1}`, name: `L${i + 1}`, seconds }));
-    const jobs = p.laneJobs(lanes, 2);
-    expect(jobs.map((j) => j.lanes)).toEqual([['l1'], ['l2', 'l5'], ['l3', 'l4']]);
-    expect(jobs.map((j) => j.seconds)).toEqual([300, 290, 280]);
-    const even = [320, 310, 300, 290, 120, 100].map((seconds, i) => ({ id: `l${i + 1}`, name: `L${i + 1}`, seconds }));
-    expect(p.laneJobs(even, 2).map((j) => j.lanes)).toEqual([
-      ['l1', 'l6'],
-      ['l2', 'l5'],
-      ['l3', 'l4'],
-    ]);
-    expect(p.laneJobs(lanes, 3).map((j) => j.lanes.length)).toEqual([3, 2]);
-    expect(p.laneJobs([], 2)).toEqual([]);
+    await step('通道放上机器：按用时从长到短蛇形配对，最长的几条不在同一台，且最重通道优先配最轻或独占', () => {
+      const lanes = [300, 290, 280, 100, 90].map((seconds, i) => ({ id: `l${i + 1}`, name: `L${i + 1}`, seconds }));
+      const jobs = p.laneJobs(lanes, 2);
+      expect(jobs.map((j) => j.lanes)).toEqual([['l1'], ['l2', 'l5'], ['l3', 'l4']]);
+      expect(jobs.map((j) => j.seconds)).toEqual([300, 290, 280]);
+      const even = [320, 310, 300, 290, 120, 100].map((seconds, i) => ({ id: `l${i + 1}`, name: `L${i + 1}`, seconds }));
+      expect(p.laneJobs(even, 2).map((j) => j.lanes)).toEqual([
+        ['l1', 'l6'],
+        ['l2', 'l5'],
+        ['l3', 'l4'],
+      ]);
+      expect(p.laneJobs(lanes, 3).map((j) => j.lanes.length)).toEqual([3, 2]);
+      expect(p.laneJobs([], 2)).toEqual([]);
+    });
   });
 
   it('文件名里有不能放进命令行的字符：拒绝', () => {
@@ -499,13 +520,12 @@ describe('浏览器验收的通道（scripts/ci/e2e-plan.mjs）', () => {
   });
 });
 
-describe('迁移的数据风险', () => {
-  it('拆语句：跳过字符串、$$ 块与注释里的分号', () => {
+test('迁移的数据风险', async ({ step }) => {
+  await step('拆语句：跳过字符串、$$ 块与注释里的分号', () => {
     const sql = "-- a; b\nINSERT INTO t VALUES ('x;y');\nDO $$ BEGIN PERFORM 1; END $$;\nSELECT 1";
     expect(m.splitStatements(sql)).toHaveLength(3);
   });
-
-  it('删数据、整表改写、改账本、改类型、改名、加 NOT NULL、重建作废约束都报出来', () => {
+  await step('删数据、整表改写、改账本、改类型、改名、加 NOT NULL、重建作废约束都报出来', () => {
     const rules = (sql: string) => m.findRisks(sql).map((f) => f.rule);
     expect(rules('ALTER TABLE x DROP COLUMN y;')).toEqual(['drop']);
     expect(rules('UPDATE dishes SET price = 0;')).toEqual(['unbounded-write']);
@@ -531,8 +551,7 @@ describe('迁移的数据风险', () => {
     // 加表、加列、建索引：不报
     expect(rules('CREATE TABLE x (id int); ALTER TABLE x ADD COLUMN y text; CREATE INDEX ON x (y);')).toEqual([]);
   });
-
-  it('写了「-- 风险已知：原因」算说明过', () => {
+  await step('写了「-- 风险已知：原因」算说明过', () => {
     expect(m.findRisks('-- 风险已知：这张表 8.1.3 起没人写，先导出备份\nDROP TABLE old_drafts;').map((f) => f.acknowledged)).toEqual([true]);
     expect(m.findRisks('DROP TABLE old_drafts;').map((f) => f.acknowledged)).toEqual([false]);
   });
@@ -557,11 +576,39 @@ describe('集成测试汇总', () => {
     success: status === 'passed',
     numTotalTests: files.length,
     numFailedTests: status === 'passed' ? 0 : 1,
-    testResults: files.map((f) => ({ name: `${process.cwd()}/${f}`, status })),
+    numPassedTests: status === 'passed' ? files.length : 0,
+    numPendingTests: 0,
+    numTodoTests: 0,
+    testResults: files.map((f) => ({ name: `${process.cwd()}/${f}`, status, assertionResults: [{ status }] })),
   });
 
   it('一项不少、没有失败：通过', () => {
     expect(run(planJson, { i1: report(['tests/a.test.ts']), i2: report(['tests/b.test.ts']) })).toBe(0);
+  });
+  it('同组步骤全部通过才计入场景，不能用成功的外层包装掩盖失败或缺项', () => {
+    const left = report(['tests/a.test.ts']);
+    const check = (r: object) => run(planJson, { i1: r, i2: report(['tests/b.test.ts']) });
+    const detail = (assertionResults: object[]) => ({ ...left, testResults: [{ ...left.testResults[0], assertionResults }] });
+    const group = (steps: unknown) => detail([{ status: 'passed', meta: { steps } }]);
+    expect(check(group(['打款', '冲销']))).toBe(0);
+    for (const r of [
+      { ...left, numTotalTests: 2 },
+      { ...left, numFailedTests: 1 },
+      { ...left, numPendingTests: 1 },
+      { ...left, numTodoTests: 1 },
+      { ...left, numFailedTestSuites: 1 },
+      { ...left, numPendingTestSuites: 1 },
+      { ...left, testResults: {} },
+      detail([{ status: 'passed', failureMessages: ['出错'] }]),
+      detail([]),
+      detail([{ status: 'skipped' }]),
+      group([]),
+      group(['打款', '打款']),
+      group([' ']),
+      group([false]),
+      group('不是数组'),
+    ])
+      expect(check(r), JSON.stringify(r)).toBe(1);
   });
   it('少一组、少一个文件、有失败、跑了两次：都不通过', () => {
     expect(run(planJson, { i1: report(['tests/a.test.ts']) })).toBe(1);
@@ -628,36 +675,37 @@ describe('浏览器验收汇总（复用 plan 阶段 expectedCounts）', () => {
     o1: makeReport([{ project: '手机', file: 'e2e/viewports.spec.ts', count: 2 }], { expected: 1, skipped: 1 }),
   };
 
-  it('通道齐全、逐单元精确一致、无失败无重试：通过', () => {
-    expect(expectedCounts.byLane).toEqual({ s1: 5, s2: 3, o1: 2 });
-    expect(runSummary(planDoc, okReports)).toBe(0);
-  });
-
-  it('少通道、少用例、多跑非计划文件、单元错配、有失败、有重试或总数对不上：全部拦截', () => {
-    expect(runSummary(planDoc, { s1: okReports.s1, s2: okReports.s2 })).toBe(1);
-    expect(runSummary(planDoc, { ...okReports, o1: makeReport([{ project: '手机', file: 'e2e/viewports.spec.ts', count: 1 }]) })).toBe(1);
-    // 总数凑对（2+3=5）但文件错配：必须拦住
-    expect(
-      runSummary(planDoc, {
-        ...okReports,
-        s1: makeReport([
-          { project: '门店电脑', file: 'e2e/dishes.spec.ts', count: 4 },
-          { project: '门店电脑', file: 'e2e/flows.spec.ts', count: 1 },
-        ]),
-      }),
-    ).toBe(1);
-    expect(
-      runSummary(planDoc, {
-        ...okReports,
-        o1: makeReport([
-          { project: '手机', file: 'e2e/viewports.spec.ts', count: 2 },
-          { project: '手机', file: 'e2e/extra.spec.ts', count: 1 },
-        ]),
-      }),
-    ).toBe(1);
-    expect(runSummary(planDoc, { ...okReports, o1: makeReport([{ project: '手机', file: 'e2e/viewports.spec.ts', count: 2 }], { expected: 1, unexpected: 1 }) })).toBe(1);
-    expect(runSummary(planDoc, { ...okReports, o1: makeReport([{ project: '手机', file: 'e2e/viewports.spec.ts', count: 2 }], { expected: 1, flaky: 1 }) })).toBe(1);
-    expect(runSummary({ ...planDoc, e2e: { ...planDoc.e2e, expectedCounts: { ...expectedCounts, total: 11 } } }, okReports)).toBe(1);
+  test('通道和用例完整性', async ({ step }) => {
+    await step('通道齐全、逐单元精确一致、无失败无重试：通过', () => {
+      expect(expectedCounts.byLane).toEqual({ s1: 5, s2: 3, o1: 2 });
+      expect(runSummary(planDoc, okReports)).toBe(0);
+    });
+    await step('少通道、少用例、多跑非计划文件、单元错配、有失败、有重试或总数对不上：全部拦截', () => {
+      expect(runSummary(planDoc, { s1: okReports.s1, s2: okReports.s2 })).toBe(1);
+      expect(runSummary(planDoc, { ...okReports, o1: makeReport([{ project: '手机', file: 'e2e/viewports.spec.ts', count: 1 }]) })).toBe(1);
+      // 总数凑对（2+3=5）但文件错配：必须拦住
+      expect(
+        runSummary(planDoc, {
+          ...okReports,
+          s1: makeReport([
+            { project: '门店电脑', file: 'e2e/dishes.spec.ts', count: 4 },
+            { project: '门店电脑', file: 'e2e/flows.spec.ts', count: 1 },
+          ]),
+        }),
+      ).toBe(1);
+      expect(
+        runSummary(planDoc, {
+          ...okReports,
+          o1: makeReport([
+            { project: '手机', file: 'e2e/viewports.spec.ts', count: 2 },
+            { project: '手机', file: 'e2e/extra.spec.ts', count: 1 },
+          ]),
+        }),
+      ).toBe(1);
+      expect(runSummary(planDoc, { ...okReports, o1: makeReport([{ project: '手机', file: 'e2e/viewports.spec.ts', count: 2 }], { expected: 1, unexpected: 1 }) })).toBe(1);
+      expect(runSummary(planDoc, { ...okReports, o1: makeReport([{ project: '手机', file: 'e2e/viewports.spec.ts', count: 2 }], { expected: 1, flaky: 1 }) })).toBe(1);
+      expect(runSummary({ ...planDoc, e2e: { ...planDoc.e2e, expectedCounts: { ...expectedCounts, total: 11 } } }, okReports)).toBe(1);
+    });
   });
 });
 

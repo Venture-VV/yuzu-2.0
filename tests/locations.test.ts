@@ -4,7 +4,8 @@
 // 位置写不进去业务照常；权限；自检。全部是合成数据。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import type { LocationAdmin, LocationPerson, LocationReportResult, LocationsCurrent, LocationTrackData } from '../src/shared/locations';
 import type { SpaceLedger } from '../src/shared/spaces';
 import { locationChecks } from '../src/server/modules/locations';
@@ -161,8 +162,8 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx.close());
 
-describe('开关、刷卡点与项目所在区域（后台）', () => {
-  it('默认关：不推导、刷卡拒绝；店主、店总能配，店员不能；区域停用的不能选', async () => {
+test('开关、刷卡点与项目所在区域（后台）', async ({ step }) => {
+  await step('默认关：不推导、刷卡拒绝；店主、店总能配，店员不能；区域停用的不能选', async () => {
     expect((await admin()).rules).toEqual({ enabled: false, checkinZoneId: null, restZoneId: null });
     expect((await current()).enabled).toBe(false);
     const g = await enter();
@@ -177,8 +178,7 @@ describe('开关、刷卡点与项目所在区域（后台）', () => {
     // 只改提交的字段
     expect(((await rules({ restZoneId: Z('合成技师休息区') })).body as LocationAdmin).rules).toEqual({ enabled: true, checkinZoneId: Z('合成接待区'), restZoneId: Z('合成技师休息区') });
   });
-
-  it('刷卡点：区域或空间二选一，编号唯一，修改带版本号，停用后刷卡拒绝', async () => {
+  await step('刷卡点：区域或空间二选一，编号唯一，修改带版本号，停用后刷卡拒绝', async () => {
     const bad = await api(ctx.app, ctx.owner, 'POST', '/api/admin/locations/readers', { code: 'R00', name: '两个都填', zoneId: Z('合成接待区'), spaceId: await spaceId('W101') });
     expect(bad.status).toBe(400);
     for (const [code, name, where] of [
@@ -201,8 +201,7 @@ describe('开关、刷卡点与项目所在区域（后台）', () => {
     expect((await api(ctx.app, ctx.owner, 'PUT', `/api/admin/locations/readers/${r02.id}`, { ...body, name: '旧的', expectedVersion: r02.version })).body.error.code).toBe('READER_STALE');
     expect((await admin()).readers.find((r) => r.code === 'R02')!.name).toBe('合成水吧 一号');
   });
-
-  it('项目所在区域：逐个设、清掉；区域不存在拒绝；记审计', async () => {
+  await step('项目所在区域：逐个设、清掉；区域不存在拒绝；记审计', async () => {
     const r = await api(ctx.app, ctx.owner, 'PUT', '/api/admin/locations/items', {
       items: [
         { id: item['果汁'], zoneId: Z('合成水吧区') },
@@ -222,8 +221,8 @@ describe('开关、刷卡点与项目所在区域（后台）', () => {
   });
 });
 
-describe('业务动作推导位置', () => {
-  it('发手牌在接待区；挂账按项目的区域（几个区域按项目多的，一样多按先挂的；没配的不推导）；轨迹按进入—离开分段', async () => {
+test('业务动作推导位置', async ({ step }) => {
+  await step('发手牌在接待区；挂账按项目的区域（几个区域按项目多的，一样多按先挂的；没配的不推导）；轨迹按进入—离开分段', async () => {
     const g = await enter();
     expect(await guestAt(g.visitId)).toMatchObject({ tagCode: g.tagCode, zoneName: '合成接待区', floorCode: 'L1', spaceCode: null, lastSource: 'checkin' });
     // 没配区域的项目不推导
@@ -273,8 +272,7 @@ describe('业务动作推导位置', () => {
     expect(t.events[1]!.refText).toBe('炒饭');
     await allChecksOk();
   });
-
-  it('客房开房、换房在那间房；退房后位置不明（不在图上），再退别的房不动', async () => {
+  await step('客房开房、换房在那间房；退房后位置不明（不在图上），再退别的房不动', async () => {
     const g = await enter();
     const s = await api(ctx.app, ctx.clerk, 'POST', '/api/rooms/checkin', { clientKey: randomUUID(), guests: 1, roomId: room['G301'], expectedRate: 30000, tagCode: g.tagCode });
     expect(s.status, JSON.stringify(s.body)).toBe(200);
@@ -295,8 +293,7 @@ describe('业务动作推导位置', () => {
     expect(c.guestsInStore).toBeGreaterThan(c.people.filter((p) => p.kind === 'guest').length);
     await allChecksOk();
   });
-
-  it('上钟：技师与客人在钟单的房间；在钟上换房间一起到新房间；下钟技师回休息区、客人不动；结账客人离店', async () => {
+  await step('上钟：技师与客人在钟单的房间；在钟上换房间一起到新房间；下钟技师回休息区、客人不动；结账客人离店', async () => {
     for (const no of ['01', '02']) expect((await api(ctx.app, ctx.clerk, 'POST', `/api/clockroom/technicians/${tech[no]}/state`, { action: 'sign_in' })).status).toBe(200);
     // 上牌：在技师休息区
     expect(await techAt(tech['01']!)).toMatchObject({ techNo: '01', zoneName: '合成技师休息区', lastSource: 'sign_in' });
@@ -324,8 +321,7 @@ describe('业务动作推导位置', () => {
     expect(t.events.at(-1)!.refText).toMatch(/^JZ/);
     await allChecksOk();
   });
-
-  it('结账时一起下钟：先记客人离店、再记技师回休息区；技师下牌离店，上牌回休息区', async () => {
+  await step('结账时一起下钟：先记客人离店、再记技师回休息区；技师下牌离店，上牌回休息区', async () => {
     const g = await enter();
     expect((await dispatch({ visitId: g.visitId, technicianId: tech['02'], spaceId: await spaceId('F301') })).status).toBe(200);
     expect((await techAt(tech['02']!))!.spaceCode).toBe('F301');
@@ -339,8 +335,7 @@ describe('业务动作推导位置', () => {
     expect(await techAt(tech['02']!)).toMatchObject({ zoneName: '合成技师休息区', lastSource: 'sign_in' });
     await allChecksOk();
   });
-
-  it('撤销来访离店；补录的接待、挂账不推导', async () => {
+  await step('撤销来访离店；补录的接待、挂账不推导', async () => {
     const g = await enter();
     expect((await guestAt(g.visitId))!.zoneName).toBe('合成接待区');
     expect((await api(ctx.app, ctx.clerk, 'POST', `/api/frontdesk/visits/${g.visitId}/cancel`, { reason: '开错手牌' })).status).toBe(200);
@@ -360,8 +355,8 @@ describe('业务动作推导位置', () => {
   });
 });
 
-describe('上报即定位', () => {
-  it('刷卡：客人到刷卡点的区域或空间；原样重发返回原结果、不重复记；同一个编号内容不同拒绝', async () => {
+test('上报即定位', async ({ step }) => {
+  await step('刷卡：客人到刷卡点的区域或空间；原样重发返回原结果、不重复记；同一个编号内容不同拒绝', async () => {
     const g = await enter();
     const opId = randomUUID();
     const body = { opId, readerCode: 'r02', tagCode: g.tagCode.toLowerCase() };
@@ -377,8 +372,7 @@ describe('上报即定位', () => {
     const t = await track(`visitId=${g.visitId}`);
     expect(t.events.at(-1)).toMatchObject({ source: 'reader', readerCode: 'R02', readerName: '合成水吧 一号', tagCode: g.tagCode, staffName: '测试店主' });
   });
-
-  it('迟到的刷卡（比最近一次位置还早）只记事件、不改当前位置与轨迹；时刻超出时间窗拒绝', async () => {
+  await step('迟到的刷卡（比最近一次位置还早）只记事件、不改当前位置与轨迹；时刻超出时间窗拒绝', async () => {
     const g = await enter();
     // 迟到的这一下刷在发牌之后、刷 R03 之前（早于发牌的不知道是谁刷的，直接拒绝，见「Codex 复审」）
     const between = new Date().toISOString();
@@ -394,8 +388,7 @@ describe('上报即定位', () => {
     expect((await report({ readerCode: 'R02', tagCode: g.tagCode, at: new Date(Date.now() - 25 * 3600_000).toISOString() })).body.error.code).toBe('REPORT_TIME');
     await allChecksOk();
   });
-
-  it('定位上报（第二级预留）：报空间或区域，带坐标、精度、设备编号；技师按工号报', async () => {
+  await step('定位上报（第二级预留）：报空间或区域，带坐标、精度、设备编号；技师按工号报', async () => {
     const g = await enter();
     const r = await report({ source: 'position', spaceCode: 'f302', tagCode: g.tagCode, x: 12_000, y: 3_500, accuracy: 300, deviceId: 'UWB-合成-01' });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
@@ -410,8 +403,7 @@ describe('上报即定位', () => {
     expect((await report({ source: 'position', tagCode: g.tagCode })).status).toBe(400);
     expect((await report({ readerCode: 'R01', tagCode: g.tagCode, spaceCode: 'F301' })).status).toBe(400);
   });
-
-  it('拒绝：手牌没有在店客人、刷卡点没登记或停用、装的地方停用、技师不存在；店员不能上报，客户经理看不到位置', async () => {
+  await step('拒绝：手牌没有在店客人、刷卡点没登记或停用、装的地方停用、技师不存在；店员不能上报，客户经理看不到位置', async () => {
     const g = await enter();
     await pay(g.visitId);
     expect((await report({ readerCode: 'R01', tagCode: g.tagCode })).body.error.code).toBe('TAG_NOT_IN_STORE');
@@ -439,8 +431,7 @@ describe('上报即定位', () => {
       ['floorCode', 'floorId', 'floorName', 'id', 'kind', 'lastAt', 'lastSource', 'since', 'spaceCode', 'spaceId', 'spaceName', 'tagCode', 'techName', 'techNo', 'zoneId', 'zoneName'].sort(),
     );
   });
-
-  it('同一个人第一次记位置时同时来两条：当前位置行只建一次，两条都记上、轨迹一致', async () => {
+  await step('同一个人第一次记位置时同时来两条：当前位置行只建一次，两条都记上、轨迹一致', async () => {
     await rules({ checkinZoneId: null });
     const g = await enter();
     expect(await guestAt(g.visitId)).toBeUndefined();
@@ -453,7 +444,7 @@ describe('上报即定位', () => {
   });
 });
 
-describe('Codex 复审（PR #33）', () => {
+test('Codex 复审（PR #33）', async ({ step }) => {
   const abandon = (key: string, cookie = ctx.owner) => api(ctx.app, cookie, 'POST', `/api/erp/ops/${key}/abandon`, { type: 'location_report', summary: '合成刷卡' });
   const lookup = (key: string, cookie = ctx.owner) => api(ctx.app, cookie, 'GET', `/api/erp/ops/${key}?type=location_report`);
   /** 等到有会话卡在匹配的语句上等锁 */
@@ -466,7 +457,7 @@ describe('Codex 复审（PR #33）', () => {
     throw new Error(`等待锁超时：${pattern}`);
   };
 
-  it('模拟刷卡的结果待确认：作废后原请求晚到也不记；已经记上的作废返回原结果；作废与上报同时到只成一个', async () => {
+  await step('模拟刷卡的结果待确认：作废后原请求晚到也不记；已经记上的作废返回原结果；作废与上报同时到只成一个', async () => {
     const g = await enter();
     const lost = randomUUID();
     expect((await lookup(lost)).body).toEqual({ found: false, abandoned: false });
@@ -501,8 +492,7 @@ describe('Codex 复审（PR #33）', () => {
     expect((await abandon(randomUUID(), boss)).status).toBe(200);
     await allChecksOk();
   });
-
-  it('手牌退回后又发给别人：上一位客人迟到的刷卡不算到现在这位头上；换到这张牌之前的刷卡也不算', async () => {
+  await step('手牌退回后又发给别人：上一位客人迟到的刷卡不算到现在这位头上；换到这张牌之前的刷卡也不算', async () => {
     // 没有接待区：新客人发牌后没有位置，迟到的刷卡原来会被当成他的第一条位置
     await rules({ checkinZoneId: null });
     try {
@@ -532,8 +522,7 @@ describe('Codex 复审（PR #33）', () => {
       await rules({ checkinZoneId: Z('合成接待区') });
     }
   });
-
-  it('设备时钟略快的刷卡之后马上结账：离店照样生效，自检按生效的先后比对（全 ✓）', async () => {
+  await step('设备时钟略快的刷卡之后马上结账：离店照样生效，自检按生效的先后比对（全 ✓）', async () => {
     const g = await enter();
     const ahead = await report({ readerCode: 'R02', tagCode: g.tagCode, at: new Date(Date.now() + 60_000).toISOString() });
     expect(ahead.body).toMatchObject({ applied: true });
@@ -545,8 +534,7 @@ describe('Codex 复审（PR #33）', () => {
     expect(cur).toEqual({ state: 'gone', lastEventId: last!.id });
     await allChecksOk();
   });
-
-  it('在岗、有位置的技师被停用：平面图不再列（与在岗人数同一口径），启用后照常', async () => {
+  await step('在岗、有位置的技师被停用：平面图不再列（与在岗人数同一口径），启用后照常', async () => {
     expect((await report({ source: 'position', zoneId: Z('合成水吧区'), technicianNo: '01' })).status).toBe(200);
     expect(await techAt(tech['01']!)).toBeDefined();
     const save = (active: boolean) => api(ctx.app, ctx.owner, 'PUT', `/api/admin/technicians/${tech['01']}`, { name: '技师01', gender: 'female', grade: 'professional', active });
@@ -561,8 +549,7 @@ describe('Codex 复审（PR #33）', () => {
     expect((await report({ source: 'position', zoneId: Z('合成水吧区'), technicianNo: '01' })).status).toBe(200);
     expect(await techAt(tech['01']!)).toMatchObject({ zoneName: '合成水吧区' });
   });
-
-  it('位置表不引用业务表：别的事务锁着来访、技师行（例如正在结账）时，刷卡上报与上钟的位置马上记上，不等业务锁', async () => {
+  await step('位置表不引用业务表：别的事务锁着来访、技师行（例如正在结账）时，刷卡上报与上钟的位置马上记上，不等业务锁', async () => {
     const g = await enter();
     const d = await dispatch({ visitId: g.visitId, technicianId: tech['02'], spaceId: await spaceId('F302'), startNow: false });
     expect(d.status, JSON.stringify(d.body)).toBe(200);
@@ -594,8 +581,7 @@ describe('Codex 复审（PR #33）', () => {
     expect(await guestAt(g.visitId)).toBeUndefined();
     await allChecksOk();
   });
-
-  it('下钟、退钟：技师状态写好之后才记位置——等技师状态的锁时，没有占着这位技师的当前位置', async () => {
+  await step('下钟、退钟：技师状态写好之后才记位置——等技师状态的锁时，没有占着这位技师的当前位置', async () => {
     for (const action of ['finish', 'reject'] as const) {
       const g = await enter();
       expect((await dispatch({ visitId: g.visitId, technicianId: tech['01'], spaceId: await spaceId('F301') })).status).toBe(200);
@@ -620,8 +606,8 @@ describe('Codex 复审（PR #33）', () => {
   });
 });
 
-describe('开关关着、写不进去、自检', () => {
-  it('开关关着：不推导、刷卡拒绝；已有位置的客人结账照样清掉', async () => {
+test('开关关着、写不进去、自检', async ({ step }) => {
+  await step('开关关着：不推导、刷卡拒绝；已有位置的客人结账照样清掉', async () => {
     const g = await enter();
     expect((await guestAt(g.visitId))!.zoneName).toBe('合成接待区');
     await rules({ enabled: false });
@@ -635,8 +621,7 @@ describe('开关关着、写不进去、自检', () => {
     await rules({ enabled: true });
     await allChecksOk();
   });
-
-  it('位置写不进去（模拟）：业务照常生效，只是这一次不推导', async () => {
+  await step('位置写不进去（模拟）：业务照常生效，只是这一次不推导', async () => {
     const g = await enter();
     await ctx.sql.unsafe(`
       CREATE FUNCTION test_location_fail() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION '模拟位置写入失败'; END $$;
@@ -651,8 +636,7 @@ describe('开关关着、写不进去、自检', () => {
     expect((await guestAt(g.visitId))!.zoneName).toBe('合成接待区');
     await allChecksOk();
   });
-
-  it('自检能查出当前位置与事件不符、离店的客人还有位置', async () => {
+  await step('自检能查出当前位置与事件不符、离店的客人还有位置', async () => {
     const g = await enter();
     const [row] = await ctx.sql<{ id: number; zoneId: number }[]>`SELECT id, zone_id FROM current_locations WHERE visit_id = ${g.visitId}`;
     await ctx.sql`UPDATE current_locations SET zone_id = ${Z('合成餐厅区')}, floor_id = (SELECT floor_id FROM zones WHERE id = ${Z('合成餐厅区')}) WHERE id = ${row!.id}`;

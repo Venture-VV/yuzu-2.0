@@ -3,6 +3,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import type { PoolGuest, PoolTechnician } from '../src/shared/pool';
 import { api, setup, type TestContext } from './helpers';
 
@@ -30,8 +31,8 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx?.close());
 
-describe('泡池认人', () => {
-  it('8.3.47（池4）：刷手牌那一步就带锁牌外出（锁到几点；不限时的 lockUntil 为 null），芯片号、牌号一样', async () => {
+test('泡池认人', async ({ step }) => {
+  await step('8.3.47（池4）：刷手牌那一步就带锁牌外出（锁到几点；不限时的 lockUntil 为 null），芯片号、牌号一样', async () => {
     const c = await api(ctx.app, ctx.clerk, 'POST', '/api/frontdesk/checkins', { clientKey: randomUUID(), guests: [{ tagCode: 'P009', zone: 'male' }] });
     expect(c.status, JSON.stringify(c.body)).toBe(201);
     const visitId = c.body.visits[0].id as number;
@@ -48,7 +49,7 @@ describe('泡池认人', () => {
     await lock(null);
     expect((await guest('code=P009')).body.awayLock).toEqual({ lockUntil: null });
   });
-  it('客人：芯片号或牌号，只认在店的；技师：工牌芯片号或工号；绑工牌只给技师管理的岗位、不能用手牌的芯片、不能两人一张', async () => {
+  await step('客人：芯片号或牌号，只认在店的；技师：工牌芯片号或工号；绑工牌只给技师管理的岗位、不能用手牌的芯片、不能两人一张', async () => {
     const c = await api(ctx.app, ctx.clerk, 'POST', '/api/frontdesk/checkins', { clientKey: randomUUID(), guests: [{ tagCode: 'P001', zone: 'male' }] });
     expect(c.status, JSON.stringify(c.body)).toBe(201);
     expect((await guest('code=p001')).body).toMatchObject({ tagCode: 'P001', zone: 'male', awayLock: null });

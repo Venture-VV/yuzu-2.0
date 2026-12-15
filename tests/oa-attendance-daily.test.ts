@@ -2,7 +2,8 @@
 // 之后变正常不再发；结算后又有新打卡的重新结算；外勤算不算出勤（人事，带原值）；重新结算某一天；跨天班第二天才结；
 // 部门负责人只看本部门；员工「我的考勤」。打卡按服务端时间：只假装 Date，门店时区 Asia/Shanghai。
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, expect, vi } from 'vitest';
+import { test } from './steps';
 import type { AttendanceDay, AttendanceSetup, MyAttendance, NotificationPage } from '../src/shared/oa';
 import { shiftDate } from '../src/shared/labels';
 import { runAttendanceSettlement } from '../src/server/modules/oa/attendance-daily';
@@ -95,8 +96,8 @@ afterAll(async () => {
   await ctx.close();
 });
 
-describe('OA-08 考勤结算与异常', () => {
-  it('下班窗口结束以前不结算；结束以后：迟到、缺下班卡、旷工、正常；跨天班第二天才结', async () => {
+test('OA-08 考勤结算与异常', async ({ step }) => {
+  await step('下班窗口结束以前不结算；结束以后：迟到、缺下班卡、旷工、正常；跨天班第二天才结', async () => {
     expect(await run(D, '19:59')).toBe(0);
     expect(await run(D, '20:01')).toBe(5);
     expect(await rowOf(emp.late!)).toMatchObject({ status: 'abnormal', lateMinutes: 10, missingIn: false, missingOut: false, inAt: { time: '09:10' }, outAt: { time: '18:05' } });
@@ -112,8 +113,7 @@ describe('OA-08 考勤结算与异常', () => {
     // 没有变化的不再重算
     expect(await run(shiftDate(D, 1), '09:00')).toBe(0);
   });
-
-  it('第一次算成异常发通知；补上打卡以后重新结算变正常，不再发', async () => {
+  await step('第一次算成异常发通知；补上打卡以后重新结算变正常，不再发', async () => {
     expect((await unread(emp.late!))[0]).toMatchObject({ title: `考勤异常：${D} 白班`, link: '/oa/attendance' });
     expect((await unread(emp.late!))[0]!.body).toContain('迟到 10 分钟');
     expect(await unread(emp.absent!)).toHaveLength(1);
@@ -126,8 +126,7 @@ describe('OA-08 考勤结算与异常', () => {
     expect(await rowOf(emp.half!)).toMatchObject({ status: 'normal', missingOut: false, outAt: { time: '18:00' } });
     expect(await unread(emp.half!)).toHaveLength(1);
   });
-
-  it('外勤：默认算出勤，人事可以改成不算（带原值，别人先改过拒绝；已经是要的样子照常成功）', async () => {
+  await step('外勤：默认算出勤，人事可以改成不算（带原值，别人先改过拒绝；已经是要的样子照常成功）', async () => {
     const r0 = await rowOf(emp.ok!);
     expect(code(await api(ctx.app, ctx.owner, 'POST', `/api/oa/attendance/daily/${r0.id}/outwork`, { counted: false, expected: true }))).toBe('NOT_OUTWORK');
     await ctx.sql`UPDATE oa_punches SET outwork = true, outwork_reason = '外出采购', lat = 31.2, lng = 121.4 WHERE staff_id = ${emp.ok!.id} AND kind = 'in'`;
@@ -144,8 +143,7 @@ describe('OA-08 考勤结算与异常', () => {
     expect(await rowOf(emp.ok!)).toMatchObject({ outwork: true, outworkCounted: false });
     expect((await ctx.sql`SELECT 1 FROM audit_logs WHERE action = 'oa_attendance_outwork'`).length).toBe(1);
   });
-
-  it('重新结算：未来的日子拒绝、员工不能点；只看异常；部门负责人只看本部门、不能改；员工看「我的考勤」', async () => {
+  await step('重新结算：未来的日子拒绝、员工不能点；只看异常；部门负责人只看本部门、不能改；员工看「我的考勤」', async () => {
     at(shiftDate(D, 1), '12:00');
     const settled = await api(ctx.app, ctx.owner, 'POST', '/api/oa/attendance/daily/settle', { date: D, storeId: DEFAULT_STORE_ID });
     expect(settled.body).toEqual({ settled: 6 });
@@ -163,8 +161,7 @@ describe('OA-08 考勤结算与异常', () => {
     expect(me.rows).toHaveLength(1);
     expect(me.rows[0]).toMatchObject({ businessDate: D, status: 'abnormal', lateMinutes: 10 });
   });
-
-  it('当天已经算成旷工的一班从排班里去掉：结果一起撤掉，重新结算也不再出来（Codex 审查 f2d9311）', async () => {
+  await step('当天已经算成旷工的一班从排班里去掉：结果一起撤掉，重新结算也不再出来（Codex 审查 f2d9311）', async () => {
     const D2 = shiftDate(D, 5);
     at(D2, '08:00');
     await schedule(emp.absent!, D2, '白班');
@@ -192,8 +189,7 @@ describe('OA-08 考勤结算与异常', () => {
     await api(ctx.app, ctx.owner, 'POST', '/api/oa/attendance/daily/settle', { date: D2, storeId: DEFAULT_STORE_ID });
     expect(await rowOf(emp.absent!, D2)).toBeUndefined();
   });
-
-  it('结算读到排班以后、取到员工考勤锁以前排班被去掉：锁内再核对，不把结果插回去（Codex 审查 199b9dd）', async () => {
+  await step('结算读到排班以后、取到员工考勤锁以前排班被去掉：锁内再核对，不把结果插回去（Codex 审查 199b9dd）', async () => {
     const D4 = shiftDate(D, 7);
     at(D4, '08:00');
     await schedule(emp.absent!, D4, '白班');
@@ -208,8 +204,7 @@ describe('OA-08 考勤结算与异常', () => {
     expect(await pending).toBe(0);
     expect(await rowOf(emp.absent!, D4)).toBeUndefined();
   });
-
-  it('调到别的门店以后，原门店有打卡的那一班照常结算；没打卡也没结算过的不算旷工（Codex 审查 f2d9311）', async () => {
+  await step('调到别的门店以后，原门店有打卡的那一班照常结算；没打卡也没结算过的不算旷工（Codex 审查 f2d9311）', async () => {
     const D3 = shiftDate(D, 6);
     at(D3, '08:00');
     await schedule(emp.half!, D3, '白班');

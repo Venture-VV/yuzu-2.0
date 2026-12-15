@@ -7,6 +7,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { allocateRefund, attributeBalance, refundBonus, type MemberRefundDetail, type MemberRefundPlan } from '../src/shared/member-refunds';
 import { createStaff } from '../src/server/modules/staff';
 import { consistencyChecks } from '../src/server/ops/consistency';
@@ -83,12 +84,12 @@ describe('分配与赠金扣回（纯函数）', () => {
   });
 });
 
-describe('退储值', () => {
+test('退储值', async ({ step }) => {
   let memberId: number;
   let cashRecharge: { id: number; docNo: string };
   let wechatRecharge: { id: number; docNo: string };
 
-  it('核对：最近的充值先退、按原收款方式；部分退的赠金按比例；没有授权、授权人不够、没登记单号的拒绝', async () => {
+  await step('核对：最近的充值先退、按原收款方式；部分退的赠金按比例；没有授权、授权人不够、没登记单号的拒绝', async () => {
     memberId = (await createMember(ctx, '退储值会员', '19911110001')).id;
     cashRecharge = await recharge(memberId, 10000, 1000, 'cash');
     wechatRecharge = await recharge(memberId, 20000, 2000, 'wechat');
@@ -122,8 +123,7 @@ describe('退储值', () => {
     expect(wrongMethod.status).toBe(409);
     expect(wrongMethod.body.error.code).toBe('REFUND_ALLOCATION_CHANGED');
   });
-
-  it('部分退：本金、赠金按比例扣回；流水、赠金批次、授权人都记下；同一编号重提返回原来那张，内容不同拒绝', async () => {
+  await step('部分退：本金、赠金按比例扣回；流水、赠金批次、授权人都记下；同一编号重提返回原来那张，内容不同拒绝', async () => {
     const part = await plan(memberId, 15000);
     const g = await grant(memberId, 15000, 'boss');
     const payload = body(part, g.body.grantId);
@@ -154,8 +154,7 @@ describe('退储值', () => {
     const reuse = await refund(memberId, { ...body(await plan(memberId, 100), g.body.grantId) });
     expect(reuse.status).toBe(422);
   });
-
-  it('核对之后余额变了：提交时重新分配，与核对时不同就拒绝（不按旧的明细退）', async () => {
+  await step('核对之后余额变了：提交时重新分配，与核对时不同就拒绝（不按旧的明细退）', async () => {
     const stale = await plan(memberId);
     expect(stale.lines.map((l) => [l.docNo, l.amount])).toEqual([
       [wechatRecharge.docNo, 5000],
@@ -168,8 +167,7 @@ describe('退储值', () => {
     expect(res.status).toBe(409);
     expect(['REFUND_EXCEEDS', 'REFUND_ALLOCATION_CHANGED']).toContain(res.body.error.code);
   });
-
-  it('全部退、现金从所选钱箱退：本金、赠金清零；那个班次的应有现金减去退的现金；日结与自检一致', async () => {
+  await step('全部退、现金从所选钱箱退：本金、赠金清零；那个班次的应有现金减去退的现金；日结与自检一致', async () => {
     const shift = await api(ctx.app, ctx.owner, 'POST', '/api/shifts', { openingCash: 50000 });
     expect(shift.status, JSON.stringify(shift.body)).toBe(200);
     const full = await plan(memberId);
@@ -223,8 +221,7 @@ describe('退储值', () => {
     expect(checks.filter((c) => !c.ok)).toEqual([]);
     expect(checks.filter((c) => c.label.startsWith('储值退回'))).toHaveLength(2);
   });
-
-  it('结果待确认：确认作废以后，原请求再到也不生效', async () => {
+  await step('结果待确认：确认作废以后，原请求再到也不生效', async () => {
     const m = (await createMember(ctx, '作废退储值', '19911110002')).id;
     await recharge(m, 8000, 0, 'cash');
     const p = await plan(m);
@@ -283,8 +280,8 @@ describe('只在充值的那家店退（8.1.38）', () => {
   });
 });
 
-describe('对档阶的影响（M73）', () => {
-  it('靠这一笔充值升上来的：扣完够不上就当场降档（会籍周期不变）；核对时先写明会降到哪一档', async () => {
+test('对档阶的影响（M73）', async ({ step }) => {
+  await step('靠这一笔充值升上来的：扣完够不上就当场降档（会籍周期不变）；核对时先写明会降到哪一档', async () => {
     const m = (await createMember(ctx, '充值升档又退', '19911110003')).id;
     // 1 万元：升到 L2（初阶），赠金按档 5%
     const r = await api(ctx.app, ctx.owner, 'POST', '/api/recharges', rechargeBody(m, 1_000_000, 50_000, { paymentMethod: 'bank_card', bonusMode: 'auto' }));
@@ -306,8 +303,7 @@ describe('对档阶的影响（M73）', () => {
     // 滚动累计按「充值 − 退回」算
     expect(after.rollingRechargeCents).toBe(400_000);
   });
-
-  it('连续退回：L3 退一部分降到 L2，再退清降到 L0（核对时也写明）——测试会话 c938e79 的 P2', async () => {
+  await step('连续退回：L3 退一部分降到 L2，再退清降到 L0（核对时也写明）——测试会话 c938e79 的 P2', async () => {
     const m = (await createMember(ctx, '连续退回', '19911110005')).id;
     // 3 万元：升到 L3（初阶），赠金按档 8%
     const r = await api(ctx.app, ctx.owner, 'POST', '/api/recharges', rechargeBody(m, 3_000_000, 240_000, { paymentMethod: 'wechat', bonusMode: 'auto' }));
@@ -338,8 +334,7 @@ describe('对档阶的影响（M73）', () => {
       { kind: 'refund_down', fromGrade: 2, toGrade: 0 },
     ]);
   });
-
-  it('最多降到靠充值升上来之前的档级：手动调到 L2 再充到 L3，退清回到 L2；只靠手动调整的不降', async () => {
+  await step('最多降到靠充值升上来之前的档级：手动调到 L2 再充到 L3，退清回到 L2；只靠手动调整的不降', async () => {
     const m = (await createMember(ctx, '先手动再充值', '19911110006')).id;
     const info = (await api(ctx.app, ctx.owner, 'GET', `/api/members/${m}/grade`)).body as { version: number };
     const adj = await api(ctx.app, ctx.owner, 'POST', `/api/members/${m}/grade`, { clientKey: randomUUID(), grade: 2, tier: 0, reason: '老客户补定档', expectedVersion: info.version });
@@ -362,8 +357,7 @@ describe('对档阶的影响（M73）', () => {
     expect((await refund(k, body(kp, (await grant(k, kp.amount)).body.grantId))).status).toBe(200);
     expect((await api(ctx.app, ctx.owner, 'GET', `/api/members/${k}/grade`)).body.state).toMatchObject({ grade: 4 });
   });
-
-  it('退得少、扣完还够得上的不降', async () => {
+  await step('退得少、扣完还够得上的不降', async () => {
     const m = (await createMember(ctx, '退一点不降', '19911110004')).id;
     const r = await api(ctx.app, ctx.owner, 'POST', '/api/recharges', rechargeBody(m, 1_200_000, 60_000, { paymentMethod: 'cash', bonusMode: 'auto' }));
     expect(r.status, JSON.stringify(r.body)).toBe(200);

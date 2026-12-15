@@ -1,9 +1,10 @@
 // 发给模型之前的打码（8.0.22，docs/AI_V8022.md 第 0 节，MD7）：会员姓名只留姓，手机号只留前三后四，证件号去掉。
-import { describe, expect, it } from 'vitest';
+import { expect } from 'vitest';
+import { test } from './steps';
 import { aiMaskName, aiMaskText, maskForAi } from '../src/server/modules/ai/mask';
 
-describe('发给模型之前的打码', () => {
-  it('会员姓名只留第一个字；手机号只留前三后四；文字里的手机号、证件号也打码', () => {
+test('发给模型之前的打码', async ({ step }) => {
+  await step('会员姓名只留第一个字；手机号只留前三后四；文字里的手机号、证件号也打码', () => {
     expect(aiMaskName('张三')).toBe('张*');
     expect(aiMaskName('欧阳修')).toBe('欧*');
     expect(aiMaskName(' ')).toBe('');
@@ -12,8 +13,7 @@ describe('发给模型之前的打码', () => {
     // 单号、日期、金额不动
     expect(aiMaskText('JZ20261115001 · 2026-11-15 · ¥1,234.50')).toBe('JZ20261115001 · 2026-11-15 · ¥1,234.50');
   });
-
-  it('整个走一遍：按键名打码姓名、电话，别的文字里的号码也打码，数字原样', () => {
+  await step('整个走一遍：按键名打码姓名、电话，别的文字里的号码也打码，数字原样', () => {
     const out = maskForAi({
       date: '2026-11-15',
       revenueCents: 123_450,

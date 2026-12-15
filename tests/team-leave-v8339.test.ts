@@ -4,6 +4,7 @@
 //   · 团里最后一位没离场的不办离场；押着现金类押金的先退；来访保护函数只许办离场的事务写离场与门票计到的时间。
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import type { CheckoutPreview } from '@shared/checkout';
 import type { VisitDetail } from '@shared/frontdesk';
 import type { GroupBookingDetail, GroupPackage, TeamPendingItem, TeamSplit } from '@shared/group-reception';
@@ -84,8 +85,8 @@ beforeAll(async () => {
 }, 60_000);
 afterAll(async () => ctx?.close());
 
-describe('全部挂主', () => {
-  it('成员直接离场：门票计到离场、账单锁住、解锁拒绝；最后一位不办离场；一起结账时一并结清', async () => {
+test('全部挂主', async ({ step }) => {
+  await step('成员直接离场：门票计到离场、账单锁住、解锁拒绝；最后一位不办离场；一起结账时一并结清', async () => {
     const v = await team({ teamName: '挂主团', expectedCount: 3 }, ['T001', 'T002', 'T003']);
     expect((await post(v.T002!, fruit, 8800)).status).toBe(200);
     const s = (await split(v.T002!))!;
@@ -134,8 +135,7 @@ describe('全部挂主', () => {
     expect((await ctx.sql<{ status: string }[]>`SELECT status FROM visits WHERE id IN ${ctx.sql(ids)}`).every((x) => x.status === 'settled')).toBe(true);
     expect(await pending()).toEqual([]);
   });
-
-  it('来访保护函数：不在办离场的事务里不能写离场、门票计到的时间；离场记下以后不能改', async () => {
+  await step('来访保护函数：不在办离场的事务里不能写离场、门票计到的时间；离场记下以后不能改', async () => {
     const v = await team({ teamName: '保护团', expectedCount: 2 }, ['T005', 'T006']);
     await expect(ctx.sql`UPDATE visits SET team_left_at = now(), team_left_by = ${ctx.clerkId}, ticket_end_at = now() WHERE id = ${v.T006!}`).rejects.toThrow(/团队成员离场只能在收银台办理/);
     await expect(ctx.sql`UPDATE visits SET ticket_end_at = now() WHERE id = ${v.T006!}`).rejects.toThrow(/门票计到的时间只能在反结账时写入/);
@@ -143,8 +143,7 @@ describe('全部挂主', () => {
     await expect(ctx.sql`UPDATE visits SET team_left_at = now() WHERE id = ${v.T006!}`).rejects.toThrow(/离场记录不可修改/);
     await settleAll([v.T005!, v.T006!]);
   });
-
-  it('不是团队的手牌：分账为空，办离场拒绝', async () => {
+  await step('不是团队的手牌：分账为空，办离场拒绝', async () => {
     const r = await api<{ visits: { id: number }[] }>(ctx.app, ctx.clerk, 'POST', '/api/frontdesk/checkins', { clientKey: randomUUID(), guests: [{ tagCode: 'T009', zone: 'male' }] });
     const id = r.body.visits[0]!.id;
     expect(await split(id)).toBeNull();
@@ -243,8 +242,8 @@ describe('主手牌先走 · 有成员还没选票种（收银台排查 2026-12-
   });
 });
 
-describe('主手牌先离场', () => {
-  it('收「团队主牌预付」够全团此刻应收才能走；只收在主手牌上、不能用储值；之后成员照常离场、一起结账', async () => {
+test('主手牌先离场', async ({ step }) => {
+  await step('收「团队主牌预付」够全团此刻应收才能走；只收在主手牌上、不能用储值；之后成员照常离场、一起结账', async () => {
     const v = await team({ teamName: '主牌先走', expectedCount: 3 }, ['T021', 'T022', 'T023']);
     expect((await post(v.T022!, fruit, 8800)).status).toBe(200);
     const s = (await split(v.T021!))!;
@@ -283,7 +282,7 @@ describe('主手牌先离场', () => {
   });
 
   // 8.3.39 验收：挂主团先走一位成员以后，主手牌收足团队主牌预付再离场，最后一位被拦
-  it('先走一位成员、再主牌走：全团应收算上先走那位锁住的账单，差 1 分拦下、收足放行；最后一位不办离场；只能整团一起结', async () => {
+  await step('先走一位成员、再主牌走：全团应收算上先走那位锁住的账单，差 1 分拦下、收足放行；最后一位不办离场；只能整团一起结', async () => {
     const v = await team({ teamName: '成员先走', expectedCount: 3 }, ['T024', 'T025', 'T026']);
     expect((await post(v.T025!, fruit, 8800)).status).toBe(200);
     expect((await leave(v.T025!)).status).toBe(200);

@@ -3,6 +3,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { todayIn } from '../src/server/modules/inventory/common';
 import { createStaff } from '../src/server/modules/staff';
 import { api, login, PASSWORD, setup, type TestContext, confirmSmallClaim } from './helpers';
@@ -124,11 +125,11 @@ describe('迁移 029：仓库', () => {
   });
 });
 
-describe('领料：总仓出、部门小仓进；部门签收（#17）', () => {
+test('领料：总仓出、部门小仓进；部门签收（#17）', async ({ step }) => {
   let m: { id: number };
   let issued: Awaited<ReturnType<typeof issue>>;
 
-  it('领料生效后两边各一条流水；物料列表、库存卡、部门小仓结存按仓', async () => {
+  await step('领料生效后两边各一条流水；物料列表、库存卡、部门小仓结存按仓', async () => {
     m = await material('W001', { name: '一次性拖鞋', inventoryUnit: '双', purchaseUnit: '箱', purchaseFactorMilli: q(100) });
     await opening(m.id, q(100));
     issued = await issue(m.id, q(30));
@@ -166,8 +167,7 @@ describe('领料：总仓出、部门小仓进；部门签收（#17）', () => {
     expect(all.canAudit).toBe(true);
     expect(all.departments.map((x: { id: number }) => x.id)).toEqual(expect.arrayContaining([bathId, barId]));
   });
-
-  it('部门签收：只有本部门能签，只签一次，写明差异；签收后不能改', async () => {
+  await step('部门签收：只有本部门能签，只签一次，写明差异；签收后不能改', async () => {
     const unsigned = await api(ctx.app, bath, 'GET', `/api/erp/dept-stock/${bathId}/docs?unsigned=1`);
     expect(unsigned.body.map((x: { id: number }) => x.id)).toContain(issued.id);
     expect(unsigned.body.find((x: { id: number }) => x.id === issued.id)).toMatchObject({ deptSigned: false, warehouseName: '浴区小仓' });
@@ -195,8 +195,7 @@ describe('领料：总仓出、部门小仓进；部门签收（#17）', () => {
     const op = await ok(deptDoc(bath, { docType: 'direct_use', warehouseId: bathWh, note: '客用', lines: [{ materialId: m.id, qtyMilli: q(1) }] }));
     expect((await api(ctx.app, bath, 'POST', `/api/erp/dept-stock/docs/${op.id}/sign`, {})).status).toBe(400);
   });
-
-  it('领料退回：部门小仓出、总仓进；部门小仓不够时拒绝', async () => {
+  await step('领料退回：部门小仓出、总仓进；部门小仓不够时拒绝', async () => {
     // 浴区现在 29 双（30 − 耗用 1）
     const back = await ok(doc(keeper, { docType: 'issue_return', sourceDocId: issued.id, lines: [{ sourceLineId: issued.lines[0]!.id, qtyMilli: q(10) }] }));
     expect(back.status).toBe('confirmed');
@@ -211,8 +210,7 @@ describe('领料：总仓出、部门小仓进；部门签收（#17）', () => {
     expect(await central(m.id)).toBe(q(80));
     expect(await deptStock(bathWh, m.id)).toBe(q(4));
   });
-
-  it('迁移前的领料（没有仓）：只出总仓，不用签收，退回只进总仓', async () => {
+  await step('迁移前的领料（没有仓）：只出总仓，不用签收，退回只进总仓', async () => {
     const m2 = await material('W007', { name: '浴帽' });
     await opening(m2.id, q(20));
     const draft = await ok(doc(keeper, { docType: 'issue', action: 'save', departmentId: bathId, handler: '旧领用', lines: [{ materialId: m2.id, qtyMilli: q(5) }] }));
@@ -237,8 +235,8 @@ describe('领料：总仓出、部门小仓进；部门签收（#17）', () => {
   });
 });
 
-describe('部门小仓的盘点、耗用、报损与初始库存', () => {
-  it('部门盘点只有小差异的提交即生效、差异默认「耗用」；大差异要写原因、走审批（v0.7.30）；成本岗可给任何部门盘点；越权与总仓单据被拒绝', async () => {
+test('部门小仓的盘点、耗用、报损与初始库存', async ({ step }) => {
+  await step('部门盘点只有小差异的提交即生效、差异默认「耗用」；大差异要写原因、走审批（v0.7.30）；成本岗可给任何部门盘点；越权与总仓单据被拒绝', async () => {
     const m = await material('W002', { name: '洗发水小瓶', inventoryUnit: '瓶' });
     await opening(m.id, q(500));
     await issue(m.id, q(200));
@@ -282,8 +280,7 @@ describe('部门小仓的盘点、耗用、报损与初始库存', () => {
     const list = (await api(ctx.app, bath, 'GET', `/api/erp/dept-stock/${bathId}/docs`)).body;
     expect(list.find((x: { id: number }) => x.id === dmg.id)).toMatchObject({ partyName: '浴区', warehouseName: '浴区小仓' });
   });
-
-  it('部门小仓的初始库存：每个仓每个物料只能一次，要负责人确认', async () => {
+  await step('部门小仓的初始库存：每个仓每个物料只能一次，要负责人确认', async () => {
     const m = await material('W003', { name: '柠檬片' });
     const o = await ok(deptDoc(bar, { docType: 'opening', warehouseId: barWh, lines: [{ materialId: m.id, qtyMilli: q(5) }] }));
     expect(o.status).toBe('submitted');
@@ -334,8 +331,8 @@ describe('收货必须有采购单（#19），采购和仓库一起验收（#17�
   });
 });
 
-describe('急采（#19；8.0.1 收拢到采购、按金额分级审批，CG05）', () => {
-  it('采购登记 → 按金额审批 → 仓库到部门验收后进部门小仓 → 采购补采购单、提交即确认；部门、仓库都不能登记', async () => {
+test('急采（#19；8.0.1 收拢到采购、按金额分级审批，CG05）', async ({ step }) => {
+  await step('采购登记 → 按金额审批 → 仓库到部门验收后进部门小仓 → 采购补采购单、提交即确认；部门、仓库都不能登记', async () => {
     const m = await material('W005', { name: '应急灯泡', purchaseUnit: '箱', purchaseFactorMilli: q(10) });
     const body = (priceCents: number, accepted = q(20), departmentId = bathId) => ({
       docType: 'receipt',
@@ -426,8 +423,7 @@ describe('急采（#19；8.0.1 收拢到采购、按金额分级审批，CG05）
     expect(again.body.error.code).toBe('BACKFILL_LINKED');
     expect((await api(ctx.app, keeper, 'GET', '/api/inventory/overview')).body.urgentToBackfill).toBe(0);
   });
-
-  it('按金额分级：≤ 第一档由审批人 A 审、≤ 第二档由审批人 B 审，别人审不了；指定的人要能用审批中心', async () => {
+  await step('按金额分级：≤ 第一档由审批人 A 审、≤ 第二档由审批人 B 审，别人审不了；指定的人要能用审批中心', async () => {
     const m = await material('W015', { name: '应急插线板', purchaseUnit: '个', purchaseFactorMilli: q(1) });
     const before = (await api(ctx.app, ctx.owner, 'GET', '/api/inventory/purchase-rules')).body;
     const approverId = (await ctx.sql<{ id: number }[]>`SELECT id FROM staff WHERE username = 'wh-appr'`)[0]!.id;
@@ -471,8 +467,8 @@ describe('急采（#19；8.0.1 收拢到采购、按金额分级审批，CG05）
   });
 });
 
-describe('冲销：当月发生的当月冲销完（#21）与分工', () => {
-  it('库存单据：仓库与成本岗可以冲销，负责人不能；跨月不能冲销', async () => {
+test('冲销：当月发生的当月冲销完（#21）与分工', async ({ step }) => {
+  await step('库存单据：仓库与成本岗可以冲销，负责人不能；跨月不能冲销', async () => {
     const m = await material('W006', { name: '洗手液' });
     await opening(m.id, q(10));
     const old = await ok(doc(keeper, { docType: 'direct_use', docDate: lastMonth, note: '上月漏记', lines: [{ materialId: m.id, qtyMilli: q(1) }] }));
@@ -498,8 +494,7 @@ describe('冲销：当月发生的当月冲销完（#21）与分工', () => {
     expect(await deptStock(barWh, m.id)).toBe(q(4));
     expect(await central(m.id)).toBe(q(5));
   });
-
-  it('付款、期初未付、报销、备用金：财务冲销，跨月不能冲销', async () => {
+  await step('付款、期初未付、报销、备用金：财务冲销，跨月不能冲销', async () => {
     // 期初未付（确认在本月）+ 上月的付款
     const opening = await api(ctx.app, payer, 'POST', '/api/payables/openings', { clientKey: randomUUID(), supplierId, amountCents: 50_000, asOfDate: today, note: '测试期初' });
     expect(opening.status, JSON.stringify(opening.body)).toBe(201);
@@ -591,8 +586,8 @@ describe('部门停用', () => {
   });
 });
 
-describe('按仓的收发汇总与自检', () => {
-  it('总仓、部门小仓、全部合计；各仓结存与流水一致', async () => {
+test('按仓的收发汇总与自检', async ({ step }) => {
+  await step('总仓、部门小仓、全部合计；各仓结存与流水一致', async () => {
     const [m] = await ctx.sql<{ id: number }[]>`SELECT id FROM materials WHERE code = 'W001'`;
     const row = async (warehouse: string) =>
       ((await api(ctx.app, keeper, 'GET', `/api/inventory/summary?from=${today}&to=${today}&warehouse=${warehouse}`)).body as { materialId: number }[]).find((r) => r.materialId === m!.id);
@@ -613,8 +608,7 @@ describe('按仓的收发汇总与自检', () => {
     expect(checks.map((c) => c.key)).toEqual(expect.arrayContaining(['stock_equals_moves', 'dept_stock_equals_moves', 'move_chain', 'move_warehouse', 'receipt_po', 'dept_warehouses']));
     for (const c of checks) expect(c, `${c.key} ${c.detail}`).toMatchObject({ ok: true });
   });
-
-  it('自检能查出部门小仓结存被改动', async () => {
+  await step('自检能查出部门小仓结存被改动', async () => {
     const [m] = await ctx.sql<{ id: number }[]>`SELECT id FROM materials WHERE code = 'W001'`;
     await ctx.sql`UPDATE warehouse_stock SET stock_milli = stock_milli + 1000 WHERE warehouse_id = ${bathWh} AND material_id = ${m!.id}`;
     const checks = (await api(ctx.app, ctx.owner, 'GET', '/api/inventory/checks')).body as { key: string; ok: boolean; detail: string }[];

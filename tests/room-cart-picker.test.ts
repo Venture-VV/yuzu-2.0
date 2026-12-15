@@ -2,11 +2,12 @@
 //   · parsePick：电脑上照旧能敲「可乐 2」「kl*2」「雪碧x3」——名字或首字母，后面可以跟数量；
 //   · addToCart：同一样合成一行；限量的不超过还剩的；一行最多 99。
 // 拦的是：敲数量被当成名字的一部分、点两下成了两行、限量 2 份的点成 3 份（服务端会整单拒绝）。
-import { describe, expect, it } from 'vitest';
+import { expect } from 'vitest';
+import { test } from './steps';
 import { addToCart, parsePick } from '../src/client/features/frontline/roomCartPicker';
 
-describe('房里点单的点选窗口（店主 2026-12-15）', () => {
-  it('parsePick：名字后面跟数量（空格、*、×、x），没跟的算 1 份', () => {
+test('房里点单的点选窗口（店主 2026-12-15）', async ({ step }) => {
+  await step('parsePick：名字后面跟数量（空格、*、×、x），没跟的算 1 份', () => {
     expect(parsePick('可乐 2')).toEqual({ q: '可乐', qty: 2 });
     expect(parsePick('kl*2')).toEqual({ q: 'kl', qty: 2 });
     expect(parsePick('雪碧×3')).toEqual({ q: '雪碧', qty: 3 });
@@ -14,8 +15,7 @@ describe('房里点单的点选窗口（店主 2026-12-15）', () => {
     expect(parsePick('可乐')).toEqual({ q: '可乐', qty: 1 });
     expect(parsePick('7up')).toEqual({ q: '7up', qty: 1 });
   });
-
-  it('addToCart：同一样合成一行、加到还剩的为止、最多 99', () => {
+  await step('addToCart：同一样合成一行、加到还剩的为止、最多 99', () => {
     const tea = { id: 1, name: '柠檬茶', price: 1800, remaining: null };
     const juice = { id: 2, name: '西瓜汁', price: 2800, remaining: 2 };
     let lines = addToCart([], tea, 1);

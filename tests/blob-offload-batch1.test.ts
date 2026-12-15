@@ -9,6 +9,7 @@ import { mkdtemp, readFile as fsReadFile, rm, stat, unlink, writeFile } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { createSql, type Sql } from '../src/server/db';
 import { migrate } from '../src/server/migrate';
 import { blobKey, FsBlobStore, setBlobStoreForTest } from '../src/server/lib/blob-store';
@@ -120,456 +121,455 @@ describe('S6 第 1 批：OA / ERP / GovFlow 兼容读、库外写、B4 隔离、
   let gfExtSpecialId = 0;
   let gfExtShotFileId = 0;
 
-  it('OA（oa_attachments）：默认写库；开 oa=write 后原图写库外、缩略图留库、幂等重提、去重、鉴权、503 不回落与人脸兼容读', async () => {
-    const clerk1 = people.cookies.gf_clerk!;
-    const clerk2 = people.cookies.gf_clerk2!;
-    const clerk1Id = people.ids.gf_clerk!;
+  test('办公附件与业财法附件的断点回填', async ({ step }) => {
+    await step('OA（oa_attachments）：默认写库；开 oa=write 后原图写库外、缩略图留库、幂等重提、去重、鉴权、503 不回落与人脸兼容读', async () => {
+      const clerk1 = people.cookies.gf_clerk!;
+      const clerk2 = people.cookies.gf_clerk2!;
+      const clerk1Id = people.ids.gf_clerk!;
 
-    // 1. oa=off 时照旧写库
-    const dbPdf = fakePdf('oa-db-legacy');
-    const rDb = await api(ctx.app, clerk1, 'POST', '/api/oa/attachments', {
-      clientKey: randomUUID(),
-      fileName: 'legacy.pdf',
-      mime: 'application/pdf',
-      data: dbPdf.toString('base64'),
-    });
-    expect(rDb.status, JSON.stringify(rDb.body)).toBe(201);
-    oaDbId = rDb.body.id as number;
-    const [dbRow] = await ctx.sql<{ storage: string; hasData: boolean; objectId: number | null }[]>`
+      // 1. oa=off 时照旧写库
+      const dbPdf = fakePdf('oa-db-legacy');
+      const rDb = await api(ctx.app, clerk1, 'POST', '/api/oa/attachments', {
+        clientKey: randomUUID(),
+        fileName: 'legacy.pdf',
+        mime: 'application/pdf',
+        data: dbPdf.toString('base64'),
+      });
+      expect(rDb.status, JSON.stringify(rDb.body)).toBe(201);
+      oaDbId = rDb.body.id as number;
+      const [dbRow] = await ctx.sql<{ storage: string; hasData: boolean; objectId: number | null }[]>`
       SELECT storage, data IS NOT NULL AS has_data, object_id FROM oa_attachments WHERE id = ${oaDbId}`;
-    expect(dbRow).toEqual({ storage: 'db', hasData: true, objectId: null });
+      expect(dbRow).toEqual({ storage: 'db', hasData: true, objectId: null });
 
-    // 2. 开 oa=write：上传原图 + 缩略图 → 原图落 oa/<p2>/<sha> 且 data=NULL，缩略图留库
-    await setBlobOffloadMode(ctx.sql, store, 'write', ctx.ownerId, { domain: 'oa' });
-    const imgBuf = fakeJpeg('oa-ext-photo-1');
-    const thumbBuf = fakeJpeg('oa-thumb-1');
-    const ck = randomUUID();
-    const rExt = await api(ctx.app, clerk1, 'POST', '/api/oa/attachments', {
-      clientKey: ck,
-      fileName: 'photo.jpg',
-      mime: 'image/jpeg',
-      data: imgBuf.toString('base64'),
-      thumb: thumbBuf.toString('base64'),
-    });
-    expect(rExt.status, JSON.stringify(rExt.body)).toBe(201);
-    oaExtId = rExt.body.id as number;
-    const [extRow] = await ctx.sql<{ storage: string; hasData: boolean; hasThumb: boolean; objectId: number | null }[]>`
+      // 2. 开 oa=write：上传原图 + 缩略图 → 原图落 oa/<p2>/<sha> 且 data=NULL，缩略图留库
+      await setBlobOffloadMode(ctx.sql, store, 'write', ctx.ownerId, { domain: 'oa' });
+      const imgBuf = fakeJpeg('oa-ext-photo-1');
+      const thumbBuf = fakeJpeg('oa-thumb-1');
+      const ck = randomUUID();
+      const rExt = await api(ctx.app, clerk1, 'POST', '/api/oa/attachments', {
+        clientKey: ck,
+        fileName: 'photo.jpg',
+        mime: 'image/jpeg',
+        data: imgBuf.toString('base64'),
+        thumb: thumbBuf.toString('base64'),
+      });
+      expect(rExt.status, JSON.stringify(rExt.body)).toBe(201);
+      oaExtId = rExt.body.id as number;
+      const [extRow] = await ctx.sql<{ storage: string; hasData: boolean; hasThumb: boolean; objectId: number | null }[]>`
       SELECT storage, data IS NOT NULL AS has_data, thumb IS NOT NULL AS has_thumb, object_id FROM oa_attachments WHERE id = ${oaExtId}`;
-    expect(extRow?.storage).toBe('external');
-    expect(extRow?.hasData).toBe(false);
-    expect(extRow?.hasThumb).toBe(true);
-    expect(extRow?.objectId).not.toBeNull();
-    expect((await stat(store.pathOf(blobKey('oa', sha(imgBuf))))).isFile()).toBe(true);
+      expect(extRow?.storage).toBe('external');
+      expect(extRow?.hasData).toBe(false);
+      expect(extRow?.hasThumb).toBe(true);
+      expect(extRow?.objectId).not.toBeNull();
+      expect((await stat(store.pathOf(blobKey('oa', sha(imgBuf))))).isFile()).toBe(true);
 
-    // 同域相同内容不同 clientKey → 去重共用同一个 object_id
-    const rDup = await api(ctx.app, clerk1, 'POST', '/api/oa/attachments', {
-      clientKey: randomUUID(),
-      fileName: 'photo-copy.jpg',
-      mime: 'image/jpeg',
-      data: imgBuf.toString('base64'),
-    });
-    expect(rDup.status).toBe(201);
-    const [dupRow] = await ctx.sql<{ objectId: number }[]>`SELECT object_id FROM oa_attachments WHERE id = ${rDup.body.id as number}`;
-    expect(Number(dupRow!.objectId)).toBe(Number(extRow!.objectId));
+      // 同域相同内容不同 clientKey → 去重共用同一个 object_id
+      const rDup = await api(ctx.app, clerk1, 'POST', '/api/oa/attachments', {
+        clientKey: randomUUID(),
+        fileName: 'photo-copy.jpg',
+        mime: 'image/jpeg',
+        data: imgBuf.toString('base64'),
+      });
+      expect(rDup.status).toBe(201);
+      const [dupRow] = await ctx.sql<{ objectId: number }[]>`SELECT object_id FROM oa_attachments WHERE id = ${rDup.body.id as number}`;
+      expect(Number(dupRow!.objectId)).toBe(Number(extRow!.objectId));
 
-    // 上传一份跨安全域同字节 PDF（稍后与 erp / govflow 核对 B4 隔离）
-    const rShared = await api(ctx.app, clerk1, 'POST', '/api/oa/attachments', {
-      clientKey: randomUUID(),
-      fileName: 'shared.pdf',
-      mime: 'application/pdf',
-      data: sharedPdf.toString('base64'),
-    });
-    expect(rShared.status).toBe(201);
+      // 上传一份跨安全域同字节 PDF（稍后与 erp / govflow 核对 B4 隔离）
+      const rShared = await api(ctx.app, clerk1, 'POST', '/api/oa/attachments', {
+        clientKey: randomUUID(),
+        fileName: 'shared.pdf',
+        mime: 'application/pdf',
+        data: sharedPdf.toString('base64'),
+      });
+      expect(rShared.status).toBe(201);
 
-    // 3. 卷不可用时：已提交的同一 clientKey 仍能查回 200；新上传直接 503 BLOB_STORE_UNAVAILABLE 且绝不回落库里（B9）
-    store.faults.unavailable = true;
-    const replay = await api(ctx.app, clerk1, 'POST', '/api/oa/attachments', {
-      clientKey: ck,
-      fileName: 'photo.jpg',
-      mime: 'image/jpeg',
-      data: imgBuf.toString('base64'),
-      thumb: thumbBuf.toString('base64'),
-    });
-    expect(replay.status).toBe(200);
-    expect(replay.body.id).toBe(oaExtId);
+      // 3. 卷不可用时：已提交的同一 clientKey 仍能查回 200；新上传直接 503 BLOB_STORE_UNAVAILABLE 且绝不回落库里（B9）
+      store.faults.unavailable = true;
+      const replay = await api(ctx.app, clerk1, 'POST', '/api/oa/attachments', {
+        clientKey: ck,
+        fileName: 'photo.jpg',
+        mime: 'image/jpeg',
+        data: imgBuf.toString('base64'),
+        thumb: thumbBuf.toString('base64'),
+      });
+      expect(replay.status).toBe(200);
+      expect(replay.body.id).toBe(oaExtId);
 
-    const conflictKey = await api(ctx.app, clerk1, 'POST', '/api/oa/attachments', {
-      clientKey: ck,
-      fileName: 'other.jpg',
-      mime: 'image/jpeg',
-      data: fakeJpeg('diff').toString('base64'),
-    });
-    expect(conflictKey.status).toBe(409);
+      const conflictKey = await api(ctx.app, clerk1, 'POST', '/api/oa/attachments', {
+        clientKey: ck,
+        fileName: 'other.jpg',
+        mime: 'image/jpeg',
+        data: fakeJpeg('diff').toString('base64'),
+      });
+      expect(conflictKey.status).toBe(409);
 
-    const failCk = randomUUID();
-    const failUp = await api(ctx.app, clerk1, 'POST', '/api/oa/attachments', {
-      clientKey: failCk,
-      fileName: 'fail.pdf',
-      mime: 'application/pdf',
-      data: fakePdf('should-not-fallback').toString('base64'),
-    });
-    expect(failUp.status).toBe(503);
-    expect(failUp.body.error.code).toBe('BLOB_STORE_UNAVAILABLE');
-    const [noFallback] = await ctx.sql`SELECT 1 FROM oa_attachments WHERE client_key = ${failCk}`;
-    expect(noFallback).toBeUndefined();
-    store.faults.unavailable = false;
+      const failCk = randomUUID();
+      const failUp = await api(ctx.app, clerk1, 'POST', '/api/oa/attachments', {
+        clientKey: failCk,
+        fileName: 'fail.pdf',
+        mime: 'application/pdf',
+        data: fakePdf('should-not-fallback').toString('base64'),
+      });
+      expect(failUp.status).toBe(503);
+      expect(failUp.body.error.code).toBe('BLOB_STORE_UNAVAILABLE');
+      const [noFallback] = await ctx.sql`SELECT 1 FROM oa_attachments WHERE client_key = ${failCk}`;
+      expect(noFallback).toBeUndefined();
+      store.faults.unavailable = false;
 
-    // 4. 权限隔离（别人看未挂接附件回 404）+ 关掉 oa 开关后仍可兼容读原图与缩略图（响应头不变）
-    await setBlobOffloadMode(ctx.sql, null, 'off', ctx.ownerId, { domain: 'oa' });
-    expect((await rawGet(`/api/oa/attachments/${oaExtId}`, clerk2)).statusCode).toBe(404);
-    const dl = await rawGet(`/api/oa/attachments/${oaExtId}`, clerk1);
-    expect(dl.statusCode).toBe(200);
-    expect(dl.headers['content-type']).toBe('image/jpeg');
-    expect(dl.headers['x-content-type-options']).toBe('nosniff');
-    expect(dl.headers['cache-control']).toBe('private, no-store');
-    expect(String(dl.headers['content-disposition'])).toContain('inline;');
-    expect(dl.rawPayload.equals(imgBuf)).toBe(true);
+      // 4. 权限隔离（别人看未挂接附件回 404）+ 关掉 oa 开关后仍可兼容读原图与缩略图（响应头不变）
+      await setBlobOffloadMode(ctx.sql, null, 'off', ctx.ownerId, { domain: 'oa' });
+      expect((await rawGet(`/api/oa/attachments/${oaExtId}`, clerk2)).statusCode).toBe(404);
+      const dl = await rawGet(`/api/oa/attachments/${oaExtId}`, clerk1);
+      expect(dl.statusCode).toBe(200);
+      expect(dl.headers['content-type']).toBe('image/jpeg');
+      expect(dl.headers['x-content-type-options']).toBe('nosniff');
+      expect(dl.headers['cache-control']).toBe('private, no-store');
+      expect(String(dl.headers['content-disposition'])).toContain('inline;');
+      expect(dl.rawPayload.equals(imgBuf)).toBe(true);
 
-    const dlThumb = await rawGet(`/api/oa/attachments/${oaExtId}/thumb`, clerk1);
-    expect(dlThumb.statusCode).toBe(200);
-    expect(dlThumb.rawPayload.equals(thumbBuf)).toBe(true);
+      const dlThumb = await rawGet(`/api/oa/attachments/${oaExtId}/thumb`, clerk1);
+      expect(dlThumb.statusCode).toBe(200);
+      expect(dlThumb.rawPayload.equals(thumbBuf)).toBe(true);
 
-    // 5. 人脸录入已通过照片兼容读（enrollmentPhotos 读库外 JPEG；人脸 2.0 起补算特征用它）
-    const [enroll] = await ctx.sql<{ id: number }[]>`
+      // 5. 人脸录入已通过照片兼容读（enrollmentPhotos 读库外 JPEG；人脸 2.0 起补算特征用它）
+      const [enroll] = await ctx.sql<{ id: number }[]>`
       INSERT INTO oa_face_enrollments (staff_id, status, reviewed_by, reviewed_at)
       VALUES (${clerk1Id}, 'approved', ${ctx.ownerId}, now()) RETURNING id`;
-    oaFaceId = Number(enroll!.id);
-    await ctx.sql`UPDATE oa_attachments SET ref_type = 'oa_face', ref_id = ${oaFaceId}, bound_at = now() WHERE id = ${oaExtId}`;
-    const photos = await enrollmentPhotos(ctx.sql, ctx.config, oaFaceId, clerk1Id);
-    expect(photos).toHaveLength(1);
-    expect(photos![0]!.data.equals(imgBuf)).toBe(true);
-  });
-
-  it('ERP（erp_files）：B4 跨域隔离、全部读入口（含合同扫描件与销项开票）、503 不回落与只追加守卫触发器', async () => {
-    const [sup] = await ctx.sql<{ id: number }[]>`
+      oaFaceId = Number(enroll!.id);
+      await ctx.sql`UPDATE oa_attachments SET ref_type = 'oa_face', ref_id = ${oaFaceId}, bound_at = now() WHERE id = ${oaExtId}`;
+      const photos = await enrollmentPhotos(ctx.sql, ctx.config, oaFaceId, clerk1Id);
+      expect(photos).toHaveLength(1);
+      expect(photos![0]!.data.equals(imgBuf)).toBe(true);
+    });
+    await step('ERP（erp_files）：B4 跨域隔离、全部读入口（含合同扫描件与销项开票）、503 不回落与只追加守卫触发器', async () => {
+      const [sup] = await ctx.sql<{ id: number }[]>`
       INSERT INTO suppliers (code, name, contracted) VALUES ('SUP-S6-001', '合成S6签约供应商', true) RETURNING id`;
-    erpSupplierId = Number(sup!.id);
+      erpSupplierId = Number(sup!.id);
 
-    // 1. erp=off 时写库
-    const dbPdf = fakePdf('erp-db-legacy');
-    const rDb = await api(ctx.app, ctx.owner, 'POST', `/api/inventory/suppliers/${erpSupplierId}/contract-files`, {
-      name: '旧合同',
-      mime: 'application/pdf',
-      data: dbPdf.toString('base64'),
-    });
-    expect(rDb.status, JSON.stringify(rDb.body)).toBe(201);
-    const [dbRec] = await ctx.sql<{ id: number; storage: string; hasData: boolean }[]>`
+      // 1. erp=off 时写库
+      const dbPdf = fakePdf('erp-db-legacy');
+      const rDb = await api(ctx.app, ctx.owner, 'POST', `/api/inventory/suppliers/${erpSupplierId}/contract-files`, {
+        name: '旧合同',
+        mime: 'application/pdf',
+        data: dbPdf.toString('base64'),
+      });
+      expect(rDb.status, JSON.stringify(rDb.body)).toBe(201);
+      const [dbRec] = await ctx.sql<{ id: number; storage: string; hasData: boolean }[]>`
       SELECT id, storage, data IS NOT NULL AS has_data FROM erp_files WHERE scope = 'supplier_contract' AND sha256 = ${sha(dbPdf)}`;
-    expect(dbRec).toMatchObject({ storage: 'db', hasData: true });
-    erpDbFileId = Number(dbRec!.id);
+      expect(dbRec).toMatchObject({ storage: 'db', hasData: true });
+      erpDbFileId = Number(dbRec!.id);
 
-    // 2. 开 erp=write：上传与 OA 完全同字节的 sharedPdf → 各自独立域前缀与 blob_objects 行（B4）
-    await setBlobOffloadMode(ctx.sql, store, 'write', ctx.ownerId, { domain: 'erp' });
-    const rExt = await api(ctx.app, ctx.owner, 'POST', `/api/inventory/suppliers/${erpSupplierId}/contract-files`, {
-      name: '新合同',
-      mime: 'application/pdf',
-      data: sharedPdf.toString('base64'),
-    });
-    expect(rExt.status, JSON.stringify(rExt.body)).toBe(201);
-    const uploaded = (rExt.body as { id: number; name: string }[]).find((x) => x.name === '新合同')!;
-    erpExtContractFileId = uploaded.id;
+      // 2. 开 erp=write：上传与 OA 完全同字节的 sharedPdf → 各自独立域前缀与 blob_objects 行（B4）
+      await setBlobOffloadMode(ctx.sql, store, 'write', ctx.ownerId, { domain: 'erp' });
+      const rExt = await api(ctx.app, ctx.owner, 'POST', `/api/inventory/suppliers/${erpSupplierId}/contract-files`, {
+        name: '新合同',
+        mime: 'application/pdf',
+        data: sharedPdf.toString('base64'),
+      });
+      expect(rExt.status, JSON.stringify(rExt.body)).toBe(201);
+      const uploaded = (rExt.body as { id: number; name: string }[]).find((x) => x.name === '新合同')!;
+      erpExtContractFileId = uploaded.id;
 
-    const [extRec] = await ctx.sql<{ id: number; storage: string; hasData: boolean; objectId: number }[]>`
+      const [extRec] = await ctx.sql<{ id: number; storage: string; hasData: boolean; objectId: number }[]>`
       SELECT id, storage, data IS NOT NULL AS has_data, object_id FROM erp_files WHERE scope = 'supplier_contract' AND sha256 = ${sharedPdfSha}`;
-    expect(extRec?.storage).toBe('external');
-    expect(extRec?.hasData).toBe(false);
-    erpExtFileId = Number(extRec!.id);
+      expect(extRec?.storage).toBe('external');
+      expect(extRec?.hasData).toBe(false);
+      erpExtFileId = Number(extRec!.id);
 
-    const b4Rows = await ctx.sql<{ domain: string; key: string }[]>`
+      const b4Rows = await ctx.sql<{ domain: string; key: string }[]>`
       SELECT domain, key FROM blob_objects WHERE sha256 = ${sharedPdfSha} ORDER BY domain`;
-    expect(b4Rows).toEqual([
-      { domain: 'erp', key: blobKey('erp', sharedPdfSha) },
-      { domain: 'oa', key: blobKey('oa', sharedPdfSha) },
-    ]);
-    expect((await stat(store.pathOf(blobKey('erp', sharedPdfSha)))).isFile()).toBe(true);
+      expect(b4Rows).toEqual([
+        { domain: 'erp', key: blobKey('erp', sharedPdfSha) },
+        { domain: 'oa', key: blobKey('oa', sharedPdfSha) },
+      ]);
+      expect((await stat(store.pathOf(blobKey('erp', sharedPdfSha)))).isFile()).toBe(true);
 
-    // 同 scope 同摘要去重
-    const dupRes = await storePdf(ctx.sql, ctx.config, 'supplier_contract', sharedPdf.toString('base64'), { id: ctx.ownerId } as never);
-    expect(dupRes.id).toBe(erpExtFileId);
+      // 同 scope 同摘要去重
+      const dupRes = await storePdf(ctx.sql, ctx.config, 'supplier_contract', sharedPdf.toString('base64'), { id: ctx.ownerId } as never);
+      expect(dupRes.id).toBe(erpExtFileId);
 
-    // 3. 卷不可用 → 503 不回落库里（B9）
-    store.faults.unavailable = true;
-    const failPdf = fakePdf('erp-fail');
-    const rFail = await api(ctx.app, ctx.owner, 'POST', `/api/inventory/suppliers/${erpSupplierId}/contract-files`, {
-      name: '失败合同',
-      mime: 'application/pdf',
-      data: failPdf.toString('base64'),
-    });
-    expect(rFail.status).toBe(503);
-    expect(rFail.body.error.code).toBe('BLOB_STORE_UNAVAILABLE');
-    expect(await ctx.sql`SELECT 1 FROM erp_files WHERE sha256 = ${sha(failPdf)}`).toHaveLength(0);
-    store.faults.unavailable = false;
+      // 3. 卷不可用 → 503 不回落库里（B9）
+      store.faults.unavailable = true;
+      const failPdf = fakePdf('erp-fail');
+      const rFail = await api(ctx.app, ctx.owner, 'POST', `/api/inventory/suppliers/${erpSupplierId}/contract-files`, {
+        name: '失败合同',
+        mime: 'application/pdf',
+        data: failPdf.toString('base64'),
+      });
+      expect(rFail.status).toBe(503);
+      expect(rFail.body.error.code).toBe('BLOB_STORE_UNAVAILABLE');
+      expect(await ctx.sql`SELECT 1 FROM erp_files WHERE sha256 = ${sha(failPdf)}`).toHaveLength(0);
+      store.faults.unavailable = false;
 
-    // 4. 合同扫描件（/api/erp/contracts/files/:id，原直接读 e.data）兼容读库外 PDF
-    const scanPdf = fakePdf('erp-contract-scan-ext');
-    const scanStored = await storePdf(ctx.sql, ctx.config, 'contract_scan', scanPdf.toString('base64'), { id: ctx.ownerId } as never);
-    const [contractRow] = await ctx.sql<{ id: number }[]>`
+      // 4. 合同扫描件（/api/erp/contracts/files/:id，原直接读 e.data）兼容读库外 PDF
+      const scanPdf = fakePdf('erp-contract-scan-ext');
+      const scanStored = await storePdf(ctx.sql, ctx.config, 'contract_scan', scanPdf.toString('base64'), { id: ctx.ownerId } as never);
+      const [contractRow] = await ctx.sql<{ id: number }[]>`
       INSERT INTO contracts (contract_no, category, title, supplier_id, counterparty, handler_id, draft, total_cents, created_by)
       VALUES ('HT-S6-SYN-001', 'purchase', '合成S6合同', ${erpSupplierId}, '合成S6签约供应商', ${ctx.ownerId}, '{}'::jsonb, 10000, ${ctx.ownerId}) RETURNING id`;
-    const [cfRow] = await ctx.sql<{ id: number }[]>`
+      const [cfRow] = await ctx.sql<{ id: number }[]>`
       INSERT INTO contract_files (contract_id, file_id, name, sort_no, added_by)
       VALUES (${Number(contractRow!.id)}, ${scanStored.id}, '扫描件', 1, ${ctx.ownerId}) RETURNING id`;
-    erpScanRowId = Number(cfRow!.id);
+      erpScanRowId = Number(cfRow!.id);
 
-    // 5. 销项开票事务外落盘辅助（preparePdfForTx + savePreparedPdfTx）+ forceDb 绝不在事务内写盘
-    const salesPdf = fakePdf('erp-sales-invoice-ext');
-    await withBlobGcSharedLock(ctx.sql, async (conn) => {
-      const prepared = await preparePdfForTx(conn, ctx.config, 'sales_invoice', salesPdf.toString('base64'));
-      expect(prepared.storage).toBe('external');
-      const saved = await conn.begin((tx) => savePreparedPdfTx(tx, prepared, { id: ctx.ownerId } as never));
-      expect(saved.registeredExternal).toBe(true);
-      erpSalesFileId = saved.id;
+      // 5. 销项开票事务外落盘辅助（preparePdfForTx + savePreparedPdfTx）+ forceDb 绝不在事务内写盘
+      const salesPdf = fakePdf('erp-sales-invoice-ext');
+      await withBlobGcSharedLock(ctx.sql, async (conn) => {
+        const prepared = await preparePdfForTx(conn, ctx.config, 'sales_invoice', salesPdf.toString('base64'));
+        expect(prepared.storage).toBe('external');
+        const saved = await conn.begin((tx) => savePreparedPdfTx(tx, prepared, { id: ctx.ownerId } as never));
+        expect(saved.registeredExternal).toBe(true);
+        erpSalesFileId = saved.id;
+      });
+      const salesRead = await readErpFile(ctx.sql, ctx.config, erpSalesFileId, 'sales_invoice');
+      expect(salesRead?.data.equals(salesPdf)).toBe(true);
+
+      // forceDb=true 时即使 erp=write 且卷不可用也不碰对象存储
+      store.faults.unavailable = true;
+      const forceDbPdf = fakePdf('erp-force-db');
+      const prepDb = await preparePdfForTx(ctx.sql, ctx.config, 'sales_invoice', forceDbPdf.toString('base64'), { forceDb: true });
+      expect(prepDb.storage).toBe('db');
+      store.faults.unavailable = false;
+
+      // 6. 关掉 erp 开关后仍可下载，无权员工 403
+      await setBlobOffloadMode(ctx.sql, null, 'off', ctx.ownerId, { domain: 'erp' });
+      expect((await rawGet(`/api/inventory/supplier-contract-files/${erpExtContractFileId}/download`, people.cookies.gf_clerk!)).statusCode).toBe(403);
+      const dlContract = await rawGet(`/api/inventory/supplier-contract-files/${erpExtContractFileId}/download`, ctx.owner);
+      expect(dlContract.statusCode).toBe(200);
+      expect(dlContract.headers['content-type']).toBe('application/pdf');
+      expect(dlContract.rawPayload.equals(sharedPdf)).toBe(true);
+
+      const dlScan = await rawGet(`/api/erp/contracts/files/${erpScanRowId}`, ctx.owner);
+      expect(dlScan.statusCode).toBe(200);
+      expect(dlScan.headers['content-type']).toBe('application/pdf');
+      expect(String(dlScan.headers['content-disposition'])).toContain('inline;');
+      expect(dlScan.rawPayload.equals(scanPdf)).toBe(true);
+
+      // 7. yuzu_erp_files_guard 只追加守卫触发器：禁删、禁改业务列、禁回填篡改 data、禁搬回伪造字节
+      await expect(ctx.sql`DELETE FROM erp_files WHERE id = ${erpDbFileId}`).rejects.toThrow(/禁止删除/);
+      await expect(ctx.sql`UPDATE erp_files SET scope = 'receipt' WHERE id = ${erpDbFileId}`).rejects.toThrow(/禁止修改业务字段/);
+      await expect(ctx.sql`UPDATE erp_files SET storage = 'external', object_id = ${extRec!.objectId}, data = NULL WHERE id = ${erpDbFileId}`).rejects.toThrow(/仅允许合法的存储位置搬运/);
+      const forgedSameLen = Buffer.alloc(sharedPdf.length, 0x41);
+      await expect(ctx.sql`UPDATE erp_files SET storage = 'db', object_id = NULL, data = ${forgedSameLen} WHERE id = ${erpExtFileId}`).rejects.toThrow(/仅允许合法的存储位置搬运/);
     });
-    const salesRead = await readErpFile(ctx.sql, ctx.config, erpSalesFileId, 'sales_invoice');
-    expect(salesRead?.data.equals(salesPdf)).toBe(true);
+    await step('GovFlow（gf_files）：统一像素炸弹拦截、两个入口库外写、先鉴权后读盘（越权不记审计）、触发器防篡改', async () => {
+      const clerk1 = people.cookies.gf_clerk!;
+      const clerk2 = people.cookies.gf_clerk2!;
+      const makeSpecialBody = (extra: Record<string, unknown> = {}) => ({
+        clientKey: randomUUID(),
+        title: '合成特批',
+        amountCents: yuan(300),
+        reason: '合成紧急抢修',
+        confirmerIds: [people.ids.gf_cfo!, people.ids.gf_ceo!],
+        confirmedAt: new Date(Date.now() - 60_000).toISOString(),
+        okScreenshot: okShot(randomUUID()),
+        ...extra,
+      });
 
-    // forceDb=true 时即使 erp=write 且卷不可用也不碰对象存储
-    store.faults.unavailable = true;
-    const forceDbPdf = fakePdf('erp-force-db');
-    const prepDb = await preparePdfForTx(ctx.sql, ctx.config, 'sales_invoice', forceDbPdf.toString('base64'), { forceDb: true });
-    expect(prepDb.storage).toBe('db');
-    store.faults.unavailable = false;
+      // 1. 像素炸弹 PNG（20000×20000）在登记入口被拦（422 GF_FILE_SIZE）
+      const bombPng = fakePngWithDim(20_000, 20_000, 'bomb');
+      const rBomb1 = await api(ctx.app, clerk1, 'POST', '/api/gf/specials', makeSpecialBody({ okScreenshot: { fileName: 'bomb.png', mime: 'image/png', base64: bombPng.toString('base64') } }));
+      expect(rBomb1.status).toBe(422);
+      expect(rBomb1.body.error.code).toBe('GF_FILE_SIZE');
 
-    // 6. 关掉 erp 开关后仍可下载，无权员工 403
-    await setBlobOffloadMode(ctx.sql, null, 'off', ctx.ownerId, { domain: 'erp' });
-    expect((await rawGet(`/api/inventory/supplier-contract-files/${erpExtContractFileId}/download`, people.cookies.gf_clerk!)).statusCode).toBe(403);
-    const dlContract = await rawGet(`/api/inventory/supplier-contract-files/${erpExtContractFileId}/download`, ctx.owner);
-    expect(dlContract.statusCode).toBe(200);
-    expect(dlContract.headers['content-type']).toBe('application/pdf');
-    expect(dlContract.rawPayload.equals(sharedPdf)).toBe(true);
+      // 2. govflow=off 时写库
+      const rDb = await api(ctx.app, clerk1, 'POST', '/api/gf/specials', makeSpecialBody({ okScreenshot: okShot('gf-db-shot') }));
+      expect(rDb.status, JSON.stringify(rDb.body)).toBe(200);
+      gfDbFileId = (rDb.body.files as { id: number }[])[0]!.id;
 
-    const dlScan = await rawGet(`/api/erp/contracts/files/${erpScanRowId}`, ctx.owner);
-    expect(dlScan.statusCode).toBe(200);
-    expect(dlScan.headers['content-type']).toBe('application/pdf');
-    expect(String(dlScan.headers['content-disposition'])).toContain('inline;');
-    expect(dlScan.rawPayload.equals(scanPdf)).toBe(true);
+      // 补登入口同样拦像素炸弹
+      const rBomb2 = await api(ctx.app, clerk1, 'POST', `/api/gf/specials/${rDb.body.id as number}/backfill`, {
+        note: '测试',
+        files: [{ purpose: 'need', fileName: 'bomb.png', mime: 'image/png', base64: bombPng.toString('base64') }],
+      });
+      expect(rBomb2.status).toBe(422);
+      expect(rBomb2.body.error.code).toBe('GF_FILE_SIZE');
 
-    // 7. yuzu_erp_files_guard 只追加守卫触发器：禁删、禁改业务列、禁回填篡改 data、禁搬回伪造字节
-    await expect(ctx.sql`DELETE FROM erp_files WHERE id = ${erpDbFileId}`).rejects.toThrow(/禁止删除/);
-    await expect(ctx.sql`UPDATE erp_files SET scope = 'receipt' WHERE id = ${erpDbFileId}`).rejects.toThrow(/禁止修改业务字段/);
-    await expect(ctx.sql`UPDATE erp_files SET storage = 'external', object_id = ${extRec!.objectId}, data = NULL WHERE id = ${erpDbFileId}`).rejects.toThrow(/仅允许合法的存储位置搬运/);
-    const forgedSameLen = Buffer.alloc(sharedPdf.length, 0x41);
-    await expect(ctx.sql`UPDATE erp_files SET storage = 'db', object_id = NULL, data = ${forgedSameLen} WHERE id = ${erpExtFileId}`).rejects.toThrow(/仅允许合法的存储位置搬运/);
-  });
-
-  it('GovFlow（gf_files）：统一像素炸弹拦截、两个入口库外写、先鉴权后读盘（越权不记审计）、触发器防篡改', async () => {
-    const clerk1 = people.cookies.gf_clerk!;
-    const clerk2 = people.cookies.gf_clerk2!;
-    const makeSpecialBody = (extra: Record<string, unknown> = {}) => ({
-      clientKey: randomUUID(),
-      title: '合成特批',
-      amountCents: yuan(300),
-      reason: '合成紧急抢修',
-      confirmerIds: [people.ids.gf_cfo!, people.ids.gf_ceo!],
-      confirmedAt: new Date(Date.now() - 60_000).toISOString(),
-      okScreenshot: okShot(randomUUID()),
-      ...extra,
-    });
-
-    // 1. 像素炸弹 PNG（20000×20000）在登记入口被拦（422 GF_FILE_SIZE）
-    const bombPng = fakePngWithDim(20_000, 20_000, 'bomb');
-    const rBomb1 = await api(ctx.app, clerk1, 'POST', '/api/gf/specials', makeSpecialBody({ okScreenshot: { fileName: 'bomb.png', mime: 'image/png', base64: bombPng.toString('base64') } }));
-    expect(rBomb1.status).toBe(422);
-    expect(rBomb1.body.error.code).toBe('GF_FILE_SIZE');
-
-    // 2. govflow=off 时写库
-    const rDb = await api(ctx.app, clerk1, 'POST', '/api/gf/specials', makeSpecialBody({ okScreenshot: okShot('gf-db-shot') }));
-    expect(rDb.status, JSON.stringify(rDb.body)).toBe(200);
-    gfDbFileId = (rDb.body.files as { id: number }[])[0]!.id;
-
-    // 补登入口同样拦像素炸弹
-    const rBomb2 = await api(ctx.app, clerk1, 'POST', `/api/gf/specials/${rDb.body.id as number}/backfill`, {
-      note: '测试',
-      files: [{ purpose: 'need', fileName: 'bomb.png', mime: 'image/png', base64: bombPng.toString('base64') }],
-    });
-    expect(rBomb2.status).toBe(422);
-    expect(rBomb2.body.error.code).toBe('GF_FILE_SIZE');
-
-    // 3. 开 govflow=write：登记与补登均写库外（保留精确字节以支持 screenshotReusedIn）
-    await setBlobOffloadMode(ctx.sql, store, 'write', ctx.ownerId, { domain: 'govflow' });
-    const shotBuf = fakePngWithDim(128, 64, 'gf-ext-ok-shot');
-    const spCk = randomUUID();
-    const spBody = makeSpecialBody({
-      clientKey: spCk,
-      okScreenshot: { fileName: 'ok.png', mime: 'image/png', base64: shotBuf.toString('base64') },
-    });
-    const rExt = await api(ctx.app, clerk1, 'POST', '/api/gf/specials', spBody);
-    expect(rExt.status, JSON.stringify(rExt.body)).toBe(200);
-    gfExtSpecialId = rExt.body.id as number;
-    gfExtShotFileId = (rExt.body.files as { id: number }[])[0]!.id;
-    const [shotRow] = await ctx.sql<{ storage: string; hasContent: boolean; objectId: number }[]>`
+      // 3. 开 govflow=write：登记与补登均写库外（保留精确字节以支持 screenshotReusedIn）
+      await setBlobOffloadMode(ctx.sql, store, 'write', ctx.ownerId, { domain: 'govflow' });
+      const shotBuf = fakePngWithDim(128, 64, 'gf-ext-ok-shot');
+      const spCk = randomUUID();
+      const spBody = makeSpecialBody({
+        clientKey: spCk,
+        okScreenshot: { fileName: 'ok.png', mime: 'image/png', base64: shotBuf.toString('base64') },
+      });
+      const rExt = await api(ctx.app, clerk1, 'POST', '/api/gf/specials', spBody);
+      expect(rExt.status, JSON.stringify(rExt.body)).toBe(200);
+      gfExtSpecialId = rExt.body.id as number;
+      gfExtShotFileId = (rExt.body.files as { id: number }[])[0]!.id;
+      const [shotRow] = await ctx.sql<{ storage: string; hasContent: boolean; objectId: number }[]>`
       SELECT storage, content IS NOT NULL AS has_content, object_id FROM gf_files WHERE id = ${gfExtShotFileId}`;
-    expect(shotRow?.storage).toBe('external');
-    expect(shotRow?.hasContent).toBe(false);
+      expect(shotRow?.storage).toBe('external');
+      expect(shotRow?.hasContent).toBe(false);
 
-    // 卷不可用时：同一 clientKey 重提照常返回；新登记 503 不写库
-    store.faults.unavailable = true;
-    const spReplay = await api(ctx.app, clerk1, 'POST', '/api/gf/specials', spBody);
-    expect(spReplay.status).toBe(200);
-    expect(spReplay.body.id).toBe(gfExtSpecialId);
+      // 卷不可用时：同一 clientKey 重提照常返回；新登记 503 不写库
+      store.faults.unavailable = true;
+      const spReplay = await api(ctx.app, clerk1, 'POST', '/api/gf/specials', spBody);
+      expect(spReplay.status).toBe(200);
+      expect(spReplay.body.id).toBe(gfExtSpecialId);
 
-    const spFail = await api(ctx.app, clerk1, 'POST', '/api/gf/specials', makeSpecialBody({ okScreenshot: okShot('should-fail') }));
-    expect(spFail.status).toBe(503);
-    expect(spFail.body.error.code).toBe('BLOB_STORE_UNAVAILABLE');
-    store.faults.unavailable = false;
+      const spFail = await api(ctx.app, clerk1, 'POST', '/api/gf/specials', makeSpecialBody({ okScreenshot: okShot('should-fail') }));
+      expect(spFail.status).toBe(503);
+      expect(spFail.body.error.code).toBe('BLOB_STORE_UNAVAILABLE');
+      store.faults.unavailable = false;
 
-    // 补登多文件（含与 oa/erp 同字节的 sharedPdf + 重复附件同批去重）
-    const rBf = await api(ctx.app, clerk1, 'POST', `/api/gf/specials/${gfExtSpecialId}/backfill`, {
-      note: '补登证据',
-      files: [
-        { purpose: 'need', fileName: 'need.pdf', mime: 'application/pdf', base64: sharedPdf.toString('base64') },
-        { purpose: 'attachment', fileName: 'need-dup.pdf', mime: 'application/pdf', base64: sharedPdf.toString('base64') },
-      ],
-    });
-    expect(rBf.status, JSON.stringify(rBf.body)).toBe(200);
-    const bfRows = await ctx.sql<{ storage: string; hasContent: boolean; objectId: number }[]>`
+      // 补登多文件（含与 oa/erp 同字节的 sharedPdf + 重复附件同批去重）
+      const rBf = await api(ctx.app, clerk1, 'POST', `/api/gf/specials/${gfExtSpecialId}/backfill`, {
+        note: '补登证据',
+        files: [
+          { purpose: 'need', fileName: 'need.pdf', mime: 'application/pdf', base64: sharedPdf.toString('base64') },
+          { purpose: 'attachment', fileName: 'need-dup.pdf', mime: 'application/pdf', base64: sharedPdf.toString('base64') },
+        ],
+      });
+      expect(rBf.status, JSON.stringify(rBf.body)).toBe(200);
+      const bfRows = await ctx.sql<{ storage: string; hasContent: boolean; objectId: number }[]>`
       SELECT storage, content IS NOT NULL AS has_content, object_id FROM gf_files WHERE owner_id = ${gfExtSpecialId} AND purpose IN ('need', 'attachment')`;
-    expect(bfRows).toHaveLength(2);
-    expect(bfRows.every((r) => r.storage === 'external' && !r.hasContent)).toBe(true);
-    expect(Number(bfRows[0]!.objectId)).toBe(Number(bfRows[1]!.objectId));
+      expect(bfRows).toHaveLength(2);
+      expect(bfRows.every((r) => r.storage === 'external' && !r.hasContent)).toBe(true);
+      expect(Number(bfRows[0]!.objectId)).toBe(Number(bfRows[1]!.objectId));
 
-    // B4：三个安全域各有独立 blob_objects 行
-    const allB4 = await ctx.sql<{ domain: string }[]>`SELECT domain FROM blob_objects WHERE sha256 = ${sharedPdfSha} ORDER BY domain`;
-    expect(allB4.map((r) => r.domain)).toEqual(['erp', 'govflow', 'oa']);
+      // B4：三个安全域各有独立 blob_objects 行
+      const allB4 = await ctx.sql<{ domain: string }[]>`SELECT domain FROM blob_objects WHERE sha256 = ${sharedPdfSha} ORDER BY domain`;
+      expect(allB4.map((r) => r.domain)).toEqual(['erp', 'govflow', 'oa']);
 
-    // 4. 关掉 govflow 开关后：先鉴权再读盘（删掉物理文件测试：无权人 403 且不记 blob_read_failed；有权人 500 BLOB_MISSING 且记审计）
-    await setBlobOffloadMode(ctx.sql, null, 'off', ctx.ownerId, { domain: 'govflow' });
-    const shotKey = blobKey('govflow', sha(shotBuf));
-    const shotDiskPath = store.pathOf(shotKey);
-    const savedShotBytes = await fsReadFile(shotDiskPath);
-    await unlink(shotDiskPath);
+      // 4. 关掉 govflow 开关后：先鉴权再读盘（删掉物理文件测试：无权人 403 且不记 blob_read_failed；有权人 500 BLOB_MISSING 且记审计）
+      await setBlobOffloadMode(ctx.sql, null, 'off', ctx.ownerId, { domain: 'govflow' });
+      const shotKey = blobKey('govflow', sha(shotBuf));
+      const shotDiskPath = store.pathOf(shotKey);
+      const savedShotBytes = await fsReadFile(shotDiskPath);
+      await unlink(shotDiskPath);
 
-    const beforeAudits = (await ctx.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM audit_logs WHERE action = 'blob_read_failed' AND target_id = ${shotKey}`)[0]!.n;
-    expect((await rawGet(`/api/gf/files/${gfExtShotFileId}`, clerk2)).statusCode).toBe(403);
-    const afterUnauthAudits = (await ctx.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM audit_logs WHERE action = 'blob_read_failed' AND target_id = ${shotKey}`)[0]!.n;
-    expect(afterUnauthAudits).toBe(beforeAudits);
+      const beforeAudits = (await ctx.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM audit_logs WHERE action = 'blob_read_failed' AND target_id = ${shotKey}`)[0]!.n;
+      expect((await rawGet(`/api/gf/files/${gfExtShotFileId}`, clerk2)).statusCode).toBe(403);
+      const afterUnauthAudits = (await ctx.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM audit_logs WHERE action = 'blob_read_failed' AND target_id = ${shotKey}`)[0]!.n;
+      expect(afterUnauthAudits).toBe(beforeAudits);
 
-    const missingRes = await rawGet(`/api/gf/files/${gfExtShotFileId}`, clerk1);
-    expect(missingRes.statusCode).toBe(500);
-    expect(JSON.parse(missingRes.body).error.code).toBe('BLOB_MISSING');
-    const afterAuthAudits = (await ctx.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM audit_logs WHERE action = 'blob_read_failed' AND target_id = ${shotKey}`)[0]!.n;
-    expect(afterAuthAudits).toBe(beforeAudits + 1);
+      const missingRes = await rawGet(`/api/gf/files/${gfExtShotFileId}`, clerk1);
+      expect(missingRes.statusCode).toBe(500);
+      expect(JSON.parse(missingRes.body).error.code).toBe('BLOB_MISSING');
+      const afterAuthAudits = (await ctx.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM audit_logs WHERE action = 'blob_read_failed' AND target_id = ${shotKey}`)[0]!.n;
+      expect(afterAuthAudits).toBe(beforeAudits + 1);
 
-    // 放回文件后正常下载（响应头 attachment + nosniff）
-    await writeFile(shotDiskPath, savedShotBytes);
-    const okDl = await rawGet(`/api/gf/files/${gfExtShotFileId}`, clerk1);
-    expect(okDl.statusCode).toBe(200);
-    expect(okDl.headers['x-content-type-options']).toBe('nosniff');
-    expect(String(okDl.headers['content-disposition'])).toContain('attachment;');
-    expect(okDl.rawPayload.equals(shotBuf)).toBe(true);
+      // 放回文件后正常下载（响应头 attachment + nosniff）
+      await writeFile(shotDiskPath, savedShotBytes);
+      const okDl = await rawGet(`/api/gf/files/${gfExtShotFileId}`, clerk1);
+      expect(okDl.statusCode).toBe(200);
+      expect(okDl.headers['x-content-type-options']).toBe('nosniff');
+      expect(String(okDl.headers['content-disposition'])).toContain('attachment;');
+      expect(okDl.rawPayload.equals(shotBuf)).toBe(true);
 
-    // 5. yuzu_gf_files_guard 只追加守卫触发器：禁删、禁改业务列、禁伪造搬回字节
-    await expect(ctx.sql`DELETE FROM gf_files WHERE id = ${gfDbFileId}`).rejects.toThrow(/禁止删除/);
-    await expect(ctx.sql`UPDATE gf_files SET file_name = 'hack.png' WHERE id = ${gfDbFileId}`).rejects.toThrow(/禁止修改业务字段/);
-    await expect(ctx.sql`UPDATE gf_files SET storage = 'db', object_id = NULL, content = ${Buffer.alloc(shotBuf.length, 0x22)} WHERE id = ${gfExtShotFileId}`).rejects.toThrow(
-      /仅允许合法的存储位置搬运/,
-    );
-  });
+      // 5. yuzu_gf_files_guard 只追加守卫触发器：禁删、禁改业务列、禁伪造搬回字节
+      await expect(ctx.sql`DELETE FROM gf_files WHERE id = ${gfDbFileId}`).rejects.toThrow(/禁止删除/);
+      await expect(ctx.sql`UPDATE gf_files SET file_name = 'hack.png' WHERE id = ${gfDbFileId}`).rejects.toThrow(/禁止修改业务字段/);
+      await expect(ctx.sql`UPDATE gf_files SET storage = 'db', object_id = NULL, content = ${Buffer.alloc(shotBuf.length, 0x22)} WHERE id = ${gfExtShotFileId}`).rejects.toThrow(
+        /仅允许合法的存储位置搬运/,
+      );
+    });
+    await step('通用搬运器（回填断点续传 / 保留旧列 / 搬回）、S3 清单、S4 分域回退窗口与 797 拒退→回滚→重升', async () => {
+      // 1. 非 write 禁止回填
+      await expect(backfillDomainBlobs(ctx.sql, store, 'oa', { staffId: ctx.ownerId })).rejects.toMatchObject({ code: 'BLOB_MODE_NOT_WRITE' });
 
-  it('通用搬运器（回填断点续传 / 保留旧列 / 搬回）、S3 清单、S4 分域回退窗口与 797 拒退→回滚→重升', async () => {
-    // 1. 非 write 禁止回填
-    await expect(backfillDomainBlobs(ctx.sql, store, 'oa', { staffId: ctx.ownerId })).rejects.toMatchObject({ code: 'BLOB_MODE_NOT_WRITE' });
+      // 2. 分域开 write 并回填 oa / erp / govflow（支持 limit 断点续传，回填保留旧列 B13，搬完自动全量核对）
+      for (const domain of ['oa', 'erp', 'govflow'] as const) {
+        await setBlobOffloadMode(ctx.sql, store, 'write', ctx.ownerId, { domain });
+        const r1 = await backfillDomainBlobs(ctx.sql, store, domain, { staffId: ctx.ownerId, limit: 1 });
+        expect(r1.failed).toEqual([]);
+        expect(r1.moved).toBeGreaterThanOrEqual(1);
+        const r2 = await backfillDomainBlobs(ctx.sql, store, domain, { staffId: ctx.ownerId });
+        expect(r2.failed).toEqual([]);
+        expect(r2.remaining).toBe(0);
+        expect(r2.verify?.problems).toEqual([]);
+      }
 
-    // 2. 分域开 write 并回填 oa / erp / govflow（支持 limit 断点续传，回填保留旧列 B13，搬完自动全量核对）
-    for (const domain of ['oa', 'erp', 'govflow'] as const) {
-      await setBlobOffloadMode(ctx.sql, store, 'write', ctx.ownerId, { domain });
-      const r1 = await backfillDomainBlobs(ctx.sql, store, domain, { staffId: ctx.ownerId, limit: 1 });
-      expect(r1.failed).toEqual([]);
-      expect(r1.moved).toBeGreaterThanOrEqual(1);
-      const r2 = await backfillDomainBlobs(ctx.sql, store, domain, { staffId: ctx.ownerId });
-      expect(r2.failed).toEqual([]);
-      expect(r2.remaining).toBe(0);
-      expect(r2.verify?.problems).toEqual([]);
-    }
+      // 回填行旧列保留（B13）
+      const [oaBackfilled] = await ctx.sql<{ storage: string; hasData: boolean }[]>`SELECT storage, data IS NOT NULL AS has_data FROM oa_attachments WHERE id = ${oaDbId}`;
+      expect(oaBackfilled).toEqual({ storage: 'external', hasData: true });
+      const [erpBackfilled] = await ctx.sql<{ storage: string; hasData: boolean }[]>`SELECT storage, data IS NOT NULL AS has_data FROM erp_files WHERE id = ${erpDbFileId}`;
+      expect(erpBackfilled).toEqual({ storage: 'external', hasData: true });
+      const [gfBackfilled] = await ctx.sql<{ storage: string; hasContent: boolean }[]>`SELECT storage, content IS NOT NULL AS has_content FROM gf_files WHERE id = ${gfDbFileId}`;
+      expect(gfBackfilled).toEqual({ storage: 'external', hasContent: true });
 
-    // 回填行旧列保留（B13）
-    const [oaBackfilled] = await ctx.sql<{ storage: string; hasData: boolean }[]>`SELECT storage, data IS NOT NULL AS has_data FROM oa_attachments WHERE id = ${oaDbId}`;
-    expect(oaBackfilled).toEqual({ storage: 'external', hasData: true });
-    const [erpBackfilled] = await ctx.sql<{ storage: string; hasData: boolean }[]>`SELECT storage, data IS NOT NULL AS has_data FROM erp_files WHERE id = ${erpDbFileId}`;
-    expect(erpBackfilled).toEqual({ storage: 'external', hasData: true });
-    const [gfBackfilled] = await ctx.sql<{ storage: string; hasContent: boolean }[]>`SELECT storage, content IS NOT NULL AS has_content FROM gf_files WHERE id = ${gfDbFileId}`;
-    expect(gfBackfilled).toEqual({ storage: 'external', hasContent: true });
+      // blobSummary 统计与 S3 queryBlobManifestObjects 覆盖全部三域
+      const sum = await blobSummary(ctx.sql, ctx.config);
+      expect(sum.tables.oa.db).toBe(0);
+      expect(sum.tables.oa.external).toBeGreaterThanOrEqual(3);
+      expect(sum.tables.erp.db).toBe(0);
+      expect(sum.tables.erp.external).toBeGreaterThanOrEqual(4);
+      expect(sum.tables.govflow.db).toBe(0);
+      expect(sum.tables.govflow.external).toBeGreaterThanOrEqual(4);
 
-    // blobSummary 统计与 S3 queryBlobManifestObjects 覆盖全部三域
-    const sum = await blobSummary(ctx.sql, ctx.config);
-    expect(sum.tables.oa.db).toBe(0);
-    expect(sum.tables.oa.external).toBeGreaterThanOrEqual(3);
-    expect(sum.tables.erp.db).toBe(0);
-    expect(sum.tables.erp.external).toBeGreaterThanOrEqual(4);
-    expect(sum.tables.govflow.db).toBe(0);
-    expect(sum.tables.govflow.external).toBeGreaterThanOrEqual(4);
+      const manifestObjs = await queryBlobManifestObjects(ctx.sql);
+      const manifestDomains = new Set(manifestObjs.map((o) => o.domain));
+      expect(manifestDomains.has('oa')).toBe(true);
+      expect(manifestDomains.has('erp')).toBe(true);
+      expect(manifestDomains.has('govflow')).toBe(true);
 
-    const manifestObjs = await queryBlobManifestObjects(ctx.sql);
-    const manifestDomains = new Set(manifestObjs.map((o) => o.domain));
-    expect(manifestDomains.has('oa')).toBe(true);
-    expect(manifestDomains.has('erp')).toBe(true);
-    expect(manifestDomains.has('govflow')).toBe(true);
+      // 3. S4 GC：业务引用全受保护；单独切 oa 开关只触发 oa 的 30 天回退窗口，不影响 erp 未引用对象
+      await setBlobGcSettings(ctx.sql, store, { enabled: false, rollbackWindowDays: 30 }, ctx.ownerId);
+      const unrefOa = Buffer.from('unref-oa-s6-test');
+      const unrefErp = Buffer.from('unref-erp-s6-test');
+      await store.put('oa', sha(unrefOa), unrefOa, unrefOa.length);
+      await store.put('erp', sha(unrefErp), unrefErp, unrefErp.length);
+      await ctx.sql`INSERT INTO blob_objects (domain, key, sha256, size_bytes) VALUES ('oa', ${blobKey('oa', sha(unrefOa))}, ${sha(unrefOa)}, ${unrefOa.length})`;
+      await ctx.sql`INSERT INTO blob_objects (domain, key, sha256, size_bytes) VALUES ('erp', ${blobKey('erp', sha(unrefErp))}, ${sha(unrefErp)}, ${unrefErp.length})`;
 
-    // 3. S4 GC：业务引用全受保护；单独切 oa 开关只触发 oa 的 30 天回退窗口，不影响 erp 未引用对象
-    await setBlobGcSettings(ctx.sql, store, { enabled: false, rollbackWindowDays: 30 }, ctx.ownerId);
-    const unrefOa = Buffer.from('unref-oa-s6-test');
-    const unrefErp = Buffer.from('unref-erp-s6-test');
-    await store.put('oa', sha(unrefOa), unrefOa, unrefOa.length);
-    await store.put('erp', sha(unrefErp), unrefErp, unrefErp.length);
-    await ctx.sql`INSERT INTO blob_objects (domain, key, sha256, size_bytes) VALUES ('oa', ${blobKey('oa', sha(unrefOa))}, ${sha(unrefOa)}, ${unrefOa.length})`;
-    await ctx.sql`INSERT INTO blob_objects (domain, key, sha256, size_bytes) VALUES ('erp', ${blobKey('erp', sha(unrefErp))}, ${sha(unrefErp)}, ${unrefErp.length})`;
-
-    const future = new Date(Date.now() + 35 * 86400_000);
-    // 模拟 35 天后单独切换 oa 域开关（此时 erp 已过 30 天窗口，oa 仍在窗口内）
-    await ctx.sql`
+      const future = new Date(Date.now() + 35 * 86400_000);
+      // 模拟 35 天后单独切换 oa 域开关（此时 erp 已过 30 天窗口，oa 仍在窗口内）
+      await ctx.sql`
       INSERT INTO audit_logs (staff_id, action, target_type, detail, created_at)
       VALUES (${ctx.ownerId}, 'settings_updated', 'settings', ${ctx.sql.json({ key: 'blob_offload', domain: 'oa', before: { mode: 'write' }, after: { mode: 'read' } })}, ${new Date(future.getTime() - 2 * 86400_000)})`;
-    const gcReport = await runBlobGc(ctx.sql, store, { dryRun: true, now: future, staffId: ctx.ownerId });
-    expect(gcReport.skipped.find((s) => s.key === blobKey('oa', sha(unrefOa)))?.reason).toBe('in_rollback_window');
-    expect(gcReport.wouldQuarantine.some((w) => w.key === blobKey('erp', sha(unrefErp)))).toBe(true);
-    expect(gcReport.skipped.find((s) => s.key === blobKey('erp', sharedPdfSha))?.reason).toBe('referenced');
+      const gcReport = await runBlobGc(ctx.sql, store, { dryRun: true, now: future, staffId: ctx.ownerId });
+      expect(gcReport.skipped.find((s) => s.key === blobKey('oa', sha(unrefOa)))?.reason).toBe('in_rollback_window');
+      expect(gcReport.wouldQuarantine.some((w) => w.key === blobKey('erp', sha(unrefErp)))).toBe(true);
+      expect(gcReport.skipped.find((s) => s.key === blobKey('erp', sharedPdfSha))?.reason).toBe('referenced');
 
-    // 4. write 状态下禁止搬回
-    await expect(pullBackDomainBlobs(ctx.sql, store, 'erp', { staffId: ctx.ownerId })).rejects.toMatchObject({ code: 'BLOB_MODE_IS_WRITE' });
+      // 4. write 状态下禁止搬回
+      await expect(pullBackDomainBlobs(ctx.sql, store, 'erp', { staffId: ctx.ownerId })).rejects.toMatchObject({ code: 'BLOB_MODE_IS_WRITE' });
 
-    // 5. 仍有 external 行时，回滚脚本 797 拒绝执行
-    const downSql = await fsReadFile(ROLLBACK_797, 'utf8');
-    await expect(single.unsafe(downSql)).rejects.toThrow(/先 blob-pull-back/);
-    await single`ROLLBACK`.catch(() => undefined);
+      // 5. 仍有 external 行时，回滚脚本 797 拒绝执行
+      const downSql = await fsReadFile(ROLLBACK_797, 'utf8');
+      await expect(single.unsafe(downSql)).rejects.toThrow(/先 blob-pull-back/);
+      await single`ROLLBACK`.catch(() => undefined);
 
-    // 6. 切 read/off 后搬回：验证库内旧副本完好时不传 store（store=null）也能搬回
-    await setBlobOffloadMode(ctx.sql, null, 'off', ctx.ownerId, { domain: 'oa' });
-    const oaNoStore = await pullBackDomainBlobs(ctx.sql, null, 'oa', { staffId: ctx.ownerId });
-    expect(oaNoStore.moved).toBeGreaterThanOrEqual(1); // oaDbId 原副本在库里，无卷直接搬回
-    expect(oaNoStore.failed.some((f) => f.code === 'BLOB_STORE_UNAVAILABLE')).toBe(true); // 新写 data=NULL 的需挂卷
+      // 6. 切 read/off 后搬回：验证库内旧副本完好时不传 store（store=null）也能搬回
+      await setBlobOffloadMode(ctx.sql, null, 'off', ctx.ownerId, { domain: 'oa' });
+      const oaNoStore = await pullBackDomainBlobs(ctx.sql, null, 'oa', { staffId: ctx.ownerId });
+      expect(oaNoStore.moved).toBeGreaterThanOrEqual(1); // oaDbId 原副本在库里，无卷直接搬回
+      expect(oaNoStore.failed.some((f) => f.code === 'BLOB_STORE_UNAVAILABLE')).toBe(true); // 新写 data=NULL 的需挂卷
 
-    // 挂卷补搬全部三域（erp / gf 的 trigger 会用 PG 内置 sha256() 复核搬回字节）
-    const oaRest = await pullBackDomainBlobs(ctx.sql, store, 'oa', { staffId: ctx.ownerId });
-    expect(oaRest.failed).toEqual([]);
-    expect(oaRest.remaining).toBe(0);
+      // 挂卷补搬全部三域（erp / gf 的 trigger 会用 PG 内置 sha256() 复核搬回字节）
+      const oaRest = await pullBackDomainBlobs(ctx.sql, store, 'oa', { staffId: ctx.ownerId });
+      expect(oaRest.failed).toEqual([]);
+      expect(oaRest.remaining).toBe(0);
 
-    for (const domain of ['erp', 'govflow'] as const) {
-      await setBlobOffloadMode(ctx.sql, null, 'off', ctx.ownerId, { domain });
-      const pb = await pullBackDomainBlobs(ctx.sql, store, domain, { staffId: ctx.ownerId });
-      expect(pb.failed).toEqual([]);
-      expect(pb.remaining).toBe(0);
-    }
+      for (const domain of ['erp', 'govflow'] as const) {
+        await setBlobOffloadMode(ctx.sql, null, 'off', ctx.ownerId, { domain });
+        const pb = await pullBackDomainBlobs(ctx.sql, store, domain, { staffId: ctx.ownerId });
+        expect(pb.failed).toEqual([]);
+        expect(pb.remaining).toBe(0);
+      }
 
-    // 保留一个顶层 mode=read 验证 797 回滚只清 oa/erp/govflow，不动顶层 mode
-    await setBlobOffloadMode(ctx.sql, store, 'read', ctx.ownerId);
+      // 保留一个顶层 mode=read 验证 797 回滚只清 oa/erp/govflow，不动顶层 mode
+      await setBlobOffloadMode(ctx.sql, store, 'read', ctx.ownerId);
 
-    // 7. 全部搬回后先回滚 799 再执行 797 回滚脚本成功；旧列恢复 NOT NULL 与 yuzu_forbid_mutation()，数据完好
-    await single.unsafe(await fsReadFile(ROLLBACK_799, 'utf8'));
-    await single.unsafe(downSql);
-    const leftCols = await ctx.sql<{ tableName: string; columnName: string }[]>`
+      // 7. 全部搬回后先回滚 799 再执行 797 回滚脚本成功；旧列恢复 NOT NULL 与 yuzu_forbid_mutation()，数据完好
+      await single.unsafe(await fsReadFile(ROLLBACK_799, 'utf8'));
+      await single.unsafe(downSql);
+      const leftCols = await ctx.sql<{ tableName: string; columnName: string }[]>`
       SELECT table_name, column_name FROM information_schema.columns
       WHERE table_schema = 'public' AND table_name IN ('oa_attachments', 'erp_files', 'gf_files') AND column_name IN ('storage', 'object_id')`;
-    expect(leftCols).toEqual([]);
-    const [settingAfter] = await ctx.sql<{ value: { mode: string; domains?: unknown } }[]>`SELECT value FROM settings WHERE key = 'blob_offload'`;
-    expect(settingAfter?.value).toEqual({ mode: 'read' });
-    const [restoredPdf] = await ctx.sql<{ data: Buffer }[]>`SELECT data FROM erp_files WHERE id = ${erpExtFileId}`;
-    expect(restoredPdf!.data.equals(sharedPdf)).toBe(true);
-    await expect(ctx.sql`DELETE FROM erp_files WHERE id = ${erpExtFileId}`).rejects.toThrow();
+      expect(leftCols).toEqual([]);
+      const [settingAfter] = await ctx.sql<{ value: { mode: string; domains?: unknown } }[]>`SELECT value FROM settings WHERE key = 'blob_offload'`;
+      expect(settingAfter?.value).toEqual({ mode: 'read' });
+      const [restoredPdf] = await ctx.sql<{ data: Buffer }[]>`SELECT data FROM erp_files WHERE id = ${erpExtFileId}`;
+      expect(restoredPdf!.data.equals(sharedPdf)).toBe(true);
+      await expect(ctx.sql`DELETE FROM erp_files WHERE id = ${erpExtFileId}`).rejects.toThrow();
 
-    // 8. 重新升级 797 干净通过，接口照常可读
-    await migrate(ctx.sql);
-    const dlAfter = await rawGet(`/api/inventory/supplier-contract-files/${erpExtContractFileId}/download`, ctx.owner);
-    expect(dlAfter.statusCode).toBe(200);
-    expect(dlAfter.rawPayload.equals(sharedPdf)).toBe(true);
+      // 8. 重新升级 797 干净通过，接口照常可读
+      await migrate(ctx.sql);
+      const dlAfter = await rawGet(`/api/inventory/supplier-contract-files/${erpExtContractFileId}/download`, ctx.owner);
+      expect(dlAfter.statusCode).toBe(200);
+      expect(dlAfter.rawPayload.equals(sharedPdf)).toBe(true);
+    });
   });
 });

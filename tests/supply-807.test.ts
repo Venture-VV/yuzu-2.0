@@ -10,6 +10,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { todayIn } from '../src/server/modules/inventory/common';
 import { createStaff } from '../src/server/modules/staff';
 import { seedInventoryDemo } from '../src/server/seed-inventory';
@@ -107,9 +108,9 @@ describe('计算', () => {
   });
 });
 
-describe('2.1 供应商准入与证照', () => {
+test('2.1 供应商准入与证照', async ({ step }) => {
   let sid: number;
-  it('新建是待准入；没有没过期的营业执照不能准入；证照不能删，撤下写原因；暂停写原因；到期提醒', async () => {
+  await step('新建是待准入；没有没过期的营业执照不能准入；证照不能删，撤下写原因；暂停写原因；到期提醒', async () => {
     sid = await newSupplier('S807A', '准入测试供应商');
     const list = (await api(ctx.app, ctx.owner, 'GET', '/api/inventory/suppliers?all=1')).body as { id: number; admission: string; licenseDue: string | null }[];
     expect(list.find((s) => s.id === sid)).toMatchObject({ admission: 'pending', licenseDue: null });
@@ -160,8 +161,7 @@ describe('2.1 供应商准入与证照', () => {
     const suspended = await ok(api(ctx.app, mgr, 'POST', `/api/inventory/suppliers/${sid}/admission`, { action: 'suspend', note: '质量问题待整改' }), 200);
     expect(suspended.admission).toBe('suspended');
   });
-
-  it('打开「只能给已准入的供应商」后，暂停的供应商采购单提交被拒；关着照常', async () => {
+  await step('打开「只能给已准入的供应商」后，暂停的供应商采购单提交被拒；关着照常', async () => {
     const draft = async () =>
       (
         await ok(
@@ -333,10 +333,10 @@ describe('2.4 久未出库与周转', () => {
   });
 });
 
-describe('2.5 验收标准模板与不合格挂起付款；A4 合同扫描件 PDF', () => {
+test('2.5 验收标准模板与不合格挂起付款；A4 合同扫描件 PDF', async ({ step }) => {
   let contract: ContractDetail;
   const allPass = () => LEGAL_ITEM_KEYS.map((key) => ({ key, verdict: 'pass', note: '' }));
-  it('模板：新建、名称不重复、修改带版本号；起草合同选模板，逐条标准写进合同', async () => {
+  await step('模板：新建、名称不重复、修改带版本号；起草合同选模板，逐条标准写进合同', async () => {
     const list = await ok(api(ctx.app, buyer, 'POST', '/api/erp/contracts/acceptance-templates', { name: '布草到货验收', items: ['规格与样品一致', '洗涤 3 次不褪色'] }));
     const t = list.find((x: { name: string }) => x.name === '布草到货验收');
     expect(t.items).toHaveLength(2);
@@ -387,8 +387,7 @@ describe('2.5 验收标准模板与不合格挂起付款；A4 合同扫描件 PD
     c = (await api(ctx.app, buyer, 'GET', `/api/erp/contracts/${c.id}`)).body;
     contract = await ok(api(ctx.app, buyer, 'POST', `/api/erp/contracts/${c.id}/sign`, { version: c.version, signedOn: today, ourSignatory: '林岚', theirSignatory: '王经理' }), 200);
   });
-
-  it('逐条验收：有一条不合格整次不合格；不合格时付款申请被拒（ACCEPTANCE_HOLD），开关关掉照常；重新验收合格解除', async () => {
+  await step('逐条验收：有一条不合格整次不合格；不合格时付款申请被拒（ACCEPTANCE_HOLD），开关关掉照常；重新验收合格解除', async () => {
     const accept = (body: Record<string, unknown>) =>
       api(ctx.app, buyer, 'POST', `/api/erp/contracts/${contract.id}/acceptances`, { clientKey: randomUUID(), acceptedOn: today, signer: '仓库经办', ...body });
     const items = (fails: number[]) => contract.content.acceptance.items.map((item, i) => ({ item, pass: !fails.includes(i) }));
@@ -455,8 +454,7 @@ describe('2.5 验收标准模板与不合格挂起付款；A4 合同扫描件 PD
     // 逐条结果不能改
     await expect(ctx.sql`UPDATE contract_acceptances SET items = '[]'::jsonb WHERE contract_id = ${contract.id}`).rejects.toThrow(/不能改/);
   });
-
-  it('合同扫描件可以传 PDF；打开是 PDF', async () => {
+  await step('合同扫描件可以传 PDF；打开是 PDF', async () => {
     const d = await ok(api(ctx.app, buyer, 'POST', `/api/erp/contracts/${contract.id}/files`, { name: '合同全文', mime: 'application/pdf', data: PDF }));
     const f = (d as ContractDetail).files.find((x) => x.kind === 'pdf')!;
     expect(f).toMatchObject({ kind: 'pdf', name: '合同全文', imageId: null });

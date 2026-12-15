@@ -5,7 +5,8 @@
 // 拦的是：平板下的单只记了账、厨房没出单（客人点了菜没人做）。全部是合成数据。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import type { DiningZonesAdmin } from '../src/shared/dining';
 import type { EmenuAdmin } from '../src/shared/emenu';
 import { startMockPrinter, type MockPrinter } from '../src/server/devices/mock-printer';
@@ -111,8 +112,8 @@ afterAll(async () => {
   await ctx?.close();
 });
 
-describe('平板下的单厨房出单', () => {
-  it('刷手牌下的单：登记了中厨的厨房单，派发以后打出来，单上有菜、份数、桌号', async () => {
+test('平板下的单厨房出单', async ({ step }) => {
+  await step('刷手牌下的单：登记了中厨的厨房单，派发以后打出来，单上有菜、份数、桌号', async () => {
     const h0 = hot.texts().length;
     const r = await tabletOrder({ table: 'P1', tag: 'K001', lines: [{ itemId: item['小炒肉']!, quantity: 2 }], total: 11600 });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
@@ -124,8 +125,7 @@ describe('平板下的单厨房出单', () => {
     expect(out).toHaveLength(1);
     for (const s of ['中厨', '小炒肉', '×2', 'P1 桌 · 手牌 K001']) expect(out[0], s).toContain(s);
   });
-
-  it('只填桌号（自助区）下的单：一样登记、打出来', async () => {
+  await step('只填桌号（自助区）下的单：一样登记、打出来', async () => {
     const h0 = hot.texts().length;
     const r = await tabletOrder({ table: 'Z1', lines: [{ itemId: item['清蒸鱼']!, quantity: 1 }], total: 8800 });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
@@ -137,8 +137,7 @@ describe('平板下的单厨房出单', () => {
     expect(out).toHaveLength(1);
     for (const s of ['清蒸鱼', 'Z1']) expect(out[0], s).toContain(s);
   });
-
-  it('打印机离线：平板照样下成，厨房单留着；打印机恢复以后补打出来', async () => {
+  await step('打印机离线：平板照样下成，厨房单留着；打印机恢复以后补打出来', async () => {
     const port = hot.port;
     await hot.close();
     await checkDevicesOnce(ctx);

@@ -8,6 +8,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import type { PurchaseRequest, RequestsList } from '../src/shared/requests';
 import { requestStatusLabel } from '../src/shared/requests';
 import type { PurchaseFlow } from '../src/shared/purchase-flow';
@@ -94,8 +95,8 @@ beforeAll(async () => {
 }, 120_000);
 afterAll(async () => ctx.close());
 
-describe('什么时候核库（CK13）', () => {
-  it('选了物料、总仓有货的进待核库；标了急的、手填新品、总仓没货的、开关关着的直接待审核；总仓结存部门也看得到', async () => {
+test('什么时候核库（CK13）', async ({ step }) => {
+  await step('选了物料、总仓有货的进待核库；标了急的、手填新品、总仓没货的、开关关着的直接待审核；总仓结存部门也看得到', async () => {
     const r = await submit([{ materialId: mats.A.id, name: mats.A.name, qtyMilli: q(2), unit: '箱' }]);
     expect(r).toMatchObject({ status: 'submitted', stockCheck: 'pending', canStockCheck: false, canAnswerSubstitute: false });
     expect(r.stockCheckSince).not.toBeNull();
@@ -113,8 +114,7 @@ describe('什么时候核库（CK13）', () => {
     expect((await submit([{ materialId: mats.A.id, name: mats.A.name, qtyMilli: q(2), unit: '箱' }])).stockCheck).toBe('skipped');
     await setRules({ stockCheckEnabled: true });
   });
-
-  it('要主管确认的：主管确认以后才进待核库', async () => {
+  await step('要主管确认的：主管确认以后才进待核库', async () => {
     const [dept] = (await api(ctx.app, ctx.owner, 'GET', '/api/inventory/departments?all=1')).body.filter((d: { id: number }) => d.id === deptId);
     const headId = await createStaff(ctx.sql, { username: 'sc_head', displayName: '前厅主管', role: 'backoffice', duties: ['request'], password: PASSWORD, mustChangePassword: false });
     await ok(api(ctx.app, ctx.owner, 'PUT', `/api/inventory/departments/${deptId}`, { name: dept.name, active: true, sortOrder: dept.sortOrder, headId }));
@@ -131,8 +131,7 @@ describe('什么时候核库（CK13）', () => {
       await ok(api(ctx.app, ctx.owner, 'PUT', `/api/inventory/departments/${deptId}`, { name: dept.name, active: true, sortOrder: dept.sortOrder, headId: null }));
     }
   });
-
-  it('核库没完：采购通过、退回都拦，待审核里没有、待核库里有；库管、采购看得到（别的部门的也看得到）、核得了，部门申购核不了；待办数', async () => {
+  await step('核库没完：采购通过、退回都拦，待审核里没有、待核库里有；库管、采购看得到（别的部门的也看得到）、核得了，部门申购核不了；待办数', async () => {
     const r = await submit([{ materialId: mats.A.id, name: mats.A.name, qtyMilli: q(1), unit: '箱' }]);
     expect((await act(buyer, r.id, 'approve')).body.error.code).toBe('STOCK_CHECK_PENDING');
     expect((await act(buyer, r.id, 'return', { reason: '先退回' })).body.error.code).toBe('STOCK_CHECK_PENDING');
@@ -149,8 +148,7 @@ describe('什么时候核库（CK13）', () => {
     expect((await api(ctx.app, other, 'GET', `/api/erp/requests/${r.id}`)).status).toBe(404);
     expect((await ok<{ stockChecks: number }>(api(ctx.app, keeper, 'GET', '/api/inventory/supply-todo'))).stockChecks).toBeGreaterThanOrEqual(1);
   });
-
-  it('导出与列表同一个筛选：stock=open 只导核库没完的，status=submitted 不含核库没完的（Codex 审查 b3ca67a）', async () => {
+  await step('导出与列表同一个筛选：stock=open 只导核库没完的，status=submitted 不含核库没完的（Codex 审查 b3ca67a）', async () => {
     const open = await submit([{ materialId: mats.A.id, name: mats.A.name, qtyMilli: q(1), unit: '箱' }]);
     const skipped = await submit([{ materialId: mats.A.id, name: mats.A.name, qtyMilli: q(1), unit: '箱' }], { priority: 'urgent' });
     expect([open.stockCheck, skipped.stockCheck]).toEqual(['pending', 'skipped']);
@@ -171,8 +169,8 @@ describe('什么时候核库（CK13）', () => {
   });
 });
 
-describe('库管核库（CK14）', () => {
-  it('领用（按采购单位只领一部分）、整行领用、转采购：开一张部门领料单马上生效，剩下的进采购审核；待转采购单默认买剩下的，整行领用的不能再转采购单', async () => {
+test('库管核库（CK14）', async ({ step }) => {
+  await step('领用（按采购单位只领一部分）、整行领用、转采购：开一张部门领料单马上生效，剩下的进采购审核；待转采购单默认买剩下的，整行领用的不能再转采购单', async () => {
     const r = await submit([
       { materialId: mats.A.id, name: mats.A.name, qtyMilli: q(3), unit: '箱' },
       { materialId: mats.B.id, name: mats.B.name, qtyMilli: q(4), unit: '瓶' },
@@ -232,8 +230,7 @@ describe('库管核库（CK14）', () => {
     });
     expect(po2.status, JSON.stringify(po2.body)).toBe(201);
   });
-
-  it('全部领用：变成「已转领用」，不再进采购，不能再改；单位换算不了的整行领用、按库存单位填；流程结束', async () => {
+  await step('全部领用：变成「已转领用」，不再进采购，不能再改；单位换算不了的整行领用、按库存单位填；流程结束', async () => {
     const r = await submit([
       { materialId: mats.B.id, name: mats.B.name, qtyMilli: q(2), unit: '瓶' },
       { materialId: mats.B.id, name: '洗手液（按盒）', qtyMilli: q(1), unit: '盒' },
@@ -260,8 +257,7 @@ describe('库管核库（CK14）', () => {
     expect(flow.end).toBe('done');
     expect(flow.endText).toContain('领用');
   });
-
-  it('校验：每一行都要选；领的不超过申请数量与总仓结存；替代要换一种物料；手填新品不核', async () => {
+  await step('校验：每一行都要选；领的不超过申请数量与总仓结存；替代要换一种物料；手填新品不核', async () => {
     const r = await submit([
       { materialId: mats.A.id, name: mats.A.name, qtyMilli: q(1), unit: '箱' },
       { materialId: mats.B.id, name: mats.B.name, qtyMilli: q(500), unit: '瓶' },
@@ -277,8 +273,8 @@ describe('库管核库（CK14）', () => {
   });
 });
 
-describe('部门答复替代（CK15）', () => {
-  it('同意：按提议开领料单（经办人记提议的库管）；不用：照原来买；都答复以后进采购审核；别的部门、采购答复不了', async () => {
+test('部门答复替代（CK15）', async ({ step }) => {
+  await step('同意：按提议开领料单（经办人记提议的库管）；不用：照原来买；都答复以后进采购审核；别的部门、采购答复不了', async () => {
     const r = await submit([
       { materialId: mats.A.id, name: mats.A.name, qtyMilli: q(1), unit: '箱' },
       { materialId: mats.B.id, name: mats.B.name, qtyMilli: q(1), unit: '瓶' },
@@ -321,8 +317,7 @@ describe('部门答复替代（CK15）', () => {
     expect(no.request.lines[0]!.progress.state).toBe('issued');
     await ok(act(buyer, r.id, 'approve'));
   });
-
-  it('同意时总仓不够了：这一行改成转采购（结果写原因），需求单照常往下走', async () => {
+  await step('同意时总仓不够了：这一行改成转采购（结果写原因），需求单照常往下走', async () => {
     const r = await submit([{ materialId: mats.A.id, name: mats.A.name, qtyMilli: q(1), unit: '箱' }]);
     await ok(check(r.id, [{ lineId: r.lines[0]!.id, decision: 'substitute', materialId: mats.S.id, qtyMilli: q(20) }]));
     // 别的领用先把替代品领到只剩 5 包
@@ -378,8 +373,8 @@ describe('操作编号', () => {
   });
 });
 
-describe('超时、修改、退回、撤回、冲销', () => {
-  it('超过核库时限没核完的转采购（系统记一笔），替代没答复的照原来买', async () => {
+test('超时、修改、退回、撤回、冲销', async ({ step }) => {
+  await step('超过核库时限没核完的转采购（系统记一笔），替代没答复的照原来买', async () => {
     const r = await submit([{ materialId: mats.B.id, name: mats.B.name, qtyMilli: q(1), unit: '瓶' }]);
     await ctx.sql`UPDATE purchase_requests SET stock_check_since = now() - interval '25 hours' WHERE id = ${r.id}`;
     const s = await submit([{ materialId: mats.A.id, name: mats.A.name, qtyMilli: q(1), unit: '箱' }]);
@@ -398,8 +393,7 @@ describe('超时、修改、退回、撤回、冲销', () => {
     // 再跑一次什么都不做
     expect(await sweepStockChecks({ sql: ctx.sql })).toEqual({ timedOut: 0, expired: 0 });
   });
-
-  it('待核库、待确认替代时提单人改了：核库结果清掉、重新进待核库；领用过的不能改、不能退回修改（可以不采购）；撤回时收掉核库', async () => {
+  await step('待核库、待确认替代时提单人改了：核库结果清掉、重新进待核库；领用过的不能改、不能退回修改（可以不采购）；撤回时收掉核库', async () => {
     const r = await submit([{ materialId: mats.A.id, name: mats.A.name, qtyMilli: q(1), unit: '箱' }]);
     await ok(check(r.id, [{ lineId: r.lines[0]!.id, decision: 'substitute', materialId: mats.S.id, qtyMilli: q(1) }]));
     const edited = await ok<PurchaseRequest>(
@@ -429,8 +423,7 @@ describe('超时、修改、退回、撤回、冲销', () => {
     expect(dc).toMatchObject({ status: 'cancelled', stockCheck: 'done' });
     expect(dc.lines[0]!.stock!.substitute!.state).toBe('expired');
   });
-
-  it('领料单冲销了：这一行不再算领用，转采购单照原来的数量；需求单上写着冲销了；已领用的核库结果数据库不让改', async () => {
+  await step('领料单冲销了：这一行不再算领用，转采购单照原来的数量；需求单上写着冲销了；已领用的核库结果数据库不让改', async () => {
     const r = await submit([{ materialId: mats.A.id, name: mats.A.name, qtyMilli: q(2), unit: '箱' }]);
     const done = (await ok<{ request: PurchaseRequest }>(check(r.id, [{ lineId: r.lines[0]!.id, decision: 'issue', qtyMilli: q(1) }]))).request;
     await ok(act(buyer, r.id, 'approve'));
@@ -443,8 +436,7 @@ describe('超时、修改、退回、撤回、冲销', () => {
     await expect(ctx.sql`UPDATE request_line_stock SET issued_qty_milli = 0 WHERE request_line_id = ${r.lines[0]!.id}`).rejects.toThrow(/已经从库存领用/);
     await expect(ctx.sql`DELETE FROM purchase_request_lines WHERE id = ${r.lines[0]!.id}`).rejects.toThrow();
   });
-
-  it('等部门确认替代时先领用的那张领料单冲销了：同意最后一个替代以后不算全部领用，照常进采购审核（Codex 审查 b3ca67a）', async () => {
+  await step('等部门确认替代时先领用的那张领料单冲销了：同意最后一个替代以后不算全部领用，照常进采购审核（Codex 审查 b3ca67a）', async () => {
     const r = await submit([
       { materialId: mats.B.id, name: mats.B.name, qtyMilli: q(1), unit: '瓶' },
       { materialId: mats.A.id, name: mats.A.name, qtyMilli: q(1), unit: '箱' },

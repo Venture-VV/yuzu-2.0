@@ -2,7 +2,8 @@
 // 台账模板与一键导入：预览逐行核对、合单与拆单、整份不写、同一份文件只能导入一次、结果待确认。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import { todayIn } from '../src/server/modules/inventory/common';
 import { docRequestHashesOf } from '../src/server/modules/inventory/docs';
 import { seedInventoryDemo } from '../src/server/seed-inventory';
@@ -57,8 +58,8 @@ beforeAll(async () => {
 }, 120_000);
 afterAll(async () => ctx.close());
 
-describe('库管入库', () => {
-  it('8.2.6 补丁前写进库的原请求摘要（带为 0 的待判）：原样重提照样认出原单，不报操作编号冲突（Codex 审查 #58）', async () => {
+test('库管入库', async ({ step }) => {
+  await step('8.2.6 补丁前写进库的原请求摘要（带为 0 的待判）：原样重提照样认出原单，不报操作编号冲突（Codex 审查 #58）', async () => {
     const raw = {
       clientKey: randomUUID(),
       docType: 'receipt',
@@ -87,8 +88,7 @@ describe('库管入库', () => {
     const changed = await api(ctx.app, keeper, 'POST', '/api/inventory/docs', { ...raw, lines: [{ ...raw.lines[0], deliveredMilli: q(2), acceptedMilli: q(2) }] });
     expect(changed.body.error.code).toBe('IDEMPOTENCY_CONFLICT');
   });
-
-  it('不选采购单也能收货：确认入库、进总仓、算成本；现付供应商不记应付、挂账的记应付', async () => {
+  await step('不选采购单也能收货：确认入库、进总仓、算成本；现付供应商不记应付、挂账的记应付', async () => {
     const before = await stock(mat.id);
     const r = await direct();
     expect(r.status, JSON.stringify(r.body)).toBe(201);
@@ -103,8 +103,7 @@ describe('库管入库', () => {
     const list = (await api(ctx.app, keeper, 'GET', '/api/inventory/docs?type=receipt')).body;
     expect(list.find((d: { id: number }) => d.id === r.body.doc.id)).toMatchObject({ direct: true });
   });
-
-  it('其余与收货一样：不带单价的按物料参考价、不能选采购单、不是急采；不标库管入库照旧要采购单', async () => {
+  await step('其余与收货一样：不带单价的按物料参考价、不能选采购单、不是急采；不标库管入库照旧要采购单', async () => {
     // 店主 2026-12-13（docs/ERP_SUPPLY_1209.md 第 22 节）：登记收货的页面不填单价，没带的按物料参考价（原来断言没带单价 400）；存成草稿，不动库存
     const noPrice = await direct({ action: 'save', lines: [{ materialId: mat.id, deliveredMilli: q(1), acceptedMilli: q(1) }] });
     expect(noPrice.status, JSON.stringify(noPrice.body)).toBe(201);
@@ -122,8 +121,7 @@ describe('库管入库', () => {
     // 采购经办（没有收货权限）登记不了
     expect((await direct({}, buyer)).status).toBe(403);
   });
-
-  it('草稿能改，但库管入库与按采购单收货不能互相改', async () => {
+  await step('草稿能改，但库管入库与按采购单收货不能互相改', async () => {
     const draft = await direct({ action: 'save' });
     expect(draft.body.doc).toMatchObject({ status: 'draft', direct: true });
     const put = (body: Record<string, unknown>) =>
@@ -140,8 +138,7 @@ describe('库管入库', () => {
     expect(done).toMatchObject({ status: 'confirmed', direct: true, amountCents: null });
     expect((await api(ctx.app, buyer, 'GET', `/api/inventory/docs/${done.id}`)).body.amountCents).toBe(4000 / (mat.purchaseFactorMilli / 1000));
   });
-
-  it('补采购单：补单只挂上采购单，不再入库', async () => {
+  await step('补采购单：补单只挂上采购单，不再入库', async () => {
     const r = await direct({ lines: [{ materialId: mat.id, deliveredMilli: mat.purchaseFactorMilli * 2, acceptedMilli: mat.purchaseFactorMilli * 2 }] });
     const before = await stock(mat.id);
     const bf = await api(ctx.app, buyer, 'POST', '/api/purchase-orders/backfill', { receiptDocId: r.body.doc.id, clientKey: randomUUID() });
@@ -152,8 +149,7 @@ describe('库管入库', () => {
     expect(doc).toMatchObject({ direct: true, noPo: true, purchaseOrder: { id: po.id } });
     expect(await stock(mat.id)).toBe(before);
   });
-
-  it('库存设置里关掉以后不能用；自检「收货都有采购单」放过库管入库', async () => {
+  await step('库存设置里关掉以后不能用；自检「收货都有采购单」放过库管入库', async () => {
     const settings = (await api(ctx.app, boss, 'GET', '/api/inventory/settings')).body;
     expect(settings.directReceipt).toBe(true);
     const off = await api(ctx.app, boss, 'PUT', '/api/inventory/settings', { ...settings, directReceipt: false });
@@ -168,15 +164,14 @@ describe('库管入库', () => {
   });
 });
 
-describe('库管入库台账：模板与一键导入', () => {
-  it('8.1.20 起旧模板停用：下载返回 410，指向新的出入库台账模板（LD9）', async () => {
+test('库管入库台账：模板与一键导入', async ({ step }) => {
+  await step('8.1.20 起旧模板停用：下载返回 410，指向新的出入库台账模板（LD9）', async () => {
     const res = await ctx.app.inject({ method: 'GET', url: '/api/inventory/direct-receipts/template', headers: { cookie: keeper } });
     expect(res.statusCode).toBe(410);
     expect(res.json().error.code).toBe('TEMPLATE_RETIRED');
     expect((await api(ctx.app, buyer, 'GET', '/api/inventory/direct-receipts/template')).status).toBe(403);
   });
-
-  it('预览逐行核对：有问题的标出来、不能导入；改好以后按日期 + 供应商 + 分组合单，一次确认入库', async () => {
+  await step('预览逐行核对：有问题的标出来、不能导入；改好以后按日期 + 供应商 + 分组合单，一次确认入库', async () => {
     const bad = csvOf([
       HEAD,
       ['1', today, cash.name, mat.name, '', '2', '', mat.purchaseUnit, '30', '', '', '李晓', '', ''],
@@ -241,8 +236,7 @@ describe('库管入库台账：模板与一键导入', () => {
     expect((await api(ctx.app, keeper, 'GET', `/api/erp/ops/${key}?type=receipt_import`)).body).toMatchObject({ found: true, refId: done.body.import.id });
     expect((await api(ctx.app, keeper, 'GET', `/api/inventory/direct-receipts/imports/${done.body.import.id}`)).body.docs).toHaveLength(3);
   });
-
-  it('一组超过 100 行拆成两张；作废了编号的导入不再写', async () => {
+  await step('一组超过 100 行拆成两张；作废了编号的导入不再写', async () => {
     const rows = Array.from({ length: 101 }, (_, i) => [String(i + 1), today, cash.name, mat2.name, '', '1', '', '', '1', '', '', '', '大单', '']);
     const csv = csvOf([HEAD, ...rows]);
     const lost = randomUUID();
@@ -252,8 +246,7 @@ describe('库管入库台账：模板与一键导入', () => {
     expect(done.status, JSON.stringify(done.body)).toBe(201);
     expect(done.body.docs.map((d: { lineCount: number }) => d.lineCount)).toEqual([100, 1]);
   });
-
-  it('导入的这一刻物料的换算被改了：锁住物料以后再算一遍，与之前算的不一样整份不导（Codex 审查 785ca18）', async () => {
+  await step('导入的这一刻物料的换算被改了：锁住物料以后再算一遍，与之前算的不一样整份不导（Codex 审查 785ca18）', async () => {
     const [orig] = await ctx.sql<{ f: number }[]>`SELECT purchase_factor_milli AS f FROM materials WHERE id = ${mat.id}`;
     const before = await stock(mat.id);
     const fileName = `换算-${Date.now()}.csv`;
