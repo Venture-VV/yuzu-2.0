@@ -58,7 +58,9 @@ export async function materializeGroupStations(tx: Tx): Promise<{ moved: number;
       );
     const target = stations.find((s) => Number(s.id) === Number(targetId));
     if (d.stationPinned || !target?.active || Number(target.id) === Number(d.stationId)) continue;
-    await tx`UPDATE service_items SET station_id = ${target.id}, updated_at = now() WHERE id = ${d.id}`;
+    // 出品口没存的老菜按档口名字推（diningSlotOf）：换了档口会跟着变，先把换之前推出来的出品口与分类存上，点单页、维护权限不变（Codex 审查）
+    if (slot.assigned) await tx`UPDATE service_items SET station_id = ${target.id}, updated_at = now() WHERE id = ${d.id}`;
+    else await tx`UPDATE service_items SET station_id = ${target.id}, dining_outlet = ${slot.outlet}, dining_group = ${slot.group}, updated_at = now() WHERE id = ${d.id}`;
     moved.push({ id: Number(d.id), name: d.name, from: d.stationName, to: target.name });
   }
   await tx`UPDATE settings SET value = value - 'groupStations', updated_at = now() WHERE key = 'dining_rules' AND value ? 'groupStations'`;
