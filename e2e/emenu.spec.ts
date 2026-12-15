@@ -17,7 +17,9 @@ import type { DiningAdmin, KitchenBoard } from '../src/shared/dining';
 import type { DishesBoard } from '../src/shared/dishes';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { MEAL_PERIOD_KEYS } from '../src/shared/dining-meals';
 import { DEFAULT_EMENU_PERIODS, type EmenuAdmin, type EmenuMenu } from '../src/shared/emenu';
+import type { EmenuMenuAdmin } from '../src/shared/emenu-menus';
 import type { StaffRecord } from '../src/shared/types';
 import { afterPasswordChange, passPortal } from './portal';
 
@@ -116,6 +118,17 @@ async function prepareByApi(page: Page) {
       detailImageId: null,
     });
   }
+  // 平板要有一份启用的菜单（电子菜单第 E2 批）：别的用例（emenu-menus.spec）可能只留下一份停用的菜单，这时后台默认排的是那一份、
+  // 平板却用不上它。照服务端新建分类时的做法（emenu/menus.ts 的 defaultMenuId）把「现在的菜单」开回来或建一份
+  const menusNow = await getJson<{ menus: EmenuMenuAdmin[]; tabletMenuId: number | null }>(page, '/api/admin/emenu/menus');
+  let tabletMenuId = menusNow.tabletMenuId;
+  if (tabletMenuId === null) {
+    const named = menusNow.menus.find((m) => m.name === '现在的菜单');
+    if (named) await send(page, 'put', `/api/admin/emenu/menus/${named.id}`, { ...named, active: true });
+    else await send(page, 'post', '/api/admin/emenu/menus', { name: '现在的菜单', nameEn: 'Menu', rooms: true, allZones: true, periods: [...MEAL_PERIOD_KEYS] });
+    tabletMenuId = (await getJson<{ tabletMenuId: number | null }>(page, '/api/admin/emenu/menus')).tabletMenuId;
+    expect(tabletMenuId).not.toBeNull();
+  }
   let admin = await getJson<EmenuAdmin>(page, '/api/admin/emenu');
   for (const d of [FISH, PORK, TEA]) {
     // 规格的英文（小份 → Half）仍写在卡上：大份 / 小份合一张卡是老做法，新菜在价目表里写成规格（MC28）
@@ -131,7 +144,7 @@ async function prepareByApi(page: Page) {
       : await send<EmenuAdmin>(page, 'post', '/api/admin/emenu/dishes', body);
   }
   // 分类留着就清空各页（下面在页面上重新排）；设置恢复默认、先关着
-  const cat = admin.categories.find((c) => c.name === CATEGORY);
+  const cat = admin.categories.find((c) => c.name === CATEGORY && c.menuId === tabletMenuId);
   if (cat) {
     admin = await send<EmenuAdmin>(page, 'put', `/api/admin/emenu/categories/${cat.id}`, {
       name: CATEGORY,
