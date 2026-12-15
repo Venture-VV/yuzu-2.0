@@ -2,6 +2,8 @@
 import { expect, request, test as base, type APIRequestContext } from '@playwright/test';
 import type { DiningAdmin } from '../src/shared/dining';
 
+export const DEMO_PASSWORD = 'yuzu2026';
+
 async function ownerRequest(): Promise<APIRequestContext> {
   const api = await request.newContext({ baseURL: process.env.E2E_BASE_URL ?? 'http://localhost:8080' });
   try {
@@ -10,7 +12,7 @@ async function ownerRequest(): Promise<APIRequestContext> {
     const info = (await target.json()) as { env: string; instance: string };
     expect(['development', 'test']).toContain(info.env);
     expect(['dev', 'test']).toContain(info.instance);
-    const r = await api.post('/api/auth/login', { data: { username: 'linlan', password: PASSWORD } });
+    const r = await api.post('/api/auth/login', { data: { username: 'linlan', password: DEMO_PASSWORD } });
     if (!r.ok()) throw new Error(`店主登录失败（${r.status()}）`);
     return api;
   } catch (error) {

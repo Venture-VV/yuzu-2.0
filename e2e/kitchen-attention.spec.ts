@@ -6,12 +6,11 @@
 // 集成：tests/kitchen-print.test.ts；归类、条数：tests/kitchen-attention.test.ts。
 
 import { randomUUID } from 'node:crypto';
-import { diningTest } from './dining-setup';
+import { diningTest, DEMO_PASSWORD as PASSWORD } from './dining-setup';
 import { expect, type Page } from '@playwright/test';
 import type { KitchenPrintAlerts } from '../src/shared/kitchen-print';
 import { passPortal } from './portal';
 
-const PASSWORD = 'yuzu2026';
 const test = diningTest();
 const STATION = 'E2E注意项档';
 const DEVICE = 'E2E-ZYX-01';

@@ -13,7 +13,7 @@
 // 来访撤销、明细作废、芯片号解绑，可重复执行。
 import { randomUUID } from 'node:crypto';
 import { expect, type Browser, type Page } from '@playwright/test';
-import { diningTest } from './dining-setup';
+import { diningTest, DEMO_PASSWORD as PASSWORD } from './dining-setup';
 import { prepareOrderTable } from './dining-table';
 import { ensureDish, offDish } from './dish-fixture';
 import type { DiningAdmin, DiningMenu, KitchenBoard, TablesAdmin, TablesBoard } from '../src/shared/dining';
@@ -21,7 +21,6 @@ import type { BoardTag, VisitDetail } from '../src/shared/frontdesk';
 import { expectFits } from './fits';
 import { passPortal } from './portal';
 
-const PASSWORD = 'yuzu2026';
 const BASE = process.env.E2E_BASE_URL ?? 'http://localhost:8080';
 // 8.3.20 起是餐饮的「上菜」页签（docs/FRONTLINE_MERGE.md 第 4 节 D2）
 const NEW_URL = '/crm/dining/serve';
