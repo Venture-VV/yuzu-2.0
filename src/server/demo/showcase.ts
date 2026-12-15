@@ -72,7 +72,7 @@ const DISHES = [
 ];
 const TABLE = { name: '演示1号桌', area: '样例派对区', seats: 4 };
 /**
- * 菜品补完（8.1.17，docs/DISHES_V8117.md）：演示奶茶；两档、辣度必选（特辣加 ¥2）的演示牛肉面；演示简餐 + 演示果汁的演示午餐套餐，
+ * 菜品补完（8.1.17，docs/DISHES_V8117.md）：演示奶茶；辣度必选（特辣加 ¥2）的演示牛肉面（12-15 SM11 起一道菜一个售价）；演示简餐 + 演示果汁的演示午餐套餐，
  * 果汁可以换成奶茶（每份补 ¥6）——场景最后演示果汁沽清，套餐照卖（换奶茶）。走菜品管理的接口建，只建一次（按名称认已有的）
  */
 const MENU_V8117 = [
@@ -82,7 +82,7 @@ const MENU_V8117 = [
     category: '餐饮',
     slot: 'restaurant:餐饮',
     station: '演示厨房',
-    prices: { standard: 3800, premium: 4800 },
+    prices: { standard: 3800 },
     methods: [
       { name: '不辣', group: '辣度', price: 0 },
       { name: '微辣', group: '辣度', price: 0 },

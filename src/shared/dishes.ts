@@ -295,6 +295,13 @@ export interface DishesBoard {
   mealPeriods?: { key: MealPeriodKey; start: number; end: number }[];
   /** 这家店的出餐位置（分区；表单里「出餐位置」勾在用的，buffet 是开了自助的） */
   zones?: { id: number; name: string; active: boolean; buffet?: boolean }[];
+  /** 3d（SM11）：升级时几档价并成一个售价的菜，菜品管理顶上列一次；点过「知道了」、没有受影响的菜为 null */
+  onePriceNotice?: DishOnePriceNotice | null;
+}
+
+/** 升级 918 并成一个售价的菜：留下的价（kept*）、删掉的几档（dropped，原价，分） */
+export interface DishOnePriceNotice {
+  items: { id: number; name: string; keptTier: PriceTier; keptPrice: number; dropped: TierPrice[] }[];
 }
 
 /**
@@ -378,9 +385,27 @@ export const MAX_DISH_BATCH = 500;
 /** 沽清一格的字 */
 export const remainingText = (remaining: number | null): string => (remaining === null ? '不限量' : remaining === 0 ? '已沽清' : `剩 ${remaining} 份`);
 
-/** 规格与价格的字：只有一档写价格，多档写「标准 ¥38.00 / 优选 ¥58.00」 */
-export const pricesText = (prices: readonly TierPrice[]): string =>
-  prices.length === 1 ? formatYuan(prices[0]!.price) : prices.map((p) => `${PRICE_TIER_LABELS[p.tier]} ${formatYuan(p.price)}`).join(' / ');
+/**
+ * 菜品 SKU 表第 3 批 3d（SM11，店主 2026-12-15「只留标准价」）：一道菜一个售价，记在价目的「标准」那一档。
+ * 按摩、房间这类要技师的项目照旧几档价（价目的档位是公用的，只对菜收成一档）
+ */
+export const DISH_PRICE_TIER = 'standard' as const satisfies PriceTier;
+
+/**
+ * 几档价并成一个售价：有标准价的留标准价，没有的留最便宜的一档（SM11 的默认做法）。
+ * 升级（迁移 918）与退回升级前上传的留底（留底里可能还有几档）用同一条；一档都没有为 null
+ */
+export function keptDishPrice(prices: readonly TierPrice[]): number | null {
+  const standard = prices.find((p) => p.tier === DISH_PRICE_TIER);
+  if (standard) return standard.price;
+  return prices.length ? Math.min(...prices.map((p) => p.price)) : null;
+}
+
+/** 售价的字：一道菜一个价；万一读到几档（升级前的数据），照「只留标准价」的规矩写那一个 */
+export const pricesText = (prices: readonly TierPrice[]): string => {
+  const price = keptDishPrice(prices);
+  return price === null ? '未定价' : formatYuan(price);
+};
 
 // ───────────────────────── 改价记录 ─────────────────────────
 
@@ -423,9 +448,12 @@ export function priceDiff(before: readonly TierPrice[], after: readonly TierPric
   return PRICE_TIERS.map((tier) => ({ tier, oldPrice: at(before, tier), newPrice: at(after, tier) })).filter((d) => d.oldPrice !== d.newPrice);
 }
 
-/** 「标准 ¥38.00 → ¥42.00」「新加 优选 ¥58.00」「去掉 专业（原 ¥48.00）」 */
+/**
+ * 「售价 ¥38.00 → ¥42.00」「新加 售价 ¥58.00」；升级前的几档价记录照旧写档位：「去掉 专业（原 ¥48.00）」。
+ * 一道菜一个售价以后（3d）标准那一档就叫「售价」
+ */
 export function priceChangeText(c: { tier: PriceTier; oldPrice: number | null; newPrice: number | null }): string {
-  const tier = PRICE_TIER_LABELS[c.tier];
+  const tier = c.tier === DISH_PRICE_TIER ? '售价' : PRICE_TIER_LABELS[c.tier];
   if (c.oldPrice === null) return `新加 ${tier} ${formatYuan(c.newPrice!)}`;
   if (c.newPrice === null) return `去掉 ${tier}（原 ${formatYuan(c.oldPrice)}）`;
   return `${tier} ${formatYuan(c.oldPrice)} → ${formatYuan(c.newPrice)}`;
@@ -568,7 +596,7 @@ export type DishOpLookup = { found: true; type: DishOpType; itemId: number | nul
  * 菜品管理「导出全部」的列；多三列只读的：今日沽清、图片、电子菜单。菜在这里导出、上传的是《菜品SKU》表
  * （docs/DISH_SKU_MATRIX.md），这一份只是「导出全部」的明细。「关联消费分区」几个用「//」隔开；「SKU 编码」是商品库发的编码
  */
-export const DISH_SHEET_COLUMNS = ['SKU 编码', '编号', '名称', '分类', '出品口', '小类', '档口', '标准价', '专业价', '优选价', '状态', '做法', '加料', '套餐内容', '关联消费分区', '售卖餐段'] as const;
+export const DISH_SHEET_COLUMNS = ['SKU 编码', '编号', '名称', '分类', '出品口', '小类', '档口', '售价', '状态', '做法', '加料', '套餐内容', '关联消费分区', '售卖餐段'] as const;
 export const DISH_EXPORT_EXTRA_COLUMNS = ['今日沽清', '图片', '电子菜单'] as const;
 /** 「关联消费分区」一格：几个分区用「//」隔开（门店模板的写法；顿号、逗号也认）；写这几个词是去掉限制、哪个分区都能点 */
 export const DISH_ZONES_SEPARATOR = '//';

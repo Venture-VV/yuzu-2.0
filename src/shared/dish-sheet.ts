@@ -74,7 +74,7 @@ export interface DishSheetRow {
   coStations: { name: string; task: string }[];
   /** 售价（分）；null = 待定价 */
   price: number | null;
-  /** 只在留底里有：几档价原样（分），退回时照它改回去（表里只有一个售价，SM11） */
+  /** 只在升级 918 以前的留底里有：那时的几档价（分）。退回时并成一个售价（有标准价留标准价，没有的留最便宜的一档，SM11）；新的留底不再写 */
   tierPrices?: TierPrice[];
 }
 
