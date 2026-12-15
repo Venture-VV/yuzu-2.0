@@ -516,12 +516,12 @@ function TablePicker({
       <div className="grid min-h-0 flex-1 auto-rows-min grid-cols-3 gap-3 overflow-y-auto px-5 pb-5 sm:grid-cols-4 lg:grid-cols-6">
         {current && shown.length === 0 && <p className="col-span-full text-[15px] text-black/60">{tables.length === 0 ? '这份菜单所在的位置还没有桌：请在后台「餐饮 → 桌台」里建。' : '没有这张桌'}</p>}
         {shown.map((t) => {
-          const off = busy || (clearing ? !(t.tablet && t.state !== 'free') : t.state === 'cashier' || t.state === 'dirty');
+          const off = clearing ? !(t.tablet && t.state !== 'free') : t.state === 'cashier' || t.state === 'dirty';
           return (
             <button
               key={t.id}
               type="button"
-              disabled={off}
+              disabled={busy || off}
               className={cn(
                 'tap relative flex min-h-24 flex-col items-start rounded-xl border p-3 text-left',
                 t.state === 'free' && 'border-black/15 bg-card',

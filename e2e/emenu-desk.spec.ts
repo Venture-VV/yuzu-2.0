@@ -107,6 +107,10 @@ test('平板开台：解锁、选菜单、选桌、交给客人、下单带着�
   const clears: Record<string, unknown>[] = [];
   const edits: Record<string, unknown>[] = [];
   // 第一次下单后重返选桌时先扣住回包，防止轮询或机器速度影响验收。
+  let sendAfterClear!: () => void;
+  const afterClear = new Promise<void>((resolve) => {
+    sendAfterClear = resolve;
+  });
   let sendTables!: () => void;
   const nextTables = new Promise<void>((resolve) => {
     sendTables = resolve;
@@ -161,6 +165,7 @@ test('平板开台：解锁、选菜单、选桌、交给客人、下单带着�
       }
       if (url.pathname === '/api/emenu/menus') return route.fulfill({ json: MENUS });
       if (url.pathname === '/api/emenu/tables') {
+        if (clears.length) await afterClear;
         if (orders.length === 1) {
           await nextTables;
           const tables = TABLES.tables.map((t) => (t.id === 1 ? { ...t, state: 'dining' as const, tablet: true, sessionId: 99, guests: 2, tags: ['··60'], orders: 1 } : t));
@@ -272,7 +277,6 @@ test('平板开台：解锁、选菜单、选桌、交给客人、下单带着�
     await page.getByTestId('emenu-confirm-go').click();
     await expect(page.getByTestId('emenu-success')).toBeVisible();
     expect(orders[1]).toMatchObject({ tableName: 'A2', visitId: 21, tagCode: 'A8061', guests: 3, menuId: 7 });
-
     expect(orders[1]).not.toHaveProperty('tableRevision');
 
     // #332 自助桌接着点。选桌时和确认时分两次核对，发单带上确认时门店系统给的那一对值。
@@ -295,7 +299,6 @@ test('平板开台：解锁、选菜单、选桌、交给客人、下单带着�
     // ⑦ 清台（MU21）：待清台的 A3 平常点不了；点「清台」再点 A3、确认 → 带着点单密码清掉
     await expect(page.getByTestId('emenu-desk-locked')).toBeVisible({ timeout: 10_000 });
     await unlock();
-    await expect(a1).toHaveAttribute('data-state', 'free');
     await expect(page.getByTestId('emenu-desk-table-A3')).toBeDisabled();
     await expect(page.getByTestId('emenu-desk-table-A3')).toContainText('待清台');
     await page.getByTestId('emenu-desk-clear-mode').click();
@@ -305,6 +308,13 @@ test('平板开台：解锁、选菜单、选桌、交给客人、下单带着�
     await expect.poll(() => clears.length).toBe(1);
     // 清的是确认时看到的那次开台（#634 审查 P1）
     expect(clears[0]).toMatchObject({ pin: PIN, sessionId: 55 });
+    // 清台已经回话，但清台后的新桌单还没回来。空桌也要等这一轮，不能拿上次的结果继续开台。
+    await expect(page.getByTestId('emenu-desk-clear-ok')).toHaveCount(0);
+    await expect(page.getByTestId('emenu-desk-clear-mode')).toHaveAttribute('aria-pressed', 'false');
+    await expect(a1).toHaveAttribute('data-state', 'free');
+    await expect(a1).toBeDisabled();
+    sendAfterClear();
+    await expect(a1).toBeEnabled();
     // 回话处理完才清掉存着的（请求拦到了不等于平板已经收到回话）
     await expect.poll(() => page.evaluate(() => localStorage.getItem('yuzu.emenu.clear.v1'))).toBeNull();
     expect(String(clears[0]!.clientKey)).toMatch(/^[0-9a-f-]{36}$/);
@@ -334,6 +344,7 @@ test('平板开台：解锁、选菜单、选桌、交给客人、下单带着�
     expect(edits[2]!.clientKey).not.toBe(edits[0]!.clientKey);
   } finally {
     sendTables();
+    sendAfterClear();
     await ctx.close();
   }
 });
