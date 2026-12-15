@@ -199,6 +199,9 @@ describe('改动分级', () => {
       'scripts/test-plan.mjs',
       'tests/test-db-mode.ts',
       'scripts/workspace/lab.mjs',
+      'scripts/compress-assets.mjs',
+      '.dockerignore',
+      'src/server/lib/http-kit.ts',
       'mystery.toml',
     ])
       expect(p.classifyFile(f).level, f).toBe('high');

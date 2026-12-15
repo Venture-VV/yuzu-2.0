@@ -20,22 +20,22 @@ export function pgArgs(command, args, env, port) {
   return { dump, file, client: [command, '-U', 'postgres', ...(dump ? ['-Fc'] : ['--no-owner', '--exit-on-error']), '-d', db] };
 }
 
-export function client(command, id, port) {
+export function client(command, id, port, endpoint) {
   const { dump, file, client } = pgArgs(command, process.argv.slice(2), process.env, port);
   const fd = openSync(file, dump ? 'wx' : 'r', 0o600);
   try {
-    const r = spawnSync('docker', ['exec', ...(dump ? [] : ['-i']), id, ...client], { stdio: dump ? ['ignore', fd, 'inherit'] : [fd, 'ignore', 'inherit'], timeout: 90_000 });
+    const r = spawnSync('docker', ['--host', endpoint, 'exec', ...(dump ? [] : ['-i']), id, ...client], { stdio: dump ? ['ignore', fd, 'inherit'] : [fd, 'ignore', 'inherit'], timeout: 90_000 });
     process.exitCode = r.status ?? 1;
   } finally {
     closeSync(fd);
   }
 }
 
-export function clients(id, port) {
+export function clients(id, port, endpoint) {
   const dir = mkdtempSync(join(tmpdir(), 'yuzu-pg-'));
   try {
     for (const command of ['pg_dump', 'pg_restore']) {
-      const call = [command, id, port].map((v) => JSON.stringify(v)).join(',');
+      const call = [command, id, port, endpoint].map((v) => JSON.stringify(v)).join(',');
       const source = '#!/usr/bin/env node\nimport(' + JSON.stringify(import.meta.url) + ').then(m=>m.client(' + call + ')).catch(()=>{console.error("测试备份客户端失败");process.exitCode=1})\n';
       writeFileSync(join(dir, command), source, { mode: 0o700 });
     }

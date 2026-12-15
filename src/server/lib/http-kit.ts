@@ -22,13 +22,12 @@ export function requestIdOf(raw: unknown): string {
 }
 
 /** 建 Fastify 实例的公共选项：日志级别与脱敏、请求编号 */
-export function baseServerOptions(logLevel: string): Pick<FastifyServerOptions, 'logger' | 'genReqId' | 'requestIdHeader' | 'requestIdLogLabel'> {
+export function baseServerOptions(logLevel: string): Pick<FastifyServerOptions, 'logger' | 'genReqId' | 'requestIdHeader'> {
   return {
     logger: { level: logLevel, redact: { paths: REDACT_PATHS, censor: '[已隐藏]' } },
     // 不让 Fastify 直接照搬请求头（不校验格式）；自己认、认不了就生成
     requestIdHeader: false,
     genReqId: (req) => requestIdOf(req.headers[REQUEST_ID_HEADER]),
-    requestIdLogLabel: 'reqId',
   };
 }
 

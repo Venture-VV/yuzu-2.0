@@ -11,7 +11,7 @@ const usage = [
   '  check <基线> <交接.json>         在目标提交重算并比较，不执行交接内容',
   '  probe <源站> <实例> <正式标签>     首页、脚本、心跳、健康与提交对照',
   '  test --changed [--list] [--base=HEAD]    按本地改动选测并给出原因',
-  '  test [--workers=1] <测试文件…>    临时 PostgreSQL 16，限独立工作树',
+  '  test [--workers=1] [--timezone=Asia/Shanghai] <测试文件…>    临时 PostgreSQL 16，限独立工作树',
   '  pack <新目录>                    仅 main。完整主线历史、最近标签与 SHA-256',
 ].join('\n');
 const output = (v) => console.log(JSON.stringify(v, null, 2));
@@ -29,7 +29,9 @@ async function main() {
         '本地      ' + (s.branch ?? '独立检出') + '   ' + s.commit + '   ' + (s.dirty ? '有未提交内容' : '干净'),
         '远端缓存   ' + (s.upstream ?? '未知') + '   ' + (s.upstream === s.commit ? '一致' : '需核对'),
         '最近标签   ' + (s.tag ?? '未知') + '   ' + (s.taggedCommit ?? '') + '   线上状态另查',
-        '下一步    ' + (!s.nodeOk ? '先按 package.json 的 engines 切换 Node' : s.dependencies ? 'npm run test:plan' : 'npm ci') + '   ·   node scripts/yuzu.mjs help',
+        '下一步    ' +
+          (!s.nodeOk ? '先按 package.json 的 engines 切换 Node' : s.branch === 'main' ? '在独立工作树运行 npm ci' : s.dependencies ? 'npm run test:plan' : 'npm ci') +
+          '   ·   node scripts/yuzu.mjs help',
       ].join('\n'),
     );
     return;

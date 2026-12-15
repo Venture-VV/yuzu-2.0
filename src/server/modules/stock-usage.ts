@@ -38,8 +38,8 @@ import { saveRuleSetting } from '../lib/rule-settings';
 import { setTxTimeouts } from '../lib/tx';
 import { idParam, parse } from '../lib/validate';
 import { moveCostCents, todayIn } from './inventory/common';
-import { createDoc, replaceWasteUsageDoc } from './inventory/docs';
-import { SYSTEM_STOCK_USERNAME, systemStockActor } from './system-staff';
+import { createDoc, legacyWasteReversal, replaceWasteUsageDoc } from './inventory/docs';
+import { systemStockActor } from './system-staff';
 import { settingRow } from '../lib/store-settings';
 import { currentStoreId } from '../lib/store-context';
 
@@ -472,45 +472,28 @@ async function reconcileBatches(sql: Deps['sql'], run: StockUsageRun) {
  */
 async function reverseBatchedWaste(deps: Pick<Deps, 'sql' | 'config'>, run: StockUsageRun) {
   const { sql } = deps;
-  const voidReason = '厨房损耗撤销：这张耗用单整张冲回，没撤销的下一轮重新扣';
-  // 原因可以手填，恢复时还要核对经办人确实是不能登录的自动扣料账号。
-  const automaticVoid = (db: Db) => db`
-    d.status = 'voided' AND d.void_reason = ${voidReason}
-    AND EXISTS (SELECT 1 FROM staff s WHERE s.id = d.voided_by AND s.username = ${SYSTEM_STOCK_USERNAME} AND s.system)`;
-  const reopen = async () => {
-    const voided = await sql<{ id: number }[]>`
-      SELECT b.id FROM stock_usage_batches b JOIN inv_docs d ON d.id = b.inv_doc_id
-      WHERE b.kind = 'waste' AND b.status = 'done' AND ${automaticVoid(sql)} ORDER BY b.id`;
-    for (const b of voided) {
-      await sql.begin(async (tx) => {
-        // 在事务里改批次、按改成没有再放回事件（不拿事务外读到的状态做判断，R33）；单据确实已冲销
-        const done = await tx`
-          UPDATE stock_usage_batches b SET status = 'released', finished_at = now(), error = '耗用单已整张冲销（厨房损耗撤销），其余的下一轮重扣'
-          WHERE b.id = ${b.id} AND b.status = 'done' AND EXISTS (SELECT 1 FROM inv_docs d WHERE d.id = b.inv_doc_id AND ${automaticVoid(tx)})`;
-        if (done.count === 1) await tx`UPDATE stock_usage_events SET state = 'pending', batch_id = NULL, blocked_at = NULL WHERE batch_id = ${b.id}`;
-      });
-      run.released += 1;
-    }
-  };
-  await reopen();
-  const docs = await sql<{ docId: number; docNo: string }[]>`
-    SELECT DISTINCT d.id AS doc_id, d.doc_no
+  // 8.4.10–8.4.15 有可能已经整张冲销、批次尚未释放。只结算这批的余量，不放回普通队列
+  // （同仓、同物料的另一次损耗可能库存不足，会连带阻止原来已经入账的部分重新扣回）。
+  const docs = await sql<{ docId: number; docNo: string; batchId: number }[]>`
+    SELECT DISTINCT d.id AS doc_id, d.doc_no, b.id AS batch_id
     FROM stock_usage_events r
     JOIN stock_usage_events o ON o.id = r.reverses_id
     JOIN stock_usage_batches b ON b.id = o.batch_id
     JOIN inv_docs d ON d.id = b.inv_doc_id
-    WHERE r.kind = 'waste' AND r.sign = -1 AND r.state = 'pending' AND o.state = 'batched' AND b.status = 'done' AND d.status = 'confirmed'
-    ORDER BY d.id`;
+    WHERE r.kind = 'waste' AND r.sign = -1 AND r.state = 'pending' AND o.state = 'batched' AND b.status = 'done' AND b.kind = 'waste'
+      AND (d.status = 'confirmed' OR (${legacyWasteReversal(sql)}))
+    ORDER BY d.id, b.id`;
   if (docs.length === 0) return;
   const actor = await systemStockActor(sql);
   for (const d of docs) {
     try {
       const result = await sql.begin(async (tx) => {
         await setTxTimeouts(tx);
-        const [source] = await tx<{ id: number; warehouseId: number }[]>`
-          SELECT b.id, b.warehouse_id
+        const [source] = await tx<{ id: number; warehouseId: number; recovered: boolean }[]>`
+          SELECT b.id, b.warehouse_id, d.status = 'voided' AS recovered
           FROM inv_docs d JOIN stock_usage_batches b ON b.inv_doc_id = d.id
-          WHERE d.id = ${d.docId} AND d.status = 'confirmed' AND b.status = 'done' AND b.kind = 'waste'
+          WHERE d.id = ${d.docId} AND b.id = ${d.batchId} AND b.status = 'done' AND b.kind = 'waste'
+            AND (d.status = 'confirmed' OR (${legacyWasteReversal(tx)}))
           FOR UPDATE OF d, b`;
         if (!source) return null;
 
@@ -535,7 +518,7 @@ async function reverseBatchedWaste(deps: Pick<Deps, 'sql' | 'config'>, run: Stoc
         const replacementId = await replaceWasteUsageDoc(
           tx,
           deps as Deps,
-          Number(d.docId),
+          { docId: Number(d.docId), recoveredBatchId: source.recovered ? Number(source.id) : null },
           batch
             ? {
                 clientKey: batch.clientKey,
@@ -549,7 +532,6 @@ async function reverseBatchedWaste(deps: Pick<Deps, 'sql' | 'config'>, run: Stoc
                 lines: remaining.map((n) => ({ materialId: Number(n.materialId), qtyMilli: Number(n.net), note: '' })),
               }
             : null,
-          '厨房损耗撤销：原耗用单已冲销，剩余耗用同期入账',
           actor,
         );
         if (batch) {
@@ -562,9 +544,9 @@ async function reverseBatchedWaste(deps: Pick<Deps, 'sql' | 'config'>, run: Stoc
           await tx`UPDATE stock_usage_events SET state = 'netted', batch_id = NULL, blocked_at = NULL WHERE id IN ${tx(netted)}`;
         }
         await tx`
-          UPDATE stock_usage_batches SET status = 'released', finished_at = now(), error = '原耗用单已冲销，剩余耗用已同期入账'
+          UPDATE stock_usage_batches SET status = 'released', finished_at = now(), error = ${source.recovered ? '续办旧版已冲销耗用单，剩余耗用已核对' : '原耗用单已冲销，剩余耗用已同期入账'}
           WHERE id = ${source.id}`;
-        return { docs: batch ? 2 : 1, lines: remaining.length };
+        return { docs: (source.recovered ? 0 : 1) + (batch ? 1 : 0), lines: remaining.length };
       });
       if (result) {
         run.docs += result.docs;
@@ -604,6 +586,10 @@ async function postGroup(deps: Pick<Deps, 'sql' | 'config'>, kind: StockUsageKin
                    ELSE COALESCE((SELECT ws.stock_milli FROM warehouse_stock ws WHERE ws.warehouse_id = ${warehouseId} AND ws.material_id = e.material_id), 0) END)::bigint AS stock
       FROM stock_usage_events e JOIN materials m ON m.id = e.material_id
       WHERE e.state = 'pending' AND e.kind = ${kind} AND e.warehouse_id = ${warehouseId}
+        -- 已入账的损耗由原批次冲销。恢复失败或本轮刚到的冲回，不能先被另一笔损耗抵掉。
+        AND NOT (e.kind = 'waste' AND e.sign = -1 AND EXISTS (
+          SELECT 1 FROM stock_usage_events o WHERE o.id = e.reverses_id AND o.state = 'batched'
+        ))
       GROUP BY e.material_id, m.name, m.stock_milli, m.active, m.tracked ORDER BY e.material_id`;
     const lines: { materialId: number; qtyMilli: number; ids: number[] }[] = [];
     for (const n of nets) {

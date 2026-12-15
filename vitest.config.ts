@@ -1,7 +1,7 @@
 import { availableParallelism } from 'node:os';
 import { fileURLToPath, URL } from 'node:url';
 import { defineConfig } from 'vitest/config';
-import { clearAppOnlyEnv } from './tests/app-only-env';
+import { clearAppOnlyEnv } from './tests/app-only-env.ts';
 
 // 集成测试按文件并行：每个并行进程用自己的测试库（库名加进程编号，见 tests/helpers.ts 的 TEST_DB），互不清库；
 // 开跑前由 tests/global-setup.ts 建好这些库。TEST_WORKERS=1 默认单库串行，另设 TEST_DB_TEMPLATE=1 则串行使用单独的 _w1 副本。

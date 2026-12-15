@@ -1,8 +1,13 @@
 import { fileURLToPath, URL } from 'node:url';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
-import { defineConfig } from 'vite';
-import { dvhFallback } from './scripts/dvh-fallback';
+import { defineConfig, normalizePath } from 'vite';
+import { dvhFallback } from './scripts/dvh-fallback.ts';
+
+const srcDir = normalizePath(fileURLToPath(new URL('./src/', import.meta.url)));
+const workbench = srcDir + 'client/features/workbench/WorkbenchPage.tsx';
+// 当前构建同一个模块的图只走一遍。只看静态依赖，保留动态导入的页面边界。
+const workbenchTrees = new WeakMap<object, Set<string>>();
 
 // 前端构建：产物输出到 dist/client，由后端统一托管，局域网内无需访问外网。
 export default defineConfig({
@@ -24,6 +29,37 @@ export default defineConfig({
     outDir: fileURLToPath(new URL('./dist/client', import.meta.url)),
     emptyOutDir: true,
     chunkSizeWarningLimit: 900,
+    // 避免每个共用图标和工具各发一次请求。基础库和图标独立缓存，首屏只收静态依赖。
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          includeDependenciesRecursively: false,
+          groups: [
+            { name: 'framework', priority: 4, test: /\/node_modules\/(?:react|react-dom|scheduler|react-router|@tanstack\/(?:query-core|react-query)|clsx)\// },
+            { name: 'icons', priority: 3, test: /\/node_modules\/lucide-react\// },
+            { name: 'initial', priority: 2, tags: ['$initial'] },
+            {
+              debugName: 'workbench',
+              minShareCount: 2,
+              test: (id) => id.startsWith(srcDir),
+              name(id, graph) {
+                const page = graph.getModuleInfo(workbench);
+                if (!page) return null;
+                let files = workbenchTrees.get(page);
+                if (!files) {
+                  files = new Set([workbench]);
+                  for (const file of files) {
+                    for (const dep of graph.getModuleInfo(file)?.importedIds ?? []) if (dep.startsWith(srcDir)) files.add(dep);
+                  }
+                  workbenchTrees.set(page, files);
+                }
+                return files.has(id) ? 'member-kit' : null;
+              },
+            },
+          ],
+        },
+      },
+    },
     // 录好的柚子声音（canteen-kit 的 intro/voice、scan-voice）不内联成 data: 地址：几 KB 的短句默认会被内联，
     // 页面的内容安全策略只放行本机与 blob: 的音频（src/server/app.ts 的 PAGE_CSP），改成生效以后 data: 的放不出来
     assetsInlineLimit: (file) => (/\.(mp3|m4a|ogg|wav)$/i.test(file) ? false : undefined),

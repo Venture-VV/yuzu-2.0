@@ -7,7 +7,7 @@
 // 密钥只放运行环境（.env / 云端环境变量），不进库、不进仓库、不进聊天与飞书；这里只看「有没有」，不读出来存。
 
 import type { InstanceKind } from '@shared/instance';
-import type { AppEnv } from '../config';
+import type { AppEnv } from '../config.ts';
 
 export const INTEGRATION_KINDS = ['pay_terminal', 'platform_voucher', 'einvoice', 'bank_direct', 'ota', 'ai'] as const;
 export type IntegrationKind = (typeof INTEGRATION_KINDS)[number];
