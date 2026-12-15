@@ -28,6 +28,11 @@ export interface SessionPostOptions {
     tagCheck?: boolean;
     /** 12.08 第 2 批：泡池派的钟，门店开着准备期时先进「准备中」 */
     prep?: boolean;
+    /**
+     * 店主 2026-12-15 需求 4：派进房间的项目要是这间房能做的（项目的可用房型、房间，房型能做的项目分类）。
+     * 项目在选的时候已经对这间房核对过的不再核对：转钟（同一个项目换技师）、排队的钟到点派、候排补排技师
+     */
+    itemChecked?: boolean;
   };
   /** 按实际时间补录的纸质单：钟单直接记为已下钟，不动排位 */
   backfill?: boolean;

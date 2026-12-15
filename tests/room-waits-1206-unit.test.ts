@@ -7,21 +7,23 @@ import { categoryIdOfKey, itemFitsRoom, itemRoomLimited, pickedRooms, planHolds,
 
 const SPA = 1;
 const FOOT = 2;
-const any = { roomCategoryIds: [], roomSpaceIds: [] };
-const spaOnly = { roomCategoryIds: [SPA], roomSpaceIds: [] };
-const room12 = { roomCategoryIds: [], roomSpaceIds: [12] };
+// 店主 2026-12-15 需求 4 起判断还要看项目的分类与要不要技师（房型没设能做的分类时不限，这里的旧用例照旧）
+const kind = { category: '康疗', technicianRequired: true };
+const any = { roomCategoryIds: [], roomSpaceIds: [], ...kind };
+const spaOnly = { roomCategoryIds: [SPA], roomSpaceIds: [], ...kind };
+const room12 = { roomCategoryIds: [], roomSpaceIds: [12], ...kind };
 
 describe('项目能不能在这间房做', () => {
   it('没配的哪间都能；配了房型的只在这一类；配了房间的只在这几间；两样都配取并集；没归到房型的房间只认单独勾的', () => {
     expect(itemRoomLimited(any)).toBe(false);
-    expect(itemFitsRoom(any, { spaceId: 99, categoryId: null })).toBe(true);
-    expect(itemFitsRoom(spaOnly, { spaceId: 10, categoryId: SPA })).toBe(true);
-    expect(itemFitsRoom(spaOnly, { spaceId: 11, categoryId: FOOT })).toBe(false);
-    expect(itemFitsRoom(spaOnly, { spaceId: 12, categoryId: null })).toBe(false);
-    expect(itemFitsRoom(room12, { spaceId: 12, categoryId: null })).toBe(true);
-    expect(itemFitsRoom(room12, { spaceId: 13, categoryId: SPA })).toBe(false);
-    const both = { roomCategoryIds: [FOOT], roomSpaceIds: [10] };
-    expect([10, 11, 13].map((spaceId) => itemFitsRoom(both, { spaceId, categoryId: spaceId === 11 ? FOOT : SPA }))).toEqual([true, true, false]);
+    expect(itemFitsRoom(any, { spaceId: 99, categoryId: null, itemCategories: null })).toBe(true);
+    expect(itemFitsRoom(spaOnly, { spaceId: 10, categoryId: SPA, itemCategories: null })).toBe(true);
+    expect(itemFitsRoom(spaOnly, { spaceId: 11, categoryId: FOOT, itemCategories: null })).toBe(false);
+    expect(itemFitsRoom(spaOnly, { spaceId: 12, categoryId: null, itemCategories: null })).toBe(false);
+    expect(itemFitsRoom(room12, { spaceId: 12, categoryId: null, itemCategories: null })).toBe(true);
+    expect(itemFitsRoom(room12, { spaceId: 13, categoryId: SPA, itemCategories: null })).toBe(false);
+    const both = { roomCategoryIds: [FOOT], roomSpaceIds: [10], ...kind };
+    expect([10, 11, 13].map((spaceId) => itemFitsRoom(both, { spaceId, categoryId: spaceId === 11 ? FOOT : SPA, itemCategories: null }))).toEqual([true, true, false]);
   });
 
   it('看板上房型的键：c<编号> 是房型，「其他」与按业态的键不是', () => {
@@ -31,9 +33,9 @@ describe('项目能不能在这间房做', () => {
 
 describe('空出来的房间按排队先后留', () => {
   const free = [
-    { spaceId: 10, categoryId: SPA },
-    { spaceId: 11, categoryId: FOOT },
-    { spaceId: 12, categoryId: null },
+    { spaceId: 10, categoryId: SPA, itemCategories: null },
+    { spaceId: 11, categoryId: FOOT, itemCategories: null },
+    { spaceId: 12, categoryId: null, itemCategories: null },
   ];
 
   it('排在前面的先挑、挑能做的第一间；一间房只留一位、一位只留一间；没有能做的就接着排', () => {
@@ -87,7 +89,7 @@ describe('后台勾选：一类全勾的记整类，其余逐个记', () => {
   it('整类勾 → 存房型；只勾一间 → 存房间；「其他」全勾也只能逐间存；都不勾 = 不限', () => {
     expect(roomsFromPicked(new Set([10, 13, 11]), groups)).toEqual({ roomCategoryIds: [SPA, FOOT], roomSpaceIds: [] });
     expect(roomsFromPicked(new Set([10, 12]), groups)).toEqual({ roomCategoryIds: [], roomSpaceIds: [10, 12] });
-    expect(roomsFromPicked(new Set(), groups)).toEqual(any);
+    expect(roomsFromPicked(new Set(), groups)).toEqual({ roomCategoryIds: [], roomSpaceIds: [] });
   });
 
   it('打开时整类展开成每一间；存回去还是原样', () => {
