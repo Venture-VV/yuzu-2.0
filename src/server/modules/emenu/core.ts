@@ -79,6 +79,7 @@ import { studioPublishedRef } from '../studio/published';
 import { activeBuffetAreas, sessionKindFor } from '../buffet-tables';
 import { assertDishLocations, sheetRulesOn } from '../dish-locations';
 import { tabletMenuId } from './tablet-menu';
+import { orderMenuId, tabletMeal } from './tablet-tables';
 import { assertZoneCategories, tableZoneOf } from '../menu-rules';
 import { assertNotParked, assertSessionOpen, assertTablesEnabled, lockSessions, lockTableForOpen, openSessionTx, postSessionLinesTx } from '../tables';
 import { assertTableUsable } from '../tables-v8115';
@@ -469,6 +470,8 @@ export async function emenuMenu(db: Db, deps: Deps, view?: EmenuMenuView, actor?
     later,
     studio: await studioPublishedRef(db, 'emenu'),
     tables: await emenuTables(db),
+    // 第 E3 批（MU10）：平板上的「这一餐」（两段之间算下一段）；服务员选的菜单不管这一餐了，选桌页提示重新选
+    meal: (await tabletMeal(db, deps, now))?.key ?? null,
   };
 }
 
@@ -546,6 +549,12 @@ const OrderInput = z.object({
    */
   seenAt: z.iso.datetime({ offset: true, message: '核对桌号的时间格式不对' }).optional(),
   expectedTotal: positiveCents('本次合计'),
+  /**
+   * 第 E3 批（MU10）：服务员这一餐选的菜单，与这张桌交给客人的那一刻（平板的时钟）。旧平板不带，照以前自动挑的那份；
+   * 到了下一餐，上一餐交出去的桌照旧点完这一单（orderMenuId）
+   */
+  menuId: z.number().int().positive().optional(),
+  menuSince: z.iso.datetime({ offset: true, message: '交给客人的时间格式不对' }).optional(),
 });
 
 /** 桌号（DC5）：建了桌台的只能填建过的（返回桌台的名称）；一张都没建时照输入的记 */
@@ -725,7 +734,7 @@ export async function placeEmenuOrder(deps: Deps, raw: unknown, device: Actor, s
       input.lines.filter((l) => l.addonOf === undefined).map((l) => l.itemId),
       minuteOfDay(at, deps.config.timezone),
       rules.periods,
-      (await tabletMenuId(tx, deps, at)) ?? 0,
+      await orderMenuId(tx, deps, input.menuId, input.menuSince, at, () => tabletMenuId(tx, deps, at)),
     );
     // 8.1.17（BW3）：按出品口核对下单权限，与点单页同一个函数——这台平板的岗位（「点餐平板」默认三处都有）；
     // 开着「点单密码」时输密码确认的服务员是经办人，也要能在那一处下单（与他在点单页下单一样）
@@ -844,7 +853,7 @@ async function placeTableOrder(
       input.lines.filter((l) => l.addonOf === undefined).map((l) => l.itemId),
       minuteOfDay(placedAt ?? at, deps.config.timezone),
       rules.periods,
-      (await tabletMenuId(tx, deps, placedAt ?? at)) ?? 0,
+      await orderMenuId(tx, deps, input.menuId, input.menuSince, placedAt ?? at, () => tabletMenuId(tx, deps, placedAt ?? at)),
     );
     await assertTabletOutlets(tx, device, itemIds, 'tablet');
     if (waiter.id !== device.id) await assertTabletOutlets(tx, waiter, itemIds, 'waiter');

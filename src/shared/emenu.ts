@@ -578,6 +578,8 @@ export interface EmenuMenu {
   later: { name: string; nameEn: string; periods: EmenuPeriodKey[]; window: EmenuWindow | null; dishes: EmenuLaterDish[] }[];
   /** 启用的桌台（空 = 店里没建桌台，桌号照输入的记） */
   tables: { name: string; area: string }[];
+  /** 第 E3 批（MU10）：平板上的「这一餐」（餐饮设置的餐段，两段之间算下一段）；一段都没有为 null。旧服务端不带 */
+  meal?: 'breakfast' | 'lunch' | 'dinner' | 'supper' | null;
   /** UI 工作台（8.1.1）：这家店现在用哪一版版面（没发布过为空，用内置的默认版面）；inherited = 用的是本店的 */
   studio?: { id: number; version: number; inherited: boolean } | null;
 }
