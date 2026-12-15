@@ -72,6 +72,7 @@ export async function handleStaffRetire({ sql, config, args }: DatabaseCommand):
     console.log('以上为预览，没有写入。核对留下的有总裁与微信审核用的账号（没有的用 --keep 加上）后，加 --apply 执行（正式服须店主同意）。');
     return;
   }
+  // 离职日按门店自然日，零点切换，与前台营业日分开。
   const today = businessDateOf(new Date(), config.timezone, 0);
   const r = await retireApply(sql, opts, Number(operator.id), today);
   console.log(`✓ 已停用 ${r.retired} 个账号（登录会话作废，建过档案的记离职 ${today}），解开饭卡 ${r.unlinked} 张。要用回来的在「组织架构」里办理复职。`);

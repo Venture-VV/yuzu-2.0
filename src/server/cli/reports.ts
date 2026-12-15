@@ -117,6 +117,7 @@ export async function handleDailyRecon({ sql, config, args }: DatabaseCommand): 
     if (storeId !== DEFAULT_STORE_ID) dirSuffix = `-${st.code}`;
   }
   await runInStore(storeId, async () => {
+    // 未指定日期时按所选门店的营业日起点出对账包。
     const date = flag(args, 'date') ?? businessDateOf(new Date(), config.timezone, (await loadSettings(sql)).businessDayStartHour);
     if (!ISO_DATE.test(date)) throw new Error('--date 应为 YYYY-MM-DD');
     const recon = await buildDailyRecon(sql, config, date);
