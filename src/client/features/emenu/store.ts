@@ -107,20 +107,28 @@ export interface DeskOp {
 }
 const OPEN_OP_KEY = 'yuzu.emenu.open.v1';
 const CLEAR_OP_KEY = 'yuzu.emenu.clear.v1';
+const EDIT_OP_KEY = 'yuzu.emenu.edit.v1';
+export type DeskOpKind = 'open' | 'clear' | 'edit';
 const DESK_OP_MS = 10 * 60_000;
-const opKeyOf = (kind: 'open' | 'clear') => (kind === 'open' ? OPEN_OP_KEY : CLEAR_OP_KEY);
-export function loadDeskOp(kind: 'open' | 'clear', tableId: number): DeskOp | null {
+const opKeyOf = (kind: DeskOpKind) => (kind === 'open' ? OPEN_OP_KEY : kind === 'clear' ? CLEAR_OP_KEY : EDIT_OP_KEY);
+export function loadDeskOp(kind: DeskOpKind, tableId: number): DeskOp | null {
   const op = read<DeskOp>(opKeyOf(kind));
   if (!op || op.tableId !== tableId || typeof op.key !== 'string' || Date.now() - (op.at ?? 0) > DESK_OP_MS) return null;
   return op;
 }
 /** 存好并读回核对；存不了返回 false（调用方就不发） */
-export function saveDeskOp(kind: 'open' | 'clear', op: DeskOp): boolean {
+export function saveDeskOp(kind: DeskOpKind, op: DeskOp): boolean {
   write(opKeyOf(kind), op);
   const back = read<DeskOp>(opKeyOf(kind));
   return !!back && back.key === op.key && JSON.stringify(back.body) === JSON.stringify(op.body);
 }
-export const dropDeskOp = (kind: 'open' | 'clear') => void write(opKeyOf(kind), null);
+/** 不管哪张桌：还有一份没确认结果的（换别的内容之前先把它原样重提、确认掉，#643 审查 P1） */
+export function loadAnyDeskOp(kind: DeskOpKind): DeskOp | null {
+  const op = read<DeskOp>(opKeyOf(kind));
+  if (!op || typeof op.key !== 'string' || typeof op.tableId !== 'number' || Date.now() - (op.at ?? 0) > DESK_OP_MS) return null;
+  return op;
+}
+export const dropDeskOp = (kind: DeskOpKind) => void write(opKeyOf(kind), null);
 
 /** 平板开台（第 E3 批）：这台平板这一餐选的菜单、选桌页上次点的分区 */
 export interface DeskState {

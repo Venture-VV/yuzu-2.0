@@ -118,7 +118,7 @@ describe('草稿、发布、回滚', () => {
     expect(r.status).toBe(422);
     expect(r.body.error.code).toBe('STUDIO_CHECK');
     const messages = (r.body.error.details.issues as { level: string; message: string }[]).filter((i) => i.level === 'error').map((i) => i.message);
-    expect(messages).toContain('起始页缺了「版权行（长按 3 秒退出平板）」：从左边「插入 → 功能块」加回来');
+    expect(messages).toContain('欢迎页缺了「版权行（长按 3 秒退出平板）」：从左边「插入 → 功能块」加回来');
     expect(messages).toContain('「海报」用的图片不在素材库里');
   });
 

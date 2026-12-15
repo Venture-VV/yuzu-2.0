@@ -95,7 +95,7 @@ describe('版面格式', () => {
     const issues = checkStudioDoc(d, { assets: new Map([['b'.repeat(64), 10]]), langSwitch: true });
     const red = issues.filter((i) => i.level === 'error').map((i) => i.message);
     const yellow = issues.filter((i) => i.level === 'warn').map((i) => i.message);
-    expect(red).toContain('起始页缺了「版权行（长按 3 秒退出平板）」：从左边「插入 → 功能块」加回来');
+    expect(red).toContain('欢迎页缺了「版权行（长按 3 秒退出平板）」：从左边「插入 → 功能块」加回来');
     expect(red).toContain('菜单页的「顶栏」被隐藏了：客人看不到、点不到');
     expect(red).toContain('「海报」用的图片不在素材库里');
     expect(yellow.some((m) => m.includes('没填英文'))).toBe(true);
