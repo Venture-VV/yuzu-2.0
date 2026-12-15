@@ -6,11 +6,13 @@
 // 集成：tests/kitchen-print.test.ts；归类、条数：tests/kitchen-attention.test.ts。
 
 import { randomUUID } from 'node:crypto';
-import { expect, test, type Page } from '@playwright/test';
+import { diningTest } from './dining-setup';
+import { expect, type Page } from '@playwright/test';
 import type { KitchenPrintAlerts } from '../src/shared/kitchen-print';
 import { passPortal } from './portal';
 
 const PASSWORD = 'yuzu2026';
+const test = diningTest();
 const STATION = 'E2E注意项档';
 const DEVICE = 'E2E-ZYX-01';
 
@@ -84,7 +86,7 @@ test.describe('注意项', () => {
   test('厨房出品、后厨总览：没有异常是普通按钮；有异常变红写条数，点开四列与没打出来的单；页面顶上不再有出单机横幅', async ({ page }) => {
     await login(page);
     const me = (await (await page.request.get('/api/auth/me')).json()) as { dining?: boolean };
-    test.skip(!me.dining, '这个库没开餐饮');
+    expect(me.dining).toBe(true);
     for (const [name, url, root] of PAGES) {
       await test.step(`${name}：没有异常`, async () => {
         await fakePrint(page, NONE);
@@ -148,7 +150,7 @@ test.describe('注意项', () => {
     test.setTimeout(90_000);
     await login(page);
     const me = (await (await page.request.get('/api/auth/me')).json()) as { dining?: boolean };
-    test.skip(!me.dining, '这个库没开餐饮');
+    expect(me.dining).toBe(true);
     type Admin = { stations: { id: number; name: string; active: boolean }[] };
     type Dev = { id: number; code: string; version: number; enabled: boolean };
     const send = async <T = unknown>(method: 'post' | 'put', url: string, data: unknown): Promise<T> => {
