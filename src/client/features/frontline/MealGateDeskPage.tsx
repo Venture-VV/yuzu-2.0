@@ -64,6 +64,7 @@ import {
 } from './mealGateDeskModel';
 import { DetailBox, EntryTable, GroupBox, RecentBox, RecentStrip, RulesBox, type Recent } from './mealGateDeskSide';
 import { orderCardLookup } from './orderDeskCard';
+import { autoFocusField, autoFocusOn } from '../../lib/keysMode';
 
 const listKey = ['dining', 'meal-entries'] as const;
 type EntryList = { date: string; periods: MealPeriod[]; entries: MealEntryRow[] };
@@ -691,7 +692,7 @@ export function MealGateDeskPage() {
               marked={marked}
               onPick={(e) => {
                 setSelId(e.id);
-                inputRef.current?.focus();
+                autoFocusField(inputRef.current);
               }}
               failed={listQ.isError && !listQ.data}
               onRetry={() => void listQ.refetch()}
@@ -718,7 +719,7 @@ export function MealGateDeskPage() {
             </span>
             <input
               ref={inputRef}
-              autoFocus
+              autoFocus={autoFocusOn()}
               value={kit.ask ? kit.text : text}
               onChange={(e) => {
                 if (kit.ask) return kit.onInput(e.target.value);
@@ -740,7 +741,7 @@ export function MealGateDeskPage() {
                 key={k.key}
                 type="button"
                 onClick={() => {
-                  inputRef.current?.focus();
+                  autoFocusField(inputRef.current);
                   window.dispatchEvent(new KeyboardEvent('keydown', { key: k.key, bubbles: true }));
                 }}
                 className="tap relative flex h-8 items-center gap-1.5 rounded-full border border-line bg-card px-2.5 text-[12.5px] font-semibold text-ink-2 hover:border-line-strong"
@@ -804,7 +805,7 @@ export function MealGateDeskPage() {
                 type="button"
                 disabled={registering}
                 onClick={() => {
-                  inputRef.current?.focus();
+                  autoFocusField(inputRef.current);
                   void register();
                 }}
                 className={cn(
