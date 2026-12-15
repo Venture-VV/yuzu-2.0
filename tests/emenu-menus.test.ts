@@ -232,3 +232,19 @@ describe('第二家店（#603 安全审查 P1：菜单按店分）', () => {
     expect((await catsOf(mine.id))[0]!.name).toBe(hqCat.name);
   });
 });
+
+describe('一份启用的菜单都没有时（#603 CI 浏览器验收发现）', () => {
+  it('不带菜单新建分类：不落进停用的菜单，用（或建）一份启用的「现在的菜单」，平板看得到', async () => {
+    for (const m of (await menus()).menus.filter((x) => x.active)) {
+      expect((await api(ctx.app, ctx.owner, 'PUT', `/api/admin/emenu/menus/${m.id}`, { ...m, active: false })).status).toBe(200);
+    }
+    expect((await menus()).tabletMenuId).toBeNull();
+    const r = await api<EmenuAdmin>(ctx.app, ctx.owner, 'POST', '/api/admin/emenu/categories', { name: '没带菜单的' });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    const cat = r.body.categories.find((c) => c.name === '没带菜单的')!;
+    const now = await menus();
+    const home = now.menus.find((m) => m.id === cat.menuId)!;
+    expect([home.name, home.active]).toEqual(['现在的菜单', true]);
+    expect(now.tabletMenuId).toBe(home.id);
+  });
+});

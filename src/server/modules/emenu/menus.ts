@@ -55,21 +55,26 @@ export async function menuZones(db: Db): Promise<EmenuMenuZone[]> {
 }
 
 /**
- * 旧的写法（不带菜单的新建分类、「待上平板」旧接口）落到哪一份菜单：这家店排在最前的启用的；一份菜单都没有的库建一份「现在的菜单」（位置、时间全勾）。
+ * 旧的写法（不带菜单的新建分类、「待上平板」旧接口）落到哪一份菜单：这家店排在最前的启用的；一份启用的都没有的，用（或建）一份「现在的菜单」（位置、时间全勾）。
  * 调用方已在事务里、已取电子菜单的咨询锁或马上要写分类
  */
 export async function defaultMenuId(tx: Tx, staffId: number): Promise<number> {
   const store = currentStoreId();
   const [hit] = await tx<{ id: number }[]>`SELECT id FROM emenu_menus WHERE store_id = ${store} AND active ORDER BY sort_order, id LIMIT 1`;
   if (hit) return Number(hit.id);
-  const [any] = await tx<{ id: number }[]>`SELECT id FROM emenu_menus WHERE store_id = ${store} ORDER BY sort_order, id LIMIT 1`;
-  if (any) return Number(any.id);
+  // 一份启用的都没有：用（停用了的开回来）或建一份「现在的菜单」，不落进停用的别的菜单（平板看不到，PR #603 CI 浏览器验收发现）
+  const [named] = await tx<{ id: number }[]>`SELECT id FROM emenu_menus WHERE store_id = ${store} AND lower(btrim(name)) = '现在的菜单' FOR UPDATE`;
+  if (named) {
+    await tx`UPDATE emenu_menus SET active = true, version = version + 1, updated_by = ${staffId}, updated_at = now() WHERE id = ${named.id}`;
+    return Number(named.id);
+  }
   const [row] = await tx<{ id: number }[]>`
     INSERT INTO emenu_menus (name, name_en, rooms, all_zones, periods, created_by, updated_by)
     VALUES ('现在的菜单', 'Menu', true, true, ${[...MEAL_PERIOD_KEYS]}::text[], ${staffId}, ${staffId})
     ON CONFLICT DO NOTHING RETURNING id`;
   if (row) return Number(row.id);
-  const [again] = await tx<{ id: number }[]>`SELECT id FROM emenu_menus WHERE store_id = ${store} ORDER BY sort_order, id LIMIT 1`;
+  // 别人同时建了：用那一份
+  const [again] = await tx<{ id: number }[]>`SELECT id FROM emenu_menus WHERE store_id = ${store} AND lower(btrim(name)) = '现在的菜单'`;
   return Number(again!.id);
 }
 
