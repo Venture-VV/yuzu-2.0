@@ -11,7 +11,7 @@ import { Copy, Trash2, X } from 'lucide-react';
 import type { PriceTier } from '@shared/catalog';
 import type { ImageRef } from '@shared/requests';
 import type { BoardTechnician } from '@shared/clockroom';
-import { asksOvernight, MAX_SELLER_NO, type RoomCard } from '@shared/room-center';
+import { asksOvernight, MAX_SELLER_NO, NIGHT_SLIP, NIGHT_SLIP_HOURS, type RoomCard } from '@shared/room-center';
 import type { TechnicianRules } from '@shared/technicians';
 import type { ServiceItem } from '@shared/types';
 import { IconButton, Input, Segmented } from '../../components/ui';
@@ -49,6 +49,11 @@ export interface ArrangeColumnProps {
   /** 这一位不填开单员时记谁：最下面填的工号，那个也没填是登录账号（框里的提示照它写） */
   sellerFallback: string;
   onNight: (on: boolean) => void;
+  /**
+   * 能不能在这里拍留夜确认单：康美部的账户（FT-13，店主 2026-12-15 能用项目安排）看板上没有登记单、也传不了，
+   * 选了过夜只写一句由前台或钟房在康美养生房间详情里补传（72 小时内）
+   */
+  canSlip: boolean;
   /** 留夜确认单拍好、删掉了几张；busy：还有没有在上传的（传完才出单） */
   onPhotos: (photos: ImageRef[]) => void;
   onSlipBusy: (busy: boolean) => void;
@@ -298,7 +303,12 @@ export function ArrangeColumn(p: ArrangeColumnProps) {
               testId={`arrange-overnight-${n}`}
             />
           </div>
-          {night && r.overnight && <NightSlipDraft photos={r.photos} onChange={p.onPhotos} onBusyChange={p.onSlipBusy} testId={`arrange-slip-${n}`} />}
+          {night && r.overnight && p.canSlip && <NightSlipDraft photos={r.photos} onChange={p.onPhotos} onBusyChange={p.onSlipBusy} testId={`arrange-slip-${n}`} />}
+          {night && r.overnight && !p.canSlip && (
+            <p className="text-[12.5px] text-ink-3" data-testid={`arrange-slip-${n}`}>
+              {NIGHT_SLIP}请前台或钟房在康美养生这间房的详情里补传（{NIGHT_SLIP_HOURS} 小时内）
+            </p>
+          )}
         </div>
       </div>
 

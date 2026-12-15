@@ -664,7 +664,12 @@ describe('FT-13 康美部只看房态与手牌号', () => {
       expect([card.amount, card.techText, card.orders]).toEqual([null, null, null]);
       expect(b.todayBookings).toEqual([]);
       expect((await api(ctx.app, cookie, 'GET', on('S301', 'history'))).status).toBe(403);
-      expect((await api(ctx.app, cookie, 'GET', `/api/room-center/guest?tag=${g!.tagCode}`)).status).toBe(403);
+      // 店主 2026-12-15（docs/CRM_ROOM_FLOW.md 第 55 节）：康美部能用「项目安排」，按手牌查客人只给出单要的——姓名、性别、登记在哪间；
+      // 账单金额、消费、档阶、电话、备注照 FT-13 不给（没有「项目安排」的照旧 403，见 crm-room-flow-p02.test.ts）
+      const gl = await api(ctx.app, cookie, 'GET', `/api/room-center/guest?tag=${g!.tagCode}`);
+      expect(gl.status, JSON.stringify(gl.body)).toBe(200);
+      expect(gl.body).toMatchObject({ tagCode: g!.tagCode, billAmount: 0, memberGradeLabel: null, profile: { phone: null, remark: '', dining: { amount: 0 }, massage: { amount: 0 } } });
+      for (const secret of ['19800', '足疗', '技师03']) expect(JSON.stringify(gl.body), secret).not.toContain(secret);
     }
     expect((await api(ctx.app, lead, 'GET', on('S301', 'checkout-preview'))).status).toBe(403);
     // 店主 2026-11-27：康美部能给房里的客人挂零售、杂项（照卡片上的客人挂），结账照旧只在前厅收银台

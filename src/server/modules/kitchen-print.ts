@@ -730,18 +730,24 @@ export async function kitchenPrintAlerts(db: Db, now = new Date()): Promise<Kitc
   const storeId = currentStoreId();
   const since = new Date(now.getTime() - KITCHEN_TICKET_SCAN_MS);
   // 这家店配的打印机：档口的出单打印机；第 2 批按现在的传菜方案，加上传菜口、区域打印机（横幅里「影响哪几个」写成 传菜口 · 中厨、区域 · 散桌）
-  const stationPrinters = await db<{ stationName: string; deviceId: number; name: string; enabled: boolean; status: DeviceStatus; statusCode: DeviceErrorCode | null }[]>`
-    SELECT station_name, device_id, name, enabled, status, status_code FROM (
-      SELECT s.name AS station_name, d.id AS device_id, d.name, d.enabled, d.status, d.status_code, 0 AS grp, s.sort_order AS ord, s.id AS ord2
+  // 注意项（店主 2026-12-15《后厨&吧台功能优化需求》第 1、3 条）：还要设备编号与这个状态从什么时候开始的（停用的记最近一次改设置的时刻）
+  const stationPrinters = await db<
+    { stationName: string; deviceId: number; code: string; name: string; enabled: boolean; status: DeviceStatus; statusCode: DeviceErrorCode | null; since: Date | null }[]
+  >`
+    SELECT station_name, device_id, code, name, enabled, status, status_code,
+           CASE WHEN enabled THEN coalesce(status_changed_at, updated_at) ELSE updated_at END AS since FROM (
+      SELECT s.name AS station_name, d.id AS device_id, d.code, d.name, d.enabled, d.status, d.status_code, d.status_changed_at, d.updated_at,
+             0 AS grp, s.sort_order AS ord, s.id AS ord2
       FROM kitchen_station_printers sp JOIN kitchen_stations s ON s.id = sp.station_id JOIN devices d ON d.id = sp.device_id
       WHERE s.active AND sp.store_id = ${storeId}
       UNION ALL
-      SELECT '传菜口 · ' || s.name, d.id, d.name, d.enabled, d.status, d.status_code, 1, s.sort_order, s.id
+      SELECT '传菜口 · ' || s.name, d.id, d.code, d.name, d.enabled, d.status, d.status_code, d.status_changed_at, d.updated_at, 1, s.sort_order, s.id
       FROM kitchen_pass_printers pp JOIN kitchen_pass_settings ps ON ps.store_id = pp.store_id AND ps.mode = 'pass'
       JOIN kitchen_stations s ON s.id = pp.station_id JOIN devices d ON d.id = pp.device_id
       WHERE s.active AND s.parent_id IS NULL AND pp.store_id = ${storeId}
       UNION ALL
-      SELECT '区域 · ' || CASE WHEN ap.area = '' THEN ${KITCHEN_AREA_OTHER_LABEL} ELSE ap.area END, d.id, d.name, d.enabled, d.status, d.status_code, 2, 0, 0
+      SELECT '区域 · ' || CASE WHEN ap.area = '' THEN ${KITCHEN_AREA_OTHER_LABEL} ELSE ap.area END, d.id, d.code, d.name, d.enabled, d.status, d.status_code,
+             d.status_changed_at, d.updated_at, 2, 0, 0
       FROM kitchen_area_printers ap JOIN kitchen_pass_settings ps ON ps.store_id = ap.store_id AND ps.mode = 'area' JOIN devices d ON d.id = ap.device_id
       WHERE ap.store_id = ${storeId}) x
     ORDER BY grp, ord, ord2, station_name`;
@@ -755,7 +761,16 @@ export async function kitchenPrintAlerts(db: Db, now = new Date()): Promise<Kitc
     if (cur) cur.stations.push(p.stationName);
     else {
       const label = !p.enabled ? '已停用' : p.statusCode ? DEVICE_ERROR_LABELS[p.statusCode] : p.status === 'offline' ? '离线' : p.status === 'error' ? '故障' : '状态未知';
-      issues.set(id, { deviceId: id, name: p.name, status: p.enabled ? p.status : 'disabled', code: p.statusCode, label, stations: [p.stationName] });
+      issues.set(id, {
+        deviceId: id,
+        deviceCode: p.code,
+        name: p.name,
+        status: p.enabled ? p.status : 'disabled',
+        code: p.statusCode,
+        label,
+        stations: [p.stationName],
+        since: p.since === null ? null : new Date(p.since).toISOString(),
+      });
     }
   }
   const rows = await db<
@@ -767,13 +782,14 @@ export async function kitchenPrintAlerts(db: Db, now = new Date()): Promise<Kitc
       waitCode: DeviceErrorCode | null;
       errorCode: DeviceErrorCode | null;
       deviceId: number | null;
+      deviceCode: string | null;
       deviceName: string | null;
     })[]
   >`
     SELECT t.id, t.store_id, t.order_no, t.kind, t.route, t.station_id, s.name AS station_name, t.station_ids, t.item_id, t.kitchen_item_id, t.area,
            t.change_kind, t.change_lines, t.change_note, ${printerOf(db)} AS printer_device_id, t.created_by, t.dismissed_at, t.created_at,
            (SELECT count(*) FROM kitchen_ticket_prints p WHERE p.ticket_id = t.id)::int AS prints,
-           j.status AS job_status, j.created_at AS job_created_at, j.wait_code, j.error_code, j.device_id, d.name AS device_name
+           j.status AS job_status, j.created_at AS job_created_at, j.wait_code, j.error_code, j.device_id, d.code AS device_code, d.name AS device_name
     FROM kitchen_tickets t LEFT JOIN kitchen_stations s ON s.id = t.station_id
     LEFT JOIN LATERAL (SELECT job_id FROM kitchen_ticket_prints p WHERE p.ticket_id = t.id ORDER BY p.id DESC LIMIT 1) lp ON true
     LEFT JOIN device_jobs j ON j.id = lp.job_id LEFT JOIN devices d ON d.id = j.device_id
@@ -822,7 +838,19 @@ export async function kitchenPrintAlerts(db: Db, now = new Date()): Promise<Kitc
       deviceId: r.deviceId === null ? null : Number(r.deviceId),
       deviceName: r.deviceName,
       prints: r.prints,
+      // 注意项按出单机归：打过的算最近打的那台，没打过的算按路线该打到的那台（编号、名称下面一次补齐）
+      printerId: r.deviceId !== null ? Number(r.deviceId) : r.printerDeviceId === null ? null : Number(r.printerDeviceId),
+      printerCode: r.deviceId !== null ? r.deviceCode : null,
+      printerName: r.deviceId !== null ? r.deviceName : null,
     });
+  }
+  const unnamed = [...new Set(tickets.filter((t) => t.printerId !== null && t.printerCode === null).map((t) => t.printerId!))];
+  if (unnamed.length) {
+    const named = new Map((await db<{ id: number; code: string; name: string }[]>`SELECT id, code, name FROM devices WHERE id = ANY(${unnamed}::bigint[])`).map((d) => [Number(d.id), d] as const));
+    for (const t of tickets) {
+      const d = t.printerId === null || t.printerCode !== null ? undefined : named.get(t.printerId);
+      if (d) Object.assign(t, { printerCode: d.code, printerName: d.name });
+    }
   }
   const targets = tickets.length ? (await kitchenPrinterOptions(db)).filter((d) => d.enabled && d.status === 'online').map((d) => ({ id: Number(d.id), name: d.name })) : [];
   return { localMode, printers: [...issues.values()], tickets, targets };

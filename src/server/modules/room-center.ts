@@ -1123,6 +1123,15 @@ export async function lookupGuest(deps: Deps, raw: unknown): Promise<RoomGuestLo
   };
 }
 
+const NO_SPEND = { amount: 0, count: 0, lastAt: null } as const;
+/**
+ * 只为「项目安排」出单查手牌的（康美部，店主 2026-12-15「只开项目安排」）：留出单要的——姓名、性别（按入场的区，挑项目要）、登记在哪间、入场时刻；
+ * 账单金额、这次的消费、会员档阶、电话、前台备注都不给（照 FT-13，康美部不看客人的金额与资料）
+ */
+export function arrangeOnlyGuest(g: RoomGuestLookup): RoomGuestLookup {
+  return { ...g, memberGradeLabel: null, billAmount: 0, profile: { gender: g.profile.gender, phone: null, dining: { ...NO_SPEND }, massage: { ...NO_SPEND }, remark: '' } };
+}
+
 /**
  * CRM 房态 P03 需求 4（店主 2026-12-08）：刷手牌后的客人信息——只读，只看这次来访（手牌上这一张账单）的单。
  * 性别按入场的区（男宾、女宾、儿童）；联系方式是会员的手机号（打码，散客没有）；消费分两类：按摩项目（技师的项目）、餐饮娱乐（其余，门票不算），
@@ -1174,6 +1183,8 @@ export function registerRoomCenterRoutes(app: FastifyInstance, deps: Deps) {
   // 派对房开单沿用「客房入住、退房」（与平面图、派对房看板上的开单一样）
   const post = guard('technician.dispatch', 'frontdesk.operate');
   const dispatch = guard('technician.dispatch');
+  // 「项目安排」（店主 2026-12-15，docs/CRM_ROOM_FLOW.md 第 55 节）：有钟房派钟的照旧；没有的（康美部）靠「项目安排」（room.arrange）
+  const arranger = guardAny('technician.dispatch', 'room.arrange');
   const housekeep = guard('room.housekeep');
   const board = (req: { actor: Actor }) => roomCenterBoard(deps, req.actor);
   const space = async (req: { params: unknown }) => {
@@ -1189,7 +1200,14 @@ export function registerRoomCenterRoutes(app: FastifyInstance, deps: Deps) {
   };
   app.get('/api/room-center/rooms/:id/history', { preHandler: [read, notStatusOnly] }, async (req) => roomHistory(deps, await space(req)));
   app.get('/api/room-center/rooms/:id/checkout-preview', { preHandler: [dispatch, notStatusOnly] }, async (req) => roomCheckoutPreview(deps, await space(req)));
-  app.get('/api/room-center/guest', { preHandler: [dispatch, notStatusOnly] }, async (req) => lookupGuest(deps, req.query));
+  // 按手牌查客人：钟房派钟的岗位照旧看全部；只靠「项目安排」来查的、与康美部的账户（FT-13，要有「项目安排」）只给出单要的（arrangeOnlyGuest）
+  const guestRead = async (req: { actor: Actor }) => {
+    if (isRoomStatusOnly(req.actor) && !can(req.actor, 'room.arrange')) throw forbidden('康美部的账户在房态中心只看房态与客人的手牌号');
+  };
+  app.get('/api/room-center/guest', { preHandler: [arranger, guestRead] }, async (req) => {
+    const g = await lookupGuest(deps, req.query);
+    return isRoomStatusOnly(req.actor) || !can(req.actor, 'technician.dispatch') ? arrangeOnlyGuest(g) : g;
+  });
   // 福田店批次 4：同一工位加项目（FT-14）、零售与杂项（FT-17）、虫洞下单与离开（FT-18）
   app.post('/api/room-center/rooms/:id/add-item', { preHandler: post }, async (req) => {
     await addRoomItem(deps, await space(req), req.body, ctxOf(req));
@@ -1231,7 +1249,8 @@ export function registerRoomCenterRoutes(app: FastifyInstance, deps: Deps) {
     return board(req);
   });
   // CRM 房态 P04 需求 12「项目安排」：几位客人一次出单（每一行就是一次登记，同一组岗位；任何一行不过整批不出）
-  app.post('/api/room-center/arrange-batch', { preHandler: post }, async (req) => {
+  // 店主 2026-12-15：没有钟房派钟的康美部有「项目安排」也能出单；挂账照旧要「前台操作」
+  app.post('/api/room-center/arrange-batch', { preHandler: [guard('frontdesk.operate'), arranger] }, async (req) => {
     await registerBatch(deps, req.body, ctxOf(req));
     return board(req);
   });

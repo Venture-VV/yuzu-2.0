@@ -104,17 +104,25 @@ export interface KitchenTicketAlert {
   deviceName: string | null;
   /** 打过几次（含自动补打） */
   prints: number;
+  /** 注意项按出单机归：打过的是最近打的那台，没打过的是按路线该打到的那台（档口不出纸单了的为空） */
+  printerId: number | null;
+  printerCode: string | null;
+  printerName: string | null;
 }
 
 /** 档口配的打印机有问题（缺纸、开盖、离线、停用……） */
 export interface KitchenPrinterIssue {
   deviceId: number;
+  /** 设备编号（后台「设备」登记的，如 HC-DY-01） */
+  deviceCode: string;
   name: string;
   status: DeviceStatus | 'disabled';
   code: DeviceErrorCode | null;
   /** 一句话：缺纸 / 离线 / 已停用 */
   label: string;
   stations: string[];
+  /** 这个状态从什么时候开始（设备状态最近一次变化；停用的是最近一次改设置的时刻） */
+  since: string | null;
 }
 
 export interface KitchenPrintAlerts {
@@ -135,4 +143,118 @@ export interface KitchenPrinterOption {
   enabled: boolean;
   status: DeviceStatus;
   statusCode: DeviceErrorCode | null;
+}
+
+// ───────────────────────── 注意项 ─────────────────────────
+// 店主 2026-12-15《后厨&吧台功能优化需求》第 1、3 条：厨房出品、后厨总览右上角的「注意项」——后厨出单机的异常收成一个入口，
+// 一台出单机一条（几个档口共用一台的写在一起）；在线的出单机上有没打出来的单，按「打印失败」另记一条；打印方式是本机打印也记一条。
+
+/** 异常类型（需求里举的：离线、连接失败、缺纸、打印失败） */
+export const KITCHEN_ATTENTION_KINDS = ['offline', 'connect', 'paper', 'cover', 'fault', 'print_failed', 'not_configured', 'disabled', 'no_printer', 'local_mode'] as const;
+export type KitchenAttentionKind = (typeof KITCHEN_ATTENTION_KINDS)[number];
+export const KITCHEN_ATTENTION_LABELS: Record<KitchenAttentionKind, string> = {
+  offline: '离线',
+  connect: '连接失败',
+  paper: '缺纸',
+  cover: '开盖',
+  fault: '打印机报错',
+  print_failed: '打印失败',
+  not_configured: '没配好',
+  disabled: '已停用',
+  no_printer: '没有出单机',
+  local_mode: '本机打印',
+};
+
+export interface KitchenAttentionItem {
+  key: string;
+  /** 影响哪几个档口（传菜口 · 中厨、区域 · 散桌这样写） */
+  stations: string[];
+  deviceId: number | null;
+  deviceCode: string | null;
+  deviceName: string | null;
+  kind: KitchenAttentionKind;
+  /** 一句话：具体原因、影响几张单 */
+  detail: string;
+  /** 什么时候开始的（不知道的为空） */
+  since: string | null;
+  /** 这台上没打出来的单 */
+  tickets: number;
+}
+
+/** 打印机的状态归到哪一种异常 */
+export function printerAttentionKind(p: Pick<KitchenPrinterIssue, 'status' | 'code'>): KitchenAttentionKind {
+  if (p.status === 'disabled') return 'disabled';
+  switch (p.code) {
+    case 'DEVICE_NOT_CONFIGURED':
+      return 'not_configured';
+    case 'DEVICE_PAPER_OUT':
+      return 'paper';
+    case 'DEVICE_COVER_OPEN':
+      return 'cover';
+    case 'DEVICE_TIMEOUT':
+    case 'DEVICE_REFUSED':
+    case 'DEVICE_UNREACHABLE':
+    case 'BRIDGE_PROTOCOL':
+      return 'connect';
+    case 'DEVICE_OFFLINE':
+    case 'BRIDGE_OFFLINE':
+      return 'offline';
+    default:
+      return p.status === 'error' ? 'fault' : 'offline';
+  }
+}
+
+const earliest = (xs: readonly string[]) => xs.reduce<string | null>((a, x) => (a === null || Date.parse(x) < Date.parse(a) ? x : a), null);
+
+/** 注意项清单（按钮上的数就是条数）：本机打印 → 有问题的出单机（档口顺序）→ 在线的出单机上没打出来的单 → 没有出单机的单 */
+export function kitchenAttentionItems(alerts: KitchenPrintAlerts | undefined): KitchenAttentionItem[] {
+  if (!alerts) return [];
+  const items: KitchenAttentionItem[] = [];
+  if (alerts.localMode) {
+    items.push({
+      key: 'local',
+      stations: ['全部档口'],
+      deviceId: null,
+      deviceCode: null,
+      deviceName: null,
+      kind: 'local_mode',
+      detail: '档口配了出单机，但打印方式是本机打印，厨房单不出纸。请店长在后台「设置」里改成网口打印',
+      since: null,
+      tickets: 0,
+    });
+  }
+  const byPrinter = new Map<number | null, KitchenTicketAlert[]>();
+  for (const t of alerts.tickets) byPrinter.set(t.printerId, [...(byPrinter.get(t.printerId) ?? []), t]);
+  for (const p of alerts.printers) {
+    const n = byPrinter.get(p.deviceId)?.length ?? 0;
+    byPrinter.delete(p.deviceId);
+    items.push({
+      key: `d${p.deviceId}`,
+      stations: p.stations,
+      deviceId: p.deviceId,
+      deviceCode: p.deviceCode,
+      deviceName: p.name,
+      kind: printerAttentionKind(p),
+      detail: p.label + (n ? `；${n} 张单没打出来` : ''),
+      since: p.since,
+      tickets: n,
+    });
+  }
+  // 出单机本身没报问题、单却没打出来的（打印失败、被取消、一直没打完）；按出单机一条，没有出单机的放最后
+  const rest = [...byPrinter.entries()].sort(([a], [b]) => (a === null ? 1 : b === null ? -1 : 0));
+  for (const [id, list] of rest) {
+    const states = [...new Set(list.map((t) => KITCHEN_TICKET_STATE_LABELS[t.state]))];
+    items.push({
+      key: id === null ? 'none' : `t${id}`,
+      stations: [...new Set(list.map((t) => t.stationName))],
+      deviceId: id,
+      deviceCode: list[0]!.printerCode,
+      deviceName: list[0]!.printerName,
+      kind: id === null ? 'no_printer' : 'print_failed',
+      detail: `${list.length} 张单${states.join('、')}`,
+      since: earliest(list.map((t) => t.createdAt)),
+      tickets: list.length,
+    });
+  }
+  return items;
 }

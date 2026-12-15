@@ -136,8 +136,22 @@ describe('岗位职权数据（P04）', () => {
         'hr.lead',
         'wellness.lead',
         'wellness.staff',
+        // 979（店主 2026-12-15 康美部用项目安排与平面图）：两项一起给总经办、康美部负责人与员工，各记一条
+        'gmo',
+        'kangmei.lead',
+        'kangmei.staff',
       ].map((k) => ['suggestions', k]),
     );
+    // 979：「项目安排」「看平面图」只给这三个岗位（别的部门有钟房派钟 + 前台操作的本来就能用项目安排，不靠它）
+    for (const perm of ['room.arrange', 'room.map']) {
+      expect(
+        rows
+          .filter((r) => r.permission === perm)
+          .map((r) => r.positionKey)
+          .sort(),
+        perm,
+      ).toEqual(['gmo', 'kangmei.lead', 'kangmei.staff']);
+    }
     await expect(ctx.sql`DELETE FROM position_config_log`).rejects.toThrow();
   });
 
