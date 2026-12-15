@@ -248,7 +248,9 @@ test.describe('前端线 · 吧台（新版）', () => {
     await expect(page.getByTestId('bar-keys')).toContainText('下一步');
     await expect(page.getByTestId('bar-keys')).toContainText('打杯贴');
     await expect(page.getByTestId('bar-key-F7')).not.toContainText('暂未开放');
-    await expect(page.getByTestId('bar-old')).toHaveAttribute('href', '/crm/dining/pickup');
+    // 2026-12-15《后厨&吧台功能优化需求》第 2 条：页头不再有「旧版取餐叫号」（叫号屏照旧在「取餐叫号」页签）
+    await expect(page.getByTestId('bar-old')).toHaveCount(0);
+    await expect(page.getByTestId('dining-tab-pickup')).toBeVisible();
     // 8.3.20 起在餐饮页签行里，侧栏「新版」一栏不再列
     await expect(page.getByTestId('dining-tab-bar')).toHaveAttribute('aria-selected', 'true');
     await expect(page.getByRole('navigation', { name: '主导航', exact: true }).getByTestId('frontline-nav-bar')).toHaveCount(0);
