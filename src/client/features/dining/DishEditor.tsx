@@ -1,5 +1,8 @@
 // 菜品管理：新增 / 编辑一道菜（8.1.15，docs/DISHES_V8115.md 第 7 节）。
-// 名称、分类、出品口与小类、档口、单位；规格与价格（新增时定价，沿用价目里的档；以后改价走「改价」，要写原因）；
+// 菜品 SKU 表第 3 批 3b（docs/DISH_SKU_MATRIX.md 第 3 节）：和菜品表同样的几格——菜名、分类（点单页的分类）、出餐时间（四个餐段）、
+// 出餐位置（在用的位置与「其他包房」）、档口1 与同时出单档口；出品口跟着档口1 所属的那一处（档口1 没换照原来的），不再单独选；
+// 价目分类不显示（原样带回，新菜按出品口给）。表里没有的照旧在这里设：档口时段、单位、做法、加料、套餐、水吧赠饮。
+// 名称、档口、单位；规格与价格（新增时定价，沿用价目里的档；以后改价走「改价」，要写原因）；
 // 做法（点单时选了写进出品备注；8.1.17 起可以分组、设必选、加价，docs/DISHES_V8117.md 第 2 节）、
 // 加料（另外的菜，点单时另起一行、备注「配 某菜」）、套餐内容（含哪几样、每样几份；8.1.17 起每一样可以标「可换」，
 // 列出能换成哪几样与每份补的差价，docs/DISHES_V8117.md 第 7 节）。
@@ -9,14 +12,16 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { CircleOff, Plus, Trash2, X } from 'lucide-react';
 import { PRICE_TIER_LABELS, PRICE_TIERS, type PriceTier } from '@shared/catalog';
-import { allDiningSlots, slotKey, slotLabel, splitSlotKey, type DiningOutlet, type DiningSlot } from '@shared/dining';
+import { DINING_OUTLET_LABELS, MAX_DINING_GROUP_NAME, outletDef, type DiningOutlet } from '@shared/dining';
+import { MEAL_PERIOD_KEYS, type MealPeriodKey } from '@shared/dining-meals';
+import { defaultRooms, defaultZoneAllowed } from '@shared/dish-locations';
+import { DISH_SHEET_ROOMS } from '@shared/dish-sheet';
 import {
   MAX_COMBO_ITEMS,
   DISH_MEDIA_LIMITS,
   MAX_COMBO_SWAP_DIFF,
   MAX_COMBO_SWAPS,
   MAX_DISH_ADDONS,
-  MAX_DISH_CATEGORY,
   MAX_DISH_METHOD_GROUP_LENGTH,
   MAX_DISH_METHOD_GROUPS,
   MAX_DISH_METHOD_LENGTH,
@@ -43,7 +48,7 @@ import { Button, Field, Input, MoneyInput, Notice, Select } from '../../componen
 import { StatusChip } from './DishChips';
 import { DishPendingNotice } from './DishPendingNotice';
 import { pendingOf, sendDishOp, useDishPending } from './dishPendingStore';
-import { DishTimeFields, saleDraftOf, stationDraftOf, windowsFromDraft, type StationWindowDraft, type WindowDraft } from './DishTimeFields';
+import { DishMealFields, DishStationWindowsField, stationDraftOf, stationWindowsFromDraft, type StationWindowDraft } from './DishTimeFields';
 import { DishPrintStationsField, printStationsFromDraft, type PrintStationDraft } from './DishPrintStationsField';
 import type { SalePeriod } from '@shared/menu-rules';
 import { useDiningOutlets } from './queries';
@@ -53,8 +58,10 @@ const QUICK_METHODS = ['不辣', '微辣', '中辣', '特辣', '免葱', '免蒜
 
 interface Draft {
   name: string;
+  /** 价目分类：不显示，编辑时原样带回；新菜空着（服务端按出品口给） */
   category: string;
-  slot: string;
+  /** 点单分类（表里的「分类」）；果吧不分类 */
+  group: string;
   stationId: number | null;
   /** 菜的图在 Design → 电子菜单 → 菜品图文里改（店主 2026-12-14 MU3）：这里不显示，保存时原样带回 */
   imageId: number | null;
@@ -68,33 +75,36 @@ interface Draft {
   addons: number[];
   /** 套餐内容（8.1.17：可换的、能换成哪几样，差价是输入框里的元） */
   combo: { itemId: number; quantity: number; swappable: boolean; swaps: { itemId: number; diff: string }[] }[];
-  /** 8.1.39：售卖时段、档口时段（输入框里的「11:00」） */
-  sale: WindowDraft[];
+  /** 8.1.39：档口时段（输入框里的「11:00」） */
   station: StationWindowDraft[];
   /** 同时出单档口（店主 2026-12-14，TS7） */
   prints: PrintStationDraft[];
-  /** 菜单配置第 3a 批：按餐段卖勾的（null 为自定钟点）；新建的默认按餐段、全天 */
-  periods: SalePeriod[] | null;
-  /** 2026-12-11：限定能点的分区（分区编号）；空为哪个分区都能点 */
-  zones: number[];
+  /** 出餐时间：勾的餐段（四个都勾为全天）；原来按自定钟点卖的按重叠的餐段先勾上，保存时改成按餐段 */
+  meals: MealPeriodKey[];
+  /** 出餐位置：勾了的在用的位置、「其他包房」；null 为新菜还没动过（跟着出品口按默认勾） */
+  loc: { zones: number[]; rooms: boolean } | null;
   /** 参与水吧赠送（店主 2026-12-13 WG5）：只有水吧的菜显示，默认参与 */
   waterGift: boolean;
-  /** 菜品理顺第 3 批（LS5）：新增的餐厅菜记进全品类价目表的哪一节；空的按售卖餐段（priceSectionOf） */
-  priceSection: string;
 }
 
-/** 没选的时候记进哪一节：只卖早餐 / 晚餐的记那一节，别的记午餐（与服务端 defaultPriceSection 一致） */
-const priceSectionOf = (periods: readonly SalePeriod[] | null): string => {
-  const only = (periods ?? []).filter((p) => p !== 'all');
-  if (only.length === 1 && only[0] === 'breakfast') return '早餐';
-  if (only.length === 1 && only[0] === 'dinner') return '晚餐';
+/** 新增的餐厅菜记进全品类价目表的哪一节（菜品 SKU 表第 3 批 3b：不再选，按出餐时间推）：只卖早餐 / 晚餐的记那一节，别的记午餐（与服务端 defaultPriceSection 一致） */
+const priceSectionOf = (meals: readonly MealPeriodKey[]): string => {
+  if (meals.length === 1 && meals[0] === 'breakfast') return '早餐';
+  if (meals.length === 1 && meals[0] === 'dinner') return '晚餐';
   return '午餐';
 };
 
-const emptyDraft = (outlets: DiningOutlet[], slots: readonly DiningSlot[]): Draft => ({
+/** 交上去的出餐时间：四个都勾是全天 */
+const periodsOf = (meals: readonly MealPeriodKey[]): SalePeriod[] => (meals.length === MEAL_PERIOD_KEYS.length ? ['all'] : [...meals]);
+
+/** 按餐段卖的菜勾的几个餐段（全天为四个都勾）；自定钟点的为 null */
+const mealsOfPeriods = (periods: readonly SalePeriod[] | null | undefined): MealPeriodKey[] | null =>
+  periods && periods.length ? (periods.includes('all') ? [...MEAL_PERIOD_KEYS] : MEAL_PERIOD_KEYS.filter((k) => periods.includes(k))) : null;
+
+const emptyDraft = (): Draft => ({
   name: '',
-  category: '餐饮',
-  slot: slotKey(slots.find((s) => outlets.includes(s.outlet)) ?? slots[0]!),
+  category: '',
+  group: '',
   stationId: null,
   imageId: null,
   unit: '',
@@ -104,19 +114,17 @@ const emptyDraft = (outlets: DiningOutlet[], slots: readonly DiningSlot[]): Draf
   groups: [],
   addons: [],
   combo: [],
-  sale: [],
   station: [],
   prints: [],
-  periods: ['all'],
-  zones: [],
+  meals: [...MEAL_PERIOD_KEYS],
+  loc: null,
   waterGift: true,
-  priceSection: '',
 });
 
 const draftOf = (d: DishRow): Draft => ({
   name: d.name,
   category: d.category,
-  slot: slotKey(d),
+  group: d.group,
   stationId: d.stationId,
   imageId: d.imageId,
   unit: d.unit ?? '',
@@ -131,13 +139,11 @@ const draftOf = (d: DishRow): Draft => ({
     swappable: c.swappable,
     swaps: c.swaps.map((w) => ({ itemId: w.itemId, diff: w.priceDiff ? centsToInput(w.priceDiff) : '' })),
   })),
-  sale: saleDraftOf(d.saleWindows),
   station: stationDraftOf(d.stationWindows),
   prints: (d.printStations ?? []).map((p) => ({ stationId: p.stationId, task: p.task })),
-  periods: d.salePeriods ? [...d.salePeriods] : null,
-  zones: [...(d.zoneIds ?? [])],
+  meals: mealsOfPeriods(d.salePeriods) ?? [...(d.sheet?.meals ?? MEAL_PERIOD_KEYS)],
+  loc: d.sheet ? { zones: [...d.sheet.zones], rooms: d.sheet.rooms } : null,
   waterGift: d.waterGift ?? true,
-  priceSection: d.priceEntry?.section ?? '',
 });
 
 export function DishEditor({
@@ -161,9 +167,9 @@ export function DishEditor({
   onDelete?: (dish: DishRow) => void;
 }) {
   const dish = target && target !== 'new' ? target : null;
-  // 8.1.39（R4）：小类按后台设的名单
-  const allSlots = allDiningSlots(useDiningOutlets());
-  const [f, setF] = useState<Draft>(() => emptyDraft(outlets, allSlots));
+  // 点单分类的名单（菜品表定，SM6）：分类那一格的提示
+  const outletDefs = useDiningOutlets();
+  const [f, setF] = useState<Draft>(() => emptyDraft());
   const [method, setMethod] = useState('');
   const [groupName, setGroupName] = useState('');
   const [busy, setBusy] = useState<'save' | null>(null);
@@ -175,7 +181,7 @@ export function DishEditor({
   useResetOnOpen(
     target !== null,
     () => {
-      setF(dish ? draftOf(dish) : emptyDraft(outlets, allSlots));
+      setF(dish ? draftOf(dish) : emptyDraft());
       setMethod('');
       setGroupName('');
       setBusy(null);
@@ -193,8 +199,22 @@ export function DishEditor({
   // 能当加料、放进套餐的：别的菜，自己不是套餐
   const candidates = useMemo(() => board.dishes.filter((d) => d.id !== dish?.id && d.combo.length === 0), [board.dishes, dish?.id]);
   const stations = board.stations.filter((s) => s.active || s.id === dish?.stationId);
+  // 出品口跟着档口1 所属的那一处（SM1）；档口1 没换的照这道菜原来的（SM13：原来就挂在别处档口上的菜不挪）
+  const outlet: DiningOutlet | null = f.stationId === null ? null : dish && f.stationId === dish.stationId ? dish.outlet : (board.stations.find((s) => s.id === f.stationId)?.outlet ?? 'restaurant');
+  const groups = outlet && outlet !== 'fruit' ? outletDef(outlet, outletDefs).groups : [];
+  // 出餐位置：在用的位置（叫「其他包房」的那个分区合进最后一列，SM27）；新菜没动过的按出品口的默认勾
+  const allZones = board.zones ?? [];
+  const roomsZone = allZones.find((z) => z.name === DISH_SHEET_ROOMS) ?? null;
+  const locZones = allZones.filter((z) => z.active && z.id !== roomsZone?.id);
+  const locDefault = (o: DiningOutlet) => ({
+    zones: locZones.filter((z) => defaultZoneAllowed(o, z.buffet ?? false)).map((z) => z.id),
+    rooms: defaultRooms(o, roomsZone ? { buffet: roomsZone.buffet ?? false } : null),
+  });
+  const loc = f.loc ?? (outlet ? locDefault(outlet) : null);
+  // 原来按自定钟点卖的菜：出餐时间按重叠的餐段先勾上，保存以后改成按餐段卖（自定钟点删了，第 4.5 节）
+  const clockOnly = dish !== null && mealsOfPeriods(dish.salePeriods) === null && (dish.saleWindows ?? []).length > 0;
   // 新增餐厅的菜、有生效中的全品类价目表时，同时记进价目表（LS5）
-  const newOutlet = f.slot.split(':')[0];
+  const newOutlet = outlet;
   const toCatalog = !dish && (board.priceSections ?? []).length > 0 && newOutlet === 'restaurant';
   // 菜品理顺第 4 批（LS7）：水吧、果吧的菜记进价目表的「水吧」「果吧」那一节（不用选）
   const toBarSection = !dish && (board.priceSections ?? []).length > 0 && (newOutlet === 'water' || newOutlet === 'fruit') ? (newOutlet === 'water' ? '水吧' : '果吧') : null;
@@ -227,7 +247,11 @@ export function DishEditor({
   const save = async () => {
     const name = f.name.trim();
     if (!name) return setError('请填写菜名');
-    if (f.stationId === null) return setError('请选择出品档口');
+    if (f.stationId === null || outlet === null) return setError('请选择档口1（主档口）');
+    const group = outlet === 'fruit' ? '' : f.group.trim();
+    if (outlet !== 'fruit' && !group) return setError(`${DINING_OUTLET_LABELS[outlet]}的菜要填分类（点单页的分类）`);
+    if (f.meals.length === 0) return setError('出餐时间至少勾一个');
+    if (loc && loc.zones.length === 0 && !loc.rooms) return setError('出餐位置至少勾一个');
     const methods: DishMethodOption[] = [];
     for (const m of f.methods) {
       const price = m.price.trim() ? parseYuan(m.price) : 0;
@@ -249,20 +273,18 @@ export function DishEditor({
       }
       combo.push({ itemId: c.itemId, quantity: c.quantity, swappable: c.swappable, swaps });
     }
-    const windows = windowsFromDraft(f.periods ? [] : f.sale, f.station);
-    if (typeof windows === 'string') return setError(windows);
-    if (f.periods && f.periods.length === 0) return setError('售卖时间按餐段的，至少勾一项：全天，或卖的餐段');
+    const stationWindows = stationWindowsFromDraft(f.station);
+    if (typeof stationWindows === 'string') return setError(stationWindows);
     // 升级前的服务端没有同时出单档口、读回来没带的不交（与水吧赠送同一个做法）
     const sendPrints = !dish || dish.printStations !== undefined;
     const prints = sendPrints ? printStationsFromDraft(f.prints, f.stationId, (id) => board.stations.find((s) => s.id === id)?.name ?? '') : [];
     if (typeof prints === 'string') return setError(prints);
     const body: DishBody = {
-      ...windows,
-      // 按餐段卖的不看自定钟点（清掉，免得切回自定钟点时冒出旧的）；自定钟点的交 null
-      salePeriods: f.periods,
+      stationWindows,
+      salePeriods: periodsOf(f.meals),
       name,
-      category: f.category.trim(),
-      slot: f.slot,
+      category: f.category,
+      group,
       stationId: f.stationId,
       imageId: f.imageId,
       unit: f.unit.trim(),
@@ -270,7 +292,8 @@ export function DishEditor({
       methodGroups: f.groups,
       addons: f.addons,
       combo,
-      zoneIds: f.zones,
+      // 读回来没带表里那一行的（删除了的菜）不交出餐位置，免得把没显示过的写回去
+      ...(loc ? { locations: loc } : {}),
       ...(sendPrints ? { printStations: prints } : {}),
       // 升级前的服务端没有这一项、读回来没带的不交（免得把没显示过的设置写回去）
       ...(dish && dish.waterGift === undefined ? {} : { waterGift: f.waterGift }),
@@ -287,7 +310,7 @@ export function DishEditor({
         prices[tier] = cents;
       }
       if (Object.keys(prices).length === 0) return setError('请至少填写一档价格');
-      extra = { prices, active: f.active, ...(toCatalog ? { priceSection: f.priceSection || priceSectionOf(f.periods) } : {}) };
+      extra = { prices, active: f.active, ...(toCatalog ? { priceSection: priceSectionOf(f.meals) } : {}) };
     }
     if (waiting) return;
     const key = uuid();
@@ -319,7 +342,7 @@ export function DishEditor({
       open={target !== null}
       onClose={onClose}
       title={dish ? `编辑菜品 · ${dish.name}` : '新增菜品'}
-      description={dish ? '改价、上下架在菜品表里另点；这里改名称、分类、出品口、档口、单位、做法、加料与套餐内容。' : '菜品就是一个餐饮价目项目：建好以后点单页、后台价目里都有它。'}
+      description={dish ? '和菜品表同样的几格：分类、出餐时间、出餐位置、档口；改价、上下架在菜品表里另点。' : '和菜品表的一行一样：建好以后点单页、商品库里都有它，SKU 编码由商品库发。'}
       width="max-w-2xl"
       footer={
         <>
@@ -342,7 +365,7 @@ export function DishEditor({
         {/* 2026-12-11：导入的草稿——小类、出品档口、分区看一遍、保存就算补齐；价格要在菜品表里改价 */}
         {dish?.draft && (
           <Notice tone="warning" title={`这道菜是导入的${dishDraftText(dish.draft)}`} data-testid="dish-editor-draft">
-            {dish.draft.some((f) => f !== '价格') ? '把出品口与小类、档口、能点的分区看一遍，点「保存」就算补齐。' : ''}
+            {dish.draft.some((f) => f !== '价格') ? '把分类、档口、出餐时间、出餐位置看一遍，点「保存」就算补齐。' : ''}
             {dish.draft.includes('价格') ? '价格在菜品表里点「改价」定。' : ''}补齐以后才能上架。
           </Notice>
         )}
@@ -350,40 +373,48 @@ export function DishEditor({
           <Field label="菜名" htmlFor="dish-name" className="sm:col-span-2">
             <Input id="dish-name" value={f.name} onChange={(e) => set({ name: e.target.value })} maxLength={MAX_DISH_NAME} placeholder="例如 牛肉面" data-autofocus data-testid="dish-name" />
           </Field>
-          <Field label="出品口与小类" htmlFor="dish-slot" hint="点单页先选餐厅 / 水吧 / 果吧，再按小类点">
-            <Select id="dish-slot" className="min-h-11" value={f.slot} onChange={(e) => set({ slot: e.target.value })} data-testid="dish-slot">
-              {allSlots.map((s) => (
-                <option key={slotKey(s)} value={slotKey(s)} disabled={!outlets.includes(s.outlet)}>
-                  {slotLabel(s)}
-                  {outlets.includes(s.outlet) ? '' : '（没有这一处的权限）'}
-                </option>
-              ))}
-            </Select>
-          </Field>
-          <Field label="出品档口" htmlFor="dish-station" hint="下单后到这个档口的厨房屏">
+          <Field
+            label="档口1（主档口）"
+            htmlFor="dish-station"
+            hint={outlet ? `出品单打到这个档口；这道菜跟着它算${DINING_OUTLET_LABELS[outlet]}的菜` : '出品单打到这个档口；菜跟着它属于餐厅、水吧还是果吧'}
+          >
             <Select id="dish-station" className="min-h-11" value={f.stationId ?? ''} onChange={(e) => set({ stationId: e.target.value ? Number(e.target.value) : null })} data-testid="dish-station">
               <option value="">请选择</option>
-              {stations.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name}
-                  {s.active ? '' : '（已停用）'}
-                </option>
-              ))}
+              {stations.map((s) => {
+                const own = s.id === dish?.stationId;
+                const denied = !own && s.outlet !== undefined && !outlets.includes(s.outlet);
+                return (
+                  <option key={s.id} value={s.id} disabled={denied}>
+                    {s.name}
+                    {s.active ? '' : '（已停用）'}
+                    {denied ? '（没有这一处的权限）' : ''}
+                  </option>
+                );
+              })}
             </Select>
+          </Field>
+          <Field label="分类" htmlFor="dish-group" hint={outlet === 'fruit' ? '果吧不分类' : '点单页上的分类；写一个新的就多一个分类'}>
+            <Input
+              id="dish-group"
+              value={outlet === 'fruit' ? '' : f.group}
+              onChange={(e) => set({ group: e.target.value })}
+              maxLength={MAX_DINING_GROUP_NAME}
+              list="dish-groups"
+              disabled={outlet === null || outlet === 'fruit'}
+              placeholder={outlet === null ? '先选档口1' : outlet === 'fruit' ? '不用填' : groups[0] ? `例如 ${groups[0]}` : ''}
+              data-testid="dish-group"
+            />
+            <datalist id="dish-groups">
+              {groups.map((g) => (
+                <option key={g} value={g} />
+              ))}
+            </datalist>
           </Field>
           {(!dish || dish.printStations !== undefined) && (
             <div className="sm:col-span-2">
               <DishPrintStationsField rows={f.prints} stations={board.stations} mainStationId={f.stationId} onChange={(prints) => set({ prints })} />
             </div>
           )}
-          <Field label="分类" htmlFor="dish-category" hint="价目分类：管部门营业额、券与会员折扣的范围">
-            <Input id="dish-category" value={f.category} onChange={(e) => set({ category: e.target.value })} maxLength={MAX_DISH_CATEGORY} list="dish-categories" data-testid="dish-category" />
-            <datalist id="dish-categories">
-              {board.categories.map((c) => (
-                <option key={c} value={c} />
-              ))}
-            </datalist>
-          </Field>
           <Field label="单位" htmlFor="dish-unit" hint="选填：份、例、杯……小票、出品单上跟在数量后面；平板上的英文在 Design → 电子菜单 → 菜品图文">
             <Input id="dish-unit" value={f.unit} onChange={(e) => set({ unit: e.target.value })} maxLength={DISH_MEDIA_LIMITS.unit} className="w-28" data-testid="dish-unit" />
           </Field>
@@ -414,21 +445,11 @@ export function DishEditor({
                 <input type="checkbox" className="size-4" checked={f.active} onChange={(e) => set({ active: e.target.checked })} data-testid="dish-active" />
                 建好就上架（不勾的先放着，以后在菜品表里点「上架」）
               </label>
-              {/* 菜品理顺第 3 批（LS5）：餐厅的菜同时记进全品类价目表（生效中的那一份），以后在这里改价、改名、删除，价目表跟着改 */}
+              {/* 菜品理顺第 3 批（LS5）：餐厅的菜同时记进全品类价目表（生效中的那一份）；记进哪一节按出餐时间推（3b 起不再选） */}
               {toCatalog && (
-                <Field
-                  label="记进全品类价目表的哪一节"
-                  htmlFor="dish-price-section"
-                  hint="先按售卖餐段选好：只卖早餐的记早餐、只卖晚餐的记晚餐，别的记午餐（待确认）。价目表里一道菜一个价：几档请填同一个价。"
-                >
-                  <Select id="dish-price-section" value={f.priceSection || priceSectionOf(f.periods)} onChange={(e) => set({ priceSection: e.target.value })} data-testid="dish-price-section">
-                    {(board.priceSections ?? []).map((s) => (
-                      <option key={s} value={s}>
-                        {s}
-                      </option>
-                    ))}
-                  </Select>
-                </Field>
+                <p className="mt-2 text-[12.5px] text-ink-3" data-testid="dish-price-section-auto">
+                  同时记进全品类价目表的「{priceSectionOf(f.meals)}」那一节（只卖早餐的记早餐、只卖晚餐的记晚餐，别的记午餐）。价目表里一道菜一个价：几档请填同一个价。
+                </p>
               )}
               {toBarSection && (
                 <p className="mt-2 text-[12.5px] text-ink-3" data-testid="dish-price-section-bar">
@@ -545,54 +566,56 @@ export function DishEditor({
           </div>
         </Section>
 
-        <Section title="售卖时段与档口时段" hint="不设就是全天卖、一直在上面选的档口出品。">
-          <DishTimeFields
-            sale={f.sale}
-            station={f.station}
-            stations={board.stations}
-            periods={f.periods}
-            mealPeriods={board.mealPeriods}
-            onChange={(p) => set({ ...(p.sale ? { sale: p.sale } : {}), ...(p.station ? { station: p.station } : {}), ...(p.periods !== undefined ? { periods: p.periods } : {}) })}
-          />
+        <Section title="出餐时间" hint="和菜品表的四格一样：勾卖的餐段，时间跟着「餐饮设置 → 餐段」走。">
+          {clockOnly && (
+            <Notice tone="warning" title="这道菜原来按自定钟点卖" data-testid="dish-clock-only">
+              自定钟点不再用了：先按重叠的餐段勾上，看一遍再保存，保存以后按勾的餐段卖。
+            </Notice>
+          )}
+          <DishMealFields meals={f.meals} mealPeriods={board.mealPeriods} onChange={(meals) => set({ meals })} />
         </Section>
 
-        <Section title="能点的分区" hint="不选就是哪个分区的桌都能点；选了的只在这几个分区的桌上能点（只刷手牌、不知道坐在哪的单不看分区）。">
-          {(board.zones ?? []).length === 0 ? (
-            <p className="text-[13px] text-ink-3">还没有分区（在「餐饮设置 → 分区」里加）。</p>
+        <Section title="出餐位置" hint="和菜品表的出餐位置那几列一样：勾了的位置能点，自助位置勾了的免费；「其他包房」是房态中心的房间（康美房、休息房、客房）。">
+          {loc === null ? (
+            <p className="text-[13px] text-ink-3">先选档口1：没动过的按这一处的默认勾。</p>
           ) : (
-            <div className="flex flex-wrap gap-2" data-testid="dish-zones">
-              {(board.zones ?? []).map((z) => {
-                const on = f.zones.includes(z.id);
+            <div className="flex flex-wrap gap-2" data-testid="dish-locations">
+              {[...locZones.map((z) => ({ key: `z${z.id}`, id: z.id, name: z.name, buffet: z.buffet ?? false })), { key: 'rooms', id: null, name: DISH_SHEET_ROOMS, buffet: false }].map((z) => {
+                const on = z.id === null ? loc.rooms : loc.zones.includes(z.id);
+                const toggle = () =>
+                  set({
+                    loc:
+                      z.id === null
+                        ? { ...loc, rooms: !on }
+                        : { ...loc, zones: on ? loc.zones.filter((x) => x !== z.id) : locZones.filter((x) => x.id === z.id || loc.zones.includes(x.id)).map((x) => x.id) },
+                  });
                 return (
                   <button
-                    key={z.id}
+                    key={z.key}
                     type="button"
                     aria-pressed={on}
-                    onClick={() => set({ zones: on ? f.zones.filter((x) => x !== z.id) : [...f.zones, z.id] })}
+                    onClick={toggle}
                     className={cn(
                       'tap relative flex min-h-11 items-center gap-1.5 rounded-lg border px-3 text-[14px] font-semibold',
                       on ? 'border-pine bg-pine-tint text-pine' : 'border-line bg-card text-ink-2 hover:border-line-strong',
                     )}
-                    data-testid={`dish-zone-${z.name}`}
+                    data-testid={`dish-location-${z.name}`}
                   >
                     {z.name}
-                    {!z.active && <span className="text-[12px] font-normal text-ink-3">已停用</span>}
+                    {z.buffet && <span className="text-[12px] font-normal text-ink-3">自助 · 免费</span>}
                   </button>
                 );
               })}
             </div>
           )}
-          <p className="mt-1.5 text-[12.5px] text-ink-3" data-testid="dish-zones-summary">
-            {f.zones.length
-              ? `只在${(board.zones ?? [])
-                  .filter((z) => f.zones.includes(z.id))
-                  .map((z) => `「${z.name}」`)
-                  .join('')}能点`
-              : '所有分区都能点'}
-          </p>
+          {loc && loc.zones.length === 0 && !loc.rooms && <p className="mt-1.5 text-[12.5px] text-clay">至少勾一个</p>}
         </Section>
 
-        {splitSlotKey(f.slot).outlet === 'water' && (
+        <Section title="档口时段" hint="不在菜品表里：某段时间换到另一个档口出（例如夜里到宵夜档），要改就在这里改。">
+          <DishStationWindowsField station={f.station} stations={board.stations} onChange={(station) => set({ station })} />
+        </Section>
+
+        {outlet === 'water' && (
           <Section title="水吧赠饮" hint="门票客人（免票的除外）入场后第一杯免，之后每隔几小时（「餐饮规则」里设，默认 2 小时）再免一杯；勾上的饮品才算。">
             <button
               type="button"

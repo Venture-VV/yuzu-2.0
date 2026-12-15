@@ -265,6 +265,11 @@ export interface DishRow {
   salePeriods?: SalePeriod[] | null;
   /** 2026-12-11：限定能点的分区（这家店的分区编号，按分区的排序）；空为哪个分区都能点 */
   zoneIds?: number[];
+  /**
+   * 菜品 SKU 表第 3 批 3b：和导出的菜品表同一行的「出餐时间」「出餐位置」（编辑框照它勾；只在菜品管理的菜品表里带）。
+   * zones 是在用的出餐位置（不含叫「其他包房」的那个分区），rooms 是「其他包房」那一列
+   */
+  sheet?: { meals: MealPeriodKey[]; zones: number[]; rooms: boolean };
   /** 参与水吧赠送（店主 2026-12-13 WG5）：水吧的收费饮品勾上的，门票客人每 2 小时免一杯时算它；别的出品口的菜不看。升级前的服务端没有这一项 */
   waterGift?: boolean;
   /** 包房套餐（店主 2026-12-12，docs/DINING_ROOM_SETS.md 第 4 节）：适合几个人；不是包房套餐的不带 */
@@ -291,14 +296,14 @@ export interface DishPriceEntry {
 export interface DishesBoard {
   businessDate: string;
   dishes: DishRow[];
-  /** 出品档口（表单的下拉；停用的不能选） */
-  stations: { id: number; name: string; active: boolean }[];
+  /** 出品档口（表单的下拉；停用的不能选）；outlet 是档口属于哪一处（菜跟着档口1 走，菜品 SKU 表第 2 批 2b） */
+  stations: { id: number; name: string; active: boolean; outlet?: DiningOutlet }[];
   /** 已有的价目分类（表单里的提示） */
   categories: string[];
   /** 菜单配置第 3a 批：餐段的起止（表单里「按餐段卖」旁边写几点到几点；时间在「餐饮设置」里改） */
   mealPeriods?: { key: MealPeriodKey; start: number; end: number }[];
-  /** 2026-12-11：这家店的分区（表单里「能点的分区」；停用的照样能选） */
-  zones?: { id: number; name: string; active: boolean }[];
+  /** 这家店的出餐位置（分区；表单里「出餐位置」勾在用的，buffet 是开了自助的） */
+  zones?: { id: number; name: string; active: boolean; buffet?: boolean }[];
   /** 菜品理顺第 3 批（LS5）：单道新增（餐厅的菜）记进生效中价目表「零点菜品」的哪一节；没有生效中的价目表为空（只建菜） */
   priceSections?: string[] | null;
 }
@@ -442,9 +447,14 @@ export function priceChangeText(c: { tier: PriceTier; oldPrice: number | null; n
 /** 新增、编辑一道菜时交的内容（改价、上下架另有接口） */
 export interface DishBody {
   name: string;
+  /** 价目分类（券、部门营业额按它）：菜品管理的编辑框不显示、原样带回；新菜空着，按出品口给（SM12） */
   category: string;
-  /** 点单分类的编码：restaurant:餐饮、water:调酒、fruit */
-  slot: string;
+  /**
+   * 点单分类：菜品 SKU 表第 3 批 3b 起编辑框交 group（表里的「分类」），出品口跟着档口1（档口1 没换照这道菜原来的）；
+   * slot（出品口与小类的编码 restaurant:餐饮）只给还没换掉的测试与演示数据用，两个交一个
+   */
+  group?: string;
+  slot?: string;
   stationId: number;
   imageId: number | null;
   /**
@@ -463,8 +473,10 @@ export interface DishBody {
   printStations?: { stationId: number; task: string }[];
   /** 菜单配置第 3a 批（MC8）：按餐段卖；null 为不按餐段（看售卖时段）；不带的不改 */
   salePeriods?: SalePeriod[] | null;
-  /** 2026-12-11：限定能点的分区（分区编号）；空数组为哪个分区都能点；不带的不改 */
+  /** 2026-12-11：限定能点的分区（分区编号）；空数组为哪个分区都能点；不带的不改。编辑框改交 locations */
   zoneIds?: number[];
+  /** 出餐位置（菜品 SKU 表第 3 批 3b，与表里那几列一样）：勾了的在用的位置、「其他包房」；不带的不改 */
+  locations?: { zones: number[]; rooms: boolean };
   /** 参与水吧赠送（WG5）：不带的不改（新建的默认参与） */
   waterGift?: boolean;
   /** 包房套餐（店主 2026-12-12）：适合几个人；null 为不是（或不再是）包房套餐；不带的不改 */

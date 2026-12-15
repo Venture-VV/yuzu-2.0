@@ -93,6 +93,9 @@ import { checkZoneIds, loadDishZoneLimits, storeZones, writeDishZoneLimits, zone
 import { explicitZoneIds, loadDishLocations, writeDishLocations } from './dish-locations';
 import { assertDraftComplete, clearDishDraft, effectiveDraft, groupStationsNow, loadDishDrafts, writeDishDrafts } from './dish-drafts';
 import { dishesXlsx, dishPriceChanges } from './dishes-export';
+import { addDishGroup, SheetGroupInput, SheetLocationsInput, sheetSlot, stationWithOutlet, writeSheetLocations } from './dish-sheet-fields';
+import { loadSheetState } from './dish-sheet';
+import { NEW_DISH_CATEGORY } from '@shared/dish-sheet';
 
 /** 菜品的图片地址（图存在电子菜单的图片表里；这个地址给有菜品权限的人看） */
 const dishImageUrl = (id: number | null | undefined) => (id ? `/api/dining/dishes/images/${id}` : null);
@@ -283,8 +286,12 @@ async function loadDishRows(db: Db, today: string, onlyIds?: number[]): Promise<
 
 async function dishesBoard(db: Db, deps: Deps, filter?: DishFilter): Promise<DishesBoard> {
   const today = await businessDate(db, deps, new Date());
-  const all = await loadDishRows(db, today);
-  const stations = await db<{ id: number; name: string; active: boolean }[]>`SELECT id, name, active FROM kitchen_stations ORDER BY sort_order, id`;
+  const rows = await loadDishRows(db, today);
+  // 菜品 SKU 表第 3 批 3b：编辑框照导出的表那一行勾出餐时间、出餐位置；档口带上属于哪一处（分类跟着档口1 走）
+  const sheet = await loadSheetState(db);
+  const cells = new Map(sheet.dishes.map((d) => [d.id, { meals: d.meals, zones: d.zoneIds, rooms: d.rooms }]));
+  const all = rows.map((d) => (cells.has(d.id) ? { ...d, sheet: cells.get(d.id)! } : d));
+  const stations = sheet.stations.map((x) => ({ id: x.id, name: x.name, active: x.active, outlet: x.outlet }));
   const categories = await db<{ category: string }[]>`SELECT DISTINCT category FROM service_items WHERE category <> '' ORDER BY category`;
   // 菜单配置第 3a 批：表单里「按餐段卖」旁边写每个餐段的起止
   const { mealPeriods } = await loadDiningRules(db);
@@ -294,7 +301,7 @@ async function dishesBoard(db: Db, deps: Deps, filter?: DishFilter): Promise<Dis
     stations,
     categories: categories.map((c) => c.category),
     mealPeriods: mealPeriods.map((p) => ({ key: p.key, start: p.start, end: p.end })),
-    zones: await storeZones(db),
+    zones: sheet.allZones.map((z) => ({ id: z.id, name: z.name, active: z.active, buffet: z.buffet })),
     // 菜品理顺第 3 批（LS5）：单道新增记进价目表的哪一节；没有生效中的价目表（或第二家店）为空，只建菜
     priceSections: (await dishPriceEntries(db)).sections,
   };
@@ -416,11 +423,14 @@ const GroupInput = z.object({
 const DishFields = z.object({
   name: z.string('请填写菜名').trim().min(1, '请填写菜名').max(MAX_DISH_NAME, `菜名最多 ${MAX_DISH_NAME} 个字`),
   category: z.string().trim().max(MAX_DISH_CATEGORY, `分类最多 ${MAX_DISH_CATEGORY} 个字`).default(''),
+  /** 菜品 SKU 表第 3 批 3b：编辑框交分类（表里的「分类」），出品口跟着档口1（dish-sheet-fields.ts 的 sheetSlot） */
+  group: SheetGroupInput,
+  /** 出品口与小类的编码：只给还没换掉的测试、演示数据与菜品表上传用（与 group 交一个；8.1.39 小类在事务里核对 slotIn） */
   slot: z
     .string('请选择出品口与小类')
     .max(40)
-    // 8.1.39：小类按后台设的名单，在事务里核对（slotIn）；这里只看样子
-    .refine((v) => isDiningOutlet(splitSlotKey(v).outlet), '出品口与小类不对，请刷新后重试'),
+    .refine((v) => isDiningOutlet(splitSlotKey(v).outlet), '出品口与小类不对，请刷新后重试')
+    .optional(),
   stationId: z.number('请选择出品档口').int().positive('请选择出品档口'),
   imageId: z.number().int().positive().nullable().default(null),
   methods: z
@@ -475,6 +485,8 @@ const DishFields = z.object({
     .max(MAX_DINING_ZONES, `一道菜最多限 ${MAX_DINING_ZONES} 个分区`)
     .refine((list) => unique(list), '分区重复了')
     .optional(),
+  /** 出餐位置（菜品 SKU 表第 3 批 3b，与表里那几列一样）：不带的不改；与 zoneIds 交一个 */
+  locations: SheetLocationsInput,
   /** 包房套餐（店主 2026-12-12，docs/DINING_ROOM_SETS.md 第 4 节）：适合几个人；null 为不是包房套餐；不带的不改 */
   roomSet: RoomSetInput,
   /** 参与水吧赠送（店主 2026-12-13 WG5，docs/CASHIER_GIFTS.md）：不带的不改；新建的默认参与 */
@@ -483,6 +495,20 @@ const DishFields = z.object({
   unit: z.string().trim().max(DISH_MEDIA_LIMITS.unit, `单位最多 ${DISH_MEDIA_LIMITS.unit} 个字`).optional(),
 });
 export type DishFieldsData = z.output<typeof DishFields>;
+
+/**
+ * 这一次的出品口与点单分类：编辑框交的分类按档口1 定出品口（sheetSlot），交 slot 的照旧按名单核对；返回读到的档口（交分类时）
+ */
+async function slotOfInput(tx: Tx, f: DishFieldsData, cur: { stationId: number | null; outlet: DiningOutlet } | null, outlets: readonly DiningOutletDef[]) {
+  if (f.group !== undefined && f.slot !== undefined) throw new AppError(400, 'DISH_SLOT_TWICE', '分类与出品口只交一个，请刷新后重试');
+  if (f.locations !== undefined && f.zoneIds !== undefined) throw new AppError(400, 'DISH_ZONES_TWICE', '出餐位置与能点的分区只交一个，请刷新后重试');
+  if (f.group !== undefined) {
+    const station = await stationWithOutlet(tx, f.stationId);
+    return { slot: sheetSlot(f.group, station, cur), byGroup: true };
+  }
+  if (f.slot === undefined) throw new AppError(400, 'DISH_GROUP_REQUIRED', '请填写分类');
+  return { slot: slotIn(f.slot, outlets), byGroup: false };
+}
 
 /** 交上来的出品口与小类：要在现在的小分类名单里（8.1.39 名单可以在后台改；与格式不对一样是 400） */
 function slotIn(key: string, outlets: readonly DiningOutletDef[], what = '出品口与小类'): DiningSlot {
@@ -758,16 +784,20 @@ function checkRoomSet(cur: RoomSet | null, next: RoomSet | null | undefined, com
  * 返回新菜的编号。
  */
 export async function createDishTx(tx: Tx, ctx: OpContext, f: DishFieldsData & { prices: TierPrice[]; active: boolean }, opts: { reason: string; source: DishPriceSource }): Promise<number> {
-  const slot = slotIn(f.slot, await loadDiningOutlets(tx));
+  const { slot, byGroup } = await slotOfInput(tx, f, null, await loadDiningOutlets(tx));
   assertOutlet(ctx.actor, slot.outlet, '在这里新建菜品');
   if (!can(ctx.actor, DISH_PRICE_PERMISSION)) throw forbidden('新建菜品要定价，需要「菜品管理：定价与改价」的权限');
   const refs = await lockItems(tx, [...f.addons, ...f.combo.map((c) => c.itemId), ...swapTargetsOf(f)]);
   await checkFields(tx, null, f, refs);
+  // 新分类加进这一处的名单（规则锁，在菜品行之后、分区锁之前）
+  if (byGroup) await addDishGroup(tx, slot, ctx.actor.id);
+  // 价目分类（券、部门营业额按它）编辑框不显示：新菜按出品口给（SM12）
+  const category = f.category || NEW_DISH_CATEGORY[slot.outlet];
   checkRoomSet(null, f.roomSet, f.combo.length);
   const methods = normalizeMethods(f, null);
   const [row] = await tx<{ id: number }[]>`
     INSERT INTO service_items (name, category, price, technician_required, station_id, dining_outlet, dining_group, dish_image_id, active, sort_order)
-    VALUES (${f.name}, ${f.category}, ${defaultPrice(f.prices)}, false, ${f.stationId}, ${slot.outlet}, ${slot.group}, ${f.imageId}, ${f.active},
+    VALUES (${f.name}, ${category}, ${defaultPrice(f.prices)}, false, ${f.stationId}, ${slot.outlet}, ${slot.group}, ${f.imageId}, ${f.active},
             (SELECT coalesce(max(sort_order), 0) + 1 FROM service_items))
     RETURNING id`;
   const id = row!.id;
@@ -784,6 +814,7 @@ export async function createDishTx(tx: Tx, ctx: OpContext, f: DishFieldsData & {
   await writeWaterGift(tx, id, f.waterGift, { fresh: true });
   await writeDishUnit(tx, id, f.unit, { fresh: true });
   await writeZoneLimits(tx, id, f.zoneIds, ctx.actor.id, { fresh: true });
+  await writeSheetLocations(tx, id, f.locations, null, ctx.actor.id);
   await writeRoomSet(tx, id, null, f.roomSet, ctx.actor.id);
   await recordPriceChanges(tx, { itemId: id, itemName: f.name, before: [], after: f.prices, reason: opts.reason, source: opts.source, staffId: ctx.actor.id });
   return id;
@@ -806,10 +837,12 @@ export async function updateDishTx(
   if (opts.rev !== undefined && opts.rev !== cur.rev) throw conflict('DISH_CHANGED', `「${cur.name}」刚刚被别人改过，请刷新后再改`);
   const outlets = await loadDiningOutlets(tx);
   const from = slotOfState(cur);
-  const to = slotIn(f.slot, outlets);
+  const { slot: to, byGroup } = await slotOfInput(tx, f, { stationId: cur.stationId, outlet: from.outlet }, outlets);
   assertOutlet(ctx.actor, from.outlet, `改「${cur.name}」`);
   if (to.outlet !== from.outlet) assertOutlet(ctx.actor, to.outlet, `把「${cur.name}」挪到${DINING_OUTLET_LABELS[to.outlet]}`);
   const station = await checkFields(tx, cur, f, locked);
+  // 新分类加进这一处的名单（规则锁，在菜品行之后、分区锁之前）
+  if (byGroup) await addDishGroup(tx, to, ctx.actor.id);
   const kids = await childrenOf(tx, id);
 
   // 8.1.34：对接了「全品类价目表」的菜，分类在价目表里改；名称菜品理顺第 3 批（LS1）起在这里改、同一个事务里写回价目表
@@ -863,6 +896,7 @@ export async function updateDishTx(
   changes.push(...(await writeWaterGift(tx, id, f.waterGift)));
   changes.push(...(await writeDishUnit(tx, id, f.unit)));
   changes.push(...(await writeZoneLimits(tx, id, f.zoneIds, ctx.actor.id)));
+  changes.push(...(await writeSheetLocations(tx, id, f.locations, from.outlet, ctx.actor.id)));
   changes.push(...(await writeRoomSet(tx, id, roomSet, f.roomSet, ctx.actor.id)));
   if (changes.length === 0) return [];
 
@@ -996,7 +1030,9 @@ async function createDish(deps: Deps, raw: unknown, ctx: OpContext): Promise<Dis
     const { priceSection, ...fields } = input;
     const cat = await lockDishCatalog(tx, [], { withSets: true });
     const id = await createDishTx(tx, ctx, fields, { reason: '新建菜品', source: 'dishes' });
-    const slot = splitSlotKey(input.slot) as DiningSlot;
+    // 实际归到的出品口与分类（编辑框交的分类按档口1 定出品口）
+    const [made] = await tx<{ diningOutlet: DiningOutlet; diningGroup: string }[]>`SELECT dining_outlet, dining_group FROM service_items WHERE id = ${id}`;
+    const slot: DiningSlot = { outlet: made!.diningOutlet, group: made!.diningGroup };
     const section: DishSection = slot.outlet === 'water' ? '水吧' : slot.outlet === 'fruit' ? '果吧' : (priceSection ?? defaultPriceSection(input.salePeriods));
     const entry = await writeBackNewDish(tx, ctx, cat, { itemId: id, name: input.name, group: slot.group, prices: input.prices, section });
     await writeAudit(tx, {

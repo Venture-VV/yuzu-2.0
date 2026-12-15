@@ -61,6 +61,8 @@ import {
   type DishSheetRow,
   type DishSheetUpload,
   mergeGroups,
+  NEW_DISH_CATEGORY,
+  DISH_GROUP_BAD,
 } from '@shared/dish-sheet';
 import { DISH_DRAFT_PRICE, DISH_OUTLET_PERMISSIONS, DISH_PRICE_PERMISSION, MAX_DISH_NAME } from '@shared/dishes';
 import { can } from '@shared/permissions';
@@ -362,7 +364,6 @@ function rowOf(s: SheetState, d: DishNow, row: number): DishSheetRow {
 }
 
 /** 新菜的价目分类（券的适用范围、部门营业额按它）：按出品口给（SM12），点单分类另存在 dining_group */
-const NEW_DISH_CATEGORY: Record<DiningOutlet, string> = { restaurant: '餐饮', water: '水吧', fruit: '果吧' };
 
 const outletIndex = (o: DiningOutlet) => DINING_OUTLET_KEYS.indexOf(o);
 
@@ -620,7 +621,6 @@ interface Plan {
   reordered: number;
 }
 
-const GROUP_BAD = /[:：\s]/;
 const sameSet = <T>(a: readonly T[], b: readonly T[]) => a.length === b.length && a.every((x) => b.includes(x));
 
 function planSheet(s: SheetState, rows: DishSheetRow[], opts: { actor: Actor; exportedAt: string | null; outlets?: DiningOutlet[]; rollback?: boolean }): Plan {
@@ -712,7 +712,7 @@ function planSheet(s: SheetState, rows: DishSheetRow[], opts: { actor: Actor; ex
       if (group) notes.push({ row: r.row, name: label, message: `档口「${main?.name ?? ''}」属于果吧，果吧不分类，「分类」这一格不管` });
       group = '';
     } else if (!group) bad(`${DINING_OUTLET_LABELS[outlet]}的菜要填分类（点单页的分类）`);
-    else if (group.length > MAX_DINING_GROUP_NAME || GROUP_BAD.test(group)) bad(`分类「${group}」最多 ${MAX_DINING_GROUP_NAME} 个字，不带空格、冒号`);
+    else if (group.length > MAX_DINING_GROUP_NAME || DISH_GROUP_BAD.test(group)) bad(`分类「${group}」最多 ${MAX_DINING_GROUP_NAME} 个字，不带空格、冒号`);
     if (issues.length > before) continue;
     const slot: DiningSlot = { outlet, group };
     // 权限：页面上看不出来的在这里先说清（生效时锁里再按库里的核对一遍）
