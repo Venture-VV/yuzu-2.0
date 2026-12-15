@@ -3,11 +3,15 @@
 //   不加入自动排房的房间（需求 10）——敲房号，顿号分开；
 //   按导入的房间价格结房费（店主追加第 2、3 条）——开不开、超时宽限几分钟。默认值都是「待确认」（PENDING_DECISIONS RF42、RF43、RF45）。
 // 店主 2026-12-14 加一项：清洁完成以后要查房（待清 → 待查 → 空闲，第 50 节，RF65）。
+// 店主 2026-12-15 需求 2：今日过夜标准（按摩满多少前厅可以免房费，第 55 节，RF85）。
 
 import type { RoomCategoriesAdmin } from '@shared/room-center';
 import type { RoomCenterRules } from '@shared/room-center-rules';
-import { MAX_AUTO_EXCLUDED } from '@shared/room-center-rules';
-import { ConfirmCheck, Field, Input } from '../../components/ui';
+import { MAX_AUTO_EXCLUDED, MAX_OVERNIGHT_STANDARD } from '@shared/room-center-rules';
+import { centsToInput, formatYuan, parseYuan } from '@shared/money';
+import { useQuery } from '@tanstack/react-query';
+import { api } from '../../lib/api';
+import { ConfirmCheck, Field, Input, MoneyInput, Notice } from '../../components/ui';
 
 export interface ExtraDraft {
   vipEnabled: boolean;
@@ -19,6 +23,8 @@ export interface ExtraDraft {
   priceGrace: string;
   /** 清洁完成以后要查房（待查） */
   inspectStep: boolean;
+  /** 今日过夜标准（元；空 = 不设、不能免房费） */
+  overnight: string;
 }
 
 type Space = RoomCategoriesAdmin['spaces'][number];
@@ -32,6 +38,7 @@ export const toExtraDraft = (r: RoomCenterRules, spaces: readonly Space[] = []):
   priceEnabled: r.roomPrice.enabled,
   priceGrace: String(r.roomPrice.graceMinutes),
   inspectStep: r.inspectStep,
+  overnight: r.overnightStandard ? centsToInput(r.overnightStandard) : '',
 });
 
 const splitCodes = (v: string) => [
@@ -53,7 +60,7 @@ export function fromExtraDraft(
   d: ExtraDraft,
   spaces: readonly Space[],
   minutes: (v: string, label: string) => number,
-): Pick<RoomCenterRules, 'vipQueue' | 'autoExcluded' | 'roomPrice' | 'inspectStep'> {
+): Pick<RoomCenterRules, 'vipQueue' | 'autoExcluded' | 'roomPrice' | 'inspectStep' | 'overnightStandard'> {
   const ids: number[] = [];
   const unknown: string[] = [];
   for (const c of splitCodes(d.excluded)) {
@@ -63,11 +70,14 @@ export function fromExtraDraft(
   }
   if (unknown.length) throw new Error(`不加入自动排房：没有房间「${unknown.join('、')}」，看看房号写对没有`);
   if (ids.length > MAX_AUTO_EXCLUDED) throw new Error(`不加入自动排房最多 ${MAX_AUTO_EXCLUDED} 间`);
+  const overnight = d.overnight.trim() ? parseYuan(d.overnight) : 0;
+  if (overnight === null || overnight < 0 || overnight > MAX_OVERNIGHT_STANDARD) throw new Error(`今日过夜标准填 0–${formatYuan(MAX_OVERNIGHT_STANDARD)} 的金额，空着就是不设`);
   return {
     vipQueue: { enabled: d.vipEnabled, byGrade: d.vipByGrade, alertMinutes: minutes(d.vipAlert, 'VIP 候排提醒') },
     autoExcluded: [...new Set(ids)],
     roomPrice: { enabled: d.priceEnabled, graceMinutes: minutes(d.priceGrace, '房费超时宽限') },
     inspectStep: d.inspectStep,
+    overnightStandard: overnight,
   };
 }
 
@@ -121,6 +131,17 @@ export function RoomCenterRulesExtra({ draft, spaces, onChange }: { draft: Extra
           />
         </Field>
       </div>
+      <div className="space-y-2 border-t border-line pt-4" data-testid="rc-rule-overnight">
+        <h3 className="text-[14px] font-bold text-ink">今日过夜标准（店主 2026-12-15）</h3>
+        <p className="text-[12.5px] text-ink-3">
+          房费照上面的价照常算。退房、收银台结账时，系统把这间房客人的按摩（价目表按摩那几个板块，打折、改价以后的）加起来：到了这个数，前厅可以点「免房费（已达过夜标准）」把这间房的房费免掉；
+          没到不能免，房费那一行也不能赠送、打折、改价。空着就是不设，一律不能免。
+        </p>
+        <Field label="按摩满多少（元）" htmlFor="rc-rule-overnight" hint="改了马上按新的算；已经免了的不变" className="max-w-xs">
+          <MoneyInput id="rc-rule-overnight" value={draft.overnight} onChange={(e) => set({ overnight: e.target.value })} placeholder="不设" data-testid="rc-rule-overnight" />
+        </Field>
+        <UnpricedRooms />
+      </div>
       <div className="space-y-3 border-t border-line pt-4" data-testid="rc-rule-inspect">
         <h3 className="text-[14px] font-bold text-ink">待查（店主 2026-12-14）</h3>
         <ConfirmCheck checked={draft.inspectStep} onChange={(v) => set({ inspectStep: v })}>
@@ -129,5 +150,19 @@ export function RoomCenterRulesExtra({ draft, spaces, onChange }: { draft: Extra
         </ConfirmCheck>
       </div>
     </>
+  );
+}
+
+/** 需求 2：技师房里在「房间价格」对不上价的（房费照旧规则算，没设的不收），提醒店主补价 */
+function UnpricedRooms() {
+  const q = useQuery({
+    queryKey: ['admin', 'room-center-rules', 'unpriced-rooms'],
+    queryFn: () => api.get<{ spaceId: number; code: string; category: string }[]>('/api/admin/room-center-rules/unpriced-rooms'),
+  });
+  if (!q.data?.length) return null;
+  return (
+    <Notice tone="warning" title={`${q.data.length} 间技师房在「房间价格」里对不上价`} data-testid="rc-rule-unpriced">
+      {q.data.map((r) => `${r.code}（${r.category}）`).join('、')}：这些房退房时照「房间按时间计费」的规则收，没设的不收房费。请在价目表「房间价格」里补上这类房的价（房号或房型名对上就行）。
+    </Notice>
   );
 }

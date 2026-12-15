@@ -53,6 +53,29 @@ export async function catalogRoomPrices(db: Db, spaceIds: readonly number[]): Pr
   return out;
 }
 
+/**
+ * 店主 2026-12-15 需求 2：技师服务的房间（房型是技师服务的、启用的、能卖的）里在「房间价格」里对不上价的——
+ * 这些房退房时照房态中心规则里的房费设置算（没设的不收），后台列出来提醒店主补价（docs/CRM_ROOM_FLOW.md 第 55 节）
+ */
+export async function unpricedServiceRooms(db: Db): Promise<{ spaceId: number; code: string; category: string }[]> {
+  const rooms = await db<{ id: number; code: string; category: string; source: string }[]>`
+    SELECT DISTINCT ON (s.id) s.id, coalesce(nullif(s.bed_no, ''), s.code) AS code, c.name AS category, c.source
+    FROM spaces s JOIN room_categories c ON c.store_id = s.store_id AND c.active
+      AND (c.id = s.room_category_id OR (s.room_category_id IS NULL AND s.business_type = ANY(c.business_types)))
+    WHERE s.store_id = ${currentStoreId()} AND s.active AND s.sellable
+    ORDER BY s.id, (c.id = s.room_category_id) DESC, c.sort_order, c.id`;
+  // 房型照归属取最前面那一个（指定了的优先），是技师服务的才列
+  const list = rooms.filter((r) => r.source === 'service');
+  const priced = await catalogRoomPrices(
+    db,
+    list.map((r) => Number(r.id)),
+  );
+  return list
+    .filter((r) => !priced.has(Number(r.id)))
+    .map((r) => ({ spaceId: Number(r.id), code: r.code, category: r.category }))
+    .sort((a, b) => a.code.localeCompare(b.code, 'zh-CN', { numeric: true }));
+}
+
 /** 轰趴房这间房对上的价目表那一行与它的几档 */
 export interface CatalogPartyRoomPrice {
   entryId: number;

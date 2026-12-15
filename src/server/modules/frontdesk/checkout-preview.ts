@@ -1,6 +1,6 @@
 // 结账前核对（从 checkout.ts 拆出，收银台抢救 2026-12-05）：按此刻算每张手牌的门票、明细、优惠、押金、会员权益；结账在同一事务里再算一遍。
 
-import type { CheckoutPreview } from '@shared/checkout';
+import type { CheckoutPreview, RoomFeeOvernight } from '@shared/checkout';
 import { massageGiftNote } from '@shared/cashier-gifts';
 import { applyGroupBuys } from '@shared/group-buy';
 import { spendRuleOf } from '@shared/spend-quota';
@@ -17,7 +17,8 @@ import { unservedDishesOf } from '../dining';
 import { dealAmountsOf, dealGroupViews, dealPlanOf, passAmountsOf } from '../group-deal';
 import { memberDiscountPreview } from '../member-discounts';
 import { otaPrepaidHints } from '../ota';
-import { cashierRoomFees } from '../room-center-fees';
+import { cashierRoomFees, loadRoomCenterRules } from '../room-center-fees';
+import { roomOvernightOf } from '../room-overnight';
 import { loadSettings } from '../settings';
 import { withSpendQuota } from '../spend-quota';
 import { memberTicketExtensions } from '../ticket-extensions';
@@ -119,6 +120,19 @@ export async function previewCheckout(deps: Deps, visitIds: number[], at = new D
     );
     // 房费（福田店：只在收银台收）：与结账时同一个算法，按此刻算
     const roomFees = await cashierRoomFees(tx, ids, at);
+    // 店主 2026-12-15 需求 2：每笔房费（还没记上的、已经记在账单上的房费那一行）带上这间房客人的按摩合计与今日过夜标准，到了收银台可以免
+    const feeLines = await tx<{ lineId: number; registrationId: number; spaceId: number }[]>`
+      SELECT c.bill_line_id AS line_id, c.registration_id, r.space_id FROM room_fee_charges c JOIN room_registrations r ON r.id = c.registration_id
+      WHERE c.bill_line_id IN ${tx(lines.length ? lines.map((l) => Number(l.id)) : [0])}`;
+    const overnightOf = new Map<number, RoomFeeOvernight>();
+    if (roomFees.length || feeLines.length) {
+      const standard = (await loadRoomCenterRules(tx)).overnightStandard;
+      for (const f of [...roomFees.map((x) => ({ registrationId: x.registrationId, spaceId: x.spaceId })), ...feeLines]) {
+        const id = Number(f.registrationId);
+        if (!overnightOf.has(id)) overnightOf.set(id, { registrationId: id, overnight: await roomOvernightOf(tx, Number(f.spaceId), [id], standard) });
+      }
+    }
+    const feeLineOf = new Map(feeLines.map((f) => [Number(f.lineId), overnightOf.get(Number(f.registrationId))!]));
     // 单项打折（8.2.1）：每张账单折掉多少；押着的手牌押金（结账时一起退，储值扣的退回原卡——余额按退回以后的给）
     const lineDiscounts = await lineDiscountsOf(
       tx,
@@ -154,7 +168,10 @@ export async function previewCheckout(deps: Deps, visitIds: number[], at = new D
         linesAmount: r.linesAmount,
         lines: lines
           .filter((l) => l.billId === r.billId)
-          .map(({ billId: _b, ...l }) => ({ ...l, discount: lineDiscounts.byLine.get(Number(l.id)) ?? 0, discountRule: lineDiscounts.ruleByLine.get(Number(l.id)) ?? null })),
+          .map(({ billId: _b, ...l }) => {
+            const roomFee = feeLineOf.get(Number(l.id));
+            return { ...l, discount: lineDiscounts.byLine.get(Number(l.id)) ?? 0, discountRule: lineDiscounts.ruleByLine.get(Number(l.id)) ?? null, ...(roomFee ? { roomFee } : {}) };
+          }),
         ticket: t
           ? {
               typeId: t.typeId,
@@ -176,7 +193,7 @@ export async function previewCheckout(deps: Deps, visitIds: number[], at = new D
         graceMinutes,
         extension,
         needsTicket: r.ticketTypeId === null,
-        roomFees: fees.map((f) => ({ room: f.label, chargedMinutes: f.quote.chargedMinutes, amount: f.quote.amount })),
+        roomFees: fees.map((f) => ({ room: f.label, chargedMinutes: f.quote.chargedMinutes, amount: f.quote.amount, ...overnightOf.get(f.registrationId)! })),
         lineDiscount: lineDiscounts.byBill.get(Number(r.billId)) ?? 0,
         // 随票餐费（1206-07）结账时另记一行，算进这位客人的应收
         amount: r.linesAmount + (t?.amount ?? 0) + feeAmount,

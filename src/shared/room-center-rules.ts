@@ -90,6 +90,11 @@ export interface RoomCenterRules {
    * 没设的房型不限（升级前一样）；设了空的一样都不做。项目自己配了可用房型、房间的照项目的（docs/CRM_ROOM_FLOW.md 第 54 节，待确认 RF81）
    */
   itemCategories: Record<string, string[]>;
+  /**
+   * 店主 2026-12-15 需求 2：今日过夜标准（分）。退房、收银台结账时把这间房客人的按摩（照按摩礼遇的口径，打折、改价以后的）加起来，
+   * 到了这个数前厅可以免这间房的房费（「免房费（已达过夜标准）」），没到不能免。0 = 没设，一律不能免（docs/CRM_ROOM_FLOW.md 第 55 节，RF85）
+   */
+  overnightStandard: number;
 }
 
 /** 默认归「休闲娱乐」的业态（第二份文档需求 3：轰趴房、电竞房等；娱乐室即棋牌房归康美养生） */
@@ -115,7 +120,10 @@ export const DEFAULT_ROOM_CENTER_RULES: RoomCenterRules = {
   roomPrice: { enabled: true, graceMinutes: 10 },
   inspectStep: true,
   itemCategories: {},
+  overnightStandard: 0,
 };
+/** 今日过夜标准最多填多少（分）：¥100,000 */
+export const MAX_OVERNIGHT_STANDARD = 10_000_000;
 /** 不加入自动排房的房间最多几间 */
 export const MAX_AUTO_EXCLUDED = 200;
 
@@ -159,6 +167,8 @@ export function normalizeRoomCenterRules(raw: unknown): RoomCenterRules {
     },
     inspectStep: typeof r.inspectStep === 'boolean' ? r.inspectStep : DEFAULT_ROOM_CENTER_RULES.inspectStep,
     itemCategories: normalizeItemCategories(r.itemCategories),
+    overnightStandard:
+      typeof r.overnightStandard === 'number' && Number.isInteger(r.overnightStandard) && r.overnightStandard >= 0 && r.overnightStandard <= MAX_OVERNIGHT_STANDARD ? r.overnightStandard : 0,
   };
 }
 
