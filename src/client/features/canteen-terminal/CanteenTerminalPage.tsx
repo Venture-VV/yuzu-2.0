@@ -15,8 +15,9 @@ import { CheckCircle2, CircleAlert, Clock3, ScanLine, Volume2, VolumeX } from 'l
 import { MEAL_LABELS, mealWindowText, validMealWindow, type CanteenCheckinRow, type CheckinResult, type MealWindow } from '@shared/canteen';
 import { CANTEEN_FACE_AUTO, normalizePairCode, TERMINAL_PAIR_LENGTH, type CanteenFaceAbandon, type CanteenFaceResult, type CanteenTerminalMe } from '@shared/canteen-terminal';
 import { api, ApiError, errorMessage, UncertainError } from '../../lib/api';
-import { serverNowMs } from '../../lib/serverClock';
-import { cn, uuid } from '../../lib/utils';
+import { clockSkewText, localClockSkewMs, serverNowMs } from '../../lib/serverClock';
+import { storeMinuteOfDay, storeParts } from '../../lib/storeTime';
+import { cn, setDisplayTimeZone, uuid } from '../../lib/utils';
 import { faceErrorVoice, faceMissVoice, SCAN_VOICE_LINES, SCAN_VOICE_PREF, SCAN_VOICE_RECORDED, scanVoiceIndex, scanVoiceKey, type ScanVoiceKey } from '../../canteen-kit/scan-voice';
 import { useScannerHead } from '../../canteen-kit/scanner-head';
 import { useYuzuVoice } from '../../canteen-kit/voice';
@@ -78,9 +79,16 @@ const fromRow = (c: CanteenCheckinRow): ScanEntry => ({
   message: `可以开饭 · ${MEAL_LABELS[c.meal]}`,
 });
 
+/** 门店时区的「时:分:秒」（不按终端自己设的时区，docs/CONVENTIONS.md 第 7 节） */
 function timeOf(iso: string | number): string {
-  const d = new Date(iso);
-  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`;
+  const p = storeParts(typeof iso === 'number' ? iso : Date.parse(iso));
+  return `${String(p.hour).padStart(2, '0')}:${String(p.minute).padStart(2, '0')}:${String(p.second).padStart(2, '0')}`;
+}
+
+/** 拿到终端信息时按门店时区显示（终端不登录，没有会话里的门店时区） */
+function withStoreZone(m: CanteenTerminalMe): CanteenTerminalMe {
+  if (m.timezone) setDisplayTimeZone(m.timezone);
+  return m;
 }
 
 export function CanteenTerminalPage() {
@@ -89,7 +97,7 @@ export function CanteenTerminalPage() {
   const [error, setError] = useState('');
   const load = useCallback(async () => {
     try {
-      setMe(await api.get<CanteenTerminalMe>('/api/canteen-terminal/me'));
+      setMe(withStoreZone(await api.get<CanteenTerminalMe>('/api/canteen-terminal/me')));
       setState('ready');
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) setState('pair');
@@ -114,7 +122,7 @@ export function CanteenTerminalPage() {
         ) : state === 'pair' ? (
           <PairScreen
             onPaired={(m) => {
-              setMe(m);
+              setMe(withStoreZone(m));
               setState('ready');
             }}
           />
@@ -349,6 +357,8 @@ function ScanScreen({ me, onUnpaired, onRefresh }: { me: CanteenTerminalMe; onUn
   const [entries, setEntries] = useState<ScanEntry[]>(() => [...readPending().map(pendingEntry), ...readFacePending().map((p) => facePendingEntry(p)), ...me.recent.map(fromRow)]);
   const [faceBusy, setFaceBusy] = useState(false);
   const [now, setNow] = useState(() => serverNowMs());
+  // 每秒随顶上的钟重算：本机钟差一分钟以上时提示一句
+  const skewText = clockSkewText(localClockSkewMs());
   // 一笔一笔发：前一笔还没回来时扫的排队，不丢（Codex 审查 #94 P2）
   const queue = useRef<Promise<void>>(Promise.resolve());
   const lastCode = useRef({ code: '', at: 0 });
@@ -573,6 +583,12 @@ function ScanScreen({ me, onUnpaired, onRefresh }: { me: CanteenTerminalMe; onUn
             <Clock3 className="size-7 text-ink-3" />
             {timeOf(now)}
           </span>
+          {/* 本机钟差一分钟以上：照旧按门店系统的钟走，提示一句让人把终端的自动对时打开（店主 2026-12-15） */}
+          {skewText && (
+            <span className="text-[18px] text-clay" data-testid="terminal-clock-skew">
+              {skewText}
+            </span>
+          )}
           {voice.available && (
             <button
               type="button"
@@ -622,16 +638,7 @@ function ScanScreen({ me, onUnpaired, onRefresh }: { me: CanteenTerminalMe; onUn
             </>
           )}
         </main>
-        {me.face && (
-          <FacePanel
-            busy={faceBusy}
-            open={!!current}
-            closedText={closedTextOf(me.meals, new Date(now).getHours() * 60 + new Date(now).getMinutes())}
-            onFrames={recordFace}
-            onSay={say}
-            onWarm={warmFace}
-          />
-        )}
+        {me.face && <FacePanel busy={faceBusy} open={!!current} closedText={closedTextOf(me.meals, storeMinuteOfDay(now))} onFrames={recordFace} onSay={say} onWarm={warmFace} />}
       </div>
     </div>
   );

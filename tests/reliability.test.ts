@@ -224,6 +224,13 @@ describe('清单里的触发条件（该命中的命中，不该命中的不命�
     ['R42', 'src/client/features/platform/PlatformPage.tsx', '        body: { clientKey: key, platform, code, redeemedAt: new Date(at).toISOString() },', true],
     ['R42', 'src/client/features/flows/useOperation.ts', '    const op: PendingOp = { ...meta, key, type: spec.type, url: spec.url, body, createdAt: new Date().toISOString() };', false],
     ['R42', 'src/server/modules/canteen/terminals.ts', '  return { terminal, scannedAt: new Date(nowMs).toISOString() };', false],
+    // 算哪一天、几点：营业日 / 自然日、门店时区、SQL 截日子、UTC 零点的日期加减；迁移不算，只取时刻不算
+    ['R43', 'src/server/modules/benefits.ts', '  const day = businessDateOf(at, deps.config.timezone, startHour);', true],
+    ['R43', 'src/server/modules/ledger.ts', '    WHERE (created_at AT TIME ZONE ${tz})::date = ${day}', true],
+    ['R43', 'src/client/features/govflow/ExpensePages.tsx', '  const today = storeToday();', true],
+    ['R43', 'src/shared/labels.ts', '  return date.toISOString().slice(0, 10);', true],
+    ['R43', 'src/server/migrations/901_x.sql', "  WHERE (created_at AT TIME ZONE 'Asia/Shanghai')::date = d", false],
+    ['R43', 'src/server/modules/ledger.ts', '  const at = new Date().toISOString();', false],
   ];
   it.each(cases)('%s %s：%s', (id, path, line, expected) => {
     expect(ids([plus(path, line)]).includes(id)).toBe(expected);

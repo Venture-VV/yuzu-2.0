@@ -11,6 +11,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 import { onlineManager } from '@tanstack/react-query';
 import type { PingReply } from '@shared/resilience';
 import { noteProblem, PAGE_ENTRY } from './clientLog';
+import { noteServerTime } from './serverClock';
 
 export type LinkState = 'online' | 'checking' | 'offline';
 
@@ -135,7 +136,11 @@ export function probe(opts: { fresh?: boolean } = {}): Promise<boolean> {
       const res = await fetch('/api/ping', { cache: 'no-store', credentials: 'same-origin', signal: controller.signal });
       const reply = res.ok ? ((await res.json()) as PingReply) : null;
       if (!reply?.ok) throw new Error(`ping ${res.status}`);
-      markReachable(reply, Math.round(performance.now() - started));
+      const rtt = Math.round(performance.now() - started);
+      // 顺带按门店系统的钟校正本机时钟（来回各算一半路上的时间）：每个页面不用自己的接口带 serverTime，
+      // 开着一分钟以内 serverNowMs() 就是门店系统的钟（店主 2026-12-15，docs/CONVENTIONS.md 第 7 节）
+      if (typeof reply.time === 'string') noteServerTime(reply.time, Date.now() - rtt / 2);
+      markReachable(reply, rtt);
       return true;
     } catch {
       markUnreachable();

@@ -27,6 +27,7 @@ import { nextDocNo } from '../../lib/tx';
 import { notify } from '../oa/notifications';
 import { assertNotFenced } from '../../lib/fences';
 import { erpOpAbandoned } from '../erp-ops';
+import { DEFAULT_STORE_TIMEZONE } from '@shared/business-date';
 
 export interface DocRow {
   id: number;
@@ -163,7 +164,7 @@ export async function ccRolesFor(db: Db, doc: DocRow): Promise<readonly GfRole[]
 // ───────────────────────── 授权按 主体、部门、岗位、期限 解析（业财法 V2.0 第 1 批，问题 1） ─────────────────────────
 
 /** 门店时区（注册路由时设）：授权有效期按门店日期算 */
-let GF_TZ = 'Asia/Shanghai';
+let GF_TZ = DEFAULT_STORE_TIMEZONE;
 export const setGfTimezone = (tz: string) => {
   GF_TZ = tz;
 };

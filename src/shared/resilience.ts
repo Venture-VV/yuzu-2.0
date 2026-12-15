@@ -8,7 +8,10 @@ export interface PingReply {
   instance: string;
   /** 服务器上这一版页面的入口文件（/assets/index-xxxx.js）；开发模式、没有构建产物时为空 */
   client: string | null;
+  /** 门店系统此刻的时间：页面每次问连没连上都顺带按它校正本机时钟（lib/serverClock；店主 2026-12-15，docs/CONVENTIONS.md 第 7 节） */
   time: string;
+  /** 门店时区（APP_TIMEZONE）：现场用 curl 看一眼门店系统的钟与时区（skill yuzu-time） */
+  timezone: string;
 }
 
 /** 页面报上来的错误（服务器内存里留最近 200 条，重启清空） */

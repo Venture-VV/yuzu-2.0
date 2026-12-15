@@ -170,42 +170,56 @@ describe('退菜分级（照柚子：小额直接退、能更正的、自己点�
   });
 });
 
-test('维修的预计恢复时间（需求方第 7 条 A：必填、给快捷项）', async ({ step }) => {
-  await step('快捷项过了的不给', () => expect(untilChoices(new Date(2026, 11, 1, 19, 0).getTime()).map((c) => c.label)).toEqual(['明天 10:00', '明天 18:00']));
-  await step('敲的：时刻、今天 / 明天、几小时；看不懂的为 null', () => {
-    const base = new Date(2026, 11, 1, 12, 0).getTime();
-    expect(parseUntil('2 小时', base)?.getTime()).toBe(base + 2 * 3_600_000);
-    expect(parseUntil('明天 9:00', base)?.getDate()).toBe(2);
-    expect(parseUntil('18:30', base)?.toTimeString().slice(0, 5)).toBe('18:30');
-    // 没写哪天、已经过了的时刻算明天
-    expect(parseUntil('9:00', base)?.getDate()).toBe(2);
-    expect(parseUntil('后天中午', base)).toBeNull();
-    expect(parseUntil('9', base)).toBeNull();
+describe('维修的预计恢复时间（需求方第 7 条 A：必填、给快捷项）', () => {
+  // 门店时区（北京时间）；用例进程是 UTC（tests/app-only-env.ts），今天、明天、钟点要按传进去的门店时区算
+  const TZ = 'Asia/Shanghai';
+  const bj = (iso: string) => new Date(`${iso}+08:00`).getTime();
+  test('快捷时间和手填时刻按门店日期计算', async ({ step }) => {
+    await step('快捷项过了的不给', () => {
+      expect(untilChoices(bj('2026-12-01T19:00'), TZ).map((c) => c.label)).toEqual(['明天 10:00', '明天 18:00']);
+      expect(untilChoices(bj('2026-12-01T19:00'), TZ)[0]!.at.getTime()).toBe(bj('2026-12-02T10:00'));
+      // 北京时间凌晨 1 点（UTC 还是前一天）：「今天 18:00」是当天的 18 点
+      expect(untilChoices(bj('2026-12-02T01:00'), TZ)[0]!.at.getTime()).toBe(bj('2026-12-02T18:00'));
+    });
+    await step('敲的：时刻、今天 / 明天、几小时；看不懂的为 null', () => {
+      const base = bj('2026-12-01T12:00');
+      expect(parseUntil('2 小时', base, TZ)?.getTime()).toBe(base + 2 * 3_600_000);
+      expect(parseUntil('明天 9:00', base, TZ)?.getTime()).toBe(bj('2026-12-02T09:00'));
+      expect(parseUntil('18:30', base, TZ)?.getTime()).toBe(bj('2026-12-01T18:30'));
+      // 没写哪天、已经过了的时刻算明天
+      expect(parseUntil('9:00', base, TZ)?.getTime()).toBe(bj('2026-12-02T09:00'));
+      expect(parseUntil('后天中午', base, TZ)).toBeNull();
+      expect(parseUntil('9', base, TZ)).toBeNull();
+    });
   });
 });
 
-test('原因、预计恢复时间这几问的回车（审稿：空着回车不默认选第 1 项、人手敲 18:30 不被「1」选走）', async ({ step }) => {
+describe('原因、预计恢复时间这几问的回车（审稿：空着回车不默认选第 1 项、人手敲 18:30 不被「1」选走）', () => {
   const opts = [{ value: 'a' }, { value: 'b' }, { value: 'c' }];
-  await step('原因必填：空着回车提示、不提交；↑↓ 动过的选高亮那一项；敲了字就用敲的', () => {
-    expect(strictEnter('reason', '', -1, opts)).toEqual({ kind: 'hint', text: '写原因：按数字键选，或敲至少 2 个字' });
-    expect(strictEnter('reason', '  ', -1, opts).kind).toBe('hint');
-    expect(strictEnter('reason', '', 1, opts)).toEqual({ kind: 'pick', value: 'b' });
-    expect(strictEnter('reason', '客人换座', -1, opts)).toEqual({ kind: 'text' });
-  });
-  await step('预计恢复时间：框里只有一个 1–n 才算快捷项，别的照敲的时间；空着回车提示', () => {
-    expect(strictEnter('until', '1', -1, opts)).toEqual({ kind: 'pick', value: 'a' });
-    expect(strictEnter('until', '３', -1, opts)).toEqual({ kind: 'pick', value: 'c' });
-    expect(strictEnter('until', '18:30', -1, opts)).toEqual({ kind: 'text' });
-    expect(strictEnter('until', '2 小时', -1, opts)).toEqual({ kind: 'text' });
-    expect(strictEnter('until', '5', -1, opts)).toEqual({ kind: 'text' });
-    expect(strictEnter('until', '', -1, opts)).toEqual({ kind: 'hint', text: '预计恢复时间要填：按 1–3 再回车选，或敲时间（例如 18:30、2 小时）' });
-    expect(strictEnter('until', '', 2, opts)).toEqual({ kind: 'pick', value: 'c' });
-  });
-  await step('选填（桌台备注）：空着回车跳过', () => expect(strictEnter('optional', '', -1, opts, '')).toEqual({ kind: 'pick', value: '' }));
-  await step('原因至少 2 个字，光是数字不算', () => {
-    expect(reasonProblem('坏')).not.toBeNull();
-    expect(reasonProblem('12')).not.toBeNull();
-    expect(reasonProblem('桌椅坏了')).toBeNull();
+  test('快捷时间和手填时刻按门店日期计算', async ({ step }) => {
+    await step('原因必填：空着回车提示、不提交；↑↓ 动过的选高亮那一项；敲了字就用敲的', () => {
+      expect(strictEnter('reason', '', -1, opts)).toEqual({ kind: 'hint', text: '写原因：按数字键选，或敲至少 2 个字' });
+      expect(strictEnter('reason', '  ', -1, opts).kind).toBe('hint');
+      expect(strictEnter('reason', '', 1, opts)).toEqual({ kind: 'pick', value: 'b' });
+      expect(strictEnter('reason', '客人换座', -1, opts)).toEqual({ kind: 'text' });
+    });
+    await step('预计恢复时间：框里只有一个 1–n 才算快捷项，别的照敲的时间；空着回车提示', () => {
+      expect(strictEnter('until', '1', -1, opts)).toEqual({ kind: 'pick', value: 'a' });
+      expect(strictEnter('until', '３', -1, opts)).toEqual({ kind: 'pick', value: 'c' });
+      expect(strictEnter('until', '18:30', -1, opts)).toEqual({ kind: 'text' });
+      expect(strictEnter('until', '2 小时', -1, opts)).toEqual({ kind: 'text' });
+      expect(strictEnter('until', '5', -1, opts)).toEqual({ kind: 'text' });
+      expect(strictEnter('until', '', -1, opts)).toEqual({ kind: 'hint', text: '预计恢复时间要填：按 1–3 再回车选，或敲时间（例如 18:30、2 小时）' });
+      expect(strictEnter('until', '', 2, opts)).toEqual({ kind: 'pick', value: 'c' });
+    });
+    await step('选填（桌台备注）：空着回车跳过', () => {
+      expect(strictEnter('optional', '', -1, opts, '')).toEqual({ kind: 'pick', value: '' });
+    });
+    await step('原因至少 2 个字，光是数字不算', () => {
+      expect(reasonProblem('坏')).not.toBeNull();
+      expect(reasonProblem('12')).not.toBeNull();
+      expect(reasonProblem('桌椅坏了')).toBeNull();
+    });
   });
 });
 
@@ -221,7 +235,9 @@ describe('同组的牌认桌（前台看板的同行组）', () => {
     ],
   };
   test('按主牌和同行组定位桌台', async ({ step }) => {
-    await step('同组的牌找到主牌那桌', () => expect(tableOfGroupTag(tables, board, 'A8062')).toEqual({ table: tables[0], main: 'A8061' }));
+    await step('同组的牌找到主牌那桌', () => {
+      expect(tableOfGroupTag(tables, board, 'A8062')).toEqual({ table: tables[0], main: 'A8061' });
+    });
     await step('没有同行组、同组没人当主牌、空牌的为 null', () => {
       expect(tableOfGroupTag(tables, board, 'A8070')).toBeNull();
       expect(tableOfGroupTag(tables, board, 'A8071')).toBeNull();

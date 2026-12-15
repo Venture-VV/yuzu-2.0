@@ -6,6 +6,7 @@ import { version as PACKAGE_VERSION } from '../../package.json';
 import { SETTABLE_INSTANCES, type InstanceKind } from '@shared/instance';
 import { LOCKER_CAPABILITIES, LOCKER_DRIVERS, type LockerCapability, type LockerDriverKind } from '@shared/lockers';
 import { loadIntegrationsConfig, type IntegrationsConfig } from './integrations/config';
+import { loadTimeZone } from './lib/dates';
 import { loadProtectionConfig, type ProtectionConfig } from './lib/protect';
 
 export type AppEnv = 'development' | 'trial' | 'production' | 'test';
@@ -435,7 +436,7 @@ export function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     host: process.env.HOST ?? '0.0.0.0',
     port: mainPort,
     databaseUrl,
-    timezone: process.env.APP_TIMEZONE ?? 'Asia/Shanghai',
+    timezone: loadTimeZone(process.env.APP_TIMEZONE),
     sessionTtlHours: Number(process.env.SESSION_TTL_HOURS ?? 12),
     cookieSecure: process.env.COOKIE_SECURE === 'true',
     trustProxy: (process.env.TRUST_PROXY ?? '')

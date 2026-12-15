@@ -2,7 +2,7 @@
 // 业务数据全部通过正式的充值/消费/撤销流程生成，因此流水与余额天然一致。
 
 import { randomUUID } from 'node:crypto';
-import { businessDateOf } from '@shared/business-date';
+import { businessDateOf, zonedTime } from '@shared/business-date';
 import { shiftDate } from '@shared/labels';
 import type { AppConfig } from './config';
 import { withShiftOptional } from './demo/shift-rule';
@@ -12,6 +12,7 @@ import { createMember } from './modules/members';
 import { loadSettings } from './modules/settings';
 import { createStaff } from './modules/staff';
 import { consume, recharge, reverse } from './modules/wallet';
+import { storeTimeZone } from './lib/dates';
 
 export const DEMO_PASSWORD = 'yuzu2026';
 
@@ -71,10 +72,10 @@ function rng(seed: number) {
   };
 }
 
-/** 门店时区 +08:00 下的「营业日 + 时刻」→ 时间点（演示数据按中国时区生成） */
+/** 门店时区（APP_TIMEZONE，默认上海）下的「营业日 + 时刻」→ 时间点；不写死 +08:00（docs/CONVENTIONS.md 第 7 节） */
 function localTime(date: string, hour: number, minute: number): Date {
   const realDate = hour < 6 ? shiftDate(date, 1) : date;
-  return new Date(`${realDate}T${String(hour % 24).padStart(2, '0')}:${String(minute).padStart(2, '0')}:00+08:00`);
+  return zonedTime(realDate, hour % 24, minute, storeTimeZone());
 }
 
 /** force：库里已有会员演示数据时仍再写一遍（只在开发环境可用）；试用、正式环境一律拒绝，与其他演示数据命令一致 */

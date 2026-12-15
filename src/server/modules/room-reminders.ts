@@ -136,8 +136,8 @@ export async function createReminder(deps: Deps, spaceId: number, raw: unknown, 
     await lockRoomStates(tx, [spaceId]);
     const guest = await guestInRoom(tx, today, spaceId, input.visitId);
     if (!guest) throw conflict('GUEST_NOT_IN_ROOM', '这位客人不在这间房（可能刚换了房、退了房或结账离店），请刷新后再设');
-    const remindAt = new Date(input.remindAt);
-    remindAt.setSeconds(0, 0);
+    // 取整到分钟（不用 setSeconds：那是按进程时区的写法，docs/CONVENTIONS.md 第 7 节）
+    const remindAt = new Date(Math.floor(Date.parse(input.remindAt) / 60_000) * 60_000);
     if (remindAt.getTime() < at.getTime() - 60_000) throw unprocessable('REMIND_PAST', '提醒时间已经过了，请写一个以后的时间');
     if (remindAt.getTime() > at.getTime() + MAX_REMINDER_HOURS * 3600_000) throw unprocessable('REMIND_TOO_LATE', `提醒最远设到 ${MAX_REMINDER_HOURS} 小时以后`);
     const [open] = await tx<{ n: number }[]>`SELECT count(*)::int AS n FROM room_reminders WHERE visit_id = ${input.visitId} AND status IN ('scheduled', 'notified')`;

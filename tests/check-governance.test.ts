@@ -44,6 +44,7 @@ test('页面代码里的颜色与字号', async ({ step }) => {
     expect(found.hex).toBe(6); // #fff、#1A2b3C、#00000080、#333、#f5f5f5、JSX 文字里的 #abc
     expect(found.fontSizes).toEqual({ '13': 2, '12.5': 1 });
   });
+
   await step('颜色按模块目录记数', () => {
     expect(['src/client/features/rooms/a/B.tsx', 'src/client/components/Brand.tsx', 'src/client/App.tsx', 'src/gateway/x/Y.tsx'].map(colorBucket)).toEqual([
       'src/client/features/rooms',
@@ -76,6 +77,7 @@ test('与基线比', async ({ step }) => {
     expect(fewer.problems).toEqual([]);
     expect(fewer.notes).toHaveLength(4);
   });
+
   await step('颜色变多、新字号、新的大文件、新的没人引用的导出、重复率超上限，各报一条', () => {
     const worse = compareBaseline(BASE, {
       hexColors: { 'src/client/features/rooms': 3, 'src/client/features/new': 1 },
@@ -92,6 +94,7 @@ test('与基线比', async ({ step }) => {
     expect(worse.problems[3]).toContain('src/shared/b.ts:NEW');
     expect(worse.problems[4]).toContain('1.01%');
   });
+
   await step('收紧基线时发现会放宽的地方', () => {
     expect(loosened(BASE, { ...BASE, hexColors: { 'src/client/features/rooms': 1 }, deadExports: [] })).toEqual([]);
     expect(loosened(BASE, { ...BASE, hexColors: { 'src/client/features/rooms': 3 }, fontSizes: ['12', '13', '15'] })).toEqual(['颜色 src/client/features/rooms：2 → 3', 'fontSizes 新增 15']);
@@ -105,7 +108,7 @@ describe('约定检查（docs/CONVENTIONS.md 里能查的几条）', () => {
     stripComments: (code: string) => string;
   };
 
-  test('注释、联网状态与定时器', async ({ step }) => {
+  test('注释、联网状态、时区与定时器', async ({ step }) => {
     await step('注释里提到的不算；网址里的 // 不当成注释', () => {
       const code = ['// 不看 navigator.onLine', "const url = 'https://example.com/a'; /* status < 500 */", 'const a = 1; // setInterval('].join('\n');
       expect(stripComments(code)).toBe(['', "const url = 'https://example.com/a'; ", 'const a = 1; '].join('\n'));
@@ -119,6 +122,18 @@ describe('约定检查（docs/CONVENTIONS.md 里能查的几条）', () => {
       // 公共小工具（lib/）与服务端不在「定时取数」这一条的范围里
       expect(conventionCounts('src/client/lib/queries.ts', 'useQuery({ refetchInterval: 1000 });')).toEqual({});
       expect(conventionCounts('src/server/jobs.ts', 'const refetchInterval = 60_000;')).toEqual({});
+    });
+
+    await step('页面上按设备时区显示的日期钟点记数（locale-time，2026-12-15）：写了 timeZone 的、只格式化数字的、服务端的不算', () => {
+      const code = [
+        "const t = new Date(at).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });",
+        "const d = new Date(at).toLocaleString('zh-CN', { hour12: false });",
+        "const day = new Date(at).toLocaleDateString('zh-CN');",
+        "const ok = new Date(at).toLocaleString('zh-CN', { timeZone: tz, hour12: false });",
+        "const n = (12345).toLocaleString('en-US');",
+      ].join('\n');
+      expect(conventionCounts('src/client/features/x/Page.tsx', code)).toEqual({ 'locale-time': 3 });
+      expect(conventionCounts('src/server/modules/orders.ts', "const t = new Date(at).toLocaleTimeString('zh-CN');")).toEqual({});
     });
 
     await step('纯界面的计时器不算定时取数：倒计时、轮播、「现在几点」用 setInterval 不报（Codex 审查 ca1f116）', () => {
@@ -201,63 +216,74 @@ describe('约定检查（docs/CONVENTIONS.md 里能查的几条）', () => {
   });
 });
 
-test('打包体积', async ({ step }) => {
+describe('打包体积', () => {
   const { bundleProblem, entryScripts } = bundle as { bundleProblem: (entryKb: number, maxKb: number) => string | null; entryScripts: (html: string) => string[] };
 
-  await step('认出 index.html 直接引的入口脚本（样式表、预加载的不算）', () => {
-    const html = '<link rel="stylesheet" href="/assets/index-a.css"><link rel="modulepreload" href="/assets/vendor-b.js"><script type="module" crossorigin src="/assets/index-c.js"></script>';
-    expect(entryScripts(html)).toEqual(['assets/index-c.js']);
-  });
-  await step('首屏总量同时计入直接入口和模块预加载，重复链接只计一次，排除样式表和页面提示', () => {
-    const { initialScripts } = bundle as { initialScripts: (html: string) => string[] };
-    const html = [
-      '<link rel="stylesheet" href="/assets/one.css">',
-      '<link rel="modulepreload" href="/assets/vendor.js">',
-      '<link href="/assets/more.js" crossorigin rel="modulepreload">',
-      '<link rel="modulepreload" href="/assets/vendor.js">',
-      '<link rel="prefetch" href="/assets/other.js">',
-      '<script type="module" src="/assets/entry.js"></script>',
-    ].join('');
-    expect(initialScripts(html).sort()).toEqual(['assets/entry.js', 'assets/more.js', 'assets/vendor.js']);
-  });
-  await step('刚好在上限里通过，超了报出来', () => {
-    expect(bundleProblem(900, 900)).toBeNull();
-    expect(bundleProblem(901, 900)).toContain('901 KB');
+  test('快捷时间和手填时刻按门店日期计算', async ({ step }) => {
+    await step('认出 index.html 直接引的入口脚本（样式表、预加载的不算）', () => {
+      const html = '<link rel="stylesheet" href="/assets/index-a.css"><link rel="modulepreload" href="/assets/vendor-b.js"><script type="module" crossorigin src="/assets/index-c.js"></script>';
+      expect(entryScripts(html)).toEqual(['assets/index-c.js']);
+    });
+
+    await step('首屏总量同时计入直接入口和模块预加载，重复链接只计一次，排除样式表和页面提示', () => {
+      const { initialScripts } = bundle as { initialScripts: (html: string) => string[] };
+      const html = [
+        '<link rel="stylesheet" href="/assets/one.css">',
+        '<link rel="modulepreload" href="/assets/vendor.js">',
+        '<link href="/assets/more.js" crossorigin rel="modulepreload">',
+        '<link rel="modulepreload" href="/assets/vendor.js">',
+        '<link rel="prefetch" href="/assets/other.js">',
+        '<script type="module" src="/assets/entry.js"></script>',
+      ].join('');
+      expect(initialScripts(html).sort()).toEqual(['assets/entry.js', 'assets/more.js', 'assets/vendor.js']);
+    });
+
+    await step('刚好在上限里通过，超了报出来', () => {
+      expect(bundleProblem(900, 900)).toBeNull();
+      expect(bundleProblem(901, 900)).toContain('901 KB');
+    });
   });
 });
 
-test('界面手艺（docs/UI_CRAFT.md 第 11 节，2026-12-04）', async ({ step }) => {
+describe('界面手艺（docs/UI_CRAFT.md 第 11 节，2026-12-04）', () => {
   const { conventionCounts } = gov as { conventionCounts: (file: string, code: string) => Record<string, number> };
 
-  await step('页面里的几条各自记数；注释里的不算', () => {
-    const page = [
-      'export const A = () => <div className="transition-all duration-500 h-screen">✔ 好</div>;',
-      'export const B = () => <div className="transition-[width] duration-[180ms]" />;',
-      'export const C = () => <input className="outline-none" />;',
-      'export const D = () => <input className="outline-none focus-visible:ring-2" />;',
-      '// transition-all ✔ outline-none 写在注释里不算',
-    ].join('\n');
-    expect(conventionCounts('src/client/features/x/Page.tsx', page)).toEqual({
-      'transition-all': 1,
-      'transition-layout': 1,
-      'slow-motion': 1,
-      'emoji-icon': 1,
-      'outline-none': 1,
-      'screen-vh': 1,
+  test('快捷时间和手填时刻按门店日期计算', async ({ step }) => {
+    await step('页面里的几条各自记数；注释里的不算', () => {
+      const page = [
+        'export const A = () => <div className="transition-all duration-500 h-screen">✔ 好</div>;',
+        'export const B = () => <div className="transition-[width] duration-[180ms]" />;',
+        'export const C = () => <input className="outline-none" />;',
+        'export const D = () => <input className="outline-none focus-visible:ring-2" />;',
+        '// transition-all ✔ outline-none 写在注释里不算',
+      ].join('\n');
+      expect(conventionCounts('src/client/features/x/Page.tsx', page)).toEqual({
+        'transition-all': 1,
+        'transition-layout': 1,
+        'slow-motion': 1,
+        'emoji-icon': 1,
+        'outline-none': 1,
+        'screen-vh': 1,
+      });
+    });
+
+    await step('外层用 focus-within 画框的文件、表情面板、电子菜单的时长不算', () => {
+      expect(conventionCounts('src/client/features/x/Desk.tsx', '<label className="focus-within:ring-2"><input className="outline-none" /></label>')).toEqual({});
+      expect(conventionCounts('src/client/features/oa/ImPages.tsx', "const EMOJI = ['😀', '👍'];")).toEqual({});
+      expect(conventionCounts('src/client/features/emenu/emenu.css', '.a { animation: em-fade 0.45s ease-out both; }')).toEqual({});
+    });
+
+    await step('样式表：transition: all、过渡宽高、超过 300ms 的非循环动画、100vh；转圈这类 infinite 不算', () => {
+      const css = '.a { transition: all 0.2s; } .b { transition: width 180ms ease; } .c { animation: draw 0.5s ease-out; } .d { animation: spin 1s linear infinite; } .e { height: 100vh; }';
+      expect(conventionCounts('src/client/features/x/x.css', css)).toEqual({ 'transition-all': 1, 'transition-layout': 1, 'slow-motion': 1, 'screen-vh': 1 });
+    });
+
+    await step('硬规则：animate-bounce、scale-0、禁止缩放（基线 0）', () => {
+      expect(conventionCounts('src/client/features/x/Page.tsx', '<i className="animate-bounce scale-0" />')).toEqual({ 'motion-hard': 2 });
+    });
+
+    await step('服务端、样式表的老规则不受影响', () => {
+      expect(conventionCounts('src/server/modules/x.ts', 'const a = "transition-all ✔";')).toEqual({});
     });
   });
-  await step('外层用 focus-within 画框的文件、表情面板、电子菜单的时长不算', () => {
-    expect(conventionCounts('src/client/features/x/Desk.tsx', '<label className="focus-within:ring-2"><input className="outline-none" /></label>')).toEqual({});
-    expect(conventionCounts('src/client/features/oa/ImPages.tsx', "const EMOJI = ['😀', '👍'];")).toEqual({});
-    expect(conventionCounts('src/client/features/emenu/emenu.css', '.a { animation: em-fade 0.45s ease-out both; }')).toEqual({});
-  });
-  await step('样式表：transition: all、过渡宽高、超过 300ms 的非循环动画、100vh；转圈这类 infinite 不算', () => {
-    const css = '.a { transition: all 0.2s; } .b { transition: width 180ms ease; } .c { animation: draw 0.5s ease-out; } .d { animation: spin 1s linear infinite; } .e { height: 100vh; }';
-    expect(conventionCounts('src/client/features/x/x.css', css)).toEqual({ 'transition-all': 1, 'transition-layout': 1, 'slow-motion': 1, 'screen-vh': 1 });
-  });
-  await step('硬规则：animate-bounce、scale-0、禁止缩放（基线 0）', () =>
-    expect(conventionCounts('src/client/features/x/Page.tsx', '<i className="animate-bounce scale-0" />')).toEqual({ 'motion-hard': 2 }),
-  );
-
-  await step('服务端、样式表的老规则不受影响', () => expect(conventionCounts('src/server/modules/x.ts', 'const a = "transition-all ✔";')).toEqual({}));
 });

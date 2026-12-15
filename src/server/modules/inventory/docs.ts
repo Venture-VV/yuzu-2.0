@@ -60,6 +60,7 @@ import {
   warehouseInfo,
   weighedCapMilli,
 } from './common';
+import { storeTimeZone } from '../../lib/dates';
 import { hashRequest } from '../../lib/idempotency';
 import { approvalBrief, approveCurrent, closeApproval, returnCurrent, submitForApproval } from '../approvals/engine';
 import { docProcurement } from '../request-reissue';
@@ -2430,7 +2431,7 @@ export async function usualIssues(db: Db, departmentId: number) {
            (array_agg(l.qty_milli ORDER BY d.doc_date DESC, d.id DESC))[1] AS last_qty_milli
     FROM inv_doc_lines l JOIN inv_docs d ON d.id = l.doc_id JOIN materials m ON m.id = l.material_id
     WHERE d.doc_type = 'issue' AND d.status = 'confirmed' AND d.department_id = ${departmentId}
-      AND d.doc_date >= current_date - 60 AND m.active AND m.tracked
+      AND d.doc_date >= ${todayIn(storeTimeZone())}::date - 60 AND m.active AND m.tracked
     GROUP BY l.material_id ORDER BY count(*) DESC, max(d.id) DESC LIMIT 16`;
 }
 

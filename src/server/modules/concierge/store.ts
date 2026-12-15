@@ -5,6 +5,7 @@ import { loadRoleOverrides, staffSubject } from '../../auth/role-permissions';
 import type { WorkspaceData, TeamUser, CatalogItem, Receipt } from '@shared/concierge/types';
 import { WorkspaceError, uuid } from './validation';
 import { nativeMemberSummaries, nativeResourceOptions } from './native-links';
+import { storeTimeZone } from '../../lib/dates';
 export async function requireMember(db: Db, id: string) {
   const [r] = await db`SELECT id FROM concierge_members WHERE id=${uuid(id)}::uuid`;
   if (!r) throw new WorkspaceError('管家会员不存在，请刷新', 404);
@@ -88,7 +89,7 @@ export function briefReceipt(r: any): Receipt {
     updatedAt: r.updatedAt,
   } as Receipt;
 }
-export async function readWorkspace(db: Db, actor: Actor, timezone = 'Asia/Shanghai'): Promise<WorkspaceData> {
+export async function readWorkspace(db: Db, actor: Actor, timezone = storeTimeZone()): Promise<WorkspaceData> {
   const team = await listTeam(db);
   const members =
     await db`SELECT m.*,s.display_name AS creator_name,u.display_name AS updater_name FROM concierge_members m JOIN staff s ON s.id=m.created_by JOIN staff u ON u.id=m.updated_by ORDER BY code DESC`;

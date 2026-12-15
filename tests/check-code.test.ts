@@ -12,6 +12,7 @@ import {
   nativeSelectWithBorder,
   runNode,
   staleTechGrades,
+  storeTimeProblems,
   tapWithoutPosition,
   unusedFindings,
   wrongTerms,
@@ -255,5 +256,48 @@ describe('锁里按操作编号查到就返回、不核对内容（2026-12-09 �
     expect(found.map((f) => f.line)).toEqual([2, 4]);
     expect(found[0]!.text).toContain('commission_call_reviews');
     expect(found[1]!.text).toContain('doc_id');
+  });
+});
+
+describe('门店的日期、钟点按门店时区与门店系统的钟（店主 2026-12-15「饭卡码一个都刷不上」，docs/CONVENTIONS.md 第 7 节）', () => {
+  const lines = (rel: string, code: string) => storeTimeProblems(rel, code).map((f: { line: number }) => f.line);
+  test('页面、服务端和 SQL 的时区规则', async ({ step }) => {
+    await step('按进程、设备时区取钟点日子的拦下：服务端、共用、页面都一样', () => {
+      expect(lines('src/server/modules/frontdesk/away-lock.ts', "const when = `到 ${String(until.getHours()).padStart(2, '0')}`;")).toEqual([1]);
+      expect(lines('src/shared/room-center-1211.ts', 'const d = new Date(nowMs);\nd.setHours(h, m, 0, 0);')).toEqual([2]);
+      expect(lines('src/client/components/RangeExport.tsx', 'return `${d.getFullYear()}-${d.getMonth() + 1}`;')).toEqual([1]);
+      expect(lines('src/client/features/platform/PlatformPage.tsx', 'const x = d.getTime() - d.getTimezoneOffset() * 60_000;')).toEqual([1]);
+      // UTC 的 getUTC… 与 getTime 不拦
+      expect(lines('src/shared/labels.ts', 'd.setUTCDate(d.getUTCDate() + n);\nconst t = d.getTime();')).toEqual([]);
+    });
+    await step('拿 UTC 的日子当今天拦下；UTC 零点的日期加减放过', () => {
+      expect(lines('src/server/modules/design.ts', 'const name = `字体 ${new Date().toISOString().slice(0, 10)}`;')).toEqual([1]);
+      expect(lines('src/client/features/govflow/ExpensePages.tsx', 'const today = new Date(serverNowMs()).toISOString().slice(0, 10);')).toEqual([1]);
+      expect(lines('src/shared/labels.ts', 'return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);')).toEqual([]);
+    });
+    await step('写死时区名、写死 +08:00 拼时刻拦下；缺省值所在的那一份放过', () => {
+      expect(lines('src/server/modules/floorplans.ts', "export function f(timeZone = 'Asia/Shanghai') {}")).toEqual([1]);
+      expect(lines('src/shared/business-date.ts', "export const DEFAULT_STORE_TIMEZONE = 'Asia/Shanghai';")).toEqual([]);
+      expect(lines('src/server/modules/concierge/routes.ts', "const start = new Date(from + 'T00:00:00+08:00').toISOString();")).toEqual([1]);
+      expect(lines('src/client/features/concierge/WorkspaceParts.tsx', 'return new Date(`${value}:00+08:00`).toISOString();')).toEqual([1]);
+      // 提示文字里举的例子不拦
+      expect(lines('src/server/modules/studio/index.ts', "z.iso.datetime({ message: '生效时间写成 2026-11-20T10:00:00+08:00 这样' })")).toEqual([]);
+    });
+    await step('Intl.DateTimeFormat 没写 timeZone 拦下（选项跨几行也认）；服务端 toLocaleTimeString 没写 timeZone 拦下', () => {
+      expect(lines('src/client/features/concierge/Workspace.tsx', "new Intl.DateTimeFormat('zh-CN', {\n  month: 'long',\n  day: 'numeric',\n}).format(d)")).toEqual([1]);
+      expect(lines('src/shared/business-date.ts', "new Intl.DateTimeFormat('en-CA', {\n  timeZone,\n  year: 'numeric',\n})")).toEqual([]);
+      expect(lines('src/server/cli.ts', 'console.log(`${new Date().toLocaleTimeString()} ${line}`);')).toEqual([1]);
+      expect(lines('src/server/modules/orders.ts', "const t = new Date(iso).toLocaleString('zh-CN', { timeZone, hour12: false });")).toEqual([]);
+    });
+    await step('服务端 SQL 的 current_date / now()::date 拦下（按数据库会话的时区）；页面里同名的字不算', () => {
+      expect(lines('src/server/modules/inventory/docs.ts', '      AND d.doc_date >= current_date - 60')).toEqual([1]);
+      expect(lines('src/server/modules/govflow/routes.ts', 'SELECT * FROM t WHERE day = now()::date')).toEqual([1]);
+      expect(lines('src/server/modules/inventory/docs.ts', '      AND d.doc_date >= ${todayIn(tz)}::date - 60')).toEqual([]);
+      expect(lines('src/client/features/x.tsx', "const label = 'current_date';")).toEqual([]);
+    });
+    await step('注释里提到的不算', () => {
+      expect(lines('src/server/lib/dates.ts', '// 不用 getHours()、toISOString().slice(0, 10)\n * 写死 +08:00 的 new Date(x + "+08:00") 不行')).toEqual([]);
+      expect(lines('src/server/lib/dates.ts', 'const a = 1; // new Date().toISOString().slice(0, 10) 是 UTC 的日子')).toEqual([]);
+    });
   });
 });

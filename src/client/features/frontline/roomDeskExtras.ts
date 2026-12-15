@@ -15,7 +15,10 @@ import { ROOM_ORDER_OUTLET_LABELS, type RoomOrderOutlet } from '@shared/room-ord
 import { CALL_TYPE_LABELS, type CallType } from '@shared/technicians';
 import type { ServiceItem } from '@shared/types';
 import { normalizeTagCode } from '@shared/frontdesk';
+import { shiftDate } from '@shared/labels';
 import { api } from '../../lib/api';
+import { serverNowMs } from '../../lib/serverClock';
+import { storeTimeAt, storeToday } from '../../lib/storeTime';
 import type { useFrontdeskOp } from '../frontdesk/pending';
 import { roomOrderTarget } from './roomOutlets';
 import type { useAsk } from './deskKit';
@@ -223,12 +226,14 @@ export function useRoomExtras(c: ExtrasCtx) {
     if (!sv?.trim()) return;
     let startedAt: Date | null = null;
     const hm = sv.trim().match(/^(\d{1,2})[:：](\d{2})$/);
+    // 门店系统的钟、门店时区（服务端按门店系统的钟核对补单窗口；前台电脑的钟、时区不准不影响，docs/CONVENTIONS.md 第 7 节）
+    const nowMs = serverNowMs();
     if (hm) {
-      startedAt = new Date();
-      startedAt.setHours(Number(hm[1]), Number(hm[2]), 0, 0);
-      if (startedAt.getTime() > Date.now()) startedAt.setDate(startedAt.getDate() - 1);
-    } else if (/^\d{1,4}$/.test(sv.trim())) startedAt = new Date(Date.now() - Number(sv.trim()) * 60_000);
-    if (!startedAt || Date.now() - startedAt.getTime() > MAX_BACKFILL_HOURS * 3_600_000) return no('开始时间没看懂或太早', `输「14:30」或分钟数；只能补 ${MAX_BACKFILL_HOURS} 小时以内的`);
+      const today = storeToday();
+      startedAt = storeTimeAt(today, Number(hm[1]), Number(hm[2]));
+      if (startedAt.getTime() > nowMs) startedAt = storeTimeAt(shiftDate(today, -1), Number(hm[1]), Number(hm[2]));
+    } else if (/^\d{1,4}$/.test(sv.trim())) startedAt = new Date(nowMs - Number(sv.trim()) * 60_000);
+    if (!startedAt || nowMs - startedAt.getTime() > MAX_BACKFILL_HOURS * 3_600_000) return no('开始时间没看懂或太早', `输「14:30」或分钟数；只能补 ${MAX_BACKFILL_HOURS} 小时以内的`);
     // 手工单号选填（8.3.43 起；以前服务端不填时记「补单」被数据库拒，页面先要求填）：空着回车 = 柚子记 BD-月日-时分
     const slip = await kit.askFor({
       title: '补单 · 手工单号',

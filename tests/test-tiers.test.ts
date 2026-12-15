@@ -76,11 +76,13 @@ test('只给应用用的环境变量不带进用例（两档共用）', async ({
     expect(env).toEqual({ TEST_DATABASE_URL: 'postgres://keep', PATH: '/bin' });
     expect(APP_ONLY_ENV).toContain('RATE_LIMIT_IP_PER_MIN');
   });
-  await step('全量与秒级两份配置都在加载时清一遍', () => {
+  await step('全量与秒级两份配置都在加载时清一遍、固定在 UTC', () => {
     for (const file of ['vitest.config.ts', 'vitest.unit.config.ts']) {
       const code = readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
-      expect(code, file).toContain("import { clearAppOnlyEnv } from './tests/app-only-env.ts';");
+      expect(code, file).toContain("import { clearAppOnlyEnv, pinProcessTimeZone } from './tests/app-only-env.ts';");
       expect(code, file).toMatch(/^clearAppOnlyEnv\(\);$/m);
+      // 用例进程固定在 UTC（店主 2026-12-15，docs/CONVENTIONS.md 第 7 节）：两档一致，按进程时区取钟点的写法在哪档都会被抓到
+      expect(code, file).toMatch(/^pinProcessTimeZone\(\);$/m);
     }
   });
 });

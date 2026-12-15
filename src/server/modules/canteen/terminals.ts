@@ -164,7 +164,17 @@ export async function terminalMe(db: Db, config: Deps['config'], terminal: { id:
     ORDER BY c.recorded_at DESC, c.id DESC LIMIT 60`;
   const counts = Object.fromEntries(MEALS.map((m) => [m, today.counts[m] ?? 0])) as Record<Meal, number>;
   // serverTime：终端按它修正本机时钟（扫码报的扫到时间用门店系统的钟，与员工手机出码同一个钟）
-  return { terminal, current: today.current, meals: today.meals, today: today.today, counts, recent, face: canteenFaceEnabled(config), serverTime: new Date(nowMs).toISOString() };
+  return {
+    terminal,
+    current: today.current,
+    meals: today.meals,
+    today: today.today,
+    counts,
+    recent,
+    face: canteenFaceEnabled(config),
+    serverTime: new Date(nowMs).toISOString(),
+    timezone: config.timezone,
+  };
 }
 
 export function registerCanteenTerminalRoutes(app: FastifyInstance, deps: Deps) {

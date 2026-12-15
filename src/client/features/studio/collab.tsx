@@ -9,6 +9,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { applyCopy, collectCopy, copyFromCsv, copyToCsv, type StudioCommentView, type StudioDoc, type StudioPresence, type StudioSurface } from '@shared/studio';
 import { api, errorMessage } from '../../lib/api';
 import { readImportFile } from '../../lib/import-file';
+import { storeToday } from '../../lib/storeTime';
 import { cn, downloadBlob, uuid } from '../../lib/utils';
 import { DataTable } from '../../components/DataTable';
 import { Dialog } from '../../components/Overlay';
@@ -127,7 +128,7 @@ export function PackDialog({ surface, flush, onImported, onClose }: { surface: S
       }
       const res = await fetch(`/api/studio/${surface}/pack`, { credentials: 'same-origin' });
       if (!res.ok) throw new Error(`导出没成功（${res.status}）`);
-      download(await res.text(), `设计包-${surface}-${new Date().toISOString().slice(0, 10)}.json`, 'application/json');
+      download(await res.text(), `设计包-${surface}-${storeToday()}.json`, 'application/json');
     } catch (e) {
       toast({ tone: 'error', title: errorMessage(e) });
     } finally {

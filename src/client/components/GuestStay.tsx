@@ -4,6 +4,7 @@
  * 点单、吧台、房态、泡池、餐厅入口、平板点餐、休闲娱乐用它；收银台、发卡台客人卡原来就有。
  */
 import { useServerNow } from '../lib/serverClock';
+import { storeParts } from '../lib/storeTime';
 import { cn, formatTime } from '../lib/utils';
 
 /** 在场时长："45 分钟" / "2 小时 05 分" */
@@ -15,9 +16,11 @@ export function stayLabel(checkedInAt: string, now: number): string {
 
 /** 入场时刻：今天的写时分，跨天的带上月日 */
 function enteredLabel(checkedInAt: string, now: number): string {
-  const d = new Date(checkedInAt);
-  const sameDay = new Date(now).toDateString() === d.toDateString();
-  return sameDay ? formatTime(checkedInAt) : `${d.getMonth() + 1}月${d.getDate()}日 ${formatTime(checkedInAt)}`;
+  // 按门店时区比是不是同一天（不按这台设备的时区）
+  const d = storeParts(Date.parse(checkedInAt));
+  const n = storeParts(now);
+  const sameDay = d.year === n.year && d.month === n.month && d.day === n.day;
+  return sameDay ? formatTime(checkedInAt) : `${d.month}月${d.day}日 ${formatTime(checkedInAt)}`;
 }
 
 export function GuestStay({ checkedInAt, className, testId = 'guest-stay' }: { checkedInAt: string | null | undefined; className?: string; testId?: string }) {
