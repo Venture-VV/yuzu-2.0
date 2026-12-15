@@ -89,12 +89,12 @@ export async function assertOrderOutlets(db: Db, actor: Actor, itemIds: number[]
 
 /**
  * 「餐厅点单必须填桌号」（菜单配置第 3a 批，MC16）：点单页只刷手牌的单不能有餐厅的菜（水吧、果吧在吧台刷手牌点照常）。
- * 菜品 SKU 表第 2 批（SM17）：按表点单的门店常开（开关删掉），返回 'always'
+ * 菜品 SKU 表第 2 批（SM17）：按表点单的门店常开（开关删掉），返回 'always'；桌台功能关着的店开不了台，不要求（待确认，SM17）
  */
 async function requireTableOn(db: Db): Promise<false | 'setting' | 'always'> {
-  if (await sheetRulesOn(db)) return 'always';
-  // 直接读设置（dining.ts 引用本文件，不反过来引用 loadDiningRules）；没设过的为关
+  // 直接读设置（dining.ts 引用本文件，不反过来引用 loadDiningRules）；没设过的：必须填桌号为关、桌台为开（与 DEFAULT_DINING_RULES 一样）
   const row = await settingRow<Partial<DiningRules>>(db, 'dining_rules');
+  if (await sheetRulesOn(db)) return row?.value?.tablesEnabled === false ? false : 'always';
   return row?.value?.requireTable === true ? 'setting' : false;
 }
 

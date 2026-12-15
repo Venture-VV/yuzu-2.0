@@ -254,6 +254,18 @@ describe('换算以后的入口', () => {
     expect(line!.final).toBeNull();
   });
 
+  it('桌台功能关着的店开不了台：只刷手牌照样能点餐厅的菜（SM17 的例外，待确认）', async () => {
+    const v = await enter();
+    expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/rules', { tablesEnabled: false })).status).toBe(200);
+    try {
+      const r = await wristOrder(v.id, one('小炒肉'), 5800);
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+    } finally {
+      expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/rules', { tablesEnabled: true })).status).toBe(200);
+    }
+    expect(code(await wristOrder(v.id, one('小炒肉'), 5800))).toBe('TABLE_REQUIRED');
+  });
+
   it('吧台刷手牌：有「水吧台」这个位置的，水吧的菜按它那一列核对（SM18）', async () => {
     expect((await api(ctx.app, ctx.owner, 'POST', '/api/admin/dining/zones', { name: '水吧台' })).status).toBe(200);
     const v = await enter();
