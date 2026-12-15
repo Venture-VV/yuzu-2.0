@@ -24,7 +24,9 @@ import {
   MAX_SELLER_NO,
   MAX_START_BACKDATE_MINUTES,
   asksOvernight,
+  hostsTechnicians,
   isLobbyBusinessType,
+  notHostText,
   roomKindOf,
   type RoomActionResult,
   type RoomCheckoutPreview,
@@ -314,15 +316,15 @@ export async function prepareRegister(
 ): Promise<RegisterPlan> {
   const { spaceId, input, opened, at, ctx } = a;
   const x = roomOf(opened, spaceId);
-  // 休息大厅的床位（福田店 FT-16）也能登记：开单选床位、技师、项目，下钟即空（FT-12）
-  if (x.kind !== 'service' && !(x.kind === 'hall' && isLobbyBusinessType(x.room.space.businessType))) {
-    throw unprocessable('ROOM_NOT_SERVICE', x.kind === 'hotel' ? HOTEL_ELSEWHERE : `${x.label} 是「${x.room.space.businessType}」，不是技师服务的房间，不能这样登记`);
+  const rules = await loadRoomCenterRules(tx);
+  // 休息大厅的床位（福田店 FT-16）也能登记：开单选床位、技师、项目，下钟即空（FT-12）；虫洞位、电竞机位、娱乐室不行（店主 2026-12-15 需求 3）
+  if (!hostsTechnicians(x.kind, x.room.space.businessType, isWormholeType(rules, x.room.space.businessType))) {
+    throw unprocessable('ROOM_NOT_SERVICE', x.kind === 'hotel' ? HOTEL_ELSEWHERE : notHostText(x.label, x.room.space.businessType, isWormholeType(rules, x.room.space.businessType)));
   }
   if (input.join && isLobbyBusinessType(x.room.space.businessType)) throw unprocessable('LOBBY_NO_JOIN', `${x.label} 是休息大厅，不能同房加人：请另选一个位置登记`);
   if (input.overnight && !asksOvernight(x.kind, x.room.space.businessType)) throw unprocessable('OVERNIGHT_NOT_HERE', `${x.label} 不登记过夜（只有按摩房、足浴房、SPA 房问）`);
   assertOpenable(x, input.join, deps.config.timezone);
   // 8.2.37 5.2：技师到房核对手牌开着时，计时从核对通过那一刻起——登记只能「稍后上钟」（技师到房核对后开始）
-  const rules = await loadRoomCenterRules(tx);
   if (rules.tagCheck && input.start !== 'later') {
     throw unprocessable('TAG_CHECK_REQUIRED', '技师到房与客人核对手牌后才开始计时：开始时间请选「稍后上钟」（后台「房态中心规则」里可以关掉到房核对）');
   }

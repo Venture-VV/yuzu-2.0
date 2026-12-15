@@ -29,7 +29,7 @@ import {
   type RoomTypePreviewRow,
   type RoomTypeRow,
 } from '@shared/room-types';
-import { roomKindOf } from '@shared/room-center';
+import { isLobbyBusinessType, looksNotLobby, roomKindOf } from '@shared/room-center';
 import { MAX_BUSINESS_TYPE, SPACE_BUSINESS_TYPES, TECHNICIAN_BUSINESS_TYPES } from '@shared/spaces';
 import type { Db } from '../db';
 import type { Actor, Deps } from '../lib/context';
@@ -153,11 +153,16 @@ export async function loadState(db: Db) {
 }
 export type State = Awaited<ReturnType<typeof loadState>>;
 
-/** 新房间的业态（SL9）：房型名去掉「房」后是常用业态的用它（头疗房 → 头疗），否则区域是常用业态的用区域，都不是就用区域原文 */
+/**
+ * 新房间的业态（SL9）：房型名去掉「房」后是常用业态的用它（头疗房 → 头疗），否则区域是常用业态的用区域，都不是就用区域原文。
+ * 店主 2026-12-15 需求 3：房型名带电竞、虫洞、娱乐这类字眼的不拿区域当休息大厅（「大厅电竞」区域写「休息大厅」以前会被当成休息床位、能安排技师），用房型名
+ */
 function businessTypeFor(row: RoomTypeRow): string {
   const known = new Set<string>([...SPACE_BUSINESS_TYPES, ...TECHNICIAN_BUSINESS_TYPES]);
   const stem = row.name.replace(/[房间]$/, '').trim();
   if (known.has(stem)) return stem;
+  const notLobby = looksNotLobby(row.name) && (isLobbyBusinessType(row.area) || !row.area);
+  if (notLobby) return [...(stem || row.name)].slice(0, MAX_BUSINESS_TYPE).join('');
   if (known.has(row.area)) return row.area;
   return [...row.area].slice(0, MAX_BUSINESS_TYPE).join('');
 }
