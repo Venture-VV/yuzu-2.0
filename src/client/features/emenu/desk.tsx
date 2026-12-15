@@ -331,7 +331,7 @@ function TablePicker({
   const [choosing, setChoosing] = useState<{ table: TabletTable; info: TabletResume } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const current = q.isFetchedAfterMount && !q.isError ? q.data : undefined;
+  const current = q.isFetchedAfterMount && !q.isError && !q.isPaused ? q.data : undefined;
   const tables = useMemo(() => current?.tables ?? [], [current]);
   const groups = useMemo(() => tableGroups(tables.map((t) => t.name)), [tables]);
   const active = group && groups.includes(group) ? group : '';

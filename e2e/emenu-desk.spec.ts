@@ -45,6 +45,7 @@ function syntheticMenu(): EmenuMenu {
       avoidOptions: [],
       serveOptions: ['即起'],
       idleMinutes: 0,
+      buffetAreas: ['自助区'],
       offHours: 'hide',
       langSwitch: true,
       optionsEn: {},
@@ -69,7 +70,7 @@ function syntheticMenu(): EmenuMenu {
       },
     ],
     later: [],
-    tables: [],
+    tables: [{ name: 'A5', area: '自助区' }],
     meal: 'lunch',
   } as unknown as EmenuMenu;
 }
@@ -91,6 +92,7 @@ const TABLES: TabletTables = {
     { id: 4, name: '8号', group: '其他', state: 'free', ...free },
     { id: 5, name: 'A3', group: 'A', state: 'dirty', ...free, guests: 2, tags: ['··62'], tablet: true, sessionId: 55 },
     { id: 6, name: 'A4', group: 'A', state: 'dining', ...free, guests: 2, tags: ['··63'], tablet: true, sessionId: 66, since: new Date().toISOString(), orders: 0 },
+    { id: 7, name: 'A5', group: 'A', state: 'dining', ...free, area: '自助区', buffet: true, guests: 2, since: new Date().toISOString(), orders: 1 },
   ],
 };
 
@@ -100,6 +102,7 @@ test('平板开台：解锁、选菜单、选桌、交给客人、下单带着�
   const page = await ctx.newPage();
   const menuUrls: string[] = [];
   const orders: EmenuOrderBody[] = [];
+  const tableChecks: { checkedAt: string; tableRevision: string }[] = [];
   const pins: string[] = [];
   const opens: Record<string, unknown>[] = [];
   const clears: Record<string, unknown>[] = [];
@@ -148,6 +151,9 @@ test('平板开台：解锁、选菜单、选桌、交给客人、下单带着�
         pins.push((request.postDataJSON() as { pin: string }).pin);
         return route.fulfill({ json: { tableName: 'A2', buffet: false, guests: 3, tags: [{ visitId: 21, code: 'A8061' }] } });
       }
+      if (url.pathname === '/api/emenu/tables/7/resume') {
+        return route.fulfill({ json: { tableName: 'A5', buffet: true, guests: 2, tags: [] } });
+      }
       if (request.method() !== 'GET') return route.abort();
       if (url.pathname === '/api/emenu/menu') {
         menuUrls.push(url.search);
@@ -164,6 +170,12 @@ test('平板开台：解锁、选菜单、选桌、交给客人、下单带着�
         return route.fulfill({ json: TABLES });
       }
       if (url.pathname === '/api/emenu/guest') return route.fulfill({ json: { visitId: 1, tagCode: 'A8060', checkedInAt: new Date().toISOString(), ordered: [], orderedTotal: 0 } });
+      if (url.pathname === '/api/emenu/table' && url.searchParams.get('table') === 'A5') {
+        const check = { checkedAt: new Date(1700000000000 + tableChecks.length).toISOString(), tableRevision: (tableChecks.length + 1).toString(16).padStart(64, '0') };
+        tableChecks.push(check);
+        const guest = { visitId: 0, tagCode: '', checkedInAt: check.checkedAt, ordered: [], orderedTotal: 0, table: { name: 'A5', sessionNo: 'T0001' } };
+        return route.fulfill({ json: { tableName: 'A5', buffet: true, guest, ...check } });
+      }
       if (url.pathname === '/api/emenu/table') return route.fulfill({ json: { tableName: url.searchParams.get('table') ?? 'A1' } });
       if (url.pathname.startsWith('/api/emenu/orders/by-key/')) return route.fulfill({ json: { found: false, abandoned: false } });
       return route.fulfill({ status: 404, json: { error: { code: 'NOT_FOUND', message: '没有' } } });
@@ -260,6 +272,25 @@ test('平板开台：解锁、选菜单、选桌、交给客人、下单带着�
     await page.getByTestId('emenu-confirm-go').click();
     await expect(page.getByTestId('emenu-success')).toBeVisible();
     expect(orders[1]).toMatchObject({ tableName: 'A2', visitId: 21, tagCode: 'A8061', guests: 3, menuId: 7 });
+
+    expect(orders[1]).not.toHaveProperty('tableRevision');
+
+    // #332 自助桌接着点。选桌时和确认时分两次核对，发单带上确认时门店系统给的那一对值。
+    await expect(page.getByTestId('emenu-desk-locked')).toBeVisible({ timeout: 10_000 });
+    await unlock();
+    await expect(a1).toHaveAttribute('data-state', 'free');
+    await page.getByTestId('emenu-desk-table-A5').click();
+    await expect(page.getByTestId('emenu-header')).toBeVisible();
+    expect(tableChecks.length).toBeGreaterThan(0);
+    await page.getByTestId('emenu-add-1').first().click();
+    await page.getByTestId('emenu-order-open').click();
+    await page.getByTestId('emenu-submit').click();
+    const before = tableChecks.length;
+    await page.getByTestId('emenu-confirm-go').click();
+    await expect(page.getByTestId('emenu-success')).toBeVisible();
+    expect(tableChecks.length).toBeGreaterThan(before);
+    const last = tableChecks.at(-1)!;
+    expect(orders[2]).toMatchObject({ tableName: 'A5', visitId: 0, tagCode: '', guests: 2, seenAt: last.checkedAt, tableRevision: last.tableRevision });
 
     // ⑦ 清台（MU21）：待清台的 A3 平常点不了；点「清台」再点 A3、确认 → 带着点单密码清掉
     await expect(page.getByTestId('emenu-desk-locked')).toBeVisible({ timeout: 10_000 });
