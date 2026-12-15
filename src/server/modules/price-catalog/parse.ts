@@ -849,7 +849,8 @@ export function parsePriceCatalog(book: XlsxWorkbook, opts: { only?: PriceSheet;
     ctx.error(sheet, null, '工作表', opts.only ? `文件里没有「${PRICE_SHEET_NAMES[sheet]}」这张表` : `少了「${PRICE_SHEET_NAMES[sheet]}」这张表`);
   }
   // 以前的零点菜品那张表：整张不读，提示去菜品管理（不挡别的几张）
-  if (!opts.only && byName.has(PRICE_DISH_SHEET_NAME)) issues.push({ ...file, sheet: PRICE_DISH_SHEET_NAME, row: null, field: '工作表', message: `整张没有导入：${PRICE_DISH_MOVED_HINT}`, level: 'warning' });
+  if (!opts.only && byName.has(PRICE_DISH_SHEET_NAME))
+    issues.push({ ...file, sheet: PRICE_DISH_SHEET_NAME, row: null, field: '工作表', message: `整张没有导入：${PRICE_DISH_MOVED_HINT}`, level: 'warning' });
   const at = (e: PriceCatalogEntry) => ctxOf(labelOf.get(e));
   // 一项的分档太多（一格里写了成百上千行）：报错，只留前面的档，后面的校验不再逐档展开
   for (const e of entries) {

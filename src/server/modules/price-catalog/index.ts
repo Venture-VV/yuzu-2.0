@@ -9,16 +9,7 @@
 import type { FastifyInstance } from 'fastify';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import {
-  PRICE_IMPORT_MODES,
-  PRICE_SHEET_NAMES,
-  PRICE_SHEETS,
-  priceCounts,
-  splitAppend,
-  type PriceCatalogEntry,
-  type PriceCatalogSet,
-  type PriceImportPreview,
-} from '@shared/price-catalog';
+import { PRICE_IMPORT_MODES, PRICE_SHEET_NAMES, PRICE_SHEETS, priceCounts, splitAppend, type PriceCatalogEntry, type PriceCatalogSet, type PriceImportPreview } from '@shared/price-catalog';
 import { guard, guardAny } from '../../auth/guard';
 import { writeAudit } from '../../lib/audit';
 import { ctxOf, type Deps, type OpContext } from '../../lib/context';
@@ -234,9 +225,7 @@ export function registerPriceCatalogRoutes(app: FastifyInstance, deps: Deps) {
   const bodyLimit = 8_500_000;
   const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
   app.get('/api/admin/price-catalog', { preHandler: manage }, async () => priceCatalogOverview(deps.sql));
-  app.get('/api/admin/price-catalog/sets/:id', { preHandler: manage }, async (req) =>
-    priceCatalogSet(deps.sql, parse(z.object({ id: z.coerce.number().int().positive() }), req.params).id),
-  );
+  app.get('/api/admin/price-catalog/sets/:id', { preHandler: manage }, async (req) => priceCatalogSet(deps.sql, parse(z.object({ id: z.coerce.number().int().positive() }), req.params).id));
   const SheetQuery = z.object({ sheet: z.enum(PRICE_SHEETS, '工作表不对').optional() });
   const storeName = async () => (await deps.sql<{ name: string }[]>`SELECT name FROM stores WHERE id = ${currentStoreId()}`)[0]?.name ?? '';
   app.get('/api/admin/price-catalog/template', { preHandler: manage }, async (req, reply) => {

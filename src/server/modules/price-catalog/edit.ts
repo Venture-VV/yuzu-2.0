@@ -54,18 +54,7 @@ import { syncLeisureTables } from '../leisure';
 import { lockStoreCatalog, syncLinkedPrices } from './links';
 import { ENTRY_COLUMNS, entriesOf, entryOf, PRICE_LIVE_ENTRY, priceCatalogOverview, rowOf } from './read';
 
-const KINDS = [
-  'ticket',
-  'night_ticket',
-  'meal_ticket',
-  'service_fee',
-  'play_pass',
-  'entertainment',
-  'room_type',
-  'party_room',
-  'dining_room',
-  'massage',
-] as const satisfies readonly PriceKind[];
+const KINDS = ['ticket', 'night_ticket', 'meal_ticket', 'service_fee', 'play_pass', 'entertainment', 'room_type', 'party_room', 'dining_room', 'massage'] as const satisfies readonly PriceKind[];
 const int = z.number().int('要是整数').nullable().default(null);
 const text = (max: number) => z.string().trim().max(max, `最多 ${max} 个字`).default('');
 const Variant = z.object({

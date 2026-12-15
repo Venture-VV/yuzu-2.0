@@ -805,13 +805,7 @@ export async function createDishTx(tx: Tx, ctx: OpContext, f: DishFieldsData & {
  * 改一道菜的名称、分类、出品口与小类、档口、图片、做法、加料、套餐内容（事务里；「菜品维护」锁已取）。
  * 要这道菜现在所在出品口的维护权限，挪到另一个出品口还要那一个的。返回改了什么（什么都没改返回空，不动这一行）
  */
-export async function updateDishTx(
-  tx: Tx,
-  ctx: OpContext,
-  id: number,
-  f: DishFieldsData,
-  opts: { rev?: string } = {},
-): Promise<FieldChange[]> {
+export async function updateDishTx(tx: Tx, ctx: OpContext, id: number, f: DishFieldsData, opts: { rev?: string } = {}): Promise<FieldChange[]> {
   const locked = await lockItems(tx, [id, ...f.addons, ...f.combo.map((c) => c.itemId), ...swapTargetsOf(f)]);
   const cur = locked.get(id);
   if (!cur || !isDishState(cur)) throw notDish();
@@ -891,13 +885,7 @@ export async function updateDishTx(
  * 上架 / 下架（事务里）：要这道菜所在出品口的维护权限；带了页面看到的版本（rev）的，与锁住以后的不一样整笔拒绝。
  * 本来就是这个状态返回 false、不动这一行
  */
-export async function setDishActiveTx(
-  tx: Tx,
-  ctx: OpContext,
-  id: number,
-  active: boolean,
-  opts: { rev?: string } = {},
-): Promise<{ name: string; changed: boolean }> {
+export async function setDishActiveTx(tx: Tx, ctx: OpContext, id: number, active: boolean, opts: { rev?: string } = {}): Promise<{ name: string; changed: boolean }> {
   const cur = (await lockItems(tx, [id])).get(id);
   if (!cur || !isDishState(cur)) throw notDish();
   assertOutlet(ctx.actor, slotOfState(cur).outlet, `把「${cur.name}」${active ? '上架' : '下架'}`);
@@ -1283,7 +1271,9 @@ export function registerDishRoutes(app: FastifyInstance, deps: Deps) {
     return lookupDishOp(deps, key, type);
   });
   // 作废上传菜品表的结果待确认：「导入菜品表」的也要用（类型在 abandonDishOp 里再核对）
-  app.post('/api/dining/dishes/ops/:key/abandon', { preHandler: guardAny(...Object.values(DISH_OUTLET_PERMISSIONS), 'emenu.manage', 'dish.import') }, async (req) => abandonDishOp(deps, parse(OpKeyParam, req.params).key, req.body, ctxOf(req)));
+  app.post('/api/dining/dishes/ops/:key/abandon', { preHandler: guardAny(...Object.values(DISH_OUTLET_PERMISSIONS), 'emenu.manage', 'dish.import') }, async (req) =>
+    abandonDishOp(deps, parse(OpKeyParam, req.params).key, req.body, ctxOf(req)),
+  );
 
   app.get('/api/dining/dishes/export.xlsx', { preHandler: view }, async (req, reply) => {
     const file = await dishesXlsx(sql, await dishesBoard(sql, deps));

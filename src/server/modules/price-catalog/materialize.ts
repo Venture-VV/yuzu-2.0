@@ -69,11 +69,7 @@ async function fitExisting(tx: Tx, id: number, e: PriceCatalogEntry): Promise<st
  * 在调用方的事务里（价目表那几行已经锁住）把生效中的价目表落到收银项目。keys 给了只处理这几项。
  * 返回新建了几个、哪些没建。
  */
-export async function materializeCatalog(
-  tx: Tx,
-  entries: PriceCatalogEntry[],
-  opts: { keys?: string[]; staffId: number },
-): Promise<MaterializeResult> {
+export async function materializeCatalog(tx: Tx, entries: PriceCatalogEntry[], opts: { keys?: string[]; staffId: number }): Promise<MaterializeResult> {
   const storeId = currentStoreId();
   const out: MaterializeResult = { created: 0, fitted: [] };
   // 收银项目全公司一份，名称、分类、停用只跟本店（编号 1）的价目表走；第二家店的价目表只写本店价（syncLinkedPrices），
