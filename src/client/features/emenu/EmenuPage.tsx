@@ -41,7 +41,7 @@ import { Header } from './header';
 import { blockLabel, both, bothText, dishNames, errorEn, LangProvider, messages, namePair, optionLabel, specLabel, uncertainEn, useLang, useM, type Both, type Lang, type Messages } from './i18n';
 import { LogoStacked } from './logo';
 import { ExitKey, LeaveSheet, type LeaveAction } from './exit';
-import { TableDesk } from './desk';
+import { TableDesk, type DeskResume } from './desk';
 import type { TabletTable } from '@shared/emenu-menus';
 import { Backdrop, BiText, Frame, InfoModal, ModalButton, ModalNote, QueueBar, SmallDialog, SuccessModal, Toast, type InfoField } from './modals';
 import { DishDetail, OrderDrawer, RemarkDrawer, SearchOverlay, type CartRow, type SearchHit } from './overlays';
@@ -236,20 +236,18 @@ export function EmenuPage() {
     window.setTimeout(() => setToast((t) => (t === text ? null : t)), ms);
   }, []);
 
-  const reset = useCallback(
-    (opts: { unlock?: boolean } = {}) => {
-      setPhase('start');
-      handed.current = null;
-      setDeskLocked(!opts.unlock);
-      setSession(null);
-      setCart([]);
-      setRemark(EMPTY_REMARK);
-      setOverlay(null);
-      // 下一位客人从中文开始（EN8）
-      setLangRaw('zh');
-    },
-    [setOverlay],
-  );
+  const reset = useCallback(() => {
+    setPhase('start');
+    handed.current = null;
+    // 平板开台：回到选桌页一律锁着（解锁要服务员的点单密码）
+    setDeskLocked(true);
+    setSession(null);
+    setCart([]);
+    setRemark(EMPTY_REMARK);
+    setOverlay(null);
+    // 下一位客人从中文开始（EN8）
+    setLangRaw('zh');
+  }, [setOverlay]);
 
   // 平板开台开着：起始页换成选桌页；交给客人的空桌才显示欢迎页（起始页那一屏）
   useEffect(() => {
@@ -917,7 +915,7 @@ export function EmenuPage() {
   };
 
   // 选桌页点了一张桌（第 E3 批，MU7、MU18）：空桌交给客人在欢迎页填手牌、人数；用餐中的直接进菜单接着点
-  const pickTable = async (t: TabletTable, menuId: number, tag: { visitId: number; code: string } | null) => {
+  const pickTable = async (t: TabletTable, menuId: number, resume: DeskResume | null) => {
     const since = new Date().toISOString();
     setDeskMenu(menuId);
     const enter = (s: TableSession) => {
@@ -928,11 +926,13 @@ export function EmenuPage() {
       setPhase('menu');
       lastTouch.current = Date.now();
     };
-    if (t.state === 'dining' && tag) return enter({ visitId: tag.visitId, tagCode: tag.code, tableName: t.name, guests: t.guests ?? 1 });
-    if (t.state === 'dining' && t.buffet) {
+    const tag = resume?.tag ?? null;
+    const guests = resume?.info.guests ?? t.guests ?? 1;
+    if (resume && tag) return enter({ visitId: tag.visitId, tagCode: tag.code, tableName: resume.info.tableName, guests });
+    if (resume?.info.buffet) {
       try {
-        const r = await api.get<EmenuTableCheck>(`/api/emenu/table?table=${encodeURIComponent(t.name)}`);
-        return enter({ visitId: 0, tagCode: '', tableName: r.tableName, guests: t.guests ?? 1, ...(r.checkedAt ? { seenAt: r.checkedAt } : {}) });
+        const r = await api.get<EmenuTableCheck>(`/api/emenu/table?table=${encodeURIComponent(resume.info.tableName)}`);
+        return enter({ visitId: 0, tagCode: '', tableName: r.tableName, guests, ...(r.checkedAt ? { seenAt: r.checkedAt } : {}) });
       } catch (e) {
         return say(errorMessage(e));
       }
@@ -951,7 +951,7 @@ export function EmenuPage() {
         {/* 卡片模板（8.1.2）：菜单页 11 种版式里每一块的位置照版面里设计师改过的 */}
         <EmenuTemplatesProvider templates={layout.doc.templates} dishStates={layout.doc.dishStates} pages={layout.doc.pages}>
           {phase === 'desk' ? (
-            <TableDesk requirePin={menu.rules.requirePin} locked={deskLocked} onLock={setDeskLocked} onMenu={setDeskMenu} onPick={(t, menuId, tag) => void pickTable(t, menuId, tag)} />
+            <TableDesk locked={deskLocked} onLock={setDeskLocked} onMenu={setDeskMenu} onPick={(t, menuId, resume) => void pickTable(t, menuId, resume)} />
           ) : inMenu ? (
             <>
               {/* 菜单页的几块（UI 工作台的版面，8.1.1）：菜单页、顶栏、翻页圆点，以及设计师加的装饰 */}
@@ -1242,7 +1242,7 @@ export function EmenuPage() {
           )}
           {/* 下单成功提示 2 秒（点一下马上关）之后回到起始页：手牌、桌号、人数、备注都清掉，下一位客人不用服务员先退出（需求 7）。
           下单没成（断网、超时、密码不对、被拒绝）不走这里：留在原页，菜还在 */}
-          {overlay?.kind === 'success' && <SuccessModal onDone={() => reset({ unlock: menu.rules.requirePin })} queued={overlay.queued} />}
+          {overlay?.kind === 'success' && <SuccessModal onDone={reset} queued={overlay.queued} />}
           {overlay?.kind === 'notice' && (
             <SmallDialog
               title="没有下成"

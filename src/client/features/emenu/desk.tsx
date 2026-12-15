@@ -8,7 +8,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useQuery } from '@tanstack/react-query';
 import { EMENU_PIN_LENGTH } from '@shared/emenu';
-import { tableGroups, type TabletMenus, type TabletTable, type TabletTables } from '@shared/emenu-menus';
+import { tableGroups, type TabletMenus, type TabletResume, type TabletTable, type TabletTables } from '@shared/emenu-menus';
 import { api, errorMessage } from '../../lib/api';
 import { useLivePoll } from '../../lib/livePoll';
 import { cn } from '../../lib/utils';
@@ -26,17 +26,26 @@ const sinceText = (iso: string | null) => {
 };
 
 export interface DeskProps {
-  requirePin: boolean;
-  /** 进来时锁着（客人页没人动回来的、刚打开平板的）；服务员刚下完单交回来的不锁 */
+  /** 锁着（刚打开、客人页回来的都锁；解锁要服务员的点单密码，MU10） */
   locked: boolean;
   onLock: (locked: boolean) => void;
   /** 选好（或换了）这一餐的菜单：菜单页按这一份显示 */
   onMenu: (menuId: number | null) => void;
-  /** 点了一张桌：空桌交给客人；用餐中的接着点（几张手牌的点了哪一张） */
-  onPick: (table: TabletTable, menuId: number, tag: { visitId: number; code: string } | null) => void;
+  /**
+   * 点了一张桌：空桌交给客人（resume 为空）；用餐中的接着点——门店系统凭解锁时的点单密码给的这张桌的手牌（几张的点了哪一张）
+   */
+  onPick: (table: TabletTable, menuId: number, resume: DeskResume | null) => void;
 }
 
-export function TableDesk({ requirePin, locked, onLock, onMenu, onPick }: DeskProps) {
+export type DeskResume = { info: TabletResume; tag: TabletResume['tags'][number] | null };
+
+export function TableDesk({ locked, onLock, onMenu, onPick }: DeskProps) {
+  // 解锁时输的点单密码：只留在这一屏、锁了就清；接着点用餐中的桌时拿它换手牌（#615 安全审查 P1）
+  const pin = useRef<string | null>(null);
+  const lock = (on: boolean) => {
+    if (on) pin.current = null;
+    onLock(on);
+  };
   const [desk, setDesk] = useState(loadDesk);
   const remember = (patch: Partial<typeof desk>) => {
     saveDesk(patch);
@@ -75,7 +84,10 @@ export function TableDesk({ requirePin, locked, onLock, onMenu, onPick }: DeskPr
     window.addEventListener('pointerdown', touch, true);
     window.addEventListener('keydown', touch, true);
     const t = window.setInterval(() => {
-      if (Date.now() - touched.current > DESK_LOCK_MS) onLock(true);
+      if (Date.now() - touched.current > DESK_LOCK_MS) {
+        pin.current = null;
+        onLock(true);
+      }
     }, 2_000);
     return () => {
       window.removeEventListener('pointerdown', touch, true);
@@ -84,7 +96,15 @@ export function TableDesk({ requirePin, locked, onLock, onMenu, onPick }: DeskPr
     };
   }, [locked, onLock]);
 
-  if (locked) return layer(<DeskLock requirePin={requirePin} onUnlock={() => onLock(false)} />);
+  if (locked || pin.current === null)
+    return layer(
+      <DeskLock
+        onUnlock={(p) => {
+          pin.current = p;
+          onLock(false);
+        }}
+      />,
+    );
 
   return layer(
     <div className="fixed inset-0 z-40 flex flex-col bg-paper text-ink" data-testid="emenu-desk">
@@ -100,7 +120,7 @@ export function TableDesk({ requirePin, locked, onLock, onMenu, onPick }: DeskPr
             换菜单
           </button>
         )}
-        <button type="button" className="tap relative min-h-11 rounded-lg bg-ink px-4 text-[14px] text-white" onClick={() => onLock(true)} data-testid="emenu-desk-lock">
+        <button type="button" className="tap relative min-h-11 rounded-lg bg-ink px-4 text-[14px] text-white" onClick={() => lock(true)} data-testid="emenu-desk-lock">
           锁屏
         </button>
       </div>
@@ -118,7 +138,7 @@ export function TableDesk({ requirePin, locked, onLock, onMenu, onPick }: DeskPr
           onChoose={(m) => remember({ menuId: m.id, menuName: m.name, meal: meal?.key ?? null })}
         />
       ) : (
-        <TablePicker menuId={chosen} group={desk.group} onGroup={(group) => remember({ group })} onPick={(t, tag) => onPick(t, chosen, tag)} />
+        <TablePicker menuId={chosen} group={desk.group} pin={() => pin.current} onGroup={(group) => remember({ group })} onPick={(t, resume) => onPick(t, chosen, resume)} />
       )}
     </div>,
   );
@@ -127,19 +147,18 @@ export function TableDesk({ requirePin, locked, onLock, onMenu, onPick }: DeskPr
 /** 平板页整页按设计稿等比缩放（stage.tsx），缩放的那一层里 fixed 不贴屏幕：这一屏挂到 body 上 */
 const layer = (node: ReactNode) => createPortal(node, document.body);
 
-/** 锁着：服务员解锁（开着点单密码的输密码，与下单同一套） */
-function DeskLock({ requirePin, onUnlock }: { requirePin: boolean; onUnlock: () => void }) {
+/** 锁着：服务员输点单密码解锁（MU10；与下单同一套，输错照样记次数、锁定） */
+function DeskLock({ onUnlock }: { onUnlock: (pin: string) => void }) {
   const [pin, setPin] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const submit = async () => {
-    if (!requirePin) return onUnlock();
     if (pin.length !== EMENU_PIN_LENGTH) return setError(`请输入 ${EMENU_PIN_LENGTH} 位点单密码`);
     setBusy(true);
     setError(null);
     try {
       await api.post('/api/emenu/staff-check', { pin });
-      onUnlock();
+      onUnlock(pin);
     } catch (e) {
       setPin('');
       setError(errorMessage(e));
@@ -157,8 +176,8 @@ function DeskLock({ requirePin, onUnlock }: { requirePin: boolean; onUnlock: () 
         }}
       >
         <div className="text-[18px] font-semibold">选桌页已锁</div>
-        <p className="text-[14px] text-black/60">服务员解锁后选桌、开台。客人拿着的时候请不要解锁。</p>
-        {requirePin && (
+        <p className="text-[14px] text-black/60">服务员输自己的点单密码解锁，选桌、开台。客人拿着的时候请不要解锁。</p>
+        {
           <input
             className="h-12 w-full rounded-lg border border-black/20 px-3 text-center text-[20px] tracking-[0.4em]"
             type="password"
@@ -173,7 +192,7 @@ function DeskLock({ requirePin, onUnlock }: { requirePin: boolean; onUnlock: () 
             aria-label="点单密码"
             data-testid="emenu-desk-pin"
           />
-        )}
+        }
         {error && (
           <p className="text-[14px] text-clay" role="alert">
             {error}
@@ -223,13 +242,15 @@ function MenuChoice({ meal, ended, menus, onChoose }: { meal: string | null; end
 function TablePicker({
   menuId,
   group,
+  pin,
   onGroup,
   onPick,
 }: {
   menuId: number;
   group: string;
+  pin: () => string | null;
   onGroup: (g: string) => void;
-  onPick: (t: TabletTable, tag: { visitId: number; code: string } | null) => void;
+  onPick: (t: TabletTable, resume: DeskResume | null) => void;
 }) {
   const q = useQuery({ queryKey: ['emenu', 'desk', 'tables', menuId], queryFn: () => api.get<TabletTables>(`/api/emenu/tables?menu=${menuId}`) });
   // 别的平板开了台、收银开了台：10 秒跟上
@@ -241,17 +262,32 @@ function TablePicker({
     { intervalMs: 10_000 },
   );
   const [typed, setTyped] = useState('');
-  const [choosing, setChoosing] = useState<TabletTable | null>(null);
+  const [choosing, setChoosing] = useState<{ table: TabletTable; info: TabletResume } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const tables = useMemo(() => q.data?.tables ?? [], [q.data]);
   const groups = useMemo(() => tableGroups(tables.map((t) => t.name)), [tables]);
   const active = group && groups.includes(group) ? group : '';
   const needle = typed.trim().toLowerCase();
   const shown = tables.filter((t) => (needle ? t.name.toLowerCase().includes(needle) : !active || t.group === active));
-  const pick = (t: TabletTable) => {
-    if (t.state === 'cashier' || t.state === 'dirty') return;
-    if (t.state === 'dining' && t.tags.length > 1) return setChoosing(t);
-    onPick(t, t.state === 'dining' && t.tags.length === 1 ? t.tags[0]! : null);
+  const pick = async (t: TabletTable) => {
+    if (t.state === 'cashier' || t.state === 'dirty' || busy) return;
+    if (t.state === 'free') return onPick(t, null);
+    // 用餐中：凭解锁时的点单密码向门店系统要这张桌的手牌（列表只露末两位）
+    setBusy(true);
+    setError(null);
+    try {
+      const info = await api.post<TabletResume>(`/api/emenu/tables/${t.id}/resume`, { pin: pin() ?? '' });
+      if (info.tags.length > 1) return setChoosing({ table: t, info });
+      onPick(t, { info, tag: info.tags[0] ?? null });
+    } catch (e) {
+      setError(errorMessage(e));
+      void q.refetch();
+    } finally {
+      setBusy(false);
+    }
   };
+
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex flex-wrap items-center gap-2 px-5 py-3" role="tablist" aria-label="桌号分区">
@@ -280,9 +316,9 @@ function TablePicker({
           data-testid="emenu-desk-search"
         />
       </div>
-      {q.isError && (
-        <p className="px-5 text-[15px] text-clay" role="alert">
-          {errorMessage(q.error)}
+      {(q.isError || error) && (
+        <p className="px-5 text-[15px] text-clay" role="alert" data-testid="emenu-desk-error">
+          {error ?? errorMessage(q.error)}
         </p>
       )}
       <div className="grid min-h-0 flex-1 auto-rows-min grid-cols-3 gap-3 overflow-y-auto px-5 pb-5 sm:grid-cols-4 lg:grid-cols-6">
@@ -300,7 +336,7 @@ function TablePicker({
                 t.state === 'dining' && 'border-room-in-use bg-room-in-use-soft',
                 off && 'border-black/10 bg-black/5 text-black/45',
               )}
-              onClick={() => pick(t)}
+              onClick={() => void pick(t)}
               data-testid={`emenu-desk-table-${t.name}`}
               data-state={t.state}
             >
@@ -308,7 +344,7 @@ function TablePicker({
               <span className="text-[13px]">{STATE_LABEL[t.state]}</span>
               {t.state === 'dining' && (
                 <span className="text-[12px] text-black/60">
-                  {[t.tags.map((x) => x.code).join('、'), t.guests ? `${t.guests} 位` : '', sinceText(t.since), t.orders ? `${t.orders} 单` : ''].filter(Boolean).join(' · ')}
+                  {[t.tags.join('、'), t.guests ? `${t.guests} 位` : '', sinceText(t.since), t.orders ? `${t.orders} 单` : ''].filter(Boolean).join(' · ')}
                 </span>
               )}
             </button>
@@ -316,17 +352,17 @@ function TablePicker({
         })}
       </div>
       {choosing && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" role="dialog" aria-label={`桌 ${choosing.name} 接着给哪张手牌点`}>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" role="dialog" aria-label={`桌 ${choosing.table.name} 接着给哪张手牌点`}>
           <div className="w-[min(360px,90vw)] space-y-3 rounded-2xl bg-card p-5">
-            <div className="text-[17px] font-semibold">桌 {choosing.name}：给哪张手牌接着点？</div>
-            {choosing.tags.map((tag) => (
+            <div className="text-[17px] font-semibold">桌 {choosing.table.name}：给哪张手牌接着点？</div>
+            {choosing.info.tags.map((tag) => (
               <button
                 key={tag.visitId}
                 type="button"
                 className="tap relative min-h-12 w-full rounded-lg border border-black/15 text-[17px]"
                 onClick={() => {
                   setChoosing(null);
-                  onPick(choosing, tag);
+                  onPick(choosing.table, { info: choosing.info, tag });
                 }}
                 data-testid={`emenu-desk-tag-${tag.code}`}
               >
