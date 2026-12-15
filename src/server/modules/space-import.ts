@@ -31,6 +31,7 @@ import {
   type RoomTabOption,
   type SpaceTabGroup,
 } from '@shared/space-import';
+import { isLobbyBusinessType, looksNotLobby } from '@shared/room-center';
 import { MAX_BUSINESS_TYPE, ROOM_BUSINESS_TYPE, SPACE_BUSINESS_TYPES, TECHNICIAN_BUSINESS_TYPES } from '@shared/spaces';
 import type { Db } from '../db';
 import { guardAny } from '../auth/guard';
@@ -79,10 +80,15 @@ export function readSpaceSheet(f: { csv?: string; xlsxBase64?: string }): { shee
 /** 新房间的业态（TZ7）：这个房型已有房间的照它们，名字里含常用业态的用它（取最长的），否则名字去掉「房」 */
 function businessTypeOfList(row: RoomTypeRow, state: State): string {
   const cat = state.all.find((c) => c.name.toLowerCase() === row.name.toLowerCase());
+  // 店主 2026-12-15 需求 3：房型名带电竞、虫洞、娱乐这类字眼的不照着休息大厅（以前导错成休息大厅的房间不再往下传）
+  const fits = (t: string) => !(looksNotLobby(row.name) && isLobbyBusinessType(t));
   if (cat) {
-    const mine = state.rooms.filter((r) => r.active && state.typeOf(r)?.id === cat.id).map((r) => r.businessType);
+    const mine = state.rooms
+      .filter((r) => r.active && state.typeOf(r)?.id === cat.id)
+      .map((r) => r.businessType)
+      .filter(fits);
     if (mine.length) return mine.sort((a, b) => mine.filter((x) => x === b).length - mine.filter((x) => x === a).length)[0]!;
-    if (cat.businessTypes[0]) return cat.businessTypes[0];
+    if (cat.businessTypes[0] && fits(cat.businessTypes[0])) return cat.businessTypes[0];
   }
   const upper = row.name.toUpperCase();
   const known = [...new Set<string>([...SPACE_BUSINESS_TYPES, ...TECHNICIAN_BUSINESS_TYPES])];
