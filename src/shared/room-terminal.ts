@@ -103,7 +103,7 @@ export interface TerminalSession {
   unitPrice: number | null;
   /** 原项目每一钟几分钟 */
   perClockMinutes: number;
-  /** 单双钟属性（≤ 单双钟分界为 single，否则 double） */
+  /** 单双钟属性（项目标了钟型的按标的；没标的 ≤ 单双钟分界为 single，否则 double） */
   clockCategory?: 'single' | 'double';
   /** 单双钟加钟可选项（单钟 1 项原价原时长；双钟 2 项：加单钟半价半时长 / 加双钟原价全时长） */
   extendOptions?: ExtendOption[];

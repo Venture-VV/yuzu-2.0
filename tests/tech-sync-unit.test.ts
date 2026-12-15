@@ -8,7 +8,9 @@ import {
   DEFAULT_CLOCKROOM_RULES,
   DEFAULT_COMMISSION_RULES,
   describePerMinute,
+  clockCategoryText,
   extensionOptionsFor,
+  extensionTier,
   itemClockCategory,
   lineCommission,
   quoteExtension,
@@ -191,6 +193,35 @@ describe('需求 2：单双钟分区规则与加钟价格/时长计算', () => {
     // 奇数分/奇数分钟做整数四舍五入
     const odd = quoteExtension(75, 29901, 'single', 70);
     expect(odd).toEqual({ category: 'double', mode: 'single', unitPrice: 14951, minutes: 38 });
+  });
+
+  it('店主 2026-12-15：项目标了钟型的按标的——标单钟的只能整个加，标双钟的可以半个半个加；没标的按时长分界', () => {
+    // 标了双钟的 60 分钟项目：可以加半个（专业价 49900 → 半个 24950、30 分钟）
+    expect(itemClockCategory(60, 70, 'double')).toBe('double');
+    const marked = extensionOptionsFor(60, 49900, 70, 'double');
+    expect(marked.map((o) => [o.mode, o.unitPrice, o.minutes])).toEqual([
+      ['single', 24950, 30],
+      ['double', 49900, 60],
+    ]);
+    // 标了单钟的 90 分钟项目：只能整个加，带 double 也只按整个算
+    expect(itemClockCategory(90, 70, 'single')).toBe('single');
+    expect(extensionOptionsFor(90, 69900, 70, 'single')).toHaveLength(1);
+    expect(quoteExtension(90, 69900, 'double', 70, 'single')).toEqual({ category: 'single', mode: 'single', unitPrice: 69900, minutes: 90 });
+    // 没标的照旧按分界
+    expect(itemClockCategory(90, 70, null)).toBe('double');
+    expect(clockCategoryText(90, 70, 'single')).toBe('标了单钟');
+    expect(clockCategoryText(90, 70, null)).toBe('90 分钟，没标钟型按时长算双钟（> 70 分钟）');
+  });
+
+  it('加钟跟原钟单的档位：专业的按专业价加、资深的按资深价加；项目没有这一档的加不了（旧「标准」档认作专业，PC28）', () => {
+    expect(extensionTier('professional', ['professional', 'premium'])).toBe('professional');
+    expect(extensionTier('premium', ['professional', 'premium'])).toBe('premium');
+    expect(extensionTier('premium', ['professional'])).toBeNull();
+    expect(extensionTier('standard', ['professional', 'premium'])).toBe('professional');
+    expect(extensionTier('standard', ['standard'])).toBe('standard');
+    // 半价按客人这一档：专业 69900 半个 34950，资深 79900 半个 39950
+    expect(quoteExtension(90, 69900, 'single', 70, 'double').unitPrice).toBe(34950);
+    expect(quoteExtension(90, 79900, 'single', 70, 'double').unitPrice).toBe(39950);
   });
 
   it('包房终端结果待确认兼容带与不带 extendMode 的加钟请求', () => {

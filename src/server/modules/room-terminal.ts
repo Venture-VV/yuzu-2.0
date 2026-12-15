@@ -47,6 +47,7 @@ import {
   type TerminalSession,
   type TerminalView,
 } from '@shared/room-terminal';
+import type { ClockKind } from '@shared/catalog';
 import { EXTEND_MODES, extensionOptionsFor, itemClockCategory, plannedEndIso } from '@shared/clockroom';
 import { can } from '@shared/permissions';
 import { isTechnicianBusinessType, spaceLabel, TECHNICIAN_BUSINESS_TYPES } from '@shared/spaces';
@@ -139,12 +140,14 @@ function sessionView(
   tagCode: string,
   at: number,
   pauseId: number | null,
-  itemDuration: number | null,
+  item: { durationMinutes: number | null; clockKind: ClockKind | null } | null,
   clockRules: { defaultMinutes: number; singleClockMaxMinutes: number },
 ): TerminalSession {
   const serving = s.status === 'serving';
-  const perClockMinutes = Math.max(1, itemDuration ?? clockRules.defaultMinutes);
-  const clockCategory = itemClockCategory(perClockMinutes, clockRules.singleClockMaxMinutes);
+  const perClockMinutes = Math.max(1, item?.durationMinutes ?? clockRules.defaultMinutes);
+  // 单双钟（店主 2026-12-15）：项目标了钟型的按标的，没标的按时长与分界；价格是这张钟单的单价（客人做的这一档）
+  const clockKind = item?.clockKind ?? null;
+  const clockCategory = itemClockCategory(perClockMinutes, clockRules.singleClockMaxMinutes, clockKind);
   return {
     id: Number(s.id),
     sessionNo: s.sessionNo,
@@ -168,7 +171,7 @@ function sessionView(
     unitPrice: s.unitPrice,
     perClockMinutes,
     clockCategory,
-    extendOptions: s.unitPrice !== null ? extensionOptionsFor(perClockMinutes, s.unitPrice, clockRules.singleClockMaxMinutes) : [],
+    extendOptions: s.unitPrice !== null ? extensionOptionsFor(perClockMinutes, s.unitPrice, clockRules.singleClockMaxMinutes, clockKind) : [],
   };
 }
 
@@ -182,16 +185,16 @@ async function roomSessions(deps: Deps, spaceId: number): Promise<{ sessions: Te
   const open = (facts?.guests ?? []).flatMap((g) => g.sessions.filter((s) => s.pausedAt).map((s) => Number(s.id)));
   const itemIds = [...new Set((facts?.guests ?? []).flatMap((g) => g.sessions.filter((s) => s.status !== 'done').map((s) => Number(s.itemId))))];
   const pauses = new Map<number, number>();
-  const durations = new Map<number, number | null>();
+  const durations = new Map<number, { durationMinutes: number | null; clockKind: ClockKind | null }>();
   if (open.length) {
     const rows = await deps.sql<{ id: number; sessionId: number }[]>`
       SELECT id, session_id FROM technician_session_pauses WHERE session_id = ANY(${open}::bigint[]) AND resumed_at IS NULL`;
     for (const r of rows) pauses.set(Number(r.sessionId), Number(r.id));
   }
   if (itemIds.length) {
-    const rows = await deps.sql<{ id: number; durationMinutes: number | null }[]>`
-      SELECT id, duration_minutes FROM service_items WHERE id = ANY(${itemIds}::bigint[])`;
-    for (const r of rows) durations.set(Number(r.id), r.durationMinutes);
+    const rows = await deps.sql<{ id: number; durationMinutes: number | null; clockKind: ClockKind | null }[]>`
+      SELECT id, duration_minutes, clock_kind FROM service_items WHERE id = ANY(${itemIds}::bigint[])`;
+    for (const r of rows) durations.set(Number(r.id), { durationMinutes: r.durationMinutes, clockKind: r.clockKind });
   }
   for (const g of facts?.guests ?? []) {
     visitIds.push(Number(g.visit.id));

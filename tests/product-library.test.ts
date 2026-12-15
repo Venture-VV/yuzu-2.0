@@ -368,9 +368,12 @@ describe('商品库：统一建档与 SKU 编码（店主 2026-12-11）', () => 
     expect(row).toEqual(expect.arrayContaining([spa.skuCode, 'AM-02', '康美理疗', 'SPA', '泰式 SPA', '专业 ¥499.00 / 资深 ¥599.00', '在用', '消费项目', '商品库', '美团同款']));
     expect(list.length - 1).toBe(lib.products.length);
     const tiers = grid(sheets[3]!);
+    // 90 分钟、没标钟型：按单双钟分界（默认 70 分钟）算双钟，多出加单钟（半个项目）的 -4、-5，价格是那一档的一半（店主 2026-12-15）
     expect(tiers.filter((r) => r[1] === spa.skuCode).map((r) => [r[0], r[3], r[4]])).toEqual([
       [`${spa.skuCode}-2`, '专业', '499'],
       [`${spa.skuCode}-3`, '资深', '599'],
+      [`${spa.skuCode}-4`, '专业加单钟（半个项目）', '249.5'],
+      [`${spa.skuCode}-5`, '资深加单钟（半个项目）', '299.5'],
     ]);
     const cats = grid(sheets[1]!);
     expect(cats.find((r) => r[0] === 'SP-21-01')!.slice(0, 4)).toEqual(['SP-21-01', '零售商品', '洗护', '洗发水']);

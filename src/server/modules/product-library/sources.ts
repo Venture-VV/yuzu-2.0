@@ -3,7 +3,8 @@
 //   充值套餐 · 次卡 · 券与签赠 · 管家套餐 · 系统收费（低消补差、赔偿、手动金额……）。
 // 价目表已经发了项目编码的带上（priceCode），商品库原样沿用；别的由商品库取号。
 
-import { PRICE_TIER_LABELS, PRICE_TIERS, type PriceTier } from '@shared/catalog';
+import { PRICE_TIER_LABELS, PRICE_TIERS, type ClockKind, type PriceTier } from '@shared/catalog';
+import { DEFAULT_CLOCKROOM_RULES, itemClockCategory, type ClockroomRules } from '@shared/clockroom';
 import { COUPON_KIND_LABELS, type CouponKind } from '@shared/coupons';
 import { PRICE_MODE_LABELS, type PriceMode } from '@shared/dish-price-mode';
 import { formatYuan } from '@shared/money';
@@ -12,6 +13,7 @@ import { BUILTIN_PRODUCTS, type LibraryProduct, type ProductFacts, type ProductS
 import { TECH_TIER_LABELS } from '@shared/technicians';
 import type { Db } from '../../db';
 import { DEFAULT_STORE_ID, runInStore } from '../../lib/store-context';
+import { settingRow } from '../../lib/store-settings';
 import { storeLinkedRows } from '../price-catalog';
 
 export interface SourceProduct {
@@ -21,6 +23,8 @@ export interface SourceProduct {
   spec: string;
   priceText: string;
   prices: LibraryProduct['prices'];
+  /** 钟型：要技师的项目才有（标了的按标的，没标的按时长与单双钟分界）；双钟项目分档编码多出加单钟 -4、-5 */
+  clock?: ClockKind | null;
   active: boolean;
   /** 原来的档案已经删掉了（菜品删了以后留一行，标着删除时间） */
   deleted: boolean;
@@ -45,6 +49,7 @@ interface ItemRow {
   price: number;
   active: boolean;
   durationMinutes: number | null;
+  clockKind: ClockKind | null;
   technicianRequired: boolean;
   stationId: number | null;
   diningOutlet: string | null;
@@ -58,7 +63,7 @@ interface ItemRow {
   tiers: { tier: PriceTier; price: number }[];
 }
 
-function itemSource(r: ItemRow, priceCode: string | null): SourceProduct {
+function itemSource(r: ItemRow, priceCode: string | null, clockRules: Pick<ClockroomRules, 'defaultMinutes' | 'singleClockMaxMinutes'>): SourceProduct {
   const dish = r.stationId !== null && !r.technicianRequired;
   const labels = r.technicianRequired ? TECH_TIER_LABELS : PRICE_TIER_LABELS;
   const tiers = [...r.tiers].sort((a, b) => PRICE_TIERS.indexOf(a.tier) - PRICE_TIERS.indexOf(b.tier));
@@ -76,6 +81,8 @@ function itemSource(r: ItemRow, priceCode: string | null): SourceProduct {
     spec: join([r.category, r.durationMinutes ? `${r.durationMinutes} 分钟` : '', r.catalogCode ? `原编号 ${r.catalogCode}` : '', r.priceMode === 'weight' ? PRICE_MODE_LABELS.weight : '']),
     priceText: text,
     prices: r.priceMode === 'open' ? [] : prices,
+    // 单双钟与加钟同一个判断（itemClockCategory）：没填时长的按「一钟多少分钟」
+    clock: r.technicianRequired ? itemClockCategory(r.durationMinutes ?? clockRules.defaultMinutes, clockRules.singleClockMaxMinutes, r.clockKind) : null,
     active: r.active && r.dishDeletedAt === null,
     deleted: r.dishDeletedAt !== null,
     link: dish ? '/admin/dining/dishes' : r.catalogManaged ? '/admin/catalog/full' : '/admin/catalog/items',
@@ -137,8 +144,10 @@ async function readSources(db: Db): Promise<SourceProduct[]> {
   const registered = new Map<string, string>();
   for (const r of await db<{ entryKey: string; itemCode: string }[]>`SELECT entry_key, item_code FROM price_item_codes ORDER BY store_id DESC, id DESC`) registered.set(r.entryKey, r.itemCode);
 
+  // 钟房规则（单双钟分界、一钟多少分钟）：与加钟入账读的是同一行设置（clockroom.ts loadClockroomRules）
+  const clockRules: ClockroomRules = { ...DEFAULT_CLOCKROOM_RULES, ...(await settingRow<Partial<ClockroomRules>>(db, 'clockroom_rules'))?.value };
   const items = await db<ItemRow[]>`
-    SELECT i.id, i.name, i.category, i.price, i.active, i.duration_minutes, i.technician_required, i.station_id, i.dining_outlet, i.dining_group,
+    SELECT i.id, i.name, i.category, i.price, i.active, i.duration_minutes, i.clock_kind, i.technician_required, i.station_id, i.dining_outlet, i.dining_group,
       i.dish_deleted_at, i.catalog_key, i.catalog_managed, i.catalog_category_code, i.catalog_code, i.price_mode,
       COALESCE((SELECT json_agg(json_build_object('tier', p.tier, 'price', p.price)) FROM service_item_prices p WHERE p.item_id = i.id), '[]'::json) AS tiers
     FROM service_items i ORDER BY (i.dish_deleted_at IS NULL) DESC, i.active DESC, i.id`;
@@ -146,7 +155,7 @@ async function readSources(db: Db): Promise<SourceProduct[]> {
     const code = r.catalogKey ? (registered.get(r.catalogKey) ?? null) : null;
     const mine = code !== null && !claimed.has(code) ? code : null;
     if (mine) claimed.add(mine);
-    out.push(itemSource({ ...r, id: Number(r.id), stationId: r.stationId === null ? null : Number(r.stationId) }, mine));
+    out.push(itemSource({ ...r, id: Number(r.id), stationId: r.stationId === null ? null : Number(r.stationId) }, mine, clockRules));
   }
   out.sort((a, b) => Number(a.key) - Number(b.key));
 

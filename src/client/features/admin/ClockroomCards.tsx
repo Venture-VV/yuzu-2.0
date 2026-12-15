@@ -174,7 +174,7 @@ export function ClockroomRulesCard() {
         )}
         {row(
           '单双钟加钟规则',
-          `按项目时长区分单钟与双钟（默认 70 分钟）：≤ ${draft.singleClockMaxMinutes} 分钟为单钟（加钟为原价、原时长）；> ${draft.singleClockMaxMinutes} 分钟为双钟（加钟可选「加单钟」= 原价一半、时长一半，或「加双钟」= 原价、完整时长）。`,
+          `项目标了单钟 / 双钟的按标的：单钟只能整个项目加（原价、原时长），双钟可以「加单钟」= 半个项目（原价一半、时长一半）或「加双钟」= 整个项目。没标钟型的按时长分（默认 70 分钟）：≤ ${draft.singleClockMaxMinutes} 分钟为单钟，> ${draft.singleClockMaxMinutes} 分钟为双钟。加钟按客人原来做的档位（专业 / 资深）计价。`,
           <div className="flex flex-wrap items-center gap-2 text-[13px] text-ink-3">
             单钟上限（含）
             <Input

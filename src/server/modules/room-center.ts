@@ -117,7 +117,7 @@ import {
   type RoomDepartment,
 } from '@shared/room-center-rules';
 import { saveRuleSetting } from '../lib/rule-settings';
-import { plannedEndIso } from '@shared/clockroom';
+import { EXTEND_MODE_LABELS, plannedEndIso, type ExtendMode } from '@shared/clockroom';
 
 // ───────────────────────── 房型（后台） ─────────────────────────
 
@@ -433,6 +433,7 @@ const sessionView = (s: SessionFact): RoomSessionView => ({
   endedAt: s.endedAt,
   amount: s.amount,
   unitPrice: s.unitPrice,
+  tier: s.tier,
   needsTagCheck: s.needsTagCheck,
 });
 
@@ -916,7 +917,17 @@ export function eventText(kind: RoomEventKind, d: Record<string, unknown>, tz: s
         s('note') ? `备注：${s('note')}` : '',
       ]);
     case 'extend':
-      return parts([`手牌 ${s('tag')}`, d.picked ? `加钟：${s('item')}` : `${s('item')} 加 ${n('clocks') || 1} 钟`, s('technician'), formatYuan(n('amount'))]);
+      // picked：2026-12-15 以前加钟另选的项目（PC27，留下的旧记录）；extendMode：单双钟加钟（加单钟 = 双钟项目的半个）
+      return parts([
+        `手牌 ${s('tag')}`,
+        d.picked
+          ? `加钟：${s('item')}`
+          : d.extendMode === 'single' || d.extendMode === 'double'
+            ? `${s('item')} ${EXTEND_MODE_LABELS[d.extendMode as ExtendMode]} ${n('minutes')} 分钟`
+            : `${s('item')} 加 ${n('clocks') || 1} 钟`,
+        s('technician'),
+        formatYuan(n('amount')),
+      ]);
     case 'move_out':
       return parts([`换到 ${s('to')}`, `手牌 ${list('tags').join('、')}`, '单与计时不变', s('note')]);
     case 'move_in':

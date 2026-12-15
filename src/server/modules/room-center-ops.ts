@@ -14,7 +14,7 @@
 // 这八样另外带页面看到的房态版本号（每次写操作加一），是第二道核对：两个人同时点、带着旧状态重做的，对不上就拒绝。
 
 import { z } from 'zod';
-import { PRICE_TIER_LABELS, PRICE_TIERS } from '@shared/catalog';
+import { PRICE_TIER_LABELS, PRICE_TIERS, type ClockKind } from '@shared/catalog';
 import { EXTEND_MODES, quoteExtension } from '@shared/clockroom';
 import { normalizeTagCode, TAG_CODE_PATTERN } from '@shared/frontdesk';
 import { formatYuan } from '@shared/money';
@@ -36,7 +36,7 @@ import {
   type RoomSellerLookup,
   type RoomSource,
 } from '@shared/room-center';
-import { CALL_TYPE_LABELS, CALL_TYPES } from '@shared/technicians';
+import { CALL_TYPE_LABELS, CALL_TYPES, TECH_TIER_LABELS } from '@shared/technicians';
 import type { UsageDetail } from '@shared/usages';
 import { isWormholeType, type RoomCenterRules } from '@shared/room-center-rules';
 import type { Db, Tx } from '../db';
@@ -45,7 +45,8 @@ import type { Deps, OpContext } from '../lib/context';
 import { conflict, notFound, unprocessable } from '../lib/errors';
 import { currentStoreId } from '../lib/store-context';
 import { parse, positiveCents } from '../lib/validate';
-import { extensionLine, loadClockroomRules, lockServiceSpace, setSessionSpaceTx } from './clockroom';
+import { loadClockroomRules, lockServiceSpace, setSessionSpaceTx } from './clockroom';
+import { extensionLine } from './clockroom-extend';
 import { PostInput, postChargesTx } from './frontdesk/bills';
 import { assertBillUnlocked, assertOpen, businessDate, hashRequest, lockVisits, runIdempotent, saveKey } from './frontdesk/common';
 import {
@@ -609,9 +610,15 @@ export async function assignTechnician(deps: Deps, spaceId: number, raw: unknown
 export const RoomExtendInput = z.object({
   clientKey,
   sessionId: z.number('请选择续哪一张钟').int().positive(),
-  /** 加钟＝再选一个项目（店主 2026-11-23，PC27）：项目的时长、价格照价目表，同一位技师接着做；不带就是按原项目加一钟 */
+  /**
+   * 加钟只能加客人正在做的那个项目（店主 2026-12-15 做法二，取代 PC27 的「加钟＝再选一个项目」）：不用带；
+   * 升级前的页面带了的要与钟单的项目一致，别的项目拒绝（EXTEND_SAME_ITEM_ONLY），要做别的按「加项目」另挂一行
+   */
   itemId: z.number('请选择项目').int().positive('请选择项目').optional(),
-  /** 档次（价格档）：另选的项目是双价的、或档次可选时带上；价格跟技师等级时不带 */
+  /**
+   * 档次（价格档）：加钟跟客人原来那张钟单的档位走（店主 2026-12-15「客人做的专业就只能按自己做的项目价格加」），服务端按原钟单定，
+   * 页面不用带；升级前的页面带了的要与原钟单的档位一致，不一致拒绝（EXTEND_TIER_LOCKED）
+   */
   tier: z.enum(PRICE_TIERS, '档次不正确').optional(),
   quantity: z.number('请填写钟数').int('钟数要是整数').min(1, '续钟至少 1 个').max(9, '一次最多续 9 个钟').default(1),
   /** 单双钟加钟方式（2026-12-15 需求 2）：single 加单钟 / double 加双钟；不带则按原项目完整时长与原价 */
@@ -634,47 +641,47 @@ export async function extendRoom(deps: Deps, spaceId: number, raw: unknown, ctx:
     const s = guest?.sessions.find((it) => Number(it.id) === input.sessionId);
     if (!guest || !s) throw conflict('SESSION_NOT_IN_ROOM', `这张钟单不在 ${x.label}（可能刚换了房或已经退房），请刷新`);
     if (input.overnight !== undefined && !asksOvernight(x.kind, x.room.space.businessType)) throw unprocessable('OVERNIGHT_NOT_HERE', `${x.label} 不登记过夜（只有按摩房、足浴房、SPA 房问）`);
-    if (input.itemId !== undefined && input.quantity !== 1) throw unprocessable('CATALOG_FIXED_DURATION', '加钟是再选一个项目，一次加一个，不选钟数');
     const ext = await extensionLine(tx, input.sessionId, input.quantity);
-    // 按原项目加钟时，价目表的项目（有时长的）也只能一次一个：时长由项目带出，不选钟数（PC23）
     const [orig] = await tx<{ catalogKey: string | null; durationMinutes: number | null; name: string }[]>`
       SELECT catalog_key, duration_minutes, name FROM service_items WHERE id = ${ext.line.itemId}`;
-    if (input.itemId === undefined && orig?.catalogKey && orig.durationMinutes !== null && input.quantity !== 1) {
-      throw unprocessable('CATALOG_FIXED_DURATION', `「${orig.name}」的时长由价目表带出（${orig.durationMinutes} 分钟），加钟请再选一个项目，不选钟数`);
+    // 加钟只能加客人正在做的项目（店主 2026-12-15 做法二）：想做别的项目按「加项目」另挂一行
+    if (input.itemId !== undefined && input.itemId !== ext.line.itemId) {
+      throw unprocessable('EXTEND_SAME_ITEM_ONLY', `加钟只能加客人正在做的「${s.itemName}」；要做别的项目，请按「加项目」另挂一行`);
     }
-    const line =
-      input.itemId === undefined
-        ? { ...ext.line, ...(input.extendMode ? { extendMode: input.extendMode } : {}) }
-        : { ...ext.line, itemId: input.itemId, quantity: 1, tier: input.tier, ...(input.extendMode ? { extendMode: input.extendMode } : {}) };
-    // 店主 2026-12-15 需求 4：另选的项目要是这间房的房型能做的（按原项目加钟不再核对：原来做着的照旧能续）
-    if (input.itemId !== undefined) {
-      await assertItemsFitRoom(tx, { spaceId, businessType: x.room.space.businessType, roomCategoryId: x.room.space.roomCategoryId, label: x.label, itemIds: [input.itemId] });
+    // 档位跟原钟单走（extensionLine 定好）：升级前的页面带了别的档拒绝
+    if (input.tier !== undefined && ext.line.tier !== undefined && input.tier !== ext.line.tier) {
+      throw conflict('EXTEND_TIER_LOCKED', `加钟要按客人原来做的${TECH_TIER_LABELS[ext.line.tier]}档计价，不能改成${TECH_TIER_LABELS[input.tier]}：请刷新后重新加钟`);
     }
+    // 价目表的项目（有时长的）只能一次一个：时长由项目带出，不选钟数（PC23）
+    if (orig?.catalogKey && orig.durationMinutes !== null && input.quantity !== 1) {
+      throw unprocessable('CATALOG_FIXED_DURATION', `「${orig.name}」的时长由价目表带出（${orig.durationMinutes} 分钟），一次加一钟，不选钟数`);
+    }
+    const line = { ...ext.line, ...(input.extendMode ? { extendMode: input.extendMode } : {}) };
     // CRM 房态 P02 需求 6（续钟 = 文档里的「续住」）：加的这一段（从这一钟计划下钟起）和这间房今天的预约重叠的拒绝
-    const [added] = await tx<{ durationMinutes: number | null }[]>`SELECT duration_minutes FROM service_items WHERE id = ${line.itemId}`;
+    const [added] = await tx<{ durationMinutes: number | null; clockKind: ClockKind | null }[]>`SELECT duration_minutes, clock_kind FROM service_items WHERE id = ${line.itemId}`;
     // 包房终端暂停计时（迁移 990）：正在暂停、暂停过的，计划下钟顺延暂停的时长
     const base = s.startedAt ? Math.max(at.getTime(), plannedEndMs(s, at.getTime())!) : at.getTime() + s.minutes * 60_000;
     const clockRules = await loadClockroomRules(tx);
     const rawPerClock = added?.durationMinutes ?? clockRules.defaultMinutes;
-    const perClock = input.extendMode ? quoteExtension(rawPerClock, 100, input.extendMode, clockRules.singleClockMaxMinutes).minutes : rawPerClock;
+    // 单双钟：项目标了钟型的按标的，没标的按时长与分界（与挂账同一个判断）
+    const perClock = input.extendMode ? quoteExtension(rawPerClock, 100, input.extendMode, clockRules.singleClockMaxMinutes, added?.clockKind ?? null).minutes : rawPerClock;
     const addMinutes = perClock * line.quantity;
     await assertNoBookingClash(tx, x, new Date(base), addMinutes, deps.config.timezone);
     const posted = await postChargesTx(tx, deps, ext.visitId, parse(PostInput, { clientKey: key, lines: [line], expectedTotal: input.expectedTotal }), { key, requestHash, backfill: null }, ctx, {
-      session: { extendId: input.sessionId, extendAnyItem: input.itemId !== undefined },
+      session: { extendId: input.sessionId },
     });
     if (input.overnight !== undefined && guest.registration) await tx`UPDATE room_registrations SET overnight = ${input.overnight} WHERE id = ${guest.registration.id}`;
     await bumpRoomVersion(tx, [spaceId], ctx.actor.id, at);
     const detail = {
       room: x.label,
       tag: guest.visit.tagCode,
-      item: input.itemId === undefined ? s.itemName : posted.lines[0]!.name,
+      item: s.itemName,
       technician: `${s.techNo} 号 ${s.techName}`,
       clocks: input.quantity,
       minutes: addMinutes,
       ...(input.extendMode ? { extendMode: input.extendMode } : {}),
       amount: posted.total,
       sessionNo: s.sessionNo,
-      ...(input.itemId !== undefined ? { picked: true } : {}),
       ...(input.overnight !== undefined ? { overnight: input.overnight } : {}),
     };
     await logRoomEvent(tx, { spaceId, kind: 'extend', registrationId: guest.registration ? Number(guest.registration.id) : null, detail, staffId: ctx.actor.id, at });

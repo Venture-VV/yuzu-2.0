@@ -15,6 +15,12 @@ export const CLOCK_KINDS = ['single', 'double'] as const;
 export type ClockKind = (typeof CLOCK_KINDS)[number];
 export const CLOCK_KIND_LABELS: Record<ClockKind, string> = { single: '单钟', double: '双钟' };
 
+/**
+ * 半个项目的价格（分）：双钟项目加单钟（半个项目）按客人这一档价格的一半，四舍五入到整分、至少 1 分。
+ * 加钟入账（clockroom.ts quoteExtension）与商品库的半价编码（-4 专业加单钟、-5 资深加单钟）用的是这同一个算法
+ */
+export const halfClockCents = (cents: number): number => Math.max(1, Math.round(cents / 2));
+
 /** 项目时长一句：「70 分钟 · 单钟」；没填时长的「时长待补」 */
 export const itemDurationText = (i: { durationMinutes: number | null; clockKind?: ClockKind | null }): string =>
   i.durationMinutes ? `${i.durationMinutes} 分钟${i.clockKind ? ` · ${CLOCK_KIND_LABELS[i.clockKind]}` : ''}` : '时长待补';
