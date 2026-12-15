@@ -1,16 +1,18 @@
 // CRM 房态流程优化 P02–P04（店主 2026-12-08《CRM房态流程优化需求开发文档1》，docs/CRM_ROOM_FLOW.md）服务端：
 // 需求 2 下钟后 N 分钟自动转待清（过夜除外、改分钟数只影响以后的）、需求 6 重房检查（在用的写冲突单号与时段、预约时段重叠拒绝）、
-// 需求 9 点钟只派当班空闲的、需求 4 刷手牌的客人信息、需求 11 部门归属、需求 12「项目安排」一次出单（整批原子、失败写第几行）。
+// 需求 9 点钟只派当班空闲的、需求 4 刷手牌的客人信息、需求 11 部门归属、需求 12「项目安排」一次出单（整批原子、失败写第几行）；
+// 店主 2026-12-15 康美部用「项目安排」与平面图（第 53 节）：查手牌、钟房、平面图只给精简的，后台去掉那一项就拒绝。
 // 全部是合成数据。
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { ClockroomBoard } from '../src/shared/clockroom';
+import type { FloorMapData } from '../src/shared/floormap';
 import type { RoomCenterBoard, RoomCheckoutPreview, RoomGuestLookup, RoomHistory } from '../src/shared/room-center';
 import type { RoomCenterRules } from '../src/shared/room-center-rules';
 import type { SpaceLedger } from '../src/shared/spaces';
 import { sweepAutoDirty } from '../src/server/modules/room-center-auto';
-import { api, setup, type TestContext } from './helpers';
+import { api, login, PASSWORD, setup, type TestContext } from './helpers';
 
 let ctx: TestContext;
 let foot = 0;
@@ -482,5 +484,79 @@ describe('需求 12「项目安排」一次出单', () => {
     expect((await batch([])).status).toBe(400);
     const many = Array.from({ length: 13 }, (_, i) => row(`F0${40 + i}`, 'S404', tech['01']!));
     expect((await batch(many)).status).toBe(400);
+  });
+});
+
+describe('康美部用「项目安排」与平面图（店主 2026-12-15，docs/CRM_ROOM_FLOW.md 第 53 节，RF78–RF82）', () => {
+  it('康美部员工：查手牌、钟房、平面图只给精简的；能一次出单（挂账、派钟照常）；康美养生照旧只看房态；后台去掉两项以后都拒绝', async () => {
+    const username = 'km_arrange';
+    const made = await api(ctx.app, ctx.owner, 'POST', '/api/staff', { username, displayName: '合成康美部员工', position: 'kangmei.staff', password: PASSWORD });
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
+    await ctx.sql`UPDATE staff SET must_change_password = false WHERE username = ${username}`;
+    const km = await login(ctx.app, username);
+    const g = await enter();
+
+    // 查手牌：姓名、性别、登记在哪间；账单金额、消费、电话、备注不给
+    const gl = await api(ctx.app, km, 'GET', `/api/room-center/guest?tag=${g.tagCode}`);
+    expect(gl.status, JSON.stringify(gl.body)).toBe(200);
+    expect(gl.body).toMatchObject({ visitId: g.visitId, tagCode: g.tagCode, zone: 'female', registeredIn: null, billAmount: 0, memberGradeLabel: null });
+    expect((gl.body as RoomGuestLookup).profile).toMatchObject({ gender: '女', phone: null, remark: '', dining: { amount: 0, count: 0 }, massage: { amount: 0, count: 0 } });
+    // 钟房看得见技师与状态、排位，看不见钟单、待派与叫号
+    const ck = await api(ctx.app, km, 'GET', '/api/clockroom');
+    expect(ck.status, JSON.stringify(ck.body)).toBe(200);
+    const kmClock = ck.body as ClockroomBoard;
+    const full = (await api(ctx.app, ctx.clerk, 'GET', '/api/clockroom')).body as ClockroomBoard;
+    expect(kmClock.technicians.map((t) => [t.id, t.state, t.position])).toEqual(full.technicians.map((t) => [t.id, t.state, t.position]));
+    expect([kmClock.sessions, kmClock.pending, kmClock.calls, kmClock.announcer]).toEqual([[], [], [], null]);
+    expect(kmClock.technicians.every((t) => t.note === '')).toBe(true);
+
+    // 一次出单：挂账、派钟与钟房出的一样；回来的看板照旧只看房态
+    const idle = full.technicians.filter((t) => t.state === 'on' && !t.busy && !t.suspendedAt).sort((x, y) => x.position! - y.position!)[0]!;
+    const before = await lineCount();
+    const r = await api(ctx.app, km, 'POST', '/api/room-center/arrange-batch', {
+      clientKey: randomUUID(),
+      sellerNo: '',
+      start: 'now',
+      rows: [{ tagCode: g.tagCode, spaceId: spaceId.S403, itemId: foot, tier: 'standard', technicianId: idle.id, callType: 'designated', expectedTotal: 19800 }],
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect((r.body as RoomCenterBoard).statusOnly).toBe(true);
+    expect(await lineCount()).toBe(before + 1);
+    const s403 = await room('S403');
+    expect(s403.guests[0]).toMatchObject({ tagCode: g.tagCode, sellerName: '合成康美部员工' });
+    expect(s403.guests[0]!.sessions[0]).toMatchObject({ techNo: idle.techNo, status: 'serving' });
+    // 康美养生照旧（FT-13）：房间历史、结账预览照旧拒绝
+    expect((await api(ctx.app, km, 'GET', on('S403', 'history'))).status).toBe(403);
+    expect((await api(ctx.app, km, 'GET', on('S403', 'checkout-preview'))).status).toBe(403);
+
+    // 平面图：能看，钟单只剩手牌与状态；钟房的岗位照旧看全
+    const fm = await api(ctx.app, km, 'GET', '/api/floormap');
+    expect(fm.status, JSON.stringify(fm.body)).toBe(200);
+    const map = fm.body as FloorMapData;
+    expect(map.statusOnly).toBe(true);
+    const mine = map.sessions.find((x) => x.spaceId === spaceId.S403)!;
+    expect(mine).toMatchObject({ tagCode: g.tagCode, status: 'serving', techNo: '', techName: '', itemName: '', startedAt: null, plannedEnd: null });
+    expect(JSON.stringify(map.sessions)).not.toContain('足疗');
+    expect((await api(ctx.app, km, 'GET', '/api/floorplans/active')).status).toBe(200);
+    const clerkMap = (await api(ctx.app, ctx.clerk, 'GET', '/api/floormap')).body as FloorMapData;
+    expect(clerkMap.statusOnly).toBeUndefined();
+    expect(clerkMap.sessions.find((x) => x.spaceId === spaceId.S403)).toMatchObject({ techNo: idle.techNo, itemName: '足疗' });
+
+    // 后台给这位去掉「项目安排」「看平面图」（个人微调；下一次请求就生效）：查手牌、钟房、出单、平面图都拒绝
+    await ctx.sql`UPDATE staff SET permission_adjust = ${ctx.sql.json({ add: [], remove: ['room.arrange', 'room.map'] })} WHERE username = ${username}`;
+    const h = await enter();
+    expect((await api(ctx.app, km, 'GET', `/api/room-center/guest?tag=${h.tagCode}`)).status).toBe(403);
+    expect((await api(ctx.app, km, 'GET', '/api/clockroom')).status).toBe(403);
+    expect((await api(ctx.app, km, 'GET', '/api/floormap')).status).toBe(403);
+    expect((await api(ctx.app, km, 'GET', '/api/floorplans/active')).status).toBe(403);
+    const denied = await api(ctx.app, km, 'POST', '/api/room-center/arrange-batch', {
+      clientKey: randomUUID(),
+      sellerNo: '',
+      start: 'now',
+      rows: [{ tagCode: h.tagCode, spaceId: spaceId.S401, itemId: foot, tier: 'standard', technicianId: idle.id, callType: 'rotation', expectedTotal: 19800 }],
+    });
+    expect(denied.status).toBe(403);
+    expect(await lineCount()).toBe(before + 1);
+    await release('S403');
   });
 });

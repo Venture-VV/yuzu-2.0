@@ -154,6 +154,9 @@ export const PERMISSION_COLUMN: Record<Permission, PermissionColumn> = {
   'technician.announce': 'entry',
   'technician.board': 'entry',
   'technician.roomTerminal': 'entry',
+  // 项目安排、看平面图（店主 2026-12-15，康美部）：开单与看房态，跟着业务录入走
+  'room.arrange': 'entry',
+  'room.map': 'entry',
   // 看技师电话（技师 12.02）：门店管理者看，随部门负责人
   'technician.phone': 'dept',
   // 技师提成绩效（12.13 第 3 条）：保健部负责人（高级管理员）与总经办，随部门负责人那一列
@@ -512,6 +515,9 @@ const BASE_DEFAULTS: Record<Exclude<BuiltinPositionKey, 'president'>, readonly P
     'frontdesk.correct',
     'coupon.issue',
     'costcard.kangmei',
+    // 店主 2026-12-15：康美部用「项目安排」一次出单、看平面图（迁移 979）；康美养生房态页照旧只看房态与手牌号（FT-13）
+    'room.arrange',
+    'room.map',
   ],
   'kangmei.staff': [
     ...BASE_OWN,
@@ -525,6 +531,8 @@ const BASE_DEFAULTS: Record<Exclude<BuiltinPositionKey, 'president'>, readonly P
     'dining.voidFruit',
     'benefit.use',
     'costcard.kangmei',
+    'room.arrange',
+    'room.map',
   ],
   'kitchen.lead': [...BASE_OWN, ...LEAD_COMMON, ...DEPT_STOCK, 'dining.kitchen', 'inventory.read', 'inventory.cost', 'request.stock', 'canteen.menu', 'canteen.checkin', 'costcard.dining'],
   'kitchen.staff': [...BASE_OWN, 'dining.kitchen', 'deptStock.operate', 'canteen.menu', 'canteen.checkin', 'costcard.dining'],

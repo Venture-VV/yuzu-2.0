@@ -355,6 +355,7 @@ export function FloorMapView({
             onAction={onAction}
             onClose={() => setSelected(null)}
             simpleStay={simpleStay}
+            statusOnly={!!data!.statusOnly}
           />
           {peopleOn && showPeople && loc.data && (
             <PeoplePanel data={loc.data} floorCode={floor.code} zoneFilter={zoneFilter} onClearZone={() => setZoneFilter(null)} onLocate={locatePerson} onTrack={setTrackOf} />
@@ -810,6 +811,7 @@ function SpacePanel({
   onAction,
   onClose,
   simpleStay,
+  statusOnly,
 }: {
   entry: Entry | null;
   space: FloorMapSpace | null;
@@ -822,6 +824,8 @@ function SpacePanel({
   onAction: (a: MapAction) => void;
   onClose: () => void;
   simpleStay: boolean;
+  /** 康美部的账户（FT-13，店主 2026-12-15）：钟、使用单只写手牌号与状态 */
+  statusOnly: boolean;
 }) {
   const can = useCan();
   const ref = useRef<HTMLElement>(null);
@@ -887,9 +891,9 @@ function SpacePanel({
       ) : status?.kind === 'room' ? (
         <RoomPart space={space} status={status} canOperate={can('room.operate')} canHousekeep={can('room.housekeep')} simpleStay={simpleStay} onAction={onAction} />
       ) : status?.kind === 'technician' ? (
-        <SessionsPart sessions={status.sessions} now={now} canDispatch={can('technician.dispatch')} />
+        <SessionsPart sessions={status.sessions} now={now} canDispatch={can('technician.dispatch')} statusOnly={statusOnly} />
       ) : status?.kind === 'usage' || status?.usage ? (
-        <UsagePart space={space} status={status} now={now} canOperate={can('room.operate')} canPost={can('frontdesk.operate')} onAction={onAction} />
+        <UsagePart space={space} status={status} now={now} canOperate={can('room.operate')} canPost={can('frontdesk.operate')} onAction={onAction} statusOnly={statusOnly} />
       ) : (
         <p className="text-[13px] text-ink-3">{state === 'off' ? '空间台账里停用或不可售。' : `「${space.businessType}」目前没有对应的业务单据，房态图只显示业态。`}</p>
       )}
@@ -1007,6 +1011,7 @@ function UsagePart({
   canOperate,
   canPost,
   onAction,
+  statusOnly,
 }: {
   space: FloorMapSpace;
   status: SpaceStatus;
@@ -1014,8 +1019,19 @@ function UsagePart({
   canOperate: boolean;
   canPost: boolean;
   onAction: (a: MapAction) => void;
+  statusOnly: boolean;
 }) {
   const u = status.usage;
+  // 康美部的账户（FT-13）：只写在用与手牌号，开单人、时刻、房费、备注都没有（服务端已去掉）
+  if (statusOnly) {
+    return u ? (
+      <p className="text-[13px] font-bold" data-testid="floormap-usage-info">
+        使用中 <Badge tone="lake">手牌 {u.tagCode}</Badge>
+      </p>
+    ) : (
+      <p className="text-[13px] text-ink-3">{status.state === 'off' ? '空间台账里停用或不可售。' : '空闲'}</p>
+    );
+  }
   if (!u) {
     if (status.state === 'off') return <p className="text-[13px] text-ink-3">空间台账里停用或不可售，不能开单。</p>;
     return canOperate ? (
@@ -1070,7 +1086,23 @@ function UsagePart({
   );
 }
 
-function SessionsPart({ sessions, now, canDispatch }: { sessions: FloorMapSession[]; now: number; canDispatch: boolean }) {
+function SessionsPart({ sessions, now, canDispatch, statusOnly }: { sessions: FloorMapSession[]; now: number; canDispatch: boolean; statusOnly: boolean }) {
+  // 康美部的账户（FT-13，店主 2026-12-15）：每位只写手牌号与服务中 / 待上钟（技师、项目、钟、时刻服务端已去掉）
+  if (statusOnly)
+    return sessions.length === 0 ? (
+      <p className="text-[13px] text-ink-3">现在没有客人</p>
+    ) : (
+      <ul className="divide-y divide-line rounded-md border border-line" data-testid="floormap-sessions">
+        {sessions.map((s) => (
+          <li key={s.id} className="flex items-baseline px-3 py-2 text-[13px]">
+            <span>
+              手牌 <span className="num font-semibold">{s.tagCode}</span>
+            </span>
+            <span className="ml-auto text-[12px] font-semibold text-lake">{s.status === 'serving' ? '服务中' : '待上钟'}</span>
+          </li>
+        ))}
+      </ul>
+    );
   return (
     <div className="space-y-2">
       {sessions.length === 0 ? (

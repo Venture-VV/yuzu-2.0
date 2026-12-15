@@ -37,6 +37,7 @@
 // 8.1.18 组织架构与岗位（docs/POSITIONS_V8118.md，GW1–GW9）：新建账号改成「部门 → 岗位（负责人 / 员工）」，
 // 权限按岗位模板（src/shared/positions.ts）算；员工档案里有岗位（position）的按岗位，没有的（还没重新选岗的老账号、
 // 点餐平板 / 他店查询 / 设计师这几种专用账号）照旧按下面的旧岗位规则。新增「管理本部门员工账号」（staff.dept）。
+// 店主 2026-12-15（docs/CRM_ROOM_FLOW.md 第 53 节）：新增「项目安排」（room.arrange）与「看平面图」（room.map），给没有钟房派钟、客房权限的康美部用。
 
 import { applyAdjust, hasAllPermissions, positionDefaults, type PermissionAdjust, type PositionKey, type PositionOverrides } from './positions';
 
@@ -401,6 +402,17 @@ export const PERMISSIONS = {
   'booking.technician': { roles: ['owner', 'store_manager', 'duty_manager'] },
   /** 客房：打扫、维修（房态）（S7，v0.7.4，待确认：前台岗位与后勤人员；客房服务员可以用后勤账号） */
   'room.housekeep': { roles: ['owner', 'store_manager', 'duty_manager', 'clerk', 'backoffice'] },
+  /**
+   * 项目安排（店主 2026-12-15「康美部员工应该需要这个板块」，docs/CRM_ROOM_FLOW.md 第 53 节）：没有「钟房派钟」的岗位（康美部）也能在「项目安排」
+   * 一次出单——要连同「前台操作」（挂账）一起有；页里看得到出单要的客人姓名与性别、项目与价格、空闲技师。康美养生房态页照旧只看房态与手牌号（FT-13）。
+   * 有「钟房派钟」+「前台操作」的岗位本来就能用，不靠这一项。旧岗位默认店主、店总与带「康美部」职责的；新岗位进康美部负责人、员工（迁移 979）
+   */
+  'room.arrange': { roles: ['owner', 'store_manager'], duties: ['kangmei'] },
+  /**
+   * 看平面图（店主 2026-12-15「康美部需要有访问平面图的权限」）：康美养生、休闲娱乐房间页里的「平面图」视图，只看。
+   * 有「客房入住」「客房打扫」「结账收款」的岗位本来就能看，不靠这一项；康美部的账户在图上照 FT-13 只看房态与手牌号。默认同「项目安排」
+   */
+  'room.map': { roles: ['owner', 'store_manager'], duties: ['kangmei'] },
   /** 实时位置（v0.7.17，待确认：前台岗位）：平面图上的在场人员、区域人数、轨迹；只显示手牌号与技师，不显示会员姓名、手机号 */
   'location.view': { roles: ['owner', 'store_manager', 'duty_manager', 'clerk'] },
   /** 上报位置（v0.7.17，待确认：店主、店总）：后台模拟刷卡；RQ-001 的设备桥用只有这项权限的账号登录上报 */
@@ -763,6 +775,8 @@ export const PERMISSION_LABELS: Record<Permission, string> = {
   'booking.manage': '预约派对房、客房：新建、确认、改时间、到店、取消、记爽约',
   'booking.technician': '预约技师：新建、确认、改时间、到店、取消、记爽约',
   'room.housekeep': '客房打扫、维修（房态）',
+  'room.arrange': '项目安排：几位客人一张表一次出单（给没有「钟房派钟」的岗位用，如康美部；还要有「前台操作」）',
+  'room.map': '看平面图（康美养生、休闲娱乐的房间平面图，只看）',
   'location.view': '看实时位置（平面图上的在场人员与轨迹）',
   'location.report': '上报位置（模拟刷卡、设备桥）',
   'guide.view': '看对客导览（区域导览图、门店大屏轮播）',
@@ -855,6 +869,8 @@ export const PERMISSION_GROUPS: { title: string; items: Permission[] }[] = [
       'emenu.view',
       'room.operate',
       'room.housekeep',
+      'room.arrange',
+      'room.map',
       'booking.manage',
       'booking.technician',
       'platform.redeem',

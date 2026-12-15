@@ -3,6 +3,8 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { ISO_DATE } from '@shared/business-date';
+import type { ClockroomBoard } from '@shared/clockroom';
+import { can } from '@shared/permissions';
 import { guard, guardAny } from '../auth/guard';
 import { arriveSession } from './clockroom-arrive';
 import type { Deps } from '../lib/context';
@@ -33,13 +35,33 @@ import {
   voidSession,
 } from './clockroom';
 
+/**
+ * 只为「项目安排」出单来看钟房的（康美部，店主 2026-12-15「只开项目安排」）：只留排技师要的——技师名册、状态与排位、技师与钟房的规则；
+ * 钟单（客人手牌、房间、项目、金额）、待派、叫号、今天的钟数都不给，技师的备注、停牌与暂离的原因也不给
+ */
+export function arrangeClockBoard(b: ClockroomBoard): ClockroomBoard {
+  return {
+    ...b,
+    technicians: b.technicians.map((t) => ({ ...t, note: '', suspendedReason: t.suspendedReason === null ? null : '', away: t.away ? { ...t.away, reason: '' } : null })),
+    sessions: [],
+    pending: [],
+    today: { clocks: 0, designated: 0, rotation: 0, call: 0 },
+    calls: [],
+    announcer: null,
+  };
+}
+
 export function registerClockroomRoutes(app: FastifyInstance, deps: Deps) {
   const { sql } = deps;
   // 派钟、加钟要挂账：与前台挂账同一个入口（价格、技师、幂等的核对都在那里）
   const post = async () => (await loadBills()).postCharges;
 
-  // 看板：钟房与排位播报（回测整改 P03）共用同一份排位数据，只有排位播报的岗位也能看
-  app.get('/api/clockroom', { preHandler: guardAny('technician.dispatch', 'technician.announce') }, async () => clockroomBoard(sql, deps));
+  // 看板：钟房与排位播报（回测整改 P03）共用同一份排位数据，只有排位播报的岗位也能看；
+  // 「项目安排」（店主 2026-12-15）要挑技师：只有这一项的（康美部）给精简的（arrangeClockBoard）
+  app.get('/api/clockroom', { preHandler: guardAny('technician.dispatch', 'technician.announce', 'room.arrange') }, async (req) => {
+    const b = await clockroomBoard(sql, deps);
+    return can(req.actor, 'technician.dispatch') || can(req.actor, 'technician.announce') ? b : arrangeClockBoard(b);
+  });
 
   app.get('/api/clockroom/events', { preHandler: guard('technician.dispatch') }, async (req) => {
     const { date } = parse(z.object({ date: z.string().regex(ISO_DATE, '日期格式应为 YYYY-MM-DD').optional() }), req.query ?? {});

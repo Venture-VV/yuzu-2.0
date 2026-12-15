@@ -283,3 +283,35 @@ describe('技师预约挪到钟房（店主 2026-12-14《技师预约功能需�
     expect(frontItems.map((i) => i.to)).toEqual(expect.arrayContaining(['/crm/bookings', '/crm/tech-bookings']));
   });
 });
+
+describe('康美部用「项目安排」（店主 2026-12-15，docs/CRM_ROOM_FLOW.md 第 53 节，RF78、RF82）', () => {
+  const items = (perms: Permission[], over: Parameters<typeof session>[0] = {}) =>
+    visibleStoreNav(canOf(perms), session({ permissions: perms, ...over })).flatMap((d) => d.items.map((i) => i.to));
+
+  it('康美部负责人、员工默认有「项目安排」与「看平面图」，侧栏有项目安排，没有钟房；地址按自己的权限准入', () => {
+    for (const key of ['kangmei.lead', 'kangmei.staff'] as const) {
+      const perms = positionDefaults(key, ALL_PERMISSIONS);
+      expect(perms, key).toEqual(expect.arrayContaining(['room.arrange', 'room.map', 'frontdesk.operate']));
+      expect(perms, key).not.toContain('technician.dispatch');
+      expect(items(perms), key).toContain('/crm/room-arrange');
+      expect(items(perms), key).not.toContain('/crm/clockroom');
+      expect(storePageDenied('/crm/room-arrange', canOf(perms)), key).toBe(false);
+      expect(storePageDenied('/crm/clockroom', canOf(perms)), key).toBe(true);
+    }
+  });
+
+  it('后台去掉「项目安排」、或没有「前台操作」、或技师功能没开的，都没有入口；有钟房派钟 + 前台操作的照旧有', () => {
+    const kangmei = positionDefaults('kangmei.staff', ALL_PERMISSIONS);
+    const noArrange = kangmei.filter((p) => p !== 'room.arrange');
+    expect(items(noArrange)).not.toContain('/crm/room-arrange');
+    expect(storePageDenied('/crm/room-arrange', canOf(noArrange))).toBe(true);
+    expect(items(kangmei.filter((p) => p !== 'frontdesk.operate'))).not.toContain('/crm/room-arrange');
+    expect(items(kangmei, { technicians: false })).not.toContain('/crm/room-arrange');
+    const clock: Permission[] = ['technician.dispatch', 'frontdesk.operate'];
+    expect(items(clock)).toContain('/crm/room-arrange');
+    // 前厅部员工本来就能用（钟房派钟 + 前台操作），不靠新的一项
+    const front = positionDefaults('front.staff', ALL_PERMISSIONS);
+    expect(front).not.toContain('room.arrange');
+    expect(items(front)).toContain('/crm/room-arrange');
+  });
+});
