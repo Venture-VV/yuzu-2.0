@@ -2,7 +2,8 @@
 // 不需要每填写完下一个就显示这个键盘」；lib/keysMode.ts 的 autoFocusField、autoFocusOn，docs/DEVICES.md）：
 //   ① iPad（本机存储 yuzu.keys = off，同 iPad 自动认出来的样子）：康美养生打开以后光标不在底部输入框；项目安排点开「选项目」「选房间」，
 //      搜索框不自动聚焦（等过了窗口聚焦的那一下也不在）；人点搜索框才进；关掉窗口光标不回到输入框；
-//   ② 电脑（yuzu.keys = on）照旧：康美养生打开光标就在底部输入框，点开「选项目」搜索框自动聚焦（接着敲、扫码枪直接进框）。
+//      窗口里写着 data-autofocus 的输入框（餐饮后台「新建房型」）也不放进去；
+//   ② 电脑（yuzu.keys = on）照旧：康美养生打开光标就在底部输入框，点开「选项目」、新建房型，搜索框、名称框自动聚焦（接着敲、扫码枪直接进框）。
 // 拦的是：iPad 上一打开页面、每点开一个窗口就弹出软键盘盖住半个屏幕；改了以后电脑上反而要先点一下输入框才能敲。
 // 依赖演示数据（seed-demo、seed-frontdesk-demo：店主 linlan，密码 yuzu2026；技师功能开着）。只看不写。
 import { expect, test, type Page } from '@playwright/test';
@@ -27,8 +28,12 @@ const typing = (page: Page) =>
     return (a instanceof HTMLInputElement && !['button', 'checkbox', 'radio'].includes(a.type)) || a instanceof HTMLTextAreaElement;
   });
 
-/** 窗口、页面都是打开以后稍等 30 毫秒才放光标：等过这一下再看（不然还没到放的时候，「不在」看不出什么） */
-const settle = (page: Page) => page.waitForTimeout(250);
+/**
+ * 窗口、页面都是打开以后在 effect 里排一个 30 毫秒的计时器才放光标：等过这一下再看（不然还没到放的时候，「不在」看不出什么）。
+ * 不用固定等待（R27，机器慢了等不够就会把真放了光标的漏过去）：在页面里先等两帧（effect 都跑过、放光标的计时器都排上了），
+ * 再排一个 60 毫秒的——计时器照到期先后跑，它一定排在放光标那一下之后，与机器快慢无关
+ */
+const settle = (page: Page) => page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done, 60)))));
 
 test.describe('iPad 不自动弹键盘（店主 2026-12-15）', () => {
   test('iPad：康美养生、项目安排的选项目、选房间都不自动放光标；点了搜索框才进；关窗不回输入框', async ({ page }, testInfo) => {
@@ -65,6 +70,16 @@ test.describe('iPad 不自动弹键盘（店主 2026-12-15）', () => {
     await settle(page);
     await expect(roomSearch).not.toBeFocused();
     expect(await typing(page)).toBe(false);
+
+    // 窗口里写着 data-autofocus 的输入框（components/Overlay.tsx，各处的新建、改名窗口都这么写）：iPad 上不放进去，只把焦点放在窗口上；只开不存
+    await page.keyboard.press('Escape');
+    await page.goto('/admin/dining/tables');
+    await page.getByTestId('room-type-new').click();
+    const typeName = page.getByTestId('room-type-name');
+    await expect(typeName).toBeVisible();
+    await settle(page);
+    await expect(typeName).not.toBeFocused();
+    expect(await typing(page), '新建房型的窗口打开以后光标不在名称框').toBe(false);
   });
 
   test('电脑照旧：康美养生打开光标在底部输入框，选项目的搜索框自动聚焦', async ({ page }, testInfo) => {
@@ -79,5 +94,10 @@ test.describe('iPad 不自动弹键盘（店主 2026-12-15）', () => {
     await expect(page.getByTestId('arrange-columns')).toBeVisible();
     await page.getByTestId('arrange-item-1').click();
     await expect(page.getByTestId('arrange-item-search')).toBeFocused();
+
+    await page.keyboard.press('Escape');
+    await page.goto('/admin/dining/tables');
+    await page.getByTestId('room-type-new').click();
+    await expect(page.getByTestId('room-type-name')).toBeFocused();
   });
 });

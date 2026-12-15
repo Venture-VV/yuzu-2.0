@@ -791,14 +791,18 @@ test.describe('前端线 · 房态（新版）· 8.3.23 换到原地址之前补
       await expect(line).toHaveCount(1);
       await expect(line).toContainText(DRINK.name);
       const qty = picker.getByTestId(/^cart-qty-/);
-      await expect(qty).toHaveText('2');
+      await expect(qty).toHaveValue('2');
       await picker
         .getByTestId(/^cart-pick-/)
         .filter({ hasText: DRINK.name })
         .click();
-      await expect(qty).toHaveText('3');
+      await expect(qty).toHaveValue('3');
       await picker.getByTestId(/^cart-minus-/).click();
-      await expect(qty).toHaveText('2');
+      await expect(qty).toHaveValue('2');
+      // 数量框能直接改（components/QtyInput）：改成 4 合计跟着变，再改回 2
+      await qty.fill('4');
+      await expect(page.getByTestId('cart-total')).toContainText('4 份');
+      await qty.fill('2');
       await picker.getByTestId(/^cart-note-/).fill('少冰');
       await page.getByTestId('cart-order-note').fill('E2E整单');
       await expect(page.getByTestId('cart-total')).toContainText('2 份');

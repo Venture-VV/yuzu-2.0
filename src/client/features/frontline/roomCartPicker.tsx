@@ -11,7 +11,9 @@ import { MAX_DISH_NOTE } from '@shared/dining';
 import { MAX_ORDER_NOTE } from '@shared/dining-v8115';
 import { formatYuan } from '@shared/money';
 import { matchesQuery, normalizeQuery } from '@shared/pinyin-initials';
+import { EmptyState } from '../../components/EmptyState';
 import { Dialog } from '../../components/Overlay';
+import { QtyInput } from '../../components/QtyInput';
 import { Button, Input } from '../../components/ui';
 import { keyed } from '../../lib/keysMode';
 import { cn } from '../../lib/utils';
@@ -75,6 +77,8 @@ function CartPicker({ req, onDone }: { req: CartPickReq; onDone: (r: CartPickRes
   const [group, setGroup] = useState('');
   const [orderNote, setOrderNote] = useState('');
   const [miss, setMiss] = useState<string | null>(null);
+  /** 数量框输了不算数的（QtyInput 的提示）：写在「这一单」底下 */
+  const [qtyHint, setQtyHint] = useState<string | null>(null);
   const groups = useMemo(() => [...new Set(req.pool.map((i) => i.group ?? '').filter(Boolean))], [req.pool]);
   const { q, qty } = parsePick(text);
   const shown = q ? req.pool.filter((i) => matchesQuery(normalizeQuery(q), [i.name])) : req.pool.filter((i) => !group || i.group === group);
@@ -83,9 +87,14 @@ function CartPicker({ req, onDone }: { req: CartPickReq; onDone: (r: CartPickRes
 
   const add = (i: CartPickItem, n = 1) => {
     setMiss(null);
+    setQtyHint(null);
     setLines((ls) => addToCart(ls, i, n));
   };
-  const setQty = (id: number, next: number) => setLines((ls) => (next <= 0 ? ls.filter((l) => l.id !== id) : ls.map((l) => (l.id === id ? { ...l, qty: Math.min(MAX_QTY, next) } : l))));
+  // 数量框先改数、再给提示（QtyInput），这里清掉旧提示不会盖掉新的
+  const setQty = (id: number, next: number) => {
+    setQtyHint(null);
+    setLines((ls) => (next <= 0 ? ls.filter((l) => l.id !== id) : ls.map((l) => (l.id === id ? { ...l, qty: Math.min(MAX_QTY, next) } : l))));
+  };
   const setNote = (id: number, note: string) => setLines((ls) => ls.map((l) => (l.id === id ? { ...l, note: note.slice(0, MAX_DISH_NOTE) } : l)));
   const confirm = () => lines.length > 0 && onDone({ lines: lines.map((l) => ({ ...l, note: l.note.trim() })), extra: false, orderNote: orderNote.trim() });
   /** 搜索框回车：只对上一样就加进去；空着回车 = 下单 */
@@ -172,7 +181,7 @@ function CartPicker({ req, onDone }: { req: CartPickReq; onDone: (r: CartPickRes
             </div>
           )}
           {shown.length === 0 ? (
-            <p className="rounded-lg border border-dashed border-line-strong px-4 py-8 text-center text-[13px] text-ink-3">没有对得上的</p>
+            <EmptyState art="search" title={q ? `没有对得上「${q}」的` : '这一类没有能点的'} description={q ? '换个名字或首字母；清掉搜索框看全部' : undefined} className="py-6" testId="cart-empty" />
           ) : (
             <ul className="grid grid-cols-2 gap-2 sm:grid-cols-3">
               {shown.map((i) => {
@@ -238,9 +247,15 @@ function CartPicker({ req, onDone }: { req: CartPickReq; onDone: (r: CartPickRes
                       >
                         <Minus className="size-4" aria-hidden />
                       </button>
-                      <span className="num w-8 text-center text-[15px] font-bold" data-testid={`cart-qty-${l.id}`}>
-                        {l.qty}
-                      </span>
+                      <QtyInput
+                        value={l.qty}
+                        max={cap}
+                        onChange={(n) => setQty(l.id, n)}
+                        onHint={setQtyHint}
+                        label={`${l.name} 的数量`}
+                        className="h-9 w-12 rounded-lg text-[15px]"
+                        testId={`cart-qty-${l.id}`}
+                      />
                       <button
                         type="button"
                         onClick={() => setQty(l.id, Math.min(cap, l.qty + 1))}
@@ -268,6 +283,11 @@ function CartPicker({ req, onDone }: { req: CartPickReq; onDone: (r: CartPickRes
                 );
               })}
             </ul>
+          )}
+          {qtyHint && (
+            <p className="mt-2 text-[12.5px] font-medium text-clay" role="alert" data-testid="cart-qty-hint">
+              {qtyHint}
+            </p>
           )}
           {req.notes && lines.length > 0 && (
             <label className="mt-3 block text-[12.5px] text-ink-3">
