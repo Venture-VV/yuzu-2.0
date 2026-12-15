@@ -2,7 +2,7 @@
 // 用例进程固定在 UTC（tests/app-only-env.ts），门店时区（上海）与进程时区不同，按进程时区算的写法在这里会算错。
 import { describe, expect, it } from 'vitest';
 import { calendarDateOf, clockTextOf, DEFAULT_STORE_TIMEZONE, isValidTimeZone, offsetTextOf, zonedParts, zonedTime } from '../src/shared/business-date';
-import { loadTimeZone } from '../src/server/config';
+import { loadTimeZone } from '../src/server/lib/dates';
 import { clockSkewText, localClockSkewMs, noteServerTime } from '../src/client/lib/serverClock';
 import { parseStoreWall, storeMinuteOfDay, storeToday, storeWallValue } from '../src/client/lib/storeTime';
 import { displayTimeZone, setDisplayTimeZone } from '../src/client/lib/utils';
@@ -43,7 +43,7 @@ describe('门店时区的日子与钟点（@shared/business-date）', () => {
   });
 });
 
-describe('APP_TIMEZONE（src/server/config.ts）', () => {
+describe('APP_TIMEZONE（src/server/lib/dates.ts，config 启动时调用）', () => {
   it('不写为上海；写对的照用；写错的启动时就拦下，不等营业中第一次算日子才报错', () => {
     expect(loadTimeZone(undefined)).toBe(SH);
     expect(loadTimeZone('  ')).toBe(SH);

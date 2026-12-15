@@ -3,9 +3,19 @@
 // 进程时区随部署的机器、容器变（CI 与不少云主机是 UTC），getHours() 取到的钟点、toISOString().slice(0, 10) 取到的日子在北京时间 0–8 点会差出一天。
 // 手里有 deps 的传 deps.config.timezone；深处的校验、提示拿不到 deps 的用 storeTimeZone()（buildApp 按 config 设好）。
 
-import { businessDateOf, ISO_DATE } from '@shared/business-date';
-import { loadTimeZone } from '../config';
+// 不从 ../config 引：config 带着 package.json，浏览器用例（经 seed）引到这里时 Playwright 载不进（PR #633 草稿快检）
+import { businessDateOf, DEFAULT_STORE_TIMEZONE, ISO_DATE, isValidTimeZone } from '@shared/business-date';
 import { badRequest } from './errors';
+
+/**
+ * 门店时区（APP_TIMEZONE，不写为 Asia/Shanghai）：门店的日期、钟点、营业日都按它算（docs/CONVENTIONS.md 第 7 节）。
+ * 写错的名字启动时就拦下，不等到营业中第一次算日子才报错（Intl 认不得的时区会抛 RangeError）；写 UTC 偏移的用 Etc/GMT-8 这种写法（符号相反）。
+ */
+export function loadTimeZone(raw: string | undefined): string {
+  const tz = raw?.trim() || DEFAULT_STORE_TIMEZONE;
+  if (!isValidTimeZone(tz)) throw new Error(`APP_TIMEZONE「${tz}」不是认得的时区名，写成 Asia/Shanghai 这样（UTC+8 也可以写 Etc/GMT-8，符号相反）`);
+  return tz;
+}
 
 let storeZone: string | null = null;
 

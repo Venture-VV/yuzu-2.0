@@ -3,10 +3,10 @@
 import { resolve as resolvePath } from 'node:path';
 // 版本号只写在 package.json 一处（工程治理一期，docs/GOVERNANCE.md）：打包时带进来，发版只改 package.json 与锁文件
 import { version as PACKAGE_VERSION } from '../../package.json';
-import { DEFAULT_STORE_TIMEZONE, isValidTimeZone } from '@shared/business-date';
 import { SETTABLE_INSTANCES, type InstanceKind } from '@shared/instance';
 import { LOCKER_CAPABILITIES, LOCKER_DRIVERS, type LockerCapability, type LockerDriverKind } from '@shared/lockers';
 import { loadIntegrationsConfig, type IntegrationsConfig } from './integrations/config';
+import { loadTimeZone } from './lib/dates';
 import { loadProtectionConfig, type ProtectionConfig } from './lib/protect';
 
 export type AppEnv = 'development' | 'trial' | 'production' | 'test';
@@ -416,16 +416,6 @@ export function loadMallApiKey(env: NodeJS.ProcessEnv): string | null {
   if (!key) return null;
   if (key.length < 32) throw new Error('MALL_API_KEY 至少 32 个字符（可以用 openssl rand -hex 32 生成）；不对接采购商城就不要设');
   return key;
-}
-
-/**
- * 门店时区（APP_TIMEZONE，不写为 Asia/Shanghai）：门店的日期、钟点、营业日都按它算（docs/CONVENTIONS.md 第 7 节）。
- * 写错的名字启动时就拦下，不等到营业中第一次算日子才报错（Intl 认不得的时区会抛 RangeError）；写 UTC 偏移的用 Etc/GMT-8 这种写法（符号相反）。
- */
-export function loadTimeZone(raw: string | undefined): string {
-  const tz = raw?.trim() || DEFAULT_STORE_TIMEZONE;
-  if (!isValidTimeZone(tz)) throw new Error(`APP_TIMEZONE「${tz}」不是认得的时区名，写成 Asia/Shanghai 这样（UTC+8 也可以写 Etc/GMT-8，符号相反）`);
-  return tz;
 }
 
 export function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
