@@ -1,6 +1,6 @@
 // 迁移执行器（8.1.54，数据库评估第 7 节）：标了 `-- yuzu:no-transaction` 的迁移不放在事务里、逐句执行（给大表 CREATE INDEX CONCURRENTLY 用），
 // 前后的普通迁移照旧在事务里；顺序不乱、登记齐全，重跑什么都不做；普通迁移失败整批回滚。
-import { mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -11,15 +11,21 @@ import { TEST_DB } from './helpers';
 import { resetPublicSchema } from './test-db';
 
 let sql: Sql;
+const tempDirs: string[] = [];
 beforeAll(() => {
   sql = createSql(TEST_DB, { max: 2 });
 });
 afterAll(async () => {
-  await sql.end({ timeout: 5 });
+  try {
+    await sql.end({ timeout: 5 });
+  } finally {
+    await Promise.all(tempDirs.map((dir) => rm(dir, { recursive: true, force: true })));
+  }
 });
 
 async function dirWith(files: Record<string, string>): Promise<URL> {
   const d = await mkdtemp(join(tmpdir(), 'yuzu-mig-'));
+  tempDirs.push(d);
   for (const [name, content] of Object.entries(files)) await writeFile(join(d, name), content);
   return pathToFileURL(`${d}/`);
 }
@@ -44,6 +50,35 @@ describe('不在事务里的迁移', () => {
     expect(idx!.valid).toBe(true);
     expect(await sql`SELECT to_regclass('u') AS u`).toEqual([{ u: 'u' }]);
     expect(await migrate(sql, () => {}, { dir })).toEqual([]);
+  });
+
+  it('849 核对桌台历史的索引能从中断恢复、回滚再升，两桌原有开台都保留', async () => {
+    await resetPublicSchema(sql);
+    const name = '849_table_session_history';
+    const file = `${name}.sql`;
+    const dir = await dirWith({
+      [file]: await readFile(new URL(`../src/server/migrations/${file}`, import.meta.url), 'utf8'),
+    });
+    const down = await readFile(new URL(`../docs/rollback/${name}.down.sql`, import.meta.url), 'utf8');
+    await sql`CREATE TABLE table_sessions (id bigint PRIMARY KEY, table_id bigint NOT NULL, closed_at timestamptz)`;
+    await sql`INSERT INTO table_sessions VALUES (1, 10, now()), (2, 10, NULL), (3, 20, now())`;
+    // 模拟上次建索引中断后留下同名索引，不能因名字存在就跳过。
+    await sql`CREATE INDEX table_sessions_table_closed_idx ON table_sessions (id)`;
+    const history = () => sql`SELECT id, table_id, closed_at FROM table_sessions ORDER BY id`;
+    const rows = await history();
+    const up = async () => {
+      expect(await migrate(sql, () => {}, { dir })).toEqual([file]);
+      const [index] = await sql`SELECT indisvalid AS valid, pg_get_indexdef(indexrelid) AS definition FROM pg_index WHERE indexrelid = 'table_sessions_table_closed_idx'::regclass`;
+      expect(index?.valid).toBe(true);
+      expect(index?.definition).toContain('(table_id, closed_at) INCLUDE (id)');
+      expect(await migrate(sql, () => {}, { dir })).toEqual([]);
+      expect(await history()).toEqual(rows);
+    };
+    await up();
+    await sql.unsafe(down);
+    expect(await sql`SELECT to_regclass('table_sessions_table_closed_idx') AS idx`).toEqual([{ idx: null }]);
+    expect(await history()).toEqual(rows);
+    await up();
   });
 
   it('普通迁移失败整批回滚（不在事务里的那份之前已提交的保留）', async () => {

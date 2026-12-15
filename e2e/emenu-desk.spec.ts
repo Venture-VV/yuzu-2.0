@@ -84,6 +84,7 @@ const TABLES: TabletTables = {
     { id: 4, name: '8号', group: '其他', state: 'free', ...free },
     { id: 5, name: 'A3', group: 'A', state: 'dirty', ...free, guests: 2, tags: ['··62'], tablet: true, sessionId: 55 },
     { id: 6, name: 'A4', group: 'A', state: 'dining', ...free, guests: 2, tags: ['··63'], tablet: true, sessionId: 66, since: new Date().toISOString(), orders: 0 },
+    { id: 7, name: 'A5', group: 'A', state: 'dining', ...free, area: '自助区', buffet: true, guests: 2, since: new Date().toISOString(), orders: 1 },
   ],
 };
 
@@ -93,10 +94,20 @@ test('平板开台：解锁、选菜单、选桌、交给客人、下单带着�
   const page = await ctx.newPage();
   const menuUrls: string[] = [];
   const orders: EmenuOrderBody[] = [];
+  const tableChecks: { checkedAt: string; tableRevision: string }[] = [];
   const pins: string[] = [];
   const opens: Record<string, unknown>[] = [];
   const clears: Record<string, unknown>[] = [];
   const edits: Record<string, unknown>[] = [];
+  // 第一次下单后重返选桌时先扣住回包，防止轮询或机器速度影响验收。
+  let sendAfterClear!: () => void;
+  const afterClear = new Promise<void>((resolve) => {
+    sendAfterClear = resolve;
+  });
+  let sendTables!: () => void;
+  const nextTables = new Promise<void>((resolve) => {
+    sendTables = resolve;
+  });
   try {
     await page.goto('/login');
     await page.fill('#username', 'linlan');
@@ -105,7 +116,7 @@ test('平板开台：解锁、选菜单、选桌、交给客人、下单带着�
     await passPortal(page);
     await page.waitForURL((u) => !u.pathname.startsWith('/login'));
     await page.emulateMedia({ reducedMotion: 'reduce' });
-    await page.route('**/api/emenu/**', (route, request) => {
+    await page.route('**/api/emenu/**', async (route, request) => {
       const url = new URL(request.url());
       if (url.pathname === '/api/emenu/orders' && request.method() === 'POST') {
         const body = request.postDataJSON() as EmenuOrderBody;
@@ -136,14 +147,33 @@ test('平板开台：解锁、选菜单、选桌、交给客人、下单带着�
         pins.push((request.postDataJSON() as { pin: string }).pin);
         return route.fulfill({ json: { tableName: 'A2', buffet: false, guests: 3, tags: [{ visitId: 21, code: 'A8061' }] } });
       }
+      if (url.pathname === '/api/emenu/tables/7/resume') {
+        return route.fulfill({ json: { tableName: 'A5', buffet: true, guests: 2, tags: [] } });
+      }
       if (request.method() !== 'GET') return route.abort();
       if (url.pathname === '/api/emenu/menu') {
         menuUrls.push(url.search);
-        return route.fulfill({ json: syntheticMenu() });
+        const menu = syntheticMenu();
+        return route.fulfill({ json: { ...menu, rules: { ...menu.rules, buffetAreas: ['自助区'] }, tables: [{ name: 'A5', area: '自助区' }] } });
       }
       if (url.pathname === '/api/emenu/menus') return route.fulfill({ json: MENUS });
-      if (url.pathname === '/api/emenu/tables') return route.fulfill({ json: TABLES });
+      if (url.pathname === '/api/emenu/tables') {
+        if (clears.length) await afterClear;
+        if (orders.length === 1) {
+          await nextTables;
+          const tables = TABLES.tables.map((t) => (t.id === 1 ? { ...t, state: 'dining' as const, tablet: true, sessionId: 99, guests: 2, tags: ['··60'], orders: 1 } : t));
+          return route.fulfill({ json: { ...TABLES, tables } });
+        }
+        // 第二次回来时 A1 已由别的平板清台。
+        return route.fulfill({ json: TABLES });
+      }
       if (url.pathname === '/api/emenu/guest') return route.fulfill({ json: { visitId: 1, tagCode: 'A8060', checkedInAt: new Date().toISOString(), ordered: [], orderedTotal: 0 } });
+      if (url.pathname === '/api/emenu/table' && url.searchParams.get('table') === 'A5') {
+        const check = { checkedAt: new Date(1700000000000 + tableChecks.length).toISOString(), tableRevision: (tableChecks.length + 1).toString(16).padStart(64, '0') };
+        tableChecks.push(check);
+        const guest = { visitId: 0, tagCode: '', checkedInAt: check.checkedAt, ordered: [], orderedTotal: 0, table: { name: 'A5', sessionNo: 'T0001' } };
+        return route.fulfill({ json: { tableName: 'A5', buffet: true, guest, ...check } });
+      }
       if (url.pathname === '/api/emenu/table') return route.fulfill({ json: { tableName: url.searchParams.get('table') ?? 'A1' } });
       if (url.pathname.startsWith('/api/emenu/orders/by-key/')) return route.fulfill({ json: { found: false, abandoned: false } });
       return route.fulfill({ status: 404, json: { error: { code: 'NOT_FOUND', message: '没有' } } });
@@ -163,6 +193,8 @@ test('平板开台：解锁、选菜单、选桌、交给客人、下单带着�
     // ① 锁着；服务员输点单密码解锁（后台没开「点单密码」也要，MU10）：输错的不开
     await expect(page.getByTestId('emenu-desk-locked')).toBeVisible();
     await expect(page.getByTestId('emenu-start')).toHaveCount(0);
+    await expect(page.getByTestId('emenu-desk-exit')).toBeVisible();
+    expect.soft(await page.getByTestId('emenu-leave-key').count(), '锁屏后面不能还有第二个退出键').toBe(0);
     await page.getByTestId('emenu-desk-pin').fill('111111');
     await page.getByTestId('emenu-desk-unlock').click();
     await expect(page.getByTestId('emenu-desk-locked')).toContainText('点单密码不正确');
@@ -218,6 +250,16 @@ test('平板开台：解锁、选菜单、选桌、交给客人、下单带着�
 
     // ⑥ 用餐中的 A2：凭解锁时的点单密码向门店系统要这张桌的手牌 → 直接进菜单（不再填手牌、人数），下单记在 A8061
     await unlock();
+    const a1 = page.getByTestId('emenu-desk-table-A1');
+    await expect(page.getByTestId('emenu-desk-search')).toBeVisible();
+    await expect(page.getByTestId('emenu-desk-loading')).toBeVisible();
+    expect(await a1.count(), '新桌单还没回来，旧的 A1 空桌不能操作').toBe(0);
+    sendTables();
+    await expect(a1).toHaveAttribute('data-state', 'dining');
+    await a1.click();
+    await expect(page.getByTestId('emenu-desk-act-resume')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('emenu-desk-act-resume')).toHaveCount(0);
     await page.getByTestId('emenu-desk-table-A2').click();
     await expect(page.getByTestId('emenu-header')).toBeVisible();
     expect(pins.at(-1)).toBe(PIN);
@@ -228,6 +270,24 @@ test('平板开台：解锁、选菜单、选桌、交给客人、下单带着�
     await page.getByTestId('emenu-confirm-go').click();
     await expect(page.getByTestId('emenu-success')).toBeVisible();
     expect(orders[1]).toMatchObject({ tableName: 'A2', visitId: 21, tagCode: 'A8061', guests: 3, menuId: 7 });
+    expect(orders[1]).not.toHaveProperty('tableRevision');
+
+    // #332 自助桌接着点。选桌时和确认时分两次核对，发单带上确认时门店系统给的那一对值。
+    await expect(page.getByTestId('emenu-desk-locked')).toBeVisible({ timeout: 10_000 });
+    await unlock();
+    await expect(a1).toHaveAttribute('data-state', 'free');
+    await page.getByTestId('emenu-desk-table-A5').click();
+    await expect(page.getByTestId('emenu-header')).toBeVisible();
+    expect(tableChecks.length).toBeGreaterThan(0);
+    await page.getByTestId('emenu-add-1').first().click();
+    await page.getByTestId('emenu-order-open').click();
+    await page.getByTestId('emenu-submit').click();
+    const before = tableChecks.length;
+    await page.getByTestId('emenu-confirm-go').click();
+    await expect(page.getByTestId('emenu-success')).toBeVisible();
+    expect(tableChecks.length).toBeGreaterThan(before);
+    const last = tableChecks.at(-1)!;
+    expect(orders[2]).toMatchObject({ tableName: 'A5', visitId: 0, tagCode: '', guests: 2, seenAt: last.checkedAt, tableRevision: last.tableRevision });
 
     // ⑦ 清台（MU21；店主 2026-12-15）：平板开的、客人已离店的 A3（待清台）直接点就问清台；顶上「清台」按钮照旧能进能退
     await expect(page.getByTestId('emenu-desk-locked')).toBeVisible({ timeout: 10_000 });
@@ -245,6 +305,13 @@ test('平板开台：解锁、选菜单、选桌、交给客人、下单带着�
     await expect.poll(() => clears.length).toBe(1);
     // 清的是确认时看到的那次开台（#634 审查 P1）
     expect(clears[0]).toMatchObject({ pin: PIN, sessionId: 55 });
+    // 清台已经回话，但清台后的新桌单还没回来。空桌也要等这一轮，不能拿上次的结果继续开台。
+    await expect(page.getByTestId('emenu-desk-clear-ok')).toHaveCount(0);
+    await expect(page.getByTestId('emenu-desk-clear-mode')).toHaveAttribute('aria-pressed', 'false');
+    await expect(a1).toHaveAttribute('data-state', 'free');
+    await expect(a1).toBeDisabled();
+    sendAfterClear();
+    await expect(a1).toBeEnabled();
     // 回话处理完才清掉存着的（请求拦到了不等于平板已经收到回话）
     await expect.poll(() => page.evaluate(() => localStorage.getItem('yuzu.emenu.clear.v1'))).toBeNull();
     expect(String(clears[0]!.clientKey)).toMatch(/^[0-9a-f-]{36}$/);
@@ -281,6 +348,8 @@ test('平板开台：解锁、选菜单、选桌、交给客人、下单带着�
     expect(edits[2]).toMatchObject({ guests: 5 });
     expect(edits[2]!.clientKey).not.toBe(edits[0]!.clientKey);
   } finally {
+    sendTables();
+    sendAfterClear();
     await ctx.close();
   }
 });

@@ -308,7 +308,19 @@ function TablePicker({
   onGroup: (g: string) => void;
   onPick: (t: TabletTable, resume: DeskResume | null) => void;
 }) {
-  const q = useQuery({ queryKey: ['emenu', 'desk', 'tables', menuId], queryFn: () => api.get<TabletTables>(`/api/emenu/tables?menu=${menuId}`) });
+  // 开台、下单、清台可能都在全局 5 秒缓存内完成。每次进入必须等这一次的桌单，
+  // 不能点上一轮的空桌。订阅取消信号，离开后较慢的旧回包也不复用。
+  const q = useQuery({
+    queryKey: ['emenu', 'desk', 'tables', menuId],
+    queryFn: async ({ signal }) => {
+      const data = await api.get<TabletTables>(`/api/emenu/tables?menu=${menuId}`);
+      signal.throwIfAborted();
+      return data;
+    },
+    staleTime: 0,
+    gcTime: 0,
+    refetchOnMount: 'always',
+  });
   // 别的平板开了台、收银开了台：10 秒跟上
   useLivePoll(
     async () => {
@@ -321,7 +333,8 @@ function TablePicker({
   const [choosing, setChoosing] = useState<{ table: TabletTable; info: TabletResume } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const tables = useMemo(() => q.data?.tables ?? [], [q.data]);
+  const current = q.isFetchedAfterMount && !q.isError && !q.isPaused ? q.data : undefined;
+  const tables = useMemo(() => current?.tables ?? [], [current]);
   const groups = useMemo(() => tableGroups(tables.map((t) => t.name)), [tables]);
   const active = group && groups.includes(group) ? group : '';
   const needle = typed.trim().toLowerCase();
@@ -366,8 +379,8 @@ function TablePicker({
       if (isRejected(e)) dropDeskOp('edit');
       setError(isRejected(e) ? errorMessage(e) : '没连上门店系统，请再点一次「确定」');
     } finally {
+      await q.refetch();
       setBusy(false);
-      void q.refetch();
     }
   };
   const [toClear, setToClear] = useState<{ table: TabletTable; key: string } | null>(null);
@@ -390,8 +403,6 @@ function TablePicker({
       }
       setError(kind === 'edit' ? '上一次的修改还没确认结果、门店系统没回话：请等网通了再点一次' : '上一次的清台还没确认结果、门店系统没回话：请等网通了再点一次');
       return false;
-    } finally {
-      void q.refetch();
     }
   };
   const clearOne = async () => {
@@ -418,8 +429,8 @@ function TablePicker({
         setToClear(null);
       }
     } finally {
+      await q.refetch();
       setBusy(false);
-      void q.refetch();
     }
   };
   /** 问一句清台：这张桌、这次开台上一次清台没回话的用同一个编号（门店系统拿回原结果） */
@@ -494,7 +505,12 @@ function TablePicker({
           {clearing ? '点要清的桌（再点这里取消）' : '清台'}
         </button>
       </div>
-      {q.isError && !q.data && (
+      {!q.isError && !current && (
+        <p className="px-5 text-[15px] text-ink-3" role="status" data-testid="emenu-desk-loading">
+          {q.isPaused ? '网络断开，连上后会重新取桌台' : '正在取桌台…'}
+        </p>
+      )}
+      {q.isError && (
         <LoadFailed className="mx-5" title="桌台没取回来" onRetry={() => void q.refetch()} retrying={q.isFetching} testId="emenu-desk-tables-failed">
           {errorMessage(q.error)}
         </LoadFailed>
@@ -505,14 +521,14 @@ function TablePicker({
         </p>
       )}
       <div className="grid min-h-0 flex-1 auto-rows-min grid-cols-3 gap-3 overflow-y-auto px-5 pb-5 sm:grid-cols-4 lg:grid-cols-6">
-        {q.data && shown.length === 0 && <p className="col-span-full text-[15px] text-black/60">{tables.length === 0 ? '这份菜单所在的位置还没有桌：请在后台「餐饮 → 桌台」里建。' : '没有这张桌'}</p>}
+        {current && shown.length === 0 && <p className="col-span-full text-[15px] text-black/60">{tables.length === 0 ? '这份菜单所在的位置还没有桌：请在后台「餐饮 → 桌台」里建。' : '没有这张桌'}</p>}
         {shown.map((t) => {
           const off = clearing ? !(t.tablet && t.state !== 'free') : t.state === 'cashier' || (t.state === 'dirty' && !t.tablet);
           return (
             <button
               key={t.id}
               type="button"
-              disabled={off}
+              disabled={busy || off}
               className={cn(
                 'tap relative flex min-h-24 flex-col items-start rounded-xl border p-3 text-left',
                 t.state === 'free' && 'border-black/15 bg-card',

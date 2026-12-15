@@ -571,6 +571,10 @@ const OrderInput = z.object({
    * 那是上一拨客人的单晚到了（结果待确认原样重提、网慢），记了就挂到下一拨客人的账上（#332 buffet-order-stale-session）。旧平板不带，照旧
    */
   seenAt: z.iso.datetime({ offset: true, message: '核对桌号的时间格式不对' }).optional(),
+  tableRevision: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/, '请重新核对桌号')
+    .optional(),
   expectedTotal: positiveCents('本次合计'),
   /**
    * 第 E3 批（MU10）：服务员这一餐选的菜单，与这张桌交给客人的那一刻（平板的时钟）。旧平板不带，照以前自动挑的那份；
@@ -600,24 +604,38 @@ export async function checkEmenuTable(db: Db, raw: unknown): Promise<EmenuTableC
   const { table } = parse(z.object({ table: z.string('请填写桌号').trim().min(1, '请填写桌号').max(MAX_TABLE_NAME, `桌号最多 ${MAX_TABLE_NAME} 个字`) }), raw);
   const tableName = await resolveTable(db, table);
   // 不能只填桌号的（不在自助餐区、开着收费台）：与升级前的答复完全一样
-  const buffet = await buffetTableOf(db, tableName);
+  const checkedAt = new Date().toISOString();
+  const buffet = await buffetTableOf(db, tableName, checkedAt);
   if (!buffet || (buffet.session && buffet.session.kind !== 'buffet')) return { tableName };
   const guest = buffet.session
     ? await emenuTableGuestOf(db, buffet.session.id)
     : { visitId: 0, tagCode: '', checkedInAt: new Date().toISOString(), ordered: [], orderedTotal: 0, table: { name: tableName, sessionNo: null } };
   // 核对的这一刻（门店系统的钟）：平板只填桌号下单时原样带回（seenAt），这之后清过台、换过台的单不记
-  return { tableName, buffet: true, guest, checkedAt: new Date().toISOString() };
+  return { tableName, buffet: true, guest, checkedAt, tableRevision: buffet.tableRevision };
+}
+
+/**
+ * 清台与核对可能落在同一毫秒，等桌锁的操作也可能更早取到时间。以已结束的开台和换入、换出记录区分。
+ * 只开台不算换客（服务员可以先开）。核对时先取版本再读当前开台，下单时持桌锁复核。
+ */
+async function buffetRevision(db: Db, tableId: number, checkedAt: string): Promise<string> {
+  const [history] = await db`SELECT count(*) AS closed, max(id) AS last_closed,
+    (SELECT max(id) FROM table_session_moves WHERE from_table_id = ${tableId}) AS last_move,
+    (SELECT max(id) FROM table_session_moves WHERE to_table_id = ${tableId}) AS last_arrival
+    FROM table_sessions WHERE table_id = ${tableId} AND closed_at IS NOT NULL`;
+  return hashRequest([tableId, checkedAt, history!.closed, history!.lastClosed, history!.lastMove, history!.lastArrival]);
 }
 
 /** 这张桌在不在现在生效的自助餐区；在的话带上它现在开着的那一次开台（转挂账的不算，拼台时是先开的那一张） */
-async function buffetTableOf(db: Db, tableName: string): Promise<{ id: number; session: { id: number; kind: string } | null } | null> {
+async function buffetTableOf(db: Db, tableName: string, checkedAt: string) {
   const areas = await activeBuffetAreas(db);
   if (areas.length === 0) return null;
   const [t] = await db<{ id: number; area: string }[]>`SELECT id, area FROM dining_tables WHERE name = ${tableName} AND active AND store_id = ${currentStoreId()}`;
   if (!t || !areas.includes(t.area)) return null;
+  const tableRevision = await buffetRevision(db, Number(t.id), checkedAt);
   const [open] = await db<{ id: number; kind: string }[]>`
     SELECT id, kind FROM table_sessions WHERE table_id = ${t.id} AND status = 'open' AND parked_at IS NULL ORDER BY shared, id LIMIT 1`;
-  return { id: Number(t.id), session: open ? { id: Number(open.id), kind: open.kind } : null };
+  return { tableRevision, session: open ? { id: Number(open.id), kind: open.kind } : null };
 }
 
 /** 自助桌在平板上看到的「已下单」：这次开台全部有效的餐饮明细（点单页点的也在） */
@@ -706,6 +724,7 @@ export async function placeEmenuOrder(deps: Deps, raw: unknown, device: Actor, s
   if ((input.visitId === 0) !== (input.tagCode === '')) throw badRequest('请先输入手牌', { field: 'tag' });
   // 断网补单（第 3b 批，ZB21）：断网时平板只能填桌号，补发的单只能是只填桌号的
   if (input.queuedAt !== undefined && input.visitId !== 0) throw badRequest('断网存在平板上的单只能只填桌号', { field: 'tag' });
+  if (input.tableRevision !== undefined && input.seenAt === undefined) throw badRequest('请重新核对桌号', { field: 'table' });
   if (input.seenAt !== undefined && input.visitId !== 0) throw badRequest('带手牌点的单不用带核对桌号的时间', { field: 'tag' });
 
   // 点单密码在事务外核对：密码不对、锁了、没有权限都在这里拒绝，不碰账单。
@@ -852,11 +871,16 @@ async function placeTableOrder(
     // ① 桌台
     const t = await lockTableForOpen(tx, Number(row.id));
     if ((await sessionKindFor(tx, t.area)) !== 'buffet') throw tagRequired(t.name);
-    if (placedAt) await assertNotClearedSince(tx, deps, t, placedAt, 'offline');
-    if (seenAt) await assertNotClearedSince(tx, deps, t, seenAt, 'online');
     // ② 开台：这张桌开着的那一次（转挂账的不算；拼台时记到先开的那一张），没有就开一张自助桌
     const [open] = await tx<{ id: number }[]>`
       SELECT id FROM table_sessions WHERE table_id = ${t.id} AND status = 'open' AND parked_at IS NULL ORDER BY shared, id LIMIT 1`;
+    // 先记下开台编号再核对。若正好撤台，随后锁原开台时还会核实状态，不能换成另一次开台。
+    if (placedAt) await assertNotClearedSince(tx, deps, t, placedAt, 'offline');
+    if (input.tableRevision && input.seenAt) {
+      if ((await buffetRevision(tx, t.id, input.seenAt)) !== input.tableRevision) {
+        throw conflict('TABLE_TURNED_OVER', `桌 ${t.name} 核对后变动过，菜没有记、没有发给厨房：请重新核对桌号`, { field: 'table' });
+      }
+    } else if (seenAt) await assertNotClearedSince(tx, deps, t, seenAt, 'online');
     let opened: { sessionNo: string } | null = null;
     let sessionId: number;
     if (open) {
@@ -934,11 +958,14 @@ async function placeTableOrder(
  * 拒绝后平板把这一单转进「结果待确认」，请服务员问一下客人、作废这一单。清台以后又开的台不算（同一拨客人可能是服务员在桌台页先开的）
  */
 async function assertNotClearedSince(tx: Tx, deps: Deps, t: { id: number; name: string }, placedAt: Date, how: 'offline' | 'online') {
+  // 旧平板只传时间，恰在同一毫秒时无法证明先后，请重新核对。断网补单仍按原来的严格大于判断。
+  const after = how === 'online' ? tx`>=` : tx`>`;
+  const direction = how === 'online' ? tx`(from_table_id = ${t.id} OR to_table_id = ${t.id})` : tx`from_table_id = ${t.id}`;
   const [left] = await tx<{ at: Date; moved: boolean }[]>`
     SELECT at, moved FROM (
-      SELECT closed_at AS at, false AS moved FROM table_sessions WHERE table_id = ${t.id} AND closed_at > ${placedAt}
+      SELECT closed_at AS at, false AS moved FROM table_sessions WHERE table_id = ${t.id} AND closed_at ${after} ${placedAt}
       UNION ALL
-      SELECT created_at AS at, true AS moved FROM table_session_moves WHERE from_table_id = ${t.id} AND created_at > ${placedAt}
+      SELECT created_at AS at, true AS moved FROM table_session_moves WHERE ${direction} AND created_at ${after} ${placedAt}
     ) x ORDER BY at LIMIT 1`;
   if (!left) return;
   const tz = deps.config.timezone;
@@ -946,7 +973,7 @@ async function assertNotClearedSince(tx: Tx, deps: Deps, t: { id: number; name: 
   if (how === 'online') {
     throw conflict(
       'TABLE_TURNED_OVER',
-      `桌 ${t.name} ${clockIn(tz, new Date(left.at))} ${left.moved ? '换过台（客人换到别的桌了）' : '清过台'}，这一单是 ${clockIn(tz, placedAt)} 核对桌号时点的，没有记、没有发给厨房：还要的请重新输入桌号再点`,
+      `桌 ${t.name} ${clockIn(tz, new Date(left.at))} ${left.moved ? '换过台' : '清过台'}，这一单是 ${clockIn(tz, placedAt)} 核对桌号时点的，没有记、没有发给厨房：还要的请重新输入桌号再点`,
       { field: 'table' },
     );
   }

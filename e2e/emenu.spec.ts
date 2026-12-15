@@ -1494,6 +1494,8 @@ test.describe('8.0.10 点餐系统 · 平板电子菜单', () => {
     await expect.poll(() => posts.length, { timeout: 20_000 }).toBe(1);
     expect(posts[0]).toMatchObject({ clientKey: saved[0]!.key, queuedAt: saved[0]!.body.queuedAt, visitId: 0, tagCode: '' });
     expect(posts[0]).not.toHaveProperty('pin');
+    expect(posts[0]).not.toHaveProperty('seenAt');
+    expect(posts[0]).not.toHaveProperty('tableRevision');
     await expect(page.getByTestId('emenu-queue-bar')).toHaveCount(0);
     // 本账号那一单删掉了，这一轮补发就走完了（一轮只发本账号的）：另外两条原样留着、没有发
     await expect.poll(async () => (await queue()).map((q) => q.key)).toEqual(['00000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000002', '00000000-0000-4000-8000-000000000003']);
