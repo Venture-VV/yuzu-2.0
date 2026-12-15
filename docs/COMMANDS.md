@@ -85,6 +85,8 @@ node dist/server/cli.js membership-daily               # 会员到期处理与�
 
 单个迁移的回滚脚本在 `docs/rollback/<迁移>.down.sql`（先停服务、先备份，按脚本开头写的顺序执行）。脚本里删只追加表（`op_fences`、`idempotency_keys` 等迁移里建了禁止删除触发器的表）的记录时，删之前 `ALTER TABLE … DISABLE TRIGGER …`、删完马上 `ENABLE`，不然有记录的库上回滚会整笔失败；`tests/rollback-append-only.test.ts`（秒级）核对每一份。
 
+回滚 `919` 前请确认使用[带来访留存的回滚脚本](rollback/919_table_tag_sessions.down.sql)。仍开着的手牌桌会撤台。已有手牌开台记录时，脚本把来访编号留在原行的 `visit_id_919`，旧版仍只允许普通桌和自助桌。重升用含 [#641](https://github.com/tiebanyinshi/yuzu-2.0/issues/641) 修复的 `migrate` 命令，由它核对列类型和回滚时写入的列注释，在同一事务内恢复列名并执行原约束校验。若已丢失列注释，先核对原始结构和每笔来访，不自动接管同名列。不要单独重放 `919` SQL。如果旧脚本已经删除了来访编号，暂停升级，按回滚前的可靠记录逐笔核对。不要猜配来访，也不要用旧快照覆盖后续营业数据。
+
 ## 4. 导入（真实业务数据：默认只预览，`--apply` 才写入，门店环境须店主同意）
 
 8.1.35 起 `import-technicians <技师导入模板.xlsx|csv> [--grade-map 一星=标准,…] [--skip-group 测试组] [--skip-invalid] [--apply]` 导技师名册（福田迁移）；它和 `import-hand-tags`、`import-opening`、`import-count-cards` 可以加 `--store <门店代码>`（如 `--store FT`）导到第二家店；不加是本店。别的命令不认 `--store`（`daily-recon` 照旧自己认）。福田的导入步骤见 `docs/FUTIAN_MIGRATION.md` 第 4 节。
