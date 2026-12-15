@@ -54,6 +54,7 @@ import type { Deps, OpContext } from '../../lib/context';
 import { conflict, forbidden, notFound, unprocessable } from '../../lib/errors';
 import { hashRequest } from '../../lib/idempotency';
 import { saveRuleSetting } from '../../lib/rule-settings';
+import { currentStoreId } from '../../lib/store-context';
 import { setTxTimeouts } from '../../lib/tx';
 import { parse } from '../../lib/validate';
 import { loadDiningRules } from '../dining';
@@ -84,10 +85,19 @@ async function loadCategories(db: Db): Promise<EmenuCategoryAdmin[]> {
   const cats = await db<
     { id: number; menuId: number; name: string; nameEn: string; periods: string[]; startMinute: number | null; endMinute: number | null; sortOrder: number; active: boolean; version: number }[]
   >`
-    SELECT id, menu_id, name, name_en, periods, start_minute, end_minute, sort_order, active, version FROM emenu_categories ORDER BY active DESC, sort_order, id`;
-  const pages = await db<{ id: number; categoryId: number; layout: EmenuLayout; title: string; titleEn: string; crops: EmenuCrops | null }[]>`
-    SELECT id, category_id, layout, title, title_en, crops FROM emenu_pages ORDER BY category_id, sort_no`;
-  const slots = await db<{ pageId: number; slotNo: number; dishId: number }[]>`SELECT page_id, slot_no, dish_id FROM emenu_page_dishes ORDER BY page_id, slot_no`;
+    SELECT c.id, c.menu_id, c.name, c.name_en, c.periods, c.start_minute, c.end_minute, c.sort_order, c.active, c.version
+    FROM emenu_categories c JOIN emenu_menus m ON m.id = c.menu_id AND m.store_id = ${currentStoreId()}
+    ORDER BY c.active DESC, c.sort_order, c.id`;
+  // 只这家店菜单里的分类（#603 安全审查 P1）
+  const catIds = cats.map((c) => Number(c.id));
+  const pages = catIds.length
+    ? await db<{ id: number; categoryId: number; layout: EmenuLayout; title: string; titleEn: string; crops: EmenuCrops | null }[]>`
+        SELECT id, category_id, layout, title, title_en, crops FROM emenu_pages WHERE category_id IN ${db(catIds)} ORDER BY category_id, sort_no`
+    : [];
+  const slots = pages.length
+    ? await db<{ pageId: number; slotNo: number; dishId: number }[]>`
+        SELECT page_id, slot_no, dish_id FROM emenu_page_dishes WHERE page_id IN ${db(pages.map((p) => Number(p.id)))} ORDER BY page_id, slot_no`
+    : [];
   return cats.map((c) => ({
     id: Number(c.id),
     menuId: Number(c.menuId),
@@ -346,7 +356,7 @@ export async function createEmenuCategory(deps: Deps, raw: unknown, ctx: OpConte
       let menuId = c.menuId;
       if (menuId === undefined) menuId = await defaultMenuId(tx, ctx.actor.id);
       else {
-        const [m] = await tx<{ id: number }[]>`SELECT id FROM emenu_menus WHERE id = ${menuId}`;
+        const [m] = await tx<{ id: number }[]>`SELECT id FROM emenu_menus WHERE id = ${menuId} AND store_id = ${currentStoreId()}`;
         if (!m) throw notFound('菜单不存在，请重新载入');
       }
       const [row] = await tx<{ id: number }[]>`
@@ -363,7 +373,9 @@ export async function createEmenuCategory(deps: Deps, raw: unknown, ctx: OpConte
 }
 
 async function lockCategory(tx: Tx, id: number, version: number) {
-  const [cur] = await tx<{ name: string; version: number }[]>`SELECT name, version FROM emenu_categories WHERE id = ${id} FOR UPDATE`;
+  // 分类跟着菜单走：只认这家店菜单里的（#603 安全审查 P1）
+  const [cur] = await tx<{ name: string; version: number }[]>`
+    SELECT c.name, c.version FROM emenu_categories c JOIN emenu_menus m ON m.id = c.menu_id AND m.store_id = ${currentStoreId()} WHERE c.id = ${id} FOR UPDATE OF c`;
   if (!cur) throw notFound('分类不存在');
   if (cur.version !== version) throw changed(`分类「${cur.name}」`);
   return cur;

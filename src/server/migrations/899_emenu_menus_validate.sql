@@ -8,6 +8,7 @@ ALTER TABLE emenu_menus VALIDATE CONSTRAINT emenu_menus_name_en_check;
 ALTER TABLE emenu_menus VALIDATE CONSTRAINT emenu_menus_periods_check;
 ALTER TABLE emenu_menus VALIDATE CONSTRAINT emenu_menus_sort_order_check;
 ALTER TABLE emenu_menus VALIDATE CONSTRAINT emenu_menus_version_check;
+ALTER TABLE emenu_menus VALIDATE CONSTRAINT emenu_menus_store_id_fkey;
 ALTER TABLE emenu_menus VALIDATE CONSTRAINT emenu_menus_created_by_fkey;
 ALTER TABLE emenu_menus VALIDATE CONSTRAINT emenu_menus_updated_by_fkey;
 ALTER TABLE emenu_categories VALIDATE CONSTRAINT emenu_categories_menu_id_fkey;

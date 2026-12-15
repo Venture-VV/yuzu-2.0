@@ -195,3 +195,40 @@ describe('几份菜单、复制、平板用哪一份', () => {
     expect((await menus()).tabletMenuId).not.toBe(now.id);
   });
 });
+
+describe('第二家店（#603 安全审查 P1：菜单按店分）', () => {
+  it('别家店看不到、改不了本店的菜单与分类；还没建菜单的店，平板照旧用本店那一份（只读）', async () => {
+    const entity = await api(ctx.app, ctx.owner, 'POST', '/api/admin/entities', { name: '菜单测试有限公司', taxNo: '91440300MA5XXXXXX7' });
+    expect(entity.status, JSON.stringify(entity.body)).toBe(201);
+    const store = await api(ctx.app, ctx.owner, 'POST', '/api/admin/stores', { code: 'MT', name: '菜单测试店', entityId: entity.body.id });
+    expect(store.status, JSON.stringify(store.body)).toBe(201);
+    const mine = await menuOf('自助午餐');
+    const hq = await menus();
+    const hqCat = (await catsOf(mine.id))[0]!;
+    expect((await api(ctx.app, ctx.owner, 'POST', '/api/auth/store', { storeId: store.body.id })).status).toBe(200);
+    try {
+      const there = await menus();
+      expect(there.menus).toEqual([]);
+      expect((await admin()).categories).toEqual([]);
+      // 拿本店菜单、分类的编号来改：当不存在
+      expect((await api(ctx.app, ctx.owner, 'PUT', `/api/admin/emenu/menus/${mine.id}`, { ...mine, name: '改别家的' })).status).toBe(404);
+      for (const what of ['copy', 'import', 'fill', 'swap'])
+        expect((await api(ctx.app, ctx.owner, 'POST', `/api/admin/emenu/menus/${mine.id}/${what}`, { version: mine.version, name: '偷一份', itemId: item['小炒肉'] })).status).toBe(404);
+      expect((await api(ctx.app, ctx.owner, 'GET', `/api/admin/emenu/menus/${mine.id}/work`)).status).toBe(404);
+      expect((await api(ctx.app, ctx.owner, 'PUT', `/api/admin/emenu/categories/${hqCat.id}`, { name: '改名', version: hqCat.version })).status).toBe(404);
+      expect((await api(ctx.app, ctx.owner, 'PUT', `/api/admin/emenu/categories/${hqCat.id}/pages`, { version: hqCat.version, pages: [] })).status).toBe(404);
+      expect((await api(ctx.app, ctx.owner, 'POST', '/api/admin/emenu/categories', { menuId: mine.id, name: '塞进别家' })).status).toBe(404);
+      // 平板：这家店还没建菜单，照旧用本店那一份
+      expect(there.tabletMenuId).toBe(hq.tabletMenuId);
+      // 这家店建了自己的菜单（同名也行）以后，平板用自己的
+      expect((await create({ name: '自助午餐', allZones: true, rooms: true, periods: ALL })).status).toBe(201);
+      const own = await menus();
+      expect(own.menus.map((m) => m.name)).toEqual(['自助午餐']);
+      expect(own.tabletMenuId).toBe(own.menus[0]!.id);
+    } finally {
+      expect((await api(ctx.app, ctx.owner, 'POST', '/api/auth/store', { storeId: 1 })).status).toBe(200);
+    }
+    expect((await menuOf('自助午餐')).id).toBe(mine.id);
+    expect((await catsOf(mine.id))[0]!.name).toBe(hqCat.name);
+  });
+});

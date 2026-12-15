@@ -55,20 +55,21 @@ export async function menuZones(db: Db): Promise<EmenuMenuZone[]> {
 }
 
 /**
- * 旧的写法（不带菜单的新建分类、「待上平板」旧接口）落到哪一份菜单：排在最前的启用的；一份菜单都没有的库建一份「现在的菜单」（位置、时间全勾）。
+ * 旧的写法（不带菜单的新建分类、「待上平板」旧接口）落到哪一份菜单：这家店排在最前的启用的；一份菜单都没有的库建一份「现在的菜单」（位置、时间全勾）。
  * 调用方已在事务里、已取电子菜单的咨询锁或马上要写分类
  */
 export async function defaultMenuId(tx: Tx, staffId: number): Promise<number> {
-  const [hit] = await tx<{ id: number }[]>`SELECT id FROM emenu_menus WHERE active ORDER BY sort_order, id LIMIT 1`;
+  const store = currentStoreId();
+  const [hit] = await tx<{ id: number }[]>`SELECT id FROM emenu_menus WHERE store_id = ${store} AND active ORDER BY sort_order, id LIMIT 1`;
   if (hit) return Number(hit.id);
-  const [any] = await tx<{ id: number }[]>`SELECT id FROM emenu_menus ORDER BY sort_order, id LIMIT 1`;
+  const [any] = await tx<{ id: number }[]>`SELECT id FROM emenu_menus WHERE store_id = ${store} ORDER BY sort_order, id LIMIT 1`;
   if (any) return Number(any.id);
   const [row] = await tx<{ id: number }[]>`
     INSERT INTO emenu_menus (name, name_en, rooms, all_zones, periods, created_by, updated_by)
     VALUES ('现在的菜单', 'Menu', true, true, ${[...MEAL_PERIOD_KEYS]}::text[], ${staffId}, ${staffId})
     ON CONFLICT DO NOTHING RETURNING id`;
   if (row) return Number(row.id);
-  const [again] = await tx<{ id: number }[]>`SELECT id FROM emenu_menus ORDER BY sort_order, id LIMIT 1`;
+  const [again] = await tx<{ id: number }[]>`SELECT id FROM emenu_menus WHERE store_id = ${store} ORDER BY sort_order, id LIMIT 1`;
   return Number(again!.id);
 }
 
@@ -189,7 +190,8 @@ const auditMenu = (tx: Tx, ctx: OpContext, id: number, summary: string, detail: 
 async function lockMenu(tx: Tx, id: number, version: number) {
   await setTxTimeouts(tx);
   await tx`SELECT pg_advisory_xact_lock(hashtext('emenu_draft'))`;
-  const [cur] = await tx<{ name: string; version: number }[]>`SELECT name, version FROM emenu_menus WHERE id = ${id} FOR UPDATE`;
+  // 只认这家店的菜单（别家店的编号当不存在，#603 安全审查 P1）
+  const [cur] = await tx<{ name: string; version: number }[]>`SELECT name, version FROM emenu_menus WHERE id = ${id} AND store_id = ${currentStoreId()} FOR UPDATE`;
   if (!cur) throw notFound('菜单不存在，请重新载入');
   if (cur.version !== version) throw changed(`菜单「${cur.name}」`);
   return cur;
@@ -203,7 +205,7 @@ export async function createMenu(deps: Deps, raw: unknown, ctx: OpContext): Prom
   try {
     return await deps.sql.begin(async (tx) => {
       await setTxTimeouts(tx);
-      const [last] = await tx<{ n: number }[]>`SELECT coalesce(max(sort_order), 0)::int AS n FROM emenu_menus`;
+      const [last] = await tx<{ n: number }[]>`SELECT coalesce(max(sort_order), 0)::int AS n FROM emenu_menus WHERE store_id = ${currentStoreId()}`;
       const [row] = await tx<{ id: number }[]>`
         INSERT INTO emenu_menus (name, name_en, zone_ids, rooms, all_zones, periods, sort_order, active, created_by, updated_by)
         VALUES (${m.name}, ${m.nameEn}, ${m.zoneIds}::bigint[], ${m.rooms}, ${m.allZones}, ${m.periods}::text[], ${m.sortOrder || last!.n + 10},
@@ -220,10 +222,11 @@ export async function createMenu(deps: Deps, raw: unknown, ctx: OpContext): Prom
 
 export async function updateMenu(deps: Deps, id: number, raw: unknown, ctx: OpContext): Promise<void> {
   const m = parse(MenuUpdate, raw);
-  await checkPlaces(deps.sql, m);
   try {
     await deps.sql.begin(async (tx) => {
       const cur = await lockMenu(tx, id, m.version);
+      // 先认是不是这家店的菜单，再核对勾的位置（别家店的编号一律当不存在）
+      await checkPlaces(tx, m);
       await tx`
         UPDATE emenu_menus SET name = ${m.name}, name_en = ${m.nameEn}, zone_ids = ${m.zoneIds}::bigint[], rooms = ${m.rooms}, all_zones = ${m.allZones},
                periods = ${m.periods}::text[], sort_order = ${m.sortOrder}, active = ${m.active}, version = version + 1, updated_by = ${ctx.actor.id}, updated_at = now()
@@ -244,7 +247,7 @@ export async function copyMenu(deps: Deps, id: number, raw: unknown, ctx: OpCont
       const cur = await lockMenu(tx, id, input.version);
       const cats = await tx<{ id: number; name: string; nameEn: string; periods: string[]; startMinute: number | null; endMinute: number | null; sortOrder: number; active: boolean }[]>`
         SELECT id, name, name_en, periods, start_minute, end_minute, sort_order, active FROM emenu_categories WHERE menu_id = ${id} ORDER BY id FOR UPDATE`;
-      const [last] = await tx<{ n: number }[]>`SELECT coalesce(max(sort_order), 0)::int AS n FROM emenu_menus`;
+      const [last] = await tx<{ n: number }[]>`SELECT coalesce(max(sort_order), 0)::int AS n FROM emenu_menus WHERE store_id = ${currentStoreId()}`;
       const [row] = await tx<{ id: number }[]>`
         INSERT INTO emenu_menus (name, name_en, zone_ids, rooms, all_zones, periods, sort_order, active, created_by, updated_by)
         SELECT ${input.name}, ${input.nameEn}, zone_ids, rooms, all_zones, periods, ${last!.n + 10}, true, ${ctx.actor.id}, ${ctx.actor.id} FROM emenu_menus WHERE id = ${id}
