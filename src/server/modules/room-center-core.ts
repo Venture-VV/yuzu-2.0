@@ -10,6 +10,7 @@
 
 import { isLobbyBusinessType, roomStatusOf, type RegistrationKind, type RoomEventKind, type RoomStatus } from '@shared/room-center';
 import { spaceLabel } from '@shared/spaces';
+import type { PriceTier } from '@shared/catalog';
 import type { CallType } from '@shared/technicians';
 import type { Db, Tx } from '../db';
 import { conflict, notFound } from '../lib/errors';
@@ -69,6 +70,8 @@ export interface SessionFact {
   endedAt: string | null;
   amount: number;
   unitPrice: number | null;
+  /** 这张钟单第一条明细的价格档（加钟跟它走，店主 2026-12-15）；没有明细为 null */
+  tier: PriceTier | null;
   /** 要技师到房核对手牌、还没核对（8.2.37） */
   needsTagCheck: boolean;
   /** 包房终端暂停计时（迁移 990）：正在暂停的起点、已结束的暂停累计秒数 */
@@ -175,7 +178,8 @@ export async function loadRoomFacts(db: Db, today: string, spaceIds?: number[]):
            s.call_type, s.clocks, s.minutes, s.status, s.created_at, s.started_at, s.ended_at, (s.tag_check AND s.tag_checked_at IS NULL) AS needs_tag_check,
            s.paused_at, s.paused_seconds,
            (SELECT coalesce(sum(l.amount), 0)::int FROM bill_lines l WHERE l.session_id = s.id AND l.status = 'active') AS amount,
-           (SELECT l.unit_price FROM bill_lines l WHERE l.session_id = s.id AND l.status = 'active' ORDER BY l.id LIMIT 1) AS unit_price
+           (SELECT l.unit_price FROM bill_lines l WHERE l.session_id = s.id AND l.status = 'active' ORDER BY l.id LIMIT 1) AS unit_price,
+           (SELECT l.tier FROM bill_lines l WHERE l.session_id = s.id ORDER BY l.id LIMIT 1) AS tier
     FROM technician_sessions s JOIN visits v ON v.id = s.visit_id JOIN technicians t ON t.id = s.technician_id JOIN service_items i ON i.id = s.item_id
     WHERE v.status = 'open' AND v.store_id = ${store} AND s.status IN ('waiting', 'serving', 'done')
       AND NOT EXISTS (SELECT 1 FROM session_amendments a WHERE a.session_id = s.id AND a.new_session_id IS NOT NULL)

@@ -95,7 +95,7 @@ export async function takeHeldRoom(tx: Tx, a: { spaceId: number; label: string; 
 }
 
 /**
- * 这几个项目都能在这间房做（登记、加项目、续钟另选项目、换项目、补单、换房、钟房派钟都调）：项目配了可用房型 / 房间、这间不在里面的，
+ * 这几个项目都能在这间房做（登记、加项目、换项目、补单、换房、钟房派钟都调）：项目配了可用房型 / 房间、这间不在里面的，
  * 或项目没配、这间房的房型不做这一类的（店主 2026-12-15 需求 4）拒绝（ROOM_NOT_FOR_ITEM）。只读，不加锁
  */
 export async function assertItemsFitRoom(tx: Tx, a: { spaceId: number; businessType: string; roomCategoryId: number | null; label: string; itemIds: readonly number[] }) {
