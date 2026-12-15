@@ -791,13 +791,14 @@ export function OrderDeskPage() {
       before = null;
     }
     const room = t.kind === 'guest' && toRoom && !!t.g.roomNo && !t.g.deliverRoom;
-    const toSpot = t.kind === 'guest' && t.room && roomOrder ? { ...t.room, tag: t.g.tagCode } : null;
+    const toSpot = t.kind === 'guest' && t.room && roomOrder ? { ...t.room, tag: t.g.tagCode, visitId: t.g.visitId } : null;
     const done = await op.submit((key) =>
       toSpot && roomOrder
         ? {
             // 房间点单的水吧、果吧（店主 2026-12-15）：照房态点单交，记进这间房的点单（卡片单数、点单记录、撤点单照旧）
             url: `/api/room-center/rooms/${toSpot.key}/orders`,
-            body: { clientKey: key, outlet: roomOrder.outlet, lines: orderLines, expectedTotal: total, ...(orderNote ? { orderNote } : {}) },
+            // 挂到选的那一位（几位客人同在一间时先问过）：服务端核对这位还在这间房（Codex 审查 ac0ad2d）
+            body: { clientKey: key, outlet: roomOrder.outlet, lines: orderLines, expectedTotal: total, visitId: toSpot.visitId, ...(orderNote ? { orderNote } : {}) },
             tagCodes: [toSpot.tag],
             summary: `点单 ${count} 份（房 ${toSpot.code} · 手牌 ${toSpot.tag}）`,
             amount: total,
