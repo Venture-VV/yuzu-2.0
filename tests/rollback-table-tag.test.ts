@@ -71,8 +71,14 @@ it('919 退回旧版又升级，已撤台和仍开台的手牌都保留原来访
       await expect(sql`DELETE FROM table_sessions WHERE session_no = 'A'`).rejects.toThrow('开台记录禁止删除');
     }
 
-    // 旧脚本已删掉编号的库无法自动重建关联。不能假定来访、丢历史行或留下半套约束。
     await sql.unsafe(down);
+    // 有同名同类型列也不能假设是本脚本留下的。拒绝后原列和两条手牌来访都应原样保留。
+    await sql`COMMENT ON COLUMN table_sessions.visit_id_919 IS NULL`;
+    await expect(migrate(sql)).rejects.toThrow('visit_id_919 列类型或标记不符');
+    expect(await sql`SELECT 1 FROM schema_migrations WHERE version = ${file}`).toHaveLength(0);
+    expect(await sql`SELECT visit_id_919 AS saved FROM table_sessions WHERE kind = 'tag' ORDER BY session_no`).toEqual([{ saved: a.id }, { saved: b.id }]);
+
+    // 旧脚本已删掉编号的库无法自动重建关联。不能假定来访、丢历史行或留下半套约束。
     await sql`ALTER TABLE table_sessions DROP COLUMN visit_id_919`;
     await expect(migrate(sql)).rejects.toMatchObject({ code: '23514', constraint_name: 'table_sessions_tag_visit_check' });
     expect(await sql`SELECT 1 FROM schema_migrations WHERE version = ${file}`).toHaveLength(0);

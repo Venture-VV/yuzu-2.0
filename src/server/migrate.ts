@@ -33,13 +33,14 @@ export function splitSimpleStatements(content: string): string[] {
  * 其余步骤（包括外键、唯一索引和三项校验）仍由已发布的 919 原文执行。新装、首次升级走原路径。
  */
 async function reapplyTableTags(tx: Tx, content: string): Promise<void> {
-  const [saved] = await tx`SELECT atttypid = 'bigint'::regtype AND NOT attnotnull AND NOT atthasdef AS compatible
+  const [saved] = await tx`SELECT atttypid = 'bigint'::regtype AND NOT attnotnull AND NOT atthasdef
+    AND col_description(attrelid, attnum) = '回滚 919 保留的原来访，重升时恢复原列名' AS compatible
     FROM pg_attribute WHERE attrelid = 'table_sessions'::regclass AND attname = 'visit_id_919' AND NOT attisdropped`;
   if (!saved) {
     await tx.unsafe(content);
     return;
   }
-  if (!saved.compatible) throw new Error('回滚留存的 visit_id_919 列类型不符，请核对手牌开台历史');
+  if (!saved.compatible) throw new Error('回滚留存的 visit_id_919 列类型或标记不符，请核对手牌开台历史');
   const add = 'ALTER TABLE table_sessions ADD COLUMN visit_id bigint;';
   const parts = content.split(add);
   if (parts.length !== 2) throw new Error('迁移 919 与手牌开台回滚脚本不匹配，请核对版本');
