@@ -7,7 +7,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createSql, type Sql } from '../src/server/db';
 import { migrate } from '../src/server/migrate';
-import { priceNameKey } from '../src/shared/price-catalog';
+import { priceNameKey, type PriceSheet } from '../src/shared/price-catalog';
 import { migrationsFrom, schemaBefore, TEST_DB } from './helpers';
 
 const FILE = '949_dish_active_align.sql';
@@ -43,7 +43,7 @@ describe('迁移 949 · 菜品管理里已下架的菜，价目表那一项跟�
     };
     const link = async (name: string, itemId: number) =>
       sql`INSERT INTO price_catalog_links (store_id, entry_key, item_id, created_by)
-          VALUES (1, ${priceNameKey({ sheet: 'dish', section: '午餐', category: '中式零点', name })}, ${itemId}, ${importer!.id})`;
+          VALUES (1, ${priceNameKey({ sheet: 'dish' as PriceSheet, section: '午餐', category: '中式零点', name })}, ${itemId}, ${importer!.id})`;
 
     const off = await entry(active!.id, '合成下架菜');
     const spaced = await entry(active!.id, '合成 空格菜');

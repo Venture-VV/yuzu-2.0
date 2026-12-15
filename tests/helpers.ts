@@ -219,15 +219,10 @@ export async function useLegacyQuoteThreshold(ctx: TestContext) {
 
 /**
  * 直接改存着的餐饮规则里的几项（合并进去）。菜品 SKU 表第 3 批 3a 起保存餐饮规则不再改小分类（只由上传的菜品表定）、后台也不能再设
- * 分组默认档口（SM8，升级时落到菜上并清掉）：要别的小分类、要价目表零点菜品建菜挂档口（第 3c 批随零点菜品一起删）的用例用这里准备。
+ * 分组默认档口（SM8，升级时落到菜上并清掉）：要别的小分类的用例用这里准备。
  */
 export async function patchDiningRules(ctx: TestContext, patch: Record<string, unknown>) {
   await ctx.sql`INSERT INTO settings (key, value) VALUES ('dining_rules', ${ctx.sql.json(patch as never)}) ON CONFLICT (key) DO UPDATE SET value = settings.value || excluded.value`;
-}
-
-/** 价目表零点菜品建菜挂的档口（菜品理顺第 4 批 LS8；见 patchDiningRules） */
-export async function setLegacyGroupStations(ctx: TestContext, groupStations: Record<string, number>) {
-  await patchDiningRules(ctx, { groupStations: Object.fromEntries(Object.entries(groupStations).map(([k, v]) => [k, Number(v)])) });
 }
 
 export function demoSeedTime(now = new Date()): Date {
@@ -675,6 +670,7 @@ export const ALL_MIGRATIONS: readonly string[] = [
   '914_kitchen_rush_slip.sql',
   '915_kitchen_rush_slip_validate.sql',
   '916_kitchen_rush_ops.sql',
+  '917_price_dish_links_drop.sql',
   '920_org_layout_op.sql',
   '921_org_layout_op_validate.sql',
   '922_menu_replace.sql',

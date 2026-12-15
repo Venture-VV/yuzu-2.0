@@ -1,8 +1,10 @@
 // 价目表录入（docs/PRICE_CATALOG.md）的浏览器验收：后台 → 价目 → 「全品类价目表」——
 //   第二批：选一份合成的六张表（照《价目表 1119》的版式）→ 预览：条数对照、问题与提醒 → 导入成草稿 → 条数对照、列表、
-//   按工作表 / 板块筛、搜名称与房号、只看待定价（写「待定价」不写 0 元）。
-//   第三批：改价（改动记录写旧价 → 新价）、表单校验（待定价的菜不能下单）、补价、单条新增、停用、
+//   按工作表 / 板块筛、搜名称与房号。
+//   第三批：改价（改动记录写旧价 → 新价）、改成待定价（写「待定价」不写 0 元）、补价校验、单条新增、停用、
 //   切换生效（条数对不上要写原因）、再切换一份、整体回滚到上一版。
+//   菜品 SKU 表第 3 批 3c（店主 2026-12-14，docs/DISH_SKU_MATRIX.md 第 5 节）：零点菜品不在价目表里管了。合成的那份照旧带着
+//   旧的「零点菜品价格」一张：整张跳过、提示去菜品管理，不算条数、不进草稿、不能单独导出。
 //   第四批：对接一个收银项目（价格换成价目表的价）；旧版收银台的「价目试算」8.3.23 随旧版删了（店主 2026-12-03 QM9）。
 // 店主 linlan（密码 yuzu2026）。导入只替换草稿，不影响正在用的价格；可重复执行。只在门店电脑尺寸跑。
 import { expect, test, type Locator, type Page } from '@playwright/test';
@@ -66,17 +68,20 @@ test.describe('价目表录入 第二批：列表与搜索', () => {
     await root.getByTestId('price-catalog-preview').click();
     const result = root.getByTestId('price-catalog-preview-result');
     // 1206-03：门票两行跳过并提示（门票只在「门票」页配），不挡导入
-    await expect(result).toContainText('没有问题：6 项（表格应有 193 项）');
+    await expect(result).toContainText('没有问题：4 项（表格应有 87 项）');
     await expect(result.getByTestId('price-catalog-issues')).toContainText('「门票」这一行没有导入');
-    await expect(result.getByTestId('price-catalog-issues')).toContainText('「蚝皇扣鲍鱼」暂无售价');
+    // 3c：旧文件里的零点菜品整张跳过，提示去「餐饮 → 菜品管理」
+    await expect(result.getByTestId('price-catalog-issues')).toContainText('零点菜品不在价目表里管了');
+    await expect(result.getByTestId('price-catalog-issues')).not.toContainText('蚝皇扣鲍鱼');
     await expect(result.getByTestId('price-count-massage')).toContainText('康疗 1/4');
     await root.getByTestId('price-catalog-apply').click();
     await expect(root.getByTestId('price-catalog-done')).toContainText('已存成草稿');
 
     // 条数对照与列表
     await expect(root.getByTestId('price-catalog-meta')).toContainText('草稿不参与开单');
-    await expect(root.getByTestId('price-count-total')).toContainText('6');
-    await expect(root.getByTestId('price-catalog-shown')).toContainText('共 7 项');
+    await expect(root.getByTestId('price-count-total')).toContainText('4');
+    await expect(root.getByTestId('price-catalog-shown')).toContainText('共 5 项');
+    await expect(root.getByTestId('price-entry').filter({ hasText: '生滚牛肉粥' })).toHaveCount(0);
     await expect(root.getByTestId('price-catalog-moved')).toContainText('「价目与套餐 → 门票」');
     // 门票、夜间票与餐价只看（店主 2026-12-11，PL1）：列在服务费上面，每一行带「去改」
     await expect(root.getByTestId('store-linked-list')).toContainText('早餐');
@@ -91,14 +96,6 @@ test.describe('价目表录入 第二批：列表与搜索', () => {
     await root.getByTestId('price-catalog-search').fill('S302');
     await expect(root.getByTestId('price-entry')).toHaveCount(1);
     await expect(root.getByTestId('price-entry').first()).toContainText('spa房');
-    // 只看待定价：写「待定价」、标「不可下单」，不写 0 元
-    await root.getByTestId('price-catalog-search').fill('');
-    await root.getByTestId('price-catalog-only').selectOption('none');
-    const none = root.getByTestId('price-entry');
-    await expect(none).toHaveCount(1);
-    await expect(none.first()).toContainText('待定价');
-    await expect(none.first()).toContainText('不可下单');
-    await expect(none.first()).not.toContainText('¥0');
   });
 });
 
@@ -146,19 +143,28 @@ test.describe('价目表录入 第三批：编辑与校验', () => {
     await expect(change).toContainText('专业 ¥529.00 / 资深 ¥599.00');
     await expect(change).toContainText('11 月调价');
 
-    // 校验：待定价的菜勾「可以下单」不能保存；补上售价再启用
-    await row('蚝皇扣鲍鱼').getByTestId('price-entry-edit').click();
-    await dialog.getByTestId('price-entry-orderable').check();
-    await expect(dialog.getByTestId('price-entry-problems')).toContainText('待定价的菜不能下单');
-    await expect(dialog.getByTestId('price-entry-save')).toBeDisabled();
+    // 改成待定价：只看待定价里有它，写「待定价」不写 0 元；补价时 0 元不能保存，填了才存
+    await row('台球').getByTestId('price-entry-edit').click();
+    await dialog.getByRole('radio', { name: '待定价' }).click();
+    await dialog.getByTestId('price-entry-save').click();
+    await expect(root.getByTestId('price-catalog-entry-notice')).toContainText('已保存「台球」');
+    await root.getByTestId('price-catalog-only').selectOption('none');
+    const none = root.getByTestId('price-entry');
+    await expect(none).toHaveCount(1);
+    await expect(none.first()).toContainText('台球');
+    await expect(none.first()).toContainText('待定价');
+    await expect(none.first()).not.toContainText('¥0');
+    await row('台球').getByTestId('price-entry-edit').click();
     await dialog.getByRole('radio', { name: '单价' }).click();
     await dialog.getByTestId('price-entry-price').fill('0');
     await expect(dialog.getByTestId('price-entry-problems')).toContainText('价格要大于 0');
-    await dialog.getByTestId('price-entry-price').fill('88');
+    await expect(dialog.getByTestId('price-entry-save')).toBeDisabled();
+    await dialog.getByTestId('price-entry-price').fill('39');
     await expect(dialog.getByTestId('price-entry-problems')).toHaveCount(0);
     await dialog.getByTestId('price-entry-save').click();
-    await expect(row('蚝皇扣鲍鱼')).toContainText('¥88.00');
-    await expect(row('蚝皇扣鲍鱼')).not.toContainText('不可下单');
+    await expect(root.getByTestId('price-entry')).toHaveCount(0);
+    await root.getByTestId('price-catalog-only').selectOption('active');
+    await expect(row('台球')).toContainText('¥39.00');
 
     // 单条新增（按摩及助浴，康疗板块）
     await root.getByTestId('price-catalog-add').click();
@@ -201,9 +207,8 @@ test.describe('价目表录入 第三批：编辑与校验', () => {
     await page.getByTestId('price-catalog-activate-confirm').click();
     await expect(root.getByTestId('price-catalog-meta')).toContainText('切换生效');
     await expect(root.getByTestId('price-catalog-activate')).toHaveCount(0);
-    // 菜品理顺第 3b 批（LS1）：生效中的零点菜品只在菜品管理改——行上只有「去菜品管理」，没有「改」「停用」；按摩照旧能改
-    await expect(row('蚝皇扣鲍鱼').getByTestId('price-entry-dishes')).toBeVisible();
-    await expect(row('蚝皇扣鲍鱼').getByTestId('price-entry-edit')).toHaveCount(0);
+    // 3c：生效的这一版里也没有零点菜品；按摩照旧能改
+    await expect(row('蚝皇扣鲍鱼')).toHaveCount(0);
     await expect(row('古法中式').getByTestId('price-entry-edit')).toBeVisible();
 
     // 再导一份、切换：刚才那份成了上一版；整体回滚回到它（改过的价还在）
@@ -317,10 +322,12 @@ test.describe('价目表模板替换（店主 2026-11-24）：各模块单独导
     await expect(root.getByTestId('price-catalog-done')).toContainText('房间价格已导入草稿');
     const after = await (await page.request.get(`/api/admin/price-catalog/sets/${(await (await page.request.get('/api/admin/price-catalog')).json()).draft.id}`)).json();
     expect(after.entries.find((e: { name: string }) => e.name === 'spa房').priceCents).toBe(42900);
-    // 别的表照原样：门店（服务费）、娱乐、零点、按摩都还在
-    for (const name of ['服务费', '台球', '生滚牛肉粥', '古法中式']) expect(after.entries.some((e: { name: string }) => e.name === name)).toBe(true);
-    // 按模板格式导出的几个入口
+    // 别的表照原样：门店（服务费）、娱乐、按摩都还在；零点菜品不在草稿里（3c）
+    for (const name of ['服务费', '台球', '古法中式']) expect(after.entries.some((e: { name: string }) => e.name === name)).toBe(true);
+    expect(after.entries.some((e: { name: string }) => e.name === '生滚牛肉粥')).toBe(false);
+    // 按模板格式导出的几个入口：四张表各一个，没有零点菜品
     await expect(root.getByTestId('price-catalog-export-sheets')).toBeVisible();
-    await expect(root.getByTestId('price-export-dish')).toHaveAttribute('href', /export-sheets\?sheet=dish/);
+    await expect(root.getByTestId('price-export-massage')).toHaveAttribute('href', /export-sheets\?sheet=massage/);
+    await expect(root.getByTestId('price-export-dish')).toHaveCount(0);
   });
 });

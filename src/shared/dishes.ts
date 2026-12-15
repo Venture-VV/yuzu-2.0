@@ -278,19 +278,10 @@ export interface DishRow {
   draft?: DishDraftField[];
   /** 平板上的图文（菜品理顺第 2 批，迁移 929）：英文名、单位、图片在上面的 nameEn、unit、imageId */
   media: DishMedia;
-  /** 菜品理顺第 3 批（LS1）：对接了生效中「全品类价目表」的，记在哪一节、哪个分类（改价、改名、删除同时改价目表）；没对接的为空 */
-  priceEntry?: DishPriceEntry | null;
   deleted: boolean;
   /** 版本：保存时带回来，别人先改过会被拒绝 */
   rev: string;
   updatedAt: string;
-}
-
-/** 菜在生效中价目表里的那一项（只给菜品管理看：记在哪一节、分类，价目表里停用了没有） */
-export interface DishPriceEntry {
-  section: string;
-  category: string;
-  active: boolean;
 }
 
 export interface DishesBoard {
@@ -304,8 +295,6 @@ export interface DishesBoard {
   mealPeriods?: { key: MealPeriodKey; start: number; end: number }[];
   /** 这家店的出餐位置（分区；表单里「出餐位置」勾在用的，buffet 是开了自助的） */
   zones?: { id: number; name: string; active: boolean; buffet?: boolean }[];
-  /** 菜品理顺第 3 批（LS5）：单道新增（餐厅的菜）记进生效中价目表「零点菜品」的哪一节；没有生效中的价目表为空（只建菜） */
-  priceSections?: string[] | null;
 }
 
 /**
@@ -538,25 +527,23 @@ export const DISH_OP_LABELS: Record<DishOpType, string> = {
 };
 
 /**
- * 菜品理顺第 1 批「列表干净」（店主 2026-12-13，docs/DISH_UNIFY.md 第 3 节，LS6、LS12）：菜品管理顶上「要清理的菜」的一行。
- * kind = dish：下架了、还没删的菜（id 是收银项目）；kind = entry：生效中的价目表里停用了的零点菜品条目、对接的菜已删或没有（id 是条目）
+ * 菜品理顺第 1 批「列表干净」（店主 2026-12-13，docs/DISH_UNIFY.md 第 3 节，LS6、LS12）：菜品管理顶上「要清理的菜」的一行：
+ * 下架了、还没删的菜（id 是收银项目）。菜品 SKU 表第 3 批（3c）起价目表不再管菜，不再列价目表条目
  */
 export interface DishCleanupRow {
-  kind: 'dish' | 'entry';
+  kind: 'dish';
   id: number;
   name: string;
-  /** 在哪：出品口 · 小类，或「价目表 · 餐段 · 分类」 */
+  /** 在哪：出品口 · 小类 */
   where: string;
-  /** 为什么在单子上（下架了、价目表里已停用……） */
+  /** 为什么在单子上（下架了） */
   why: string[];
   /** 最近卖出的营业日（YYYY-MM-DD；没卖过为空） */
   lastSold: string | null;
   /** 近 30 天卖了几份 */
   sold30: number;
-  /** 菜的版本（kind = dish） */
-  rev?: string;
-  /** 条目的版本号（kind = entry） */
-  version?: number;
+  /** 菜的版本 */
+  rev: string;
 }
 export interface DishCleanupList {
   businessDate: string;
@@ -566,8 +553,6 @@ export interface DishCleanupList {
 }
 export interface DishCleanupResult {
   dishes: number;
-  /** 删掉的价目表条目（含草稿里同名的） */
-  entries: number;
   replayed: boolean;
 }
 
@@ -580,8 +565,8 @@ export type DishOpLookup = { found: true; type: DishOpType; itemId: number | nul
 // ───────────────────────── 导出（Excel） ─────────────────────────
 
 /**
- * 菜品管理「导出全部」的列；多三列只读的：今日沽清、图片、电子菜单。菜品理顺第 4c 批（店主 2026-12-13 需求 ①）起菜品管理不再导入，
- * 菜只从「价目与套餐 → 全品类价目表」的零点菜品导入。「关联消费分区」几个用「//」隔开；「SKU 编码」是商品库发的编码
+ * 菜品管理「导出全部」的列；多三列只读的：今日沽清、图片、电子菜单。菜在这里导出、上传的是《菜品SKU》表
+ * （docs/DISH_SKU_MATRIX.md），这一份只是「导出全部」的明细。「关联消费分区」几个用「//」隔开；「SKU 编码」是商品库发的编码
  */
 export const DISH_SHEET_COLUMNS = ['SKU 编码', '编号', '名称', '分类', '出品口', '小类', '档口', '标准价', '专业价', '优选价', '状态', '做法', '加料', '套餐内容', '关联消费分区', '售卖餐段'] as const;
 export const DISH_EXPORT_EXTRA_COLUMNS = ['今日沽清', '图片', '电子菜单'] as const;

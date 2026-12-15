@@ -31,7 +31,7 @@ import { useToast } from '../../components/Toast';
 import { Badge, Button, Card, Field, Input, MoneyInput, Notice, PendingBadge, SectionTitle, Segmented, Skeleton } from '../../components/ui';
 import { SubPane } from '../../components/SubNav';
 import { AdminPage } from './AdminShell';
-import { useCan, useSession } from '../../lib/session';
+import { useSession } from '../../lib/session';
 import { StorePricesCard } from './StorePricesCard';
 import { PriceCatalogPane } from './PriceCatalogPane';
 import { TicketTypesCard } from './TicketTypesCard';
@@ -69,25 +69,6 @@ const searchKey = (s: string) => s.replace(/\s+/g, '').toLowerCase();
 const itemMatches = (i: ServiceItem, key: string) => !key || [i.name, i.category, i.catalogCode ?? '', i.catalogCategory?.name ?? '', i.note].some((t) => searchKey(t).includes(key));
 
 export function CatalogTab() {
-  const can = useCan();
-  // 只有「导入菜品表」的（菜品理顺第 4b 批，店主 2026-12-13 LS2：出品部负责人及以上，或单独配给的人）：这个分区只有全品类价目表，里面只看、只导零点菜品
-  if (!can('catalog.manage') && can('dish.import')) return <DishImportCatalog />;
-  return <FullCatalogTab />;
-}
-
-function DishImportCatalog() {
-  return (
-    <AdminPage section="catalog" description="全品类价目表里的零点菜品：导入、核对、切换生效。改单道菜在「餐饮 → 菜品管理」。" tabs={DISH_IMPORT_TABS}>
-      <SubPane tab="full">
-        <PriceCatalogPane dishOnly />
-      </SubPane>
-    </AdminPage>
-  );
-}
-
-const DISH_IMPORT_TABS = [{ key: 'full', label: '全品类价目表' }];
-
-function FullCatalogTab() {
   const catalog = useCatalog(true);
   const [q, setQ] = useState('');
   /**
