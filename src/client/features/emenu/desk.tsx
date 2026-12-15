@@ -209,7 +209,8 @@ function DeskLock({ onUnlock, onOffline, onExit, notice }: { onUnlock: (pin: str
     <div className="fixed inset-0 z-40 flex items-center justify-center bg-ink/90" data-testid="emenu-desk-locked">
       {notice && (
         <div className="absolute inset-x-0 top-0">
-          <DeskNotice notice={notice} />
+          {/* 锁着时只写、不能点开（#646 安全审查 P1）：结果待确认里有完整手牌，要服务员解锁以后才处理 */}
+          <DeskNotice notice={notice.onOpen ? { text: `${notice.text} · 服务员解锁后处理` } : notice} />
         </div>
       )}
       <form

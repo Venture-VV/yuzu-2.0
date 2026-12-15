@@ -5,6 +5,7 @@ import { expect, test, type APIRequestContext, type Page } from '@playwright/tes
 import type { DiningAdmin, DiningZonesAdmin, KitchenBoard, TableSessionDetail } from '../src/shared/dining';
 import type { EmenuAdmin, EmenuMenu, EmenuOpLookup } from '../src/shared/emenu';
 import { ensureDish } from './dish-fixture';
+import { unlockDesk } from './emenu-tablet';
 import { afterPasswordChange, passPortal } from './portal';
 
 async function login(page: Page, username: string, password: string) {
@@ -124,6 +125,8 @@ test('离线补单被拒后，隔离待确认门店，回原店按原编号查�
     const destination = await configure(branch);
     expect(destination.id).not.toBe(original.id);
     await configStore(home);
+    // 选桌页解锁用的点单密码（电子菜单第 E4 批起平板打开是锁着的选桌页；结果待确认要解锁以后才点得开，#646 安全审查 P1）
+    const { pin: waiterPin } = await request<{ pin: string }>(owner, 'post', '/api/auth/order-pin');
     const { id: staffId, temporaryPassword } = await request<{
       id: number;
       temporaryPassword: string;
@@ -239,6 +242,8 @@ test('离线补单被拒后，隔离待确认门店，回原店按原编号查�
     // 回原店仍使用同一编号查回，失败原因和待确认记录都还在。
     await reloadAt(home);
     await expect(warning).toContainText('1 单补发没成');
+    await expect(pad.getByRole('button').and(warning)).toHaveCount(0);
+    await unlockDesk(pad, waiterPin);
     await warning.click();
     await expect(pending).toContainText('清过台');
     await pending.getByTestId('emenu-pending-check').click();
@@ -271,6 +276,8 @@ test('离线补单被拒后，隔离待确认门店，回原店按原编号查�
     // 切回 A 按原编号作废。留有服务端记录，不能把 B 的禁止操作当成已经作废。
     await reloadAt(home);
     await expect(warning).toContainText('1 单补发没成');
+    await expect(pad.getByRole('button').and(warning)).toHaveCount(0);
+    await unlockDesk(pad, waiterPin);
     await warning.click();
     const abandoned = pad.waitForResponse((response) => new URL(response.url()).pathname === `/api/emenu/orders/by-key/${key}/abandon` && response.request().method() === 'POST');
     await pending.getByTestId('emenu-pending-abandon').click();

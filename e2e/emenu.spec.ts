@@ -1604,9 +1604,15 @@ test.describe('8.0.10 点餐系统 · 平板电子菜单', () => {
     await goOnline();
     await expect(page.getByTestId('emenu-queue-bar')).toContainText('1 单补发没成，请服务员处理', { timeout: 20_000 });
     expect(await queue()).toEqual([]);
-    // 回到选桌页了：顶上那一条（选桌页盖在整页上，再写一遍）点开处理
-    await expect(page.getByTestId('emenu-desk-notice')).toContainText('1 单补发没成');
-    await page.getByTestId('emenu-desk-notice').click();
+    // 回到选桌页了：顶上那一条（选桌页盖在整页上，再写一遍）。锁着时只写、点不开（#646 安全审查 P1：里面有完整手牌），
+    // 服务员解锁以后点开处理
+    const notice = page.getByTestId('emenu-desk-notice');
+    await expect(notice).toContainText('1 单补发没成');
+    await expect(notice).toContainText('服务员解锁后处理');
+    await expect(page.getByRole('button').and(notice)).toHaveCount(0);
+    await mockDesk(page);
+    await unlockDesk(page);
+    await notice.click();
     await expect(page.getByTestId('emenu-pending')).toContainText('补发时门店系统没收');
     await expect(page.getByTestId('emenu-pending')).toContainText('清过台');
     await page.getByTestId('emenu-pending-close').click();
