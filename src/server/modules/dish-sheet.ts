@@ -386,6 +386,15 @@ function sheetRowsNow(s: SheetState, outlets?: readonly DiningOutlet[]): DishShe
   return list.map((d, i) => rowOf(s, d, i + 3));
 }
 
+/**
+ * 电子菜单第 E2 批（菜单一键导入、待上平板，docs/EMENU_MENUS.md 第 6 节）：此刻表里的行（照表的先后，只有在售的菜）
+ * 与表里的出餐位置列（在用的分区，不含「其他包房」那一个）。只读，菜单那边不另存一份位置与时间。
+ */
+export async function dishSheetRowsNow(db: Db): Promise<{ rows: DishSheetRow[]; zones: { id: number; name: string; buffet: boolean }[] }> {
+  const s = await loadSheetState(db);
+  return { rows: sheetRowsNow(s), zones: s.zones.map((z) => ({ id: z.id, name: z.name, buffet: z.buffet })) };
+}
+
 // ───────────────────────── 导出 ─────────────────────────
 
 const EXPORT_STAMP = '导出时间（上传时核对用，不要改）';
