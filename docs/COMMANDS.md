@@ -3,6 +3,8 @@
 每天用的几条在 `AGENTS.md`「快测、门禁与高风险目录」；这里是全部。命令行都是从 `AGENTS.md` 原样搬来的（工程治理一期，`docs/GOVERNANCE.md`），只分了组。新命令加在这里对应的一组。
 演示数据的固定预期结果在 `src/server/demo/*-expected.json`。
 
+源码检出后运行 `node --import tsx src/server/cli.ts --help` 查看运维命令。构建后用 `node dist/server/cli.js --help`。例如 `node dist/server/cli.js demo-reset --help` 只显示参数和限制，不读环境配置、不连库，也不执行重建。
+
 ## 1. 检查、构建与测试
 
 ```bash
