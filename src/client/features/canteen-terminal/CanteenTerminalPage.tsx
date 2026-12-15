@@ -5,13 +5,17 @@
 //     下面整屏是扫码名单——最新的一笔放大在最上面（成功绿、未通过红），往下是这台终端今天扫过的；
 //   · 只认终端自带的扫码窗口（扫码头，scanner-head.ts）：不开相机；同一个码 3 秒内只认一次；
 //   · 柚子播报（scan-voice.ts，店主 2026-12-09 改词）：「开饭！」「陌生人，不准吃！」……浏览器要先点过屏幕才肯出声；
-//   · 还没配对（或在后台停用、重新配对了）：输入后台「柚子饭堂 → 门口终端」给的配对码。
+//   · 还没配对（或在后台停用、重新配对了）：输入后台「柚子饭堂 → 门口终端」给的配对码；
+//   · 钟按门店系统的走（8.4.x，店主 2026-12-15「饭卡码一个都刷不上、播报陌生人」）：扫到的时间、顶上的时钟用门店系统的时间
+//     （/me 每分钟带回 serverTime，lib/serverClock 记下时差）。员工手机的饭卡码按门店系统的钟出，终端本机时钟慢 1 分钟以上时
+//     原来按本机时间报扫到时间，门店系统看码「还没到」，一律当过期（docs/V8243_CANTEEN_TERMINAL.md 第 6 节）。
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { CheckCircle2, CircleAlert, Clock3, ScanLine, Volume2, VolumeX } from 'lucide-react';
 import { MEAL_LABELS, mealWindowText, validMealWindow, type CanteenCheckinRow, type CheckinResult, type MealWindow } from '@shared/canteen';
 import { CANTEEN_FACE_AUTO, normalizePairCode, TERMINAL_PAIR_LENGTH, type CanteenFaceAbandon, type CanteenFaceResult, type CanteenTerminalMe } from '@shared/canteen-terminal';
 import { api, ApiError, errorMessage, UncertainError } from '../../lib/api';
+import { serverNowMs } from '../../lib/serverClock';
 import { cn, uuid } from '../../lib/utils';
 import { faceErrorVoice, faceMissVoice, SCAN_VOICE_LINES, SCAN_VOICE_PREF, SCAN_VOICE_RECORDED, scanVoiceIndex, scanVoiceKey, type ScanVoiceKey } from '../../canteen-kit/scan-voice';
 import { useScannerHead } from '../../canteen-kit/scanner-head';
@@ -343,7 +347,7 @@ export function closedTextOf(meals: readonly MealWindow[], minute: number): stri
 function ScanScreen({ me, onUnpaired, onRefresh }: { me: CanteenTerminalMe; onUnpaired: () => void; onRefresh: () => void }) {
   const [entries, setEntries] = useState<ScanEntry[]>(() => [...readPending().map(pendingEntry), ...readFacePending().map((p) => facePendingEntry(p)), ...me.recent.map(fromRow)]);
   const [faceBusy, setFaceBusy] = useState(false);
-  const [now, setNow] = useState(() => Date.now());
+  const [now, setNow] = useState(() => serverNowMs());
   // 一笔一笔发：前一笔还没回来时扫的排队，不丢（Codex 审查 #94 P2）
   const queue = useRef<Promise<void>>(Promise.resolve());
   const lastCode = useRef({ code: '', at: 0 });
@@ -355,7 +359,7 @@ function ScanScreen({ me, onUnpaired, onRefresh }: { me: CanteenTerminalMe; onUn
   /** 正在发、回复还没到的刷脸（操作编号）：定时核对不碰它们（faceToSettle） */
   const faceInFlight = useRef(new Set<string>());
   useEffect(() => {
-    const t = window.setInterval(() => setNow(Date.now()), 1000);
+    const t = window.setInterval(() => setNow(serverNowMs()), 1000);
     return () => window.clearInterval(t);
   }, []);
   // 过了一天（终端开着过夜）：名单换成新一天的（Codex 审查 #94 P2）；还在核对的留着
@@ -396,7 +400,7 @@ function ScanScreen({ me, onUnpaired, onRefresh }: { me: CanteenTerminalMe; onUn
         onUnpaired();
         return true;
       }
-      if (p.uncertain && !(e instanceof ApiError && SETTLED_REJECTIONS.has(e.code) && Date.now() - p.at >= ORIGINAL_SETTLED_MS)) {
+      if (p.uncertain && !(e instanceof ApiError && SETTLED_REJECTIONS.has(e.code) && serverNowMs() - p.at >= ORIGINAL_SETTLED_MS)) {
         // 之前那次可能已经记上：留着接着核对，不当作没登记上
         put({ ...pendingEntry(p), message: `暂时核对不了（${errorMessage(e)}），会接着用原来的编号核对` });
         return false;
@@ -410,7 +414,8 @@ function ScanScreen({ me, onUnpaired, onRefresh }: { me: CanteenTerminalMe; onUn
   };
 
   const record = async (code: string) => {
-    const p: PendingScan = { clientKey: uuid(), code, at: Date.now() };
+    // 扫到的时间按门店系统的钟（与员工手机出码同一个钟）：门店系统按它核对饭卡码、定餐次
+    const p: PendingScan = { clientKey: uuid(), code, at: serverNowMs() };
     if (!writePending([...readPending(), p])) {
       put(entryOf({ error: { code: 'STORAGE', message: '这台终端存不了数据，不能核餐：请检查浏览器设置后刷新' } }, p.at));
       return;
@@ -424,7 +429,7 @@ function ScanScreen({ me, onUnpaired, onRefresh }: { me: CanteenTerminalMe; onUn
    * 认出来的照常；结果待确认的照常进名单接着核对。回给刷脸那一块：结果算哪一种、写什么
    */
   const recordFace = async (frames: string[], auto: boolean): Promise<FaceOutcome> => {
-    const p: PendingFace = { clientKey: uuid(), at: Date.now() };
+    const p: PendingFace = { clientKey: uuid(), at: serverNowMs() };
     const key = `f${p.clientKey}`;
     if (!writeFacePending([...readFacePending(), p])) {
       const message = '这台终端存不了数据，不能刷脸：请扫饭卡码';
@@ -525,7 +530,7 @@ function ScanScreen({ me, onUnpaired, onRefresh }: { me: CanteenTerminalMe; onUn
       queue.current = queue.current.then(() => record(code));
     },
     () => {
-      put(entryOf({ error: { code: 'CODE_INVALID', message: '这不是柚子饭堂的饭卡码' } }, Date.now()));
+      put(entryOf({ error: { code: 'CODE_INVALID', message: '这不是柚子饭堂的饭卡码' } }, serverNowMs()));
       say('fail');
     },
   );
