@@ -148,8 +148,11 @@ describe('菜品表', () => {
 });
 
 describe('新增与编辑', () => {
-  it('新增：写进价目（各档价格、默认档的价）、带做法；定价记一条改价记录；记审计；点单页的菜单马上有', async () => {
-    const r = await create({ ...base('牛肉面', '热菜', 'restaurant:餐饮'), prices: { standard: 3800, premium: 5800 }, methods: ['微辣', '中辣', '免葱'] });
+  it('新增：写进价目（一道菜一个售价，SM11）、带做法；定价记一条改价记录；记审计；点单页的菜单马上有', async () => {
+    const two = await create({ ...base('双档面', '热菜', 'restaurant:餐饮'), prices: { standard: 3800, premium: 5800 } });
+    expect(two.status).toBe(400);
+    expect(JSON.stringify(two.body)).toContain('一道菜只有一个售价');
+    const r = await create({ ...base('牛肉面', '热菜', 'restaurant:餐饮'), prices: { standard: 3800 }, methods: ['微辣', '中辣', '免葱'] });
     expect(r.status, JSON.stringify(r.body)).toBe(201);
     expect(r.body.replayed).toBe(false);
     const d = r.body.dish as DishRow;
@@ -163,18 +166,12 @@ describe('新增与编辑', () => {
       price: 3800,
       active: true,
       methods: ['微辣', '中辣', '免葱'],
-      prices: [
-        { tier: 'standard', price: 3800 },
-        { tier: 'premium', price: 5800 },
-      ],
+      prices: [{ tier: 'standard', price: 3800 }],
     });
     const [item] = await ctx.sql<{ price: number; technicianRequired: boolean; diningOutlet: string }[]>`SELECT price, technician_required, dining_outlet FROM service_items WHERE id = ${d.id}`;
     expect(item).toEqual({ price: 3800, technicianRequired: false, diningOutlet: 'restaurant' });
-    expect((await history(d.id)).map((c) => `${c.tier}:${c.oldPrice}→${c.newPrice}:${c.reason}:${c.source}:${c.staffName}`)).toEqual([
-      'premium:null→5800:新建菜品:dishes:测试店主',
-      'standard:null→3800:新建菜品:dishes:测试店主',
-    ]);
-    expect((await audits('dish_saved')).at(-1)!.summary).toBe('新建菜品「牛肉面」（餐厅 · 餐饮，标准 ¥38.00 / 优选 ¥58.00）');
+    expect((await history(d.id)).map((c) => `${c.tier}:${c.oldPrice}→${c.newPrice}:${c.reason}:${c.source}:${c.staffName}`)).toEqual(['standard:null→3800:新建菜品:dishes:测试店主']);
+    expect((await audits('dish_saved')).at(-1)!.summary).toBe('新建菜品「牛肉面」（餐厅 · 餐饮，¥38.00）');
     expect(await menuDish('牛肉面')).toMatchObject({ price: 3800, outlet: 'restaurant', group: '餐饮', methods: ['微辣', '中辣', '免葱'] });
     // 后台价目里也是同一个项目
     const catalog = (await api(ctx.app, ctx.owner, 'GET', '/api/catalog?all=1')).body.items as { id: number; name: string }[];
@@ -206,8 +203,9 @@ describe('新增与编辑', () => {
   it('新增被拒绝的：没有价格、出品口与小类配不上、档口不存在或已停用、重名、做法写得不对、没有操作编号', async () => {
     const ok = base('试菜', '热菜', 'restaurant:餐饮');
     const cases: [Record<string, unknown>, number, string][] = [
-      [{ ...ok, prices: {} }, 400, '请至少填写一档价格'],
-      [{ ...ok, prices: { standard: 0 } }, 400, '价格必须大于 0'],
+      [{ ...ok, prices: {} }, 400, '请填写售价'],
+      [{ ...ok, prices: { standard: 3800, premium: 5800 } }, 400, '一道菜只有一个售价'],
+      [{ ...ok, prices: { standard: 0 } }, 400, '售价必须大于 0'],
       [{ ...ok, slot: 'restaurant:调酒' }, 400, '出品口与小类不对'],
       [{ ...ok, slot: 'fruit:鲜果' }, 400, '出品口与小类不对'],
       [{ ...ok, stationId: 999_999 }, 404, '出品档口不存在'],
@@ -436,28 +434,24 @@ describe('上下架', () => {
 });
 
 describe('改价', () => {
-  it('写改价记录（改前、改后、谁、原因）；默认档的价跟着走；以前的订单照下单时的价，之后的按新价', async () => {
+  it('写改价记录（改前、改后、谁、原因）；售价跟着走；以前的订单照下单时的价，之后的按新价；带专业价、优选价的拒绝（SM11）', async () => {
     const d = await dishOf('宫保鸡丁');
     const v = await enter();
     expect((await orderTag(v.id, [{ itemId: d.id, quantity: 2 }], 9600)).status).toBe(200);
-    const r = await reprice(d, { standard: 5200, professional: 6200 }, '食材涨价');
+    const two = await reprice(d, { standard: 5200, professional: 6200 }, '加一档');
+    expect(two.status).toBe(400);
+    expect(JSON.stringify(two.body)).toContain('一道菜只有一个售价');
+    const r = await reprice(d, { standard: 5200 }, '食材涨价');
     expect(r.status, JSON.stringify(r.body)).toBe(200);
-    expect(r.body.dish).toMatchObject({
-      price: 5200,
-      prices: [
-        { tier: 'standard', price: 5200 },
-        { tier: 'professional', price: 6200 },
-      ],
-    });
+    expect(r.body.dish).toMatchObject({ price: 5200, prices: [{ tier: 'standard', price: 5200 }] });
     expect((await history(d.id)).map((c) => `${c.itemName}|${c.tier}|${c.oldPrice}→${c.newPrice}|${c.reason}|${c.source}|${c.staffName}`)).toEqual([
-      '宫保鸡丁|professional|null→6200|食材涨价|dishes|测试店主',
       '宫保鸡丁|standard|4800→5200|食材涨价|dishes|测试店主',
     ]);
-    expect((await audits('dish_price_changed')).at(-1)!.summary).toBe('菜品「宫保鸡丁」改价：标准 ¥48.00 → ¥52.00；新加 专业 ¥62.00（食材涨价）');
+    expect((await audits('dish_price_changed')).at(-1)!.summary).toBe('菜品「宫保鸡丁」改价：售价 ¥48.00 → ¥52.00（食材涨价）');
     // 以前的订单：明细上的单价、金额不动
     const lines = await ctx.sql<{ unitPrice: number; amount: number }[]>`SELECT unit_price, amount FROM bill_lines WHERE item_id = ${d.id}`;
     expect(lines).toEqual([{ unitPrice: 4800, amount: 9600 }]);
-    // 之后的：按旧价确认的被拒绝，按新价的照常；多档以后明细名带档名
+    // 之后的：按旧价确认的被拒绝，按新价的照常；一个售价，明细名不带档名
     const old = await orderTag(v.id, [{ itemId: d.id, quantity: 1 }], 4800);
     expect(old.status).toBe(409);
     expect(old.body.error.code).toBe('PRICE_CHANGED');
@@ -465,13 +459,8 @@ describe('改价', () => {
     const after = await ctx.sql<{ name: string; unitPrice: number }[]>`SELECT name, unit_price FROM bill_lines WHERE item_id = ${d.id} ORDER BY id`;
     expect(after).toEqual([
       { name: '宫保鸡丁', unitPrice: 4800 },
-      { name: '宫保鸡丁（标准）', unitPrice: 5200 },
+      { name: '宫保鸡丁', unitPrice: 5200 },
     ]);
-    // 去掉一档
-    const now = r.body.dish as DishRow;
-    const drop = await reprice(now, { standard: 5200, professional: null }, '不卖专业档了');
-    expect(drop.status, JSON.stringify(drop.body)).toBe(200);
-    expect((await history(d.id))[0]).toMatchObject({ tier: 'professional', oldPrice: 6200, newPrice: null, reason: '不卖专业档了' });
     expect((await ctx.sql`SELECT tier FROM service_item_prices WHERE item_id = ${d.id}`).map((x) => x.tier)).toEqual(['standard']);
     // 改价记录只追加
     await expect(ctx.sql`UPDATE dish_price_changes SET reason = '改一下' WHERE item_id = ${d.id}`).rejects.toThrow();
@@ -486,7 +475,7 @@ describe('改价', () => {
     const same = await reprice(d, { standard: 5200 }, '没变');
     expect(same.status).toBe(422);
     expect(same.body.error.code).toBe('DISH_PRICE_SAME');
-    expect((await reprice(d, { standard: null }, '全去掉')).body.error.message).toContain('请至少留一档价格');
+    expect((await reprice(d, { standard: null }, '全去掉')).body.error.message).toContain('请填写售价');
     const stale = await api(ctx.app, ctx.owner, 'POST', `/api/dining/dishes/${d.id}/price`, {
       clientKey: randomUUID(),
       prices: { standard: 5600 },
@@ -509,7 +498,7 @@ describe('改价', () => {
 
   it('后台价目（消费项目）不能改菜：拒绝、价格不变、不进改价记录（菜品理顺第 3b 批）；菜品管理改价照记；不是菜品的项目照常改、不记', async () => {
     const d = await dishOf('鲜切果盘');
-    const refused = await api(ctx.app, ctx.owner, 'PUT', `/api/items/${d.id}`, { name: '鲜切果盘', category: '果吧', prices: { standard: 4200, premium: 6800 } });
+    const refused = await api(ctx.app, ctx.owner, 'PUT', `/api/items/${d.id}`, { name: '鲜切果盘', category: '果吧', prices: { standard: 4200 } });
     expect(refused.status).toBe(422);
     expect(refused.body.error?.code).toBe('ITEM_IS_DISH');
     expect((await dishOf('鲜切果盘')).prices).toEqual(d.prices);
@@ -520,11 +509,8 @@ describe('改价', () => {
     }
     expect((await dishOf('鲜切果盘')).deleted).toBe(false);
     // 在菜品管理改价照记
-    expect((await reprice(d, { standard: 4200, premium: 6800 }, '当季水果涨价')).status).toBe(200);
-    expect((await history(d.id)).map((c) => `${c.tier}|${c.oldPrice}→${c.newPrice}|${c.reason}|${c.source}`)).toEqual([
-      'premium|null→6800|当季水果涨价|dishes',
-      'standard|3800→4200|当季水果涨价|dishes',
-    ]);
+    expect((await reprice(d, { standard: 4200 }, '当季水果涨价')).status).toBe(200);
+    expect((await history(d.id)).map((c) => `${c.tier}|${c.oldPrice}→${c.newPrice}|${c.reason}|${c.source}`)).toEqual(['standard|3800→4200|当季水果涨价|dishes']);
     // 不是菜品的项目改价不进这份记录
     expect((await api(ctx.app, ctx.owner, 'PUT', `/api/items/${legacy['汤泉门票']}`, { name: '汤泉门票', category: '门票', price: 13800 })).status).toBe(200);
     expect((await history(legacy['汤泉门票'])).length).toBe(0);
@@ -654,9 +640,9 @@ describe('点单带做法、加料、套餐', () => {
     const r = await orderTag(v.id, lines, total, key);
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     const mine = (await kitchen()).filter((k) => k.visitId === v.id);
-    // 8.1.17（BW5）：出品单写下单时账单那一行的名字，多档的菜带档名
+    // 8.1.17（BW5）：出品单写下单时账单那一行的名字（SM11 起一道菜一个售价，不带档名）
     expect(mine.map((k) => `${k.name}×${k.quantity}|${k.note}|${JSON.stringify(k.parts)}`)).toEqual([
-      '牛肉面（标准）×1|微辣，免葱，面硬一点|[]',
+      '牛肉面×1|微辣，免葱，面硬一点|[]',
       '加牛肉×1|配 牛肉面|[]',
       '加蛋×2|配 牛肉面|[]',
       '牛肉面套餐×2||[{"name":"柠檬茶","quantity":1},{"name":"牛肉面","quantity":1}]',
@@ -665,7 +651,7 @@ describe('点单带做法、加料、套餐', () => {
     const bill = await ctx.sql<{ name: string; quantity: number; unitPrice: number; amount: number }[]>`
       SELECT l.name, l.quantity, l.unit_price, l.amount FROM bill_lines l JOIN visits v ON v.bill_id = l.bill_id WHERE v.id = ${v.id} ORDER BY l.id`;
     expect(bill).toEqual([
-      { name: '牛肉面（标准）', quantity: 1, unitPrice: 3800, amount: 3800 },
+      { name: '牛肉面', quantity: 1, unitPrice: 3800, amount: 3800 },
       { name: '加牛肉', quantity: 1, unitPrice: 1500, amount: 1500 },
       { name: '加蛋', quantity: 2, unitPrice: 300, amount: 600 },
       { name: '牛肉面套餐', quantity: 2, unitPrice: 4800, amount: 9600 },
@@ -725,7 +711,7 @@ describe('点单带做法、加料、套餐', () => {
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     expect(r.body.amount).toBe(8900);
     const mine = (await kitchen()).filter((k) => k.tableSessionId === open.body.id);
-    expect(mine.map((k) => `${k.name}|${k.note}|${JSON.stringify(k.parts)}`)).toEqual(['牛肉面（标准）|中辣|[]', '加蛋|配 牛肉面|[]', '牛肉面套餐||[{"name":"加蛋","quantity":3}]']);
+    expect(mine.map((k) => `${k.name}|${k.note}|${JSON.stringify(k.parts)}`)).toEqual(['牛肉面|中辣|[]', '加蛋|配 牛肉面|[]', '牛肉面套餐||[{"name":"加蛋","quantity":3}]']);
   });
 });
 

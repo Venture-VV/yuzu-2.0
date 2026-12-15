@@ -16,7 +16,7 @@
 
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { sortTiers, type TierPrice } from '@shared/catalog';
+import type { TierPrice } from '@shared/catalog';
 import {
   DINING_OUTLET_KEYS,
   DINING_OUTLET_LABELS,
@@ -64,7 +64,7 @@ import {
   NEW_DISH_CATEGORY,
   DISH_GROUP_BAD,
 } from '@shared/dish-sheet';
-import { DISH_DRAFT_PRICE, DISH_OUTLET_PERMISSIONS, DISH_PRICE_PERMISSION, MAX_DISH_NAME } from '@shared/dishes';
+import { DISH_DRAFT_PRICE, DISH_OUTLET_PERMISSIONS, DISH_PRICE_PERMISSION, DISH_PRICE_TIER, keptDishPrice, MAX_DISH_NAME } from '@shared/dishes';
 import { can } from '@shared/permissions';
 import { defaultRooms, defaultZoneAllowed, type DishLocation } from '@shared/dish-locations';
 import { effectiveAccess, isCategoryAccess } from '@shared/menu-rules';
@@ -129,7 +129,6 @@ interface DishNow {
   locZoneIds: number[];
   rooms: boolean;
   price: number;
-  prices: TierPrice[];
   dishSort: number | null;
   updatedAt: string;
   rev: string;
@@ -304,9 +303,8 @@ export async function loadSheetState(db: Db): Promise<SheetState> {
       rooms = roomBase || fromZone;
     }
     const zoneIds = locZoneIds.filter((z) => activeIds.has(z));
-    const prices = sortTiers(r.prices);
-    const values = [...new Set(prices.map((p) => p.price))];
-    const price = prices[0]?.price ?? 0;
+    // 3d（SM11）：一道菜一个售价；升级 918 以后只有一档
+    const price = keptDishPrice(r.prices) ?? 0;
     const coList = co.get(id) ?? [];
     if (coList.length > DISH_SHEET_STATIONS.length - 1)
       notes.push(
@@ -315,7 +313,6 @@ export async function loadSheetState(db: Db): Promise<SheetState> {
           .map((c) => c.stationName)
           .join('、')}」表里没有格子：上传时照原样留着，要改在菜品管理里改`,
       );
-    if (values.length > 1) notes.push(`几档价不一样（${prices.map((p) => priceCellText(p.price)).join(' / ')}），表里写的是默认档；不改这一格，上传后几档照旧`);
     const own = Number(r.stationId);
     return {
       id,
@@ -332,7 +329,6 @@ export async function loadSheetState(db: Db): Promise<SheetState> {
       locZoneIds,
       rooms,
       price,
-      prices,
       dishSort: r.dishSort === null ? null : Number(r.dishSort),
       updatedAt: new Date(r.updatedAt).toISOString(),
       rev: r.rev,
@@ -358,7 +354,6 @@ function rowOf(s: SheetState, d: DishNow, row: number): DishSheetRow {
     station: station?.name ?? '',
     coStations: d.coStations.map((c) => ({ name: c.name, task: c.task })),
     price: d.price,
-    tierPrices: d.prices.map((x) => ({ tier: x.tier, price: x.price })),
   };
 }
 
@@ -611,8 +606,6 @@ interface PlanItem {
   rooms: boolean;
   /** 新菜没填价的记成草稿 */
   price: number | null;
-  /** 退回时照留底改回的几档价（上传的表里没有） */
-  tierPrices: TierPrice[] | null;
   write: { name: boolean; slot: boolean; station: boolean; co: boolean; meals: boolean; zones: boolean; rooms: boolean; price: boolean; active: boolean };
 }
 
@@ -755,22 +748,7 @@ function planSheet(s: SheetState, rows: DishSheetRow[], opts: { actor: Actor; ex
       if (!sameSet(cur.zoneIds, zoneIds)) write.zones = true;
       if (cur.rooms !== r.rooms) write.rooms = true;
       if (write.zones || write.rooms) details.push(`出餐位置 ${locationsText(zonesNow)} → ${locationsText(r)}`);
-      const tiersNow = cur.prices.map((x) => `${x.tier}:${x.price}`).join(',');
-      if (
-        opts.rollback &&
-        r.tierPrices?.length &&
-        tiersNow !==
-          sortTiers(r.tierPrices)
-            .map((x) => `${x.tier}:${x.price}`)
-            .join(',')
-      ) {
-        write.price = true;
-        details.push(
-          `售价 ${cur.prices.map((x) => priceCellText(x.price)).join(' / ')} → ${sortTiers(r.tierPrices)
-            .map((x) => priceCellText(x.price))
-            .join(' / ')}`,
-        );
-      } else if (!(opts.rollback && r.tierPrices?.length) && r.price !== null && r.price !== cur.price) {
+      if (r.price !== null && r.price !== cur.price) {
         write.price = true;
         details.push(`售价 ${priceCellText(cur.price)} → ${priceCellText(r.price)}`);
       }
@@ -793,7 +771,6 @@ function planSheet(s: SheetState, rows: DishSheetRow[], opts: { actor: Actor; ex
       zoneIds,
       rooms: r.rooms,
       price: r.price,
-      tierPrices: opts.rollback && r.tierPrices?.length ? r.tierPrices : null,
       write,
     });
   }
@@ -1098,12 +1075,7 @@ async function applyPlan(
     }
     if (i.write.co) await writePrintStations(tx, i.id, i.coStations, i.stationId, ctx.actor.id);
     if (i.write.meals) await writeSalePeriods(tx, i.id, i.meals.length === MEAL_PERIOD_KEYS.length ? ['all'] : i.meals);
-    if (i.write.price && i.tierPrices) {
-      await changeDishPriceTx(tx, ctx, i.id, sortTiers(i.tierPrices), { reason: opts.reason, source: 'import' });
-    } else if (i.write.price) {
-      const prices = cur.prices.length ? cur.prices.map((x) => ({ tier: x.tier, price: i.price! })) : [{ tier: 'standard' as const, price: i.price! }];
-      await changeDishPriceTx(tx, ctx, i.id, prices, { reason: opts.reason, source: 'import' });
-    }
+    if (i.write.price) await changeDishPriceTx(tx, ctx, i.id, [{ tier: DISH_PRICE_TIER, price: i.price! }], { reason: opts.reason, source: 'import' });
     if (i.write.active) await setDishActiveTx(tx, ctx, i.id, true);
   }
   for (const d of p.stops) await setDishActiveTx(tx, ctx, d.id, false);
@@ -1195,6 +1167,8 @@ async function rollbackSource(db: Db, uploadId: number) {
   if (u.rolledBackAt) throw conflict('DISH_SHEET_ROLLED_BACK', '这一次已经退回过了');
   const [last] = await db<{ id: number }[]>`SELECT id FROM dish_sheet_uploads WHERE store_id = ${currentStoreId()} ORDER BY id DESC LIMIT 1`;
   if (Number(last!.id) !== Number(u.id)) throw conflict('DISH_SHEET_NOT_LATEST', '只能退回最近一次上传：后面又传过表（或退回过），请先处理最近那一次');
+  // 3d（SM11）：升级 918 以前的留底里还记着几档价，退回也只改回一个售价（有标准价留标准价，没有的留最便宜的一档，同升级）
+  u.beforeRows = u.beforeRows.map(({ tierPrices, ...row }) => (tierPrices?.length ? { ...row, price: keptDishPrice(tierPrices) } : row));
   const outlets = [...new Set([...u.afterRows, ...u.beforeRows].map((r) => r.itemId).filter((x): x is number => x !== undefined))];
   return { upload: u, itemIds: outlets };
 }

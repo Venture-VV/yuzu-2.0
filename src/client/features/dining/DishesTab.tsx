@@ -64,6 +64,7 @@ import { Badge, Button, Card, Input, Notice, Segmented, Select, Skeleton } from 
 import { StatusChip } from './DishChips';
 import { DishEditor } from './DishEditor';
 import { DishMediaMovedNotice } from './DishMediaMovedNotice';
+import { DishOnePriceNotice } from './DishOnePriceNotice';
 import { DishPendingNotice } from './DishPendingNotice';
 import { DishPriceDialog, PriceHistoryDialog } from './DishPriceDialog';
 import { sendDishOp, stateBlockerOf, useDishPending } from './dishPendingStore';
@@ -345,6 +346,7 @@ export function DishesTab() {
 
   return (
     <div className="mx-auto max-w-[1480px] space-y-4 p-3 sm:p-5 md:p-7" data-testid="dishes">
+      {data.onePriceNotice && <DishOnePriceNotice notice={data.onePriceNotice} canAck={canPrice} />}
       {canCleanup && cleanupCount > 0 && (
         <Notice
           tone="info"
@@ -757,7 +759,6 @@ function DishLine({
       <span className="inline-flex flex-col items-end text-right xl:order-6" data-testid={`dish-price-text-${d.name}`}>
         {d.draft?.includes('价格') ? <span className="text-[16px] font-bold text-ember-deep">未定价</span> : <Money cents={d.price} className="text-[16px] font-bold" />}
         {d.unit && <span className="text-[12px] text-ink-3">/ {d.unit}</span>}
-        {d.prices.length > 1 && <span className="text-[12px] text-ink-3">{d.prices.length} 档规格</span>}
         {cost && <DishCostText d={d} row={cost.row} canSeeCost={cost.canSeeCost} />}
       </span>
       <div className="col-span-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-ink-2 xl:contents">

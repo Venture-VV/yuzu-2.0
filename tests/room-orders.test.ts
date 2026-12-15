@@ -243,14 +243,14 @@ describe('房态点单（P07）', () => {
     expect(ok.body.order.tagCode).toBe(g.tagCode);
   });
 
-  it('点单页的房间点单（店主 2026-12-15）：价格档、加料、加急照点单页的字段交，挂账与计价同点单页、记进这间房的点单；原样重提不重复', async () => {
+  it('点单页的房间点单（店主 2026-12-15）：加料、加急照点单页的字段交，挂账与计价同点单页、记进这间房的点单；原样重提不重复', async () => {
     const make = async (body: Record<string, unknown>) => {
       const r = await api(ctx.app, ctx.owner, 'POST', '/api/dining/dishes', { clientKey: randomUUID(), category: '饮品', slot: 'water:手作饮料', stationId: station['水吧'], ...body });
       expect(r.status, JSON.stringify(r.body)).toBe(201);
       return r.body.dish.id as number;
     };
     const pearl = await make({ name: '房点珍珠', prices: { standard: 200 } });
-    const tea = await make({ name: '房点奶茶', prices: { standard: 1500, professional: 1900 }, addons: [pearl] });
+    const tea = await make({ name: '房点奶茶', prices: { standard: 1500 }, addons: [pearl] });
     const g = await checkIn('H605');
     const before = await card('H605');
     const key = randomUUID();
@@ -258,36 +258,35 @@ describe('房态点单（P07）', () => {
       clientKey: key,
       outlet: 'water',
       lines: [
-        { itemId: tea, quantity: 1, tier: 'professional', urgent: true, note: '少糖' },
+        { itemId: tea, quantity: 1, urgent: true, note: '少糖' },
         { itemId: pearl, quantity: 1, addonOf: 0 },
       ],
-      expectedTotal: 2100,
+      expectedTotal: 1700,
       orderNote: '房间点单',
     };
     const r = await api<RoomOrderResult>(ctx.app, km, 'POST', `/api/room-center/rooms/r${room['H605']}/orders`, body);
     expect(r.status, JSON.stringify(r.body)).toBe(200);
-    expect(r.body.order).toMatchObject({ roomCode: 'H605', outlet: 'water', tagCode: g.tagCode, postedTotal: 2100, total: 2100, note: '房间点单' });
-    const lines = await ctx.sql<{ name: string; tier: string | null; unitPrice: number; addonOf: number | null }[]>`
-      SELECT l.name, l.tier, l.unit_price, l.addon_of FROM bill_lines l JOIN visits v ON v.bill_id = l.bill_id WHERE v.id = ${g.visitId} AND l.name LIKE '房点%' ORDER BY l.id`;
+    expect(r.body.order).toMatchObject({ roomCode: 'H605', outlet: 'water', tagCode: g.tagCode, postedTotal: 1700, total: 1700, note: '房间点单' });
+    const lines = await ctx.sql<{ name: string; unitPrice: number; addonOf: number | null }[]>`
+      SELECT l.name, l.unit_price, l.addon_of FROM bill_lines l JOIN visits v ON v.bill_id = l.bill_id WHERE v.id = ${g.visitId} AND l.name LIKE '房点%' ORDER BY l.id`;
     expect(lines.map((l) => [l.name.startsWith('房点奶茶'), l.unitPrice, l.addonOf !== null])).toEqual([
-      [true, 1900, false],
+      [true, 1500, false],
       [false, 200, true],
     ]);
-    expect(lines[0]!.tier).toBe('professional');
     const kitchen = await ctx.sql<{ urgent: boolean; deliverTo: string }[]>`SELECT urgent, deliver_to FROM kitchen_items WHERE order_no = ${r.body.order.orderNo} ORDER BY id`;
     // 加料跟着主菜加急（dish-lines kitchenFlagsOf，与点单页一样）
     expect(kitchen.map((k) => [k.urgent, k.deliverTo])).toEqual([
       [true, '房 H605'],
       [true, '房 H605'],
     ]);
-    expect((await card('H605')).orders).toEqual({ count: (before.orders?.count ?? 0) + 1, amount: (before.orders?.amount ?? 0) + 2100 });
+    expect((await card('H605')).orders).toEqual({ count: (before.orders?.count ?? 0) + 1, amount: (before.orders?.amount ?? 0) + 1700 });
     // 原样重提：同一单，不再挂账；换了内容（去掉加急）同一个编号拒绝
     const again = await api<RoomOrderResult>(ctx.app, km, 'POST', `/api/room-center/rooms/r${room['H605']}/orders`, body);
     expect(again.body).toMatchObject({ replayed: true, order: { id: r.body.order.id } });
     const changed = await api(ctx.app, km, 'POST', `/api/room-center/rooms/r${room['H605']}/orders`, { ...body, lines: [{ ...body.lines[0], urgent: false }, body.lines[1]] });
     expect(changed.body.error.code).toBe('IDEMPOTENCY_CONFLICT');
-    // 价格档不对的照点单页一样拒绝
-    const bad = await api(ctx.app, km, 'POST', `/api/room-center/rooms/r${room['H603']}/orders`, { ...body, clientKey: randomUUID(), lines: [{ itemId: tea, quantity: 1, tier: 'huge' }] });
+    // 字段不对的（加急不是是否）照点单页一样拒绝
+    const bad = await api(ctx.app, km, 'POST', `/api/room-center/rooms/r${room['H605']}/orders`, { ...body, clientKey: randomUUID(), lines: [{ itemId: tea, quantity: 1, urgent: 'yes' }] });
     expect(bad.status).toBe(400);
   });
 

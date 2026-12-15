@@ -12,7 +12,6 @@ import type { PriceMode } from './dish-price-mode';
 import type { TableCharge } from './table-charges';
 import type { CheckoutMember } from './checkout';
 import type { LedgerKind, LedgerVoidRate, TableStateInfo, VoidBlame } from './dining-v8115';
-import type { TierPrice } from './catalog';
 import type { ComboPartOption, DishAddonOption, DishMethodGroup, DishMethodOption, DishPart } from './dishes';
 import type { DishWindow } from './dining-v8139';
 import type { SalePeriod } from './menu-rules';
@@ -438,12 +437,11 @@ export interface MenuDish {
   /** 套餐含哪几样；8.1.17 起带价目项目与可换成的几样（BW7） */
   combo?: ComboPartOption[];
   /**
-   * 8.1.17（docs/DISHES_V8117.md）：做法的分组与加价（有做法的菜带，名字与 methods 一样、同样的顺序）、做法的组（分了组的才带）；
-   * 多档的菜各档的价（BW5：只有一档的不带，点单页不弹选档）
+   * 8.1.17（docs/DISHES_V8117.md）：做法的分组与加价（有做法的菜带，名字与 methods 一样、同样的顺序）、做法的组（分了组的才带）。
+   * 菜品 SKU 表第 3 批 3d（SM11）起一道菜一个售价，不再带各档的价（以前多档的菜点单时选档，BW5）
    */
   methodOptions?: DishMethodOption[];
   methodGroups?: DishMethodGroup[];
-  prices?: TierPrice[];
   /** 计价方式（8.1.39）：时价 / 杂项、称重的才带，点的时候填价、斤数；按价目的不带 */
   priceMode?: Exclude<PriceMode, 'fixed'>;
   /**

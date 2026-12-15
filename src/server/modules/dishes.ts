@@ -17,7 +17,7 @@
 
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { defaultTier, PRICE_TIERS, sortTiers, tierPrice, type TierPrice } from '@shared/catalog';
+import { defaultTier, sortTiers, tierPrice, type TierPrice } from '@shared/catalog';
 import { DINING_OUTLET_LABELS, diningSlotOf, isDiningOutlet, MAX_DINING_ZONES, parseSlotKey, slotLabel, splitSlotKey, type DiningOutlet, type DiningOutletDef, type DiningSlot } from '@shared/dining';
 import {
   DISH_OP_LABELS,
@@ -37,6 +37,7 @@ import {
   DISH_MEDIA_LIMITS,
   MAX_DISH_METHOD_GROUPS,
   MAX_DISH_METHOD_LENGTH,
+  DISH_PRICE_TIER,
   MAX_DISH_METHOD_PRICE,
   MAX_DISH_METHODS,
   MAX_DISH_NAME,
@@ -59,6 +60,7 @@ import {
   type DishRow,
   type DishSaveResult,
   type DishesBoard,
+  type DishOnePriceNotice,
 } from '@shared/dishes';
 import { can } from '@shared/permissions';
 import type { Db, Tx } from '../db';
@@ -295,7 +297,31 @@ async function dishesBoard(db: Db, deps: Deps, filter?: DishFilter): Promise<Dis
     categories: categories.map((c) => c.category),
     mealPeriods: mealPeriods.map((p) => ({ key: p.key, start: p.start, end: p.end })),
     zones: sheet.allZones.map((z) => ({ id: z.id, name: z.name, active: z.active, buffet: z.buffet })),
+    onePriceNotice: await onePriceNotice(db),
   };
+}
+
+/**
+ * 3d（SM11，店主 2026-12-15「只留标准价」）：升级 918 把几档价并成一个售价的菜，清单存在全公司的设置 dish_one_price_notice 里，
+ * 菜品管理顶上列一次；有「定价与改价」权限的人点「知道了」清空（不删审计与改价记录）。没有受影响的菜、已经点过的为 null
+ */
+const ONE_PRICE_NOTICE_KEY = 'dish_one_price_notice';
+async function onePriceNotice(db: Db): Promise<DishOnePriceNotice | null> {
+  const [row] = await db<{ value: Partial<DishOnePriceNotice> | null }[]>`SELECT value FROM settings WHERE key = ${ONE_PRICE_NOTICE_KEY}`;
+  const items = row?.value?.items ?? [];
+  return items.length ? { items: items.map((i) => ({ ...i, id: Number(i.id), keptPrice: Number(i.keptPrice), dropped: sortTiers(i.dropped ?? []) })) } : null;
+}
+
+async function ackOnePriceNotice(deps: Deps, ctx: OpContext) {
+  return deps.sql.begin(async (tx) => {
+    const [row] = await tx<{ value: Partial<DishOnePriceNotice> | null }[]>`SELECT value FROM settings WHERE key = ${ONE_PRICE_NOTICE_KEY} FOR UPDATE`;
+    const items = row?.value?.items ?? [];
+    // 已经点过（或别人刚点过）：什么都不做，照样回 ok
+    if (!items.length) return { ok: true, cleared: 0 };
+    await tx`UPDATE settings SET value = ${tx.json({ items: [] })}, updated_at = now(), updated_by = ${ctx.actor.id} WHERE key = ${ONE_PRICE_NOTICE_KEY}`;
+    await writeAudit(tx, { staffId: ctx.actor.id, action: 'dish_one_price_notice_ack', targetType: 'setting', targetId: ONE_PRICE_NOTICE_KEY, detail: { count: items.length }, ip: ctx.ip });
+    return { ok: true, cleared: items.length };
+  });
 }
 
 export async function getDish(db: Db, deps: Deps, id: number): Promise<DishRow> {
@@ -369,14 +395,14 @@ const notDish = () => notFound('菜品不存在（或不是菜品：没挂出品
 const clientKey = z.uuid('缺少有效的操作编号，请刷新页面后重试');
 const unique = <T>(list: T[]) => new Set(list).size === list.length;
 
-const tierInput = positiveCents('价格').nullish();
-/** 各档的价（分）；某一档不提供为 null 或不带。换成按「标准、专业、优选」排好的清单 */
-const PricesInput = z.object({ standard: tierInput, professional: tierInput, premium: tierInput }).transform((p) =>
-  PRICE_TIERS.flatMap((tier): TierPrice[] => {
-    const price = p[tier];
-    return price ? [{ tier, price }] : [];
-  }),
-);
+/**
+ * 售价（分）：一道菜一个售价，记在「标准」那一档（菜品 SKU 表第 3 批 3d，SM11）。字段名照旧叫 standard（页面、操作编号里存的原请求都这样带）；
+ * 带了专业、优选价的（升级前打开的页面、待确认的旧请求）明确拒绝，不悄悄只收标准价
+ */
+const PricesInput = z
+  .object({ standard: positiveCents('售价').nullish(), professional: z.unknown().optional(), premium: z.unknown().optional() })
+  .refine((p) => (p.professional ?? null) === null && (p.premium ?? null) === null, '一道菜只有一个售价，专业价、优选价已经去掉：请刷新页面后重填')
+  .transform((p): TierPrice[] => (p.standard ? [{ tier: DISH_PRICE_TIER, price: p.standard }] : []));
 
 /** 做法、组名里不能带的字：分隔做法的标点、Excel 一格里表示分组（冒号）与加价（加号）的写法、空格 */
 const METHOD_FORBIDDEN = /[，,、;；/\s+＋:：]/;
@@ -510,7 +536,7 @@ function slotIn(key: string, outlets: readonly DiningOutletDef[], what = '出品
 
 const CreateInput = DishFields.extend({
   clientKey,
-  prices: PricesInput.refine((p) => p.length > 0, '请至少填写一档价格'),
+  prices: PricesInput.refine((p) => p.length > 0, '请填写售价'),
   active: z.boolean().default(true),
 });
 /**
@@ -523,8 +549,8 @@ const ActiveInput = z.object({ clientKey, active: z.boolean('请指明上架还�
 const reasonInput = z.string('请填写改价原因').trim().min(2, '请填写改价原因（至少 2 个字）').max(MAX_PRICE_REASON, `原因最多 ${MAX_PRICE_REASON} 个字`);
 const PriceInput = z.object({
   clientKey,
-  prices: PricesInput.refine((p) => p.length > 0, '请至少留一档价格'),
-  /** 改价时页面上看到的各档价格：与现在的不一样（别人刚改过）就拒绝 */
+  prices: PricesInput.refine((p) => p.length > 0, '请填写售价'),
+  /** 改价时页面上看到的售价：与现在的不一样（别人刚改过）就拒绝 */
   expected: PricesInput,
   rev: revInput,
   reason: reasonInput,
@@ -1256,6 +1282,7 @@ export function registerDishRoutes(app: FastifyInstance, deps: Deps) {
   });
   app.put('/api/dining/dishes/:id', { preHandler: manage }, async (req) => updateDish(deps, parse(idParam, req.params).id, req.body, ctxOf(req)));
   app.post('/api/dining/dishes/:id/active', { preHandler: manage }, async (req) => setDishActive(deps, parse(idParam, req.params).id, req.body, ctxOf(req)));
+  app.post('/api/dining/dishes/one-price-notice/ack', { preHandler: guard(DISH_PRICE_PERMISSION) }, async (req) => ackOnePriceNotice(deps, ctxOf(req)));
   app.post('/api/dining/dishes/:id/price', { preHandler: guard(DISH_PRICE_PERMISSION) }, async (req) => changeDishPrice(deps, parse(idParam, req.params).id, req.body, ctxOf(req)));
   // 8.1.39：计价方式（按价目 / 时价、杂项 / 称重），与改价同一项权限
   app.post('/api/dining/dishes/:id/price-mode', { preHandler: guard(DISH_PRICE_PERMISSION) }, async (req) => setDishPriceMode(deps, parse(idParam, req.params).id, req.body, ctxOf(req)));

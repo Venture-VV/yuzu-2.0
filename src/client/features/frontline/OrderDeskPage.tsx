@@ -20,7 +20,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Navigate, useNavigate, useSearchParams } from 'react-router';
-import { defaultTier, PRICE_TIER_LABELS, type PriceTier } from '@shared/catalog';
 import {
   DINING_OUTLET_LABELS,
   diningOutletsOf,
@@ -60,7 +59,7 @@ import { useLoneKey, useOrderCardSwipe } from './orderDeskCard';
 import { AskPanel, useAsk } from './deskKit';
 import { GuestNoteStrip } from '../frontdesk/guest';
 import { PendingPanel, useFrontdeskOp, useFrontdeskPending } from '../frontdesk/pending';
-import { methodOptionsOf, needsOptions, swappableOf, tierPriceOf } from '../dining/DishOptionsDialog';
+import { methodOptionsOf, needsOptions, swappableOf } from '../dining/DishOptionsDialog';
 import { guestParams, orderExtras, useOrderOutlets } from '../dining/OrderExtras';
 import { useDiningMenu, useTablesBoard } from '../dining/queries';
 import { afterPlaced, orderNosOf, sentFlags } from './placedOrder';
@@ -75,11 +74,10 @@ import { roomDishFilter, roomRoute, roomSpotOf, ROOM_SPOT_PARAMS } from './order
 
 /** 一次退菜：退哪一行、留几份（只退其中几份时）、责任岗位、原因 */
 type Voiding = { t: Target; line: DiningReceiptLine; p: PendingDish | null; keep: number; blame: VoidBlame; reason: string };
-/** 一行的单价（和服务端同样算）：时价按填的价；称重按每斤单价 × 斤数；其余按这一档的价 + 做法加价 + 换菜差价 */
+/** 一行的单价（和服务端同样算）：时价按填的价；称重按每斤单价 × 斤数；其余按售价 + 做法加价 + 换菜差价 */
 const unitOf = (l: CartLine, d: MenuDish | null) => {
   if (!d) return 0;
-  const base =
-    d.priceMode === 'open' && l.customPrice ? l.customPrice : d.priceMode === 'weight' && l.weight ? weighedAmount(l.customPrice ?? tierPriceOf(d, l.tier), l.weight) : tierPriceOf(d, l.tier);
+  const base = d.priceMode === 'open' && l.customPrice ? l.customPrice : d.priceMode === 'weight' && l.weight ? weighedAmount(l.customPrice ?? d.price, l.weight) : d.price;
   return base + methodsExtra(methodOptionsOf(d), l.methods ?? []) + comboChoice(d.combo ?? [], l.swaps).extra;
 };
 /** 下单页的 F 键（照 demo 的键位）。st：ok 已接上；todo 柚子有现成接口、后面几批接；wait 要等主线加接口。F4 打包去掉了（RS5） */
@@ -360,9 +358,9 @@ export function OrderDeskPage() {
     const fit = left === null ? n : Math.max(0, Math.min(n, left - had));
     if (fit < n) toast({ tone: 'info', title: `「${d.name}」只剩 ${left} 份`, body: fit ? `先加了 ${fit} 份` : '单里已经点满了' });
     if (fit <= 0) return;
-    const plain = !main.tier && !main.methods?.length && !main.swaps?.length && !main.customPrice && !main.weight && !addons.length;
+    const plain = !main.methods?.length && !main.swaps?.length && !main.customPrice && !main.weight && !addons.length;
     const i = plain
-      ? list.findIndex((l) => l.dishId === d.id && !l.note && !l.tier && !l.methods?.length && !l.swaps?.length && !l.customPrice && !l.weight && !l.addonOf && !list.some((x) => x.addonOf === l.key))
+      ? list.findIndex((l) => l.dishId === d.id && !l.note && !l.methods?.length && !l.swaps?.length && !l.customPrice && !l.weight && !l.addonOf && !list.some((x) => x.addonOf === l.key))
       : -1;
     if (i >= 0) {
       setCur(i);
@@ -376,7 +374,7 @@ export function OrderDeskPage() {
     setArmed(false);
   };
   /** 称重、时价（就地问，不弹窗）：时价问今天的价；称重先问几斤，再问每斤单价（空着回车 = 价目上的价） */
-  const askPrice = async (d: MenuDish, tier?: PriceTier): Promise<{ customPrice?: number; weight?: number } | null> => {
+  const askPrice = async (d: MenuDish): Promise<{ customPrice?: number; weight?: number } | null> => {
     if (d.priceMode === 'open') {
       const v = await kit.askFor({ title: '时价', prompt: `「${d.name}」今天每份多少钱？`, placeholder: '例如 128' });
       if (v === null) return null;
@@ -388,7 +386,7 @@ export function OrderDeskPage() {
     if (w === null) return null;
     const weight = parseWeight(w);
     if (weight === null) return (toast({ tone: 'error', title: '没看懂几斤', body: '敲斤数，最多两位小数，例如 1.35' }), null);
-    const base = tierPriceOf(d, tier);
+    const base = d.price;
     const p = await kit.askFor({
       title: '称重',
       prompt: `「${d.name}」${weightText(weight)}：每斤 ${formatYuan(base)}，合 ${formatYuan(weighedAmount(base, weight))}。空着回车 = 就按这个价；今天的价不一样就敲每斤单价`,
@@ -407,8 +405,6 @@ export function OrderDeskPage() {
     const groupsOf = d.methodGroups ?? [];
     const steps: Step[] = [];
     const outOf = (id: number, need: number) => (dishOf(id)?.remaining ?? Infinity) < need;
-    if (d.prices && d.prices.length > 1)
-      steps.push({ kind: 'tier', name: '规格', required: true, multi: false, opts: d.prices.map((p) => ({ label: PRICE_TIER_LABELS[p.tier], sub: formatYuan(p.price), value: p.tier })) });
     for (const g of groupsOf) {
       const opts = options.filter((o) => o.group === g.name).map((o) => ({ label: o.name, sub: o.price ? `+${formatYuan(o.price)}` : undefined, value: o.name }));
       if (opts.length) steps.push({ kind: 'group', name: g.name, required: g.required, multi: false, opts });
@@ -442,15 +438,7 @@ export function OrderDeskPage() {
         multi: true,
         opts: d.addons.map((x) => ({ label: x.name, sub: `+${formatYuan(x.price)}`, value: String(x.id), off: outletBlockedText(dishOf(x.id)?.outlet, allowed) ?? undefined })),
       });
-    const chosen = steps.map((st) =>
-      st.kind === 'tier'
-        ? [defaultTier(d.prices ?? []) ?? st.opts[0]!.value]
-        : st.kind === 'swap'
-          ? [(st.opts.find((o) => !o.off) ?? st.opts[0]!).value]
-          : st.kind === 'group' && st.required
-            ? [st.opts[0]!.value]
-            : [],
-    );
+    const chosen = steps.map((st) => (st.kind === 'swap' ? [(st.opts.find((o) => !o.off) ?? st.opts[0]!).value] : st.kind === 'group' && st.required ? [st.opts[0]!.value] : []));
     return { dish: d, qty, steps, at: 0, chosen };
   };
   /** 面板里选一个：单选的组换成这一个（可不选的再按一次是不选）；做法多选是选上 / 去掉；加料按一次加一份 */
@@ -474,7 +462,6 @@ export function OrderDeskPage() {
     if (steps[at]!.required && !chosen[at]!.length) return toast({ tone: 'info', title: `先选「${steps[at]!.name}」` });
     if (at < steps.length - 1) return setPicking({ ...picking, at: at + 1 });
     const pickOf = (kind: Step['kind']) => steps.flatMap((st, k) => (st.kind === kind ? chosen[k]! : []));
-    const tier = pickOf('tier')[0] as PriceTier | undefined;
     const options = methodOptionsOf(d);
     const methods = pickedMethods(options, [...pickOf('group'), ...pickOf('loose')]).map((m) => m.name);
     const bad = methodChoiceProblem(d.name, options, d.methodGroups ?? [], methods, { requireAll: true });
@@ -492,9 +479,9 @@ export function OrderDeskPage() {
     const addonIds = pickOf('addon');
     const addons = [...new Set(addonIds)].map((id) => ({ dishId: Number(id), quantity: addonIds.filter((x) => x === id).length }));
     setPicking(null);
-    const price = d.priceMode ? await askPrice(d, tier) : {};
+    const price = d.priceMode ? await askPrice(d) : {};
     if (!price) return;
-    push(d, { quantity: d.priceMode === 'weight' ? 1 : n, ...(tier ? { tier } : {}), ...(methods.length ? { methods } : {}), ...(swaps.length ? { swaps } : {}), ...price }, addons);
+    push(d, { quantity: d.priceMode === 'weight' ? 1 : n, ...(methods.length ? { methods } : {}), ...(swaps.length ? { swaps } : {}), ...price }, addons);
   };
   const bump = (delta: number) => {
     if (frozen()) return;
@@ -774,7 +761,6 @@ export function OrderDeskPage() {
     const orderLines = sent.map((l) => ({
       itemId: l.dishId,
       quantity: l.quantity,
-      ...(l.tier ? { tier: l.tier } : {}),
       ...(l.methods?.length ? { methods: l.methods } : {}),
       ...(l.addonOf ? { addonOf: sent.findIndex((x) => x.key === l.addonOf) } : {}),
       ...sentFlags(l),
@@ -1193,8 +1179,7 @@ export function OrderDeskPage() {
                             : d.combo?.length
                               ? `含 ${d.combo.map((c) => c.name).join('、')}`
                               : needsOptions(d)
-                                ? [d.prices && d.prices.length > 1 ? '规格' : '', ...(d.methodGroups ?? []).map((g) => g.name), d.addons?.length ? '加料' : ''].filter(Boolean).join(' · ') ||
-                                  '可选做法'
+                                ? [...(d.methodGroups ?? []).map((g) => g.name), d.addons?.length ? '加料' : ''].filter(Boolean).join(' · ') || '可选做法'
                                 : searching
                                   ? DINING_OUTLET_LABELS[d.outlet]
                                   : d.group);
@@ -1318,7 +1303,6 @@ export function OrderDeskPage() {
                   <span className={cn('min-w-0 flex-1 truncate text-[14px] font-semibold', l.addonOf && 'pl-4 text-[13px] font-normal text-ink-2')}>
                     {l.addonOf ? '＋ ' : ''}
                     {l.dish?.name ?? '这道菜已经下架'}
-                    {l.tier && l.dish?.prices && l.dish.prices.length > 1 ? `（${PRICE_TIER_LABELS[l.tier]}）` : ''}
                   </span>
                   <span className="num text-[13px] text-ink-2">{l.weight ? weightText(l.weight) : `× ${l.quantity}`}</span>
                   <Money cents={unitOf(l, l.dish) * l.quantity} className="w-[84px] text-right text-[14px] font-bold" />
@@ -1326,7 +1310,7 @@ export function OrderDeskPage() {
                 {(() => {
                   const d = l.dish;
                   const small = d ? composeLineNote({ methods: pickedMethods(methodOptionsOf(d), l.methods ?? []), swaps: comboChoice(d.combo ?? [], l.swaps).texts, note: l.note }) : l.note;
-                  const priced = d?.priceMode === 'open' ? '时价' : l.weight && d ? `每斤 ${formatYuan(l.customPrice ?? tierPriceOf(d, l.tier))}` : '';
+                  const priced = d?.priceMode === 'open' ? '时价' : l.weight && d ? `每斤 ${formatYuan(l.customPrice ?? d.price)}` : '';
                   return small || priced ? <span className="mt-0.5 block text-[12.5px] text-ink-3">{[priced, small].filter(Boolean).join(' · ')}</span> : null;
                 })()}
                 {(FLAGS.some((f) => l[f]) || !!l.holdParts?.length) && (

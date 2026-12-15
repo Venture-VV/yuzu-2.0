@@ -48,7 +48,6 @@ import { parse } from '../lib/validate';
 import { assertOrderOutlets } from './dining-order-v8115';
 import { DishLineFields, KitchenFlagFields } from './dish-lines';
 import { PriceModeFields } from './dish-price-mode';
-import { PRICE_TIERS } from '@shared/catalog';
 import { diningMenu } from './dining';
 import type { DiningMenu } from '@shared/dining';
 import { PostInput, postChargesTx } from './frontdesk/bills';
@@ -70,10 +69,9 @@ const OrderBody = z.object({
         methods: DishLineFields.methods,
         /**
          * 店主 2026-12-15（docs/CRM_ROOM_FLOW.md 第 57 节）：康美部在房间里点单改到点单页、照餐饮部在桌台点菜一样点，
-         * 价格档、加料、套餐换菜、时价 / 称重、等叫 / 加急 / 打包与点单页同一份字段，交给挂账同一个校验与计价；
-         * 都不带时与升级前的请求完全相同（幂等摘要不变）
+         * 加料、套餐换菜、时价 / 称重、等叫 / 加急 / 打包与点单页同一份字段，交给挂账同一个校验与计价；
+         * 都不带时与升级前的请求完全相同（幂等摘要不变）。一道菜一个售价（菜品 SKU 表 3d），点单页不再交价格档，这里也不收
          */
-        tier: z.enum(PRICE_TIERS, '价格档不正确').optional(),
         addonOf: DishLineFields.addonOf,
         swaps: DishLineFields.swaps,
         ...PriceModeFields,
