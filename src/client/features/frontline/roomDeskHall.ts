@@ -16,7 +16,25 @@ import { api, errorMessage } from '../../lib/api';
 import type { useFrontdeskOp } from '../frontdesk/pending';
 import { roomUrl } from './roomQueries';
 import type { useAsk } from './deskKit';
-import { askTag, askTier, byTechNo, canDo, canHost, cantServe, dispatchable, isDual, isServiceRoom, priceFor, rotationQueue, roomName, techLabel, tierAsked, tierLabel } from './roomDeskModel';
+import {
+  askTag,
+  askTier,
+  byTechNo,
+  canDo,
+  canHost,
+  cantServe,
+  dispatchable,
+  isDual,
+  isServiceRoom,
+  itemsForRoom,
+  notFitText,
+  priceFor,
+  rotationQueue,
+  roomName,
+  techLabel,
+  tierAsked,
+  tierLabel,
+} from './roomDeskModel';
 
 export interface HallCtx {
   kit: ReturnType<typeof useAsk>;
@@ -104,7 +122,12 @@ export async function hallOrder(c: HallCtx, preferBed: Room | null) {
   };
 
   const pickItem = async (bed: Room, g: RoomGuestLookup): Promise<ServiceItem | null> => {
-    const all = c.itemsFor(g.zone);
+    // 店主 2026-12-15 需求 4：休息大厅只做大堂的局部项目这类——床位的房型不做的项目不列
+    const all = itemsForRoom(c.itemsFor(g.zone), bed);
+    if (!all.length) {
+      no(`${roomName(bed)}没有能做的项目`, '床位能做哪几类项目在后台「空间台账 → 房型」里配');
+      return null;
+    }
     const v = await kit.askFor({
       title: `${roomName(bed)} · 手牌 ${g.tagCode} · 做什么`,
       prompt: '按数字键选，或敲项目名、首字母',
@@ -114,7 +137,8 @@ export async function hallOrder(c: HallCtx, preferBed: Room | null) {
     if (v === null) return null;
     const hit = all.find((i) => String(i.id) === v) ?? all.find((i) => matchesQuery(normalizeQuery(v), [i.name, i.catalogCode ?? '']));
     if (!hit) {
-      no(`没有项目「${v}」`, g.zone ? '只列这位客人能做的项目' : undefined);
+      const other = c.itemsFor(g.zone).find((i) => matchesQuery(normalizeQuery(v), [i.name, i.catalogCode ?? '']));
+      no(other ? notFitText(other, bed) : `没有项目「${v}」`, g.zone ? '只列这位客人能做的项目' : undefined);
       return pickItem(bed, g);
     }
     return hit;

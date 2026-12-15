@@ -2,7 +2,7 @@
  * 前端线第二波：房态新版（RoomDeskPage）用到的、不带界面的小工具。
  * 规矩都是柚子现有的（看板字段见 src/shared/room-center.ts），这里只做页面上的挑选与写法。
  */
-import { categoryIdOfKey, itemFitsRoom, type ItemRooms, type RoomWaitView } from '@shared/room-waits';
+import { categoryIdOfKey, itemFitsRoom, itemNotFitText, type ItemFit, type RoomWaitView } from '@shared/room-waits';
 import { tierPrice, type PriceTier } from '@shared/catalog';
 import type { BoardTechnician } from '@shared/clockroom';
 import { TAG_CODE_PATTERN, normalizeTagCode } from '@shared/frontdesk';
@@ -138,9 +138,18 @@ export const HOTEL_KEYS_HINT = '客房能办：回车入住，F6 退房，F10 �
 /** 能安排项目、而且现在空着的（已预订的也能排，照柚子现在的规矩） */
 export const canHost = (r: RoomCard) => isServiceRoom(r) && (r.status === 'free' || r.status === 'booked');
 
-/** 这个项目能不能在这间房做（1206-05：项目配了可用房型、房间的只在这些房间做；与服务端同一个判断） */
-export const fitsItem = (item: ItemRooms | null, r: Pick<RoomCard, 'spaceId' | 'categoryKey'>) =>
-  !item || r.spaceId === null || itemFitsRoom(item, { spaceId: r.spaceId, categoryId: categoryIdOfKey(r.categoryKey) });
+type FitRoom = Pick<RoomCard, 'spaceId' | 'categoryKey' | 'itemCategories'>;
+const slotOf = (r: FitRoom & { spaceId: number }) => ({ spaceId: r.spaceId, categoryId: categoryIdOfKey(r.categoryKey), itemCategories: r.itemCategories ?? null });
+
+/**
+ * 这个项目能不能在这间房做（与服务端同一个判断）：项目配了可用房型、房间的只在这些房间做（1206-05）；
+ * 没配的照房型能做的项目分类（店主 2026-12-15 需求 4：休息大厅只做大堂的局部项目……）
+ */
+export const fitsItem = (item: ItemFit | null, r: FitRoom) => !item || r.spaceId === null || itemFitsRoom(item, slotOf({ ...r, spaceId: r.spaceId }));
+/** 先选了房间：项目列表只列这间能做的（需求 4：不能安排的项目不出现） */
+export const itemsForRoom = <T extends ItemFit>(items: readonly T[], r: FitRoom | null): T[] => (r ? items.filter((i) => fitsItem(i, r)) : [...items]);
+/** 这个项目不在这间做时说的那一句（与服务端拒绝同一句） */
+export const notFitText = (item: ItemFit & { name: string }, r: Pick<RoomCard, 'code' | 'name'>) => itemNotFitText(item, roomName(r));
 /** 排队等房的「结果待确认」查回到了（1206-05）：只说排上了，看板上读得到排在第几位 */
 export const waitFound = () => true as const;
 /** 这间房留给了哪位排队等房的客人（1206-05）；没留为 null */

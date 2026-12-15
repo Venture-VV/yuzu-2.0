@@ -24,6 +24,7 @@ import { useInvalidateSpaces } from '../spaces/queries';
 import { DeletePicker } from './DeletePicker';
 import type { CategoryPreset } from './RoomCategoryDialog';
 import { switchText } from './RoomOrderSwitchDialog';
+import { hostsItems, itemCategoriesText } from './RoomItemCategoriesDialog';
 
 /** 树上点出来的对话框（页面统一放一份） */
 export type TreeDialog =
@@ -31,6 +32,8 @@ export type TreeDialog =
   | { kind: 'count'; target: Pick<RoomCategory, 'name' | 'businessTypes' | 'codePrefix'>; noun: '房间' | '台位' }
   | { kind: 'names'; name: string; spaceIds: number[] }
   | { kind: 'switch'; categoryId: number }
+  /** 房型能做的项目分类（店主 2026-12-15 需求 4） */
+  | { kind: 'items'; categoryId: number }
   | { kind: 'space'; spaceId: number }
   /** 新建空间（店主 2026-12-11 从删掉的「空间」页签挪到房态房型的标题栏） */
   | { kind: 'space-new' }
@@ -393,6 +396,11 @@ function CategoryPanel({ d, node, open, onSelect, onSaved }: PanelProps & { node
           <Button variant="ghost" onClick={() => open({ kind: 'switch', categoryId: c.id })} data-testid={`room-category-order-${c.name}`}>
             点单开关
           </Button>
+          {hostsItems(c) && (
+            <Button variant="ghost" onClick={() => open({ kind: 'items', categoryId: c.id })} data-testid={`room-category-items-${c.name}`}>
+              能做的项目
+            </Button>
+          )}
           {c.active ? (
             <Button variant="ghost" onClick={() => setStopping(true)} disabled={busy !== null} data-testid={`room-category-deactivate-${c.name}`}>
               停用
@@ -415,6 +423,11 @@ function CategoryPanel({ d, node, open, onSelect, onSaved }: PanelProps & { node
         <InfoItem label="点单" wide>
           <span data-testid={`room-category-switches-${c.name}`}>{switchText(c)}</span>
         </InfoItem>
+        {hostsItems(c) && (
+          <InfoItem label="能做的项目" wide>
+            <span data-testid={`room-category-item-text-${c.name}`}>{itemCategoriesText(d, c)}</span>
+          </InfoItem>
+        )}
       </dl>
       <div className="space-y-1.5">
         <h4 className="text-[13px] font-bold text-ink-2">管的业态</h4>

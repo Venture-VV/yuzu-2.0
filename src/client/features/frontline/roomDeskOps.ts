@@ -45,6 +45,7 @@ import {
   dispatchable,
   dualTierOf,
   fitsItem,
+  notFitText,
   heldFor,
   isDual,
   isServiceRoom,
@@ -151,16 +152,21 @@ export function useRoomOps(c: RoomOpsCtx) {
     });
     return list.find((x) => String(x.s.id) === v) ?? null;
   };
-  /** 问一个项目：在输入框里敲名字或首字母；对上几个再选 */
-  const askItem = async (title: string, zone: 'male' | 'female' | 'child' | null, notId?: number): Promise<ServiceItem | null> => {
+  /** 问一个项目：在输入框里敲名字或首字母；对上几个再选。给了房间的只列这间能做的（店主 2026-12-15 需求 4） */
+  const askItem = async (title: string, zone: 'male' | 'female' | 'child' | null, notId?: number, room?: Room): Promise<ServiceItem | null> => {
     const v = await kit.askFor({ title, prompt: '敲项目名或首字母，回车', placeholder: '项目' });
-    return v?.trim() ? findItem(title, v, zone, notId) : null;
+    return v?.trim() ? findItem(title, v, zone, notId, room) : null;
   };
-  /** 敲的字对上哪个项目：对上几个再选 */
-  const findItem = async (title: string, v: string, zone: 'male' | 'female' | 'child' | null, notId?: number): Promise<ServiceItem | null> => {
+  /** 敲的字对上哪个项目：对上几个再选；给了房间的这间不做的不列（分类快捷键照全部项目编号，不因房间变） */
+  const findItem = async (title: string, v: string, zone: 'male' | 'female' | 'child' | null, notId?: number, room?: Room): Promise<ServiceItem | null> => {
     const all = c.itemsFor(zone);
     const byKey = itemsByHotkey(v, all, c.categoryKeys);
-    const hits = byKey ? byKey.items : all.filter((i) => matchesQuery(normalizeQuery(v), [i.name, i.catalogCode ?? '']));
+    const found = byKey ? byKey.items : all.filter((i) => matchesQuery(normalizeQuery(v), [i.name, i.catalogCode ?? '']));
+    const hits = room ? found.filter((i) => fitsItem(i, room)) : found;
+    if (!hits.length && room && found.length) {
+      no(byKey ? `${roomName(room)}不做「${byKey.name ?? v.trim()}」这一类` : notFitText(found[0]!, room), '换这间能做的项目（房型能做哪几类在后台「空间台账 → 房型」里配）');
+      return null;
+    }
     if (!hits.length) {
       no(byKey ? `「${v.trim()}」没有对应的分类` : `没有找到项目「${v.trim()}」`, byKey ? '分类快捷键在后台「价目与套餐」里设' : '敲项目名或首字母；敲 /1、/2 按分类列');
       return null;
@@ -285,7 +291,7 @@ export function useRoomOps(c: RoomOpsCtx) {
       placeholder: '项目',
     });
     if (v === null) return;
-    const it = v === '__same' ? null : await findItem(title, v, null);
+    const it = v === '__same' ? null : await findItem(title, v, null, undefined, r);
     if (v !== '__same' && !it) return;
     let unit = x.s.unitPrice;
     let tier: PriceTier | undefined;
@@ -397,7 +403,7 @@ export function useRoomOps(c: RoomOpsCtx) {
     if (!regs.length) return no(`${roomName(r)}没有登记的客人`, r.status === 'in_use' ? '这间的钟不是在房态登记的：按 F8 同房加人、刷这位客人的手牌登记要加的项目' : '空房请刷手牌开始安排');
     const g = guest ?? (await pickGuest(r, regs, '加项目'));
     if (!g) return;
-    const it = await askItem(`加项目 · 手牌 ${g.tagCode} · ${roomName(r)}`, null);
+    const it = await askItem(`加项目 · 手牌 ${g.tagCode} · ${roomName(r)}`, null, undefined, r);
     if (!it) return;
     const running = openSessionsOf(r).filter((x) => x.g.visitId === g.visitId);
     if (running.length) {
@@ -683,7 +689,7 @@ export function useRoomOps(c: RoomOpsCtx) {
     if (!list.length) return no(`${roomName(r)}没有可以换项目的`);
     const x = only ?? (await pickSession(r, list, '换项目'));
     if (!x) return;
-    const it = await askItem(`换项目 · 手牌 ${x.g.tagCode} · ${x.s.itemName}`, null, x.s.itemId);
+    const it = await askItem(`换项目 · 手牌 ${x.g.tagCode} · ${x.s.itemName}`, null, x.s.itemId, r);
     if (!it) return;
     const me = c.techs.find((t) => t.id === x.s.technicianId) ?? null;
     let tech = me;

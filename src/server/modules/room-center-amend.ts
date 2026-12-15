@@ -23,6 +23,7 @@ import { dateSchema, idParam, parse } from '../lib/validate';
 import { checkTechnicianForLine, loadClockroomRules } from './clockroom';
 import { assertBillUnlocked, assertOpen, businessDate, hashRequest, loadBills, lockVisits, nextDocNo, runIdempotent, saveKey } from './frontdesk';
 import { logRoomEvent } from './room-center-core';
+import { assertItemsFitSpace } from './room-waits';
 
 const clientKey = z.uuid('缺少有效的操作编号，请刷新页面后重试');
 
@@ -220,6 +221,8 @@ export async function amendSession(deps: Deps, sessionId: number, raw: unknown, 
             : `钟单 ${s!.sessionNo} 现在不能「${AMEND_KIND_LABELS[input.kind]}」，请刷新`,
       );
     }
+    // 店主 2026-12-15 需求 4：改成的项目要是这间房能做的（钟单没记房间的不管）
+    if (input.kind === 'item' && s!.spaceId !== null) await assertItemsFitSpace(tx, Number(s!.spaceId), [input.itemId!]);
     const today = await businessDate(tx, deps, at);
     const text = `${AMEND_KIND_LABELS[input.kind]}：${input.reason}`;
     // 1. 作废原来的明细（恢复收费没有要作废的）

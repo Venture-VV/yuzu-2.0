@@ -18,7 +18,8 @@ import { z } from 'zod';
 import { PRICE_TIERS, type PriceTier } from '@shared/catalog';
 import type { FrontdeskOpLookup } from '@shared/frontdesk';
 import { hostsTechnicians, roomKindOf } from '@shared/room-center';
-import { itemFitsRoom, itemRoomLimited, planHolds, type ItemRoomOptions, type ItemRooms, type RoomSlot, type RoomWaitView } from '@shared/room-waits';
+import { itemCategoriesOf } from '@shared/room-center-rules';
+import { itemFitsRoom, itemNotFitText, planHolds, type ItemFit, type ItemRoomOptions, type ItemRooms, type RoomSlot, type RoomWaitView } from '@shared/room-waits';
 import type { Db, Sql, Tx } from '../db';
 import { guard } from '../auth/guard';
 import { writeAudit } from '../lib/audit';
@@ -44,6 +45,12 @@ export const WaitInput = z.object({
 const roomsOf = (r: { roomCategoryIds: number[] | null; roomSpaceIds: number[] | null }): ItemRooms => ({
   roomCategoryIds: (r.roomCategoryIds ?? []).map(Number),
   roomSpaceIds: (r.roomSpaceIds ?? []).map(Number),
+});
+/** 项目进房要看的几样（可用房型、房间，分类，要不要技师） */
+const fitOf = (r: { roomCategoryIds: number[] | null; roomSpaceIds: number[] | null; category: string; technicianRequired: boolean }): ItemFit => ({
+  ...roomsOf(r),
+  category: r.category,
+  technicianRequired: r.technicianRequired,
 });
 
 type CategoryRow = { id: number; businessTypes: string[] };
@@ -87,19 +94,44 @@ export async function takeHeldRoom(tx: Tx, a: { spaceId: number; label: string; 
   await tx`UPDATE room_waits SET status = 'done', ended_at = ${a.at}, ended_by = ${a.actorId} WHERE id = ${held.id}`;
 }
 
-/** 这几个项目都能在这间房做（登记、换房都调）：项目配了可用房型 / 房间、这间不在里面的拒绝（ROOM_NOT_FOR_ITEM） */
+/**
+ * 这几个项目都能在这间房做（登记、加项目、续钟另选项目、换项目、补单、换房、钟房派钟都调）：项目配了可用房型 / 房间、这间不在里面的，
+ * 或项目没配、这间房的房型不做这一类的（店主 2026-12-15 需求 4）拒绝（ROOM_NOT_FOR_ITEM）。只读，不加锁
+ */
 export async function assertItemsFitRoom(tx: Tx, a: { spaceId: number; businessType: string; roomCategoryId: number | null; label: string; itemIds: readonly number[] }) {
   const ids = [...new Set(a.itemIds)];
   if (!ids.length) return;
-  const items = await tx<{ name: string; roomCategoryIds: number[] | null; roomSpaceIds: number[] | null }[]>`
-    SELECT name, room_category_ids, room_space_ids FROM service_items WHERE id IN ${tx(ids)} ORDER BY id`;
-  const limited = items.filter((i) => itemRoomLimited(roomsOf(i)));
-  if (!limited.length) return;
-  const categoryId = categoryResolver(await activeCategories(tx))(a);
-  const bad = limited.find((i) => !itemFitsRoom(roomsOf(i), { spaceId: a.spaceId, categoryId }));
-  if (bad) {
-    throw unprocessable('ROOM_NOT_FOR_ITEM', `「${bad.name}」只在配好的房型、房间里做，${a.label} 不在里面：请换一间（项目的可用房间在后台「价目与套餐 → 消费项目」里配）`);
-  }
+  const items = await tx<{ name: string; category: string; technicianRequired: boolean; roomCategoryIds: number[] | null; roomSpaceIds: number[] | null }[]>`
+    SELECT name, category, technician_required, room_category_ids, room_space_ids FROM service_items WHERE id IN ${tx(ids)} ORDER BY id`;
+  const [cats, rules] = await Promise.all([activeCategories(tx), loadRoomCenterRules(tx)]);
+  const categoryId = categoryResolver(cats)(a);
+  const slot: RoomSlot = { spaceId: a.spaceId, categoryId, itemCategories: itemCategoriesOf(rules, categoryId) };
+  const bad = items.find((i) => !itemFitsRoom(fitOf(i), slot));
+  if (bad) throw unprocessable('ROOM_NOT_FOR_ITEM', itemNotFitText({ ...fitOf(bad), name: bad.name }, a.label));
+}
+
+/** 同上，只知道空间编号时（钟房派钟、改钟单的房间、换项目）：先读这间的房号、业态、房型 */
+export async function assertItemsFitSpace(tx: Tx, spaceId: number, itemIds: readonly number[]) {
+  if (!itemIds.length) return;
+  const [sp] = await tx<{ label: string; businessType: string; roomCategoryId: number | null }[]>`
+    SELECT coalesce(nullif(bed_no, ''), code) AS label, business_type, room_category_id FROM spaces WHERE id = ${spaceId}`;
+  if (!sp) return;
+  await assertItemsFitRoom(tx, { spaceId, businessType: sp.businessType, roomCategoryId: sp.roomCategoryId === null ? null : Number(sp.roomCategoryId), label: sp.label, itemIds });
+}
+
+/** 钟房派钟、加项目、换工种（attachSessions）：这几条明细的项目都要是这间房能做的 */
+export const assertLinesFitSpace = (tx: Tx, spaceId: number, lines: readonly { itemId: number }[]) =>
+  assertItemsFitSpace(
+    tx,
+    spaceId,
+    lines.map((l) => l.itemId),
+  );
+
+/** 钟房给钟单补选、改房间：钟单的项目要是新房间能做的；已经在这间的（重发）照常返回，不再核对 */
+export async function assertSessionFitsSpace(tx: Tx, sessionId: number, spaceId: number) {
+  const [cur] = await tx<{ itemId: number; spaceId: number | null }[]>`
+    SELECT item_id, space_id FROM technician_sessions WHERE id = ${sessionId} AND store_id = ${currentStoreId()}`;
+  if (cur && Number(cur.spaceId) !== spaceId) await assertItemsFitSpace(tx, spaceId, [Number(cur.itemId)]);
 }
 
 /**
@@ -221,8 +253,10 @@ export async function settleRoomWaits(deps: Pick<Deps, 'sql' | 'config'>, at = n
   await db`
     UPDATE room_waits w SET status = 'left', ended_at = ${at}
     FROM visits v WHERE v.id = w.visit_id AND w.store_id = ${store} AND w.status IN ('waiting', 'held') AND v.status <> 'open'`;
-  const waits = await db<{ id: number; status: 'waiting' | 'held'; heldSpaceId: number | null; roomCategoryIds: number[] | null; roomSpaceIds: number[] | null }[]>`
-    SELECT w.id, w.status, w.held_space_id, i.room_category_ids, i.room_space_ids
+  const waits = await db<
+    { id: number; status: 'waiting' | 'held'; heldSpaceId: number | null; roomCategoryIds: number[] | null; roomSpaceIds: number[] | null; category: string; technicianRequired: boolean }[]
+  >`
+    SELECT w.id, w.status, w.held_space_id, i.room_category_ids, i.room_space_ids, i.category, i.technician_required
     FROM room_waits w JOIN service_items i ON i.id = w.item_id
     WHERE w.store_id = ${store} AND w.status IN ('waiting', 'held') ORDER BY w.id`;
   if (waits.length === 0) return 0;
@@ -262,9 +296,12 @@ export async function settleRoomWaits(deps: Pick<Deps, 'sql' | 'config'>, at = n
   const hold = () => {
     const slots: RoomSlot[] = [...facts.values()]
       .filter((f) => !kept.has(Number(f.space.id)) && !excluded.has(Number(f.space.id)) && freeForWait(f, usage.businessTypes, rules.wormhole.businessTypes))
-      .map((f) => ({ spaceId: Number(f.space.id), categoryId: categoryOf(f.space) }));
+      .map((f) => {
+        const categoryId = categoryOf(f.space);
+        return { spaceId: Number(f.space.id), categoryId, itemCategories: itemCategoriesOf(rules, categoryId) };
+      });
     const plan = planHolds(
-      waits.filter((w) => w.status === 'waiting').map((w) => ({ id: Number(w.id), rooms: roomsOf(w) })),
+      waits.filter((w) => w.status === 'waiting').map((w) => ({ id: Number(w.id), rooms: fitOf(w) })),
       slots,
     );
     return eachIsolated(
