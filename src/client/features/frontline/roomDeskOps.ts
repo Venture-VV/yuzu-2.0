@@ -290,10 +290,10 @@ export function useRoomOps(c: RoomOpsCtx) {
     const sameCat = itemClockCategory(sameMins, singleMax);
     const v = await kit.askFor({
       title,
-      prompt: `回车 = 原项目加钟；换别的项目就敲项目名或首字母（敲 /1、/2 按分类列；≤${singleMax} 分钟单钟，>${singleMax} 分钟双钟）`,
+      prompt: `回车 = 原项目再加一钟；换别的项目就敲项目名或首字母（敲 /1、/2 按分类列；≤${singleMax} 分钟单钟，>${singleMax} 分钟双钟）`,
       options: [
         {
-          label: `${x.s.itemName} 加钟`,
+          label: `${x.s.itemName} 再加一钟`,
           sub: `${sameItem ? `${itemDurationText(sameItem)} · ` : `${sameMins} 分钟 · `}${sameCat === 'double' ? '双钟（可选加单钟半价 / 加双钟原价）' : `单钟 · ${formatYuan(x.s.unitPrice)}`}`,
           value: '__same',
         },
@@ -357,15 +357,15 @@ export function useRoomOps(c: RoomOpsCtx) {
       url: roomUrl(r.spaceId!, 'extend'),
       body: { clientKey: key, sessionId: x.s.id, ...(it ? { itemId: it.id, ...(tier ? { tier } : {}) } : {}), quantity: 1, extendMode, expectedTotal: unit, ...(night ? { overnight } : {}) },
       tagCodes: [x.g.tagCode],
-      summary: `${modeTag} ${roomName(r)}：${name}（${extMinutes} 分钟 · ${x.s.techNo} 号 ${x.s.techName}）${overnight ? '（过夜）' : ''}`,
+      summary: `加钟 ${roomName(r)}：${name}（${modeTag} · ${extMinutes} 分钟 · ${x.s.techNo} 号 ${x.s.techName}）${overnight ? '（过夜）' : ''}`,
       amount: unit,
       visitIds: [x.g.visitId],
     }));
     if (!done) return;
     c.refresh(done === true ? null : done);
     say(
-      `手牌 ${x.g.tagCode} ${modeTag}：${name}`,
-      `${extMinutes} 分钟 · ${formatYuan(unit)} 挂到手牌，${x.s.techNo} 号接着做${overnight !== undefined && overnight !== x.g.overnight ? (overnight ? '；记为过夜' : '；改成不过夜') : ''}`,
+      `手牌 ${x.g.tagCode} 加钟：${name}`,
+      `${modeTag} · ${extMinutes} 分钟 · ${formatYuan(unit)} 挂到手牌，${x.s.techNo} 号接着做${overnight !== undefined && overnight !== x.g.overnight ? (overnight ? '；记为过夜' : '；改成不过夜') : ''}`,
       r.key,
     );
   };

@@ -185,15 +185,14 @@ describe('需求 1：两档提成 + 扩钟固定提成 + 扩钟页确认 + 同�
     expect(preComm.body.lines[0]).toMatchObject({ baseCents: 11400, callBonusCents: 3000, commissionCents: 14400, callPending: true, callStatus: 'pending' });
 
     // 结账（现金）
-    const shiftOpen = await api(ctx.app, ctx.clerk, 'POST', '/api/shifts/open', { openingFloat: 0 });
-    expect([200, 201, 409]).toContain(shiftOpen.status);
+    const preview = (await api(ctx.app, ctx.clerk, 'GET', `/api/frontdesk/checkout-preview?ids=${g.visitId}`)).body as { totalAmount: number };
     const ck = await api(ctx.app, ctx.clerk, 'POST', '/api/frontdesk/checkouts', {
       clientKey: randomUUID(),
       visitIds: [g.visitId],
-      payments: [{ method: 'cash', amount: 20000 }],
-      expectedPayable: 20000,
+      expectedTotal: preview.totalAmount,
+      payments: [{ method: 'cash', amount: preview.totalAmount }],
     });
-    expect(ck.status, JSON.stringify(ck.body)).toBe(201);
+    expect(ck.status, JSON.stringify(ck.body)).toBe(200);
 
     // 扩钟提成页可见待确认建议金额 14400（60 × 1.90 + 30.00）
     const today = (await api(ctx.app, ctx.owner, 'GET', '/api/clockroom')).body.businessDate as string;
@@ -385,15 +384,30 @@ describe('需求 3：开房派单 → 手机端 5 分钟接钟/倒牌 → 接单
     const preRooms = ((await api(ctx.app, ctx.clerk, 'GET', '/api/room-center')).body as RoomCenterBoard).rooms;
     const s301 = preRooms.find((r) => r.spaceId === spaceId.S301)!;
     if (s301.guests.length > 0) {
-      await api(ctx.app, ctx.clerk, 'POST', `/api/room-center/rooms/${spaceId.S301}/checkout`, { clientKey: randomUUID(), expectedVersion: s301.version });
+      const pv = (await api(ctx.app, ctx.clerk, 'GET', `/api/room-center/rooms/${spaceId.S301}/checkout-preview`)).body as { unpaidTotal: number };
+      const co = await api(ctx.app, ctx.clerk, 'POST', `/api/room-center/rooms/${spaceId.S301}/checkout`, {
+        clientKey: randomUUID(),
+        expectedVersion: s301.version,
+        seenUnpaid: pv.unpaidTotal,
+        inHouse: true,
+      });
+      expect(co.status, JSON.stringify(co.body)).toBe(200);
     }
     const afterCo = ((await api(ctx.app, ctx.clerk, 'GET', '/api/room-center')).body as RoomCenterBoard).rooms.find((r) => r.spaceId === spaceId.S301)!;
     if (afterCo.status === 'dirty') {
-      await api(ctx.app, ctx.clerk, 'POST', `/api/room-center/rooms/${spaceId.S301}/state`, { clientKey: randomUUID(), target: 'cleaned', expectedVersion: afterCo.version });
+      const cl = await api(ctx.app, ctx.clerk, 'POST', `/api/room-center/rooms/${spaceId.S301}/cleaned`, {
+        clientKey: randomUUID(),
+        expectedVersion: afterCo.version,
+      });
+      expect(cl.status, JSON.stringify(cl.body)).toBe(200);
     }
     const afterClean = ((await api(ctx.app, ctx.clerk, 'GET', '/api/room-center')).body as RoomCenterBoard).rooms.find((r) => r.spaceId === spaceId.S301)!;
     if (afterClean.status === 'inspect') {
-      await api(ctx.app, ctx.clerk, 'POST', `/api/room-center/rooms/${spaceId.S301}/state`, { clientKey: randomUUID(), target: 'inspected', expectedVersion: afterClean.version });
+      const ins = await api(ctx.app, ctx.clerk, 'POST', `/api/room-center/rooms/${spaceId.S301}/inspected`, {
+        clientKey: randomUUID(),
+        expectedVersion: afterClean.version,
+      });
+      expect(ins.status, JSON.stringify(ins.body)).toBe(200);
     }
 
     // 在 S301 开房派给 12 号
