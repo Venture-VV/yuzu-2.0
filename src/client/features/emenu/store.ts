@@ -95,6 +95,33 @@ export function saveState(state: Omit<SavedState, 'touchedAt'> | null) {
 
 export const lastTable = () => read<string>(TABLE_KEY) ?? '';
 
+/**
+ * 平板开台、选桌页清台的「结果待确认」（第 E3 批第三步，#634 审查 P1）：发之前先把操作编号与原请求存在平板上、读回核对，
+ * 存不了就不发；没回话再试用存着的这一份原样重提（不按改过的表单重拼）。10 分钟以上的不再拿来重提（桌上可能已经换了一拨客人）
+ */
+export interface DeskOp {
+  key: string;
+  tableId: number;
+  body: Record<string, unknown>;
+  at: number;
+}
+const OPEN_OP_KEY = 'yuzu.emenu.open.v1';
+const CLEAR_OP_KEY = 'yuzu.emenu.clear.v1';
+const DESK_OP_MS = 10 * 60_000;
+const opKeyOf = (kind: 'open' | 'clear') => (kind === 'open' ? OPEN_OP_KEY : CLEAR_OP_KEY);
+export function loadDeskOp(kind: 'open' | 'clear', tableId: number): DeskOp | null {
+  const op = read<DeskOp>(opKeyOf(kind));
+  if (!op || op.tableId !== tableId || typeof op.key !== 'string' || Date.now() - (op.at ?? 0) > DESK_OP_MS) return null;
+  return op;
+}
+/** 存好并读回核对；存不了返回 false（调用方就不发） */
+export function saveDeskOp(kind: 'open' | 'clear', op: DeskOp): boolean {
+  write(opKeyOf(kind), op);
+  const back = read<DeskOp>(opKeyOf(kind));
+  return !!back && back.key === op.key && JSON.stringify(back.body) === JSON.stringify(op.body);
+}
+export const dropDeskOp = (kind: 'open' | 'clear') => void write(opKeyOf(kind), null);
+
 /** 平板开台（第 E3 批）：这台平板这一餐选的菜单、选桌页上次点的分区 */
 export interface DeskState {
   menuId: number | null;

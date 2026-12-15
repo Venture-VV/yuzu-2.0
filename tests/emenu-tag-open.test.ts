@@ -40,7 +40,9 @@ const open = (name: string, o: { tag?: string; guests?: number; key?: string } =
     tagCode: o.tag ?? '',
     guests: o.guests ?? 3,
   });
-const clear = (name: string, o: { key?: string; pin?: string } = {}) => api(ctx.app, pad, 'POST', `/api/emenu/tables/${table[name]}/clear`, { clientKey: o.key ?? randomUUID(), pin: o.pin ?? pin });
+/** 清台：确认时看到的那次开台（不给就用这张桌现在开着的那次） */
+const clear = async (name: string, o: { key?: string; pin?: string; sessionId?: number } = {}) =>
+  api(ctx.app, pad, 'POST', `/api/emenu/tables/${table[name]}/clear`, { clientKey: o.key ?? randomUUID(), pin: o.pin ?? pin, sessionId: o.sessionId ?? (await sessionOf(name)).id });
 const board = async () => Object.fromEntries((await api<TabletTables>(ctx.app, pad, 'GET', `/api/emenu/tables?menu=${all.id}`)).body.tables.map((t) => [t.name, t]));
 const sessionOf = async (name: string) =>
   (
@@ -175,7 +177,7 @@ describe('清台、待清台（MU21）', () => {
       payments: preview.totalAmount > 0 ? [{ method: 'cash', amount: preview.totalAmount }] : [],
     });
     expect(paid.status, JSON.stringify(paid.body)).toBe(200);
-    expect((await board()).A2).toMatchObject({ state: 'dirty', tablet: true });
+    expect((await board()).A2).toMatchObject({ state: 'dirty', tablet: true, sessionId: (await sessionOf('A2')).id });
     expect(code(await api(ctx.app, pad, 'POST', `/api/emenu/tables/${table.A2}/resume`, { pin }))).toBe('TABLE_NOT_DINING');
   });
   it('清台要点单密码；清了撤掉这次开台（桌台账单一起撤），桌空出来能再开；原样重提先查回，不再核对密码', async () => {
@@ -190,8 +192,12 @@ describe('清台、待清台（MU21）', () => {
     // 原样重提：密码不对也拿回原结果（不再核对会变的东西）
     const replay = await clear('A2', { key, pin: pin === '000000' ? '111111' : '000000' });
     expect(replay.status, JSON.stringify(replay.body)).toBe(200);
-    expect(code(await clear('A2'))).toBe('TABLE_NOT_DINING');
+    expect(code(await clear('A2'))).toBe('TABLE_CHANGED');
     expect((await open('A2', { tag: 'T003' })).status).toBe(200);
+    // #634 审查 P1：拿着上一拨客人那次开台的编号来清（别的平板已经清了、又开给了下一拨），不把新开的清掉
+    const stale = await clear('A2', { sessionId: s.id });
+    expect(code(stale)).toBe('TABLE_CHANGED');
+    expect((await sessionOf('A2')).status).toBe('open');
   });
   it('收银桌台看板的「撤台」也能撤手牌开台（账单是空的；不是自己登记的要店主）', async () => {
     const s = await sessionOf('A1');

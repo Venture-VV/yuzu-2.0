@@ -105,24 +105,30 @@ export async function tabletOpenTable(deps: Deps, tableId: number, raw: unknown,
   };
 }
 
-const ClearInput = z.object({ clientKey: z.uuid('缺少有效的操作编号，请重新清台') });
+const ClearInput = z.object({
+  clientKey: z.uuid('缺少有效的操作编号，请重新清台'),
+  /** 确认时看到的那次开台（选桌页的 sessionId）：清的是它，桌上换了一拨客人的拒绝（#634 审查 P1） */
+  sessionId: z.number('请刷新选桌页后再清台').int().positive('请刷新选桌页后再清台'),
+});
 
 /**
  * 选桌页清台（MU21）：撤掉这张桌开着的手牌开台（桌台账单是空的，菜在手牌上）。服务员凭点单密码（路由里核对）。
  * 同一个编号原样重提拿回原结果。自助桌的清台照旧在收银桌台页（没上的菜要先处理，buffet-tables.ts）
  */
 export async function tabletClearTable(deps: Deps, tableId: number, raw: unknown, ctx: OpContext, authorize: () => Promise<Actor>): Promise<{ tableName: string }> {
-  const { clientKey: key } = parse(ClearInput, raw);
-  const requestHash = hashRequest({ action: 'tablet_clear', tableId });
+  const { clientKey: key, sessionId } = parse(ClearInput, raw);
+  const requestHash = hashRequest({ action: 'tablet_clear', tableId, sessionId });
   const run = await runIdempotent(deps, { key, opType: 'table_state', requestHash }, async (tx) => {
     await setTxTimeouts(tx);
     const at = ctx.at ?? new Date();
     // 点单密码只在第一次核对：同一编号原样重提先查回（runIdempotent），不再核对会变的东西（改了密码也拿回原结果）
     const waiter = await authorize();
     const t = await lockTableForOpen(tx, tableId);
-    const [s] = await tx<{ id: number; sessionNo: string; billId: number }[]>`
-      SELECT id, session_no, bill_id FROM table_sessions WHERE table_id = ${t.id} AND status = 'open' AND kind = 'tag' ORDER BY id LIMIT 1 FOR UPDATE`;
-    if (!s) throw conflict('TABLE_NOT_DINING', `桌「${t.name}」没有平板手牌开的台，不用清；自助桌、收银开的台在收银桌台页清台`);
+    // 只清确认时看到的那一次开台：别的平板刚清了、又给下一拨客人开了，不能把新开的清掉
+    const [s] = await tx<{ id: number; sessionNo: string; billId: number; tableId: number; status: string; kind: string }[]>`
+      SELECT id, session_no, bill_id, table_id, status, kind FROM table_sessions WHERE id = ${sessionId} AND store_id = ${currentStoreId()} FOR UPDATE`;
+    if (!s || Number(s.tableId) !== t.id || s.kind !== 'tag') throw conflict('TABLE_NOT_DINING', `桌「${t.name}」没有这次平板手牌开的台，请刷新选桌页；自助桌、收银开的台在收银桌台页清台`);
+    if (s.status !== 'open') throw conflict('TABLE_CHANGED', `桌「${t.name}」的这拨客人已经清台了，请刷新选桌页`);
     const [bill] = await tx<{ lineCount: number }[]>`SELECT line_count FROM bills WHERE id = ${s.billId} FOR UPDATE`;
     if (bill!.lineCount > 0) throw conflict('BILL_UNSETTLED', `桌「${t.name}」的桌台账单上有消费，请到收银台处理`);
     await tx`UPDATE bills SET status = 'cancelled', closed_at = ${at} WHERE id = ${s.billId}`;

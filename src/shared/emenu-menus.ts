@@ -138,8 +138,9 @@ export interface TabletTable {
   tags: string[];
   since: string | null;
   orders: number;
-  /** 平板手牌开的台（第 E3 批第三步）：选桌页能清台 */
+  /** 平板手牌开的台（第 E3 批第三步）：选桌页能清台；清台带着这次开台的编号（换了一拨客人的拒绝） */
   tablet?: boolean;
+  sessionId?: number;
 }
 export interface TabletTables {
   menuId: number;

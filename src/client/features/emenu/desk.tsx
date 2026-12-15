@@ -14,7 +14,7 @@ import { useLivePoll } from '../../lib/livePoll';
 import { cn, uuid } from '../../lib/utils';
 import { Dialog } from '../../components/Overlay';
 import { LoadFailed } from '../../components/LoadFailed';
-import { loadDesk, saveDesk } from './store';
+import { dropDeskOp, loadDesk, loadDeskOp, saveDesk, saveDeskOp, type DeskOp } from './store';
 
 /** 选桌页多久没人动自动锁（MU9） */
 export const DESK_LOCK_MS = 60_000;
@@ -280,13 +280,22 @@ function TablePicker({
     setBusy(true);
     setError(null);
     try {
-      // 同一个编号：没回话再点一次「清台」，门店系统拿回原结果
-      await api.post(`/api/emenu/tables/${toClear.table.id}/clear`, { clientKey: toClear.key, pin: pin() ?? '' });
+      // 结果待确认（#634 审查 P1）：先把编号与这次开台存在平板上、读回核对，存不了不发；没回话再点一次原样重提
+      const op: DeskOp = { key: toClear.key, tableId: toClear.table.id, body: { sessionId: toClear.table.sessionId }, at: Date.now() };
+      if (!saveDeskOp('clear', op)) {
+        setError('平板存不了待确认的清台记录，请检查平板的存储空间后再试');
+        return;
+      }
+      await api.post(`/api/emenu/tables/${toClear.table.id}/clear`, { clientKey: op.key, ...op.body, pin: pin() ?? '' });
+      dropDeskOp('clear');
       setToClear(null);
       setClearing(false);
     } catch (e) {
       setError(isRejected(e) ? errorMessage(e) : '没连上门店系统，请再点一次「清台」');
-      if (isRejected(e)) setToClear(null);
+      if (isRejected(e)) {
+        dropDeskOp('clear');
+        setToClear(null);
+      }
     } finally {
       setBusy(false);
       void q.refetch();
@@ -294,7 +303,12 @@ function TablePicker({
   };
   const pick = async (t: TabletTable) => {
     if (busy) return;
-    if (clearing) return t.tablet && t.state !== 'free' ? setToClear({ table: t, key: uuid() }) : undefined;
+    if (clearing) {
+      if (!t.tablet || t.state === 'free') return;
+      // 这张桌、这次开台上一次清台没回话的：用同一个编号（门店系统拿回原结果）
+      const saved = loadDeskOp('clear', t.id);
+      return setToClear({ table: t, key: saved && saved.body.sessionId === t.sessionId ? saved.key : uuid() });
+    }
     if (t.state === 'cashier' || t.state === 'dirty') return;
     if (t.state === 'free') return onPick(t, null);
     // 用餐中：凭解锁时的点单密码向门店系统要这张桌的手牌（列表只露末两位）
