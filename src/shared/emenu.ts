@@ -785,6 +785,8 @@ export interface EmenuPageAdmin {
 
 export interface EmenuCategoryAdmin {
   id: number;
+  /** 属于哪一份菜单（电子菜单第 E2 批，迁移 897）；升级前的服务端没有这一项 */
+  menuId?: number;
   name: string;
   nameEn: string;
   /** 在哪几段供应（8.1.5；空的是全天） */

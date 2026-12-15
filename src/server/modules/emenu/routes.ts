@@ -27,6 +27,8 @@ import {
 } from './admin';
 import { abandonEmenuOrder, checkEmenuTable, emenuGuest, emenuImage, emenuMenu, emenuOpLookup, placeEmenuOrder, saveEmenuImage } from './core';
 import { clearOrderPin, orderPinStatus, resolveWaiter, setOrderPin } from './pins';
+import { copyMenu, createMenu, fillMenu, importMenu, menuWork, menuZones, swapMenuDish, updateMenu } from './menus';
+import { loadMenus, tabletMenuId } from './tablet-menu';
 import { brandFontStatus, readBrandFont } from './fonts';
 import type { BrandFontStatus } from '@shared/emenu-brand-font';
 import { slotVersion } from '../design';
@@ -142,6 +144,24 @@ export function registerEmenuRoutes(app: FastifyInstance, deps: Deps) {
     return img;
   });
   app.post('/api/admin/emenu/draft', { preHandler: manage }, async (req) => generateEmenuDraft(deps, ctxOf(req)));
+  // 电子菜单第 E2 批「菜单」（docs/EMENU_MENUS.md 第 6 节）：菜单的列表与能勾的位置、这份菜单要做的事、新建 / 修改 / 复制、一键导入、待上平板补进、换到图文页
+  app.get('/api/admin/emenu/menus', { preHandler: manage }, async () =>
+    readSnapshot(sql, async (tx) => ({ menus: await loadMenus(tx), zones: await menuZones(tx), tabletMenuId: await tabletMenuId(tx, deps) })),
+  );
+  app.get('/api/admin/emenu/menus/:id/work', { preHandler: manage }, async (req) => readSnapshot(sql, (tx) => menuWork(tx, parse(idParam, req.params).id)));
+  app.post('/api/admin/emenu/menus', { preHandler: manage }, async (req, reply) => {
+    const made = await createMenu(deps, req.body, ctxOf(req));
+    reply.code(201);
+    return made;
+  });
+  app.put('/api/admin/emenu/menus/:id', { preHandler: manage }, async (req) => {
+    await updateMenu(deps, parse(idParam, req.params).id, req.body, ctxOf(req));
+    return { ok: true };
+  });
+  app.post('/api/admin/emenu/menus/:id/copy', { preHandler: manage }, async (req) => copyMenu(deps, parse(idParam, req.params).id, req.body, ctxOf(req)));
+  app.post('/api/admin/emenu/menus/:id/import', { preHandler: manage }, async (req) => importMenu(deps, parse(idParam, req.params).id, req.body, ctxOf(req)));
+  app.post('/api/admin/emenu/menus/:id/fill', { preHandler: manage }, async (req) => fillMenu(deps, parse(idParam, req.params).id, req.body, ctxOf(req)));
+  app.post('/api/admin/emenu/menus/:id/swap', { preHandler: manage }, async (req) => swapMenuDish(deps, parse(idParam, req.params).id, req.body, ctxOf(req)));
   // 「按价目表覆盖」2026-12-13 取消（菜品理顺第 2 批，LS11）：菜名、英文、图片跟着菜品走、价目表切换生效时就照表改了；排版用「待上平板 → 按分类排进去」
   // 英文对照表（8.0.13）的导出、导入 2026-12-13 取消（菜品理顺第 2 批，docs/DISH_UNIFY.md 第 4 节）：英文跟着菜品，在菜品管理里改
 

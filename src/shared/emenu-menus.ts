@@ -1,0 +1,166 @@
+// 电子菜单第 E2 批「菜单」（店主 2026-12-14 确认，docs/EMENU_MENUS.md 第 6、12 节，MU1、MU2、MU5、MU25、MU26、MU35）：
+// 页面与服务端共用的类型与纯函数——
+//   · 一份菜单 = 用在哪几个出餐位置、哪几个出餐时间（餐饮设置的四个餐段）的一套分类与页；
+//   · 一道菜「这份菜单能卖」= SKU 表里它勾的出餐位置与菜单的位置有交集，并且勾的出餐时间与菜单的时间有交集（MU1）；
+//   · 一键导入的排法（MU25）：分类照 SKU 表的先后；每类有主图的排「三菜 · 等宽」（三道一页）在前、没图的排「文字陈列」（十道一页）在后，
+//     名字在平板上占两行的占两个位置；
+//   · 平板现在用哪一份（E3 服务员每餐选菜单之前的过渡做法）：排在最前、启用、管现在这个餐段的那一份；没有管这一段的就用排在最前的那一份。
+
+import { MEAL_PERIOD_KEYS, MEAL_PERIOD_LABELS, type MealPeriod, type MealPeriodKey } from './dining-meals';
+import { DISH_SHEET_ROOMS } from './dish-sheet';
+import { menuNameLines, tabletNameOf } from './dish-media-sheet';
+
+export const EMENU_MENU_MAX_NAME = 16;
+export const EMENU_MENU_MAX_NAME_EN = 32;
+
+export interface EmenuMenuAdmin {
+  id: number;
+  name: string;
+  nameEn: string;
+  /** 出餐位置：分区编号（这家店的分区；删了的读时跳过） */
+  zoneIds: number[];
+  /** 「其他包房」 */
+  rooms: boolean;
+  /** 位置全勾（以后新建的分区也算）：升级时建的「现在的菜单」 */
+  allZones: boolean;
+  /** 出餐时间：早 / 中 / 晚 / 宵夜，至少一个 */
+  periods: MealPeriodKey[];
+  sortOrder: number;
+  active: boolean;
+  version: number;
+}
+
+/** 菜单能勾的出餐位置：这家店在用的分区（不含叫「其他包房」的那一个）+「其他包房」一个勾（与 SKU 表的列一样） */
+export interface EmenuMenuZone {
+  id: number;
+  name: string;
+  buffet: boolean;
+}
+
+export const sortMealPeriods = (list: readonly string[]): MealPeriodKey[] => MEAL_PERIOD_KEYS.filter((k) => list.includes(k));
+
+/** 「3楼自助 · 中、晚」：位置与时间的一句话 */
+export function describeMenu(m: Pick<EmenuMenuAdmin, 'zoneIds' | 'rooms' | 'allZones' | 'periods'>, zones: readonly EmenuMenuZone[]): string {
+  const places = m.allZones ? '全部位置' : [...zones.filter((z) => m.zoneIds.includes(z.id)).map((z) => z.name), ...(m.rooms ? [DISH_SHEET_ROOMS] : [])].join('、') || '没勾位置';
+  const times = m.periods.length === MEAL_PERIOD_KEYS.length ? '全天' : m.periods.map((p) => MEAL_PERIOD_LABELS[p]).join('、');
+  return `${places} · ${times}`;
+}
+
+/** 一道菜在 SKU 表里勾的位置与时间（行的样子，见 @shared/dish-sheet 的 DishSheetRow） */
+export interface MenuFitRow {
+  meals: readonly MealPeriodKey[];
+  /** 勾了的出餐位置（分区名） */
+  zones: readonly string[];
+  rooms: boolean;
+}
+
+/** 这道菜这份菜单能不能卖（MU1）：位置有交集、时间有交集 */
+export function menuSells(m: Pick<EmenuMenuAdmin, 'zoneIds' | 'rooms' | 'allZones' | 'periods'>, zones: readonly EmenuMenuZone[], row: MenuFitRow): boolean {
+  if (!row.meals.some((p) => m.periods.includes(p))) return false;
+  if (m.allZones) return row.zones.length > 0 || row.rooms;
+  const names = new Set(zones.filter((z) => m.zoneIds.includes(z.id)).map((z) => z.name));
+  return row.zones.some((z) => names.has(z)) || (m.rooms && row.rooms);
+}
+
+const inPeriod = (p: Pick<MealPeriod, 'start' | 'end'>, minute: number) => (p.start <= p.end ? minute >= p.start && minute < p.end : minute >= p.start || minute < p.end);
+
+/** 现在是哪个餐段（不看这一段供不供餐、收不收餐费）；不在任何一段为 null */
+export const mealKeyAt = (periods: readonly MealPeriod[], minute: number): MealPeriodKey | null => periods.find((p) => inPeriod(p, minute))?.key ?? null;
+
+/** 平板现在用哪一份菜单（E3 之前）：排在最前、启用、管现在这一段的；都不管这一段的用排在最前的启用的那份；没有启用的为 null */
+export function tabletMenuOf<M extends Pick<EmenuMenuAdmin, 'id' | 'periods' | 'sortOrder' | 'active'>>(menus: readonly M[], now: MealPeriodKey | null): M | null {
+  const live = menus.filter((m) => m.active).sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id);
+  return (now ? live.find((m) => m.periods.includes(now)) : undefined) ?? live[0] ?? null;
+}
+
+// ───────────────────────── 一键导入、补进的排法（MU25） ─────────────────────────
+
+export const IMAGE_PAGE_LAYOUT = 'trio_row' as const;
+export const TEXT_PAGE_LAYOUT = 'list_text' as const;
+export const IMAGE_PAGE_SLOTS = 3;
+export const TEXT_PAGE_SLOTS = 10;
+/** 文字陈列一列 5 行：两行的名字不从一列的最后一行起（免得第二行跑到下一列） */
+export const TEXT_COLUMN_ROWS = 5;
+
+/** 名字在平板上占几行（文字陈列按中文名算；最多两行，再长的照两行排，进「要处理」提醒写短名） */
+export const textRowsOf = (d: { name: string; menuName: string }): 1 | 2 => (menuNameLines(tabletNameOf(d.name, d.menuName)) >= 2 ? 2 : 1);
+
+export interface PlacedDish {
+  dishId: number;
+  /** 有主图（排图文页） */
+  image: boolean;
+  rows: 1 | 2;
+}
+
+/** 排成页：有图的三道一页「三菜 · 等宽」在前，没图的「文字陈列」在后（两行的名字占两个位置，后一个位置空着） */
+export function layOutPages(dishes: readonly PlacedDish[]): { layout: typeof IMAGE_PAGE_LAYOUT | typeof TEXT_PAGE_LAYOUT; dishIds: (number | null)[] }[] {
+  const pages: { layout: typeof IMAGE_PAGE_LAYOUT | typeof TEXT_PAGE_LAYOUT; dishIds: (number | null)[] }[] = [];
+  const withImage = dishes.filter((d) => d.image);
+  for (let i = 0; i < withImage.length; i += IMAGE_PAGE_SLOTS) pages.push({ layout: IMAGE_PAGE_LAYOUT, dishIds: withImage.slice(i, i + IMAGE_PAGE_SLOTS).map((d) => d.dishId) });
+  let cur: (number | null)[] = [];
+  const flush = () => {
+    while (cur.length && cur.at(-1) === null) cur.pop();
+    if (cur.length) pages.push({ layout: TEXT_PAGE_LAYOUT, dishIds: cur });
+    cur = [];
+  };
+  for (const d of dishes.filter((x) => !x.image)) {
+    if (d.rows === 2) {
+      // 不从一列的最后一行起：空一格挪到下一列（或下一页）
+      if (cur.length % TEXT_COLUMN_ROWS === TEXT_COLUMN_ROWS - 1) cur.push(null);
+      if (cur.length + 2 > TEXT_PAGE_SLOTS) flush();
+      cur.push(d.dishId, null);
+    } else {
+      if (cur.length + 1 > TEXT_PAGE_SLOTS) flush();
+      cur.push(d.dishId);
+    }
+    if (cur.length >= TEXT_PAGE_SLOTS) flush();
+  }
+  flush();
+  return pages;
+}
+
+// ───────────────────────── 待上平板、要处理（MU5、MU26） ─────────────────────────
+
+/** SKU 表里这份菜单能卖、还没在这份菜单任何一页上的菜 */
+export interface MenuPendingDish {
+  itemId: number;
+  name: string;
+  /** SKU 表的分类（补进去接到同名分类后面，没有就照它建） */
+  group: string;
+  image: boolean;
+  /** 英文还缺的（不空的不能补进，灰着写「缺英文：去补」，MU13） */
+  englishGaps: string[];
+}
+
+export type MenuTodoKind = 'english' | 'swap' | 'long' | 'unsellable' | 'legacy';
+
+export interface MenuTodo {
+  kind: MenuTodoKind;
+  itemId: number | null;
+  /** 菜名或分类名 */
+  name: string;
+  /** 给人看的一句：「缺英文名、介绍英文」「有图了，还在文字页」 */
+  detail: string;
+  /** legacy：以前按价目表「板块·分类」建的分类编号（设计师确认后停用） */
+  categoryId?: number;
+}
+
+export const MENU_TODO_LABELS: Record<MenuTodoKind, string> = {
+  english: '英文不齐（平板英文模式下缺的那项不显示）',
+  swap: '有图了，还在文字页',
+  long: '名字两行放不下',
+  unsellable: 'SKU 表改了，这份菜单哪里都不能卖（平板上已不显示）',
+  legacy: '以前「待上平板」按价目表建的「板块·分类」',
+};
+
+export interface MenuWork {
+  menuId: number;
+  /** 一键导入能导的（英文齐的，MU13）与英文不齐、导不进的道数（只在空菜单上有意义） */
+  importable: number;
+  blocked: number;
+  pending: MenuPendingDish[];
+  todos: MenuTodo[];
+}
+
+/** 以前按价目表「板块·分类」建的分类名（「午餐·面食」），MU35：不自动删，标出来让设计师确认 */
+export const isLegacySectionCategory = (name: string): boolean => /^(早餐|午餐|晚餐|夜宵|水吧|果吧|零点)·/.test(name);

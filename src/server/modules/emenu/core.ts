@@ -78,6 +78,7 @@ import { currentStoreId } from '../../lib/store-context';
 import { studioPublishedRef } from '../studio/published';
 import { activeBuffetAreas, sessionKindFor } from '../buffet-tables';
 import { assertDishLocations, sheetRulesOn } from '../dish-locations';
+import { tabletMenuId } from './tablet-menu';
 import { assertZoneCategories, tableZoneOf } from '../menu-rules';
 import { assertNotParked, assertSessionOpen, assertTablesEnabled, lockSessions, lockTableForOpen, openSessionTx, postSessionLinesTx } from '../tables';
 import { assertTableUsable } from '../tables-v8115';
@@ -368,10 +369,12 @@ export async function emenuMenu(db: Db, deps: Deps, view?: EmenuMenuView, actor?
   const rules = await loadEmenuRules(db);
   const diningOn = (await loadDiningRules(db)).enabled;
   const minute = minuteOfDay(now, deps.config.timezone);
+  // 电子菜单第 E2 批（docs/EMENU_MENUS.md 第 6 节）：只看平板现在用的那一份菜单（E3 服务员每餐选菜单之前：排在最前、管现在这一段的）
+  const menuId = (await tabletMenuId(db, deps, now)) ?? 0;
   const cats = await db<{ id: number; name: string; nameEn: string; periods: string[]; startMinute: number | null; endMinute: number | null }[]>`
-    SELECT id, name, name_en, periods, start_minute, end_minute FROM emenu_categories WHERE active ORDER BY sort_order, id`;
+    SELECT id, name, name_en, periods, start_minute, end_minute FROM emenu_categories WHERE active AND menu_id = ${menuId} ORDER BY sort_order, id`;
   const pages = await db<{ id: number; categoryId: number; layout: EmenuLayout; title: string; titleEn: string; crops: EmenuCrops | null }[]>`
-    SELECT p.id, p.category_id, p.layout, p.title, p.title_en, p.crops FROM emenu_pages p JOIN emenu_categories c ON c.id = p.category_id AND c.active
+    SELECT p.id, p.category_id, p.layout, p.title, p.title_en, p.crops FROM emenu_pages p JOIN emenu_categories c ON c.id = p.category_id AND c.active AND c.menu_id = ${menuId}
     ORDER BY p.category_id, p.sort_no`;
   const slots = pages.length
     ? await db<{ pageId: number; slotNo: number; dishId: number }[]>`
@@ -607,13 +610,13 @@ const tagRequired = (tableName: string) => unprocessable('TAG_REQUIRED', `桌 ${
  * 而且所在的分类里至少有一个现在供应——在现在这一段（8.1.5，没勾时段的是全天）并且在另外限定的时间里
  * （DC9、PP3：页面可能还没刷新，门店系统按下单这一刻再核对一次）
  */
-async function assertOnMenuNow(tx: Tx, itemIds: number[], minute: number, periods: EmenuRules['periods']) {
+async function assertOnMenuNow(tx: Tx, itemIds: number[], minute: number, periods: EmenuRules['periods'], menuId: number) {
   const now = periodAt(periods, minute).key;
   const rows = await tx<{ itemId: number; name: string; dishActive: boolean | null; windows: { start: number | null; end: number | null; periods: string[] }[] | null }[]>`
     SELECT i.id AS item_id, i.name, d.active AS dish_active,
            (SELECT json_agg(json_build_object('start', c.start_minute, 'end', c.end_minute, 'periods', c.periods))
             FROM emenu_categories c
-            WHERE c.active AND EXISTS (SELECT 1 FROM emenu_pages p JOIN emenu_page_dishes pd ON pd.page_id = p.id WHERE p.category_id = c.id AND pd.dish_id = d.id)) AS windows
+            WHERE c.active AND c.menu_id = ${menuId} AND EXISTS (SELECT 1 FROM emenu_pages p JOIN emenu_page_dishes pd ON pd.page_id = p.id WHERE p.category_id = c.id AND pd.dish_id = d.id)) AS windows
     FROM service_items i LEFT JOIN emenu_dish_specs sp ON sp.item_id = i.id LEFT JOIN emenu_dishes d ON d.id = sp.dish_id
     WHERE i.id IN ${tx(itemIds)}`;
   for (const id of itemIds) {
@@ -721,6 +724,7 @@ export async function placeEmenuOrder(deps: Deps, raw: unknown, device: Actor, s
       input.lines.filter((l) => l.addonOf === undefined).map((l) => l.itemId),
       minuteOfDay(at, deps.config.timezone),
       rules.periods,
+      (await tabletMenuId(tx, deps, at)) ?? 0,
     );
     // 8.1.17（BW3）：按出品口核对下单权限，与点单页同一个函数——这台平板的岗位（「点餐平板」默认三处都有）；
     // 开着「点单密码」时输密码确认的服务员是经办人，也要能在那一处下单（与他在点单页下单一样）
@@ -839,6 +843,7 @@ async function placeTableOrder(
       input.lines.filter((l) => l.addonOf === undefined).map((l) => l.itemId),
       minuteOfDay(placedAt ?? at, deps.config.timezone),
       rules.periods,
+      (await tabletMenuId(tx, deps, placedAt ?? at)) ?? 0,
     );
     await assertTabletOutlets(tx, device, itemIds, 'tablet');
     if (waiter.id !== device.id) await assertTabletOutlets(tx, waiter, itemIds, 'waiter');
