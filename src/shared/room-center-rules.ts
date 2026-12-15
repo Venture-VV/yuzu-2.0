@@ -92,7 +92,7 @@ export interface RoomCenterRules {
   itemCategories: Record<string, string[]>;
   /**
    * 店主 2026-12-15 需求 2：今日过夜标准（分）。退房、收银台结账时把这间房客人的按摩（照按摩礼遇的口径，打折、改价以后的）加起来，
-   * 到了这个数前厅可以免这间房的房费（「免房费（已达过夜标准）」），没到不能免。0 = 没设，一律不能免（docs/CRM_ROOM_FLOW.md 第 55 节，RF85）
+   * 到了这个数前厅可以免这间房的房费（「免房费（已达过夜标准）」），没到不能免。0 = 没设，一律不能免（docs/CRM_ROOM_FLOW.md 第 56 节，RF91）
    */
   overnightStandard: number;
 }

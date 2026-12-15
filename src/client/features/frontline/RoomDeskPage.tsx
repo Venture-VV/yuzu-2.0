@@ -32,6 +32,7 @@ import { matchesQuery, normalizeQuery } from '@shared/pinyin-initials';
 import type { RoomOrderOutlet } from '@shared/room-orders';
 import { ROOM_STATUS_LABELS, type RoomCard as Room, type RoomCenterBoard, type RoomGuestLookup, type RoomGuestView, type RoomSellerLookup, type RoomTagAlert } from '@shared/room-center';
 import { normalizeTagCode } from '@shared/frontdesk';
+import { toHalfWidth } from '@shared/halfwidth';
 import { MAX_ROOM_TIMELINE_DAYS } from '@shared/rooms';
 import { api, ApiError, errorMessage, isRejected } from '../../lib/api';
 import { useCatalog } from '../../lib/queries';
@@ -376,7 +377,9 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
   };
 
   /** 输入框里的一样东西：手牌、房号、技师、项目都查一遍；只对上一个直接用，对上不止一个就地问（需求方 2026-11-30 定） */
-  const take = async (tok: string): Promise<boolean> => {
+  const take = async (input: string): Promise<boolean> => {
+    // 门店电脑的中文输入法开着全角时敲出来的「Ｆ３０３」「＃０１２」（店主 2026-12-15 真机）：房号、工号、项目都先按半角认（手牌本来就按半角认）
+    const tok = toHalfWidth(input);
     const q = normalizeQuery(tok);
     const up = tok.toUpperCase();
     type Hit = { kind: '手牌' | '房间' | '客人' | '技师' | '项目'; label: string; sub?: string; run: () => void | Promise<void> };
@@ -397,7 +400,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
         tagErr = e;
       }
     }
-    const exact = (x: Room) => x.code.toUpperCase() === up || x.name === tok;
+    const exact = (x: Room) => x.code.toUpperCase() === up || x.name === tok || x.name === input;
     for (const r of rooms.filter(exact))
       hits.push({
         kind: '房间',
@@ -455,6 +458,15 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
     if (!hits.length) {
       if (tagErr) {
         fail(`手牌 ${normalizeTagCode(tok)}`, tagErr);
+        return false;
+      }
+      // 像手牌、却没有「钟房派钟」（康美部的账户，店主 2026-12-15）：这里不按手牌查客人、不开单，别只说「没有找到」
+      if (!dispatcher && tagLike(tok)) {
+        toast({
+          tone: 'error',
+          title: `手牌 ${normalizeTagCode(tok)} 不在哪间房里；这里按手牌开单要有「钟房派钟」`,
+          body: can('room.arrange') && can('frontdesk.operate') ? '要给客人安排项目、出单，点左边「项目安排」刷手牌' : '请钟房或前台开单',
+        });
         return false;
       }
       // 价目里有、却不是「需要技师的项目」的（S2 流程测试 #1）：说清为什么找不到、去哪配，不只说「没有找到」

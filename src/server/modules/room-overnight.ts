@@ -1,4 +1,4 @@
-// 店主 2026-12-15 需求 2：过夜标准与免房费（docs/CRM_ROOM_FLOW.md 第 55 节，判断在 @shared/room-overnight）。
+// 店主 2026-12-15 需求 2：过夜标准与免房费（docs/CRM_ROOM_FLOW.md 第 56 节，判断在 @shared/room-overnight）。
 // 房态退房（room-center-ops.ts）与收银台免房费（frontdesk/room-fee-waive.ts）共用：这间房这一段客人的按摩合计、免房费记成房费那一行的单项折扣。
 // 只读的在只读事务或结账事务里调；写的在调用方的锁里（来访 → 账单 → 明细，docs/LOCKING.md 第 1 节），这里不另加锁。
 
@@ -13,7 +13,7 @@ import { roomSegmentOf } from './room-center-fees';
 
 /**
  * 这间房这一段（与这几张登记单时间上连着的，同房加人里先走了的也算）客人的按摩合计（分）：照按摩礼遇的口径，
- * 他们账单上价目表按摩那几个板块的明细，打折、改价以后的（待确认 RF86：按一间房合计，不分是不是在这间房里做的）
+ * 他们账单上价目表按摩那几个板块的明细，打折、改价以后的（待确认 RF92：按一间房合计，不分是不是在这间房里做的）
  */
 export async function roomMassageOf(db: Db, spaceId: number, regIds: readonly number[]): Promise<number> {
   if (regIds.length === 0) return 0;

@@ -3,7 +3,7 @@
 //   不加入自动排房的房间（需求 10）——敲房号，顿号分开；
 //   按导入的房间价格结房费（店主追加第 2、3 条）——开不开、超时宽限几分钟。默认值都是「待确认」（PENDING_DECISIONS RF42、RF43、RF45）。
 // 店主 2026-12-14 加一项：清洁完成以后要查房（待清 → 待查 → 空闲，第 50 节，RF65）。
-// 店主 2026-12-15 需求 2：今日过夜标准（按摩满多少前厅可以免房费，第 55 节，RF85）。
+// 店主 2026-12-15 需求 2：今日过夜标准（按摩满多少前厅可以免房费，第 56 节，RF91）。
 
 import type { RoomCategoriesAdmin } from '@shared/room-center';
 import type { RoomCenterRules } from '@shared/room-center-rules';

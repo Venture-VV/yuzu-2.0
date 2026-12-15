@@ -402,6 +402,7 @@ export function RoomArrangePage() {
               onSeller={(seller) => patch(r.id, { seller })}
               sellerFallback={sellerFallback}
               onNight={(overnight) => patch(r.id, { overnight })}
+              canSlip={!board.statusOnly}
               onPhotos={(photos) => patch(r.id, { photos })}
               onSlipBusy={(busy) =>
                 setSlipBusy((cur) => {

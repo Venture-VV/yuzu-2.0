@@ -369,7 +369,9 @@ function PagesTab({ data: all, apply, menuId: picked, onMenu, onOpenMenus }: { d
   const toast = useToast();
   // 电子菜单第 E2 批：分类属于一份菜单，这里只排选中的那一份（没选过用平板现在用的；升级前的服务端分类没有 menuId，全列）
   const menusQ = useEmenuMenus();
-  const wantedMenu = picked ?? menusQ.data?.tabletMenuId ?? menusQ.data?.menus[0]?.id ?? null;
+  // 没选过：平板现在用的 → 排在最前的启用的；一份启用的都没有时不默认选停用的（新建分类不带菜单，服务端开回或建「现在的菜单」，
+  // 免得分类建进停用的菜单、平板看不到——SKU 表会话在 #607 的浏览器验收里发现）
+  const wantedMenu = picked ?? menusQ.data?.tabletMenuId ?? menusQ.data?.menus.find((m) => m.active)?.id ?? null;
   // 手上有没保存的版面时不换菜单（#603 审查 P1：换了菜单这个分类就不在列表里了，草稿会被丢掉）：先保存或放弃，再换
   const shownMenu = useRef<number | null>(wantedMenu);
   const dirtyNow = useRef(false);
