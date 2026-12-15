@@ -181,7 +181,8 @@ export function EmenuPage() {
   // 选桌页锁着（MU9）：刚打开、客人页没人动回来的都锁；服务员输过点单密码下完单交回来的不锁
   const [deskLocked, setDeskLocked] = useState(true);
   // 空桌交给客人：欢迎页填手牌、人数时，这张桌按哪一份菜单、从几点交出去（下单带回去核对）
-  const handed = useRef<{ menuId: number; since: string } | null>(null);
+  // openKey：开台的操作编号（第 E3 批第三步）——开台没回话、客人再点一次用同一个编号，门店系统拿回原台、不开两次
+  const handed = useRef<{ menuId: number; since: string; tableId: number; tableName: string; openKey: string } | null>(null);
 
   const [phase, setPhase] = useState<'desk' | 'start' | 'input' | 'menu'>(saved ? 'menu' : 'start');
   const [session, setSession] = useState<TableSession | null>(saved?.session ?? null);
@@ -938,7 +939,7 @@ export function EmenuPage() {
       }
     }
     rememberTable(t.name);
-    handed.current = { menuId, since };
+    handed.current = { menuId, since, tableId: t.id, tableName: t.name, openKey: uuid() };
     setPhase('start');
   };
   const inMenu = phase === 'menu' && !!session;
@@ -1039,9 +1040,19 @@ export function EmenuPage() {
               offline={offlineMode}
               onStart={() => setPhase('input')}
               onCancel={() => setPhase('start')}
-              onReady={(s, g) => {
-                qc.setQueryData(guestKeyOf(g), g);
+              onReady={async (s, g) => {
                 const h = handed.current;
+                if (h) {
+                  // 平板开台（第 E3 批第三步，MU18）：客人输好手牌、人数，门店系统核对通过的这一刻才开台
+                  if (s.tableName.trim().toLowerCase() !== h.tableName.trim().toLowerCase()) return say(`请在服务员选的桌 ${h.tableName} 点餐`);
+                  try {
+                    await api.post(`/api/emenu/tables/${h.tableId}/open`, { clientKey: h.openKey, menuId: h.menuId, visitId: s.visitId, tagCode: s.tagCode, guests: s.guests });
+                  } catch (e) {
+                    // 没回话（超时、断网）的：开台可能已经成了，客人再点一次用同一个编号拿回原台
+                    return say(isRejected(e) ? errorMessage(e) : '没连上门店系统，请再点一次「开始点餐」');
+                  }
+                }
+                qc.setQueryData(guestKeyOf(g), g);
                 setSession(h ? { ...s, menuId: h.menuId, menuSince: h.since } : s);
                 setCart([]);
                 setRemark(EMPTY_REMARK);

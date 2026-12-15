@@ -88,6 +88,7 @@ const TABLES: TabletTables = {
     { id: 2, name: 'A2', group: 'A', state: 'dining', ...free, guests: 3, tags: ['··61'], since: new Date().toISOString(), orders: 1 },
     { id: 3, name: 'B1', group: 'B', state: 'cashier', ...free, guests: 2 },
     { id: 4, name: '8号', group: '其他', state: 'free', ...free },
+    { id: 5, name: 'A3', group: 'A', state: 'dirty', ...free, guests: 2, tags: ['··62'], tablet: true },
   ],
 };
 
@@ -98,6 +99,8 @@ test('平板开台：解锁、选菜单、选桌、交给客人、下单带着�
   const menuUrls: string[] = [];
   const orders: EmenuOrderBody[] = [];
   const pins: string[] = [];
+  const opens: Record<string, unknown>[] = [];
+  const clears: Record<string, unknown>[] = [];
   try {
     await page.goto('/login');
     await page.fill('#username', 'linlan');
@@ -118,6 +121,14 @@ test('平板开台：解锁、选菜单、选桌、交给客人、下单带着�
         const pin = (request.postDataJSON() as { pin: string }).pin;
         pins.push(pin);
         return pin === PIN ? route.fulfill({ json: { ok: true, displayName: '服务员' } }) : route.fulfill({ status: 403, json: { error: { code: 'PIN_INVALID', message: '点单密码不正确' } } });
+      }
+      if (url.pathname === '/api/emenu/tables/1/open') {
+        opens.push(request.postDataJSON() as Record<string, unknown>);
+        return route.fulfill({ json: { sessionId: 99, tableName: 'A1', guests: 2, buffet: false, tag: { visitId: 1, code: 'A8060' } } });
+      }
+      if (url.pathname === '/api/emenu/tables/5/clear') {
+        clears.push(request.postDataJSON() as Record<string, unknown>);
+        return route.fulfill({ json: { tableName: 'A3' } });
       }
       if (url.pathname === '/api/emenu/tables/2/resume') {
         pins.push((request.postDataJSON() as { pin: string }).pin);
@@ -183,6 +194,9 @@ test('平板开台：解锁、选菜单、选桌、交给客人、下单带着�
     await page.getByTestId('emenu-ask-go').click();
     await expect(page.getByTestId('emenu-header')).toBeVisible();
     expect(menuUrls.at(-1)).toBe('?menu=7');
+    // 门店系统核对通过的这一刻才开台（第 E3 批第三步，MU18）：带着选的菜单、手牌、人数
+    expect(opens).toHaveLength(1);
+    expect(opens[0]).toMatchObject({ menuId: 7, visitId: 1, tagCode: 'A8060', guests: 2 });
 
     // ⑤ 点一道、下单：单上带着菜单与交出去的时刻 → 回到选桌页（锁着）
     await page.getByTestId('emenu-add-1').first().click();
@@ -207,6 +221,19 @@ test('平板开台：解锁、选菜单、选桌、交给客人、下单带着�
     await page.getByTestId('emenu-confirm-go').click();
     await expect(page.getByTestId('emenu-success')).toBeVisible();
     expect(orders[1]).toMatchObject({ tableName: 'A2', visitId: 21, tagCode: 'A8061', guests: 3, menuId: 7 });
+
+    // ⑦ 清台（MU21）：待清台的 A3 平常点不了；点「清台」再点 A3、确认 → 带着点单密码清掉
+    await expect(page.getByTestId('emenu-desk-locked')).toBeVisible({ timeout: 10_000 });
+    await unlock();
+    await expect(page.getByTestId('emenu-desk-table-A3')).toBeDisabled();
+    await expect(page.getByTestId('emenu-desk-table-A3')).toContainText('待清台');
+    await page.getByTestId('emenu-desk-clear-mode').click();
+    await expect(page.getByTestId('emenu-desk-table-A1')).toBeDisabled();
+    await page.getByTestId('emenu-desk-table-A3').click();
+    await page.getByTestId('emenu-desk-clear-ok').click();
+    await expect.poll(() => clears.length).toBe(1);
+    expect(clears[0]).toMatchObject({ pin: PIN });
+    expect(String(clears[0]!.clientKey)).toMatch(/^[0-9a-f-]{36}$/);
   } finally {
     await ctx.close();
   }
