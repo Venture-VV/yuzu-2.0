@@ -18,22 +18,10 @@ import { moveBefore, undoQueueMove } from './clockroom-queue';
 import { parseRollMode, shiftRoll, shiftRollView, signInAll } from './clockroom-roll';
 import { clockEvents } from './clockroom-events';
 import { changeSessionItem } from './clockroom-change';
+import { extensionLine } from './clockroom-extend';
 import { setLeaveDays } from './technician-leave-return';
 import { settleQuietly } from './room-waits';
-import {
-  assignLine,
-  changeState,
-  clockroomBoard,
-  clockSpaces,
-  DispatchInput,
-  ExtendInput,
-  extensionLine,
-  finishSession,
-  setSessionSpace,
-  startSession,
-  transferSession,
-  voidSession,
-} from './clockroom';
+import { assignLine, changeState, clockroomBoard, clockSpaces, DispatchInput, ExtendInput, finishSession, setSessionSpace, startSession, transferSession, voidSession } from './clockroom';
 
 /**
  * 只为「项目安排」出单来看钟房的（康美部，店主 2026-12-15「只开项目安排」）：只留排技师要的——技师名册、状态与排位、技师与钟房的规则；

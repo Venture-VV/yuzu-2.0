@@ -4,17 +4,7 @@ import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ExternalLink, X } from 'lucide-react';
 import { Link } from 'react-router';
-import {
-  categoryPath,
-  PRODUCT_CHANGE_LABELS,
-  PRODUCT_NOTE_MAX,
-  PRODUCT_SOURCE_LABELS,
-  TIER_SUFFIX,
-  tierSkuCode,
-  type LibraryCategory,
-  type LibraryProduct,
-  type ProductChange,
-} from '@shared/product-library';
+import { categoryPath, PRODUCT_CHANGE_LABELS, PRODUCT_NOTE_MAX, PRODUCT_SOURCE_LABELS, productCodeRows, type LibraryCategory, type LibraryProduct, type ProductChange } from '@shared/product-library';
 import { formatYuan } from '@shared/money';
 import { api, ApiError } from '../../lib/api';
 import { formatDateTime } from '../../lib/utils';
@@ -38,6 +28,8 @@ export function ProductSheet({ product, categories, onClose, onFile }: { product
   const qc = useQueryClient();
   const refresh = useLibraryRefresh();
   const [note, setNote] = useState(product.note);
+  /** 分档编码（几档价各一个；双钟项目多出加单钟的 -4、-5，店主 2026-12-15） */
+  const codeRows = productCodeRows(product);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const changes = useQuery({
@@ -121,18 +113,19 @@ export function ProductSheet({ product, categories, onClose, onFile }: { product
             </Fact>
           )}
         </dl>
-        {product.skuCode && product.prices.length > 1 && (
+        {codeRows.length > 1 && (
           <section>
             <h3 className="text-[13px] font-bold text-ink-2">分档编码</h3>
-            <ul className="mt-1.5 divide-y divide-line rounded-lg border border-line">
-              {product.prices.map((t) => (
-                <li key={t.tier} className="flex items-center gap-3 px-3 py-2 text-[13px]">
-                  <span className="num font-bold text-ink">{t.tier in TIER_SUFFIX ? tierSkuCode(product.skuCode!, t.tier as keyof typeof TIER_SUFFIX) : product.skuCode}</span>
+            <ul className="mt-1.5 divide-y divide-line rounded-lg border border-line" data-testid="product-sheet-codes">
+              {codeRows.map((t) => (
+                <li key={t.code} className="flex items-center gap-3 px-3 py-2 text-[13px]">
+                  <span className="num font-bold text-ink">{t.code}</span>
                   <span className="text-ink-2">{t.label}</span>
                   <span className="num ml-auto text-ink">{formatYuan(t.cents)}</span>
                 </li>
               ))}
             </ul>
+            {product.clock === 'double' && <p className="mt-1 text-[12px] text-ink-3">双钟项目：加单钟是半个项目，按这一档价格的一半</p>}
           </section>
         )}
         <div className="flex flex-wrap gap-2">

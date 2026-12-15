@@ -433,6 +433,7 @@ const sessionView = (s: SessionFact): RoomSessionView => ({
   endedAt: s.endedAt,
   amount: s.amount,
   unitPrice: s.unitPrice,
+  tier: s.tier,
   needsTagCheck: s.needsTagCheck,
 });
 

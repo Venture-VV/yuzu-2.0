@@ -23,6 +23,8 @@ import {
   skuCode,
   skuPrefixOf,
   tierSkuCode,
+  halfClockSkuCode,
+  productCodeRows,
   type ProductFacts,
 } from '@shared/product-library';
 
@@ -98,6 +100,32 @@ describe('编码', () => {
     expect('AM-01').not.toMatch(SKU_CODE_RE);
     expect(childCategoryCode('AM-01', 2)).toBe('AM-01-02');
     expect(otherCategoryCode('SP')).toBe('SP-99');
+  });
+
+  it('加单钟编码（店主 2026-12-15）：双钟项目专业 -4、资深 -5，价格按这一档的一半；单钟项目、非技师商品没有', () => {
+    expect(halfClockSkuCode('AM0012', 'professional')).toBe('AM0012-4');
+    expect(halfClockSkuCode('AM0012', 'premium')).toBe('AM0012-5');
+    const dual = [
+      { tier: 'professional', label: '专业', cents: 69900 },
+      { tier: 'premium', label: '资深', cents: 79900 },
+    ];
+    expect(productCodeRows({ skuCode: 'AM0012', prices: dual, clock: 'double' })).toEqual([
+      { code: 'AM0012-2', label: '专业', cents: 69900, half: false },
+      { code: 'AM0012-3', label: '资深', cents: 79900, half: false },
+      { code: 'AM0012-4', label: '专业加单钟（半个项目）', cents: 34950, half: true },
+      { code: 'AM0012-5', label: '资深加单钟（半个项目）', cents: 39950, half: true },
+    ]);
+    // 单钟项目只能整个项目加：只有 -2、-3
+    expect(productCodeRows({ skuCode: 'AM0013', prices: dual, clock: 'single' }).map((r) => r.code)).toEqual(['AM0013-2', 'AM0013-3']);
+    // 只有专业价的双钟项目：整个项目就是 SKU 编码本身，加单钟 -4；奇数分四舍五入（与加钟入账同一个算法）
+    expect(productCodeRows({ skuCode: 'AM0014', prices: [{ tier: 'professional', label: '专业', cents: 120001 }], clock: 'double' })).toEqual([
+      { code: 'AM0014', label: '专业', cents: 120001, half: false },
+      { code: 'AM0014-4', label: '专业加单钟（半个项目）', cents: 60001, half: true },
+    ]);
+    // 只有「标准」档的旧项目、非技师的商品、还没编码的：不出半价编码
+    expect(productCodeRows({ skuCode: 'AM0015', prices: [{ tier: 'standard', label: '售价', cents: 19800 }], clock: 'double' }).map((r) => r.code)).toEqual(['AM0015']);
+    expect(productCodeRows({ skuCode: 'SP0001', prices: [{ tier: 'standard', label: '售价', cents: 3000 }], clock: null }).map((r) => r.code)).toEqual(['SP0001']);
+    expect(productCodeRows({ skuCode: null, prices: dual, clock: 'double' })).toEqual([]);
   });
 
   it('编码已经有了：类目留在同一个一级下面，规则归到别的一级的放回这个一级的「其他」', () => {

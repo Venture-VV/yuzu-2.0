@@ -6,7 +6,7 @@
 //   · 加钟由原技师继续，记为点钟（客人选了继续让这位技师做）；
 //   · 提成按项目售价的比例（默认 40%），点钟每钟另加 ¥10；可以按项目改成每钟固定金额（按价格档）。
 
-import { CLOCK_KIND_LABELS, PRICE_TIERS, type ClockKind, type PriceTier } from './catalog';
+import { CLOCK_KIND_LABELS, halfClockCents, PRICE_TIERS, type ClockKind, type PriceTier } from './catalog';
 import type { CallType, Technician, TechnicianBookingHint, TechnicianRules } from './technicians';
 import { spaceLabel } from './spaces';
 import { normalizeQuery } from './pinyin-initials';
@@ -105,7 +105,7 @@ export function quoteExtension(
     return {
       category,
       mode: 'single',
-      unitPrice: Math.max(1, Math.round(unitPriceCents / 2)),
+      unitPrice: halfClockCents(unitPriceCents),
       minutes: Math.max(1, Math.round(itemMinutes / 2)),
     };
   }

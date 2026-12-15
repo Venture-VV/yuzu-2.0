@@ -4,8 +4,18 @@
  * 记账的动作走「结果待确认」（bill_post 按客人、房间动作 space_dispatch / space_state 按房间，frontdesk/pending.tsx）。
  * 8.3.23 补（照柚子旧版加钟框、排技师框）：加钟可以换别的项目、问过夜；候排的客人补排技师时可以选人、点钟。
  */
-import { itemDurationText, itemsByHotkey, type CategoryHotkeys, type PriceTier } from '@shared/catalog';
-import { DEFAULT_SINGLE_CLOCK_MAX_MINUTES, EXTEND_MODE_LABELS, extensionOptionsFor, itemClockCategory, type BoardTechnician, type ClockroomBoard, type ExtendMode } from '@shared/clockroom';
+import { halfClockCents, itemDurationText, itemsByHotkey, tierPrice, type CategoryHotkeys, type PriceTier } from '@shared/catalog';
+import {
+  clockCategoryText,
+  DEFAULT_SINGLE_CLOCK_MAX_MINUTES,
+  EXTEND_MODE_LABELS,
+  extensionOptionsFor,
+  extensionTier,
+  itemClockCategory,
+  type BoardTechnician,
+  type ClockroomBoard,
+  type ExtendMode,
+} from '@shared/clockroom';
 import { formatYuan } from '@shared/money';
 import { shiftDate } from '@shared/labels';
 import { matchesQuery, normalizeQuery } from '@shared/pinyin-initials';
@@ -27,7 +37,7 @@ import { normalizeTagCode } from '@shared/frontdesk';
 import { awaitOrder, roomFeeText } from '@shared/room-center-1211';
 import { OVERNIGHT_WAIVE_LABEL, overnightText } from '@shared/room-overnight';
 import type { Permission } from '@shared/permissions';
-import { CALL_TYPE_LABELS, type CallType } from '@shared/technicians';
+import { CALL_TYPE_LABELS, TECH_TIER_LABELS, type CallType } from '@shared/technicians';
 import type { ServiceItem } from '@shared/types';
 import { api } from '../../lib/api';
 import type { useFrontdeskOp } from '../frontdesk/pending';
@@ -274,7 +284,9 @@ export function useRoomOps(c: RoomOpsCtx) {
 
   /**
    * F2 加钟：在钟上的项目再加一钟，原技师接着做（RM-4 按 demo）。8.3.23 照柚子旧版加钟框：回车 = 原项目再加一钟，
-   * 敲别的项目名 = 换这个项目加一钟（时长、价格照价目表，档次能选的问档次）；按摩房、足浴房、SPA 房问过不过夜
+   * 敲别的项目名 = 换这个项目加一钟（时长、价格照价目表）；按摩房、足浴房、SPA 房问过不过夜。
+   * 店主 2026-12-15：标了单钟的只能整个项目加，标了双钟的可以加半个（半价、半时长）或整个；没标钟型的按时长与分界。
+   * 价格跟客人原来做的档位走（专业的按专业价、资深的按资深价），另选项目也一样，不问档、不跟技师此刻的等级（与服务端 extensionTier 同一个算法）
    */
   const extend = async (r: Room) => {
     if (!needBill()) return;
@@ -288,14 +300,15 @@ export function useRoomOps(c: RoomOpsCtx) {
     const singleMax = c.clock?.rules.singleClockMaxMinutes ?? DEFAULT_SINGLE_CLOCK_MAX_MINUTES;
     const defaultMins = c.clock?.rules.defaultMinutes ?? 60;
     const sameMins = sameItem?.durationMinutes ?? Math.max(1, Math.round(x.s.minutes / Math.max(1, x.s.clocks)));
-    const sameCat = itemClockCategory(sameMins, singleMax);
+    const sameCat = itemClockCategory(sameMins, singleMax, sameItem?.clockKind ?? null);
+    const origTier = x.s.tier ?? null;
     const v = await kit.askFor({
       title,
-      prompt: `回车 = 原项目再加一钟；换别的项目就敲项目名或首字母（敲 /1、/2 按分类列；≤${singleMax} 分钟单钟，>${singleMax} 分钟双钟）`,
+      prompt: `回车 = 原项目再加；换别的项目就敲项目名或首字母（敲 /1、/2 按分类列）。单钟项目只能整个加，双钟项目可以加半个；按客人原来做的${origTier ? TECH_TIER_LABELS[origTier] : ''}档计价`,
       options: [
         {
-          label: `${x.s.itemName} 再加一钟`,
-          sub: `${sameItem ? `${itemDurationText(sameItem)} · ` : `${sameMins} 分钟 · `}${sameCat === 'double' ? '双钟（可选加单钟半价 / 加双钟原价）' : `单钟 · ${formatYuan(x.s.unitPrice)}`}`,
+          label: `${x.s.itemName} 再加`,
+          sub: `${sameItem ? `${itemDurationText(sameItem)} · ` : `${sameMins} 分钟 · `}${sameCat === 'double' ? `双钟（加半个 ${formatYuan(halfClockCents(x.s.unitPrice))} / 整个 ${formatYuan(x.s.unitPrice)}）` : `单钟 · 整个加 · ${formatYuan(x.s.unitPrice)}`}`,
           value: '__same',
         },
       ],
@@ -309,26 +322,40 @@ export function useRoomOps(c: RoomOpsCtx) {
     if (it) {
       const tech = c.techs.find((t) => t.id === x.s.technicianId);
       if (!tech || !rules) return no('技师排位还没取到', '稍等一下再按 F2');
-      const why = cantServe(tech, it, rules, null);
-      if (why) return no(`${x.s.techNo} 号 ${x.s.techName}${why}`, '加钟是原技师接着做；要换技师做别的，按 F3 加项目');
-      // 原技师接着做：价格跟技师等级时档次由这位技师定，不问（照旧版加钟框）
-      let picked: PriceTier | null = null;
-      if (it.prices.length > 1 && !rules.tierByGrade) {
-        picked = await askTier(kit, it, `${title} · ${it.name}`);
-        if (!picked) return;
+      if (origTier) {
+        // 原技师接着做、按客人原来那一档：不看技师此刻的等级（与服务端一样只核对会不会做这个项目）
+        const why = cantServe(tech, it, { ...rules, tierByGrade: false }, null);
+        if (why) return no(`${x.s.techNo} 号 ${x.s.techName}${why}`, '加钟是原技师接着做；要换技师做别的，按 F3 加项目');
+        const kept = extensionTier(
+          origTier,
+          it.prices.map((p) => p.tier),
+        );
+        const unit = kept ? tierPrice(it.prices, kept) : null;
+        if (!kept || unit === null) return no(`${it.name}没有${TECH_TIER_LABELS[origTier]}档价格`, `加钟要按客人原来做的${TECH_TIER_LABELS[origTier]}档计价：换一个项目，或按 F3 加项目`);
+        rawUnit = unit;
+      } else {
+        // 升级前的服务端没给原来的档位：照原来（价格跟技师等级时由技师定，不然问档次）
+        const why = cantServe(tech, it, rules, null);
+        if (why) return no(`${x.s.techNo} 号 ${x.s.techName}${why}`, '加钟是原技师接着做；要换技师做别的，按 F3 加项目');
+        let picked: PriceTier | null = null;
+        if (it.prices.length > 1 && !rules.tierByGrade) {
+          picked = await askTier(kit, it, `${title} · ${it.name}`);
+          if (!picked) return;
+        }
+        const p = extendPrice(it, tech, rules, picked);
+        if (p.unit === null) return no(`${it.name}没有${tierLabel(it, p.tier)}这一档价格`);
+        rawUnit = p.unit;
+        tier = p.sendTier;
       }
-      const p = extendPrice(it, tech, rules, picked);
-      if (p.unit === null) return no(`${it.name}没有${tierLabel(it, p.tier)}这一档价格`);
-      rawUnit = p.unit;
-      tier = p.sendTier;
     }
     const targetMinutes = it ? (it.durationMinutes ?? defaultMins) : sameMins;
-    const extOpts = extensionOptionsFor(targetMinutes, rawUnit, singleMax);
+    const targetKind = it ? (it.clockKind ?? null) : (sameItem?.clockKind ?? null);
+    const extOpts = extensionOptionsFor(targetMinutes, rawUnit, singleMax, targetKind);
     let pickedOpt = extOpts[0]!;
     if (extOpts.length > 1) {
       const chosenMode = await kit.askFor({
-        title: `${title} · 选择单双钟`,
-        prompt: `「${it?.name ?? x.s.itemName}」（${targetMinutes} 分钟，双钟项目）选择加单钟或加双钟`,
+        title: `${title} · 加半个还是整个`,
+        prompt: `「${it?.name ?? x.s.itemName}」是双钟项目（${clockCategoryText(targetMinutes, singleMax, targetKind)}）：加单钟 = 半个项目，加双钟 = 整个项目`,
         options: extOpts.map((o) => ({
           label: `${EXTEND_MODE_LABELS[o.mode]} · ${o.minutes} 分钟 · ${formatYuan(o.unitPrice)}`,
           sub: o.label,

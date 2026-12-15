@@ -1473,26 +1473,3 @@ export async function clockroomBoard(db: Db, deps: Deps): Promise<ClockroomBoard
 // ───────────────────────── 路由 ─────────────────────────
 
 export { DispatchInput, ExtendInput } from './clockroom-types';
-
-/**
- * 加钟要挂的那一条明细：同一位客人、同一个项目、同一个价格档（按钟单第一条明细）、原技师；上钟方式按规则（加钟记为点钟，或照原来的）。
- * 只读地核对钟单在上钟中——挂账的事务里锁住钟单以后还会再核对一次。钟房的加钟与房态中心的续钟共用
- */
-export async function extensionLine(db: Db, sessionId: number, quantity: number, opts: { remapTier?: boolean } = {}) {
-  const [s] = await db<{ visitId: number; itemId: number; technicianId: number; callType: CallType; status: string; tier: PriceTier | null }[]>`
-    SELECT s.visit_id, s.item_id, s.technician_id, s.call_type, s.status,
-           (SELECT l.tier FROM bill_lines l WHERE l.session_id = s.id ORDER BY l.id LIMIT 1) AS tier
-    FROM technician_sessions s WHERE s.id = ${sessionId} AND s.store_id = ${currentStoreId()}`;
-  if (!s) throw notFound('钟单不存在');
-  if (s.status !== 'serving') throw conflict('SESSION_NOT_SERVING', '只有上钟中的钟单可以加钟');
-  const rules = await loadClockroomRules(db);
-  const callType: CallType = rules.extensionAsDesignated ? 'designated' : s.callType;
-  // 上钟以后项目的价格档可能变了（全品类价目表把原有的双价项目换成「专业 / 优选」两档，PC28）：原来那一档没了的，
-  // 「标准」改按「专业」加（价目表把专业价写在标准档上，同一个价），别的没了的不带档、按项目的默认档
-  let tier = s.tier ?? undefined;
-  if (tier && opts.remapTier !== false) {
-    const tiers = new Set((await db<{ tier: PriceTier }[]>`SELECT tier FROM service_item_prices WHERE item_id = ${s.itemId}`).map((r) => r.tier));
-    if (!tiers.has(tier)) tier = tier === 'standard' && tiers.has('professional') ? 'professional' : undefined;
-  }
-  return { visitId: Number(s.visitId), line: { itemId: Number(s.itemId), quantity, tier, technicianId: Number(s.technicianId), callType } };
-}
