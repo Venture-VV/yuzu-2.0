@@ -135,7 +135,9 @@ test.describe('空间台账（店主 2026-12-14 瘦身后）', () => {
       await edit.getByTestId('space-name').fill(`E2E SPA 改 ${s}`);
       await edit.getByTestId('space-capacity').fill('3');
       await edit.getByTestId('space-save').click();
-      await expect(page.getByText(`空间 ${spa} 已保存`)).toBeVisible();
+      const saved = page.locator('[aria-live="polite"]').getByText(`空间 ${spa} 已保存`, { exact: true });
+      await expect(saved).toBeVisible();
+      const firstNotice = await saved.evaluateHandle((el) => el);
       const edited = await spaceOf(page, spa);
       expect([edited.displayName, edited.capacity, edited.areaCentiM2, edited.sourceLabel, edited.zoneId]).toEqual([`E2E SPA 改 ${s}`, 3, 1250, `E2E 标注 ${s}`, zoneId]);
 
@@ -147,8 +149,14 @@ test.describe('空间台账（店主 2026-12-14 瘦身后）', () => {
       await page.getByTestId(`spaces-inactive-${spa}`).click();
       const back = page.getByRole('dialog', { name: new RegExp(`空间 ${spa}`) });
       await back.getByRole('radio', { name: '在用', exact: true }).click();
+      // 刚才改详情的同名提示可能还没消失。要等这次保存成功、对话框关闭，且看到新的提示。
+      expect((await spaceOf(page, spa)).active).toBe(false);
+      const saving = page.waitForResponse((res) => res.request().method() === 'PUT' && new URL(res.url()).pathname === `/api/admin/spaces/${edited.id}`);
       await back.getByTestId('space-save').click();
-      await expect(page.getByText(`空间 ${spa} 已保存`)).toBeVisible();
+      expect((await saving).ok()).toBe(true);
+      await expect(back).toHaveCount(0);
+      await expect.poll(() => saved.evaluateAll((nodes, first) => nodes.some((node) => node !== first), firstNotice)).toBe(true);
+      await expect(saved.last()).toBeVisible();
       expect((await spaceOf(page, spa)).active).toBe(true);
 
       // 「客房」里新建房间：选空间，房号就是编码
