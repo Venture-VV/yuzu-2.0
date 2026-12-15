@@ -7,6 +7,7 @@
 ## 测试
 
 <!-- 跑了哪些命令、结果（npm run test:plan 列的那些）；新加的用例各拦什么缺陷；受阻未测的写明 -->
+<!-- 写一行「用到的 skill：yuzu-…、yuzu-…」（照哪几个 skill 做的；没用写「无」。每周据此数每个 skill 用没用，docs/SKILLS.md 第 4 节） -->
 <!-- 贴 npm run verify 打印的那一行「验证（verify）：…」（没跑成照写「受阻未测」与原因）；test:plan 末尾命中的可靠性清单逐条写核对结果（docs/VERIFICATION.md） -->
 
 ## 风险

@@ -23,6 +23,7 @@ import { fileURLToPath } from 'node:url';
 import { estimate, loadTimings, pack, shardCount } from './ci/shards.mjs';
 import { AFFECT_DEPTH, ALWAYS, AREAS, BROAD_KEYWORDS, BROAD_SHARE, CANTEEN, DATA_WRITE_TESTS, HUBS, PACKAGE_JOBS } from './test-plan.config.mjs';
 import { classifyFile, hasDataWrite, isVersionOnlyPackageChange, matchAny } from './plan-rules.mjs';
+import { renderTouched, repoReader, skillsTouchedBy } from './check-skills.mjs';
 import { matchItems, renderMarkdown, renderText } from './reliability.mjs';
 
 // 归类与匹配的规则放在 plan-rules.mjs（不要依赖，审查名额的工作流不装依赖也能用），这里照旧导出给用例与别的脚本
@@ -611,6 +612,14 @@ function main() {
     const cmds = commandsFor(plan);
     if (cmds.length) console.log(`\n本机照着跑：\n${cmds.map((c) => `  ${c}`).join('\n')}`);
     console.log(`\n${renderText(checklist)}`);
+    // 改到就提醒（docs/SKILLS.md 第 6 节）：改写了哪个 skill 依据的文件，只列出来，不拦
+    const { files: repoFiles, read } = repoReader();
+    const touched = skillsTouchedBy(
+      repo.changed.map((path) => ({ path, deletions: ((repo.diffs[path] ?? '').match(/^-(?!--)/gm) ?? []).length })),
+      repoFiles,
+      read,
+    );
+    if (touched.length) console.log(`\n${renderTouched(touched)}`);
     return;
   }
   const expectedCounts = buildExpectedE2eCounts(plan, shards, repo.e2eCatalog);
