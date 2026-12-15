@@ -45,6 +45,7 @@ import { dropPages, fixPageImages } from './menuSync';
 import { MenuSyncBar, useMenuSync } from './MenuSyncBar';
 import { MoreMenu, ToolButton, useTargetDevice, Wide, ZoomControls } from './toolbar';
 import { deleteTemplatePicks, EditActions } from './editActions';
+import { useStudioClipboard } from './clipboard';
 import { PreviousVersionDialog } from './previousVersion';
 import { useDocHistory } from './history';
 import {
@@ -65,7 +66,6 @@ import {
   makeRect,
   makeText,
   moveLayer,
-  newId,
   nodeLabel,
   removeNodes,
   round1,
@@ -83,6 +83,7 @@ import { CommentPins, CommentsPanel, CopyDialog, PackDialog, PresenceChip, useCo
 import { SHOWN_ON } from './shownOn';
 import { DishStatePanel, SlotPanel, TemplatesPanel } from './templatePanels';
 import { useTplEditor } from './tplEditor';
+import { AddLayoutDialog } from './layoutDialog';
 
 type SaveStatus = 'saved' | 'dirty' | 'saving' | 'error' | 'conflict';
 
@@ -131,12 +132,11 @@ export function StudioPage() {
   const [lang, setLang] = useState<'zh' | 'en'>('zh');
   const [big, setBig] = useState(false);
   const [pageIndex, setPageIndex] = useState(0);
-  const [dialog, setDialog] = useState<null | 'publish' | 'versions' | 'preview' | 'copy' | 'pack' | 'previous'>(null);
+  const [dialog, setDialog] = useState<null | 'publish' | 'versions' | 'preview' | 'copy' | 'pack' | 'previous' | 'layout'>(null);
   const tplMode = isEmenu && left === 'templates';
   const textRef = useRef<HTMLTextAreaElement>(null);
   // 画布上直接改字的那一段（8.4.x）：双击文字或刚加上一段示例字时打开
   const [inlineId, setInlineId] = useState<string | null>(null);
-  const clipboard = useRef<StudioNode[]>([]);
 
   // 第一次取到草稿：放进编辑器（之后不再被服务端的覆盖，除非刷新）。
   // 平板菜单还要等菜单回来（取不回来也算回来了）再开：「原样 / 放大」按平板现在的设置——
@@ -241,7 +241,7 @@ export function StudioPage() {
   const change = useCallback((fn: (d: StudioDoc) => StudioDoc, coalesce?: string) => history.set(fn(latest.current), coalesce), [history]);
   // 卡片模板（8.1.2，平板菜单）：左栏「版式」打开时画布改成那种版式的一页，选中的是版式里的一块（或里面的一个元素，8.4.x）；
   // 顶栏（8.1.6）也在这里。状态与操作在 tplEditor.ts
-  const tpl = useTplEditor(menuQ.data ?? null, big, change);
+  const tpl = useTplEditor(menuQ.data ?? null, big, change, doc);
 
   // ── 选中的那一屏、检查 ──
   const assetSizes = useMemo(() => new Map((assetsQ.data ?? []).map((a) => [a.id, a.size])), [assetsQ.data]);
@@ -266,12 +266,10 @@ export function StudioPage() {
   // 后台排了什么、画布按哪个时段看、菜单页空着时的说明、重新同步（8.4.x，品牌部第 3 条）
   const sync = useMenuSync(isEmenu, periodView, menuQ, { menuId: menuView, menuName: menuView === null ? null : (shownMenu?.name ?? null) });
   const { emptyHint } = sync;
+  const { templates, dishStates, pages, layouts } = doc;
   const blocks = useMemo(
-    () =>
-      isEmenu
-        ? emenuEditorBlocks(menuQ.data ?? null, { lang, pageIndex, templates: doc.templates, dishStates: doc.dishStates, pages: doc.pages, emptyHint, menuNodes: doc.screens.menu?.nodes })
-        : phoneEditorBlocks(def),
-    [isEmenu, def, menuQ.data, lang, pageIndex, doc.templates, doc.dishStates, doc.pages, emptyHint, doc.screens.menu?.nodes],
+    () => (isEmenu ? emenuEditorBlocks(menuQ.data ?? null, { lang, pageIndex, templates, dishStates, pages, layouts, emptyHint, menuNodes: doc.screens.menu?.nodes }) : phoneEditorBlocks(def)),
+    [isEmenu, def, menuQ.data, lang, pageIndex, templates, dishStates, pages, layouts, emptyHint, doc.screens.menu?.nodes],
   );
   const flat = useMemo(() => flatPages(menuQ.data ?? null), [menuQ.data]);
   // 后台删了页、换了时段以后画布上的页少了：停在最后一页（不残留看不到的那一页）
@@ -487,6 +485,7 @@ export function StudioPage() {
     },
     [flat, tpl],
   );
+  const clip = useStudioClipboard({ latest, screen, selection, pageKey: img.pageKey, tpl, change, set: history.set, select: setSelection });
   // ── 快捷键（照 Figma 的习惯） ──
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -505,8 +504,11 @@ export function StudioPage() {
         void save();
       } else if (tplMode) {
         // 改卡片模板时：方向键挪选中的一块，Esc 取消选中，Delete 删掉（藏起来）选中的全部（2026-12-12，与右边「删除」一样）；
-        // 别的快捷键（插入、复制）不管
-        if ((e.key === 'Delete' || e.key === 'Backspace') && tpl.slot && !tpl.state) {
+        // Ctrl / ⌘ + C、V 复制粘贴选中的块与元素（2026-12-15，clipboard.ts）；别的快捷键（插入、再制）不管
+        if (mod && (k === 'c' || k === 'v') && !e.shiftKey && !e.altKey) {
+          if (k === 'c') clip.copy(true);
+          else if (clip.paste(true)) e.preventDefault();
+        } else if ((e.key === 'Delete' || e.key === 'Backspace') && tpl.slot && !tpl.state) {
           e.preventDefault();
           deleteTemplatePicks(latest.current, tpl, change);
         } else if (e.key.startsWith('Arrow') && tpl.slot) {
@@ -526,19 +528,9 @@ export function StudioPage() {
         e.preventDefault();
         duplicateSelection();
       } else if (mod && k === 'c') {
-        clipboard.current = selection.map((id) => findNode(latest.current, screen, id)?.node).filter((n): n is StudioNode => !!n && n.type !== 'block');
+        clip.copy(false);
       } else if (mod && k === 'v') {
-        if (!clipboard.current.length) return;
-        e.preventDefault();
-        let d = latest.current;
-        const ids: string[] = [];
-        for (const n of clipboard.current) {
-          const copy = { ...structuredClone(n), id: newId(n.type.slice(0, 1)), x: n.x + 16, y: n.y + 16 } as StudioNode;
-          d = insertNode(d, screen, copy);
-          ids.push(copy.id);
-        }
-        history.set(d);
-        setSelection(ids);
+        if (clip.paste(false)) e.preventDefault();
       } else if (e.key === 'Delete' || e.key === 'Backspace') {
         if (selection.length) {
           e.preventDefault();
@@ -563,7 +555,7 @@ export function StudioPage() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [dialog, history, save, selection, screen, def, phone, deleteSelection, nudge, insert, tplMode, tpl, componentOps, change]);
+  }, [dialog, history, save, selection, screen, def, phone, deleteSelection, nudge, insert, tplMode, tpl, componentOps, change, clip]);
 
   // 选中的不在这一屏了（撤销、删掉、换屏）：去掉
   useEffect(() => {
@@ -916,10 +908,12 @@ export function StudioPage() {
                 doc={doc}
                 menu={menuQ.data ?? null}
                 layout={tpl.layout}
-                onLayout={(l) => {
-                  tpl.setLayout(l);
+                variant={tpl.variant}
+                onLayout={(l, v) => {
+                  tpl.setLayout(l, v ?? null);
                   tpl.setPageNo(0);
                 }}
+                onAddLayout={() => setDialog('layout')}
                 slot={tpl.slot}
                 onSlot={(k) => {
                   tpl.select(k);
@@ -1227,6 +1221,7 @@ export function StudioPage() {
       {img.dialog}
       {dialog === 'preview' && <PreviewDialog surface={surface} doc={doc} onClose={() => setDialog(null)} />}
       {dialog === 'copy' && <CopyDialog doc={doc} onChange={change} onClose={() => setDialog(null)} />}
+      {dialog === 'layout' && <AddLayoutDialog doc={doc} tpl={tpl} onChange={change} onClose={() => setDialog(null)} />}
       {dialog === 'pack' && (
         <PackDialog
           surface={surface}

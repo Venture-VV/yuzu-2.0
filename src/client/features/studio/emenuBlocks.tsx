@@ -40,6 +40,8 @@ export function emenuEditorBlocks(
     templates?: StudioDoc['templates'];
     dishStates?: StudioDoc['dishStates'];
     pages?: StudioDoc['pages'];
+    /** 新增的版式（2026-12-15）：用它的页照它画 */
+    layouts?: StudioDoc['layouts'];
     /** 菜单页空着、但后台其实排了（不在这个时段）时的说明（8.4.x）；不给是「还没有排菜」 */
     emptyHint?: string;
     /** 菜单页这一屏的节点（8.4.x 图片导入）：嵌在画布上这一页里的图画在这一页里面（与平板一样） */
@@ -63,7 +65,7 @@ export function emenuEditorBlocks(
     lang: (n) => <LangBlock node={n} lang={opts.lang} onToggle={noop} autoLight={!!cover} />,
     'menu.pages': (n) =>
       at ? (
-        <EmenuTemplatesProvider templates={opts.templates} dishStates={opts.dishStates} pages={opts.pages}>
+        <EmenuTemplatesProvider templates={opts.templates} dishStates={opts.dishStates} pages={opts.pages} layouts={opts.layouts}>
           <PageWithImages screenNodes={opts.menuNodes ?? []} pageKey={pageKeyOf(at.category.id, at.pageNo)} lang={opts.lang} editor>
             <PageCanvas page={at.page} ctx={{ categoryName: at.category.name, categoryNameEn: at.category.nameEn, open: true, pageKey: pageKeyOf(at.category.id, at.pageNo) }} />
           </PageWithImages>

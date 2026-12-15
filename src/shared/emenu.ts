@@ -833,6 +833,8 @@ export interface EmenuAdmin {
   dishStates?: import('./studio').StudioDoc['dishStates'] | null;
   /** 单独改过的页（8.4.x 元素自由编辑）：现在发布的版面里的 */
   pages?: import('./studio').StudioDoc['pages'] | null;
+  /** 新增的版式（2026-12-15）：用它的页照它画 */
+  layouts?: import('./studio').StudioDoc['layouts'] | null;
 }
 
 /** 图片地址（要登录、要能打开平板点餐或维护电子菜单） */

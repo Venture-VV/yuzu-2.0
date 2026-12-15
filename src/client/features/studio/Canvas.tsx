@@ -6,13 +6,14 @@
 // （按 x / y 算不准），不能拖着挪（按先后排：方向键、图层里的上下），改大小可以（改了的那一边变成「固定」）。
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
-import { colorValue, devicePx, isPageImage, type EmenuDevice, type StudioBlockNode, type StudioDoc, type StudioNode, type StudioSurfaceDef } from '@shared/studio';
+import { colorValue, devicePx, isFlow, isPageImage, type EmenuDevice, type StudioBlockNode, type StudioDoc, type StudioNode, type StudioSurfaceDef } from '@shared/studio';
 import { EmbeddedStage } from '../emenu/stage';
 import { LangProvider, type Lang } from '../emenu/i18n';
 import { StudioNodes, StudioPhoneScreen } from '../../studio-render/StudioNodes';
 import { SAFE_BOX } from './snapping';
 import { InlineTextEditor } from './inlineText';
 import { absBox, findNode, frameBatcher, geometryRules, hitTest, round1, screenOf, snapBox, updateNodes, type Box, type Guide } from './model';
+import { autoSizeAfterResize, autoTextNodes, textFitPatch } from './textFit';
 
 type Handle = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w';
 const HANDLES: Handle[] = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
@@ -128,6 +129,20 @@ export function StudioCanvas({
     const height = phone ? Math.max(screenH, root.scrollHeight) : surface.size.h;
     setMeasured((m) => (sameBoxes(m.boxes, boxes) && m.height === height ? m : { boxes, height }));
     onMeasure?.(boxes);
+    // 文本框宽高跟着字（2026-12-15，textFit.ts）：量出字占多大，与存着的框不一样就改框（不另记一步，跟着刚才那一步撤销）。
+    // 只按中文量（切到 EN 看时不改框：英文长一点照样露出来）；拖着、拉着的时候不量
+    if (lang !== 'zh' || drag.current) return;
+    const patches: Record<string, Partial<StudioNode>> = {};
+    for (const n of autoTextNodes(s.nodes, !!s.layout && isFlow(s.layout))) {
+      const span = root.querySelector<HTMLElement>(`[data-studio-node="${CSS.escape(n.id)}"] > [data-studio-text]`);
+      if (!span) continue;
+      // 转过的用没转的尺寸（offset 是整数像素）；没转的按缩放换算回设计稿像素
+      const r = span.getBoundingClientRect();
+      const size = n.rotate ? { w: span.offsetWidth, h: span.offsetHeight } : { w: r.width / k, h: r.height / k };
+      const p = textFitPatch(n, size);
+      if (p) patches[n.id] = p;
+    }
+    if (Object.keys(patches).length) onLiveRef.current(updateNodes(doc, screen, patches));
   });
   const H = phone ? measured.height : surface.size.h;
   // 在图层里点中的一块不在眼前（手机界面往下长）：画布滚到它那里
@@ -283,7 +298,7 @@ export function StudioCanvas({
           patch.h = round1(hh);
         }
         patches[id] = { ...patch, sizing };
-      } else patches[id] = { x: round1(x), y: round1(y), w: round1(w), h: round1(hh) };
+      } else patches[id] = { x: round1(x), y: round1(y), w: round1(w), h: round1(hh), ...autoSizeAfterResize(f.node, h, keep) };
     }
     live.push(updateNodes(d.before, screen, patches));
   };

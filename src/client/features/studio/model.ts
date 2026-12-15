@@ -199,6 +199,27 @@ export function duplicateNodes(doc: StudioDoc, screen: string, ids: readonly str
   return { doc: next, ids: made };
 }
 
+/**
+ * 贴上复制下来的节点（Ctrl / ⌘ + V；2026-12-15《工作台优化需求》第 1 条，docs/EMENU_STUDIO_1215.md 第 2 节）：
+ * 换编号（框里的连同里面的都换，不与原来的撞），往右下挪 offset；嵌在某一页的图片贴到菜单页时嵌到 pageKey 这一页，
+ * 贴到别的屏不嵌（只有菜单页能嵌）。一屏放不下了就不再贴
+ */
+export function pasteNodes(doc: StudioDoc, screen: string, nodes: readonly StudioNode[], opts: { offset: number; pageKey: string | null }): { doc: StudioDoc; ids: string[] } {
+  let next = doc;
+  const ids: string[] = [];
+  for (const n of nodes) {
+    if (countNodes(screenOf(next, screen).nodes) + (n.type === 'frame' ? 1 + countNodes(n.children) : 1) > STUDIO_LIMITS.nodesPerScreen) break;
+    const copy = { ...reId(clone(n)), x: n.x + opts.offset, y: n.y + opts.offset, locked: false } as StudioNode;
+    if (copy.type === 'image' && copy.page) {
+      if (screen === 'menu' && opts.pageKey) copy.page = opts.pageKey;
+      else delete copy.page;
+    }
+    next = insertNode(next, screen, copy);
+    ids.push(copy.id);
+  }
+  return { doc: next, ids };
+}
+
 /** 一屏一共几个节点（连同框里的） */
 export function countNodes(nodes: readonly StudioNode[]): number {
   return nodes.reduce((sum, n) => sum + 1 + (n.type === 'frame' ? countNodes(n.children) : 0), 0);
@@ -295,6 +316,8 @@ export function makeText(x: number, y: number, zh = '双击右边改文字', t: 
     id: newId('t'),
     ...base(x, y, 320, 40),
     text: { zh, en: '' },
+    // 新加的文本框宽高跟着字（2026-12-15《工作台优化需求》第 2 条）：画布量出字多大、框就多大
+    autoSize: 'wh',
     font: 'zh',
     size,
     weight: 400,
@@ -354,6 +377,14 @@ export const TEXT_GROW_KEYS = ['text', 'size', 'lineHeight', 'letterSpacing', 'f
 /** 文字块改了 patch 以后的样子：改到字的大小或内容时框跟着长（自动排列里的不动：大小由排列定） */
 export function patchTextNode<T extends { type: string; x: number; w: number; h: number }>(node: T, patch: Partial<T>, pageW: number, inFlow: boolean): T {
   const next = { ...node, ...patch };
+  // 宽高跟着字的文本框（2026-12-15，textFit.ts）：右边手动改了宽变成「宽固定、高跟着字」，改了高变成固定大小；
+  // 还跟着字的不在这里撑框（画布量了再改，能长能缩）
+  const auto = next as unknown as { autoSize?: 'wh' | 'h' };
+  if (next.type === 'text' && auto.autoSize && !inFlow && !('autoSize' in patch)) {
+    if ('h' in patch) auto.autoSize = undefined;
+    else if ('w' in patch && auto.autoSize === 'wh') auto.autoSize = 'h';
+  }
+  if (next.type === 'text' && auto.autoSize && !inFlow) return next;
   if (inFlow || next.type !== 'text' || !TEXT_GROW_KEYS.some((k) => k in patch)) return next;
   const t = next as unknown as { x: number; w: number; h: number; size: number; lineHeight: number; letterSpacing?: number; text: { zh: string; en: string } };
   const grow = growTextBox(t, t.text, pageW);
@@ -455,9 +486,11 @@ export function makeBlock(def: StudioBlockDef, x: number, y: number, at?: { x: n
 
 /**
  * 放进自动排列（屏或框）的新节点：大小照手机上常用的——文字、字段、框宽撑满、高跟内容；按钮、图片、形状固定大小；
- * 功能块照登记。自由摆放的不动。
+ * 功能块照登记。自由摆放的不动（小程序工作台新加的文字不跟着字，见下）。
  */
 export function sizeForFlow(n: StudioNode, flow: StudioLayout | null, surface: StudioSurfaceDef): StudioNode {
+  // 宽高跟着字（2026-12-15，docs/EMENU_STUDIO_1215.md 第 3 节）只在平板的工作台默认开：小程序照存着的框画，新加的照原来固定大小
+  if (surface.kind === 'phone' && n.type === 'text' && n.autoSize) n = { ...n, autoSize: undefined };
   if (!flow) return n;
   const row = flow.mode === 'row';
   if (n.type === 'block') return { ...n, sizing: surface.blocks[n.block]?.sizing ?? { w: 'fill', h: 'hug' } };
