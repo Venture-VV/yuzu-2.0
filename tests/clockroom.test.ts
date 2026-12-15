@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { test } from './steps';
 import { settledTechnicianLines, withCommission } from '../src/server/modules/commission';
 import { createStaff } from '../src/server/modules/staff';
+import { pinBusinessDayAwayFromNow } from './business-day-pin';
 import { api, login, PASSWORD, setup, type TestContext } from './helpers';
 import { CheckoutInput } from '../src/server/modules/frontdesk/checkout';
 
@@ -50,6 +51,9 @@ const pay = async (visitId: number, confirmUnstarted: string[] = []) => {
 
 beforeAll(async () => {
   ctx = await setup();
+  // 技师在这里上牌一次（按营业日记）；「数据库的时钟比应用慢」又把应用的钟拨快 60 秒：营业日切换前一分钟跑，
+  // 拨快以后就到了下一个营业日、技师不在牌上（#658 的 CI 北京 05:59:44）。切换点挪开，整个文件都碰不到切换
+  await pinBusinessDayAwayFromNow(ctx);
   await createStaff(ctx.sql, { username: 'boss', displayName: '店总', role: 'store_manager', password: PASSWORD, mustChangePassword: false });
   await createStaff(ctx.sql, { username: 'duty', displayName: '值班经理', role: 'duty_manager', password: PASSWORD, mustChangePassword: false });
   boss = await login(ctx.app, 'boss');
