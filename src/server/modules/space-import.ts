@@ -207,7 +207,7 @@ export async function planRoomList(db: Db, sheet: Sheet, choices: { zones?: Zone
     }
   }
 
-  // 客房那几间（业态「客房」）：「客房 → 房型」里没有同名房型、又还没有客房房间的，导入时只建空间（TZ5）
+  // 客房那几间（业态「客房」）：「房间 → 客房」里没有同名房型、又还没有客房房间的，导入时只建空间（TZ5）
   const notices: string[] = [];
   const hotelLines = p.rows.flatMap((row) => row.rooms.filter((x) => (state.roomOf(x.code)?.businessType ?? row.businessType) === ROOM_BUSINESS_TYPE).map((x) => ({ code: x.code, type: row.name })));
   if (hotelLines.length) {
@@ -219,10 +219,10 @@ export async function planRoomList(db: Db, sheet: Sheet, choices: { zones?: Zone
       const lacking = hotelLines.filter((h) => !hotelTypes.some((t) => norm(t.name) === norm(h.type)) && !hotelRooms.has(h.code));
       for (const type of new Set(lacking.map((h) => h.type)))
         notices.push(
-          `「客房 → 房型」里还没有「${type}」：${lacking
+          `「房间 → 客房」里还没有「${type}」：${lacking
             .filter((h) => h.type === type)
             .map((h) => h.code)
-            .join('、')} 导入时只建空间，不建客房房间（房态「客房」页签上没有）。先在「客房 → 房型」里建好「${type}」、定好每晚房价，再导一次`,
+            .join('、')} 导入时只建空间，不建客房房间（房态「客房」页签上没有）。先在「房间 → 客房」里建好「${type}」、定好每晚房价，再导一次`,
         );
     }
   }
@@ -295,7 +295,7 @@ export async function applySpaceImport(deps: Deps, raw: unknown, actor: Actor, i
       hotel = await syncHotelRoomsFromImport(deps, { actor, ip }, { wanted: r.hotel, replace: r.mode === 'replace', fileName: r.fileName });
     } catch (e) {
       const why = e instanceof AppError ? e.message : '服务器出错';
-      hotel = { created: [], updated: [], removed: [], blocked: [`客房房间没建（${why}）：房间已经导好了，原样再导一次，或到「客房 → 房间」里加`] };
+      hotel = { created: [], updated: [], removed: [], blocked: [`客房房间没建（${why}）：房间已经导好了，原样再导一次，或到「房间 → 客房」里加`] };
     }
   }
   return { import: r.import, replayed: r.replayed, hotel };

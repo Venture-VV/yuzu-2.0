@@ -1,4 +1,4 @@
-// 房型的大类与板块（店主 2026-12-10，docs/CRM_ROOM_FLOW.md 第 18 节）浏览器验收：后台「空间台账 → 房态房型」按板块、大类列房型，
+// 房型的大类与板块（店主 2026-12-10，docs/CRM_ROOM_FLOW.md 第 18 节）浏览器验收：后台「房间 → 房型与房价」按板块、大类列房型，
 // 修改里能改大类与板块；康美养生的页签按大类合并、下面一行是细分房型，没有「其他」页签；改到休闲娱乐的房型去休闲娱乐的房间页。
 // 自己建三个房型（编造的业态）：两个各建一间房，一个空着（店主 2026-12-14：一间房都没有的房型不出页签，停用不要求选业态），做完房间、房型都停用。
 // 账号：店主 linlan，密码 yuzu2026（仅独立演示库）。
@@ -72,12 +72,12 @@ test.describe('房型的大类与板块（店主 2026-12-10）', () => {
       }
 
       // 后台：康美养生下面一个大类，两个细分房型
-      await page.goto('/admin/spaces/room-categories');
+      await page.goto('/admin/rooms');
       const kangmei = page.getByTestId('room-category-section-kangmei');
       await expect(kangmei.getByTestId(`room-category-group-${G}`)).toBeVisible();
       await expect(kangmei.getByTestId(`room-category-${A}`)).toBeVisible();
       await expect(kangmei.getByTestId(`room-category-${B}`)).toBeVisible();
-      // 规则另在「房态规则」页签
+      // 规则另在「房间 → 规则」页签（首次打开才挂上）
       await expect(page.getByTestId('room-center-rules')).toHaveCount(0);
 
       // 康美养生：页签一个大类（不单列两个细分房型）；点开下面一行「全部大类」与两个细分房型；没有「其他」
@@ -95,7 +95,7 @@ test.describe('房型的大类与板块（店主 2026-12-10）', () => {
       await expect(page).toHaveURL(new RegExp(`tab=c${made[1]}`));
 
       // 后台把乙改到休闲娱乐：大类照旧带着；康美养生只剩甲（只有一个房型的大类就是房型本身），乙到休闲娱乐的房间页
-      await page.goto('/admin/spaces/room-categories');
+      await page.goto('/admin/rooms');
       // 2026-12-10 起房态房型是左树右详情：先在树上点这个房型，「修改」在右边
       await page.getByTestId(`room-category-${B}`).click();
       await page.getByTestId(`room-category-edit-${B}`).click();
@@ -173,7 +173,7 @@ test.describe('房态房型树（店主 2026-12-10）', () => {
     });
     const spaceId = made.spaces.find((x) => x.code === code)!.id;
     try {
-      await page.goto('/admin/spaces/room-categories');
+      await page.goto('/admin/rooms');
       const search = page.getByTestId('room-tree-search');
       const detail = page.getByTestId('room-tree-detail');
       // 编造的业态还没归到房型：搜房号，在「还没归到房型」下面

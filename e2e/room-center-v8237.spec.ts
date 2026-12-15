@@ -68,7 +68,7 @@ test.describe('8.2.37 房态中心改造', () => {
     const ids = await ensureSpaces(page);
 
     // 后台：分区按床位号的排自动分（Q371 在 Q3 排），自己建分区、勾床位放进分区的那一套没有了
-    await page.goto('/admin/spaces/room-rules');
+    await page.goto('/admin/rooms/hall');
     const card = page.getByTestId('hall-zones');
     await expect(card.getByTestId(`hall-bed-${B1}`)).toHaveAttribute('data-row', 'Q3');
     await expect(card.getByTestId('hall-zone-add')).toHaveCount(0);
@@ -121,7 +121,7 @@ test.describe('8.2.37 房态中心改造', () => {
     const spaCat = cats.categories.find((c) => c.active && c.businessTypes.includes('SPA'));
     test.skip(!spaCat, '演示库没有管 SPA 的房型');
     expect((await cardBySpace(page, ids[SPA]!)).orderOutlets).toContain('water');
-    await page.goto('/admin/spaces/room-categories');
+    await page.goto('/admin/rooms');
     // 2026-12-10 起房态房型是左树右详情：先在树上点这个房型，「点单开关」在右边
     await page.getByTestId(`room-category-${spaCat!.name}`).click();
     await page.getByTestId(`room-category-order-${spaCat!.name}`).click();

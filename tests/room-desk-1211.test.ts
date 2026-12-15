@@ -479,6 +479,43 @@ describe('需求 6 VIP 队列、需求 10 不加入自动排房', () => {
     expect((await board()).autoExcluded).toEqual([spaceId.S503]);
     await rules({ autoExcluded: [] });
   });
+
+  it('店主 2026-12-15（FJ22）：房型树上逐间开关「不加入自动排房」；只改这一间，别的规则不动；没有权限、停用或没有的房拒绝', async () => {
+    const before = await rules({ revokeMinutes: 17 });
+    const toggle = (code: string, excluded: boolean, who = ctx.owner) => api<RoomCenterRules>(ctx.app, who, 'PUT', `/api/admin/room-center-rules/auto-excluded/${spaceId[code]}`, { excluded });
+    expect((await toggle('S503', true)).body.autoExcluded).toEqual([spaceId.S503]);
+    const both = await toggle('S501', true);
+    expect(both.status, JSON.stringify(both.body)).toBe(200);
+    expect(both.body.autoExcluded).toEqual([spaceId.S501, spaceId.S503].sort((a, b) => a! - b!));
+    // 重复开一次不重复记；关掉只去这一间
+    expect((await toggle('S501', true)).body.autoExcluded).toHaveLength(2);
+    expect((await toggle('S501', false)).body.autoExcluded).toEqual([spaceId.S503]);
+    // 别的规则原样
+    const now = (await api(ctx.app, ctx.owner, 'GET', '/api/admin/room-center-rules')).body as RoomCenterRules;
+    expect({ ...now, autoExcluded: before.autoExcluded }).toEqual(before);
+    expect((await board()).autoExcluded).toEqual([spaceId.S503]);
+    expect((await toggle('S501', true, ctx.clerk)).status).toBe(403);
+    expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/room-center-rules/auto-excluded/999999', { excluded: true })).status).toBe(404);
+    expect((await api(ctx.app, ctx.owner, 'PUT', `/api/admin/room-center-rules/auto-excluded/${spaceId.S501}`, {})).status).toBe(400);
+    expect((await toggle('S503', false)).body.autoExcluded).toEqual([]);
+    await rules({ revokeMinutes: 15 });
+  });
+
+  it('店主 2026-12-15（FJ1）：规则分「开房与计费」「排房与清扫」两张卡各存各的——只送一部分，没送的照旧', async () => {
+    const cur = (await api(ctx.app, ctx.owner, 'GET', '/api/admin/room-center-rules')).body as RoomCenterRules;
+    // 只送撤单时限：换技师时限、房费、虫洞、排房的开关都不动
+    const a = await api<RoomCenterRules>(ctx.app, ctx.owner, 'PUT', '/api/admin/room-center-rules', { revokeMinutes: 21 });
+    expect(a.status, JSON.stringify(a.body)).toBe(200);
+    expect(a.body).toEqual({ ...cur, revokeMinutes: 21 });
+    // 只送排房那几样
+    const b = await api<RoomCenterRules>(ctx.app, ctx.owner, 'PUT', '/api/admin/room-center-rules', { swapTechMinutes: cur.swapTechMinutes + 1, tagCheck: !cur.tagCheck });
+    expect(b.status, JSON.stringify(b.body)).toBe(200);
+    expect(b.body).toEqual({ ...cur, revokeMinutes: 21, swapTechMinutes: cur.swapTechMinutes + 1, tagCheck: !cur.tagCheck });
+    // 送了的照样核对
+    expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/room-center-rules', { revokeMinutes: -1 })).status).toBe(400);
+    await rules(cur);
+    expect((await api(ctx.app, ctx.owner, 'GET', '/api/admin/room-center-rules')).body).toEqual(cur);
+  });
 });
 
 describe('需求 7 待清房指派、需求 9 记录查询', () => {

@@ -109,7 +109,7 @@ describe('停用的空间多选删除', () => {
     expect(errorOf(busy.body)).toMatchObject({ code: 'SPACE_IN_USE', message: expect.stringContaining('D311') });
     await ctx.sql`UPDATE wormhole_stays SET status = 'closed', closed_at = now(), closed_by = ${ctx.ownerId} WHERE space_id = ${id}`;
 
-    // 挂着客房房间（合成的客房房型与房间）：先在「客房 → 房间」里取消挂接
+    // 挂着客房房间（合成的客房房型与房间）：先在「房间 → 客房」里取消挂接
     const [type] = await ctx.sql<{ id: number }[]>`INSERT INTO room_types (name, kind, price) VALUES ('删测客房房型', 'daily', 100) RETURNING id`;
     const [room] = await ctx.sql<{ id: number }[]>`INSERT INTO rooms (room_no, floor, room_type_id, space_id) VALUES ('D311', '3', ${type!.id}, ${id}) RETURNING id`;
     const linked = await deleteSpaces(await pick('D311'));

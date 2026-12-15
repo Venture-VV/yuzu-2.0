@@ -295,7 +295,7 @@ test.describe('价目表模板替换（店主 2026-11-24）：各模块单独导
     const root = page.getByTestId('price-catalog');
     await importDraft(root);
     // 房态中心房型配置上的「价目表」入口：到全品类价目表，直接是「房间价格」
-    await page.goto('/admin/spaces/room-categories');
+    await page.goto('/admin/rooms');
     await page.getByTestId('price-sheet-link-room').click();
     await expect(page).toHaveURL(/\/admin\/catalog\/full\?sheet=room/);
     await expect(root.getByTestId('price-catalog-target')).toHaveValue('room');

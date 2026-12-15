@@ -1,7 +1,7 @@
 // OTA 渠道订单（8.0.21，docs/INTEGRATIONS_V8021.md 第 4 节，CW-I）：
 //   · OtaOrdersPanel（前台「预约 → 渠道订单」）：选渠道、选渠道后台导出的订单表（CSV / Excel）→ 先看认出了几张、哪些房型没对照
 //     → 导入（建、改、取消客房预约）→ 订单列表（没建成的补了对照以后重试）→ 渠道对账（按入住月份，可导出）。
-//   · OtaChannelsCard（后台「客房 → 渠道」）：渠道、佣金比例、渠道房型 → 本店房型的对照。
+//   · OtaChannelsCard（后台「房间 → 渠道」）：渠道、佣金比例、渠道房型 → 本店房型的对照。
 // 导入带操作编号：没收到结果时按原内容再提交一次（同一份文件只导一次，重提返回上一次的结果）。
 
 import { useRef, useState } from 'react';
@@ -146,7 +146,7 @@ export function OtaOrdersPanel() {
   };
 
   if (channels.isError && !channels.data) return <LoadFailed title="渠道取不回来，请检查网络" onRetry={() => void channels.refetch()} retrying={channels.isFetching} testId="ota-channels-error" />;
-  if (channels.data && !active.length) return <Notice tone="info" title="还没有渠道：请到后台「营业项目 → 客房 → 渠道」先加渠道和房型对照。" />;
+  if (channels.data && !active.length) return <Notice tone="info" title="还没有渠道：请到后台「营业项目 → 房间 → 渠道」先加渠道和房型对照。" />;
   return (
     <div className="space-y-4" data-testid="ota-orders">
       <ErpPendingPanel
@@ -325,7 +325,7 @@ export function OtaOrdersPanel() {
   );
 }
 
-/** 后台「客房 → 渠道」 */
+/** 后台「房间 → 渠道」 */
 export function OtaChannelsCard() {
   const can = useCan();
   const qc = useQueryClient();

@@ -132,7 +132,7 @@ export function bookedSoon(room: RoomCard | undefined, now: number): boolean {
 // ───────────── 开台备注、结束那一问（新老页面合并补的，docs/FRONTLINE_MERGE.md：照旧版的开单框、结束框） ─────────────
 
 /** 计费在后台哪里设（照旧版开单框、服务端 USAGE_PRICE_ITEM 的说法） */
-export const USAGE_RULES_PLACE = '后台「客房 → 派对房等」';
+export const USAGE_RULES_PLACE = '后台「房间 → 规则 → 派对房等」';
 
 /**
  * 这一类结束时不按时长收钱的原因和去哪设：没设计费的结束不收费；设了计费、但项目停用了或没有价格的（看板上 pricing 为空），

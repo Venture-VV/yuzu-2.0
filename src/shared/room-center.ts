@@ -341,7 +341,7 @@ export interface RoomCard {
   wormhole: { stay: { id: number; tagCode: string; gender: 'male' | 'female'; fee: number; openedAt: string } | null } | null;
   /** 并房：一起的几间（含自己；第一间是主房）；没并房为空 */
   merged: { spaceId: number; code: string }[];
-  /** 店主 2026-12-15 需求 4：这间房的房型能做的项目分类（后台「空间台账 → 房型」设的）；没设、不限的为 null */
+  /** 店主 2026-12-15 需求 4：这间房的房型能做的项目分类（后台「房间 → 房型与房价」设的）；没设、不限的为 null */
   itemCategories: string[] | null;
   /** 卡片上的四样：客人、技师、从什么时候起算已用时长、金额（没人用为 null） */
   guestText: string | null;

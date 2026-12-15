@@ -105,18 +105,19 @@ test.describe('视口冒烟', () => {
     await expectFits(page);
   });
 
-  test('管理后台：空间台账（v0.7.14）的房态房型、楼层与区域、导入', async ({ page }) => {
+  test('管理后台：房间（房型与房价、导入导出）与空间台账（v0.7.14）的楼层与区域、底图', async ({ page }) => {
     await login(page, 'linlan');
-    // 店主 2026-12-11：「空间」页签删了，台账一栏在「房态房型」上面
-    await page.goto('/admin/spaces');
+    // 店主 2026-12-15（FJ1）：房型、房间、导入搬到后台「房间」，台账一栏跟着房型树；空间台账只管楼层与区域、底图、实时位置
+    await page.goto('/admin/rooms');
     await expect(page.getByTestId('spaces-summary')).toBeVisible();
     await expect(page.getByTestId('room-categories')).toBeVisible();
     await expectFits(page);
-    await page.getByTestId('subnav-zones').click();
-    await expect(page.getByTestId('floor-L3')).toBeVisible();
-    await expectFits(page);
     await page.getByTestId('subnav-import').click();
     await expect(page.getByTestId('room-type-import')).toBeVisible();
+    await expectFits(page);
+    await page.goto('/admin/spaces');
+    await expect(page.getByTestId('subnav-zones')).toHaveAttribute('aria-current', 'page');
+    await expect(page.getByTestId('floor-L3')).toBeVisible();
     await expectFits(page);
     // 底图（v0.7.15）：有批次时连预览一起看
     await page.getByTestId('subnav-plans').click();
@@ -246,11 +247,11 @@ test.describe('视口冒烟', () => {
         await expectNavFits(page, ['发卡台', '收银台', '钟房', '餐饮', '康美养生', '会员', '流水', '日结', '交班', 'CRM 设置']);
         await expectNavRoomForTwoLineTag(nav);
       }
-      await page.goto('/admin/rooms');
+      // 店主 2026-12-15（FJ1）：客房规则在「房间 → 规则」，客房房型与房间在「房间 → 客房」
+      await page.goto('/admin/rooms/rules');
       await expect(page.getByTestId('rooms-rules-card')).toBeVisible();
-      await page.getByTestId('subnav-types').click();
+      await page.getByTestId('subnav-hotel').click();
       await expect(page.getByTestId('rooms-types')).toBeVisible();
-      await page.getByTestId('subnav-rooms').click();
       await expect(page.getByTestId('rooms-rooms')).toBeVisible();
       await expectFits(page);
       await page.goto('/crm/dashboard/rooms');

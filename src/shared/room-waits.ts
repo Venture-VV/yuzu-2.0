@@ -44,7 +44,7 @@ export const itemFitsRoom = (i: ItemFit, r: RoomSlot) =>
 export const itemNotFitText = (i: ItemFit & { name: string }, roomLabel: string) =>
   itemRoomLimited(i)
     ? `「${i.name}」只在配好的房型、房间里做，${roomLabel} 不在里面：请换一间（项目的可用房间在后台「价目与套餐 → 消费项目」里配）`
-    : `「${i.name}」是「${i.category.trim() || '没分类'}」的项目，${roomLabel} 不做这一类：请换一间能做的（房型能做哪几类在后台「空间台账 → 房型」里配）`;
+    : `「${i.name}」是「${i.category.trim() || '没分类'}」的项目，${roomLabel} 不做这一类：请换一间能做的（房型能做哪几类在后台「房间 → 房型与房价」里配）`;
 
 /**
  * 「按店主说的填好」（需求 4，店主 2026-12-15）：按房型的名称与业态、照店里现有的项目分类给一份建议，后台核对后保存（待确认 RF82）——

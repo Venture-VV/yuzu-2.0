@@ -35,14 +35,14 @@ test.describe('福田店整改 2026-11-26', () => {
   test('批次 2：后台规则——撤房时限改了，房态中心看板跟着变', async ({ page }) => {
     await login(page, 'linlan');
 
-    // 后台「房态中心规则」：默认 15 分钟；改成 20 保存，房态中心看板跟着变；再改回 15
-    await page.goto('/admin/spaces/room-rules');
+    // 后台「房间 → 规则 → 开房与计费」（店主 2026-12-15 FJ1 从「空间台账 → 房态规则」搬来）：默认 15 分钟；改成 20 保存，房态中心看板跟着变；再改回 15
+    await page.goto('/admin/rooms/rules');
     const rulesCard = page.getByTestId('room-center-rules');
     await expect(rulesCard).toBeVisible();
     await expect(rulesCard.getByTestId('rc-rule-revokeMinutes')).toHaveValue('15');
     await rulesCard.getByTestId('rc-rule-revokeMinutes').fill('20');
     await rulesCard.getByTestId('rc-rules-save').click();
-    await expect(page.getByText('房态中心规则已保存')).toBeVisible();
+    await expect(page.getByText('开房与计费规则已保存')).toBeVisible();
     expect((await getJson<RoomCenterBoard>(page, '/api/room-center')).limits.revokeMinutes).toBe(20);
     await rulesCard.getByTestId('rc-rule-revokeMinutes').fill('15');
     await rulesCard.getByTestId('rc-rules-save').click();

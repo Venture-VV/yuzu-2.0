@@ -494,7 +494,7 @@ async function chargeUsage(tx: Tx, a: UsageCharge & { pricing: UsagePricing }): 
     const tier = item ? defaultTier(item.prices) : null;
     const price = item && tier ? tierPrice(item.prices, tier) : null;
     if (!item || !item.active || !tier || price === null) {
-      throw conflict('USAGE_PRICE_ITEM', `${usage.spaceCode} 的${what}项目已停用或没有价格，请店主到后台「客房 → 派对房等」改计费后再结束`);
+      throw conflict('USAGE_PRICE_ITEM', `${usage.spaceCode} 的${what}项目已停用或没有价格，请店主到后台「房间 → 规则 → 派对房等」改计费后再结束`);
     }
     return { item, tier, price };
   };

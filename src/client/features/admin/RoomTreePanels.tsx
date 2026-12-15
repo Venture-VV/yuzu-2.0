@@ -1,4 +1,4 @@
-// 后台「空间台账 → 房态房型」树上选中一项后右边的详情（店主 2026-12-10，docs/CRM_ROOM_FLOW.md 第 22 节），逐级看、就地改：
+// 后台「房间 → 房型与房价」树上选中一项后右边的详情（店主 2026-12-10，docs/CRM_ROOM_FLOW.md 第 22 节），逐级看、就地改：
 //   板块：几个房型几间、下一级；在这个板块新建房型。大类：改名、解散（房型、房间不动）、在这个大类新建房型。
 //   房型：类别、板块、大类、排序、开头字母、点单、管的业态；修改、批量建房间、房间名字与人数（勾几间一次设几人间，店主 2026-12-11）、点单开关、停用 / 启用。
 //   台位：哪些业态算台位（PS5、台球、乒乓球……不归房型，休闲娱乐页「台位」里开台）。台位的一种业态：批量建台位、不再算台位。
@@ -7,10 +7,10 @@
 // 停用的不要了，在那两处「多选删除」（店主 2026-12-12，docs/CRM_ROOM_FLOW.md 第 46 节：从台账拿掉，历史单据照旧）。
 
 import { useState, type ReactNode } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronRight, Plus } from 'lucide-react';
 import { BED_NO_RE, isLobbyBusinessType, MAX_CATEGORY_GROUP, normalizeBedNo, ROOM_SOURCE_LABELS, type RoomCategoriesAdmin, type RoomCategory } from '@shared/room-center';
-import { DEPARTMENT_NAMES } from '@shared/room-center-rules';
+import { DEPARTMENT_NAMES, type RoomCenterRules } from '@shared/room-center-rules';
 import { categoriesFor, tableTypeChoices, tableTypeProblem, type RoomTreeNode, type TreeSpace } from '@shared/room-tree';
 import { MAX_BUSINESS_TYPE, MAX_SPACE_CODE, SPACE_ALIAS_LABELS, SPACE_CODE_RE, type Space, type SpaceLedger } from '@shared/spaces';
 import { api, errorMessage, isRejected } from '../../lib/api';
@@ -376,7 +376,7 @@ function CategoryPanel({ d, node, open, onSelect, onSaved }: PanelProps & { node
           {node.split && <Badge tone="ember">房间按业态分在两个板块</Badge>}
         </>
       }
-      sub={c.source === 'hotel' ? `${node.count} 间：客房的房间在「客房 → 房间」里加、挂接，这里不列` : `${node.count} 间`}
+      sub={c.source === 'hotel' ? `${node.count} 间：客房的房间在「房间 → 客房」里加、挂接，这里不列` : `${node.count} 间`}
       error={error}
       actions={
         <>
@@ -719,12 +719,66 @@ function SpacePanel({ d, node, ledger, open, onSaved, onLedger }: PanelProps & {
           </div>
         </section>
       )}
+      {!s.table && <AutoArrangeSwitch spaceId={s.spaceId} code={s.code} />}
       {stopping && (
         <ConfirmDialog title={`停用 ${s.code}？`} confirm="停用" busy={busy === 'stop'} onClose={() => setStopping(false)} onConfirm={() => void stop()} testId="room-tree-space-stop">
           房态页、登记、排钟里不再出这一间；历史单据照旧。有客人在用的停不了（服务端核对）。要再用，在上面「停用的空间」里点它改回在用。
         </ConfirmDialog>
       )}
     </Panel>
+  );
+}
+
+const RULES_KEY = ['admin', 'room-center-rules'] as const;
+
+/**
+ * 这一间参不参加自动排房（店主 2026-12-15 FJ22：原来在房态规则里敲房号的清单，改成每间房自己的开关）。
+ * 开单不选房间时系统按房型挑一间空闲的、排队等房按先后留房：关掉的这间都跳过（VIP 专用房、维修备用房之类），前台手动选这间照样能开。
+ * 存在房态中心规则里（服务端在锁里只加减这一间）；改规则要「系统设置」权限，没有的只看
+ */
+function AutoArrangeSwitch({ spaceId, code }: { spaceId: number; code: string }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const can = useCan();
+  const rules = useQuery({ queryKey: RULES_KEY, queryFn: () => api.get<RoomCenterRules>('/api/admin/room-center-rules') });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  if (!rules.data) return null;
+  const excluded = rules.data.autoExcluded.includes(spaceId);
+  const editable = can('settings.manage');
+  const toggle = async (next: boolean) => {
+    setBusy(true);
+    setError(null);
+    try {
+      const saved = await api.put<RoomCenterRules>(`/api/admin/room-center-rules/auto-excluded/${spaceId}`, { excluded: next });
+      qc.setQueryData(RULES_KEY, saved);
+      void qc.invalidateQueries({ queryKey: ['room-center'] });
+      toast({ tone: 'success', title: next ? `${code} 不再参加自动排房` : `${code} 参加自动排房` });
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <section className="space-y-2 rounded-lg border border-line p-3" data-testid="room-tree-auto-arrange">
+      <h4 className="text-[13px] font-bold text-ink-2">自动排房</h4>
+      <label className="flex items-start gap-2 text-[13.5px]">
+        <input
+          type="checkbox"
+          className="mt-0.5 size-4 accent-pine"
+          checked={excluded}
+          disabled={!editable || busy}
+          onChange={(e) => void toggle(e.target.checked)}
+          data-testid="room-tree-auto-excluded"
+        />
+        <span>
+          这间不参加自动排房：开单不选房间、排队等房时跳过它（VIP 专用房、维修备用房之类）；前台手动选这间照样能开
+          {!editable && <span className="text-ink-3">（改要「系统设置」权限）</span>}
+        </span>
+      </label>
+      {error && <Notice tone="error" title={error} />}
+    </section>
   );
 }
 

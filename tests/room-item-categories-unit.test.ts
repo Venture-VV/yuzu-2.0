@@ -33,7 +33,7 @@ describe('房型准不准做这个项目', () => {
   });
 
   it('拒绝的那一句：照项目的可用房间说一句，照房型的说是哪一类、去哪里配', () => {
-    expect(itemNotFitText({ ...fit('SPA身体'), name: '精油 SPA' }, 'F311')).toBe('「精油 SPA」是「SPA身体」的项目，F311 不做这一类：请换一间能做的（房型能做哪几类在后台「空间台账 → 房型」里配）');
+    expect(itemNotFitText({ ...fit('SPA身体'), name: '精油 SPA' }, 'F311')).toBe('「精油 SPA」是「SPA身体」的项目，F311 不做这一类：请换一间能做的（房型能做哪几类在后台「房间 → 房型与房价」里配）');
     expect(itemNotFitText({ ...fit('SPA身体', { roomSpaceIds: [1] }), name: '特供' }, 'F311')).toContain('只在配好的房型、房间里做');
   });
 
