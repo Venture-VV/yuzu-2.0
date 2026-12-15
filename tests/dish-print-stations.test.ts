@@ -240,7 +240,7 @@ describe('下单出纸', () => {
     expect(out['传菜机']!.join('\n')).not.toContain('烤鸭 · ');
   };
 
-  test('4 个场景', async ({ step }) => {
+  test('总单、退菜与多档口出纸', async ({ step }) => {
     await step('总单里主档口也在这张总单管的档口里的，不重复列；分档口照样出分单', async () => {
       await setPrints('红烧肉', [{ station: '炒锅', task: '收汁' }]);
       const o = await order([{ itemId: item['红烧肉']!, quantity: 1 }]);

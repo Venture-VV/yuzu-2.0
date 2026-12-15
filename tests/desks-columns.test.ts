@@ -25,7 +25,7 @@ describe('两个台的入口按权限显示（YB2）', () => {
 
   const entriesOf = (role: Role, overrides?: RoleOverrides) => deskEntries(permissionsOf({ position: null, role, duties: [] }, overrides));
 
-  test('2 个场景', async ({ step }) => {
+  test('默认岗位与权限变更', async ({ step }) => {
     await step('默认的岗位权限：店主、店总、值班经理、前台店员两个台都看得到，别的岗位都看不到', () => {
       const both = ROLES.filter((r) => entriesOf(r).issue && entriesOf(r).cashier);
       expect(both).toEqual(['owner', 'store_manager', 'duty_manager', 'clerk']);

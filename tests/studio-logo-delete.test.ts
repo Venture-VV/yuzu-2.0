@@ -50,7 +50,7 @@ const redOf = (d: StudioDoc) =>
 describe('第 1 条：左上角字标换成品牌部给的原图', () => {
   const png = readFileSync(new URL('../src/client/features/emenu/assets/logo-row.png', import.meta.url));
 
-  test('4 个场景', async ({ step }) => {
+  test('品牌原图和旧版面兼容', async ({ step }) => {
     await step('图是品牌部给的原图（摘要对得上、827 × 155），比例写的就是原图的', () => {
       expect(createHash('sha256').update(png).digest('hex')).toBe('7947f4e0b5462f443b37cf89620d9729c6157ce1680b8f7b5057a09c5405f8ac');
       // PNG 文件头：第 16–23 字节是宽、高

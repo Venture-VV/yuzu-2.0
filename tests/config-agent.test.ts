@@ -78,7 +78,7 @@ test('找入口', async ({ step }) => {
 
 describe('两次比对', () => {
   const r1 = report('11111', [ok('C01', ['CRM', 'CRM 设置', '餐饮'], 14, { detail: '热菜11111 已存在' }), ok('C03', ['CRM', 'CRM 设置', '价目与套餐'], 15)]);
-  test('4 个场景', async ({ step }) => {
+  test('比对范围、页数差异与单次结果', async ({ step }) => {
     await step('后缀、耗时不同，其余一样，算一致', () => {
       const r2 = report('22222', [
         { ...r1.results[0]!, detail: '热菜22222 已存在', ms: 999 },

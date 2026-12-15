@@ -130,7 +130,7 @@ describe('扫码收款', () => {
     expect((await checkout([v], await total([v]), [{ method: 'cash', amount: await total([v]) }])).status).toBe(200);
   });
 
-  test('3 个场景', async ({ step }) => {
+  test('原路退回、反结账和充值关联', async ({ step }) => {
     await step('原路退款停在「退款中」（记下以后进程停了）：每分钟再去退一次（同一个退款编号）；刚记的不碰；页面上也能手动再退', async () => {
       const paid = await scan({ amountCents: 500 });
       expect(paid.body.status, JSON.stringify(paid.body)).toBe('paid');

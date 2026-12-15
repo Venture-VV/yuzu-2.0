@@ -72,7 +72,7 @@ describe('前端线的 PR', () => {
     expect(kind('R', 'src/client/features/frontline/CashierPage.tsx', 'src/client/features/frontdesk/CashierPage.tsx')).toBe('blocked');
   });
 
-  test('2 个场景', async ({ step }) => {
+  test('文件越界与合并资格', async ({ step }) => {
     await step('报告：前端线越界的不通过；主线改到前端线的只提醒', () => {
       const pr = { branch: 'claude/x', title: '【前端线】x', labels: [] };
       const bad = report(pr, parseNameStatus('A\tsrc/client/features/frontline/CashierDesk.tsx\nM\tsrc/server/modules/wallet.ts'));

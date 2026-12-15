@@ -90,7 +90,7 @@ describe('菜池', () => {
     dish(13, '小梦若奇白葡萄酒', [{ itemId: 99, orderable: false }]),
   ];
 
-  test('5 个场景', async ({ step }) => {
+  test('上下架、餐段与多种搜索方式', async ({ step }) => {
     await step('上架的都列：有卡的按那张卡列一次，还没有的（或卡停用了的）按价目项目列；先后照菜品管理；下架的不列', () => {
       const pool = emenuDishPool(data(items, dishes), []);
       expect(pool.map((e) => e.key)).toEqual(['d10', 'i3', 'd11', 'i5', 'i6']);
@@ -144,7 +144,7 @@ describe('建好图文以后放进位置：按现在的草稿放', () => {
   const [first, second] = cropSlots('duo_row').map((x) => ({ key: x.key, dish: x.dish }));
   const page = (o: Partial<EmenuPageAdmin> = {}): EmenuPageAdmin => ({ layout: 'duo_row', title: '', titleEn: '', dishIds: [], crops: {}, ...o });
 
-  test('3 个场景', async ({ step }) => {
+  test('更换菜品时核对页面和位置', async ({ step }) => {
     await step('换一个位置的菜：末尾空着的去掉，原来那道菜的裁切不要了、别的位置的留着', () => {
       expect(first?.dish).toBe(0);
       expect(second?.dish).toBe(1);

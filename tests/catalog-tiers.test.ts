@@ -92,7 +92,7 @@ describe('会员消费按档计价', () => {
       expectedSplit: { principal: expectedTotal, bonus: 0 },
     });
 
-  test('2 个场景', async ({ step }) => {
+  test('专业档计价与旧单兼容', async ({ step }) => {
     await step('选「专业」档按专业价扣款，明细留存档位与带档位的名称；单档项目名称不变', async () => {
       const thai = await itemNamed('泰式经典按摩');
       const lemon = await itemNamed('柠檬水');
@@ -153,7 +153,7 @@ describe('前台挂账按档计价与性别限定', () => {
   const post = (visitId: number, lines: unknown[], expectedTotal: number) =>
     api(ctx.app, ctx.clerk, 'POST', `/api/frontdesk/visits/${visitId}/charges`, { clientKey: randomUUID(), lines, expectedTotal });
 
-  test('3 个场景', async ({ step }) => {
+  test('档位快照、性别限制与明细保护', async ({ step }) => {
     await step('挂「专业」档：明细名称带档位、记下档位，账单合计按专业价；自检通过', async () => {
       const thai = await itemNamed('泰式经典按摩');
       const r = await post(maleVisit, [{ itemId: thai.id, quantity: 1, tier: 'professional' }], 48900);

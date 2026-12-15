@@ -24,7 +24,7 @@ function answers(...rs: (string | null)[]) {
 
 describe('awayTargetsOf：F2 锁哪几张（AW6，照 CX78 按勾选）', () => {
   const mates = [mate(1, 'A01'), mate(2, 'A02'), mate(3, 'A03', { teamLeft: true })];
-  test('2 个场景', async ({ step }) => {
+  test('按勾选范围确定锁牌对象', async ({ step }) => {
     await step('一张都没勾：就是开着的这张', () => {
       expect(awayTargetsOf(v, mates, [])).toEqual([{ visitId: 1, tagCode: 'A01' }]);
       expect(awayTargetsOf(v, [], [])).toEqual([{ visitId: 1, tagCode: 'A01' }]);

@@ -131,7 +131,7 @@ test('解析', async ({ step }) => {
 });
 
 describe('渠道订单', () => {
-  test('场景 1–6', async ({ step }) => {
+  test('房型对照、订单更新与导入重试', async ({ step }) => {
     await step('渠道与房型对照（后台）→ 导入：建预约（来源渠道、几间几张）、对照不上的没建成、过去的跳过；同一份文件导不了第二次', async () => {
       expect((await api(ctx.app, ctx.clerk, 'POST', '/api/ota/channels', { name: '携程', commissionBp: 1500, roomMap: {} })).status).toBe(403);
       const made = await api(ctx.app, ctx.owner, 'POST', '/api/ota/channels', { name: '携程', commissionBp: 1500, roomMap: { 豪华大床房: roomTypeId } });
@@ -288,7 +288,7 @@ describe('渠道订单', () => {
     });
   });
 
-  test('场景 7–11', async ({ step }) => {
+  test('改期、多房预付与按月对账', async ({ step }) => {
     await step('渠道把订单改到一天房已经约满的日子：照样改时间、标超订；只改金额不清掉、放得下了才清；订单表大（超过 64 KB）也能导', async () => {
       const d1 = shiftDate(today, 12);
       const d2 = shiftDate(today, 13);

@@ -95,7 +95,7 @@ describe('8.0.12 管家部原生集成', () => {
   afterAll(async () => {
     await ctx?.close();
   });
-  test('场景 1–6', async ({ step }) => {
+  test('登录权限、版本冲突与私有原图', async ({ step }) => {
     await step('沿用企业登录；普通收银员无管家权限，管家无钱包或管理员工权限', async () => {
       expect((await api(ctx.app, null, 'GET', endpoint)).status).toBe(401);
       expect((await api(ctx.app, ctx.clerk, 'GET', endpoint)).status).toBe(403);
@@ -190,7 +190,7 @@ describe('8.0.12 管家部原生集成', () => {
       expect((await api(ctx.app, ctx.owner, 'GET', `/api/erp/images/${image!.imageId}`)).status).not.toBe(200);
     });
   });
-  test('场景 7–11', async ({ step }) => {
+  test('名称核准、结算防重与首次余额核对', async ({ step }) => {
     await step('仅经理核准名称；不存价格；正常项整单确认且保留0元和实付', async () => {
       expect(
         (
@@ -298,7 +298,7 @@ describe('8.0.12 管家部原生集成', () => {
       expect(change.body.error.message).toContain('余额依据');
     });
   });
-  test('场景 12–17', async ({ step }) => {
+  test('草稿换人、结果查回与数据库保护', async ({ step }) => {
     await step('草稿更换会员而省略企业结账字段时仍重验保留的关联', async () => {
       const native = await createMember(ctx, '合成关联会员', '19900002001');
       await ctx.sql`UPDATE concierge_members SET native_member_id=${native.id},version=version+1 WHERE id=${memberId}`;

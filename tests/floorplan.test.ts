@@ -183,7 +183,7 @@ describe('读 DWG（libredwg-web 输出的形状）', () => {
   };
   const d = fromDwgDatabase(db);
 
-  test('4 个场景', async ({ step }) => {
+  test('多段线、镜像圆弧与读取失败', async ({ step }) => {
     await step('多段线（闭合标志 512、凸度圆弧）、块参照展开、0 层随块参照、去掉图层前缀', () => {
       expect(d.paths[0]).toMatchObject({ layer: 'A-WALL', closed: true });
       expect(d.paths[0]!.pts).toHaveLength(4);
@@ -260,7 +260,7 @@ test('读 DXF', async ({ step }) => {
 describe('转换：合成样例', () => {
   const r = sampleV1();
 
-  test('6 个场景', async ({ step }) => {
+  test('楼层拆分、结构线与房间识别', async ({ step }) => {
     await step('分出两层（按墙线的空隙），楼层由房号的楼层位定，标题取图上的', () => {
       expect(r.floors.map((f) => f.code)).toEqual(expected.floors);
       expect(r.floors.map((f) => f.title)).toEqual(['二层平面图', '三层平面图']);

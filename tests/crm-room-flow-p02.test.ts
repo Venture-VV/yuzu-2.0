@@ -307,7 +307,7 @@ describe('需求 12「项目安排」一次出单', () => {
       .filter((t) => t.state === 'on' && !t.busy && !t.suspendedAt && !except.includes(t.id))
       .sort((x, y) => x.position! - y.position!);
 
-  test('场景 1–4', async ({ step }) => {
+  test('同房加人、点钟优先与候排', async ({ step }) => {
     await step('两位进同一间双人间（第二位按同房加人）、一位进单人间按轮钟：一次出三单，房态、钟单、账单与单独登记一样；原样重提不重复', async () => {
       const [a, b, c] = [await enter(), await enter(), await enter()];
       const rotation = (await idleQueue([tech['01']!, tech['02']!]))[0]!;
@@ -416,7 +416,7 @@ describe('需求 12「项目安排」一次出单', () => {
     });
   });
 
-  test('场景 5–8', async ({ step }) => {
+  test('整批校验、自动排房和重复手牌', async ({ step }) => {
     await step('任何一行不过整批不出：第 3 行超了核定人数 →「第 3 位：」、details.row = 3，前两行也没出', async () => {
       const [a, b, c] = [await enter(), await enter(), await enter()];
       const [lines, regs] = [await lineCount(), await regCount()];

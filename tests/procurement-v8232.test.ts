@@ -430,7 +430,7 @@ describe('R2 拒收后处理：要求补发 / 按实收关闭', () => {
     await ok(api(ctx.app, ctx.owner, 'PUT', '/api/inventory/purchase-rules', { quoteThresholdCents: 100_000_000 }));
   });
 
-  test('5 个场景', async ({ step }) => {
+  test('补发、按实收货与关闭原因', async ({ step }) => {
     await step('路径 A：拒收 1 箱（质量不合格）→ 拒收待处理 → 要求补发（供应商留言、经办记录、补发中、未到恢复）→ 补发到货合格 → 到齐、标签清除；货款按合格实收 × 单价', async () => {
       const towel = await material('PC-RA', '浴巾', '箱', '箱', 1);
       const { poId, docNo, poLineId } = await plainPo(towel, 10, 27_000);

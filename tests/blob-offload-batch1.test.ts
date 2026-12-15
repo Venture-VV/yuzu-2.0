@@ -121,7 +121,7 @@ describe('S6 第 1 批：OA / ERP / GovFlow 兼容读、库外写、B4 隔离、
   let gfExtSpecialId = 0;
   let gfExtShotFileId = 0;
 
-  test('4 个场景', async ({ step }) => {
+  test('办公附件与业财法附件的断点回填', async ({ step }) => {
     await step('OA（oa_attachments）：默认写库；开 oa=write 后原图写库外、缩略图留库、幂等重提、去重、鉴权、503 不回落与人脸兼容读', async () => {
       const clerk1 = people.cookies.gf_clerk!;
       const clerk2 = people.cookies.gf_clerk2!;

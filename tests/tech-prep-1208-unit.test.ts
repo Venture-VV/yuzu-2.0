@@ -64,7 +64,7 @@ describe('分类的数字快捷键（TK14、TK19）', () => {
   ];
   const tabs = itemCategoryTabs(items);
 
-  test('2 个场景', async ({ step }) => {
+  test('默认编号与全角输入', async ({ step }) => {
     await step('没设过的按分类先后 1–9；设过的按设的，没列的分类没有键', () => {
       const auto = categoryHotkeyMap(tabs, {});
       expect(tabs.map((t) => auto.get(t.key))).toEqual(['1', '2', '3']);

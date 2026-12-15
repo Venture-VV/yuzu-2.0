@@ -381,7 +381,7 @@ describe('丢牌赔偿', () => {
   });
   const swap = (body: Record<string, unknown>) => api(ctx.app, ctx.clerk, 'POST', `/api/frontdesk/visits/${v}/swap`, { clientKey: randomUUID(), reason: '手牌丢失', ...body });
 
-  test('3 个场景', async ({ step }) => {
+  test('原牌锁定、换牌入账和赔偿规则', async ({ step }) => {
     await step('收赔偿必须同时锁定原手牌；金额与当前规则不一致时拒绝', async () => {
       const noLock = await swap({ toTagCode: 'A8067', lostFee: 20000, lockOld: false });
       expect(noLock.status).toBe(400);

@@ -76,7 +76,7 @@ describe('房间价格模版', () => {
   const p = parse(ROWS, MERGES);
   const by = (n: string) => p.entries.find((e) => e.name === n)!;
 
-  test('3 个场景', async ({ step }) => {
+  test('区间尾号与楼层房号', async ({ step }) => {
     await step('区间里尾号 4 的一律不算（门店房号不含尾号 4）；去掉以后与总数对得上的不提示', () => {
       expect(p.issues.filter((i) => i.level === 'error')).toEqual([]);
       expect(by('spa房').roomNumbers).toHaveLength(35);
@@ -137,7 +137,7 @@ describe('房间价格新模版（八列：区域、CRM模块、房间备注、�
   const p = parsePriceCatalog(readXlsx(buildWorkbook([priceSheet('房间价格', [LEDGER_HEAD, ...LEDGER], LEDGER_MERGES)])), { only: 'room' });
   const by = (n: string) => p.entries.find((e) => e.name === n)!;
 
-  test('5 个场景', async ({ step }) => {
+  test('八列表头、免费区域和导出格式', async ({ step }) => {
     await step('认得这份表头（没有「备注」一列不报错）；房号从「房间备注」里每一行读，区域、CRM模块、房间备注原样记下', () => {
       expect(p.issues.filter((i) => i.level === 'error')).toEqual([]);
       expect(p.entries.map((e) => e.name)).toEqual(['spa房', '头疗房', '足浴棋牌房', '棋牌房', '休息大厅', '客房', '轰趴房', '餐饮包房']);

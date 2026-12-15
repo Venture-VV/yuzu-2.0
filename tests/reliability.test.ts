@@ -262,7 +262,7 @@ describe('清单本身不烂', () => {
   const tokens = (text: string) => [...text.matchAll(/`([^`]+)`/g)].map((m) => m[1]!).filter((t) => !/[…*<>\s=[\]]/.test(t));
   const isPath = (t: string) => t.includes('/') || /^[\w-]+\.(ts|tsx|sql|mjs|md|json|sh)$/.test(t);
 
-  test('3 个场景', async ({ step }) => {
+  test('编号、触发路径和核对依据', async ({ step }) => {
     await step('编号不重复、每条都有标题、归属、要核对什么、来源；触发条件至少有一样', () => {
       expect(new Set(items.map((i) => i.id)).size).toBe(items.length);
       for (const item of items) {
@@ -318,7 +318,7 @@ describe('清单本身不烂', () => {
 describe('输出', () => {
   const matches = r.matchItems([plus('src/server/modules/dishes.ts', "  app.post('/api/dishes', { preHandler: guard('dish.manage') }, async (req) => {")]);
 
-  test('2 个场景', async ({ step }) => {
+  test('终端结果与 PR 说明', async ({ step }) => {
     await step('终端：命中几条、每条在哪、要核对什么；没命中写明没命中', () => {
       const text = r.renderText(matches);
       expect(text).toContain(`命中 ${matches.length} 条`);

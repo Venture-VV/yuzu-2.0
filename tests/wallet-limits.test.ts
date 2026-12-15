@@ -74,7 +74,7 @@ describe('超过上限的当场授权', () => {
     memberId = (await createMember(ctx, '大额会员', '19900005002')).id;
   });
 
-  test('7 个场景', async ({ step }) => {
+  test('授权岗位、有效期与可调上限', async ({ step }) => {
     await step('只有店总、店主能授权；值班经理不能；密码错误 403；金额没超上限不签发；后勤不能申请', async () => {
       const scope = { kind: 'recharge' as const, memberId, amount: 60 * WAN };
       const dutyTry = await authorize(ctx.clerk, 'duty', scope);

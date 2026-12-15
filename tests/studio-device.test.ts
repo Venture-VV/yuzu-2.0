@@ -80,7 +80,7 @@ describe('图片清晰度检查', () => {
   const blur = (doc: StudioDoc, dims: { w: number; h: number }) =>
     checkStudioDoc(doc, { assets: new Map([[ASSET, 1000]]), assetDims: new Map([[ASSET, dims]]), device: DEFAULT_EMENU_DEVICE }).filter((i) => i.nodeId === 'pic' && i.message.includes('发糊'));
 
-  test('2 个场景', async ({ step }) => {
+  test('按图像尺寸与显示区域判断清晰度', async ({ step }) => {
     await step('图太小、框太大：在 11 寸上会发糊，写清要多大的图', () => {
       const issues = blur(withImage(400, 300), { w: 400, h: 300 });
       expect(issues).toHaveLength(1);
@@ -166,7 +166,7 @@ describe('后台菜单与画布核对', () => {
       })),
     }) as unknown as EmenuMenu;
 
-  test('4 个场景', async ({ step }) => {
+  test('页面数量、缺项与单页变更', async ({ step }) => {
     await step('后台一共几类几页几道菜（早餐 11 页、101 道），还没排页的分类单列', () => expect(catalogTotals(catalog)).toEqual({ categories: 2, pages: 12, dishes: 104, empty: ['饮品'] }));
 
     await step('按「现在（午餐）」看时早餐整个看不到：报出来；画布上的数按看得到的算', () => {

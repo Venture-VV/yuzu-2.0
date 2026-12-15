@@ -34,7 +34,7 @@ describe('金额换算（src/shared/money.ts）', () => {
   // parseYuan 认 9 位元 + 2 位分
   const cents = fc.integer({ min: 0, max: 99_999_999_999 });
 
-  test('4 个场景', async ({ step }) => {
+  test('分与输入框的往返和全角输入', async ({ step }) => {
     await step('分 → 输入框里的元 → 分：一分不差', () => {
       forAll([cents], (c) => {
         expect(parseYuan(centsToInput(c))).toBe(c);
@@ -175,7 +175,7 @@ describe('退储值：本金归到哪几笔充值、赠金扣回多少（src/sha
   );
   const capacity = (s: { amount: number; refunded: number }) => Math.max(0, s.amount - s.refunded);
 
-  test('3 个场景', async ({ step }) => {
+  test('本金余额归属、退款顺序与赠金扣回', async ({ step }) => {
     await step('把本金余额归到各笔充值：最近的先占，每笔不超过「收的 − 已退」，合计不多不少', () => {
       forAll([sources, fc.integer({ min: -1000, max: 600_000_000 })], (rows, balance) => {
         const out = attributeBalance(rows, balance);
@@ -285,7 +285,7 @@ describe('费用按比例分摊到部门（src/shared/govflow-hr.ts）', () => {
     .map((cuts) => [0, ...cuts.sort((a, b) => a - b), 10_000])
     .map((points) => points.slice(1).map((p, i) => ({ departmentId: i + 1, bp: p - points[i]! })));
 
-  test('2 个场景', async ({ step }) => {
+  test('部门分摊总额和比例合计', async ({ step }) => {
     await step('各部门相加正好等于原金额；都不为负；尾差只落在最后一个部门、不到部门数那么多分', () => {
       forAll([fc.integer({ min: 0, max: 100_000_000_000 }), splits], (cents, parts) => {
         const out = allocate(cents, parts);
@@ -332,7 +332,7 @@ describe('门票按在店时长计价（src/shared/checkout.ts）', () => {
   const stay = fc.integer({ min: 0, max: 20 * TICKET_SEGMENT_MS });
   const checkedIn = new Date('2026-12-01T02:00:00.000Z');
 
-  test('2 个场景', async ({ step }) => {
+  test('时长单调性与下次计价提示', async ({ step }) => {
     await step('多待不会更便宜；至少一档；宽限以内不跳档', () => {
       forAll([ticket, grace, stay, fc.integer({ min: 0, max: TICKET_SEGMENT_MS })], (t, g, ms, more) => {
         const now = ticketSegments(ms, g);
@@ -432,7 +432,7 @@ describe('结账时按实际定票种（src/shared/ticket-pick.ts，1206-06 / 07
         ),
       );
 
-  test('3 个场景', async ({ step }) => {
+  test('实际应收、餐段选择与计价提示', async ({ step }) => {
     await step('应收 = 每张票的档位价 + 另收的餐；都是非负整数分；24 小时一张，夜间票只一张；团队、团购的每张不比原票的档位价便宜', () => {
       forAll([input(fc.boolean(), true)], (i) => {
         const p = pickTicket(i);
@@ -488,7 +488,7 @@ describe('团队套餐清单的分账（src/shared/group-reception.ts quotaCover
     .record({ kind, refId: fc.option(fc.integer({ min: 1, max: 5 }), { nil: null }), tier, quantity: fc.integer({ min: 0, max: 6 }), amount: fc.integer({ min: -1_000, max: 1_000_000 }) })
     .map((c): QuotaCharge => ({ ...c, tier: c.kind === 'ticket' ? null : c.tier }));
 
-  test('3 个场景', async ({ step }) => {
+  test('主账份额、数量与换档差额', async ({ step }) => {
     await step('挂主的是整数分、在 0 到这一笔之间（自付的 = 这一笔 − 挂主的，也不为负）；清单里没有的、空清单全自付', () => {
       forAll([fc.array(quotaLine, { maxLength: 6 }), fc.array(charge, { maxLength: 8 })], (quota, charges) => {
         const out = quotaCover(quota, charges);
@@ -536,7 +536,7 @@ describe('团队套餐按成交价收（src/shared/group-deal.ts，店主 2026-1
     .record({ kind, refId: fc.option(fc.integer({ min: 1, max: 5 }), { nil: null }), tier, quantity: fc.integer({ min: 1, max: 4 }), amount: fc.integer({ min: 0, max: 1_000_000 }) })
     .map((c): DealCharge => ({ ref: 'line', name: '一笔', quota: { ...c, tier: c.kind === 'ticket' ? null : c.tier } }));
 
-  test('2 个场景', async ({ step }) => {
+  test('按成交价抵扣和整团结账', async ({ step }) => {
     await step('抵掉的是整数分、不超过这一笔；门票一共抵的不超过清单里门票的合计（超时、换贵的票超出的照收）；清单外的不抵', () => {
       forAll([fc.array(quotaLine, { maxLength: 6 }), fc.array(charge, { maxLength: 8 })], (quota, charges) => {
         const out = dealCover(quota, charges);
@@ -583,7 +583,7 @@ describe('手牌结账的服务费（src/shared/frontdesk-billing.ts checkoutSer
   const bp = fc.integer({ min: 0, max: 3000 });
   const benefit = fc.integer({ min: 0, max: 100_000_000 });
 
-  test('2 个场景', async ({ step }) => {
+  test('个人分摊与优惠后的服务费', async ({ step }) => {
     await step('分到各人的加起来正好是合计；都是非负整数分；合计 = (基数合计 − 优惠) × 比例，优惠超过基数时为 0', () => {
       forAll([bases, bp, benefit], (bs, rate, off) => {
         const plan = { bp: rate, visits: bs.map((base, i) => ({ visitId: i + 1, base })) };
@@ -620,7 +620,7 @@ describe('几张手牌一起付的预付按张拆（src/shared/tag-deposit.ts sp
   // 权重是每张手牌当时的应付（分）；一张手牌到十万元
   const weights = fc.array(fc.integer({ min: 0, max: 10_000_000 }), { minLength: 1, maxLength: 12 });
 
-  test('2 个场景', async ({ step }) => {
+  test('按应付比例拆分与合计', async ({ step }) => {
     await step('拆出去的加起来正好是预付；每份是正整数分；顺序不变', () => {
       forAll([amount, weights], (total, ws) => {
         const parts = ws.map((weight, i) => ({ i, weight }));
@@ -656,7 +656,7 @@ describe('几张手牌一起付的预付按张拆（src/shared/tag-deposit.ts sp
 describe('技师按分钟提成（src/shared/clockroom.ts splitMinutes / lineCommission，12.08 TK6）', () => {
   const planned = fc.array(fc.integer({ min: 0, max: 600 }), { minLength: 1, maxLength: 6 });
   const actual = fc.integer({ min: 0, max: 2_000 });
-  test('2 个场景', async ({ step }) => {
+  test('实际分钟分配与整数分提成', async ({ step }) => {
     await step('一张钟单的实际分钟分到几条明细：加起来正好是实际分钟，都是非负整数，每条与按比例的差不到 1 分钟', () => {
       forAll([actual, planned], (a, p) => {
         const out = splitMinutes(a, p);
@@ -689,7 +689,7 @@ describe('团队分账拆门票里的畅玩券（src/shared/play-pass.ts splitPa
       return { gross, net: Math.floor((gross * permille) / 1000), passes };
     });
 
-  test('2 个场景', async ({ step }) => {
+  test('券额拆分和原价合计', async ({ step }) => {
     await step('几笔加起来正好是折后的门票；都是非负整数分；每张畅玩券分到的不超过它的原价、和按比例的差不到一分', () => {
       forAll([input], ({ gross, net, passes }) => {
         const r = splitPassFromTicket(net, gross, passes);
@@ -718,7 +718,7 @@ describe('一张票里分几次单独买的畅玩券（src/shared/ticket-pick.ts
   const inAt = new Date('2026-12-10T00:00:00Z');
   const at = (minutes: number) => ({ at: new Date(inAt.getTime() + minutes * 60_000) });
 
-  test('2 个场景', async ({ step }) => {
+  test('分次购买的每张券都计入应收', async ({ step }) => {
     await step('cardPassAmounts：一张一笔，加起来正好是并进门票的畅玩券；都是非负整数分，多出来的每张是券价', () => {
       forAll([fc.integer({ min: 0, max: 200_000 }), fc.integer({ min: 0, max: 6 }), fc.integer({ min: 1, max: 200_000 })], (main, count, price) => {
         const pass = { source: 'manual' as const, amount: main + count * price, ...(count ? { extra: { count, amount: count * price } } : {}) };

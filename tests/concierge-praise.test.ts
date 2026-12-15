@@ -82,7 +82,7 @@ describe('管家好评中心：企业身份、凭证、幂等与按月统计', (
     await ctx?.close();
   });
 
-  test('场景 1–6', async ({ step }) => {
+  test('查看权限、照片凭证及并发提交', async ({ step }) => {
     await step('沿用企业会话；普通收银员及未登录不能看历史、榜单或原图', async () => {
       for (const url of [`${base}/center`, base, `/api/concierge/uploads/${uploadId}`]) {
         expect((await api(ctx.app, null, 'GET', url)).status).toBe(401);
@@ -157,7 +157,7 @@ describe('管家好评中心：企业身份、凭证、幂等与按月统计', (
     });
   });
 
-  test('场景 7–12', async ({ step }) => {
+  test('确认重提、历史翻页与记录保护', async ({ step }) => {
     await step('沿用原操作编号的确认不再执行，不另开幂等表', async () => {
       const key = randomUUID();
       expect((await api(ctx.app, butler, 'POST', `/api/concierge/ops/${key}/abandon`)).status).toBe(200);

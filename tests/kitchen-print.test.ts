@@ -419,7 +419,7 @@ describe('Codex #275 第 1 轮', () => {
   const finishSending = (jobId: number) =>
     ctx.sql`UPDATE device_jobs SET status = 'failed', error_code = 'DEVICE_FAULT', error_message = '用例收尾', finished_at = now() WHERE id = ${jobId} AND status = 'sending'`;
 
-  test('场景 1–2', async ({ step }) => {
+  test('补打、取消与发送并发', async ({ step }) => {
     await step('补打与发送线程同时：等发送线程放手后按锁住的状态（发送中）拒绝，不多出一张', async () => {
       const { t, jobId } = await waitingTicket();
       const release = await claimBySender(jobId);
@@ -449,7 +449,7 @@ describe('Codex #275 第 1 轮', () => {
     });
   });
 
-  test('场景 3–4', async ({ step }) => {
+  test('旧单积压与跨店打印机分配', async ({ step }) => {
     await step('派不出去的旧单不占满一页：停用的打印机攒了一页以上的单，别的档口新下的照样派出去；启用后旧单补上', async () => {
       await checkDevicesOnce(ctx);
       await ctx.sql`UPDATE devices SET enabled = false WHERE id = ${printer['西厨打印机']!}`;

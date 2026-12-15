@@ -237,7 +237,7 @@ describe('按餐段卖', () => {
     expect(r.status, JSON.stringify(r.body)).toBe(200);
   });
 
-  test('2 个场景', async ({ step }) => {
+  test('指定餐段与取消餐段限制', async ({ step }) => {
     await step('勾了晚餐的现在点不了：菜单标停售、写起止，手牌和桌台都整笔拒绝；改成午餐就能点；全天随时能点', async () => {
       const d = await dishOf('红烧肉');
       const saved = await updateDish(d, { salePeriods: ['dinner'] });

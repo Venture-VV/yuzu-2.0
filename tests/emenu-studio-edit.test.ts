@@ -54,7 +54,7 @@ describe('按参考对齐（第 1 条）', () => {
     ]);
     const nameOf = (d: StudioDoc, slot: string) => effectiveOverride(d, tpl.scope, slot)?.parts?.name;
 
-    test('3 个场景', async ({ step }) => {
+    test('参考顺序、锁定和单选', async ({ step }) => {
       await step('对到先选中的那个；后选中的挪，按块里面的放大倍数换算；两档联动时放大一档挪同样的距离', () => {
         const d = alignPicks(defaultStudioDoc('emenu'), tpl, ['a.text/name', 'b.text/name'], null, parts, 'vcenter', 'design', true);
         expect(nameOf(d, 'a.text')).toBeUndefined();
@@ -94,7 +94,7 @@ describe('返回上一版找哪一版（第 2 条）', () => {
   });
   const now = Date.parse('2026-12-11T00:00:00Z');
 
-  test('2 个场景', async ({ step }) => {
+  test('发布顺序与首版边界', async ({ step }) => {
     await step('现在用的那一版之前、真的用过的最近一版：撤销了的、还没到点的不算', () => {
       const list = [v(6, { effectiveAt: '2026-12-20T00:00:00Z' }), v(5, { current: true }), v(4, { cancelledAt: '2026-12-02T00:00:00Z', effectiveAt: '2026-12-03T00:00:00Z' }), v(3), v(2)];
       const found = previousVersion(list, now);

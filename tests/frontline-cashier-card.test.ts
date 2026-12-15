@@ -120,7 +120,7 @@ describe('问几张手牌时滴到的是哪一项（swipeOption）', () => {
     ],
   });
 
-  test('2 个场景', async ({ step }) => {
+  test('多张手牌中刷到的牌号', async ({ step }) => {
     await step('牌号对上一项：选上那一项', () => expect(swipeOption(a, 'B8287')?.value).toBe('12'));
 
     await step('不在列出来的几张里：null（页面提示「不在这几张里」）', () => {

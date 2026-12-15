@@ -52,7 +52,7 @@ describe('RD-05 打卡：服务端二次校验距离', () => {
     await create('groups', { name: '围栏组', gpsRequired: true, locationIds: [loc], memberIds: [emp.id] });
   });
 
-  test('4 个场景', async ({ step }) => {
+  test('位置范围、边界和拒绝后的重提', async ({ step }) => {
     await step('伪造范围外的位置提交：拒绝（LOCATION_OUT，写明最近的打卡点与距离），不落库', async () => {
       const before = await count();
       const far = north(850);
@@ -109,7 +109,7 @@ describe('RD-03 员工账号：部门（含子部门）+ 姓名 / 账号模糊�
     expect(r.status, JSON.stringify(r.body)).toBe(200);
   });
 
-  test('4 个场景', async ({ step }) => {
+  test('部门树、名称同步与大量员工', async ({ step }) => {
     await step('部门树接口：名字与上下级（负责人也能看）', async () => {
       const r = await api(ctx.app, ctx.owner, 'GET', '/api/staff/departments');
       expect(r.status).toBe(200);
@@ -218,7 +218,7 @@ describe('RD-04 组织架构：新建 / 改名 / 换上级（防成环、不重�
     expect(code(await api(ctx.app, ctx.owner, 'POST', `/api/oa/org/departments/${a}/delete`, { version: 1 }))).toBe('NOT_FOUND');
   });
 
-  test('3 个场景', async ({ step }) => {
+  test('主管选择、重复创建与管理权限', async ({ step }) => {
     await step('选主管：全公司按姓名、工号、账号模糊搜，带工号与部门；离职的不出；保存后部门详情的主管写姓名 + 工号', async () => {
       const zs = Number((await ctx.sql<{ id: number }[]>`SELECT id FROM staff WHERE username = 'wcp_zs'`)[0]!.id);
       const p = await api(ctx.app, ctx.owner, 'PUT', `/api/oa/employees/${zs}/profile`, { empNo: 'QT0901', phone: null, hireDate: null, version: 0 });

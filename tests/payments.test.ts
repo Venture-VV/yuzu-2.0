@@ -214,7 +214,7 @@ describe('付款流', () => {
   let prepayReq: PaymentRequestDetail;
   let rc1: { poId: number; receipt: { id: number; docNo: string; amountCents: number } };
 
-  test('场景 1–5', async ({ step }) => {
+  test('按合同计划、申请和到货登记付款', async ({ step }) => {
     await step('付款计划：没签署不能申请；签署后预付可付，其余按条件', async () => {
       c = await signedContract();
       const p = await plan(c.id);
@@ -403,7 +403,7 @@ describe('付款流', () => {
     });
   });
 
-  test('场景 6–10', async ({ step }) => {
+  test('三单核对、验收款与无合同应付', async ({ step }) => {
     await step('三单放行：财务写原因放行，记下当时的金额；金额变了要重新放行', async () => {
       const rc = await receiveUnderContract(c.id, 20); // 1,000 元
       await ok(invoice([{ poId: rc.poId, amountCents: 108_000 }])); // 差 80 元
@@ -556,7 +556,7 @@ describe('付款流', () => {
     });
   });
 
-  test('场景 11–15', async ({ step }) => {
+  test('大额审批、待确认结果与自检', async ({ step }) => {
     await step('大额走店主：申请金额 ≥ ¥50,000 的默认三级', async () => {
       // 合同 ¥300,000，预付 20% = ¥60,000
       const big = await signedContract({ totalCents: 30_000_000, lines: [{ materialId: matId, itemName: '', spec: '', unit: '', priceCents: 50_00, taxRateBp: 1300, qtyMilli: q(6000) }] });
@@ -642,7 +642,7 @@ describe('付款规则（8.0.6）', () => {
     await ok(setRules({ ...DEFAULT_PAYMENT_RULES }), 200);
   });
 
-  test('5 个场景', async ({ step }) => {
+  test('默认权限、质保金提醒与付款前提', async ({ step }) => {
     await step('默认值；能看付款的能看，改要「修改经营规则设置」；只改提交的字段、记审计；不合格的拒绝；本周应付按周数', async () => {
       expect(await ok(api(ctx.app, payer, 'GET', RULES), 200)).toEqual(DEFAULT_PAYMENT_RULES);
       expect(await ok(api(ctx.app, buyer, 'GET', RULES), 200)).toEqual(DEFAULT_PAYMENT_RULES);

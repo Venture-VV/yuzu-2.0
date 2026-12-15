@@ -43,7 +43,7 @@ describe('summarizeKitchen', () => {
   ];
   const s = summarizeKitchen(items, NOW, 15);
 
-  test('4 个场景', async ({ step }) => {
+  test('后厨档口、水吧与果吧的在做份数', async ({ step }) => {
     await step('后厨按档口：份数按数量加、三档分开、暂缓与出餐另算；水吧果吧、已上、已退的不算；超时多的档口排前', () => {
       expect(s.stations).toEqual([
         { stationId: 1, name: '热菜', fresh: 2, aging: 1, late: 1, held: 1, ready: 3, oldestMinutes: 20 },

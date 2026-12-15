@@ -13,7 +13,7 @@ import { labArgs, labBatches, localEndpoint, localPort, sharedWorkers } from '..
 
 describe('跨机器交接', () => {
   const fact = { schema: 1, repository: 'tiebanyinshi/yuzu-2.0', head: 'a'.repeat(40), base: 'b'.repeat(40), files: ['a.ts'], tree: 'tree', lockSha256: 'lock' };
-  test('2 个场景', async ({ step }) => {
+  test('源码交接、版本核对与官方来源', async ({ step }) => {
     await step('交接不依赖 JSON 字段先后，也不接受额外字段或遗漏', () => {
       expect(compareHandoff(fact, Object.fromEntries(Object.entries(fact).reverse()))).toEqual({ match: true, head: fact.head, base: fact.base, files: 1 });
       for (const change of [{ head: fact.base }, { base: fact.head }, { files: [] }, { lockSha256: 'other' }, { tree: null }, { action: 'run' }, { repository: undefined }])
@@ -157,7 +157,7 @@ describe('一次性库边界', () => {
     for (const args of [['--timezone='], ['--timezone=Nowhere/Shop'], ['--timezone=UTC', '--timezone=UTC'], ['--timezone=+18:00'], ['--timezone=Asia/Shanghai', '--workers=0']])
       expect(() => labArgs([...args, file])).toThrow();
   });
-  test('3 个场景', async ({ step }) => {
+  test('本机套接字、端口与模板库隔离', async ({ step }) => {
     await step('已选 Docker 上下文优先，测试和备份固定到同一个本机套接字', () => {
       const local = 'unix:///var/run/docker.sock';
       const pipe = 'npipe:////./pipe/docker_engine';
@@ -191,7 +191,7 @@ describe('测试容器内的 PostgreSQL 客户端', () => {
   const file = resolve('test.dump');
   const env = { PGHOST: '127.0.0.1', PGPORT: '49001', PGUSER: 'postgres', PGDATABASE: db };
   const restore = (addr: string) => ['--no-owner', '--exit-on-error', '-d', addr, file];
-  test('2 个场景', async ({ step }) => {
+  test('同容器备份和外部地址拒绝', async ({ step }) => {
     await step('只向同一个容器传合法库名，文件通过标准流', () => {
       expect(pgArgs('pg_dump', ['-Fc', '-f', file], env, port)).toEqual({ dump: true, file, client: ['pg_dump', '-U', 'postgres', '-Fc', '-d', db] });
       const fromUrl = pgArgs('pg_restore', restore('postgres://postgres@127.0.0.1:49001/' + db), {}, port);

@@ -116,7 +116,7 @@ describe('预约到店一键派钟、入住（A04）', () => {
     roomId = Number((await ctx.sql<{ id: number }[]>`SELECT id FROM rooms WHERE room_no = '801'`)[0]!.id);
   });
 
-  test('4 个场景', async ({ step }) => {
+  test('技师和客房预约的到店处理', async ({ step }) => {
     await step('技师预约：到店后按预约派钟，钟单记预约；同一张预约不能再派；取消了能再派', async () => {
       const v = await enter();
       const tag = (await api(ctx.app, ctx.clerk, 'GET', `/api/frontdesk/visits/${v}`)).body.tag.code as string;

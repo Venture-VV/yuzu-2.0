@@ -365,7 +365,7 @@ describe('单独买的畅玩券、转单、团队（2026-12-11）', () => {
   // 验收 2026-12-11 P1 manual-pass-separate-postings-undercharge（v8.4.86 #408 起）：分几次各挂一份，原来每一份都折成 0、结账只收一张，
   // 每多挂一次少收 99；转单把别人单独买的那张转过来也一样。一张票只配一张，多出来的照价收（与一次挂两份照价收的一样多）
   const ticketLine = async (id: number) => (await linesOf(id)).find((l) => l.ticketTypeId !== null && l.status === 'active');
-  test('5 个场景', async ({ step }) => {
+  test('个人单买、抵扣和团队配券', async ({ step }) => {
     await step('12 小时票、08:10 与 08:20 各挂一份畅玩卷、18:00 结账：收 168 + 198 = 366，与一次挂两份一样（原来只收 267）', async () => {
       const g = await enterAt(clock(8), type['12小时浴票']!);
       await buyPass(g.id, clock(8, 10));

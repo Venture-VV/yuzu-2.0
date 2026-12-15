@@ -63,7 +63,7 @@ const withMenu = (nodes: StudioNode[]): StudioDoc => {
 describe('嵌在菜单页某一页里的图', () => {
   const nodes = [img('under-1', '7-0'), img('every'), pagesBlock(), img('over-1', '7-0'), img('other', '8-2'), img('hidden', '7-0', { hidden: true }), header()];
 
-  test('4 个场景', async ({ step }) => {
+  test('插图位置与后台页面变更', async ({ step }) => {
     await step('按「菜单页」那一块分上下：前面的垫在菜下面、后面的盖在上面；别的页的、藏起来的不算', () => {
       const at = pageImagesOf(nodes, '7-0');
       expect(ids(at.under)).toEqual(['under-1']);

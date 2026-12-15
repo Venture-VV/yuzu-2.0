@@ -237,7 +237,7 @@ describe('OA-17 工资条：工资表与制表', () => {
   });
 
   let original: string;
-  test('4 个场景', async ({ step }) => {
+  test('导入替换、发放与员工可见范围', async ({ step }) => {
     await step('导入：整张替换草稿；原件加密存库（库里看不到明文），下载解出来与上传的一样，记审计；同一份文件再传不重复存原件', async () => {
       const amounts = (n: number) => std.fields.map((_, i) => (i === 9 ? n : i === 0 ? '6000.00' : null));
       original = xlsx([['11 月工资'], header(), ['E001', emp.a!.name, '', ...amounts(8000.5)], ['E002', emp.b!.name, '', ...amounts(9000)]]);
@@ -314,7 +314,7 @@ describe('OA-17 工资条：工资表与制表', () => {
 });
 
 describe('OA-17 工资条：审查补的几处（Codex 审查 3b5a8bf）', () => {
-  test('场景 1–6', async ({ step }) => {
+  test('工号匹配和公式结果识别', async ({ step }) => {
     await step('工号只差大小写的两个人：按原样对，不会互相顶替；原样对不上时只认唯一的一位', async () => {
       const k1 = await hire('py_k1', 'front.staff', { empNo: 'K001' });
       const k2 = await hire('py_k2', 'front.staff', { empNo: 'k001' });
@@ -396,7 +396,7 @@ describe('OA-17 工资条：审查补的几处（Codex 审查 3b5a8bf）', () =>
     });
   });
 
-  test('场景 7–11', async ({ step }) => {
+  test('读表限制、并发建表与模板变更', async ({ step }) => {
     await step('读表的上限收得更紧：单元格、解压后大小超了直接拒绝（只解析一次，Codex 安全审查 a205c7f）', () => {
       const buf = Buffer.from(xlsx([['标题'], header(), ['E001', 'x', '', ...std.fields.map(() => '1')]]), 'base64');
       expect(() => readXlsx(buf, { maxCells: 5 })).toThrow(/单元格太多/);

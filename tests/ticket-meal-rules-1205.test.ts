@@ -165,7 +165,7 @@ describe('餐厅入口：含哪几段、含餐自助、票种单定的价、不�
     bare = await checkinNow(ticket['测试裸票']!);
   });
 
-  test('5 个场景', async ({ step }) => {
+  test('早餐、晚餐与门票计费联动', async ({ step }) => {
     await step('早餐不单独计费：票含早餐的含餐折 0；不含的照餐段价收（1206-07 起不拦）', async () => {
       await onlyPeriod('breakfast', 9900, false);
       expect(await preview(meal.tagCode)).toMatchObject({ kind: 'included', allowance: 1, used: 0, period: { key: 'breakfast', price: 9900 } });

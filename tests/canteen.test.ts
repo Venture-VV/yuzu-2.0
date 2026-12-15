@@ -144,7 +144,7 @@ describe('饭卡码与核餐', () => {
     boss = await hire('M001', '陈姐');
   });
 
-  test('9 个场景', async ({ step }) => {
+  test('扫码、手工核餐与月度合计', async ({ step }) => {
     await step('扫码：午餐记一次；同一餐再扫提示已经打过卡；同一编号重提返回原来那条', async () => {
       clock = at('12:00');
       const code = makeCanteenCode(SECRET, emp.id, emp.codeEpoch, clock);

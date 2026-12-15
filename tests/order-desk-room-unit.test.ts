@@ -82,7 +82,7 @@ describe('离开再回来菜篮还在（记着这间房）', () => {
   const guest: DiningGuest = { visitId: 31, tagCode: 'A8188', zone: 'male', guest: '男宾', checkedInAt: '2026-12-15T02:00:00.000Z', pending: [], roomNo: null, via: 'tag', deliverRoom: 'H605' };
   const cart = (target: SavedCart['target']): SavedCart => ({ staffId: 7, at: NOW - 60_000, target, lines: [{ key: 'k1', dishId: 11, quantity: 1, note: '' }], orderNote: '', toRoom: false });
 
-  test('2 个场景', async ({ step }) => {
+  test('按房间保留菜篮并隔离普通点餐', async ({ step }) => {
     await step('记着房号与这间房；读回来原样', () => {
       const t = savedTargetOf({ kind: 'guest', g: guest, room: spot() });
       expect(t).toMatchObject({ kind: 'guest', visitId: 31, tag: 'A8188', room: 'H605', label: '房 H605 · 手牌 A8188', spot: spot() });

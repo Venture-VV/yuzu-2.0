@@ -102,7 +102,7 @@ beforeAll(async () => {
 afterAll(async () => ctx.close());
 
 describe('房态点单（P07）', () => {
-  test('场景 1–5', async ({ step }) => {
+  test('在用房间、出品口与必选做法', async ({ step }) => {
     await step('康美部在在用的房间点水吧：挂到客人账上、出品单送到房间、备注进出品单；卡片写单数与金额；原样重提不重复', async () => {
       const g = await checkIn('H601');
       expect((await card('H601')).orders).toBeNull();
@@ -242,7 +242,7 @@ describe('房态点单（P07）', () => {
     });
   });
 
-  test('场景 6–9', async ({ step }) => {
+  test('点单入口和房态查看权限', async ({ step }) => {
     await step('点单页的房间点单（店主 2026-12-15）：加料、加急照点单页的字段交，挂账与计价同点单页、记进这间房的点单；原样重提不重复', async () => {
       const make = async (body: Record<string, unknown>) => {
         const r = await api(ctx.app, ctx.owner, 'POST', '/api/dining/dishes', { clientKey: randomUUID(), category: '饮品', slot: 'water:手作饮料', stationId: station['水吧'], ...body });

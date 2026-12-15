@@ -148,7 +148,7 @@ describe('泡池 · 项目与价钱（店主 2026-12-15：项目面板只留助�
     item({ id: 9, name: '泡池搓背', category: '泡池' }),
     item({ id: 10, name: '价目表归 SPA', category: '助浴', catalogCategory: { code: 'S', name: 'SPA', group: '技师', sort: 2 } }),
   ];
-  test('5 个场景', async ({ step }) => {
+  test('助浴项目过滤和价格档位', async ({ step }) => {
     await step('只列「助浴」：项目分类或价目表分类叫助浴的（价目表的分类优先，同面板分段）；原来排最前的「泡池」分类、足疗、推拿都不列', () =>
       expect(poolMenu(list).map((i) => i.id)).toEqual([1, 2, 3, 6]),
     );

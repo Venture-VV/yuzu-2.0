@@ -235,7 +235,7 @@ describe('吧台按档口看', () => {
     parts: [],
   };
 
-  test('3 个场景', async ({ step }) => {
+  test('档口范围、出品筛选和失效选择', async ({ step }) => {
     await step('这个出品口的档口：挂着这个出品口的菜或今天有它的单；停用的不列；按后台先后', () => {
       expect(barStations(b, 'water').map((s) => s.name)).toEqual(['调酒', '手作', '只有单']);
       expect(barStations(b, 'fruit').map((s) => s.name)).toEqual(['热菜']);

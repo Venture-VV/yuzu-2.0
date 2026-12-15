@@ -122,7 +122,7 @@ describe('钟房的筛选与排序', () => {
   ];
   const nos = (q: Partial<TechQuery>) => filterBoardTechnicians(list, { ...EMPTY_TECH_QUERY, ...q }).map((t) => t.techNo);
 
-  test('4 个场景', async ({ step }) => {
+  test('在职筛选、组合条件与排位', async ({ step }) => {
     await step('没有条件：在职的都在；停用的不在', () => {
       expect(techQueryActive(EMPTY_TECH_QUERY)).toBe(false);
       expect(techQueryActive({ ...EMPTY_TECH_QUERY, text: '  ' })).toBe(false);

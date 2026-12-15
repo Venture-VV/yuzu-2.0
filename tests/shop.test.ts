@@ -294,7 +294,7 @@ describe('我的需求与需求池', () => {
 });
 
 describe('SKU 的边界（Codex 审查）', () => {
-  test('场景 1–7', async ({ step }) => {
+  test('采购分页、版本冲突和比价', async ({ step }) => {
     await step('我的采购需求一页页取（从新到旧，不重不漏）；紧急程度在服务端先筛再分页', async () => {
       const line = { name: '分页测试', expectedCategory: '', qtyMilli: q(1), unit: '个', details: 'x', brandModel: '', link: '', reasonText: 'x', imageIds: [] };
       for (const priority of ['urgent', 'normal', 'normal']) {
@@ -422,7 +422,7 @@ describe('SKU 的边界（Codex 审查）', () => {
     });
   });
 
-  test('场景 8–13', async ({ step }) => {
+  test('供应商档案、后台总览与到货记录', async ({ step }) => {
     await step('供应商档案（FR-03）：准入状态与 SKU 拦截一致、字段级权限隐藏联系人/电话、受控编辑不碰收款账户', async () => {
       // 只有 purchase.rules 没有 purchase.manage / inventory.master 的审核员：能看档案，但联系人与电话为 null（前端显示「联系采购获取」）
       await createStaff(ctx.sql, { username: 'shop_rules_only', displayName: '规则审核员', role: 'backoffice', duties: [], password: PASSWORD, mustChangePassword: false });

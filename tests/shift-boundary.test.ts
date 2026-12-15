@@ -114,7 +114,7 @@ const wallet = async () => {
 };
 
 describe('交班与收款以班次为界', () => {
-  test('场景 1–7', async ({ step }) => {
+  test('收款归属与交班并发', async ({ step }) => {
     await step('充值、结账记到经办人未交班的班次；没开班的不记；交班后的收款不再记到已交的班次', async () => {
       const shift = await open(ctx.clerk, 10000);
       const r = await cashRecharge(ctx.clerk, 30000);
@@ -281,7 +281,7 @@ describe('交班与收款以班次为界', () => {
     });
   });
 
-  test('场景 8–14', async ({ step }) => {
+  test('反结账、开班规则与升级前后分界', async ({ step }) => {
     await step('反结账退款记到反结账人的班次、现金扣减应有现金；原收银员的班次仍算这笔收款（R1.2）', async () => {
       const clerkShift = await open(ctx.clerk);
       const ownerShift = await open(ctx.owner);

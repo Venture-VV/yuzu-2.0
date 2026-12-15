@@ -273,7 +273,7 @@ test('接单、成交方案、转采购单、收货待补', async ({ step }) => 
 describe('Codex 审查后的边界', () => {
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64').toString('base64');
 
-  test('2 个场景', async ({ step }) => {
+  test('定制说明长度与方案重提', async ({ step }) => {
     await step('定制说明合起来超过 1000 字：拒绝，不截断', async () => {
       const long = customLine({
         details: '要'.repeat(800),

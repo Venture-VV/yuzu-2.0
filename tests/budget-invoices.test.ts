@@ -104,7 +104,7 @@ beforeAll(async () => {
 afterAll(async () => ctx.close());
 
 describe('费用预算（BI01–BI06）', () => {
-  test('场景 1–2', async ({ step }) => {
+  test('额度设置与占用口径', async ({ step }) => {
     await step('只有店主能设额度；额度从这个月起每月沿用，改下个月不影响这个月；保存时核对页面看到的额度', async () => {
       expect((await api(ctx.app, coster, 'GET', `/api/erp/expenses/budgets?month=${month}`)).status).toBe(200);
       const denied = await api(ctx.app, coster, 'PUT', '/api/erp/expenses/budgets', { month, cells: [{ departmentId: deptA, category: 'office', amountCents: 100_000, seenCents: null }] });
@@ -145,7 +145,7 @@ describe('费用预算（BI01–BI06）', () => {
     });
   });
 
-  test('场景 3–5', async ({ step }) => {
+  test('超支门槛、审批与重新提交', async ({ step }) => {
     await step('门槛以内超预算：不拦登记，走「超预算报销」负责人 → 店主（8.2.12 起门槛以内也要负责人审）；负责人批完还要店主', async () => {
       await ok(setBudget(deptC, 50_000), 200);
       await ok(claim({ departmentId: deptC, lines: [line({ amountCents: 40_000 })] }));
@@ -198,7 +198,7 @@ describe('费用预算（BI01–BI06）', () => {
     });
   });
 
-  test('场景 6–7', async ({ step }) => {
+  test('并发占用和审批规则的衔接', async ({ step }) => {
     await step('两张同时登记：同一部门同一科目串行，只有后登记的那张算超预算', async () => {
       const [dept] = await ctx.sql<{ id: number }[]>`INSERT INTO departments (name) VALUES ('预算己部') RETURNING id`;
       const d = Number(dept!.id);

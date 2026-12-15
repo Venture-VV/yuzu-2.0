@@ -9,7 +9,7 @@ const room = (code: string, overnight: boolean[] = []) => ({ code, guests: overn
 describe('房态中心排序与过夜筛选', () => {
   const rooms = [room('A99'), room('A102', [false, true]), room('B1', [false]), room('A100'), room('8')];
 
-  test('2 个场景', async ({ step }) => {
+  test('房号排序与过夜筛选', async ({ step }) => {
     await step('从小到大照原来的顺序（接口给的楼层、房号）；从大到小按房号倒排，数字按数值比', () => {
       expect(arrangeRooms(rooms, { order: 'asc', overnightOnly: false }).map((r) => r.code)).toEqual(['A99', 'A102', 'B1', 'A100', '8']);
       expect(arrangeRooms(rooms, { order: 'desc', overnightOnly: false }).map((r) => r.code)).toEqual(['B1', 'A102', 'A100', 'A99', '8']);

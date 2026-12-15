@@ -313,7 +313,7 @@ describe('BW8 加料挂在主菜上、退主菜带加料', () => {
   const remainingOf = async (id: number) => (await menu()).dishes.find((d) => d.id === id)!.remaining;
   const voidFront = (lineId: number, body: Record<string, unknown>, cookie = ctx.clerk) => api(ctx.app, cookie, 'POST', `/api/frontdesk/lines/${lineId}/void`, body);
 
-  test('4 个场景', async ({ step }) => {
+  test('加料随单、授权和桌台退菜', async ({ step }) => {
     await step('下单时加料挂在主菜那一行上（addonOf 是同一次下单里主菜的下标），出品单写「配 主菜」；不是主菜配的加料、写在主菜前面、配在加料上的都拒绝', async () => {
       const v = await enter();
       const wrongOrder = await orderTag(
@@ -564,7 +564,7 @@ describe('BW10 菜品排序、批量上下架、删除', () => {
     return api(ctx.app, cookie, 'POST', '/api/dining/dishes/active-bulk', { clientKey: key, ids: rows.map((d) => d.id), revs: rows.map((d) => d.rev), active });
   };
 
-  test('3 个场景', async ({ step }) => {
+  test('批量上下架、删除与结果查回', async ({ step }) => {
     await step('批量上下架：一次几道，本来就是这个状态的不动；有一道没有权限整批拒绝；同一个编号重提不重复', async () => {
       const [melon, orange] = await slotIds('water:手作饮料');
       const key = randomUUID();

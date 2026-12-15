@@ -64,7 +64,7 @@ describe('接口：本金 + 赠金', () => {
     });
   }
 
-  test('2 个场景', async ({ step }) => {
+  test('赠金权限和服务端定价', async ({ step }) => {
     await step('店员不能自定义赠金；套餐只是常用金额，赠金按充值后所在档的比例（会员体系 v2）', async () => {
       const member = await createMember(ctx, '套餐会员', '19900002001');
       const denied = await api(ctx.app, ctx.clerk, 'POST', '/api/recharges', rechargeBody(member.id, 50000, 5000, { bonusMode: 'custom' }));

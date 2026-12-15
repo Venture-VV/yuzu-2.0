@@ -364,7 +364,7 @@ describe('现付供应商与按采购单报销', () => {
       lines: [{ materialId: mat.id, poLineId: po.lines[0]!.id, deliveredMilli: q(accepted), acceptedMilli: q(accepted) }],
     });
 
-  test('3 个场景', async ({ step }) => {
+  test('现付、挂账与结算方式变更', async ({ step }) => {
     await step('现付供应商的收货不记应付、不能在货款里付款核销；按采购单报销取采购与到货数量，同一行只能报一次', async () => {
       const before = (await api(ctx.app, boss, 'GET', '/api/payables/overview')).body.suppliers.find((s: { code: string }) => s.code === 'S004');
       const po = await newPo(cashSup.id);

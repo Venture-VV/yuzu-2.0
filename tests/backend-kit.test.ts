@@ -116,7 +116,7 @@ describe('请求编号记进审计（迁移 490）', () => {
   });
   afterAll(async () => ctx?.close());
 
-  test('4 个场景', async ({ step }) => {
+  test('登录审计、安全策略报告与健康检查', async ({ step }) => {
     await step('登录写的审计记上这次请求的编号；没带编号的也有（生成的）', async () => {
       const res = await ctx.app.inject({ method: 'POST', url: '/api/auth/login', headers: { 'x-request-id': 'login-req-0001' }, payload: { username: 'owner', password: PASSWORD } });
       expect(res.statusCode).toBe(200);

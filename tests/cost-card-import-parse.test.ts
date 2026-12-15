@@ -163,7 +163,7 @@ const dimsum = sheetOf('点心', [
 describe('成本卡导入：读表与计算', () => {
   const plan = planCostCardImport(cardsOfSheets([western, chinese, dimsum]), []);
 
-  test('8 个场景', async ({ step }) => {
+  test('菜名识别、成本换算与文件解析', async ({ step }) => {
     await step('认出每张卡（菜名取第一行；重复的菜名加编号），没有错误', () => {
       expect(plan.errors).toEqual([]);
       expect(plan.sheets).toEqual([
@@ -290,7 +290,7 @@ describe('成本卡导入：标准模板', () => {
       },
     ]);
 
-  test('4 个场景', async ({ step }) => {
+  test('模板往返、行号和表头校验', async ({ step }) => {
     await step('下载的模板：两张表，第三行是表头（与导入认的同一份列定义），只有示例——原样导入时说没认出成本卡', () => {
       const wb = readXlsx(costCardTemplate());
       expect(wb.sheets.map((x) => x.name)).toEqual([COST_TEMPLATE_SHEET, '填写说明']);

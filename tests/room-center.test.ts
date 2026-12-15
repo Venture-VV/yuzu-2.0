@@ -276,7 +276,7 @@ describe('卡片式登记', () => {
     expect((await room('S301')).version).toBe(0);
   });
 
-  test('4 个场景', async ({ step }) => {
+  test('挂账、重复开房和起始时刻', async ({ step }) => {
     await step('登记 = 挂账 + 派钟 + 占房：明细、钟单（上钟中、记着这间房）、登记单、房间事件一步生成；卡片上有客人、会员档阶、技师、计时起点、金额', async () => {
       const m = await createMember(ctx, '合成会员小柚');
       const g = await enter(m.id);

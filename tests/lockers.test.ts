@@ -380,7 +380,7 @@ describe('远程开柜接口', () => {
     await ctx?.close();
   });
 
-  test('2 个场景', async ({ step }) => {
+  test('控制器权限与发卡器读卡', async ({ step }) => {
     await step('看控制器；要「维护手牌池」权限、写原因；开过的记审计；查柜门', async () => {
       const [t] = await ctx.sql<{ id: number }[]>`INSERT INTO hand_tags (code, zone) VALUES ('L8001', 'male') RETURNING id`;
       const info = await api(ctx.app, ctx.clerk, 'GET', '/api/lockers/controller');

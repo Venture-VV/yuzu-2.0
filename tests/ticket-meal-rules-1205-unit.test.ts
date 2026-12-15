@@ -63,7 +63,7 @@ describe('餐厅入口这一餐怎么收（mealCharge）', () => {
   /** 含几餐、算几张票、已经含了几顿晚餐 */
   const q = (allowance: number, onceUsed = 0, tickets = 1) => ({ allowance, tickets, onceUsed });
 
-  test('4 个场景', async ({ step }) => {
+  test('含餐时段、自助餐与旧版票种', async ({ step }) => {
     await step('含的那几段含餐；不含的照票种的价，不单独计费的照餐段价（1206-07 起不拦）', () => {
       expect(mealCharge(breakfast, meal3, q(3))).toEqual({ kind: 'included', price: 9900 });
       // 晚餐不在含的那几段里：照票种单定的 299（不是餐段的 399）
@@ -141,7 +141,7 @@ describe('按 2026-12-05 新规则设置（要改哪几样）', () => {
   ];
   const state = { types: seeded, mealPeriods: DEFAULT_MEAL_PERIODS, graceMinutes: 15, serviceFeeBp: 0, packages: [] };
 
-  test('2 个场景', async ({ step }) => {
+  test('内置票种改名与团购餐段', async ({ step }) => {
     await step('内置的票种：改名两种、新增两种、停用全日自助餐、餐段、宽限与服务费 10%', () => {
       const { steps, notes } = rulesPresetPlan(state);
       expect(notes).toEqual([]);

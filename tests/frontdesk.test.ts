@@ -191,7 +191,7 @@ describe('共同账单：挂账、价格快照与更正', () => {
     vid = (await checkin(ctx.clerk, [{ tagCode: 'A015', zone: 'male' }])).body.visits[0].id;
   });
 
-  test('场景 1–4', async ({ step }) => {
+  test('价格快照、停用项目与挂账防重', async ({ step }) => {
     await step('挂账只写手牌账单：价格随明细留存，后续改价不影响', async () => {
       const r = await post(
         ctx.clerk,
@@ -230,7 +230,7 @@ describe('共同账单：挂账、价格快照与更正', () => {
     });
   });
 
-  test('场景 5–8', async ({ step }) => {
+  test('并发记账、更正时限和明细保护', async ({ step }) => {
     await step('两台终端同时往同一张账单挂不同项目：合计与明细一致', async () => {
       const before = (await visit(vid)).bill.amountCents;
       const results = await Promise.all(Array.from({ length: 6 }, (_, i) => post(i % 2 ? ctx.clerk : ctx.owner, vid, [{ itemId: items.bath, quantity: 1 }], 12800)));

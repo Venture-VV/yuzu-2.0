@@ -152,7 +152,7 @@ test('后台：选杯贴标签机', async ({ step }) => {
 });
 
 describe('下单自动出杯贴', () => {
-  test('场景 1–6', async ({ step }) => {
+  test('饮品拆张、设备停用和取消打印', async ({ step }) => {
     await step('只打水吧的饮品：一杯一张、打包的写「打包」；同一单的果吧、餐厅不打；只派一次', async () => {
       const o = await order([
         { name: '柠檬茶', quantity: 1, takeaway: true },
@@ -295,7 +295,7 @@ describe('下单自动出杯贴', () => {
     });
   });
 
-  test('场景 7–11', async ({ step }) => {
+  test('并发补打、本机打印与分店隔离', async ({ step }) => {
     await step('同一编号同时补打、同时「不用打了」两张不同的杯贴：一张成、一张明确拒绝（不报服务器出错）', async () => {
       await ctx.sql`UPDATE devices SET enabled = false WHERE id = ${labelId}`;
       const ids: number[] = [];

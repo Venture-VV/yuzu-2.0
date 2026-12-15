@@ -144,7 +144,7 @@ describe('档案对话框带入库资料（迁移 664）', () => {
 });
 
 describe('按模板导入', () => {
-  test('场景 1–6', async ({ step }) => {
+  test('模板、有效行导入与应付岗位权限', async ({ step }) => {
     await step('下载的模板有三张表；原样导入说表里没有填全称的行', async () => {
       const t = await ctx.app.inject({ method: 'GET', url: '/api/inventory/supplier-imports/template', headers: { cookie: buyer } });
       expect(t.statusCode).toBe(200);
@@ -423,7 +423,7 @@ describe('按模板导入', () => {
     });
   });
 
-  test('场景 7–12', async ({ step }) => {
+  test('主档与结算合并、执照和名称核对', async ({ step }) => {
     await step('店主一份里同时交主档与结算资料：收款账户直接算复核过；结算行对不上、账号不对的报出来', async () => {
       const bad = book([
         { name: '供应商主档', rows: [MAIN_HEAD, mainRow({ 供应商全称: '店主新加', 主体类型: '其他', 供货品类: '杂货', 联系人: '甲', 联系电话: '1', 适用门店: '宝安店' })] },

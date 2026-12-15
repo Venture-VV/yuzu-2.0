@@ -9,7 +9,7 @@ import { KitchenFlagFields, kitchenFlagsOf } from '../src/server/modules/dish-li
 
 describe('下单时的等叫、加急、打包', () => {
   const Line = z.object({ itemId: z.number(), ...KitchenFlagFields });
-  test('3 个场景', async ({ step }) => {
+  test('标记默认值、加料继承与套餐等叫', async ({ step }) => {
     await step('false、null、不带都当没带（解析出来一样，幂等摘要不变）', () => {
       for (const v of [false, null, undefined]) expect(Line.parse({ itemId: 1, hold: v, urgent: v, takeaway: v })).toEqual({ itemId: 1 });
       expect(Line.parse({ itemId: 1, hold: true })).toEqual({ itemId: 1, hold: true });

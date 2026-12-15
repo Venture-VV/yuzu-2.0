@@ -50,7 +50,7 @@ afterAll(async () => {
 });
 
 describe('OA-10 审批引擎', () => {
-  test('场景 1–6', async ({ step }) => {
+  test('模板、驳回和发起人撤销', async ({ step }) => {
     await step('模板：带「通用」，登录就能看；表单按字段核对', async () => {
       expect(general).toMatchObject({ name: '通用', levels: [{ kind: 'dept_head' }] });
       expect(general.fields.map((f) => f.key)).toEqual(['title', 'content', 'attachments']);
@@ -169,7 +169,7 @@ describe('OA-10 审批引擎', () => {
     });
   });
 
-  test('场景 7–11', async ({ step }) => {
+  test('操作编号、附件归属与审批岗位', async ({ step }) => {
     await step('操作编号：提交与处理重提不重复；换了内容拒绝；只能查回自己的；确认作废以后晚到的不生效', async () => {
       await setLevels([{ kind: 'dept_head' }]);
       const key = randomUUID();

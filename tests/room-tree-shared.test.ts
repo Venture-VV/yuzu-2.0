@@ -133,7 +133,7 @@ test('buildRoomTree', async ({ step }) => {
 
 describe('filterRoomTree、roomTreePath、visibleRoomTree', () => {
   const tree = buildRoomTree(admin);
-  test('2 个场景', async ({ step }) => {
+  test('房号搜索与路径保留', async ({ step }) => {
     await step('搜房号、显示名、业态、房型名、大类：对得上的留整棵，否则只留对得上的子孙与路上的父节点；空的原样', () => {
       expect(shape(filterRoomTree(tree, 'a310'))).toEqual(['dept:kangmei 7', '  group:kangmei:按摩房 3', '    cat:2 1', '      space:13 0']);
       expect(shape(filterRoomTree(tree, '足球'))).toEqual(['dept:leisure 3', '  tables 3', '    table:足球 1', '      space:19 0']);

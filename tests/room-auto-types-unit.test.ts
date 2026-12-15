@@ -72,7 +72,7 @@ const codes = (rows: ArrangeRow[], got: ReturnType<typeof autoArrange>) => rows.
 describe('项目对得上哪几类房', () => {
   const choices = choicesOf(ROOMS);
 
-  test('5 个场景', async ({ step }) => {
+  test('默认房型与可选范围', async ({ step }) => {
     await step('没配可用房型的按名字对：头疗分类的进头疗房，不进 SPA 房；足浴的进足浴房；对不上的为空（不限）', () => {
       expect([...itemRoomTypes(HEAD, choices, ROOMS)]).toEqual(['c2']);
       expect([...itemRoomTypes(FOOT, choices, ROOMS)]).toEqual(['c3']);

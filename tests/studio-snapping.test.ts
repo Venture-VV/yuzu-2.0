@@ -61,7 +61,7 @@ describe('对齐、等距均分', () => {
     ['c', box(90, 300, 60, 60)],
   ]);
 
-  test('3 个场景', async ({ step }) => {
+  test('边缘对齐、居中与等距', async ({ step }) => {
     await step('左对齐、右对齐对到最左、最右的边', () => {
       expect(Object.fromEntries(alignPlan(boxes, 'left'))).toEqual({ a: { dx: -10, dy: 0 }, b: { dx: -40, dy: 0 } });
       expect(Object.fromEntries(alignPlan(boxes, 'right'))).toEqual({ a: { dx: 60, dy: 0 }, c: { dx: 60, dy: 0 } });

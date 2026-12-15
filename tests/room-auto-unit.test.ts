@@ -60,7 +60,7 @@ describe('自动排房：按人数挑空房', () => {
   const R3 = room('F103', 3);
   const R4 = room('F104', 4);
 
-  test('4 个场景', async ({ step }) => {
+  test('按人数匹配、拆分与停用容量规则', async ({ step }) => {
     await step('三位一起来：排进刚好三人的那间（不占四人间），写为什么', () => {
       const rows = [row(1), row(2), row(3)];
       const got = autoArrange(rows, env([R4, R3, R2, R1]), NONE);

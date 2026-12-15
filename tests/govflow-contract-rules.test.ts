@@ -54,7 +54,7 @@ describe('档位（场景 6–10、44）', () => {
   ])('%i 分 → %j', (cents, finals) => {
     expect(contractFinals('purchase', cents, [])).toEqual(finals);
   });
-  test('3 个场景', async ({ step }) => {
+  test('合同风险、工程门槛与审查顺序', async ({ step }) => {
     await step('重大风险 / 预付款 / 超预算至少 CFO', () => expect(contractFinals('service', 100, ['prepay'])).toEqual(['cfo']));
     await step('工程任何金额至少 CEO；299,999.99 CEO 终审，300,000.00 起 CEO → 董事长', () => {
       expect(contractFinals('engineering', 100, [])).toEqual(['entity_head']);

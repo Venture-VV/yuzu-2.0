@@ -480,7 +480,7 @@ describe('价目表录入 审查修正（PR #160）', () => {
   const issuesOf = async (over: Partial<Record<string, WbSheet>>) => ((await preview(workbook(over))).body as PriceImportPreview).issues;
   const ent = (rows: Row[]) => sheet('娱乐价格', [['汤崎'], ['类型', '数量', '价格', '备注'], ...rows]);
 
-  test('场景 1–5', async ({ step }) => {
+  test('导入重提、草稿对比与回滚', async ({ step }) => {
     await step('导入带操作编号：原样重提返回第一次的草稿；草稿被替换后再重提拒绝；同一编号换文件拒绝；两次导入同时来只留一份草稿', async () => {
       const file = workbook();
       const p = (await preview(file)).body as PriceImportPreview & { digest: string };
@@ -619,7 +619,7 @@ describe('价目表录入 审查修正（PR #160）', () => {
     });
   });
 
-  test('场景 6–10', async ({ step }) => {
+  test('房间金额、封顶规则与草稿切换', async ({ step }) => {
     await step('第四轮审查：房间价格多写了小数位整段报错（不截出其中一段）；基础价含的时长改了也算改价', async () => {
       const rooms = (price: string, rule: string | null, type = '客房') =>
         sheet('房间价格', [
@@ -759,7 +759,7 @@ describe('价目表录入 审查修正（PR #160）', () => {
     });
   });
 
-  test('场景 11–15', async ({ step }) => {
+  test('包房超时、分档和停用同名项', async ({ step }) => {
     await step('第九轮审查：餐饮包房「超出按照」金额认不出来报错；适用时段、是否含餐改了也算改价', async () => {
       const dining = (rule: string) =>
         sheet('房间价格', [
@@ -960,7 +960,7 @@ describe('价目表录入 第四批：对接收银项目', () => {
     Object.fromEntries((await ctx.sql<{ tier: string; price: number }[]>`SELECT tier, price FROM service_item_prices WHERE item_id = ${id} ORDER BY tier`).map((r) => [r.tier, Number(r.price)]));
   const link = (body: Record<string, unknown>) => api(ctx.app, ctx.owner, 'POST', '/api/admin/price-catalog/links', { opKey: randomUUID(), ...body });
 
-  test('场景 1–5', async ({ step }) => {
+  test('名称对接、房号上限与低消', async ({ step }) => {
     await step('按名称自动对接、手工对接 / 取消；切换、改价、回滚时收银项目的价跟着变，已开的单不变；后台价目不能另改对接了的项目的价', async () => {
       // 前面几条用例切换生效时已经落过库：清掉，从「门店原有的收银项目」开始
       await ctx.sql`DELETE FROM price_catalog_links`;
@@ -1167,7 +1167,7 @@ describe('价目表录入 第四批：对接收银项目', () => {
     });
   });
 
-  test('场景 6–10', async ({ step }) => {
+  test('金额格式、分档说明与缺失名称', async ({ step }) => {
     await step('第二十三轮审查：房间金额带千位分隔符（「3,000」「1,999」）报错，不截成一段当价格', async () => {
       const room = (type: string, price: string, rule: string | null, note: string) =>
         sheet('房间价格', [

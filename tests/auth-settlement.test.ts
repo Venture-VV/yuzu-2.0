@@ -13,7 +13,7 @@ beforeAll(async () => {
 afterAll(async () => ctx.close());
 
 describe('登录与权限', () => {
-  test('场景 1–4', async ({ step }) => {
+  test('会话状态、岗位权限与待确认标记', async ({ step }) => {
     await step('未登录访问返回 401', async () => {
       const res = await api(ctx.app, null, 'GET', '/api/members');
       expect(res.status).toBe(401);
@@ -45,7 +45,7 @@ describe('登录与权限', () => {
     });
   });
 
-  test('场景 5–8', async ({ step }) => {
+  test('首次改密、跨站请求与账号唯一性', async ({ step }) => {
     await step('新员工首次登录必须修改密码', async () => {
       const created = await api(ctx.app, ctx.owner, 'POST', '/api/staff', { username: 'newbie', displayName: '新同事', role: 'clerk' });
       expect(created.status).toBe(201);

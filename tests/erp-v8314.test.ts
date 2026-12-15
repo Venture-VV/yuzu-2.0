@@ -349,7 +349,7 @@ describe('FR-04 物料批量导入', () => {
     expect((await api(ctx.app, keeper, 'POST', '/api/inventory/material-imports/preview', file(['IM01,物料,,,瓶,,,,,,,,,,,']))).status).toBe(403);
   });
 
-  test('3 个场景', async ({ step }) => {
+  test('预览逐行校验、空结果和缺列', async ({ step }) => {
     await step('预览逐行校验；写入建能建的，编码已存在的跳过、有问题的不建，写明行号与原因；同一个文件只写一次', async () => {
       await material('IM00');
       const rows = [

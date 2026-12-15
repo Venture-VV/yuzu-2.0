@@ -335,7 +335,7 @@ describe('转钟（B05）', () => {
   /** 在岗、空闲、没停牌的技师，按轮钟排位 */
   const idleQueue = async () => (await board()).technicians.filter((t) => t.state === 'on' && !t.busy && !t.suspendedAt && t.position !== null).sort((x, y) => x.position! - y.position!);
 
-  test('3 个场景', async ({ step }) => {
+  test('轮次、明细归属与退项时限', async ({ step }) => {
     await step('轮钟转给排在后面的那位：原技师（按退钟回到原位）不算在「该派给谁」里，不用写跳过原因（Codex 审查 9470097）', async () => {
       const v = await enter();
       const [a, b] = await idleQueue();

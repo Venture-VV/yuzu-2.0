@@ -114,7 +114,7 @@ describe('线范围检查 · 汇总与结果', () => {
     'C80\tsrc/gateway/b.ts\tsrc/gateway/c.ts',
   ].join('\n');
 
-  test('5 个场景', async ({ step }) => {
+  test('路径清单、越界判定与主线归属', async ({ step }) => {
     await step('NUL 清单保留移出前的归属，拒绝残缺的路径与类型', () => {
       const file = 'src/server/modules/mp/传递.ts';
       const text = `R100\0${file}\0src/server/modules/read.ts\0`;
@@ -203,7 +203,7 @@ describe('线范围检查 · 命令行（在临时 git 仓库里走一遍）', (
   git('add', '-A');
   git('commit', '-q', '-m', 'main moves on');
 
-  test('4 个场景', async ({ step }) => {
+  test('特殊路径、标签与退出码', async ({ step }) => {
     await step('只改了小程序线的文件与登记处：退出码 0，列出迁移与登记处', () => {
       const r = run('gemini/ok', { PR_BRANCH: 'gemini/ok' });
       expect(r.code).toBe(0);

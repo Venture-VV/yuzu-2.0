@@ -268,7 +268,7 @@ describe('按项目分类与多个工种叠加筛、按状态排（同旧版钟�
   const foot = tech({ id: 1, kind: '足疗', skills: ['足疗'] });
   const spa = tech({ id: 2, kind: '按摩', skills: ['按摩', '推拿'] });
   const all = tech({ id: 3, kind: ' ', skills: [] });
-  test('4 个场景', async ({ step }) => {
+  test('多选工种、切换选择与状态排序', async ({ step }) => {
     await step('工种可以多选（选中的任一种就算）；没填工种的算「未分工种」', () => {
       expect([foot, spa, all].filter((t) => inScope(t, { kinds: ['足疗', '按摩'], categories: [] })).map((t) => t.id)).toEqual([1, 2]);
       expect([foot, spa, all].filter((t) => inScope(t, { kinds: ['未分工种'], categories: [] })).map((t) => t.id)).toEqual([3]);

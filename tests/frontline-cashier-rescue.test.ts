@@ -147,7 +147,7 @@ describe('addPlan：滴进来的牌所在的团已有人先离场，在店的几
   const c = tag('A3', 3, 9);
   const solo = tag('B1', 4, null);
 
-  test('2 个场景', async ({ step: checkStep }) => {
+  test('提前离场的团队与普通同行组', async ({ step: checkStep }) => {
     await checkStep('有人先离场的团：这个团在店的几张都加，已在这次结账里的不重复加', () => {
       const plan = addPlan(a, [a, b, c, solo], new Set([9]), [{ visitId: 3 }]);
       expect(plan.rows.map((r) => r.tagCode)).toEqual(['A1', 'A2']);

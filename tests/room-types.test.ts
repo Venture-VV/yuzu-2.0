@@ -128,7 +128,7 @@ const roomsOf = async (name: string) => {
 describe('房型台账：写入（第二批）', () => {
   const tpl = TPL_CSV(['头疗房,8间,399/2H起开,"超时199/H\n999封顶过夜",SPA,房态中心,"单人间：S310—S311（2间）\n双人间：S312—S318（6间）",']);
 
-  test('3 个场景', async ({ step }) => {
+  test('新增确认、差异更新与整表覆盖', async ({ step }) => {
     await step('覆盖：新房型没确认不建；确认后建房型与 8 间房，房态中心按直接指定的房型分组；同一编号重提不再写；再导一次是「未变」', async () => {
       const none = await write(tpl);
       expect(none.status).toBe(422);

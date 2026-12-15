@@ -124,7 +124,7 @@ describe('排队留房、前台的选项', () => {
   const foot = item(2, '足部疗愈');
   const lobby = item(3, '大堂按摩');
 
-  test('2 个场景', async ({ step }) => {
+  test('先选房间或先选项目时的筛选', async ({ step }) => {
     await step('先选房间：项目只列这间能做的（休息大厅只剩大堂项目）', () => {
       expect(itemsForRoom([spa, foot, lobby], H201).map((i) => i.id)).toEqual([3]);
       expect(itemsForRoom([spa, foot, lobby], F311).map((i) => i.id)).toEqual([2, 3]);

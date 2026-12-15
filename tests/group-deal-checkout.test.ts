@@ -337,7 +337,7 @@ describe('清单里的菜不按档位对（菜品 SKU 表第 3 批 3d，SM11）'
     selfPkg = p.body.find((x) => x.code === 'K-2')!.id;
   });
 
-  test('2 个场景', async ({ step }) => {
+  test('套餐清单和团员分账中的菜品抵扣', async ({ step }) => {
     await step('团队套餐结账：清单上的专业档照样全额抵现在的售价（不按清单单价封顶）', async () => {
       const { v } = await team({ teamName: '菜团', expectedCount: 2, minCount: 2, dealPriceCents: DEAL }, ['K053', 'K054']);
       const [a, b] = [v.K053!, v.K054!];

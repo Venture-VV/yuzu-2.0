@@ -131,7 +131,7 @@ describe('按摩礼遇：裸票跟门票价走（店主 2026-12-13）', () => {
     t(8, '12 不含餐促销票', { price12h: 45_900 }),
   ];
 
-  test('4 个场景', async ({ step }) => {
+  test('在用票种、停用票种与历史价格', async ({ step }) => {
     await step('没选的自动取在用、不含餐、不是夜间票 / 6 小时票 / 免票里最便宜的；12 小时票不当 24 小时裸票', () => {
       expect(massageGiftBareOf(DEFAULT_MASSAGE_GIFT_RULES, tickets, 12)).toEqual({ ticket: { id: 8, name: '12 不含餐促销票', itemCode: 'MD0008' }, price: 45_900, auto: true, stale: false });
       expect(massageGiftBareOf(DEFAULT_MASSAGE_GIFT_RULES, tickets, 24)).toMatchObject({ ticket: { id: 2 }, price: 59_900, auto: true });

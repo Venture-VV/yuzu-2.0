@@ -120,7 +120,7 @@ describe('收款中扫码通道状态变了（payChannelShift）', () => {
   const on = payMethodsOf('on');
   const cash = off.list[off.resolve(null)]!;
   const base = { paying: true, scanOn: false, stepScan: false, scanWaiting: false, scanOff: off.scanOff };
-  test('5 个场景', async ({ step: checkStep }) => {
+  test('通道状态切换时保留可用付款方式', async ({ step: checkStep }) => {
     await checkStep('默认选着扫码支付（收银员没自己选）、还没进等待扫码，通道关了：提示还没有收，第一次回车先确认', () => {
       const r = payChannelShift({ ...base, wasId: 'scan', now: cash });
       expect(r.dropStep).toBe(false);

@@ -673,7 +673,7 @@ describe('浏览器验收汇总（复用 plan 阶段 expectedCounts）', () => {
     o1: makeReport([{ project: '手机', file: 'e2e/viewports.spec.ts', count: 2 }], { expected: 1, skipped: 1 }),
   };
 
-  test('2 个场景', async ({ step }) => {
+  test('通道和用例完整性', async ({ step }) => {
     await step('通道齐全、逐单元精确一致、无失败无重试：通过', () => {
       expect(expectedCounts.byLane).toEqual({ s1: 5, s2: 3, o1: 2 });
       expect(runSummary(planDoc, okReports)).toBe(0);

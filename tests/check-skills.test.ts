@@ -103,7 +103,7 @@ describe('skill 体检 · 解析', () => {
     expect(repoPaths(text)).toEqual(['docs/END.md', 'docs/REVIEW.md', 'scripts/merge-pr.mjs', 'src/server/modules/mp']);
   });
 
-  test('4 个场景', async ({ step }) => {
+  test('表达式转义、路径归属与内容相似度', async ({ step }) => {
     await step('拼正则时特殊字符（含反斜杠）都当普通字符', () => {
       const raw = 'a.b\\c*d(e)[f]{g}|h^i$j+k?';
       expect(new RegExp(`^${escapeRegExp(raw)}$`).test(raw)).toBe(true);

@@ -156,7 +156,7 @@ describe('急采后补合同', () => {
     expect((await saveRules({ stockCheckHours: 200 })).status).toBe(400);
   });
 
-  test('6 个场景', async ({ step }) => {
+  test('补合同金额、日期与现付供应商', async ({ step }) => {
     await step('生效时达到 ¥20,000 的要补合同，没达到的不要；补上之前付款申请、直接登记付款都拦；清单与待办数', async () => {
       const big = await urgentReceipt(10, 2_500); // ¥25,000
       const small = await urgentReceipt(2, 2_500); // ¥5,000

@@ -63,7 +63,7 @@ describe('文档块拆条目', () => {
   const entries = p.extractEntries(fakeDoc());
   const keys = entries.map((e: { section: string; id: string }) => `${e.section}#${e.id}`);
 
-  test('4 个场景', async ({ step }) => {
+  test('标题、关键词与编号范围', async ({ step }) => {
     await step('二级标题、段落里的编号、表格行、拍板表都拆成条目', () => {
       expect(keys).toEqual(expect.arrayContaining(['RQ-901#RQ-901', 'RQ-901#A01', 'RQ-901#A02', 'RQ-901#GJ01–GJ03', 'RQ-901#BI01', '五、需要你拍板的问题#Q1']));
       expect(entries.find((e: { id: string }) => e.id === 'Q1').kind).toBe('question');
@@ -97,7 +97,7 @@ describe('对照：出处与结论', () => {
       idx,
     );
 
-  test('7 个场景', async ({ step }) => {
+  test('代码和用例的出处与重名排除', async ({ step }) => {
     await step('代码与用例都有 → 已覆盖，出处到行', () => {
       const r = get('A01');
       expect(r.verdict).toBe('已覆盖');
@@ -139,7 +139,7 @@ describe('和飞书表格比对', () => {
   const cov = (id: string, extra: Record<string, unknown> = {}) => ({ record_id: `c-${id}`, fields: { 条目: `RQ-901#${id}`, 内容指纹: p.fingerprint(`${id} 原文`), 结论: '未覆盖', ...extra } });
   const issue = (id: string, 状态: string) => ({ record_id: `i-${id}`, fields: { 来源: '需求探针', 去重键: `RQ-901#${id}`, 标题: `需求 ${id}`, 状态 } });
 
-  test('场景 1–5', async ({ step }) => {
+  test('初次同步、重复探测与人工结论保留', async ({ step }) => {
     await step('第一次：覆盖表新增；要分流的开新问题「待分流」，已覆盖的不开', () => {
       const plan = p.planSync({}, [res('A01', '已覆盖'), res('ZZ01', '未覆盖')], ctx);
       expect(plan.create.map((r: { 条目: string }) => r.条目)).toEqual(['RQ-901#A01', 'RQ-901#ZZ01']);
@@ -170,7 +170,7 @@ describe('和飞书表格比对', () => {
     });
   });
 
-  test('场景 6–9', async ({ step }) => {
+  test('原文变更、待确认事项与字段解析', async ({ step }) => {
     await step('原文改了：人工结论清掉、按这次的结论重新分流', () => {
       const plan = p.planSync({ coverage: [cov('ZZ01', { 人工结论: '已覆盖' })], issues: [] }, [res('ZZ01', '未覆盖', '改过的原文')], ctx);
       expect(plan.update[0].fields.人工结论).toBeNull();

@@ -131,7 +131,7 @@ describe('需求 1、5「项目安排」选房、选项目', () => {
   ];
   const env = { rooms, now: T0, capacityCheck: true, defaultMinutes: 60 };
 
-  test('5 个场景', async ({ step }) => {
+  test('房型可用性、分类和项目价格', async ({ step }) => {
     await step('用不了的列出来、写原因：有人用的写手牌，维修、待清、预约撞上时段的各写一句', () => {
       const picks = roomPicks(env, foot, []);
       const why = Object.fromEntries(picks.map((p) => [p.room.code, p.why]));
@@ -256,7 +256,7 @@ describe('需求 3 旧链接上的房型页签跟着房间去那一页', () => {
 describe('店主 2026-12-10 房型按大类合页签', () => {
   const c = (key: string, name: string, group: string, total: number) => ({ key, name, group, source: 'service' as const, counts: { total } });
   const cats = [c('c1', '按摩房', '按摩房', 1), c('c2', '足浴房', '足浴房', 19), c('c3', '按摩中式房', '按摩房', 22), c('c4', '按摩泰式房', '按摩房', 8), c('c5', '情侣足浴房', '足浴房', 0)];
-  test('3 个场景', async ({ step }) => {
+  test('房型页签合并与旧链接兼容', async ({ step }) => {
     await step('同一个大类合成一个页签（照第一个房型的先后），数量加起来；只有一个房型的大类就是那个房型', () => {
       const tabs = groupTabs(cats);
       expect(tabs.map((t) => [t.key, t.name, t.n, t.members.map((m) => m.key)])).toEqual([

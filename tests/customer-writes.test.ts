@@ -51,7 +51,7 @@ describe('客户部本地工作台写入：不写钱包、独立责任、版本�
   afterAll(async () => {
     await ctx?.close();
   });
-  test('场景 1–7', async ({ step }) => {
+  test('工作台权限、绑定申请与驳回重报', async ({ step }) => {
     await step('无会话/普通收银无客户部写权限；目标初始为空且不套演示目标', async () => {
       const payload = { memberId, kind: 'maintenance', occurredAt: new Date().toISOString(), outcome: '已联系', content: '合成事实' };
       expect((await post('', '/notes', payload)).status).toBe(401);
@@ -139,7 +139,7 @@ describe('客户部本地工作台写入：不写钱包、独立责任、版本�
       expect(versions.map((x) => x.action)).toEqual(['claim', 'reject', 'claim', 'verify', 'void']);
     });
   });
-  test('场景 8–13', async ({ step }) => {
+  test('服务补录、月目标和历史版本', async ({ step }) => {
     await step('服务补录按发生时间记录维护人，未来及错配来访拒绝', async () => {
       const p = { memberId, kind: 'maintenance', occurredAt: new Date(Date.now() - 3600000).toISOString(), outcome: '补录历史联系', content: '真实反馈留档' };
       const r = await post(ca, '/notes', p);

@@ -67,7 +67,7 @@ describe('读 PDF：合成样例', () => {
     dxf = readDxf(enc(floorplanSampleDxf(1)));
   });
 
-  test('3 个场景', async ({ step }) => {
+  test('图元数量、单位与文字坐标', async ({ step }) => {
     await step('线与文字的数量与 DXF 第一版相同（不画家具；文字多两段比例）；没有图层时线都在「PDF-墙」、文字都在「PDF-区域文字」', () => {
       const lines = dxf.paths.filter((p) => p.layer !== FURNITURE);
       expect(pdf.paths).toHaveLength(lines.length);

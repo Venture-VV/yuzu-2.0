@@ -234,7 +234,7 @@ test('OA-16 群管理', async ({ step }) => {
 
 // Codex 审查 1adec4f：部门群也算建群限额；与调岗、离职串行；走光了的部门群第一个回来的接任群主
 describe('OA-16 部门群的边界', () => {
-  test('场景 1–5', async ({ step }) => {
+  test('建群限额与成员离职并发', async ({ step }) => {
     await step('建部门群算建群限额，打开已有的不算', async () => {
       await ctx.sql`
       INSERT INTO oa_im_conversations (kind, name, created_by) SELECT 'group', '刷屏' || g, ${e.lead!.id} FROM generate_series(1, 8) g`;
@@ -301,7 +301,7 @@ describe('OA-16 部门群的边界', () => {
     });
   });
 
-  test('场景 6–11', async ({ step }) => {
+  test('主管及人力负责人变更', async ({ step }) => {
     await step('自己选成负责人（没核实）的不算主管：不能看手机号、不能建部门群；后台核实以后可以', async () => {
       const el = await hire('g_el', 'ent.lead');
       await ctx.sql`UPDATE staff SET position_chosen_at = now() WHERE id = ${el.id}`;
@@ -383,7 +383,7 @@ describe('OA-16 部门群的边界', () => {
     });
   });
 
-  test('场景 12–16', async ({ step }) => {
+  test('解散、停用与跨部门建群', async ({ step }) => {
     await step('解散了的部门群：调到别的部门也退出，看不到原部门的归档', async () => {
       const wl = await hire('g_wl', 'wellness.lead');
       const w1 = await hire('g_w1', 'wellness.staff');

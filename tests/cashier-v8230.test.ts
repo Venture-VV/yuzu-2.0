@@ -192,7 +192,7 @@ describe('收银申请', () => {
   let checkoutId: number;
   let reqId: number;
 
-  test('场景 1–6', async ({ step }) => {
+  test('申请权限、退款依据与反结账审批', async ({ step }) => {
     await step('没有权限的店员提交退款申请；值班经理收到待审批通知；同一操作编号重提不重复', async () => {
       const r = await sale((t) => [{ method: 'cash', amount: t }]);
       expect(r.res.status).toBe(200);
@@ -346,7 +346,7 @@ describe('收银申请', () => {
     });
   });
 
-  test('场景 7–12', async ({ step }) => {
+  test('退款执行、单据变更与账务自检', async ({ step }) => {
     await step('退款申请：怎么退由批准人定——申请人带的原路退回、退款单号不存；不原路退要登记单号；扫码收的默认原路退回', async () => {
       const r = await sale((t) => [{ method: 'wechat', amount: t, ref: 'POS0001' }]);
       expect(r.res.status, JSON.stringify(r.res.body)).toBe(200);

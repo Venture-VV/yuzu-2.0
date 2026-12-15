@@ -92,7 +92,7 @@ test('8.3.44 服务端带了钟单的状态与到房时刻（大屏接口第 4 �
 describe('8.3.44 休息区屏顶上一行与格子用 /api/tech-board 带的（大屏接口第 5–7 项）', () => {
   const view = (over: Partial<TechBoardView>) => ({ sessions: [], ...over }) as TechBoardView;
   const latestCall = { sessionId: 1, text: '请 D03 号 演示技师，到 203 房上钟', at: at(4), firstCalledAt: at(0), recalled: true, itemName: '足疗 60 分钟', tagCode: 'A8061', room: '203' };
-  test('3 个场景', async ({ step }) => {
+  test('服务端时间与待上钟次数', async ({ step }) => {
     await step('服务端给了 latestCall 就用它（只看轮播的岗位也有）；给了 null 是现在没有叫号', () => {
       expect(topCall(view({ latestCall }), null)).toEqual({ text: latestCall.text, itemName: '足疗 60 分钟', tagCode: 'A8061', firstCalledAt: at(0), recalled: true });
       expect(topCall(view({ latestCall: null }), null)).toBeNull();
@@ -190,7 +190,7 @@ describe('轮播：分列与筛选（照旧版上钟轮播）', () => {
     items: ['足疗 60 分钟', '采耳'],
     areas: ['二楼足疗区'],
   };
-  test('3 个场景', async ({ step }) => {
+  test('分列方式、轮播筛选和说明文字', async ({ step }) => {
     await step('按项目一列一个项目；按区域没选房间的归「未选房间」；筛项目只留在这一项上有钟的', () => {
       expect(shapeBoard(view, NO_FILTERS, 'item').columns.map((c) => c.name)).toEqual(['采耳', '足疗 60 分钟']);
       expect(shapeBoard(view, NO_FILTERS, 'area').columns.map((c) => c.name)).toEqual(['二楼足疗区', '未选房间']);

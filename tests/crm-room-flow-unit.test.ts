@@ -32,7 +32,7 @@ test('需求 3 当前人数 / 核定人数', async ({ step }) => {
 
 describe('需求 5 自动排房', () => {
   const list = [room('S10', 4), room('S2', 2), room('S3', 1), room('S4', null), room('S1', 2)];
-  test('3 个场景', async ({ step }) => {
+  test('按人数筛选容量合适的客房', async ({ step }) => {
     await step('一位：核定人数最小的先（不占大房），同样大按房号；没填核定人数的排在填了的后面', () =>
       expect(rankRooms(list, 1, { check: true }).map((r) => r.code)).toEqual(['S3', 'S1', 'S2', 'S10', 'S4']),
     );

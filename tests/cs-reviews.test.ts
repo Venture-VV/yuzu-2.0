@@ -410,7 +410,7 @@ describe('多部门联动、多选责任人、评查导图与应用总开关（K
     return r.body.id;
   };
 
-  test('3 个场景', async ({ step }) => {
+  test('联动登记、责任人选择和停用', async ({ step }) => {
     await step('登记多部门联动：推送全部涉及部门负责人，按任一部门均可筛选，任一涉及部门负责人可回复并标已读', async () => {
       const body = { clientKey: randomUUID(), occurredOn: today(), deptKeys: ['kitchen', 'front'], content: '多部门测试：前厅引导慢且出品凉了', summary: '跨部门协同' };
       const created = await api<{ id: number }>(ctx.app, cs, 'POST', '/api/cs-reviews', body);

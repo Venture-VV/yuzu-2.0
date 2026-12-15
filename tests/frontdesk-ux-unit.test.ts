@@ -198,7 +198,7 @@ describe('09 下一位：结账前取的资料先不显示（staleAfterSettle）
     isPlaceholderData: false,
     ...extra,
   });
-  test('4 个场景', async ({ step }) => {
+  test('结账后清理旧手牌与刷新同行组', async ({ step }) => {
     await step('刚结掉的几张记下来，没有来访的账单行不算', () => expect(settled).toEqual({ ids: [1], at: 1_000 }));
     await step('资料是结账前取的、里面还列着刚结掉的那张：旧的', () => expect(staleAfterSettle(visit([1, 3]), settled)).toBe(true));
     await step('结账以后重新取过的：新的；批量带来的占位资料不算取过', () => {

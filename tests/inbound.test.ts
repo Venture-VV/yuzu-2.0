@@ -105,7 +105,7 @@ describe('P02 采购单选填、每行仓库 + 货架', () => {
     expect(legacy.body.doc.lines[0].shelf).toBe('');
   });
 
-  test('2 个场景', async ({ step }) => {
+  test('关联采购单后修改原行或新增行', async ({ step }) => {
     await step('关联采购单：改一行数量、删一行、追加 1 行采购单以外的物品，保存以实际入库为准；追加的行不占采购单的未到数量', async () => {
       const [a, b, c] = [mats[2]!, mats[3]!, mats[4]!];
       const po = await api(ctx.app, ctx.owner, 'POST', '/api/purchase-orders', {

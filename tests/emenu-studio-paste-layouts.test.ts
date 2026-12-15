@@ -49,7 +49,7 @@ describe('顶对齐、底对齐（第 3 条）', () => {
     ['c', box(90, 300, 60, 60)],
   ]);
 
-  test('2 个场景', async ({ step }) => {
+  test('对齐选区边界或指定参考项', async ({ step }) => {
     await step('不给参考：上边对到最上面的一块，底边对到最下面的一块', () => {
       expect(Object.fromEntries(alignPlan(boxes, 'top'))).toEqual({ b: { dx: 0, dy: -80 }, c: { dx: 0, dy: -200 } });
       // 最下 360

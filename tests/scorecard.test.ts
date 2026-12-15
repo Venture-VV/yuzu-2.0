@@ -45,7 +45,7 @@ describe('从日志里读出没过的用例', () => {
     expect(sc.parseFailures(log)).toEqual(['e2e/devices.spec.ts › 设备 › 本机终端：模拟桥读卡', 'tests/oa-im-groups.test.ts › OA-16 部门群的边界 › 自己选成人力负责人的不算']);
   });
 
-  test('5 个场景', async ({ step }) => {
+  test('标题截断、日志缺失与错误摘要', async ({ step }) => {
     await step('标题太长截短；@ 换成全角（要写进 Issue，不提醒到人）', () => {
       const long = `  ✘  1 [手机] › e2e/a.spec.ts:1:1 › ${'很长的标题'.repeat(20)} @someone (1.0s)`;
       const [unit] = sc.parseFailures(long);
@@ -209,7 +209,7 @@ describe('可靠性清单在一批 PR 上的表现', () => {
   ];
   const prs = Array.from({ length: 10 }, (_, i) => ({ number: i + 1, files: [{ path: 'src/a.ts', patch: '+x' }, ...(i < 2 ? [{ path: 'docs/README.md', patch: '+y' }] : [])] }));
 
-  test('2 个场景', async ({ step }) => {
+  test('命中统计与小样本处理', async ({ step }) => {
     await step('平均命中几条、命中最多的、太吵的、一次没命中的', () => {
       const stats = sc.checklistStats(prs, items);
       expect(stats).toMatchObject({ prs: 10, mean: 1.2, median: 1, max: 2, silent: ['R03'] });
@@ -264,7 +264,7 @@ describe('记分卡与该做的事', () => {
     expect(card.merge).toMatchObject({ total: 3, green: 1, early: [5, 7] });
   });
 
-  test('5 个场景', async ({ step }) => {
+  test('报告格式、缺失检查与待办生成', async ({ step }) => {
     await step('写成 Markdown：带标记、该做的事在最前、趋势接得上', () => {
       const history = sc.mergeHistory('', sc.historyEntry(card));
       const text = sc.renderScorecard(card, history);
@@ -334,7 +334,7 @@ describe('合并列车的全量运行和 main 分开计数', () => {
   const landed = 'a'.repeat(40);
   const held = 'b'.repeat(40);
   const candidate = { event: 'workflow_dispatch', head_branch: 'train/12-1', head_sha: landed, status: 'completed', conclusion: 'success', id: 8, run_attempt: 1 };
-  test('3 个场景', async ({ step }) => {
+  test('按运行去重、历史完整性与分页', async ({ step }) => {
     await step('按运行去重，通过后按提交去重，未合并的失败或重跑不混入主线漏检', () => {
       const stats = sc.trainSummary(
         [

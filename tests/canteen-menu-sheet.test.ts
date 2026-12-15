@@ -72,7 +72,7 @@ describe('哪一周', () => {
     ['午餐', '大荤', ...week7((d) => `菜${d}`)],
   ];
 
-  test('5 个场景', async ({ step }) => {
+  test('从年份和跨周表头确定日期', async ({ step }) => {
     await step('没写年份取离今天最近的一年：12 月底导下一周（1 月）', () => {
       const w = parseMenuGrid(grid([['1月4号-1月10号'], ...body]), { fileName: 'x.xls', today: '2026-12-30' })!;
       expect([w.firstDate, w.days[6]]).toEqual(['2027-01-04', '2027-01-10']);

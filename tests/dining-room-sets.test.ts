@@ -278,7 +278,7 @@ describe('第 3 批：包房套餐逐道出品、拆分等叫', () => {
     session = o.body.id;
   }, 60_000);
 
-  test('5 个场景', async ({ step }) => {
+  test('子项出单、逐道等叫和起菜权限', async ({ step }) => {
     await step('包房套餐每道菜单独一张子项单（同档口的也是），下单时勾的那道等叫着、厨房做不了；普通套餐照旧', async () => {
       const r = await order(
         [

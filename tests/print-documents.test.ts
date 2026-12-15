@@ -207,7 +207,7 @@ describe('断网打印队列', () => {
     expect(lastText()).toContain(checkoutNo);
   });
 
-  test('3 个场景', async ({ step }) => {
+  test('连接失败、取消权限与结果确认', async ({ step }) => {
     await step('还没开始发就连不上的也排队（不算失败）；等超过 30 分钟不再打', async () => {
       const d = await api(ctx.app, ctx.owner, 'POST', '/api/devices', {
         clientKey: randomUUID(),

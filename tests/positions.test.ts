@@ -73,7 +73,7 @@ test('组织架构（表 1）', async ({ step }) => {
 });
 
 describe('权限模板（表 3 逐列）', () => {
-  test('场景 1–6', async ({ step }) => {
+  test('权限分栏、部门管理与库存归属', async ({ step }) => {
     await step('每项权限都归到了八列中的一列', () => {
       for (const p of ALL_PERMISSIONS) expect(PERMISSION_COLUMN[p], p).toBeTruthy();
     });
@@ -155,7 +155,7 @@ describe('权限模板（表 3 逐列）', () => {
     });
   });
 
-  test('场景 7–11', async ({ step }) => {
+  test('岗位确认、出品口退菜与跨部门权限', async ({ step }) => {
     await step('入库、采购、负责人确认的岗位都看得到库存（ERP 的库存、采购页要先有「查看库存与物资单据」）', () => {
       for (const pos of POSITIONS) {
         const perms = positionDefaults(pos.key, ALL_PERMISSIONS);

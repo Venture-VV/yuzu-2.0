@@ -52,7 +52,7 @@ const patchSheet = (xlsx: Buffer, edit: (xml: string) => string) =>
 const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
 describe('员工培训', () => {
-  test('场景 1–5', async ({ step }) => {
+  test('初始数据、上传认领与断点续传', async ({ step }) => {
     await step('迁移建好「培训资料」与现有 15 个部门各一个文件夹；新建、改名、停用；「培训资料」不能停用；店员不能管理', async () => {
       const list = await folders();
       expect(list.canManage).toBe(true);
@@ -203,7 +203,7 @@ describe('员工培训', () => {
     });
   });
 
-  test('场景 6–10', async ({ step }) => {
+  test('版本追加、在线预览与账号访问', async ({ step }) => {
     await step('换新版本只追加；读内容支持 Range；店员看得到「培训资料」与前厅部，看不到男宾部；看过记一次，后台看得到谁看过', async () => {
       const pub = await folderOf((f) => f.kind === 'public');
       const front = await folderOf((f) => f.departmentKey === 'front');
@@ -412,7 +412,7 @@ describe('员工培训', () => {
     });
   });
 
-  test('场景 11–15', async ({ step }) => {
+  test('取消上传、文档上限与知识库检索', async ({ step }) => {
     await step('「不传了」占的作废记录算进每天的次数，10 天后定时清掉；清掉后过期编号不能重开，只读查回不新建上传（Codex 审查 04eb112 / bfc32cd）', async () => {
       const base = { fileName: 'x.pdf', mime: 'application/pdf', sizeBytes: 100 };
       const cancel = (clientKey: string) => api(ctx.app, ctx.owner, 'POST', '/api/admin/training/uploads/cancel', { clientKey, ...base });

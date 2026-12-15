@@ -30,7 +30,7 @@ const line = (over: Partial<BillLine> = {}): BillLine =>
 describe('lineFixable：这一行这个账号能不能转走、作废', () => {
   const opts = { staffId: 5, now: T0 + 10 * 60_000, selfMinutes: 15, canCorrect: false };
 
-  test('4 个场景', async ({ step }) => {
+  test('按经办人、权限和时限判断更正资格', async ({ step }) => {
     await step('有「前台更正」：别人挂的、早挂的都可以', () =>
       expect(lineFixable(line({ postedById: 9, postedAt: new Date(T0 - 86_400_000).toISOString() }), { ...opts, canCorrect: true })).toBe(true),
     );
@@ -75,7 +75,7 @@ const remark = (over: Partial<VisitRemark> = {}): VisitRemark => ({
 describe('removableRemarks：撤下备注能撤哪几条', () => {
   const list = [remark({ id: 1 }), remark({ id: 2, createdById: 9 }), remark({ id: 3, removed: { byName: '林岚', at: new Date(T0).toISOString(), reason: '写错了' } })];
 
-  test('2 个场景', async ({ step }) => {
+  test('按前台更正权限判断移除范围', async ({ step }) => {
     await step('没有「前台更正」：只有自己写的、没撤下的', () => expect(removableRemarks(list, 5, false).map((r) => r.id)).toEqual([1]));
 
     await step('有「前台更正」：别人写的也能撤；撤下过的不再列', () => expect(removableRemarks(list, 5, true).map((r) => r.id)).toEqual([1, 2]));

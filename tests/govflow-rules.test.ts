@@ -62,7 +62,7 @@ test('通用事项的金额档位（不含税，整值前后一分钱）', async
 
 describe('排链：履约执行人 +1（场景 43）、内控（场景 47）、回避（场景 12）', () => {
   const contract = generalTemplate({ amountCents: 2_000_000, contractLike: true, flags: [] });
-  test('7 个场景', async ({ step }) => {
+  test('插入履约执行人和处理审批人重合', async ({ step }) => {
     await step('履约执行人插在部门负责人之后、财法之前', () => expect(labels(planFlow(contract, ctx()).nodes).slice(0, 3)).toEqual(['部门负责人', '内部履约执行人', '财务、法务分别审核']));
     await step('履约执行人与部门负责人同一人时不重复', () => {
       const plan = planFlow(contract, ctx({ performerId: 1 }));

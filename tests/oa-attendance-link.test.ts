@@ -110,7 +110,7 @@ afterAll(async () => {
 });
 
 describe('OA-13 考勤与审批联动', () => {
-  test('场景 1–6', async ({ step }) => {
+  test('请假余额、排班变更和补卡条件', async ({ step }) => {
     await step('请假：通过扣余额、整天记请假（之前算成旷工的当场改过来），还没下班的那天之后结算也是请假', async () => {
       at(D, '08:00');
       const a = await submit(emp.leave!, 'leave', { leaveTypeId: annual.id, start: halfDay(D, 'am'), end: halfDay(D2, 'pm'), reason: '回老家' });
@@ -210,7 +210,7 @@ describe('OA-13 考勤与审批联动', () => {
     });
   });
 
-  test('场景 7–11', async ({ step }) => {
+  test('打卡时段、节假日与月报', async ({ step }) => {
     await step('AT5 上班卡打在下班时段里（忘打上班卡、下班时连打两次）：还能补上班卡，补单写明原卡钟点，通过后当天正常；只迟到一会儿的照旧不能补', async () => {
       // 白班 09:00–18:00，下班打卡 17:00 起（默认提前 60 分钟）
       await punch(emp.forgot!, D, '18:01');

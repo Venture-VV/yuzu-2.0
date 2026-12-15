@@ -12,7 +12,7 @@ describe('挑本机要跑的浏览器用例', () => {
   const t = timings({ 'e2e/dining.spec.ts': 50, 'e2e/dining-tables.spec.ts': 9, 'e2e/flows.spec.ts': 25, 'e2e/viewports.spec.ts': 12, 'e2e/erp.spec.ts': 8 });
   const matches = (file: string, keyword: string) => file.includes(keyword);
 
-  test('5 个场景', async ({ step }) => {
+  test('改动距离、耗时预算与设备范围', async ({ step }) => {
     await step('离改动近的先跑：改到的用例、文件名对得上的、完整收银流程、其余', () => {
       const picked = pickSpecs({ units, changed: ['e2e/erp.spec.ts'], keywords: ['dining'], matches, timings: t, budget: 1000 });
       expect(picked.run.map((r: { file: string }) => r.file)).toEqual(['e2e/erp.spec.ts', 'e2e/dining-tables.spec.ts', 'e2e/dining.spec.ts', 'e2e/flows.spec.ts', 'e2e/viewports.spec.ts']);
@@ -113,7 +113,7 @@ describe('结果', () => {
     ],
   };
 
-  test('2 个场景', async ({ step }) => {
+  test('通过、失败与重试的汇总结论', async ({ step }) => {
     await step('数通过、没过、重试后才过、跳过，没过的带标题、位置、报错头几行与现场文件', () => {
       const s = summarize(report);
       expect([s.passed, s.failed, s.flaky, s.skipped]).toEqual([1, 1, 1, 1]);

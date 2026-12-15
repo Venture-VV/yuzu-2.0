@@ -101,7 +101,7 @@ const states = (f: PurchaseFlow) => f.nodes.map((n) => n.state[0]).join('');
 const node = (f: PurchaseFlow, key: string) => f.nodes.find((n) => n.key === key)!;
 
 describe('采购流程图 · 推算函数', () => {
-  test('场景 1–6', async ({ step }) => {
+  test('流程节点、分支与主管确认', async ({ step }) => {
     await step('小工具：门槛写成 ¥1,000（有零头才带小数）；日期差', () => {
       expect(flowYuan(100_000)).toBe('¥1,000');
       expect(flowYuan(500_000)).toBe('¥5,000');
@@ -235,7 +235,7 @@ describe('采购流程图 · 推算函数', () => {
     });
   });
 
-  test('场景 7–12', async ({ step }) => {
+  test('估价分流、固定付款日与金额权限', async ({ step }) => {
     await step('分流：按参考价估；没填参考价的先按 A 画并注明；达到门槛、还没询价的走 B「待发起询价」；门槛 0 都走 A；采购单提交过了就不再改判', () => {
       const est = buildPurchaseFlow(facts({ requests: [req({ unorderedLines: 1 })] }));
       expect(est).toMatchObject({ variant: 'A', amountCents: 80_000, amountEstimated: true });
@@ -475,7 +475,7 @@ describe('采购流程图 · 接口', () => {
   }, 120_000);
   afterAll(async () => ctx.close());
 
-  test('4 个场景', async ({ step }) => {
+  test('进度提醒、部门隔离和询价门槛', async ({ step }) => {
     await step('采购规则多一项「一个环节等了几天标红」：默认 2 天，0 到 30；流程进度页顶上的规则读的就是采购规则', async () => {
       expect(DEFAULT_PURCHASE_RULES.flowStallDays).toBe(2);
       expect((await api(ctx.app, boss, 'GET', '/api/inventory/purchase-rules')).body.flowStallDays).toBe(2);

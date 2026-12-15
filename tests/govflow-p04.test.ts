@@ -91,7 +91,7 @@ describe('档位（场景 6–10）与工程（场景 44）', () => {
     expect(labels(d).at(-1)).toBe(last);
     expect(labels(d)).toContain('内控');
   });
-  test('3 个场景', async ({ step: checkStep }) => {
+  test('工程、预付款和租赁的审批档位', async ({ step: checkStep }) => {
     await checkStep('工程：5,000 元也到 CEO；300,000.00 起 CEO → 董事长', async () => {
       const small = await contract({ type: 'engineering', substance: { construction: true }, totalExTaxCents: yuan(5_000) });
       expect(labels(await doc(small.body.docId)).slice(-1)).toEqual(['CEO']);

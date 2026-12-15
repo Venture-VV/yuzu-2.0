@@ -71,7 +71,7 @@ const quota = (remaining: number) => ({ remaining, priorBalance: 0, recharged: 1
 const walletRow = (m: PayMember, amount: string): PayRow => ({ id: 1, method: 'wallet', amount, member: m }) as unknown as PayRow;
 
 describe('walletPick：选会员卡收这一笔', () => {
-  test('场景 1–5', async ({ step }) => {
+  test('剩余应收、余额限制与同一会员', async ({ step }) => {
     await step('余额够：扣还差的全部，不差', () => {
       const r = walletPick({ members: [member(1, 50000)], rows: [], rowCents: [], remaining: 20000, typed: null });
       expect(r).toMatchObject({ kind: 'add', amount: 20000, short: 0 });
@@ -94,7 +94,7 @@ describe('walletPick：选会员卡收这一笔', () => {
       expect(r).toMatchObject({ kind: 'error', title: '会员卡扣不了：该会员已达本次可扣上限' });
     });
   });
-  test('场景 6–9', async ({ step }) => {
+  test('跨会员扣款、收齐停扣与可用合计', async ({ step }) => {
     await step('扣满第一位换第二位会员', () => {
       const a = member(1, 10000);
       const r = walletPick({ members: [a, member(2, 30000)], rows: [walletRow(a, '100')], rowCents: [10000], remaining: 5000, typed: null });

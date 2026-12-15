@@ -76,7 +76,7 @@ describe('第 5 条 预约技师的订单状态', () => {
   const now = Date.parse('2026-12-13T08:00:00Z');
   const at = (minutes: number) => new Date(now + minutes * 60_000).toISOString();
 
-  test('3 个场景', async ({ step }) => {
+  test('起始步骤、顺序和订单状态', async ({ step }) => {
     await step('从哪一步开始：先付款的待支付；技师邀约跳过接单', () => {
       expect(firstStage('store', true)).toBe('unpaid');
       expect(firstStage('outside', false)).toBe('accepting');

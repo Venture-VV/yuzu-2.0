@@ -53,7 +53,7 @@ describe('OA-14 即时通讯', () => {
   let group: number;
   let picId: number;
 
-  test('场景 1–4', async ({ step }) => {
+  test('单聊唯一性、建群与图片权限', async ({ step }) => {
     await step('单聊：同两个人只有一个；不能和自己聊；离职的不行', async () => {
       dm = await direct(emp.a!, emp.b!);
       expect(await direct(emp.b!, emp.a!)).toBe(dm);
@@ -139,7 +139,7 @@ describe('OA-14 即时通讯', () => {
     });
   });
 
-  test('场景 5–8', async ({ step }) => {
+  test('消息撤回、退出群聊与专用账号', async ({ step }) => {
     await step('撤回：只能撤自己的、2 分钟内；撤回以后不给原内容，取新消息带上撤回的', async () => {
       const r = await say(emp.b!, group, { body: '说错了' });
       const id = r.body.message.id;
@@ -238,7 +238,7 @@ describe('OA-15 已读回执与实时通道', () => {
     ctx.sql<{ title: string; body: string; link: string; readAt: Date | null }[]>`
       SELECT title, body, link, read_at FROM oa_notifications WHERE staff_id = ${who.id} AND kind = 'im_message' AND ref_type = 'oa_im_conversation' AND ref_id = ${conv} ORDER BY id`;
 
-  test('5 个场景', async ({ step }) => {
+  test('回执、跨会话同步与并发已读', async ({ step }) => {
     await step('单聊回执：对方没读是未读、读到了是已读；取历史与取新消息都带回各成员读到哪一条', async () => {
       const dm = await direct(e.p!, e.q!);
       const m1 = (await say(e.p!, dm, { body: '在吗' })).body.message;

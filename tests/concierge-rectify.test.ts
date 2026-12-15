@@ -35,7 +35,7 @@ describe('8.0.12 管家部 · 主线整改', () => {
     await ctx?.close();
   });
 
-  test('场景 1–5', async ({ step }) => {
+  test('版本号、接待预约和凭证有效性', async ({ step }) => {
     await step('同步版本号是管家部自己的：别的模块记审计不动它；管家部每写一次加一，原样重提不加', async () => {
       const before = await revision();
       // 别的模块的审计（登录）：原来比的是全店 audit_logs 的最大编号，会让所有管家页面重新取整个工作区
@@ -168,7 +168,7 @@ describe('8.0.12 管家部 · 主线整改', () => {
     });
   });
 
-  test('场景 6–9', async ({ step }) => {
+  test('导出留痕、余额保护与自检', async ({ step }) => {
     await step('两种导出都留痕；审计里不放整段识别原文', async () => {
       const count = async () => (await ctx.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM audit_logs WHERE target_type = 'concierge_export'`)[0]!.n;
       const before = await count();

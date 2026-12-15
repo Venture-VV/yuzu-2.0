@@ -65,7 +65,7 @@ describe('认出这一次下的出品单', () => {
     expect((await own.mains()).map((p) => p.id)).toEqual([11]);
   });
 
-  test('3 个场景', async ({ step }) => {
+  test('并发下单和出品单缺失时的归属', async ({ step }) => {
     await step('别的终端同时下了别的饮品：按主菜的组成认出自己这一单（加料不算）', async () => {
       const pending = async () => [dish(21, 3, 8), dish(22, 4, 7), dish(23, 5, 99, 1, 4)];
       const own = found(

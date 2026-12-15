@@ -155,7 +155,7 @@ describe('卡住了（需求方 3 A：按每一步，能用现成数据算的就
     expect(stuckOf(item({ status: 'served', doneAt: ago(30) }), NOW, 15)).toBeNull();
     expect(stuckOf(item({ status: 'cancelled', createdAt: ago(30) }), NOW, 15)).toBeNull();
   });
-  test('2 个场景', async ({ step }) => {
+  test('厨房屏停用和积压顺序', async ({ step }) => {
     await step('厨房屏停用（菜品 SKU 表第 2 批 2c，SM22）：出单就算出餐的不算「出餐几分钟还没上」', () => expect(stuckOf(item({ status: 'done', doneAt: ago(30), paper: true }), NOW, 15)).toBeNull());
     await step('全店卡住的按卡得久的排前面', () => {
       const rows = buildRows([item({ deliverTo: 'A01', createdAt: ago(16) }), item({ deliverTo: 'B01', status: 'done', doneAt: ago(9) }), item({ deliverTo: 'B01', createdAt: ago(30) })], [], NOW, 15);
@@ -196,7 +196,7 @@ test('划菜、步骤', async ({ step }) => {
 describe('输入框敲的是什么', () => {
   const rows = buildRows([item({ deliverTo: 'A05', tagCode: 'A8062' }), item({ tagCode: 'B8279' })], [table('A05'), table('B01')], NOW, 15);
   const names = ['A05', 'B01', 'B10'];
-  test('8 个场景', async ({ step }) => {
+  test('桌号匹配、空桌与筛选结果', async ({ step }) => {
     await step('桌号（大小写、少写 0 都行）选中那一行', () => {
       expect(matchRow('a5', rows)?.label).toBe('A05');
       expect(parseInput('A05', rows, names)).toMatchObject({ kind: 'row' });

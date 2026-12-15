@@ -25,7 +25,7 @@ describe('后台的一级分组', () => {
     expect(new Set(ADMIN_GROUPS.map((g) => g.key)).size).toBe(ADMIN_GROUPS.length);
   });
 
-  test('4 个场景', async ({ step }) => {
+  test('名称调整、板块归属与侧栏', async ({ step }) => {
     await step('改过名的分区：路径不变（旧链接照旧能用）', () => {
       expect(ADMIN_SECTIONS.rules).toMatchObject({ path: '/admin/rules', label: '门店基本规则' });
       expect(ADMIN_SECTIONS.coupons).toMatchObject({ path: '/admin/coupons', label: '券' });
@@ -117,7 +117,7 @@ describe('二级页签', () => {
   const files = readdirSync(ADMIN_DIR).filter((f) => f.endsWith('.tsx'));
   const withPanes = files.map((f) => ({ f, text: readFileSync(join(ADMIN_DIR, f), 'utf8') })).filter((x) => /<SubPane tab="/.test(x.text));
 
-  test('4 个场景', async ({ step }) => {
+  test('路由、页签选择与规则排序', async ({ step }) => {
     await step('拆了页签的 10 个分区', () => {
       expect(withPanes.map((x) => x.f).sort()).toEqual([
         'CatalogTab.tsx',

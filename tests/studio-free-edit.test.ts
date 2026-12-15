@@ -49,7 +49,7 @@ describe('元素的登记（需求一）', () => {
 
 describe('单页覆盖（需求四）', () => {
   const page = pageKeyOf(12, 0);
-  test('3 个场景', async ({ step }) => {
+  test('单页修改、版式变更与隐藏元素', async ({ step }) => {
     await step('默认只改这一页：版式不变，别的页看不到；「应用到同版式的所有页」以后写进版式、单独改的都去掉', () => {
       let d = editSlot(doc0(), { layout: 'cover', page }, 'photo', (o) => syncedSpotEdit(def('cover', 'photo'), o, 'design', { x: 520 }, true));
       expect(d.templates).toBeUndefined();

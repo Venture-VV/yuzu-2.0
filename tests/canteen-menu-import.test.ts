@@ -86,7 +86,7 @@ afterAll(async () => {
 });
 
 describe('导入一周菜单', () => {
-  test('场景 1–6', async ({ step }) => {
+  test('权限、菜品匹配与重复导入', async ({ step }) => {
     await step('没有「管理员工食堂」权限的不能预览、不能导入', async () => {
       for (const url of ['/api/erp/canteen/menus/import/preview', '/api/erp/canteen/menus/import']) {
         const r = await api(ctx.app, ctx.clerk, 'POST', url, file());
@@ -202,7 +202,7 @@ describe('导入一周菜单', () => {
     });
   });
 
-  test('场景 7–11', async ({ step }) => {
+  test('草稿、旧格式与无效文件', async ({ step }) => {
     await step('存成草稿：表里的那几餐都撤回成草稿（员工看不到），备注也照表换', async () => {
       const r = await importWeek(file(weekCsv({}, '备注：周末加餐'), { publish: false }));
       expect(r.counts.update).toBe(14);

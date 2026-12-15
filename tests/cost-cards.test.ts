@@ -211,7 +211,7 @@ describe('成本卡：建单、出单、删除、出单表转交', () => {
   });
 
   let issueId = 0;
-  test('5 个场景', async ({ step }) => {
+  test('批量出单、删除范围与结果查回', async ({ step }) => {
     await step('一键出单：所选的卡一起出，按现价记每张卡；出过的卡还能再出；只能出自己板块的卡；不扣库存', async () => {
       const stockBefore = await ctx.sql`SELECT id, stock_milli FROM materials ORDER BY id`;
       const mine = (await cardsOn(chef)).map((c) => c.id);

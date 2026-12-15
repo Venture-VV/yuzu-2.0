@@ -118,7 +118,7 @@ describe('开关 write：新传的放库外（第 7.2 节第 3 步）', () => {
   let new1File: number;
   let oldFile: number;
 
-  test('场景 1–4', async ({ step }) => {
+  test('写入开关、内容去重与重复提交', async ({ step }) => {
     await step('开关 off 时传的照旧在库里；换成 write 要专用卷能用', async () => {
       for (const [bytes, name, mime] of [
         [old1, '旧 1.pdf', PDF],
@@ -200,7 +200,7 @@ describe('开关 write：新传的放库外（第 7.2 节第 3 步）', () => {
     });
   });
 
-  test('场景 5–8', async ({ step }) => {
+  test('历史版本、放弃上传与存储故障', async ({ step }) => {
     await step('历史版本：给库里的文件换新版本，新版本在库外、旧版本照旧在库里，两版都读得出', async () => {
       const v2bytes = synthetic(3000, 21);
       const v2 = await upload(v2bytes, '旧 2 第二版.pdf', PDF, { fileId: oldFile });

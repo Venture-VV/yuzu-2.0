@@ -82,7 +82,7 @@ test('派对房开单的人数', async ({ step: checkStep }) => {
 
 describe('登记的开始时间', () => {
   const NOW = new Date('2026-12-03T14:30:00+08:00').getTime();
-  test('5 个场景', async ({ step: checkStep }) => {
+  test('回填开始时间与提交时刻', async ({ step: checkStep }) => {
     await checkStep('可选的几分钟前照旧版登记框', () => expect([...START_AGO_CHOICES]).toEqual([5, 10, 15, 20, 30]));
     await checkStep('到房核对开着、先开房候排的一律稍后上钟', () => {
       expect(startModeOf('now', { tagCheck: false, awaitTech: false })).toBe('now');
@@ -128,7 +128,7 @@ describe('点单记录里能撤的几行（照旧版点单记录）', () => {
   const h = {
     orders: [order(2, 'water', true, [line(21, 'posted'), line(22, 'voided')]), order(1, 'fruit', true, [line(11, 'posted')]), order(0, 'water', false, [line(1, 'posted')])],
   } as RoomOrderHistory;
-  test('3 个场景', async ({ step: checkStep }) => {
+  test('按挂账权限和出品口确定可撤行', async ({ step: checkStep }) => {
     await checkStep('前台挂账能撤所有出品口的；客人已结账的、已经退掉的不列', () => expect(voidableLines(h, canOnly('frontdesk.operate')).map((x) => x.l.lineId)).toEqual([21, 11]));
     await checkStep('只有水吧退菜权限的只列水吧的', () => {
       expect(voidableLines(h, canOnly('dining.voidWater')).map((x) => x.l.lineId)).toEqual([21]);
@@ -151,7 +151,7 @@ describe('选项目时问不问档次、怎么叫（照旧版登记框、加项�
     { tier: 'professional', price: 12800 },
   ]);
   const one = item([{ tier: 'standard', price: 9900 }]);
-  test('3 个场景', async ({ step: checkStep }) => {
+  test('双价选择、默认档位与价目表名称', async ({ step: checkStep }) => {
     await checkStep('双价项目（价目表来的、专业价 + 资深价）跟不跟等级都问；别的多档项目价格不跟等级才问；一档的不问', () => {
       expect(tierAsked(dual, rules(true))).toBe(true);
       expect(tierAsked(dual, rules(false))).toBe(true);
@@ -184,7 +184,7 @@ describe('搜客人姓名（照旧版房态的搜索，R-10）', () => {
     room({ key: 'r3', code: '8301', kind: 'hotel', hotel: { stay: { guestLabel: '李 女士', tagCode: 'C9' } } as RoomCard['hotel'], guestText: '手牌 C9', status: 'in_use' }),
     room({ key: 's4', code: 'A103' }),
   ];
-  test('2 个场景', async ({ step: checkStep }) => {
+  test('称呼、会员名与非汉字输入', async ({ step: checkStep }) => {
     await checkStep('按客人的称呼、会员名、客房的入住人找，包含就算、不管空格', () => {
       expect(roomsByGuestName(rooms, '王').map((r) => r.key)).toEqual(['s1']);
       expect(roomsByGuestName(rooms, '李女士').map((r) => r.key)).toEqual(['r3']);

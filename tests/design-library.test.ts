@@ -268,7 +268,7 @@ describe('素材库', () => {
     }
   }, 60_000);
 
-  test('3 个场景', async ({ step }) => {
+  test('并发上传、版本重传和菜单字体', async ({ step }) => {
     await step('同一个新文件同时传两次：只建一份素材（按内容摘要排队）', async () => {
       const png = solidPng(0x44, 0x55, 0x66);
       // 两位设计师各传一次（同一个人同时只能传一个，Codex 审查）

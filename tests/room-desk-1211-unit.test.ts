@@ -27,7 +27,7 @@ import { DEFAULT_ROOM_CENTER_RULES, normalizeRoomCenterRules } from '../src/shar
 describe('需求 2 提醒时间', () => {
   // 2026-12-11 22:10（本机时区）
   const now = new Date(2026, 11, 11, 22, 10).getTime();
-  test('3 个场景', async ({ step }) => {
+  test('指定时刻、相对分钟和到点状态', async ({ step }) => {
     await step('钟点：今天还没到就是今天，过了是明天；几种写法都认', () => {
       for (const raw of ['23:30', '2330', '23点30', '23：30']) expect(parseRemindAt(raw, now)).toEqual({ at: new Date(2026, 11, 11, 23, 30).getTime() });
       expect(parseRemindAt('7:30', now)).toEqual({ at: new Date(2026, 11, 12, 7, 30).getTime() });
@@ -57,7 +57,7 @@ describe('需求 2 提醒时间', () => {
 describe('需求 6 VIP 队列', () => {
   const g = (id: string, vip: boolean, vipLevel: number, min: number) => ({ id, vip, vipLevel, since: new Date(Date.UTC(2026, 11, 11, 10, min)).toISOString() });
   const list = [g('普通早', false, 0, 0), g('VIP 低级晚', true, 1, 9), g('VIP 高级晚', true, 3, 8), g('VIP 低级早', true, 1, 2), g('普通晚', false, 5, 5)];
-  test('3 个场景', async ({ step }) => {
+  test('会员优先级、队列顺序与提醒', async ({ step }) => {
     await step('VIP 在前；同是 VIP 等级高的先、再按登记先后；普通的只看先后（等级不算）', () =>
       expect(awaitOrder(list, { enabled: true, byGrade: true }).map((x) => x.id)).toEqual(['VIP 高级晚', 'VIP 低级早', 'VIP 低级晚', '普通早', '普通晚']),
     );
@@ -157,7 +157,7 @@ describe('需求 8 页签的先后（店主 2026-12-12）', () => {
     { id: 4, sortOrder: 40 },
     { id: 5, sortOrder: 50 },
   ];
-  test('4 个场景', async ({ step }) => {
+  test('房型排序、无效项与移动保存', async ({ step }) => {
     await step('这一页的房型按新先后填进它们原来占的位置，别的房型（另一页的、停用的）位置不动；没变的不改', () => {
       // SPA 排到最前，再按摩（中式、泰式挨着），再足浴；派对房还在第 4 个位置
       // 改到的只有 SPA（50 → 10）、按摩中式（10 → 20）、足浴（20 → 50）；按摩泰式、派对房的排序没变

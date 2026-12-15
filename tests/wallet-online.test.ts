@@ -45,7 +45,7 @@ describe('线上收款入账', () => {
   let memberId: number;
   let ref: string;
 
-  test('场景 1–5', async ({ step }) => {
+  test('线上充值入账、事务回滚与班次归属', async ({ step }) => {
     await step('与前台充值同一条入账：渠道小程序、不记班次、经办人「小程序」、赠金按档自动算、升档', async () => {
       memberId = (await createMember(ctx, '线上会员', '19922220001')).id;
       ref = 'WX4200000001202611040001';
@@ -132,7 +132,7 @@ describe('线上收款入账', () => {
     });
   });
 
-  test('场景 6–10', async ({ step }) => {
+  test('额度限制、停用账号与储值退回', async ({ step }) => {
     await step('首充 / 续充最低、单笔上限照旧（线上没有当场授权）', async () => {
       const m = (await createMember(ctx, '线上首充', '19922220004')).id;
       const low = await errorOf(online({ memberId: m, paidAmount: yuan(1000) }));

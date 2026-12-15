@@ -158,7 +158,7 @@ describe('培训文件的兼容读（开关 off 时也读库外）', () => {
     xlsxId = await upload(xlsx, '合成表格.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
   });
 
-  test('5 个场景', async ({ step }) => {
+  test('旧内容与库外内容的读取和损坏核对', async ({ step }) => {
     await step('搬到库外以前读库里；搬到库外以后整份、Range、表格预览照旧，响应头不变', async () => {
       const before = await content(pdfId);
       const beforeRange = await content(pdfId, `bytes=${TRAINING_CHUNK_BYTES - 5}-${TRAINING_CHUNK_BYTES + 4}`);

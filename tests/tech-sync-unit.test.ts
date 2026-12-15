@@ -39,7 +39,7 @@ describe('需求 1：两档提成与按分钟 + 扩钟固定提成纯函数', ()
     },
   };
 
-  test('6 个场景', async ({ step }) => {
+  test('档位、扩钟、历史规则与分钟分配', async ({ step }) => {
     await step('技师提成固定两档为专业与资深', () => expect(TECH_COMMISSION_TIERS).toEqual(['professional', 'premium']));
 
     await step('按分钟模式下：普通轮钟/点钟 = 实际分钟 × 板块单价；扩钟额外加上扩钟提成固定金额', () => {

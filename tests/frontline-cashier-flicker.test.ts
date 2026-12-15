@@ -37,7 +37,7 @@ const mate = (visitId: number): Mate => ({ visitId, tagCode: `A${visitId}`, labe
 describe('keepScanned：焦点那张还在取时不算换组', () => {
   const team = [mate(1), mate(2), mate(3)];
 
-  test('4 个场景', async ({ step }) => {
+  test('切换手牌与关闭同行组时清理缓存', async ({ step }) => {
     await step('同组换到还没取过的那张（组标识一时是空的）：滴过的原样留着，勾选不跳', () => {
       const scanned = [1];
       expect(keepScanned(scanned, { selectedId: 2, teamKey: '', mates: [] })).toBe(scanned);

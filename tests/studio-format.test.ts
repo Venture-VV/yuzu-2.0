@@ -24,7 +24,7 @@ const text = (id: string, zh: string, more: Record<string, unknown> = {}): Studi
   DocSchema.shape.screens.parse({ s: { nodes: [{ type: 'text', id, x: 10, y: 10, w: 200, h: 30, text: { zh }, ...more }] } }).s!.nodes[0]!;
 
 describe('版面格式', () => {
-  test('场景 1–5', async ({ step }) => {
+  test('默认布局、重复编号和对比度', async ({ step }) => {
     await step('默认版面合格式、核对没有问题、检查没有红的；主题变量一个都不多设（升级后与现在一样）', () => {
       const doc = defaultStudioDoc('emenu');
       expect(DocSchema.parse(doc)).toEqual(doc);
@@ -117,7 +117,7 @@ describe('版面格式', () => {
     });
   });
 
-  test('场景 6–9', async ({ step }) => {
+  test('旧版颜色和回退兼容', async ({ step }) => {
     await step('8.1.8（品牌部，PB4）：平板菜单的主文字是品牌规定的 #4b392a，版面里存着别的值也不生效', () => {
       const doc = clone(defaultStudioDoc('emenu'));
       expect(EMENU_SURFACE.colors.find((c) => c.key === 'ink')).toMatchObject({ default: '#4b392a', locked: true });

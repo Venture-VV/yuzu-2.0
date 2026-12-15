@@ -44,7 +44,7 @@ const meals = (...xs: [PickInput['meals'][number]['period'], string][]) => xs.ma
 describe('按实际就低收（1206-07）', () => {
   const day = { checkedInAt: sh('2026-12-06T10:00:00'), end: sh('2026-12-06T20:30:00') };
 
-  test('4 个场景', async ({ step }) => {
+  test('实际用餐、自助与候选票种', async ({ step }) => {
     await step('没吃 → 非餐门票；吃了早 / 午 / 夜宵 → 含餐门票（不按「非餐 + 早餐」算）；只吃晚餐 → 非餐 + 晚餐 399', () => {
       const none = pick(day);
       expect(none).toMatchObject({ typeId: 1, name: '非餐门票', amount: 49900, segments: 1, tierLabel: '12 小时档' });
@@ -88,7 +88,7 @@ describe('按实际就低收（1206-07）', () => {
 describe('夜间票（1206-06）：入场、离场都在时段里才成立', () => {
   const inAt = sh('2026-12-06T22:00:00');
 
-  test('3 个场景', async ({ step }) => {
+  test('进出时段、超时和入场票', async ({ step }) => {
     await step('时段内进出：吃了夜宵、早餐 → 夜间票一口价 599；没吃 → 非餐门票 499 更便宜', () => {
       const ate = pick({ checkedInAt: inAt, end: sh('2026-12-07T10:00:00'), meals: meals(['supper', '2026-12-06T23:40:00'], ['breakfast', '2026-12-07T08:00:00']) });
       expect(ate).toMatchObject({ typeId: 4, name: '夜间票', amount: 59900, segments: 1, tierLabel: '夜间一口价' });
@@ -120,7 +120,7 @@ describe('满 24 小时另起一张（1206-08）', () => {
   const inAt = sh('2026-12-06T10:00:00');
   const eaten = meals(['lunch', '2026-12-06T12:00:00'], ['dinner', '2026-12-06T18:00:00'], ['supper', '2026-12-06T23:40:00'], ['breakfast', '2026-12-07T08:00:00'], ['lunch', '2026-12-07T12:30:00']);
 
-  test('3 个场景', async ({ step }) => {
+  test('满 24 小时续票、宽限与降档', async ({ step }) => {
     await step('前 24 小时按这一段的餐定一张 24 小时票，之后另起一张从 12 小时档算、按之后的餐定', () => {
       const r = pick({ checkedInAt: inAt, end: sh('2026-12-07T14:00:00'), meals: eaten });
       expect(r.cards.map((c) => [c.name, c.segments, c.amount])).toEqual([
@@ -149,7 +149,7 @@ describe('满 24 小时另起一张（1206-08）', () => {
 describe('团队套餐、团购只补不退；不参与判定的照入场选的算', () => {
   const day = { checkedInAt: sh('2026-12-06T10:00:00'), end: sh('2026-12-06T16:00:00') };
 
-  test('3 个场景', async ({ step }) => {
+  test('团购补差、免票与同价选择', async ({ step }) => {
     await step('团购核销了含餐门票、实际没吃：不退成非餐门票；吃了晚餐按实际补差', () => {
       const none = pick({ ...day, booked: MEAL3, floor: true });
       expect(none).toMatchObject({ typeId: 2, amount: 69900 });

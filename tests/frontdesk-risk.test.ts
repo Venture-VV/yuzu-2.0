@@ -486,7 +486,7 @@ describe('发牌前风控 · 未结离店、重复到店、预约', () => {
     expect(b).toEqual({ status: before, businessDate: tomorrow, arrivalVisitId: null });
   });
 
-  test('4 个场景', async ({ step }) => {
+  test('重复发牌、纸单补录与开关', async ({ step }) => {
     await step('同一编号并发两次：只发一次牌；两位客人同时发同一张牌：一位成功、一位被告知已在店', async () => {
       const m = await createMember(ctx, '并发甲');
       const code = nextTag();

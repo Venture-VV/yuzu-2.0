@@ -88,7 +88,7 @@ beforeAll(async () => {
 afterAll(async () => ctx.close());
 
 describe('OA-07 人脸录入与审核（人脸 2.0）', () => {
-  test('场景 1–7', async ({ step: checkStep }) => {
+  test('比对服务、三帧提交与打卡核对', async ({ step: checkStep }) => {
     await checkStep('比对服务状态与刷脸规则：仅管考勤可读、可改；默认试运行、门槛 0.363；改动记审计', async () => {
       expect((await api(ctx.app, a.cookie, 'GET', '/api/oa/face/status')).status).toBe(403);
       const st = await api<FaceServiceStatus>(ctx.app, ctx.owner, 'GET', '/api/oa/face/status');
@@ -268,7 +268,7 @@ describe('OA-07 人脸录入与审核（人脸 2.0）', () => {
     });
   });
 
-  test('场景 8–14', async ({ step: checkStep }) => {
+  test('授权选择、结果查回与重复操作', async ({ step: checkStep }) => {
     await checkStep('不同意：要人脸的组改用自拍、记待人工核对；撤回同意：停用录入、删特征与录入照片', async () => {
       const declined = (await api<FaceConsentState>(ctx.app, b.cookie, 'POST', '/api/oa/face/consent', { kind: 'decline', version: FACE_CONSENT_VERSION })).body;
       expect(declined).toMatchObject({ agreed: false, optedOut: true, latest: { kind: 'decline' } });

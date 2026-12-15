@@ -202,7 +202,7 @@ describe('采购单', () => {
       lines: [{ materialId: mat.id, poLineId, deliveredMilli: q(accepted), acceptedMilli: q(accepted) }],
     });
 
-  test('3 个场景', async ({ step }) => {
+  test('确认收货、重复提交和急采补单', async ({ step }) => {
     await step('确认后才能收货；分批收货不能超出未到数量；改版保留旧版本并重新确认；关闭后不能再收', async () => {
       expect((await newPo(keeper)).status).toBe(403);
       const created = await newPo(buyer);

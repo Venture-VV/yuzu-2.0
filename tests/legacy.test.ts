@@ -204,7 +204,7 @@ describe('核验规则（纯计算）', () => {
     ...over,
   });
 
-  test('5 个场景', async ({ step }) => {
+  test('发票、异常行与品牌规则', async ({ step }) => {
     await step('第 5 条：发票写法换成新账字典的类别，再核对税点（Codex PR #26）', () => {
       expect(legacyInvoiceType('普通', types)?.key).toBe('vat_normal');
       expect(legacyInvoiceType('专 票', types)?.key).toBe('vat_special');

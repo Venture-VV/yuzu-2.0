@@ -112,7 +112,7 @@ test('6 小时票（WQ1、WQ2）', async ({ step }) => {
 describe('买 12 / 24 小时票、6 小时内走（WQ7）', () => {
   const day = { checkedInAt: sh('2026-12-10T10:00:00'), end: sh('2026-12-10T14:00:00') };
 
-  test('3 个场景', async ({ step }) => {
+  test('短时离店的票价与套餐比价', async ({ step }) => {
     await step('没玩娱乐：照原来的 12 小时票（与套餐同价，取入场选的）', () => expect(pick(day)).toMatchObject({ typeId: 1, amount: 16800 }));
 
     await step('玩了（哪怕 ¥39）：套餐同价更省，改按套餐收、娱乐免费', () => {

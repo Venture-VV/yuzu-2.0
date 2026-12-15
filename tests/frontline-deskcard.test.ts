@@ -47,7 +47,7 @@ it('房态的长卡允许首位和结束回车停顿，仍按原速度区分人�
 });
 
 describe('认键盘式读卡器', () => {
-  test('场景 1–6', async ({ step }) => {
+  test('按输入节奏识别读卡器和手动输入', async ({ step }) => {
     await step('快的读卡器（每字 8 毫秒，带回车）认作一次刷卡', () => expect(codeOf(keys('0007779411', 8))).toBe('0007779411'));
 
     await step('慢的读卡器（每字 80–100 毫秒）：长的一串（≥ 8 位）也认', () => {
@@ -71,7 +71,7 @@ describe('认键盘式读卡器', () => {
     });
   });
 
-  test('场景 7–11', async ({ step }) => {
+  test('中途停顿、全角数字和连续输入', async ({ step }) => {
     await step('中间有一处停顿：从停顿以后重新算一串', () => {
       // 人先敲了个 3，过一会儿再滴卡：认出来的只是卡号
       const ks = [{ key: '3', at: 100 }, ...keys('0007779411', 8, { from: 2_000 })];
@@ -241,7 +241,7 @@ describe('一张卡认成什么', () => {
   const isTagCode = (c: string) => /^[A-Z]{0,2}[0-9]{1,5}$/.test(c);
   const ctx = (over: Partial<Parameters<typeof resolveDeskSwipe>[2]> = {}) => ({ lookup, isTagCode, ledger: createSwipeLedger(), now: () => 0, ...over });
 
-  test('6 个场景', async ({ step }) => {
+  test('芯片绑定、重复刷卡与可用性', async ({ step }) => {
     await step('先查芯片号绑定：查到了交出那张牌（截图里的 0007779411 = A8071）', async () => {
       const r = await resolveDeskSwipe('0007779411', 'keyboard', ctx());
       expect(r).toMatchObject({ kind: 'hit', hit: { code: 'A8071', via: 'keyboard' } });

@@ -48,7 +48,7 @@ describe('全品类价目表：新增时的同名提醒（CY4）', () => {
     });
   const countByName = async (name: string) => Number((await ctx.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM price_catalog_entries WHERE set_id = ${set.id} AND name = ${name}`)[0]!.n);
 
-  test('5 个场景', async ({ step }) => {
+  test('跨表同名、同类重名与改名提示', async ({ step }) => {
     await step('别的表里有同名的（不管空格、大小写、编号）：没确认回 PRICE_NAME_SAME 并列出来，不新增', async () => {
       const pool = set.entries.find((e) => e.name === '台球' && e.active)!;
       expect(pool.sheet).not.toBe('massage');

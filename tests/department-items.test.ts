@@ -118,7 +118,7 @@ describe('分组、小计与占比（页面与 CSV 共用的算法）', () => {
     { category: '冲回', name: '只有反结账', quantity: -1, amount: -5000, discount: 0, refund: 0 },
   ];
 
-  test('2 个场景', async ({ step }) => {
+  test('按销售额排序与空表合计', async ({ step }) => {
     await step('部门按销售金额从大到小、部门内按金额（同额按数量）；小计、净额、占比、合计', () => {
       const t = departmentItemTable(rows);
       expect(t.groups.map((g) => [g.category, g.items.map((i) => i.name)])).toEqual([

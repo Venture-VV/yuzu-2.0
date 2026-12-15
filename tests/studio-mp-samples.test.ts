@@ -15,7 +15,7 @@ describe('小程序的样例版面', () => {
     .sort();
   const samples = buildMpSamples();
 
-  test('3 个场景', async ({ step }) => {
+  test('生成内容、格式与节点覆盖', async ({ step }) => {
     await step('仓库里的样例与生成脚本一致（改了格式或样例，跑 npx tsx scripts/studio-mp-samples.ts 重新生成）', () => {
       expect(files).toEqual(samples.map((s) => `${s.name}.json`));
       for (const s of samples) expect(JSON.parse(readFileSync(`${DIR}/${s.name}.json`, 'utf8'))).toEqual(JSON.parse(JSON.stringify(s)));

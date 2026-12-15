@@ -131,7 +131,7 @@ describe('拼台、挂账的单当成一张桌（T-M1、T-M9）', () => {
   const tables = [a, b];
   const parked = [parkedRow(70, 'B01')];
 
-  test('5 个场景', async ({ step }) => {
+  test('开台、拼台和挂账映射到看板', async ({ step }) => {
     await step('明细 → 看板上的样子：有效明细几行、还没上几份、最早一道没出餐（等叫的、出了餐的不算）', () => {
       const x = briefOf(detail({}));
       expect(x).toMatchObject({ id: 70, tableId: 2, guests: 6, memberId: 8, memberName: '李四', amount: 7600, lineCount: 2, pendingDishes: 4, mergedInto: null });
@@ -177,7 +177,7 @@ describe('结果待确认：五类都认、横幅「去处理」回到哪（T-M2
   const tables = [a, d];
   const parked = [parkedRow(70, 'B01')];
 
-  test('4 个场景', async ({ step }) => {
+  test('恢复入口、处理次序与返回位置', async ({ step }) => {
     await step('?resume= 只认桌台页的五类（桌台点单回点单页）', () => {
       expect(resumeHintOf(new URLSearchParams('resume=table_return&s=70'))).toEqual({ type: 'table_return', t: null, s: 70 });
       expect(resumeHintOf(new URLSearchParams('resume=table_open&t=3'))).toEqual({ type: 'table_open', t: 3, s: null });
@@ -295,7 +295,7 @@ describe('结账：服务费、房费、低消说明（T-M18）；合并结账�
     table(5, 'T1', { area: '散桌', session: brief(50) }),
     ...Array.from({ length: 9 }, (_, i) => table(10 + i, `X${i}`, { session: brief(100 + i) })),
   ];
-  test('3 个场景', async ({ step }) => {
+  test('合并桌号、结账校验与用券顺序', async ({ step }) => {
     await step('合并结账敲的桌号：空格、逗号、顿号、加号隔开；附台照选；自己那桌、重复的不算', () => {
       expect(pickTables('c2 C3', tables, self)).toEqual({ ids: [20, 30], problem: null });
       expect(pickTables('C2，C2、C1+X0', tables, self)).toEqual({ ids: [20, 100], problem: null });

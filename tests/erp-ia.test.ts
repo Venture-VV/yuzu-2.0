@@ -114,7 +114,7 @@ describe('「ERP 设置」的页签', () => {
     (p: Permission) =>
       perms.includes(p);
 
-  test('4 个场景', async ({ step }) => {
+  test('岗位可见范围与页签地址', async ({ step }) => {
     await step('店主：六个页签，顺序固定（各模块的规则 → 其他数值；模块开关页 2026-12-09 拿掉）', () => {
       const owner = () => true;
       expect(erpSettingsTabs(owner, all).map((t) => t.key)).toEqual(['purchase', 'inventory', 'approvals', 'payments', 'expenses', 'tunables']);

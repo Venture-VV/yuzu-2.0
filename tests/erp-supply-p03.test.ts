@@ -276,7 +276,7 @@ describe('需求 8 盘点选库位', () => {
     none = await material('C04');
   });
 
-  test('3 个场景', async ({ step }) => {
+  test('局部盘点边界与全库盘点', async ({ step }) => {
     await step('只盘选的库位：单据记下库位，差异照旧按账面算', async () => {
       const res = await count(
         [

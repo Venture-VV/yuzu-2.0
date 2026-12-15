@@ -133,7 +133,7 @@ describe('按影响开业排', () => {
   const { ranked } = d.digest({ docText: DOC, issues: ISSUES, triage: TRIAGE });
   const tier = (id: string) => ranked.find((x: { id: string }) => x.id === id)?.impact;
 
-  test('3 个场景', async ({ step }) => {
+  test('人工阻断名单、稳定排序和失效项', async ({ step }) => {
     await step('阻断只来自人工名单；碰钱的是影响；后台类是不影响；阻断排在最前', () => {
       expect(tier('RD00e')).toBe('阻断');
       expect(tier('QY1')).toBe('阻断');
@@ -160,7 +160,7 @@ describe('和飞书「待确认」表比对', () => {
   const { ranked } = d.digest({ docText: DOC, issues: ISSUES, triage: TRIAGE });
   const asRows = (rows: Record<string, unknown>[]) => rows.map((f, i) => ({ record_id: `rec${i}`, fields: f }));
 
-  test('5 个场景', async ({ step }) => {
+  test('初次同步、人工说明与拍板问题', async ({ step }) => {
     await step('第一次全部新增（状态「待店主」、带去重键与出处）；原样再跑一次不新增、不更新', () => {
       const first = d.planPending([], ranked, { sha, today, docIds });
       expect(first.create).toHaveLength(ranked.length);

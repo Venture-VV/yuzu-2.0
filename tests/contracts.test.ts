@@ -95,7 +95,7 @@ afterAll(async () => ctx.close());
 describe('合同与法务审查', () => {
   let c: ContractDetail;
 
-  test('场景 1–6', async ({ step }) => {
+  test('起草、变更审查与采购价格', async ({ step }) => {
     await step('起草：操作编号重提返回原来那份；提交前付款节点要加起来 100%', async () => {
       const clientKey = randomUUID();
       const body = { clientKey, category: 'purchase', supplierId, counterparty: '', content: content() };
@@ -345,7 +345,7 @@ describe('合同与法务审查', () => {
     });
   });
 
-  test('场景 7–11', async ({ step }) => {
+  test('到期续签、可见范围与扫描件', async ({ step }) => {
     await step('到期前 60 天提醒；续签的新合同签署以后不再提醒；终止要写原因', async () => {
       // 一份 30 天后到期的服务合同（只写相对方名称）
       let s = await create({ category: 'service', supplierId: null, counterparty: '保洁外包公司', content: content({ title: '保洁服务', endDate: shiftDate(today, 30), lines: [] }) });

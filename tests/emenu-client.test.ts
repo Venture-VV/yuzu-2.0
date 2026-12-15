@@ -397,7 +397,7 @@ describe('顶栏的位置与间距（8.1.6，QZ8、QZ9）', () => {
     }
     return next;
   };
-  test('4 个场景', async ({ step }) => {
+  test('块间距、溢出与拖动', async ({ step }) => {
     await step('间距：左页边、每两块之间、右页边；按框从左到右排', () => {
       expect(headerGaps(boxes).map((g) => [g.left, g.right])).toEqual([
         [null, 'logo'],
@@ -488,7 +488,7 @@ describe('封面标题右下角的手绘圆环', async () => {
     return n.flatMap((x, i) => (i % 2 === 0 ? [[x, n[i + 1]!] as const] : []));
   };
 
-  test('3 个场景', async ({ step }) => {
+  test('笔画、边界与线宽', async ({ step }) => {
     await step('两笔：一个留着缺口的环（不闭合成同心的两圈）加缺口处的一个墨点；每一笔都收口', () => {
       expect(subpaths).toHaveLength(2);
       for (const sub of subpaths) expect(sub.endsWith('Z')).toBe(true);

@@ -220,7 +220,7 @@ describe('同组的牌认桌（前台看板的同行组）', () => {
       { code: 'A8072', visit: null },
     ],
   };
-  test('2 个场景', async ({ step }) => {
+  test('按主牌和同行组定位桌台', async ({ step }) => {
     await step('同组的牌找到主牌那桌', () => expect(tableOfGroupTag(tables, board, 'A8062')).toEqual({ table: tables[0], main: 'A8061' }));
     await step('没有同行组、同组没人当主牌、空牌的为 null', () => {
       expect(tableOfGroupTag(tables, board, 'A8070')).toBeNull();

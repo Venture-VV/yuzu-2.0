@@ -125,7 +125,7 @@ describe('concierge all-native member insights', () => {
   }, 60000);
   afterAll(async () => ctx?.close());
 
-  test('场景 1–6', async ({ step }) => {
+  test('会员去重、跨店统计与上海日期边界', async ({ step }) => {
     await step('clamps calendar months at leap/non-leap month ends and uses local natural months', async () => {
       const leap = await readSnapshot(ctx.sql, (db) => readInsightCalendar(db, timezone, at));
       expect(leap.one).toBe('2024-02-29T04:30:00.000Z');
@@ -299,7 +299,7 @@ describe('concierge all-native member insights', () => {
     });
   });
 
-  test('场景 7–12', async ({ step }) => {
+  test('筛选组合、等级投影与只读分页', async ({ step }) => {
     await step('combines creation month, search, grade, dormancy and pagination without changing global aggregates', async () => {
       const baseline = await insights();
       const first = await insights({

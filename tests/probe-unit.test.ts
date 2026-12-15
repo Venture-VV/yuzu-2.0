@@ -54,7 +54,7 @@ test('词表', async ({ step }) => {
 describe('来回修改', () => {
   const now = new Date('2026-12-13T00:00:00Z');
   const at = (daysAgo: number) => new Date(now.getTime() - daysAgo * 86_400_000);
-  test('3 个场景', async ({ step }) => {
+  test('重复修改、设置项与关闭的开关', async ({ step }) => {
     await step('7 天内同一项改了 3 次以上才算；超过 7 天的不算；不同项分开数', () => {
       const changes = [
         { action: 'settings_updated', target: '设置 storeName', at: at(1) },
