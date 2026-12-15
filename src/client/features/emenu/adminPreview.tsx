@@ -148,7 +148,7 @@ export function PagePreview({
           <BigProvider value={data.rules.textSize !== 'design'}>
             <LangProvider value={lang}>
               {/* 卡片模板（8.1.2）：照现在发布的版面里改过的位置画 */}
-              <EmenuTemplatesProvider templates={data.templates} dishStates={data.dishStates} pages={data.pages}>
+              <EmenuTemplatesProvider templates={data.templates} dishStates={data.dishStates} pages={data.pages} layouts={data.layouts}>
                 <PageCanvas
                   page={{ layout: page.layout, title: page.title, titleEn: page.titleEn, dishes, crops: page.crops }}
                   ctx={{ categoryName: category.name, categoryNameEn: category.nameEn, open: true, preview: true, pageKey: pageKeyOf(category.id, pageNo) }}

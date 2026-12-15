@@ -113,6 +113,15 @@ export interface AwayHistory {
   serverTime: string;
 }
 
+/**
+ * 外出没回来、在店又满了一张浴票的说法（前台体验 11，店主 2026-12-15）：这条提醒从入场算、外出也算在店，
+ * 刚出去几分钟的也会满；原来写「外出满 24 小时」，和同一行的「外出 15时48分」对不上、看不出从哪算。只改页面上的说法，
+ * 服务端记下的通知标题、锁单原因、日报口径（「外出满 N 小时」）不动
+ */
+export const awayTicketLabel = (hours: number) => `在店满 ${hours} 小时 · 外出未归 · 待处理`;
+/** 发卡台手牌上的小标写短的（卡片最窄 118 像素，手机宽的清单一栏一百多像素，三段放不下）：只写「在店满 24 小时 · 待处理」，外出看旁边的「锁牌」小标 */
+export const awayTicketShortLabel = (hours: number) => `在店满 ${hours} 小时 · 待处理`;
+
 /** 外出了多久（分钟）：解锁了算到解锁，还锁着的算到此刻 */
 export function awayLengthMinutes(lockedAt: string, releasedAt: string | null, now: number): number {
   return Math.max(0, Math.floor(((releasedAt ? new Date(releasedAt).getTime() : now) - new Date(lockedAt).getTime()) / 60_000));

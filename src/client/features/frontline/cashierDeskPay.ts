@@ -169,7 +169,7 @@ export function stagedCharges(
   s: {
     autoDiscount: { amount: number } | null;
     countCard: { amount: number; payments: readonly unknown[] } | null;
-    reduce: StagedReduce | null;
+    reduce: Pick<StagedReduce, 'amount'> | null;
     perkCoupon: { amount: number } | null;
     coupons: readonly StagedCoupon[];
   },

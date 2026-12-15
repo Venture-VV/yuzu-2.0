@@ -1,5 +1,5 @@
 // 右边属性栏的「对齐」（8.4.x 需求六的几块对齐、等距；店主 2026-12-11《品牌部电子菜单工作台需求汇总》第 1 条改成图标、按参考对齐）：
-// 按住 Ctrl（Mac 是 ⌘，Shift 也行）点画布上别的元素或块加选，先选中的那一个是参考——左对齐、左右居中、右对齐、上下居中都对到它，它自己不动；
+// 按住 Ctrl（Mac 是 ⌘，Shift 也行）点画布上别的元素或块加选，先选中的那一个是参考——左对齐、左右居中、右对齐、顶对齐、上下居中、底对齐都对到它，它自己不动；
 // 横向、竖向等距照原来（两头的不动，至少三个）。只选了一个时这里只写怎么加选。
 
 import type { StudioDoc } from '@shared/studio';
@@ -63,7 +63,7 @@ export function AlignPanel({ tpl, doc, big, onChange }: { tpl: TplEditor; doc: S
 export function AlignHint() {
   return (
     <div className="rounded-md border border-dashed border-line px-2.5 py-2 text-[12px] leading-snug text-ink-3" data-testid="studio-align-hint">
-      <b className="text-ink-2">对齐</b>：按住 {MOD} 点画布上别的元素（别的菜的菜名、价格……）或块加选，这一个就是参考；加选以后这里出「左对齐、居中、右对齐」。
+      <b className="text-ink-2">对齐</b>：按住 {MOD} 点画布上别的元素（别的菜的菜名、价格……）或块加选，这一个就是参考；加选以后这里出「左对齐、居中、右对齐、顶对齐……」。
     </div>
   );
 }

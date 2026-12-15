@@ -154,6 +154,23 @@ export function filterRows<T extends Pick<ComplaintRow, 'tagCode' | 'tag' | 'not
   return rows.filter((r) => `${r.tagCode} ${r.tag} ${r.note} ${r.guest} ${r.createdByName} ${r.storeName}`.toUpperCase().includes(q));
 }
 
+// ───────────── 打印（F9） ─────────────
+
+/**
+ * 打印页的地址（前台体验 10，店主 2026-12-15）：原来只带范围、状态，台账上按标签筛出 1 条，打出来却是全部标签的 2 条。
+ * 现在带上标签和输入框里搜的字，打的就是台账上列着的这几条；都不带时地址和原来一样
+ */
+export function complaintsPrintUrl(o: { from: string; to: string; status: ComplaintStatus; tag?: string; q?: string }): string {
+  const sp = new URLSearchParams();
+  if (o.tag) sp.set('tag', o.tag);
+  if (o.q?.trim()) sp.set('q', o.q.trim());
+  sp.set('auto', '1');
+  return `/print/complaints/${o.from}/${o.to}/${o.status}?${sp.toString()}`;
+}
+
+/** 现在是按什么筛的：「标签「客诉」」「搜「8061」」「标签「客诉」、搜「8061」」；没筛为空 */
+export const narrowText = (tag: string, q: string) => [tag ? `标签「${tag}」` : '', q.trim() ? `搜「${q.trim()}」` : ''].filter(Boolean).join('、');
+
 // ───────────── 认牌号（登记那一问） ─────────────
 
 /**

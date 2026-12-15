@@ -157,6 +157,7 @@ export function PagePreviewDialog({
                               templates: layout.doc.templates,
                               dishStates: layout.doc.dishStates,
                               pages: layout.doc.pages,
+                              layouts: layout.doc.layouts,
                               menuNodes: screen.nodes,
                             }),
                           }}

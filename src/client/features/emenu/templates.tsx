@@ -13,6 +13,7 @@ import {
   EMENU_TEMPLATES,
   mergeOverride,
   pageSlots,
+  pageVariant,
   resolveSlot,
   slotSpot,
   slotZIndex,
@@ -29,8 +30,10 @@ interface Cards {
   dishStates: StudioDoc['dishStates'] | null;
   /** 单独改过的页（8.4.x，元素自由编辑） */
   pages: StudioDoc['pages'] | null;
+  /** 新增的版式（2026-12-15）：用它的页照它画 */
+  layouts: StudioDoc['layouts'] | null;
 }
-const CardsCtx = createContext<Cards>({ templates: null, dishStates: null, pages: null });
+const CardsCtx = createContext<Cards>({ templates: null, dishStates: null, pages: null, layouts: null });
 /** 正在画的是哪一页（分类编号-第几页）：单独改过的页叠上那一页的改动 */
 const PageKeyCtx = createContext<string | null>(null);
 
@@ -39,14 +42,16 @@ export function EmenuTemplatesProvider({
   templates,
   dishStates,
   pages,
+  layouts,
   children,
 }: {
   templates: StudioDoc['templates'] | null | undefined;
   dishStates?: StudioDoc['dishStates'] | null;
   pages?: StudioDoc['pages'] | null;
+  layouts?: StudioDoc['layouts'] | null;
   children: ReactNode;
 }) {
-  const value = useMemo(() => ({ templates: templates ?? null, dishStates: dishStates ?? null, pages: pages ?? null }), [templates, dishStates, pages]);
+  const value = useMemo(() => ({ templates: templates ?? null, dishStates: dishStates ?? null, pages: pages ?? null, layouts: layouts ?? null }), [templates, dishStates, pages, layouts]);
   return <CardsCtx.Provider value={value}>{children}</CardsCtx.Provider>;
 }
 
@@ -57,17 +62,20 @@ export function EmenuPageKey({ value, children }: { value: string | null | undef
 
 /**
  * 一种版式里的各块：slot('a.photo')。叠上版式的改动，这一页单独改过的再叠上（8.4.x）；
+ * 这一页用新增的版式时（2026-12-15）版式那一层换成那一种的（不叠 templates）；
  * 版式里有块调过层级时每一块带上 zIndex（都没调过时不带，按画的先后叠，与以前一样）
  */
 export function useSlots(layout: EmenuLayout): (key: string) => ResolvedSlot & { zIndex?: number } {
-  const { templates: all, pages } = useContext(CardsCtx);
+  const { templates: all, pages, layouts } = useContext(CardsCtx);
   const pageKey = useContext(PageKeyCtx);
   const resolved = useMemo(() => {
     const own = pageSlots(pages, pageKey, layout);
-    const list = EMENU_TEMPLATES[layout].slots.map((def) => resolveSlot(def, mergeOverride(all?.[layout]?.[def.key], own?.[def.key])));
+    const v = pageVariant({ pages: pages ?? undefined, layouts: layouts ?? undefined }, pageKey, layout);
+    const layer = v ? layouts?.[v]?.slots : all?.[layout];
+    const list = EMENU_TEMPLATES[layout].slots.map((def) => resolveSlot(def, mergeOverride(layer?.[def.key], own?.[def.key])));
     const z = slotZIndex(list);
     return new Map(list.map((s) => [s.def.key, z ? { ...s, zIndex: z.get(s.def.key) } : s]));
-  }, [all, pages, pageKey, layout]);
+  }, [all, pages, layouts, pageKey, layout]);
   return (key) => {
     const s = resolved.get(key);
     if (!s) throw new Error(`版式 ${layout} 没有 ${key}`);

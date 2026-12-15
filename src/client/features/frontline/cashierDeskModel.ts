@@ -270,6 +270,8 @@ export type Ask = {
    * 不写 = 问的是金额、原因、备注，滴卡不读、卡号不进框，只提示先结束这一步
    */
   swipe?: 'tag' | 'option' | 'off';
+  /** 问的那一句下面跟着敲的字变的一行（前台体验 07：F4 减免敲了金额当场写减免后的应收）；不写就没有这一行 */
+  live?: (text: string) => string;
   resolve: (v: string | null) => void;
 };
 

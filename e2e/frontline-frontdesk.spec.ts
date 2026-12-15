@@ -115,7 +115,14 @@ test.describe('前端线 · 发卡台（新版）', () => {
     await expect(page.getByTestId('issue-hint')).toContainText('输入人数');
     // 一排 F 键照 demo 的键位（768 宽以上才排出来；这里的三个尺寸都有）
     const fkeys = page.getByTestId('issue-fkeys');
-    for (const key of ['F2 称呼 / 票种', 'F3 快记客诉', 'F4 会员', 'F5 有预约', 'F6 验券', 'F8 客人卡', 'F9 异常待办']) await expect(fkeys).toContainText(key);
+    // 前台体验 12（店主 2026-12-15）：F2 只填称呼（CRMZ3、CRMZ5，原「称呼 / 票种」）；没接上的 F5、F6 在按键旁直接写「未开放」
+    for (const key of ['F2 称呼', 'F3 快记客诉', 'F4 会员', 'F5 有预约', 'F6 验券', 'F8 客人卡', 'F9 异常待办']) await expect(fkeys).toContainText(key);
+    await expect(fkeys).not.toContainText('票种');
+    for (const key of ['F5', 'F6']) {
+      await expect(page.getByTestId(`issue-fkey-${key}`)).toContainText('未开放');
+      await expect(page.getByTestId(`issue-fkey-${key}`)).toHaveAttribute('data-off', 'true');
+    }
+    for (const key of ['F2', 'F3', 'F4', 'F7', 'F8', 'F9']) await expect(page.getByTestId(`issue-fkey-${key}`)).not.toContainText('未开放');
     await expectFits(page);
   });
 
@@ -193,11 +200,13 @@ test.describe('前端线 · 发卡台（新版）', () => {
     await expect(ask).toHaveCount(0);
     await expect(page.getByTestId('count-male')).toBeVisible();
 
-    // 还没有接口的两个键：只提示一句
+    // 还没有接口的两个键：提示一句，带上现在去哪办（前台体验 12）；验券不都引到收银台 F11——F11 只录团购券
     await page.keyboard.press('F5');
     await expect(page.getByText('「有预约」暂未开放')).toBeVisible();
+    await expect(page.getByText('团队预订在上面「团队」页签登记到店')).toBeVisible();
     await page.keyboard.press('F6');
     await expect(page.getByText('「验券」暂未开放')).toBeVisible();
+    await expect(page.getByText('美团、抖音团购券在收银台结账时按 F11 录；门店券、次卡、签赠券在收银台敲「/权益」；别的券先问值班经理，不要都当团购券录')).toBeVisible();
     await expect(ask).toHaveCount(0);
 
     // F7：区域 ↔ 手牌
@@ -396,12 +405,11 @@ test.describe('前端线 · 发卡台（新版）· 发牌', () => {
       expect(await orderCodes(page)).toEqual([code]);
       await expect(page.getByTestId('issue-go')).toContainText('发牌 1 张');
 
-      // F2 称呼 / 票种：就地问改哪一样 → 称呼 → 敲一句回车，接待单的牌上看得到
+      // F2 称呼（前台体验 12，CRMZ3、CRMZ5；原来先问「改哪一样」、能选票种）：直接就地敲称呼回车，接待单的牌上看得到；不问票种
       await page.keyboard.press('F2');
       const ask = page.getByTestId('ask-panel');
-      await expect(ask).toContainText(`手牌 ${code}：改哪一样`);
-      await page.keyboard.press('2');
-      await expect(ask).toContainText('敲称呼回车');
+      await expect(ask).toContainText(`手牌 ${code}：敲称呼回车`);
+      await expect(ask).not.toContainText('票种');
       const askInput = page.getByRole('textbox', { name: '称呼', exact: true });
       await askInput.fill(GUEST);
       await askInput.press('Enter');

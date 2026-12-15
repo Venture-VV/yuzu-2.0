@@ -8,7 +8,7 @@
 import { EMENU_LAYOUT_INFO, EMENU_LAYOUTS, type EmenuLayout } from '../emenu';
 import type { StudioDoc } from './format';
 import { EMENU_HEADER_LAYOUT, EMENU_HEADER_TEMPLATE, EMENU_TEMPLATES, resolveSlot, slotSpot, type EmenuSlotDef, type EmenuSlotMode, type ResolvedSlot } from './emenu-templates';
-import { effectiveOverride, pageSlots, partDefs, partOf, type EmenuScope } from './emenu-edit';
+import { effectiveOverride, pageSlots, pageVariant, partDefs, partOf, type EmenuScope } from './emenu-edit';
 
 /** 检查指到的地方：哪种版式（或顶栏）、哪一块、哪个元素、哪一页、哪一档 */
 export interface StudioIssueTarget {
@@ -17,6 +17,8 @@ export interface StudioIssueTarget {
   part?: string;
   page?: string;
   mode?: EmenuSlotMode;
+  /** 新增的哪一种版式（2026-12-15；layout 是它的基础版式）：整种的那一条才写，单独改过的一页按那一页用的 */
+  variant?: string;
 }
 
 interface LayoutIssue {
@@ -88,15 +90,17 @@ function pageLabel(page: string, names?: Readonly<Record<string, string>>): stri
   return `分类 ${cat} · 第 ${Number(no) + 1} 页`;
 }
 
-function scopeIssues(doc: StudioDoc, layout: EmenuLayout, page: string | undefined, out: LayoutIssue[], names?: Readonly<Record<string, string>>) {
-  const scope: EmenuScope = { layout, page };
-  const label = EMENU_LAYOUT_INFO[layout].label;
+function scopeIssues(doc: StudioDoc, layout: EmenuLayout, page: string | undefined, out: LayoutIssue[], names?: Readonly<Record<string, string>>, variant?: string) {
+  const scope: EmenuScope = { layout, page, variant };
+  // 新增的版式（2026-12-15）写它自己的名字；用它的页也是
+  const v = page ? pageVariant(doc, page, layout) : variant;
+  const label = (v && doc.layouts?.[v]?.name) || EMENU_LAYOUT_INFO[layout].label;
   const where = page ? `「${label}」单独改过的一页（${pageLabel(page, names)}）` : `「${label}」`;
   const defs = EMENU_TEMPLATES[layout].slots;
   const items = defs.map((def) => {
     const o = effectiveOverride(doc, scope, def.key);
     // 单独改过的一页只算这一页里改的（版式里改的在版式那一条里报）
-    const own = page ? pageSlots(doc.pages, page, layout)?.[def.key] : doc.templates?.[layout]?.[def.key];
+    const own = page ? pageSlots(doc.pages, page, layout)?.[def.key] : variant ? doc.layouts?.[variant]?.slots[def.key] : doc.templates?.[layout]?.[def.key];
     return { def, r: resolveSlot(def, o), base: resolveSlot(def, undefined), changed: !!own && Object.keys(own).length > 0, own };
   });
   const shown = items.filter((x) => !x.r.hidden);
@@ -104,14 +108,15 @@ function scopeIssues(doc: StudioDoc, layout: EmenuLayout, page: string | undefin
   for (const x of items) {
     if (x.def.kind !== 'text' && x.def.kind !== 'row') continue;
     if (x.r.hidden) {
-      if (x.own?.hidden) out.push({ message: `${where}「${x.def.label}」整块删掉（藏起来）了：客人在这里看不到菜名、价格，点不到加号`, target: { layout, slot: x.def.key, page } });
+      if (x.own?.hidden)
+        out.push({ message: `${where}「${x.def.label}」整块删掉（藏起来）了：客人在这里看不到菜名、价格，点不到加号`, target: { layout, ...(variant ? { variant } : {}), slot: x.def.key, page } });
       continue;
     }
     const lost = partDefs(x.def).filter((p) => p.key in GUEST_PARTS && x.r.parts?.[p.key]?.hidden && x.own?.parts?.[p.key]?.hidden);
     if (lost.length)
       out.push({
         message: `${where}「${x.def.label}」的${lost.map((p) => `「${p.label}」`).join('')}删掉（藏起来）了：客人在这里${lost.map((p) => GUEST_PARTS[p.key]).join('、')}`,
-        target: { layout, slot: x.def.key, part: lost[0]!.key, page },
+        target: { layout, ...(variant ? { variant } : {}), slot: x.def.key, part: lost[0]!.key, page },
       });
   }
   // 越界：两档出得一样时只报一条
@@ -119,10 +124,10 @@ function scopeIssues(doc: StudioDoc, layout: EmenuLayout, page: string | undefin
     if (!x.changed) continue;
     const d = outside(boxOf(x.r, 'design'), EMENU_SAFE, boxOf(x.base, 'design')).join('、');
     const b = outside(boxOf(x.r, 'big'), EMENU_SAFE, boxOf(x.base, 'big')).join('、');
-    if (d && d === b) out.push({ message: `${where}「${x.def.label}」超出页面安全边（两档）：${d}`, target: { layout, slot: x.def.key, page } });
+    if (d && d === b) out.push({ message: `${where}「${x.def.label}」超出页面安全边（两档）：${d}`, target: { layout, ...(variant ? { variant } : {}), slot: x.def.key, page } });
     else {
-      if (d) out.push({ message: `${where}「${x.def.label}」超出页面安全边：${d}`, target: { layout, slot: x.def.key, page, mode: 'design' } });
-      if (b) out.push({ message: `${where}「${x.def.label}」（放大一档）超出页面安全边：${b}`, target: { layout, slot: x.def.key, page, mode: 'big' } });
+      if (d) out.push({ message: `${where}「${x.def.label}」超出页面安全边：${d}`, target: { layout, ...(variant ? { variant } : {}), slot: x.def.key, page, mode: 'design' } });
+      if (b) out.push({ message: `${where}「${x.def.label}」（放大一档）超出页面安全边：${b}`, target: { layout, ...(variant ? { variant } : {}), slot: x.def.key, page, mode: 'big' } });
     }
   }
   for (const mode of ['design', 'big'] as const) {
@@ -136,7 +141,7 @@ function scopeIssues(doc: StudioDoc, layout: EmenuLayout, page: string | undefin
         const B = boxOf(b.r, mode);
         const o = overlap(A, B);
         const o0 = overlap(boxOf(a.base, mode), boxOf(b.base, mode));
-        const target = { layout, slot: (b.changed ? b : a).def.key, page, mode };
+        const target = { layout, ...(variant ? { variant } : {}), slot: (b.changed ? b : a).def.key, page, mode };
         if (o.x > 1 && o.y > 1 && !(o0.x > 1 && o0.y > 1)) {
           out.push({ message: `${where}「${a.def.label}」与「${b.def.label}」${tier}重叠了（${f1(o.x)} × ${f1(o.y)}）`, target });
           continue;
@@ -169,7 +174,7 @@ function scopeIssues(doc: StudioDoc, layout: EmenuLayout, page: string | undefin
         const odd = same.find((_x, i) => list[i] !== undefined) ?? same[0]!;
         out.push({
           message: `${where}${tier}几道菜的「${p.label}」字号不统一（${list.map((s) => (s === undefined ? '默认' : f1(s))).join(' / ')}）`,
-          target: { layout, slot: odd.def.key, part: p.key, page, mode },
+          target: { layout, ...(variant ? { variant } : {}), slot: odd.def.key, part: p.key, page, mode },
         });
       };
       if (d.every((v, i) => v === b[i])) report(d, '');
@@ -212,8 +217,9 @@ function headerIssues(doc: StudioDoc, out: LayoutIssue[]) {
 /** 版面里所有版式（两档、单独改过的每一页）与顶栏的排版问题 */
 export function emenuLayoutIssues(doc: StudioDoc, pageNames?: Readonly<Record<string, string>>): LayoutIssue[] {
   const out: LayoutIssue[] = [];
-  if (!doc.templates && !doc.pages) return out;
+  if (!doc.templates && !doc.pages && !doc.layouts) return out;
   for (const layout of EMENU_LAYOUTS) if (doc.templates?.[layout]) scopeIssues(doc, layout, undefined, out);
+  for (const [id, l] of Object.entries(doc.layouts ?? {})) if ((EMENU_LAYOUTS as readonly string[]).includes(l.base)) scopeIssues(doc, l.base as EmenuLayout, undefined, out, undefined, id);
   for (const [page, p] of Object.entries(doc.pages ?? {})) if ((EMENU_LAYOUTS as readonly string[]).includes(p.layout)) scopeIssues(doc, p.layout as EmenuLayout, page, out, pageNames);
   headerIssues(doc, out);
   return out;

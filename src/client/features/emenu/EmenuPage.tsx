@@ -949,7 +949,7 @@ export function EmenuPage() {
     <Stage testId="emenu" motion={menu.rules.motion} lang={shown} big={menu.rules.textSize !== 'design'} vars={layout.vars}>
       <LangProvider value={shown}>
         {/* 卡片模板（8.1.2）：菜单页 11 种版式里每一块的位置照版面里设计师改过的 */}
-        <EmenuTemplatesProvider templates={layout.doc.templates} dishStates={layout.doc.dishStates} pages={layout.doc.pages}>
+        <EmenuTemplatesProvider templates={layout.doc.templates} dishStates={layout.doc.dishStates} pages={layout.doc.pages} layouts={layout.doc.layouts}>
           {phase === 'desk' ? (
             <TableDesk locked={deskLocked} onLock={setDeskLocked} onMenu={setDeskMenu} onPick={(t, menuId, resume) => void pickTable(t, menuId, resume)} />
           ) : inMenu ? (

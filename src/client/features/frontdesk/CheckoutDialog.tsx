@@ -3,7 +3,20 @@ import { Link } from 'react-router';
 import { invalidateRevenue, useBusinessToday } from '../../lib/revenue';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ShieldCheck, Ticket, Undo2 } from 'lucide-react';
-import { CHECKOUT_METHOD_LABELS, checkoutMatches, isFreeTicket, ticketChangeNeedsGrant, ticketPriceText, type CheckoutDetail, type RefundShiftOptions, type RefundSummary } from '@shared/checkout';
+import {
+  CHECKOUT_METHOD_LABELS,
+  checkoutMatches,
+  checkoutMoneySplit,
+  checkoutOffText,
+  checkoutPrepaidText,
+  isFreeTicket,
+  ticketChangeNeedsGrant,
+  ticketPriceText,
+  type CheckoutDetail,
+  type CheckoutSummary,
+  type RefundShiftOptions,
+  type RefundSummary,
+} from '@shared/checkout';
 import type { VisitDetail } from '@shared/frontdesk';
 import { ticketGrantCovers, type TicketGrant, type TicketGrantRequest } from '@shared/grants';
 import { describeHours, shiftDate } from '@shared/labels';
@@ -30,6 +43,24 @@ import { RefundPanel, RefundsList } from './RefundPanel';
 import { VoidRequestForm } from './CashierRequests';
 import { useCheckout, useCheckoutDaySummary, useCheckouts, useRefreshFrontdesk, useTicketTypes } from './queries';
 import { InvoiceRequestButton } from '../sales-invoices/InvoiceRequest';
+
+/**
+ * 结账记录一行的金额（前台体验 06）：实付和原合计一样的照旧只写一个数；有套餐抵扣、抹零、优惠的主金额写实付，
+ * 下面另写原合计与各项抵扣（上面「结账 N 笔」的合计是原合计的口径）；用押金、预付抵过的写明先付多少、这次收多少
+ */
+function RecordMoney({ c }: { c: CheckoutSummary }) {
+  const m = checkoutMoneySplit(c);
+  const sub = [checkoutOffText(m), checkoutPrepaidText(m)].filter(Boolean).join(' ｜ ');
+  const gone = c.status === 'voided' && 'line-through opacity-60';
+  if (!sub) return <Money cents={m.received} className={cn('font-bold', gone)} />;
+  return (
+    <span className="text-right" data-testid={`record-paid-${c.checkoutNo}`}>
+      <span className="text-[12px] text-ink-3">实付 </span>
+      <Money cents={m.received} className={cn('font-bold', gone)} />
+      <span className="num block text-[12px] text-ink-3">{sub}</span>
+    </span>
+  );
+}
 
 /** 结账记录：查看结账单、反结账；可以切换营业日（过了营业日切换点仍能找到前一晚的单），之前的营业日需要历史营业日权限 */
 export function CheckoutRecordsDialog({ open, onClose, focusId }: { open: boolean; onClose: () => void; focusId?: number | null }) {
@@ -128,7 +159,7 @@ export function CheckoutRecordsDialog({ open, onClose, focusId }: { open: boolea
                 {c.backfillSlipNo && <Badge tone="lake">补录 · {c.backfillSlipNo}</Badge>}
                 {c.refundedAmount > 0 && <Badge tone="ember">已退 {formatYuan(c.refundedAmount)}</Badge>}
                 {c.status === 'voided' && <Badge tone="clay">已反结账</Badge>}
-                <Money cents={c.totalAmount} className={cn('font-bold', c.status === 'voided' && 'line-through opacity-60')} />
+                <RecordMoney c={c} />
               </button>
             </li>
           ))}

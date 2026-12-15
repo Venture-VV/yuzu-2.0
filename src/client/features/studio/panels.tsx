@@ -813,10 +813,33 @@ function ActionEditor({ value, surface, onChange }: { value: StudioAction | unde
 
 type TextLike = Extract<StudioNode, { type: 'text' | 'button' | 'field' }>;
 
+/**
+ * 文本框的大小（2026-12-15《工作台优化需求》第 2 条，docs/EMENU_STUDIO_1215.md 第 3 节）：宽高跟着字 / 宽固定、高跟着字 / 固定大小。
+ * 画布上拉左右两边变成「宽固定、高跟着字」，拉上下或四角变成「固定大小」；自动排列里的照排列的「宽、高」
+ */
+function TextSizeRow({ n, set }: { n: Extract<StudioNode, { type: 'text' }>; set: (patch: Partial<StudioNode>, key: string) => void }) {
+  return (
+    <Row label="大小">
+      <select
+        className={inputCls}
+        value={n.autoSize ?? 'fixed'}
+        onChange={(e) => set({ autoSize: e.target.value === 'fixed' ? undefined : (e.target.value as 'wh' | 'h') }, 'autoSize')}
+        title="跟着字：字多了框撑开、字少了框收小（按中文量）；在自动排列里时照排列的「宽、高」"
+        data-testid="studio-text-autosize"
+      >
+        <option value="wh">宽高跟着字</option>
+        <option value="h">宽固定、高跟着字</option>
+        <option value="fixed">固定大小</option>
+      </select>
+    </Row>
+  );
+}
+
 /** 字的样子：字体、字号、粗细、行高、字距、对齐、斜体下划线、颜色（文字、按钮、数据字段共用） */
 function TextStyleRows({ n, set, surface, doc }: { n: TextLike; set: (patch: Partial<StudioNode>, key: string) => void; surface: StudioSurfaceDef; doc: StudioDoc }) {
   return (
     <>
+      {n.type === 'text' && <TextSizeRow n={n} set={set} />}
       <Row label="字体">
         <select className={inputCls} value={n.font} onChange={(e) => set({ font: e.target.value as 'zh' | 'en' }, 'font')}>
           <option value="zh">中文字体（主题）</option>
