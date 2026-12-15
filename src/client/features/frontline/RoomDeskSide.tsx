@@ -15,6 +15,7 @@ import { ROOM_STATUS_LABELS, asksOvernight, elapsedText, type RoomCard as Room, 
 import { CALL_TYPE_LABELS } from '@shared/technicians';
 import { CLEAN_MODE_LABELS, CREDIT_KIND_LABELS, creditText, vipText } from '@shared/room-center-1211';
 import { cn, formatDateTime, formatTime } from '../../lib/utils';
+import { keyed } from '../../lib/keysMode';
 import { Money } from '../../components/Money';
 import { Badge, Button, Kbd, Notice } from '../../components/ui';
 import { GuestNoteStrip } from '../frontdesk/guest';
@@ -86,14 +87,8 @@ export function OrderBox({
   visitId,
   guest,
   nightSlip,
-  side,
   children,
 }: {
-  /**
-   * 右栏够宽时（选中房间、安排这一单时右栏放宽）放在右边一列的：操作按钮与派钟大按钮，信息在左边一列；
-   * 右栏窄（手机、竖屏）时照旧接在信息下面
-   */
-  side?: ReactNode;
   /** pick：这一行点一下开弹窗点选（项目、房间，店主 2026-12-12）；fill：点一下填写（开单员，店主 2026-12-14）；night：「过夜」一行的两个按钮（店主 2026-12-10）；toggle：滑动开关（VIP 队列，店主 2026-12-12）；head：客人信息，放在最上面那一块 */
   rows: OrderRow[];
   /** 选了过夜时接在「过夜」一行下面的留夜确认单（店主 2026-12-11，选填） */
@@ -112,86 +107,77 @@ export function OrderBox({
   return (
     <div className="rounded-[14px] border border-pine bg-card px-4 py-3" data-testid="room-order">
       <h2 className="text-[15px] font-bold">这一单 · 安排项目</h2>
-      <div className="grid gap-x-4 @lg/side:grid-cols-[minmax(0,1fr)_13.5rem] @3xl/side:grid-cols-[minmax(0,1fr)_18rem]">
-        <div className="min-w-0">
-          {(head.length > 0 || guest) && (
-            <section className="mt-2 grid gap-1 rounded-lg border border-line bg-paper-2 px-3 py-2 text-[13px]" aria-label="客人信息" data-testid="room-order-guest">
-              {head.map((r) => (
-                <p key={r.k} className="flex gap-2" data-testid={`room-order-${r.k}`}>
-                  <span className={GUEST_LABEL}>{r.k}</span>
-                  <span className="min-w-0 flex-1 text-ink">{r.v}</span>
-                </p>
-              ))}
-              <GuestNoteStrip visitId={visitId} remarks={!guest} className="my-0.5" />
-              {guest}
-            </section>
-          )}
-          <ul className="mt-2 grid gap-1 text-[13px]">
-            {rows
-              .filter((r) => !r.head)
-              .map((r) => (
-                <Fragment key={r.k}>
-                  <li
-                    className={cn('flex gap-3 rounded-md px-2 py-1', (!r.ok && need === r.k) || at === r.k ? 'bg-yuzu-soft/50 font-semibold' : '')}
-                    data-testid={`room-order-${r.k}`}
-                    aria-current={at === r.k ? 'step' : undefined}
+      {(head.length > 0 || guest) && (
+        <section className="mt-2 grid gap-1 rounded-lg border border-line bg-paper-2 px-3 py-2 text-[13px]" aria-label="客人信息" data-testid="room-order-guest">
+          {head.map((r) => (
+            <p key={r.k} className="flex gap-2" data-testid={`room-order-${r.k}`}>
+              <span className={GUEST_LABEL}>{r.k}</span>
+              <span className="min-w-0 flex-1 text-ink">{r.v}</span>
+            </p>
+          ))}
+          <GuestNoteStrip visitId={visitId} remarks={!guest} className="my-0.5" />
+          {guest}
+        </section>
+      )}
+      <ul className="mt-2 grid gap-1 text-[13px]">
+        {rows
+          .filter((r) => !r.head)
+          .map((r) => (
+            <Fragment key={r.k}>
+              <li
+                className={cn('flex gap-3 rounded-md px-2 py-1', (!r.ok && need === r.k) || at === r.k ? 'bg-yuzu-soft/50 font-semibold' : '')}
+                data-testid={`room-order-${r.k}`}
+                aria-current={at === r.k ? 'step' : undefined}
+              >
+                <span className="w-11 shrink-0 text-ink-3">{r.k}</span>
+                {r.toggle ? (
+                  <span className="-my-0.5 flex min-w-0 flex-1 items-center gap-2">
+                    <SlideSwitch on={r.toggle.on} onChange={r.toggle.set} label={r.toggle.label} testId={`room-order-${r.k}-switch`} />
+                    <span className={cn('min-w-0 flex-1', r.toggle.on ? 'font-semibold text-pine' : 'text-ink-2')}>{r.v}</span>
+                    <span className="shrink-0 text-[12px] text-ink-3 nokeys:hidden">{r.toggle.kbd}</span>
+                  </span>
+                ) : r.night ? (
+                  <span className="-my-0.5 flex min-w-0 flex-1 items-center justify-between gap-2">
+                    <NightPick value={r.night.on} onChange={r.night.set} label="这一单过夜" small testId="room-order-night" />
+                    <span className="shrink-0 text-[12px] text-ink-3 nokeys:hidden">F5</span>
+                  </span>
+                ) : r.fill ? (
+                  <button
+                    type="button"
+                    onClick={r.fill.run}
+                    aria-label={`${r.k}：${r.v}。点一下填写`}
+                    className="tap relative -my-0.5 flex min-w-0 flex-1 touch-manipulation items-start justify-between gap-2 rounded px-1 py-0.5 text-left transition-colors hover:bg-paper-2"
+                    data-testid={`room-order-${r.k}-fill`}
                   >
-                    <span className="w-11 shrink-0 text-ink-3">{r.k}</span>
-                    {r.toggle ? (
-                      <span className="-my-0.5 flex min-w-0 flex-1 items-center gap-2">
-                        <SlideSwitch on={r.toggle.on} onChange={r.toggle.set} label={r.toggle.label} testId={`room-order-${r.k}-switch`} />
-                        <span className={cn('min-w-0 flex-1', r.toggle.on ? 'font-semibold text-pine' : 'text-ink-2')}>{r.v}</span>
-                        <span className="shrink-0 text-[12px] text-ink-3">{r.toggle.kbd}</span>
-                      </span>
-                    ) : r.night ? (
-                      <span className="-my-0.5 flex min-w-0 flex-1 items-center justify-between gap-2">
-                        <NightPick value={r.night.on} onChange={r.night.set} label="这一单过夜" small testId="room-order-night" />
-                        <span className="shrink-0 text-[12px] text-ink-3">F5</span>
-                      </span>
-                    ) : r.fill ? (
-                      <button
-                        type="button"
-                        onClick={r.fill.run}
-                        aria-label={`${r.k}：${r.v}。点一下填写`}
-                        className="tap relative -my-0.5 flex min-w-0 flex-1 touch-manipulation items-start justify-between gap-2 rounded px-1 py-0.5 text-left transition-colors hover:bg-paper-2"
-                        data-testid={`room-order-${r.k}-fill`}
-                      >
-                        <span className={cn('min-w-0', r.ok ? 'text-ink' : 'text-ink-3')}>{r.v}</span>
-                        <span className="flex shrink-0 items-center gap-1 text-[12px] font-semibold text-pine">
-                          填写
-                          <span className="font-normal text-ink-3">{r.fill.kbd}</span>
-                        </span>
-                      </button>
-                    ) : r.pick ? (
-                      <button
-                        type="button"
-                        onClick={r.pick}
-                        aria-label={`${r.k}：${r.v}。点开按分类选`}
-                        className="tap relative -my-0.5 flex min-w-0 flex-1 touch-manipulation items-start justify-between gap-2 rounded px-1 py-0.5 text-left transition-colors hover:bg-paper-2"
-                        data-testid={`room-order-${r.k}-pick`}
-                      >
-                        <span className={cn('min-w-0', r.ok ? 'text-ink' : 'text-ink-3')}>{r.v}</span>
-                        <span className="flex shrink-0 items-center gap-0.5 text-[12px] font-semibold text-pine">
-                          点选
-                          <ChevronRight className="size-3.5" aria-hidden />
-                        </span>
-                      </button>
-                    ) : (
-                      <span className={cn('min-w-0 flex-1', r.ok ? 'text-ink' : 'text-ink-3')}>{r.v}</span>
-                    )}
-                  </li>
-                  {r.night?.on && nightSlip && <li className="pr-2 pb-1 pl-15">{nightSlip}</li>}
-                </Fragment>
-              ))}
-          </ul>
-          {note && <p className="mt-2 text-[12px] text-ink-3">{note}</p>}
-        </div>
-        {side && (
-          <div className="mt-2 flex min-w-0 flex-col @lg/side:border-l @lg/side:border-line @lg/side:pl-4" data-testid="room-order-side">
-            {side}
-          </div>
-        )}
-      </div>
+                    <span className={cn('min-w-0', r.ok ? 'text-ink' : 'text-ink-3')}>{r.v}</span>
+                    <span className="flex shrink-0 items-center gap-1 text-[12px] font-semibold text-pine">
+                      填写
+                      <span className="font-normal text-ink-3 nokeys:hidden">{r.fill.kbd}</span>
+                    </span>
+                  </button>
+                ) : r.pick ? (
+                  <button
+                    type="button"
+                    onClick={r.pick}
+                    aria-label={`${r.k}：${r.v}。点开按分类选`}
+                    className="tap relative -my-0.5 flex min-w-0 flex-1 touch-manipulation items-start justify-between gap-2 rounded px-1 py-0.5 text-left transition-colors hover:bg-paper-2"
+                    data-testid={`room-order-${r.k}-pick`}
+                  >
+                    <span className={cn('min-w-0', r.ok ? 'text-ink' : 'text-ink-3')}>{r.v}</span>
+                    <span className="flex shrink-0 items-center gap-0.5 text-[12px] font-semibold text-pine">
+                      点选
+                      <ChevronRight className="size-3.5" aria-hidden />
+                    </span>
+                  </button>
+                ) : (
+                  <span className={cn('min-w-0 flex-1', r.ok ? 'text-ink' : 'text-ink-3')}>{r.v}</span>
+                )}
+              </li>
+              {r.night?.on && nightSlip && <li className="pr-2 pb-1 pl-15">{nightSlip}</li>}
+            </Fragment>
+          ))}
+      </ul>
+      {note && <p className="mt-2 text-[12px] text-ink-3">{note}</p>}
       {children}
     </div>
   );
@@ -258,217 +244,275 @@ export function RoomDetailBox({
   const mOver = !!room.maintenance && new Date(room.maintenance.expectedAt).getTime() < now;
   return (
     <div className={box} data-testid="room-detail">
-      <div className="grid gap-x-4 @lg/side:grid-cols-[minmax(0,1fr)_13.5rem] @3xl/side:grid-cols-[minmax(0,1fr)_18rem]">
-        <div className="min-w-0">
-          <div className="flex items-baseline gap-2">
-            <h2 className="min-w-0 flex-1 truncate text-[15px] font-bold">{roomName(room)}</h2>
-            <span className={cn('text-[13px] font-bold', overdue || mOver ? 'text-clay' : 'text-ink-2')} data-testid="room-detail-status">
-              {overdue ? '下钟超时' : mOver ? '维修超时' : ROOM_STATUS_LABELS[room.status]}
+      <div className="flex items-baseline gap-2">
+        <h2 className="min-w-0 flex-1 truncate text-[15px] font-bold">{roomName(room)}</h2>
+        <span className={cn('text-[13px] font-bold', overdue || mOver ? 'text-clay' : 'text-ink-2')} data-testid="room-detail-status">
+          {overdue ? '下钟超时' : mOver ? '维修超时' : ROOM_STATUS_LABELS[room.status]}
+        </span>
+      </div>
+      <p className="text-[12px] text-ink-3">{[room.businessType, room.floor ? `${room.floor} 楼` : '', capacityText(room) ?? ''].filter(Boolean).join(' · ')}</p>
+      <ul className="mt-1.5 grid gap-1 text-[12.5px] text-ink-2">
+        {room.status === 'dirty' && (
+          <li className={cn(dirtyMin >= DIRTY_LATE_MINUTES && 'font-semibold text-clay')}>
+            待清{room.dirtySince ? `，空出来 ${elapsedText(room.dirtySince, now)}${dirtyMin >= DIRTY_LATE_MINUTES ? `（超过 ${DIRTY_LATE_MINUTES} 分钟）` : ''}` : ''}
+            {room.dirtyNote ? ` · ${room.dirtyNote}` : ''}
+            {room.dirtyOvernight ? ' · 上次的客人留宿' : ''}
+          </li>
+        )}
+        {room.status === 'inspect' && (
+          <li data-testid="room-detail-inspect">
+            待查{room.inspectSince ? `，${formatTime(room.inspectSince)} 清洁完成、已经等了 ${elapsedText(room.inspectSince, now)}` : ''}：
+            {keyed('查房员看过回车「查房完成」转空闲；没过按 F10 标回待清', '查房员看过点「查房完成」转空闲；没过点「标回待清」')}
+          </li>
+        )}
+        {/* 房态优化需求 7：待清房指派给了谁（输 qs 指派 / 改派，清洁完成自动结束）；店主 2026-12-14 起待清派清房员、待查派查房员 */}
+        {(room.status === 'dirty' || room.status === 'inspect') && room.cleanTask !== undefined && (
+          <li data-testid="room-detail-clean">
+            {room.status === 'dirty' ? '清房员' : '查房员'}：
+            {room.cleanTask
+              ? `${room.cleanTask.assigneeName}（${CLEAN_MODE_LABELS[room.cleanTask.mode]}，${formatTime(room.cleanTask.assignedAt)} ${room.cleanTask.assignedByName} 派的）`
+              : `还没派（输 qs 指派，或在「${room.status === 'dirty' ? '待清' : '待查'}」下面一键分配、按床位均分）`}
+          </li>
+        )}
+        {room.maintenance && (
+          <li className={cn(mOver && 'font-semibold text-clay')}>
+            维修：{room.maintenance.reason} · 预计 {formatTime(room.maintenance.expectedAt)} 修好{mOver ? `（已经过了 ${mLate} 分钟）` : ''} · {room.maintenance.byName} 报的
+          </li>
+        )}
+        {room.booking && (
+          <li data-testid="room-detail-booking">
+            今天 {formatTime(room.booking.startsAt)}–{formatTime(room.booking.endsAt)} 已预订：{room.booking.guest} · {room.booking.guests} 人 · {room.booking.bookingNo}。
+            客人到店时在预约看板点「到店」；现在给别的客人用，注意别和预约的时间撞上。
+            {canBook ? (
+              <Link to="/crm/bookings" className="ml-1 font-semibold text-pine underline-offset-2 hover:underline" data-testid="room-detail-booking-go">
+                去预约看板
+              </Link>
+            ) : (
+              <span className="ml-1 text-ink-3">（去预约看板要「预约派对房、客房」权限）</span>
+            )}
+          </li>
+        )}
+        {room.usage && (
+          <li data-testid="room-detail-usage">
+            开单计时：手牌 {room.usage.tagCode} · {room.usage.guests} 人 · {formatTime(room.usage.openedAt)} 开单，已用 {elapsedText(room.usage.openedAt, now)} · {room.usage.usageNo}
+            {room.usage.note ? ` · 备注：${room.usage.note}` : ''}
+          </li>
+        )}
+        {room.hotel && room.status === 'in_use' && <li>入住：{room.guestText ?? ''}</li>}
+        {room.guests.map((g) => (
+          <li key={`guest-${g.visitId}`} data-testid={`room-detail-guest-${g.tagCode}`}>
+            <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <span className="font-semibold text-ink">
+                手牌 {g.tagCode}
+                {/* 散客没有名字时服务端的 guest 就是「手牌 X」：手牌只写一次（第二份文档需求 2） */}
+                {g.guest && g.guest !== `手牌 ${g.tagCode}` ? ` · ${g.guest}` : ''}
+              </span>
+              {g.memberGradeLabel && <Badge tone="yuzu">{g.memberGradeLabel}</Badge>}
+              {g.vip && (
+                <span data-testid={`room-detail-vip-${g.tagCode}`}>
+                  <Badge tone="ember" className="font-bold">
+                    {vipText({ vip: true, vipLevel: g.vipLevel ?? 0 })}
+                  </Badge>
+                </span>
+              )}
+              {g.note && <span>备注：{g.note}</span>}
+              {onOvernight && g.registrationId !== null && g.kind !== 'rest' && asksOvernight(room.kind, room.businessType) && (
+                <span className="ml-auto">
+                  <NightPick value={g.overnight} onChange={() => onOvernight(g)} disabled={overnightBusy} small label={`手牌 ${g.tagCode} 过夜`} testId={`room-detail-overnight-${g.tagCode}`} />
+                </span>
+              )}
             </span>
-          </div>
-          <p className="text-[12px] text-ink-3">{[room.businessType, room.floor ? `${room.floor} 楼` : '', capacityText(room) ?? ''].filter(Boolean).join(' · ')}</p>
-          <ul className="mt-1.5 grid gap-1 text-[12.5px] text-ink-2">
-            {room.status === 'dirty' && (
-              <li className={cn(dirtyMin >= DIRTY_LATE_MINUTES && 'font-semibold text-clay')}>
-                待清{room.dirtySince ? `，空出来 ${elapsedText(room.dirtySince, now)}${dirtyMin >= DIRTY_LATE_MINUTES ? `（超过 ${DIRTY_LATE_MINUTES} 分钟）` : ''}` : ''}
-                {room.dirtyNote ? ` · ${room.dirtyNote}` : ''}
-                {room.dirtyOvernight ? ' · 上次的客人留宿' : ''}
-              </li>
+            {/* 房态优化需求 3：提成人、扩钟人（输 tc 填、改，改的留痕） */}
+            {!!g.credits?.length && (
+              <span className="mt-0.5 block text-[12.5px]" data-testid={`room-detail-credits-${g.tagCode}`}>
+                {g.credits.map((c) => `${CREDIT_KIND_LABELS[c.kind]} ${creditText(c)}${c.changes ? `（改过 ${c.changes} 次）` : ''}`).join(' · ')}
+              </span>
             )}
-            {room.status === 'inspect' && (
-              <li data-testid="room-detail-inspect">
-                待查{room.inspectSince ? `，${formatTime(room.inspectSince)} 清洁完成、已经等了 ${elapsedText(room.inspectSince, now)}` : ''}：查房员看过回车「查房完成」转空闲；没过按 F10 标回待清
-              </li>
+            <GuestNoteStrip visitId={g.visitId} className="mt-1" />
+            {g.overnight && g.registrationId !== null && (
+              <NightSlipLine photos={g.overnightPhotos} onAdd={onNightSlip ? (photo) => onNightSlip(g, photo) : undefined} testId={`room-detail-slip-${g.tagCode}`} />
             )}
-            {/* 房态优化需求 7：待清房指派给了谁（输 qs 指派 / 改派，清洁完成自动结束）；店主 2026-12-14 起待清派清房员、待查派查房员 */}
-            {(room.status === 'dirty' || room.status === 'inspect') && room.cleanTask !== undefined && (
-              <li data-testid="room-detail-clean">
-                {room.status === 'dirty' ? '清房员' : '查房员'}：
-                {room.cleanTask
-                  ? `${room.cleanTask.assigneeName}（${CLEAN_MODE_LABELS[room.cleanTask.mode]}，${formatTime(room.cleanTask.assignedAt)} ${room.cleanTask.assignedByName} 派的）`
-                  : `还没派（输 qs 指派，或在「${room.status === 'dirty' ? '待清' : '待查'}」下面一键分配、按床位均分）`}
-              </li>
-            )}
-            {room.maintenance && (
-              <li className={cn(mOver && 'font-semibold text-clay')}>
-                维修：{room.maintenance.reason} · 预计 {formatTime(room.maintenance.expectedAt)} 修好{mOver ? `（已经过了 ${mLate} 分钟）` : ''} · {room.maintenance.byName} 报的
-              </li>
-            )}
-            {room.booking && (
-              <li data-testid="room-detail-booking">
-                今天 {formatTime(room.booking.startsAt)}–{formatTime(room.booking.endsAt)} 已预订：{room.booking.guest} · {room.booking.guests} 人 · {room.booking.bookingNo}。
-                客人到店时在预约看板点「到店」；现在给别的客人用，注意别和预约的时间撞上。
-                {canBook ? (
-                  <Link to="/crm/bookings" className="ml-1 font-semibold text-pine underline-offset-2 hover:underline" data-testid="room-detail-booking-go">
-                    去预约看板
-                  </Link>
-                ) : (
-                  <span className="ml-1 text-ink-3">（去预约看板要「预约派对房、客房」权限）</span>
-                )}
-              </li>
-            )}
-            {room.usage && (
-              <li data-testid="room-detail-usage">
-                开单计时：手牌 {room.usage.tagCode} · {room.usage.guests} 人 · {formatTime(room.usage.openedAt)} 开单，已用 {elapsedText(room.usage.openedAt, now)} · {room.usage.usageNo}
-                {room.usage.note ? ` · 备注：${room.usage.note}` : ''}
-              </li>
-            )}
-            {room.hotel && room.status === 'in_use' && <li>入住：{room.guestText ?? ''}</li>}
-            {room.guests.map((g) => (
-              <li key={`guest-${g.visitId}`} data-testid={`room-detail-guest-${g.tagCode}`}>
-                <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                  <span className="font-semibold text-ink">
-                    手牌 {g.tagCode}
-                    {/* 散客没有名字时服务端的 guest 就是「手牌 X」：手牌只写一次（第二份文档需求 2） */}
-                    {g.guest && g.guest !== `手牌 ${g.tagCode}` ? ` · ${g.guest}` : ''}
-                  </span>
-                  {g.memberGradeLabel && <Badge tone="yuzu">{g.memberGradeLabel}</Badge>}
-                  {g.vip && (
-                    <span data-testid={`room-detail-vip-${g.tagCode}`}>
-                      <Badge tone="ember" className="font-bold">
-                        {vipText({ vip: true, vipLevel: g.vipLevel ?? 0 })}
-                      </Badge>
-                    </span>
-                  )}
-                  {g.note && <span>备注：{g.note}</span>}
-                  {onOvernight && g.registrationId !== null && g.kind !== 'rest' && asksOvernight(room.kind, room.businessType) && (
-                    <span className="ml-auto">
-                      <NightPick value={g.overnight} onChange={() => onOvernight(g)} disabled={overnightBusy} small label={`手牌 ${g.tagCode} 过夜`} testId={`room-detail-overnight-${g.tagCode}`} />
-                    </span>
-                  )}
-                </span>
-                {/* 房态优化需求 3：提成人、扩钟人（输 tc 填、改，改的留痕） */}
-                {!!g.credits?.length && (
-                  <span className="mt-0.5 block text-[12.5px]" data-testid={`room-detail-credits-${g.tagCode}`}>
-                    {g.credits.map((c) => `${CREDIT_KIND_LABELS[c.kind]} ${creditText(c)}${c.changes ? `（改过 ${c.changes} 次）` : ''}`).join(' · ')}
-                  </span>
-                )}
-                <GuestNoteStrip visitId={g.visitId} className="mt-1" />
-                {g.overnight && g.registrationId !== null && (
-                  <NightSlipLine photos={g.overnightPhotos} onAdd={onNightSlip ? (photo) => onNightSlip(g, photo) : undefined} testId={`room-detail-slip-${g.tagCode}`} />
-                )}
-              </li>
-            ))}
-            {awaitingOf(room).map((g) => (
-              <li key={`await-${g.visitId}`} className="rounded-md bg-paper-2 px-2 py-1.5" data-testid="room-detail-await">
-                <span className="font-semibold text-ink">
-                  手牌 {g.tagCode} · {g.pending!.itemName}
-                  {g.pending!.quantity > 1 ? ` × ${g.pending!.quantity}` : ''}
-                </span>
-                <span className={cn('block', minutesSince(g.since, now) >= 30 && 'font-semibold text-clay')}>候排：已等 {minutesSince(g.since, now)} 分钟，有空闲技师按 F9 或回车排技师</span>
-              </li>
-            ))}
-            {sessionsOf(room).map(({ g, s }) => {
-              const st = sessionText(s, now, dispatchedAt(s.id));
-              return (
-                <li key={s.id} className="rounded-md bg-paper-2 px-2 py-1.5" data-testid={`room-detail-session-${s.id}`}>
-                  <span className="font-semibold text-ink">
-                    手牌 {g.tagCode} · {s.itemName}
-                    {s.clocks > 1 ? ` · ${s.clocks} 钟` : ''}
-                    {g.overnight ? ' · 过夜' : ''}
-                    {g.kind === 'bracket' ? ' · 括单' : g.kind === 'rest' ? ' · 休息' : ''}
-                  </span>
-                  <span className={cn('block', st.late && 'font-semibold text-clay')}>
-                    {CALL_TYPE_LABELS[s.callType]} {s.techName} · {st.text}
-                    {showMoney ? (
-                      <>
-                        {' · '}
-                        <Money cents={s.amount} />
-                      </>
-                    ) : null}
-                    {g.sellerNo ? ` · 出单 ${g.sellerNo}` : ''}
-                  </span>
-                  {orderActs && room.status === 'in_use' && s.status !== 'done' && (
-                    <span className="mt-1.5 flex flex-wrap gap-1.5" role="group" aria-label={`手牌 ${g.tagCode} ${s.itemName}的操作`}>
-                      <OrderAct
-                        label="换房"
-                        title={room.guests.length > 1 ? '只换这一位，钟和计时不变' : '整间一起换，钟和计时不变'}
-                        onClick={() => orderActs.move({ g, s })}
-                        testId={`room-detail-move-${s.id}`}
-                      />
-                      <OrderAct
-                        label="换技师"
-                        title={orderActs.swapLeft({ g, s }) > 0 ? '轮钟或点一位；金额不变，回到「已派」' : '超过换技师的时限了：先退这个项目再重新安排'}
-                        off={orderActs.swapLeft({ g, s }) <= 0}
-                        onClick={() => orderActs.swap({ g, s })}
-                        testId={`room-detail-swap-${s.id}`}
-                      />
-                      <OrderAct label="换项目" title="换成别的项目，按新项目重算价格与时长" onClick={() => orderActs.change({ g, s })} testId={`room-detail-change-${s.id}`} />
-                    </span>
-                  )}
-                </li>
-              );
-            })}
-            {/* 8.3.57 FL3（房2）排队的钟：已挂在手牌上，前一个下钟时派 */}
-            {room.guests.flatMap((g) =>
-              g.queued.map((q) => (
-                <li key={`q${q.id}`} className="rounded-md bg-paper-2 px-2 py-1.5" data-testid={`room-detail-queued-${q.id}`}>
-                  <span className="font-semibold text-ink">
-                    手牌 {g.tagCode} · 排队 · {q.itemName}
-                    {q.quantity > 1 ? ` · ${q.quantity} 钟` : ''}
-                  </span>
-                  <span className={cn('block', q.holdReason && 'font-semibold text-clay')}>
-                    {q.techNo ? `${q.techNo} 号 ${q.techName}接着做` : '到时候按轮钟派'}
-                    {q.afterSessionNo ? ` · 排在 ${q.afterSessionNo} 后面` : ''}
-                    {q.holdReason ? ` · 没派成：${q.holdReason}` : ''}
-                    {showMoney ? (
-                      <>
-                        {' · '}
-                        <Money cents={q.amount} />
-                      </>
-                    ) : null}
-                  </span>
-                </li>
-              )),
-            )}
-            {room.status === 'in_use' && room.orders && (
-              <li data-testid="room-detail-orders">
-                房内点单：{room.orders.count} 单
+          </li>
+        ))}
+        {awaitingOf(room).map((g) => (
+          <li key={`await-${g.visitId}`} className="rounded-md bg-paper-2 px-2 py-1.5" data-testid="room-detail-await">
+            <span className="font-semibold text-ink">
+              手牌 {g.tagCode} · {g.pending!.itemName}
+              {g.pending!.quantity > 1 ? ` × ${g.pending!.quantity}` : ''}
+            </span>
+            <span className={cn('block', minutesSince(g.since, now) >= 30 && 'font-semibold text-clay')}>
+              候排：已等 {minutesSince(g.since, now)} 分钟，{keyed('有空闲技师按 F9 或回车排技师', '有空闲技师点「排技师」')}
+            </span>
+          </li>
+        ))}
+        {sessionsOf(room).map(({ g, s }) => {
+          const st = sessionText(s, now, dispatchedAt(s.id));
+          return (
+            <li key={s.id} className="rounded-md bg-paper-2 px-2 py-1.5" data-testid={`room-detail-session-${s.id}`}>
+              <span className="font-semibold text-ink">
+                手牌 {g.tagCode} · {s.itemName}
+                {s.clocks > 1 ? ` · ${s.clocks} 钟` : ''}
+                {g.overnight ? ' · 过夜' : ''}
+                {g.kind === 'bracket' ? ' · 括单' : g.kind === 'rest' ? ' · 休息' : ''}
+              </span>
+              <span className={cn('block', st.late && 'font-semibold text-clay')}>
+                {CALL_TYPE_LABELS[s.callType]} {s.techName} · {st.text}
                 {showMoney ? (
                   <>
                     {' · '}
-                    <Money cents={room.orders.amount} />
+                    <Money cents={s.amount} />
                   </>
                 ) : null}
-                （输 dj 看记录）
-              </li>
-            )}
-            {showMoney && room.amount !== null && room.amount > 0 && (
-              <li>
-                这间房现在的消费 <Money cents={room.amount} />
-              </li>
-            )}
-          </ul>
-        </div>
-        {/* 右栏够宽时：操作在右边一列（两个一行、44 高好点），主操作在最上面；窄时照旧接在信息下面 */}
-        <div className="min-w-0 @lg/side:border-l @lg/side:border-line @lg/side:pl-4">
-          {primary && (
-            <Button variant="primary" size="lg" className="mt-2.5 h-12 w-full gap-2 text-[15px]" onClick={primary.run} disabled={primary.disabled} data-testid={primary.testId}>
-              {primary.label}
-              <Kbd className="shrink-0">Enter</Kbd>
-            </Button>
-          )}
-          <p className="mt-2.5 hidden text-[12px] font-semibold text-ink-3 @lg/side:block">操作</p>
-          <div className="mt-2 flex flex-wrap gap-1.5 @lg/side:grid @lg/side:grid-cols-2" data-testid="room-acts">
-            {acts.map((a) => (
-              <button
-                key={a.key}
-                type="button"
-                title={a.on ? undefined : a.why}
-                onClick={() => (a.run ? a.run() : window.dispatchEvent(new KeyboardEvent('keydown', { key: a.key, bubbles: true })))}
-                className={cn(
-                  'tap relative flex h-8 items-center gap-1.5 rounded-full border border-line bg-paper-2 px-2.5 text-[12.5px] font-semibold @lg/side:h-11 @lg/side:justify-between @lg/side:rounded-lg',
-                  a.on ? 'text-ink-2 hover:border-line-strong' : 'text-ink-4',
-                )}
-              >
-                <Kbd className="@lg/side:order-2">{a.key}</Kbd>
-                <span className="min-w-0 text-left leading-tight @lg/side:order-1">{a.name}</span>
-              </button>
-            ))}
-          </div>
-        </div>
-      </div>
+                {g.sellerNo ? ` · 出单 ${g.sellerNo}` : ''}
+              </span>
+              {orderActs && room.status === 'in_use' && s.status !== 'done' && (
+                <span className="mt-1.5 flex flex-wrap gap-1.5" role="group" aria-label={`手牌 ${g.tagCode} ${s.itemName}的操作`}>
+                  <OrderAct
+                    label="换房"
+                    title={room.guests.length > 1 ? '只换这一位，钟和计时不变' : '整间一起换，钟和计时不变'}
+                    onClick={() => orderActs.move({ g, s })}
+                    testId={`room-detail-move-${s.id}`}
+                  />
+                  <OrderAct
+                    label="换技师"
+                    title={orderActs.swapLeft({ g, s }) > 0 ? '轮钟或点一位；金额不变，回到「已派」' : '超过换技师的时限了：先退这个项目再重新安排'}
+                    off={orderActs.swapLeft({ g, s }) <= 0}
+                    onClick={() => orderActs.swap({ g, s })}
+                    testId={`room-detail-swap-${s.id}`}
+                  />
+                  <OrderAct label="换项目" title="换成别的项目，按新项目重算价格与时长" onClick={() => orderActs.change({ g, s })} testId={`room-detail-change-${s.id}`} />
+                </span>
+              )}
+            </li>
+          );
+        })}
+        {/* 8.3.57 FL3（房2）排队的钟：已挂在手牌上，前一个下钟时派 */}
+        {room.guests.flatMap((g) =>
+          g.queued.map((q) => (
+            <li key={`q${q.id}`} className="rounded-md bg-paper-2 px-2 py-1.5" data-testid={`room-detail-queued-${q.id}`}>
+              <span className="font-semibold text-ink">
+                手牌 {g.tagCode} · 排队 · {q.itemName}
+                {q.quantity > 1 ? ` · ${q.quantity} 钟` : ''}
+              </span>
+              <span className={cn('block', q.holdReason && 'font-semibold text-clay')}>
+                {q.techNo ? `${q.techNo} 号 ${q.techName}接着做` : '到时候按轮钟派'}
+                {q.afterSessionNo ? ` · 排在 ${q.afterSessionNo} 后面` : ''}
+                {q.holdReason ? ` · 没派成：${q.holdReason}` : ''}
+                {showMoney ? (
+                  <>
+                    {' · '}
+                    <Money cents={q.amount} />
+                  </>
+                ) : null}
+              </span>
+            </li>
+          )),
+        )}
+        {room.status === 'in_use' && room.orders && (
+          <li data-testid="room-detail-orders">
+            房内点单：{room.orders.count} 单
+            {showMoney ? (
+              <>
+                {' · '}
+                <Money cents={room.orders.amount} />
+              </>
+            ) : null}
+            （输 dj 看记录）
+          </li>
+        )}
+        {showMoney && room.amount !== null && room.amount > 0 && (
+          <li>
+            这间房现在的消费 <Money cents={room.amount} />
+          </li>
+        )}
+      </ul>
+      {primary && (
+        <Button variant="primary" size="lg" className="mt-2.5 h-12 w-full gap-2 text-[15px]" onClick={primary.run} disabled={primary.disabled} data-testid={primary.testId}>
+          {primary.label}
+          <Kbd className="shrink-0">Enter</Kbd>
+        </Button>
+      )}
+      <RoomActs acts={acts} roomKey={room.key} />
       {children}
+    </div>
+  );
+}
+
+/** 右栏的操作按钮：一样大小的格子（电脑两个一行、字后面带键；iPad 三个一行、只写字），44 高 */
+export const actButton =
+  'tap relative flex h-11 min-w-0 touch-manipulation items-center justify-between gap-1.5 rounded-lg border border-line bg-paper-2 px-2.5 text-left text-[13px] leading-tight font-semibold select-none [-webkit-touch-callout:none] nokeys:justify-center nokeys:text-center';
+export const actGrid = 'grid grid-cols-2 gap-1.5 nokeys:grid-cols-3';
+
+/**
+ * 店主 2026-12-15「这些盒子都挤到了」：原来 20 多个药丸按钮（32 高、能用的和用不了的混在一起）挤成一团。
+ * 现在只列「现在能做的」，一样大的格子；用不了的收进「现在不能做的 N 项」，点开再看，点一个在下面写为什么
+ * （iPad 没有悬停，原来写在悬停提示里的原因看不到）
+ */
+function RoomActs({ acts, roomKey }: { acts: { key: string; name: string; on: boolean; why?: string; run?: () => void }[]; roomKey: string }) {
+  const [offOpen, setOffOpen] = useState(false);
+  const [why, setWhy] = useState<string | null>(null);
+  // 换了一间房：收起「不能做的」、清掉原因
+  useEffect(() => {
+    setOffOpen(false);
+    setWhy(null);
+  }, [roomKey]);
+  const ready = acts.filter((a) => a.on);
+  const off = acts.filter((a) => !a.on);
+  const run = (a: (typeof acts)[number]) => (a.run ? a.run() : window.dispatchEvent(new KeyboardEvent('keydown', { key: a.key, bubbles: true })));
+  return (
+    <div className="mt-3 border-t border-line pt-2.5" data-testid="room-acts">
+      <p className="mb-1.5 text-[12px] font-semibold text-ink-3">操作</p>
+      {ready.length > 0 ? (
+        <div className={actGrid}>
+          {ready.map((a) => (
+            <button key={a.key} type="button" onClick={() => run(a)} className={cn(actButton, 'text-ink-2 hover:border-line-strong')} data-testid={`room-act-${a.key}`}>
+              <span className="min-w-0">{a.name}</span>
+              <Kbd className="shrink-0">{a.key}</Kbd>
+            </button>
+          ))}
+        </div>
+      ) : (
+        <p className="text-[12.5px] text-ink-3">这间房现在没有能做的操作</p>
+      )}
+      {off.length > 0 && (
+        <>
+          <button
+            type="button"
+            onClick={() => {
+              setOffOpen((x) => !x);
+              setWhy(null);
+            }}
+            aria-expanded={offOpen}
+            className="tap relative mt-2 flex items-center gap-1 text-[12.5px] font-semibold text-ink-3 hover:text-ink"
+            data-testid="room-acts-off"
+          >
+            现在不能做的 {off.length} 项
+            <ChevronRight className={cn('size-3.5 transition-transform duration-150', offOpen && 'rotate-90')} aria-hidden />
+          </button>
+          {offOpen && (
+            <div className={cn(actGrid, 'mt-1.5')}>
+              {off.map((a) => (
+                <button
+                  key={a.key}
+                  type="button"
+                  onClick={() => setWhy(`${a.name}：${a.why || '现在不能做'}`)}
+                  aria-describedby={why?.startsWith(`${a.name}：`) ? 'room-acts-why' : undefined}
+                  className={cn(actButton, 'text-ink-4')}
+                  data-testid={`room-act-${a.key}`}
+                >
+                  <span className="min-w-0">{a.name}</span>
+                  <Kbd className="shrink-0">{a.key}</Kbd>
+                </button>
+              ))}
+            </div>
+          )}
+          {offOpen && why && (
+            <p id="room-acts-why" role="status" className="mt-1.5 rounded-md bg-paper-2 px-2.5 py-1.5 text-[12.5px] text-ink-2" data-testid="room-acts-why">
+              {why}
+            </p>
+          )}
+        </>
+      )}
     </div>
   );
 }
@@ -478,7 +522,12 @@ export function IdleBox() {
   return (
     <div className="rounded-[14px] border border-dashed border-line-strong px-4 py-3 text-[12.5px] text-ink-3" data-testid="room-idle">
       <p className="font-semibold text-ink-2">刷手牌开始安排</p>
-      <p className="mt-1">在底部输入框刷手牌（或敲牌号），再敲项目名或首字母；选房间、按轮钟定技师，回车派钟。技师到房以后选中那间按 F5 到房核对（技师填客人的手牌号）开始计时，做完再按 F5 下钟。</p>
+      <p className="mt-1">
+        {keyed(
+          '在底部输入框刷手牌（或敲牌号），再敲项目名或首字母；选房间、按轮钟定技师，回车派钟。技师到房以后选中那间按 F5 到房核对（技师填客人的手牌号）开始计时，做完再按 F5 下钟。',
+          '刷手牌（或点底部输入框敲牌号），再敲项目名或首字母；选房间、按轮钟定技师，点「派钟」。技师到房以后选中那间点「上钟 / 下钟」到房核对（技师填客人的手牌号）开始计时，做完再点一次下钟。',
+        )}
+      </p>
     </div>
   );
 }
@@ -606,10 +655,7 @@ export function AwaitLateBar({ rooms, minutes, vipMinutes = 0, onOpen }: { rooms
 /** 底部一排可以点的快捷键按钮：点了等于按那个键（memo：keys 是常量，敲字时不重画） */
 export const KeyButtons = memo(function KeyButtons({ keys }: { keys: DeskKey[] }) {
   return (
-    <div
-      className="scroll-thin mt-2 hidden flex-wrap items-center gap-1.5 md:flex pointer-coarse:flex-nowrap pointer-coarse:overflow-x-auto pointer-coarse:overscroll-x-contain pointer-coarse:py-1.5 pointer-coarse:[&>*]:shrink-0"
-      data-testid="room-fkeys"
-    >
+    <div className="mt-2 hidden flex-wrap items-center gap-1.5 md:flex nokeys:!hidden" data-testid="room-fkeys">
       {keys.map((k) => (
         <button
           key={k.key}

@@ -30,6 +30,7 @@ import { CALL_TYPE_LABELS, type CallType } from '@shared/technicians';
 import type { ImageRef } from '@shared/requests';
 import type { ServiceItem } from '@shared/types';
 import { api } from '../../lib/api';
+import { keyed } from '../../lib/keysMode';
 import { serverNowMs } from '../../lib/serverClock';
 import { formatTime } from '../../lib/utils';
 import { stayLabel } from '../../components/GuestStay';
@@ -750,13 +751,15 @@ export function useArrange(c: ArrangeCtx) {
           k: '项目',
           v: item
             ? `${item.name} · ${item.durationMinutes ?? '—'} 分钟${price?.unit != null ? ` · ${formatYuan(price.unit)}` : ''}${price && item.prices.length > 1 ? ` · ${tierLabel(item, price.tier)}` : ''}`
-            : '还没定：敲项目名或首字母',
+            : keyed('还没定：敲项目名或首字母', '还没定：点「点选」，或敲项目名'),
           ok: !!item,
           pick: () => openPick('item'),
         },
         {
           k: '房间',
-          v: room ? `${roomName(room)}${order.join ? ` · 同房加人${room.guests.length ? `（已有手牌 ${room.guests.map((g) => g.tagCode).join('、')}）` : ''}` : ''}` : '还没定：回车自动排房，或敲房号',
+          v: room
+            ? `${roomName(room)}${order.join ? ` · 同房加人${room.guests.length ? `（已有手牌 ${room.guests.map((g) => g.tagCode).join('、')}）` : ''}` : ''}`
+            : keyed('还没定：回车自动排房，或敲房号', '还没定：点「点选」，或点左边的房间'),
           ok: !!room,
           pick: () => openPick('room'),
         },
@@ -797,7 +800,7 @@ export function useArrange(c: ArrangeCtx) {
           v: `${startText(order.start, order.ago, c.now, startRules)}${startProblem(startModeOf(order.start, startRules), tech) ? `（${tech?.techNo} 号在钟上，不能补记：按 F6 换）` : ''}`,
           ok: true,
         },
-        { k: '备注', v: order.note || '没写（选填：F7 写，例如客人的偏好）', ok: true },
+        { k: '备注', v: order.note || keyed('没写（选填：F7 写，例如客人的偏好）', '没写（选填：点下面「备注」写，例如客人的偏好）'), ok: true },
         // 店主 2026-12-14：开单员写在最下面，选填；没填的记这次登录的系统账号
         {
           k: '开单员',

@@ -269,7 +269,7 @@ function ViewChips({ f }: { f: Filters }) {
           {v === 'cards' ? '房态' : '平面图'}
         </button>
       ))}
-      <span className="hidden text-[12px] text-ink-3 @2xl/rooms:inline">
+      <span className="text-[12px] text-ink-3 nokeys:hidden">
         <Kbd>pm</Kbd> 换视图
       </span>
     </div>
@@ -318,7 +318,7 @@ export function RoomFilterBars({
             );
           })}
         </div>
-        <span className="hidden text-[12px] text-ink-3 @2xl/rooms:inline">
+        <span className="text-[12px] text-ink-3 nokeys:hidden">
           <Kbd>Tab</Kbd> 换房型
         </span>
         <RoomTabOrder groups={f.groups} cats={f.cats} dept={f.dept} />
@@ -365,7 +365,7 @@ export function RoomFilterBars({
             过夜 <span className="num opacity-70">{f.nightN}</span>
           </button>
         )}
-        <span className="hidden text-[12px] text-ink-3 @2xl/rooms:inline">
+        <span className="text-[12px] text-ink-3 nokeys:hidden">
           <Kbd>F12</Kbd> 按状态筛
         </span>
       </div>
@@ -386,7 +386,7 @@ export function RoomFilterBars({
               {spend.label} ✕
             </button>
           )}
-          <span className="hidden text-[12px] text-ink-3 @2xl/rooms:inline">也可以输 500-1000、&gt;500、&lt;300</span>
+          <span className="text-[12px] text-ink-3 nokeys:hidden">也可以输 500-1000、&gt;500、&lt;300</span>
         </div>
       )}
       {hallBeds.length > 0 && board && board.hallZones.length > 0 && (

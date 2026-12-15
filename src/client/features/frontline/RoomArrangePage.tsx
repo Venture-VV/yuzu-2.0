@@ -363,7 +363,7 @@ export function RoomArrangePage() {
             )}
           </div>
         </div>
-        <p className="mt-2 hidden flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px] text-ink-3 sm:flex" data-testid="arrange-hints">
+        <p className="mt-2 hidden flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px] text-ink-3 sm:flex nokeys:!hidden" data-testid="arrange-hints">
           <span>
             <Kbd>Enter</Kbd> 查手牌；选房、选项目的框里敲房号 / 名称回车直接选
           </span>
