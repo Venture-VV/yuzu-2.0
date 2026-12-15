@@ -198,7 +198,7 @@ test('平板开台：解锁、选菜单、选桌、交给客人、下单带着�
     expect(opens).toHaveLength(1);
     expect(opens[0]).toMatchObject({ menuId: 7, visitId: 1, tagCode: 'A8060', guests: 2 });
     // 开成了：存在平板上的「待确认的开台」清掉（#634 审查 P1：发之前先存、没回话原样重提）
-    expect(await page.evaluate(() => localStorage.getItem('yuzu.emenu.open.v1'))).toBeNull();
+    await expect.poll(() => page.evaluate(() => localStorage.getItem('yuzu.emenu.open.v1'))).toBeNull();
 
     // ⑤ 点一道、下单：单上带着菜单与交出去的时刻 → 回到选桌页（锁着）
     await page.getByTestId('emenu-add-1').first().click();
@@ -236,7 +236,8 @@ test('平板开台：解锁、选菜单、选桌、交给客人、下单带着�
     await expect.poll(() => clears.length).toBe(1);
     // 清的是确认时看到的那次开台（#634 审查 P1）
     expect(clears[0]).toMatchObject({ pin: PIN, sessionId: 55 });
-    expect(await page.evaluate(() => localStorage.getItem('yuzu.emenu.clear.v1'))).toBeNull();
+    // 回话处理完才清掉存着的（请求拦到了不等于平板已经收到回话）
+    await expect.poll(() => page.evaluate(() => localStorage.getItem('yuzu.emenu.clear.v1'))).toBeNull();
     expect(String(clears[0]!.clientKey)).toMatch(/^[0-9a-f-]{36}$/);
   } finally {
     await ctx.close();
