@@ -55,5 +55,10 @@ test.describe('电子菜单第 E2 批：菜单', () => {
         expect(res.ok(), await res.text()).toBe(true);
       }
     }
+    // 停用以后：「分类与版面」不默认选这份停用的菜单（新建的分类会建进去、平板看不到；SKU 表会话在 #607 的浏览器验收里发现）
+    const stopped = (await menus(page)).menus.find((x) => x.name === MENU)!;
+    await page.goto('/admin/emenu/pages');
+    await expect(page.getByTestId('emenu-admin-menu-picker')).toBeVisible();
+    await expect(page.getByTestId('emenu-admin-menu-picker')).not.toHaveValue(String(stopped.id));
   });
 });
