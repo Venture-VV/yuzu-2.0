@@ -28,6 +28,14 @@ describe('按清单的份数挂主手牌、超出的自付（quotaCover）', () 
     expect(quotaCover(QUOTA, [item(11, 'professional', 1, 39800), item(11, 'professional', 1, 39800)])).toEqual([39800, 0]);
   });
 
+  it('菜不按档位对（3d SM11，anyTier）：清单上存的专业档，点的标准照样全额挂主、做法加价也在内；份数照样用完就自付', () => {
+    const dish: GroupQuotaLine = { kind: 'item', refId: 31, tier: 'professional', anyTier: true, name: '红烧肉（专业）', qty: 1, unitCents: 1500 };
+    expect(quotaCover([dish], [item(31, 'standard', 1, 2500)])).toEqual([2500]);
+    expect(quotaCover([dish], [item(31, 'professional', 1, 1500), item(31, 'standard', 1, 2000)])).toEqual([1500, 0]);
+    // 没标的（别的项目）照旧：换了档位按清单单价封顶
+    expect(quotaCover([{ ...dish, anyTier: undefined }], [item(31, 'standard', 1, 2500)])).toEqual([1500]);
+  });
+
   it('同一个项目换了档位：主手牌付清单上的单价、差价自付；同一个档位的先用份数', () => {
     expect(quotaCover(QUOTA, [item(11, 'premium', 1, 49800)])).toEqual([39800]);
     // 先做了优选、后做了专业：份数留给同档的专业（全额），优选全部自付

@@ -15,7 +15,7 @@ import expected from '../src/server/demo/billing-expected.json';
 import { createStaff } from '../src/server/modules/staff';
 import { seedBillingDemo } from '../src/server/seed-billing';
 import { seedFrontdeskDemo } from '../src/server/seed-frontdesk';
-import { api, createMember, demoSeedTime, login, PASSWORD, setup, type TestContext } from './helpers';
+import { api, createMember, demoSeedTime, login, mapItems, PASSWORD, setup, type TestContext } from './helpers';
 
 let ctx: TestContext;
 let duty: string;
@@ -124,7 +124,7 @@ beforeAll(async () => {
   const st = await api(ctx.app, ctx.owner, 'POST', '/api/admin/dining/stations', { name: '查询热菜' });
   expect(st.status, JSON.stringify(st.body)).toBe(200);
   const stationId = st.body.stations.find((s: { name: string }) => s.name === '查询热菜').id;
-  expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/items', { items: [{ id: item['查询炒饭']!, stationId }] })).status).toBe(200);
+  await mapItems(ctx, [{ id: item['查询炒饭']!, stationId }]);
   const tb = await api(ctx.app, ctx.owner, 'POST', '/api/admin/dining/tables', { name: '查1' });
   const tableId = tb.body.tables.find((t: { name: string }) => t.name === '查1').id;
   const open = await api(ctx.app, ctx.clerk, 'POST', '/api/dining/tables/open', { clientKey: randomUUID(), tableId, guests: 2 });

@@ -25,6 +25,7 @@ import type { CheckoutDetail } from '../src/shared/checkout';
 import type { BoardTag, VisitDetail } from '../src/shared/frontdesk';
 import { formatYuan } from '../src/shared/money';
 import { DEMO_PASSWORD } from '../src/server/seed';
+import { ensureDish as fixtureDish, offDish } from './dish-fixture';
 import { expectFits } from './fits';
 import { passPortal } from './portal';
 import { useKitchenScreen } from './kitchen-screen';
@@ -220,41 +221,29 @@ async function tearDown(page: Page, ctx: Ctx) {
   if (ctx.tablesEnabled === false) await send(page, 'put', '/api/admin/dining/rules', { tablesEnabled: false });
 }
 
-type CatalogItem = { id: number; name: string; active: boolean };
-const catalogDish = async (page: Page) => (await getJson<{ items: CatalogItem[] }>(page, '/api/catalog?all=1')).items.find((i) => i.name === DISH.name);
-
 /**
- * 能直接点的一道餐厅的菜：专用菜（没有就建、下架的重新上架）挂到专用档口（没有就建、停用的重新启用），归餐厅的第一个小分类，今天不限量；
+ * 能直接点的一道餐厅的菜：专用档口（没有就建、停用的重新启用）上的专用菜（菜品管理里没有就建、下架的重新上架），归餐厅的第一个小分类，今天不限量；
  * 再从点单页的菜单里取回来，核对能在桌台直接点（餐厅、没沽清、不是套餐 / 时价 / 称重、没有必选做法、只有一档价、在售卖时段里）
  */
 async function ensureDish(page: Page, ctx: Ctx): Promise<MenuDish> {
   ctx.dish = true;
-  const old = await catalogDish(page);
-  const body = { name: DISH.name, category: DISH.category, price: DISH.price };
-  if (!old) await send(page, 'post', '/api/items', body);
-  else if (!old.active) await send(page, 'put', `/api/items/${old.id}`, { ...body, active: true });
   let admin = await getJson<DiningAdmin>(page, '/api/admin/dining');
   const st = admin.stations.find((s) => s.name === DISH.station);
   if (!st) admin = await send<DiningAdmin>(page, 'post', '/api/admin/dining/stations', { name: DISH.station });
   else if (!st.active) admin = await send<DiningAdmin>(page, 'put', `/api/admin/dining/stations/${st.id}`, { name: DISH.station, sortOrder: st.sortOrder, active: true });
-  const id = admin.items.find((i) => i.name === DISH.name)!.id;
   const group = admin.rules.outletGroups.restaurant[0] ?? DEFAULT_OUTLET_GROUPS.restaurant[0];
-  await send(page, 'put', '/api/admin/dining/items', { items: [{ id, stationId: admin.stations.find((s) => s.name === DISH.station)!.id, slot: `restaurant:${group}` }] });
+  const id = await fixtureDish(page.request, { ...DISH, stationId: admin.stations.find((s) => s.name === DISH.station)!.id, slot: `restaurant:${group}` });
   await send(page, 'put', `/api/kitchen/limits/${id}`, { remaining: null });
   const d = (await getJson<DiningMenu>(page, '/api/dining/menu')).dishes.find((x) => x.id === id);
   expect(d, '专用菜要出现在点单页的菜单里').toBeTruthy();
   expect(d).toMatchObject({ name: DISH.name, price: DISH.price, outlet: 'restaurant', stationName: DISH.station });
-  expect(d!.remaining !== 0 && !d!.priceMode && !d!.combo?.length && !d!.methodGroups?.some((g) => g.required) && !d!.prices?.length && !d!.offSale, '专用菜要能在桌台直接点').toBe(true);
+  expect(d!.remaining !== 0 && !d!.priceMode && !d!.combo?.length && !d!.methodGroups?.some((g) => g.required) && !d!.offSale, '专用菜要能在桌台直接点').toBe(true);
   return d!;
 }
 
-/** 专用菜从档口拿下、下架；专用档口停用 */
+/** 专用菜下架；专用档口停用 */
 async function dropDish(page: Page) {
-  const item = await catalogDish(page);
-  if (item) {
-    await send(page, 'put', '/api/admin/dining/items', { items: [{ id: item.id, stationId: null }] });
-    if (item.active) await send(page, 'put', `/api/items/${item.id}`, { name: DISH.name, category: DISH.category, price: DISH.price, active: false });
-  }
+  await offDish(page.request, DISH.name);
   const st = (await getJson<DiningAdmin>(page, '/api/admin/dining')).stations.find((s) => s.name === DISH.station);
   if (st?.active) await send(page, 'put', `/api/admin/dining/stations/${st.id}`, { name: st.name, sortOrder: st.sortOrder, active: false });
 }

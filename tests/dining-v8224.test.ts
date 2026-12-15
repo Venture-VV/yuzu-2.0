@@ -8,7 +8,7 @@ import { lockDishLedger } from '../src/server/modules/dishes';
 import { frontdeskChecks } from '../src/server/modules/frontdesk/checks';
 import { createStaff } from '../src/server/modules/staff';
 import { tableRuleOf, usesMidSpend } from '../src/shared/dining-v8224';
-import { api, login, PASSWORD, patchDiningRules, setup, type TestContext } from './helpers';
+import { api, login, mapItems, PASSWORD, patchDiningRules, setup, type TestContext } from './helpers';
 
 let ctx: TestContext;
 let boss: string;
@@ -75,14 +75,11 @@ beforeAll(async () => {
   const rules = await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/rules', { enabled: true, tablesEnabled: true, clearAfterCheckout: true });
   expect(rules.status, JSON.stringify(rules.body)).toBe(200);
   await patchDiningRules(ctx, { outletGroups: { restaurant: ['餐饮', '酒水', '点心'], water: ['手作饮料', '糖水', '调酒'] } });
-  const set = await api(ctx.app, boss, 'PUT', '/api/admin/dining/items', {
-    items: [
-      { id: item['虾饺'], stationId: station['中厨'], slot: 'restaurant:点心' },
-      { id: item['虾饼'], stationId: station['中厨'], slot: 'restaurant:点心' },
-      { id: item['小炒肉'], stationId: station['中厨'], slot: 'restaurant:餐饮' },
-    ],
-  });
-  expect(set.status, JSON.stringify(set.body)).toBe(200);
+  await mapItems(ctx, [
+    { id: item['虾饺']!, stationId: station['中厨'], slot: 'restaurant:点心' },
+    { id: item['虾饼']!, stationId: station['中厨'], slot: 'restaurant:点心' },
+    { id: item['小炒肉']!, stationId: station['中厨'], slot: 'restaurant:餐饮' },
+  ]);
   expect((await api(ctx.app, ctx.owner, 'POST', '/api/frontdesk/tags/batch', { prefix: 'D', from: 1, to: 40, width: 3, zone: 'male' })).status).toBe(200);
   for (const name of ['A1', '包A', '包B', '茶房']) {
     const t = await api(ctx.app, boss, 'POST', '/api/admin/dining/tables', { name, area: name === 'A1' ? '大厅' : '包间', seats: 8 });

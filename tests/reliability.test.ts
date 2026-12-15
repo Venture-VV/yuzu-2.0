@@ -214,6 +214,16 @@ describe('清单里的触发条件（该命中的命中，不该命中的不命�
     ['R41', 'src/client/features/admin/CatalogTab.tsx', '  const [showDeleted, setShowDeleted] = useState(false);', true],
     ['R41', 'src/client/features/admin/PriceCatalogPane.tsx', '              {!e.active && <Badge>已停用</Badge>}', true],
     ['R41', 'src/server/modules/catalog.ts', "  const showDeleted = q.all === '1';", false],
+    // 交给门店系统核对的时刻：本机记下的时刻转成 ISO 交上去（饭堂终端的扫到时间、平台核销时间）；本机存待核对的创建时间不算
+    [
+      'R42',
+      'src/client/features/canteen-terminal/CanteenTerminalPage.tsx',
+      "      const result = await api.post<CheckinResult>('/api/canteen-terminal/checkins', { clientKey: p.clientKey, code: p.code, scannedAt: new Date(p.at).toISOString() });",
+      true,
+    ],
+    ['R42', 'src/client/features/platform/PlatformPage.tsx', '        body: { clientKey: key, platform, code, redeemedAt: new Date(at).toISOString() },', true],
+    ['R42', 'src/client/features/flows/useOperation.ts', '    const op: PendingOp = { ...meta, key, type: spec.type, url: spec.url, body, createdAt: new Date().toISOString() };', false],
+    ['R42', 'src/server/modules/canteen/terminals.ts', '  return { terminal, scannedAt: new Date(nowMs).toISOString() };', false],
   ];
   it.each(cases)('%s %s：%s', (id, path, line, expected) => {
     expect(ids([plus(path, line)]).includes(id)).toBe(expected);

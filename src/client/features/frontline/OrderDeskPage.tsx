@@ -18,9 +18,8 @@
  * 去掉 F4 打包（吧台、桌台页照旧）。
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
-import { Navigate, useSearchParams } from 'react-router';
-import { defaultTier, PRICE_TIER_LABELS, type PriceTier } from '@shared/catalog';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Navigate, useNavigate, useSearchParams } from 'react-router';
 import {
   DINING_OUTLET_LABELS,
   diningOutletsOf,
@@ -28,6 +27,7 @@ import {
   type DiningGuest,
   type DiningOutlet,
   type DiningGroupSummary,
+  type DiningMenu,
   type DiningReceipt,
   type DiningReceiptOrder,
   type DiningReceiptLine,
@@ -59,7 +59,7 @@ import { useLoneKey, useOrderCardSwipe } from './orderDeskCard';
 import { AskPanel, useAsk } from './deskKit';
 import { GuestNoteStrip } from '../frontdesk/guest';
 import { PendingPanel, useFrontdeskOp, useFrontdeskPending } from '../frontdesk/pending';
-import { methodOptionsOf, needsOptions, swappableOf, tierPriceOf } from '../dining/DishOptionsDialog';
+import { methodOptionsOf, needsOptions, swappableOf } from '../dining/DishOptionsDialog';
 import { guestParams, orderExtras, useOrderOutlets } from '../dining/OrderExtras';
 import { useDiningMenu, useTablesBoard } from '../dining/queries';
 import { afterPlaced, orderNosOf, sentFlags } from './placedOrder';
@@ -70,14 +70,14 @@ import { PickPanel, type Picking, type Step } from './orderDeskPick';
 import { TeamCard } from './TeamCard';
 import { FloorPicker, MealTabs, roomSetParts, roomSetSmall, useMenuTiers, type MenuTier } from './orderDeskTiers';
 import { cartHold, holdPartsText, sheetHold } from './orderDeskRoomSet';
+import { roomDishFilter, roomRoute, roomSpotOf, ROOM_SPOT_PARAMS } from './orderDeskRoom';
 
 /** 一次退菜：退哪一行、留几份（只退其中几份时）、责任岗位、原因 */
 type Voiding = { t: Target; line: DiningReceiptLine; p: PendingDish | null; keep: number; blame: VoidBlame; reason: string };
-/** 一行的单价（和服务端同样算）：时价按填的价；称重按每斤单价 × 斤数；其余按这一档的价 + 做法加价 + 换菜差价 */
+/** 一行的单价（和服务端同样算）：时价按填的价；称重按每斤单价 × 斤数；其余按售价 + 做法加价 + 换菜差价 */
 const unitOf = (l: CartLine, d: MenuDish | null) => {
   if (!d) return 0;
-  const base =
-    d.priceMode === 'open' && l.customPrice ? l.customPrice : d.priceMode === 'weight' && l.weight ? weighedAmount(l.customPrice ?? tierPriceOf(d, l.tier), l.weight) : tierPriceOf(d, l.tier);
+  const base = d.priceMode === 'open' && l.customPrice ? l.customPrice : d.priceMode === 'weight' && l.weight ? weighedAmount(l.customPrice ?? d.price, l.weight) : d.price;
   return base + methodsExtra(methodOptionsOf(d), l.methods ?? []) + comboChoice(d.combo ?? [], l.swaps).extra;
 };
 /** 下单页的 F 键（照 demo 的键位）。st：ok 已接上；todo 柚子有现成接口、后面几批接；wait 要等主线加接口。F4 打包去掉了（RS5） */
@@ -103,12 +103,20 @@ export function OrderDeskPage() {
   const kit = useAsk(inputRef);
   const menu = useDiningMenu(session.dining);
   const allowed = useOrderOutlets();
-  const outlets = useMemo(() => diningOutletsOf(menu.data?.rules).filter((o) => allowed.includes(o.key)), [menu.data?.rules, allowed]);
+  const allOutlets = useMemo(() => diningOutletsOf(menu.data?.rules).filter((o) => allowed.includes(o.key)), [menu.data?.rules, allowed]);
   const tablesOn = !!menu.data?.rules.tablesEnabled;
   const board = useTablesBoard(session.dining && tablesOn);
 
   const [text, setText] = useState('');
   const [target, setTarget] = useState<Target | null>(null);
+  /**
+   * 从康美养生的房间点进来的（店主 2026-12-15，orderDeskRoom.ts）：「桌号」就是这间房；页签只列这间房开着的出品口，
+   * 水吧、果吧只列房态点单能点的菜（服务端按权限与菜品表「其他包房」筛过），下单照房态点单交
+   */
+  const spot = target?.kind === 'guest' ? (target.room ?? null) : null;
+  const roomMenu = useQuery({ queryKey: ['room-center', 'order-menu'], queryFn: () => api.get<DiningMenu>('/api/room-center/order-menu'), enabled: !!spot, staleTime: 30_000 });
+  const roomIds = useMemo(() => (roomMenu.data ? new Set(roomMenu.data.dishes.map((d) => d.id)) : null), [roomMenu.data]);
+  const outlets = useMemo(() => (spot ? allOutlets.filter((o) => spot.outlets.includes(o.key)) : allOutlets), [allOutlets, spot]);
   const [finding, setFinding] = useState(false);
   const [outlet, setOutlet] = useState<DiningOutlet | null>(null);
   const [group, setGroup] = useState(ALL);
@@ -131,10 +139,13 @@ export function OrderDeskPage() {
   const voidReasons = useReasons('voidReasons');
   const can = useCan();
   const [params, setParams] = useSearchParams();
+  const navigate = useNavigate();
   /** 马上生效的单键动作（就地问里按数字选、点菜单里 C / S）先等一下，看是不是读卡器的头一个字（orderDeskCard.ts） */
   const lone = useLoneKey();
   const atOutlet = outlet ?? outlets[0]?.key ?? null;
   const dishes = useMemo(() => menu.data?.dishes ?? [], [menu.data]);
+  /** 列出来能点的菜（房间点单只列这间房能点的；菜篮里认菜照全部的 dishes） */
+  const listed = useMemo(() => (spot ? dishes.filter(roomDishFilter(spot, roomIds)) : dishes), [dishes, spot, roomIds]);
   const dishOf = (id: number) => dishes.find((d) => d.id === id) ?? null;
   const unsellable = (d: MenuDish) => {
     if (d.offSale) return `现在不卖${d.saleWindows?.length ? `（${windowsText(d.saleWindows)}供应）` : ''}`;
@@ -155,7 +166,7 @@ export function OrderDeskPage() {
   // 楼层（RS1、RS2）与餐段（RS3、RS10）：只管列哪些菜，见 orderDeskTiers.tsx
   const zones = useMemo(() => menu.data?.zones ?? [], [menu.data]);
   const tiers = useMenuTiers({
-    dishes,
+    dishes: listed,
     zones,
     target,
     tables: board.data?.tables,
@@ -183,12 +194,21 @@ export function OrderDeskPage() {
   const lines = cart.map((l) => ({ ...l, dish: dishOf(l.dishId) }));
   const total = lines.reduce((sum, l) => sum + unitOf(l, l.dish) * l.quantity, 0);
   const count = cart.reduce((sum, l) => sum + l.quantity, 0);
-  const who = target ? (target.kind === 'guest' ? `手牌 ${target.g.tagCode}` : `桌 ${target.name}`) : '';
+  const who = target ? (target.kind === 'guest' ? (target.room ? `房 ${target.room.code}（手牌 ${target.g.tagCode}）` : `手牌 ${target.g.tagCode}`) : `桌 ${target.name}`) : '';
+  /** 房间点单这一单怎么交：水吧、果吧照房态点单（记进这间房的点单），餐饮照点单页挂手牌；混了几处、这间房没开的写原因 */
+  const route = spot
+    ? roomRoute(
+        spot,
+        lines.flatMap((l) => (l.dish ? [l.dish.outlet] : [])),
+      )
+    : null;
+  const roomOrder = route?.kind === 'room' ? route : null;
 
   const op = useFrontdeskOp<DiningGuest | TableSessionDetail | true>({
-    type: target?.kind === 'table' ? 'table_post' : 'bill_post',
+    type: target?.kind === 'table' ? 'table_post' : roomOrder ? 'room_order' : 'bill_post',
     visitId: target?.kind === 'guest' ? target.g.visitId : null,
     sessionId: target?.kind === 'table' ? target.sessionId : null,
+    roomKey: roomOrder && spot ? spot.key : null,
     staffName: session.staff.displayName,
     pick: doneOnFound,
   });
@@ -217,7 +237,10 @@ export function OrderDeskPage() {
     state: { target, cart, orderNote, toRoom },
     started: () => cartNow.current.length > 0,
     hold: latch.busy || op.busy || !!op.pending,
-    pendingAt: (t) => (t.kind === 'table' ? tablePending(t.sessionId) : allPending.some((p) => p.type === 'bill_post' && p.visitId === t.g.visitId)),
+    pendingAt: (t) =>
+      t.kind === 'table'
+        ? tablePending(t.sessionId)
+        : allPending.some((p) => (p.type === 'bill_post' && p.visitId === t.g.visitId) || (!!t.room && p.type === 'room_order' && p.url === `/api/room-center/rooms/${t.room.key}/orders`)),
     apply: (x) => {
       setTarget(x.target);
       setCart(x.cart);
@@ -335,9 +358,9 @@ export function OrderDeskPage() {
     const fit = left === null ? n : Math.max(0, Math.min(n, left - had));
     if (fit < n) toast({ tone: 'info', title: `「${d.name}」只剩 ${left} 份`, body: fit ? `先加了 ${fit} 份` : '单里已经点满了' });
     if (fit <= 0) return;
-    const plain = !main.tier && !main.methods?.length && !main.swaps?.length && !main.customPrice && !main.weight && !addons.length;
+    const plain = !main.methods?.length && !main.swaps?.length && !main.customPrice && !main.weight && !addons.length;
     const i = plain
-      ? list.findIndex((l) => l.dishId === d.id && !l.note && !l.tier && !l.methods?.length && !l.swaps?.length && !l.customPrice && !l.weight && !l.addonOf && !list.some((x) => x.addonOf === l.key))
+      ? list.findIndex((l) => l.dishId === d.id && !l.note && !l.methods?.length && !l.swaps?.length && !l.customPrice && !l.weight && !l.addonOf && !list.some((x) => x.addonOf === l.key))
       : -1;
     if (i >= 0) {
       setCur(i);
@@ -351,7 +374,7 @@ export function OrderDeskPage() {
     setArmed(false);
   };
   /** 称重、时价（就地问，不弹窗）：时价问今天的价；称重先问几斤，再问每斤单价（空着回车 = 价目上的价） */
-  const askPrice = async (d: MenuDish, tier?: PriceTier): Promise<{ customPrice?: number; weight?: number } | null> => {
+  const askPrice = async (d: MenuDish): Promise<{ customPrice?: number; weight?: number } | null> => {
     if (d.priceMode === 'open') {
       const v = await kit.askFor({ title: '时价', prompt: `「${d.name}」今天每份多少钱？`, placeholder: '例如 128' });
       if (v === null) return null;
@@ -363,7 +386,7 @@ export function OrderDeskPage() {
     if (w === null) return null;
     const weight = parseWeight(w);
     if (weight === null) return (toast({ tone: 'error', title: '没看懂几斤', body: '敲斤数，最多两位小数，例如 1.35' }), null);
-    const base = tierPriceOf(d, tier);
+    const base = d.price;
     const p = await kit.askFor({
       title: '称重',
       prompt: `「${d.name}」${weightText(weight)}：每斤 ${formatYuan(base)}，合 ${formatYuan(weighedAmount(base, weight))}。空着回车 = 就按这个价；今天的价不一样就敲每斤单价`,
@@ -382,8 +405,6 @@ export function OrderDeskPage() {
     const groupsOf = d.methodGroups ?? [];
     const steps: Step[] = [];
     const outOf = (id: number, need: number) => (dishOf(id)?.remaining ?? Infinity) < need;
-    if (d.prices && d.prices.length > 1)
-      steps.push({ kind: 'tier', name: '规格', required: true, multi: false, opts: d.prices.map((p) => ({ label: PRICE_TIER_LABELS[p.tier], sub: formatYuan(p.price), value: p.tier })) });
     for (const g of groupsOf) {
       const opts = options.filter((o) => o.group === g.name).map((o) => ({ label: o.name, sub: o.price ? `+${formatYuan(o.price)}` : undefined, value: o.name }));
       if (opts.length) steps.push({ kind: 'group', name: g.name, required: g.required, multi: false, opts });
@@ -417,15 +438,7 @@ export function OrderDeskPage() {
         multi: true,
         opts: d.addons.map((x) => ({ label: x.name, sub: `+${formatYuan(x.price)}`, value: String(x.id), off: outletBlockedText(dishOf(x.id)?.outlet, allowed) ?? undefined })),
       });
-    const chosen = steps.map((st) =>
-      st.kind === 'tier'
-        ? [defaultTier(d.prices ?? []) ?? st.opts[0]!.value]
-        : st.kind === 'swap'
-          ? [(st.opts.find((o) => !o.off) ?? st.opts[0]!).value]
-          : st.kind === 'group' && st.required
-            ? [st.opts[0]!.value]
-            : [],
-    );
+    const chosen = steps.map((st) => (st.kind === 'swap' ? [(st.opts.find((o) => !o.off) ?? st.opts[0]!).value] : st.kind === 'group' && st.required ? [st.opts[0]!.value] : []));
     return { dish: d, qty, steps, at: 0, chosen };
   };
   /** 面板里选一个：单选的组换成这一个（可不选的再按一次是不选）；做法多选是选上 / 去掉；加料按一次加一份 */
@@ -449,7 +462,6 @@ export function OrderDeskPage() {
     if (steps[at]!.required && !chosen[at]!.length) return toast({ tone: 'info', title: `先选「${steps[at]!.name}」` });
     if (at < steps.length - 1) return setPicking({ ...picking, at: at + 1 });
     const pickOf = (kind: Step['kind']) => steps.flatMap((st, k) => (st.kind === kind ? chosen[k]! : []));
-    const tier = pickOf('tier')[0] as PriceTier | undefined;
     const options = methodOptionsOf(d);
     const methods = pickedMethods(options, [...pickOf('group'), ...pickOf('loose')]).map((m) => m.name);
     const bad = methodChoiceProblem(d.name, options, d.methodGroups ?? [], methods, { requireAll: true });
@@ -467,9 +479,9 @@ export function OrderDeskPage() {
     const addonIds = pickOf('addon');
     const addons = [...new Set(addonIds)].map((id) => ({ dishId: Number(id), quantity: addonIds.filter((x) => x === id).length }));
     setPicking(null);
-    const price = d.priceMode ? await askPrice(d, tier) : {};
+    const price = d.priceMode ? await askPrice(d) : {};
     if (!price) return;
-    push(d, { quantity: d.priceMode === 'weight' ? 1 : n, ...(tier ? { tier } : {}), ...(methods.length ? { methods } : {}), ...(swaps.length ? { swaps } : {}), ...price }, addons);
+    push(d, { quantity: d.priceMode === 'weight' ? 1 : n, ...(methods.length ? { methods } : {}), ...(swaps.length ? { swaps } : {}), ...price }, addons);
   };
   const bump = (delta: number) => {
     if (frozen()) return;
@@ -724,7 +736,9 @@ export function OrderDeskPage() {
           ? '先点菜'
           : kit.ask
             ? '先完成右下角这一步'
-            : lineProblem;
+            : route?.kind === 'problem'
+              ? route.text
+              : lineProblem;
   // 抢到锁就先删掉记着的菜篮（forgetKeptCart，Codex 审查 b2fdde2）：下单途中换了页签、点单页卸下了，回来也不会把下过的菜当成没下单放回
   const submit = async () =>
     void (
@@ -747,7 +761,6 @@ export function OrderDeskPage() {
     const orderLines = sent.map((l) => ({
       itemId: l.dishId,
       quantity: l.quantity,
-      ...(l.tier ? { tier: l.tier } : {}),
       ...(l.methods?.length ? { methods: l.methods } : {}),
       ...(l.addonOf ? { addonOf: sent.findIndex((x) => x.key === l.addonOf) } : {}),
       ...sentFlags(l),
@@ -764,22 +777,33 @@ export function OrderDeskPage() {
       before = null;
     }
     const room = t.kind === 'guest' && toRoom && !!t.g.roomNo && !t.g.deliverRoom;
+    const toSpot = t.kind === 'guest' && t.room && roomOrder ? { ...t.room, tag: t.g.tagCode, visitId: t.g.visitId } : null;
     const done = await op.submit((key) =>
-      t.kind === 'table'
+      toSpot && roomOrder
         ? {
-            url: `/api/dining/tables/sessions/${t.sessionId}/orders`,
-            body: { clientKey: key, lines: orderLines, expectedTotal: total, ...(orderNote ? { orderNote } : {}) },
-            tagCodes: [`桌 ${t.name}`],
-            summary: `点单 ${count} 份（桌 ${t.name}）`,
+            // 房间点单的水吧、果吧（店主 2026-12-15）：照房态点单交，记进这间房的点单（卡片单数、点单记录、撤点单照旧）
+            url: `/api/room-center/rooms/${toSpot.key}/orders`,
+            // 挂到选的那一位（几位客人同在一间时先问过）：服务端核对这位还在这间房（Codex 审查 ac0ad2d）
+            body: { clientKey: key, outlet: roomOrder.outlet, lines: orderLines, expectedTotal: total, visitId: toSpot.visitId, ...(orderNote ? { orderNote } : {}) },
+            tagCodes: [toSpot.tag],
+            summary: `点单 ${count} 份（房 ${toSpot.code} · 手牌 ${toSpot.tag}）`,
             amount: total,
           }
-        : {
-            url: '/api/dining/orders',
-            body: { clientKey: key, visitId: t.g.visitId, lines: orderLines, expectedTotal: total, ...(room ? { toRoom: true } : {}), ...orderExtras(t.g, orderNote) },
-            tagCodes: [room ? `${t.g.tagCode} · 客房 ${t.g.roomNo}` : t.g.tagCode],
-            summary: `点单 ${count} 份（手牌 ${t.g.tagCode}）`,
-            amount: total,
-          },
+        : t.kind === 'table'
+          ? {
+              url: `/api/dining/tables/sessions/${t.sessionId}/orders`,
+              body: { clientKey: key, lines: orderLines, expectedTotal: total, ...(orderNote ? { orderNote } : {}) },
+              tagCodes: [`桌 ${t.name}`],
+              summary: `点单 ${count} 份（桌 ${t.name}）`,
+              amount: total,
+            }
+          : {
+              url: '/api/dining/orders',
+              body: { clientKey: key, visitId: t.g.visitId, lines: orderLines, expectedTotal: total, ...(room ? { toRoom: true } : {}), ...orderExtras(t.g, orderNote) },
+              tagCodes: [room ? `${t.g.tagCode} · 客房 ${t.g.roomNo}` : t.g.tagCode],
+              summary: `点单 ${count} 份（手牌 ${t.g.tagCode}）`,
+              amount: total,
+            },
     );
     if (!done) return void qc.invalidateQueries({ queryKey: ['dining', 'menu'] });
     const placed = await afterPlaced({
@@ -791,6 +815,8 @@ export function OrderDeskPage() {
       check: '（有的话）请按 F8 看点菜单',
     });
     await after(t, cart.length, total, placed.marks, placed.order);
+    // 从康美养生的房间点进来的：下完回那一页（康美部的侧栏没有餐饮，房间点单是房态里的一步）
+    if (t.kind === 'guest' && t.room) navigate(t.room.back);
   };
   /** 下单成了：提示挂到哪、取餐号、有没有折成 ¥0；然后照 demo 清空这一单和客人，等下一位 */
   const after = async (t: Target, n: number, _sent: number, marks = '', own?: DiningReceiptOrder | null) => {
@@ -804,7 +830,7 @@ export function OrderDeskPage() {
     }
     toast({
       tone: /没标上|没认出来/.test(marks) ? 'error' : 'success',
-      title: `已下单 ${n} 道，${t.kind === 'table' ? `记到桌 ${t.name}` : `挂到手牌 ${t.g.tagCode}`}`,
+      title: `已下单 ${n} 道，${t.kind === 'table' ? `记到桌 ${t.name}` : t.room && roomOrder ? `记到房 ${t.room.code}（手牌 ${t.g.tagCode}）` : `挂到手牌 ${t.g.tagCode}`}`,
       body: [tail, marks].filter(Boolean).join('；') || undefined,
     });
     resetOrder();
@@ -1004,6 +1030,7 @@ export function OrderDeskPage() {
     const tableId = Number(params.get('table')) || null;
     const tag = params.get('tag');
     const room = params.get('room');
+    const fromRoom = roomSpotOf(params);
     if (!tableId && !tag && !room) return;
     if (tableId) {
       if (!menu.data || (tablesOn && !board.data)) return; // 桌台数据还没到，等下一轮
@@ -1014,11 +1041,11 @@ export function OrderDeskPage() {
     } else {
       api
         .get<DiningGuest>(`/api/dining/guest?${guestParams(tag, room)}`)
-        .then((g) => setTarget({ kind: 'guest', g }))
+        .then((g) => setTarget({ kind: 'guest', g, ...(fromRoom && g.deliverRoom === fromRoom.code ? { room: fromRoom } : {}) }))
         .catch((e: unknown) => toast({ tone: 'error', title: '没找到这位客人', body: errorMessage(e) }));
     }
     const next = new URLSearchParams(params);
-    for (const k of ['table', 'tag', 'room']) next.delete(k);
+    for (const k of ['table', 'tag', 'room', ...ROOM_SPOT_PARAMS]) next.delete(k);
     setParams(next, { replace: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [params, board.data, menu.data]);
@@ -1037,7 +1064,9 @@ export function OrderDeskPage() {
         : !target
           ? '感应手牌，或敲手牌号 / 桌号 / 房号回车；也可以先敲菜名首字母'
           : '敲菜名首字母回车加入（hl 2 = 2 份）；空着回车 = 下单；敲牌号 = 换人';
-  const mainText = problem ?? `下单 ${cart.length} 道 · ${formatYuan(total)} · ${target!.kind === 'table' ? `记到桌 ${target!.name}` : `挂手牌 ${target!.g.tagCode}`}`;
+  const mainText =
+    problem ??
+    `下单 ${cart.length} 道 · ${formatYuan(total)} · ${target!.kind === 'table' ? `记到桌 ${target!.name}` : roomOrder && spot ? `记到房 ${spot.code}（手牌 ${target!.g.tagCode}）` : `挂手牌 ${target!.g.tagCode}`}`;
 
   return (
     <div className="flex h-full min-h-0 flex-col" data-testid="order-desk">
@@ -1150,8 +1179,7 @@ export function OrderDeskPage() {
                             : d.combo?.length
                               ? `含 ${d.combo.map((c) => c.name).join('、')}`
                               : needsOptions(d)
-                                ? [d.prices && d.prices.length > 1 ? '规格' : '', ...(d.methodGroups ?? []).map((g) => g.name), d.addons?.length ? '加料' : ''].filter(Boolean).join(' · ') ||
-                                  '可选做法'
+                                ? [...(d.methodGroups ?? []).map((g) => g.name), d.addons?.length ? '加料' : ''].filter(Boolean).join(' · ') || '可选做法'
                                 : searching
                                   ? DINING_OUTLET_LABELS[d.outlet]
                                   : d.group);
@@ -1214,9 +1242,13 @@ export function OrderDeskPage() {
           ) : (
             <div className="flex shrink-0 flex-wrap items-baseline justify-between gap-x-2 border-b border-line px-4 py-3" data-testid="order-target">
               <h2 className="min-w-0 truncate text-[15px] font-bold">
-                {target.kind === 'guest' ? `手牌 ${target.g.tagCode}` : `桌 ${target.name}`}
+                {target.kind === 'guest' ? (target.room ? `房 ${target.room.code}` : `手牌 ${target.g.tagCode}`) : `桌 ${target.name}`}
                 <span className="ml-2 text-[12.5px] font-normal text-ink-3">
-                  {target.kind === 'guest' ? `${target.g.guest}${target.g.roomNo ? ` · 房 ${target.g.roomNo}` : ''}` : `桌台结账 · ${target.guests} 位${target.label ? ` · ${target.label}` : ''}`}
+                  {target.kind === 'guest'
+                    ? target.room
+                      ? `手牌 ${target.g.tagCode} · ${target.g.guest}`
+                      : `${target.g.guest}${target.g.roomNo ? ` · 房 ${target.g.roomNo}` : ''}`
+                    : `桌台结账 · ${target.guests} 位${target.label ? ` · ${target.label}` : ''}`}
                 </span>
               </h2>
               {/* 1205-13：滴手牌看得到入场时间与在场时长 */}
@@ -1271,7 +1303,6 @@ export function OrderDeskPage() {
                   <span className={cn('min-w-0 flex-1 truncate text-[14px] font-semibold', l.addonOf && 'pl-4 text-[13px] font-normal text-ink-2')}>
                     {l.addonOf ? '＋ ' : ''}
                     {l.dish?.name ?? '这道菜已经下架'}
-                    {l.tier && l.dish?.prices && l.dish.prices.length > 1 ? `（${PRICE_TIER_LABELS[l.tier]}）` : ''}
                   </span>
                   <span className="num text-[13px] text-ink-2">{l.weight ? weightText(l.weight) : `× ${l.quantity}`}</span>
                   <Money cents={unitOf(l, l.dish) * l.quantity} className="w-[84px] text-right text-[14px] font-bold" />
@@ -1279,7 +1310,7 @@ export function OrderDeskPage() {
                 {(() => {
                   const d = l.dish;
                   const small = d ? composeLineNote({ methods: pickedMethods(methodOptionsOf(d), l.methods ?? []), swaps: comboChoice(d.combo ?? [], l.swaps).texts, note: l.note }) : l.note;
-                  const priced = d?.priceMode === 'open' ? '时价' : l.weight && d ? `每斤 ${formatYuan(l.customPrice ?? tierPriceOf(d, l.tier))}` : '';
+                  const priced = d?.priceMode === 'open' ? '时价' : l.weight && d ? `每斤 ${formatYuan(l.customPrice ?? d.price)}` : '';
                   return small || priced ? <span className="mt-0.5 block text-[12.5px] text-ink-3">{[priced, small].filter(Boolean).join(' · ')}</span> : null;
                 })()}
                 {(FLAGS.some((f) => l[f]) || !!l.holdParts?.length) && (

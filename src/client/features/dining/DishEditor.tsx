@@ -2,7 +2,7 @@
 // 菜品 SKU 表第 3 批 3b（docs/DISH_SKU_MATRIX.md 第 3 节）：和菜品表同样的几格——菜名、分类（点单页的分类）、出餐时间（四个餐段）、
 // 出餐位置（在用的位置与「其他包房」）、档口1 与同时出单档口；出品口跟着档口1 所属的那一处（档口1 没换照原来的），不再单独选；
 // 价目分类不显示（原样带回，新菜按出品口给）。表里没有的照旧在这里设：档口时段、单位、做法、加料、套餐、水吧赠饮。
-// 名称、档口、单位；规格与价格（新增时定价，沿用价目里的档；以后改价走「改价」，要写原因）；
+// 名称、档口、单位；售价（新增时定价，一道菜一个售价，3d SM11；以后改价走「改价」，要写原因）；
 // 做法（点单时选了写进出品备注；8.1.17 起可以分组、设必选、加价，docs/DISHES_V8117.md 第 2 节）、
 // 加料（另外的菜，点单时另起一行、备注「配 某菜」）、套餐内容（含哪几样、每样几份；8.1.17 起每一样可以标「可换」，
 // 列出能换成哪几样与每份补的差价，docs/DISHES_V8117.md 第 7 节）。
@@ -11,7 +11,6 @@
 
 import { useMemo, useState, type ReactNode } from 'react';
 import { CircleOff, Plus, Trash2, X } from 'lucide-react';
-import { PRICE_TIER_LABELS, PRICE_TIERS, type PriceTier } from '@shared/catalog';
 import { DINING_OUTLET_LABELS, MAX_DINING_GROUP_NAME, outletDef, type DiningOutlet } from '@shared/dining';
 import { MEAL_PERIOD_KEYS, type MealPeriodKey } from '@shared/dining-meals';
 import { defaultRooms, defaultZoneAllowed } from '@shared/dish-locations';
@@ -19,6 +18,7 @@ import { DISH_SHEET_ROOMS } from '@shared/dish-sheet';
 import {
   MAX_COMBO_ITEMS,
   DISH_MEDIA_LIMITS,
+  DISH_PRICE_TIER,
   MAX_COMBO_SWAP_DIFF,
   MAX_COMBO_SWAPS,
   MAX_DISH_ADDONS,
@@ -67,7 +67,8 @@ interface Draft {
   imageId: number | null;
   /** 中文单位（份、例，MU33：小票、出品单要用） */
   unit: string;
-  prices: Record<PriceTier, string>;
+  /** 售价（元）：一道菜一个售价（3d，SM11），新建时填 */
+  price: string;
   active: boolean;
   /** 做法（8.1.17：所在的组、加价——加价是输入框里的元） */
   methods: { name: string; group: string; price: string }[];
@@ -101,7 +102,7 @@ const emptyDraft = (): Draft => ({
   stationId: null,
   imageId: null,
   unit: '',
-  prices: { standard: '', professional: '', premium: '' },
+  price: '',
   active: true,
   methods: [],
   groups: [],
@@ -121,7 +122,7 @@ const draftOf = (d: DishRow): Draft => ({
   stationId: d.stationId,
   imageId: d.imageId,
   unit: d.unit ?? '',
-  prices: { standard: '', professional: '', premium: '' },
+  price: '',
   active: d.active,
   methods: d.methodOptions.map((m) => ({ name: m.name, group: m.group, price: m.price ? centsToInput(m.price) : '' })),
   groups: d.methodGroups.map((g) => ({ ...g })),
@@ -289,16 +290,12 @@ export function DishEditor({
     let extra: Record<string, unknown>;
     if (dish) extra = { rev: dish.rev };
     else {
-      const prices: Partial<Record<PriceTier, number>> = {};
-      for (const tier of PRICE_TIERS) {
-        const text = f.prices[tier].trim();
-        if (!text) continue;
-        const cents = parseYuan(text);
-        if (cents === null || cents <= 0) return setError(`${PRICE_TIER_LABELS[tier]}价「${text}」不是有效的金额`);
-        prices[tier] = cents;
-      }
-      if (Object.keys(prices).length === 0) return setError('请至少填写一档价格');
-      extra = { prices, active: f.active };
+      const text = f.price.trim();
+      if (!text) return setError('请填写售价');
+      const cents = parseYuan(text);
+      if (cents === null || cents <= 0) return setError(`售价「${text}」不是有效的金额`);
+      // 一道菜一个售价，记在价目的「标准」那一档（字段名照旧）
+      extra = { prices: { [DISH_PRICE_TIER]: cents }, active: f.active };
     }
     if (waiting) return;
     const key = uuid();
@@ -408,7 +405,7 @@ export function DishEditor({
           </Field>
         </section>
 
-        <Section title="规格与价格" hint="规格沿用价目里的三档；只卖一种就只填标准价。点单页卖的是第一档填了的价。">
+        <Section title="售价" hint="一道菜一个售价。大份小份、大杯小杯这类在下面的「做法」里设一组必选的做法、各带加价。">
           {dish ? (
             <p className="rounded-md bg-paper-2 px-3 py-2.5 text-[16px]" data-testid="dish-prices-now">
               <b className="num">{pricesText(dish.prices)}</b>
@@ -416,19 +413,9 @@ export function DishEditor({
             </p>
           ) : (
             <>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                {PRICE_TIERS.map((tier) => (
-                  <Field key={tier} label={`${PRICE_TIER_LABELS[tier]}价`} htmlFor={`dish-price-${tier}`}>
-                    <MoneyInput
-                      id={`dish-price-${tier}`}
-                      value={f.prices[tier]}
-                      onChange={(e) => set({ prices: { ...f.prices, [tier]: e.target.value } })}
-                      placeholder={tier === 'standard' ? '必填一档' : '不卖就空着'}
-                      data-testid={`dish-price-input-${tier}`}
-                    />
-                  </Field>
-                ))}
-              </div>
+              <Field label="售价" htmlFor="dish-price">
+                <MoneyInput id="dish-price" value={f.price} onChange={(e) => set({ price: e.target.value })} placeholder="必填" className="w-40" data-testid="dish-price-input" />
+              </Field>
               <label className="mt-3 inline-flex min-h-11 items-center gap-2 text-[13.5px] font-semibold text-ink-2">
                 <input type="checkbox" className="size-4" checked={f.active} onChange={(e) => set({ active: e.target.checked })} data-testid="dish-active" />
                 建好就上架（不勾的先放着，以后在菜品表里点「上架」）

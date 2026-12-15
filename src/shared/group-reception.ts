@@ -71,6 +71,11 @@ export interface GroupQuotaLine {
   refId: number;
   /** 项目的档位；门票为 null */
   tier: PriceTier | null;
+  /**
+   * 不按档位对（读的时候算，不存）：菜品 SKU 表第 3 批 3d（SM11）起菜只有一个售价，清单里存的档位（升级前的专业、优选）与以后点的「标准」
+   * 照样算同一项、全额抵；升级前已挂的明细照原档位，也照样对得上。服务端 group-deal.ts 的 withDishAnyTier 给菜标上
+   */
+  anyTier?: boolean;
   /** 给人看的名字（多档项目带档位，例如「瑞典舒压（专业）」） */
   name: string;
   qty: number;
@@ -115,6 +120,7 @@ export interface QuotaCharge {
 /**
  * 按套餐清单算每一笔里主手牌付多少（分），其余自付（1206-10，每人一份；纯函数，tests/group-package-1206-unit.test.ts）。
  *   · 项目：同一个项目、同一个档位的，清单里的份数全额挂主；同一个项目换了档位（例如专业换优选）的，主手牌付清单上的单价、差价自付；
+ *     标了 anyTier 的（菜只有一个售价，3d）不看档位，同一个项目就全额挂主；
  *   · 门票：同一个票种的全额挂主；换了票种的，主手牌付清单上那张票的单价、超出的自付；
  *   · 清单里没有的、份数用完了的，自付。按账上的先后顺序用份数，同一个档位的先用
  */
@@ -122,7 +128,7 @@ export function quotaCover(quota: readonly GroupQuotaLine[], charges: readonly Q
   const left = quota.map((q) => q.qty);
   return charges.map((c) => {
     if (c.refId === null || c.amount <= 0 || c.quantity <= 0) return 0;
-    const exact = (q: GroupQuotaLine) => q.refId === c.refId && (c.kind === 'ticket' || q.tier === c.tier);
+    const exact = (q: GroupQuotaLine) => q.refId === c.refId && (c.kind === 'ticket' || q.anyTier === true || q.tier === c.tier);
     const near = (q: GroupQuotaLine) => (c.kind === 'ticket' ? true : q.refId === c.refId);
     const order = [...quota.keys()].filter((i) => quota[i]!.kind === c.kind && near(quota[i]!)).sort((a, b) => Number(!exact(quota[a]!)) - Number(!exact(quota[b]!)));
     let units = c.quantity;

@@ -46,7 +46,8 @@ import { isFenced } from '../lib/fences';
 import { currentStoreId } from '../lib/store-context';
 import { parse } from '../lib/validate';
 import { assertOrderOutlets } from './dining-order-v8115';
-import { DishLineFields } from './dish-lines';
+import { DishLineFields, KitchenFlagFields } from './dish-lines';
+import { PriceModeFields } from './dish-price-mode';
 import { diningMenu } from './dining';
 import type { DiningMenu } from '@shared/dining';
 import { PostInput, postChargesTx } from './frontdesk/bills';
@@ -66,6 +67,15 @@ const OrderBody = z.object({
         note: z.string().trim().max(MAX_DISH_NOTE, `备注最多 ${MAX_DISH_NOTE} 字`).optional(),
         /** 选的做法（冰量、甜度……；必选组要选上），与点单页同一个校验与计价（Codex 审查 90a09c7） */
         methods: DishLineFields.methods,
+        /**
+         * 店主 2026-12-15（docs/CRM_ROOM_FLOW.md 第 57 节）：康美部在房间里点单改到点单页、照餐饮部在桌台点菜一样点，
+         * 加料、套餐换菜、时价 / 称重、等叫 / 加急 / 打包与点单页同一份字段，交给挂账同一个校验与计价；
+         * 都不带时与升级前的请求完全相同（幂等摘要不变）。一道菜一个售价（菜品 SKU 表 3d），点单页不再交价格档，这里也不收
+         */
+        addonOf: DishLineFields.addonOf,
+        swaps: DishLineFields.swaps,
+        ...PriceModeFields,
+        ...KitchenFlagFields,
       }),
     )
     .min(1, '请至少点一样')
@@ -73,6 +83,11 @@ const OrderBody = z.object({
   orderNote: z.string().trim().max(MAX_ORDER_NOTE, `整单备注最多 ${MAX_ORDER_NOTE} 字`).optional(),
   /** 店员确认时看到的合计：与服务端按现在的价格算的不一致时拒绝（价格刚改过） */
   expectedTotal: z.number().int().min(0),
+  /**
+   * 挂到房里的哪一位（来访编号）：点单页的房间点单先问了「挂到哪位客人」（店主 2026-12-15，Codex 审查 ac0ad2d P1），
+   * 要是这间房现在的客人，锁住来访以后再核对一次；不带的照旧挂这间房的第一位（房态里就地点的，升级前的请求摘要不变）
+   */
+  visitId: z.number().int().positive().optional(),
 });
 
 // ───────────────────────── 房间与客人 ─────────────────────────
@@ -213,7 +228,8 @@ export async function placeRoomOrder(deps: Deps, roomKey: string, raw: unknown, 
   const requestHash = hashRequest({ roomOrder: roomKey, ...payload });
   const input = parse(PostInput, {
     clientKey: key,
-    lines: body.lines.map((l) => ({ itemId: l.itemId, quantity: l.quantity, ...(l.note ? { note: l.note } : {}), ...(l.methods ? { methods: l.methods } : {}) })),
+    // 带了什么交什么：挂账（PostInput）再校验一遍、按同一套规则计价；没带的不写进去（升级前的请求照旧）
+    lines: body.lines.map((l) => Object.fromEntries(Object.entries(l).filter(([, v]) => v !== undefined && v !== ''))),
     customLines: [],
     expectedTotal: body.expectedTotal,
     ...(body.orderNote ? { orderNote: body.orderNote } : {}),
@@ -226,6 +242,12 @@ export async function placeRoomOrder(deps: Deps, roomKey: string, raw: unknown, 
     else await tx`SELECT id FROM spaces WHERE id = ${ref.spaceId} FOR KEY SHARE`;
     const guest = await guestOf(tx, ref);
     if (!guest) throw conflict('ROOM_NOT_IN_USE', `${code} 现在不是在用（没有客人、已退房或在维修），不能点单，请刷新`);
+    // 点单页选了房里的哪一位：要在这间房现在的客人里（换了房、离了店的拒绝，不挂到别人账上）
+    const picked = body.visitId;
+    const inRoom = async (t: Db) => picked === undefined || (await currentVisitIds(t, ref)).includes(picked);
+    const notInRoom = () => conflict('ROOM_GUEST_CHANGED', `${code} 里已经没有这位客人了（换了房或离店），请刷新后重新点`);
+    if (!(await inRoom(tx))) throw notInRoom();
+    const visitId = picked ?? guest.visitId;
     // 8.2.37 第六项：房型 / 单间关了这个出品口的，不能下新单（已挂未结的照常结账）
     if (!(await switchesOf(tx, ref)).includes(body.outlet)) {
       throw conflict('ROOM_ORDER_CLOSED', `${code} 没有开放${ROOM_ORDER_OUTLET_LABELS[body.outlet]}点单（后台「房型配置」里的点单开关），请刷新`);
@@ -243,27 +265,28 @@ export async function placeRoomOrder(deps: Deps, roomKey: string, raw: unknown, 
     const posted = await postChargesTx(
       tx,
       deps,
-      guest.visitId,
+      visitId,
       input,
       { key, requestHash, backfill: null, opType: opTypeOf(body.outlet) },
       { ...ctx, at },
       {
         dining: { onlyKitchen: true },
-        // 来访锁住以后再核对一次：这间房还是这位客人
+        // 来访锁住以后再核对一次：这间房还是这位客人（选了哪一位的，那一位还在这间房）
         toRoom: async (t) => {
           const again = await guestOf(t, ref);
-          if (!again || again.visitId !== guest.visitId) throw conflict('ROOM_GUEST_CHANGED', `${code} 刚刚换了客人或退了房，请刷新后重新点`);
+          if (!again || (picked === undefined && again.visitId !== guest.visitId)) throw conflict('ROOM_GUEST_CHANGED', `${code} 刚刚换了客人或退了房，请刷新后重新点`);
+          if (!(await inRoom(t))) throw notInRoom();
           return `房 ${code}`;
         },
       },
     );
     const [order] = await tx<{ id: number }[]>`
       INSERT INTO room_orders (op_key, space_id, room_id, room_code, visit_id, outlet, order_no, note, total_cents, staff_id, created_at)
-      VALUES (${key}, ${'spaceId' in ref ? ref.spaceId : null}, ${'roomId' in ref ? ref.roomId : null}, ${code}, ${guest.visitId}, ${body.outlet},
+      VALUES (${key}, ${'spaceId' in ref ? ref.spaceId : null}, ${'roomId' in ref ? ref.roomId : null}, ${code}, ${visitId}, ${body.outlet},
               ${posted.orderNo}, ${body.orderNote ?? ''}, ${posted.total}, ${ctx.actor.id}, ${at})
       RETURNING id`;
     await tx`INSERT INTO room_order_lines (room_order_id, bill_line_id) SELECT ${order!.id}, unnest(${posted.lines.map((l) => l.lineId)}::bigint[])`;
-    return guest.visitId;
+    return visitId;
   });
   const [order] = await loadOrders(deps.sql, { opKey: key });
   // 同一编号已经用在别的挂账上（不是从房态点的）：findKey 按摘要已拦下；这里兜底

@@ -9,7 +9,6 @@
 // 称重、时价、套餐换菜水吧果吧用不到，遇到了提示去点单页下。临时项目（F6）暂未开放（同新版点单页）。
 import { useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { defaultTier, PRICE_TIER_LABELS, type PriceTier } from '@shared/catalog';
 import { MAX_DISH_NOTE, type DiningGuest, type DiningReceipt, type DiningReceiptOrder, type MenuDish, type PendingDish, type TableSessionDetail } from '@shared/dining';
 import { pickupLabel } from '@shared/dining-meals';
 import { MAX_ORDER_NOTE, outletBlockedText } from '@shared/dining-v8115';
@@ -22,7 +21,7 @@ import { useSession } from '../../lib/session';
 import { uuid } from '../../lib/utils';
 import { useToast } from '../../components/Toast';
 import { useFrontdeskOp } from '../frontdesk/pending';
-import { methodOptionsOf, swappableOf, tierPriceOf } from '../dining/DishOptionsDialog';
+import { methodOptionsOf, swappableOf } from '../dining/DishOptionsDialog';
 import { guestParams, orderExtras, useOrderOutlets } from '../dining/OrderExtras';
 import { useDiningMenu, useTablesBoard } from '../dining/queries';
 import { addonsForCups, BAR_NOTE_WORDS, BAR_OUTLET_LABELS, BAR_OUTLETS, isBarOutlet, withCups, type BarOutlet } from './barDeskModel';
@@ -35,10 +34,10 @@ export type BarTarget = { kind: 'guest'; g: DiningGuest } | { kind: 'table'; ses
 export type Flag = 'hold' | 'urgent' | 'takeaway';
 export const FLAG_LABELS: Record<Flag, string> = { hold: '等叫', urgent: '加急', takeaway: '打包' };
 export const FLAGS: readonly Flag[] = ['hold', 'urgent', 'takeaway'];
-/** 单里的一行（字段同点单页）：规格、做法、加料挂在哪一行 */
-export type CartLine = { key: string; dishId: number; quantity: number; note: string; tier?: PriceTier; methods?: string[]; addonOf?: string } & Partial<Record<Flag, boolean>>;
-/** 选规格的面板：一组一步（规格、做法组、不分组的做法、加料） */
-export type PickStep = { kind: 'tier' | 'group' | 'loose' | 'addon'; name: string; required: boolean; multi: boolean; opts: { label: string; sub?: string; value: string; off?: string }[] };
+/** 单里的一行（字段同点单页）：做法、加料挂在哪一行（一道菜一个售价，不再记规格档：3d） */
+export type CartLine = { key: string; dishId: number; quantity: number; note: string; methods?: string[]; addonOf?: string } & Partial<Record<Flag, boolean>>;
+/** 选规格的面板：一组一步（做法组——大杯小杯这类也是必选的做法组——不分组的做法、加料） */
+export type PickStep = { kind: 'group' | 'loose' | 'addon'; name: string; required: boolean; multi: boolean; opts: { label: string; sub?: string; value: string; off?: string }[] };
 export type Picking = { dish: MenuDish; qty: number; steps: PickStep[]; at: number; chosen: string[][] };
 /** 下单成了：页面切到这一单（出品口、制作栏），「刚刚」写取餐号 */
 export type Placed = { who: string; outlets: BarOutlet[]; orderNo: string | null; pickupNo: number | null; cups: number; amount: number; marks: string };
@@ -49,7 +48,7 @@ const doneOnFound = () => true as const;
 const ALL = '';
 
 /** 一行的单价（同服务端算）：这一档的价 + 做法加价 */
-export const unitOf = (l: CartLine, d: MenuDish | null) => (d ? tierPriceOf(d, l.tier) + methodsExtra(methodOptionsOf(d), l.methods ?? []) : 0);
+export const unitOf = (l: CartLine, d: MenuDish | null) => (d ? d.price + methodsExtra(methodOptionsOf(d), l.methods ?? []) : 0);
 
 export function useBarOrder(o: { kit: ReturnType<typeof useAsk>; outlet: BarOutlet; setOutlet: (x: BarOutlet) => void; text: string; setText: (v: string) => void; onPlaced: (p: Placed) => void }) {
   const { kit, outlet, text, setText } = o;
@@ -212,11 +211,11 @@ export function useBarOrder(o: { kit: ReturnType<typeof useAsk>; outlet: BarOutl
     }
     setText('');
     if (isBarOutlet(d.outlet) && d.outlet !== outlet) o.setOutlet(d.outlet);
-    if ((d.prices && d.prices.length > 1) || d.methods?.length || d.addons?.length) return setPicking(startPick(d, n));
+    if (d.methods?.length || d.addons?.length) return setPicking(startPick(d, n));
     push(d, { quantity: n }, []);
   };
   /** 放进单里：限量的不超过还剩的；和单里一模一样的一行合成一行；加料跟在主饮品下面 */
-  const push = (d: MenuDish, main: Pick<CartLine, 'quantity' | 'tier' | 'methods'>, addons: { dishId: number; quantity: number }[]) => {
+  const push = (d: MenuDish, main: Pick<CartLine, 'quantity' | 'methods'>, addons: { dishId: number; quantity: number }[]) => {
     const list = cartNow.current;
     const left = d.remaining;
     const had = list.filter((l) => l.dishId === d.id).reduce((sum, l) => sum + l.quantity, 0);
@@ -224,8 +223,8 @@ export function useBarOrder(o: { kit: ReturnType<typeof useAsk>; outlet: BarOutl
     const fit = left === null ? n : Math.max(0, Math.min(n, left - had));
     if (fit < n) info(`「${d.name}」只剩 ${left} 份`, fit ? `先加了 ${fit} 杯` : '单里已经点满了');
     if (fit <= 0) return;
-    const plain = !main.tier && !main.methods?.length && !addons.length;
-    const i = plain ? list.findIndex((l) => l.dishId === d.id && !l.note && !l.tier && !l.methods?.length && !l.addonOf && !FLAGS.some((f) => l[f]) && !list.some((x) => x.addonOf === l.key)) : -1;
+    const plain = !main.methods?.length && !addons.length;
+    const i = plain ? list.findIndex((l) => l.dishId === d.id && !l.note && !l.methods?.length && !l.addonOf && !FLAGS.some((f) => l[f]) && !list.some((x) => x.addonOf === l.key)) : -1;
     if (i >= 0) {
       setCur(i);
       setCart(list.map((l, k) => (k === i ? { ...l, quantity: Math.min(99, l.quantity + fit) } : l)));
@@ -243,8 +242,6 @@ export function useBarOrder(o: { kit: ReturnType<typeof useAsk>; outlet: BarOutl
     const options = methodOptionsOf(d);
     const groupsOf = d.methodGroups ?? [];
     const steps: PickStep[] = [];
-    if (d.prices && d.prices.length > 1)
-      steps.push({ kind: 'tier', name: '规格', required: true, multi: false, opts: d.prices.map((p) => ({ label: PRICE_TIER_LABELS[p.tier], sub: formatYuan(p.price), value: p.tier })) });
     for (const g of groupsOf) {
       const opts = options.filter((x) => x.group === g.name).map((x) => ({ label: x.name, sub: x.price ? `+${formatYuan(x.price)}` : undefined, value: x.name }));
       if (opts.length) steps.push({ kind: 'group', name: g.name, required: g.required, multi: false, opts });
@@ -260,7 +257,7 @@ export function useBarOrder(o: { kit: ReturnType<typeof useAsk>; outlet: BarOutl
         multi: true,
         opts: d.addons.map((x) => ({ label: x.name, sub: `+${formatYuan(x.price)}`, value: String(x.id), off: outletBlockedText(dishOf(x.id)?.outlet, allowedAll) ?? undefined })),
       });
-    const chosen = steps.map((st) => (st.kind === 'tier' ? [defaultTier(d.prices ?? []) ?? st.opts[0]!.value] : st.kind === 'group' && st.required ? [st.opts[0]!.value] : []));
+    const chosen = steps.map((st) => (st.kind === 'group' && st.required ? [st.opts[0]!.value] : []));
     return { dish: d, qty: n, steps, at: 0, chosen };
   };
   /** 面板里选一个（数字键或点）：单选的换成这一个、选完跳到下一组；多选的选上 / 去掉；小料按一次加一份 */
@@ -295,7 +292,6 @@ export function useBarOrder(o: { kit: ReturnType<typeof useAsk>; outlet: BarOutl
       return setPicking({ ...picking, at: at + 1 });
     }
     const pickOf = (kind: PickStep['kind']) => steps.flatMap((st, k) => (st.kind === kind ? chosen[k]! : []));
-    const tier = pickOf('tier')[0] as PriceTier | undefined;
     const options = methodOptionsOf(d);
     const methods = pickedMethods(options, [...pickOf('group'), ...pickOf('loose')]).map((m) => m.name);
     const problem = methodChoiceProblem(d.name, options, d.methodGroups ?? [], methods, { requireAll: true });
@@ -307,7 +303,7 @@ export function useBarOrder(o: { kit: ReturnType<typeof useAsk>; outlet: BarOutl
     const addonIds = pickOf('addon');
     const addons = [...new Set(addonIds)].map((id) => ({ dishId: Number(id), quantity: addonIds.filter((x) => x === id).length * n }));
     setPicking(null);
-    push(d, { quantity: n, ...(tier ? { tier } : {}), ...(methods.length ? { methods } : {}) }, addons);
+    push(d, { quantity: n, ...(methods.length ? { methods } : {}) }, addons);
   };
 
   const bump = (delta: number) => {
@@ -411,7 +407,6 @@ export function useBarOrder(o: { kit: ReturnType<typeof useAsk>; outlet: BarOutl
     const orderLines = sent.map((l) => ({
       itemId: l.dishId,
       quantity: l.quantity,
-      ...(l.tier ? { tier: l.tier } : {}),
       ...(l.methods?.length ? { methods: l.methods } : {}),
       ...(l.addonOf ? { addonOf: sent.findIndex((x) => x.key === l.addonOf) } : {}),
       ...sentFlags(l),

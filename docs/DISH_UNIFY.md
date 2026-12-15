@@ -76,7 +76,7 @@
 - 消费项目：菜（挂了出品档口、不要技师的）不再列，顶上一句点到「餐饮 → 菜品管理」；接口拒绝改、删、恢复菜（`ITEM_IS_DISH`）。商品库本来就只同步编码与类目，不改。
 - 餐饮设置「分组默认档口」的核对列表只核对，「改成跟分组 / 单独设」换成「去菜品管理改」（编辑框里选分组默认的档口就是跟分组，选别的就是单独设）。
 - 前台后厨屏「出品设置 → 出品档口」只写去后台菜品管理改，不再直接改。
-- **接口留着（待确认）**：出品档口的两个接口（`PUT /api/admin/dining/items`、`/api/admin/dining/items/pinned`；`/items/pinned` 菜品 SKU 表第 3 批 3a 删了，另一个 3b 删）页面上不再调用，只给店主、店总（`catalog.manage`）；十几份用例拿它们准备数据，先不拒绝。
+- **接口已删**：出品档口的两个接口（`PUT /api/admin/dining/items`、`/api/admin/dining/items/pinned`）页面上不再调用；菜品 SKU 表第 3 批 3a 删了 `/items/pinned`，3e 删了另一个（LS16，`docs/DISH_SKU_MATRIX.md` 第 5 节），调用回 404。用例准备数据改走菜品管理的接口或 `tests/helpers.ts` 的 `mapItems`。
 
 做成的样子·第 3c 批（菜品 SKU 表第 3 批 3a，2026-12-15：「批量改档口、餐段、分区」已删，见 `docs/DISH_SKU_MATRIX.md` 第 5 节、第 10 节）（2026-12-13，批量改与只看缺的，迁移 `947_dish_bulk_fields.sql`，用例 `tests/dish-bulk-fields.test.ts`、`e2e/dish-bulk-fields.spec.ts`）：
 

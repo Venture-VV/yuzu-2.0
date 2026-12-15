@@ -22,10 +22,7 @@ import {
   DINING_OUTLET_KEYS,
   DINING_OUTLET_LABELS,
   isDiningOutlet,
-  parseSlotKey,
   stationOutletByName,
-  splitSlotKey,
-  slotLabel,
   type DiningAdmin,
   type DiningGuest,
   type DiningMenu,
@@ -47,7 +44,7 @@ import { MAX_SERVICE_FEE_BP } from '@shared/table-charges';
 import { MAX_RETURN_WINDOW_MINUTES } from '@shared/dining-v8224';
 import { minuteOfDay } from '@shared/business-date';
 import { inWindow, notOnSaleText, onSaleAt, stationAt, type DishStationWindow, type DishWindow } from '@shared/dining-v8139';
-import { defaultTier, sortTiers, type TierPrice } from '@shared/catalog';
+import { defaultTier, type TierPrice } from '@shared/catalog';
 import type { DishPart } from '@shared/dishes';
 import { can } from '@shared/permissions';
 import type { FrontdeskOpLookup } from '@shared/frontdesk';
@@ -433,8 +430,8 @@ export async function kitchenDishes(db: Db, today: string, clock?: DiningClock):
     const slot = diningSlotOf({ outlet: diningOutlet, group: diningGroup, category: r.category, stationName: r.stationName }, outlets);
     // 8.1.39：此刻落在哪一段档口时段的，写那个档口
     const timed = minute === null ? undefined : windows.get(r.id)?.find((w) => inWindow(w, minute));
-    // 8.1.17（BW5）：多档的菜带上各档的价，点单时弹出来选；只有一档的不带。
-    // 菜品 SKU 表第 3 批（3c）：价目表不再管菜，不再带价目表的「餐段 → 分类」（点单页只按表里的分类分）
+    // 菜品 SKU 表第 3 批（3c）：价目表不再管菜，不再带价目表的「餐段 → 分类」（点单页只按表里的分类分）；
+    // 3d（SM11）：一道菜一个售价，点单不再选档（以前多档的菜带上各档的价让点单时选，BW5）
     return {
       ...r,
       ...(timed ? { stationId: timed.stationId, stationName: timed.stationName ?? r.stationName } : {}),
@@ -442,7 +439,6 @@ export async function kitchenDishes(db: Db, today: string, clock?: DiningClock):
       price: defaultPrice(prices),
       outlet: slot.outlet,
       group: slot.group,
-      ...(prices.length > 1 ? { prices: sortTiers(prices) } : {}),
       // 8.1.39：时价 / 杂项、称重的菜才带（点单页点的时候弹出来填价、斤数）
       ...(priceMode !== 'fixed' ? { priceMode } : {}),
     };
@@ -978,26 +974,6 @@ const StationInput = z.object({
  * 菜品的出品档口与点单分类（8.1.7）：两样都可以不带（不带的不改），至少带一样。
  * slot 是点单分类的编码（restaurant:餐饮、water:调酒、fruit……），null 为「按默认归」（清掉设过的）
  */
-const ItemsInput = z.object({
-  items: z
-    .array(
-      z
-        .object({
-          id: z.number().int().positive(),
-          stationId: z.number().int().positive().nullable().optional(),
-          slot: z
-            .string()
-            .max(40)
-            .nullable()
-            .optional()
-            // 8.1.39：小分类按后台设的名单，在事务里核对（这里只看样子）
-            .refine((v) => v === undefined || v === null || isDiningOutlet(splitSlotKey(v).outlet), '点单分类不对，请刷新后重试'),
-        })
-        .refine((i) => i.stationId !== undefined || i.slot !== undefined, '没有要调整的内容'),
-    )
-    .min(1, '没有要调整的菜品')
-    .max(500),
-});
 
 export function registerDiningRoutes(app: FastifyInstance, deps: Deps) {
   const { sql } = deps;
@@ -1117,84 +1093,6 @@ export function registerDiningRoutes(app: FastifyInstance, deps: Deps) {
   // 水吧下单自动出杯贴（店主 2026-12-12）：这家店的杯贴打到哪台标签机（与传菜方案同一个权限）
   app.put('/api/admin/dining/cup-printer', { preHandler: guardAny('catalog.manage', 'dining.settings') }, async (req) => {
     await sql.begin(async (tx) => saveCupLabelConfig(tx, req.body, ctxOf(req)));
-    return diningAdmin(sql);
-  });
-
-  // 菜品的出品档口与点单分类（8.1.7）：只提交要改的菜品（按项目 id 升序加锁）
-  app.put('/api/admin/dining/items', { preHandler: guard('catalog.manage') }, async (req) => {
-    const { items } = parse(ItemsInput, req.body);
-    const ids = [...new Set(items.map((i) => i.id))];
-    if (ids.length !== items.length) throw unprocessable('DUPLICATE_ITEM', '同一道菜提交了两次');
-    await sql.begin(async (tx) => {
-      const rows = await tx<{ id: number; name: string; category: string; stationId: number | null; technicianRequired: boolean; diningOutlet: string | null; diningGroup: string }[]>`
-        SELECT id, name, category, station_id, technician_required, dining_outlet, dining_group FROM service_items WHERE id IN ${tx(ids)} ORDER BY id FOR UPDATE`;
-      if (rows.length !== ids.length) throw notFound('有菜品不存在，请刷新后重试');
-      const tech = rows.find((r) => r.technicianRequired && items.some((i) => i.id === r.id && i.stationId !== undefined && i.stationId !== null));
-      if (tech) throw unprocessable('ITEM_NEEDS_TECHNICIAN', `「${tech.name}」需要技师，不进厨房；要进厨房请先在「技师」里取消「需要技师」`);
-      const stationIds = [...new Set(items.flatMap((i) => (i.stationId === undefined || i.stationId === null ? [] : [i.stationId])))];
-      const stations = stationIds.length ? await tx<{ id: number; name: string }[]>`SELECT id, name FROM kitchen_stations WHERE id IN ${tx(stationIds)}` : [];
-      if (stations.length !== stationIds.length) throw notFound('有档口不存在，请刷新后重试');
-      const byId = new Map(items.map((i) => [i.id, i]));
-      const outlets = diningOutletsOf(await loadDiningRules(tx));
-
-      // 出品档口：带了而且变了的
-      const wantStation = (r: (typeof rows)[number]) => byId.get(r.id)!.stationId;
-      const stationChanged = rows.filter((r) => wantStation(r) !== undefined && r.stationId !== wantStation(r));
-      for (const r of stationChanged) {
-        const to = wantStation(r)!;
-        await tx`UPDATE service_items SET station_id = ${to}, updated_at = now() WHERE id = ${r.id}`;
-      }
-      if (stationChanged.length) {
-        const name = (sid: number | null) => (sid === null ? '不进厨房' : stations.find((s) => s.id === sid)!.name);
-        await writeAudit(tx, {
-          staffId: req.actor.id,
-          action: 'items_station_updated',
-          targetType: 'item',
-          detail: {
-            summary: stationChanged
-              .map((r) => `${r.name} → ${name(wantStation(r)!)}`)
-              .join('；')
-              .slice(0, 500),
-          },
-          ip: req.ip,
-        });
-      }
-
-      // 点单分类（8.1.7）：带了而且变了的；null 为清掉、按默认归
-      const wantSlot = (r: (typeof rows)[number]) => {
-        const v = byId.get(r.id)!.slot;
-        if (v === undefined || v === null) return v;
-        const slot = parseSlotKey(v, outlets);
-        if (!slot) throw new AppError(400, 'DINING_SLOT_UNKNOWN', `点单分类不对：「${v}」不在现在的小分类名单里，请刷新后重试`);
-        return slot;
-      };
-      const slotChanged = rows.filter((r) => {
-        const w = wantSlot(r);
-        if (w === undefined) return false;
-        return w === null ? r.diningOutlet !== null : r.diningOutlet !== w.outlet || r.diningGroup !== w.group;
-      });
-      for (const r of slotChanged) {
-        const w = wantSlot(r)!;
-        await tx`UPDATE service_items SET dining_outlet = ${w?.outlet ?? null}, dining_group = ${w?.group ?? ''}, updated_at = now() WHERE id = ${r.id}`;
-      }
-      if (slotChanged.length) {
-        await writeAudit(tx, {
-          staffId: req.actor.id,
-          action: 'items_slot_updated',
-          targetType: 'item',
-          detail: {
-            summary: slotChanged
-              .map((r) => {
-                const w = wantSlot(r);
-                return `${r.name} → ${w ? slotLabel(w) : '按默认'}`;
-              })
-              .join('；')
-              .slice(0, 500),
-          },
-          ip: req.ip,
-        });
-      }
-    });
     return diningAdmin(sql);
   });
 

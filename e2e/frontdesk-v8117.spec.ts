@@ -8,6 +8,7 @@
 // 来访做完撤销，规则与岗位权限改了的改回去；不动演示数据里已有的档案。只有 ① 在三种屏幕上跑，别的会登记单据、只在门店电脑跑一次。
 import { randomUUID } from 'node:crypto';
 import { expect, test, type APIRequestContext, type Browser, type Page } from '@playwright/test';
+import { ensureDish } from './dish-fixture';
 import { expectFits } from './fits';
 import { passPortal } from './portal';
 
@@ -223,8 +224,7 @@ test.describe('8.1.17 前台、桌台、退菜（会登记单据）', () => {
     const s = suffix();
     const st = await send<{ stations: { id: number; name: string }[] }>(req, 'post', '/api/admin/dining/stations', { name: `E2E8117面${s}` });
     const dish = `E2E8117汤面${s}`;
-    const dishId = await newItem(req, dish, 'E2E8117面食', 3800);
-    await send(req, 'put', '/api/admin/dining/items', { items: [{ id: dishId, stationId: st.stations.find((x) => x.name === `E2E8117面${s}`)!.id }] });
+    const dishId = await ensureDish(req, { name: dish, category: 'E2E8117面食', price: 3800, slot: 'restaurant:餐饮', stationId: st.stations.find((x) => x.name === `E2E8117面${s}`)!.id });
     try {
       expect((await req.post('/api/auth/store', { data: { storeId: store.id } })).ok()).toBe(true);
       await page.goto('/admin/catalog/store');
@@ -246,7 +246,7 @@ test.describe('8.1.17 前台、桌台、退菜（会登记单据）', () => {
       await page.getByTestId('price-history-store').selectOption(String(store.id));
       const history = page.getByTestId('dish-price-history');
       const rec = history.locator('li').filter({ hasText: dish });
-      await expect(rec).toContainText('标准 同全公司（¥38.00） → ¥35.00');
+      await expect(rec).toContainText('售价 同全公司（¥38.00） → ¥35.00');
       await expect(rec).toContainText(`本店价 · ${storeName}`);
       await expect(rec).toContainText('南店开业促销');
       await page.getByTestId('price-history-store').selectOption('hq');

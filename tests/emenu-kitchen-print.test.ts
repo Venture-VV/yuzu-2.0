@@ -12,7 +12,7 @@ import { startMockPrinter, type MockPrinter } from '../src/server/devices/mock-p
 import { checkDevicesOnce, resumeWaitingJobs, waitForDeviceJobs } from '../src/server/modules/devices';
 import { dispatchKitchenTickets } from '../src/server/modules/kitchen-print';
 import { createStaff } from '../src/server/modules/staff';
-import { api, login, PASSWORD, setup, type TestContext } from './helpers';
+import { api, login, mapItems, PASSWORD, setup, type TestContext } from './helpers';
 
 let ctx: TestContext;
 let pad: string;
@@ -75,10 +75,10 @@ beforeAll(async () => {
     const c = await api(ctx.app, ctx.owner, 'POST', '/api/items', { name, category: '餐饮', price });
     item[name] = c.body.items.find((i: { name: string }) => i.name === name).id;
   }
-  const set = await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/items', {
-    items: Object.values(item).map((id) => ({ id, stationId, slot: 'restaurant:餐饮' })),
-  });
-  expect(set.status, JSON.stringify(set.body)).toBe(200);
+  await mapItems(
+    ctx,
+    Object.values(item).map((id) => ({ id, stationId, slot: 'restaurant:餐饮' })),
+  );
   for (const [name, area] of [
     ['Z1', '自助区'],
     ['P1', '大厅'],

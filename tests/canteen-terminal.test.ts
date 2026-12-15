@@ -115,6 +115,25 @@ describe('饭堂门口终端（8.2.43）', () => {
     expect((await term<CanteenTerminalMe>(key, 'GET', '/api/canteen-terminal/me')).body.recent).toEqual([]);
   });
 
+  it('终端本机时钟慢（店主 2026-12-15「饭卡码一个都刷不上、提醒陌生人」）：/me 带门店系统时间；按慢 90 秒的本机时间报扫到时间回过期，按门店系统时间报的记上', async ({ onTestFinished }) => {
+    const at = new Date('2026-12-05T12:10:00+08:00');
+    vi.useFakeTimers({ toFake: ['Date'], now: at });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const me = (await term<CanteenTerminalMe>(key, 'GET', '/api/canteen-terminal/me')).body;
+    expect(me.serverTime).toBe(at.toISOString());
+    // 员工手机按门店系统的钟出码（员工小程序记下了服务器时间差）
+    const code = makeCanteenCode(SECRET, emp.id, emp.epoch);
+    // 8.2.43 起终端按本机时钟报扫到的时间：本机慢 90 秒，码在门店系统看来「还没到」，当过期（终端播报「陌生人，不准吃！」）
+    const slow = await scan(key, { code, scannedAt: new Date(at.getTime() - 90_000).toISOString() });
+    expect([slow.status, slow.body.error.code]).toEqual([422, 'CODE_EXPIRED']);
+    // 按 /me 带回的门店系统时间修正后报：记上（上一条用例把这一餐那一笔撤销了）
+    const fixed = await scan(key, { code, scannedAt: me.serverTime });
+    expect(fixed.status, JSON.stringify(fixed.body)).toBe(200);
+    expect(fixed.body).toMatchObject({ status: 'ok', checkin: { name: '小陈', method: 'scan' } });
+  });
+
   it('重新配对：旧钥匙立即作废；停用：新钥匙也不认、不能再重新配对', async () => {
     const re = await admin<CanteenTerminalPairCode>('POST', `/api/erp/canteen/terminals/${pair.terminal.id}/repair`);
     expect(re.status).toBe(200);
