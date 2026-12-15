@@ -100,14 +100,16 @@ export function RoomItemMatrixCard() {
   const save = async () => {
     setBusy(true);
     setError(null);
+    // 送出去的这几列；回来以后只清这几列（请求在路上又改过的照留）
+    const sent = new Map(changed.map((t) => [t.id, col(t.id)]));
     try {
-      const body = { types: changed.map((t) => ({ categoryId: t.id, categories: col(t.id).limited ? col(t.id).allowed : null, preferred: col(t.id).preferred })) };
+      const body = { types: [...sent].map(([categoryId, c]) => ({ categoryId, categories: c.limited ? c.allowed : null, preferred: c.preferred })) };
       const next = await api.put<RoomCategoriesAdmin>('/api/admin/room-item-matrix', body);
       qc.setQueryData(KEY, next);
       void qc.invalidateQueries({ queryKey: ['room-center'] });
-      setEdits({});
+      setEdits((e) => Object.fromEntries(Object.entries(e).filter(([id, c]) => sent.get(Number(id)) !== c)));
       setHint(null);
-      toast({ tone: 'success', title: `项目与房间已保存（${changed.length} 个房型）` });
+      toast({ tone: 'success', title: `项目与房间已保存（${sent.size} 个房型）` });
     } catch (e) {
       setError(errorMessage(e));
     } finally {
@@ -156,7 +158,8 @@ export function RoomItemMatrixCard() {
                   editable && (
                     <button
                       type="button"
-                      className="tap relative text-[12px] font-normal text-pine underline-offset-2 hover:underline"
+                      className="tap relative text-[12px] font-normal text-pine underline-offset-2 hover:underline disabled:opacity-60"
+                      disabled={busy}
                       onClick={() => change(t.id, { limited: false, allowed: [], preferred: col(t.id).preferred })}
                       data-testid={`rim-col-any-${t.name}`}
                     >
@@ -292,7 +295,10 @@ function ItemRoomsDialog({ item, onClose }: { item: ServiceItem; onClose: () => 
         {options.error ? (
           <Notice tone="error" title={roomOptionsError(options.error)} />
         ) : options.data ? (
-          <ItemRoomsPicker groups={options.data.groups} value={rooms} onChange={setRooms} />
+          // 保存在路上时不让再勾（回来就关窗，路上勾的会丢）
+          <fieldset disabled={busy} className="min-w-0 disabled:opacity-60">
+            <ItemRoomsPicker groups={options.data.groups} value={rooms} onChange={setRooms} />
+          </fieldset>
         ) : (
           <Skeleton className="h-20" />
         )}

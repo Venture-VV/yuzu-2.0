@@ -118,10 +118,12 @@ function useRulesCard<D>(pick: (r: RoomCenterRules) => D, saved: string) {
       return setError((e as Error).message);
     }
     setBusy(true);
+    // 送出去的这一份草稿；回来以后只换掉它（请求在路上又改过的照留）
+    const sent = draft;
     try {
       const next = await api.put<RoomCenterRules>('/api/admin/room-center-rules', payload);
       setSeen(next);
-      setDraft(pick(next));
+      setDraft((cur) => (cur === sent ? pick(next) : cur));
       qc.setQueryData(KEY, next);
       void qc.invalidateQueries({ queryKey: ['room-center'] });
       toast({ tone: 'success', title: saved });
