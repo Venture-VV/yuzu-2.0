@@ -78,7 +78,8 @@ export function RoomArrangePage() {
   const [confirm, setConfirm] = useState<PlannedRow[] | null>(null);
   const [done, setDone] = useState<string | null>(null);
   /** 点了「自动排房」：排进了哪几间、哪几位没排上（店主 2026-12-12） */
-  const [autoNote, setAutoNote] = useState<{ tone: 'success' | 'warning' | 'info'; title: string; lines: string[] } | null>(null);
+  /** confirm：首选房满了推的能做的几间（店主 2026-12-15 FJ35），前台点「确认排进去」才填上 */
+  const [autoNote, setAutoNote] = useState<{ tone: 'success' | 'warning' | 'info'; title: string; lines: string[]; confirm?: { rowId: string; room: RoomCard; line: string }[] } | null>(null);
   /** 自动排房排进哪几类房（店主 2026-12-12）：null 是没动过、每一位按自己的项目；底部与选房弹窗同一份 */
   const [autoTypes, setAutoTypes] = useState<AutoTypes>(null);
   /** 正在给哪一位选房间 / 项目（弹窗） */
@@ -195,26 +196,49 @@ export function RoomArrangePage() {
         lines: [],
       });
     }
+    // 店主 2026-12-15（FJ35）：首选房满了推的能做的那间先不填，前台确认了才排进去
     setRows((list) =>
       list.map((r) => {
         const got = seats.get(r.id);
-        return got ? { ...r, ...roomPatch(got.room, false, true) } : r;
+        return got && !got.confirm ? { ...r, ...roomPatch(got.room, false, true) } : r;
       }),
     );
+    const confirm = rows.flatMap((r, i) => {
+      const got = seats.get(r.id);
+      return got?.confirm ? [{ rowId: r.id, room: got.room, line: `第 ${i + 1} 位 → ${roomName(got.room)}（${got.reason}）` }] : [];
+    });
     // 按房间写：哪几位进了哪一间、为什么
     const byRoom = new Map<string, { room: RoomCard; reason: string; who: number[] }>();
     rows.forEach((r, i) => {
       const got = seats.get(r.id);
-      if (!got) return;
+      if (!got || got.confirm) return;
       const cur = byRoom.get(got.room.key) ?? { room: got.room, reason: got.reason, who: [] };
       cur.who.push(i + 1);
       byRoom.set(got.room.key, cur);
     });
+    const placed = seats.size - confirm.length;
     setAutoNote({
-      tone: misses.length ? 'warning' : 'success',
-      title: seats.size === 0 ? `${misses.length} 位都没排上（一单都还没出）` : `自动排好 ${seats.size} 位${misses.length ? `，${misses.length} 位没排上` : ''}：看一眼不合适的点房间换（还没出单）`,
+      tone: misses.length || confirm.length ? 'warning' : 'success',
+      title:
+        placed === 0 && confirm.length === 0
+          ? `${misses.length} 位都没排上（一单都还没出）`
+          : `自动排好 ${placed} 位${confirm.length ? `，${confirm.length} 位首选房已满、等你确认` : ''}${misses.length ? `，${misses.length} 位没排上` : ''}：看一眼不合适的点房间换（还没出单）`,
       lines: [...[...byRoom.values()].map((x) => `第 ${x.who.join('、')} 位 → ${roomName(x.room)}（${x.reason}）`), ...misses.map((m) => `第 ${m.row} 位：${m.text}`)],
+      confirm,
     });
+  };
+  /** 首选房满了推的能做的那几间：前台确认了才填上（FJ35）；不确认的照旧空着，可以排队等首选房 */
+  const confirmAuto = () => {
+    const list = autoNote?.confirm ?? [];
+    setRows((rs) =>
+      rs.map((r) => {
+        const got = list.find((x) => x.rowId === r.id);
+        return got && r.roomKey === null ? { ...r, ...roomPatch(got.room, false, true) } : r;
+      }),
+    );
+    setAutoNote((n) =>
+      n ? { ...n, tone: 'success', title: `首选房已满的 ${list.length} 位已确认排进去：看一眼不合适的点房间换（还没出单）`, lines: [...n.lines, ...list.map((x) => x.line)], confirm: [] } : n,
+    );
   };
   /** 选房弹窗里的「自动排房」：与整批排的同一个结果，只填这一位 */
   const autoFor = (row: ArrangeRow, picks: RoomPick[]): RoomAuto => {
@@ -468,6 +492,18 @@ export function RoomArrangePage() {
                     <li key={x}>{x}</li>
                   ))}
                 </ul>
+              )}
+              {autoNote.confirm && autoNote.confirm.length > 0 && (
+                <div className="mt-2 space-y-1.5" data-testid="arrange-auto-confirm">
+                  <ul className="space-y-0.5 text-[13px]">
+                    {autoNote.confirm.map((x) => (
+                      <li key={x.rowId}>{x.line}</li>
+                    ))}
+                  </ul>
+                  <Button size="sm" onClick={confirmAuto} data-testid="arrange-auto-confirm-ok">
+                    确认排进去
+                  </Button>
+                </div>
               )}
             </Notice>
           )}

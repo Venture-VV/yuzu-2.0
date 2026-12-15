@@ -271,9 +271,18 @@ test('空间台账、业态规则', async ({ step }) => {
       isDefault: boolean;
       pending: boolean;
       section: string;
+      tab?: string;
       updatedBy: string | null;
     }[];
-    expect(catalog.find((x) => x.key === 'usage_rules.businessTypes')).toMatchObject({ group: 'floormap', isDefault: false, pending: true, section: 'spaces', updatedBy: '测试店主' });
+    // 店主 2026-12-15（FJ1，docs/ROOM_BILLING_1215.md 第 7 节）：开单即占用的设置从空间台账搬到「房间 → 规则」（开房与计费一组）
+    expect(catalog.find((x) => x.key === 'usage_rules.businessTypes')).toMatchObject({
+      group: 'floormap',
+      isDefault: false,
+      pending: true,
+      section: 'rooms',
+      tab: 'rules',
+      updatedBy: '测试店主',
+    });
     expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/usage-rules', { businessTypes: ['派对房', '宠物轰趴房', '娱乐室'] })).status).toBe(200);
     expect(await stateOf('X202')).toBe('vacant');
   });

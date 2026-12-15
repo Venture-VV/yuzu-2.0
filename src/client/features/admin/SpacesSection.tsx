@@ -1,6 +1,6 @@
 // 后台「空间台账」（飞书需求 RQ-004 第一段，v0.7.14，见 docs/SPACES.md）：楼层 → 区域 → 空间（房号就是空间编码）。
-// 客房房间在「客房 → 房间」里挂接空间。店主、店总可以改（与「客房」同一组权限）。
-// 店主 2026-12-11：「空间」页签删了（与「房态房型」重了）：空间在房态房型的树上看、改，台账总数在它上面（SpaceLedgerBar），设区域在「楼层与区域」。
+// 店主 2026-12-15（FJ1，docs/ROOM_BILLING_1215.md 第 2.1 节）：空间台账只管场地——楼层与区域（必须）、底图、实时位置；
+// 房型、房间、房态规则、导入搬到后台「房间」（旧地址 /admin/spaces/room-categories、room-rules、import 跳过去）。店主、店总可以改（与「房间」同一组权限）。
 // 店主 2026-12-14 瘦身（docs/SPACES.md 第 15 节，PENDING_DECISIONS KT1–KT7）：核对状态、别名面板、编码图原始标注、面积、旧模版导入、导出空间清单不再上页面，
 // 库里的字段与接口不动；「底图」（FloorplanCard）、「实时位置」（LocationsCard）照旧。
 
@@ -30,67 +30,50 @@ import { useToast } from '../../components/Toast';
 import { Badge, Button, Card, Field, Input, Notice, SectionTitle, Segmented, Select, Skeleton, Textarea } from '../../components/ui';
 import { useInvalidateSpaces, useSpaceLedger } from '../spaces/queries';
 import { AdminPage } from './AdminShell';
-import { RoomTypeImportCard } from './RoomTypeImportCard';
 import { FloorplanCard } from './FloorplanCard';
 import { LocationsCard, useInvalidateLocations } from './LocationsCard';
-import { RoomCategoriesCard } from './RoomCategoriesCard';
-import { RoomCenterRulesCard } from './RoomCenterRulesCard';
-import { HallZonesCard } from './HallZonesCard';
 import { useActiveSubTab } from '../../components/SubNav';
+import { Navigate, useParams } from 'react-router';
+import { ADMIN_SECTIONS } from '@shared/admin';
 
-type Tab = 'zones' | 'room-categories' | 'room-rules' | 'import' | 'plans' | 'locations';
+type Tab = 'zones' | 'plans' | 'locations';
 
 /**
- * 二级页签（8.0.17）：写进地址（/admin/spaces/plans）；清单在前，导入与工具在最后。
- * 店主 2026-12-11：「空间」页签与「房态房型」重了，删掉；台账总数、导出空间清单、新建空间、没核对的、停用的空间挪到「房态房型」上面（SpaceLedgerBar），
- * 给空间设区域挪到「楼层与区域」每个区域的「放空间」。旧地址 /admin/spaces/spaces 不认识，回到第一个页签「房态房型」
+ * 二级页签（8.0.17）：写进地址（/admin/spaces/plans）。店主 2026-12-15（FJ1）只留三个：楼层与区域（必须）、底图、实时位置。
+ * 搬走的页签跳到「房间」里的新位置；不认识的（2026-12-11 删掉的「空间」页签等）回到第一个页签
  */
 const SPACE_TABS = [
-  // 房态页按房型分页签（8.1.16，docs/ROOM_CENTER_V8115.md 第 7.4 节）；店主 2026-12-10「空间台账有点乱」：房型与规则分成两个页签
-  { key: 'room-categories', label: '房态房型' },
-  { key: 'room-rules', label: '房态规则' },
   { key: 'zones', label: '楼层与区域' },
   { key: 'plans', label: '底图' },
   { key: 'locations', label: '实时位置' },
-  { key: 'import', label: '导入' },
 ];
 
+/** 搬到后台「房间」的页签：旧地址跳到新位置 */
+const MOVED_SPACE_TABS: Record<string, string> = {
+  'room-categories': ADMIN_SECTIONS.rooms.path,
+  'room-rules': `${ADMIN_SECTIONS.rooms.path}/rules`,
+  import: `${ADMIN_SECTIONS.rooms.path}/import`,
+};
+
 export function SpacesSection() {
+  const { tab } = useParams();
+  if (tab && MOVED_SPACE_TABS[tab]) return <Navigate to={MOVED_SPACE_TABS[tab]} replace />;
   return (
-    <AdminPage section="spaces" wide tabs={SPACE_TABS} description="房型、房间、台位与房态规则，门店的楼层区域。">
+    <AdminPage section="spaces" wide tabs={SPACE_TABS} description="店里的楼层、区域、底图与实时位置；房型、房间、房价在「房间」。">
       <SpacesBody />
     </AdminPage>
   );
 }
 
 function SpacesBody() {
-  const tab = (useActiveSubTab() ?? 'room-categories') as Tab;
+  const tab = (useActiveSubTab() ?? 'zones') as Tab;
   const ledger = useSpaceLedger();
-  const invalidate = useInvalidateSpaces();
   const invalidateLocations = useInvalidateLocations();
   return (
     <div className="space-y-4">
-      {/* 导入与模拟刷卡的「结果待确认」：关掉对话框、刷新后在这里查回、按原内容重新提交或作废 */}
-      <ErpPendingPanel types={['space_import', 'location_report']} className="space-y-2" onFound={(op) => (op.type === 'location_report' ? invalidateLocations() : void invalidate())} />
-      {tab === 'room-categories' ? (
-        <RoomCategoriesCard />
-      ) : tab === 'room-rules' ? (
-        <>
-          <RoomCenterRulesCard />
-          <HallZonesCard />
-        </>
-      ) : tab === 'locations' ? (
-        <LocationsCard />
-      ) : tab === 'plans' ? (
-        <FloorplanCard />
-      ) : tab === 'import' ? (
-        // 《房间列表》《娱乐设备》、八列房型台账（docs/SPACES.md 第 13、14 节）；旧模版（空间清单、区域清单）店主 2026-12-14 去掉（KT5）
-        <RoomTypeImportCard />
-      ) : !ledger.data ? (
-        <Skeleton className="h-64" />
-      ) : (
-        <FloorsZonesCard ledger={ledger.data} />
-      )}
+      {/* 模拟刷卡的「结果待确认」：关掉对话框、刷新后在这里查回、按原内容重新提交或作废（导入的在「房间 → 导入导出」） */}
+      <ErpPendingPanel types={['location_report']} className="space-y-2" onFound={() => invalidateLocations()} />
+      {tab === 'locations' ? <LocationsCard /> : tab === 'plans' ? <FloorplanCard /> : !ledger.data ? <Skeleton className="h-64" /> : <FloorsZonesCard ledger={ledger.data} />}
     </div>
   );
 }
@@ -289,7 +272,7 @@ export function SpaceDialog({ target, ledger, onClose }: { target: Space | 'new'
             />
           )}
         </div>
-        {current?.room && <p className="text-[12.5px] text-ink-3">挂着客房房间「{current.room.roomNo}」：不能停用、不能改业态（先在「客房 → 房间」里取消挂接）。</p>}
+        {current?.room && <p className="text-[12.5px] text-ink-3">挂着客房房间「{current.room.roomNo}」：不能停用、不能改业态（先在「房间 → 客房」里取消挂接）。</p>}
         {problem && draft.code !== '' && <p className="text-[12.5px] text-clay">{problem}</p>}
         {error && <Notice tone="error" title={error} />}
       </div>

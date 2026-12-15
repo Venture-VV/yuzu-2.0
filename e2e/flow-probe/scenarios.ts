@@ -727,20 +727,20 @@ export const SCENARIOS: Scenario[] = [
   {
     id: 'C08',
     title: '配客房：开客房功能、建一个房型和一间房',
-    source: 'docs/ROOMS*.md；后台「客房」说明（房型与房价、房间）；飞书需求 Q17',
+    source: 'docs/ROOMS*.md；后台「房间 → 客房」说明（客房房型、客房房间；店主 2026-12-15 FJ1）；飞书需求 Q17',
     role: 'linlan',
     devices: ['d3'],
     run: async (c) => {
       const p = c.page;
-      await c.step('进「CRM 设置 → 客房」', async () => {
+      await c.step('进「CRM 设置 → 房间」', async () => {
         await openNav(p, 'CRM 设置');
-        await p.getByRole('link', { name: '客房', exact: true }).first().click();
+        await p.getByRole('link', { name: '房间', exact: true }).first().click();
       });
-      await c.step('点「房型与房价」', () =>
+      await c.step('点「客房」页签', () =>
         p
-          .getByRole('link', { name: '房型与房价' })
-          .or(p.getByRole('tab', { name: '房型与房价' }))
-          .or(p.getByRole('button', { name: '房型与房价' }))
+          .getByRole('link', { name: '客房', exact: true })
+          .or(p.getByRole('tab', { name: '客房', exact: true }))
+          .or(p.getByRole('button', { name: '客房', exact: true }))
           .first()
           .click(),
       );
@@ -766,12 +766,7 @@ export const SCENARIOS: Scenario[] = [
           .click();
         await d.waitFor({ state: 'hidden', timeout: 15_000 });
       });
-      await c.step('「房间」页签点「新建房间」，填房号、选房型、保存', async () => {
-        await p
-          .getByRole('link', { name: '房间', exact: true })
-          .or(p.getByRole('tab', { name: '房间', exact: true }))
-          .first()
-          .click();
+      await c.step('同一页签点「新建房间」，填房号、选房型、保存', async () => {
         await p.getByRole('button', { name: '新建房间' }).click();
         const d = p.getByRole('dialog');
         await d.getByLabel('房号').fill(`8${RUN.slice(-3)}`);
@@ -780,10 +775,10 @@ export const SCENARIOS: Scenario[] = [
         await d.getByRole('button', { name: '保存' }).click();
         await d.waitFor({ state: 'hidden', timeout: 15_000 });
       });
-      await c.step('「客房规则」里客房功能是开着的（关着就点「开启」）', async () => {
+      await c.step('「规则 → 客房」里客房功能是开着的（关着就点「开启」）', async () => {
         await p
-          .getByRole('link', { name: '客房规则' })
-          .or(p.getByRole('tab', { name: '客房规则' }))
+          .getByRole('link', { name: '规则', exact: true })
+          .or(p.getByRole('tab', { name: '规则', exact: true }))
           .first()
           .click();
         const on = p.getByRole('radiogroup', { name: '客房功能' }).getByRole('radio', { name: '开启' });
@@ -809,7 +804,7 @@ export const SCENARIOS: Scenario[] = [
         if (!seen)
           c.find(
             '不好懂',
-            '后台「客房 → 房间」新建的客房，前台「康美养生 → 客房」看不到（康美养生只列「空间台账」里的房间）；配置人员照客房页的说明建了房，前台却没有，不知道还要去「空间台账」再建一遍或挂接',
+            '后台「房间 → 客房」新建的客房，前台「康美养生 → 客房」看不到（康美养生只列「空间台账」里的房间）；配置人员照客房页的说明建了房，前台却没有，不知道还要去「空间台账」再建一遍或挂接',
             true,
           );
       });

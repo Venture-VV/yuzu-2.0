@@ -101,10 +101,10 @@ describe('项目对得上哪几类房', () => {
       expect(shownTypes([], [HEAD], choices, ROOMS).size).toBe(0);
     });
     await step('房型范围：没动过按项目（对不上为 null 不限）；勾了几类、项目对上其中一部分的先排那一部分', () => {
-      expect(autoTypeScope(null, HEAD, choices, ROOMS)).toEqual({ keys: new Set(['c2']), names: '头疗房', prefer: null, preferNames: '' });
+      expect(autoTypeScope(null, HEAD, choices, ROOMS)).toEqual({ keys: new Set(['c2']), names: '头疗房', prefer: null, preferNames: '', confirm: false });
       expect(autoTypeScope(null, TCM, choices, ROOMS)).toBeNull();
       expect(autoTypeScope([], HEAD, choices, ROOMS)).toBeNull();
-      expect(autoTypeScope(['c2', 'c3'], HEAD, choices, ROOMS)).toEqual({ keys: new Set(['c2', 'c3']), names: '头疗房、足浴房', prefer: new Set(['c2']), preferNames: '头疗房' });
+      expect(autoTypeScope(['c2', 'c3'], HEAD, choices, ROOMS)).toEqual({ keys: new Set(['c2', 'c3']), names: '头疗房、足浴房', prefer: new Set(['c2']), preferNames: '头疗房', confirm: false });
       // 勾的里面没有和项目对得上的：勾的都一样
       expect(autoTypeScope(['c1'], HEAD, choices, ROOMS)!.prefer).toBeNull();
     });

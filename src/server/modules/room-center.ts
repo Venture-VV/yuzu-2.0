@@ -108,8 +108,10 @@ import {
   departmentOfModule,
   isWormholeType,
   itemCategoriesOf,
+  itemPreferredOf,
   MAX_ITEM_CATEGORY_LENGTH,
   MAX_ROOM_ITEM_CATEGORIES,
+  MAX_ROOM_ITEM_CATEGORY_ROOMS,
   normalizeRoomCenterRules,
   ROOM_CENTER_RULES_KEY,
   ROOM_DEPARTMENTS,
@@ -197,6 +199,7 @@ export async function roomCategoriesAdmin(db: Db): Promise<RoomCategoriesAdmin> 
     leisureTypes: rules.leisure.businessTypes,
     tableTypes,
     itemCategories: rules.itemCategories,
+    itemPreferred: rules.itemPreferred,
     itemCategoryOptions: await itemCategoryOptions(db),
   };
 }
@@ -209,14 +212,62 @@ async function itemCategoryOptions(db: Db): Promise<string[]> {
   return rows.map((r) => r.category);
 }
 
-const ItemCategoriesInput = z.object({
-  /** 这个房型能做的项目分类；null = 不限（恢复升级前的样子），空 = 一样都不做 */
-  categories: z
+const categoryList = () =>
+  z
     .array(z.string().trim().min(1, '分类不能为空').max(MAX_ITEM_CATEGORY_LENGTH, `分类最长 ${MAX_ITEM_CATEGORY_LENGTH} 个字`))
     .max(MAX_ROOM_ITEM_CATEGORIES, `一个房型最多勾 ${MAX_ROOM_ITEM_CATEGORIES} 类`)
-    .transform((list) => [...new Set(list)])
-    .nullable(),
+    .transform((list) => [...new Set(list)]);
+
+const ItemCategoriesInput = z.object({
+  /** 这个房型能做的项目分类；null = 不限（恢复升级前的样子），空 = 一样都不做 */
+  categories: categoryList().nullable(),
 });
+
+/**
+ * 「房间 → 项目与房间」那张表（店主 2026-12-15 FJ24、FJ35）：一次存几个房型（一列一个）——能做的分类（null = 不限）与首选的分类。
+ * 只改送来的房型，别的房型照旧；首选的一定要能做
+ */
+const ItemMatrixInput = z.object({
+  types: z
+    .array(z.object({ categoryId: z.number().int().positive(), categories: categoryList().nullable(), preferred: categoryList() }))
+    .min(1, '没有要保存的房型')
+    .max(MAX_ROOM_ITEM_CATEGORY_ROOMS, `一次最多存 ${MAX_ROOM_ITEM_CATEGORY_ROOMS} 个房型`)
+    .refine((list) => new Set(list.map((t) => t.categoryId)).size === list.length, '同一个房型只能写一次'),
+});
+
+async function saveRoomItemMatrix(deps: Deps, raw: unknown, ctx: OpContext): Promise<RoomCategoriesAdmin> {
+  const { types } = parse(ItemMatrixInput, raw);
+  await saveRuleSetting(
+    deps.sql,
+    ROOM_CENTER_RULES_KEY,
+    loadRoomCenterRules,
+    async (before, tx) => {
+      const ids = types.map((t) => t.categoryId);
+      const found = await tx<{ id: number; name: string; source: RoomSource }[]>`
+        SELECT id, name, source FROM room_categories WHERE id IN ${tx(ids)} AND store_id = ${currentStoreId()} AND deleted_at IS NULL`;
+      const byId = new Map(found.map((c) => [Number(c.id), c]));
+      const allowed = { ...before.itemCategories };
+      const preferred = { ...before.itemPreferred };
+      for (const t of types) {
+        const c = byId.get(t.categoryId);
+        if (!c) throw notFound('有房型已经删了，请刷新');
+        const key = String(t.categoryId);
+        if ((t.categories !== null || t.preferred.length > 0) && c.source !== 'service' && c.source !== 'hall') {
+          throw unprocessable('ROOM_CATEGORY_NO_ITEMS', `「${c.name}」不是技师服务的房间、休息大厅，不设能做的项目`);
+        }
+        const off = t.categories === null ? [] : t.preferred.filter((p) => !t.categories!.includes(p));
+        if (off.length) throw unprocessable('PREFERRED_NOT_ALLOWED', `「${c.name}」首选的「${off.join('、')}」要先能做`);
+        if (t.categories === null) delete allowed[key];
+        else allowed[key] = t.categories;
+        if (t.preferred.length === 0) delete preferred[key];
+        else preferred[key] = t.preferred;
+      }
+      return normalizeRoomCenterRules({ ...before, itemCategories: allowed, itemPreferred: preferred });
+    },
+    ctx,
+  );
+  return roomCategoriesAdmin(deps.sql);
+}
 
 /**
  * 店主 2026-12-15 需求 4：房型能做哪几类康美项目（存在房态中心规则里，按房型编号）。只管以后新登记、加的项目，已经在做的不动；
@@ -724,6 +775,7 @@ export async function roomCenterBoard(deps: Deps, actor: Actor): Promise<RoomCen
       orders: sumOrders([...guests.map((g) => g.visitId), ...(usage ? [usage.visitId] : [])]),
       orderOutlets: switchesOf(sp.businessType, id, sp.roomCategoryId),
       itemCategories: itemCategoriesOf(rules, categoryKey === OTHER_CATEGORY_KEY ? null : Number(categoryKey.slice(1))),
+      preferredCategories: itemPreferredOf(rules, categoryKey === OTHER_CATEGORY_KEY ? null : Number(categoryKey.slice(1))),
     });
   }
   for (const r of hotel?.rooms ?? []) {
@@ -763,6 +815,7 @@ export async function roomCenterBoard(deps: Deps, actor: Actor): Promise<RoomCen
       orders: sumOrders(r.stay ? [r.stay.visitId] : []),
       orderOutlets: switchesOf(ROOM_BUSINESS_TYPE, null),
       itemCategories: null,
+      preferredCategories: [],
     });
   }
 
@@ -1380,6 +1433,7 @@ export function registerRoomCenterRoutes(app: FastifyInstance, deps: Deps) {
   app.post('/api/admin/room-categories/defaults', { preHandler: admin }, async (req) => createDefaultCategories(deps, ctxOf(req)));
   // 房间点单能力开关（8.2.37 第六项）：按房型批量设、单间覆盖；与房型的其他设置分开存，不动房型的版本号
   app.put('/api/admin/room-categories/:id/item-categories', { preHandler: guard('settings.manage') }, async (req) => saveRoomItemCategories(deps, parse(idParam, req.params).id, req.body, ctxOf(req)));
+  app.put('/api/admin/room-item-matrix', { preHandler: guard('settings.manage') }, async (req) => saveRoomItemMatrix(deps, req.body, ctxOf(req)));
   app.put('/api/admin/room-categories/:id/order-outlets', { preHandler: guard('settings.manage') }, async (req) =>
     saveOrderSwitches(deps, { categoryId: parse(idParam, req.params).id }, req.body, ctxOf(req)),
   );

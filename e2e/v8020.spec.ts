@@ -3,7 +3,7 @@
 //   · 用料与扣料（2026-12-13 起是 ERP 导航里单独的一项；之前在信息管理，再早在库存）：给一道菜设用料 → 出品完成 → 待扣料里看得到 → 「现在扣一次」开出耗用单；库存 → 成本看得到金额与理论毛利；
 //   · 采购 → 补货建议：顶上的自动补货一条，「现在跑一次」；
 //   · ERP → 布草洗涤：加品类 → 新增 → 送洗 → 收回（破损）→ 对账表有洗涤费；
-//   · 后台 → 客房 → 房型：填会员价、保存后还在；点餐页的找客人写着「手牌号或房号」。
+//   · 后台 → 房间 → 客房：填会员价、保存后还在；点餐页的找客人写着「手牌号或房号」。
 import { randomUUID } from 'node:crypto';
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 import { diningSlotOf } from '../src/shared/dining';
@@ -261,7 +261,7 @@ test.describe('8.0.20 进销存做深与客房', () => {
     const typeName = `验收房型${stamp}`.slice(0, 12);
     const made = await send<{ types: { id: number; name: string }[] }>(page.request, 'post', '/api/admin/rooms/types', { name: typeName, kind: 'daily', price: 30000 });
     const typeId = made.types.find((t) => t.name === typeName)!.id;
-    await page.goto('/admin/rooms/types');
+    await page.goto('/admin/rooms/hotel');
     const typeRow = page.getByTestId(`rooms-type-${typeName}`);
     await typeRow.getByRole('button').first().click();
     const prices = page.getByTestId('rooms-type-member-prices');

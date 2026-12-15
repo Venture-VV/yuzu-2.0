@@ -1,14 +1,14 @@
-// 后台「空间台账 → 房态房型」树状管理（店主 2026-12-10，docs/CRM_ROOM_FLOW.md 第 22 节）：板块 → 大类 → 房型 → 房间逐级查看、增删查改，
+// 后台「房间 → 房型与房价」树状管理（店主 2026-12-10，docs/CRM_ROOM_FLOW.md 第 22 节）：板块 → 大类 → 房型 → 房间逐级查看、增删查改，
 // 休闲娱乐下另有「台位 → 业态 → 台位」（PS5、台球、乒乓球……）。读还是 GET /api/admin/room-categories 与空间台账；这里是树上新加的几样写入：
 //   · 改房号：POST /api/admin/spaces/:id/recode —— 空间编码建好后原来不能改（032 的触发器），983 起只在这里放行；
 //     旧房号记成这间的「旧名」别名（搜得到），历史单据、钟单按空间编号关联、不回写；有客人在用照样能改，回一句提醒（与床位号同一个做法）；
-//     挂着客房房间的不在这里改（客房房号跟着空间编码，先在「客房 → 房间」取消挂接）。
+//     挂着客房房间的不在这里改（客房房号跟着空间编码，先在「房间 → 客房」取消挂接）。
 //   · 房间归哪个房型：PUT /api/admin/room-categories/spaces/:id/category —— 按房号直接指定（迁移 910 的 room_category_id），null 改回按业态归；
 //     来源与业态对不上的拒绝（技师服务类的房间只能归技师服务的房型……），台位不归房型。
 //   · 大类改名 / 解散：PUT /api/admin/room-categories/groups —— 一个大类里的几个房型一起改，带着看到的版本号，少了多了、刚被改过都拒绝。
 //   · 页签的先后（店主 2026-12-12）：PUT /api/admin/room-categories/order —— 房态页上拖好页签，按新的先后改这几个房型的「排序」（tabSortOrders），全店一样。
 //   · 哪些业态是台位：PUT /api/admin/room-categories/table-types —— 写进「开单即占用」规则的 leisureTypes（休闲娱乐页「台位」只列这些），
-//     不在开单即占用里的顺手加进去（计费照旧在「客房 → 派对房等」里设）；还在房型里的业态不能设成台位（一种业态只能是房间或台位）。
+//     不在开单即占用里的顺手加进去（计费照旧在「房间 → 规则 → 派对房等」里设）；还在房型里的业态不能设成台位（一种业态只能是房间或台位）。
 // 加锁（docs/LOCKING.md 第 5 节）：改房号 台账锁 → 空间一行；归房型 台账锁 → 房型锁 → 空间一行；大类、页签先后 房型锁 → 那几个房型（id 升序）；
 // 台位业态 规则锁 → 房型锁（只读核对房型与直接指定的房间）。
 
@@ -58,7 +58,7 @@ export async function recodeSpace(deps: Deps, id: number, raw: unknown, ctx: OpC
     if (input.code === cur.code) throw unprocessable('SPACE_CODE_SAME', `房号已经是 ${cur.code}，不用改`);
     const [room] = await tx<{ roomNo: string }[]>`SELECT room_no FROM rooms WHERE space_id = ${id}`;
     if (cur.businessType === ROOM_BUSINESS_TYPE || room) {
-      throw conflict('SPACE_HAS_ROOM', `${cur.code} 是客房${room ? `（挂着房间「${room.roomNo}」）` : ''}：客房的房号跟着「客房 → 房间」的挂接走，不在这里改`);
+      throw conflict('SPACE_HAS_ROOM', `${cur.code} 是客房${room ? `（挂着房间「${room.roomNo}」）` : ''}：客房的房号跟着「房间 → 客房」的挂接走，不在这里改`);
     }
     const [dup] = await tx<{ active: boolean; businessType: string }[]>`SELECT active, business_type FROM spaces WHERE store_id = ${store} AND code = ${input.code} AND id <> ${id}`;
     if (dup) throw conflict('SPACE_CODE_TAKEN', `房号 ${input.code} 已经是另一间「${dup.businessType}」的${dup.active ? '' : '（已停用）'}：换一个，或先把那一间改成别的房号`);
@@ -117,7 +117,7 @@ export async function assignSpaceCategory(deps: Deps, spaceId: number, raw: unkn
     if (!sp) throw notFound('房间不存在，请刷新');
     if (sp.version !== input.version) throw staleSpace(sp.code);
     if (!sp.active) throw conflict('SPACE_INACTIVE', `房间 ${sp.code} 已停用：先启用再改房型`);
-    if (sp.businessType === ROOM_BUSINESS_TYPE) throw unprocessable('SPACE_IS_HOTEL', '客房按「客房 → 房间」里的房型算，不在这里改');
+    if (sp.businessType === ROOM_BUSINESS_TYPE) throw unprocessable('SPACE_IS_HOTEL', '客房按「房间 → 客房」里的房型算，不在这里改');
     const tables = (await loadUsageRules(tx)).leisureTypes ?? [];
     if (tables.includes(sp.businessType)) {
       throw unprocessable('SPACE_IS_TABLE', `${sp.code} 是台位（${sp.businessType}），不归房型；要当房间用，先在「台位」里把「${sp.businessType}」去掉`);
@@ -271,7 +271,7 @@ export async function saveTableTypes(deps: Deps, raw: unknown, ctx: OpContext): 
       );
       const businessTypes = [...cur.businessTypes];
       for (const t of types) if (!businessTypes.includes(t)) businessTypes.push(t);
-      if (businessTypes.length > 20) throw conflict('USAGE_TYPES_FULL', '开单即占用的业态最多 20 个，请先到「客房 → 客房规则」去掉不用的');
+      if (businessTypes.length > 20) throw conflict('USAGE_TYPES_FULL', '开单即占用的业态最多 20 个，请先到「房间 → 规则」去掉不用的');
       return { businessTypes, pricing: cur.pricing, ...(types.length ? { leisureTypes: types } : {}) };
     },
     ctx,

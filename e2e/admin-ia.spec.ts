@@ -145,15 +145,15 @@ test.describe('8.0.17 后台的信息架构', () => {
     // 菜单配置第 1 批（店主 2026-12-10，docs/MENU_CONFIG.md）：「餐饮规则」「档口与出品」合成「餐饮设置」，前台的「菜品管理」搬进来
     // 包房菜品管理（店主 2026-12-12 Word《餐饮菜单、包房套餐功能开发需求》第 3 条，docs/DINING_ROOM_SETS.md 第 4 节）
     await tabs('/admin/dining', ['餐饮设置', '菜品管理', '包房菜品管理', '桌台']);
-    await tabs('/admin/rooms', ['客房规则', '房型与房价', '房间', '渠道']);
+    // 店主 2026-12-15（FJ1，docs/ROOM_BILLING_1215.md 第 2 节）：「客房」改名「房间」，所有房间的配置收在这里；空间台账只管场地
+    await tabs('/admin/rooms', ['房型与房价', '项目与房间', '规则', '客房', '休息大厅', '渠道', '导入导出']);
     // 12.08 第 3 批：「技师项目正式表」（正式表核对与分类快捷键）排在全品类价目表后面
     await tabs('/admin/catalog', ['消费项目', '全品类价目表', '技师项目正式表', '门票', '畅玩券', '充值套餐']);
     await tabs('/admin/devices', ['设备登记表', '打印任务与设备事件', '按采购清单导入']);
     await tabs('/admin/opening', ['会员余额期初', '旧系统逐笔流水']);
     // 8.0.19：批量发券、无记名券挪到门店「会员工作台 → 发券」（e2e/store-entries.spec.ts）
     await tabs('/admin/coupons', ['发券规则', '券模板', '统计', '使用率', '发放台账']);
-    // 店主 2026-12-11：「空间」页签与房态房型重了，删掉；房态房型排第一个
-    await tabs('/admin/spaces', ['房态房型', '房态规则', '楼层与区域', '底图', '实时位置', '导入']);
+    await tabs('/admin/spaces', ['楼层与区域', '底图', '实时位置']);
     // 菜品理顺第 2 批（店主 2026-12-13）：「菜品图文」取消，图文在「餐饮 → 菜品管理」改
     await tabs('/admin/emenu', ['设置', '菜单', /^分类与版面（\d+）$/, '菜品图文']);
   });
@@ -213,6 +213,17 @@ test.describe('8.0.17 后台的信息架构', () => {
     // 深链接：直接打开某个页签
     await page.goto('/admin/spaces/plans');
     await expect(page.getByTestId('subnav-plans')).toHaveAttribute('aria-current', 'page');
+    // 空间台账搬走的页签（店主 2026-12-15 FJ1）跳到「房间」里的新位置；客房原来的「房间」页签到「客房」
+    for (const [from, to, sub] of [
+      ['/admin/spaces/room-categories', /\/admin\/rooms$/, 'types'],
+      ['/admin/spaces/room-rules', /\/admin\/rooms\/rules$/, 'rules'],
+      ['/admin/spaces/import', /\/admin\/rooms\/import$/, 'import'],
+      ['/admin/rooms/rooms', /\/admin\/rooms\/hotel$/, 'hotel'],
+    ] as const) {
+      await page.goto(from);
+      await expect(page).toHaveURL(to);
+      await expect(page.getByTestId(`subnav-${sub}`)).toHaveAttribute('aria-current', 'page');
+    }
     await page.goto('/admin/emenu/pages');
     await expect(page.getByTestId('subnav-pages')).toHaveAttribute('aria-current', 'page');
     // 「菜品图文」搬回 Design → 电子菜单（店主 2026-12-14 MU3，docs/EMENU_MENUS.md 第 5 节）：地址不再跳到菜品管理
@@ -229,8 +240,8 @@ test.describe('8.0.17 后台的信息架构', () => {
     await expect(page.getByRole('navigation', { name: '后台分区' })).toBeVisible();
     await expect(page.getByTestId('admin-tab-devices')).toBeAttached();
     await expect(page.getByTestId('subnav')).toBeVisible();
-    await page.getByTestId('subnav-import').click();
-    await expect(page).toHaveURL(/\/admin\/spaces\/import$/);
+    await page.getByTestId('subnav-locations').click();
+    await expect(page).toHaveURL(/\/admin\/spaces\/locations$/);
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(overflow).toBeLessThanOrEqual(1);
   });

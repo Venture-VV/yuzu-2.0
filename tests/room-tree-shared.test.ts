@@ -83,6 +83,7 @@ const admin: RoomCategoriesAdmin = {
   leisureTypes: ['派对房'],
   tableTypes: ['台球', '足球'],
   itemCategories: {},
+  itemPreferred: {},
   itemCategoryOptions: [],
 };
 
@@ -101,7 +102,7 @@ test('buildRoomTree', async ({ step }) => {
       '      space:13 0',
       '  cat:3 1',
       '    space:14 0',
-      // 客房的房间在「客房 → 房间」，这里不列
+      // 客房的房间在「房间 → 客房」，这里不列
       '  cat:5 3',
       'dept:leisure 3',
       '  cat:4 1',
