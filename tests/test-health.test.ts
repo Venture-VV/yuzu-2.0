@@ -82,3 +82,22 @@ describe('测试体检', () => {
     expect(r.untimed).toEqual(['e2e/new.spec.ts']);
   });
 });
+
+it('不重算免库文件与退役文件的次数或用时，旧记录只进清理清单', () => {
+  const r = h.healthReport({
+    tests: ['tests/unit-v843.test.ts', 'tests/db.test.ts'],
+    unit: ['tests/unit-v843.test.ts'],
+    specs: ['e2e/ui.spec.ts'],
+    timings: {
+      vitest: { 'tests/unit-v843.test.ts': 80, 'tests/db.test.ts': 8, 'tests/removed.test.ts': 50 },
+      e2e: { '门店电脑|e2e/ui.spec.ts': 18, '手机|e2e/gone.spec.ts': 11 },
+    },
+    today: '2026-12-15',
+  });
+  expect(r.unit.files).toBe(1);
+  expect(r.integration).toEqual({ files: 1, seconds: 8, slowest: [{ file: 'tests/db.test.ts', seconds: 8 }] });
+  expect(r.e2e.seconds).toBe(18);
+  expect(r.versioned.seconds).toBe(0);
+  expect(r.staleTimings).toEqual(['tests/unit-v843.test.ts', 'tests/removed.test.ts', 'e2e/gone.spec.ts']);
+  expect(h.describeHealth(r)).toContain('集成 1 个');
+});

@@ -61,19 +61,22 @@ export function healthReport({ tests, specs, unit = [], optIn = [], timings, mar
       .slice(0, TOP)
       .map(([file, seconds]) => ({ file, seconds: Math.round(seconds) }));
   const base = (f) => f.split('/').pop();
-  const testSet = new Set(tests);
   const specSet = new Set(specs);
   const unitSet = new Set(unit);
+  const database = new Set(tests.filter((file) => !unitSet.has(file)));
+  const active = (table, files) => Object.fromEntries(Object.entries(table).filter(([file]) => files.has(file)));
+  const dbTimes = active(timings.vitest, database);
+  const browserTimes = active(e2eByFile, specSet);
   const optInSet = new Set(optIn);
   const versioned = [...tests, ...specs].filter((f) => VERSIONED.test(base(f)));
-  const versionedSeconds = Math.round(versioned.reduce((a, f) => a + (timings.vitest[f] ?? 0) + (e2eByFile[f] ?? 0), 0));
+  const versionedSeconds = Math.round(versioned.reduce((a, f) => a + (dbTimes[f] ?? 0) + (browserTimes[f] ?? 0), 0));
   const focus = Object.entries(markers).map(([file, m]) => ({ file, ...m, expired: m.due < today }));
   return {
-    integration: { files: tests.length, seconds: sum(timings.vitest), slowest: top(timings.vitest) },
-    e2e: { files: specs.length, seconds: sum(e2eByFile), slowest: top(e2eByFile) },
-    staleTimings: [...Object.keys(timings.vitest).filter((f) => !testSet.has(f)), ...Object.keys(e2eByFile).filter((f) => !specSet.has(f))],
+    integration: { files: database.size, seconds: sum(dbTimes), slowest: top(dbTimes) },
+    e2e: { files: specs.length, seconds: sum(browserTimes), slowest: top(browserTimes) },
+    staleTimings: [...Object.keys(timings.vitest).filter((f) => !database.has(f)), ...Object.keys(e2eByFile).filter((f) => !specSet.has(f))],
     unit: { files: unit.length },
-    untimed: [...tests.filter((f) => !unitSet.has(f) && !(f in timings.vitest)), ...specs.filter((f) => !optInSet.has(f) && !(f in e2eByFile))],
+    untimed: [...[...database].filter((f) => !(f in timings.vitest)), ...specs.filter((f) => !optInSet.has(f) && !(f in e2eByFile))],
     focus: { active: focus.filter((f) => !f.expired), expired: focus.filter((f) => f.expired) },
     versioned: { files: versioned.length, seconds: versionedSeconds, list: versioned },
   };
@@ -82,7 +85,7 @@ export function healthReport({ tests, specs, unit = [], optIn = [], timings, mar
 export function describeHealth(r) {
   const lines = [];
   lines.push(
-    `用例文件 ${r.integration.files} 个（其中秒级 ${r.unit.files} 个不要数据库、不记用时），上次全量约 ${r.integration.seconds} 秒（单进程合计）；浏览器验收 ${r.e2e.files} 个文件、约 ${r.e2e.seconds} 秒`,
+    `用例文件共 ${r.integration.files + r.unit.files} 个，免库 ${r.unit.files} 个，集成 ${r.integration.files} 个。浏览器验收另有 ${r.e2e.files} 个文件。已记录的用时合计为集成 ${r.integration.seconds} 秒、浏览器 ${r.e2e.seconds} 秒（按文件累加，未扣并行时间）`,
   );
   lines.push(`最慢的集成测试：${r.integration.slowest.map((x) => `${x.file.replace('tests/', '')} ${x.seconds}s`).join('、')}`);
   lines.push(`最慢的浏览器用例：${r.e2e.slowest.map((x) => `${x.file.replace('e2e/', '')} ${x.seconds}s`).join('、')}`);
@@ -92,7 +95,7 @@ export function describeHealth(r) {
     for (const f of r.focus.expired) lines.push(`  · ${f.file}：${f.what}（到期 ${f.due}${f.source ? `，${f.source}` : ''}）`);
   }
   if (r.focus.active.length) lines.push(`重点观察中 ${r.focus.active.length} 个：${r.focus.active.map((f) => `${f.file.split('/').pop()}（${f.due}）`).join('、')}`);
-  if (r.staleTimings.length) lines.push(`用时表里已经没有的文件 ${r.staleTimings.length} 个（更新用时表，docs/TESTING.md 第 6.7 节）`);
+  if (r.staleTimings.length) lines.push(`应移除的旧用时记录 ${r.staleTimings.length} 个（更新用时表，docs/TESTING.md 第 6.7 节）`);
   if (r.untimed.length) lines.push(`没有用时记录的新文件 ${r.untimed.length} 个（分组时按中位数估）`);
   return lines.join('\n');
 }
