@@ -24,30 +24,34 @@ public class BootReceiver extends BroadcastReceiver {
 
     @Override
     public void onReceive(Context context, Intent intent) {
-        if (intent == null || !Intent.ACTION_BOOT_COMPLETED.equals(intent.getAction())) {
+        if (context == null || intent == null || !Intent.ACTION_BOOT_COMPLETED.equals(intent.getAction())) {
             return;
         }
-        TerminalConfig cfg = new TerminalConfig(context);
-        if (!cfg.isAutoBootEnabled()) {
-            return;
-        }
-
-        Intent launch = new Intent(context, MainActivity.class);
-        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-
-        boolean canBackgroundLaunch = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q
-                || Settings.canDrawOverlays(context);
-
-        if (canBackgroundLaunch) {
-            try {
-                context.startActivity(launch);
+        try {
+            TerminalConfig cfg = new TerminalConfig(context);
+            if (!cfg.isAutoBootEnabled()) {
                 return;
-            } catch (Throwable ignored) {
-                // 失败则降级到通知入口
             }
-        }
 
-        postLaunchNotification(context, launch);
+            Intent launch = new Intent(context, MainActivity.class);
+            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+
+            boolean canBackgroundLaunch = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q
+                    || Settings.canDrawOverlays(context);
+
+            if (canBackgroundLaunch) {
+                try {
+                    context.startActivity(launch);
+                    return;
+                } catch (Throwable ignored) {
+                    // 失败则降级到通知入口
+                }
+            }
+
+            postLaunchNotification(context, launch);
+        } catch (Throwable ignored) {
+            // 开机广播兜底，防止异常触发系统异常弹窗
+        }
     }
 
     private void postLaunchNotification(Context context, Intent launchIntent) {
@@ -76,7 +80,7 @@ public class BootReceiver extends BroadcastReceiver {
                 : new Notification.Builder(context);
 
         Notification notification = builder
-                .setSmallIcon(R.drawable.ic_launcher)
+                .setSmallIcon(R.drawable.ic_stat_yuzu)
                 .setContentTitle("柚子包房终端已就绪")
                 .setContentText("点击打开包房终端（可在外壳设置中配置开机直进）")
                 .setContentIntent(pi)
