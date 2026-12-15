@@ -8,7 +8,7 @@ import type { CheckoutPreview } from '@shared/checkout';
 import type { VisitDetail } from '@shared/frontdesk';
 import { formatYuan } from '@shared/money';
 import { OVERNIGHT_WAIVE_LABEL, overnightText } from '@shared/room-overnight';
-import { useSession } from '../../lib/session';
+import { useCan, useSession } from '../../lib/session';
 import { cn } from '../../lib/utils';
 import { Button, Notice } from '../../components/ui';
 import { PendingPanel, useFrontdeskOp } from '../frontdesk/pending';
@@ -18,6 +18,8 @@ type PendingFee = CheckoutPreview['visits'][number]['roomFees'][number];
 
 export function RoomFeeWaive({ fee, payIds, tagCode, disabled }: { fee: PendingFee; payIds: readonly number[]; tagCode: string; disabled: boolean }) {
   const session = useSession();
+  // 与明细里的「免房费」同一个权限（服务端 frontdesk.checkout 拦）：没有的只看提示、不给按钮
+  const canWaive = useCan()('frontdesk.checkout');
   const refresh = useRefreshFrontdesk();
   const op = useFrontdeskOp<VisitDetail>({ type: 'line_discount', visitId: payIds[0] ?? null, staffName: session.staff.displayName, pick: (found) => ('visit' in found ? found.visit : null) });
   const night = fee.overnight;
@@ -37,7 +39,7 @@ export function RoomFeeWaive({ fee, payIds, tagCode, disabled }: { fee: PendingF
     <div className="mt-0.5 space-y-1 pl-3" data-testid={`receipt-room-fee-overnight-${registrationId}`}>
       <div className="flex flex-wrap items-center gap-2">
         <span className={cn('text-[12px]', night.reached ? 'text-pine' : 'text-ink-3')}>{overnightText(night)}</span>
-        {night.reached && (
+        {night.reached && canWaive && (
           <Button size="sm" variant="secondary" onClick={() => void send()} disabled={disabled || op.busy || op.locked} data-testid={`receipt-room-fee-waive-${registrationId}`}>
             {op.busy ? '正在免…' : OVERNIGHT_WAIVE_LABEL}
           </Button>

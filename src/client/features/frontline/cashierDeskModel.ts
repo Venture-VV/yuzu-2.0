@@ -467,5 +467,6 @@ export function depositBlock(canOperate: boolean, shift: { required: boolean; lo
  */
 export function lineOpBlock(kind: 'free' | 'rate' | 'price' | 'void' | 'restore' | 'waive', o: { dining: boolean; fixable: boolean; canDiscount: boolean; selfMinutes: number }): string | null {
   if (kind === 'void') return o.dining || o.fixable ? null : `超过 ${o.selfMinutes} 分钟或不是你登记的：要有「前台更正」权限的值班经理退`;
-  return o.canDiscount ? null : '这个账号没有结账权限，不能赠送、打折、改价：请值班经理处理';
+  if (o.canDiscount) return null;
+  return kind === 'waive' ? '这个账号没有结账权限，不能免房费：请值班经理处理' : '这个账号没有结账权限，不能赠送、打折、改价：请值班经理处理';
 }
