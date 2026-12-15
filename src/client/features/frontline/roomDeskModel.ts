@@ -236,6 +236,15 @@ export async function askTier(kit: ReturnType<typeof useAsk>, item: ServiceItem,
   return prices.find((p) => p.tier === v)?.tier ?? prices[0]!.tier;
 }
 
+/** 维修预计多久修好的五档（照 demo；房态与休闲娱乐的台位共用） */
+export const REPAIR_CHOICES: readonly { label: string; hours: number }[] = [
+  { label: '1 小时', hours: 1 },
+  { label: '2 小时', hours: 2 },
+  { label: '4 小时', hours: 4 },
+  { label: '明天这个时候', hours: 24 },
+  { label: '3 天', hours: 72 },
+];
+
 /**
  * 选填的一句说明、备注（照柚子旧版对话框里选填的「说明」「备注」框，最多 MAX_ROOM_NOTE 个字）：空着回车 = 不写；Esc 为 null（不做了）。
  * 写长了再问一遍（旧版的框打不进去更多的字）

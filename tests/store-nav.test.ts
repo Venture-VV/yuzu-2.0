@@ -110,9 +110,11 @@ describe('主导航的业务域', () => {
     for (const perm of ['room.housekeep', 'technician.dispatch', 'frontdesk.checkout', 'dining.orderWater', 'dining.orderFruit', 'room.operate'] as Permission[]) {
       expect(storePageDenied('/crm/leisure/rooms', canOf([perm])), perm).toBe(false);
     }
-    // 开单页照旧只认开单权限；看不了房态的岗位两页都进不去
-    expect(storePageDenied('/crm/leisure', canOf(['room.housekeep']))).toBe(true);
+    // 台位页：开单的进得去；店主 2026-12-15 起只能打扫的也进得去（收拾、报修台位），侧栏上照旧只有「房间」那一个；看不了房态的岗位两页都进不去
+    expect(storePageDenied('/crm/leisure', canOf(['room.housekeep']))).toBe(false);
     expect(storePageDenied('/crm/leisure', canOf(['room.operate']))).toBe(false);
+    expect(storePageDenied('/crm/leisure', canOf(['technician.dispatch']))).toBe(true);
+    expect(visibleStoreNav(canOf(['room.housekeep']), session({ permissions: ['room.housekeep'] })).flatMap((d) => d.items.map((i) => i.to))).not.toContain('/crm/leisure');
     expect(storePageDenied('/crm/leisure/rooms', canOf(['member.read']))).toBe(true);
     // 看得到的入口都进得去：每个岗位导航里的每一项，按门店外壳的准入都放行（不只看导航显示不显示）
     const roles: Permission[][] = [

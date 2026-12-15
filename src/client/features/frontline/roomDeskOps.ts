@@ -51,6 +51,7 @@ import {
   minutesSince,
   openSessionsOf,
   priceFor,
+  REPAIR_CHOICES,
   roomName,
   rotationQueue,
   techLabel,
@@ -100,15 +101,6 @@ export interface RoomOpsCtx {
   /** 客房的改房态（roomDeskHotel.ts：照柚子旧版客房的改房态框，R-19）；ft、右键、F11 维修遇到客房走它 */
   hotelState: (r: Room, to?: 'maintenance', how?: 'ask' | 'menu') => Promise<void>;
 }
-
-/** 维修预计多久修好的五档（照 demo） */
-const REPAIR_CHOICES: { label: string; hours: number }[] = [
-  { label: '1 小时', hours: 1 },
-  { label: '2 小时', hours: 2 },
-  { label: '4 小时', hours: 4 },
-  { label: '明天这个时候', hours: 24 },
-  { label: '3 天', hours: 72 },
-];
 
 export function useRoomOps(c: RoomOpsCtx) {
   const { kit, no, fail, say } = c;

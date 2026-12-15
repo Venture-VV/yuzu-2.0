@@ -27,10 +27,14 @@ const SPACES_CSV = [
   'L3,K,K702,SPA,1,合成单人甲,,合成 K702,',
   'L3,K,K703,SPA,1,合成单人乙,,合成 K703,',
   'L2,W,W701,虫洞,1,合成虫洞一号,,合成 W701,',
+  'L2,T,T701,台球,4,合成台球一号,,合成 T701,',
 ].join('\r\n');
 
 const board = async () => (await api(ctx.app, ctx.clerk, 'GET', '/api/room-center')).body as RoomCenterBoard;
-const room = async (code: string) => (await board()).rooms.find((r) => r.code === code)!;
+const room = async (code: string) => {
+  const b = await board();
+  return (b.rooms.find((r) => r.code === code) ?? b.tables.find((r) => r.code === code))!;
+};
 const on = (code: string, action: string) => `/api/room-center/rooms/${spaceId[code]}/${action}`;
 const act = async (code: string, action: string, body: Record<string, unknown> = {}) =>
   api(ctx.app, ctx.clerk, 'POST', on(code, action), { clientKey: randomUUID(), expectedVersion: (await room(code)).version, ...body });
@@ -87,6 +91,10 @@ beforeAll(async () => {
   }
   // 技师到房核对手牌（默认开）与这里无关，关掉；「待查」打开（helpers 里关着）
   await rules({ tagCheck: false, inspectStep: true });
+  // 店主 2026-12-15：台球设成开单即占用、选进台位（休闲娱乐页的台位，不在房态页上）
+  const usage = (await api(ctx.app, ctx.owner, 'GET', '/api/admin/usage-rules')).body as { businessTypes: string[] };
+  const u = await api(ctx.app, ctx.owner, 'PUT', '/api/admin/usage-rules', { ...usage, businessTypes: [...new Set([...usage.businessTypes, '台球'])], leisureTypes: ['台球'] });
+  expect(u.status, JSON.stringify(u.body)).toBe(200);
 });
 afterAll(async () => ctx?.close());
 
@@ -163,6 +171,22 @@ describe('待清 → 待查 → 空闲（店主 2026-12-14）', () => {
     expect((await room('K703')).status).toBe('free');
     await rules({ inspectStep: true });
   });
+
+  it('台位（店主 2026-12-15）：在台位页收拾，清洁完成直接空闲、不走待查；标待清、维修、恢复照房态的接口', async () => {
+    const b = await board();
+    expect(b.inspectStep).toBe(true);
+    expect(b.tables.map((t) => t.code)).toContain('T701');
+    expect(b.rooms.map((r) => r.code)).not.toContain('T701');
+    await dirty('T701');
+    await ok('T701', 'cleaned');
+    expect((await room('T701')).status).toBe('free');
+    const h = JSON.stringify((await api(ctx.app, ctx.clerk, 'GET', on('T701', 'history'))).body as RoomHistory);
+    expect(h).not.toContain('转待查');
+    await ok('T701', 'maintenance', { reason: '台呢破了', expectedAt: new Date(Date.now() + 3_600_000).toISOString() });
+    expect((await room('T701')).status).toBe('maintenance');
+    await ok('T701', 'restore', { note: '' });
+    expect((await room('T701')).status).toBe('free');
+  });
 });
 
 describe('清房员、查房员两套（店主 2026-12-14）', () => {
@@ -228,6 +252,17 @@ describe('清房员、查房员两套（店主 2026-12-14）', () => {
         ['一键分配 · 查房', '已完成'],
       ]),
     );
+  });
+
+  it('台位不进一键分配（店主 2026-12-15）：待清的台位不派清房员，清房员的单子上也没有它', async () => {
+    await setRoster('clean', [who['km-qing']!]);
+    await dirty('T701');
+    const a = await auto('clean');
+    expect(a.status, JSON.stringify(a.body)).toBe(200);
+    expect(await tasksOf('T701')).toEqual([]);
+    expect((await room('T701')).cleanTask).toBeNull();
+    await ok('T701', 'cleaned');
+    expect((await room('T701')).status).toBe('free');
   });
 
   it('查房没过标回待清：手上的查房那一条收掉（没查就结束），再派清房员', async () => {

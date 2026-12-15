@@ -164,7 +164,9 @@ const STORE_NAV: StoreNavDomain[] = [
       // 休闲娱乐（8.2.20，docs/V82220_LEISURE.md）：网吧、桌球按台位刷手牌计时；有开单权限的岗位都有入口
       // 第二份文档需求 3：休闲娱乐板块（轰趴房、电竞房这些房间在页头「房间」，/crm/leisure/rooms）；没有开单权限、只看房态或打扫的岗位直接进「房间」
       // （两个入口谁看得到互斥，这一组侧栏上总是一个链接）
-      { to: '/crm/leisure', label: '休闲娱乐', icon: Gamepad2, perm: 'room.operate' },
+      // 店主 2026-12-15：台位页里收拾、报修台位（清洁完成、维修……）照房态要「客房打扫、维修」，只能打扫的岗位也进得去（从「房间」页头的「台位」过来）；
+      // 侧栏照旧只给有开单权限的显示这一个（when），打扫的岗位侧栏上是「房间」那一个
+      { to: '/crm/leisure', label: '休闲娱乐', icon: Gamepad2, perm: ['room.operate', 'room.housekeep'], when: (s) => s.permissions.includes('room.operate') },
       {
         to: '/crm/leisure/rooms',
         label: '休闲娱乐',
