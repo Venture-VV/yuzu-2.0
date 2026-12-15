@@ -236,7 +236,7 @@ async function pickOption(page: Page, text: string) {
 }
 
 test.describe('前端线 · 吧台（新版）', () => {
-  test('新地址能打开：两栏、右栏、一排键、页头回旧版、在餐饮页签行里；对不上的有提示；没选中按 F7 提示先选', async ({ page }) => {
+  test('新地址能打开：两栏、右栏、一排键、页头没有旧版取餐叫号、在餐饮页签行里；对不上的有提示；没选中按 F7 提示先选', async ({ page }) => {
     await login(page, 'linlan');
     await page.goto(NEW_URL);
     await expect(page.getByTestId('bar-desk')).toBeVisible();
