@@ -2,7 +2,7 @@
  * 泡池一级界面「项目面板」（门店 2026-12-14《泡池系统点单逻辑优化详细需求》，docs/FRONTLINE_POOL.md 第 8 节）：
  * 技师不会拼音，取消输项目首字母；进泡池先看到全部能下的项目，按分类排好，点一下就选上，再到二级的男汤 / 女汤（原页面）刷手牌、选技师、派钟。
  * 只管显示；选了哪一项由页面（PoolDeskPage）的 pickItem 接着走。
- *   · 分类：价目表的分类（没有的用项目自己的分类），「泡池」在前；只有一类时不显示页签；
+ *   · 只列「助浴」（店主 2026-12-15，poolMenu）；分段照价目表的分类（没有的用项目自己的分类），只有一类时不显示页签；
  *   · 一项一个价（或价格跟技师等级走）的：整块是一个按钮；几档价、价格不跟技师等级的：每一档一个按钮，点哪档就是哪档（不再另问）；
  *   · 只限女宾 / 男宾的标出来，选了就直接到那一边。
  */
@@ -30,7 +30,7 @@ export function PoolMenu({
   tierByGrade,
   onPick,
 }: {
-  /** 项目面板列的项目（poolMenu：在用、需要技师，「泡池」分类在前） */
+  /** 项目面板列的项目（poolMenu：在用、需要技师、「助浴」分类的） */
   items: ServiceItem[];
   state: 'loading' | 'error' | 'ready';
   onRetry: () => void;
@@ -49,8 +49,8 @@ export function PoolMenu({
   if (state === 'loading') return <Skeleton className="h-48" />;
   if (!items.length)
     return (
-      <Notice tone="info" title="价目表里还没有能派钟的项目" data-testid="pool-menu-empty">
-        在价目表把泡池的项目（搓背、盐浴、牛奶浴……）勾上「需要技师」，这里就能点选；「泡池」分类的排在最前面。
+      <Notice tone="info" title="价目表里还没有能派钟的助浴项目" data-testid="pool-menu-empty">
+        泡池这里只列「助浴」分类的项目：在价目表把搓澡、泡泡浴、身体护理这些放进「助浴」分类、勾上「需要技师」，这里就能点选。SPA、足疗、头疗等别的项目在钟房、康美养生下单。
       </Notice>
     );
 
