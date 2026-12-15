@@ -120,6 +120,16 @@ function textStyle(n: Extract<StudioNode, { type: 'text' | 'button' | 'field' }>
   };
 }
 
+/**
+ * 宽高跟着字的文本框（2026-12-15《工作台优化需求》第 2 条，docs/EMENU_STUDIO_1215.md 第 3 节；自动排列里的不算）：
+ * 编辑器按中文量出字占多大、存回框的宽高；这里不裁字——另一种语言长一点时照样露出来：
+ * 「宽高跟着字」不折行，按对齐往右 / 两边 / 往左长；「宽固定、高跟着字」照框宽折行，往下长
+ */
+const AUTO_ALIGN = { left: 'flex-start', center: 'center', right: 'flex-end' } as const;
+function autoTextStyle(n: Extract<StudioNode, { type: 'text' }>): CSSProperties {
+  return n.autoSize === 'wh' ? { overflow: 'visible', whiteSpace: 'pre', overflowWrap: 'normal', alignItems: AUTO_ALIGN[n.align] } : { overflow: 'visible' };
+}
+
 /** 汉字（连同中文标点、全角字符）：与 @shared/emenu 的 emenuHasZh 同一套（这里不引那个大文件，平板与小程序的渲染都轻） */
 const ZH = /[\u3000-\u303f\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff01-\uff60]/;
 /**
@@ -204,7 +214,7 @@ function NodeView({ node: n, ctx, flow, invisible }: { node: StudioNode; ctx: St
     }
     case 'text':
       return (
-        <div style={{ ...place, ...textStyle(n, ctx, color), background: color(n.fill) }} {...tag}>
+        <div style={{ ...place, ...textStyle(n, ctx, color), ...(n.autoSize && !flow ? autoTextStyle(n) : null), background: color(n.fill) }} {...tag}>
           <span data-studio-text>{pick(n.text, ctx.lang, ctx.surface.enOnly)}</span>
         </div>
       );

@@ -77,6 +77,7 @@ import {
 } from './screenDeskModel';
 import { HintCard, LogCard, RecentCard, ScreenCard, type Act, type Recent } from './screenDeskSide';
 import { BoardStage, CallStage, GuideStage } from './screenDeskStages';
+import { autoFocusField, autoFocusOn } from '../../lib/keysMode';
 
 const SOON = '暂未开放';
 /** 就地问一句最多画几项（deskKit 的 AskPanel 画前 9 项，数字键 1–9） */
@@ -222,7 +223,7 @@ export function ScreenDeskPage() {
       }
       wantFull.current = false;
       setFull(false);
-      if (!document.querySelector('[role="dialog"]')) inputRef.current?.focus();
+      if (!document.querySelector('[role="dialog"]')) autoFocusField(inputRef.current);
     };
     document.addEventListener('fullscreenchange', onChange);
     return () => document.removeEventListener('fullscreenchange', onChange);
@@ -758,7 +759,7 @@ export function ScreenDeskPage() {
     { key: 'Escape', name: full ? '退出全屏' : text ? '清空' : screen === 'rest' && fOn ? '清筛选' : sub ? '回到三块屏' : '退一步' },
   ];
   const pressKey = (k: string) => {
-    inputRef.current?.focus();
+    autoFocusField(inputRef.current);
     if (k === '↑↓') return turnScreen(1);
     if (k === 'Enter') return enter();
     if (k === 'Escape') return esc();
@@ -1030,7 +1031,7 @@ export function ScreenDeskPage() {
               aria-label={kit.ask ? kit.ask.title : '技师号、音量、筛选、楼层'}
               placeholder={placeholder}
               autoComplete="off"
-              autoFocus
+              autoFocus={autoFocusOn()}
               ref={inputRef}
               value={kit.ask ? kit.text : text}
               onKeyDown={pick.onInputKey}

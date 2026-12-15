@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { AlarmClock, Crown, DoorOpen, Link2, Lock, LockKeyhole, ShieldAlert, Sparkles, TriangleAlert, UserRound } from 'lucide-react';
-import { awayDueMinutes, awayUntilText } from '@shared/away-lock';
+import { awayDueMinutes, awayTicketShortLabel, awayUntilText } from '@shared/away-lock';
 import { tagArea, TAG_SERVICE_LABELS, ZONE_LABELS, type BoardTag, type HandTag, type TagKind, type TagServiceStatus, type TagZone } from '@shared/frontdesk';
 import { overstayOf } from '@shared/frontdesk-risk';
 import { categoryMark, highRiskOf } from '@shared/frontdesk-v8223';
@@ -213,8 +213,8 @@ export function VisitStatusChips({
           title={`在店 ${stayText(visit.checkedInAt, now)}，满 ${over.hours} 小时开始第 ${over.ticketNo} 张浴票${over.dismissed ? '（这一张的提醒值班经理已取消）' : '，请去看看客人、提醒结账或续时'}`}
           testId={testId && `${testId}-overstay`}
         >
-          {/* 外出改版 AW12：锁着牌外出、这一张没处理的写「外出满 24 小时 · 待处理」 */}
-          {(visit.awayLocked || visit.awayLockUntil) && !over.dismissed ? `外出满 ${over.hours} 小时 · 待处理` : over.label}
+          {/* 外出改版 AW12：锁着牌外出、这一张没处理的写待处理；前台体验 11 起从入场算的写「在店满 24 小时」。小标写短的（旁边另有「锁牌」小标说明人在外面），整句在收银台外出清单 */}
+          {(visit.awayLocked || visit.awayLockUntil) && !over.dismissed ? awayTicketShortLabel(over.hours) : over.label}
         </StatusChip>
       )}
       {visit.awayLocked || visit.awayLockUntil ? (

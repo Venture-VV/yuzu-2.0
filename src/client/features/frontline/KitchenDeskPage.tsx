@@ -90,6 +90,7 @@ import { AllDayStrip, CfgTable, PassGrid, StationTable, SummaryTable } from './k
 import { createDigitHold } from './roomDeskModel';
 import { KitchenAttentionButton } from '../dining/KitchenAttention';
 import { KitchenOpsPanel } from '../dining/kitchenOps';
+import { autoFocusOn } from '../../lib/keysMode';
 
 const NEED_KITCHEN = '开始做、做好、撤回、沽清要「厨房出品」权限';
 const NEED_CFG = '改出品设置要店长（「菜品管理」权限）';
@@ -928,7 +929,7 @@ export function KitchenDeskPage() {
             </span>
             <input
               ref={inputRef}
-              autoFocus
+              autoFocus={autoFocusOn()}
               value={kit.ask ? kit.text : text}
               onChange={(e) => {
                 if (kit.ask) return onAskInput(e.target.value);

@@ -25,6 +25,7 @@ import { composing } from '../../lib/keymap';
 import { cn, uuid } from '../../lib/utils';
 import { failText, unsettledText, useCc, useUnsettled, writeOp, type CcCtx } from './cc-context';
 import { boardCls, ConfirmModal, DetailBox, Ic, LinesTable, Modal, useHost, yuan } from './cc-kit';
+import { autoFocusOn } from '../../lib/keysMode';
 
 /** 当日汇总里先排几张，其余「展开全部」 */
 const WALL_FIRST = 12;
@@ -157,7 +158,7 @@ function QuickSearch({ value, onChange, onEnter, autoFocus, testId }: { value: s
         aria-label="按菜品名称搜索快捷成本卡"
         enterKeyHint="search"
         // 面板一打开就能打字
-        autoFocus={autoFocus}
+        autoFocus={!!autoFocus && autoFocusOn()}
         value={value}
         onChange={(e) => onChange(e.target.value)}
         onKeyDown={(e) => {
@@ -438,7 +439,7 @@ export function PriceEditModal({ item }: { item: CostItem }) {
         <input
           id="cc-price-edit-input"
           inputMode="decimal"
-          autoFocus
+          autoFocus={autoFocusOn()}
           value={value}
           aria-invalid={bad ? true : undefined}
           aria-describedby={bad ? 'cc-price-edit-err' : undefined}
