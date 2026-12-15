@@ -35,6 +35,7 @@ import { assertSpaceNotInMaintenance } from './room-state';
 import { applyItemChange, assertCanVoidSession, mixedSessionMinutes, voidAnchor } from './clockroom-change';
 import { awayInfo } from './clockroom-away';
 import { releaseQueued } from './room-center-queue';
+import { assertLinesFitSpace, assertSessionFitsSpace } from './room-waits';
 import { markPrepLateOnStart, prepDeadline } from './clockroom-prep';
 import { endPauseLocked, pausedSql } from './clockroom-pause';
 import type { SessionLine, SessionPostOptions } from './clockroom-types';
@@ -288,6 +289,8 @@ export async function attachSessions(
     if (reg && Number(reg.spaceId) !== space.id) {
       throw conflict('SESSION_REGISTERED', `这位客人在房态中心登记在 ${spaceLabel(reg.code, reg.displayName)}，钟要派进这间房；换房请到房态中心点「换房」`);
     }
+    // 店主 2026-12-15 需求 4：钟房派钟、补派、加项目、换工种派进这间房的项目，要是这间房能做的（只读，不加锁）
+    if (!options.dispatch?.itemChecked) await assertLinesFitSpace(tx, space.id, args.lines);
   }
   const rules = await loadClockroomRules(tx);
   const today = await businessDate(tx, deps, at);
@@ -813,6 +816,8 @@ export async function setSessionSpace(deps: Deps, id: number, raw: unknown, ctx:
     if (reg && Number(reg.spaceId) !== input.spaceId) {
       throw conflict('SESSION_REGISTERED', `这位客人在房态中心登记在 ${spaceLabel(reg.code, reg.displayName)}，换房请到房态中心点「换房」（客人和钟一起换）`);
     }
+    // 店主 2026-12-15 需求 4：补选、改到的房间要能做这张钟单的项目（房态中心「换房」在那边核对）
+    if (input.spaceId !== null) await assertSessionFitsSpace(tx, id, input.spaceId);
     await setSessionSpaceTx(tx, deps, id, input, ctx);
   });
   return clockroomBoard(deps.sql, deps);
@@ -1073,6 +1078,7 @@ export async function transferSession(deps: Deps, sessionId: number, raw: unknow
           excludeId: Number(old.technicianId),
           // 8.2.37：房态派的钟（要到房核对），换了技师的新技师到房照样要核对，核对通过才开始计时
           ...(old.tagCheck ? { tagCheck: true } : {}),
+          itemChecked: true, // 需求 4：同一个项目换技师，进房时核对过
           ...(mixedMinutes !== null ? { minutes: mixedMinutes } : {}),
         },
       },

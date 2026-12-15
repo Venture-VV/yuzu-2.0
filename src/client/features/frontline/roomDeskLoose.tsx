@@ -7,10 +7,12 @@
 import type { BoardSession, ClockroomBoard } from '@shared/clockroom';
 import { normalizeTagCode } from '@shared/frontdesk';
 import { ROOM_STATUS_LABELS, type RoomCard as Room } from '@shared/room-center';
+import type { ItemFit } from '@shared/room-waits';
+import type { ServiceItem } from '@shared/types';
 import { api, ApiError } from '../../lib/api';
 import type { useAsk } from './deskKit';
 import { sideOfKind } from './poolDeskModel';
-import { askTag, canHost, roomName, sessionText, sessionsOf } from './roomDeskModel';
+import { askTag, canHost, fitsItem, roomName, sessionText, sessionsOf } from './roomDeskModel';
 
 type Kit = ReturnType<typeof useAsk>;
 
@@ -32,14 +34,17 @@ const looseState = (s: BoardSession, now: number) => sessionText(s, now, s.creat
  * 能把这张钟单排进去的房间：空着的技师房、大厅床位（同「这一单」选房间），再加这位客人已经在、没经房态登记的那间
  * （钟房直接派进来的；经房态登记的客人钟单跟着登记走，那间房看不到登记以前的钟，不列）
  */
-export const roomsForLoose = (rooms: readonly Room[], s: BoardSession) => {
+export const roomsForLoose = (rooms: readonly Room[], s: BoardSession, item: ItemFit | null = null) => {
   const own = rooms.filter((r) => r.spaceId !== null && r.guests.some((g) => g.visitId === s.visitId && g.registrationId === null));
-  return [...own, ...rooms.filter((r) => canHost(r) && !own.includes(r))];
+  // 店主 2026-12-15 需求 4：做不了这张钟单的项目的空房不列（客人已经在的那间照旧列，服务端再核对）
+  return [...own, ...rooms.filter((r) => canHost(r) && !own.includes(r) && fitsItem(item, r))];
 };
 
 export function useLooseClocks(c: {
   kit: Kit;
   rooms: readonly Room[];
+  /** 项目（看这张钟单的项目能进哪几间，需求 4） */
+  items: readonly ServiceItem[];
   clock: ClockroomBoard | undefined;
   now: number;
   say: (title: string, body: string | undefined, roomKey: string | null) => void;
@@ -52,7 +57,7 @@ export function useLooseClocks(c: {
 
   /** 选房间：选好以后这个钟出现在那间房里（照钟房原有的换房间，带房间的版本号，刚被别人改过就拒绝） */
   const pickRoom = async (s: BoardSession) => {
-    const options = roomsForLoose(rooms, s);
+    const options = roomsForLoose(rooms, s, c.items.find((i) => i.id === s.itemId) ?? null);
     if (!options.length) return no('现在没有空着的技师房、床位', '先等房间清出来；上钟、下钟不用等房间');
     const v = await kit.askFor({
       title: `选房间 · ${s.techNo} 号 ${s.techName} · ${s.itemName}`,

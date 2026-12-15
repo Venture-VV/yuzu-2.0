@@ -46,6 +46,7 @@ import { assertBillUnlocked, assertOpen, businessDate, hashRequest, lockVisits, 
 import { assertRoomVersion, bumpRoomVersion, loadRoomFacts, logRoomEvent, roomLabel } from './room-center-core';
 import { loadRoomCenterRules } from './room-center-fees';
 import { findSeller, HOTEL_ELSEWHERE, openRooms, roomOf, runRoomOp } from './room-center-ops';
+import { assertItemsFitRoom } from './room-waits';
 import { findCreditPerson, insertCreditMark } from './room-credits';
 import { loadPricedItems } from './pricing';
 import { bindAttachments, registerAttachmentRef } from './oa/attachments';
@@ -133,6 +134,8 @@ async function saveRoomCenterRules(deps: Deps, raw: unknown, ctx: OpContext): Pr
         roomPrice: input.roomPrice ?? before.roomPrice,
         inspectStep: input.inspectStep ?? before.inspectStep,
         autoExcluded: input.autoExcluded ? await activeSpaceIds(tx, input.autoExcluded) : before.autoExcluded,
+        // 需求 4：房型能做的项目分类在「空间台账 → 房型」里单独存（saveRoomItemCategories），这里不改
+        itemCategories: before.itemCategories,
       });
     },
     ctx,
@@ -344,6 +347,8 @@ export async function backfillRoom(deps: Deps, spaceId: number, raw: unknown, ct
     const wormhole = isWormholeType(await loadRoomCenterRules(tx), x.room.space.businessType);
     if (!hostsTechnicians(x.kind, x.room.space.businessType, wormhole))
       throw unprocessable('ROOM_NOT_SERVICE', `${notHostText(x.label, x.room.space.businessType, wormhole)}：补的单请补到客人做项目的那间房`);
+    // 需求 4：补的项目要是这间房能做的（项目的可用房型、房间，房型能做的项目分类）
+    await assertItemsFitRoom(tx, { spaceId, businessType: x.room.space.businessType, roomCategoryId: x.room.space.roomCategoryId, label: x.label, itemIds: [input.itemId] });
     const seller = await findSeller(tx, input.sellerNo);
     const [guest] = await tx<{ id: number }[]>`
       SELECT v.id FROM visits v JOIN hand_tags t ON t.id = v.tag_id WHERE t.code = ${input.tagCode} AND v.status = 'open' AND t.store_id = ${currentStoreId()}`;

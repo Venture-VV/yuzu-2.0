@@ -150,13 +150,17 @@ export const isMultiRoom = (r: RoomCard) => r.kind === 'service' && r.spaceId !=
  * 与「一次性出单」时的核对、服务端的核对同一个口径（选的时候先拦，出单时再核一遍）
  */
 export function roomPicks(env: Pick<ArrangeEnv, 'rooms' | 'now' | 'capacityCheck' | 'defaultMinutes'>, item: ServiceItem | null, others: readonly (string | null)[], o: RoomPickOpts = {}): RoomPick[] {
-  return env.rooms
-    .filter((r) => isServiceRoom(r) && r.department === 'kangmei')
-    .map((room) => {
-      const mates = others.filter((k) => k === room.key).length;
-      const why = roomBlock(room, item, mates, env, o);
-      return { room, ok: why === null, why, mates, join: why === null && room.status === 'in_use' };
-    });
+  return (
+    env.rooms
+      // 店主 2026-12-15 需求 4：选了项目以后，做不了这个项目的房间不列（项目的可用房型、房间，房型能做的项目分类）；
+      // 做得了、只是有人在用、待清、维修的照旧列出来写原因
+      .filter((r) => isServiceRoom(r) && r.department === 'kangmei' && fitsItem(item, r))
+      .map((room) => {
+        const mates = others.filter((k) => k === room.key).length;
+        const why = roomBlock(room, item, mates, env, o);
+        return { room, ok: why === null, why, mates, join: why === null && room.status === 'in_use' };
+      })
+  );
 }
 
 function roomBlock(r: RoomCard, item: ServiceItem | null, mates: number, env: Pick<ArrangeEnv, 'now' | 'capacityCheck' | 'defaultMinutes'>, o: RoomPickOpts): string | null {

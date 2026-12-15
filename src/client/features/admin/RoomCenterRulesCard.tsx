@@ -107,7 +107,8 @@ export function RoomCenterRulesCard() {
       return n;
     };
     setError(null);
-    let body: RoomCenterRules;
+    // 房型能做的项目分类（需求 4）在「空间台账 → 房型」里单独存，这里不带（服务端保持原值）
+    let body: Omit<RoomCenterRules, 'itemCategories'>;
     try {
       body = {
         swapTechMinutes: minutes(draft.swapTechMinutes, '换技师时限'),

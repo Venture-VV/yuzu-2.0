@@ -448,9 +448,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
         },
       });
     if (!/^[#＃]/.test(tok))
-      for (const i of itemsFor(order?.guest.zone ?? null)
-        .filter((x) => matchesQuery(q, [x.name, x.catalogCode ?? '']))
-        .slice(0, 9))
+      for (const i of (order ? arrange.itemChoices : itemsFor(null)).filter((x) => matchesQuery(q, [x.name, x.catalogCode ?? ''])).slice(0, 9))
         hits.push({
           kind: '项目',
           label: i.name,
@@ -606,7 +604,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
   };
 
   // 没有房间的钟（QM13）：房间卡片上方列出来，选房间、上钟、下钟；输 wf 也行
-  const loose = useLooseClocks({ kit, rooms, clock: clock.data, now, say, no, fail, refresh: () => refresh() });
+  const loose = useLooseClocks({ kit, rooms, items: catalog.data?.items ?? [], clock: clock.data, now, say, no, fail, refresh: () => refresh() });
 
   const ops = useRoomOps({
     kit,

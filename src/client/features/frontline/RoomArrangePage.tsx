@@ -51,7 +51,7 @@ import {
 } from './roomArrangeModel';
 import { AutoRoomTypes, ItemPickerDialog, RoomPickerDialog, type AutoTypesBox } from './roomArrangePickers';
 import { OpErrorNotice } from './roomDeskConflicts';
-import { canDo, dispatchable, byTechNo, fitsItem, roomItemsFor, roomName, techLabel } from './roomDeskModel';
+import { canDo, dispatchable, byTechNo, fitsItem, itemsForRoom, roomItemsFor, roomName, techLabel } from './roomDeskModel';
 import { foundPosted, useClockroom, useRefreshRoomCenter, useRoomCenter } from './roomQueries';
 
 const BATCH_URL = '/api/room-center/arrange-batch';
@@ -579,7 +579,8 @@ export function RoomArrangePage() {
       <ItemPickerDialog
         open={picking?.what === 'item' && !!active}
         title={`第 ${activeN} 位 · 选项目`}
-        items={roomItemsFor(items, active?.guest?.zone ?? null)}
+        // 店主 2026-12-15 需求 4：先选了房间（手选的，不是自动排房排的）只列这间能做的项目；自动排的照旧置灰写原因
+        items={itemsForRoom(roomItemsFor(items, active?.guest?.zone ?? null), activeRoom && !active?.autoRoom ? activeRoom : null)}
         rules={clock.techRules}
         value={active && itemOf(active) ? { item: itemOf(active)!, tier: active.tier } : null}
         roomWhy={(i) => (activeRoom && !fitsItem(i, activeRoom) ? `不在 ${roomName(activeRoom)} 做` : null)}
