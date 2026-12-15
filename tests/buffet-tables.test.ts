@@ -3,7 +3,7 @@
 // 全部是合成数据。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, expect } from 'vitest';
+import { afterAll, beforeAll, expect, vi } from 'vitest';
 import { test } from './steps';
 import type { DiningZonesAdmin } from '../src/shared/dining';
 import type { EmenuAdmin, EmenuMenu, EmenuTableCheck } from '../src/shared/emenu';
@@ -370,7 +370,7 @@ test('清台', async ({ step }) => {
 test('只填桌号的单晚到（#332 buffet-order-stale-session）', async ({ step }) => {
   // 拦的缺陷：上一拨客人的单在线发出去、迟迟没到（网慢、结果待确认原样重提），这期间桌清过台、开给了下一拨，单记到下一拨的账上
   const check = async (name: string) => (await api<EmenuTableCheck>(ctx.app, pad, 'GET', `/api/emenu/table?table=${name}`)).body;
-  const order = (name: string, seenAt: string | undefined, key = randomUUID()) =>
+  const order = (name: string, seenAt: string | undefined, key = randomUUID(), tableRevision?: string) =>
     api(ctx.app, pad, 'POST', '/api/emenu/orders', {
       clientKey: key,
       visitId: 0,
@@ -383,6 +383,7 @@ test('只填桌号的单晚到（#332 buffet-order-stale-session）', async ({ s
       customNote: '',
       expectedTotal: 5800,
       ...(seenAt ? { seenAt } : {}),
+      ...(tableRevision ? { tableRevision } : {}),
     });
   await step('核对桌号以后清过台、开给了下一拨：晚到的单拒绝，不记到下一拨的账上；重新核对以后照常记', async () => {
     const [cur] = await openSessionOf(table.Z2!);
@@ -394,8 +395,27 @@ test('只填桌号的单晚到（#332 buffet-order-stale-session）', async ({ s
     // 上一拨还在时又点了一单：核对、发出，但这一单迟迟没到
     const late = await check('Z2');
     const key = randomUUID();
-    expect((await clear(mine!.id, { voidReason: '客人走了' })).status).toBe(200);
-    expect((await open(table.Z2!)).status).toBe(200);
+    // 同一毫秒内核对、清台、再开。只固定 Date，网络、数据库与超时保持真实。
+    let fresh: EmenuTableCheck;
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date(late.checkedAt!));
+      expect((await clear(mine!.id, { voidReason: '客人走了' })).status).toBe(200);
+      expect((await open(table.Z2!)).status).toBe(200);
+      const [closed] = await ctx.sql<{ at: Date }[]>`SELECT closed_at AS at FROM table_sessions WHERE id = ${mine!.id}`;
+      expect(new Date(closed!.at).toISOString()).toBe(late.checkedAt);
+      expect(late.tableRevision).toMatch(/^[a-f0-9]{64}$/);
+      fresh = await check('Z2');
+      expect(fresh.checkedAt).toBe(late.checkedAt);
+      expect(fresh.tableRevision).not.toBe(late.tableRevision);
+      const stale = await order('Z2', late.checkedAt, randomUUID(), late.tableRevision);
+      expect(stale.status).toBe(409);
+      expect(code(stale)).toBe('TABLE_TURNED_OVER');
+      const wrongRevision = await order('Z2', fresh.checkedAt, randomUUID(), '0'.repeat(64));
+      expect(code(wrongRevision)).toBe('TABLE_TURNED_OVER');
+    } finally {
+      vi.useRealTimers();
+    }
     const [next] = await openSessionOf(table.Z2!);
     const r = await order('Z2', late.checkedAt, key);
     expect(r.status, JSON.stringify(r.body)).toBe(409);
@@ -406,6 +426,11 @@ test('只填桌号的单晚到（#332 buffet-order-stale-session）', async ({ s
     // 下一拨重新核对桌号再点：记到下一拨的这一台
     expect((await order('Z2', (await check('Z2')).checkedAt)).status).toBe(200);
     expect((await detail(next!.id)).lines.map((l: { name: string }) => l.name)).toEqual(['小炒肉']);
+    // 同一毫秒内重新核对的新平板能下单。相同编号重提不能重复下单。
+    const freshKey = randomUUID();
+    expect((await order('Z2', fresh.checkedAt, freshKey, fresh.tableRevision)).status).toBe(200);
+    expect((await order('Z2', fresh.checkedAt, freshKey, fresh.tableRevision)).status).toBe(200);
+    expect((await detail(next!.id)).lines).toHaveLength(2);
   });
   await step('核对桌号以后服务员先开了台（没清过台）：照常记到这一台', async () => {
     const [cur] = await openSessionOf(table.Z2!);
@@ -418,5 +443,6 @@ test('只填桌号的单晚到（#332 buffet-order-stale-session）', async ({ s
     expect((await detail(waiterOpened!.id)).lines.map((l: { name: string }) => l.name)).toEqual(['小炒肉']);
     // 旧平板不带核对时刻：与升级前一样
     expect((await order('Z2', undefined)).status).toBe(200);
+    expect((await order('Z2', seen.checkedAt, randomUUID(), seen.tableRevision)).status).toBe(200);
   });
 });

@@ -43,6 +43,7 @@ export interface TableSession {
   guests: number;
   /** 只填桌号的：下单前核对桌号时门店系统答的时刻（checkedAt），下单时带回 seenAt（#332）；断网的、带手牌的没有 */
   seenAt?: string;
+  tableRevision?: string;
   /** 平板开台（第 E3 批）：服务员这一餐选的菜单、交给客人的那一刻（下单时带回，到了下一餐照旧点完这一单） */
   menuId?: number;
   menuSince?: string;
