@@ -46,6 +46,7 @@ import type { LineVoidGrantRequest } from '@shared/grants';
 import { formatYuan, parseYuan } from '@shared/money';
 import { matchesQuery, normalizeQuery, pinyinInitials } from '@shared/pinyin-initials';
 import { api, ApiError, errorMessage } from '../../lib/api';
+import { sendRush } from './rushOps';
 import { useCan, useReasons, useSession } from '../../lib/session';
 import { cn, isTypingTarget, uuid } from '../../lib/utils';
 import { AuthorizeDialog } from '../../components/AuthorizeDialog';
@@ -547,7 +548,7 @@ export function OrderDeskPage() {
     if (!row || !p) return toast({ tone: 'info', title: row ? `「${row.line.name}」${STATE_LABELS[row.line.state]}，不用${act === 'rush' ? '催' : '上菜'}了` : '点菜单里没有菜' });
     if (act === 'serve' && p.status !== 'done') return toast({ tone: 'info', title: `「${row.line.name}」厨房还没出餐`, body: '出餐以后才能点上菜' });
     try {
-      await (act === 'rush' ? api.post(`/api/dining/items/${p.id}/rush`) : api.post(`/api/kitchen/items/${p.id}/serve`, { from: 'done' }));
+      await (act === 'rush' ? sendRush(p.id, session.staff.id) : api.post(`/api/kitchen/items/${p.id}/serve`, { from: 'done' }));
       toast({ tone: 'success', title: act === 'rush' ? `已催「${row.line.name}」` : `「${row.line.name}」上菜了` });
     } catch (e) {
       toast({ tone: 'error', title: act === 'rush' ? '没催成' : '没上成', body: errorMessage(e) });

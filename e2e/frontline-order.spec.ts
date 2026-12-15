@@ -786,7 +786,8 @@ test.describe('前端线 · 点单（新版）· 照旧版补的（8.3.24）', (
       await expect(page.getByText('已催「合成在做菜」').first()).toBeVisible();
       expect(posted).toEqual([
         { url: '/api/kitchen/items/990911/serve', body: { from: 'done' } },
-        { url: '/api/dining/items/990912/rush', body: {} },
+        // 催菜带操作编号（#599 Codex 审查）
+        { url: '/api/dining/items/990912/rush', body: { clientKey: expect.stringMatching(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/) } },
       ]);
       // 退菜：就地问是谁的原因（和 Enter 一样）；这里 Esc 不退
       await sheet.getByTestId('sheet-void').tap();

@@ -16,6 +16,7 @@ import type { LineVoidGrantRequest } from '@shared/grants';
 import { formatYuan } from '@shared/money';
 import type { Permission } from '@shared/permissions';
 import { api, ApiError, errorMessage, UncertainError } from '../../lib/api';
+import { sendRush } from './rushOps';
 import { formatTime } from '../../lib/utils';
 import type { useAsk } from './deskKit';
 import { leftOf, looksLikeTag, parseServeQty, sortForDetail, stepText, type DeskRow } from './tabletDeskModel';
@@ -34,6 +35,8 @@ export interface DishCtx {
   /** 正在做什么（认刷卡时提示「正在…，刷卡没有读」）；做完给 null */
   setBusy: (what: string | null) => void;
   reasons: readonly string[];
+  /** 经办人（催菜没确认的那一次只由本人原样重提，rushOps.ts） */
+  staffId: number;
 }
 
 /** 退菜要经理当场授权时页面打开授权框，返回授权编号（取消为 null） */
@@ -167,7 +170,7 @@ export async function rushFlow(c: DishCtx, r: DeskRow) {
   try {
     for (const k of list) {
       try {
-        await api.post(`/api/dining/items/${k.id}/rush`);
+        await sendRush(k.id, c.staffId);
         ok.push(k);
       } catch (e) {
         bad.push(`${k.name}：${dishErr(e)}`);
