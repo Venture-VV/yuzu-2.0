@@ -311,7 +311,7 @@ export async function attachSessions(
     if (!s) throw notFound('钟单不存在');
     for (const l of args.lines) {
       if (s.status !== 'serving') throw conflict('SESSION_NOT_SERVING', `钟单 ${s.sessionNo} 不在上钟中，不能加钟`);
-      if (s.visitId !== args.visitId || s.technicianId !== l.technicianId || (!options.extendAnyItem && s.itemId !== l.itemId)) {
+      if (s.visitId !== args.visitId || s.technicianId !== l.technicianId || s.itemId !== l.itemId) {
         throw conflict('SESSION_MISMATCH', '加钟的技师、项目或客人与钟单不一致，请刷新后重试');
       }
       // 加的这段时间不能和这位技师的预约重叠（测试会话 ded1958 的 P2）
@@ -1062,15 +1062,17 @@ export async function transferSession(deps: Deps, sessionId: number, raw: unknow
         postedAt: string;
         businessDate: string;
         clockExtension: boolean;
+        plannedMinutes: number | null;
+        clockExtendMode: string | null;
       }[]
     >`
-      SELECT id, item_id, name, tier, unit_price, quantity, amount, posted_by, posted_at, business_date, clock_extension
+      SELECT id, item_id, name, tier, unit_price, quantity, amount, posted_by, posted_at, business_date, clock_extension, planned_minutes, clock_extend_mode
       FROM bill_lines WHERE session_id = ${sessionId} AND status = 'active' ORDER BY id FOR UPDATE`;
     if (lines.length === 0) throw conflict('SESSION_NO_LINES', `钟单 ${cur!.sessionNo} 没有有效的挂账，不能转钟（请刷新）`);
     const t = await checkTechnicianForLine(tx, { itemId: Number(lines[0]!.itemId), tier: lines[0]!.tier, name: lines[0]!.name }, input.technicianId);
     for (const l of lines.slice(1)) await checkTechnicianForLine(tx, { itemId: Number(l.itemId), tier: l.tier, name: l.name }, input.technicianId);
     const text = `转钟：${input.reason}`;
-    // 挂了不同项目的钟单（房态中心加钟另选项目，PC27）：新钟单照各项目的时长合计，预约冲突也按它查（Codex 审查 9101d88）
+    // 挂了不同项目的钟单（2026-12-15 以前房态中心加钟能另选项目，PC27；留下的旧钟单照旧）：新钟单照各项目的时长合计，预约冲突也按它查（Codex 审查 9101d88）
     const [sessItem] = await tx<{ itemId: number }[]>`SELECT item_id FROM technician_sessions WHERE id = ${sessionId}`;
     const mixedMinutes = await mixedSessionMinutes(tx, sessionId, Number(sessItem!.itemId));
     for (const l of lines) {
@@ -1111,13 +1113,14 @@ export async function transferSession(deps: Deps, sessionId: number, raw: unknow
     });
     await tx`UPDATE technician_sessions SET transferred_from = ${sessionId} WHERE id = ${newId!}`;
     // 新明细照原来的挂账人、挂账时间与营业日（只换技师）：转钟不受「本人 15 分钟内」的限制，但之后作废新明细、新钟单
-    // 照旧按原来那一笔的挂账人与时间核对，不能借转钟绕过更正权限（Codex 审查 9470097）
+    // 照旧按原来那一笔的挂账人与时间核对，不能借转钟绕过更正权限（Codex 审查 9470097）。
+    // 加单钟（半个项目）那一行的计划时长与加钟方式也照抄：不抄的话转过去的钟单作废这一行、再转一次都按整钟的时长算（2026-12-15）
     for (const l of lines) {
       await tx`
         INSERT INTO bill_lines (bill_id, source, item_id, tier, name, unit_price, quantity, amount, post_key, business_date, posted_by, posted_at,
-                                technician_id, call_type, session_id, clock_extension, tech_star)
+                                technician_id, call_type, session_id, clock_extension, tech_star, planned_minutes, clock_extend_mode)
         VALUES (${visit.billId}, 'therapist', ${l.itemId}, ${l.tier}, ${l.name}, ${l.unitPrice}, ${l.quantity}, ${l.amount}, ${key}, ${l.businessDate},
-                ${l.postedBy}, ${l.postedAt}, ${t.id}, ${input.callType}, ${newId!}, ${l.clockExtension}, ${t.star})`;
+                ${l.postedBy}, ${l.postedAt}, ${t.id}, ${input.callType}, ${newId!}, ${l.clockExtension}, ${t.star}, ${l.plannedMinutes}, ${l.clockExtendMode})`;
     }
     const [from] = await tx<{ techNo: string; name: string }[]>`SELECT tech_no, name FROM technicians WHERE id = ${old.technicianId}`;
     const [news] = await tx<{ sessionNo: string }[]>`SELECT session_no FROM technician_sessions WHERE id = ${newId!}`;

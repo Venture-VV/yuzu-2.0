@@ -13,7 +13,7 @@ import { loadClockroomRules } from './clockroom';
  * 加钟要挂的那一条明细：同一位客人、同一个项目、同一个价格档（按钟单第一条明细）、原技师；上钟方式按规则（加钟记为点钟，或照原来的）。
  * 只读地核对钟单在上钟中——挂账的事务里锁住钟单以后还会再核对一次。钟房的加钟与房态中心的续钟共用。
  * 档位（店主 2026-12-15「客人做的专业就只能按自己做的项目价格加」）：跟原钟单走（extensionTier），不跟技师此刻的等级；
- * 项目现在没有这一档的加不了（原来是按项目的默认档加，会把专业的客人按别的档收）。originalTier 是原钟单的档位，房态中心另选项目加钟时照它定新项目的档。
+ * 项目现在没有这一档的加不了（原来是按项目的默认档加，会把专业的客人按别的档收）。只能加钟单本身的项目（店主 2026-12-15 做法二）。
  * remapTier: false 只给升级前留下的请求认摘要用：照原钟单的档位原样带上，不换档、不核对
  */
 export async function extensionLine(db: Db, sessionId: number, quantity: number, opts: { remapTier?: boolean } = {}) {
@@ -42,7 +42,6 @@ export async function extensionLine(db: Db, sessionId: number, quantity: number,
   }
   return {
     visitId: Number(s.visitId),
-    originalTier: s.tier,
     line: { itemId: Number(s.itemId), quantity, tier, technicianId: Number(s.technicianId), callType },
   };
 }

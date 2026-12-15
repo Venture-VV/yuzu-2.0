@@ -102,9 +102,10 @@ describe('编码', () => {
     expect(otherCategoryCode('SP')).toBe('SP-99');
   });
 
-  it('加单钟编码（店主 2026-12-15）：双钟项目专业 -4、资深 -5，价格按这一档的一半；单钟项目、非技师商品没有', () => {
+  it('加单钟编码（店主 2026-12-15）：双钟项目专业 -4、资深 -5、只有标准价的 -6，价格按这一档的一半；单钟项目、非技师商品没有', () => {
     expect(halfClockSkuCode('AM0012', 'professional')).toBe('AM0012-4');
     expect(halfClockSkuCode('AM0012', 'premium')).toBe('AM0012-5');
+    expect(halfClockSkuCode('AM0012', 'standard')).toBe('AM0012-6');
     const dual = [
       { tier: 'professional', label: '专业', cents: 69900 },
       { tier: 'premium', label: '资深', cents: 79900 },
@@ -122,8 +123,23 @@ describe('编码', () => {
       { code: 'AM0014', label: '专业', cents: 120001, half: false },
       { code: 'AM0014-4', label: '专业加单钟（半个项目）', cents: 60001, half: true },
     ]);
-    // 只有「标准」档的旧项目、非技师的商品、还没编码的：不出半价编码
-    expect(productCodeRows({ skuCode: 'AM0015', prices: [{ tier: 'standard', label: '售价', cents: 19800 }], clock: 'double' }).map((r) => r.code)).toEqual(['AM0015']);
+    // 只有「标准」价的双钟旧项目（店主 2026-12-15 补）：加单钟 -6，叫法按档写「标准」，不照「售价」
+    expect(productCodeRows({ skuCode: 'AM0015', prices: [{ tier: 'standard', label: '售价', cents: 19800 }], clock: 'double' })).toEqual([
+      { code: 'AM0015', label: '售价', cents: 19800, half: false },
+      { code: 'AM0015-6', label: '标准加单钟（半个项目）', cents: 9900, half: true },
+    ]);
+    // 三档都有的双钟项目：每一档都能加单钟（加钟跟客人原来的档走），-4、-5、-6 都有
+    const three = [{ tier: 'standard', label: '标准', cents: 9800 }, ...dual];
+    expect(productCodeRows({ skuCode: 'AM0017', prices: three, clock: 'double' }).map((r) => [r.code, r.cents])).toEqual([
+      ['AM0017-1', 9800],
+      ['AM0017-2', 69900],
+      ['AM0017-3', 79900],
+      ['AM0017-4', 34950],
+      ['AM0017-5', 39950],
+      ['AM0017-6', 4900],
+    ]);
+    // 只有「标准」价的单钟项目、非技师的商品、还没编码的：不出半价编码
+    expect(productCodeRows({ skuCode: 'AM0016', prices: [{ tier: 'standard', label: '售价', cents: 19800 }], clock: 'single' }).map((r) => r.code)).toEqual(['AM0016']);
     expect(productCodeRows({ skuCode: 'SP0001', prices: [{ tier: 'standard', label: '售价', cents: 3000 }], clock: null }).map((r) => r.code)).toEqual(['SP0001']);
     expect(productCodeRows({ skuCode: null, prices: dual, clock: 'double' })).toEqual([]);
   });

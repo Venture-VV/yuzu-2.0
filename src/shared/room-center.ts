@@ -216,7 +216,7 @@ export interface RoomSessionView {
   amount: number;
   /** 每钟的单价（续钟按它算；没有有效明细为 null） */
   unitPrice: number | null;
-  /** 客人做的价格档（这张钟单第一条明细的档位）：加钟跟它走，另选项目也按这一档的价（店主 2026-12-15）；升级前的服务端不给 */
+  /** 客人做的价格档（这张钟单第一条明细的档位）：加钟跟它走（店主 2026-12-15）；升级前的服务端不给 */
   tier?: PriceTier | null;
   /** 要技师到房核对手牌才能开始计时（8.2.37 第五项）；核对过的、不用核对的为 false */
   needsTagCheck: boolean;

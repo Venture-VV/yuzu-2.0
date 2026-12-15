@@ -1,8 +1,7 @@
 /**
  * 8.3.23 换到原地址之前补的（docs/FRONTLINE_MERGE.md 第 3 节「房态」，验收在 docs/FRONTLINE_ROOMS.md 第 2.10 节）：不带界面的小工具。
- * 规矩照柚子旧版房态（8.3.23 删了）：登记框的开始时间、加钟框、派对房开单、点单面板与点单记录，这里只做挑选与写法。
+ * 规矩照柚子旧版房态（8.3.23 删了）：登记框的开始时间、派对房开单、点单面板与点单记录，这里只做挑选与写法。
  */
-import { tierPrice, type PriceTier } from '@shared/catalog';
 import type { BoardTechnician } from '@shared/clockroom';
 import { OUTLET_VOID_PERMISSIONS } from '@shared/frontdesk-v8117';
 import type { Permission } from '@shared/permissions';
@@ -11,8 +10,6 @@ import { shiftDate } from '@shared/labels';
 import { ROOM_START_LABELS, ROOM_STATUSES, type RoomCard, type RoomCategoryView, type RoomOrder, type RoomStartMode, type RoomStatus } from '@shared/room-center';
 import type { RoomOrderHistory, RoomOrderLineView, RoomOrderView } from '@shared/room-orders';
 import { HOUSEKEEPING_LABELS, MAX_ROOM_TIMELINE_DAYS, MAX_STAY_GUESTS, type Housekeeping, type RoomBoardRoom } from '@shared/rooms';
-import { tierFor, type TechnicianRules } from '@shared/technicians';
-import type { ServiceItem } from '@shared/types';
 import { MAX_USAGE_GUESTS } from '@shared/usages';
 import { formatTime } from '../../lib/utils';
 import type { FrontdeskOpType } from '../frontdesk/pending';
@@ -59,16 +56,6 @@ export const startProblem = (mode: RoomStartMode, tech: Pick<BoardTechnician, 't
 
 /** 提交时带的开始时刻：按服务器的钟往前推几分钟；不是「已经开始了」不带 */
 export const startedAtOf = (mode: RoomStartMode, ago: number, serverNow: number) => (mode === 'at' ? new Date(serverNow - ago * 60_000).toISOString() : undefined);
-
-/**
- * 加钟另选一个项目时的档次与单价（照柚子旧版加钟框）：价格跟技师等级走、项目不止一档时由这位技师的等级定，提交时不带档次；
- * 不然用选的那一档（没选用价目表第一档）
- */
-export function extendPrice(item: ServiceItem, tech: BoardTechnician, rules: TechnicianRules, picked: PriceTier | null) {
-  const byGrade = rules.tierByGrade && item.prices.length > 1;
-  const tier = tierFor(tech, item, picked ?? item.prices[0]!.tier, rules.tierByGrade);
-  return { tier, unit: tierPrice(item.prices, tier), sendTier: byGrade ? undefined : tier };
-}
 
 /** 这一单的这个出品口，这个岗位能不能撤：前台挂账或这个出品口的退菜权限（照柚子旧版点单记录） */
 export const canVoidOrder = (o: Pick<RoomOrderView, 'outlet'>, can: (p: Permission) => boolean) => can('frontdesk.operate') || can(OUTLET_VOID_PERMISSIONS[o.outlet]);

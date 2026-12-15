@@ -1,10 +1,10 @@
 // 加钟规则（店主 2026-12-15）集成测试：
 //   1. 单双钟按项目标的钟型：标了双钟的（哪怕只有 60 分钟）可以半个半个加，标了单钟的（哪怕 90 分钟）只能整个加；没标的按时长分界（默认 70 分钟）；
-//   2. 加钟跟客人原来那张钟单的档位：专业的按专业价加（半个就是专业价的一半），技师上钟以后改了等级也不变；
-//      房态中心另选项目加钟（PC27）也按原档计价，页面带了别的档拒绝（EXTEND_TIER_LOCKED），新项目没有这一档拒绝（EXTEND_TIER_GONE）；
-//   3. 商品库：双钟项目多出 -4 专业加单钟、-5 资深加单钟，价格是那一档的一半；单钟项目没有；账单明细的编码照旧。
+//   2. 加钟跟客人原来那张钟单的档位：专业的按专业价加（半个就是专业价的一半），技师上钟以后改了等级也不变；页面带了别的档拒绝（EXTEND_TIER_LOCKED）；
+//      加钟只能加客人正在做的项目（做法二，取代 PC27 的房态中心加钟另选项目）：带了别的项目拒绝（EXTEND_SAME_ITEM_ONLY），做别的按「加项目」另挂；
+//   3. 商品库：双钟项目多出 -4 专业加单钟、-5 资深加单钟、只有标准价的 -6 标准加单钟，价格是那一档的一半；单钟项目没有；账单明细的编码照旧。
 // 去掉修复要变红：按时长判单双钟时 60 分钟的「标双钟」项目加单钟会被拒、90 分钟的「标单钟」项目加双钟会成功；
-// 技师改了等级以后加钟会报 TECHNICIAN_TIER；房态中心另选项目带资深档会按资深价挂上；商品库导出没有 -4、-5。
+// 技师改了等级以后加钟会报 TECHNICIAN_TIER；房态中心带资深档会按资深价挂上、另选项目会挂上；商品库导出没有 -4、-5、-6。
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -25,7 +25,7 @@ let tagSeq = 0;
 const SPACES_CSV = ['楼层,区域字母,编码,业态,容量(人),建议显示名,面积,编码图原始标注,备注', 'L3,S,S401,SPA,2,合成SPA四零一,,合成 S401,'].join('\r\n');
 const LIB = '/api/admin/product-library';
 
-async function addItem(name: string, minutes: number, clockKind: 'single' | 'double' | null, prices: { professional?: number; premium?: number }) {
+async function addItem(name: string, minutes: number, clockKind: 'single' | 'double' | null, prices: { standard?: number; professional?: number; premium?: number }) {
   const r = await api(ctx.app, ctx.owner, 'POST', '/api/items', { name, category: 'SPA身体', durationMinutes: minutes, clockKind, technicianRequired: true, prices });
   expect(r.status, JSON.stringify(r.body)).toBe(200);
   itemId[name] = (r.body.items as { id: number; name: string }[]).find((i) => i.name === name)!.id;
@@ -80,6 +80,7 @@ beforeAll(async () => {
   await addItem('标单钟芳疗', 90, 'single', { professional: 69900, premium: 79900 });
   await addItem('没标钟型SPA', 90, null, { professional: 59900, premium: 69900 });
   await addItem('只有资深价', 60, 'single', { premium: 50000 });
+  await addItem('只有标准价双钟', 90, 'double', { standard: 19800 });
 
   const t1 = await api(ctx.app, ctx.owner, 'POST', '/api/admin/technicians', { techNo: '21', name: '许清禾', gender: 'female', grade: 'professional', kind: 'SPA' });
   const t2 = await api(ctx.app, ctx.owner, 'POST', '/api/admin/technicians', { techNo: '22', name: '温以宁', gender: 'female', grade: 'premium', kind: 'SPA' });
@@ -127,7 +128,7 @@ describe('单双钟按项目标的钟型', () => {
 });
 
 describe('加钟跟客人原来的档位', () => {
-  it('房态中心另选项目加钟：按客人原来做的专业档计价；带资深档拒绝；新项目没有专业档拒绝', async () => {
+  it('房态中心加钟：只能加客人正在做的项目（另选项目拒绝）；按客人原来做的专业档计价，带资深档拒绝', async () => {
     // 价格不跟技师等级时，房态登记能选档：资深技师做专业档
     expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/technicians/rules', { tierByGrade: false })).status).toBe(200);
     const g = await checkin();
@@ -157,20 +158,29 @@ describe('加钟跟客人原来的档位', () => {
 
     const roomExtend = (body: Record<string, unknown>) =>
       api(ctx.app, ctx.clerk, 'POST', `/api/room-center/rooms/${spaceId.S401}/extend`, { clientKey: randomUUID(), sessionId: s.id, quantity: 1, ...body });
-    // 另选「没标钟型SPA」、带资深档：客人做的是专业，不能按资深价加
-    const locked = await roomExtend({ itemId: itemId['没标钟型SPA'], tier: 'premium', extendMode: 'double', expectedTotal: 69900 });
+    // 另选「没标钟型SPA」：加钟只能加正在做的「标双钟足疗」，做别的按加项目另挂
+    const other = await roomExtend({ itemId: itemId['没标钟型SPA'], extendMode: 'single', expectedTotal: 29950 });
+    expect(other.status).toBe(422);
+    expect(other.body.error.code).toBe('EXTEND_SAME_ITEM_ONLY');
+    expect(other.body.error.message).toContain('标双钟足疗');
+    expect(other.body.error.message).toContain('加项目');
+    // 原项目带资深档：客人做的是专业，不能按资深价加
+    const locked = await roomExtend({ tier: 'premium', extendMode: 'double', expectedTotal: 40000 });
     expect(locked.status).toBe(409);
     expect(locked.body.error.code).toBe('EXTEND_TIER_LOCKED');
-    // 只有资深价的项目：没有专业档，加不了
-    const gone = await roomExtend({ itemId: itemId['只有资深价'], expectedTotal: 50000 });
-    expect(gone.status).toBe(409);
-    expect(gone.body.error.code).toBe('EXTEND_TIER_GONE');
-    // 不带档：服务端按专业档，加半个 = 专业价 ¥599 的一半
-    const ok = await roomExtend({ itemId: itemId['没标钟型SPA'], extendMode: 'single', expectedTotal: 29950 });
-    expect(ok.status, JSON.stringify(ok.body)).toBe(200);
-    expect((await linesOf(s.id)).at(-1)).toMatchObject({ tier: 'professional', unitPrice: 29950, plannedMinutes: 45, clockExtendMode: 'single' });
-    // 按原项目再加半个：专业价 ¥300 的一半
-    expect((await roomExtend({ extendMode: 'single', expectedTotal: 15000 })).status).toBe(200);
+    // 都没挂上
+    expect((await linesOf(s.id)).map((l) => [l.tier, l.unitPrice])).toEqual([['professional', 30000]]);
+    // 升级前的页面带原项目、原档：照常加，半个 = 专业价 ¥300 的一半
+    const same = await roomExtend({ itemId: itemId['标双钟足疗'], tier: 'professional', extendMode: 'single', expectedTotal: 15000 });
+    expect(same.status, JSON.stringify(same.body)).toBe(200);
+    expect((await linesOf(s.id)).at(-1)).toMatchObject({ tier: 'professional', unitPrice: 15000, plannedMinutes: 30, clockExtendMode: 'single' });
+    // 不带项目、不带档：服务端按原项目、专业档，加整个 ¥300
+    expect((await roomExtend({ extendMode: 'double', expectedTotal: 30000 })).status).toBe(200);
+    expect((await linesOf(s.id)).map((l) => [l.tier, l.unitPrice, l.plannedMinutes])).toEqual([
+      ['professional', 30000, null],
+      ['professional', 15000, 30],
+      ['professional', 30000, 60],
+    ]);
     await finish(s.id);
     expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/technicians/rules', { tierByGrade: true })).status).toBe(200);
   });
@@ -190,7 +200,7 @@ describe('加钟跟客人原来的档位', () => {
 });
 
 describe('商品库的加单钟编码', () => {
-  it('双钟项目多出 -4 专业加单钟、-5 资深加单钟（半价）；单钟项目没有；导出的分档明细一样', async () => {
+  it('双钟项目多出 -4 专业加单钟、-5 资深加单钟、只有标准价的 -6（半价）；单钟项目没有；导出的分档明细一样', async () => {
     expect((await api(ctx.app, ctx.owner, 'POST', `${LIB}/sync`, {})).status).toBe(200);
     const lib = (await api(ctx.app, ctx.owner, 'GET', LIB)).body as ProductLibrary;
     const byName = (name: string) => lib.products.find((p) => p.name === name)!;
@@ -219,6 +229,14 @@ describe('商品库的加单钟编码', () => {
       [`${c.skuCode}-5`, 34950],
     ]);
 
+    // 只有「标准」价的双钟旧项目：-6 标准加单钟
+    const d = byName('只有标准价双钟');
+    expect(d.clock).toBe('double');
+    expect(productCodeRows(d).map((r) => [r.code, r.label, r.cents])).toEqual([
+      [d.skuCode, '标准', 19800],
+      [`${d.skuCode}-6`, '标准加单钟（半个项目）', 9900],
+    ]);
+
     const res = await ctx.app.inject({ method: 'GET', url: `${LIB}/export`, headers: { cookie: ctx.owner } });
     expect(res.statusCode).toBe(200);
     const tiers = grid(readXlsx(res.rawPayload).sheets.find((s) => s.name === '分档明细')!);
@@ -229,5 +247,9 @@ describe('商品库的加单钟编码', () => {
       [`${a.skuCode}-5`, '资深加单钟（半个项目）', '200'],
     ]);
     expect(tiers.filter((r) => r[1] === b.skuCode).map((r) => r[0])).toEqual([`${b.skuCode}-2`, `${b.skuCode}-3`]);
+    expect(tiers.filter((r) => r[1] === d.skuCode).map((r) => [r[0], r[3], r[4]])).toEqual([
+      [d.skuCode, '标准', '198'],
+      [`${d.skuCode}-6`, '标准加单钟（半个项目）', '99'],
+    ]);
   });
 });

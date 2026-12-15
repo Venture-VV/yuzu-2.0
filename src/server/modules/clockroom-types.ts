@@ -43,13 +43,6 @@ export const ExtendInput = z.object({
 export interface SessionPostOptions {
   /** 加钟：明细挂到这张上钟中的钟单 */
   extendId?: number;
-  /** 加钟时另选一个项目（房态中心加钟＝再选一个项目，店主 2026-11-23，PC27）：项目可以与钟单的不同，计划时长按新项目的时长累加 */
-  extendAnyItem?: boolean;
-  /**
-   * 另选项目加钟的价格档已经在服务端按原钟单的档位定好（店主 2026-12-15，room-center-ops.ts pickedItemTier）：挂账照这一档，不再按技师等级改档。
-   * 按原项目加钟（不另选项目）的档位一定是服务端按原钟单定的（extensionLine），不用带
-   */
-  extendTierFixed?: boolean;
   /**
    * 钟房派钟：立即上钟；轮钟不派给第一位时的原因；服务的房间（v0.7.16，可不选）；
    * 预约到店派钟（8.0.8，A04）记预约编号；assign 为给前台已点、交给钟房派钟的明细补派（8.0.8，A01：不另挂一笔）；
@@ -64,7 +57,7 @@ export interface SessionPostOptions {
     assign?: boolean;
     fixedTier?: PriceTier;
     excludeId?: number;
-    /** 计划时长（分钟）照给的算，不按项目 × 钟数：转钟时原钟单挂了不同项目（房态中心加钟另选项目，PC27），照原来各项目的时长合计 */
+    /** 计划时长（分钟）照给的算，不按项目 × 钟数：转钟时原钟单挂了不同项目（2026-12-15 以前房态中心加钟能另选项目，PC27），照原来各项目的时长合计 */
     minutes?: number;
     /** 8.2.37 第五项：要技师到房核对手牌才开始计时——钟单先是待上钟，不立即上钟（startNow 不管用） */
     tagCheck?: boolean;

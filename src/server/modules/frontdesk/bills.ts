@@ -300,10 +300,10 @@ export async function postChargesTx(tx: Tx, deps: Deps, visitId: number, input: 
       )
     : null;
   /**
-   * 加钟（挂到上钟中的钟单）：价格档跟原钟单走、服务端定好带来（按原项目的由 extensionLine，房态中心另选项目的由 pickedItemTier，带 extendTierFixed），
+   * 加钟（挂到上钟中的钟单）：只能加钟单本身的项目（店主 2026-12-15 做法二），价格档跟原钟单走、由 extensionLine 定好带来，
    * 不按技师此刻的等级改档（店主 2026-12-15「客人做的专业就只能按自己做的项目价格加」）。原钟单没有档位的旧数据照原来按技师等级核对
    */
-  const extending = options.session?.extendId !== undefined && (!options.session.extendAnyItem || options.session.extendTierFixed === true);
+  const extending = options.session?.extendId !== undefined;
   const lines: Line[] = [];
   // 8.1.39：现场定价、称重的那几行（写进出品单备注与审计）
   const priceNotes = new Map<number, string>();

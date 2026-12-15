@@ -28,7 +28,7 @@ export function ProductSheet({ product, categories, onClose, onFile }: { product
   const qc = useQueryClient();
   const refresh = useLibraryRefresh();
   const [note, setNote] = useState(product.note);
-  /** 分档编码（几档价各一个；双钟项目多出加单钟的 -4、-5，店主 2026-12-15） */
+  /** 分档编码（几档价各一个；双钟项目多出加单钟的 -4、-5、-6，店主 2026-12-15） */
   const codeRows = productCodeRows(product);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);

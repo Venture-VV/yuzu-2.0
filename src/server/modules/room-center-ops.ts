@@ -14,8 +14,8 @@
 // 这八样另外带页面看到的房态版本号（每次写操作加一），是第二道核对：两个人同时点、带着旧状态重做的，对不上就拒绝。
 
 import { z } from 'zod';
-import { PRICE_TIER_LABELS, PRICE_TIERS, type ClockKind, type PriceTier } from '@shared/catalog';
-import { EXTEND_MODES, extensionTier, quoteExtension } from '@shared/clockroom';
+import { PRICE_TIER_LABELS, PRICE_TIERS, type ClockKind } from '@shared/catalog';
+import { EXTEND_MODES, quoteExtension } from '@shared/clockroom';
 import { normalizeTagCode, TAG_CODE_PATTERN } from '@shared/frontdesk';
 import { formatYuan } from '@shared/money';
 import { OVERNIGHT_WAIVE_LABEL, overnightRefusal } from '@shared/room-overnight';
@@ -610,7 +610,10 @@ export async function assignTechnician(deps: Deps, spaceId: number, raw: unknown
 export const RoomExtendInput = z.object({
   clientKey,
   sessionId: z.number('请选择续哪一张钟').int().positive(),
-  /** 加钟＝再选一个项目（店主 2026-11-23，PC27）：项目的时长、价格照价目表，同一位技师接着做；不带就是按原项目加一钟 */
+  /**
+   * 加钟只能加客人正在做的那个项目（店主 2026-12-15 做法二，取代 PC27 的「加钟＝再选一个项目」）：不用带；
+   * 升级前的页面带了的要与钟单的项目一致，别的项目拒绝（EXTEND_SAME_ITEM_ONLY），要做别的按「加项目」另挂一行
+   */
   itemId: z.number('请选择项目').int().positive('请选择项目').optional(),
   /**
    * 档次（价格档）：加钟跟客人原来那张钟单的档位走（店主 2026-12-15「客人做的专业就只能按自己做的项目价格加」），服务端按原钟单定，
@@ -625,26 +628,6 @@ export const RoomExtendInput = z.object({
   overnight: z.boolean().optional(),
 });
 
-/**
- * 房态中心另选项目加钟（PC27）的价格档：跟原钟单的档位（extensionTier）。原钟单没有档位（只有升级前的旧明细）的照页面带的、或按技师等级；
- * 页面带了别的档拒绝，新项目没有这一档拒绝。只读，不加锁
- */
-async function pickedItemTier(tx: Tx, itemId: number, original: PriceTier | null, requested: PriceTier | undefined): Promise<PriceTier | undefined> {
-  if (!original) return requested;
-  const [item] = await tx<{ name: string; tiers: PriceTier[] }[]>`
-    SELECT i.name, coalesce((SELECT array_agg(p.tier::text) FROM service_item_prices p WHERE p.item_id = i.id), '{}') AS tiers
-    FROM service_items i WHERE i.id = ${itemId}`;
-  if (!item) throw notFound('项目不存在，请刷新后重新选择');
-  const tier = extensionTier(original, item.tiers);
-  if (!tier) {
-    throw conflict('EXTEND_TIER_GONE', `「${item.name}」没有${TECH_TIER_LABELS[original]}档价格：加钟要按客人原来做的${TECH_TIER_LABELS[original]}档计价，请换一个项目，或按「加项目」另挂`);
-  }
-  if (requested !== undefined && requested !== tier) {
-    throw conflict('EXTEND_TIER_LOCKED', `加钟要按客人原来做的${TECH_TIER_LABELS[tier]}档计价，不能改成${TECH_TIER_LABELS[requested]}：请刷新后重新加钟`);
-  }
-  return tier;
-}
-
 /** 续钟：就是钟房的加钟（按这张钟单的项目与档次加收、钟数与计划时长累加），多记一条房间事件 */
 export async function extendRoom(deps: Deps, spaceId: number, raw: unknown, ctx: OpContext): Promise<void> {
   const input = parse(RoomExtendInput, raw);
@@ -658,24 +641,22 @@ export async function extendRoom(deps: Deps, spaceId: number, raw: unknown, ctx:
     const s = guest?.sessions.find((it) => Number(it.id) === input.sessionId);
     if (!guest || !s) throw conflict('SESSION_NOT_IN_ROOM', `这张钟单不在 ${x.label}（可能刚换了房或已经退房），请刷新`);
     if (input.overnight !== undefined && !asksOvernight(x.kind, x.room.space.businessType)) throw unprocessable('OVERNIGHT_NOT_HERE', `${x.label} 不登记过夜（只有按摩房、足浴房、SPA 房问）`);
-    if (input.itemId !== undefined && input.quantity !== 1) throw unprocessable('CATALOG_FIXED_DURATION', '加钟是再选一个项目，一次加一个，不选钟数');
     const ext = await extensionLine(tx, input.sessionId, input.quantity);
-    // 按原项目加钟时，价目表的项目（有时长的）也只能一次一个：时长由项目带出，不选钟数（PC23）
     const [orig] = await tx<{ catalogKey: string | null; durationMinutes: number | null; name: string }[]>`
       SELECT catalog_key, duration_minutes, name FROM service_items WHERE id = ${ext.line.itemId}`;
-    if (input.itemId === undefined && orig?.catalogKey && orig.durationMinutes !== null && input.quantity !== 1) {
-      throw unprocessable('CATALOG_FIXED_DURATION', `「${orig.name}」的时长由价目表带出（${orig.durationMinutes} 分钟），加钟请再选一个项目，不选钟数`);
+    // 加钟只能加客人正在做的项目（店主 2026-12-15 做法二）：想做别的项目按「加项目」另挂一行
+    if (input.itemId !== undefined && input.itemId !== ext.line.itemId) {
+      throw unprocessable('EXTEND_SAME_ITEM_ONLY', `加钟只能加客人正在做的「${s.itemName}」；要做别的项目，请按「加项目」另挂一行`);
     }
-    // 另选项目也按客人原来那一档计价（专业的按新项目的专业价、资深的按资深价），新项目没有这一档的加不了
-    const pickedTier = input.itemId === undefined ? undefined : await pickedItemTier(tx, input.itemId, ext.originalTier, input.tier);
-    const line =
-      input.itemId === undefined
-        ? { ...ext.line, ...(input.extendMode ? { extendMode: input.extendMode } : {}) }
-        : { ...ext.line, itemId: input.itemId, quantity: 1, tier: pickedTier, ...(input.extendMode ? { extendMode: input.extendMode } : {}) };
-    // 店主 2026-12-15 需求 4：另选的项目要是这间房的房型能做的（按原项目加钟不再核对：原来做着的照旧能续）
-    if (input.itemId !== undefined) {
-      await assertItemsFitRoom(tx, { spaceId, businessType: x.room.space.businessType, roomCategoryId: x.room.space.roomCategoryId, label: x.label, itemIds: [input.itemId] });
+    // 档位跟原钟单走（extensionLine 定好）：升级前的页面带了别的档拒绝
+    if (input.tier !== undefined && ext.line.tier !== undefined && input.tier !== ext.line.tier) {
+      throw conflict('EXTEND_TIER_LOCKED', `加钟要按客人原来做的${TECH_TIER_LABELS[ext.line.tier]}档计价，不能改成${TECH_TIER_LABELS[input.tier]}：请刷新后重新加钟`);
     }
+    // 价目表的项目（有时长的）只能一次一个：时长由项目带出，不选钟数（PC23）
+    if (orig?.catalogKey && orig.durationMinutes !== null && input.quantity !== 1) {
+      throw unprocessable('CATALOG_FIXED_DURATION', `「${orig.name}」的时长由价目表带出（${orig.durationMinutes} 分钟），一次加一钟，不选钟数`);
+    }
+    const line = { ...ext.line, ...(input.extendMode ? { extendMode: input.extendMode } : {}) };
     // CRM 房态 P02 需求 6（续钟 = 文档里的「续住」）：加的这一段（从这一钟计划下钟起）和这间房今天的预约重叠的拒绝
     const [added] = await tx<{ durationMinutes: number | null; clockKind: ClockKind | null }[]>`SELECT duration_minutes, clock_kind FROM service_items WHERE id = ${line.itemId}`;
     // 包房终端暂停计时（迁移 990）：正在暂停、暂停过的，计划下钟顺延暂停的时长
@@ -687,21 +668,20 @@ export async function extendRoom(deps: Deps, spaceId: number, raw: unknown, ctx:
     const addMinutes = perClock * line.quantity;
     await assertNoBookingClash(tx, x, new Date(base), addMinutes, deps.config.timezone);
     const posted = await postChargesTx(tx, deps, ext.visitId, parse(PostInput, { clientKey: key, lines: [line], expectedTotal: input.expectedTotal }), { key, requestHash, backfill: null }, ctx, {
-      session: { extendId: input.sessionId, extendAnyItem: input.itemId !== undefined, extendTierFixed: input.itemId !== undefined && ext.originalTier !== null },
+      session: { extendId: input.sessionId },
     });
     if (input.overnight !== undefined && guest.registration) await tx`UPDATE room_registrations SET overnight = ${input.overnight} WHERE id = ${guest.registration.id}`;
     await bumpRoomVersion(tx, [spaceId], ctx.actor.id, at);
     const detail = {
       room: x.label,
       tag: guest.visit.tagCode,
-      item: input.itemId === undefined ? s.itemName : posted.lines[0]!.name,
+      item: s.itemName,
       technician: `${s.techNo} 号 ${s.techName}`,
       clocks: input.quantity,
       minutes: addMinutes,
       ...(input.extendMode ? { extendMode: input.extendMode } : {}),
       amount: posted.total,
       sessionNo: s.sessionNo,
-      ...(input.itemId !== undefined ? { picked: true } : {}),
       ...(input.overnight !== undefined ? { overnight: input.overnight } : {}),
     };
     await logRoomEvent(tx, { spaceId, kind: 'extend', registrationId: guest.registration ? Number(guest.registration.id) : null, detail, staffId: ctx.actor.id, at });

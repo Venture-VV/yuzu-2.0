@@ -263,7 +263,7 @@ export async function changeSessionItem(deps: Deps, sessionId: number, raw: unkn
 }
 
 /**
- * 钟单挂了不同项目时（房态中心加钟另选项目，PC27）按有效明细各自项目的时长合计；只挂过钟单本身那个项目的返回 null（照原来的算法）。
+ * 钟单挂了不同项目时（2026-12-15 以前房态中心加钟能另选项目，PC27，留下的旧钟单）按有效明细各自项目的时长合计；只挂过钟单本身那个项目的返回 null（照原来的算法）。
  * 「挂过」连已作废的明细一起看：作废了另选的那一行以后，剩下的也要按项目时长重算，不能再按平均每钟（Codex 审查 9101d88）。
  */
 export async function mixedSessionMinutes(tx: Tx, sessionId: number, itemId: number): Promise<number | null> {
