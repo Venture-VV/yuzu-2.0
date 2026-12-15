@@ -40,7 +40,7 @@ import { ctxOf, type Deps, type OpContext } from '../lib/context';
 import { conflict, notFound, unprocessable } from '../lib/errors';
 import { saveRuleSetting } from '../lib/rule-settings';
 import { currentStoreId } from '../lib/store-context';
-import { optionalReason, parse, positiveCents } from '../lib/validate';
+import { idParam, optionalReason, parse, positiveCents } from '../lib/validate';
 import { lockQueue, syncSessionAfterVoid, transferSession } from './clockroom';
 import { PostInput, postChargesTx } from './frontdesk/bills';
 import { checkBackfillAt } from './frontdesk/backfill';
@@ -61,10 +61,14 @@ const expectedVersion = z.number('缺少房态版本号，请刷新页面后重�
 
 const minutesField = (what: string) => z.number(`请填写${what}`).int(`${what}要是整数分钟`).min(0, `${what}不能小于 0`).max(MAX_RULE_MINUTES, `${what}最多 ${MAX_RULE_MINUTES} 分钟`);
 
+/**
+ * 房态中心规则的保存。店主 2026-12-15（FJ1，docs/ROOM_BILLING_1215.md 第 2.2 节）规则分组以后，「开房与计费」「排房与清扫」两张卡各存各的：
+ * 每一项都可以不带，不带的在锁里按当前值保留（saveRuleSetting 的合并做法），两张卡同时保存不互相覆盖
+ */
 export const RoomCenterRulesInput = z.object({
-  swapTechMinutes: minutesField('换技师时限'),
-  revokeMinutes: minutesField('撤房免费时限'),
-  freeAfterClockOffMinutes: minutesField('下钟后免房费时长'),
+  swapTechMinutes: minutesField('换技师时限').optional(),
+  revokeMinutes: minutesField('撤房免费时限').optional(),
+  freeAfterClockOffMinutes: minutesField('下钟后免房费时长').optional(),
   roomFees: z
     .array(
       z.object({
@@ -78,12 +82,17 @@ export const RoomCenterRulesInput = z.object({
     )
     .max(30)
     .refine((list) => new Set(list.map((f) => f.businessType)).size === list.length, '同一种业态只设一条计费规则')
-    .refine((list) => list.every((f) => !f.enabled || f.feeItemId !== null), '开着的计费规则要选计费项目'),
-  wormhole: z.object({
-    businessTypes: z.array(z.string().trim().min(1).max(20)).max(10),
-    cleanWindows: z.array(z.object({ start: z.string().regex(HHMM, '时间写成 08:00'), end: z.string().regex(HHMM, '时间写成 08:30') })).max(MAX_CLEAN_WINDOWS, `清洁时段最多 ${MAX_CLEAN_WINDOWS} 段`),
-    feeItemId: z.number().int().positive().nullable(),
-  }),
+    .refine((list) => list.every((f) => !f.enabled || f.feeItemId !== null), '开着的计费规则要选计费项目')
+    .optional(),
+  wormhole: z
+    .object({
+      businessTypes: z.array(z.string().trim().min(1).max(20)).max(10),
+      cleanWindows: z
+        .array(z.object({ start: z.string().regex(HHMM, '时间写成 08:00'), end: z.string().regex(HHMM, '时间写成 08:30') }))
+        .max(MAX_CLEAN_WINDOWS, `清洁时段最多 ${MAX_CLEAN_WINDOWS} 段`),
+      feeItemId: z.number().int().positive().nullable(),
+    })
+    .optional(),
   /** 零售与杂项能挂的分类（FT-17）；旧页面不带时保持原值 */
   goodsCategories: z.array(z.string().trim().min(1).max(16)).max(10).optional(),
   /** 8.2.37 第五项：技师到房核对手牌、候排提醒（分钟）；旧页面不带时保持原值 */
@@ -123,15 +132,19 @@ async function saveRoomCenterRules(deps: Deps, raw: unknown, ctx: OpContext): Pr
     ROOM_CENTER_RULES_KEY,
     loadRoomCenterRules,
     async (before, tx) => {
-      // 计费项目要是在售、有价格的
-      const ids = [...input.roomFees.flatMap((f) => (f.feeItemId ? [f.feeItemId] : [])), ...(input.wormhole.feeItemId ? [input.wormhole.feeItemId] : [])];
+      // 计费项目要是在售、有价格的（只查这次带来的；没带的照旧保留，不因为别处停用了项目就存不了）
+      const ids = [...(input.roomFees ?? []).flatMap((f) => (f.feeItemId ? [f.feeItemId] : [])), ...(input.wormhole?.feeItemId ? [input.wormhole.feeItemId] : [])];
       const items = ids.length ? await loadPricedItems(tx, ids) : new Map();
       for (const id of ids) {
         const item = items.get(id);
         if (!item || !item.active) throw unprocessable('FEE_ITEM_INACTIVE', '有计费项目已停用或不存在，请重新选择');
       }
       return normalizeRoomCenterRules({
-        ...input,
+        swapTechMinutes: input.swapTechMinutes ?? before.swapTechMinutes,
+        revokeMinutes: input.revokeMinutes ?? before.revokeMinutes,
+        freeAfterClockOffMinutes: input.freeAfterClockOffMinutes ?? before.freeAfterClockOffMinutes,
+        roomFees: input.roomFees ?? before.roomFees,
+        wormhole: input.wormhole ?? before.wormhole,
         goodsCategories: input.goodsCategories ?? before.goodsCategories,
         tagCheck: input.tagCheck ?? before.tagCheck,
         awaitTechAlertMinutes: input.awaitTechAlertMinutes ?? before.awaitTechAlertMinutes,
@@ -145,9 +158,34 @@ async function saveRoomCenterRules(deps: Deps, raw: unknown, ctx: OpContext): Pr
         inspectStep: input.inspectStep ?? before.inspectStep,
         overnightStandard: input.overnightStandard ?? before.overnightStandard,
         autoExcluded: input.autoExcluded ? await activeSpaceIds(tx, input.autoExcluded) : before.autoExcluded,
-        // 需求 4：房型能做的项目分类在「空间台账 → 房型」里单独存（saveRoomItemCategories），这里不改
+        // 需求 4、FJ35：房型能做、首选的项目分类在后台「房间 → 项目与房间」里单独存（saveRoomItemMatrix），这里不改
         itemCategories: before.itemCategories,
+        itemPreferred: before.itemPreferred,
       });
+    },
+    ctx,
+  );
+}
+
+export const AutoExcludedInput = z.object({ excluded: z.boolean('请说明这间参不参加自动排房') });
+
+/**
+ * 一间房参不参加自动排房（店主 2026-12-15 FJ22：原来规则里敲房号的清单，改成后台「房间」树上每间房自己的开关）。
+ * 在锁里读当前清单、加上或去掉这一间再写回，两个人同时改不同的房间不互相覆盖；只认本店在用的空间
+ */
+async function saveAutoExcluded(deps: Deps, spaceId: number, raw: unknown, ctx: OpContext): Promise<RoomCenterRules> {
+  const { excluded } = parse(AutoExcludedInput, raw);
+  return saveRuleSetting(
+    deps.sql,
+    ROOM_CENTER_RULES_KEY,
+    loadRoomCenterRules,
+    async (before, tx) => {
+      const [space] = await tx<{ id: number }[]>`SELECT id FROM spaces WHERE id = ${spaceId} AND store_id = ${currentStoreId()} AND active`;
+      if (!space) throw notFound('没有这间房（可能已停用），请刷新');
+      const rest = before.autoExcluded.filter((id) => id !== spaceId);
+      const next = excluded ? [...rest, spaceId].sort((a, b) => a - b) : rest;
+      if (next.length > MAX_AUTO_EXCLUDED) throw unprocessable('AUTO_EXCLUDED_FULL', `不参加自动排房的房间最多 ${MAX_AUTO_EXCLUDED} 间`);
+      return normalizeRoomCenterRules({ ...before, autoExcluded: await activeSpaceIds(tx, next) });
     },
     ctx,
   );
@@ -487,6 +525,8 @@ export async function attachOvernightPhoto(deps: Deps, spaceId: number, raw: unk
 export function registerRoomCenterRulesRoutes(app: FastifyInstance, deps: Deps) {
   app.get('/api/admin/room-center-rules', { preHandler: guardAny('settings.manage', 'catalog.manage') }, async () => loadRoomCenterRules(deps.sql));
   app.put('/api/admin/room-center-rules', { preHandler: guard('settings.manage') }, async (req) => saveRoomCenterRules(deps, req.body, ctxOf(req)));
+  // FJ22：后台「房间」树上一间房的「不参加自动排房」开关
+  app.put('/api/admin/room-center-rules/auto-excluded/:id', { preHandler: guard('settings.manage') }, async (req) => saveAutoExcluded(deps, parse(idParam, req.params).id, req.body, ctxOf(req)));
   // 店主 2026-12-15 需求 2：技师房里在「房间价格」对不上价的（房费照旧规则算，可能是 0），后台列出来提醒补价
   app.get('/api/admin/room-center-rules/unpriced-rooms', { preHandler: guardAny('settings.manage', 'catalog.manage') }, async () => unpricedServiceRooms(deps.sql));
 }

@@ -8,8 +8,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { DEFAULT_EMENU_PERIODS, DEFAULT_EMENU_RULES, EMENU_PERIODS, minuteOfDay, periodAt, type EmenuAdmin, type EmenuMenu } from '../src/shared/emenu';
+import { DEFAULT_EMENU_RULES, minuteOfDay, type EmenuAdmin, type EmenuMenu } from '../src/shared/emenu';
 import type { StudioEmenuCatalog } from '../src/shared/studio';
+import { DEFAULT_MEAL_PERIODS } from '../src/shared/dining-meals';
 import type { DishesBoard } from '../src/shared/dishes';
 import { resetLoginThrottle } from '../src/server/auth/lockout';
 import { createStaff } from '../src/server/modules/staff';
@@ -243,14 +244,13 @@ describe('后台「电子菜单」', () => {
     expect(a.items.find((i) => i.name === '龙虾班尼迪蛋')!.dishId).toBe(dish.benedict);
   });
 
-  it('分类与各页：名称不重复、时段、版本号；一页至少一道菜、不超过版面的位置数、同一页不重复', async () => {
+  it('分类与各页：名称不重复、版本号；一页至少一道菜、不超过版面的位置数、同一页不重复', async () => {
     const lunch = await api<EmenuAdmin>(ctx.app, ctx.owner, 'POST', '/api/admin/emenu/categories', { name: '中式午餐', nameEn: 'CHINESE LUNCH', sortOrder: 2 });
     expect(lunch.status, JSON.stringify(lunch.body)).toBe(200);
     cat.lunch = lunch.body.categories.find((c) => c.name === '中式午餐')!.id;
     const dupName = await api(ctx.app, ctx.owner, 'POST', '/api/admin/emenu/categories', { name: ' 中式午餐 ' });
     expect(dupName.status).toBe(409);
     expect(dupName.body.error.code).toBe('CATEGORY_NAME_TAKEN');
-    expect((await api(ctx.app, ctx.owner, 'POST', '/api/admin/emenu/categories', { name: '坏时段', window: { start: 600, end: 600 } })).status).toBe(400);
     const west = await api<EmenuAdmin>(ctx.app, ctx.owner, 'POST', '/api/admin/emenu/categories', { name: '西式午餐', nameEn: 'WESTERN LUNCH', sortOrder: 1 });
     cat.west = west.body.categories.find((c) => c.name === '西式午餐')!.id;
 
@@ -278,7 +278,7 @@ describe('后台「电子菜单」', () => {
     const vw = (await admin()).categories.find((c) => c.id === cat.west)!.version;
     expect((await save(cat.west!, vw, [{ layout: 'duo_row', dishIds: [dish.benedict, dish.waffle] }])).status).toBe(200);
     expect((await admin()).dishes.find((d) => d.id === dish.eel)!.usedIn).toEqual(['中式午餐']);
-    // 改名、改时段也带版本号
+    // 改名也带版本号
     const c = (await admin()).categories.find((x) => x.id === cat.west)!;
     expect((await api(ctx.app, ctx.owner, 'PUT', `/api/admin/emenu/categories/${c.id}`, { ...c, nameEn: 'WESTERN LUNCH ' })).status).toBe(200);
     expect((await api(ctx.app, ctx.owner, 'PUT', `/api/admin/emenu/categories/${c.id}`, { ...c, name: '中式午餐' })).body.error.code).toBe('EMENU_CHANGED');
@@ -286,7 +286,7 @@ describe('后台「电子菜单」', () => {
 
   it('设置：只交改过的项、带版本；选项太长放不进口味备注时拒绝', async () => {
     const a = await admin();
-    expect(a.rules).toMatchObject({ enabled: true, idleMinutes: 10, offHours: 'hide', avoidOptions: ['不加香菜', '不加辣椒', '少辣', '不加洋葱', '不加香葱', '重辣'], serveOptions: ['即起', '慢起'] });
+    expect(a.rules).toMatchObject({ enabled: true, idleMinutes: 10, avoidOptions: ['不加香菜', '不加辣椒', '少辣', '不加洋葱', '不加香葱', '重辣'], serveOptions: ['即起', '慢起'] });
     const stale = await api(ctx.app, ctx.owner, 'PUT', '/api/admin/emenu/rules', { rev: 'old', idleMinutes: 5 });
     expect(stale.status).toBe(409);
     expect(stale.body.error.code).toBe('EMENU_CHANGED');
@@ -309,12 +309,9 @@ describe('后台「电子菜单」', () => {
       'emenu_rules.avoidOptions',
       'emenu_rules.serveOptions',
       'emenu_rules.idleMinutes',
-      'emenu_rules.offHours',
-      'emenu_rules.periods',
     ]);
     expect(catalog.find((r) => r.key === 'emenu_rules.idleMinutes')).toMatchObject({ isDefault: false, value: '5 分钟没人动锁回选桌页、没下单的菜按桌留在平板上', section: 'emenu' });
     expect(catalog.find((r) => r.key === 'emenu_rules.idleMinutes')!.updatedBy).not.toBeNull();
-    expect(catalog.find((r) => r.key === 'emenu_rules.offHours')).toMatchObject({ isDefault: true, value: '平板上不显示' });
     expect((await rules({ idleMinutes: 10 })).status).toBe(200);
     catalog = (await api(ctx.app, ctx.owner, 'GET', '/api/admin/rules')).body as Entry[];
     expect(catalog.find((r) => r.key === 'emenu_rules.idleMinutes')).toMatchObject({ isDefault: true });
@@ -354,7 +351,7 @@ describe('平板上的菜单', () => {
     const m = await menu();
     expect(m.enabled).toBe(true);
     expect(m.categories.map((c) => c.name)).toEqual(['西式午餐', '中式午餐', '茶']);
-    expect(m.categories.every((c) => c.open && c.window === null)).toBe(true);
+    expect(m.categories.every((c) => c.open)).toBe(true);
     const lunch = m.categories.find((c) => c.name === '中式午餐')!;
     expect(lunch.pages[0]!.layout).toBe('cover');
     const eel = lunch.pages[0]!.dishes[0]!;
@@ -404,122 +401,50 @@ describe('平板上的菜单', () => {
     await mapItems(ctx, [{ id: item['陈皮普洱']!, stationId }]);
   });
 
-  it('供应时段：不在时段的分类默认不显示（列在 later 里），设置成显示以后在、但 open=false', async () => {
-    const now = minuteOfDay(new Date(), ctx.config.timezone);
-    const closed = { start: (now + 120) % 1440, end: (now + 180) % 1440 };
-    const c = (await admin()).categories.find((x) => x.id === cat.tea)!;
-    expect((await api(ctx.app, ctx.owner, 'PUT', `/api/admin/emenu/categories/${c.id}`, { ...c, window: closed })).status).toBe(200);
-    let m = await menu();
-    expect(m.categories.map((x) => x.name)).toEqual(['西式午餐', '中式午餐']);
-    expect(m.later).toEqual([
-      {
-        name: '茶',
-        nameEn: '',
-        periods: [],
-        window: closed,
-        // 8.1.5：带上这一类里的菜（「未下单」里还有的照旧显示菜名与规格，刷新页面以后也一样）
-        dishes: [expect.objectContaining({ id: dish.tea, name: '陈皮普洱', specs: [expect.objectContaining({ itemId: item['陈皮普洱'], label: '' })] })],
-      },
-    ]);
-    expect((await rules({ offHours: 'show' })).status).toBe(200);
-    m = await menu();
-    expect(m.categories.find((x) => x.name === '茶')).toMatchObject({ open: false, window: closed });
-    expect(m.later).toEqual([]);
-    // 正在时段里（跨零点的也认）
-    const c2 = (await admin()).categories.find((x) => x.id === cat.tea)!;
-    const open = { start: (now + 1380) % 1440, end: (now + 60) % 1440 };
-    await api(ctx.app, ctx.owner, 'PUT', `/api/admin/emenu/categories/${c2.id}`, { ...c2, window: open });
-    expect((await menu()).categories.find((x) => x.name === '茶')!.open).toBe(true);
-    const c3 = (await admin()).categories.find((x) => x.id === cat.tea)!;
-    await api(ctx.app, ctx.owner, 'PUT', `/api/admin/emenu/categories/${c3.id}`, { ...c3, window: closed });
-    await rules({ offHours: 'hide' });
-  });
-
-  it('早中晚时段（8.1.5）：只显示现在这一段与全天的分类；别的段的列在 later（带价目项目）；下单再核对；工作台能按某一段看', async () => {
-    const now = minuteOfDay(new Date(), ctx.config.timezone);
-    const nowKey = periodAt(DEFAULT_EMENU_PERIODS, now).key;
-    const other = EMENU_PERIODS.find((k) => k !== nowKey)!;
+  it('第 E4 批删了分类自己的供应时段、电子菜单自己的早中晚：旧页面带的不认、存的时候清空；以前存的设置读的时候丢掉；工作台按菜单看', async () => {
     const put = async (id: number, patch: Record<string, unknown>) => {
       const c = (await admin()).categories.find((x) => x.id === id)!;
       return api(ctx.app, ctx.owner, 'PUT', `/api/admin/emenu/categories/${id}`, { ...c, ...patch });
     };
-    // 升级以后原来的分类都是全天：现在这一段、下一次可能切换的时刻
-    let m = await menu();
-    expect(m.categories.map((x) => [x.name, x.periods])).toEqual([
-      ['西式午餐', []],
-      ['中式午餐', []],
-    ]);
-    expect(m.period).toMatchObject({ key: nowKey });
-    expect(m.rules.periods).toEqual(DEFAULT_EMENU_PERIODS);
-    const wait = Date.parse(m.nextChangeAt!) - Date.parse(m.serverTime);
-    expect(wait).toBeGreaterThan(0);
-    expect(wait).toBeLessThanOrEqual(1440 * 60_000);
-    // 西式午餐只在别的段供应：不显示，列在 later 里（带这一类的价目项目，平板据此标「当前时段不可售」）；中式午餐勾上现在这一段：照常
-    expect((await put(cat.west!, { periods: [other] })).status).toBe(200);
-    expect((await put(cat.lunch!, { periods: [nowKey, nowKey] })).status).toBe(200);
-    expect((await admin()).categories.find((x) => x.id === cat.lunch)!.periods).toEqual([nowKey]);
-    m = await menu();
-    expect(m.categories.map((x) => x.name)).toEqual(['中式午餐']);
-    const westLater = m.later.find((x) => x.name === '西式午餐')!;
-    expect(westLater).toMatchObject({ periods: [other], window: null });
-    expect(westLater.dishes.flatMap((d) => d.specs.map((sp) => sp.itemId))).toContain(item['华夫牛角']);
-    expect(westLater.dishes.find((d) => d.specs.some((sp) => sp.itemId === item['华夫牛角']))).toMatchObject({
-      name: expect.any(String),
-      specs: [expect.objectContaining({ price: expect.any(Number), state: 'ok' })],
-    });
-    // 下单时门店系统再核对：别的段的菜不能点
-    const res = await order([{ itemId: item['华夫牛角']!, quantity: 1 }], 3800);
-    expect(res.body.error?.code).toBe('DISH_NOT_AVAILABLE_NOW');
-    // 设成「显示但不能点」：在、open=false
-    expect((await rules({ offHours: 'show' })).status).toBe(200);
-    expect((await menu()).categories.find((x) => x.name === '西式午餐')).toMatchObject({ open: false, periods: [other] });
-    expect((await rules({ offHours: 'hide' })).status).toBe(200);
-    // 工作台按某一段看：那一段的分类都显示（另外限定的时间不算）；all 全部；不认识的拒绝；平板账号用不了
-    const studio = async (q: string) => api<EmenuMenu>(ctx.app, ctx.owner, 'GET', `/api/studio/emenu/menu${q}`);
-    const asOther = (await studio(`?period=${other}`)).body;
-    expect(asOther.period).toMatchObject({ key: other });
-    expect(asOther.nextChangeAt).toBeNull();
-    // 「茶」是全天的、另外限定了时间（现在关着）：按某一段看时不算另外限定的时间，所以也在
-    expect(asOther.categories.map((x) => x.name)).toEqual(['西式午餐', '茶']);
-    const all = (await studio('?period=all')).body;
-    expect(all.period).toBeNull();
-    expect(all.categories.map((x) => x.name)).toEqual(['西式午餐', '中式午餐', '茶']);
-    expect((await studio('?period=brunch')).status).toBe(400);
-    expect((await api(ctx.app, pad, 'GET', `/api/studio/emenu/menu?period=${other}`)).status).toBe(403);
-    // 后台排了什么（8.4.x，品牌部第 3 条）：不分时段，每个启用的分类、各页的版式与几道菜，页数与「全部分类」对得上；平板账号用不了
+    // 旧页面还带着「在哪几段供应」「另外限定时间」：照常保存、这两样不认；以前存进库里的也清掉
+    await ctx.sql`UPDATE emenu_categories SET periods = '{dinner}', start_minute = 60, end_minute = 120 WHERE id = ${cat.tea!}`;
+    expect((await put(cat.west!, { periods: ['breakfast'], window: { start: 600, end: 660 } })).status).toBe(200);
+    expect((await put(cat.tea!, {})).status).toBe(200);
+    const [row] = await ctx.sql<{ periods: string[]; startMinute: number | null }[]>`SELECT periods, start_minute FROM emenu_categories WHERE id = ${cat.tea!}`;
+    expect(row).toMatchObject({ periods: [], startMinute: null });
+    const west = (await admin()).categories.find((x) => x.id === cat.west)!;
+    expect(west).not.toHaveProperty('periods');
+    expect(west).not.toHaveProperty('window');
+    // 平板上：排了页的分类都在、都能点（菜能不能点看 SKU 表的出餐时间）；不再有 later、period、nextChangeAt
+    const m = await menu();
+    expect(m.categories.map((x) => x.name)).toEqual(['西式午餐', '中式午餐', '茶']);
+    expect(m.categories.every((x) => x.open)).toBe(true);
+    for (const k of ['later', 'period', 'nextChangeAt']) expect(m).not.toHaveProperty(k);
+    expect(m.rules).not.toHaveProperty('periods');
+    expect(m.rules).not.toHaveProperty('offHours');
+    // 以前存的设置（自己的早中晚、不在供应时段的分类、平板开台开关）：读的时候丢掉，存一次设置以后库里也没了
+    await ctx.sql`UPDATE settings SET value = value || ${ctx.sql.json({ offHours: 'show', periods: [{ key: 'lunch', name: '午市', nameEn: '', start: 660 }], tableDesk: true })} WHERE key = 'emenu_rules'`;
+    const a = await admin();
+    for (const k of ['offHours', 'periods', 'tableDesk']) expect(a.rules).not.toHaveProperty(k);
+    expect((await rules({ idleMinutes: 9 })).status).toBe(200);
+    const [stored] = await ctx.sql<{ value: Record<string, unknown> }[]>`SELECT value FROM settings WHERE key = 'emenu_rules'`;
+    for (const k of ['offHours', 'periods', 'tableDesk']) expect(stored!.value).not.toHaveProperty(k);
+    expect((await rules({ idleMinutes: 10 })).status).toBe(200);
+    // 工作台：按菜单看这一份的全部分类；旧页面带的 period 不认、照常返回；平板账号用不了
+    const studio = await api<EmenuMenu>(ctx.app, ctx.owner, 'GET', '/api/studio/emenu/menu?period=breakfast');
+    expect(studio.status).toBe(200);
+    expect(studio.body.categories.map((x) => x.name)).toEqual(['西式午餐', '中式午餐', '茶']);
+    expect((await api(ctx.app, pad, 'GET', '/api/studio/emenu/menu')).status).toBe(403);
+    // 后台排了什么：每个启用的分类、各页的版式与几道菜，与工作台画布对得上；不再带时段
     const studioCatalog = (await api<StudioEmenuCatalog>(ctx.app, ctx.owner, 'GET', '/api/studio/emenu/catalog')).body;
-    expect(studioCatalog.nowPeriod.key).toBe(nowKey);
-    expect(studioCatalog.offHours).toBe('hide');
-    const withPages = studioCatalog.categories.filter((c) => c.pages.length);
-    expect(withPages.map((c) => c.name)).toEqual(all.categories.map((c) => c.name));
-    for (const c of all.categories) {
+    expect(studioCatalog).not.toHaveProperty('nowPeriod');
+    expect(studioCatalog).not.toHaveProperty('offHours');
+    for (const c of studio.body.categories) {
       const got = studioCatalog.categories.find((x) => x.id === c.id)!;
       expect(got.pages.map((p) => p.layout)).toEqual(c.pages.map((p) => p.layout));
-      expect(got.pages.map((p) => p.pageNo)).toEqual(c.pages.map((_, i) => i));
       expect(got.pages.map((p) => p.dishes)).toEqual(c.pages.map((p) => p.dishes.filter(Boolean).length));
     }
-    expect(studioCatalog.categories.find((c) => c.name === '西式午餐')!.periods).toEqual([other]);
     expect((await api(ctx.app, pad, 'GET', '/api/studio/emenu/catalog')).status).toBe(403);
-    // 分类的时段只认早中晚
-    expect((await put(cat.west!, { periods: ['brunch'] })).status).toBe(400);
-    // 设置：三段要按早中晚、开始时间从早到晚、名称不能空；改了以后菜单跟着变，规则总表看得到
-    const bad = DEFAULT_EMENU_PERIODS.map((p) => ({ ...p }));
-    bad[1]!.start = bad[0]!.start;
-    expect((await rules({ periods: bad })).status).toBe(400);
-    expect((await rules({ periods: [DEFAULT_EMENU_PERIODS[1], DEFAULT_EMENU_PERIODS[0], DEFAULT_EMENU_PERIODS[2]] })).status).toBe(400);
-    expect((await rules({ periods: DEFAULT_EMENU_PERIODS.map((p, i) => (i === 2 ? { ...p, name: ' ' } : p)) })).status).toBe(400);
-    const renamed = DEFAULT_EMENU_PERIODS.map((p) => ({ ...p, name: `${p.name}时段`, nameEn: `${p.nameEn} Time` }));
-    expect((await rules({ periods: renamed })).status).toBe(200);
-    expect((await menu()).period).toMatchObject({ key: nowKey, name: `${DEFAULT_EMENU_PERIODS.find((p) => p.key === nowKey)!.name}时段` });
-    type Entry = { key: string; isDefault: boolean; value: string };
-    const catalog = (await api(ctx.app, ctx.owner, 'GET', '/api/admin/rules')).body as Entry[];
-    expect(catalog.find((r) => r.key === 'emenu_rules.periods')).toMatchObject({ isDefault: false });
-    expect(catalog.find((r) => r.key === 'emenu_rules.periods')!.value).toContain('早餐时段 06:00–11:00');
-    // 还原：两个分类回到全天，时段回到默认
-    expect((await rules({ periods: DEFAULT_EMENU_PERIODS })).status).toBe(200);
-    expect((await put(cat.west!, { periods: [] })).status).toBe(200);
-    expect((await put(cat.lunch!, { periods: [] })).status).toBe(200);
-    expect((await menu()).categories.map((x) => x.name)).toEqual(['西式午餐', '中式午餐']);
   });
 });
 
@@ -875,8 +800,17 @@ describe('下单', () => {
     const d = (await admin()).dishes.find((x) => x.id === dish.mushroom)!;
     await api(ctx.app, ctx.owner, 'PUT', `/api/admin/emenu/dishes/${d.id}`, { ...d, specs: d.specs.map((s) => ({ itemId: s.itemId, label: s.label })), active: false });
     expect(await code(order([{ itemId: item['干锅杂菌']!, quantity: 1 }], 4200))).toBe('DISH_NOT_ON_MENU');
-    // 不在供应时段（「茶」现在关着）
-    expect(await code(order([{ itemId: item['陈皮普洱']!, quantity: 1 }], 7800))).toBe('DISH_NOT_AVAILABLE_NOW');
+    // 不在 SKU 表的出餐时间（电子菜单第 E4 批起分类没有自己的时段，看菜勾的餐段）：平板上灰显写几点开卖、下单拒绝
+    const nowMin = minuteOfDay(new Date(), ctx.config.timezone);
+    const away = DEFAULT_MEAL_PERIODS.find((p) => !(p.start < p.end ? nowMin >= p.start && nowMin < p.end : nowMin >= p.start || nowMin < p.end))!;
+    await ctx.sql`UPDATE service_items SET sale_periods = ${[away.key]}::text[] WHERE id = ${item['陈皮普洱']!}`;
+    const teaSpec = (await api<EmenuMenu>(ctx.app, pad, 'GET', '/api/emenu/menu')).body.categories
+      .flatMap((c) => c.pages.flatMap((p) => p.dishes))
+      .flatMap((d) => d?.specs ?? [])
+      .find((sp) => sp.itemId === item['陈皮普洱']);
+    expect(teaSpec).toMatchObject({ state: 'closed', opensAt: away.start });
+    expect(await code(order([{ itemId: item['陈皮普洱']!, quantity: 1 }], 7800))).toBe('DISH_NOT_ON_SALE');
+    await ctx.sql`UPDATE service_items SET sale_periods = NULL WHERE id = ${item['陈皮普洱']!}`;
     // 桌号
     expect(await code(order(waffle, 3800, { table: '99' }))).toBe('TABLE_NOT_FOUND');
     expect(await code(order(waffle, 3800, { table: '01' }))).toBe('TABLE_AMBIGUOUS');

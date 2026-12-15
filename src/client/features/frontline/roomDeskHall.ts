@@ -125,7 +125,7 @@ export async function hallOrder(c: HallCtx, preferBed: Room | null) {
     // 店主 2026-12-15 需求 4：休息大厅只做大堂的局部项目这类——床位的房型不做的项目不列
     const all = itemsForRoom(c.itemsFor(g.zone), bed);
     if (!all.length) {
-      no(`${roomName(bed)}没有能做的项目`, '床位能做哪几类项目在后台「空间台账 → 房型」里配');
+      no(`${roomName(bed)}没有能做的项目`, '床位能做哪几类项目在后台「房间 → 房型与房价」里配');
       return null;
     }
     const v = await kit.askFor({

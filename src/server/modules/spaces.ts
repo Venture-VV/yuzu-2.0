@@ -410,7 +410,7 @@ const SpaceBatchInput = z
 async function planSpaceBatch(db: Db, s: z.infer<typeof SpaceBatchInput>): Promise<SpaceBatchPlan & { codes: string[] }> {
   const store = currentStoreId();
   // 客房的卡片来自客房的房间（rooms），不是空间：在这里建空间不会多出能入住的客房
-  if (s.businessType === ROOM_BUSINESS_TYPE) throw unprocessable('SPACE_BATCH_HOTEL', '客房的数量在后台「客房 → 房间」里加（要选房型、挂接空间），不在这里设');
+  if (s.businessType === ROOM_BUSINESS_TYPE) throw unprocessable('SPACE_BATCH_HOTEL', '客房的数量在后台「房间 → 客房」里加（要选房型、挂接空间），不在这里设');
   const [row] = await db<{ current: number }[]>`
     SELECT count(*)::int AS current FROM spaces WHERE store_id = ${store} AND active AND business_type = ${s.businessType}`;
   const current = row!.current;
@@ -543,7 +543,7 @@ async function lockSpace(tx: Tx, id: number, version?: number) {
   return cur;
 }
 
-/** 挂着客房房间的空间：不能停用、不能改成别的业态（先在「客房 → 房间」里取消挂接） */
+/** 挂着客房房间的空间：不能停用、不能改成别的业态（先在「房间 → 客房」里取消挂接） */
 async function linkedRoom(tx: Tx, spaceId: number) {
   const [room] = await tx<{ roomNo: string }[]>`SELECT room_no FROM rooms WHERE space_id = ${spaceId}`;
   return room ?? null;
@@ -569,7 +569,7 @@ async function updateSpace(deps: Deps, id: number, raw: unknown, ctx: OpContext)
     if ((!s.active && cur.active) || (s.businessType !== ROOM_BUSINESS_TYPE && cur.businessType === ROOM_BUSINESS_TYPE)) {
       const room = await linkedRoom(tx, id);
       if (room) {
-        throw conflict('SPACE_HAS_ROOM', `空间 ${cur.code} 挂着客房房间「${room.roomNo}」，不能${s.active ? `改成「${s.businessType}」` : '停用'}；先在后台「客房 → 房间」里取消挂接`);
+        throw conflict('SPACE_HAS_ROOM', `空间 ${cur.code} 挂着客房房间「${room.roomNo}」，不能${s.active ? `改成「${s.businessType}」` : '停用'}；先在后台「房间 → 客房」里取消挂接`);
       }
     }
     // 派对房等开着的使用单（v0.7.19）：不能停用、不能改业态（先结束使用单）；开单给空间一行加锁，与这里串行

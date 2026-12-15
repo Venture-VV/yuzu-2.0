@@ -178,6 +178,7 @@
 - [`RESILIENCE_V813.md`](RESILIENCE_V813.md)：8.1.3 · 代码整洁与网络波动防护
 - [`ROOMMAP.md`](ROOMMAP.md)：房态图（RQ-004 第三段，v0.7.16）与第一级实时位置（v0.7.17）
 - [`ROOMS.md`](ROOMS.md)：S7 客房（v0.7.4）
+- [`ROOM_BILLING_1215.md`](ROOM_BILLING_1215.md)：房间开房计费与后台归一（店主 2026-12-15）
 - [`ROOM_CENTER_V8115.md`](ROOM_CENTER_V8115.md)：8.1.15 / 8.1.16 · 房态中心（《浴族系统需求汇总》房态中心 1–4）
 - [`ROOM_FL_V8357.md`](ROOM_FL_V8357.md)：8.3.57 一线几条按需求方（店主 2026-12-04 FL2–FL6）
 - [`ROOM_TERMINAL.md`](ROOM_TERMINAL.md)：包房技师终端（第 1 批）
@@ -287,6 +288,7 @@
 - [`HANDOFF_CONCIERGE_MEMBER_CARE.md`](HANDOFF_CONCIERGE_MEMBER_CARE.md)：管家部会员情况与好评中心交接
 - [`HANDOFF_CUSTOMER_LOCAL.md`](HANDOFF_CUSTOMER_LOCAL.md)：客户部接入 Yuzu · 独立 PR 交接
 - [`HANDOFF_DISH_SKU.md`](HANDOFF_DISH_SKU.md)：菜品 SKU 表：验收交接（给测试 AI）
+- [`HANDOFF_EMENU.md`](HANDOFF_EMENU.md)：电子菜单与平板点餐：验收交接（给测试 AI）
 - [`HANDOFF_FRONTLINE_V830.md`](HANDOFF_FRONTLINE_V830.md)：v8.3.0 交接说明 · 前端线：收银台、发卡台、点单三页整页换新
 - [`HANDOFF_FRONTLINE_WAVE2.md`](HANDOFF_FRONTLINE_WAVE2.md)：前端线第二波交接说明 · 房态、钟房整页换新，收银台第一波收尾
 - [`HANDOFF_FRONTLINE_WAVE3.md`](HANDOFF_FRONTLINE_WAVE3.md)：前端线第三波交接说明 · 一线页面全部做完，剩下的交主线

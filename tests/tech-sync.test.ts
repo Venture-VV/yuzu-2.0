@@ -6,6 +6,7 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { test } from './steps';
+import { businessDateOf } from '@shared/business-date';
 import type { ClockEvent, ClockroomBoard, CommissionCallList, CommissionSettings } from '@shared/clockroom';
 import { TANGQI_MINUTE_BOARDS } from '@shared/clockroom';
 import type { RoomCenterBoard } from '@shared/room-center';
@@ -20,6 +21,7 @@ import {
   type TechMobilePendingDispatch,
 } from '@shared/tech-mobile';
 import { sweepMobileDispatchTimeouts } from '../src/server/modules/clockroom-mobile-timeout';
+import { loadSettings } from '../src/server/modules/settings';
 import { createStaff } from '../src/server/modules/staff';
 import { api, login, PASSWORD, setup, type TestContext } from './helpers';
 
@@ -56,6 +58,15 @@ async function mobileApi<T = any>(cookie: string, method: 'GET' | 'POST', url: s
   });
   const body = res.headers['content-type']?.toString().includes('json') ? res.json() : res.body;
   return { status: res.statusCode, body: body as T };
+}
+
+// 扫检模拟了几分钟以后，可能已经换了营业日。按扫检时刻查那一天，只认这一次写下的日志。
+async function sweepEvents(at: Date) {
+  const { businessDayStartHour } = await loadSettings(ctx.sql);
+  const date = businessDateOf(at, ctx.config.timezone, businessDayStartHour);
+  const res = await api(ctx.app, ctx.clerk, 'GET', `/api/clockroom/events?date=${date}`);
+  expect(res.status).toBe(200);
+  return (res.body as ClockEvent[]).filter((event) => event.at === at.toISOString());
 }
 
 async function checkinGuest() {
@@ -453,7 +464,7 @@ test('需求 3：开房派单 → 手机端 5 分钟接钟/倒牌 → 接单 10 
     expect(lateAccept.status).toBe(409);
     expect(lateAccept.body.error.code).toBe('DISPATCH_EXPIRED');
 
-    const evs = (await api(ctx.app, ctx.clerk, 'GET', '/api/clockroom/events')).body as ClockEvent[];
+    const evs = await sweepEvents(after5m);
     expect(evs.some((e) => e.kind === 'to_end' && e.technicianId === tech1Id && e.text.includes('5 分钟未接单'))).toBe(true);
 
     // 清理 S302 的单子
@@ -535,7 +546,7 @@ test('需求 3：开房派单 → 手机端 5 分钟接钟/倒牌 → 接单 10 
     expect(boardRed.startOverdueAlerts?.some((a) => a.sessionId === sid)).toBe(true);
 
     // 同步写入钟房日志
-    const evs = (await api(ctx.app, ctx.clerk, 'GET', '/api/clockroom/events')).body as ClockEvent[];
+    const evs = await sweepEvents(after10m);
     expect(evs.some((e) => e.kind === 'call' && e.technicianId === tech2Id && e.text.includes('10 分钟未在对应终端起钟'))).toBe(true);
 
     // 12 号到 S301 包房终端起钟后，标红与右上角告警自动解除

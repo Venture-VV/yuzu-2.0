@@ -1,4 +1,4 @@
-// 后台「空间台账 → 房态房型」树状管理（店主 2026-12-10，docs/CRM_ROOM_FLOW.md 第 22 节）服务端：
+// 后台「房间 → 房型与房价」树状管理（店主 2026-12-10，docs/CRM_ROOM_FLOW.md 第 22 节）服务端：
 // 台位的业态（台球、足球这些不归房型、休闲娱乐页「台位」里列）、改房号（983 只在这里放行，旧房号留作别名）、房间按房号归房型、大类改名与解散。
 // 全部是合成数据。
 
@@ -119,7 +119,7 @@ test('台位的业态（店主 2026-12-10：台球、足球这些的数据「全
     const t = await assign(id.T601!, fun.id);
     expect(t.body.error.code).toBe('SPACE_IS_TABLE');
   });
-  await step('「客房 → 客房规则」保存时新设成台位的同样核对（店主 2026-12-10：两个入口也拦）；原来就是台位的不挡', async () => {
+  await step('「房间 → 规则」保存时新设成台位的同样核对（店主 2026-12-10：两个入口也拦）；原来就是台位的不挡', async () => {
     const rules = (await api(ctx.app, ctx.owner, 'GET', '/api/admin/usage-rules')).body as UsageRules;
     const withTypes = (types: string[]) => ({ ...rules, businessTypes: [...new Set([...rules.businessTypes, ...types])] });
     // 派对房还在房型「派对房」里

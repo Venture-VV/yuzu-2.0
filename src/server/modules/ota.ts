@@ -1,5 +1,5 @@
 // OTA 渠道订单（8.0.21，docs/INTEGRATIONS_V8021.md 第 4 节，CW-I / CW9；迁移 150）：渠道后台导出的订单表导入成客房预约。
-//   · 渠道（携程、美团酒店、飞猪……）：佣金比例、渠道房型 → 本店房型的对照、导入用的列对照（后台「客房 → 渠道」）；
+//   · 渠道（携程、美团酒店、飞猪……）：佣金比例、渠道房型 → 本店房型的对照、导入用的列对照（后台「房间 → 渠道」）；
 //   · 导入（前台「预约 → 渠道订单」）：新订单按对照的房型建客房预约（来源「渠道」，备注写渠道与订单号），几间就几张；
 //     房量不够照样建、标超订提醒；对照不上的记「没建成」，补了对照以后重试；入住日已经过了的跳过。
 //     再导一次：渠道取消的 → 没到店的预约取消；日期变了 → 没到店的改时间；间数变了 → 多退少补；已经到店的只提醒。
@@ -210,7 +210,7 @@ async function processOrder(deps: Deps, channel: OtaChannel, o: ParsedOtaOrder, 
       return before.status === 'cancelled' && !open.length ? 'unchanged' : 'cancelled';
     }
     if (!roomTypeId) {
-      await setStatus('failed', { failReason: `渠道房型「${o.roomType}」还没有对照本店房型（后台「客房 → 渠道」里加上以后重试）` });
+      await setStatus('failed', { failReason: `渠道房型「${o.roomType}」还没有对照本店房型（后台「房间 → 渠道」里加上以后重试）` });
       return before.status === 'failed' && !isNew ? 'unchanged' : 'failed';
     }
     const today = businessDateOf(new Date(), tz, settings.businessDayStartHour);

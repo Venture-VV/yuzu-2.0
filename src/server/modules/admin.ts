@@ -28,7 +28,7 @@ import {
   PREP_OVERDUE_LABELS,
 } from '@shared/clockroom';
 import { DEFAULT_DINING_RULES } from '@shared/dining';
-import { DEFAULT_EMENU_RULES, EMENU_PERIODS, formatPeriod } from '@shared/emenu';
+import { DEFAULT_EMENU_RULES } from '@shared/emenu';
 import { DEFAULT_ROOM_RULES } from '@shared/rooms';
 import { formatYuan } from '@shared/money';
 import { DEFAULT_PURCHASE_RULES, DEPT_CONFIRM_RULE_LABELS, REPLENISH_LOOKBACK_DAYS } from '@shared/purchasing';
@@ -866,33 +866,6 @@ export async function ruleCatalog(db: Db): Promise<RuleEntry[]> {
     dflt: emd.idleMinutes,
     metaKey: 'emenu_rules',
   });
-  add({
-    key: 'emenu_rules.offHours',
-    group: 'emenu',
-    label: '不在供应时段的分类',
-    value: em.offHours === 'hide' ? '平板上不显示' : '显示但不能点',
-    defaultValue: emd.offHours === 'hide' ? '平板上不显示' : '显示但不能点',
-    pending: true,
-    section: 'emenu',
-    current: em.offHours,
-    dflt: emd.offHours,
-    metaKey: 'emenu_rules',
-  });
-  // 早中晚时段（8.1.5，PP1）：三段的名称与起止
-  const periodText = (list: typeof em.periods) => EMENU_PERIODS.map((k) => formatPeriod(list, k)).join('；');
-  add({
-    key: 'emenu_rules.periods',
-    group: 'emenu',
-    label: '早中晚时段',
-    value: periodText(em.periods),
-    defaultValue: periodText(emd.periods),
-    pending: true,
-    section: 'emenu',
-    hint: '分类勾了在哪几段供应的只在那几段显示，没勾的是全天',
-    current: em.periods,
-    dflt: emd.periods,
-    metaKey: 'emenu_rules',
-  });
   // 自助餐区（餐厅第 3 批的全店开关与勾的区域；菜单配置第 2 批起是分区上的开关，MC10）：开了自助、没停用的分区
   const buffetZones = await db<{ name: string }[]>`
     SELECT name FROM dining_zones WHERE store_id = ${currentStoreId()} AND buffet AND active ORDER BY sort_order, id`;
@@ -925,6 +898,7 @@ export async function ruleCatalog(db: Db): Promise<RuleEntry[]> {
     defaultValue: '关闭（与升级前一样）',
     pending: false,
     section: 'rooms',
+    tab: 'rules',
     current: rm.enabled,
     dflt: rmd.enabled,
     metaKey: 'room_rules',
@@ -937,6 +911,7 @@ export async function ruleCatalog(db: Db): Promise<RuleEntry[]> {
     defaultValue: lateText(rmd),
     pending: true,
     section: 'rooms',
+    tab: 'rules',
     hint: '夜审也在加收一晚的时刻以后做',
     current: [rm.checkoutMinute, rm.lateFullMinute],
     dflt: [rmd.checkoutMinute, rmd.lateFullMinute],
@@ -950,6 +925,7 @@ export async function ruleCatalog(db: Db): Promise<RuleEntry[]> {
     defaultValue: `${rmd.hourlyGraceMinutes} 分钟`,
     pending: true,
     section: 'rooms',
+    tab: 'rules',
     hint: '超过已付时段加宽限才按段补',
     current: rm.hourlyGraceMinutes,
     dflt: rmd.hourlyGraceMinutes,
@@ -963,6 +939,7 @@ export async function ruleCatalog(db: Db): Promise<RuleEntry[]> {
     defaultValue: '默认不收',
     pending: true,
     section: 'rooms',
+    tab: 'rules',
     hint: '新版入住不收押金，到收银台用「押金」命令收；住客都有手牌、离店前在前台结清',
     current: rm.defaultDeposit,
     dflt: rmd.defaultDeposit,
@@ -1006,7 +983,9 @@ export async function ruleCatalog(db: Db): Promise<RuleEntry[]> {
     value: usageText(ur.businessTypes),
     defaultValue: usageText(DEFAULT_USAGE_RULES.businessTypes),
     pending: true,
-    section: 'spaces',
+    // 店主 2026-12-15（FJ1）：开单即占用的设置在后台「房间 → 规则 → 开房与计费」
+    section: 'rooms',
+    tab: 'rules',
     hint: '这些业态的房间不派技师，开单即「使用中」，结束、使用人结账或撤单后空闲',
     current: ur.businessTypes,
     dflt: DEFAULT_USAGE_RULES.businessTypes,
@@ -1039,6 +1018,7 @@ export async function ruleCatalog(db: Db): Promise<RuleEntry[]> {
     defaultValue: '关闭',
     pending: true,
     section: 'spaces',
+    tab: 'locations',
     hint: '关着时不推导、刷卡上报拒绝；离店照样清掉已有的位置',
     current: lr.enabled,
     dflt: DEFAULT_LOCATION_RULES.enabled,
@@ -1052,6 +1032,7 @@ export async function ruleCatalog(db: Db): Promise<RuleEntry[]> {
     defaultValue: zoneText(DEFAULT_LOCATION_RULES),
     pending: true,
     section: 'spaces',
+    tab: 'locations',
     hint: '发手牌后客人在接待区；技师上牌、下钟后在休息区',
     current: [lr.checkinZoneId, lr.restZoneId],
     dflt: [null, null],

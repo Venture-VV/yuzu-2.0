@@ -1,8 +1,8 @@
 // 空间台账导入《房间列表》以后的客房那一步（店主 2026-12-13，TZ5、TZ9，docs/SPACES.md 第 14 节）：
 // 房间类型写客房（业态「客房」）的那几间，房间与房型的空间写好以后，另起一个事务把「客房」模块的房间建好、挂上同号的空间——
 // 房态「客房」页签只数这些房间（入住、按晚收房费），只建空间的话页签上没有。
-//   · 客房房型按房间列表的「房间类型」找「客房 → 房型」里已有的（不分大小写、不管空格；在用的先），每晚房价用它的，导入不建房型、不改价；
-//     找不到的：已经有客房房间的照它原来的房型（只挂上、启用），新房间不建、写明「先在客房 → 房型里建好再导一次」（店主选的做法）；
+//   · 客房房型按房间列表的「房间类型」找「房间 → 客房」里已有的（不分大小写、不管空格；在用的先），每晚房价用它的，导入不建房型、不改价；
+//     找不到的：已经有客房房间的照它原来的房型（只挂上、启用），新房间不建、写明「先在房间 → 客房里建好再导一次」（店主选的做法）；
 //   · 没有房间的新建，挂着别的空间、停用着的改挂、启用；房型与表里的不一样的改（有人住的不改、写明）；
 //   · 以新表为准（TZ9）：表里没有的客房房间停用，表里没有的「客房」空间一起停（有人住、有人用着的不停、写明；表里的一间都没建成的不停）；
 //     停用的空间上挂着的（已停用的）房间取消挂接（挂着客房的空间不能停用，与后台改空间同一条）。
@@ -94,7 +94,7 @@ export async function syncHotelRoomsFromImport(deps: Deps, ctx: OpContext, input
         continue;
       }
       if (room.roomNo !== code && rooms.some((x) => x.id !== room.id && nameKey(x.roomNo) === nameKey(code))) {
-        blocked.push(`房号 ${code} 已经是另一间房的，${room.roomNo} 没改成 ${code}：到「客房 → 房间」里核对`);
+        blocked.push(`房号 ${code} 已经是另一间房的，${room.roomNo} 没改成 ${code}：到「房间 → 客房」里核对`);
         continue;
       }
       // 房型对不上的（没有这个名字的客房房型）照原来的房型
@@ -105,7 +105,7 @@ export async function syncHotelRoomsFromImport(deps: Deps, ctx: OpContext, input
       await tx`UPDATE rooms SET room_no = ${code}, room_type_id = ${nextType}, active = true, space_id = ${space.id}, updated_at = now() WHERE id = ${room.id}`;
       updated.push(code);
     }
-    for (const [label, codes] of noType) blocked.push(`「客房 → 房型」里没有「${label}」，${codes.join('、')} 只建了空间、没建客房房间：先在「客房 → 房型」里建好「${label}」并定好每晚房价，再导一次`);
+    for (const [label, codes] of noType) blocked.push(`「房间 → 客房」里没有「${label}」，${codes.join('、')} 只建了空间、没建客房房间：先在「房间 → 客房」里建好「${label}」并定好每晚房价，再导一次`);
     if (noSpace.length) blocked.push(`${noSpace.join('、')} 在空间台账里没有在用的「客房」空间，没建客房房间`);
 
     // 以新表为准：表里没有的客房房间停用，表里没有的「客房」空间一起停（有人住、有人用着的不停）。
@@ -125,7 +125,7 @@ export async function syncHotelRoomsFromImport(deps: Deps, ctx: OpContext, input
       for (const r of rooms.filter((x) => x.active && !keptRooms.has(Number(x.id)))) {
         const sp = r.spaceId === null ? undefined : spaceRows.find((s) => Number(s.id) === Number(r.spaceId));
         if (occupied.has(Number(r.id)) || (sp && busySpaces.has(Number(sp.id)))) {
-          blocked.push(`${r.roomNo} 不在表里，但有人住，没停用：退房以后再导一次，或到「客房 → 房间」里停`);
+          blocked.push(`${r.roomNo} 不在表里，但有人住，没停用：退房以后再导一次，或到「房间 → 客房」里停`);
           if (sp) skip.add(Number(sp.id));
           continue;
         }

@@ -101,9 +101,7 @@ describe('嵌在菜单页某一页里的图', () => {
       const doc = withMenu(nodes);
       const catalog: StudioEmenuCatalog = {
         at: '2026-12-10T08:00:00.000Z',
-        nowPeriod: { key: 'lunch', name: '午餐' },
-        offHours: 'hide',
-        categories: [{ id: 7, name: '中式午餐', nameEn: 'Chinese Lunch', periods: [], pages: [{ pageNo: 0, layout: 'list_image', title: '', dishes: 3 }] }],
+        categories: [{ id: 7, name: '中式午餐', nameEn: 'Chinese Lunch', pages: [{ pageNo: 0, layout: 'list_image', title: '', dishes: 3 }] }],
       };
       expect(catalogPageNames(catalog).get('7-0')).toBe('中式午餐 第 1 页');
       // 藏起来的也算（显示出来时一样哪一页都不画）

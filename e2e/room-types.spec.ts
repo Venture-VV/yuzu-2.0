@@ -13,7 +13,7 @@ test.describe('空间台账：房型台账导入预览', () => {
     await page.fill('#password', 'yuzu2026');
     await page.getByRole('button', { name: '登录' }).click();
     await passPortal(page);
-    await page.goto('/admin/spaces/import');
+    await page.goto('/admin/rooms/import');
     const card = page.getByTestId('room-type-import');
     await expect(card).toContainText('导入房间、娱乐设备');
     await expect(page.getByTestId('room-type-template')).toHaveAttribute('href', '/api/admin/spaces/room-types/template');
@@ -53,7 +53,7 @@ test.describe('空间台账：房型台账写入', () => {
     await page.fill('#password', 'yuzu2026');
     await page.getByRole('button', { name: '登录' }).click();
     await passPortal(page);
-    await page.goto('/admin/spaces/import');
+    await page.goto('/admin/rooms/import');
     const csv = ['填写须知：请勿修改表格结构', '房号,房间类型,消费分区,可容纳人数,房间名称,英文名,房间描述', `Q${String(Date.now()).slice(-4)},e2e合成茶室,一楼,4,,,`].join('\r\n');
     await page.getByTestId('room-type-file').setInputFiles({ name: '房间列表.csv', mimeType: 'text/csv', buffer: Buffer.from(`\ufeff${csv}`, 'utf8') });
     await page.getByTestId('room-type-preview').click();
@@ -86,7 +86,7 @@ test.describe('空间台账：房型台账写入', () => {
     await page.fill('#password', 'yuzu2026');
     await page.getByRole('button', { name: '登录' }).click();
     await passPortal(page);
-    await page.goto('/admin/spaces/import');
+    await page.goto('/admin/rooms/import');
     await expect(page.getByTestId('space-import-tables-link')).toHaveAttribute('href', '/admin/dining/tables');
     const csv = ['填写须知：请勿修改表格结构', '桌台号,桌台类型,消费分区,标准用餐人数,桌台名称,英文名,桌台描述', 'N2E0001,散台,,4,,,'].join('\r\n');
     await page.getByTestId('room-type-file').setInputFiles({ name: '桌台列表.csv', mimeType: 'text/csv', buffer: Buffer.from(`\ufeff${csv}`, 'utf8') });
@@ -107,7 +107,7 @@ test.describe('空间台账：房型台账写入', () => {
     await page.fill('#password', 'yuzu2026');
     await page.getByRole('button', { name: '登录' }).click();
     await passPortal(page);
-    await page.goto('/admin/spaces/import');
+    await page.goto('/admin/rooms/import');
     const csv = ['房型,总数,收费参考,费用备注,区域,CRM模块,房间备注', `${name},1间,99/H,,SPA,房态中心,"单人间：${a}（1间）"`].join('\r\n');
     await page.getByTestId('room-type-file').setInputFiles({ name: `e2e-${stamp}.csv`, mimeType: 'text/csv', buffer: Buffer.from(`﻿${csv}`, 'utf8') });
     await page.getByTestId('room-type-preview').click();
@@ -136,7 +136,7 @@ test.describe('空间台账：房型台账写入', () => {
     expect(spaces.spaces.find((s) => s.code === a)?.active).toBe(true);
 
     // 店主 2026-12-10：后台「房态房型」里改这个导入的房型（按房号直接管房间、没选业态）的大类与板块，能保存
-    await page.goto('/admin/spaces/room-categories');
+    await page.goto('/admin/rooms');
     await expect(page.getByTestId(`room-category-n-${name}`)).toHaveText('1 间');
     // 2026-12-10 起房态房型是左树右详情：先在树上点这个房型，「修改」在右边
     await page.getByTestId(`room-category-${name}`).click();
@@ -163,7 +163,7 @@ test.describe('空间台账：房型台账新房型多选', () => {
     await page.fill('#password', 'yuzu2026');
     await page.getByRole('button', { name: '登录' }).click();
     await passPortal(page);
-    await page.goto('/admin/spaces/import');
+    await page.goto('/admin/rooms/import');
     const lines = ['房型,总数,收费参考,费用备注,区域,CRM模块,房间备注'];
     const names = Array.from({ length: 14 }, (_, i) => `多选房${stamp}${String.fromCharCode(65 + i)}`);
     names.forEach((n, i) => lines.push(`${n},1间,99/H,,SPA,房态中心,"单人间：Q3${stamp}${String(i).padStart(2, '0')}（1间）"`));
@@ -206,7 +206,7 @@ test.describe('空间台账：房型台账有问题的行', () => {
     await page.fill('#password', 'yuzu2026');
     await page.getByRole('button', { name: '登录' }).click();
     await passPortal(page);
-    await page.goto('/admin/spaces/import');
+    await page.goto('/admin/rooms/import');
     const csv = ['房型,总数,收费参考,费用备注,区域,CRM模块,房间备注', `${good},1间,,,SPA,房态中心,"单人间：Q3${stamp}1（1间）"`, `${bad},3间,,,SPA,房态中心,"单人间：Q3${stamp}2（1间）"`].join('\r\n');
     await page.getByTestId('room-type-file').setInputFiles({ name: `bad-${stamp}.csv`, mimeType: 'text/csv', buffer: Buffer.from(`﻿${csv}`, 'utf8') });
     await page.getByTestId('room-type-preview').click();
@@ -251,7 +251,7 @@ test.describe('空间台账：停用的空间多选删除', () => {
     const off = await page.request.put(`/api/admin/spaces/${made.id}`, { data: { floorId, businessType: 'SPA', displayName: code, active: false, version: made.version } });
     expect(off.status(), await off.text()).toBe(200);
 
-    await page.goto('/admin/spaces');
+    await page.goto('/admin/rooms');
     await page.getByTestId('spaces-inactive-toggle').click();
     await expect(page.getByTestId(`spaces-inactive-${code}`)).toBeVisible();
     await page.getByTestId('spaces-inactive-delete-pick').click();

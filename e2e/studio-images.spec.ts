@@ -5,7 +5,7 @@
 //      （分类页签、菜名下面、预览条、设计师只写了中文的字都不留），版权行是英文；切回中文照旧。
 // 只要 seed-demo 的店主 linlan（密码 yuzu2026）。可重复执行。
 import { expect, test, type Browser, type Page } from '@playwright/test';
-import { DEFAULT_EMENU_PERIODS, type EmenuMenu } from '../src/shared/emenu';
+import type { EmenuMenu } from '../src/shared/emenu';
 import { defaultStudioDoc, DocSchema, type StudioAssetView, type StudioDoc, type StudioState } from '../src/shared/studio';
 import { passPortal } from './portal';
 
@@ -91,24 +91,18 @@ function syntheticMenu(): EmenuMenu {
       avoidOptions: ['不加香菜'],
       serveOptions: ['即起'],
       idleMinutes: 0,
-      offHours: 'hide',
       langSwitch: true,
       optionsEn: {},
       motion: false,
       requirePin: false,
       textSize: 'design',
-      periods: [...DEFAULT_EMENU_PERIODS],
       coverUrl: null,
     },
-    period: { ...DEFAULT_EMENU_PERIODS[1]!, end: DEFAULT_EMENU_PERIODS[2]!.start },
-    nextChangeAt: null,
     categories: [
       {
         id: 1,
         name: '西式午餐',
         nameEn: 'WESTERN LUNCH',
-        periods: [],
-        window: null,
         open: true,
         pages: [
           {
@@ -124,13 +118,10 @@ function syntheticMenu(): EmenuMenu {
         id: 2,
         name: '中式午餐',
         nameEn: 'CHINESE LUNCH',
-        periods: [],
-        window: null,
         open: true,
         pages: [{ layout: 'cover', title: '', titleEn: '', dishes: [dish(3, '广式猪脚姜浸花胶', 'Cantonese Pork Trotter', '猪脚姜。', '')] }],
       },
     ],
-    later: [],
     tables: [],
   };
 }
@@ -189,7 +180,6 @@ test.describe('8.4.x 电子菜单工作台需求汇总 4', () => {
       await page.goto('/studio/emenu');
       await expect(page.getByTestId('studio-canvas')).toBeVisible({ timeout: 30_000 });
       await page.getByTestId('studio-screen-menu').click();
-      await page.getByTestId('studio-period').selectOption('all');
       const pages = page.getByTestId('studio-canvas-page');
       await expect(pages.locator('option')).toHaveCount(3);
       await pages.selectOption({ index: 0 });

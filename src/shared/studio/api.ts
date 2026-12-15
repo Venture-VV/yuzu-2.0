@@ -135,16 +135,10 @@ export interface StudioMenuList {
 export interface StudioEmenuCatalog {
   /** 取的时间（服务器） */
   at: string;
-  /** 现在是哪一段（门店时区；比早餐还早的算前一天的晚餐） */
-  nowPeriod: { key: string; name: string };
-  /** 不在时段的分类在平板上：hide 藏起来、show 显示但不能点 */
-  offHours: 'hide' | 'show';
   categories: {
     id: number;
     name: string;
     nameEn: string;
-    /** 在哪几段供应（空的是全天） */
-    periods: string[];
     /** 各页（第几页从 0 数，与平板、版面里的页编号一样） */
     pages: { pageNo: number; layout: string; title: string; dishes: number }[];
   }[];

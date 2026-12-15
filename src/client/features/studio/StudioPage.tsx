@@ -9,7 +9,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useBlocker, useNavigate, useParams } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { CheckCircle2, Clock, Eye, History, ImagePlus, Languages, LogOut, MessageSquare, Package, Redo2, Send, TriangleAlert, Undo2 } from 'lucide-react';
-import { formatWindow, periodWindow } from '@shared/emenu';
 import {
   checkStudioDoc,
   defaultStudioDoc,
@@ -38,7 +37,7 @@ import { Dialog } from '../../components/Overlay';
 import { LoadFailed } from '../../components/LoadFailed';
 import { useToast } from '../../components/Toast';
 import { Button, Select, Skeleton, Textarea } from '../../components/ui';
-import { StudioMenuSelect, useStudioMenuView, type StudioPeriodView } from './studioMenuView';
+import { StudioMenuSelect, useStudioMenuView } from './studioMenuView';
 import { StudioCanvas } from './Canvas';
 import { emenuEditorBlocks, flatPages } from './emenuBlocks';
 import { dropPages, fixPageImages } from './menuSync';
@@ -103,7 +102,7 @@ export function StudioPage() {
   const isEmenu = surface === 'emenu';
   const phone = def.kind === 'phone';
   // 平板菜单的画布用真实的菜单画菜单页、顶栏；手机界面的功能块画示意，不用菜单。按哪一份菜单、哪一段看见 studioMenuView（同步条上只在选了某一份时写菜单名）
-  const { periodView, setPeriodView, menuView, setMenuView, menuList, menuQ, shownMenu } = useStudioMenuView(isEmenu);
+  const { menuView, setMenuView, menuList, menuQ, shownMenu } = useStudioMenuView(isEmenu);
   // 店主 2026-12-13《品牌部菜单需求》：同一台电脑别的标签页在菜品管理里上下架了，画布上的菜单马上再取一次（下架的标「已下架」）
   useEffect(() => (isEmenu ? onTabSignal('dishes', () => void qc.invalidateQueries({ queryKey: ['studio', 'menu'] })) : undefined), [isEmenu, qc]);
   const assetsQ = useQuery({ queryKey: ['studio', 'assets'], queryFn: () => api.get<StudioAssetView[]>('/api/studio/assets') });
@@ -264,12 +263,11 @@ export function StudioPage() {
   // 手机界面在工作台里画：那个界面自己的样式表不在这里，主题色、字体全写上（员工食堂的默认值也要）
   const vars = useMemo(() => themeVars(doc, phone), [doc, phone]);
   // 后台排了什么、画布按哪个时段看、菜单页空着时的说明、重新同步（8.4.x，品牌部第 3 条）
-  const sync = useMenuSync(isEmenu, periodView, menuQ, { menuId: menuView, menuName: menuView === null ? null : (shownMenu?.name ?? null) });
-  const { emptyHint } = sync;
+  const sync = useMenuSync(isEmenu, menuQ, { menuId: menuView, menuName: menuView === null ? null : (shownMenu?.name ?? null) });
   const { templates, dishStates, pages, layouts } = doc;
   const blocks = useMemo(
-    () => (isEmenu ? emenuEditorBlocks(menuQ.data ?? null, { lang, pageIndex, templates, dishStates, pages, layouts, emptyHint, menuNodes: doc.screens.menu?.nodes }) : phoneEditorBlocks(def)),
-    [isEmenu, def, menuQ.data, lang, pageIndex, templates, dishStates, pages, layouts, emptyHint, doc.screens.menu?.nodes],
+    () => (isEmenu ? emenuEditorBlocks(menuQ.data ?? null, { lang, pageIndex, templates, dishStates, pages, layouts, menuNodes: doc.screens.menu?.nodes }) : phoneEditorBlocks(def)),
+    [isEmenu, def, menuQ.data, lang, pageIndex, templates, dishStates, pages, layouts, doc.screens.menu?.nodes],
   );
   const flat = useMemo(() => flatPages(menuQ.data ?? null), [menuQ.data]);
   // 后台删了页、换了时段以后画布上的页少了：停在最后一页（不残留看不到的那一页）
@@ -675,28 +673,6 @@ export function StudioPage() {
             </button>
           </div>
         )}
-        {isEmenu && (tplMode || screen === 'menu') && menuQ.data && (
-          <Select
-            fullWidth={false}
-            className="ml-1 h-8 w-auto max-w-40 text-[12px]"
-            value={periodView}
-            onChange={(e) => {
-              setPeriodView(e.target.value as StudioPeriodView);
-              setPageIndex(0);
-              tpl.setPageNo(0);
-            }}
-            title="画布上按哪个时段看菜单（只是预览，不改平板；按某一段看时分类另外限定的时间不算）"
-            data-testid="studio-period"
-          >
-            <option value="now">时段：现在</option>
-            {menuQ.data.rules.periods.map((p) => (
-              <option key={p.key} value={p.key}>
-                {p.name} {formatWindow(periodWindow(menuQ.data!.rules.periods, p.key))}
-              </option>
-            ))}
-            <option value="all">全部分类</option>
-          </Select>
-        )}
         {isEmenu && (tplMode || screen === 'menu') && menuList && menuList.menus.length > 0 && (
           <StudioMenuSelect
             list={menuList}
@@ -845,15 +821,6 @@ export function StudioPage() {
           syncing={sync.syncing}
           failed={sync.failed}
           onSync={() => void sync.refresh()}
-          onShowAll={
-            periodView === 'all'
-              ? undefined
-              : () => {
-                  setPeriodView('all');
-                  setPageIndex(0);
-                  tpl.setPageNo(0);
-                }
-          }
           onJump={(i) => (tplMode ? openPageInTemplates(i) : setPageIndex(i))}
           onDropStale={(keys) => change((d) => dropPages(d, keys))}
           onFixImages={(ids, del) => {

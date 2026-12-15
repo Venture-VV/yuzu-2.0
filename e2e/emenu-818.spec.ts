@@ -10,7 +10,7 @@
 // 工作台（店主打开，只看不改）：主文字只显示、不能改；卡片模板里的照片没有「圆角」这一项。
 // 只要 seed-demo 的店主 linlan（密码 yuzu2026）。可重复执行。
 import { expect, test, type Browser, type Page } from '@playwright/test';
-import { DEFAULT_EMENU_PERIODS, type EmenuLayout, type EmenuMenu } from '../src/shared/emenu';
+import type { EmenuLayout, EmenuMenu } from '../src/shared/emenu';
 import { defaultStudioDoc, type StudioDoc } from '../src/shared/studio';
 import { passPortal } from './portal';
 
@@ -57,8 +57,6 @@ function syntheticMenu(): EmenuMenu {
     id,
     name,
     nameEn,
-    periods: [],
-    window: null,
     open: true,
     pages: pages.map(([layout, ids]) => ({ layout, title: '', titleEn: '', dishes: ids.map((i) => DISHES[i - 1]!) })),
   });
@@ -83,17 +81,13 @@ function syntheticMenu(): EmenuMenu {
       avoidOptions: ['不加香菜'],
       serveOptions: ['即起'],
       idleMinutes: 0,
-      offHours: 'hide',
       langSwitch: true,
       optionsEn: {},
       motion: false,
       requirePin: false,
       textSize: 'large',
-      periods: [...DEFAULT_EMENU_PERIODS],
       coverUrl: null,
     },
-    period: { ...DEFAULT_EMENU_PERIODS[1]!, end: DEFAULT_EMENU_PERIODS[2]!.start },
-    nextChangeAt: null,
     categories: [
       cat(1, '中式午餐', 'CHINESE LUNCH', [
         ['cover', [3]],
@@ -104,7 +98,6 @@ function syntheticMenu(): EmenuMenu {
       cat(4, '中式早餐', 'CHINESE BREAKFAST', [['cover', [8]]]),
       cat(5, '主厨季节限定', 'SIGNATURE SEASONAL TASTING MENU', [['duo_row', [9, 10]]]),
     ],
-    later: [],
     tables: [],
   };
 }
