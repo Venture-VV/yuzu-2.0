@@ -64,6 +64,7 @@ import { saveRuleSetting } from '../lib/rule-settings';
 import { recordPartUsage, recordRecipeUsage, reversePartUsage, reverseRecipeUsage } from './stock-usage';
 import { settingRow, type SettingSource } from '../lib/store-settings';
 import { currentStoreId } from '../lib/store-context';
+import { lockOpKey } from '../lib/fences';
 import { DeliverRoomField, findGuestByRoom, findGuestByTag, prepareDiningOrder } from './dining-order-v8115';
 import { comboPartsOf, withDishOptions } from './dish-options';
 import { loadDishZoneLimits, storeZones } from './dish-zones';
@@ -71,7 +72,7 @@ import { loadDishLocations, menuZoneIds, zonesWithKind } from './dish-locations'
 import { loadRoomSets } from './room-sets';
 import type { ComboPartPlan, KitchenFlags } from './dish-lines';
 import { pendingAddonsColumn } from './dish-addon-void';
-import { pendingPartsColumn, releaseHeldParts } from './part-hold';
+import { pendingPartsColumn, releaseHeldParts, servedWithHeldParts } from './part-hold';
 import { madeInKitchen, markPaper, onPaper, paperKitchen, paperKitchenDone, type DishRaw } from './kitchen-screen';
 import { dishLimitChanges } from './dining-limit-log';
 import { loadSettings } from './settings';
@@ -635,7 +636,7 @@ export async function diningGuestOf(db: Db, visitId: number): Promise<DiningGues
       SELECT k.id, k.bill_line_id, k.item_id, l.name, k.quantity, k.note, k.status, k.rush_count, k.created_at, l.amount, l.posted_by, l.posted_at,
              l.addon_of, ${pendingAddonsColumn(db)}, k.hold, k.urgent, k.takeaway, k.served_qty, ${pendingPartsColumn(db)}
       FROM kitchen_items k JOIN bill_lines l ON l.id = k.bill_line_id
-      WHERE k.visit_id = ${v.visitId} AND k.status IN ('queued', 'cooking', 'done') ORDER BY k.id`,
+      WHERE k.visit_id = ${v.visitId} AND (k.status IN ('queued', 'cooking', 'done') OR ${servedWithHeldParts(db)}) ORDER BY k.id`,
   );
   return {
     visitId: v.visitId,
@@ -788,15 +789,26 @@ export async function kitchenPartAction(deps: Deps, id: number, action: PartActi
   });
 }
 
-/** 催单：服务员按客人催，厨房屏上这道菜标出催了几次 */
+const RushInput = z.object({ clientKey: z.uuid('缺少有效的操作编号，请刷新页面后重试') });
+
 /**
  * 催菜：记催了几次（厨房屏上标「催 N」）。厨房屏关着、餐厅的菜（不在水吧、果吧做的）：还没上的都能催，在打过这道菜的厨房单上各补一张「催单」小单；
- * 返回打了几张（0 = 档口没配打印机、原单还没交给打印机，催单打不出来，页面照这个提示）；厨房屏开着、水吧果吧的为 null
+ * 返回打了几张（0 = 档口没配打印机、原单还没交给打印机，催单打不出来，页面照这个提示）；厨房屏开着、水吧果吧的为 null。
+ * 带操作编号（#599 Codex 审查）：同一个编号原样重提返回原来的结果，不多记一次、不多打一张；用在别的出品单上拒绝。
+ * 按编号查回排在最前（锁住编号以后先查，查到就不再核对这道菜现在的状态）。
  */
-export async function rushDish(deps: Deps, id: number, ctx: OpContext): Promise<{ slips: number | null }> {
+export async function rushDish(deps: Deps, id: number, raw: unknown, ctx: OpContext): Promise<{ slips: number | null }> {
+  const { clientKey } = parse(RushInput, raw);
   const at = ctx.at ?? new Date();
   return deps.sql.begin(async (tx) => {
     await setTxTimeouts(tx);
+    await lockOpKey(tx, `kitchen_rush:${clientKey}`);
+    const [seen] = await tx<{ kitchenItemId: number; storeId: number; slips: number | null }[]>`
+      SELECT kitchen_item_id, store_id, slips FROM kitchen_rushes WHERE client_key = ${clientKey}`;
+    if (seen) {
+      if (Number(seen.kitchenItemId) !== id || Number(seen.storeId) !== currentStoreId()) throw conflict('IDEMPOTENCY_CONFLICT', '该操作编号已用于另一笔不同的业务，请刷新页面后重新发起');
+      return { slips: seen.slips };
+    }
     // 与开始做、出餐、标记同一把锁（出品单一行）；催单小单在锁里登记（原单 FOR SHARE，见 registerKitchenChanges）
     const [k] = await tx<({ status: KitchenStatus; hold: boolean } & DishRaw)[]>`
       SELECT k.status, k.hold, k.item_id, si.dining_outlet, si.dining_group, si.category, iss.name AS item_station
@@ -813,7 +825,10 @@ export async function rushDish(deps: Deps, id: number, ctx: OpContext): Promise<
       if (k.status === 'served' && screen.trackServed) throw conflict('DISH_CHANGED', '这道菜已经上了，不用催了');
     } else if (k.status !== 'queued' && k.status !== 'cooking') throw conflict('DISH_CHANGED', '这道菜已经出餐或退了，不用催了');
     await tx`UPDATE kitchen_items SET rush_count = rush_count + 1, rushed_at = ${at} WHERE id = ${id}`;
-    return { slips: paper ? await registerKitchenChanges(tx, { kitchenItemIds: [id], kind: 'rush', at, actorId: ctx.actor.id }) : null };
+    const slips = paper ? await registerKitchenChanges(tx, { kitchenItemIds: [id], kind: 'rush', at, actorId: ctx.actor.id }) : null;
+    await tx`INSERT INTO kitchen_rushes (store_id, kitchen_item_id, client_key, slips, staff_id, created_at)
+      VALUES (${currentStoreId()}, ${id}, ${clientKey}, ${slips}, ${ctx.actor.id}, ${at})`;
+    return { slips };
   });
 }
 
@@ -1244,7 +1259,7 @@ export function registerDiningRoutes(app: FastifyInstance, deps: Deps) {
   });
 
   app.post('/api/dining/items/:id/rush', { preHandler: guard('dining.order') }, async (req) => {
-    return { ok: true, ...(await rushDish(deps, parse(idParam, req.params).id, ctxOf(req))) };
+    return { ok: true, ...(await rushDish(deps, parse(idParam, req.params).id, req.body ?? {}, ctxOf(req))) };
   });
 
   // 厨房屏：出品状态、沽清

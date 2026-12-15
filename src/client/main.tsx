@@ -9,9 +9,12 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { ApiError, UncertainError } from './lib/api';
 import { noteProblem, reportClientError } from './lib/clientLog';
 import { startConnectionWatch } from './lib/connection';
+import { applyKeysMode } from './lib/keysMode';
 
 // 看连接（8.1.3，docs/RESILIENCE_V813.md 第 3.2 节）：问服务器而不只看网卡，接管 React Query 的在线判断
 startConnectionWatch();
+// iPad 不用快捷键（店主 2026-12-15，lib/keysMode.ts）：先在 <html> 上记好，页面第一次画出来就不带键帽
+applyKeysMode();
 
 // 没接住的错误报给服务器（8.1.3 WL7）。网络问题（结果不确定、明确拒绝）是预料之中的、页面各自处理，不报；
 // 别的网站的脚本（浏览器插件）、浏览器自己的 ResizeObserver 提示不报

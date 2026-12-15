@@ -7,6 +7,7 @@ import type { RoomCard } from '@shared/room-center';
 import { formatYuan } from '@shared/money';
 import { PLAY_PASS_RULE_TEXTS } from '@shared/play-pass';
 import { durationText, pricingText, usageEstimate, usageMinutes, type UsageDetail } from '@shared/usages';
+import { keyed } from '../../lib/keysMode';
 import { cn, formatTime } from '../../lib/utils';
 import { Money } from '../../components/Money';
 import { Kbd } from '../../components/ui';
@@ -194,18 +195,18 @@ export function DetailBox({
             <dd className={cn('min-w-0 text-ink', TALL_ONLY)}>{u.usageNo}</dd>
             <Row k="没结束去结账">
               <span className={TALL_ONLY}>收银台拦下，先结束再结账（结账框里能就地点「结束使用并挂房费」）</span>
-              <span className={SHORT_ONLY}>收银台会拦下，先按 F6 结束</span>
+              <span className={SHORT_ONLY}>收银台会拦下，{keyed('先按 F6 结束', '先点「结束计时」')}</span>
             </Row>
           </>
         ) : (
           <>
             <Row k="价格">{p ? pricingText(p, formatYuan) : noFeeText(s, canSetup)}</Row>
             {/* 店主 2026-12-15：台位不在房态页上，收拾、报修就在这一页按键 */}
-            {st === 'dirty' && <Row k="房态">待清：上一位用完还没收拾（能开台；收拾完按 F9「清洁完成」）</Row>}
-            {st === 'inspect' && <Row k="房态">待查：收拾好了，查房员还没看（能开台；看过按 F9「查房完成」）</Row>}
+            {st === 'dirty' && <Row k="房态">待清：上一位用完还没收拾（能开台；收拾完{keyed('按 F9', '点')}「清洁完成」）</Row>}
+            {st === 'inspect' && <Row k="房态">待查：收拾好了，查房员还没看（能开台；看过{keyed('按 F9', '点')}「查房完成」）</Row>}
             {st === 'maintenance' && room?.maintenance && (
               <Row k="维修">
-                {room.maintenance.reason}，预计 {formatTime(room.maintenance.expectedAt)} 修好（修好按 F9 恢复使用，F11 改维修信息）
+                {room.maintenance.reason}，预计 {formatTime(room.maintenance.expectedAt)} 修好（{keyed('修好按 F9 恢复使用，F11 改维修信息', '修好点「恢复使用」，要改点「改维修信息」')}）
               </Row>
             )}
             {room?.booking && (

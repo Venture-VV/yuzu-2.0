@@ -25,6 +25,7 @@ import { dayText } from '../../lib/rooms';
 import { STATUS_META, StatusChip } from './roomStatus';
 import { roomName } from './roomDeskModel';
 import { capacityText, doneTechNos, occupancyText, seatsLeft, showsHeadcount, techStatusOf } from './roomDeskCrm';
+import { useLongPress } from '../../lib/longPress';
 
 /** 到某个时刻还有几分钟（超了为负） */
 const minutesLeft = (plannedEnd: string, now: number) => Math.ceil((new Date(plannedEnd).getTime() - now) / 60_000);
@@ -279,8 +280,11 @@ export function RoomCard({
   onMenu?: (x: number, y: number) => void;
 }) {
   const order = room.status === 'in_use' ? onOrder : undefined;
+  // iPad 长按打开改房态的菜单（Safari 长按不出右键菜单，lib/longPress.ts）
+  const longPress = useLongPress(onMenu);
   return (
     <div
+      {...longPress}
       className={cn(
         'relative flex min-h-[96px] rounded-xl border border-l-[6px] transition-colors',
         STATUS_META[room.status].card,
@@ -307,7 +311,10 @@ export function RoomCard({
         type="button"
         onClick={onOpen}
         aria-expanded={selected}
-        className={cn('flex min-w-0 flex-1 flex-col items-stretch gap-0.5 rounded-xl px-3 py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-pine/50', order && 'pb-11')}
+        className={cn(
+          'flex min-w-0 flex-1 touch-manipulation flex-col items-stretch gap-0.5 rounded-xl px-3 py-2 text-left outline-none select-none [-webkit-touch-callout:none] focus-visible:ring-2 focus-visible:ring-pine/50',
+          order && 'pb-11',
+        )}
         data-testid={`rc-open-${room.code}`}
       >
         {/* 第二份文档需求 2 + 店主 2026-12-10：第一行房号，「几人间」（在用的「N 位」）跟在右边；房号加粗、比几人间大一点。

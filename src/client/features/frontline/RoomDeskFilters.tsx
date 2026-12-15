@@ -269,7 +269,7 @@ function ViewChips({ f }: { f: Filters }) {
           {v === 'cards' ? '房态' : '平面图'}
         </button>
       ))}
-      <span className="text-[12px] text-ink-3">
+      <span className="text-[12px] text-ink-3 nokeys:hidden">
         <Kbd>pm</Kbd> 换视图
       </span>
     </div>
@@ -301,7 +301,7 @@ export function RoomFilterBars({
   return (
     <>
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-line px-4 py-2">
-        <div role="tablist" aria-label="房型" className="flex flex-wrap gap-1" data-testid="room-tabs">
+        <div role="tablist" aria-label="房型" className="scroll-thin flex max-w-full min-w-0 gap-1 overflow-x-auto overscroll-x-contain [&>*]:shrink-0" data-testid="room-tabs">
           {[{ key: ALL_TABS, name: '全部', n: total }, ...f.groups].map((x) => {
             const on = x.key === (f.group?.key ?? ALL_TABS);
             return (
@@ -318,7 +318,7 @@ export function RoomFilterBars({
             );
           })}
         </div>
-        <span className="text-[12px] text-ink-3">
+        <span className="text-[12px] text-ink-3 nokeys:hidden">
           <Kbd>Tab</Kbd> 换房型
         </span>
         <RoomTabOrder groups={f.groups} cats={f.cats} dept={f.dept} />
@@ -334,7 +334,7 @@ export function RoomFilterBars({
           ))}
         </div>
       )}
-      <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-line px-4 py-2" data-testid="room-chips">
+      <div className="scroll-thin flex shrink-0 items-center gap-1.5 overflow-x-auto overscroll-x-contain border-b border-line px-4 py-2 [&>*]:shrink-0" data-testid="room-chips">
         <button type="button" onClick={() => f.setStatus(null)} aria-pressed={!status} className={chip(!status)}>
           全部 <span className="num opacity-70">{inTab.length}</span>
         </button>
@@ -365,13 +365,13 @@ export function RoomFilterBars({
             过夜 <span className="num opacity-70">{f.nightN}</span>
           </button>
         )}
-        <span className="text-[12px] text-ink-3">
+        <span className="text-[12px] text-ink-3 nokeys:hidden">
           <Kbd>F12</Kbd> 按状态筛
         </span>
       </div>
       {below}
       {showMoney && (
-        <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-line px-4 py-1.5" data-testid="room-spend">
+        <div className="scroll-thin flex shrink-0 items-center gap-1.5 overflow-x-auto overscroll-x-contain border-b border-line px-4 py-1.5 [&>*]:shrink-0" data-testid="room-spend">
           <span className="text-[12px] text-ink-3">房间消费</span>
           {SPENDS.map((x) => {
             const on = spend?.label === x.label || (!spend && x.min === null && x.max === null);
@@ -386,7 +386,7 @@ export function RoomFilterBars({
               {spend.label} ✕
             </button>
           )}
-          <span className="text-[12px] text-ink-3">也可以输 500-1000、&gt;500、&lt;300</span>
+          <span className="text-[12px] text-ink-3 nokeys:hidden">也可以输 500-1000、&gt;500、&lt;300</span>
         </div>
       )}
       {hallBeds.length > 0 && board && board.hallZones.length > 0 && (
