@@ -13,7 +13,10 @@ import { FileUp, Plus } from 'lucide-react';
 import { ADMIN_SECTIONS } from '@shared/admin';
 import {
   DEFAULT_DINING_RULES,
+  DINING_OUTLET_KEYS,
+  DINING_OUTLET_LABELS,
   diningOutletsOf,
+  stationOutletByName,
   MAX_STATION_NAME,
   MAX_VOID_FREE_CENTS,
   MAX_WATER_GIFT_HOURS,
@@ -21,6 +24,7 @@ import {
   MAX_TABLE_NAME,
   OWNER_ONLY_DINING_RULES,
   type DiningAdmin,
+  type DiningOutlet,
   type DiningRules,
   type DiningTable,
   type KitchenStation,
@@ -549,6 +553,11 @@ function StationsCard() {
                 {s.name}
               </span>
               <StationRole s={s} all={admin.data.stations} />
+              {s.outlet && (
+                <span data-testid={`dining-station-outlet-${s.id}`}>
+                  <Badge tone={s.outlet === 'restaurant' ? 'neutral' : 'pine'}>{DINING_OUTLET_LABELS[s.outlet]}</Badge>
+                </span>
+              )}
               <span className="text-[12.5px] text-ink-3">{s.itemCount} 道菜</span>
               <span className="num text-[12px] text-ink-4">排序 {s.sortOrder}</span>
               <StationPrinter s={s} />
@@ -624,6 +633,8 @@ function StationDialog({ target, onClose }: { target: KitchenStation | 'new' | n
   const [active, setActive] = useState(true);
   const [printer, setPrinter] = useState('');
   const [parent, setParent] = useState('');
+  /** 属于哪一处（SM1）：新建的没选过之前跟着名字走（带水吧、果吧的算那一处） */
+  const [outlet, setOutlet] = useState<DiningOutlet | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [opened, setOpened] = useState<typeof target>(null);
@@ -634,6 +645,7 @@ function StationDialog({ target, onClose }: { target: KitchenStation | 'new' | n
     setActive(target && target !== 'new' ? target.active : true);
     setPrinter(target && target !== 'new' && target.printerDeviceId ? String(target.printerDeviceId) : '');
     setParent(target && target !== 'new' && target.parentId ? String(target.parentId) : '');
+    setOutlet(target && target !== 'new' ? (target.outlet ?? null) : null);
     setError(null);
   }
   // 能当上级的：启用的、自己没有上级的别的档口（只分一层）；已经选着的照旧列出
@@ -645,7 +657,14 @@ function StationDialog({ target, onClose }: { target: KitchenStation | 'new' | n
     setBusy(true);
     setError(null);
     try {
-      const body = { name: name.trim(), sortOrder: order, active, printerDeviceId: printer ? Number(printer) : null, parentId: parent ? Number(parent) : null };
+      const body = {
+        name: name.trim(),
+        sortOrder: order,
+        active,
+        printerDeviceId: printer ? Number(printer) : null,
+        parentId: parent ? Number(parent) : null,
+        outlet: outlet ?? stationOutletByName(name.trim()),
+      };
       const next = target === 'new' ? await api.post<DiningAdmin>('/api/admin/dining/stations', body) : await api.put<DiningAdmin>(`/api/admin/dining/stations/${target!.id}`, body);
       qc.setQueryData(adminKey, next);
       void qc.invalidateQueries({ queryKey: ['dining'] });
@@ -677,6 +696,21 @@ function StationDialog({ target, onClose }: { target: KitchenStation | 'new' | n
       <div className="space-y-4">
         <Field label="档口名称" htmlFor="station-name" hint={`最多 ${MAX_STATION_NAME} 字，例如 热菜、凉菜、水吧`}>
           <Input id="station-name" value={name} maxLength={MAX_STATION_NAME} onChange={(e) => setName(e.target.value)} data-autofocus data-testid="dining-station-name" />
+        </Field>
+        <Field label="属于哪一处" htmlFor="station-outlet" hint="菜跟着主档口走：挂在这个档口的菜算这一处（点单、退菜、菜品维护按这一处分权限）。还挂着别处的菜时改不了，先在菜品表里换档口">
+          <Select
+            id="station-outlet"
+            value={outlet ?? stationOutletByName(name.trim())}
+            onChange={(e) => setOutlet(e.target.value as DiningOutlet)}
+            className="w-40"
+            data-testid="dining-station-outlet"
+          >
+            {DINING_OUTLET_KEYS.map((o) => (
+              <option key={o} value={o}>
+                {DINING_OUTLET_LABELS[o]}
+              </option>
+            ))}
+          </Select>
         </Field>
         <Field label="排序" htmlFor="station-order" hint="小的排前面（厨房屏、点单页的顺序）">
           <Input id="station-order" type="number" inputMode="numeric" min={0} max={9999} value={sortOrder} onChange={(e) => setSortOrder(e.target.value)} className="num w-28" />

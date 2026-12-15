@@ -27,6 +27,7 @@ import {
   outletDef,
   slotKey,
   slotOrder,
+  stationOutletByName,
   type DiningOutlet,
   type DiningOutletDef,
   type DiningRules,
@@ -182,9 +183,7 @@ const overlaps = (a: { start: number; end: number }, b: { start: number; end: nu
 
 function inferStationOutlet(name: string, counts: Map<DiningOutlet, number> | undefined): DiningOutlet {
   if (counts && counts.size) return [...counts].sort((a, b) => b[1] - a[1] || DINING_OUTLET_KEYS.indexOf(a[0]) - DINING_OUTLET_KEYS.indexOf(b[0]))[0]![0];
-  if (name.includes('果吧')) return 'fruit';
-  if (name.includes('水吧')) return 'water';
-  return 'restaurant';
+  return stationOutletByName(name);
 }
 
 export async function loadSheetState(db: Db): Promise<SheetState> {
@@ -690,7 +689,10 @@ function planSheet(s: SheetState, rows: DishSheetRow[], opts: { actor: Actor; ex
       else if (main && st.id === main.id) bad(`档口2、档口3 不能和档口1 一样（「${st.name}」）`);
       else if (!st.active && !cur?.coStations.some((x) => x.stationId === st.id)) bad(`档口「${st.name}」已停用，请换一个`);
       else if (coStations.some((x) => x.stationId === st.id)) bad(`档口「${st.name}」写重复了`);
-      else coStations.push({ stationId: st.id, task: c.task });
+      // 几个档口要在同一处（SM13，菜跟着档口1 走）：原来就挂着的照旧（原样导出再传回不变），新写的不在同一处报错
+      else if (main && st.outlet !== main.outlet && !cur?.coStations.some((x) => x.stationId === st.id)) {
+        bad(`档口「${st.name}」属于${DINING_OUTLET_LABELS[st.outlet]}，和档口1「${main.name}」（${DINING_OUTLET_LABELS[main.outlet]}）不在同一处`);
+      } else coStations.push({ stationId: st.id, task: c.task });
     }
     // 表里只有档口2、档口3 两格；菜品管理里加的第 3 个同时出单档口照原样留着（MAX_PRINT_STATIONS = 3）
     if (cur && !opts.rollback) {
@@ -932,9 +934,58 @@ export async function ensureDishLocations(tx: Tx, staffId: number | null): Promi
 }
 
 /**
+ * 档口属于哪一处（菜品 SKU 表第 2 批 2b，SM1、SM28「更新版本就换」）：还空着的档口按此刻的推算写上（与导出的表一样：
+ * 挂着的菜多数在哪一处，没有菜的看名字），以后在「餐饮设置 → 出品档口」里改。档口全公司一套，换一次就够。
+ * 事务里；调用方已取「菜品维护」咨询锁（改档口属于哪一处也先取它，见 dining.ts），这里锁空着的档口行（id 升序）。返回写了几个
+ */
+export async function fillStationOutlets(tx: Tx): Promise<number> {
+  const empty = await tx<{ id: number }[]>`SELECT id FROM kitchen_stations WHERE outlet IS NULL ORDER BY id FOR NO KEY UPDATE`;
+  if (empty.length === 0) return 0;
+  const s = await loadSheetState(tx);
+  const filled = s.stations.filter((x) => empty.some((e) => Number(e.id) === x.id));
+  for (const x of filled) await tx`UPDATE kitchen_stations SET outlet = ${x.outlet}, updated_at = now() WHERE id = ${x.id} AND outlet IS NULL`;
+  await writeAudit(tx, {
+    staffId: null,
+    action: 'kitchen_station_outlets_filled',
+    targetType: 'kitchen_station',
+    detail: { summary: `出品档口按挂着的菜写上属于哪一处：${filled.map((x) => `${x.name} ${DINING_OUTLET_LABELS[x.outlet]}`).join('、')}`.slice(0, 200), stations: filled.length },
+  });
+  return filled.length;
+}
+
+/**
+ * 档口改成属于别的一处之前（SM1：菜跟着主档口走，出品口不再逐道设）：主档口是它、还在原来那一处的菜（含下架的）不让改，
+ * 先在菜品表里换档口或分类。调用方已取「菜品维护」咨询锁与档口行
+ */
+export async function assertStationOutletFree(tx: Tx, stationId: number, to: DiningOutlet): Promise<void> {
+  const s = await loadSheetState(tx);
+  const other = s.dishes.filter((d) => d.stationId === stationId && d.slot.outlet !== to);
+  if (other.length === 0) return;
+  const name = s.stations.find((x) => x.id === stationId)?.name ?? '';
+  const names = other
+    .slice(0, 3)
+    .map((d) => `「${d.name}」`)
+    .join('');
+  throw unprocessable(
+    'STATION_OUTLET_IN_USE',
+    `「${name}」还挂着 ${other.length} 道不是${DINING_OUTLET_LABELS[to]}的菜（${names}${other.length > 3 ? '等' : ''}），先在菜品表里给它们换档口或分类，再改属于哪一处`,
+  );
+}
+
+/**
  * 应用启动时（开端口之前）每家店换算一次；出错只记一行、不拦启动——没换算的门店照旧按老规则核对，下一次启动或第一次上传菜品表时再换
  */
 export async function convertDishLocationsAtStartup(sql: Sql, log: (msg: string) => void, onError: (msg: string, error: unknown) => void): Promise<void> {
+  try {
+    // 档口全公司一套：先在默认门店里把空着的档口写上属于哪一处（之后换算出餐位置、导出都照它）
+    const filled = await withTx(sql, async (tx) => {
+      await lockDishLedger(tx);
+      return fillStationOutlets(tx);
+    });
+    if (filled) log(`出品档口：${filled} 个档口按挂着的菜写上属于哪一处（餐厅 / 水吧 / 果吧）`);
+  } catch (error) {
+    onError('出品档口属于哪一处换算失败（照旧按挂着的菜推算，下次启动再写）', error);
+  }
   try {
     await forEachStore(sql, async (storeId) => {
       const done = await withTx(sql, async (tx) => {

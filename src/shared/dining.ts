@@ -205,6 +205,16 @@ export interface DiningSlot {
 
 export const isDiningOutlet = (v: unknown): v is DiningOutlet => typeof v === 'string' && (DINING_OUTLET_KEYS as readonly string[]).includes(v);
 
+/**
+ * 出品档口属于哪一处（菜品 SKU 表第 2 批，店主 2026-12-14 SM1）：没设的照名字算——带「果吧」「水吧」的算那一处，别的算餐厅。
+ * 新建档口的默认值；已有的档口升级时按挂着的菜换算写好（station-outlets.ts）
+ */
+export function stationOutletByName(name: string): DiningOutlet {
+  if (name.includes('果吧')) return 'fruit';
+  if (name.includes('水吧')) return 'water';
+  return 'restaurant';
+}
+
 export const outletDef = (key: DiningOutlet, outlets: readonly DiningOutletDef[] = DINING_OUTLETS): DiningOutletDef => outlets.find((o) => o.key === key)!;
 
 /** 入口与小分类配得上：果吧的小分类为空，餐厅、水吧必须是自己的小分类之一 */
@@ -289,6 +299,8 @@ export interface KitchenStation {
   itemCount: number;
   /** 餐厅第 2 批：上级档口（只一层：总档口下面挂分档口；空为没有上级） */
   parentId?: number | null;
+  /** 菜品 SKU 表第 2 批（SM1）：属于哪一处，菜跟着主档口走 */
+  outlet?: DiningOutlet;
   /** 餐厅第 1 批：这家店给档口配的出单打印机（空为不出纸单；档口全公司一套、打印机各店各配）与它现在怎样 */
   printerDeviceId?: number | null;
   printerName?: string | null;

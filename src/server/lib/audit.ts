@@ -606,6 +606,7 @@ export type AuditAction =
   // 菜品 SKU 表（店主 2026-12-14，dish-sheet.ts）：上传一份表、退回上一份
   | 'dish_sheet_uploaded'
   | 'dish_locations_converted'
+  | 'kitchen_station_outlets_filled'
   | 'dish_sheet_rolled_back'
   // 菜品理顺第 4d 批（docs/DISH_UNIFY.md 第 6 节，LS4）：同名菜确认合并
   | 'dishes_merged'

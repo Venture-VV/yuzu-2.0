@@ -75,6 +75,31 @@ test.describe('餐厅第 2 批 · 总档口与传菜单', () => {
     }
   });
 
+  test('档口属于哪一处（菜品 SKU 表第 2 批，SM1）：新建时照名字带出来，能改；列表里写着', async ({ page }) => {
+    await login(page, 'linlan');
+    const name = `果吧${randomUUID().slice(0, 4)}`;
+    await page.goto('/admin/dining/settings');
+    try {
+      await page.getByTestId('dining-station-new').click();
+      await page.getByTestId('dining-station-name').fill(name);
+      await expect(page.getByTestId('dining-station-outlet')).toHaveValue('fruit');
+      await page.getByTestId('dining-station-save').click();
+      const row = page.getByTestId(`dining-station-${name}`);
+      await expect(row).toBeVisible();
+      const made = (await admin(page)).stations.find((s) => s.name === name)!;
+      expect(made.outlet).toBe('fruit');
+      await expect(page.getByTestId(`dining-station-outlet-${made.id}`)).toHaveText('果吧');
+      await row.getByRole('button', { name: '编辑' }).click();
+      await page.getByTestId('dining-station-outlet').selectOption('restaurant');
+      await page.getByTestId('dining-station-save').click();
+      await expect(page.getByTestId(`dining-station-outlet-${made.id}`)).toHaveText('餐厅');
+      await expect.poll(async () => (await admin(page)).stations.find((s) => s.id === made.id)?.outlet).toBe('restaurant');
+    } finally {
+      const s = (await admin(page)).stations.find((x) => x.name === name);
+      if (s) await page.request.put(`/api/admin/dining/stations/${s.id}`, { data: { name, sortOrder: s.sortOrder, active: false } });
+    }
+  });
+
   test('保存时服务器存上了、回复丢了：卡片里列出来，不能另存；按原内容重提按存好了算（Codex #288 第 1 轮）', async ({ page }) => {
     await login(page, 'linlan');
     const original = (await admin(page)).pass!;
