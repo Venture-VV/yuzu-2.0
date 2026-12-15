@@ -5,7 +5,11 @@
 //   · 进不去（没绑过、主动退出过、账号停用）：页面去登录页（每个 Tab 页显示时看 needLogin）。
 
 import { isApiError } from './utils/api';
-import { currentMe, hasSession, refreshMe, signedOut, wechatLogin } from './utils/session';
+import { currentMe, hasSession, info, refreshMe, signedOut, wechatLogin } from './utils/session';
+import { checkMiniProgramUpdate } from './utils/version';
+
+/** 前台运行期间定期核对门店系统版本与入口开关（60 秒一次），确保跟随系统版本更新实时同步 */
+const SYNC_INTERVAL_MS = 60000;
 
 /** 现在最上面是哪一页（已经在那一页就不再跳） */
 function topRoute(): string {
@@ -19,23 +23,54 @@ function topRoute(): string {
 
 interface StaffApp {
   /** renderedEarly：启动刷新还没回来时页面已经用上次的「我是谁」画出来了（刷新回来要再核对一次） */
-  globalData: { needLogin: boolean; booting: Promise<void> | null; renderedEarly: boolean };
+  globalData: { needLogin: boolean; booting: Promise<void> | null; renderedEarly: boolean; syncTimer: number | null };
   boot(): Promise<void>;
   afterBoot(): void;
+  startSyncLoop(): void;
+  stopSyncLoop(): void;
+  syncOnce(): void;
 }
 
 App<StaffApp>({
-  globalData: { needLogin: false, booting: null, renderedEarly: false },
+  globalData: { needLogin: false, booting: null, renderedEarly: false, syncTimer: null },
 
   onLaunch() {
+    checkMiniProgramUpdate(false);
     this.globalData.booting = this.boot();
   },
 
   onShow() {
-    // 回到前台：有令牌的悄悄刷新一次（权限、岗位、绑定可能在后台改过）
+    checkMiniProgramUpdate(false);
+    // 回到前台：有令牌的悄悄刷新一次（权限、岗位、绑定、应用开关与系统版本可能在后台改过）
     if (hasSession() && !this.globalData.booting) {
       refreshMe().catch(() => undefined);
+    } else if (!this.globalData.booting) {
+      info(true).catch(() => undefined);
     }
+    this.startSyncLoop();
+  },
+
+  onHide() {
+    this.stopSyncLoop();
+  },
+
+  startSyncLoop() {
+    if (this.globalData.syncTimer !== null) return;
+    this.globalData.syncTimer = setInterval(() => this.syncOnce(), SYNC_INTERVAL_MS) as unknown as number;
+  },
+
+  stopSyncLoop() {
+    if (this.globalData.syncTimer !== null) {
+      clearInterval(this.globalData.syncTimer);
+      this.globalData.syncTimer = null;
+    }
+  },
+
+  syncOnce() {
+    if (this.globalData.booting) return;
+    checkMiniProgramUpdate(false);
+    if (hasSession()) refreshMe().catch(() => undefined);
+    else info(true).catch(() => undefined);
   },
 
   async boot() {

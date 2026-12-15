@@ -43,6 +43,7 @@ import { ClientKinds, registerAcademyRoutes } from '../academy';
 import { registerAuthRoutes } from '../../auth/routes';
 import { registerDailySensitiveRoutes } from '../daily-sensitive-notice';
 import { registerTechMobileRoutes } from '../tech-mobile';
+import { registerCsReviewRoutes } from '../cs-reviews';
 import { passthroughAllowed, rewriteStaffMpUrl } from './allowlist';
 import { resolveStaffMpSession, resolveStaffMpSessionByHash } from './auth';
 import { registerStaffMpCanteenRoutes } from './canteen';
@@ -227,5 +228,7 @@ export async function buildStaffMpApp(sql: Sql, config: AppConfig, opts: StaffMp
   registerAuthRoutes(app, deps);
   // 技师手机端（员工小程序 1.18.0，docs/TECH_MOBILE.md）：只放行 allowlist.ts 里的个人与主管换机审批接口
   registerTechMobileRoutes(app, deps);
+  // 差评公示（员工小程序 1.19.0，docs/CS_REVIEWS.md）：只放行 allowlist.ts 里的员工端公示、详情、已读与部门负责人整改回复接口
+  registerCsReviewRoutes(app, deps);
   return app;
 }

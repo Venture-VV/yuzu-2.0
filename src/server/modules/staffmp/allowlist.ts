@@ -159,6 +159,17 @@ export const STAFFMP_ALLOWLIST: readonly string[] = [
   'POST /api/tech-mobile/disputes',
   'GET /api/tech-mobile/rebind-approvals',
   'POST /api/tech-mobile/rebind-approvals/:id/decide',
+  // 差评公示（员工小程序 1.19.0，docs/CS_REVIEWS.md）：应用开关开启时全店员工查看公示、关注榜、实时动态与详情，
+  // 涉及部门负责人打开记看过并回复整改（附整改图走 POST /api/oa/attachments）；后台管理（登记、评查、转发、批量闭环、导出、设置）不在这里
+  'GET /api/cs-reviews/me',
+  'GET /api/cs-reviews/departments',
+  'GET /api/cs-reviews',
+  'GET /api/cs-reviews/stats',
+  'GET /api/cs-reviews/ranking',
+  'GET /api/cs-reviews/activity',
+  'GET /api/cs-reviews/:id',
+  'POST /api/cs-reviews/:id/seen',
+  'POST /api/cs-reviews/:id/reply',
 ];
 
 const ALLOWED = new Set(STAFFMP_ALLOWLIST);
@@ -183,6 +194,7 @@ export function rewriteStaffMpUrl(url: string): string {
   const q = url.indexOf('?');
   const query = q >= 0 ? url.slice(q) : '';
   for (const { outside, inside } of STAFFMP_PASSTHROUGH) {
+    if (path === `${STAFFMP_PREFIX}/${outside}`) return `/api/${inside}${query}`;
     const prefix = `${STAFFMP_PREFIX}/${outside}/`;
     // 余下的部分按段重新编码（解码后的「?」「#」不会被当成查询串）
     if (path.startsWith(prefix)) return `/api/${inside}/${path.slice(prefix.length).split('/').map(encodeURIComponent).join('/')}${query}`;

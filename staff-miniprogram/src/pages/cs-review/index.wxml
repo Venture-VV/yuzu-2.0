@@ -1,0 +1,111 @@
+<view class="page {{large ? 'large-text' : ''}}">
+  <nav-bar title="差评详情与整改" />
+  <state-view wx:if="{{state !== 'ready'}}" state="{{state}}" title="{{closed ? '差评公示已关闭' : ''}}" message="{{error}}" bindretry="onRetry" />
+  <view wx:else class="gutter">
+    <view class="card card-pad top-card">
+      <view class="head-row">
+        <view class="t-title-s depts">{{deptNames}}</view>
+        <view class="badge tone-{{msgTone}}">{{msgLabel}}</view>
+      </view>
+      <view class="t-caption meta num">发生日期 {{occurredOn}} · {{statusText}} · {{createdByName}} {{createdTime}} 登记</view>
+      <view wx:if="{{replyDueText && needsReply}}" class="notice warn due-box num">请于 {{replyDueText}} 前回复整改措施</view>
+
+      <view class="block-label">差评内容</view>
+      <view class="t-body content" user-select="{{true}}">{{content}}</view>
+
+      <view wx:if="{{summary}}" class="sub-block">
+        <view class="block-label">问题总结与改进方向</view>
+        <view class="t-body muted content">{{summary}}</view>
+      </view>
+
+      <view wx:if="{{ownerName || note}}" class="sub-block">
+        <view class="block-label">实时评查进展</view>
+        <view wx:if="{{ownerName}}" class="t-body"><text class="muted">责任人：</text><text class="strong">{{ownerName}}</text></view>
+        <view wx:if="{{note}}" class="t-body content">{{note}}</view>
+      </view>
+
+      <view wx:if="{{images.length}}" class="sub-block">
+        <view class="block-label">原始截图</view>
+        <view class="photo-grid">
+          <image wx:for="{{images}}" wx:key="id" class="photo" src="{{item.thumb}}" mode="aspectFill" data-url="{{item.full}}" bindtap="onPreviewMain" />
+        </view>
+      </view>
+    </view>
+
+    <view class="section">
+      <view class="section-head"><view class="section-title">涉及部门与负责人回执</view></view>
+      <view class="card list">
+        <view wx:for="{{heads}}" wx:key="deptKey" class="row">
+          <view class="row-main">
+            <view class="row-title">{{item.deptName}} · {{item.headName}}</view>
+          </view>
+          <view class="badge {{item.readDone ? 'tone-success' : 'tone-warn'}} num">{{item.readText}}</view>
+        </view>
+      </view>
+    </view>
+
+    <view wx:if="{{canReply}}" class="section">
+      <view class="section-head"><view class="section-title">部门负责人整改回复</view></view>
+      <view class="card card-pad">
+        <view class="notice {{needsReply ? 'warn' : 'info'}}">
+          {{needsReply ? '你是涉及部门负责人，请填写整改措施并提交；提交后消息状态将自动更新为「已回复 · 待复核」并标已读关联通知。' : '已回复整改（当前待复核），如有新进展可继续补充回复。'}}
+        </view>
+
+        <view wx:if="{{pendingText}}" class="notice warn pending-box">
+          <view>{{pendingText}}</view>
+          <button class="btn secondary block pending-btn" hover-class="pressed" hover-stay-time="120" loading="{{busy}}" disabled="{{busy}}" bindtap="onResendReply">原样重提</button>
+        </view>
+
+        <view class="field">
+          <view class="field-label">整改措施与落实情况（必填）</view>
+          <textarea class="input area" value="{{replyNote}}" maxlength="1000" auto-height placeholder="写明整改动作、责任分工、培训或复盘结果" placeholder-class="input-placeholder" bindinput="onReplyInput" aria-label="整改措施" />
+        </view>
+
+        <view class="field">
+          <view class="field-label">预计完成日期（选填）</view>
+          <view class="date-row">
+            <picker mode="date" value="{{planDate}}" bindchange="onPlanDate">
+              <view class="date-box">{{planDate || '选择预计完成日期'}}</view>
+            </picker>
+            <view wx:if="{{planDate}}" class="link clear-btn" bindtap="onClearPlanDate">清空</view>
+          </view>
+        </view>
+
+        <view class="field">
+          <view class="field-label">整改佐证图片（选填，最多 4 张）</view>
+          <view class="photo-grid">
+            <view wx:for="{{replyPhotos}}" wx:key="id" class="up-item">
+              <image class="photo" src="{{item.localPath}}" mode="aspectFill" />
+              <view class="up-del" data-id="{{item.id}}" bindtap="onRemovePhoto" aria-role="button">删</view>
+            </view>
+            <view wx:if="{{replyPhotos.length < 4}}" class="up-add" hover-class="pressed" hover-stay-time="120" bindtap="onAddPhoto" aria-role="button">
+              <view class="t-caption">{{uploading ? '上传中…' : '+ 添加照片'}}</view>
+            </view>
+          </view>
+        </view>
+
+        <view wx:if="{{replyError}}" class="field-error">{{replyError}}</view>
+        <button class="btn primary block submit-btn" hover-class="pressed" hover-stay-time="120" loading="{{busy}}" disabled="{{busy || uploading || !replyNote}}" bindtap="onSubmitReply">提交整改回复并更新状态</button>
+      </view>
+    </view>
+
+    <view class="section">
+      <view class="section-head"><view class="section-title">处理流水与消息状态</view></view>
+      <view wx:if="{{!events.length}}" class="t-body muted">暂无处理记录</view>
+      <view wx:else class="card card-pad">
+        <view wx:for="{{events}}" wx:key="id" class="ev-item">
+          <view class="ev-head">
+            <view class="row-title strong">{{item.kindText}}<text wx:if="{{item.statusText}}"> · {{item.statusText}}</text></view>
+            <view class="t-caption num">{{item.time}}</view>
+          </view>
+          <view class="t-caption muted">{{item.staffName}}<text wx:if="{{item.ownerName}}"> · 责任人 {{item.ownerName}}</text><text wx:if="{{item.planDate}}"> · 预计 {{item.planDate}} 完成</text></view>
+          <view wx:if="{{item.note}}" class="t-body ev-note" user-select="{{true}}">{{item.note}}</view>
+          <view wx:if="{{item.images.length}}" class="photo-grid ev-photos">
+            <image wx:for="{{item.images}}" wx:for-item="img" wx:key="id" class="photo" src="{{img.thumb}}" mode="aspectFill" data-ev="{{item.id}}" data-url="{{img.full}}" bindtap="onPreviewEvent" />
+          </view>
+          <view wx:if="{{item.ccText}}" class="t-caption muted ev-cc">{{item.ccText}}</view>
+        </view>
+      </view>
+    </view>
+  </view>
+</view>

@@ -7,14 +7,29 @@ import { entryGroups } from '../../utils/entries';
 import { requireMe } from '../../utils/guard';
 import { openPage } from '../../utils/nav';
 import { largeTextOn } from '../../utils/prefs';
+import { watchMe } from '../../utils/session';
 
 let allowed: StaffMpEntryKey[] = [];
+let unwatch: (() => void) | null = null;
 
 Page({
   data: {
     large: false,
     keyword: '',
     groups: [] as GroupView[],
+  },
+
+  onLoad() {
+    unwatch = watchMe((m) => {
+      if (!m) return;
+      allowed = m.entries;
+      this.setData({ groups: entryGroups(allowed, this.data.keyword) });
+    });
+  },
+
+  onUnload() {
+    if (unwatch) unwatch();
+    unwatch = null;
   },
 
   async onShow() {

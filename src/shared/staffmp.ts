@@ -22,6 +22,8 @@ export const STAFFMP_PASSTHROUGH = [
   { outside: 'gf', inside: 'gf' },
   // 技师手机端（员工小程序 1.18.0，docs/TECH_MOBILE.md）
   { outside: 'tech-mobile', inside: 'tech-mobile' },
+  // 差评公示（员工小程序 1.19.0，docs/CS_REVIEWS.md）
+  { outside: 'cs-reviews', inside: 'cs-reviews' },
 ] as const;
 
 /**
@@ -45,6 +47,7 @@ export const STAFFMP_FENCE_TYPES = [
 /** 小程序把接口回来的地址（例如附件的 /api/oa/attachments/12）换成员工小程序端口上的地址 */
 export function staffMpPath(path: string): string {
   for (const { outside, inside } of STAFFMP_PASSTHROUGH) {
+    if (path === `/api/${inside}`) return `${STAFFMP_PREFIX}/${outside}`;
     if (path.startsWith(`/api/${inside}/`)) return `${STAFFMP_PREFIX}/${outside}/${path.slice(`/api/${inside}/`.length)}`;
   }
   return path;
@@ -104,6 +107,8 @@ export type StaffMpEntryKey =
   /** 技师手机端模块（员工小程序 1.18.0，docs/TECH_MOBILE.md）：保健部技师、审批与管理岗位打开，其余部门给 Locked 格子写清楚 */
   | 'techMobileHub'
   | 'techMobileHubLocked'
+  /** 差评公示模块（员工小程序 1.19.0，docs/CS_REVIEWS.md）：应用开关开启时全店员工可见，涉及部门负责人实时接收并回复整改 */
+  | 'csReviewsHub'
   /** 敏感操作日报（员工小程序 1.11.0，店主 2026-12-04）：总裁、总经办、技术支持部与店主账号（shared/daily-sensitive.ts 的口径） */
   | 'dailySensitive';
 

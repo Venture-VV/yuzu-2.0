@@ -15,6 +15,7 @@ import type { LevelView } from '../../utils/academy';
 import { levelView, loadAcademyMe } from '../../utils/academy';
 import { largeTextOn, loadPrefs, savePrefs } from '../../utils/prefs';
 import { logout, refreshMe, watchMe } from '../../utils/session';
+import { checkMiniProgramUpdate } from '../../utils/version';
 
 let unwatch: (() => void) | null = null;
 let acGen = 0;
@@ -45,6 +46,7 @@ Page({
     serverVersion: '',
     tag: '',
     busy: false,
+    syncing: false,
     error: '',
     hasAcademy: false,
     level: null as LevelCard | null,
@@ -132,6 +134,22 @@ Page({
       // 没信号：照旧显示上次的
     }
     wx.stopPullDownRefresh();
+  },
+
+  /** 手动检查并实时同步系统版本与小程序包 */
+  async onSyncVersion() {
+    if (this.data.syncing) return;
+    this.setData({ syncing: true, error: '' });
+    try {
+      const me = await refreshMe();
+      this.show(me);
+      checkMiniProgramUpdate(true);
+      wx.showToast({ title: `已同步 ${versionText(me.build.version, me.build.commit)}`, icon: 'none' });
+    } catch (e) {
+      this.setData({ error: messageOf(e) });
+    } finally {
+      this.setData({ syncing: false });
+    }
   },
 
   onPassword() {

@@ -68,6 +68,15 @@ export const ENTRIES: EntryDef[] = [
     page: '/pages/tech-mobile/index',
     keywords: ['技师', '手机端', '钟单', '提成', '接钟', '换机', '保健'],
   },
+  // 差评公示模块（1.19.0，docs/CS_REVIEWS.md）：WCP 应用总开关开启后全店在职员工可见，涉及部门负责人实时接收并回复整改
+  {
+    key: 'csReviewsHub',
+    label: '差评公示',
+    icon: 'csReviews',
+    group: 'modules',
+    page: '/pages/cs-board/index',
+    keywords: ['差评', '公示', '整改', '评查', '客诉', '大客户', '客服'],
+  },
   // 敏感操作日报（1.11.0，店主 2026-12-04）：总裁、总经办、技术支持部与店主账号才有这个入口（服务端按主线的口径给）
   {
     key: 'dailySensitive',
