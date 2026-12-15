@@ -31,6 +31,11 @@ export interface DiningRules {
   /** 下单多少分钟还没出餐标红提醒（默认 15） */
   warnMinutes: number;
   /**
+   * 厨房屏（菜品 SKU 表第 2 批 2c，店主 2026-12-14「厨房屏先不用」，SM22，默认关）：关着时餐厅的菜出单就算已出餐
+   * （上菜照「出餐后要点上菜」），超时标红、出餐进度只看水吧、果吧；催单在档口打一张「催单」小单。水吧、果吧照旧用吧台屏
+   */
+  kitchenScreen: boolean;
+  /**
    * 桌台点单（8.0.8，A05，F10）：默认关——店主「下架」，只能挂手牌点单；已经开着的桌台照常查看、结账、退菜、撤台、转台，
    * 只是不能再开台、加菜。桌台档案照旧（小程序扫码点餐的送餐位置）
    */
@@ -120,6 +125,7 @@ export const DEFAULT_DINING_RULES: DiningRules = {
   enabled: true,
   trackServed: true,
   warnMinutes: 15,
+  kitchenScreen: false,
   tablesEnabled: true,
   voidFreeCents: 5000,
   clearAfterCheckout: true,
@@ -349,6 +355,8 @@ export interface KitchenItem {
   servedQty?: number;
   /** 8.2.30：菜品的点单分类（餐厅 / 水吧 / 果吧）；手工的临时项目为空。水吧的出品单能打杯贴 */
   outlet?: DiningOutlet | null;
+  /** 厨房屏停用、餐厅的菜（不在水吧、果吧做的）（菜品 SKU 表第 2 批 2c，SM22）：出单就算已出餐，不标「出餐几分钟还没上」，催菜在档口打一张「催单」 */
+  paper?: boolean;
   /** 整单备注、送达房号（8.1.15 块 B3；没有的为空） */
   orderNote: string;
   deliverRoom: string;
@@ -532,6 +540,8 @@ export interface PendingDish {
   urgent?: boolean;
   takeaway?: boolean;
   servedQty?: number;
+  /** 厨房屏停用、餐厅的菜（不在水吧、果吧做的）（菜品 SKU 表第 2 批 2c，SM22）：出单就算已出餐，催菜在档口打一张「催单」 */
+  paper?: boolean;
   addons?: { billLineId: number; name: string; quantity: number; amount: number }[];
   /** 单独出的子项单（包房套餐的每一道、普通套餐在别的档口出的那几样；没退的），2026-12-12 起点菜单里一道道等叫 / 起菜；没有为 null */
   parts?: PendingPart[] | null;

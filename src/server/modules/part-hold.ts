@@ -18,6 +18,7 @@ import { currentStoreId } from '../lib/store-context';
 import { parse } from '../lib/validate';
 import { businessDate, setTxTimeouts } from './frontdesk/index';
 import { registerKitchenChanges } from './kitchen-print';
+import { paperKitchenDone } from './kitchen-screen';
 
 /** 还没上的菜（PendingDish）单独出的子项单：包房套餐的每一道、普通套餐在别的档口出的那几样；没有的为 null */
 export const pendingPartsColumn = (db: Db) => db`
@@ -93,8 +94,11 @@ export async function releaseHeldParts(tx: Tx, kitchenItemId: number, at: Date, 
   return held.length;
 }
 
-const fireParts = (tx: Tx, parts: readonly { id: number; kitchenItemId: number }[], at: Date, actorId: number) =>
-  registerKitchenChanges(tx, { kitchenItemIds: parts.map((p) => Number(p.kitchenItemId)), partIds: parts.map((p) => Number(p.id)), kind: 'fire', at, actorId });
+async function fireParts(tx: Tx, parts: readonly { id: number; kitchenItemId: number }[], at: Date, actorId: number) {
+  await registerKitchenChanges(tx, { kitchenItemIds: parts.map((p) => Number(p.kitchenItemId)), partIds: parts.map((p) => Number(p.id)), kind: 'fire', at, actorId });
+  // 厨房屏关着（菜品 SKU 表第 2 批 2c，SM22）：起菜出单就算已出餐
+  await paperKitchenDone(tx, { partIds: parts.map((p) => Number(p.id)), at, actorId });
+}
 
 export function registerPartHoldRoutes(app: FastifyInstance, deps: Deps) {
   app.post('/api/dining/parts/flags', { preHandler: guard('dining.order') }, async (req) => setPartHold(deps, req.body, ctxOf(req)));

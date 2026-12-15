@@ -73,6 +73,7 @@ import { loadRoomSets } from './room-sets';
 import type { ComboPartPlan, KitchenFlags } from './dish-lines';
 import { pendingAddonsColumn } from './dish-addon-void';
 import { pendingPartsColumn, releaseHeldParts } from './part-hold';
+import { madeInKitchen, markPaper, onPaper, paperKitchen, paperKitchenDone, type DishRaw } from './kitchen-screen';
 import { dishLimitChanges } from './dining-limit-log';
 import { loadSettings } from './settings';
 import { assertStationPrinter, kitchenPrintAlerts, kitchenPrinterOptions, registerKitchenChanges, registerKitchenTickets } from './kitchen-print';
@@ -287,6 +288,8 @@ export async function createKitchenItems(
     await registerKitchenTickets(tx, { orderNo, date: args.date, at: args.at, actorId: args.actor.id });
     // 水吧下单自动出杯贴（店主 2026-12-12，docs/HARDWARE.md 第 11.4 节）：这一单有水吧的饮品、店里选了杯贴标签机的登记一张杯贴
     await registerCupLabels(tx, { orderNo, date: args.date, at: args.at, actorId: args.actor.id });
+    // 厨房屏关着（菜品 SKU 表第 2 批 2c，SM22）：餐厅的菜出单就算已出餐（等叫的起菜时再算）
+    await paperKitchenDone(tx, { itemIds: made, at: args.at, actorId: args.actor.id });
   }
   return orderNo;
 }
@@ -540,6 +543,8 @@ export async function kitchenBoard(db: Db, deps: Deps): Promise<KitchenBoard> {
       .map((p): KitchenPartTicket => ({ id: p.id, name: p.name, quantity: p.quantity, stationId: p.stationId, stationName: p.stationName, status: p.status, ...(p.ownHold ? { hold: true } : {}) }));
     return tickets.length ? { ...k, partTickets: tickets } : k;
   };
+  // 厨房屏停用（菜品 SKU 表第 2 批 2c，SM22）：在厨房做的菜（不在吧台屏上的）出单就算已出餐，页面不标「出餐几分钟还没上」
+  const marked = (k: KitchenItem): KitchenItem => (!rules.kitchenScreen && madeInKitchen(k.outlet ?? null) ? { ...k, paper: true } : k);
   const [t] = await db<{ orders: number; dishes: number; served: number; cancelled: number; avgMinutes: number | null }[]>`
     SELECT count(DISTINCT order_no)::int AS orders, coalesce(sum(quantity) FILTER (WHERE status <> 'cancelled'), 0)::int AS dishes,
            coalesce(sum(quantity) FILTER (WHERE status = 'served'), 0)::int AS served,
@@ -551,7 +556,7 @@ export async function kitchenBoard(db: Db, deps: Deps): Promise<KitchenBoard> {
     businessDate: today,
     rules,
     stations,
-    items: items.map(withTickets),
+    items: items.map((k) => marked(withTickets(k))),
     dishes: dishes.map((d) => ({ ...d, limitChange: changes.get(d.id) ?? null })),
     today: t!,
     parts: parts.filter((p) => p.status === 'queued' || p.status === 'cooking' || (p.status === 'done' && openMain.has(p.kitchenItemId))),
@@ -636,11 +641,14 @@ export async function diningGuestOf(db: Db, visitId: number): Promise<DiningGues
     FROM visits v JOIN hand_tags h ON h.id = v.tag_id LEFT JOIN members m ON m.id = v.member_id
     WHERE v.id = ${visitId} AND v.store_id = ${currentStoreId()}`;
   if (!v) throw notFound('来访不存在');
-  const pending = await db<DiningGuest['pending']>`
-    SELECT k.id, k.bill_line_id, k.item_id, l.name, k.quantity, k.note, k.status, k.rush_count, k.created_at, l.amount, l.posted_by, l.posted_at,
-           l.addon_of, ${pendingAddonsColumn(db)}, k.hold, k.urgent, k.takeaway, k.served_qty, ${pendingPartsColumn(db)}
-    FROM kitchen_items k JOIN bill_lines l ON l.id = k.bill_line_id
-    WHERE k.visit_id = ${v.visitId} AND k.status IN ('queued', 'cooking', 'done') ORDER BY k.id`;
+  const pending = await markPaper(
+    db,
+    await db<DiningGuest['pending']>`
+      SELECT k.id, k.bill_line_id, k.item_id, l.name, k.quantity, k.note, k.status, k.rush_count, k.created_at, l.amount, l.posted_by, l.posted_at,
+             l.addon_of, ${pendingAddonsColumn(db)}, k.hold, k.urgent, k.takeaway, k.served_qty, ${pendingPartsColumn(db)}
+      FROM kitchen_items k JOIN bill_lines l ON l.id = k.bill_line_id
+      WHERE k.visit_id = ${v.visitId} AND k.status IN ('queued', 'cooking', 'done') ORDER BY k.id`,
+  );
   return {
     visitId: v.visitId,
     tagCode: v.tagCode,
@@ -793,11 +801,32 @@ export async function kitchenPartAction(deps: Deps, id: number, action: PartActi
 }
 
 /** 催单：服务员按客人催，厨房屏上这道菜标出催了几次 */
-export async function rushDish(deps: Deps, id: number, ctx: OpContext) {
+/**
+ * 催菜：记催了几次（厨房屏上标「催 N」）。厨房屏关着、餐厅的菜（不在水吧、果吧做的）：还没上的都能催，在打过这道菜的厨房单上各补一张「催单」小单；
+ * 返回打了几张（0 = 档口没配打印机、原单还没交给打印机，催单打不出来，页面照这个提示）；厨房屏开着、水吧果吧的为 null
+ */
+export async function rushDish(deps: Deps, id: number, ctx: OpContext): Promise<{ slips: number | null }> {
   const at = ctx.at ?? new Date();
-  const [k] = await deps.sql<{ id: number }[]>`
-    UPDATE kitchen_items SET rush_count = rush_count + 1, rushed_at = ${at} WHERE id = ${id} AND status IN ('queued', 'cooking') RETURNING id`;
-  if (!k) throw conflict('DISH_CHANGED', '这道菜已经出餐或退了，不用催了');
+  return deps.sql.begin(async (tx) => {
+    await setTxTimeouts(tx);
+    // 与开始做、出餐、标记同一把锁（出品单一行）；催单小单在锁里登记（原单 FOR SHARE，见 registerKitchenChanges）
+    const [k] = await tx<({ status: KitchenStatus; hold: boolean } & DishRaw)[]>`
+      SELECT k.status, k.hold, k.item_id, si.dining_outlet, si.dining_group, si.category, iss.name AS item_station
+      FROM kitchen_items k LEFT JOIN service_items si ON si.id = k.item_id LEFT JOIN kitchen_stations iss ON iss.id = si.station_id
+      WHERE k.id = ${id} AND k.store_id = ${currentStoreId()} FOR UPDATE OF k`;
+    if (!k) throw notFound('出品单不存在');
+    // 厨房屏关着（菜品 SKU 表第 2 批 2c，SM22）：餐厅的菜出单就算已出餐，催单在档口打一张「催单」小单——还没上的都能催
+    //（「出餐后要点上菜」关着的，出单就算已上，上了的也能催）；等叫的先起菜
+    const screen = await paperKitchen(tx);
+    const paper = onPaper(k, screen);
+    if (k.status === 'cancelled') throw conflict('DISH_CHANGED', '这道菜已经退了，不用催了');
+    if (paper) {
+      if (k.hold) throw conflict('DISH_HELD', '这道菜在等叫，先起菜');
+      if (k.status === 'served' && screen.trackServed) throw conflict('DISH_CHANGED', '这道菜已经上了，不用催了');
+    } else if (k.status !== 'queued' && k.status !== 'cooking') throw conflict('DISH_CHANGED', '这道菜已经出餐或退了，不用催了');
+    await tx`UPDATE kitchen_items SET rush_count = rush_count + 1, rushed_at = ${at} WHERE id = ${id}`;
+    return { slips: paper ? await registerKitchenChanges(tx, { kitchenItemIds: [id], kind: 'rush', at, actorId: ctx.actor.id }) : null };
+  });
 }
 
 const LimitInput = z.object({
@@ -892,6 +921,8 @@ const RulesInput = z.object({
   enabled: z.boolean(),
   trackServed: z.boolean(),
   warnMinutes: z.number('分钟数必须是整数').int('分钟数必须是整数').min(1, '至少 1 分钟').max(180, '最多 180 分钟'),
+  // 菜品 SKU 表第 2 批 2c（SM22）：厨房屏开关，关着时餐厅的菜出单就算已出餐（旧页面不带的照存着的）
+  kitchenScreen: z.boolean('厨房屏开关不对'),
   // 8.0.8：桌台点单开关（A05）、小额退菜上限（B02）
   tablesEnabled: z.boolean(),
   voidFreeCents: z
@@ -1235,8 +1266,7 @@ export function registerDiningRoutes(app: FastifyInstance, deps: Deps) {
   });
 
   app.post('/api/dining/items/:id/rush', { preHandler: guard('dining.order') }, async (req) => {
-    await rushDish(deps, parse(idParam, req.params).id, ctxOf(req));
-    return { ok: true };
+    return { ok: true, ...(await rushDish(deps, parse(idParam, req.params).id, ctxOf(req))) };
   });
 
   // 厨房屏：出品状态、沽清

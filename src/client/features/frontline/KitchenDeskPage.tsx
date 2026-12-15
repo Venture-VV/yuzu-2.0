@@ -777,6 +777,12 @@ export function KitchenDeskPage() {
       </header>
       {/* 餐厅第 1 批：打印机缺纸、离线，厨房单没打出来时才出现（docs/DINING_BUFFET_ROOM.md 第 4.1 节） */}
       <KitchenPrintBanner alerts={board?.print} canAct={canSee} onChanged={() => void boardQ.refetch()} className="shrink-0 px-4 pt-3 lg:px-6" />
+      {/* 菜品 SKU 表第 2 批 2c（SM22）：厨房屏停用时餐厅的菜出单就算已出餐，这块屏上不用点开始做、做好 */}
+      {board && !board.rules.kitchenScreen && (
+        <Notice tone="info" title="厨房屏停用：餐厅的菜出单就算已出餐" className="mx-4 mt-3 shrink-0 lg:mx-6" data-testid="kitchen-screen-off">
+          后厨照纸单做，这里不用点开始做、做好：等叫着的起菜以后出单，出了单的等服务员上菜。要用屏，到「餐饮设置 → 出品与桌台规则」启用厨房屏。
+        </Notice>
+      )}
       {/* 补打、「不用打了」没收到结果的（本人的）：只能原样重提 */}
       <KitchenOpsPanel className="mx-4 mt-3 shrink-0 lg:mx-6" onSettled={() => void boardQ.refetch()} />
       <main className="@container flex min-h-0 flex-1 flex-wrap content-start items-stretch gap-4 overflow-y-auto p-4 lg:flex-nowrap lg:overflow-hidden lg:p-6">

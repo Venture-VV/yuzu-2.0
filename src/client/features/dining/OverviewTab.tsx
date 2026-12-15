@@ -273,7 +273,9 @@ export function OverviewTab() {
               <div className="flex flex-wrap items-end gap-x-8 gap-y-2">
                 <BigNumber value={making} unit="份在做" />
                 <BigNumber value={late} unit="份超时" tone={late ? 'text-clay' : 'text-ink-4'} />
-                <span className="pb-1 text-[12.5px] whitespace-nowrap text-ink-3">超过 {b!.rules.warnMinutes} 分钟算超时</span>
+                <span className="pb-1 text-[12.5px] whitespace-nowrap text-ink-3">
+                  {b!.rules.kitchenScreen ? `超过 ${b!.rules.warnMinutes} 分钟算超时` : '厨房屏停用：餐厅的菜出单就算已出餐，这里只剩等叫的和待上菜的'}
+                </span>
               </div>
               {sum.stations.length === 0 ? (
                 <p className="mt-6 text-[13px] text-ink-3" data-testid="overview-kitchen-idle">

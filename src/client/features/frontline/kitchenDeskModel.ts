@@ -175,7 +175,8 @@ export function stationSummaries(board: KitchenBoard, now: number): StationSumma
       cooking: rows.filter((r) => rowStatus(r) === 'cooking').length,
       held: rows.filter(rowHold).length,
       late: rows.filter((r) => rowClock(r, now, board.rules.warnMinutes).late).length,
-      pressed: board.rules.trackServed ? done.filter((k) => k.doneAt && kitchenElapsed(k.doneAt, now) >= PASS_STUCK_MINUTES).length : 0,
+      // 厨房屏停用（SM22）：餐厅的菜出单就算出餐，不算「压在传菜口」
+      pressed: board.rules.trackServed ? done.filter((k) => !k.paper && k.doneAt && kitchenElapsed(k.doneAt, now) >= PASS_STUCK_MINUTES).length : 0,
     };
   });
 }
@@ -229,7 +230,7 @@ export function passCells(board: KitchenBoard, now: number): PassCell[] {
     else cell.waiting.push(k);
     if (k.visitClosed) cell.closed = true;
     if (k.orderNote && !cell.orderNote) cell.orderNote = k.orderNote;
-    if (k.status === 'done' && board.rules.trackServed && k.doneAt && kitchenElapsed(k.doneAt, now) >= PASS_STUCK_MINUTES) cell.pressed = true;
+    if (k.status === 'done' && !k.paper && board.rules.trackServed && k.doneAt && kitchenElapsed(k.doneAt, now) >= PASS_STUCK_MINUTES) cell.pressed = true;
   }
   const cells = [...map.values()];
   for (const c of cells) c.allReady = c.ready.length > 0 && c.waiting.length === 0;
@@ -286,6 +287,7 @@ export function stuckList(board: KitchenBoard, now: number): Stuck[] {
   for (const k of board.items) {
     if (isBarItem(k) || !stations.has(k.stationId)) continue;
     if (k.status === 'done' && board.rules.trackServed && k.doneAt) {
+      if (k.paper) continue;
       const m = kitchenElapsed(k.doneAt, now);
       if (m >= PASS_STUCK_MINUTES) out.push({ key: `d${k.id}`, text: `${whereOf(k)} ${k.name} ×${k.quantity}`, sub: `做好 ${m} 分钟还没上（压在传菜口）· ${k.stationName}` });
     } else if ((k.status === 'queued' || k.status === 'cooking') && !k.hold) {
