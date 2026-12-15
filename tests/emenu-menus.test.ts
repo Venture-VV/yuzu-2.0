@@ -35,7 +35,7 @@ const media = async (name: string, body: Record<string, unknown>) => {
   const r = await api(ctx.app, ctx.owner, 'POST', `/api/dining/dishes/${d.id}/media`, { clientKey: randomUUID(), rev: d.rev, ...body });
   expect(r.status, JSON.stringify(r.body)).toBe(200);
 };
-const create = (body: Record<string, unknown>) => api<{ id: number }>(ctx.app, ctx.owner, 'POST', '/api/admin/emenu/menus', body);
+const create = (body: Record<string, unknown>) => api(ctx.app, ctx.owner, 'POST', '/api/admin/emenu/menus', body);
 const op = async (menuName: string, what: 'import' | 'fill' | 'swap' | 'copy', extra: Record<string, unknown> = {}) => {
   const m = await menuOf(menuName);
   return api(ctx.app, ctx.owner, 'POST', `/api/admin/emenu/menus/${m.id}/${what}`, { version: m.version, ...extra });
