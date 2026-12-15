@@ -4,6 +4,7 @@
 
 import { existsSync, readFileSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { OWNER_ONLY_DINING_RULES, type DiningAdmin } from '../src/shared/dining';
 import { EMENU_OPS_RULES, type DiningTabletAdmin, type EmenuAdmin } from '../src/shared/emenu';
 import { PERMISSION_COLUMN, POSITION_DEFAULTS } from '../src/shared/positions';
@@ -45,8 +46,8 @@ describe('「餐饮设置」权限的默认归属', () => {
   });
 });
 
-describe('只有「餐饮设置」', () => {
-  it('改出品与桌台运营项照常；改到和钱有关的任何一项都拒绝，没改的照原样带着能存', async () => {
+test('只有「餐饮设置」', async ({ step }) => {
+  await step('改出品与桌台运营项照常；改到和钱有关的任何一项都拒绝，没改的照原样带着能存', async () => {
     const before = await dining();
     const ok = await api<DiningAdmin>(ctx.app, lead, 'PUT', '/api/admin/dining/rules', { warnMinutes: before.rules.warnMinutes + 5 });
     expect(ok.status, JSON.stringify(ok.body)).toBe(200);
@@ -77,8 +78,7 @@ describe('只有「餐饮设置」', () => {
     const owner = await api<DiningAdmin>(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/rules', { serviceFeeBp: before.rules.serviceFeeBp + 500 });
     expect(owner.status, JSON.stringify(owner.body)).toBe(200);
   });
-
-  it('餐段（第 2 批，MC9）：起止时间能改；餐费、「单独卖」照旧只有店主能改', async () => {
+  await step('餐段（第 2 批，MC9）：起止时间能改；餐费、「单独卖」照旧只有店主能改', async () => {
     const before = await dining();
     const shift = (i: number, p: Partial<(typeof before.rules.mealPeriods)[number]>) => before.rules.mealPeriods.map((x, j) => (j === i ? { ...x, ...p } : x));
     const first = before.rules.mealPeriods[0]!;
@@ -99,8 +99,7 @@ describe('只有「餐饮设置」', () => {
     const owner = await api<DiningAdmin>(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/rules', { mealPeriods: before.rules.mealPeriods });
     expect(owner.status, JSON.stringify(owner.body)).toBe(200);
   });
-
-  it('能建档口、改传菜单；桌台、价目、电子菜单的后台进不去', async () => {
+  await step('能建档口、改传菜单；桌台、价目、电子菜单的后台进不去', async () => {
     const st = await api<DiningAdmin>(ctx.app, lead, 'POST', '/api/admin/dining/stations', { name: '配置热菜' });
     expect(st.status, JSON.stringify(st.body)).toBe(200);
     const id = st.body.stations.find((s) => s.name === '配置热菜')!.id;
@@ -118,7 +117,7 @@ describe('只有「餐饮设置」', () => {
 
   // 审查 #363 第 1 轮 P1：房态点单卡在这一页上，读接口原来没放行「餐饮设置」，打开页面就报「取不回来」。
   // 不逐个手写：从「餐饮」后台页和它引的卡片源码里扫出全部读接口，只开了「餐饮设置」的人逐个读得到；这一页以后加卡、读接口忘了放行，这里就红
-  it('「餐饮设置」页上每张卡读得到（从源码扫出读接口逐个核对）；房态点单的设置没有了', async () => {
+  await step('「餐饮设置」页上每张卡读得到（从源码扫出读接口逐个核对）；房态点单的设置没有了', async () => {
     const dir = 'src/client/features/admin/';
     const page = readFileSync(`${dir}DiningSection.tsx`, 'utf8');
     const files = ['DiningSection', ...[...page.matchAll(/from '\.\/([A-Za-z]+)'/g)].map((m) => m[1]!)].filter((f) => existsSync(`${dir}${f}.tsx`));
@@ -136,8 +135,7 @@ describe('只有「餐饮设置」', () => {
     expect((await api(ctx.app, ctx.owner, 'GET', '/api/admin/room-order-config')).status).toBe(404);
     expect((await api(ctx.app, lead, 'PUT', '/api/admin/room-order-config', { outlets: { water: { categories: null }, fruit: { categories: null } } })).status).toBe(404);
   });
-
-  it('平板点餐：只收经营项，别的项不动；和电子菜单同一个版本，晚保存的被拒绝', async () => {
+  await step('平板点餐：只收经营项，别的项不动；和电子菜单同一个版本，晚保存的被拒绝', async () => {
     const tab = await api<DiningTabletAdmin>(ctx.app, lead, 'GET', '/api/admin/dining/tablet');
     expect(tab.status, JSON.stringify(tab.body)).toBe(200);
     expect(Object.keys(tab.body.rules).sort()).toEqual([...EMENU_OPS_RULES].sort());
@@ -158,10 +156,49 @@ describe('只有「餐饮设置」', () => {
     const stale = await api(ctx.app, lead, 'PUT', '/api/admin/dining/tablet', { rev: tab.body.rulesRev, requirePin: tab.body.rules.requirePin });
     expect(stale.status, JSON.stringify(stale.body)).toBe(409);
   });
+  // 店主 2026-12-15：库里氛围大图的编号存成了文字（"12"），点单密码点「要」存不了，报英文的 expected number, received string
+  await step('平板点餐：库里没动的项存成了文字（氛围大图编号 "12"）或指向没有的图，改点单密码照样存得上；电子菜单那边也存得上', async () => {
+    const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a5X8AAAAASUVORK5CYII=';
+    const img = await api<{ id: number }>(ctx.app, ctx.owner, 'POST', '/api/admin/emenu/images', { mime: 'image/png', data: png });
+    expect(img.status, JSON.stringify(img.body)).toBe(201);
+    const stored = async (value: Record<string, unknown>) => {
+      const [row] = await ctx.sql<{ value: Record<string, unknown> }[]>`SELECT value FROM settings WHERE key = 'emenu_rules'`;
+      await ctx.sql`UPDATE settings SET value = ${ctx.sql.json({ ...row!.value, ...value } as never)} WHERE key = 'emenu_rules'`;
+    };
+    const flipPin = async () => {
+      const tab = await api<DiningTabletAdmin>(ctx.app, lead, 'GET', '/api/admin/dining/tablet');
+      const r = await api<DiningTabletAdmin>(ctx.app, lead, 'PUT', '/api/admin/dining/tablet', { rev: tab.body.rulesRev, requirePin: !tab.body.rules.requirePin });
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      expect(r.body.rules.requirePin).toBe(!tab.body.rules.requirePin);
+    };
+
+    // 编号存成了文字：读出来是数字，改点单密码存得上，存回去也是数字
+    await stored({ coverImageId: String(img.body.id), idleMinutes: '7' });
+    expect((await emenu()).rules).toMatchObject({ coverImageId: img.body.id, idleMinutes: 7 });
+    await flipPin();
+    const [after] = await ctx.sql<{ value: Record<string, unknown> }[]>`SELECT value FROM settings WHERE key = 'emenu_rules'`;
+    expect(after!.value).toMatchObject({ coverImageId: img.body.id, idleMinutes: 7 });
+    // 电子菜单那边（设计师）改显示上的项也存得上
+    const admin = await emenu();
+    const design = await api<EmenuAdmin>(ctx.app, designer, 'PUT', '/api/admin/emenu/rules', { rev: admin.rulesRev, motion: !admin.rules.motion });
+    expect(design.status, JSON.stringify(design.body)).toBe(200);
+
+    // 认不出的编号当没有大图；指向没有的图、这次又没换大图的，不拦改点单密码
+    await stored({ coverImageId: 'abc' });
+    expect((await emenu()).rules.coverImageId).toBeNull();
+    await flipPin();
+    await stored({ coverImageId: 999_999 });
+    await flipPin();
+    // 换成没有的图照旧拒绝
+    const cur = await emenu();
+    const bad = await api(ctx.app, ctx.owner, 'PUT', '/api/admin/emenu/rules', { rev: cur.rulesRev, coverImageId: 999_998 });
+    expect(bad.status, JSON.stringify(bad.body)).toBe(422);
+    await stored({ coverImageId: null });
+  });
 });
 
-describe('只有「电子菜单」', () => {
-  it('改显示上的照常；改到平板点餐的经营项拒绝；「餐饮设置」的接口进不去', async () => {
+test('只有「电子菜单」', async ({ step }) => {
+  await step('改显示上的照常；改到平板点餐的经营项拒绝；「餐饮设置」的接口进不去', async () => {
     let admin = (await api<EmenuAdmin>(ctx.app, designer, 'GET', '/api/admin/emenu')).body;
     const ok = await api<EmenuAdmin>(ctx.app, designer, 'PUT', '/api/admin/emenu/rules', { rev: admin.rulesRev, idleMinutes: 7 });
     expect(ok.status, JSON.stringify(ok.body)).toBe(200);
@@ -187,8 +224,7 @@ describe('只有「电子菜单」', () => {
     expect((await api(ctx.app, designer, 'PUT', '/api/admin/dining/rules', { warnMinutes: 40 })).status).toBe(403);
     expect((await api(ctx.app, designer, 'POST', '/api/admin/dining/stations', { name: '设计师的档口' })).status).toBe(403);
   });
-
-  it('店主两样都有：电子菜单那边照旧能改平板点餐的经营项', async () => {
+  await step('店主两样都有：电子菜单那边照旧能改平板点餐的经营项', async () => {
     const admin = await emenu();
     const r = await api<EmenuAdmin>(ctx.app, ctx.owner, 'PUT', '/api/admin/emenu/rules', { rev: admin.rulesRev, requirePin: !admin.rules.requirePin });
     expect(r.status, JSON.stringify(r.body)).toBe(200);

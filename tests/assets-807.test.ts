@@ -6,6 +6,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { todayIn } from '../src/server/modules/inventory/common';
 import { seedInventoryDemo } from '../src/server/seed-inventory';
 import { api, login, setup, type TestContext, useLegacyQuoteThreshold } from './helpers';
@@ -34,8 +35,8 @@ beforeAll(async () => {
 }, 60_000);
 afterAll(async () => ctx.close());
 
-describe('资产卡片', () => {
-  it('手工建几张；同一编号只建一次；调拨、改状态、报废留记录；报废后不能改；不能删', async () => {
+test('资产卡片', async ({ step }) => {
+  await step('手工建几张；同一编号只建一次；调拨、改状态、报废留记录；报废后不能改；不能删', async () => {
     const key = randomUUID();
     const r = await ok(create({ quantity: 2, departmentId: deptId, location: '前台', keeper: '小王' }, key));
     expect(r.cards).toHaveLength(2);
@@ -65,8 +66,7 @@ describe('资产卡片', () => {
     // 没有资产权限的账号（店员）进不来
     expect((await api(ctx.app, ctx.clerk, 'GET', '/api/erp/assets')).status).toBe(403);
   });
-
-  it('从收货单转资产建卡：一件一张，不超过收货数量', async () => {
+  await step('从收货单转资产建卡：一件一张，不超过收货数量', async () => {
     const m = await ok(api(ctx.app, ctx.owner, 'POST', '/api/inventory/materials', { code: 'AS-M1', name: '吸尘器', inventoryUnit: '台', purchaseUnit: '台', purchaseFactorMilli: q(1) }));
     const sup = (await ctx.sql<{ id: number }[]>`SELECT id FROM suppliers WHERE active ORDER BY id LIMIT 1`)[0]!.id;
     const po = await ok(

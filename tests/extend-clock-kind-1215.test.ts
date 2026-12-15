@@ -8,6 +8,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import type { ClockroomBoard } from '@shared/clockroom';
 import { productCodeRows, type ProductLibrary } from '@shared/product-library';
 import type { RoomCenterBoard } from '@shared/room-center';
@@ -127,8 +128,8 @@ describe('单双钟按项目标的钟型', () => {
   });
 });
 
-describe('加钟跟客人原来的档位', () => {
-  it('房态中心加钟：只能加客人正在做的项目（另选项目拒绝）；按客人原来做的专业档计价，带资深档拒绝', async () => {
+test('加钟跟客人原来的档位', async ({ step }) => {
+  await step('房态中心加钟：只能加客人正在做的项目（另选项目拒绝）；按客人原来做的专业档计价，带资深档拒绝', async () => {
     // 价格不跟技师等级时，房态登记能选档：资深技师做专业档
     expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/technicians/rules', { tierByGrade: false })).status).toBe(200);
     const g = await checkin();
@@ -184,8 +185,7 @@ describe('加钟跟客人原来的档位', () => {
     await finish(s.id);
     expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/technicians/rules', { tierByGrade: true })).status).toBe(200);
   });
-
-  it('技师上钟以后升了资深：加钟照客人原来的专业档（原来会按新等级报 TECHNICIAN_TIER）', async () => {
+  await step('技师上钟以后升了资深：加钟照客人原来的专业档（原来会按新等级报 TECHNICIAN_TIER）', async () => {
     const a = await dispatch('标双钟足疗', proTech, 30000);
     const up = await api(ctx.app, ctx.owner, 'PUT', '/api/admin/technicians/grades', { grade: 'premium', technicians: [{ id: proTech, from: 'professional' }] });
     expect(up.status, JSON.stringify(up.body)).toBe(200);

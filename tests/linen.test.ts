@@ -2,6 +2,7 @@
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { todayIn } from '../src/server/modules/inventory/common';
 import { FENCED_OPS } from '../src/server/lib/fences';
 import { createStaff } from '../src/server/modules/staff';
@@ -32,8 +33,8 @@ beforeAll(async () => {
 }, 60_000);
 afterAll(async () => ctx.close());
 
-describe('布草洗涤', () => {
-  it('品类：物资经办维护，成本岗只能看；在用的不重名；改要带版本号', async () => {
+test('布草洗涤', async ({ step }) => {
+  await step('品类：物资经办维护，成本岗只能看；在用的不重名；改要带版本号', async () => {
     expect((await api(ctx.app, ctx.clerk, 'GET', '/api/erp/linen')).status).toBe(403);
     expect((await api(ctx.app, coster, 'POST', '/api/erp/linen/items', { name: '浴巾' })).status).toBe(403);
     for (const [name, price] of [
@@ -51,8 +52,7 @@ describe('布草洗涤', () => {
     expect(ok.body).toMatchObject({ washPriceCents: 180, version: 2 });
     expect((await overview(coster)).canManage).toBe(false);
   });
-
-  it('新增 → 送洗 → 收回（破损、丢失）→ 报废：总数、在洗、在店跟着变；洗涤费只算洗过的；洗涤厂手里还有几件看得到', async () => {
+  await step('新增 → 送洗 → 收回（破损、丢失）→ 报废：总数、在洗、在店跟着变；洗涤费只算洗过的；洗涤厂手里还有几件看得到', async () => {
     expect(
       (
         await doc({
@@ -103,8 +103,7 @@ describe('布草洗涤', () => {
       'LINEN_AT_LAUNDRY',
     );
   });
-
-  it('同一个操作编号原样重提只记一次，内容不同拒绝；作废把数量冲回，之后的单挡着时不能作废', async () => {
+  await step('同一个操作编号原样重提只记一次，内容不同拒绝；作废把数量冲回，之后的单挡着时不能作废', async () => {
     const key = randomUUID();
     const body = { kind: 'add', lines: [{ itemId: item['浴衣'], qty: 5 }] };
     const first = await doc(body, keeper, key);
@@ -128,8 +127,7 @@ describe('布草洗涤', () => {
     await expect(ctx.sql`UPDATE linen_docs SET note = '改' WHERE id = ${addDoc.id}`).rejects.toThrow();
     await expect(ctx.sql`DELETE FROM linen_doc_lines WHERE doc_id = ${addDoc.id}`).rejects.toThrow();
   });
-
-  it('洗涤费对账表：按洗涤厂、按月，只算有效的收回单；能导出；模块关着时接口拒绝', async () => {
+  await step('洗涤费对账表：按洗涤厂、按月，只算有效的收回单；能导出；模块关着时接口拒绝', async () => {
     const s = (await api(ctx.app, coster, 'GET', `/api/erp/linen/statement?month=${today.slice(0, 7)}`)).body;
     expect(s).toEqual({
       month: today.slice(0, 7),
@@ -173,11 +171,11 @@ describe('迁移 140 与别的分支的迁移谁先跑都成立（测试会话�
   });
 });
 
-describe('合并前 Codex 审查 b850838', () => {
+test('合并前 Codex 审查 b850838', async ({ step }) => {
   let other: number;
   let sheet: number;
 
-  it('几家洗涤厂洗同一个品类：收回按这一家手里的数量核对；这一家已经收回过的送洗单不能直接作废', async () => {
+  await step('几家洗涤厂洗同一个品类：收回按这一家手里的数量核对；这一家已经收回过的送洗单不能直接作废', async () => {
     const s = await api(ctx.app, ctx.owner, 'POST', '/api/inventory/suppliers', { code: 'LN02', name: '白云洗涤厂' });
     other = s.body.find((x: { code: string }) => x.code === 'LN02').id;
     sheet = (await api(ctx.app, keeper, 'POST', '/api/erp/linen/items', { name: '床单', washPriceCents: 200 })).body.id;
@@ -208,8 +206,7 @@ describe('合并前 Codex 审查 b850838', () => {
     expect((await api(ctx.app, keeper, 'POST', `/api/erp/linen/docs/${toB.body.doc.id}/void`, { reason: '送错了' })).status).toBe(200);
     expect(await counts('床单')).toEqual([40, 10, 30]);
   });
-
-  it('店总（默认有布草权限、没有「查看库存」）：取得到洗涤厂名单，开得了送洗单', async () => {
+  await step('店总（默认有布草权限、没有「查看库存」）：取得到洗涤厂名单，开得了送洗单', async () => {
     await createStaff(ctx.sql, { username: 'ln-manager', displayName: '店总小周', role: 'store_manager', password: PASSWORD, mustChangePassword: false });
     const manager = await login(ctx.app, 'ln-manager');
     expect((await api(ctx.app, manager, 'GET', '/api/inventory/suppliers')).status).toBe(403);
@@ -223,8 +220,7 @@ describe('合并前 Codex 审查 b850838', () => {
     );
     expect((await doc({ kind: 'send', supplierId: other, lines: [{ itemId: sheet, qty: 5 }] }, manager)).status).toBe(201);
   });
-
-  it('结果待确认：按编号查得回；确认作废以后原请求再到也不开单；已经开了的作废不了', async () => {
+  await step('结果待确认：按编号查得回；确认作废以后原请求再到也不开单；已经开了的作废不了', async () => {
     // 查回：开过的查得到，返回那张单
     const key = randomUUID();
     const made = await doc({ kind: 'add', lines: [{ itemId: sheet, qty: 3 }] }, keeper, key);

@@ -6,6 +6,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { DEFAULT_PURCHASE_RULES } from '../src/shared/purchasing';
 import type { PurchaseFlow } from '../src/shared/purchase-flow';
 import { requestStatusLabel } from '../src/shared/requests';
@@ -134,8 +135,8 @@ describe('哪些需求单要主管确认（LC11、LC12）', () => {
   });
 });
 
-describe('确认、退回、再提交（LC13）', () => {
-  it('主管确认以前采购不能通过（可以退回、不采购）；不是主管的不能确认；确认以后照旧审核；重复确认不重复记', async () => {
+test('确认、退回、再提交（LC13）', async ({ step }) => {
+  await step('主管确认以前采购不能通过（可以退回、不采购）；不是主管的不能确认；确认以后照旧审核；重复确认不重复记', async () => {
     const r = (await submit(reqA, 4)).body.request;
     // 采购：通过被拦，写明在等谁
     const blocked = await act(buyer, r.id, 'approve');
@@ -174,8 +175,7 @@ describe('确认、退回、再提交（LC13）', () => {
     // 已经通过的不能再做主管退回
     expect((await act(headA, r.id, 'dept-return', { reason: '晚了' })).status).toBe(409);
   });
-
-  it('主管退回要写原因，回到提单人；改了重新提交要重新确认；店主可以替主管确认；采购在等主管时可以定为不采购', async () => {
+  await step('主管退回要写原因，回到提单人；改了重新提交要重新确认；店主可以替主管确认；采购在等主管时可以定为不采购', async () => {
     const r = (await submit(reqA, 4)).body.request;
     expect((await act(headA, r.id, 'dept-return', {})).status).toBe(400);
     expect((await act(reqA, r.id, 'dept-return', { reason: '数量太多' })).status).toBe(403);
@@ -201,8 +201,7 @@ describe('确认、退回、再提交（LC13）', () => {
     expect((await flow(buyer, r2.id)).end).toBe('rejected');
     expect((await act(headA, r2.id, 'dept-confirm')).status).toBe(409);
   });
-
-  it('部门换了主管：新主管、提交时记着的原主管都能确认；兜底约束拦住「等主管确认却已通过」', async () => {
+  await step('部门换了主管：新主管、提交时记着的原主管都能确认；兜底约束拦住「等主管确认却已通过」', async () => {
     const r = (await submit(reqA, 4)).body.request;
     await setHead(deptA, head2Id);
     expect((await get(head2, r.id)).canDeptConfirm).toBe(true);

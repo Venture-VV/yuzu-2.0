@@ -3,6 +3,7 @@
 //         边界按后台配置的半径（距离 = 半径算范围内，半径 + 1 米算范围外）。
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { distanceMeters, type AttendanceSetup } from '../src/shared/oa';
 import { DEFAULT_STORE_ID } from '../src/server/lib/store-context';
 import { api, login, PASSWORD, setup, type TestContext } from './helpers';
@@ -51,37 +52,36 @@ describe('RD-05 打卡：服务端二次校验距离', () => {
     await create('groups', { name: '围栏组', gpsRequired: true, locationIds: [loc], memberIds: [emp.id] });
   });
 
-  it('伪造范围外的位置提交：拒绝（LOCATION_OUT，写明最近的打卡点与距离），不落库', async () => {
-    const before = await count();
-    const far = north(850);
-    const r = await punch({ ...far, accuracy: 5 });
-    expect(r.status).toBe(422);
-    expect(code(r)).toBe('LOCATION_OUT');
-    expect((r.body as { error: { message: string } }).error.message).toContain('「围栏点」850 米（范围 100 米）');
-    expect(await count()).toBe(before);
-  });
-
-  it('没带位置（定位失败时绕过页面直接提交）：拒绝（LOCATION_REQUIRED），不落库', async () => {
-    const before = await count();
-    expect(code(await punch({}))).toBe('LOCATION_REQUIRED');
-    expect(code(await punch({ lat: HERE.lat }))).toBe('BAD_REQUEST'); // 只带纬度：输入校验就拦下
-    expect(await count()).toBe(before);
-  });
-
-  it('边界与后台半径一致：101 米拒绝，100 米通过（记下距离与打卡点）', async () => {
-    expect(code(await punch(north(101)))).toBe('LOCATION_OUT');
-    const ok = await punch(north(100));
-    expect(ok.status, JSON.stringify(ok.body)).toBe(200);
-    expect((ok.body as { punch: { locationOk: boolean; distanceM: number; locationName: string } }).punch).toMatchObject({ locationOk: true, distanceM: 100, locationName: '围栏点' });
-  });
-
-  it('被拒的操作编号换成范围内的位置重提：按新请求重新校验（拒绝不占用编号），范围内才落库', async () => {
-    const key = randomUUID();
-    expect(code(await punch(north(300), key))).toBe('LOCATION_OUT');
-    const before = await count();
-    const r = await punch(HERE, key);
-    expect(r.status, JSON.stringify(r.body)).toBe(200);
-    expect(await count()).toBe(before + 1);
+  test('位置范围、边界和拒绝后的重提', async ({ step }) => {
+    await step('伪造范围外的位置提交：拒绝（LOCATION_OUT，写明最近的打卡点与距离），不落库', async () => {
+      const before = await count();
+      const far = north(850);
+      const r = await punch({ ...far, accuracy: 5 });
+      expect(r.status).toBe(422);
+      expect(code(r)).toBe('LOCATION_OUT');
+      expect((r.body as { error: { message: string } }).error.message).toContain('「围栏点」850 米（范围 100 米）');
+      expect(await count()).toBe(before);
+    });
+    await step('没带位置（定位失败时绕过页面直接提交）：拒绝（LOCATION_REQUIRED），不落库', async () => {
+      const before = await count();
+      expect(code(await punch({}))).toBe('LOCATION_REQUIRED');
+      expect(code(await punch({ lat: HERE.lat }))).toBe('BAD_REQUEST'); // 只带纬度：输入校验就拦下
+      expect(await count()).toBe(before);
+    });
+    await step('边界与后台半径一致：101 米拒绝，100 米通过（记下距离与打卡点）', async () => {
+      expect(code(await punch(north(101)))).toBe('LOCATION_OUT');
+      const ok = await punch(north(100));
+      expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+      expect((ok.body as { punch: { locationOk: boolean; distanceM: number; locationName: string } }).punch).toMatchObject({ locationOk: true, distanceM: 100, locationName: '围栏点' });
+    });
+    await step('被拒的操作编号换成范围内的位置重提：按新请求重新校验（拒绝不占用编号），范围内才落库', async () => {
+      const key = randomUUID();
+      expect(code(await punch(north(300), key))).toBe('LOCATION_OUT');
+      const before = await count();
+      const r = await punch(HERE, key);
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      expect(await count()).toBe(before + 1);
+    });
   });
 });
 
@@ -109,44 +109,43 @@ describe('RD-03 员工账号：部门（含子部门）+ 姓名 / 账号模糊�
     expect(r.status, JSON.stringify(r.body)).toBe(200);
   });
 
-  it('部门树接口：名字与上下级（负责人也能看）', async () => {
-    const r = await api(ctx.app, ctx.owner, 'GET', '/api/staff/departments');
-    expect(r.status).toBe(200);
-    expect(r.body).toContainEqual({ key: 'eng', name: expect.any(String), parentKey: 'front' });
-  });
-
-  it('选部门：只出该部门及其子部门的账号；姓名、账号片段模糊命中；两个条件叠加；清空恢复全量', async () => {
-    const all = await list({});
-    expect(all.length).toBeGreaterThan(4);
-    expect(await list({ dept: 'front' })).toEqual(['wcp_ls', 'wcp_zs', 'wcp_zxm']);
-    expect(await list({ dept: 'eng' })).toEqual(['wcp_zxm']);
-    expect(await list({ q: '张' })).toEqual(['wcp_ww', 'wcp_zs', 'wcp_zxm']);
-    expect(await list({ q: 'WCP_Z' })).toEqual(['wcp_zs', 'wcp_zxm']);
-    expect(await list({ q: '张', dept: 'front' })).toEqual(['wcp_zs', 'wcp_zxm']);
-    expect(await list({ q: '张', dept: 'kitchen' })).toEqual(['wcp_ww']);
-    expect(await list({ q: '没有这个人' })).toEqual([]);
-    // % _ 当普通字符：不会变成「全部」
-    expect(await list({ q: '%' })).toEqual([]);
-    expect(await list({ q: '_' })).toEqual(['wcp_ls', 'wcp_punch', 'wcp_ww', 'wcp_zs', 'wcp_zxm']);
-    expect(await list({ q: '  ' })).toEqual(all);
-    expect(await list({ dept: 'nosuch' })).toEqual([]);
-    expect((await api(ctx.app, ctx.owner, 'GET', '/api/staff?dept=Front-1')).status).toBe(400);
-  });
-
-  it('改部门名以后，部门筛选跟着显示新名字', async () => {
-    await ctx.sql`UPDATE org_departments SET name = '前厅部（新）' WHERE key = 'front'`;
-    const r = await api(ctx.app, ctx.owner, 'GET', '/api/staff/departments');
-    expect((r.body as { key: string; name: string }[]).find((d) => d.key === 'front')!.name).toBe('前厅部（新）');
-    await ctx.sql`UPDATE org_departments SET name = '前厅部' WHERE key = 'front'`;
-  });
-
-  it('账号多（600 个以上）时按全部数据搜，不只当前页', async () => {
-    await ctx.sql`
+  test('部门树、名称同步与大量员工', async ({ step }) => {
+    await step('部门树接口：名字与上下级（负责人也能看）', async () => {
+      const r = await api(ctx.app, ctx.owner, 'GET', '/api/staff/departments');
+      expect(r.status).toBe(200);
+      expect(r.body).toContainEqual({ key: 'eng', name: expect.any(String), parentKey: 'front' });
+    });
+    await step('选部门：只出该部门及其子部门的账号；姓名、账号片段模糊命中；两个条件叠加；清空恢复全量', async () => {
+      const all = await list({});
+      expect(all.length).toBeGreaterThan(4);
+      expect(await list({ dept: 'front' })).toEqual(['wcp_ls', 'wcp_zs', 'wcp_zxm']);
+      expect(await list({ dept: 'eng' })).toEqual(['wcp_zxm']);
+      expect(await list({ q: '张' })).toEqual(['wcp_ww', 'wcp_zs', 'wcp_zxm']);
+      expect(await list({ q: 'WCP_Z' })).toEqual(['wcp_zs', 'wcp_zxm']);
+      expect(await list({ q: '张', dept: 'front' })).toEqual(['wcp_zs', 'wcp_zxm']);
+      expect(await list({ q: '张', dept: 'kitchen' })).toEqual(['wcp_ww']);
+      expect(await list({ q: '没有这个人' })).toEqual([]);
+      // % _ 当普通字符：不会变成「全部」
+      expect(await list({ q: '%' })).toEqual([]);
+      expect(await list({ q: '_' })).toEqual(['wcp_ls', 'wcp_punch', 'wcp_ww', 'wcp_zs', 'wcp_zxm']);
+      expect(await list({ q: '  ' })).toEqual(all);
+      expect(await list({ dept: 'nosuch' })).toEqual([]);
+      expect((await api(ctx.app, ctx.owner, 'GET', '/api/staff?dept=Front-1')).status).toBe(400);
+    });
+    await step('改部门名以后，部门筛选跟着显示新名字', async () => {
+      await ctx.sql`UPDATE org_departments SET name = '前厅部（新）' WHERE key = 'front'`;
+      const r = await api(ctx.app, ctx.owner, 'GET', '/api/staff/departments');
+      expect((r.body as { key: string; name: string }[]).find((d) => d.key === 'front')!.name).toBe('前厅部（新）');
+      await ctx.sql`UPDATE org_departments SET name = '前厅部' WHERE key = 'front'`;
+    });
+    await step('账号多（600 个以上）时按全部数据搜，不只当前页', async () => {
+      await ctx.sql`
       INSERT INTO staff (username, display_name, role, password_hash, position)
       SELECT 'bulk' || i, '批量员工' || i, 'clerk', 'x', CASE WHEN i % 2 = 0 THEN 'front.staff' ELSE 'kitchen.staff' END FROM generate_series(1, 600) i`;
-    expect(await list({ q: '批量员工599' })).toEqual(['bulk599']);
-    expect((await list({ q: '批量员工', dept: 'kitchen' })).length).toBe(300);
-    expect((await list({ q: 'bulk' })).length).toBe(600);
+      expect(await list({ q: '批量员工599' })).toEqual(['bulk599']);
+      expect((await list({ q: '批量员工', dept: 'kitchen' })).length).toBe(300);
+      expect((await list({ q: 'bulk' })).length).toBe(600);
+    });
   });
 });
 
@@ -219,69 +218,69 @@ describe('RD-04 组织架构：新建 / 改名 / 换上级（防成环、不重�
     expect(code(await api(ctx.app, ctx.owner, 'POST', `/api/oa/org/departments/${a}/delete`, { version: 1 }))).toBe('NOT_FOUND');
   });
 
-  it('选主管：全公司按姓名、工号、账号模糊搜，带工号与部门；离职的不出；保存后部门详情的主管写姓名 + 工号', async () => {
-    const zs = Number((await ctx.sql<{ id: number }[]>`SELECT id FROM staff WHERE username = 'wcp_zs'`)[0]!.id);
-    const p = await api(ctx.app, ctx.owner, 'PUT', `/api/oa/employees/${zs}/profile`, { empNo: 'QT0901', phone: null, hireDate: null, version: 0 });
-    expect(p.status, JSON.stringify(p.body)).toBe(200);
-    type Hit = { staffId: number; name: string; empNo: string | null; departmentName: string | null };
-    const search = async (q: string) => (await api(ctx.app, ctx.owner, 'GET', `/api/oa/org/staff-search?q=${encodeURIComponent(q)}`)).body as Hit[];
-    expect((await search('张三')).map((h) => h.staffId)).toEqual([zs]);
-    expect(await search('0901')).toEqual([expect.objectContaining({ staffId: zs, name: '张三丰', empNo: 'QT0901', departmentName: '前厅部' })]);
-    expect((await search('wcp_zx')).map((h) => h.name)).toEqual(['张小明']);
-    // 跨部门：给厨房部指定前厅部的人
-    expect((await put('kitchen', { headStaffId: zs })).status).toBe(200);
-    expect((await dept('kitchen')).head).toEqual({ id: zs, name: '张三丰', empNo: 'QT0901', designated: true });
-    // 离职的不出现在候选里
-    const ls = Number((await ctx.sql<{ id: number }[]>`SELECT id FROM staff WHERE username = 'wcp_ls'`)[0]!.id);
-    expect((await api(ctx.app, ctx.owner, 'POST', `/api/oa/employees/${ls}/leave`, { leaveDate: '2026-11-29', version: 0 })).status).toBe(200);
-    expect(await search('李四')).toEqual([]);
-  });
+  test('主管选择、重复创建与管理权限', async ({ step }) => {
+    await step('选主管：全公司按姓名、工号、账号模糊搜，带工号与部门；离职的不出；保存后部门详情的主管写姓名 + 工号', async () => {
+      const zs = Number((await ctx.sql<{ id: number }[]>`SELECT id FROM staff WHERE username = 'wcp_zs'`)[0]!.id);
+      const p = await api(ctx.app, ctx.owner, 'PUT', `/api/oa/employees/${zs}/profile`, { empNo: 'QT0901', phone: null, hireDate: null, version: 0 });
+      expect(p.status, JSON.stringify(p.body)).toBe(200);
+      type Hit = { staffId: number; name: string; empNo: string | null; departmentName: string | null };
+      const search = async (q: string) => (await api(ctx.app, ctx.owner, 'GET', `/api/oa/org/staff-search?q=${encodeURIComponent(q)}`)).body as Hit[];
+      expect((await search('张三')).map((h) => h.staffId)).toEqual([zs]);
+      expect(await search('0901')).toEqual([expect.objectContaining({ staffId: zs, name: '张三丰', empNo: 'QT0901', departmentName: '前厅部' })]);
+      expect((await search('wcp_zx')).map((h) => h.name)).toEqual(['张小明']);
+      // 跨部门：给厨房部指定前厅部的人
+      expect((await put('kitchen', { headStaffId: zs })).status).toBe(200);
+      expect((await dept('kitchen')).head).toEqual({ id: zs, name: '张三丰', empNo: 'QT0901', designated: true });
+      // 离职的不出现在候选里
+      const ls = Number((await ctx.sql<{ id: number }[]>`SELECT id FROM staff WHERE username = 'wcp_ls'`)[0]!.id);
+      expect((await api(ctx.app, ctx.owner, 'POST', `/api/oa/employees/${ls}/leave`, { leaveDate: '2026-11-29', version: 0 })).status).toBe(200);
+      expect(await search('李四')).toEqual([]);
+    });
+    await step('新建带操作编号（Codex 审查 4acb976 的 P1）：同一编号原样重提只建一个（删了也不再建）；换内容拒绝；查回认得；确认作废后晚到的原请求拒绝', async () => {
+      const count = async (name: string) => Number((await ctx.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM org_departments WHERE name = ${name}`)[0]!.n);
+      // 没带编号：拒绝
+      expect(code(await api(ctx.app, ctx.owner, 'POST', '/api/oa/org/departments', { name: '无编号部' }))).toBe('BAD_REQUEST');
+      const key = randomUUID();
+      const first = await create({ clientKey: key, name: '幂等部', parentKey: 'gmo' });
+      expect(first.status, JSON.stringify(first.body)).toBe(201);
+      const made = first.body as { id: number; key: string; replayed: boolean };
+      expect(made.replayed).toBe(false);
+      // 原样重提：返回原来那一个，不另建
+      const again = await create({ clientKey: key, name: '幂等部', parentKey: 'gmo' });
+      expect(again.status).toBe(201);
+      expect(again.body).toMatchObject({ id: made.id, key: made.key, replayed: true });
+      expect(await count('幂等部')).toBe(1);
+      // 同一编号换了内容：拒绝，不建
+      expect(code(await create({ clientKey: key, name: '幂等部二', parentKey: 'gmo' }))).toBe('IDEMPOTENCY_CONFLICT');
+      expect(await count('幂等部二')).toBe(0);
+      // 查回：已登记，refId 是新部门的数字编号
+      expect((await api(ctx.app, ctx.owner, 'GET', `/api/erp/ops/${key}?type=oa_org_dept_create`)).body).toMatchObject({ found: true, abandoned: false, refId: made.id });
+      // 已经建了的编号不能作废（作废返回查回的结果）
+      expect((await api(ctx.app, ctx.owner, 'POST', `/api/erp/ops/${key}/abandon`, { type: 'oa_org_dept_create', summary: '幂等部' })).body).toMatchObject({ found: true });
+      // 部门删了以后同一编号再晚到：照样只认原来那次，不再建
+      expect((await del(made.key)).status).toBe(200);
+      const late = await create({ clientKey: key, name: '幂等部', parentKey: 'gmo' });
+      expect(late.status).toBe(201);
+      expect(late.body).toMatchObject({ id: made.id, key: null, replayed: true });
+      expect(await count('幂等部')).toBe(0);
 
-  it('新建带操作编号（Codex 审查 4acb976 的 P1）：同一编号原样重提只建一个（删了也不再建）；换内容拒绝；查回认得；确认作废后晚到的原请求拒绝', async () => {
-    const count = async (name: string) => Number((await ctx.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM org_departments WHERE name = ${name}`)[0]!.n);
-    // 没带编号：拒绝
-    expect(code(await api(ctx.app, ctx.owner, 'POST', '/api/oa/org/departments', { name: '无编号部' }))).toBe('BAD_REQUEST');
-    const key = randomUUID();
-    const first = await create({ clientKey: key, name: '幂等部', parentKey: 'gmo' });
-    expect(first.status, JSON.stringify(first.body)).toBe(201);
-    const made = first.body as { id: number; key: string; replayed: boolean };
-    expect(made.replayed).toBe(false);
-    // 原样重提：返回原来那一个，不另建
-    const again = await create({ clientKey: key, name: '幂等部', parentKey: 'gmo' });
-    expect(again.status).toBe(201);
-    expect(again.body).toMatchObject({ id: made.id, key: made.key, replayed: true });
-    expect(await count('幂等部')).toBe(1);
-    // 同一编号换了内容：拒绝，不建
-    expect(code(await create({ clientKey: key, name: '幂等部二', parentKey: 'gmo' }))).toBe('IDEMPOTENCY_CONFLICT');
-    expect(await count('幂等部二')).toBe(0);
-    // 查回：已登记，refId 是新部门的数字编号
-    expect((await api(ctx.app, ctx.owner, 'GET', `/api/erp/ops/${key}?type=oa_org_dept_create`)).body).toMatchObject({ found: true, abandoned: false, refId: made.id });
-    // 已经建了的编号不能作废（作废返回查回的结果）
-    expect((await api(ctx.app, ctx.owner, 'POST', `/api/erp/ops/${key}/abandon`, { type: 'oa_org_dept_create', summary: '幂等部' })).body).toMatchObject({ found: true });
-    // 部门删了以后同一编号再晚到：照样只认原来那次，不再建
-    expect((await del(made.key)).status).toBe(200);
-    const late = await create({ clientKey: key, name: '幂等部', parentKey: 'gmo' });
-    expect(late.status).toBe(201);
-    expect(late.body).toMatchObject({ id: made.id, key: null, replayed: true });
-    expect(await count('幂等部')).toBe(0);
-
-    // 确认作废：查不到 → 作废 → 原请求晚到被拒（OP_ABANDONED），不建
-    const lost = randomUUID();
-    expect((await api(ctx.app, ctx.owner, 'GET', `/api/erp/ops/${lost}?type=oa_org_dept_create`)).body).toMatchObject({ found: false, abandoned: false });
-    expect((await api(ctx.app, ctx.owner, 'POST', `/api/erp/ops/${lost}/abandon`, { type: 'oa_org_dept_create', summary: '作废部' })).body).toMatchObject({ found: false, abandoned: true });
-    expect(code(await create({ clientKey: lost, name: '作废部', parentKey: 'gmo' }))).toBe('OP_ABANDONED');
-    expect(await count('作废部')).toBe(0);
-    // 作废登记只拦同类型：别的业务类型的作废拦不住新建
-    const other = randomUUID();
-    await api(ctx.app, ctx.owner, 'POST', `/api/erp/ops/${other}/abandon`, { type: 'oa_staff_import', summary: 'x' });
-    expect((await create({ clientKey: other, name: '别类作废部', parentKey: 'gmo' })).status).toBe(201);
-  });
-
-  it('没有组织架构管理权限的：新建、删除、搜主管都 403', async () => {
-    const clerk = await hire('wcp_noorg', 'front.staff');
-    expect((await api(ctx.app, clerk.cookie, 'POST', '/api/oa/org/departments', { name: '偷建' })).status).toBe(403);
-    expect((await api(ctx.app, clerk.cookie, 'POST', '/api/oa/org/departments/front/delete', { version: 1 })).status).toBe(403);
-    expect((await api(ctx.app, clerk.cookie, 'GET', '/api/oa/org/staff-search?q=张')).status).toBe(403);
+      // 确认作废：查不到 → 作废 → 原请求晚到被拒（OP_ABANDONED），不建
+      const lost = randomUUID();
+      expect((await api(ctx.app, ctx.owner, 'GET', `/api/erp/ops/${lost}?type=oa_org_dept_create`)).body).toMatchObject({ found: false, abandoned: false });
+      expect((await api(ctx.app, ctx.owner, 'POST', `/api/erp/ops/${lost}/abandon`, { type: 'oa_org_dept_create', summary: '作废部' })).body).toMatchObject({ found: false, abandoned: true });
+      expect(code(await create({ clientKey: lost, name: '作废部', parentKey: 'gmo' }))).toBe('OP_ABANDONED');
+      expect(await count('作废部')).toBe(0);
+      // 作废登记只拦同类型：别的业务类型的作废拦不住新建
+      const other = randomUUID();
+      await api(ctx.app, ctx.owner, 'POST', `/api/erp/ops/${other}/abandon`, { type: 'oa_staff_import', summary: 'x' });
+      expect((await create({ clientKey: other, name: '别类作废部', parentKey: 'gmo' })).status).toBe(201);
+    });
+    await step('没有组织架构管理权限的：新建、删除、搜主管都 403', async () => {
+      const clerk = await hire('wcp_noorg', 'front.staff');
+      expect((await api(ctx.app, clerk.cookie, 'POST', '/api/oa/org/departments', { name: '偷建' })).status).toBe(403);
+      expect((await api(ctx.app, clerk.cookie, 'POST', '/api/oa/org/departments/front/delete', { version: 1 })).status).toBe(403);
+      expect((await api(ctx.app, clerk.cookie, 'GET', '/api/oa/org/staff-search?q=张')).status).toBe(403);
+    });
   });
 });
 

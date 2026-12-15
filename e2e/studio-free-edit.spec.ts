@@ -92,8 +92,6 @@ async function prepare(page: Page) {
     admin = await send(page, 'put', `/api/admin/emenu/categories/${cat.id}`, {
       name: CATEGORY,
       nameEn: 'E2E FREE',
-      periods: [],
-      window: null,
       sortOrder: cat.sortOrder,
       active: true,
       version: cat.version,

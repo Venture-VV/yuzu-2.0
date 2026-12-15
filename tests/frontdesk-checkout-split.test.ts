@@ -2,7 +2,8 @@
 // 拦什么：预付抵扣的那一笔没记成「此前先付」（看着像这次又收了一遍）、抹零被算成收的钱、实付把优惠也算进去、
 // 单据上先付那一行说不出是哪张牌哪一笔预付。只读，不改入账。
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import { checkoutMoneySplit, type CheckoutDetail, type CheckoutPreview, type CheckoutSummary } from '../src/shared/checkout';
 import { checkoutRoundOff, checkoutServiceFee, withServiceFees } from '../src/shared/frontdesk-billing';
 import { waivedOf } from '../src/shared/tag-deposit';
@@ -38,8 +39,8 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx?.close());
 
-describe('历史账单：实付、此前先付、抹零分开带', () => {
-  it('预付抵扣的那一笔记成此前先付：实付 = 先付 + 这次收；单据写明是哪张牌的哪一笔预付', async () => {
+test('历史账单：实付、此前先付、抹零分开带', async ({ step }) => {
+  await step('预付抵扣的那一笔记成此前先付：实付 = 先付 + 这次收；单据写明是哪张牌的哪一笔预付', async () => {
     const id = await enter('M001', '果盘', 10000);
     const dep = await api(ctx.app, ctx.clerk, 'POST', `/api/frontdesk/visits/${id}/deposits`, {
       clientKey: randomUUID(),
@@ -76,8 +77,7 @@ describe('历史账单：实付、此前先付、抹零分开带', () => {
     // 先付那一行对得上单据上的一笔收款
     expect(detail.payments.find((x) => x.id === detail.prepaid![0]!.paymentId)).toMatchObject({ method: 'cash', amount: 6000 });
   });
-
-  it('开了服务费、自动抹零：抹掉的零头不算实付，单列', async () => {
+  await step('开了服务费、自动抹零：抹掉的零头不算实付，单列', async () => {
     expect((await api(ctx.app, ctx.owner, 'PUT', '/api/frontdesk/rules', { serviceFeeBp: 1000, roundOff: 'jiao' })).status).toBe(200);
     try {
       const id = await enter('M002', '零头小食', 10033);

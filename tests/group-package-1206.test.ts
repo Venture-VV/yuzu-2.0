@@ -6,6 +6,7 @@
 //     主手牌付 1 份成交价，清单里的份数在团员这边写「（套餐内）」0 元，超出与清单外的照旧自付，本人应付不变。
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import type { VisitDetail } from '@shared/frontdesk';
 import type { GroupBookingDetail, GroupPackage, GroupPackageOptions, TeamSplit, VisitTeamCard } from '@shared/group-reception';
 import { api, setup, type TestContext } from './helpers';
@@ -71,8 +72,8 @@ const LINES = () => [
   { kind: 'item', refId: spa, tier: 'professional', qty: 1 },
 ];
 
-describe('存清单套餐', () => {
-  it('每人价 = 清单合计，发牌票种 = 第一种门票；名字带档位；店员不能存', async () => {
+test('存清单套餐', async ({ step }) => {
+  await step('每人价 = 清单合计，发牌票种 = 第一种门票；名字带档位；店员不能存', async () => {
     const body = { code: 'L-1', name: '足疗 SPA 套餐', defaultPayMode: 'partial_self', lines: LINES() };
     expect((await api(ctx.app, ctx.clerk, 'POST', '/api/group-packages', body)).status).toBe(403);
     const r = await savePkg(body);
@@ -87,8 +88,7 @@ describe('存清单套餐', () => {
     // 单档项目不用选档，存的时候补上
     expect(p.rules.lines![1]!.tier).toBe('standard');
   });
-
-  it('多档项目没选档、写了两行、不存在的项目、空清单都拒绝；清单套餐用旧页面（不带清单）改拒绝', async () => {
+  await step('多档项目没选档、写了两行、不存在的项目、空清单都拒绝；清单套餐用旧页面（不带清单）改拒绝', async () => {
     const bad = async (lines: object[]) => code(await savePkg({ code: 'L-BAD', name: '坏的', lines }));
     expect(await bad([{ kind: 'item', refId: spa, qty: 1 }])).toBe('PACKAGE_LINE_INVALID');
     expect(await bad([{ kind: 'item', refId: spa, tier: 'standard', qty: 1 }])).toBe('PACKAGE_LINE_INVALID');

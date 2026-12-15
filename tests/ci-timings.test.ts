@@ -1,5 +1,6 @@
 // 全量 CI 用时只影响测试分组。用缩小的可核对清单覆盖漏文件、重复、跳过、重跑和截断。
 import { describe, expect, it } from 'vitest';
+import { test } from './steps';
 // @ts-expect-error 只用 Node 的 mjs 脚本没有类型声明
 import { checkedTimings, validateRun } from '../scripts/ci/shards.mjs';
 
@@ -78,18 +79,20 @@ describe('分组用时', () => {
       expect(v.measure).toThrow();
     }
   });
-  it('浏览器总数相同也不能以重复用例顶替缺项', () => {
-    const v = input();
-    v.other.id = v.spec.id;
-    expect(v.measure).toThrow();
-  });
-  it('集成用例须与实际报告的通过数一致', () => {
-    const v = input();
-    v.vitest.numTotalTests++;
-    expect(v.measure).toThrow();
-    const t = input();
-    t.item.assertionResults[0]!.status = 'skipped';
-    expect(t.measure).toThrow();
+  test('拒绝计数相同但内容缺失的报告', async ({ step }) => {
+    await step('浏览器总数相同也不能以重复用例顶替缺项', () => {
+      const v = input();
+      v.other.id = v.spec.id;
+      expect(v.measure).toThrow();
+    });
+    await step('集成用例须与实际报告的通过数一致', () => {
+      const v = input();
+      v.vitest.numTotalTests++;
+      expect(v.measure).toThrow();
+      const t = input();
+      t.item.assertionResults[0]!.status = 'skipped';
+      expect(t.measure).toThrow();
+    });
   });
   it('拒绝浏览器缺项、重试、错尺寸、坏时长或统计不符', () => {
     const v = input();

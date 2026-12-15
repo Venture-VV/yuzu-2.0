@@ -3,7 +3,8 @@
 // 原来事务外先核对带来的密码、再按编号查回：密码改过就回 422 PAY_PIN_WRONG，还在 member_pin_failures 记一次。
 // 收银结账、收押金、锁牌外出收预售三个入口各一条（桌台结账走同一个 verifyPayPinsForOp）。
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import { api, rechargeBody, setup, type TestContext } from './helpers';
 
 let ctx: TestContext;
@@ -35,8 +36,8 @@ beforeAll(async () => {
 }, 60_000);
 afterAll(async () => ctx?.close());
 
-describe('储值付款入账以后改了密码：同一编号带旧密码原样重提', () => {
-  it('收银结账：查回原结账单，不记输错；今天锁住了也照样查回', async () => {
+test('储值付款入账以后改了密码：同一编号带旧密码原样重提', async ({ step }) => {
+  await step('收银结账：查回原结账单，不记输错；今天锁住了也照样查回', async () => {
     const m = await member('重提结账会员', '314159');
     const v = await enter(m);
     const due = (await api(ctx.app, ctx.clerk, 'GET', `/api/frontdesk/checkout-preview?ids=${v}`)).body.totalAmount as number;
@@ -63,8 +64,7 @@ describe('储值付款入账以后改了密码：同一编号带旧密码原样�
     expect(await failures(m)).toBe(5);
     expect((await ctx.sql`SELECT id FROM checkouts WHERE id = ${ok.body.id}`).length).toBe(1);
   });
-
-  it('收押金：查回原押金，不记输错；新编号照旧要核对', async () => {
+  await step('收押金：查回原押金，不记输错；新编号照旧要核对', async () => {
     const m = await member('重提押金会员', '202612');
     const v = await enter(m);
     const body = { clientKey: randomUUID(), amount: 5000, method: 'wallet', reason: '外出押金', expectedSplit: { principal: 5000, bonus: 0 }, pin: '202612' };
@@ -79,8 +79,7 @@ describe('储值付款入账以后改了密码：同一编号带旧密码原样�
     expect(fresh.body.error.code).toBe('PAY_PIN_WRONG');
     expect(await failures(m)).toBe(1);
   });
-
-  it('锁牌外出收预售：查回原来那次，不记输错', async () => {
+  await step('锁牌外出收预售：查回原来那次，不记输错', async () => {
     const m = await member('重提外出会员', '135790');
     const v = await enter(m);
     const body = { clientKey: randomUUID(), minutes: null, deposit: { amount: 3000, method: 'wallet', expectedSplit: { principal: 3000, bonus: 0 }, pin: '135790' } };

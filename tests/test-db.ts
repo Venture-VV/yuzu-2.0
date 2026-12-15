@@ -64,15 +64,16 @@ export async function dropDatabase(admin: postgres.Sql, name: string): Promise<v
   }
 }
 
-/** 并行时：把这个进程的库换成模板库的一份新复制（已迁移到最新）；返回是否换了（不并行时返回 false，由调用方自己清库迁移） */
-export async function recreateFromTemplate(): Promise<boolean> {
+/** 并行时：把这个进程的库换成模板副本（普通用例已迁移，升级用例从空库开始）；返回是否换了（不并行时返回 false，由调用方自己清库迁移） */
+export async function recreateFromTemplate(source: 'store' | 'empty' = 'store'): Promise<boolean> {
   if (!parallelDbs()) return false;
   assertTestDbName(BASE_TEST_DB);
   const base = dbNameOf(BASE_TEST_DB);
   const name = dbNameOf(testDbUrl());
   await withAdmin(async (admin) => {
     await dropDatabase(admin, name);
-    await admin.unsafe(`CREATE DATABASE "${name}" TEMPLATE "${templateDbName(base)}"`);
+    const template = source === 'store' ? templateDbName(base) : 'template1';
+    await admin.unsafe(`CREATE DATABASE "${name}" TEMPLATE "${template}"`);
   });
   return true;
 }

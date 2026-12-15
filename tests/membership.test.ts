@@ -7,6 +7,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { businessDateOf } from '../src/shared/business-date';
 import { shiftDate } from '../src/shared/labels';
 import { DEFAULT_MEMBERSHIP_RULES, rechargeOutcome, type MemberGradeInfo, type MembershipRules } from '../src/shared/membership';
@@ -114,10 +115,10 @@ describe('会员规则', () => {
   });
 });
 
-describe('充值：最低、赠金、升档', () => {
+test('充值：最低、赠金、升档', async ({ step }) => {
   let a: number;
 
-  it('首充最低：没有充值的会员一笔不到 5,000 拒绝；按充值后所在档的比例赠送，连跳几档，周期从今天起', async () => {
+  await step('首充最低：没有充值的会员一笔不到 5,000 拒绝；按充值后所在档的比例赠送，连跳几档，周期从今天起', async () => {
     await setRules({ firstRechargeMinCents: yuan(5000), topUpMinCents: yuan(1000) });
     a = (await createMember(ctx, '甲会员', '19911110001')).id;
     const fresh = await gradeOf(a);
@@ -142,8 +143,7 @@ describe('充值：最低、赠金、升档', () => {
     });
     expect(info.events.map((e) => [e.kind, e.fromGrade, e.toGrade, e.rollingRecharge, e.rechargeDocNo])).toEqual([['recharge_up', 0, 4, yuan(50000), big.body.recharge.docNo]]);
   });
-
-  it('续充最低；赠金与预览不一致拒绝（BONUS_CHANGED）；没有权限不能自定义赠金；有权限的可以', async () => {
+  await step('续充最低；赠金与预览不一致拒绝（BONUS_CHANGED）；没有权限不能自定义赠金；有权限的可以', async () => {
     expect((await recharge(a, yuan(500))).body.error.code).toBe('RECHARGE_BELOW_MIN');
     const wrong = await recharge(a, yuan(1000), { bonus: 0 });
     expect(wrong.status).toBe(409);
@@ -165,8 +165,7 @@ describe('充值：最低、赠金、升档', () => {
     expect(legacy.status, JSON.stringify(legacy.body)).toBe(200);
     expect((await gradeOf(a)).state.grade).toBe(4);
   });
-
-  it('储值消费到本档门槛 30% 升享阶、60% 升尊阶；撤销一笔不降阶', async () => {
+  await step('储值消费到本档门槛 30% 升享阶、60% 升尊阶；撤销一笔不降阶', async () => {
     await spend(a, yuan(15000));
     expect((await gradeOf(a)).state.tier).toBe(1);
     await spend(a, yuan(15000));
@@ -184,11 +183,11 @@ describe('充值：最低、赠金、升档', () => {
   });
 });
 
-describe('每天的自动任务（按营业日推到周期结束之后）', () => {
+test('每天的自动任务（按营业日推到周期结束之后）', async ({ step }) => {
   const ids: Record<string, number> = {};
   const end = () => shiftDate(today, 364);
 
-  it('保级保持尊阶、30%–60% 进补充期、不够降一档进尊阶、L1 降到 L0；同一天再跑什么都不做', async () => {
+  await step('保级保持尊阶、30%–60% 进补充期、不够降一档进尊阶、L1 降到 L0；同一天再跑什么都不做', async () => {
     await setRules({ firstRechargeMinCents: 0, topUpMinCents: 0 });
     ids.a = (await api(ctx.app, ctx.owner, 'GET', '/api/members?q=19911110001')).body[0].id;
     for (const [key, phone, paid] of [
@@ -219,8 +218,7 @@ describe('每天的自动任务（按营业日推到周期结束之后）', () =
     expect(events[0]).toMatchObject({ kind: 'downgrade', fromGrade: 2, toGrade: 1, toTier: 2, cycleSpend: 0, staffName: null, businessDate: shiftDate(end(), 1) });
     await allChecksOk();
   });
-
-  it('补充期内储值消费到 60% 当场保级，新周期从原到期日的下一天起算；补充期满还不够降一档', async () => {
+  await step('补充期内储值消费到 60% 当场保级，新周期从原到期日的下一天起算；补充期满还不够降一档', async () => {
     // 补充期第 10 天的一笔消费（直接调用记账，指定业务时间）
     await consume({ sql: ctx.sql, config: ctx.config }, consumeBody(ids.b!, yuan(3000)), { actor: owner, at: noonOf(shiftDate(end(), 10)) });
     const b = await gradeOf(ids.b!);
@@ -234,8 +232,7 @@ describe('每天的自动任务（按营业日推到周期结束之后）', () =
     expect((await gradeOf(ids.e!)).state).toEqual({ grade: 1, tier: 2, cycleStart: shiftDate(graceEnd, 1), cycleEnd: shiftDate(graceEnd, 365), graceUntil: null });
     await allChecksOk();
   });
-
-  it('提醒名单与补充期名单；看板要「看会员体系看板」（客户经理有、店员没有）', async () => {
+  await step('提醒名单与补充期名单；看板要「看会员体系看板」（客户经理有、店员没有）', async () => {
     const at = shiftDate(end(), 300);
     const list = await retentionList(ctx.sql, at, { kind: 'expiring', within: 90 });
     const a = list.find((r) => r.memberId === ids.a);
@@ -256,8 +253,8 @@ describe('每天的自动任务（按营业日推到周期结束之后）', () =
   });
 });
 
-describe('手动调整与他店查询', () => {
-  it('手动调整：只有店主；版本号对不上拒绝；写原因；同一编号重提不重复记', async () => {
+test('手动调整与他店查询', async ({ step }) => {
+  await step('手动调整：只有店主；版本号对不上拒绝；写原因；同一编号重提不重复记', async () => {
     const m = (await createMember(ctx, '调整会员', '19911110009')).id;
     const info = await gradeOf(m);
     const body = { clientKey: randomUUID(), grade: 3, tier: 1, reason: '老卡核对后补定档', expectedVersion: info.version };
@@ -275,8 +272,7 @@ describe('手动调整与他店查询', () => {
     expect(manual[0]).toMatchObject({ staffName: '测试店主', reason: '老卡核对后补定档', fromGrade: 0, toGrade: 3 });
     await allChecksOk();
   });
-
-  it('他店查询：只有「他店查询」与店主；遮姓名与手机号、不含余额；每次查询记审计', async () => {
+  await step('他店查询：只有「他店查询」与店主；遮姓名与手机号、不含余额；每次查询记审计', async () => {
     expect((await api(ctx.app, other, 'GET', '/api/members?q=19911110001')).status).toBe(403);
     expect((await api(ctx.app, ctx.clerk, 'GET', '/api/membership/lookup?q=19911110001')).status).toBe(403);
     const r = await api(ctx.app, other, 'GET', '/api/membership/lookup?q=199-1111-0001');
@@ -295,8 +291,7 @@ describe('手动调整与他店查询', () => {
     const [audit] = await ctx.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM audit_logs WHERE action = 'member_lookup'`;
     expect(audit!.n).toBe(4);
   });
-
-  it('自检：会员一行被改得与状态变化记录不一致时报出', async () => {
+  await step('自检：会员一行被改得与状态变化记录不一致时报出', async () => {
     const [m] = await ctx.sql<{ id: number }[]>`SELECT id FROM members WHERE grade = 4 ORDER BY id LIMIT 1`;
     await ctx.sql`UPDATE members SET tier = 0 WHERE id = ${m!.id}`;
     const bad = (await membershipChecks(ctx.sql)).find((c) => c.label.includes('档阶与状态变化记录一致'))!;
@@ -306,8 +301,8 @@ describe('手动调整与他店查询', () => {
   });
 });
 
-describe('Codex 自动审查 43d53e9', () => {
-  it('手动调整的结果待确认：按编号查回；确认作废后原请求晚到也不调整；已调整的不能作废；查回、作废只有店主', async () => {
+test('Codex 自动审查 43d53e9', async ({ step }) => {
+  await step('手动调整的结果待确认：按编号查回；确认作废后原请求晚到也不调整；已调整的不能作废；查回、作废只有店主', async () => {
     const m = (await createMember(ctx, '调整待确认', '19911110010')).id;
     const body = async (key: string) => ({ clientKey: key, grade: 2, tier: 0, reason: '回复丢了再核对', expectedVersion: (await gradeOf(m)).version });
     // 已经调整的：查回得到这位会员；不能作废
@@ -329,8 +324,7 @@ describe('Codex 自动审查 43d53e9', () => {
     expect((await gradeOf(m)).events.filter((e) => e.kind === 'manual')).toHaveLength(1);
     await allChecksOk();
   });
-
-  it('下一档按现在的档阶算：滚动累计已经够更高档时（如手动调低），下一笔充值即升到够得上的那一档、还差 0，不显示「已是最高档」', async () => {
+  await step('下一档按现在的档阶算：滚动累计已经够更高档时（如手动调低），下一笔充值即升到够得上的那一档、还差 0，不显示「已是最高档」', async () => {
     const m = (await createMember(ctx, '下一档会员', '19911110011')).id;
     expect((await recharge(m, yuan(300000))).status).toBe(200);
     expect((await gradeOf(m)).state).toMatchObject({ grade: 6 });
@@ -351,8 +345,7 @@ describe('Codex 自动审查 43d53e9', () => {
     expect((await adjust(2)).next).toMatchObject({ grade: 6, needCents: 0 });
     await allChecksOk();
   });
-
-  it('今天的运行记录没跑完（进程中途停了）或出过错、又已经没有到期的会员：下一次照样补完记录，自检恢复', async () => {
+  await step('今天的运行记录没跑完（进程中途停了）或出过错、又已经没有到期的会员：下一次照样补完记录，自检恢复', async () => {
     const now = new Date();
     const date = businessDateOf(now, 'Asia/Shanghai', 6);
     await ctx.sql`DELETE FROM membership_job_runs WHERE job = 'daily' AND business_date >= ${date}`;

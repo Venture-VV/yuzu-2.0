@@ -8,6 +8,7 @@
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { loadWecomConfig } from '../src/server/config';
 import { runWecomWeekly } from '../src/server/modules/wecom';
 import { api, setup, type TestContext } from './helpers';
@@ -55,8 +56,8 @@ describe('机器人地址的配置', () => {
   });
 });
 
-describe('发一条试试', () => {
-  it('没配时说清楚；配了推得出去、记下结果；10 秒内不能连着试；店员进不来', async () => {
+test('发一条试试', async ({ step }) => {
+  await step('没配时说清楚；配了推得出去、记下结果；10 秒内不能连着试；店员进不来', async () => {
     ctx.config.wecom = { webhook: null, invalid: false };
     let st = (await api(ctx.app, ctx.owner, 'GET', '/api/settings/wecom')).body;
     expect(st).toMatchObject({ configured: false, invalid: false, enabled: false, recent: [] });
@@ -90,8 +91,7 @@ describe('发一条试试', () => {
     expect((await api(ctx.app, ctx.clerk, 'GET', '/api/settings/wecom')).status).toBe(403);
     expect((await api(ctx.app, ctx.clerk, 'POST', '/api/settings/wecom/test', {})).status).toBe(403);
   });
-
-  it('企业微信不收、连不上：记下原因，原因里不带机器人地址', async () => {
+  await step('企业微信不收、连不上：记下原因，原因里不带机器人地址', async () => {
     await ctx.sql`UPDATE wecom_pushes SET created_at = created_at - interval '1 minute' WHERE kind = 'test'`;
     reply = { status: 200, body: { errcode: 93000, errmsg: 'invalid webhook url' } };
     const bad = (await api(ctx.app, ctx.owner, 'POST', '/api/settings/wecom/test', {})).body;
@@ -116,8 +116,8 @@ describe('发一条试试', () => {
   });
 });
 
-describe('每周一推', () => {
-  it('开关关着、不是周一、9 点前不推；周一 9 点以后推一次，同一周不推第二次', async () => {
+test('每周一推', async ({ step }) => {
+  await step('开关关着、不是周一、9 点前不推；周一 9 点以后推一次，同一周不推第二次', async () => {
     received.length = 0;
     const deps = { sql: ctx.sql, config: ctx.config };
     expect(await runWecomWeekly(deps, at('2026-11-16', '10:00'))).toBeNull(); // 开关默认关
@@ -143,8 +143,7 @@ describe('每周一推', () => {
     expect(received).toHaveLength(1);
     expect(await weekly()).toEqual([{ periodKey: '2026-11-16', status: 'sent', attempts: 1, error: null }]);
   });
-
-  it('只写开着的 ERP 模块：模块全开时写本周应付、待审批、快到期、逾期应收', async () => {
+  await step('只写开着的 ERP 模块：模块全开时写本周应付、待审批、快到期、逾期应收', async () => {
     const all = Object.fromEntries((await api(ctx.app, ctx.owner, 'GET', '/api/erp/modules')).body.modules.map((m: { key: string }) => [m.key, true]));
     expect((await api(ctx.app, ctx.owner, 'PUT', '/api/erp/modules', { modules: all })).status).toBe(200);
     received.length = 0;
@@ -153,8 +152,7 @@ describe('每周一推', () => {
     const content = received[0]!.body.markdown.content as string;
     for (const word of ['本周应付', '待审批', '快到期', '逾期应收']) expect(content).toContain(word);
   });
-
-  it('发不出去隔 5 分钟再试、最多 3 次；发送中断的记失败、照样再试', async () => {
+  await step('发不出去隔 5 分钟再试、最多 3 次；发送中断的记失败、照样再试', async () => {
     const deps = { sql: ctx.sql, config: ctx.config };
     received.length = 0;
     reply = { status: 500, body: { errcode: -1, errmsg: 'system busy' } };

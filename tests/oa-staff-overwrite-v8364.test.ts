@@ -4,6 +4,7 @@
 //     同一操作编号重放不重复写；回滚只改回还等于「改后」的字段。
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import type { JobTitle, OverwriteBatch, OverwritePreview } from '../src/shared/oa-jobs';
 import { api, login, PASSWORD, setup, type TestContext } from './helpers';
 
@@ -51,9 +52,9 @@ describe('职位字典', () => {
   });
 });
 
-describe('员工信息导入覆盖', () => {
+test('员工信息导入覆盖', async ({ step }) => {
   let batch: OverwriteBatch;
-  it('预览：覆盖、没变、没匹配、有问题；部门、状态不同只提醒', async () => {
+  await step('预览：覆盖、没变、没匹配、有问题；部门、状态不同只提醒', async () => {
     const p = await api<OverwritePreview>(
       ctx.app,
       ctx.owner,
@@ -76,8 +77,7 @@ describe('员工信息导入覆盖', () => {
     expect(p.body.rows[2]!.raw?.name).toBe('新人');
     expect(p.body.rows[3]!.errors.length).toBe(2);
   });
-
-  it('执行：只改有变化的行与字段；同一编号重放不重复写；普通员工不能导入', async () => {
+  await step('执行：只改有变化的行与字段；同一编号重放不重复写；普通员工不能导入', async () => {
     const body = {
       ...csv([
         ['13900000001', '王小一', '服务顾问', 'P2', '', '2026-03-01', '', '', ''],
@@ -101,8 +101,7 @@ describe('员工信息导入覆盖', () => {
     // 有员工的职位不能删
     expect(err(await api(ctx.app, ctx.owner, 'POST', `/api/oa/job-titles/${ids.advisor}/delete`))).toBe('JOB_IN_USE');
   });
-
-  it('回滚：还等于「改后」的改回去，之后又被改过的不动；不能回滚两次', async () => {
+  await step('回滚：还等于「改后」的改回去，之后又被改过的不动；不能回滚两次', async () => {
     await ctx.sql`UPDATE staff_profiles SET grade = 'P3' WHERE staff_id = ${ids.a!}`;
     const r = await api<OverwriteBatch>(ctx.app, ctx.owner, 'POST', `/api/oa/staff-overwrites/${batch.id}/rollback`);
     expect(r.status, JSON.stringify(r.body)).toBe(200);
@@ -113,8 +112,7 @@ describe('员工信息导入覆盖', () => {
     const list = await api<OverwriteBatch[]>(ctx.app, ctx.owner, 'GET', '/api/oa/staff-overwrites');
     expect(list.body[0]!.id).toBe(batch.id);
   });
-
-  it('只管本门店的人事：导入记录只看自己导入的；总裁导入改了技术支持部账号的批次回滚不了（Codex 审查 d7b33b9、713ae22）', async () => {
+  await step('只管本门店的人事：导入记录只看自己导入的；总裁导入改了技术支持部账号的批次回滚不了（Codex 审查 d7b33b9、713ae22）', async () => {
     const tech = await hire('ow_t', 'tech.staff', '13900000005');
     await hire('ow_h', 'hr.lead', '13900000006');
     const hrCookie = await login(ctx.app, 'ow_h');
@@ -132,8 +130,7 @@ describe('员工信息导入覆盖', () => {
     const [t] = await ctx.sql`SELECT display_name FROM staff WHERE id = ${tech}`;
     expect(t).toMatchObject({ displayName: '技术小李' });
   });
-
-  it('人事不分门店（店主 2026-12-13 WO1）：别的门店的员工也匹配得上、照常覆盖；没写岗位的店主账号只有总裁能改', async () => {
+  await step('人事不分门店（店主 2026-12-13 WO1）：别的门店的员工也匹配得上、照常覆盖；没写岗位的店主账号只有总裁能改', async () => {
     const hr = await login(ctx.app, 'ow_h');
     const [b] = await ctx.sql<{ id: number }[]>`INSERT INTO stores (code, name, entity_id) VALUES ('OWB', '覆盖乙店', 1) RETURNING id`;
     const far = await hire('ow_far', 'front.staff', '13900000008');
@@ -158,8 +155,7 @@ describe('员工信息导入覆盖', () => {
     expect(byPhone.get('13900000009')!.errors).toContain('总裁、技术支持部的信息只有总裁能改');
     await ctx.sql`UPDATE staff SET position = ${owner!.position} WHERE id = ${owner!.id}`;
   });
-
-  it('只管本门店的人事不能回滚别人导入的批次（猜到编号也不行，Codex 安全审查 713ae22）', async () => {
+  await step('只管本门店的人事不能回滚别人导入的批次（猜到编号也不行，Codex 安全审查 713ae22）', async () => {
     const h1 = await login(ctx.app, 'ow_h');
     await hire('ow_h2', 'hr.lead', '13900000007');
     const h2 = await login(ctx.app, 'ow_h2');
@@ -168,8 +164,7 @@ describe('员工信息导入覆盖', () => {
     expect((await api(ctx.app, h2, 'POST', `/api/oa/staff-overwrites/${r.body.batch.id}/rollback`)).status).toBe(404);
     expect((await api(ctx.app, h1, 'POST', `/api/oa/staff-overwrites/${r.body.batch.id}/rollback`)).status).toBe(200);
   });
-
-  it('没收到结果：按编号查回（只认本人的）；查不到的确认作废后，晚到的原请求被拒（Codex 安全审查 713ae22）', async () => {
+  await step('没收到结果：按编号查回（只认本人的）；查不到的确认作废后，晚到的原请求被拒（Codex 安全审查 713ae22）', async () => {
     const body = { ...csv([['13900000003', '', '', 'P6', '', '', '', '', '']]), clientKey: randomUUID() };
     const ops = `/api/oa/staff-overwrites/ops/${body.clientKey}`;
     expect((await api<{ state: string }>(ctx.app, ctx.owner, 'GET', ops)).body).toEqual({ state: 'unknown' });
@@ -182,8 +177,7 @@ describe('员工信息导入覆盖', () => {
     expect((await api(ctx.app, ctx.owner, 'POST', `/api/oa/staff-overwrites/ops/${done.clientKey}/abandon`, {})).body).toEqual({ state: 'done', id: r.body.batch.id });
     expect((await api(ctx.app, await login(ctx.app, 'ow_h'), 'GET', `/api/oa/staff-overwrites/ops/${done.clientKey}`)).status).toBe(403);
   });
-
-  it('模板可以下载', async () => {
+  await step('模板可以下载', async () => {
     const r = await ctx.app.inject({ method: 'GET', url: '/api/oa/staff-overwrites/template', headers: { cookie: ctx.owner } });
     expect(r.statusCode).toBe(200);
     expect(r.headers['content-type']).toContain('spreadsheetml');

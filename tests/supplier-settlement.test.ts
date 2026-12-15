@@ -4,6 +4,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { todayIn } from '../src/server/modules/inventory/common';
 import { inventoryChecks } from '../src/server/modules/inventory/reports';
 import { createStaff } from '../src/server/modules/staff';
@@ -136,8 +137,8 @@ beforeAll(async () => {
 }, 60_000);
 afterAll(async () => ctx.close());
 
-describe('退货待供应商确认（#20）', () => {
-  it('确认后先等供应商：库存、货款都不动；采购登记同意才出库扣款；不同意则撤回', async () => {
+test('退货待供应商确认（#20）', async ({ step }) => {
+  await step('确认后先等供应商：库存、货款都不动；采购登记同意才出库扣款；不同意则撤回', async () => {
     const m = await material('SR01');
     const rc = await receive(m.id, 10, 1_000); // 10 箱 × 10 元 = 100 元
     expect(await centralStock(m.id)).toBe(q(100));
@@ -176,8 +177,7 @@ describe('退货待供应商确认（#20）', () => {
     expect(await centralStock(m.id)).toBe(q(80));
     await checksOk();
   });
-
-  it('超过免确认门槛的退货先负责人确认，再等供应商；等供应商时可以撤回', async () => {
+  await step('超过免确认门槛的退货先负责人确认，再等供应商；等供应商时可以撤回', async () => {
     const m = await material('SR02');
     const rc = await receive(m.id, 30, 10_000); // 30 箱 × 100 元 = 3,000 元
     const ret = (await ok(returnOf(rc, 250))).doc; // 2,500 元，超过 2,000
@@ -190,11 +190,11 @@ describe('退货待供应商确认（#20）', () => {
   });
 });
 
-describe('退货余额、预付款、核销与供应商退款（#25、#20）', () => {
+test('退货余额、预付款、核销与供应商退款（#25、#20）', async ({ step }) => {
   let rcB: { id: number; amountCents: number; lines: { id: number }[] };
   let retId: number;
 
-  it('付清后才退货：扣款没抵到原收货单，记为退货余额；可以核销到新的收货、冲销后恢复', async () => {
+  await step('付清后才退货：扣款没抵到原收货单，记为退货余额；可以核销到新的收货、冲销后恢复', async () => {
     const m = await material('SC01');
     const before = (await balanceOf())?.balanceCents ?? 0;
     const rcA = await receive(m.id, 10, 1_000); // 100 元
@@ -239,8 +239,7 @@ describe('退货余额、预付款、核销与供应商退款（#25、#20）', (
     expect((await creditsOf())[0]).toMatchObject({ id: ret.id, availableCents: 2_000 });
     await checksOk();
   });
-
-  it('供应商退款：退货余额退回原付款账户，记应付流水；冲销后恢复', async () => {
+  await step('供应商退款：退货余额退回原付款账户，记应付流水；冲销后恢复', async () => {
     const before = await balanceOf();
     const refund = (amountCents: number) =>
       api(ctx.app, payer, 'POST', '/api/payables/refunds', {
@@ -267,8 +266,7 @@ describe('退货余额、预付款、核销与供应商退款（#25、#20）', (
     expect(await balanceOf()).toMatchObject({ balanceCents: before.balanceCents, creditCents: 2_000 });
     await checksOk();
   });
-
-  it('预付款：核销合计小于付款时勾选「其余记为预付款」并写用途；预付款可以核销；用过的付款不能冲销', async () => {
+  await step('预付款：核销合计小于付款时勾选「其余记为预付款」并写用途；预付款可以核销；用过的付款不能冲销', async () => {
     expect((await pay(3_000, [])).status).toBe(400);
     expect((await pay(3_000, [], { prepay: true })).status).toBe(400); // 要写用途
     const p = await ok(pay(3_000, [], { prepay: true, note: '订下月的货先付定金' }));
@@ -290,8 +288,7 @@ describe('退货余额、预付款、核销与供应商退款（#25、#20）', (
     expect((await api(ctx.app, payer, 'POST', `/api/payables/payments/${p.payment.id}/void`, { reason: '测试' })).body.error.code).toBe('NOT_VOIDABLE');
     await checksOk();
   });
-
-  it('有待确认的付款时，退货不去抢那部分：多出来的记退货余额，付款照常确认', async () => {
+  await step('有待确认的付款时，退货不去抢那部分：多出来的记退货余额，付款照常确认', async () => {
     const m = await material('SC02');
     const rc = await receive(m.id, 10, 1_000);
     await setThreshold(0);
@@ -308,8 +305,7 @@ describe('退货余额、预付款、核销与供应商退款（#25、#20）', (
     }
     await checksOk();
   });
-
-  it('现付供应商的退货：不记应付、不能核销，只能登记退款（不记应付流水）', async () => {
+  await step('现付供应商的退货：不记应付、不能核销，只能登记退款（不记应付流水）', async () => {
     const m = await material('SC03');
     const rc = await receive(m.id, 4, 1_000, cashSupplierId);
     const ret = (await ok(returnOf(rc, 10))).doc;
@@ -344,8 +340,8 @@ describe('退货余额、预付款、核销与供应商退款（#25、#20）', (
   });
 });
 
-describe('核销、供应商退款、付款与期初未付的「结果待确认」（AGENTS.md：断网后按编号查回或确认作废）', () => {
-  it('按编号查回；登记过的不能作废；作废后原请求晚到也不登记；只有能登记的人能作废', async () => {
+test('核销、供应商退款、付款与期初未付的「结果待确认」（AGENTS.md：断网后按编号查回或确认作废）', async ({ step }) => {
+  await step('按编号查回；登记过的不能作废；作废后原请求晚到也不登记；只有能登记的人能作废', async () => {
     const m = await material('SP01');
     const rc = await receive(m.id, 5, 1_000); // 50 元，还没付
     const p = await ok(pay(4_000, [], { prepay: true, note: '先付的定金' }));
@@ -401,8 +397,7 @@ describe('核销、供应商退款、付款与期初未付的「结果待确认�
     expect((await creditsOf()).find((c) => c.kind === 'prepayment' && c.id === p.payment.id)).toMatchObject({ availableCents: 2_500 });
     await checksOk();
   });
-
-  it('供应商付款、期初未付登记（v0.7.22）：按编号查回；登记过的不能作废；作废后原请求晚到也不登记', async () => {
+  await step('供应商付款、期初未付登记（v0.7.22）：按编号查回；登记过的不能作废；作废后原请求晚到也不登记', async () => {
     const m = await material('SP03');
     const rc = await receive(m.id, 5, 1_000); // 50 元，还没付
     const lookup = (key: string, type: string, cookie = payer) => api(ctx.app, cookie, 'GET', `/api/erp/ops/${key}?type=${type}`);
@@ -549,12 +544,12 @@ describe('按可用天数提醒（#22）', () => {
   });
 });
 
-describe('供应商与期初未付批量导入（#16）', () => {
+test('供应商与期初未付批量导入（#16）', async ({ step }) => {
   const file = (kind: string, csv: string, fileName = `${kind}.csv`) => ({ kind, fileName, csv });
   /** 写入要带操作编号（页面先存本机，断网后按编号查回或作废） */
   const write = (cookie: string, body: Record<string, unknown>, clientKey: string = randomUUID()) => api(ctx.app, cookie, 'POST', '/api/payables/imports', { ...body, clientKey });
 
-  it('预览逐行校验；有问题整份不写；同一个文件只写一次；没有权限的看不到', async () => {
+  await step('预览逐行校验；有问题整份不写；同一个文件只写一次；没有权限的看不到', async () => {
     const bad = file('suppliers', '编码,名称,联系人,电话,结算方式,备注\nIM01,导入供应商一,张三,13800000001,挂账,\nIM01,重复的编码,,,,\nIM03,,,,月付,');
     const preview = (await ok(api(ctx.app, ctx.owner, 'POST', '/api/payables/imports/preview', bad), 200)) as { rowCount: number; issues: { row: number; message: string }[] };
     expect(preview.rowCount).toBe(3);
@@ -580,8 +575,7 @@ describe('供应商与期初未付批量导入（#16）', () => {
     expect(again.body).toMatchObject({ replayed: true, import: { id: applied.import.id } });
     expect((await ok(api(ctx.app, ctx.owner, 'POST', '/api/payables/imports/preview', good), 200)).duplicateOf).toMatchObject({ id: applied.import.id });
   });
-
-  it('期初未付：免确认门槛以内的直接确认，超过的等负责人，可以一次确认整批', async () => {
+  await step('期初未付：免确认门槛以内的直接确认，超过的等负责人，可以一次确认整批', async () => {
     const csv = `供应商编码,金额,截至日期,备注\nIM01,"1,200.50",${today.replaceAll('-', '/')},对账确认\nIM01,3000,${today},`;
     const applied = await ok(write(payer, file('opening_payables', csv)));
     expect(applied.import).toMatchObject({ kind: 'opening_payables', rowCount: 2, totalCents: 420_050 });
@@ -597,8 +591,7 @@ describe('供应商与期初未付批量导入（#16）', () => {
     expect(unknown.issues.map((i: { message: string }) => i.message)).toEqual([expect.stringContaining('没有编码为 NOPE'), expect.stringContaining('大于 0')]);
     await checksOk();
   });
-
-  it('CSV 引号里的换行算同一格：多行备注不会拆成两行，后半截像一行数据也不会多写一笔', async () => {
+  await step('CSV 引号里的换行算同一格：多行备注不会拆成两行，后半截像一行数据也不会多写一笔', async () => {
     const preview = (body: Record<string, unknown>) => api(ctx.app, payer, 'POST', '/api/payables/imports/preview', body);
     const csv = `供应商编码,金额,截至日期,备注\nIM01,100,${today},"对账备注第一行\r\nIM01,999,${today} 是备注的第二行"\r\n`;
     expect(await ok(preview(file('opening_payables', csv, 'multiline.csv')), 200)).toMatchObject({ rowCount: 1, totalCents: 10_000, issues: [] });
@@ -613,8 +606,7 @@ describe('供应商与期初未付批量导入（#16）', () => {
     expect(rowed.rowCount).toBe(2);
     expect(rowed.issues).toEqual([expect.objectContaining({ row: 4 })]);
   });
-
-  it('写入的结果待确认：按编号查回、原样重提只写一次、编号不能挪用、作废后晚到不写入；负责人能看导入记录', async () => {
+  await step('写入的结果待确认：按编号查回、原样重提只写一次、编号不能挪用、作废后晚到不写入；负责人能看导入记录', async () => {
     const lookup = (key: string, cookie = ctx.owner) => api(ctx.app, cookie, 'GET', `/api/erp/ops/${key}?type=erp_import`);
     const sup = (code: string) => file('suppliers', `编码,名称\n${code},待确认测试${code}`, `${code}.csv`);
     expect((await api(ctx.app, ctx.owner, 'POST', '/api/payables/imports', sup('IK01'))).status).toBe(400); // 没有操作编号

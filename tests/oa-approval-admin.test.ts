@@ -2,7 +2,8 @@
 // 模板设置（审批人、条件开关只认适用的、指定人要在职、带版本、停用以后不能发起、改了只影响之后提交的）；
 // 全部审批单（筛选、不相干也能看详情、能催办、导出记审计）；看板（数量、平均时长、超时未处理）。
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import type { AdminApprovalPage, ApprovalBoard, ApprovalDetail, ApprovalSaved, ApprovalTemplate } from '../src/shared/oa-approval';
 import { api, login, PASSWORD, setup, type TestContext } from './helpers';
 
@@ -52,8 +53,8 @@ afterAll(async () => {
   await ctx.close();
 });
 
-describe('OA-12 办公审批管理端', () => {
-  it('权限：人力行政部负责人两项都有、总经办只有全部审批单、员工都没有', async () => {
+test('OA-12 办公审批管理端', async ({ step }) => {
+  await step('权限：人力行政部负责人两项都有、总经办只有全部审批单、员工都没有', async () => {
     expect((await api(ctx.app, emp.hr!.cookie, 'GET', '/api/oa/approvals/all')).status).toBe(200);
     expect((await api(ctx.app, emp.gmo!.cookie, 'GET', '/api/oa/approvals/all')).status).toBe(200);
     expect((await put('general', {}, emp.gmo!)).status).toBe(403);
@@ -61,8 +62,7 @@ describe('OA-12 办公审批管理端', () => {
       expect((await api(ctx.app, emp.staff!.cookie, 'GET', url)).status, url).toBe(403);
     }
   });
-
-  it('模板设置：改审批人只影响之后提交的单；条件开关只认适用的；指定人要在职；带版本；停用以后不能发起', async () => {
+  await step('模板设置：改审批人只影响之后提交的单；条件开关只认适用的；指定人要在职；带版本；停用以后不能发起', async () => {
     const before = await submit(emp.staff!, '改之前');
     expect(before.steps.map((s) => s.approverId)).toEqual([emp.lead!.id]);
     const r = await put('general', { levels: [{ kind: 'dept_head' }, { kind: 'staff', staffId: emp.hr!.id }], cc: [{ kind: 'staff', staffId: emp.eng!.id }] });
@@ -91,8 +91,7 @@ describe('OA-12 办公审批管理端', () => {
     expect((await put('general', { levels: [{ kind: 'dept_head' }], cc: [] })).status).toBe(200);
     await templates();
   });
-
-  it('全部审批单：筛选；不相干也能看详情、能催办；导出 Excel 记审计', async () => {
+  await step('全部审批单：筛选；不相干也能看详情、能催办；导出 Excel 记审计', async () => {
     const a = await submit(emp.eng!, '工程部的用章');
     const all = (q = '') => api<AdminApprovalPage>(ctx.app, emp.hr!.cookie, 'GET', `/api/oa/approvals/all${q}`);
     expect((await all('?dept=eng')).body.items.map((x) => x.id)).toEqual([a.id]);
@@ -127,8 +126,7 @@ describe('OA-12 办公审批管理端', () => {
     expect(big.statusCode).toBe(422);
     expect(big.json().error.code).toBe('EXPORT_TOO_LARGE');
   });
-
-  it('看板：本月各模板的数量与平均时长；当前这一级等了超过 24 小时的列为超时', async () => {
+  await step('看板：本月各模板的数量与平均时长；当前这一级等了超过 24 小时的列为超时', async () => {
     const a = await submit(emp.staff!, '要超时的');
     const b = await submit(emp.staff!, '很快批的');
     await api(ctx.app, emp.lead!.cookie, 'POST', `/api/oa/approvals/${b.id}/act`, { clientKey: randomUUID(), action: 'approve', stepId: b.pendingStepId });

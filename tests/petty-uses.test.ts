@@ -5,7 +5,8 @@
 // 结果待确认、导出、自检。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import { todayIn } from '../src/server/modules/inventory/common';
 import { pettyAccountChecks } from '../src/server/modules/petty-accounts';
 import { createStaff } from '../src/server/modules/staff';
@@ -100,8 +101,8 @@ beforeAll(async () => {
 }, 120_000);
 afterAll(async () => ctx.close());
 
-describe('备用金申用', () => {
-  it('看：查看报销与备用金、或备用金申用；办：只有备用金申用（店主、采购）；前台看不到；只有一个「备用金」，没有零采备用金', async () => {
+test('备用金申用', async ({ step }) => {
+  await step('看：查看报销与备用金、或备用金申用；办：只有备用金申用（店主、采购）；前台看不到；只有一个「备用金」，没有零采备用金', async () => {
     expect((await api(ctx.app, outsider, 'GET', '/api/erp/petty/uses')).status).toBe(403);
     expect((await api(ctx.app, keeper, 'GET', '/api/erp/petty/uses')).status).toBe(200);
     expect((await api(ctx.app, coster, 'GET', '/api/erp/petty/uses')).status).toBe(200);
@@ -114,8 +115,7 @@ describe('备用金申用', () => {
     // 报销「钱从哪来」不能再写 pool
     expect((await claim({ paySource: 'pool', advanceId: null })).status).toBe(400);
   });
-
-  it('部门还没有打款：余额 0、没有可用，不能申用；打款以后可用 = 余额', async () => {
+  await step('部门还没有打款：余额 0、没有可用，不能申用；打款以后可用 = 余额', async () => {
     const b = await board();
     expect(b.department).toEqual({ id: deptId, name: '供应链部' });
     expect(b.summary).toMatchObject({ limitCents: null, balanceCents: 0, occupiedCents: 0, availableCents: 0, pendingCount: 0 });
@@ -130,8 +130,7 @@ describe('备用金申用', () => {
     // 部门可以选：设了备用金的在名单里
     expect((await board()).departments.map((d: { id: number }) => d.id)).toContain(deptId);
   });
-
-  it('申用即占用；超过可用拦下；同一编号原样重提只记一次', async () => {
+  await step('申用即占用；超过可用拦下；同一编号原样重提只记一次', async () => {
     const key = randomUUID();
     const a = await newUse({}, buyer, key);
     expect(a.status, JSON.stringify(a.body)).toBe(201);
@@ -152,8 +151,7 @@ describe('备用金申用', () => {
     // 部门备用金那一行也写出占用与可用
     expect(await account()).toMatchObject({ balanceCents: 500_000, occupiedCents: 290_000, availableCents: 210_000 });
   });
-
-  it('提交报销：已补单要选已确认的采购单，未补单不选；版本号对不上拒绝；原样重提直接返回', async () => {
+  await step('提交报销：已补单要选已确认的采购单，未补单不选；版本号对不上拒绝；原样重提直接返回', async () => {
     const submit = (name: string, body: Record<string, unknown>) => api(ctx.app, buyer, 'POST', `/api/erp/petty/uses/${use[name]!.id}/submit`, { version: use[name]!.version, ...body });
     expect((await submit('u2', { backfill: 'done' })).body.error.code).toBe('PO_REQUIRED');
     expect((await submit('u1', { backfill: 'pending', purchaseOrderId: poId })).status).toBe(400);
@@ -171,8 +169,7 @@ describe('备用金申用', () => {
     expect(options.every((o: { status: string }) => ['approved', 'closed'].includes(o.status))).toBe(true);
     expect((await board()).summary.byState).toMatchObject({ open: { count: 1, cents: 10_000 }, submitted: { count: 2, cents: 280_000 } });
   });
-
-  it('财务登记报销（钱从备用金来、勾申用）：确认后不再占用、余额少了这一笔；冲销后又占用；按建议补足打款回到定额', async () => {
+  await step('财务登记报销（钱从备用金来、勾申用）：确认后不再占用、余额少了这一笔；冲销后又占用；按建议补足打款回到定额', async () => {
     expect((await api(ctx.app, buyer, 'GET', `/api/erp/expenses/petty-uses?departmentId=${deptId}`)).status).toBe(403);
     const list = (await api(ctx.app, coster, 'GET', `/api/erp/expenses/petty-uses?departmentId=${deptId}`)).body;
     expect(list.map((u: { id: number }) => u.id).sort()).toEqual([use.u1!.id, use.u2!.id].sort());
@@ -231,8 +228,7 @@ describe('备用金申用', () => {
     expect((await pettyAccountChecks(ctx.sql))[0]).toMatchObject({ key: 'petty_accounts', ok: true });
     expect((await board(buyer, '&state=reimbursed')).uses.map((u: { id: number }) => u.id)).toEqual([use.u2!.id]);
   });
-
-  it('更新补单（已报销的也能改）；撤回报销；作废以后不再占用', async () => {
+  await step('更新补单（已报销的也能改）；撤回报销；作废以后不再占用', async () => {
     const u2 = await api(ctx.app, buyer, 'POST', `/api/erp/petty/uses/${use.u2!.id}/backfill`, { version: use.u2!.version, backfill: 'pending' });
     expect(u2.body).toMatchObject({ state: 'reimbursed', backfill: 'pending', purchaseOrder: null });
     await refresh('u2');
@@ -252,8 +248,7 @@ describe('备用金申用', () => {
     await expect(ctx.sql`UPDATE petty_uses SET department_id = ${otherDeptId} WHERE id = ${use.u1!.id}`).rejects.toThrow();
     await expect(ctx.sql`DELETE FROM petty_uses WHERE id = ${use.u1!.id}`).rejects.toThrow();
   });
-
-  it('结果待确认：查回、作废以后原请求不再登记', async () => {
+  await step('结果待确认：查回、作废以后原请求不再登记', async () => {
     const key = randomUUID();
     expect((await newUse({}, buyer, key)).status).toBe(201);
     expect((await api(ctx.app, buyer, 'GET', `/api/erp/ops/${key}?type=petty_use`)).body).toMatchObject({ found: true });
@@ -263,8 +258,7 @@ describe('备用金申用', () => {
     expect((await newUse({}, buyer, lost)).body.error.code).toBe('OP_ABANDONED');
     expect((await api(ctx.app, buyer, 'GET', `/api/erp/petty/uses/by-key/${key}`)).body.state).toBe('open');
   });
-
-  it('导出台账；自检「备用金申用一致」', async () => {
+  await step('导出台账；自检「备用金申用一致」', async () => {
     const csv = await api(ctx.app, buyer, 'GET', `/api/erp/petty/uses/export?departmentId=${deptId}`);
     expect(csv.status).toBe(200);
     expect(String(csv.body)).toContain('申用金额（元）');

@@ -5,6 +5,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import type { HallBedSaved, HallZonesAdmin, RoomCategoriesAdmin, RoomCenterBoard, RoomHistory } from '../src/shared/room-center';
 import type { SpaceLedger } from '../src/shared/spaces';
 import { api, setup, type TestContext } from './helpers';
@@ -80,8 +81,8 @@ describe('第二项 休息大厅分区', () => {
   });
 });
 
-describe('第三项 床位自定义编号', () => {
-  it('填编号去空格、转大写；看板、后台列表都显示床位号；改回空用台账编码', async () => {
+test('第三项 床位自定义编号', async ({ step }) => {
+  await step('填编号去空格、转大写；看板、后台列表都显示床位号；改回空用台账编码', async () => {
     const r = await setBedNo('H201', ' a07 ');
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     expect(r.body.notice).toBeNull();
@@ -91,8 +92,7 @@ describe('第三项 床位自定义编号', () => {
     expect((await roomById(spaceId.H201!)).code).toBe('H201');
     expect((await setBedNo('H201', 'A07')).status).toBe(200);
   });
-
-  it('全店唯一：与别的床位号、任何空间编码重复都拦下并写明是哪张；格式不对、不是床位、店员都不行', async () => {
+  await step('全店唯一：与别的床位号、任何空间编码重复都拦下并写明是哪张；格式不对、不是床位、店员都不行', async () => {
     const z = await api(ctx.app, ctx.owner, 'POST', '/api/admin/hall-zones', { name: 'A区', sortOrder: 1 });
     const a = (z.body as HallZonesAdmin).zones.find((x) => x.name === 'A区')!.id;
     expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/hall-zones/beds', { beds: [{ spaceId: spaceId.H201, zoneId: a }] })).status).toBe(200);
@@ -120,8 +120,7 @@ describe('第三项 床位自定义编号', () => {
     // 数据库兜底：绕过接口直接写也写不进
     await expect(ctx.sql`UPDATE spaces SET bed_no = 'S301' WHERE id = ${spaceId.H202!}`).rejects.toThrow();
   });
-
-  it('加床位：填编号用它；不填按原规则自动编号（跳过被床位号占了的编码）；归进选的分区', async () => {
+  await step('加床位：填编号用它；不填按原规则自动编号（跳过被床位号占了的编码）；归进选的分区', async () => {
     const zones = await zonesAdmin();
     const a = zones.zones.find((x) => x.name === 'A区' && x.active)!.id;
     // 先让 H204 被占作别的床位的床位号：自动编号要跳过它
@@ -165,8 +164,7 @@ describe('第三项 床位自定义编号', () => {
     expect(pv.body).toMatchObject({ create: 2, codesFirst: ['H208', 'H209'], taken: [] });
     expect((await setBedNo('H202', null)).status).toBe(200);
   });
-
-  it('有进行中的手牌照样能改，回一句提醒；历史里登记时的显示不回写', async () => {
+  await step('有进行中的手牌照样能改，回一句提醒；历史里登记时的显示不回写', async () => {
     const g = await enter();
     const r = await register('H203', { tagCode: g.tagCode, technicianId: tech['01'] });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
@@ -180,17 +178,16 @@ describe('第三项 床位自定义编号', () => {
   });
 });
 
-describe('第六项 房间点单能力开关', () => {
+test('第六项 房间点单能力开关', async ({ step }) => {
   const admin = async () => (await api(ctx.app, ctx.owner, 'GET', '/api/admin/room-categories')).body as RoomCategoriesAdmin;
   const outletsOf = async (code: string) => (await roomById(spaceId[code]!)).orderOutlets;
 
-  it('没设为默认（升级前的样子）：水吧果吧都开，餐饮只足浴房开', async () => {
+  await step('没设为默认（升级前的样子）：水吧果吧都开，餐饮只足浴房开', async () => {
     if ((await admin()).categories.length === 0) expect((await api(ctx.app, ctx.owner, 'POST', '/api/admin/room-categories/defaults')).status).toBe(200);
     expect(await outletsOf('S301')).toEqual(['water', 'fruit']);
     expect(await outletsOf('F311')).toEqual(['restaurant', 'water', 'fruit']);
   });
-
-  it('按房型批量设、单间覆盖、改回跟房型、恢复默认；店员不能改', async () => {
+  await step('按房型批量设、单间覆盖、改回跟房型、恢复默认；店员不能改', async () => {
     const foot = (await admin()).categories.find((c) => c.businessTypes.includes('足浴'))!;
     const r = await api<RoomCategoriesAdmin>(ctx.app, ctx.owner, 'PUT', `/api/admin/room-categories/${foot.id}/order-outlets`, { outlets: ['fruit', 'restaurant'] });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
@@ -208,8 +205,7 @@ describe('第六项 房间点单能力开关', () => {
     expect((await api(ctx.app, ctx.owner, 'PUT', `/api/admin/room-categories/${foot.id}/order-outlets`, { outlets: null })).status).toBe(200);
     expect(await outletsOf('F311')).toEqual(['restaurant', 'water', 'fruit']);
   });
-
-  it('关掉的出品口：房间里的客人下不了新单（服务端拦）', async () => {
+  await step('关掉的出品口：房间里的客人下不了新单（服务端拦）', async () => {
     const g = await enter();
     expect((await register('F311', { tagCode: g.tagCode, technicianId: tech['02'] })).status).toBe(200);
     expect((await api(ctx.app, ctx.owner, 'PUT', `/api/admin/room-categories/spaces/${spaceId.F311}/order-outlets`, { outlets: ['restaurant'] })).status).toBe(200);
@@ -225,11 +221,11 @@ describe('第六项 房间点单能力开关', () => {
   });
 });
 
-describe('第五项 轮钟先开房候排 + 技师到房核对手牌', () => {
+test('第五项 轮钟先开房候排 + 技师到房核对手牌', async ({ step }) => {
   const sessionOf = async (code: string) => (await roomById(spaceId[code]!)).guests.flatMap((g) => g.sessions)[0]!;
   const arrive = (id: number, tagCode: string) => api(ctx.app, ctx.clerk, 'POST', `/api/clockroom/sessions/${id}/arrive`, { tagCode });
 
-  it('到房核对默认开：开房只能「稍后上钟」；钟单待上钟、要核对，钟房不能直接上钟', async () => {
+  await step('到房核对默认开：开房只能「稍后上钟」；钟单待上钟、要核对，钟房不能直接上钟', async () => {
     const rules = (await api(ctx.app, ctx.owner, 'GET', '/api/admin/room-center-rules')).body as { tagCheck: boolean; awaitTechAlertMinutes: number };
     expect(rules).toMatchObject({ tagCheck: true, awaitTechAlertMinutes: 30 });
     const g = await enter();
@@ -245,8 +241,7 @@ describe('第五项 轮钟先开房候排 + 技师到房核对手牌', () => {
     const clock = (await api(ctx.app, ctx.clerk, 'GET', '/api/clockroom')).body as { sessions: { id: number; needsTagCheck: boolean }[] };
     expect(clock.sessions.find((x) => x.id === s.id)!.needsTagCheck).toBe(true);
   });
-
-  it('手牌填错：拦下、不开始计时、记异常（前台看得到，标已处理后消失）；填对：这一刻开始计时，历史里有「到房核对」', async () => {
+  await step('手牌填错：拦下、不开始计时、记异常（前台看得到，标已处理后消失）；填对：这一刻开始计时，历史里有「到房核对」', async () => {
     const s = await sessionOf('F312');
     const g = (await roomById(spaceId.F312!)).guests[0]!;
     const wrong = await arrive(s.id, 'F059');
@@ -274,8 +269,7 @@ describe('第五项 轮钟先开房候排 + 技师到房核对手牌', () => {
     const [rows] = await ctx.sql<{ n: number; bad: number }[]>`SELECT count(*)::int AS n, count(*) FILTER (WHERE NOT ok)::int AS bad FROM room_tag_checks WHERE session_id = ${s.id}`;
     expect(rows).toEqual({ n: 2, bad: 1 });
   });
-
-  it('全员上钟也能开房：选「暂不指定技师」（轮钟）房间进待排钟，不挂账；点钟、带了技师的拒绝', async () => {
+  await step('全员上钟也能开房：选「暂不指定技师」（轮钟）房间进待排钟，不挂账；点钟、带了技师的拒绝', async () => {
     const g = await enter();
     expect((await register('S301', { tagCode: g.tagCode, awaitTech: true, callType: 'designated' })).status).toBe(400);
     expect((await register('S301', { tagCode: g.tagCode, awaitTech: true, callType: 'rotation', technicianId: tech['02'] })).status).toBe(400);
@@ -303,8 +297,7 @@ describe('第五项 轮钟先开房候排 + 技师到房核对手牌', () => {
     expect(add.status, JSON.stringify(add.body)).toBe(409);
     expect(add.body.error.code).toBe('AWAITING_TECH');
   });
-
-  it('补排技师：挂账派钟，钟单补到登记单上，之后照样要到房核对；不能补两次', async () => {
+  await step('补排技师：挂账派钟，钟单补到登记单上，之后照样要到房核对；不能补两次', async () => {
     const room = await roomById(spaceId.S301!);
     const guest = room.guests[0]!;
     const body = { registrationId: guest.registrationId, technicianId: tech['04'], callType: 'designated', expectedTotal: 19800 };
@@ -326,8 +319,7 @@ describe('第五项 轮钟先开房候排 + 技师到房核对手牌', () => {
     // 登记单的钟单补上以后不能再改（数据库护栏）
     await expect(ctx.sql`UPDATE room_registrations SET session_id = NULL WHERE id = ${guest.registrationId!}`).rejects.toThrow();
   });
-
-  it('候排的直接退房：不收钱、客人离开房间；关掉到房核对以后开房照旧可以马上开始', async () => {
+  await step('候排的直接退房：不收钱、客人离开房间；关掉到房核对以后开房照旧可以马上开始', async () => {
     const g = await enter();
     expect((await register('H202', { tagCode: g.tagCode, awaitTech: true, callType: 'rotation' })).status).toBe(200);
     expect((await roomById(spaceId.H202!)).phase).toBe('await');

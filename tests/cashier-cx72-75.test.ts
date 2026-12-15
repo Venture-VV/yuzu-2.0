@@ -3,6 +3,7 @@
 //   · CX75 收银台新建协议单位必须填挂账额度（服务端也拦），ERP 照旧可以不限；新建的协议单位进每天的敏感操作日报（不算金额，写额度与在哪建的）。
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import type { SensitiveOpsReport } from '../src/shared/sensitive-ops';
 import { api, setup, type TestContext } from './helpers';
 
@@ -40,8 +41,8 @@ describe('交班盲点默认开（CX72）', () => {
   });
 });
 
-describe('收银台新建协议单位（CX75）', () => {
-  it('收银台新建的要填挂账额度，ERP 建的照旧可以不限；新建的都进日报，写额度与在哪建的、不算金额', async () => {
+test('收银台新建协议单位（CX75）', async ({ step }) => {
+  await step('收银台新建的要填挂账额度，ERP 建的照旧可以不限；新建的都进日报，写额度与在哪建的、不算金额', async () => {
     const noLimit = await api(ctx.app, ctx.owner, 'POST', '/api/erp/receivables/accounts', { code: 'CX75A', name: '收银台没填额度', from: 'checkout' });
     expect(noLimit.status).toBe(400);
     expect(JSON.stringify(noLimit.body)).toContain('挂账额度');
@@ -66,7 +67,7 @@ describe('收银台新建协议单位（CX75）', () => {
   });
 
   // 重点观察：新建协议单位的档案与审计分两次写；到期 2027-03-09；来源 Issue #332 cx75-split-account-and-audit-write
-  it('建档与审计在同一个事务里（基线 #332）：审计写不进去时档案也不留，日报不会漏一个没审计的单位', async () => {
+  await step('建档与审计在同一个事务里（基线 #332）：审计写不进去时档案也不留，日报不会漏一个没审计的单位', async () => {
     // 让这一个编码的审计写失败（测试库里临时加触发器，结束时删掉）
     await ctx.sql.unsafe(`
       CREATE OR REPLACE FUNCTION test_fail_ar_audit() RETURNS trigger LANGUAGE plpgsql AS $$

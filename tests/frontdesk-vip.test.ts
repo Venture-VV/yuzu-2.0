@@ -7,6 +7,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { parseHandTagCsv } from '../src/shared/hand-tag-import';
 import { createStaff } from '../src/server/modules/staff';
 import { api, consumeBody, createMember, login, PASSWORD, rechargeBody, setup, type TestContext } from './helpers';
@@ -105,8 +106,8 @@ describe('VIP 柜默认谁都能发（1205-03 / 04，店主 2026-12-05）', () =
   });
 });
 
-describe('会员档级与 VIP 柜（会员体系 v2，v0.7.23）', () => {
-  it('档级按滚动累计充值升；VIP 柜按档级对应：L0–L3 能用 1 级柜、L4 2 级、L5 4 级、L6 5 级', async () => {
+test('会员档级与 VIP 柜（会员体系 v2，v0.7.23）', async ({ step }) => {
+  await step('档级按滚动累计充值升；VIP 柜按档级对应：L0–L3 能用 1 级柜、L4 2 级、L5 4 级、L6 5 级', async () => {
     const fresh = await memberWith('新会员', '19900007001', []);
     expect(await gradeOf(fresh)).toMatchObject({ grade: 0, tier: null, label: 'L0 青溪', lockerLevel: 1 });
     const almost = await memberWith('差一分', '19900007002', [4_999_999]);
@@ -116,14 +117,12 @@ describe('会员档级与 VIP 柜（会员体系 v2，v0.7.23）', () => {
     const big = await memberWith('十二万', '19900007004', [5_000_000, 5_000_000, 2_000_000]);
     expect(await gradeOf(big)).toMatchObject({ grade: 5, lockerLevel: 4 });
   });
-
-  it('消费不降档（同一周期只升不降）', async () => {
+  await step('消费不降档（同一周期只升不降）', async () => {
     const m = await memberWith('消费会员', '19900007005', [5_000_000]);
     expect((await api(ctx.app, ctx.owner, 'POST', '/api/consumptions', consumeBody(m, 1_000_000))).status).toBe(200);
     expect(await gradeOf(m)).toMatchObject({ grade: 4, lockerLevel: 2 });
   });
-
-  it('前台规则只剩手牌的几项：旧页面带来的等级门槛、VIP 柜授权开关（8.0.4 起归会员权益）不再保存；只改提交的字段；店员不能改规则', async () => {
+  await step('前台规则只剩手牌的几项：旧页面带来的等级门槛、VIP 柜授权开关（8.0.4 起归会员权益）不再保存；只改提交的字段；店员不能改规则', async () => {
     const before = (await api(ctx.app, ctx.owner, 'GET', '/api/frontdesk/rules')).body;
     expect(before).toEqual({
       selfVoidMinutes: 15,
@@ -166,8 +165,8 @@ describe('会员档级与 VIP 柜（会员体系 v2，v0.7.23）', () => {
   });
 });
 
-describe('VIP 柜等级校验（打开「只许等级够的会员用」，当场授权关闭）', () => {
-  it('散客不能用 VIP 柜；第 1 级会员可用第 1 级柜、不能用第 2 级柜', async () => {
+test('VIP 柜等级校验（打开「只许等级够的会员用」，当场授权关闭）', async ({ step }) => {
+  await step('散客不能用 VIP 柜；第 1 级会员可用第 1 级柜、不能用第 2 级柜', async () => {
     const walkin = await checkin(ctx.clerk, [{ tagCode: '8001', zone: 'male' }]);
     expect(walkin.status).toBe(422);
     expect(walkin.body.error.code).toBe('VIP_LEVEL_TOO_LOW');
@@ -182,8 +181,7 @@ describe('VIP 柜等级校验（打开「只许等级够的会员用」，当场
     expect(ok.status).toBe(201);
     expect((await openOn('8001'))!.vipOverrideBy).toBeNull();
   });
-
-  it('等级更高的会员可以用等级更低的柜；同行的散客不能沾会员的等级', async () => {
+  await step('等级更高的会员可以用等级更低的柜；同行的散客不能沾会员的等级', async () => {
     const m = await memberWith('三级会员', '19900007102', [5_000_000, 5_000_000]);
     const r = await checkin(ctx.clerk, [
       { tagCode: '9058', zone: 'male', memberId: m },
@@ -198,15 +196,13 @@ describe('VIP 柜等级校验（打开「只许等级够的会员用」，当场
     ]);
     expect(ok.status).toBe(201);
   });
-
-  it('开关关闭时不签发授权', async () => {
+  await step('开关关闭时不签发授权', async () => {
     const r = await authorize(ctx.clerk, [{ code: '9111', memberId: null }]);
     expect(r.status).toBe(409);
     expect(r.body.error.code).toBe('VIP_OVERRIDE_DISABLED');
     expect((await ctx.sql`SELECT 1 FROM auth_grants`).length).toBe(0);
   });
-
-  it('换牌到 VIP 柜同样核对等级', async () => {
+  await step('换牌到 VIP 柜同样核对等级', async () => {
     const v = (await checkin(ctx.clerk, [{ tagCode: 'A8061', zone: 'male' }])).body.visits[0].id;
     const r = await api(ctx.app, ctx.clerk, 'POST', `/api/frontdesk/visits/${v}/swap`, { clientKey: randomUUID(), toTagCode: '8003', reason: '顾客要求换柜' });
     expect(r.body.error.code).toBe('VIP_LEVEL_TOO_LOW');
@@ -223,149 +219,153 @@ describe('当场授权（开关开启）', () => {
     if (on.status !== 200) throw new Error(JSON.stringify(on.body));
   });
 
-  it('没有授权时提示需要当场授权', async () => {
-    const r = await checkin(ctx.clerk, [{ tagCode: '9111', zone: 'male' }]);
-    expect(r.status).toBe(422);
-    expect(r.body.error.code).toBe('VIP_AUTH_REQUIRED');
-    expect(r.body.error.message).toContain('当场授权');
-  });
+  test('授权、密码错误和限流', async ({ step }) => {
+    await step('没有授权时提示需要当场授权', async () => {
+      const r = await checkin(ctx.clerk, [{ tagCode: '9111', zone: 'male' }]);
+      expect(r.status).toBe(422);
+      expect(r.body.error.code).toBe('VIP_AUTH_REQUIRED');
+      expect(r.body.error.message).toContain('当场授权');
+    });
 
-  it('授权人密码错误返回 403（不会把前台登出）；店员没有授权权限；授权人停用不能授权', async () => {
-    const wrong = await authorize(ctx.clerk, [{ code: '9111', memberId: null }], 'duty', 'wrong-password');
-    expect(wrong.status).toBe(403);
-    expect(wrong.body.error.code).toBe('AUTH_FAILED');
-    const unknown = await authorize(ctx.clerk, [{ code: '9111', memberId: null }], 'nobody', 'x');
-    expect(unknown.body.error.code).toBe('AUTH_FAILED');
-    const notAllowed = await authorize(ctx.clerk, [{ code: '9111', memberId: null }], 'clerk2');
-    expect(notAllowed.status).toBe(403);
-    expect(notAllowed.body.error.code).toBe('AUTH_NOT_ALLOWED');
-    // 前台员工的会话仍然有效
-    expect((await api(ctx.app, ctx.clerk, 'GET', '/api/auth/me')).status).toBe(200);
-    const [failed] = await ctx.sql<{ n: number }[]>`SELECT count(*) AS n FROM audit_logs WHERE action = 'auth_failed'`;
-    expect(failed!.n).toBe(2);
-  });
+    await step('授权人密码错误返回 403（不会把前台登出）；店员没有授权权限；授权人停用不能授权', async () => {
+      const wrong = await authorize(ctx.clerk, [{ code: '9111', memberId: null }], 'duty', 'wrong-password');
+      expect(wrong.status).toBe(403);
+      expect(wrong.body.error.code).toBe('AUTH_FAILED');
+      const unknown = await authorize(ctx.clerk, [{ code: '9111', memberId: null }], 'nobody', 'x');
+      expect(unknown.body.error.code).toBe('AUTH_FAILED');
+      const notAllowed = await authorize(ctx.clerk, [{ code: '9111', memberId: null }], 'clerk2');
+      expect(notAllowed.status).toBe(403);
+      expect(notAllowed.body.error.code).toBe('AUTH_NOT_ALLOWED');
+      // 前台员工的会话仍然有效
+      expect((await api(ctx.app, ctx.clerk, 'GET', '/api/auth/me')).status).toBe(200);
+      const [failed] = await ctx.sql<{ n: number }[]>`SELECT count(*) AS n FROM audit_logs WHERE action = 'auth_failed'`;
+      expect(failed!.n).toBe(2);
+    });
 
-  it('授权人密码错误与登录共用限流：连续 5 次后授权与登录都被锁定', async () => {
-    for (let i = 0; i < 5; i++) {
-      expect((await authorize(ctx.clerk, [{ code: '9111', memberId: null }], 'locked_mgr', 'bad')).status).toBe(403);
-    }
-    const locked = await authorize(ctx.clerk, [{ code: '9111', memberId: null }], 'locked_mgr');
-    expect(locked.status).toBe(429);
-    const loginTry = await ctx.app.inject({ method: 'POST', url: '/api/auth/login', payload: { username: 'locked_mgr', password: PASSWORD } });
-    expect(loginTry.statusCode).toBe(429);
-  });
+    await step('授权人密码错误与登录共用限流：连续 5 次后授权与登录都被锁定', async () => {
+      for (let i = 0; i < 5; i++) {
+        expect((await authorize(ctx.clerk, [{ code: '9111', memberId: null }], 'locked_mgr', 'bad')).status).toBe(403);
+      }
+      const locked = await authorize(ctx.clerk, [{ code: '9111', memberId: null }], 'locked_mgr');
+      expect(locked.status).toBe(429);
+      const loginTry = await ctx.app.inject({ method: 'POST', url: '/api/auth/login', payload: { username: 'locked_mgr', password: PASSWORD } });
+      expect(loginTry.statusCode).toBe(429);
+    });
 
-  it('值班经理授权散客用 VIP 柜：开牌成功并记下授权人；授权只能用一次', async () => {
-    const g = await authorize(ctx.clerk, [{ code: '9111', memberId: null }]);
-    expect(g.status).toBe(200);
-    expect(g.body).toMatchObject({ purpose: 'vip_tag', approverName: '王经理', scope: { tags: [{ code: '9111', memberId: null }] } });
-    walkinGrant = g.body.grantId;
-    const key = randomUUID();
-    const body = { clientKey: key, guests: [{ tagCode: '9111', zone: 'male', guestLabel: '贵宾' }], vipGrantId: walkinGrant };
-    const r = await api(ctx.app, ctx.clerk, 'POST', '/api/frontdesk/checkins', body);
-    expect(r.status).toBe(201);
-    const v = await openOn('9111');
-    expect(v!.vipOverrideBy).toBe(dutyId);
-    const detail = (await api(ctx.app, ctx.clerk, 'GET', `/api/frontdesk/visits/${v!.id}`)).body;
-    expect(detail.vipOverrideByName).toBe('王经理');
-    expect(detail.history[0].text).toContain('王经理当场授权');
-    const [grant] = await ctx.sql<{ usedRef: string; usedAt: string | null }[]>`SELECT used_ref, used_at FROM auth_grants WHERE id = ${walkinGrant}`;
-    expect(grant).toMatchObject({ usedRef: `checkin:${key}` });
-    const [audit] = await ctx.sql<{ detail: { vipOverride: { approverId: number } } }[]>`
+    await step('值班经理授权散客用 VIP 柜：开牌成功并记下授权人；授权只能用一次', async () => {
+      const g = await authorize(ctx.clerk, [{ code: '9111', memberId: null }]);
+      expect(g.status).toBe(200);
+      expect(g.body).toMatchObject({ purpose: 'vip_tag', approverName: '王经理', scope: { tags: [{ code: '9111', memberId: null }] } });
+      walkinGrant = g.body.grantId;
+      const key = randomUUID();
+      const body = { clientKey: key, guests: [{ tagCode: '9111', zone: 'male', guestLabel: '贵宾' }], vipGrantId: walkinGrant };
+      const r = await api(ctx.app, ctx.clerk, 'POST', '/api/frontdesk/checkins', body);
+      expect(r.status).toBe(201);
+      const v = await openOn('9111');
+      expect(v!.vipOverrideBy).toBe(dutyId);
+      const detail = (await api(ctx.app, ctx.clerk, 'GET', `/api/frontdesk/visits/${v!.id}`)).body;
+      expect(detail.vipOverrideByName).toBe('王经理');
+      expect(detail.history[0].text).toContain('王经理当场授权');
+      const [grant] = await ctx.sql<{ usedRef: string; usedAt: string | null }[]>`SELECT used_ref, used_at FROM auth_grants WHERE id = ${walkinGrant}`;
+      expect(grant).toMatchObject({ usedRef: `checkin:${key}` });
+      const [audit] = await ctx.sql<{ detail: { vipOverride: { approverId: number } } }[]>`
       SELECT detail FROM audit_logs WHERE action = 'frontdesk_checkin' AND target_id = ${String(v!.id)}`;
-    expect(audit!.detail.vipOverride.approverId).toBe(dutyId);
+      expect(audit!.detail.vipOverride.approverId).toBe(dutyId);
 
-    // 同一编号原样重提：返回第一次的结果，不再核销
-    const replay = await api(ctx.app, ctx.clerk, 'POST', '/api/frontdesk/checkins', body);
-    expect(replay.status).toBe(200);
-    expect(replay.body.replayed).toBe(true);
-    // 同一授权换个编号再用：拒绝
-    expect((await cancel(ctx.clerk, v!.id)).status).toBe(200);
-    const again = await checkin(ctx.clerk, [{ tagCode: '9111', zone: 'male' }], { vipGrantId: walkinGrant });
-    expect(again.body.error.code).toBe('GRANT_USED');
+      // 同一编号原样重提：返回第一次的结果，不再核销
+      const replay = await api(ctx.app, ctx.clerk, 'POST', '/api/frontdesk/checkins', body);
+      expect(replay.status).toBe(200);
+      expect(replay.body.replayed).toBe(true);
+      // 同一授权换个编号再用：拒绝
+      expect((await cancel(ctx.clerk, v!.id)).status).toBe(200);
+      const again = await checkin(ctx.clerk, [{ tagCode: '9111', zone: 'male' }], { vipGrantId: walkinGrant });
+      expect(again.body.error.code).toBe('GRANT_USED');
+    });
   });
 
-  it('授权绑定申请人、柜与客人', async () => {
-    const m = await memberWith('一级换柜', '19900007201', [100_000]);
-    const g = (await authorize(ctx.clerk, [{ code: '9060', memberId: m }])).body.grantId;
-    // 其他店员拿去用
-    expect((await checkin(clerk2, [{ tagCode: '9060', zone: 'male', memberId: m }], { vipGrantId: g })).body.error.code).toBe('GRANT_INVALID');
-    // 换了一张柜
-    expect((await checkin(ctx.clerk, [{ tagCode: '9061', zone: 'male', memberId: m }], { vipGrantId: g })).body.error.code).toBe('GRANT_SCOPE');
-    // 换了一位客人（散客）
-    expect((await checkin(ctx.clerk, [{ tagCode: '9060', zone: 'male' }], { vipGrantId: g })).body.error.code).toBe('GRANT_SCOPE');
-    // 原样使用：成功
-    expect((await checkin(ctx.clerk, [{ tagCode: '9060', zone: 'male', memberId: m }], { vipGrantId: g })).status).toBe(201);
-  });
+  test('授权范围、核销与撤销保护', async ({ step }) => {
+    await step('授权绑定申请人、柜与客人', async () => {
+      const m = await memberWith('一级换柜', '19900007201', [100_000]);
+      const g = (await authorize(ctx.clerk, [{ code: '9060', memberId: m }])).body.grantId;
+      // 其他店员拿去用
+      expect((await checkin(clerk2, [{ tagCode: '9060', zone: 'male', memberId: m }], { vipGrantId: g })).body.error.code).toBe('GRANT_INVALID');
+      // 换了一张柜
+      expect((await checkin(ctx.clerk, [{ tagCode: '9061', zone: 'male', memberId: m }], { vipGrantId: g })).body.error.code).toBe('GRANT_SCOPE');
+      // 换了一位客人（散客）
+      expect((await checkin(ctx.clerk, [{ tagCode: '9060', zone: 'male' }], { vipGrantId: g })).body.error.code).toBe('GRANT_SCOPE');
+      // 原样使用：成功
+      expect((await checkin(ctx.clerk, [{ tagCode: '9060', zone: 'male', memberId: m }], { vipGrantId: g })).status).toBe(201);
+    });
 
-  it('业务没成功时核销一起回滚，授权仍可在有效期内使用；不需要授权时不核销', async () => {
-    const g = (await authorize(ctx.clerk, [{ code: '9062', memberId: null }])).body.grantId;
-    // 第二位客人的牌已在店 → 整笔失败
-    const fail = await checkin(
-      ctx.clerk,
-      [
-        { tagCode: '9062', zone: 'male' },
-        { tagCode: '9060', zone: 'male' },
-      ],
-      { vipGrantId: g },
-    );
-    expect(fail.body.error.code).toBe('TAG_OCCUPIED');
-    const [unused] = await ctx.sql<{ usedAt: string | null }[]>`SELECT used_at FROM auth_grants WHERE id = ${g}`;
-    expect(unused!.usedAt).toBeNull();
-    // 带着授权开普通柜：不需要授权，不核销
-    expect((await checkin(ctx.clerk, [{ tagCode: 'A8062', zone: 'male' }], { vipGrantId: g })).status).toBe(201);
-    expect((await ctx.sql<{ usedAt: string | null }[]>`SELECT used_at FROM auth_grants WHERE id = ${g}`)[0]!.usedAt).toBeNull();
-    expect((await checkin(ctx.clerk, [{ tagCode: '9062', zone: 'male' }], { vipGrantId: g })).status).toBe(201);
-  });
+    await step('业务没成功时核销一起回滚，授权仍可在有效期内使用；不需要授权时不核销', async () => {
+      const g = (await authorize(ctx.clerk, [{ code: '9062', memberId: null }])).body.grantId;
+      // 第二位客人的牌已在店 → 整笔失败
+      const fail = await checkin(
+        ctx.clerk,
+        [
+          { tagCode: '9062', zone: 'male' },
+          { tagCode: '9060', zone: 'male' },
+        ],
+        { vipGrantId: g },
+      );
+      expect(fail.body.error.code).toBe('TAG_OCCUPIED');
+      const [unused] = await ctx.sql<{ usedAt: string | null }[]>`SELECT used_at FROM auth_grants WHERE id = ${g}`;
+      expect(unused!.usedAt).toBeNull();
+      // 带着授权开普通柜：不需要授权，不核销
+      expect((await checkin(ctx.clerk, [{ tagCode: 'A8062', zone: 'male' }], { vipGrantId: g })).status).toBe(201);
+      expect((await ctx.sql<{ usedAt: string | null }[]>`SELECT used_at FROM auth_grants WHERE id = ${g}`)[0]!.usedAt).toBeNull();
+      expect((await checkin(ctx.clerk, [{ tagCode: '9062', zone: 'male' }], { vipGrantId: g })).status).toBe(201);
+    });
 
-  it('同一授权并发用于两笔：只有一笔成功', async () => {
-    const g = (
-      await authorize(ctx.clerk, [
-        { code: '9035', memberId: null },
-        { code: '9059', memberId: null },
-      ])
-    ).body.grantId;
-    const results = await Promise.all([checkin(ctx.clerk, [{ tagCode: '9035', zone: 'male' }], { vipGrantId: g }), checkin(ctx.clerk, [{ tagCode: '9059', zone: 'male' }], { vipGrantId: g })]);
-    expect(results.map((r) => r.status).sort()).toEqual([201, 422]);
-    expect(results.find((r) => r.status === 422)!.body.error.code).toBe('GRANT_USED');
-  });
+    await step('同一授权并发用于两笔：只有一笔成功', async () => {
+      const g = (
+        await authorize(ctx.clerk, [
+          { code: '9035', memberId: null },
+          { code: '9059', memberId: null },
+        ])
+      ).body.grantId;
+      const results = await Promise.all([checkin(ctx.clerk, [{ tagCode: '9035', zone: 'male' }], { vipGrantId: g }), checkin(ctx.clerk, [{ tagCode: '9059', zone: 'male' }], { vipGrantId: g })]);
+      expect(results.map((r) => r.status).sort()).toEqual([201, 422]);
+      expect(results.find((r) => r.status === 422)!.body.error.code).toBe('GRANT_USED');
+    });
 
-  it('过期的授权、授权人已停用的授权都不能用', async () => {
-    const [expired] = await ctx.sql<{ id: string }[]>`
+    await step('过期的授权、授权人已停用的授权都不能用', async () => {
+      const [expired] = await ctx.sql<{ id: string }[]>`
       INSERT INTO auth_grants (purpose, requested_by, approved_by, scope, created_at, expires_at)
       VALUES ('vip_tag', ${ctx.clerkId}, ${dutyId}, ${ctx.sql.json({ tags: [{ code: '9002', memberId: null }] })}, now() - interval '10 minutes', now() - interval '5 minutes')
       RETURNING id`;
-    const r = await checkin(ctx.clerk, [{ tagCode: '9002', zone: 'female' }], { vipGrantId: expired!.id });
-    expect(r.body.error.code).toBe('GRANT_EXPIRED');
+      const r = await checkin(ctx.clerk, [{ tagCode: '9002', zone: 'female' }], { vipGrantId: expired!.id });
+      expect(r.body.error.code).toBe('GRANT_EXPIRED');
 
-    const g = (await authorize(ctx.clerk, [{ code: '9002', memberId: null }])).body.grantId;
-    await ctx.sql`UPDATE staff SET active = false WHERE id = ${dutyId}`;
-    const r2 = await checkin(ctx.clerk, [{ tagCode: '9002', zone: 'female' }], { vipGrantId: g });
-    expect(r2.body.error.code).toBe('GRANT_INVALID');
-    await ctx.sql`UPDATE staff SET active = true WHERE id = ${dutyId}`;
-    expect((await checkin(ctx.clerk, [{ tagCode: '9002', zone: 'female' }], { vipGrantId: g })).status).toBe(201);
-  });
+      const g = (await authorize(ctx.clerk, [{ code: '9002', memberId: null }])).body.grantId;
+      await ctx.sql`UPDATE staff SET active = false WHERE id = ${dutyId}`;
+      const r2 = await checkin(ctx.clerk, [{ tagCode: '9002', zone: 'female' }], { vipGrantId: g });
+      expect(r2.body.error.code).toBe('GRANT_INVALID');
+      await ctx.sql`UPDATE staff SET active = true WHERE id = ${dutyId}`;
+      expect((await checkin(ctx.clerk, [{ tagCode: '9002', zone: 'female' }], { vipGrantId: g })).status).toBe(201);
+    });
 
-  it('换牌到等级不够的 VIP 柜：经授权后换牌成功，换牌记录记下授权人', async () => {
-    const m = await memberWith('二级换柜', '19900007202', [5_000_000]);
-    const v = (await checkin(ctx.clerk, [{ tagCode: 'A8065', zone: 'male', memberId: m }])).body.visits[0].id;
-    const swap = (extra: Record<string, unknown>) =>
-      api(ctx.app, ctx.clerk, 'POST', `/api/frontdesk/visits/${v}/swap`, { clientKey: randomUUID(), toTagCode: '9058', reason: '顾客要求换柜', ...extra });
-    expect((await swap({})).body.error.code).toBe('VIP_AUTH_REQUIRED');
-    const g = (await authorize(ctx.clerk, [{ code: '9058', memberId: m }])).body.grantId;
-    const ok = await swap({ vipGrantId: g });
-    expect(ok.status).toBe(200);
-    expect(ok.body.tag).toMatchObject({ code: '9058', kind: 'vip', vipLevel: 3 });
-    expect(ok.body.memberGrade).toMatchObject({ grade: 4, lockerLevel: 2 });
-    expect(ok.body.history.find((h: { kind: string }) => h.kind === 'swap').text).toContain('王经理当场授权');
-    const [change] = await ctx.sql<{ vipOverrideBy: number }[]>`SELECT vip_override_by FROM visit_tag_changes WHERE visit_id = ${v}`;
-    expect(change!.vipOverrideBy).toBe(dutyId);
-  });
+    await step('换牌到等级不够的 VIP 柜：经授权后换牌成功，换牌记录记下授权人', async () => {
+      const m = await memberWith('二级换柜', '19900007202', [5_000_000]);
+      const v = (await checkin(ctx.clerk, [{ tagCode: 'A8065', zone: 'male', memberId: m }])).body.visits[0].id;
+      const swap = (extra: Record<string, unknown>) =>
+        api(ctx.app, ctx.clerk, 'POST', `/api/frontdesk/visits/${v}/swap`, { clientKey: randomUUID(), toTagCode: '9058', reason: '顾客要求换柜', ...extra });
+      expect((await swap({})).body.error.code).toBe('VIP_AUTH_REQUIRED');
+      const g = (await authorize(ctx.clerk, [{ code: '9058', memberId: m }])).body.grantId;
+      const ok = await swap({ vipGrantId: g });
+      expect(ok.status).toBe(200);
+      expect(ok.body.tag).toMatchObject({ code: '9058', kind: 'vip', vipLevel: 3 });
+      expect(ok.body.memberGrade).toMatchObject({ grade: 4, lockerLevel: 2 });
+      expect(ok.body.history.find((h: { kind: string }) => h.kind === 'swap').text).toContain('王经理当场授权');
+      const [change] = await ctx.sql<{ vipOverrideBy: number }[]>`SELECT vip_override_by FROM visit_tag_changes WHERE visit_id = ${v}`;
+      expect(change!.vipOverrideBy).toBe(dutyId);
+    });
 
-  it('数据库层：授权记录不能删除、用过的不能再改', async () => {
-    const [g] = await ctx.sql<{ id: string }[]>`SELECT id FROM auth_grants WHERE used_at IS NOT NULL LIMIT 1`;
-    await expect(ctx.sql`DELETE FROM auth_grants WHERE id = ${g!.id}`).rejects.toThrow(/禁止删除/);
-    await expect(ctx.sql`UPDATE auth_grants SET used_at = NULL, used_ref = NULL WHERE id = ${g!.id}`).rejects.toThrow(/只能登记一次使用/);
+    await step('数据库层：授权记录不能删除、用过的不能再改', async () => {
+      const [g] = await ctx.sql<{ id: string }[]>`SELECT id FROM auth_grants WHERE used_at IS NOT NULL LIMIT 1`;
+      await expect(ctx.sql`DELETE FROM auth_grants WHERE id = ${g!.id}`).rejects.toThrow(/禁止删除/);
+      await expect(ctx.sql`UPDATE auth_grants SET used_at = NULL, used_ref = NULL WHERE id = ${g!.id}`).rejects.toThrow(/只能登记一次使用/);
+    });
   });
 
   afterAll(async () => {
@@ -381,48 +381,48 @@ describe('丢牌赔偿', () => {
   });
   const swap = (body: Record<string, unknown>) => api(ctx.app, ctx.clerk, 'POST', `/api/frontdesk/visits/${v}/swap`, { clientKey: randomUUID(), reason: '手牌丢失', ...body });
 
-  it('收赔偿必须同时锁定原手牌；金额与当前规则不一致时拒绝', async () => {
-    const noLock = await swap({ toTagCode: 'A8067', lostFee: 20000, lockOld: false });
-    expect(noLock.status).toBe(400);
-    expect(noLock.body.error.message).toContain('锁定');
-    const stale = await swap({ toTagCode: 'A8067', lostFee: 10000, lockOld: true });
-    expect(stale.status).toBe(409);
-    expect(stale.body.error.code).toBe('PRICE_CHANGED');
-    expect(stale.body.error.message).toContain('¥200.00');
-    const vis = (await api(ctx.app, ctx.clerk, 'GET', `/api/frontdesk/visits/${v}`)).body;
-    expect(vis.tag.code).toBe('A8066');
-    expect(vis.bill.amountCents).toBe(9800);
-  });
-
-  it('换牌、锁定原牌、挂赔偿同一事务；原样重提不重复收；自检通过', async () => {
-    const key = randomUUID();
-    const body = { clientKey: key, toTagCode: 'A8067', reason: '手牌丢失', lockOld: true, lostFee: 20000 };
-    const r = await api(ctx.app, ctx.clerk, 'POST', `/api/frontdesk/visits/${v}/swap`, body);
-    expect(r.status).toBe(200);
-    expect(r.body.tag.code).toBe('A8067');
-    expect(r.body.bill).toMatchObject({ amountCents: 29800, lineCount: 2 });
-    const fee = r.body.lines.find((l: { source: string }) => l.source === 'other');
-    expect(fee).toMatchObject({ name: '手牌丢失赔偿（A8066）', unitPrice: 20000, quantity: 1, amount: 20000, status: 'active', postKey: key, postedByName: '测试店员' });
-    const again = await api(ctx.app, ctx.clerk, 'POST', `/api/frontdesk/visits/${v}/swap`, body);
-    expect(again.status).toBe(200);
-    expect(again.body.bill.amountCents).toBe(29800);
-    const [old] = await ctx.sql<{ locked: boolean; lockReason: string }[]>`SELECT locked, lock_reason FROM hand_tags WHERE code = 'A8066'`;
-    expect(old).toMatchObject({ locked: true, lockReason: '手牌丢失' });
-    for (const c of (await api(ctx.app, ctx.owner, 'GET', '/api/frontdesk/checks')).body) expect(c, c.label).toMatchObject({ ok: true });
-    // 店员可在时限内作废自己挂的赔偿（例如找回了手牌）
-    expect((await api(ctx.app, ctx.clerk, 'POST', `/api/frontdesk/lines/${fee.id}/void`, { reason: '顾客取消' })).status).toBe(200);
-  });
-
-  it('规则改为不收时拒绝带赔偿的换牌', async () => {
-    await setRules({ lostTagFeeCents: 0 });
-    const r = await swap({ toTagCode: 'A8068', lostFee: 20000, lockOld: true });
-    expect(r.body.error.code).toBe('LOST_FEE_DISABLED');
-    await setRules({ lostTagFeeCents: 20000 });
+  test('原牌锁定、换牌入账和赔偿规则', async ({ step }) => {
+    await step('收赔偿必须同时锁定原手牌；金额与当前规则不一致时拒绝', async () => {
+      const noLock = await swap({ toTagCode: 'A8067', lostFee: 20000, lockOld: false });
+      expect(noLock.status).toBe(400);
+      expect(noLock.body.error.message).toContain('锁定');
+      const stale = await swap({ toTagCode: 'A8067', lostFee: 10000, lockOld: true });
+      expect(stale.status).toBe(409);
+      expect(stale.body.error.code).toBe('PRICE_CHANGED');
+      expect(stale.body.error.message).toContain('¥200.00');
+      const vis = (await api(ctx.app, ctx.clerk, 'GET', `/api/frontdesk/visits/${v}`)).body;
+      expect(vis.tag.code).toBe('A8066');
+      expect(vis.bill.amountCents).toBe(9800);
+    });
+    await step('换牌、锁定原牌、挂赔偿同一事务；原样重提不重复收；自检通过', async () => {
+      const key = randomUUID();
+      const body = { clientKey: key, toTagCode: 'A8067', reason: '手牌丢失', lockOld: true, lostFee: 20000 };
+      const r = await api(ctx.app, ctx.clerk, 'POST', `/api/frontdesk/visits/${v}/swap`, body);
+      expect(r.status).toBe(200);
+      expect(r.body.tag.code).toBe('A8067');
+      expect(r.body.bill).toMatchObject({ amountCents: 29800, lineCount: 2 });
+      const fee = r.body.lines.find((l: { source: string }) => l.source === 'other');
+      expect(fee).toMatchObject({ name: '手牌丢失赔偿（A8066）', unitPrice: 20000, quantity: 1, amount: 20000, status: 'active', postKey: key, postedByName: '测试店员' });
+      const again = await api(ctx.app, ctx.clerk, 'POST', `/api/frontdesk/visits/${v}/swap`, body);
+      expect(again.status).toBe(200);
+      expect(again.body.bill.amountCents).toBe(29800);
+      const [old] = await ctx.sql<{ locked: boolean; lockReason: string }[]>`SELECT locked, lock_reason FROM hand_tags WHERE code = 'A8066'`;
+      expect(old).toMatchObject({ locked: true, lockReason: '手牌丢失' });
+      for (const c of (await api(ctx.app, ctx.owner, 'GET', '/api/frontdesk/checks')).body) expect(c, c.label).toMatchObject({ ok: true });
+      // 店员可在时限内作废自己挂的赔偿（例如找回了手牌）
+      expect((await api(ctx.app, ctx.clerk, 'POST', `/api/frontdesk/lines/${fee.id}/void`, { reason: '顾客取消' })).status).toBe(200);
+    });
+    await step('规则改为不收时拒绝带赔偿的换牌', async () => {
+      await setRules({ lostTagFeeCents: 0 });
+      const r = await swap({ toTagCode: 'A8068', lostFee: 20000, lockOld: true });
+      expect(r.body.error.code).toBe('LOST_FEE_DISABLED');
+      await setRules({ lostTagFeeCents: 20000 });
+    });
   });
 });
 
-describe('按清单导入', () => {
-  it('预览不写入；正式导入后再导一次全部未变', async () => {
+test('按清单导入', async ({ step }) => {
+  await step('预览不写入；正式导入后再导一次全部未变', async () => {
     const rows = [
       { code: 'B8186', zone: 'male', kind: 'normal', vipLevel: null },
       { code: '9070', zone: 'male', kind: 'vip', vipLevel: 4 },
@@ -438,8 +438,7 @@ describe('按清单导入', () => {
     const [audit] = await ctx.sql<{ n: number }[]>`SELECT count(*) AS n FROM audit_logs WHERE action = 'hand_tags_imported'`;
     expect(audit!.n).toBe(3); // beforeAll 一次 + 这里两次（预览不记）
   });
-
-  it('已有牌号以清单为准更新柜型与等级，停用的恢复启用；在店手牌不改', async () => {
+  await step('已有牌号以清单为准更新柜型与等级，停用的恢复启用；在店手牌不改', async () => {
     const tags = (await api(ctx.app, ctx.owner, 'GET', '/api/frontdesk/tags')).body as { id: number; code: string }[];
     const b = tags.find((t) => t.code === 'B8186')!;
     await api(ctx.app, ctx.owner, 'PUT', `/api/frontdesk/tags/${b.id}`, { zone: 'male', active: false });
@@ -464,8 +463,7 @@ describe('按清单导入', () => {
       { code: 'B8186', kind: 'normal', vipLevel: null, active: true },
     ]);
   });
-
-  it('清单校验与权限：重复牌号、VIP 柜缺等级、儿童分区都拒绝；店员与值班经理以外不能导入', async () => {
+  await step('清单校验与权限：重复牌号、VIP 柜缺等级、儿童分区都拒绝；店员与值班经理以外不能导入', async () => {
     const dup = await api(ctx.app, ctx.owner, 'POST', '/api/frontdesk/tags/import', {
       rows: [
         { code: 'C8510', zone: 'male', kind: 'normal', vipLevel: null },
@@ -480,8 +478,7 @@ describe('按清单导入', () => {
     expect((await api(ctx.app, ctx.clerk, 'POST', '/api/frontdesk/tags/import', { rows })).status).toBe(403);
     expect((await api(ctx.app, duty, 'POST', '/api/frontdesk/tags/import', { rows })).status).toBe(200);
   });
-
-  it('CSV 解析：中文表头与取值、区号与牌号不一致、重复与缺等级逐行报出', () => {
+  await step('CSV 解析：中文表头与取值、区号与牌号不一致、重复与缺等级逐行报出', () => {
     const ok = parseHandTagCsv('﻿柜号,性别,柜型,区,等级\r\nA8060,男宾,普通柜,A,\r\n9058,男,VIP 柜,,3\r\n');
     expect(ok.errors).toEqual([]);
     expect(ok.rows).toEqual([

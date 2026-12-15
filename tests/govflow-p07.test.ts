@@ -3,6 +3,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { createStaff } from '../src/server/modules/staff';
 import { act, mapRole, setupPeople, yuan, type People } from './govflow-helpers';
 import { api, login, PASSWORD, setup, type TestContext } from './helpers';
@@ -48,15 +49,14 @@ afterAll(async () => {
   await ctx.sql.end();
 });
 
-describe('HR 付款批次（场景 45）', () => {
-  it('只有 HR 能生成；实物福利转采购、个人报销走普通报销；只有总额表拒绝', async () => {
+test('HR 付款批次（场景 45）', async ({ step }) => {
+  await step('只有 HR 能生成；实物福利转采购、个人报销走普通报销；只有总额表拒绝', async () => {
     expect((await batch({}, c('gf_clerk'))).status).toBe(403);
     expect((await batch({ purpose: 'in_kind' })).body.error.code).toBe('GF_TO_PURCHASE');
     expect((await batch({ purpose: 'reimbursement' })).body.error.code).toBe('GF_TO_EXPENSE');
     expect((await batch({ evidence: [{ kind: 'total_sheet', ref: 'ZE' }] })).body.error.code).toBe('GF_EVIDENCE_MISSING');
   });
-
-  it('工资：主责部门确认 → HR → 财务 → 财总＋CFO（不看金额）→ 出纳；人数、总额、账户不一致阻断付款；批次号唯一、同期不能重复', async () => {
+  await step('工资：主责部门确认 → HR → 财务 → 财总＋CFO（不看金额）→ 出纳；人数、总额、账户不一致阻断付款；批次号唯一、同期不能重复', async () => {
     const r = await batch({});
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     const id = r.body.docId;
@@ -83,8 +83,7 @@ describe('HR 付款批次（场景 45）', () => {
     expect((await api(ctx.app, c('gf_cash'), 'POST', `/api/gf/hr-batches/${id}/pay`, { bankRef: 'HRYH-2' })).body.error.code).toBe('GF_DUPLICATE_PAYMENT');
     expect((await doc(id)).status).toBe('completed');
   });
-
-  it('薪资明细最小权限：HR、财务看得到；部门负责人（审批人）只看总额', async () => {
+  await step('薪资明细最小权限：HR、财务看得到；部门负责人（审批人）只看总额', async () => {
     const r = await batch({
       kind: 'commission',
       evidence: [
@@ -100,8 +99,7 @@ describe('HR 付款批次（场景 45）', () => {
     expect(v2.lines).toBe(null);
     expect(v2.totalCents).toBe(yuan(13_000));
   });
-
-  it('异常批次（补发）：同一流程、关联原批次编号与说明，仍是财总＋CFO；历史只追加', async () => {
+  await step('异常批次（补发）：同一流程、关联原批次编号与说明，仍是财总＋CFO；历史只追加', async () => {
     const [orig] = await ctx.sql<{ batchNo: string }[]>`SELECT batch_no FROM gf_hr_batches WHERE kind = 'salary' LIMIT 1`;
     const evidence = [
       { kind: 'original_batch', ref: orig!.batchNo },
@@ -116,8 +114,7 @@ describe('HR 付款批次（场景 45）', () => {
     expect((await api(ctx.app, c('gf_hr'), 'GET', `/api/gf/hr-batches/${r.body.docId}`)).body.originalBatchNo).toBe(orig!.batchNo);
     await expect(ctx.sql`DELETE FROM gf_hr_batch_lines`).rejects.toThrow();
   });
-
-  it('财总＋CFO 任一人不同意即不通过', async () => {
+  await step('财总＋CFO 任一人不同意即不通过', async () => {
     const r = await batch({
       kind: 'cash_benefit',
       period: '2026-10',

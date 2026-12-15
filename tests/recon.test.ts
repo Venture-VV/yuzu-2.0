@@ -3,7 +3,8 @@
 // 与余额变动清单（起点余额、现在余额、期初默认不算变动）。建在 seed-frontdesk-demo + seed-billing-demo 上。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import expected from '../src/server/demo/billing-expected.json';
 import { applyOpeningImport } from '../src/server/modules/opening';
 import { balanceChanges, parseLocalTime } from '../src/server/ops/balance-changes';
@@ -39,8 +40,8 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx.close());
 
-describe('每日对账包', () => {
-  it('十五个文件（v0.7.28 加了次卡、平台核销补录，8.1.15 加了会员卡押金）；自检全部一致，部门参考表合计 = 应收，再单列优惠 / 免单、券抵扣、退款与净营业额', () => {
+test('每日对账包', async ({ step }) => {
+  await step('十五个文件（v0.7.28 加了次卡、平台核销补录，8.1.15 加了会员卡押金）；自检全部一致，部门参考表合计 = 应收，再单列优惠 / 免单、券抵扣、退款与净营业额', () => {
     expect(recon.files.map((f) => f.name)).toEqual([
       '00-说明.txt',
       '01-日结汇总.csv',
@@ -77,8 +78,7 @@ describe('每日对账包', () => {
     expect(readme).toMatch(/优惠 \/ 免单 ¥21\.00；券抵扣 ¥0\.00；会员折扣 ¥0\.00；退款 ¥0\.00（0 张）；净营业额 ¥[\d,]+\.\d{2}；实收（现金类）¥[\d,]+\.\d{2}/);
     expect(readme).toMatch(/异常：反结账 1、优惠 \/ 免单 1、/);
   });
-
-  it('结账单：「计入本日」两列分别合计 = 结账合计、反结账合计；储值与团购单列', () => {
+  await step('结账单：「计入本日」两列分别合计 = 结账合计、反结账合计；储值与团购单列', () => {
     const [header, ...rows] = rowsOf(file('02-结账单.csv'));
     const col = (name: string) => header!.indexOf(name);
     const sum = (name: string) => rows.reduce((t, r) => t + Math.round(Number(r[col(name)]) * 100), 0);
@@ -92,8 +92,7 @@ describe('每日对账包', () => {
     const discounted = rows.find((r) => Number(r[col('优惠 / 免单')]) > 0)!;
     expect(discounted[col('收款备注')]).toBe('优惠 / 免单 抹零（张经理授权）');
   });
-
-  it('异常清单：反结账、撤销误开的牌、免票入场；反结账时作废的门票不重复列为作废明细', () => {
+  await step('异常清单：反结账、撤销误开的牌、免票入场；反结账时作废的门票不重复列为作废明细', () => {
     const rows = rowsOf(file('04-异常清单.csv')).slice(1);
     const kinds = rows.map((r) => r[0]);
     const voidRow = rows.find((r) => r[0] === '反结账')!;
@@ -118,8 +117,7 @@ describe('每日对账包', () => {
     expect(rows.filter((r) => r[0] === '作废明细' && r[7]!.startsWith('门票'))).toEqual([]);
     expect(kinds).not.toContain('余额不一致');
   });
-
-  it('交班：陈茵已交班，短款 10 元', () => {
+  await step('交班：陈茵已交班，短款 10 元', () => {
     const [header, ...rows] = rowsOf(file('05-交班.csv'));
     const chen = rows.find((r) => r[1] === '陈茵')!;
     expect(chen[header!.indexOf('状态')]).toBe('已交班');
@@ -129,23 +127,21 @@ describe('每日对账包', () => {
   });
 });
 
-describe('余额变动清单', () => {
-  it('按门店时间解析起点', () => {
+test('余额变动清单', async ({ step }) => {
+  await step('按门店时间解析起点', () => {
     expect(parseLocalTime('2026-11-05 06:00', 'Asia/Shanghai')?.toISOString()).toBe('2026-11-04T22:00:00.000Z');
     expect(parseLocalTime('2026-11-05T06:00:00+08:00', 'Asia/Shanghai')?.toISOString()).toBe('2026-11-04T22:00:00.000Z');
     expect(parseLocalTime('2026-11-05 25:00', 'Asia/Shanghai')).toBeNull();
     expect(parseLocalTime('昨天', 'Asia/Shanghai')).toBeNull();
   });
-
-  it('起点之后有变动的会员：起点余额、现在余额与笔数；起点在最后一笔之后时为空', async () => {
+  await step('起点之后有变动的会员：起点余额、现在余额与笔数；起点在最后一笔之后时为空', async () => {
     const all = await balanceChanges(ctx.sql, new Date(seededAt.getTime() - 3 * 86_400_000));
     const shen = all.find((r) => r.phone === expected.member.phone)!;
     expect(shen).toMatchObject({ principalBefore: 0, bonusBefore: 0, principalAfter: expected.member.principalBalance, bonusAfter: expected.member.bonusBalance, openingAfterSince: false });
     expect(shen.entries).toBeGreaterThanOrEqual(2);
     expect(await balanceChanges(ctx.sql, new Date(Date.now() + 60_000))).toEqual([]);
   });
-
-  it('期初导入、期初作废默认不算变动；--include-opening 时列出并注明', async () => {
+  await step('期初导入、期初作废默认不算变动；--include-opening 时列出并注明', async () => {
     const since = new Date();
     const actor = { id: ctx.ownerId, username: 'owner', displayName: '测试店主', role: 'owner' as const, duties: [], mustChangePassword: false };
     await applyOpeningImport({ sql: ctx.sql, config: ctx.config }, { source: 'EBC', fileName: 'ebc.csv', csv: '姓名,手机号,本金,赠金\n变动甲,13900009999,88,0', clientKey: randomUUID() }, { actor });

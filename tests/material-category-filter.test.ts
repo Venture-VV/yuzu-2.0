@@ -1,12 +1,13 @@
 // 物料分类的下拉（店主 2026-12-11，ES31「物品资料」下拉选分类；ES34「库存」改成一级一级选）：树怎么搭、怎么筛、选的分类没了怎么办
-import { describe, expect, it } from 'vitest';
+import { expect } from 'vitest';
+import { test } from './steps';
 import { categoryTree, inCategory, materialsInView, pickLabel, trailOf, validPick } from '../src/client/features/inventory/materialCategories';
 
 const rows = (...cats: string[]) => cats.map((category) => ({ category }));
 const shape = (nodes: ReturnType<typeof categoryTree>): unknown[] => nodes.map((n) => (n.children.length ? [n.value, n.count, shape(n.children)] : [n.value, n.count]));
 
-describe('物料分类的树', () => {
-  it('按「/」一级一级拆：大类下面是子类，每一级按名称排；没有子类的直接是一项；未分类排最后', () => {
+test('物料分类的树', async ({ step }) => {
+  await step('按「/」一级一级拆：大类下面是子类，每一级按名称排；没有子类的直接是一项；未分类排最后', () => {
     const tree = categoryTree(rows('食品类/蔬菜', '食品类/蔬菜', '食品类/肉类', '客用品', '', '酒水类/啤酒', '  '));
     expect(shape(tree)).toEqual([
       ['major:酒水类', 1, [['cat:酒水类/啤酒', 1]]],
@@ -24,8 +25,7 @@ describe('物料分类的树', () => {
     expect(tree.at(-1)!.label).toBe('未分类');
     expect(tree[2]!.children.map((c) => c.label)).toEqual(['肉类', '蔬菜']);
   });
-
-  it('大类本身也写成了分类的，在这一级下面另列「没分子类」；三级的照样一级一级', () => {
+  await step('大类本身也写成了分类的，在这一级下面另列「没分子类」；三级的照样一级一级', () => {
     const [food] = categoryTree(rows('食品类', '食品类/蔬菜'));
     expect(food!.value).toBe('major:食品类');
     expect(food!.children.map((c) => [c.value, c.label])).toEqual([
@@ -51,15 +51,13 @@ describe('物料分类的树', () => {
       ],
     ]);
   });
-
-  it('拆不成一级一级的（前后有空的一截）整段当一项', () => {
+  await step('拆不成一级一级的（前后有空的一截）整段当一项', () => {
     expect(shape(categoryTree(rows('食品类/', '/蔬菜')))).toEqual([
       ['cat:/蔬菜', 1],
       ['cat:食品类/', 1],
     ]);
   });
-
-  it('选一个分类只看这一种；选大类看这一支下的全部；不选看全部', () => {
+  await step('选一个分类只看这一种；选大类看这一支下的全部；不选看全部', () => {
     expect(inCategory('食品类/蔬菜', 'cat:食品类/蔬菜')).toBe(true);
     expect(inCategory('食品类/肉类', 'cat:食品类/蔬菜')).toBe(false);
     expect(inCategory('食品类/肉类', 'major:食品类')).toBe(true);
@@ -72,8 +70,7 @@ describe('物料分类的树', () => {
     expect(inCategory('客用品', 'cat:')).toBe(false);
     expect(inCategory('客用品', '')).toBe(true);
   });
-
-  it('选的分类已经不在树里（改了分类）回到全部；按钮上写全部分类 / 全部大类 / 完整的分类', () => {
+  await step('选的分类已经不在树里（改了分类）回到全部；按钮上写全部分类 / 全部大类 / 完整的分类', () => {
     const tree = categoryTree(rows('食品类/蔬菜', '食品类/肉类', '客用品'));
     expect(validPick(tree, 'cat:客用品')).toBe('cat:客用品');
     expect(validPick(tree, 'major:食品类')).toBe('major:食品类');
@@ -87,18 +84,18 @@ describe('物料分类的树', () => {
   });
 });
 
-describe('物品资料只列在用的（店主 2026-12-13，LS13）', () => {
+test('物品资料只列在用的（店主 2026-12-13，LS13）', async ({ step }) => {
   const mats = [
     { code: 'A', category: '食品类/蔬菜', active: true },
     { code: 'B', category: '食品类/蔬菜', active: false },
     { code: 'C', category: '客用品', active: false },
     { code: 'D', category: '', active: true },
   ];
-  it('默认只给在用的；点「已停用」只给停用的', () => {
+  await step('默认只给在用的；点「已停用」只给停用的', () => {
     expect(materialsInView(mats, false).map((m) => m.code)).toEqual(['A', 'D']);
     expect(materialsInView(mats, true).map((m) => m.code)).toEqual(['B', 'C']);
   });
-  it('分类下拉按这一组算件数：停用的不算进在用的分类，只有停用的分类在默认里不出现', () => {
+  await step('分类下拉按这一组算件数：停用的不算进在用的分类，只有停用的分类在默认里不出现', () => {
     const shape = (nodes: ReturnType<typeof categoryTree>): unknown[] => nodes.map((n) => (n.children.length ? [n.value, n.count, shape(n.children)] : [n.value, n.count]));
     expect(shape(categoryTree(materialsInView(mats, false)))).toEqual([
       ['major:食品类', 1, [['cat:食品类/蔬菜', 1]]],

@@ -7,7 +7,8 @@
 //   · 结果待确认：查回、确认作废；权限。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import type { CheckoutCouponOption, CouponTemplate } from '../src/shared/coupons';
 import type { GiftAuthorizer, GiftIssueResult, GiftLedger, GiftRules, GiftType } from '../src/shared/gifts';
 import { shiftDate } from '../src/shared/labels';
@@ -74,8 +75,8 @@ afterAll(async () => {
   await ctx?.close();
 });
 
-describe('签赠知识库与配置', () => {
-  it('默认配置：开着，板块、渠道有默认选项；店主改总则；没有维护权限的改不了', async () => {
+test('签赠知识库与配置', async ({ step }) => {
+  await step('默认配置：开着，板块、渠道有默认选项；店主改总则；没有维护权限的改不了', async () => {
     const rules = (await api(ctx.app, butler, 'GET', '/api/gifts/rules')).body as GiftRules;
     expect(rules).toMatchObject({ enabled: true, segments: ['浴区', '技师', '餐饮', '客房', '其他'], channels: ['管家部', '客户部', '前台', '其他'] });
     expect((await api(ctx.app, butler, 'PUT', '/api/gifts/rules', { ...rules, generalRules: '管家改' })).status).toBe(403);
@@ -85,8 +86,7 @@ describe('签赠知识库与配置', () => {
     expect(saved.body).toMatchObject({ generalRules: '签赠只送会员；同一位会员一个月最多两次', segments: ['浴区', '技师', '餐饮', '客房', '其他'] });
     expect((await api(ctx.app, ctx.owner, 'PUT', '/api/gifts/rules', { ...rules, channels: [] })).status).toBe(400);
   });
-
-  it('建签赠券类型：兑换券、代金券；折扣券不行；板块要从配置里选；普通券的接口看不到也改不了', async () => {
+  await step('建签赠券类型：兑换券、代金券；折扣券不行；板块要从配置里选；普通券的接口看不到也改不了', async () => {
     const rub = await giftType({ name: '签赠搓澡券', kind: 'exchange', exchangeItemId: rubId, segment: '浴区', content: '送搓澡一次（含拖鞋）', rules: '店总以上授权' });
     expect(rub.status, JSON.stringify(rub.body)).toBe(201);
     types.rub = rub.body as GiftType;
@@ -106,8 +106,7 @@ describe('签赠知识库与配置', () => {
     const viaCoupons = await api(ctx.app, ctx.owner, 'PUT', `/api/coupons/templates/${types.rub.id}`, { ...types.rub, name: '改名', expectedVersion: types.rub.version });
     expect(viaCoupons.body.error.code).toBe('GIFT_TEMPLATE');
   });
-
-  it('改签赠券类型：名称、板块、内容随时能改（带版本号）；发过以后送什么不能改', async () => {
+  await step('改签赠券类型：名称、板块、内容随时能改（带版本号）；发过以后送什么不能改', async () => {
     const t = types.rub!;
     const ok = await api(ctx.app, ctx.owner, 'PUT', `/api/gifts/types/${t.id}`, { ...t, segment: t.giftSegment, content: '送搓澡一次', rules: t.giftRules, expectedVersion: t.version });
     expect(ok.status, JSON.stringify(ok.body)).toBe(200);
@@ -118,18 +117,17 @@ describe('签赠知识库与配置', () => {
   });
 });
 
-describe('签赠发放', () => {
+test('签赠发放', async ({ step }) => {
   let memberId = 0;
   let issued: GiftIssueResult;
 
-  it('授权人：店主、值班经理能选；客户经理不能；收银员看不到这个列表', async () => {
+  await step('授权人：店主、值班经理能选；客户经理不能；收银员看不到这个列表', async () => {
     const list = (await api(ctx.app, butler, 'GET', '/api/gifts/authorizers')).body as GiftAuthorizer[];
     expect(list.map((a) => a.id)).toEqual(expect.arrayContaining([ctx.ownerId, dutyId]));
     expect(list.some((a) => a.id === amId)).toBe(false);
     expect((await api(ctx.app, ctx.clerk, 'GET', '/api/gifts/authorizers')).status).toBe(403);
   });
-
-  it('发放：授权人、渠道、事由都要；授权人要有「签赠授权」；成功后原样重提返回原记录', async () => {
+  await step('发放：授权人、渠道、事由都要；授权人要有「签赠授权」；成功后原样重提返回原记录', async () => {
     const m = await createMember(ctx, '签赠会员甲');
     memberId = m.id;
     // 找会员：管家没有查看会员的权限，手机号打码
@@ -164,8 +162,7 @@ describe('签赠发放', () => {
     const [row] = await ctx.sql<{ kind: string; authorizedBy: number; giftChannel: string }[]>`SELECT kind, authorized_by, gift_channel FROM coupon_issues WHERE id = ${issued.issueId}`;
     expect(row).toEqual({ kind: 'manual', authorizedBy: dutyId, giftChannel: '管家部' });
   });
-
-  it('确认作废的编号不会再发；开关关了不能发，已发的照常能用', async () => {
+  await step('确认作废的编号不会再发；开关关了不能发，已发的照常能用', async () => {
     const key = randomUUID();
     const ab = await api(ctx.app, butler, 'POST', `/api/erp/ops/${key}/abandon`, { type: 'gift_issue', summary: '测试' });
     expect(ab.body).toEqual({ found: false, abandoned: true });
@@ -177,8 +174,7 @@ describe('签赠发放', () => {
     expect((await ledger()).totals.issued).toBeGreaterThan(0);
     expect((await api(ctx.app, ctx.owner, 'PUT', '/api/gifts/rules', { ...rules, enabled: true })).status).toBe(200);
   });
-
-  it('合并会员时同时签赠：发放等合并锁住的会员一行，合并提交后拒绝，券不会落到合并掉的会员名下（Codex 审查 cf81873）', async () => {
+  await step('合并会员时同时签赠：发放等合并锁住的会员一行，合并提交后拒绝，券不会落到合并掉的会员名下（Codex 审查 cf81873）', async () => {
     const source = await createMember(ctx, '签赠并发来源');
     const target = await createMember(ctx, '签赠并发目标');
     const other = await ctx.sql.reserve();
@@ -208,8 +204,7 @@ describe('签赠发放', () => {
       await ctx.sql`UPDATE members SET status = 'active', merged_into_id = NULL WHERE id = ${source.id}`;
     }
   });
-
-  it('普通发券、无记名、发券规则、批量发券都不能用签赠类型；数据库触发器兜底', async () => {
+  await step('普通发券、无记名、发券规则、批量发券都不能用签赠类型；数据库触发器兜底', async () => {
     const t = types.rub!.id;
     expect((await api(ctx.app, am, 'POST', `/api/members/${memberId}/coupons`, { clientKey: randomUUID(), templateId: t, quantity: 1, reason: '普通发' })).body.error.code).toBe('GIFT_TEMPLATE');
     expect((await api(ctx.app, ctx.owner, 'POST', '/api/coupons/batches', { clientKey: randomUUID(), templateId: t, quantity: 5 })).body.error.code).toBe('GIFT_TEMPLATE');
@@ -240,8 +235,7 @@ describe('签赠发放', () => {
     expect(locked.body.error.code).toBe('TEMPLATE_LOCKED');
     await expect(ctx.sql`UPDATE coupon_templates SET gift = false WHERE id = ${t}`).rejects.toThrow(/已经发过券/);
   });
-
-  it('前台结账：券列表上写券种、授权人、渠道；用掉后台账是已使用、记着结账单；反结账退回', async () => {
+  await step('前台结账：券列表上写券种、授权人、渠道；用掉后台账是已使用、记着结账单；反结账退回', async () => {
     const visit = await enter(memberId, rubId, 6800);
     const pre = await preview(visit);
     const opt = pre.storeCoupons.find((c) => c.code === issued.coupons[0]!.code)!;
@@ -270,8 +264,7 @@ describe('签赠发放', () => {
     expect(again.status, JSON.stringify(again.body)).toBe(200);
     await checks();
   });
-
-  it('作废：维护签赠的人能作废签赠券（不能作废普通券）；用过的不能作废', async () => {
+  await step('作废：维护签赠的人能作废签赠券（不能作废普通券）；用过的不能作废', async () => {
     const second = issued.coupons[1]!;
     expect((await api(ctx.app, butler, 'POST', `/api/gifts/coupons/${second.id}/void`, { reason: '客人不要了' })).status).toBe(403);
     const v = await api(ctx.app, ctx.owner, 'POST', `/api/gifts/coupons/${second.id}/void`, { reason: '客人不要了' });
@@ -289,8 +282,8 @@ describe('签赠发放', () => {
   });
 });
 
-describe('签赠台账', () => {
-  it('按授权人、按个人、占比；过期的单独数；筛选；打码；权限', async () => {
+test('签赠台账', async ({ step }) => {
+  await step('按授权人、按个人、占比；过期的单独数；筛选；打码；权限', async () => {
     // 再发几张：客户部发给另一位会员（店主授权，代金券），以及一张已经过期的（30 天前发的、有效 1 天）
     const m2 = await createMember(ctx, '签赠会员乙');
     const r2 = await issue({ memberId: m2.id, templateId: types.cash!.id, authorizedBy: ctx.ownerId, channel: '客户部', reason: '大客户维护', quantity: 1 }, am);
@@ -340,8 +333,7 @@ describe('签赠台账', () => {
     expect(String(csv.body)).toContain('签赠搓澡券');
     expect((await api(ctx.app, butler, 'GET', `/api/gifts/ledger/export?from=${today}&to=${today}`)).status).toBe(403);
   });
-
-  it('导出一次有上限：超过整份拒绝（EXPORT_TOO_LARGE），不悄悄截掉早的（Codex 审查 cf81873）', async () => {
+  await step('导出一次有上限：超过整份拒绝（EXPORT_TOO_LARGE），不悄悄截掉早的（Codex 审查 cf81873）', async () => {
     const actor = { id: ctx.ownerId, username: 'owner', displayName: '店主', role: 'owner', duties: [], mustChangePassword: false } as Actor;
     const f = { from: shiftDate(today, -30), to: today };
     const n = (await ledger()).totals.issued;
@@ -352,8 +344,7 @@ describe('签赠台账', () => {
     // 上限比张数少一张：整份拒绝，请缩短日期范围
     await expect(giftLedgerCsv(ctx.sql, f, today, actor, n - 1)).rejects.toMatchObject({ code: 'EXPORT_TOO_LARGE' });
   });
-
-  it('新建类型的结果待确认：查回、确认作废后不会再建', async () => {
+  await step('新建类型的结果待确认：查回、确认作废后不会再建', async () => {
     const key = randomUUID();
     const r = await giftType({ clientKey: key, name: '签赠果盘', kind: 'cash', faceValue: 3800, segment: '餐饮' });
     expect(r.status, JSON.stringify(r.body)).toBe(201);

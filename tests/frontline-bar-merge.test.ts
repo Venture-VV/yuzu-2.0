@@ -1,6 +1,7 @@
 // 餐饮第 1 步 · 吧台照旧版补的（docs/FRONTLINE_MERGE.md 第 3 节、docs/FRONTLINE_BAR.md 第 9 节）的纯逻辑：
 // F4 撤回一步、新单高亮、F5 待做直接做好、全店今日、套餐在水吧果吧做的子项单、按档口看、送到哪张桌。
-import { describe, expect, it } from 'vitest';
+import { describe, expect } from 'vitest';
+import { test } from './steps';
 import {
   barParts,
   barStations,
@@ -92,8 +93,8 @@ const dish = (name: string, stationId: number, outlet: MenuDish['outlet']): Menu
   ({ id: ++seq, name, category: '', price: 1000, stationId, stationName: '', remaining: null, outlet, group: '' }) as MenuDish;
 const station = (id: number, name: string, sortOrder: number, active = true): KitchenStation => ({ id, name, sortOrder, active, itemCount: 0 });
 
-describe('吧台 F4 撤回一步', () => {
-  it('每一杯撤到哪：制作中 → 待制作；做好了 → 制作中（没开始过的回待制作；先取了几份的只清掉）；已取 → 做好了', () => {
+test('吧台 F4 撤回一步', async ({ step }) => {
+  await step('每一杯撤到哪：制作中 → 待制作；做好了 → 制作中（没开始过的回待制作；先取了几份的只清掉）；已取 → 做好了', () => {
     expect(undoTo({ status: 'cooking', startedAt: minsAgo(1) })).toBe('queued');
     expect(undoTo({ status: 'done', startedAt: minsAgo(1) })).toBe('cooking');
     expect(undoTo({ status: 'done', startedAt: null })).toBe('queued');
@@ -102,14 +103,12 @@ describe('吧台 F4 撤回一步', () => {
     expect(undoTo({ status: 'queued', startedAt: null })).toBeNull();
     expect(undoTo({ status: 'cancelled', startedAt: null })).toBeNull();
   });
-
-  it('制作中的一单：在做的几杯一起撤回到待制作', () => {
+  await step('制作中的一单：在做的几杯一起撤回到待制作', () => {
     const a = cup({ orderNo: 'U1', status: 'cooking', startedAt: minsAgo(1) });
     const plan = undoPlanOf(one([a]), true);
     expect(plan).toEqual({ group: [expect.objectContaining({ from: 'cooking', to: 'queued', servedQty: 0 })], all: [expect.objectContaining({ k: a })] });
   });
-
-  it('做好了的：开始过的回制作中，跳过开始做直接做好的回待制作；先取了一份的带着份数、只清掉', () => {
+  await step('做好了的：开始过的回制作中，跳过开始做直接做好的回待制作；先取了一份的带着份数、只清掉', () => {
     const p1 = undoPlanOf(one([cup({ orderNo: 'U2', status: 'done', startedAt: minsAgo(2) })]), true);
     expect('group' in p1 && p1.group[0]).toMatchObject({ from: 'done', to: 'cooking' });
     const p2 = undoPlanOf(one([cup({ orderNo: 'U3', status: 'done' })]), true);
@@ -117,21 +116,18 @@ describe('吧台 F4 撤回一步', () => {
     const p3 = undoPlanOf(one([cup({ orderNo: 'U4', status: 'done', servedQty: 1 })]), true);
     expect('group' in p3 && p3.group[0]).toMatchObject({ from: 'done', to: 'done', servedQty: 1 });
   });
-
-  it('已取：要划菜（trackServed）时撤回到做好了；开着「出餐即算上菜」时不撤、写原因', () => {
+  await step('已取：要划菜（trackServed）时撤回到做好了；开着「出餐即算上菜」时不撤、写原因', () => {
     const t = one([cup({ orderNo: 'U5', status: 'served', servedAt: minsAgo(1) })]);
     const p = undoPlanOf(t, true);
     expect('group' in p && p.group[0]).toMatchObject({ from: 'served', to: 'done' });
     expect(undoPlanOf(t, false)).toEqual({ reason: expect.stringContaining('出餐即算上菜') });
   });
-
-  it('待制作（等叫的也是）、已撤的写原因', () => {
+  await step('待制作（等叫的也是）、已撤的写原因', () => {
     expect(undoPlanOf(one([cup({ orderNo: 'U6' })]), true)).toEqual({ reason: '还没开始做，没有可以撤回的' });
     expect(undoPlanOf(one([cup({ orderNo: 'U7', hold: true })]), true)).toEqual({ reason: '还没开始做，没有可以撤回的' });
     expect(undoPlanOf(one([cup({ orderNo: 'U8', status: 'cancelled' })]), true)).toEqual({ reason: '已经撤了' });
   });
-
-  it('几杯不一样的：默认撤这一单自己那一步的几杯，每一杯都列得出来；撤了的、待制作的不列', () => {
+  await step('几杯不一样的：默认撤这一单自己那一步的几杯，每一杯都列得出来；撤了的、待制作的不列', () => {
     const cooking = cup({ orderNo: 'U9', status: 'cooking', startedAt: minsAgo(1) });
     const done = cup({ orderNo: 'U9', status: 'done', startedAt: minsAgo(2) });
     const served = cup({ orderNo: 'U9', status: 'served' });
@@ -151,8 +147,7 @@ describe('吧台 F4 撤回一步', () => {
     const pm = undoPlanOf(mixed, true);
     expect('group' in pm && pm.group.map((c) => c.from)).toEqual(['done']);
   });
-
-  it('撤完这一单到哪一栏；重新取看板时核对撤上了没有', () => {
+  await step('撤完这一单到哪一栏；重新取看板时核对撤上了没有', () => {
     const a = cup({ orderNo: 'UB', status: 'done', startedAt: minsAgo(1) });
     const t = one([a]);
     expect(stateAfter(t, [{ k: a, to: 'cooking' }])).toBe('cooking');
@@ -163,15 +158,14 @@ describe('吧台 F4 撤回一步', () => {
   });
 });
 
-describe('吧台新单高亮、F5 直接做好、全店今日', () => {
-  it('下单 60 秒内的、还在制作栏的亮', () => {
+test('吧台新单高亮、F5 直接做好、全店今日', async ({ step }) => {
+  await step('下单 60 秒内的、还在制作栏的亮', () => {
     expect(ticketFresh({ state: 'queued', createdAt: ago(59_000) }, NOW)).toBe(true);
     expect(ticketFresh({ state: 'cooking', createdAt: ago(10_000) }, NOW)).toBe(true);
     expect(ticketFresh({ state: 'queued', createdAt: ago(60_000) }, NOW)).toBe(false);
     for (const state of ['done', 'served', 'gone'] as const) expect(ticketFresh({ state, createdAt: ago(1000) }, NOW)).toBe(false);
   });
-
-  it('F5：待制作的一单直接做好（等叫的不动）；制作中的照空格；做好了的不取餐，写原因', () => {
+  await step('F5：待制作的一单直接做好（等叫的不动）；制作中的照空格；做好了的不取餐，写原因', () => {
     const held = cup({ orderNo: 'F1', hold: true });
     const a = cup({ orderNo: 'F1' });
     const b = cup({ orderNo: 'F1' });
@@ -184,17 +178,16 @@ describe('吧台新单高亮、F5 直接做好、全店今日', () => {
     expect(finishPlan(one([cup({ orderNo: 'F5', hold: true }), cup({ orderNo: 'F5', status: 'done' })]))).toEqual({ reason: '已经做好了；客人取走按空格（已取餐）' });
     expect(finishPlan(one([cup({ orderNo: 'F4', hold: true })]))).toEqual({ reason: '都在等叫' });
   });
-
-  it('全店今日一行；没有平均出餐的不写', () => {
+  await step('全店今日一行；没有平均出餐的不写', () => {
     expect(todayLine({ orders: 12, dishes: 30, served: 20, cancelled: 1, avgMinutes: 8 })).toBe('全店今日 12 单 · 30 份 · 已上 20 · 退 1 · 平均 8 分钟出餐');
     expect(todayLine({ orders: 0, dishes: 0, served: 0, cancelled: 0, avgMinutes: null })).toBe('全店今日 0 单 · 0 份 · 已上 0 · 退 0');
   });
 });
 
-describe('吧台的套餐子项单', () => {
+test('吧台的套餐子项单', async ({ step }) => {
   const board = (p: Partial<KitchenBoard>): Pick<KitchenBoard, 'dishes' | 'parts' | 'stations' | 'items'> => ({ dishes: [], parts: [], stations: [], items: [], ...p });
 
-  it('是哪个出品口的：同名同档口的菜；找不到的按档口（全是水吧的才算）；换过的按换上的名字', () => {
+  await step('是哪个出品口的：同名同档口的菜；找不到的按档口（全是水吧的才算）；换过的按换上的名字', () => {
     const dishes = [dish('可乐', 2, 'water'), dish('西瓜汁', 3, 'fruit'), dish('炒饭', 4, 'restaurant'), dish('雪碧', 4, 'water'), dish('冰美式', 5, 'water')];
     expect(partOutlet({ dishes }, { name: '可乐', stationId: 2 })).toBe('water');
     expect(partOutlet({ dishes }, { name: '西瓜汁', stationId: 3 })).toBe('fruit');
@@ -206,8 +199,7 @@ describe('吧台的套餐子项单', () => {
     // 换过的子项单带着换上的名字
     expect(partOutlet({ dishes }, { name: '雪碧', stationId: 4 })).toBe('water');
   });
-
-  it('按出品口、档口筛，退了的不列；做好了的进待取餐栏；敲字对得上名字、套餐名、手牌', () => {
+  await step('按出品口、档口筛，退了的不列；做好了的进待取餐栏；敲字对得上名字、套餐名、手牌', () => {
     const dishes = [dish('可乐', 2, 'water'), dish('西瓜汁', 2, 'fruit')];
     const parts = [part({ name: '可乐' }), part({ name: '可乐', status: 'done', doneAt: minsAgo(1) }), part({ name: '可乐', status: 'cancelled' }), part({ name: '西瓜汁' })];
     const b = board({ dishes, parts });
@@ -226,8 +218,7 @@ describe('吧台的套餐子项单', () => {
     expect(partMatches(water[0]!, 'a8061')).toBe(true);
     expect(partMatches(water[0]!, 'zzz')).toBe(false);
   });
-
-  it('子项单和饮品一起排：加急的饮品在前，再按下单先后；已取、已撤栏没有子项单', () => {
+  await step('子项单和饮品一起排：加急的饮品在前，再按下单先后；已取、已撤栏没有子项单', () => {
     const tickets = barTickets({ items: [cup({ orderNo: 'T1', createdAt: minsAgo(10) }), cup({ orderNo: 'T2', createdAt: minsAgo(1), urgent: true })] }, 'water');
     const parts = barParts(board({ dishes: [dish('可乐', 2, 'water')], parts: [part({ name: '可乐', createdAt: minsAgo(5) })] }), 'water', 'all');
     expect(tabCards(tickets, parts, 'make').map((c) => (c.kind === 'part' ? 'part' : c.orderNo))).toEqual(['T2', 'T1', 'part']);
@@ -244,53 +235,52 @@ describe('吧台按档口看', () => {
     parts: [],
   };
 
-  it('这个出品口的档口：挂着这个出品口的菜或今天有它的单；停用的不列；按后台先后', () => {
-    expect(barStations(b, 'water').map((s) => s.name)).toEqual(['调酒', '手作', '只有单']);
-    expect(barStations(b, 'fruit').map((s) => s.name)).toEqual(['热菜']);
-  });
-
-  it('只筛这个档口的单：卡片的号、单号不变', () => {
-    const items = [cup({ orderNo: 'S2', stationId: 2 }), cup({ orderNo: 'S2', stationId: 3 }), cup({ orderNo: 'S3', stationId: 3 })];
-    const only = barTickets({ items: items.filter((k) => k.stationId === 3) }, 'water');
-    expect(only.map((t) => [t.key, t.items.length])).toEqual([
-      ['water:S2', 1],
-      ['water:S3', 1],
-    ]);
-  });
-
-  it('记的档口：坏的、不在这个出品口的、只剩一个档口的看全部；F3 全部 → 一个一个 → 全部', () => {
-    expect(parseStationPref('{"water":3,"fruit":"x"}')).toEqual({ water: 3 });
-    expect(parseStationPref('坏的')).toEqual({});
-    expect(parseStationPref(null)).toEqual({});
-    const water = barStations(b, 'water');
-    expect(pickStation({ water: 3 }, 'water', water)).toBe(3);
-    expect(pickStation({ water: 4 }, 'water', water)).toBe('all');
-    expect(pickStation({ water: 3 }, 'fruit', barStations(b, 'fruit'))).toBe('all');
-    // 只剩记的那一个档口（别的停用了）：那排档口不显示、F3 不让换，看全部（停用档口没做完的单照样列）
-    expect(
-      pickStation(
-        { water: 3 },
-        'water',
-        water.filter((s) => s.id === 3),
-      ),
-    ).toBe('all');
-    expect(nextStation('all', water)).toBe(3);
-    expect(nextStation(3, water)).toBe(2);
-    expect(nextStation(6, water)).toBe('all');
-    expect(nextStation('all', [])).toBe('all');
+  test('档口范围、出品筛选和失效选择', async ({ step }) => {
+    await step('这个出品口的档口：挂着这个出品口的菜或今天有它的单；停用的不列；按后台先后', () => {
+      expect(barStations(b, 'water').map((s) => s.name)).toEqual(['调酒', '手作', '只有单']);
+      expect(barStations(b, 'fruit').map((s) => s.name)).toEqual(['热菜']);
+    });
+    await step('只筛这个档口的单：卡片的号、单号不变', () => {
+      const items = [cup({ orderNo: 'S2', stationId: 2 }), cup({ orderNo: 'S2', stationId: 3 }), cup({ orderNo: 'S3', stationId: 3 })];
+      const only = barTickets({ items: items.filter((k) => k.stationId === 3) }, 'water');
+      expect(only.map((t) => [t.key, t.items.length])).toEqual([
+        ['water:S2', 1],
+        ['water:S3', 1],
+      ]);
+    });
+    await step('记的档口：坏的、不在这个出品口的、只剩一个档口的看全部；F3 全部 → 一个一个 → 全部', () => {
+      expect(parseStationPref('{"water":3,"fruit":"x"}')).toEqual({ water: 3 });
+      expect(parseStationPref('坏的')).toEqual({});
+      expect(parseStationPref(null)).toEqual({});
+      const water = barStations(b, 'water');
+      expect(pickStation({ water: 3 }, 'water', water)).toBe(3);
+      expect(pickStation({ water: 4 }, 'water', water)).toBe('all');
+      expect(pickStation({ water: 3 }, 'fruit', barStations(b, 'fruit'))).toBe('all');
+      // 只剩记的那一个档口（别的停用了）：那排档口不显示、F3 不让换，看全部（停用档口没做完的单照样列）
+      expect(
+        pickStation(
+          { water: 3 },
+          'water',
+          water.filter((s) => s.id === 3),
+        ),
+      ).toBe('all');
+      expect(nextStation('all', water)).toBe(3);
+      expect(nextStation(3, water)).toBe(2);
+      expect(nextStation(6, water)).toBe('all');
+      expect(nextStation('all', [])).toBe('all');
+    });
   });
 });
 
-describe('吧台卡片写送到哪', () => {
-  it('手牌客人扫了桌码：写「送 A3 桌」；「客房 …」照原文；桌台的也写；没有的不写', () => {
+test('吧台卡片写送到哪', async ({ step }) => {
+  await step('手牌客人扫了桌码：写「送 A3 桌」；「客房 …」照原文；桌台的也写；没有的不写', () => {
     const t = one([cup({ orderNo: 'D1', deliverTo: 'A3' })]);
     expect([t.where, t.deliver]).toEqual(['手牌 A8061', '送 A3 桌']);
     expect(deliverNote({ tableName: null, tagCode: 'A8061', deliverRoom: '', deliverTo: '客房 8201' })).toBe('送 客房 8201');
     expect(deliverNote({ tableName: 'B2', tagCode: null, deliverRoom: '', deliverTo: 'A3' })).toBe('送 A3 桌');
     expect(deliverNote({ tableName: null, tagCode: 'A8061', deliverRoom: '', deliverTo: '' })).toBe('');
   });
-
-  it('送达房号：没有桌号时卡上已经写着「房 …」，不重复；桌台的写「送到房 …」；只有桌码的散客 where 就是桌码，不重复', () => {
+  await step('送达房号：没有桌号时卡上已经写着「房 …」，不重复；桌台的写「送到房 …」；只有桌码的散客 where 就是桌码，不重复', () => {
     const t = one([cup({ orderNo: 'D2', deliverRoom: '8201' })]);
     expect([t.where, t.deliver]).toEqual(['房 8201', '']);
     expect(deliverNote({ tableName: 'B2', tagCode: null, deliverRoom: '8201', deliverTo: '' })).toBe('送到房 8201');

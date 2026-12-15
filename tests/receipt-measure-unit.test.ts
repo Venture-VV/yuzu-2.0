@@ -5,7 +5,8 @@
 //   · 不带这两项的请求，摘要与升级前一样（结果待确认的旧请求原样重提认得出）
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import { todayIn } from '../src/server/modules/inventory/common';
 import { docRequestHashes, parseDocRequest } from '../src/server/modules/inventory/docs';
 import { receiptMeasureText } from '../src/shared/inventory';
@@ -57,8 +58,8 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx?.close());
 
-describe('收货按自定义单位点数', () => {
-  it('自定义单位：带单位与换算，按库存单位入库，读得回；生效后不能改单位与换算', async () => {
+test('收货按自定义单位点数', async ({ step }) => {
+  await step('自定义单位：带单位与换算，按库存单位入库，读得回；生效后不能改单位与换算', async () => {
     const m = await material();
     // 点了 2 包、1 包 = 20 条：按 40 条入库
     const r = await receive(m.id, { measure: 'custom', measureUnit: '包', measureFactorMilli: q(20) });
@@ -72,8 +73,7 @@ describe('收货按自定义单位点数', () => {
     await expect(ctx.sql`UPDATE inv_doc_lines SET measure_unit = '托' WHERE id = ${lineId}`).rejects.toThrow('已生效单据的明细不可修改');
     await expect(ctx.sql`UPDATE inv_doc_lines SET measure_factor_milli = 1000 WHERE id = ${lineId}`).rejects.toThrow('已生效单据的明细不可修改');
   });
-
-  it('按重量：库存单位不是重量单位的要选重量单位并填换算；库存单位本身是重量单位的不用，也可以换一个重量单位点', async () => {
+  await step('按重量：库存单位不是重量单位的要选重量单位并填换算；库存单位本身是重量单位的不用，也可以换一个重量单位点', async () => {
     const towels = await material();
     const bare = await receive(towels.id, { measure: 'weight' });
     expect(bare.status, JSON.stringify(bare.body)).toBe(422);
@@ -95,8 +95,7 @@ describe('收货按自定义单位点数', () => {
     expect(byJin.status, JSON.stringify(byJin.body)).toBe(201);
     expect(byJin.body.doc.lines[0]).toMatchObject({ measure: 'weight', measureUnit: '斤', measureFactorMilli: 500, qtyMilli: q(12.5) });
   });
-
-  it('不合规矩的拒绝：自定义没填全、按台 / 件数带了单位、单位与库存单位一样、单位太长、换算不是正数、没选计量方式却带单位', async () => {
+  await step('不合规矩的拒绝：自定义没填全、按台 / 件数带了单位、单位与库存单位一样、单位太长、换算不是正数、没选计量方式却带单位', async () => {
     const m = await material();
     const code = async (line: Record<string, unknown>) => {
       const r = await receive(m.id, line);
@@ -113,8 +112,7 @@ describe('收货按自定义单位点数', () => {
     // 一行都没入库
     expect(await stockOf(m.id)).toBe(0);
   });
-
-  it('数据库约束兜底：自定义必须有单位与换算，有单位就要有换算，按台 / 件数不能带单位', async () => {
+  await step('数据库约束兜底：自定义必须有单位与换算，有单位就要有换算，按台 / 件数不能带单位', async () => {
     const m = await material();
     const d = await receive(m.id, { measure: 'custom', measureUnit: '包', measureFactorMilli: q(20) }, { action: 'save' });
     expect(d.status, JSON.stringify(d.body)).toBe(201);
@@ -141,8 +139,8 @@ describe('收货按自定义单位点数', () => {
   });
 });
 
-describe('兼容与写法', () => {
-  it('没带点数单位的收货请求，摘要与升级前（没有这两个字段）一样；带了的不一样', () => {
+test('兼容与写法', async ({ step }) => {
+  await step('没带点数单位的收货请求，摘要与升级前（没有这两个字段）一样；带了的不一样', () => {
     const raw = {
       clientKey: randomUUID(),
       docType: 'receipt',
@@ -158,8 +156,7 @@ describe('兼容与写法', () => {
     const custom = parseDocRequest({ ...raw, lines: [{ ...raw.lines[0]!, measure: 'custom', measureUnit: '包', measureFactorMilli: q(20) }] });
     expect(docRequestHashes(custom.body, custom.meta).requestHash).not.toBe(docRequestHashes(body, meta).requestHash);
   });
-
-  it('计量方式写给人看的说法：按台 / 件数带库存单位，按重量与自定义带点数用的单位', () => {
+  await step('计量方式写给人看的说法：按台 / 件数带库存单位，按重量与自定义带点数用的单位', () => {
     expect(receiptMeasureText('count', '台')).toBe('按台数');
     expect(receiptMeasureText('count', '瓶')).toBe('按瓶数');
     expect(receiptMeasureText('count', 'kg')).toBe('按件数');

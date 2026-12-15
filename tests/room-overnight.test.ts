@@ -8,6 +8,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import type { CheckoutPreview } from '../src/shared/checkout';
 import type { VisitDetail } from '../src/shared/frontdesk';
 import type { RoomCenterBoard, RoomCheckoutPreview } from '../src/shared/room-center';
@@ -189,8 +190,8 @@ describe('房态 F6 退房：免房费（已达过夜标准）', () => {
   });
 });
 
-describe('收银台：还没记上的房费（客人直接来结账）', () => {
-  it('没到拒绝；金额对不上拒绝；到了先记上再免，原样重提照认、再免一次拒绝；结账照应收减掉', async () => {
+test('收银台：还没记上的房费（客人直接来结账）', async ({ step }) => {
+  await step('没到拒绝；金额对不上拒绝；到了先记上再免，原样重提照认、再免一次拒绝；结账照应收减掉', async () => {
     await standard(1800);
     const b = await enter();
     expect((await register('F612', b.tagCode, tech['02']!)).status).toBe(200);
@@ -237,8 +238,7 @@ describe('收银台：还没记上的房费（客人直接来结账）', () => {
     await clean('F612');
     await checks();
   });
-
-  it('后台没设标准（0）：一律不能免', async () => {
+  await step('后台没设标准（0）：一律不能免', async () => {
     await standard(0);
     const c = await enter();
     expect((await register('F612', c.tagCode, tech['01']!)).status).toBe(200);
@@ -254,8 +254,8 @@ describe('收银台：还没记上的房费（客人直接来结账）', () => {
   });
 });
 
-describe('收银台：已经记在账上的房费那一行', () => {
-  it('不能赠送、打折、改价；到了标准能免、能恢复原价再免', async () => {
+test('收银台：已经记在账上的房费那一行', async ({ step }) => {
+  await step('不能赠送、打折、改价；到了标准能免、能恢复原价再免', async () => {
     await standard(1800);
     const d = await enter();
     expect((await register('F611', d.tagCode, tech['01']!)).status).toBe(200);
@@ -286,8 +286,7 @@ describe('收银台：已经记在账上的房费那一行', () => {
     await clean('F611');
     await checks();
   });
-
-  it('收银台免了以后客人又多待：退房补上的那一行照收；两行都没免时按合计一起免', async () => {
+  await step('收银台免了以后客人又多待：退房补上的那一行照收；两行都没免时按合计一起免', async () => {
     await standard(900);
     const e = await enter();
     expect((await register('F613', e.tagCode, tech['02']!)).status).toBe(200);

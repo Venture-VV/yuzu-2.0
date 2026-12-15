@@ -7,7 +7,8 @@
 // 算法的细处（价高的先、作废、24 小时档）在 tests/cashier-gifts.test.ts。全部是合成数据。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import type { CheckoutPreview, TicketType } from '../src/shared/checkout';
 import type { CountCardType } from '../src/shared/count-cards';
 import { frontdeskChecks } from '../src/server/modules/frontdesk/checks';
@@ -80,8 +81,8 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx?.close());
 
-describe('按摩礼遇', () => {
-  it('会员满 ¥3200 得两张：先减本牌（含餐票只减 ¥499、餐费照收），多的一张减同行；免票不减；结账记成门票的自动折扣，小票写原因；反结账撤下', async () => {
+test('按摩礼遇', async ({ step }) => {
+  await step('会员满 ¥3200 得两张：先减本牌（含餐票只减 ¥499、餐费照收），多的一张减同行；免票不减；结账记成门票的自动折扣，小票写原因；反结账撤下', async () => {
     const m = await createMember(ctx, '礼遇会员');
     const a = await enter({
       ticket: '含餐门票',
@@ -140,8 +141,7 @@ describe('按摩礼遇', () => {
     expect(await failed()).toEqual([]);
     expect((await preview(ids)).lineDiscountAmount).toBe(99_800);
   });
-
-  it('非会员每满 ¥1800：差一点的不减；按摩用了次卡就不送——没点「不用按摩礼遇」用次卡抵按摩整笔拒绝，点了照常用次卡；没票可减的不拦', async () => {
+  await step('非会员每满 ¥1800：差一点的不减；按摩用了次卡就不送——没点「不用按摩礼遇」用次卡抵按摩整笔拒绝，点了照常用次卡；没票可减的不拦', async () => {
     // 非会员按摩 ¥1,600：会员够一张，非会员不到 ¥1,800
     const near = await enter({
       ticket: '不含餐',
@@ -198,8 +198,7 @@ describe('按摩礼遇', () => {
     expect(paid.status, JSON.stringify(paid.body)).toBe(200);
     expect(await giftRows(paid.body.id)).toEqual([]);
   });
-
-  it('后台能关、能改门槛：关了不减；改成每满 ¥800 一张；门槛不对的保存不了', async () => {
+  await step('后台能关、能改门槛：关了不减；改成每满 ¥800 一张；门槛不对的保存不了', async () => {
     const v = await enter({ ticket: '不含餐', lines: [['全身按摩', 1]] });
     expect((await preview([v.id])).lineDiscountAmount).toBe(0);
     const rules = (await api(ctx.app, ctx.owner, 'GET', '/api/frontdesk/rules')).body;
@@ -217,8 +216,7 @@ describe('按摩礼遇', () => {
       await api(ctx.app, ctx.owner, 'PUT', '/api/frontdesk/rules', { massageGift: rules.massageGift });
     }
   });
-
-  it('裸票跟门票价走（店主 2026-12-13）：没选的自动取最便宜的不含餐票；按编码选了的跟那张票改价；选含餐票、12 小时票当 24 小时的保存不了', async () => {
+  await step('裸票跟门票价走（店主 2026-12-13）：没选的自动取最便宜的不含餐票；按编码选了的跟那张票改价；选含餐票、12 小时票当 24 小时的保存不了', async () => {
     // 升级前就有的票种在应用启动时补编码；测试库不走启动这一步，照样补一遍
     await backfillStoreLinkedCodes(ctx.sql);
     const rules = (await api(ctx.app, ctx.owner, 'GET', '/api/frontdesk/rules')).body.massageGift;

@@ -4,7 +4,8 @@
 // 下单不受语言影响：交的仍是中文选项，进厨房的备注是中文。全部是合成数据。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import { DEFAULT_EMENU_RULES, type EmenuAdmin, type EmenuMenu } from '../src/shared/emenu';
 import type { DishesBoard } from '../src/shared/dishes';
 import { createStaff } from '../src/server/modules/staff';
@@ -55,8 +56,8 @@ afterAll(async () => {
   await ctx?.close();
 });
 
-describe('平板的英文跟着菜品走（菜品理顺第 2 批）', () => {
-  it('卡只管名字与规格；英文各项在菜品的「图文」里存；长度与行数有上限', async () => {
+test('平板的英文跟着菜品走（菜品理顺第 2 批）', async ({ step }) => {
+  await step('卡只管名字与规格；英文各项在菜品的「图文」里存；长度与行数有上限', async () => {
     // 卡上不再存英文：请求里带了也不存，后台看到的是菜品上的（还没填，都是空的）
     let r = await api<EmenuAdmin>(ctx.app, ctx.owner, 'POST', '/api/admin/emenu/dishes', { name: '龙虾班尼迪蛋', nameEn: 'Not on the card', specs: [{ itemId: item['龙虾班尼迪蛋'] }] });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
@@ -130,8 +131,7 @@ describe('平板的英文跟着菜品走（菜品理顺第 2 批）', () => {
     });
     expect(tooLong.status).toBe(400);
   });
-
-  it('平板的菜单带出英文各项；没填的是空的（页面上显示中文）', async () => {
+  await step('平板的菜单带出英文各项；没填的是空的（页面上显示中文）', async () => {
     let r = await api<EmenuAdmin>(ctx.app, ctx.owner, 'POST', '/api/admin/emenu/categories', { name: '午餐', nameEn: 'LUNCH' });
     const c = r.body.categories.find((x) => x.name === '午餐')!;
     r = await api<EmenuAdmin>(ctx.app, ctx.owner, 'PUT', `/api/admin/emenu/categories/${c.id}/pages`, {
@@ -154,8 +154,8 @@ describe('平板的英文跟着菜品走（菜品理顺第 2 批）', () => {
   });
 });
 
-describe('设置：中英切换、选项的英文、动效', () => {
-  it('默认开着中英切换与动效；平板的菜单带出；能关', async () => {
+test('设置：中英切换、选项的英文、动效', async ({ step }) => {
+  await step('默认开着中英切换与动效；平板的菜单带出；能关', async () => {
     expect([DEFAULT_EMENU_RULES.langSwitch, DEFAULT_EMENU_RULES.motion, DEFAULT_EMENU_RULES.optionsEn]).toEqual([true, true, {}]);
     let m = await menu();
     expect([m.rules.langSwitch, m.rules.motion, m.rules.optionsEn]).toEqual([true, true, {}]);
@@ -165,8 +165,7 @@ describe('设置：中英切换、选项的英文、动效', () => {
     expect((await rules({ langSwitch: true, motion: true })).status).toBe(200);
     expect((await rules({ langSwitch: 'yes' })).status).toBe(400);
   });
-
-  it('选项的英文：只留现在还有的选项、填了字的；删掉选项时它的英文跟着去掉；太长拒绝', async () => {
+  await step('选项的英文：只留现在还有的选项、填了字的；删掉选项时它的英文跟着去掉；太长拒绝', async () => {
     let r = await rules({ optionsEn: { 不加香菜: ' No coriander ', 重辣: '', 没有这个选项: 'Nope' } });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     expect((r.body as EmenuAdmin).rules.optionsEn).toEqual({ 不加香菜: 'No coriander' });
@@ -177,8 +176,7 @@ describe('设置：中英切换、选项的英文、动效', () => {
     expect((await rules({ optionsEn: { 少辣: 'x'.repeat(25) } })).status).toBe(400);
     expect((await rules({ avoidOptions: DEFAULT_EMENU_RULES.avoidOptions, optionsEn: { 不加香菜: 'No coriander' } })).status).toBe(200);
   });
-
-  it('下单交的仍是中文选项：进厨房的备注是中文（页面切到英文只是显示）', async () => {
+  await step('下单交的仍是中文选项：进厨房的备注是中文（页面切到英文只是显示）', async () => {
     expect((await api(ctx.app, ctx.owner, 'POST', '/api/frontdesk/tags/batch', { prefix: 'A', from: 8001, to: 8003, width: 4, zone: 'male' })).status).toBe(200);
     const checkin = await api(ctx.app, ctx.clerk, 'POST', '/api/frontdesk/checkins', { clientKey: randomUUID(), guests: [{ tagCode: 'A8001', zone: 'male' }] });
     expect(checkin.status, JSON.stringify(checkin.body)).toBe(201);

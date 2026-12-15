@@ -4,6 +4,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { ROOM_COLORS } from '../src/shared/room-colors';
 import { FLOOR_MAP_LEGEND, FLOOR_MAP_STATES, spaceMatches, spaceStatus, type FloorMapData, type FloorMapSession, type FloorMapSpace } from '../src/shared/floormap';
 import type { RoomBoardRoom } from '../src/shared/rooms';
@@ -105,7 +106,7 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx.close());
 
-describe('状态口径（共用的纯函数）', () => {
+test('状态口径（共用的纯函数）', async ({ step }) => {
   const sp = (patch: Partial<FloorMapSpace> = {}): FloorMapSpace => ({
     id: 1,
     code: 'S301',
@@ -154,8 +155,7 @@ describe('状态口径（共用的纯函数）', () => {
     startedAt: status === 'serving' ? new Date().toISOString() : null,
     plannedEnd: null,
   });
-
-  it('客房照房态看板（停用、不可售也照看板）；没挂房间为未挂接；挂的房间停用、看板上没有为灰色', () => {
+  await step('客房照房态看板（停用、不可售也照看板）；没挂房间为未挂接；挂的房间停用、看板上没有为灰色', () => {
     const g = sp({ businessType: '客房', roomId: 9 });
     for (const s of ['vacant', 'occupied', 'dirty', 'maintenance'] as const) expect(spaceStatus(g, room(s), []).state).toBe(s);
     expect(spaceStatus({ ...g, sellable: false }, room('occupied'), []).state).toBe('occupied');
@@ -163,8 +163,7 @@ describe('状态口径（共用的纯函数）', () => {
     expect(spaceStatus(g, undefined, []).state).toBe('off');
     expect(spaceStatus({ ...g, roomId: null, active: false }, undefined, []).state).toBe('off');
   });
-
-  it('技师房：服务中优先、其次待上钟、没有钟单为空闲；占用写「钟单数/容量」；停用、不可售没人用为灰色，有钟单照样显示', () => {
+  await step('技师房：服务中优先、其次待上钟、没有钟单为空闲；占用写「钟单数/容量」；停用、不可售没人用为灰色，有钟单照样显示', () => {
     expect(spaceStatus(sp(), undefined, []).state).toBe('vacant');
     expect(spaceStatus(sp(), undefined, []).occupancy).toBeNull();
     const w = spaceStatus(sp(), undefined, [session('waiting'), session('waiting', 2)]);
@@ -175,8 +174,7 @@ describe('状态口径（共用的纯函数）', () => {
     expect(spaceStatus(sp({ sellable: false }), undefined, []).state).toBe('off');
     expect(spaceStatus(sp({ active: false }), undefined, [session('serving')]).state).toBe('serving');
   });
-
-  it('其他业态只显示业态；颜色表每个状态都有；在用的几样（在住、使用中、服务中）同一个在用色，其余互不相同；搜索编码、显示名、别名不分大小写', () => {
+  await step('其他业态只显示业态；颜色表每个状态都有；在用的几样（在住、使用中、服务中）同一个在用色，其余互不相同；搜索编码、显示名、别名不分大小写', () => {
     expect(spaceStatus(sp({ businessType: '派对房' }), undefined, []).state).toBe('other');
     expect(spaceStatus(sp({ businessType: '自定业态' }), undefined, []).kind).toBe('other');
     expect(Object.keys(FLOOR_MAP_LEGEND).sort()).toEqual([...FLOOR_MAP_STATES].sort());
@@ -197,8 +195,8 @@ describe('状态口径（共用的纯函数）', () => {
   });
 });
 
-describe('派钟选房间', () => {
-  it('可选的房间：在用、可售的技师服务类空间，带占用；没有钟房权限的看不了', async () => {
+test('派钟选房间', async ({ step }) => {
+  await step('可选的房间：在用、可售的技师服务类空间，带占用；没有钟房权限的看不了', async () => {
     const r = await api(ctx.app, ctx.clerk, 'GET', '/api/clockroom/spaces');
     expect(r.status).toBe(200);
     expect((r.body as { code: string; serving: number; waiting: number }[]).map((s) => [s.code, s.serving, s.waiting])).toEqual([
@@ -208,8 +206,7 @@ describe('派钟选房间', () => {
     ]);
     expect((await api(ctx.app, manager, 'GET', '/api/clockroom/spaces')).status).toBe(403);
   });
-
-  it('派钟带房间：钟单记下房间，钟房看板、平面图、钟房日志都看得到；不是技师房、停用、不可售、不存在的拒绝', async () => {
+  await step('派钟带房间：钟单记下房间，钟房看板、平面图、钟房日志都看得到；不是技师房、停用、不可售、不存在的拒绝', async () => {
     const a = await enter();
     const s301 = await space('S301');
     const r = await dispatch({ visitId: a.visitId, technicianId: tech['01'], spaceId: s301.id });
@@ -233,8 +230,7 @@ describe('派钟选房间', () => {
     // 被拒绝的派钟没有挂账、没有钟单
     expect((await sessions()).filter((x) => x.visitId === b.visitId)).toEqual([]);
   });
-
-  it('同一个操作编号原样重发照常返回、不重复派；换了房间重发拒绝；不带房间与升级前一样', async () => {
+  await step('同一个操作编号原样重发照常返回、不重复派；换了房间重发拒绝；不带房间与升级前一样', async () => {
     const c = await enter();
     const key = randomUUID();
     const s302 = await space('S302');
@@ -250,8 +246,8 @@ describe('派钟选房间', () => {
   });
 });
 
-describe('换房间', () => {
-  it('补选、换、清掉房间都记钟房日志、版本号加 1；版本号对不上拒绝；已经是这间照常返回；只能换到技师房', async () => {
+test('换房间', async ({ step }) => {
+  await step('补选、换、清掉房间都记钟房日志、版本号加 1；版本号对不上拒绝；已经是这间照常返回；只能换到技师房', async () => {
     const d = (await sessions()).find((x) => x.techNo === '03')!;
     expect([d.space, d.spaceVersion]).toEqual([null, 0]);
     const s302 = await space('S302');
@@ -270,8 +266,7 @@ describe('换房间', () => {
     expect(events.filter((e) => e.kind === 'room').map((e) => e.text)).toEqual(['清掉房间 S302 · 合成SPA 2人间', '房间 F312 · 合成足浴 4人间 → S302 · 合成SPA 2人间', '选房间 F312 · 合成足浴 4人间']);
     expect((await api(ctx.app, manager, 'POST', `/api/clockroom/sessions/${d.id}/space`, { spaceId: f312.id, expectedVersion: 3 })).status).toBe(403);
   });
-
-  it('超时后迟到的旧请求：中间换过又换回原来的房间（A → C → A），旧请求照样被拒绝，不盖掉后来的修改', async () => {
+  await step('超时后迟到的旧请求：中间换过又换回原来的房间（A → C → A），旧请求照样被拒绝，不盖掉后来的修改', async () => {
     const d = (await sessions()).find((x) => x.techNo === '03')!;
     const s302 = await space('S302');
     const f312 = await space('F312');
@@ -290,8 +285,8 @@ describe('换房间', () => {
   });
 });
 
-describe('空间台账与钟单', () => {
-  it('房间里还有没结束的钟单：不能停用、不能改成非技师服务的业态；改成别的技师服务业态可以；客人结账离店后可以停用', async () => {
+test('空间台账与钟单', async ({ step }) => {
+  await step('房间里还有没结束的钟单：不能停用、不能改成非技师服务的业态；改成别的技师服务业态可以；客人结账离店后可以停用', async () => {
     expect((await editSpace('S301', { active: false })).body.error.code).toBe('SPACE_HAS_SESSIONS');
     expect((await editSpace('S301', { businessType: '娱乐室' })).body.error.code).toBe('SPACE_HAS_SESSIONS');
     expect((await editSpace('S301', { businessType: '按摩' })).status).toBe(200);
@@ -306,8 +301,7 @@ describe('空间台账与钟单', () => {
     expect((await editSpace('S301', { active: true })).status).toBe(200);
     await allChecksOk();
   });
-
-  it('自检：没结束的钟单记的房间停用了（绕过接口改库）会报出来', async () => {
+  await step('自检：没结束的钟单记的房间停用了（绕过接口改库）会报出来', async () => {
     const f312 = await space('F312');
     await ctx.sql`UPDATE spaces SET active = false WHERE id = ${f312.id}`;
     const bad = (await spaceChecks(ctx.sql)).find((c) => c.label === '钟单记的房间是在用的技师服务类空间')!;

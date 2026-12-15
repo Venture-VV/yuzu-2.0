@@ -6,7 +6,8 @@
 //   · 应用总开关默认值与归一化（normalizeCsReviewSettings）；
 //   · 「结果待确认」csOpLabel 兼容多部门 deptKeys 与旧单部门 deptKey。
 
-import { describe, expect, it } from 'vitest';
+import { expect } from 'vitest';
+import { test } from './steps';
 import { ADMIN_GROUPS, ADMIN_SECTIONS, ADMIN_STANDALONE_SECTIONS, adminSectionOfPath, boardOfSection, visibleAdminSections } from '../src/shared/admin';
 import { CS_MAX_DEPTS, CS_MAX_OWNER, CS_MAX_OWNERS, DEFAULT_CS_REVIEW_SETTINGS, normalizeCsReviewSettings } from '../src/shared/cs-reviews';
 import { ALL_PERMISSIONS, PERMISSIONS, permissionsOf, type Permission } from '../src/shared/permissions';
@@ -15,8 +16,8 @@ import { csOpLabel } from '../src/client/features/cs-reviews/csApi';
 
 const canOf = (perms: readonly Permission[]) => (p: Permission) => perms.includes(p);
 
-describe('差评公示 WCP 权限边界与收敛（KF22）', () => {
-  it('csReview.manage 默认只给店主、店总、总经办、大客户部负责人与员工（及超级管理员）', () => {
+test('差评公示 WCP 权限边界与收敛（KF22）', async ({ step }) => {
+  await step('csReview.manage 默认只给店主、店总、总经办、大客户部负责人与员工（及超级管理员）', () => {
     expect(PERMISSIONS['csReview.manage'].roles).toEqual(['owner', 'store_manager']);
     const allowedNonSuper = POSITIONS.filter((p) => !hasAllPermissions(p.key) && positionDefaults(p.key, ALL_PERMISSIONS).includes('csReview.manage'))
       .map((p) => p.key)
@@ -34,8 +35,7 @@ describe('差评公示 WCP 权限边界与收敛（KF22）', () => {
     expect(positionDefaults('cs.staff', ALL_PERMISSIONS)).not.toContain('csReview.manage');
     expect(positionDefaults('front.lead', ALL_PERMISSIONS)).not.toContain('csReview.manage');
   });
-
-  it('WCP 应用工作台注册与隔离：大客户部员工可见应用工作台与差评公示，普通员工进不了应用工作台', () => {
+  await step('WCP 应用工作台注册与隔离：大客户部员工可见应用工作台与差评公示，普通员工进不了应用工作台', () => {
     expect(ADMIN_SECTIONS.csReviews).toEqual({
       path: '/admin/cs-reviews',
       label: '差评公示',
@@ -59,8 +59,8 @@ describe('差评公示 WCP 权限边界与收敛（KF22）', () => {
   });
 });
 
-describe('差评公示应用开关与常量（KF20、KF21、KF23）', () => {
-  it('应用开关默认开启并安全归一化', () => {
+test('差评公示应用开关与常量（KF20、KF21、KF23）', async ({ step }) => {
+  await step('应用开关默认开启并安全归一化', () => {
     expect(DEFAULT_CS_REVIEW_SETTINGS).toEqual({ enabled: true });
     expect(normalizeCsReviewSettings(undefined)).toEqual({ enabled: true });
     expect(normalizeCsReviewSettings(null)).toEqual({ enabled: true });
@@ -70,8 +70,7 @@ describe('差评公示应用开关与常量（KF20、KF21、KF23）', () => {
     expect(CS_MAX_DEPTS).toBeGreaterThanOrEqual(10);
     expect(CS_MAX_OWNERS).toBeGreaterThanOrEqual(10);
   });
-
-  it('csOpLabel 支持多部门 deptKeys 与旧单部门 deptKey', () => {
+  await step('csOpLabel 支持多部门 deptKeys 与旧单部门 deptKey', () => {
     const key = '11111111-1111-4111-8111-111111111111';
     expect(
       csOpLabel({

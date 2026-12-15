@@ -10,6 +10,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import type { FrontdeskBoard, VisitDetail } from '../src/shared/frontdesk';
 import { backfillText } from '../src/shared/backfill';
 import { crowdAdvice, DEFAULT_GUEST_RULES, highRiskOf, type ComplaintLedger, type GuestNotes, type RiskAlertRow } from '../src/shared/frontdesk-v8223';
@@ -55,8 +56,8 @@ afterAll(async () => {
   await ctx?.close();
 });
 
-describe('客人类别（第 1 条）', () => {
-  it('发牌时选类别，手牌板与客人卡带出；不选是「普通」；不在清单里的拒绝', async () => {
+test('客人类别（第 1 条）', async ({ step }) => {
+  await step('发牌时选类别，手牌板与客人卡带出；不选是「普通」；不在清单里的拒绝', async () => {
     expect(DEFAULT_GUEST_RULES.categories).toEqual(['普通', '港客', '外宾', '儿童']);
     const [hk, plain] = await enter([{ category: '港客' }, {}]);
     expect((await boardVisit(hk!.tagCode)).guestCategory).toBe('港客');
@@ -66,8 +67,7 @@ describe('客人类别（第 1 条）', () => {
     expect(bad.status).toBe(422);
     expect(bad.body.error.code).toBe('GUEST_CATEGORY');
   });
-
-  it('发牌后能改类别（经办记录、审计留痕）；后台加的类别能用', async () => {
+  await step('发牌后能改类别（经办记录、审计留痕）；后台加的类别能用', async () => {
     const [v] = await enter([{}]);
     const r = await api<VisitDetail>(ctx.app, ctx.clerk, 'POST', `/api/frontdesk/visits/${v!.id}/category`, { category: '外宾' });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
@@ -83,8 +83,7 @@ describe('客人类别（第 1 条）', () => {
     expect((await api(ctx.app, ctx.clerk, 'POST', `/api/frontdesk/visits/${v!.id}/category`, { category: 'VIP团客' })).status).toBe(200);
     expect((await api(ctx.app, ctx.owner, 'PUT', '/api/frontdesk/guest-rules', { categories: ['普通', '普通'] })).status).toBe(400);
   });
-
-  it('发牌时写的预约技师记成单人备注；同一个编号重提不多记一条', async () => {
+  await step('发牌时写的预约技师记成单人备注；同一个编号重提不多记一条', async () => {
     const key = randomUUID();
     const code = nextTag();
     const body = { clientKey: key, guests: [{ tagCode: code, zone: 'male', bookedTechnician: '12 号小林' }] };
@@ -133,8 +132,8 @@ describe('偏好备注全店可见（第 2 条）', () => {
   });
 });
 
-describe('客诉台账（第 3 条）', () => {
-  it('按营业日、状态列出，标已处理只能一次；店员看不到台账', async () => {
+test('客诉台账（第 3 条）', async ({ step }) => {
+  await step('按营业日、状态列出，标已处理只能一次；店员看不到台账', async () => {
     const [v] = await enter([{}]);
     const r = await api<VisitDetail>(ctx.app, ctx.clerk, 'POST', `/api/frontdesk/visits/${v!.id}/remarks`, { clientKey: randomUUID(), scope: 'single', tag: '客诉', note: '水温太低' });
     const remarkId = r.body.remarks[0]!.id;
@@ -152,8 +151,7 @@ describe('客诉台账（第 3 条）', () => {
     expect((await api<ComplaintLedger>(ctx.app, duty, 'GET', url('resolved'))).body.rows.find((x) => x.remarkId === remarkId)!.resolved).toMatchObject({ note: '已调高水温并致歉', byName: '值班乙' });
     await expect(ctx.sql`DELETE FROM visit_remark_resolutions`).rejects.toThrow();
   });
-
-  it('8.3.47（诉9）：撤下了的不能标已处理；正在撤的那一笔提交以后才轮到标，照样拦下', async () => {
+  await step('8.3.47（诉9）：撤下了的不能标已处理；正在撤的那一笔提交以后才轮到标，照样拦下', async () => {
     const [v] = await enter([{}]);
     const add = async (note: string) =>
       (await api<VisitDetail>(ctx.app, ctx.clerk, 'POST', `/api/frontdesk/visits/${v!.id}/remarks`, { clientKey: randomUUID(), scope: 'single', tag: '客诉', note })).body.remarks.find(
@@ -294,9 +292,9 @@ describe('同行快捷移出（第 8 条）', () => {
   });
 });
 
-describe('全店补单（第 9 条）', () => {
+test('全店补单（第 9 条）', async ({ step }) => {
   const at = () => new Date(Date.now() - 30 * 60_000).toISOString();
-  it('有「补单」权限的人按实际时间、出单员补菜品：不打厨房单、明细标「补单 · 出单员」；店员没有权限', async () => {
+  await step('有「补单」权限的人按实际时间、出单员补菜品：不打厨房单、明细标「补单 · 出单员」；店员没有权限', async () => {
     // 两小时前进店的客人，补半小时前的一道菜
     const r0 = await checkin(
       { sql: ctx.sql, config: ctx.config },
@@ -328,8 +326,7 @@ describe('全店补单（第 9 条）', () => {
     // 作废照常写原因
     expect((await api(ctx.app, duty, 'POST', `/api/frontdesk/lines/${line.id}/void`, { reason: '补错了' })).status).toBeLessThan(300);
   });
-
-  it('接待、结账不能带补单（只认补录纸质单）', async () => {
+  await step('接待、结账不能带补单（只认补录纸质单）', async () => {
     const r = await api(ctx.app, duty, 'POST', '/api/frontdesk/checkins', {
       clientKey: randomUUID(),
       guests: [{ tagCode: nextTag(), zone: 'male' }],

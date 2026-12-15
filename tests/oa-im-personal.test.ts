@@ -4,7 +4,8 @@
 //   · 删除一条消息只删自己看到的；引用回复（同一会话、被引用的撤回了写「原消息已撤回」、别的会话的不能引用）；会话里查找；
 //   · 头像：换、在职同事都看得到、出现在通讯录与聊天里、恢复成姓名头像、记审计；个人资料只读。
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import type { OaAttachment } from '../src/shared/oa';
 import type { Directory } from '../src/shared/oa-directory';
 import type { ImConversationDetail, ImConversationList, ImMessagePage, ImPrefs, ImSent, ImSync } from '../src/shared/oa-im';
@@ -54,12 +55,12 @@ afterAll(async () => {
   await ctx.close();
 });
 
-describe('WCP 聊天与个人资料（CH1–CH7）', () => {
+test('WCP 聊天与个人资料（CH1–CH7）', async ({ step }) => {
   let ab: number;
   let ac: number;
   let group: number;
 
-  it('置顶排前、免打扰不算未读总数也不发新消息提醒（@ 照旧提醒）；只对自己', async () => {
+  await step('置顶排前、免打扰不算未读总数也不发新消息提醒（@ 照旧提醒）；只对自己', async () => {
     ab = await direct(emp.a!, emp.b!);
     ac = await direct(emp.a!, emp.c!);
     await say(emp.b!, ab, { body: 'b 的第一句' });
@@ -99,8 +100,7 @@ describe('WCP 聊天与个人资料（CH1–CH7）', () => {
     const d = (await api<ImConversationDetail>(ctx.app, emp.a!.cookie, 'GET', `/api/oa/im/conversations/${group}`)).body;
     expect(d).toMatchObject({ pinned: false, muted: true });
   });
-
-  it('删除聊天：从我的列表拿掉、以前的消息不显示、算已读；来了新消息重新出现（只显示以后的）；对方不受影响', async () => {
+  await step('删除聊天：从我的列表拿掉、以前的消息不显示、算已读；来了新消息重新出现（只显示以后的）；对方不受影响', async () => {
     const r = await clearChat(emp.a!, ab, 'hide');
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     expect((await list(emp.a!)).items.some((x) => x.id === ab)).toBe(false);
@@ -126,8 +126,7 @@ describe('WCP 聊天与个人资料（CH1–CH7）', () => {
     // 没说清到哪一条的不收
     expect(code(await api(ctx.app, emp.a!.cookie, 'POST', `/api/oa/im/conversations/${ab}/hide`, {}))).toBe('BAD_REQUEST');
   });
-
-  it('清空聊天记录：以前的消息对我不显示，会话还在列表里', async () => {
+  await step('清空聊天记录：以前的消息对我不显示，会话还在列表里', async () => {
     await say(emp.b!, ab, { body: '清空前' });
     const at = await lastOf(ab);
     await clearChat(emp.a!, ab, 'clear', at);
@@ -146,8 +145,7 @@ describe('WCP 聊天与个人资料（CH1–CH7）', () => {
     expect((await history(emp.a!, ab)).messages.map((m) => m.id)).toEqual([after.id]);
     await clearChat(emp.a!, ab, 'clear');
   });
-
-  it('删除一条消息只删自己看到的；引用回复（撤回了写「原消息已撤回」、别的会话的不能引用）；会话里查找', async () => {
+  await step('删除一条消息只删自己看到的；引用回复（撤回了写「原消息已撤回」、别的会话的不能引用）；会话里查找', async () => {
     const m1 = await say(emp.b!, ab, { body: '要引用的这一句' });
     const m2 = await say(emp.b!, ab, { body: '要删的这一句' });
     expect((await api(ctx.app, emp.a!.cookie, 'POST', `/api/oa/im/messages/${m2.id}/hide`, {})).status).toBe(200);
@@ -173,8 +171,7 @@ describe('WCP 聊天与个人资料（CH1–CH7）', () => {
     expect((await history(emp.a!, ab, '引用')).messages.map((m) => m.id)).toEqual([m1.id]);
     expect((await history(emp.a!, ab, '要删的')).messages).toEqual([]);
   });
-
-  it('头像：换、同事都看得到、通讯录与聊天里带上、恢复成姓名头像、记审计；个人资料只读', async () => {
+  await step('头像：换、同事都看得到、通讯录与聊天里带上、恢复成姓名头像、记审计；个人资料只读', async () => {
     const pic = await upload(emp.b!);
     const set = await api<AvatarResult>(ctx.app, emp.b!.cookie, 'PUT', '/api/oa/me/avatar', { imageId: pic.id });
     expect(set.status, JSON.stringify(set.body)).toBe(200);

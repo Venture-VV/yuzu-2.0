@@ -5,7 +5,8 @@
 //   · 入账：收款「会员折扣」写明同行的手牌、适用明细只记那几位同行的，部门快照照此分摊；停用的会员不享；自检照常全过。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import { discountOff, type Benefit, type BenefitCatalog } from '../src/shared/benefits';
 import type { CheckoutPreview } from '../src/shared/checkout';
 import type { MemberGradeInfo, MembershipRules } from '../src/shared/membership';
@@ -106,8 +107,8 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx?.close());
 
-describe('同行优惠（QY-041）', () => {
-  it('导入时预填同行的门票、L3 带 1 位、L6 起 2 位，不填折扣：发布不了；填了折扣能发布', async () => {
+test('同行优惠（QY-041）', async ({ step }) => {
+  await step('导入时预填同行的门票、L3 带 1 位、L6 起 2 位，不填折扣：发布不了；填了折扣能发布', async () => {
     const q = await byCode('QY-041');
     expect(q).toMatchObject({ category: 'discount', status: 'draft', discountTarget: 'companion_ticket', companionCount: 1, companionCounts: [{ grade: 6, tier: 0, quantity: 2 }], quantity: null });
     const no = await setStatus('QY-041', 'published');
@@ -123,8 +124,7 @@ describe('同行优惠（QY-041）', () => {
     const other = await byCode('QY-011');
     expect(other.companionCount).toBeNull();
   });
-
-  it('L3 会员带 1 位同行：打门票 8 折，挑手牌号在前的一位（一样多时）；会员客人不算同行', async () => {
+  await step('L3 会员带 1 位同行：打门票 8 折，挑手牌号在前的一位（一样多时）；会员客人不算同行', async () => {
     const m = await member('同行会员', 3);
     const other = await member('另一位会员', 0);
     const [a, b, c, d] = await enterGroup([m, null, null, other]);
@@ -162,8 +162,7 @@ describe('同行优惠（QY-041）', () => {
     }
     for (const x of await benefitChecks(ctx.sql)) if (!x.label.includes('自动发放')) expect(x.ok, `${x.label}：${x.detail}`).toBe(true);
   });
-
-  it('L6 会员带 2 位；只有自己没有同行时不列；停用的会员不享', async () => {
+  await step('L6 会员带 2 位；只有自己没有同行时不列；停用的会员不享', async () => {
     const m = await member('山海会员', 6);
     const [a, b, c, d] = await enterGroup([m, null, null, null]);
     const p = await preview([a!.visitId, b!.visitId, c!.visitId, d!.visitId]);
@@ -177,8 +176,7 @@ describe('同行优惠（QY-041）', () => {
     await ctx.sql`UPDATE members SET status = 'frozen' WHERE id = ${m}`;
     expect((await preview([a!.visitId, b!.visitId])).memberDiscounts).toEqual([]);
   });
-
-  it('与本人的折扣比：用省得多的那一种（一单一种）', async () => {
+  await step('与本人的折扣比：用省得多的那一种（一单一种）', async () => {
     // 再加一项本人门票 9 折（QY-011 改成门票、L3 起）：本人一张门票省 10%，同行优惠一位省 20%——同行优惠省得多
     expect((await editRaw('QY-011', { discountTarget: 'ticket', quantity: 90, tierQuantities: [] })).status).toBe(200);
     expect((await setStatus('QY-011', 'published')).status).toBe(200);

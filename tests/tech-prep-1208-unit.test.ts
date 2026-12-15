@@ -2,6 +2,7 @@
 // 分类的数字快捷键（设过的按设的、没设过的按先后）、「/数字」筛项目、正式表的整理（名称对照、分类、缺的待补）。
 
 import { describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { DEFAULT_CLOCKROOM_RULES, prepMinutesFor, prepText } from '../src/shared/clockroom';
 import { categoryHotkeyMap, itemCategoryTabs, itemDurationText, itemsByHotkey } from '../src/shared/catalog';
 import { officialNameKey, TANGQI_CATEGORIES, TANGQI_ITEMS } from '../src/shared/tangqi-items';
@@ -63,29 +64,30 @@ describe('分类的数字快捷键（TK14、TK19）', () => {
   ];
   const tabs = itemCategoryTabs(items);
 
-  it('没设过的按分类先后 1–9；设过的按设的，没列的分类没有键', () => {
-    const auto = categoryHotkeyMap(tabs, {});
-    expect(tabs.map((t) => auto.get(t.key))).toEqual(['1', '2', '3']);
-    expect(categoryHotkeyMap(tabs, null).size).toBe(3);
-    const set = categoryHotkeyMap(tabs, { 助浴: '1', SPA身体: '5' });
-    expect(set.get('item:助浴')).toBe('1');
-    expect(set.get('item:SPA身体')).toBe('5');
-    expect(set.has('item:足疗采耳')).toBe(false);
-  });
-
-  it('「/数字」（全角也行）只列那一类；没有这个键的列空；别的输入不当快捷键', () => {
-    expect(itemsByHotkey('/1', items, {})!.items.map((i) => i.name)).toEqual(['瑞典', '泰式']);
-    expect(itemsByHotkey('／ 3', items, {})).toEqual({ name: '助浴', items: [items[2]] });
-    expect(itemsByHotkey('/5', items, { SPA身体: '5' })!.name).toBe('SPA身体');
-    expect(itemsByHotkey('/9', items, {})).toEqual({ name: null, items: [] });
-    expect(itemsByHotkey('1', items, {})).toBeNull();
-    expect(itemsByHotkey('/0', items, {})).toBeNull();
-    expect(itemsByHotkey('/12', items, {})).toBeNull();
+  test('默认编号与全角输入', async ({ step }) => {
+    await step('没设过的按分类先后 1–9；设过的按设的，没列的分类没有键', () => {
+      const auto = categoryHotkeyMap(tabs, {});
+      expect(tabs.map((t) => auto.get(t.key))).toEqual(['1', '2', '3']);
+      expect(categoryHotkeyMap(tabs, null).size).toBe(3);
+      const set = categoryHotkeyMap(tabs, { 助浴: '1', SPA身体: '5' });
+      expect(set.get('item:助浴')).toBe('1');
+      expect(set.get('item:SPA身体')).toBe('5');
+      expect(set.has('item:足疗采耳')).toBe(false);
+    });
+    await step('「/数字」（全角也行）只列那一类；没有这个键的列空；别的输入不当快捷键', () => {
+      expect(itemsByHotkey('/1', items, {})!.items.map((i) => i.name)).toEqual(['瑞典', '泰式']);
+      expect(itemsByHotkey('／ 3', items, {})).toEqual({ name: '助浴', items: [items[2]] });
+      expect(itemsByHotkey('/5', items, { SPA身体: '5' })!.name).toBe('SPA身体');
+      expect(itemsByHotkey('/9', items, {})).toEqual({ name: null, items: [] });
+      expect(itemsByHotkey('1', items, {})).toBeNull();
+      expect(itemsByHotkey('/0', items, {})).toBeNull();
+      expect(itemsByHotkey('/12', items, {})).toBeNull();
+    });
   });
 });
 
-describe('正式表（TK15、TK16）', () => {
-  it('名称不重复（不管空格与全角半角括号）；分类都在九类里；时长与钟型对得上（≤ 70 单钟，80、90 双钟）', () => {
+test('正式表（TK15、TK16）', async ({ step }) => {
+  await step('名称不重复（不管空格与全角半角括号）；分类都在九类里；时长与钟型对得上（≤ 70 单钟，80、90 双钟）', () => {
     const keys = TANGQI_ITEMS.map((o) => officialNameKey(o.name));
     expect(new Set(keys).size).toBe(keys.length);
     for (const o of TANGQI_ITEMS) {
@@ -95,8 +97,7 @@ describe('正式表（TK15、TK16）', () => {
     }
     expect(officialNameKey('瑞典式 深度舒压SPA（单）')).toBe(officialNameKey('瑞典式深度舒压SPA(单)'));
   });
-
-  it('缺时长与价格的标待补；「古法艾灸」按中医', () => {
+  await step('缺时长与价格的标待补；「古法艾灸」按中医', () => {
     const yisuo = TANGQI_ITEMS.find((o) => o.name.includes('伊索清颜修面护理'))!;
     expect(yisuo).toMatchObject({ minutes: null, professional: null });
     expect(yisuo.note).not.toBe('');

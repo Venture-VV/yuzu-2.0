@@ -2,6 +2,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { DEFAULT_PURCHASE_RULES, PURCHASE_CHANNELS } from '../src/shared/purchasing';
 import { todayIn } from '../src/server/modules/inventory/common';
 import { createStaff } from '../src/server/modules/staff';
@@ -69,8 +70,8 @@ beforeAll(async () => {
 }, 120_000);
 afterAll(async () => ctx.close());
 
-describe('① 采购途径（E1）', () => {
-  it('规则：途径固定三类（网购、自采、供应商），改不了、加不了；其余规则只改提交的字段；没有「维护采购规则」的不能改（8.0.1，CG01、CG08）', async () => {
+test('① 采购途径（E1）', async ({ step }) => {
+  await step('规则：途径固定三类（网购、自采、供应商），改不了、加不了；其余规则只改提交的字段；没有「维护采购规则」的不能改（8.0.1，CG01、CG08）', async () => {
     // 提需核库（8.1.10）在用例基线里关着（tests/helpers.ts），别的都是默认
     const baseline = { ...DEFAULT_PURCHASE_RULES, stockCheckEnabled: false };
     expect(await rules()).toEqual(baseline);
@@ -102,8 +103,7 @@ describe('① 采购途径（E1）', () => {
     expect((await saveRules(boss, baseline)).status).toBe(200);
     expect(await rules()).toEqual(baseline);
   });
-
-  it('供应商的默认途径带进新建的采购单；明确选了要写说明的途径必须写；修改不传保持原样', async () => {
+  await step('供应商的默认途径带进新建的采购单；明确选了要写说明的途径必须写；修改不传保持原样', async () => {
     const s = await supplier('S002');
     const mat = await material('M016');
     expect((await api(ctx.app, buyer, 'PUT', `/api/inventory/suppliers/${s.id}`, { code: s.code, name: s.name, defaultChannel: 'wholesale' })).body.error.code).toBe('CHANNEL_INVALID');
@@ -145,8 +145,7 @@ describe('① 采购途径（E1）', () => {
     const list = (await api(ctx.app, buyer, 'GET', `/api/purchase-orders?q=${po.docNo}`)).body;
     expect(list[0].channel).toMatchObject({ key: 'self', label: '自采（现采/零采）' });
   });
-
-  it('报销：按次报销记选的途径；按采购单报销照采购单；台账、下单物料、报销与台账导出都带途径', async () => {
+  await step('报销：按次报销记选的途径；按采购单报销照采购单；台账、下单物料、报销与台账导出都带途径', async () => {
     expect((await claim({ channel: 'self' })).body.error.code).toBe('CHANNEL_NOTE_REQUIRED');
     const adhoc = await claim({ channel: 'self', channelNote: '楼下便利店' });
     expect(adhoc.status).toBe(201);
@@ -504,8 +503,8 @@ describe('④ 补货建议（E4）', () => {
   });
 });
 
-describe('⑤ 询价比价与定标（E5–E8）', () => {
-  it('询价门槛：默认 ¥1,000（8.0.17，店主 2026-11-13）——合计达到门槛的采购单直接提交被拒，可以存草稿；刚好等于门槛也算；门槛设 0 不要求', async () => {
+test('⑤ 询价比价与定标（E5–E8）', async ({ step }) => {
+  await step('询价门槛：默认 ¥1,000（8.0.17，店主 2026-11-13）——合计达到门槛的采购单直接提交被拒，可以存草稿；刚好等于门槛也算；门槛设 0 不要求', async () => {
     expect(DEFAULT_PURCHASE_RULES.quoteThresholdCents).toBe(100_000);
     const s1 = await supplier('S001');
     const mat = await material('M016');
@@ -526,8 +525,7 @@ describe('⑤ 询价比价与定标（E5–E8）', () => {
     expect((await api(ctx.app, buyer, 'POST', `/api/purchase-orders/${draft.id}/submit`, {})).body.status).toBe('submitted');
     expect((await saveRules(boss, { ...DEFAULT_PURCHASE_RULES, stockCheckEnabled: false })).status).toBe(200);
   });
-
-  it('询价 → 两家报价比价 → 定标 → 转采购单 → 提交过门槛；单一来源要负责人；价格曲线带成交价与报价', async () => {
+  await step('询价 → 两家报价比价 → 定标 → 转采购单 → 提交过门槛；单一来源要负责人；价格曲线带成交价与报价', async () => {
     const s1 = await supplier('S001');
     const s2 = await supplier('S002');
     const s3 = await supplier('S003');

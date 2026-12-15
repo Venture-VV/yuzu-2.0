@@ -1,7 +1,8 @@
 // 多门店的各块（8.0.22，docs/MULTISTORE_V8022.md 第 5、7、11 节）：设备、客房、技师、桌台按店分开（同号各一份，
 // 别家店的与不存在一样）；看板按店看、店主可以合并看；同一位会员两家店都能用储值，门店之间的储值结算表对得上。
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import { api, createMember, login, rechargeBody, setup, type TestContext } from './helpers';
 
 let ctx: TestContext;
@@ -31,8 +32,8 @@ beforeAll(async () => {
 }, 90_000);
 afterAll(async () => ctx.close());
 
-describe('多门店的各块', () => {
-  it('设备：两家店可以有同样编号的设备，清单只看自己店的，改不到别家店的', async () => {
+test('多门店的各块', async ({ step }) => {
+  await step('设备：两家店可以有同样编号的设备，清单只看自己店的，改不到别家店的', async () => {
     const body = (code: string) => ({ clientKey: randomUUID(), code, name: '收银小票机', kind: 'printer', area: '收银', connection: 'network', host: '127.0.0.1', port: 9100 });
     const hq = await api(ctx.app, ctx.owner, 'POST', '/api/devices', body('PRN-SY-01'));
     expect(hq.status, JSON.stringify(hq.body)).toBe(200);
@@ -48,8 +49,7 @@ describe('多门店的各块', () => {
     const edit = await api(ctx.app, ftDesk, 'PUT', `/api/devices/${hq.body.id}`, { ...fields, expectedVersion: hq.body.version });
     expect(edit.status).toBe(404);
   });
-
-  it('客房、技师、桌台：同名同号各店一份，清单只看自己店的', async () => {
+  await step('客房、技师、桌台：同名同号各店一份，清单只看自己店的', async () => {
     // 客房开关、餐饮开关是按店的设置：福田店自己打开
     await api(ctx.app, ftDesk, 'PUT', '/api/admin/rooms/rules', { enabled: true });
     for (const cookie of [ctx.owner, ftDesk]) {
@@ -86,8 +86,7 @@ describe('多门店的各块', () => {
     const hqType = (await api(ctx.app, ctx.owner, 'GET', '/api/admin/rooms')).body.types[0];
     expect((await api(ctx.app, ftDesk, 'PUT', `/api/admin/rooms/types/${hqType.id}`, { name: '本店的房型', kind: 'daily', price: 1 })).status).toBe(404);
   });
-
-  it('储值全公司通用：本店充值、福田店用储值结账；看板按店看与合并看；门店之间的储值结算表', async () => {
+  await step('储值全公司通用：本店充值、福田店用储值结账；看板按店看与合并看；门店之间的储值结算表', async () => {
     const m = await createMember(ctx, '跨店会员');
     expect((await api(ctx.app, ctx.clerk, 'POST', '/api/recharges', rechargeBody(m.id, 100000))).status).toBeLessThan(300);
     // 两家店都开班
@@ -129,8 +128,7 @@ describe('多门店的各块', () => {
     expect(settle.pairs).toEqual([{ homeStoreId: 1, spendStoreId: ft, count: 1, principal: total, bonus: 0 }]);
     expect(settle.net).toEqual([{ fromStoreId: 1, toStoreId: ft, principal: total }]);
   });
-
-  it('本店价：福田店给一个项目单独定价，福田店挂账按本店价；本店照旧按全公司的价', async () => {
+  await step('本店价：福田店给一个项目单独定价，福田店挂账按本店价；本店照旧按全公司的价', async () => {
     expect((await api(ctx.app, ctx.owner, 'POST', '/api/items', { name: '本店价测试的毛巾', category: '零售', price: 1500 })).status).toBeLessThan(300);
     const catalog = (await api(ctx.app, ctx.owner, 'GET', '/api/catalog')).body as { items: { id: number; name: string; technicianRequired: boolean; prices: { tier: string; price: number }[] }[] };
     const item = catalog.items.find((i) => i.name === '本店价测试的毛巾')!;
@@ -162,8 +160,7 @@ describe('多门店的各块', () => {
     const back = ((await api(ctx.app, ftDesk, 'GET', '/api/catalog')).body.items as typeof catalog.items).find((i) => i.id === item.id)!;
     expect(back.prices.find((p) => p.tier === tier)!.price).toBe(base);
   });
-
-  it('审计按店记、按店看', async () => {
+  await step('审计按店记、按店看', async () => {
     const [row] = await ctx.sql<{ storeId: number }[]>`SELECT store_id FROM audit_logs WHERE action = 'device_created' ORDER BY id DESC LIMIT 1`;
     expect(Number(row!.storeId)).toBe(ft);
     const ftAudit = await inStore(ft, async () => (await api(ctx.app, ctx.owner, 'GET', '/api/audit?limit=200')).body as { action: string; id: number }[]);

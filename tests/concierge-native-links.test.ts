@@ -1,6 +1,7 @@
 // Same-source service extensions. All writes use the isolated TEST_DATABASE_URL.
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { api, createMember, login, PASSWORD, rechargeBody, setup, type TestContext } from './helpers';
 import { createStaff } from '../src/server/modules/staff';
 import { recharge } from '../src/server/modules/wallet';
@@ -51,8 +52,8 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx?.close());
 
-describe('front desk identity and live wallet projection', () => {
-  it('front desk members are immediately searchable by one Chinese character, formatted phone, member number and physical card; only a narrow DTO is exposed', async () => {
+test('front desk identity and live wallet projection', async ({ step }) => {
+  await step('front desk members are immediately searchable by one Chinese character, formatted phone, member number and physical card; only a narrow DTO is exposed', async () => {
     const m = await createMember(ctx, '榕树会员', '19900006101');
     expect((await workspace()).members).toHaveLength(0);
     const card = await api(ctx.app, ctx.clerk, 'POST', `/api/members/${m.id}/cards`, { clientKey: randomUUID(), cardNo: 'LINK6101' });
@@ -84,8 +85,7 @@ describe('front desk identity and live wallet projection', () => {
     });
     expect((await mutate('createMember', { nativeMemberId: m.id })).status).toBe(409);
   });
-
-  it('native identity, projected grade and principal plus bonus change revision without rewriting the service extension or manual balance history', async () => {
+  await step('native identity, projected grade and principal plus bonus change revision without rewriting the service extension or manual balance history', async () => {
     const m = await createMember(ctx, '联动原名', '19900006103');
     const id = await enroll(m.id);
     expect(
@@ -189,8 +189,7 @@ describe('front desk identity and live wallet projection', () => {
       serviceAlias: '新名先生',
     });
   });
-
-  it('expired bonus is excluded by read projection, with no expiry, grade or financial writes caused by concierge reads', async () => {
+  await step('expired bonus is excluded by read projection, with no expiry, grade or financial writes caused by concierge reads', async () => {
     const m = await createMember(ctx, '到期赠金', '19900006106');
     await enroll(m.id);
     const owner: Actor = {
@@ -230,8 +229,7 @@ describe('front desk identity and live wallet projection', () => {
     await revision();
     expect(await snapshot()).toBe(before);
   });
-
-  it('merged native members keep original service references while reading the canonical member and preventing another service enrollment', async () => {
+  await step('merged native members keep original service references while reading the canonical member and preventing another service enrollment', async () => {
     const a = await createMember(ctx, '合并旧客', '19900006107'),
       b = await createMember(ctx, '合并主客', '19900006108');
     const id = await enroll(a.id),

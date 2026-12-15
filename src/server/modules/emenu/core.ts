@@ -80,11 +80,22 @@ import { derivedKey } from '../../lib/derived-key';
 
 // ───────────────────────── 设置 ─────────────────────────
 
+/** 库里存着的整数被存成了文字（如 "12"）：照数字认；别的原样交给保存时的核对 */
+const storedInt = (v: unknown): unknown => (typeof v === 'string' && /^\d{1,9}$/.test(v.trim()) ? Number(v.trim()) : v);
+
 export async function loadEmenuRules(db: SettingSource): Promise<EmenuRules> {
   const row = await settingRow<Partial<EmenuRules> & { periods?: unknown; offHours?: unknown; tableDesk?: unknown }>(db, 'emenu_rules');
   // 电子菜单第 E4 批删掉的项（自己的早中晚、不在供应时段的分类、平板开台开关）：以前存下的读的时候丢掉
   const { periods: _periods, offHours: _offHours, tableDesk: _tableDesk, ...stored } = row?.value ?? {};
-  return { ...DEFAULT_EMENU_RULES, ...stored };
+  const rules = { ...DEFAULT_EMENU_RULES, ...stored };
+  // 店主 2026-12-15：库里氛围大图的编号存成了文字，「餐饮设置 → 平板点餐」与电子菜单的设置都存不了（报英文的 expected number）。
+  // 读的时候照数字认；认不出的（不是正整数）当没有大图。没改的项不该拦住别的项保存
+  const cover = storedInt(rules.coverImageId);
+  return {
+    ...rules,
+    coverImageId: typeof cover === 'number' && Number.isSafeInteger(cover) && cover > 0 ? cover : null,
+    idleMinutes: storedInt(rules.idleMinutes) as number,
+  };
 }
 
 /** 平板点餐现在能不能用：自己的开关与餐饮功能都开着 */
