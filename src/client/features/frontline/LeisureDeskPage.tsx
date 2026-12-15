@@ -1064,7 +1064,7 @@ export function LeisureDeskPage() {
             </div>
           )}
           {!kit.ask && stateWaiting && !pendHidden && (
-            <div className="max-h-[45vh] overflow-y-auto rounded-[14px] border border-yuzu bg-card px-3.5 py-3 shadow-lift" data-testid="leisure-state-pending">
+            <div className="max-h-[45dvh] overflow-y-auto rounded-[14px] border border-yuzu bg-card px-3.5 py-3 shadow-lift" data-testid="leisure-state-pending">
               <p className="text-[14px] font-bold">
                 结果待确认 · {stateWaiting.tagCodes.join('、')} {stateWaiting.summary}
               </p>
