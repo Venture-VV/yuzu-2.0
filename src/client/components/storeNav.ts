@@ -17,7 +17,6 @@ import {
   ConciergeBell,
   Gamepad2,
   HandHeart,
-  Headset,
   Hourglass,
   IdCard,
   LayoutGrid,
@@ -25,7 +24,6 @@ import {
   MapPinned,
   Megaphone,
   MessageSquareWarning,
-  MessagesSquare,
   MonitorPlay,
   TabletSmartphone,
   Printer,
@@ -230,11 +228,7 @@ const STORE_NAV: StoreNavDomain[] = [
       { to: '/crm/customer', label: '客户部', icon: BriefcaseBusiness, perm: 'customer.read' },
       // 管家部（8.0.12）：管家的日常工作页面（管家会员、人工余额、协调预约与接待、拍单、交班）；后台是给店主、店总做设置与监管的，管家不进后台
       { to: '/crm/concierge', label: '管家', icon: HandHeart, perm: 'concierge.read' },
-      // 客服 · 差评评查（店主 2026-12-09，docs/CS_REVIEWS.md）：客服部登记、评查各部门的差评并转发抄送；差评公示全店员工都能看，
-      // 部门负责人在那里看抄送给自己的差评、回复整改。放在「会员」组末尾、不另开组：多一组小屏电脑的主导航就要滚动（e2e/viewports.spec.ts）
-      { to: '/crm/cs-reviews', label: '差评评查', icon: Headset, perm: 'csReview.manage' },
-      // 全店员工都有：所有员工岗位都带「看对客导览」，平板、他店账号、设计师没有（服务端另按员工核对）
-      { to: '/crm/cs-board', label: '差评公示', icon: MessagesSquare, perm: 'guide.view', noticeBoard: true },
+      // 差评公示 2026-12-15 起迁至 WCP 应用工作台（/admin/cs-reviews）与员工小程序，不再占 CRM 侧栏
     ],
   },
   {
@@ -350,8 +344,6 @@ const LEGACY_ORDER = [
   '/crm/settlement',
   '/crm/shift',
   '/crm/lookup',
-  '/crm/cs-reviews',
-  '/crm/cs-board',
   '/crm/guide',
   '/crm/devices',
   '/crm/dishes',

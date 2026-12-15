@@ -732,6 +732,8 @@ export const ALL_MIGRATIONS: readonly string[] = [
   '961_face_review_batch_op_validate.sql',
   '962_gf_authz_v2.sql',
   '963_gf_authz_v2_validate.sql',
+  '968_cs_reviews_wcp.sql',
+  '969_cs_reviews_wcp_validate.sql',
   '970_commission_call_reviews.sql',
   '971_commission_call_reviews_validate.sql',
   '972_tech_prep_clock_kind.sql',

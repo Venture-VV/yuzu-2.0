@@ -107,3 +107,15 @@
 - 改进关注榜：差评公示（全店员工的页面）与差评评查都摆；标题旁「近 7 天 / 近一个月 / 全部」切换（`GET /api/cs-reviews/ranking`，服务端按今天往前数，和公示栏日期快捷同一种数法），标题下写起止日期与「每分钟自动更新（HH:mm 更新）」：页面每分钟重取一次（`useLivePoll`）、自己写完马上重取。差评公示里点奖状，下面切到「全店」、这个部门、同一段日期。
 - 实时动态：`GET /api/cs-reviews/activity` 从「差评评查 · 管理」放开到登录的员工（与公示栏、详情同一条：平板、他店查询、设计师照旧 403）。差评公示里和关注榜并排（宽屏左右、窄屏上下），点里面的差评打开那一条；差评评查里照旧在实时评查下面。动态里的收件人与已读本来就在差评详情里全店可看，不多露。
 - 用例：`tests/cs-reviews.test.ts`「改进关注榜」（三个范围的条数、起止日期、不写范围按近一个月且与统计同口径、范围写错 400、平板 403）、「实时动态」（厨房员工 200、平板 403）；`e2e/cs-reviews.spec.ts` 在差评公示里切近 7 天、看实时动态。
+
+## 9. 迁至 WCP 应用工作台、多部门联动、实时评查多选导图与应用开关（2026-12-15，迁移 968–969）
+
+店主 2026-12-15 交付《客服部需求汇总》并确定将「差评公示」从 CRM 迁至 WCP 应用工作台（`/admin/apps` → `/admin/cs-reviews`），同时收敛管理权限并新增应用总开关（KF20–KF24）：
+
+1. **登记差评多部门选择联动**：新增只追加表 `cs_review_departments(review_id, dept_key, dept_name)`；登记弹窗支持勾选多个涉及部门，实时预览所有所选部门的 WCP 负责人抄送状态；提交后向**所有涉及部门的 WCP 负责人**记抄送并推送站内/员工小程序提醒；按任一涉及部门筛选、改进关注榜统计、以及涉及部门负责人的回复权限均按 `cs_review_departments` 生效。
+2. **实时评查多选责任人 + 导入图片**：`cs_reviews` 与 `cs_review_events` 新增 `owner_staff_ids bigint[]` 并放宽 `owner_name` 上限至 200 字；实时评查表单支持按涉及部门优先搜索勾选多位责任人（保存时将所选责任人同步抄送给涉及部门负责人并提醒所选责任人），并在评查结论下方新增导入图片功能（最多 4 张，绑定 `ref_type = 'cs_review_event'`，严格本店隔离，展示于详情与处理记录时间线）。
+3. **WCP 应用工作台与权限收敛**：
+   - 从 CRM 侧栏「会员」组移除「差评评查」和「差评公示」，挂入 WCP 应用工作台（`ADMIN_SECTIONS.csReviews`，路径 `/admin/cs-reviews/:tab?`，旧地址 `/crm/cs-reviews/:tab?` 自动跳转，`/crm/cs-board` 保留供普通员工从门户通知铃铛直达）；
+   - `csReview.manage` 默认权限收敛为 **店主（`owner`）、店总（`store_manager`）、总经办（`gmo`）、大客户部负责人（`vip.lead`）与大客户部员工（`vip.staff`）**（超级管理员 `president` / `tech.*` 固定全权限，默认从 `cs.lead` / `cs.staff` 移出，后续可在后台岗位权限按需微调）。
+4. **新增应用总开关**：存于 `settings.cs_reviews_settings`（默认 `{ enabled: true }`），在 WCP 应用工作台「差评公示 → 设置」页签开关（`GET/PUT /api/admin/cs-reviews/settings`，写 `cs_reviews_settings_saved` 审计）；关闭后普通员工与员工小程序接口返回 `503 CS_REVIEWS_CLOSED` 且隐藏入口，WCP 管理端仍可进入设置页重新开启。
+5. **消息实时同步与回复改状态**：负责人打开差评（`POST /api/cs-reviews/:id/seen`）或提交整改回复（`POST /api/cs-reviews/:id/reply`，支持附带整改图片）时，同步将本人 `cs_review_recipients` 与关联 `oa_notifications` 标为已读，消息状态实时由「待回复整改」更新为「已回复 · 待复核」并回传 WCP 管理端（链接指向 `/admin/cs-reviews/review?review=:id`）。员工小程序端配套页面、实时轮询与系统版本跟随同步在员工小程序线 PR 交付。

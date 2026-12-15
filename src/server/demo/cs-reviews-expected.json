@@ -5,5 +5,5 @@
   "open": 11,
   "byDept": { "front": 5, "dining": 4, "male": 3, "kangmei": 2, "female": 2, "ent": 1, "eng": 1, "kitchen": 1, "wellness": 1, "security": 1, "vip": 1 },
   "front": { "forwardOverdue": 1, "replyToCheck": 1 },
-  "accounts": { "kefu": "cs.staff", "qianting": "front.lead", "chupin": "kitchen.lead" }
+  "accounts": { "kefu": "vip.staff", "qianting": "front.lead", "chupin": "kitchen.lead" }
 }

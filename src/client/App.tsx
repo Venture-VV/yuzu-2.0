@@ -55,7 +55,6 @@ const RoomRecordsPage = lazyPage(() => import('./features/frontline/RoomRecordsP
 const LeisureDeskPage = lazyPage(() => import('./features/frontline/LeisureDeskPage').then((m) => m.LeisureDeskPage));
 const SoldoutDeskPage = lazyPage(() => import('./features/frontline/SoldoutDeskPage').then((m) => m.SoldoutDeskPage));
 // 前端线第三波第 2–4 组：客诉台账、餐厅入口、桌台、平板点餐与上菜、后厨出品整页换新，先放 /crm/new/*
-const CsReviewsPage = lazyPage(() => import('./features/cs-reviews/CsReviewsPage').then((m) => m.CsReviewsPage));
 const CsBoardPage = lazyPage(() => import('./features/cs-reviews/CsBoardPage').then((m) => m.CsBoardPage));
 const ComplaintDeskPage = lazyPage(() => import('./features/frontline/ComplaintDeskPage').then((m) => m.ComplaintDeskPage));
 const MealGateDeskPage = lazyPage(() => import('./features/frontline/MealGateDeskPage').then((m) => m.MealGateDeskPage));
@@ -411,6 +410,13 @@ function TechBookingsMoved() {
   return <Navigate to={{ pathname: `/crm/tech-bookings${tab ? `/${tab}` : ''}`, search, hash }} replace />;
 }
 
+/** 差评评查旧地址 /crm/cs-reviews[/<页签>]（2026-12-15 迁至 WCP 应用工作台 /admin/cs-reviews）：带上页签与查询参数跳过去 */
+function CsReviewsMoved() {
+  const { tab } = useParams();
+  const { search, hash } = useLocation();
+  return <Navigate to={{ pathname: `${ADMIN_SECTIONS.csReviews.path}${tab ? `/${tab}` : ''}`, search, hash }} replace />;
+}
+
 /** CRM 的页面搬到 /crm 以前的第一段地址（店主 2026-11-24，docs/BOARDS.md 第 8 节） */
 const CRM_MOVED = [
   'frontdesk',
@@ -691,8 +697,8 @@ const router = createBrowserRouter([
       // 8.0.18：哪一页写进地址（/concierge/members、/concierge/praise……），见 Workspace.tsx 的 VIEW_SLUG
       { path: 'concierge/:view?', element: <ConciergePage /> },
       { path: 'customer', element: <CustomerPage /> },
-      // 客服（店主 2026-12-09，docs/CS_REVIEWS.md）：差评评查（客服部）与差评公示（全店员工）
-      { path: 'cs-reviews/:tab?', element: <CsReviewsPage /> },
+      // 差评公示 2026-12-15 起迁至 WCP 应用工作台（/admin/cs-reviews）；管理旧地址跳过去，/crm/cs-board 保留给全店员工从通知铃铛打开查看与回复
+      { path: 'cs-reviews/:tab?', element: <CsReviewsMoved /> },
       { path: 'cs-board', element: <CsBoardPage /> },
       { path: 'platform', element: <PlatformPage /> },
       { path: 'devices', element: <DevicesPage /> },
