@@ -32,19 +32,31 @@ test.describe('8.2.4 餐饮后台', () => {
     const admin = (await (await page.request.get('/api/admin/dining/tables')).json()) as TablesAdmin;
     expect(admin.roomTypes.find((r) => r.name === name)).toMatchObject({ chargeMode: 'min_spend', minSpend: 50000, midSpend: 30000, midMaxGuests: 2 });
 
-    // 菜单配置第 1 批（店主 2026-12-10）：「餐饮规则」「档口与出品」合成「餐饮设置」一页
-    await page.goto('/admin/dining/settings');
-    await expect(page.getByTestId('dining-group-stations')).toHaveCount(0);
-    await expect(page.getByTestId('dining-groups-editor')).toHaveCount(0);
-    const jump = page.getByTestId('dining-rules-card').getByTestId('dish-manage-link');
-    await expect(jump).toHaveText('去菜品管理改');
-    await jump.click();
-    await expect(page).toHaveURL(/\/admin\/dining\/dishes\?/);
-    await expect(page.getByTestId('dishes-jump-back')).toHaveText('← 回到餐饮设置');
-    await page.getByTestId('dishes-jump-back').click();
-    await expect(page).toHaveURL(/\/admin\/dining\/settings$/);
+    // 菜品管理只在开了餐饮功能时显示（「← 回到…」也在里面）。同一通道里先跑的 dining-817 结束时会关掉餐饮：
+    // 这里先开，用完照原样关回去（#610 CI 分通道时发现，与它在不在同一通道无关）
+    const rules = ((await (await page.request.get('/api/admin/dining')).json()) as { rules: { enabled: boolean } }).rules;
+    const turnOn = async (enabled: boolean) => {
+      const res = await page.request.put('/api/admin/dining/rules', { data: { enabled } });
+      expect(res.ok(), await res.text()).toBe(true);
+    };
+    if (!rules.enabled) await turnOn(true);
+    try {
+      // 菜单配置第 1 批（店主 2026-12-10）：「餐饮规则」「档口与出品」合成「餐饮设置」一页
+      await page.goto('/admin/dining/settings');
+      await expect(page.getByTestId('dining-group-stations')).toHaveCount(0);
+      await expect(page.getByTestId('dining-groups-editor')).toHaveCount(0);
+      const jump = page.getByTestId('dining-rules-card').getByTestId('dish-manage-link');
+      await expect(jump).toHaveText('去菜品管理改');
+      await jump.click();
+      await expect(page).toHaveURL(/\/admin\/dining\/dishes\?/);
+      await expect(page.getByTestId('dishes-jump-back')).toHaveText('← 回到餐饮设置');
+      await page.getByTestId('dishes-jump-back').click();
+      await expect(page).toHaveURL(/\/admin\/dining\/settings$/);
 
-    await expect(page.getByTestId('dining-service-fee')).toBeVisible();
-    await expect(page.getByTestId('dining-return-window')).toHaveValue('30');
+      await expect(page.getByTestId('dining-service-fee')).toBeVisible();
+      await expect(page.getByTestId('dining-return-window')).toHaveValue('30');
+    } finally {
+      if (!rules.enabled) await turnOn(false);
+    }
   });
 });

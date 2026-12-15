@@ -24,6 +24,7 @@ import { currentStoreId } from '../lib/store-context';
 import { assertBillUnlocked, assertOpen, businessDate, hashRequest, loadBills, lockVisits, runIdempotent } from './frontdesk';
 import { clockroomBoard, loadClockroomRules, lockQueue, logEvent, offStatus, signOutIfDone, statusMap, writeStatus, type SessionLine } from './clockroom';
 import { locateSessionEnd, locateSignOut } from './locations';
+import { assertItemsFitSpace } from './room-waits';
 import { writeAudit } from '../lib/audit';
 import { endPauseLocked } from './clockroom-pause';
 
@@ -156,6 +157,8 @@ export async function changeSessionItem(deps: Deps, sessionId: number, raw: unkn
     const newTech = input.technicianId ?? oldTech;
     const sameTech = newTech === oldTech;
     if (sameTech && input.itemId === Number(old!.itemId)) throw unprocessable('CHANGE_SAME', '换成的还是原来的项目，请选另一个项目');
+    // 店主 2026-12-15 需求 4：换成的项目要是这间房能做的（钟单没记房间的不管）
+    if (old!.spaceId !== null) await assertItemsFitSpace(tx, Number(old!.spaceId), [input.itemId]);
     const [items] = await tx<{ fromName: string; toName: string }[]>`
       SELECT (SELECT name FROM service_items WHERE id = ${old!.itemId}) AS from_name, (SELECT name FROM service_items WHERE id = ${input.itemId}) AS to_name`;
     if (!items?.toName) throw notFound('换成的项目不存在，请刷新');
@@ -213,6 +216,8 @@ export async function changeSessionItem(deps: Deps, sessionId: number, raw: unkn
               spaceId: old!.spaceId ?? undefined,
               bookingId: old!.bookingId ?? undefined,
               excludeId: oldTech,
+              // 需求 4：上面已经核对过换成的项目这间房能做
+              itemChecked: true,
               // 8.2.37：房态派的钟（要到房核对），换了技师的新技师到房照样要核对，核对通过才开始计时
               ...(old!.tagCheck ? { tagCheck: true } : {}),
             },

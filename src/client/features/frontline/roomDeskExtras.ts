@@ -20,7 +20,7 @@ import type { useFrontdeskOp } from '../frontdesk/pending';
 import { roomOrderTarget } from './roomOutlets';
 import type { useAsk } from './deskKit';
 import { cartText, orderLinesOf, type CartLine as Line } from './roomDeskMerge';
-import { askNote, askTag, askTier, byTechNo, canDo, cantServe, dispatchable, dualTierOf, priceFor, roomName, techLabel, tierAsked, tierLabel } from './roomDeskModel';
+import { askNote, askTag, askTier, byTechNo, canDo, cantServe, dispatchable, dualTierOf, itemsForRoom, notFitText, priceFor, roomName, techLabel, tierAsked, tierLabel } from './roomDeskModel';
 
 export interface ExtrasCtx {
   kit: ReturnType<typeof useAsk>;
@@ -251,7 +251,10 @@ export function useRoomExtras(c: ExtrasCtx) {
     const items = c.catalogItems.filter((i) => i.active && i.technicianRequired && (!i.gender || i.gender === guest.zone));
     const q = await kit.askFor({ title: `补单 · 手牌 ${guest.tagCode}`, prompt: '做的什么项目？敲名字或首字母', placeholder: '项目' });
     if (!q?.trim()) return;
-    const hits = items.filter((i) => matchesQuery(normalizeQuery(q), [i.name, i.catalogCode ?? '']));
+    const found = items.filter((i) => matchesQuery(normalizeQuery(q), [i.name, i.catalogCode ?? '']));
+    // 店主 2026-12-15 需求 4：这间房的房型不做的项目不列（敲到了说清楚）
+    const hits = itemsForRoom(found, r);
+    if (!hits.length && found.length) return no(notFitText(found[0]!, r), '补的单请补到客人做项目的那间房');
     let item = hits[0];
     if (hits.length > 1) {
       const k = await kit.askFor({

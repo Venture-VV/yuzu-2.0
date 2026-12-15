@@ -404,7 +404,8 @@ export async function finishRegister(tx: Tx, deps: Deps, plan: RegisterPlan, a: 
     }),
     { key, requestHash, backfill: null },
     ctx,
-    { session: { dispatch: { startNow: input.start !== 'later', skipReason: input.skipReason, spaceId, tagCheck: rules.tagCheck } } },
+    // 需求 4：项目在 prepareRegister 里已经对这间房核对过（claimRoomForItem）
+    { session: { dispatch: { startNow: input.start !== 'later', skipReason: input.skipReason, spaceId, tagCheck: rules.tagCheck, itemChecked: true } } },
   );
   const line = posted.lines[0]!;
   const [s] = await tx<{ id: number; sessionNo: string; status: string; technicianId: number; techNo: string; techName: string; tier: keyof typeof PRICE_TIER_LABELS | null }[]>`
@@ -573,7 +574,8 @@ export async function assignTechnician(deps: Deps, spaceId: number, raw: unknown
       }),
       { key, requestHash, backfill: null },
       ctx,
-      { session: { dispatch: { startNow: !rules.tagCheck, skipReason: input.skipReason, spaceId, tagCheck: rules.tagCheck } } },
+      // 需求 4：候排的项目登记时已经对这间房核对过（claimRoomForItem），补排技师不再核对
+      { session: { dispatch: { startNow: !rules.tagCheck, skipReason: input.skipReason, spaceId, tagCheck: rules.tagCheck, itemChecked: true } } },
     );
     const line = posted.lines[0]!;
     const [sess] = await tx<{ id: number; sessionNo: string; techNo: string; techName: string }[]>`
@@ -636,6 +638,10 @@ export async function extendRoom(deps: Deps, spaceId: number, raw: unknown, ctx:
       throw unprocessable('CATALOG_FIXED_DURATION', `「${orig.name}」的时长由价目表带出（${orig.durationMinutes} 分钟），加钟请再选一个项目，不选钟数`);
     }
     const line = input.itemId === undefined ? ext.line : { ...ext.line, itemId: input.itemId, quantity: 1, tier: input.tier };
+    // 店主 2026-12-15 需求 4：另选的项目要是这间房的房型能做的（按原项目加钟不再核对：原来做着的照旧能续）
+    if (input.itemId !== undefined) {
+      await assertItemsFitRoom(tx, { spaceId, businessType: x.room.space.businessType, roomCategoryId: x.room.space.roomCategoryId, label: x.label, itemIds: [input.itemId] });
+    }
     // CRM 房态 P02 需求 6（续钟 = 文档里的「续住」）：加的这一段（从这一钟计划下钟起）和这间房今天的预约重叠的拒绝
     const [added] = await tx<{ durationMinutes: number | null }[]>`SELECT duration_minutes FROM service_items WHERE id = ${line.itemId}`;
     // 包房终端暂停计时（迁移 990）：正在暂停、暂停过的，计划下钟顺延暂停的时长

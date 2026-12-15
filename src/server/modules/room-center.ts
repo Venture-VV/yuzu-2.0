@@ -33,6 +33,7 @@ import {
   roomKindOf,
   type RoomCard,
   type RoomCategoriesAdmin,
+  type RoomSource,
   type RoomCategory,
   type RoomCategoryView,
   type RoomCenterBoard,
@@ -100,7 +101,22 @@ import { attachOvernightPhoto, backfillRoom, overnightPhotos, registerRoomCenter
 import { restOnBed } from './room-center-rest';
 import { registerBatch } from './room-center-batch';
 import { loadRoomCenterRules } from './room-center-fees';
-import { autoDirtyDue, categoryDepartmentOf, DEPARTMENT_NAMES, departmentOfModule, isWormholeType, ROOM_DEPARTMENTS, roomDepartmentOf, type RoomDepartment } from '@shared/room-center-rules';
+import {
+  autoDirtyDue,
+  categoryDepartmentOf,
+  DEPARTMENT_NAMES,
+  departmentOfModule,
+  isWormholeType,
+  itemCategoriesOf,
+  MAX_ITEM_CATEGORY_LENGTH,
+  MAX_ROOM_ITEM_CATEGORIES,
+  normalizeRoomCenterRules,
+  ROOM_CENTER_RULES_KEY,
+  ROOM_DEPARTMENTS,
+  roomDepartmentOf,
+  type RoomDepartment,
+} from '@shared/room-center-rules';
+import { saveRuleSetting } from '../lib/rule-settings';
 import { plannedEndIso } from '@shared/clockroom';
 
 // ───────────────────────── 房型（后台） ─────────────────────────
@@ -180,7 +196,50 @@ export async function roomCategoriesAdmin(db: Db): Promise<RoomCategoriesAdmin> 
     }),
     leisureTypes: rules.leisure.businessTypes,
     tableTypes,
+    itemCategories: rules.itemCategories,
+    itemCategoryOptions: await itemCategoryOptions(db),
   };
+}
+
+/** 能勾给房型的项目分类（需求 4）：在用、要技师的收银项目的分类，按项目排在最前的那一个排 */
+async function itemCategoryOptions(db: Db): Promise<string[]> {
+  const rows = await db<{ category: string }[]>`
+    SELECT btrim(category) AS category FROM service_items WHERE active AND technician_required AND btrim(category) <> ''
+    GROUP BY 1 ORDER BY min(coalesce(catalog_sort, sort_order)), 1`;
+  return rows.map((r) => r.category);
+}
+
+const ItemCategoriesInput = z.object({
+  /** 这个房型能做的项目分类；null = 不限（恢复升级前的样子），空 = 一样都不做 */
+  categories: z
+    .array(z.string().trim().min(1, '分类不能为空').max(MAX_ITEM_CATEGORY_LENGTH, `分类最长 ${MAX_ITEM_CATEGORY_LENGTH} 个字`))
+    .max(MAX_ROOM_ITEM_CATEGORIES, `一个房型最多勾 ${MAX_ROOM_ITEM_CATEGORIES} 类`)
+    .transform((list) => [...new Set(list)])
+    .nullable(),
+});
+
+/**
+ * 店主 2026-12-15 需求 4：房型能做哪几类康美项目（存在房态中心规则里，按房型编号）。只管以后新登记、加的项目，已经在做的不动；
+ * 项目自己配了可用房型、房间的照项目的
+ */
+async function saveRoomItemCategories(deps: Deps, categoryId: number, raw: unknown, ctx: OpContext): Promise<RoomCategoriesAdmin> {
+  const { categories } = parse(ItemCategoriesInput, raw);
+  await saveRuleSetting(
+    deps.sql,
+    ROOM_CENTER_RULES_KEY,
+    loadRoomCenterRules,
+    async (before, tx) => {
+      const [c] = await tx<{ source: RoomSource }[]>`SELECT source FROM room_categories WHERE id = ${categoryId} AND store_id = ${currentStoreId()} AND deleted_at IS NULL`;
+      if (!c) throw notFound('房型不存在，请刷新');
+      if (categories !== null && c.source !== 'service' && c.source !== 'hall') throw unprocessable('ROOM_CATEGORY_NO_ITEMS', '只有技师服务的房间、休息大厅能设能做的项目');
+      const next = { ...before.itemCategories };
+      if (categories === null) delete next[String(categoryId)];
+      else next[String(categoryId)] = categories;
+      return normalizeRoomCenterRules({ ...before, itemCategories: next });
+    },
+    ctx,
+  );
+  return roomCategoriesAdmin(deps.sql);
 }
 
 const OrderSwitchInput = z.object({
@@ -663,6 +722,7 @@ export async function roomCenterBoard(deps: Deps, actor: Actor): Promise<RoomCen
       }),
       orders: sumOrders([...guests.map((g) => g.visitId), ...(usage ? [usage.visitId] : [])]),
       orderOutlets: switchesOf(sp.businessType, id, sp.roomCategoryId),
+      itemCategories: itemCategoriesOf(rules, categoryKey === OTHER_CATEGORY_KEY ? null : Number(categoryKey.slice(1))),
     });
   }
   for (const r of hotel?.rooms ?? []) {
@@ -701,6 +761,7 @@ export async function roomCenterBoard(deps: Deps, actor: Actor): Promise<RoomCen
       department: 'kangmei',
       orders: sumOrders(r.stay ? [r.stay.visitId] : []),
       orderOutlets: switchesOf(ROOM_BUSINESS_TYPE, null),
+      itemCategories: null,
     });
   }
 
@@ -1288,6 +1349,7 @@ export function registerRoomCenterRoutes(app: FastifyInstance, deps: Deps) {
   app.put('/api/admin/room-categories/:id', { preHandler: admin }, async (req) => saveCategory(deps, parse(idParam, req.params).id, req.body, ctxOf(req)));
   app.post('/api/admin/room-categories/defaults', { preHandler: admin }, async (req) => createDefaultCategories(deps, ctxOf(req)));
   // 房间点单能力开关（8.2.37 第六项）：按房型批量设、单间覆盖；与房型的其他设置分开存，不动房型的版本号
+  app.put('/api/admin/room-categories/:id/item-categories', { preHandler: guard('settings.manage') }, async (req) => saveRoomItemCategories(deps, parse(idParam, req.params).id, req.body, ctxOf(req)));
   app.put('/api/admin/room-categories/:id/order-outlets', { preHandler: guard('settings.manage') }, async (req) =>
     saveOrderSwitches(deps, { categoryId: parse(idParam, req.params).id }, req.body, ctxOf(req)),
   );

@@ -11,17 +11,61 @@ export interface ItemRooms {
   roomSpaceIds: number[];
 }
 
-/** 一间房：空间编号、属于哪个房型（room_categories.id；没归到房型的为 null） */
+/** 判断项目进不进得了一间房要看的：可用房型、房间，加上项目的分类、要不要技师（店主 2026-12-15 需求 4：房型能做哪几类） */
+export interface ItemFit extends ItemRooms {
+  category: string;
+  technicianRequired: boolean;
+}
+
+/**
+ * 一间房：空间编号、属于哪个房型（room_categories.id；没归到房型的为 null）、这个房型能做的项目分类
+ * （房态中心规则里设的；没设、不限的为 null）
+ */
 export interface RoomSlot {
   spaceId: number;
   categoryId: number | null;
+  itemCategories: readonly string[] | null;
 }
 
 /** 项目限定了房间（配了房型或房间） */
 export const itemRoomLimited = (i: ItemRooms) => i.roomCategoryIds.length > 0 || i.roomSpaceIds.length > 0;
 
-/** 这个项目能不能在这间房做：没限定的都能；限定了的，房间单独勾了、或房间所在的房型勾了 */
-export const itemFitsRoom = (i: ItemRooms, r: RoomSlot) => !itemRoomLimited(i) || i.roomSpaceIds.includes(r.spaceId) || (r.categoryId !== null && i.roomCategoryIds.includes(r.categoryId));
+/** 房型准不准做这个项目（需求 4）：没设的房型不限；不要技师的项目（零售、杂项）不管；设了的只做勾的那几类 */
+export const roomTypeAllows = (list: readonly string[] | null, i: Pick<ItemFit, 'category' | 'technicianRequired'>) => list === null || !i.technicianRequired || list.includes(i.category.trim());
+
+/**
+ * 这个项目能不能在这间房做。项目自己配了可用房型、房间的照项目的：房间单独勾了、或房间所在的房型勾了（1206-05）；
+ * 没配的照房型能做的项目分类（需求 4）；两样都没设不限（升级前一样）。服务端登记、加项目、换项目、派钟、排队留房与页面的选项都用它
+ */
+export const itemFitsRoom = (i: ItemFit, r: RoomSlot) =>
+  itemRoomLimited(i) ? i.roomSpaceIds.includes(r.spaceId) || (r.categoryId !== null && i.roomCategoryIds.includes(r.categoryId)) : roomTypeAllows(r.itemCategories, i);
+
+/** 不能做时说的那一句（服务端拒绝、页面提示同一句） */
+export const itemNotFitText = (i: ItemFit & { name: string }, roomLabel: string) =>
+  itemRoomLimited(i)
+    ? `「${i.name}」只在配好的房型、房间里做，${roomLabel} 不在里面：请换一间（项目的可用房间在后台「价目与套餐 → 消费项目」里配）`
+    : `「${i.name}」是「${i.category.trim() || '没分类'}」的项目，${roomLabel} 不做这一类：请换一间能做的（房型能做哪几类在后台「空间台账 → 房型」里配）`;
+
+/**
+ * 「按店主说的填好」（需求 4，店主 2026-12-15）：按房型的名称与业态、照店里现有的项目分类给一份建议，后台核对后保存（待确认 RF82）——
+ * 休息大厅只做大堂的局部项目；足浴房加足浴类；SPA 房加 SPA、面护；头疗房加头疗；按摩房加康疗、康养、中医；技师房都能加「加项」。
+ * 助浴、护理在浴区做，不进房间。认不出是哪种房的为 null（不建议，照旧不限）
+ */
+export function suggestedItemCategories(room: { name: string; businessTypes: readonly string[]; source: string }, present: readonly string[]): string[] | null {
+  const text = [room.name, ...room.businessTypes].join(' ');
+  const pick = (re: RegExp) => present.filter((c) => re.test(c));
+  const lobby = pick(/大堂|大厅|局部/);
+  // 店里还没有这几类项目的（分类叫法不一样）不建议，免得一保存就一样都做不了
+  if (room.source === 'hall' || (/休息|大厅|大堂/.test(text) && room.source !== 'service')) return lobby.length ? lobby : null;
+  if (room.source !== 'service') return null;
+  const own = [
+    ...(/足/.test(text) ? pick(/足/) : []),
+    ...(/SPA|水疗/i.test(text) ? pick(/SPA|面护|面部/i) : []),
+    ...(/头疗/.test(text) ? pick(/头疗/) : []),
+    ...(/按摩|推拿|踩背|康疗|康养|中医/.test(text) ? pick(/康疗|康养|中医|推拿|踩背/) : []),
+  ].filter((c) => !/助浴|护理/.test(c) || /面/.test(c));
+  return own.length ? [...new Set([...lobby, ...own, ...pick(/加项/)])] : null;
+}
 
 /** 看板上房型的键（c<id>）对应的房型编号；「其他」等没有编号的为 null */
 export const categoryIdOfKey = (key: string): number | null => (/^c\d+$/.test(key) ? Number(key.slice(1)) : null);
@@ -55,7 +99,7 @@ export const MAX_ITEM_ROOMS = 200;
 /** 一条排着的（扫描按它留房） */
 export interface WaitSlot {
   id: number;
-  rooms: ItemRooms;
+  rooms: ItemFit;
 }
 
 /**

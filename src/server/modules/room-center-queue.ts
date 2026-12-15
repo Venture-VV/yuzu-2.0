@@ -24,6 +24,7 @@ import { assertCanVoidSession } from './clockroom-change';
 import { assertBillUnlocked, assertOpen, businessDate, hashRequest, loadBills, loadFrontdeskRules, lockVisits, runIdempotent, saveKey } from './frontdesk';
 import { bumpRoomVersion, logRoomEvent } from './room-center-core';
 import { HOTEL_ELSEWHERE, openRooms, roomOf } from './room-center-ops';
+import { assertItemsFitSpace } from './room-waits';
 
 const clientKey = z.uuid('缺少有效的操作编号，请刷新页面后重试');
 
@@ -71,6 +72,8 @@ export async function queueRoomItem(deps: Deps, spaceId: number, raw: unknown, c
     if (!after || (after.status !== 'waiting' && after.status !== 'serving')) {
       throw conflict('SESSION_CLOSED', '前一个钟已经做完了（或不是这位客人的），不用排队：直接「加项目」');
     }
+    // 店主 2026-12-15 需求 4：排的项目要是客人登记的那间房能做的（到点派钟时不再核对）
+    await assertItemsFitSpace(tx, Number(guest.registration!.spaceId), [input.itemId]);
     const posted = await postChargesTx(
       tx,
       deps,
@@ -197,7 +200,8 @@ async function dispatchLocked(tx: Tx, deps: Deps, q: QueueRow, visit: { id: numb
     at,
     actor,
     // 回到「已派」（派钟时叫号）：技师接着做时点上钟开始计时；同一位技师刚在房里核对过手牌，不再要到房核对
-    options: { dispatch: { startNow: false, ...(roomId !== null ? { spaceId: roomId } : {}), assign: true, fixedTier: l!.tier ?? 'standard' } },
+    // 需求 4：项目排进来的时候已经对这间房核对过（queueRoomItem），到点派不再核对
+    options: { dispatch: { startNow: false, ...(roomId !== null ? { spaceId: roomId } : {}), assign: true, fixedTier: l!.tier ?? 'standard', itemChecked: true } },
   });
   await tx`UPDATE bill_lines SET technician_id = ${t.id}, call_type = ${SAME_CALL_TYPE}, session_id = ${sessionId!}, tech_star = ${t.star} WHERE id = ${l!.id}`;
   await endQueued(tx, q.id, 'dispatched', actor.id, at, sessionId!);

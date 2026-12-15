@@ -12,6 +12,7 @@ import type { DiningZonesAdmin } from '../src/shared/dining';
 import type { DishRow, DishesBoard } from '../src/shared/dishes';
 import type { EmenuAdmin, EmenuMenu } from '../src/shared/emenu';
 import type { EmenuMenuAdmin, EmenuMenuZone, MenuWork } from '../src/shared/emenu-menus';
+import type { StudioEmenuCatalog, StudioMenuList } from '../src/shared/studio';
 import { createStaff } from '../src/server/modules/staff';
 import { api, login, PASSWORD, setup, type TestContext } from './helpers';
 
@@ -194,6 +195,25 @@ describe('几份菜单、复制、平板用哪一份', () => {
     expect((await api(ctx.app, ctx.owner, 'PUT', `/api/admin/emenu/menus/${now.id}`, { ...now, active: false })).status).toBe(200);
     expect((await menus()).tabletMenuId).not.toBe(now.id);
   });
+
+  it('工作台画布顶上按菜单切换（MU34）：列出本店的菜单；选哪一份看哪一份的分类，不选看平板现在用的', async () => {
+    const list = (await api<StudioMenuList>(ctx.app, ctx.owner, 'GET', '/api/studio/emenu/menus')).body;
+    expect(list.menus.map((m) => m.name)).toEqual(expect.arrayContaining(['自助午餐', '大厅全天', '大厅全天二']));
+    expect(list.tabletMenuId).toBe((await menus()).tabletMenuId);
+    for (const name of ['大厅全天', '自助午餐']) {
+      const m = await menuOf(name);
+      const want = (await catsOf(m.id)).map((c) => c.id).sort();
+      const r = await api<EmenuMenu>(ctx.app, ctx.owner, 'GET', `/api/studio/emenu/menu?period=all&menu=${m.id}`);
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      expect(r.body.categories.map((c) => c.id).sort()).toEqual(want);
+      const cat = await api<StudioEmenuCatalog>(ctx.app, ctx.owner, 'GET', `/api/studio/emenu/catalog?menu=${m.id}`);
+      expect(cat.body.categories.map((c) => c.id).sort()).toEqual(want);
+    }
+    const plain = await api<EmenuMenu>(ctx.app, ctx.owner, 'GET', '/api/studio/emenu/menu?period=all');
+    const tablet = (await catsOf(list.tabletMenuId!)).map((c) => c.id).sort();
+    expect(plain.body.categories.map((c) => c.id).sort()).toEqual(tablet);
+    expect((await api(ctx.app, ctx.owner, 'GET', '/api/studio/emenu/menu?menu=999999')).status).toBe(404);
+  });
 });
 
 describe('第二家店（#603 安全审查 P1：菜单按店分）', () => {
@@ -218,6 +238,10 @@ describe('第二家店（#603 安全审查 P1：菜单按店分）', () => {
       expect((await api(ctx.app, ctx.owner, 'PUT', `/api/admin/emenu/categories/${hqCat.id}`, { name: '改名', version: hqCat.version })).status).toBe(404);
       expect((await api(ctx.app, ctx.owner, 'PUT', `/api/admin/emenu/categories/${hqCat.id}/pages`, { version: hqCat.version, pages: [] })).status).toBe(404);
       expect((await api(ctx.app, ctx.owner, 'POST', '/api/admin/emenu/categories', { menuId: mine.id, name: '塞进别家' })).status).toBe(404);
+      // 工作台：别家店的菜单不在下拉里，拿编号来看也当不存在
+      expect((await api<StudioMenuList>(ctx.app, ctx.owner, 'GET', '/api/studio/emenu/menus')).body.menus).toEqual([]);
+      expect((await api(ctx.app, ctx.owner, 'GET', `/api/studio/emenu/menu?menu=${mine.id}`)).status).toBe(404);
+      expect((await api(ctx.app, ctx.owner, 'GET', `/api/studio/emenu/catalog?menu=${mine.id}`)).status).toBe(404);
       // 平板：这家店还没建菜单，照旧用本店那一份
       expect(there.tabletMenuId).toBe(hq.tabletMenuId);
       // 这家店建了自己的菜单（同名也行）以后，平板用自己的
