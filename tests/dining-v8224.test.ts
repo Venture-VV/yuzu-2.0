@@ -150,6 +150,29 @@ describe('菜单分组的默认档口（点心不再跑到中厨）', () => {
     expect((await api(ctx.app, boss, 'PUT', `/api/admin/dining/stations/${station['旧档口']}`, { name: '旧档口', active: true })).status).toBe(200);
   });
 
+  it('出品口没存的老菜换档口：先存上换之前的出品口与分类，不跟着新档口的名字变到水吧（Codex 审查）', async () => {
+    const r = await api(ctx.app, boss, 'POST', '/api/admin/dining/stations', { name: '水吧台' });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    const bar = r.body.stations.find((s: { name: string }) => s.name === '水吧台').id as number;
+    // 升级前的样子：小炒肉没存出品口（价目分类「热菜」、挂在中厨，按默认归餐厅·餐饮），餐饮分组默认到水吧台
+    await ctx.sql`UPDATE service_items SET dining_outlet = NULL, dining_group = '', station_id = ${station['中厨']!}, station_pinned = false WHERE id = ${item['小炒肉']!}`;
+    await patchDiningRules(ctx, { groupStations: { 'restaurant:餐饮': bar } });
+    const done = await ctx.sql.begin(async (tx) => {
+      await lockDishLedger(tx);
+      return materializeGroupStations(tx);
+    });
+    expect(done?.moved).toBeGreaterThanOrEqual(1);
+    const [row] = await ctx.sql<{ stationId: number; diningOutlet: string | null; diningGroup: string }[]>`
+      SELECT station_id, dining_outlet, dining_group FROM service_items WHERE id = ${item['小炒肉']!}`;
+    expect([Number(row!.stationId), row!.diningOutlet, row!.diningGroup]).toEqual([bar, 'restaurant', '餐饮']);
+    // 存了出品口的菜只换档口
+    const [dumpling] = await ctx.sql<{ diningOutlet: string; diningGroup: string }[]>`SELECT dining_outlet, dining_group FROM service_items WHERE id = ${item['虾饺']!}`;
+    expect([dumpling!.diningOutlet, dumpling!.diningGroup]).toEqual(['restaurant', '点心']);
+    // 放回中厨，水吧台停用（后面的用例照原来的档口）
+    await ctx.sql`UPDATE service_items SET station_id = ${station['中厨']!} WHERE station_id = ${bar}`;
+    expect((await api(ctx.app, boss, 'PUT', `/api/admin/dining/stations/${bar}`, { name: '水吧台', active: false })).status).toBe(200);
+  });
+
   it('手工下的临时项目选了档口：记在餐饮、照常出厨房单；不选的照旧不进厨房；停用的档口拒绝', async () => {
     const v = await checkin();
     const post = (customLines: Record<string, unknown>[], total: number) =>
