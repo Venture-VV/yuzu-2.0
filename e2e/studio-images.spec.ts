@@ -180,7 +180,11 @@ test.describe('8.4.x 电子菜单工作台需求汇总 4', () => {
     await login(page);
     await resetDraft(page);
     // 画布上的菜单用合成的（演示库的电子菜单不一定有两页）：只读，不改后台
-    await page.route('**/api/studio/emenu/menu*', (route) => route.fulfill({ json: syntheticMenu() }));
+    // 只换菜单本身；画布顶上的「菜单」下拉读的 /api/studio/emenu/menus 照真的（电子菜单第 E2 批）
+    await page.route(
+      (u) => u.pathname === '/api/studio/emenu/menu',
+      (route) => route.fulfill({ json: syntheticMenu() }),
+    );
     try {
       await page.goto('/studio/emenu');
       await expect(page.getByTestId('studio-canvas')).toBeVisible({ timeout: 30_000 });

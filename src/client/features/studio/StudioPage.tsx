@@ -7,9 +7,9 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useBlocker, useNavigate, useParams } from 'react-router';
-import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { CheckCircle2, Clock, Eye, History, ImagePlus, Languages, LogOut, MessageSquare, Package, Redo2, Send, TriangleAlert, Undo2 } from 'lucide-react';
-import { formatWindow, periodWindow, type EmenuMenu, type EmenuPeriodKey } from '@shared/emenu';
+import { formatWindow, periodWindow } from '@shared/emenu';
 import {
   checkStudioDoc,
   defaultStudioDoc,
@@ -38,6 +38,7 @@ import { Dialog } from '../../components/Overlay';
 import { LoadFailed } from '../../components/LoadFailed';
 import { useToast } from '../../components/Toast';
 import { Button, Select, Skeleton, Textarea } from '../../components/ui';
+import { StudioMenuSelect, useStudioMenuView, type StudioPeriodView } from './studioMenuView';
 import { StudioCanvas } from './Canvas';
 import { emenuEditorBlocks, flatPages } from './emenuBlocks';
 import { dropPages, fixPageImages } from './menuSync';
@@ -100,19 +101,8 @@ export function StudioPage() {
   const stateQ = useQuery({ queryKey: ['studio', 'state', surface], queryFn: () => api.get<StudioState>(`/api/studio/${surface}`), refetchOnWindowFocus: false, staleTime: Infinity });
   const isEmenu = surface === 'emenu';
   const phone = def.kind === 'phone';
-  // 平板菜单的画布用真实的菜单画菜单页、顶栏；手机界面的功能块画示意，不用菜单。
-  // 时段（8.1.5，PP8）：画布上按现在 / 早餐 / 午餐 / 晚餐 / 全部分类看，只是预览、不改平板。
-  // 8.4.x（品牌部第 3 条）起默认看全部分类：按「现在」看时，不在这一段的分类（只供早餐的，下午打开）整个看不到，画布上就成了「还没有排菜」
-  const [periodView, setPeriodView] = useState<'now' | EmenuPeriodKey | 'all'>('all');
-  const menuQ = useQuery({
-    queryKey: ['studio', 'menu', periodView],
-    queryFn: () => api.get<EmenuMenu>(periodView === 'now' ? '/api/studio/emenu/menu' : `/api/studio/emenu/menu?period=${periodView}`),
-    staleTime: 60_000,
-    // 后台改完切回这个窗口：再取一次（「重新同步」也行）
-    refetchOnWindowFocus: true,
-    enabled: isEmenu,
-    placeholderData: keepPreviousData,
-  });
+  // 平板菜单的画布用真实的菜单画菜单页、顶栏；手机界面的功能块画示意，不用菜单。按哪一份菜单、哪一段看见 studioMenuView（同步条上只在选了某一份时写菜单名）
+  const { periodView, setPeriodView, menuView, setMenuView, menuList, menuQ, shownMenu } = useStudioMenuView(isEmenu);
   // 店主 2026-12-13《品牌部菜单需求》：同一台电脑别的标签页在菜品管理里上下架了，画布上的菜单马上再取一次（下架的标「已下架」）
   useEffect(() => (isEmenu ? onTabSignal('dishes', () => void qc.invalidateQueries({ queryKey: ['studio', 'menu'] })) : undefined), [isEmenu, qc]);
   const assetsQ = useQuery({ queryKey: ['studio', 'assets'], queryFn: () => api.get<StudioAssetView[]>('/api/studio/assets') });
@@ -274,7 +264,7 @@ export function StudioPage() {
   // 手机界面在工作台里画：那个界面自己的样式表不在这里，主题色、字体全写上（员工食堂的默认值也要）
   const vars = useMemo(() => themeVars(doc, phone), [doc, phone]);
   // 后台排了什么、画布按哪个时段看、菜单页空着时的说明、重新同步（8.4.x，品牌部第 3 条）
-  const sync = useMenuSync(isEmenu, periodView, menuQ);
+  const sync = useMenuSync(isEmenu, periodView, menuQ, { menuId: menuView, menuName: menuView === null ? null : (shownMenu?.name ?? null) });
   const { emptyHint } = sync;
   const blocks = useMemo(
     () =>
@@ -699,7 +689,7 @@ export function StudioPage() {
             className="ml-1 h-8 w-auto max-w-40 text-[12px]"
             value={periodView}
             onChange={(e) => {
-              setPeriodView(e.target.value as typeof periodView);
+              setPeriodView(e.target.value as StudioPeriodView);
               setPageIndex(0);
               tpl.setPageNo(0);
             }}
@@ -714,6 +704,17 @@ export function StudioPage() {
             ))}
             <option value="all">全部分类</option>
           </Select>
+        )}
+        {isEmenu && (tplMode || screen === 'menu') && menuList && menuList.menus.length > 0 && (
+          <StudioMenuSelect
+            list={menuList}
+            value={menuView}
+            onChange={(id) => {
+              setMenuView(id);
+              setPageIndex(0);
+              tpl.setPageNo(0);
+            }}
+          />
         )}
         {tplMode ? (
           <Select

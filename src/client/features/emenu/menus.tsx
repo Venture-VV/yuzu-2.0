@@ -60,6 +60,7 @@ export function MenuPicker({ data, value, onChange, disabled = false }: { data: 
         onChange={(e) => onChange(Number(e.target.value))}
         data-testid="emenu-admin-menu-picker"
       >
+        {value === null && <option value="">没有启用的菜单：新建的分类放进「现在的菜单」</option>}
         {data.menus.map((m) => (
           <option key={m.id} value={m.id}>
             {m.name}
