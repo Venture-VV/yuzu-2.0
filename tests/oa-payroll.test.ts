@@ -2,7 +2,7 @@
 // 权限只给总裁与核实过的人力行政部负责人；模板字段可配（编号不变、去重、版本）；工资表按「这个月在职过」建名单、同月同标题去重；
 // 在线编辑、补人、移出；Excel 预览逐行核对、有错整份不导、导入整张替换；原件加密存库、只能用当前密钥解；看、下载都记薪资审计，操作记录不带金额；
 // 作废、发放后不能再改。
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect } from 'vitest';
 import { test } from './steps';
 import type { PayrollBatchDetail, PayrollBatchSummary, PayrollImportPreview, PayrollImportResult, PayslipTemplate } from '../src/shared/oa-payroll';
 import { loadPayrollFileKey } from '../src/server/config';
@@ -133,105 +133,107 @@ describe('OA-17 工资条：工资表与制表', () => {
   let batch: PayrollBatchSummary;
   const detail = async () => (await api<PayrollBatchDetail>(ctx.app, hr(), 'GET', `/api/oa/payroll/batches/${batch.id}`)).body;
 
-  it('新建工资表：按这个月在职过的人每人一行（中途离职的在，之前离职的、之后入职的、专用账号不在）；同月同标题直接打开那张', async () => {
-    const r = await api<PayrollBatchSummary>(ctx.app, hr(), 'POST', '/api/oa/payroll/batches', { month: MONTH, title: '11 月工资', templateId: std.id });
-    expect(r.status, JSON.stringify(r.body)).toBe(201);
-    batch = r.body;
-    const d = await detail();
-    const ids = d.slips.map((s) => s.staffId);
-    for (const k of ['hr', 'staff', 'a', 'b', 'c', 'leftIn']) expect(ids, k).toContain(emp[k]!.id);
-    for (const k of ['leftBefore', 'future']) expect(ids, k).not.toContain(emp[k]!.id);
-    expect(d.slips.map((s) => s.name)).not.toContain('点餐平板');
-    expect(d.missing).toEqual([]);
-    expect(d.fields).toEqual(std.fields);
-    expect(d.canUpload).toBe(true);
-    const again = await api<PayrollBatchSummary>(ctx.app, hr(), 'POST', '/api/oa/payroll/batches', { month: MONTH, title: '11 月工资', templateId: std.id });
-    expect([again.status, again.body.id]).toEqual([200, batch.id]);
-    const other = ((await api<PayslipTemplate[]>(ctx.app, hr(), 'GET', '/api/oa/payroll/templates')).body as PayslipTemplate[]).find((t) => t.name === '计时工资条')!;
-    await ctx.sql`UPDATE oa_payslip_templates SET active = true WHERE id = ${other.id}`;
-    expect(code(await api(ctx.app, hr(), 'POST', '/api/oa/payroll/batches', { month: MONTH, title: '11 月工资', templateId: other.id }))).toBe('PAYROLL_TITLE_EXISTS');
-  });
-
-  it('在线编辑：金额按分存、写错的拦下；移出、从名单里补回来；不在名单里的补不进来；操作记录不带金额', async () => {
-    const put = (staffId: number, values: object) => api(ctx.app, hr(), 'PUT', `/api/oa/payroll/batches/${batch.id}/slips/${staffId}`, { values });
-    expect((await put(emp.a!.id, { f1: 500000, f10: 456789, zz: 1 })).status).toBe(200);
-    expect((await put(emp.a!.id, { f1: 500000, f10: 456789 })).status).toBe(200);
-    expect(code(await put(emp.a!.id, { f1: 12.5 }))).toBe('PAYSLIP_INVALID');
-    expect(code(await put(emp.a!.id, { f1: 'abc' }))).toBe('PAYSLIP_INVALID');
-    let d = await detail();
-    expect(d.slips.find((s) => s.staffId === emp.a!.id)!.values).toEqual({ f1: 500000, f10: 456789 });
-    expect(d.filledCount).toBe(1);
-
-    expect((await api(ctx.app, hr(), 'POST', `/api/oa/payroll/batches/${batch.id}/slips/${emp.c!.id}/remove`)).status).toBe(200);
-    expect((await api(ctx.app, hr(), 'POST', `/api/oa/payroll/batches/${batch.id}/slips/${emp.c!.id}/remove`)).status).toBe(200);
-    d = await detail();
-    expect(d.missing.map((p) => p.staffId)).toEqual([emp.c!.id]);
-    expect((await put(emp.c!.id, { f1: '3000.5' })).status).toBe(200);
-    d = await detail();
-    expect(d.slips.find((s) => s.staffId === emp.c!.id)!.values).toEqual({ f1: 300050 });
-    expect(code(await put(emp.leftBefore!.id, {}))).toBe('NOT_ON_ROSTER');
-
-    const logs = await ctx.sql<{ detail: object }[]>`SELECT detail FROM audit_logs WHERE action LIKE 'oa_payroll%'`;
-    expect(logs.length).toBeGreaterThan(0);
-    expect(JSON.stringify(logs)).not.toMatch(/500000|456789|300050/);
-  });
-
-  it('下载表格：工号、姓名、部门 + 模板各列，已经填的金额带上（元）；记薪资审计', async () => {
-    const res = await ctx.app.inject({ method: 'GET', url: `/api/oa/payroll/batches/${batch.id}/sheet.xlsx`, headers: { cookie: hr() } });
-    expect(res.statusCode).toBe(200);
-    const sheet = readXlsx(res.rawPayload).sheets[0]!;
-    const text = (r: number) => {
-      const line = sheet.rows.get(r);
-      return line ? Array.from({ length: Math.max(...line.keys()) + 1 }, (_, c) => line.get(c)?.value ?? '') : [];
-    };
-    expect(text(1)).toEqual([`2026 年 11 月 · 11 月工资`]);
-    expect(text(2)).toEqual(header());
-    const rowA = [...sheet.rows.keys()].map(text).find((cells) => cells[1] === emp.a!.name)!;
-    expect(rowA[0]).toBe('E001');
-    expect(rowA[3]).toBe('5000');
-    expect(rowA[12]).toBe('4567.89');
-    expect((await ctx.sql`SELECT 1 FROM oa_payroll_audit WHERE action = 'export_sheet' AND batch_id = ${batch.id} AND staff_id = ${emp.hr!.id}`).length).toBe(1);
-    expect((await ctx.sql`SELECT 1 FROM oa_payroll_audit WHERE action = 'view_batch' AND batch_id = ${batch.id}`).length).toBeGreaterThan(0);
-  });
-
-  it('导入预览：按工号对人（没工号按姓名），逐行写问题；名单里有、表里没有的另列', async () => {
-    const amounts = (n: number) => std.fields.map((_, i) => (i === 9 ? n : 100 + i));
-    const rows = [
-      ['标题'],
-      header(),
-      ['E001', emp.a!.name, '前厅部', ...amounts(8000)],
-      ['', emp.c!.name, '', ...amounts(7000)],
-      ['E002', '别人', '', ...amounts(1)],
-      ['E999', '谁', '', ...amounts(1)],
-      ['', emp.a!.name, '', ...amounts(1)],
-      ['E004', emp.leftBefore!.name, '', ...amounts(1)],
-      ['E003', emp.leftIn!.name, '', '12.345', ...amounts(1).slice(1)],
-    ];
-    const r = await api<PayrollImportPreview>(ctx.app, hr(), 'POST', `/api/oa/payroll/batches/${batch.id}/import/preview`, { fileName: '11月.xlsx', xlsxBase64: xlsx(rows) });
-    expect(r.status, JSON.stringify(r.body)).toBe(200);
-    const issues = r.body.rows.map((x) => x.issues.join('；'));
-    expect(issues[0]).toBe('');
-    expect(issues[1]).toBe('');
-    expect(issues[2]).toContain('工号「E002」是「员工py_b」');
-    expect(issues[3]).toContain('对不上员工');
-    expect(issues[4]).toContain('与第 3 行是同一个人');
-    expect(issues[5]).toContain('不在这个月的在职名单里');
-    expect(issues[6]).toContain('最多两位小数');
-    expect([r.body.okCount, r.body.errorCount]).toEqual([2, 5]);
-    expect(r.body.missing.map((p) => p.staffId)).toContain(emp.hr!.id);
-    // 有错的整份不导
-    const bad = await api(ctx.app, hr(), 'POST', `/api/oa/payroll/batches/${batch.id}/import`, { fileName: '11月.xlsx', xlsxBase64: xlsx(rows) });
-    expect(code(bad)).toBe('IMPORT_HAS_ERRORS');
-    expect((await ctx.sql`SELECT 1 FROM oa_payroll_files`).length).toBe(0);
-    // 表头不对
-    const noCol = await api(ctx.app, hr(), 'POST', `/api/oa/payroll/batches/${batch.id}/import/preview`, {
-      fileName: 'x.xlsx',
-      xlsxBase64: xlsx([
-        ['工号', '姓名'],
-        ['E001', emp.a!.name],
-      ]),
+  test('月工资表、编辑和表格往返', async ({ step }) => {
+    await step('新建工资表：按这个月在职过的人每人一行（中途离职的在，之前离职的、之后入职的、专用账号不在）；同月同标题直接打开那张', async () => {
+      const r = await api<PayrollBatchSummary>(ctx.app, hr(), 'POST', '/api/oa/payroll/batches', { month: MONTH, title: '11 月工资', templateId: std.id });
+      expect(r.status, JSON.stringify(r.body)).toBe(201);
+      batch = r.body;
+      const d = await detail();
+      const ids = d.slips.map((s) => s.staffId);
+      for (const k of ['hr', 'staff', 'a', 'b', 'c', 'leftIn']) expect(ids, k).toContain(emp[k]!.id);
+      for (const k of ['leftBefore', 'future']) expect(ids, k).not.toContain(emp[k]!.id);
+      expect(d.slips.map((s) => s.name)).not.toContain('点餐平板');
+      expect(d.missing).toEqual([]);
+      expect(d.fields).toEqual(std.fields);
+      expect(d.canUpload).toBe(true);
+      const again = await api<PayrollBatchSummary>(ctx.app, hr(), 'POST', '/api/oa/payroll/batches', { month: MONTH, title: '11 月工资', templateId: std.id });
+      expect([again.status, again.body.id]).toEqual([200, batch.id]);
+      const other = ((await api<PayslipTemplate[]>(ctx.app, hr(), 'GET', '/api/oa/payroll/templates')).body as PayslipTemplate[]).find((t) => t.name === '计时工资条')!;
+      await ctx.sql`UPDATE oa_payslip_templates SET active = true WHERE id = ${other.id}`;
+      expect(code(await api(ctx.app, hr(), 'POST', '/api/oa/payroll/batches', { month: MONTH, title: '11 月工资', templateId: other.id }))).toBe('PAYROLL_TITLE_EXISTS');
     });
-    expect(code(noCol)).toBe('IMPORT_FILE_INVALID');
+
+    await step('在线编辑：金额按分存、写错的拦下；移出、从名单里补回来；不在名单里的补不进来；操作记录不带金额', async () => {
+      const put = (staffId: number, values: object) => api(ctx.app, hr(), 'PUT', `/api/oa/payroll/batches/${batch.id}/slips/${staffId}`, { values });
+      expect((await put(emp.a!.id, { f1: 500000, f10: 456789, zz: 1 })).status).toBe(200);
+      expect((await put(emp.a!.id, { f1: 500000, f10: 456789 })).status).toBe(200);
+      expect(code(await put(emp.a!.id, { f1: 12.5 }))).toBe('PAYSLIP_INVALID');
+      expect(code(await put(emp.a!.id, { f1: 'abc' }))).toBe('PAYSLIP_INVALID');
+      let d = await detail();
+      expect(d.slips.find((s) => s.staffId === emp.a!.id)!.values).toEqual({ f1: 500000, f10: 456789 });
+      expect(d.filledCount).toBe(1);
+
+      expect((await api(ctx.app, hr(), 'POST', `/api/oa/payroll/batches/${batch.id}/slips/${emp.c!.id}/remove`)).status).toBe(200);
+      expect((await api(ctx.app, hr(), 'POST', `/api/oa/payroll/batches/${batch.id}/slips/${emp.c!.id}/remove`)).status).toBe(200);
+      d = await detail();
+      expect(d.missing.map((p) => p.staffId)).toEqual([emp.c!.id]);
+      expect((await put(emp.c!.id, { f1: '3000.5' })).status).toBe(200);
+      d = await detail();
+      expect(d.slips.find((s) => s.staffId === emp.c!.id)!.values).toEqual({ f1: 300050 });
+      expect(code(await put(emp.leftBefore!.id, {}))).toBe('NOT_ON_ROSTER');
+
+      const logs = await ctx.sql<{ detail: object }[]>`SELECT detail FROM audit_logs WHERE action LIKE 'oa_payroll%'`;
+      expect(logs.length).toBeGreaterThan(0);
+      expect(JSON.stringify(logs)).not.toMatch(/500000|456789|300050/);
+    });
+
+    await step('下载表格：工号、姓名、部门 + 模板各列，已经填的金额带上（元）；记薪资审计', async () => {
+      const res = await ctx.app.inject({ method: 'GET', url: `/api/oa/payroll/batches/${batch.id}/sheet.xlsx`, headers: { cookie: hr() } });
+      expect(res.statusCode).toBe(200);
+      const sheet = readXlsx(res.rawPayload).sheets[0]!;
+      const text = (r: number) => {
+        const line = sheet.rows.get(r);
+        return line ? Array.from({ length: Math.max(...line.keys()) + 1 }, (_, c) => line.get(c)?.value ?? '') : [];
+      };
+      expect(text(1)).toEqual([`2026 年 11 月 · 11 月工资`]);
+      expect(text(2)).toEqual(header());
+      const rowA = [...sheet.rows.keys()].map(text).find((cells) => cells[1] === emp.a!.name)!;
+      expect(rowA[0]).toBe('E001');
+      expect(rowA[3]).toBe('5000');
+      expect(rowA[12]).toBe('4567.89');
+      expect((await ctx.sql`SELECT 1 FROM oa_payroll_audit WHERE action = 'export_sheet' AND batch_id = ${batch.id} AND staff_id = ${emp.hr!.id}`).length).toBe(1);
+      expect((await ctx.sql`SELECT 1 FROM oa_payroll_audit WHERE action = 'view_batch' AND batch_id = ${batch.id}`).length).toBeGreaterThan(0);
+    });
+
+    await step('导入预览：按工号对人（没工号按姓名），逐行写问题；名单里有、表里没有的另列', async () => {
+      const amounts = (n: number) => std.fields.map((_, i) => (i === 9 ? n : 100 + i));
+      const rows = [
+        ['标题'],
+        header(),
+        ['E001', emp.a!.name, '前厅部', ...amounts(8000)],
+        ['', emp.c!.name, '', ...amounts(7000)],
+        ['E002', '别人', '', ...amounts(1)],
+        ['E999', '谁', '', ...amounts(1)],
+        ['', emp.a!.name, '', ...amounts(1)],
+        ['E004', emp.leftBefore!.name, '', ...amounts(1)],
+        ['E003', emp.leftIn!.name, '', '12.345', ...amounts(1).slice(1)],
+      ];
+      const r = await api<PayrollImportPreview>(ctx.app, hr(), 'POST', `/api/oa/payroll/batches/${batch.id}/import/preview`, { fileName: '11月.xlsx', xlsxBase64: xlsx(rows) });
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      const issues = r.body.rows.map((x) => x.issues.join('；'));
+      expect(issues[0]).toBe('');
+      expect(issues[1]).toBe('');
+      expect(issues[2]).toContain('工号「E002」是「员工py_b」');
+      expect(issues[3]).toContain('对不上员工');
+      expect(issues[4]).toContain('与第 3 行是同一个人');
+      expect(issues[5]).toContain('不在这个月的在职名单里');
+      expect(issues[6]).toContain('最多两位小数');
+      expect([r.body.okCount, r.body.errorCount]).toEqual([2, 5]);
+      expect(r.body.missing.map((p) => p.staffId)).toContain(emp.hr!.id);
+      // 有错的整份不导
+      const bad = await api(ctx.app, hr(), 'POST', `/api/oa/payroll/batches/${batch.id}/import`, { fileName: '11月.xlsx', xlsxBase64: xlsx(rows) });
+      expect(code(bad)).toBe('IMPORT_HAS_ERRORS');
+      expect((await ctx.sql`SELECT 1 FROM oa_payroll_files`).length).toBe(0);
+      // 表头不对
+      const noCol = await api(ctx.app, hr(), 'POST', `/api/oa/payroll/batches/${batch.id}/import/preview`, {
+        fileName: 'x.xlsx',
+        xlsxBase64: xlsx([
+          ['工号', '姓名'],
+          ['E001', emp.a!.name],
+        ]),
+      });
+      expect(code(noCol)).toBe('IMPORT_FILE_INVALID');
+    });
   });
 
   let original: string;

@@ -99,23 +99,25 @@ test('读改动', async ({ step }) => {
 describe('命中规则', () => {
   const only = (item: Partial<Item>): Item[] => [{ id: 'T01', title: '测', line: '主线', check: '核对', source: '来源', ...item }];
 
-  it('路径要对上、例外的不算；只写了路径的改到就算', () => {
-    const list = only({ paths: ['src/server/**'], except: ['src/server/migrations/**'] });
-    expect(r.matchItems([plus('src/server/modules/a.ts', 'x')], list)).toHaveLength(1);
-    expect(r.matchItems([plus('src/server/migrations/900_a.sql', 'x')], list)).toHaveLength(0);
-    expect(r.matchItems([plus('src/client/a.tsx', 'x')], list)).toHaveLength(0);
-  });
+  test('按路径与例外匹配规则', async ({ step }) => {
+    await step('路径要对上、例外的不算；只写了路径的改到就算', () => {
+      const list = only({ paths: ['src/server/**'], except: ['src/server/migrations/**'] });
+      expect(r.matchItems([plus('src/server/modules/a.ts', 'x')], list)).toHaveLength(1);
+      expect(r.matchItems([plus('src/server/migrations/900_a.sql', 'x')], list)).toHaveLength(0);
+      expect(r.matchItems([plus('src/client/a.tsx', 'x')], list)).toHaveLength(0);
+    });
 
-  it('写了 added 的：新增的行里有才算，删掉的行、整行注释不算；位置带行号', () => {
-    const list = only({ paths: ['src/**'], added: [/危险写法\(/] });
-    const patch = ['@@ -5,2 +5,3 @@', '-危险写法(1)', '+// 以前这里是 危险写法(1)', '+安全写法(1)', '+  危险写法(2)'].join('\n');
-    const [m] = r.matchItems([{ path: 'src/a.ts', patch }], list);
-    expect(m!.hits).toEqual([{ path: 'src/a.ts', line: 7 }]);
-    expect(r.matchItems([{ path: 'src/a.ts', patch: '@@ -5 +5 @@\n-危险写法(1)\n+// 危险写法(1)' }], list)).toHaveLength(0);
-    // comments: true 的条目连注释也看（密钥、待确认的规则）
-    expect(r.matchItems([{ path: 'src/a.ts', patch: '+// 危险写法(1)' }], only({ comments: true, added: [/危险写法\(/] }))).toHaveLength(1);
-    for (const line of ['// a', '  /* a', ' * a', '-- a', '# a']) expect(r.isCommentLine(line)).toBe(true);
-    for (const line of ['const a = 1; // 行尾注释不算整行注释', 'a-- ', 'x * y']) expect(r.isCommentLine(line)).toBe(false);
+    await step('写了 added 的：新增的行里有才算，删掉的行、整行注释不算；位置带行号', () => {
+      const list = only({ paths: ['src/**'], added: [/危险写法\(/] });
+      const patch = ['@@ -5,2 +5,3 @@', '-危险写法(1)', '+// 以前这里是 危险写法(1)', '+安全写法(1)', '+  危险写法(2)'].join('\n');
+      const [m] = r.matchItems([{ path: 'src/a.ts', patch }], list);
+      expect(m!.hits).toEqual([{ path: 'src/a.ts', line: 7 }]);
+      expect(r.matchItems([{ path: 'src/a.ts', patch: '@@ -5 +5 @@\n-危险写法(1)\n+// 危险写法(1)' }], list)).toHaveLength(0);
+      // comments: true 的条目连注释也看（密钥、待确认的规则）
+      expect(r.matchItems([{ path: 'src/a.ts', patch: '+// 危险写法(1)' }], only({ comments: true, added: [/危险写法\(/] }))).toHaveLength(1);
+      for (const line of ['// a', '  /* a', ' * a', '-- a', '# a']) expect(r.isCommentLine(line)).toBe(true);
+      for (const line of ['const a = 1; // 行尾注释不算整行注释', 'a-- ', 'x * y']) expect(r.isCommentLine(line)).toBe(false);
+    });
   });
 
   it('newFile 的只认新加的文件；删掉的文件什么都不命中', () => {

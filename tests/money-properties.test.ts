@@ -241,29 +241,31 @@ describe('把项目的优惠摊到每一行（src/shared/orders.ts）', () => {
     return { lines, items };
   };
 
-  it('每个项目各行的优惠相加正好等于这个项目的优惠；每行的优惠不为负、不超过这一行的金额', () => {
-    forAll([groups], (gs) => {
-      const { lines, items } = build(gs);
-      const out = allocateLineDiscounts(lines, items);
-      if (!out) throw new Error('数量与金额都对得上却没摊');
-      expect(out).toHaveLength(lines.length);
-      out.forEach((l, i) => {
-        expect(isCents(l.discount)).toBe(true);
-        expect(l.discount).toBeLessThanOrEqual(lines[i]!.amount);
+  test('逐行摊分的总额与上限', async ({ step }) => {
+    await step('每个项目各行的优惠相加正好等于这个项目的优惠；每行的优惠不为负、不超过这一行的金额', () => {
+      forAll([groups], (gs) => {
+        const { lines, items } = build(gs);
+        const out = allocateLineDiscounts(lines, items);
+        if (!out) throw new Error('数量与金额都对得上却没摊');
+        expect(out).toHaveLength(lines.length);
+        out.forEach((l, i) => {
+          expect(isCents(l.discount)).toBe(true);
+          expect(l.discount).toBeLessThanOrEqual(lines[i]!.amount);
+        });
+        for (const item of items) {
+          const mine = out.filter((l) => l.name === item.name);
+          expect(sum(mine.map((l) => l.discount))).toBe(item.amount > 0 ? item.discount : 0);
+        }
       });
-      for (const item of items) {
-        const mine = out.filter((l) => l.name === item.name);
-        expect(sum(mine.map((l) => l.discount))).toBe(item.amount > 0 ? item.discount : 0);
-      }
     });
-  });
 
-  it('行的先后换一换，每一行摊到的优惠不变（不看排在第几个）', () => {
-    forAll([groups, fc.integer({ min: 1, max: 1000 })], (gs, salt) => {
-      const { lines, items } = build(gs);
-      const shuffled = [...lines].sort((a, b) => ((a.lineId * salt) % 7) - ((b.lineId * salt) % 7) || b.lineId - a.lineId);
-      const byId = (rows: readonly RawOrderLine[], out: { discount: number }[] | null) => new Map(rows.map((l, i) => [l.lineId, out![i]!.discount]));
-      expect(byId(shuffled, allocateLineDiscounts(shuffled, items))).toEqual(byId(lines, allocateLineDiscounts(lines, items)));
+    await step('行的先后换一换，每一行摊到的优惠不变（不看排在第几个）', () => {
+      forAll([groups, fc.integer({ min: 1, max: 1000 })], (gs, salt) => {
+        const { lines, items } = build(gs);
+        const shuffled = [...lines].sort((a, b) => ((a.lineId * salt) % 7) - ((b.lineId * salt) % 7) || b.lineId - a.lineId);
+        const byId = (rows: readonly RawOrderLine[], out: { discount: number }[] | null) => new Map(rows.map((l, i) => [l.lineId, out![i]!.discount]));
+        expect(byId(shuffled, allocateLineDiscounts(shuffled, items))).toEqual(byId(lines, allocateLineDiscounts(lines, items)));
+      });
     });
   });
 

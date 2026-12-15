@@ -62,164 +62,168 @@ test('哪几张脸算跟前（@shared/face-detect）', async ({ step: checkStep 
 });
 
 describe('自动刷脸什么时候抓帧（face-auto）', () => {
-  it('没人不抓；太远提示靠近；站到跟前要站定了才抓，一个人只抓一次', () => {
-    const far = box(R.minFaceRatio * W - 4);
-    const { out, state } = run(autoStart(), [
-      [0, frame()],
-      [100, frame(far)],
-      [200, frame(NEAR)],
-      [200 + R.steadyMs / 2, frame(NEAR)],
-      [200 + R.steadyMs, frame(NEAR)],
-      [800 + R.steadyMs, frame(NEAR)],
-    ]);
-    expect(out).toEqual([
-      { hint: 'none', fire: null },
-      { hint: 'far', fire: null },
-      { hint: 'hold', fire: null },
-      { hint: 'hold', fire: null },
-      { hint: 'busy', fire: 1 },
-      { hint: 'busy', fire: null },
-    ]);
-    expect(state.subject).toMatchObject({ id: 1, tries: 1, waiting: true });
+  test('站定抓帧、识别和重试', async ({ step: checkStep }) => {
+    await checkStep('没人不抓；太远提示靠近；站到跟前要站定了才抓，一个人只抓一次', () => {
+      const far = box(R.minFaceRatio * W - 4);
+      const { out, state } = run(autoStart(), [
+        [0, frame()],
+        [100, frame(far)],
+        [200, frame(NEAR)],
+        [200 + R.steadyMs / 2, frame(NEAR)],
+        [200 + R.steadyMs, frame(NEAR)],
+        [800 + R.steadyMs, frame(NEAR)],
+      ]);
+      expect(out).toEqual([
+        { hint: 'none', fire: null },
+        { hint: 'far', fire: null },
+        { hint: 'hold', fire: null },
+        { hint: 'hold', fire: null },
+        { hint: 'busy', fire: 1 },
+        { hint: 'busy', fire: null },
+      ]);
+      expect(state.subject).toMatchObject({ id: 1, tries: 1, waiting: true });
+    });
+
+    await checkStep('认出来以后人还站着：不再抓；走开一阵子再回来才算下一个人', () => {
+      const f = fired();
+      const state = autoResult(f.state, f.id, 'recognized', f.at + 300);
+      // 最后一次看到他
+      const seen = f.at + 3000;
+      const stay = run(state, [
+        [f.at + 500, frame(NEAR)],
+        [seen, frame(NEAR)],
+        // 找脸漏了几帧、低了一下头：不到 leaveMs 不算走开
+        [seen + 200, frame()],
+        [seen + R.leaveMs - 1, frame()],
+        [seen + R.leaveMs + 200, frame(NEAR)],
+        [seen + R.leaveMs + 2000, frame(NEAR)],
+      ]);
+      expect(stay.out.map((o) => o.hint)).toEqual(['done', 'done', 'done', 'done', 'done', 'done']);
+      expect(stay.out.every((o) => o.fire === null)).toBe(true);
+      expect(stay.state.subject?.id).toBe(f.id);
+
+      // 走开够久：清掉；回来是新的一个人，站定了再抓
+      const back = seen + R.leaveMs + 2000;
+      const left = run(stay.state, [
+        [back + 200, frame()],
+        [back + R.leaveMs, frame()],
+        [back + 5000, frame(NEAR)],
+        [back + 5000 + R.steadyMs, frame(NEAR)],
+      ]);
+      expect(left.out).toEqual([
+        { hint: 'done', fire: null },
+        { hint: 'none', fire: null },
+        { hint: 'hold', fire: null },
+        { hint: 'busy', fire: 2 },
+      ]);
+    });
+
+    await checkStep('没认出来：隔一会儿、重新站定了再试，只再试 retries 次；之后等他走开', () => {
+      const f = fired();
+      const t1 = f.at + 600;
+      let state = autoResult(f.state, f.id, 'miss', t1);
+      expect(state.subject).toMatchObject({ waiting: false, nextAt: t1 + R.retryMs });
+      const again = run(state, [
+        [t1 + R.retryMs - 100, frame(NEAR)],
+        [t1 + R.retryMs, frame(NEAR)],
+      ]);
+      expect(again.out).toEqual([
+        { hint: 'hold', fire: null },
+        { hint: 'busy', fire: f.id },
+      ]);
+      expect(again.state.subject!.tries).toBe(1 + R.retries);
+      const t2 = t1 + R.retryMs + 600;
+      state = autoResult(again.state, f.id, 'miss', t2);
+      expect(state.subject!.nextAt).toBeNull();
+      const after = run(state, [[t2 + R.rearmMs - 100, frame(NEAR)]]);
+      expect(after.out).toEqual([{ hint: 'done', fire: null }]);
+    });
+
+    await checkStep('出错（连不上、忙不过来）：这个人不再自动试', () => {
+      const f = fired();
+      const state = autoResult(f.state, f.id, 'error', f.at + 100);
+      expect(state.subject!.nextAt).toBeNull();
+      expect(run(state, [[f.at + 5000, frame(NEAR)]]).out).toEqual([{ hint: 'done', fire: null }]);
+    });
+
+    await checkStep('上一笔还在认、出错后歇着（canFire 为假）：站定了也先不抓，能交了马上抓', () => {
+      const { out } = run(autoStart(), [
+        [0, frame(NEAR)],
+        [R.steadyMs, frame(NEAR), false],
+        [R.steadyMs + 200, frame(NEAR), false],
+        [R.steadyMs + 400, frame(NEAR), true],
+      ]);
+      expect(out.map((o) => o.fire)).toEqual([null, null, null, 1]);
+      expect(out[1]!.hint).toBe('hold');
+    });
   });
 
-  it('认出来以后人还站着：不再抓；走开一阵子再回来才算下一个人', () => {
-    const f = fired();
-    const state = autoResult(f.state, f.id, 'recognized', f.at + 300);
-    // 最后一次看到他
-    const seen = f.at + 3000;
-    const stay = run(state, [
-      [f.at + 500, frame(NEAR)],
-      [seen, frame(NEAR)],
-      // 找脸漏了几帧、低了一下头：不到 leaveMs 不算走开
-      [seen + 200, frame()],
-      [seen + R.leaveMs - 1, frame()],
-      [seen + R.leaveMs + 200, frame(NEAR)],
-      [seen + R.leaveMs + 2000, frame(NEAR)],
-    ]);
-    expect(stay.out.map((o) => o.hint)).toEqual(['done', 'done', 'done', 'done', 'done', 'done']);
-    expect(stay.out.every((o) => o.fire === null)).toBe(true);
-    expect(stay.state.subject?.id).toBe(f.id);
+  test('移动、换人和排队时选择人脸', async ({ step: checkStep }) => {
+    await checkStep('还在动（挪了超过 steadyMove 个脸宽）：站定的计时重来', () => {
+      const moved = box(200, 320 + 200 * (R.steadyMove + 0.1));
+      const { out } = run(autoStart(), [
+        [0, frame(NEAR)],
+        [200, frame(moved)],
+        [R.steadyMs, frame(moved)],
+        [200 + R.steadyMs, frame(moved)],
+      ]);
+      expect(out.map((o) => o.fire)).toEqual([null, null, null, 1]);
+    });
 
-    // 走开够久：清掉；回来是新的一个人，站定了再抓
-    const back = seen + R.leaveMs + 2000;
-    const left = run(stay.state, [
-      [back + 200, frame()],
-      [back + R.leaveMs, frame()],
-      [back + 5000, frame(NEAR)],
-      [back + 5000 + R.steadyMs, frame(NEAR)],
-    ]);
-    expect(left.out).toEqual([
-      { hint: 'done', fire: null },
-      { hint: 'none', fire: null },
-      { hint: 'hold', fire: null },
-      { hint: 'busy', fire: 2 },
-    ]);
-  });
+    await checkStep('换了下一个人（脸一下子挪了大半个身位）：算新的一个人；上一位晚到的结果不算在他头上', () => {
+      const f = fired();
+      const next = box(200, 320 + 200 * (R.switchMove + 0.2));
+      const step = autoStep(f.state, frame(next), f.at + 200);
+      expect(step.state.subject).toMatchObject({ id: 2, tries: 0, waiting: false });
+      expect(step).toMatchObject({ hint: 'hold', fire: null });
+      // 上一位的结果回来了：不动新来的这位
+      expect(autoResult(step.state, f.id, 'recognized', f.at + 300)).toBe(step.state);
+      const then = autoStep(step.state, frame(next), f.at + 200 + R.steadyMs);
+      expect(then.fire).toBe(2);
+    });
 
-  it('没认出来：隔一会儿、重新站定了再试，只再试 retries 次；之后等他走开', () => {
-    const f = fired();
-    const t1 = f.at + 600;
-    let state = autoResult(f.state, f.id, 'miss', t1);
-    expect(state.subject).toMatchObject({ waiting: false, nextAt: t1 + R.retryMs });
-    const again = run(state, [
-      [t1 + R.retryMs - 100, frame(NEAR)],
-      [t1 + R.retryMs, frame(NEAR)],
-    ]);
-    expect(again.out).toEqual([
-      { hint: 'hold', fire: null },
-      { hint: 'busy', fire: f.id },
-    ]);
-    expect(again.state.subject!.tries).toBe(1 + R.retries);
-    const t2 = t1 + R.retryMs + 600;
-    state = autoResult(again.state, f.id, 'miss', t2);
-    expect(state.subject!.nextAt).toBeNull();
-    const after = run(state, [[t2 + R.rearmMs - 100, frame(NEAR)]]);
-    expect(after.out).toEqual([{ hint: 'done', fire: null }]);
-  });
+    await checkStep('跟前并排两张差不多大的脸：不抓、提示一个一个来；剩一个人以后重新站定再抓', () => {
+      const beside = box(180, 520);
+      const { out } = run(autoStart(), [
+        [0, frame(NEAR)],
+        [R.steadyMs, frame(NEAR, beside)],
+        [R.steadyMs + 5000, frame(NEAR, beside)],
+        [R.steadyMs * 1.5 + 5000, frame(NEAR)],
+        [R.steadyMs * 2 + 5000, frame(NEAR)],
+      ]);
+      expect(out).toEqual([
+        { hint: 'hold', fire: null },
+        { hint: 'many', fire: null },
+        { hint: 'many', fire: null },
+        { hint: 'hold', fire: null },
+        { hint: 'busy', fire: 1 },
+      ]);
+    });
 
-  it('出错（连不上、忙不过来）：这个人不再自动试', () => {
-    const f = fired();
-    const state = autoResult(f.state, f.id, 'error', f.at + 100);
-    expect(state.subject!.nextAt).toBeNull();
-    expect(run(state, [[f.at + 5000, frame(NEAR)]]).out).toEqual([{ hint: 'done', fire: null }]);
-  });
+    await checkStep('后面排队的小脸不挡跟前的人：照常抓', () => {
+      const behind = box(90, 540, 200);
+      const { out } = run(autoStart(), [
+        [0, frame(behind, NEAR)],
+        [R.steadyMs, frame(NEAR, behind)],
+      ]);
+      expect(out[1]).toEqual({ hint: 'busy', fire: 1 });
+    });
 
-  it('上一笔还在认、出错后歇着（canFire 为假）：站定了也先不抓，能交了马上抓', () => {
-    const { out } = run(autoStart(), [
-      [0, frame(NEAR)],
-      [R.steadyMs, frame(NEAR), false],
-      [R.steadyMs + 200, frame(NEAR), false],
-      [R.steadyMs + 400, frame(NEAR), true],
-    ]);
-    expect(out.map((o) => o.fire)).toEqual([null, null, null, 1]);
-    expect(out[1]!.hint).toBe('hold');
-  });
-
-  it('还在动（挪了超过 steadyMove 个脸宽）：站定的计时重来', () => {
-    const moved = box(200, 320 + 200 * (R.steadyMove + 0.1));
-    const { out } = run(autoStart(), [
-      [0, frame(NEAR)],
-      [200, frame(moved)],
-      [R.steadyMs, frame(moved)],
-      [200 + R.steadyMs, frame(moved)],
-    ]);
-    expect(out.map((o) => o.fire)).toEqual([null, null, null, 1]);
-  });
-
-  it('换了下一个人（脸一下子挪了大半个身位）：算新的一个人；上一位晚到的结果不算在他头上', () => {
-    const f = fired();
-    const next = box(200, 320 + 200 * (R.switchMove + 0.2));
-    const step = autoStep(f.state, frame(next), f.at + 200);
-    expect(step.state.subject).toMatchObject({ id: 2, tries: 0, waiting: false });
-    expect(step).toMatchObject({ hint: 'hold', fire: null });
-    // 上一位的结果回来了：不动新来的这位
-    expect(autoResult(step.state, f.id, 'recognized', f.at + 300)).toBe(step.state);
-    const then = autoStep(step.state, frame(next), f.at + 200 + R.steadyMs);
-    expect(then.fire).toBe(2);
-  });
-
-  it('跟前并排两张差不多大的脸：不抓、提示一个一个来；剩一个人以后重新站定再抓', () => {
-    const beside = box(180, 520);
-    const { out } = run(autoStart(), [
-      [0, frame(NEAR)],
-      [R.steadyMs, frame(NEAR, beside)],
-      [R.steadyMs + 5000, frame(NEAR, beside)],
-      [R.steadyMs * 1.5 + 5000, frame(NEAR)],
-      [R.steadyMs * 2 + 5000, frame(NEAR)],
-    ]);
-    expect(out).toEqual([
-      { hint: 'hold', fire: null },
-      { hint: 'many', fire: null },
-      { hint: 'many', fire: null },
-      { hint: 'hold', fire: null },
-      { hint: 'busy', fire: 1 },
-    ]);
-  });
-
-  it('后面排队的小脸不挡跟前的人：照常抓', () => {
-    const behind = box(90, 540, 200);
-    const { out } = run(autoStart(), [
-      [0, frame(behind, NEAR)],
-      [R.steadyMs, frame(NEAR, behind)],
-    ]);
-    expect(out[1]).toEqual({ hint: 'busy', fire: 1 });
-  });
-
-  it('已经在跟前的人稍微退一点不算走开（门槛放宽两成）；新来的人要够近', () => {
-    const justNear = box(R.minFaceRatio * W * 1.05);
-    const edge = box(R.minFaceRatio * W * 0.9);
-    // 新来的：这么大算太远
-    expect(autoStep(autoStart(), frame(edge), 0)).toMatchObject({ hint: 'far', fire: null, state: { subject: null } });
-    // 刚好够近的人站定、认过了，稍微退了一点：还算他
-    const r = run(autoStart(), [
-      [0, frame(justNear)],
-      [R.steadyMs, frame(justNear)],
-    ]);
-    expect(r.out[1]!.fire).toBe(1);
-    const step = autoStep(autoResult(r.state, 1, 'recognized', R.steadyMs + 100), frame(edge), R.steadyMs + 300);
-    expect(step.state.subject?.id).toBe(1);
-    expect(step.hint).toBe('done');
+    await checkStep('已经在跟前的人稍微退一点不算走开（门槛放宽两成）；新来的人要够近', () => {
+      const justNear = box(R.minFaceRatio * W * 1.05);
+      const edge = box(R.minFaceRatio * W * 0.9);
+      // 新来的：这么大算太远
+      expect(autoStep(autoStart(), frame(edge), 0)).toMatchObject({ hint: 'far', fire: null, state: { subject: null } });
+      // 刚好够近的人站定、认过了，稍微退了一点：还算他
+      const r = run(autoStart(), [
+        [0, frame(justNear)],
+        [R.steadyMs, frame(justNear)],
+      ]);
+      expect(r.out[1]!.fire).toBe(1);
+      const step = autoStep(autoResult(r.state, 1, 'recognized', R.steadyMs + 100), frame(edge), R.steadyMs + 300);
+      expect(step.state.subject?.id).toBe(1);
+      expect(step.hint).toBe('done');
+    });
   });
 
   // Codex 审查 #264（P1）：排队时上一位认完走开，下一位沿同一个位置顶上来——画面里一直有脸、中心没怎么挪。

@@ -102,13 +102,15 @@ describe('快测不把全量计划误当成无筛选再跑一遍', () => {
     expect(() => tiers.fullFiles({ tests: [...files, files[0]], unitTests: repo.unitTests })).toThrow();
     expect(() => tiers.fullFiles({ tests: files, unitTests: ['tests/other.test.ts'] })).toThrow();
   });
-  it('全量两份清单不交叠，合起来是全部文件', () => {
-    const { unit, related } = tiers.quickFiles(repo, { integration: { all: true, files: files.slice(1) } });
-    expect([...unit, ...related]).toEqual(files);
-    expect(related).toEqual(files.slice(1));
-  });
-  it('按需和空清单都不扩大范围', () => {
-    for (const picked of [[], files.slice(2)]) expect(tiers.quickFiles(repo, { integration: { all: false, files: picked } })).toEqual({ unit: repo.unitTests, related: picked });
+  test('全量分档的完整性', async ({ step }) => {
+    await step('全量两份清单不交叠，合起来是全部文件', () => {
+      const { unit, related } = tiers.quickFiles(repo, { integration: { all: true, files: files.slice(1) } });
+      expect([...unit, ...related]).toEqual(files);
+      expect(related).toEqual(files.slice(1));
+    });
+    await step('按需和空清单都不扩大范围', () => {
+      for (const picked of [[], files.slice(2)]) expect(tiers.quickFiles(repo, { integration: { all: false, files: picked } })).toEqual({ unit: repo.unitTests, related: picked });
+    });
   });
   it('漏跑、重复、重复同名替代缺失文件都报错', () => {
     for (const picked of [files, files.slice(2), [files[2], files[2]], [files[1], 'tests/other.test.ts']])

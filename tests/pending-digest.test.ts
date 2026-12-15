@@ -57,47 +57,49 @@ describe('拆出待确认的项', () => {
   const items = d.parsePending(DOC);
   const ids = items.map((x: { id: string }) => x.id);
 
-  it('表头写着「待确认」的整张表都算，行里写了已定的除外；编号后的 ✱ 去掉', () => {
-    expect(ids).toEqual(expect.arrayContaining(['RD00e', 'RD03']));
-    expect(ids).not.toContain('RD04');
-  });
+  test('识别表格、标题和已定事项', async ({ step }) => {
+    await step('表头写着「待确认」的整张表都算，行里写了已定的除外；编号后的 ✱ 去掉', () => {
+      expect(ids).toEqual(expect.arrayContaining(['RD00e', 'RD03']));
+      expect(ids).not.toContain('RD04');
+    });
 
-  it('「等店主定」也算；只是说「结果待确认」「待确认的报销」不算；「不再显示『待确认』」不算', () => {
-    expect(ids).toContain('QY1');
-    expect(ids).not.toContain('CX11');
-    expect(ids).not.toContain('ES21');
-    expect(ids).not.toContain('11.1–11.4');
-    expect(ids).not.toContain('QY3');
-  });
+    await step('「等店主定」也算；只是说「结果待确认」「待确认的报销」不算；「不再显示『待确认』」不算', () => {
+      expect(ids).toContain('QY1');
+      expect(ids).not.toContain('CX11');
+      expect(ids).not.toContain('ES21');
+      expect(ids).not.toContain('11.1–11.4');
+      expect(ids).not.toContain('QY3');
+    });
 
-  it('状态列写待确认的算，推荐不含状态列；列表里以编号开头的一条也算', () => {
-    const es = items.find((x: { id: string }) => x.id === 'ES20');
-    expect(es).toMatchObject({ title: '导入证照', recommend: '先待审核', status: '待确认' });
-    expect(ids).toContain('R1.2-b');
-    expect(ids).not.toContain('R1.2-c');
-  });
+    await step('状态列写待确认的算，推荐不含状态列；列表里以编号开头的一条也算', () => {
+      const es = items.find((x: { id: string }) => x.id === 'ES20');
+      expect(es).toMatchObject({ title: '导入证照', recommend: '先待审核', status: '待确认' });
+      expect(ids).toContain('R1.2-b');
+      expect(ids).not.toContain('R1.2-c');
+    });
 
-  it('去重键不撞：同一编号在几节出现带节名，同一节两张表各一行带第几次（撞了会让每天重跑来回改同一行）', () => {
-    const twice = [
-      '## 甲',
-      '',
-      '| 编号 | 事项 | 默认（待确认） |',
-      '| -- | -- | -- |',
-      '| SP1 | a | x |',
-      '',
-      '| 编号 | 事项 | 默认（待确认） |',
-      '| -- | -- | -- |',
-      '| SP1 | b | y |',
-      '',
-      '## 乙',
-      '',
-      '| 编号 | 事项 | 默认（待确认） |',
-      '| -- | -- | -- |',
-      '| SP1 | c | z |',
-    ].join('\n');
-    expect(d.parsePending(twice).map((x: { key: string }) => x.key)).toEqual(['PD#SP1#甲', 'PD#SP1#甲#2', 'PD#SP1#乙']);
-    const keys = items.map((x: { key: string }) => x.key);
-    expect(new Set(keys).size).toBe(keys.length);
+    await step('去重键不撞：同一编号在几节出现带节名，同一节两张表各一行带第几次（撞了会让每天重跑来回改同一行）', () => {
+      const twice = [
+        '## 甲',
+        '',
+        '| 编号 | 事项 | 默认（待确认） |',
+        '| -- | -- | -- |',
+        '| SP1 | a | x |',
+        '',
+        '| 编号 | 事项 | 默认（待确认） |',
+        '| -- | -- | -- |',
+        '| SP1 | b | y |',
+        '',
+        '## 乙',
+        '',
+        '| 编号 | 事项 | 默认（待确认） |',
+        '| -- | -- | -- |',
+        '| SP1 | c | z |',
+      ].join('\n');
+      expect(d.parsePending(twice).map((x: { key: string }) => x.key)).toEqual(['PD#SP1#甲', 'PD#SP1#甲#2', 'PD#SP1#乙']);
+      const keys = items.map((x: { key: string }) => x.key);
+      expect(new Set(keys).size).toBe(keys.length);
+    });
   });
 
   it('每项能追到原处：行号对得上原文、节名是最近的标题', () => {

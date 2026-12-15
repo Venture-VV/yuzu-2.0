@@ -145,56 +145,57 @@ describe('撤销已入账的损耗（8.4.7 验收 P1，#269）', () => {
     return batch!.docId;
   };
 
-  it('扣料已合成耗用单以后当天撤销：下一轮原仓补回，原单整张冲销、有反向流水；同一张单里没撤销的照扣；重复撤销、连跑几轮不多补', async () => {
-    const before = await stock(mat['草莓']!);
-    // 同一轮里两条：一条以后撤销，一条留着
-    const a = await waste({ reason: 'spoiled', subject: 'material', subjectId: mat['草莓'], qtyMilli: q(3) });
-    const aId = a.body.records[0]!.id;
-    const sibling = await waste({ reason: 'dropped', subject: 'material', subjectId: mat['草莓'], qtyMilli: q(2) });
-    const siblingId = sibling.body.records[0]!.id;
-    await run();
-    expect(await stock(mat['草莓']!)).toBe(before - q(5));
-    const docId = await postedDocId(aId);
+  test('撤单冲销和中断后补记', async ({ step }) => {
+    await step('扣料已合成耗用单以后当天撤销：下一轮原仓补回，原单整张冲销、有反向流水；同一张单里没撤销的照扣；重复撤销、连跑几轮不多补', async () => {
+      const before = await stock(mat['草莓']!);
+      // 同一轮里两条：一条以后撤销，一条留着
+      const a = await waste({ reason: 'spoiled', subject: 'material', subjectId: mat['草莓'], qtyMilli: q(3) });
+      const aId = a.body.records[0]!.id;
+      const sibling = await waste({ reason: 'dropped', subject: 'material', subjectId: mat['草莓'], qtyMilli: q(2) });
+      const siblingId = sibling.body.records[0]!.id;
+      await run();
+      expect(await stock(mat['草莓']!)).toBe(before - q(5));
+      const docId = await postedDocId(aId);
 
-    expect((await api(ctx.app, ctx.clerk, 'POST', `/api/kitchen/waste/${aId}/void`, { reason: '记错了' })).status).toBe(200);
-    expect((await api(ctx.app, ctx.clerk, 'POST', `/api/kitchen/waste/${aId}/void`, { reason: '再点一次' })).status).toBe(200);
-    // 撤销以后第一轮：补回撤销的 3，没撤销的 2 照扣
-    await run();
-    expect(await stock(mat['草莓']!)).toBe(before - q(2));
-    const [doc] = await ctx.sql<{ status: string }[]>`SELECT status FROM inv_docs WHERE id = ${docId}`;
-    expect(doc!.status).toBe('voided');
-    const back = await ctx.sql<{ qty: number }[]>`SELECT qty_delta_milli AS qty FROM stock_moves WHERE doc_id = ${docId} AND move_type = 'void'`;
-    expect(back.reduce((n, m) => n + Number(m.qty), 0)).toBe(q(5));
-    const siblingDocId = await postedDocId(siblingId);
-    expect(siblingDocId).not.toBe(docId);
-    const [siblingDoc] = await ctx.sql<{ status: string }[]>`SELECT status FROM inv_docs WHERE id = ${siblingDocId}`;
-    expect(siblingDoc!.status).toBe('confirmed');
-    // 再跑几轮、并发跑：不多补也不多扣
-    await Promise.all([run(), run()]);
-    await run();
-    expect(await stock(mat['草莓']!)).toBe(before - q(2));
-    // 撤销的那条（正、负各一行）不再挂着待扣：和同一样物料别的事件按净数一起处理完了
-    const states = await ctx.sql<{ state: string }[]>`SELECT state FROM stock_usage_events WHERE waste_id = ${aId} ORDER BY id`;
-    expect(states).toHaveLength(2);
-    expect(states.every((x) => x.state !== 'pending')).toBe(true);
-    expect((await ctx.sql`SELECT 1 FROM stock_usage_events WHERE kind = 'waste' AND state = 'pending'`).length).toBe(0);
-  });
+      expect((await api(ctx.app, ctx.clerk, 'POST', `/api/kitchen/waste/${aId}/void`, { reason: '记错了' })).status).toBe(200);
+      expect((await api(ctx.app, ctx.clerk, 'POST', `/api/kitchen/waste/${aId}/void`, { reason: '再点一次' })).status).toBe(200);
+      // 撤销以后第一轮：补回撤销的 3，没撤销的 2 照扣
+      await run();
+      expect(await stock(mat['草莓']!)).toBe(before - q(2));
+      const [doc] = await ctx.sql<{ status: string }[]>`SELECT status FROM inv_docs WHERE id = ${docId}`;
+      expect(doc!.status).toBe('voided');
+      const back = await ctx.sql<{ qty: number }[]>`SELECT qty_delta_milli AS qty FROM stock_moves WHERE doc_id = ${docId} AND move_type = 'void'`;
+      expect(back.reduce((n, m) => n + Number(m.qty), 0)).toBe(q(5));
+      const siblingDocId = await postedDocId(siblingId);
+      expect(siblingDocId).not.toBe(docId);
+      const [siblingDoc] = await ctx.sql<{ status: string }[]>`SELECT status FROM inv_docs WHERE id = ${siblingDocId}`;
+      expect(siblingDoc!.status).toBe('confirmed');
+      // 再跑几轮、并发跑：不多补也不多扣
+      await Promise.all([run(), run()]);
+      await run();
+      expect(await stock(mat['草莓']!)).toBe(before - q(2));
+      // 撤销的那条（正、负各一行）不再挂着待扣：和同一样物料别的事件按净数一起处理完了
+      const states = await ctx.sql<{ state: string }[]>`SELECT state FROM stock_usage_events WHERE waste_id = ${aId} ORDER BY id`;
+      expect(states).toHaveLength(2);
+      expect(states.every((x) => x.state !== 'pending')).toBe(true);
+      expect((await ctx.sql`SELECT 1 FROM stock_usage_events WHERE kind = 'waste' AND state = 'pending'`).length).toBe(0);
+    });
 
-  it('冲销和剩余耗用同一事务提交：第三方耗用看不到临时补回的整批库存', async () => {
-    const materialId = mat['五花肉']!;
-    const before = await stock(materialId);
-    const a = await waste({ reason: 'spoiled', subject: 'material', subjectId: materialId, qtyMilli: q(1) });
-    const b = await waste({ reason: 'dropped', subject: 'material', subjectId: materialId, qtyMilli: q(1) });
-    const cancelled = a.body.records[0]!.id;
-    const retained = b.body.records[0]!.id;
-    await run();
-    const docId = await postedDocId(cancelled);
-    expect(await postedDocId(retained)).toBe(docId);
-    expect(await stock(materialId)).toBe(before - q(2));
-    expect((await api(ctx.app, ctx.clerk, 'POST', `/api/kitchen/waste/${cancelled}/void`, { reason: '记错了' })).status).toBe(200);
+    await step('冲销和剩余耗用同一事务提交：第三方耗用看不到临时补回的整批库存', async () => {
+      const materialId = mat['五花肉']!;
+      const before = await stock(materialId);
+      const a = await waste({ reason: 'spoiled', subject: 'material', subjectId: materialId, qtyMilli: q(1) });
+      const b = await waste({ reason: 'dropped', subject: 'material', subjectId: materialId, qtyMilli: q(1) });
+      const cancelled = a.body.records[0]!.id;
+      const retained = b.body.records[0]!.id;
+      await run();
+      const docId = await postedDocId(cancelled);
+      expect(await postedDocId(retained)).toBe(docId);
+      expect(await stock(materialId)).toBe(before - q(2));
+      expect((await api(ctx.app, ctx.clerk, 'POST', `/api/kitchen/waste/${cancelled}/void`, { reason: '记错了' })).status).toBe(200);
 
-    // 卡住旧批次转为 released：旧实现此刻已经提交整单冲销，新实现仍保有原物料锁。
-    await ctx.sql`
+      // 卡住旧批次转为 released：旧实现此刻已经提交整单冲销，新实现仍保有原物料锁。
+      await ctx.sql`
       CREATE FUNCTION test_pause_waste_release() RETURNS trigger LANGUAGE plpgsql AS $$
       BEGIN
         IF OLD.status = 'done' AND NEW.status = 'released' AND OLD.kind = 'waste' THEN
@@ -202,134 +203,135 @@ describe('撤销已入账的损耗（8.4.7 验收 P1，#269）', () => {
         END IF;
         RETURN NEW;
       END $$`;
-    await ctx.sql`
+      await ctx.sql`
       CREATE TRIGGER test_pause_waste_release BEFORE UPDATE ON stock_usage_batches
       FOR EACH ROW EXECUTE FUNCTION test_pause_waste_release()`;
-    const gate = await ctx.sql.reserve();
-    await gate`SELECT pg_advisory_lock(441010, ${Number(docId)})`;
-    const reversing = run();
-    let competing: ReturnType<typeof api> | undefined;
-    try {
-      await expect
-        .poll(
-          async () => {
-            const [row] = await ctx.sql<{ waiting: boolean }[]>`
+      const gate = await ctx.sql.reserve();
+      await gate`SELECT pg_advisory_lock(441010, ${Number(docId)})`;
+      const reversing = run();
+      let competing: ReturnType<typeof api> | undefined;
+      try {
+        await expect
+          .poll(
+            async () => {
+              const [row] = await ctx.sql<{ waiting: boolean }[]>`
           SELECT EXISTS(SELECT 1 FROM pg_locks WHERE locktype = 'advisory'
             AND classid = 441010 AND objid = ${Number(docId)} AND NOT granted) AS waiting`;
-            return row!.waiting;
-          },
-          { timeout: 5000 },
-        )
-        .toBe(true);
-      expect(await stock(materialId)).toBe(before - q(2));
-      competing = api(ctx.app, ctx.owner, 'POST', '/api/inventory/docs', {
-        clientKey: randomUUID(),
-        docDate: today,
-        docType: 'direct_use',
-        action: 'submit',
-        note: '普通耗用',
-        lines: [{ materialId, qtyMilli: before }],
-      });
-      await expect
-        .poll(
-          async () => {
-            const [row] = await ctx.sql<{ waiting: boolean }[]>`
+              return row!.waiting;
+            },
+            { timeout: 5000 },
+          )
+          .toBe(true);
+        expect(await stock(materialId)).toBe(before - q(2));
+        competing = api(ctx.app, ctx.owner, 'POST', '/api/inventory/docs', {
+          clientKey: randomUUID(),
+          docDate: today,
+          docType: 'direct_use',
+          action: 'submit',
+          note: '普通耗用',
+          lines: [{ materialId, qtyMilli: before }],
+        });
+        await expect
+          .poll(
+            async () => {
+              const [row] = await ctx.sql<{ waiting: boolean }[]>`
           SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE datname = current_database()
             AND wait_event_type = 'Lock' AND query ILIKE '%INSERT INTO doc_counters%') AS waiting`;
-            return row!.waiting;
-          },
-          { timeout: 3000 },
-        )
-        .toBe(true);
-    } finally {
-      await gate`SELECT pg_advisory_unlock(441010, ${Number(docId)})`;
-      gate.release();
-      await reversing;
-      await ctx.sql`DROP TRIGGER test_pause_waste_release ON stock_usage_batches`;
-      await ctx.sql`DROP FUNCTION test_pause_waste_release()`;
-    }
-    const rejected = await competing!;
-    expect(rejected.status, JSON.stringify(rejected.body)).toBe(422);
-    expect(code(rejected)).toBe('INSUFFICIENT_STOCK');
-    expect(await stock(materialId)).toBe(before - q(1));
-    expect(await postedDocId(retained)).not.toBe(docId);
-  });
+              return row!.waiting;
+            },
+            { timeout: 3000 },
+          )
+          .toBe(true);
+      } finally {
+        await gate`SELECT pg_advisory_unlock(441010, ${Number(docId)})`;
+        gate.release();
+        await reversing;
+        await ctx.sql`DROP TRIGGER test_pause_waste_release ON stock_usage_batches`;
+        await ctx.sql`DROP FUNCTION test_pause_waste_release()`;
+      }
+      const rejected = await competing!;
+      expect(rejected.status, JSON.stringify(rejected.body)).toBe(422);
+      expect(code(rejected)).toBe('INSUFFICIENT_STOCK');
+      expect(await stock(materialId)).toBe(before - q(1));
+      expect(await postedDocId(retained)).not.toBe(docId);
+    });
 
-  it('库存人员手工冲销耗用单以后，自动任务连跑两轮也不会重新扣这笔损耗', async () => {
-    const materialId = mat['草莓']!;
-    const before = await stock(materialId);
-    const recorded = await waste({ reason: 'spoiled', subject: 'material', subjectId: materialId, qtyMilli: q(1) });
-    expect(recorded.status).toBe(200);
-    const wasteId = recorded.body.records[0]!.id;
-    await run();
-    expect(await stock(materialId)).toBe(before - q(1));
-    const docId = await postedDocId(wasteId);
+    await step('库存人员手工冲销耗用单以后，自动任务连跑两轮也不会重新扣这笔损耗', async () => {
+      const materialId = mat['草莓']!;
+      const before = await stock(materialId);
+      const recorded = await waste({ reason: 'spoiled', subject: 'material', subjectId: materialId, qtyMilli: q(1) });
+      expect(recorded.status).toBe(200);
+      const wasteId = recorded.body.records[0]!.id;
+      await run();
+      expect(await stock(materialId)).toBe(before - q(1));
+      const docId = await postedDocId(wasteId);
 
-    // 即使手工填写的原因与系统相同，也不能把人工冲销认成系统中断。
-    const manual = await api(ctx.app, ctx.owner, 'POST', `/api/inventory/docs/${docId}/void`, { reason: automaticVoidReason });
-    expect(manual.status).toBe(200);
-    expect(await stock(materialId)).toBe(before);
-    const moves = () => ctx.sql`SELECT id, doc_id, qty_delta_milli FROM stock_moves WHERE material_id = ${materialId} ORDER BY id`;
-    const afterManual = await moves();
+      // 即使手工填写的原因与系统相同，也不能把人工冲销认成系统中断。
+      const manual = await api(ctx.app, ctx.owner, 'POST', `/api/inventory/docs/${docId}/void`, { reason: automaticVoidReason });
+      expect(manual.status).toBe(200);
+      expect(await stock(materialId)).toBe(before);
+      const moves = () => ctx.sql`SELECT id, doc_id, qty_delta_milli FROM stock_moves WHERE material_id = ${materialId} ORDER BY id`;
+      const afterManual = await moves();
 
-    await run();
-    await run();
-    expect(await stock(materialId)).toBe(before);
-    expect(await moves()).toEqual(afterManual);
-    expect(await postedDocId(wasteId)).toBe(docId);
-  });
+      await run();
+      await run();
+      expect(await stock(materialId)).toBe(before);
+      expect(await moves()).toEqual(afterManual);
+      expect(await postedDocId(wasteId)).toBe(docId);
+    });
 
-  it('系统已冲销耗用单但还没放回事件，下一轮能从已提交的账本继续处理', async () => {
-    const materialId = mat['草莓']!;
-    const before = await stock(materialId);
-    const recorded = await waste({ reason: 'dropped', subject: 'material', subjectId: materialId, qtyMilli: q(1) });
-    expect(recorded.status).toBe(200);
-    const wasteId = recorded.body.records[0]!.id;
-    await run();
-    const docId = await postedDocId(wasteId);
-    expect((await api(ctx.app, ctx.clerk, 'POST', `/api/kitchen/waste/${wasteId}/void`, { reason: '记错了' })).status).toBe(200);
+    await step('系统已冲销耗用单但还没放回事件，下一轮能从已提交的账本继续处理', async () => {
+      const materialId = mat['草莓']!;
+      const before = await stock(materialId);
+      const recorded = await waste({ reason: 'dropped', subject: 'material', subjectId: materialId, qtyMilli: q(1) });
+      expect(recorded.status).toBe(200);
+      const wasteId = recorded.body.records[0]!.id;
+      await run();
+      const docId = await postedDocId(wasteId);
+      expect((await api(ctx.app, ctx.clerk, 'POST', `/api/kitchen/waste/${wasteId}/void`, { reason: '记错了' })).status).toBe(200);
 
-    const deps = { sql: ctx.sql, config: ctx.config } as Parameters<typeof voidDoc>[0];
-    await voidDoc(deps, docId, { reason: automaticVoidReason }, await systemStockActor(ctx.sql));
-    expect(await stock(materialId)).toBe(before);
-    // 只完成前一笔事务，模拟冲销单已写入、放回事件尚未执行。
-    expect(await run()).toMatchObject({ docs: 0, released: 1 });
-    expect(await run()).toMatchObject({ docs: 0, released: 0 });
-    expect(await stock(materialId)).toBe(before);
-    const states = await ctx.sql<{ state: string }[]>`SELECT state FROM stock_usage_events WHERE waste_id = ${wasteId} ORDER BY id`;
-    expect(states.map((row) => row.state)).toEqual(['netted', 'netted']);
-  });
+      const deps = { sql: ctx.sql, config: ctx.config } as Parameters<typeof voidDoc>[0];
+      await voidDoc(deps, docId, { reason: automaticVoidReason }, await systemStockActor(ctx.sql));
+      expect(await stock(materialId)).toBe(before);
+      // 只完成前一笔事务，模拟冲销单已写入、放回事件尚未执行。
+      expect(await run()).toMatchObject({ docs: 0, released: 1 });
+      expect(await run()).toMatchObject({ docs: 0, released: 0 });
+      expect(await stock(materialId)).toBe(before);
+      const states = await ctx.sql<{ state: string }[]>`SELECT state FROM stock_usage_events WHERE waste_id = ${wasteId} ORDER BY id`;
+      expect(states.map((row) => row.state)).toEqual(['netted', 'netted']);
+    });
 
-  // 重点观察：升级前整单冲销后中断的旧厨房损耗批次恢复少扣；到期 2027-03-09；来源 Issue #332 legacy-kitchen-waste-batch-recovery-underconsumption
-  it('旧版本冲销后中断（同批两条撤一条、另一批也撤了）：下一轮按净数补扣没撤销的，连跑不多扣也不少扣', async () => {
-    const materialId = mat['草莓']!;
-    const before = await stock(materialId);
-    const id = (r: Awaited<ReturnType<typeof waste>>) => r.body.records[0]!.id;
-    // 第一批：撤销的 0.8 与留着的 0.2；第二批：0.1，之后也撤销
-    const undone = id(await waste({ reason: 'spoiled', subject: 'material', subjectId: materialId, qtyMilli: q(0.8) }));
-    const kept = id(await waste({ reason: 'dropped', subject: 'material', subjectId: materialId, qtyMilli: q(0.2) }));
-    await run();
-    const other = id(await waste({ reason: 'dropped', subject: 'material', subjectId: materialId, qtyMilli: q(0.1) }));
-    await run();
-    expect(await stock(materialId)).toBe(before - q(1.1));
-    const docId = await postedDocId(undone);
-    expect(await postedDocId(kept)).toBe(docId);
-    const otherDocId = await postedDocId(other);
-    expect(otherDocId).not.toBe(docId);
-    for (const w of [undone, other]) expect((await api(ctx.app, ctx.clerk, 'POST', `/api/kitchen/waste/${w}/void`, { reason: '记错了' })).status).toBe(200);
+    // 重点观察：升级前整单冲销后中断的旧厨房损耗批次恢复少扣；到期 2027-03-09；来源 Issue #332 legacy-kitchen-waste-batch-recovery-underconsumption
+    await step('旧版本冲销后中断（同批两条撤一条、另一批也撤了）：下一轮按净数补扣没撤销的，连跑不多扣也不少扣', async () => {
+      const materialId = mat['草莓']!;
+      const before = await stock(materialId);
+      const id = (r: Awaited<ReturnType<typeof waste>>) => r.body.records[0]!.id;
+      // 第一批：撤销的 0.8 与留着的 0.2；第二批：0.1，之后也撤销
+      const undone = id(await waste({ reason: 'spoiled', subject: 'material', subjectId: materialId, qtyMilli: q(0.8) }));
+      const kept = id(await waste({ reason: 'dropped', subject: 'material', subjectId: materialId, qtyMilli: q(0.2) }));
+      await run();
+      const other = id(await waste({ reason: 'dropped', subject: 'material', subjectId: materialId, qtyMilli: q(0.1) }));
+      await run();
+      expect(await stock(materialId)).toBe(before - q(1.1));
+      const docId = await postedDocId(undone);
+      expect(await postedDocId(kept)).toBe(docId);
+      const otherDocId = await postedDocId(other);
+      expect(otherDocId).not.toBe(docId);
+      for (const w of [undone, other]) expect((await api(ctx.app, ctx.clerk, 'POST', `/api/kitchen/waste/${w}/void`, { reason: '记错了' })).status).toBe(200);
 
-    // 8.4.10–8.4.15 的做法：先整张冲销第一张单（单独提交），放回事件之前断了
-    const deps = { sql: ctx.sql, config: ctx.config } as Parameters<typeof voidDoc>[0];
-    await voidDoc(deps, docId, { reason: automaticVoidReason }, await systemStockActor(ctx.sql));
-    expect(await stock(materialId)).toBe(before - q(0.1));
+      // 8.4.10–8.4.15 的做法：先整张冲销第一张单（单独提交），放回事件之前断了
+      const deps = { sql: ctx.sql, config: ctx.config } as Parameters<typeof voidDoc>[0];
+      await voidDoc(deps, docId, { reason: automaticVoidReason }, await systemStockActor(ctx.sql));
+      expect(await stock(materialId)).toBe(before - q(0.1));
 
-    await run();
-    // 第一批留着的 0.2 补扣；第二批整张冲销、补回 0.1
-    expect(await stock(materialId)).toBe(before - q(0.2));
-    await Promise.all([run(), run()]);
-    await run();
-    expect(await stock(materialId)).toBe(before - q(0.2));
-    expect((await ctx.sql`SELECT 1 FROM stock_usage_events WHERE material_id = ${materialId} AND state = 'pending'`).length).toBe(0);
+      await run();
+      // 第一批留着的 0.2 补扣；第二批整张冲销、补回 0.1
+      expect(await stock(materialId)).toBe(before - q(0.2));
+      await Promise.all([run(), run()]);
+      await run();
+      expect(await stock(materialId)).toBe(before - q(0.2));
+      expect((await ctx.sql`SELECT 1 FROM stock_usage_events WHERE material_id = ${materialId} AND state = 'pending'`).length).toBe(0);
+    });
   });
 
   // #332 的旧版合成场景还有同一仓、同一种料的另一笔损耗。按原批次核对，不能只看最后没有待扣事件。

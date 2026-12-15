@@ -79,120 +79,124 @@ const problemsOf = (overrides: Record<string, string | null> = {}) => {
 };
 
 describe('文档检查', () => {
-  it('小仓库整套通过；小程序线目录里写的文档名不查', () => {
-    expect(problemsOf()).toEqual([]);
+  test('文档预算与本地链接', async ({ step }) => {
+    await step('小仓库整套通过；小程序线目录里写的文档名不查', () => {
+      expect(problemsOf()).toEqual([]);
+    });
+
+    await step('AGENTS.md 超过预算报出来，刚好在预算里放过', () => {
+      const pad = (bytes: number) => `# AGENTS.md\n\n${PROFILE}\n${'x'.repeat(bytes)}`;
+      const base = Buffer.byteLength(pad(0), 'utf8');
+      expect(problemsOf({ 'AGENTS.md': pad(AGENTS_BUDGET_BYTES - base) })).toEqual([]);
+      const over = problemsOf({ 'AGENTS.md': pad(AGENTS_BUDGET_BYTES - base + 1) });
+      expect(over).toHaveLength(1);
+      expect(over[0]).toContain('超过预算');
+    });
+
+    await step('相对链接：指不到的报出来；网址、页内锚点、代码里的不算；带锚点的按文件核对', () => {
+      const md = ['[好](LOCKING.md#总则) [站外](https://example.com/a.md) [锚点](#x)', '`[代码里](NOPE.md)`', '```', '[代码块里](NOPE2.md)', '```', '[坏](MISSING.md) ![图](screenshots/x.png)'].join(
+        '\n',
+      );
+      expect(relativeLinks(md).map((l) => l.target)).toEqual(['LOCKING.md#总则', 'MISSING.md', 'screenshots/x.png']);
+      expect(resolveLink('docs/A.md', '../AGENTS.md')).toBe('AGENTS.md');
+      expect(resolveLink('docs/A.md', 'LOCKING.md#总则')).toBe('docs/LOCKING.md');
+      expect(resolveLink('AGENTS.md', '../outside.md')).toBeNull();
+      const found = problemsOf({ 'docs/A.md': `# A\n\n${md}\n` });
+      expect(found).toHaveLength(1);
+      expect(found[0]).toContain('docs/A.md:8  MISSING.md');
+      expect(found[0]).toContain('docs/A.md:8  screenshots/x.png');
+      expect(found[0]).not.toContain('NOPE');
+    });
+
+    await step('源码、文档里写到的文档不存在时报出来（带通配的写法不算）', () => {
+      expect(docRefs('见 docs/A.md 与 `docs/sub/B.md`，docs/HANDOFF_*.md 不算，mydocs/C.md 也不算')).toEqual(['docs/A.md', 'docs/sub/B.md']);
+      const found = problemsOf({ 'src/shared/money.ts': '// 设计见 docs/GONE.md\nexport const a = 1;\n' });
+      expect(found).toHaveLength(1);
+      expect(found[0]).toContain('src/shared/money.ts:1  docs/GONE.md');
+    });
   });
 
-  it('AGENTS.md 超过预算报出来，刚好在预算里放过', () => {
-    const pad = (bytes: number) => `# AGENTS.md\n\n${PROFILE}\n${'x'.repeat(bytes)}`;
-    const base = Buffer.byteLength(pad(0), 'utf8');
-    expect(problemsOf({ 'AGENTS.md': pad(AGENTS_BUDGET_BYTES - base) })).toEqual([]);
-    const over = problemsOf({ 'AGENTS.md': pad(AGENTS_BUDGET_BYTES - base + 1) });
-    expect(over).toHaveLength(1);
-    expect(over[0]).toContain('超过预算');
-  });
+  test('索引生成与技能目录', async ({ step }) => {
+    await step('索引：新加了文档没重新生成、文档没有标题，都报出来', () => {
+      const stale = repo();
+      const withNew: Record<string, string | null> = { ...Object.fromEntries(stale.list.map((f) => [f, stale.read(f)])), 'docs/NEW.md': '# 新文档\n' };
+      const found = checkDocs(Object.keys(withNew), (p) => withNew[p] ?? null).problems;
+      expect(found).toHaveLength(1);
+      expect(found[0]).toContain('--fix');
+      expect(problemsOf({ 'docs/NOTITLE.md': '没有标题\n' }).some((p) => p.includes('没有一级标题'))).toBe(true);
+      expect(problemsOf({ 'docs/README.md': '# 文档索引\n' }).some((p) => p.includes('两个标记'))).toBe(true);
+    });
 
-  it('相对链接：指不到的报出来；网址、页内锚点、代码里的不算；带锚点的按文件核对', () => {
-    const md = ['[好](LOCKING.md#总则) [站外](https://example.com/a.md) [锚点](#x)', '`[代码里](NOPE.md)`', '```', '[代码块里](NOPE2.md)', '```', '[坏](MISSING.md) ![图](screenshots/x.png)'].join(
-      '\n',
-    );
-    expect(relativeLinks(md).map((l) => l.target)).toEqual(['LOCKING.md#总则', 'MISSING.md', 'screenshots/x.png']);
-    expect(resolveLink('docs/A.md', '../AGENTS.md')).toBe('AGENTS.md');
-    expect(resolveLink('docs/A.md', 'LOCKING.md#总则')).toBe('docs/LOCKING.md');
-    expect(resolveLink('AGENTS.md', '../outside.md')).toBeNull();
-    const found = problemsOf({ 'docs/A.md': `# A\n\n${md}\n` });
-    expect(found).toHaveLength(1);
-    expect(found[0]).toContain('docs/A.md:8  MISSING.md');
-    expect(found[0]).toContain('docs/A.md:8  screenshots/x.png');
-    expect(found[0]).not.toContain('NOPE');
-  });
+    await step('同一个文件列了几遍（合并冲突时 git ls-files 列三遍）：索引里只出现一次，与不重复时一样', () => {
+      const r = repo();
+      const once = checkDocs(r.list, r.read);
+      const thrice = checkDocs([...r.list, ...r.list.filter((f) => f.startsWith('docs/')), ...r.list.filter((f) => f.startsWith('docs/'))], r.read);
+      expect(thrice.wantedReadme).toBe(once.wantedReadme);
+      expect(thrice.problems).toEqual(once.problems);
+    });
 
-  it('源码、文档里写到的文档不存在时报出来（带通配的写法不算）', () => {
-    expect(docRefs('见 docs/A.md 与 `docs/sub/B.md`，docs/HANDOFF_*.md 不算，mydocs/C.md 也不算')).toEqual(['docs/A.md', 'docs/sub/B.md']);
-    const found = problemsOf({ 'src/shared/money.ts': '// 设计见 docs/GONE.md\nexport const a = 1;\n' });
-    expect(found).toHaveLength(1);
-    expect(found[0]).toContain('src/shared/money.ts:1  docs/GONE.md');
-  });
+    await step('索引按文件名分组，现行规范按固定顺序、其余按文件名排', () => {
+      expect(
+        [
+          'LOCKING.md',
+          'HANDOFF_V819.md',
+          'HANDOFF_MP1.md',
+          'MP_PHASE3.md',
+          'DEPLOY_MAC_MINI.md',
+          'DEPLOY_GATEWAY.md',
+          'SCHEDULE_V811.md',
+          'EMENU.md',
+          'changelog/CHANGELOG-8.0.md',
+          'releases/v8.3.15.md',
+        ].map(classifyDoc),
+      ).toEqual(['core', 'handoff', 'handoff', 'mp', 'ops', 'mp', 'plan', 'module', 'changelog', 'releases']);
+      const index = buildIndex([
+        { rel: 'TESTING.md', title: '测试' },
+        { rel: 'ZEBRA.md', title: '斑马' },
+        { rel: 'LOCKING.md', title: '加锁' },
+        { rel: 'APPLE.md', title: '苹果' },
+      ]);
+      expect(
+        index
+          .split('\n')
+          .filter((l) => l.startsWith('- '))
+          .map((l) => /`([^`]+)`/.exec(l)![1]),
+      ).toEqual(['LOCKING.md', 'TESTING.md', 'APPLE.md', 'ZEBRA.md']);
+    });
 
-  it('索引：新加了文档没重新生成、文档没有标题，都报出来', () => {
-    const stale = repo();
-    const withNew: Record<string, string | null> = { ...Object.fromEntries(stale.list.map((f) => [f, stale.read(f)])), 'docs/NEW.md': '# 新文档\n' };
-    const found = checkDocs(Object.keys(withNew), (p) => withNew[p] ?? null).problems;
-    expect(found).toHaveLength(1);
-    expect(found[0]).toContain('--fix');
-    expect(problemsOf({ 'docs/NOTITLE.md': '没有标题\n' }).some((p) => p.includes('没有一级标题'))).toBe(true);
-    expect(problemsOf({ 'docs/README.md': '# 文档索引\n' }).some((p) => p.includes('两个标记'))).toBe(true);
-  });
+    await step('发版记录不逐份列进索引：新加一份发版记录不用改 docs/README.md（两个 PR 各加一行就冲突，docs/MERGE_FLOW.md 第 3.3 节）', () => {
+      expect(['releases/README.md', 'releases/pr-375.md', 'releases/v8.3.15.md', 'TESTING.md', 'changelog/CHANGELOG-8.0.md'].map(inIndex)).toEqual([true, false, false, true, true]);
+      const index = buildIndex([
+        { rel: 'releases/README.md', title: '发版记录' },
+        { rel: 'releases/pr-375.md', title: '#375 · 多会话协作' },
+        { rel: 'releases/v8.3.15.md', title: 'v8.3.15' },
+      ]);
+      expect(index).toContain('releases/README.md');
+      expect(index).not.toContain('pr-375');
+      expect(index).not.toContain('v8.3.15');
+      // 整个检查：多一份发版记录，索引不变、不报「索引不是最新的」；没写一级标题照旧报
+      const before = checkDocs(repo().list, repo().read);
+      const more = repo({ 'docs/releases/pr-999.md': '# #999 · 新的一份\n' });
+      const after = checkDocs(more.list, more.read);
+      expect(after.problems).toEqual(before.problems);
+      expect(after.wantedReadme).toBe(before.wantedReadme);
+      const untitled = repo({ 'docs/releases/pr-998.md': '没有标题\n' });
+      expect(checkDocs(untitled.list, untitled.read).problems.some((p) => p.includes('没有一级标题'))).toBe(true);
+    });
 
-  it('同一个文件列了几遍（合并冲突时 git ls-files 列三遍）：索引里只出现一次，与不重复时一样', () => {
-    const r = repo();
-    const once = checkDocs(r.list, r.read);
-    const thrice = checkDocs([...r.list, ...r.list.filter((f) => f.startsWith('docs/')), ...r.list.filter((f) => f.startsWith('docs/'))], r.read);
-    expect(thrice.wantedReadme).toBe(once.wantedReadme);
-    expect(thrice.problems).toEqual(once.problems);
-  });
-
-  it('索引按文件名分组，现行规范按固定顺序、其余按文件名排', () => {
-    expect(
-      [
-        'LOCKING.md',
-        'HANDOFF_V819.md',
-        'HANDOFF_MP1.md',
-        'MP_PHASE3.md',
-        'DEPLOY_MAC_MINI.md',
-        'DEPLOY_GATEWAY.md',
-        'SCHEDULE_V811.md',
-        'EMENU.md',
-        'changelog/CHANGELOG-8.0.md',
-        'releases/v8.3.15.md',
-      ].map(classifyDoc),
-    ).toEqual(['core', 'handoff', 'handoff', 'mp', 'ops', 'mp', 'plan', 'module', 'changelog', 'releases']);
-    const index = buildIndex([
-      { rel: 'TESTING.md', title: '测试' },
-      { rel: 'ZEBRA.md', title: '斑马' },
-      { rel: 'LOCKING.md', title: '加锁' },
-      { rel: 'APPLE.md', title: '苹果' },
-    ]);
-    expect(
-      index
-        .split('\n')
-        .filter((l) => l.startsWith('- '))
-        .map((l) => /`([^`]+)`/.exec(l)![1]),
-    ).toEqual(['LOCKING.md', 'TESTING.md', 'APPLE.md', 'ZEBRA.md']);
-  });
-
-  it('发版记录不逐份列进索引：新加一份发版记录不用改 docs/README.md（两个 PR 各加一行就冲突，docs/MERGE_FLOW.md 第 3.3 节）', () => {
-    expect(['releases/README.md', 'releases/pr-375.md', 'releases/v8.3.15.md', 'TESTING.md', 'changelog/CHANGELOG-8.0.md'].map(inIndex)).toEqual([true, false, false, true, true]);
-    const index = buildIndex([
-      { rel: 'releases/README.md', title: '发版记录' },
-      { rel: 'releases/pr-375.md', title: '#375 · 多会话协作' },
-      { rel: 'releases/v8.3.15.md', title: 'v8.3.15' },
-    ]);
-    expect(index).toContain('releases/README.md');
-    expect(index).not.toContain('pr-375');
-    expect(index).not.toContain('v8.3.15');
-    // 整个检查：多一份发版记录，索引不变、不报「索引不是最新的」；没写一级标题照旧报
-    const before = checkDocs(repo().list, repo().read);
-    const more = repo({ 'docs/releases/pr-999.md': '# #999 · 新的一份\n' });
-    const after = checkDocs(more.list, more.read);
-    expect(after.problems).toEqual(before.problems);
-    expect(after.wantedReadme).toBe(before.wantedReadme);
-    const untitled = repo({ 'docs/releases/pr-998.md': '没有标题\n' });
-    expect(checkDocs(untitled.list, untitled.read).problems.some((p) => p.includes('没有一级标题'))).toBe(true);
-  });
-
-  it('skill（第 6 项）：第三方副本（带 SOURCE.md）里的链接不查；不过硬条件的报出来（细节在 tests/check-skills.test.ts）', () => {
-    const vendored = {
-      '.claude/skills/upstream/SKILL.md': '---\nname: upstream\ndescription: x\ndisable-model-invocation: true\n---\n[上游的](../gone/SKILL.md)\n',
-      '.claude/skills/upstream/SOURCE.md': '# 来源\n',
-      'docs/SKILLS.md': '# 技能\n\n## 2. 名册\n\n| 外部 | `upstream` | 参考 |\n',
-      '.claude/skills/upstream/LICENSE': 'MIT\n',
-    };
-    expect(problemsOf(vendored)).toEqual([]);
-    const loud = problemsOf({ ...vendored, '.claude/skills/upstream/SKILL.md': '---\nname: upstream\ndescription: x\n---\n[上游的](../gone/SKILL.md)\n' });
-    expect(loud).toHaveLength(1);
-    expect(loud[0]).toContain('skill 没过硬条件 1 处');
-    expect(loud[0]).toContain('disable-model-invocation');
+    await step('skill（第 6 项）：第三方副本（带 SOURCE.md）里的链接不查；不过硬条件的报出来（细节在 tests/check-skills.test.ts）', () => {
+      const vendored = {
+        '.claude/skills/upstream/SKILL.md': '---\nname: upstream\ndescription: x\ndisable-model-invocation: true\n---\n[上游的](../gone/SKILL.md)\n',
+        '.claude/skills/upstream/SOURCE.md': '# 来源\n',
+        'docs/SKILLS.md': '# 技能\n\n## 2. 名册\n\n| 外部 | `upstream` | 参考 |\n',
+        '.claude/skills/upstream/LICENSE': 'MIT\n',
+      };
+      expect(problemsOf(vendored)).toEqual([]);
+      const loud = problemsOf({ ...vendored, '.claude/skills/upstream/SKILL.md': '---\nname: upstream\ndescription: x\n---\n[上游的](../gone/SKILL.md)\n' });
+      expect(loud).toHaveLength(1);
+      expect(loud[0]).toContain('skill 没过硬条件 1 处');
+      expect(loud[0]).toContain('disable-model-invocation');
+    });
   });
 
   it('开发约定小节：缺了报出来；高风险、禁改的路径匹配不到文件报出来', () => {

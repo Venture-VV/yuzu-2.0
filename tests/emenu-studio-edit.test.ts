@@ -1,6 +1,6 @@
 // 品牌部《电子菜单工作台需求汇总》（店主 2026-12-11，docs/EMENU_STUDIO_1211.md）：只测纯函数（不连数据库）。
 // 第 1 条 多选按参考对齐；第 2 条 返回上一版找哪一版；第 5 条 后台每页图片裁切的收拾。
-import { describe, expect, it } from 'vitest';
+import { describe, expect } from 'vitest';
 import { test } from './steps';
 import { defaultStudioDoc, editSlot, effectiveOverride, setPartFlags, type StudioDoc, type StudioVersionView } from '../src/shared/studio';
 import { cleanCrops, CropSchema, cropSlots, cropsWithoutDish, hasCrops } from '../src/shared/emenu-crops';
@@ -18,29 +18,31 @@ describe('按参考对齐（第 1 条）', () => {
     ['c', box(90, 300, 60, 60)],
   ]);
 
-  it('给了参考：左、右、左右居中、上下居中都对到参考，参考自己不动', () => {
-    expect(Object.fromEntries(alignPlan(boxes, 'left', undefined, 'b'))).toEqual({ a: { dx: 30, dy: 0 }, c: { dx: 40, dy: 0 } });
-    expect(Object.fromEntries(alignPlan(boxes, 'right', undefined, 'b'))).toEqual({ a: { dx: 60, dy: 0 }, c: { dx: 60, dy: 0 } });
-    // 参考 b 的中线 170
-    expect(Object.fromEntries(alignPlan(boxes, 'hcenter', undefined, 'b'))).toEqual({ a: { dx: 45, dy: 0 }, c: { dx: 50, dy: 0 } });
-    // 参考 b 的上下中线 190；给了顶栏中线也按参考
-    expect(Object.fromEntries(alignPlan(boxes, 'vcenter', 400, 'b'))).toEqual({ a: { dx: 0, dy: 70 }, c: { dx: 0, dy: -140 } });
-  });
+  test('参考项与选中项的定位', async ({ step }) => {
+    await step('给了参考：左、右、左右居中、上下居中都对到参考，参考自己不动', () => {
+      expect(Object.fromEntries(alignPlan(boxes, 'left', undefined, 'b'))).toEqual({ a: { dx: 30, dy: 0 }, c: { dx: 40, dy: 0 } });
+      expect(Object.fromEntries(alignPlan(boxes, 'right', undefined, 'b'))).toEqual({ a: { dx: 60, dy: 0 }, c: { dx: 60, dy: 0 } });
+      // 参考 b 的中线 170
+      expect(Object.fromEntries(alignPlan(boxes, 'hcenter', undefined, 'b'))).toEqual({ a: { dx: 45, dy: 0 }, c: { dx: 50, dy: 0 } });
+      // 参考 b 的上下中线 190；给了顶栏中线也按参考
+      expect(Object.fromEntries(alignPlan(boxes, 'vcenter', 400, 'b'))).toEqual({ a: { dx: 0, dy: 70 }, c: { dx: 0, dy: -140 } });
+    });
 
-  it('不给参考照原来的：左右居中对到合起来的中线', () => {
-    // 合起来 90..210，中线 150
-    expect(Object.fromEntries(alignPlan(boxes, 'hcenter'))).toEqual({ b: { dx: -20, dy: 0 }, a: { dx: 25, dy: 0 }, c: { dx: 30, dy: 0 } });
-    // 参考不在里面也照原来的
-    expect(alignPlan(boxes, 'left', undefined, 'zz')).toEqual(alignPlan(boxes, 'left'));
-  });
+    await step('不给参考照原来的：左右居中对到合起来的中线', () => {
+      // 合起来 90..210，中线 150
+      expect(Object.fromEntries(alignPlan(boxes, 'hcenter'))).toEqual({ b: { dx: -20, dy: 0 }, a: { dx: 25, dy: 0 }, c: { dx: 30, dy: 0 } });
+      // 参考不在里面也照原来的
+      expect(alignPlan(boxes, 'left', undefined, 'zz')).toEqual(alignPlan(boxes, 'left'));
+    });
 
-  it('选中的一项写成「块」或「块/元素」；第一项是先选中的（参考）', () => {
-    expect(pickId('a.text', 'name')).toBe('a.text/name');
-    expect(pickId('a.photo')).toBe('a.photo');
-    expect(splitPick('b.text/price')).toEqual({ slot: 'b.text', part: 'price' });
-    expect(splitPick('b.photo')).toEqual({ slot: 'b.photo', part: null });
-    expect(picksOf({ slot: 'a.text', part: 'name', extra: ['b.text/name'] })).toEqual(['a.text/name', 'b.text/name']);
-    expect(picksOf({ slot: null, part: null, extra: [] })).toEqual([]);
+    await step('选中的一项写成「块」或「块/元素」；第一项是先选中的（参考）', () => {
+      expect(pickId('a.text', 'name')).toBe('a.text/name');
+      expect(pickId('a.photo')).toBe('a.photo');
+      expect(splitPick('b.text/price')).toEqual({ slot: 'b.text', part: 'price' });
+      expect(splitPick('b.photo')).toEqual({ slot: 'b.photo', part: null });
+      expect(picksOf({ slot: 'a.text', part: 'name', extra: ['b.text/name'] })).toEqual(['a.text/name', 'b.text/name']);
+      expect(picksOf({ slot: null, part: null, extra: [] })).toEqual([]);
+    });
   });
 
   describe('不同菜的元素一起对齐（两道菜的菜名）', () => {

@@ -203,166 +203,170 @@ test('导入区域清单与空间清单', async ({ step }) => {
 });
 
 describe('逐条维护：新建、编辑、核对、别名、批量设区域', () => {
-  it('新建：编码转大写、不能重复；区域要在同一层；编码建好后不能改、不能删', async () => {
-    const l3 = await floorId('L3');
-    const body = { code: 's305', floorId: l3, zoneId: null, businessType: 'SPA', capacity: 2, displayName: '合成SPA', areaCentiM2: null };
-    const r = await api(ctx.app, boss, 'POST', '/api/admin/spaces', body);
-    expect(r.status, JSON.stringify(r.body)).toBe(200);
-    expect((await space('S305')).verifyStatus).toBe('confirmed');
-    expect((await api(ctx.app, boss, 'POST', '/api/admin/spaces', body)).body.error.code).toBe('SPACE_CODE_TAKEN');
-    const wrong = await api(ctx.app, boss, 'POST', '/api/admin/spaces', { ...body, code: 'S306', zoneId: await zoneId('合成派对区') });
-    expect(wrong.body.error.code).toBe('ZONE_FLOOR_MISMATCH');
-    expect((await api(ctx.app, boss, 'POST', '/api/admin/spaces', { ...body, code: 'S3060000X' })).status).toBe(400);
-    await expect(ctx.sql`UPDATE spaces SET code = 'S399' WHERE code = 'S305'`).rejects.toThrow('空间编码建好后不能改');
-    await expect(ctx.sql`DELETE FROM spaces WHERE code = 'S305'`).rejects.toThrow('空间不能删除');
-  });
-
-  it('编辑与停用；核对状态改成已核对要写说明、留经办人', async () => {
-    // 每次按最新读到的（含版本号）提交
-    const put = async (patch: Record<string, unknown>) => {
-      const s = await space('S305');
-      return api(ctx.app, boss, 'PUT', `/api/admin/spaces/${s.id}`, fieldsOf(s, patch));
-    };
-    expect((await put({ displayName: '合成SPA 新名', sellable: false })).status).toBe(200);
-    expect([(await space('S305')).displayName, (await space('S305')).sellable]).toEqual(['合成SPA 新名', false]);
-    expect((await put({ active: false })).status).toBe(200);
-    expect((await ledger()).counts.active).toBe(8);
-    expect((await put({ active: true })).status).toBe(200);
-
-    const m310 = await space('M310');
-    expect((await api(ctx.app, boss, 'POST', `/api/admin/spaces/${m310.id}/verify`, { status: 'confirmed', note: '', version: m310.version })).status).toBe(400);
-    const v = await api(ctx.app, boss, 'POST', `/api/admin/spaces/${m310.id}/verify`, { status: 'confirmed', note: '店长现场按门牌核对', version: m310.version });
-    expect(v.status, JSON.stringify(v.body)).toBe(200);
-    const after = await space('M310');
-    expect([after.verifyStatus, after.verifyNote, after.verifiedByName]).toEqual(['confirmed', '店长现场按门牌核对', '店长']);
-    const [audit] = await ctx.sql<{ detail: { summary: string } }[]>`SELECT detail FROM audit_logs WHERE action = 'space_saved' ORDER BY id DESC LIMIT 1`;
-    expect(audit!.detail.summary).toBe('空间 M310 核对状态：推断 → 已核对（店长现场按门牌核对）');
-  });
-
-  it('别名：品牌名在不同空间之间可以重复；同一空间不重复；停用一次、不能改', async () => {
-    const g301 = await space('G301');
-    const g302 = await space('G302');
-    for (const id of [g301.id, g302.id]) {
-      const r = await api(ctx.app, boss, 'POST', `/api/admin/spaces/${id}/aliases`, { alias: '客房 C5', kind: 'brand' });
+  test('编码、核对和别名', async ({ step }) => {
+    await step('新建：编码转大写、不能重复；区域要在同一层；编码建好后不能改、不能删', async () => {
+      const l3 = await floorId('L3');
+      const body = { code: 's305', floorId: l3, zoneId: null, businessType: 'SPA', capacity: 2, displayName: '合成SPA', areaCentiM2: null };
+      const r = await api(ctx.app, boss, 'POST', '/api/admin/spaces', body);
       expect(r.status, JSON.stringify(r.body)).toBe(200);
-    }
-    expect((await api(ctx.app, boss, 'POST', `/api/admin/spaces/${g301.id}/aliases`, { alias: ' 客房 c5 ', kind: 'legacy' })).body.error.code).toBe('ALIAS_EXISTS');
-    const alias = (await space('G301')).aliases.find((a) => a.alias === '客房 C5')!;
-    expect((await api(ctx.app, boss, 'POST', `/api/admin/spaces/${g302.id}/aliases/${alias.id}/retire`, {})).status).toBe(404);
-    expect((await api(ctx.app, boss, 'POST', `/api/admin/spaces/${g301.id}/aliases/${alias.id}/retire`, {})).status).toBe(200);
-    expect((await api(ctx.app, boss, 'POST', `/api/admin/spaces/${g301.id}/aliases/${alias.id}/retire`, {})).body.error.code).toBe('ALIAS_RETIRED');
-    const retired = (await space('G301')).aliases.find((a) => a.id === alias.id)!;
-    expect([retired.active, retired.retiredByName]).toEqual([false, '店长']);
-    await expect(ctx.sql`UPDATE space_aliases SET alias = '改名' WHERE id = ${alias.id}`).rejects.toThrow('别名只能停用一次');
-    // 停用后可以重新加同名的（旧的留着可以搜）
-    expect((await api(ctx.app, boss, 'POST', `/api/admin/spaces/${g301.id}/aliases`, { alias: '客房 C5', kind: 'brand' })).status).toBe(200);
-    expect((await ledger()).counts.roomSpacesWithoutBrand).toBe(0);
-  });
-
-  it('批量设区域：空间都要在区域那一层', async () => {
-    const picked = [await space('S301'), await space('S302')].map((s) => ({ id: s.id, version: s.version }));
-    const p201 = await space('P201');
-    const zone = await zoneId('合成SPA区');
-    expect((await api(ctx.app, boss, 'POST', '/api/admin/spaces/bulk-zone', { spaces: [...picked, { id: p201.id, version: p201.version }], zoneId: zone })).body.error.code).toBe(
-      'ZONE_FLOOR_MISMATCH',
-    );
-    expect((await api(ctx.app, boss, 'POST', '/api/admin/spaces/bulk-zone', { spaces: picked, zoneId: zone })).status).toBe(200);
-    // 同一批（版本号已经过时）再提交一次：拒绝
-    expect((await api(ctx.app, boss, 'POST', '/api/admin/spaces/bulk-zone', { spaces: picked, zoneId: null })).body.error.code).toBe('SPACE_STALE');
-    expect([(await space('S301')).zoneId, (await space('S302')).zoneId]).toEqual([zone, zone]);
-    // 区域里还有在用的空间不能停用
-    const z = (await ledger()).zones.find((x) => x.id === zone)!;
-    const off = await api(ctx.app, boss, 'PUT', `/api/admin/spaces/zones/${zone}`, { name: z.name, nameEn: z.nameEn, note: z.note, sortOrder: z.sortOrder, active: false, version: z.version });
-    expect(off.body.error.code).toBe('ZONE_IN_USE');
-  });
-
-  it('批量设几人间（店主 2026-12-11）：带版本号；已经是这个人数的不改；房态卡片照它写；清掉写回空', async () => {
-    const before = [await space('M310'), await space('P201')];
-    const picked = before.map((s) => ({ id: s.id, version: s.version }));
-    const bulk = (spaces: { id: number; version: number }[], capacity: number | null, cookie = boss) => api(ctx.app, cookie, 'POST', '/api/admin/spaces/bulk-capacity', { spaces, capacity });
-    expect((await bulk(picked, 3, duty)).status).toBe(403);
-    expect((await bulk(picked, 0)).status).toBe(400);
-    const r = await bulk(picked, 3);
-    expect(r.status, JSON.stringify(r.body)).toBe(200);
-    expect(r.body.changed).toBe(2);
-    expect(r.body.ledger.spaces.filter((s: { code: string }) => ['M310', 'P201'].includes(s.code)).map((s: { capacity: number | null }) => s.capacity)).toEqual([3, 3]);
-    // 同一批（版本号已经过时）再提交一次：拒绝，什么都没改
-    expect((await bulk(picked, 5)).body.error.code).toBe('SPACE_STALE');
-    expect([(await space('M310')).capacity, (await space('P201')).capacity]).toEqual([3, 3]);
-    // 房态卡片标题行的「N 人间」照台账的容量
-    const board = (await api(ctx.app, ctx.owner, 'GET', '/api/room-center')).body as { rooms: { code: string; capacity: number | null }[] };
-    expect(board.rooms.find((x) => x.code === 'M310')?.capacity).toBe(3);
-    // 已经是 3 人的：不改、不升版本；一间 3 人、一间不是的只改那一间
-    const now = [await space('M310'), await space('P201')];
-    const same = await bulk(
-      now.map((s) => ({ id: s.id, version: s.version })),
-      3,
-    );
-    expect(same.body.changed).toBe(0);
-    expect((await space('M310')).version).toBe(now[0]!.version);
-    // 清掉（卡片写「未设人数」），再改回原来的
-    const m = await space('M310');
-    expect((await bulk([{ id: m.id, version: m.version }], null)).body.changed).toBe(1);
-    expect((await space('M310')).capacity).toBeNull();
-    for (const [i, s] of [await space('M310'), await space('P201')].entries()) {
-      if (before[i]!.capacity !== s.capacity) expect((await bulk([{ id: s.id, version: s.version }], before[i]!.capacity)).status).toBe(200);
-    }
-    expect([(await space('M310')).capacity, (await space('P201')).capacity]).toEqual(before.map((s) => s.capacity));
-  });
-
-  it('修改带版本号：迟到的旧请求、别人同时的修改都不会悄悄覆盖新的修改（v0.7.14 审查 P1）', async () => {
-    // 第一次提交「没收到结果」，操作员改了别的值又提交；第一次的请求之后才到：按版本号拒绝，不覆盖后来的修改
-    const s = await space('S303');
-    const late = fieldsOf(s, { displayName: '超时那次' });
-    expect((await api(ctx.app, boss, 'PUT', `/api/admin/spaces/${s.id}`, fieldsOf(s, { displayName: '后来改的' }))).status).toBe(200);
-    const r = await api(ctx.app, boss, 'PUT', `/api/admin/spaces/${s.id}`, late);
-    expect([r.status, r.body.error.code]).toEqual([409, 'SPACE_STALE']);
-    expect((await space('S303')).displayName).toBe('后来改的');
-    // 同一次修改原样重提（第一次其实已经生效）：拒绝，刷新后看到已经改好
-    const now = await space('S303');
-    expect((await api(ctx.app, boss, 'PUT', `/api/admin/spaces/${now.id}`, fieldsOf(now, { note: '一次' }))).status).toBe(200);
-    expect((await api(ctx.app, boss, 'PUT', `/api/admin/spaces/${now.id}`, fieldsOf(now, { note: '一次' }))).body.error.code).toBe('SPACE_STALE');
-    expect((await space('S303')).version).toBe(now.version + 1);
-    // 核对状态同样按版本号
-    const s305 = await space('S305');
-    expect((await api(ctx.app, boss, 'POST', `/api/admin/spaces/${s305.id}/verify`, { status: 'site_check', note: '要现场看', version: s305.version })).status).toBe(200);
-    expect((await api(ctx.app, boss, 'POST', `/api/admin/spaces/${s305.id}/verify`, { status: 'confirmed', note: '迟到的那次', version: s305.version })).body.error.code).toBe('SPACE_STALE');
-    expect((await space('S305')).verifyStatus).toBe('site_check');
-    // 楼层、区域
-    const l1 = (await ledger()).floors.find((f) => f.code === 'L1')!;
-    expect((await api(ctx.app, boss, 'PUT', `/api/admin/spaces/floors/${l1.id}`, { name: '一层大堂', sortOrder: l1.sortOrder, active: true, version: l1.version })).status).toBe(200);
-    expect((await api(ctx.app, boss, 'PUT', `/api/admin/spaces/floors/${l1.id}`, { name: '一层', sortOrder: l1.sortOrder, active: true, version: l1.version })).body.error.code).toBe('FLOOR_STALE');
-    const z = (await ledger()).zones.find((x) => x.name === '合成派对区')!;
-    const zoneBody = { name: z.name, nameEn: z.nameEn, note: '改备注', sortOrder: z.sortOrder, active: true, version: z.version };
-    expect((await api(ctx.app, boss, 'PUT', `/api/admin/spaces/zones/${z.id}`, zoneBody)).status).toBe(200);
-    expect((await api(ctx.app, boss, 'PUT', `/api/admin/spaces/zones/${z.id}`, zoneBody)).body.error.code).toBe('ZONE_STALE');
-    // 没带版本号：400
-    expect((await api(ctx.app, boss, 'PUT', `/api/admin/spaces/${s.id}`, { ...fieldsOf(await space('S303')), version: undefined })).status).toBe(400);
-  });
-
-  it('导入与改区域同时进行：不会互相等成死锁（v0.7.14 审查 P2）', async () => {
-    const z = (await ledger()).zones.find((x) => x.name === '合成派对区')!;
-    // 改区域的事务先锁住区域这一行，导入在这时开始、要插入挂在这个区域的空间；改区域的事务接着更新区域再提交
-    let release!: () => void;
-    const holding = new Promise<void>((r) => (release = r));
-    let locked!: () => void;
-    const rowLocked = new Promise<void>((r) => (locked = r));
-    const editing = ctx.sql.begin(async (tx) => {
-      await tx`SELECT id FROM zones WHERE id = ${z.id} FOR UPDATE`;
-      locked();
-      await holding;
-      await tx`UPDATE zones SET note = '并发改备注', version = version + 1, updated_at = now() WHERE id = ${z.id}`;
+      expect((await space('S305')).verifyStatus).toBe('confirmed');
+      expect((await api(ctx.app, boss, 'POST', '/api/admin/spaces', body)).body.error.code).toBe('SPACE_CODE_TAKEN');
+      const wrong = await api(ctx.app, boss, 'POST', '/api/admin/spaces', { ...body, code: 'S306', zoneId: await zoneId('合成派对区') });
+      expect(wrong.body.error.code).toBe('ZONE_FLOOR_MISMATCH');
+      expect((await api(ctx.app, boss, 'POST', '/api/admin/spaces', { ...body, code: 'S3060000X' })).status).toBe(400);
+      await expect(ctx.sql`UPDATE spaces SET code = 'S399' WHERE code = 'S305'`).rejects.toThrow('空间编码建好后不能改');
+      await expect(ctx.sql`DELETE FROM spaces WHERE code = 'S305'`).rejects.toThrow('空间不能删除');
     });
-    await rowLocked;
-    const importing = apply('spaces', ['楼层,编码,业态,区域', 'L2,P209,派对房,合成派对区'].join('\n'));
-    // 让导入走到等区域行锁的地方
-    await new Promise((r) => setTimeout(r, 600));
-    release();
-    await editing;
-    const r = await importing;
-    expect(r.status, JSON.stringify(r.body)).toBe(201);
-    expect((await space('P209')).zoneId).toBe(z.id);
-    expect((await ledger()).zones.find((x) => x.id === z.id)!.note).toBe('并发改备注');
+
+    await step('编辑与停用；核对状态改成已核对要写说明、留经办人', async () => {
+      // 每次按最新读到的（含版本号）提交
+      const put = async (patch: Record<string, unknown>) => {
+        const s = await space('S305');
+        return api(ctx.app, boss, 'PUT', `/api/admin/spaces/${s.id}`, fieldsOf(s, patch));
+      };
+      expect((await put({ displayName: '合成SPA 新名', sellable: false })).status).toBe(200);
+      expect([(await space('S305')).displayName, (await space('S305')).sellable]).toEqual(['合成SPA 新名', false]);
+      expect((await put({ active: false })).status).toBe(200);
+      expect((await ledger()).counts.active).toBe(8);
+      expect((await put({ active: true })).status).toBe(200);
+
+      const m310 = await space('M310');
+      expect((await api(ctx.app, boss, 'POST', `/api/admin/spaces/${m310.id}/verify`, { status: 'confirmed', note: '', version: m310.version })).status).toBe(400);
+      const v = await api(ctx.app, boss, 'POST', `/api/admin/spaces/${m310.id}/verify`, { status: 'confirmed', note: '店长现场按门牌核对', version: m310.version });
+      expect(v.status, JSON.stringify(v.body)).toBe(200);
+      const after = await space('M310');
+      expect([after.verifyStatus, after.verifyNote, after.verifiedByName]).toEqual(['confirmed', '店长现场按门牌核对', '店长']);
+      const [audit] = await ctx.sql<{ detail: { summary: string } }[]>`SELECT detail FROM audit_logs WHERE action = 'space_saved' ORDER BY id DESC LIMIT 1`;
+      expect(audit!.detail.summary).toBe('空间 M310 核对状态：推断 → 已核对（店长现场按门牌核对）');
+    });
+
+    await step('别名：品牌名在不同空间之间可以重复；同一空间不重复；停用一次、不能改', async () => {
+      const g301 = await space('G301');
+      const g302 = await space('G302');
+      for (const id of [g301.id, g302.id]) {
+        const r = await api(ctx.app, boss, 'POST', `/api/admin/spaces/${id}/aliases`, { alias: '客房 C5', kind: 'brand' });
+        expect(r.status, JSON.stringify(r.body)).toBe(200);
+      }
+      expect((await api(ctx.app, boss, 'POST', `/api/admin/spaces/${g301.id}/aliases`, { alias: ' 客房 c5 ', kind: 'legacy' })).body.error.code).toBe('ALIAS_EXISTS');
+      const alias = (await space('G301')).aliases.find((a) => a.alias === '客房 C5')!;
+      expect((await api(ctx.app, boss, 'POST', `/api/admin/spaces/${g302.id}/aliases/${alias.id}/retire`, {})).status).toBe(404);
+      expect((await api(ctx.app, boss, 'POST', `/api/admin/spaces/${g301.id}/aliases/${alias.id}/retire`, {})).status).toBe(200);
+      expect((await api(ctx.app, boss, 'POST', `/api/admin/spaces/${g301.id}/aliases/${alias.id}/retire`, {})).body.error.code).toBe('ALIAS_RETIRED');
+      const retired = (await space('G301')).aliases.find((a) => a.id === alias.id)!;
+      expect([retired.active, retired.retiredByName]).toEqual([false, '店长']);
+      await expect(ctx.sql`UPDATE space_aliases SET alias = '改名' WHERE id = ${alias.id}`).rejects.toThrow('别名只能停用一次');
+      // 停用后可以重新加同名的（旧的留着可以搜）
+      expect((await api(ctx.app, boss, 'POST', `/api/admin/spaces/${g301.id}/aliases`, { alias: '客房 C5', kind: 'brand' })).status).toBe(200);
+      expect((await ledger()).counts.roomSpacesWithoutBrand).toBe(0);
+    });
+  });
+
+  test('批量变更与并发写入', async ({ step }) => {
+    await step('批量设区域：空间都要在区域那一层', async () => {
+      const picked = [await space('S301'), await space('S302')].map((s) => ({ id: s.id, version: s.version }));
+      const p201 = await space('P201');
+      const zone = await zoneId('合成SPA区');
+      expect((await api(ctx.app, boss, 'POST', '/api/admin/spaces/bulk-zone', { spaces: [...picked, { id: p201.id, version: p201.version }], zoneId: zone })).body.error.code).toBe(
+        'ZONE_FLOOR_MISMATCH',
+      );
+      expect((await api(ctx.app, boss, 'POST', '/api/admin/spaces/bulk-zone', { spaces: picked, zoneId: zone })).status).toBe(200);
+      // 同一批（版本号已经过时）再提交一次：拒绝
+      expect((await api(ctx.app, boss, 'POST', '/api/admin/spaces/bulk-zone', { spaces: picked, zoneId: null })).body.error.code).toBe('SPACE_STALE');
+      expect([(await space('S301')).zoneId, (await space('S302')).zoneId]).toEqual([zone, zone]);
+      // 区域里还有在用的空间不能停用
+      const z = (await ledger()).zones.find((x) => x.id === zone)!;
+      const off = await api(ctx.app, boss, 'PUT', `/api/admin/spaces/zones/${zone}`, { name: z.name, nameEn: z.nameEn, note: z.note, sortOrder: z.sortOrder, active: false, version: z.version });
+      expect(off.body.error.code).toBe('ZONE_IN_USE');
+    });
+
+    await step('批量设几人间（店主 2026-12-11）：带版本号；已经是这个人数的不改；房态卡片照它写；清掉写回空', async () => {
+      const before = [await space('M310'), await space('P201')];
+      const picked = before.map((s) => ({ id: s.id, version: s.version }));
+      const bulk = (spaces: { id: number; version: number }[], capacity: number | null, cookie = boss) => api(ctx.app, cookie, 'POST', '/api/admin/spaces/bulk-capacity', { spaces, capacity });
+      expect((await bulk(picked, 3, duty)).status).toBe(403);
+      expect((await bulk(picked, 0)).status).toBe(400);
+      const r = await bulk(picked, 3);
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      expect(r.body.changed).toBe(2);
+      expect(r.body.ledger.spaces.filter((s: { code: string }) => ['M310', 'P201'].includes(s.code)).map((s: { capacity: number | null }) => s.capacity)).toEqual([3, 3]);
+      // 同一批（版本号已经过时）再提交一次：拒绝，什么都没改
+      expect((await bulk(picked, 5)).body.error.code).toBe('SPACE_STALE');
+      expect([(await space('M310')).capacity, (await space('P201')).capacity]).toEqual([3, 3]);
+      // 房态卡片标题行的「N 人间」照台账的容量
+      const board = (await api(ctx.app, ctx.owner, 'GET', '/api/room-center')).body as { rooms: { code: string; capacity: number | null }[] };
+      expect(board.rooms.find((x) => x.code === 'M310')?.capacity).toBe(3);
+      // 已经是 3 人的：不改、不升版本；一间 3 人、一间不是的只改那一间
+      const now = [await space('M310'), await space('P201')];
+      const same = await bulk(
+        now.map((s) => ({ id: s.id, version: s.version })),
+        3,
+      );
+      expect(same.body.changed).toBe(0);
+      expect((await space('M310')).version).toBe(now[0]!.version);
+      // 清掉（卡片写「未设人数」），再改回原来的
+      const m = await space('M310');
+      expect((await bulk([{ id: m.id, version: m.version }], null)).body.changed).toBe(1);
+      expect((await space('M310')).capacity).toBeNull();
+      for (const [i, s] of [await space('M310'), await space('P201')].entries()) {
+        if (before[i]!.capacity !== s.capacity) expect((await bulk([{ id: s.id, version: s.version }], before[i]!.capacity)).status).toBe(200);
+      }
+      expect([(await space('M310')).capacity, (await space('P201')).capacity]).toEqual(before.map((s) => s.capacity));
+    });
+
+    await step('修改带版本号：迟到的旧请求、别人同时的修改都不会悄悄覆盖新的修改（v0.7.14 审查 P1）', async () => {
+      // 第一次提交「没收到结果」，操作员改了别的值又提交；第一次的请求之后才到：按版本号拒绝，不覆盖后来的修改
+      const s = await space('S303');
+      const late = fieldsOf(s, { displayName: '超时那次' });
+      expect((await api(ctx.app, boss, 'PUT', `/api/admin/spaces/${s.id}`, fieldsOf(s, { displayName: '后来改的' }))).status).toBe(200);
+      const r = await api(ctx.app, boss, 'PUT', `/api/admin/spaces/${s.id}`, late);
+      expect([r.status, r.body.error.code]).toEqual([409, 'SPACE_STALE']);
+      expect((await space('S303')).displayName).toBe('后来改的');
+      // 同一次修改原样重提（第一次其实已经生效）：拒绝，刷新后看到已经改好
+      const now = await space('S303');
+      expect((await api(ctx.app, boss, 'PUT', `/api/admin/spaces/${now.id}`, fieldsOf(now, { note: '一次' }))).status).toBe(200);
+      expect((await api(ctx.app, boss, 'PUT', `/api/admin/spaces/${now.id}`, fieldsOf(now, { note: '一次' }))).body.error.code).toBe('SPACE_STALE');
+      expect((await space('S303')).version).toBe(now.version + 1);
+      // 核对状态同样按版本号
+      const s305 = await space('S305');
+      expect((await api(ctx.app, boss, 'POST', `/api/admin/spaces/${s305.id}/verify`, { status: 'site_check', note: '要现场看', version: s305.version })).status).toBe(200);
+      expect((await api(ctx.app, boss, 'POST', `/api/admin/spaces/${s305.id}/verify`, { status: 'confirmed', note: '迟到的那次', version: s305.version })).body.error.code).toBe('SPACE_STALE');
+      expect((await space('S305')).verifyStatus).toBe('site_check');
+      // 楼层、区域
+      const l1 = (await ledger()).floors.find((f) => f.code === 'L1')!;
+      expect((await api(ctx.app, boss, 'PUT', `/api/admin/spaces/floors/${l1.id}`, { name: '一层大堂', sortOrder: l1.sortOrder, active: true, version: l1.version })).status).toBe(200);
+      expect((await api(ctx.app, boss, 'PUT', `/api/admin/spaces/floors/${l1.id}`, { name: '一层', sortOrder: l1.sortOrder, active: true, version: l1.version })).body.error.code).toBe('FLOOR_STALE');
+      const z = (await ledger()).zones.find((x) => x.name === '合成派对区')!;
+      const zoneBody = { name: z.name, nameEn: z.nameEn, note: '改备注', sortOrder: z.sortOrder, active: true, version: z.version };
+      expect((await api(ctx.app, boss, 'PUT', `/api/admin/spaces/zones/${z.id}`, zoneBody)).status).toBe(200);
+      expect((await api(ctx.app, boss, 'PUT', `/api/admin/spaces/zones/${z.id}`, zoneBody)).body.error.code).toBe('ZONE_STALE');
+      // 没带版本号：400
+      expect((await api(ctx.app, boss, 'PUT', `/api/admin/spaces/${s.id}`, { ...fieldsOf(await space('S303')), version: undefined })).status).toBe(400);
+    });
+
+    await step('导入与改区域同时进行：不会互相等成死锁（v0.7.14 审查 P2）', async () => {
+      const z = (await ledger()).zones.find((x) => x.name === '合成派对区')!;
+      // 改区域的事务先锁住区域这一行，导入在这时开始、要插入挂在这个区域的空间；改区域的事务接着更新区域再提交
+      let release!: () => void;
+      const holding = new Promise<void>((r) => (release = r));
+      let locked!: () => void;
+      const rowLocked = new Promise<void>((r) => (locked = r));
+      const editing = ctx.sql.begin(async (tx) => {
+        await tx`SELECT id FROM zones WHERE id = ${z.id} FOR UPDATE`;
+        locked();
+        await holding;
+        await tx`UPDATE zones SET note = '并发改备注', version = version + 1, updated_at = now() WHERE id = ${z.id}`;
+      });
+      await rowLocked;
+      const importing = apply('spaces', ['楼层,编码,业态,区域', 'L2,P209,派对房,合成派对区'].join('\n'));
+      // 让导入走到等区域行锁的地方
+      await new Promise((r) => setTimeout(r, 600));
+      release();
+      await editing;
+      const r = await importing;
+      expect(r.status, JSON.stringify(r.body)).toBe(201);
+      expect((await space('P209')).zoneId).toBe(z.id);
+      expect((await ledger()).zones.find((x) => x.id === z.id)!.note).toBe('并发改备注');
+    });
   });
 
   it('台账被别的终端占着超过 5 秒：按「正在被其他终端操作」拒绝（BUSY），什么都没改（v0.7.15 验收报告的测试缺口）', async () => {
