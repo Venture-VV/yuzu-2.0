@@ -156,9 +156,8 @@ test('只有「餐饮设置」', async ({ step }) => {
     const stale = await api(ctx.app, lead, 'PUT', '/api/admin/dining/tablet', { rev: tab.body.rulesRev, requirePin: tab.body.rules.requirePin });
     expect(stale.status, JSON.stringify(stale.body)).toBe(409);
   });
-
   // 店主 2026-12-15：库里氛围大图的编号存成了文字（"12"），点单密码点「要」存不了，报英文的 expected number, received string
-  it('平板点餐：库里没动的项存成了文字（氛围大图编号 "12"）或指向没有的图，改点单密码照样存得上；电子菜单那边也存得上', async () => {
+  await step('平板点餐：库里没动的项存成了文字（氛围大图编号 "12"）或指向没有的图，改点单密码照样存得上；电子菜单那边也存得上', async () => {
     const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a5X8AAAAASUVORK5CYII=';
     const img = await api<{ id: number }>(ctx.app, ctx.owner, 'POST', '/api/admin/emenu/images', { mime: 'image/png', data: png });
     expect(img.status, JSON.stringify(img.body)).toBe(201);
