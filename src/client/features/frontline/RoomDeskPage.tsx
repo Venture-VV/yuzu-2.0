@@ -1178,7 +1178,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
       </header>
       <main className="@container flex min-h-0 flex-1 flex-wrap content-start items-stretch gap-4 overflow-y-auto p-4 lg:flex-nowrap lg:overflow-hidden lg:p-6">
         {/* 左：房型页签、状态小块、房间卡片 */}
-        <section className="flex min-h-0 min-w-0 flex-1 basis-[560px] flex-col overflow-hidden rounded-[14px] border border-line bg-card" data-testid="room-main">
+        <section className="@container/rooms flex min-h-0 min-w-0 flex-1 basis-[560px] flex-col overflow-hidden rounded-[14px] border border-line bg-card" data-testid="room-main">
           <RoomFilterBars f={f} board={board} showMoney={showMoney} below={d12.assignBar(f.status)} />
           {f.view === 'map' ? (
             <div className="min-h-0 flex-1 overflow-y-auto p-3" data-testid="room-map">
@@ -1236,7 +1236,14 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
         </section>
 
         {/* 右：刚刚、这一单 / 选中这间房的详情、技师牌、今天的预约单 */}
-        <aside className="flex min-h-0 w-full flex-col gap-3 overflow-y-auto lg:w-[clamp(290px,34cqw,420px)] lg:shrink-0" data-testid="room-side">
+        {/* 选中房间、安排这一单时右栏放宽，里面分左右两列（左信息、右操作）；没选时照旧窄栏 */}
+        <aside
+          className={cn(
+            '@container/side flex min-h-0 w-full flex-col gap-3 overflow-y-auto overscroll-contain lg:shrink-0',
+            order || sel ? 'lg:w-[clamp(540px,50cqw,780px)]' : 'lg:w-[clamp(290px,34cqw,420px)]',
+          )}
+          data-testid="room-side"
+        >
           {fresh && <RecentBox text={fresh.text} onClick={() => fresh.roomKey && setSelKey(fresh.roomKey)} />}
           {resume && <ResumeBox key={resume.sig} at={resume} staffName={session.staff.displayName} hidden={(k) => detailKeys.includes(k)} onDone={resumeDone} />}
           {forBooking && <BookingBox bk={forBooking} onCancel={() => setForBooking(null)} />}
@@ -1249,36 +1256,50 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
               guest={<GuestProfileBox guest={order.guest} showMoney={showMoney} />}
               nightSlip={arrange.slip && <NightSlipDraft photos={arrange.slip.photos} onChange={arrange.slip.set} onBusyChange={arrange.slip.busy} testId="room-order-slip" />}
               note="一次登记一个项目；一次几个项目、排在后面做的暂未开放，要别的项目派完以后再加。"
-            >
-              <div className="mt-2 flex flex-wrap gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => void arrange.pickTech()}
-                  className="tap relative flex h-8 items-center gap-1.5 rounded-full border border-line bg-paper-2 px-2.5 text-[12.5px] font-semibold text-ink-2"
-                  data-testid="room-order-f2"
-                >
-                  <Kbd>F2</Kbd> 选技师
-                </button>
-                {(['F3 开单员', 'F4 档次', 'F5 过夜', 'F6 开始', 'F7 备注', 'F8 排房', 'F11 VIP'] as const).map((x) => (
-                  <button
-                    key={x}
-                    type="button"
-                    onClick={() => window.dispatchEvent(new KeyboardEvent('keydown', { key: x.split(' ')[0]!, bubbles: true }))}
-                    className="tap relative flex h-8 items-center gap-1.5 rounded-full border border-line bg-paper-2 px-2.5 text-[12.5px] font-semibold text-ink-2"
+              side={
+                <>
+                  {/* 右栏够宽时在右边一列：派钟大按钮在最上面（不用往下滚找），下面两个一行的操作，44 高 */}
+                  <Button
+                    variant="primary"
+                    size="lg"
+                    className="h-14 w-full gap-2 px-3 text-[15px] @lg/side:order-first"
+                    onClick={() => void mainAct()}
+                    disabled={op.busy || op.locked || waitOp.busy}
+                    data-testid="room-go"
                   >
-                    <Kbd>{x.split(' ')[0]}</Kbd> {x.split(' ')[1]}
-                  </button>
-                ))}
-                {/* CRM 房态 P01 需求 7：回到上一步，填过的都留着 */}
-                <button
-                  type="button"
-                  onClick={() => !op.locked && arrange.back()}
-                  className="tap relative flex h-8 items-center gap-1.5 rounded-full border border-line bg-paper-2 px-2.5 text-[12.5px] font-semibold text-ink-2"
-                  data-testid="room-order-back"
-                >
-                  <Kbd>Esc</Kbd> 上一步
-                </button>
-              </div>
+                    <span className="min-w-0 truncate">{op.busy ? '正在派钟…' : mainText}</span>
+                    {!need && <Kbd className="shrink-0">Enter</Kbd>}
+                  </Button>
+                  <p className="mt-3 hidden text-[12px] font-semibold text-ink-3 @lg/side:block">操作</p>
+                  <div className="mt-2 flex flex-wrap gap-1.5 @lg/side:grid @lg/side:grid-cols-2">
+                    {(
+                      [
+                        { k: 'F2', name: '选技师', run: () => void arrange.pickTech(), testId: 'room-order-f2' },
+                        ...(['F3 开单员', 'F4 档次', 'F5 过夜', 'F6 开始', 'F7 备注', 'F8 排房', 'F11 VIP'] as const).map((x) => ({
+                          k: x.split(' ')[0]!,
+                          name: x.split(' ')[1]!,
+                          run: () => window.dispatchEvent(new KeyboardEvent('keydown', { key: x.split(' ')[0]!, bubbles: true })),
+                          testId: undefined,
+                        })),
+                        // CRM 房态 P01 需求 7：回到上一步，填过的都留着
+                        { k: 'Esc', name: '上一步', run: () => !op.locked && arrange.back(), testId: 'room-order-back' },
+                      ] as const
+                    ).map((x) => (
+                      <button
+                        key={x.k}
+                        type="button"
+                        onClick={x.run}
+                        className="tap relative flex h-8 items-center gap-1.5 rounded-full border border-line bg-paper-2 px-2.5 text-[12.5px] font-semibold text-ink-2 @lg/side:h-11 @lg/side:justify-between @lg/side:rounded-lg"
+                        data-testid={x.testId}
+                      >
+                        <Kbd className="@lg/side:order-2">{x.k}</Kbd>
+                        <span className="min-w-0 text-left leading-tight @lg/side:order-1">{x.name}</span>
+                      </button>
+                    ))}
+                  </div>
+                </>
+              }
+            >
               <PendingPanel
                 op={op}
                 onResolved={() => {
@@ -1299,17 +1320,6 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
                 }}
               />
               {waitOp.state.phase === 'error' && <Notice tone="error" title={`排队没排上：${waitOp.state.message}`} className="mt-2" />}
-              <Button
-                variant="primary"
-                size="lg"
-                className="mt-3 h-14 w-full gap-2 px-3 text-[15px]"
-                onClick={() => void mainAct()}
-                disabled={op.busy || op.locked || waitOp.busy}
-                data-testid="room-go"
-              >
-                <span className="min-w-0 truncate">{op.busy ? '正在派钟…' : mainText}</span>
-                {!need && <Kbd className="shrink-0">Enter</Kbd>}
-              </Button>
               {/* 店主 2026-12-12：项目、房间两行点开的选项目、选房弹窗 */}
               {arrange.pick && <OrderPickDialogs pick={arrange.pick} />}
             </OrderBox>

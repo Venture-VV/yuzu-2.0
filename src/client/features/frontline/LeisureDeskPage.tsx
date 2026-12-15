@@ -784,7 +784,7 @@ export function LeisureDeskPage() {
           {/* 一个台位都没有时不出空的页签行 */}
           {types.length > 0 && (
             <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-line px-4 py-2">
-              <div role="tablist" aria-label="娱乐类别" className="flex flex-wrap gap-1" data-testid="leisure-tabs">
+              <div role="tablist" aria-label="娱乐类别" className="scroll-thin flex max-w-full min-w-0 gap-1 overflow-x-auto overscroll-x-contain [&>*]:shrink-0" data-testid="leisure-tabs">
                 {types.map((t) => {
                   const list = all.filter((s) => s.businessType === t);
                   return (
@@ -922,7 +922,10 @@ export function LeisureDeskPage() {
             />
           </div>
           <ReaderStatusLine message={readerMsg} className="mt-2 py-1.5" />
-          <div className="mt-2 hidden flex-wrap items-center gap-1.5 md:flex" data-testid="leisure-keys">
+          <div
+            className="scroll-thin mt-2 hidden flex-wrap items-center gap-1.5 md:flex pointer-coarse:flex-nowrap pointer-coarse:overflow-x-auto pointer-coarse:overscroll-x-contain pointer-coarse:py-1.5 pointer-coarse:[&>*]:shrink-0"
+            data-testid="leisure-keys"
+          >
             {KEYS.map((k) => (
               <button
                 key={k.key}
