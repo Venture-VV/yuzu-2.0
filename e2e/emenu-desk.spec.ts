@@ -242,6 +242,7 @@ test('平板开台：解锁、选菜单、选桌、交给客人、下单带着�
     await unlock();
     const a1 = page.getByTestId('emenu-desk-table-A1');
     await expect(page.getByTestId('emenu-desk-search')).toBeVisible();
+    await expect(page.getByTestId('emenu-desk-loading')).toBeVisible();
     expect(await a1.count(), '新桌单还没回来，旧的 A1 空桌不能操作').toBe(0);
     sendTables();
     await expect(a1).toHaveAttribute('data-state', 'dining');

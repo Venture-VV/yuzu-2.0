@@ -1385,7 +1385,8 @@ export function EmenuPage() {
               </span>
             </SmallDialog>
           )}
-          {leaveLayer(inMenu ? 'menu' : 'start', inMenu ? 'var(--em-mute)' : menu.rules.coverUrl ? 'var(--em-bg)' : 'var(--em-ink)')}
+          {/* 锁着的选桌页有自己的退出键。点开后仍用同一个退出界面，后面不再压一个可聚焦的键。 */}
+          {(phase !== 'desk' || overlay?.kind === 'leave') && leaveLayer(inMenu ? 'menu' : 'start', inMenu ? 'var(--em-mute)' : menu.rules.coverUrl ? 'var(--em-bg)' : 'var(--em-ink)')}
           <StudioPreviewBand preview={layout.preview} error={layout.previewError} />
           <QueueBar text={bar?.text ?? null} tone={bar?.tone ?? 'calm'} onClick={bar && 'open' in bar && bar.open ? () => setOverlay({ kind: 'pending' }) : undefined} />
           <Toast text={toast} />
