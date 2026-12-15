@@ -46,7 +46,9 @@ import { isFenced } from '../lib/fences';
 import { currentStoreId } from '../lib/store-context';
 import { parse } from '../lib/validate';
 import { assertOrderOutlets } from './dining-order-v8115';
-import { DishLineFields } from './dish-lines';
+import { DishLineFields, KitchenFlagFields } from './dish-lines';
+import { PriceModeFields } from './dish-price-mode';
+import { PRICE_TIERS } from '@shared/catalog';
 import { diningMenu } from './dining';
 import type { DiningMenu } from '@shared/dining';
 import { PostInput, postChargesTx } from './frontdesk/bills';
@@ -66,6 +68,16 @@ const OrderBody = z.object({
         note: z.string().trim().max(MAX_DISH_NOTE, `备注最多 ${MAX_DISH_NOTE} 字`).optional(),
         /** 选的做法（冰量、甜度……；必选组要选上），与点单页同一个校验与计价（Codex 审查 90a09c7） */
         methods: DishLineFields.methods,
+        /**
+         * 店主 2026-12-15（docs/CRM_ROOM_FLOW.md 第 56 节）：康美部在房间里点单改到点单页、照餐饮部在桌台点菜一样点，
+         * 价格档、加料、套餐换菜、时价 / 称重、等叫 / 加急 / 打包与点单页同一份字段，交给挂账同一个校验与计价；
+         * 都不带时与升级前的请求完全相同（幂等摘要不变）
+         */
+        tier: z.enum(PRICE_TIERS, '价格档不正确').optional(),
+        addonOf: DishLineFields.addonOf,
+        swaps: DishLineFields.swaps,
+        ...PriceModeFields,
+        ...KitchenFlagFields,
       }),
     )
     .min(1, '请至少点一样')
@@ -213,7 +225,8 @@ export async function placeRoomOrder(deps: Deps, roomKey: string, raw: unknown, 
   const requestHash = hashRequest({ roomOrder: roomKey, ...payload });
   const input = parse(PostInput, {
     clientKey: key,
-    lines: body.lines.map((l) => ({ itemId: l.itemId, quantity: l.quantity, ...(l.note ? { note: l.note } : {}), ...(l.methods ? { methods: l.methods } : {}) })),
+    // 带了什么交什么：挂账（PostInput）再校验一遍、按同一套规则计价；没带的不写进去（升级前的请求照旧）
+    lines: body.lines.map((l) => Object.fromEntries(Object.entries(l).filter(([, v]) => v !== undefined && v !== ''))),
     customLines: [],
     expectedTotal: body.expectedTotal,
     ...(body.orderNote ? { orderNote: body.orderNote } : {}),

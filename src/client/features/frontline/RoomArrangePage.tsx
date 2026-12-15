@@ -15,10 +15,11 @@
  * 店主 2026-12-14（第 51 节）：每一列能填这一位自己的开单员（选填），空着的照最下面的开单员，那个也空着记登录账号；一列就是一位，不写人数。
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router';
+import { useNavigate, useSearchParams } from 'react-router';
 import { Plus, WandSparkles } from 'lucide-react';
 import type { ClockroomBoard } from '@shared/clockroom';
 import { formatYuan } from '@shared/money';
+import { normalizeTagCode } from '@shared/frontdesk';
 import { asksOvernight, MAX_SELLER_NO, NIGHT_SLIP, ROOM_BATCH_MAX, type RoomCard, type RoomCenterBoard, type RoomGuestLookup } from '@shared/room-center';
 import type { ImageRef } from '@shared/requests';
 import type { ServiceItem } from '@shared/types';
@@ -37,6 +38,7 @@ import { bindNightSlips } from './NightSlip';
 import {
   autoArrange,
   autoTypeChoices,
+  arrangePreset,
   autoTypeScope,
   blankRow,
   planArrange,
@@ -162,6 +164,25 @@ export function RoomArrangePage() {
     autoRoom,
     ...(!asksOvernight(room.kind, room.businessType) ? { overnight: false } : {}),
   });
+  // 从康美养生带过来的手牌、房间（店主 2026-12-15：康美部在康美养生刷手牌、点空房「开房」）：放进第一位、查出客人，然后把参数从地址里拿掉
+  const [params, setParams] = useSearchParams();
+  const preset = useRef(false);
+  useEffect(() => {
+    const got = arrangePreset(params);
+    if (preset.current || !got) return;
+    if (got.roomKey && !board) return; // 房态还没到：等下一轮再选房
+    preset.current = true;
+    const room = got.roomKey ? board?.rooms.find((x) => x.key === got.roomKey) : undefined;
+    const tag = got.tag ? normalizeTagCode(got.tag) : '';
+    const first = rows[0]!;
+    patch(first.id, { ...(tag ? { tag, guest: null, lookupError: null } : {}), ...(room ? roomPatch(room, false, false) : {}) });
+    if (tag) void lookup({ ...first, tag });
+    const next = new URLSearchParams(params);
+    next.delete('tag');
+    next.delete('room');
+    setParams(next, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [params, board]);
   /** 下面的「自动排房」：还没选房间的几位一起排（刷了手牌或选了项目的；已经选了房间的不动） */
   const autoAll = () => {
     const { seats, misses, targets } = autoArrange(rows, env(), autoOpts());
