@@ -1258,7 +1258,10 @@ const PAGES: Record<PageKey, (page: Page) => Promise<void>> = {
       `dish-price-${SPICY.name}`,
       `dish-toggle-${SPICY.name}`,
     ]);
-    await expectOnScreen(page, [`dish-state-${COMBO_DISH.name}`, `dish-limit-${COMBO_DISH.name}`, `dish-price-text-${COMBO_DISH.name}`, `dish-toggle-${COMBO_DISH.name}`]);
+    await expectOnScreen(page, [`dish-state-${COMBO_DISH.name}`, `dish-price-text-${COMBO_DISH.name}`, `dish-toggle-${COMBO_DISH.name}`]);
+    // 店主 2026-12-15：不限量不再写，限量、沽清了的才在状态下面写一行
+    await expect(page.getByTestId(`dish-limit-${COMBO_DISH.name}`)).toHaveCount(0);
+    await expectOnScreen(page, [`dish-limit-${SPICY.name}`]);
     await page.getByTestId(`dish-edit-${SPICY.name}`).click();
     await expect(page.getByTestId('dish-editor')).toBeVisible();
     await expect(page.getByTestId('dish-methods')).toContainText('免香菜');
@@ -1279,6 +1282,14 @@ const PAGES: Record<PageKey, (page: Page) => Promise<void>> = {
     await expectFits(page);
     await expectOnScreen(page, [`dish-combo-swappable-${TEA_PART}`, `dish-combo-swap-diff-${TEA_PART}-杨枝甘露`]);
     await page.keyboard.press('Escape');
+    // 店主 2026-12-15：水吧的饮品打开水吧饮品弹窗——温度、糖度两栏，没有加料、套餐
+    await page.getByTestId('dish-edit-杨枝甘露').click();
+    await expect(page.getByTestId('water-drink-editor')).toBeVisible();
+    await expect(page.getByTestId('dish-addon-search')).toHaveCount(0);
+    await expectFits(page);
+    await expectOnScreen(page, ['dish-save', 'dish-name', 'water-temp-input', 'water-sugar-input']);
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('water-drink-editor')).toHaveCount(0);
     // 12-11 起点顶栏「多选」才出勾选框（CY5）
     await page.getByTestId('dishes-multi').click();
     await page.getByTestId(`dish-select-${SPICY.name}`).check();

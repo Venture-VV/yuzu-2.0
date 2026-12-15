@@ -109,8 +109,8 @@ test.describe('8.1.15 菜品管理', () => {
       await expectFits(page);
       await page.getByTestId('dish-save').click();
       await expect(page.getByText(`已新增「${NOODLE}」`)).toBeVisible();
-      await expect(row(page, NOODLE)).toContainText('做法 微辣、面硬');
-      await expect(row(page, NOODLE)).toContainText(`加料 ${EGG}`);
+      // 店主 2026-12-15：做法、加料不再列在行里，打开「编辑」看（第 ④ 步编辑牛肉面时核对）
+      await expect(row(page, NOODLE)).not.toContainText('微辣');
       await expect(page.getByTestId(`dish-price-text-${NOODLE}`)).toContainText('38');
 
       // ④ 新增一个套餐：含牛肉面 ×1、柠檬茶 ×2
@@ -127,10 +127,19 @@ test.describe('8.1.15 菜品管理', () => {
       await page.getByTestId(`dish-combo-qty-${TEA}`).fill('2');
       await page.getByTestId('dish-save').click();
       await expect(page.getByText(`已新增「${COMBO}」`)).toBeVisible();
-      await expect(page.getByTestId(`dish-combo-${COMBO}`)).toContainText(`含 ${NOODLE}×1、${TEA}×2`);
-      // 进了套餐的菜不能再做成套餐：编辑牛肉面时套餐内容那一段写明原因
+      // 套餐里有什么在编辑框里看（店主 2026-12-15：行里不再列）
+      await page.getByTestId(`dish-edit-${COMBO}`).click();
+      await expect(page.getByTestId(`dish-combo-part-${NOODLE}`)).toBeVisible();
+      await expect(page.getByTestId(`dish-combo-qty-${TEA}`)).toHaveValue('2');
+      await page.keyboard.press('Escape');
+      await expect(page.getByTestId('dish-editor')).toHaveCount(0);
+      // 进了套餐的菜不能再做成套餐：编辑牛肉面时套餐内容那一段写明原因；做法、加料、用在哪也在编辑框里
       await page.getByTestId(`dish-edit-${NOODLE}`).click();
       await expect(page.getByTestId('dish-combo-blocked')).toContainText(`套餐「${COMBO}」`);
+      await expect(page.getByTestId('dish-methods')).toContainText('微辣');
+      await expect(page.getByTestId('dish-methods')).toContainText('面硬');
+      await expect(page.getByTestId('dish-addons')).toContainText(EGG);
+      await expect(page.getByTestId('dish-facts-used-by')).toContainText(`套餐「${COMBO}」`);
       await page.keyboard.press('Escape');
 
       // ⑤ 搜索与筛选：搜这一次的后缀只看到这四道；按水吧只剩柠檬茶；按状态

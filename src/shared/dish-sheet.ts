@@ -53,6 +53,14 @@ export function parseSheetPriceCell(raw: string): number | null {
 export const MAX_DISH_SHEET_PRICE = 1_000_000;
 export const priceCellText = (cents: number | null): string => (cents === null ? '' : (cents / 100).toFixed(2).replace(/\.?0+$/, ''));
 
+/** 水吧饮品的两列（表的最后，只填水吧的饮品；docs/WATER_DRINKS.md） */
+export const DISH_SHEET_WATER = [
+  { key: 'temp', head: '温度' },
+  { key: 'sugar', head: '糖度' },
+] as const;
+/** 只导出水吧饮品的那一份表的文件名 */
+export const DISH_SHEET_WATER_FILE = '水吧饮品表.xlsx';
+
 /** 表里一行（整理过的样子；上传核对、留底、退回都用它）。售价单位分 */
 export interface DishSheetRow {
   /** 表里第几行（从 1 起，照 Excel 的行号；留底的、退回的没有意义） */
@@ -74,6 +82,12 @@ export interface DishSheetRow {
   coStations: { name: string; task: string }[];
   /** 售价（分）；null = 待定价 */
   price: number | null;
+  /**
+   * 水吧饮品的温度、糖度（店主 2026-12-15，docs/WATER_DRINKS.md）：一格的标准写法「正常冰/少冰/去冰」，空 = 这杯不设；
+   * 没有这一项（undefined）= 表里没有这一列（以前导出的表、以前的留底）或不是水吧的菜：不改
+   */
+  temp?: string;
+  sugar?: string;
   /** 只在升级 918 以前的留底里有：那时的几档价（分）。退回时并成一个售价（有标准价留标准价，没有的留最便宜的一档，SM11）；新的留底不再写 */
   tierPrices?: TierPrice[];
 }
