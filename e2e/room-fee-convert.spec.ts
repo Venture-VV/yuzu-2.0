@@ -29,7 +29,7 @@ test('从旧设置换算：有房间的换成「不收房费」写进去，没�
   const s = String(Date.now()).slice(-5);
   const name = `E2E换算${s}`;
   const empty = `E2E空房型${s}`;
-  const code = `X${s}`;
+  const code = `Q${s}`;
   const ids: number[] = [];
   for (const [n, type, order] of [
     [name, `换算${s}`, 9300],
