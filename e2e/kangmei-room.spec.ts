@@ -1,15 +1,16 @@
-// 店主 2026-12-15（docs/CRM_ROOM_FLOW.md 第 56 节，RF91–RF95）：康美部账号在平板上——
+// 店主 2026-12-15（docs/CRM_ROOM_FLOW.md 第 56 节，RF91–RF95）：康美部账号（店主在 iPad 上碰到「没有找到手牌」，原因是权限、不是设备）——
 //   ① 侧栏只有康美养生、项目安排（餐饮、休闲娱乐不显示），餐饮的地址照旧进得去；
 //   ② 康美养生里敲手牌：带着手牌去「项目安排」，第一列填好、查出客人；选中空房点「开房（去项目安排）」带上这间房；
 //   ③ 有客人的房间点「点单」：到点单页，桌号默认这间房；点水吧的饮品下单，记成这间房的点单，回到康美养生，卡片的点单数加一。
 // 店主（接口）准备专用的技师房（三层 Q398，SPA）、项目、技师、水吧饮品，发一张牌、派一个钟把客人放进这间房；新建一个康美部员工账号（每次一个新手机号）。
-// 依赖演示数据（店主 linlan，密码 yuzu2026；仅独立演示库）。会写数据，只在平板横屏跑一次；走完撤掉钟、点单与来访，房间收拾成空闲。
+// 依赖演示数据（店主 linlan，密码 yuzu2026；仅独立演示库）。会写数据，只在门店电脑跑一次；走完撤掉钟、点单与来访，房间收拾成空闲。
 import { randomUUID } from 'node:crypto';
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import type { DiningAdmin } from '../src/shared/dining';
 import type { BoardTag } from '../src/shared/frontdesk';
 import type { RoomCenterBoard } from '../src/shared/room-center';
 import type { SpaceLedger } from '../src/shared/spaces';
+import { clickNav, navItem } from './nav';
 import { afterPasswordChange, passPortal } from './portal';
 
 const PASSWORD = 'yuzu2026';
@@ -119,7 +120,7 @@ async function releaseGuest(owner: Page, tag: string) {
 async function kangmeiPage(owner: Page, browser: Browser) {
   const phone = `1${String(Date.now()).slice(-10)}`;
   const { temporaryPassword } = await send<{ temporaryPassword: string }>(owner, 'post', '/api/staff', { phone, displayName: 'E2E 康美小美', position: 'kangmei.staff' });
-  const ctx = await browser.newContext({ viewport: { width: 1024, height: 768 }, hasTouch: true });
+  const ctx = await browser.newContext();
   const page = await ctx.newPage();
   await login(page, phone, temporaryPassword);
   await page.fill('#cur', temporaryPassword);
@@ -140,7 +141,7 @@ test.describe('康美部开房、在房间里点单（店主 2026-12-15）', () 
   test.setTimeout(180_000);
 
   test('侧栏只有康美养生、项目安排；敲手牌、点空房「开房」去项目安排；房间里「点单」到点单页，桌号是这间房，水吧下单记进这间房', async ({ page: owner, browser }, info) => {
-    test.skip(info.project.name !== '平板横屏', '会建账号、派钟、点单，只在平板横屏跑一次（店主用的是 iPad）');
+    test.skip(info.project.name !== '门店电脑', '会建账号、派钟、点单，只在门店电脑跑一次');
     await login(owner, 'linlan');
     const { spaceId, itemId, techId, drinkId } = await prepare(owner);
     const tag = await checkin(owner, 'E2E 康美部开房');
@@ -148,16 +149,16 @@ test.describe('康美部开房、在房间里点单（店主 2026-12-15）', () 
     const page = km.page;
     try {
       // ① 侧栏：康美养生、项目安排在；餐饮、休闲娱乐不在；餐饮的地址照旧进得去
-      const nav = page.getByRole('navigation', { name: '主导航', exact: true });
-      await expect(nav.getByRole('link', { name: '康美养生' })).toBeVisible();
-      await expect(nav.getByRole('link', { name: '项目安排' })).toBeVisible();
-      await expect(nav.getByRole('link', { name: '餐饮', exact: true })).toHaveCount(0);
-      await expect(nav.getByRole('link', { name: '休闲娱乐' })).toHaveCount(0);
+      await expect(navItem(page, '康美养生')).toHaveCount(1, { timeout: 30_000 });
+      await expect(navItem(page, '项目安排')).toHaveCount(1);
+      await expect(navItem(page, '餐饮')).toHaveCount(0);
+      await expect(navItem(page, '休闲娱乐')).toHaveCount(0);
       await page.goto('/crm/dining/order');
       await expect(page.getByTestId('order-desk')).toBeVisible({ timeout: 30_000 });
 
-      // ② 康美养生里敲手牌：去项目安排，第一列填好手牌、查出客人
-      await page.goto('/crm/room-center');
+      // ② 侧栏点康美养生，敲手牌：去项目安排，第一列填好手牌、查出客人
+      await clickNav(page, '康美养生');
+      await expect(page).toHaveURL(/\/crm\/room-center/);
       await expect(page.getByTestId(`room-${ROOM}`)).toBeVisible({ timeout: 30_000 });
       await typeEnter(page, tag);
       await expect(page).toHaveURL(/\/crm\/room-arrange$/, { timeout: 30_000 });
