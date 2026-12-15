@@ -12,7 +12,7 @@ import { FrontdeskTabs } from './FrontdeskTabs';
 import { FRONTLINE_PATHS } from './frontlinePaths';
 import { areaLabel, areaStatuses } from '@shared/desk-areas';
 import type { CashierMemberHit } from '@shared/cashier-member';
-import { isFreeTicket, ticketPriceText } from '@shared/checkout';
+import { isFreeTicket } from '@shared/checkout';
 import {
   isPlaceholderTag,
   matchTags,
@@ -62,6 +62,7 @@ import {
   groupTags,
   highRiskCount,
   KEYS,
+  keyText,
   leftAfterPartial,
   MAX_GUESTS,
   planTags,
@@ -253,10 +254,9 @@ export function IssueDeskPage() {
   const [kidBuf, setKidBuf] = useState('');
   const [kidSex, setKidSex] = useState<Sex>('male');
   const [kidMode, setKidMode] = useState(false);
-  // 柚子原有：每位客人的称呼、票种（不选就是默认票种）；免票要当场授权；页头的工具框
+  // 柚子原有：每位客人的称呼；票种一律默认票种（CRMZ3，店主 2026-12-15：散客发牌不选票种，收银台调）；默认票种是免票的要当场授权；页头的工具框
   const can = useCan();
   const [labelOf, setLabelOf] = useState<Record<string, string>>({});
-  const [ticketOf, setTicketOf] = useState<Record<string, number>>({});
   const [ticketAuth, setTicketAuth] = useState<null | { items: TicketGrantItem[]; reason: string; vip?: VipGrant }>(null);
   const [riskAuth, setRiskAuth] = useState<null | { memberIds: number[]; reason: string; lines: string[]; vip?: VipGrant; ticket?: TicketGrant }>(null);
   const [tool, setTool] = useState<null | { kind: 'find' } | { kind: 'lock'; lockKind?: TagLockKind } | { kind: 'exceptions' } | { kind: 'checks' } | { kind: 'risks' }>(null);
@@ -313,7 +313,6 @@ export function IssueDeskPage() {
     setKidMode(false);
     setCatSt(EMPTY_CATS);
     setLabelOf({});
-    setTicketOf({});
     setCatMode(false);
     setCatCur(0);
     setMemberOf({});
@@ -374,54 +373,30 @@ export function IssueDeskPage() {
     setCatSt(setAllCat(adultCodes, typeCats, next));
     setCatCur(typeCats.indexOf(next));
   };
-  /** F2 称呼 / 票种（柚子原有）：这一单的某张牌填称呼、换票种；选了免票的发牌时要值班经理及以上授权 */
+  /**
+   * F2 称呼（CRMZ3、CRMZ5，店主 2026-12-15）：这一单的某张牌填称呼，就在原来的输入区敲、回车，不弹窗、没有保存这一步。
+   * 原来这里还能选票种：散客发牌沿用默认票种，票种在收银台调（「/改票种」），发卡台不选、接待单和客人卡也不写
+   */
   const cmdGuest = async () => {
-    if (!allCodes.length) return toast({ tone: 'info', title: '先输入人数或点一张空牌', body: '有了这一单的手牌，再按 F2 填称呼、选票种' });
-    const types = (ticketTypes.data ?? []).filter((t) => t.active);
-    const nameOf = (c: string) => types.find((t) => t.id === (ticketOf[c] ?? defaultTicket))?.name ?? '';
+    if (!allCodes.length) return toast({ tone: 'info', title: '先输入人数或点一张空牌', body: '有了这一单的手牌，再按 F2 填称呼' });
     const picked =
       allCodes.length === 1
         ? allCodes[0]!
         : await askTag('order', {
-            title: '称呼 / 票种',
+            title: '称呼',
             prompt: '是哪一张手牌的客人？（超过 9 张的直接敲牌号，或刷这张牌）',
-            options: allCodes.map((c) => ({ label: c, sub: [labelOf[c], nameOf(c)].filter(Boolean).join(' · ') || undefined, value: c })),
+            options: allCodes.map((c) => ({ label: c, sub: labelOf[c] || undefined, value: c })),
           });
     if (!picked) return;
     const code = normalizeTagCode(picked);
     if (!allCodes.includes(code)) return toast({ tone: 'error', title: `这一单里没有 ${code}` });
-    const what = await kit.askFor({
-      title: '称呼 / 票种',
-      prompt: `手牌 ${code}：改哪一样？`,
-      options: [
-        { label: '票种', sub: nameOf(code) || '默认票种', value: 'ticket' },
-        { label: '称呼', sub: labelOf[code] ?? '没填', value: 'label' },
-      ],
-    });
-    if (what === 'label') {
-      const v = await kit.askFor({ title: '称呼', prompt: `手牌 ${code}：敲称呼回车（最多 16 个字）；空着回车 = 清掉`, placeholder: '如 王先生', fallback: '' });
-      if (v === null) return;
-      const next = { ...labelOf };
-      if (v.trim()) next[code] = v.trim().slice(0, 16);
-      else delete next[code];
-      setLabelOf(next);
-      toast({ tone: 'success', title: v.trim() ? `手牌 ${code} 称呼「${v.trim().slice(0, 16)}」` : `手牌 ${code} 的称呼清掉了` });
-    } else if (what === 'ticket') {
-      if (!types.length) return toast({ tone: 'error', title: '后台还没有设票种' });
-      const v = await kit.askFor({
-        title: '票种',
-        prompt: `手牌 ${code}：选票种`,
-        options: types.map((t) => ({
-          label: t.name,
-          sub: isFreeTicket(t) ? (TICKET_AUTH_ENABLED ? '免票 · 发牌时要经理授权' : '免票') : ticketPriceText(t),
-          value: String(t.id),
-        })),
-      });
-      const t = types.find((x) => String(x.id) === v);
-      if (!t) return;
-      setTicketOf({ ...ticketOf, [code]: t.id });
-      toast({ tone: 'success', title: `手牌 ${code} 票种「${t.name}」`, body: TICKET_AUTH_ENABLED && isFreeTicket(t) ? '免票：发牌时要值班经理及以上当场授权' : undefined });
-    }
+    const v = await kit.askFor({ title: '称呼', prompt: `手牌 ${code}：敲称呼回车（最多 16 个字）；空着回车 = 清掉`, placeholder: '如 王先生', fallback: '' });
+    if (v === null) return;
+    const next = { ...labelOf };
+    if (v.trim()) next[code] = v.trim().slice(0, 16);
+    else delete next[code];
+    setLabelOf(next);
+    toast({ tone: 'success', title: v.trim() ? `手牌 ${code} 称呼「${v.trim().slice(0, 16)}」` : `手牌 ${code} 的称呼清掉了` });
   };
   /** F4 会员：这一单的某张牌记会员（多张先问哪张）；收银台改版 CX60 起只认刷会员卡、扫小程序会员码（deskMember.tsx 的 memberProofOf） */
   const cmdMember = async () => {
@@ -635,7 +610,6 @@ export function IssueDeskPage() {
     const nextPinned = { ...catSt.pinned };
     const nextMem = { ...memberOf };
     const nextLabel = { ...labelOf };
-    const nextTicket = { ...ticketOf };
     const used = new Set(allCodes);
     const moved: string[] = [];
     for (const code of codes) {
@@ -666,18 +640,13 @@ export function IssueDeskPage() {
         nextLabel[to] = nextLabel[code]!;
         delete nextLabel[code];
       }
-      if (nextTicket[code]) {
-        nextTicket[to] = nextTicket[code]!;
-        delete nextTicket[code];
-      }
       moved.push(`${code} → ${to}`);
     }
     setManual(nextManual);
     setLabelOf(nextLabel);
-    setTicketOf(nextTicket);
     setCatSt({ counts: catSt.counts, pinned: nextPinned });
     setMemberOf(nextMem);
-    if (moved.length) toast({ tone: 'success', title: `已换成普通柜：${moved.join('、')}`, body: '类型、会员、称呼、票种都带过去了；Enter 发牌' });
+    if (moved.length) toast({ tone: 'success', title: `已换成普通柜：${moved.join('、')}`, body: '类型、会员、称呼都带过去了；Enter 发牌' });
   };
   const issue = async (grants: { vip?: VipGrant; ticket?: TicketGrant; risk?: CheckinRiskGrant } = {}) => {
     const grant = grants.vip;
@@ -708,7 +677,7 @@ export function IssueDeskPage() {
     // 免票（柚子的规矩）：选了免票的牌，同一次接待请值班经理及以上授权一次，要写原因。
     // 店主 2026-12-04「免票和降档也放开」：8.3.50 起（TICKET_AUTH_ENABLED 关着）不用授权
     const freeItems: TicketGrantItem[] = (TICKET_AUTH_ENABLED ? allCodes : []).flatMap((code) => {
-      const t = (ticketTypes.data ?? []).find((x) => x.id === (ticketOf[code] ?? defaultTicket));
+      const t = (ticketTypes.data ?? []).find((x) => x.id === defaultTicket);
       return t && isFreeTicket(t) ? [{ tagCode: code, ticketTypeId: t.id }] : [];
     });
     if (freeItems.length && !grants.ticket) {
@@ -744,7 +713,7 @@ export function IssueDeskPage() {
     const all = SEXES.flatMap((s) =>
       plan[s].codes.map((code) => {
         const cat = catFor(code);
-        const ticket = ticketOf[code] ?? defaultTicket;
+        const ticket = defaultTicket;
         return {
           tagCode: code,
           zone: s,
@@ -926,9 +895,9 @@ export function IssueDeskPage() {
           setTodoCur(0);
           return setTodoOpen((x) => !x);
         }
-        if (!k) return toast({ tone: 'info', title: '这一页的快捷键', body: KEYS.map((x) => `${x.key} ${x.name}`).join('　') });
-        // 8.3.23 起旧版删了（QM9）：没接上的键只说暂未开放，不再叫去旧版
-        return toast({ tone: 'info', title: `「${k.name}」暂未开放` });
+        if (!k) return toast({ tone: 'info', title: '这一页的快捷键', body: KEYS.map(keyText).join('　') });
+        // 8.3.23 起旧版删了（QM9）：没接上的键只说暂未开放，不再叫去旧版；前台体验 12 起带一句现在去哪办
+        return toast({ tone: 'info', title: `「${k.name}」暂未开放`, body: k.where });
       }
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (isTypingTarget(e.target) && e.target !== inputRef.current) return;
@@ -1311,9 +1280,6 @@ export function IssueDeskPage() {
                 cycleCat={cycleCat}
                 memberOf={memberOf}
                 labelOf={labelOf}
-                ticketOf={ticketOf}
-                defaultTicket={defaultTicket}
-                ticketTypes={ticketTypes}
                 guestRules={guestRules}
                 vipMemberOnly={!!board.data?.rules.vipMemberOnly}
                 settle={settle}

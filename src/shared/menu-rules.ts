@@ -7,7 +7,7 @@
 
 import type { DiningSlot } from './dining';
 import { MEAL_PERIOD_KEYS, MEAL_PERIOD_LABELS, type MealPeriod } from './dining-meals';
-import { inWindow, onSaleAt, windowsText, type DishWindow } from './dining-v8139';
+import { inWindow, minutesOf, onSaleAt, windowText, windowsText, type DishWindow } from './dining-v8139';
 
 export const CATEGORY_ACCESS = ['on', 'charge', 'off'] as const;
 /** on = 能（自助分区里是免费）；charge = 收钱，记手牌（只在自助分区有意义，第 3b 批起能选）；off = 不能点 */
@@ -42,7 +42,7 @@ export function normalizeSalePeriods(list: readonly SalePeriod[] | null | undefi
 }
 
 /** 按餐段卖的菜对应的售卖时段：全天为空数组（不限）；其余为勾的几个餐段此刻的起止（跨零点的夜宵照原样，不在零点断开） */
-export function salePeriodWindows(periods: readonly SalePeriod[], mealPeriods: readonly MealPeriod[]): DishWindow[] {
+export function salePeriodWindows(periods: readonly SalePeriod[], mealPeriods: readonly Pick<MealPeriod, 'key' | 'start' | 'end'>[]): DishWindow[] {
   if (periods.includes('all')) return [];
   const out: DishWindow[] = [];
   for (const k of MEAL_PERIOD_KEYS) {
@@ -79,3 +79,60 @@ export const salePeriodsText = (periods: readonly SalePeriod[]): string => (peri
 /** 按餐段卖的菜现在点不了（DISH_NOT_ON_SALE）：「「炸酱面」只在午餐、晚餐卖（11:00–14:30、17:00–21:00），现在点不了，请换一道菜」 */
 export const notInPeriodText = (label: string, periods: readonly SalePeriod[], windows: readonly DishWindow[]) =>
   `${label}只在${salePeriodsText(periods)}卖（${windowsText(windows)}），现在点不了，请换一道菜`;
+
+// ───────────── 水吧、果吧的供应时间（店主 2026-12-15 SM40–SM42，docs/DISH_SKU_MATRIX.md 第 4.5 节） ─────────────
+//   · 餐饮设置里水吧、果吧各设一段供应时间（比如水吧 10:00–次日 01:00），没设的和以前一样只看餐段；
+//   · 水吧（果吧）的菜 = 出品口是这一处的菜（跟着档口1 所属的那一处）；不用逐道设，菜品表也不加列；
+//   · 这些菜实际能卖的时间 = 勾的出餐时间与这一处的供应时间重叠的那几段（四个都勾 = 全天，就正好是供应时间）。
+
+/** 能设供应时间的两处（餐厅的菜照旧只看餐段） */
+export const BAR_OUTLETS = ['water', 'fruit'] as const;
+export type BarOutlet = (typeof BAR_OUTLETS)[number];
+/** 水吧、果吧各一段供应时间；null = 不限（照旧只看餐段） */
+export type BarHours = Record<BarOutlet, DishWindow | null>;
+
+/** 这一处的供应时间：餐厅的、没设的为 null */
+export const barWindowOf = (hours: Partial<BarHours> | null | undefined, outlet: string): DishWindow | null => (outlet === 'water' || outlet === 'fruit' ? (hours?.[outlet] ?? null) : null);
+
+/** 几段时段与另一段的重叠部分（跨零点的拆成两截算，接着零点的两截再合成一段跨零点的）；没有重叠为空数组 */
+export function intersectWindows(ws: readonly DishWindow[], other: DishWindow): DishWindow[] {
+  const spans: [number, number][] = [];
+  for (const x of ws.flatMap(minutesOf))
+    for (const y of minutesOf(other)) {
+      const start = Math.max(x[0], y[0]);
+      const end = Math.min(x[1], y[1]);
+      if (start < end) spans.push([start, end]);
+    }
+  spans.sort((p, q) => p[0] - q[0]);
+  const merged: [number, number][] = [];
+  for (const s of spans) {
+    const last = merged[merged.length - 1];
+    if (last && s[0] <= last[1]) last[1] = Math.max(last[1], s[1]);
+    else merged.push([s[0], s[1]]);
+  }
+  if (merged.length > 1 && merged[0]![0] === 0 && merged[merged.length - 1]![1] === 1440) merged[merged.length - 1]![1] = merged.shift()![1];
+  return merged.map(([start, end]) => ({ start, end: end === 1440 ? 0 : end }));
+}
+
+type SaleItem = { salePeriods?: readonly SalePeriod[] | null; saleWindows?: readonly DishWindow[] | null };
+
+/**
+ * 水吧、果吧的菜实际能卖的几段：勾的出餐时间（全天、没设的为不限；勾的餐段找不到的为一段都没有，与 onSaleNow 一样）与这一处的供应时间的重叠。
+ * 不是水吧果吧的菜、这一处没设供应时间的返回 null（照旧只看 onSaleNow）；空数组 = 两边没有重叠，哪一刻都点不了
+ */
+export function barSaleWindows(item: SaleItem, outlet: string, rules: { mealPeriods: readonly Pick<MealPeriod, 'key' | 'start' | 'end'>[]; barHours?: Partial<BarHours> | null }): DishWindow[] | null {
+  const bar = barWindowOf(rules.barHours, outlet);
+  if (!bar) return null;
+  let base: DishWindow[] | null;
+  if (item.salePeriods && item.salePeriods.length) base = item.salePeriods.includes('all') ? null : salePeriodWindows(item.salePeriods, rules.mealPeriods);
+  else base = item.saleWindows && item.saleWindows.length ? [...item.saleWindows] : null;
+  return base === null ? [bar] : intersectWindows(base, bar);
+}
+
+/** 水吧果吧的菜现在点不了（DISH_NOT_ON_SALE）：「「柠檬茶」是水吧的，水吧 10:00–次日 01:00 供应，现在点不了，请换一道菜」 */
+export function notInBarHoursText(label: string, outletLabel: string, bar: DishWindow, windows: readonly DishWindow[]): string {
+  const hours = `${outletLabel} ${windowText(bar)} 供应`;
+  if (windows.length === 1 && windows[0]!.start === bar.start && windows[0]!.end === bar.end) return `${label}是${outletLabel}的，${hours}，现在点不了，请换一道菜`;
+  if (windows.length) return `${label}只在 ${windowsText(windows)} 卖（勾的出餐时间里${hours}的那几段），现在点不了，请换一道菜`;
+  return `${label}勾的出餐时间都不在${hours}的时间里，哪一刻都点不了，请在菜品管理改出餐时间或换一道菜`;
+}

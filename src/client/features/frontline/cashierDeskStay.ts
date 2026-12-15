@@ -7,7 +7,7 @@
  */
 import { useQueries } from '@tanstack/react-query';
 import { formatYuan } from '@shared/money';
-import type { CheckoutDetail } from '@shared/checkout';
+import { checkoutReceivedOf, type CheckoutDetail } from '@shared/checkout';
 import type { PrepayQuote, TagDeposit } from '@shared/tag-deposit';
 import { api } from '../../lib/api';
 import type { useToast } from '../../components/Toast';
@@ -53,6 +53,60 @@ export function dueWithStays(leaveDue: number | null, leaving: number, stays: re
   if (stays.length === 0) return leaveDue;
   if ((leaving > 0 && leaveDue === null) || stays.some((l) => l.amount === null)) return null;
   return (leaving > 0 ? leaveDue! : 0) + stays.reduce((n, l) => n + (l.amount ?? 0), 0);
+}
+
+/**
+ * 前台体验 02（店主 2026-12-15）：一走一留这一笔一共收多少、怎么分的——离场结清的、买单不离场的（留场预付，记成那张的预付、离场时抵一次）、同组这次不结的。
+ * 收款前、核对、确认按钮和完成页同一套数，免得按钮和完成页只写离场的那一半。只管怎么写：预付归属和抵扣照旧（服务端 peelStays）
+ */
+export interface CollectSplit {
+  /** 这次新收的钱：离场的应收减掉押金、预付抵的，加上留场预付的 */
+  total: number;
+  rows: { kind: 'leave' | 'stay' | 'skip'; text: string; amount: number | null }[];
+}
+export function collectSplitOf(o: {
+  leaveCodes: readonly string[];
+  /** 离场的几张的应收（押金、预付抵扣以前） */
+  leaveDue: number;
+  /** 押金、预付抵了多少（只抵离场的，不抵替别人先付的） */
+  offset: number;
+  stays: readonly { tagCode: string; amount: number | null }[];
+  skipCodes: readonly string[];
+}): CollectSplit {
+  const leaveDue = o.leaveCodes.length > 0 ? o.leaveDue : 0;
+  return {
+    total: leaveDue - Math.min(o.offset, Math.max(0, leaveDue)) + o.stays.reduce((n, l) => n + (l.amount ?? 0), 0),
+    rows: [
+      ...(o.leaveCodes.length > 0 ? [{ kind: 'leave' as const, text: `${o.leaveCodes.join('、')} 离场结清`, amount: leaveDue }] : []),
+      ...o.stays.map((l) => ({ kind: 'stay' as const, text: `${l.tagCode} 买单不离场 · 留场预付`, amount: l.amount ?? 0 })),
+      ...(o.skipCodes.length > 0 ? [{ kind: 'skip' as const, text: `${o.skipCodes.join('、')} 本次不结`, amount: null }] : []),
+    ],
+  };
+}
+
+/** 同组里这次既不离场、也不买单的几张（合并走的、已办团员离场的不算） */
+export function skipCodesOf(mates: readonly { visitId: number; tagCode: string; merged?: boolean; teamLeft?: boolean }[], taken: readonly (number | null)[]): string[] {
+  return mates.filter((m) => !m.merged && !m.teamLeft && !taken.includes(m.visitId)).map((m) => m.tagCode);
+}
+
+/** 结清以后完成页用的那一份（带结账单编号：查回的别的单不会套上这一份）；没有买单不离场的为 null */
+export type DoneSplit = CollectSplit & { id: number };
+export function doneSplitOf(
+  detail: CheckoutDetail,
+  offsets: ReadonlyMap<string, number>,
+  stays: readonly { tagCode: string; amount: number }[],
+  mates: readonly { visitId: number; tagCode: string; merged?: boolean; teamLeft?: boolean }[],
+  stayIds: readonly number[],
+): DoneSplit | null {
+  if (stays.length === 0) return null;
+  const split = collectSplitOf({
+    leaveCodes: detail.bills.flatMap((b) => (b.tagCode ? [b.tagCode] : [])),
+    leaveDue: checkoutReceivedOf(detail.payments),
+    offset: [...offsets.values()].reduce((n, a) => n + a, 0),
+    stays,
+    skipCodes: skipCodesOf(mates, [...detail.bills.map((b) => b.visitId), ...stayIds]),
+  });
+  return { id: detail.id, ...split };
 }
 
 /** 结账区「本次结账 · …」那一行：离场的牌号，买单不离场的另写；一组只有一张、又没有买单不离场的写「应收」 */

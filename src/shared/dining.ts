@@ -14,7 +14,7 @@ import type { CheckoutMember } from './checkout';
 import type { LedgerKind, LedgerVoidRate, TableStateInfo, VoidBlame } from './dining-v8115';
 import type { ComboPartOption, DishAddonOption, DishMethodGroup, DishMethodOption, DishPart } from './dishes';
 import type { DishWindow } from './dining-v8139';
-import type { SalePeriod } from './menu-rules';
+import type { BarHours, SalePeriod } from './menu-rules';
 import type { RoomSet } from './room-sets';
 import { DEFAULT_MEAL_PERIODS } from './dining-meals';
 import type { DeviceErrorCode, DeviceStatus } from './devices';
@@ -74,6 +74,11 @@ export interface DiningRules {
    * 平板本来就要填桌号；水吧、果吧在吧台刷手牌照旧不用填
    */
   requireTable: boolean;
+  /**
+   * 水吧、果吧的供应时间（店主 2026-12-15 SM40，docs/DISH_SKU_MATRIX.md 第 4.5 节）：各一段，null = 不限（照旧只看餐段）。
+   * 设了的，这一处的菜只在勾的出餐时间与供应时间重叠的时候卖（@shared/menu-rules 的 barSaleWindows）；起止时间「餐饮设置」的人能改
+   */
+  barHours: BarHours;
 }
 
 /** 能自己设小分类的两处（果吧不细分） */
@@ -132,6 +137,8 @@ export const DEFAULT_DINING_RULES: DiningRules = {
   firstCupFree: true,
   waterGiftHours: 2,
   requireTable: false,
+  // SM42：默认不限，升级上来的店和以前一样；店里在餐饮设置填了才生效
+  barHours: { water: null, fruit: null },
 };
 
 /** 水吧赠饮的间隔最多 24 小时（WG7） */

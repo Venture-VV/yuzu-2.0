@@ -25,7 +25,8 @@ import { cancelKitchenItem, loadDiningRules, lockKitchenForVoid } from './dining
 import { businessDate, insertAutoDiscount } from './frontdesk';
 import { actionResult, assertSessionsStayed, insertEvent, lockTablesOfSessions, runTableOp } from './tables-v8115';
 
-export type SessionKind = 'regular' | 'buffet';
+/** 收费台 / 自助桌 / 手牌开台（电子菜单第 E3 批，迁移 919：平板开的台，菜记在手牌上、桌台账单不记菜） */
+export type SessionKind = 'regular' | 'buffet' | 'tag';
 
 /**
  * 现在生效的自助餐区：餐饮功能与桌台点单都开着时，是这家店开了自助、没停用的分区（按分区的排序），否则为空。
@@ -51,8 +52,13 @@ export async function zeroBuffetLines(tx: Tx, a: { billId: number; lines: { line
   }
 }
 
-/** 自助桌不经收银（ZB23）：结账、转挂账、并台都拒绝 */
-export function assertNotBuffet(sessions: { kind: SessionKind; sessionNo: string }[], what: '结账' | '转挂账' | '并台') {
+/**
+ * 自助桌不经收银（ZB23）：结账、转挂账、并台都拒绝。
+ * 手牌开台（电子菜单第 E3 批，MU6）也一样：菜记在客人手牌上、离店一起结，桌台账单是空的，吃完「清台」（撤台）
+ */
+export function assertNotBuffet(sessions: { kind: SessionKind; sessionNo: string }[], what: '结账' | '转挂账' | '并台' | '结单') {
+  const tag = sessions.find((s) => s.kind === 'tag');
+  if (tag) throw conflict('TAG_TABLE', `${tag.sessionNo} 是平板手牌开的台，不能${what}：菜记在客人的手牌上、离店一起结，吃完在桌台页或平板选桌页「清台」就行`);
   const hit = sessions.find((s) => s.kind === 'buffet');
   if (!hit) return;
   const why = what === '并台' ? '自助桌不用并台' : '自助桌的菜不收钱，吃完在桌台页点「清台」就行';
@@ -62,8 +68,12 @@ export function assertNotBuffet(sessions: { kind: SessionKind; sessionNo: string
 /** 换台（ZB24）：自助桌只能换到自助餐区的桌，收费台只能换到收费区的桌 */
 export async function assertSameKindTable(tx: Tx, kind: SessionKind, to: { name: string; area: string }) {
   const target = await sessionKindFor(tx, to.area);
-  if (target === kind) return;
-  throw conflict('BUFFET_TABLE', kind === 'buffet' ? `桌台「${to.name}」不在自助餐区，自助桌只能换到自助餐区的桌` : `桌台「${to.name}」在自助餐区，收费台不能换过去（自助桌不收钱）`);
+  // 手牌开台按收费区算：只能换到收费区的桌（自助餐区开台就是自助桌，平板不带手牌）
+  if (target === (kind === 'tag' ? 'regular' : kind)) return;
+  throw conflict(
+    'BUFFET_TABLE',
+    kind !== 'regular' && kind !== 'tag' ? `桌台「${to.name}」不在自助餐区，自助桌只能换到自助餐区的桌` : `桌台「${to.name}」在自助餐区，收费台不能换过去（自助桌不收钱）`,
+  );
 }
 
 // ───────────────────────── 清台 ─────────────────────────

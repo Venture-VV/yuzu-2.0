@@ -77,6 +77,10 @@ import {
   markQueuedRefused,
   queuedOrders,
   rememberTable,
+  loadDeskOp,
+  saveDeskOp,
+  dropDeskOp,
+  type DeskOp,
   removePending,
   savePending,
   saveState,
@@ -181,7 +185,8 @@ export function EmenuPage() {
   // 选桌页锁着（MU9）：刚打开、客人页没人动回来的都锁；服务员输过点单密码下完单交回来的不锁
   const [deskLocked, setDeskLocked] = useState(true);
   // 空桌交给客人：欢迎页填手牌、人数时，这张桌按哪一份菜单、从几点交出去（下单带回去核对）
-  const handed = useRef<{ menuId: number; since: string } | null>(null);
+  // openKey：开台的操作编号（第 E3 批第三步）——开台没回话、客人再点一次用同一个编号，门店系统拿回原台、不开两次
+  const handed = useRef<{ menuId: number; since: string; tableId: number; tableName: string; openKey: string } | null>(null);
 
   const [phase, setPhase] = useState<'desk' | 'start' | 'input' | 'menu'>(saved ? 'menu' : 'start');
   const [session, setSession] = useState<TableSession | null>(saved?.session ?? null);
@@ -938,7 +943,7 @@ export function EmenuPage() {
       }
     }
     rememberTable(t.name);
-    handed.current = { menuId, since };
+    handed.current = { menuId, since, tableId: t.id, tableName: t.name, openKey: uuid() };
     setPhase('start');
   };
   const inMenu = phase === 'menu' && !!session;
@@ -949,7 +954,7 @@ export function EmenuPage() {
     <Stage testId="emenu" motion={menu.rules.motion} lang={shown} big={menu.rules.textSize !== 'design'} vars={layout.vars}>
       <LangProvider value={shown}>
         {/* 卡片模板（8.1.2）：菜单页 11 种版式里每一块的位置照版面里设计师改过的 */}
-        <EmenuTemplatesProvider templates={layout.doc.templates} dishStates={layout.doc.dishStates} pages={layout.doc.pages}>
+        <EmenuTemplatesProvider templates={layout.doc.templates} dishStates={layout.doc.dishStates} pages={layout.doc.pages} layouts={layout.doc.layouts}>
           {phase === 'desk' ? (
             <TableDesk locked={deskLocked} onLock={setDeskLocked} onMenu={setDeskMenu} onPick={(t, menuId, resume) => void pickTable(t, menuId, resume)} />
           ) : inMenu ? (
@@ -1039,9 +1044,34 @@ export function EmenuPage() {
               offline={offlineMode}
               onStart={() => setPhase('input')}
               onCancel={() => setPhase('start')}
-              onReady={(s, g) => {
-                qc.setQueryData(guestKeyOf(g), g);
+              onReady={async (s, g) => {
                 const h = handed.current;
+                if (h && !offlineMode) {
+                  // 平板开台（第 E3 批第三步，MU18）：客人输好手牌、人数，门店系统核对通过的这一刻才开台。
+                  // 断网时不开（#634 审查 P1）：自助位置的桌照旧进菜单、单存在平板上，网通了补发时自动开台（ZB21）
+                  if (s.tableName.trim().toLowerCase() !== h.tableName.trim().toLowerCase()) return say(`请在服务员选的桌 ${h.tableName} 点餐`);
+                  const body = { menuId: h.menuId, visitId: s.visitId, tagCode: s.tagCode, guests: s.guests };
+                  // 结果待确认（#634 审查 P1）：上一次开这张桌没回话的，原样重提存着的那一份（不按改过的表单重拼）
+                  const saved = loadDeskOp('open', h.tableId);
+                  const op: DeskOp = saved ?? { key: h.openKey, tableId: h.tableId, body, at: Date.now() };
+                  if (!saved && !saveDeskOp('open', op)) return say('平板存不了待确认的开台记录，请服务员检查平板的存储空间后再试');
+                  try {
+                    await api.post(`/api/emenu/tables/${h.tableId}/open`, { clientKey: op.key, ...op.body });
+                    dropDeskOp('open');
+                  } catch (e) {
+                    if (isRejected(e)) {
+                      dropDeskOp('open');
+                      return say(errorMessage(e));
+                    }
+                    // 没回话（超时、断网、5xx）：开台可能已经成了，再点一次用同一个编号、同一份内容拿回原台
+                    return say('没连上门店系统，请再点一次「开始点餐」');
+                  }
+                  if (saved && JSON.stringify(saved.body) !== JSON.stringify(body)) {
+                    // 上一次没回话时开成的是原来那张手牌、人数：按那一份进
+                    return say(`这张桌已按上一次填的手牌 ${String(saved.body.tagCode) || '（自助桌）'}、${String(saved.body.guests)} 位开好了，请按这一份再填一次`);
+                  }
+                }
+                qc.setQueryData(guestKeyOf(g), g);
                 setSession(h ? { ...s, menuId: h.menuId, menuSince: h.since } : s);
                 setCart([]);
                 setRemark(EMPTY_REMARK);

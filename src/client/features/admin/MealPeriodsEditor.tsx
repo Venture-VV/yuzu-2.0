@@ -3,9 +3,12 @@
 // 1205-00（店主 2026-12-05 新规则）：每一段「单独卖 / 不单独计费」。1206-07 起入口不再拦：按实际定票种时不单独计费的那几段先找含它的票，
 //   票种不参与的照这里的价收（票种单定了价的照票种的价）。
 // 菜单配置第 2 批（MC9、MC24）：起止时间「餐饮设置」的人能改，餐费与「单独卖」照旧只有店主（能「修改经营规则设置」的人）能改。
+// 店主 2026-12-15（SM40）：同一个文件里另有水吧、果吧的供应时间（BarHoursEditor）。
 import { MEAL_PERIOD_LABELS, mealPeriodRange, type MealPeriod } from '@shared/dining-meals';
+import { windowText, type DishWindow } from '@shared/dining-v8139';
+import { BAR_OUTLETS, type BarHours, type BarOutlet } from '@shared/menu-rules';
 import { centsToInput, parseYuan } from '@shared/money';
-import { Input, PendingBadge, Segmented } from '../../components/ui';
+import { Button, Input, PendingBadge, Segmented } from '../../components/ui';
 
 const toTime = (m: number) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
 const fromTime = (v: string) => {
@@ -108,6 +111,83 @@ export function MealPeriodsEditor({
       {retimed.length > 0 && (
         <p className="mt-2 rounded-md bg-yuzu-tint px-3 py-2 text-[12.5px] text-ink-2" data-testid="meal-periods-impact">
           改了{retimed.map((p) => MEAL_PERIOD_LABELS[p.key]).join('、')}的时间：保存以后马上按新时间算——餐厅入口刷手牌按哪一餐记餐费、门票含的是哪一餐、后厨总览的「当前餐段」都跟着变。
+        </p>
+      )}
+    </div>
+  );
+}
+
+// 水吧、果吧的供应时间（店主 2026-12-15 SM40，docs/DISH_SKU_MATRIX.md 第 4.5 节）：各一段，空着 = 不限（照旧只看餐段）。
+// 起止时间和餐段一样「餐饮设置」的人能改；没填完的一段 start / end 记 NaN，保存前拦下。
+const BAR_LABELS: Record<BarOutlet, string> = { water: '水吧', fruit: '果吧' };
+
+/** 有问题的写原因（保存前拦下）；没问题为 null */
+export function barHoursProblem(hours: BarHours): string | null {
+  for (const o of BAR_OUTLETS) {
+    const w = hours[o];
+    if (!w) continue;
+    if (Number.isNaN(w.start) || Number.isNaN(w.end)) return `${BAR_LABELS[o]}的供应时间没填好（不限时间就点「不限」）`;
+    if (w.start === w.end) return `${BAR_LABELS[o]}供应时间的开始和结束不能是同一时间（不限时间就点「不限」）`;
+  }
+  return null;
+}
+
+export function BarHoursEditor({ value, saved, onChange, editable }: { value: BarHours; saved: BarHours; onChange: (v: BarHours) => void; editable: boolean }) {
+  const patch = (o: BarOutlet, p: Partial<DishWindow>) => onChange({ ...value, [o]: { start: NaN, end: NaN, ...value[o], ...p } });
+  const changed = BAR_OUTLETS.filter((o) => JSON.stringify(value[o]) !== JSON.stringify(saved[o]));
+  return (
+    <div className="py-3" data-testid="bar-hours">
+      <p className="text-[14px] font-bold">水吧、果吧供应时间</p>
+      <p className="mt-0.5 text-[12.5px] text-ink-3">
+        设了的，这一处的饮品只在供应时间里卖，再和每道菜勾的出餐时间取重叠：四个出餐时间都勾（全天）的就是整段供应时间。哪些是水吧、果吧的饮品看菜的档口1 属于哪一处，不用逐道设。空着 =
+        不限，照旧只看餐段；结束早于开始的跨过午夜。套餐里的饮品跟着套餐卖，不看这里。
+      </p>
+      <div className="mt-2 grid gap-2 2xl:grid-cols-2">
+        {BAR_OUTLETS.map((o) => {
+          const w = value[o];
+          return (
+            <div key={o} className="flex flex-wrap items-center gap-2 rounded-lg border border-line px-3 py-2">
+              <span className="w-10 text-[14px] font-bold">{BAR_LABELS[o]}</span>
+              <Input
+                type="time"
+                value={w && !Number.isNaN(w.start) ? toTime(w.start) : ''}
+                disabled={!editable}
+                onChange={(e) => patch(o, { start: fromTime(e.target.value) })}
+                fullWidth={false}
+                className="num h-9 w-28"
+                aria-label={`${BAR_LABELS[o]}供应开始`}
+                data-testid={`bar-hours-${o}-start`}
+              />
+              <span className="text-ink-3">–</span>
+              <Input
+                type="time"
+                value={w && !Number.isNaN(w.end) ? toTime(w.end) : ''}
+                disabled={!editable}
+                onChange={(e) => patch(o, { end: fromTime(e.target.value) })}
+                fullWidth={false}
+                className="num h-9 w-28"
+                aria-label={`${BAR_LABELS[o]}供应结束`}
+                data-testid={`bar-hours-${o}-end`}
+              />
+              {w ? (
+                <>
+                  {!Number.isNaN(w.start) && !Number.isNaN(w.end) && w.start !== w.end && <span className="text-[12px] text-ink-3">{windowText(w)}</span>}
+                  {editable && (
+                    <Button size="sm" variant="ghost" onClick={() => onChange({ ...value, [o]: null })} data-testid={`bar-hours-${o}-clear`}>
+                      不限
+                    </Button>
+                  )}
+                </>
+              ) : (
+                <span className="text-[12px] text-ink-3">不限</span>
+              )}
+            </div>
+          );
+        })}
+      </div>
+      {changed.length > 0 && (
+        <p className="mt-2 rounded-md bg-yuzu-tint px-3 py-2 text-[12.5px] text-ink-2" data-testid="bar-hours-impact">
+          改了{changed.map((o) => BAR_LABELS[o]).join('、')}的供应时间：保存以后马上按新时间算——不在时间里的饮品点单页、吧台、平板、房态点单都点不了。
         </p>
       )}
     </div>

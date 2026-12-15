@@ -38,6 +38,7 @@ import { AskPanel, useAsk } from './deskKit';
 import {
   complaintAccess,
   complaintSwipePaused,
+  complaintsPrintUrl,
   emptyText,
   filterRows,
   isComplaintTag,
@@ -46,6 +47,7 @@ import {
   LATE_MINUTES,
   ledgerStats,
   looksLikeScan,
+  narrowText,
   NOTE_MAX,
   NOTE_MIN,
   parseRange,
@@ -575,15 +577,48 @@ export function ComplaintDeskPage() {
   };
   const turnStatus = (delta: number) => setView({ status: STATUS_ORDER[(STATUS_ORDER.indexOf(view.status) + delta + STATUS_ORDER.length) % STATUS_ORDER.length]! });
 
-  // ── 打印（F9）：A4，打现在筛的范围、状态（照旧版打印页；标签筛旧版打印页也不带） ──
-  const print = () => {
+  // ── 打印（F9）：A4，默认打台账上现在列着的（范围、状态、标签、搜的字都带进打印页）──
+  // 前台体验 10（店主 2026-12-15）：原来标签不带进打印页，台账筛出 1 条、打出来是全部标签的 2 条，打完才在右边写一句。
+  // 现在按标签或搜的字筛着时先问：当前筛选（默认）还是全部标签；选全部标签的先写明现在几条、将打印几条，确认了再开打印窗口
+  const print = async () => {
     if (!access.print) return bad('打印台账要值班经理及以上（「客诉台账」权限）');
-    const w = window.open(`/print/complaints/${range.from}/${range.to}/${view.status}?auto=1`, '_blank', 'popup,width=900,height=1000');
+    const narrow = narrowText(tagFilter, text);
+    let all = false;
+    let count = rows.length;
+    if (narrow) {
+      let total: number;
+      try {
+        total = (await api.get<ComplaintLedger>(complaintsPath(range.from, range.to, view.status))).rows.length;
+      } catch (e) {
+        return bad('没取到全部标签有几条，没有打印', errorMessage(e));
+      }
+      const pick = await kit.askFor({
+        title: '打印台账',
+        prompt: `现在按${narrow}筛出 ${rows.length} 条。打哪些？`,
+        options: [
+          { label: `当前筛选 · ${rows.length} 条`, sub: '台账上现在列着的这几条', value: 'current' },
+          { label: `${tagFilter ? '全部标签' : '不按搜的字'} · ${total} 条`, sub: `这个范围、状态的都打，不按${narrow}筛`, value: 'all' },
+        ],
+      });
+      if (pick === null) return no('没有打印');
+      if (pick === 'all') {
+        const ok = await kit.askFor({
+          title: '打印台账',
+          prompt: `现在筛出的是 ${rows.length} 条，${tagFilter ? '全部标签' : '不按搜的字'}将打印 ${total} 条。确定打 ${total} 条？`,
+          options: [{ label: `打印 ${total} 条`, sub: '回车确定；Esc 不打', value: 'yes' }],
+        });
+        if (ok !== 'yes') return no('没有打印');
+        all = true;
+        count = total;
+      }
+    }
+    const url = complaintsPrintUrl({ from: range.from, to: range.to, status: view.status, ...(all ? {} : { tag: tagFilter, q: text }) });
+    const w = window.open(url, '_blank', 'popup,width=900,height=1000');
     if (!w) return bad('打印窗口被浏览器拦下了', '请在地址栏右侧允许本站弹出窗口，再按一次 F9');
     say({
       tone: 'ok',
-      title: `打印台账（A4）：营业日 ${rangeText(range, today)} · ${COMPLAINT_STATUS_LABELS[view.status]}`,
-      sub: `${listQ.data?.rows.length ?? 0} 条${tagFilter ? `；标签「${tagFilter}」不带进打印页（照旧版），打的是全部标签` : ''}`,
+      title: `打印台账（A4）：营业日 ${rangeText(range, today)} · ${COMPLAINT_STATUS_LABELS[view.status]}${narrow && !all ? ` · ${narrow}` : ''}`,
+      sub: `${count} 条${narrow ? (all ? `；没有按${narrow}筛` : '；和台账上列着的一样') : ''}`,
       remarkId: null,
     });
   };
@@ -677,7 +712,7 @@ export function ComplaintDeskPage() {
         e.preventDefault();
         if (kit.ask) return no('先完成右下这一步，或按 Esc 返回');
         if (e.key === 'F2') return void register();
-        if (e.key === 'F9') return print();
+        if (e.key === 'F9') return void print();
         return no(`${e.key} 在这一页没有用`, HELP);
       }
       const plain = !e.metaKey && !e.ctrlKey && !e.altKey;

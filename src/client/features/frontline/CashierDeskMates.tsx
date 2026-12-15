@@ -15,6 +15,7 @@ import { useVisitsBatch } from '../frontdesk/queries';
 import { TICKET_LINE, type Mate } from './cashierDeskModel';
 import { memberPayState } from './cashierDeskPay';
 import { MATE_CHOICE_LABELS } from './cashierDeskTeam';
+import { isKid, KidMark, kidTicketNote } from './cashierDeskKid';
 
 /** 中栏连续排要的东西（页面一个对象传进来） */
 export type MateStream = {
@@ -116,6 +117,8 @@ function BlockHead({
     >
       <span className="num text-[16px] font-bold">{mate.tagCode}</span>
       {d?.memberGrade && <span className="rounded-sm bg-yuzu-soft px-1 text-[12px] font-bold text-yuzu-deep">{d.memberGrade.label}</span>}
+      {/* 前台体验 04：发卡台标了儿童的，区块头上标出来 */}
+      {isKid(d?.guest.category) && <KidMark code={`head-${mate.tagCode}`} />}
       {d?.billLock && (
         <span className="rounded-sm bg-ember-soft px-1 text-[12px] font-bold text-ember" data-testid={`mate-locked-${mate.tagCode}`}>
           已锁单
@@ -149,6 +152,12 @@ function MateBlock({ d, mate, on, stay, amount, onPick }: { d: VisitBatchItem | 
               <span className="min-w-0 flex-1 truncate">
                 门票 · {pickedTicketName(d.ticket)}
                 {ticketPassSuffix(d.ticket)}
+                {isKid(d.guest.category) && (
+                  // 前台体验 04：儿童的票价写清、提醒核实条件；调票要切到这张
+                  <span className="block truncate text-[12px] font-semibold text-yuzu-deep" data-testid={`mate-kid-ticket-${mate.tagCode}`}>
+                    {kidTicketNote(pickedTicketName(d.ticket), d.ticket.amount - (d.ticket.discount?.discount ?? 0), '切到这张改票种')}
+                  </span>
+                )}
               </span>
               <Money cents={d.ticket.amount} className="w-[104px] shrink-0 justify-end" />
             </button>

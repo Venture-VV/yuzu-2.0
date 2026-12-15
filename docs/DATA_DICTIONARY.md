@@ -7,7 +7,7 @@
 「只追加」的表（账本、流水、审批动作、归档表）有触发器拒绝改删，改错走冲正或作废登记。
 列表里「键」：`PK` 主键；「引用」是外键指向的表。
 
-共 593 张表、7118 列。
+共 593 张表、7119 列。
 
 ## 目录
 
@@ -7604,8 +7604,9 @@ v0.7.32（主线）付款流 第二部分（docs/PAYMENTS.md 第 4 节，默认 
 | parked_by | bigint |  | 是 |  | staff |  |
 | park_reason | text |  | 是 |  |  |  |
 | shared | boolean |  |  | false |  |  |
-| kind | text |  |  | 'regular'::text |  | 收费台 regular / 自助桌 buffet：开台时按桌所在区域是不是自助餐区定，之后不变；自助桌的菜同一笔里自动折成 0，清台时结束、不进收银 |
+| kind | text |  |  | 'regular'::text |  | 收费台 regular / 自助桌 buffet / 手牌开台 tag：开台时定、之后不变。自助桌的菜同一笔里自动折成 0，清台时结束、不进收银；手牌开台（平板）的菜记在 visit_id 那张手牌上，桌台账单不记菜，清台时撤台 |
 | park_kind | text |  |  | 'park'::text |  | 转挂账的是哪一种：park 转挂账（散台，低消没结清、之后跟进）/ close 包房结单（用完餐、包房待清台、账单到收银台结）；没转挂账的为 park |
+| visit_id | bigint |  | 是 |  | visits | 手牌开台（kind = tag）：这张桌记菜的那位客人的来访（平板上下第一单前能换手牌）；别的开台为空 |
 
 ### tag_deposits
 

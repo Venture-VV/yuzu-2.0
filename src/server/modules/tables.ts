@@ -382,20 +382,23 @@ export async function openSessionTx(
   tx: Tx,
   deps: Deps,
   t: TableForOpen,
-  input: { guests: number; guestLabel: string; memberId?: number; share?: true; openKey: string },
+  input: { guests: number; guestLabel: string; memberId?: number; share?: true; openKey: string; visitId?: number },
   ctx: { actor: { id: number }; at: Date },
 ): Promise<{ id: number; sessionNo: string; kind: SessionKind; date: string }> {
   await assertZoneOpen(tx, t, '开台');
-  const kind = await sessionKindFor(tx, t.area);
+  // 平板手牌开台（电子菜单第 E3 批，迁移 919）：带了手牌来访的、桌不在自助餐区的是手牌开台；自助餐区照旧是自助桌（平板不带手牌）
+  const byArea = await sessionKindFor(tx, t.area);
+  const kind: SessionKind = input.visitId !== undefined && byArea === 'regular' ? 'tag' : byArea;
+  const visitId = kind === 'tag' ? input.visitId! : null;
   const date = await businessDate(tx, deps, ctx.at);
   const billNo = await nextDocNo(tx, 'bill', 'ZD', date);
   const [bill] = await tx<{ id: number }[]>`
     INSERT INTO bills (bill_no, kind, business_date, opened_at) VALUES (${billNo}, 'table', ${date}, ${ctx.at}) RETURNING id`;
   const sessionNo = await nextDocNo(tx, 'table_session', 'KT', date);
   const [s] = await tx<{ id: number }[]>`
-    INSERT INTO table_sessions (session_no, bill_id, table_id, guests, guest_label, member_id, business_date, opened_at, opened_by, open_key, shared, kind)
+    INSERT INTO table_sessions (session_no, bill_id, table_id, guests, guest_label, member_id, business_date, opened_at, opened_by, open_key, shared, kind, visit_id)
     VALUES (${sessionNo}, ${bill!.id}, ${t.id}, ${input.guests}, ${input.guestLabel || (input.share ? '拼台' : '')}, ${input.memberId ?? null}, ${date}, ${ctx.at},
-            ${ctx.actor.id}, ${input.openKey}, ${input.share === true}, ${kind})
+            ${ctx.actor.id}, ${input.openKey}, ${input.share === true}, ${kind}, ${visitId})
     RETURNING id`;
   return { id: s!.id, sessionNo, kind, date };
 }
@@ -603,6 +606,8 @@ export async function postSessionLinesTx(
 ): Promise<{ total: number; lines: { name: string; quantity: number; note: string }[]; orderNo: string | null; pricedOnSite: Record<string, unknown>[]; date: string }> {
   const key = input.key;
   const at = ctx.at;
+  // 手牌开台（电子菜单第 E3 批，MU6）：桌台账单不记菜，菜记在那张手牌上（点单页给手牌点、平板接着点）
+  if (s.kind === 'tag') throw conflict('TAG_TABLE', '这张桌是平板手牌开的台，菜记在客人的手牌上：请在点单页选这张手牌点，或在平板上接着点');
   const [bill] = await tx<{ status: string }[]>`SELECT status FROM bills WHERE id = ${s.billId} FOR UPDATE`;
   if (bill!.status !== 'open') throw conflict('BILL_CLOSED', '账单已结束，不能再点单');
   const items = await loadPricedItems(
