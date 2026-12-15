@@ -25,6 +25,7 @@ import {
 } from '@shared/room-center';
 import { normalizeTagCode } from '@shared/frontdesk';
 import { awaitOrder, roomFeeText } from '@shared/room-center-1211';
+import { OVERNIGHT_WAIVE_LABEL, overnightText } from '@shared/room-overnight';
 import type { Permission } from '@shared/permissions';
 import { CALL_TYPE_LABELS, type CallType } from '@shared/technicians';
 import type { ServiceItem } from '@shared/types';
@@ -871,30 +872,30 @@ export function useRoomOps(c: RoomOpsCtx) {
         via ? '下了钟马上就能转待清（不用等自动转待清）；还没上钟的不做了：回车选客人「退项目」' : '在钟上的先下钟（F5）；还没上钟的不做了：回车选客人「退项目」；开错了房整间撤房输 cf',
       );
     const fee = p.roomFee && p.roomFee.amount > 0 ? p.roomFee : null;
-    const unpaid = p.unpaidTotal + (fee?.amount ?? 0);
     const feeText = fee ? roomFeeText(fee) : '';
+    // 店主 2026-12-15 需求 2：这间房客人的按摩到了今日过夜标准，可以选免房费（服务端退房时再按那一刻核对一遍）；没到的写差多少
+    const night = fee?.overnight ?? null;
     const v = await kit.askFor({
       title: `${via ? '转待清（先退房）' : '退房'} · ${roomName(r)}${fee?.overMinutes ? ' · 已超时' : ''}`,
-      prompt: `${p.guests.map((g) => `手牌 ${g.tagCode} 账上 ${formatYuan(g.billAmount)}`).join('，')}${feeText ? `；${feeText}` : ''}${unpaid > 0 ? '（账没结，客人带着手牌接着在店，离店在收银台结）' : ''}`,
+      prompt: `${p.guests.map((g) => `手牌 ${g.tagCode} 账上 ${formatYuan(g.billAmount)}`).join('，')}${feeText ? `；${feeText}` : ''}${night ? `；${overnightText(night)}` : ''}${p.unpaidTotal + (fee?.amount ?? 0) > 0 ? '（账没结，客人带着手牌接着在店，离店在收银台结）' : ''}`,
       options: [
         fee
           ? { label: `记房费 ${formatYuan(fee.amount)} 并退房`, sub: `房费记进手牌 ${fee.tagCode} 的消费，房间转待清`, value: 'ok' }
           : { label: via ? '退房并转待清' : '确认退房', sub: '房间转待清', value: 'ok' },
+        ...(fee && night?.reached ? [{ label: `${OVERNIGHT_WAIVE_LABEL}并退房`, sub: `房费 ${formatYuan(fee.amount)} 记上再免掉（写明按摩与标准），房间转待清`, value: 'waive' }] : []),
       ],
     });
-    if (v !== 'ok') return;
+    if (v !== 'ok' && v !== 'waive') return;
+    const waive = v === 'waive';
+    const unpaid = p.unpaidTotal + (fee && !waive ? fee.amount : 0);
     const tags = p.guests.map((g) => g.tagCode).join('、');
+    const feeSaid = fee ? (waive ? `房费 ${formatYuan(fee.amount)} 已免（达到今日过夜标准）` : `房费 ${formatYuan(fee.amount)} 记到手牌 ${fee.tagCode}`) : '';
     const ok = await c.dispatchAct.run(
       'checkout',
-      { expectedVersion: r.version, seenUnpaid: p.unpaidTotal, inHouse: unpaid > 0, seenRoomFee: fee ? fee.amount : null },
-      `退房 ${r.code}（手牌 ${tags}${fee ? `，房费 ${formatYuan(fee.amount)} 记到 ${fee.tagCode}` : ''}${unpaid > 0 ? `，账单未结 ${formatYuan(unpaid)}，客人带手牌在店` : ''}）`,
+      { expectedVersion: r.version, seenUnpaid: p.unpaidTotal, inHouse: unpaid > 0, seenRoomFee: fee ? fee.amount : null, ...(waive ? { waiveRoomFee: true } : {}) },
+      `退房 ${r.code}（手牌 ${tags}${feeSaid ? `，${feeSaid}` : ''}${unpaid > 0 ? `，账单未结 ${formatYuan(unpaid)}，客人带手牌在店` : ''}）`,
     );
-    if (ok)
-      say(
-        `${roomName(r)}退房，转待清`,
-        [fee ? `房费 ${formatYuan(fee.amount)} 记到手牌 ${fee.tagCode}` : '', unpaid > 0 ? `手牌 ${tags} 的账离店时在收银台结` : ''].filter(Boolean).join('；') || undefined,
-        r.key,
-      );
+    if (ok) say(`${roomName(r)}退房，转待清`, [feeSaid, unpaid > 0 ? `手牌 ${tags} 的账离店时在收银台结` : ''].filter(Boolean).join('；') || undefined, r.key);
   };
 
   /** 撤房（输 cf）：开房后限时内、还没有钟下过；写原因，这次登记的都不收费，房间直接回空闲（照柚子） */
