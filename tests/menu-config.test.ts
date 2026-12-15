@@ -176,6 +176,7 @@ describe('只有「电子菜单」', () => {
     const ops: Record<(typeof EMENU_OPS_RULES)[number], unknown> = {
       enabled: !admin.rules.enabled,
       requirePin: !admin.rules.requirePin,
+      tableDesk: !admin.rules.tableDesk,
       avoidOptions: [...admin.rules.avoidOptions, '设计师加的'],
       serveOptions: [...admin.rules.serveOptions, '设计师加的'],
     };

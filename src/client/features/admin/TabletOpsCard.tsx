@@ -134,6 +134,23 @@ export function TabletOpsCard() {
           true,
         )}
         {row(
+          '平板开台',
+          <>
+            <b>关</b>（默认）：照旧，客人在起始页填手牌、桌号、人数。
+            <b className="ml-1">开</b>：服务员解锁平板、选这一餐的菜单，在选桌页点桌交给客人；下单后回到选桌页，选桌页 1 分钟没人动自动锁（店主 2026-12-14《电子菜单与平板点餐》第 7 节）。
+          </>,
+          <Segmented
+            ariaLabel="平板开台"
+            value={draft.tableDesk ? 'on' : 'off'}
+            onChange={(v) => set({ tableDesk: v === 'on' })}
+            options={[
+              { value: 'off', label: '关' },
+              { value: 'on', label: '开' },
+            ]}
+          />,
+          true,
+        )}
+        {row(
           '忌口（多选）',
           '客人下单前在「备注」里勾选，写在这一单每道菜的口味备注上，厨房屏看得到。英文在「电子菜单」的设置里填。',
           <OptionList label="忌口" value={draft.avoidOptions} max={EMENU_MAX_AVOID_OPTIONS} onChange={(v) => set({ avoidOptions: v })} testId="dining-tablet-avoid" />,
