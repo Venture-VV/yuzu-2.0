@@ -104,6 +104,7 @@ import { PrintStationsInput, printStationsOf, writePrintStations } from './dish-
 import { lockZones } from './dining-zones';
 import { writeDishUnit, writeSalePeriods, writeWaterGift } from './dish-sale-fields';
 import { checkZoneIds, loadDishZoneLimits, storeZones, writeDishZoneLimits, zonesText } from './dish-zones';
+import { explicitZoneIds, loadDishLocations, writeDishLocations } from './dish-locations';
 import { assertDraftComplete, clearDishDraft, effectiveDraft, groupStationsNow, loadDishDrafts, writeDishDrafts } from './dish-drafts';
 import { dishesXlsx, dishPriceChanges } from './dishes-export';
 
@@ -222,8 +223,9 @@ async function loadDishRows(db: Db, today: string, onlyIds?: number[]): Promise<
   const stationWindows = await stationWindowsOf(db, ids);
   // 同时出单档口（店主 2026-12-14，docs/DINING_BUFFET_ROOM.md 第 5.4 节）
   const printStations = await printStationsOf(db, ids);
-  // 2026-12-11：限定能点的分区（按店的设置，dish-zones.ts）
-  const zoneLimits = await loadDishZoneLimits(db);
+  // 2026-12-11：限定能点的分区（按店的设置，dish-zones.ts）；菜品 SKU 表第 2 批（SM28）：按表点单的门店读菜自己写了的出餐位置
+  const locations = await loadDishLocations(db);
+  const zoneLimits = locations ? new Map([...locations].flatMap(([id, l]) => (l.zones ? [[id, explicitZoneIds(locations, id)] as const] : []))) : await loadDishZoneLimits(db);
   // 2026-12-11：导入成的草稿还缺什么（dish-drafts.ts；价格、默认档口按现在的样子算）
   const drafts = await loadDishDrafts(db);
   const groupStations = drafts.size ? await groupStationsNow(db) : {};
@@ -748,9 +750,12 @@ async function writeZoneLimits(tx: Tx, id: number, raw: number[] | undefined, st
   await lockZones(tx);
   const zones = await storeZones(tx);
   const next = await checkZoneIds(tx, raw, zones);
-  const cur = opts.fresh ? [] : ((await loadDishZoneLimits(tx, zones)).get(id) ?? []);
+  // 菜品 SKU 表第 2 批（SM28）：按表点单的门店写进菜自己的出餐位置（空的回到默认），与上传菜品表写的是同一份
+  const locations = await loadDishLocations(tx);
+  const cur = opts.fresh ? [] : locations ? explicitZoneIds(locations, id) : ((await loadDishZoneLimits(tx, zones)).get(id) ?? []);
   if (sameList(cur, next)) return [];
-  await writeDishZoneLimits(tx, new Map([[id, next]]), staffId);
+  if (locations) await writeDishLocations(tx, new Map([[id, { zones: next.length ? next : null }]]), staffId);
+  else await writeDishZoneLimits(tx, new Map([[id, next]]), staffId);
   return [{ label: '能点的分区', before: zonesText(cur, zones), after: zonesText(next, zones) }];
 }
 

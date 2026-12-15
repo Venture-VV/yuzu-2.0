@@ -12,7 +12,9 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { MAX_DISH_NOTE, diningSlotOf } from '@shared/dining';
+import { roomsAllowed } from '@shared/dish-locations';
 import { loadDiningOutlets } from './dining-v8139';
+import { loadDishLocations, sheetRulesOn } from './dish-locations';
 import { MAX_ORDER_NOTE } from '@shared/dining-v8115';
 import {
   effectiveOrderSwitches,
@@ -168,9 +170,11 @@ export async function roomOrderConfig(db: Db): Promise<RoomOrderConfig> {
  * 只给这个账号能下单的出品口、门店配置里能点的分类；做法、加料、套餐内容与点单页同一份
  */
 async function roomOrderMenu(db: Db, deps: Deps, actor: Actor): Promise<DiningMenu> {
-  const [menu, config] = await Promise.all([diningMenu(db, deps), roomOrderConfig(db)]);
+  const [menu, config, locations] = await Promise.all([diningMenu(db, deps), roomOrderConfig(db), loadDishLocations(db)]);
   const dishes = menu.dishes.filter((d) => {
     if (!isRoomOrderOutlet(d.outlet) || !can(actor, ROOM_ORDER_PERMISSIONS[d.outlet])) return false;
+    // 菜品 SKU 表第 2 批（SM28）：按表点单的门店看菜品表「其他包房」那一列（SM4、SM27），不再看下面的分类
+    if (locations) return roomsAllowed(locations.get(d.id), d.outlet);
     const allowed = config.outlets[d.outlet].categories;
     return allowed === null || allowed.includes(roomOrderCategoryOf(d));
   });
@@ -188,6 +192,9 @@ async function roomOrderConfigAdmin(db: Db, deps: Deps): Promise<RoomOrderConfig
 
 async function saveRoomOrderConfig(deps: Deps, raw: unknown, ctx: OpContext): Promise<RoomOrderConfigAdmin> {
   const body = parse(ConfigBody, raw);
+  if (await sheetRulesOn(deps.sql)) {
+    throw conflict('ROOM_ORDER_CONFIG_GONE', '已按菜品表点单：房态点单能点哪些菜看菜品表「其他包房」那一列，请在「菜品管理 → 菜品表」里改');
+  }
   await deps.sql.begin(async (tx) => {
     // 按出品口的固定顺序（水吧、果吧）写，两个人同时保存时按同一顺序排队
     for (const outlet of ROOM_ORDER_OUTLETS) {
@@ -218,7 +225,7 @@ async function assertRoomOrderItems(db: Db, outlet: RoomOrderOutlet, itemIds: nu
     SELECT i.id, i.name, i.category, i.dining_outlet, i.dining_group, s.name AS station_name
     FROM service_items i LEFT JOIN kitchen_stations s ON s.id = i.station_id WHERE i.id IN ${db(ids)}`;
   if (rows.length !== ids.length) throw unprocessable('ITEM_NOT_FOUND', '有菜已经停用或删除，请刷新后重新点');
-  const { outlets } = await roomOrderConfig(db);
+  const [{ outlets }, locations] = await Promise.all([roomOrderConfig(db), loadDishLocations(db)]);
   const allowed = outlets[outlet].categories;
   const wrong: string[] = [];
   const blocked: string[] = [];
@@ -230,10 +237,15 @@ async function assertRoomOrderItems(db: Db, outlet: RoomOrderOutlet, itemIds: nu
     }
     const slot = diningSlotOf({ outlet: r.diningOutlet, group: r.diningGroup, category: r.category, stationName: r.stationName }, slots);
     if (slot.outlet !== outlet) wrong.push(r.name);
-    else if (allowed !== null && !allowed.includes(roomOrderCategoryOf({ group: slot.group, category: r.category }))) blocked.push(r.name);
+    else if (locations) {
+      if (!roomsAllowed(locations.get(Number(r.id)), slot.outlet)) blocked.push(r.name);
+    } else if (allowed !== null && !allowed.includes(roomOrderCategoryOf({ group: slot.group, category: r.category }))) blocked.push(r.name);
   }
   if (wrong.length) {
     throw unprocessable('ROOM_ORDER_OUTLET', `${wrong.map((n) => `「${n}」`).join('')}不是${ROOM_ORDER_OUTLET_LABELS[outlet]}的，请在对应的页签里点`);
+  }
+  if (blocked.length && locations) {
+    throw new AppError(403, 'ROOM_ORDER_CATEGORY', `${blocked.map((n) => `「${n}」`).join('')}在房间里不能点（菜品表里「其他包房」没勾），请删掉或到点单页点`, { items: blocked });
   }
   if (blocked.length) {
     throw new AppError(403, 'ROOM_ORDER_CATEGORY', `${blocked.map((n) => `「${n}」`).join('')}不在房态点单能点的分类里（店长在「后台 → 房态点单」设置），请删掉或到点单页点`, { items: blocked });

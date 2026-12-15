@@ -65,6 +65,7 @@ import { currentStoreId } from '../lib/store-context';
 import { DeliverRoomField, findGuestByRoom, findGuestByTag, prepareDiningOrder } from './dining-order-v8115';
 import { comboPartsOf, withDishOptions } from './dish-options';
 import { loadDishZoneLimits, storeZones } from './dish-zones';
+import { loadDishLocations, menuZoneIds, zonesWithKind } from './dish-locations';
 import { loadRoomSets } from './room-sets';
 import type { ComboPartPlan, KitchenFlags } from './dish-lines';
 import { pendingAddonsColumn } from './dish-addon-void';
@@ -562,7 +563,9 @@ export async function diningMenu(db: Db, deps: Deps): Promise<DiningMenu> {
   const dishes = await withDishOptions(db, await kitchenDishes(db, today, { at: now, timeZone: deps.config.timezone }), today);
   // 餐饮菜单与包房套餐第 1 批（RS1、RS2，docs/DINING_ROOM_SETS.md 第 3.2 节）：分区就是楼层；限了分区的菜带上分区编号，点单页按楼层只列这一层的
   const zones = await storeZones(db);
-  const limits = await loadDishZoneLimits(db, zones);
+  // 菜品 SKU 表第 2 批（SM28）：按表点单的门店照菜勾的出餐位置算（写了的照写的、没写的照默认），与下单时的核对是同一份规则
+  const locations = await loadDishLocations(db);
+  const limits = locations ? menuZoneIds(dishes, await zonesWithKind(db), locations) : await loadDishZoneLimits(db, zones);
   // 第 2 批：包房套餐带人数范围（套餐才查）
   const sets = await loadRoomSets(
     db,

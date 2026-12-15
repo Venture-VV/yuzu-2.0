@@ -77,6 +77,7 @@ import { settingRow } from '../../lib/store-settings';
 import { currentStoreId } from '../../lib/store-context';
 import { studioPublishedRef } from '../studio/published';
 import { activeBuffetAreas, sessionKindFor } from '../buffet-tables';
+import { assertDishLocations, sheetRulesOn } from '../dish-locations';
 import { assertZoneCategories, tableZoneOf } from '../menu-rules';
 import { assertNotParked, assertSessionOpen, assertTablesEnabled, lockSessions, lockTableForOpen, openSessionTx, postSessionLinesTx } from '../tables';
 import { assertTableUsable } from '../tables-v8115';
@@ -694,9 +695,20 @@ export async function placeEmenuOrder(deps: Deps, raw: unknown, device: Actor, s
       throw conflict('TAG_CHANGED', `这位客人现在用的是手牌 ${tag!.code}，不是 ${tagCode}，请回到起始页重新输入手牌`);
     }
     const tableName = await resolveTable(tx, input.tableName);
-    // 菜单配置第 3a 批（MC11）：填的桌在收费分区，按这个分区能点的分类核对（自助分区的桌刷手牌点照旧记手牌，第 3b 批再细分）
     const zone = await tableZoneOf(tx, tableName);
-    if (zone && !zone.buffet) {
+    if (await sheetRulesOn(tx)) {
+      // 菜品 SKU 表第 2 批（SM28，docs/DISH_SKU_MATRIX.md 第 4.3 节）：按菜勾的出餐位置核对。自助位置的桌只填桌号点、勾了的免费；
+      // 刷手牌在自助桌上点会照价记到手牌上，与「勾了就免费」对不上，不收（要收钱的酒水、饮品到吧台刷手牌买，SM4）
+      if (zone?.buffet) {
+        throw unprocessable('BUFFET_TAG_ORDER', `「${tableName}」在自助位置，请回到起始页只填桌号点（要收钱的酒水、饮品请到吧台刷手牌买）`);
+      }
+      await assertDishLocations(
+        tx,
+        { area: zone?.area ?? '', buffet: false },
+        input.lines.map((l) => l.itemId),
+      );
+    } else if (zone && !zone.buffet) {
+      // 还没换算的门店（菜单配置第 3a 批 MC11）：填的桌在收费分区，按这个分区能点的分类核对（自助分区的桌刷手牌点照旧记手牌）
       await assertZoneCategories(
         tx,
         { area: zone.area, buffet: false },

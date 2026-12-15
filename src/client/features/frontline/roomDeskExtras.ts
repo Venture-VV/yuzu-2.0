@@ -11,7 +11,7 @@ import { matchesQuery, normalizeQuery } from '@shared/pinyin-initials';
 import type { Permission } from '@shared/permissions';
 import { BACKFILL_WINDOW_HOURS as MAX_BACKFILL_HOURS, SLIP_NO_PATTERN } from '@shared/backfill';
 import type { RoomCard as Room, RoomCenterBoard, RoomGuestLookup, RoomGuestView, RoomSellerLookup } from '@shared/room-center';
-import { ROOM_ORDER_OUTLET_LABELS, roomOrderCategoryOf, type RoomOrderConfig, type RoomOrderOutlet } from '@shared/room-orders';
+import { ROOM_ORDER_OUTLET_LABELS, type RoomOrderOutlet } from '@shared/room-orders';
 import { CALL_TYPE_LABELS, type CallType } from '@shared/technicians';
 import type { ServiceItem } from '@shared/types';
 import { normalizeTagCode } from '@shared/frontdesk';
@@ -201,16 +201,15 @@ export function useRoomExtras(c: ExtrasCtx) {
       outlet = got;
     }
     if (outlet === 'restaurant') return c.goDining(r);
+    // 能点哪些菜由服务端的房态点单菜单定（菜品 SKU 表第 2 批起看菜品表「其他包房」那一列），这里不再另按分类筛
     let menu: DiningMenu;
-    let config: RoomOrderConfig;
     try {
-      [menu, config] = await Promise.all([api.get<DiningMenu>('/api/room-center/order-menu'), api.get<RoomOrderConfig>('/api/room-center/order-config')]);
+      menu = await api.get<DiningMenu>('/api/room-center/order-menu');
     } catch (e) {
       return c.fail('菜单没取到', e);
     }
-    const allowed = config.outlets[outlet].categories;
     const simple = (d: MenuDish) => !(d.prices && d.prices.length > 1) && !d.methodGroups?.some((g) => g.required) && !(d.combo ?? []).some((p) => p.swaps?.length) && !d.priceMode && !d.offSale;
-    const pool = menu.dishes.filter((d) => d.outlet === outlet && (allowed === null || allowed.includes(roomOrderCategoryOf(d))) && d.remaining !== 0 && simple(d));
+    const pool = menu.dishes.filter((d) => d.outlet === outlet && d.remaining !== 0 && simple(d));
     if (!pool.length) return no(`${ROOM_ORDER_OUTLET_LABELS[outlet]}现在没有能点的`, '要选规格、做法的到「点单」页点（选水吧 / 果吧那一栏；要点单权限）');
     const cart = await buildCart(`${ROOM_ORDER_OUTLET_LABELS[outlet]} · ${roomName(r)} · 手牌 ${target.tagCode}`, pool, { notes: true });
     if (!cart || !cart.lines.length) return;

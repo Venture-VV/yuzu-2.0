@@ -59,7 +59,7 @@ import { pendingPartsColumn } from './part-hold';
 import type { TableState } from '@shared/dining-v8115';
 import { assertRoomTypeUsable, roomTypesOf } from './tables-v8224';
 import { activeBuffetAreas, assertNotBuffet, assertSameKindTable, sessionKindFor, zeroBuffetLines, type SessionKind } from './buffet-tables';
-import { assertZoneCategories } from './menu-rules';
+import { assertDishLocations } from './dish-locations';
 import { assertZoneOpen, ensureZone, zoneOrder } from './dining-zones';
 import { lineSkuCodeSql } from './product-sku-codes';
 
@@ -611,9 +611,10 @@ export async function postSessionLinesTx(
       input.lines.map((l) => l.itemId),
     );
   }
-  // 菜单配置第 3a 批（MC11）：这张桌所在分区能点哪些分类；自助按开台时定的种类算（MC12：关掉开关后开着的自助桌照旧）
+  // 菜品 SKU 表第 2 批（SM28，docs/DISH_SKU_MATRIX.md）：按菜勾的出餐位置核对；换算前照旧按分类规则（MC11）。
+  // 自助按开台时定的种类算（MC12：关掉开关后开着的自助桌照旧）
   const [table] = await tx<{ area: string }[]>`SELECT area FROM dining_tables WHERE id = ${s.tableId}`;
-  await assertZoneCategories(
+  await assertDishLocations(
     tx,
     { area: table?.area ?? '', buffet: s.kind === 'buffet' },
     input.lines.map((l) => l.itemId),

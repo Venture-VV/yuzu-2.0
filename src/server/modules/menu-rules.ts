@@ -16,11 +16,12 @@ import type { Db } from '../db';
 import { guardAny } from '../auth/guard';
 import { writeAudit } from '../lib/audit';
 import { ctxOf, type Deps, type OpContext } from '../lib/context';
-import { badRequest, notFound, unprocessable } from '../lib/errors';
+import { badRequest, conflict, notFound, unprocessable } from '../lib/errors';
 import { parse } from '../lib/validate';
 import { currentStoreId } from '../lib/store-context';
 import { loadDiningOutlets } from './dining-v8139';
 import { lockZones } from './dining-zones';
+import { sheetRulesOn } from './dish-locations';
 import { loadDishZoneLimits, storeZones } from './dish-zones';
 
 /** 一个分区设过的格子（分类编码 → 值）；没有这个分区为空 */
@@ -133,6 +134,10 @@ async function saveCategoryRules(deps: Deps, raw: unknown, ctx: OpContext) {
   const input = parse(RulesInput, raw);
   const ids = input.zones.map((z) => z.zoneId);
   if (new Set(ids).size !== ids.length) throw badRequest('同一个分区提交了两次');
+  // 菜品 SKU 表第 2 批（SM28）：按表点单的门店看每道菜勾的出餐位置，这张表不再起作用，不再保存
+  if (await sheetRulesOn(deps.sql)) {
+    throw conflict('CATEGORY_RULES_GONE', '已按菜品表点单：每道菜在哪能点看菜品表里勾的出餐位置，请在「菜品管理 → 菜品表」里改');
+  }
   await deps.sql.begin(async (tx) => {
     await lockZones(tx);
     const store = currentStoreId();
