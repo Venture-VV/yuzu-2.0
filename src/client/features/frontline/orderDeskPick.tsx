@@ -1,15 +1,14 @@
-// 下单新版（OrderDeskPage）右下「就地选做法」的面板：一组一步（规格、做法组、不分组的做法、套餐里能换的一样、加料）。
+// 下单新版（OrderDeskPage）右下「就地选做法」的面板：一组一步（做法组、不分组的做法、套餐里能换的一样、加料）。
 // 只画；选哪一组、选哪一项、下一步 / 加入都由页面给（数字键、← →、Enter 也在页面）。
-import type { PriceTier } from '@shared/catalog';
 import type { MenuDish } from '@shared/dining';
 import { comboChoice, methodsExtra } from '@shared/dishes';
 import { formatYuan } from '@shared/money';
 import { cn } from '../../lib/utils';
 import { Button, Kbd } from '../../components/ui';
-import { methodOptionsOf, tierPriceOf } from '../dining/DishOptionsDialog';
+import { methodOptionsOf } from '../dining/DishOptionsDialog';
 
 export type Step = {
-  kind: 'tier' | 'group' | 'loose' | 'swap' | 'addon';
+  kind: 'group' | 'loose' | 'swap' | 'addon';
   name: string;
   required: boolean;
   multi: boolean;
@@ -29,7 +28,7 @@ export function PickPanel({ picking, onAt, onPick, onNext }: { picking: Picking;
             const d = picking.dish;
             const of = (kind: Step['kind']) => picking.steps.flatMap((st, k) => (st.kind === kind ? picking.chosen[k]! : []));
             const swaps = picking.steps.flatMap((st, k) => (st.kind === 'swap' && Number(picking.chosen[k]![0]) !== st.from ? [{ from: st.from!, to: Number(picking.chosen[k]![0]) }] : []));
-            const unit = tierPriceOf(d, of('tier')[0] as PriceTier | undefined) + methodsExtra(methodOptionsOf(d), [...of('group'), ...of('loose')]) + comboChoice(d.combo ?? [], swaps).extra;
+            const unit = d.price + methodsExtra(methodOptionsOf(d), [...of('group'), ...of('loose')]) + comboChoice(d.combo ?? [], swaps).extra;
             const extra = of('addon').reduce((sum, id) => sum + (d.addons?.find((x) => String(x.id) === id)?.price ?? 0), 0);
             return d.priceMode === 'open' ? '时价' : `${formatYuan(unit)}${d.priceMode === 'weight' ? '/斤' : ' 一份'}${extra ? `，加料 ${formatYuan(extra)}` : ''}`;
           })()}

@@ -5,18 +5,16 @@
 //     对不上的不放回（不会把菜挂到别人头上）；换了账号、过了 4 小时不放回；存不了、读不了只是不记住。
 import { useEffect, useRef } from 'react';
 import type { DiningGuest } from '@shared/dining';
-import type { PriceTier } from '@shared/catalog';
 import type { DishSwapChoice } from '@shared/dishes';
 
 /** 点给谁：手牌（或按房号找到的客人），或者一张已开台的桌（closed：那一桌已经不能再点了，只为处理它那一笔「结果待确认」进来的） */
 export type Target = { kind: 'guest'; g: DiningGuest } | { kind: 'table'; sessionId: number; name: string; guests: number; label: string; closed?: string };
-/** 菜篮里的一行（字段和柚子原来的点单页一样）：规格、做法、套餐换菜、加料挂在哪一行、时价 / 每斤单价、斤数（0.01 斤） */
+/** 菜篮里的一行（字段和柚子原来的点单页一样；一道菜一个售价，不再记规格档：3d）：做法、套餐换菜、加料挂在哪一行、时价 / 每斤单价、斤数（0.01 斤） */
 export type CartLine = {
   key: string;
   dishId: number;
   quantity: number;
   note: string;
-  tier?: PriceTier;
   methods?: string[];
   swaps?: DishSwapChoice[];
   addonOf?: string;

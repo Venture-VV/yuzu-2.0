@@ -47,6 +47,24 @@ export async function dealTeamsOf(db: Db, visitIds: readonly number[]): Promise<
   );
 }
 
+/**
+ * 清单里的菜标上「不按档位对」（菜品 SKU 表第 3 批 3d，SM11）：迁移 918 把菜并成一个售价、留下的档改记成「标准」，清单（套餐、预订、同行组里
+ * 抄的那一份）存的还是当时的档位，不标的话以后点的「标准」只按清单上的单价封顶、做法加价要客人自付。只认菜（挂了出品档口、不要技师），
+ * 别的项目照旧按档位对。团队套餐结账（dealVisitPlan）与团员分账（team-leave 的 quotaCover）都用这一份
+ */
+export async function withDishAnyTier(db: Db, lines: readonly GroupQuotaLine[]): Promise<GroupQuotaLine[]> {
+  return markAnyTier(lines, await dishIdsOf(db, lines));
+}
+
+async function dishIdsOf(db: Db, lines: readonly GroupQuotaLine[]): Promise<Set<number>> {
+  const ids = [...new Set(lines.filter((l) => l.kind === 'item').map((l) => l.refId))];
+  if (ids.length === 0) return new Set();
+  const rows = await db<{ id: number }[]>`SELECT id FROM service_items WHERE id IN ${db(ids)} AND station_id IS NOT NULL AND NOT technician_required`;
+  return new Set(rows.map((r) => Number(r.id)));
+}
+
+const markAnyTier = (lines: readonly GroupQuotaLine[], dishes: ReadonlySet<number>): GroupQuotaLine[] => lines.map((l) => (l.kind === 'item' && dishes.has(l.refId) ? { ...l, anyTier: true } : l));
+
 /** dealTeamsOf 的后一半：这几张牌都在同行组里 */
 async function groupedDealTeams(db: Db, visitIds: readonly number[]): Promise<Map<number, DealTeam>> {
   if (visitIds.length === 0) return new Map();
@@ -91,6 +109,12 @@ async function groupedDealTeams(db: Db, visitIds: readonly number[]): Promise<Ma
       quota,
     });
   }
+  // 清单里的菜不按档位对（这一批牌的清单一次查完）
+  const dishes = await dishIdsOf(
+    db,
+    [...out.values()].flatMap((t) => t.quota),
+  );
+  for (const t of out.values()) t.quota = markAnyTier(t.quota, dishes);
   return out;
 }
 

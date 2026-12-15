@@ -306,3 +306,59 @@ describe('分账、发牌与改价、打折入口', () => {
     expect(p.groupDeals![0]!.blockers).toEqual([]);
   });
 });
+
+describe('清单里的菜不按档位对（菜品 SKU 表第 3 批 3d，SM11）', () => {
+  // 升级前存下的清单：菜「红烧肉」写的是专业档 ¥15；迁移 918 以后这道菜只有一个售价 ¥20（标准），以后点的都是标准。
+  // 清单是建预订时抄进同行组的，这里直接改同行组里那一份，造出升级前存下的样子
+  let dish = 0;
+  let selfPkg = 0;
+  const oldLine = () => ({ kind: 'item', refId: dish, tier: 'professional', name: '红烧肉（专业）', qty: 1, unitCents: 1500 });
+  const withOldLine = async (visitId: number) => {
+    await ctx.sql`
+      UPDATE visit_groups SET master_cover_rules = jsonb_set(master_cover_rules, '{lines}', (master_cover_rules -> 'lines') || ${ctx.sql.json([oldLine()])}::jsonb)
+      WHERE id = (SELECT group_id FROM visits WHERE id = ${visitId})`;
+  };
+  const postDish = async (visitId: number) => {
+    const r = await api(ctx.app, ctx.owner, 'POST', `/api/frontdesk/visits/${visitId}/charges`, { clientKey: randomUUID(), lines: [{ itemId: dish, quantity: 1 }], expectedTotal: 2000 });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+  };
+  beforeAll(async () => {
+    const st = await api(ctx.app, ctx.owner, 'POST', '/api/admin/dining/stations', { name: '热菜' });
+    expect(st.status, JSON.stringify(st.body)).toBe(200);
+    const stationId = st.body.stations.find((s: { name: string }) => s.name === '热菜').id;
+    const c = await api(ctx.app, ctx.owner, 'POST', '/api/items', { name: '红烧肉', category: '餐饮', price: 2000 });
+    dish = c.body.items.find((i: { name: string }) => i.name === '红烧肉').id;
+    await ctx.sql`UPDATE service_items SET station_id = ${stationId}, dining_outlet = 'water', dining_group = '餐饮' WHERE id = ${dish}`;
+    // 按清单份数分账（team-leave 的 quotaCover）用的套餐
+    const p = await api<GroupPackage[]>(ctx.app, ctx.owner, 'POST', '/api/group-packages', {
+      code: 'K-2',
+      name: '足疗自付',
+      defaultPayMode: 'partial_self',
+      lines: [{ kind: 'item', refId: foot, qty: 1 }],
+    });
+    expect(p.status, JSON.stringify(p.body)).toBe(200);
+    selfPkg = p.body.find((x) => x.code === 'K-2')!.id;
+  });
+
+  it('团队套餐结账：清单上的专业档照样全额抵现在的售价（不按清单单价封顶）', async () => {
+    const { v } = await team({ teamName: '菜团', expectedCount: 2, minCount: 2, dealPriceCents: DEAL }, ['K053', 'K054']);
+    const [a, b] = [v.K053!, v.K054!];
+    await withOldLine(b);
+    await postDish(b);
+    const p = await preview([a, b]);
+    const mine = p.visits.find((x) => x.visitId === b)!;
+    expect(mine.deal!.coveredTotal).toBe(ticket.price + 2000);
+    expect(mine.lineDiscount).toBe(ticket.price + 2000);
+  });
+
+  it('团员分账（部分自付、没设成交价）：清单上的专业档照样整份挂主手牌，没有「超出套餐」', async () => {
+    const { booking, v } = await team({ teamName: '菜分账团', expectedCount: 2, payMode: 'partial_self', packageId: selfPkg }, ['K055', 'K056']);
+    // 清单套餐建的预订都带成交价（走团队套餐结账）；按清单份数分账的是没有成交价的旧预订，这里清掉成交价造出来
+    await ctx.sql`UPDATE group_bookings SET deal_price_cents = NULL WHERE id = ${booking.id}`;
+    const b = v.K056!;
+    await withOldLine(b);
+    await postDish(b);
+    const s = await split(b);
+    expect(s.lines.filter((l) => l.name.startsWith('红烧肉'))).toEqual([expect.objectContaining({ name: '红烧肉', amount: 2000, payer: 'master' })]);
+  });
+});

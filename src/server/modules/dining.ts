@@ -47,7 +47,7 @@ import { MAX_SERVICE_FEE_BP } from '@shared/table-charges';
 import { MAX_RETURN_WINDOW_MINUTES } from '@shared/dining-v8224';
 import { minuteOfDay } from '@shared/business-date';
 import { inWindow, notOnSaleText, onSaleAt, stationAt, type DishStationWindow, type DishWindow } from '@shared/dining-v8139';
-import { defaultTier, sortTiers, type TierPrice } from '@shared/catalog';
+import { defaultTier, type TierPrice } from '@shared/catalog';
 import type { DishPart } from '@shared/dishes';
 import { can } from '@shared/permissions';
 import type { FrontdeskOpLookup } from '@shared/frontdesk';
@@ -433,8 +433,8 @@ export async function kitchenDishes(db: Db, today: string, clock?: DiningClock):
     const slot = diningSlotOf({ outlet: diningOutlet, group: diningGroup, category: r.category, stationName: r.stationName }, outlets);
     // 8.1.39：此刻落在哪一段档口时段的，写那个档口
     const timed = minute === null ? undefined : windows.get(r.id)?.find((w) => inWindow(w, minute));
-    // 8.1.17（BW5）：多档的菜带上各档的价，点单时弹出来选；只有一档的不带。
-    // 菜品 SKU 表第 3 批（3c）：价目表不再管菜，不再带价目表的「餐段 → 分类」（点单页只按表里的分类分）
+    // 菜品 SKU 表第 3 批（3c）：价目表不再管菜，不再带价目表的「餐段 → 分类」（点单页只按表里的分类分）；
+    // 3d（SM11）：一道菜一个售价，点单不再选档（以前多档的菜带上各档的价让点单时选，BW5）
     return {
       ...r,
       ...(timed ? { stationId: timed.stationId, stationName: timed.stationName ?? r.stationName } : {}),
@@ -442,7 +442,6 @@ export async function kitchenDishes(db: Db, today: string, clock?: DiningClock):
       price: defaultPrice(prices),
       outlet: slot.outlet,
       group: slot.group,
-      ...(prices.length > 1 ? { prices: sortTiers(prices) } : {}),
       // 8.1.39：时价 / 杂项、称重的菜才带（点单页点的时候弹出来填价、斤数）
       ...(priceMode !== 'fixed' ? { priceMode } : {}),
     };
