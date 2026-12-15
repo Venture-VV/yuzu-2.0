@@ -51,6 +51,16 @@ export async function getCheckout(db: Db, id: number): Promise<CheckoutDetail> {
   const overScan = await db<{ method: 'wechat' | 'alipay'; amount: number; status: PayRefundStatus }[]>`
     SELECT t.provider AS method, r.amount_cents AS amount, r.status FROM pay_refunds r JOIN pay_transactions t ON t.id = r.tx_id
     WHERE t.consumed_kind = 'checkout' AND t.consumed_id = ${id} AND r.refund_id IS NULL ORDER BY r.id`;
+  // 前台体验 06：这张单结掉的押金 / 预付里，哪几笔收款是拿它抵的（备注里带着编号）、是哪张手牌先付的
+  const deposits = await db<{ depositNo: string; kind: NonNullable<CheckoutDetail['prepaid']>[number]['kind']; tagCode: string | null; payerNote: string }[]>`
+    SELECT d.deposit_no, d.kind, t.code AS tag_code, d.payer_note
+    FROM tag_deposits d JOIN visits v ON v.id = d.visit_id LEFT JOIN hand_tags t ON t.id = v.tag_id
+    WHERE d.checkout_id = ${id} ORDER BY d.id`;
+  const prepaid = payments.flatMap((p) => {
+    if (OFF_PAYMENT_METHODS.includes(p.method)) return [];
+    const d = deposits.find((x) => p.ref.includes(x.depositNo));
+    return d ? [{ paymentId: Number(p.id), ...d }] : [];
+  });
   return {
     ...c,
     backfill: normalizeMark(c.backfill),
@@ -60,6 +70,7 @@ export async function getCheckout(db: Db, id: number): Promise<CheckoutDetail> {
     remainingMates: mates.map((m) => m.code),
     refunds: await listRefundsOf(db, id),
     overScanRefunds: overScan.map((r) => ({ ...r, amount: Number(r.amount) })),
+    prepaid,
   };
 }
 
@@ -70,6 +81,8 @@ export async function getCheckout(db: Db, id: number): Promise<CheckoutDetail> {
  * 以前结的单一样读得出：这些都是结账时就记下的。
  */
 const PERK_PAYMENT_METHODS: readonly string[] = ['store_coupon', 'member_discount', 'discount'];
+/** 收款明细里不是客人付的：上面三种加单项打折（含团队套餐抵扣、自动抹零、按摩礼遇），同 shared 的 checkoutReceivedOf */
+const OFF_PAYMENT_METHODS: readonly string[] = [...PERK_PAYMENT_METHODS, 'line_discount'];
 
 async function checkoutPerks(db: Db, id: number): Promise<CheckoutPerk[]> {
   const rows = await db<
@@ -142,6 +155,11 @@ async function checkoutPerks(db: Db, id: number): Promise<CheckoutPerk[]> {
   });
 }
 
+/**
+ * 某天的结账列表。金额分列（前台体验 06）只读、不改账：实付 = 不算优惠的收款（同 checkoutReceivedOf）；
+ * 此前先付 = 其中备注里带着这张单结掉的押金 / 预付编号的（收银台的抵扣行写「押金 <编号> 抵扣」）；
+ * 套餐抵扣、抹零 = 这张单的账单上还生效的团队套餐抵扣、自动抹零（反结账后已撤下，不算）
+ */
 export async function listCheckouts(db: Db, date: string): Promise<CheckoutSummary[]> {
   return db<CheckoutSummary[]>`
     SELECT c.id, c.checkout_no, c.status, c.total_amount, c.business_date, s.display_name AS operator_name, c.created_at,
@@ -151,7 +169,16 @@ export async function listCheckouts(db: Db, date: string): Promise<CheckoutSumma
                      JOIN dining_tables dt ON dt.id = ts.table_id WHERE cb.checkout_id = c.id), '{}') AS table_names,
            (SELECT array_agg(DISTINCT p.method) FROM checkout_payments p WHERE p.checkout_id = c.id) AS methods,
            (SELECT bf.slip_no FROM backfill_entries bf WHERE bf.op_key = c.client_key ORDER BY bf.id LIMIT 1) AS backfill_slip_no,
-           (SELECT coalesce(sum(r.amount), 0) FROM refunds r WHERE r.checkout_id = c.id AND r.status = 'completed')::bigint AS refunded_amount
+           (SELECT coalesce(sum(r.amount), 0) FROM refunds r WHERE r.checkout_id = c.id AND r.status = 'completed')::bigint AS refunded_amount,
+           (SELECT coalesce(sum(p.amount), 0) FROM checkout_payments p
+            WHERE p.checkout_id = c.id AND p.method NOT IN ${db(OFF_PAYMENT_METHODS)})::bigint AS received_amount,
+           (SELECT coalesce(sum(p.amount), 0) FROM checkout_payments p
+            WHERE p.checkout_id = c.id AND p.method NOT IN ${db(OFF_PAYMENT_METHODS)}
+              AND EXISTS (SELECT 1 FROM tag_deposits d WHERE d.checkout_id = c.id AND position(d.deposit_no in p.ref) > 0))::bigint AS prepaid_amount,
+           (SELECT coalesce(sum(d.list_amount - d.final_amount), 0) FROM checkout_bills cb JOIN bill_line_discounts d ON d.bill_id = cb.bill_id
+            WHERE cb.checkout_id = c.id AND c.status = 'completed' AND d.status = 'active' AND d.rule = 'group_package')::bigint AS package_amount,
+           (SELECT coalesce(sum(d.list_amount - d.final_amount), 0) FROM checkout_bills cb JOIN bill_line_discounts d ON d.bill_id = cb.bill_id
+            WHERE cb.checkout_id = c.id AND c.status = 'completed' AND d.status = 'active' AND d.rule = 'round_off')::bigint AS round_off_amount
     FROM checkouts c JOIN staff s ON s.id = c.operator_id
     WHERE (c.business_date = ${date} OR c.void_business_date = ${date}) AND c.store_id = ${currentStoreId()}
     ORDER BY c.id DESC`;

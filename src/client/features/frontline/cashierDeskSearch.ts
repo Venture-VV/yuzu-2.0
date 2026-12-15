@@ -90,7 +90,7 @@ export function deskSearchHandlers(a: AskPay, b: CmdItem, c: TagNav) {
       return;
     }
     if (paying) {
-      setPayText(e.target.value.replace(/[^0-9A-Za-z. ]/g, '').slice(0, 32));
+      setPayText(e.target.value.replace(/[^0-9A-Za-z. ]/g, '').slice(0, 40)); // 放到 40 位：超过 32 位的交易号回车时明说不收，不悄悄截掉（前台体验 08）
       return;
     }
     if (e.target.value.startsWith('/')) {

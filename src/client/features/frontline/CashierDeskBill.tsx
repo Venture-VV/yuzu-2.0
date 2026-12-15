@@ -6,7 +6,18 @@ import type { ReactNode } from 'react';
 import { CircleCheck, ReceiptText, UserRound } from 'lucide-react';
 import { awayUntilText } from '@shared/away-lock';
 import { minutesText } from '@shared/benefits';
-import { CHECKOUT_METHOD_LABELS, checkoutReceivedOf, COUPON_PLATFORM_LABELS, type CheckoutDetail, type CheckoutPreview, type CheckoutSummary, type MemberDiscountOption } from '@shared/checkout';
+import {
+  CHECKOUT_METHOD_LABELS,
+  checkoutMoneySplit,
+  checkoutOffText,
+  checkoutPrepaidText,
+  checkoutReceivedOf,
+  COUPON_PLATFORM_LABELS,
+  type CheckoutDetail,
+  type CheckoutPreview,
+  type CheckoutSummary,
+  type MemberDiscountOption,
+} from '@shared/checkout';
 import type { CheckoutCouponOption } from '@shared/coupons';
 import { backfillText } from '@shared/backfill';
 import { KITCHEN_STATUS_LABELS } from '@shared/dining';
@@ -34,11 +45,14 @@ import { BackfillNotice, type useBackfill } from '../frontdesk/backfill';
 import { LineOpStrip, type LineOp } from './CashierLineOps';
 import { DealTag, TeamSelfDue, TeamCard } from './TeamCard';
 import { giftOriginText, TICKET_LINE, type CountCardPick, type DeferredPick, type LookupInfo, type Mate, type MidTab, type StagedCoupon, type StagedReduce } from './cashierDeskModel';
+import type { DoneSplit } from './cashierDeskStay';
+import { isKid, KidMark, kidTicketNote } from './cashierDeskKid';
 import { CheckoutReceipt, PerkRow } from '../frontdesk/CheckoutReceipt';
 import { BillPerks } from '../frontdesk/desk';
 import { CashierDeskNotices } from './CashierDeskNotices';
 import { MemberPayStrip, useMateStream, type MateStream } from './CashierDeskMates';
-import { awayTicketDue, awayTicketLabel } from './cashierDeskAway';
+import { awayTicketDue, awayTicketLabel, awayTimesOf, dayTime } from './cashierDeskAway';
+import { AwayTimesNote } from './CashierDeskAwayList';
 import { BillLockStrip } from './cashierDeskBillLock';
 import { CashierTrail, type ReduceDraft } from './cashierDeskAdjust';
 import { openPrepayReceipt, prepaidNote } from './cashierDeskPrepay';
@@ -74,6 +88,7 @@ export function CashierDeskBill({
   viewCheckout,
   result,
   doneOffset,
+  doneSplit = null,
   nextGuest,
   lookup,
   lookupInfo,
@@ -151,6 +166,8 @@ export function CashierDeskBill({
   result: CheckoutDetail | null;
   /** CX96：这次结清里押金、预付抵掉的 */
   doneOffset: number;
+  /** 前台体验 02：这一笔里有买单不离场的——一共收了多少、怎么分的；没有是 null */
+  doneSplit?: DoneSplit | null;
   nextGuest: () => void;
   lookup: string | null;
   lookupInfo: LookupInfo;
@@ -296,35 +313,54 @@ export function CashierDeskBill({
               ) : histRows.length === 0 ? (
                 <p className="px-5 py-10 text-center text-[13px] text-ink-3">今天还没有已结的账单。结完的每一单都会出现在这里，可以补打小票、退款或反结账。</p>
               ) : (
-                histRows.map((h, i) => (
-                  <div key={h.id} className={cn('flex items-center gap-3 border-b border-line px-5 py-2.5', i === histCur && 'bg-pine-tint')}>
-                    <button
-                      type="button"
-                      onClick={() => setHistCur(i)}
-                      onDoubleClick={() => setHistId(h.id)}
-                      className="flex min-w-0 flex-1 items-center gap-3 text-left"
-                      data-testid={`hist-row-${h.checkoutNo}`}
-                    >
-                      <span className="num w-[48px] shrink-0 text-[12.5px] text-ink-3">{formatTime(h.createdAt)}</span>
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-[13.5px] font-semibold">
-                          <span className="num">No.{h.checkoutNo}</span> · {[...h.tagCodes, ...h.tableNames.map((t) => `桌 ${t}`)].join('、')}
+                histRows.map((h, i) => {
+                  // 前台体验 06：主金额写实付；原合计、套餐抵扣、抹零另起一行，先付与这次收分开写
+                  const m = checkoutMoneySplit(h);
+                  const sub = [checkoutOffText(m), checkoutPrepaidText(m)].filter(Boolean);
+                  return (
+                    <div key={h.id} className={cn('flex items-center gap-3 border-b border-line px-5 py-2.5', i === histCur && 'bg-pine-tint')}>
+                      <button
+                        type="button"
+                        onClick={() => setHistCur(i)}
+                        onDoubleClick={() => setHistId(h.id)}
+                        className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                        data-testid={`hist-row-${h.checkoutNo}`}
+                      >
+                        <span className="num w-[48px] shrink-0 text-[12.5px] text-ink-3">{formatTime(h.createdAt)}</span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-[13.5px] font-semibold">
+                            <span className="num">No.{h.checkoutNo}</span> · {[...h.tagCodes, ...h.tableNames.map((t) => `桌 ${t}`)].join('、')}
+                          </span>
+                          <span className="block truncate text-[12px] text-ink-3">
+                            {/* 没收款的单（结 ¥0）接口给的收款方式是 null（同柚子结账记录 CheckoutDialog 的写法） */}
+                            {(h.methods ?? []).map((m) => CHECKOUT_METHOD_LABELS[m]).join(' + ') || '免收'} · {h.operatorName} ·{' '}
+                            <span className={cn('font-semibold', h.status === 'voided' || h.refundedAmount > 0 ? 'text-clay' : 'text-pine')}>
+                              {h.status === 'voided' ? '已反结账' : h.refundedAmount > 0 ? `已退款 ${formatYuan(h.refundedAmount)}` : '已结清'}
+                            </span>
+                          </span>
+                          {sub.length > 0 && (
+                            <span className="num block text-[12px] text-ink-3" data-testid={`hist-split-${h.checkoutNo}`}>
+                              {sub.map((t) => (
+                                <span key={t} className="block truncate">
+                                  {t}
+                                </span>
+                              ))}
+                            </span>
+                          )}
                         </span>
-                        <span className="block truncate text-[12px] text-ink-3">
-                          {/* 没收款的单（结 ¥0）接口给的收款方式是 null（同柚子结账记录 CheckoutDialog 的写法） */}
-                          {(h.methods ?? []).map((m) => CHECKOUT_METHOD_LABELS[m]).join(' + ') || '免收'} · {h.operatorName} ·{' '}
-                          <span className={cn('font-semibold', h.status === 'voided' || h.refundedAmount > 0 ? 'text-clay' : 'text-pine')}>
-                            {h.status === 'voided' ? '已反结账' : h.refundedAmount > 0 ? `已退款 ${formatYuan(h.refundedAmount)}` : '已结清'}
+                        <span className="shrink-0 text-right">
+                          <span className="block text-[12px] text-ink-3">实付</span>
+                          <span data-testid={`hist-paid-${h.checkoutNo}`}>
+                            <Money cents={m.received} className={cn('text-[14px] font-semibold', h.status === 'voided' && 'text-ink-4 line-through')} />
                           </span>
                         </span>
-                      </span>
-                      <Money cents={h.totalAmount} className={cn('shrink-0 text-[14px] font-semibold', h.status === 'voided' && 'text-ink-4 line-through')} />
-                    </button>
-                    <Button variant="secondary" size="sm" onClick={() => setHistId(h.id)}>
-                      处理
-                    </Button>
-                  </div>
-                ))
+                      </button>
+                      <Button variant="secondary" size="sm" onClick={() => setHistId(h.id)}>
+                        处理
+                      </Button>
+                    </div>
+                  );
+                })
               )}
             </div>
           </div>
@@ -340,6 +376,16 @@ export function CashierDeskBill({
           {doneOffset > 0 && (
             <p className="text-[12.5px] text-ink-3" data-testid="checkout-done-offset">
               其中押着的押金、预付抵了 {formatYuan(doneOffset)}，这次收 {formatYuan(Math.max(0, checkoutReceivedOf(result.payments) - doneOffset))}
+            </p>
+          )}
+          {/* 前台体验 02：这张结账单只管离场的；替留下的先付的另写一行，合计和底部「已收款」同一个数 */}
+          {doneSplit?.id === result.id && (
+            <p className="text-[12.5px] font-semibold text-lake" data-testid="checkout-done-stays">
+              {doneSplit.rows
+                .filter((r) => r.kind === 'stay')
+                .map((r) => `${r.text} ${formatYuan(r.amount ?? 0)}`)
+                .join('、')}
+              ，不在这张结账单里；这一笔一共收 {formatYuan(doneSplit.total)}
             </p>
           )}
           {result.perks.length > 0 && (
@@ -390,7 +436,8 @@ export function CashierDeskBill({
                   <span className="num font-semibold">No.{h.checkoutNo}</span> · {h.tagCodes.join('、')} · {(h.methods ?? []).map((m) => CHECKOUT_METHOD_LABELS[m]).join(' + ') || '免收'} ·{' '}
                   {h.status === 'voided' ? '已反结账' : h.refundedAmount > 0 ? `已退款 ${formatYuan(h.refundedAmount)}` : '已结清'}
                 </span>
-                <Money cents={h.totalAmount} className="shrink-0 font-semibold" />
+                <span className="shrink-0 text-[12px] text-ink-3">实付</span>
+                <Money cents={checkoutMoneySplit(h).received} className="shrink-0 font-semibold" />
                 <Button
                   variant="secondary"
                   size="sm"
@@ -488,6 +535,8 @@ export function CashierDeskBill({
             <span className="flex items-center gap-1.5 text-[13.5px] font-semibold">
               <UserRound className="size-4 text-pine" />
               {v.member ? v.member.name : v.guestLabel || '散客'}
+              {/* 前台体验 04：发卡台标了儿童的，收银台看得见 */}
+              {isKid(v.guest.category) && <KidMark code={v.tag.code} />}
               {v.memberGrade && (
                 <span className={cn('rounded-sm px-1 text-[12px] font-bold', v.memberGrade.graceUntil ? 'bg-ember-soft text-ember' : 'bg-yuzu-soft text-yuzu-deep')} data-testid="bill-member-grade">
                   {v.memberGrade.label}
@@ -505,8 +554,9 @@ export function CashierDeskBill({
             {open && stream.memberActs && <CashierMemberActs v={v} acts={stream.memberActs} />}
             {/* 会员条（I14 / I15）：可用储值（已扣到期赠金、加回押着的储值押金）、今日额度，滴卡就写明够不够这一单 */}
             {open && mateStream.mine && <MemberPayStrip d={mateStream.mine} due={stream.dueShown} onRecharge={stream.recharge} />}
-            <span className="num text-[12.5px] text-ink-3">
-              入场 {formatTime(v.checkedInAt)} · 在店 {stayText(v.checkedInAt, now)}
+            {/* 前台体验 11：不是今天入场的带月日；外出中的与左栏外出清单同一句（在店从入场算、外出也算） */}
+            <span className="num text-[12.5px] text-ink-3" data-testid="bill-stay">
+              {v.awayLock ? awayTimesOf({ ...v.awayLock, checkedInAt: v.checkedInAt }, now).stay : `入场 ${dayTime(v.checkedInAt, now)} · 在店 ${stayText(v.checkedInAt, now)}`}
             </span>
             {v.group && <GroupMark groupNo={v.group.groupNo} count={mates.filter((m) => !m.merged).length} />}
             {open && prepaidNote(v.deposits) && (
@@ -529,6 +579,8 @@ export function CashierDeskBill({
                 {v.awayLock.keepAt ? `，手牌放${v.awayLock.keepAt}` : ''} · 按 F2 解锁
               </span>
             )}
+            {/* 前台体验 11：外出从哪一刻起、已外出多久、提醒什么时候来，与左栏外出清单同一套说法 */}
+            {open && v.awayLock && <AwayTimesNote t={awayTimesOf({ ...v.awayLock, checkedInAt: v.checkedInAt }, now)} />}
             {/* 外出改版 AW12–AW16：外出满一张浴票没回来，人手三选一 */}
             {open && v.awayLock && awayTicketDue(v, now) && (
               <span className="rounded-sm bg-clay px-1.5 text-[12px] font-bold text-paper" data-testid="bill-away-ticket">
@@ -663,6 +715,12 @@ export function CashierDeskBill({
                     // 1206-06 / 07 / 08：现在按哪种票算、为什么（按实际定票种的）
                     <span className="block truncate text-[12px] text-pine" title={pickNote(v.ticket)!} data-testid="bill-ticket-pick">
                       {pickNote(v.ticket)}
+                    </span>
+                  )}
+                  {open && isKid(v.guest.category) && (
+                    // 前台体验 04：儿童现在按哪种票多少钱算，核实门店条件再调票（不自动免）
+                    <span className="block text-[12px] font-semibold text-yuzu-deep" data-testid="bill-kid-ticket">
+                      {kidTicketNote(pickedTicketName(v.ticket), v.ticket.amount - (v.ticket.discount?.discount ?? 0), '按 → 改票种')}
                     </span>
                   )}
                 </span>

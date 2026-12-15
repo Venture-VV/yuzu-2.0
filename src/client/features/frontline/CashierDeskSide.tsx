@@ -29,6 +29,7 @@ import type { CashierDeskAway } from './cashierDeskAway';
 import { AwaySideList, AwaySideToggle } from './CashierDeskAwayList';
 import type { TeamLeavePlan } from '@shared/group-reception';
 import { leaveCollectOf, leaveRoundOffText } from './cashierDeskTeamLeave';
+import { isKid, KidMark } from './cashierDeskKid';
 
 /** 一张在店手牌的风险：「挂账多」的门槛跟后台「客人规则」走（收银台抢救 2026-12-05，原来写死 ¥2,000）；取不到时按默认规则 */
 /** 团队套餐抵掉的门票（含并进门票的畅玩券，店主 2026-12-11 TD7、TD12）：没有为 0 */
@@ -200,6 +201,8 @@ export function CashierDeskTeam({
                         <span className="block truncate text-[12px] text-ink-3">
                           {m.merged && <span className="mr-1 rounded-sm bg-ember px-1 font-bold text-on-bright">加入本单</span>}
                           {m.master && <span className="mr-1 rounded-sm bg-pine-tint px-1 font-bold text-pine">主手牌</span>}
+                          {/* 前台体验 04：发卡台标了儿童的（手牌板上的客人类型） */}
+                          {isKid(inStore.find((t) => t.visit?.id === m.visitId)?.visit?.guestCategory) && <KidMark code={`team-${m.tagCode}`} className="mr-1" />}
                           {inStore.find((t) => t.visit?.id === m.visitId)?.visit?.awaySince && <span className="mr-1 rounded-sm bg-clay-soft px-1 font-bold text-clay">外出</span>}
                           {payByMap[m.visitId] && <span className="mr-1 rounded-sm bg-yuzu-soft px-1 font-bold text-yuzu-deep">由 {codeOf(payByMap[m.visitId]!)} 代付</span>}
                           {prepaidNote(deposits, m.visitId) && (

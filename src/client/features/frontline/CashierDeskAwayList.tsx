@@ -6,6 +6,8 @@
 //   · AW11 外出记录：按营业日查锁、解锁的时刻、外出多久、经办人、预付、怎么结束的，能导出；在中栏打开（只看记录时盖住明细，打开手牌就收起）。
 //   · 外出改版第三版 AW12–AW16：满一张浴票没回来的那一行写「外出满 24 小时 · 待处理」，下面三个按钮——锁单、结单（有结账权限的）、
 //     取消提醒（值班经理）；锁单、取消提醒都只管这一张浴票，下一张开始时照旧提醒。
+//   · 前台体验 11（店主 2026-12-15）：每行分开写外出从哪一刻起、已外出多久，入场时刻、在店多久（外出也算），再写提醒什么时候来；
+//     满一张浴票的那条改写「在店满 24 小时 · 外出未归 · 待处理」（从入场算，原来写「外出满 24 小时」，和上一行的外出时长对不上）。办理照旧。
 
 import { awayDepositMethodsText, awayLengthMinutes, awayLengthText, AWAY_HISTORY_END_LABELS, type AwayHistoryItem } from '@shared/away-lock';
 import { TAG_DEPOSIT_METHOD_LABELS } from '@shared/tag-deposit';
@@ -17,8 +19,7 @@ import { Money } from '../../components/Money';
 import { useBusinessToday } from '../../lib/revenue';
 import { useCan } from '../../lib/session';
 import { cn, downloadUrl, formatTime } from '../../lib/utils';
-import { stayText } from '../frontdesk/queries';
-import { awayRecordsTotals, awaySideRows, awayTicketDue, type CashierDeskAway } from './cashierDeskAway';
+import { awayRecordsTotals, awaySideRows, awayTicketDue, awayTimesOf, type CashierDeskAway } from './cashierDeskAway';
 
 /** 左栏「风险」旁的「外出 N」：有要处理的（到点、满一张浴票）标红 */
 export function AwaySideToggle({ away }: { away: CashierDeskAway }) {
@@ -40,6 +41,15 @@ export function AwaySideToggle({ away }: { away: CashierDeskAway }) {
       外出 <span className="num">{count}</span>
       {overdue > 0 && <span className="num"> · {overdue} 待处理</span>}
     </button>
+  );
+}
+
+/** 手牌详情抬头里的外出时长与提醒条件（前台体验 11）：与左栏外出清单每行同一套说法，自己占一行 */
+export function AwayTimesNote({ t }: { t: ReturnType<typeof awayTimesOf> }) {
+  return (
+    <span className="num basis-full text-[12px] text-ink-3" data-testid="bill-away-times">
+      {t.away} · {t.rule}
+    </span>
   );
 }
 
@@ -66,66 +76,77 @@ export function AwaySideList({ away, now }: { away: CashierDeskAway; now: number
         </p>
       ) : (
         <ul className="space-y-1">
-          {rows.map(({ item: r, alerts }) => (
-            <li
-              key={r.lockId}
-              className={cn('rounded-[10px] border px-3 py-2', alerts.length ? 'border-clay/40 bg-clay-soft/40' : 'border-line bg-paper-2')}
-              data-testid={`away-row-${r.tagCode}`}
-              data-alert={alerts.length ? 'true' : undefined}
-            >
-              <div className="flex items-center gap-2">
-                <button type="button" onClick={() => away.open(r.visitId)} className="flex min-w-0 flex-1 items-baseline gap-2 text-left" data-testid={`away-open-${r.tagCode}`}>
-                  <span className="num text-[16px] font-bold">{r.tagCode}</span>
-                  <span className="truncate text-[12.5px] text-ink-2">{r.guest}</span>
-                </button>
-                <Button size="sm" variant="secondary" onClick={() => void away.back(r)} data-testid={`away-back-${r.tagCode}`}>
-                  回来
-                </Button>
-              </div>
-              <p className="mt-0.5 text-[12px] text-ink-3">
-                外出 <span className="num">{stayText(r.lockedAt, now)}</span> · {r.lockUntil ? `锁到 ${formatTime(r.lockUntil)}` : '不限时'} · {r.keepAt ? `放${r.keepAt}` : '没写放哪'}
-              </p>
-              <p className="text-[12px] text-ink-3">
-                {r.deposit ? (
-                  <>
-                    预付 <Money cents={r.deposit.amount} className="font-semibold text-ink-2" /> {awayDepositMethodsText(r.deposit, TAG_DEPOSIT_METHOD_LABELS)}
-                  </>
-                ) : (
-                  '没收预付'
-                )}
-              </p>
-              {alerts.length > 0 && (
-                <span className="mt-1 flex flex-wrap gap-1" data-testid={`away-alert-${r.tagCode}`}>
-                  {alerts.map((a) => (
-                    <span key={a} className="rounded-sm bg-clay-soft px-1 text-[12px] font-bold text-clay">
-                      {a}
-                    </span>
-                  ))}
-                </span>
-              )}
-              {/* AW13–AW16：外出满一张浴票没回来，人手三选一（没权限的那几个不出，写明找谁） */}
-              {awayTicketDue(r, now) && (
-                <div className="mt-1.5 flex flex-wrap items-center gap-1" data-testid={`away-ticket-${r.tagCode}`}>
-                  {canSettle && (
-                    <>
-                      <Button size="sm" variant="secondary" onClick={() => void away.lockBill(r)} title="锁着不能再挂账，门票照常计时；这一张浴票算处理了" data-testid={`away-lockbill-${r.tagCode}`}>
-                        {r.billLockedAt ? '已锁单 · 确认' : '锁单'}
-                      </Button>
-                      <Button size="sm" variant="secondary" onClick={() => away.settle(r)} title="打开手牌直接进收款，预付抵扣、结完自动解锁" data-testid={`away-settle-${r.tagCode}`}>
-                        结单
-                      </Button>
-                    </>
-                  )}
-                  {canDismiss && (
-                    <Button size="sm" variant="ghost" onClick={() => away.dismissItem(r)} title="写原因、进日报；下一张浴票开始时照旧提醒" data-testid={`away-dismiss-${r.tagCode}`}>
-                      取消提醒
-                    </Button>
-                  )}
-                  {!canSettle && !canDismiss && <span className="text-[12px] text-ink-3">锁单、结单要结账权限，取消提醒找值班经理</span>}
+          {rows
+            .map(({ item: r, alerts }) => ({ r, alerts, t: awayTimesOf(r, now) }))
+            .map(({ r, alerts, t }) => (
+              <li
+                key={r.lockId}
+                className={cn('rounded-[10px] border px-3 py-2', alerts.length ? 'border-clay/40 bg-clay-soft/40' : 'border-line bg-paper-2')}
+                data-testid={`away-row-${r.tagCode}`}
+                data-alert={alerts.length ? 'true' : undefined}
+              >
+                <div className="flex items-center gap-2">
+                  <button type="button" onClick={() => away.open(r.visitId)} className="flex min-w-0 flex-1 items-baseline gap-2 text-left" data-testid={`away-open-${r.tagCode}`}>
+                    <span className="num text-[16px] font-bold">{r.tagCode}</span>
+                    <span className="truncate text-[12.5px] text-ink-2">{r.guest}</span>
+                  </button>
+                  <Button size="sm" variant="secondary" onClick={() => void away.back(r)} data-testid={`away-back-${r.tagCode}`}>
+                    回来
+                  </Button>
                 </div>
-              )}
-            </li>
-          ))}
+                <p className="num mt-0.5 text-[12px] text-ink-2" data-testid={`away-times-${r.tagCode}`}>
+                  {t.away}
+                </p>
+                <p className="num text-[12px] text-ink-3" data-testid={`away-stay-${r.tagCode}`}>
+                  {t.stay}
+                </p>
+                <p className="text-[12px] text-ink-3">
+                  {r.lockUntil ? `锁到 ${formatTime(r.lockUntil)}` : '不限时'} · {r.keepAt ? `放${r.keepAt}` : '没写放哪'}
+                </p>
+                <p className="text-[12px] text-ink-3">
+                  {r.deposit ? (
+                    <>
+                      预付 <Money cents={r.deposit.amount} className="font-semibold text-ink-2" /> {awayDepositMethodsText(r.deposit, TAG_DEPOSIT_METHOD_LABELS)}
+                    </>
+                  ) : (
+                    '没收预付'
+                  )}
+                </p>
+                {alerts.length > 0 && (
+                  <span className="mt-1 flex flex-wrap gap-1" data-testid={`away-alert-${r.tagCode}`}>
+                    {alerts.map((a) => (
+                      <span key={a} className="rounded-sm bg-clay-soft px-1 text-[12px] font-bold text-clay">
+                        {a}
+                      </span>
+                    ))}
+                  </span>
+                )}
+                <p className="num mt-0.5 text-[12px] text-ink-3" data-testid={`away-rule-${r.tagCode}`}>
+                  {t.rule}
+                </p>
+                {/* AW13–AW16：外出满一张浴票没回来，人手三选一（没权限的那几个不出，写明找谁） */}
+                {awayTicketDue(r, now) && (
+                  <div className="mt-1.5 flex flex-wrap items-center gap-1" data-testid={`away-ticket-${r.tagCode}`}>
+                    {canSettle && (
+                      <>
+                        <Button size="sm" variant="secondary" onClick={() => void away.lockBill(r)} title="锁着不能再挂账，门票照常计时；这一张浴票算处理了" data-testid={`away-lockbill-${r.tagCode}`}>
+                          {r.billLockedAt ? '已锁单 · 确认' : '锁单'}
+                        </Button>
+                        <Button size="sm" variant="secondary" onClick={() => away.settle(r)} title="打开手牌直接进收款，预付抵扣、结完自动解锁" data-testid={`away-settle-${r.tagCode}`}>
+                          结单
+                        </Button>
+                      </>
+                    )}
+                    {canDismiss && (
+                      <Button size="sm" variant="ghost" onClick={() => away.dismissItem(r)} title="写原因、进日报；下一张浴票开始时照旧提醒" data-testid={`away-dismiss-${r.tagCode}`}>
+                        取消提醒
+                      </Button>
+                    )}
+                    {!canSettle && !canDismiss && <span className="text-[12px] text-ink-3">锁单、结单要结账权限，取消提醒找值班经理</span>}
+                  </div>
+                )}
+              </li>
+            ))}
         </ul>
       )}
     </div>

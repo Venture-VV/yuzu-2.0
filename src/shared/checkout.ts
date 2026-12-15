@@ -655,6 +655,11 @@ export interface CheckoutDetail {
   refunds: RefundSummary[];
   /** 收银台改版 CX52：结账时多扫、自动原路退回的（分）；没有为空。8.4.44 以前的服务端不带 */
   overScanRefunds?: { method: 'wechat' | 'alipay'; amount: number; status: PayRefundStatus }[];
+  /**
+   * 这张单用押金、预付抵的那几笔收款（前台体验 06）：是哪张手牌先付的、哪一笔押金 / 预付、谁付的；
+   * 页面据此把「先付」和「这次收」分开写。没有为空；8.4.199 及以前的服务端不带
+   */
+  prepaid?: { paymentId: number; depositNo: string; kind: 'deposit' | 'current_bill_prepay' | 'group_master_prepay'; tagCode: string | null; payerNote: string }[];
 }
 
 export interface CheckoutSummary {
@@ -673,6 +678,65 @@ export interface CheckoutSummary {
   backfillSlipNo: string | null;
   /** 生效的退款单合计（v0.7.20）；没有退款为 0 */
   refundedAmount: number;
+  /**
+   * 历史账单的金额分列（前台体验 06，店主 2026-12-15：历史列表原来只写原合计，团队单看着像收了 ¥2,921.80）。
+   * 实付 = 客人付的（同 checkoutReceivedOf，押金、预付在这次抵的也算）；此前先付 = 其中用押金、预付抵的；
+   * 套餐抵扣、抹零 = 这张单记的团队套餐抵扣、自动抹零（反结账后撤下，为 0）。8.4.199 及以前的服务端不带这四项
+   */
+  receivedAmount?: number;
+  prepaidAmount?: number;
+  packageAmount?: number;
+  roundOffAmount?: number;
+}
+
+/** 一张结账单的金额分列：实付、此前先付、这次收、原合计、套餐抵扣、抹零、其他优惠（分） */
+export interface CheckoutMoneySplit {
+  /** 实付：客人付的，含此前先付 */
+  received: number;
+  /** 此前先付：押金、预付在这张单抵的 */
+  prepaid: number;
+  /** 这次收 = 实付 − 此前先付 */
+  now: number;
+  /** 原合计：结账合计，套餐抵扣、抹零、优惠都还没减 */
+  total: number;
+  packageOff: number;
+  roundOff: number;
+  /** 别的优惠（券、会员折扣、优惠 / 免单、单项打折、按摩礼遇）= 原合计 − 实付 − 套餐抵扣 − 抹零 */
+  otherOff: number;
+}
+
+/**
+ * 历史账单一行的金额分列。服务端没带实付（旧版）时按原合计算、不分列；套餐抵扣加抹零比「原合计 − 实付」还多的
+ * （不该有，读到了对不上的数）不硬拆，都并进其他优惠，主金额仍是实付
+ */
+export function checkoutMoneySplit(c: Pick<CheckoutSummary, 'totalAmount' | 'receivedAmount' | 'prepaidAmount' | 'packageAmount' | 'roundOffAmount'>): CheckoutMoneySplit {
+  const total = c.totalAmount;
+  const received = c.receivedAmount ?? total;
+  const prepaid = Math.min(Math.max(0, c.prepaidAmount ?? 0), received);
+  const off = Math.max(0, total - received);
+  const known = (c.packageAmount ?? 0) + (c.roundOffAmount ?? 0);
+  const fits = known <= off;
+  return {
+    received,
+    prepaid,
+    now: received - prepaid,
+    total,
+    packageOff: fits ? (c.packageAmount ?? 0) : 0,
+    roundOff: fits ? (c.roundOffAmount ?? 0) : 0,
+    otherOff: fits ? off - known : off,
+  };
+}
+
+/** 金额分列写成一行字：「原合计 ¥2,921.80 · 套餐抵扣 ¥1,497.00 · 抹零 ¥0.80」；没有优惠（原合计 = 实付）为空 */
+export function checkoutOffText(m: CheckoutMoneySplit): string {
+  if (m.total === m.received) return '';
+  const part = (label: string, cents: number) => (cents > 0 ? `${label} ${formatYuan(cents)}` : '');
+  return [`原合计 ${formatYuan(m.total)}`, part('套餐抵扣', m.packageOff), part('抹零', m.roundOff), part('其他优惠', m.otherOff)].filter(Boolean).join(' · ');
+}
+
+/** 先付与这次收写成一行字：「此前先付 ¥74.00 + 这次收 ¥1,350.00」；没有先付为空 */
+export function checkoutPrepaidText(m: CheckoutMoneySplit): string {
+  return m.prepaid > 0 ? `此前先付 ${formatYuan(m.prepaid)} + 这次收 ${formatYuan(m.now)}` : '';
 }
 
 // ───────────── 交班（店主 #11） ─────────────
@@ -927,14 +991,15 @@ export interface DashboardData {
 /**
  * 8.2.27 结账记录搜索：牌号（含部分，全角也认）、单号后几位、金额（元，「499」「499.00」）、经办人、桌号；空的全列
  */
-export function checkoutMatches(c: { checkoutNo: string; tagCodes?: string[]; tableNames?: string[]; totalAmount: number; operatorName: string }, q: string): boolean {
+export function checkoutMatches(c: { checkoutNo: string; tagCodes?: string[]; tableNames?: string[]; totalAmount: number; receivedAmount?: number; operatorName: string }, q: string): boolean {
   const t = normalizeTagCode(q);
   if (!t) return true;
   const cents = parseYuan(t);
   return (
     (c.tagCodes ?? []).some((code) => code.includes(t)) ||
     c.checkoutNo.toUpperCase().endsWith(t) ||
-    (cents !== null && c.totalAmount === cents) ||
+    // 金额按原合计或实付都认（前台体验 06：列表主金额改成实付以后，照着实付搜也要搜得到）
+    (cents !== null && (c.totalAmount === cents || c.receivedAmount === cents)) ||
     c.operatorName.includes(q.trim()) ||
     (c.tableNames ?? []).some((n) => n.toUpperCase().includes(t))
   );
