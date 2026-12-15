@@ -20,11 +20,12 @@ let tagNo = 0;
 const station: Record<string, number> = {};
 const dish: Record<string, number> = {};
 
-/** 现在往后挪 delta 分钟（一天里的第几分钟，绕回零点） */
-const at = (delta: number) => (((minuteOfDay(new Date(), ctx.config.timezone) + delta) % 1440) + 1440) % 1440;
-/** 包住现在的一段、不包住现在的一段 */
-const nowWindow = () => ({ start: at(-60), end: at(60) });
-const laterWindow = () => ({ start: at(120), end: at(240) });
+/** 两端以同一刻为准，跨零点时绕回当天的分钟数。 */
+function supplyWindow(startOffset: number, endOffset: number) {
+  const minute = minuteOfDay(new Date(), ctx.config.timezone);
+  return { start: (minute + startOffset + 1440) % 1440, end: (minute + endOffset + 1440) % 1440 };
+}
+const laterWindow = () => supplyWindow(120, 240);
 
 const create = (body: Record<string, unknown>) => api(ctx.app, ctx.owner, 'POST', '/api/dining/dishes', { clientKey: randomUUID(), ...body });
 const menu = async () => (await api(ctx.app, ctx.clerk, 'GET', '/api/dining/menu')).body as DiningMenu;
@@ -163,17 +164,18 @@ test('不在供应时间里的水吧饮品', async ({ step }) => {
 });
 
 test('在供应时间里的水吧饮品', async ({ step }) => {
+  // 菜单和编辑页都要回读刚才提交的时段。中间跨到下一分钟，时段也不应该跟着变。
+  const water = supplyWindow(-60, 60);
   await step('照常点；菜单写着几点供应、不灰', async () => {
-    const w = nowWindow();
-    expect((await rules({ barHours: { water: w, fruit: null } })).status).toBe(200);
-    expect((await menu()).dishes.find((d) => d.id === dish['柠檬茶'])).toMatchObject({ saleWindows: [w], offSale: false });
+    expect((await rules({ barHours: { water, fruit: null } })).status).toBe(200);
+    expect((await menu()).dishes.find((d) => d.id === dish['柠檬茶'])).toMatchObject({ saleWindows: [water], offSale: false });
     const v = await enter();
     const r = await order(v, [{ itemId: dish['柠檬茶']!, quantity: 2 }], 3600);
     expect(r.status, JSON.stringify(r.body)).toBe(200);
   });
   await step('菜品编辑框拿得到供应时间', async () => {
     const board = (await api<DishesBoard>(ctx.app, ctx.owner, 'GET', '/api/dining/dishes')).body;
-    expect(board.barHours?.water).toEqual(nowWindow());
+    expect(board.barHours?.water).toEqual(water);
     expect(board.barHours?.fruit).toBeNull();
   });
 });
