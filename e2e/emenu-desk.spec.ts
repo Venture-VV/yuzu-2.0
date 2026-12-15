@@ -48,7 +48,6 @@ function syntheticMenu(): EmenuMenu {
       optionsEn: {},
       motion: false,
       requirePin: false,
-      tableDesk: true,
       textSize: 'design',
       periods: [...DEFAULT_EMENU_PERIODS],
       coverUrl: null,

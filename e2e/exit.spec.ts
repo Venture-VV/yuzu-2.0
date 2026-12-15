@@ -52,8 +52,8 @@ test.describe('8.1.15 平板电子菜单与工作台的退出', () => {
     // 这一条走「不要点单密码」的一套（8.0.15 起的默认）；开着密码的那一套在下一条
     const pinBefore = await setRequirePin(page, false);
     await page.goto('/emenu');
-    // 起始页、「平板点餐没有开启」「菜单取不回来」这几屏都有这个键
-    const key = page.getByTestId('emenu-leave-key');
+    // 「平板点餐没有开启」「菜单取不回来」这几屏左下角有这个键；开着的平板打开是锁着的选桌页，上面是「退出平板点餐」（电子菜单第 E4 批）
+    const key = page.getByTestId('emenu-leave-key').or(page.getByTestId('emenu-desk-exit'));
     await expect(key).toBeVisible({ timeout: 30_000 });
     await expect(key).toContainText('退出');
     await key.click();
@@ -94,7 +94,7 @@ test.describe('8.1.15 平板电子菜单与工作台的退出', () => {
     await login(page, 'linlan');
     const pinBefore = await setRequirePin(page, true);
     await page.goto('/emenu');
-    const key = page.getByTestId('emenu-leave-key');
+    const key = page.getByTestId('emenu-leave-key').or(page.getByTestId('emenu-desk-exit'));
     await expect(key).toBeVisible({ timeout: 30_000 });
     await key.click();
     const home = page.getByTestId('emenu-leave').getByTestId('emenu-leave-home');

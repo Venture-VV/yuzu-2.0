@@ -171,12 +171,14 @@ test('离线补单被拒后，隔离待确认门店，回原店按原编号查�
       const scope = await request<Scope>(context.request, 'post', '/api/auth/store', { storeId });
       expect(scope.store.id).toBe(storeId);
     };
-    const warning = pad.getByTestId('emenu-queue-bar');
+    // 断网、补发没成、待确认的那一条：平板打开是选桌页（电子菜单第 E4 批），写在选桌页顶上，能处理的点开
+    const warning = pad.getByTestId('emenu-desk-notice');
     const pending = pad.getByTestId('emenu-pending');
     const reloadAt = async (storeId: number) => {
       await switchPad(storeId);
       await pad.reload();
-      await expect(pad.getByTestId('emenu-start')).toBeVisible();
+      // 平板打开是锁着的选桌页（电子菜单第 E4 批）
+      await expect(pad.getByTestId('emenu-desk-locked')).toBeVisible();
       expect((await request<Scope>(context.request, 'get', '/api/auth/me')).store.id).toBe(storeId);
     };
     await reloadAt(home);
@@ -185,6 +187,8 @@ test('离线补单被拒后，隔离待确认门店，回原店按原编号查�
     offline = true;
     await pad.evaluate(() => window.dispatchEvent(new Event('offline')));
     await expect(warning).toContainText('断网了');
+    // 断网解不了锁：锁着的选桌页上点「断网点餐」，欢迎页只填桌号（ZB21）
+    await pad.getByTestId('emenu-desk-offline').click();
     await pad.getByTestId('emenu-start').click();
     await expect(pad.getByTestId('emenu-field-tag')).toBeDisabled();
     await pad.getByTestId('emenu-field-table').click();
@@ -201,7 +205,7 @@ test('离线补单被拒后，隔离待确认门店，回原店按原编号查�
     await pad.getByTestId('emenu-submit').click();
     await pad.getByTestId('emenu-confirm-go').click();
     await expect(pad.getByTestId('emenu-queued')).toBeVisible();
-    await expect(pad.getByTestId('emenu-start')).toBeVisible();
+    await expect(pad.getByTestId('emenu-desk-locked')).toBeVisible();
     const queued = await pad.evaluate(() => {
       return JSON.parse(localStorage.getItem('yuzu.emenu.queue.v1') ?? '[]') as {
         key: string;

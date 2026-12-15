@@ -468,7 +468,6 @@ export async function emenuMenu(db: Db, deps: Deps, view?: EmenuMenuView, actor?
       optionsEn: rules.optionsEn,
       motion: rules.motion,
       requirePin: rules.requirePin,
-      tableDesk: rules.tableDesk,
       textSize: rules.textSize,
       periods: rules.periods,
       coverUrl: emenuImageUrl(rules.coverImageId),
@@ -713,7 +712,7 @@ export async function placeEmenuOrder(deps: Deps, raw: unknown, device: Actor, s
     assertOpen(visit);
     const [tag] = await tx<{ code: string }[]>`SELECT code FROM hand_tags WHERE id = ${visit.tagId}`;
     if (normalizeTagCode(tag!.code) !== tagCode) {
-      throw conflict('TAG_CHANGED', `这位客人现在用的是手牌 ${tag!.code}，不是 ${tagCode}，请回到起始页重新输入手牌`);
+      throw conflict('TAG_CHANGED', `这位客人现在用的是手牌 ${tag!.code}，不是 ${tagCode}，请服务员回选桌页重新点这张桌`);
     }
     const tableName = await resolveTable(tx, input.tableName);
     // 平板手牌开台的桌（第 E3 批）：这张桌开着的手牌开台连的不是这张牌（选桌页刚换了手牌）的不收，免得菜记到换下来的那张牌上
@@ -729,7 +728,7 @@ export async function placeEmenuOrder(deps: Deps, raw: unknown, device: Actor, s
       // 菜品 SKU 表第 2 批（SM28，docs/DISH_SKU_MATRIX.md 第 4.3 节）：按菜勾的出餐位置核对。自助位置的桌只填桌号点、勾了的免费；
       // 刷手牌在自助桌上点会照价记到手牌上，与「勾了就免费」对不上，不收（要收钱的酒水、饮品到吧台刷手牌买，SM4）
       if (zone?.buffet) {
-        throw unprocessable('BUFFET_TAG_ORDER', `「${tableName}」在自助位置，请回到起始页只填桌号点（要收钱的酒水、饮品请到吧台刷手牌买）`);
+        throw unprocessable('BUFFET_TAG_ORDER', `「${tableName}」在自助位置，手牌那一格不用填：清空手牌再下单（要收钱的酒水、饮品请到吧台刷手牌买）`);
       }
       await assertDishLocations(
         tx,

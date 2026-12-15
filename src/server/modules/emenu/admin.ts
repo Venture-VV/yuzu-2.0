@@ -247,7 +247,6 @@ const RulesInput = z.object({
   optionsEn: z.record(z.string().max(EMENU_MAX_OPTION_LENGTH), z.string().trim().max(EMENU_MAX_OPTION_EN, `选项的英文最多 ${EMENU_MAX_OPTION_EN} 个字符`)),
   motion: z.boolean(),
   requirePin: z.boolean(),
-  tableDesk: z.boolean(),
   textSize: z.enum(['large', 'design'], '请选择平板上的字用哪一档'),
   // 早中晚三个时段（8.1.5，PP1）：按早、中、晚排，开始时间早 < 午 < 晚（首尾相接、盖满一天）
   periods: z
