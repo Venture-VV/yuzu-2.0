@@ -23,6 +23,12 @@ export const DISH_SHEET_MEALS: readonly { key: MealPeriodKey; label: string }[] 
 ];
 /** 出餐位置的最后一列：房态中心的房间（康美房、休息房、客房）里点（SM4） */
 export const DISH_SHEET_ROOMS = '其他包房';
+
+/** 新菜的价目分类按出品口给（SM12：券的适用范围、部门营业额按它；菜品管理不显示这一格） */
+export const NEW_DISH_CATEGORY: Record<DiningOutlet, string> = { restaurant: '餐饮', water: '水吧', fruit: '果吧' };
+
+/** 点单分类（表里的「分类」）不许带的字：空格、冒号 */
+export const DISH_GROUP_BAD = /[:：\s]/;
 /** 厨房档口三列：档口1 是主档口，档口2、档口3 是同时出单档口 */
 export const DISH_SHEET_STATIONS = ['档口1', '档口2', '档口3'] as const;
 
@@ -47,6 +53,14 @@ export function parseSheetPriceCell(raw: string): number | null {
 export const MAX_DISH_SHEET_PRICE = 1_000_000;
 export const priceCellText = (cents: number | null): string => (cents === null ? '' : (cents / 100).toFixed(2).replace(/\.?0+$/, ''));
 
+/** 水吧饮品的两列（表的最后，只填水吧的饮品；docs/WATER_DRINKS.md） */
+export const DISH_SHEET_WATER = [
+  { key: 'temp', head: '温度' },
+  { key: 'sugar', head: '糖度' },
+] as const;
+/** 只导出水吧饮品的那一份表的文件名 */
+export const DISH_SHEET_WATER_FILE = '水吧饮品表.xlsx';
+
 /** 表里一行（整理过的样子；上传核对、留底、退回都用它）。售价单位分 */
 export interface DishSheetRow {
   /** 表里第几行（从 1 起，照 Excel 的行号；留底的、退回的没有意义） */
@@ -68,7 +82,13 @@ export interface DishSheetRow {
   coStations: { name: string; task: string }[];
   /** 售价（分）；null = 待定价 */
   price: number | null;
-  /** 只在留底里有：几档价原样（分），退回时照它改回去（表里只有一个售价，SM11） */
+  /**
+   * 水吧饮品的温度、糖度（店主 2026-12-15，docs/WATER_DRINKS.md）：一格的标准写法「正常冰/少冰/去冰」，空 = 这杯不设；
+   * 没有这一项（undefined）= 表里没有这一列（以前导出的表、以前的留底）或不是水吧的菜：不改
+   */
+  temp?: string;
+  sugar?: string;
+  /** 只在升级 918 以前的留底里有：那时的几档价（分）。退回时并成一个售价（有标准价留标准价，没有的留最便宜的一档，SM11）；新的留底不再写 */
   tierPrices?: TierPrice[];
 }
 

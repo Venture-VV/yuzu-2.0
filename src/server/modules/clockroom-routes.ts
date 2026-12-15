@@ -3,6 +3,8 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { ISO_DATE } from '@shared/business-date';
+import type { ClockroomBoard } from '@shared/clockroom';
+import { can } from '@shared/permissions';
 import { guard, guardAny } from '../auth/guard';
 import { arriveSession } from './clockroom-arrive';
 import type { Deps } from '../lib/context';
@@ -16,30 +18,38 @@ import { moveBefore, undoQueueMove } from './clockroom-queue';
 import { parseRollMode, shiftRoll, shiftRollView, signInAll } from './clockroom-roll';
 import { clockEvents } from './clockroom-events';
 import { changeSessionItem } from './clockroom-change';
+import { extensionLine } from './clockroom-extend';
 import { setLeaveDays } from './technician-leave-return';
 import { settleQuietly } from './room-waits';
-import {
-  assignLine,
-  changeState,
-  clockroomBoard,
-  clockSpaces,
-  DispatchInput,
-  ExtendInput,
-  extensionLine,
-  finishSession,
-  setSessionSpace,
-  startSession,
-  transferSession,
-  voidSession,
-} from './clockroom';
+import { assignLine, changeState, clockroomBoard, clockSpaces, DispatchInput, ExtendInput, finishSession, setSessionSpace, startSession, transferSession, voidSession } from './clockroom';
+
+/**
+ * 只为「项目安排」出单来看钟房的（康美部，店主 2026-12-15「只开项目安排」）：只留排技师要的——技师名册、状态与排位、技师与钟房的规则；
+ * 钟单（客人手牌、房间、项目、金额）、待派、叫号、今天的钟数都不给，技师的备注、停牌与暂离的原因也不给
+ */
+export function arrangeClockBoard(b: ClockroomBoard): ClockroomBoard {
+  return {
+    ...b,
+    technicians: b.technicians.map((t) => ({ ...t, note: '', suspendedReason: t.suspendedReason === null ? null : '', away: t.away ? { ...t.away, reason: '' } : null })),
+    sessions: [],
+    pending: [],
+    today: { clocks: 0, designated: 0, rotation: 0, call: 0 },
+    calls: [],
+    announcer: null,
+  };
+}
 
 export function registerClockroomRoutes(app: FastifyInstance, deps: Deps) {
   const { sql } = deps;
   // 派钟、加钟要挂账：与前台挂账同一个入口（价格、技师、幂等的核对都在那里）
   const post = async () => (await loadBills()).postCharges;
 
-  // 看板：钟房与排位播报（回测整改 P03）共用同一份排位数据，只有排位播报的岗位也能看
-  app.get('/api/clockroom', { preHandler: guardAny('technician.dispatch', 'technician.announce') }, async () => clockroomBoard(sql, deps));
+  // 看板：钟房与排位播报（回测整改 P03）共用同一份排位数据，只有排位播报的岗位也能看；
+  // 「项目安排」（店主 2026-12-15）要挑技师：只有这一项的（康美部）给精简的（arrangeClockBoard）
+  app.get('/api/clockroom', { preHandler: guardAny('technician.dispatch', 'technician.announce', 'room.arrange') }, async (req) => {
+    const b = await clockroomBoard(sql, deps);
+    return can(req.actor, 'technician.dispatch') || can(req.actor, 'technician.announce') ? b : arrangeClockBoard(b);
+  });
 
   app.get('/api/clockroom/events', { preHandler: guard('technician.dispatch') }, async (req) => {
     const { date } = parse(z.object({ date: z.string().regex(ISO_DATE, '日期格式应为 YYYY-MM-DD').optional() }), req.query ?? {});
@@ -87,7 +97,13 @@ export function registerClockroomRoutes(app: FastifyInstance, deps: Deps) {
     const { PostInput, postChargesTx } = await loadBills();
     // 操作编号的摘要按提交上来的（钟单、钟数、合计）算，不按查出来的明细算：价格档在两次提交之间变了（PC28，标准档换成专业档）
     // 原样重提照样认得出是同一笔（与房态中心续钟同一个做法）
-    const requestHash = hashRequest({ op: 'session_extend', sessionId: id, quantity: e.quantity, expectedTotal: e.expectedTotal });
+    const requestHash = hashRequest({
+      op: 'session_extend',
+      sessionId: id,
+      quantity: e.quantity,
+      ...(e.extendMode ? { extendMode: e.extendMode } : {}),
+      expectedTotal: e.expectedTotal,
+    });
     // 升级前发出、没收到结果的原请求，编号记的是按当时明细算的摘要：对得上就原样当重提
     const [had] = await sql<{ opType: string; requestHash: string }[]>`SELECT op_type, request_hash FROM idempotency_keys WHERE key = ${e.clientKey}`;
     if (had && had.opType === 'bill_post' && had.requestHash !== requestHash) {
@@ -104,7 +120,7 @@ export function registerClockroomRoutes(app: FastifyInstance, deps: Deps) {
         tx,
         deps,
         x.visitId,
-        parse(PostInput, { clientKey: e.clientKey, lines: [x.line], expectedTotal: e.expectedTotal }),
+        parse(PostInput, { clientKey: e.clientKey, lines: [{ ...x.line, ...(e.extendMode ? { extendMode: e.extendMode } : {}) }], expectedTotal: e.expectedTotal }),
         { key: e.clientKey, requestHash, backfill: null },
         ctxOf(req),
         {

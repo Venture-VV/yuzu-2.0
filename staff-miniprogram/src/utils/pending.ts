@@ -52,7 +52,9 @@ export type PendingKind =
   | 'tech_dispute_submit'
   | 'tech_rebind_submit'
   | 'tech_rebind_withdraw'
-  | 'tech_rebind_decide';
+  | 'tech_rebind_decide'
+  // 差评公示（1.19.0）：部门负责人回复整改（ref 写差评编号；服务端按 cs_review_events.client_key 幂等去重）
+  | 'cs_review_reply';
 
 export interface PendingOp {
   /** 谁发的（按人分开存） */
@@ -157,6 +159,7 @@ const GATE_CODES = [
   'DEVICE_UNBOUND',
   'DEVICE_MISMATCH',
   'TECH_MOBILE_CLOSED',
+  'CS_REVIEWS_CLOSED',
 ];
 
 export type SendOutcome<T> =

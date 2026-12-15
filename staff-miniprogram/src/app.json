@@ -44,6 +44,8 @@
     "pages/patrol-hub/index",
     "pages/tech-mobile/index",
     "pages/tech-mobile-rebind/index",
+    "pages/cs-board/index",
+    "pages/cs-review/index",
     "pages/daily-sensitive/index",
     "pages/colleague/index",
     "pages/profile/index",

@@ -43,6 +43,9 @@ export interface TableSession {
   guests: number;
   /** 只填桌号的：下单前核对桌号时门店系统答的时刻（checkedAt），下单时带回 seenAt（#332）；断网的、带手牌的没有 */
   seenAt?: string;
+  /** 平板开台（第 E3 批）：服务员这一餐选的菜单、交给客人的那一刻（下单时带回，到了下一餐照旧点完这一单） */
+  menuId?: number;
+  menuSince?: string;
 }
 
 interface SavedState {
@@ -91,6 +94,52 @@ export function saveState(state: Omit<SavedState, 'touchedAt'> | null) {
 }
 
 export const lastTable = () => read<string>(TABLE_KEY) ?? '';
+
+/**
+ * 平板开台、选桌页清台的「结果待确认」（第 E3 批第三步，#634 审查 P1）：发之前先把操作编号与原请求存在平板上、读回核对，
+ * 存不了就不发；没回话再试用存着的这一份原样重提（不按改过的表单重拼）。10 分钟以上的不再拿来重提（桌上可能已经换了一拨客人）
+ */
+export interface DeskOp {
+  key: string;
+  tableId: number;
+  body: Record<string, unknown>;
+  at: number;
+}
+const OPEN_OP_KEY = 'yuzu.emenu.open.v1';
+const CLEAR_OP_KEY = 'yuzu.emenu.clear.v1';
+const EDIT_OP_KEY = 'yuzu.emenu.edit.v1';
+export type DeskOpKind = 'open' | 'clear' | 'edit';
+const DESK_OP_MS = 10 * 60_000;
+const opKeyOf = (kind: DeskOpKind) => (kind === 'open' ? OPEN_OP_KEY : kind === 'clear' ? CLEAR_OP_KEY : EDIT_OP_KEY);
+export function loadDeskOp(kind: DeskOpKind, tableId: number): DeskOp | null {
+  const op = read<DeskOp>(opKeyOf(kind));
+  if (!op || op.tableId !== tableId || typeof op.key !== 'string' || Date.now() - (op.at ?? 0) > DESK_OP_MS) return null;
+  return op;
+}
+/** 存好并读回核对；存不了返回 false（调用方就不发） */
+export function saveDeskOp(kind: DeskOpKind, op: DeskOp): boolean {
+  write(opKeyOf(kind), op);
+  const back = read<DeskOp>(opKeyOf(kind));
+  return !!back && back.key === op.key && JSON.stringify(back.body) === JSON.stringify(op.body);
+}
+/** 不管哪张桌：还有一份没确认结果的（换别的内容之前先把它原样重提、确认掉，#643 审查 P1） */
+export function loadAnyDeskOp(kind: DeskOpKind): DeskOp | null {
+  const op = read<DeskOp>(opKeyOf(kind));
+  if (!op || typeof op.key !== 'string' || typeof op.tableId !== 'number' || Date.now() - (op.at ?? 0) > DESK_OP_MS) return null;
+  return op;
+}
+export const dropDeskOp = (kind: DeskOpKind) => void write(opKeyOf(kind), null);
+
+/** 平板开台（第 E3 批）：这台平板这一餐选的菜单、选桌页上次点的分区 */
+export interface DeskState {
+  menuId: number | null;
+  menuName: string;
+  meal: string | null;
+  group: string;
+}
+const DESK_KEY = 'yuzu.emenu.desk.v1';
+export const loadDesk = (): DeskState => ({ menuId: null, menuName: '', meal: null, group: '', ...read<Partial<DeskState>>(DESK_KEY) });
+export const saveDesk = (patch: Partial<DeskState>) => void write(DESK_KEY, { ...loadDesk(), ...patch });
 export const rememberTable = (name: string) => void write(TABLE_KEY, name);
 
 // ───────────────────────── 结果待确认 ─────────────────────────

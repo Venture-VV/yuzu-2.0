@@ -1,4 +1,4 @@
-// 价目表用例共用的合成表格（照《价目表 1119》的六张表版式与合并格；不放门店的原表）：
+// 价目表用例共用的合成表格（照《价目表 1119》的版式与合并格；不放门店的原表）：
 // tests/price-catalog.test.ts 与 tests/price-catalog-sheets.test.ts 共用。
 
 import { buildWorkbook, type WbSheet } from '../src/server/lib/xlsx';
@@ -6,7 +6,10 @@ import { buildWorkbook, type WbSheet } from '../src/server/lib/xlsx';
 export type Row = (string | number | null)[];
 export const priceSheet = (name: string, rows: Row[], merges: string[] = []): WbSheet => ({ name, widths: [10], rows: rows.map((cells) => ({ cells })), merges });
 
-/** 照《价目表 1119》的六张表：门店 9 + 服务费、娱乐 8、房间 9、零点（四个餐段各几道）、按摩（9 个板块各一项以上） */
+/**
+ * 照《价目表 1119》的版式：门店 9 + 服务费、娱乐 8、房间 9、按摩（9 个板块各一项以上），外加不读的「储值政策」。
+ * 零点菜品那张 3c 起不在价目表里（菜在菜品管理导《菜品SKU》表）；over 里给了默认没有的表（如 OLD_DISH_SHEET）就加在后面
+ */
 export function priceWorkbook(over: Partial<Record<string, WbSheet>> = {}): string {
   const sheets: WbSheet[] = [
     priceSheet(
@@ -65,26 +68,6 @@ export function priceWorkbook(over: Partial<Record<string, WbSheet>> = {}): stri
       ['A9:A12', 'B9:B12', 'F9:F12'],
     ),
     priceSheet(
-      '零点菜品价格',
-      [
-        ['2楼餐厅零点菜品'],
-        ['序号', '菜品分类', '菜品名称', '售价', '单位', '成本', '成本率', '标签'],
-        [1, '中餐零点', '蚝皇扣鲍鱼', null, '位'],
-        [2, null, '沙姜炒鸡', null, '份'],
-        ['早餐自助零点菜品'],
-        ['序号', '菜品分类', '菜品名称', '售价', '单位'],
-        [1, '生滚粥', '生滚牛肉粥', 38, '份'],
-        [2, null, '皮蛋瘦肉粥', 38, '份'],
-        ['午餐自助零点菜品'],
-        ['序号', '菜品分类', '菜品名称', '售价', '单位'],
-        [1, '中式零点', '玻璃脆皮妙龄乳鸽', 168, '位'],
-        ['晚餐自助零点菜品'],
-        ['序号', '菜品分类', '菜品名称', '售价', '单位'],
-        [1, '中式零点', '蚝皇扣鲍鱼', 238, '份'],
-      ],
-      ['A1:H1', 'B3:B4', 'A5:H5', 'A9:H9', 'A12:H12'],
-    ),
-    priceSheet(
       '按摩及助浴价格',
       [
         ['板块分类', '编号', '项目名称', '类型', '时长', '专业价', '资深价', '核心针对人群', '服务操作内容', '项目亮点', '核心定位', '思路'],
@@ -103,5 +86,28 @@ export function priceWorkbook(over: Partial<Record<string, WbSheet>> = {}): stri
     ),
     priceSheet('储值政策', [['储值政策'], ['同步大客部门  建议两店通用']]),
   ].map((s) => over[s.name] ?? s);
+  for (const [name, extra] of Object.entries(over)) if (extra && !sheets.some((s) => s.name === name)) sheets.push(extra);
   return buildWorkbook(sheets).toString('base64');
 }
+
+/** 以前的「零点菜品价格」表（菜品 SKU 表第 3 批 3c 起价目表不再读它，只提示去菜品管理）：旧文件的用例用 */
+export const OLD_DISH_SHEET: WbSheet = priceSheet(
+  '零点菜品价格',
+  [
+    ['2楼餐厅零点菜品'],
+    ['序号', '菜品分类', '菜品名称', '售价', '单位', '成本', '成本率', '标签'],
+    [1, '中餐零点', '蚝皇扣鲍鱼', null, '位'],
+    [2, null, '沙姜炒鸡', null, '份'],
+    ['早餐自助零点菜品'],
+    ['序号', '菜品分类', '菜品名称', '售价', '单位'],
+    [1, '生滚粥', '生滚牛肉粥', 38, '份'],
+    [2, null, '皮蛋瘦肉粥', 38, '份'],
+    ['午餐自助零点菜品'],
+    ['序号', '菜品分类', '菜品名称', '售价', '单位'],
+    [1, '中式零点', '玻璃脆皮妙龄乳鸽', 168, '位'],
+    ['晚餐自助零点菜品'],
+    ['序号', '菜品分类', '菜品名称', '售价', '单位'],
+    [1, '中式零点', '蚝皇扣鲍鱼', 238, '份'],
+  ],
+  ['A1:H1', 'B3:B4', 'A5:H5', 'A9:H9', 'A12:H12'],
+);

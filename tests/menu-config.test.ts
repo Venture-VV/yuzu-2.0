@@ -104,21 +104,20 @@ test('只有「餐饮设置」', async ({ step }) => {
     expect(st.status, JSON.stringify(st.body)).toBe(200);
     const id = st.body.stations.find((s) => s.name === '配置热菜')!.id;
     expect((await api(ctx.app, lead, 'PUT', `/api/admin/dining/stations/${id}`, { name: '配置热菜', active: false })).status).toBe(200);
-    expect((await api(ctx.app, lead, 'GET', '/api/admin/dining/group-stations')).status).toBe(200);
+    // 「分组默认档口」菜品 SKU 表第 3 批删掉了（档口按菜品表每道菜勾的出，SM8）
+    expect((await api(ctx.app, lead, 'GET', '/api/admin/dining/group-stations')).status).toBe(404);
     expect((await api(ctx.app, lead, 'GET', '/api/admin/dining/trays')).status).toBe(200);
     expect((await api(ctx.app, lead, 'GET', '/api/admin/dining/prep-items')).status).toBe(200);
     // 桌台、房型有低消与服务费：照旧要「管理价目」
     expect((await api(ctx.app, lead, 'POST', '/api/admin/dining/tables', { name: 'P1', area: '散桌', seats: 4 })).status).toBe(403);
     expect((await api(ctx.app, lead, 'POST', '/api/admin/dining/room-types', { name: '大包', minSpend: 100000 })).status).toBe(403);
-    // 逐道菜改档口与点单分类的接口照旧要「管理价目」（页面上的那张卡去掉了）
-    expect((await api(ctx.app, lead, 'PUT', '/api/admin/dining/items', { items: [] })).status).toBe(403);
     expect((await api(ctx.app, lead, 'GET', '/api/admin/emenu')).status).toBe(403);
     expect((await api(ctx.app, lead, 'POST', '/api/items', { name: '越权项目', category: '其他', price: 100 })).status).toBe(403);
   });
 
   // 审查 #363 第 1 轮 P1：房态点单卡在这一页上，读接口原来没放行「餐饮设置」，打开页面就报「取不回来」。
   // 不逐个手写：从「餐饮」后台页和它引的卡片源码里扫出全部读接口，只开了「餐饮设置」的人逐个读得到；这一页以后加卡、读接口忘了放行，这里就红
-  await step('「餐饮设置」页上每张卡读得到（从源码扫出读接口逐个核对）；房态点单只读、改不了', async () => {
+  await step('「餐饮设置」页上每张卡读得到（从源码扫出读接口逐个核对）；房态点单的设置没有了', async () => {
     const dir = 'src/client/features/admin/';
     const page = readFileSync(`${dir}DiningSection.tsx`, 'utf8');
     const files = ['DiningSection', ...[...page.matchAll(/from '\.\/([A-Za-z]+)'/g)].map((m) => m[1]!)].filter((f) => existsSync(`${dir}${f}.tsx`));
@@ -126,15 +125,15 @@ test('只有「餐饮设置」', async ({ step }) => {
     for (const f of files) for (const m of readFileSync(`${dir}${f}.tsx`, 'utf8').matchAll(/api\.get(?:<[^>]*>)?\(\s*(['`])(\/api\/[^'`?$]*)\1/g)) reads.add(m[2]!);
     // 「桌台」页签只给「管理价目」（桌台、房型带低消与服务费），只开了「餐饮设置」的人看不到这个页签
     const tablesOnly = ['/api/admin/dining/tables'];
-    // 菜品 SKU 表第 2 批（SM28）：「房态点单能点的分类」卡片从这一页删掉了（看菜品表「其他包房」那一列），接口只留给还没换算的门店
+    // 菜品 SKU 表第 2 批（SM28）：「房态点单能点的分类」卡片从这一页删掉了（看菜品表「其他包房」那一列），第 3 批连接口一起删了
     expect([...reads].sort()).toEqual(expect.arrayContaining(['/api/admin/dining', '/api/admin/dining/tablet', ...tablesOnly]));
     expect(reads.has('/api/admin/room-order-config')).toBe(false);
     for (const url of reads) {
       const r = await api(ctx.app, lead, 'GET', url);
       expect(r.status, `${url} ${JSON.stringify(r.body)}`).toBe(tablesOnly.includes(url) ? 403 : 200);
     }
-    const cur = (await api<{ outlets: unknown }>(ctx.app, ctx.owner, 'GET', '/api/admin/room-order-config')).body;
-    expect((await api(ctx.app, lead, 'PUT', '/api/admin/room-order-config', { outlets: cur.outlets })).status).toBe(403);
+    expect((await api(ctx.app, ctx.owner, 'GET', '/api/admin/room-order-config')).status).toBe(404);
+    expect((await api(ctx.app, lead, 'PUT', '/api/admin/room-order-config', { outlets: { water: { categories: null }, fruit: { categories: null } } })).status).toBe(404);
   });
   await step('平板点餐：只收经营项，别的项不动；和电子菜单同一个版本，晚保存的被拒绝', async () => {
     const tab = await api<DiningTabletAdmin>(ctx.app, lead, 'GET', '/api/admin/dining/tablet');
@@ -173,6 +172,7 @@ test('只有「电子菜单」', async ({ step }) => {
     const ops: Record<(typeof EMENU_OPS_RULES)[number], unknown> = {
       enabled: !admin.rules.enabled,
       requirePin: !admin.rules.requirePin,
+      tableDesk: !admin.rules.tableDesk,
       avoidOptions: [...admin.rules.avoidOptions, '设计师加的'],
       serveOptions: [...admin.rules.serveOptions, '设计师加的'],
     };

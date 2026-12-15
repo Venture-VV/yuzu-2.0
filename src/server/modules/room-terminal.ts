@@ -47,7 +47,8 @@ import {
   type TerminalSession,
   type TerminalView,
 } from '@shared/room-terminal';
-import { plannedEndIso } from '@shared/clockroom';
+import type { ClockKind } from '@shared/catalog';
+import { EXTEND_MODES, extensionOptionsFor, itemClockCategory, plannedEndIso } from '@shared/clockroom';
 import { can } from '@shared/permissions';
 import { isTechnicianBusinessType, spaceLabel, TECHNICIAN_BUSINESS_TYPES } from '@shared/spaces';
 import type { Db, Tx } from '../db';
@@ -60,7 +61,7 @@ import { conflict, notFound, unprocessable } from '../lib/errors';
 import { currentStoreId, DEFAULT_STORE_ID } from '../lib/store-context';
 import { idParam, parse } from '../lib/validate';
 import { businessDate, setTxTimeouts } from './frontdesk';
-import { finishLocked, lockQueue, lockSession } from './clockroom';
+import { finishLocked, loadClockroomRules, lockQueue, lockSession } from './clockroom';
 import { arriveCore } from './clockroom-arrive';
 import { endPauseLocked, startPauseLocked } from './clockroom-pause';
 import { loadRoomFacts, type RoomFacts, type SessionFact } from './room-center-core';
@@ -134,8 +135,19 @@ const roomsSql = (db: Db) => db`
   SELECT sp.id, coalesce(sp.bed_no, sp.code) AS code, sp.display_name, sp.business_type, sp.capacity, f.code AS floor_code
   FROM spaces sp JOIN floors f ON f.id = sp.floor_id`;
 
-function sessionView(s: SessionFact, tagCode: string, at: number, pauseId: number | null): TerminalSession {
+function sessionView(
+  s: SessionFact,
+  tagCode: string,
+  at: number,
+  pauseId: number | null,
+  item: { durationMinutes: number | null; clockKind: ClockKind | null } | null,
+  clockRules: { defaultMinutes: number; singleClockMaxMinutes: number },
+): TerminalSession {
   const serving = s.status === 'serving';
+  const perClockMinutes = Math.max(1, item?.durationMinutes ?? clockRules.defaultMinutes);
+  // 单双钟（店主 2026-12-15）：项目标了钟型的按标的，没标的按时长与分界；价格是这张钟单的单价（客人做的这一档）
+  const clockKind = item?.clockKind ?? null;
+  const clockCategory = itemClockCategory(perClockMinutes, clockRules.singleClockMaxMinutes, clockKind);
   return {
     id: Number(s.id),
     sessionNo: s.sessionNo,
@@ -157,28 +169,38 @@ function sessionView(s: SessionFact, tagCode: string, at: number, pauseId: numbe
     pausedSeconds: s.pausedSeconds,
     plannedEnd: serving ? plannedEndIso(s, at) : null,
     unitPrice: s.unitPrice,
-    perClockMinutes: Math.max(1, Math.round(s.minutes / Math.max(1, s.clocks))),
+    perClockMinutes,
+    clockCategory,
+    extendOptions: s.unitPrice !== null ? extensionOptionsFor(perClockMinutes, s.unitPrice, clockRules.singleClockMaxMinutes, clockKind) : [],
   };
 }
 
 /** 这间房里还没结束的钟（同一个营业日的房态事实；做完的不给） */
 async function roomSessions(deps: Deps, spaceId: number): Promise<{ sessions: TerminalSession[]; visitIds: number[] }> {
   const at = new Date();
-  const facts = (await loadRoomFacts(deps.sql, await businessDate(deps.sql, deps, at), [spaceId])).get(spaceId);
+  const [factsMap, clockRules] = await Promise.all([loadRoomFacts(deps.sql, await businessDate(deps.sql, deps, at), [spaceId]), loadClockroomRules(deps.sql)]);
+  const facts = factsMap.get(spaceId);
   const sessions: TerminalSession[] = [];
   const visitIds: number[] = [];
   const open = (facts?.guests ?? []).flatMap((g) => g.sessions.filter((s) => s.pausedAt).map((s) => Number(s.id)));
+  const itemIds = [...new Set((facts?.guests ?? []).flatMap((g) => g.sessions.filter((s) => s.status !== 'done').map((s) => Number(s.itemId))))];
   const pauses = new Map<number, number>();
+  const durations = new Map<number, { durationMinutes: number | null; clockKind: ClockKind | null }>();
   if (open.length) {
     const rows = await deps.sql<{ id: number; sessionId: number }[]>`
       SELECT id, session_id FROM technician_session_pauses WHERE session_id = ANY(${open}::bigint[]) AND resumed_at IS NULL`;
     for (const r of rows) pauses.set(Number(r.sessionId), Number(r.id));
   }
+  if (itemIds.length) {
+    const rows = await deps.sql<{ id: number; durationMinutes: number | null; clockKind: ClockKind | null }[]>`
+      SELECT id, duration_minutes, clock_kind FROM service_items WHERE id = ANY(${itemIds}::bigint[])`;
+    for (const r of rows) durations.set(Number(r.id), { durationMinutes: r.durationMinutes, clockKind: r.clockKind });
+  }
   for (const g of facts?.guests ?? []) {
     visitIds.push(Number(g.visit.id));
     for (const s of g.sessions) {
       if (s.status === 'done' || (s.spaceId !== null && Number(s.spaceId) !== spaceId)) continue;
-      sessions.push(sessionView(s, g.visit.tagCode, at.getTime(), pauses.get(Number(s.id)) ?? null));
+      sessions.push(sessionView(s, g.visit.tagCode, at.getTime(), pauses.get(Number(s.id)) ?? null, durations.get(Number(s.itemId)) ?? null, clockRules));
     }
   }
   sessions.sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id - b.id);
@@ -503,12 +525,16 @@ export async function terminalStart(deps: Deps, t: Bound, sessionId: number, raw
   await arriveCore(deps, sessionId, { tagCode: input.tagCode }, ctx, { spaceId: t.spaceId, technicianId: input.technicianId });
 }
 
-const ExtendInput = z.object({ clientKey, expectedTotal: z.number().int().positive('价格不正确') });
+const ExtendInput = z.object({
+  clientKey,
+  expectedTotal: z.number().int().positive('价格不正确'),
+  extendMode: z.enum(EXTEND_MODES, '加钟方式应为加单钟或加双钟').optional(),
+});
 
-/** 加钟：原项目再加一钟（与房态中心续钟同一个函数：价格核对、预约冲突、挂到客人手牌都在那里） */
+/** 加钟：原项目再加钟（按单双钟规则区分加单钟 / 加双钟；与房态中心续钟同一个函数） */
 export async function terminalExtend(deps: Deps, t: Bound, sessionId: number, raw: unknown, ctx: OpContext): Promise<void> {
   const input = parse(ExtendInput, raw);
-  await extendRoom(deps, t.spaceId, { clientKey: input.clientKey, sessionId, quantity: 1, expectedTotal: input.expectedTotal }, ctx);
+  await extendRoom(deps, t.spaceId, { clientKey: input.clientKey, sessionId, quantity: 1, ...(input.extendMode ? { extendMode: input.extendMode } : {}), expectedTotal: input.expectedTotal }, ctx);
 }
 
 /**

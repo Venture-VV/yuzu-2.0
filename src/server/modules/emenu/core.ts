@@ -15,6 +15,8 @@ import { z } from 'zod';
 import { defaultTier, type TierPrice } from '@shared/catalog';
 import { DINING_OUTLET_KEYS, diningSlotOf, MAX_BILL_LINE_QUANTITY, MAX_TABLE_NAME, type DiningOutlet } from '@shared/dining';
 import { OUTLET_ORDER_PERMISSIONS } from '@shared/dining-v8115';
+import { inWindow } from '@shared/dining-v8139';
+import { BAR_OUTLETS } from '@shared/menu-rules';
 import { can } from '@shared/permissions';
 import {
   composeEmenuNote,
@@ -78,6 +80,8 @@ import { currentStoreId } from '../../lib/store-context';
 import { studioPublishedRef } from '../studio/published';
 import { activeBuffetAreas, sessionKindFor } from '../buffet-tables';
 import { assertDishLocations, sheetRulesOn } from '../dish-locations';
+import { tabletMenuId } from './tablet-menu';
+import { orderMenuId, tabletMeal } from './tablet-tables';
 import { assertZoneCategories, tableZoneOf } from '../menu-rules';
 import { assertNotParked, assertSessionOpen, assertTablesEnabled, lockSessions, lockTableForOpen, openSessionTx, postSessionLinesTx } from '../tables';
 import { assertTableUsable } from '../tables-v8115';
@@ -235,7 +239,15 @@ export const EMENU_CARD_JOIN = `LEFT JOIN LATERAL (
   FROM emenu_dish_specs sp JOIN service_items i ON i.id = sp.item_id WHERE sp.dish_id = d.id ORDER BY sp.sort_no, sp.item_id LIMIT 1
 ) p ON true`;
 
-export async function dishViews(db: Db, dishIds: number[], today: string, diningOn: boolean, allowed: readonly DiningOutlet[] | null = null): Promise<Map<number, EmenuDishView>> {
+/** barClosed：此刻不在供应时间里的水吧、果吧（SM40）——这几处的菜按停售显示，下单照样由门店系统拒绝 */
+export async function dishViews(
+  db: Db,
+  dishIds: number[],
+  today: string,
+  diningOn: boolean,
+  allowed: readonly DiningOutlet[] | null = null,
+  barClosed: ReadonlySet<DiningOutlet> = new Set(),
+): Promise<Map<number, EmenuDishView>> {
   const ids = [...new Set(dishIds)];
   if (ids.length === 0) return new Map();
   const dishes = await db<DishRow[]>`
@@ -277,7 +289,7 @@ export async function dishViews(db: Db, dishIds: number[], today: string, dining
       specs: specs
         .filter((s) => Number(s.dishId) === Number(d.id))
         .map((s) => {
-          const off = !diningOn || !d.active || !s.itemActive || s.technicianRequired || !s.inKitchen;
+          const off = !diningOn || !d.active || !s.itemActive || s.technicianRequired || !s.inKitchen || barClosed.has(outletOf(s));
           const left = comboLeft.get(Number(s.itemId)) ?? null;
           const remaining = left === null ? s.remaining : s.remaining === null ? left : Math.min(s.remaining, left);
           const state: EmenuSpecState = off ? 'off' : allowed && !allowed.includes(outletOf(s)) ? 'unavailable' : remaining === 0 ? 'sold_out' : 'ok';
@@ -362,16 +374,23 @@ export type EmenuMenuView = EmenuPeriodKey | 'all';
  * 平板上的菜单：设置、现在显示的分类与各页、每道菜的状态、桌台。每 15 秒取一次，价格、沽清、上下架、版面都跟得上；
  * 时段交界（8.1.5）与分类另外限定时间的起止由 nextChangeAt 告诉平板，到点马上再取。
  */
-export async function emenuMenu(db: Db, deps: Deps, view?: EmenuMenuView, actor?: Actor): Promise<EmenuMenu> {
+export async function emenuMenu(db: Db, deps: Deps, view?: EmenuMenuView, actor?: Actor, opts: { menuId?: number } = {}): Promise<EmenuMenu> {
   const now = new Date();
   const today = await businessDate(db, deps, now);
   const rules = await loadEmenuRules(db);
-  const diningOn = (await loadDiningRules(db)).enabled;
+  const diningRules = await loadDiningRules(db);
+  const diningOn = diningRules.enabled;
   const minute = minuteOfDay(now, deps.config.timezone);
+  // 水吧、果吧的供应时间（SM40）：此刻不在里面的那一处的菜按停售显示；到开、关的那一分钟平板再取一次
+  const barWindows = BAR_OUTLETS.map((o) => diningRules.barHours[o]);
+  const barClosed = new Set(BAR_OUTLETS.filter((o) => diningRules.barHours[o] && !inWindow(diningRules.barHours[o]!, minute)));
+  // 电子菜单第 E2 批（docs/EMENU_MENUS.md 第 6 节）：只看平板现在用的那一份菜单（E3 服务员每餐选菜单之前：排在最前、管现在这一段的）
+  // Studio 画布按菜单切换（电子菜单第 E2 批，MU34）：给了菜单看那一份（调用方已核对是这家店的），不给看平板现在用的
+  const menuId = opts.menuId ?? (await tabletMenuId(db, deps, now)) ?? 0;
   const cats = await db<{ id: number; name: string; nameEn: string; periods: string[]; startMinute: number | null; endMinute: number | null }[]>`
-    SELECT id, name, name_en, periods, start_minute, end_minute FROM emenu_categories WHERE active ORDER BY sort_order, id`;
+    SELECT id, name, name_en, periods, start_minute, end_minute FROM emenu_categories WHERE active AND menu_id = ${menuId} ORDER BY sort_order, id`;
   const pages = await db<{ id: number; categoryId: number; layout: EmenuLayout; title: string; titleEn: string; crops: EmenuCrops | null }[]>`
-    SELECT p.id, p.category_id, p.layout, p.title, p.title_en, p.crops FROM emenu_pages p JOIN emenu_categories c ON c.id = p.category_id AND c.active
+    SELECT p.id, p.category_id, p.layout, p.title, p.title_en, p.crops FROM emenu_pages p JOIN emenu_categories c ON c.id = p.category_id AND c.active AND c.menu_id = ${menuId}
     ORDER BY p.category_id, p.sort_no`;
   const slots = pages.length
     ? await db<{ pageId: number; slotNo: number; dishId: number }[]>`
@@ -383,6 +402,7 @@ export async function emenuMenu(db: Db, deps: Deps, view?: EmenuMenuView, actor?
     today,
     diningOn,
     tabletOutlets(actor),
+    barClosed,
   );
 
   // 现在是哪一段：工作台按某一段看时是那一段，看全部时没有
@@ -430,15 +450,7 @@ export async function emenuMenu(db: Db, deps: Deps, view?: EmenuMenuView, actor?
   // 下一次可能有分类开、关：到那一分钟的 0 秒（平板到点再取）
   const next = view
     ? null
-    : new Date(
-        Math.floor(now.getTime() / 60_000) * 60_000 +
-          minutesToNextChange(
-            minute,
-            rules.periods,
-            cats.map((c) => windowOf(c.startMinute, c.endMinute)),
-          ) *
-            60_000,
-      );
+    : new Date(Math.floor(now.getTime() / 60_000) * 60_000 + minutesToNextChange(minute, rules.periods, [...cats.map((c) => windowOf(c.startMinute, c.endMinute)), ...barWindows]) * 60_000);
   return {
     serverTime: now.toISOString(),
     businessDate: today,
@@ -456,6 +468,7 @@ export async function emenuMenu(db: Db, deps: Deps, view?: EmenuMenuView, actor?
       optionsEn: rules.optionsEn,
       motion: rules.motion,
       requirePin: rules.requirePin,
+      tableDesk: rules.tableDesk,
       textSize: rules.textSize,
       periods: rules.periods,
       coverUrl: emenuImageUrl(rules.coverImageId),
@@ -465,6 +478,8 @@ export async function emenuMenu(db: Db, deps: Deps, view?: EmenuMenuView, actor?
     later,
     studio: await studioPublishedRef(db, 'emenu'),
     tables: await emenuTables(db),
+    // 第 E3 批（MU10）：平板上的「这一餐」（两段之间算下一段）；服务员选的菜单不管这一餐了，选桌页提示重新选
+    meal: (await tabletMeal(db, deps, now))?.key ?? null,
   };
 }
 
@@ -542,6 +557,12 @@ const OrderInput = z.object({
    */
   seenAt: z.iso.datetime({ offset: true, message: '核对桌号的时间格式不对' }).optional(),
   expectedTotal: positiveCents('本次合计'),
+  /**
+   * 第 E3 批（MU10）：服务员这一餐选的菜单，与这张桌交给客人的那一刻（平板的时钟）。旧平板不带，照以前自动挑的那份；
+   * 到了下一餐，上一餐交出去的桌照旧点完这一单（orderMenuId）
+   */
+  menuId: z.number().int().positive().optional(),
+  menuSince: z.iso.datetime({ offset: true, message: '交给客人的时间格式不对' }).optional(),
 });
 
 /** 桌号（DC5）：建了桌台的只能填建过的（返回桌台的名称）；一张都没建时照输入的记 */
@@ -607,13 +628,13 @@ const tagRequired = (tableName: string) => unprocessable('TAG_REQUIRED', `桌 ${
  * 而且所在的分类里至少有一个现在供应——在现在这一段（8.1.5，没勾时段的是全天）并且在另外限定的时间里
  * （DC9、PP3：页面可能还没刷新，门店系统按下单这一刻再核对一次）
  */
-async function assertOnMenuNow(tx: Tx, itemIds: number[], minute: number, periods: EmenuRules['periods']) {
+async function assertOnMenuNow(tx: Tx, itemIds: number[], minute: number, periods: EmenuRules['periods'], menuId: number) {
   const now = periodAt(periods, minute).key;
   const rows = await tx<{ itemId: number; name: string; dishActive: boolean | null; windows: { start: number | null; end: number | null; periods: string[] }[] | null }[]>`
     SELECT i.id AS item_id, i.name, d.active AS dish_active,
            (SELECT json_agg(json_build_object('start', c.start_minute, 'end', c.end_minute, 'periods', c.periods))
             FROM emenu_categories c
-            WHERE c.active AND EXISTS (SELECT 1 FROM emenu_pages p JOIN emenu_page_dishes pd ON pd.page_id = p.id WHERE p.category_id = c.id AND pd.dish_id = d.id)) AS windows
+            WHERE c.active AND c.menu_id = ${menuId} AND EXISTS (SELECT 1 FROM emenu_pages p JOIN emenu_page_dishes pd ON pd.page_id = p.id WHERE p.category_id = c.id AND pd.dish_id = d.id)) AS windows
     FROM service_items i LEFT JOIN emenu_dish_specs sp ON sp.item_id = i.id LEFT JOIN emenu_dishes d ON d.id = sp.dish_id
     WHERE i.id IN ${tx(itemIds)}`;
   for (const id of itemIds) {
@@ -695,6 +716,14 @@ export async function placeEmenuOrder(deps: Deps, raw: unknown, device: Actor, s
       throw conflict('TAG_CHANGED', `这位客人现在用的是手牌 ${tag!.code}，不是 ${tagCode}，请回到起始页重新输入手牌`);
     }
     const tableName = await resolveTable(tx, input.tableName);
+    // 平板手牌开台的桌（第 E3 批）：这张桌开着的手牌开台连的不是这张牌（选桌页刚换了手牌）的不收，免得菜记到换下来的那张牌上
+    // （#643 审查 P1；换手牌那边先锁原来那张牌的来访，与这里锁来访排队）
+    const tagTables = await tx<{ visitId: number }[]>`
+      SELECT s.visit_id FROM table_sessions s JOIN dining_tables d ON d.id = s.table_id
+       WHERE d.store_id = ${currentStoreId()} AND lower(btrim(d.name)) = lower(btrim(${tableName})) AND s.status = 'open' AND s.kind = 'tag'`;
+    if (tagTables.length > 0 && !tagTables.some((r) => Number(r.visitId) === input.visitId)) {
+      throw conflict('TABLE_TAG_CHANGED', `桌 ${tableName} 开台连的不是手牌 ${tagCode}（刚在选桌页换了手牌）：请服务员回选桌页重新点这张桌`);
+    }
     const zone = await tableZoneOf(tx, tableName);
     if (await sheetRulesOn(tx)) {
       // 菜品 SKU 表第 2 批（SM28，docs/DISH_SKU_MATRIX.md 第 4.3 节）：按菜勾的出餐位置核对。自助位置的桌只填桌号点、勾了的免费；
@@ -721,6 +750,7 @@ export async function placeEmenuOrder(deps: Deps, raw: unknown, device: Actor, s
       input.lines.filter((l) => l.addonOf === undefined).map((l) => l.itemId),
       minuteOfDay(at, deps.config.timezone),
       rules.periods,
+      await orderMenuId(tx, deps, input.menuId, input.menuSince, at, () => tabletMenuId(tx, deps, at)),
     );
     // 8.1.17（BW3）：按出品口核对下单权限，与点单页同一个函数——这台平板的岗位（「点餐平板」默认三处都有）；
     // 开着「点单密码」时输密码确认的服务员是经办人，也要能在那一处下单（与他在点单页下单一样）
@@ -839,6 +869,7 @@ async function placeTableOrder(
       input.lines.filter((l) => l.addonOf === undefined).map((l) => l.itemId),
       minuteOfDay(placedAt ?? at, deps.config.timezone),
       rules.periods,
+      await orderMenuId(tx, deps, input.menuId, input.menuSince, placedAt ?? at, () => tabletMenuId(tx, deps, placedAt ?? at)),
     );
     await assertTabletOutlets(tx, device, itemIds, 'tablet');
     if (waiter.id !== device.id) await assertTabletOutlets(tx, waiter, itemIds, 'waiter');

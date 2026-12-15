@@ -207,12 +207,14 @@ test('保安部、技术支持部与自建部门（8.2.41，店主 2026-11-30）
     expect(positionOf('security.lead').level).toBe('senior');
     expect(positionOf('security.staff').level).toBe('admin');
   });
-  await step('客服部（KF1、KF7）：负责人、员工都有差评评查；负责人另有审批、本部门员工账号与排班考勤；总经办也有差评评查', () => {
-    expect(positionDefaults('cs.staff', ALL_PERMISSIONS)).toContain('csReview.manage');
-    expect(positionDefaults('cs.lead', ALL_PERMISSIONS)).toEqual(expect.arrayContaining(['csReview.manage', 'approval.act', 'staff.dept', 'hr.attendanceDept']));
-    expect(positionDefaults('cs.lead', ALL_PERMISSIONS)).not.toContain('ledger.readToday');
+  await step('差评公示权限收敛（KF22，迁移 968）：默认给大客户部负责人与员工、总经办；客服部与其他部门默认不含 csReview.manage', () => {
+    expect(positionDefaults('vip.lead', ALL_PERMISSIONS)).toContain('csReview.manage');
+    expect(positionDefaults('vip.staff', ALL_PERMISSIONS)).toContain('csReview.manage');
     expect(positionDefaults('gmo', ALL_PERMISSIONS)).toContain('csReview.manage');
-    // 别的部门（客服部以外）默认没有：看公示栏不要权限（KF3）
+    expect(positionDefaults('cs.staff', ALL_PERMISSIONS)).not.toContain('csReview.manage');
+    expect(positionDefaults('cs.lead', ALL_PERMISSIONS)).not.toContain('csReview.manage');
+    expect(positionDefaults('cs.lead', ALL_PERMISSIONS)).toEqual(expect.arrayContaining(['approval.act', 'staff.dept', 'hr.attendanceDept']));
+    expect(positionDefaults('cs.lead', ALL_PERMISSIONS)).not.toContain('ledger.readToday');
     expect(positionDefaults('front.lead', ALL_PERMISSIONS)).not.toContain('csReview.manage');
     expect(positionOf('cs.lead').legacyRole).toBe('backoffice');
   });

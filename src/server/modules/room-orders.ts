@@ -14,12 +14,11 @@ import { z } from 'zod';
 import { MAX_DISH_NOTE, diningSlotOf } from '@shared/dining';
 import { roomsAllowed } from '@shared/dish-locations';
 import { loadDiningOutlets } from './dining-v8139';
-import { loadDishLocations, sheetRulesOn } from './dish-locations';
+import { loadDishLocations } from './dish-locations';
 import { MAX_ORDER_NOTE } from '@shared/dining-v8115';
 import {
   effectiveOrderSwitches,
   type OrderSwitch,
-  MAX_ROOM_ORDER_CATEGORIES,
   MAX_ROOM_ORDER_LINES,
   MAX_ROOM_ORDER_QUANTITY,
   ROOM_ORDER_HISTORY_LIMIT,
@@ -30,7 +29,6 @@ import {
   parseRoomKey,
   roomOrderCategoryOf,
   type RoomOrderConfig,
-  type RoomOrderConfigAdmin,
   type RoomOrderHistory,
   type RoomOrderOutlet,
   type RoomOrderResult,
@@ -39,9 +37,8 @@ import {
 } from '@shared/room-orders';
 import type { FrontdeskOpLookup } from '@shared/frontdesk';
 import { ROOM_BUSINESS_TYPE } from '@shared/spaces';
-import type { Db, Tx } from '../db';
-import { guard, guardAny } from '../auth/guard';
-import { writeAudit } from '../lib/audit';
+import type { Db } from '../db';
+import { guardAny } from '../auth/guard';
 import { ctxOf, type Actor, type Deps, type OpContext } from '../lib/context';
 import { can } from '@shared/permissions';
 import { AppError, conflict, forbidden, notFound, unprocessable } from '../lib/errors';
@@ -49,11 +46,12 @@ import { isFenced } from '../lib/fences';
 import { currentStoreId } from '../lib/store-context';
 import { parse } from '../lib/validate';
 import { assertOrderOutlets } from './dining-order-v8115';
-import { DishLineFields } from './dish-lines';
-import { diningMenu, kitchenDishes } from './dining';
+import { DishLineFields, KitchenFlagFields } from './dish-lines';
+import { PriceModeFields } from './dish-price-mode';
+import { diningMenu } from './dining';
 import type { DiningMenu } from '@shared/dining';
 import { PostInput, postChargesTx } from './frontdesk/bills';
-import { businessDate, hashRequest, runIdempotent } from './frontdesk/common';
+import { hashRequest, runIdempotent } from './frontdesk/common';
 import { currentGuestOfSpace } from './room-state';
 
 type RoomRef = { spaceId: number } | { roomId: number };
@@ -69,6 +67,15 @@ const OrderBody = z.object({
         note: z.string().trim().max(MAX_DISH_NOTE, `备注最多 ${MAX_DISH_NOTE} 字`).optional(),
         /** 选的做法（冰量、甜度……；必选组要选上），与点单页同一个校验与计价（Codex 审查 90a09c7） */
         methods: DishLineFields.methods,
+        /**
+         * 店主 2026-12-15（docs/CRM_ROOM_FLOW.md 第 57 节）：康美部在房间里点单改到点单页、照餐饮部在桌台点菜一样点，
+         * 加料、套餐换菜、时价 / 称重、等叫 / 加急 / 打包与点单页同一份字段，交给挂账同一个校验与计价；
+         * 都不带时与升级前的请求完全相同（幂等摘要不变）。一道菜一个售价（菜品 SKU 表 3d），点单页不再交价格档，这里也不收
+         */
+        addonOf: DishLineFields.addonOf,
+        swaps: DishLineFields.swaps,
+        ...PriceModeFields,
+        ...KitchenFlagFields,
       }),
     )
     .min(1, '请至少点一样')
@@ -76,19 +83,11 @@ const OrderBody = z.object({
   orderNote: z.string().trim().max(MAX_ORDER_NOTE, `整单备注最多 ${MAX_ORDER_NOTE} 字`).optional(),
   /** 店员确认时看到的合计：与服务端按现在的价格算的不一致时拒绝（价格刚改过） */
   expectedTotal: z.number().int().min(0),
-});
-
-const ConfigBody = z.object({
-  outlets: z.object(
-    Object.fromEntries(
-      ROOM_ORDER_OUTLETS.map((o) => [
-        o,
-        z.object({
-          categories: z.array(z.string().trim().min(1).max(32)).max(MAX_ROOM_ORDER_CATEGORIES).nullable(),
-        }),
-      ]),
-    ) as Record<RoomOrderOutlet, z.ZodObject<{ categories: z.ZodNullable<z.ZodArray<z.ZodString>> }>>,
-  ),
+  /**
+   * 挂到房里的哪一位（来访编号）：点单页的房间点单先问了「挂到哪位客人」（店主 2026-12-15，Codex 审查 ac0ad2d P1），
+   * 要是这间房现在的客人，锁住来访以后再核对一次；不带的照旧挂这间房的第一位（房态里就地点的，升级前的请求摘要不变）
+   */
+  visitId: z.number().int().positive().optional(),
 });
 
 // ───────────────────────── 房间与客人 ─────────────────────────
@@ -157,6 +156,7 @@ async function currentVisitIds(db: Db, ref: RoomRef): Promise<number[]> {
 
 // ───────────────────────── 配置 ─────────────────────────
 
+/** 还没换算的门店兜底用（菜品 SKU 表第 3 批删掉了维护页与读写接口，换成表里「其他包房」那一列，SM4） */
 export async function roomOrderConfig(db: Db): Promise<RoomOrderConfig> {
   const rows = await db<{ outlet: string; categories: string[] | null; updatedAt: string; updatedBy: string | null }[]>`
     SELECT o.outlet, o.categories, o.updated_at, s.display_name AS updated_by
@@ -179,41 +179,6 @@ async function roomOrderMenu(db: Db, deps: Deps, actor: Actor): Promise<DiningMe
     return allowed === null || allowed.includes(roomOrderCategoryOf(d));
   });
   return { ...menu, dishes };
-}
-
-async function roomOrderConfigAdmin(db: Db, deps: Deps): Promise<RoomOrderConfigAdmin> {
-  const today = await businessDate(db as Tx, deps, new Date());
-  const dishes = await kitchenDishes(db, today);
-  const available = Object.fromEntries(
-    ROOM_ORDER_OUTLETS.map((o) => [o, [...new Set(dishes.filter((d) => d.outlet === o).map(roomOrderCategoryOf))].sort((a, b) => a.localeCompare(b, 'zh-CN'))]),
-  ) as RoomOrderConfigAdmin['available'];
-  return { ...(await roomOrderConfig(db)), available };
-}
-
-async function saveRoomOrderConfig(deps: Deps, raw: unknown, ctx: OpContext): Promise<RoomOrderConfigAdmin> {
-  const body = parse(ConfigBody, raw);
-  if (await sheetRulesOn(deps.sql)) {
-    throw conflict('ROOM_ORDER_CONFIG_GONE', '已按菜品表点单：房态点单能点哪些菜看菜品表「其他包房」那一列，请在「菜品管理 → 菜品表」里改');
-  }
-  await deps.sql.begin(async (tx) => {
-    // 按出品口的固定顺序（水吧、果吧）写，两个人同时保存时按同一顺序排队
-    for (const outlet of ROOM_ORDER_OUTLETS) {
-      const list = body.outlets[outlet].categories;
-      const categories = list === null ? null : [...new Set(list)];
-      await tx`
-        INSERT INTO room_order_outlets (outlet, categories, updated_by, updated_at) VALUES (${outlet}, ${categories}, ${ctx.actor.id}, now())
-        ON CONFLICT (store_id, outlet) DO UPDATE SET categories = EXCLUDED.categories, updated_by = EXCLUDED.updated_by, updated_at = EXCLUDED.updated_at`;
-    }
-    await writeAudit(tx, {
-      staffId: ctx.actor.id,
-      action: 'settings_updated',
-      targetType: 'room_order_outlets',
-      targetId: 'room_order_outlets',
-      detail: { key: 'room_order_outlets', outlets: body.outlets },
-      ip: ctx.ip,
-    });
-  });
-  return roomOrderConfigAdmin(deps.sql, deps);
 }
 
 // ───────────────────────── 下单 ─────────────────────────
@@ -263,7 +228,8 @@ export async function placeRoomOrder(deps: Deps, roomKey: string, raw: unknown, 
   const requestHash = hashRequest({ roomOrder: roomKey, ...payload });
   const input = parse(PostInput, {
     clientKey: key,
-    lines: body.lines.map((l) => ({ itemId: l.itemId, quantity: l.quantity, ...(l.note ? { note: l.note } : {}), ...(l.methods ? { methods: l.methods } : {}) })),
+    // 带了什么交什么：挂账（PostInput）再校验一遍、按同一套规则计价；没带的不写进去（升级前的请求照旧）
+    lines: body.lines.map((l) => Object.fromEntries(Object.entries(l).filter(([, v]) => v !== undefined && v !== ''))),
     customLines: [],
     expectedTotal: body.expectedTotal,
     ...(body.orderNote ? { orderNote: body.orderNote } : {}),
@@ -276,6 +242,12 @@ export async function placeRoomOrder(deps: Deps, roomKey: string, raw: unknown, 
     else await tx`SELECT id FROM spaces WHERE id = ${ref.spaceId} FOR KEY SHARE`;
     const guest = await guestOf(tx, ref);
     if (!guest) throw conflict('ROOM_NOT_IN_USE', `${code} 现在不是在用（没有客人、已退房或在维修），不能点单，请刷新`);
+    // 点单页选了房里的哪一位：要在这间房现在的客人里（换了房、离了店的拒绝，不挂到别人账上）
+    const picked = body.visitId;
+    const inRoom = async (t: Db) => picked === undefined || (await currentVisitIds(t, ref)).includes(picked);
+    const notInRoom = () => conflict('ROOM_GUEST_CHANGED', `${code} 里已经没有这位客人了（换了房或离店），请刷新后重新点`);
+    if (!(await inRoom(tx))) throw notInRoom();
+    const visitId = picked ?? guest.visitId;
     // 8.2.37 第六项：房型 / 单间关了这个出品口的，不能下新单（已挂未结的照常结账）
     if (!(await switchesOf(tx, ref)).includes(body.outlet)) {
       throw conflict('ROOM_ORDER_CLOSED', `${code} 没有开放${ROOM_ORDER_OUTLET_LABELS[body.outlet]}点单（后台「房型配置」里的点单开关），请刷新`);
@@ -293,27 +265,28 @@ export async function placeRoomOrder(deps: Deps, roomKey: string, raw: unknown, 
     const posted = await postChargesTx(
       tx,
       deps,
-      guest.visitId,
+      visitId,
       input,
       { key, requestHash, backfill: null, opType: opTypeOf(body.outlet) },
       { ...ctx, at },
       {
         dining: { onlyKitchen: true },
-        // 来访锁住以后再核对一次：这间房还是这位客人
+        // 来访锁住以后再核对一次：这间房还是这位客人（选了哪一位的，那一位还在这间房）
         toRoom: async (t) => {
           const again = await guestOf(t, ref);
-          if (!again || again.visitId !== guest.visitId) throw conflict('ROOM_GUEST_CHANGED', `${code} 刚刚换了客人或退了房，请刷新后重新点`);
+          if (!again || (picked === undefined && again.visitId !== guest.visitId)) throw conflict('ROOM_GUEST_CHANGED', `${code} 刚刚换了客人或退了房，请刷新后重新点`);
+          if (!(await inRoom(t))) throw notInRoom();
           return `房 ${code}`;
         },
       },
     );
     const [order] = await tx<{ id: number }[]>`
       INSERT INTO room_orders (op_key, space_id, room_id, room_code, visit_id, outlet, order_no, note, total_cents, staff_id, created_at)
-      VALUES (${key}, ${'spaceId' in ref ? ref.spaceId : null}, ${'roomId' in ref ? ref.roomId : null}, ${code}, ${guest.visitId}, ${body.outlet},
+      VALUES (${key}, ${'spaceId' in ref ? ref.spaceId : null}, ${'roomId' in ref ? ref.roomId : null}, ${code}, ${visitId}, ${body.outlet},
               ${posted.orderNo}, ${body.orderNote ?? ''}, ${posted.total}, ${ctx.actor.id}, ${at})
       RETURNING id`;
     await tx`INSERT INTO room_order_lines (room_order_id, bill_line_id) SELECT ${order!.id}, unnest(${posted.lines.map((l) => l.lineId)}::bigint[])`;
-    return guest.visitId;
+    return visitId;
   });
   const [order] = await loadOrders(deps.sql, { opKey: key });
   // 同一编号已经用在别的挂账上（不是从房态点的）：findKey 按摘要已拦下；这里兜底
@@ -444,7 +417,6 @@ export function registerRoomOrderRoutes(app: FastifyInstance, deps: Deps) {
   const read = guardAny('dining.orderWater', 'dining.orderFruit', 'room.operate', 'technician.dispatch', 'frontdesk.checkout');
   const roomKey = (req: { params: unknown }) => parse(z.object({ id: z.string().max(24) }), req.params).id;
 
-  app.get('/api/room-center/order-config', { preHandler: order }, async () => roomOrderConfig(sql));
   app.get('/api/room-center/order-menu', { preHandler: order }, async (req) => roomOrderMenu(sql, deps, req.actor));
 
   // 「结果待确认」的查回与确认作废：按出品口——只认这个出品口的房态点单编号，要这个出品口的下单权限（Codex 安全审查 404eb2f）；
@@ -490,6 +462,4 @@ export function registerRoomOrderRoutes(app: FastifyInstance, deps: Deps) {
   app.post('/api/room-center/rooms/:id/orders', { preHandler: order }, async (req) => placeRoomOrder(deps, roomKey(req), req.body, ctxOf(req)));
 
   // 菜单配置第 1 批（MC24）：这张卡在「餐饮设置」页上，只开了「餐饮设置」的人看得到（只读，卡上写「只有店主能改」）；改照旧只有店主
-  app.get('/api/admin/room-order-config', { preHandler: guardAny('settings.manage', 'catalog.manage', 'dining.settings') }, async () => roomOrderConfigAdmin(sql, deps));
-  app.put('/api/admin/room-order-config', { preHandler: guard('settings.manage') }, async (req) => saveRoomOrderConfig(deps, req.body, ctxOf(req)));
 }

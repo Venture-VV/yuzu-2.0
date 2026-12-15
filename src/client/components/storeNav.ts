@@ -17,7 +17,6 @@ import {
   ConciergeBell,
   Gamepad2,
   HandHeart,
-  Headset,
   Hourglass,
   IdCard,
   LayoutGrid,
@@ -25,7 +24,6 @@ import {
   MapPinned,
   Megaphone,
   MessageSquareWarning,
-  MessagesSquare,
   MonitorPlay,
   TabletSmartphone,
   Printer,
@@ -39,6 +37,7 @@ import {
 import { CRM_SETTINGS_PERMISSIONS } from '@shared/admin';
 import { deskEntries } from '@shared/frontdesk';
 import type { Permission } from '@shared/permissions';
+import { sectionAllowed, type DeptSection } from '@shared/store-sections';
 import { useCan, useSession } from '../lib/session';
 
 type Session = ReturnType<typeof useSession>;
@@ -62,6 +61,11 @@ export interface StoreNavItem {
    * 只用 ERP 的后勤不会因为它多出「返回门店」，门户也不会把 CRM 落到它上面
    */
   noticeBoard?: boolean;
+  /**
+   * 按部门分的板块（店主 2026-12-15，@shared/store-sections）：康美养生、项目安排归康美部与保健部，餐饮归餐饮部与出品部，休闲娱乐归娱乐部；
+   * 店主、店总、总经办这些看全部。只管侧栏显示不显示，地址的准入照旧按权限（康美部在房间里点单要进点单页）
+   */
+  section?: DeptSection;
 }
 
 /** 门店的工作页面（对客导览、全店公示不算）：ERP「返回门店」、门户的 CRM 落地页按它判断 */
@@ -115,6 +119,7 @@ const STORE_NAV: StoreNavDomain[] = [
         icon: UtensilsCrossed,
         perm: ['dining.order', 'dining.kitchen', 'frontdesk.checkout', 'dining.ledger', 'ledger.export', 'report.executive'],
         when: (s) => s.dining,
+        section: 'dining',
       },
       // 菜品管理（8.1.15）菜单配置第 1 批（MC23）起在「后台 → 餐饮」：只有菜品权限的从「CRM 设置」进，主导航不再单列「菜品」
     ],
@@ -138,6 +143,7 @@ const STORE_NAV: StoreNavDomain[] = [
         // 回测整改 P08：能在水吧、果吧下单的（康美部）也有入口，在「在用」的房间上点单
         perm: ['room.operate', 'room.housekeep', 'technician.dispatch', 'frontdesk.checkout', 'dining.orderWater', 'dining.orderFruit'],
         when: (s) => s.rooms || ROOM_CENTER_DESK_PERMISSIONS.some((p) => s.permissions.includes(p)),
+        section: 'kangmei',
       },
     ],
   },
@@ -146,13 +152,16 @@ const STORE_NAV: StoreNavDomain[] = [
     label: '项目安排',
     icon: ListChecks,
     items: [
-      // 项目安排（CRM 房态流程优化 P04 需求 12，店主 2026-12-08）：几位客人一张表、一次出单；与房态中心的登记同一组岗位（派钟 + 前台操作），技师功能开着才有
+      // 项目安排（CRM 房态流程优化 P04 需求 12，店主 2026-12-08）：几位客人一张表、一次出单；与房态中心的登记同一组岗位（派钟 + 前台操作），技师功能开着才有。
+      // 店主 2026-12-15（docs/CRM_ROOM_FLOW.md 第 55 节）：没有钟房派钟的康美部靠「项目安排」（room.arrange）也有这个入口，同样要「前台操作」
       {
         to: '/crm/room-arrange',
         label: '项目安排',
         icon: ListChecks,
-        perm: 'technician.dispatch',
+        perm: ['technician.dispatch', 'room.arrange'],
         when: (s) => s.technicians && s.permissions.includes('frontdesk.operate'),
+        // 项目安排只排康美养生的房间：跟着康美养生按部门分
+        section: 'kangmei',
       },
     ],
   },
@@ -164,7 +173,9 @@ const STORE_NAV: StoreNavDomain[] = [
       // 休闲娱乐（8.2.20，docs/V82220_LEISURE.md）：网吧、桌球按台位刷手牌计时；有开单权限的岗位都有入口
       // 第二份文档需求 3：休闲娱乐板块（轰趴房、电竞房这些房间在页头「房间」，/crm/leisure/rooms）；没有开单权限、只看房态或打扫的岗位直接进「房间」
       // （两个入口谁看得到互斥，这一组侧栏上总是一个链接）
-      { to: '/crm/leisure', label: '休闲娱乐', icon: Gamepad2, perm: 'room.operate' },
+      // 店主 2026-12-15：台位页里收拾、报修台位（清洁完成、维修……）照房态要「客房打扫、维修」，只能打扫的岗位也进得去（从「房间」页头的「台位」过来）；
+      // 侧栏照旧只给有开单权限的显示这一个（when），打扫的岗位侧栏上是「房间」那一个
+      { to: '/crm/leisure', label: '休闲娱乐', icon: Gamepad2, perm: ['room.operate', 'room.housekeep'], when: (s) => s.permissions.includes('room.operate'), section: 'leisure' },
       {
         to: '/crm/leisure/rooms',
         label: '休闲娱乐',
@@ -172,6 +183,7 @@ const STORE_NAV: StoreNavDomain[] = [
         // 有开单权限的（room.operate）也进得了这一页（从「休闲娱乐」页头的「房间」过来），导航里不另显示（when）
         perm: ['room.operate', 'room.housekeep', 'technician.dispatch', 'frontdesk.checkout', 'dining.orderWater', 'dining.orderFruit'],
         when: (s) => !s.permissions.includes('room.operate') && (s.rooms || ROOM_CENTER_DESK_PERMISSIONS.some((p) => s.permissions.includes(p))),
+        section: 'leisure',
       },
     ],
   },
@@ -216,11 +228,7 @@ const STORE_NAV: StoreNavDomain[] = [
       { to: '/crm/customer', label: '客户部', icon: BriefcaseBusiness, perm: 'customer.read' },
       // 管家部（8.0.12）：管家的日常工作页面（管家会员、人工余额、协调预约与接待、拍单、交班）；后台是给店主、店总做设置与监管的，管家不进后台
       { to: '/crm/concierge', label: '管家', icon: HandHeart, perm: 'concierge.read' },
-      // 客服 · 差评评查（店主 2026-12-09，docs/CS_REVIEWS.md）：客服部登记、评查各部门的差评并转发抄送；差评公示全店员工都能看，
-      // 部门负责人在那里看抄送给自己的差评、回复整改。放在「会员」组末尾、不另开组：多一组小屏电脑的主导航就要滚动（e2e/viewports.spec.ts）
-      { to: '/crm/cs-reviews', label: '差评评查', icon: Headset, perm: 'csReview.manage' },
-      // 全店员工都有：所有员工岗位都带「看对客导览」，平板、他店账号、设计师没有（服务端另按员工核对）
-      { to: '/crm/cs-board', label: '差评公示', icon: MessagesSquare, perm: 'guide.view', noticeBoard: true },
+      // 差评公示 2026-12-15 起迁至 WCP 应用工作台（/admin/cs-reviews）与员工小程序，不再占 CRM 侧栏
     ],
   },
   {
@@ -293,11 +301,15 @@ export function storeDomainOf(pathname: string): StoreNavDomainKey | null {
   return entryOf(pathname, true)?.domain ?? null;
 }
 
+/** 按部门分的板块（店主 2026-12-15）：会话里没带员工的（用例里只给权限的）不按部门分 */
+const sectionShown = (n: StoreNavItem, session: Session) => !n.section || !session.staff || sectionAllowed(session.staff, n.section);
+
 /** 按权限与功能开关筛过的主导航：去掉看不到的入口与空了的组（纯函数，便于用例直接核对） */
 export function visibleStoreNav(can: (p: Permission) => boolean, session: Session): StoreNavDomain[] {
-  return STORE_NAV.map((d) => ({ ...d, items: d.items.filter((n) => (Array.isArray(n.perm) ? n.perm : [n.perm]).some((p) => can(p)) && (!n.when || n.when(session))) })).filter(
-    (d) => d.items.length > 0,
-  );
+  return STORE_NAV.map((d) => ({
+    ...d,
+    items: d.items.filter((n) => (Array.isArray(n.perm) ? n.perm : [n.perm]).some((p) => can(p)) && (!n.when || n.when(session)) && sectionShown(n, session)),
+  })).filter((d) => d.items.length > 0);
 }
 
 /** 当前账号在门店主导航里看得到的业务域与入口 */
@@ -332,8 +344,6 @@ const LEGACY_ORDER = [
   '/crm/settlement',
   '/crm/shift',
   '/crm/lookup',
-  '/crm/cs-reviews',
-  '/crm/cs-board',
   '/crm/guide',
   '/crm/devices',
   '/crm/dishes',

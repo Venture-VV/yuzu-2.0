@@ -8,8 +8,20 @@
 import { Fragment, type ReactNode } from 'react';
 import { Gift, ReceiptText, Undo2 } from 'lucide-react';
 import { minutesText } from '@shared/benefits';
-import { CHECKOUT_METHOD_LABELS, COUPON_PLATFORM_LABELS, PERK_KIND_LABELS, PERK_MARKS, perkOperatorsText, perksTotal, type CheckoutDetail, type CheckoutPerk, type PerkKind } from '@shared/checkout';
+import {
+  CHECKOUT_METHOD_LABELS,
+  checkoutReceivedOf,
+  COUPON_PLATFORM_LABELS,
+  PERK_KIND_LABELS,
+  PERK_MARKS,
+  perkOperatorsText,
+  perksTotal,
+  type CheckoutDetail,
+  type CheckoutPerk,
+  type PerkKind,
+} from '@shared/checkout';
 import { formatYuan } from '@shared/money';
+import { TAG_DEPOSIT_KIND_LABELS } from '@shared/tag-deposit';
 import type { CheckoutPrintLine, WalletBalance } from '@shared/print';
 import { formatDateTime } from '../../lib/utils';
 import { Money } from '../../components/Money';
@@ -102,6 +114,10 @@ function tenderText(pm: ReceiptPayment): string {
   return pm.ref;
 }
 
+type Prepaid = NonNullable<CheckoutDetail['prepaid']>[number];
+/** 先付的那一笔写谁先付的：「D8685 · 预付当前消费 YJ… · 团员离场自付」（前台体验 06：原来只写「押金 YJ… 抵扣」，看不出是哪张牌自己付的） */
+const prepaidText = (x: Prepaid) => [x.tagCode, `${TAG_DEPOSIT_KIND_LABELS[x.kind]} ${x.depositNo}`, x.payerNote].filter(Boolean).join(' · ');
+
 /**
  * 结账单。showLines 为 false 时不列逐行明细（「流水」里按项目快照显示的那种单，逐行另列）；
  * footer 放在合计下面（「流水」的营业日、退款单、打印）
@@ -109,6 +125,10 @@ function tenderText(pm: ReceiptPayment): string {
 export function CheckoutReceipt({ detail, showLines = true, footer }: { detail: ReceiptDetail; showLines?: boolean; footer?: ReactNode }) {
   const perkPayments = new Set(detail.perks.map((k) => k.paymentId));
   const tenders = detail.payments.filter((pm) => !perkPayments.has(pm.id));
+  // 前台体验 06：合计是原合计（套餐抵扣、抹零、优惠都没减）；客人付的另写「实付」，其中押金、预付先付的和这次收的分开
+  const prepaidBy = new Map((detail.prepaid ?? []).map((x) => [x.paymentId, x]));
+  const received = checkoutReceivedOf(detail.payments);
+  const prepaid = detail.payments.reduce((n, pm) => (prepaidBy.has(pm.id) ? n + pm.amount : n), 0);
   return (
     <div className="space-y-3" data-testid="checkout-receipt">
       <div className="flex flex-wrap items-center gap-2 text-[12.5px] text-ink-3">
@@ -198,10 +218,13 @@ export function CheckoutReceipt({ detail, showLines = true, footer }: { detail: 
         <div className="space-y-1 border-t border-line bg-paper/60 px-3 py-2.5 text-[13px]" data-testid="checkout-tenders">
           {tenders.length === 0 && <p className="text-ink-3">{detail.perks.length > 0 ? '优惠后应付为 0，未收款' : '应收为 0，未收款'}</p>}
           {tenders.map((pm) => (
-            <div key={pm.id}>
+            <div key={pm.id} data-testid={prepaidBy.has(pm.id) ? 'checkout-tender-prepaid' : undefined}>
               <p className="flex flex-wrap items-baseline gap-2">
-                <span className="font-semibold">{CHECKOUT_METHOD_LABELS[pm.method]}</span>
-                <span className="min-w-0 flex-1 truncate text-[12px] text-ink-3">{tenderText(pm)}</span>
+                <span className="font-semibold">
+                  {prepaidBy.has(pm.id) && '先付 · '}
+                  {CHECKOUT_METHOD_LABELS[pm.method]}
+                </span>
+                <span className="min-w-0 flex-1 truncate text-[12px] text-ink-3">{prepaidBy.has(pm.id) ? prepaidText(prepaidBy.get(pm.id)!) : tenderText(pm)}</span>
                 <Money cents={pm.amount} className="font-bold" />
               </p>
               {pm.balance && (
@@ -227,6 +250,21 @@ export function CheckoutReceipt({ detail, showLines = true, footer }: { detail: 
               <Money cents={detail.totalAmount} className="text-[20px] font-bold text-pine" />
             </span>
           </p>
+          {(received !== detail.totalAmount || prepaid > 0) && (
+            <div data-testid="checkout-receipt-paid">
+              <p className="flex items-baseline justify-between">
+                <span className="font-bold">
+                  实付<span className="ml-1.5 text-[12px] font-normal text-ink-3">客人付的；合计里的套餐抵扣、抹零、优惠不是收的钱</span>
+                </span>
+                <Money cents={received} className="text-[16px] font-bold" />
+              </p>
+              {prepaid > 0 && (
+                <p className="num text-right text-[12px] text-ink-3">
+                  此前先付 {yuan(prepaid)} + 这次收 {yuan(received - prepaid)}
+                </p>
+              )}
+            </div>
+          )}
         </div>
       </div>
       {detail.remainingMates.length > 0 && detail.status === 'completed' && <p className="text-[12.5px] text-ink-3">同行组里还有 {detail.remainingMates.join('、')} 在店，离店时另行结账。</p>}

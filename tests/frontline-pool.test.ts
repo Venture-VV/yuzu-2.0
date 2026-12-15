@@ -1,6 +1,6 @@
 // 新版泡池（src/client/features/frontline/poolDeskModel.ts、poolDeskCard.ts，需求方 2026-12-01）：按技师类型分队、轮到谁、泡池项目、
 // 价钱、排位规则那一句；认刷卡第三步怎么把工牌和手牌分开（lookup 先认工牌，onTag 按「工牌#」认出来）。秒级，不连数据库。
-// 门店 2026-12-14 起项目在一级「项目面板」点选（取消首字母）：poolMenu 列全部能下的、menuGroups 按分类分好。
+// 门店 2026-12-14 起项目在一级「项目面板」点选（取消首字母）：poolMenu 列能下的、menuGroups 按分类分好；店主 2026-12-15 起只列「助浴」。
 // 认读卡器、去重、恢复框里的字是共用部件 deskCard.ts 的事（tests/frontline-deskcard.test.ts）。
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -134,40 +134,35 @@ test('泡池 · 轮到谁（需求方 2 A：不刷工牌直接回车）', async 
   await step('都没空：null（等候暂未开放）', () => expect(rotationPick([tech({ busy: { sessionId: 1, status: 'serving' } })], item({}), false)).toBeNull());
 });
 
-describe('泡池 · 项目与价钱（需求方 5 C；合并前改成「需要技师」的都能下）', () => {
+describe('泡池 · 项目与价钱（店主 2026-12-15：项目面板只留助浴）', () => {
+  const bath = { code: 'ZY', name: '助浴', group: '技师', sort: 8 };
   const list = [
     item({ id: 4, name: '足疗', category: '足浴' }),
-    item({ id: 1, name: '搓背' }),
-    item({ id: 2, name: '盐浴' }),
-    item({ id: 3, name: '牛奶浴', gender: 'female' }),
-    item({ id: 5, name: '旧搓背', active: false }),
-    item({ id: 6, name: '泡池搓澡', category: '洗浴', catalogCategory: { code: 'P', name: '泡池', group: '技师', sort: 1 } }),
-    item({ id: 7, name: '泡池门票', technicianRequired: false }),
+    item({ id: 1, name: '搓澡', category: '助浴' }),
+    item({ id: 2, name: '土耳其泡泡浴', category: ' 助浴 ' }),
+    item({ id: 3, name: 'SPA泡浴', category: '助浴', gender: 'female' }),
+    item({ id: 5, name: '旧搓澡', category: '助浴', active: false }),
+    item({ id: 6, name: '身体护理', category: '护理', catalogCategory: bath }),
+    item({ id: 7, name: '助浴门票', category: '助浴', technicianRequired: false }),
     item({ id: 8, name: '女宾推拿', category: '推拿', gender: 'female' }),
+    item({ id: 9, name: '泡池搓背', category: '泡池' }),
+    item({ id: 10, name: '价目表归 SPA', category: '助浴', catalogCategory: { code: 'S', name: 'SPA', group: '技师', sort: 2 } }),
   ];
   test('5 个场景', async ({ step }) => {
-    await step('列在用、需要技师、同性别或不限的（同旧版，不看分类）；「泡池」分类（项目分类或价目表分类）排在前面，其余照原来的先后', () => {
-      expect(poolItems(list, 'male').map((i) => i.id)).toEqual([1, 2, 6, 4]);
-      expect(poolItems(list, 'female').map((i) => i.id)).toEqual([1, 2, 3, 6, 4, 8]);
-    });
-    await step('不需要技师的不列，哪怕是「泡池」分类（服务端派钟会拒绝 TECHNICIAN_NOT_NEEDED）', () => {
-      expect(poolItems(list, 'male').some((i) => i.id === 7)).toBe(false);
-      expect(poolItems(list, 'female').some((i) => i.id === 7)).toBe(false);
-    });
-    await step('项目面板（门店 2026-12-14，取消首字母）：男女都列、限性别的留着标出来；「泡池」分类在前；不需要技师的、停用的不列', () => {
-      expect(poolMenu(list).map((i) => i.id)).toEqual([1, 2, 3, 6, 4, 8]);
-      // 每一边能下的照旧是面板里性别不限或同性别的
+    await step('只列「助浴」：项目分类或价目表分类叫助浴的（价目表的分类优先，同面板分段）；原来排最前的「泡池」分类、足疗、推拿都不列', () =>
+      expect(poolMenu(list).map((i) => i.id)).toEqual([1, 2, 3, 6]),
+    );
+    await step('每一边：性别不限或同性别的助浴项目，照价目表原来的先后', () => {
+      expect(poolItems(list, 'male').map((i) => i.id)).toEqual([1, 2, 6]);
+      expect(poolItems(list, 'female').map((i) => i.id)).toEqual([1, 2, 3, 6]);
       expect(poolItems(list, 'male').every((i) => poolMenu(list).includes(i))).toBe(true);
     });
-    await step('项目面板按分类分段：价目表的分类优先、没有的用项目自己的分类、都空的归「其他」；先后照第一次出现，「泡池」在前', () => {
-      const groups = menuGroups(poolMenu(list));
-      expect(groups.map((g) => [g.name, g.items.map((i) => i.id)])).toEqual([
-        ['泡池', [1, 2, 3, 6]],
-        ['足浴', [4]],
-        ['推拿', [8]],
-      ]);
+    await step('不需要技师的、停用的不列，哪怕是助浴（服务端派钟会拒绝 TECHNICIAN_NOT_NEEDED）', () => expect(poolMenu(list).some((i) => i.id === 7 || i.id === 5)).toBe(false));
+    await step('项目面板只有「助浴」一段（一段时不出分类页签）；归哪一类：价目表的分类优先、没有的用项目自己的分类、都空的归「其他」', () => {
+      expect(menuGroups(poolMenu(list)).map((g) => [g.name, g.items.map((i) => i.id)])).toEqual([['助浴', [1, 2, 3, 6]]]);
+      expect(menuGroups(list.filter((i) => i.id === 4 || i.id === 1 || i.id === 8)).map((g) => g.name)).toEqual(['足浴', '助浴', '推拿']);
       expect(menuGroupOf(item({ category: ' ', catalogCategory: null }))).toBe('其他');
-      expect(menuGroupOf(item({ category: '洗浴', catalogCategory: { code: 'P', name: ' 泡池 ', group: '技师', sort: 1 } }))).toBe('泡池');
+      expect(menuGroupOf(item({ category: '洗浴', catalogCategory: { code: 'P', name: ' 助浴 ', group: '技师', sort: 1 } }))).toBe('助浴');
       expect(menuGroups([])).toEqual([]);
     });
     await step('一项一个价不问档；几档价、价格不跟等级的要问；跟等级的按技师等级取价，提交时不带档', () => {

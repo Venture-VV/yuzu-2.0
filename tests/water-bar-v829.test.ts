@@ -10,7 +10,7 @@ import { decodePrintedText } from '../src/server/devices/escpos';
 import { kitchenTicketDoc } from '../src/server/modules/kitchen-print';
 import type { CheckoutPreview } from '../src/shared/checkout';
 import { prebillLineView } from '../src/shared/print';
-import { api, setup, type TestContext } from './helpers';
+import { api, mapItems, setup, type TestContext } from './helpers';
 
 let ctx: TestContext;
 let tagNo = 0;
@@ -41,7 +41,7 @@ beforeAll(async () => {
   ] as const) {
     const c = await api(ctx.app, ctx.owner, 'POST', '/api/items', { name, category: '饮品', price });
     item[name] = c.body.items.find((i: { name: string }) => i.name === name).id;
-    expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/items', { items: [{ id: item[name], stationId, slot }] })).status).toBe(200);
+    await mapItems(ctx, [{ id: item[name]!, stationId, slot }]);
   }
   expect((await api(ctx.app, ctx.owner, 'POST', '/api/frontdesk/tags/batch', { prefix: 'W', from: 1, to: 30, width: 3, zone: 'male' })).status).toBe(200);
 });

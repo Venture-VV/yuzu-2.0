@@ -47,8 +47,10 @@ import { useFrontlineAltKeys } from './frontlineAltKeys';
 import { pinInto } from './deskMember';
 import type { PayRow, usePayRows } from '../frontdesk/payments';
 import { seedPresetsFor } from './cashierDeskPay';
+import { dueSplitText, reduceAuthLines, reduceLiveText, reducePreviewOf, type DueSplit } from './cashierDeskReduce';
 import { frontdeskPendingNow, type useFrontdeskOp } from '../frontdesk/pending';
 import { previewCovers, type useBoard, type useRefreshFrontdesk, type useTicketTypes } from '../frontdesk/queries';
+import { autoFocusField } from '../../lib/keysMode';
 
 type VisitOp = ReturnType<typeof useFrontdeskOp<VisitDetail>>;
 
@@ -72,6 +74,7 @@ export function cashierDeskCommands({
   p,
   due,
   dueShown,
+  dueNow,
   activeReduce,
   perkCoupon,
   countCard,
@@ -122,6 +125,8 @@ export function cashierDeskCommands({
   p: CheckoutPreview | undefined;
   due: number | null;
   dueShown: number | null;
+  /** 屏上应收里的服务费、抹零、已经算进去的优惠（前台体验 07：F4 减免的提示照屏上的数写） */
+  dueNow: Pick<DueSplit, 'serviceFee' | 'roundOff' | 'offsets'>;
   activeReduce: StagedReduce | null;
   perkCoupon: CheckoutCouponOption | null;
   countCard: CountCardPick;
@@ -797,22 +802,32 @@ export function cashierDeskCommands({
   };
   /** 整单减免：先记在这一单上，收款时变成一笔「优惠 / 免单」，照柚子的规矩要当场授权 */
   const cmdReduce = async () => {
-    if (due === null) return toast({ tone: 'info', title: '应收还没算出来，稍等' });
-    const a = await askFor({ title: '整单减免', prompt: `减多少钱？现在应收 ${formatYuan(due)}${baseNote(due)}`, placeholder: '例如 50' });
+    if (due === null || dueShown === null) return toast({ tone: 'info', title: '应收还没算出来，稍等' });
+    // 前台体验 07：提示照屏上的应收写（基数、服务费、抹零分开），敲了金额当场算出减免后的应收；授权框里写同样的数（cashierDeskReduce.ts）
+    const now: DueSplit = { base: due, ...dueNow, due: dueShown };
+    const preview = (amount: number) => reducePreviewOf(p, due, amount, countCard);
+    const a = await askFor({
+      title: '整单减免',
+      prompt: `减多少钱？${dueSplitText(now, '现在应收')}${baseNote(due)}`,
+      placeholder: '例如 50',
+      live: (t) => reduceLiveText(t, { now, reducible: baseOf(due), preview, parse: parseYuan }),
+    });
     if (!a) return;
     const amount = parseYuan(a);
     if (amount === null || amount <= 0) return toast({ tone: 'error', title: '金额没看懂', body: '只输数字，例如 50' });
     if (amount >= baseOf(due)) return toast({ tone: 'error', title: '减免不能比应收还多', body: baseOf(due) < due ? '团购券抵掉的不再减免' : '要整单免掉，收款时选优惠 / 免单' });
+    const after = preview(amount);
     const reason = await askFor({
       title: '整单减免',
-      prompt: `减 ${formatYuan(amount)}，原因是？`,
+      prompt: `减 ${formatYuan(amount)}${after ? `，应收 ${formatYuan(dueShown)} → ${formatYuan(after.due)}` : ''}，原因是？`,
       options: ['服务补偿', '老客', '客诉补偿', '活动'].map((r) => ({ label: r, value: r })),
       placeholder: '也可以直接敲原因',
     });
     if (!reason) return;
     if (perkCoupon) setPerk(null);
     if (activeReduce) return toast({ tone: 'info', title: '已经有整单减免了', body: '先撤销那一笔，再减免' });
-    setReduce({ amount, reason, rateBp: null });
+    const tagCodes = (p?.visits ?? []).map((x) => x.tagCode);
+    setReduce({ amount, reason, rateBp: null, ...(after ? { lines: reduceAuthLines({ tagCodes, reason, amount, now, after, limits: board.data?.rules.compLimits }) } : {}) });
   };
 
   return {
@@ -841,12 +856,26 @@ export function cashierDeskCommands({
  * 离开收款（Esc、换手牌、勾选同组、去补单）会清掉这次的收款明细。CX53：已扫码到账的一笔不能就这么丢下，
  * 要么结完账，要么在收款明细里点「退回这笔」原路退给客人，才能离开。返回能不能离开。
  */
-export function deskLeavePay({ paying, pay, toast, setPaying }: { paying: boolean; pay: ReturnType<typeof usePayRows>; toast: ReturnType<typeof useToast>; setPaying: (x: boolean) => void }) {
+export function deskLeavePay({
+  paying,
+  pay,
+  toast,
+  setPaying,
+  keep,
+}: {
+  paying: boolean;
+  pay: ReturnType<typeof usePayRows>;
+  toast: ReturnType<typeof useToast>;
+  setPaying: (x: boolean) => void;
+  /** 前台体验 01：离开收款时亲手登记的几笔留着（cashierDeskHeld.tsx），回来按 F12 带回 */
+  keep?: (rows: readonly PayRow[]) => void;
+}) {
   return () => {
     if (paying && pay.rows.some((r) => !!r.payTx)) {
       toast({ tone: 'error', title: '已扫码收了客人的钱，不能丢下这一单', body: '结完账；或点「改这几笔」，在扫码那一笔上用鼠标点「退回这笔」原路退给客人' });
       return false;
     }
+    if (paying) keep?.(pay.rows);
     setPaying(false);
     return true;
   };
@@ -1090,7 +1119,7 @@ export function useCashierDeskPayKeys({
       const root = b.parentElement?.parentElement;
       b.click();
       // 新加的那一笔在列表最后：光标放到它的金额框（同 PaymentsSection）
-      requestAnimationFrame(() => root?.querySelector<HTMLInputElement>('ul > li:last-child input')?.focus());
+      requestAnimationFrame(() => autoFocusField(root?.querySelector<HTMLInputElement>('ul > li:last-child input')));
     } else toast({ tone: 'info', title: r.text, body: r.body });
     return true;
   });

@@ -14,6 +14,7 @@
 import { expect, request, test, type APIRequestContext, type Browser, type Page } from '@playwright/test';
 import { slotKey, slotLabel, type DiningAdmin, type KitchenBoard } from '../src/shared/dining';
 import { DEMO_PASSWORD } from '../src/server/seed';
+import { ensureDish as fixtureDish, offDish } from './dish-fixture';
 import { expectFits } from './fits';
 import { passPortal } from './portal';
 
@@ -56,27 +57,18 @@ async function send<T>(api: APIRequestContext, method: 'get' | 'post' | 'put', u
 
 const kitchen = (api: APIRequestContext) => send<KitchenBoard>(api, 'get', '/api/kitchen');
 
-/** 专用菜（没有就建、下架的重新上架）挂到专用档口（没有就建、停用的重新启用），归在水吧 · 手作饮料 */
+/** 专用档口（没有就建、停用的重新启用）上的专用菜（菜品管理里没有就建、下架的重新上架），归在水吧 · 手作饮料 */
 async function ensureDish(api: APIRequestContext): Promise<number> {
-  const items = (await send<{ items: { id: number; name: string; active: boolean }[] }>(api, 'get', '/api/catalog?all=1')).items;
-  const old = items.find((i) => i.name === DISH.name);
-  const body = { name: DISH.name, category: DISH.category, price: DISH.price };
-  if (!old) await send(api, 'post', '/api/items', body);
-  else if (!old.active) await send(api, 'put', `/api/items/${old.id}`, { ...body, active: true });
   let admin = await send<DiningAdmin>(api, 'get', '/api/admin/dining');
   const st = admin.stations.find((s) => s.name === DISH.station);
   if (!st) admin = await send<DiningAdmin>(api, 'post', '/api/admin/dining/stations', { name: DISH.station });
   else if (!st.active) admin = await send<DiningAdmin>(api, 'put', `/api/admin/dining/stations/${st.id}`, { name: DISH.station, sortOrder: st.sortOrder, active: true });
-  const id = admin.items.find((i) => i.name === DISH.name)!.id;
-  await send(api, 'put', '/api/admin/dining/items', { items: [{ id, stationId: admin.stations.find((s) => s.name === DISH.station)!.id, slot: DISH.slot }] });
-  return id;
+  return fixtureDish(api, { name: DISH.name, category: DISH.category, price: DISH.price, slot: DISH.slot, stationId: admin.stations.find((s) => s.name === DISH.station)!.id });
 }
 
 async function dropDish(api: APIRequestContext, id: number | null) {
-  if (id !== null) {
-    await api.put('/api/admin/dining/items', { data: { items: [{ id, stationId: null }] } });
-    await api.put(`/api/items/${id}`, { data: { name: DISH.name, category: DISH.category, price: DISH.price, active: false } });
-  }
+  // 收尾不盖住用例本身的失败：下架不成功的不再报
+  if (id !== null) await offDish(api, id).catch(() => undefined);
   const admin = await api.get('/api/admin/dining');
   const st = admin.ok() ? ((await admin.json()) as DiningAdmin).stations.find((s) => s.name === DISH.station) : undefined;
   if (st?.active) await api.put(`/api/admin/dining/stations/${st.id}`, { data: { name: st.name, sortOrder: st.sortOrder, active: false } });

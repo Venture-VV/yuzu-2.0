@@ -8,7 +8,7 @@ import { test } from './steps';
 import type { EmenuAdmin } from '../src/shared/emenu';
 import { emenuDishPool, searchDishPool } from '../src/shared/emenu-dish-pool';
 import type { DishesBoard } from '../src/shared/dishes';
-import { api, setup, type TestContext } from './helpers';
+import { api, mapItems, setup, type TestContext } from './helpers';
 
 let ctx: TestContext;
 let stationId = 0;
@@ -39,8 +39,8 @@ beforeAll(async () => {
   }
   const st = await api(ctx.app, ctx.owner, 'POST', '/api/admin/dining/stations', { name: '厨房' });
   stationId = st.body.stations.find((s: { name: string }) => s.name === '厨房').id;
-  const kitchen = ['黑椒牛仔骨', '龙虾班尼迪蛋', '陈皮普洱'].map((n) => ({ id: item[n], stationId }));
-  expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/items', { items: kitchen })).status).toBe(200);
+  const kitchen = ['黑椒牛仔骨', '龙虾班尼迪蛋', '陈皮普洱'].map((n) => ({ id: item[n]!, stationId }));
+  await mapItems(ctx, kitchen);
   // 菜品管理里的餐段、英文名、单位（价目表零点菜品落库时写的那几列）
   await ctx.sql`UPDATE service_items SET sale_periods = '{lunch,dinner}', dish_name_en = 'Black Pepper Beef Short Ribs', dish_unit = '例' WHERE id = ${item['黑椒牛仔骨']!}`;
   await ctx.sql`UPDATE service_items SET sale_periods = '{breakfast}' WHERE id = ${item['龙虾班尼迪蛋']!}`;

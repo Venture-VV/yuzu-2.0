@@ -73,6 +73,8 @@ export interface KitchenSlipMeta {
 export function kitchenWhere(x: { tableName: string | null; tagCode: string | null; deliverRoom: string; deliverTo: string }): string {
   if (x.tableName !== null) return `桌 ${x.tableName}`;
   if (x.deliverRoom) return `房 ${x.deliverRoom}`;
+  // 刷手牌、又写了送到哪张桌的（平板刷手牌下单、小程序扫桌码）：桌号和手牌都写，后厨知道端到哪（店主 2026-12-15「平板系统点餐要保证厨房档口能出单」）
+  if (x.tagCode && x.deliverTo) return `${x.deliverTo.startsWith('客房') ? x.deliverTo : `${x.deliverTo} 桌`} · 手牌 ${x.tagCode}`;
   if (x.tagCode) return `手牌 ${x.tagCode}`;
   if (x.deliverTo) return x.deliverTo.startsWith('客房') ? x.deliverTo : `${x.deliverTo} 桌`;
   return '散客';

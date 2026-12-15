@@ -10,6 +10,7 @@ import {
   dishDraftHowTo,
   dishDraftText,
   isDraftPrice,
+  keptDishPrice,
   dishNoteFits,
   filterDishes,
   parseSheetPrice,
@@ -66,17 +67,26 @@ test('改价：前后对比', async ({ step }) => {
       { tier: 'premium', oldPrice: null, newPrice: 5800 },
     ]);
     expect(priceDiff(before, [...before].reverse())).toEqual([]);
-    expect(priceDiff([], before).map(priceChangeText)).toEqual(['新加 标准 ¥38.00', '新加 专业 ¥48.00']);
-    expect(priceDiff(before, after).map(priceChangeText)).toEqual(['标准 ¥38.00 → ¥42.00', '去掉 专业（原 ¥48.00）', '新加 优选 ¥58.00']);
+    // SM11 起一道菜一个售价：标准档写「售价」；专业、优选只出现在升级前的改价记录里
+    expect(priceDiff([], before).map(priceChangeText)).toEqual(['新加 售价 ¥38.00', '新加 专业 ¥48.00']);
+    expect(priceDiff(before, after).map(priceChangeText)).toEqual(['售价 ¥38.00 → ¥42.00', '去掉 专业（原 ¥48.00）', '新加 优选 ¥58.00']);
   });
-  await step('规格与价格的字：一档只写价格，多档写上档名', () => {
+  await step('售价的字：一道菜一个价；读到升级前的几档照「只留标准价」，没有标准价的写最便宜的一档（SM11）', () => {
     expect(pricesText([{ tier: 'standard', price: 3800 }])).toBe('¥38.00');
     expect(
       pricesText([
+        { tier: 'premium', price: 3500 },
         { tier: 'standard', price: 3800 },
-        { tier: 'premium', price: 5800 },
       ]),
-    ).toBe('标准 ¥38.00 / 优选 ¥58.00');
+    ).toBe('¥38.00');
+    expect(
+      pricesText([
+        { tier: 'professional', price: 5200 },
+        { tier: 'premium', price: 4800 },
+      ]),
+    ).toBe('¥48.00');
+    expect(pricesText([])).toBe('未定价');
+    expect(keptDishPrice([])).toBeNull();
   });
 });
 

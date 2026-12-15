@@ -104,7 +104,13 @@ export function IssueDeskGroups({
                       {marked.map((t) => (
                         <span key={t.code} className="inline-flex flex-wrap items-center gap-1">
                           {g.tags.length > 1 && <span className="num text-[12px] font-bold text-ink-2">{t.code}</span>}
-                          <VisitStatusChips visit={{ ...t.visit!, guestCategory: undefined }} now={now} testId={`group-tag-${t.code}`} />
+                          {/* 手机宽（商米 V3 360 像素）这一栏只有一百多像素：小标放不下时折行，不把清单撑出横向滚动条 */}
+                          <VisitStatusChips
+                            visit={{ ...t.visit!, guestCategory: undefined }}
+                            now={now}
+                            testId={`group-tag-${t.code}`}
+                            chipClass="max-sm:shrink max-sm:py-1 max-sm:leading-tight max-sm:whitespace-normal"
+                          />
                         </span>
                       ))}
                     </span>
@@ -445,7 +451,7 @@ export function IssueDeskGuestCard({
       <p className="mt-1 text-[12.5px] text-ink-2">
         {cv.guest.category || cats[0]}
         {cv.guestLabel ? ` · ${cv.guestLabel}` : ''}
-        {cv.ticket ? ` · ${cv.ticket.name}` : ''} · 入场 {formatTime(cv.checkedInAt)} · 在场 {stayText(cv.checkedInAt, now)}
+        {/* CRMZ3（店主 2026-12-15）：发卡台的客人卡不写票种，票种在收银台看、在收银台调 */} · 入场 {formatTime(cv.checkedInAt)} · 在场 {stayText(cv.checkedInAt, now)}
         {cv.group ? ` · 同行 ${cv.group.mates.filter((m) => m.status === 'open').length} 人` : ''}
         {cv.tag.kind === 'vip' ? ` · VIP 柜 ${cv.tag.vipLevel ?? ''} 级${cv.vipOverrideByName ? `（${cv.vipOverrideByName}授权）` : ''}` : ''}
         {cv.awaySince ? ` · 外出中（${formatTime(cv.awaySince)} 起）` : ''}

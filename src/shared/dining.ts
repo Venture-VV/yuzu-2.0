@@ -12,11 +12,9 @@ import type { PriceMode } from './dish-price-mode';
 import type { TableCharge } from './table-charges';
 import type { CheckoutMember } from './checkout';
 import type { LedgerKind, LedgerVoidRate, TableStateInfo, VoidBlame } from './dining-v8115';
-import type { TierPrice } from './catalog';
-import type { ItemCatalogCategory } from './types';
 import type { ComboPartOption, DishAddonOption, DishMethodGroup, DishMethodOption, DishPart } from './dishes';
 import type { DishWindow } from './dining-v8139';
-import type { SalePeriod } from './menu-rules';
+import type { BarHours, SalePeriod } from './menu-rules';
 import type { RoomSet } from './room-sets';
 import { DEFAULT_MEAL_PERIODS } from './dining-meals';
 import type { DeviceErrorCode, DeviceStatus } from './devices';
@@ -52,15 +50,10 @@ export interface DiningRules {
   /** 待清台超过多少分钟算久了（8.1.17 BW-2，默认 15）：格子上标出、进餐饮的待办数 */
   dirtyAlertMinutes: number;
   /**
-   * 餐厅、水吧的小分类（8.1.39 餐饮 B，R4 菜单分类分界面）：后台「餐饮」里改，默认就是原来写死的那两份名单；
-   * 果吧不细分。还有菜用着的小分类不能删、不能改名（先把菜挪走）
+   * 餐厅、水吧的小分类（8.1.39 餐饮 B，R4 菜单分类分界面），默认就是原来写死的那两份名单；果吧不细分。
+   * 菜品 SKU 表第 3 批起只由上传的菜品表定（表里出现的分类，docs/DISH_SKU_MATRIX.md 第 4.2 节），保存餐饮规则不动它
    */
   outletGroups: DiningOutletGroups;
-  /**
-   * 菜单分组的默认档口（8.2.4，docs/V8224_DINING.md 第 1 节）：点单分类（restaurant:点心）→ 档口。
-   * 菜品没「单独设档口」的按分组走（例如「点心」→ 茶点档口）；在后台「档口与出品」里改（能管理价目的岗位），保存餐饮规则不动它
-   */
-  groupStations: Record<string, number>;
   /** 门店的服务费默认（8.2.4，万分之几，默认 0）：桌台没单独设比例的按它收 */
   serviceFeeBp: number;
   /** 门店默认的服务费用在哪些桌（8.2.4）：rooms 只用在挂了房型的包房（默认），all 所有桌台 */
@@ -81,6 +74,11 @@ export interface DiningRules {
    * 平板本来就要填桌号；水吧、果吧在吧台刷手牌照旧不用填
    */
   requireTable: boolean;
+  /**
+   * 水吧、果吧的供应时间（店主 2026-12-15 SM40，docs/DISH_SKU_MATRIX.md 第 4.5 节）：各一段，null = 不限（照旧只看餐段）。
+   * 设了的，这一处的菜只在勾的出餐时间与供应时间重叠的时候卖（@shared/menu-rules 的 barSaleWindows）；起止时间「餐饮设置」的人能改
+   */
+  barHours: BarHours;
 }
 
 /** 能自己设小分类的两处（果吧不细分） */
@@ -132,7 +130,6 @@ export const DEFAULT_DINING_RULES: DiningRules = {
   autoRestore: false,
   dirtyAlertMinutes: 15,
   outletGroups: DEFAULT_OUTLET_GROUPS,
-  groupStations: {},
   serviceFeeBp: 0,
   serviceFeeScope: 'rooms',
   returnWindowMinutes: 30,
@@ -140,6 +137,8 @@ export const DEFAULT_DINING_RULES: DiningRules = {
   firstCupFree: true,
   waterGiftHours: 2,
   requireTable: false,
+  // SM42：默认不限，升级上来的店和以前一样；店里在餐饮设置填了才生效
+  barHours: { water: null, fruit: null },
 };
 
 /** 水吧赠饮的间隔最多 24 小时（WG7） */
@@ -436,8 +435,6 @@ export interface MenuDish {
   /** 点单分类（8.1.7）：在哪一处、哪个小分类（后台没设的按默认归） */
   outlet: DiningOutlet;
   group: string;
-  /** 价目表的分类（价目表重做第三批）：零点菜品「餐段 → 菜品分类」，上一级（group）是餐段；不是价目表来的不带 */
-  catalogCategory?: ItemCatalogCategory | null;
   /**
    * 菜品管理（8.1.15，docs/DISHES_V8115.md）：可选的做法（不加钱，选了写进出品备注）、能点的加料（另起一行、备注写「配 某菜」）、
    * 套餐含哪几样（下单一行，出品单上列出来）。点单页的菜单才带，都没有的菜不带；厨房屏的沽清列表不带
@@ -447,12 +444,11 @@ export interface MenuDish {
   /** 套餐含哪几样；8.1.17 起带价目项目与可换成的几样（BW7） */
   combo?: ComboPartOption[];
   /**
-   * 8.1.17（docs/DISHES_V8117.md）：做法的分组与加价（有做法的菜带，名字与 methods 一样、同样的顺序）、做法的组（分了组的才带）；
-   * 多档的菜各档的价（BW5：只有一档的不带，点单页不弹选档）
+   * 8.1.17（docs/DISHES_V8117.md）：做法的分组与加价（有做法的菜带，名字与 methods 一样、同样的顺序）、做法的组（分了组的才带）。
+   * 菜品 SKU 表第 3 批 3d（SM11）起一道菜一个售价，不再带各档的价（以前多档的菜点单时选档，BW5）
    */
   methodOptions?: DishMethodOption[];
   methodGroups?: DishMethodGroup[];
-  prices?: TierPrice[];
   /** 计价方式（8.1.39）：时价 / 杂项、称重的才带，点的时候填价、斤数；按价目的不带 */
   priceMode?: Exclude<PriceMode, 'fixed'>;
   /**

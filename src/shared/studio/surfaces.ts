@@ -145,7 +145,7 @@ export const EMENU_SURFACE: StudioSurfaceDef = {
   kind: 'tablet',
   size: { w: 1024, h: 768 },
   screens: [
-    { key: 'start', label: '起始页', hint: '客人坐下看到的第一屏：点屏幕任何地方开始点餐（输入手牌、桌号、人数的弹窗照旧）', background: '$photo' },
+    { key: 'start', label: '欢迎页', hint: '开台后交给客人的第一屏（电子菜单第 E3 批，原「起始页」）：点屏幕任何地方，输手牌、人数开始点餐；开着「平板开台」时桌号已经带上', background: '$photo' },
     { key: 'menu', label: '菜单页', hint: '翻菜单、加菜：菜单页的分类、版面、菜品在后台「电子菜单」里维护；这里可以加装饰、改主题', background: null },
   ],
   colors: [
@@ -158,7 +158,7 @@ export const EMENU_SURFACE: StudioSurfaceDef = {
     { key: 'band', label: '提示条底色', default: '#f8f7db' },
     { key: 'key', label: '数字键', default: '#f4f3f2' },
     { key: 'key2', label: '数字键（按下）', default: '#dbdbdb' },
-    { key: 'photo', label: '图片占位、起始页底', default: '#d3d3d3' },
+    { key: 'photo', label: '图片占位、欢迎页底', default: '#d3d3d3' },
     { key: 'light', label: '浅色字（深底上）', default: '#efefef' },
     { key: 'error', label: '出错', default: '#a2412b' },
     // 这里加一项，版面里就多存一个主题色：退回上一版时，上一版的工作台不认、整份版面读不了也存不进（8.1.7 就是这样）。
@@ -228,7 +228,7 @@ export const EMENU_SURFACE: StudioSurfaceDef = {
       size: { w: 78.64, h: 76.633 },
       resize: 'scale',
       move: true,
-      props: [{ key: 'color', label: '颜色（自动：起始页有大图时浅色）', ...AUTO_COLOR }],
+      props: [{ key: 'color', label: '颜色（自动：欢迎页有大图时浅色）', ...AUTO_COLOR }],
     },
     'brand.logoRow': {
       key: 'brand.logoRow',
@@ -239,7 +239,7 @@ export const EMENU_SURFACE: StudioSurfaceDef = {
       size: { w: 79.81, h: 14.958 },
       resize: 'scale',
       move: true,
-      props: [{ key: 'color', label: '颜色（自动：起始页有大图时浅色）', ...AUTO_COLOR }],
+      props: [{ key: 'color', label: '颜色（自动：欢迎页有大图时浅色）', ...AUTO_COLOR }],
     },
     'start.pending': {
       key: 'start.pending',

@@ -6,8 +6,9 @@
 //   · 加钟由原技师继续，记为点钟（客人选了继续让这位技师做）；
 //   · 提成按项目售价的比例（默认 40%），点钟每钟另加 ¥10；可以按项目改成每钟固定金额（按价格档）。
 
-import { PRICE_TIERS, type PriceTier } from './catalog';
+import { CLOCK_KIND_LABELS, halfClockCents, PRICE_TIERS, type ClockKind, type PriceTier } from './catalog';
 import type { CallType, Technician, TechnicianBookingHint, TechnicianRules } from './technicians';
+import { spaceLabel } from './spaces';
 import { normalizeQuery } from './pinyin-initials';
 import { matchesTechnician, servesCategory, type AnnouncerClaim, type ClockCall, type LeaveType, type TechShift } from './technician-admin';
 
@@ -57,6 +58,96 @@ export interface ClockroomRules {
    * 还在钟上的下钟后下牌（期间不接新的派钟、轮钟）；下钟时已进了下一个班次的留在牌上、人工下牌。关掉时下牌全靠人工
    */
   shiftEndAutoOff: boolean;
+  /**
+   * 单双钟加钟分界时长（分钟，2026-12-15《技师需求开发》需求 2，默认 70）：只管没标钟型的项目——标了单钟 / 双钟的按标的（itemClockCategory）。
+   * ≤ 此分钟数的项目为单钟（加钟按项目原价、原时长）；> 此分钟数的项目为双钟（加钟可选加单钟=原价一半/时长一半，或加双钟=原价/完整时长）
+   */
+  singleClockMaxMinutes: number;
+}
+
+export const EXTEND_MODES = ['single', 'double'] as const;
+export type ExtendMode = (typeof EXTEND_MODES)[number];
+export const EXTEND_MODE_LABELS: Record<ExtendMode, string> = {
+  single: '加单钟',
+  double: '加双钟',
+};
+export const DEFAULT_SINGLE_CLOCK_MAX_MINUTES = 70;
+
+/**
+ * 项目属于单钟还是双钟（店主 2026-12-15 加钟规则）：
+ *   · 项目标了钟型的（后台「钟型」、正式表时长后面的括号，`service_items.clock_kind`）按标的——标了单钟的只能整个项目加，标了双钟的可以半个半个加；
+ *   · 没标的按时长与分界（默认 70 分钟）：≤ 分界为单钟，> 分界为双钟（2026-12-15《技师需求开发》需求 2）
+ */
+export const itemClockCategory = (durationMinutes: number, singleClockMaxMinutes = DEFAULT_SINGLE_CLOCK_MAX_MINUTES, clockKind: ClockKind | null = null): ClockKind =>
+  clockKind ?? (durationMinutes <= singleClockMaxMinutes ? 'single' : 'double');
+
+/** 钟型怎么来的一句（提示、报错用）：标了的写「标了双钟」，没标的写「90 分钟，没标钟型按时长算双钟」 */
+export function clockCategoryText(durationMinutes: number, singleClockMaxMinutes = DEFAULT_SINGLE_CLOCK_MAX_MINUTES, clockKind: ClockKind | null = null): string {
+  if (clockKind) return `标了${CLOCK_KIND_LABELS[clockKind]}`;
+  const cat = itemClockCategory(durationMinutes, singleClockMaxMinutes);
+  return `${durationMinutes} 分钟，没标钟型按时长算${CLOCK_KIND_LABELS[cat]}（${cat === 'single' ? '≤' : '>'} ${singleClockMaxMinutes} 分钟）`;
+}
+
+/**
+ * 计算加钟价格（分）与时长（分钟）。unitPriceCents 是客人做着的这一档（专业 / 资深）的项目价，不是项目的默认价：
+ *   · 单钟项目：只能整个项目加——原价、原时长（只认 single）；
+ *   · 双钟项目：加单钟是半个项目——原价一半（四舍五入整数分）、时长一半（四舍五入整数分钟，至少 1 分钟）；加双钟是整个项目——原价、完整时长
+ */
+export function quoteExtension(
+  itemMinutes: number,
+  unitPriceCents: number,
+  mode: ExtendMode,
+  singleClockMaxMinutes = DEFAULT_SINGLE_CLOCK_MAX_MINUTES,
+  clockKind: ClockKind | null = null,
+): { category: ClockKind; mode: ExtendMode; unitPrice: number; minutes: number } {
+  const category = itemClockCategory(itemMinutes, singleClockMaxMinutes, clockKind);
+  if (category === 'double' && mode === 'single') {
+    return {
+      category,
+      mode: 'single',
+      unitPrice: halfClockCents(unitPriceCents),
+      minutes: Math.max(1, Math.round(itemMinutes / 2)),
+    };
+  }
+  return {
+    category,
+    mode: category === 'single' ? 'single' : 'double',
+    unitPrice: unitPriceCents,
+    minutes: Math.max(1, itemMinutes),
+  };
+}
+
+export interface ExtendOption {
+  mode: ExtendMode;
+  label: string;
+  unitPrice: number;
+  minutes: number;
+  category: ClockKind;
+}
+
+/** 根据项目钟型（没标的按时长）与客人这一档的价格列出可选加钟方式（单钟项目 1 项，双钟项目 2 项） */
+export function extensionOptionsFor(itemMinutes: number, unitPriceCents: number, singleClockMaxMinutes = DEFAULT_SINGLE_CLOCK_MAX_MINUTES, clockKind: ClockKind | null = null): ExtendOption[] {
+  const category = itemClockCategory(itemMinutes, singleClockMaxMinutes, clockKind);
+  if (category === 'single') {
+    const q = quoteExtension(itemMinutes, unitPriceCents, 'single', singleClockMaxMinutes, clockKind);
+    return [{ ...q, label: '加单钟（单钟项目整个加 · 原价 · 原时长）' }];
+  }
+  const single = quoteExtension(itemMinutes, unitPriceCents, 'single', singleClockMaxMinutes, clockKind);
+  const dbl = quoteExtension(itemMinutes, unitPriceCents, 'double', singleClockMaxMinutes, clockKind);
+  return [
+    { ...single, label: '加单钟（半个项目 · 原价一半 · 时长一半）' },
+    { ...dbl, label: '加双钟（整个项目 · 原价 · 完整时长）' },
+  ];
+}
+
+/**
+ * 加钟按哪一档计价（店主 2026-12-15「客人做的专业就只能按自己做的项目价格加」）：跟客人原来那张钟单的档位走（专业的加专业价、资深的加资深价），
+ * 不跟技师此刻的等级、不让另选。项目有这一档就是它；没有的只有一种情况照旧认——原来是「标准」、项目现在有「专业」
+ * （全品类价目表把双价项目换成「专业 / 资深」两档，专业价写在原来的标准档上，同一个价，PC28）；别的没有这一档返回 null（加不了）
+ */
+export function extensionTier(original: PriceTier, itemTiers: readonly PriceTier[]): PriceTier | null {
+  if (itemTiers.includes(original)) return original;
+  return original === 'standard' && itemTiers.includes('professional') ? 'professional' : null;
 }
 
 export const PREP_OVERDUE = ['remind', 'late', 'start'] as const;
@@ -94,6 +185,7 @@ export const DEFAULT_CLOCKROOM_RULES: ClockroomRules = {
   prepFemaleMinutes: null,
   prepOverdue: 'late',
   shiftEndAutoOff: false,
+  singleClockMaxMinutes: DEFAULT_SINGLE_CLOCK_MAX_MINUTES,
 };
 
 /** 点钟按哪个时机排到队尾：「与轮钟相同」跟着轮钟的设置（12.08） */
@@ -164,6 +256,59 @@ export const EVENT_KIND_LABELS: Record<ClockEventKind, string> = {
   call: '叫号',
 };
 
+/** 接单后满 10 分钟未在对应包房终端起钟的钟房标红与右上角告警 */
+export interface ClockStartOverdueAlert {
+  sessionId: number;
+  sessionNo: string;
+  technicianId: number;
+  techNo: string;
+  techName: string;
+  itemName: string;
+  tagCode: string;
+  roomLabel: string | null;
+  acceptedAt: string;
+  overdueAt: string;
+}
+
+/** 从钟房看板活跃钟单中提取「接单满 10 分钟仍未起钟」告警，同时给出按技师索引（用于技师牌标红） */
+export function startOverdueAlertsOf(
+  sessions: readonly {
+    id: number;
+    sessionNo: string;
+    technicianId: number;
+    techNo: string;
+    techName: string;
+    itemName: string;
+    tagCode: string;
+    status: 'waiting' | 'serving';
+    spaceCode: string | null;
+    spaceName: string | null;
+    mobileAcceptedAt: string | Date | null;
+    mobileStartOverdueAt: string | Date | null;
+  }[],
+): { alerts: ClockStartOverdueAlert[]; byTech: Map<number, ClockStartOverdueAlert> } {
+  const alerts: ClockStartOverdueAlert[] = [];
+  const byTech = new Map<number, ClockStartOverdueAlert>();
+  for (const s of sessions) {
+    if (s.status !== 'waiting' || !s.mobileStartOverdueAt) continue;
+    const item: ClockStartOverdueAlert = {
+      sessionId: Number(s.id),
+      sessionNo: s.sessionNo,
+      technicianId: Number(s.technicianId),
+      techNo: s.techNo,
+      techName: s.techName,
+      itemName: s.itemName,
+      tagCode: s.tagCode,
+      roomLabel: s.spaceCode ? spaceLabel(s.spaceCode, s.spaceName ?? '') : null,
+      acceptedAt: new Date(s.mobileAcceptedAt ?? s.mobileStartOverdueAt).toISOString(),
+      overdueAt: new Date(s.mobileStartOverdueAt).toISOString(),
+    };
+    alerts.push(item);
+    if (!byTech.has(item.technicianId)) byTech.set(item.technicianId, item);
+  }
+  return { alerts, byTech };
+}
+
 /** 钟房看板上的技师 */
 export interface BoardTechnician extends Technician {
   state: TechState;
@@ -191,6 +336,8 @@ export interface BoardTechnician extends Technician {
   overtime: boolean;
   /** 暂离中（8.3.44）：回来排第几位、暂离的原因与开始时间；不在暂离为 null */
   away: BoardAway | null;
+  /** 手机端接单满 10 分钟仍未在对应包房终端起钟：非空时钟房自动把该技师标红 */
+  startOverdue?: ClockStartOverdueAlert | null;
 }
 
 /** 暂离中的技师（8.3.44）：position 按后台「暂离回来排哪」算（保留原位就是原来的位置）；since 取今天最后一条暂离的钟房日志，查不到为 null */
@@ -234,6 +381,10 @@ export interface BoardSession {
   prepLate?: boolean;
   /** 包房终端暂停计时（迁移 990）：正在暂停的这一次从什么时候起；没在暂停为 null */
   pausedAt?: string | null;
+  /** 技师手机端接钟状态（迁移 686） */
+  mobileDispatchStatus?: 'pending' | 'accepted' | 'expired' | null;
+  mobileAcceptedAt?: string | null;
+  mobileStartOverdueAt?: string | null;
 }
 
 /**
@@ -299,6 +450,8 @@ export interface ClockroomBoard {
   /** 最近的叫号（8.1.15，旧的在前）与主播报终端 */
   calls: ClockCall[];
   announcer: AnnouncerClaim | null;
+  /** 接单 10 分钟未在对应终端起钟的告警列表（钟房页右上角弹窗提醒） */
+  startOverdueAlerts?: ClockStartOverdueAlert[];
 }
 
 /**
@@ -408,7 +561,11 @@ export interface ClockEvent {
 
 // ───────────────────────── 提成 ─────────────────────────
 
-/** 一个项目（或默认）的提成：按明细金额的比例（基点，40% = 4000），或每钟固定金额（按价格档，分） */
+/** 技师提成固定两档（与前端技师等级「专业」「资深」同步） */
+export const TECH_COMMISSION_TIERS = ['professional', 'premium'] as const;
+export type TechCommissionTier = (typeof TECH_COMMISSION_TIERS)[number];
+
+/** 一个项目（或默认）的提成：历史按明细金额比例（基点，40% = 4000），或每钟固定金额（两档：专业 / 资深，分） */
 export type CommissionBase = { kind: 'percent'; rateBp: number } | { kind: 'fixed'; perClock: Partial<Record<PriceTier, number>> };
 
 /**
@@ -442,11 +599,21 @@ export interface CommissionRules {
   /** 按星级覆盖默认（8.2.2，键为星级 1–10）：项目覆盖优先，其次星级，最后默认 */
   stars?: Record<string, CommissionBase>;
   /**
-   * 按分钟（12.08）：设了就是「实际分钟 × 板块单价」，点钟、扩钟奖励都不算；没归板块的项目照上面的规则算（不加奖励，TK5）；
-   * 扩钟按建议金额、到后台确认（TK11）。没设（null）照原来的规则
+   * 按分钟（12.08，2026-12-15 补齐扩钟固定提成）：设了就是「实际分钟 × 板块单价」；新版（calcVersion ≥ 2）如有扩钟（callType = 'call'）且设了 callBonus > 0，
+   * 额外加上扩钟提成（callBonus × 钟数），并到「扩钟提成」页签确认金额；没归板块的项目照两档固定金额规则算（不加点钟奖励，TK5）。
+   * 没设（null）照每钟固定金额（或历史比例）规则
    */
   perMinute?: PerMinuteRules | null;
+  /**
+   * 提成计算语义版本（2026-12-15）：
+   * - 未写 / 1（历史版本）：保持旧语义（按分钟模式扩钟不加 callBonus、fixedPerClockOf 沿用旧兜底序），保证历史报表与反结账分文不差；
+   * - 2（本次起新保存的版本）：按分钟模式扩钟叠加 callBonus、固定金额两档优先专业/资深。
+   */
+  calcVersion?: 1 | 2;
 }
+
+/** 当前规则版本是否采用 2026-12-15 新版提成语义 */
+export const isV2Commission = (rules: CommissionRules): boolean => (rules.calcVersion ?? 1) >= 2;
 
 export const DEFAULT_COMMISSION_RULES: CommissionRules = {
   base: { kind: 'percent', rateBp: 4000 },
@@ -480,6 +647,15 @@ export interface LineCommission {
   board: string | null;
 }
 
+/** 每钟固定金额取值：v2（新版两档）优先专业/资深；v1（历史版本）严格沿用旧兜底顺序，保证历史报表与反结账分文不差 */
+function fixedPerClockOf(perClock: Partial<Record<PriceTier, number>>, tier: PriceTier | null, v2: boolean): number {
+  if (!v2) {
+    return (tier ? perClock[tier] : undefined) ?? perClock.standard ?? perClock.professional ?? perClock.premium ?? 0;
+  }
+  if (tier === 'premium') return perClock.premium ?? perClock.professional ?? perClock.standard ?? 0;
+  return perClock.professional ?? perClock.standard ?? perClock.premium ?? 0;
+}
+
 /**
  * 一条技师明细的提成（金额与钟数取正数，冲回时由调用方乘 −1，保证正负完全相抵）。
  * minutes：这条明细的实际分钟（按分钟的规则用；调用方按钟单分好，splitMinutes）
@@ -497,13 +673,18 @@ export function lineCommission(
     minutes?: number | null;
   },
 ): LineCommission {
+  const v2 = isV2Commission(rules);
   if (rules.perMinute) {
+    const callPer = v2 && line.callType === 'call' && (rules.callBonus ?? 0) > 0 ? rules.callBonus! : 0;
+    const callBonus = callPer * line.quantity;
     const board = minuteBoardOf(rules.perMinute, { itemId: line.itemId, category: line.category ?? null });
     if (board && line.minutes !== null && line.minutes !== undefined) {
       const rate = minuteRateOf(board, line.tier);
       const base = Math.round(line.minutes * rate);
       const grade = board.professional === board.premium ? '不分等级' : line.tier === 'premium' ? '资深' : '专业';
-      return { base, bonus: 0, formula: `${line.minutes} 分钟 × ${yuan2(rate)}（${board.name} · ${grade}）= ${yuan2(base)}`, minutes: line.minutes, board: board.name };
+      let formula = `${line.minutes} 分钟 × ${yuan2(rate)}（${board.name} · ${grade}）= ${yuan2(base)}`;
+      if (callBonus > 0) formula += ` + 扩钟提成 ${line.quantity} × ${yuan2(callPer)} = ${yuan2(base + callBonus)}`;
+      return { base, bonus: callBonus, formula, minutes: line.minutes, board: board.name };
     }
   }
   const rule = (line.itemId !== null && rules.items[String(line.itemId)]) || (line.star ? rules.stars?.[String(line.star)] : undefined) || rules.base;
@@ -513,18 +694,32 @@ export function lineCommission(
     base = Math.round((line.amount * rule.rateBp) / 10_000);
     formula = `${yuan2(line.amount)} × ${(rule.rateBp / 100).toFixed(rule.rateBp % 100 ? 2 : 0)}% = ${yuan2(base)}`;
   } else {
-    const tier = line.tier ?? 'standard';
-    const per = rule.perClock[tier] ?? PRICE_TIERS.map((t) => rule.perClock[t]).find((v) => v !== undefined) ?? 0;
+    const per = fixedPerClockOf(rule.perClock, line.tier, v2);
     base = per * line.quantity;
     formula = `${line.quantity} 钟 × ${yuan2(per)} = ${yuan2(base)}`;
   }
-  // 按分钟的版本里没归板块的项目：只算基本提成，不加点钟、扩钟奖励（TK5）
-  if (rules.perMinute) return { base, bonus: 0, formula: `${formula}（没归板块，按原规则）`, minutes: null, board: null };
+  // 按分钟的版本里没归板块的项目：基本提成按每钟固定（不加点钟奖励，TK5），新版若设了扩钟提成则加上
+  if (rules.perMinute) {
+    const callPer = v2 && line.callType === 'call' && (rules.callBonus ?? 0) > 0 ? rules.callBonus! : 0;
+    const callBonus = callPer * line.quantity;
+    if (callBonus > 0) formula += ` + 扩钟提成 ${line.quantity} × ${yuan2(callPer)} = ${yuan2(base + callBonus)}`;
+    return { base, bonus: callBonus, formula: `${formula}（没归板块，按原规则）`, minutes: null, board: null };
+  }
   // 扩钟奖励没单独设的与点钟一样（8.2.2）
   const perBonus = line.callType === 'designated' ? rules.designatedBonus : line.callType === 'call' ? (rules.callBonus ?? rules.designatedBonus) : 0;
   const bonus = perBonus * line.quantity;
   if (bonus) formula += ` + ${line.callType === 'call' ? '扩钟' : '点钟'} ${line.quantity} × ${yuan2(perBonus)}`;
   return { base, bonus, formula, minutes: null, board: null };
+}
+
+/**
+ * 钟单的实际分钟：下钟 − 上钟 − 暂停的时间，四舍五入到分钟（与下钟日志同一算法）；没上钟的 0（TK6）；结账时还没下钟的算到截止时刻。
+ * 暂停（包房终端，迁移 990，RT2）：暂停的时间不计入技师按分钟的提成
+ */
+export function sessionMinutes(startedAt: string | null, endedAt: string | null, fallbackAt: string, pausedSeconds: number | null = 0): number {
+  if (!startedAt) return 0;
+  const end = new Date(endedAt ?? fallbackAt).getTime();
+  return Math.max(0, Math.round((end - new Date(startedAt).getTime() - Math.max(0, Number(pausedSeconds ?? 0)) * 1000) / 60_000));
 }
 
 /**
@@ -601,8 +796,8 @@ export const describeCommissionBase = (b: CommissionBase) =>
         .join(' / ')}`;
 
 /** 按分钟的规则写成一句（后台总览、历史版本） */
-export const describePerMinute = (r: PerMinuteRules) =>
-  `按分钟：${r.boards.map((b) => (b.professional === b.premium ? `${b.name} ${yuan2(b.professional)}/分钟` : `${b.name} 专业 ${yuan2(b.professional)} · 资深 ${yuan2(b.premium)}/分钟`)).join('；')}`;
+export const describePerMinute = (r: PerMinuteRules, callBonus?: number | null) =>
+  `按分钟：${r.boards.map((b) => (b.professional === b.premium ? `${b.name} ${yuan2(b.professional)}/分钟` : `${b.name} 专业 ${yuan2(b.professional)} · 资深 ${yuan2(b.premium)}/分钟`)).join('；')}${callBonus && callBonus > 0 ? `；扩钟提成另加 ${yuan2(callBonus)}/钟` : ''}`;
 
 export interface CommissionVersion {
   id: number | null;

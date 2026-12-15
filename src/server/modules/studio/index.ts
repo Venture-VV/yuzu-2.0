@@ -24,6 +24,7 @@ import {
   type StudioAssetView,
   type StudioDoc,
   type StudioEmenuCatalog,
+  type StudioMenuList,
   type StudioOverview,
   type StudioPreviewCode,
   type StudioState,
@@ -43,6 +44,7 @@ import { parse } from '../../lib/validate';
 import { erpOpAbandoned } from '../erp-ops';
 import { EMENU_PERIODS, minuteOfDay, periodAt } from '@shared/emenu';
 import { emenuMenu, loadEmenuRules } from '../emenu/core';
+import { loadMenus, tabletMenuId } from '../emenu';
 import { assetHeaders, parseStudioAsset } from './assets';
 import { registerStudioCollab } from './collab';
 import { bindStudioBlobConfig, readStudioAssetById, saveStudioAsset, studioPublishedRef } from './published';
@@ -470,24 +472,42 @@ export function registerStudioRoutes(app: FastifyInstance, deps: Deps) {
 
   // 编辑器里用真实的菜单画菜单页、顶栏（设计师看不到「打开平板点餐」的接口）：与平板读的是同一份。
   // period（8.1.5，PP8）：按早餐 / 午餐 / 晚餐某一段看、all 看全部分类；不给是现在
+  // menu（电子菜单第 E2 批，MU34）：画布顶上按菜单切换，看这家店的某一份（不是这家店的当不存在）；不给看平板现在用的
   app.get('/api/studio/emenu/menu', { preHandler: edit }, async (req) => {
-    const { period } = parse(z.object({ period: z.enum([...EMENU_PERIODS, 'all'], '时段不对').optional() }), req.query);
-    return readSnapshot(sql, (tx) => emenuMenu(tx, deps, period));
+    const { period, menu } = parse(z.object({ period: z.enum([...EMENU_PERIODS, 'all'], '时段不对').optional(), menu: z.coerce.number().int().positive().optional() }), req.query);
+    return readSnapshot(sql, async (tx) => {
+      if (menu !== undefined && !(await loadMenus(tx)).some((m) => m.id === menu)) throw notFound('菜单不存在，请重新选');
+      return emenuMenu(tx, deps, period, undefined, menu === undefined ? {} : { menuId: menu });
+    });
   });
+  // 画布顶上的「菜单」下拉：这家店的菜单与平板现在用的那一份（Studio 的人不一定有「维护电子菜单」，单独给一份只读的）
+  app.get(
+    '/api/studio/emenu/menus',
+    { preHandler: edit },
+    async (): Promise<StudioMenuList> =>
+      readSnapshot(sql, async (tx) => ({
+        menus: (await loadMenus(tx)).map((m) => ({ id: m.id, name: m.name, active: m.active })),
+        tabletMenuId: await tabletMenuId(tx, deps),
+      })),
+  );
 
   // 后台排了什么（8.4.x，docs/STUDIO_DEVICE.md）：每个启用的分类、各页的版式与几道菜，不分时段。只读
   app.get(
     '/api/studio/emenu/catalog',
     { preHandler: edit },
-    async (): Promise<StudioEmenuCatalog> =>
+    async (req): Promise<StudioEmenuCatalog> =>
       readSnapshot(sql, async (tx) => {
         const rules = await loadEmenuRules(tx);
         const now = new Date();
+        // 电子菜单第 E2 批（docs/EMENU_MENUS.md 第 10 节，MU34）：画布顶上选了哪一份就看哪一份，没选看平板现在用的
+        const { menu: menuParam } = parse(z.object({ menu: z.coerce.number().int().positive().optional() }), req.query ?? {});
+        if (menuParam !== undefined && !(await loadMenus(tx)).some((m) => m.id === menuParam)) throw notFound('菜单不存在，请重新选');
+        const menuId = menuParam ?? (await tabletMenuId(tx, deps, now)) ?? 0;
         const cats = await tx<{ id: number; name: string; nameEn: string; periods: string[] }[]>`
-        SELECT id, name, name_en, periods FROM emenu_categories WHERE active ORDER BY sort_order, id`;
+        SELECT id, name, name_en, periods FROM emenu_categories WHERE active AND menu_id = ${menuId} ORDER BY sort_order, id`;
         const pages = await tx<{ categoryId: number; layout: string; title: string; dishes: number }[]>`
         SELECT p.category_id, p.layout, p.title, (SELECT count(*)::int FROM emenu_page_dishes d WHERE d.page_id = p.id) AS dishes
-        FROM emenu_pages p JOIN emenu_categories c ON c.id = p.category_id AND c.active
+        FROM emenu_pages p JOIN emenu_categories c ON c.id = p.category_id AND c.active AND c.menu_id = ${menuId}
         ORDER BY p.category_id, p.sort_no`;
         const nowPeriod = periodAt(rules.periods, minuteOfDay(now, deps.config.timezone));
         return {

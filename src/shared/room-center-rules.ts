@@ -85,6 +85,16 @@ export interface RoomCenterRules {
    * 关掉照旧：清洁完成直接空闲。默认开（待确认 RF65）；客房不在这里（照客房自己的房态）
    */
   inspectStep: boolean;
+  /**
+   * 店主 2026-12-15 需求 4：房型能做哪几类康美项目（键是房型编号，值是收银项目的分类）。休息大厅只做大堂的局部项目、足浴房做大堂项目加足浴类……
+   * 没设的房型不限（升级前一样）；设了空的一样都不做。项目自己配了可用房型、房间的照项目的（docs/CRM_ROOM_FLOW.md 第 54 节，待确认 RF81）
+   */
+  itemCategories: Record<string, string[]>;
+  /**
+   * 店主 2026-12-15 需求 2：今日过夜标准（分）。退房、收银台结账时把这间房客人的按摩（照按摩礼遇的口径，打折、改价以后的）加起来，
+   * 到了这个数前厅可以免这间房的房费（「免房费（已达过夜标准）」），没到不能免。0 = 没设，一律不能免（docs/CRM_ROOM_FLOW.md 第 56 节，RF91）
+   */
+  overnightStandard: number;
 }
 
 /** 默认归「休闲娱乐」的业态（第二份文档需求 3：轰趴房、电竞房等；娱乐室即棋牌房归康美养生） */
@@ -109,7 +119,11 @@ export const DEFAULT_ROOM_CENTER_RULES: RoomCenterRules = {
   autoExcluded: [],
   roomPrice: { enabled: true, graceMinutes: 10 },
   inspectStep: true,
+  itemCategories: {},
+  overnightStandard: 0,
 };
+/** 今日过夜标准最多填多少（分）：¥100,000 */
+export const MAX_OVERNIGHT_STANDARD = 10_000_000;
 /** 不加入自动排房的房间最多几间 */
 export const MAX_AUTO_EXCLUDED = 200;
 
@@ -152,8 +166,35 @@ export function normalizeRoomCenterRules(raw: unknown): RoomCenterRules {
       graceMinutes: num(r.roomPrice?.graceMinutes, DEFAULT_ROOM_CENTER_RULES.roomPrice.graceMinutes),
     },
     inspectStep: typeof r.inspectStep === 'boolean' ? r.inspectStep : DEFAULT_ROOM_CENTER_RULES.inspectStep,
+    itemCategories: normalizeItemCategories(r.itemCategories),
+    overnightStandard:
+      typeof r.overnightStandard === 'number' && Number.isInteger(r.overnightStandard) && r.overnightStandard >= 0 && r.overnightStandard <= MAX_OVERNIGHT_STANDARD ? r.overnightStandard : 0,
   };
 }
+
+/** 一个房型最多勾几类项目、一类的名字最长几个字、最多给几个房型设 */
+export const MAX_ROOM_ITEM_CATEGORIES = 40;
+export const MAX_ITEM_CATEGORY_LENGTH = 20;
+export const MAX_ROOM_ITEM_CATEGORY_ROOMS = 100;
+
+/** 房型能做的项目分类补齐：键是正整数的房型编号，值去空白、去重；别的丢掉 */
+export function normalizeItemCategories(raw: unknown): Record<string, string[]> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out: Record<string, string[]> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>).slice(0, MAX_ROOM_ITEM_CATEGORY_ROOMS)) {
+    if (!/^[1-9]\d{0,17}$/.test(k) || !Array.isArray(v)) continue;
+    const list = v
+      .filter((c): c is string => typeof c === 'string')
+      .map((c) => c.trim())
+      .filter((c) => c && c.length <= MAX_ITEM_CATEGORY_LENGTH);
+    out[k] = [...new Set(list)].slice(0, MAX_ROOM_ITEM_CATEGORIES);
+  }
+  return out;
+}
+
+/** 这个房型能做的项目分类；没设（不限）或房间没归房型为 null */
+export const itemCategoriesOf = (rules: Pick<RoomCenterRules, 'itemCategories'>, categoryId: number | null): string[] | null =>
+  categoryId === null ? null : (rules.itemCategories[String(categoryId)] ?? null);
 
 /**
  * 部门划分的设置补齐：没存过的照默认；第二份文档的写法（rev 2）照存的；第一份文档时存的（业态只是「另外加的」，

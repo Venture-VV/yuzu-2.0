@@ -15,7 +15,6 @@ import {
   DEFAULT_DINING_RULES,
   DINING_OUTLET_KEYS,
   DINING_OUTLET_LABELS,
-  diningOutletsOf,
   stationOutletByName,
   MAX_STATION_NAME,
   MAX_VOID_FREE_CENTS,
@@ -47,11 +46,10 @@ import { SubPane, type SubTab } from '../../components/SubNav';
 import { DishesTab } from '../dining/DishesTab';
 import { RoomSetsTab } from '../dining/RoomSetsTab';
 import { TabletOpsCard } from './TabletOpsCard';
-import { groupsProblem, OutletGroupsEditor } from './DiningGroupsEditor';
-import { GroupStationsCard } from './GroupStationsCard';
+import { DishManageLink } from '../../components/DishManageLink';
 import { roomTypeText, RoomTypesCard } from './RoomTypesCard';
 import { MAX_RETURN_WINDOW_MINUTES } from '@shared/dining-v8224';
-import { MealPeriodsEditor, mealPeriodsProblem } from './MealPeriodsEditor';
+import { BarHoursEditor, barHoursProblem, MealPeriodsEditor, mealPeriodsProblem } from './MealPeriodsEditor';
 import { BuffetTraysCard } from './BuffetTraysCard';
 import { useDiningZones, ZonesCard } from './ZonesCard';
 import { PrepItemsCard } from './PrepItemsCard';
@@ -72,7 +70,7 @@ export function diningAdminTabs(can: (p: Permission) => boolean): SubTab[] {
   return [
     ...(can('settings.manage') || can('catalog.manage') || can('dining.settings') ? [{ key: 'settings', label: '餐饮设置' }] : []),
     // 菜品理顺第 2 批（LS3）：「维护电子菜单」的（设计师）也进，只改平板图文
-    ...(DISH_PERMISSIONS.some((p) => can(p)) || can('emenu.manage') ? [{ key: 'dishes', label: '菜品管理' }] : []),
+    ...(DISH_PERMISSIONS.some((p) => can(p)) || can('emenu.manage') || can('dish.import') ? [{ key: 'dishes', label: '菜品管理' }] : []),
     // 餐饮菜单与包房套餐第 2 批（店主 2026-12-12，docs/DINING_ROOM_SETS.md 第 4 节）：包房套餐在餐厅，有「餐厅菜品」权限的进
     ...(can(DISH_OUTLET_PERMISSIONS.restaurant) ? [{ key: 'room-sets', label: '包房菜品管理' }] : []),
     ...(can('settings.manage') || can('catalog.manage') ? [{ key: 'tables', label: '桌台' }] : []),
@@ -93,7 +91,6 @@ export function DiningSection() {
           <StationsCard />
           <KitchenPassSection />
           <CupLabelPrinterSection />
-          <GroupStationsSection />
           <TabletOpsCard />
           <BuffetTraysCard />
           <PrepItemsCard />
@@ -147,14 +144,6 @@ function CupLabelPrinterSection() {
   return <CupLabelPrinterCard data={admin.data} queryKey={adminKey} editable={canStations(can)} />;
 }
 
-/** 8.2.4：菜单分组的默认档口与核对列表 */
-function GroupStationsSection() {
-  const can = useCan();
-  const admin = useDiningAdmin();
-  if (!admin.data) return <Skeleton className="h-32" />;
-  return <GroupStationsCard outlets={diningOutletsOf(admin.data.rules)} stations={admin.data.stations} editable={canStations(can)} />;
-}
-
 /** 8.2.4：包房房型 */
 function RoomTypesSection() {
   const can = useCan();
@@ -191,10 +180,10 @@ function RulesCard() {
   // 水吧赠饮每几小时一杯（WG7）
   const giftHoursOk = Number.isInteger(draft.waterGiftHours) && draft.waterGiftHours >= 1 && draft.waterGiftHours <= MAX_WATER_GIFT_HOURS;
   const mapped = admin.data.items.filter((i) => i.stationId !== null && !i.technicianRequired).length;
-  // 8.1.39（R4）：菜单的小分类
-  const groupsBad = groupsProblem(draft.outletGroups);
   // 8.2.8：餐段与裸票餐费
   const mealsBad = mealPeriodsProblem(draft.mealPeriods);
+  // 店主 2026-12-15 SM40：水吧、果吧的供应时间
+  const barBad = barHoursProblem(draft.barHours);
 
   const save = async () => {
     setBusy(true);
@@ -432,7 +421,12 @@ function RulesCard() {
           </span>,
         )}
         <MealPeriodsEditor value={draft.mealPeriods} saved={admin.data.rules.mealPeriods} onChange={(mealPeriods) => set({ mealPeriods })} timesEditable={editable} pricesEditable={full} />
-        <OutletGroupsEditor value={draft.outletGroups} onChange={(outletGroups) => set({ outletGroups })} editable={editable} items={admin.data.items} saved={admin.data.rules.outletGroups} />
+        <BarHoursEditor value={draft.barHours} saved={admin.data.rules.barHours} onChange={(barHours) => set({ barHours })} editable={editable} />
+        {row(
+          '点单小分类、出品档口、能在哪点',
+          '都在菜品表里定：表里的「分类」就是点单页的小分类，「厨房档口」就是出单的档口，「出餐位置」就是能在哪点。这里不单独设。',
+          <DishManageLink from="餐饮设置" />,
+        )}
         {row(
           '小额退菜上限',
           '单条不超过这个金额的菜，服务员写原因就能直接退；超过的本人点的、规定时间内或经理照旧直接退，其余请值班经理及以上当场授权。填 0 不分级。退菜在「餐饮 → 台账」里按「退菜」看。',
@@ -460,7 +454,7 @@ function RulesCard() {
       {!returnOk && <Notice tone="error" title={`返台时限填 1 到 ${MAX_RETURN_WINDOW_MINUTES} 分钟`} className="mt-3" />}
       {!giftHoursOk && <Notice tone="error" title={`水吧赠饮填每 1 到 ${MAX_WATER_GIFT_HOURS} 小时一杯`} className="mt-3" />}
       {mealsBad && <Notice tone="error" title={mealsBad} className="mt-3" />}
-      {groupsBad && <Notice tone="error" title={groupsBad} className="mt-3" />}
+      {barBad && <Notice tone="error" title={barBad} className="mt-3" />}
       {error && <Notice tone="error" title={error} className="mt-3" />}
       <div className="mt-3 flex flex-wrap items-center justify-end gap-3">
         <span className="mr-auto text-[12px] text-ink-4">
@@ -480,9 +474,10 @@ function RulesCard() {
               variant="ghost"
               disabled={busy}
               onClick={() => {
-                // 小分类不跟着恢复（还有菜在用的改不回去），在上面单独改；只有「餐饮设置」的人恢复时，和钱有关的几项照旧（餐段带着餐费，也照旧）
+                // 小分类、必须填桌号不跟着恢复（小分类由菜品表定）；只有「餐饮设置」的人恢复时，和钱有关的几项照旧（餐段带着餐费，也照旧）
                 const kept = full ? {} : { ...Object.fromEntries(OWNER_ONLY_DINING_RULES.map((k) => [k, draft[k]])), mealPeriods: draft.mealPeriods };
-                setDraft({ ...DEFAULT_DINING_RULES, enabled: draft.enabled, outletGroups: draft.outletGroups, groupStations: draft.groupStations, ...kept });
+                // 水吧、果吧的供应时间是这家店的营业安排，也不跟着恢复（SM40）
+                setDraft({ ...DEFAULT_DINING_RULES, enabled: draft.enabled, outletGroups: draft.outletGroups, requireTable: draft.requireTable, barHours: draft.barHours, ...kept });
                 setFreeText(null);
               }}
             >
@@ -493,7 +488,7 @@ function RulesCard() {
           <Button
             variant="primary"
             loading={busy}
-            disabled={!dirty || !minutesOk || !freeOk || !dirtyOk || !feeOk || !returnOk || !giftHoursOk || !!groupsBad || !!mealsBad}
+            disabled={!dirty || !minutesOk || !freeOk || !dirtyOk || !feeOk || !returnOk || !giftHoursOk || !!mealsBad || !!barBad}
             onClick={save}
             data-testid="dining-rules-save"
           >

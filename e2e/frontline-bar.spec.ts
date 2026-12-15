@@ -111,16 +111,9 @@ async function ensureStation(page: Page, name: string, sortOrder: number): Promi
   return admin.stations.find((s) => s.name === name)!.id;
 }
 
-/** 一道菜（上架、挂到这个档口、不限量；套餐带含的几样）；上次收拾时从档口拿下的按价目找回来重新挂上 */
+/** 一道菜（上架、挂到这个档口、不限量；套餐带含的几样）；上次收拾时下架的找回来 */
 async function ensureDish(page: Page, def: DishDef, stationId: number, combo: { itemId: number; quantity: number }[] = []): Promise<number> {
   let d = await findDish(page, def.name);
-  if (!d) {
-    const it = (await getJson<{ items: { id: number; name: string }[] }>(page, '/api/catalog?all=1')).items.find((i) => i.name === def.name);
-    if (it) {
-      await send(page, 'put', '/api/admin/dining/items', { items: [{ id: it.id, stationId, slot: def.slot }] });
-      d = await findDish(page, def.name);
-    }
-  }
   const fields = { name: def.name, category: 'E2E 前端线', slot: def.slot, stationId, methods: [], addons: [], combo };
   if (d?.deleted) d = (await send<{ dish: DishRow }>(page, 'post', `/api/dining/dishes/${d.id}/restore`, { clientKey: randomUUID(), rev: d.rev })).dish;
   if (!d) d = (await send<{ dish: DishRow }>(page, 'post', '/api/dining/dishes', { clientKey: randomUUID(), ...fields, prices: { standard: def.price }, active: true })).dish;
@@ -138,20 +131,16 @@ async function setUp(page: Page): Promise<{ stationId: number; drink: number; fr
   return { stationId, drink: await ensureDish(page, DRINK, stationId), fruit: await ensureDish(page, FRUIT, stationId) };
 }
 
-/** 收拾另外建的：菜下架、从档口拿下；档口停用 */
+/** 收拾另外建的：菜下架；档口停用 */
 async function tearDownDishes(page: Page, names: readonly string[], stations: readonly { id: number; name: string; sortOrder: number }[]) {
-  const ids: number[] = [];
   for (const name of names) {
     const d = await findDish(page, name);
-    if (!d) continue;
-    ids.push(d.id);
-    if (d.active) await send(page, 'post', `/api/dining/dishes/${d.id}/active`, { clientKey: randomUUID(), active: false, rev: d.rev });
+    if (d?.active) await send(page, 'post', `/api/dining/dishes/${d.id}/active`, { clientKey: randomUUID(), active: false, rev: d.rev });
   }
-  if (ids.length) await send(page, 'put', '/api/admin/dining/items', { items: ids.map((id) => ({ id, stationId: null })) });
   for (const st of stations) await send(page, 'put', `/api/admin/dining/stations/${st.id}`, { name: st.name, sortOrder: st.sortOrder, active: false });
 }
 
-/** 收拾：明细作废、来访撤销（出品单跟着退）；饮品下架、从档口拿下；档口停用 */
+/** 收拾：明细作废、来访撤销（出品单跟着退）；饮品下架；档口停用 */
 async function tearDown(page: Page, visits: number[], ids: { stationId: number; drink: number; fruit: number } | null) {
   for (const id of visits) {
     const v = await getJson<VisitDetail>(page, `/api/frontdesk/visits/${id}`);
@@ -164,12 +153,6 @@ async function tearDown(page: Page, visits: number[], ids: { stationId: number; 
     const d = await findDish(page, name);
     if (d?.active) await send(page, 'post', `/api/dining/dishes/${d.id}/active`, { clientKey: randomUUID(), active: false, rev: d.rev });
   }
-  await send(page, 'put', '/api/admin/dining/items', {
-    items: [
-      { id: ids.drink, stationId: null },
-      { id: ids.fruit, stationId: null },
-    ],
-  });
   await send(page, 'put', `/api/admin/dining/stations/${ids.stationId}`, { name: STATION, sortOrder: 96, active: false });
 }
 
@@ -236,7 +219,7 @@ async function pickOption(page: Page, text: string) {
 }
 
 test.describe('前端线 · 吧台（新版）', () => {
-  test('新地址能打开：两栏、右栏、一排键、页头回旧版、在餐饮页签行里；对不上的有提示；没选中按 F7 提示先选', async ({ page }) => {
+  test('新地址能打开：两栏、右栏、一排键、页头没有旧版取餐叫号、在餐饮页签行里；对不上的有提示；没选中按 F7 提示先选', async ({ page }) => {
     await login(page, 'linlan');
     await page.goto(NEW_URL);
     await expect(page.getByTestId('bar-desk')).toBeVisible();
@@ -248,7 +231,9 @@ test.describe('前端线 · 吧台（新版）', () => {
     await expect(page.getByTestId('bar-keys')).toContainText('下一步');
     await expect(page.getByTestId('bar-keys')).toContainText('打杯贴');
     await expect(page.getByTestId('bar-key-F7')).not.toContainText('暂未开放');
-    await expect(page.getByTestId('bar-old')).toHaveAttribute('href', '/crm/dining/pickup');
+    // 2026-12-15《后厨&吧台功能优化需求》第 2 条：页头不再有「旧版取餐叫号」（叫号屏照旧在「取餐叫号」页签）
+    await expect(page.getByTestId('bar-old')).toHaveCount(0);
+    await expect(page.getByTestId('dining-tab-pickup')).toBeVisible();
     // 8.3.20 起在餐饮页签行里，侧栏「新版」一栏不再列
     await expect(page.getByTestId('dining-tab-bar')).toHaveAttribute('aria-selected', 'true');
     await expect(page.getByRole('navigation', { name: '主导航', exact: true }).getByTestId('frontline-nav-bar')).toHaveCount(0);

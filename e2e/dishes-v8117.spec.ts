@@ -1,6 +1,6 @@
 // 8.1.17 菜品补完浏览器验收（docs/DISHES_V8117.md）：
 // ① 会写数据的流程（只在门店电脑这一组执行一次）：
-//    菜品编辑里做法分组、必选与加价（BW6）、套餐的一样标「可换」与差价（BW7）→ 排序（BW10）→ 批量下架、上架 → 删除与恢复
+//    菜品编辑里做法分组、必选与加价（BW6）、套餐的一样标「可换」与差价（BW7）→ 批量下架、上架 → 删除与恢复
 //    → 点单页（8.3.24 起是新版）的菜单上写着规格、套餐含哪几样 → 接口下单（规格、做法加价、加料、套餐换菜，合计对）
 //    → 子项单：套餐里在水吧做的一样单独出一张（开始做、出餐），套餐那一张写着进度 → 退主菜带加料（BW8）。都用接口核对
 //    （旧版点单的选做法对话框、旧版厨房屏 8.3.24 删了，店主 2026-12-03 QM10；新版的见 frontline-order / frontline-kitchen.spec.ts）。
@@ -13,12 +13,13 @@ import { expect, test, type Page } from '@playwright/test';
 import type { DiningAdmin, DiningMenu, KitchenBoard, KitchenItem, KitchenPartItem } from '../src/shared/dining';
 import type { DishRow, DishSaveResult, DishesBoard } from '../src/shared/dishes';
 import { DEFAULT_EMENU_PERIODS, type EmenuMenu } from '../src/shared/emenu';
-import { closeOrderTable, ensureOrderTable, orderAtTable } from './dining-table';
+import { closeOrderTable, ensureOrderTable, orderAtTable, prepareOrderTable } from './dining-table';
 import { expectFits } from './fits';
 import { passPortal } from './portal';
 
 const PASSWORD = 'yuzu2026';
 const HOT = 'E2E 菜品 热菜';
+const TABLE = 'E2E补完桌';
 const BAR = 'E2E 菜品 水吧';
 const RUN = Date.now().toString(36).slice(-5).toUpperCase();
 const FISH = `水煮鱼 ${RUN}`;
@@ -73,9 +74,11 @@ test.describe('8.1.17 菜品补完', () => {
       }
       const hot = admin.stations.find((s) => s.name === HOT)!.id;
       const bar = admin.stations.find((s) => s.name === BAR)!.id;
+      // 菜品 SKU 表第 3 批 3b：新建的菜只勾建的时候已有的出餐位置——第 ⑦ 步要在专用桌上点，先把这张桌（和它的区域）建好再建菜
+      await prepareOrderTable(page.request, TABLE);
       const make = async (body: Record<string, unknown>) => (await send<DishSaveResult>(page, 'post', '/api/dining/dishes', { clientKey: randomUUID(), category: 'E2E 菜品', ...body })).dish;
       const egg = await make({ name: EGG, slot: 'restaurant:餐饮', stationId: hot, prices: { standard: 300 } });
-      await make({ name: FISH, slot: 'restaurant:餐饮', stationId: hot, prices: { standard: 3800, premium: 4800 }, addons: [egg.id] });
+      await make({ name: FISH, slot: 'restaurant:餐饮', stationId: hot, prices: { standard: 3800 }, addons: [egg.id] });
       const rice = await make({ name: RICE, slot: 'restaurant:餐饮', stationId: hot, prices: { standard: 200 } });
       const cola = await make({ name: COLA, slot: 'water:手作饮料', stationId: bar, prices: { standard: 800 } });
       await make({ name: JUICE, slot: 'water:手作饮料', stationId: bar, prices: { standard: 1200 } });
@@ -132,26 +135,17 @@ test.describe('8.1.17 菜品补完', () => {
       await expectFits(page);
       await page.getByTestId('dish-save').click();
       await expect(page.getByText(`「${SET}」已保存`)).toBeVisible();
-      await expect(page.getByTestId(`dish-combo-${SET}`)).toContainText(`${COLA}×1（可换 ${JUICE} +¥3）`);
-      await expect(row(page, JUICE)).toContainText(`套餐「${SET}」里可换成的菜`);
+      const set = await dishOf(page, SET);
+      expect(set.combo.find((c) => c.name === COLA)).toMatchObject({ quantity: 1, swappable: true, swaps: [{ itemId: (await dishOf(page, JUICE)).id, priceDiff: 300 }] });
+      // 店主 2026-12-15：「用在哪」不再列在行里，打开「编辑」看（水吧的饮品是水吧饮品弹窗）
+      await page.getByTestId(`dish-edit-${JUICE}`).click();
+      await expect(page.getByTestId('water-drink-editor')).toBeVisible();
+      await expect(page.getByTestId('dish-facts-used-by')).toContainText(`套餐「${SET}」里可换成的菜`);
+      await page.keyboard.press('Escape');
+      await expect(page.getByTestId('water-drink-editor')).toHaveCount(0);
 
-      // ④ 排序（BW10）：果吧这一类里把果盘乙挪到果盘甲前面
-      await page.getByTestId('dishes-sort').click();
-      await expect(page.getByTestId('dish-sort')).toBeVisible();
-      await page.getByTestId('dish-sort-slot').selectOption('fruit');
-      await expect(page.getByTestId(`dish-sort-row-${FRUIT_B}`)).toBeVisible();
-      // 这一类里可能还有别的菜：一格一格往上挪，挪到果盘甲前面为止
-      const order = async () => (await page.locator('[data-sort-row]').evaluateAll((rows) => rows.map((r) => r.getAttribute('data-testid')))).map((id) => id!.replace('dish-sort-row-', ''));
-      while ((await order()).indexOf(FRUIT_B) > (await order()).indexOf(FRUIT_A)) await page.getByTestId(`dish-sort-up-${FRUIT_B}`).click();
-      await expectFits(page);
-      await page.getByTestId('dish-sort-save').click();
-      await expect(page.getByText('「果吧」已排好')).toBeVisible();
-      const [a, b] = [await dishOf(page, FRUIT_A), await dishOf(page, FRUIT_B)];
-      expect(b.sort).not.toBeNull();
-      expect(b.sort!).toBeLessThan(a.sort!);
-      // 菜品表这一页按第一次取到的先后排（12-11，CY6）：排序以后照新的先后重排
+      // ④ 排序（BW10）菜品 SKU 表第 3 批 3a 删掉：菜的先后就是上传的菜品表里行的先后
       const listed = () => page.locator('[data-testid^="dish-row-"]').evaluateAll((rows) => rows.map((r) => r.getAttribute('data-testid')!.replace('dish-row-', '')));
-      await expect.poll(async () => (await listed()).indexOf(FRUIT_B) < (await listed()).indexOf(FRUIT_A)).toBe(true);
 
       // ⑤ 批量下架、上架：12-11 起点顶栏「多选」才出勾选框，批量做完留在多选里（CY5）；
       //    上下架以后这几道留在原处，不挪到「上架的在前」那一段去（CY6：挪了浏览器跟着滚，页面就跳了，店主 12-11 报的）
@@ -211,9 +205,9 @@ test.describe('8.1.17 菜品补完', () => {
 
       // ⑦ 点单（8.3.24 起点单是新版、旧版的选做法对话框删了，店主 2026-12-03 QM10；新版的规格、必选、换菜面板见 frontline-order.spec.ts，
       //    必选的做法没选不能下单的规矩见 tests/dishes-v8117.test.ts）：新版菜单上套餐写着可选换菜；开一张专用桌，用接口下单——
-      //    水煮鱼优选、特辣（+¥2）、加蛋配水煮鱼，套餐可乐换橙汁（+¥3）
+      //    水煮鱼（SM11 起一道菜一个售价）、特辣（+¥2）、加蛋配水煮鱼，套餐可乐换橙汁（+¥3）
       // 菜品 SKU 表第 2 批（SM17）：餐厅的菜要先开台、在桌上点（只刷手牌的单不收）——开一张专用桌
-      table = await ensureOrderTable(page.request, 'E2E补完桌', { guestLabel: 'E2E 菜品补完客人' });
+      table = await ensureOrderTable(page.request, TABLE, { guestLabel: 'E2E 菜品补完客人' });
       const menu = await getJson<DiningMenu>(page, '/api/dining/menu');
       const idOf = (name: string) => menu.dishes.find((d) => d.name === name)!.id;
       // 菜品管理搬到后台以后，点单要回前台餐饮
@@ -221,9 +215,10 @@ test.describe('8.1.17 菜品补完', () => {
       await page.getByTestId('dining-tab-order').click();
       await expect(page.getByTestId('order-desk')).toBeVisible();
       await page.getByTestId('order-outlets').getByRole('tab', { name: '餐厅' }).click();
-      await expect(page.getByTestId(`dish-${idOf(FISH)}`)).toContainText('规格');
+      await expect(page.getByTestId(`dish-${idOf(FISH)}`)).toContainText('辣度');
+      await expect(page.getByTestId(`dish-${idOf(FISH)}`)).not.toContainText('规格');
       await expect(page.getByTestId(`dish-${idOf(SET)}`)).toContainText(`含 ${RICE}、${COLA}`);
-      // 敲桌号选中这一桌点水煮鱼：右下就地选做法的面板一组一步（规格、必选的辣度、加料）；Esc 不加
+      // 敲桌号选中这一桌点水煮鱼：右下就地选做法的面板一组一步（必选的辣度、加料；SM11 起没有选规格那一步）；Esc 不加
       const input = page.getByTestId('order-input');
       await input.click();
       await page.keyboard.type(table.name, { delay: 40 });
@@ -232,8 +227,8 @@ test.describe('8.1.17 菜品补完', () => {
       await expect(page.getByTestId('order-target')).toContainText('E2E 菜品补完客人');
       await page.getByTestId(`dish-${idOf(FISH)}`).click();
       const pick = page.getByTestId('pick-panel');
-      await expect(pick).toContainText('优选');
       await expect(pick).toContainText('辣度');
+      await expect(pick).not.toContainText('优选');
       await expect(pick).toContainText(EGG);
       await expectFits(page);
       await page.keyboard.press('Escape');
@@ -243,16 +238,16 @@ test.describe('8.1.17 菜品补完', () => {
         page.request,
         table.sessionId,
         [
-          { itemId: idOf(FISH), quantity: 1, tier: 'premium', methods: ['特辣'] },
+          { itemId: idOf(FISH), quantity: 1, methods: ['特辣'] },
           { itemId: idOf(EGG), quantity: 1, addonOf: 0 },
           { itemId: idOf(SET), quantity: 1, swaps: [{ from: idOf(COLA), to: idOf(JUICE) }] },
         ],
-        // 合计：水煮鱼优选 48 + 特辣 2 + 加蛋 3 + 套餐 48 + 换橙汁 3 = 104
-        10_400,
+        // 合计：水煮鱼 38 + 特辣 2 + 加蛋 3 + 套餐 48 + 换橙汁 3 = 94
+        9_400,
       );
       const tableBill = `/api/dining/tables/sessions/${table.sessionId}`;
       const bill = await getJson<{ lines: { id: number; name: string; unitPrice: number; amount: number; status: string; addonOf?: number | null }[] }>(page, tableBill);
-      expect(bill.lines.filter((l) => l.status === 'active').map((l) => `${l.name}|${l.unitPrice}`)).toEqual([`${FISH}（优选）|5000`, `${EGG}|300`, `${SET}|5100`]);
+      expect(bill.lines.filter((l) => l.status === 'active').map((l) => `${l.name}|${l.unitPrice}`)).toEqual([`${FISH}|4000`, `${EGG}|300`, `${SET}|5100`]);
 
       // ⑧ 出品：可乐换成的橙汁在水吧单独出一张子项单；套餐那一张在热菜，写着水吧那一样做到哪了（接口；新版厨房屏的子项单见 frontline-kitchen.spec.ts）
       const board = await getJson<KitchenBoard>(page, '/api/kitchen');
@@ -265,10 +260,10 @@ test.describe('8.1.17 菜品补完', () => {
       expect(after8.items.find((k: KitchenItem) => k.id === combo.id)!.partTickets).toMatchObject([{ name: JUICE, stationName: BAR, status: 'done' }]);
 
       // ⑨ 退主菜带加料（BW8，接口带 withAddons；新版点单、吧台的退菜见 frontline-order / frontline-bar.spec.ts）：水煮鱼与它的加蛋一起退
-      const fishLine = bill.lines.find((l) => l.name === `${FISH}（优选）`)!;
+      const fishLine = bill.lines.find((l) => l.name === FISH)!;
       await send(page, 'post', `/api/dining/tables/lines/${fishLine.id}/void`, { reason: '客人不要了', blame: 'guest', withAddons: true });
       const after = await getJson<{ lines: { name: string; status: string }[] }>(page, tableBill);
-      expect(after.lines.map((l) => `${l.name}|${l.status}`)).toEqual([`${FISH}（优选）|voided`, `${EGG}|voided`, `${SET}|active`]);
+      expect(after.lines.map((l) => `${l.name}|${l.status}`)).toEqual([`${FISH}|voided`, `${EGG}|voided`, `${SET}|active`]);
     } finally {
       // 收尾：退掉点的菜、撤台（不结账、不碰钱箱）；这一次建的菜都下架、删除；餐饮功能恢复成开始时的样子
       if (table) await closeOrderTable(page.request, table.name);

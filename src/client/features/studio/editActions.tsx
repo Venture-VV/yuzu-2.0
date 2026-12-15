@@ -8,9 +8,9 @@
 //     菜名、价格、加号、顶栏的字标、分类、图标、手牌也能藏（原来藏不掉，WT4 / FE7）；Delete 键也是这样。
 
 import { Trash2, Undo2 } from 'lucide-react';
-import { editSlot, EMENU_ALL_TEMPLATES, effectiveOverride, resolveSlot, setPartFlags, type StudioDoc } from '@shared/studio';
+import { copyPicks, editSlot, EMENU_ALL_TEMPLATES, effectiveOverride, pastePicks, resolveSlot, setPartFlags, type StudioDoc, type TplClip } from '@shared/studio';
 import { Button } from '../../components/ui';
-import { picksOf } from './pickAlign';
+import { pickLabel, picksOf } from './pickAlign';
 import { splitPick, type TplEditor } from './tplEditor';
 
 type Change = (fn: (d: StudioDoc) => StudioDoc, coalesce?: string) => void;
@@ -44,6 +44,36 @@ export function deleteTemplatePicks(d: StudioDoc, tpl: TplEditor, onChange: Chan
   onChange((doc) => ids.reduce((acc, id) => hidePick(acc, tpl, id), doc));
   tpl.select(null);
   return true;
+}
+
+/**
+ * 版式里复制（店主 2026-12-15《工作台优化需求》第 1 条，docs/EMENU_STUDIO_1215.md 第 2 节）：选中的（连同加选的）各项；
+ * 给回复制下来的与一句说明（没选中给 null）
+ */
+export function copyTemplatePicks(d: StudioDoc, tpl: TplEditor): { clip: TplClip; note: string } | null {
+  const picks = picksOf(tpl);
+  const clip = copyPicks(d, tpl.scope, picks);
+  if (!clip) return null;
+  const names = clip.items.map((it) => pickLabel(clip.layout, it.part ? `${it.slot}/${it.part}` : it.slot));
+  return { clip, note: names.length > 3 ? `${names.slice(0, 3).join('、')} 等 ${names.length} 项` : names.join('、') };
+}
+
+/**
+ * 版式里粘贴：贴到选中的（没选中贴到同一编号），改到哪照右边「改到哪」。给回贴上了几项、没贴的说明；贴上了的选中
+ */
+export function pasteTemplatePicks(d: StudioDoc, tpl: TplEditor, clip: TplClip, onChange: Change): { pasted: number; note: string } {
+  const r = pastePicks(d, tpl.scope, clip, picksOf(tpl));
+  if (r.pasted.length) {
+    onChange(() => r.doc);
+    if (!tpl.slot) {
+      r.pasted.forEach((id, i) => {
+        const { slot, part } = splitPick(id);
+        tpl.select(slot, { part, add: i > 0 });
+      });
+    }
+  }
+  const why = r.skipped.map((x) => `${pickLabel(tpl.layout, x.id)}：${x.why}`);
+  return { pasted: r.pasted.length, note: why.length > 3 ? `${why.slice(0, 3).join('；')}……` : why.join('；') };
 }
 
 export function EditActions({

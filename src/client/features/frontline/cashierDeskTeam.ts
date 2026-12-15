@@ -27,6 +27,43 @@ function ownMates(v: VisitDetail | null, open: boolean): Mate[] {
   return list;
 }
 
+/**
+ * 前台体验 09（店主 2026-12-15）：结清以后按「下一位」，下一张手牌那份资料要是结账以前取的（同行名单里还列着刚结掉的那几张），
+ * 先不当真——原来新账没到的那一下，屏上还是上一位的勾选和金额，结账按钮能按，F12 能对着已经结掉的那张再收一遍。
+ * 只认结账以前取的那一份（取回的时刻不晚于结清那一刻；批量取回顶上的那份没有时刻，也算）：结账以后重新取回来还列着的
+ * （反结账恢复在店了）照常显示
+ */
+export type Settled = { ids: readonly number[]; at: number };
+export const settledOf = (detail: { bills: readonly { visitId: number | null }[] }, at = Date.now()): Settled => ({
+  ids: detail.bills.flatMap((b) => (b.visitId === null ? [] : [b.visitId])),
+  at,
+});
+export function staleAfterSettle(visit: { data?: VisitDetail; dataUpdatedAt: number; isPlaceholderData?: boolean }, settled: Settled): boolean {
+  if (!visit.data || !settled.ids.length) return false;
+  if (!visit.isPlaceholderData && visit.dataUpdatedAt > settled.at) return false;
+  return ownMates(visit.data, visit.data.status === 'open').some((m) => settled.ids.includes(m.visitId));
+}
+/**
+ * 页面用的：on（结清页已经按过「下一位」）时那份资料是结账前取的就算旧的，并马上重取一次——结清以后只重取了结掉的那几张，
+ * 同组剩下的那张自己的那份要等 15 秒一次的定时刷新，原来这段时间屏上一直是旧的
+ */
+export function useStaleAfterSettle(visit: Parameters<typeof staleAfterSettle>[0] & { refetch: () => unknown }, settled: Settled, on: boolean): boolean {
+  const stale = on && staleAfterSettle(visit, settled);
+  const refetch = useRef(visit.refetch);
+  refetch.current = visit.refetch;
+  useEffect(() => {
+    if (stale) void refetch.current();
+  }, [stale]);
+  return stale;
+}
+
+/** 下一位的闸（前台体验 09，给 CashierDeskPage 用）：mark 记下刚结掉的几张；stale = 开着的这张的资料还是结账前取的（先不显示，去取新的） */
+export function useNextGate(visit: Parameters<typeof useStaleAfterSettle>[0], on: boolean) {
+  const settled = useRef<Settled>({ ids: [], at: 0 });
+  const stale = useStaleAfterSettle(visit, settled.current, on);
+  return { stale, mark: (detail: Parameters<typeof settledOf>[0]) => void (settled.current = settledOf(detail)) };
+}
+
 /** 手牌自己的组标识：有同行组是 g<组>，没有是 v<来访> */
 const rawTeamKey = (v: Pick<VisitDetail, 'id' | 'group'> | null) => (v ? (v.group ? `g${v.group.id}` : `v${v.id}`) : '');
 

@@ -32,11 +32,13 @@ import { matchesQuery, normalizeQuery } from '@shared/pinyin-initials';
 import type { RoomOrderOutlet } from '@shared/room-orders';
 import { ROOM_STATUS_LABELS, type RoomCard as Room, type RoomCenterBoard, type RoomGuestLookup, type RoomGuestView, type RoomSellerLookup, type RoomTagAlert } from '@shared/room-center';
 import { normalizeTagCode } from '@shared/frontdesk';
+import { toHalfWidth } from '@shared/halfwidth';
 import { MAX_ROOM_TIMELINE_DAYS } from '@shared/rooms';
 import { api, ApiError, errorMessage, isRejected } from '../../lib/api';
 import { useCatalog } from '../../lib/queries';
 import { useLivePoll } from '../../lib/livePoll';
 import { useServerNow } from '../../lib/serverClock';
+import { autoFocusField, autoFocusOn, keyed, noKeys } from '../../lib/keysMode';
 import { useCan, useSession } from '../../lib/session';
 import { cn, isTypingTarget } from '../../lib/utils';
 import { LoadFailed } from '../../components/LoadFailed';
@@ -51,7 +53,23 @@ import { canSeeRooms } from './FrontlineNav';
 import { FRONTLINE_PATHS, LEISURE_ROOMS_PATH } from './frontlinePaths';
 import { LeisureSwitch } from './LeisureSwitch';
 import { FloorMapView, type MapAction } from '../floormap/FloorMap';
-import { AwaitLateBar, BookingBox, HotelPending, IdleBox, KeyButtons, OrderBox, RecentBox, ResumeBox, RoomDetailBox, RoomGrid, RoomHistoryBox, TagAlertsBar, TechBox } from './RoomDeskSide';
+import {
+  actButton,
+  actGrid,
+  AwaitLateBar,
+  BookingBox,
+  HotelPending,
+  IdleBox,
+  KeyButtons,
+  OrderBox,
+  RecentBox,
+  ResumeBox,
+  RoomDetailBox,
+  RoomGrid,
+  RoomHistoryBox,
+  TagAlertsBar,
+  TechBox,
+} from './RoomDeskSide';
 import { RoomTimelineBox } from './RoomDeskTimeline';
 import { DEPARTMENT_LABELS, RoomFilterBars, useRoomFilters } from './RoomDeskFilters';
 import type { RoomDepartment } from '@shared/room-center-rules';
@@ -73,6 +91,7 @@ import { hallOrder } from './roomDeskHall';
 import { RoomOrdersBox, useOrderVoid } from './roomDeskOrders';
 import { LooseClocksBar, useLooseClocks } from './roomDeskLoose';
 import { roomOrderTarget, useRoomOrderOutlets } from './roomOutlets';
+import { useCartPicker } from './roomCartPicker';
 import { RoomCallAlerts } from './RoomCallAlerts';
 import { RoomRecordsDialog, type RecordsRoom } from './RoomRecordsPanel';
 import {
@@ -83,6 +102,8 @@ import {
   HOTEL_KEYS_HINT,
   HOTEL_NO_ITEMS,
   hotelBlocks,
+  noHostBlocks,
+  noHostText,
   createDigitHold,
   isServiceRoom,
   openSessionsOf,
@@ -99,6 +120,8 @@ import {
   techLabel,
   type RoomCommand,
 } from './roomDeskModel';
+import { arrangeHref } from './roomArrangeModel';
+import { roomOrderHref } from './orderDeskRoom';
 
 /** 价目还没取到时（「这一单」的项目表跟着它算，给同一个空表免得每次重算） */
 const NO_ITEMS: ServiceItem[] = [];
@@ -122,6 +145,11 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
   const boardQ = useRoomCenter();
   const board = boardQ.data;
   const dispatcher = can('technician.dispatch');
+  /**
+   * 店主 2026-12-15「让康美部能开房」（docs/CRM_ROOM_FLOW.md 第 57 节）：没有钟房派钟、有「项目安排」与前台操作的账户（康美部）在这里刷手牌、
+   * 敲牌号、点空房的「开房」，都带进「项目安排」出单（选项目、技师、过夜，出单与钟房出的一样）；这一页的卡片照旧只看房态与手牌号（FT-13）
+   */
+  const arranger = !dispatcher && can('room.arrange') && can('frontdesk.operate') && session.technicians;
   const clockOn = dispatcher && session.technicians;
   const clock = useQuery({ queryKey: clockroomKey, queryFn: () => api.get<ClockroomBoard>('/api/clockroom'), enabled: clockOn });
   // 20 秒取一次（QM13）：收银台、钟房派的没有房间的钟要列出来；房间里的钟跟着房态看板走
@@ -155,6 +183,8 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
   const heldTags = useMemo(() => new Map((board?.waits ?? []).flatMap((w) => (w.heldSpaceId === null ? [] : [[w.heldSpaceId, w.tagCode] as const]))), [board?.waits]);
   const no = (title: string, body?: string) => toast({ tone: 'info', title, body });
   const fail = (title: string, e: unknown) => toast({ tone: 'error', title, body: errorMessage(e) });
+  /** 带着手牌、房间去项目安排（康美部开房）：选中的是能安排的空房才带房间 */
+  const goArrange = (tag: string | null, room: Room | null) => navigate(arrangeHref(tag, room && canHost(room) && !room.hotel ? room.key : null));
 
   const rooms = useMemo(() => board?.rooms ?? [], [board]);
   const showMoney = !board?.statusOnly;
@@ -166,10 +196,13 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
   const f = useRoomFilters({ board, rooms, now, gridNow, showMoney, params, setParams, no, dept, leaving });
   const { shown, cats } = f;
   const sel = shown.find((r) => r.key === selKey) ?? rooms.find((r) => r.key === selKey) ?? null;
-  /** 点房间卡片：选中（open 时光标回到输入框）。不随敲字变，房间卡片那一片敲字时不重画（RoomGrid） */
+  /**
+   * 点房间卡片：选中（open 时光标回到输入框）。不随敲字变，房间卡片那一片敲字时不重画（RoomGrid）。
+   * iPad（不用快捷键，lib/keysMode.ts）不放回光标：点一下就弹出软键盘、盖住半个屏幕；要敲字时点输入框，刷卡器照样认（全页按键送进输入框）
+   */
   const pickCard = useCallback((key: string, open: boolean) => {
     setSelKey(key);
-    if (open) inputRef.current?.focus();
+    if (open && !noKeys()) inputRef.current?.focus();
   }, []);
 
   // ── 技师、项目（这一单的算法在 roomDeskArrange.ts，照柚子的登记框） ──
@@ -235,7 +268,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
     fail,
     refresh,
     cleared: () => setText(''),
-    focusInput: () => inputRef.current?.focus(),
+    focusInput: () => autoFocusField(inputRef.current),
   });
   const { order, setOrder, item, op, waitOp } = arrange;
 
@@ -289,7 +322,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
     // 退到「手牌」那一步（Esc，需求 7）时刷了另一位：换人，项目、房间这些都留着
     const swap = !!order && order.guest.visitId !== g.visitId && order.back === 'guest';
     if (order && order.guest.visitId !== g.visitId && !swap) {
-      no(`正在给手牌 ${order.guest.tagCode} 安排`, '一次排一位：先回车派掉这一单，或 Esc 退回');
+      no(`正在给手牌 ${order.guest.tagCode} 安排`, keyed('一次排一位：先回车派掉这一单，或 Esc 退回', '一次排一位：先派掉这一单，或点「上一步」退回'));
       return false;
     }
     if (g.registeredIn) {
@@ -314,14 +347,15 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
 
   /** 排队等房（1206-05）：留了房的点「安排」——带上客人、排队时的项目和留的这间房，接着按回车派钟（技师照旧轮钟或点名） */
   const arrangeWait = async (w: RoomWaitView, r: Room) => {
-    if (order && order.guest.visitId !== w.visitId) return no(`正在给手牌 ${order.guest.tagCode} 安排`, '一次排一位：先回车派掉这一单，或 Esc 退回');
+    if (order && order.guest.visitId !== w.visitId)
+      return no(`正在给手牌 ${order.guest.tagCode} 安排`, keyed('一次排一位：先回车派掉这一单，或 Esc 退回', '一次排一位：先派掉这一单，或点「上一步」退回'));
     setWaitBusy(w.id);
     try {
       const g = await api.get<RoomGuestLookup>(`/api/room-center/guest?tag=${encodeURIComponent(w.tagCode)}`);
       if (g.registeredIn) return no(`手牌 ${g.tagCode} 还在 ${g.registeredIn}`, '先给这位客人退房（或换到留的这间），再安排');
       setSelKey(r.key);
       setOrder({ ...newOrder(g, r.key), itemId: w.itemId, tier: w.tier });
-      inputRef.current?.focus();
+      if (!noKeys()) inputRef.current?.focus();
       void clock.refetch();
     } catch (e) {
       fail('取不到这位客人', e);
@@ -353,7 +387,9 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
   };
 
   /** 输入框里的一样东西：手牌、房号、技师、项目都查一遍；只对上一个直接用，对上不止一个就地问（需求方 2026-11-30 定） */
-  const take = async (tok: string): Promise<boolean> => {
+  const take = async (input: string): Promise<boolean> => {
+    // 门店电脑的中文输入法开着全角时敲出来的「Ｆ３０３」「＃０１２」（店主 2026-12-15 真机）：房号、工号、项目都先按半角认（手牌本来就按半角认）
+    const tok = toHalfWidth(input);
     const q = normalizeQuery(tok);
     const up = tok.toUpperCase();
     type Hit = { kind: '手牌' | '房间' | '客人' | '技师' | '项目'; label: string; sub?: string; run: () => void | Promise<void> };
@@ -374,7 +410,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
         tagErr = e;
       }
     }
-    const exact = (x: Room) => x.code.toUpperCase() === up || x.name === tok;
+    const exact = (x: Room) => x.code.toUpperCase() === up || x.name === tok || x.name === input;
     for (const r of rooms.filter(exact))
       hits.push({
         kind: '房间',
@@ -422,9 +458,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
         },
       });
     if (!/^[#＃]/.test(tok))
-      for (const i of itemsFor(order?.guest.zone ?? null)
-        .filter((x) => matchesQuery(q, [x.name, x.catalogCode ?? '']))
-        .slice(0, 9))
+      for (const i of (order ? arrange.itemChoices : itemsFor(null)).filter((x) => matchesQuery(q, [x.name, x.catalogCode ?? ''])).slice(0, 9))
         hits.push({
           kind: '项目',
           label: i.name,
@@ -434,6 +468,19 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
     if (!hits.length) {
       if (tagErr) {
         fail(`手牌 ${normalizeTagCode(tok)}`, tagErr);
+        return false;
+      }
+      // 像手牌、却没有「钟房派钟」（康美部的账户，店主 2026-12-15）：这里不按手牌查客人、不开单，别只说「没有找到」
+      if (!dispatcher && tagLike(tok)) {
+        if (arranger) {
+          goArrange(normalizeTagCode(tok), sel);
+          return false;
+        }
+        toast({
+          tone: 'error',
+          title: `手牌 ${normalizeTagCode(tok)} 不在哪间房里；这里按手牌开单要有「钟房派钟」`,
+          body: can('room.arrange') && can('frontdesk.operate') ? '要给客人安排项目、出单，点左边「项目安排」刷手牌' : '请钟房或前台开单',
+        });
         return false;
       }
       // 价目里有、却不是「需要技师的项目」的（S2 流程测试 #1）：说清为什么找不到、去哪配，不只说「没有找到」
@@ -462,7 +509,8 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
   /** F5 上钟 / 下钟：要到房核对的先问客人的手牌号（技师自己填，不带入）；几个钟先问是哪一个 */
   const toggleClock = async (r: Room) => {
     const list = openSessionsOf(r);
-    if (!list.length) return no(`${roomName(r)}没有可以上钟、下钟的项目`, awaitingOf(r).length ? '候排的客人还没排技师：按 F9 或回车排技师' : undefined);
+    if (!list.length)
+      return no(`${roomName(r)}没有可以上钟、下钟的项目`, awaitingOf(r).length ? keyed('候排的客人还没排技师：按 F9 或回车排技师', '候排的客人还没排技师：点「排候排的技师」') : undefined);
     let one = list[0]!;
     if (list.length > 1) {
       const v = await kit.askFor({
@@ -570,7 +618,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
   };
 
   // 没有房间的钟（QM13）：房间卡片上方列出来，选房间、上钟、下钟；输 wf 也行
-  const loose = useLooseClocks({ kit, rooms, clock: clock.data, now, say, no, fail, refresh: () => refresh() });
+  const loose = useLooseClocks({ kit, rooms, items: catalog.data?.items ?? [], clock: clock.data, now, say, no, fail, refresh: () => refresh() });
 
   const ops = useRoomOps({
     kit,
@@ -617,6 +665,8 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
     setShowOrders(false);
   }, [sel?.key]);
   const orderVoid = useOrderVoid({ kit, can, say, no, fail, refresh: () => refresh() });
+  // 点单、零售 / 杂项弹出点选窗口（店主 2026-12-15，roomCartPicker.tsx）
+  const cartPicker = useCartPicker();
   const extras = useRoomExtras({
     kit,
     board,
@@ -631,7 +681,9 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
     no,
     fail,
     refresh: () => refresh(),
-    goDining: (r) => void goDining(r),
+    goDining: (r, asRoom) => void goDining(r, asRoom),
+    orderPage: !!board?.statusOnly && can('dining.order'),
+    pickCart: cartPicker.pick,
   });
   /** 选中一间房，被筛选挡住的放开（到房核对异常、候排超时的房号，照旧版房态点了打开那间） */
   const openRoom = (r: Room | null | undefined) => {
@@ -652,8 +704,8 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
   laterNow.current = (key, act) => {
     if (!key || !rooms.some((x) => x.key === key)) return no('这间房现在不在房态上', '可能刚改过房号或停用了；刷新一下再看');
     setSelKey(key);
-    if (kit.ask) return no('先完成右下这一步，或按 Esc 返回');
-    if (order) return no(`正在给手牌 ${order.guest.tagCode} 安排`, '先回车派掉这一单，或 Esc 退回，再做别的');
+    if (kit.ask) return no(keyed('先完成右下这一步，或按 Esc 返回', '先完成右边这一步，或点「返回」'));
+    if (order) return no(`正在给手牌 ${order.guest.tagCode} 安排`, keyed('先回车派掉这一单，或 Esc 退回，再做别的', '先派掉这一单，或点「上一步」退回，再做别的'));
     setLater({ key, act });
   };
   const menuCard = useCallback((key: string) => laterNow.current(key, 'menu'), []);
@@ -690,7 +742,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
       const key = keyOf((r) => r.hotel?.stay?.id === a.stayId);
       if (a.action === 'close') return laterNow.current(key, 'checkout');
       if (!a.action) return openRoom(rooms.find((r) => r.key === key));
-      return no('客房的续住、押金、换房新版不做（店主定的不补）', '退房选中那间按 F6；以前收的押金到收银台退房时原路退');
+      return no('客房的续住、押金、换房新版不做（店主定的不补）', keyed('退房选中那间按 F6；以前收的押金到收银台退房时原路退', '退房选中那间点「退房」；以前收的押金到收银台退房时原路退'));
     }
     const key = keyOf((r) => r.kind !== 'hotel' && r.spaceId === a.space.id);
     laterNow.current(key, a.kind === 'usage_open' ? 'open' : a.mode === 'end' ? 'end' : 'cancel');
@@ -753,17 +805,27 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
       ? r.status === 'in_use'
         ? '退房按 F6，点单输 dd'
         : HOTEL_KEYS_HINT
-      : r.status === 'free' || r.status === 'booked'
-        ? `刷手牌安排项目，F8 ${r.kind === 'hall' ? '安排休息' : '指定这间'}，F10 标待清，F11 维修`
-        : r.status === 'dirty'
-          ? '回车清洁完成，F11 报修'
-          : r.status === 'inspect'
-            ? '回车查房完成，F10 标回待清，F11 报修'
-            : r.status === 'maintenance'
-              ? '回车恢复使用，F11 改维修信息'
-              : '回车打开客人的操作；钟都做完了按 F10 马上转待清';
-  /** 点单的餐饮：带着手牌、房号去新版点单页（几位客人先问挂到谁） */
-  const goDining = async (r: Room) => {
+      : (r.status === 'free' || r.status === 'booked') && !isServiceRoom(r)
+        ? // 店主 2026-12-15 需求 3：虫洞位、电竞机位、娱乐室不安排技师，不写康美养生那一套
+          `${r.kind === 'party' ? '回车开单计时，' : '不安排技师；'}F10 标待清，F11 维修`
+        : r.status === 'free' || r.status === 'booked'
+          ? `刷手牌安排项目，F8 ${r.kind === 'hall' ? '安排休息' : '指定这间'}，F10 标待清，F11 维修`
+          : r.status === 'dirty'
+            ? '回车清洁完成，F11 报修'
+            : r.status === 'inspect'
+              ? '回车查房完成，F10 标回待清，F11 报修'
+              : r.status === 'maintenance'
+                ? '回车恢复使用，F11 改维修信息'
+                : !isServiceRoom(r)
+                  ? r.usage
+                    ? '结束计费按 F6，开错了输 cf 撤单'
+                    : '有客人在用'
+                  : '回车打开客人的操作；钟都做完了按 F10 马上转待清';
+  /**
+   * 点单的餐饮：带着手牌、房号去新版点单页（几位客人先问挂到谁）。asRoom：康美部的房间点单（店主 2026-12-15）整个去点单页，
+   * 「桌号」就是这间房，水吧、果吧照房态点单记进这间房（orderDeskRoom.ts），下完回这一页
+   */
+  const goDining = async (r: Room, asRoom = false) => {
     const picked =
       r.guests.length <= 1
         ? String(r.guests[0]?.visitId ?? '')
@@ -774,6 +836,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
           });
     const g = r.guests.find((x) => String(x.visitId) === picked);
     if (!g) return;
+    if (asRoom) return navigate(roomOrderHref(FRONTLINE_PATHS.order, g.tagCode, r, dept === 'leisure' ? LEISURE_ROOMS_PATH : FRONTLINE_PATHS.rooms));
     navigate(`${FRONTLINE_PATHS.order}?tag=${encodeURIComponent(g.tagCode)}&room=${encodeURIComponent(r.code)}`);
   };
   /** 两个字母的命令 */
@@ -793,6 +856,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
     if (cmd === 'wf') return dispatcher && session.technicians ? loose.command() : no('没有房间的钟要「钟房派钟」权限');
     if (!sel) return no('先选中一间房', '方向键选，或敲房号回车');
     if (hotelBlocks(sel, cmd)) return no(HOTEL_NO_ITEMS, stateHint(sel));
+    if (noHostBlocks(sel, cmd)) return no(noHostText(sel), stateHint(sel));
     if (cmd === 'dd') return extras.roomOrder(sel);
     if (cmd === 'zx') return extras.goods(sel);
     if (cmd === 'bd') return extras.backfill(sel);
@@ -820,13 +884,24 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
       // 整间都在候排：回车就是排技师；有别的客人在做项目时回车打开客人的操作（候排的那位在里面「排技师」）
       const aw = awaitingOf(sel);
       if (aw.length && aw.length === sel.guests.length) return ops.assign(sel, aw[0]!);
-      if (sel.usage) return no(`${roomName(sel)}在开单计时`, '结束按 F6；开错了输 cf 撤单');
-      if (sel.hotel) return no(`${roomName(sel)}有客人在住`, '退房按 F6；续住、押金、换房新版不做');
+      if (sel.usage) return no(`${roomName(sel)}在开单计时`, keyed('结束按 F6；开错了输 cf 撤单', '结束点「结束计费」；开错了点「撤单」'));
+      if (sel.hotel) return no(`${roomName(sel)}有客人在住`, keyed('退房按 F6；续住、押金、换房新版不做', '退房点「退房」；续住、押金、换房新版不做'));
       return ops.guestMenu(sel);
     }
     if (sel.hotel) return hotel.checkIn(sel, forBooking);
     if (sel.kind === 'party' && sel.spaceId !== null) return hotel.openUsage(sel);
-    no(`${roomName(sel)}空着`, canHost(sel) ? '刷手牌开始安排，会优先排到这间' : undefined);
+    if (arranger && canHost(sel)) return goArrange(null, sel);
+    no(`${roomName(sel)}空着`, canHost(sel) ? '刷手牌开始安排，会优先排到这间' : !isServiceRoom(sel) ? noHostText(sel) : undefined);
+  };
+  /**
+   * 回车做的那件事写成右栏的大按钮（iPad 没有回车键，店主 2026-12-15「iPad 不需要使用快捷键」；电脑上用手点也一样）：
+   * 待清的清洁完成、待查的查房完成、维修的恢复使用、整间候排的排技师。别的回车（打开客人的操作）在「操作」里都有按钮，不另放
+   */
+  const mainName = (r: Room): string | null => {
+    if (r.status === 'dirty' || r.status === 'inspect' || r.status === 'maintenance')
+      return can('room.housekeep') ? { dirty: '清洁完成', inspect: '查房完成', maintenance: '恢复使用' }[r.status] : null;
+    const aw = r.status === 'in_use' ? awaitingOf(r) : [];
+    return aw.length && aw.length === r.guests.length && dispatcher ? '排技师' : null;
   };
   const enter = async () => {
     if (kit.ask) return kit.enter();
@@ -877,6 +952,11 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
       }
       onReader({ tone: 'ok', text: `刷到手牌 ${hit.code}` });
       kit.done(os[0]!.value);
+      return true;
+    }
+    if (!dispatcher && arranger) {
+      onReader({ tone: 'ok', text: `刷到手牌 ${hit.code}：去项目安排` });
+      goArrange(hit.code, sel);
       return true;
     }
     if (!dispatcher) return bad('刷手牌安排项目要「钟房派钟」权限');
@@ -956,7 +1036,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
       if (document.querySelector('[role="dialog"]')) return;
       if (/^F([1-9]|1[0-2])$/.test(e.key)) {
         e.preventDefault();
-        if (kit.ask && e.key !== 'F12') return toast({ tone: 'info', title: '先完成右下这一步，或按 Esc 返回' });
+        if (kit.ask && e.key !== 'F12') return toast({ tone: 'info', title: keyed('先完成右下这一步，或按 Esc 返回', '先完成右边这一步，或点「返回」') });
         const k = ROOM_KEYS.find((x) => x.key === e.key);
         if (!k) return no('这个键在房态页没有用', ROOM_KEYS.map((x) => `${x.key} ${x.name}`).join('　'));
         if (e.key === 'F12') return f.turnStatus();
@@ -965,6 +1045,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
         if (k.st === 'wait') return no(`「${k.name}」暂未开放`);
         if (!sel) return no('先选中一间房', '方向键选，或敲房号回车');
         if (hotelBlocks(sel, e.key)) return no(HOTEL_NO_ITEMS, stateHint(sel));
+        if (noHostBlocks(sel, e.key)) return no(noHostText(sel), stateHint(sel));
         if (sel.status !== 'in_use' && ['F2', 'F3', 'F4', 'F6', 'F7'].includes(e.key)) return no(`${roomName(sel)}现在${ROOM_STATUS_LABELS[sel.status]}`, stateHint(sel));
         if (e.key === 'F2') return void ops.extend(sel);
         if (e.key === 'F3') return void ops.addItem(sel);
@@ -1142,7 +1223,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
         ...(sel.kind === 'hall' && isServiceRoom(sel)
           ? [{ key: 'dt', name: '大厅开单', on: canHost(sel) && dispatcher && can('frontdesk.operate'), why: '空着的大厅床位才能开单', run: () => void runCommand('dt') }]
           : []),
-      ].filter((a) => !hotelBlocks(sel, a.key))
+      ].filter((a) => !hotelBlocks(sel, a.key) && !noHostBlocks(sel, a.key))
     : [];
 
   return (
@@ -1227,7 +1308,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
                 )}
                 {!boardQ.isPending && !shown.length && (
                   <p className="px-1 py-6 text-center text-[13px] text-ink-3">
-                    {f.any ? `这一类里没有${f.status ? `「${ROOM_STATUS_LABELS[f.status]}」的` : '这样的'}房间；按 Esc 清掉筛选` : '这一类里还没有房间'}
+                    {f.any ? `这一类里没有${f.status ? `「${ROOM_STATUS_LABELS[f.status]}」的` : '这样的'}房间；${keyed('按 Esc 清掉筛选', '点「全部」清掉筛选')}` : '这一类里还没有房间'}
                   </p>
                 )}
               </div>
@@ -1250,34 +1331,26 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
               nightSlip={arrange.slip && <NightSlipDraft photos={arrange.slip.photos} onChange={arrange.slip.set} onBusyChange={arrange.slip.busy} testId="room-order-slip" />}
               note="一次登记一个项目；一次几个项目、排在后面做的暂未开放，要别的项目派完以后再加。"
             >
-              <div className="mt-2 flex flex-wrap gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => void arrange.pickTech()}
-                  className="tap relative flex h-8 items-center gap-1.5 rounded-full border border-line bg-paper-2 px-2.5 text-[12.5px] font-semibold text-ink-2"
-                  data-testid="room-order-f2"
-                >
-                  <Kbd>F2</Kbd> 选技师
-                </button>
-                {(['F3 开单员', 'F4 档次', 'F5 过夜', 'F6 开始', 'F7 备注', 'F8 排房', 'F11 VIP'] as const).map((x) => (
-                  <button
-                    key={x}
-                    type="button"
-                    onClick={() => window.dispatchEvent(new KeyboardEvent('keydown', { key: x.split(' ')[0]!, bubbles: true }))}
-                    className="tap relative flex h-8 items-center gap-1.5 rounded-full border border-line bg-paper-2 px-2.5 text-[12.5px] font-semibold text-ink-2"
-                  >
-                    <Kbd>{x.split(' ')[0]}</Kbd> {x.split(' ')[1]}
+              {/* 店主 2026-12-15：这一单的操作也是一样大的格子（电脑两个一行带键，iPad 三个一行只写字） */}
+              <div className={cn(actGrid, 'mt-3')} data-testid="room-order-acts">
+                {(
+                  [
+                    { k: 'F2', name: '选技师', run: () => void arrange.pickTech(), testId: 'room-order-f2' },
+                    ...(['F3 开单员', 'F4 档次', 'F5 过夜', 'F6 开始', 'F7 备注', 'F8 排房', 'F11 VIP'] as const).map((x) => ({
+                      k: x.split(' ')[0]!,
+                      name: x.split(' ')[1]!,
+                      run: () => window.dispatchEvent(new KeyboardEvent('keydown', { key: x.split(' ')[0]!, bubbles: true })),
+                      testId: undefined,
+                    })),
+                    // CRM 房态 P01 需求 7：回到上一步，填过的都留着
+                    { k: 'Esc', name: '上一步', run: () => !op.locked && arrange.back(), testId: 'room-order-back' },
+                  ] as const
+                ).map((x) => (
+                  <button key={x.k} type="button" onClick={x.run} className={cn(actButton, 'text-ink-2 hover:border-line-strong')} data-testid={x.testId}>
+                    <span className="min-w-0">{x.name}</span>
+                    <Kbd className="shrink-0">{x.k}</Kbd>
                   </button>
                 ))}
-                {/* CRM 房态 P01 需求 7：回到上一步，填过的都留着 */}
-                <button
-                  type="button"
-                  onClick={() => !op.locked && arrange.back()}
-                  className="tap relative flex h-8 items-center gap-1.5 rounded-full border border-line bg-paper-2 px-2.5 text-[12.5px] font-semibold text-ink-2"
-                  data-testid="room-order-back"
-                >
-                  <Kbd>Esc</Kbd> 上一步
-                </button>
               </div>
               <PendingPanel
                 op={op}
@@ -1299,17 +1372,13 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
                 }}
               />
               {waitOp.state.phase === 'error' && <Notice tone="error" title={`排队没排上：${waitOp.state.message}`} className="mt-2" />}
-              <Button
-                variant="primary"
-                size="lg"
-                className="mt-3 h-14 w-full gap-2 px-3 text-[15px]"
-                onClick={() => void mainAct()}
-                disabled={op.busy || op.locked || waitOp.busy}
-                data-testid="room-go"
-              >
-                <span className="min-w-0 truncate">{op.busy ? '正在派钟…' : mainText}</span>
-                {!need && <Kbd className="shrink-0">Enter</Kbd>}
-              </Button>
+              {/* 店主 2026-12-15：派钟的大按钮贴在右栏最下面，这一单再长也不用往下滚找它（iPad 横屏原来在屏幕外） */}
+              <div className="sticky bottom-0 -mx-4 mt-3 -mb-3 rounded-b-[14px] border-t border-line bg-card px-4 py-3" data-testid="room-go-bar">
+                <Button variant="primary" size="lg" className="h-14 w-full gap-2 px-3 text-[15px]" onClick={() => void mainAct()} disabled={op.busy || op.locked || waitOp.busy} data-testid="room-go">
+                  <span className="min-w-0 truncate">{op.busy ? '正在派钟…' : mainText}</span>
+                  {!need && <Kbd className="shrink-0">Enter</Kbd>}
+                </Button>
+              </div>
               {/* 店主 2026-12-12：项目、房间两行点开的选项目、选房弹窗 */}
               {arrange.pick && <OrderPickDialogs pick={arrange.pick} />}
             </OrderBox>
@@ -1322,8 +1391,17 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
                 acts={acts}
                 primary={
                   sel.hotel && (sel.status === 'free' || sel.status === 'booked') && can('room.operate')
-                    ? { label: forBooking ? '按预约入住（回车）' : '入住（回车）', run: () => void mainAct(), disabled: !!kit.ask || hotel.ops.checkin.locked, testId: 'room-checkin' }
-                    : undefined
+                    ? {
+                        label: keyed(forBooking ? '按预约入住（回车）' : '入住（回车）', forBooking ? '按预约入住' : '入住'),
+                        run: () => void mainAct(),
+                        disabled: !!kit.ask || hotel.ops.checkin.locked,
+                        testId: 'room-checkin',
+                      }
+                    : mainName(sel)
+                      ? { label: mainName(sel)!, run: () => void mainAct(), disabled: !!kit.ask || op.locked, testId: 'room-primary' }
+                      : arranger && canHost(sel) && !sel.hotel
+                        ? { label: '开房（去项目安排）', run: () => goArrange(null, sel), disabled: !!kit.ask, testId: 'room-arrange-open' }
+                        : undefined
                 }
                 showMoney={showMoney}
                 canBook={can('booking.manage')}
@@ -1366,6 +1444,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
       {/* 房态优化需求 4、5：消费明细（输 xf） */}
       {d12.dialog}
       {/* 记录查询的窗口：全店，或只看选中的这一间（输 cx / 点「房态记录」） */}
+      {cartPicker.dialog}
       {records && <RoomRecordsDialog room={records === 'all' ? null : records} onAllRooms={() => setRecords('all')} onClose={() => setRecords(null)} />}
       {/* 底部：左输入框 + F 键，右「就地问一句」 */}
       <footer className="flex shrink-0 flex-wrap items-end gap-x-6 gap-y-3 border-t border-line bg-paper-2 px-4 pt-3 pb-4 lg:px-6" data-testid="room-bar">
@@ -1376,7 +1455,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
             </span>
             <input
               ref={inputRef}
-              autoFocus
+              autoFocus={autoFocusOn()}
               value={kit.ask ? kit.text : text}
               onChange={(e) => {
                 if (kit.ask) return onAskInput(e.target.value);
@@ -1386,6 +1465,10 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
               placeholder={placeholder}
               aria-label={kit.ask ? kit.ask.title : '手牌号、房号、技师工号或项目'}
               autoComplete="off"
+              autoCapitalize="off"
+              autoCorrect="off"
+              spellCheck={false}
+              enterKeyHint="go"
               className="h-full min-w-0 flex-1 bg-transparent text-[20px] font-bold outline-none placeholder:text-[14px] placeholder:font-normal placeholder:text-ink-4"
               data-testid="room-input"
             />

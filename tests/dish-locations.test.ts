@@ -4,7 +4,7 @@
 //   · 换算以后：桌台按菜勾的位置核对（自助位置勾了的免费、没勾的不能点）；平板刷手牌在自助位置的桌不收（SM4）；
 //     点单页只刷手牌的餐厅的菜一律要选桌（SM17），吧台刷手牌点水吧按「水吧台」那一列（SM18）；
 //     登记了这一餐的客人刷手牌送到客房的餐厅的菜不再折成 0（SM17）；
-//   · 被取代的设置不能再改：「分类在哪能点」「房态点单能点的分类」保存被拒；删分区不再被「限了分区的菜」拦，顺手去掉；
+//   · 被取代的设置没有了：「分类在哪能点」「房态点单能点的分类」第 3 批删掉（404）；删分区不再被「限了分区的菜」拦，顺手去掉；
 //   · 点单页菜单的「能点的分区」与下单时的核对是同一份规则。
 // 全部是合成数据。
 
@@ -14,7 +14,6 @@ import { test } from './steps';
 import { slotKey, type DiningMenu, type DiningZonesAdmin } from '../src/shared/dining';
 import type { DishRow, DishesBoard } from '../src/shared/dishes';
 import type { EmenuAdmin } from '../src/shared/emenu';
-import type { CategoryRulesAdmin } from '../src/shared/menu-rules';
 import { readXlsx } from '../src/server/lib/xlsx-read';
 import { convertDishLocationsAtStartup } from '../src/server/modules/dish-sheet';
 import { createStaff } from '../src/server/modules/staff';
@@ -151,13 +150,11 @@ beforeAll(async () => {
   const c = cat.body.categories.find((x) => x.name === '全天')!;
   expect((await api(ctx.app, ctx.owner, 'PUT', `/api/admin/emenu/categories/${c.id}/pages`, { version: c.version, pages: [{ layout: 'trio_row', dishIds }] })).status).toBe(200);
 
-  // 升级以前的设置：2 楼不卖手作饮料（分类在哪能点）、红烧肉只在大厅（能点的分区）、房态点单水吧只能点「别的」（柠檬水另说）
-  const m = (await api<CategoryRulesAdmin>(ctx.app, ctx.owner, 'GET', '/api/admin/dining/categories')).body;
-  const e1 = await zoneId('2 楼');
-  const cells = Object.fromEntries(m.slots.map((s) => [s.key, s.key === 'water:手作饮料' ? 'off' : 'on']));
-  expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/categories', { zones: [{ zoneId: e1, cells }] })).status).toBe(200);
+  // 升级以前的设置：2 楼不卖手作饮料（分类在哪能点）、红烧肉只在大厅（能点的分区）、房态点单水吧只能点「别的」（柠檬水另说）。
+  // 「分类在哪能点」「房态点单能点的分类」的后台第 3 批删掉了，直接写进当时存它们的表，等同于以前在后台设过
+  await ctx.sql`INSERT INTO dining_category_rules (zone_id, slot, access, updated_by) VALUES (${await zoneId('2 楼')}, 'water:手作饮料', 'off', ${ctx.ownerId})`;
   expect((await updateDish(await dishOf('红烧肉'), { zoneIds: [await zoneId('大厅')] })).status).toBe(200);
-  expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/room-order-config', { outlets: { water: { categories: ['别的'] }, fruit: { categories: null } } })).status).toBe(200);
+  await ctx.sql`INSERT INTO room_order_outlets (outlet, categories, updated_by) VALUES ('water', ${['别的']}, ${ctx.ownerId}), ('fruit', NULL, ${ctx.ownerId})`;
 });
 afterAll(async () => ctx?.close());
 
@@ -212,15 +209,11 @@ test('升级时换算（SM28「更新版本就换」）', async ({ step }) => {
     expect(menu.dishes.map((d) => d.name)).not.toContain('杨枝甘露');
     expect(menu.dishes.map((d) => d.name)).not.toContain('柠檬水');
   });
-  await step('被取代的设置不能再改：「分类在哪能点」「房态点单能点的分类」保存被拒', async () => {
-    const m = (await api<CategoryRulesAdmin>(ctx.app, ctx.owner, 'GET', '/api/admin/dining/categories')).body;
-    const cells = Object.fromEntries(m.slots.map((s) => [s.key, 'on']));
-    const r = await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/categories', { zones: [{ zoneId: await zoneId('2 楼'), cells }] });
-    expect(r.status).toBe(409);
-    expect(code(r)).toBe('CATEGORY_RULES_GONE');
-    const room = await api(ctx.app, ctx.owner, 'PUT', '/api/admin/room-order-config', { outlets: { water: { categories: null }, fruit: { categories: null } } });
-    expect(room.status).toBe(409);
-    expect(code(room)).toBe('ROOM_ORDER_CONFIG_GONE');
+  await step('被取代的设置没有了：「分类在哪能点」「房态点单能点的分类」读、改都没有（第 3 批删掉）', async () => {
+    expect((await api(ctx.app, ctx.owner, 'GET', '/api/admin/dining/categories')).status).toBe(404);
+    expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/categories', { zones: [{ zoneId: await zoneId('2 楼'), cells: {} }] })).status).toBe(404);
+    expect((await api(ctx.app, ctx.owner, 'GET', '/api/admin/room-order-config')).status).toBe(404);
+    expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/room-order-config', { outlets: { water: { categories: null }, fruit: { categories: null } } })).status).toBe(404);
     // 没改成：2 楼照样点不了
     const e1 = await open('E1');
     expect(code(await tableOrder(e1, one('杨枝甘露'), 3800))).toBe('DISH_NOT_IN_ZONE');

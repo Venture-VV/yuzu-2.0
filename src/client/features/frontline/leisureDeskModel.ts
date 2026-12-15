@@ -18,6 +18,39 @@ export type Pricing = NonNullable<UsageDetail['pricing']>;
  */
 export type DeskStatus = 'free' | 'in_use' | 'dirty' | 'inspect' | 'maintenance';
 
+/**
+ * 台位改房态（店主 2026-12-15：台位用完只能待清，改不了状态）。12-10 起台位不在房态页上（docs/CRM_ROOM_FLOW.md 第 20 节），
+ * 清洁完成、维修这些就在台位页做（接口照房态中心的，权限照房态：客房打扫、维修）：
+ *   F9 收拾好了——待清 → 清洁完成（台位直接空闲，不走待查）、待查 → 查房完成、维修 → 恢复使用；F10 标待清（空闲、待查）；F11 维修（不在用的）
+ */
+export type TableStateKey = 'F9' | 'F10' | 'F11';
+export type TableStateAction = 'cleaned' | 'inspected' | 'restore' | 'dirty' | 'maintenance';
+export interface TableStateAct {
+  key: TableStateKey;
+  name: string;
+  /** 能做时调哪个房态接口；不能做的为 null */
+  action: TableStateAction | null;
+  on: boolean;
+  why: string;
+}
+const HOUSEKEEP_WHY = '要「客房打扫、维修」权限';
+export function tableStateActs(st: DeskStatus, canHousekeep: boolean): TableStateAct[] {
+  const act = (key: TableStateKey, name: string, action: TableStateAction | null, why: string): TableStateAct => ({
+    key,
+    name,
+    action: action && canHousekeep ? action : null,
+    on: !!action && canHousekeep,
+    why: action ? HOUSEKEEP_WHY : why,
+  });
+  const done: [string, TableStateAction | null] =
+    st === 'dirty' ? ['清洁完成', 'cleaned'] : st === 'inspect' ? ['查房完成', 'inspected'] : st === 'maintenance' ? ['恢复使用', 'restore'] : ['清洁完成', null];
+  return [
+    act('F9', done[0], done[1], st === 'in_use' ? '在用的台结束计时以后才收拾' : '待清、待查、维修的台才用得上'),
+    act('F10', st === 'inspect' ? '标回待清' : '标待清', st === 'free' || st === 'inspect' ? 'dirty' : null, '空闲、待查的台才能标待清'),
+    act('F11', st === 'maintenance' ? '改维修信息' : '维修', st === 'in_use' ? null : 'maintenance', '在用的台结束计时以后才能设维修'),
+  ];
+}
+
 /** 「刚刚」角标留多久（原型 wkLast：2 分钟） */
 export const JUST_MS = 2 * 60_000;
 /** 一小时内有预订：开台前问一句（柚子 openUsageTx 按这个时长拦 SPACE_BOOKED） */

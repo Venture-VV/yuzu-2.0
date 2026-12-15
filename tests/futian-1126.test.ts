@@ -14,7 +14,7 @@ import { frontdeskChecks } from '../src/server/modules/frontdesk/checks';
 import { DEFAULT_ROOM_CENTER_RULES, roomTimeFee, type RoomCenterRules } from '../src/shared/room-center-rules';
 import type { SpaceLedger } from '../src/shared/spaces';
 import type { TechnicianReport } from '../src/shared/technicians';
-import { api, login, PASSWORD, setup, type TestContext } from './helpers';
+import { api, login, mapItems, PASSWORD, setup, type TestContext } from './helpers';
 
 let ctx: TestContext;
 let foot = 0;
@@ -35,6 +35,8 @@ const SPACES_CSV = [
   'L2,H,H203,休息大厅,1,合成大厅床位三,,合成 H203,',
   'L2,W,W201,虫洞,1,合成虫洞一号,,合成 W201,',
   'L2,W,W202,虫洞,1,合成虫洞二号,,合成 W202,',
+  // 店主 2026-12-15 需求 3：大厅里的电竞机位（不是休息床位，不安排技师）
+  'L2,E,E201,大厅电竞,1,合成大厅电竞一号,,合成 E201,',
 ].join('\r\n');
 
 const board = async () => (await api(ctx.app, ctx.clerk, 'GET', '/api/room-center')).body as RoomCenterBoard;
@@ -477,6 +479,50 @@ test('FT-19 补单', async ({ step }) => {
     const gone = await api(ctx.app, ctx.owner, 'POST', on('S304', 'backfill'), { clientKey: randomUUID(), ...body });
     expect(gone.body.error.code).toBe('TAG_NOT_IN_STORE');
   });
+  await step('店主 2026-12-15 需求 3：虫洞位、大厅电竞补不了单（以前只拦客房与开单即占用的房间，电竞、虫洞补得进去、记上技师）；登记、安排休息同样拒绝', async () => {
+    tagNo += 1;
+    const code = `F${String(tagNo).padStart(3, '0')}`;
+    const ci = await api(ctx.app, ctx.owner, 'POST', '/api/frontdesk/checkins', {
+      clientKey: randomUUID(),
+      guests: [{ tagCode: code, zone: 'female' }],
+      backfill: { slipNo: 'CI-3', at: new Date(Date.now() - 4 * 3_600_000).toISOString() },
+    });
+    expect(ci.status, JSON.stringify(ci.body)).toBe(201);
+    const visitId = ci.body.visits[0].id as number;
+    const body = {
+      tagCode: code,
+      itemId: foot,
+      tier: 'standard',
+      technicianId: tech['03'],
+      callType: 'designated',
+      sellerNo: 'clerk',
+      slipNo: 'SG-89',
+      startedAt: new Date(Date.now() - 3 * 3_600_000).toISOString(),
+      expectedTotal: 19800,
+    };
+    for (const [spot, text] of [
+      ['E201', '是「大厅电竞」，不安排技师'],
+      ['W201', '是虫洞位，不安排技师'],
+    ] as const) {
+      const r = await api(ctx.app, ctx.owner, 'POST', on(spot, 'backfill'), { clientKey: randomUUID(), ...body });
+      expect(r.status, spot).toBe(422);
+      expect(r.body.error.code, spot).toBe('ROOM_NOT_SERVICE');
+      expect(r.body.error.message, spot).toContain(text);
+      const reg = await register(spot, { tagCode: code, technicianId: tech['03'] }, ctx.owner);
+      expect(reg.body.error?.code, `${spot} ${JSON.stringify(reg.body)}`).toBe('ROOM_NOT_SERVICE');
+      const rest = await api(ctx.app, ctx.owner, 'POST', on(spot, 'rest'), { clientKey: randomUUID(), tagCode: code });
+      expect(rest.body.error?.code, `${spot} ${JSON.stringify(rest.body)}`).toBe('NOT_LOBBY_BED');
+    }
+    // 一样也没记上：没有明细、钟单、登记单
+    const [n] = await ctx.sql<{ lines: number; regs: number }[]>`
+      SELECT (SELECT count(*)::int FROM bill_lines WHERE bill_id = (SELECT bill_id FROM visits WHERE id = ${visitId})) AS lines,
+             (SELECT count(*)::int FROM room_registrations WHERE visit_id = ${visitId}) AS regs`;
+    expect(n).toEqual({ lines: 0, regs: 0 });
+    // 看板：电竞机位是「大厅」一类、不是床位；虫洞带 wormhole
+    expect((await room('E201')).kind).toBe('hall');
+    expect((await room('W201')).wormhole).not.toBeNull();
+    await api(ctx.app, ctx.owner, 'POST', `/api/frontdesk/visits/${visitId}/cancel`, { reason: '合成用例收拾' });
+  });
   await step('手工单号选填（8.3.43）：不填记 BD-月日-时分（按实际开始时间、门店时区），只记一条补录记录（以前记两条），房间历史写「没填手工单号」；以前记「补单」被数据库拒', async () => {
     tagNo += 1;
     const code = `F${String(tagNo).padStart(3, '0')}`;
@@ -510,7 +556,7 @@ describe('CY-01 同组点单汇总', () => {
     const dishId = dish.body.items.find((i: { name: string }) => i.name === '合成橙汁').id;
     const st = await api(ctx.app, ctx.owner, 'POST', '/api/admin/dining/stations', { name: '合成水吧' });
     const stationId = st.body.stations.find((s: { name: string }) => s.name === '合成水吧').id;
-    expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/items', { items: [{ id: dishId, stationId }] })).status).toBe(200);
+    await mapItems(ctx, [{ id: dishId, stationId }]);
     expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/rules', { enabled: true })).status).toBe(200);
     const [a, b] = await enter(2);
     const order = (visitId: number, quantity: number) =>
@@ -610,7 +656,12 @@ describe('FT-13 康美部只看房态与手牌号', () => {
       expect([card.amount, card.techText, card.orders]).toEqual([null, null, null]);
       expect(b.todayBookings).toEqual([]);
       expect((await api(ctx.app, cookie, 'GET', on('S301', 'history'))).status).toBe(403);
-      expect((await api(ctx.app, cookie, 'GET', `/api/room-center/guest?tag=${g!.tagCode}`)).status).toBe(403);
+      // 店主 2026-12-15（docs/CRM_ROOM_FLOW.md 第 55 节）：康美部能用「项目安排」，按手牌查客人只给出单要的——姓名、性别、登记在哪间；
+      // 账单金额、消费、档阶、电话、备注照 FT-13 不给（没有「项目安排」的照旧 403，见 crm-room-flow-p02.test.ts）
+      const gl = await api(ctx.app, cookie, 'GET', `/api/room-center/guest?tag=${g!.tagCode}`);
+      expect(gl.status, JSON.stringify(gl.body)).toBe(200);
+      expect(gl.body).toMatchObject({ tagCode: g!.tagCode, billAmount: 0, memberGradeLabel: null, profile: { phone: null, remark: '', dining: { amount: 0 }, massage: { amount: 0 } } });
+      for (const secret of ['19800', '足疗', '技师03']) expect(JSON.stringify(gl.body), secret).not.toContain(secret);
     }
     expect((await api(ctx.app, lead, 'GET', on('S301', 'checkout-preview'))).status).toBe(403);
     // 店主 2026-11-27：康美部能给房里的客人挂零售、杂项（照卡片上的客人挂），结账照旧只在前厅收银台

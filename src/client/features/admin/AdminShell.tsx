@@ -35,6 +35,7 @@ import {
   ListChecks,
   Map as MapIcon,
   Megaphone,
+  MessagesSquare,
   PlugZap,
   Printer,
   Scale,
@@ -104,6 +105,7 @@ const ICONS: Record<AdminSection, LucideIcon> = {
   canteen: Soup,
   patrol: Footprints,
   techMobile: Smartphone,
+  csReviews: MessagesSquare,
   opening: ArchiveRestore,
   audit: ClipboardList,
 };
@@ -296,7 +298,7 @@ export function AdminModuleGate({ section, children }: { section: AdminSection; 
  * 放在这里（后台各页本来就依赖的这一份）而不是单独一个文件：单独的文件会让首屏主包里每个页面的依赖清单都多一项。
  * 工作表名照 @shared/price-catalog 的 PRICE_SHEET_NAMES（不引那个模块，免得这几个页面都多拉一份价目表的代码）。
  */
-const PRICE_SHEET_LABELS = { room: '房间价格', dish: '零点菜品价格', massage: '按摩及助浴价格' } as const;
+const PRICE_SHEET_LABELS = { room: '房间价格', massage: '按摩及助浴价格' } as const;
 
 export function PriceSheetLink({ sheet, className }: { sheet: keyof typeof PRICE_SHEET_LABELS; className?: string }) {
   return (

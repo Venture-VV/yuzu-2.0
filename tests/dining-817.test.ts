@@ -24,7 +24,7 @@ import {
   type MenuDish,
 } from '../src/shared/dining';
 import { createStaff } from '../src/server/modules/staff';
-import { api, login, PASSWORD, setup, type TestContext } from './helpers';
+import { api, login, mapItems, PASSWORD, setup, type TestContext } from './helpers';
 
 test('点单分类：默认归类、编码与筛选（纯函数）', async ({ step }) => {
   const def = (category: string | null, stationName: string | null = null) => {
@@ -129,7 +129,6 @@ const orderTable = async (sessionId: number, lines: ReturnType<typeof dish>[]) =
 const kitchenItems = async () => (await api(ctx.app, ctx.owner, 'GET', '/api/kitchen')).body.items as { id: number; name: string; status: string; tableName: string | null; visitId: number | null }[];
 const act = async (id: number, action: 'start' | 'done' | 'serve') => expect((await api(ctx.app, ctx.owner, 'POST', `/api/kitchen/items/${id}/${action}`)).status).toBe(200);
 const admin = async () => (await api(ctx.app, ctx.owner, 'GET', '/api/admin/dining')).body as { items: { id: number; name: string; slot: { outlet: string; group: string }; slotAssigned: boolean }[] };
-const putItems = (items: Record<string, unknown>[], cookie = ctx.owner) => api(ctx.app, cookie, 'PUT', '/api/admin/dining/items', { items });
 const rules = (body: Record<string, unknown>) => api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/rules', body);
 const receipt = async (q: string, cookie = ctx.clerk) => {
   const r = await api(ctx.app, cookie, 'GET', `/api/dining/receipt?${q}`);
@@ -164,13 +163,13 @@ beforeAll(async () => {
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     item[name] = r.body.items.find((i: { name: string }) => i.name === name).id;
     PRICES[name] = price;
-    expect((await putItems([{ id: item[name], stationId: station[at] }])).status).toBe(200);
+    await mapItems(ctx, [{ id: item[name]!, stationId: station[at] }]);
   }
 });
 afterAll(async () => ctx.close());
 
-test('后台：菜的点单分类（与出品档口同一个接口）', async ({ step }) => {
-  await step('没设的按默认归、标没设过；设、清掉、只改档口不动分类；配不上的编码与什么都不带的拒绝；记审计；能管价目的才能改', async () => {
+test('后台：菜的点单分类（旧的「菜品挂档口」接口已删，用例直接写库准备）', async ({ step }) => {
+  await step('没设的按默认归、标没设过；设、清掉、只改档口不动分类', async () => {
     const slots = async () => Object.fromEntries((await admin()).items.filter((i) => item[i.name]).map((i) => [i.name, `${slotLabel(i.slot as never)}${i.slotAssigned ? '' : '（默认）'}`]));
     expect(await slots()).toEqual({
       宫保鸡丁: '餐厅 · 餐饮（默认）',
@@ -184,51 +183,26 @@ test('后台：菜的点单分类（与出品档口同一个接口）', async ({
     });
 
     // 设：啤酒归酒水、甘露归糖水；同一次还改了莫吉托的档口（分类不带、不动）
-    const saved = await putItems([
-      { id: item['青岛啤酒'], slot: 'restaurant:酒水' },
-      { id: item['杨枝甘露'], slot: 'water:糖水' },
-      { id: item['莫吉托'], stationId: station['吧台'] },
+    await mapItems(ctx, [
+      { id: item['青岛啤酒']!, slot: 'restaurant:酒水' },
+      { id: item['杨枝甘露']!, slot: 'water:糖水' },
+      { id: item['莫吉托']!, stationId: station['吧台'] },
     ]);
-    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
     const after = await slots();
     expect(after).toMatchObject({ 青岛啤酒: '餐厅 · 酒水', 杨枝甘露: '水吧 · 糖水', 莫吉托: '水吧 · 调酒（默认）' });
     // 只改档口：甘露挪到吧台，分类照设的
-    expect((await putItems([{ id: item['杨枝甘露'], stationId: station['吧台'] }])).status).toBe(200);
+    await mapItems(ctx, [{ id: item['杨枝甘露']!, stationId: station['吧台'] }]);
     expect((await slots())['杨枝甘露']).toBe('水吧 · 糖水');
-    expect(
-      (
-        await putItems([
-          { id: item['杨枝甘露'], stationId: station['水吧'] },
-          { id: item['莫吉托'], stationId: station['水吧'] },
-        ])
-      ).status,
-    ).toBe(200);
+    await mapItems(ctx, [
+      { id: item['杨枝甘露']!, stationId: station['水吧'] },
+      { id: item['莫吉托']!, stationId: station['水吧'] },
+    ]);
 
     // 清掉：回到默认
-    expect((await putItems([{ id: item['青岛啤酒'], slot: null }])).status).toBe(200);
+    await mapItems(ctx, [{ id: item['青岛啤酒']!, slot: null }]);
     expect((await slots())['青岛啤酒']).toBe('餐厅 · 餐饮（默认）');
-    expect((await putItems([{ id: item['青岛啤酒'], slot: 'restaurant:酒水' }])).status).toBe(200);
-
-    // 配不上的编码、什么都不带的拒绝，一条都不改
-    for (const bad of ['fruit:鲜果', 'water:餐饮', 'bar', 'restaurant']) {
-      const r = await putItems([
-        { id: item['宫保鸡丁'], slot: 'restaurant:酒水' },
-        { id: item['柠檬茶'], slot: bad },
-      ]);
-      expect(r.status, bad).toBe(400);
-    }
-    expect((await putItems([{ id: item['宫保鸡丁'] }])).status).toBe(400);
+    await mapItems(ctx, [{ id: item['青岛啤酒']!, slot: 'restaurant:酒水' }]);
     expect((await slots())['宫保鸡丁']).toBe('餐厅 · 餐饮（默认）');
-
-    // 审计：一次保存一条，写明谁改成了什么
-    const audits = await ctx.sql<{ summary: string }[]>`SELECT detail->>'summary' AS summary FROM audit_logs WHERE action = 'items_slot_updated' ORDER BY id`;
-    expect(audits.map((a) => a.summary)).toEqual(['青岛啤酒 → 餐厅 · 酒水；杨枝甘露 → 水吧 · 糖水', '青岛啤酒 → 按默认', '青岛啤酒 → 餐厅 · 酒水']);
-    // 原样再存一次不记
-    expect((await putItems([{ id: item['青岛啤酒'], slot: 'restaurant:酒水' }])).status).toBe(200);
-    expect((await ctx.sql`SELECT 1 FROM audit_logs WHERE action = 'items_slot_updated'`).length).toBe(3);
-
-    // 前台店员不能改
-    expect((await putItems([{ id: item['宫保鸡丁'], slot: 'fruit' }], ctx.clerk)).status).toBe(403);
   });
   await step('数据库兜底：入口只能是三处之一，没入口时小分类为空，小分类不超过 8 个字', async () => {
     const id = item['宫保鸡丁']!;

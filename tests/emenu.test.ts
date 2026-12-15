@@ -13,7 +13,7 @@ import type { StudioEmenuCatalog } from '../src/shared/studio';
 import type { DishesBoard } from '../src/shared/dishes';
 import { resetLoginThrottle } from '../src/server/auth/lockout';
 import { createStaff } from '../src/server/modules/staff';
-import { api, login, PASSWORD, setup, type TestContext } from './helpers';
+import { api, login, mapItems, PASSWORD, setup, type TestContext } from './helpers';
 
 /** 1×1 的 PNG */
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
@@ -118,7 +118,7 @@ beforeAll(async () => {
   const kitchen = Object.entries(item)
     .filter(([n]) => n !== '搓澡')
     .map(([, id]) => ({ id, stationId }));
-  expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/items', { items: kitchen })).status).toBe(200);
+  await mapItems(ctx, kitchen);
   await enter('A8001');
   clerkPin = await pinFor(ctx.clerkId);
 });
@@ -326,12 +326,10 @@ describe('后台「电子菜单」', () => {
     const tea = await api(ctx.app, ctx.owner, 'POST', '/api/items', { name: '陈皮普洱', category: '茶', price: 6800 });
     item['陈皮普洱'] = tea.body.items.find((i: { name: string }) => i.name === '陈皮普洱').id;
     const stationId = (await api(ctx.app, ctx.owner, 'GET', '/api/admin/dining')).body.stations[0].id;
-    await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/items', {
-      items: [
-        { id: item['干锅杂菌'], stationId },
-        { id: item['陈皮普洱'], stationId },
-      ],
-    });
+    await mapItems(ctx, [
+      { id: item['干锅杂菌']!, stationId },
+      { id: item['陈皮普洱']!, stationId },
+    ]);
     const before = await admin();
     const r = await api<EmenuAdmin & { draft: { dishes: number; categories: number; pages: number } }>(ctx.app, ctx.owner, 'POST', '/api/admin/emenu/draft');
     expect(r.status, JSON.stringify(r.body)).toBe(200);
@@ -401,9 +399,9 @@ describe('平板上的菜单', () => {
     expect((await specOf(item['陈皮普洱']!)).state).toBe('ok');
     // 不再挂出品档口 → 已下架
     const stationId = (await api(ctx.app, ctx.owner, 'GET', '/api/admin/dining')).body.stations[0].id;
-    await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/items', { items: [{ id: item['陈皮普洱'], stationId: null }] });
+    await mapItems(ctx, [{ id: item['陈皮普洱']!, stationId: null }]);
     expect((await specOf(item['陈皮普洱']!)).state).toBe('off');
-    await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/items', { items: [{ id: item['陈皮普洱'], stationId }] });
+    await mapItems(ctx, [{ id: item['陈皮普洱']!, stationId }]);
   });
 
   it('供应时段：不在时段的分类默认不显示（列在 later 里），设置成显示以后在、但 open=false', async () => {
@@ -870,7 +868,7 @@ describe('下单', () => {
     const off = await api(ctx.app, ctx.owner, 'POST', '/api/items', { name: '隐藏菜', category: '中式午餐', price: 100 });
     const offId = off.body.items.find((i: { name: string }) => i.name === '隐藏菜').id as number;
     const stationId = (await api(ctx.app, ctx.owner, 'GET', '/api/admin/dining')).body.stations[0].id;
-    await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/items', { items: [{ id: offId, stationId }] });
+    await mapItems(ctx, [{ id: offId, stationId }]);
     expect(await code(order([{ itemId: offId, quantity: 1 }], 100))).toBe('DISH_NOT_ON_MENU');
     expect(await code(order([{ itemId: item['搓澡']!, quantity: 1 }], 6800))).toBe('DISH_NOT_ON_MENU');
     // 菜品图文停用
@@ -1097,7 +1095,10 @@ describe('删菜与每页的图片裁切（店主 2026-12-11，docs/EMENU_STUDIO
       const r = await api(ctx.app, ctx.owner, 'POST', '/api/items', { name, category: '删菜测试', price: 3600 });
       ids[name] = r.body.items.find((i: { name: string }) => i.name === name).id;
     }
-    expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/items', { items: Object.values(ids).map((id) => ({ id, stationId })) })).status).toBe(200);
+    await mapItems(
+      ctx,
+      Object.values(ids).map((id) => ({ id, stationId })),
+    );
     const made: Record<string, number> = {};
     for (const name of ['删菜甲', '删菜乙']) {
       const r = await api<EmenuAdmin>(ctx.app, ctx.owner, 'POST', '/api/admin/emenu/dishes', { name, specs: [{ itemId: ids[name] }] });

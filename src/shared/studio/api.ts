@@ -126,6 +126,12 @@ export interface StudioPack {
  * 不分时段、不看开没开，每个启用的分类有几页、每页什么版式、放了几道菜。工作台按它核对画布上的分类数、页数，
  * 列出还没排菜的分类，认出单独改过、后台已经没有了的页。
  */
+/** 工作台画布顶上的「菜单」下拉（电子菜单第 E2 批，MU34）：这家店的菜单与平板现在用的那一份 */
+export interface StudioMenuList {
+  menus: { id: number; name: string; active: boolean }[];
+  tabletMenuId: number | null;
+}
+
 export interface StudioEmenuCatalog {
   /** 取的时间（服务器） */
   at: string;

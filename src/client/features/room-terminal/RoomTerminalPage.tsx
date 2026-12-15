@@ -13,6 +13,7 @@ import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type Reac
 import { BellRing, Clock3, DoorOpen, Hand, LogOut, Pause, Play, Plus, ReceiptText, RefreshCw, Repeat2, TimerOff, TriangleAlert, UserRound } from 'lucide-react';
 import { normalizeTagCode } from '@shared/frontdesk';
 import { CARD_UID_PATTERN, normalizeCardUid } from '@shared/frontdesk-risk';
+import { EXTEND_MODE_LABELS, extensionOptionsFor, type ExtendMode } from '@shared/clockroom';
 import { formatYuan } from '@shared/money';
 import type { PoolTechnician } from '@shared/pool';
 import {
@@ -82,7 +83,9 @@ export function RoomTerminalPage() {
   const [notice, setNotice] = useState<{ tone: 'success' | 'error' | 'warning'; text: string } | null>(null);
   const [dialog, setDialog] = useState<null | 'extend' | 'finish' | 'pause' | 'call' | 'bill' | 'more'>(null);
   // 加钟、下钟确认后的 5 秒倒计时（同一时刻只有一个）
-  const [undo, setUndo] = useState<{ kind: 'extend' | 'finish'; session: TerminalSession; left: number } | null>(null);
+  const [undo, setUndo] = useState<
+    { kind: 'finish'; session: TerminalSession; left: number } | { kind: 'extend'; session: TerminalSession; left: number; extendMode: ExtendMode; minutes: number; amount: number } | null
+  >(null);
   // 正在发的下钟
   const [finishing, setFinishing] = useState<number | null>(null);
   const speech = useSpeech();
@@ -155,8 +158,11 @@ export function RoomTerminalPage() {
         void finish(s);
         return;
       }
+      const { extendMode, minutes, amount } = undo;
       setExtending(s.id);
-      void send(extendOp(s.id, s.unitPrice!, staffId), `已加钟：${s.itemName} ${s.perClockMinutes} 分钟，${formatYuan(s.unitPrice!)} 记到客人手牌`).finally(() => setExtending(null));
+      void send(extendOp(s.id, amount, staffId, extendMode), `已${EXTEND_MODE_LABELS[extendMode]}：${s.itemName} ${minutes} 分钟，${formatYuan(amount)} 记到客人手牌`).finally(() =>
+        setExtending(null),
+      );
       return;
     }
     undoTimer.current = window.setTimeout(() => setUndo((u) => (u ? { ...u, left: u.left - 1 } : u)), 1000);
@@ -263,7 +269,7 @@ export function RoomTerminalPage() {
               <span className="text-[14px] font-semibold">
                 {undo.kind === 'finish'
                   ? `${undo.left} 秒后下钟：${undo.session.techNo} 号 ${undo.session.techName} · ${undo.session.itemName}`
-                  : `${undo.left} 秒后加钟：${undo.session.itemName} ${undo.session.perClockMinutes} 分钟 · ${formatYuan(undo.session.unitPrice!)}`}
+                  : `${undo.left} 秒后${EXTEND_MODE_LABELS[undo.extendMode]}：${undo.session.itemName} ${undo.minutes} 分钟 · ${formatYuan(undo.amount)}`}
               </span>
               <Button variant="secondary" onClick={() => (setUndo(null), say('success', undo.kind === 'finish' ? '已撤销下钟，还在计时' : '已撤销加钟，没有记账'))} data-testid="rt-undo-cancel">
                 撤销
@@ -395,11 +401,11 @@ export function RoomTerminalPage() {
           s={current}
           serverTime={view.serverTime}
           onClose={() => setDialog(null)}
-          onConfirm={() => {
+          onConfirm={(picked) => {
             setDialog(null);
             if (extendBlocked(current.id)) return say('warning', '上一笔加钟还没确认，请先在上方「结果待确认」里原样重新提交核对');
             setNotice(null);
-            setUndo({ kind: 'extend', session: current, left: EXTEND_UNDO_SECONDS });
+            setUndo({ kind: 'extend', session: current, left: EXTEND_UNDO_SECONDS, extendMode: picked.mode, minutes: picked.minutes, amount: picked.unitPrice });
           }}
         />
       )}
@@ -714,30 +720,72 @@ function ServingPanel({
   );
 }
 
-function ExtendDialog({ open, s, serverTime, onClose, onConfirm }: { open: boolean; s: TerminalSession; serverTime: string; onClose: () => void; onConfirm: () => void }) {
+function ExtendDialog({
+  open,
+  s,
+  serverTime,
+  onClose,
+  onConfirm,
+}: {
+  open: boolean;
+  s: TerminalSession;
+  serverTime: string;
+  onClose: () => void;
+  onConfirm: (picked: { mode: ExtendMode; minutes: number; unitPrice: number }) => void;
+}) {
   const now = useServerNow(serverTime, 30_000);
   const end = s.plannedEnd ? Math.max(now, Date.parse(s.plannedEnd)) : now;
+  const options = s.extendOptions && s.extendOptions.length > 0 ? s.extendOptions : s.unitPrice !== null ? extensionOptionsFor(s.perClockMinutes, s.unitPrice, undefined, s.clockCategory ?? null) : [];
+  const [mode, setMode] = useState<ExtendMode>(options[0]?.mode ?? 'single');
+  useEffect(() => {
+    if (open && options.length > 0) setMode(options[0]!.mode);
+  }, [open, s.id, options.length]);
+  const picked = options.find((o) => o.mode === mode) ?? options[0] ?? null;
+  const mins = picked?.minutes ?? s.perClockMinutes;
+  const price = picked?.unitPrice ?? s.unitPrice;
   return (
     <Dialog
       open={open}
       onClose={onClose}
       title="加钟"
-      description="原项目再加一钟，同一位技师接着做；价格照价目表，记到客人手牌上，前台结账"
+      description={
+        options.length > 1 ? '本项目为双钟项目：可选加单钟（原价一半、时长一半）或加双钟（原价、完整时长），同一位技师接着做' : '本项目为单钟项目：加钟按原价、原时长，同一位技师接着做，记到客人手牌上'
+      }
       footer={
         <>
           <Button variant="ghost" onClick={onClose}>
             不加了
           </Button>
-          <Button variant="primary" onClick={onConfirm} data-testid="rt-extend-confirm">
-            确认加钟（{EXTEND_UNDO_SECONDS} 秒内可撤销）
+          <Button variant="primary" disabled={!picked} onClick={() => picked && onConfirm({ mode: picked.mode, minutes: picked.minutes, unitPrice: picked.unitPrice })} data-testid="rt-extend-confirm">
+            确认{picked ? EXTEND_MODE_LABELS[picked.mode] : '加钟'}（{EXTEND_UNDO_SECONDS} 秒内可撤销）
           </Button>
         </>
       }
     >
+      {options.length > 1 && (
+        <div className="mb-4 grid grid-cols-2 gap-2" role="radiogroup" aria-label="选择加单钟或加双钟">
+          {options.map((o) => (
+            <button
+              key={o.mode}
+              type="button"
+              role="radio"
+              aria-checked={picked?.mode === o.mode}
+              onClick={() => setMode(o.mode)}
+              className={cn('tap relative rounded-lg border px-3 py-3 text-left transition-colors', picked?.mode === o.mode ? 'border-pine bg-pine-tint' : 'border-line bg-card hover:border-ink-4')}
+              data-testid={`rt-extend-mode-${o.mode}`}
+            >
+              <div className="text-[14.5px] font-bold">{EXTEND_MODE_LABELS[o.mode]}</div>
+              <div className="mt-1 text-[12.5px] text-ink-3">
+                {o.minutes} 分钟 · <span className="num font-semibold text-ink">{formatYuan(o.unitPrice)}</span>
+              </div>
+            </button>
+          ))}
+        </div>
+      )}
       <dl className="grid grid-cols-[96px_1fr] gap-y-2 text-[14px]">
         <dt className="text-ink-3">项目</dt>
         <dd className="font-semibold">
-          {s.itemName} · {s.perClockMinutes} 分钟
+          {s.itemName} · {picked ? `${EXTEND_MODE_LABELS[picked.mode]} ${mins} 分钟` : `${mins} 分钟`}
         </dd>
         <dt className="text-ink-3">技师</dt>
         <dd>
@@ -745,11 +793,11 @@ function ExtendDialog({ open, s, serverTime, onClose, onConfirm }: { open: boole
         </dd>
         <dt className="text-ink-3">下钟时间</dt>
         <dd className="num">
-          {clock(end)} → <span className="font-semibold">{clock(end + s.perClockMinutes * 60_000)}</span>
+          {clock(end)} → <span className="font-semibold">{clock(end + mins * 60_000)}</span>
         </dd>
         <dt className="text-ink-3">记到</dt>
         <dd>
-          手牌 {s.tagHint} · <span className="num font-semibold">{s.unitPrice !== null ? formatYuan(s.unitPrice) : '—'}</span>
+          手牌 {s.tagHint} · <span className="num font-semibold">{price !== null ? formatYuan(price) : '—'}</span>
         </dd>
       </dl>
       <p className="mt-3 text-[12.5px] text-ink-3">和这间房后面的预约冲突时，提交会被拦下，请找钟房换房或改约。</p>

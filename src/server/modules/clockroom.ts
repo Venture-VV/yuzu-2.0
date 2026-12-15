@@ -13,7 +13,7 @@ import { z } from 'zod';
 import { CALL_TYPES, canServe, gradeLabel, TECH_TIER_LABELS, technicianText, tierFor, unlistedText, type CallType, type Technician, type TechnicianBookingHint } from '@shared/technicians';
 import type { PriceTier } from '@shared/catalog';
 import { ZONE_LABELS } from '@shared/frontdesk';
-import { DEFAULT_CLOCKROOM_RULES, designatedToEndAt, plannedEndIso } from '@shared/clockroom';
+import { DEFAULT_CLOCKROOM_RULES, designatedToEndAt, plannedEndIso, startOverdueAlertsOf } from '@shared/clockroom';
 import type { BoardSession, BoardTechnician, ClockEventKind, ClockroomBoard, ClockroomRules, PendingLine, TechState } from '@shared/clockroom';
 import type { ClockSpace } from '@shared/floormap';
 import { isTechnicianBusinessType, spaceLabel, TECHNICIAN_BUSINESS_TYPES } from '@shared/spaces';
@@ -21,7 +21,7 @@ import { isUniqueViolation, type Db, type Tx } from '../db';
 import { writeAudit } from '../lib/audit';
 import type { Actor, Deps, OpContext } from '../lib/context';
 import { badRequest, conflict, notFound, unprocessable } from '../lib/errors';
-import { NO_REASON, optionalReason, parse, positiveCents } from '../lib/validate';
+import { NO_REASON, optionalReason, parse } from '../lib/validate';
 import { assertBillUnlocked, assertOpen, businessDate, hashRequest, loadFrontdeskRules, lockVisits, nextDocNo, runIdempotent, saveKey, setTxTimeouts } from './frontdesk/common';
 import { loadPricedItems } from './pricing';
 import { loadTechnicianKinds, loadTechnicianRules, loadTechnicians } from './technicians';
@@ -35,10 +35,12 @@ import { assertSpaceNotInMaintenance } from './room-state';
 import { applyItemChange, assertCanVoidSession, mixedSessionMinutes, voidAnchor } from './clockroom-change';
 import { awayInfo } from './clockroom-away';
 import { releaseQueued } from './room-center-queue';
+import { assertLinesFitSpace, assertSessionFitsSpace } from './room-waits';
 import { markPrepLateOnStart, prepDeadline } from './clockroom-prep';
 import { endPauseLocked, pausedSql } from './clockroom-pause';
 import type { SessionLine, SessionPostOptions } from './clockroom-types';
 import { crossedIntoNext, shiftEndMark } from './clockroom-shift-end';
+import { armMobileDispatchTx } from './clockroom-mobile-timeout';
 import { notifyClockEventTx } from './tech-mobile';
 
 export async function loadClockroomRules(db: Db): Promise<ClockroomRules> {
@@ -288,6 +290,8 @@ export async function attachSessions(
     if (reg && Number(reg.spaceId) !== space.id) {
       throw conflict('SESSION_REGISTERED', `这位客人在房态中心登记在 ${spaceLabel(reg.code, reg.displayName)}，钟要派进这间房；换房请到房态中心点「换房」`);
     }
+    // 店主 2026-12-15 需求 4：钟房派钟、补派、加项目、换工种派进这间房的项目，要是这间房能做的（只读，不加锁）
+    if (!options.dispatch?.itemChecked) await assertLinesFitSpace(tx, space.id, args.lines);
   }
   const rules = await loadClockroomRules(tx);
   const today = await businessDate(tx, deps, at);
@@ -307,24 +311,33 @@ export async function attachSessions(
     if (!s) throw notFound('钟单不存在');
     for (const l of args.lines) {
       if (s.status !== 'serving') throw conflict('SESSION_NOT_SERVING', `钟单 ${s.sessionNo} 不在上钟中，不能加钟`);
-      if (s.visitId !== args.visitId || s.technicianId !== l.technicianId || (!options.extendAnyItem && s.itemId !== l.itemId)) {
+      if (s.visitId !== args.visitId || s.technicianId !== l.technicianId || s.itemId !== l.itemId) {
         throw conflict('SESSION_MISMATCH', '加钟的技师、项目或客人与钟单不一致，请刷新后重试');
       }
       // 加的这段时间不能和这位技师的预约重叠（测试会话 ded1958 的 P2）
       const [cur] = await tx<{ endsAt: Date }[]>`
         SELECT coalesce(started_at, ${at}) + make_interval(mins => minutes) + ${pausedSql(tx, at)} AS ends_at FROM technician_sessions WHERE id = ${s.id}`;
+      const addMinutes = l.plannedMinutes ?? perClock(l.itemId) * l.quantity;
       const from = new Date(cur!.endsAt).getTime();
       const t = (await loadTechnicians(tx, [s.technicianId])).get(s.technicianId);
       await assertTechnicianNotBooked(tx, {
         technicianId: s.technicianId,
         techLabel: t ? `${t.techNo} 号 ${t.name}` : '这位技师',
         from,
-        to: from + perClock(l.itemId) * l.quantity * 60_000,
+        to: from + addMinutes * 60_000,
         memberId: await visitMember(tx, args.visitId),
         timeZone: deps.config.timezone,
       });
-      await tx`UPDATE technician_sessions SET clocks = clocks + ${l.quantity}, minutes = minutes + ${perClock(l.itemId) * l.quantity} WHERE id = ${s.id}`;
-      await logEvent(tx, { technicianId: s.technicianId, sessionId: s.id, kind: 'extend', detail: { clocks: l.quantity, callType: l.callType }, staffId: actor.id, businessDate: today, at });
+      await tx`UPDATE technician_sessions SET clocks = clocks + ${l.quantity}, minutes = minutes + ${addMinutes} WHERE id = ${s.id}`;
+      await logEvent(tx, {
+        technicianId: s.technicianId,
+        sessionId: s.id,
+        kind: 'extend',
+        detail: { clocks: l.quantity, callType: l.callType, ...(l.extendMode ? { extendMode: l.extendMode, minutes: addMinutes } : {}) },
+        staffId: actor.id,
+        businessDate: today,
+        at,
+      });
       ids.push(s.id);
     }
     return ids;
@@ -488,6 +501,21 @@ export async function attachSessions(
               ${before}, ${actor.id}, ${at}, ${start ? actor.id : null}, ${start ? at : null}, ${space?.id ?? null}, ${bookingId}, ${!!options.dispatch?.tagCheck}, ${prepUntil})
       RETURNING id`,
     );
+    const mobilePending =
+      !start &&
+      space !== null &&
+      (await armMobileDispatchTx(tx, {
+        sessionId: row!.id,
+        sessionNo,
+        technicianId: t.id,
+        itemName: item.name,
+        clocks: l.quantity,
+        callType: l.callType,
+        tagCode: args.tagCode,
+        roomLabel: spaceLabel(space.code, space.displayName),
+        staffId: actor.id,
+        at,
+      }));
     await logEvent(tx, {
       technicianId: t.id,
       sessionId: row!.id,
@@ -500,6 +528,7 @@ export async function attachSessions(
         via: options.dispatch?.assign ? 'assign' : options.dispatch ? 'clockroom' : 'frontdesk',
         ...(space ? { room: spaceLabel(space.code, space.displayName) } : {}),
         ...(bookingId !== null ? { booking: bookingId } : {}),
+        ...(mobilePending ? { mobilePending: true } : {}),
       },
       staffId: actor.id,
       businessDate: today,
@@ -631,7 +660,7 @@ export async function startLocked(tx: Tx, deps: Deps, s: SessionRow, actor: Acto
   const [other] = await tx<{ sessionNo: string }[]>`
     SELECT session_no FROM technician_sessions WHERE technician_id = ${s.technicianId} AND status = 'serving' AND id <> ${s.id}`;
   if (other) throw conflict('TECHNICIAN_BUSY', `这位技师还在钟单 ${other.sessionNo} 上，请先下钟`);
-  await tx`UPDATE technician_sessions SET status = 'serving', started_at = ${at}, started_by = ${actor.id} WHERE id = ${s.id}`;
+  await tx`UPDATE technician_sessions SET status = 'serving', started_at = ${at}, started_by = ${actor.id}, mobile_dispatch_status = CASE WHEN mobile_dispatch_status = 'pending' THEN 'accepted' ELSE mobile_dispatch_status END, mobile_accepted_at = CASE WHEN mobile_dispatch_status = 'pending' AND mobile_accepted_at IS NULL THEN ${at} ELSE mobile_accepted_at END, mobile_accepted_by = CASE WHEN mobile_dispatch_status = 'pending' AND mobile_accepted_by IS NULL THEN ${actor.id} ELSE mobile_accepted_by END WHERE id = ${s.id}`;
   await markPrepLateOnStart(tx, s.id, at);
   await logEvent(tx, { technicianId: s.technicianId, sessionId: s.id, kind: 'start', staffId: actor.id, businessDate: await businessDate(tx, deps, at), at });
   // 实时位置（v0.7.17）：技师与客人在钟单记的房间
@@ -813,6 +842,8 @@ export async function setSessionSpace(deps: Deps, id: number, raw: unknown, ctx:
     if (reg && Number(reg.spaceId) !== input.spaceId) {
       throw conflict('SESSION_REGISTERED', `这位客人在房态中心登记在 ${spaceLabel(reg.code, reg.displayName)}，换房请到房态中心点「换房」（客人和钟一起换）`);
     }
+    // 店主 2026-12-15 需求 4：补选、改到的房间要能做这张钟单的项目（房态中心「换房」在那边核对）
+    if (input.spaceId !== null) await assertSessionFitsSpace(tx, id, input.spaceId);
     await setSessionSpaceTx(tx, deps, id, input, ctx);
   });
   return clockroomBoard(deps.sql, deps);
@@ -1031,15 +1062,17 @@ export async function transferSession(deps: Deps, sessionId: number, raw: unknow
         postedAt: string;
         businessDate: string;
         clockExtension: boolean;
+        plannedMinutes: number | null;
+        clockExtendMode: string | null;
       }[]
     >`
-      SELECT id, item_id, name, tier, unit_price, quantity, amount, posted_by, posted_at, business_date, clock_extension
+      SELECT id, item_id, name, tier, unit_price, quantity, amount, posted_by, posted_at, business_date, clock_extension, planned_minutes, clock_extend_mode
       FROM bill_lines WHERE session_id = ${sessionId} AND status = 'active' ORDER BY id FOR UPDATE`;
     if (lines.length === 0) throw conflict('SESSION_NO_LINES', `钟单 ${cur!.sessionNo} 没有有效的挂账，不能转钟（请刷新）`);
     const t = await checkTechnicianForLine(tx, { itemId: Number(lines[0]!.itemId), tier: lines[0]!.tier, name: lines[0]!.name }, input.technicianId);
     for (const l of lines.slice(1)) await checkTechnicianForLine(tx, { itemId: Number(l.itemId), tier: l.tier, name: l.name }, input.technicianId);
     const text = `转钟：${input.reason}`;
-    // 挂了不同项目的钟单（房态中心加钟另选项目，PC27）：新钟单照各项目的时长合计，预约冲突也按它查（Codex 审查 9101d88）
+    // 挂了不同项目的钟单（2026-12-15 以前房态中心加钟能另选项目，PC27；留下的旧钟单照旧）：新钟单照各项目的时长合计，预约冲突也按它查（Codex 审查 9101d88）
     const [sessItem] = await tx<{ itemId: number }[]>`SELECT item_id FROM technician_sessions WHERE id = ${sessionId}`;
     const mixedMinutes = await mixedSessionMinutes(tx, sessionId, Number(sessItem!.itemId));
     for (const l of lines) {
@@ -1073,19 +1106,21 @@ export async function transferSession(deps: Deps, sessionId: number, raw: unknow
           excludeId: Number(old.technicianId),
           // 8.2.37：房态派的钟（要到房核对），换了技师的新技师到房照样要核对，核对通过才开始计时
           ...(old.tagCheck ? { tagCheck: true } : {}),
+          itemChecked: true, // 需求 4：同一个项目换技师，进房时核对过
           ...(mixedMinutes !== null ? { minutes: mixedMinutes } : {}),
         },
       },
     });
     await tx`UPDATE technician_sessions SET transferred_from = ${sessionId} WHERE id = ${newId!}`;
     // 新明细照原来的挂账人、挂账时间与营业日（只换技师）：转钟不受「本人 15 分钟内」的限制，但之后作废新明细、新钟单
-    // 照旧按原来那一笔的挂账人与时间核对，不能借转钟绕过更正权限（Codex 审查 9470097）
+    // 照旧按原来那一笔的挂账人与时间核对，不能借转钟绕过更正权限（Codex 审查 9470097）。
+    // 加单钟（半个项目）那一行的计划时长与加钟方式也照抄：不抄的话转过去的钟单作废这一行、再转一次都按整钟的时长算（2026-12-15）
     for (const l of lines) {
       await tx`
         INSERT INTO bill_lines (bill_id, source, item_id, tier, name, unit_price, quantity, amount, post_key, business_date, posted_by, posted_at,
-                                technician_id, call_type, session_id, clock_extension, tech_star)
+                                technician_id, call_type, session_id, clock_extension, tech_star, planned_minutes, clock_extend_mode)
         VALUES (${visit.billId}, 'therapist', ${l.itemId}, ${l.tier}, ${l.name}, ${l.unitPrice}, ${l.quantity}, ${l.amount}, ${key}, ${l.businessDate},
-                ${l.postedBy}, ${l.postedAt}, ${t.id}, ${input.callType}, ${newId!}, ${l.clockExtension}, ${t.star})`;
+                ${l.postedBy}, ${l.postedAt}, ${t.id}, ${input.callType}, ${newId!}, ${l.clockExtension}, ${t.star}, ${l.plannedMinutes}, ${l.clockExtendMode})`;
     }
     const [from] = await tx<{ techNo: string; name: string }[]>`SELECT tech_no, name FROM technicians WHERE id = ${old.technicianId}`;
     const [news] = await tx<{ sessionNo: string }[]>`SELECT session_no FROM technician_sessions WHERE id = ${newId!}`;
@@ -1349,7 +1384,8 @@ export async function clockroomBoard(db: Db, deps: Deps): Promise<ClockroomBoard
            m.name AS member_name, v.guest_label, s.item_id, i.name AS item_name, s.call_type, s.clocks, s.minutes, s.status, s.created_at, s.started_at,
            s.space_id, s.space_version, coalesce(sp.bed_no, sp.code) AS space_code, sp.display_name AS space_name,
            EXISTS (SELECT 1 FROM technician_session_changes c WHERE c.session_id = s.id OR c.new_session_id = s.id) AS changed,
-           (s.tag_check AND s.tag_checked_at IS NULL) AS needs_tag_check, s.prep_until, s.prep_late, s.paused_at, s.paused_seconds
+           (s.tag_check AND s.tag_checked_at IS NULL) AS needs_tag_check, s.prep_until, s.prep_late, s.paused_at, s.paused_seconds,
+           s.mobile_dispatch_status, s.mobile_accepted_at, s.mobile_start_overdue_at
     FROM technician_sessions s JOIN technicians t ON t.id = s.technician_id JOIN visits v ON v.id = s.visit_id
     JOIN hand_tags h ON h.id = v.tag_id JOIN service_items i ON i.id = s.item_id LEFT JOIN members m ON m.id = v.member_id
     LEFT JOIN spaces sp ON sp.id = s.space_id
@@ -1373,6 +1409,7 @@ export async function clockroomBoard(db: Db, deps: Deps): Promise<ClockroomBoard
   const schedule = await scheduleOn(db, today);
   const categories = await db<{ category: string }[]>`
     SELECT coalesce(nullif(category, ''), '其他') AS category FROM service_items WHERE technician_required AND active GROUP BY 1 ORDER BY min(sort_order), min(id)`;
+  const overdue = startOverdueAlertsOf(sessions.map((s) => ({ ...s, mobileAcceptedAt: s.mobileAcceptedAt ?? null, mobileStartOverdueAt: s.mobileStartOverdueAt ?? null })));
   const board: BoardTechnician[] = [...techs.values()]
     .filter((t) => (t.active && t.listed) || sessions.some((s) => s.technicianId === t.id))
     .map((t) => {
@@ -1398,6 +1435,7 @@ export async function clockroomBoard(db: Db, deps: Deps): Promise<ClockroomBoard
         offAfterSession: st.state !== 'off' && !!st.offAfter,
         overtime: st.state !== 'off' && !!st.overtime,
         away: away.get(t.id) ?? null,
+        startOverdue: overdue.byTech.get(t.id) ?? null,
       };
     });
   return {
@@ -1415,6 +1453,8 @@ export async function clockroomBoard(db: Db, deps: Deps): Promise<ClockroomBoard
       // 包房终端暂停计时（迁移 990）：计划下钟顺延暂停的时长（正在暂停的算到此刻）
       plannedEnd: plannedEndIso({ startedAt: s.startedAt, minutes: s.minutes, pausedSeconds, pausedAt: s.pausedAt ?? null }, at.getTime()),
       pausedAt: s.pausedAt ? new Date(s.pausedAt).toISOString() : null,
+      mobileAcceptedAt: s.mobileAcceptedAt ? new Date(s.mobileAcceptedAt).toISOString() : null,
+      mobileStartOverdueAt: s.mobileStartOverdueAt ? new Date(s.mobileStartOverdueAt).toISOString() : null,
       guest: memberName ?? (guestLabel || `${ZONE_LABELS[s.zone].title}散客`),
     })),
     pending: pending.map(({ memberName, guestLabel, ...p }) => ({ ...p, guest: memberName ?? (guestLabel || `${ZONE_LABELS[p.zone].title}散客`) })),
@@ -1429,65 +1469,10 @@ export async function clockroomBoard(db: Db, deps: Deps): Promise<ClockroomBoard
     categories: categories.map((c) => c.category),
     calls: await recentCalls(db, at),
     announcer: await announcerClaim(db),
+    startOverdueAlerts: overdue.alerts,
   };
 }
 
 // ───────────────────────── 路由 ─────────────────────────
 
-export const DispatchInput = z.object({
-  clientKey: z.uuid('缺少有效的操作编号，请刷新页面后重试'),
-  visitId: z.number().int().positive(),
-  itemId: z.number().int().positive(),
-  tier: z.enum(['standard', 'professional', 'premium']).optional(),
-  quantity: z.number().int().min(1, '钟数至少为 1').max(9, '一次最多派 9 个钟'),
-  technicianId: z.number().int().positive(),
-  callType: z.enum(CALL_TYPES),
-  startNow: z.boolean().default(true),
-  /** 12.08 第 2 批：泡池派的（门店开着准备期时先进「准备中」，确认到岗才上钟） */
-  prep: z.boolean().optional(),
-  skipReason: z.string().trim().max(100, '原因最多 100 字').optional(),
-  /** 服务的房间（v0.7.16，可不选）；不带时与升级前的请求完全相同（幂等摘要不变） */
-  spaceId: z
-    .number()
-    .int()
-    .positive()
-    .nullish()
-    .transform((v) => v ?? undefined),
-  /** 预约到店派钟（8.0.8，A04）；不带时与升级前的请求完全相同（幂等摘要不变） */
-  bookingId: z
-    .number()
-    .int()
-    .positive()
-    .nullish()
-    .transform((v) => v ?? undefined),
-  expectedTotal: positiveCents('本次合计'),
-});
-
-export const ExtendInput = z.object({
-  clientKey: z.uuid('缺少有效的操作编号，请刷新页面后重试'),
-  quantity: z.number().int().min(1, '加钟至少 1 个').max(9, '一次最多加 9 个钟'),
-  expectedTotal: positiveCents('本次合计'),
-});
-
-/**
- * 加钟要挂的那一条明细：同一位客人、同一个项目、同一个价格档（按钟单第一条明细）、原技师；上钟方式按规则（加钟记为点钟，或照原来的）。
- * 只读地核对钟单在上钟中——挂账的事务里锁住钟单以后还会再核对一次。钟房的加钟与房态中心的续钟共用
- */
-export async function extensionLine(db: Db, sessionId: number, quantity: number, opts: { remapTier?: boolean } = {}) {
-  const [s] = await db<{ visitId: number; itemId: number; technicianId: number; callType: CallType; status: string; tier: PriceTier | null }[]>`
-    SELECT s.visit_id, s.item_id, s.technician_id, s.call_type, s.status,
-           (SELECT l.tier FROM bill_lines l WHERE l.session_id = s.id ORDER BY l.id LIMIT 1) AS tier
-    FROM technician_sessions s WHERE s.id = ${sessionId} AND s.store_id = ${currentStoreId()}`;
-  if (!s) throw notFound('钟单不存在');
-  if (s.status !== 'serving') throw conflict('SESSION_NOT_SERVING', '只有上钟中的钟单可以加钟');
-  const rules = await loadClockroomRules(db);
-  const callType: CallType = rules.extensionAsDesignated ? 'designated' : s.callType;
-  // 上钟以后项目的价格档可能变了（全品类价目表把原有的双价项目换成「专业 / 优选」两档，PC28）：原来那一档没了的，
-  // 「标准」改按「专业」加（价目表把专业价写在标准档上，同一个价），别的没了的不带档、按项目的默认档
-  let tier = s.tier ?? undefined;
-  if (tier && opts.remapTier !== false) {
-    const tiers = new Set((await db<{ tier: PriceTier }[]>`SELECT tier FROM service_item_prices WHERE item_id = ${s.itemId}`).map((r) => r.tier));
-    if (!tiers.has(tier)) tier = tier === 'standard' && tiers.has('professional') ? 'professional' : undefined;
-  }
-  return { visitId: Number(s.visitId), line: { itemId: Number(s.itemId), quantity, tier, technicianId: Number(s.technicianId), callType } };
-}
+export { DispatchInput, ExtendInput } from './clockroom-types';

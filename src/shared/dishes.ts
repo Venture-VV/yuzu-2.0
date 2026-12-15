@@ -11,7 +11,7 @@ import type { PriceMode } from './dish-price-mode';
 import { PRICE_TIER_LABELS, PRICE_TIERS, type PriceTier, type TierPrice } from './catalog';
 import type { DishStationWindow, DishWindow } from './dining-v8139';
 import type { DishPrintStation } from './dish-print-stations';
-import type { SalePeriod } from './menu-rules';
+import type { BarHours, SalePeriod } from './menu-rules';
 import type { MealPeriodKey } from './dining-meals';
 import { DINING_OUTLET_LABELS, MAX_DISH_NOTE, type DiningOutlet } from './dining';
 import { formatYuan } from './money';
@@ -265,6 +265,11 @@ export interface DishRow {
   salePeriods?: SalePeriod[] | null;
   /** 2026-12-11：限定能点的分区（这家店的分区编号，按分区的排序）；空为哪个分区都能点 */
   zoneIds?: number[];
+  /**
+   * 菜品 SKU 表第 3 批 3b：和导出的菜品表同一行的「出餐时间」「出餐位置」（编辑框照它勾；只在菜品管理的菜品表里带）。
+   * zones 是在用的出餐位置（不含叫「其他包房」的那个分区），rooms 是「其他包房」那一列
+   */
+  sheet?: { meals: MealPeriodKey[]; zones: number[]; rooms: boolean };
   /** 参与水吧赠送（店主 2026-12-13 WG5）：水吧的收费饮品勾上的，门票客人每 2 小时免一杯时算它；别的出品口的菜不看。升级前的服务端没有这一项 */
   waterGift?: boolean;
   /** 包房套餐（店主 2026-12-12，docs/DINING_ROOM_SETS.md 第 4 节）：适合几个人；不是包房套餐的不带 */
@@ -273,34 +278,32 @@ export interface DishRow {
   draft?: DishDraftField[];
   /** 平板上的图文（菜品理顺第 2 批，迁移 929）：英文名、单位、图片在上面的 nameEn、unit、imageId */
   media: DishMedia;
-  /** 菜品理顺第 3 批（LS1）：对接了生效中「全品类价目表」的，记在哪一节、哪个分类（改价、改名、删除同时改价目表）；没对接的为空 */
-  priceEntry?: DishPriceEntry | null;
   deleted: boolean;
   /** 版本：保存时带回来，别人先改过会被拒绝 */
   rev: string;
   updatedAt: string;
 }
 
-/** 菜在生效中价目表里的那一项（只给菜品管理看：记在哪一节、分类，价目表里停用了没有） */
-export interface DishPriceEntry {
-  section: string;
-  category: string;
-  active: boolean;
-}
-
 export interface DishesBoard {
   businessDate: string;
   dishes: DishRow[];
-  /** 出品档口（表单的下拉；停用的不能选） */
-  stations: { id: number; name: string; active: boolean }[];
+  /** 出品档口（表单的下拉；停用的不能选）；outlet 是档口属于哪一处（菜跟着档口1 走，菜品 SKU 表第 2 批 2b） */
+  stations: { id: number; name: string; active: boolean; outlet?: DiningOutlet }[];
   /** 已有的价目分类（表单里的提示） */
   categories: string[];
   /** 菜单配置第 3a 批：餐段的起止（表单里「按餐段卖」旁边写几点到几点；时间在「餐饮设置」里改） */
   mealPeriods?: { key: MealPeriodKey; start: number; end: number }[];
-  /** 2026-12-11：这家店的分区（表单里「能点的分区」；停用的照样能选） */
-  zones?: { id: number; name: string; active: boolean }[];
-  /** 菜品理顺第 3 批（LS5）：单道新增（餐厅的菜）记进生效中价目表「零点菜品」的哪一节；没有生效中的价目表为空（只建菜） */
-  priceSections?: string[] | null;
+  /** 店主 2026-12-15 SM40：水吧、果吧的供应时间（null = 不限；表单里水吧、果吧的菜在出餐时间下面写一句） */
+  barHours?: BarHours;
+  /** 这家店的出餐位置（分区；表单里「出餐位置」勾在用的，buffet 是开了自助的） */
+  zones?: { id: number; name: string; active: boolean; buffet?: boolean }[];
+  /** 3d（SM11）：升级时几档价并成一个售价的菜，菜品管理顶上列一次；点过「知道了」、没有受影响的菜为 null */
+  onePriceNotice?: DishOnePriceNotice | null;
+}
+
+/** 升级 918 并成一个售价的菜：留下的价（kept*）、删掉的几档（dropped，原价，分） */
+export interface DishOnePriceNotice {
+  items: { id: number; name: string; keptTier: PriceTier; keptPrice: number; dropped: TierPrice[] }[];
 }
 
 /**
@@ -378,17 +381,33 @@ export function filterDishes<T extends Filterable>(rows: readonly T[], f: DishFi
   });
 }
 
-/** 同一个点单小类里的先后存成「小类的位置 × 1000 + 第几个」（8.1.17 BW10）：整张表、点单页按它排时同一个小类挨在一起 */
-export const DISH_SORT_SLOT_SPAN = 1000;
-/** 一次最多给多少道菜排序、批量上下架 */
+/** 一次最多给多少道菜批量上下架 */
 export const MAX_DISH_BATCH = 500;
 
 /** 沽清一格的字 */
 export const remainingText = (remaining: number | null): string => (remaining === null ? '不限量' : remaining === 0 ? '已沽清' : `剩 ${remaining} 份`);
 
-/** 规格与价格的字：只有一档写价格，多档写「标准 ¥38.00 / 优选 ¥58.00」 */
-export const pricesText = (prices: readonly TierPrice[]): string =>
-  prices.length === 1 ? formatYuan(prices[0]!.price) : prices.map((p) => `${PRICE_TIER_LABELS[p.tier]} ${formatYuan(p.price)}`).join(' / ');
+/**
+ * 菜品 SKU 表第 3 批 3d（SM11，店主 2026-12-15「只留标准价」）：一道菜一个售价，记在价目的「标准」那一档。
+ * 按摩、房间这类要技师的项目照旧几档价（价目的档位是公用的，只对菜收成一档）
+ */
+export const DISH_PRICE_TIER = 'standard' as const satisfies PriceTier;
+
+/**
+ * 几档价并成一个售价：有标准价的留标准价，没有的留最便宜的一档（SM11 的默认做法）。
+ * 升级（迁移 918）与退回升级前上传的留底（留底里可能还有几档）用同一条；一档都没有为 null
+ */
+export function keptDishPrice(prices: readonly TierPrice[]): number | null {
+  const standard = prices.find((p) => p.tier === DISH_PRICE_TIER);
+  if (standard) return standard.price;
+  return prices.length ? Math.min(...prices.map((p) => p.price)) : null;
+}
+
+/** 售价的字：一道菜一个价；万一读到几档（升级前的数据），照「只留标准价」的规矩写那一个 */
+export const pricesText = (prices: readonly TierPrice[]): string => {
+  const price = keptDishPrice(prices);
+  return price === null ? '未定价' : formatYuan(price);
+};
 
 // ───────────────────────── 改价记录 ─────────────────────────
 
@@ -431,9 +450,17 @@ export function priceDiff(before: readonly TierPrice[], after: readonly TierPric
   return PRICE_TIERS.map((tier) => ({ tier, oldPrice: at(before, tier), newPrice: at(after, tier) })).filter((d) => d.oldPrice !== d.newPrice);
 }
 
-/** 「标准 ¥38.00 → ¥42.00」「新加 优选 ¥58.00」「去掉 专业（原 ¥48.00）」 */
+/**
+ * 「售价 ¥38.00 → ¥42.00」「新加 售价 ¥58.00」；升级前的几档价记录照旧写档位：「去掉 专业（原 ¥48.00）」。
+ * 一道菜一个售价以后（3d）标准那一档就叫「售价」
+ */
+/** 改价记录里这一档叫什么：一道菜一个售价（SM11），叫「售价」；升级前删掉的专业、优选档照原名 */
+export function dishTierLabel(tier: PriceTier): string {
+  return tier === DISH_PRICE_TIER ? '售价' : PRICE_TIER_LABELS[tier];
+}
+
 export function priceChangeText(c: { tier: PriceTier; oldPrice: number | null; newPrice: number | null }): string {
-  const tier = PRICE_TIER_LABELS[c.tier];
+  const tier = dishTierLabel(c.tier);
   if (c.oldPrice === null) return `新加 ${tier} ${formatYuan(c.newPrice!)}`;
   if (c.newPrice === null) return `去掉 ${tier}（原 ${formatYuan(c.oldPrice)}）`;
   return `${tier} ${formatYuan(c.oldPrice)} → ${formatYuan(c.newPrice)}`;
@@ -444,9 +471,14 @@ export function priceChangeText(c: { tier: PriceTier; oldPrice: number | null; n
 /** 新增、编辑一道菜时交的内容（改价、上下架另有接口） */
 export interface DishBody {
   name: string;
+  /** 价目分类（券、部门营业额按它）：菜品管理的编辑框不显示、原样带回；新菜空着，按出品口给（SM12） */
   category: string;
-  /** 点单分类的编码：restaurant:餐饮、water:调酒、fruit */
-  slot: string;
+  /**
+   * 点单分类：菜品 SKU 表第 3 批 3b 起编辑框交 group（表里的「分类」），出品口跟着档口1（档口1 没换照这道菜原来的）；
+   * slot（出品口与小类的编码 restaurant:餐饮）只给还没换掉的测试与演示数据用，两个交一个
+   */
+  group?: string;
+  slot?: string;
   stationId: number;
   imageId: number | null;
   /**
@@ -465,8 +497,10 @@ export interface DishBody {
   printStations?: { stationId: number; task: string }[];
   /** 菜单配置第 3a 批（MC8）：按餐段卖；null 为不按餐段（看售卖时段）；不带的不改 */
   salePeriods?: SalePeriod[] | null;
-  /** 2026-12-11：限定能点的分区（分区编号）；空数组为哪个分区都能点；不带的不改 */
+  /** 2026-12-11：限定能点的分区（分区编号）；空数组为哪个分区都能点；不带的不改。编辑框改交 locations */
   zoneIds?: number[];
+  /** 出餐位置（菜品 SKU 表第 3 批 3b，与表里那几列一样）：勾了的在用的位置、「其他包房」；不带的不改 */
+  locations?: { zones: number[]; rooms: boolean };
   /** 参与水吧赠送（WG5）：不带的不改（新建的默认参与） */
   waterGift?: boolean;
   /** 包房套餐（店主 2026-12-12）：适合几个人；null 为不是（或不再是）包房套餐；不带的不改 */
@@ -487,6 +521,7 @@ export interface DishSaveResult {
 
 /** 菜品维护的五种写入，各带一个操作编号（记在 dish_ops） */
 /** 8.1.17（迁移 196）多四种：批量上下架、删除、恢复、排序 */
+/** 菜品 SKU 表第 3 批删掉了排序、批量改、合并同名菜（sort、bulk_fields、merge）：类型留着，以前记下的操作、本机还没查回的「结果待确认」照样认得 */
 export const DISH_OP_TYPES = [
   'create',
   'update',
@@ -527,25 +562,23 @@ export const DISH_OP_LABELS: Record<DishOpType, string> = {
 };
 
 /**
- * 菜品理顺第 1 批「列表干净」（店主 2026-12-13，docs/DISH_UNIFY.md 第 3 节，LS6、LS12）：菜品管理顶上「要清理的菜」的一行。
- * kind = dish：下架了、还没删的菜（id 是收银项目）；kind = entry：生效中的价目表里停用了的零点菜品条目、对接的菜已删或没有（id 是条目）
+ * 菜品理顺第 1 批「列表干净」（店主 2026-12-13，docs/DISH_UNIFY.md 第 3 节，LS6、LS12）：菜品管理顶上「要清理的菜」的一行：
+ * 下架了、还没删的菜（id 是收银项目）。菜品 SKU 表第 3 批（3c）起价目表不再管菜，不再列价目表条目
  */
 export interface DishCleanupRow {
-  kind: 'dish' | 'entry';
+  kind: 'dish';
   id: number;
   name: string;
-  /** 在哪：出品口 · 小类，或「价目表 · 餐段 · 分类」 */
+  /** 在哪：出品口 · 小类 */
   where: string;
-  /** 为什么在单子上（下架了、价目表里已停用……） */
+  /** 为什么在单子上（下架了） */
   why: string[];
   /** 最近卖出的营业日（YYYY-MM-DD；没卖过为空） */
   lastSold: string | null;
   /** 近 30 天卖了几份 */
   sold30: number;
-  /** 菜的版本（kind = dish） */
-  rev?: string;
-  /** 条目的版本号（kind = entry） */
-  version?: number;
+  /** 菜的版本 */
+  rev: string;
 }
 export interface DishCleanupList {
   businessDate: string;
@@ -553,52 +586,8 @@ export interface DishCleanupList {
   quietDays: number;
   rows: DishCleanupRow[];
 }
-/**
- * 菜品理顺第 4d 批「同名菜」清单（店主 2026-12-13 LS4，docs/DISH_UNIFY.md 第 6 节）：同一处、同名（不管空格、大小写）、
- * 价格每一档都一样的几道菜。店主或店总看过点确认才合：留编号最小的那道（keep），别的按删除处理，挂在它们上面的东西挪到留下的那道
- */
-export interface DishTwinDish {
-  id: number;
-  name: string;
-  /** 出品口 · 小类 */
-  where: string;
-  active: boolean;
-  salePeriods: SalePeriod[] | null;
-  rev: string;
-}
-export interface DishTwinGroup {
-  /** 同一组的几道菜的编号（第一个是留下的那道），确认合并时原样带回 */
-  ids: number[];
-  name: string;
-  prices: TierPrice[];
-  keep: DishTwinDish;
-  others: DishTwinDish[];
-  /** 合并时会一起挪过去的（加料、套餐、券、次卡、成本卡、平板位置、价目表对接、售卖餐段） */
-  moves: string[];
-  /** 合并以后要人去办的（系统不替别的模块改的设置） */
-  todo: string[];
-  /** 不能合的原因：有一条就不能合，先照着办 */
-  blockers: string[];
-}
-/** 同名、价不一样的几道菜：不合，建议改名区分 */
-export interface DishTwinMismatch {
-  name: string;
-  dishes: { id: number; name: string; where: string; prices: TierPrice[] }[];
-}
-export interface DishTwinList {
-  groups: DishTwinGroup[];
-  differentPrice: DishTwinMismatch[];
-}
-export interface DishMergeResult {
-  keptId: number;
-  merged: number;
-  replayed: boolean;
-}
-
 export interface DishCleanupResult {
   dishes: number;
-  /** 删掉的价目表条目（含草稿里同名的） */
-  entries: number;
   replayed: boolean;
 }
 
@@ -611,10 +600,10 @@ export type DishOpLookup = { found: true; type: DishOpType; itemId: number | nul
 // ───────────────────────── 导出（Excel） ─────────────────────────
 
 /**
- * 菜品管理「导出全部」的列；多三列只读的：今日沽清、图片、电子菜单。菜品理顺第 4c 批（店主 2026-12-13 需求 ①）起菜品管理不再导入，
- * 菜只从「价目与套餐 → 全品类价目表」的零点菜品导入。「关联消费分区」几个用「//」隔开；「SKU 编码」是商品库发的编码
+ * 菜品管理「导出全部」的列；多三列只读的：今日沽清、图片、电子菜单。菜在这里导出、上传的是《菜品SKU》表
+ * （docs/DISH_SKU_MATRIX.md），这一份只是「导出全部」的明细。「关联消费分区」几个用「//」隔开；「SKU 编码」是商品库发的编码
  */
-export const DISH_SHEET_COLUMNS = ['SKU 编码', '编号', '名称', '分类', '出品口', '小类', '档口', '标准价', '专业价', '优选价', '状态', '做法', '加料', '套餐内容', '关联消费分区', '售卖餐段'] as const;
+export const DISH_SHEET_COLUMNS = ['SKU 编码', '编号', '名称', '分类', '出品口', '小类', '档口', '售价', '状态', '做法', '加料', '套餐内容', '关联消费分区', '售卖餐段'] as const;
 export const DISH_EXPORT_EXTRA_COLUMNS = ['今日沽清', '图片', '电子菜单'] as const;
 /** 「关联消费分区」一格：几个分区用「//」隔开（门店模板的写法；顿号、逗号也认）；写这几个词是去掉限制、哪个分区都能点 */
 export const DISH_ZONES_SEPARATOR = '//';

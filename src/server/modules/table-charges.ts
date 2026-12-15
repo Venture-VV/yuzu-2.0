@@ -24,6 +24,7 @@ import { conflict, notFound } from '../lib/errors';
 import { idParam, parse } from '../lib/validate';
 import { currentStoreId } from '../lib/store-context';
 import { businessDate, setTxTimeouts } from './frontdesk/common';
+import { assertNotBuffet, type SessionKind } from './buffet-tables';
 
 /**
  * 这几次开台此刻的菜钱、低消与服务费（只读；结账核对与结账用同一个算法）。
@@ -156,7 +157,7 @@ export async function parkTableSession(deps: Deps, id: number, raw: unknown, ctx
       FROM table_sessions s JOIN dining_tables t ON t.id = s.table_id WHERE s.id = ${id} FOR UPDATE OF s`;
     if (s!.status !== 'open') throw conflict('TABLE_CLOSED', '这桌已经结账或撤台了，请刷新');
     // 餐厅第 3 批（ZB23）：自助桌不收钱，没有账可挂，吃完清台
-    if (s!.kind === 'buffet') throw conflict('BUFFET_TABLE', `${s!.sessionNo} 是自助桌，不能转挂账：自助桌的菜不收钱，吃完在桌台页点「清台」就行`);
+    assertNotBuffet([{ kind: s!.kind as SessionKind, sessionNo: s!.sessionNo }], '转挂账');
     if (s!.parkedAt) throw conflict('TABLE_PARKED', '这桌已经转挂账了');
     if (s!.tableId !== peek.tableId) throw conflict('TABLE_MOVED', '这桌刚刚换了台，请刷新后再转');
     const [sub] = await tx<{ id: number }[]>`SELECT id FROM table_sessions WHERE merged_into = ${id} AND status = 'open' LIMIT 1`;

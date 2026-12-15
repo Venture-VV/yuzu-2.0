@@ -50,13 +50,18 @@ export const ADMIN_SECTIONS = {
   gifts: { path: '/admin/gifts', label: '签赠', perms: ['gift.manage'] },
   // 商品库（店主 2026-12-11，docs/PRODUCT_LIBRARY.md）：全部消费类目统一建档——SKU 编码、类目、归类；权限沿用「管理充值套餐与消费项目」
   products: { path: '/admin/products', label: '商品库', perms: ['catalog.manage'] },
-  // 菜品理顺第 4b 批（店主 2026-12-13 LS2）：只有「导入菜品表」的（出品部负责人及以上）不进后台首页也看得到，里面只有全品类价目表的零点菜品
-  catalog: { path: '/admin/catalog', label: '价目与套餐', perms: ['catalog.manage', 'dish.import'] },
+  // 菜品 SKU 表第 3 批 3c 起只给「管理充值套餐与消费项目」：价目表不再管菜，「导入菜品表」的去「餐饮 → 菜品管理」
+  catalog: { path: '/admin/catalog', label: '价目与套餐', perms: ['catalog.manage'] },
   tags: { path: '/admin/tags', label: '手牌与前台', perms: ['frontdesk.tags', 'settings.manage'] },
   technicians: { path: '/admin/technicians', label: '技师', perms: ['technician.manage', 'settings.manage', 'catalog.manage', 'audit.read'] },
   // 菜单配置第 1 批（店主 2026-12-10 MC23、MC24，docs/MENU_CONFIG.md）：餐饮设置、菜品管理（从前台餐饮挪过来）、桌台三个页签各按自己的权限；
   // 只有「餐饮设置」或菜品权限的（餐饮部负责人、做菜单的）不进后台首页也看得到这个分区
-  dining: { path: '/admin/dining', label: '餐饮', perms: ['settings.manage', 'catalog.manage', 'dining.settings', 'dish.restaurant', 'dish.water', 'dish.fruit', 'dish.price', 'emenu.manage'] },
+  // 菜品 SKU 表第 3 批（3c）：只有「导入菜品表」的在「餐饮 → 菜品管理」导出、上传《菜品SKU》表（价目表不再管菜）
+  dining: {
+    path: '/admin/dining',
+    label: '餐饮',
+    perms: ['settings.manage', 'catalog.manage', 'dining.settings', 'dish.restaurant', 'dish.water', 'dish.fruit', 'dish.price', 'dish.import', 'emenu.manage'],
+  },
   // 电子菜单（8.0.10，docs/EMENU.md）：餐桌平板上的菜单——分类与版面、菜品图文、平板点餐的设置；默认店主、店总
   emenu: { path: '/admin/emenu', label: '电子菜单', perms: ['emenu.manage'] },
   printDesign: { path: '/admin/print-design', label: '标签与票据', perms: ['emenu.manage', 'settings.manage'] },
@@ -108,11 +113,12 @@ export const ADMIN_SECTIONS = {
   apps: {
     path: '/admin/apps',
     label: '应用工作台',
-    perms: ['canteen.manage', 'canteen.mailbox', 'patrol.read', 'patrol.manage', 'techMobile.manage', 'techMobile.deviceApprove'],
+    perms: ['canteen.manage', 'canteen.mailbox', 'patrol.read', 'patrol.manage', 'techMobile.manage', 'techMobile.deviceApprove', 'csReview.manage'],
   },
   canteen: { path: '/admin/canteen', label: '柚子饭堂', perms: ['canteen.manage', 'canteen.mailbox'] },
   patrol: { path: '/admin/patrol', label: '安保巡场', perms: ['patrol.read', 'patrol.manage'] },
   techMobile: { path: '/admin/tech-mobile', label: '技师手机端', perms: ['techMobile.manage', 'techMobile.deviceApprove'] },
+  csReviews: { path: '/admin/cs-reviews', label: '差评公示', perms: ['csReview.manage'] },
   opening: { path: '/admin/opening', label: '期初与旧账', perms: ['wallet.opening'] },
   audit: { path: '/admin/audit', label: '操作审计', perms: ['audit.read'] },
 } as const satisfies Record<string, { path: string; label: string; perms: readonly Permission[] }>;
@@ -154,8 +160,8 @@ export const ADMIN_GROUPS: readonly { key: string; title: string; board: AdminBo
     board: 'wcp',
     items: ['staff', 'org', 'attendance', 'oaApprovals', 'payroll', 'training', 'academy', 'announcements', 'staffmp', 'permissions'],
   },
-  // 8.2.42（店主 2026-11-30）：柚子饭堂、安保巡场从「人员与行政」移进「应用工作台」；技师手机端同样归此组
-  { key: 'apps', title: '应用工作台', board: 'wcp', items: ['apps', 'canteen', 'patrol', 'techMobile'] },
+  // 8.2.42（店主 2026-11-30）：柚子饭堂、安保巡场从「人员与行政」移进「应用工作台」；技师手机端、差评公示同样归此组
+  { key: 'apps', title: '应用工作台', board: 'wcp', items: ['apps', 'canteen', 'patrol', 'techMobile', 'csReviews'] },
   { key: 'design', title: '品牌与设计', board: 'design', items: ['design', 'library', 'studio', 'emenu', 'printDesign', 'guide'] },
 ];
 
@@ -189,6 +195,7 @@ export const ADMIN_STANDALONE_SECTIONS: readonly AdminSection[] = [
   'canteen',
   'patrol',
   'techMobile',
+  'csReviews',
   'design',
   'library',
   'studio',

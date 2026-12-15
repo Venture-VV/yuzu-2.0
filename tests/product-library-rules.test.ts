@@ -24,13 +24,15 @@ import {
   skuCode,
   skuPrefixOf,
   tierSkuCode,
+  halfClockSkuCode,
+  productCodeRows,
   type ProductFacts,
 } from '@shared/product-library';
 
 const ALL_CODES = new Set(PRODUCT_ROOTS.flatMap((r) => [r.prefix, ...r.children.map(([no]) => childCategoryCode(r.prefix, no))]));
 
 test('内置类目清单', async ({ step }) => {
-  await step('十个一级：前缀两位大写、互不相同、不用系统单号的字母；计数行互不相同，价目表的五个板块沿用原来那一行', () => {
+  await step('十个一级：前缀两位大写、互不相同、不用系统单号的字母；计数行互不相同，价目表的四个板块与餐饮出品沿用原来那一行', () => {
     expect(PRODUCT_ROOTS).toHaveLength(10);
     const prefixes = PRODUCT_ROOTS.map((r) => r.prefix);
     expect(new Set(prefixes).size).toBe(prefixes.length);
@@ -42,7 +44,10 @@ test('内置类目清单', async ({ step }) => {
     expect(new Set(counters).size).toBe(counters.length);
     // 价目表已经在发的前缀：计数行就是那个板块（同一个前缀只有一套计数）
     for (const [sheet, prefix] of Object.entries(PRICE_ITEM_CODE_PREFIX)) expect(PRODUCT_ROOTS.find((r) => r.prefix === prefix)?.counterKey).toBe(sheet);
-    for (const r of PRODUCT_ROOTS.filter((x) => !Object.values(PRICE_ITEM_CODE_PREFIX).includes(x.prefix as never))) expect(r.counterKey).toBe(counterKeyOf(r.prefix));
+    // 菜品 SKU 表第 3 批 3c：价目表不再管菜，餐饮出品照旧用发过 CP 编码的那一行计数（换一行会从头发、撞上已经发出去的号）
+    expect(PRODUCT_ROOTS.find((r) => r.prefix === 'CP')?.counterKey).toBe('dish');
+    const kept = [...Object.values(PRICE_ITEM_CODE_PREFIX), 'CP'];
+    for (const r of PRODUCT_ROOTS.filter((x) => !kept.includes(x.prefix))) expect(r.counterKey).toBe(counterKeyOf(r.prefix));
   });
   await step('内置二级：序号在 01–20 里或是 99，同一个一级下面不重号不重名，每个一级都有「其他」那一格；名称放得下', () => {
     for (const r of PRODUCT_ROOTS) {
@@ -93,6 +98,47 @@ test('编码', async ({ step }) => {
     expect('AM-01').not.toMatch(SKU_CODE_RE);
     expect(childCategoryCode('AM-01', 2)).toBe('AM-01-02');
     expect(otherCategoryCode('SP')).toBe('SP-99');
+  });
+  await step('加单钟编码（店主 2026-12-15）：双钟项目专业 -4、资深 -5、只有标准价的 -6，价格按这一档的一半；单钟项目、非技师商品没有', () => {
+    expect(halfClockSkuCode('AM0012', 'professional')).toBe('AM0012-4');
+    expect(halfClockSkuCode('AM0012', 'premium')).toBe('AM0012-5');
+    expect(halfClockSkuCode('AM0012', 'standard')).toBe('AM0012-6');
+    const dual = [
+      { tier: 'professional', label: '专业', cents: 69900 },
+      { tier: 'premium', label: '资深', cents: 79900 },
+    ];
+    expect(productCodeRows({ skuCode: 'AM0012', prices: dual, clock: 'double' })).toEqual([
+      { code: 'AM0012-2', label: '专业', cents: 69900, half: false },
+      { code: 'AM0012-3', label: '资深', cents: 79900, half: false },
+      { code: 'AM0012-4', label: '专业加单钟（半个项目）', cents: 34950, half: true },
+      { code: 'AM0012-5', label: '资深加单钟（半个项目）', cents: 39950, half: true },
+    ]);
+    // 单钟项目只能整个项目加：只有 -2、-3
+    expect(productCodeRows({ skuCode: 'AM0013', prices: dual, clock: 'single' }).map((r) => r.code)).toEqual(['AM0013-2', 'AM0013-3']);
+    // 只有专业价的双钟项目：整个项目就是 SKU 编码本身，加单钟 -4；奇数分四舍五入（与加钟入账同一个算法）
+    expect(productCodeRows({ skuCode: 'AM0014', prices: [{ tier: 'professional', label: '专业', cents: 120001 }], clock: 'double' })).toEqual([
+      { code: 'AM0014', label: '专业', cents: 120001, half: false },
+      { code: 'AM0014-4', label: '专业加单钟（半个项目）', cents: 60001, half: true },
+    ]);
+    // 只有「标准」价的双钟旧项目（店主 2026-12-15 补）：加单钟 -6，叫法按档写「标准」，不照「售价」
+    expect(productCodeRows({ skuCode: 'AM0015', prices: [{ tier: 'standard', label: '售价', cents: 19800 }], clock: 'double' })).toEqual([
+      { code: 'AM0015', label: '售价', cents: 19800, half: false },
+      { code: 'AM0015-6', label: '标准加单钟（半个项目）', cents: 9900, half: true },
+    ]);
+    // 三档都有的双钟项目：每一档都能加单钟（加钟跟客人原来的档走），-4、-5、-6 都有
+    const three = [{ tier: 'standard', label: '标准', cents: 9800 }, ...dual];
+    expect(productCodeRows({ skuCode: 'AM0017', prices: three, clock: 'double' }).map((r) => [r.code, r.cents])).toEqual([
+      ['AM0017-1', 9800],
+      ['AM0017-2', 69900],
+      ['AM0017-3', 79900],
+      ['AM0017-4', 34950],
+      ['AM0017-5', 39950],
+      ['AM0017-6', 4900],
+    ]);
+    // 只有「标准」价的单钟项目、非技师的商品、还没编码的：不出半价编码
+    expect(productCodeRows({ skuCode: 'AM0016', prices: [{ tier: 'standard', label: '售价', cents: 19800 }], clock: 'single' }).map((r) => r.code)).toEqual(['AM0016']);
+    expect(productCodeRows({ skuCode: 'SP0001', prices: [{ tier: 'standard', label: '售价', cents: 3000 }], clock: null }).map((r) => r.code)).toEqual(['SP0001']);
+    expect(productCodeRows({ skuCode: null, prices: dual, clock: 'double' })).toEqual([]);
   });
   await step('编码已经有了：类目留在同一个一级下面，规则归到别的一级的放回这个一级的「其他」', () => {
     expect(categoryForCode('AM0001', 'AM-02')).toBe('AM-02');

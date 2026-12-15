@@ -32,7 +32,8 @@ const grid = (sheet: XlsxSheet) => [...sheet.rows.entries()].sort(([a], [b]) => 
 
 test('价目表的项目编码（2026-12-09 需求 11）', async ({ step }) => {
   await step('编码的写法：板块前缀 + 至少 4 位顺序号', () => {
-    expect(PRICE_ITEM_CODE_PREFIX).toEqual({ store: 'MD', entertainment: 'YL', room: 'FX', dish: 'CP', massage: 'AM' });
+    // 菜品 SKU 表第 3 批 3c 起价目表不管零点菜品，不再发 CP 开头的编码（以前发的留在编码登记里，菜照旧用）
+    expect(PRICE_ITEM_CODE_PREFIX).toEqual({ store: 'MD', entertainment: 'YL', room: 'FX', massage: 'AM' });
     expect(priceItemCode('entertainment', 1)).toBe('YL0001');
     expect(priceItemCode('massage', 12345)).toBe('AM12345');
   });

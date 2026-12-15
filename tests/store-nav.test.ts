@@ -52,8 +52,6 @@ test('主导航的业务域', async ({ step }) => {
       会员: '会员',
       客户部: '会员',
       管家: '会员',
-      差评评查: '会员',
-      差评公示: '会员',
       流水: '财务',
       日结: '财务',
       交班: '财务',
@@ -89,11 +87,11 @@ test('主导航的业务域', async ({ step }) => {
     expect(storeDomainOf('/crm/room-arrange')).toBe('arrange');
     expect(storeDomainOf('/crm/leisure')).toBe('leisure');
     expect(storeDomainOf('/crm/leisure/rooms')).toBe('leisure');
-    // 只有管家职责的后勤：会员这一组只剩「管家」，加上所有岗位都能看的差评公示与导览
+    // 只有管家职责的后勤：会员这一组只剩「管家」，加上所有岗位都能看的导览（差评公示已迁至 WCP 应用工作台）
     const concierge: Permission[] = ['concierge.read', 'guide.view'];
     const nav = visibleStoreNav(canOf(concierge), session({ permissions: concierge }));
     expect(nav.map((d) => [d.label, d.items.map((i) => i.label)])).toEqual([
-      ['会员', ['管家', '差评公示']],
+      ['会员', ['管家']],
       ['设置', ['导览']],
     ]);
     // 他店查询：没有会员查看权限、有「查会员档阶」的看到「会员查询」，看得到会员的不另显示
@@ -109,9 +107,11 @@ test('主导航的业务域', async ({ step }) => {
     for (const perm of ['room.housekeep', 'technician.dispatch', 'frontdesk.checkout', 'dining.orderWater', 'dining.orderFruit', 'room.operate'] as Permission[]) {
       expect(storePageDenied('/crm/leisure/rooms', canOf([perm])), perm).toBe(false);
     }
-    // 开单页照旧只认开单权限；看不了房态的岗位两页都进不去
-    expect(storePageDenied('/crm/leisure', canOf(['room.housekeep']))).toBe(true);
+    // 台位页：开单的进得去；店主 2026-12-15 起只能打扫的也进得去（收拾、报修台位），侧栏上照旧只有「房间」那一个；看不了房态的岗位两页都进不去
+    expect(storePageDenied('/crm/leisure', canOf(['room.housekeep']))).toBe(false);
     expect(storePageDenied('/crm/leisure', canOf(['room.operate']))).toBe(false);
+    expect(storePageDenied('/crm/leisure', canOf(['technician.dispatch']))).toBe(true);
+    expect(visibleStoreNav(canOf(['room.housekeep']), session({ permissions: ['room.housekeep'] })).flatMap((d) => d.items.map((i) => i.to))).not.toContain('/crm/leisure');
     expect(storePageDenied('/crm/leisure/rooms', canOf(['member.read']))).toBe(true);
     // 看得到的入口都进得去：每个岗位导航里的每一项，按门店外壳的准入都放行（不只看导航显示不显示）
     const roles: Permission[][] = [
@@ -169,22 +169,16 @@ test('主导航的业务域', async ({ step }) => {
   });
 });
 
-describe('客服（2026-12-09，docs/CS_REVIEWS.md）', () => {
-  it('差评评查要「差评评查」权限；差评公示全店员工都有，和导览一样不算门店的工作页面', () => {
+describe('差评公示迁至 WCP 应用工作台（2026-12-15，KF22，docs/CS_REVIEWS.md）', () => {
+  it('差评评查与差评公示不再占 CRM 侧栏；只有 csReview.manage 的账号通过 WCP 应用工作台进入，不影响普通员工的 CRM 入口', () => {
     const staff: Permission[] = ['guide.view'];
     const nav = visibleStoreNav(canOf(staff), session({ permissions: staff }));
-    expect(nav.map((d) => [d.label, d.items.map((i) => i.label)])).toEqual([
-      ['会员', ['差评公示']],
-      ['设置', ['导览']],
-    ]);
-    // 只有导览与差评公示的（只用 ERP 的后勤）：没有门店的工作页面，ERP 不多出「返回门店」
+    expect(nav.map((d) => [d.label, d.items.map((i) => i.label)])).toEqual([['设置', ['导览']]]);
     expect(nav.flatMap((d) => d.items).filter(isStoreWorkPage)).toEqual([]);
     const cs: Permission[] = ['guide.view', 'csReview.manage'];
-    const items = visibleStoreNav(canOf(cs), session({ permissions: cs })).flatMap((d) => d.items);
-    expect(items.filter(isStoreWorkPage).map((i) => i.label)).toEqual(['差评评查']);
-    expect(storeDomainOf('/crm/cs-reviews/sends')).toBe('members');
-    expect(storePageOf('/crm/cs-reviews/review')?.label).toBe('差评评查');
-    expect(storePageOf('/crm/cs-board')?.label).toBe('差评公示');
+    expect(visibleAdminSections(canOf(cs), [])).toEqual(['apps', 'csReviews']);
+    expect(storePageOf('/crm/cs-reviews')).toBeNull();
+    expect(storePageOf('/crm/cs-board')).toBeNull();
   });
 });
 
@@ -273,5 +267,35 @@ test('技师预约挪到钟房（店主 2026-12-14《技师预约功能需求》
     const front = positionDefaults('front.lead', ALL_PERMISSIONS);
     const frontItems = visibleStoreNav(canOf(front), session({ permissions: front })).flatMap((d) => d.items);
     expect(frontItems.map((i) => i.to)).toEqual(expect.arrayContaining(['/crm/bookings', '/crm/tech-bookings']));
+  });
+});
+
+test('康美部用「项目安排」（店主 2026-12-15，docs/CRM_ROOM_FLOW.md 第 55 节，RF85、RF89）', async ({ step }) => {
+  const items = (perms: Permission[], over: Parameters<typeof session>[0] = {}) => visibleStoreNav(canOf(perms), session({ permissions: perms, ...over })).flatMap((d) => d.items.map((i) => i.to));
+
+  await step('康美部负责人、员工默认有「项目安排」与「看平面图」，侧栏有项目安排，没有钟房；地址按自己的权限准入', () => {
+    for (const key of ['kangmei.lead', 'kangmei.staff'] as const) {
+      const perms = positionDefaults(key, ALL_PERMISSIONS);
+      expect(perms, key).toEqual(expect.arrayContaining(['room.arrange', 'room.map', 'frontdesk.operate']));
+      expect(perms, key).not.toContain('technician.dispatch');
+      expect(items(perms), key).toContain('/crm/room-arrange');
+      expect(items(perms), key).not.toContain('/crm/clockroom');
+      expect(storePageDenied('/crm/room-arrange', canOf(perms)), key).toBe(false);
+      expect(storePageDenied('/crm/clockroom', canOf(perms)), key).toBe(true);
+    }
+  });
+  await step('后台去掉「项目安排」、或没有「前台操作」、或技师功能没开的，都没有入口；有钟房派钟 + 前台操作的照旧有', () => {
+    const kangmei = positionDefaults('kangmei.staff', ALL_PERMISSIONS);
+    const noArrange = kangmei.filter((p) => p !== 'room.arrange');
+    expect(items(noArrange)).not.toContain('/crm/room-arrange');
+    expect(storePageDenied('/crm/room-arrange', canOf(noArrange))).toBe(true);
+    expect(items(kangmei.filter((p) => p !== 'frontdesk.operate'))).not.toContain('/crm/room-arrange');
+    expect(items(kangmei, { technicians: false })).not.toContain('/crm/room-arrange');
+    const clock: Permission[] = ['technician.dispatch', 'frontdesk.operate'];
+    expect(items(clock)).toContain('/crm/room-arrange');
+    // 前厅部员工本来就能用（钟房派钟 + 前台操作），不靠新的一项
+    const front = positionDefaults('front.staff', ALL_PERMISSIONS);
+    expect(front).not.toContain('room.arrange');
+    expect(items(front)).toContain('/crm/room-arrange');
   });
 });

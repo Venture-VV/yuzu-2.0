@@ -1,5 +1,6 @@
 import { forwardRef, useId, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from 'react';
 import { Check, LoaderCircle } from 'lucide-react';
+import { autoFocusOn } from '../lib/keysMode';
 import { useSlidingIndicator } from '../lib/motion';
 import { useOptionalSession } from '../lib/session';
 import { cn } from '../lib/utils';
@@ -123,16 +124,19 @@ export function Field({
 const inputBase =
   'rounded-md border border-line-strong bg-card px-3.5 text-ink outline-none transition-[border-color,box-shadow] placeholder:text-ink-4 hover:border-ink-4 focus:border-pine focus:shadow-[0_0_0_3px_rgb(36_73_58/0.12)] disabled:bg-paper-2 disabled:text-ink-3 aria-[invalid=true]:border-clay';
 
-/** 默认撑满容器；需要固定宽度（如日期、并排的搜索框）时传 fullWidth={false} 再给宽度，否则 w-full 会盖过传入的宽度 */
+/**
+ * 默认撑满容器；需要固定宽度（如日期、并排的搜索框）时传 fullWidth={false} 再给宽度，否则 w-full 会盖过传入的宽度。
+ * autoFocus 在 iPad 上不生效（店主 2026-12-15：点了输入栏才弹键盘，lib/keysMode.ts 的 autoFocusOn）；Textarea、MoneyInput 同
+ */
 export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement> & { invalid?: boolean; fullWidth?: boolean }>(function Input(
-  { className, invalid, fullWidth = true, ...rest },
+  { className, invalid, fullWidth = true, autoFocus, ...rest },
   ref,
 ) {
-  return <input ref={ref} aria-invalid={invalid || undefined} className={cn(inputBase, 'h-11', fullWidth && 'w-full', className)} {...rest} />;
+  return <input ref={ref} aria-invalid={invalid || undefined} className={cn(inputBase, 'h-11', fullWidth && 'w-full', className)} autoFocus={!!autoFocus && autoFocusOn()} {...rest} />;
 });
 
-export const Textarea = forwardRef<HTMLTextAreaElement, TextareaHTMLAttributes<HTMLTextAreaElement>>(function Textarea({ className, ...rest }, ref) {
-  return <textarea ref={ref} className={cn(inputBase, 'min-h-20 w-full resize-none py-2.5', className)} {...rest} />;
+export const Textarea = forwardRef<HTMLTextAreaElement, TextareaHTMLAttributes<HTMLTextAreaElement>>(function Textarea({ className, autoFocus, ...rest }, ref) {
+  return <textarea ref={ref} className={cn(inputBase, 'min-h-20 w-full resize-none py-2.5', className)} autoFocus={!!autoFocus && autoFocusOn()} {...rest} />;
 });
 
 export function Select({ className, children, fullWidth = true, ...rest }: SelectHTMLAttributes<HTMLSelectElement> & { fullWidth?: boolean }) {
@@ -153,7 +157,7 @@ export function Select({ className, children, fullWidth = true, ...rest }: Selec
 
 /** 金额输入：左侧 ¥，等宽数字，移动端弹出小数键盘 */
 export const MoneyInput = forwardRef<HTMLInputElement, Omit<InputHTMLAttributes<HTMLInputElement>, 'type'> & { invalid?: boolean; large?: boolean }>(function MoneyInput(
-  { className, invalid, large, ...rest },
+  { className, invalid, large, autoFocus, ...rest },
   ref,
 ) {
   return (
@@ -165,6 +169,7 @@ export const MoneyInput = forwardRef<HTMLInputElement, Omit<InputHTMLAttributes<
         autoComplete="off"
         aria-invalid={invalid || undefined}
         className={cn(inputBase, 'num w-full font-semibold', large ? 'h-14 pl-9 text-[26px]' : 'h-11 pl-8 text-[15px]', className)}
+        autoFocus={!!autoFocus && autoFocusOn()}
         {...rest}
       />
     </div>
@@ -257,9 +262,9 @@ const TONES: Record<Tone, string> = {
   ink: 'bg-ink text-paper',
 };
 
-export function Badge({ tone = 'neutral', className, children, icon }: { tone?: Tone; className?: string; children: ReactNode; icon?: ReactNode }) {
+export function Badge({ tone = 'neutral', className, children, icon, 'data-testid': testId }: { tone?: Tone; className?: string; children: ReactNode; icon?: ReactNode; 'data-testid'?: string }) {
   return (
-    <span className={cn('inline-flex h-[22px] shrink-0 items-center gap-1 rounded-full px-2 text-[12px] leading-none font-semibold whitespace-nowrap', TONES[tone], className)}>
+    <span className={cn('inline-flex h-[22px] shrink-0 items-center gap-1 rounded-full px-2 text-[12px] leading-none font-semibold whitespace-nowrap', TONES[tone], className)} data-testid={testId}>
       {icon}
       {children}
     </span>

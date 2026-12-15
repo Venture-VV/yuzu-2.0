@@ -1,41 +1,38 @@
 // 菜品管理（8.1.15，店主 2026-11-19《浴族系统需求汇总》餐饮第 4 条，docs/DISHES_V8115.md）：
 // 一张表看全部菜品——名称、分类、出品口与小类、档口、价格、上架 / 下架、今天的沽清、图片；能搜、能按出品口与状态筛。
 // 新增 / 编辑（DishEditor）、上下架（一点就生效）、改价（DishPriceDialog，单独一项权限、留改价记录）、Excel 导出。
-// 菜品理顺第 4c 批（店主 2026-12-13 需求 ①）起菜从全品类价目表导入；菜品 SKU 表（店主 2026-12-14 SM7）起改在这里导出、上传（DishSheetDialog），
-// 价目表的零点菜品第 3 批删。
+// 菜品 SKU 表（店主 2026-12-14 SM7）起菜只在这里导出、上传《菜品SKU》表（DishSheetDialog）；全品类价目表的零点菜品第 3 批 3c 删了（SM39）。
 // 维护权限按出品口分三项：没有某个出品口权限的看得到、改不了（按钮是灰的，写明原因；服务端照样逐项核对）。
 // 宽屏（平板、收银机）是一张表，窄屏（手持点单机）一道菜一张卡片，都不用横向滚动。
-// 8.1.17（BW10，docs/DISHES_V8117.md 第 6 节）：排序（DishSortDialog，点单页按这个排）；勾几道批量上架 / 下架；
+// 8.1.17（BW10，docs/DISHES_V8117.md 第 6 节）：勾几道批量上架 / 下架（排序、批量改档口餐段分区、同名菜合并在菜品 SKU 表第 3 批删掉：
+// 菜的先后就是表里行的先后，档口、餐段、位置改表里那一格再上传，SM15、SM12）；
 // 「删除」在编辑弹窗里（下架并从这张表拿掉，以前的订单不受影响）。
 // 菜品理顺第 1 批「列表干净」（店主 2026-12-13，docs/DISH_UNIFY.md 第 3 节，LS6、LS13）：删掉的菜不再列、不计数，没有「显示已删除」的勾，
 // 要恢复的在最底下「已删除的菜（N）」另开窗口；状态默认只看上架的，下架的在「下架」里看（这一页里刚上下架的那道留在原处，CY6）；
-// 能管价目的人（店主、店总）顶上有「要清理的菜（N）」（DishCleanupDialog）与「同名菜（N）」（DishTwinsDialog，菜品理顺第 4d 批 LS4）。
+// 能管价目的人（店主、店总）顶上有「要清理的菜（N）」（DishCleanupDialog）。
 // 8.1.16（Codex 审查 d12390f 的 P1）：上下架、改价、新增 / 编辑、导入没收到结果的进「结果待确认」（dishPendingStore.ts）：
 // 记在本机、列在菜品表上方，这道菜上同类的操作先不能再做，只能查回、按原内容重新提交或确认作废。
 
 import { useMemo, useState } from 'react';
-import { useNavigate } from 'react-router';
+import { Link, useLocation, useNavigate } from 'react-router';
 import {
   ArrowDownToLine,
-  ArrowUpDown,
   ArrowUpFromLine,
   Ban,
   CircleCheck,
   CircleOff,
+  CupSoda,
   Download,
   FileUp,
   History,
   Hourglass,
   ImageOff,
   Images,
-  Infinity as InfinityIcon,
   ListChecks,
-  Merge,
   Lock,
   PencilLine,
   Plus,
   Search,
-  SlidersHorizontal,
   Tag,
   Trash2,
 } from 'lucide-react';
@@ -47,7 +44,6 @@ import {
   dishDraftHowTo,
   dishDraftText,
   filterDishes,
-  plusYuan,
   pricesText,
   remainingText,
   type DishRow,
@@ -57,6 +53,7 @@ import {
 import { errorMessage, UncertainError } from '../../lib/api';
 import { useCan, useSession } from '../../lib/session';
 import { cn, downloadUrl, uuid } from '../../lib/utils';
+import { readDishManageParams } from '../../components/DishManageLink';
 import { EmptyState } from '../../components/EmptyState';
 import { LoadFailed } from '../../components/LoadFailed';
 import { Money } from '../../components/Money';
@@ -65,19 +62,17 @@ import { useToast } from '../../components/Toast';
 import { Badge, Button, Card, Input, Notice, Segmented, Select, Skeleton } from '../../components/ui';
 import { StatusChip } from './DishChips';
 import { DishEditor } from './DishEditor';
+import { isWaterDrink, WaterDrinkEditor } from './WaterDrinkEditor';
 import { DishMediaMovedNotice } from './DishMediaMovedNotice';
+import { DishOnePriceNotice } from './DishOnePriceNotice';
 import { DishPendingNotice } from './DishPendingNotice';
 import { DishPriceDialog, PriceHistoryDialog } from './DishPriceDialog';
 import { sendDishOp, stateBlockerOf, useDishPending } from './dishPendingStore';
-import type { DishCostRow } from '@shared/dish-cost';
 import { useDishCosts, useDishes, useRefreshDishes } from './dishQueries';
-import { DishBulkFieldsDialog } from './DishBulkFieldsDialog';
-import { DishCostText, needsRecipe } from './DishCost';
-import { DishSortDialog } from './DishSortDialog';
+import { needsRecipe } from './DishCost';
 import { DishSheetDialog } from './DishSheetDialog';
 import { DeletedDishesDialog, DishCleanupDialog, useDishCleanup } from './DishCleanupDialog';
-import { DishTwinsDialog, useDishTwins } from './DishTwinsDialog';
-import { OutletFilter, SlotBadge } from './slots';
+import { OutletFilter } from './slots';
 import { useStableOrder } from './stableOrder';
 
 const NO_DISHES: DishRow[] = [];
@@ -105,7 +100,11 @@ export function DishesTab() {
   const toast = useToast();
   const refresh = useRefreshDishes();
   const board = useDishes();
-  const [q, setQ] = useState('');
+  // 别处「去菜品管理改」跳来的（第 3.1 节）：按 q 筛好、打开 dish 那一道，顶上「← 回到 ‹从哪来›」
+  const here = useLocation();
+  const jump = useMemo(() => readDishManageParams(here.search), [here.search]);
+  const [q, setQ] = useState(() => jump.q);
+  const [jumpOpened, setJumpOpened] = useState<number | null>(null);
   const [outlet, setOutlet] = useState<DiningOutlet | null>(null);
   // 列表只列在用的（LS13）：默认只看上架的
   const [status, setStatus] = useState<DishStatusFilter>('on');
@@ -118,9 +117,10 @@ export function DishesTab() {
   };
   const [deletedOpen, setDeletedOpen] = useState(false);
   const [cleanupOpen, setCleanupOpen] = useState(false);
-  const [twinsOpen, setTwinsOpen] = useState(false);
-  /** 编辑哪一道（'new' 为新增） */
-  const [editing, setEditing] = useState<DishRow | 'new' | null>(null);
+  /** 编辑哪一道（'new' 为新增；'new-water' 为新增水吧饮品）。水吧的饮品（不是套餐的）打开水吧饮品弹窗（店主 2026-12-15） */
+  const [editing, setEditing] = useState<DishRow | 'new' | 'new-water' | null>(null);
+  const waterTarget = editing === 'new-water' ? 'new' : editing && editing !== 'new' && isWaterDrink(editing) ? editing : null;
+  const dishTarget = editing === 'new' ? 'new' : editing && editing !== 'new-water' && !isWaterDrink(editing) ? editing : null;
   // 菜品 SKU 表（店主 2026-12-14）：上传、退回上一份
   const [sheetOpen, setSheetOpen] = useState(false);
   const [pricing, setPricing] = useState<DishRow | null>(null);
@@ -131,7 +131,6 @@ export function DishesTab() {
   /** 多选（店主 2026-12-11，CY5）：顶栏点「多选」才出勾选框与批量上下架；批量做完留在多选里 */
   const [multi, setMulti] = useState(false);
   const [bulkBusy, setBulkBusy] = useState<'on' | 'off' | null>(null);
-  const [sorting, setSorting] = useState(false);
   const [deleting, setDeleting] = useState<DishRow | null>(null);
   const pending = useDishPending();
   /** 8.1.41：成本卡与毛利；「只看没有成本卡的」 */
@@ -140,7 +139,6 @@ export function DishesTab() {
   /** 菜单配置第 1 批（MC18）：逐道菜改档口的卡去掉以后，在这里筛出档口停用了的菜（下单进不了能用的厨房屏） */
   const [stationOffOnly, setStationOffOnly] = useState(false);
   /** 菜品理顺第 3c 批：批量改档口、售卖餐段、能点的分区；只看缺图文、没上平板的 */
-  const [bulkFieldsOpen, setBulkFieldsOpen] = useState(false);
   const [lack, setLack] = useState<Lack | ''>('');
 
   const mine = DINING_OUTLET_KEYS.filter((o) => can(DISH_OUTLET_PERMISSIONS[o]));
@@ -148,13 +146,11 @@ export function DishesTab() {
   // 要清理的菜（LS12）：只给能管价目的人（店主、店总），与服务端同一项权限
   const canCleanup = can('catalog.manage');
   const cleanupCount = useDishCleanup(canCleanup).data?.rows.length ?? 0;
-  const twinsData = useDishTwins(canCleanup).data;
-  const twinsCount = (twinsData?.groups.length ?? 0) + (twinsData?.differentPrice.length ?? 0);
   const canEdit = (d: DishRow) => mine.includes(d.outlet);
   // 平板图文（店主 2026-12-14 MU3）：搬到 Design → 电子菜单 → 菜品图文，「图文」跳过去、打开这道菜；要有「维护电子菜单」
   const canMedia = can('emenu.manage');
   const mediaable = (_d: DishRow) => canMedia;
-  // 上下架以后这一道留在原处、页面不跳（CY6）：这一页开着时按第一次取到的先后排，排序、导入以后重排
+  // 上下架以后这一道留在原处、页面不跳（CY6）：这一页开着时按第一次取到的先后排，上传菜品表以后重排（表里行的先后）
   const { rows: everything, rebase } = useStableOrder(board.data?.dishes ?? NO_DISHES, !!board.data);
   // 删除了的不算在表里，也不列（LS6）：要恢复的在最底下「已删除的菜」里
   const all = useMemo(() => everything.filter((d) => !d.deleted), [everything]);
@@ -280,6 +276,11 @@ export function DishesTab() {
       refresh();
     }
   };
+  const saved = (dish: DishRow, created: boolean) => {
+    setEditing(null);
+    refresh();
+    toast({ tone: 'success', title: created ? `已新增「${dish.name}」` : `「${dish.name}」已保存`, body: created && dish.active ? '点单页马上能点。' : undefined });
+  };
   /** 删除（8.1.17）：下架并从菜品表拿掉；以前的订单、账单、报表照旧，在「已删除的菜」里能恢复 */
   const remove = (d: DishRow) => sendDeleted(d, true);
   const restore = (d: DishRow) => sendDeleted(d, false);
@@ -322,9 +323,8 @@ export function DishesTab() {
   // 弹窗开着的那一笔在弹窗里处理，菜品表上方不重复列（也免得两处同时自动查回）
   const inDialog = (op: (typeof pending)[number]) =>
     (op.type === 'price' && pricing?.id === op.itemId) ||
-    (op.type === 'update' && editing !== null && editing !== 'new' && editing.id === op.itemId) ||
-    (op.type === 'create' && editing === 'new') ||
-    (op.type === 'sort' && sorting);
+    (op.type === 'update' && typeof editing === 'object' && editing !== null && editing.id === op.itemId) ||
+    (op.type === 'create' && (editing === 'new' || editing === 'new-water'));
   const listed = pending.filter((op) => !inDialog(op));
 
   if (board.isPending) {
@@ -346,9 +346,15 @@ export function DishesTab() {
   }
   const data = board.data!;
   const lockedOutlets = DINING_OUTLET_KEYS.filter((o) => !mine.includes(o));
+  if (jump.dish !== null && jumpOpened !== jump.dish) {
+    setJumpOpened(jump.dish);
+    const target = all.find((d) => d.id === jump.dish);
+    if (target) setEditing(target);
+  }
 
   return (
     <div className="mx-auto max-w-[1480px] space-y-4 p-3 sm:p-5 md:p-7" data-testid="dishes">
+      {data.onePriceNotice && <DishOnePriceNotice notice={data.onePriceNotice} canAck={canPrice} />}
       {canCleanup && cleanupCount > 0 && (
         <Notice
           tone="info"
@@ -361,23 +367,13 @@ export function DishesTab() {
           }
           data-testid="dishes-cleanup"
         >
-          下架了的旧菜、价目表里停用了的条目：看一眼最近有没有卖过，勾上成批删掉，各处列表就不再列它们；以前的账单照旧。
+          下架了的旧菜：看一眼最近有没有卖过，勾上成批删掉，各处列表就不再列它们；以前的账单照旧。
         </Notice>
       )}
-      {canCleanup && twinsCount > 0 && (
-        <Notice
-          tone="info"
-          icon={<Merge className="size-4" />}
-          title={`同名菜（${twinsCount}）`}
-          action={
-            <Button size="sm" className="min-h-11" onClick={() => setTwinsOpen(true)} data-testid="dishes-twins-open">
-              打开看看
-            </Button>
-          }
-          data-testid="dishes-twins"
-        >
-          以前价目表分节写，同一道菜建成了几道。同名同价的看过点确认合成一道；同名不同价的建议改名区分。
-        </Notice>
+      {jump.back && (
+        <Link to={jump.back.to} className="tap relative inline-flex items-center text-[13px] font-semibold text-pine hover:underline" data-testid="dishes-jump-back">
+          ← 回到{jump.back.from}
+        </Link>
       )}
       <DishMediaMovedNotice />
       <Card className="space-y-3 p-4">
@@ -390,6 +386,11 @@ export function DishesTab() {
             {mine.length > 0 && canPrice && (
               <Button variant="primary" className="min-h-11" icon={<Plus className="size-4" />} onClick={() => setEditing('new')} data-testid="dishes-new">
                 新增菜品
+              </Button>
+            )}
+            {mine.includes('water') && canPrice && (
+              <Button className="min-h-11" icon={<CupSoda className="size-4" />} onClick={() => setEditing('new-water')} data-testid="dishes-new-water">
+                新增水吧饮品
               </Button>
             )}
             {(can('catalog.manage') || can('dish.import')) && (
@@ -408,11 +409,6 @@ export function DishesTab() {
             <Button className="min-h-11" icon={<History className="size-4" />} onClick={() => setHistoryOpen(true)} data-testid="dishes-history">
               改价记录
             </Button>
-            {mine.length > 0 && (
-              <Button className="min-h-11" icon={<ArrowUpDown className="size-4" />} onClick={() => setSorting(true)} data-testid="dishes-sort">
-                排序
-              </Button>
-            )}
             {mine.length > 0 && (
               <Button
                 className={cn('min-h-11', multi && 'border-pine/40 bg-pine-tint text-pine')}
@@ -489,17 +485,7 @@ export function DishesTab() {
             >
               批量下架
             </Button>
-            <Button
-              size="sm"
-              className="min-h-11"
-              icon={<SlidersHorizontal className="size-4" />}
-              disabled={!!bulkBusy || picked.length === 0}
-              onClick={() => setBulkFieldsOpen(true)}
-              data-testid="dishes-bulk-fields"
-            >
-              批量改档口、餐段、分区
-            </Button>
-            {picked.length === 0 && <span className="text-[12.5px] text-ink-3">勾上下面的菜，或点「全选」，再批量上架、下架，或一次改档口、售卖餐段、能点的分区</span>}
+            {picked.length === 0 && <span className="text-[12.5px] text-ink-3">勾上下面的菜，或点「全选」，再批量上架、下架</span>}
             <Button size="sm" variant="ghost" className="min-h-11 sm:ml-auto" disabled={!!bulkBusy} onClick={exitMulti} data-testid="dishes-bulk-clear">
               退出多选
             </Button>
@@ -551,11 +537,9 @@ export function DishesTab() {
             <span className="pl-9">图片</span>
             <span>名称</span>
             <span>分类</span>
-            <span>出品口与小类</span>
             <span>档口</span>
-            <span className="text-right">价格</span>
+            <span className="text-right">售价</span>
             <span>状态</span>
-            <span>今日沽清</span>
             <span className="text-right">操作</span>
           </div>
           <ul className="divide-y divide-line/70">
@@ -563,8 +547,6 @@ export function DishesTab() {
               <DishLine
                 key={d.id}
                 d={d}
-                zones={data.zones ?? []}
-                cost={costs.data ? { row: costOf.get(d.id), canSeeCost: costs.data.canSeeCost } : null}
                 editable={canEdit(d)}
                 mediaable={mediaable(d)}
                 priceable={canPrice && canEdit(d)}
@@ -599,21 +581,9 @@ export function DishesTab() {
         onRestore={(d) => void restore(d)}
       />
       {canCleanup && <DishCleanupDialog open={cleanupOpen} onClose={() => setCleanupOpen(false)} onDone={refresh} />}
-      {canCleanup && <DishTwinsDialog open={twinsOpen} onClose={() => setTwinsOpen(false)} onDone={refresh} />}
 
-      <DishEditor
-        target={editing}
-        board={data}
-        outlets={mine}
-        onClose={() => setEditing(null)}
-        onRejected={refresh}
-        onDelete={setDeleting}
-        onSaved={(dish, created) => {
-          setEditing(null);
-          refresh();
-          toast({ tone: 'success', title: created ? `已新增「${dish.name}」` : `「${dish.name}」已保存`, body: created && dish.active ? '点单页马上能点。' : undefined });
-        }}
-      />
+      <DishEditor target={dishTarget} board={data} outlets={mine} onClose={() => setEditing(null)} onRejected={refresh} onDelete={setDeleting} onSaved={saved} />
+      <WaterDrinkEditor target={waterTarget} board={data} onClose={() => setEditing(null)} onRejected={refresh} onDelete={setDeleting} onSaved={saved} />
       <DishPriceDialog
         dish={pricing}
         onClose={() => setPricing(null)}
@@ -623,13 +593,13 @@ export function DishesTab() {
           refresh();
           toast({
             tone: note ? 'info' : 'success',
-            title: `「${dish.name}」已改价${dish.priceEntry ? '，价目表同时改了' : ''}`,
+            title: `「${dish.name}」已改价`,
             body: note ?? `现在是 ${pricesText(dish.prices)}；以前的订单照下单时的价。`,
           });
         }}
       />
       <PriceHistoryDialog open={historyOpen} onClose={() => setHistoryOpen(false)} />
-      {(can('catalog.manage') || can('dish.import')) && <DishSheetDialog open={sheetOpen} onClose={() => setSheetOpen(false)} onDone={refresh} />}
+      {(can('catalog.manage') || can('dish.import')) && <DishSheetDialog open={sheetOpen} onClose={() => setSheetOpen(false)} onDone={() => void refresh().then(rebase)} />}
       <Dialog
         open={deleting !== null}
         onClose={() => setDeleting(null)}
@@ -661,46 +631,18 @@ export function DishesTab() {
           <p className="text-[13px] text-ink-3">这道菜现在没被别的菜当加料、也不在套餐里。</p>
         )}
       </Dialog>
-      <DishBulkFieldsDialog
-        open={bulkFieldsOpen}
-        dishes={picked}
-        board={data}
-        onClose={() => setBulkFieldsOpen(false)}
-        onRejected={refresh}
-        onSaved={(changed) => {
-          setBulkFieldsOpen(false);
-          setSelected(new Set());
-          refresh();
-          toast({
-            tone: 'success',
-            title: `已改 ${changed} 道`,
-            body: changed < picked.length ? `另外 ${picked.length - changed} 道本来就是这样的。` : '点单页、厨房屏马上按新的走。',
-          });
-        }}
-      />
-      <DishSortDialog
-        open={sorting}
-        dishes={everything}
-        outlets={mine}
-        onClose={() => setSorting(false)}
-        onRejected={refresh}
-        onSaved={(label) => {
-          setSorting(false);
-          void refresh().then(rebase);
-          toast({ tone: 'success', title: `「${label}」已排好`, body: '点单页的菜单马上按这个先后。' });
-        }}
-      />
     </div>
   );
 }
 
 /**
- * 一道菜一行。宽屏（1280 起：收银机、平板）是一行九格——图片、名称、分类、出品口与小类、档口、价格、状态、今日沽清、操作；
- * 窄屏（手持点单机）同一份内容排成一张卡片：图片、名称、价格一行，分类这些一行，按钮一行。
+ * 一道菜一行。宽屏（1280 起：收银机、平板）是一行七格——图片、名称、分类、档口、售价、状态、操作；
+ * 窄屏（手持点单机）同一份内容排成一张卡片：图片、名称、售价一行，分类这些一行，按钮一行。
+ * 店主 2026-12-15「信息太乱了，不需要的信息都隐去，在编辑里看就好了」：做法、加料、套餐内容、出餐位置、英文名、成本卡、
+ * 「用在哪」不再列在行里，点「编辑」看；价目分类不显示（SM12）；不限量不写，沽清了、限量的才在状态下面写。
  * 只有一份内容、靠样式换排法（中间那一组在宽屏上散开成各自的格子），页面上每个按钮只有一个。
  */
-const ROW_COLS =
-  'grid-cols-[88px_minmax(0,1fr)_auto] gap-x-3 gap-y-2 px-4 xl:grid-cols-[88px_minmax(0,2.2fr)_minmax(0,0.9fr)_minmax(0,1.25fr)_minmax(0,0.9fr)_minmax(0,0.95fr)_84px_112px_300px] xl:items-center';
+const ROW_COLS = 'grid-cols-[88px_minmax(0,1fr)_auto] gap-x-3 gap-y-2 px-4 xl:grid-cols-[88px_minmax(0,2fr)_minmax(0,1.3fr)_minmax(0,1fr)_minmax(0,0.8fr)_120px_300px] xl:items-center';
 
 function Thumb({ d }: { d: DishRow }) {
   return d.imageUrl ? (
@@ -714,8 +656,6 @@ function Thumb({ d }: { d: DishRow }) {
 
 function DishLine({
   d,
-  zones,
-  cost,
   editable,
   mediaable,
   priceable,
@@ -730,10 +670,6 @@ function DishLine({
   onToggle,
 }: {
   d: DishRow;
-  /** 2026-12-11：这家店的分区（写「只在哪几个分区能点」） */
-  zones: readonly { id: number; name: string }[];
-  /** 8.1.41：成本卡（还没取到为空） */
-  cost: { row: DishCostRow | undefined; canSeeCost: boolean } | null;
   editable: boolean;
   /** 能改平板图文（菜品维护权限，或「维护电子菜单」的只改图文） */
   mediaable: boolean;
@@ -752,7 +688,7 @@ function DishLine({
 }) {
   const why = editable ? undefined : `没有${DINING_OUTLET_LABELS[d.outlet]}的菜品维护权限`;
   const missing = d.combo.filter((c) => !c.available).map((c) => c.name);
-  const extras = [d.methods.length ? `做法 ${d.methods.join('、')}` : '', d.addons.length ? `加料 ${d.addons.map((a) => a.name).join('、')}` : ''].filter(Boolean).join(' · ');
+  const slot = `${DINING_OUTLET_LABELS[d.outlet]}${d.group ? ` · ${d.group}` : ''}`;
   return (
     <li className={cn('grid py-3 xl:py-2.5', ROW_COLS)} data-testid={`dish-row-${d.name}`} data-active={d.active} data-editable={editable}>
       <span className="flex items-center gap-1 xl:order-1">
@@ -770,96 +706,63 @@ function DishLine({
         </label>
         <Thumb d={d} />
       </span>
-      <div className="min-w-0 xl:order-2">
-        <p className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
-          <span className={cn('text-[15px] leading-snug font-bold', !d.active && 'text-ink-3')}>{d.name}</span>
-          {d.combo.length > 0 && <Badge tone="lake">套餐</Badge>}
-          {!d.stationActive && <Badge tone="ember">档口已停用</Badge>}
-          {/* 菜品理顺第 3 批（LS1）：对接了全品类价目表的，写明记在哪一节（改价、改名、删除同时改价目表） */}
-          {d.priceEntry && (
-            <span title="全品类价目表里的这一项：在这里改价、改名、删除，价目表同时改" data-testid={`dish-price-entry-${d.name}`}>
-              <Badge tone="lake">价目表 · {d.priceEntry.section}</Badge>
-            </span>
-          )}
-          {/* 2026-12-11：导入成的草稿还缺什么（补齐以前不能上架） */}
-          {d.draft && (
-            <span title={dishDraftHowTo(d.draft)} data-testid={`dish-draft-${d.name}`}>
-              <Badge tone="ember">{dishDraftText(d.draft)}</Badge>
-            </span>
-          )}
-          {!editable && <Badge icon={<Lock className="size-3" />}>只读</Badge>}
-        </p>
-        {d.nameEn && (
-          <p className="mt-0.5 text-[12.5px] leading-snug text-ink-2" lang="en" data-testid={`dish-name-en-${d.name}`}>
-            {d.nameEn}
-          </p>
+      <p className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 xl:order-2">
+        <span className={cn('text-[15px] leading-snug font-bold [overflow-wrap:anywhere]', !d.active && 'text-ink-3')}>{d.name}</span>
+        {d.combo.length > 0 && <Badge tone="lake">套餐</Badge>}
+        {missing.length > 0 && (
+          <span title={`套餐里的${missing.join('、')}已下架`} data-testid={`dish-combo-missing-${d.name}`}>
+            <Badge tone="ember">套餐里有下架的</Badge>
+          </span>
         )}
-        {d.combo.length > 0 && (
-          <p className="mt-0.5 text-[12.5px] text-ink-2" data-testid={`dish-combo-${d.name}`}>
-            含{' '}
-            {d.combo
-              .map(
-                (c) => `${c.name}×${c.quantity}${c.swappable && c.swaps.length ? `（可换 ${c.swaps.map((w) => `${w.name}${w.priceDiff > 0 ? ` ${plusYuan(w.priceDiff)}` : ''}`).join('、')}）` : ''}`,
-              )
-              .join('、')}
-            {missing.length > 0 && <span className="ml-1 font-semibold text-clay">（{missing.join('、')}已下架）</span>}
-          </p>
+        {!d.stationActive && <Badge tone="ember">档口已停用</Badge>}
+        {/* 2026-12-11：导入成的草稿还缺什么（补齐以前不能上架） */}
+        {d.draft && (
+          <span title={dishDraftHowTo(d.draft)} data-testid={`dish-draft-${d.name}`}>
+            <Badge tone="ember">{dishDraftText(d.draft)}</Badge>
+          </span>
         )}
-        {extras && <p className="mt-0.5 text-[12.5px] text-ink-3">{extras}</p>}
-        {(d.zoneIds ?? []).length > 0 && (
-          <p className="mt-0.5 text-[12.5px] text-ink-2" data-testid={`dish-zones-${d.name}`}>
-            只在
-            {(d.zoneIds ?? [])
-              .map((id) => zones.find((z) => z.id === id)?.name)
-              .filter(Boolean)
-              .map((n) => `「${n}」`)
-              .join('')}
-            能点
-          </p>
-        )}
-        {d.usedBy.length > 0 && <p className="mt-0.5 text-[12px] text-ink-3">用在：{d.usedBy.join('、')}</p>}
-      </div>
-      <span className="inline-flex flex-col items-end text-right xl:order-6" data-testid={`dish-price-text-${d.name}`}>
+        {!editable && <Badge icon={<Lock className="size-3" />}>只读</Badge>}
+      </p>
+      <span className="inline-flex flex-col items-end text-right xl:order-5" data-testid={`dish-price-text-${d.name}`}>
         {d.draft?.includes('价格') ? <span className="text-[16px] font-bold text-ember-deep">未定价</span> : <Money cents={d.price} className="text-[16px] font-bold" />}
         {d.unit && <span className="text-[12px] text-ink-3">/ {d.unit}</span>}
-        {d.prices.length > 1 && <span className="text-[12px] text-ink-3">{d.prices.length} 档规格</span>}
-        {cost && <DishCostText d={d} row={cost.row} canSeeCost={cost.canSeeCost} />}
       </span>
-      <div className="col-span-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-ink-2 xl:contents">
-        <span className="xl:order-3 xl:truncate">{d.category || '—'}</span>
-        <span className="order-first flex min-w-0 flex-wrap items-center gap-1 xl:order-4">
-          <SlotBadge slot={d} />
-          {!d.slotAssigned && <span className="text-[12px] text-ink-3">默认</span>}
+      <div className="col-span-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-ink-2 xl:contents">
+        <span className="min-w-0 truncate xl:order-3" title={slot} data-testid={`dish-slot-${d.name}`}>
+          {slot}
         </span>
-        <span className="xl:order-5 xl:truncate">{d.stationName}</span>
-        <span className="xl:order-7" data-testid={`dish-state-${d.name}`}>
-          {d.active ? (
-            <StatusChip tone="pine" icon={<CircleCheck />}>
-              上架
-            </StatusChip>
-          ) : (
-            <StatusChip tone="neutral" icon={<CircleOff />}>
-              下架
-            </StatusChip>
-          )}
+        <span className="min-w-0 truncate xl:order-4" title={d.stationName}>
+          {d.stationName}
         </span>
-        <span className="xl:order-8" data-testid={`dish-limit-${d.name}`}>
-          {d.remaining === null ? (
-            <StatusChip tone="neutral" icon={<InfinityIcon />}>
-              不限量
-            </StatusChip>
-          ) : d.remaining === 0 ? (
-            <StatusChip tone="clay" icon={<Ban />}>
-              已沽清
-            </StatusChip>
-          ) : (
-            <StatusChip tone="yuzu" icon={<Hourglass />}>
-              {remainingText(d.remaining)}
-            </StatusChip>
+        <span className="flex flex-wrap items-center gap-1 xl:order-6">
+          <span data-testid={`dish-state-${d.name}`}>
+            {d.active ? (
+              <StatusChip tone="pine" icon={<CircleCheck />}>
+                上架
+              </StatusChip>
+            ) : (
+              <StatusChip tone="neutral" icon={<CircleOff />}>
+                下架
+              </StatusChip>
+            )}
+          </span>
+          {/* 今日沽清：不限量不写 */}
+          {d.remaining !== null && (
+            <span data-testid={`dish-limit-${d.name}`}>
+              {d.remaining === 0 ? (
+                <StatusChip tone="clay" icon={<Ban />}>
+                  已沽清
+                </StatusChip>
+              ) : (
+                <StatusChip tone="yuzu" icon={<Hourglass />}>
+                  {remainingText(d.remaining)}
+                </StatusChip>
+              )}
+            </span>
           )}
         </span>
       </div>
-      <div className="col-span-3 flex flex-wrap items-center justify-end gap-1 xl:order-9 xl:col-span-1 xl:flex-nowrap">
+      <div className="col-span-3 flex flex-wrap items-center justify-end gap-1 xl:order-7 xl:col-span-1 xl:flex-nowrap">
         <DishActions
           d={d}
           editable={editable}

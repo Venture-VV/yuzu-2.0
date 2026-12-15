@@ -10,7 +10,7 @@ import { checkDevicesOnce, waitForDeviceJobs } from '../src/server/modules/devic
 import { dispatchKitchenTickets } from '../src/server/modules/kitchen-print';
 import { startMockPrinter, type MockPrinter } from '../src/server/devices/mock-printer';
 import { createStaff } from '../src/server/modules/staff';
-import { api, login, PASSWORD, setup, type TestContext } from './helpers';
+import { api, login, mapItems, PASSWORD, setup, type TestContext } from './helpers';
 
 let ctx: TestContext;
 let cook: string;
@@ -204,18 +204,12 @@ test('后台：上级档口只一层', async ({ step }) => {
     expect(audit!.summary).toContain('上级档口 没有 → 中厨');
     // 店员不能改
     expect((await api(ctx.app, ctx.clerk, 'PUT', `/api/admin/dining/stations/${station['凉菜']}`, { name: '凉菜', sortOrder: 0, active: true, parentId: station['中厨'] })).status).toBe(403);
-    expect(
-      (
-        await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/items', {
-          items: [
-            { id: item['宫保鸡丁'], stationId: station['炒锅'] },
-            { id: item['清蒸鱼'], stationId: station['蒸锅'] },
-            { id: item['红烧肉'], stationId: station['中厨'] },
-            { id: item['拍黄瓜'], stationId: station['凉菜'] },
-          ],
-        })
-      ).status,
-    ).toBe(200);
+    await mapItems(ctx, [
+      { id: item['宫保鸡丁']!, stationId: station['炒锅'] },
+      { id: item['清蒸鱼']!, stationId: station['蒸锅'] },
+      { id: item['红烧肉']!, stationId: station['中厨'] },
+      { id: item['拍黄瓜']!, stationId: station['凉菜'] },
+    ]);
   });
   await step('下单正占着档口（插出品单时外键检查的 KEY SHARE）：改上级不用等下单那一笔（Codex #288 第 1 轮：原来 FOR UPDATE 会和下单互等）', async () => {
     const ids: Record<string, number> = {};

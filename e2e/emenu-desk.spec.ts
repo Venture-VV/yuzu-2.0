@@ -1,0 +1,277 @@
+// 电子菜单第 E3 批「平板开台」的平板页面（店主 2026-12-14 确认，docs/EMENU_MENUS.md 第 7 节，MU9、MU10、MU12、MU19、MU24）：
+//   后台开着「平板开台」时，平板打开是锁着的选桌页 → 服务员输点单密码解锁 → 选这一餐的菜单 → 选桌页按首字母分区（记住上次点的）、收银开的台点不了
+//   → 点空桌交给客人 → 欢迎页填手牌、人数（桌号已带上）→ 点菜、下单：单上带着选的菜单与交出去的时刻 → 回到选桌页（没开点单密码的锁着）
+//   → 用餐中的桌点了直接进菜单接着点。
+// 只在「门店电脑」这一组跑，另开小米平板 6S Pro 12.4 大小的窗口（1355 × 903）；菜单、桌、下单都是拦在浏览器里的合成数据（不进库）。
+// 只要 seed-demo 的店主 linlan（密码 yuzu2026）。可重复执行。
+import { expect, test } from '@playwright/test';
+import { DEFAULT_EMENU_PERIODS, type EmenuLayout, type EmenuMenu, type EmenuOrderBody } from '../src/shared/emenu';
+import type { TabletMenus, TabletTables } from '../src/shared/emenu-menus';
+import { passPortal } from './portal';
+
+const PASSWORD = 'yuzu2026';
+const XIAOMI = { width: 1355, height: 903 };
+const PIN = '246810';
+
+function syntheticMenu(): EmenuMenu {
+  const dish = (id: number, name: string, nameEn: string) => ({
+    id,
+    name,
+    nameEn,
+    tagline: '',
+    description: '',
+    attrs: ['产地：中国广东'],
+    unit: '份',
+    taglineEn: '',
+    descriptionEn: '',
+    attrsEn: ['Origin: Guangdong'],
+    unitEn: '',
+    imageUrl: null,
+    detailUrl: null,
+    specs: [{ itemId: 9000 + id, label: '', labelEn: '', price: 4200, state: 'ok' as const, remaining: null }],
+  });
+  const short = dish(1, '牛肉面', 'Beef Noodles');
+  const long = dish(2, '清蒸鱼', 'Steamed Fish');
+
+  const page = (layout: EmenuLayout, dishes: (ReturnType<typeof dish> | null)[]) => ({ layout, title: '精品推荐', titleEn: 'BEST SELLERS', dishes });
+  return {
+    serverTime: new Date().toISOString(),
+    businessDate: '2026-12-15',
+    enabled: true,
+    rules: {
+      footerText: '',
+      avoidOptions: [],
+      serveOptions: ['即起'],
+      idleMinutes: 0,
+      offHours: 'hide',
+      langSwitch: true,
+      optionsEn: {},
+      motion: false,
+      requirePin: false,
+      tableDesk: true,
+      textSize: 'design',
+      periods: [...DEFAULT_EMENU_PERIODS],
+      coverUrl: null,
+    },
+    period: { ...DEFAULT_EMENU_PERIODS[1]!, end: DEFAULT_EMENU_PERIODS[2]!.start },
+    nextChangeAt: null,
+    categories: [
+      {
+        id: 1,
+        name: '主菜',
+        nameEn: 'MAINS',
+        periods: [],
+        window: null,
+        open: true,
+        // 一键导入的排法：两行的后面空一格
+        pages: [page('trio_row', [short, long])],
+      },
+    ],
+    later: [],
+    tables: [],
+    meal: 'lunch',
+  } as unknown as EmenuMenu;
+}
+
+const MENUS: TabletMenus = {
+  meal: { key: 'lunch', name: '午餐', until: 870 },
+  menus: [
+    { id: 7, name: '大厅午餐', nameEn: '' },
+    { id: 8, name: '自助午餐', nameEn: '' },
+  ],
+};
+const free = { area: '大厅', buffet: false, guests: null, tags: [], since: null, orders: 0 };
+const TABLES: TabletTables = {
+  menuId: 7,
+  tables: [
+    { id: 1, name: 'A1', group: 'A', state: 'free', ...free },
+    { id: 2, name: 'A2', group: 'A', state: 'dining', ...free, guests: 3, tags: ['··61'], since: new Date().toISOString(), orders: 1 },
+    { id: 3, name: 'B1', group: 'B', state: 'cashier', ...free, guests: 2 },
+    { id: 4, name: '8号', group: '其他', state: 'free', ...free },
+    { id: 5, name: 'A3', group: 'A', state: 'dirty', ...free, guests: 2, tags: ['··62'], tablet: true, sessionId: 55 },
+    { id: 6, name: 'A4', group: 'A', state: 'dining', ...free, guests: 2, tags: ['··63'], tablet: true, sessionId: 66, since: new Date().toISOString(), orders: 0 },
+  ],
+};
+
+test('平板开台：解锁、选菜单、选桌、交给客人、下单带着菜单、回选桌页、接着点（MU7–MU12）', async ({ browser, baseURL }, info) => {
+  test.skip(info.project.name !== '门店电脑', '平板窗口只在门店电脑这一组另开一次');
+  const ctx = await browser.newContext({ baseURL, viewport: XIAOMI, hasTouch: true, locale: 'zh-CN', timezoneId: 'Asia/Shanghai' });
+  const page = await ctx.newPage();
+  const menuUrls: string[] = [];
+  const orders: EmenuOrderBody[] = [];
+  const pins: string[] = [];
+  const opens: Record<string, unknown>[] = [];
+  const clears: Record<string, unknown>[] = [];
+  const edits: Record<string, unknown>[] = [];
+  try {
+    await page.goto('/login');
+    await page.fill('#username', 'linlan');
+    await page.fill('#password', PASSWORD);
+    await page.getByRole('button', { name: '登录' }).click();
+    await passPortal(page);
+    await page.waitForURL((u) => !u.pathname.startsWith('/login'));
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.route('**/api/emenu/**', (route, request) => {
+      const url = new URL(request.url());
+      if (url.pathname === '/api/emenu/orders' && request.method() === 'POST') {
+        const body = request.postDataJSON() as EmenuOrderBody;
+        orders.push(body);
+        const guest = { visitId: body.visitId, tagCode: body.tagCode, checkedInAt: new Date().toISOString(), ordered: [], orderedTotal: 0 };
+        return route.fulfill({ json: { orderNo: 'D0001', tableName: body.tableName, guests: body.guests, total: body.expectedTotal, quantity: 1, waiterName: '平板', replayed: false, guest } });
+      }
+      if (url.pathname === '/api/emenu/staff-check') {
+        const pin = (request.postDataJSON() as { pin: string }).pin;
+        pins.push(pin);
+        return pin === PIN ? route.fulfill({ json: { ok: true, displayName: '服务员' } }) : route.fulfill({ status: 403, json: { error: { code: 'PIN_INVALID', message: '点单密码不正确' } } });
+      }
+      if (url.pathname === '/api/emenu/tables/1/open') {
+        opens.push(request.postDataJSON() as Record<string, unknown>);
+        return route.fulfill({ json: { sessionId: 99, tableName: 'A1', guests: 2, buffet: false, tag: { visitId: 1, code: 'A8060' } } });
+      }
+      if (url.pathname === '/api/emenu/tables/6/edit') {
+        edits.push(request.postDataJSON() as Record<string, unknown>);
+        // 第一次没回话（断网、超时）：平板要原样重提存着的那一份
+        if (edits.length === 1) return route.abort('connectionreset');
+        return route.fulfill({ json: { tableName: 'A4', guests: 4, tag: { visitId: 31, code: 'A8063' } } });
+      }
+      if (url.pathname === '/api/emenu/tables/5/clear') {
+        clears.push(request.postDataJSON() as Record<string, unknown>);
+        return route.fulfill({ json: { tableName: 'A3' } });
+      }
+      if (url.pathname === '/api/emenu/tables/2/resume') {
+        pins.push((request.postDataJSON() as { pin: string }).pin);
+        return route.fulfill({ json: { tableName: 'A2', buffet: false, guests: 3, tags: [{ visitId: 21, code: 'A8061' }] } });
+      }
+      if (request.method() !== 'GET') return route.abort();
+      if (url.pathname === '/api/emenu/menu') {
+        menuUrls.push(url.search);
+        return route.fulfill({ json: syntheticMenu() });
+      }
+      if (url.pathname === '/api/emenu/menus') return route.fulfill({ json: MENUS });
+      if (url.pathname === '/api/emenu/tables') return route.fulfill({ json: TABLES });
+      if (url.pathname === '/api/emenu/guest') return route.fulfill({ json: { visitId: 1, tagCode: 'A8060', checkedInAt: new Date().toISOString(), ordered: [], orderedTotal: 0 } });
+      if (url.pathname === '/api/emenu/table') return route.fulfill({ json: { tableName: url.searchParams.get('table') ?? 'A1' } });
+      if (url.pathname.startsWith('/api/emenu/orders/by-key/')) return route.fulfill({ json: { found: false, abandoned: false } });
+      return route.fulfill({ status: 404, json: { error: { code: 'NOT_FOUND', message: '没有' } } });
+    });
+    await page.evaluate(() =>
+      Object.keys(localStorage)
+        .filter((k) => k.startsWith('yuzu.emenu.'))
+        .forEach((k) => localStorage.removeItem(k)),
+    );
+    await page.goto('/emenu');
+    const unlock = async () => {
+      await page.getByTestId('emenu-desk-pin').fill(PIN);
+      await page.getByTestId('emenu-desk-unlock').click();
+      await expect(page.getByTestId('emenu-desk')).toBeVisible();
+    };
+
+    // ① 锁着；服务员输点单密码解锁（后台没开「点单密码」也要，MU10）：输错的不开
+    await expect(page.getByTestId('emenu-desk-locked')).toBeVisible();
+    await expect(page.getByTestId('emenu-start')).toHaveCount(0);
+    await page.getByTestId('emenu-desk-pin').fill('111111');
+    await page.getByTestId('emenu-desk-unlock').click();
+    await expect(page.getByTestId('emenu-desk-locked')).toContainText('点单密码不正确');
+    await unlock();
+    // ② 这一餐两份菜单：选「大厅午餐」
+    await expect(page.getByTestId('emenu-desk-menus')).toBeVisible();
+    await page.getByTestId('emenu-desk-menu-7').click();
+    await expect(page.getByTestId('emenu-desk-menu-name')).toHaveText('大厅午餐 · 午餐');
+    // ③ 首字母分区：A、B、其他；点 B 只看 B1（收银开的台，点不了）
+    for (const g of ['all', 'A', 'B', '其他']) await expect(page.getByTestId(`emenu-desk-group-${g}`)).toBeVisible();
+    await page.getByTestId('emenu-desk-group-B').click();
+    await expect(page.getByTestId('emenu-desk-table-A1')).toHaveCount(0);
+    await expect(page.getByTestId('emenu-desk-table-B1')).toBeDisabled();
+    await expect(page.getByTestId('emenu-desk-table-B1')).toContainText('收银开的台');
+    // 记住上次点的分区：重新打开还在 B
+    await page.reload();
+    await unlock();
+    await expect(page.getByTestId('emenu-desk-group-B')).toHaveAttribute('aria-selected', 'true');
+    await page.getByTestId('emenu-desk-group-all').click();
+    // 手牌只露末两位（#615 安全审查 P1）
+    await expect(page.getByTestId('emenu-desk-table-A2')).toContainText('··61');
+    await expect(page.getByTestId('emenu-desk-table-A2')).not.toContainText('A8061');
+
+    // ④ 点空桌 A1 → 欢迎页 → 客人填手牌、人数（桌号带上了）→ 菜单按选的那一份
+    await page.getByTestId('emenu-desk-table-A1').click();
+    await page.getByTestId('emenu-start').click();
+    await expect(page.getByTestId('emenu-field-table')).toHaveAttribute('data-value', 'A1');
+    for (const d of '8060') await page.getByTestId(`emenu-key-${d}`).click();
+    await page.getByTestId('emenu-field-guests').click();
+    await page.getByTestId('emenu-key-2').click();
+    await page.getByTestId('emenu-ask-go').click();
+    await expect(page.getByTestId('emenu-header')).toBeVisible();
+    expect(menuUrls.at(-1)).toBe('?menu=7');
+    // 门店系统核对通过的这一刻才开台（第 E3 批第三步，MU18）：带着选的菜单、手牌、人数
+    expect(opens).toHaveLength(1);
+    expect(opens[0]).toMatchObject({ menuId: 7, visitId: 1, tagCode: 'A8060', guests: 2 });
+    // 开成了：存在平板上的「待确认的开台」清掉（#634 审查 P1：发之前先存、没回话原样重提）
+    await expect.poll(() => page.evaluate(() => localStorage.getItem('yuzu.emenu.open.v1'))).toBeNull();
+
+    // ⑤ 点一道、下单：单上带着菜单与交出去的时刻 → 回到选桌页（锁着）
+    await page.getByTestId('emenu-add-1').first().click();
+    await page.getByTestId('emenu-order-open').click();
+    await page.getByTestId('emenu-submit').click();
+    await page.getByTestId('emenu-confirm-go').click();
+    await expect(page.getByTestId('emenu-success')).toBeVisible();
+    expect(orders).toHaveLength(1);
+    expect(orders[0]).toMatchObject({ tableName: 'A1', tagCode: 'A8060', guests: 2, menuId: 7 });
+    expect(Date.now() - new Date(orders[0]!.menuSince!).getTime()).toBeLessThan(5 * 60_000);
+    await expect(page.getByTestId('emenu-desk-locked')).toBeVisible({ timeout: 10_000 });
+
+    // ⑥ 用餐中的 A2：凭解锁时的点单密码向门店系统要这张桌的手牌 → 直接进菜单（不再填手牌、人数），下单记在 A8061
+    await unlock();
+    await page.getByTestId('emenu-desk-table-A2').click();
+    await expect(page.getByTestId('emenu-header')).toBeVisible();
+    expect(pins.at(-1)).toBe(PIN);
+    await expect(page.getByTestId('emenu-header')).toBeVisible();
+    await page.getByTestId('emenu-add-1').first().click();
+    await page.getByTestId('emenu-order-open').click();
+    await page.getByTestId('emenu-submit').click();
+    await page.getByTestId('emenu-confirm-go').click();
+    await expect(page.getByTestId('emenu-success')).toBeVisible();
+    expect(orders[1]).toMatchObject({ tableName: 'A2', visitId: 21, tagCode: 'A8061', guests: 3, menuId: 7 });
+
+    // ⑦ 清台（MU21）：待清台的 A3 平常点不了；点「清台」再点 A3、确认 → 带着点单密码清掉
+    await expect(page.getByTestId('emenu-desk-locked')).toBeVisible({ timeout: 10_000 });
+    await unlock();
+    await expect(page.getByTestId('emenu-desk-table-A3')).toBeDisabled();
+    await expect(page.getByTestId('emenu-desk-table-A3')).toContainText('待清台');
+    await page.getByTestId('emenu-desk-clear-mode').click();
+    await expect(page.getByTestId('emenu-desk-table-A1')).toBeDisabled();
+    await page.getByTestId('emenu-desk-table-A3').click();
+    await page.getByTestId('emenu-desk-clear-ok').click();
+    await expect.poll(() => clears.length).toBe(1);
+    // 清的是确认时看到的那次开台（#634 审查 P1）
+    expect(clears[0]).toMatchObject({ pin: PIN, sessionId: 55 });
+    // 回话处理完才清掉存着的（请求拦到了不等于平板已经收到回话）
+    await expect.poll(() => page.evaluate(() => localStorage.getItem('yuzu.emenu.clear.v1'))).toBeNull();
+    expect(String(clears[0]!.clientKey)).toMatch(/^[0-9a-f-]{36}$/);
+
+    // ⑧ 平板手牌开的桌（MU20）：点了先问接着点 / 改人数 / 换手牌；改人数带着这次开台与点单密码
+    await expect(page.getByTestId('emenu-desk-clear-mode')).toHaveAttribute('aria-pressed', 'false');
+    await page.getByTestId('emenu-desk-table-A4').click();
+    await expect(page.getByTestId('emenu-desk-act-resume')).toBeVisible();
+    await page.getByTestId('emenu-desk-act-guests').click();
+    await page.getByTestId('emenu-desk-edit-value').fill('4');
+    await page.getByTestId('emenu-desk-edit-ok').click();
+    await expect.poll(() => edits.length).toBe(1);
+    expect(edits[0]).toMatchObject({ sessionId: 66, guests: 4, pin: PIN });
+    // 没回话：存着的还在
+    await expect.poll(() => page.evaluate(() => localStorage.getItem('yuzu.emenu.edit.v1'))).not.toBeNull();
+    // #643 审查 P1：改成 5 再确定——先把没确认的「4 位」原样重提（同一个编号），确认了才停下让服务员看一眼
+    await page.getByTestId('emenu-desk-edit-value').fill('5');
+    await page.getByTestId('emenu-desk-edit-ok').click();
+    await expect.poll(() => edits.length).toBe(2);
+    expect(edits[1]).toMatchObject({ clientKey: edits[0]!.clientKey, guests: 4 });
+    await expect(page.getByRole('alert').filter({ hasText: '已经确认生效' }).first()).toBeVisible();
+    await expect.poll(() => page.evaluate(() => localStorage.getItem('yuzu.emenu.edit.v1'))).toBeNull();
+    // 再点一次才发「5 位」，新编号
+    await page.getByTestId('emenu-desk-edit-ok').click();
+    await expect.poll(() => edits.length).toBe(3);
+    expect(edits[2]).toMatchObject({ guests: 5 });
+    expect(edits[2]!.clientKey).not.toBe(edits[0]!.clientKey);
+  } finally {
+    await ctx.close();
+  }
+});

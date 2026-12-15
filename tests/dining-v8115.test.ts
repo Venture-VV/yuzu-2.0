@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { test } from './steps';
 import type { TableActionResult, TableHistory } from '../src/shared/dining-v8115';
 import { createStaff } from '../src/server/modules/staff';
-import { api, login, PASSWORD, setup, type TestContext } from './helpers';
+import { api, login, mapItems, PASSWORD, setup, type TestContext } from './helpers';
 
 let ctx: TestContext;
 let duty: string;
@@ -62,7 +62,10 @@ beforeAll(async () => {
     const r = await api(ctx.app, ctx.owner, 'POST', '/api/items', { name, category, price });
     item[name] = r.body.items.find((i: { name: string }) => i.name === name).id;
   }
-  expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/items', { items: Object.values(item).map((id) => ({ id, stationId })) })).status).toBe(200);
+  await mapItems(
+    ctx,
+    Object.values(item).map((id) => ({ id, stationId })),
+  );
   // 用例基线里关着（老用例照结账后直接可用编写），这组用例测的就是它，打开
   expect((await rules({ enabled: true, tablesEnabled: true, clearAfterCheckout: true })).status).toBe(200);
   for (const name of ['A1', 'A2', 'A3', 'A4', 'A5', 'A6', 'B1', 'B2', 'C1', 'C2', 'C3', 'C4']) {

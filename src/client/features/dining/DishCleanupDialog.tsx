@@ -1,7 +1,7 @@
 // 菜品理顺第 1 批「列表干净」（店主 2026-12-13，docs/DISH_UNIFY.md 第 3 节，docs/PENDING_DECISIONS.md LS6、LS12、LS13）：
 //   · 已删除的菜：菜品表上不再列删掉的菜，也没有「显示已删除」的勾；最底下「已删除的菜（N）」点开是这个窗口，在这里恢复（恢复后是下架的）。
-//   · 要清理的菜：能管价目的人（店主、店总）在菜品管理顶上打开清理单——下架了的旧菜、价目表里停用了的零点菜品条目，
-//     每一行写最近卖出的日子与 30 天内卖了几份，勾上成批删除（对接了价目表的连价目表那一项一起删）。
+//   · 要清理的菜：能管价目的人（店主、店总）在菜品管理顶上打开清理单——下架了的旧菜，
+//     每一行写最近卖出的日子与 30 天内卖了几份，勾上成批删除（菜品 SKU 表第 3 批 3c 起价目表不再管菜，不再列价目表条目）。
 //     没收到结果的照菜品维护的老办法进「结果待确认」（类型 cleanup），有结论之前这几道菜不能再上下架、删除、恢复。
 
 import { useMemo, useState } from 'react';
@@ -112,8 +112,7 @@ export function DishCleanupDialog({ open, onClose, onDone }: { open: boolean; on
     });
 
   const submit = async () => {
-    const dishes = chosen.filter((r) => r.kind === 'dish').map((r) => ({ id: r.id, rev: r.rev ?? '' }));
-    const entries = chosen.filter((r) => r.kind === 'entry').map((r) => ({ id: r.id, version: r.version ?? 0 }));
+    const dishes = chosen.map((r) => ({ id: r.id, rev: r.rev }));
     const key = uuid();
     setBusy(true);
     try {
@@ -124,13 +123,13 @@ export function DishCleanupDialog({ open, onClose, onDone }: { open: boolean; on
         itemIds: dishes.map((d) => d.id),
         method: 'post',
         url: '/api/dining/dishes/cleanup',
-        body: { clientKey: key, dishes, entries },
+        body: { clientKey: key, dishes },
         summary: `清理单删除 ${chosen.length} 项：${chosen.map((c) => c.name).join('、')}`.slice(0, 120),
         staffName: session.staff.displayName,
       });
       toast({
         tone: 'success',
-        title: `已删除 ${r.dishes} 道菜${r.entries ? `、价目表 ${r.entries} 项` : ''}`,
+        title: `已删除 ${r.dishes} 道菜`,
         body: '各处列表不再列它们；以前的账单照旧。删错了的菜在菜品表最底下「已删除的菜」里恢复。',
       });
       close();
@@ -157,8 +156,8 @@ export function DishCleanupDialog({ open, onClose, onDone }: { open: boolean; on
       title={confirming ? `删除这 ${chosen.length} 项？` : `要清理的菜（${rows.length}）`}
       description={
         confirming
-          ? '删了以后菜品表、消费项目、价目表、商品库、电子菜单、点单页都不再列它们；对接了价目表的，价目表里那一项一起删。以前的账单、报表照旧显示当时的名称和价格。'
-          : '下架了的旧菜、价目表里停用了的零点菜品。先看最近有没有卖过，勾上再删；还要卖的别勾，回菜品表上架就行。'
+          ? '删了以后菜品表、消费项目、商品库、电子菜单、点单页都不再列它们。以前的账单、报表照旧显示当时的名称和价格。'
+          : '下架了的旧菜。先看最近有没有卖过，勾上再删；还要卖的别勾，回菜品表上架就行。'
       }
       footer={
         confirming ? (

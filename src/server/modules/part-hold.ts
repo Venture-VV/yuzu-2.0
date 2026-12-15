@@ -25,6 +25,13 @@ export const pendingPartsColumn = (db: Db) => db`
   (SELECT json_agg(json_build_object('id', p.id, 'itemId', p.item_id, 'name', p.name, 'quantity', p.quantity, 'status', p.status, 'hold', p.hold) ORDER BY p.id)
    FROM kitchen_item_parts p WHERE p.kitchen_item_id = k.id AND p.split AND p.status <> 'cancelled') AS parts`;
 
+/**
+ * 已上、但套餐里还有单独等叫的那一道（厨房屏停用又「出餐即算上菜」时，包房套餐出单就算已上，等叫的那一道要服务员单独起菜，SM36）：
+ * 照旧列在「还没上的菜」里，起菜的入口才找得到它（Codex 审查）
+ */
+export const servedWithHeldParts = (db: Db) => db`
+  (k.status = 'served' AND EXISTS (SELECT 1 FROM kitchen_item_parts hp WHERE hp.kitchen_item_id = k.id AND hp.split AND hp.hold AND hp.status = 'queued'))`;
+
 const PartFlagsInput = z.object({
   ids: z.array(z.number().int().positive(), '请选菜').min(1, '请选菜').max(100, '一次最多 100 道'),
   hold: z.boolean('请指明等叫还是起菜'),

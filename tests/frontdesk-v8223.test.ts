@@ -19,7 +19,7 @@ import { sweepRiskAlerts } from '../src/server/modules/frontdesk/index';
 import { createStaff } from '../src/server/modules/staff';
 import { todayIn } from '../src/server/lib/dates';
 import { checkin } from '../src/server/modules/frontdesk/visits';
-import { api, createMember, login, PASSWORD, rechargeBody, setup, type TestContext } from './helpers';
+import { api, createMember, login, mapItems, PASSWORD, rechargeBody, setup, type TestContext } from './helpers';
 
 let ctx: TestContext;
 let duty = '';
@@ -50,7 +50,7 @@ beforeAll(async () => {
   const st = await api(ctx.app, ctx.owner, 'POST', '/api/admin/dining/stations', { name: '厨房' });
   expect(st.status, JSON.stringify(st.body)).toBe(200);
   const stationId = st.body.stations.find((s: { name: string }) => s.name === '厨房').id as number;
-  expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/items', { items: [{ id: dishId, stationId }] })).status).toBe(200);
+  await mapItems(ctx, [{ id: dishId, stationId }]);
 });
 afterAll(async () => {
   await ctx?.close();

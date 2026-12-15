@@ -70,7 +70,14 @@ export async function arriveCore(deps: Deps, id: number, raw: unknown, ctx: OpCo
       INSERT INTO room_tag_checks (session_id, space_id, visit_id, expected_tag, entered_tag, ok, staff_id, at)
       VALUES (${s.id}, ${s.spaceId}, ${s.visitId}, ${v!.tagCode}, ${tagCode}, true, ${ctx.actor.id}, ${at})`;
     await tx`
-      UPDATE technician_sessions SET status = 'serving', started_at = ${at}, started_by = ${ctx.actor.id}, tag_checked_at = ${s.tagCheck ? at : null}
+      UPDATE technician_sessions
+      SET status = 'serving',
+          started_at = ${at},
+          started_by = ${ctx.actor.id},
+          tag_checked_at = ${s.tagCheck ? at : null},
+          mobile_dispatch_status = CASE WHEN mobile_dispatch_status = 'pending' THEN 'accepted' ELSE mobile_dispatch_status END,
+          mobile_accepted_at = CASE WHEN mobile_dispatch_status = 'pending' AND mobile_accepted_at IS NULL THEN ${at} ELSE mobile_accepted_at END,
+          mobile_accepted_by = CASE WHEN mobile_dispatch_status = 'pending' AND mobile_accepted_by IS NULL THEN ${ctx.actor.id} ELSE mobile_accepted_by END
       WHERE id = ${s.id}`;
     const today = await businessDate(tx, deps, at);
     await logEvent(tx, {

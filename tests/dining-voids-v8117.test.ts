@@ -9,7 +9,7 @@ import { afterAll, beforeAll, expect } from 'vitest';
 import { test } from './steps';
 import { permissionsOf } from '../src/shared/permissions';
 import { createStaff } from '../src/server/modules/staff';
-import { api, login, PASSWORD, setup, type TestContext } from './helpers';
+import { api, login, mapItems, PASSWORD, setup, type TestContext } from './helpers';
 
 let ctx: TestContext;
 let km: string; // 康美部（后勤 + 康美部职责）
@@ -62,7 +62,7 @@ beforeAll(async () => {
   ] as const) {
     const r = await api(ctx.app, ctx.owner, 'POST', '/api/items', { name, category, price: price[name] });
     item[name] = r.body.items.find((i: { name: string }) => i.name === name).id;
-    if (st) expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/items', { items: [{ id: item[name], stationId: station[st] }] })).status).toBe(200);
+    if (st) await mapItems(ctx, [{ id: item[name]!, stationId: station[st] }]);
   }
   expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/rules', { enabled: true, tablesEnabled: true })).status).toBe(200);
   const t = await api(ctx.app, ctx.owner, 'POST', '/api/admin/dining/tables', { name: '退1', area: '散桌', seats: 2 });

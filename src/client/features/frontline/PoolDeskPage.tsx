@@ -14,7 +14,7 @@
  *
  * 店主 2026-12-02 新老页面合并（docs/FRONTLINE_MERGE.md 第 3 节「泡池」），换到原地址之前补的（都只改页面，服务端照旧）：
  *   · 点选项目：「这一单」下面一排项目按钮，触屏不用打字（点了照 pickItem，几档价的照样问档）；
- *   · 项目：价目表里「需要技师」的都能下（同旧版），「泡池」分类排前面（poolItems）；
+ *   · 项目：价目表里「需要技师」的都能下（同旧版），「泡池」分类排前面（poolItems；12-15 起只列助浴，见下）；
  *   · 男汤 / 女汤两个常驻按钮，不靠技师类型推：这一边没有泡池的队时轮钟派不了，点钟照样能派给任何在岗技师；
  *   · 绑工牌 / 解绑：选中师傅按 F6（「维护技师名册」权限），就地问一句，刷卡或手输芯片号回车绑上（PUT /api/technicians/:id/card）；
  *   · 点钟派给别队、别类型的技师：问一句确认（只能点钟，不能轮钟：刷工牌 = 点钟，需求方 2 A）；
@@ -25,6 +25,9 @@
  *     二级是原来的男汤 / 女汤页（排位表、右栏、底部一个输入框，样式与功能不变），只限一边的项目直接到那一边；
  *   · 固定四步：1 项目 → 2 手牌 → 3 技师 → 4 派钟上钟（原来是手牌在前）；派完回项目面板，「刚刚」写在面板上面；
  *   · 下钟、到岗、绑工牌照旧在二级：项目面板右上「排位 · 下钟」的男汤 / 女汤直接进二级（不选项目）。
+ *
+ * 店主 2026-12-15「项目里面只留助浴的项目，其余的不需要」（docs/FRONTLINE_POOL.md 第 9 节）：项目面板只列「助浴」分类（poolMenu），
+ * 别的项目在钟房、康美养生下单；二级、派钟、下钟都不变。
  *
  * 版面（二级）：左边几队的页签、空闲 / 在做、规则一句、排位表；右边「刚刚」「选中的师傅」「这一单」「等候」；
  * 底部左是步骤（1 项目 → 2 手牌 → 3 技师 → 4 派钟上钟）、整页唯一的输入框、提示一句和一排键，右是「就地问一句」与「结果待确认」。
@@ -78,6 +81,7 @@ import {
 import { PoolMenu } from './poolDeskMenu';
 import { OrderBox, QueueTable, RecentBox, TechBox, WaitBox, type DeskAct, type PoolRecent } from './poolDeskSide';
 import { createDigitHold } from './roomDeskModel';
+import { autoFocusField, autoFocusOn } from '../../lib/keysMode';
 
 const DISPATCH_URL = '/api/clockroom/dispatch';
 /**
@@ -517,22 +521,25 @@ export function PoolDeskPage() {
 
   const enter = async () => {
     if (kit.ask) return kit.enter();
+    // 同 back：全页按键每次渲染完才换上新的，刚认上手牌马上回车，order 可能还是没手牌的那一次（提示去刷手牌、不派钟）。
+    // 照 goMenu 读 orderRef，项目按最新的单子找（2026-12-15 verify「没有泡池的队」碰到）
+    const o = orderRef.current;
+    const it = o?.itemId ? (menu.find((i) => i.id === o.itemId) ?? null) : null;
     // 一级没有输入框：回车只提示点选（面板上的按钮自己接回车，见全页按键）
-    if (level === 'menu') return no(order?.guest ? `点选项目（手牌 ${order.guest.tagCode} 还在）` : '点选项目：不用打字，点一下就选上', 'warn');
+    if (level === 'menu') return no(o?.guest ? `点选项目（手牌 ${o.guest.tagCode} 还在）` : '点选项目：不用打字，点一下就选上', 'warn');
     const raw = text.trim();
-    const o = order;
     if (raw) {
       setText('');
       const tag = normalizeTagCode(raw);
       const asTag = TAG_CODE_PATTERN.test(tag);
-      if (!o?.guest || !item) {
+      if (!o?.guest || !it) {
         if (raw.startsWith('#')) {
           const t = techNoOf(raw) ? techByNo(techNoOf(raw)!) : null;
           if (!t) return no(`没有工号 ${raw.slice(1)} 的在职技师`);
           locate(t);
           return no(`选中了 ${label(t)}`, 'ok');
         }
-        if (!item) return no(asTag ? `${TO_MENU}，再刷客人手牌` : `没有找到「${raw}」：${TO_MENU}；技师输 #工号`, 'warn');
+        if (!it) return no(asTag ? `${TO_MENU}，再刷客人手牌` : `没有找到「${raw}」：${TO_MENU}；技师输 #工号`, 'warn');
         if (asTag) return takeTag(tag);
         return no(`没有找到「${raw}」：刷客人手牌或输 A8061 这样的牌号；技师输 #工号`);
       }
@@ -542,8 +549,8 @@ export function PoolDeskPage() {
       if (asTag) return no(POOL_SWIPE_TEXT.notBadge(tag));
       return no(`没有找到「${raw}」：第三步刷技师工牌或输工号（点钟），直接回车按轮钟派`);
     }
-    if (o?.guest && item) return dispatch(null);
-    if (item) return no(stepHint(o, item));
+    if (o?.guest && it) return dispatch(null);
+    if (it) return no(stepHint(o, it));
     if (sel?.busy) return finish(sel);
     no(`${TO_MENU}；选中在做的师傅回车是下钟`, 'warn');
   };
@@ -551,14 +558,18 @@ export function PoolDeskPage() {
   const back = () => {
     if (waiting && !pendHidden) return setPendHidden(true);
     if (text) return setText('');
+    // 全页按键每次渲染完才换上新的：刚认上手牌马上按 Esc，这里拿到的 order 可能还是没手牌的那一次，
+    // 一下退回项目面板（goMenu 读的是最新的，手牌又留着）。照 goMenu 读 orderRef（2026-12-15 verify 碰到）
+    const o = orderRef.current;
+    const it = o?.itemId ? (menu.find((i) => i.id === o.itemId) ?? null) : null;
     if (level === 'desk') {
-      if (order?.guest && item) {
-        setOrder({ ...order, guest: null, zoneOk: null });
-        return no(`退回到刷手牌：「${item.name}」还在，刷客人手牌或输牌号`, 'warn');
+      if (o?.guest && it) {
+        setOrder({ ...o, guest: null, zoneOk: null });
+        return no(`退回到刷手牌：「${it.name}」还在，刷客人手牌或输牌号`, 'warn');
       }
       return goMenu();
     }
-    if (order) {
+    if (o) {
       setOrder(null);
       return no('已取消这一单', 'warn');
     }
@@ -802,7 +813,7 @@ export function PoolDeskPage() {
     setLevel('desk');
     no(`选中了刚才那一位：${label(t)}`, 'ok');
     // 焦点回到输入框：接着按回车是对选中的这位（下钟），不是再点一次「刚刚」
-    inputRef.current?.focus();
+    autoFocusField(inputRef.current);
   };
   /** 选的项目（几档价的带上档）：步骤、页头「已选」用 */
   const itemText = item ? `${item.name}${order?.tier && needsTier(item, tierByGrade) ? `（${TECH_TIER_LABELS[order.tier]}）` : ''}` : null;
@@ -932,7 +943,7 @@ export function PoolDeskPage() {
                       title={item?.gender && item.gender !== x ? `「${item.name}」${genderText(item.gender)}` : undefined}
                       onClick={() => {
                         if (x !== side) goStop({ side: x, kind: null });
-                        inputRef.current?.focus();
+                        autoFocusField(inputRef.current);
                       }}
                       className={cn(
                         'tap relative h-8 rounded-full px-3.5 text-[14px] font-bold',
@@ -955,7 +966,7 @@ export function PoolDeskPage() {
                         aria-selected={q.kind === cur?.kind}
                         onClick={() => {
                           if (q.kind !== cur?.kind) goStop(q);
-                          inputRef.current?.focus();
+                          autoFocusField(inputRef.current);
                         }}
                         className={cn('tap relative h-9 rounded-full px-3.5 text-[14px] font-semibold', q.kind === cur?.kind ? 'bg-pine text-paper' : 'text-ink-2 hover:bg-paper-3')}
                         data-testid={`pool-tab-${q.kind}`}
@@ -986,7 +997,7 @@ export function PoolDeskPage() {
                 // 窄屏（商米 V3）收成一行，点开看全句；宽屏照常折行
                 <p
                   className={cn('shrink-0 border-b border-line px-4 py-1.5 text-[12.5px] text-ink-2', !ruleOpen && 'max-sm:truncate')}
-                  onClick={() => (setRuleOpen((x) => !x), inputRef.current?.focus())}
+                  onClick={() => (setRuleOpen((x) => !x), autoFocusField(inputRef.current))}
                   title={ruleOpen ? undefined : '点开看全句'}
                   data-testid="pool-rule"
                 >
@@ -1014,7 +1025,7 @@ export function PoolDeskPage() {
                     nextId={shownNext?.id ?? null}
                     sessionOf={sessionOf}
                     now={now}
-                    onPick={(t) => (setSelId(t.id), inputRef.current?.focus())}
+                    onPick={(t) => (setSelId(t.id), autoFocusField(inputRef.current))}
                   />
                 )}
               </div>
@@ -1066,7 +1077,7 @@ export function PoolDeskPage() {
               </span>
               <input
                 ref={inputRef}
-                autoFocus
+                autoFocus={autoFocusOn()}
                 value={kit.ask ? kit.text : text}
                 onChange={(e) => {
                   if (kit.ask) return onAskInput(e.target.value);

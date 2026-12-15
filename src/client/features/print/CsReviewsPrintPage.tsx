@@ -53,11 +53,15 @@ export function CsReviewsPrintPage() {
                 {r.summary && <p className="break-words">总结：{r.summary}</p>}
                 <p className="break-words">
                   评查结论：{r.note || '—'} · 责任人：{r.ownerName || '—'}
-                  {r.headCc ? ` · 负责人抄送：${r.headCc.hasHead ? `${r.headCc.name}${r.headCc.readAt ? '（已读）' : '（未读）'}` : '没有负责人'}` : ''}
+                  {r.headCcs.length
+                    ? ` · 负责人抄送：${r.headCcs.map((c) => (c.hasHead ? `${c.deptName} ${c.name}${c.readAt ? '（已读）' : '（未读）'}` : `${c.deptName} 没有负责人`)).join('；')}`
+                    : r.headCc
+                      ? ` · 负责人抄送：${r.headCc.hasHead ? `${r.headCc.name}${r.headCc.readAt ? '（已读）' : '（未读）'}` : '没有负责人'}`
+                      : ''}
                 </p>
                 <p>
                   登记 {r.createdByName} {stamp(r.createdAt, session.timezone)} · 编号 #{r.id}
-                  {r.images.length ? ` · 附图 ${r.images.length} 张（在系统里看）` : ''}
+                  {r.images.length + r.reviewImages.length ? ` · 附图 ${r.images.length + r.reviewImages.length} 张（在系统里看）` : ''}
                 </p>
               </li>
             ))}

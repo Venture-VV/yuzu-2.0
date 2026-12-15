@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { test } from './steps';
 import { createStaff } from '../src/server/modules/staff';
-import { api, login, PASSWORD, setup, type TestContext } from './helpers';
+import { api, login, mapItems, PASSWORD, setup, type TestContext } from './helpers';
 
 let ctx: TestContext;
 let duty: string;
@@ -44,7 +44,10 @@ beforeAll(async () => {
   }
   const st = await api(ctx.app, ctx.owner, 'POST', '/api/admin/dining/stations', { name: '厨房' });
   const stationId = st.body.stations.find((s: { name: string }) => s.name === '厨房').id;
-  expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/items', { items: Object.values(item).map((id) => ({ id, stationId })) })).status).toBe(200);
+  await mapItems(
+    ctx,
+    Object.values(item).map((id) => ({ id, stationId })),
+  );
   expect((await rules({ enabled: true })).status).toBe(200);
   const t = await api(ctx.app, ctx.owner, 'POST', '/api/admin/dining/tables', { name: '1号桌', area: '大厅', seats: 4 });
   expect(t.status, JSON.stringify(t.body)).toBeLessThan(300);

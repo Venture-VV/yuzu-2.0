@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { test } from './steps';
 import { diningGuest, diningGuestOf } from '../src/server/modules/dining';
 import { createStaff } from '../src/server/modules/staff';
-import { api, login, PASSWORD, setup, type TestContext } from './helpers';
+import { api, login, mapItems, PASSWORD, setup, type TestContext } from './helpers';
 
 let ctx: TestContext;
 let boss: string;
@@ -76,7 +76,7 @@ describe('餐饮功能关闭（默认）', () => {
 });
 
 describe('后台「餐饮」', () => {
-  it('档口与菜品的档口由能管理价目的岗位维护；规则只有店主能改；规则总表有餐饮一组', async () => {
+  it('档口由能管理价目的岗位维护、旧的「菜品挂档口」接口已删；规则只有店主能改；规则总表有餐饮一组', async () => {
     expect((await api(ctx.app, ctx.clerk, 'POST', '/api/admin/dining/stations', { name: '热菜' })).status).toBe(403);
     for (const name of ['热菜', '凉菜', '水吧']) {
       const r = await api(ctx.app, boss, 'POST', '/api/admin/dining/stations', { name });
@@ -84,20 +84,25 @@ describe('后台「餐饮」', () => {
       station[name] = r.body.stations.find((s: { name: string }) => s.name === name).id;
     }
     expect((await api(ctx.app, boss, 'POST', '/api/admin/dining/stations', { name: ' 热菜 ' })).body.error.code).toBe('STATION_NAME_TAKEN');
-    const mapped = await api(ctx.app, boss, 'PUT', '/api/admin/dining/items', {
-      items: [
-        { id: item['宫保鸡丁'], stationId: station['热菜'] },
-        { id: item['拍黄瓜'], stationId: station['凉菜'] },
-        { id: item['柠檬茶'], stationId: station['水吧'] },
-      ],
-    });
+    await mapItems(ctx, [
+      { id: item['宫保鸡丁']!, stationId: station['热菜'] },
+      { id: item['拍黄瓜']!, stationId: station['凉菜'] },
+      { id: item['柠檬茶']!, stationId: station['水吧'] },
+    ]);
+    const mapped = await api(ctx.app, ctx.owner, 'GET', '/api/admin/dining');
     expect(mapped.status).toBe(200);
     expect(mapped.body.stations.find((s: { name: string }) => s.name === '热菜').itemCount).toBe(1);
-    // 需要技师的项目不进厨房：不能挂到档口
+    // 需要技师的项目不进厨房；旧的「菜品挂档口」接口（连同这条校验）已删，再调返回 404
     const foot = (await api(ctx.app, ctx.owner, 'POST', '/api/items', { name: '足疗', category: '按摩', price: 12800 })).body.items.find((i: { name: string }) => i.name === '足疗').id;
     expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/technicians/items', { items: [{ id: foot, required: true }] })).status).toBe(200);
-    const tech = await api(ctx.app, boss, 'PUT', '/api/admin/dining/items', { items: [{ id: foot, stationId: station['热菜'] }] });
-    expect(tech.body.error.code).toBe('ITEM_NEEDS_TECHNICIAN');
+    expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/items', { items: [{ id: foot, stationId: station['热菜'] }] })).status).toBe(404);
+    // 挂档口只剩菜品管理一条路：需要技师的项目就算（旧数据里）挂着档口也不是菜，菜品表不列、不能上下架（代替旧接口的 ITEM_NEEDS_TECHNICIAN）
+    await mapItems(ctx, [{ id: foot, stationId: station['热菜'] }]);
+    const board = (await api(ctx.app, ctx.owner, 'GET', '/api/dining/dishes')).body as { dishes: { id: number }[] };
+    expect(board.dishes.some((d) => d.id === item['宫保鸡丁'])).toBe(true);
+    expect(board.dishes.some((d) => d.id === foot)).toBe(false);
+    expect((await api(ctx.app, ctx.owner, 'POST', `/api/dining/dishes/${foot}/active`, { clientKey: randomUUID(), active: false, rev: '1' })).status).toBe(404);
+    await mapItems(ctx, [{ id: foot, stationId: null }]);
     expect(mapped.body.items.find((i: { name: string }) => i.name === '宫保鸡丁')).toMatchObject({ stationId: station['热菜'], technicianRequired: false });
     expect((await rules({ enabled: true }, boss)).status).toBe(403);
     expect((await rules({ enabled: true, firstCupFree: false })).status).toBe(200);
@@ -162,8 +167,8 @@ test('点单与厨房出品', async ({ step }) => {
     const v = await enter();
     await order(v.id, [{ itemId: item['宫保鸡丁']!, quantity: 1 }], 4800);
     const [k] = await itemsOf(v.id);
-    expect((await api(ctx.app, ctx.clerk, 'POST', `/api/dining/items/${k!.id}/rush`)).status).toBe(200);
-    expect((await api(ctx.app, ctx.clerk, 'POST', `/api/dining/items/${k!.id}/rush`)).status).toBe(200);
+    expect((await api(ctx.app, ctx.clerk, 'POST', `/api/dining/items/${k!.id}/rush`, { clientKey: randomUUID() })).status).toBe(200);
+    expect((await api(ctx.app, ctx.clerk, 'POST', `/api/dining/items/${k!.id}/rush`, { clientKey: randomUUID() })).status).toBe(200);
     expect((await itemsOf(v.id))[0]!.rushCount).toBe(2);
     expect((await act(k!.id, 'start')).status).toBe(200);
     expect((await act(k!.id, 'undo')).status).toBe(200);
@@ -171,7 +176,7 @@ test('点单与厨房出品', async ({ step }) => {
     expect((await act(k!.id, 'start')).status).toBe(200);
     expect((await act(k!.id, 'start')).body.error.code).toBe('DISH_CHANGED');
     expect((await act(k!.id, 'done')).status).toBe(200);
-    expect((await api(ctx.app, ctx.clerk, 'POST', `/api/dining/items/${k!.id}/rush`)).body.error.code).toBe('DISH_CHANGED');
+    expect((await api(ctx.app, ctx.clerk, 'POST', `/api/dining/items/${k!.id}/rush`, { clientKey: randomUUID() })).body.error.code).toBe('DISH_CHANGED');
     expect((await act(k!.id, 'serve')).status).toBe(200);
     expect((await itemsOf(v.id))[0]!.status).toBe('served');
     // 后勤（厨房）不能点单；客户经理看不到厨房、不能点单

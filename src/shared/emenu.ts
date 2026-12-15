@@ -38,6 +38,11 @@ export interface EmenuRules {
    */
   requirePin: boolean;
   /**
+   * 平板开台（电子菜单第 E3 批，docs/EMENU_MENUS.md 第 7 节）：true 服务员解锁、每餐选菜单、在选桌页点桌交给客人，下单后回选桌页；
+   * false（默认，换之前）照旧从起始页让客人填手牌、桌号、人数。第 E4 批删旧的时一起去掉这个开关
+   */
+  tableDesk: boolean;
+  /**
    * 平板上的字与按钮（8.0.15，EM3）：large 放大（默认，字、加号、顶栏、抽屉、弹窗都大一档，位置重新排过）；
    * design 设计稿原样（设计师量的像素，字小）。
    */
@@ -80,7 +85,7 @@ export const DEFAULT_EMENU_PERIODS: readonly EmenuPeriod[] = [
  * 平板点餐的经营项（菜单配置第 1 批，店主 2026-12-10 MC23，docs/MENU_CONFIG.md 第 4.1 节）：在后台「餐饮 → 餐饮设置」里改，要「餐饮设置」权限；
  * 电子菜单里只留设计师用的（起始页、版面、中英、动效、字号、时段……）。只有「电子菜单」权限的人改到这几项服务端拒绝
  */
-export const EMENU_OPS_RULES = ['enabled', 'requirePin', 'avoidOptions', 'serveOptions'] as const satisfies readonly (keyof EmenuRules)[];
+export const EMENU_OPS_RULES = ['enabled', 'requirePin', 'tableDesk', 'avoidOptions', 'serveOptions'] as const satisfies readonly (keyof EmenuRules)[];
 export type EmenuOpsRules = Pick<EmenuRules, (typeof EMENU_OPS_RULES)[number]>;
 
 /** 后台「餐饮设置 → 平板点餐」读的那一份（不带菜单、版面） */
@@ -109,6 +114,7 @@ export const DEFAULT_EMENU_RULES: EmenuRules = {
   optionsEn: {},
   motion: true,
   requirePin: false,
+  tableDesk: false,
   textSize: 'large',
   periods: DEFAULT_EMENU_PERIODS.map((p) => ({ ...p })),
 };
@@ -559,6 +565,8 @@ export interface EmenuMenu {
   /** 平板点餐与餐饮功能都开着 */
   enabled: boolean;
   rules: Pick<EmenuRules, 'footerText' | 'avoidOptions' | 'serveOptions' | 'idleMinutes' | 'offHours' | 'langSwitch' | 'optionsEn' | 'motion' | 'requirePin' | 'textSize' | 'periods'> & {
+    /** 平板开台（第 E3 批）；旧服务端不带当关着 */
+    tableDesk?: boolean;
     coverUrl: string | null;
     /** 版权行的英文（8.4.x，EE5；8.4.x 以前存在平板上的菜单没有这一项，当空：按中文那一行去掉汉字） */
     footerTextEn?: string;
@@ -578,6 +586,8 @@ export interface EmenuMenu {
   later: { name: string; nameEn: string; periods: EmenuPeriodKey[]; window: EmenuWindow | null; dishes: EmenuLaterDish[] }[];
   /** 启用的桌台（空 = 店里没建桌台，桌号照输入的记） */
   tables: { name: string; area: string }[];
+  /** 第 E3 批（MU10）：平板上的「这一餐」（餐饮设置的餐段，两段之间算下一段）；一段都没有为 null。旧服务端不带 */
+  meal?: 'breakfast' | 'lunch' | 'dinner' | 'supper' | null;
   /** UI 工作台（8.1.1）：这家店现在用哪一版版面（没发布过为空，用内置的默认版面）；inherited = 用的是本店的 */
   studio?: { id: number; version: number; inherited: boolean } | null;
 }
@@ -706,6 +716,9 @@ export interface EmenuOrderBody {
   queuedAt?: string;
   /** 只填桌号、当场发的单：核对桌号时门店系统答的 checkedAt；这之后清过台、换过台的拒绝（TABLE_TURNED_OVER，#332） */
   seenAt?: string;
+  /** 第 E3 批（MU10）：服务员这一餐选的菜单、这张桌交给客人的那一刻；旧平板不带 */
+  menuId?: number;
+  menuSince?: string;
 }
 
 export interface EmenuOrderResult {
@@ -785,6 +798,8 @@ export interface EmenuPageAdmin {
 
 export interface EmenuCategoryAdmin {
   id: number;
+  /** 属于哪一份菜单（电子菜单第 E2 批，迁移 897）；升级前的服务端没有这一项 */
+  menuId?: number;
   name: string;
   nameEn: string;
   /** 在哪几段供应（8.1.5；空的是全天） */
@@ -818,6 +833,8 @@ export interface EmenuAdmin {
   dishStates?: import('./studio').StudioDoc['dishStates'] | null;
   /** 单独改过的页（8.4.x 元素自由编辑）：现在发布的版面里的 */
   pages?: import('./studio').StudioDoc['pages'] | null;
+  /** 新增的版式（2026-12-15）：用它的页照它画 */
+  layouts?: import('./studio').StudioDoc['layouts'] | null;
 }
 
 /** 图片地址（要登录、要能打开平板点餐或维护电子菜单） */

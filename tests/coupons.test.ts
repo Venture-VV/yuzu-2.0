@@ -14,7 +14,7 @@ import { issueBirthdayCoupons } from '../src/server/modules/coupons';
 import { buildDailyRecon } from '../src/server/ops/recon';
 import { createStaff } from '../src/server/modules/staff';
 import { couponLedger } from '../src/server/modules/coupon-ledger';
-import { api, createMember, login, PASSWORD, rechargeBody, setup, type TestContext } from './helpers';
+import { api, createMember, login, mapItems, PASSWORD, rechargeBody, setup, type TestContext } from './helpers';
 
 let ctx: TestContext;
 let am: string;
@@ -429,7 +429,7 @@ test('结账用券', async ({ step }) => {
     const stationId = st.body.stations.find((s: { name: string }) => s.name === '券热菜').id;
     const dish = await api(ctx.app, ctx.owner, 'POST', '/api/items', { name: '券炒饭', category: '券餐饮', price: 2800 });
     const dishId = dish.body.items.find((i: { name: string }) => i.name === '券炒饭').id;
-    expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/items', { items: [{ id: dishId, stationId }] })).status).toBe(200);
+    await mapItems(ctx, [{ id: dishId, stationId }]);
     const table = await api(ctx.app, ctx.owner, 'POST', '/api/admin/dining/tables', { name: '券1' });
     const tableId = table.body.tables.find((t: { name: string }) => t.name === '券1').id;
     const open = await api(ctx.app, ctx.clerk, 'POST', '/api/dining/tables/open', { clientKey: randomUUID(), tableId, guests: 2 });

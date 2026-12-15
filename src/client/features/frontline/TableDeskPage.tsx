@@ -34,6 +34,7 @@ import type { LineVoidGrantRequest } from '@shared/grants';
 import { formatYuan } from '@shared/money';
 import type { MemberSummary } from '@shared/types';
 import { api, errorMessage } from '../../lib/api';
+import { sendRush } from './rushOps';
 import { useLivePoll } from '../../lib/livePoll';
 import { memberByCode } from '../../lib/queries';
 import { useCan, useSession } from '../../lib/session';
@@ -86,6 +87,7 @@ import {
   type TileState,
 } from './tableDeskModel';
 import { DetailBox, Legend, RecentBox, RulesBox, Soon, TableTile, WatchBox, ZoneHead, type DetailLine, type Recent, type WatchItem } from './tableDeskSide';
+import { autoFocusField, autoFocusOn } from '../../lib/keysMode';
 
 /** 底部一排键（照 demo 的键位） */
 const KEYS = [
@@ -637,7 +639,7 @@ export function TableDeskPage() {
     if (p.hold) return no(`${l.name} 在等叫，先按 F2 起菜`);
     // 厨房屏停用（SM22）：餐厅的菜出单就算出餐，出了单还没上的照样能催，档口打一张「催单」
     if (p.status === 'done' && !p.paper) return no(`${l.name} 已经出餐了，按 F4 划菜`);
-    const res = await run(() => api.post<{ slips: number | null }>(`/api/dining/items/${p.id}/rush`), `${l.name} 没催成`, sel!.id);
+    const res = await run(() => sendRush<{ slips: number | null }>(p.id, session.staff.id), `${l.name} 没催成`, sel!.id);
     if (!res) return;
     if (res.slips === 0) return say(`已催 ${l.name}，但「催单」没打出来`, `${x.tableName} · 档口没配打印机或原单还没打出来，请口头告诉后厨`, sel!.id, 'warn');
     say(`已催 ${l.name}（第 ${p.rushCount + 1} 次）`, `${x.tableName} · ${res.slips === null ? `厨房屏写「催 ${p.rushCount + 1}」` : '档口打一张「催单」'}`, sel!.id);
@@ -1246,7 +1248,7 @@ export function TableDeskPage() {
                         dirtyAlert={dirtyAlert}
                         onPick={() => {
                           choose(t.id);
-                          inputRef.current?.focus();
+                          autoFocusField(inputRef.current);
                           // 照 demo：点空桌直接开台（只能看的岗位、桌台点单下架、正在问别的时只选中）
                           if (!kit.ask && !t.session && t.state === 'available' && canOrder && !tablesOff) void openFlow(t);
                         }}
@@ -1277,7 +1279,7 @@ export function TableDeskPage() {
               cur={Math.min(lineCur, Math.max(0, lines.length - 1))}
               onLine={(i) => {
                 setLineCur(i);
-                inputRef.current?.focus();
+                autoFocusField(inputRef.current);
               }}
               acts={acts}
               note={<BillChips bills={bills} cur={s?.id ?? null} onPick={(b) => choose(host!.id, b.main ? null : { kind: 'shared', sessionId: b.id })} />}
@@ -1323,7 +1325,7 @@ export function TableDeskPage() {
             </span>
             <input
               ref={inputRef}
-              autoFocus
+              autoFocus={autoFocusOn()}
               value={kit.ask ? kit.text : text}
               onChange={(e) => {
                 if (kit.ask) return onAskInput(e.target.value);

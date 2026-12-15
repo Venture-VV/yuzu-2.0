@@ -366,7 +366,7 @@ COMBO_DISH.combo = [
   },
 ];
 
-/** 合成的菜品表：三处都有，菜名有长有短；有下架的、沽清的、两档规格的、档口停用的、按默认归的、被别的菜用着的 */
+/** 合成的菜品表：三处都有，菜名有长有短；有下架的、沽清的、档口停用的、按默认归的、被别的菜用着的；顶上列着升级时只留标准价的菜（SM11） */
 const DISH_BOARD: DishesBoard = {
   businessDate: NOW.slice(0, 10),
   stations: ['热菜', '吧台', '水吧', '果吧'].map((name, i) => ({ id: 996_000 + i, name, active: i !== 1 })),
@@ -381,13 +381,7 @@ const DISH_BOARD: DishesBoard = {
     stationId: d.stationId,
     stationName: d.stationName,
     stationActive: d.stationName !== '吧台',
-    prices:
-      i === 2
-        ? [
-            { tier: 'standard', price: d.price },
-            { tier: 'premium', price: d.price + 2_000 },
-          ]
-        : [{ tier: 'standard', price: d.price }],
+    prices: [{ tier: 'standard', price: d.price }],
     price: d.price,
     priceMode: 'fixed' as const,
     active: i !== 6,
@@ -407,6 +401,21 @@ const DISH_BOARD: DishesBoard = {
     rev: String(1_700_000_000_000_000 + i),
     updatedAt: NOW,
   })),
+  onePriceNotice: {
+    items: MENU_DISHES.slice(1, 4).map((d, k) => ({
+      id: d.id,
+      name: d.name,
+      keptTier: 'standard' as const,
+      keptPrice: d.price,
+      dropped:
+        k === 1
+          ? [
+              { tier: 'professional' as const, price: d.price + 1_000 },
+              { tier: 'premium' as const, price: d.price + 2_000 },
+            ]
+          : [{ tier: 'premium' as const, price: d.price + 2_000 }],
+    })),
+  },
 };
 /** 套餐里可换的那一样（8.1.17） */
 const TEA_PART = '招牌手打香水柠檬茶（大杯）';
@@ -952,6 +961,7 @@ const rcRoom = (spaceId: number, code: string, categoryKey: string, kind: RoomCa
   department: 'kangmei',
   orders: null,
   orderOutlets: ['water', 'fruit'],
+  itemCategories: null,
   ...extra,
 });
 const RC_GUESTS = [rcGuest(990_801, 'A023', '欧阳慕容雪晴（长名字的会员）', '18', '技师小林'), rcGuest(990_802, 'B105', '王先生', '23', '技师阿秀')];
@@ -1234,34 +1244,52 @@ const PAGES: Record<PageKey, (page: Page) => Promise<void>> = {
     await page.goto('/admin/dining/dishes');
     await expect(page.getByTestId('dishes-list')).toBeVisible();
     await expect(page.getByTestId(`dish-row-${COMBO_DISH.name}`)).toContainText('套餐');
+    // SM11：升级时只留标准价的菜在顶上列一次，「知道了」在屏幕上
+    await expect(page.getByTestId('dishes-one-price')).toContainText(MENU_DISHES[2]!.name);
     await expectFits(page);
-    await expectOnScreen(page, ['dishes-search', 'dishes-new', 'dishes-sheet', 'dishes-export', 'dishes-history', `dish-edit-${SPICY.name}`, `dish-price-${SPICY.name}`, `dish-toggle-${SPICY.name}`]);
-    await expectOnScreen(page, [`dish-state-${COMBO_DISH.name}`, `dish-limit-${COMBO_DISH.name}`, `dish-price-text-${COMBO_DISH.name}`, `dish-toggle-${COMBO_DISH.name}`]);
+    await expectOnScreen(page, [
+      'dishes-one-price-ack',
+      'dishes-search',
+      'dishes-new',
+      'dishes-sheet',
+      'dishes-export',
+      'dishes-history',
+      `dish-edit-${SPICY.name}`,
+      `dish-price-${SPICY.name}`,
+      `dish-toggle-${SPICY.name}`,
+    ]);
+    await expectOnScreen(page, [`dish-state-${COMBO_DISH.name}`, `dish-price-text-${COMBO_DISH.name}`, `dish-toggle-${COMBO_DISH.name}`]);
+    // 店主 2026-12-15：不限量不再写，限量、沽清了的才在状态下面写一行
+    await expect(page.getByTestId(`dish-limit-${COMBO_DISH.name}`)).toHaveCount(0);
+    await expectOnScreen(page, [`dish-limit-${SPICY.name}`]);
     await page.getByTestId(`dish-edit-${SPICY.name}`).click();
     await expect(page.getByTestId('dish-editor')).toBeVisible();
     await expect(page.getByTestId('dish-methods')).toContainText('免香菜');
     await expectFits(page);
-    await expectOnScreen(page, ['dish-save', 'dish-name', 'dish-slot', 'dish-station', 'dish-method-add', 'dish-addon-search']);
+    await expectOnScreen(page, ['dish-save', 'dish-name', 'dish-station', 'dish-group', 'dish-method-add', 'dish-addon-search']);
     await page.keyboard.press('Escape');
     await expect(page.getByTestId('dish-editor')).toHaveCount(0);
     await page.getByTestId(`dish-price-${SPICY.name}`).click();
     await expect(page.getByTestId('dish-price-dialog')).toBeVisible();
     await expect(page.getByTestId('dish-price-history')).toContainText('食材涨价');
     await expectFits(page);
-    await expectOnScreen(page, ['dish-price-save', 'dish-price-new-standard', 'dish-price-new-premium', 'dish-price-reason']);
+    await expectOnScreen(page, ['dish-price-save', 'dish-price-new', 'dish-price-reason']);
     await page.keyboard.press('Escape');
     await expect(page.getByTestId('dish-price-dialog')).toHaveCount(0);
-    // 8.1.17：套餐的一样标「可换」、能换成的菜与差价；排序弹窗；勾了几道出来的批量上下架
+    // 8.1.17：套餐的一样标「可换」、能换成的菜与差价；勾了几道出来的批量上下架（排序弹窗第 3 批 3a 删掉）
     await page.getByTestId(`dish-edit-${COMBO_DISH.name}`).click();
     await expect(page.getByTestId(`dish-combo-swaps-${TEA_PART}`)).toBeVisible();
     await expectFits(page);
     await expectOnScreen(page, [`dish-combo-swappable-${TEA_PART}`, `dish-combo-swap-diff-${TEA_PART}-杨枝甘露`]);
     await page.keyboard.press('Escape');
-    await page.getByTestId('dishes-sort').click();
-    await expect(page.getByTestId('dish-sort')).toBeVisible();
+    // 店主 2026-12-15：水吧的饮品打开水吧饮品弹窗——温度、糖度两栏，没有加料、套餐
+    await page.getByTestId('dish-edit-杨枝甘露').click();
+    await expect(page.getByTestId('water-drink-editor')).toBeVisible();
+    await expect(page.getByTestId('dish-addon-search')).toHaveCount(0);
     await expectFits(page);
-    await expectOnScreen(page, ['dish-sort-slot', 'dish-sort-save']);
+    await expectOnScreen(page, ['dish-save', 'dish-name', 'water-temp-input', 'water-sugar-input']);
     await page.keyboard.press('Escape');
+    await expect(page.getByTestId('water-drink-editor')).toHaveCount(0);
     // 12-11 起点顶栏「多选」才出勾选框（CY5）
     await page.getByTestId('dishes-multi').click();
     await page.getByTestId(`dish-select-${SPICY.name}`).check();

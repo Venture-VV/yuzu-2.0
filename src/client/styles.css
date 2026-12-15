@@ -7,6 +7,8 @@
    768 高的平板横屏也用这一档（原来 760 以下才用，技师、餐饮、客房都开时最后一个入口会压到实例标识）。
    店主 2026-12-14「房态」拆成康美养生、项目安排、休闲娱乐三组，一共九组：收起的侧栏里字的行高收到 13、组的图标收到 16（StoreRail.tsx） */
 @custom-variant tiny (@media (max-height: 780px));
+/* iPad 不用快捷键（店主 2026-12-15，lib/keysMode.ts）：<html data-keys="none"> 时生效，键盘说明、快捷键那一排写 `nokeys:hidden` */
+@custom-variant nokeys (&:where([data-keys='none'] *));
 
 /*
  * 柚子设计语言 · 城市度假 × 山野自然 × 年轻当代
@@ -670,4 +672,9 @@ tbody tr,
   body {
     background: #fff;
   }
+}
+
+/* iPad 不用快捷键（店主 2026-12-15）：按钮、页签、链接里的键帽不显示，只留字；句子里提到的键照旧（那是说明，不是按钮） */
+[data-keys='none'] :is(button, a, [role='button'], [role='tab']) kbd {
+  display: none;
 }

@@ -3,6 +3,8 @@
 // 两档联动开没开，以及画布上量到的框。从 StudioPage 里拆出来（那个文件已经很长）。
 // 2026-12-11（《品牌部电子菜单工作台需求汇总》第 1 条）：按住 Ctrl / ⌘（或 Shift）加选的可以是整块，也可以是别的菜里的元素
 // （extra 里写成「块/元素」，pickAlign.ts）；先选中的那一个（slot、part）是对齐的参考。
+// 2026-12-15（《工作台优化需求》第 4 条，docs/EMENU_STUDIO_1215.md 第 5 节）：variant 是在看哪一种新增的版式（layout 是它的基础版式）；
+// 页码里只列用这一种的页，一页换用别的一种时跟着过去。
 
 import { useCallback, useMemo, useRef, useState } from 'react';
 import type { EmenuLayout, EmenuMenu } from '@shared/emenu';
@@ -13,7 +15,9 @@ import {
   EMENU_HEADER_LAYOUT,
   findPartDef,
   pageKeyOf,
+  pageVariant,
   partMove,
+  setPageVariant,
   resolveSlot,
   slotSpot,
   syncedSpotEdit,
@@ -24,7 +28,7 @@ import {
   type StudioIssue,
 } from '@shared/studio';
 import { round1, type Box } from './model';
-import { headerPage, pagesWithLayout, templatePage } from './templateModel';
+import { headerPage, pagesOfVariant, templatePage } from './templateModel';
 
 export type TplLayout = EmenuLayout | typeof EMENU_HEADER_LAYOUT;
 type Change = (fn: (d: StudioDoc) => StudioDoc, coalesce?: string) => void;
@@ -71,8 +75,9 @@ export function moveSlotBy(d: StudioDoc, scope: EmenuScope, key: string, mode: '
   return editSlot(d, scope, key, (o) => syncedSpotEdit(def, o, mode, next, sync));
 }
 
-export function useTplEditor(menu: EmenuMenu | null, big: boolean, change: Change) {
+export function useTplEditor(menu: EmenuMenu | null, big: boolean, change: Change, doc: StudioDoc) {
   const [layout, setLayoutRaw] = useState<TplLayout>('cover');
+  const [variantRaw, setVariant] = useState<string | null>(null);
   const [slot, setSlot] = useState<string | null>(null);
   const [part, setPart] = useState<string | null>(null);
   const [extra, setExtra] = useState<string[]>([]);
@@ -87,11 +92,15 @@ export function useTplEditor(menu: EmenuMenu | null, big: boolean, change: Chang
   // 两档联动（需求五）：默认开
   const [sync, setSync] = useState(true);
   const isHead = layout === EMENU_HEADER_LAYOUT;
-  const pages = useMemo(() => (layout === EMENU_HEADER_LAYOUT ? [] : pagesWithLayout(menu, layout)), [menu, layout]);
-  const page = useMemo(() => (layout === EMENU_HEADER_LAYOUT ? headerPage(menu) : templatePage(menu, layout, pageNo)), [menu, layout, pageNo]);
+  // 新增的那一种删掉了（或撤销了「添加」）、基础版式对不上：回到基础版式
+  const variant = !isHead && variantRaw && doc.layouts?.[variantRaw]?.base === layout ? variantRaw : null;
+  const docPages = doc.pages;
+  const docLayouts = doc.layouts;
+  const pages = useMemo(() => (layout === EMENU_HEADER_LAYOUT ? [] : pagesOfVariant({ pages: docPages, layouts: docLayouts }, menu, layout, variant)), [menu, layout, variant, docPages, docLayouts]);
+  const page = useMemo(() => (layout === EMENU_HEADER_LAYOUT ? headerPage(menu) : templatePage(menu, layout, pageNo, pages)), [menu, layout, pageNo, pages]);
   const at = !isHead && page.real ? pages[pageNo] : undefined;
   const pageKey = at ? pageKeyOf(at.category.id, at.pageNo) : null;
-  const scope: EmenuScope = useMemo(() => ({ layout, page: whole ? null : pageKey }), [layout, whole, pageKey]);
+  const scope: EmenuScope = useMemo(() => ({ layout, page: whole ? null : pageKey, variant }), [layout, whole, pageKey, variant]);
   const mode = big ? 'big' : 'design';
 
   const slotRef = useRef(slot);
@@ -109,11 +118,34 @@ export function useTplEditor(menu: EmenuMenu | null, big: boolean, change: Chang
     setExtra([]);
   }, []);
   const setLayout = useCallback(
-    (l: TplLayout) => {
+    (l: TplLayout, v: string | null = null) => {
       setLayoutRaw(l);
+      setVariant(v);
       select(null);
     },
     [select],
+  );
+  const docRef = useRef(doc);
+  docRef.current = doc;
+  /**
+   * 这一页换用哪一种（v 为空：回到基础版式）：这一页单独改的去掉（照原来那一种改的），画布跟着这一页过去，
+   * 选中的块不变
+   */
+  const movePage = useCallback(
+    (v: string | null) => {
+      if (!pageKey || layout === EMENU_HEADER_LAYOUT) return;
+      const list = pagesOfVariant(docRef.current, menu, layout, v, { key: pageKey, variant: v });
+      change((d) => setPageVariant(d, pageKey, layout, v));
+      setVariant(v);
+      setPageNo(
+        Math.max(
+          0,
+          list.findIndex((p) => pageKeyOf(p.category.id, p.pageNo) === pageKey),
+        ),
+      );
+      setWhole(false);
+    },
+    [pageKey, layout, menu, change],
   );
 
   const latestParts = useRef(parts);
@@ -160,7 +192,12 @@ export function useTplEditor(menu: EmenuMenu | null, big: boolean, change: Chang
   const goTo = useCallback(
     (t: NonNullable<StudioIssue['target']>): 'design' | 'big' | undefined => {
       setLayoutRaw(t.layout as TplLayout);
-      const list = t.layout === EMENU_HEADER_LAYOUT ? [] : pagesWithLayout(menu, t.layout as EmenuLayout);
+      const d = docRef.current;
+      const head = t.layout === EMENU_HEADER_LAYOUT;
+      // 一页用的哪一种看那一页记着的；整种的看检查里指着的（新增的那一种）
+      const v = head ? null : t.page ? pageVariant(d, t.page, t.layout) : t.variant && d.layouts?.[t.variant]?.base === t.layout ? t.variant : null;
+      setVariant(v);
+      const list = head ? [] : pagesOfVariant(d, menu, t.layout as EmenuLayout, v);
       const i = t.page ? list.findIndex((p) => pageKeyOf(p.category.id, p.pageNo) === t.page) : -1;
       if (t.page && i >= 0) {
         setPageNo(i);
@@ -178,6 +215,8 @@ export function useTplEditor(menu: EmenuMenu | null, big: boolean, change: Chang
   return {
     layout,
     setLayout,
+    variant,
+    movePage,
     slot,
     part,
     setPart,

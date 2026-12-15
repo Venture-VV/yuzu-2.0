@@ -1,13 +1,15 @@
-// 8.2.4 餐饮（会议纪要「餐饮系统需求对接会」，docs/V8224_DINING.md）：分组默认档口与核对列表、临时项目进厨房、包房房型（低消 / 中消 / 只收房费）、
+// 8.2.4 餐饮（会议纪要「餐饮系统需求对接会」，docs/V8224_DINING.md）：分组默认档口（菜品 SKU 表第 3 批 3a 删掉，只剩升级时落到菜上）、临时项目进厨房、包房房型（低消 / 中消 / 只收房费）、
 // 服务费门店默认、返台补低消、公司承担。
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { test } from './steps';
+import { materializeGroupStations } from '../src/server/modules/dining-v8224';
+import { lockDishLedger } from '../src/server/modules/dishes';
 import { frontdeskChecks } from '../src/server/modules/frontdesk/checks';
 import { createStaff } from '../src/server/modules/staff';
 import { tableRuleOf, usesMidSpend } from '../src/shared/dining-v8224';
-import { api, login, PASSWORD, setup, type TestContext } from './helpers';
+import { api, login, mapItems, PASSWORD, patchDiningRules, setup, type TestContext } from './helpers';
 
 let ctx: TestContext;
 let boss: string;
@@ -70,22 +72,15 @@ beforeAll(async () => {
     const c = await api(ctx.app, ctx.owner, 'POST', '/api/items', { name, category, price });
     item[name] = c.body.items.find((i: { name: string }) => i.name === name).id;
   }
-  // 餐厅的小分类加上「点心」，三道菜都先挂在中厨
-  const rules = await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/rules', {
-    enabled: true,
-    tablesEnabled: true,
-    clearAfterCheckout: true,
-    outletGroups: { restaurant: ['餐饮', '酒水', '点心'], water: ['手作饮料', '糖水', '调酒'] },
-  });
+  // 餐厅的小分类加上「点心」（第 3 批起只由菜品表定，这里直接写进餐饮规则），三道菜都先挂在中厨
+  const rules = await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/rules', { enabled: true, tablesEnabled: true, clearAfterCheckout: true });
   expect(rules.status, JSON.stringify(rules.body)).toBe(200);
-  const set = await api(ctx.app, boss, 'PUT', '/api/admin/dining/items', {
-    items: [
-      { id: item['虾饺'], stationId: station['中厨'], slot: 'restaurant:点心' },
-      { id: item['虾饼'], stationId: station['中厨'], slot: 'restaurant:点心' },
-      { id: item['小炒肉'], stationId: station['中厨'], slot: 'restaurant:餐饮' },
-    ],
-  });
-  expect(set.status, JSON.stringify(set.body)).toBe(200);
+  await patchDiningRules(ctx, { outletGroups: { restaurant: ['餐饮', '酒水', '点心'], water: ['手作饮料', '糖水', '调酒'] } });
+  await mapItems(ctx, [
+    { id: item['虾饺']!, stationId: station['中厨'], slot: 'restaurant:点心' },
+    { id: item['虾饼']!, stationId: station['中厨'], slot: 'restaurant:点心' },
+    { id: item['小炒肉']!, stationId: station['中厨'], slot: 'restaurant:餐饮' },
+  ]);
   expect((await api(ctx.app, ctx.owner, 'POST', '/api/frontdesk/tags/batch', { prefix: 'D', from: 1, to: 40, width: 3, zone: 'male' })).status).toBe(200);
   for (const name of ['A1', '包A', '包B', '茶房']) {
     const t = await api(ctx.app, boss, 'POST', '/api/admin/dining/tables', { name, area: name === 'A1' ? '大厅' : '包间', seats: 8 });
@@ -96,27 +91,41 @@ beforeAll(async () => {
 afterAll(async () => ctx.close());
 
 test('菜单分组的默认档口（点心不再跑到中厨）', async ({ step }) => {
-  await step('分组设了默认档口：没单独设档口的菜按分组走，菜单、出品单都是分组的档口；核对列表列出不一致的菜', async () => {
-    expect((await api(ctx.app, ctx.clerk, 'PUT', '/api/admin/dining/group-stations', { groupStations: { 'restaurant:点心': station['茶点'] } })).status).toBe(403);
-    expect((await api(ctx.app, boss, 'PUT', '/api/admin/dining/group-stations', { groupStations: { 'restaurant:不存在': station['茶点'] } })).status).toBe(400);
-    const r = await api(ctx.app, boss, 'PUT', '/api/admin/dining/group-stations', { groupStations: { 'restaurant:点心': station['茶点'] } });
-    expect(r.status, JSON.stringify(r.body)).toBe(200);
-    expect(r.body.groupStations).toEqual({ 'restaurant:点心': station['茶点'] });
-    expect(r.body.mismatches.map((m: { name: string; pinned: boolean; groupStationName: string }) => [m.name, m.pinned, m.groupStationName])).toEqual([
-      ['虾饺', false, '茶点'],
-      ['虾饼', false, '茶点'],
-    ]);
+  // 菜品 SKU 表第 3 批 3a（SM8「小分类对应的是点餐页面的 tab，档口对应的是出单机」）：后台的分组默认档口与「单独设档口」删掉，
+  // 出单只看菜自己配的档口；升级时（应用启动）把还存着的分组默认档口落到菜上，换算前后出单一样
+  await step('升级换算：跟分组走的菜改成分组的档口，单独设了的、分组档口停用的不动；清掉餐饮规则里的分组默认档口，再换一次什么都不做', async () => {
+    expect((await api(ctx.app, boss, 'GET', '/api/admin/dining/group-stations')).status).toBe(404);
+    expect((await api(ctx.app, boss, 'PUT', '/api/admin/dining/group-stations', { groupStations: {} })).status).toBe(404);
+    expect((await api(ctx.app, boss, 'PUT', '/api/admin/dining/items/pinned', { items: [{ id: item['虾饼'], pinned: true }] })).status).toBe(404);
+    // 升级前的样子：点心分组默认到茶点，虾饼单独设了中厨；餐饮分组默认到停用的旧档口
+    expect((await api(ctx.app, boss, 'PUT', `/api/admin/dining/stations/${station['旧档口']}`, { name: '旧档口', active: false })).status).toBe(200);
+    await patchDiningRules(ctx, { groupStations: { 'restaurant:点心': station['茶点'], 'restaurant:餐饮': station['旧档口'] } });
+    await ctx.sql`UPDATE service_items SET station_pinned = (id = ${item['虾饼']!}) WHERE id IN ${ctx.sql([item['虾饺']!, item['虾饼']!, item['小炒肉']!])}`;
+    // 下单已经不看分组默认档口了：没换算之前照菜自己的档口
     const menu = (await api(ctx.app, ctx.clerk, 'GET', '/api/dining/menu')).body as { dishes: { id: number; stationName: string }[] };
-    expect(menu.dishes.find((d) => d.id === item['虾饺'])!.stationName).toBe('茶点');
-    expect(menu.dishes.find((d) => d.id === item['小炒肉'])!.stationName).toBe('中厨');
-    // 保存餐饮规则不动分组默认档口
-    expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/rules', { warnMinutes: 20 })).body.rules.groupStations).toEqual({ 'restaurant:点心': station['茶点'] });
+    expect(menu.dishes.find((d) => d.id === item['虾饺'])!.stationName).toBe('中厨');
 
-    // 虾饼确实在中厨做：单独设档口
-    const pin = await api(ctx.app, boss, 'PUT', '/api/admin/dining/items/pinned', { items: [{ id: item['虾饼'], pinned: true }] });
-    expect(pin.status, JSON.stringify(pin.body)).toBe(200);
-    expect(pin.body.mismatches.find((m: { name: string }) => m.name === '虾饼').pinned).toBe(true);
+    const done = await ctx.sql.begin(async (tx) => {
+      await lockDishLedger(tx);
+      return materializeGroupStations(tx);
+    });
+    expect(done).toEqual({ moved: 1, drafts: 0 });
+    const rows = await ctx.sql<{ id: number; stationId: number }[]>`SELECT id, station_id FROM service_items WHERE id IN ${ctx.sql([item['虾饺']!, item['虾饼']!, item['小炒肉']!])}`;
+    const at = (name: string) => Number(rows.find((x) => Number(x.id) === item[name])!.stationId);
+    expect([at('虾饺'), at('虾饼'), at('小炒肉')]).toEqual([station['茶点'], station['中厨'], station['中厨']]);
+    const [rules] = await ctx.sql<{ has: boolean }[]>`SELECT value ? 'groupStations' AS has FROM settings WHERE key = 'dining_rules'`;
+    expect(rules!.has).toBe(false);
+    const [audit] = await ctx.sql<{ detail: { summary: string; moved: number } }[]>`SELECT detail FROM audit_logs WHERE action = 'dish_group_stations_materialized' ORDER BY id DESC LIMIT 1`;
+    expect(audit!.detail.moved).toBe(1);
+    expect(audit!.detail.summary).toContain('虾饺 中厨→茶点');
+    expect(
+      await ctx.sql.begin(async (tx) => {
+        await lockDishLedger(tx);
+        return materializeGroupStations(tx);
+      }),
+    ).toBeNull();
 
+    // 换算以后照菜自己的档口出
     const v = await checkin();
     const o = await wristOrder(
       v,
@@ -131,20 +140,34 @@ test('菜单分组的默认档口（点心不再跑到中厨）', async ({ step 
     expect((await kitchenOf('虾饺'))[0]!.stationId).toBe(station['茶点']);
     expect((await kitchenOf('虾饼'))[0]!.stationId).toBe(station['中厨']);
     expect((await kitchenOf('小炒肉'))[0]!.stationId).toBe(station['中厨']);
-
-    // 小炒肉的分组（餐饮）没设默认档口：换档口不记成单独设
-    await api(ctx.app, boss, 'PUT', '/api/admin/dining/items', { items: [{ id: item['小炒肉'], stationId: station['旧档口'] }] });
-    const [row] = await ctx.sql<{ stationPinned: boolean }[]>`SELECT station_pinned FROM service_items WHERE id = ${item['小炒肉']!}`;
-    expect(row!.stationPinned).toBe(false);
-    await api(ctx.app, boss, 'PUT', '/api/admin/dining/items', { items: [{ id: item['小炒肉'], stationId: station['中厨'] }] });
-
-    // 分组的默认档口停用：照菜自己的档口出
-    const off = await api(ctx.app, boss, 'PUT', `/api/admin/dining/stations/${station['茶点']}`, { name: '茶点', active: false });
-    expect(off.status).toBe(200);
-    expect((await api(ctx.app, ctx.clerk, 'GET', '/api/dining/menu')).body.dishes.find((d: { id: number }) => d.id === item['虾饺']).stationName).toBe('中厨');
-    await api(ctx.app, boss, 'PUT', `/api/admin/dining/stations/${station['茶点']}`, { name: '茶点', active: true });
-    const [audit] = await ctx.sql<{ detail: { summary: string } }[]>`SELECT detail FROM audit_logs WHERE action = 'items_station_pinned' ORDER BY id DESC LIMIT 1`;
-    expect(audit!.detail.summary).toContain('虾饼 → 单独设档口');
+    // 保存餐饮规则不改小分类（只由菜品表定）
+    const saved = await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/rules', { warnMinutes: 20, outletGroups: { restaurant: ['餐饮'], water: ['糖水'] } });
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    expect(saved.body.rules.outletGroups.restaurant).toEqual(['餐饮', '酒水', '点心']);
+    expect(saved.body.rules.groupStations).toBeUndefined();
+    expect((await api(ctx.app, boss, 'PUT', `/api/admin/dining/stations/${station['旧档口']}`, { name: '旧档口', active: true })).status).toBe(200);
+  });
+  await step('出品口没存的老菜换档口：先存上换之前的出品口与分类，不跟着新档口的名字变到水吧（Codex 审查）', async () => {
+    const r = await api(ctx.app, boss, 'POST', '/api/admin/dining/stations', { name: '水吧台' });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    const bar = r.body.stations.find((s: { name: string }) => s.name === '水吧台').id as number;
+    // 升级前的样子：小炒肉没存出品口（价目分类「热菜」、挂在中厨，按默认归餐厅·餐饮），餐饮分组默认到水吧台
+    await ctx.sql`UPDATE service_items SET dining_outlet = NULL, dining_group = '', station_id = ${station['中厨']!}, station_pinned = false WHERE id = ${item['小炒肉']!}`;
+    await patchDiningRules(ctx, { groupStations: { 'restaurant:餐饮': bar } });
+    const done = await ctx.sql.begin(async (tx) => {
+      await lockDishLedger(tx);
+      return materializeGroupStations(tx);
+    });
+    expect(done?.moved).toBeGreaterThanOrEqual(1);
+    const [row] = await ctx.sql<{ stationId: number; diningOutlet: string | null; diningGroup: string }[]>`
+      SELECT station_id, dining_outlet, dining_group FROM service_items WHERE id = ${item['小炒肉']!}`;
+    expect([Number(row!.stationId), row!.diningOutlet, row!.diningGroup]).toEqual([bar, 'restaurant', '餐饮']);
+    // 存了出品口的菜只换档口
+    const [dumpling] = await ctx.sql<{ diningOutlet: string; diningGroup: string }[]>`SELECT dining_outlet, dining_group FROM service_items WHERE id = ${item['虾饺']!}`;
+    expect([dumpling!.diningOutlet, dumpling!.diningGroup]).toEqual(['restaurant', '点心']);
+    // 放回中厨，水吧台停用（后面的用例照原来的档口）
+    await ctx.sql`UPDATE service_items SET station_id = ${station['中厨']!} WHERE station_id = ${bar}`;
+    expect((await api(ctx.app, boss, 'PUT', `/api/admin/dining/stations/${bar}`, { name: '水吧台', active: false })).status).toBe(200);
   });
   await step('手工下的临时项目选了档口：记在餐饮、照常出厨房单；不选的照旧不进厨房；停用的档口拒绝', async () => {
     const v = await checkin();

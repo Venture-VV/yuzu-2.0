@@ -1,0 +1,108 @@
+<view class="page {{large ? 'large-text' : ''}}">
+  <nav-bar title="差评公示" />
+  <state-view wx:if="{{state !== 'ready'}}" state="{{state}}" title="{{closed ? '差评公示已关闭' : ''}}" message="{{error}}" bindretry="onRetry" />
+  <view wx:else class="gutter">
+    <view wx:if="{{pendingReplyCount > 0}}" class="notice warn urgent-bar" hover-class="pressed" hover-stay-time="120" bindtap="onJumpPending" aria-role="button">
+      <view class="urgent-title">你有 {{pendingReplyCount}} 条本部门差评待整改回复</view>
+      <view class="t-caption urgent-sub">点击立即筛出待回复差评，提交整改后自动更新消息状态</view>
+    </view>
+
+    <view wx:if="{{stats}}" class="card card-pad stats-card">
+      <view class="stats-row">
+        <view class="stat-cell">
+          <view class="t-caption">近 30 天</view>
+          <view class="t-title-s num">{{stats.monthCount}}</view>
+        </view>
+        <view class="stat-cell">
+          <view class="t-caption">未闭环</view>
+          <view class="t-title-s num">{{stats.open}}</view>
+        </view>
+        <view class="stat-cell">
+          <view class="t-caption">已超时</view>
+          <view class="t-title-s num {{stats.overdue ? 'tone-danger' : ''}}">{{stats.overdue}}</view>
+        </view>
+        <view class="stat-cell">
+          <view class="t-caption">待复核</view>
+          <view class="t-title-s num {{stats.replyToCheck ? 'tone-info' : ''}}">{{stats.replyToCheck}}</view>
+        </view>
+      </view>
+      <view class="t-caption stats-foot num">闭环率 {{stats.closeRate}}% · 实时同步{{updatedTime ? ' · ' + updatedTime : ''}}</view>
+    </view>
+
+    <view class="tabs">
+      <view class="tab-btn {{tab === 'list' ? 'on' : ''}}" data-tab="list" bindtap="onTab" aria-role="tab" aria-selected="{{tab === 'list'}}">公示列表</view>
+      <view class="tab-btn {{tab === 'activity' ? 'on' : ''}}" data-tab="activity" bindtap="onTab" aria-role="tab" aria-selected="{{tab === 'activity'}}">实时动态</view>
+    </view>
+
+    <view wx:if="{{tab === 'list'}}">
+      <view class="card card-pad podium-card">
+        <view class="podium-head">
+          <view class="section-title">改进关注榜 TOP 3</view>
+          <view class="chips">
+            <view wx:for="{{rankRanges}}" wx:key="key" class="mini-chip {{rankRange === item.key ? 'on' : ''}}" data-range="{{item.key}}" bindtap="onRankRange">{{item.label}}</view>
+          </view>
+        </view>
+        <view wx:if="{{!rankTop.length}}" class="t-caption muted podium-empty">所选时间内暂无差评记录</view>
+        <view wx:else class="podium-list">
+          <view wx:for="{{rankTop}}" wx:key="deptKey" class="podium-row" hover-class="row-pressed" hover-stay-time="120" data-key="{{item.deptKey}}" data-name="{{item.deptName}}" bindtap="onPickDept" aria-role="button">
+            <view class="rank-badge num">{{item.rank}}</view>
+            <view class="row-main">
+              <view class="row-title">{{item.deptName}}</view>
+            </view>
+            <view class="t-body strong num">{{item.n}} 条</view>
+            <image class="chevron" src="/assets/icons/chevron.png" />
+          </view>
+        </view>
+      </view>
+
+      <view class="filter-bar">
+        <view wx:if="{{hasMineDepts}}" class="chips">
+          <view class="chip {{scope === 'mine' && !deptFilter ? 'on' : ''}}" data-scope="mine" bindtap="onScope">我的部门</view>
+          <view class="chip {{scope === 'all' && !deptFilter ? 'on' : ''}}" data-scope="all" bindtap="onScope">全店</view>
+        </view>
+        <view class="chips">
+          <view class="chip {{statusFilter === 'all' ? 'on' : ''}}" data-status="all" bindtap="onStatus">全部</view>
+          <view class="chip {{statusFilter === 'pendingReply' ? 'on' : ''}}" data-status="pendingReply" bindtap="onStatus">待整改回复</view>
+          <view class="chip {{statusFilter === 'open' ? 'on' : ''}}" data-status="open" bindtap="onStatus">未闭环</view>
+          <view class="chip {{statusFilter === 'closed' ? 'on' : ''}}" data-status="closed" bindtap="onStatus">已闭环</view>
+        </view>
+        <view wx:if="{{deptFilter}}" class="dept-active">
+          <view class="t-caption">当前部门：{{deptFilterName || deptFilter}}</view>
+          <view class="link clear-dept" bindtap="onClearDept">查看全部</view>
+        </view>
+      </view>
+
+      <view wx:if="{{!items.length}}" class="empty-box t-body muted">当前筛选下暂无差评记录</view>
+      <view wx:else>
+        <view wx:for="{{items}}" wx:key="id" class="card card-pad item {{item.overdue ? 'overdue' : ''}}" hover-class="row-pressed" hover-stay-time="120" data-id="{{item.id}}" bindtap="onOpenReview" aria-role="button">
+          <view class="item-head">
+            <view class="item-depts strong">{{item.deptNames}}</view>
+            <view class="badge tone-{{item.msgTone}}">{{item.msgLabel}}</view>
+          </view>
+          <view class="t-body item-content">{{item.content}}</view>
+          <view class="item-meta t-caption num">
+            <text>{{item.occurredOn}} · {{item.statusText}}</text>
+            <text wx:if="{{item.ownerName}}"> · 责任人 {{item.ownerName}}</text>
+          </view>
+          <view wx:if="{{item.ccSummary}}" class="t-caption muted item-cc">{{item.ccSummary}}</view>
+        </view>
+        <button wx:if="{{nextCursor}}" class="btn secondary block more-btn" loading="{{loadingMore}}" disabled="{{loadingMore}}" bindtap="onLoadMore">加载更多</button>
+      </view>
+    </view>
+
+    <view wx:else>
+      <view wx:if="{{!activities.length}}" class="empty-box t-body muted">暂无实时动态</view>
+      <view wx:else class="card list">
+        <view wx:for="{{activities}}" wx:key="id" class="row" hover-class="row-pressed" hover-stay-time="120" data-id="{{item.reviewId}}" bindtap="onOpenReview" aria-role="button">
+          <view class="row-main">
+            <view class="row-title"><text class="strong">{{item.staffName}}</text> · {{item.kindText}}</view>
+            <view wx:if="{{item.summary}}" class="row-sub">{{item.summary}}</view>
+            <view wx:if="{{item.note}}" class="row-sub">{{item.note}}</view>
+            <view class="row-sub num">{{item.time}}</view>
+          </view>
+          <image wx:if="{{item.reviewId}}" class="chevron" src="/assets/icons/chevron.png" />
+        </view>
+      </view>
+    </view>
+  </view>
+</view>

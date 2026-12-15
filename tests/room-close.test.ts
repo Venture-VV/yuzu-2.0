@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, expect } from 'vitest';
 import { test } from './steps';
 import { createStaff } from '../src/server/modules/staff';
-import { api, login, PASSWORD, setup, type TestContext } from './helpers';
+import { api, login, mapItems, PASSWORD, setup, type TestContext } from './helpers';
 
 let ctx: TestContext;
 let boss: string;
@@ -67,13 +67,10 @@ beforeAll(async () => {
     const c = await api(ctx.app, ctx.owner, 'POST', '/api/items', { name, category: '热菜', price });
     item[name] = c.body.items.find((i: { name: string }) => i.name === name).id;
   }
-  const set = await api(ctx.app, boss, 'PUT', '/api/admin/dining/items', {
-    items: [
-      { id: item['小炒肉'], stationId, slot: 'restaurant:餐饮' },
-      { id: item['清蒸鱼'], stationId, slot: 'restaurant:餐饮' },
-    ],
-  });
-  expect(set.status, JSON.stringify(set.body)).toBe(200);
+  await mapItems(ctx, [
+    { id: item['小炒肉']!, stationId, slot: 'restaurant:餐饮' },
+    { id: item['清蒸鱼']!, stationId, slot: 'restaurant:餐饮' },
+  ]);
   // 低消 ¥500：结单时还没到，到收银台结账时补足（ZB14）
   const rt = await api(ctx.app, boss, 'POST', '/api/admin/dining/room-types', { name: '中房', chargeMode: 'min_spend', minSpend: 50000 });
   expect(rt.status, JSON.stringify(rt.body)).toBe(200);

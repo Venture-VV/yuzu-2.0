@@ -54,11 +54,13 @@ import type { Deps, OpContext } from '../../lib/context';
 import { conflict, forbidden, notFound, unprocessable } from '../../lib/errors';
 import { hashRequest } from '../../lib/idempotency';
 import { saveRuleSetting } from '../../lib/rule-settings';
+import { currentStoreId } from '../../lib/store-context';
 import { setTxTimeouts } from '../../lib/tx';
 import { parse } from '../../lib/validate';
 import { loadDiningRules } from '../dining';
 import { pricesColumn } from '../pricing';
 import { EMENU_CARD_COLUMNS, EMENU_CARD_JOIN, emenuTables, loadEmenuRules } from './core';
+import { defaultMenuId } from './menus';
 
 const changed = (what: string) => conflict('EMENU_CHANGED', `${what}刚刚被别人改过，请点「重新载入」看最新的再改`);
 
@@ -80,13 +82,25 @@ const rulesRev = (rules: EmenuRules) =>
   );
 
 async function loadCategories(db: Db): Promise<EmenuCategoryAdmin[]> {
-  const cats = await db<{ id: number; name: string; nameEn: string; periods: string[]; startMinute: number | null; endMinute: number | null; sortOrder: number; active: boolean; version: number }[]>`
-    SELECT id, name, name_en, periods, start_minute, end_minute, sort_order, active, version FROM emenu_categories ORDER BY active DESC, sort_order, id`;
-  const pages = await db<{ id: number; categoryId: number; layout: EmenuLayout; title: string; titleEn: string; crops: EmenuCrops | null }[]>`
-    SELECT id, category_id, layout, title, title_en, crops FROM emenu_pages ORDER BY category_id, sort_no`;
-  const slots = await db<{ pageId: number; slotNo: number; dishId: number }[]>`SELECT page_id, slot_no, dish_id FROM emenu_page_dishes ORDER BY page_id, slot_no`;
+  const cats = await db<
+    { id: number; menuId: number; name: string; nameEn: string; periods: string[]; startMinute: number | null; endMinute: number | null; sortOrder: number; active: boolean; version: number }[]
+  >`
+    SELECT c.id, c.menu_id, c.name, c.name_en, c.periods, c.start_minute, c.end_minute, c.sort_order, c.active, c.version
+    FROM emenu_categories c JOIN emenu_menus m ON m.id = c.menu_id AND m.store_id = ${currentStoreId()}
+    ORDER BY c.active DESC, c.sort_order, c.id`;
+  // 只这家店菜单里的分类（#603 安全审查 P1）
+  const catIds = cats.map((c) => Number(c.id));
+  const pages = catIds.length
+    ? await db<{ id: number; categoryId: number; layout: EmenuLayout; title: string; titleEn: string; crops: EmenuCrops | null }[]>`
+        SELECT id, category_id, layout, title, title_en, crops FROM emenu_pages WHERE category_id IN ${db(catIds)} ORDER BY category_id, sort_no`
+    : [];
+  const slots = pages.length
+    ? await db<{ pageId: number; slotNo: number; dishId: number }[]>`
+        SELECT page_id, slot_no, dish_id FROM emenu_page_dishes WHERE page_id IN ${db(pages.map((p) => Number(p.id)))} ORDER BY page_id, slot_no`
+    : [];
   return cats.map((c) => ({
     id: Number(c.id),
+    menuId: Number(c.menuId),
     name: c.name,
     nameEn: c.nameEn,
     periods: sortPeriods(c.periods),
@@ -171,9 +185,9 @@ async function loadItemOptions(db: Db): Promise<EmenuItemOption[]> {
 }
 
 /** 现在发布的版面里的卡片模板、菜的几种样子（8.1.2）与单独改过的页（8.4.x）：后台的版面预览照它画 */
-async function publishedCards(db: Db): Promise<Pick<EmenuAdmin, 'templates' | 'dishStates' | 'pages'>> {
+async function publishedCards(db: Db): Promise<Pick<EmenuAdmin, 'templates' | 'dishStates' | 'pages' | 'layouts'>> {
   const doc = (await readPublishedStudio(db, 'emenu'))?.doc;
-  return { templates: doc?.templates ?? null, dishStates: doc?.dishStates ?? null, pages: doc?.pages ?? null };
+  return { templates: doc?.templates ?? null, dishStates: doc?.dishStates ?? null, pages: doc?.pages ?? null, layouts: doc?.layouts ?? null };
 }
 
 export async function emenuAdmin(db: Db): Promise<EmenuAdmin> {
@@ -233,6 +247,7 @@ const RulesInput = z.object({
   optionsEn: z.record(z.string().max(EMENU_MAX_OPTION_LENGTH), z.string().trim().max(EMENU_MAX_OPTION_EN, `选项的英文最多 ${EMENU_MAX_OPTION_EN} 个字符`)),
   motion: z.boolean(),
   requirePin: z.boolean(),
+  tableDesk: z.boolean(),
   textSize: z.enum(['large', 'design'], '请选择平板上的字用哪一档'),
   // 早中晚三个时段（8.1.5，PP1）：按早、中、晚排，开始时间早 < 午 < 晚（首尾相接、盖满一天）
   periods: z
@@ -330,28 +345,38 @@ const CategoryFields = z.object({
   active: z.boolean().default(true),
 });
 const CategoryUpdate = CategoryFields.extend({ version: z.number('缺少版本号，请重新载入').int().positive() });
+/** 新建分类建在哪一份菜单里（电子菜单第 E2 批）：不带的（旧页面、旧脚本）落在排在最前的那一份 */
+const CategoryCreate = CategoryFields.extend({ menuId: z.number().int().positive().optional() });
 
-const nameTaken = (name: string) => conflict('CATEGORY_NAME_TAKEN', `已有分类「${name}」`);
+const nameTaken = (name: string) => conflict('CATEGORY_NAME_TAKEN', `这份菜单里已有分类「${name}」`);
 
 export async function createEmenuCategory(deps: Deps, raw: unknown, ctx: OpContext): Promise<EmenuAdmin> {
-  const c = parse(CategoryFields, raw);
+  const c = parse(CategoryCreate, raw);
   try {
     await deps.sql.begin(async (tx) => {
+      let menuId = c.menuId;
+      if (menuId === undefined) menuId = await defaultMenuId(tx, ctx.actor.id);
+      else {
+        const [m] = await tx<{ id: number }[]>`SELECT id FROM emenu_menus WHERE id = ${menuId} AND store_id = ${currentStoreId()}`;
+        if (!m) throw notFound('菜单不存在，请重新载入');
+      }
       const [row] = await tx<{ id: number }[]>`
-        INSERT INTO emenu_categories (name, name_en, periods, start_minute, end_minute, sort_order, active, created_by, updated_by)
-        VALUES (${c.name}, ${c.nameEn}, ${c.periods}::text[], ${c.window?.start ?? null}, ${c.window?.end ?? null}, ${c.sortOrder}, ${c.active}, ${ctx.actor.id}, ${ctx.actor.id})
+        INSERT INTO emenu_categories (menu_id, name, name_en, periods, start_minute, end_minute, sort_order, active, created_by, updated_by)
+        VALUES (${menuId}, ${c.name}, ${c.nameEn}, ${c.periods}::text[], ${c.window?.start ?? null}, ${c.window?.end ?? null}, ${c.sortOrder}, ${c.active}, ${ctx.actor.id}, ${ctx.actor.id})
         RETURNING id`;
       await writeAudit(tx, { staffId: ctx.actor.id, action: 'emenu_saved', targetType: 'emenu_category', targetId: row!.id, detail: { summary: `新建电子菜单分类「${c.name}」` }, ip: ctx.ip });
     });
   } catch (error) {
-    if (isUniqueViolation(error, 'emenu_categories_name_uq')) throw nameTaken(c.name);
+    if (isUniqueViolation(error, 'emenu_categories_menu_name_uq')) throw nameTaken(c.name);
     throw error;
   }
   return emenuAdmin(deps.sql);
 }
 
 async function lockCategory(tx: Tx, id: number, version: number) {
-  const [cur] = await tx<{ name: string; version: number }[]>`SELECT name, version FROM emenu_categories WHERE id = ${id} FOR UPDATE`;
+  // 分类跟着菜单走：只认这家店菜单里的（#603 安全审查 P1）
+  const [cur] = await tx<{ name: string; version: number }[]>`
+    SELECT c.name, c.version FROM emenu_categories c JOIN emenu_menus m ON m.id = c.menu_id AND m.store_id = ${currentStoreId()} WHERE c.id = ${id} FOR UPDATE OF c`;
   if (!cur) throw notFound('分类不存在');
   if (cur.version !== version) throw changed(`分类「${cur.name}」`);
   return cur;
@@ -377,7 +402,7 @@ export async function updateEmenuCategory(deps: Deps, id: number, raw: unknown, 
       });
     });
   } catch (error) {
-    if (isUniqueViolation(error, 'emenu_categories_name_uq')) throw nameTaken(c.name);
+    if (isUniqueViolation(error, 'emenu_categories_menu_name_uq')) throw nameTaken(c.name);
     throw error;
   }
   return emenuAdmin(deps.sql);
@@ -709,11 +734,13 @@ export async function generateEmenuDraft(deps: Deps, ctx: OpContext): Promise<Em
           await tx`INSERT INTO emenu_dish_specs (dish_id, item_id) VALUES (${d!.id}, ${item.id})`;
           dishIds.push(Number(d!.id));
         }
-        let [cat] = await tx<{ id: number }[]>`SELECT id FROM emenu_categories WHERE lower(btrim(name)) = lower(${name}) FOR UPDATE`;
+        // 电子菜单第 E2 批起分类属于一份菜单：旧接口排进排在最前的那一份
+        const menuId = await defaultMenuId(tx, ctx.actor.id);
+        let [cat] = await tx<{ id: number }[]>`SELECT id FROM emenu_categories WHERE menu_id = ${menuId} AND lower(btrim(name)) = lower(${name}) FOR UPDATE`;
         if (!cat) {
-          const [last] = await tx<{ n: number }[]>`SELECT coalesce(max(sort_order), 0)::int AS n FROM emenu_categories`;
+          const [last] = await tx<{ n: number }[]>`SELECT coalesce(max(sort_order), 0)::int AS n FROM emenu_categories WHERE menu_id = ${menuId}`;
           [cat] = await tx<{ id: number }[]>`
-          INSERT INTO emenu_categories (name, sort_order, periods, created_by, updated_by) VALUES (${name}, ${last!.n + 10}, ${`{${periodOf(name).join(',')}}`}::text[], ${ctx.actor.id}, ${ctx.actor.id}) RETURNING id`;
+          INSERT INTO emenu_categories (menu_id, name, sort_order, periods, created_by, updated_by) VALUES (${menuId}, ${name}, ${last!.n + 10}, ${`{${periodOf(name).join(',')}}`}::text[], ${ctx.actor.id}, ${ctx.actor.id}) RETURNING id`;
           categories += 1;
         }
         const [next] = await tx<{ n: number }[]>`SELECT coalesce(max(sort_no) + 1, 0)::int AS n FROM emenu_pages WHERE category_id = ${cat!.id}`;

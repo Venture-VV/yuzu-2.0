@@ -154,6 +154,9 @@ export const PERMISSION_COLUMN: Record<Permission, PermissionColumn> = {
   'technician.announce': 'entry',
   'technician.board': 'entry',
   'technician.roomTerminal': 'entry',
+  // 项目安排、看平面图（店主 2026-12-15，康美部）：开单与看房态，跟着业务录入走
+  'room.arrange': 'entry',
+  'room.map': 'entry',
   // 看技师电话（技师 12.02）：门店管理者看，随部门负责人
   'technician.phone': 'dept',
   // 技师提成绩效（12.13 第 3 条）：保健部负责人（高级管理员）与总经办，随部门负责人那一列
@@ -512,6 +515,9 @@ const BASE_DEFAULTS: Record<Exclude<BuiltinPositionKey, 'president'>, readonly P
     'frontdesk.correct',
     'coupon.issue',
     'costcard.kangmei',
+    // 店主 2026-12-15：康美部用「项目安排」一次出单、看平面图（迁移 979）；康美养生房态页照旧只看房态与手牌号（FT-13）
+    'room.arrange',
+    'room.map',
   ],
   'kangmei.staff': [
     ...BASE_OWN,
@@ -525,6 +531,8 @@ const BASE_DEFAULTS: Record<Exclude<BuiltinPositionKey, 'president'>, readonly P
     'dining.voidFruit',
     'benefit.use',
     'costcard.kangmei',
+    'room.arrange',
+    'room.map',
   ],
   'kitchen.lead': [...BASE_OWN, ...LEAD_COMMON, ...DEPT_STOCK, 'dining.kitchen', 'inventory.read', 'inventory.cost', 'request.stock', 'canteen.menu', 'canteen.checkin', 'costcard.dining'],
   'kitchen.staff': [...BASE_OWN, 'dining.kitchen', 'deptStock.operate', 'canteen.menu', 'canteen.checkin', 'costcard.dining'],
@@ -687,8 +695,10 @@ const BASE_DEFAULTS: Record<Exclude<BuiltinPositionKey, 'president'>, readonly P
     'coupon.void',
     'gift.issue',
     'member.phone',
+    // 差评公示管理（迁移 968，WCP 应用工作台权限收敛：默认店主、店总、总经办、大客户部负责人与员工）
+    'csReview.manage',
   ],
-  'vip.staff': [...BASE_OWN, 'customer.read', 'customer.operate', 'concierge.read', 'concierge.operate', 'member.read', 'member.write', 'benefit.use', 'coupon.issue', 'gift.issue'],
+  'vip.staff': [...BASE_OWN, 'customer.read', 'customer.operate', 'concierge.read', 'concierge.operate', 'member.read', 'member.write', 'benefit.use', 'coupon.issue', 'gift.issue', 'csReview.manage'],
   // 保安部（8.2.41，店主 2026-11-30「安保部目前的权限就是巡场功能」）：巡场在汤崎 WCP 里扫码，按岗位就能巡（patrol/core.ts 的 patrolAccess），
   // 后台什么都不开；负责人另外看得到巡场记录
   'security.lead': ['patrol.read'],
@@ -696,9 +706,9 @@ const BASE_DEFAULTS: Record<Exclude<BuiltinPositionKey, 'president'>, readonly P
   // 技术支持部（8.2.41，店主 2026-11-30「员工在平台的权限等同于超级管理员」）：全部权限，按 ALL_PERMISSION_POSITIONS 算，这里不用
   'tech.lead': [],
   'tech.staff': [],
-  // 客服部（店主 2026-12-09 KF1、KF7）：负责人、员工都做差评评查；负责人另有自建部门负责人那几样（审批、本部门员工的账号、排班考勤、带教签核，不含当日流水）
-  'cs.lead': [...BASE_OWN, 'approval.act', 'staff.dept', 'hr.attendanceDept', 'academy.coach', 'csReview.manage'],
-  'cs.staff': [...BASE_OWN, 'csReview.manage'],
+  // 客服部（KF1；迁移 968 起差评公示管理权限默认收敛至大客户部与总经办，客服部如需管理可在后台岗位权限中按需开启）
+  'cs.lead': [...BASE_OWN, 'approval.act', 'staff.dept', 'hr.attendanceDept', 'academy.coach'],
+  'cs.staff': [...BASE_OWN],
 };
 
 /**
@@ -763,8 +773,8 @@ const LEAD_COLUMNS: Record<LinedDepartment, PermissionColumn[]> = {
   // 保安部负责人：只看巡场记录（算「本部门台账」）
   security: ['dept'],
   tech: PERMISSION_COLUMNS.map((c) => c.key),
-  // 客服部负责人：差评评查（业务录入）、审批、本部门员工账号与排班考勤
-  cs: ['own', 'dept', 'entry', 'approve', 'account'],
+  // 客服部负责人：审批、本部门员工账号、排班考勤与带教签核（不含当日流水）
+  cs: ['own', 'dept', 'approve', 'account'],
 };
 const STAFF_COLUMNS: Partial<Record<LinedDepartment, PermissionColumn[]>> = {
   finance: ['own', 'dept', 'entry'],

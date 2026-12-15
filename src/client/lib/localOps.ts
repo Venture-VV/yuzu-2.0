@@ -124,6 +124,8 @@ export function createLocalOps(store: string, options: LocalOpsOptions = {}) {
   return {
     /** 本机没确认的记录（全部；按经办人分的在调用方筛） */
     useOps: (): LocalOp[] => useSyncExternalStore(subscribe, readShown, () => shown),
+    /** 同上，不在组件里用（发请求以前查这一样有没有没确认的那一次） */
+    list: (): LocalOp[] => readShown(),
     /**
      * 发一次（新的或原样重提）：成功、第一次就被服务端明确拒绝、重提被能断定结果的回答拒绝，才删本机记录；没收到结果的留着。
      * 这个编号还没确认、内容却变了（对话框里改了再点保存）：不发——服务端会按「同一编号内容不同」拒绝，本机记录跟着被删，

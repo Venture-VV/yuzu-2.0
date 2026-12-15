@@ -3,7 +3,7 @@
 // 8.1.2（GZ13）：每一块在哪抽到 @shared/studio 的 EMENU_TEMPLATES（卡片模板），叠上工作台里设计师改过的（templates.tsx），
 // 没改过时数与以前一模一样。
 
-import { createContext, useContext, type CSSProperties, type ReactNode } from 'react';
+import { createContext, useContext, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { dishBlock, emenuHasZh, type EmenuBlock, type EmenuDishView, type EmenuPageView, type EmenuSpecView } from '@shared/emenu';
 import { blockLabel, dishAttrs, dishDescription, dishNames, dishTagline, dishUnit, EnName, namePair, useLang, useM } from './i18n';
 import { COVER_RING_PATH, COVER_RING_VIEWBOX } from './coverRing';
@@ -413,7 +413,7 @@ export function DishText({
                     WebkitBoxOrient: 'vertical',
                     overflow: 'hidden',
                   }
-                : { fontSize: 16, lineHeight: '16px', minWidth: 0, flex: 'none', cursor: clickable ? 'pointer' : undefined, maxWidth: nameWidth }
+                : { ...TWO_LINES, fontSize: 16, lineHeight: '16px', minWidth: 0, flex: 'none', cursor: clickable ? 'pointer' : undefined, maxWidth: nameWidth }
             }
             data-testid={`emenu-name-${dish.id}`}
           >
@@ -852,6 +852,25 @@ function TrioMixed({ page, ctx }: { page: EmenuPageView; ctx: PageCtx }) {
 /** 文字陈列的一行里，菜名连同后面的加号最多排到哪（价格从 196.2 开始，留 8 的空） */
 const TEXT_ROW_NAME_W = 188;
 
+/** 菜名最多两行，第二行放不下的末尾显示「…」（MU16、MU17；点开详情看全名） */
+const TWO_LINES: CSSProperties = { display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' };
+
+/** 这一行的菜名实际折成了两行没有（量排出来的高度，不靠估字数） */
+function useNameLines(row: RefObject<HTMLDivElement | null>, text: string): boolean {
+  const [two, setTwo] = useState(false);
+  useLayoutEffect(() => {
+    const el = row.current?.querySelector<HTMLElement>('[data-testid^="emenu-name-"]');
+    if (!el) return;
+    const check = () => setTwo(el.offsetHeight > 24);
+    check();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(check);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [row, text]);
+  return two;
+}
+
 /**
  * 文字陈列的一行：名称、英文名、属性行在左，价格在右上（各处离名称文字框左上角的距离是设计稿量的）；加号紧跟在名称后面，
  * 间距是加号大小的 2 倍（EMENU_PLUS_GAP 的 text；8.1.5 起跟在名称后面，原来在价格下面）。
@@ -872,6 +891,10 @@ function TextRow({ dish, x, y, ctx, slot, cfg }: { dish: EmenuDishView; x: numbe
   // 工作台里整块拉大拉小过（8.4.x）：再乘上放大的倍数
   const k = (large ? BIG.row : 1) * (cfg ? slotScale(cfg, large ? 'big' : 'design') : 1);
   const pp = partsOf(slot, cfg, large);
+  // 长菜名（MU16、MU17）：中文名最多折两行，折了两行时英文名与属性跟着往下挪一行（一键导入已在它后面空出一格）
+  const nameRow = useRef<HTMLDivElement>(null);
+  const twoLines = useNameLines(nameRow, name.main);
+  const drop = !name.mainEn && twoLines ? 16 : 0;
   const plus = (
     <>
       <PlusGap kind="text" large={large} />
@@ -934,15 +957,15 @@ function TextRow({ dish, x, y, ctx, slot, cfg }: { dish: EmenuDishView; x: numbe
           </div>
         ) : (
           <>
-            <div style={{ display: 'flex', alignItems: 'flex-start', width: TEXT_ROW_NAME_W }}>
+            <div ref={nameRow} style={{ display: 'flex', alignItems: 'flex-start', width: TEXT_ROW_NAME_W }}>
               <Part
                 as="div"
                 id={pp.id('name')}
                 ov={pp.ov('name')}
                 role={clickable ? 'button' : undefined}
                 onClick={open}
-                className={`em-clip${clickable ? ' em-press' : ''}`}
-                style={{ fontSize: 16, lineHeight: '16px', minWidth: 0, maxWidth: nameRoom(TEXT_ROW_NAME_W, large), flex: 'none', cursor: clickable ? 'pointer' : undefined }}
+                className={clickable ? 'em-press' : undefined}
+                style={{ ...TWO_LINES, fontSize: 16, lineHeight: '16px', minWidth: 0, maxWidth: nameRoom(TEXT_ROW_NAME_W, large), flex: 'none', cursor: clickable ? 'pointer' : undefined }}
                 data-testid={`emenu-name-${dish.id}`}
               >
                 {name.main}
@@ -951,12 +974,19 @@ function TextRow({ dish, x, y, ctx, slot, cfg }: { dish: EmenuDishView; x: numbe
               {plus}
             </div>
             {name.sub && (
-              <Part as="div" block id={pp.id('en')} ov={pp.ov('en')} className="em-en-display em-clip" style={{ ...box(1, 16.7, 186), fontSize: 8, lineHeight: '8px', color: MUTE }}>
+              <Part as="div" block id={pp.id('en')} ov={pp.ov('en')} className="em-en-display em-clip" style={{ ...box(1, 16.7 + drop, 186), fontSize: 8, lineHeight: '8px', color: MUTE }}>
                 {name.sub}
               </Part>
             )}
             {/* 属性行：第一行的文字框在名称上沿往下 34.3，每行隔 10.8（行高等于字号、行与行之间用外边距隔开，各家浏览器位置一样） */}
-            <Part as="div" block id={pp.id('attrs')} ov={pp.ov('attrs')} className={attrs.en ? 'em-en' : undefined} style={{ ...box(1, 34.3, 186), fontSize: 9, lineHeight: '9px', color: MUTE }}>
+            <Part
+              as="div"
+              block
+              id={pp.id('attrs')}
+              ov={pp.ov('attrs')}
+              className={attrs.en ? 'em-en' : undefined}
+              style={{ ...box(1, 34.3 + drop, 186), fontSize: 9, lineHeight: '9px', color: MUTE }}
+            >
               {attrRows}
               {why && <div className={why.mainEn ? 'em-en' : undefined}>{why.main}</div>}
             </Part>

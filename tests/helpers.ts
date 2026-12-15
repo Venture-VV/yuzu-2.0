@@ -10,6 +10,7 @@ import { createSql, type Sql } from '../src/server/db';
 import { migrate, NO_TRANSACTION_MARK, splitSimpleStatements } from '../src/server/migrate';
 import { PASSWORD, seedStore, storeIds } from './store-fixture';
 import { demoSeedWindow } from '../src/server/ops/demo-time';
+import { splitSlotKey } from '../src/shared/dining';
 
 import { dropPublicSchema, recreateFromTemplate, resetPublicSchema, restoreOldSchema, testDbUrl } from './test-db';
 
@@ -191,6 +192,28 @@ export async function useLegacyQuoteThreshold(ctx: TestContext) {
   await ctx.sql`
     INSERT INTO settings (key, value) VALUES ('purchase_rules', ${ctx.sql.json({ quoteThresholdCents: 500_000 })})
     ON CONFLICT (key) DO UPDATE SET value = settings.value || excluded.value`;
+}
+
+/**
+ * 直接改存着的餐饮规则里的几项（合并进去）。菜品 SKU 表第 3 批 3a 起保存餐饮规则不再改小分类（只由上传的菜品表定）、后台也不能再设
+ * 分组默认档口（SM8，升级时落到菜上并清掉）：要别的小分类的用例用这里准备。
+ */
+export async function patchDiningRules(ctx: TestContext, patch: Record<string, unknown>) {
+  await ctx.sql`INSERT INTO settings (key, value) VALUES ('dining_rules', ${ctx.sql.json(patch as never)}) ON CONFLICT (key) DO UPDATE SET value = settings.value || excluded.value`;
+}
+
+/**
+ * 把商品库里已有的项目挂到出品档口、定点单分类：旧接口「PUT /api/admin/dining/items」菜品 SKU 表第 3 批 3e 删了（第 5 节），
+ * 用例备菜、造升级前那样的旧数据就直接写库（不走菜品管理的核对与审计）。stationId 为 null 是不进厨房，slot 为 null 是清掉分类、按默认归；不带的不改
+ */
+export async function mapItems(ctx: { sql: Sql }, items: readonly { id: number; stationId?: number | null; slot?: string | null }[]): Promise<void> {
+  for (const i of items) {
+    if (i.stationId !== undefined) await ctx.sql`UPDATE service_items SET station_id = ${i.stationId}, updated_at = now() WHERE id = ${i.id}`;
+    if (i.slot !== undefined) {
+      const s = i.slot === null ? null : splitSlotKey(i.slot);
+      await ctx.sql`UPDATE service_items SET dining_outlet = ${s?.outlet ?? null}, dining_group = ${s?.group ?? ''}, updated_at = now() WHERE id = ${i.id}`;
+    }
+  }
 }
 
 export function demoSeedTime(now = new Date()): Date {
@@ -487,6 +510,8 @@ export const ALL_MIGRATIONS: readonly string[] = [
   '683_team_leave_round_off_validate.sql',
   '684_room_inspectors.sql',
   '685_room_inspectors_validate.sql',
+  '686_tech_sync_extend_dispatch.sql',
+  '687_tech_sync_extend_dispatch_validate.sql',
   '700_self_purchase.sql',
   '710_gf_role_snapshot.sql',
   '720_gf_flow_config.sql',
@@ -618,7 +643,9 @@ export const ALL_MIGRATIONS: readonly string[] = [
   '894_price_catalog_print_stations.sql',
   '895_dish_sheet.sql',
   '896_dish_sheet_validate.sql',
+  '897_emenu_menus.sql',
   '898_dish_media_bulk_op.sql',
+  '899_emenu_menus_validate.sql',
   '900_kitchen_tickets.sql',
   '901_kitchen_tickets_validate.sql',
   '902_kitchen_pass.sql',
@@ -635,6 +662,10 @@ export const ALL_MIGRATIONS: readonly string[] = [
   '913_cs_reviews_validate.sql',
   '914_kitchen_rush_slip.sql',
   '915_kitchen_rush_slip_validate.sql',
+  '916_kitchen_rush_ops.sql',
+  '917_price_dish_links_drop.sql',
+  '918_dish_one_price.sql',
+  '919_table_tag_sessions.sql',
   '920_org_layout_op.sql',
   '921_org_layout_op_validate.sql',
   '922_menu_replace.sql',
@@ -677,6 +708,8 @@ export const ALL_MIGRATIONS: readonly string[] = [
   '961_face_review_batch_op_validate.sql',
   '962_gf_authz_v2.sql',
   '963_gf_authz_v2_validate.sql',
+  '968_cs_reviews_wcp.sql',
+  '969_cs_reviews_wcp_validate.sql',
   '970_commission_call_reviews.sql',
   '971_commission_call_reviews_validate.sql',
   '972_tech_prep_clock_kind.sql',
@@ -686,6 +719,7 @@ export const ALL_MIGRATIONS: readonly string[] = [
   '976_tech_booking_wellness.sql',
   '977_tech_mobile.sql',
   '978_tech_mobile_validate.sql',
+  '979_kangmei_arrange_map.sql',
   '980_room_auto_dirty.sql',
   '981_room_category_group.sql',
   '982_room_category_group_validate.sql',

@@ -10,7 +10,7 @@ import { readFile } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
 import type { DiningAdmin, DiningMenu, KitchenBoard } from '../src/shared/dining';
 import type { DishRow, DishSaveResult, DishesBoard } from '../src/shared/dishes';
-import { closeOrderTable, ensureOrderTable, orderAtTable } from './dining-table';
+import { closeOrderTable, ensureOrderTable, orderAtTable, prepareOrderTable } from './dining-table';
 import { expectFits } from './fits';
 import { passPortal } from './portal';
 
@@ -68,6 +68,8 @@ test.describe('8.1.15 菜品管理', () => {
     try {
       // ① 准备：开着餐饮；两个专用档口；加料「加蛋」、套餐里的「柠檬茶」用接口建（下面在页面上建牛肉面与套餐）
       await send(page, 'put', '/api/admin/dining/rules', { enabled: true, trackServed: true });
+      // 下单用的专用桌先建好：新建的菜按当时已有的位置默认勾（SKU 表第 3 批 3b），桌所在的「E2E 点单区」要在建菜之前就有
+      await prepareOrderTable(page.request, 'E2E菜品桌');
       let admin = await getJson<DiningAdmin>(page, '/api/admin/dining');
       for (const name of [HOT, BAR]) {
         const old = admin.stations.find((s) => s.name === name);
@@ -92,10 +94,10 @@ test.describe('8.1.15 菜品管理', () => {
       const editor = page.getByTestId('dish-editor');
       await expect(editor).toBeVisible();
       await page.getByTestId('dish-name').fill(NOODLE);
-      await page.getByTestId('dish-slot').selectOption('restaurant:餐饮');
+      // 菜品 SKU 表第 3 批 3b：和表一样先选档口1（出品口跟着它），再写分类；价目分类不再显示
       await page.getByTestId('dish-station').selectOption({ label: HOT });
-      await page.getByTestId('dish-category').fill('E2E 菜品');
-      await page.getByTestId('dish-price-input-standard').fill('38');
+      await page.getByTestId('dish-group').fill('餐饮');
+      await page.getByTestId('dish-price-input').fill('38');
       await editor.getByRole('button', { name: '+ 微辣' }).click();
       await page.getByTestId('dish-method-input').fill('面硬');
       await page.getByTestId('dish-method-add').click();
@@ -107,17 +109,17 @@ test.describe('8.1.15 菜品管理', () => {
       await expectFits(page);
       await page.getByTestId('dish-save').click();
       await expect(page.getByText(`已新增「${NOODLE}」`)).toBeVisible();
-      await expect(row(page, NOODLE)).toContainText('做法 微辣、面硬');
-      await expect(row(page, NOODLE)).toContainText(`加料 ${EGG}`);
+      // 店主 2026-12-15：做法、加料不再列在行里，打开「编辑」看（第 ④ 步编辑牛肉面时核对）
+      await expect(row(page, NOODLE)).not.toContainText('微辣');
       await expect(page.getByTestId(`dish-price-text-${NOODLE}`)).toContainText('38');
 
       // ④ 新增一个套餐：含牛肉面 ×1、柠檬茶 ×2
       await page.getByTestId('dishes-new').click();
       await page.getByTestId('dish-name').fill(COMBO);
-      await page.getByTestId('dish-slot').selectOption('restaurant:餐饮');
+      // 菜品 SKU 表第 3 批 3b：和表一样先选档口1（出品口跟着它），再写分类；价目分类不再显示
       await page.getByTestId('dish-station').selectOption({ label: HOT });
-      await page.getByTestId('dish-category').fill('E2E 菜品');
-      await page.getByTestId('dish-price-input-standard').fill('48');
+      await page.getByTestId('dish-group').fill('餐饮');
+      await page.getByTestId('dish-price-input').fill('48');
       await page.getByTestId('dish-combo-search').fill(NOODLE);
       await page.getByTestId(`dish-combo-pick-${NOODLE}`).click();
       await page.getByTestId('dish-combo-search').fill(TEA);
@@ -125,10 +127,19 @@ test.describe('8.1.15 菜品管理', () => {
       await page.getByTestId(`dish-combo-qty-${TEA}`).fill('2');
       await page.getByTestId('dish-save').click();
       await expect(page.getByText(`已新增「${COMBO}」`)).toBeVisible();
-      await expect(page.getByTestId(`dish-combo-${COMBO}`)).toContainText(`含 ${NOODLE}×1、${TEA}×2`);
-      // 进了套餐的菜不能再做成套餐：编辑牛肉面时套餐内容那一段写明原因
+      // 套餐里有什么在编辑框里看（店主 2026-12-15：行里不再列）
+      await page.getByTestId(`dish-edit-${COMBO}`).click();
+      await expect(page.getByTestId(`dish-combo-part-${NOODLE}`)).toBeVisible();
+      await expect(page.getByTestId(`dish-combo-qty-${TEA}`)).toHaveValue('2');
+      await page.keyboard.press('Escape');
+      await expect(page.getByTestId('dish-editor')).toHaveCount(0);
+      // 进了套餐的菜不能再做成套餐：编辑牛肉面时套餐内容那一段写明原因；做法、加料、用在哪也在编辑框里
       await page.getByTestId(`dish-edit-${NOODLE}`).click();
       await expect(page.getByTestId('dish-combo-blocked')).toContainText(`套餐「${COMBO}」`);
+      await expect(page.getByTestId('dish-methods')).toContainText('微辣');
+      await expect(page.getByTestId('dish-methods')).toContainText('面硬');
+      await expect(page.getByTestId('dish-addons')).toContainText(EGG);
+      await expect(page.getByTestId('dish-facts-used-by')).toContainText(`套餐「${COMBO}」`);
       await page.keyboard.press('Escape');
 
       // ⑤ 搜索与筛选：搜这一次的后缀只看到这四道；按水吧只剩柠檬茶；按状态
@@ -149,8 +160,8 @@ test.describe('8.1.15 菜品管理', () => {
       await page.getByTestId(`dish-price-${NOODLE}`).click();
       await expect(page.getByTestId('dish-price-dialog')).toBeVisible();
       await expect(page.getByTestId('dish-price-save')).toBeDisabled();
-      await page.getByTestId('dish-price-new-standard').fill('42');
-      await expect(page.getByTestId('dish-price-diff')).toContainText('标准 ¥38.00 → ¥42.00');
+      await page.getByTestId('dish-price-new').fill('42');
+      await expect(page.getByTestId('dish-price-diff')).toContainText('售价 ¥38.00 → ¥42.00');
       await page.getByTestId('dish-price-reasons').getByRole('button', { name: '食材涨价' }).click();
       await expectFits(page);
       await page.getByTestId('dish-price-save').click();
@@ -159,7 +170,7 @@ test.describe('8.1.15 菜品管理', () => {
       await page.getByTestId('dishes-history').click();
       const history = page.getByTestId('dish-price-history');
       await expect(history.locator('li').first()).toContainText(NOODLE);
-      await expect(history.locator('li').first()).toContainText('标准 ¥38.00 → ¥42.00');
+      await expect(history.locator('li').first()).toContainText('售价 ¥38.00 → ¥42.00');
       await expect(history.locator('li').first()).toContainText('食材涨价');
       await page.keyboard.press('Escape');
 

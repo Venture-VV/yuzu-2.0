@@ -15,6 +15,7 @@ import {
   UNIFIED_CALL_TARGET,
 } from '@shared/room-terminal';
 import type { ServiceCallTarget, TerminalRequestKind } from '@shared/room-terminal';
+import { EXTEND_MODE_LABELS, EXTEND_MODES, type ExtendMode } from '@shared/clockroom';
 import { formatYuan } from '@shared/money';
 import { createLocalOps, type LocalOp } from '../../lib/localOps';
 import { uuid } from '../../lib/utils';
@@ -35,7 +36,12 @@ export function terminalOpLabel(op: Pick<LocalOp, 'key' | 'method' | 'url' | 'bo
   const s = SESSION_URL.exec(op.url);
   if (s) {
     const [, id, what] = s;
-    if (what === 'extend') return only(b, ['clientKey', 'expectedTotal']) && posInt(b.expectedTotal) ? `加钟（钟单 #${id}，${formatYuan(b.expectedTotal as number)}）` : null;
+    if (what === 'extend') {
+      if (!only(b, ['clientKey', 'expectedTotal', 'extendMode']) || !posInt(b.expectedTotal)) return null;
+      if (b.extendMode !== undefined && !(EXTEND_MODES as readonly unknown[]).includes(b.extendMode)) return null;
+      const modeText = b.extendMode ? EXTEND_MODE_LABELS[b.extendMode as ExtendMode] : '加钟';
+      return `${modeText}（钟单 #${id}，${formatYuan(b.expectedTotal as number)}）`;
+    }
     if (what === 'pause') return only(b, ['clientKey', 'reason']) && text(b.reason, MAX_TERMINAL_NOTE) ? `暂停计时（钟单 #${id}：${b.reason as string}）` : null;
     return only(b, ['clientKey', 'pauseId', 'note']) && posInt(b.pauseId) && text(b.note, MAX_TERMINAL_NOTE) ? `恢复计时（钟单 #${id}）` : null;
   }
@@ -60,7 +66,8 @@ const op = (url: string, body: Body, staffId: number): NewOp => {
   return { key, method: 'POST', url, body: full, summary: terminalOpLabel({ key, method: 'POST', url, body: full }) ?? '', staffId };
 };
 
-export const extendOp = (sessionId: number, expectedTotal: number, staffId: number) => op(extendUrl(sessionId), { expectedTotal }, staffId);
+export const extendOp = (sessionId: number, expectedTotal: number, staffId: number, extendMode?: ExtendMode) =>
+  op(extendUrl(sessionId), { expectedTotal, ...(extendMode ? { extendMode } : {}) }, staffId);
 export const pauseOp = (sessionId: number, reason: string, staffId: number) => op(`/api/room-terminal/sessions/${sessionId}/pause`, { reason }, staffId);
 /** 恢复计时带上要恢复的那一次暂停：只结束这一次，旧请求重提碰不到以后的暂停 */
 export const resumeOp = (sessionId: number, pauseId: number, staffId: number) => op(`/api/room-terminal/sessions/${sessionId}/resume`, { pauseId, note: '' }, staffId);

@@ -27,6 +27,10 @@ import {
 } from './admin';
 import { abandonEmenuOrder, checkEmenuTable, emenuGuest, emenuImage, emenuMenu, emenuOpLookup, placeEmenuOrder, saveEmenuImage } from './core';
 import { clearOrderPin, orderPinStatus, resolveWaiter, setOrderPin } from './pins';
+import { copyMenu, createMenu, fillMenu, importMenu, menuWork, menuZones, swapMenuDish, updateMenu } from './menus';
+import { loadMenus, tabletMenuId } from './tablet-menu';
+import { tabletMenuById, tabletMenus, tabletResume, tabletTables } from './tablet-tables';
+import { tabletClearTable, tabletEditTable, tabletOpenTable } from './tablet-open';
 import { brandFontStatus, readBrandFont } from './fonts';
 import type { BrandFontStatus } from '@shared/emenu-brand-font';
 import { slotVersion } from '../design';
@@ -53,7 +57,41 @@ export function registerEmenuRoutes(app: FastifyInstance, deps: Deps) {
   // 维护电子菜单的人预览时也读这一份
   // 设计师在工作台点「预览 → 在这台电脑上打开」也读这一份（8.1.1，只读；按手牌找客人、下单照旧只给平板）
   // 8.1.17（BW3）：打开平板点餐的账号按自己的出品口下单权限标「请找服务员点」（后台预览、工作台不限）
-  app.get('/api/emenu/menu', { preHandler: guardAny('emenu.view', 'emenu.manage', 'studio.edit') }, async (req) => readSnapshot(sql, (tx) => emenuMenu(tx, deps, undefined, req.actor)));
+  // menu（第 E3 批，MU10）：服务员这一餐选的那一份（本店的，不是的当不存在）；不给照以前自动挑的那份
+  app.get('/api/emenu/menu', { preHandler: guardAny('emenu.view', 'emenu.manage', 'studio.edit') }, async (req) => {
+    const { menu } = parse(z.object({ menu: z.coerce.number().int().positive().optional() }), req.query ?? {});
+    return readSnapshot(sql, async (tx) => {
+      if (menu !== undefined) await tabletMenuById(tx, menu);
+      return emenuMenu(tx, deps, undefined, req.actor, menu === undefined ? {} : { menuId: menu });
+    });
+  });
+  // 第 E3 批（MU10、MU12）：这一餐能选的菜单；选桌页（这份菜单所在位置的桌与状态）
+  app.get('/api/emenu/menus', { preHandler: tablet }, async () => readSnapshot(sql, (tx) => tabletMenus(tx, deps)));
+  app.get('/api/emenu/tables', { preHandler: tablet }, async (req) => {
+    const { menu } = parse(z.object({ menu: z.coerce.number('请先选菜单').int().positive('请先选菜单') }), req.query ?? {});
+    return readSnapshot(sql, (tx) => tabletTables(tx, menu));
+  });
+  // 平板手牌开台（第 E3 批第三步，MU18）：客人在欢迎页填好手牌、人数，门店系统核对通过的这一刻开台
+  app.post('/api/emenu/tables/:id/open', { preHandler: tablet }, async (req) => tabletOpenTable(deps, parse(idParam, req.params).id, req.body, ctxOf(req)));
+  // 选桌页清台（MU21）：服务员的点单密码，撤掉这张桌的手牌开台
+  app.post('/api/emenu/tables/:id/clear', { preHandler: tablet }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    const { pin } = parse(z.object({ pin: z.string('请输入点单密码').optional() }).passthrough(), req.body ?? {});
+    return tabletClearTable(deps, id, req.body, ctxOf(req), () => resolveWaiter(deps, pin, req.actor, req.ip));
+  });
+  // 选桌页改人数、换手牌（MU20，换手牌只在下第一单之前）：服务员的点单密码
+  app.post('/api/emenu/tables/:id/edit', { preHandler: tablet }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    const { pin } = parse(z.object({ pin: z.string('请输入点单密码').optional() }).passthrough(), req.body ?? {});
+    return tabletEditTable(deps, id, req.body, ctxOf(req), () => resolveWaiter(deps, pin, req.actor, req.ip));
+  });
+  // 用餐中的桌接着点：服务员的点单密码换这张桌的手牌（#615 安全审查 P1）
+  app.post('/api/emenu/tables/:id/resume', { preHandler: tablet }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    const { pin } = parse(z.object({ pin: z.string('请输入点单密码').optional() }), req.body ?? {});
+    await resolveWaiter(deps, pin, req.actor, req.ip);
+    return readSnapshot(sql, (tx) => tabletResume(tx, id));
+  });
   app.get('/api/emenu/guest', { preHandler: tablet }, async (req) => emenuGuest(sql, req.query ?? {}));
   app.get('/api/emenu/table', { preHandler: tablet }, async (req) => checkEmenuTable(sql, req.query ?? {}));
   app.post('/api/emenu/orders', { preHandler: tablet }, async (req) => {
@@ -142,6 +180,24 @@ export function registerEmenuRoutes(app: FastifyInstance, deps: Deps) {
     return img;
   });
   app.post('/api/admin/emenu/draft', { preHandler: manage }, async (req) => generateEmenuDraft(deps, ctxOf(req)));
+  // 电子菜单第 E2 批「菜单」（docs/EMENU_MENUS.md 第 6 节）：菜单的列表与能勾的位置、这份菜单要做的事、新建 / 修改 / 复制、一键导入、待上平板补进、换到图文页
+  app.get('/api/admin/emenu/menus', { preHandler: manage }, async () =>
+    readSnapshot(sql, async (tx) => ({ menus: await loadMenus(tx), zones: await menuZones(tx), tabletMenuId: await tabletMenuId(tx, deps) })),
+  );
+  app.get('/api/admin/emenu/menus/:id/work', { preHandler: manage }, async (req) => readSnapshot(sql, (tx) => menuWork(tx, parse(idParam, req.params).id)));
+  app.post('/api/admin/emenu/menus', { preHandler: manage }, async (req, reply) => {
+    const made = await createMenu(deps, req.body, ctxOf(req));
+    reply.code(201);
+    return made;
+  });
+  app.put('/api/admin/emenu/menus/:id', { preHandler: manage }, async (req) => {
+    await updateMenu(deps, parse(idParam, req.params).id, req.body, ctxOf(req));
+    return { ok: true };
+  });
+  app.post('/api/admin/emenu/menus/:id/copy', { preHandler: manage }, async (req) => copyMenu(deps, parse(idParam, req.params).id, req.body, ctxOf(req)));
+  app.post('/api/admin/emenu/menus/:id/import', { preHandler: manage }, async (req) => importMenu(deps, parse(idParam, req.params).id, req.body, ctxOf(req)));
+  app.post('/api/admin/emenu/menus/:id/fill', { preHandler: manage }, async (req) => fillMenu(deps, parse(idParam, req.params).id, req.body, ctxOf(req)));
+  app.post('/api/admin/emenu/menus/:id/swap', { preHandler: manage }, async (req) => swapMenuDish(deps, parse(idParam, req.params).id, req.body, ctxOf(req)));
   // 「按价目表覆盖」2026-12-13 取消（菜品理顺第 2 批，LS11）：菜名、英文、图片跟着菜品走、价目表切换生效时就照表改了；排版用「待上平板 → 按分类排进去」
   // 英文对照表（8.0.13）的导出、导入 2026-12-13 取消（菜品理顺第 2 批，docs/DISH_UNIFY.md 第 4 节）：英文跟着菜品，在菜品管理里改
 

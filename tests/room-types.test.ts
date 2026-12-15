@@ -326,3 +326,19 @@ describe('价目表「房间价格」：草稿的以新表为准', () => {
     expect((await api(ctx.app, ctx.owner, 'POST', '/api/admin/price-catalog/discard', { draftId: only.id, opKey: randomUUID() })).status).toBe(200);
   });
 });
+
+// 放在最后：会多建几个房型，前面「以新表为准」按条数核对
+describe('房型台账：导入推业态（店主 2026-12-15 需求 3）', () => {
+  it('店主 2026-12-15 需求 3：房型名带电竞、虫洞的，区域写「休息大厅」也不当休息床位——业态照房型名（以前当成休息大厅、能安排技师）；普通的休息大厅照旧', async () => {
+    const csv = TPL_CSV(['大厅电竞,2间,,,休息大厅,,"E391—E392（2间）",', '虫洞,1间,,,休息大厅,,"W391（1间）",', '合成休息区,1间,,,休息大厅,,"H391（1间）",']);
+    const r = await write(csv, { confirmNew: ['大厅电竞', '虫洞', '合成休息区'] });
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    const rows = await ctx.sql<{ code: string; businessType: string }[]>`SELECT code, business_type FROM spaces WHERE code IN ('E391', 'E392', 'W391', 'H391') ORDER BY code`;
+    expect(rows.map((x) => [x.code, x.businessType])).toEqual([
+      ['E391', '大厅电竞'],
+      ['E392', '大厅电竞'],
+      ['H391', '休息大厅'],
+      ['W391', '虫洞'],
+    ]);
+  });
+});

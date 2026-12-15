@@ -2,7 +2,7 @@
 // 菜单里还没有这种版式的页时整页用示例菜。示例菜只在编辑器里出现，平板上是后台「电子菜单」排的菜。
 
 import { EMENU_LAYOUT_INFO, type EmenuDishView, type EmenuLayout, type EmenuMenu, type EmenuPageView } from '@shared/emenu';
-import type { StudioDishState } from '@shared/studio';
+import { pageKeyOf, pageVariant, type StudioDishState, type StudioDoc } from '@shared/studio';
 import { flatPages, type FlatEmenuPage } from './emenuBlocks';
 
 const SAMPLE_NAMES: ReadonlyArray<readonly [string, string]> = [
@@ -50,6 +50,23 @@ export function sampleDish(i: number): EmenuDishView {
 /** 菜单里用这种版式的页 */
 export const pagesWithLayout = (menu: EmenuMenu | null, layout: EmenuLayout): FlatEmenuPage[] => flatPages(menu).filter((p) => p.page.layout === layout);
 
+/**
+ * 菜单里用这一种的页（2026-12-15 新增版式，docs/EMENU_STUDIO_1215.md 第 5 节）：variant 为空是用基础版式本身的页，
+ * 给了是在工作台里换用那一种新增版式的页。moved 把某一页当成已经换到了哪一种（换了以后马上算它在新列表里排第几）
+ */
+export function pagesOfVariant(
+  doc: Pick<StudioDoc, 'pages' | 'layouts'>,
+  menu: EmenuMenu | null,
+  layout: EmenuLayout,
+  variant: string | null,
+  moved?: { key: string; variant: string | null },
+): FlatEmenuPage[] {
+  return pagesWithLayout(menu, layout).filter((p) => {
+    const key = pageKeyOf(p.category.id, p.pageNo);
+    return (moved && moved.key === key ? moved.variant : pageVariant(doc, key, layout)) === variant;
+  });
+}
+
 export interface TemplatePage {
   page: EmenuPageView;
   categoryName: string;
@@ -60,10 +77,10 @@ export interface TemplatePage {
   filled: number;
 }
 
-/** 画布上画哪一页：which 是第几页（菜单里用这种版式的页里数），-1 或没有这种页时用示例页 */
-export function templatePage(menu: EmenuMenu | null, layout: EmenuLayout, which: number): TemplatePage {
+/** 画布上画哪一页：which 是第几页（在 list 里数，默认菜单里用这种版式的页），-1 或没有这种页时用示例页 */
+export function templatePage(menu: EmenuMenu | null, layout: EmenuLayout, which: number, list: FlatEmenuPage[] = pagesWithLayout(menu, layout)): TemplatePage {
   const n = EMENU_LAYOUT_INFO[layout].slots;
-  const at = which >= 0 ? pagesWithLayout(menu, layout)[which] : undefined;
+  const at = which >= 0 ? list[which] : undefined;
   let filled = 0;
   const dishes = Array.from({ length: n }, (_, i) => {
     const d = at?.page.dishes[i];

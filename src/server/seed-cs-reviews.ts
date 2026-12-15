@@ -45,7 +45,7 @@ export async function seedCsReviewDemo(sql: Sql, config: AppConfig): Promise<{ s
     const id = await createStaff(sql, { username, displayName, role: 'clerk', position, password: DEMO_PASSWORD, mustChangePassword: false });
     return { id, name: displayName };
   };
-  const cs = await ensure('kefu', '林客服', 'cs.staff');
+  const cs = await ensure('kefu', '林大客户', 'vip.staff');
   const front = await ensure('qianting', '前厅周主管', 'front.lead');
   await ensure('chupin', '出品王主管', 'kitchen.lead');
 
@@ -90,6 +90,7 @@ export async function seedCsReviewDemo(sql: Sql, config: AppConfig): Promise<{ s
         VALUES (${randomUUID()}, ${occurredOn}, ${r.deptKey}, ${dept.name}, ${r.content}, ${r.summary}, ${r.status}, ${note}, ${owner}, ${steps.length + 1}, true, ${cs.id}, ${created}, ${created})
         RETURNING id`;
       const id = Number(row!.id);
+      await tx`INSERT INTO cs_review_departments (review_id, dept_key, dept_name) VALUES (${id}, ${r.deptKey}, ${dept.name}) ON CONFLICT DO NOTHING`;
       // 已闭环的负责人都看过；没闭环的留「未读」
       const read = r.status === 'closed';
       await event(id, 'submit', created, { status: 'pending', note: '客服部登记差评', owner: cs.name, sendId: await send('submit', id, r.deptKey, created, { read }) });

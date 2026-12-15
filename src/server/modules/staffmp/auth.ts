@@ -17,6 +17,7 @@ import { writeAudit } from '../../lib/audit';
 import { settingRow } from '../../lib/store-settings';
 import { createSession, hashSessionToken, resolveSession, resolveStaffActor, storeIdsOf } from '../../auth/session';
 import { NOT_EMPLOYEE_ROLES, notify, onDuty, resolveScheduleAccess } from '../oa';
+import { loadCsReviewSettings } from '../cs-reviews';
 import { canteenEntries } from './canteen';
 
 /** 人人都有的入口（第 2.4 节）；吃饭、巡场按员工食堂与巡场的开关、对上的饭卡加（canteen.ts） */
@@ -181,6 +182,12 @@ async function techMobileEntries(db: Db, actor: Actor): Promise<StaffMpEntryKey[
   return [open ? 'techMobileHub' : 'techMobileHubLocked'];
 }
 
+/** 差评公示模块入口（员工小程序 1.19.0，docs/CS_REVIEWS.md）：应用开关开启时全店在职员工可见；关闭时自动隐藏 */
+async function csReviewsEntries(db: Db): Promise<StaffMpEntryKey[]> {
+  const settings = await loadCsReviewSettings(db);
+  return settings.enabled ? ['csReviewsHub'] : [];
+}
+
 /** 「我是谁」（第 8.1 节）：姓名、岗位、部门、门店、要不要先改密码、能用哪些入口 */
 /**
  * 「我是谁」。wechatBound 说的是**这一个会话**是不是这台手机的微信绑定登录的（绑定还在）——不是这个账号在哪台手机上绑过：
@@ -211,6 +218,7 @@ export async function buildMe({ sql, config }: Deps, actor: Actor, token: string
       ...(await scheduleEntries(sql, actor, today)),
       ...(await canteenEntries(sql, config, actor)),
       ...(await techMobileEntries(sql, actor)),
+      ...(await csReviewsEntries(sql)),
       // 敏感操作日报（1.11.0）：总裁、总经办、技术支持部与店主账号（主线的口径，接口另看在职、非系统账号）
       ...(canSeeDailySensitive(actor.role, actor.position) ? (['dailySensitive'] as const) : []),
     ],

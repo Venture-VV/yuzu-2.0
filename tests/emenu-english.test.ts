@@ -9,7 +9,7 @@ import { test } from './steps';
 import { DEFAULT_EMENU_RULES, type EmenuAdmin, type EmenuMenu } from '../src/shared/emenu';
 import type { DishesBoard } from '../src/shared/dishes';
 import { createStaff } from '../src/server/modules/staff';
-import { api, login, PASSWORD, setup, type TestContext } from './helpers';
+import { api, login, mapItems, PASSWORD, setup, type TestContext } from './helpers';
 
 let ctx: TestContext;
 let pad: string;
@@ -45,7 +45,10 @@ beforeAll(async () => {
   }
   const st = await api(ctx.app, ctx.owner, 'POST', '/api/admin/dining/stations', { name: '厨房' });
   const stationId = st.body.stations.find((s: { name: string }) => s.name === '厨房').id;
-  expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/items', { items: Object.values(item).map((id) => ({ id, stationId })) })).status).toBe(200);
+  await mapItems(
+    ctx,
+    Object.values(item).map((id) => ({ id, stationId })),
+  );
   expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/rules', { enabled: true })).status).toBe(200);
 });
 

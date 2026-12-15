@@ -71,6 +71,7 @@ const ICONS = {
   academy: 'graduation-cap',
   dailySensitive: 'shield-alert',
   techMobile: 'smartphone',
+  csReviews: 'message-square-warning',
 };
 
 const browser = await chromium.launch();

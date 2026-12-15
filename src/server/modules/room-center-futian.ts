@@ -16,16 +16,19 @@ import type { FastifyInstance } from 'fastify';
 import { PRICE_TIERS } from '@shared/catalog';
 import { normalizeTagCode, TAG_CODE_PATTERN } from '@shared/frontdesk';
 import { can } from '@shared/permissions';
-import { isRoomStatusOnly, MAX_ROOM_NOTE, MAX_SELLER_NO, NIGHT_SLIP, NIGHT_SLIP_HOURS, NIGHT_SLIP_MAX, type RoomOvernightPhoto } from '@shared/room-center';
+import { hostsTechnicians, isRoomStatusOnly, MAX_ROOM_NOTE, MAX_SELLER_NO, NIGHT_SLIP, NIGHT_SLIP_HOURS, NIGHT_SLIP_MAX, notHostText, type RoomOvernightPhoto } from '@shared/room-center';
 import { supplementSlipNo } from '@shared/backfill';
+import { formatYuan } from '@shared/money';
 import { HHMM } from '@shared/business-date';
 import {
   MAX_AUTO_EXCLUDED,
+  MAX_OVERNIGHT_STANDARD,
   MAX_CLEAN_WINDOWS,
   MAX_ROOM_FEE_MIN_MINUTES,
   MAX_RULE_MINUTES,
   normalizeRoomCenterRules,
   ROOM_CENTER_RULES_KEY,
+  isWormholeType,
   ROOM_FEE_STEP_OPTIONS,
   type RoomCenterRules,
 } from '@shared/room-center-rules';
@@ -44,7 +47,9 @@ import { checkBackfillAt } from './frontdesk/backfill';
 import { assertBillUnlocked, assertOpen, businessDate, hashRequest, lockVisits, runIdempotent } from './frontdesk/common';
 import { assertRoomVersion, bumpRoomVersion, loadRoomFacts, logRoomEvent, roomLabel } from './room-center-core';
 import { loadRoomCenterRules } from './room-center-fees';
+import { unpricedServiceRooms } from './room-price';
 import { findSeller, HOTEL_ELSEWHERE, openRooms, roomOf, runRoomOp } from './room-center-ops';
+import { assertItemsFitRoom } from './room-waits';
 import { findCreditPerson, insertCreditMark } from './room-credits';
 import { loadPricedItems } from './pricing';
 import { bindAttachments, registerAttachmentRef } from './oa/attachments';
@@ -102,6 +107,13 @@ export const RoomCenterRulesInput = z.object({
   roomPrice: z.object({ enabled: z.boolean(), graceMinutes: minutesField('超时宽限') }).optional(),
   /** 店主 2026-12-14：清洁完成以后要查房（待查）；旧页面不带时保持原值 */
   inspectStep: z.boolean().optional(),
+  /** 店主 2026-12-15 需求 2：今日过夜标准（分，0 = 不设、不能免房费）；旧页面不带时保持原值 */
+  overnightStandard: z
+    .number('请填写今日过夜标准')
+    .int('今日过夜标准要以分为单位的整数')
+    .min(0, '今日过夜标准不能小于 0')
+    .max(MAX_OVERNIGHT_STANDARD, `今日过夜标准最多 ${formatYuan(MAX_OVERNIGHT_STANDARD)}`)
+    .optional(),
 });
 
 async function saveRoomCenterRules(deps: Deps, raw: unknown, ctx: OpContext): Promise<RoomCenterRules> {
@@ -131,7 +143,10 @@ async function saveRoomCenterRules(deps: Deps, raw: unknown, ctx: OpContext): Pr
         vipQueue: input.vipQueue ?? before.vipQueue,
         roomPrice: input.roomPrice ?? before.roomPrice,
         inspectStep: input.inspectStep ?? before.inspectStep,
+        overnightStandard: input.overnightStandard ?? before.overnightStandard,
         autoExcluded: input.autoExcluded ? await activeSpaceIds(tx, input.autoExcluded) : before.autoExcluded,
+        // 需求 4：房型能做的项目分类在「空间台账 → 房型」里单独存（saveRoomItemCategories），这里不改
+        itemCategories: before.itemCategories,
       });
     },
     ctx,
@@ -339,6 +354,12 @@ export async function backfillRoom(deps: Deps, spaceId: number, raw: unknown, ct
     const x = roomOf(await openRooms(tx, today, [spaceId]), spaceId);
     if (x.kind === 'hotel') throw unprocessable('ROOM_NOT_SERVICE', HOTEL_ELSEWHERE);
     if (x.kind === 'party') throw unprocessable('ROOM_NOT_SERVICE', `${x.label} 是开单即占用的房间，补的单请到发卡台按纸质单补录`);
+    // 店主 2026-12-15 需求 3：虫洞位、大厅电竞这类机位、娱乐室不安排技师，补单也不补到这里（以前只拦客房与开单即占用的房间）
+    const wormhole = isWormholeType(await loadRoomCenterRules(tx), x.room.space.businessType);
+    if (!hostsTechnicians(x.kind, x.room.space.businessType, wormhole))
+      throw unprocessable('ROOM_NOT_SERVICE', `${notHostText(x.label, x.room.space.businessType, wormhole)}：补的单请补到客人做项目的那间房`);
+    // 需求 4：补的项目要是这间房能做的（项目的可用房型、房间，房型能做的项目分类）
+    await assertItemsFitRoom(tx, { spaceId, businessType: x.room.space.businessType, roomCategoryId: x.room.space.roomCategoryId, label: x.label, itemIds: [input.itemId] });
     const seller = await findSeller(tx, input.sellerNo);
     const [guest] = await tx<{ id: number }[]>`
       SELECT v.id FROM visits v JOIN hand_tags t ON t.id = v.tag_id WHERE t.code = ${input.tagCode} AND v.status = 'open' AND t.store_id = ${currentStoreId()}`;
@@ -466,4 +487,6 @@ export async function attachOvernightPhoto(deps: Deps, spaceId: number, raw: unk
 export function registerRoomCenterRulesRoutes(app: FastifyInstance, deps: Deps) {
   app.get('/api/admin/room-center-rules', { preHandler: guardAny('settings.manage', 'catalog.manage') }, async () => loadRoomCenterRules(deps.sql));
   app.put('/api/admin/room-center-rules', { preHandler: guard('settings.manage') }, async (req) => saveRoomCenterRules(deps, req.body, ctxOf(req)));
+  // 店主 2026-12-15 需求 2：技师房里在「房间价格」对不上价的（房费照旧规则算，可能是 0），后台列出来提醒补价
+  app.get('/api/admin/room-center-rules/unpriced-rooms', { preHandler: guardAny('settings.manage', 'catalog.manage') }, async () => unpricedServiceRooms(deps.sql));
 }

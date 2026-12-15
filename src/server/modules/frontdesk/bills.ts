@@ -3,10 +3,11 @@
 // 挂账不等于收款：本阶段只写账单明细与账单合计，不写 consumptions / ledger_entries，不改会员余额。
 
 import { z } from 'zod';
-import { PRICE_TIERS, type PriceTier } from '@shared/catalog';
+import { PRICE_TIERS, type ClockKind, type PriceTier } from '@shared/catalog';
 import { can } from '@shared/permissions';
 import { MAX_MOVE_LINES, normalizeTagCode, TAG_CODE_PATTERN, ZONE_LABELS, type BillSource } from '@shared/frontdesk';
 import { CALL_TYPES, canServe, gradeLabel, TECH_TIER_LABELS, technicianText, tierFor, type CallType } from '@shared/technicians';
+import { clockCategoryText, EXTEND_MODES, itemClockCategory, quoteExtension, type ExtendMode } from '@shared/clockroom';
 import { MAX_BILL_LINE_QUANTITY, MAX_DISH_NOTE } from '@shared/dining';
 import { writeAudit } from '../../lib/audit';
 import type { Tx } from '../../db';
@@ -16,7 +17,7 @@ import { parse, positiveCents } from '../../lib/validate';
 import { assertBillUnlocked, assertCanFix, assertOpen, businessDate, hashRequest, loadFrontdeskRules, lockVisits, runIdempotent, saveKey, setTxTimeouts } from './common';
 import { loadPricedItems, priceLine } from '../pricing';
 import { loadTechnicianRules, loadTechnicians } from '../technicians';
-import { attachSessions, lockQueue, syncSessionAfterVoid, type SessionPostOptions } from '../clockroom';
+import { attachSessions, loadClockroomRules, lockQueue, syncSessionAfterVoid, type SessionPostOptions } from '../clockroom';
 import { cancelKitchenItem, createKitchenItems, kitchenStationsOf, loadDiningRules, takeDishLimits } from '../dining';
 import { authorizeLineVoid } from '../dining-808';
 import { assertOrderOutlets, assertStationOutlets, DeliverRoomField, OrderNoteField, VoidBlameField } from '../dining-order-v8115';
@@ -67,6 +68,8 @@ export const PostInput = z
             ...PriceModeFields,
             /** 8.3.46：下单时一起标等叫、加急、打包（只给进厨房的菜）；没标的不带，与升级前的请求完全相同 */
             ...KitchenFlagFields,
+            /** 单双钟加钟方式（2026-12-15 需求 2）：仅加钟时认，single 加单钟 / double 加双钟；不带时与升级前完全相同 */
+            extendMode: z.enum(EXTEND_MODES, '加钟方式应为加单钟或加双钟').optional(),
           })
           .refine((l) => (l.technicianId === undefined) === (l.callType === undefined), '选了技师时请同时选择点钟或轮钟'),
       )
@@ -277,7 +280,30 @@ export async function postChargesTx(tx: Tx, deps: Deps, visitId: number, input: 
     addonOf: number | null;
     /** 套餐（8.1.17 BW7）：这一份含的几样（拆子项单、扣子项的沽清） */
     parts: ComboPartPlan[] | null;
+    /** 单双钟加钟选择（迁移 686）：加单钟 / 加双钟；非加钟或未区分时为空 */
+    clockExtendMode: ExtendMode | null;
+    /** 计划总时长（分钟，迁移 686）：用于双钟加单钟半时长等；空时按项目默认时长×数量 */
+    plannedMinutes: number | null;
   };
+  const hasExtendMode = input.lines.some((l) => l.extendMode !== undefined);
+  if (hasExtendMode && options.session?.extendId === undefined) {
+    throw unprocessable('EXTEND_MODE_NOT_EXTENSION', '单双钟加钟方式只能用于加钟');
+  }
+  const clockRulesForExtend = hasExtendMode ? await loadClockroomRules(tx) : null;
+  // 单双钟（店主 2026-12-15）：项目标了钟型的按标的，没标的按时长与分界（itemClockCategory）；只读，不加锁
+  const extendItems = hasExtendMode
+    ? new Map(
+        (
+          await tx<{ id: number; durationMinutes: number | null; clockKind: ClockKind | null }[]>`
+            SELECT id, duration_minutes, clock_kind FROM service_items WHERE id IN ${tx([...new Set(input.lines.map((l) => l.itemId))])}`
+        ).map((r) => [Number(r.id), r]),
+      )
+    : null;
+  /**
+   * 加钟（挂到上钟中的钟单）：只能加钟单本身的项目（店主 2026-12-15 做法二），价格档跟原钟单走、由 extensionLine 定好带来，
+   * 不按技师此刻的等级改档（店主 2026-12-15「客人做的专业就只能按自己做的项目价格加」）。原钟单没有档位的旧数据照原来按技师等级核对
+   */
+  const extending = options.session?.extendId !== undefined;
   const lines: Line[] = [];
   // 8.1.39：现场定价、称重的那几行（写进出品单备注与审计）
   const priceNotes = new Map<number, string>();
@@ -295,9 +321,11 @@ export async function postChargesTx(tx: Tx, deps: Deps, visitId: number, input: 
       if (!item.technicianRequired) throw unprocessable('TECHNICIAN_NOT_NEEDED', `「${item.name}」不需要技师，请刷新页面后重新登记`);
       const t = techs.get(l.technicianId);
       if (!t) throw notFound('技师不存在，请刷新后重新选择');
-      const why = canServe(t, item, techRules.tierByGrade);
+      // 加钟带着原钟单的档位：技师上钟以后改了等级也照原档加（客人做的专业就按专业价加），等级只在新派的钟上起作用
+      const keepTier = extending && l.tier !== undefined;
+      const why = canServe(t, item, techRules.tierByGrade && !keepTier);
       if (why) throw unprocessable('TECHNICIAN_UNAVAILABLE', `${t.techNo} 号 ${t.name}：${why}，请换一位技师`);
-      const chosen = tierFor(t, item, l.tier ?? item.prices[0]!.tier, techRules.tierByGrade);
+      const chosen = keepTier ? l.tier! : tierFor(t, item, l.tier ?? item.prices[0]!.tier, techRules.tierByGrade);
       if (l.tier && l.tier !== chosen) {
         throw conflict('TECHNICIAN_TIER', `${t.techNo} 号 ${t.name}是${gradeLabel(t.grade)}，「${item.name}」按${TECH_TIER_LABELS[chosen]}档计价，请刷新后重新确认`);
       }
@@ -315,7 +343,28 @@ export async function postChargesTx(tx: Tx, deps: Deps, visitId: number, input: 
     if ((l.hold || l.urgent || l.takeaway) && stationId === null) throw unprocessable('DISH_FLAG_NOT_ALLOWED', `「${item!.name}」不进厨房，不用标等叫、加急、打包`);
     // 8.1.39：时价 / 杂项、称重的菜按点的时候填的价、斤数计（小程序扫码点餐、平板电子菜单点不了，请服务员点）
     const mode = applyPriceMode(item!.priceMode, listed, l, { channel: !!channel || meta.deliverTo !== undefined });
-    const priced = mode.line;
+    let priced = mode.line;
+    let clockExtendMode: ExtendMode | null = null;
+    let plannedMinutes: number | null = null;
+    if (l.extendMode !== undefined && clockRulesForExtend) {
+      const spec = extendItems?.get(l.itemId);
+      const itemMinutes = spec?.durationMinutes ?? clockRulesForExtend.defaultMinutes;
+      const clockKind = spec?.clockKind ?? null;
+      const cat = itemClockCategory(itemMinutes, clockRulesForExtend.singleClockMaxMinutes, clockKind);
+      if (cat === 'single' && l.extendMode === 'double') {
+        throw unprocessable(
+          'EXTEND_MODE_SINGLE_ONLY',
+          `「${priced.name}」是单钟项目（${clockCategoryText(itemMinutes, clockRulesForExtend.singleClockMaxMinutes, clockKind)}），只能整个项目加：加单钟（原价、原时长）`,
+        );
+      }
+      // 半价按客人这一档的价算（priced 已按原钟单的档位取价）：专业的加专业价的一半，资深的加资深价的一半
+      const q = quoteExtension(itemMinutes, priced.unitPrice, l.extendMode, clockRulesForExtend.singleClockMaxMinutes, clockKind);
+      clockExtendMode = q.mode;
+      plannedMinutes = q.minutes * l.quantity;
+      const suffix = cat === 'double' && q.mode === 'single' ? '（加单钟）' : '';
+      const nextName = suffix ? `${priced.name.slice(0, 48 - suffix.length)}${suffix}` : priced.name;
+      priced = { ...priced, name: nextName, unitPrice: q.unitPrice, amount: q.unitPrice * l.quantity };
+    }
     if (mode.detail) priceModeDetails.push({ name: priced.name, ...mode.detail });
     priceNotes.set(lines.length, mode.note);
     lines.push({
@@ -331,6 +380,8 @@ export async function postChargesTx(tx: Tx, deps: Deps, visitId: number, input: 
       note: l.note ?? '',
       addonOf: null,
       parts: null,
+      clockExtendMode,
+      plannedMinutes,
     });
   }
   // 8.2.4：选了档口的临时项目照常出厨房单（记在「餐饮」、建出品单；没有菜品，不扣沽清、不扣料）。只读档口，不加锁
@@ -364,6 +415,8 @@ export async function postChargesTx(tx: Tx, deps: Deps, visitId: number, input: 
       note: '',
       addonOf: null,
       parts: null,
+      clockExtendMode: null,
+      plannedMinutes: null,
     });
   }
   // 8.1.17（docs/DISHES_V8117.md）：做法（分组、加价、必选）与加料（挂在主菜那一行上），点单页、桌台、平板与这里同一个核对；
@@ -402,7 +455,14 @@ export async function postChargesTx(tx: Tx, deps: Deps, visitId: number, input: 
     const ids = await attachSessions(tx, deps, {
       visitId: visit.id,
       tagCode: tag!.code,
-      lines: techLines.map((l) => ({ itemId: l.itemId!, quantity: l.quantity, technicianId: l.technicianId!, callType: l.callType! })),
+      lines: techLines.map((l) => ({
+        itemId: l.itemId!,
+        quantity: l.quantity,
+        technicianId: l.technicianId!,
+        callType: l.callType!,
+        ...(l.plannedMinutes !== null ? { plannedMinutes: l.plannedMinutes } : {}),
+        ...(l.clockExtendMode !== null ? { extendMode: l.clockExtendMode } : {}),
+      })),
       date,
       at,
       actor: ctx.actor,
@@ -424,11 +484,11 @@ export async function postChargesTx(tx: Tx, deps: Deps, visitId: number, input: 
   for (const l of lines) {
     const [row] = await tx<{ id: number }[]>`
       INSERT INTO bill_lines (bill_id, source, item_id, tier, name, unit_price, quantity, amount, post_key, business_date, posted_by, posted_at,
-                              technician_id, call_type, session_id, addon_of, clock_extension, tech_star, no_dispatch)
+                              technician_id, call_type, session_id, addon_of, clock_extension, tech_star, clock_extend_mode, planned_minutes, no_dispatch)
       VALUES (${bill!.id}, ${l.source}, ${l.itemId}, ${l.tier}, ${l.name}, ${l.unitPrice}, ${l.quantity}, ${l.amount}, ${key}, ${date},
               ${ctx.actor.id}, ${at}, ${l.technicianId}, ${l.callType}, ${sessionIds.get(l) ?? null},
               ${l.addonOf === null ? null : lineIds.get(lines[l.addonOf]!)!}, ${options.session?.extendId !== undefined && l.technicianId !== null}, ${l.techStar},
-              ${l.noDispatch})
+              ${l.clockExtendMode}, ${l.plannedMinutes}, ${l.noDispatch})
       RETURNING id`;
     lineIds.set(l, row!.id);
   }

@@ -986,3 +986,10 @@
 4. 含「馄饨」这类二级字的菜名：这两个字落到朱雀仿宋（ZX2 写明的缺字），其余是 TW-Sung。
 5. 浏览器的控制台没有「OTS parsing error」；开发者工具「网络」里能看到 `TW-Sung-98-1-2-dev-*.ttf`（`content-encoding: br`）与 `TangqiSerifWide-Light-*.woff2` 各下载一次；没有 Lusitana、Average Sans、Playfair Display 的请求。
 6. 自动化：`tests/emenu-brand-font.test.ts`（字体文件摘要、授权、三串字体、主题选项、量宽字体串）、`tests/static-compression.test.ts`（TTF 预压缩、解开逐字节一样）、`e2e/emenu-8114.spec.ts`（页面画出来的宽与 Em En 量的一样、10 个数字 = 5 个字宽、三个字体文件下载到）。
+
+## 27. 8.4.x 工作台优化：复制粘贴、文本框跟着字、顶对齐、添加版式（店主 2026-12-15）
+
+店主转来《工作台优化需求》四条。设计与验收对照单独成文：[`EMENU_STUDIO_1215.md`](EMENU_STUDIO_1215.md)；做法 `PENDING_DECISIONS.md`「8.4.x 工作台优化（店主 2026-12-15 转来《工作台优化需求》）」GB1–GB9。平板这边看得到的变化：
+
+- 在工作台里换用了新增版式的页，平板上照那一种画（同版式别的页不变）；后台「分类与版面」的预览也一样。平板拿到的菜单多一个可选的 `layouts`（没新增过版式就没有）。
+- 工作台里「宽高跟着字」的文字，平板上不裁字：英文比中文长时照样画全。固定大小的文字、没用新增版式的页逐像素不变。

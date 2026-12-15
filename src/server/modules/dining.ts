@@ -22,10 +22,7 @@ import {
   DINING_OUTLET_KEYS,
   DINING_OUTLET_LABELS,
   isDiningOutlet,
-  parseSlotKey,
   stationOutletByName,
-  splitSlotKey,
-  slotLabel,
   type DiningAdmin,
   type DiningGuest,
   type DiningMenu,
@@ -42,13 +39,12 @@ import {
   type MenuDish,
 } from '@shared/dining';
 import { MAX_DIRTY_ALERT_MINUTES } from '@shared/frontdesk-v8117';
-import { assertGroupsUnused, OutletGroupsInput, registerDiningV8139Routes, stationWindowsOf } from './dining-v8139';
-import { groupStationOverrides, pinnedForStation, registerDiningV8224Routes } from './dining-v8224';
+import { registerDiningV8139Routes, stationWindowsOf } from './dining-v8139';
 import { MAX_SERVICE_FEE_BP } from '@shared/table-charges';
 import { MAX_RETURN_WINDOW_MINUTES } from '@shared/dining-v8224';
 import { minuteOfDay } from '@shared/business-date';
 import { inWindow, notOnSaleText, onSaleAt, stationAt, type DishStationWindow, type DishWindow } from '@shared/dining-v8139';
-import { defaultTier, sortTiers, type TierPrice } from '@shared/catalog';
+import { defaultTier, type TierPrice } from '@shared/catalog';
 import type { DishPart } from '@shared/dishes';
 import { can } from '@shared/permissions';
 import type { FrontdeskOpLookup } from '@shared/frontdesk';
@@ -65,6 +61,7 @@ import { saveRuleSetting } from '../lib/rule-settings';
 import { recordPartUsage, recordRecipeUsage, reversePartUsage, reverseRecipeUsage } from './stock-usage';
 import { settingRow, type SettingSource } from '../lib/store-settings';
 import { currentStoreId } from '../lib/store-context';
+import { lockOpKey } from '../lib/fences';
 import { DeliverRoomField, findGuestByRoom, findGuestByTag, prepareDiningOrder } from './dining-order-v8115';
 import { comboPartsOf, withDishOptions } from './dish-options';
 import { loadDishZoneLimits, storeZones } from './dish-zones';
@@ -72,22 +69,39 @@ import { loadDishLocations, menuZoneIds, zonesWithKind } from './dish-locations'
 import { loadRoomSets } from './room-sets';
 import type { ComboPartPlan, KitchenFlags } from './dish-lines';
 import { pendingAddonsColumn } from './dish-addon-void';
-import { pendingPartsColumn, releaseHeldParts } from './part-hold';
+import { pendingPartsColumn, releaseHeldParts, servedWithHeldParts } from './part-hold';
 import { madeInKitchen, markPaper, onPaper, paperKitchen, paperKitchenDone, type DishRaw } from './kitchen-screen';
 import { dishLimitChanges } from './dining-limit-log';
 import { loadSettings } from './settings';
 import { assertStationPrinter, kitchenPrintAlerts, kitchenPrinterOptions, registerKitchenChanges, registerKitchenTickets } from './kitchen-print';
 import { recordKitchenCopies } from './dish-print-stations';
 import { MEAL_PERIOD_KEYS, MEAL_PERIOD_LABELS, type MealPeriod } from '@shared/dining-meals';
-import { effectiveSaleWindows, isSalePeriod, normalizeSalePeriods, notInPeriodText, onSaleNow, salePeriodWindows, type SalePeriod } from '@shared/menu-rules';
+import {
+  BAR_OUTLETS,
+  barSaleWindows,
+  barWindowOf,
+  effectiveSaleWindows,
+  isSalePeriod,
+  normalizeSalePeriods,
+  notInBarHoursText,
+  notInPeriodText,
+  onSaleNow,
+  salePeriodWindows,
+  type BarHours,
+  type SalePeriod,
+} from '@shared/menu-rules';
 import { kitchenPassConfig, lockStationForParent, saveKitchenPass } from './kitchen-pass';
 import { cupLabelConfig, labelPrinterOptions, registerCupLabels, saveCupLabelConfig } from './cup-label-print';
 
 export async function loadDiningRules(db: SettingSource): Promise<DiningRules> {
   const row = await settingRow<Partial<DiningRules>>(db, 'dining_rules');
   const rules = { ...DEFAULT_DINING_RULES, ...row?.value };
-  // 1205-00 以前存的餐段没有「单独卖」：照以前的做法都能单买
-  return { ...rules, mealPeriods: rules.mealPeriods.map((p) => ({ ...p, sellAlone: p.sellAlone ?? true })) };
+  // 1205-00 以前存的餐段没有「单独卖」：照以前的做法都能单买；SM40 以前存的没有水吧、果吧供应时间：不限
+  return {
+    ...rules,
+    mealPeriods: rules.mealPeriods.map((p) => ({ ...p, sellAlone: p.sellAlone ?? true })),
+    barHours: { ...DEFAULT_DINING_RULES.barHours, ...rules.barHours },
+  };
 }
 
 // ───────────────────────── 挂账时建出品单（frontdesk/bills.ts 调用） ─────────────────────────
@@ -101,7 +115,7 @@ export interface DiningClock {
 /**
  * 进厨房的菜品：餐饮功能开启、挂在启用的档口上的项目 → 档口（需要技师的项目不进厨房）。
  * 8.1.39：设了档口时段的，这一刻落在哪一段就到那一段的档口（那个档口停用了的照菜品自己的档口）；出品单记的就是这里给的档口。
- * 8.2.4：没单独设档口的菜，分组设了默认档口的按分组走（档口时段优先）
+ * 菜品 SKU 表第 3 批（SM8）：不再有分组默认档口，只看菜自己配的档口（升级时已落到菜上，dining-v8224.ts）
  */
 export async function kitchenStationsOf(db: Db, itemIds: number[], clock: DiningClock): Promise<Map<number, number>> {
   const unique = [...new Set(itemIds)];
@@ -117,11 +131,7 @@ export async function kitchenStationsOf(db: Db, itemIds: number[], clock: Dining
       )
     : new Map<number, DishStationWindow[]>();
   const minute = minuteOfDay(clock.at, clock.timeZone);
-  const byGroup = await groupStationOverrides(
-    db,
-    rows.map((r) => r.id),
-  );
-  return new Map(rows.map((r) => [r.id, stationAt(byGroup.get(r.id)?.id ?? r.stationId, windows.get(r.id), minute)]));
+  return new Map(rows.map((r) => [r.id, stationAt(r.stationId, windows.get(r.id), minute)]));
 }
 
 export interface DishLine {
@@ -137,12 +147,12 @@ export interface DishLine {
  * 返回扣过沽清的项目（退菜时按原份数加回）。套餐的子项（8.1.17）与单点的同一道菜合起来算
  */
 export async function takeDishLimits(tx: Tx, lines: DishLine[], date: string, clock: DiningClock): Promise<Set<number>> {
-  const wanted = new Map<number, { label: string; quantity: number }>();
+  const wanted = new Map<number, { label: string; quantity: number; direct: boolean }>();
   for (const l of lines) {
     const cur = wanted.get(l.itemId);
     // 提示用单点的菜名；只在套餐里点了的写哪个套餐里的
     const label = l.within ? (cur?.label ?? `「${l.within}」里的「${l.name}」`) : `「${l.name}」`;
-    wanted.set(l.itemId, { label, quantity: (cur?.quantity ?? 0) + l.quantity });
+    wanted.set(l.itemId, { label, quantity: (cur?.quantity ?? 0) + l.quantity, direct: (cur?.direct ?? false) || !l.within });
   }
   if (wanted.size === 0) return new Set();
   // 8.1.39（R3）：售卖时段——不在时段里的菜整笔拒绝（手牌、桌台、电子菜单、小程序、房态点单都走这里；补录纸质单的不走）。只读、不加锁
@@ -163,19 +173,45 @@ export async function takeDishLimits(tx: Tx, lines: DishLine[], date: string, cl
   return new Set(rows.map((r) => r.itemId));
 }
 
-/** 售卖时段（8.1.39 R3）：这几道菜（含套餐的子项）此刻都要在时段里，有一道不在整笔拒绝（409 DISH_NOT_ON_SALE） */
-async function assertOnSale(db: Db, wanted: Map<number, { label: string }>, clock: DiningClock) {
+/**
+ * 售卖时段（8.1.39 R3）：这几道菜（含套餐的子项）此刻都要在时段里，有一道不在整笔拒绝（409 DISH_NOT_ON_SALE）。
+ * 水吧、果吧的供应时间（SM40）：单点的水吧果吧菜还要在这一处的供应时间里；套餐的子项不看供应时间（SM41，照套餐自己的时间卖）
+ */
+async function assertOnSale(db: Db, wanted: Map<number, { label: string; direct: boolean }>, clock: DiningClock) {
   // 菜单配置第 3a 批（MC8）：勾了餐段的按餐段卖（时间读餐饮规则的餐段，两餐之间的空档不卖），没勾的照旧看售卖时段
-  const rows = await db<{ id: number; saleWindows: DishWindow[] | null; salePeriods: string[] | null }[]>`
-    SELECT id, sale_windows, sale_periods FROM service_items
-    WHERE id IN ${db([...wanted.keys()])} AND (sale_windows IS NOT NULL OR sale_periods IS NOT NULL) ORDER BY id`;
+  const rules = await loadDiningRules(db);
+  const { mealPeriods } = rules;
+  const barSet = BAR_OUTLETS.some((o) => rules.barHours[o]);
+  const rows = await db<
+    {
+      id: number;
+      saleWindows: DishWindow[] | null;
+      salePeriods: string[] | null;
+      category: string;
+      diningOutlet: string | null;
+      diningGroup: string;
+      stationName: string | null;
+    }[]
+  >`
+    SELECT i.id, i.sale_windows, i.sale_periods, i.category, i.dining_outlet, i.dining_group, s.name AS station_name
+    FROM service_items i LEFT JOIN kitchen_stations s ON s.id = i.station_id
+    WHERE i.id IN ${db([...wanted.keys()])} AND (${barSet} OR i.sale_windows IS NOT NULL OR i.sale_periods IS NOT NULL) ORDER BY i.id`;
   if (rows.length === 0) return;
   const minute = minuteOfDay(clock.at, clock.timeZone);
-  const { mealPeriods } = await loadDiningRules(db);
+  const outlets = diningOutletsOf(rules);
   for (const r of rows) {
     const salePeriods = normalizeSalePeriods((r.salePeriods ?? []).filter(isSalePeriod));
+    const { label, direct } = wanted.get(r.id)!;
+    const outlet = barSet && direct ? diningSlotOf({ outlet: r.diningOutlet, group: r.diningGroup, category: r.category, stationName: r.stationName }, outlets).outlet : null;
+    const bar = outlet ? barSaleWindows({ salePeriods, saleWindows: r.saleWindows }, outlet, rules) : null;
+    if (bar) {
+      if (bar.some((w) => inWindow(w, minute))) continue;
+      throw conflict('DISH_NOT_ON_SALE', notInBarHoursText(label, DINING_OUTLET_LABELS[outlet!], barWindowOf(rules.barHours, outlet!)!, bar), {
+        itemId: r.id,
+        saleWindows: bar,
+      });
+    }
     if (onSaleNow({ salePeriods, saleWindows: r.saleWindows }, mealPeriods, minute)) continue;
-    const label = wanted.get(r.id)!.label;
     if (salePeriods) {
       const windows = salePeriodWindows(salePeriods, mealPeriods);
       throw conflict('DISH_NOT_ON_SALE', notInPeriodText(label, salePeriods, windows), { itemId: r.id, salePeriods, saleWindows: windows });
@@ -386,7 +422,11 @@ async function stationsWithCount(db: Db): Promise<KitchenStation[]> {
  * 菜品的售卖时间（点单页灰显、写几点卖）：菜单配置第 3a 批（MC8）起勾了餐段的按餐段算（勾了全天的不带），
  * 没勾的照旧带自己设的售卖时段（没设的不带）
  */
-function saleFields(item: { salePeriods: SalePeriod[] | null; saleWindows: DishWindow[] | null }, mealPeriods: MealPeriod[], minute: number | null) {
+function saleFields(item: { salePeriods: SalePeriod[] | null; saleWindows: DishWindow[] | null }, outlet: string, rules: { mealPeriods: MealPeriod[]; barHours: BarHours }, minute: number | null) {
+  const { mealPeriods } = rules;
+  // 水吧、果吧的供应时间（SM40）：这一处设了的，写重叠的那几段（点单页、吧台照它灰掉、写几点供应）
+  const bar = barSaleWindows(item, outlet, rules);
+  if (bar) return { ...(item.salePeriods ? { salePeriods: item.salePeriods } : {}), saleWindows: bar, offSale: minute !== null && !bar.some((w) => inWindow(w, minute)) };
   if (item.salePeriods) {
     if (item.salePeriods.includes('all')) return { salePeriods: item.salePeriods };
     const windows = effectiveSaleWindows(item, mealPeriods);
@@ -412,7 +452,6 @@ export async function kitchenDishes(db: Db, today: string, clock?: DiningClock):
       remaining: number | null;
       diningOutlet: string | null;
       diningGroup: string;
-      catalogCategory: MenuDish['catalogCategory'];
       priceMode: PriceMode;
       saleWindows: DishWindow[] | null;
       salePeriods: string[] | null;
@@ -420,9 +459,7 @@ export async function kitchenDishes(db: Db, today: string, clock?: DiningClock):
   >`
     SELECT i.id, i.name, i.category, i.station_id, s.name AS station_name, ${pricesColumn(db)} AS prices, i.sale_windows, i.sale_periods,
            (SELECT d.remaining FROM dish_limits d WHERE d.item_id = i.id AND d.business_date = ${today}) AS remaining,
-           i.dining_outlet, i.dining_group, i.price_mode,
-           CASE WHEN i.catalog_category_code IS NULL THEN NULL
-                ELSE json_build_object('code', i.catalog_category_code, 'name', i.catalog_category_name, 'group', coalesce(i.catalog_group, ''), 'sort', coalesce(i.catalog_sort, 0)) END AS catalog_category
+           i.dining_outlet, i.dining_group, i.price_mode
     FROM service_items i JOIN kitchen_stations s ON s.id = i.station_id AND s.active
     WHERE i.active AND NOT i.technician_required ORDER BY i.dish_sort NULLS LAST, s.sort_order, s.id, i.sort_order, i.id`;
   const rules = await loadDiningRules(db);
@@ -435,28 +472,20 @@ export async function kitchenDishes(db: Db, today: string, clock?: DiningClock):
         { activeOnly: true },
       )
     : new Map<number, DishStationWindow[]>();
-  // 8.2.4：跟分组默认档口走的菜
-  const byGroup = await groupStationOverrides(
-    db,
-    rows.map((r) => r.id),
-  );
   // 8.1.17（BW10）：菜品表里排过的按排的先后（同一个小类挨在一起），没排过的在后面、照原来的顺序
-  return rows.map(({ prices, diningOutlet, diningGroup, catalogCategory, saleWindows, salePeriods: rawPeriods, priceMode, ...r }) => {
+  return rows.map(({ prices, diningOutlet, diningGroup, saleWindows, salePeriods: rawPeriods, priceMode, ...r }) => {
     const slot = diningSlotOf({ outlet: diningOutlet, group: diningGroup, category: r.category, stationName: r.stationName }, outlets);
     // 8.1.39：此刻落在哪一段档口时段的，写那个档口
     const timed = minute === null ? undefined : windows.get(r.id)?.find((w) => inWindow(w, minute));
-    // 8.1.17（BW5）：多档的菜带上各档的价，点单时弹出来选；只有一档的不带。价目表来的菜带上「餐段 → 分类」（重做第三批）
-    const grouped = byGroup.get(r.id);
+    // 菜品 SKU 表第 3 批（3c）：价目表不再管菜，不再带价目表的「餐段 → 分类」（点单页只按表里的分类分）；
+    // 3d（SM11）：一道菜一个售价，点单不再选档（以前多档的菜带上各档的价让点单时选，BW5）
     return {
       ...r,
-      ...(grouped ? { stationId: grouped.id, stationName: grouped.name } : {}),
       ...(timed ? { stationId: timed.stationId, stationName: timed.stationName ?? r.stationName } : {}),
-      ...saleFields({ salePeriods: normalizeSalePeriods((rawPeriods ?? []).filter(isSalePeriod)), saleWindows }, rules.mealPeriods, minute),
+      ...saleFields({ salePeriods: normalizeSalePeriods((rawPeriods ?? []).filter(isSalePeriod)), saleWindows }, slot.outlet, rules, minute),
       price: defaultPrice(prices),
       outlet: slot.outlet,
       group: slot.group,
-      ...(prices.length > 1 ? { prices: sortTiers(prices) } : {}),
-      ...(catalogCategory ? { catalogCategory } : {}),
       // 8.1.39：时价 / 杂项、称重的菜才带（点单页点的时候弹出来填价、斤数）
       ...(priceMode !== 'fixed' ? { priceMode } : {}),
     };
@@ -647,7 +676,7 @@ export async function diningGuestOf(db: Db, visitId: number): Promise<DiningGues
       SELECT k.id, k.bill_line_id, k.item_id, l.name, k.quantity, k.note, k.status, k.rush_count, k.created_at, l.amount, l.posted_by, l.posted_at,
              l.addon_of, ${pendingAddonsColumn(db)}, k.hold, k.urgent, k.takeaway, k.served_qty, ${pendingPartsColumn(db)}
       FROM kitchen_items k JOIN bill_lines l ON l.id = k.bill_line_id
-      WHERE k.visit_id = ${v.visitId} AND k.status IN ('queued', 'cooking', 'done') ORDER BY k.id`,
+      WHERE k.visit_id = ${v.visitId} AND (k.status IN ('queued', 'cooking', 'done') OR ${servedWithHeldParts(db)}) ORDER BY k.id`,
   );
   return {
     visitId: v.visitId,
@@ -800,15 +829,26 @@ export async function kitchenPartAction(deps: Deps, id: number, action: PartActi
   });
 }
 
-/** 催单：服务员按客人催，厨房屏上这道菜标出催了几次 */
+const RushInput = z.object({ clientKey: z.uuid('缺少有效的操作编号，请刷新页面后重试') });
+
 /**
  * 催菜：记催了几次（厨房屏上标「催 N」）。厨房屏关着、餐厅的菜（不在水吧、果吧做的）：还没上的都能催，在打过这道菜的厨房单上各补一张「催单」小单；
- * 返回打了几张（0 = 档口没配打印机、原单还没交给打印机，催单打不出来，页面照这个提示）；厨房屏开着、水吧果吧的为 null
+ * 返回打了几张（0 = 档口没配打印机、原单还没交给打印机，催单打不出来，页面照这个提示）；厨房屏开着、水吧果吧的为 null。
+ * 带操作编号（#599 Codex 审查）：同一个编号原样重提返回原来的结果，不多记一次、不多打一张；用在别的出品单上拒绝。
+ * 按编号查回排在最前（锁住编号以后先查，查到就不再核对这道菜现在的状态）。
  */
-export async function rushDish(deps: Deps, id: number, ctx: OpContext): Promise<{ slips: number | null }> {
+export async function rushDish(deps: Deps, id: number, raw: unknown, ctx: OpContext): Promise<{ slips: number | null }> {
+  const { clientKey } = parse(RushInput, raw);
   const at = ctx.at ?? new Date();
   return deps.sql.begin(async (tx) => {
     await setTxTimeouts(tx);
+    await lockOpKey(tx, `kitchen_rush:${clientKey}`);
+    const [seen] = await tx<{ kitchenItemId: number; storeId: number; slips: number | null }[]>`
+      SELECT kitchen_item_id, store_id, slips FROM kitchen_rushes WHERE client_key = ${clientKey}`;
+    if (seen) {
+      if (Number(seen.kitchenItemId) !== id || Number(seen.storeId) !== currentStoreId()) throw conflict('IDEMPOTENCY_CONFLICT', '该操作编号已用于另一笔不同的业务，请刷新页面后重新发起');
+      return { slips: seen.slips };
+    }
     // 与开始做、出餐、标记同一把锁（出品单一行）；催单小单在锁里登记（原单 FOR SHARE，见 registerKitchenChanges）
     const [k] = await tx<({ status: KitchenStatus; hold: boolean } & DishRaw)[]>`
       SELECT k.status, k.hold, k.item_id, si.dining_outlet, si.dining_group, si.category, iss.name AS item_station
@@ -825,7 +865,10 @@ export async function rushDish(deps: Deps, id: number, ctx: OpContext): Promise<
       if (k.status === 'served' && screen.trackServed) throw conflict('DISH_CHANGED', '这道菜已经上了，不用催了');
     } else if (k.status !== 'queued' && k.status !== 'cooking') throw conflict('DISH_CHANGED', '这道菜已经出餐或退了，不用催了');
     await tx`UPDATE kitchen_items SET rush_count = rush_count + 1, rushed_at = ${at} WHERE id = ${id}`;
-    return { slips: paper ? await registerKitchenChanges(tx, { kitchenItemIds: [id], kind: 'rush', at, actorId: ctx.actor.id }) : null };
+    const slips = paper ? await registerKitchenChanges(tx, { kitchenItemIds: [id], kind: 'rush', at, actorId: ctx.actor.id }) : null;
+    await tx`INSERT INTO kitchen_rushes (store_id, kitchen_item_id, client_key, slips, staff_id, created_at)
+      VALUES (${currentStoreId()}, ${id}, ${clientKey}, ${slips}, ${ctx.actor.id}, ${at})`;
+    return { slips };
   });
 }
 
@@ -917,6 +960,12 @@ const OWNER_ONLY_RULE_LABELS: Record<(typeof OWNER_ONLY_DINING_RULES)[number], s
   firstCupFree: '水吧赠饮',
   waterGiftHours: '水吧赠饮每几小时一杯',
 };
+const BarWindowInput = z
+  .object({
+    start: z.number('时间不正确').int('时间不正确').min(0, '时间不正确').max(1439, '时间不正确'),
+    end: z.number('时间不正确').int('时间不正确').min(0, '时间不正确').max(1439, '时间不正确'),
+  })
+  .refine((w) => w.start !== w.end, '供应时间的开始和结束不能是同一时间（不限时间就不用设）');
 const RulesInput = z.object({
   enabled: z.boolean(),
   trackServed: z.boolean(),
@@ -935,8 +984,6 @@ const RulesInput = z.object({
   // 8.1.17（BW-2）：维修到点自动恢复、待清台多久算久了
   autoRestore: z.boolean(),
   dirtyAlertMinutes: z.number('分钟数必须是整数').int('分钟数必须是整数').min(1, '至少 1 分钟').max(MAX_DIRTY_ALERT_MINUTES, `最多 ${MAX_DIRTY_ALERT_MINUTES} 分钟`),
-  // 8.1.39（R4）：餐厅、水吧的小分类
-  outletGroups: OutletGroupsInput,
   // 8.2.4：门店的服务费默认、用在哪些桌；已结账的包房单多久以内能返台
   serviceFeeBp: z.number('服务费比例不正确').int('服务费比例不正确').min(0, '服务费比例不能是负数').max(MAX_SERVICE_FEE_BP, '服务费最多 30%'),
   serviceFeeScope: z.enum(['rooms', 'all'], '服务费用在哪些桌不正确'),
@@ -949,8 +996,6 @@ const RulesInput = z.object({
     .min(1, '至少 1 小时')
     .max(MAX_WATER_GIFT_HOURS, `最多 ${MAX_WATER_GIFT_HOURS} 小时`)
     .default(DEFAULT_DINING_RULES.waterGiftHours),
-  // 菜单配置第 3a 批（MC16）：餐厅点单必须填桌号
-  requireTable: z.boolean(),
   // 8.2.8：餐厅的餐段与裸票餐费（四段各一条，价钱 0 = 这一段不供餐）
   mealPeriods: z
     .array(
@@ -966,6 +1011,8 @@ const RulesInput = z.object({
     .length(MEAL_PERIOD_KEYS.length, '四个餐段都要填')
     .refine((ps) => new Set(ps.map((p) => p.key)).size === ps.length, '餐段重复了')
     .refine((ps) => ps.every((p) => p.start !== p.end), '餐段的开始和结束不能是同一时间'),
+  // 店主 2026-12-15 SM40：水吧、果吧的供应时间（null = 不限）。不设默认值：旧页面不带的照存着的（loadDiningRules 已补成不限）
+  barHours: z.object({ water: BarWindowInput.nullable(), fruit: BarWindowInput.nullable() }, '供应时间不正确'),
 });
 const StationInput = z.object({
   name: z.string().trim().min(1, '请填写档口名称').max(MAX_STATION_NAME, `档口名称最多 ${MAX_STATION_NAME} 字`),
@@ -982,33 +1029,11 @@ const StationInput = z.object({
  * 菜品的出品档口与点单分类（8.1.7）：两样都可以不带（不带的不改），至少带一样。
  * slot 是点单分类的编码（restaurant:餐饮、water:调酒、fruit……），null 为「按默认归」（清掉设过的）
  */
-const ItemsInput = z.object({
-  items: z
-    .array(
-      z
-        .object({
-          id: z.number().int().positive(),
-          stationId: z.number().int().positive().nullable().optional(),
-          slot: z
-            .string()
-            .max(40)
-            .nullable()
-            .optional()
-            // 8.1.39：小分类按后台设的名单，在事务里核对（这里只看样子）
-            .refine((v) => v === undefined || v === null || isDiningOutlet(splitSlotKey(v).outlet), '点单分类不对，请刷新后重试'),
-        })
-        .refine((i) => i.stationId !== undefined || i.slot !== undefined, '没有要调整的内容'),
-    )
-    .min(1, '没有要调整的菜品')
-    .max(500),
-});
 
 export function registerDiningRoutes(app: FastifyInstance, deps: Deps) {
   const { sql } = deps;
   // 8.1.39（餐饮 B）：小分类名单、前台结账核对的只看餐饮
   registerDiningV8139Routes(app, deps);
-  // 8.2.4：菜单分组的默认档口、菜品「单独设档口」
-  registerDiningV8224Routes(app, deps);
 
   // 后台「餐饮 → 餐饮设置」：规则（店主；菜单配置第 1 批起「餐饮设置」也能改不碰钱的那些项）、出品档口与菜品的档口（管理价目或餐饮设置）
   app.get('/api/admin/dining', { preHandler: guardAny('settings.manage', 'catalog.manage', 'dining.settings') }, async () => diningAdmin(sql));
@@ -1019,7 +1044,7 @@ export function registerDiningRoutes(app: FastifyInstance, deps: Deps) {
       sql,
       'dining_rules',
       loadDiningRules,
-      async (before, tx) => {
+      async (before) => {
         const parsed = parse(RulesInput, { ...before, ...parse(RulesInput.partial(), req.body) });
         // 菜单配置第 1 批（MC24）：只有「餐饮设置」的人改到和钱有关的项一律拒绝（照存进来的值比，没改的照常带着）
         if (ownerOnly) {
@@ -1030,10 +1055,8 @@ export function registerDiningRoutes(app: FastifyInstance, deps: Deps) {
           const priced = mealPriceChanges(was.mealPeriods, parsed.mealPeriods);
           if (priced.length) throw forbidden(`${priced.map((k) => MEAL_PERIOD_LABELS[k]).join('、')}的餐费、单独卖只有能「修改经营规则设置」的人能改（起止时间可以改）`);
         }
-        // 8.1.39（R4）：删掉、改名的小分类还有菜在用的不让存
-        await assertGroupsUnused(tx, before, parsed);
-        // 8.2.4：分组默认档口在「档口与出品」里单独改，保存餐饮规则不动它
-        return { ...parsed, groupStations: before.groupStations };
+        // 菜品 SKU 表第 3 批：小分类只由菜品表定（第 4.2 节），「餐厅点单必须填桌号」换成按表点单以后一直要（SM17），保存餐饮规则不动这两样
+        return { ...before, ...parsed };
       },
       ctxOf(req),
     );
@@ -1128,86 +1151,6 @@ export function registerDiningRoutes(app: FastifyInstance, deps: Deps) {
     return diningAdmin(sql);
   });
 
-  // 菜品的出品档口与点单分类（8.1.7）：只提交要改的菜品（按项目 id 升序加锁）
-  app.put('/api/admin/dining/items', { preHandler: guard('catalog.manage') }, async (req) => {
-    const { items } = parse(ItemsInput, req.body);
-    const ids = [...new Set(items.map((i) => i.id))];
-    if (ids.length !== items.length) throw unprocessable('DUPLICATE_ITEM', '同一道菜提交了两次');
-    await sql.begin(async (tx) => {
-      const rows = await tx<{ id: number; name: string; category: string; stationId: number | null; technicianRequired: boolean; diningOutlet: string | null; diningGroup: string }[]>`
-        SELECT id, name, category, station_id, technician_required, dining_outlet, dining_group FROM service_items WHERE id IN ${tx(ids)} ORDER BY id FOR UPDATE`;
-      if (rows.length !== ids.length) throw notFound('有菜品不存在，请刷新后重试');
-      const tech = rows.find((r) => r.technicianRequired && items.some((i) => i.id === r.id && i.stationId !== undefined && i.stationId !== null));
-      if (tech) throw unprocessable('ITEM_NEEDS_TECHNICIAN', `「${tech.name}」需要技师，不进厨房；要进厨房请先在「技师」里取消「需要技师」`);
-      const stationIds = [...new Set(items.flatMap((i) => (i.stationId === undefined || i.stationId === null ? [] : [i.stationId])))];
-      const stations = stationIds.length ? await tx<{ id: number; name: string }[]>`SELECT id, name FROM kitchen_stations WHERE id IN ${tx(stationIds)}` : [];
-      if (stations.length !== stationIds.length) throw notFound('有档口不存在，请刷新后重试');
-      const byId = new Map(items.map((i) => [i.id, i]));
-      const outlets = diningOutletsOf(await loadDiningRules(tx));
-
-      // 出品档口：带了而且变了的
-      const wantStation = (r: (typeof rows)[number]) => byId.get(r.id)!.stationId;
-      const stationChanged = rows.filter((r) => wantStation(r) !== undefined && r.stationId !== wantStation(r));
-      for (const r of stationChanged) {
-        const to = wantStation(r)!;
-        // 8.2.4：换到的不是分组的默认档口就记成「单独设」，是分组默认（或分组没设）的跟分组
-        const slot = diningSlotOf({ outlet: r.diningOutlet, group: r.diningGroup, category: r.category, stationName: stations.find((x) => x.id === to)?.name ?? null }, outlets);
-        await tx`UPDATE service_items SET station_id = ${to}, station_pinned = ${to === null ? false : await pinnedForStation(tx, slot, to)}, updated_at = now() WHERE id = ${r.id}`;
-      }
-      if (stationChanged.length) {
-        const name = (sid: number | null) => (sid === null ? '不进厨房' : stations.find((s) => s.id === sid)!.name);
-        await writeAudit(tx, {
-          staffId: req.actor.id,
-          action: 'items_station_updated',
-          targetType: 'item',
-          detail: {
-            summary: stationChanged
-              .map((r) => `${r.name} → ${name(wantStation(r)!)}`)
-              .join('；')
-              .slice(0, 500),
-          },
-          ip: req.ip,
-        });
-      }
-
-      // 点单分类（8.1.7）：带了而且变了的；null 为清掉、按默认归
-      const wantSlot = (r: (typeof rows)[number]) => {
-        const v = byId.get(r.id)!.slot;
-        if (v === undefined || v === null) return v;
-        const slot = parseSlotKey(v, outlets);
-        if (!slot) throw new AppError(400, 'DINING_SLOT_UNKNOWN', `点单分类不对：「${v}」不在现在的小分类名单里，请刷新后重试`);
-        return slot;
-      };
-      const slotChanged = rows.filter((r) => {
-        const w = wantSlot(r);
-        if (w === undefined) return false;
-        return w === null ? r.diningOutlet !== null : r.diningOutlet !== w.outlet || r.diningGroup !== w.group;
-      });
-      for (const r of slotChanged) {
-        const w = wantSlot(r)!;
-        await tx`UPDATE service_items SET dining_outlet = ${w?.outlet ?? null}, dining_group = ${w?.group ?? ''}, updated_at = now() WHERE id = ${r.id}`;
-      }
-      if (slotChanged.length) {
-        await writeAudit(tx, {
-          staffId: req.actor.id,
-          action: 'items_slot_updated',
-          targetType: 'item',
-          detail: {
-            summary: slotChanged
-              .map((r) => {
-                const w = wantSlot(r);
-                return `${r.name} → ${w ? slotLabel(w) : '按默认'}`;
-              })
-              .join('；')
-              .slice(0, 500),
-          },
-          ip: req.ip,
-        });
-      }
-    });
-    return diningAdmin(sql);
-  });
-
   // 点单页：菜单与沽清、按手牌找客人、下单（挂账）、催单
   // 8.0.8：前台「加项目」看余量（B03）、退菜看小额上限（B02）、收银与看日结的看桌台点单开没开（A05），都读这一份
   app.get('/api/dining/menu', { preHandler: guardAny('dining.order', 'dining.kitchen', 'frontdesk.operate', 'frontdesk.checkout', 'ledger.export', 'report.executive') }, async () =>
@@ -1266,7 +1209,7 @@ export function registerDiningRoutes(app: FastifyInstance, deps: Deps) {
   });
 
   app.post('/api/dining/items/:id/rush', { preHandler: guard('dining.order') }, async (req) => {
-    return { ok: true, ...(await rushDish(deps, parse(idParam, req.params).id, ctxOf(req))) };
+    return { ok: true, ...(await rushDish(deps, parse(idParam, req.params).id, req.body ?? {}, ctxOf(req))) };
   });
 
   // 厨房屏：出品状态、沽清

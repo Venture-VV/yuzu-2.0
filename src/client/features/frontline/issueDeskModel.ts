@@ -13,17 +13,26 @@ export const SEXES: readonly Sex[] = ['male', 'female'];
 export type View = 'areas' | 'tags';
 /** 柚子发牌接口一次最多收几位（服务端的规矩）。一单超过这个数，页面分几次提交，后面的并进第一次那一组 */
 export const MAX_GUESTS = 12;
-/** 发卡台的 F 键（照 demo 的键位）。st：ok 已接上；todo 柚子有现成接口、下一批接；wait 要等主线加接口 */
-export const KEYS: { key: string; name: string; st: 'ok' | 'todo' | 'wait' }[] = [
-  { key: 'F2', name: '称呼 / 票种', st: 'ok' },
+/**
+ * 发卡台的 F 键（照 demo 的键位）。st：ok 已接上；todo 柚子有现成接口、下一批接；wait 要等主线加接口。
+ * 前台体验 12（店主 2026-12-15）：没接上的键在按键旁直接写「未开放」（原来只有鼠标停上去才看得到），where 写这件事现在去哪办——
+ * 按下去的提示也带这一句。验券不都引到收银台 F11：F11 只录团购券，别的券各有各的入口。
+ * F2 只填称呼（CRMZ3、CRMZ5）：散客发牌沿用默认票种，票种在收银台调，发卡台不选。
+ */
+export const KEYS: { key: string; name: string; st: 'ok' | 'todo' | 'wait'; where?: string }[] = [
+  { key: 'F2', name: '称呼', st: 'ok' },
   { key: 'F3', name: '快记客诉', st: 'ok' },
   { key: 'F4', name: '会员', st: 'ok' },
-  { key: 'F5', name: '有预约', st: 'wait' },
-  { key: 'F6', name: '验券', st: 'wait' },
+  { key: 'F5', name: '有预约', st: 'wait', where: '团队预订在上面「团队」页签登记到店；客房、派对房的预约在导航「预约」里办；散客照常发牌' },
+  { key: 'F6', name: '验券', st: 'wait', where: '美团、抖音团购券在收银台结账时按 F11 录；门店券、次卡、签赠券在收银台敲「/权益」；别的券先问值班经理，不要都当团购券录' },
   { key: 'F7', name: '看手牌 / 看区域', st: 'ok' },
   { key: 'F8', name: '客人卡', st: 'ok' },
   { key: 'F9', name: '异常待办', st: 'ok' },
 ];
+/** 没接上的键按键旁写的状态 */
+export const KEY_OFF_TEXT = '未开放';
+/** 一个键在提示里的写法：「F5 有预约（未开放）」 */
+export const keyText = (k: (typeof KEYS)[number]) => `${k.key} ${k.name}${k.st === 'ok' ? '' : `（${KEY_OFF_TEXT}）`}`;
 export const areaKey = (zone: string, area: string) => `${zone}:${area}`;
 // 同 localeCompare(b, 'en', { numeric: true })，但只建一次比较器：分牌每敲一个字要排几千次，localeCompare 带参数每次都新建一个，
 // 慢的读卡器打卡号时页面跟不上、字与字的间隔被拖长到认不出是刷卡（2026-12-01 走查量过：每个字多花 12 毫秒）

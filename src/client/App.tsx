@@ -36,6 +36,8 @@ import { ADMIN_SECTIONS } from '@shared/admin';
 import { adminRoutes, erpBoardAdminRoutes } from './features/admin/AdminPage';
 import { homeIsEmenu, homeIsRoomTerminal } from './lib/landing';
 import { useCan, useOptionalSession } from './lib/session';
+import { sectionAllowed, type DeptSection } from '@shared/store-sections';
+import { visibleStoreNav } from './components/storeNav';
 import { useErpAccess } from './features/erp/access';
 import { lazyPage } from './lib/lazyPage';
 
@@ -53,7 +55,6 @@ const RoomRecordsPage = lazyPage(() => import('./features/frontline/RoomRecordsP
 const LeisureDeskPage = lazyPage(() => import('./features/frontline/LeisureDeskPage').then((m) => m.LeisureDeskPage));
 const SoldoutDeskPage = lazyPage(() => import('./features/frontline/SoldoutDeskPage').then((m) => m.SoldoutDeskPage));
 // 前端线第三波第 2–4 组：客诉台账、餐厅入口、桌台、平板点餐与上菜、后厨出品整页换新，先放 /crm/new/*
-const CsReviewsPage = lazyPage(() => import('./features/cs-reviews/CsReviewsPage').then((m) => m.CsReviewsPage));
 const CsBoardPage = lazyPage(() => import('./features/cs-reviews/CsBoardPage').then((m) => m.CsBoardPage));
 const ComplaintDeskPage = lazyPage(() => import('./features/frontline/ComplaintDeskPage').then((m) => m.ComplaintDeskPage));
 const MealGateDeskPage = lazyPage(() => import('./features/frontline/MealGateDeskPage').then((m) => m.MealGateDeskPage));
@@ -309,8 +310,19 @@ function Home() {
   // 管家（8.0.12）：后勤岗位加了管家职责的，登录后直接进管家部。排在「点餐平板」「他店查询」「只用 ERP」之后——
   // 原来排在最前面：以后给别的岗位勾上管家部的查看权限，平板、库管、采购登录都会被带到管家部（整改）
   if (can('concierge.read')) return <Navigate to="/crm/concierge" replace />;
-  if (dining && (can('dining.kitchen') || can('dining.order'))) return <Navigate to="/crm/dining" replace />;
-  if (session?.rooms && (can('room.operate') || can('room.housekeep'))) return <Navigate to="/crm/room-center" replace />;
+  // 店主 2026-12-15（@shared/store-sections）：餐饮、康美养生按部门分——不归自己部门的不落到那一页，落到侧栏里第一个能用的页面
+  const inSection = (x: DeptSection) => !session || sectionAllowed(session.staff, x);
+  const firstStore = () => (session ? visibleStoreNav(can, session).flatMap((d) => d.items)[0]?.to : undefined);
+  if (dining && (can('dining.kitchen') || can('dining.order'))) {
+    if (inSection('dining')) return <Navigate to="/crm/dining" replace />;
+    const to = firstStore();
+    if (to) return <Navigate to={to} replace />;
+  }
+  if (session?.rooms && (can('room.operate') || can('room.housekeep'))) {
+    if (inSection('kangmei')) return <Navigate to="/crm/room-center" replace />;
+    const to = firstStore();
+    if (to) return <Navigate to={to} replace />;
+  }
   if (erp.canEnter) return <Navigate to="/erp" replace />;
   // 只有「看对客导览」的账号（门店大屏）：直接进大屏的「对客导览」那块屏，按 F10 全屏（8.3.55 起旧版大屏模式删了，店主 2026-12-04 QM15）
   if (can('guide.view')) return <Navigate to={SCREEN_PATHS.guide} replace />;
@@ -396,6 +408,13 @@ function TechBookingsMoved() {
   const { tab } = useParams();
   const { search, hash } = useLocation();
   return <Navigate to={{ pathname: `/crm/tech-bookings${tab ? `/${tab}` : ''}`, search, hash }} replace />;
+}
+
+/** 差评评查旧地址 /crm/cs-reviews[/<页签>]（2026-12-15 迁至 WCP 应用工作台 /admin/cs-reviews）：带上页签与查询参数跳过去 */
+function CsReviewsMoved() {
+  const { tab } = useParams();
+  const { search, hash } = useLocation();
+  return <Navigate to={{ pathname: `${ADMIN_SECTIONS.csReviews.path}${tab ? `/${tab}` : ''}`, search, hash }} replace />;
 }
 
 /** CRM 的页面搬到 /crm 以前的第一段地址（店主 2026-11-24，docs/BOARDS.md 第 8 节） */
@@ -678,8 +697,8 @@ const router = createBrowserRouter([
       // 8.0.18：哪一页写进地址（/concierge/members、/concierge/praise……），见 Workspace.tsx 的 VIEW_SLUG
       { path: 'concierge/:view?', element: <ConciergePage /> },
       { path: 'customer', element: <CustomerPage /> },
-      // 客服（店主 2026-12-09，docs/CS_REVIEWS.md）：差评评查（客服部）与差评公示（全店员工）
-      { path: 'cs-reviews/:tab?', element: <CsReviewsPage /> },
+      // 差评公示 2026-12-15 起迁至 WCP 应用工作台（/admin/cs-reviews）；管理旧地址跳过去，/crm/cs-board 保留给全店员工从通知铃铛打开查看与回复
+      { path: 'cs-reviews/:tab?', element: <CsReviewsMoved /> },
       { path: 'cs-board', element: <CsBoardPage /> },
       { path: 'platform', element: <PlatformPage /> },
       { path: 'devices', element: <DevicesPage /> },

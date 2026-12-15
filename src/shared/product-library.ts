@@ -7,7 +7,9 @@
 //   · 类目最多三级，类目编码 = 上一级编码 + 「-」+ 两位序号（AM、AM-01、AM-01-02），与 SKU 编码长得不一样；
 //   · 归类先按这里的规则自动归，归不了的进「待建档」，人归过类的不再自动动它。
 
+import { halfClockCents, type ClockKind } from './catalog';
 import { MASSAGE_SECTIONS } from './price-catalog';
+import { TECH_TIER_LABELS } from './technicians';
 
 // ───────────── 编码 ─────────────
 
@@ -24,6 +26,49 @@ export const SKU_MAX_NO = 999_999;
 /** 档位后缀：一样东西有几档价（标准 / 专业 / 资深）时，对外要区分到档的写成「编码-档位号」，不另取号 */
 export const TIER_SUFFIX = { standard: '1', professional: '2', premium: '3' } as const;
 export const tierSkuCode = (code: string, tier: keyof typeof TIER_SUFFIX): string => `${code}-${TIER_SUFFIX[tier]}`;
+
+/**
+ * 加单钟（半个项目）的后缀（店主 2026-12-15）：只有双钟项目有——专业加单钟 -4、资深加单钟 -5，只有「标准」价的旧项目标准加单钟 -6
+ * （-1 到 -5 都占了，接着往下排），价格按这一档的一半（halfClockCents）。
+ * 单钟项目只能整个项目加钟，没有这几个编码；也不另取号，跟档位号一样写在 SKU 编码后面（AM0012-4）
+ */
+export const HALF_CLOCK_SUFFIX = { professional: '4', premium: '5', standard: '6' } as const;
+export const halfClockSkuCode = (code: string, tier: keyof typeof HALF_CLOCK_SUFFIX): string => `${code}-${HALF_CLOCK_SUFFIX[tier]}`;
+
+/** 商品分到档的一行：编码（分档的带档位号）、叫法、价格；half 是双钟项目的加单钟（半价） */
+export interface ProductCodeRow {
+  code: string;
+  label: string;
+  cents: number;
+  half: boolean;
+}
+
+/**
+ * 一样商品分到档的编码（导出的「分档明细」与档案抽屉用同一份）：
+ *   · 几档价的每一档「编码-档位号」（-1 标准、-2 专业、-3 资深），只有一个价的就是 SKU 编码本身；
+ *   · 双钟项目再加每一档的加单钟（专业 -4、资深 -5、标准 -6），价格是那一档的一半；叫法按档（标准 / 专业 / 资深），不照「售价」
+ */
+export function productCodeRows(p: Pick<LibraryProduct, 'skuCode' | 'prices' | 'clock'>): ProductCodeRow[] {
+  if (!p.skuCode) return [];
+  const code = p.skuCode;
+  const full = p.prices.map((t) => ({
+    code: p.prices.length > 1 && t.tier in TIER_SUFFIX ? tierSkuCode(code, t.tier as keyof typeof TIER_SUFFIX) : code,
+    label: t.label,
+    cents: t.cents,
+    half: false,
+  }));
+  if (p.clock !== 'double') return full;
+  const half = p.prices
+    .filter((t) => t.tier in HALF_CLOCK_SUFFIX)
+    .map((t) => ({
+      code: halfClockSkuCode(code, t.tier as keyof typeof HALF_CLOCK_SUFFIX),
+      label: `${TECH_TIER_LABELS[t.tier as keyof typeof HALF_CLOCK_SUFFIX]}加单钟（半个项目）`,
+      cents: halfClockCents(t.cents),
+      half: true,
+    }))
+    .sort((a, b) => a.code.localeCompare(b.code));
+  return [...full, ...half];
+}
 
 /**
  * 不能当一级类目前缀的两位字母：系统里的单号前缀（入库 RK、采购 CG、需求 XQ……单号是「前缀 + 日期 + 流水」，
@@ -341,6 +386,11 @@ export interface LibraryProduct {
   priceText: string;
   /** 分档的价（导出到档用；只有一个价的一项，没有价的为空） */
   prices: { tier: string; label: string; cents: number }[];
+  /**
+   * 钟型（要技师的项目才有，店主 2026-12-15）：标了单钟 / 双钟的按标的，没标的按时长与单双钟分界（itemClockCategory）；
+   * 双钟项目在分档编码里多出加单钟的 -4、-5、-6（productCodeRows）。别的商品为空
+   */
+  clock?: ClockKind | null;
   /** 在原来的档案里是不是在用 */
   active: boolean;
   /** 原来的档案已经删掉了（编码留着、不重用） */
@@ -434,6 +484,7 @@ export const PRODUCT_RULES: readonly { title: string; lines: readonly string[] }
       '编码由系统自动发，不能手填、不能改。一个前缀只有一套计数，全公司共用，发过的号不回头、不重用。',
       '编码只表示「它是哪一样东西」，不带价格、规格、二级类目的意思：改名、改价、上下架、换二级类目，编码都不变。',
       '一样东西有几档价（标准 / 专业 / 资深）时不另发编码，对外要分到档就写「编码-档位号」：-1 标准、-2 专业、-3 资深。例：AM0012-2。',
+      '双钟项目可以半个项目半个项目加钟（加单钟），半个项目也不另发编码，写「编码-4」专业加单钟、「编码-5」资深加单钟，只有标准价的旧项目写「编码-6」标准加单钟，价格是这一档的一半。例：AM0012-4。单钟项目只能整个项目加，没有 -4、-5、-6。',
       '原来的档案删了，编码留在商品库里标「档案已删」，不给别的东西用。',
       '价目表（全品类价目表导入）发的项目编码就是 SKU 编码，原样沿用；别的来源的由商品库取号，两边共用同一套计数，不会发出两个一样的。',
     ],

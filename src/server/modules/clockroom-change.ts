@@ -24,6 +24,7 @@ import { currentStoreId } from '../lib/store-context';
 import { assertBillUnlocked, assertOpen, businessDate, hashRequest, loadBills, lockVisits, runIdempotent } from './frontdesk';
 import { clockroomBoard, loadClockroomRules, lockQueue, logEvent, offStatus, signOutIfDone, statusMap, writeStatus, type SessionLine } from './clockroom';
 import { locateSessionEnd, locateSignOut } from './locations';
+import { assertItemsFitSpace } from './room-waits';
 import { writeAudit } from '../lib/audit';
 import { endPauseLocked } from './clockroom-pause';
 
@@ -156,6 +157,8 @@ export async function changeSessionItem(deps: Deps, sessionId: number, raw: unkn
     const newTech = input.technicianId ?? oldTech;
     const sameTech = newTech === oldTech;
     if (sameTech && input.itemId === Number(old!.itemId)) throw unprocessable('CHANGE_SAME', '换成的还是原来的项目，请选另一个项目');
+    // 店主 2026-12-15 需求 4：换成的项目要是这间房能做的（钟单没记房间的不管）
+    if (old!.spaceId !== null) await assertItemsFitSpace(tx, Number(old!.spaceId), [input.itemId]);
     const [items] = await tx<{ fromName: string; toName: string }[]>`
       SELECT (SELECT name FROM service_items WHERE id = ${old!.itemId}) AS from_name, (SELECT name FROM service_items WHERE id = ${input.itemId}) AS to_name`;
     if (!items?.toName) throw notFound('换成的项目不存在，请刷新');
@@ -213,6 +216,8 @@ export async function changeSessionItem(deps: Deps, sessionId: number, raw: unkn
               spaceId: old!.spaceId ?? undefined,
               bookingId: old!.bookingId ?? undefined,
               excludeId: oldTech,
+              // 需求 4：上面已经核对过换成的项目这间房能做
+              itemChecked: true,
               // 8.2.37：房态派的钟（要到房核对），换了技师的新技师到房照样要核对，核对通过才开始计时
               ...(old!.tagCheck ? { tagCheck: true } : {}),
             },
@@ -258,15 +263,16 @@ export async function changeSessionItem(deps: Deps, sessionId: number, raw: unkn
 }
 
 /**
- * 钟单挂了不同项目时（房态中心加钟另选项目，PC27）按有效明细各自项目的时长合计；只挂过钟单本身那个项目的返回 null（照原来的算法）。
+ * 钟单挂了不同项目时（2026-12-15 以前房态中心加钟能另选项目，PC27，留下的旧钟单）按有效明细各自项目的时长合计；只挂过钟单本身那个项目的返回 null（照原来的算法）。
  * 「挂过」连已作废的明细一起看：作废了另选的那一行以后，剩下的也要按项目时长重算，不能再按平均每钟（Codex 审查 9101d88）。
  */
 export async function mixedSessionMinutes(tx: Tx, sessionId: number, itemId: number): Promise<number | null> {
-  const [mixed] = await tx<{ n: number }[]>`SELECT count(*)::int AS n FROM bill_lines WHERE session_id = ${sessionId} AND item_id IS DISTINCT FROM ${itemId}`;
+  const [mixed] = await tx<{ n: number }[]>`
+    SELECT count(*)::int AS n FROM bill_lines WHERE session_id = ${sessionId} AND (item_id IS DISTINCT FROM ${itemId} OR planned_minutes IS NOT NULL)`;
   if (!mixed || mixed.n === 0) return null;
   const rules = await loadClockroomRules(tx);
   const [r] = await tx<{ minutes: number }[]>`
-    SELECT coalesce(sum(l.quantity * coalesce(i.duration_minutes, ${rules.defaultMinutes})), 0)::int AS minutes
+    SELECT coalesce(sum(coalesce(l.planned_minutes, l.quantity * coalesce(i.duration_minutes, ${rules.defaultMinutes}))), 0)::int AS minutes
     FROM bill_lines l LEFT JOIN service_items i ON i.id = l.item_id
     WHERE l.session_id = ${sessionId} AND l.status = 'active'`;
   return r!.minutes;

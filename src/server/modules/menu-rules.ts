@@ -8,20 +8,12 @@
 // 加锁（docs/LOCKING.md 第 1 节「桌台」）：保存先取门店的「分区」咨询锁（与分区的加、改名、删同一把），再删了重写这几个分区的格子；
 // 下单时只读格子、不加锁。
 
-import type { FastifyInstance } from 'fastify';
-import { z } from 'zod';
-import { allDiningSlots, diningSlotOf, slotKey, slotLabel, parseSlotKey } from '@shared/dining';
-import { accessLabel, effectiveAccess, isCategoryAccess, SELECTABLE_ACCESS, type CategoryAccess, type CategoryRulesAdmin } from '@shared/menu-rules';
+import { diningSlotOf, slotKey } from '@shared/dining';
+import { effectiveAccess, isCategoryAccess, type CategoryAccess } from '@shared/menu-rules';
 import type { Db } from '../db';
-import { guardAny } from '../auth/guard';
-import { writeAudit } from '../lib/audit';
-import { ctxOf, type Deps, type OpContext } from '../lib/context';
-import { badRequest, conflict, notFound, unprocessable } from '../lib/errors';
-import { parse } from '../lib/validate';
+import { unprocessable } from '../lib/errors';
 import { currentStoreId } from '../lib/store-context';
 import { loadDiningOutlets } from './dining-v8139';
-import { lockZones } from './dining-zones';
-import { sheetRulesOn } from './dish-locations';
 import { loadDishZoneLimits, storeZones } from './dish-zones';
 
 /** 一个分区设过的格子（分类编码 → 值）；没有这个分区为空 */
@@ -96,98 +88,4 @@ export async function tableZoneOf(db: Db, tableName: string): Promise<{ area: st
   return { area: t.area, buffet: !!t.buffet && !!t.zoneActive };
 }
 
-export async function categoryRulesAdmin(db: Db): Promise<CategoryRulesAdmin> {
-  const store = currentStoreId();
-  const zones = await db<{ id: number; name: string; buffet: boolean; active: boolean }[]>`
-    SELECT id, name, buffet, active FROM dining_zones WHERE store_id = ${store} ORDER BY sort_order, id`;
-  const rows = await db<{ zoneId: number; slot: string; access: string }[]>`
-    SELECT zone_id, slot, access FROM dining_category_rules WHERE store_id = ${store} ORDER BY zone_id, slot`;
-  const rules: CategoryRulesAdmin['rules'] = {};
-  for (const r of rows) if (isCategoryAccess(r.access)) (rules[String(r.zoneId)] ??= {})[r.slot] = r.access;
-  const [meta] = await db<{ updatedAt: string; updatedBy: string | null }[]>`
-    SELECT r.updated_at, st.display_name AS updated_by FROM dining_category_rules r LEFT JOIN staff st ON st.id = r.updated_by
-    WHERE r.store_id = ${store} ORDER BY r.updated_at DESC LIMIT 1`;
-  const outlets = await loadDiningOutlets(db);
-  return {
-    zones: zones.map((z) => ({ id: Number(z.id), name: z.name, buffet: z.buffet, active: z.active })),
-    slots: allDiningSlots(outlets).map((s) => ({ key: slotKey(s), label: slotLabel(s), outlet: s.outlet })),
-    rules,
-    updatedAt: meta ? new Date(meta.updatedAt).toISOString() : null,
-    updatedBy: meta?.updatedBy ?? null,
-  };
-}
-
-const RulesInput = z.object({
-  zones: z
-    .array(
-      z.object({
-        zoneId: z.number().int().positive(),
-        cells: z.record(z.string().max(40), z.string()),
-      }),
-    )
-    .min(1, '没有要保存的分区')
-    .max(60),
-});
-
-/** 保存：带上的分区整列替换（带上的格子都记成设过的）；没带的分区不动 */
-async function saveCategoryRules(deps: Deps, raw: unknown, ctx: OpContext) {
-  const input = parse(RulesInput, raw);
-  const ids = input.zones.map((z) => z.zoneId);
-  if (new Set(ids).size !== ids.length) throw badRequest('同一个分区提交了两次');
-  // 菜品 SKU 表第 2 批（SM28）：按表点单的门店看每道菜勾的出餐位置，这张表不再起作用，不再保存
-  if (await sheetRulesOn(deps.sql)) {
-    throw conflict('CATEGORY_RULES_GONE', '已按菜品表点单：每道菜在哪能点看菜品表里勾的出餐位置，请在「菜品管理 → 菜品表」里改');
-  }
-  await deps.sql.begin(async (tx) => {
-    await lockZones(tx);
-    const store = currentStoreId();
-    const zones = await tx<{ id: number; name: string; buffet: boolean }[]>`
-      SELECT id, name, buffet FROM dining_zones WHERE store_id = ${store} AND id IN ${tx(ids)} ORDER BY id`;
-    if (zones.length !== ids.length) throw notFound('有分区不存在，请刷新后再改');
-    const outlets = await loadDiningOutlets(tx);
-    const before = await tx<{ zoneId: number; slot: string; access: string }[]>`
-      SELECT zone_id, slot, access FROM dining_category_rules WHERE store_id = ${store} AND zone_id IN ${tx(ids)} ORDER BY zone_id, slot`;
-    const changes: string[] = [];
-    const rows: { zoneId: number; slot: string; access: CategoryAccess }[] = [];
-    for (const z of input.zones) {
-      const zone = zones.find((x) => Number(x.id) === z.zoneId)!;
-      for (const [key, value] of Object.entries(z.cells)) {
-        const slot = parseSlotKey(key, outlets);
-        if (!slot) throw badRequest(`点单分类「${key}」不在现在的小分类名单里，请刷新后重试`);
-        if (!isCategoryAccess(value)) throw badRequest(`「${zone.name} · ${slotLabel(slot)}」的值不正确`);
-        if (!SELECTABLE_ACCESS.includes(value)) {
-          throw unprocessable('ACCESS_NOT_READY', `「${zone.name} · ${slotLabel(slot)}」：「收钱，记手牌」要等自助桌能记手牌（下一步）才能选，现在先选「免费」或「不能点」`);
-        }
-        rows.push({ zoneId: z.zoneId, slot: slotKey(slot), access: value });
-        const was = before.find((b) => Number(b.zoneId) === z.zoneId && b.slot === slotKey(slot));
-        const wasAccess = was && isCategoryAccess(was.access) ? was.access : effectiveAccess(undefined, slot, zone.buffet);
-        if (wasAccess !== value) changes.push(`${zone.name} · ${slotLabel(slot)}：${accessLabel(wasAccess, zone.buffet)} → ${accessLabel(value, zone.buffet)}`);
-      }
-    }
-    const sameRows = before.length === rows.length && rows.every((r) => before.some((b) => Number(b.zoneId) === r.zoneId && b.slot === r.slot && b.access === r.access));
-    if (sameRows) return;
-    await tx`DELETE FROM dining_category_rules WHERE store_id = ${store} AND zone_id IN ${tx(ids)}`;
-    for (const r of rows) {
-      await tx`
-        INSERT INTO dining_category_rules (store_id, zone_id, slot, access, updated_by)
-        VALUES (${store}, ${r.zoneId}, ${r.slot}, ${r.access}, ${ctx.actor.id})`;
-    }
-    await writeAudit(tx, {
-      staffId: ctx.actor.id,
-      action: 'dining_category_rules_saved',
-      targetType: 'dining_zone',
-      detail: { summary: changes.length ? `分类在哪能点：${changes.join('；')}`.slice(0, 500) : '分类在哪能点：照原样保存（记成设过的）', zones: zones.map((z) => z.name) },
-      ip: ctx.ip,
-    });
-  });
-}
-
-export function registerMenuRuleRoutes(app: FastifyInstance, deps: Deps) {
-  const { sql } = deps;
-  app.get('/api/admin/dining/categories', { preHandler: guardAny('settings.manage', 'catalog.manage', 'dining.settings') }, async () => categoryRulesAdmin(sql));
-  // 与分区一样：能管理价目或有「餐饮设置」的人
-  app.put('/api/admin/dining/categories', { preHandler: guardAny('catalog.manage', 'dining.settings') }, async (req) => {
-    await saveCategoryRules(deps, req.body, ctxOf(req));
-    return categoryRulesAdmin(sql);
-  });
-}
+// 「分类在哪能点」的维护页与保存接口在菜品 SKU 表第 3 批删掉（换成每道菜在表里勾的出餐位置，SM4）；上面的核对只在还没换算的门店兜底

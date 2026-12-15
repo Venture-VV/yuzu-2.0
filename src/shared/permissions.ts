@@ -37,6 +37,7 @@
 // 8.1.18 组织架构与岗位（docs/POSITIONS_V8118.md，GW1–GW9）：新建账号改成「部门 → 岗位（负责人 / 员工）」，
 // 权限按岗位模板（src/shared/positions.ts）算；员工档案里有岗位（position）的按岗位，没有的（还没重新选岗的老账号、
 // 点餐平板 / 他店查询 / 设计师这几种专用账号）照旧按下面的旧岗位规则。新增「管理本部门员工账号」（staff.dept）。
+// 店主 2026-12-15（docs/CRM_ROOM_FLOW.md 第 55 节）：新增「项目安排」（room.arrange）与「看平面图」（room.map），给没有钟房派钟、客房权限的康美部用。
 
 import { applyAdjust, hasAllPermissions, positionDefaults, type PermissionAdjust, type PositionKey, type PositionOverrides } from './positions';
 
@@ -207,7 +208,7 @@ export const PERMISSIONS = {
   'patrol.read': { roles: ['owner', 'store_manager'] },
   /** 安保巡场：场所与二维码（新增、换码、停用、打印）、设置（巡场部门、手机上能看记录的人）、作废记录 */
   'patrol.manage': { roles: ['owner', 'store_manager'] },
-  /** 差评评查（店主 2026-12-09 KF7 待确认，docs/CS_REVIEWS.md）：登记差评、评查、转发抄送、批量闭环、导出、看抄送记录；岗位默认给总经办与客服部。看公示栏不要权限（KF3：全店可看） */
+  /** 差评公示管理（WCP 应用工作台，迁移 968 权限收敛，docs/CS_REVIEWS.md）：登记差评、实时评查、转发抄送、批量闭环、导出、看抄送记录、开关设置；默认收敛为店主、店总、总经办、大客户部负责人与员工。看公示栏与部门负责人回复整改不要此权限（全店员工可看） */
   'csReview.manage': { roles: ['owner', 'store_manager'] },
   /** 柚子饭堂改菜单（8.2.44，店主 2026-11-30「出品部的人可以改菜单」）：员工小程序的饭堂里编辑、发布菜单；岗位默认给出品部 */
   'canteen.menu': { roles: ['owner', 'store_manager'] },
@@ -401,6 +402,17 @@ export const PERMISSIONS = {
   'booking.technician': { roles: ['owner', 'store_manager', 'duty_manager'] },
   /** 客房：打扫、维修（房态）（S7，v0.7.4，待确认：前台岗位与后勤人员；客房服务员可以用后勤账号） */
   'room.housekeep': { roles: ['owner', 'store_manager', 'duty_manager', 'clerk', 'backoffice'] },
+  /**
+   * 项目安排（店主 2026-12-15「康美部员工应该需要这个板块」，docs/CRM_ROOM_FLOW.md 第 55 节）：没有「钟房派钟」的岗位（康美部）也能在「项目安排」
+   * 一次出单——要连同「前台操作」（挂账）一起有；页里看得到出单要的客人姓名与性别、项目与价格、空闲技师。康美养生房态页照旧只看房态与手牌号（FT-13）。
+   * 有「钟房派钟」+「前台操作」的岗位本来就能用，不靠这一项。旧岗位默认店主、店总与带「康美部」职责的；新岗位进康美部负责人、员工（迁移 979）
+   */
+  'room.arrange': { roles: ['owner', 'store_manager'], duties: ['kangmei'] },
+  /**
+   * 看平面图（店主 2026-12-15「康美部需要有访问平面图的权限」）：康美养生、休闲娱乐房间页里的「平面图」视图，只看。
+   * 有「客房入住」「客房打扫」「结账收款」的岗位本来就能看，不靠这一项；康美部的账户在图上照 FT-13 只看房态与手牌号。默认同「项目安排」
+   */
+  'room.map': { roles: ['owner', 'store_manager'], duties: ['kangmei'] },
   /** 实时位置（v0.7.17，待确认：前台岗位）：平面图上的在场人员、区域人数、轨迹；只显示手牌号与技师，不显示会员姓名、手机号 */
   'location.view': { roles: ['owner', 'store_manager', 'duty_manager', 'clerk'] },
   /** 上报位置（v0.7.17，待确认：店主、店总）：后台模拟刷卡；RQ-001 的设备桥用只有这项权限的账号登录上报 */
@@ -481,7 +493,7 @@ export const PERMISSIONS = {
   'dish.price': { roles: ['owner', 'store_manager'] },
   /**
    * 导入菜品表（菜品理顺第 4b 批，店主 2026-12-13 LS2：「出品部负责人及以上岗位有权限更改，这个功能也可以单独配置给某一个人」）：
-   * 全品类价目表里只看得到、只导得了零点菜品那一张，草稿里只改了零点菜品时能确认生效、放弃；别的表、回滚、对接仍要「管理充值套餐与消费项目」。
+   * 菜品 SKU 表第 3 批 3c 起在「餐饮 → 菜品管理」导出、上传《菜品SKU》表（看得到菜品列表）；全品类价目表不再管菜，也不再给它看。
    * 新岗位默认出品部负责人、总经办（总裁全有）；旧岗位默认店主、店总；给某一个人用个人微调
    */
   'dish.import': { roles: ['owner', 'store_manager'] },
@@ -684,7 +696,7 @@ export const PERMISSION_LABELS: Record<Permission, string> = {
   'canteen.manage': '员工食堂：名单、开通卡片、用餐记录与设置',
   'patrol.read': '安保巡场：看巡场清单、记录与导出',
   'patrol.manage': '安保巡场：场所与二维码、设置、作废记录',
-  'csReview.manage': '差评评查：登记差评、评查、转发抄送、批量闭环、导出、看抄送记录',
+  'csReview.manage': '差评公示：登记差评、评查、转发抄送、批量闭环、导出、抄送记录与应用设置',
   'canteen.menu': '柚子饭堂：改菜单（员工小程序）',
   'canteen.checkin': '柚子饭堂：核餐（扫饭卡码、手动登记、撤销）',
   'canteen.mailbox': '柚子饭堂：柚子信箱（看、回员工留言）',
@@ -763,6 +775,8 @@ export const PERMISSION_LABELS: Record<Permission, string> = {
   'booking.manage': '预约派对房、客房：新建、确认、改时间、到店、取消、记爽约',
   'booking.technician': '预约技师：新建、确认、改时间、到店、取消、记爽约',
   'room.housekeep': '客房打扫、维修（房态）',
+  'room.arrange': '项目安排：几位客人一张表一次出单（给没有「钟房派钟」的岗位用，如康美部；还要有「前台操作」）',
+  'room.map': '看平面图（康美养生、休闲娱乐的房间平面图，只看）',
   'location.view': '看实时位置（平面图上的在场人员与轨迹）',
   'location.report': '上报位置（模拟刷卡、设备桥）',
   'guide.view': '看对客导览（区域导览图、门店大屏轮播）',
@@ -800,7 +814,7 @@ export const PERMISSION_LABELS: Record<Permission, string> = {
   'dish.water': '菜品管理：维护水吧的菜品（新增、编辑、上下架、做法、加料、套餐）',
   'dish.fruit': '菜品管理：维护果吧的菜品（新增、编辑、上下架、做法、加料、套餐）',
   'dish.price': '菜品管理：定价与改价（还要有那个出品口的维护权限；每次改价留记录）',
-  'dish.import': '菜品管理：导入菜品表（全品类价目表里的零点菜品；导入、确认生效）',
+  'dish.import': '菜品管理：导出、上传《菜品SKU》表（核对、确认生效、退回上一份）',
   'dining.voidRestaurant': '退菜：餐厅的菜',
   'dining.voidWater': '退菜：水吧的菜',
   'dining.voidFruit': '退菜：果吧的菜',
@@ -855,6 +869,8 @@ export const PERMISSION_GROUPS: { title: string; items: Permission[] }[] = [
       'emenu.view',
       'room.operate',
       'room.housekeep',
+      'room.arrange',
+      'room.map',
       'booking.manage',
       'booking.technician',
       'platform.redeem',

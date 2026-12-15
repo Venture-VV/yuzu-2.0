@@ -7,7 +7,7 @@ import { todayIn } from '../src/server/modules/inventory/common';
 import { processGiftOuts } from '../src/server/modules/gift-outs';
 import { processStockUsage } from '../src/server/modules/stock-usage';
 import { createStaff } from '../src/server/modules/staff';
-import { api, createMember, login, PASSWORD, setup, type TestContext } from './helpers';
+import { api, createMember, login, mapItems, PASSWORD, setup, type TestContext } from './helpers';
 
 let ctx: TestContext;
 let today: string;
@@ -74,7 +74,7 @@ beforeAll(async () => {
   }
   const st = await api(ctx.app, ctx.owner, 'POST', '/api/admin/dining/stations', { name: '热菜' });
   const stationId = st.body.stations.find((s: { name: string }) => s.name === '热菜').id;
-  expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/items', { items: [{ id: item['宫保鸡丁'], stationId }] })).status).toBe(200);
+  await mapItems(ctx, [{ id: item['宫保鸡丁']!, stationId }]);
   expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/rules', { enabled: true })).status).toBe(200);
   for (const [code, name, unit, decimals, ref] of [
     ['U-WATER', '瓶装水', '瓶', 0, 2400],
@@ -470,7 +470,7 @@ describe('合并前 Codex 审查 7dbc313（8.0.21）', () => {
     const made = await api(ctx.app, ctx.owner, 'POST', '/api/items', { name: '买一赠一的果盘', category: '热菜', price: 3000 });
     const itemId = made.body.items.find((i: { name: string }) => i.name === '买一赠一的果盘').id as number;
     const stations = (await api(ctx.app, ctx.owner, 'GET', '/api/admin/dining')).body.stations as { id: number; name: string }[];
-    expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/items', { items: [{ id: itemId, stationId: stations.find((x) => x.name === '热菜')!.id }] })).status).toBe(200);
+    await mapItems(ctx, [{ id: itemId, stationId: stations.find((x) => x.name === '热菜')!.id }]);
     expect((await recipe(itemId, { expectedVersion: 0, lines: [{ materialId: m.body.id, qtyMilli: q(1) }] })).status).toBe(200);
     const warehouseId = ((await api(ctx.app, ctx.owner, 'GET', '/api/coupons/meta')).body as { warehouses: { id: number }[] }).warehouses[0]!.id;
     const t = await api(ctx.app, ctx.owner, 'POST', '/api/coupons/templates', {

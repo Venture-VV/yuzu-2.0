@@ -57,6 +57,11 @@ test('lineOpBlock：单项操作这一项此刻能不能做（同旧版灰着的
     expect(lineOpBlock('void', o)).toBeNull();
     for (const k of ['free', 'rate', 'price', 'restore'] as const) expect(lineOpBlock(k, { ...o, canDiscount: true })).toBeNull();
   });
+  await step('房费那一行的「免房费」（需求 2）：同样要结账权限，提示说不能免房费', () => {
+    const o = { dining: false, fixable: true, canDiscount: false, selfMinutes };
+    expect(lineOpBlock('waive', o)).toBe('这个账号没有结账权限，不能免房费：请值班经理处理');
+    expect(lineOpBlock('waive', { ...o, canDiscount: true })).toBeNull();
+  });
 });
 
 describe('补的命令不改 demo 的 F 键位（第三批）', () => {

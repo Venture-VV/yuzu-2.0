@@ -159,6 +159,10 @@ export interface RoomCategoriesAdmin {
   leisureTypes: string[];
   /** 台位的业态（店主 2026-12-10：PS5、台球、乒乓球这些，休闲娱乐页「台位」里开台；后台「开单即占用」里选进台位的）：不是房间，不归房型、不进「还没归到房型」 */
   tableTypes: string[];
+  /** 店主 2026-12-15 需求 4：房型能做的项目分类（键是房型编号）；没设的房型不限 */
+  itemCategories: Record<string, string[]>;
+  /** 能勾的项目分类：在用、要技师的收银项目的分类（按项目的排序） */
+  itemCategoryOptions: string[];
 }
 
 export interface RoomCounts {
@@ -212,6 +216,8 @@ export interface RoomSessionView {
   amount: number;
   /** 每钟的单价（续钟按它算；没有有效明细为 null） */
   unitPrice: number | null;
+  /** 客人做的价格档（这张钟单第一条明细的档位）：加钟跟它走（店主 2026-12-15）；升级前的服务端不给 */
+  tier?: PriceTier | null;
   /** 要技师到房核对手牌才能开始计时（8.2.37 第五项）；核对过的、不用核对的为 false */
   needsTagCheck: boolean;
 }
@@ -335,6 +341,8 @@ export interface RoomCard {
   wormhole: { stay: { id: number; tagCode: string; gender: 'male' | 'female'; fee: number; openedAt: string } | null } | null;
   /** 并房：一起的几间（含自己；第一间是主房）；没并房为空 */
   merged: { spaceId: number; code: string }[];
+  /** 店主 2026-12-15 需求 4：这间房的房型能做的项目分类（后台「空间台账 → 房型」设的）；没设、不限的为 null */
+  itemCategories: string[] | null;
   /** 卡片上的四样：客人、技师、从什么时候起算已用时长、金额（没人用为 null） */
   guestText: string | null;
   techText: string | null;
@@ -619,6 +627,8 @@ export interface RoomCheckoutPreview {
     overMinutes?: number;
     /** 这一段里先在收银台结了账的客人已经收过的房费（分）；amount 已经扣掉它，只补差 */
     alreadyCharged?: number;
+    /** 店主 2026-12-15 需求 2：这间房客人的按摩合计与今日过夜标准，到了可以免房费（@shared/room-overnight）；升级前的服务端没有这一项 */
+    overnight?: import('./room-overnight').OvernightCheck;
   } | null;
 }
 
@@ -650,12 +660,25 @@ export function elapsedText(sinceIso: string, nowMs: number): string {
 export const isRoomStatusOnly = (a: { role: string; position?: string | null; duties: readonly string[] }): boolean =>
   a.role !== 'owner' && a.role !== 'store_manager' && (!!a.position?.startsWith('kangmei.') || a.duties.includes('kangmei'));
 
-const NOT_LOBBY = /电竞|网吧|网咖|游戏|机位|台球|桌球|斯诺克|乒乓|KTV|棋牌|麻将/i;
+/** 带这些字眼的不是休息床位（店主 2026-12-15 需求 3 起含虫洞：虫洞位是按次收费的胶囊位，不安排技师） */
+const NOT_LOBBY = /电竞|网吧|网咖|游戏|机位|台球|桌球|斯诺克|乒乓|KTV|棋牌|麻将|虫洞|娱乐/i;
 /**
  * 休息大厅一类（重做第五批，PC24）：不能同房加人、不能并房。按业态认：带「大厅」「大堂」「休息区」「休息厅」的；
  * 名字里带电竞、游戏、台球这类娱乐字眼的不算（店主 2026-12-11：「大厅电竞」是放在大厅里的电竞机位、按台计时，不是休息床位）
  */
 export const isLobbyBusinessType = (businessType: string): boolean => /大厅|大堂|休息区|休息厅/.test(businessType) && !NOT_LOBBY.test(businessType);
+/** 名字（房型名、房间名）带电竞、虫洞、娱乐这类字眼：不该当休息大厅（导入从「区域」推业态时用，docs/CRM_ROOM_FLOW.md 第 53 节） */
+export const looksNotLobby = (name: string): boolean => NOT_LOBBY.test(name);
+
+/**
+ * 能安排技师、做康美项目的位置（店主 2026-12-15 需求 3：「大厅电竞、虫洞这些……是不允许安排技师到房间的，开单流程就不应该显示康美养生那一套」）：
+ * 技师服务的房间（按摩、足浴、SPA……）与真正的休息大厅床位。虫洞位（后台「虫洞」选的业态）、大厅电竞这类机位、娱乐室、派对房、客房都不行。
+ * 登记、项目安排、安排休息、补单、换房、排队等房、页面上的提示都照这一条（docs/CRM_ROOM_FLOW.md 第 53 节）
+ */
+export const hostsTechnicians = (kind: RoomSource, businessType: string, wormhole: boolean): boolean => !wormhole && (kind === 'service' || (kind === 'hall' && isLobbyBusinessType(businessType)));
+/** 不能安排技师的那一句（服务端拒绝、页面提示同一句） */
+export const notHostText = (label: string, businessType: string, wormhole: boolean): string =>
+  wormhole ? `${label} 是虫洞位，不安排技师、不做康美项目` : `${label} 是「${businessType}」，不安排技师、不做康美项目（只有技师服务的房间与休息大厅床位能安排）`;
 
 /** 登记时问「客人是否过夜」的房间（重做第五批，PC25）：技师服务的房间里按摩、足浴、SPA 这几类（休息大厅不问） */
 export const asksOvernight = (kind: RoomSource, businessType: string): boolean => kind === 'service' && !isLobbyBusinessType(businessType);

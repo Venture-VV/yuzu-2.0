@@ -43,6 +43,7 @@ import { fireFlow, rushFlow, serveFlow, undoFlow, urgentFlow, voidFlow, type Dis
 import { allStuck, buildRows, emptyNote, filterRows, JUST_MS, mealNow, parseInput, rowOfTag, tabletSwipePaused, tabletSwipeRoute, type DeskRow } from './tabletDeskModel';
 import { seatFlow, type SeatCtx } from './tabletDeskSeat';
 import { BoardHead, BoardRow, DetailBox, NoticeBox, RecentBox, RulesBox, StuckBox, type Recent } from './tabletDeskSide';
+import { autoFocusField, autoFocusOn } from '../../lib/keysMode';
 
 /** 底部一排键（照 demo 的键位） */
 const KEYS = [
@@ -245,6 +246,7 @@ export function TabletDeskPage() {
       busy.current = w;
     },
     reasons,
+    staffId: session.staff.id,
   };
   /** 平板开台：正在问手牌（刷卡填进去）、这一桌已经刷过的 */
   const seating = useRef({ asking: false, tags: [] as string[], seq: 0 }).current;
@@ -579,7 +581,7 @@ export function TabletDeskPage() {
                   just={!!fresh && fresh.rowKey === r.key}
                   onPick={() => {
                     setSelKey(r.key);
-                    inputRef.current?.focus();
+                    autoFocusField(inputRef.current);
                   }}
                 />
               ))
@@ -621,7 +623,7 @@ export function TabletDeskPage() {
             </span>
             <input
               ref={inputRef}
-              autoFocus
+              autoFocus={autoFocusOn()}
               value={kit.ask ? kit.text : text}
               onChange={(e) => {
                 if (kit.ask) return onAskInput(e.target.value);

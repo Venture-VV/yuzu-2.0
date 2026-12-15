@@ -8,6 +8,7 @@ import type { ApprovalPage, ApprovalSummary } from '../../../../src/shared/oa-ap
 import type { MyPayslipItem } from '../../../../src/shared/oa-payroll';
 import type { OaAnnouncementList } from '../../../../src/shared/oa';
 import type { StaffMpMe } from '../../../../src/shared/staffmp';
+import type { CsMe } from '../../../../src/shared/cs-reviews';
 import { call, isApiError } from '../../utils/api';
 import { canteenStatus, isMealCode, loadMealKey, loadMenus, patrolCodeOf, patrolDay, refreshMealKey } from '../../utils/canteen';
 import { dayLabel, greeting, initialOf, shortTime, storeClock } from '../../utils/format';
@@ -22,6 +23,8 @@ import type { MealWindowLite, PatrolNow, TodayCard, TodoInput, TodoRow } from '.
 import { mealOfNow, rejectedTodo, routeScan, shiftLine, todayCard, todoRows } from '../../utils/today';
 import { seenRejected } from '../../utils/seen';
 import { dueSoon, loadAcademyHome } from '../../utils/academy';
+import { watchMe } from '../../utils/session';
+import { watchBuild } from '../../utils/version';
 
 /** 上次取到的（按员工存在手机上；没信号时先画它）。存的是原料，每次画都按本机时钟重算 */
 interface Snapshot {
@@ -46,12 +49,14 @@ interface Snapshot {
 }
 
 const SNAP_KEY = 'wcp_today:';
-/** 页面开着时多久重新取一次（打卡窗口、开饭时间会变） */
-const REFRESH_MS = 5 * 60 * 1000;
+/** 页面开着时多久重新取一次（打卡窗口、开饭时间、差评整改待办与通知实时同步） */
+const REFRESH_MS = 60000;
 
 let me: StaffMpMe | null = null;
 let snap: Snapshot | null = null;
 let ticker: number | null = null;
+let unwatchMe: (() => void) | null = null;
+let unwatchBuild: (() => void) | null = null;
 let lastFetch = 0;
 let seq = 0;
 /** 首页每藏起来一次加一：onShow 等「我是谁」回来时核对还是不是同一次显示 */
@@ -104,6 +109,21 @@ Page({
     todoUnknown: false,
   },
 
+  onLoad() {
+    unwatchMe = watchMe((next) => {
+      if (!next) return;
+      const changed = !me || me.entries.join(',') !== next.entries.join(',') || me.build.commit !== next.build.commit;
+      me = next;
+      if (changed && this.data.ready) {
+        this.header(next);
+        this.refresh();
+      }
+    });
+    unwatchBuild = watchBuild(() => {
+      if (me && this.data.ready) this.refresh();
+    });
+  },
+
   async onShow() {
     this.setData({ large: largeTextOn() });
     // 启动时等「我是谁」的这一会儿切去了别的 Tab：回来以后不再在藏起来的首页上起刷新与计时器
@@ -138,6 +158,10 @@ Page({
   /** 被 reLaunch 换掉（去登录页、改密码页）时不走 onHide：计时器也要停，不然死掉的这一页还每 5 分钟去取、新开的这一页又起不了计时器 */
   onUnload() {
     this.stop();
+    if (unwatchMe) unwatchMe();
+    unwatchMe = null;
+    if (unwatchBuild) unwatchBuild();
+    unwatchBuild = null;
   },
 
   stop() {
@@ -195,7 +219,7 @@ Page({
     const today = storeClock().date;
     const skip = Promise.reject(new Error('skip'));
     skip.catch(() => undefined);
-    const [punch, summary, unread, payslips, notices, patrol, menus, key, status, rejectedPage, academyHome, mailbox] = await Promise.all([
+    const [punch, summary, unread, payslips, notices, patrol, menus, key, status, rejectedPage, academyHome, mailbox, csMe] = await Promise.all([
       settle(has('punch') ? call<PunchToday>('GET', '/oa/attendance/today') : skip),
       settle(has('approvals') ? call<ApprovalSummary>('GET', '/oa/approvals/summary') : skip),
       // 铃铛只数聊天以外的通知（聊天的未读写在「消息」页签上，1.7.0；与网页一样 breakdown=1 取 systemUnread）
@@ -211,6 +235,8 @@ Page({
       settle(has('academy') ? loadAcademyHome() : skip),
       // 柚子信箱的新留言（管柚子信箱的同事，1.8.0，店主「人事账号会有专门的提醒」）
       settle(has('canteenMailbox') ? call<{ unread: number }>('GET', '/canteen/mailbox/unread') : skip),
+      // 差评公示（1.19.0）：部门负责人待整改回复数实时同步到首页紧急待办
+      settle(has('csReviewsHub') ? call<CsMe>('GET', '/cs-reviews/me') : skip),
     ]);
     if (mine !== seq || !me || me.staff.id !== m.staff.id) return;
     // 登录过期（静默重新登录也不行）：去登录页
@@ -269,6 +295,7 @@ Page({
       rejected: !has('approvals') ? [] : rejectedPage.ok ? rejectedTodo(rejectedPage.v.items, seenRejected(m.staff.id)) : prev ? (prev.todo.rejected ?? []).filter((x) => seenRejected(m.staff.id).indexOf(x.id) < 0) : [],
       dueSoon: !has('academy') ? [] : academyHome.ok ? dueSoon(academyHome.v.required, today) : prev ? (prev.todo.dueSoon ?? []) : [],
       mailboxUnread: !has('canteenMailbox') ? 0 : mailbox.ok ? mailbox.v.unread : prev ? (prev.todo.mailboxUnread ?? 0) : 0,
+      csPendingReply: !has('csReviewsHub') ? 0 : csMe.ok ? csMe.v.pendingReplyCount : prev ? (prev.todo.csPendingReply ?? 0) : 0,
     };
     const next: Snapshot = {
       staffId: m.staff.id,

@@ -1,7 +1,7 @@
 // 8.1.39（餐饮 B，docs/V8139_DINING_B.md）：
 //   · 分时段自动沽清（R3）：菜品设了售卖时段，不在时段里手牌点单、桌台点单都下不了单（DISH_NOT_ON_SALE），点单页的菜单标着停售；
 //   · 出品档口按时段切换：这一刻落在档口时段里的菜，出品单到那一段的档口；以后改了时段，已经下的单不动；
-//   · 菜单小分类可以在后台改（R4）：按设的名单核对点单分类；还有菜在用的小分类不能删、不能改名（DINING_GROUP_IN_USE）；
+//   · 菜单小分类（R4）：按名单核对点单分类；名单只由上传的菜品表定，保存餐饮规则不动它（菜品 SKU 表第 3 批）；
 //   · 点菜单每一行带单价（R12，接口原来就有 unitPrice）；前台结账核对的「只看餐饮」（R10）：几张手牌各自与合起来的餐饮小计。
 // 时段按「现在」往前、往后挪出来，不依赖跑用例的时刻。全部是合成数据。
 
@@ -12,7 +12,7 @@ import { minuteOfDay } from '../src/shared/business-date';
 import { slotKey, type DiningMenu, type DiningReceipt, type KitchenItem } from '../src/shared/dining';
 import type { DiningSubtotals } from '../src/shared/dining-v8139';
 import type { DishRow, DishesBoard } from '../src/shared/dishes';
-import { api, setup, type TestContext } from './helpers';
+import { api, patchDiningRules, setup, type TestContext } from './helpers';
 
 let ctx: TestContext;
 let tagNo = 0;
@@ -140,35 +140,25 @@ describe('出品档口按时段切换', () => {
 });
 
 test('菜单小分类（R4）', async ({ step }) => {
-  await step('默认名单照旧；加了新的小分类就能把菜挪进去，名单里没有的拒绝', async () => {
+  // 菜品 SKU 表第 3 批：小分类只由上传的菜品表定（docs/DISH_SKU_MATRIX.md 第 4.2 节），餐饮设置里的编辑删掉了；
+  // 这里用 patchDiningRules 直接写名单，等同于上传了带新小分类的表。
+  await step('默认名单照旧；名单里加了新的小分类就能把菜挪进去，名单里没有的拒绝', async () => {
     const admin = (await api(ctx.app, ctx.owner, 'GET', '/api/admin/dining')).body;
     expect(admin.rules.outletGroups).toEqual({ restaurant: ['餐饮', '酒水'], water: ['手作饮料', '糖水', '调酒'] });
     const d = await dishOf('早茶虾饺');
     expect((await update(d, { slot: 'restaurant:点心' })).body.error.code).toBe('DINING_SLOT_UNKNOWN');
 
-    expect((await rules({ outletGroups: { restaurant: ['点心', '中餐', '烧腊', '餐饮', '酒水'], water: ['手作饮料', '糖水', '调酒'] } })).status).toBe(200);
+    await patchDiningRules(ctx, { outletGroups: { restaurant: ['点心', '中餐', '烧腊', '餐饮', '酒水'], water: ['手作饮料', '糖水', '调酒'] } });
     expect((await api(ctx.app, ctx.clerk, 'GET', '/api/dining/outlets')).body.outlets[0].groups).toEqual(['点心', '中餐', '烧腊', '餐饮', '酒水']);
     expect((await update(await dishOf('早茶虾饺'), { slot: 'restaurant:点心' })).status).toBe(200);
     expect((await menu()).dishes.find((x) => x.name === '早茶虾饺')).toMatchObject({ outlet: 'restaurant', group: '点心' });
-    // 后台「出品档口与菜品」的批量设分类也按名单
-    const bad = await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/items', { items: [{ id: d.id, slot: 'restaurant:粤菜' }] });
-    expect(bad.body.error.code).toBe('DINING_SLOT_UNKNOWN');
-    expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/items', { items: [{ id: (await dishOf('砂锅粥')).id, slot: 'restaurant:中餐' }] })).status).toBe(200);
   });
-  await step('还有菜在用的小分类不能删、不能改名；名字超过 8 个字、重复的不让存', async () => {
-    const used = await rules({ outletGroups: { restaurant: ['中餐', '烧腊', '餐饮', '酒水'], water: ['手作饮料', '糖水', '调酒'] } });
-    expect(used.status).toBe(409);
-    expect(used.body.error.code).toBe('DINING_GROUP_IN_USE');
-    expect(used.body.error.message).toContain('「餐厅 · 点心」还有 1 道菜');
-    // 改名（把「餐饮」改成「粤菜」）：白灼菜心还按「餐饮」，不让改
-    const renamed = await rules({ outletGroups: { restaurant: ['点心', '中餐', '烧腊', '粤菜', '酒水'], water: ['手作饮料', '糖水', '调酒'] } });
-    expect(renamed.body.error.code).toBe('DINING_GROUP_IN_USE');
-    expect(renamed.body.error.message).toContain('「餐厅 · 餐饮」还有 1 道菜');
-    // 没有菜的「烧腊」可以删
-    expect((await rules({ outletGroups: { restaurant: ['点心', '中餐', '餐饮', '酒水'], water: ['手作饮料', '糖水', '调酒'] } })).status).toBe(200);
-    expect((await rules({ outletGroups: { restaurant: ['点心', '点心'], water: ['糖水'] } })).body.error.message).toContain('重复');
-    expect((await rules({ outletGroups: { restaurant: ['一二三四五六七八九'], water: ['糖水'] } })).body.error.message).toContain('8 个字');
-    expect((await rules({ outletGroups: { restaurant: [], water: ['糖水'] } })).body.error.message).toContain('至少要有一个');
+  await step('保存餐饮规则不动小分类：带着别的名单来也照旧（餐饮设置里的编辑删掉了）', async () => {
+    const before = (await api(ctx.app, ctx.owner, 'GET', '/api/admin/dining')).body.rules.outletGroups;
+    const saved = await rules({ outletGroups: { restaurant: ['中餐', '烧腊', '餐饮', '酒水'], water: ['手作饮料', '糖水', '调酒'] } });
+    expect(saved.status).toBe(200);
+    expect((await api(ctx.app, ctx.owner, 'GET', '/api/admin/dining')).body.rules.outletGroups).toEqual(before);
+    expect((await menu()).dishes.find((x) => x.name === '早茶虾饺')).toMatchObject({ outlet: 'restaurant', group: '点心' });
   });
 });
 

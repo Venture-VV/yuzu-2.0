@@ -33,6 +33,7 @@ import {
   roomKindOf,
   type RoomCard,
   type RoomCategoriesAdmin,
+  type RoomSource,
   type RoomCategory,
   type RoomCategoryView,
   type RoomCenterBoard,
@@ -100,8 +101,23 @@ import { attachOvernightPhoto, backfillRoom, overnightPhotos, registerRoomCenter
 import { restOnBed } from './room-center-rest';
 import { registerBatch } from './room-center-batch';
 import { loadRoomCenterRules } from './room-center-fees';
-import { autoDirtyDue, categoryDepartmentOf, DEPARTMENT_NAMES, departmentOfModule, isWormholeType, ROOM_DEPARTMENTS, roomDepartmentOf, type RoomDepartment } from '@shared/room-center-rules';
-import { plannedEndIso } from '@shared/clockroom';
+import {
+  autoDirtyDue,
+  categoryDepartmentOf,
+  DEPARTMENT_NAMES,
+  departmentOfModule,
+  isWormholeType,
+  itemCategoriesOf,
+  MAX_ITEM_CATEGORY_LENGTH,
+  MAX_ROOM_ITEM_CATEGORIES,
+  normalizeRoomCenterRules,
+  ROOM_CENTER_RULES_KEY,
+  ROOM_DEPARTMENTS,
+  roomDepartmentOf,
+  type RoomDepartment,
+} from '@shared/room-center-rules';
+import { saveRuleSetting } from '../lib/rule-settings';
+import { EXTEND_MODE_LABELS, plannedEndIso, type ExtendMode } from '@shared/clockroom';
 
 // ───────────────────────── 房型（后台） ─────────────────────────
 
@@ -180,7 +196,50 @@ export async function roomCategoriesAdmin(db: Db): Promise<RoomCategoriesAdmin> 
     }),
     leisureTypes: rules.leisure.businessTypes,
     tableTypes,
+    itemCategories: rules.itemCategories,
+    itemCategoryOptions: await itemCategoryOptions(db),
   };
+}
+
+/** 能勾给房型的项目分类（需求 4）：在用、要技师的收银项目的分类，按项目排在最前的那一个排 */
+async function itemCategoryOptions(db: Db): Promise<string[]> {
+  const rows = await db<{ category: string }[]>`
+    SELECT btrim(category) AS category FROM service_items WHERE active AND technician_required AND btrim(category) <> ''
+    GROUP BY 1 ORDER BY min(coalesce(catalog_sort, sort_order)), 1`;
+  return rows.map((r) => r.category);
+}
+
+const ItemCategoriesInput = z.object({
+  /** 这个房型能做的项目分类；null = 不限（恢复升级前的样子），空 = 一样都不做 */
+  categories: z
+    .array(z.string().trim().min(1, '分类不能为空').max(MAX_ITEM_CATEGORY_LENGTH, `分类最长 ${MAX_ITEM_CATEGORY_LENGTH} 个字`))
+    .max(MAX_ROOM_ITEM_CATEGORIES, `一个房型最多勾 ${MAX_ROOM_ITEM_CATEGORIES} 类`)
+    .transform((list) => [...new Set(list)])
+    .nullable(),
+});
+
+/**
+ * 店主 2026-12-15 需求 4：房型能做哪几类康美项目（存在房态中心规则里，按房型编号）。只管以后新登记、加的项目，已经在做的不动；
+ * 项目自己配了可用房型、房间的照项目的
+ */
+async function saveRoomItemCategories(deps: Deps, categoryId: number, raw: unknown, ctx: OpContext): Promise<RoomCategoriesAdmin> {
+  const { categories } = parse(ItemCategoriesInput, raw);
+  await saveRuleSetting(
+    deps.sql,
+    ROOM_CENTER_RULES_KEY,
+    loadRoomCenterRules,
+    async (before, tx) => {
+      const [c] = await tx<{ source: RoomSource }[]>`SELECT source FROM room_categories WHERE id = ${categoryId} AND store_id = ${currentStoreId()} AND deleted_at IS NULL`;
+      if (!c) throw notFound('房型不存在，请刷新');
+      if (categories !== null && c.source !== 'service' && c.source !== 'hall') throw unprocessable('ROOM_CATEGORY_NO_ITEMS', '只有技师服务的房间、休息大厅能设能做的项目');
+      const next = { ...before.itemCategories };
+      if (categories === null) delete next[String(categoryId)];
+      else next[String(categoryId)] = categories;
+      return normalizeRoomCenterRules({ ...before, itemCategories: next });
+    },
+    ctx,
+  );
+  return roomCategoriesAdmin(deps.sql);
 }
 
 const OrderSwitchInput = z.object({
@@ -374,6 +433,7 @@ const sessionView = (s: SessionFact): RoomSessionView => ({
   endedAt: s.endedAt,
   amount: s.amount,
   unitPrice: s.unitPrice,
+  tier: s.tier,
   needsTagCheck: s.needsTagCheck,
 });
 
@@ -663,6 +723,7 @@ export async function roomCenterBoard(deps: Deps, actor: Actor): Promise<RoomCen
       }),
       orders: sumOrders([...guests.map((g) => g.visitId), ...(usage ? [usage.visitId] : [])]),
       orderOutlets: switchesOf(sp.businessType, id, sp.roomCategoryId),
+      itemCategories: itemCategoriesOf(rules, categoryKey === OTHER_CATEGORY_KEY ? null : Number(categoryKey.slice(1))),
     });
   }
   for (const r of hotel?.rooms ?? []) {
@@ -701,6 +762,7 @@ export async function roomCenterBoard(deps: Deps, actor: Actor): Promise<RoomCen
       department: 'kangmei',
       orders: sumOrders(r.stay ? [r.stay.visitId] : []),
       orderOutlets: switchesOf(ROOM_BUSINESS_TYPE, null),
+      itemCategories: null,
     });
   }
 
@@ -855,7 +917,17 @@ export function eventText(kind: RoomEventKind, d: Record<string, unknown>, tz: s
         s('note') ? `备注：${s('note')}` : '',
       ]);
     case 'extend':
-      return parts([`手牌 ${s('tag')}`, d.picked ? `加钟：${s('item')}` : `${s('item')} 加 ${n('clocks') || 1} 钟`, s('technician'), formatYuan(n('amount'))]);
+      // picked：2026-12-15 以前加钟另选的项目（PC27，留下的旧记录）；extendMode：单双钟加钟（加单钟 = 双钟项目的半个）
+      return parts([
+        `手牌 ${s('tag')}`,
+        d.picked
+          ? `加钟：${s('item')}`
+          : d.extendMode === 'single' || d.extendMode === 'double'
+            ? `${s('item')} ${EXTEND_MODE_LABELS[d.extendMode as ExtendMode]} ${n('minutes')} 分钟`
+            : `${s('item')} 加 ${n('clocks') || 1} 钟`,
+        s('technician'),
+        formatYuan(n('amount')),
+      ]);
     case 'move_out':
       return parts([`换到 ${s('to')}`, `手牌 ${list('tags').join('、')}`, '单与计时不变', s('note')]);
     case 'move_in':
@@ -1062,6 +1134,15 @@ export async function lookupGuest(deps: Deps, raw: unknown): Promise<RoomGuestLo
   };
 }
 
+const NO_SPEND = { amount: 0, count: 0, lastAt: null } as const;
+/**
+ * 只为「项目安排」出单查手牌的（康美部，店主 2026-12-15「只开项目安排」）：留出单要的——姓名、性别（按入场的区，挑项目要）、登记在哪间、入场时刻；
+ * 账单金额、这次的消费、会员档阶、电话、前台备注都不给（照 FT-13，康美部不看客人的金额与资料）
+ */
+export function arrangeOnlyGuest(g: RoomGuestLookup): RoomGuestLookup {
+  return { ...g, memberGradeLabel: null, billAmount: 0, profile: { gender: g.profile.gender, phone: null, dining: { ...NO_SPEND }, massage: { ...NO_SPEND }, remark: '' } };
+}
+
 /**
  * CRM 房态 P03 需求 4（店主 2026-12-08）：刷手牌后的客人信息——只读，只看这次来访（手牌上这一张账单）的单。
  * 性别按入场的区（男宾、女宾、儿童）；联系方式是会员的手机号（打码，散客没有）；消费分两类：按摩项目（技师的项目）、餐饮娱乐（其余，门票不算），
@@ -1113,6 +1194,8 @@ export function registerRoomCenterRoutes(app: FastifyInstance, deps: Deps) {
   // 派对房开单沿用「客房入住、退房」（与平面图、派对房看板上的开单一样）
   const post = guard('technician.dispatch', 'frontdesk.operate');
   const dispatch = guard('technician.dispatch');
+  // 「项目安排」（店主 2026-12-15，docs/CRM_ROOM_FLOW.md 第 55 节）：有钟房派钟的照旧；没有的（康美部）靠「项目安排」（room.arrange）
+  const arranger = guardAny('technician.dispatch', 'room.arrange');
   const housekeep = guard('room.housekeep');
   const board = (req: { actor: Actor }) => roomCenterBoard(deps, req.actor);
   const space = async (req: { params: unknown }) => {
@@ -1128,7 +1211,14 @@ export function registerRoomCenterRoutes(app: FastifyInstance, deps: Deps) {
   };
   app.get('/api/room-center/rooms/:id/history', { preHandler: [read, notStatusOnly] }, async (req) => roomHistory(deps, await space(req)));
   app.get('/api/room-center/rooms/:id/checkout-preview', { preHandler: [dispatch, notStatusOnly] }, async (req) => roomCheckoutPreview(deps, await space(req)));
-  app.get('/api/room-center/guest', { preHandler: [dispatch, notStatusOnly] }, async (req) => lookupGuest(deps, req.query));
+  // 按手牌查客人：钟房派钟的岗位照旧看全部；只靠「项目安排」来查的、与康美部的账户（FT-13，要有「项目安排」）只给出单要的（arrangeOnlyGuest）
+  const guestRead = async (req: { actor: Actor }) => {
+    if (isRoomStatusOnly(req.actor) && !can(req.actor, 'room.arrange')) throw forbidden('康美部的账户在房态中心只看房态与客人的手牌号');
+  };
+  app.get('/api/room-center/guest', { preHandler: [arranger, guestRead] }, async (req) => {
+    const g = await lookupGuest(deps, req.query);
+    return isRoomStatusOnly(req.actor) || !can(req.actor, 'technician.dispatch') ? arrangeOnlyGuest(g) : g;
+  });
   // 福田店批次 4：同一工位加项目（FT-14）、零售与杂项（FT-17）、虫洞下单与离开（FT-18）
   app.post('/api/room-center/rooms/:id/add-item', { preHandler: post }, async (req) => {
     await addRoomItem(deps, await space(req), req.body, ctxOf(req));
@@ -1170,7 +1260,8 @@ export function registerRoomCenterRoutes(app: FastifyInstance, deps: Deps) {
     return board(req);
   });
   // CRM 房态 P04 需求 12「项目安排」：几位客人一次出单（每一行就是一次登记，同一组岗位；任何一行不过整批不出）
-  app.post('/api/room-center/arrange-batch', { preHandler: post }, async (req) => {
+  // 店主 2026-12-15：没有钟房派钟的康美部有「项目安排」也能出单；挂账照旧要「前台操作」
+  app.post('/api/room-center/arrange-batch', { preHandler: [guard('frontdesk.operate'), arranger] }, async (req) => {
     await registerBatch(deps, req.body, ctxOf(req));
     return board(req);
   });
@@ -1288,6 +1379,7 @@ export function registerRoomCenterRoutes(app: FastifyInstance, deps: Deps) {
   app.put('/api/admin/room-categories/:id', { preHandler: admin }, async (req) => saveCategory(deps, parse(idParam, req.params).id, req.body, ctxOf(req)));
   app.post('/api/admin/room-categories/defaults', { preHandler: admin }, async (req) => createDefaultCategories(deps, ctxOf(req)));
   // 房间点单能力开关（8.2.37 第六项）：按房型批量设、单间覆盖；与房型的其他设置分开存，不动房型的版本号
+  app.put('/api/admin/room-categories/:id/item-categories', { preHandler: guard('settings.manage') }, async (req) => saveRoomItemCategories(deps, parse(idParam, req.params).id, req.body, ctxOf(req)));
   app.put('/api/admin/room-categories/:id/order-outlets', { preHandler: guard('settings.manage') }, async (req) =>
     saveOrderSwitches(deps, { categoryId: parse(idParam, req.params).id }, req.body, ctxOf(req)),
   );

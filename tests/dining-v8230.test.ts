@@ -9,7 +9,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { test } from './steps';
-import { api, setup, type TestContext } from './helpers';
+import { api, mapItems, setup, type TestContext } from './helpers';
 
 let ctx: TestContext;
 let dish: number;
@@ -39,7 +39,7 @@ beforeAll(async () => {
   const c = await api(ctx.app, ctx.owner, 'POST', '/api/items', { name: '虾饺', category: '点心', price: 3800 });
   dish = c.body.items.find((i: { name: string }) => i.name === '虾饺').id;
   expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/rules', { enabled: true, tablesEnabled: true, trackServed: true, warnMinutes: 15 })).status).toBe(200);
-  expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/items', { items: [{ id: dish, stationId, slot: 'restaurant:餐饮' }] })).status).toBe(200);
+  await mapItems(ctx, [{ id: dish, stationId, slot: 'restaurant:餐饮' }]);
   const t = await api(ctx.app, ctx.owner, 'POST', '/api/admin/dining/tables', { name: 'A1', area: '大厅', seats: 4 });
   table = t.body.tables.find((x: { name: string }) => x.name === 'A1').id;
   const o = await api(ctx.app, ctx.clerk, 'POST', '/api/dining/tables/open', { clientKey: randomUUID(), tableId: table, guests: 2 });
@@ -231,7 +231,7 @@ test('杯贴', async ({ step }) => {
     const c = await api(ctx.app, ctx.owner, 'POST', '/api/items', { name: '柠檬茶', category: '餐饮', price: 2600 });
     const tea = c.body.items.find((i: { name: string }) => i.name === '柠檬茶').id as number;
     // 只设档口、不设点单分类（service_items.dining_outlet 为空）
-    expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/items', { items: [{ id: tea, stationId: bar }] })).status).toBe(200);
+    await mapItems(ctx, [{ id: tea, stationId: bar }]);
     const [raw] = await ctx.sql<{ diningOutlet: string | null }[]>`SELECT dining_outlet FROM service_items WHERE id = ${tea}`;
     expect(raw!.diningOutlet).toBeNull();
     // 同一单还点了一道虾饺（餐厅）：杯贴只打柠檬茶

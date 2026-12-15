@@ -105,7 +105,8 @@ test('菜品 SKU 表：导出', async ({ step }) => {
     expect(header.filter((h) => h === '其他包房')).toHaveLength(1);
     expect(header.indexOf('其他包房')).toBe(header.indexOf('档口1') - 1);
     expect(header).toContain('2楼零点');
-    expect(header.slice(-4)).toEqual(['档口1', '档口2', '档口3', '售价(元)']);
+    // 店主 2026-12-15：最后两列是水吧饮品的温度、糖度（docs/WATER_DRINKS.md）
+    expect(header.slice(-6)).toEqual(['档口1', '档口2', '档口3', '售价(元)', '温度', '糖度']);
     const byName = new Map(rows.map((r) => [r[1], asRecord(header, r)]));
     expect([...byName.keys()].sort()).toEqual(['回锅肉', '拍黄瓜', '柠檬茶'].sort());
     const pork = byName.get('回锅肉')!;
@@ -350,24 +351,32 @@ test('菜品 SKU 表：审查补的（Codex #589）', async ({ step }) => {
       await ctx.sql`UPDATE dining_zones SET name = '其他包房' WHERE name = '四楼包房'`;
     }
   });
-  await step('几档价不一样的菜：上传改成一个价，退回时几档照原样改回', async () => {
-    const id = await porkId();
-    await ctx.sql`INSERT INTO service_item_prices (item_id, tier, price) VALUES (${id}, 'premium', 3800)
-      ON CONFLICT (item_id, tier) DO UPDATE SET price = EXCLUDED.price`;
+  await step('升级（918）前留下的上传备份带几档价：退回照「只留标准价」回一个售价（SM11）', async () => {
     const { header, records } = await exportedRecords();
     await applyRecords(
       header,
       records.map((x) => (x['菜品名称'] === '回锅肉' ? { ...x, '售价(元)': '50' } : x)),
     );
-    expect((await dishOf('回锅肉'))!.prices.map((x) => x.price)).toEqual([5000, 5000]);
+    expect((await dishOf('回锅肉'))!.prices).toEqual([{ tier: 'standard', price: 5000 }]);
     const latest = (await api<{ uploads: DishSheetUpload[] }>(ctx.app, ctx.owner, 'GET', '/api/dining/dishes/sheet/uploads')).body.uploads.find((u) => u.canRollback)!;
+    // 造一份 918 之前的备份：回锅肉那一行记着两档（标准 48、优选 38）
+    const [row] = await ctx.sql<{ beforeRows: Record<string, unknown>[] }[]>`SELECT before_rows FROM dish_sheet_uploads WHERE id = ${latest.id}`;
+    const old = row!.beforeRows.map((r) =>
+      r.name === '回锅肉'
+        ? {
+            ...r,
+            tierPrices: [
+              { tier: 'standard', price: 4800 },
+              { tier: 'premium', price: 3800 },
+            ],
+          }
+        : r,
+    );
+    await ctx.sql`UPDATE dish_sheet_uploads SET before_rows = ${ctx.sql.json(old as never)} WHERE id = ${latest.id}`;
     const p = await api<DishSheetPreview>(ctx.app, ctx.owner, 'POST', '/api/dining/dishes/sheet/rollback/preview', { uploadId: latest.id });
     expect(p.body.issues).toEqual([]);
     const r = await api(ctx.app, ctx.owner, 'POST', '/api/dining/dishes/sheet/rollback', { clientKey: randomUUID(), uploadId: latest.id, digest: p.body.digest });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
-    expect((await dishOf('回锅肉'))!.prices).toEqual([
-      { tier: 'standard', price: 4800 },
-      { tier: 'premium', price: 3800 },
-    ]);
+    expect((await dishOf('回锅肉'))!.prices).toEqual([{ tier: 'standard', price: 4800 }]);
   });
 });

@@ -20,9 +20,9 @@
 import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router';
-import { AWAY_KEEP_AT_DEFAULT, AWAY_KEEP_AT_MAX, awayDueMinutes, type AwayHistory, type AwayHistoryItem, type AwayList, type AwayListItem } from '@shared/away-lock';
+import { AWAY_KEEP_AT_DEFAULT, AWAY_KEEP_AT_MAX, awayDueMinutes, awayTicketLabel, type AwayHistory, type AwayHistoryItem, type AwayList, type AwayListItem } from '@shared/away-lock';
 import type { BoardTag, FrontdeskOpLookup, VisitDetail } from '@shared/frontdesk';
-import { overstayOf } from '@shared/frontdesk-risk';
+import { BATH_TICKET_HOURS, overstayOf } from '@shared/frontdesk-risk';
 import { formatYuan } from '@shared/money';
 import { TAG_DEPOSIT_METHOD_LABELS } from '@shared/tag-deposit';
 import { api } from '../../lib/api';
@@ -30,10 +30,12 @@ import type { useCan } from '../../lib/session';
 import type { useToast } from '../../components/Toast';
 import { pendingFor, useFrontdeskOp, type FrontdeskPendingOp } from '../frontdesk/pending';
 import type { PaymentBody } from '../frontdesk/payments';
-import { stayMinutes } from '../frontdesk/queries';
+import { formatDate, formatDateTime, formatTime } from '../../lib/utils';
+import { stayMinutes, stayText } from '../frontdesk/queries';
 import { FRONTLINE_PATHS } from './frontlinePaths';
 import type { Ask, Mate } from './cashierDeskModel';
 import { prepayPaymentsOf } from './cashierDeskTeamLeave';
+import { autoFocusField } from '../../lib/keysMode';
 
 type AskFor = (a: Omit<Ask, 'resolve'>) => Promise<string | null>;
 type VisitOp = ReturnType<typeof useFrontdeskOp<VisitDetail>>;
@@ -186,8 +188,27 @@ export function awayTicketDue(r: { checkedInAt: string; overtimeDismissedHours?:
   return over && !over.dismissed ? over : null;
 }
 
-/** 外出满一张浴票没处理的说法（AW12）：「外出满 24 小时 · 待处理」 */
-export const awayTicketLabel = (hours: number) => `外出满 ${hours} 小时 · 待处理`;
+/** 外出没回来、在店又满一张浴票没处理的说法（AW12；前台体验 11 起写「在店满 24 小时 · 外出未归 · 待处理」，见 shared/away-lock） */
+export { awayTicketLabel };
+
+/** 时刻的写法：今天的只写「10:52」，不是今天的带月日「12/14 10:52」（在店几十个小时的只写钟点看不出是哪天） */
+export const dayTime = (iso: string, now: number) => (formatDate(iso) === formatDate(new Date(now).toISOString()) ? formatTime(iso) : formatDateTime(iso));
+
+/**
+ * 外出的两种时长与提醒条件（前台体验 11，店主 2026-12-15）：左栏外出清单与手牌详情用同一套说法。
+ *   · away：外出从哪一刻起、已经外出多久（从锁牌算）
+ *   · stay：入场时刻、在店多久（从入场算，外出不停表——门票照常计时，CQ2）
+ *   · rule：什么时候提醒——限时的过了「锁到」的时刻；在店每满 24 小时（一张浴票）人还没回来提醒一次，写明下一次是哪一刻、满几小时
+ */
+export function awayTimesOf(r: { checkedInAt: string; lockedAt: string; lockUntil: string | null }, now: number): { away: string; stay: string; rule: string } {
+  const nextHours = (Math.floor(stayMinutes(r.checkedInAt, now) / (BATH_TICKET_HOURS * 60)) + 1) * BATH_TICKET_HOURS;
+  const nextAt = new Date(new Date(r.checkedInAt).getTime() + nextHours * 3_600_000).toISOString();
+  return {
+    away: `外出 ${dayTime(r.lockedAt, now)} 起 · 已外出 ${stayText(r.lockedAt, now)}`,
+    stay: `入场 ${dayTime(r.checkedInAt, now)} · 在店 ${stayText(r.checkedInAt, now)}（外出也算）`,
+    rule: `提醒：${r.lockUntil ? `过了锁到的 ${dayTime(r.lockUntil, now)} 没回来；` : ''}在店每满 ${BATH_TICKET_HOURS} 小时还没回来提醒一次，下次 ${dayTime(nextAt, now)}（满 ${nextHours} 小时）`,
+  };
+}
 
 /** 一位外出的客人有没有超时（按钮变红）：限时的到点了（CX34），或到了新的一张浴票、这一张的提醒没取消（CX37） */
 export function awayOverdue(v: { checkedInAt: string; awayLockUntil?: string | null; overtimeDismissedHours?: number }, now: number): boolean {
@@ -279,7 +300,7 @@ export function useAwayPayPlan(o: {
       o.reset();
       setPlan(p);
       o.setPaying(true);
-      window.setTimeout(() => o.inputRef.current?.focus(), 30);
+      window.setTimeout(() => autoFocusField(o.inputRef.current), 30);
     },
   };
 }
@@ -416,7 +437,7 @@ export function useCashierDeskAway(o: {
     const next = over.hours + 24;
     const r = await askFor({
       title: awayTicketLabel(over.hours),
-      prompt: `手牌 ${x.tagCode} 的客人外出满 ${over.hours} 小时还没回来：锁单？`,
+      prompt: `手牌 ${x.tagCode} 的客人在店满 ${over.hours} 小时（从入场算）、外出还没回来：锁单？`,
       options: [{ label: '锁单', sub: `锁着不能再挂账；门票照常计时；满 ${next} 小时再提醒。客人回来照旧写原因解锁、按 F2 解锁牌`, value: 'lock' }],
     });
     if (r !== 'lock') return;

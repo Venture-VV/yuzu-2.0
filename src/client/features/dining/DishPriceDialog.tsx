@@ -1,11 +1,12 @@
 // 菜品管理：改价与改价记录（8.1.15，docs/DISHES_V8115.md 第 4 节）。
-// 改价是单独一项权限，要写原因；每一档的变化记一条（改前、改后、谁、几点、原因、从哪里改的），只追加。
+// 改价是单独一项权限，要写原因；每次改价记一条（改前、改后、谁、几点、原因、从哪里改的），只追加。
+// 菜品 SKU 表第 3 批 3d（SM11）：一道菜一个售价（记在价目的「标准」那一档），专业、优选价去掉了；以前几档价的改价记录照旧列着。
 // 以前的订单照下单时的价：明细上留着当时的单价，改价不碰它。
 // 8.1.16：带着打开时看到的价与版本（晚到的旧改价被拒绝）；没收到结果的进「结果待确认」，处理好之前这道菜不能再改价。
 
 import { useState } from 'react';
-import { PRICE_TIER_LABELS, PRICE_TIERS, type PriceTier, type TierPrice } from '@shared/catalog';
-import { DISH_PRICE_SOURCE_LABELS, MAX_PRICE_REASON, priceChangeText, priceDiff, type DishPriceChange, type DishRow, type DishSaveResult } from '@shared/dishes';
+import type { TierPrice } from '@shared/catalog';
+import { DISH_PRICE_SOURCE_LABELS, DISH_PRICE_TIER, keptDishPrice, MAX_PRICE_REASON, priceChangeText, priceDiff, type DishPriceChange, type DishRow, type DishSaveResult } from '@shared/dishes';
 import { centsToInput, parseYuan } from '@shared/money';
 import { ApiError, errorMessage, UncertainError } from '../../lib/api';
 import { useReasons, useSession } from '../../lib/session';
@@ -23,14 +24,11 @@ import { DishPriceModeSection } from './DishPriceMode';
 import { pendingOf, sendDishOp, useDishPending } from './dishPendingStore';
 import { useDishPriceChanges } from './dishQueries';
 
-/** 各档现在的价填进输入框（元）；没有的档空着 */
-const toInputs = (prices: readonly TierPrice[]) =>
-  Object.fromEntries(
-    PRICE_TIERS.map((tier) => {
-      const now = prices.find((p) => p.tier === tier);
-      return [tier, now ? centsToInput(now.price) : ''];
-    }),
-  ) as Record<PriceTier, string>;
+/** 现在的售价填进输入框（元） */
+const toInput = (prices: readonly TierPrice[]) => {
+  const now = keptDishPrice(prices);
+  return now === null ? '' : centsToInput(now);
+};
 
 export function DishPriceDialog({
   dish,
@@ -45,7 +43,7 @@ export function DishPriceDialog({
   onRejected: () => void;
 }) {
   const reasons = useReasons('dishPriceReasons');
-  const [inputs, setInputs] = useState<Record<PriceTier, string>>(() => toInputs([]));
+  const [input, setInput] = useState('');
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -54,7 +52,7 @@ export function DishPriceDialog({
   useResetOnOpen(
     dish !== null,
     () => {
-      setInputs(toInputs(dish?.prices ?? []));
+      setInput(toInput(dish?.prices ?? []));
       setReason('');
       setBusy(false);
       setError(null);
@@ -65,27 +63,18 @@ export function DishPriceDialog({
   if (!dish) return null;
   const waiting = pendingOf(pending, 'price', dish.id);
 
-  // 填的各档：空着是不卖这一档；写得不对的先不算
-  const parsed = PRICE_TIERS.map((tier) => {
-    const text = inputs[tier].trim();
-    return { tier, text, cents: text ? parseYuan(text) : null };
-  });
-  const wrong = parsed.find((p) => p.text && (p.cents === null || p.cents <= 0));
-  const next: TierPrice[] = parsed.flatMap((p) => (p.cents ? [{ tier: p.tier, price: p.cents }] : []));
+  // 填的售价；写得不对的先不算
+  const text = input.trim();
+  const cents = text ? parseYuan(text) : null;
+  const wrong = text !== '' && (cents === null || cents <= 0);
+  const next: TierPrice[] = cents && !wrong ? [{ tier: DISH_PRICE_TIER, price: cents }] : [];
   const diff = wrong ? [] : priceDiff(dish.prices, next);
-  const problem = wrong
-    ? `${PRICE_TIER_LABELS[wrong.tier]}价「${wrong.text}」不是有效的金额`
-    : next.length === 0
-      ? '至少留一档价格'
-      : diff.length === 0
-        ? '价格没有变'
-        : reason.trim().length < 2
-          ? '请写改价原因（至少 2 个字）'
-          : null;
+  const problem = wrong ? `售价「${text}」不是有效的金额` : next.length === 0 ? '请填写售价' : diff.length === 0 ? '价格没有变' : reason.trim().length < 2 ? '请写改价原因（至少 2 个字）' : null;
 
   const save = async () => {
     if (problem || waiting) return;
-    const asObject = (list: readonly TierPrice[]) => Object.fromEntries(PRICE_TIERS.map((tier) => [tier, list.find((p) => p.tier === tier)?.price ?? null]));
+    // 一道菜一个售价，记在「标准」那一档
+    const asObject = (list: readonly TierPrice[]) => ({ [DISH_PRICE_TIER]: keptDishPrice(list) });
     const key = uuid();
     setBusy(true);
     setError(null);
@@ -129,32 +118,22 @@ export function DishPriceDialog({
       }
     >
       <div className="space-y-4" data-testid="dish-price-dialog">
-        {/* 菜品理顺第 3 批（LS1）：对接了全品类价目表的菜在这里改价，价目表那一项同时改（一道菜一个价） */}
-        {dish.priceEntry && (
-          <Notice tone="info" title={`全品类价目表「${dish.priceEntry.section}」里的这一项同时改`} data-testid="dish-price-catalog">
-            价目表里一道菜只有一个价：几个规格请填同一个价。下次导出价目表就是新价。
-          </Notice>
-        )}
         {waiting && <DishPendingNotice op={waiting} onApplied={(saved) => (saved ? onSaved(saved) : onRejected())} onAbandoned={onRejected} />}
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-          {PRICE_TIERS.map((tier, i) => (
-            <Field key={tier} label={`${PRICE_TIER_LABELS[tier]}价`} htmlFor={`price-${tier}`} hint={dish.prices.some((p) => p.tier === tier) ? undefined : '现在没有这一档'}>
-              <MoneyInput
-                id={`price-${tier}`}
-                value={inputs[tier]}
-                onChange={(e) => {
-                  setInputs((cur) => ({ ...cur, [tier]: e.target.value }));
-                  setError(null);
-                }}
-                placeholder="不卖就空着"
-                data-autofocus={i === 0 || undefined}
-                data-testid={`dish-price-new-${tier}`}
-              />
-            </Field>
-          ))}
-        </div>
+        <Field label="售价" htmlFor="price-new">
+          <MoneyInput
+            id="price-new"
+            value={input}
+            onChange={(e) => {
+              setInput(e.target.value);
+              setError(null);
+            }}
+            className="w-40"
+            data-autofocus
+            data-testid="dish-price-new"
+          />
+        </Field>
         <p className="min-h-6 text-[16px] font-semibold" data-testid="dish-price-diff">
-          {diff.length ? diff.map(priceChangeText).join('；') : <span className="font-normal text-ink-3">改了哪一档，这里写出改前 → 改后</span>}
+          {diff.length ? diff.map(priceChangeText).join('；') : <span className="font-normal text-ink-3">改了以后，这里写出改前 → 改后</span>}
         </p>
         <Field label="改价原因" htmlFor="price-reason">
           <ReasonChips reasons={reasons} value={reason} onPick={setReason} disabled={busy} testId="dish-price-reasons" />

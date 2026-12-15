@@ -3,3 +3,4 @@
 export { registerTechMobileRoutes } from './routes';
 export { registerTechMobileAdminRoutes } from './admin';
 export { notifyClockEventTx, pushBookingToTechTx } from './service';
+export { loadTechMobileSettings, storeRecipientsFor } from './settings';

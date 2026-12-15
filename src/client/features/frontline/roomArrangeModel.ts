@@ -19,6 +19,28 @@ import { bookingClash, notIdleText } from './roomDeskCrm';
 import { canHost, cantServe, fitsItem, heldFor, isDual, isServiceRoom, priceFor, roomItemsFor, roomName, rotationQueue, techLabel, tierAsked } from './roomDeskModel';
 import { formatTime } from '../../lib/utils';
 
+/** 项目安排页的地址 */
+export const ARRANGE_PATH = '/crm/room-arrange';
+
+/**
+ * 从康美养生带着手牌、房间去项目安排（店主 2026-12-15「让康美部能开房」，docs/CRM_ROOM_FLOW.md 第 57 节）：
+ * 康美部在康美养生刷手牌、敲牌号、点空房的「开房」，到项目安排里第一位填好这张手牌（查出客人）、选好这间房，再选项目、技师出单
+ */
+export function arrangeHref(tag: string | null, roomKey: string | null): string {
+  const q = new URLSearchParams();
+  if (tag) q.set('tag', tag);
+  if (roomKey) q.set('room', roomKey);
+  const qs = q.toString();
+  return qs ? `${ARRANGE_PATH}?${qs}` : ARRANGE_PATH;
+}
+
+/** 项目安排页地址上带来的手牌、房间（卡片的 key）；都没带为 null */
+export function arrangePreset(params: URLSearchParams): { tag: string; roomKey: string | null } | null {
+  const tag = (params.get('tag') ?? '').trim();
+  const roomKey = (params.get('room') ?? '').trim() || null;
+  return tag || roomKey ? { tag, roomKey } : null;
+}
+
 /** 一位客人（第二份文档起是一列，原来是表格的一行）：手牌查到的客人、项目、技师（null 是轮钟）、房间（看板卡片的 key） */
 export interface ArrangeRow {
   id: string;
@@ -150,13 +172,17 @@ export const isMultiRoom = (r: RoomCard) => r.kind === 'service' && r.spaceId !=
  * 与「一次性出单」时的核对、服务端的核对同一个口径（选的时候先拦，出单时再核一遍）
  */
 export function roomPicks(env: Pick<ArrangeEnv, 'rooms' | 'now' | 'capacityCheck' | 'defaultMinutes'>, item: ServiceItem | null, others: readonly (string | null)[], o: RoomPickOpts = {}): RoomPick[] {
-  return env.rooms
-    .filter((r) => isServiceRoom(r) && r.department === 'kangmei')
-    .map((room) => {
-      const mates = others.filter((k) => k === room.key).length;
-      const why = roomBlock(room, item, mates, env, o);
-      return { room, ok: why === null, why, mates, join: why === null && room.status === 'in_use' };
-    });
+  return (
+    env.rooms
+      // 店主 2026-12-15 需求 4：选了项目以后，做不了这个项目的房间不列（项目的可用房型、房间，房型能做的项目分类）；
+      // 做得了、只是有人在用、待清、维修的照旧列出来写原因
+      .filter((r) => isServiceRoom(r) && r.department === 'kangmei' && fitsItem(item, r))
+      .map((room) => {
+        const mates = others.filter((k) => k === room.key).length;
+        const why = roomBlock(room, item, mates, env, o);
+        return { room, ok: why === null, why, mates, join: why === null && room.status === 'in_use' };
+      })
+  );
 }
 
 function roomBlock(r: RoomCard, item: ServiceItem | null, mates: number, env: Pick<ArrangeEnv, 'now' | 'capacityCheck' | 'defaultMinutes'>, o: RoomPickOpts): string | null {

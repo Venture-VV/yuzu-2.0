@@ -1,79 +1,57 @@
-// 差评评查的两个填写面：登记差评（弹窗）、转发抄送（右侧抽屉）。
+// 差评公示的两个填写面：登记差评（弹窗，支持多部门选择联动）、转发抄送（右侧抽屉）。
 // 都带操作编号：打开时生成一次，提交失败（被拒绝）可以改了再提交；没收到结果的进「结果待确认」，只能原样重提。
 
 import { useMemo, useRef, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
-import { ImagePlus, Send, X } from 'lucide-react';
-import { CS_MAX_CONTENT, CS_MAX_FORWARD_NOTE, CS_MAX_IMAGES, CS_MAX_RECIPIENTS, CS_MAX_SUMMARY, csHeadNote, type CsDepartment, type CsReviewRow, type CsStaffOption } from '@shared/cs-reviews';
+import { Check, Send, X } from 'lucide-react';
+import { CS_MAX_CONTENT, CS_MAX_DEPTS, CS_MAX_FORWARD_NOTE, CS_MAX_IMAGES, CS_MAX_RECIPIENTS, CS_MAX_SUMMARY, csHeadNote, type CsDepartment, type CsReviewRow } from '@shared/cs-reviews';
 import type { OaAttachment } from '@shared/oa';
-import { api, errorMessage, isRejected } from '../../lib/api';
+import { errorMessage, isRejected } from '../../lib/api';
 import { cn, uuid } from '../../lib/utils';
 import { Dialog, Sheet } from '../../components/Overlay';
 import { StaffPicker } from '../../components/StaffPicker';
 import { useToast } from '../../components/Toast';
-import { Badge, Button, Field, IconButton, Input, Notice, Segmented, Select, Textarea } from '../../components/ui';
-import { uploadPhoto } from '../oa/oaImage';
-import { CS_KEY, useCsOp, useCsRefresh } from './csApi';
+import { Badge, Button, Field, IconButton, Input, Notice, Segmented, Textarea } from '../../components/ui';
+import { useCsOp, useCsRefresh, useCsStaff } from './csApi';
+import { CsImageUploader } from './csParts';
 
-/** 登记一条差评；保存后自动抄送这个部门的负责人（KF8） */
+/** 登记一条差评（支持勾选多个部门联动抄送各部门 WCP 负责人） */
 export function SubmitDialog({ open, onClose, depts, today, onSaved }: { open: boolean; onClose: () => void; depts: CsDepartment[]; today: string; onSaved: (id: number) => void }) {
   const send = useCsOp();
   const refresh = useCsRefresh();
   const toast = useToast();
   const key = useRef(uuid());
   const [occurredOn, setOccurredOn] = useState(today);
-  const [deptKey, setDeptKey] = useState('');
+  const [deptKeys, setDeptKeys] = useState<string[]>([]);
   const [content, setContent] = useState('');
   const [summary, setSummary] = useState('');
   const [images, setImages] = useState<OaAttachment[]>([]);
   const [uploading, setUploading] = useState(false);
-  const [dragging, setDragging] = useState(false);
-  const [imageNote, setImageNote] = useState<string | null>(null);
   const [errors, setErrors] = useState<{ dept?: string; content?: string; form?: string }>({});
   const [busy, setBusy] = useState(false);
-  const file = useRef<HTMLInputElement>(null);
-  const dept = depts.find((d) => d.key === deptKey);
+
+  const selectedDepts = useMemo(() => deptKeys.map((k) => depts.find((d) => d.key === k)).filter((d): d is CsDepartment => !!d), [deptKeys, depts]);
+
+  const toggleDept = (k: string) => {
+    setDeptKeys((old) => {
+      if (old.includes(k)) return old.filter((x) => x !== k);
+      if (old.length >= CS_MAX_DEPTS) return old;
+      return [...old, k];
+    });
+    setErrors((e) => ({ ...e, dept: undefined }));
+  };
 
   const reset = () => {
     key.current = uuid();
     setOccurredOn(today);
-    setDeptKey('');
+    setDeptKeys([]);
     setContent('');
     setSummary('');
     setImages([]);
-    setImageNote(null);
     setErrors({});
   };
-  // 选图片、拖图片进来（代码包第二版「点击选择图片，或把图片拖到这里」）：只收图片，最多 4 张，多的说一声
-  const addImages = async (files: FileList | null) => {
-    if (!files?.length || uploading) return;
-    const all = [...files];
-    const pics = all.filter((f) => f.type.startsWith('image/'));
-    const room = CS_MAX_IMAGES - images.length;
-    const take = pics.slice(0, Math.max(0, room));
-    const notes = [
-      all.length > pics.length ? `${all.length - pics.length} 个不是图片，没加` : '',
-      pics.length > take.length ? `最多 ${CS_MAX_IMAGES} 张，多的 ${pics.length - take.length} 张没加` : '',
-    ]
-      .filter(Boolean)
-      .join('；');
-    setImageNote(notes || null);
-    if (!take.length) return;
-    setUploading(true);
-    try {
-      for (const f of take) {
-        const a = await uploadPhoto(f, `差评-${occurredOn}.jpg`);
-        setImages((old) => [...old, a]);
-      }
-    } catch (e) {
-      setErrors((x) => ({ ...x, form: `图片没传上：${errorMessage(e)}` }));
-    } finally {
-      setUploading(false);
-      if (file.current) file.current.value = '';
-    }
-  };
+
   const submit = async () => {
-    const next = { dept: deptKey ? undefined : '请选择部门', content: content.trim() ? undefined : '请填写差评内容' };
+    const next = { dept: deptKeys.length ? undefined : '请至少选择一个涉及部门', content: content.trim() ? undefined : '请填写差评内容' };
     setErrors(next);
     if (next.dept || next.content) return;
     setBusy(true);
@@ -81,12 +59,16 @@ export function SubmitDialog({ open, onClose, depts, today, onSaved }: { open: b
       const r = await send<{ id: number }>('/api/cs-reviews', {
         clientKey: key.current,
         occurredOn,
-        deptKey,
+        deptKeys,
+        deptKey: deptKeys[0],
         content: content.trim(),
         summary: summary.trim(),
         imageIds: images.map((i) => i.id),
       });
-      toast({ tone: 'success', title: dept?.head ? `已登记，已抄送${dept.name}负责人 ${dept.head.name}` : `已登记；${dept?.name ?? ''}没有负责人，抄送记为「没有负责人」` });
+      const heads = selectedDepts.filter((d) => d.head).map((d) => `${d.name} ${d.head!.name}`);
+      const noHeads = selectedDepts.filter((d) => !d.head).map((d) => d.name);
+      const summaryText = [heads.length ? `已抄送 ${heads.join('、')}` : '', noHeads.length ? `${noHeads.join('、')}无负责人` : ''].filter(Boolean).join('；');
+      toast({ tone: 'success', title: `已登记（${selectedDepts.length} 个部门）${summaryText ? `，${summaryText}` : ''}` });
       void refresh();
       reset();
       onSaved(r.id);
@@ -103,102 +85,118 @@ export function SubmitDialog({ open, onClose, depts, today, onSaved }: { open: b
       open={open}
       onClose={onClose}
       title="登记差评"
-      description="保存后公示栏全店可看，并自动抄送这个部门的负责人"
-      width="max-w-xl"
+      description="支持勾选多个涉及部门：保存后实时同步到汤崎 WCP 员工小程序，并自动推送提醒给所有所选部门负责人"
+      width="max-w-2xl"
       footer={
         <div className="flex w-full justify-end gap-3">
           <Button variant="ghost" onClick={onClose}>
             取消
           </Button>
           <Button variant="primary" loading={busy} disabled={uploading} onClick={() => void submit()} data-testid="cs-submit">
-            保存并抄送负责人
+            保存并抄送所选部门负责人
           </Button>
         </div>
       }
     >
       <div className="flex flex-col gap-4" data-testid="cs-submit-form">
         {errors.form && <Notice tone="error" title={errors.form} />}
-        <div className="flex flex-wrap gap-3">
-          <Field label="差评日期" htmlFor="cs-new-date">
-            <Input id="cs-new-date" type="date" fullWidth={false} className="w-44" value={occurredOn} max={today} onChange={(e) => setOccurredOn(e.target.value)} />
-          </Field>
-          <Field label="部门" htmlFor="cs-new-dept" error={errors.dept} className="min-w-0 flex-1">
-            <Select id="cs-new-dept" value={deptKey} onChange={(e) => setDeptKey(e.target.value)} aria-invalid={!!errors.dept || undefined}>
-              <option value="">选择部门</option>
-              {depts.map((d) => (
-                <option key={d.key} value={d.key}>
-                  {d.name}（{d.head ? `负责人 ${d.head.name}` : '没有负责人'}）
-                </option>
-              ))}
-            </Select>
-          </Field>
-        </div>
-        {dept && <HeadCcNote dept={dept} />}
+        <Field label="差评日期" htmlFor="cs-new-date">
+          <Input id="cs-new-date" type="date" fullWidth={false} className="w-44" value={occurredOn} max={today} onChange={(e) => setOccurredOn(e.target.value)} />
+        </Field>
+        <Field label={`涉及部门（可多选，已选 ${deptKeys.length} 个）`} error={errors.dept} hint="勾选多个部门后，将同步推送提醒给每一位选中部门的 WCP 负责人查看并整改回复">
+          <div className="flex flex-col gap-2" data-testid="cs-new-depts">
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+              {depts.map((d) => {
+                const on = deptKeys.includes(d.key);
+                return (
+                  <button
+                    key={d.key}
+                    type="button"
+                    role="checkbox"
+                    aria-checked={on}
+                    onClick={() => toggleDept(d.key)}
+                    data-testid={`cs-new-dept-${d.key}`}
+                    className={cn(
+                      'tap relative flex items-start gap-2 rounded-lg border px-2.5 py-2 text-left transition-colors',
+                      on ? 'border-pine bg-pine-soft text-ink' : 'border-line bg-card text-ink-2 hover:border-ink-4',
+                    )}
+                  >
+                    <span
+                      aria-hidden
+                      className={cn('mt-0.5 inline-flex size-4 shrink-0 items-center justify-center rounded border', on ? 'border-pine bg-pine text-paper' : 'border-line-strong bg-paper')}
+                    >
+                      {on && <Check className="size-3" />}
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-[13px] font-semibold">{d.name}</span>
+                      <span className="block truncate text-[12px] text-ink-3">{d.head ? `负责人 ${d.head.name}` : '未指定负责人'}</span>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+            {deptKeys.length > 0 && (
+              <div className="flex items-center justify-between text-[12px] text-ink-3">
+                <span>主部门：{selectedDepts[0]?.name}</span>
+                <button type="button" className="text-pine hover:underline" onClick={() => setDeptKeys([])}>
+                  清空已选部门
+                </button>
+              </div>
+            )}
+          </div>
+        </Field>
+        {selectedDepts.length > 0 && <MultiHeadCcNote depts={selectedDepts} />}
         <Field label="差评内容" htmlFor="cs-new-content" error={errors.content}>
           <Textarea id="cs-new-content" value={content} maxLength={CS_MAX_CONTENT} onChange={(e) => setContent(e.target.value)} className="min-h-28" placeholder="客人原话或平台评价原文" />
         </Field>
         <Field label="总结（可不填）" htmlFor="cs-new-summary">
           <Textarea id="cs-new-summary" value={summary} maxLength={CS_MAX_SUMMARY} onChange={(e) => setSummary(e.target.value)} placeholder="例：出菜慢、服务态度" />
         </Field>
-        <Field label={`图片（最多 ${CS_MAX_IMAGES} 张）`} hint={imageNote ?? '点「加图片」选，或把图片拖到这一块；传之前在浏览器里压缩'}>
-          <div
-            className={cn('flex flex-wrap items-center gap-2 rounded-lg border border-dashed p-2 transition-colors', dragging ? 'border-pine bg-pine-tint' : 'border-line')}
-            onDragEnter={(e) => {
-              if (!e.dataTransfer.types.includes('Files')) return;
-              e.preventDefault();
-              setDragging(true);
-            }}
-            onDragOver={(e) => {
-              if (e.dataTransfer.types.includes('Files')) e.preventDefault();
-            }}
-            onDragLeave={(e) => {
-              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false);
-            }}
-            onDrop={(e) => {
-              e.preventDefault();
-              setDragging(false);
-              void addImages(e.dataTransfer.files);
-            }}
-            data-testid="cs-new-images"
-          >
-            {images.map((img) => (
-              <div key={img.id} className="relative size-16 overflow-hidden rounded-md border border-line">
-                <img src={img.thumbUrl ?? img.url} alt="" className="size-full object-cover" width={64} height={64} />
-                <IconButton label="删掉这张" className="absolute top-0.5 right-0.5 size-6 bg-card/90" onClick={() => setImages((old) => old.filter((x) => x.id !== img.id))}>
-                  <X className="size-3.5" aria-hidden />
-                </IconButton>
-              </div>
-            ))}
-            {images.length < CS_MAX_IMAGES && (
-              <Button size="sm" loading={uploading} icon={<ImagePlus className="size-4" aria-hidden />} onClick={() => file.current?.click()}>
-                加图片
-              </Button>
-            )}
-            {images.length >= CS_MAX_IMAGES && <span className="text-[12.5px] text-ink-3">已经 {CS_MAX_IMAGES} 张，要换先删一张</span>}
-            <input ref={file} type="file" accept="image/*" multiple className="hidden" onChange={(e) => void addImages(e.target.files)} data-testid="cs-new-images-input" />
-          </div>
-        </Field>
+        <CsImageUploader
+          images={images}
+          onChange={setImages}
+          uploading={uploading}
+          onUploadingChange={setUploading}
+          onError={(msg) => setErrors((x) => ({ ...x, form: msg }))}
+          filePrefix={`差评-${occurredOn}`}
+          label={`图片（最多 ${CS_MAX_IMAGES} 张）`}
+          buttonText="加图片"
+          testId="cs-new-images"
+          inputTestId="cs-new-images-input"
+        />
       </div>
     </Dialog>
   );
 }
 
-/**
- * 选了部门以后，抄送给谁（KF19，店主 2026-12-14）：汤崎 WCP 小程序通讯录里这个部门的主管——指定的、还是按负责人岗位带出的，
- * 绑没绑小程序（绑了在小程序「通知」里收得到）。没有负责人照样能登记，抄送记「没有负责人」（KF8）
- */
-function HeadCcNote({ dept }: { dept: CsDepartment }) {
-  if (!dept.head)
-    return (
-      <Notice tone="warning" title={`${dept.name}在汤崎 WCP 组织架构里没有负责人`} data-testid="cs-new-head">
-        照样能登记，抄送记为「没有负责人」；请人事在「组织架构」里给这个部门指定主管。
-      </Notice>
-    );
+/** 选了多个部门以后，逐个列出抄送给哪位汤崎 WCP 部门负责人及消息同步渠道 */
+function MultiHeadCcNote({ depts }: { depts: CsDepartment[] }) {
+  const missing = depts.filter((d) => !d.head);
+  const ready = depts.filter((d) => d.head);
   return (
-    <p className="flex flex-wrap items-center gap-1.5 text-[12.5px] text-ink-3" data-testid="cs-new-head">
-      <Badge tone="pine">抄送负责人</Badge>
-      <span className="[overflow-wrap:anywhere]">{csHeadNote(dept.head)}</span>
-    </p>
+    <div className="flex flex-col gap-2" data-testid="cs-new-head">
+      {ready.length > 0 && (
+        <div className="flex flex-col gap-1.5 rounded-lg border border-pine/30 bg-pine-soft/50 px-3 py-2.5 text-[12.5px] text-ink-2">
+          <p className="flex items-center gap-1.5 font-semibold text-pine">
+            <Badge tone="pine">将实时提醒以下部门负责人</Badge>
+            <span>共 {ready.length} 位</span>
+          </p>
+          <ul className="space-y-1">
+            {ready.map((d) => (
+              <li key={d.key} className="[overflow-wrap:anywhere]">
+                <strong className="font-semibold text-ink">{d.name}：</strong>
+                {csHeadNote(d.head!)}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {missing.length > 0 && (
+        <Notice tone="warning" title={`${missing.map((d) => d.name).join('、')}在汤崎 WCP 组织架构里没有负责人`}>
+          照样能登记，抄送记为「没有负责人」；请人事在「组织架构」里给这些部门指定主管。
+        </Notice>
+      )}
+    </div>
   );
 }
 
@@ -208,13 +206,13 @@ const DUE_OPTIONS = [
   { value: '48', label: '48 小时内' },
 ] as const;
 
-/** 转发抄送：选收件人；所选差评所在部门的负责人自动抄送、不能去掉（KF8） */
+/** 转发抄送：选收件人；所选差评涉及的全部部门负责人自动抄送、不能去掉（KF8） */
 export function ForwardSheet({ rows, depts, onClose, onDone }: { rows: CsReviewRow[] | null; depts: CsDepartment[]; onClose: () => void; onDone: () => void }) {
   const open = rows !== null;
   const send = useCsOp();
   const refresh = useCsRefresh();
   const toast = useToast();
-  const staff = useQuery({ queryKey: [...CS_KEY, 'staff'], queryFn: () => api.get<CsStaffOption[]>('/api/cs-reviews/staff'), enabled: open, staleTime: 60_000 });
+  const staff = useCsStaff(open);
   const key = useRef(uuid());
   const [to, setTo] = useState<number[]>([]);
   const [note, setNote] = useState('');
@@ -222,7 +220,7 @@ export function ForwardSheet({ rows, depts, onClose, onDone }: { rows: CsReviewR
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const heads = useMemo(() => {
-    const keys = [...new Set((rows ?? []).map((r) => r.deptKey))];
+    const keys = [...new Set((rows ?? []).flatMap((r) => (r.departments.length ? r.departments.map((d) => d.key) : [r.deptKey])))];
     return keys.map((k) => ({ key: k, name: depts.find((d) => d.key === k)?.name ?? k, head: depts.find((d) => d.key === k)?.head ?? null }));
   }, [rows, depts]);
   const people = (staff.data ?? []).filter((s) => !to.includes(s.id)).map((s) => ({ id: s.id, name: s.name, department: s.deptName }));
@@ -240,7 +238,7 @@ export function ForwardSheet({ rows, depts, onClose, onDone }: { rows: CsReviewR
         note: note.trim(),
         dueHours: due === 'none' ? null : Number(due),
       });
-      toast({ tone: 'success', title: `已转发 ${rows.length} 条差评，负责人已抄送` });
+      toast({ tone: 'success', title: `已转发 ${rows.length} 条差评，全部涉及部门负责人已抄送` });
       key.current = uuid();
       setTo([]);
       setNote('');
@@ -262,7 +260,7 @@ export function ForwardSheet({ rows, depts, onClose, onDone }: { rows: CsReviewR
         </div>
         <div className="scroll-thin flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto overscroll-contain px-5 py-4" data-testid="cs-forward">
           {error && <Notice tone="error" title={error} />}
-          <Field label="自动抄送的部门负责人" hint="按差评所在的部门，从汤崎 WCP 组织架构的部门主管带出，不能去掉；没绑小程序的只在门户铃铛里收得到">
+          <Field label="自动抄送的部门负责人" hint="按差评涉及的全部部门，从汤崎 WCP 组织架构的部门主管带出，不能去掉；没绑小程序的只在门户铃铛里收得到">
             <div className="flex flex-wrap gap-1.5">
               {heads.map((h) => (
                 <Badge key={h.key} tone={h.head ? 'pine' : 'neutral'}>

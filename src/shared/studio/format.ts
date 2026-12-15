@@ -75,7 +75,21 @@ const TextStyle = {
   italic: z.boolean().default(false),
   underline: z.boolean().default(false),
 };
-export const TextSchema = z.object({ type: z.literal('text'), ...Base, text: Bilingual(STUDIO_LIMITS.text), ...TextStyle, fill: ColorSchema.nullable().default(null) });
+/**
+ * 文字框跟着字变大变小（店主 2026-12-15《工作台优化需求》第 2 条「文本框自适应」，docs/EMENU_STUDIO_1215.md 第 3 节）：
+ * wh 宽高都跟着字（不自动换行，回车另起一行）；h 宽固定、高跟着字（到宽就换行）；没写是宽高都固定（8.1.1 原样，旧版面不变）。
+ * 只管自由摆放的文字（自动排列里照「尺寸规则」）。x、y、w、h 存的是工作台里量到的中文那一份的框：读不懂这一项的地方
+ * （退回旧版本、小程序线还没跟上的渲染）照这个框画，与现在看到的一样大
+ */
+export const TEXT_AUTO_SIZES = ['wh', 'h'] as const;
+export const TextSchema = z.object({
+  type: z.literal('text'),
+  ...Base,
+  text: Bilingual(STUDIO_LIMITS.text),
+  ...TextStyle,
+  fill: ColorSchema.nullable().default(null),
+  autoSize: z.enum(TEXT_AUTO_SIZES).optional(),
+});
 
 /** 点了做什么：只能是界面登记的动作（打开哪一页、拨打门店电话……），arg 按登记核对 */
 export const ActionSchema = z.object({ action: z.string().regex(/^[a-z][a-zA-Z0-9.]{0,47}$/, '动作的名字不对'), arg: z.string().max(80).default('') });
@@ -284,11 +298,23 @@ export type StudioSlotOverride = z.infer<typeof SlotOverrideSchema>;
 /** 卡片模板的块的编号、版式的名字 */
 const SlotKey = z.string().regex(/^[a-z0-9][a-z0-9.]{0,15}$/);
 const LayoutKey = z.string().regex(/^[a-z][a-z_]{0,23}$/);
+/** 新增的版式（自定义版式，2026-12-15）的编号：u 开头 */
+export const CustomLayoutId = z.string().regex(/^u[a-z0-9]{3,15}$/, '版式的编号不对');
+/**
+ * 新增的版式（店主 2026-12-15《工作台优化需求》第 4 条「新增版面功能」，docs/EMENU_STUDIO_1215.md 第 5 节）：上传版式文件或照现有的复制一份。
+ * 在 11 种版式里的一种（base）上改出来的：几道菜、有哪几块跟着 base；各块的位置、大小、元素的样子存在 slots（格式与 templates 里一块的一样，
+ * 只存与 base 登记的不一样的）。哪一页用它在单独改过的一页里记（PageOverrideSchema.variant）
+ */
+export const CustomLayoutSchema = z.object({ name: z.string().trim().min(1).max(16), base: LayoutKey, slots: z.record(SlotKey, SlotOverrideSchema) });
+export type StudioCustomLayout = z.infer<typeof CustomLayoutSchema>;
+/** 一份版面里最多新增多少种版式 */
+export const STUDIO_MAX_LAYOUTS = 40;
 /**
  * 单独改过的一页（8.4.x，需求四）：编号是「分类编号-第几页」（从 0 起），记着改的时候是哪种版式——那一页后来换了版式就不再套用。
- * 只存与版式不一样的（slots 的格式与 templates 里一块的一样）
+ * 只存与版式不一样的（slots 的格式与 templates 里一块的一样）。
+ * variant（2026-12-15）：这一页用新增的哪一种版式（基础版式要与 layout 一样）；用了的这一页照那一种画，slots 是在它上面再单独改的
  */
-export const PageOverrideSchema = z.object({ layout: LayoutKey, slots: z.record(SlotKey, SlotOverrideSchema) });
+export const PageOverrideSchema = z.object({ layout: LayoutKey, slots: z.record(SlotKey, SlotOverrideSchema), variant: CustomLayoutId.optional() });
 export type StudioPageOverride = z.infer<typeof PageOverrideSchema>;
 /** 一份版面最多单独改多少页 */
 export const STUDIO_MAX_PAGES = 400;
@@ -320,6 +346,11 @@ export const DocSchema = z.object({
   pages: z
     .record(PageKeySchema, PageOverrideSchema)
     .refine((o) => Object.keys(o).length <= STUDIO_MAX_PAGES, `最多单独改 ${STUDIO_MAX_PAGES} 页`)
+    .optional(),
+  /** 新增的版式（2026-12-15）：编号 → 名字、基础版式与各块的样子 */
+  layouts: z
+    .record(CustomLayoutId, CustomLayoutSchema)
+    .refine((o) => Object.keys(o).length <= STUDIO_MAX_LAYOUTS, `最多新增 ${STUDIO_MAX_LAYOUTS} 种版式`)
     .optional(),
   /** 组件（8.1.2）：编号 → 名字与样子；屏上的实例按编号找 */
   components: z.record(ComponentId, ComponentSchema).optional(),

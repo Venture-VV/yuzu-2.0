@@ -127,6 +127,10 @@ test('岗位职权数据（P04）', async ({ step }) => {
         // 948（菜品理顺 LS2）：「导入菜品表」给总经办与出品部负责人
         'gmo',
         'kitchen.lead',
+        // 968（差评公示迁至 WCP 应用工作台，KF22）：csReview.manage 从客服部移除（汇总记一条 null，免挡 912 回滚），默认授权大客户部负责人与员工
+        null,
+        'vip.lead',
+        'vip.staff',
         // 974（12.13 技师需求第 3 条）：「技师提成绩效」给总经办与保健部负责人（高级管理员）
         'gmo',
         'wellness.lead',
@@ -137,8 +141,29 @@ test('岗位职权数据（P04）', async ({ step }) => {
         'hr.lead',
         'wellness.lead',
         'wellness.staff',
+        // 979（店主 2026-12-15 康美部用项目安排与平面图）：两项一起给总经办、康美部负责人与员工，各记一条
+        'gmo',
+        'kangmei.lead',
+        'kangmei.staff',
       ].map((k) => ['suggestions', k]),
     );
+    // 968：差评公示管理默认收敛为总经办、大客户部负责人与员工（店主/超级管理员全权不列在 position_suggestions）
+    expect(
+      rows
+        .filter((r) => r.permission === 'csReview.manage')
+        .map((r) => r.positionKey)
+        .sort(),
+    ).toEqual(['gmo', 'vip.lead', 'vip.staff']);
+    // 979：「项目安排」「看平面图」只给这三个岗位（别的部门有钟房派钟 + 前台操作的本来就能用项目安排，不靠它）
+    for (const perm of ['room.arrange', 'room.map']) {
+      expect(
+        rows
+          .filter((r) => r.permission === perm)
+          .map((r) => r.positionKey)
+          .sort(),
+        perm,
+      ).toEqual(['gmo', 'kangmei.lead', 'kangmei.staff']);
+    }
     await expect(ctx.sql`DELETE FROM position_config_log`).rejects.toThrow();
   });
   await step('算权限按库里的建议权限：前厅部员工的建议里去掉一项、加一项，下一次请求就生效；别的部门的员工不受影响', async () => {

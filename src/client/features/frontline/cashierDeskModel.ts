@@ -270,6 +270,8 @@ export type Ask = {
    * 不写 = 问的是金额、原因、备注，滴卡不读、卡号不进框，只提示先结束这一步
    */
   swipe?: 'tag' | 'option' | 'off';
+  /** 问的那一句下面跟着敲的字变的一行（前台体验 07：F4 减免敲了金额当场写减免后的应收）；不写就没有这一行 */
+  live?: (text: string) => string;
   resolve: (v: string | null) => void;
 };
 
@@ -465,7 +467,8 @@ export function depositBlock(canOperate: boolean, shift: { required: boolean; lo
  * 退项：餐饮的菜照退菜的规矩（小额直接退，超过的服务端回 VOID_NEEDS_GRANT 再当场授权，不在这里拦）；别的要「前台更正」，或是自己在规定分钟内挂的（见 lineFixable）。
  * 赠送、打折、改价、恢复原价：要有结账权限。只是事先说明，服务端照样核对
  */
-export function lineOpBlock(kind: 'free' | 'rate' | 'price' | 'void' | 'restore', o: { dining: boolean; fixable: boolean; canDiscount: boolean; selfMinutes: number }): string | null {
+export function lineOpBlock(kind: 'free' | 'rate' | 'price' | 'void' | 'restore' | 'waive', o: { dining: boolean; fixable: boolean; canDiscount: boolean; selfMinutes: number }): string | null {
   if (kind === 'void') return o.dining || o.fixable ? null : `超过 ${o.selfMinutes} 分钟或不是你登记的：要有「前台更正」权限的值班经理退`;
-  return o.canDiscount ? null : '这个账号没有结账权限，不能赠送、打折、改价：请值班经理处理';
+  if (o.canDiscount) return null;
+  return kind === 'waive' ? '这个账号没有结账权限，不能免房费：请值班经理处理' : '这个账号没有结账权限，不能赠送、打折、改价：请值班经理处理';
 }

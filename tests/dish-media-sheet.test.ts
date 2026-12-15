@@ -12,7 +12,7 @@ import type { DishesBoard } from '../src/shared/dishes';
 import type { DishMediaSheetPlan } from '../src/shared/dish-media-sheet';
 import { syncProductLibrary } from '../src/server/modules/product-library/sync';
 import { createStaff } from '../src/server/modules/staff';
-import { api, login, PASSWORD, setup, type TestContext } from './helpers';
+import { api, login, mapItems, PASSWORD, setup, type TestContext } from './helpers';
 
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
 // 另一张（内容不同，图片表按内容去重）
@@ -47,7 +47,10 @@ beforeAll(async () => {
   await ctx.sql`UPDATE service_items SET name = '柠檬茶' WHERE id = ${item['柠檬茶二']!}`;
   const st = await api(ctx.app, ctx.owner, 'POST', '/api/admin/dining/stations', { name: '厨房' });
   const stationId = st.body.stations.find((s: { name: string }) => s.name === '厨房').id;
-  expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/items', { items: Object.values(item).map((id) => ({ id, stationId })) })).status).toBe(200);
+  await mapItems(
+    ctx,
+    Object.values(item).map((id) => ({ id, stationId })),
+  );
   await syncProductLibrary(ctx.sql);
   for (const [n, id] of Object.entries(item)) {
     const [row] = await ctx.sql<{ skuCode: string }[]>`SELECT sku_code FROM product_skus WHERE source_kind = 'service_item' AND source_key = ${String(id)}`;

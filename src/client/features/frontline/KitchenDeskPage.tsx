@@ -20,7 +20,7 @@
  *
  * 接口都是旧版在用的，服务端一行没动：GET /api/kitchen（5 秒刷新）、POST /api/kitchen/items/:id/(start|done|serve|undo)、
  * POST /api/kitchen/parts/:id/(start|done|undo)（套餐在别的档口出的一样）、PUT /api/kitchen/limits/:id（沽清）、
- * PUT /api/admin/dining/items（菜去哪个档口，「菜品管理」）、GET /api/audit（出品设置的操作记录，「查看操作审计」）。出品的写没有操作编号，柚子的「结果待确认」接不上：
+ * GET /api/audit（出品设置的操作记录，「查看操作审计」）；菜去哪个档口在「菜品管理」里改（旧接口 PUT /api/admin/dining/items 菜品 SKU 表第 3 批 3e 删了）。出品的写没有操作编号，柚子的「结果待确认」接不上：
  * 照沽清新版，断网、超时时马上重新取一次、写清现在是什么样（每一下都带页面看到的状态，重按不会多走一步）。
  */
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
@@ -88,8 +88,9 @@ import {
 import { ActButtons, shownActs, CellDetail, CfgLogCard, DishDetail, GoneCard, HintCard, PassRuleCard, RecentCard, RowDetail, StationDetail, StuckCard, type Act, type Recent } from './kitchenDeskSide';
 import { AllDayStrip, CfgTable, PassGrid, StationTable, SummaryTable } from './kitchenDeskViews';
 import { createDigitHold } from './roomDeskModel';
-import { KitchenPrintBanner } from '../dining/KitchenPrintBanner';
+import { KitchenAttentionButton } from '../dining/KitchenAttention';
 import { KitchenOpsPanel } from '../dining/kitchenOps';
+import { autoFocusOn } from '../../lib/keysMode';
 
 const NEED_KITCHEN = '开始做、做好、撤回、沽清要「厨房出品」权限';
 const NEED_CFG = '改出品设置要店长（「菜品管理」权限）';
@@ -770,13 +771,12 @@ export function KitchenDeskPage() {
             </button>
           ))}
         </div>
-        {/* 损耗快记（8.4.5）：剩菜、变质、做坏掉了…… */}
-        <span className="ml-auto">
+        {/* 损耗快记（8.4.5）：剩菜、变质、做坏掉了……；注意项（2026-12-15）：后厨出单机的异常收在这一个按钮里，有异常变红（docs/KITCHEN_ATTENTION.md） */}
+        <span className="ml-auto flex items-center gap-2">
           <WasteQuickButton />
+          <KitchenAttentionButton alerts={board?.print} canAct={canSee} onChanged={() => void boardQ.refetch()} />
         </span>
       </header>
-      {/* 餐厅第 1 批：打印机缺纸、离线，厨房单没打出来时才出现（docs/DINING_BUFFET_ROOM.md 第 4.1 节） */}
-      <KitchenPrintBanner alerts={board?.print} canAct={canSee} onChanged={() => void boardQ.refetch()} className="shrink-0 px-4 pt-3 lg:px-6" />
       {/* 菜品 SKU 表第 2 批 2c（SM22）：厨房屏停用时餐厅的菜出单就算已出餐，这块屏上不用点开始做、做好 */}
       {board && !board.rules.kitchenScreen && (
         <Notice tone="info" title="厨房屏停用：餐厅的菜出单就算已出餐" className="mx-4 mt-3 shrink-0 lg:mx-6" data-testid="kitchen-screen-off">
@@ -929,7 +929,7 @@ export function KitchenDeskPage() {
             </span>
             <input
               ref={inputRef}
-              autoFocus
+              autoFocus={autoFocusOn()}
               value={kit.ask ? kit.text : text}
               onChange={(e) => {
                 if (kit.ask) return onAskInput(e.target.value);

@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from 'react';
 import { normalizeQuery } from '@shared/pinyin-initials';
 import { Kbd } from '../../components/ui';
 import { cmdHit, type Cmd } from './cashierDeskModel';
+import { autoFocusField } from '../../lib/keysMode';
 
 /** 分组：每个命令只在一组里（tests/cashier-go-label-unit.test.ts 核对 CMDS 一个不漏、不重） */
 export const CMD_GROUPS: readonly { title: string; ids: readonly string[] }[] = [
@@ -98,7 +99,7 @@ export function CashierDeskAllCmds({
 }) {
   const [q, setQ] = useState('');
   const ref = useRef<HTMLInputElement>(null);
-  useEffect(() => ref.current?.focus(), []);
+  useEffect(() => autoFocusField(ref.current), []);
   const run = (id: string) => {
     if (id !== 'layout') close();
     runCmd(id);

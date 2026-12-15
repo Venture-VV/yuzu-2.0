@@ -434,3 +434,40 @@ describe('8.1.37：现场开单、现场入住让着已有的预订（对照领�
     expect(audit!.detail.usedReserved).toBe(true);
   });
 });
+
+// 前台体验 05（店主 2026-12-15）：同一间房把预约往后挪半小时——新时段和原预约自己重叠，原来在可约时段里是灰的、选不了，要先挪去别的时段再挪回来。
+// 拦什么：改时间时把这张预约自己占的时段算成冲突；带了 excludeBookingId 连别人的预约也放开；不带时口径变了（新建、小程序照旧）。
+test('预约 · 改时间时不把自己占的时段算成冲突（excludeBookingId）', async ({ step }) => {
+  await step('派对房：自己占的时段带上预约编号就空出来、能改过去；别人的预约照旧占着', async () => {
+    const day = new Date(Date.parse(`${tomorrow}T12:00:00Z`) + 3 * 86_400_000).toISOString().slice(0, 10);
+    const q = { kind: 'space', date: day, spaceId, durationMinutes: 120 } as const;
+    const s = await slots(q);
+    const mine = await create({ kind: 'space', spaceId, startsAt: s[2]!.startsAt, durationMinutes: 120, guests: 6 });
+    expect(mine.status, JSON.stringify(mine.body)).toBe(200);
+    // 另一张预约排在自己这张后面两小时以外，不挨着
+    const otherAt = s.find((x) => Date.parse(x.startsAt) >= Date.parse(s[2]!.startsAt) + 5 * 3_600_000)!.startsAt;
+    const other = await create({ kind: 'space', spaceId, startsAt: otherAt, durationMinutes: 120, guests: 4, guestPhone: '13900000002' });
+    expect(other.status, JSON.stringify(other.body)).toBe(200);
+
+    // 不带编号（新建、小程序）：晚半小时的那一格和自己重叠，是满的
+    const plain = await slots(q);
+    expect(plain.find((x) => x.startsAt === s[3]!.startsAt)!.free).toBe(0);
+    expect(plain.find((x) => x.startsAt === otherAt)!.free).toBe(0);
+    // 带上自己的编号：自己占的几格空出来；别人那张占的照旧是满的
+    const own = await slots({ ...q, excludeBookingId: mine.body.id });
+    expect(own.find((x) => x.startsAt === s[2]!.startsAt)!.free).toBeGreaterThan(0);
+    expect(own.find((x) => x.startsAt === s[3]!.startsAt)!.free).toBeGreaterThan(0);
+    expect(own.find((x) => x.startsAt === otherAt)!.free).toBe(0);
+    // 页面照这份可约时段选晚半小时的那一格，提交得过去（提交时的冲突检查本来就不算自己）
+    const moved = await change(mine.body.id, { action: 'reschedule', expectedVersion: mine.body.version, startsAt: s[3]!.startsAt });
+    expect(moved.status, JSON.stringify(moved.body)).toBe(200);
+    expect(moved.body).toMatchObject({ startsAt: s[3]!.startsAt });
+    // 挪到别人那张占着的时段：照旧拒绝
+    expect((await change(mine.body.id, { action: 'reschedule', expectedVersion: moved.body.version, startsAt: otherAt })).body.error.code).toBe('BOOKING_TAKEN');
+    expect((await bookingChecks(ctx.sql)).ok).toBe(true);
+  });
+  await step('编号不是正整数：拒绝', async () => {
+    const r = await api(ctx.app, ctx.clerk, 'GET', `/api/bookings/slots?kind=space&date=${tomorrow}&spaceId=${spaceId}&durationMinutes=120&excludeBookingId=abc`);
+    expect(r.status).toBe(400);
+  });
+});

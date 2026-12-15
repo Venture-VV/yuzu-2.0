@@ -4,9 +4,11 @@
 //   · 这里给空间台账里的空间（着色、点开看信息）、记了房间且还没结束的钟单（技师房的空闲、服务中）、
 //     派对房等开着的使用单（v0.7.19，开单即占用），页面每 5 秒取一次。
 // 谁能看：看得到「客房」的岗位（客房入住、客房打扫、收银）；只显示手牌号与技师，不显示会员姓名、手机号。
+// 店主 2026-12-15「康美部需要有访问平面图的权限」：另有「看平面图」（room.map）的也能看；康美部的账户照 FT-13 只给房态与手牌号（statusOnlyFloorMap）。
 
 import type { FastifyInstance } from 'fastify';
 import type { FloorMapData, FloorMapSession, FloorMapSpace, FloorMapUsage } from '@shared/floormap';
+import { isRoomStatusOnly } from '@shared/room-center';
 import type { Db } from '../db';
 import { guardAny } from '../auth/guard';
 import type { Deps } from '../lib/context';
@@ -69,8 +71,24 @@ export async function floorMapData(db: Db): Promise<FloorMapData> {
   };
 }
 
+/**
+ * 康美部的账户（福田店 FT-13，店主 2026-12-15 看平面图也照这一条）：图上只给房态与客人的手牌号——
+ * 钟单的技师、项目、钟数与上钟 / 下钟时刻，使用单的开单人、备注、开单时刻、计费都不给；页面按 statusOnly 只写「手牌 X · 服务中」
+ */
+export function statusOnlyFloorMap(d: FloorMapData): FloorMapData {
+  return {
+    ...d,
+    statusOnly: true,
+    sessions: d.sessions.map((s) => ({ ...s, sessionNo: '', techNo: '', techName: '', itemName: '', clocks: 0, minutes: 0, createdAt: d.serverTime, startedAt: null, plannedEnd: null })),
+    usages: d.usages.map((u) => ({ ...u, usageNo: '', note: '', openedAt: d.serverTime, openedByName: '', pricing: null, catalog: null })),
+  };
+}
+
 export function registerFloorMapRoutes(app: FastifyInstance, deps: Deps) {
-  // 与「客房」页（房态看板）同一组岗位
-  const read = guardAny('room.operate', 'room.housekeep', 'frontdesk.checkout');
-  app.get('/api/floormap', { preHandler: read }, async () => floorMapData(deps.sql));
+  // 与「客房」页（房态看板）同一组岗位；另有「看平面图」的（康美部，店主 2026-12-15）
+  const read = guardAny('room.operate', 'room.housekeep', 'frontdesk.checkout', 'room.map');
+  app.get('/api/floormap', { preHandler: read }, async (req) => {
+    const d = await floorMapData(deps.sql);
+    return isRoomStatusOnly(req.actor) ? statusOnlyFloorMap(d) : d;
+  });
 }

@@ -11,7 +11,7 @@ import { Copy, Trash2, X } from 'lucide-react';
 import type { PriceTier } from '@shared/catalog';
 import type { ImageRef } from '@shared/requests';
 import type { BoardTechnician } from '@shared/clockroom';
-import { asksOvernight, MAX_SELLER_NO, type RoomCard } from '@shared/room-center';
+import { asksOvernight, MAX_SELLER_NO, NIGHT_SLIP, NIGHT_SLIP_HOURS, type RoomCard } from '@shared/room-center';
 import type { TechnicianRules } from '@shared/technicians';
 import type { ServiceItem } from '@shared/types';
 import { IconButton, Input, Segmented } from '../../components/ui';
@@ -49,6 +49,11 @@ export interface ArrangeColumnProps {
   /** 这一位不填开单员时记谁：最下面填的工号，那个也没填是登录账号（框里的提示照它写） */
   sellerFallback: string;
   onNight: (on: boolean) => void;
+  /**
+   * 能不能在这里拍留夜确认单：康美部的账户（FT-13，店主 2026-12-15 能用项目安排）看板上没有登记单、也传不了，
+   * 选了过夜只写一句由前台或钟房在康美养生房间详情里补传（72 小时内）
+   */
+  canSlip: boolean;
   /** 留夜确认单拍好、删掉了几张；busy：还有没有在上传的（传完才出单） */
   onPhotos: (photos: ImageRef[]) => void;
   onSlipBusy: (busy: boolean) => void;
@@ -92,13 +97,15 @@ export function ArrangeColumn(p: ArrangeColumnProps) {
     <section
       aria-label={`第 ${n} 位客人`}
       className={cn(
-        'flex w-[272px] shrink-0 flex-col gap-3 rounded-xl border bg-card p-3 shadow-[0_1px_2px_rgb(28_35_31/0.06)] transition-[border-color,box-shadow] duration-150',
+        '@container flex min-w-0 flex-col gap-3 rounded-xl border bg-card p-3 shadow-[0_1px_2px_rgb(28_35_31/0.06)] transition-[border-color,box-shadow] duration-150',
         p.problem ? 'border-clay ring-2 ring-clay/20' : 'border-line hover:border-line-strong focus-within:border-pine focus-within:ring-2 focus-within:ring-pine/20',
       )}
       data-testid={`arrange-col-${n}`}
     >
       <header className="flex items-center gap-1">
-        <h2 className="mr-auto text-[14px] font-semibold text-ink">第 {n} 位</h2>
+        <h2 className="mr-auto min-w-0 truncate text-[14px] font-semibold text-ink">
+          第 {n} 位{r.guest && <span className="ml-2 font-normal text-ink-3">{r.guest.guest}</span>}
+        </h2>
         <IconButton label={`复制第 ${n} 位：同项目、同房间再加一位`} onClick={p.onCopy} disabled={!p.canCopy} data-testid={`arrange-copy-${n}`}>
           <Copy className="size-4" aria-hidden />
         </IconButton>
@@ -107,192 +114,203 @@ export function ArrangeColumn(p: ArrangeColumnProps) {
         </IconButton>
       </header>
 
-      <div>
-        <label className={label} htmlFor={`arrange-tag-${r.id}`}>
-          手牌
-        </label>
-        <Input
-          id={`arrange-tag-${r.id}`}
-          value={r.tag}
-          invalid={!!r.lookupError}
-          placeholder="刷或敲手牌，回车查"
-          enterKeyHint="done"
-          onChange={(e) => p.onTag(e.target.value)}
-          onBlur={() => r.tag.trim() && !r.guest && p.onLookup()}
-          onKeyDown={(e) => {
-            if (e.key !== 'Enter' || composing(e) || e.ctrlKey || e.metaKey) return;
-            e.preventDefault();
-            p.onLookup();
-          }}
-          data-testid={`arrange-tag-${n}`}
-        />
-        <p className={cn('mt-1 text-[12.5px]', r.lookupError ? 'font-medium text-clay' : 'text-ink-3')} data-testid={`arrange-guest-${n}`}>
-          {r.guest ? (
-            <>
-              <span className="font-semibold text-ink">{r.guest.guest}</span>
-              {r.guest.profile.gender && <span className="ml-1.5">{r.guest.profile.gender}</span>}
-            </>
-          ) : (
-            (r.lookupError ?? '刷手牌带出姓名')
-          )}
-        </p>
-      </div>
-
-      <div>
-        <span className={label}>房间</span>
-        <div className="flex items-center gap-1">
-          <button type="button" onClick={p.onRoom} className={pickBox(!room)} aria-label={`第 ${n} 位房间${room ? `：${roomName(room)}` : ''}`} data-testid={`arrange-room-${n}`}>
-            {room ? (
-              <span className="min-w-0">
-                <span className="num block truncate font-semibold">{roomName(room)}</span>
-                <span className="block truncate text-[12px] text-ink-3">
-                  {room.businessType}
-                  {capacityText(room) ? ` · ${capacityText(room)}` : ''}
-                  {r.join ? ' · 同房加人' : ''}
-                </span>
-              </span>
-            ) : (
-              '敲房号或按分类选'
-            )}
-          </button>
-          {room && (
-            <IconButton label={`清掉第 ${n} 位的房间`} onClick={p.onClearRoom} data-testid={`arrange-room-clear-${n}`}>
-              <X className="size-4" aria-hidden />
-            </IconButton>
-          )}
-        </div>
-      </div>
-
-      <div>
-        <span className={label}>项目</span>
-        <div className="flex items-center gap-1">
-          <button type="button" onClick={p.onItem} className={pickBox(!item)} aria-label={`第 ${n} 位项目${item ? `：${item.name}` : ''}`} data-testid={`arrange-item-${n}`}>
-            {item ? (
-              <span className="min-w-0">
-                <span className="block truncate font-semibold">{item.name}</span>
-                <span className="block truncate text-[12px] text-ink-3">{pickedText(item, r.tier, p.rules)}</span>
-              </span>
-            ) : (
-              '搜项目或按分类选'
-            )}
-          </button>
-          {item && (
-            <IconButton label={`移除第 ${n} 位的项目`} onClick={p.onClearItem} data-testid={`arrange-item-clear-${n}`}>
-              <X className="size-4" aria-hidden />
-            </IconButton>
-          )}
-        </div>
-        {item && tiers && tier && (
-          <Segmented
-            size="sm"
-            className="mt-1.5 w-full"
-            ariaLabel={`第 ${n} 位按哪一档计费`}
-            value={tier}
-            onChange={p.onTier}
-            options={tiers.map((x) => ({ value: x.tier, label: tierLabel(item, x.tier) }))}
-          />
-        )}
-      </div>
-
-      <div>
-        <label className={label} htmlFor={`arrange-tech-${r.id}`}>
-          技师
-        </label>
-        {picked ? (
-          <div className="flex items-center gap-1">
-            <p className="flex min-h-11 w-full min-w-0 flex-col justify-center rounded-md border border-line bg-card px-3 py-1.5 text-[13.5px]" data-testid={`arrange-tech-picked-${n}`}>
-              <span className="truncate font-semibold text-ink">点钟 · {techLabel(picked)}</span>
-              <span className="truncate text-[12px] text-ink-3">{notIdleText(picked) ?? '空闲'}</span>
-            </p>
-            <IconButton label={`第 ${n} 位改回轮排`} onClick={() => p.onTech(null)} data-testid={`arrange-tech-clear-${n}`}>
-              <X className="size-4" aria-hidden />
-            </IconButton>
-          </div>
-        ) : (
-          <>
+      {/* 卡里左右两列（够宽时）：左边客人在哪做什么（手牌、房间、项目），右边谁来做、谁开单、过不过夜 */}
+      <div className="grid gap-x-4 gap-y-3 @[28rem]:grid-cols-2">
+        <div className="flex min-w-0 flex-col gap-3">
+          <div>
+            <label className={label} htmlFor={`arrange-tag-${r.id}`}>
+              手牌
+            </label>
             <Input
-              id={`arrange-tech-${r.id}`}
-              value={techQ}
-              invalid={!!techMiss}
-              placeholder="轮排；点钟敲工号回车"
+              id={`arrange-tag-${r.id}`}
+              value={r.tag}
+              invalid={!!r.lookupError}
+              placeholder="刷或敲手牌，回车查"
               enterKeyHint="done"
-              autoComplete="off"
-              onChange={(e) => {
-                setTechQ(e.target.value);
-                setTechMiss(null);
-              }}
+              onChange={(e) => p.onTag(e.target.value)}
+              onBlur={() => r.tag.trim() && !r.guest && p.onLookup()}
               onKeyDown={(e) => {
-                if (composing(e)) return;
-                if (e.key === 'Escape' && techQ) {
-                  e.preventDefault();
-                  setTechQ('');
-                  setTechMiss(null);
-                  return;
-                }
-                if (e.key !== 'Enter' || e.ctrlKey || e.metaKey) return;
+                if (e.key !== 'Enter' || composing(e) || e.ctrlKey || e.metaKey) return;
                 e.preventDefault();
-                enterTech();
+                p.onLookup();
               }}
-              data-testid={`arrange-tech-${n}`}
+              data-testid={`arrange-tag-${n}`}
             />
-            {hits.length > 0 && (
-              <ul className="mt-1.5 flex flex-wrap gap-1.5" aria-label={`第 ${n} 位可以点的技师`}>
-                {hits.map((t) => {
-                  const busy = notIdleText(t);
-                  return (
-                    <li key={t.id}>
-                      <button
-                        type="button"
-                        disabled={!!busy && p.designatedIdleOnly}
-                        onClick={() => chooseTech(t)}
-                        title={busy ?? '空闲'}
-                        className="tap relative h-8 rounded-full border border-line bg-card px-2.5 text-[12.5px] font-semibold text-ink-2 transition-colors hover:border-pine hover:text-ink disabled:cursor-not-allowed disabled:opacity-50"
-                        data-testid={`arrange-tech-opt-${n}-${t.techNo}`}
-                      >
-                        {techLabel(t)}
-                        {busy ? `（${busy}）` : ''}
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-            <p className={cn('mt-1 text-[12.5px]', techMiss ? 'font-medium text-clay' : 'text-ink-3')} data-testid={`arrange-tech-hint-${n}`}>
-              {techMiss ?? '不填就轮排：没人空先开房候排，钟房补排'}
+            <p className={cn('mt-1 text-[12.5px]', r.lookupError ? 'font-medium text-clay' : 'text-ink-3')} data-testid={`arrange-guest-${n}`}>
+              {r.guest ? (
+                <>
+                  <span className="font-semibold text-ink">{r.guest.guest}</span>
+                  {r.guest.profile.gender && <span className="ml-1.5">{r.guest.profile.gender}</span>}
+                </>
+              ) : (
+                (r.lookupError ?? '刷手牌带出姓名')
+              )}
             </p>
-          </>
-        )}
-      </div>
+          </div>
 
-      {/* 店主 2026-12-14：每一位可以有自己的开单员（选填），空着的照最下面那一个 */}
-      <div>
-        <label className={label} htmlFor={`arrange-seller-${r.id}`}>
-          开单员（选填）
-        </label>
-        <Input
-          id={`arrange-seller-${r.id}`}
-          value={r.seller}
-          onChange={(e) => p.onSeller(e.target.value)}
-          maxLength={MAX_SELLER_NO}
-          placeholder={`工号；不填记 ${p.sellerFallback}`}
-          autoComplete="off"
-          enterKeyHint="done"
-          data-testid={`arrange-seller-${n}`}
-        />
-      </div>
+          <div>
+            <span className={label}>房间</span>
+            <div className="flex items-center gap-1">
+              <button type="button" onClick={p.onRoom} className={pickBox(!room)} aria-label={`第 ${n} 位房间${room ? `：${roomName(room)}` : ''}`} data-testid={`arrange-room-${n}`}>
+                {room ? (
+                  <span className="min-w-0">
+                    <span className="num block truncate font-semibold">{roomName(room)}</span>
+                    <span className="block truncate text-[12px] text-ink-3">
+                      {room.businessType}
+                      {capacityText(room) ? ` · ${capacityText(room)}` : ''}
+                      {r.join ? ' · 同房加人' : ''}
+                    </span>
+                  </span>
+                ) : (
+                  '敲房号或按分类选'
+                )}
+              </button>
+              {room && (
+                <IconButton label={`清掉第 ${n} 位的房间`} onClick={p.onClearRoom} data-testid={`arrange-room-clear-${n}`}>
+                  <X className="size-4" aria-hidden />
+                </IconButton>
+              )}
+            </div>
+          </div>
 
-      {/* 店主 2026-12-10：两个按钮本身写着「不过夜 / 过夜」，左边不再另写「过夜」，按钮靠左与上面几项对齐 */}
-      <div className="flex">
-        <NightPick
-          value={night && r.overnight}
-          onChange={p.onNight}
-          disabled={!night}
-          label={`第 ${n} 位过夜`}
-          title={night ? undefined : room ? '休息大厅的床位不过夜' : '选了房间再定'}
-          testId={`arrange-overnight-${n}`}
-        />
+          <div>
+            <span className={label}>项目</span>
+            <div className="flex items-center gap-1">
+              <button type="button" onClick={p.onItem} className={pickBox(!item)} aria-label={`第 ${n} 位项目${item ? `：${item.name}` : ''}`} data-testid={`arrange-item-${n}`}>
+                {item ? (
+                  <span className="min-w-0">
+                    <span className="block truncate font-semibold">{item.name}</span>
+                    <span className="block truncate text-[12px] text-ink-3">{pickedText(item, r.tier, p.rules)}</span>
+                  </span>
+                ) : (
+                  '搜项目或按分类选'
+                )}
+              </button>
+              {item && (
+                <IconButton label={`移除第 ${n} 位的项目`} onClick={p.onClearItem} data-testid={`arrange-item-clear-${n}`}>
+                  <X className="size-4" aria-hidden />
+                </IconButton>
+              )}
+            </div>
+            {item && tiers && tier && (
+              <Segmented
+                size="sm"
+                className="mt-1.5 w-full"
+                ariaLabel={`第 ${n} 位按哪一档计费`}
+                value={tier}
+                onChange={p.onTier}
+                options={tiers.map((x) => ({ value: x.tier, label: tierLabel(item, x.tier) }))}
+              />
+            )}
+          </div>
+        </div>
+        <div className="flex min-w-0 flex-col gap-3">
+          <div>
+            <label className={label} htmlFor={`arrange-tech-${r.id}`}>
+              技师
+            </label>
+            {picked ? (
+              <div className="flex items-center gap-1">
+                <p className="flex min-h-11 w-full min-w-0 flex-col justify-center rounded-md border border-line bg-card px-3 py-1.5 text-[13.5px]" data-testid={`arrange-tech-picked-${n}`}>
+                  <span className="truncate font-semibold text-ink">点钟 · {techLabel(picked)}</span>
+                  <span className="truncate text-[12px] text-ink-3">{notIdleText(picked) ?? '空闲'}</span>
+                </p>
+                <IconButton label={`第 ${n} 位改回轮排`} onClick={() => p.onTech(null)} data-testid={`arrange-tech-clear-${n}`}>
+                  <X className="size-4" aria-hidden />
+                </IconButton>
+              </div>
+            ) : (
+              <>
+                <Input
+                  id={`arrange-tech-${r.id}`}
+                  value={techQ}
+                  invalid={!!techMiss}
+                  placeholder="轮排；点钟敲工号回车"
+                  enterKeyHint="done"
+                  autoComplete="off"
+                  onChange={(e) => {
+                    setTechQ(e.target.value);
+                    setTechMiss(null);
+                  }}
+                  onKeyDown={(e) => {
+                    if (composing(e)) return;
+                    if (e.key === 'Escape' && techQ) {
+                      e.preventDefault();
+                      setTechQ('');
+                      setTechMiss(null);
+                      return;
+                    }
+                    if (e.key !== 'Enter' || e.ctrlKey || e.metaKey) return;
+                    e.preventDefault();
+                    enterTech();
+                  }}
+                  data-testid={`arrange-tech-${n}`}
+                />
+                {hits.length > 0 && (
+                  <ul className="mt-1.5 flex flex-wrap gap-1.5" aria-label={`第 ${n} 位可以点的技师`}>
+                    {hits.map((t) => {
+                      const busy = notIdleText(t);
+                      return (
+                        <li key={t.id}>
+                          <button
+                            type="button"
+                            disabled={!!busy && p.designatedIdleOnly}
+                            onClick={() => chooseTech(t)}
+                            title={busy ?? '空闲'}
+                            className="tap relative h-8 rounded-full border border-line bg-card px-2.5 text-[12.5px] font-semibold text-ink-2 transition-colors hover:border-pine hover:text-ink disabled:cursor-not-allowed disabled:opacity-50"
+                            data-testid={`arrange-tech-opt-${n}-${t.techNo}`}
+                          >
+                            {techLabel(t)}
+                            {busy ? `（${busy}）` : ''}
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+                <p className={cn('mt-1 text-[12.5px]', techMiss ? 'font-medium text-clay' : 'text-ink-3')} data-testid={`arrange-tech-hint-${n}`}>
+                  {techMiss ?? '不填就轮排：没人空先开房候排，钟房补排'}
+                </p>
+              </>
+            )}
+          </div>
+
+          {/* 店主 2026-12-14：每一位可以有自己的开单员（选填），空着的照最下面那一个 */}
+          <div>
+            <label className={label} htmlFor={`arrange-seller-${r.id}`}>
+              开单员（选填）
+            </label>
+            <Input
+              id={`arrange-seller-${r.id}`}
+              value={r.seller}
+              onChange={(e) => p.onSeller(e.target.value)}
+              maxLength={MAX_SELLER_NO}
+              placeholder={`工号；不填记 ${p.sellerFallback}`}
+              autoComplete="off"
+              enterKeyHint="done"
+              data-testid={`arrange-seller-${n}`}
+            />
+          </div>
+
+          {/* 店主 2026-12-10：两个按钮本身写着「不过夜 / 过夜」，左边不再另写「过夜」，按钮靠左与上面几项对齐 */}
+          <div className="flex">
+            <NightPick
+              value={night && r.overnight}
+              onChange={p.onNight}
+              disabled={!night}
+              label={`第 ${n} 位过夜`}
+              title={night ? undefined : room ? '休息大厅的床位不过夜' : '选了房间再定'}
+              testId={`arrange-overnight-${n}`}
+            />
+          </div>
+          {night && r.overnight && p.canSlip && <NightSlipDraft photos={r.photos} onChange={p.onPhotos} onBusyChange={p.onSlipBusy} testId={`arrange-slip-${n}`} />}
+          {night && r.overnight && !p.canSlip && (
+            <p className="text-[12.5px] text-ink-3" data-testid={`arrange-slip-${n}`}>
+              {NIGHT_SLIP}请前台或钟房在康美养生这间房的详情里补传（{NIGHT_SLIP_HOURS} 小时内）
+            </p>
+          )}
+        </div>
       </div>
-      {night && r.overnight && <NightSlipDraft photos={r.photos} onChange={p.onPhotos} onBusyChange={p.onSlipBusy} testId={`arrange-slip-${n}`} />}
 
       {p.problem && (
         <p className="rounded-md bg-clay-soft px-2.5 py-1.5 text-[12.5px] font-medium text-clay" role="alert" data-testid={`arrange-problem-${n}`}>
