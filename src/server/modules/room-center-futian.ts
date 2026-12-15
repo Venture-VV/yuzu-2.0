@@ -158,8 +158,9 @@ async function saveRoomCenterRules(deps: Deps, raw: unknown, ctx: OpContext): Pr
         inspectStep: input.inspectStep ?? before.inspectStep,
         overnightStandard: input.overnightStandard ?? before.overnightStandard,
         autoExcluded: input.autoExcluded ? await activeSpaceIds(tx, input.autoExcluded) : before.autoExcluded,
-        // 需求 4：房型能做的项目分类在后台「房间 → 房型与房价」里单独存（saveRoomItemCategories），这里不改
+        // 需求 4、FJ35：房型能做、首选的项目分类在后台「房间 → 项目与房间」里单独存（saveRoomItemMatrix），这里不改
         itemCategories: before.itemCategories,
+        itemPreferred: before.itemPreferred,
       });
     },
     ctx,

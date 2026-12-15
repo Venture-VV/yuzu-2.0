@@ -82,6 +82,7 @@ const admin: RoomCategoriesAdmin = {
   leisureTypes: ['派对房'],
   tableTypes: ['台球', '足球'],
   itemCategories: {},
+  itemPreferred: {},
   itemCategoryOptions: [],
 };
 

@@ -1,6 +1,6 @@
 // 后台「房间」（原「客房」，店主 2026-12-15 改名并把所有房间的配置集中到这里：FJ1，docs/ROOM_BILLING_1215.md 第 2.2 节）。
-// 页签：房型与房价（板块 → 大类 → 房型 → 房间的树，原「房间 → 房型与房价」）、规则（开房与计费 / 排房与清扫 / 客房三组）、
-// 客房（客房的房型房价与房间，第 2 批并进「房型与房价」）、休息大厅（床位分区，原在房态规则下面）、渠道（OTA）、导入导出（原「房间 → 导入导出」）。
+// 页签：房型与房价（板块 → 大类 → 房型 → 房间的树，原「空间台账 → 房态房型」）、项目与房间（首选 / 能做 / 不能做，FJ24、FJ35）、规则（开房与计费 / 排房与清扫 / 客房三组）、
+// 客房（客房的房型房价与房间，第 2 批并进「房型与房价」）、休息大厅（床位分区，原在房态规则下面）、渠道（OTA）、导入导出（原「空间台账 → 导入」）。
 // 旧地址：/admin/rooms/rooms → 客房；/admin/spaces/room-categories、room-rules、import 在空间台账那边跳过来。
 //
 // 客房（S7，v0.7.4，见 docs/ROOMS.md）：客房规则（只有店主能改：开关、退房时间、加收一晚的时刻、钟点房宽限、入住默认押金）、
@@ -46,6 +46,7 @@ import { OtaChannelsCard } from '../ota/OtaPanels';
 import { ErpPendingPanel } from '../../components/ErpPendingPanel';
 import { useInvalidateSpaces } from '../spaces/queries';
 import { RoomCategoriesCard } from './RoomCategoriesCard';
+import { RoomItemMatrixCard } from './RoomItemMatrixCard';
 import { RoomArrangeRulesCard, RoomBillingRulesCard } from './RoomCenterRulesCard';
 import { HallZonesCard } from './HallZonesCard';
 import { RoomTypeImportCard } from './RoomTypeImportCard';
@@ -56,6 +57,7 @@ import { RoomTypeImportCard } from './RoomTypeImportCard';
  */
 const ROOM_TABS = [
   { key: 'types', label: '房型与房价' },
+  { key: 'items', label: '项目与房间' },
   { key: 'rules', label: '规则' },
   { key: 'hotel', label: '客房' },
   { key: 'hall', label: '休息大厅' },
@@ -74,6 +76,9 @@ export function RoomsSection() {
     <AdminPage section="rooms" wide description="所有房间、床位、台位在这里配：房型、房间、房价、开房与排房规则；楼层与区域在「空间台账」。" tabs={ROOM_TABS}>
       <SubPane tab="types">
         <RoomCategoriesCard />
+      </SubPane>
+      <SubPane tab="items" lazy>
+        <RoomItemMatrixCard />
       </SubPane>
       <SubPane tab="rules" lazy className="space-y-6">
         <RuleGroup title="开房与计费" hint="开房以后怎么收房费、什么时候收尾" testId="room-rules-billing">
@@ -117,7 +122,7 @@ function RuleGroup({ title, hint, testId, children }: { title: string; hint: str
   );
 }
 
-/** 导入导出（原「房间 → 导入导出」）：《房间列表》《娱乐设备》、八列房型台账；导入的「结果待确认」在这里查回 */
+/** 导入导出（原「空间台账 → 导入」）：《房间列表》《娱乐设备》、八列房型台账；导入的「结果待确认」在这里查回 */
 function ImportPane() {
   const invalidate = useInvalidateSpaces();
   return (

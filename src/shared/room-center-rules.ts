@@ -91,6 +91,11 @@ export interface RoomCenterRules {
    */
   itemCategories: Record<string, string[]>;
   /**
+   * 店主 2026-12-15（FJ24、FJ35，docs/ROOM_BILLING_1215.md 第 5 节）：「房间 → 项目与房间」里每个房型「首选」的项目分类（键是房型编号）。
+   * 首选的一定也能做（没设能做的房型不限，首选照样记）；自动排房、先选项目时首选的房型排前面，首选都满了推能做的、前台确认才排进去
+   */
+  itemPreferred: Record<string, string[]>;
+  /**
    * 店主 2026-12-15 需求 2：今日过夜标准（分）。退房、收银台结账时把这间房客人的按摩（照按摩礼遇的口径，打折、改价以后的）加起来，
    * 到了这个数前厅可以免这间房的房费（「免房费（已达过夜标准）」），没到不能免。0 = 没设，一律不能免（docs/CRM_ROOM_FLOW.md 第 56 节，RF91）
    */
@@ -120,6 +125,7 @@ export const DEFAULT_ROOM_CENTER_RULES: RoomCenterRules = {
   roomPrice: { enabled: true, graceMinutes: 10 },
   inspectStep: true,
   itemCategories: {},
+  itemPreferred: {},
   overnightStandard: 0,
 };
 /** 今日过夜标准最多填多少（分）：¥100,000 */
@@ -167,6 +173,7 @@ export function normalizeRoomCenterRules(raw: unknown): RoomCenterRules {
     },
     inspectStep: typeof r.inspectStep === 'boolean' ? r.inspectStep : DEFAULT_ROOM_CENTER_RULES.inspectStep,
     itemCategories: normalizeItemCategories(r.itemCategories),
+    itemPreferred: preferredWithin(normalizeItemCategories(r.itemPreferred), normalizeItemCategories(r.itemCategories)),
     overnightStandard:
       typeof r.overnightStandard === 'number' && Number.isInteger(r.overnightStandard) && r.overnightStandard >= 0 && r.overnightStandard <= MAX_OVERNIGHT_STANDARD ? r.overnightStandard : 0,
   };
@@ -191,6 +198,20 @@ export function normalizeItemCategories(raw: unknown): Record<string, string[]> 
   }
   return out;
 }
+
+/** 首选只留能做的（能做的没设 = 不限，都留）；空的房型不记 */
+function preferredWithin(preferred: Record<string, string[]>, allowed: Record<string, string[]>): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  for (const [k, list] of Object.entries(preferred)) {
+    const ok = allowed[k];
+    const kept = ok ? list.filter((c) => ok.includes(c)) : list;
+    if (kept.length) out[k] = kept;
+  }
+  return out;
+}
+
+/** 这个房型首选的项目分类；没设或房间没归房型为空 */
+export const itemPreferredOf = (rules: Pick<RoomCenterRules, 'itemPreferred'>, categoryId: number | null): string[] => (categoryId === null ? [] : (rules.itemPreferred[String(categoryId)] ?? []));
 
 /** 这个房型能做的项目分类；没设（不限）或房间没归房型为 null */
 export const itemCategoriesOf = (rules: Pick<RoomCenterRules, 'itemCategories'>, categoryId: number | null): string[] | null =>

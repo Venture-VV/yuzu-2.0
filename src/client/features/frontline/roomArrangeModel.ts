@@ -16,7 +16,7 @@ import type { RoomWaitView } from '@shared/room-waits';
 import { gradeTier, type CallType, type TechnicianRules } from '@shared/technicians';
 import type { ServiceItem } from '@shared/types';
 import { bookingClash, notIdleText } from './roomDeskCrm';
-import { canHost, cantServe, fitsItem, heldFor, isDual, isServiceRoom, priceFor, roomItemsFor, roomName, rotationQueue, techLabel, tierAsked } from './roomDeskModel';
+import { canHost, cantServe, fitsItem, heldFor, isDual, isServiceRoom, prefersItem, priceFor, roomItemsFor, roomName, rotationQueue, techLabel, tierAsked } from './roomDeskModel';
 import { formatTime } from '../../lib/utils';
 
 /** 项目安排页的地址 */
@@ -151,6 +151,8 @@ export interface RoomPick {
   mates: number;
   /** 有人在用的多人间、还没满（店主 2026-12-12）：能选，选了先再确认一次，按同房加人安排 */
   join: boolean;
+  /** 店主 2026-12-15（FJ35）：房型把这个项目设成了首选（先选项目时排前面，卡片上标「首选」） */
+  preferred: boolean;
 }
 
 /** 选房时另外要看的（康美养生的开单用）：这一单还要进几位（一次安排几位的），房间留给了排队等房的别人写原因 */
@@ -172,17 +174,17 @@ export const isMultiRoom = (r: RoomCard) => r.kind === 'service' && r.spaceId !=
  * 与「一次性出单」时的核对、服务端的核对同一个口径（选的时候先拦，出单时再核一遍）
  */
 export function roomPicks(env: Pick<ArrangeEnv, 'rooms' | 'now' | 'capacityCheck' | 'defaultMinutes'>, item: ServiceItem | null, others: readonly (string | null)[], o: RoomPickOpts = {}): RoomPick[] {
-  return (
-    env.rooms
-      // 店主 2026-12-15 需求 4：选了项目以后，做不了这个项目的房间不列（项目的可用房型、房间，房型能做的项目分类）；
-      // 做得了、只是有人在用、待清、维修的照旧列出来写原因
-      .filter((r) => isServiceRoom(r) && r.department === 'kangmei' && fitsItem(item, r))
-      .map((room) => {
-        const mates = others.filter((k) => k === room.key).length;
-        const why = roomBlock(room, item, mates, env, o);
-        return { room, ok: why === null, why, mates, join: why === null && room.status === 'in_use' };
-      })
-  );
+  const list = env.rooms
+    // 店主 2026-12-15 需求 4：选了项目以后，做不了这个项目的房间不列（项目的可用房型、房间，房型能做的项目分类）；
+    // 做得了、只是有人在用、待清、维修的照旧列出来写原因
+    .filter((r) => isServiceRoom(r) && r.department === 'kangmei' && fitsItem(item, r))
+    .map((room) => {
+      const mates = others.filter((k) => k === room.key).length;
+      const why = roomBlock(room, item, mates, env, o);
+      return { room, ok: why === null, why, mates, join: why === null && room.status === 'in_use', preferred: prefersItem(item, room) };
+    });
+  // 店主 2026-12-15（FJ35）：先选项目时首选的房型排前面，其余照房态的先后
+  return [...list.filter((p) => p.preferred), ...list.filter((p) => !p.preferred)];
 }
 
 function roomBlock(r: RoomCard, item: ServiceItem | null, mates: number, env: Pick<ArrangeEnv, 'now' | 'capacityCheck' | 'defaultMinutes'>, o: RoomPickOpts): string | null {
@@ -276,6 +278,8 @@ export function itemByText(items: readonly ServiceItem[], q: string, category: s
 export interface AutoSeat {
   room: RoomCard;
   reason: string;
+  /** 店主 2026-12-15（FJ35）：首选的房型都满了、推的是能做的一间——前台确认才排进去，不确认就排队等首选房 */
+  confirm: boolean;
 }
 
 /** 选房弹窗里自动排房推荐的那一间（开单、项目安排）：pick 为空时 reason 写为什么排不上 */
@@ -317,6 +321,8 @@ export interface TypeScope {
   names: string;
   prefer: ReadonlySet<string> | null;
   preferNames: string;
+  /** 店主 2026-12-15（FJ35）：prefer 是后台设的首选房型（没动过勾选时）：排不进首选的、推能做的那间要前台确认 */
+  confirm: boolean;
 }
 
 /** 能勾的房型：康美养生有技师房、床位的那几类（与选房同一批房间），照房态的先后；free 数空着、没设「不加入自动排房」的 */
@@ -341,6 +347,9 @@ const typeCore = (name: string) => squash(name).replace(/(房间|房|间|室)$/,
 export function itemRoomTypes(item: ServiceItem | null, choices: readonly Pick<AutoTypeChoice, 'key' | 'name'>[], rooms: readonly RoomCard[]): Set<string> {
   if (!item) return new Set();
   const keys = new Set(choices.map((c) => c.key));
+  // 店主 2026-12-15（FJ35）：后台「房间 → 项目与房间」设了首选的，就是首选的那几类
+  const preferred = preferredRoomTypes(item, keys, rooms);
+  if (preferred.size > 0) return preferred;
   if (item.roomCategoryIds.length > 0 || item.roomSpaceIds.length > 0) {
     const byType = item.roomCategoryIds.map((id) => `c${id}`);
     const byRoom = rooms.filter((r) => r.spaceId !== null && item.roomSpaceIds.includes(r.spaceId)).map((r) => r.categoryKey);
@@ -357,6 +366,12 @@ export function itemRoomTypes(item: ServiceItem | null, choices: readonly Pick<A
   );
 }
 
+/** 房型把这个项目设成了首选的那几类（「房间 → 项目与房间」；只数能勾的房型） */
+export function preferredRoomTypes(item: ServiceItem | null, keys: ReadonlySet<string>, rooms: readonly RoomCard[]): Set<string> {
+  if (!item) return new Set();
+  return new Set(rooms.filter((r) => keys.has(r.categoryKey) && prefersItem(item, r)).map((r) => r.categoryKey));
+}
+
 /** 勾选框里打勾的：勾过的照勾的；没勾过的是这几个项目对得上的房型合起来 */
 export function shownTypes(picked: AutoTypes, items: readonly (ServiceItem | null)[], choices: readonly AutoTypeChoice[], rooms: readonly RoomCard[]): Set<string> {
   if (picked !== null) return new Set(picked.filter((k) => choices.some((c) => c.key === k)));
@@ -365,17 +380,27 @@ export function shownTypes(picked: AutoTypes, items: readonly (ServiceItem | nul
 
 /** 这一位自动排房能进的房型：勾过的照勾的（都不勾 = 不限）；没勾过的按这位的项目对得上的（对不上不限）。null 是不限房型 */
 export function autoTypeScope(picked: AutoTypes, item: ServiceItem | null, choices: readonly AutoTypeChoice[], rooms: readonly RoomCard[]): TypeScope | null {
-  const keys = shownTypes(picked, [item], choices, rooms);
-  if (keys.size === 0) return null;
   const nameOf = (set: ReadonlySet<string>) =>
     choices
       .filter((c) => set.has(c.key))
       .map((c) => c.name)
       .join('、');
+  // 店主 2026-12-15（FJ35）：没动过勾选、后台给这个项目设了首选的房型——先排首选的，都满了推一间能做的（要前台确认），房型不另外限
+  if (picked === null) {
+    const all = new Set(choices.map((c) => c.key));
+    const preferred = preferredRoomTypes(item, all, rooms);
+    if (preferred.size > 0) {
+      return preferred.size < all.size
+        ? { keys: all, names: nameOf(all), prefer: preferred, preferNames: nameOf(preferred), confirm: true }
+        : { keys: all, names: nameOf(all), prefer: null, preferNames: '', confirm: false };
+    }
+  }
+  const keys = shownTypes(picked, [item], choices, rooms);
+  if (keys.size === 0) return null;
   // 勾过的几类里和这位的项目对得上的先排（例：勾了头疗房、足浴房，头疗的先进头疗房、足浴的先进足浴房）
   const mine = picked === null ? null : new Set([...itemRoomTypes(item, choices, rooms)].filter((k) => keys.has(k)));
   const prefer = mine && mine.size > 0 && mine.size < keys.size ? mine : null;
-  return { keys, names: nameOf(keys), prefer, preferNames: prefer ? nameOf(prefer) : '' };
+  return { keys, names: nameOf(keys), prefer, preferNames: prefer ? nameOf(prefer) : '', confirm: false };
 }
 
 /**
@@ -436,7 +461,7 @@ export function autoArrange(
   let usable = first;
   const can = (t: ArrangeRow, r: RoomCard) => usable.get(t.id)!.has(r.key);
   const put = (t: ArrangeRow, r: RoomCard, reason: string) => {
-    seats.set(t.id, { room: r, reason });
+    seats.set(t.id, { room: r, reason, confirm: !!scopes.get(t.id)?.scope?.confirm && !!scopes.get(t.id)!.scope!.prefer && !scopes.get(t.id)!.scope!.prefer!.has(r.categoryKey) });
     count.set(r.key, (count.get(r.key) ?? 0) + 1);
   };
   /** 已经在这间的是第几位（手选的、先排上的） */
@@ -444,7 +469,12 @@ export function autoArrange(
   const rest = () => targets.filter((t) => !seats.has(t.id));
   /** second：第二轮（和项目对得上的那几类排满了，排进勾的别的类），理由后面写一句 */
   const place = (second: boolean) => {
-    const tail = (t: ArrangeRow) => (second ? ` · ${scopes.get(t.id)!.scope!.preferNames}没有空位了，排进勾的别的房型` : '');
+    const tail = (t: ArrangeRow) => {
+      if (!second) return '';
+      const s = scopes.get(t.id)!.scope!;
+      // FJ35：后台设的首选房型满了，推能做的一间（前台确认才排进去）
+      return s.confirm ? ` · 首选房（${s.preferNames}）已满，这间能做：确认了才排进去，不确认就排队等首选房` : ` · ${s.preferNames}没有空位了，排进勾的别的房型`;
+    };
     // 1. 排队等房等到的
     for (const t of rest()) {
       const visit = t.guest?.visitId;

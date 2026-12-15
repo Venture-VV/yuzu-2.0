@@ -9,6 +9,8 @@
 import { useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronRight, Plus } from 'lucide-react';
+import { Link } from 'react-router';
+import { ADMIN_SECTIONS } from '@shared/admin';
 import { BED_NO_RE, isLobbyBusinessType, MAX_CATEGORY_GROUP, normalizeBedNo, ROOM_SOURCE_LABELS, type RoomCategoriesAdmin, type RoomCategory } from '@shared/room-center';
 import { DEPARTMENT_NAMES, type RoomCenterRules } from '@shared/room-center-rules';
 import { categoriesFor, tableTypeChoices, tableTypeProblem, type RoomTreeNode, type TreeSpace } from '@shared/room-tree';
@@ -24,7 +26,7 @@ import { useInvalidateSpaces } from '../spaces/queries';
 import { DeletePicker } from './DeletePicker';
 import type { CategoryPreset } from './RoomCategoryDialog';
 import { switchText } from './RoomOrderSwitchDialog';
-import { hostsItems, itemCategoriesText } from './RoomItemCategoriesDialog';
+import { hostsItems, itemCategoriesText } from './roomItemCategories';
 
 /** 树上点出来的对话框（页面统一放一份） */
 export type TreeDialog =
@@ -33,7 +35,6 @@ export type TreeDialog =
   | { kind: 'names'; name: string; spaceIds: number[] }
   | { kind: 'switch'; categoryId: number }
   /** 房型能做的项目分类（店主 2026-12-15 需求 4） */
-  | { kind: 'items'; categoryId: number }
   | { kind: 'space'; spaceId: number }
   /** 新建空间（店主 2026-12-11 从删掉的「空间」页签挪到房态房型的标题栏） */
   | { kind: 'space-new' }
@@ -397,9 +398,13 @@ function CategoryPanel({ d, node, open, onSelect, onSaved }: PanelProps & { node
             点单开关
           </Button>
           {hostsItems(c) && (
-            <Button variant="ghost" onClick={() => open({ kind: 'items', categoryId: c.id })} data-testid={`room-category-items-${c.name}`}>
-              能做的项目
-            </Button>
+            <Link
+              to={`${ADMIN_SECTIONS.rooms.path}/items`}
+              className="tap relative inline-flex h-10 items-center rounded-lg px-3 text-[14px] font-semibold text-pine hover:bg-pine-soft"
+              data-testid={`room-category-items-${c.name}`}
+            >
+              能做的项目（项目与房间）
+            </Link>
           )}
           {c.active ? (
             <Button variant="ghost" onClick={() => setStopping(true)} disabled={busy !== null} data-testid={`room-category-deactivate-${c.name}`}>
