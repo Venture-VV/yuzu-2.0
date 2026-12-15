@@ -171,6 +171,17 @@ describe('合并列车：ci.yml 的列车模式与工作流', () => {
     expect(ci).toContain("DIFF_BASE: ${{ inputs.train_base || 'HEAD^1' }}");
   });
 
+  it('从相同起点复制的两套仓库互不推送，后开的副本也看不到前一份改动', () => {
+    const first = fixture(),
+      second = fixture();
+    const initial = first.remoteSha('refs/heads/main');
+    const changed = first.directCommit('manual/isolated.md', '仅本例');
+    expect(changed).not.toBe(initial);
+    expect(first.remoteSha('refs/heads/main')).toBe(changed);
+    expect(second.remoteSha('refs/heads/main')).toBe(initial);
+    expect(fixture().remoteSha('refs/heads/main')).toBe(initial);
+  });
+
   it('候选提交核对：train/ 分支、起点在 main 的第一父历史上、中间全是列车写的提交', async () => {
     const f = fixture();
     const base = f.remoteSha('refs/heads/main');
