@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { DishPriceChange, DishesBoard } from '../src/shared/dishes';
 import { storePriceChangeText } from '../src/shared/frontdesk-v8117';
-import { api, login, setup, type TestContext } from './helpers';
+import { api, login, mapItems, setup, type TestContext } from './helpers';
 
 let ctx: TestContext;
 let ft = 0;
@@ -36,7 +36,7 @@ beforeAll(async () => {
   const stationId = st.body.stations.find((s: { name: string }) => s.name === '热菜').id;
   const d = await api(ctx.app, ctx.owner, 'POST', '/api/items', { name: '本店价牛肉面', category: '面食', price: 3800 });
   dishId = d.body.items.find((i: { name: string }) => i.name === '本店价牛肉面').id;
-  expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/items', { items: [{ id: dishId, stationId }] })).status).toBe(200);
+  await mapItems(ctx, [{ id: dishId, stationId }]);
   const t = await api(ctx.app, ctx.owner, 'POST', '/api/items', { name: '本店价毛巾', category: '零售', price: 1500 });
   towelId = t.body.items.find((i: { name: string }) => i.name === '本店价毛巾').id;
 }, 90_000);

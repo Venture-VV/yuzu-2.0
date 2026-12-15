@@ -44,6 +44,7 @@ import type { RoomBoard, RoomRules, RoomsAdmin, StayDetail } from '../src/shared
 import type { SpaceLedger } from '../src/shared/spaces';
 import { solidPng } from '../src/server/modules/legacy/samples';
 import { swipe } from './card-reader';
+import { ensureDish } from './dish-fixture';
 import { expectFits } from './fits';
 import { passPortal } from './portal';
 
@@ -213,7 +214,7 @@ async function ensureParty(page: Page): Promise<number> {
     admin = await send<DiningAdmin>(page, 'post', '/api/admin/dining/stations', { name: '水吧' });
     station = admin.stations.find((s) => s.name === '水吧')!;
   }
-  await send(page, 'put', '/api/admin/dining/items', { items: [{ id: await ensureItem(page, DRINK), stationId: station.id }] });
+  await ensureDish(page.request, { ...DRINK, slot: 'water:手作饮料', stationId: station.id });
   // 房间里能点什么：菜品 SKU 表第 2 批起看每道菜的出餐位置「其他包房」（水吧的菜默认能点），「房态点单能点的分类」设置第 3 批 3a 删掉
   let r = await cardBySpace(page, spaceId);
   if (r.usage) await send(page, 'post', `/api/usages/${r.usage.id}/cancel`, { clientKey: randomUUID(), reason: 'E2E：收掉上次留下的' });
@@ -744,7 +745,7 @@ test.describe('前端线 · 房态（新版）· 8.3.23 换到原地址之前补
     }
   });
 
-  test('派对房开单填人数、备注；点单写每样备注与整单备注；dj 点单记录、cd 逐行撤单；cf 撤单', async ({ page }, testInfo) => {
+  test('派对房开单填人数、备注；点单弹出点选窗口写每样备注与整单备注；dj 点单记录、cd 逐行撤单；cf 撤单', async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== '门店电脑', '会开单、点单、撤单，只在门店电脑尺寸跑一次');
     await login(page, 'linlan');
     const spaceId = await ensureParty(page);
@@ -774,25 +775,40 @@ test.describe('前端线 · 房态（新版）· 8.3.23 换到原地址之前补
       await expect(usage).toContainText('2 人');
       await expect(usage).toContainText('备注：E2E生日会');
 
-      // R-1：dd 点水吧：敲名字加数量，写这一样的备注、整单备注，空着回车下单
+      // R-1：dd 点水吧（店主 2026-12-15 起弹出点选窗口，roomCartPicker.tsx）：电脑上照旧能敲名字跟数量回车加；点格子加一份、± 改数量；
+      // 写这一样的备注、整单备注，点「下单」
       await typeEnter(page, 'dd');
-      await expect(ask).toContainText(/点哪一处|敲名字或首字母/);
+      const picker = page.getByTestId('cart-picker');
+      await expect(ask.getByText('点哪一处').or(picker)).toBeVisible();
       if ((await ask.getByText('点哪一处').count()) > 0) {
         const labels = await ask.getByRole('button').allTextContents();
         await page.keyboard.press(String(labels.findIndex((l) => l.includes('水吧')) + 1));
       }
-      await expect(ask).toContainText('敲名字或首字母');
-      await typeEnter(page, '前端线柠檬茶 2');
-      await expect(ask).toContainText('写备注');
-      await page.keyboard.press('2');
-      await expect(ask).toContainText(`备注 · ${DRINK.name}`);
-      await typeEnter(page, '少冰');
-      await expect(ask).toContainText(`${DRINK.name}×2（少冰）`);
-      await page.keyboard.press('3');
-      await expect(ask).toContainText('整单备注 ·');
-      await typeEnter(page, 'E2E整单');
-      await expect(ask).toContainText('整单备注：E2E整单');
-      await page.keyboard.press('Enter');
+      await expect(picker).toBeVisible();
+      await expect(page.getByTestId('cart-search')).toBeFocused();
+      await page.getByTestId('cart-search').fill('前端线柠檬茶 2');
+      await page.getByTestId('cart-search').press('Enter');
+      const line = picker.getByTestId(/^cart-line-/);
+      await expect(line).toHaveCount(1);
+      await expect(line).toContainText(DRINK.name);
+      const qty = picker.getByTestId(/^cart-qty-/);
+      await expect(qty).toHaveValue('2');
+      await picker
+        .getByTestId(/^cart-pick-/)
+        .filter({ hasText: DRINK.name })
+        .click();
+      await expect(qty).toHaveValue('3');
+      await picker.getByTestId(/^cart-minus-/).click();
+      await expect(qty).toHaveValue('2');
+      // 数量框能直接改（components/QtyInput）：改成 4 合计跟着变，再改回 2
+      await qty.fill('4');
+      await expect(page.getByTestId('cart-total')).toContainText('4 份');
+      await qty.fill('2');
+      await picker.getByTestId(/^cart-note-/).fill('少冰');
+      await page.getByTestId('cart-order-note').fill('E2E整单');
+      await expect(page.getByTestId('cart-total')).toContainText('2 份');
+      await page.getByTestId('cart-confirm').click();
+      await expect(picker).toHaveCount(0);
       await expect(recent).toContainText('已下单');
       const placed = (await getJson<RoomOrderHistory>(page, `/api/room-center/rooms/${card.key}/orders`)).orders[0]!;
       expect(placed.tagCode).toBe(tag);

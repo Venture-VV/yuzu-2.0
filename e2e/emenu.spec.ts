@@ -21,6 +21,7 @@ import { MEAL_PERIOD_KEYS } from '../src/shared/dining-meals';
 import { DEFAULT_EMENU_PERIODS, type EmenuAdmin, type EmenuMenu } from '../src/shared/emenu';
 import type { EmenuMenuAdmin } from '../src/shared/emenu-menus';
 import type { StaffRecord } from '../src/shared/types';
+import { ensureDish } from './dish-fixture';
 import { afterPasswordChange, passPortal } from './portal';
 
 const PASSWORD = 'yuzu2026';
@@ -77,21 +78,14 @@ type Line = { id: number; name: string; quantity: number; status: string; source
 
 /** 店主：专用的价目项目、档口、平板上的卡与菜品的图文、分类（接口办理），餐饮开着；版面与开关留给页面上做。返回菜品与项目的编号 */
 async function prepareByApi(page: Page) {
-  let catalog = (await getJson<{ items: { id: number; name: string; active: boolean }[] }>(page, '/api/catalog?all=1')).items;
-  for (const it of ITEMS) {
-    const old = catalog.find((i) => i.name === it.name);
-    const body = { name: it.name, category: 'E2E 平板', price: it.price };
-    if (!old) await send(page, 'post', '/api/items', body);
-    else if (!old.active) await send(page, 'put', `/api/items/${old.id}`, { ...body, active: true });
-  }
-  catalog = (await getJson<{ items: { id: number; name: string; active: boolean }[] }>(page, '/api/catalog?all=1')).items;
-  const itemId = (name: string) => catalog.find((i) => i.name === name)!.id;
   let dining = await getJson<DiningAdmin>(page, '/api/admin/dining');
   const station = dining.stations.find((s) => s.name === STATION);
   if (!station) dining = await send<DiningAdmin>(page, 'post', '/api/admin/dining/stations', { name: STATION });
   else if (!station.active) dining = await send<DiningAdmin>(page, 'put', `/api/admin/dining/stations/${station.id}`, { name: STATION, sortOrder: station.sortOrder, active: true });
   const stationId = dining.stations.find((s) => s.name === STATION)!.id;
-  await send(page, 'put', '/api/admin/dining/items', { items: ITEMS.map((it) => ({ id: itemId(it.name), stationId })) });
+  const ids = new Map<string, number>();
+  for (const it of ITEMS) ids.set(it.name, await ensureDish(page.request, { name: it.name, category: 'E2E 平板', price: it.price, slot: 'restaurant:餐饮', stationId }));
+  const itemId = (name: string) => ids.get(name)!;
   await send(page, 'put', '/api/admin/dining/rules', { enabled: true, trackServed: true, warnMinutes: 15 });
   // 上一轮留下的沽清先取消
   for (const it of ITEMS) await send(page, 'put', `/api/kitchen/limits/${itemId(it.name)}`, { remaining: null });

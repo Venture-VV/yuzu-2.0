@@ -11,7 +11,7 @@ import { DEFAULT_MEAL_PERIODS, MEAL_PERIOD_KEYS, type MealPeriodKey } from '../s
 import { minuteOfDay, type EmenuAdmin, type EmenuMenu } from '../src/shared/emenu';
 import { tabletMealAt, type EmenuMenuAdmin, type TabletMenus, type TabletTables } from '../src/shared/emenu-menus';
 import { createStaff } from '../src/server/modules/staff';
-import { api, login, PASSWORD, setup, type TestContext } from './helpers';
+import { api, login, mapItems, PASSWORD, setup, type TestContext } from './helpers';
 
 let ctx: TestContext;
 let pad: string;
@@ -59,7 +59,7 @@ beforeAll(async () => {
   const stationId = st.body.stations.find((s: { name: string }) => s.name === '中厨').id;
   const c = await api(ctx.app, ctx.owner, 'POST', '/api/items', { name: '小炒肉', category: '热菜', price: 5800 });
   item['小炒肉'] = c.body.items.find((i: { name: string }) => i.name === '小炒肉').id;
-  expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/items', { items: [{ id: item['小炒肉'], stationId, slot: 'restaurant:餐饮' }] })).status).toBe(200);
+  await mapItems(ctx, [{ id: item['小炒肉']!, stationId, slot: 'restaurant:餐饮' }]);
   for (const [name, area] of [
     ['Z1', '自助区'],
     ['Z2', '自助区'],

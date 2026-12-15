@@ -11,6 +11,7 @@ import { expect, test, type Page } from '@playwright/test';
 import type { DishesBoard } from '../src/shared/dishes';
 import type { EmenuAdmin } from '../src/shared/emenu';
 import { defaultStudioDoc, type StudioState } from '../src/shared/studio';
+import { ensureDish } from './dish-fixture';
 import { passPortal } from './portal';
 
 const PASSWORD = 'yuzu2026';
@@ -47,21 +48,14 @@ async function resetDraft(page: Page): Promise<boolean> {
 
 /** 专用的价目项目、档口、菜品与分类（三页「两菜 · 并排」），分类开着、全天供应 */
 async function prepare(page: Page) {
-  let catalog = (await getJson<{ items: { id: number; name: string; active: boolean }[] }>(page, '/api/catalog?all=1')).items;
-  for (const [i, name] of NAMES.entries()) {
-    const old = catalog.find((x) => x.name === name);
-    const body = { name, category: CATEGORY, price: 2800 + i * 400 };
-    if (!old) await send(page, 'post', '/api/items', body);
-    else if (!old.active) await send(page, 'put', `/api/items/${old.id}`, { ...body, active: true });
-  }
-  catalog = (await getJson<{ items: { id: number; name: string; active: boolean }[] }>(page, '/api/catalog?all=1')).items;
-  const itemId = (name: string) => catalog.find((x) => x.name === name)!.id;
   let dining = await getJson<{ stations: { id: number; name: string; sortOrder: number; active: boolean }[] }>(page, '/api/admin/dining');
   const station = dining.stations.find((s) => s.name === STATION);
   if (!station) dining = await send(page, 'post', '/api/admin/dining/stations', { name: STATION });
   else if (!station.active) dining = await send(page, 'put', `/api/admin/dining/stations/${station.id}`, { name: STATION, sortOrder: station.sortOrder, active: true });
   const stationId = dining.stations.find((s) => s.name === STATION)!.id;
-  await send(page, 'put', '/api/admin/dining/items', { items: NAMES.map((n) => ({ id: itemId(n), stationId })) });
+  const ids = new Map<string, number>();
+  for (const [i, name] of NAMES.entries()) ids.set(name, await ensureDish(page.request, { name, category: CATEGORY, price: 2800 + i * 400, slot: 'restaurant:餐饮', stationId }));
+  const itemId = (name: string) => ids.get(name)!;
   await send(page, 'put', '/api/admin/dining/rules', { enabled: true, trackServed: true, warnMinutes: 15 });
   // 平板上的英文名、单位跟着菜品走（菜品理顺第 2 批）：写在菜上，卡只管放进哪一页
   const dishes = (await getJson<DishesBoard>(page, '/api/dining/dishes')).dishes;

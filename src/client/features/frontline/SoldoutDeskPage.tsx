@@ -43,6 +43,7 @@ import {
   saveOutlet,
   slotText,
 } from './soldoutDeskModel';
+import { autoFocusOn } from '../../lib/keysMode';
 
 /** 底部那一排键（照 demo；demo 的 F8「演示：换营业日」是演示用的，不做：营业日到点自动换） */
 const KEYS: { key: string; name: string }[] = [
@@ -536,7 +537,7 @@ export function SoldoutDeskPage() {
             </span>
             <input
               ref={inputRef}
-              autoFocus
+              autoFocus={autoFocusOn()}
               value={kit.ask ? kit.text : text}
               onChange={(e) => {
                 if (kit.ask) return kit.onInput(e.target.value);

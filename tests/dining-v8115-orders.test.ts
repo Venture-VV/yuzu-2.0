@@ -10,7 +10,7 @@ import type { GiftIssueResult, GiftType } from '../src/shared/gifts';
 import { permissionsOf } from '../src/shared/permissions';
 import { findGuestByRoom } from '../src/server/modules/dining-order-v8115';
 import { createStaff } from '../src/server/modules/staff';
-import { api, createMember, login, PASSWORD, setup, type TestContext } from './helpers';
+import { api, createMember, login, mapItems, PASSWORD, setup, type TestContext } from './helpers';
 
 let ctx: TestContext;
 let duty: string;
@@ -69,7 +69,7 @@ beforeAll(async () => {
   ] as const) {
     const r = await api(ctx.app, ctx.owner, 'POST', '/api/items', { name, category, price: price[name] });
     item[name] = r.body.items.find((i: { name: string }) => i.name === name).id;
-    expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/items', { items: [{ id: item[name], stationId: station[st] }] })).status).toBe(200);
+    await mapItems(ctx, [{ id: item[name]!, stationId: station[st] }]);
   }
   // 水吧赠饮（8.2.19 起，2026-12-13 改成每 2 小时一杯）在这里关掉：这几条核对的是台账与退菜，金额按原价算
   expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/rules', { enabled: true, tablesEnabled: true, firstCupFree: false })).status).toBe(200);

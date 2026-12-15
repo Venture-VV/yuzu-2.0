@@ -54,6 +54,12 @@ export interface CanteenTerminalMe {
   recent: CanteenCheckinRow[];
   /** 能不能刷脸（8.3.87）：门店系统配了人脸比对（FACE_DATA_KEY）才有；扫码照旧 */
   face: boolean;
+  /**
+   * 门店系统此刻的时间（8.4.x，店主 2026-12-15「饭卡码一个都刷不上、播报陌生人」）：终端按它记下的时差修正本机时钟，
+   * 扫码时报给门店系统的扫到时间（scannedAt）用门店系统的钟——员工手机的饭卡码也是按门店系统的钟出的。
+   * 终端本机时钟慢 1 分钟以上时，原来按本机时间报，码在门店系统看来「还没到」，一律当过期（docs/V8243_CANTEEN_TERMINAL.md 第 6 节）
+   */
+  serverTime: string;
 }
 
 /**

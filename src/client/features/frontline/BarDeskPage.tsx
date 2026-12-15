@@ -92,6 +92,7 @@ import { GuestDrinks, HintCard, PartDetail, PickupPreview, SideNote, TicketDetai
 import { RecentCard } from './kitchenDeskSide';
 import { lineOfCup, useBarVoid, type VoidReq, type VoidWho } from './barDeskVoid';
 import { CartPanel, MenuGrid, PartCard, PickPanel, SheetView, sheetRows, StationChips, TicketCard, TicketGrid, type BarAct } from './barDeskViews';
+import { autoFocusOn } from '../../lib/keysMode';
 
 const SOON = '暂未开放';
 
@@ -1228,7 +1229,7 @@ function BarDesk() {
             </span>
             <input
               ref={inputRef}
-              autoFocus
+              autoFocus={autoFocusOn()}
               value={kit.ask ? kit.text : text}
               onChange={(e) => {
                 if (kit.ask) return onAskInput(e.target.value);

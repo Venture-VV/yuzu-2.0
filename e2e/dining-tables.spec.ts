@@ -6,6 +6,7 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
 import type { DiningAdmin, DiningMenu, TableSessionDetail, TablesAdmin, TablesBoard } from '../src/shared/dining';
+import { ensureDish } from './dish-fixture';
 import { passPortal } from './portal';
 
 const PASSWORD = 'yuzu2026';
@@ -50,21 +51,13 @@ const sessionOf = async (page: Page, name: string) => (await getJson<TablesBoard
 
 /** 店主：专用菜品、档口、菜品的档口、四张桌台（第一张在后台页面上建）都准备好，开启餐饮；收掉上次中断留下的开台 */
 async function prepare(page: Page) {
-  for (const d of DISHES) {
-    const items = (await getJson<{ items: { id: number; name: string; active: boolean }[] }>(page, '/api/catalog?all=1')).items;
-    const old = items.find((i) => i.name === d.name);
-    const body = { name: d.name, category: d.category, price: d.price };
-    if (!old) await send(page, 'post', '/api/items', body);
-    else if (!old.active) await send(page, 'put', `/api/items/${old.id}`, { ...body, active: true });
-  }
   let admin = await getJson<DiningAdmin>(page, '/api/admin/dining');
   for (const name of new Set(DISHES.map((d) => d.station))) {
     const old = admin.stations.find((s) => s.name === name);
     if (!old) admin = await send<DiningAdmin>(page, 'post', '/api/admin/dining/stations', { name });
     else if (!old.active) admin = await send<DiningAdmin>(page, 'put', `/api/admin/dining/stations/${old.id}`, { name, sortOrder: old.sortOrder, active: true });
   }
-  const items = DISHES.map((d) => ({ id: admin.items.find((i) => i.name === d.name)!.id, stationId: admin.stations.find((s) => s.name === d.station)!.id, slot: d.slot }));
-  await send(page, 'put', '/api/admin/dining/items', { items });
+  for (const d of DISHES) await ensureDish(page.request, { name: d.name, category: d.category, price: d.price, slot: d.slot, stationId: admin.stations.find((s) => s.name === d.station)!.id });
   // 8.0.8（A05）起桌台点单默认下架：这组用例测的是桌台，先打开
   // 8.1.15：「结账后先待清台」默认开；这组用例照原来的结账后直接空出来编写，这里关上（新行为在 e2e/dining-v8115.spec.ts）
   await send(page, 'put', '/api/admin/dining/rules', { enabled: true, trackServed: true, warnMinutes: 15, tablesEnabled: true, clearAfterCheckout: false });

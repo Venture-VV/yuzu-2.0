@@ -468,6 +468,7 @@ export async function emenuMenu(db: Db, deps: Deps, view?: EmenuMenuView, actor?
       optionsEn: rules.optionsEn,
       motion: rules.motion,
       requirePin: rules.requirePin,
+      tableDesk: rules.tableDesk,
       textSize: rules.textSize,
       periods: rules.periods,
       coverUrl: emenuImageUrl(rules.coverImageId),
