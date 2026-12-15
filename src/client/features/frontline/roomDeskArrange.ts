@@ -54,6 +54,8 @@ import {
   fitsItem,
   heldFor,
   isDual,
+  isServiceRoom,
+  noHostText,
   priceFor,
   roomItemsFor,
   roomName,
@@ -317,6 +319,8 @@ export function useArrange(c: ArrangeCtx) {
     const typed = rooms.find((r) => r.key === v) ?? rooms.find((r) => r.code.toUpperCase() === v.trim().toUpperCase());
     if (!typed) return no(`没有房间「${v}」`);
     if (typed.kind === 'hotel') return no(`${roomName(typed)}是客房，${HOTEL_NO_ITEMS}`, '换一间空着的技师房或床位');
+    // 店主 2026-12-15 需求 3：虫洞位、电竞机位、娱乐室不安排技师（不是「现在是空闲、不能安排」）
+    if (!isServiceRoom(typed)) return no(noHostText(typed), '换一间空着的技师房或床位');
     // 店主 2026-12-12：有人在用、还没满的多人间能接着安排，先再确认一次（同房加人）
     if (typed.status === 'in_use' && isMultiRoom(typed)) {
       const p = roomChoices(cur).find((x) => x.room.key === typed.key);

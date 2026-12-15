@@ -37,7 +37,7 @@
 // 8.1.18 组织架构与岗位（docs/POSITIONS_V8118.md，GW1–GW9）：新建账号改成「部门 → 岗位（负责人 / 员工）」，
 // 权限按岗位模板（src/shared/positions.ts）算；员工档案里有岗位（position）的按岗位，没有的（还没重新选岗的老账号、
 // 点餐平板 / 他店查询 / 设计师这几种专用账号）照旧按下面的旧岗位规则。新增「管理本部门员工账号」（staff.dept）。
-// 店主 2026-12-15（docs/CRM_ROOM_FLOW.md 第 53 节）：新增「项目安排」（room.arrange）与「看平面图」（room.map），给没有钟房派钟、客房权限的康美部用。
+// 店主 2026-12-15（docs/CRM_ROOM_FLOW.md 第 54 节）：新增「项目安排」（room.arrange）与「看平面图」（room.map），给没有钟房派钟、客房权限的康美部用。
 
 import { applyAdjust, hasAllPermissions, positionDefaults, type PermissionAdjust, type PositionKey, type PositionOverrides } from './positions';
 
@@ -403,7 +403,7 @@ export const PERMISSIONS = {
   /** 客房：打扫、维修（房态）（S7，v0.7.4，待确认：前台岗位与后勤人员；客房服务员可以用后勤账号） */
   'room.housekeep': { roles: ['owner', 'store_manager', 'duty_manager', 'clerk', 'backoffice'] },
   /**
-   * 项目安排（店主 2026-12-15「康美部员工应该需要这个板块」，docs/CRM_ROOM_FLOW.md 第 53 节）：没有「钟房派钟」的岗位（康美部）也能在「项目安排」
+   * 项目安排（店主 2026-12-15「康美部员工应该需要这个板块」，docs/CRM_ROOM_FLOW.md 第 54 节）：没有「钟房派钟」的岗位（康美部）也能在「项目安排」
    * 一次出单——要连同「前台操作」（挂账）一起有；页里看得到出单要的客人姓名与性别、项目与价格、空闲技师。康美养生房态页照旧只看房态与手牌号（FT-13）。
    * 有「钟房派钟」+「前台操作」的岗位本来就能用，不靠这一项。旧岗位默认店主、店总与带「康美部」职责的；新岗位进康美部负责人、员工（迁移 979）
    */
@@ -493,7 +493,7 @@ export const PERMISSIONS = {
   'dish.price': { roles: ['owner', 'store_manager'] },
   /**
    * 导入菜品表（菜品理顺第 4b 批，店主 2026-12-13 LS2：「出品部负责人及以上岗位有权限更改，这个功能也可以单独配置给某一个人」）：
-   * 全品类价目表里只看得到、只导得了零点菜品那一张，草稿里只改了零点菜品时能确认生效、放弃；别的表、回滚、对接仍要「管理充值套餐与消费项目」。
+   * 菜品 SKU 表第 3 批 3c 起在「餐饮 → 菜品管理」导出、上传《菜品SKU》表（看得到菜品列表）；全品类价目表不再管菜，也不再给它看。
    * 新岗位默认出品部负责人、总经办（总裁全有）；旧岗位默认店主、店总；给某一个人用个人微调
    */
   'dish.import': { roles: ['owner', 'store_manager'] },
@@ -814,7 +814,7 @@ export const PERMISSION_LABELS: Record<Permission, string> = {
   'dish.water': '菜品管理：维护水吧的菜品（新增、编辑、上下架、做法、加料、套餐）',
   'dish.fruit': '菜品管理：维护果吧的菜品（新增、编辑、上下架、做法、加料、套餐）',
   'dish.price': '菜品管理：定价与改价（还要有那个出品口的维护权限；每次改价留记录）',
-  'dish.import': '菜品管理：导入菜品表（全品类价目表里的零点菜品；导入、确认生效）',
+  'dish.import': '菜品管理：导出、上传《菜品SKU》表（核对、确认生效、退回上一份）',
   'dining.voidRestaurant': '退菜：餐厅的菜',
   'dining.voidWater': '退菜：水吧的菜',
   'dining.voidFruit': '退菜：果吧的菜',

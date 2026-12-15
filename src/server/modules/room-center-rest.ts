@@ -7,6 +7,7 @@
 import { z } from 'zod';
 import { normalizeTagCode, TAG_CODE_PATTERN } from '@shared/frontdesk';
 import { isLobbyBusinessType, MAX_ROOM_NOTE } from '@shared/room-center';
+import { isWormholeType } from '@shared/room-center-rules';
 import { writeAudit } from '../lib/audit';
 import type { Deps, OpContext } from '../lib/context';
 import { conflict, unprocessable } from '../lib/errors';
@@ -14,6 +15,7 @@ import { currentStoreId } from '../lib/store-context';
 import { parse } from '../lib/validate';
 import { assertOpen, businessDate, hashRequest, lockVisits, runIdempotent, saveKey } from './frontdesk';
 import { bumpRoomVersion, logRoomEvent } from './room-center-core';
+import { loadRoomCenterRules } from './room-center-fees';
 import { assertNotRegistered, assertOpenable, openRooms, roomOf } from './room-center-ops';
 import { takeHeldRoom } from './room-waits';
 
@@ -38,7 +40,8 @@ export async function restOnBed(deps: Deps, spaceId: number, raw: unknown, ctx: 
     const at = ctx.at ?? new Date();
     const today = await businessDate(tx, deps, at);
     const x = roomOf(await openRooms(tx, today, [spaceId]), spaceId);
-    if (x.kind !== 'hall' || !isLobbyBusinessType(x.room.space.businessType)) {
+    // 虫洞位不算床位（店主 2026-12-15 需求 3：不走康美养生那一套），业态带「大厅」也不行
+    if (x.kind !== 'hall' || !isLobbyBusinessType(x.room.space.businessType) || isWormholeType(await loadRoomCenterRules(tx), x.room.space.businessType)) {
       throw unprocessable('NOT_LOBBY_BED', `${x.label} 不是休息大厅的床位：安排休息只用于休息大厅（技师服务的房间请用「登记」）`);
     }
     assertOpenable(x, false, deps.config.timezone);

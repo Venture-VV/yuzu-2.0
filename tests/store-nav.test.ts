@@ -284,9 +284,8 @@ describe('技师预约挪到钟房（店主 2026-12-14《技师预约功能需�
   });
 });
 
-describe('康美部用「项目安排」（店主 2026-12-15，docs/CRM_ROOM_FLOW.md 第 53 节，RF78、RF82）', () => {
-  const items = (perms: Permission[], over: Parameters<typeof session>[0] = {}) =>
-    visibleStoreNav(canOf(perms), session({ permissions: perms, ...over })).flatMap((d) => d.items.map((i) => i.to));
+describe('康美部用「项目安排」（店主 2026-12-15，docs/CRM_ROOM_FLOW.md 第 54 节，RF81、RF85）', () => {
+  const items = (perms: Permission[], over: Parameters<typeof session>[0] = {}) => visibleStoreNav(canOf(perms), session({ permissions: perms, ...over })).flatMap((d) => d.items.map((i) => i.to));
 
   it('康美部负责人、员工默认有「项目安排」与「看平面图」，侧栏有项目安排，没有钟房；地址按自己的权限准入', () => {
     for (const key of ['kangmei.lead', 'kangmei.staff'] as const) {

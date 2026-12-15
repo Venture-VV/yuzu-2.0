@@ -9,7 +9,7 @@ import { TAG_CODE_PATTERN, normalizeTagCode } from '@shared/frontdesk';
 import type { TagCardFound } from '@shared/frontdesk-risk';
 import { formatYuan } from '@shared/money';
 import { ROOM_SERVICE_EXCLUDED_CATEGORIES } from '@shared/price-catalog';
-import { isLobbyBusinessType, MAX_ROOM_NOTE, type RoomCard, type RoomGuestLookup, type RoomGuestView, type RoomSessionView } from '@shared/room-center';
+import { hostsTechnicians, isLobbyBusinessType, MAX_ROOM_NOTE, notHostText, type RoomCard, type RoomGuestLookup, type RoomGuestView, type RoomSessionView } from '@shared/room-center';
 import { spaceLabel } from '@shared/spaces';
 import { canServe, gradeLabel, gradeTier, tierFor, tierLabelsOf, type TechnicianRules } from '@shared/technicians';
 import type { ServiceItem } from '@shared/types';
@@ -106,10 +106,19 @@ export const techLabel = (t: Pick<BoardTechnician, 'techNo' | 'name'>) => `${t.t
 /** 像不像手牌号（柚子的手牌：1～2 个字母加 1～5 位数字，src/shared/frontdesk.ts） */
 export const tagLike = (s: string) => TAG_CODE_PATTERN.test(normalizeTagCode(s));
 
-/** 技师服务的房间、休息大厅的床位（能在这里登记项目的空间） */
-export const isServiceRoom = (r: RoomCard) => r.spaceId !== null && (r.kind === 'service' || (r.kind === 'hall' && isLobbyBusinessType(r.businessType)));
-/** 休息大厅的床位：看板上开单即占用的棋牌房、轰趴房 kind 也是 hall，不算 */
-export const isLobbyBed = (r: Pick<RoomCard, 'kind' | 'businessType'>) => r.kind === 'hall' && isLobbyBusinessType(r.businessType);
+/** 技师服务的房间、休息大厅的床位（能在这里登记项目的空间）；虫洞位、电竞机位、娱乐室不算（店主 2026-12-15 需求 3，与服务端同一条 hostsTechnicians） */
+export const isServiceRoom = (r: RoomCard) => r.spaceId !== null && hostsTechnicians(r.kind, r.businessType, !!r.wormhole);
+/** 休息大厅的床位：看板上开单即占用的棋牌房、轰趴房 kind 也是 hall，不算；虫洞位也不算 */
+export const isLobbyBed = (r: Pick<RoomCard, 'kind' | 'businessType'> & { wormhole?: unknown }) => r.kind === 'hall' && isLobbyBusinessType(r.businessType) && !r.wormhole;
+/**
+ * 不安排技师的位置（虫洞位、大厅电竞这类机位、娱乐室、派对房；店主 2026-12-15 需求 3「这里的开单流程就不应该显示康美养生那一套」）：
+ * 加钟、加项目、换技师、换项目、上下钟、换房、同房加人 / 安排休息、排候排、提醒、提成人、补单这些不列，按了只说一句（docs/CRM_ROOM_FLOW.md 第 53 节）
+ */
+export const TECH_ONLY_KEYS: ReadonlySet<string> = new Set(['F2', 'F3', 'F4', 'hx', 'F5', 'F7', 'F8', 'F9', 'tx', 'tc', 'bd']);
+/** 这间不安排技师、这个键是康美养生那一套（客房另有 hotelBlocks） */
+export const noHostBlocks = (r: RoomCard, key: string) => r.kind !== 'hotel' && !isServiceRoom(r) && TECH_ONLY_KEYS.has(key);
+/** 不安排技师的那一句 */
+export const noHostText = (r: RoomCard) => notHostText(roomName(r), r.businessType, !!r.wormhole);
 /**
  * 休息大厅分区（第几排）那一行数的床位（店主 2026-12-11「只显示在康美养生里的休息大厅模块」，docs/CRM_ROOM_FLOW.md 第 31 节）：
  * 只在选了一个房型页签（allTabs = 「全部」页签时没有）、里面有休息大厅床位时有；没有床位的页签不出分区那一行、不按分区筛

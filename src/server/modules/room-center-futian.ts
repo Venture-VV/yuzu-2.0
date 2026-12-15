@@ -16,7 +16,7 @@ import type { FastifyInstance } from 'fastify';
 import { PRICE_TIERS } from '@shared/catalog';
 import { normalizeTagCode, TAG_CODE_PATTERN } from '@shared/frontdesk';
 import { can } from '@shared/permissions';
-import { isRoomStatusOnly, MAX_ROOM_NOTE, MAX_SELLER_NO, NIGHT_SLIP, NIGHT_SLIP_HOURS, NIGHT_SLIP_MAX, type RoomOvernightPhoto } from '@shared/room-center';
+import { hostsTechnicians, isRoomStatusOnly, MAX_ROOM_NOTE, MAX_SELLER_NO, NIGHT_SLIP, NIGHT_SLIP_HOURS, NIGHT_SLIP_MAX, notHostText, type RoomOvernightPhoto } from '@shared/room-center';
 import { supplementSlipNo } from '@shared/backfill';
 import { HHMM } from '@shared/business-date';
 import {
@@ -26,6 +26,7 @@ import {
   MAX_RULE_MINUTES,
   normalizeRoomCenterRules,
   ROOM_CENTER_RULES_KEY,
+  isWormholeType,
   ROOM_FEE_STEP_OPTIONS,
   type RoomCenterRules,
 } from '@shared/room-center-rules';
@@ -339,6 +340,10 @@ export async function backfillRoom(deps: Deps, spaceId: number, raw: unknown, ct
     const x = roomOf(await openRooms(tx, today, [spaceId]), spaceId);
     if (x.kind === 'hotel') throw unprocessable('ROOM_NOT_SERVICE', HOTEL_ELSEWHERE);
     if (x.kind === 'party') throw unprocessable('ROOM_NOT_SERVICE', `${x.label} 是开单即占用的房间，补的单请到发卡台按纸质单补录`);
+    // 店主 2026-12-15 需求 3：虫洞位、大厅电竞这类机位、娱乐室不安排技师，补单也不补到这里（以前只拦客房与开单即占用的房间）
+    const wormhole = isWormholeType(await loadRoomCenterRules(tx), x.room.space.businessType);
+    if (!hostsTechnicians(x.kind, x.room.space.businessType, wormhole))
+      throw unprocessable('ROOM_NOT_SERVICE', `${notHostText(x.label, x.room.space.businessType, wormhole)}：补的单请补到客人做项目的那间房`);
     const seller = await findSeller(tx, input.sellerNo);
     const [guest] = await tx<{ id: number }[]>`
       SELECT v.id FROM visits v JOIN hand_tags t ON t.id = v.tag_id WHERE t.code = ${input.tagCode} AND v.status = 'open' AND t.store_id = ${currentStoreId()}`;

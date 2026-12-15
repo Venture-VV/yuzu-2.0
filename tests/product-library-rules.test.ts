@@ -29,7 +29,7 @@ import {
 const ALL_CODES = new Set(PRODUCT_ROOTS.flatMap((r) => [r.prefix, ...r.children.map(([no]) => childCategoryCode(r.prefix, no))]));
 
 describe('内置类目清单', () => {
-  it('十个一级：前缀两位大写、互不相同、不用系统单号的字母；计数行互不相同，价目表的五个板块沿用原来那一行', () => {
+  it('十个一级：前缀两位大写、互不相同、不用系统单号的字母；计数行互不相同，价目表的四个板块与餐饮出品沿用原来那一行', () => {
     expect(PRODUCT_ROOTS).toHaveLength(10);
     const prefixes = PRODUCT_ROOTS.map((r) => r.prefix);
     expect(new Set(prefixes).size).toBe(prefixes.length);
@@ -41,7 +41,10 @@ describe('内置类目清单', () => {
     expect(new Set(counters).size).toBe(counters.length);
     // 价目表已经在发的前缀：计数行就是那个板块（同一个前缀只有一套计数）
     for (const [sheet, prefix] of Object.entries(PRICE_ITEM_CODE_PREFIX)) expect(PRODUCT_ROOTS.find((r) => r.prefix === prefix)?.counterKey).toBe(sheet);
-    for (const r of PRODUCT_ROOTS.filter((x) => !Object.values(PRICE_ITEM_CODE_PREFIX).includes(x.prefix as never))) expect(r.counterKey).toBe(counterKeyOf(r.prefix));
+    // 菜品 SKU 表第 3 批 3c：价目表不再管菜，餐饮出品照旧用发过 CP 编码的那一行计数（换一行会从头发、撞上已经发出去的号）
+    expect(PRODUCT_ROOTS.find((r) => r.prefix === 'CP')?.counterKey).toBe('dish');
+    const kept = [...Object.values(PRICE_ITEM_CODE_PREFIX), 'CP'];
+    for (const r of PRODUCT_ROOTS.filter((x) => !kept.includes(x.prefix))) expect(r.counterKey).toBe(counterKeyOf(r.prefix));
   });
 
   it('内置二级：序号在 01–20 里或是 99，同一个一级下面不重号不重名，每个一级都有「其他」那一格；名称放得下', () => {

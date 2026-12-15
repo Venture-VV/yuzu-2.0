@@ -20,7 +20,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Navigate, useSearchParams } from 'react-router';
-import { defaultTier, itemCategoryKey, itemCategoryTabs, PRICE_TIER_LABELS, type PriceTier } from '@shared/catalog';
+import { defaultTier, PRICE_TIER_LABELS, type PriceTier } from '@shared/catalog';
 import {
   DINING_OUTLET_LABELS,
   diningOutletsOf,
@@ -123,10 +123,7 @@ export function OrderDeskPage() {
   const [picking, setPicking] = useState<Picking | null>(null);
   const [sheet, setSheet] = useState<Sheet | null>(null);
   const [voidAuth, setVoidAuth] = useState<Voiding | null>(null);
-  // 柚子原有：按餐段、菜品分类筛（平时收着）；住店客人送到客房；点菜单里看同组汇总
-  const [filterOpen, setFilterOpen] = useState(false);
-  const [period, setPeriod] = useState(ALL);
-  const [dishCat, setDishCat] = useState(ALL);
+  // 住店客人送到客房；点菜单里看同组汇总。菜品 SKU 表第 3 批（3c）：按价目表的「餐段、菜品分类」筛删掉，只按表里的分类分
   /** 选的餐段（RS3）；null 为跟着现在这一餐 */
   const [meal, setMeal] = useState<MenuTier | null>(null);
   const [toRoom, setToRoom] = useState(false);
@@ -168,7 +165,7 @@ export function OrderDeskPage() {
     storeId: session.store.id,
     meal,
   });
-  const { visible, inOutlet, mealTabs, atMeal, browsing, inTab } = tiers;
+  const { visible, mealTabs, atMeal, browsing, inTab } = tiers;
   const groups = useMemo(() => [...new Set(inTab.map((d) => d.group).filter(Boolean))], [inTab]);
   const atGroup = groups.includes(group) ? group : ALL;
   const hits = useMemo(() => {
@@ -178,12 +175,9 @@ export function OrderDeskPage() {
     return visible.filter((d) => allowed.includes(d.outlet) && matchesQuery(word, [d.name])).sort((a, b) => Number(!!unsellable(a)) - Number(!!unsellable(b)) || Number(!head(a)) - Number(!head(b)));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible, searching, word, allowed]);
-  const periods = useMemo(() => [...new Set(inOutlet.map((d) => d.catalogCategory?.group ?? '').filter(Boolean))], [inOutlet]);
-  const catTabs = useMemo(() => itemCategoryTabs(inOutlet.filter((d) => period === ALL || d.catalogCategory?.group === period)), [inOutlet, period]);
-  const passes = (d: MenuDish) => (atGroup === ALL || d.group === atGroup) && (period === ALL || d.catalogCategory?.group === period) && (dishCat === ALL || itemCategoryKey(d) === dishCat);
+  const passes = (d: MenuDish) => atGroup === ALL || d.group === atGroup;
   const shown = searching ? hits : inTab.filter((d) => passes(d) && (browsing || !unsellable(d)));
   const hidden = searching || browsing ? [] : inTab.filter((d) => passes(d) && unsellable(d));
-  const filterText = [period, catTabs.find((c) => c.key === dishCat)?.label ?? ''].filter(Boolean).join(' · ');
   useEffect(() => setHitCur(0), [text]);
 
   const lines = cart.map((l) => ({ ...l, dish: dishOf(l.dishId) }));
@@ -863,8 +857,6 @@ export function OrderDeskPage() {
     setOutlet(outlets[(i + delta + outlets.length) % outlets.length]!.key);
     setGroup(ALL);
     setMeal(null);
-    setPeriod(ALL);
-    setDishCat(ALL);
   };
   const turnGroup = (delta: number) => {
     const all = [ALL, ...groups];
@@ -1110,65 +1102,12 @@ export function OrderDeskPage() {
             <span className="text-[12px] text-ink-3">
               <Kbd>←</Kbd> <Kbd>→</Kbd> 换分类
             </span>
-            {(periods.length > 0 || catTabs.length > 1) && (
-              <button
-                type="button"
-                onClick={() => setFilterOpen((x) => !x)}
-                aria-expanded={filterOpen}
-                className={cn('h-8 rounded-full border px-3 text-[13px] font-semibold', filterText ? 'border-yuzu bg-yuzu-soft text-yuzu-deep' : 'border-line bg-paper-2 text-ink-2')}
-                data-testid="order-filter"
-              >
-                筛选{filterText ? `：${filterText}` : ''}
-              </button>
-            )}
             {searching && (
               <span className="ml-auto text-[12.5px] font-semibold text-yuzu-deep">
                 正在搜「{parts?.[1]?.trim()}」{qty > 1 ? ` × ${qty}` : ''}，不分出品口
               </span>
             )}
           </div>
-          {filterOpen && !sheet && (
-            <div className="grid shrink-0 gap-1.5 border-b border-line bg-paper-2 px-4 py-2" data-testid="order-filter-panel">
-              {periods.length > 0 && (
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="w-[64px] text-[12.5px] text-ink-3">餐段</span>
-                  {[ALL, ...periods].map((x) => (
-                    <button
-                      key={x || '*'}
-                      type="button"
-                      onClick={() => (setPeriod(x), setDishCat(ALL))}
-                      aria-pressed={x === period}
-                      className={cn('h-8 rounded-full border px-3 text-[12.5px] font-semibold', x === period ? 'border-pine bg-pine-tint text-ink' : 'border-line bg-card text-ink-2')}
-                    >
-                      {x || '全部'}
-                    </button>
-                  ))}
-                </div>
-              )}
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="w-[64px] text-[12.5px] text-ink-3">菜品分类</span>
-                <button
-                  type="button"
-                  onClick={() => setDishCat(ALL)}
-                  aria-pressed={dishCat === ALL}
-                  className={cn('h-8 rounded-full border px-3 text-[12.5px] font-semibold', dishCat === ALL ? 'border-pine bg-pine-tint text-ink' : 'border-line bg-card text-ink-2')}
-                >
-                  全部
-                </button>
-                {catTabs.map((c) => (
-                  <button
-                    key={c.key}
-                    type="button"
-                    onClick={() => setDishCat(c.key)}
-                    aria-pressed={c.key === dishCat}
-                    className={cn('h-8 rounded-full border px-3 text-[12.5px] font-semibold', c.key === dishCat ? 'border-pine bg-pine-tint text-ink' : 'border-line bg-card text-ink-2')}
-                  >
-                    {c.label} <span className="num opacity-70">{c.count}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
           {sheet && (
             <OrderSheet
               sheet={sheet}
@@ -1213,12 +1152,9 @@ export function OrderDeskPage() {
                               : needsOptions(d)
                                 ? [d.prices && d.prices.length > 1 ? '规格' : '', ...(d.methodGroups ?? []).map((g) => g.name), d.addons?.length ? '加料' : ''].filter(Boolean).join(' · ') ||
                                   '可选做法'
-                                : d.catalogCategory?.group
-                                  ? // 价目表零点菜品：写餐段与分类（早餐 · 粥品），一眼看出是哪一餐的菜（品牌部菜单覆盖，店主 2026-12-10）
-                                    `${d.catalogCategory.group} · ${d.catalogCategory.name}`
-                                  : searching
-                                    ? DINING_OUTLET_LABELS[d.outlet]
-                                    : d.group);
+                                : searching
+                                  ? DINING_OUTLET_LABELS[d.outlet]
+                                  : d.group);
                     return (
                       <button
                         key={d.id}

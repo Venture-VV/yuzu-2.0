@@ -144,7 +144,13 @@ describe('岗位职权数据（P04）', () => {
     );
     // 979：「项目安排」「看平面图」只给这三个岗位（别的部门有钟房派钟 + 前台操作的本来就能用项目安排，不靠它）
     for (const perm of ['room.arrange', 'room.map']) {
-      expect(rows.filter((r) => r.permission === perm).map((r) => r.positionKey).sort(), perm).toEqual(['gmo', 'kangmei.lead', 'kangmei.staff']);
+      expect(
+        rows
+          .filter((r) => r.permission === perm)
+          .map((r) => r.positionKey)
+          .sort(),
+        perm,
+      ).toEqual(['gmo', 'kangmei.lead', 'kangmei.staff']);
     }
     await expect(ctx.sql`DELETE FROM position_config_log`).rejects.toThrow();
   });

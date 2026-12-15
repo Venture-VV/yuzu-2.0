@@ -22,7 +22,6 @@ export function PriceCategoryChecks() {
       dataLabel: '分类',
       cell: (r) => (
         <span>
-          {r.group && r.sheet === 'dish' ? <span className="text-ink-3">{r.group} · </span> : null}
           <span className="font-semibold">{r.name}</span>
           <span className="ml-2 font-mono text-[12px] text-ink-4">{r.code}</span>
         </span>

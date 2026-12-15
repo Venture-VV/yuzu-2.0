@@ -1,6 +1,7 @@
-// 价目表录入 第一批（docs/PRICE_CATALOG.md，PC1 起；迁移 230）：六张表导入成草稿——价格字段口径（以分存、带单位的写法拆成
+// 价目表录入 第一批（docs/PRICE_CATALOG.md，PC1 起；迁移 230）：各张表导入成草稿——价格字段口径（以分存、带单位的写法拆成
 // 价格 / 时长 / 加钟 / 封顶，双价 / 单价 / 无价格三种形态、空值不存 0、服务费按比例）、逐行校验带工作表 / 行号 / 字段 / 原因、
-// 条数对照、草稿替换、权限、导入模板。用合成的六张表（照《价目表 1119》的版式与合并格），不放门店的原表。
+// 条数对照、草稿替换、权限、导入模板。用合成的表格（照《价目表 1119》的版式与合并格），不放门店的原表。
+// 菜品 SKU 表第 3 批 3c（docs/DISH_SKU_MATRIX.md）起零点菜品不在价目表里：旧文件里那张整张不读、提醒去菜品管理，切换生效不建菜。
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -25,13 +26,13 @@ import {
 } from '../src/shared/price-catalog';
 import { priceQuote, quoteUnit, serviceFeeOf, ticketQuoteEntries } from '../src/shared/price-quote';
 import type { WbSheet } from '../src/server/lib/xlsx';
-import { priceSheet as sheet, priceWorkbook as workbook, type Row } from './price-workbook';
+import { OLD_DISH_SHEET, priceSheet as sheet, priceWorkbook as workbook, type Row } from './price-workbook';
 import { readXlsx } from '../src/server/lib/xlsx-read';
 import { minutesOf, parsePriceCatalog, roomNumbersOf, windowOf, yuanToCents } from '../src/server/modules/price-catalog/parse';
 import { itemCategoryKey, itemCategoryTabs, matchesItemSearch } from '../src/shared/catalog';
 import type { Catalog } from '../src/shared/types';
 import type { DiningMenu } from '../src/shared/dining';
-import { api, setup, type TestContext, setLegacyGroupStations } from './helpers';
+import { api, setup, type TestContext } from './helpers';
 
 let ctx: TestContext;
 /** 用例里按名字取固定的操作编号（服务端要 UUID） */
@@ -43,11 +44,6 @@ afterAll(async () => ctx.close());
 
 const preview = async (xlsxBase64: string, cookie = ctx.owner) => api(ctx.app, cookie, 'POST', '/api/admin/price-catalog/import/preview', { fileName: '汤崎宝安全品类价目表1119.xlsx', xlsxBase64 });
 const find = (p: { entries: PriceCatalogEntry[] }, name: string) => p.entries.find((e) => e.name === name)!;
-/** 菜品理顺第 4 批（LS8）：价目表新建的菜挂小类的默认档口——给「餐厅 · 餐饮」设第一个在用的档口 */
-const setRestaurantStation = async () => {
-  const [st] = await ctx.sql<{ id: number }[]>`SELECT id FROM kitchen_stations WHERE active ORDER BY sort_order, id LIMIT 1`;
-  await setLegacyGroupStations(ctx, { 'restaurant:餐饮': st!.id });
-};
 
 describe('价目表录入 第一批：数据模型与导入', () => {
   it('写法拆字段：元 → 分、时长换算成分钟、时段、房号清单', () => {
@@ -66,8 +62,8 @@ describe('价目表录入 第一批：数据模型与导入', () => {
     expect(roomNumbersOf('70平（H203-205) 4人位')).toEqual(['H203', 'H204', 'H205']);
   });
 
-  it('预览：六张表逐项读成条目，价格字段口径照需求说明（双价 / 单价 / 无价格、服务费比例、空值不存 0）', async () => {
-    const res = await preview(workbook());
+  it('预览：各张表逐项读成条目，价格字段口径照需求说明（双价 / 单价、服务费比例、空值不存 0）；旧文件里的零点菜品那张不读', async () => {
+    const res = await preview(workbook({ 零点菜品价格: OLD_DISH_SHEET }));
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     const p = res.body as PriceImportPreview;
     expect(p.errorCount, JSON.stringify(p.issues)).toBe(0);
@@ -105,13 +101,12 @@ describe('价目表录入 第一批：数据模型与导入', () => {
     expect(dining).toMatchObject({ kind: 'dining_room', unit: '位', extraPriceCents: 58800 });
     expect(dining.roomNumbers).toEqual(['V999', 'V888', 'V777', 'V666', 'V555']);
     expect(dining.variants.map((v) => v.priceCents)).toEqual([68800, 98800, 128800, 688800]);
-    // 零点菜品：餐段 → 分类 → 菜品；2 楼零点没有售价的是「待定价」、不能下单（价格是空值，不是 0）
-    const abalone = p.entries.filter((e) => e.name === '蚝皇扣鲍鱼');
-    expect(abalone.map((e) => [e.section, e.priceMode, e.priceCents, e.orderable])).toEqual([
-      ['2楼零点', 'none', null, false],
-      ['晚餐', 'single', 23800, true],
+    // 零点菜品（旧文件里还带着那张）：菜品 SKU 表第 3 批 3c 起整张不读，一条提醒去菜品管理，不挡别的几张
+    expect(p.entries.some((e) => (e.sheet as string) === 'dish')).toBe(false);
+    expect(p.entries.map((e) => e.name)).not.toContain('皮蛋瘦肉粥');
+    expect(p.issues.filter((i) => i.sheet === '零点菜品价格')).toEqual([
+      expect.objectContaining({ row: null, field: '工作表', level: 'warning', message: expect.stringContaining('整张没有导入：零点菜品不在价目表里管了') }),
     ]);
-    expect(find(p, '皮蛋瘦肉粥')).toMatchObject({ section: '早餐', category: '生滚粥', unit: '份', priceCents: 3800 });
     // 按摩：双价、单价；时长统一分钟；「资深价」一列写的是性别的进「适用性别」；「—」是没有资深价；编号保留
     expect(find(p, '古法中式')).toMatchObject({ section: '康疗', code: '1', priceMode: 'dual', priceCents: 49900, price2Cents: 59900, durationMinutes: 80, venues: ['room'] });
     expect(find(p, '瑜伽泰式').section).toBe('康疗');
@@ -131,7 +126,6 @@ describe('价目表录入 第一批：数据模型与导入', () => {
       ['门店价格', 0],
       ['娱乐价格', 8],
       ['房间价格', 9],
-      ['零点菜品价格', 6],
       ['按摩及助浴价格', 10],
     ]);
     expect(
@@ -140,7 +134,6 @@ describe('价目表录入 第一批：数据模型与导入', () => {
         .map((i) => i.message)
         .join('|'),
     ).toContain('12 小时价（2000）比 6 小时价（2399）还低');
-    expect(p.issues.find((i) => i.message.includes('蚝皇扣鲍鱼'))).toMatchObject({ sheet: '零点菜品价格', row: 3, field: '售价', level: 'warning' });
   });
 
   it('逐行校验：报错写明工作表、行号、字段与原因（价格为空、时长格式不支持、名称重复、板块不存在、少了工作表）', async () => {
@@ -201,7 +194,7 @@ describe('价目表录入 第一批：数据模型与导入', () => {
     const set = done.body as PriceCatalogSet;
     expect(set.status).toBe('draft');
     expect(set.entries).toHaveLength(p.entries.length);
-    expect(set.total.actual).toBe(33);
+    expect(set.total.actual).toBe(27);
     expect(set.notes).toEqual({ 储值政策: '同步大客部门 建议两店通用' });
     const stored = set.entries.find((e) => e.name === '古法中式')!;
     expect(stored).toMatchObject({ priceMode: 'dual', priceCents: 49900, price2Cents: 59900, durationMinutes: 80, venues: ['room'], audience: '久坐办公' });
@@ -209,11 +202,14 @@ describe('价目表录入 第一批：数据模型与导入', () => {
     // 数据库里空价存的是空值，不是 0
     const [zero] = await ctx.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM price_catalog_entries WHERE set_id = ${set.id} AND (price_cents = 0 OR price2_cents = 0)`;
     expect(zero!.n).toBe(0);
-    const [noneRow] = await ctx.sql<{ none: number }[]>`SELECT count(*)::int AS none FROM price_catalog_entries WHERE set_id = ${set.id} AND price_mode = 'none' AND price_cents IS NULL`;
-    expect(noneRow!.none).toBe(2);
+    // 服务费按比例：价格是空值
+    const [rateRow] = await ctx.sql<
+      { n: number }[]
+    >`SELECT count(*)::int AS n FROM price_catalog_entries WHERE set_id = ${set.id} AND price_mode = 'rate' AND price_cents IS NULL AND price2_cents IS NULL`;
+    expect(rateRow!.n).toBe(1);
     const overview = (await api(ctx.app, ctx.owner, 'GET', '/api/admin/price-catalog')).body as PriceCatalogOverview;
     expect(overview.active).toBeNull();
-    expect(overview.draft).toMatchObject({ id: set.id, status: 'draft', total: { expected: 193, actual: 33 } });
+    expect(overview.draft).toMatchObject({ id: set.id, status: 'draft', total: { expected: 87, actual: 27 } });
     // 再导一份：替换原来的草稿（一家门店只有一份草稿）
     const again = await api(ctx.app, ctx.owner, 'POST', '/api/admin/price-catalog/import', {
       fileName: '第二版.xlsx',
@@ -235,18 +231,17 @@ describe('价目表录入 第一批：数据模型与导入', () => {
     expect((await api(ctx.app, ctx.clerk, 'GET', '/api/admin/price-catalog')).status).toBe(403);
   });
 
-  it('导入模板：与《价目表 1119》同结构的六张表', async () => {
+  it('导入模板：与《价目表 1119》同结构（零点菜品那张 3c 起不在里面）', async () => {
     const res = await ctx.app.inject({ method: 'GET', url: '/api/admin/price-catalog/template', headers: { cookie: ctx.owner } });
     expect(res.statusCode).toBe(200);
     expect(decodeURIComponent(String(res.headers['content-disposition']))).toContain('价目表导入模板.xlsx');
     const book = readXlsx(res.rawPayload);
-    expect(book.sheets.map((s) => s.name)).toEqual(['门店价格', '娱乐价格', '房间价格', '零点菜品价格', '按摩及助浴价格', '储值政策']);
+    expect(book.sheets.map((s) => s.name)).toEqual(['门店价格', '娱乐价格', '房间价格', '按摩及助浴价格', '储值政策']);
     const line = (i: number, r: number) => [...(book.sheets[i]!.rows.get(r)?.values() ?? [])].map((c) => c.value).filter((v) => v !== '');
-    expect(line(4, 1)).toEqual(['板块分类', '编号', '项目名称', '类型', '时长', '专业价', '资深价', '核心针对人群', '服务操作内容', '项目亮点', '核心定位', '思路']);
-    // 店主 2026-12-13（TZ1）：照《价目表 1119》——娱乐四列、房间价格六列（第四、六列表头空着）、零点菜品每节八列（店主 2026-12-14 TS10 起多第九列「同时出单档口」），模板里没有项目编码一列
+    expect(line(3, 1)).toEqual(['板块分类', '编号', '项目名称', '类型', '时长', '专业价', '资深价', '核心针对人群', '服务操作内容', '项目亮点', '核心定位', '思路']);
+    // 店主 2026-12-13（TZ1）：照《价目表 1119》——娱乐四列、房间价格六列（第四、六列表头空着），模板里没有项目编码一列
     expect(line(1, 2)).toEqual(['类型', '数量', '价格', '备注']);
     expect(line(2, 1)).toEqual(['房型', '总数', '收费参考', '备注']);
-    expect(line(3, 2)).toEqual(['序号', '菜品分类', '菜品名称', '售价', '单位', '成本', '成本率', '标签', '同时出单档口']);
     // 空模板原样导回去：没有条目、每张表都在（没有「少了工作表」）
     const p = (await preview(res.rawPayload.toString('base64'))).body as PriceImportPreview;
     expect(p.issues.filter((i) => i.field === '工作表')).toEqual([]);
@@ -258,7 +253,7 @@ describe('价目表录入 第一批：数据模型与导入', () => {
     const yuan = (c: number) => `¥${c / 100}`;
     expect(priceText(find(p, '古法中式'), yuan)).toBe('专业 ¥499 / 资深 ¥599');
     expect(priceText(find(p, '十二经络疏通调理'), yuan)).toBe('¥700');
-    expect(priceText(p.entries.find((e) => e.name === '沙姜炒鸡')!, yuan)).toBe('待定价');
+    expect(priceText({ ...find(p, '畅玩卷'), priceMode: 'none', priceCents: null }, yuan)).toBe('待定价');
     expect(priceText(find(p, '服务费'), yuan)).toBe('10%');
     expect(entryFacts(find(p, 'spa房'), yuan)).toEqual(['含 2 小时', '超时 ¥199/1 小时', '封顶 ¥999', '35 间', 'S301–S339（35 个）']);
     expect(entryFacts(find(p, '台球'), yuan)).toEqual(['含 2 小时', '加钟 ¥19.9/1 小时', '4 台']);
@@ -268,7 +263,7 @@ describe('价目表录入 第一批：数据模型与导入', () => {
     expect(windowText(1410, 120)).toBe('23:30–次日2:00');
     expect(p.entries.filter((e) => matchesPriceSearch(e, 's303')).map((e) => e.name)).toEqual(['spa房']);
     expect(p.entries.filter((e) => matchesPriceSearch(e, '74')).map((e) => e.name)).toEqual(['手部美甲精修']);
-    expect(p.entries.filter((e) => matchesPriceSearch(e, '生滚')).map((e) => e.name)).toEqual(['生滚牛肉粥', '皮蛋瘦肉粥']);
+    expect(p.entries.filter((e) => matchesPriceSearch(e, '面部')).map((e) => e.name)).toEqual(['伊索抗衰面部护理', '海蓝之谜清洁面部护理']);
     // 对比：改价、新增、少了；同名不同餐段的算两项
     const active = p.entries;
     const draft = p.entries
@@ -305,7 +300,7 @@ describe('价目表录入 第三批：编辑与校验', () => {
     api(ctx.app, cookie, 'POST', `/api/admin/price-catalog/entries/${e.id}`, { ...e, opKey: randomUUID(), ...patch });
   const changes = async (setId: number, q = '') => (await api(ctx.app, ctx.owner, 'GET', `/api/admin/price-catalog/sets/${setId}/changes${q}`)).body as PriceChange[];
 
-  it('校验（页面与服务端同一份）：价格形态与价格一致、金额大于 0、待定价不填 0、待定价的菜不能下单、板块 / 餐段认得', async () => {
+  it('校验（页面与服务端同一份）：价格形态与价格一致、金额大于 0、待定价不填 0、板块认得', async () => {
     const p = (await preview(workbook())).body as PriceImportPreview;
     const massage = find(p, '古法中式');
     expect(priceEntryProblems(massage)).toEqual([]);
@@ -314,9 +309,8 @@ describe('价目表录入 第三批：编辑与校验', () => {
     expect(priceEntryProblems({ ...massage, priceMode: 'none' })).toContain('待定价不填价格（空着，不写 0）');
     expect(priceEntryProblems({ ...massage, section: '足疗' })[0]).toMatch(/^板块不存在/);
     expect(priceEntryProblems({ ...massage, priceMode: 'rate', priceCents: null, price2Cents: null, rateBp: 1000 })).toContain('只有服务费按比例填');
-    const dish = p.entries.find((e) => e.name === '沙姜炒鸡')!;
-    expect(priceEntryProblems({ ...dish, orderable: true })).toContain('待定价的菜不能下单：先填售价，再设为可下单');
-    expect(priceEntryProblems({ ...dish, section: '宵夜' })[0]).toMatch(/^餐段不认识/);
+    // 待定价：价格空着就行（3c 以前「待定价的菜不能下单」「餐段认得」两条随零点菜品一起不在价目表里）
+    expect(priceEntryProblems({ ...find(p, '畅玩卷'), priceMode: 'none', priceCents: null })).toEqual([]);
     expect(priceEntryProblems({ ...find(p, '台球'), extraPriceCents: null })).toContain('填了每次多少分钟，也要填加钟 / 超时价');
     expect(countMismatches([{ sheet: 'massage', name: '按摩及助浴价格', expected: 67, actual: 66, parts: [{ name: '康疗', expected: 4, actual: 3 }] }])).toEqual([
       '按摩及助浴价格：系统 66 / 表格 67',
@@ -349,20 +343,18 @@ describe('价目表录入 第三批：编辑与校验', () => {
     expect((await changes(draft.id))[0]).toMatchObject({ priceChanged: false });
     expect(await changes(draft.id, '?priceOnly=1')).toHaveLength(1);
 
-    // 校验在服务端也挡：空价存 0、待定价的菜下单
+    // 校验在服务端也挡：空价存 0
     const zero = await put((await changes(draft.id))[0]!.after, { priceCents: 0 });
     expect(zero.status).toBe(422);
     expect(zero.body.error.code).toBe('PRICE_INVALID');
-    const dish = draft.entries.find((e) => e.name === '沙姜炒鸡')!;
-    expect((await put(dish, { orderable: true })).body.error.message).toContain('待定价的菜不能下单');
-    // 补价后启用：待定价 → 单价、可下单
-    const priced = await put(dish, { priceMode: 'single', priceCents: 6800, orderable: true, reason: '补价' });
-    expect(priced.body).toMatchObject({ priceMode: 'single', priceCents: 6800, orderable: true });
+    // 待定价 → 补价：留痕写「待定价 → 新价」
+    const pass = draft.entries.find((e) => e.name === '畅玩卷')!;
+    const unpriced = await put(pass, { priceMode: 'none', priceCents: null, reason: '待定价' });
+    expect(unpriced.body).toMatchObject({ priceMode: 'none', priceCents: null });
+    const priced = await put(unpriced.body as PriceCatalogEntry, { priceMode: 'single', priceCents: 6800, reason: '补价' });
+    expect(priced.body).toMatchObject({ priceMode: 'single', priceCents: 6800 });
     const [c2] = await changes(draft.id);
-    expect(priceChangeLines(c2!.before, c2!.after, yuan)).toEqual([
-      { label: '价格', from: '待定价', to: '¥68' },
-      { label: '能否下单', from: '不可下单', to: '可下单' },
-    ]);
+    expect(priceChangeLines(c2!.before, c2!.after, yuan)).toEqual([{ label: '价格', from: '待定价', to: '¥68' }]);
 
     // 单条新增：同一个板块里同名的（不分大小写、不管空格）拒绝；新的排在这张表最后
     const base = {
@@ -522,7 +514,7 @@ describe('价目表录入 审查修正（PR #160）', () => {
     expect(draftRow!.drafts).toBe(1);
   });
 
-  it('文件与写法：合并区域过大整份拒绝；加钟价多出来的位数、时长超范围、菜品表头写错、房号过多都报错', async () => {
+  it('文件与写法：合并区域过大整份拒绝；加钟价多出来的位数、时长超范围、表头写错、房号过多都报错', async () => {
     const huge = sheet('储值政策', [['储值政策']], ['A1:Z5000']);
     const res = await preview(workbook({ 储值政策: huge }));
     expect(res.status).toBe(422);
@@ -539,12 +531,13 @@ describe('价目表录入 审查修正（PR #160）', () => {
       expect((await issuesOf({ 按摩及助浴价格: massage(dur) })).find((i) => i.level === 'error')).toMatchObject({ row: 2, field: '时长' });
     }
 
-    const dishes = (head: Row) => sheet('零点菜品价格', [['早餐自助零点菜品'], head, [1, '生滚粥', '生滚牛肉粥', 38, '份']], ['A1:E1']);
-    const misspelled = (await issuesOf({ 零点菜品价格: dishes(['序号', '菜品分类', '菜品名', '售价', '单位']) })).filter((i) => i.level === 'error');
-    expect(misspelled[0]).toMatchObject({ sheet: '零点菜品价格', row: 2, field: '表头' });
-    expect(misspelled[0]!.message).toContain('菜品名称');
-    const noPrice = (await issuesOf({ 零点菜品价格: dishes(['序号', '菜品分类', '菜品名称', '单位']) })).filter((i) => i.level === 'error');
-    expect(noPrice[0]!.message).toContain('售价');
+    // 表头写错、少了价格列（3c 以前用的是零点菜品那张，改用娱乐价格）
+    const ents = (head: Row) => sheet('娱乐价格', [['汤崎（宝安池里）'], head, ['台球', 4, '39/2h', '加钟/19.9']]);
+    const misspelled = (await issuesOf({ 娱乐价格: ents(['类别', '数量', '价格', '备注']) })).filter((i) => i.level === 'error');
+    expect(misspelled[0]).toMatchObject({ sheet: '娱乐价格', field: '表头' });
+    expect(misspelled[0]!.message).toContain('类型');
+    const noPrice = (await issuesOf({ 娱乐价格: ents(['类型', '数量', '备注']) })).filter((i) => i.level === 'error');
+    expect(noPrice[0]!.message).toContain('价格');
 
     const rooms = sheet('房间价格', [
       ['房型', '总数', '收费参考', null, '备注'],
@@ -563,12 +556,13 @@ describe('价目表录入 审查修正（PR #160）', () => {
   });
 
   it('第二轮审查：导入查重与编辑同一个键、时段的分钟要合法、表格行数上限、改分档价主价格跟着变', async () => {
-    const dishes = sheet(
-      '零点菜品价格',
-      [['早餐自助零点菜品'], ['序号', '菜品分类', '菜品名称', '售价', '单位'], [1, '生滚粥', '牛肉粥', 38, '份'], [2, null, '牛 肉粥', 48, '份']],
-      ['A1:E1', 'B3:B4'],
-    );
-    expect((await issuesOf({ 零点菜品价格: dishes })).find((i) => i.level === 'error')).toMatchObject({ row: 4, field: '菜品名称' });
+    // 导入查重与编辑同一个键：不管空格（3c 以前用的是零点菜品那张，改用按摩）
+    const twins = sheet('按摩及助浴价格', [
+      ['板块分类', '编号', '项目名称', '类型', '时长', '专业价', '资深价', '核心针对人群', '服务操作内容', '项目亮点'],
+      ['康疗', 1, '古法中式', '房间', '80min', 499, 599],
+      [null, 2, '古法 中式', '房间', '80min', 599, 699],
+    ]);
+    expect((await issuesOf({ 按摩及助浴价格: twins })).find((i) => i.level === 'error')).toMatchObject({ row: 3, field: '项目名称' });
 
     expect(windowOf('7:99--10:00')).toBeNull();
     expect(windowOf('24:00--2:00')).toBeNull();
@@ -755,8 +749,8 @@ describe('价目表录入 审查修正（PR #160）', () => {
       expect(errs[0], `${price} ${rule}`).toMatchObject({ sheet: '房间价格', row: 2, field: '收费参考' });
     }
     const p = (await preview(workbook())).body as PriceImportPreview;
-    const changed = p.entries.map((e) => (e.name === '生滚牛肉粥' ? { ...e, unit: '位' } : e));
-    expect(diffPriceCatalogs(changed, p.entries).map((d) => [d.change, d.draft?.name])).toEqual([['changed', '生滚牛肉粥']]);
+    const changed = p.entries.map((e) => (e.name === '餐饮包房' ? { ...e, unit: '桌' } : e));
+    expect(diffPriceCatalogs(changed, p.entries).map((d) => [d.change, d.draft?.name])).toEqual([['changed', '餐饮包房']]);
   });
 
   it('第八轮审查：房间写了封顶 / 超时却金额不对，报错（不当成没有封顶、没有超时价）', async () => {
@@ -794,7 +788,7 @@ describe('价目表录入 审查修正（PR #160）', () => {
     expect(diffPriceCatalogs(meal, p.entries)).toHaveLength(1);
   });
 
-  it('第十轮审查：房间金额写成负数报错（不丢掉负号当正价）；菜品表少了「单位」列报错', async () => {
+  it('第十轮审查：房间金额写成负数报错（不丢掉负号当正价）', async () => {
     const rooms = (type: string, price: string, rule: string | null) =>
       sheet('房间价格', [
         ['房型', '总数', '收费参考', null, '备注'],
@@ -808,8 +802,6 @@ describe('价目表录入 审查修正（PR #160）', () => {
       expect(errs[0], price).toMatchObject({ row: 2, field: '收费参考' });
       expect(errs[0]!.message).toContain('负数');
     }
-    const dishes = sheet('零点菜品价格', [['早餐自助零点菜品'], ['序号', '菜品分类', '菜品名称', '售价', '计价单位'], [1, '生滚粥', '生滚牛肉粥', 38, '份']], ['A1:E1']);
-    expect((await issuesOf({ 零点菜品价格: dishes })).find((i) => i.level === 'error')!.message).toContain('单位');
   });
 
   it('第十一轮审查：轰趴房有一行分档认不出来，报错（不只留下认得的档）', async () => {
@@ -860,12 +852,11 @@ describe('价目表录入 审查修正（PR #160）', () => {
     ]);
     expect((await issuesOf({ 房间价格: dining })).some((i) => i.level === 'error' && i.message.includes('超过 20 档'))).toBe(true);
     // 整份认出的项过多：整份拒绝
-    const rows: Row[] = [['2楼餐厅零点菜品'], ['序号', '菜品分类', '菜品名称', '售价', '单位']];
-    for (let i = 1; i <= 1990; i += 1) rows.push([i, '中餐零点', `菜品${i}`, 38, '份']);
-    const big = sheet('零点菜品价格', rows, ['A1:E1']);
+    const ents: Row[] = [['汤崎（宝安池里）'], ['类型', '数量', '价格', '备注']];
+    for (let i = 1; i <= 1990; i += 1) ents.push([`娱乐${i}`, 1, '39/2h', '加钟/19.9']);
     const massage: Row[] = [['板块分类', '编号', '项目名称', '类型', '时长', '专业价', '资深价', '核心针对人群', '服务操作内容', '项目亮点']];
     for (let i = 1; i <= 1100; i += 1) massage.push(['康疗', i, `项目${i}`, '房间', '80min', 499, 599]);
-    const res = await preview(workbook({ 零点菜品价格: big, 按摩及助浴价格: sheet('按摩及助浴价格', massage) }));
+    const res = await preview(workbook({ 娱乐价格: sheet('娱乐价格', ents), 按摩及助浴价格: sheet('按摩及助浴价格', massage) }));
     expect(res.status).toBe(422);
     expect(res.body.error).toMatchObject({ code: 'IMPORT_FILE_INVALID' });
     expect(res.body.error.message).toContain('超过 3000 项');
@@ -873,11 +864,11 @@ describe('价目表录入 审查修正（PR #160）', () => {
 
   it('第十二轮审查：同名的停用项不会盖掉在用项，在用项改价照样对比得出', async () => {
     const p = (await preview(workbook())).body as PriceImportPreview;
-    const congee = find(p, '生滚牛肉粥');
-    const retiredTwin = { ...congee, active: false, priceCents: 9900, sortOrder: congee.sortOrder + 100 };
+    const pool = find(p, '台球');
+    const retiredTwin = { ...pool, active: false, priceCents: 9900, sortOrder: pool.sortOrder + 100 };
     const activeSide = [...p.entries, retiredTwin];
-    const draftSide = [...p.entries.map((e) => (e === congee ? { ...e, priceCents: 5800 } : e)), retiredTwin];
-    expect(diffPriceCatalogs(draftSide, activeSide).map((d) => [d.change, d.draft?.name, d.draft?.priceCents])).toEqual([['changed', '生滚牛肉粥', 5800]]);
+    const draftSide = [...p.entries.map((e) => (e === pool ? { ...e, priceCents: 5800 } : e)), retiredTwin];
+    expect(diffPriceCatalogs(draftSide, activeSide).map((d) => [d.change, d.draft?.name, d.draft?.priceCents])).toEqual([['changed', '台球', 5800]]);
   });
 });
 
@@ -930,7 +921,7 @@ describe('价目表录入 第四批：前台试算', () => {
     ]);
     expect(q).toMatchObject({ subtotalCents: 159600, feeRateBp: 1000, feeCents: 15960, totalCents: 175560 });
 
-    // 超时到封顶为止；娱乐加钟；资深价；轰趴房选档；待定价的菜算不了
+    // 超时到封顶为止；娱乐加钟；资深价；轰趴房选档；待定价的算不了
     expect(quoteUnit({ entry: get('spa房'), minutes: 600 })).toMatchObject({ unitCents: 99900 });
     expect(quoteUnit({ entry: get('台球'), minutes: 150 })).toMatchObject({ unitCents: 5890 });
     expect(quoteUnit({ entry: get('古法中式'), tier: 'senior' })).toMatchObject({ unitCents: 59900 });
@@ -938,12 +929,12 @@ describe('价目表录入 第四批：前台试算', () => {
     expect(quoteUnit({ entry: party, variant: party.variants.findIndex((v) => v.label.includes('150平') && v.label.includes('包天')) })).toMatchObject({ unitCents: 600000 });
     const q2 = priceQuote(
       [
-        { entry: get('沙姜炒鸡'), quantity: 1 },
+        { entry: { ...get('畅玩卷'), priceMode: 'none', priceCents: null }, quantity: 1 },
         { entry: get('台球'), quantity: 2 },
       ],
       fee,
     );
-    expect(q2.problems).toEqual(['「沙姜炒鸡」不可下单']);
+    expect(q2.problems).toEqual(['「畅玩卷」待定价，不能计价']);
     expect(q2).toMatchObject({ subtotalCents: 7800, feeCents: 780, totalCents: 8580 });
     // 服务费四舍五入到分
     expect(serviceFeeOf(5890, 1000)).toBe(589);
@@ -953,7 +944,7 @@ describe('价目表录入 第四批：前台试算', () => {
     expect(priceEntryProblems({ ...get('spa房'), extraMinutes: null })).toContain('填了加钟 / 超时价，也要填每次多少分钟');
     expect(priceEntryProblems({ ...get('spa房'), durationMinutes: null })).toContain('填了加钟 / 超时价，也要填基础价含多少分钟');
     expect(priceEntryProblems({ ...get('台球'), durationMinutes: null })).toContain('填了加钟 / 超时价，也要填基础价含多少分钟');
-    // 取消了「可以下单」的非菜品项目同样算不了
+    // 取消了「可以下单」的项目算不了
     const off = priceQuote([{ entry: { ...get('台球'), orderable: false }, quantity: 1 }], fee);
     expect(off).toMatchObject({ problems: ['「台球」不可下单'], subtotalCents: 0, feeCents: 0, totalCents: 0 });
     // 停用了服务费的：不加
@@ -1246,10 +1237,7 @@ describe('价目表录入 第四批：对接收银项目', () => {
     expect(errs.some((i) => i.row === 3 && i.field === '房型')).toBe(true);
   });
 
-  it('第三十轮审查：菜品、按摩缺了名称却还写着价格等内容，报错（不当空行跳过）', async () => {
-    const dish = sheet('零点菜品价格', [['早餐自助零点菜品'], ['序号', '菜品分类', '菜品名称', '售价', '单位'], [1, '生滚粥', '生滚牛肉粥', 38, '份'], [2, '生滚粥', null, 58, '份']], ['A1:E1']);
-    const d = ((await preview(workbook({ 零点菜品价格: dish }))).body as PriceImportPreview).issues.filter((i) => i.level === 'error');
-    expect(d.some((i) => i.row === 4 && i.field === '菜品名称')).toBe(true);
+  it('第三十轮审查：按摩缺了名称却还写着价格等内容，报错（不当空行跳过）', async () => {
     const massage = sheet('按摩及助浴价格', [
       ['板块分类', '编号', '项目名称', '类型', '时长', '专业价', '资深价', '核心针对人群', '服务操作内容', '项目亮点'],
       ['康疗', 1, '古法中式', '房间', '80min', 499, 599],
@@ -1276,23 +1264,20 @@ describe('价目表重做 第一批：分类与落库到收银项目', () => {
     expect(cat('spa房')).toMatchObject({ name: 'spa房', group: '房间价格' });
     expect(cat('古法中式')).toMatchObject({ code: 'massage.01', name: '康疗' });
     expect(cat('精致修脚')).toMatchObject({ code: 'massage.06', name: '大堂按摩' });
-    // 菜品「餐段 → 分类」两级：早餐、午餐都有的分类名编码不同
-    expect(cat('生滚牛肉粥')).toMatchObject({ name: '生滚粥', group: '早餐' });
-    expect(cat('玻璃脆皮妙龄乳鸽').code).not.toBe(cat('蚝皇扣鲍鱼').code);
     expect(categories.map((c) => c.name).slice(0, 3)).toEqual(['服务费', '畅玩卷', '娱乐设施']);
     expect(categories.filter((c) => c.code.startsWith('massage.')).map((c) => c.name)).toEqual(['康疗', '中医', '面护', '大堂按摩', '助浴', '护理']);
     // 稳定：同一个分类再算一次是同一个编码
     expect(priceCategoryOf(p.entries.find((e) => e.name === 'spa房')!).code).toBe(cat('spa房').code);
   });
 
-  it('切换生效后每一项都有收银项目（服务费、房型、门票与餐票除外，待定价的不建）；前台按价目表的分类切换；停用跟着走；补价后建出来', async () => {
+  it('切换生效后每一项都有收银项目（服务费、房型、门票与餐票除外）；旧文件里的零点菜品不建菜；前台按价目表的分类切换；停用跟着走', async () => {
     // 从一家还没有收银项目的门店开始（前面的用例建过同名的）
     await ctx.sql`DELETE FROM price_catalog_links`;
     await ctx.sql`UPDATE service_items SET active = false, catalog_managed = false, catalog_key = NULL`;
     await ctx.sql`INSERT INTO kitchen_stations (name) SELECT '演练热菜' WHERE NOT EXISTS (SELECT 1 FROM kitchen_stations WHERE active)`;
-    // 菜品理顺第 4 批（LS8）起价目表新建的菜挂小类的默认档口（没设的成草稿、先不上架）：给「餐厅 · 餐饮」设一个
-    await setRestaurantStation();
-    const file = workbook();
+    const dishesBefore = (await ctx.sql`SELECT 1 FROM service_items WHERE station_id IS NOT NULL AND NOT technician_required`).length;
+    // 旧文件里还带着零点菜品那张（菜品 SKU 表第 3 批 3c 起整张不读）：切换生效不建菜
+    const file = workbook({ 零点菜品价格: OLD_DISH_SHEET });
     const p = (await preview(file)).body as PriceImportPreview & { digest: string };
     const draft = (
       await api(ctx.app, ctx.owner, 'POST', '/api/admin/price-catalog/import', { fileName: '落库.xlsx', xlsxBase64: file, previewDigest: p.digest, title: '落库演练', opKey: randomUUID() })
@@ -1305,17 +1290,17 @@ describe('价目表重做 第一批：分类与落库到收银项目', () => {
       SELECT id, name, category, active, catalog_category_code AS code, catalog_category_name AS cat_name, technician_required, duration_minutes, station_id
       FROM service_items WHERE catalog_managed ORDER BY catalog_sort, id`;
     const byName = (n: string) => managed.find((m) => m.name === n);
-    // 娱乐 8 + 菜品 4（2 楼零点两道待定价不建）+ 按摩 10；服务费、房间不建；
+    // 娱乐 8 + 按摩 10；服务费、房间不建；菜品 SKU 表第 3 批 3c 起零点菜品不建（菜在菜品管理建）；
     // 门票、夜间票 8.1.34 起不建（门票费按「门票」票种结账），餐票 1206-03 起也不建（价目表不再管这三类，导入就跳过）
-    expect(managed.filter((m) => m.active)).toHaveLength(8 + 4 + 10);
+    expect(managed.filter((m) => m.active)).toHaveLength(8 + 10);
     expect(byName('服务费')).toBeUndefined();
     expect(byName('12H 不含餐')).toBeUndefined();
     expect(byName('早餐')).toBeUndefined();
     expect(byName('spa房')).toBeUndefined();
-    expect(byName('沙姜炒鸡')).toBeUndefined();
+    expect(byName('生滚牛肉粥')).toBeUndefined();
+    expect((await ctx.sql`SELECT 1 FROM service_items WHERE station_id IS NOT NULL AND NOT technician_required`).length).toBe(dishesBefore);
     expect(byName('畅玩卷')).toMatchObject({ code: 'ent.pass', catName: '畅玩卷', category: '娱乐' });
     expect(byName('古法中式')).toMatchObject({ code: 'massage.01', catName: '康疗', category: '康疗', technicianRequired: true, durationMinutes: 80 });
-    expect(byName('生滚牛肉粥')!.stationId).not.toBeNull();
     const tiers = async (id: number) =>
       Object.fromEntries((await ctx.sql<{ tier: string; price: number }[]>`SELECT tier, price FROM service_item_prices WHERE item_id = ${id} ORDER BY tier`).map((r) => [r.tier, Number(r.price)]));
     expect(await tiers(byName('古法中式')!.id)).toEqual({ premium: 59900, professional: 49900 });
@@ -1349,18 +1334,9 @@ describe('价目表重做 第一批：分类与落库到收银项目', () => {
     });
     expect(catalog.items.find((i) => i.name === '泰式私汤药浴(女宾)')).toMatchObject({ gender: 'female', catalogCategory: { code: 'massage.08', name: '助浴' } });
 
-    // 第三批：点单页的菜单带「餐段 → 菜品分类」；2 楼零点两道待定价的不在菜单里（不能下单）
+    // 点单页的菜单里没有价目表建的菜（3c 以前带「餐段 → 菜品分类」，现在菜只在菜品管理里管）
     const menu = (await api(ctx.app, ctx.owner, 'GET', '/api/dining/menu')).body as DiningMenu;
-    const fromCatalog = menu.dishes.filter((d) => d.catalogCategory);
-    expect(fromCatalog.map((d) => `${d.catalogCategory!.group}/${d.catalogCategory!.name}/${d.name}`).sort()).toEqual(
-      ['早餐/生滚粥/生滚牛肉粥', '早餐/生滚粥/皮蛋瘦肉粥', '午餐/中式零点/玻璃脆皮妙龄乳鸽', '晚餐/中式零点/蚝皇扣鲍鱼'].sort(),
-    );
-    expect(fromCatalog.every((d) => d.outlet === 'restaurant')).toBe(true);
-    // 午餐、晚餐都有「中式零点」：编码不同，分开切换
-    const lunch = fromCatalog.find((d) => d.name === '玻璃脆皮妙龄乳鸽')!;
-    const dinner = fromCatalog.find((d) => d.name === '蚝皇扣鲍鱼')!;
-    expect(itemCategoryKey(lunch)).not.toBe(itemCategoryKey(dinner));
-    expect(itemCategoryTabs(fromCatalog).map((t) => t.label)).toEqual(['生滚粥', '午餐 · 中式零点', '晚餐 · 中式零点']);
+    expect(menu.dishes.map((d) => d.name)).not.toContain('生滚牛肉粥');
 
     // 前台挂一张畅玩卷：按价目表的价
     await api(ctx.app, ctx.owner, 'POST', '/api/frontdesk/tags/batch', { prefix: 'K', from: 1, to: 2, width: 3, zone: 'male' });
@@ -1376,14 +1352,7 @@ describe('价目表重做 第一批：分类与落库到收银项目', () => {
     expect((await api(ctx.app, ctx.owner, 'POST', `/api/admin/price-catalog/entries/${pool.id}/active`, { version: pool.version! + 1, active: true, opKey: randomUUID() })).status).toBe(200);
     expect((await ctx.sql<{ active: boolean }[]>`SELECT active FROM service_items WHERE id = ${byName('台球')!.id}`)[0]!.active).toBe(true);
 
-    // 补价：待定价的菜补上售价并改成可以下单，建出收银项目
-    const abalone = set.entries.find((e) => e.name === '沙姜炒鸡')!;
-    expect(
-      (await api(ctx.app, ctx.owner, 'POST', `/api/admin/price-catalog/entries/${abalone.id}`, { ...abalone, priceMode: 'single', priceCents: 6800, orderable: true, opKey: randomUUID() })).status,
-    ).toBe(200);
-    expect((await ctx.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM service_items WHERE catalog_managed AND active AND name = '沙姜炒鸡'`)[0]!.n).toBe(1);
-
-    // 第四批：分类核对——能卖的与点单页上的逐个分类对得上；服务费、房间不落库；待定价的不算能卖
+    // 第四批：分类核对——能卖的与点单页上的逐个分类对得上；服务费、房间不落库；零点菜品 3c 起不在里面
     const checks = (await api(ctx.app, ctx.owner, 'GET', '/api/admin/price-catalog/category-checks')).body as PriceCategoryCheck[];
     const check = (name: string, group?: string) => checks.find((c) => c.name === name && (!group || c.group === group))!;
     // 门票、餐票不在价目表里管（1206-03），分类核对里没有这两类；服务费、房间不算点单页上的项目
@@ -1391,14 +1360,14 @@ describe('价目表重做 第一批：分类与落库到收银项目', () => {
     expect(check('餐票')).toBeUndefined();
     expect(check('服务费')).toMatchObject({ entries: 1, sellable: 0, items: null });
     expect(check('spa房')).toMatchObject({ items: null });
-    expect(check('中式零点', '2楼零点')).toMatchObject({ entries: 2, sellable: 1, items: 1 });
+    expect(check('中式零点')).toBeUndefined();
     expect(checks.filter((c) => c.items !== null && c.items !== c.sellable)).toEqual([]);
     expect((await api(ctx.app, ctx.clerk, 'GET', '/api/admin/price-catalog/category-checks')).status).toBe(403);
-    // 导出：六张表各一张工作表，一行一项（第一行表头）
+    // 导出：各张表一张工作表，一行一项（第一行表头）；零点菜品那张 3c 起没有
     const exported = await ctx.app.inject({ method: 'GET', url: `/api/admin/price-catalog/sets/${draft.id}/export`, headers: { cookie: ctx.owner } });
     expect(exported.statusCode).toBe(200);
     const book = readXlsx(exported.rawPayload);
-    expect(book.sheets.map((sh) => sh.name)).toEqual(['门店价格', '娱乐价格', '房间价格', '零点菜品价格', '按摩及助浴价格']);
+    expect(book.sheets.map((sh) => sh.name)).toEqual(['门店价格', '娱乐价格', '房间价格', '按摩及助浴价格']);
     expect(book.sheets.find((sh) => sh.name === '按摩及助浴价格')!.rows.size).toBe(1 + 10);
 
     // 已开的单照旧显示原名称、原价
@@ -1406,7 +1375,7 @@ describe('价目表重做 第一批：分类与落库到收银项目', () => {
     expect(line).toMatchObject({ name: '畅玩卷', unitPrice: 9900 });
   });
 
-  it('PC28：门店原有的同名收银项目对上以后补齐设置（需要技师、时长、专业 / 优选两档、出品档口），房态中心登记与点单页看得到；别的门店定了本店价的档留着；没有档口时分类核对写明原因', async () => {
+  it('PC28：门店原有的同名收银项目对上以后补齐设置（需要技师、时长、专业 / 优选两档），房态中心登记看得到；别的门店定了本店价的档留着；原有的菜（3c 起）不动', async () => {
     const activateNew = async (title: string) => {
       const file = workbook();
       const p = (await preview(file)).body as PriceImportPreview & { digest: string };
@@ -1417,10 +1386,9 @@ describe('价目表重做 第一批：分类与落库到收银项目', () => {
     };
     const tiers = async (id: number) =>
       Object.fromEntries((await ctx.sql<{ tier: string; price: number }[]>`SELECT tier, price FROM service_item_prices WHERE item_id = ${id} ORDER BY tier`).map((r) => [r.tier, Number(r.price)]));
-    // 正式服的样子：门店原来就有同名的收银项目（以前录的），没标需要技师、只有标准价、菜品没挂档口；先也没有在用的出品档口
+    // 正式服的样子：门店原来就有同名的收银项目（以前录的），没标需要技师、只有标准价；菜品没挂档口
     await ctx.sql`DELETE FROM price_catalog_links`;
     await ctx.sql`UPDATE service_items SET active = false, catalog_managed = false, catalog_key = NULL`;
-    const stations = (await ctx.sql<{ id: number }[]>`UPDATE kitchen_stations SET active = false WHERE active RETURNING id`).map((r) => Number(r.id));
     const legacy = async (body: Record<string, unknown>) => {
       const r = await api(ctx.app, ctx.owner, 'POST', '/api/items', body);
       expect(r.status, JSON.stringify(r.body)).toBe(200);
@@ -1468,12 +1436,10 @@ describe('价目表重做 第一批：分类与落库到收银项目', () => {
       { tier: 'professional', unitPrice: 80000 },
     ]);
 
-    // 没有档口：粥对上了原有的项目但上不了点单页，别的菜建不了——分类核对逐项写明
+    // 菜品 SKU 表第 3 批 3c：价目表不管菜，原有的同名菜不对接、不补设置
     let checks = (await api(ctx.app, ctx.owner, 'GET', '/api/admin/price-catalog/category-checks')).body as PriceCategoryCheck[];
-    const congee = checks.find((c) => c.name === '生滚粥')!;
-    expect(congee).toMatchObject({ sellable: 2, items: 0 });
-    expect(congee.hidden.map((h) => h.name).sort()).toEqual(['生滚牛肉粥', '皮蛋瘦肉粥']);
-    expect(congee.hidden.every((h) => /档口/.test(h.reason))).toBe(true);
+    expect(checks.find((c) => c.name === '生滚粥')).toBeUndefined();
+    expect((await ctx.sql`SELECT 1 FROM price_catalog_links WHERE item_id = ${porridge}`).length).toBe(0);
     // 按摩的原有项目已经补好：标了需要技师、时长照价目表、专业 / 优选两档（原来的标准档去掉），没有新建一个
     const [g] = await ctx.sql<{ technicianRequired: boolean; durationMinutes: number | null; catalogManaged: boolean; code: string }[]>`
       SELECT technician_required, duration_minutes, catalog_managed, catalog_category_code AS code FROM service_items WHERE id = ${gufa}`;
@@ -1490,51 +1456,19 @@ describe('价目表重做 第一批：分类与落库到收银项目', () => {
     expect(g2.prices.map((p) => p.tier)).toEqual(['professional', 'premium']);
     expect(catalog.items.filter((i) => i.technicianRequired && !ROOM_SERVICE_EXCLUDED_CATEGORIES.includes(i.catalogCategory?.code ?? '')).map((i) => i.id)).toContain(gufa);
 
-    // 建了档口以后再切换生效一次：粥挂上档口、归到餐厅，别的菜也建出来；分类核对都对得上
-    await ctx.sql`UPDATE kitchen_stations SET active = true WHERE id IN ${ctx.sql(stations.length ? stations : [0])}`;
-    if (!stations.length) await ctx.sql`INSERT INTO kitchen_stations (name) VALUES ('演练热菜')`;
-    // 菜品理顺第 4 批（LS8）：价目表新建的菜挂小类的默认档口
-    await setRestaurantStation();
-    await activateNew('原有同名·有档口');
-    // 只挂上档口；点单分区没写的照旧按类别归到默认分区（「餐饮」→ 餐厅），不改
-    const [pr] = await ctx.sql<{ stationId: number | null; diningOutlet: string | null; catalogManaged: boolean }[]>`
-      SELECT station_id, dining_outlet, catalog_managed FROM service_items WHERE id = ${porridge}`;
-    expect(pr).toMatchObject({ diningOutlet: null, catalogManaged: false });
-    expect(pr!.stationId).not.toBeNull();
-    const menu = (await api(ctx.app, ctx.owner, 'GET', '/api/dining/menu')).body as DiningMenu;
-    expect(menu.dishes.find((d) => d.id === porridge)).toMatchObject({ outlet: 'restaurant', catalogCategory: { name: '生滚粥' } });
+    // 再切换生效一次：补过的不再补；原有的菜照旧没挂档口、没对接；分类核对都对得上
+    await activateNew('原有同名·再切换一次');
+    const [pr] = await ctx.sql<{ stationId: number | null; catalogManaged: boolean }[]>`SELECT station_id, catalog_managed FROM service_items WHERE id = ${porridge}`;
+    expect(pr).toEqual({ stationId: null, catalogManaged: false });
     checks = (await api(ctx.app, ctx.owner, 'GET', '/api/admin/price-catalog/category-checks')).body as PriceCategoryCheck[];
     expect(checks.filter((c) => c.items !== null && c.items !== c.sellable)).toEqual([]);
     expect(checks.every((c) => c.hidden.length === 0)).toBe(true);
-    // 价目表里这碗粥成了不可下单：原有的收银项目不跟着停用、还在点单页上——分类核对查得出来、写明。
-    // 菜品理顺第 3b 批起生效中价目表里对接了菜的零点菜品不能在价目表里改（接口拒绝），这种样子只会由导入切换生效来；这里直接改库摆出来
-    const overview = (await api(ctx.app, ctx.owner, 'GET', '/api/admin/price-catalog')).body as { active: { id: number } };
-    const current = (await api(ctx.app, ctx.owner, 'GET', `/api/admin/price-catalog/sets/${overview.active.id}`)).body as PriceCatalogSet;
-    const beef = current.entries.find((e) => e.name === '生滚牛肉粥')!;
-    const refused = await api(ctx.app, ctx.owner, 'POST', `/api/admin/price-catalog/entries/${beef.id}`, { ...beef, orderable: false, opKey: randomUUID() });
-    expect(refused.body.error?.code).toBe('PRICE_DISH_IN_DISHES');
-    await ctx.sql`UPDATE price_catalog_entries SET orderable = false, version = version + 1 WHERE id = ${beef.id!}`;
-    checks = (await api(ctx.app, ctx.owner, 'GET', '/api/admin/price-catalog/category-checks')).body as PriceCategoryCheck[];
-    const congee2 = checks.find((c) => c.name === '生滚粥')!;
-    expect(congee2).toMatchObject({ sellable: 1, items: 2 });
-    expect(congee2.hidden).toEqual([{ name: '生滚牛肉粥', reason: expect.stringMatching(/不能卖.*还在点单页上/) }]);
-    // 再把这一项在价目表里停用：原有的收银项目照样还在点单页上，分类核对照样查得出（停用的项不在「在用」里，按对接的收银项目数）
-    // （同上：停用也只会由导入来，价目表里点「停用」被拒，直接改库摆出来）
-    const set3 = (await api(ctx.app, ctx.owner, 'GET', `/api/admin/price-catalog/sets/${overview.active.id}`)).body as PriceCatalogSet;
-    const beef3 = set3.entries.find((e) => e.name === '生滚牛肉粥')!;
-    const off = await api(ctx.app, ctx.owner, 'POST', `/api/admin/price-catalog/entries/${beef3.id}/active`, { version: beef3.version, active: false, opKey: randomUUID() });
-    expect(off.body.error?.code).toBe('PRICE_DISH_IN_DISHES');
-    await ctx.sql`UPDATE price_catalog_entries SET active = false, version = version + 1 WHERE id = ${beef3.id!}`;
-    checks = (await api(ctx.app, ctx.owner, 'GET', '/api/admin/price-catalog/category-checks')).body as PriceCategoryCheck[];
-    const congee3 = checks.find((c) => c.name === '生滚粥')!;
-    expect(congee3).toMatchObject({ entries: 1, sellable: 1, items: 2 });
-    expect(congee3.hidden).toEqual([{ name: '生滚牛肉粥', reason: expect.stringMatching(/停用.*还在点单页上/) }]);
     // 补齐设置记了审计，写明哪几个、改了什么；名称、类别不动
     const audit = await ctx.sql<{ detail: { label: string; items: { itemId: number; changes: string[] }[] } }[]>`
       SELECT detail FROM audit_logs WHERE action = 'price_catalog' AND detail->>'action' = 'fit_items' ORDER BY id`;
     const changesOf = (id: number) => audit.flatMap((a) => a.detail.items.filter((i) => i.itemId === id).map((i) => i.changes));
     expect(changesOf(gufa)).toEqual([['标为需要技师', '时长 — → 80 分钟']]); // 补过一次，第二次切换不再改
-    expect(changesOf(porridge)).toEqual([['挂上出品档口']]);
+    expect(changesOf(porridge)).toEqual([]);
     expect(audit.at(-1)!.detail.label).toMatch(/原有的收银项目补齐了设置/);
     catalog = (await api(ctx.app, ctx.clerk, 'GET', '/api/catalog')).body as Catalog;
     expect(catalog.items.find((i) => i.id === porridge)).toMatchObject({ name: '生滚牛肉粥', category: '餐饮' });

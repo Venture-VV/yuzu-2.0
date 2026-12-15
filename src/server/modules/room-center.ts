@@ -1122,7 +1122,7 @@ export function registerRoomCenterRoutes(app: FastifyInstance, deps: Deps) {
   // 派对房开单沿用「客房入住、退房」（与平面图、派对房看板上的开单一样）
   const post = guard('technician.dispatch', 'frontdesk.operate');
   const dispatch = guard('technician.dispatch');
-  // 「项目安排」（店主 2026-12-15，docs/CRM_ROOM_FLOW.md 第 53 节）：有钟房派钟的照旧；没有的（康美部）靠「项目安排」（room.arrange）
+  // 「项目安排」（店主 2026-12-15，docs/CRM_ROOM_FLOW.md 第 54 节）：有钟房派钟的照旧；没有的（康美部）靠「项目安排」（room.arrange）
   const arranger = guardAny('technician.dispatch', 'room.arrange');
   const housekeep = guard('room.housekeep');
   const board = (req: { actor: Actor }) => roomCenterBoard(deps, req.actor);

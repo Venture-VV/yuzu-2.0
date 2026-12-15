@@ -5,7 +5,6 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
-  DISH_SECTIONS,
   MASSAGE_SECTIONS,
   PRICE_CHANGE_LABELS,
   PRICE_GENDER_LABELS,
@@ -104,7 +103,7 @@ function blankEntry(sheet: PriceSheet): PriceCatalogEntry {
   return {
     sheet,
     kind,
-    section: sheet === 'massage' ? MASSAGE_SECTIONS[0] : sheet === 'dish' ? DISH_SECTIONS[0] : '',
+    section: sheet === 'massage' ? MASSAGE_SECTIONS[0] : '',
     category: '',
     code: '',
     name: '',
@@ -200,7 +199,6 @@ export function PriceEntryDialog({
   setId,
   entry,
   defaultSheet,
-  noDish = false,
   onClose,
   onSaved,
   onUncertain,
@@ -209,8 +207,6 @@ export function PriceEntryDialog({
   setId: number;
   entry: PriceCatalogEntry | null;
   defaultSheet: PriceSheet;
-  /** 生效中的价目表（总店）：零点菜品在菜品管理新增（菜品理顺第 3b 批，LS5），这里不能选 */
-  noDish?: boolean;
   onClose: () => void;
   onSaved: (e: PriceCatalogEntry) => void;
   /** 结果不确定（断网、超时、服务器出错）：这一笔已记在本机，页面上方查回、重提或作废 */
@@ -259,7 +255,7 @@ export function PriceEntryDialog({
     setBase(b);
     setForm({ ...formOf(b), name: form.name, reason: form.reason });
   };
-  const sections: readonly string[] = form.sheet === 'massage' ? MASSAGE_SECTIONS : form.sheet === 'dish' ? DISH_SECTIONS : [];
+  const sections: readonly string[] = form.sheet === 'massage' ? MASSAGE_SECTIONS : [];
   const extraLabel = form.sheet === 'entertainment' ? '加钟价' : '超时价';
   return (
     <Dialog
@@ -267,7 +263,7 @@ export function PriceEntryDialog({
       onClose={onClose}
       width="max-w-2xl"
       title={creating ? '新增一项' : `修改「${entry.name}」`}
-      description={creating ? '新增的项目排在这张表最后；名称在同一个板块 / 餐段、同一个分类里不能重复；别处已有同名的，会先请你确认。' : '改价留痕：记下经办人、时间与旧价 → 新价。'}
+      description={creating ? '新增的项目排在这张表最后；名称在同一个板块、同一个分类里不能重复；别处已有同名的，会先请你确认。' : '改价留痕：记下经办人、时间与旧价 → 新价。'}
       footer={
         <>
           <Button variant="ghost" onClick={onClose}>
@@ -282,9 +278,9 @@ export function PriceEntryDialog({
       <div className="grid gap-4 sm:grid-cols-2" data-testid="price-entry-form">
         {creating && (
           <>
-            <Field label="工作表" htmlFor="pe-sheet" hint={noDish ? '零点菜品在「餐饮 → 菜品管理」点「新增菜品」，选记进哪一节，价目表里同时多一项' : undefined}>
+            <Field label="工作表" htmlFor="pe-sheet" hint="零点菜品不在这里加：在「餐饮 → 菜品管理」新增或上传《菜品SKU》表">
               <Select id="pe-sheet" value={form.sheet} onChange={(e) => changeSheet(e.target.value as PriceSheet)} data-testid="price-entry-sheet">
-                {PRICE_ADDABLE_SHEETS.filter((s) => !noDish || s !== 'dish').map((s) => (
+                {PRICE_ADDABLE_SHEETS.map((s) => (
                   <option key={s} value={s}>
                     {PRICE_SHEET_NAMES[s]}
                   </option>
@@ -313,7 +309,7 @@ export function PriceEntryDialog({
           <Input id="pe-code" value={form.code} maxLength={12} onChange={(e) => set('code', e.target.value)} />
         </Field>
         {sections.length > 0 ? (
-          <Field label={form.sheet === 'massage' ? '板块' : '餐段'} htmlFor="pe-section">
+          <Field label="板块" htmlFor="pe-section">
             <Select id="pe-section" value={form.section} onChange={(e) => set('section', e.target.value)} data-testid="price-entry-section">
               {sections.map((s) => (
                 <option key={s} value={s}>
@@ -325,11 +321,6 @@ export function PriceEntryDialog({
         ) : (
           <Field label="类型" htmlFor="pe-section" hint="表格里「类型」一列，可不填">
             <Input id="pe-section" value={form.section} maxLength={20} onChange={(e) => set('section', e.target.value)} />
-          </Field>
-        )}
-        {form.sheet === 'dish' && (
-          <Field label="菜品分类" htmlFor="pe-category">
-            <Input id="pe-category" value={form.category} maxLength={20} onChange={(e) => set('category', e.target.value)} />
           </Field>
         )}
 
@@ -357,7 +348,7 @@ export function PriceEntryDialog({
                 主价格按下面分档的最低价：{next.priceCents === null ? '—' : formatYuan(next.priceCents)}（改分档价，主价格跟着变）
               </p>
             ) : form.priceMode === 'none' ? (
-              <p className="text-[12.5px] text-ink-3">没有价格：页面写「待定价」，不存 0 元。{form.sheet === 'dish' ? '待定价的菜不能下单。' : ''}</p>
+              <p className="text-[12.5px] text-ink-3">没有价格：页面写「待定价」，不存 0 元。</p>
             ) : (
               <div className="grid gap-3 sm:grid-cols-3">
                 <MoneyInput
