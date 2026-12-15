@@ -6,7 +6,7 @@
 //      左边排位、右边一栏、底部整页唯一的输入框与一排键都在；页头没有「旧版」按钮、-old 跳回原地址；侧栏「新版」一栏不再列；
 //      敲一样都对不上的有提示；F9（等候）提示暂未开放；F2 提示在这一页没有用；Esc 回项目面板；
 //   ② 完整流程（会派钟、下钟，只在门店电脑跑）：自己建的技师类型「E2E前端线·男汤」「E2E前端线·女汤」、技师、价目表里「需要技师」的几样项目 →
-//      面板按分类列、点分类只看那一类 → 点项目进男汤 → 敲手牌 → 不刷工牌直接回车 = 轮钟派给轮到的 → 回项目面板，点「刚刚」选中他按 F5 下钟；
+//      面板只列「助浴」分类（店主 2026-12-15，足疗不列、只有一类不出分类页签） → 点项目进男汤 → 敲手牌 → 不刷工牌直接回车 = 轮钟派给轮到的 → 回项目面板，点「刚刚」选中他按 F5 下钟；
 //      输工号 = 点钟，「排位 · 下钟」进二级点他回车下钟；没选项目先敲手牌提示先选项目；「换项目」回面板手牌留着、点别的项目接着下；
 //      两档价的在面板上点哪档就是哪档；Esc 一层层退（手牌 → 项目面板 → 取消这一单）；点钟派给别队 / 别类型的技师问一句；
 //      女宾手牌在男汤：右下问一句，Esc 不下单；再来一次回车确认能接着下单；只限女宾的项目点了直接到女汤、换不到男汤；
@@ -16,8 +16,8 @@
 //      键盘式读卡器（快、慢）：项目面板上滴手牌提示先点选项目；选了项目还没刷手牌滴工牌提示先刷手牌；第二步滴手牌 = 敲牌号，框里不留卡号；
 //      同一单再滴「本次已刷」；第三步滴别的手牌「这是手牌，不是工牌」、滴没绑的卡「没绑技师工牌」、滴工牌 = 点钟派给他；人手 150 毫秒一个字敲 8 位照旧是敲的字。走完解绑；
 //   ③′ 锁牌外出（只在门店电脑跑）：收预售锁住一位客人的手牌 → 点了项目以后第二步敲牌号就拦下、写锁到几点；解锁以后能开单。没开班的临时开、收尾交掉；
-//   ④ 三台目标设备与平板横屏的五个尺寸（docs/DEVICES.md）下项目面板（有这条用例建的几样项目）与二级都不横向溢出（在门店电脑这一组里另开窗口）；
-//   ⑤ 换到原地址之前补的（店主 2026-12-02，docs/FRONTLINE_MERGE.md 第 3 节「泡池」）：「需要技师」的项目都能下（不只「泡池」分类）、
+//   ④ 三台目标设备与平板横屏的五个尺寸（docs/DEVICES.md）下项目面板（有这条用例建的几样助浴项目）与二级都不横向溢出（在门店电脑这一组里另开窗口）；
+//   ⑤ 换到原地址之前补的（店主 2026-12-02，docs/FRONTLINE_MERGE.md 第 3 节「泡池」）：「需要技师」的项目都能下（店主 2026-12-15 起改成只列助浴）、
 //      男汤 / 女汤两个常驻按钮（没建泡池的队也能换边、点钟照样能派）、F6 绑工牌 / 解绑、点钟派给别队 / 别类型的技师（问一句）、读卡器连接状态那一行。
 // 依赖演示数据（seed-demo、seed-frontdesk-demo：店主 linlan，密码 yuzu2026；仅独立演示库）。
 // CI 的浏览器验收每条通道一个新库、只灌五块演示数据：用到的技师类型、技师、项目都自己建，名字带 E2E前端线；技师功能关着就临时打开，跑完恢复；
@@ -39,15 +39,21 @@ const KIND_F = 'E2E前端线·女汤';
 /** 不是泡池的队（类型名不带男汤、女汤）：点钟派给别类型的技师用 */
 const KIND_X = 'E2E前端线·足疗';
 const OUR_KINDS: string[] = [KIND_M, KIND_F, KIND_X];
-/** 价目表「泡池」分类的项目 */
-const ITEM = { name: 'E2E前端线搓背', category: '泡池', price: 8800, durationMinutes: 40, technicianRequired: true };
-/** 不在「泡池」分类、需要技师的项目（合并前补的：需要技师的都能下） */
+/** 店主 2026-12-15：泡池的项目面板只列这一类 */
+const BATH = '助浴';
+/** 价目表「助浴」分类的项目 */
+const ITEM = { name: 'E2E前端线搓背', category: BATH, price: 8800, durationMinutes: 40, technicianRequired: true };
+/** 另一样助浴项目（换项目、换单用） */
+const ITEM_ALT = { name: 'E2E前端线泡泡浴', category: BATH, price: 6800, durationMinutes: 30, technicianRequired: true };
+/** 两档价的助浴项目（价格不跟技师等级时面板上每档一个按钮） */
+const ITEM_TWO = { name: 'E2E前端线盐浴', category: BATH, prices: { standard: 9800, professional: 12800 }, durationMinutes: 30, technicianRequired: true };
+/** 只限女宾的助浴项目（点了直接到女汤，换不到男汤） */
+const ITEM_LADY = { name: 'E2E前端线牛奶浴', category: BATH, price: 10800, durationMinutes: 30, gender: 'female', technicianRequired: true };
+/** 不是助浴、需要技师的项目：泡池的项目面板不列（店主 2026-12-15；在钟房、康美养生下单） */
 const ITEM_FOOT = { name: 'E2E前端线修脚', category: '足疗', price: 6800, durationMinutes: 30, technicianRequired: true };
-/** 两档价的泡池项目（价格不跟技师等级时面板上每档一个按钮） */
-const ITEM_TWO = { name: 'E2E前端线盐浴', category: '泡池', prices: { standard: 9800, professional: 12800 }, durationMinutes: 30, technicianRequired: true };
-/** 只限女宾的泡池项目（点了直接到女汤，换不到男汤） */
-const ITEM_LADY = { name: 'E2E前端线牛奶浴', category: '泡池', price: 10800, durationMinutes: 30, gender: 'female', technicianRequired: true };
-const ITEMS = [ITEM, ITEM_FOOT, ITEM_TWO, ITEM_LADY] as const;
+/** 项目面板上该有的几样 */
+const BATH_ITEMS = [ITEM, ITEM_ALT, ITEM_TWO, ITEM_LADY] as const;
+const ITEMS = [...BATH_ITEMS, ITEM_FOOT] as const;
 const TECHS = [
   { techNo: 'P71', name: 'E2E前端线搓背甲', gender: 'male', kind: KIND_M },
   { techNo: 'P72', name: 'E2E前端线搓背乙', gender: 'male', kind: KIND_M },
@@ -135,7 +141,8 @@ async function setUp(page: Page, only?: readonly string[]): Promise<string[]> {
   for (const it of ITEMS) {
     const item = all.find((i) => i.name === it.name);
     if (!item) await send(page, 'post', '/api/items', it);
-    else if (!item.active) await send(page, 'put', `/api/items/${item.id}`, { ...it, active: true });
+    // 以前跑过的库里这几样还是「泡池」分类（12-15 之前）：分类不对的也改回来
+    else if (!item.active || item.category !== it.category) await send(page, 'put', `/api/items/${item.id}`, { ...it, active: true });
   }
   return kinds;
 }
@@ -143,11 +150,6 @@ type Items = { items: { id: number; name: string; active: boolean; category: str
 const itemOf = async (page: Page, name: string) => (await getJson<Items>(page, '/api/catalog?all=1')).items.find((i) => i.name === name)!;
 /** 价目表里这一项的编号（项目面板上这一块 pool-item-<编号>，几档价的每档 pool-item-<编号>-<档>） */
 const itemIdOf = async (page: Page, name: string) => (await itemOf(page, name)).id;
-/** 这一项在项目面板上归哪一类（同 poolDeskModel 的 menuGroupOf：价目表的分类名，没有的用项目自己的分类） */
-const groupOf = async (page: Page, name: string) => {
-  const i = await itemOf(page, name);
-  return i.catalogCategory?.name.trim() || i.category.trim() || '其他';
-};
 
 /** 收拾：这几位技师手上的钟下掉；客人挂的项目作废、来访撤销；技师停用、项目停用、类型清单放回 */
 async function tearDown(page: Page, kinds: string[] | null, tags: string[]) {
@@ -364,19 +366,13 @@ test.describe('前端线 · 泡池（新版）', () => {
       const level = (v: 'menu' | 'desk') => expect(desk).toHaveAttribute('data-level', v);
       const tile = async (name: string) => page.getByTestId(`pool-item-${await itemIdOf(page, name)}`);
 
-      // 一级：价目表里「需要技师」的都列（不只「泡池」分类），只限女宾的标出来；按分类分开，点分类只看那一类，「全部」回来
+      // 一级：只列「助浴」分类（店主 2026-12-15），只限女宾的标出来；足疗这些需要技师、不是助浴的不列；只有一类，上面不出分类页签
       await openMenu(page);
-      for (const it of ITEMS) await expect(await tile(it.name)).toBeVisible();
+      for (const it of BATH_ITEMS) await expect(await tile(it.name)).toBeVisible();
       await expect(await tile(ITEM_LADY.name)).toContainText('只限女宾');
-      const footGroup = await groupOf(page, ITEM_FOOT.name);
-      if (footGroup !== (await groupOf(page, ITEM.name))) {
-        await page.getByTestId(`pool-menu-group-${footGroup}`).click();
-        await expect(page.getByTestId(`pool-menu-group-${footGroup}`)).toHaveAttribute('aria-pressed', 'true');
-        await expect(await tile(ITEM_FOOT.name)).toBeVisible();
-        await expect(await tile(ITEM.name)).toHaveCount(0);
-        await page.getByTestId('pool-menu-group-全部').click();
-        await expect(await tile(ITEM.name)).toBeVisible();
-      }
+      await expect(await tile(ITEM_FOOT.name)).toHaveCount(0);
+      await expect(page.getByTestId('pool-menu-groups')).toHaveCount(0);
+      await expect(page.getByTestId('pool-menu')).toContainText(BATH);
 
       // 1 项目：点「E2E前端线搓背」进二级（打开页面是男汤），换到这条用例的那一队
       await pick(page, ITEM.name);
@@ -445,7 +441,7 @@ test.describe('前端线 · 泡池（新版）', () => {
       await expect(hint).toContainText('先回项目面板点选项目（Esc），再刷客人手牌');
       await expect(orderTag).toContainText('选了项目再刷');
 
-      // 「换项目」回项目面板：手牌留着（面板上面写着、刚才那一项标着），点别的项目接着下——不在「泡池」分类、需要技师的项目也能下
+      // 「换项目」回项目面板：手牌留着（面板上面写着、刚才那一项标着），点另一样助浴项目接着下
       await page.getByTestId('pool-back').click();
       await level('menu');
       await pick(page, ITEM.name);
@@ -455,17 +451,17 @@ test.describe('前端线 · 泡池（新版）', () => {
       await level('menu');
       await expect(page.getByTestId('pool-menu-guest')).toContainText(tagA);
       await expect(await tile(ITEM.name)).toHaveAttribute('aria-pressed', 'true');
-      await pick(page, ITEM_FOOT.name);
-      await expect(orderItem).toContainText(ITEM_FOOT.name);
+      await pick(page, ITEM_ALT.name);
+      await expect(orderItem).toContainText(ITEM_ALT.name);
       await expect(orderTag).toContainText(tagA);
       await expect(inputLabel).toHaveText('技师');
       await page.keyboard.press('Enter');
-      await expect(recent).toContainText(`手牌 ${tagA} ${ITEM_FOOT.name} 派给`);
+      await expect(recent).toContainText(`手牌 ${tagA} ${ITEM_ALT.name} 派给`);
       await recent.click();
       await level('desk');
       await confirmArrival(page);
       await page.keyboard.press('F5');
-      await expect(recent).toContainText(`下钟（手牌 ${tagA} ${ITEM_FOOT.name}`);
+      await expect(recent).toContainText(`下钟（手牌 ${tagA} ${ITEM_ALT.name}`);
 
       // 两档价的项目：价格不跟技师等级时面板上每档一个按钮，点哪档就是哪档（不再问）；跟等级的整块一个按钮，派给谁按谁的等级算
       const tierByGrade = (await clockOf(page)).techRules.tierByGrade;
@@ -607,10 +603,10 @@ test.describe('前端线 · 泡池（新版）', () => {
       await asked;
       // 回话还没到：回项目面板，点了别的项目（给下一位客人开的单）
       await page.getByTestId('pool-back').click();
-      await pick(page, ITEM_FOOT.name);
+      await pick(page, ITEM_ALT.name);
       release();
       await expect(page.getByTestId('pool-hint')).toContainText(`手牌 ${tag} 是在换单之前刷的，没用上`);
-      await expect(page.getByTestId('pool-order-item')).toContainText(ITEM_FOOT.name);
+      await expect(page.getByTestId('pool-order-item')).toContainText(ITEM_ALT.name);
       await expect(page.getByTestId('pool-order-tag')).toContainText('刷手牌或输牌号');
       await expect(page.getByTestId('pool-input-label')).toHaveText('手牌');
       // 放开以后重新刷：认上
@@ -912,15 +908,15 @@ test.describe('前端线 · 泡池（新版）· 绑工牌', () => {
 });
 
 test.describe('前端线 · 泡池（新版）· 三台目标设备', () => {
-  test('五个尺寸下项目面板（几样项目、只限女宾、两档价）与二级都不横向溢出，二级输入框看得到', async ({ page, browser }, testInfo) => {
+  test('五个尺寸下项目面板（几样助浴项目、只限女宾、两档价）与二级都不横向溢出，二级输入框看得到', async ({ page, browser }, testInfo) => {
     test.skip(testInfo.project.name !== '门店电脑', '另开窗口量五个尺寸，只在门店电脑这一组跑一次');
     test.setTimeout(120_000);
     await login(page, 'linlan');
     let kinds: string[] | null = null;
     try {
-      // 只建项目（不建技师）：项目面板上有这几块再量
+      // 只建项目（不建技师）：项目面板上有这几块助浴项目再量
       kinds = await setUp(page, []);
-      const ids = await Promise.all(ITEMS.map((it) => itemIdOf(page, it.name)));
+      const ids = await Promise.all(BATH_ITEMS.map((it) => itemIdOf(page, it.name)));
       for (const d of DEVICES) await checkSize(browser, d.viewport, ids);
     } finally {
       await tearDown(page, kinds, []);
