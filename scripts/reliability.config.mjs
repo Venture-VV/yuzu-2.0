@@ -479,4 +479,22 @@ export const RELIABILITY = [
     source:
       '店主 2026-12-15「饭卡码一个都刷不上、提醒陌生人」：饭堂门口终端从 8.2.43 起按本机时钟报扫到的时间（`docs/V8243_CANTEEN_TERMINAL.md` 第 6 节）；v0.7.7 前台电脑时钟不准（`src/client/lib/serverClock.ts`）；docs/VERIFICATION.md 第 6 节台账 2026-12-15',
   },
+  // ───────────── 门店的日子与钟点 ─────────────
+  {
+    id: 'R43',
+    title: '门店的日子与钟点按门店时区、门店系统的钟',
+    line: '主线',
+    paths: ['src/server/**', 'src/shared/**', 'src/client/**'],
+    except: ['src/server/migrations/**'],
+    added: [
+      /\b(?:businessDateOf|calendarDateOf|businessDayStart|zonedTime|zonedParts|minuteOfDay|todayIn|dateIn|clockIn|storeToday|storeParts|storeTimeAt|parseStoreWall)\(/,
+      /\bAT TIME ZONE\b|\bdate_trunc\(|\bextract\((?:hour|dow|isodow|day)\b/i,
+      /\.toISOString\(\)\.slice\(0,\s*(?:7|10|16)\)/,
+      /\bDate\.UTC\(/,
+    ],
+    check:
+      '算「哪一天」「几点」的代码：① 选对口径——营业日（按切换点，`businessDateOf(…, config.timezone, 切换点)`）还是自然日（零点，`todayIn` / `dateIn` / `calendarDateOf`），在注释里写明；② 时区从 `config.timezone`（深处 `storeTimeZone()`、页面 `displayTimeZone()`）来，不写死；③ SQL 里按门店时区截日子写 `AT TIME ZONE ${tz}` 或把门店的日子当参数传进去，`date_trunc`、`extract(hour …)` 对 timestamptz 用的是数据库会话的时区；④ `toISOString().slice(0, 10)` 只用在本来就是 UTC 零点的日期加减上（照 `shiftDate`），不拿来问「这一刻在门店是哪天」；⑤ 用例写一条北京时间 0 点到营业日切换之间（UTC 还是前一天）的时刻，vitest 进程固定在 UTC（`tests/app-only-env.ts`）才看得出差错；⑥ 页面交给门店系统核对的时刻用 `serverNowMs()`（R42）。规矩见 `docs/CONVENTIONS.md` 第 7 节，排查步骤见 skill `yuzu-time`；`npm run check:code` 拦得住的写法（getHours、UTC 当今天、写死 +08:00、SQL current_date）不用在这里再核对。',
+    source:
+      '店主 2026-12-15「把终端时差问题整理成 skill、时区规范落实到代码和配置、加进开发自检清单」（`docs/PENDING_DECISIONS.md` JN10）；饭卡码一个都刷不上（`docs/V8243_CANTEEN_TERMINAL.md` 第 6 节）；docs/VERIFICATION.md 第 6 节台账 2026-12-11、12-14 跨零点三次',
+  },
 ];
