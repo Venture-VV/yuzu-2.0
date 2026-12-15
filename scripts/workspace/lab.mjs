@@ -2,7 +2,7 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { existsSync, readdirSync, lstatSync, rmSync } from 'node:fs';
-import { availableParallelism } from 'node:os';
+import { availableParallelism, totalmem } from 'node:os';
 import { join, delimiter } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { ROOT } from './source.mjs';
@@ -19,9 +19,20 @@ export function labArgs(args) {
   }
   if (!files.length || !files.every((f) => /^tests\/(?:[\w-]+\/)*[\w.-]+\.test\.ts$/.test(f) && existsSync(join(ROOT, f)) && lstatSync(join(ROOT, f)).isFile()) || new Set(files).size !== files.length)
     throw new Error('请逐个指定 tests/ 下实际存在的 .test.ts，文件名不能重复');
-  if (option && !/^--workers=[1-4]$/.test(option)) throw new Error('只接受一个 --workers=1 到 --workers=4');
-  return { files, ...(timezone ? { timezone } : {}), workers: Math.min(files.length, option ? Number(option.at(-1)) : Math.min(4, availableParallelism())) };
+  if (option && !/^--workers=[1-6]$/.test(option)) throw new Error('只接受一个 --workers=1 到 --workers=6');
+  const limit = files.length >= 24 && totalmem() >= 16 * 1024 ** 3 ? 6 : 4;
+  return { files, ...(timezone ? { timezone } : {}), workers: Math.min(files.length, option ? Number(option.at(-1)) : Math.min(limit, availableParallelism())) };
 }
+// 先跑上次耗时最长的文件。每批重新开进程，平均每个进程至多加载 10 份应用。
+export function labBatches(files, workers, timings) {
+  const sorted = [...files].sort((a, b) => (timings[b] ?? 0) - (timings[a] ?? 0));
+  const limit = workers === 1 ? files.length : 10 * workers;
+  const size = Math.ceil(files.length / Math.ceil(files.length / limit));
+  const batches = [];
+  for (let i = 0; i < sorted.length; i += size) batches.push(sorted.slice(i, i + size));
+  return batches;
+}
+
 export function localPort(text) {
   const port = Number(/^127\.0\.0\.1:(\d+)$/.exec(text.trim())?.[1]);
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('未获得唯一的本机回环端口');
@@ -71,6 +82,19 @@ export async function lab(args) {
         'postgres:16-alpine',
         '-c',
         'max_locks_per_transaction=512',
+        // 仅限本次随机创建、全内存且测试后销毁的容器。永不用于已有库或备份恢复验收。
+        '-c',
+        'fsync=off',
+        '-c',
+        'synchronous_commit=off',
+        '-c',
+        'full_page_writes=off',
+        '-c',
+        'wal_level=minimal',
+        '-c',
+        'max_wal_senders=0',
+        '-c',
+        'jit=off',
       ],
       { POSTGRES_PASSWORD: key },
     );
@@ -95,7 +119,7 @@ export async function lab(args) {
     Object.assign(env, { APP_ENV: 'test', TEST_DATABASE_URL: 'postgres://postgres:' + key + '@127.0.0.1:' + port + '/' + name, TEST_WORKERS: String(workers), TEST_DB_TEMPLATE: '1' });
     console.log('一次性 PostgreSQL 16 · ' + workers + ' 个独立工作库 · ' + files.length + ' 个指定文件' + (timezone ? ' · ' + timezone : ''));
     const exit = await new Promise((resolve, reject) => {
-      const child = spawn(process.execPath, ['node_modules/vitest/vitest.mjs', 'run', ...files], { cwd: ROOT, env, stdio: 'inherit', signal: ctrl.signal });
+      const child = spawn(process.execPath, ['scripts/workspace/run-lab.mjs', ...files], { cwd: ROOT, env, stdio: 'inherit', signal: ctrl.signal });
       child.once('error', reject);
       child.once('close', resolve);
     });

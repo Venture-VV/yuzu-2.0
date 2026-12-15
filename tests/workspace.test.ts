@@ -9,7 +9,7 @@ import { compareHandoff, officialOrigin } from '../scripts/workspace/source.mjs'
 // @ts-expect-error CLI 只需 Node 内置模块
 import { originOf, probe } from '../scripts/workspace/probe.mjs';
 // @ts-expect-error CLI 只需 Node 内置模块
-import { labArgs, localEndpoint, localPort } from '../scripts/workspace/lab.mjs';
+import { labArgs, labBatches, localEndpoint, localPort } from '../scripts/workspace/lab.mjs';
 
 describe('跨机器交接', () => {
   const fact = { schema: 1, repository: 'tiebanyinshi/yuzu-2.0', head: 'a'.repeat(40), base: 'b'.repeat(40), files: ['a.ts'], tree: 'tree', lockSha256: 'lock' };
@@ -126,6 +126,20 @@ describe('一次性库边界', () => {
       ['--watch'],
     ])
       expect(() => labArgs(args)).toThrow();
+  });
+  it('按最近用时分批，新增文件、尾批、指定串行都恰好执行一次', () => {
+    const files = Array.from({ length: 121 }, (_, i) => 'tests/part-' + i + '.test.ts');
+    const times = { [files[100]!]: 2, [files[9]!]: 6 };
+    for (const workers of [1, 2, 4, 6]) {
+      for (const n of [1, 2, 19, 20, 21, 59, 60, 61, 120, 121]) {
+        const selected = Object.freeze(files.slice(0, n));
+        const batches: string[][] = labBatches(selected, workers, times);
+        expect(batches).toHaveLength(workers === 1 ? 1 : Math.ceil(n / (10 * workers)));
+        expect(batches.flat().sort()).toEqual([...selected].sort());
+        if (n > 100) expect(batches.flat().slice(0, 2)).toEqual([files[9], files[100]]);
+        if (workers > 1) expect(batches.every((batch) => batch.length > 0 && batch.length <= 10 * workers)).toBe(true);
+      }
+    }
   });
   it('门店时区仅接受一个有效的时区名，允许独立选择并发数', () => {
     const file = 'tests/inventory.test.ts';
