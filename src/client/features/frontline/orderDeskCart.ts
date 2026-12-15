@@ -5,18 +5,18 @@
 //     对不上的不放回（不会把菜挂到别人头上）；换了账号、过了 4 小时不放回；存不了、读不了只是不记住。
 import { useEffect, useRef } from 'react';
 import type { DiningGuest } from '@shared/dining';
-import type { PriceTier } from '@shared/catalog';
 import type { DishSwapChoice } from '@shared/dishes';
+import { isRoomSpot, type RoomSpot } from './orderDeskRoom';
 
 /** 点给谁：手牌（或按房号找到的客人），或者一张已开台的桌（closed：那一桌已经不能再点了，只为处理它那一笔「结果待确认」进来的） */
-export type Target = { kind: 'guest'; g: DiningGuest } | { kind: 'table'; sessionId: number; name: string; guests: number; label: string; closed?: string };
-/** 菜篮里的一行（字段和柚子原来的点单页一样）：规格、做法、套餐换菜、加料挂在哪一行、时价 / 每斤单价、斤数（0.01 斤） */
+/** room：从康美养生的房间点进来的（店主 2026-12-15，orderDeskRoom.ts）——「桌号」是这间房，水吧、果吧照房态点单交 */
+export type Target = { kind: 'guest'; g: DiningGuest; room?: RoomSpot } | { kind: 'table'; sessionId: number; name: string; guests: number; label: string; closed?: string };
+/** 菜篮里的一行（字段和柚子原来的点单页一样；一道菜一个售价，不再记规格档：3d）：做法、套餐换菜、加料挂在哪一行、时价 / 每斤单价、斤数（0.01 斤） */
 export type CartLine = {
   key: string;
   dishId: number;
   quantity: number;
   note: string;
-  tier?: PriceTier;
   methods?: string[];
   swaps?: DishSwapChoice[];
   addonOf?: string;
@@ -49,14 +49,21 @@ const KEY = 'yuzu.frontline.order.cart';
 /** 记着的菜篮多久不放回 */
 export const CART_KEEP_MS = 4 * 3600_000;
 /** 记着点给谁：手牌按原来怎么找的（手牌号、送到的房号）再找一次，对上同一次来访才算；桌按开台号 */
-type SavedTarget = { kind: 'guest'; visitId: number; tag: string | null; room: string | null; label: string } | { kind: 'table'; sessionId: number; label: string };
+type SavedTarget = { kind: 'guest'; visitId: number; tag: string | null; room: string | null; label: string; spot?: RoomSpot } | { kind: 'table'; sessionId: number; label: string };
 export type SavedCart = { staffId: number; at: number; target: SavedTarget; lines: CartLine[]; orderNote: string; toRoom: boolean };
 export type CartState = { target: Target | null; cart: CartLine[]; orderNote: string; toRoom: boolean };
 
 export function savedTargetOf(t: Target): SavedTarget {
   if (t.kind === 'table') return { kind: 'table', sessionId: t.sessionId, label: `桌 ${t.name}` };
   const g = t.g;
-  return { kind: 'guest', visitId: g.visitId, tag: g.via === 'room' ? null : g.tagCode, room: g.deliverRoom ?? null, label: `手牌 ${g.tagCode}` };
+  return {
+    kind: 'guest',
+    visitId: g.visitId,
+    tag: g.via === 'room' ? null : g.tagCode,
+    room: g.deliverRoom ?? null,
+    label: t.room ? `房 ${t.room.code} · 手牌 ${g.tagCode}` : `手牌 ${g.tagCode}`,
+    ...(t.room ? { spot: t.room } : {}),
+  };
 }
 
 const isLine = (x: unknown): x is CartLine => {
@@ -108,7 +115,8 @@ export function urlMatches(s: SavedCart, params: URLSearchParams): boolean {
   const room = params.get('room');
   if (!table && !tag && !room) return true;
   if (s.target.kind === 'table') return table === s.target.sessionId && !tag && !room;
-  return !table && (tag ?? null) === s.target.tag && (room || null) === s.target.room;
+  // 康美养生「点单」带来的房间（rk）与记着的要是同一处：普通点餐的菜篮不放进房间点单，反过来也一样（店主 2026-12-15）
+  return !table && (tag ?? null) === s.target.tag && (room || null) === s.target.room && (params.get('rk') || null) === (s.target.spot?.key ?? null);
 }
 
 /**
@@ -175,7 +183,7 @@ export function useKeptCart(o: {
       return x ? put({ kind: 'table', ...x }) : drop('那一桌已经结账，或者不在用餐中了');
     }
     c.findGuest(t.tag, t.room).then(
-      (g) => (g.visitId === t.visitId ? put({ kind: 'guest', g }) : drop('这张手牌现在是别的客人了')),
+      (g) => (g.visitId === t.visitId ? put({ kind: 'guest', g, ...(isRoomSpot(t.spot) ? { room: t.spot } : {}) }) : drop('这张手牌现在是别的客人了')),
       () => drop('那位客人已经离店，或者没找到'),
     );
   }, [o.ready]);

@@ -267,6 +267,8 @@ const ACTION_LABELS: Record<string, { label: string; tone: 'neutral' | 'pine' | 
   kitchen_station_outlets_filled: { label: '档口写上属于哪一处', tone: 'neutral' },
   dish_group_stations_materialized: { label: '分组默认档口落到菜上', tone: 'neutral' },
   dish_sheet_rolled_back: { label: '退回菜品表', tone: 'neutral' },
+  dish_one_price: { label: '升级：菜只留一个售价', tone: 'neutral' },
+  dish_one_price_notice_ack: { label: '一个售价的清单：知道了', tone: 'neutral' },
   dishes_active_bulk: { label: '菜品批量上下架', tone: 'neutral' },
   dishes_fields_bulk: { label: '菜品批量改档口、餐段、分区', tone: 'neutral' },
   dish_deleted: { label: '删除菜品', tone: 'clay' },

@@ -10,6 +10,7 @@ import { randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
 import type { DiningAdmin, TableSessionDetail, TablesAdmin, TablesBoard } from '../src/shared/dining';
 import type { BoardTag } from '../src/shared/frontdesk';
+import { ensureDish } from './dish-fixture';
 import { ensureShift } from './shift';
 import { passPortal } from './portal';
 
@@ -73,21 +74,13 @@ async function resetTables(page: Page) {
 
 /** 店主：专用菜品、档口、点单分类、两张桌台；开启餐饮、桌台点单与「结账后先待清台」 */
 async function prepare(page: Page) {
-  for (const d of DISHES) {
-    const items = (await getJson<{ items: { id: number; name: string; active: boolean }[] }>(page, '/api/catalog?all=1')).items;
-    const old = items.find((i) => i.name === d.name);
-    const body = { name: d.name, category: d.category, price: d.price };
-    if (!old) await send(page, 'post', '/api/items', body);
-    else if (!old.active) await send(page, 'put', `/api/items/${old.id}`, { ...body, active: true });
-  }
   let admin = await getJson<DiningAdmin>(page, '/api/admin/dining');
   for (const name of new Set(DISHES.map((d) => d.station))) {
     const old = admin.stations.find((s) => s.name === name);
     if (!old) admin = await send<DiningAdmin>(page, 'post', '/api/admin/dining/stations', { name });
     else if (!old.active) admin = await send<DiningAdmin>(page, 'put', `/api/admin/dining/stations/${old.id}`, { name, sortOrder: old.sortOrder, active: true });
   }
-  const items = DISHES.map((d) => ({ id: admin.items.find((i) => i.name === d.name)!.id, stationId: admin.stations.find((s) => s.name === d.station)!.id, slot: d.slot }));
-  await send(page, 'put', '/api/admin/dining/items', { items });
+  for (const d of DISHES) await ensureDish(page.request, { name: d.name, category: d.category, price: d.price, slot: d.slot, stationId: admin.stations.find((s) => s.name === d.station)!.id });
   await send(page, 'put', '/api/admin/dining/rules', { enabled: true, trackServed: true, warnMinutes: 15, tablesEnabled: true, voidFreeCents: 5000, clearAfterCheckout: true });
   let tables = await getJson<TablesAdmin>(page, '/api/admin/dining/tables');
   for (const [i, name] of [MAIN, SUB].entries()) {

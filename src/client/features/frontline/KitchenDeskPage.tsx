@@ -20,7 +20,7 @@
  *
  * 接口都是旧版在用的，服务端一行没动：GET /api/kitchen（5 秒刷新）、POST /api/kitchen/items/:id/(start|done|serve|undo)、
  * POST /api/kitchen/parts/:id/(start|done|undo)（套餐在别的档口出的一样）、PUT /api/kitchen/limits/:id（沽清）、
- * PUT /api/admin/dining/items（菜去哪个档口，「菜品管理」）、GET /api/audit（出品设置的操作记录，「查看操作审计」）。出品的写没有操作编号，柚子的「结果待确认」接不上：
+ * GET /api/audit（出品设置的操作记录，「查看操作审计」）；菜去哪个档口在「菜品管理」里改（旧接口 PUT /api/admin/dining/items 菜品 SKU 表第 3 批 3e 删了）。出品的写没有操作编号，柚子的「结果待确认」接不上：
  * 照沽清新版，断网、超时时马上重新取一次、写清现在是什么样（每一下都带页面看到的状态，重按不会多走一步）。
  */
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';

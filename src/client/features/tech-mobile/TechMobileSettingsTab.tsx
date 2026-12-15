@@ -23,6 +23,11 @@ const SWITCH_ITEMS: readonly SwitchItem[] = [
   { key: 'allowDispute', label: '允许技师提交提成申诉', hint: '技师对结算提成有异议时提交申诉，由保健部负责人或管理员在后台复核' },
   { key: 'notifyOnBooking', label: '预约推送提醒', hint: '钟房录入预约并指定技师后，自动发送站内通知并推送到技师手机端待确认' },
   { key: 'notifyOnDispatch', label: '收派钟实时提醒', hint: '钟房派钟、上钟、下钟、加钟、退钟、叫号时自动向技师发送收派钟提醒' },
+  {
+    key: 'dispatchAcceptEnabled',
+    label: '开房派单 5 分钟占屏接钟与超时倒牌/标红',
+    hint: '开启后，康美部开房派单将向已关联员工账号的技师手机端弹出 5 分钟占屏接钟提醒（5 分钟未接自动倒牌，接单 10 分钟未在对应包房终端起钟钟房标红并弹窗）。开启前请确认门店员工小程序已升级至 1.19.0 及以上',
+  },
 ];
 
 const PERM_MATRIX = [

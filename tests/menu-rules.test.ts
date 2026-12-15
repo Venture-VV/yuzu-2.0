@@ -225,12 +225,16 @@ describe('平板刷手牌、填了桌号的单', () => {
 });
 
 describe('按餐段卖', () => {
+  // 存下设进去的晚餐起止，断言照这一份比（不在断言时再按「现在」算：跨过整分钟会差 1，#607 CI 碰到过）
+  let dinner = { start: 0, end: 0 };
   beforeAll(async () => {
     // 午餐包住现在，晚餐在 2 小时后，早餐、夜宵也都不包住现在
     const mealPeriods = DEFAULT_MEAL_PERIODS.map((p) => {
       const w = { breakfast: [300, 360], lunch: [-60, 60], dinner: [120, 180], supper: [200, 260] }[p.key] as [number, number];
       return { ...p, start: at(w[0]), end: at(w[1]) };
     });
+    const d = mealPeriods.find((p) => p.key === 'dinner')!;
+    dinner = { start: d.start, end: d.end };
     const r = await rulesPut({ mealPeriods });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
   });
@@ -241,7 +245,7 @@ describe('按餐段卖', () => {
     expect(saved.status, JSON.stringify(saved.body)).toBe(200);
     expect((saved.body.dish as DishRow).salePeriods).toEqual(['dinner']);
     const m = (await menu()).dishes.find((x) => x.id === d.id)!;
-    expect(m).toMatchObject({ salePeriods: ['dinner'], saleWindows: [{ start: at(120), end: at(180) }], offSale: true });
+    expect(m).toMatchObject({ salePeriods: ['dinner'], saleWindows: [dinner], offSale: true });
 
     const v = await enter();
     const r = await wristOrder(v.id, [{ itemId: d.id, quantity: 1 }], 6800);

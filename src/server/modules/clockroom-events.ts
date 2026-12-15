@@ -1,7 +1,7 @@
 // 钟房日志（8.2.2 从 clockroom.ts 拆出来：那个文件快到 1500 行）：按营业日列出钟房的每一件事，每条写成一句话。
 
 import { CALL_TYPE_LABELS, type CallType } from '@shared/technicians';
-import { EVENT_KIND_LABELS, type ClockEvent, type ClockEventKind } from '@shared/clockroom';
+import { EVENT_KIND_LABELS, EXTEND_MODE_LABELS, type ClockEvent, type ClockEventKind, type ExtendMode } from '@shared/clockroom';
 import { ROLL_MARK_LABELS, ROLL_MODE_LABELS, ROLL_RESULT_LABELS, type RollMark, type RollMode, type RollResult } from '@shared/clockroom-roll';
 import type { Db } from '../db';
 import { currentStoreId } from '../lib/store-context';
@@ -41,12 +41,20 @@ function eventText(kind: ClockEventKind, d: Record<string, unknown>): string {
         return `班次结束·还在钟上（${s('shift')}）：下钟后自动下牌，不再接新的钟`;
       }
       return `${rollOf(d)}：${ROLL_MARK_LABELS[d.mark as RollMark] ?? ''}${d.result && d.result !== d.mark ? ` · ${ROLL_RESULT_LABELS[d.result as RollResult] ?? ''}` : ''}`;
+    case 'to_end':
+      if (d.auto === 'mobile_accept_timeout') return s('reason') || '手机端派单满 5 分钟未接单，系统自动倒牌';
+      return s('reason');
     case 'call':
-      return `再叫一次${s('room') ? `，去 ${s('room')}` : ''}${typeof d.position === 'number' ? `（排第 ${d.position} 位）` : ''}`;
+      if (d.auto === 'mobile_start_overdue') return s('reason') || `接单满 10 分钟未在对应终端起钟${s('room') ? `（${s('room')}）` : ''}`;
+      if (d.auto === 'mobile_accepted') return s('reason') || `技师手机端已确认接钟${s('room') ? `（${s('room')}）` : ''}`;
+      return `再叫一次${s('room') ? `，去 ${s('room')}` : ''}${typeof d.position === 'number' ? `（排第 ${d.position} 位）` : ''}${s('reason') ? `：${s('reason')}` : ''}`;
     case 'skip':
       return `轮到时跳过，派给 ${s('to')}${s('reason') ? `：${s('reason')}` : ''}`;
-    case 'extend':
-      return `加钟 × ${d.clocks ?? 1}（${CALL[d.callType as CallType] ?? ''}）`;
+    case 'extend': {
+      const modeText = typeof d.extendMode === 'string' && d.extendMode in EXTEND_MODE_LABELS ? EXTEND_MODE_LABELS[d.extendMode as ExtendMode] : '加钟';
+      const minText = typeof d.minutes === 'number' ? ` · ${d.minutes} 分钟` : '';
+      return `${modeText} × ${d.clocks ?? 1}${minText}（${CALL[d.callType as CallType] ?? ''}）`;
+    }
     case 'change':
       return d.to ? `换工种：${s('item')}，转给 ${s('to')}${s('reason') ? `（${s('reason')}）` : ''}` : `换项目：${s('from')} → ${s('item')}${s('reason') ? `（${s('reason')}）` : ''}`;
     case 'finish':

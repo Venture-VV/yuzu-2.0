@@ -12,6 +12,7 @@ import { runMinuteJobs, type JobLog } from './jobs';
 import { checkDevicesOnce, recoverJobs, resumeWaitingJobs } from './modules/devices';
 import { dispatchKitchenTickets } from './modules/kitchen-print';
 import { dispatchCupLabels } from './modules/cup-label-print';
+import { sweepMobileDispatchTimeouts } from './modules/clockroom-mobile-timeout';
 import { ensureMembershipLive } from './modules/membership';
 import { HEARTBEAT_INTERVAL_MS } from '@shared/devices';
 import { holdAppPresence } from './presence';
@@ -150,6 +151,7 @@ async function main() {
 
   // 硬件连接（v0.7.21）：每 2 秒查一次设备（网口心跳、终端上报超时）；打印任务的恢复在开端口之前做过了。
   // 断网打印队列（v0.7.28）：每轮心跳之后，恢复在线的打印机把等它的单子改回排队补打，等太久的不再打
+  const mobileDispatchDue = every(15_000);
   let deviceCheck: Promise<void> | null = null;
   const deviceTimer = setInterval(() => {
     if (deviceCheck) return;
@@ -159,6 +161,8 @@ async function main() {
       // 水吧下单自动出杯贴（店主 2026-12-12）：还没交出去的杯贴交给这家店选的标签机
       .then(() => dispatchCupLabels({ sql, config }, { log: deviceLog }))
       .then(() => resumeWaitingJobs({ sql, config }, { log: deviceLog }))
+      // 技师手机端派单接钟超时每 15 秒轻量扫检：确保 5 分钟倒牌与 10 分钟未起钟钟房标红/弹窗及时触发
+      .then(() => (mobileDispatchDue() ? sweepMobileDispatchTimeouts({ sql, config }) : undefined))
       .then(() => undefined)
       .catch((error) => app.log.error({ err: error }, '设备心跳失败，2 秒后重试'))
       .finally(() => {

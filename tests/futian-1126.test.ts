@@ -13,7 +13,7 @@ import { frontdeskChecks } from '../src/server/modules/frontdesk/checks';
 import { DEFAULT_ROOM_CENTER_RULES, roomTimeFee, type RoomCenterRules } from '../src/shared/room-center-rules';
 import type { SpaceLedger } from '../src/shared/spaces';
 import type { TechnicianReport } from '../src/shared/technicians';
-import { api, login, PASSWORD, setup, type TestContext } from './helpers';
+import { api, login, mapItems, PASSWORD, setup, type TestContext } from './helpers';
 
 let ctx: TestContext;
 let foot = 0;
@@ -563,7 +563,7 @@ describe('CY-01 同组点单汇总', () => {
     const dishId = dish.body.items.find((i: { name: string }) => i.name === '合成橙汁').id;
     const st = await api(ctx.app, ctx.owner, 'POST', '/api/admin/dining/stations', { name: '合成水吧' });
     const stationId = st.body.stations.find((s: { name: string }) => s.name === '合成水吧').id;
-    expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/items', { items: [{ id: dishId, stationId }] })).status).toBe(200);
+    await mapItems(ctx, [{ id: dishId, stationId }]);
     expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/rules', { enabled: true })).status).toBe(200);
     const [a, b] = await enter(2);
     const order = (visitId: number, quantity: number) =>

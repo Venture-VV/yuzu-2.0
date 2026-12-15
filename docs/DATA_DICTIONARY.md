@@ -7,7 +7,7 @@
 「只追加」的表（账本、流水、审批动作、归档表）有触发器拒绝改删，改错走冲正或作废登记。
 列表里「键」：`PK` 主键；「引用」是外键指向的表。
 
-共 592 张表、7104 列。
+共 592 张表、7113 列。
 
 ## 目录
 
@@ -1016,6 +1016,8 @@ R1.9 按实际时间补录纸质单（店主 2026-10-29 决定要做，见 docs/
 | charge_kind | text |  | 是 |  |  |  |
 | clock_extension | boolean |  |  | false |  | 加钟（8.2.2）：这条技师明细是在上钟中的钟单上后加的钟；报表与提成里单列「加钟」 |
 | tech_star | smallint |  | 是 |  |  | 挂账时技师的星级（1–10，8.2.2）；没设星级为空。提成按星级取规则时用它 |
+| clock_extend_mode | text |  | 是 |  |  | 单双钟加钟选择（single 加单钟 / double 加双钟）；空为普通挂账或未区分 |
+| planned_minutes | integer |  | 是 |  |  | 本明细计划时长（分钟），用于双钟加单钟半时长等；空时按项目默认时长乘以数量 |
 | no_dispatch | boolean |  |  | false |  | 只记账、不派钟（1206-01）：收银台补单挂上的要技师的项目、没选技师的为 true——不进钟房「待派钟」、不能补派；其余为 false |
 
 ### bill_supplements
@@ -7952,6 +7954,13 @@ v0.7.1 S6 技师第二步（ROADMAP 第 10 节）：钟房看板、轮钟排队�
 | booking_id | bigint |  | 是 |  | bookings |  |
 | store_id | bigint |  |  | yuzu_store() | stores |  |
 | room_neutral | boolean |  |  | false |  |  |
+| mobile_dispatch_status | text |  | 是 |  |  | 技师手机端接钟状态：pending 待接单、accepted 已接单、expired 超时自动倒牌；空为未发手机端接钟弹窗 |
+| mobile_accept_deadline | timestamp with time zone |  | 是 |  |  | 技师手机端接钟截止时刻（派单后 5 分钟）；到点未接单自动倒牌 |
+| mobile_accepted_at | timestamp with time zone |  | 是 |  |  | 技师在汤崎 OA 手机端手动确认接钟的时刻 |
+| mobile_accepted_by | bigint |  | 是 |  | staff | 在汤崎 OA 手机端确认接钟的员工编号 |
+| mobile_start_deadline | timestamp with time zone |  | 是 |  |  | 技师手机端接单后需在对应包房终端起钟的截止时刻（接单后 10 分钟） |
+| mobile_start_overdue_at | timestamp with time zone |  | 是 |  |  | 接单满 10 分钟仍未在包房终端起钟、系统自动标红技师并弹出钟房提醒的时刻 |
+| mobile_expired_at | timestamp with time zone |  | 是 |  |  | 派单满 5 分钟未接单、系统自动倒牌的时刻 |
 | tag_check | boolean |  |  | false |  | 要技师到房核对手牌（迁移 775）：核对通过（tag_checked_at）才能开始计时 |
 | tag_checked_at | timestamp with time zone |  | 是 |  |  |  |
 | prep_until | timestamp with time zone |  | 是 |  |  | 准备截止（12.08）：泡池派钟进「准备中」时记下（派钟时刻 + 准备分钟），确认到岗才上钟计时；空 = 不是准备期派的 |

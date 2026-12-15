@@ -14,9 +14,13 @@ import { shiftDate } from '@shared/labels';
 import { can } from '@shared/permissions';
 import { departmentName, isPositionKey, positionOf } from '@shared/positions';
 import type { TechBookingStage, TechBookingType, TechConfirmStatus } from '@shared/tech-bookings';
+import { spaceLabel } from '@shared/spaces';
 import {
+  distributeUnsettledMinutes,
+  MOBILE_DISPATCH_START_MINUTES,
   TECH_MOBILE_COMMISSION_PERIODS,
   TECH_MOBILE_SIDE_LABELS,
+  type MobileDispatchStatus,
   type TechMobileBookingItem,
   type TechMobileCommissionLine,
   type TechMobileCommissionPeriod,
@@ -24,6 +28,7 @@ import {
   type TechMobileDashboard,
   type TechMobileDisputeRow,
   type TechMobileDisputeStatus,
+  type TechMobilePendingDispatch,
   type TechMobileReminderItem,
   type TechMobileSessionItem,
   type TechMobileSide,
@@ -37,7 +42,7 @@ import { currentStoreId } from '../../lib/store-context';
 import { withTx } from '../../lib/tx';
 import { parse } from '../../lib/validate';
 import { checkVersion, lockBooking, stillOpen } from '../bookings';
-import { queueSnapshot } from '../clockroom';
+import { lockQueue, logEvent, queueSnapshot } from '../clockroom';
 import { commissionSettings, settledTechnicianLines, withCommission } from '../commission';
 import { businessDate, runIdempotent, saveKey } from '../frontdesk';
 import { notify, orgScope, storeCond } from '../oa';
@@ -155,7 +160,7 @@ export async function notifyClockEventTx(
   e: { technicianId: number | null; sessionId?: number | null; kind: ClockEventKind; detail?: Record<string, unknown>; staffId: number; at: Date },
 ): Promise<void> {
   if (!e.technicianId || !DISPATCH_NOTIFY_KINDS.has(e.kind)) return;
-  if (e.detail?.backfill) return;
+  if (e.detail?.backfill || e.detail?.mobilePending || e.detail?.auto === 'mobile_start_overdue' || e.detail?.auto === 'mobile_accepted') return;
   const [tech] = await tx<{ id: number; storeId: number; staffId: number | null; techNo: string; name: string }[]>`
     SELECT id, store_id, staff_id, tech_no, name FROM technicians WHERE id = ${e.technicianId} AND active`;
   if (!tech || tech.staffId === null) return;
@@ -489,12 +494,20 @@ export async function listMySessions(db: Db, deps: Deps, tech: LinkedTechnician,
       startedAt: Date | string | null;
       endedAt: Date | string | null;
       voidReason: string | null;
+      mobileDispatchStatus: MobileDispatchStatus | null;
+      mobileAcceptDeadline: Date | string | null;
+      mobileAcceptedAt: Date | string | null;
+      mobileStartDeadline: Date | string | null;
+      mobileStartOverdueAt: Date | string | null;
+      mobileExpiredAt: Date | string | null;
     }[]
   >`
     SELECT s.id, s.session_no, s.status, s.call_type, s.clocks, s.minutes,
            i.name AS item_name, coalesce(sp.bed_no, sp.code) AS room_code, sp.display_name AS room_name,
            h.code AS tag_code, s.business_date::text AS business_date,
-           s.created_at, s.started_at, s.ended_at, s.void_reason
+           s.created_at, s.started_at, s.ended_at, s.void_reason,
+           s.mobile_dispatch_status, s.mobile_accept_deadline, s.mobile_accepted_at,
+           s.mobile_start_deadline, s.mobile_start_overdue_at, s.mobile_expired_at
     FROM technician_sessions s
     JOIN service_items i ON i.id = s.item_id
     JOIN visits v ON v.id = s.visit_id
@@ -511,8 +524,166 @@ export async function listMySessions(db: Db, deps: Deps, tech: LinkedTechnician,
       createdAt: iso(r.createdAt)!,
       startedAt: iso(r.startedAt),
       endedAt: iso(r.endedAt),
+      mobileAcceptDeadline: iso(r.mobileAcceptDeadline),
+      mobileAcceptedAt: iso(r.mobileAcceptedAt),
+      mobileStartDeadline: iso(r.mobileStartDeadline),
+      mobileStartOverdueAt: iso(r.mobileStartOverdueAt),
+      mobileExpiredAt: iso(r.mobileExpiredAt),
     })),
   };
+}
+
+/** 查当前技师待在手机端接钟的开房派单（5 分钟占屏接钟窗口内） */
+export async function listMyPendingDispatches(db: Db, tech: LinkedTechnician, now = new Date()): Promise<{ serverTime: string; dispatches: TechMobilePendingDispatch[] }> {
+  const rows = await db<
+    {
+      sessionId: number;
+      sessionNo: string;
+      itemName: string;
+      callType: CallType;
+      clocks: number;
+      minutes: number;
+      roomCode: string | null;
+      roomName: string | null;
+      tagCode: string;
+      dispatchedAt: Date | string;
+      acceptDeadline: Date | string;
+    }[]
+  >`
+    SELECT s.id AS session_id, s.session_no, i.name AS item_name, s.call_type, s.clocks, s.minutes,
+           coalesce(sp.bed_no, sp.code) AS room_code, sp.display_name AS room_name, h.code AS tag_code,
+           s.created_at AS dispatched_at, s.mobile_accept_deadline AS accept_deadline
+    FROM technician_sessions s
+    JOIN visits v ON v.id = s.visit_id AND v.status = 'open'
+    JOIN hand_tags h ON h.id = v.tag_id
+    JOIN service_items i ON i.id = s.item_id
+    LEFT JOIN spaces sp ON sp.id = s.space_id
+    WHERE s.store_id = ${currentStoreId()}
+      AND s.technician_id = ${tech.id}
+      AND s.status = 'waiting'
+      AND s.mobile_dispatch_status = 'pending'
+      AND s.mobile_accept_deadline IS NOT NULL
+      AND s.mobile_accept_deadline > ${now}
+    ORDER BY s.created_at ASC, s.id ASC`;
+  return {
+    serverTime: now.toISOString(),
+    dispatches: rows.map((r) => ({
+      ...r,
+      sessionId: Number(r.sessionId),
+      dispatchedAt: iso(r.dispatchedAt)!,
+      acceptDeadline: iso(r.acceptDeadline)!,
+    })),
+  };
+}
+
+const AcceptDispatchInput = z.object({
+  clientKey: z.uuid('缺少有效的操作编号，请刷新后重试'),
+});
+
+/** 技师在汤崎 OA 手机端点击「立即接钟」：取消 5 分钟占屏弹窗并开始 10 分钟包房终端起钟倒计时 */
+export async function acceptMyDispatch(
+  deps: Deps,
+  actor: Actor,
+  sessionId: number,
+  raw: unknown,
+  meta: RequestDeviceMeta,
+  ip: string,
+): Promise<{ sessionId: number; sessionNo: string; status: string; acceptedAt: string; startDeadline: string }> {
+  const { tech } = await requireBoundTechnician(deps.sql, actor, meta);
+  const input = parse(AcceptDispatchInput, raw);
+  const requestHash = hashRequest({ techMobileDispatchAccept: true, sessionId, staffId: actor.id });
+  const storeId = currentStoreId();
+
+  await runIdempotent(deps, { key: input.clientKey, opType: 'technician_state', requestHash }, async (tx) => {
+    const at = new Date();
+    await lockQueue(tx);
+    const [s] = await tx<
+      {
+        id: number;
+        sessionNo: string;
+        technicianId: number;
+        status: string;
+        mobileDispatchStatus: MobileDispatchStatus | null;
+        mobileAcceptDeadline: Date | string | null;
+        mobileAcceptedAt: Date | string | null;
+        mobileStartDeadline: Date | string | null;
+        visitOpen: boolean;
+        itemName: string;
+        tagCode: string;
+        spaceCode: string | null;
+        spaceName: string | null;
+      }[]
+    >`
+      SELECT s.id, s.session_no, s.technician_id, s.status,
+             s.mobile_dispatch_status, s.mobile_accept_deadline, s.mobile_accepted_at, s.mobile_start_deadline,
+             (v.status = 'open') AS visit_open, i.name AS item_name, h.code AS tag_code,
+             coalesce(sp.bed_no, sp.code) AS space_code, sp.display_name AS space_name
+      FROM technician_sessions s
+      JOIN visits v ON v.id = s.visit_id
+      JOIN hand_tags h ON h.id = v.tag_id
+      JOIN service_items i ON i.id = s.item_id
+      LEFT JOIN spaces sp ON sp.id = s.space_id
+      WHERE s.id = ${sessionId} AND s.store_id = ${storeId} FOR UPDATE OF s`;
+    if (!s) throw notFound('钟单不存在');
+    if (Number(s.technicianId) !== tech.id) throw forbidden('这张派单不是指定给你的，只有本人可以接钟');
+    if (!s.visitOpen || (s.status !== 'waiting' && s.status !== 'serving')) {
+      throw conflict('SESSION_CLOSED', `钟单 ${s.sessionNo} 已结束或取消，无需接钟`);
+    }
+    if (s.status === 'serving' || s.mobileDispatchStatus === 'accepted') {
+      await saveKey(tx, input.clientKey, 'technician_state', requestHash, sessionId, actor.id);
+      return sessionId;
+    }
+    if (s.mobileDispatchStatus === 'expired' || (s.mobileAcceptDeadline && new Date(s.mobileAcceptDeadline).getTime() <= at.getTime())) {
+      throw conflict('DISPATCH_EXPIRED', '派单已超过 5 分钟未接单，系统已自动倒牌');
+    }
+    const startDeadline = new Date(at.getTime() + MOBILE_DISPATCH_START_MINUTES * 60_000);
+    await tx`
+      UPDATE technician_sessions
+      SET mobile_dispatch_status = 'accepted',
+          mobile_accepted_at = ${at},
+          mobile_accepted_by = ${actor.id},
+          mobile_start_deadline = ${startDeadline}
+      WHERE id = ${sessionId}`;
+    const today = await businessDate(tx, deps, at);
+    const room = s.spaceCode ? spaceLabel(s.spaceCode, s.spaceName ?? '') : '';
+    await logEvent(tx, {
+      technicianId: tech.id,
+      sessionId,
+      kind: 'call',
+      detail: {
+        auto: 'mobile_accepted',
+        ...(room ? { room } : {}),
+        tag: s.tagCode,
+        item: s.itemName,
+        reason: `技师手机端已接钟${room ? `（${room} · 手牌 ${s.tagCode} · ${s.itemName}）` : `（手牌 ${s.tagCode} · ${s.itemName}）`}，请 ${MOBILE_DISPATCH_START_MINUTES} 分钟内到对应终端起钟`,
+      },
+      staffId: actor.id,
+      businessDate: today,
+      at,
+    });
+    await tx`
+      INSERT INTO tech_mobile_events (store_id, technician_id, kind, source_side, target_side, ref_no, summary, actor_id)
+      VALUES (${storeId}, ${tech.id}, 'dispatch', 'mobile', 'clockroom', ${s.sessionNo.slice(0, 40)},
+              ${`${tech.techNo} 号 ${tech.name} 已在手机端确认接钟（${room ? `${room} · ` : ''}${s.itemName}），请 ${MOBILE_DISPATCH_START_MINUTES} 分钟内到包房终端起钟`.slice(0, 300)}, ${actor.id})`;
+    await writeAudit(tx, {
+      staffId: actor.id,
+      action: 'tech_mobile_dispatch_accept',
+      targetType: 'technician_session',
+      targetId: sessionId,
+      detail: { sessionNo: s.sessionNo, technicianId: tech.id, techNo: tech.techNo, room, startDeadline: startDeadline.toISOString() },
+      ip,
+      businessDate: today,
+    });
+    await saveKey(tx, input.clientKey, 'technician_state', requestHash, sessionId, actor.id);
+    return sessionId;
+  });
+
+  const [after] = await deps.sql<{ id: number; sessionNo: string; status: string; mobileAcceptedAt: Date | string | null; mobileStartDeadline: Date | string | null }[]>`
+    SELECT id, session_no, status, mobile_accepted_at, mobile_start_deadline FROM technician_sessions WHERE id = ${sessionId} AND store_id = ${storeId}`;
+  if (!after) throw notFound('钟单不存在');
+  const acceptedAt = iso(after.mobileAcceptedAt) ?? new Date().toISOString();
+  const startDeadline = iso(after.mobileStartDeadline) ?? new Date(Date.parse(acceptedAt) + MOBILE_DISPATCH_START_MINUTES * 60_000).toISOString();
+  return { sessionId: Number(after.id), sessionNo: after.sessionNo, status: after.status, acceptedAt, startDeadline };
 }
 
 export async function listMyReminders(db: Db, tech: LinkedTechnician): Promise<TechMobileReminderItem[]> {
@@ -605,6 +776,7 @@ export async function getMyCommission(db: Db, deps: Deps, actor: Actor, tech: Li
     db<
       {
         lineId: number;
+        sessionId: number | null;
         postedAt: Date | string;
         businessDate: string;
         tagCode: string;
@@ -617,15 +789,21 @@ export async function getMyCommission(db: Db, deps: Deps, actor: Actor, tech: Li
         star: number | null;
         category: string | null;
         duration: number | null;
+        plannedMinutes: number | null;
+        startedAt: Date | string | null;
+        endedAt: Date | string | null;
+        pausedSeconds: number | null;
       }[]
     >`
-      SELECT l.id AS line_id, l.posted_at, v.business_date::text AS business_date, h.code AS tag_code,
+      SELECT l.id AS line_id, l.session_id, l.posted_at, v.business_date::text AS business_date, h.code AS tag_code,
              l.item_id, l.name, l.tier, l.quantity, l.amount, l.call_type, l.tech_star AS star,
-             i.category, i.duration_minutes AS duration
+             i.category, i.duration_minutes AS duration, l.planned_minutes,
+             s.started_at, s.ended_at, s.paused_seconds
       FROM bill_lines l
       JOIN visits v ON v.bill_id = l.bill_id AND v.status = 'open' AND v.store_id = ${currentStoreId()}
       JOIN hand_tags h ON h.id = v.tag_id
       LEFT JOIN service_items i ON i.id = l.item_id
+      LEFT JOIN technician_sessions s ON s.id = l.session_id
       WHERE l.technician_id = ${tech.id} AND l.status = 'active' AND v.business_date BETWEEN ${from} AND ${to}
       ORDER BY l.id DESC`,
     listDisputes(db, actor, { technicianId: tech.id }),
@@ -646,15 +824,31 @@ export async function getMyCommission(db: Db, deps: Deps, actor: Actor, tech: Li
     quantity: l.sign * l.quantity,
     minutes: l.minutes,
     amountCents: l.sign * l.amount,
+    baseCents: l.base,
+    callBonusCents: l.bonus,
     commissionCents: l.base + l.bonus,
     formula: l.formula,
     settled: true,
     callPending: l.call?.status === 'pending',
+    callStatus: l.call?.status ?? null,
   }));
 
   let pendingCents = 0;
-  for (const u of unsettledRows) {
-    const mins = u.duration ? u.duration * u.quantity : null;
+  const nowIso = new Date().toISOString();
+  const unsettledMinutes = distributeUnsettledMinutes(
+    unsettledRows.map((u) => ({
+      sessionId: u.sessionId === null ? null : Number(u.sessionId),
+      quantity: u.quantity,
+      duration: u.duration,
+      plannedMinutes: u.plannedMinutes,
+      startedAt: iso(u.startedAt),
+      endedAt: iso(u.endedAt),
+      pausedSeconds: u.pausedSeconds,
+    })),
+    nowIso,
+  );
+  unsettledRows.forEach((u, idx) => {
+    const mins = unsettledMinutes[idx] ?? null;
     const c = lineCommission(comm.current.rules, {
       itemId: u.itemId === null ? null : Number(u.itemId),
       tier: u.tier,
@@ -666,6 +860,7 @@ export async function getMyCommission(db: Db, deps: Deps, actor: Actor, tech: Li
       minutes: mins,
     });
     const amt = c.base + c.bonus;
+    const isPerMinCall = !!comm.current.rules.perMinute && u.callType === 'call';
     pendingCents += amt;
     lines.push({
       lineId: Number(u.lineId),
@@ -678,12 +873,15 @@ export async function getMyCommission(db: Db, deps: Deps, actor: Actor, tech: Li
       quantity: u.quantity,
       minutes: mins,
       amountCents: u.amount,
+      baseCents: c.base,
+      callBonusCents: c.bonus,
       commissionCents: amt,
-      formula: `${c.formula}（预计）`,
+      formula: `${c.formula}${isPerMinCall ? '（预计 · 结账后需扩钟页确认）' : '（预计）'}`,
       settled: false,
-      callPending: false,
+      callPending: isPerMinCall,
+      callStatus: isPerMinCall ? 'pending' : null,
     });
-  }
+  });
 
   lines.sort((a, b) => Date.parse(b.checkoutAt) - Date.parse(a.checkoutAt));
   const settledCents = mineSettled.reduce((sum, l) => sum + l.base + l.bonus, 0);
@@ -878,16 +1076,20 @@ export async function getTechMobileDashboard(deps: Deps, actor: Actor, meta: Req
     let pendingBookingCount = 0;
     let pendingBookingPreview: TechMobileBookingItem | null = null;
     let latestReceipt: TechMobileBookingItem | null = null;
+    let pendingDispatches: TechMobilePendingDispatch[] = [];
     let recentReminders: TechMobileReminderItem[] = [];
     const todayStats = { clocks: 0, waitingSessions: 0, servingSessions: 0, doneSessions: 0, settledCommissionCents: 0, pendingCommissionCents: 0 };
+    const now = new Date();
 
     if (tech && (devState.state === 'matched' || devState.state === 'bypass')) {
-      const [snap, bookings, sessView, reminders] = await Promise.all([
+      const [snap, bookings, sessView, reminders, pendingDisp] = await Promise.all([
         queueSnapshot(tx, today),
         listMyBookings(tx, deps, tech, 'all', perms.commission),
         listMySessions(tx, deps, tech, today),
         listMyReminders(tx, tech),
+        listMyPendingDispatches(tx, tech, now),
       ]);
+      pendingDispatches = pendingDisp.dispatches;
       const st = snap.get(tech.id);
       const activeCount = sessView.sessions.filter((s) => s.status === 'waiting' || s.status === 'serving').length;
       techView = {
@@ -934,6 +1136,7 @@ export async function getTechMobileDashboard(deps: Deps, actor: Actor, meta: Req
     }
 
     return {
+      serverTime: now.toISOString(),
       today,
       storeName,
       settings,
@@ -955,6 +1158,7 @@ export async function getTechMobileDashboard(deps: Deps, actor: Actor, meta: Req
       pendingBookingCount,
       pendingBookingPreview,
       latestReceipt,
+      pendingDispatches,
       todayStats,
       recentReminders,
       pendingRebindApproveCount,

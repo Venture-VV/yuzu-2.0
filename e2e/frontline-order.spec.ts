@@ -22,6 +22,7 @@ import type { DiningAdmin, DiningMenu, DiningReceipt, DiningReceiptLine, MenuDis
 import { formatYuan } from '../src/shared/money';
 import { swipe } from './card-reader';
 import { closeOrderTable, ensureOrderTable } from './dining-table';
+import { ensureDish, offDish } from './dish-fixture';
 import { expectFits } from './fits';
 import { navItem } from './nav';
 import { useKitchenScreen } from './kitchen-screen';
@@ -350,18 +351,12 @@ test.describe('前端线 · 点单（新版）· 下单', () => {
     const TABLE = 'E2E前端线点单桌';
     let tableOpened = false;
     try {
-      // 准备（店主，接口）：专用菜（没有就建、下架的重新上架）挂到专用档口上，归在餐厅 · 餐饮
-      const items = (await send<{ items: { id: number; name: string; active: boolean }[] }>(owner, 'get', '/api/catalog?all=1')).items;
-      const oldItem = items.find((i) => i.name === DISH.name);
-      const body = { name: DISH.name, category: DISH.category, price: DISH.price };
-      if (!oldItem) await send(owner, 'post', '/api/items', body);
-      else if (!oldItem.active) await send(owner, 'put', `/api/items/${oldItem.id}`, { ...body, active: true });
+      // 准备（店主，接口）：专用档口上的专用菜（菜品管理里没有就建、下架的重新上架），归在餐厅 · 餐饮
       let admin = await send<DiningAdmin>(owner, 'get', '/api/admin/dining');
       const oldStation = admin.stations.find((s) => s.name === DISH.station);
       if (!oldStation) admin = await send<DiningAdmin>(owner, 'post', '/api/admin/dining/stations', { name: DISH.station });
       else if (!oldStation.active) admin = await send<DiningAdmin>(owner, 'put', `/api/admin/dining/stations/${oldStation.id}`, { name: DISH.station, sortOrder: oldStation.sortOrder, active: true });
-      itemId = admin.items.find((i) => i.name === DISH.name)!.id;
-      await send(owner, 'put', '/api/admin/dining/items', { items: [{ id: itemId, stationId: admin.stations.find((s) => s.name === DISH.station)!.id, slot: DISH.slot }] });
+      itemId = await ensureDish(owner, { name: DISH.name, category: DISH.category, price: DISH.price, slot: DISH.slot, stationId: admin.stations.find((s) => s.name === DISH.station)!.id });
       // 一张专用桌开好台（店主，接口）：餐厅的菜要先开台、在桌上点（菜品 SKU 表第 2 批 SM17）
       const table = await ensureOrderTable(owner, TABLE, { guestLabel: 'E2E 前端线点单桌' });
       tableOpened = true;
@@ -440,10 +435,8 @@ test.describe('前端线 · 点单（新版）· 下单', () => {
           await owner.post(`/api/frontdesk/visits/${visitId}/cancel`, { data: { reason: 'E2E：前端线点单收尾' } });
         }
       }
-      if (itemId !== null) {
-        await owner.put('/api/admin/dining/items', { data: { items: [{ id: itemId, stationId: null }] } });
-        await owner.put(`/api/items/${itemId}`, { data: { name: DISH.name, category: DISH.category, price: DISH.price, active: false } });
-      }
+      // 收尾不盖住用例本身的失败：下架不成功的不再报
+      if (itemId !== null) await offDish(owner, itemId).catch(() => undefined);
       const admin = await owner.get('/api/admin/dining');
       const station = admin.ok() ? ((await admin.json()) as DiningAdmin).stations.find((s) => s.name === DISH.station) : undefined;
       if (station?.active) await owner.put(`/api/admin/dining/stations/${station.id}`, { data: { name: station.name, sortOrder: station.sortOrder, active: false } });

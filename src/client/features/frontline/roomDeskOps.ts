@@ -5,7 +5,7 @@
  * 8.3.23 补（照柚子旧版加钟框、排技师框）：加钟可以换别的项目、问过夜；候排的客人补排技师时可以选人、点钟。
  */
 import { itemDurationText, itemsByHotkey, type CategoryHotkeys, type PriceTier } from '@shared/catalog';
-import type { BoardTechnician, ClockroomBoard } from '@shared/clockroom';
+import { DEFAULT_SINGLE_CLOCK_MAX_MINUTES, EXTEND_MODE_LABELS, extensionOptionsFor, itemClockCategory, type BoardTechnician, type ClockroomBoard, type ExtendMode } from '@shared/clockroom';
 import { formatYuan } from '@shared/money';
 import { shiftDate } from '@shared/labels';
 import { matchesQuery, normalizeQuery } from '@shared/pinyin-initials';
@@ -285,16 +285,26 @@ export function useRoomOps(c: RoomOpsCtx) {
     if (x.s.unitPrice === null) return no('这张钟单没有有效的挂账，加不了钟', '请刷新');
     const title = `加钟 · 手牌 ${x.g.tagCode} · ${x.s.techNo} 号接着做`;
     const sameItem = itemOf(x.s.itemId);
+    const singleMax = c.clock?.rules.singleClockMaxMinutes ?? DEFAULT_SINGLE_CLOCK_MAX_MINUTES;
+    const defaultMins = c.clock?.rules.defaultMinutes ?? 60;
+    const sameMins = sameItem?.durationMinutes ?? Math.max(1, Math.round(x.s.minutes / Math.max(1, x.s.clocks)));
+    const sameCat = itemClockCategory(sameMins, singleMax);
     const v = await kit.askFor({
       title,
-      prompt: '回车 = 原项目再加一钟；换别的项目就敲项目名或首字母（敲 /1、/2 按分类列）',
-      options: [{ label: `${x.s.itemName} 再加一钟`, sub: `${sameItem ? `${itemDurationText(sameItem)} · ` : ''}${formatYuan(x.s.unitPrice)}`, value: '__same' }],
+      prompt: `回车 = 原项目再加一钟；换别的项目就敲项目名或首字母（敲 /1、/2 按分类列；≤${singleMax} 分钟单钟，>${singleMax} 分钟双钟）`,
+      options: [
+        {
+          label: `${x.s.itemName} 再加一钟`,
+          sub: `${sameItem ? `${itemDurationText(sameItem)} · ` : `${sameMins} 分钟 · `}${sameCat === 'double' ? '双钟（可选加单钟半价 / 加双钟原价）' : `单钟 · ${formatYuan(x.s.unitPrice)}`}`,
+          value: '__same',
+        },
+      ],
       placeholder: '项目',
     });
     if (v === null) return;
     const it = v === '__same' ? null : await findItem(title, v, null, undefined, r);
     if (v !== '__same' && !it) return;
-    let unit = x.s.unitPrice;
+    let rawUnit = x.s.unitPrice;
     let tier: PriceTier | undefined;
     if (it) {
       const tech = c.techs.find((t) => t.id === x.s.technicianId);
@@ -309,9 +319,28 @@ export function useRoomOps(c: RoomOpsCtx) {
       }
       const p = extendPrice(it, tech, rules, picked);
       if (p.unit === null) return no(`${it.name}没有${tierLabel(it, p.tier)}这一档价格`);
-      unit = p.unit;
+      rawUnit = p.unit;
       tier = p.sendTier;
     }
+    const targetMinutes = it ? (it.durationMinutes ?? defaultMins) : sameMins;
+    const extOpts = extensionOptionsFor(targetMinutes, rawUnit, singleMax);
+    let pickedOpt = extOpts[0]!;
+    if (extOpts.length > 1) {
+      const chosenMode = await kit.askFor({
+        title: `${title} · 选择单双钟`,
+        prompt: `「${it?.name ?? x.s.itemName}」（${targetMinutes} 分钟，双钟项目）选择加单钟或加双钟`,
+        options: extOpts.map((o) => ({
+          label: `${EXTEND_MODE_LABELS[o.mode]} · ${o.minutes} 分钟 · ${formatYuan(o.unitPrice)}`,
+          sub: o.label,
+          value: o.mode,
+        })),
+      });
+      if (chosenMode !== 'single' && chosenMode !== 'double') return;
+      pickedOpt = extOpts.find((o) => o.mode === chosenMode) ?? extOpts[0]!;
+    }
+    const extendMode: ExtendMode = pickedOpt.mode;
+    const unit = pickedOpt.unitPrice;
+    const extMinutes = pickedOpt.minutes;
     const night = asksOvernight(r.kind, r.businessType) && x.g.registrationId !== null;
     let overnight: boolean | undefined;
     if (night) {
@@ -324,11 +353,12 @@ export function useRoomOps(c: RoomOpsCtx) {
       overnight = nv === 'true';
     }
     const name = it?.name ?? x.s.itemName;
+    const modeTag = EXTEND_MODE_LABELS[extendMode];
     const done = await c.bill.submit((key) => ({
       url: roomUrl(r.spaceId!, 'extend'),
-      body: { clientKey: key, sessionId: x.s.id, ...(it ? { itemId: it.id, ...(tier ? { tier } : {}) } : {}), quantity: 1, expectedTotal: unit, ...(night ? { overnight } : {}) },
+      body: { clientKey: key, sessionId: x.s.id, ...(it ? { itemId: it.id, ...(tier ? { tier } : {}) } : {}), quantity: 1, extendMode, expectedTotal: unit, ...(night ? { overnight } : {}) },
       tagCodes: [x.g.tagCode],
-      summary: `加钟 ${roomName(r)}：${name}（${x.s.techNo} 号 ${x.s.techName}）${overnight ? '（过夜）' : ''}`,
+      summary: `加钟 ${roomName(r)}：${name}（${modeTag} · ${extMinutes} 分钟 · ${x.s.techNo} 号 ${x.s.techName}）${overnight ? '（过夜）' : ''}`,
       amount: unit,
       visitIds: [x.g.visitId],
     }));
@@ -336,7 +366,7 @@ export function useRoomOps(c: RoomOpsCtx) {
     c.refresh(done === true ? null : done);
     say(
       `手牌 ${x.g.tagCode} 加钟：${name}`,
-      `${it ? itemDurationText(it) : `${x.s.minutes / Math.max(1, x.s.clocks)} 分钟`} · ${formatYuan(unit)} 挂到手牌，${x.s.techNo} 号接着做${overnight !== undefined && overnight !== x.g.overnight ? (overnight ? '；记为过夜' : '；改成不过夜') : ''}`,
+      `${modeTag} · ${extMinutes} 分钟 · ${formatYuan(unit)} 挂到手牌，${x.s.techNo} 号接着做${overnight !== undefined && overnight !== x.g.overnight ? (overnight ? '；记为过夜' : '；改成不过夜') : ''}`,
       r.key,
     );
   };

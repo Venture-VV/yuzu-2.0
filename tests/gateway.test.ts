@@ -25,7 +25,7 @@ import { mpToday } from '../src/server/modules/mp/public';
 import { planReminders } from '../src/server/modules/mp/reminders';
 import type { PayRuntime } from '../src/server/modules/mp/pay';
 import { createMockWxPay, type MockWxPay } from '../src/server/modules/mp/wxpay-mock';
-import { api, createMember, setup, type TestContext } from './helpers';
+import { api, createMember, mapItems, setup, type TestContext } from './helpers';
 
 const KEY = 'test-gateway-key-0123456789abcdef-0123';
 const SESSION = 'test-session-secret-0123456789abcdef-0123';
@@ -427,7 +427,7 @@ describe('扫码点餐（第三期 3c）', () => {
     const itemId = ri.body.items.find((i: { name: string }) => i.name === '网关柠檬茶').id as number;
     const st = await api(ctx.app, ctx.owner, 'POST', '/api/admin/dining/stations', { name: '网关水吧' });
     const stationId = st.body.stations.find((s: { name: string }) => s.name === '网关水吧').id as number;
-    expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/items', { items: [{ id: itemId, stationId }] })).status).toBe(200);
+    await mapItems(ctx, [{ id: itemId, stationId }]);
     const tb = await api(ctx.app, ctx.owner, 'POST', '/api/admin/dining/tables', { name: 'G1', area: '餐厅', seats: 2 });
     const tableId = tb.body.tables.find((t: { name: string }) => t.name === 'G1').id as number;
     const rules = (await api(ctx.app, ctx.owner, 'GET', '/api/admin/mp/food')).body.rules as { version: number };

@@ -77,6 +77,7 @@ import { LOST_TAG_PREFIX } from './checkout-charges';
 import { dutyManagers } from './away-lock';
 import { assertOpen, businessDate, hashRequest, loadFrontdeskRules, lockGroups, lockVisits, runIdempotent, saveKey, setTxTimeouts } from './common';
 import { rulesOf } from './group-reception';
+import { withDishAnyTier } from '../group-deal';
 import { depositsOf } from './tag-deposit-read';
 import { derivedKey, insertDeposit, PrepayPayment } from './tag-deposits';
 import { activePreauthCents, registerTeamPreauthRoutes } from './team-preauth';
@@ -298,8 +299,9 @@ async function splitLinesOf(tx: Tx, deps: Deps, team: Pick<TeamInfo, 'payMode' |
     }
   } else if (!master && team.payMode === 'partial_self' && rules.lines) {
     // 清单套餐（1206-10）：清单里的份数挂主手牌、超出的自付；一笔里只挂一部分的拆成两行
+    // 清单里的菜不按档位对（3d SM11，与团队套餐结账同一份 withDishAnyTier）
     const covered = quotaCover(
-      rules.lines,
+      await withDishAnyTier(tx, rules.lines),
       charges.map((c) => c.quota),
     );
     charges.forEach((c, i) => {

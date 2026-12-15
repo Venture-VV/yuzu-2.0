@@ -610,6 +610,9 @@ export type AuditAction =
   // 第 3 批 3a（SM8）：升级时分组默认档口落到菜上
   | 'dish_group_stations_materialized'
   | 'dish_sheet_rolled_back'
+  // 第 3 批 3d（SM11）：升级 918 把几档价并成一个售价（迁移里每道菜写一条 dish_one_price）、菜品管理顶上那份清单点了「知道了」
+  | 'dish_one_price'
+  | 'dish_one_price_notice_ack'
   // 菜品理顺第 4d 批（docs/DISH_UNIFY.md 第 6 节，LS4）：同名菜确认合并
   | 'dishes_merged'
   // 8.1.16 菜品维护的「结果待确认」：确认作废一个操作编号（Codex 审查 d12390f 的 P1，docs/DISHES_V8115.md 第 9 节）
@@ -645,6 +648,7 @@ export type AuditAction =
   | 'tech_mobile_booking_push'
   | 'tech_mobile_booking_confirm'
   | 'tech_mobile_booking_decline'
+  | 'tech_mobile_dispatch_accept'
   | 'tech_mobile_dispute_created'
   | 'tech_mobile_dispute_resolved';
 

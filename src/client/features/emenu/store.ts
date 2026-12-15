@@ -43,6 +43,9 @@ export interface TableSession {
   guests: number;
   /** 只填桌号的：下单前核对桌号时门店系统答的时刻（checkedAt），下单时带回 seenAt（#332）；断网的、带手牌的没有 */
   seenAt?: string;
+  /** 平板开台（第 E3 批）：服务员这一餐选的菜单、交给客人的那一刻（下单时带回，到了下一餐照旧点完这一单） */
+  menuId?: number;
+  menuSince?: string;
 }
 
 interface SavedState {
@@ -91,6 +94,17 @@ export function saveState(state: Omit<SavedState, 'touchedAt'> | null) {
 }
 
 export const lastTable = () => read<string>(TABLE_KEY) ?? '';
+
+/** 平板开台（第 E3 批）：这台平板这一餐选的菜单、选桌页上次点的分区 */
+export interface DeskState {
+  menuId: number | null;
+  menuName: string;
+  meal: string | null;
+  group: string;
+}
+const DESK_KEY = 'yuzu.emenu.desk.v1';
+export const loadDesk = (): DeskState => ({ menuId: null, menuName: '', meal: null, group: '', ...read<Partial<DeskState>>(DESK_KEY) });
+export const saveDesk = (patch: Partial<DeskState>) => void write(DESK_KEY, { ...loadDesk(), ...patch });
 export const rememberTable = (name: string) => void write(TABLE_KEY, name);
 
 // ───────────────────────── 结果待确认 ─────────────────────────

@@ -448,7 +448,7 @@ export const SCENARIOS: Scenario[] = [
   },
   {
     id: 'C02',
-    title: '配餐饮：新增一道菜（挂「热菜」档口，标准价 38，全天卖）',
+    title: '配餐饮：新增一道菜（挂「热菜」档口，售价 38，全天卖）',
     source: 'docs/MENU_CONFIG.md；后台「菜品管理」空状态说明',
     role: 'linlan',
     devices: ['d3'],
@@ -464,12 +464,12 @@ export const SCENARIOS: Scenario[] = [
           .click();
       });
       await c.step('点「新增菜品」', () => p.getByRole('button', { name: '新增菜品' }).first().click());
-      await c.step(`填菜名「${DISH}」、选出品口「餐厅 · 餐饮」、档口「热菜」、标准价 38`, async () => {
+      await c.step(`填菜名「${DISH}」、选出品口「餐厅 · 餐饮」、档口「热菜」、售价 38`, async () => {
         const d = p.getByRole('dialog');
         await d.getByLabel('菜名', { exact: true }).fill(DISH);
         await d.getByLabel('出品口与小类').selectOption({ label: '餐厅 · 餐饮' });
         await d.getByLabel('出品档口').selectOption({ label: STATION });
-        await d.getByLabel('标准价', { exact: true }).fill('38');
+        await d.getByLabel('售价', { exact: true }).fill('38');
       });
       await c.step('点「新增」保存', async () => {
         const d = p.getByRole('dialog');

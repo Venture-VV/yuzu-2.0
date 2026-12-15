@@ -44,6 +44,7 @@ import type { RoomBoard, RoomRules, RoomsAdmin, StayDetail } from '../src/shared
 import type { SpaceLedger } from '../src/shared/spaces';
 import { solidPng } from '../src/server/modules/legacy/samples';
 import { swipe } from './card-reader';
+import { ensureDish } from './dish-fixture';
 import { expectFits } from './fits';
 import { passPortal } from './portal';
 
@@ -213,7 +214,7 @@ async function ensureParty(page: Page): Promise<number> {
     admin = await send<DiningAdmin>(page, 'post', '/api/admin/dining/stations', { name: '水吧' });
     station = admin.stations.find((s) => s.name === '水吧')!;
   }
-  await send(page, 'put', '/api/admin/dining/items', { items: [{ id: await ensureItem(page, DRINK), stationId: station.id }] });
+  await ensureDish(page.request, { ...DRINK, slot: 'water:手作饮料', stationId: station.id });
   // 房间里能点什么：菜品 SKU 表第 2 批起看每道菜的出餐位置「其他包房」（水吧的菜默认能点），「房态点单能点的分类」设置第 3 批 3a 删掉
   let r = await cardBySpace(page, spaceId);
   if (r.usage) await send(page, 'post', `/api/usages/${r.usage.id}/cancel`, { clientKey: randomUUID(), reason: 'E2E：收掉上次留下的' });

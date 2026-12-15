@@ -11,7 +11,7 @@ import { dispatchKitchenTickets } from '../src/server/modules/kitchen-print';
 import { startMockPrinter, type MockPrinter } from '../src/server/devices/mock-printer';
 import { createStaff } from '../src/server/modules/staff';
 import { clockIn } from '../src/server/lib/dates';
-import { api, login, PASSWORD, setup, type TestContext } from './helpers';
+import { api, login, mapItems, PASSWORD, setup, type TestContext } from './helpers';
 
 let ctx: TestContext;
 let pad: string;
@@ -80,7 +80,7 @@ beforeAll(async () => {
   const stationId = st.body.stations.find((s: { name: string }) => s.name === '中厨').id;
   const c = await api(ctx.app, ctx.owner, 'POST', '/api/items', { name: '小炒肉', category: '热菜', price: 5800 });
   item['小炒肉'] = c.body.items.find((i: { name: string }) => i.name === '小炒肉').id;
-  expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/items', { items: [{ id: item['小炒肉'], stationId, slot: 'restaurant:餐饮' }] })).status).toBe(200);
+  await mapItems(ctx, [{ id: item['小炒肉']!, stationId, slot: 'restaurant:餐饮' }]);
   for (const name of ['Z1', 'Z2', 'Z3', 'Z4', 'Z5', 'Z6', 'Z7']) {
     const r = await api(ctx.app, ctx.owner, 'POST', '/api/admin/dining/tables', { name, area: '自助区', seats: 4 });
     expect(r.status, JSON.stringify(r.body)).toBe(200);

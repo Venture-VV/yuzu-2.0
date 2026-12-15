@@ -249,6 +249,8 @@ const ClockroomRulesInput = z.object({
   prepOverdue: z.enum(PREP_OVERDUE, '准备超时的处理不正确'),
   // 12.13 第 6 条：班次结束自动下牌
   shiftEndAutoOff: z.boolean(),
+  // 2026-12-15 需求 2：单双钟加钟分界时长（默认 70 分钟：≤70 单钟，>70 双钟）
+  singleClockMaxMinutes: z.number('单双钟分界时长要写分钟数').int('单双钟分界时长要写整数分钟').min(10, '单双钟分界至少 10 分钟').max(240, '单双钟分界最多 240 分钟'),
 });
 
 const ItemsInput = z.object({
@@ -304,8 +306,8 @@ export async function technicianReport(db: Db, from: string, to: string): Promis
     x.commission!.base += l.base;
     x.commission!.bonus += l.bonus;
     x.commission!.total += l.base + l.bonus;
-    // 12.08：还没确认的扩钟按建议金额算进合计，另列「其中待确认」
-    if (l.call?.status === 'pending') x.commission!.pending = (x.commission!.pending ?? 0) + l.base;
+    // 12.08：还没确认的扩钟按建议金额（基本提成 + 扩钟提成）算进合计，另列「其中待确认」
+    if (l.call?.status === 'pending') x.commission!.pending = (x.commission!.pending ?? 0) + l.base + l.bonus;
     byTech.set(l.technicianId, x);
   }
   // 在职技师都列出（没有钟的也列，排轮钟时看得出谁少）；停用的只在有业绩时列出

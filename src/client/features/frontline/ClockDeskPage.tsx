@@ -77,6 +77,7 @@ import {
   type Refusal,
 } from './clockDeskModel';
 import { ClockCallsTable, useCallLog } from './ClockDeskCalls';
+import { ClockStartOverdueAlerts } from './ClockStartOverdueAlerts';
 import { ShiftRollPanel, useShiftRoll } from './ClockDeskRoll';
 import { useCatalog } from '../../lib/queries';
 import { clockroomKey, useClockroom } from './roomQueries';
@@ -876,12 +877,17 @@ export function ClockDeskPage() {
       header: '技师',
       cell: (t) => (
         <>
-          <span className="num font-bold">{t.techNo}</span> <span className="font-semibold">{t.name}</span>
+          <span className={cn('num font-bold', t.startOverdue && 'text-clay')}>{t.techNo}</span> <span className={cn('font-semibold', t.startOverdue && 'text-clay')}>{t.name}</span>
           {t.nickname && <span className="text-ink-3">「{t.nickname}」</span>}
           {/* 性别、等级、连续被退几次（8.3.23 照旧版钟房的技师卡片） */}
           <span className={cn('ml-1.5 text-[12px] font-semibold', t.gender === 'female' ? 'text-clay' : 'text-lake')}>{genderText(t)}</span>
           <span className="ml-1.5 text-[12px] text-ink-3">{gradeLabel(t.grade)}</span>
           {t.rejectStreak > 0 && <span className="ml-1.5 text-[12px] font-semibold text-clay">{streakText(t)}</span>}
+          {t.startOverdue && (
+            <span className="ml-1.5 inline-flex items-center rounded bg-clay px-1.5 py-0.5 text-[12px] font-bold text-paper" data-testid="tech-start-overdue-badge">
+              接单10分钟未起钟
+            </span>
+          )}
         </>
       ),
     },
@@ -914,6 +920,7 @@ export function ClockDeskPage() {
 
   return (
     <div className="flex h-full min-h-0 flex-col" data-testid="clock-desk">
+      <ClockStartOverdueAlerts alerts={board?.startOverdueAlerts ?? []} onPickTech={pickTech} />
       <main className="@container flex min-h-0 flex-1 flex-wrap content-start items-stretch gap-4 overflow-y-auto p-4 lg:flex-nowrap lg:overflow-hidden lg:p-6">
         {/* 左：页签、筛选小块、技师表 */}
         <section className="flex min-h-0 min-w-0 flex-1 basis-[560px] flex-col rounded-[14px] border border-line bg-card" data-testid="clock-main">
@@ -1070,7 +1077,13 @@ export function ClockDeskPage() {
                   stickyHeader
                   onRowClick={(t) => setSelId(t.id)}
                   rowLabel={(t) => `${label(t)}，${TECH_FILTER_LABELS[stateOf(t)]}`}
-                  rowClassName={(t) => (t.id === sel?.id ? 'bg-yuzu-soft/40 outline outline-1 -outline-offset-1 outline-yuzu' : undefined)}
+                  rowClassName={(t) =>
+                    t.startOverdue
+                      ? cn('bg-clay-soft/80 text-clay', t.id === sel?.id && 'outline outline-1 -outline-offset-1 outline-clay')
+                      : t.id === sel?.id
+                        ? 'bg-yuzu-soft/40 outline outline-1 -outline-offset-1 outline-yuzu'
+                        : undefined
+                  }
                   rowTestId={(t) => `tech-${t.id}`}
                   empty={text.trim() ? `没有找到「${text.trim()}」` : filtering ? '这个筛选下没有技师；按 Esc 清空筛选' : '还没有技师'}
                   caption="技师牌"
@@ -1112,6 +1125,12 @@ export function ClockDeskPage() {
                   {sel.rejectStreak ? <span className="font-semibold text-clay"> · {streakText(sel)}</span> : ''}
                 </li>
                 <li>会做：{skillsLimited(sel) ? skillsText(sel) : '全部'}</li>
+                {sel.startOverdue && (
+                  <li className="rounded-md border border-clay/40 bg-clay-soft px-2.5 py-1.5 font-semibold text-clay" data-testid="clock-detail-start-overdue">
+                    接单满 10 分钟未在对应终端起钟：{sel.startOverdue.roomLabel ? `${sel.startOverdue.roomLabel} · ` : ''}手牌 {sel.startOverdue.tagCode} · {sel.startOverdue.itemName}
+                    （接单 {formatTime(sel.startOverdue.acceptedAt)}）
+                  </li>
+                )}
                 {selSession && (
                   <li className="font-semibold text-ink">
                     {sel.busy?.status === 'serving' ? '在钟上' : '已派钟，还没到房'}：手牌 {selSession.tagCode} · {selSession.itemName}

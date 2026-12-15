@@ -44,6 +44,7 @@ import { sweepLeaveReturns } from './modules/technician-leave-return';
 import { sweepShiftEnds } from './modules/technician-shift-end';
 import { sweepQueuedClocks } from './modules/room-center-queue';
 import { sweepPrepOverdue } from './modules/clockroom-prep';
+import { sweepMobileDispatchTimeouts } from './modules/clockroom-mobile-timeout';
 import { sweepRoomWaits } from './modules/room-waits';
 import { sweepAutoDirty } from './modules/room-center-auto';
 import { syncProductLibrary } from './modules/product-library';
@@ -223,6 +224,11 @@ export async function runMinuteJobs(deps: { sql: Sql; config: AppConfig }, log: 
   await step('泡池准备超时', '泡池准备超时没处理完，下一分钟重试', async () => {
     const n = await sweepPrepOverdue({ sql, config }, now);
     if (n > 0) log.info(`泡池准备超时：处理 ${n} 张钟单`);
+  });
+  // 技师手机端派单接钟超时（2026-12-15 需求 3）：5 分钟未接单自动倒牌；接单 10 分钟未在对应终端起钟标红告警并写钟房日志
+  await step('技师手机端派单接钟超时', '技师手机端派单接钟超时扫检失败，下一分钟重试', async () => {
+    const r = await sweepMobileDispatchTimeouts({ sql, config }, now);
+    if (r.expired || r.startOverdue) log.info(`技师手机端派单超时：自动倒牌 ${r.expired} 人、接单 10 分钟未起钟告警 ${r.startOverdue} 单`);
   });
   // 排队等房（1206-05）：空出来的房间按排队先后留给项目对得上的客人；客人离店的从队里拿掉；留着的房间不空了放回排队
   await step('排队等房', '排队等房没留完，下一分钟重试', async () => {

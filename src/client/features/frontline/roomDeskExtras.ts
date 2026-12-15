@@ -38,7 +38,10 @@ export interface ExtrasCtx {
   no: (title: string, body?: string) => void;
   fail: (title: string, e: unknown) => void;
   refresh: () => void;
-  goDining: (r: Room) => void;
+  /** asRoom：房间点单整个去点单页（店主 2026-12-15：康美部照餐饮部在桌台点菜一样点，「桌号」是这间房） */
+  goDining: (r: Room, asRoom?: boolean) => void;
+  /** 康美部（只看房态的账户）在房里点单都去点单页（店主 2026-12-15，orderDeskRoom.ts）；别的岗位水吧、果吧照旧在这里就地点 */
+  orderPage: boolean;
   /** 弹出点选窗口挑东西（roomCartPicker.tsx 的 useCartPicker） */
   pickCart: (req: CartPickReq) => Promise<CartPickResult | null>;
 }
@@ -108,6 +111,7 @@ export function useRoomExtras(c: ExtrasCtx) {
       ...(r.orderOutlets.includes('restaurant') && c.can('dining.order') ? (['restaurant'] as const) : []),
     ];
     if (!outlets.length) return no(r.orderOutlets.length ? '你的岗位不能在这间房点单' : `${roomName(r)}没有开点单`, r.orderOutlets.length ? undefined : '店里后台「房态中心房型」可以开');
+    if (c.orderPage) return c.goDining(r, true);
     let outlet = outlets[0]!;
     if (outlets.length > 1) {
       const v = await kit.askFor({
@@ -127,7 +131,7 @@ export function useRoomExtras(c: ExtrasCtx) {
     } catch (e) {
       return c.fail('菜单没取到', e);
     }
-    const simple = (d: MenuDish) => !(d.prices && d.prices.length > 1) && !d.methodGroups?.some((g) => g.required) && !(d.combo ?? []).some((p) => p.swaps?.length) && !d.priceMode && !d.offSale;
+    const simple = (d: MenuDish) => !d.methodGroups?.some((g) => g.required) && !(d.combo ?? []).some((p) => p.swaps?.length) && !d.priceMode && !d.offSale;
     const pool = menu.dishes.filter((d) => d.outlet === outlet && d.remaining !== 0 && simple(d));
     if (!pool.length) return no(`${ROOM_ORDER_OUTLET_LABELS[outlet]}现在没有能点的`, '要选规格、做法的到「点单」页点（选水吧 / 果吧那一栏；要点单权限）');
     const cart = await c.pickCart({

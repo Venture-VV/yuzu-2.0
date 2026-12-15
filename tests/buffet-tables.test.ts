@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { DiningZonesAdmin } from '../src/shared/dining';
 import type { EmenuAdmin, EmenuMenu, EmenuTableCheck } from '../src/shared/emenu';
 import { createStaff } from '../src/server/modules/staff';
-import { api, login, PASSWORD, setup, type TestContext } from './helpers';
+import { api, login, mapItems, PASSWORD, setup, type TestContext } from './helpers';
 
 let ctx: TestContext;
 let pad: string;
@@ -67,14 +67,11 @@ beforeAll(async () => {
     const c = await api(ctx.app, ctx.owner, 'POST', '/api/items', { name, category, price });
     item[name] = c.body.items.find((i: { name: string }) => i.name === name).id;
   }
-  const set = await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/items', {
-    items: [
-      { id: item['小炒肉'], stationId, slot: 'restaurant:餐饮' },
-      { id: item['清蒸鱼'], stationId, slot: 'restaurant:餐饮' },
-      { id: item['杨枝甘露'], stationId, slot: 'water:手作饮料' },
-    ],
-  });
-  expect(set.status, JSON.stringify(set.body)).toBe(200);
+  await mapItems(ctx, [
+    { id: item['小炒肉']!, stationId, slot: 'restaurant:餐饮' },
+    { id: item['清蒸鱼']!, stationId, slot: 'restaurant:餐饮' },
+    { id: item['杨枝甘露']!, stationId, slot: 'water:手作饮料' },
+  ]);
   for (const [name, area] of [
     ['Z1', '自助区'],
     ['Z2', '自助区'],

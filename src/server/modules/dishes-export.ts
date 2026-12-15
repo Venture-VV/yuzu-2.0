@@ -1,9 +1,8 @@
 // 菜品管理的改价记录与 Excel 导出（从 dishes.ts 拆出来，菜品理顺第 4a 批：那个文件超过 1500 行）。只读，不加锁。
 
 import { z } from 'zod';
-import { tierPrice } from '@shared/catalog';
 import { DINING_OUTLET_LABELS } from '@shared/dining';
-import { DISH_EXPORT_EXTRA_COLUMNS, DISH_SHEET_COLUMNS, DISH_ZONES_SEPARATOR, methodsCellText, partsText, remainingText, type DishesBoard, type DishPriceChange } from '@shared/dishes';
+import { DISH_EXPORT_EXTRA_COLUMNS, DISH_SHEET_COLUMNS, keptDishPrice, DISH_ZONES_SEPARATOR, methodsCellText, partsText, remainingText, type DishesBoard, type DishPriceChange } from '@shared/dishes';
 import { salePeriodsText } from '@shared/menu-rules';
 import type { Db } from '../db';
 import { parse } from '../lib/validate';
@@ -48,9 +47,8 @@ export async function dishesXlsx(db: Db, board: DishesBoard): Promise<{ buffer: 
       DINING_OUTLET_LABELS[d.outlet],
       d.group,
       d.stationName,
-      yuan(tierPrice(d.prices, 'standard')),
-      yuan(tierPrice(d.prices, 'professional')),
-      yuan(tierPrice(d.prices, 'premium')),
+      // 3d（SM11）：一道菜一个售价
+      yuan(keptDishPrice(d.prices)),
       d.active ? '上架' : '下架',
       methodsCellText(d.methodOptions, d.methodGroups),
       d.addons.map((a) => a.name).join('、'),
