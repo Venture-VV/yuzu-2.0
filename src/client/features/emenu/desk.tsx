@@ -37,11 +37,22 @@ export interface DeskProps {
    * 点了一张桌：空桌交给客人（resume 为空）；用餐中的接着点——门店系统凭解锁时的点单密码给的这张桌的手牌（几张的点了哪一张）
    */
   onPick: (table: TabletTable, menuId: number, resume: DeskResume | null) => void;
+  /**
+   * 断网了、店里有自助位置（ZB21，第 E4 批）：选桌页取不到桌、核不了点单密码，锁着也能点「断网点餐」——
+   * 回到欢迎页只填桌号点自助桌，单存在平板上、网通了补发。连得上时不给
+   */
+  onOffline?: () => void;
+  /** 退出平板点餐（回门店系统、退出登录）：打开退出界面，照旧按住才离开 */
+  onExit: () => void;
+  /**
+   * 断网、补发、结果待确认的提示（客人页顶上那一条；选桌页盖在整页上面，这里再写一遍）：有 onOpen 的点开「结果待确认」处理
+   */
+  notice?: { text: string; onOpen?: () => void } | null;
 }
 
 export type DeskResume = { info: TabletResume; tag: TabletResume['tags'][number] | null };
 
-export function TableDesk({ locked, onLock, onMenu, onPick }: DeskProps) {
+export function TableDesk({ locked, onLock, onMenu, onPick, onOffline, onExit, notice }: DeskProps) {
   // 解锁时输的点单密码：只留在这一屏、锁了就清；接着点用餐中的桌时拿它换手牌（#615 安全审查 P1）
   const pin = useRef<string | null>(null);
   const lock = (on: boolean) => {
@@ -101,6 +112,9 @@ export function TableDesk({ locked, onLock, onMenu, onPick }: DeskProps) {
   if (locked || pin.current === null)
     return layer(
       <DeskLock
+        onOffline={onOffline}
+        onExit={onExit}
+        notice={notice}
         onUnlock={(p) => {
           pin.current = p;
           onLock(false);
@@ -110,6 +124,7 @@ export function TableDesk({ locked, onLock, onMenu, onPick }: DeskProps) {
 
   return layer(
     <div className="fixed inset-0 z-40 flex flex-col bg-paper text-ink" data-testid="emenu-desk">
+      {notice && <DeskNotice notice={notice} />}
       <div className="flex items-center gap-3 border-b border-black/10 px-5 py-3">
         <div className="min-w-0 flex-1">
           <div className="text-[18px] font-semibold">选桌</div>
@@ -122,6 +137,7 @@ export function TableDesk({ locked, onLock, onMenu, onPick }: DeskProps) {
             换菜单
           </button>
         )}
+        {onOffline && <OfflineEntry onClick={onOffline} />}
         <button type="button" className="tap relative min-h-11 rounded-lg bg-ink px-4 text-[14px] text-white" onClick={() => lock(true)} data-testid="emenu-desk-lock">
           锁屏
         </button>
@@ -149,8 +165,29 @@ export function TableDesk({ locked, onLock, onMenu, onPick }: DeskProps) {
 /** 平板页整页按设计稿等比缩放（stage.tsx），缩放的那一层里 fixed 不贴屏幕：这一屏挂到 body 上 */
 const layer = (node: ReactNode) => createPortal(node, document.body);
 
+/** 断网、补发、结果待确认（顶上一条）：能处理的点开「结果待确认」 */
+function DeskNotice({ notice }: { notice: NonNullable<DeskProps['notice']> }) {
+  const cls = 'w-full bg-clay px-5 py-2 text-center text-[14px] text-white';
+  return notice.onOpen ? (
+    <button type="button" className={`tap relative min-h-11 ${cls}`} onClick={notice.onOpen} data-testid="emenu-desk-notice">
+      {notice.text} · 点这里处理
+    </button>
+  ) : (
+    <p className={cls} role="status" data-testid="emenu-desk-notice">
+      {notice.text}
+    </p>
+  );
+}
+
+/** 断网点餐（ZB21）：只填桌号、只点自助桌 */
+const OfflineEntry = ({ onClick }: { onClick: () => void }) => (
+  <button type="button" className="tap relative min-h-11 rounded-lg border border-ember bg-ember-soft px-4 text-[14px]" onClick={onClick} data-testid="emenu-desk-offline">
+    断网点餐（只点自助桌）
+  </button>
+);
+
 /** 锁着：服务员输点单密码解锁（MU10；与下单同一套，输错照样记次数、锁定） */
-function DeskLock({ onUnlock }: { onUnlock: (pin: string) => void }) {
+function DeskLock({ onUnlock, onOffline, onExit, notice }: { onUnlock: (pin: string) => void; onOffline?: () => void; onExit: () => void; notice?: DeskProps['notice'] }) {
   const [pin, setPin] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -170,6 +207,12 @@ function DeskLock({ onUnlock }: { onUnlock: (pin: string) => void }) {
   };
   return (
     <div className="fixed inset-0 z-40 flex items-center justify-center bg-ink/90" data-testid="emenu-desk-locked">
+      {notice && (
+        <div className="absolute inset-x-0 top-0">
+          {/* 锁着时只写、不能点开（#646 安全审查 P1）：结果待确认里有完整手牌，要服务员解锁以后才处理 */}
+          <DeskNotice notice={notice.onOpen ? { text: `${notice.text} · 服务员解锁后处理` } : notice} />
+        </div>
+      )}
       <form
         className="w-[min(360px,90vw)] space-y-4 rounded-2xl bg-card p-6 text-ink"
         onSubmit={(e) => {
@@ -202,6 +245,15 @@ function DeskLock({ onUnlock }: { onUnlock: (pin: string) => void }) {
         )}
         <button type="submit" disabled={busy} className="tap relative min-h-12 w-full rounded-lg bg-ink text-[16px] text-white disabled:opacity-50" data-testid="emenu-desk-unlock">
           解锁
+        </button>
+        {onOffline && (
+          <div className="space-y-2 border-t border-black/10 pt-4">
+            <p className="text-[14px] text-clay">连不上门店系统：解不了锁。自助桌可以先断网点餐，单存在平板上，网通了自动补发。</p>
+            <OfflineEntry onClick={onOffline} />
+          </div>
+        )}
+        <button type="button" className="tap relative min-h-11 w-full rounded-lg text-[14px] text-ink-3" onClick={onExit} data-testid="emenu-desk-exit">
+          退出平板点餐
         </button>
       </form>
     </div>

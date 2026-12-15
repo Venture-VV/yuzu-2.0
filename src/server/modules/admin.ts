@@ -789,7 +789,7 @@ export async function ruleCatalog(db: Db): Promise<RuleEntry[]> {
   // ── 点餐系统 · 平板电子菜单（8.0.10，docs/EMENU.md）──
   const em = await loadEmenuRules(db);
   const emd = DEFAULT_EMENU_RULES;
-  const idleText = (m: number) => (m === 0 ? '不自动回' : `${m} 分钟没人动回到起始页、清掉没下单的菜`);
+  const idleText = (m: number) => (m === 0 ? '不自动锁' : `${m} 分钟没人动锁回选桌页、没下单的菜按桌留在平板上`);
   add({
     key: 'emenu_rules.enabled',
     group: 'emenu',
@@ -857,7 +857,7 @@ export async function ruleCatalog(db: Db): Promise<RuleEntry[]> {
   add({
     key: 'emenu_rules.idleMinutes',
     group: 'emenu',
-    label: '没人动多久回到起始页',
+    label: '没人动多久锁回选桌页',
     value: idleText(em.idleMinutes),
     defaultValue: idleText(emd.idleMinutes),
     pending: true,

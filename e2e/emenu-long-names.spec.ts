@@ -5,6 +5,7 @@
 // 只要 seed-demo 的店主 linlan（密码 yuzu2026）。可重复执行。
 import { expect, test, type Page } from '@playwright/test';
 import { DEFAULT_EMENU_PERIODS, type EmenuLayout, type EmenuMenu } from '../src/shared/emenu';
+import { enterViaDesk, mockDesk } from './emenu-tablet';
 import { passPortal } from './portal';
 
 const PASSWORD = 'yuzu2026';
@@ -110,21 +111,14 @@ test('平板上的长菜名：最多两行，放不下的末尾「…」，英�
       if (url.pathname.startsWith('/api/emenu/orders/by-key/')) return route.fulfill({ json: { found: false, abandoned: false } });
       return route.fulfill({ status: 404, json: { error: { code: 'NOT_FOUND', message: '没有' } } });
     });
+    await mockDesk(page);
     await page.evaluate(() =>
       Object.keys(localStorage)
         .filter((k) => k.startsWith('yuzu.emenu.'))
         .forEach((k) => localStorage.removeItem(k)),
     );
     await page.goto('/emenu');
-    await page.getByTestId('emenu-start').click();
-    for (const d of '8060') await page.getByTestId(`emenu-key-${d}`).click();
-    await page.getByTestId('emenu-field-table').click();
-    await page.getByTestId('emenu-key-clear').click();
-    for (const d of '01') await page.getByTestId(`emenu-key-${d}`).click();
-    await page.getByTestId('emenu-field-guests').click();
-    await page.getByTestId('emenu-key-2').click();
-    await page.getByTestId('emenu-ask-go').click();
-    await expect(page.getByTestId('emenu-header')).toBeVisible();
+    await enterViaDesk(page);
     await page.evaluate(() => document.fonts.ready);
 
     for (const i of [0, 1]) {

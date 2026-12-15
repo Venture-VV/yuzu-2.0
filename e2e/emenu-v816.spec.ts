@@ -11,6 +11,7 @@
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import { DEFAULT_EMENU_PERIODS, type EmenuMenu } from '../src/shared/emenu';
 import { defaultStudioDoc, DocSchema, EMENU_HEADER_LAYOUT, findSlotDef, resolveSlot, slotDefault, slotSpot, type EmenuSlotMode, type StudioDoc, type StudioState } from '../src/shared/studio';
+import { enterPreview, enterViaDesk, fillWelcome, handTable, mockDesk } from './emenu-tablet';
 import { passPortal } from './portal';
 
 const PASSWORD = 'yuzu2026';
@@ -125,6 +126,7 @@ async function xiaomiPad(browser: Browser, baseURL: string | undefined, onWrite?
     if (url.pathname.startsWith('/api/emenu/orders/by-key/')) return route.fulfill({ json: { found: false, abandoned: false } });
     return route.fulfill({ status: 404, json: { error: { code: 'NOT_FOUND', message: '没有' } } });
   });
+  await mockDesk(page);
   await page.evaluate(() =>
     Object.keys(localStorage)
       .filter((k) => k.startsWith('yuzu.emenu.'))
@@ -133,16 +135,10 @@ async function xiaomiPad(browser: Browser, baseURL: string | undefined, onWrite?
   return { ctx, page };
 }
 
+/** 平板：选桌页解锁、点桌、欢迎页填手牌人数；工作台预览（?studio=）直接欢迎页 */
 async function enterMenu(page: Page) {
-  await page.getByTestId('emenu-start').click();
-  for (const d of '8060') await page.getByTestId(`emenu-key-${d}`).click();
-  await page.getByTestId('emenu-field-table').click();
-  await page.getByTestId('emenu-key-clear').click();
-  for (const d of '01') await page.getByTestId(`emenu-key-${d}`).click();
-  await page.getByTestId('emenu-field-guests').click();
-  await page.getByTestId('emenu-key-2').click();
-  await page.getByTestId('emenu-ask-go').click();
-  await expect(page.getByTestId('emenu-header')).toBeVisible();
+  if (new URL(page.url()).searchParams.has('studio')) await enterPreview(page);
+  else await enterViaDesk(page);
 }
 
 /** 屏幕上这一点最上面是哪一块（往上找第一个带 data-testid 的） */
@@ -170,7 +166,7 @@ test.describe('8.1.6 平板电子菜单与工作台的二次整改', () => {
     const { ctx, page } = await xiaomiPad(browser, baseURL);
     try {
       await page.goto('/emenu');
-      await expect(page.getByTestId('emenu-start')).toBeVisible();
+      await handTable(page);
       // 舞台照旧是 1024 × 768 等比放大、居中；左右各多出约 64 设计像素（出血）
       const stage = (await page.locator('[data-emenu-stage]').boundingBox())!;
       expect(stage.x).toBeCloseTo(LEFT, 0);
@@ -178,7 +174,7 @@ test.describe('8.1.6 平板电子菜单与工作台的二次整改', () => {
       expect(Number(await page.locator('[data-emenu-stage]').getAttribute('data-bleed-x'))).toBeCloseTo(LEFT / SCALE, 0);
       // 起始页：点两边空出来的地方与点中间一样，开始点餐
       expect(await within(page, 8, 450, 'emenu-start')).toBe(true);
-      await enterMenu(page);
+      await fillWelcome(page);
 
       // 菜单页：两边是底色，不露出相邻的页
       expect(await page.evaluate(() => !!document.elementFromPoint(8, 450)?.closest('[data-page]'))).toBe(false);
@@ -235,8 +231,9 @@ test.describe('8.1.6 平板电子菜单与工作台的二次整改', () => {
     });
     try {
       await page.goto('/emenu');
+      await handTable(page);
       await page.getByTestId('emenu-lang').click();
-      await enterMenu(page);
+      await fillWelcome(page);
       await page.getByTestId('emenu-add-2').click();
       await page.getByTestId('emenu-order-open').click();
       await page.getByTestId('emenu-submit').click();
