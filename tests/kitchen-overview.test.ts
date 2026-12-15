@@ -3,6 +3,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { DEFAULT_MEAL_PERIODS } from '../src/shared/dining-meals';
 import type { KitchenHeadcount } from '../src/shared/kitchen-overview';
 import { api, setup, type TestContext } from './helpers';
@@ -39,8 +40,8 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx.close());
 
-describe('后厨总览 · 人数', () => {
-  it('自助餐：只列开着的餐段，此刻的餐段；同一位客人一个餐段算一位；作废了那一行餐费的不算', async () => {
+test('后厨总览 · 人数', async ({ step }) => {
+  await step('自助餐：只列开着的餐段，此刻的餐段；同一位客人一个餐段算一位；作废了那一行餐费的不算', async () => {
     const before = (await heads()).body;
     expect(before.buffet.periods.map((p) => p.key)).toEqual(['lunch']);
     expect(before.buffet.current).toBe('lunch');
@@ -57,8 +58,7 @@ describe('后厨总览 · 人数', () => {
     expect((await api(ctx.app, ctx.owner, 'POST', `/api/frontdesk/lines/${line!.lineId}/void`, { reason: '登记错了' })).status).toBe(200);
     expect((await heads()).body.buffet.periods[0]).toMatchObject({ included: 0, paid: 1 });
   });
-
-  it('员工食堂按 ERP 模块开关：关着不给，开着给每一餐的打卡数与在用员工数', async () => {
+  await step('员工食堂按 ERP 模块开关：关着不给，开着给每一餐的打卡数与在用员工数', async () => {
     await ctx.sql`INSERT INTO settings (key, value) VALUES ('erp_modules', '{"canteen": false}') ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`;
     expect((await heads()).body.canteen).toBeNull();
     await ctx.sql`UPDATE settings SET value = '{"canteen": true}' WHERE key = 'erp_modules'`;

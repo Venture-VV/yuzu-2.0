@@ -3,6 +3,7 @@
 // 区域单一单一张（ZB15）与「其他」兜底（ZB16）、小单打到打过这道菜的每台且原单没交出去的不补（ZB17）、传菜方案按店配。
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import type { DiningAdmin, KitchenPassConfig } from '../src/shared/dining';
 import type { KitchenPrintAlerts } from '../src/shared/kitchen-print';
 import { checkDevicesOnce, waitForDeviceJobs } from '../src/server/modules/devices';
@@ -162,8 +163,8 @@ afterAll(async () => {
   await ctx?.close();
 });
 
-describe('后台：上级档口只一层', () => {
-  it('新建档口时选上级；上级不能是分档口、不能是自己、不能停用；有分档口的不能再挂到别处；改上级记审计', async () => {
+test('后台：上级档口只一层', async ({ step }) => {
+  await step('新建档口时选上级；上级不能是分档口、不能是自己、不能停用；有分档口的不能再挂到别处；改上级记审计', async () => {
     for (const [name, p, parent] of [
       ['中厨', '中厨机', null],
       ['凉菜', '凉菜机', null],
@@ -216,8 +217,7 @@ describe('后台：上级档口只一层', () => {
       ).status,
     ).toBe(200);
   });
-
-  it('下单正占着档口（插出品单时外键检查的 KEY SHARE）：改上级不用等下单那一笔（Codex #288 第 1 轮：原来 FOR UPDATE 会和下单互等）', async () => {
+  await step('下单正占着档口（插出品单时外键检查的 KEY SHARE）：改上级不用等下单那一笔（Codex #288 第 1 轮：原来 FOR UPDATE 会和下单互等）', async () => {
     const ids: Record<string, number> = {};
     for (const name of ['外键P', '外键Q']) {
       const r = await api<DiningAdmin>(ctx.app, ctx.owner, 'POST', '/api/admin/dining/stations', { name });
@@ -243,8 +243,7 @@ describe('后台：上级档口只一层', () => {
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     for (const name of ['外键P', '外键Q']) expect((await putStation(ids[name]!, { name, active: false, parentId: null })).status).toBe(200);
   });
-
-  it('同时把 X 挂到 Y 下、把 Y 挂到 Z 下：只成一个，不会出现两层', async () => {
+  await step('同时把 X 挂到 Y 下、把 Y 挂到 Z 下：只成一个，不会出现两层', async () => {
     const ids: Record<string, number> = {};
     for (const name of ['并发X', '并发Y', '并发Z']) {
       const r = await api<DiningAdmin>(ctx.app, ctx.owner, 'POST', '/api/admin/dining/stations', { name });
@@ -343,8 +342,8 @@ describe('后台：传菜方案的操作编号与版本（Codex #288 第 1 轮�
   });
 });
 
-describe('总档口与分档口', () => {
-  it('总档口一张总单（它和分档口的菜），分档口一道菜一张分单，没配打印机的分档口不出，独立档口照第 1 批', async () => {
+test('总档口与分档口', async ({ step }) => {
+  await step('总档口一张总单（它和分档口的菜），分档口一道菜一张分单，没配打印机的分档口不出，独立档口照第 1 批', async () => {
     await setMode('none');
     const lines = [
       { itemId: item['宫保鸡丁']!, quantity: 2 },
@@ -369,8 +368,7 @@ describe('总档口与分档口', () => {
     expect(out['凉菜机']![0]).toContain('拍黄瓜');
     for (const k of ['传菜机', '大厅机', '其他机']) expect(out[k], k).toEqual([]);
   });
-
-  it('同一单点了两行同一道菜：分档口只出一张，两行都在上面（ZB12）', async () => {
+  await step('同一单点了两行同一道菜：分档口只出一张，两行都在上面（ZB12）', async () => {
     const o = await order([
       { itemId: item['宫保鸡丁']!, quantity: 1, note: '少辣' },
       { itemId: item['宫保鸡丁']!, quantity: 2 },
@@ -380,8 +378,7 @@ describe('总档口与分档口', () => {
     expect(out['炒锅机']).toHaveLength(1);
     for (const s of ['少辣', '×1', '×2', '共 2 道 3 份']) expect(out['炒锅机']![0], s).toContain(s);
   });
-
-  it('总档口停用了：分档口照独立档口出（一单一张）', async () => {
+  await step('总档口停用了：分档口照独立档口出（一单一张）', async () => {
     const off = await putStation(station['中厨']!, { name: '中厨', active: false });
     expect(off.status, JSON.stringify(off.body)).toBe(200);
     try {
@@ -393,8 +390,7 @@ describe('总档口与分档口', () => {
       expect((await putStation(station['中厨']!, { name: '中厨' })).status).toBe(200);
     }
   });
-
-  it('下单前退掉：那道菜的分单不打，总单上没有它', async () => {
+  await step('下单前退掉：那道菜的分单不打，总单上没有它', async () => {
     const o = await tableOrder('A4', [
       { itemId: item['宫保鸡丁']!, quantity: 1 },
       { itemId: item['红烧肉']!, quantity: 1 },
@@ -410,8 +406,8 @@ describe('总档口与分档口', () => {
   });
 });
 
-describe('传菜方案：传菜口', () => {
-  it('每个总档口在传菜口多出一张一样的总单；传菜口打印机离线时横幅写「传菜口 · 中厨」', async () => {
+test('传菜方案：传菜口', async ({ step }) => {
+  await step('每个总档口在传菜口多出一张一样的总单；传菜口打印机离线时横幅写「传菜口 · 中厨」', async () => {
     await setMode('pass');
     const o = await order([
       { itemId: item['宫保鸡丁']!, quantity: 1 },
@@ -434,8 +430,7 @@ describe('传菜方案：传菜口', () => {
       await checkDevicesOnce(ctx);
     }
   });
-
-  it('换方案只影响之后下的单：已登记的传菜单照旧打，换完下的不再出', async () => {
+  await step('换方案只影响之后下的单：已登记的传菜单照旧打，换完下的不再出', async () => {
     const before = await order([{ itemId: item['红烧肉']!, quantity: 1 }]);
     await setMode('none');
     const after = await order([{ itemId: item['红烧肉']!, quantity: 1 }]);
@@ -447,8 +442,8 @@ describe('传菜方案：传菜口', () => {
   });
 });
 
-describe('传菜方案：区域', () => {
-  it('一单全部的菜合成一张，打到桌所在区域的那台；没配的区域、手牌、没分区的桌打到「其他」', async () => {
+test('传菜方案：区域', async ({ step }) => {
+  await step('一单全部的菜合成一张，打到桌所在区域的那台；没配的区域、手牌、没分区的桌打到「其他」', async () => {
     await setMode('area');
     const a1 = await tableOrder('A1', [
       { itemId: item['宫保鸡丁']!, quantity: 1 },
@@ -469,8 +464,7 @@ describe('传菜方案：区域', () => {
     expect(out['其他机']!.find((t) => t.includes('桌 C1'))).toContain('其他');
     expect(out['其他机']!.some((t) => t.includes('清蒸鱼'))).toBe(true);
   });
-
-  it('「其他」没配：没配打印机的区域不出区域单（ZB16）', async () => {
+  await step('「其他」没配：没配打印机的区域不出区域单（ZB16）', async () => {
     const r = await savePass({ mode: 'area', passPrinters: PASS_PRINTERS(), areaPrinters: [{ area: '散桌', deviceId: printer['大厅机']! }] });
     expect(r.status).toBe(200);
     const b2 = await tableOrder('B2', [{ itemId: item['红烧肉']!, quantity: 1 }]);
@@ -480,8 +474,8 @@ describe('传菜方案：区域', () => {
   });
 });
 
-describe('退菜、加急、起菜的小单（ZB17）', () => {
-  it('退菜：打过这道菜的每台各出一张（总档口、分档口、传菜口），写退菜原因；没打到这道菜的不出', async () => {
+test('退菜、加急、起菜的小单（ZB17）', async ({ step }) => {
+  await step('退菜：打过这道菜的每台各出一张（总档口、分档口、传菜口），写退菜原因；没打到这道菜的不出', async () => {
     await setMode('pass');
     const o = await tableOrder('A2', [
       { itemId: item['宫保鸡丁']!, quantity: 1 },
@@ -498,8 +492,7 @@ describe('退菜、加急、起菜的小单（ZB17）', () => {
     }
     expect(out['凉菜机']).toEqual([]);
   });
-
-  it('加急：每台一张加急单；已经加急的再点不重复出；区域方案下区域那台也出', async () => {
+  await step('加急：每台一张加急单；已经加急的再点不重复出；区域方案下区域那台也出', async () => {
     await setMode('area');
     const o = await tableOrder('A3', [{ itemId: item['红烧肉']!, quantity: 1 }]);
     await run();
@@ -513,8 +506,7 @@ describe('退菜、加急、起菜的小单（ZB17）', () => {
       for (const s of ['加 急 单', '下面这几样加急，先做', '红烧肉']) expect(out[key]![0], `${key} ${s}`).toContain(s);
     }
   });
-
-  it('起菜：等叫的菜起菜时出起菜单；原单还没打的不补（原单上已经是最新的）', async () => {
+  await step('起菜：等叫的菜起菜时出起菜单；原单还没打的不补（原单上已经是最新的）', async () => {
     await setMode('none');
     const o = await order([{ itemId: item['宫保鸡丁']!, quantity: 1 }]);
     const k = await kitchenItem(o, '宫保鸡丁');
@@ -534,8 +526,7 @@ describe('退菜、加急、起菜的小单（ZB17）', () => {
     expect(next['中厨机']).toHaveLength(1);
     expect(next['中厨机']![0]).toContain('【加急】红烧肉');
   });
-
-  it('原单打出去以后后台换了打印机、原单又补打到别台：小单打到原单出过纸的那几台，不按现在的配置（Codex #288 第 1 轮）', async () => {
+  await step('原单打出去以后后台换了打印机、原单又补打到别台：小单打到原单出过纸的那几台，不按现在的配置（Codex #288 第 1 轮）', async () => {
     await setMode('none');
     const o = await order([{ itemId: item['拍黄瓜']!, quantity: 1 }]);
     expect((await run())['凉菜机']).toHaveLength(1);
@@ -560,8 +551,7 @@ describe('退菜、加急、起菜的小单（ZB17）', () => {
       expect((await putStation(station['凉菜']!, { name: '凉菜', printerDeviceId: printer['凉菜机'] })).status).toBe(200);
     }
   });
-
-  it('同一桌先后两单点了一样的菜、打在同一台：整桌加急、整桌起菜各单各出一张，不会被当成重复吞掉（Codex #288 第 3 轮）', async () => {
+  await step('同一桌先后两单点了一样的菜、打在同一台：整桌加急、整桌起菜各单各出一张，不会被当成重复吞掉（Codex #288 第 3 轮）', async () => {
     await setMode('none');
     const lines = [{ itemId: item['红烧肉']!, quantity: 1, note: '少辣' }];
     const first = await tableOrder('A5', lines);
@@ -591,8 +581,7 @@ describe('退菜、加急、起菜的小单（ZB17）', () => {
     expect(fired).toHaveLength(2);
     for (const t of fired) expect(t).toContain('起 菜 单');
   });
-
-  it('小单与原单一样只追加：内容不能改', async () => {
+  await step('小单与原单一样只追加：内容不能改', async () => {
     const [t] = await ctx.sql<{ id: number }[]>`SELECT id FROM kitchen_tickets WHERE kind = 'change' ORDER BY id LIMIT 1`;
     await expect(ctx.sql`UPDATE kitchen_tickets SET change_note = '改了' WHERE id = ${t!.id}`).rejects.toThrow(/别的不能改/);
     await expect(ctx.sql`UPDATE kitchen_tickets SET device_id = NULL WHERE id = ${t!.id}`).rejects.toThrow(/别的不能改/);

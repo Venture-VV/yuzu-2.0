@@ -3,6 +3,7 @@
 
 import { randomBytes, randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { todayIn } from '../src/server/modules/inventory/common';
 import { createStaff } from '../src/server/modules/staff';
 import { seedInventoryDemo } from '../src/server/seed-inventory';
@@ -132,8 +133,8 @@ describe('定制的必填（Q1）', () => {
   });
 });
 
-describe('用例 A：定制 + 退回补资料（不是直接终止）', () => {
-  it('逐项标必补 → 仅补必补项（其余锁定、没补点名）→ 单号不变、V2、主管不再确认、BP 不变 → 再退回重新填写 V3', async () => {
+test('用例 A：定制 + 退回补资料（不是直接终止）', async ({ step }) => {
+  await step('逐项标必补 → 仅补必补项（其余锁定、没补点名）→ 单号不变、V2、主管不再确认、BP 不变 → 再退回重新填写 V3', async () => {
     const r = await ready('展示立牌 A');
     expect(r.deptConfirm.state).toBe('confirmed');
     expect((await api(ctx.app, buyer, 'POST', `/api/erp/shop/requests/${r.id}/claim`, { clientKey: randomUUID() })).status).toBe(200);
@@ -209,8 +210,7 @@ describe('用例 A：定制 + 退回补资料（不是直接终止）', () => {
     expect(v3.deptConfirm.state).toBe('pending');
     expect(v3.fixItems.find((f) => f.round === 2)).toMatchObject({ suppliedValue: shiftDate(today, 20) });
   });
-
-  it('升级前提交的单（没有版本）第一次补资料：先补记原版本 V1', async () => {
+  await step('升级前提交的单（没有版本）第一次补资料：先补记原版本 V1', async () => {
     const r = await ready('展示立牌 旧单');
     await ctx.sql`DELETE FROM purchase_request_versions WHERE request_id = ${r.id}`;
     expect(
@@ -223,8 +223,8 @@ describe('用例 A：定制 + 退回补资料（不是直接终止）', () => {
   });
 });
 
-describe('Codex 审查修正', () => {
-  it('图纸换一张图（张数不变、链接不变）算补了；原样不动照旧点名', async () => {
+test('Codex 审查修正', async ({ step }) => {
+  await step('图纸换一张图（张数不变、链接不变）算补了；原样不动照旧点名', async () => {
     const wrong = await upload(bar);
     const r = await ready('展示立牌 图纸', spec({ drawingUrl: '' }), [wrong]);
     const lineId = r.lines[0]!.id;
@@ -243,8 +243,7 @@ describe('Codex 审查修正', () => {
     expect((ok.body as Req).lines[0]!.imageIds).toEqual([right]);
     expect((ok.body as Req).fixItems.every((f) => f.resolvedAt)).toBe(true);
   });
-
-  it('仅补必补项：只要求补颜色时，改打样、使用场景、预算都锁定（FIELD_LOCKED）', async () => {
+  await step('仅补必补项：只要求补颜色时，改打样、使用场景、预算都锁定（FIELD_LOCKED）', async () => {
     const r = await ready('展示立牌 打样');
     const lineId = r.lines[0]!.id;
     expect((await api(ctx.app, buyer, 'POST', `/api/erp/requests/${r.id}/return`, { reason: '请补颜色', fixItems: [{ lineId, field: 'spec.color', requirement: '写表面颜色' }] })).status).toBe(200);
@@ -257,8 +256,7 @@ describe('Codex 审查修正', () => {
     const ok = await resubmit(bar, back, { mode: 'fix', lines: [{ id: lineId, qtyMilli: q(12), customSpec: s0 }] });
     expect(ok.status, JSON.stringify(ok.body)).toBe(200);
   });
-
-  it('从商城清单选的行只能标「数量」：标别的项退回时拦下（FIX_ITEM_NOT_EDITABLE）；非定制的行不能标定制要求', async () => {
+  await step('从商城清单选的行只能标「数量」：标别的项退回时拦下（FIX_ITEM_NOT_EDITABLE）；非定制的行不能标定制要求', async () => {
     const r = await ready('选品立牌');
     const lineId = r.lines[0]!.id;
     // 当作选品的行（有 SKU）
@@ -277,8 +275,7 @@ describe('Codex 审查修正', () => {
     const ok = await api(ctx.app, buyer, 'POST', `/api/erp/requests/${r.id}/return`, { reason: '数量不对', fixItems: [{ lineId, field: 'qty', requirement: '改成 10 件' }] });
     expect(ok.status, JSON.stringify(ok.body)).toBe(200);
   });
-
-  it('只补必补项：主管确认过的照旧不再确认；重新填写：主管重新确认', async () => {
+  await step('只补必补项：主管确认过的照旧不再确认；重新填写：主管重新确认', async () => {
     const r = await ready('展示立牌 重填');
     const lineId = r.lines[0]!.id;
     expect((await api(ctx.app, buyer, 'POST', `/api/erp/requests/${r.id}/return`, { reason: '请补', fixItems: [{ lineId, field: 'reasonText', requirement: '写清用途' }] })).status).toBe(200);
@@ -291,8 +288,7 @@ describe('Codex 审查修正', () => {
     expect((await api(ctx.app, barHead, 'POST', `/api/erp/requests/${r.id}/dept-confirm`, {})).status).toBe(200);
     expect((await detail(bar, r.id)).deptConfirm.state).toBe('confirmed');
   });
-
-  it('只补必补项也不能借补资料扩大采购：数量改大要主管重新确认，改小照旧不再确认（Codex 安全审查 e8a71d8）', async () => {
+  await step('只补必补项也不能借补资料扩大采购：数量改大要主管重新确认，改小照旧不再确认（Codex 安全审查 e8a71d8）', async () => {
     const r = await ready('展示立牌 补数量');
     const lineId = r.lines[0]!.id;
     const was = r.lines[0]!.qtyMilli;
@@ -310,8 +306,8 @@ describe('Codex 审查修正', () => {
   });
 });
 
-describe('用例 C：终止该申购（Q5：部门负责人或 BP 确认）', () => {
-  it('提单人申请 → 等确认；负责人驳回 → 照常；再申请 → BP 确认 → 已终止、不能再改', async () => {
+test('用例 C：终止该申购（Q5：部门负责人或 BP 确认）', async ({ step }) => {
+  await step('提单人申请 → 等确认；负责人驳回 → 照常；再申请 → BP 确认 → 已终止、不能再改', async () => {
     const r = await ready('展示立牌 C');
     expect((await api(ctx.app, buyer, 'POST', `/api/erp/requests/${r.id}/return`, { reason: '请补', fixItems: [{ lineId: null, field: 'note', requirement: '写用途' }] })).status).toBe(200);
     const back = await detail(bar, r.id);
@@ -361,8 +357,7 @@ describe('用例 C：终止该申购（Q5：部门负责人或 BP 确认）', ()
     const n = await ctx.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM oa_notifications WHERE title LIKE ${`需求单 ${r.docNo}%`}`;
     expect(n[0]!.n).toBeGreaterThanOrEqual(3);
   });
-
-  it('负责人自己点：直接终止；已通过的不能终止', async () => {
+  await step('负责人自己点：直接终止；已通过的不能终止', async () => {
     const r = await ready('展示立牌 D');
     expect((await detail(barHead, r.id)).can.terminate).toBe('direct');
     const res = await api(ctx.app, barHead, 'POST', `/api/erp/shop/requests/${r.id}/terminate`, { clientKey: randomUUID(), reason: '重复申请' });
@@ -372,7 +367,7 @@ describe('用例 C：终止该申购（Q5：部门负责人或 BP 确认）', ()
   });
 });
 
-describe('8.2.38 按原单再提（店主 2026-11-30）', () => {
+test('8.2.38 按原单再提（店主 2026-11-30）', async ({ step }) => {
   const reorder = (cookie: string, r: Req, over: Record<string, unknown> = {}) =>
     api(ctx.app, cookie, 'POST', `/api/erp/shop/requests/${r.id}/reorder`, {
       clientKey: randomUUID(),
@@ -385,8 +380,7 @@ describe('8.2.38 按原单再提（店主 2026-11-30）', () => {
       lines: r.lines.map((l) => ({ id: l.id, qtyMilli: l.qtyMilli })),
       ...over,
     });
-
-  it('不采购（被拒绝）的：带出原来的信息，改或补齐后提成新单（原单不动）；只有提单人能提；同一个编号不重复建', async () => {
+  await step('不采购（被拒绝）的：带出原来的信息，改或补齐后提成新单（原单不动）；只有提单人能提；同一个编号不重复建', async () => {
     const r = await ready('展示立牌 R');
     expect((await api(ctx.app, buyer, 'POST', `/api/erp/requests/${r.id}/reject`, { reason: '预算不够' })).status).toBe(200);
     const back = await detail(bar, r.id);
@@ -413,8 +407,7 @@ describe('8.2.38 按原单再提（店主 2026-11-30）', () => {
     // 新单在审核中：不能再按它再提；退回的照旧在原单补资料、不走这里
     expect((await reorder(bar, fresh as Req)).body.error.code).toBe('INVALID_STATE');
   });
-
-  it('自己撤回的也能按原单再提；终止了的不能（没有入口，服务端也拦）', async () => {
+  await step('自己撤回的也能按原单再提；终止了的不能（没有入口，服务端也拦）', async () => {
     const r = await ready('展示立牌 W');
     expect((await api(ctx.app, bar, 'POST', `/api/erp/requests/${r.id}/cancel`, { reason: '先撤回改改' })).status).toBe(200);
     const w = await detail(bar, r.id);

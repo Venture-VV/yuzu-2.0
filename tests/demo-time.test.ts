@@ -2,6 +2,7 @@
 // 加 --previous-day 时整体放到前一个营业日，结账演示沿用前台演示记下的时间。
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { businessDateOf } from '../src/shared/business-date';
 import { DEMO_ANCHOR_KEY, demoSeedTime, demoSeedWindow, rememberDemoAnchor } from '../src/server/ops/demo-time';
 import { setup, type TestContext } from './helpers';
@@ -33,13 +34,12 @@ describe('会不会跨营业日', () => {
   });
 });
 
-describe('命令行用的时间', () => {
-  it('不在那段时间：按实际时间，不提示', async () => {
+test('命令行用的时间', async ({ step }) => {
+  await step('不在那段时间：按实际时间，不提示', async () => {
     expect(await demoSeedTime(ctx.sql, { timeZone: TZ, kind: 'frontdesk', previousDay: false, now: at('14:00') })).toEqual({ anchored: false });
     expect(await demoSeedTime(ctx.sql, { timeZone: TZ, kind: 'frontdesk', previousDay: true, now: at('14:00') })).toEqual({ anchored: false });
   });
-
-  it('在那段时间、没加 --previous-day：按实际时间照常灌，说明结账演示压进当天（v0.7.25 起不再跨营业日）', async () => {
+  await step('在那段时间、没加 --previous-day：按实际时间照常灌，说明结账演示压进当天（v0.7.25 起不再跨营业日）', async () => {
     const t = await demoSeedTime(ctx.sql, { timeZone: TZ, kind: 'frontdesk', previousDay: false, now: at('07:10') });
     expect(t.now).toBeUndefined();
     expect(t.warning).toBeUndefined();
@@ -47,8 +47,7 @@ describe('命令行用的时间', () => {
     expect(t.notice).toContain('压进当天营业日');
     expect(t.notice).toContain('--previous-day');
   });
-
-  it('加了 --previous-day：前台演示放到前一个营业日并记下时间，结账演示沿用；前台没放时结账不能单独放', async () => {
+  await step('加了 --previous-day：前台演示放到前一个营业日并记下时间，结账演示沿用；前台没放时结账不能单独放', async () => {
     await expect(demoSeedTime(ctx.sql, { timeZone: TZ, kind: 'billing', previousDay: true, now: at('07:10') })).rejects.toThrow('结账会早于接待');
     const front = await demoSeedTime(ctx.sql, { timeZone: TZ, kind: 'frontdesk', previousDay: true, now: at('07:10') });
     expect(front).toMatchObject({ anchored: true, now: at('05:30') });

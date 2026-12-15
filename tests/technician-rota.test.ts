@@ -6,6 +6,7 @@
 // 全部是合成数据。
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { shiftDate } from '../src/shared/labels';
 import type { ScheduleView, TechnicianAdminView } from '../src/shared/technician-admin';
 import { rotaCellOn, type TechRota } from '../src/shared/technician-rota';
@@ -106,8 +107,8 @@ describe('轮班清单', () => {
   });
 });
 
-describe('按轮班生成排班', () => {
-  it('每月 1 日固定转班：三位错开、跳过没变的；与排班同一条路留痕与审计', async () => {
+test('按轮班生成排班', async ({ step }) => {
+  await step('每月 1 日固定转班：三位错开、跳过没变的；与排班同一条路留痕与审计', async () => {
     const list = await rotas();
     const tcm = list.find((r) => r.name === '中医十天转')!;
     const from = shiftDate(today, 1);
@@ -137,8 +138,7 @@ describe('按轮班生成排班', () => {
     const same = await applyRota(tcm.id, { technicianIds: [tech['21'], tech['22'], tech['23']], offsets, from, days: 31 }, ctx.owner, from, 31);
     expect(same.body.changed).toBe(0);
   });
-
-  it('按周期轮转：从起算日起首尾相接；今天已经排了的、过去的照排班的规矩拒绝；权限', async () => {
+  await step('按周期轮转：从起算日起首尾相接；今天已经排了的、过去的照排班的规矩拒绝；权限', async () => {
     const week = (await rotas()).find((r) => r.name === '临时')!;
     const r = await applyRota(week.id, { technicianIds: [tech['24']], from: today, days: 7 });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
@@ -155,8 +155,7 @@ describe('按轮班生成排班', () => {
     expect((await applyRota(999, { technicianIds: [tech['24']], from: today, days: 3 })).status).toBe(404);
     expect((await applyRota(week.id, { technicianIds: [tech['24']], from: today, days: 3 }, ctx.clerk)).status).toBe(403);
   });
-
-  it('轮班里的班次后来停用了：生成时照排班的规矩拒绝', async () => {
+  await step('轮班里的班次后来停用了：生成时照排班的规矩拒绝', async () => {
     const week = (await rotas()).find((r) => r.name === '临时')!;
     expect((await api(ctx.app, ctx.owner, 'PUT', `/api/technician-admin/shifts/${early}`, { name: '中医早班', startMinute: 600, endMinute: 1080, active: false })).status).toBe(200);
     const r = await applyRota(week.id, { technicianIds: [tech['21']], from: shiftDate(today, 40), days: 7 });

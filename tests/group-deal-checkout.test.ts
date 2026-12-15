@@ -9,7 +9,8 @@
 //   · 主手牌最后一起结完：不能再发牌、成交价与保底人数锁住，反结账后恢复（TD9）；
 //   · 套餐内的不能单项打折、门票打折、登记团购券（TD10）。
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import type { CheckoutPreview } from '@shared/checkout';
 import { checkoutServiceFee } from '@shared/frontdesk-billing';
 import type { GroupBookingDetail, GroupPackage, GroupPackageOptions, TeamSplit } from '@shared/group-reception';
@@ -113,8 +114,8 @@ beforeAll(async () => {
 }, 60_000);
 afterAll(async () => ctx?.close());
 
-describe('结账按成交价收（TD7）', () => {
-  it('每张牌 1 份成交价、套餐内的抵掉、超出的照收；主手牌收保底差额；团员不能撇开主手牌结', async () => {
+test('结账按成交价收（TD7）', async ({ step }) => {
+  await step('每张牌 1 份成交价、套餐内的抵掉、超出的照收；主手牌收保底差额；团员不能撇开主手牌结', async () => {
     const { v } = await team({ teamName: '套餐团', expectedCount: 4, minCount: 4, dealPriceCents: DEAL }, ['K001', 'K002', 'K003']);
     const [a, b, c] = [v.K001!, v.K002!, v.K003!];
     expect((await ctx.sql<{ m: number }[]>`SELECT g.master_visit_id AS m FROM visits x JOIN visit_groups g ON g.id = x.group_id WHERE x.id = ${b}`)[0]!.m).toBe(a);
@@ -183,8 +184,7 @@ describe('结账按成交价收（TD7）', () => {
     const second = await settle(ids);
     expect(second.r.status, JSON.stringify(second.r.body)).toBe(200);
   });
-
-  it('实到够保底不收差额；成交价含服务费：套餐那一行与抵掉的不算服务费', async () => {
+  await step('实到够保底不收差额；成交价含服务费：套餐那一行与抵掉的不算服务费', async () => {
     expect((await api(ctx.app, ctx.owner, 'PUT', '/api/frontdesk/rules', { serviceFeeBp: 1000 })).status).toBe(200);
     try {
       const { v } = await team({ teamName: '服务费团', expectedCount: 2, minCount: 2, dealPriceCents: DEAL }, ['K011', 'K012']);
@@ -206,8 +206,7 @@ describe('结账按成交价收（TD7）', () => {
       expect((await api(ctx.app, ctx.owner, 'PUT', '/api/frontdesk/rules', { serviceFeeBp: 0 })).status).toBe(200);
     }
   });
-
-  it('没设成交价的预订（不选套餐）照门市价逐项收', async () => {
+  await step('没设成交价的预订（不选套餐）照门市价逐项收', async () => {
     const { v } = await team({ teamName: '散团', expectedCount: 2, packageId: null }, ['K021', 'K022']);
     await post(v.K022!, foot);
     const p = await preview([v.K021!, v.K022!]);
@@ -223,8 +222,8 @@ const split = async (visitId: number) => {
   return r.body.split!;
 };
 
-describe('分账、发牌与改价、打折入口', () => {
-  it('团员分账：1 份成交价挂主手牌、套餐外的部分自付；负责人先走的定金按成交价 × 保底', async () => {
+test('分账、发牌与改价、打折入口', async ({ step }) => {
+  await step('团员分账：1 份成交价挂主手牌、套餐外的部分自付；负责人先走的定金按成交价 × 保底', async () => {
     const { v } = await team({ teamName: '自付团', expectedCount: 3, minCount: 3, dealPriceCents: DEAL, payMode: 'partial_self' }, ['K031', 'K032']);
     const [a, b] = [v.K031!, v.K032!];
     await post(b, foot);
@@ -243,8 +242,7 @@ describe('分账、发牌与改价、打折入口', () => {
     expect(m.estimate!.amount).toBeGreaterThanOrEqual(3 * DEAL);
     expect(m.lines.find((l) => l.name === '团队套餐保底差额')).toMatchObject({ amount: DEAL, payer: 'master' });
   });
-
-  it('主手牌结完不能再发牌、成交价锁住；反结账后恢复（TD9）', async () => {
+  await step('主手牌结完不能再发牌、成交价锁住；反结账后恢复（TD9）', async () => {
     const { booking, v } = await team({ teamName: '结完团', expectedCount: 4, minCount: 2, dealPriceCents: DEAL }, ['K041', 'K042']);
     const ids = [v.K041!, v.K042!];
     const { r } = await settle(ids);
@@ -276,8 +274,7 @@ describe('分账、发牌与改价、打折入口', () => {
     const again = await more();
     expect(again.status, JSON.stringify(again.body)).toBe(201);
   });
-
-  it('套餐内的不能单项打折、门票打折、登记团购券；套餐外的照旧能打折（TD10）', async () => {
+  await step('套餐内的不能单项打折、门票打折、登记团购券；套餐外的照旧能打折（TD10）', async () => {
     const { v } = await team({ teamName: '不打折团', expectedCount: 2, dealPriceCents: DEAL }, ['K051', 'K052']);
     const b = v.K052!;
     await post(b, foot);

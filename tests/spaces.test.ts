@@ -5,6 +5,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import type { SpaceImportPreview, SpaceLedger, SpaceTree } from '../src/shared/spaces';
 import { areaText, parseArea, parseCapacity, verifyStatusFromNote } from '../src/shared/spaces';
 import { spaceChecks } from '../src/server/modules/spaces';
@@ -107,8 +108,8 @@ describe('权限与楼层', () => {
   });
 });
 
-describe('导入区域清单与空间清单', () => {
-  it('区域清单：预览、写入、同一编号重提、同一个文件再导入都只写一次；查回能找到', async () => {
+test('导入区域清单与空间清单', async ({ step }) => {
+  await step('区域清单：预览、写入、同一编号重提、同一个文件再导入都只写一次；查回能找到', async () => {
     const p = await preview('zones', ZONES_CSV);
     expect([p.rowCount, p.createCount, p.skipCount, p.issues, p.duplicateOf]).toEqual([3, 3, 0, [], null]);
     const key = randomUUID();
@@ -126,16 +127,14 @@ describe('导入区域清单与空间清单', () => {
     expect((await api(ctx.app, duty, 'GET', `/api/erp/ops/${key}?type=space_import`)).status).toBe(403);
     expect((await ledger()).zones.map((z) => z.name)).toEqual(['合成派对区', '合成SPA区', '合成客房区']);
   });
-
-  it('确认作废过的编号晚到不写入', async () => {
+  await step('确认作废过的编号晚到不写入', async () => {
     const key = randomUUID();
     expect((await api(ctx.app, boss, 'POST', `/api/erp/ops/${key}/abandon`, { type: 'space_import', summary: '测试作废' })).body).toEqual({ found: false, abandoned: true });
     const late = await apply('zones', 'L1,合成大堂,,'.replace(/^/, '楼层,区域名(中文),区域名(英文),备注\r\n'), key);
     expect(late.body.error.code).toBe('OP_ABANDONED');
     expect((await ledger()).zones.some((z) => z.name === '合成大堂')).toBe(false);
   });
-
-  it('空间清单有错的整份不写，逐行列出问题', async () => {
+  await step('空间清单有错的整份不写，逐行列出问题', async () => {
     const bad = [
       '楼层,区域字母,编码,业态,容量（人）,建议显示名,面积,编码图原始标注,备注',
       'L9,S,S399,SPA,1,甲,,,',
@@ -158,8 +157,7 @@ describe('导入区域清单与空间清单', () => {
     const noHeader = await preview('spaces', '编码,业态\nS301,SPA');
     expect(noHeader.issues[0]!.message).toContain('表头缺少「楼层」列');
   });
-
-  it('空间清单：备注写「推断」「近邻标签」的标为推断；编码图原始标注记为别名；面积、容量可空', async () => {
+  await step('空间清单：备注写「推断」「近邻标签」的标为推断；编码图原始标注记为别名；面积、容量可空', async () => {
     const p = await preview('spaces', SPACES_CSV);
     expect([p.createCount, p.skipCount, p.inferredCount, p.siteCheckCount, p.issues]).toEqual([7, 0, 2, 0, []]);
     const r = await apply('spaces', SPACES_CSV);
@@ -174,8 +172,7 @@ describe('导入区域清单与空间清单', () => {
     expect(l.counts).toEqual({ spaces: 7, active: 7, unverified: 2, roomSpaces: 2, roomSpacesLinked: 0, roomSpacesWithoutBrand: 2 });
     await allChecksOk();
   });
-
-  it('再导入新文件：编码已在台账里的不覆盖、列出差异，只建新的；全是旧编码的拒绝；可选的「区域」列', async () => {
+  await step('再导入新文件：编码已在台账里的不覆盖、列出差异，只建新的；全是旧编码的拒绝；可选的「区域」列', async () => {
     const next = [
       '楼层,区域字母,编码,业态,容量(人),建议显示名,面积,编码图原始标注,备注,区域',
       'L3,S,S301,SPA,2,合成SPA 改名,,合成 SPA S301 1人间,,合成SPA区',
@@ -394,8 +391,8 @@ describe('逐条维护：新建、编辑、核对、别名、批量设区域', (
   }, 20_000);
 });
 
-describe('客房房间挂接空间（RQ-003 剩余项）', () => {
-  it('台账有客房后新建房间必须选空间，房号就是编码；只能挂在用的「客房」空间、一个空间一间房', async () => {
+test('客房房间挂接空间（RQ-003 剩余项）', async ({ step }) => {
+  await step('台账有客房后新建房间必须选空间，房号就是编码；只能挂在用的「客房」空间、一个空间一间房', async () => {
     expect((await saveRoom({ roomNo: '902', roomTypeId: roomType })).body.error.code).toBe('ROOM_SPACE_REQUIRED');
     const g301 = await space('G301');
     const r = await saveRoom({ roomNo: '', floor: '3', roomTypeId: roomType, spaceId: g301.id });
@@ -416,8 +413,7 @@ describe('客房房间挂接空间（RQ-003 剩余项）', () => {
     const [, link] = await spaceChecks(ctx.sql);
     expect([link!.ok, link!.detail]).toEqual([true, '挂接了空间的房间 1 间，房号都是空间编码、空间都是在用的「客房」；还没挂接的启用房间 1 间']);
   });
-
-  it('挂着的空间不能停用、不能改业态；换挂、取消挂接要写原因；挂着时房号不能另改', async () => {
+  await step('挂着的空间不能停用、不能改业态；换挂、取消挂接要写原因；挂着时房号不能另改', async () => {
     const g301 = await space('G301');
     const base = {
       floorId: g301.floorId,
@@ -454,8 +450,7 @@ describe('客房房间挂接空间（RQ-003 剩余项）', () => {
     expect(back.body.rooms.find((x: { id: number }) => x.id === room.G301)).toMatchObject({ roomNo: 'G301', spaceId: g301.id });
     await allChecksOk();
   });
-
-  it('有人住的房间不能改挂接；房态看板显示空间的显示名', async () => {
+  await step('有人住的房间不能改挂接；房态看板显示空间的显示名', async () => {
     expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/rooms/rules', { enabled: true, checkoutMinute: 720, lateFullMinute: 1080, hourlyGraceMinutes: 15, defaultDeposit: 0 })).status).toBe(200);
     expect((await api(ctx.app, ctx.owner, 'POST', '/api/frontdesk/tags/batch', { prefix: 'K', from: 1, to: 3, width: 3, zone: 'male' })).status).toBe(200);
     const v = await api(ctx.app, ctx.clerk, 'POST', '/api/frontdesk/checkins', { clientKey: randomUUID(), guests: [{ tagCode: 'K001', zone: 'male' }] });
@@ -472,8 +467,8 @@ describe('客房房间挂接空间（RQ-003 剩余项）', () => {
   });
 });
 
-describe('导出、只读树与自检', () => {
-  it('导出空间清单 CSV（含别名、核对状态、在用）', async () => {
+test('导出、只读树与自检', async ({ step }) => {
+  await step('导出空间清单 CSV（含别名、核对状态、在用）', async () => {
     const r = await api(ctx.app, boss, 'GET', '/api/admin/spaces/export');
     expect(r.status).toBe(200);
     const lines = String(r.body).replace(/^﻿/, '').trim().split('\r\n');
@@ -483,16 +478,14 @@ describe('导出、只读树与自检', () => {
     expect(lines.find((l) => l.includes(',F312,'))).toContain(',推断,按品牌平面图推断,是');
     expect((await api(ctx.app, ctx.clerk, 'GET', '/api/admin/spaces/export')).status).toBe(403);
   });
-
-  it('只读树：只含在用的楼层、区域、空间；前台客房岗位也能看', async () => {
+  await step('只读树：只含在用的楼层、区域、空间；前台客房岗位也能看', async () => {
     const tree = (await api(ctx.app, ctx.clerk, 'GET', '/api/spaces/tree')).body as SpaceTree;
     const l3 = tree.floors.find((f) => f.code === 'L3')!;
     expect(l3.zones.find((z) => z.name === '合成SPA区')!.spaces.map((s) => s.code)).toEqual(['S301', 'S302', 'S303']);
     expect(l3.spaces.find((s) => s.code === 'G301')).toMatchObject({ roomId: room.G301, aliases: ['合成客房 G301', '客房 C5'] });
     expect(tree.floors.find((f) => f.code === 'L1')!.zones).toEqual([]);
   });
-
-  it('自检能发现挂接不一致', async () => {
+  await step('自检能发现挂接不一致', async () => {
     await allChecksOk();
     await ctx.sql`UPDATE rooms SET room_no = 'ZZ1' WHERE id = ${room['901']!}`;
     await allChecksOk();
@@ -502,8 +495,7 @@ describe('导出、只读树与自检', () => {
     await ctx.sql`UPDATE rooms SET room_no = 'G301' WHERE id = ${room.G301!}`;
     await allChecksOk();
   });
-
-  it('自检不符超过 5 处时报准确总数，只列 5 处作例子', async () => {
+  await step('自检不符超过 5 处时报准确总数，只列 5 处作例子', async () => {
     const l3 = await floorId('L3');
     const [row] = await ctx.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM spaces WHERE floor_id = ${l3} AND active`;
     const n = row!.n;

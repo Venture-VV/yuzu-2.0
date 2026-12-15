@@ -8,6 +8,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import type { DishesBoard } from '../src/shared/dishes';
 import { carriedDishEntries, type PriceCatalogEntry, type PriceCatalogOverview, type PriceCatalogSet, type PriceImportPreview } from '../src/shared/price-catalog';
 import { priceSheet, priceWorkbook, type Row } from './price-workbook';
@@ -91,8 +92,8 @@ describe('零点菜品认水吧、果吧两节', () => {
   });
 });
 
-describe('价目表新建的菜按节归位', () => {
-  it('出品口、小类、售卖餐段照节定；挂小类的默认档口；没设默认档口的成草稿、先不上架', async () => {
+test('价目表新建的菜按节归位', async ({ step }) => {
+  await step('出品口、小类、售卖餐段照节定；挂小类的默认档口；没设默认档口的成草稿、先不上架', async () => {
     await activate((await importDishes(book([...BREAKFAST, ...LUNCH, ...WATER, ...FRUIT]))).id);
     expect(await dish('合成牛肉粥')).toMatchObject({ outlet: 'restaurant', group: '餐饮', stationId: hot, salePeriods: ['breakfast'], active: true });
     expect((await dish('合成牛肉粥')).draft ?? []).toEqual([]);
@@ -105,8 +106,7 @@ describe('价目表新建的菜按节归位', () => {
     expect(await dish('合成双皮奶')).toMatchObject({ outlet: 'water', group: '糖水', active: false, draft: ['出品档口'] });
     expect(await dish('合成果盘')).toMatchObject({ outlet: 'fruit', active: false, draft: ['出品档口'] });
   });
-
-  it('草稿的菜：再切换生效一次也不上架；补齐以前不能上架；设好小类的默认档口就能上架，价目表那一项照旧在用', async () => {
+  await step('草稿的菜：再切换生效一次也不上架；补齐以前不能上架；设好小类的默认档口就能上架，价目表那一项照旧在用', async () => {
     await activate((await importDishes(book([...BREAKFAST, ...LUNCH, ...WATER, ...FRUIT]))).id);
     expect((await dish('合成双皮奶')).active).toBe(false);
     const early = await setActive('合成双皮奶', true);
@@ -121,8 +121,8 @@ describe('价目表新建的菜按节归位', () => {
   });
 });
 
-describe('菜品管理上架、下架写回价目表', () => {
-  it('下架一道：生效中那一项停用、草稿里同名的一起停用，留痕「菜品管理下架」；草稿切换生效后这道菜还是下架的', async () => {
+test('菜品管理上架、下架写回价目表', async ({ step }) => {
+  await step('下架一道：生效中那一项停用、草稿里同名的一起停用，留痕「菜品管理下架」；草稿切换生效后这道菜还是下架的', async () => {
     const draft = await importDishes(book([...BREAKFAST, ...LUNCH, ...WATER, ...FRUIT]));
     const off = await setActive('合成柠檬茶', false);
     expect(off.status, JSON.stringify(off.body)).toBe(200);
@@ -138,8 +138,7 @@ describe('菜品管理上架、下架写回价目表', () => {
     expect(on.status, JSON.stringify(on.body)).toBe(200);
     expect((await activeEntry('合成柠檬茶'))!.active).toBe(true);
   });
-
-  it('成批下架、上架：每一道对接的那一项都跟着改', async () => {
+  await step('成批下架、上架：每一道对接的那一项都跟着改', async () => {
     const pick = await Promise.all(['合成牛肉粥', '合成乳鸽'].map(dish));
     const bulk = (active: boolean, revs: string[]) => api(ctx.app, ctx.owner, 'POST', '/api/dining/dishes/active-bulk', { clientKey: randomUUID(), ids: pick.map((d) => d.id), revs, active });
     const off = await bulk(
@@ -158,8 +157,8 @@ describe('菜品管理上架、下架写回价目表', () => {
   });
 });
 
-describe('以新表为准只换新表写到的那几处', () => {
-  it('只导餐厅那几节：水吧、果吧的条目照原样带过来（编码不变），菜一道不动；餐厅表里没有的停用', async () => {
+test('以新表为准只换新表写到的那几处', async ({ step }) => {
+  await step('只导餐厅那几节：水吧、果吧的条目照原样带过来（编码不变），菜一道不动；餐厅表里没有的停用', async () => {
     const before = await entries((await overview()).active!.id);
     const draft = await importDishes(book([...BREAKFAST, [2, null, '合成虾饺', 32, '笼']]));
     const got = await entries(draft.id);
@@ -177,8 +176,7 @@ describe('以新表为准只换新表写到的那几处', () => {
     expect((await dish('合成乳鸽')).active).toBe(false);
     expect(await dish('合成虾饺')).toMatchObject({ outlet: 'restaurant', salePeriods: ['breakfast'], active: true });
   });
-
-  it('只导水吧、勾了「覆盖餐厅原有的菜」：不覆盖，餐厅原有的菜照旧在卖；餐厅的条目照原样带过来', async () => {
+  await step('只导水吧、勾了「覆盖餐厅原有的菜」：不覆盖，餐厅原有的菜照旧在卖；餐厅的条目照原样带过来', async () => {
     const [own] = await ctx.sql<{ id: number }[]>`
       INSERT INTO service_items (name, category, price, station_id, dining_outlet, dining_group) VALUES ('合成手工菜', '餐饮', 4200, ${hot}, 'restaurant', '餐饮') RETURNING id`;
     const draft = await importDishes(book(WATER), { replaceDishes: true });
@@ -190,8 +188,7 @@ describe('以新表为准只换新表写到的那几处', () => {
     expect(mine!.active).toBe(true);
     expect((await dish('合成虾饺')).active).toBe(true);
   });
-
-  it('带过来的排在新表后面、各节先后不变；新表一项零点菜品都没有时原来的全部带过来', () => {
+  await step('带过来的排在新表后面、各节先后不变；新表一项零点菜品都没有时原来的全部带过来', () => {
     const e = (section: string, sortOrder: number) => ({ sheet: 'dish' as const, section, sortOrder });
     const base = [e('早餐', 1), e('水吧', 3), e('水吧', 2), e('果吧', 4), { sheet: 'store' as const, section: '门票', sortOrder: 1 }];
     expect(carriedDishEntries(base, [e('午餐', 1), e('午餐', 5)])).toEqual([e('水吧', 6), e('水吧', 7), e('果吧', 8)]);

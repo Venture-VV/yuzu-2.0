@@ -3,6 +3,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { createStaff } from '../src/server/modules/staff';
 import { api, login, PASSWORD, setup, type TestContext } from './helpers';
 
@@ -84,8 +85,8 @@ describe('桌台点单下架（A05）', () => {
   });
 });
 
-describe('退菜按金额分级（B02）', () => {
-  it('小额（≤ ¥50）直接退、不受「本人 15 分钟内」限制；大额要经理或当场授权，授权绑定这一条和金额；退菜记录写明怎么批的', async () => {
+test('退菜按金额分级（B02）', async ({ step }) => {
+  await step('小额（≤ ¥50）直接退、不受「本人 15 分钟内」限制；大额要经理或当场授权，授权绑定这一条和金额；退菜记录写明怎么批的', async () => {
     const v = await enter();
     // 店主点的单：店员不是登记人
     expect(
@@ -143,8 +144,7 @@ describe('退菜按金额分级（B02）', () => {
     expect(rows.some((r) => r.includes('当场授权（值班经理）'))).toBe(true);
     expect(rows.at(-1)!.startsWith('合计')).toBe(true);
   });
-
-  it('上限可改：设成 0 不分级（照旧本人 15 分钟内或经理）', async () => {
+  await step('上限可改：设成 0 不分级（照旧本人 15 分钟内或经理）', async () => {
     expect((await rules({ voidFreeCents: 0 })).status).toBe(200);
     const v = await enter();
     expect((await order(v, [{ itemId: item['鲜榨橙汁']!, quantity: 1 }], 2800, ctx.owner)).status).toBe(200);

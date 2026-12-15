@@ -7,6 +7,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { businessDayStart } from '@shared/business-date';
 import type { TechBookingList, TechBookingRow } from '@shared/tech-bookings';
 import type { TechPerformance } from '@shared/technician-performance';
@@ -131,7 +132,7 @@ describe('离职与复职（第 4 条）', () => {
   });
 });
 
-describe('班次结束自动下牌（第 6 条）', () => {
+test('班次结束自动下牌（第 6 条）', async ({ step: checkStep }) => {
   const actor = (): Actor => ({ id: ctx.ownerId, username: 'owner', displayName: '测试店主', role: 'owner', duties: [], mustChangePassword: false });
   const deps = () => ({ sql: ctx.sql, config: ctx.config }) as unknown as Deps;
   let zero = 0;
@@ -141,7 +142,7 @@ describe('班次结束自动下牌（第 6 条）', () => {
       SELECT kind, detail FROM technician_events WHERE technician_id = ${tech[no]!} AND detail->>'auto' = 'shift_end' ORDER BY id`),
   ];
 
-  it('规则关着不动；开关只给有权限的；开了以后按人下牌、记日志；只做一次', async () => {
+  await checkStep('规则关着不动；开关只给有权限的；开了以后按人下牌、记日志；只做一次', async () => {
     zero = businessDayStart(date, ctx.config.timezone, 0).getTime();
     // A 班 10:00–14:00，B 班 15:00–18:00
     const a = await api(ctx.app, ctx.owner, 'POST', '/api/technician-admin/shifts', { name: 'A班', startMinute: 600, endMinute: 840 });
@@ -212,15 +213,14 @@ describe('班次结束自动下牌（第 6 条）', () => {
     expect(await sweepShiftEnds(deps(), at(1205))).toBe(0);
     expect((await stateOf('85')).state).toBe('on');
   });
-
-  it('关掉以后回到人工下牌', async () => {
+  await checkStep('关掉以后回到人工下牌', async () => {
     expect((await api(ctx.app, ctx.owner, 'PUT', '/api/technician-admin/shift-end-auto-off', { enabled: false })).body.shiftEndAutoOff).toBe(false);
     expect(await sweepShiftEnds(deps(), at(1085))).toBe(0);
     expect((await stateOf('85')).state).toBe('on');
   });
 });
 
-describe('预约技师（第 5 条）', () => {
+test('预约技师（第 5 条）', async ({ step: checkStep }) => {
   let tomorrow = '';
   /** 明天这个营业日 hh:mm（店的时区）开始 */
   const startAt = (hhmm: string) => {
@@ -240,7 +240,7 @@ describe('预约技师（第 5 条）', () => {
   const step = (b: TechBookingRow, action: string) =>
     api<TechBookingRow>(ctx.app, ctx.owner, 'POST', `/api/tech-bookings/${b.id}/step`, { clientKey: randomUUID(), action, expectedVersion: b.version });
 
-  it('四个必填；先付款的走完四步才能到店；提成人按工号找；原样重提不重复建', async () => {
+  await checkStep('四个必填；先付款的走完四步才能到店；提成人按工号找；原样重提不重复建', async () => {
     tomorrow = new Date(Date.parse(`${date}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
     // 必填：姓名、电话、技师、时间
     expect((await create({ startsAt: startAt('14:00'), guestName: '' })).status).toBe(400);
@@ -324,8 +324,7 @@ describe('预约技师（第 5 条）', () => {
     const [session] = await ctx.sql<{ sessionNo: string }[]>`SELECT session_no FROM technician_sessions WHERE booking_id = ${b.id}`;
     expect((await listed()).sessionNo).toBe(session!.sessionNo);
   });
-
-  it('技师邀约跳过接单；不先付款的到店、店外从待接单开始；列表按日期、带组别与技师；最多查 92 天', async () => {
+  await checkStep('技师邀约跳过接单；不先付款的到店、店外从待接单开始；列表按日期、带组别与技师；最多查 92 天', async () => {
     const invite = await create({ bookingType: 'invite', startsAt: startAt('18:00') });
     expect(invite.status, JSON.stringify(invite.body)).toBe(200);
     expect(invite.body.stage).toBe('confirming');

@@ -3,6 +3,7 @@
 // 预览码 30 分钟有效；发布、回滚记审计。
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { defaultStudioDoc, type StudioDoc, type StudioNode } from '../src/shared/studio';
 import { createStaff } from '../src/server/modules/staff';
 import { readPublishedStudio, readStudioAssetFor } from '../src/server/modules/studio/published';
@@ -38,8 +39,8 @@ describe('设计师只进工作台', () => {
   });
 });
 
-describe('草稿、发布、回滚', () => {
-  it('没存过时是默认版面（rev 0）；存草稿带版本号，对不上拒绝；不合格式、按界面登记不过的存不进去', async () => {
+test('草稿、发布、回滚', async ({ step }) => {
+  await step('没存过时是默认版面（rev 0）；存草稿带版本号，对不上拒绝；不合格式、按界面登记不过的存不进去', async () => {
     const s = await state();
     expect(s.draft.rev).toBe(0);
     expect(s.published).toBeNull();
@@ -65,8 +66,7 @@ describe('草稿、发布、回滚', () => {
     expect((await save(1, html)).body.error.code).toBe('STUDIO_FORMAT');
     expect((await state()).draft.rev).toBe(1);
   });
-
-  it('发布：检查过了才发；原样重提只发一版、内容不同拒绝；平板的菜单里带上这一版，按编号取得到版面', async () => {
+  await step('发布：检查过了才发；原样重提只发一版、内容不同拒绝；平板的菜单里带上这一版，按编号取得到版面', async () => {
     const key = randomUUID();
     const r = await api(ctx.app, designer, 'POST', '/api/studio/emenu/publish', { clientKey: key, rev: 1, note: '换强调色' });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
@@ -89,8 +89,7 @@ describe('草稿、发布、回滚', () => {
     expect((await api(ctx.app, ctx.clerk, 'GET', `/api/studio/docs/${r.body.id}`)).status).toBe(200);
     expect((await api(ctx.app, null, 'GET', `/api/studio/docs/${r.body.id}`)).status).toBe(401);
   });
-
-  it('发布时草稿又改过拒绝；缺了必需的功能块、用了素材库里没有的图，检查拦下（红的）', async () => {
+  await step('发布时草稿又改过拒绝；缺了必需的功能块、用了素材库里没有的图，检查拦下（红的）', async () => {
     const stale = await api(ctx.app, designer, 'POST', '/api/studio/emenu/publish', { clientKey: randomUUID(), rev: 2, note: 'x' });
     expect(stale.body.error.code).toBe('STUDIO_REV');
 
@@ -121,8 +120,7 @@ describe('草稿、发布、回滚', () => {
     expect(messages).toContain('起始页缺了「版权行（长按 3 秒退出平板）」：从左边「插入 → 功能块」加回来');
     expect(messages).toContain('「海报」用的图片不在素材库里');
   });
-
-  it('回滚：照旧的一版再发一版（只追加），记谁回滚的；发布、回滚都记审计', async () => {
+  await step('回滚：照旧的一版再发一版（只追加），记谁回滚的；发布、回滚都记审计', async () => {
     // 先把草稿改好发第 2 版（起始页加一行字）
     const doc = clone(defaultStudioDoc('emenu'));
     doc.theme.colors.tan = '#8a6d3b';
@@ -176,8 +174,7 @@ describe('草稿、发布、回滚', () => {
       ['studio_rollback', 3],
     ]);
   });
-
-  it('结果待确认：确认作废以后，原来那一次再到也不会发；查回认得出已经发了的', async () => {
+  await step('结果待确认：确认作废以后，原来那一次再到也不会发；查回认得出已经发了的', async () => {
     const lost = randomUUID();
     const fence = await api(ctx.app, designer, 'POST', `/api/erp/ops/${lost}/abandon`, { type: 'studio_publish', summary: '发布' });
     expect(fence.status, JSON.stringify(fence.body)).toBe(200);
@@ -193,8 +190,8 @@ describe('草稿、发布、回滚', () => {
   });
 });
 
-describe('素材与预览码', () => {
-  it('只收真图片：PNG 量出宽高、同一张只存一份；不是图片的、SVG 里有脚本或外部链接的不收；SVG 送出去带禁止脚本的 CSP', async () => {
+test('素材与预览码', async ({ step }) => {
+  await step('只收真图片：PNG 量出宽高、同一张只存一份；不是图片的、SVG 里有脚本或外部链接的不收；SVG 送出去带禁止脚本的 CSP', async () => {
     const a = await api(ctx.app, designer, 'POST', '/api/studio/assets', { name: '点.png', data: PNG_1x1 });
     expect(a.status, JSON.stringify(a.body)).toBe(200);
     expect(a.body).toMatchObject({ mime: 'image/png', width: 1, height: 1, name: '点.png', uploadedBy: '测试设计师' });
@@ -218,8 +215,7 @@ describe('素材与预览码', () => {
     expect(got.headers['x-content-type-options']).toBe('nosniff');
     expect((await api(ctx.app, designer, 'GET', '/api/studio/assets')).body.map((x: { id: string }) => x.id)).toEqual(expect.arrayContaining([a.body.id, ok.body.id]));
   });
-
-  it('预览码：存当时的草稿，平板（登录的）凭码取得到，过期取不到', async () => {
+  await step('预览码：存当时的草稿，平板（登录的）凭码取得到，过期取不到', async () => {
     const doc = clone(defaultStudioDoc('emenu'));
     doc.theme.colors.ink = '#222222';
     const r = await api(ctx.app, designer, 'POST', '/api/studio/emenu/preview-code', { doc });
@@ -233,7 +229,7 @@ describe('素材与预览码', () => {
   });
 });
 
-describe('8.1.2：微信小程序的版面（给小程序线读）', () => {
+test('8.1.2：微信小程序的版面（给小程序线读）', async ({ step }) => {
   const PNG_2x1 = 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAEUlEQVR42mNk+M9Qz8DAwMAAAA4AAf8Y9gqmAAAAAElFTkSuQmCC';
   const image = (id: string, asset: string): StudioNode => ({
     type: 'image',
@@ -253,8 +249,7 @@ describe('8.1.2：微信小程序的版面（给小程序线读）', () => {
     radius: 0,
     fill: null,
   });
-
-  it('设计师能改小程序的版面；发布以前读不到（小程序用自己原来的页面），发布以后读得到这一版；图只给发布过的版面里用到的', async () => {
+  await step('设计师能改小程序的版面；发布以前读不到（小程序用自己原来的页面），发布以后读得到这一版；图只给发布过的版面里用到的', async () => {
     const overview = (await api(ctx.app, designer, 'GET', '/api/studio')).body;
     expect(overview.surfaces.map((x: { surface: string }) => x.surface)).toEqual(['emenu', 'mp']);
     const s = (await api(ctx.app, designer, 'GET', '/api/studio/mp')).body;
@@ -295,8 +290,7 @@ describe('8.1.2：微信小程序的版面（给小程序线读）', () => {
     // 只在平板菜单里用的图，小程序取不到
     expect(await readStudioAssetFor(ctx.sql, 'emenu', used)).toBeNull();
   });
-
-  it('组件（8.1.2）：小程序读到的版面里组件已经展开成普通节点（没有 instance、没有 components）；组件里的图取得到', async () => {
+  await step('组件（8.1.2）：小程序读到的版面里组件已经展开成普通节点（没有 instance、没有 components）；组件里的图取得到', async () => {
     const s = (await api(ctx.app, designer, 'GET', '/api/studio/mp')).body;
     const pic = (await api(ctx.app, designer, 'POST', '/api/studio/assets', { name: '组件里的图.png', data: PNG_2x1 })).body.id as string;
     const doc = clone(s.draft.doc);
@@ -344,8 +338,7 @@ describe('8.1.2：微信小程序的版面（给小程序线读）', () => {
     const v = (await api(ctx.app, designer, 'GET', `/api/studio/mp/versions/${pub.body.version}`)).body;
     expect(Object.keys(v.doc.components)).toEqual(['c-promo01']);
   });
-
-  it('小程序的版面里不认识的动作、字段存不进去；预览码在手机预览页取得到', async () => {
+  await step('小程序的版面里不认识的动作、字段存不进去；预览码在手机预览页取得到', async () => {
     const s = (await api(ctx.app, designer, 'GET', '/api/studio/mp')).body;
     const bad = clone(s.draft.doc);
     bad.screens.activity!.nodes.push({

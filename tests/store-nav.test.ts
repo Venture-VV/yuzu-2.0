@@ -1,6 +1,7 @@
 // 门店主导航按业务域分组（8.1.15，《浴族系统需求汇总》系统整体，docs/YUZU_REQ_V8115.md 3.G；
 // 2026-12-09 差评评查、差评公示放在「会员」组末尾，docs/CS_REVIEWS.md）：七组的顺序与名字、每个页面在哪一组、按权限与功能开关筛、地址属于哪一组；ERP「返回门店」回到哪一页照旧。
 import { describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { ALL_PERMISSIONS, type Permission } from '../src/shared/permissions';
 import { positionDefaults } from '../src/shared/positions';
 import { isStoreWorkPage, storeDomainOf, storePageDenied, storePageOf, visibleStoreNav } from '../src/client/components/storeNav';
@@ -31,8 +32,8 @@ const OWNER: Permission[] = [
 ];
 const canOf = (perms: Permission[]) => (p: Permission) => perms.includes(p);
 
-describe('主导航的业务域', () => {
-  it('九组按需求的顺序：前台、餐饮、康美养生、项目安排、休闲娱乐、技师、会员、财务、设置；每页在对的组里（店主 2026-12-14：「房态」拆成三组）', () => {
+test('主导航的业务域', async ({ step }) => {
+  await step('九组按需求的顺序：前台、餐饮、康美养生、项目安排、休闲娱乐、技师、会员、财务、设置；每页在对的组里（店主 2026-12-14：「房态」拆成三组）', () => {
     const nav = visibleStoreNav(canOf(OWNER), session({ permissions: OWNER }));
     expect(nav.map((d) => d.label)).toEqual(['前台', '餐饮', '康美养生', '项目安排', '休闲娱乐', '技师', '会员', '财务', '设置']);
     // 「房态」这一组不要了：三组各只有一个入口（侧栏上直接是那一页的链接）
@@ -61,8 +62,7 @@ describe('主导航的业务域', () => {
       'CRM 设置': '设置',
     });
   });
-
-  it('功能没开、没有权限的入口不显示，空了的组整组不显示', () => {
+  await step('功能没开、没有权限的入口不显示，空了的组整组不显示', () => {
     const off = visibleStoreNav(canOf(OWNER), session({ technicians: false, dining: false, rooms: false, permissions: OWNER }));
     // 房态中心（8.1.16）不看客房功能开没开：技师服务的房间、派对房、大厅都在里面
     // 休闲娱乐（8.2.20）：有房态操作就有，不看客房功能；项目安排要技师功能开着
@@ -102,8 +102,7 @@ describe('主导航的业务域', () => {
     const both: Permission[] = ['member.lookup', 'member.read'];
     expect(visibleStoreNav(canOf(both), session({ permissions: both })).flatMap((d) => d.items.map((i) => i.label))).toEqual(['会员']);
   });
-
-  it('子页面按自己的入口准入：休闲娱乐的房间不落到「休闲娱乐」开单页的权限上；每个入口自己的地址都认到自己（Codex 审查 #354）', () => {
+  await step('子页面按自己的入口准入：休闲娱乐的房间不落到「休闲娱乐」开单页的权限上；每个入口自己的地址都认到自己（Codex 审查 #354）', () => {
     expect(storePageOf('/crm/leisure/rooms')?.to).toBe('/crm/leisure/rooms');
     expect(storePageOf('/crm/leisure')?.to).toBe('/crm/leisure');
     // 没有开单权限、看得到「休闲娱乐」入口的岗位（打扫、派钟、收银、水吧果吧点单）点进去不被送回首页；开单的也进得去（从页头「房间」过来）
@@ -128,8 +127,7 @@ describe('主导航的业务域', () => {
     for (const perms of roles)
       for (const i of visibleStoreNav(canOf(perms), session({ permissions: perms })).flatMap((d) => d.items)) expect(storePageDenied(i.to, canOf(perms)), `${perms.join('+')} → ${i.to}`).toBe(false);
   });
-
-  it('地址属于哪一组：子页面也算；会员工作台只认「/crm」（店主 2026-11-24 起 CRM 在 /crm 下面）；改密码这类不属于任何一组', () => {
+  await step('地址属于哪一组：子页面也算；会员工作台只认「/crm」（店主 2026-11-24 起 CRM 在 /crm 下面）；改密码这类不属于任何一组', () => {
     expect(storeDomainOf('/crm/frontdesk')).toBe('frontdesk');
     expect(storeDomainOf('/crm/cashier')).toBe('frontdesk');
     expect(storeDomainOf('/crm/dining/ledger')).toBe('dining');
@@ -143,8 +141,7 @@ describe('主导航的业务域', () => {
     expect(storePageOf('/crm/shift')?.label).toBe('交班');
     expect(storePageOf('/admin/studio')?.label).toBe('CRM 设置');
   });
-
-  it('两个台的入口按各自的权限（YB2）；只有菜品权限、进不了餐饮的看到「菜品」（CP7），都在对的组里', () => {
+  await step('两个台的入口按各自的权限（YB2）；只有菜品权限、进不了餐饮的看到「菜品」（CP7），都在对的组里', () => {
     const cashierOnly: Permission[] = ['frontdesk.read', 'frontdesk.checkout'];
     // 只有结账的：看得到收银台，没有发卡台（结账权限另外还带出餐饮、客房的看账单）
     const cashierItems = visibleStoreNav(canOf(cashierOnly), session({ permissions: cashierOnly })).flatMap((d) => d.items.map((i) => i.label));
@@ -191,9 +188,9 @@ describe('客服（2026-12-09，docs/CS_REVIEWS.md）', () => {
   });
 });
 
-describe('8.1.37：只有「餐饮台账」也进得了餐饮（Codex 审查 f260ca3）', () => {
+test('8.1.37：只有「餐饮台账」也进得了餐饮（Codex 审查 f260ca3）', async ({ step }) => {
   // 重点观察：技师组 1280 × 720 不用滚动；来源 PR #355 视口冒烟（小屏电脑主导航多出一项要滚动）
-  it('包房终端不占技师组的一行：看得到技师管理的从它的页头进；只来响应呼叫的岗位侧栏留一个入口；地址按自己的权限准入、属于技师组', () => {
+  await step('包房终端不占技师组的一行：看得到技师管理的从它的页头进；只来响应呼叫的岗位侧栏留一个入口；地址按自己的权限准入、属于技师组', () => {
     for (const perms of [OWNER, ['technician.dispatch'], ['technician.manage']] as Permission[][]) {
       const tech = visibleStoreNav(canOf(perms), session({ permissions: perms })).find((d) => d.key === 'technicians');
       expect(tech?.items.map((i) => i.to) ?? [], perms.join('+')).not.toContain('/crm/room-terminals');
@@ -214,8 +211,7 @@ describe('8.1.37：只有「餐饮台账」也进得了餐饮（Codex 审查 f26
     // 只管打扫的后勤（库存、采购、财务都带打扫权限）不多出这个入口
     expect(storePageDenied('/crm/room-terminals', canOf(['room.housekeep']))).toBe(true);
   });
-
-  it('只给 dining.ledger：主导航有「餐饮」；什么都没有的没有', () => {
+  await step('只给 dining.ledger：主导航有「餐饮」；什么都没有的没有', () => {
     const only = ['dining.ledger'] as Permission[];
     const nav = visibleStoreNav(canOf(only), session({ permissions: only }));
     expect(nav.flatMap((d) => d.items.map((i) => i.to))).toContain('/crm/dining');
@@ -224,8 +220,8 @@ describe('8.1.37：只有「餐饮台账」也进得了餐饮（Codex 审查 f26
   });
 });
 
-describe('技师预约挪到钟房（店主 2026-12-14《技师预约功能需求》，docs/TECH_1213.md 第 10 节，TB1–TB2、TB5）', () => {
-  it('技师组里排在上钟轮播与技师管理之间；地址属于技师组、按「技师预约」准入；技师功能没开不显示', () => {
+test('技师预约挪到钟房（店主 2026-12-14《技师预约功能需求》，docs/TECH_1213.md 第 10 节，TB1–TB2、TB5）', async ({ step }) => {
+  await step('技师组里排在上钟轮播与技师管理之间；地址属于技师组、按「技师预约」准入；技师功能没开不显示', () => {
     const perms: Permission[] = [...OWNER, 'booking.technician'];
     const tech = visibleStoreNav(canOf(perms), session({ permissions: perms })).find((d) => d.key === 'technicians')!;
     expect(tech.items.map((i) => i.label)).toEqual(['钟房', '上钟播报', '泡池', '上钟轮播', '技师预约', '技师管理']);
@@ -255,8 +251,7 @@ describe('技师预约挪到钟房（店主 2026-12-14《技师预约功能需�
         .map((i) => i.to),
     ).not.toContain('/crm/tech-bookings');
   });
-
-  it('保健部负责人默认看得到、员工默认看不到（TB2，迁移 976）', () => {
+  await step('保健部负责人默认看得到、员工默认看不到（TB2，迁移 976）', () => {
     const lead = positionDefaults('wellness.lead', ALL_PERMISSIONS);
     const staff = positionDefaults('wellness.staff', ALL_PERMISSIONS);
     expect(lead).toContain('booking.technician');
@@ -266,8 +261,7 @@ describe('技师预约挪到钟房（店主 2026-12-14《技师预约功能需�
     expect(storePageDenied('/crm/tech-bookings', canOf(lead))).toBe(false);
     expect(storePageDenied('/crm/tech-bookings', canOf(staff))).toBe(true);
   });
-
-  it('前台「预约」只要「预约」权限：只有「技师预约」的（保健部负责人）前台组里没有「预约」、进不去（TB5）', () => {
+  await step('前台「预约」只要「预约」权限：只有「技师预约」的（保健部负责人）前台组里没有「预约」、进不去（TB5）', () => {
     const lead = positionDefaults('wellness.lead', ALL_PERMISSIONS);
     expect(lead).not.toContain('booking.manage');
     const items = visibleStoreNav(canOf(lead), session({ permissions: lead })).flatMap((d) => d.items);

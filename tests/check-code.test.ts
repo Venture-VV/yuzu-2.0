@@ -1,6 +1,7 @@
 // 代码整洁检查（8.1.3，scripts/check-code.mjs）：三条规则各自认得出该认的、放得过该放的；小程序线的文件不查；
 // 编译器没跑完（被信号终止、没有诊断却失败）不当成通过（Codex 验收 v8.1.12 报的那一条）
 import { describe, expect, it } from 'vitest';
+import { test } from './steps';
 import {
   compilerIncomplete,
   compilerProblems,
@@ -53,8 +54,8 @@ describe('只用到类型的导入', () => {
   });
 });
 
-describe('名词统一（8.1.15）', () => {
-  it('菜卖完写「沽清」：旧写法逐行报出来，新写法不报', () => {
+test('名词统一（8.1.15）', async ({ step }) => {
+  await step('菜卖完写「沽清」：旧写法逐行报出来，新写法不报', () => {
     // 旧写法用转义拼出来，这份用例自己不被查到
     const old = '\u4f30\u6e05';
     const code = [`const a = '已${old}';`, "const b = '已沽清';", `// ${old}只管今天`].join('\n');
@@ -62,8 +63,7 @@ describe('名词统一（8.1.15）', () => {
     expect(found.map((f) => f.line)).toEqual([1, 3]);
     expect(found[0]!.text).toContain('沽清');
   });
-
-  it('库存长期不动的写「久未出库」（店主 2026-12-13）：两种旧写法都逐行报出来，新写法不报', () => {
+  await step('库存长期不动的写「久未出库」（店主 2026-12-13）：两种旧写法都逐行报出来，新写法不报', () => {
     // 两种旧写法（最早的、2026-12-09 定的）都用转义拼出来，这份用例自己不被查到
     const older = '\u5446\u6ede';
     const old = '\u5f85\u6ede';
@@ -72,8 +72,7 @@ describe('名词统一（8.1.15）', () => {
     expect(found.map((f) => f.line)).toEqual([1, 3, 4]);
     for (const f of found) expect(f.text).toContain('久未出库');
   });
-
-  it('供应链术语（店主 2026-12-13）：纳入库存的物料写「库存物料」、没录过的写「未录初始库存」；财务的期初、「接受管理」不误报', () => {
+  await step('供应链术语（店主 2026-12-13）：纳入库存的物料写「库存物料」、没录过的写「未录初始库存」；财务的期初、「接受管理」不误报', () => {
     const tracked = '\u53d7\u7ba1\u7269\u6599';
     const noOpening = '\u672a\u5efa\u671f\u521d';
     const code = [
@@ -107,7 +106,7 @@ describe('没用到的导入、变量、参数', () => {
   });
 });
 
-describe('编译器没跑完不算通过', () => {
+test('编译器没跑完不算通过', async ({ step }) => {
   type Result = { status: number | null; signal: string | null; code: string | null; output: string };
   const incomplete = compilerIncomplete as (r: Result) => string | null;
   const problems = compilerProblems as (r: Result) => string[];
@@ -115,31 +114,27 @@ describe('编译器没跑完不算通过', () => {
   const UNUSED = "src/client/a.tsx(1,10): error TS6133: 'x' is declared but its value is never read.";
   const TYPE_ERROR = "src/server/c.ts(9,9): error TS2322: Type 'string' is not assignable to type 'number'.";
 
-  it('正常结束、或者带着诊断失败，都算跑完', () => {
+  await step('正常结束、或者带着诊断失败，都算跑完', () => {
     expect(incomplete({ status: 0, signal: null, code: null, output: '' })).toBeNull();
     expect(incomplete({ status: 2, signal: null, code: null, output: `${UNUSED}\n` })).toBeNull();
     expect(incomplete({ status: 1, signal: null, code: null, output: `${TYPE_ERROR}\n` })).toBeNull();
   });
-
-  it('被信号终止：没有输出、或者已经吐出一部分诊断，都算没跑完', () => {
+  await step('被信号终止：没有输出、或者已经吐出一部分诊断，都算没跑完', () => {
     expect(incomplete({ status: null, signal: 'SIGKILL', code: null, output: '' })).toContain('SIGKILL');
     expect(incomplete({ status: null, signal: 'SIGABRT', code: null, output: 'FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory' })).toContain('SIGABRT');
     expect(incomplete({ status: null, signal: 'SIGTERM', code: null, output: `${UNUSED}\n` })).toContain('SIGTERM');
   });
-
-  it('输出超出缓冲被截断：说的是截断，不说成内存不够', () => {
+  await step('输出超出缓冲被截断：说的是截断，不说成内存不够', () => {
     const cut = incomplete({ status: null, signal: 'SIGTERM', code: 'ENOBUFS', output: `${UNUSED}\n` });
     expect(cut).toContain('截断');
     expect(cut).not.toContain('内存');
   });
-
-  it('退出码不是 0 却没有诊断、根本没起来，都算没跑完', () => {
+  await step('退出码不是 0 却没有诊断、根本没起来，都算没跑完', () => {
     expect(incomplete({ status: 137, signal: null, code: null, output: '' })).toContain('137');
     expect(incomplete({ status: 1, signal: null, code: null, output: "Error: Cannot find module 'typescript'" })).toContain('没有任何诊断');
     expect(incomplete({ status: null, signal: null, code: 'ENOENT', output: '' })).toContain('ENOENT');
   });
-
-  it('没跑完只报这一条；跑完了照常分成类型的错与没用到的，都没有就是空', () => {
+  await step('没跑完只报这一条；跑完了照常分成类型的错与没用到的，都没有就是空', () => {
     const killed = problems({ status: null, signal: 'SIGKILL', code: null, output: `${UNUSED}\n` });
     expect(killed).toHaveLength(1);
     expect(killed[0]).toContain('SIGKILL');
@@ -154,8 +149,7 @@ describe('编译器没跑完不算通过', () => {
     // 小程序线的文件里有没用到的：编译器带着诊断失败（算跑完），主线这边没有要报的
     expect(problems({ status: 2, signal: null, code: null, output: "src/server/modules/mp/coupon-center.ts(51,9): error TS6133: 'boundMember' is declared but its value is never read." })).toEqual([]);
   });
-
-  it('真起一个子进程：被 SIGKILL 杀掉的、不带诊断就失败的，一路传到「有问题」', () => {
+  await step('真起一个子进程：被 SIGKILL 杀掉的、不带诊断就失败的，一路传到「有问题」', () => {
     const killed = run(['-e', "process.kill(process.pid, 'SIGKILL')"]);
     expect(killed.signal).toBe('SIGKILL');
     expect(killed.status).toBeNull();

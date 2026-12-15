@@ -1,5 +1,6 @@
 // 治理基线（工程治理一期，scripts/check-governance.mjs）：每一条认得出该认的、放得过该放的。不要数据库。
 import { describe, expect, it } from 'vitest';
+import { test } from './steps';
 // @ts-expect-error 脚本是 .mjs，没有类型声明
 import * as gov from '../scripts/check-governance.mjs';
 // @ts-expect-error 脚本是 .mjs，没有类型声明
@@ -31,8 +32,8 @@ const BASE = {
 };
 const same = { hexColors: { 'src/client/features/rooms': 2 }, fontSizes: ['12', '13'], largeFiles: ['src/server/modules/admin.ts'], deadExports: ['src/shared/a.ts:OLD'], duplicationPercent: 0.8 };
 
-describe('页面代码里的颜色与字号', () => {
-  it('只数字符串、模板、JSX 里的；注释里的、不是颜色的 # 不算（字符串里三四位的 #333 这类算颜色）', () => {
+test('页面代码里的颜色与字号', async ({ step }) => {
+  await step('只数字符串、模板、JSX 里的；注释里的、不是颜色的 # 不算（字符串里三四位的 #333 这类算颜色）', () => {
     const code = [
       '// 见 PR #107、颜色 #ffffff（注释不算）',
       'const a = \'#fff\'; const b = "#1A2b3C"; const c = `1px solid #00000080`;',
@@ -43,8 +44,7 @@ describe('页面代码里的颜色与字号', () => {
     expect(found.hex).toBe(6); // #fff、#1A2b3C、#00000080、#333、#f5f5f5、JSX 文字里的 #abc
     expect(found.fontSizes).toEqual({ '13': 2, '12.5': 1 });
   });
-
-  it('颜色按模块目录记数', () => {
+  await step('颜色按模块目录记数', () => {
     expect(['src/client/features/rooms/a/B.tsx', 'src/client/components/Brand.tsx', 'src/client/App.tsx', 'src/gateway/x/Y.tsx'].map(colorBucket)).toEqual([
       'src/client/features/rooms',
       'src/client/components',
@@ -69,15 +69,14 @@ describe('分层', () => {
   });
 });
 
-describe('与基线比', () => {
-  it('持平通过；变少只给提示', () => {
+test('与基线比', async ({ step }) => {
+  await step('持平通过；变少只给提示', () => {
     expect(compareBaseline(BASE, same)).toEqual({ problems: [], notes: [] });
     const fewer = compareBaseline(BASE, { hexColors: {}, fontSizes: ['12'], largeFiles: [], deadExports: [], duplicationPercent: 0.1 });
     expect(fewer.problems).toEqual([]);
     expect(fewer.notes).toHaveLength(4);
   });
-
-  it('颜色变多、新字号、新的大文件、新的没人引用的导出、重复率超上限，各报一条', () => {
+  await step('颜色变多、新字号、新的大文件、新的没人引用的导出、重复率超上限，各报一条', () => {
     const worse = compareBaseline(BASE, {
       hexColors: { 'src/client/features/rooms': 3, 'src/client/features/new': 1 },
       fontSizes: ['12', '13', '13.25'],
@@ -93,8 +92,7 @@ describe('与基线比', () => {
     expect(worse.problems[3]).toContain('src/shared/b.ts:NEW');
     expect(worse.problems[4]).toContain('1.01%');
   });
-
-  it('收紧基线时发现会放宽的地方', () => {
+  await step('收紧基线时发现会放宽的地方', () => {
     expect(loosened(BASE, { ...BASE, hexColors: { 'src/client/features/rooms': 1 }, deadExports: [] })).toEqual([]);
     expect(loosened(BASE, { ...BASE, hexColors: { 'src/client/features/rooms': 3 }, fontSizes: ['12', '13', '15'] })).toEqual(['颜色 src/client/features/rooms：2 → 3', 'fontSizes 新增 15']);
   });
@@ -199,15 +197,14 @@ describe('约定检查（docs/CONVENTIONS.md 里能查的几条）', () => {
   });
 });
 
-describe('打包体积', () => {
+test('打包体积', async ({ step }) => {
   const { bundleProblem, entryScripts } = bundle as { bundleProblem: (entryKb: number, maxKb: number) => string | null; entryScripts: (html: string) => string[] };
 
-  it('认出 index.html 直接引的入口脚本（样式表、预加载的不算）', () => {
+  await step('认出 index.html 直接引的入口脚本（样式表、预加载的不算）', () => {
     const html = '<link rel="stylesheet" href="/assets/index-a.css"><link rel="modulepreload" href="/assets/vendor-b.js"><script type="module" crossorigin src="/assets/index-c.js"></script>';
     expect(entryScripts(html)).toEqual(['assets/index-c.js']);
   });
-
-  it('首屏总量同时计入直接入口和模块预加载，重复链接只计一次，排除样式表和页面提示', () => {
+  await step('首屏总量同时计入直接入口和模块预加载，重复链接只计一次，排除样式表和页面提示', () => {
     const { initialScripts } = bundle as { initialScripts: (html: string) => string[] };
     const html = [
       '<link rel="stylesheet" href="/assets/one.css">',
@@ -219,17 +216,16 @@ describe('打包体积', () => {
     ].join('');
     expect(initialScripts(html).sort()).toEqual(['assets/entry.js', 'assets/more.js', 'assets/vendor.js']);
   });
-
-  it('刚好在上限里通过，超了报出来', () => {
+  await step('刚好在上限里通过，超了报出来', () => {
     expect(bundleProblem(900, 900)).toBeNull();
     expect(bundleProblem(901, 900)).toContain('901 KB');
   });
 });
 
-describe('界面手艺（docs/UI_CRAFT.md 第 11 节，2026-12-04）', () => {
+test('界面手艺（docs/UI_CRAFT.md 第 11 节，2026-12-04）', async ({ step }) => {
   const { conventionCounts } = gov as { conventionCounts: (file: string, code: string) => Record<string, number> };
 
-  it('页面里的几条各自记数；注释里的不算', () => {
+  await step('页面里的几条各自记数；注释里的不算', () => {
     const page = [
       'export const A = () => <div className="transition-all duration-500 h-screen">✔ 好</div>;',
       'export const B = () => <div className="transition-[width] duration-[180ms]" />;',
@@ -246,23 +242,18 @@ describe('界面手艺（docs/UI_CRAFT.md 第 11 节，2026-12-04）', () => {
       'screen-vh': 1,
     });
   });
-
-  it('外层用 focus-within 画框的文件、表情面板、电子菜单的时长不算', () => {
+  await step('外层用 focus-within 画框的文件、表情面板、电子菜单的时长不算', () => {
     expect(conventionCounts('src/client/features/x/Desk.tsx', '<label className="focus-within:ring-2"><input className="outline-none" /></label>')).toEqual({});
     expect(conventionCounts('src/client/features/oa/ImPages.tsx', "const EMOJI = ['😀', '👍'];")).toEqual({});
     expect(conventionCounts('src/client/features/emenu/emenu.css', '.a { animation: em-fade 0.45s ease-out both; }')).toEqual({});
   });
-
-  it('样式表：transition: all、过渡宽高、超过 300ms 的非循环动画、100vh；转圈这类 infinite 不算', () => {
+  await step('样式表：transition: all、过渡宽高、超过 300ms 的非循环动画、100vh；转圈这类 infinite 不算', () => {
     const css = '.a { transition: all 0.2s; } .b { transition: width 180ms ease; } .c { animation: draw 0.5s ease-out; } .d { animation: spin 1s linear infinite; } .e { height: 100vh; }';
     expect(conventionCounts('src/client/features/x/x.css', css)).toEqual({ 'transition-all': 1, 'transition-layout': 1, 'slow-motion': 1, 'screen-vh': 1 });
   });
+  await step('硬规则：animate-bounce、scale-0、禁止缩放（基线 0）', () =>
+    expect(conventionCounts('src/client/features/x/Page.tsx', '<i className="animate-bounce scale-0" />')).toEqual({ 'motion-hard': 2 }),
+  );
 
-  it('硬规则：animate-bounce、scale-0、禁止缩放（基线 0）', () => {
-    expect(conventionCounts('src/client/features/x/Page.tsx', '<i className="animate-bounce scale-0" />')).toEqual({ 'motion-hard': 2 });
-  });
-
-  it('服务端、样式表的老规则不受影响', () => {
-    expect(conventionCounts('src/server/modules/x.ts', 'const a = "transition-all ✔";')).toEqual({});
-  });
+  await step('服务端、样式表的老规则不受影响', () => expect(conventionCounts('src/server/modules/x.ts', 'const a = "transition-all ✔";')).toEqual({}));
 });

@@ -10,6 +10,7 @@
 import { randomUUID } from 'node:crypto';
 import net from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { bridgeErrorEventValue, bridgeEventId, DEVICE_EVENT_VALUE_MAX, parseBridgeMessage, type Device, type DeviceJob, type DeviceOverview } from '../src/shared/devices';
 import { checkDevicesOnce, waitForDeviceJobs } from '../src/server/modules/devices';
 import { startMockPrinter, type MockPrinter } from '../src/server/devices/mock-printer';
@@ -76,8 +77,8 @@ afterAll(async () => {
   await ctx?.close();
 });
 
-describe('设备登记', () => {
-  it('新建：编号转大写、按种类整理字段；接法、所属设备不对拒绝；同一编号重提返回同一台', async () => {
+test('设备登记', async ({ step }) => {
+  await step('新建：编号转大写、按种类整理字段；接法、所属设备不对拒绝；同一编号重提返回同一台', async () => {
     const key = randomUUID();
     const body = {
       clientKey: key,
@@ -111,8 +112,7 @@ describe('设备登记', () => {
     const net = await create({ code: 'PRN-SY-03', name: '收银小票机 3', kind: 'printer', connection: 'network', host: '10.255.255.1' });
     expect(net.body).toMatchObject({ host: '10.255.255.1', port: 9100 });
   });
-
-  it('修改带版本号；种类不能改；地址变了状态回到未知；停用', async () => {
+  await step('修改带版本号；种类不能改；地址变了状态回到未知；停用', async () => {
     const d = await device('PRN-SY-03');
     const base = { name: d.name, kind: d.kind, area: d.area, connection: d.connection, host: d.host, port: d.port };
     expect((await api(ctx.app, ctx.owner, 'PUT', `/api/devices/${d.id}`, { ...base, expectedVersion: d.version + 5 })).body.error.code).toBe('VERSION_CONFLICT');
@@ -125,8 +125,7 @@ describe('设备登记', () => {
     // 停用的不能打
     expect((await job(d.id)).body.error.code).toBe('DEVICE_DISABLED');
   });
-
-  it('权限：店员能看、不能登记、不能测试打印；客户经理看不到', async () => {
+  await step('权限：店员能看、不能登记、不能测试打印；客户经理看不到', async () => {
     expect((await api(ctx.app, ctx.clerk, 'GET', '/api/devices/overview')).status).toBe(200);
     expect((await create({ code: 'PRN-X-01', name: 'x', kind: 'printer', connection: 'network' }, ctx.clerk)).status).toBe(403);
     const d = await device('PRN-SY-01');
@@ -171,8 +170,8 @@ describe('心跳与状态', () => {
   });
 });
 
-describe('打印任务', () => {
-  it('测试页发到打印机，中文与门店名都到了；同一编号只打一张', async () => {
+test('打印任务', async ({ step }) => {
+  await step('测试页发到打印机，中文与门店名都到了；同一编号只打一张', async () => {
     const d = await device('PRN-SY-01');
     const key = randomUUID();
     const before = printer.jobs.length;
@@ -196,8 +195,7 @@ describe('打印任务', () => {
     // 同一编号换了设备：拒绝
     expect((await job((await device('PRN-HC-01')).id, 'test_page', duty, key)).body.error.code).toBe('IDEMPOTENCY_CONFLICT');
   });
-
-  it('标签机打测试标签（TSPL）；读卡器不接打印；没填 IP 的拒绝', async () => {
+  await step('标签机打测试标签（TSPL）；读卡器不接打印；没填 IP 的拒绝', async () => {
     const l = await create({
       code: 'LBL-HC-01',
       name: '后厨标签机',
@@ -219,8 +217,7 @@ describe('打印任务', () => {
     expect(label.texts().at(-1)).toContain('测试标签');
     expect((await job((await device('PRN-HC-01')).id)).body.error.code).toBe('DEVICE_NOT_CONFIGURED');
   });
-
-  it('结果待确认：先确认作废，原请求晚到整笔拒绝；建好后查回能找到', async () => {
+  await step('结果待确认：先确认作废，原请求晚到整笔拒绝；建好后查回能找到', async () => {
     const d = await device('PRN-SY-01');
     const key = randomUUID();
     const abandon = await api(ctx.app, duty, 'POST', `/api/erp/ops/${key}/abandon`, { type: 'device_job', summary: '测试打印' });
@@ -236,8 +233,7 @@ describe('打印任务', () => {
     expect((await api(ctx.app, ctx.owner, 'GET', `/api/erp/ops/${dk}?type=device_create`)).body).toEqual({ found: true, abandoned: false, refId: nd.body.id });
     expect((await api(ctx.app, ctx.clerk, 'POST', `/api/erp/ops/${randomUUID()}/abandon`, { type: 'device_job' })).status).toBe(403);
   });
-
-  it('发完后打印机复位连接、或一直不确认收完：记中断、不重发、不当成打出，也不报在线（Codex 预检 3efa3fe P2）', async () => {
+  await step('发完后打印机复位连接、或一直不确认收完：记中断、不重发、不当成打出，也不报在线（Codex 预检 3efa3fe P2）', async () => {
     const drop = await startMockPrinter({ mode: 'drop' });
     const hold = await holdingPrinter();
     try {
@@ -266,8 +262,7 @@ describe('打印任务', () => {
       await hold.close();
     }
   });
-
-  it('停用、修改设备：排着还没发的记失败、不发也不改投新地址；已经在发的照常发完（Codex 预检 3efa3fe P2）', async () => {
+  await step('停用、修改设备：排着还没发的记失败、不发也不改投新地址；已经在发的照常发完（Codex 预检 3efa3fe P2）', async () => {
     const hold = await holdingPrinter();
     const other = await holdingPrinter();
     try {
@@ -324,8 +319,8 @@ describe('打印任务', () => {
   });
 });
 
-describe('心跳与修改交错', () => {
-  it('心跳占着连接时打印：等这次心跳放开连接再连，打得出来（同时只接一个连接、不回状态的打印机；Codex 自动审查 9ca8a95）', async () => {
+test('心跳与修改交错', async ({ step }) => {
+  await step('心跳占着连接时打印：等这次心跳放开连接再连，打得出来（同时只接一个连接、不回状态的打印机；Codex 自动审查 9ca8a95）', async () => {
     // 同时只接一个连接、不回状态查询的打印机：一次心跳要占满 1.5 秒，这期间来的连接直接断开
     let active: net.Socket | null = null;
     let refused = 0;
@@ -372,8 +367,7 @@ describe('心跳与修改交错', () => {
       });
     }
   });
-
-  it('探测期间改了设置：旧地址的结果作废，不覆盖新设置的状态（Codex 预检 3efa3fe P3）', async () => {
+  await step('探测期间改了设置：旧地址的结果作废，不覆盖新设置的状态（Codex 预检 3efa3fe P3）', async () => {
     // 模拟打印机 1 秒后才回状态：探测还在等回复时，把地址清空
     const slow = await startMockPrinter({ delayMs: 1_000 });
     try {
@@ -434,8 +428,8 @@ describe('按采购清单导入与对数', () => {
   });
 });
 
-describe('终端替桥上报', () => {
-  it('终端与读卡器在线、读卡事件按编号去重；桥断开记离线；终端超时离线；没登记的终端 404', async () => {
+test('终端替桥上报', async ({ step }) => {
+  await step('终端与读卡器在线、读卡事件按编号去重；桥断开记离线；终端超时离线；没登记的终端 404', async () => {
     const rdr = await device('RDR-SY-01');
     const put = await api(ctx.app, ctx.owner, 'PUT', `/api/devices/${rdr.id}`, {
       name: rdr.name,
@@ -493,8 +487,7 @@ describe('终端替桥上报', () => {
     // 报文不对：400
     expect((await report({ terminal: 'TRM-SY-01', bridge: { connected: true }, events: [{ id: 'x', key: 'rc300', type: 'card', value: '1', at: 'now' }] })).status).toBe(400);
   });
-
-  it('修改员工的事务还没提交时，店主账号的终端上报（带读卡事件）不被它挡住（8.0.19 W12）', async () => {
+  await step('修改员工的事务还没提交时，店主账号的终端上报（带读卡事件）不被它挡住（8.0.19 W12）', async () => {
     // Codex 在 8.0.15 上遇到一次：两个页面都显示了读卡、不带事件的上报照常 200，带事件的那一次 10 秒没记到。
     // 一条能造成这个现象的路径：修改员工的事务把所有店主行 FOR UPDATE 锁住（保证至少留一位在职店主），
     // 这期间凡是要引用店主的写入（设备事件记经办人）都要等它提交。改成 FOR NO KEY UPDATE：改员工仍然互相串行，不再挡别的写入。
@@ -551,8 +544,7 @@ describe('终端替桥上报', () => {
     });
     expect((await second!).status).toBe(200);
   });
-
-  it('桥报的错误码只认协议里的（__proto__ 之类不写进去）；拼上错误码的长说明截到上限，整份上报照常收下（Codex 自动审查 9ca8a95）', async () => {
+  await step('桥报的错误码只认协议里的（__proto__ 之类不写进去）；拼上错误码的长说明截到上限，整份上报照常收下（Codex 自动审查 9ca8a95）', async () => {
     const report = (body: Record<string, unknown>) => api(ctx.app, ctx.clerk, 'POST', '/api/devices/bridge-report', body);
     // 对象继承来的属性名当错误码：状态照记，错误码不写（原来会把 __proto__ 写进去，设备页渲染出错）
     for (const code of ['__proto__', 'constructor', 'toString']) {
@@ -574,8 +566,7 @@ describe('终端替桥上报', () => {
     expect(r.body.recorded).toBe(1);
     expect(await device('RDR-SY-01')).toMatchObject({ status: 'online', statusCode: null });
   });
-
-  it('桥发来的同一条报文：几个页面按内容算出同一个编号，只记一次；终端、设备键、类型、内容、时间不同的编号不同（Codex 自动审查 8a20a54）', async () => {
+  await step('桥发来的同一条报文：几个页面按内容算出同一个编号，只记一次；终端、设备键、类型、内容、时间不同的编号不同（Codex 自动审查 8a20a54）', async () => {
     const at = '2026-11-03T12:00:00.123Z';
     const msg = { terminal: 'TRM-SY-01', key: 'rc300', type: 'card' as const, value: '0099887766', at };
     const id = bridgeEventId(msg);

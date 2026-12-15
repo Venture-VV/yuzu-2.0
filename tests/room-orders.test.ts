@@ -3,7 +3,8 @@
 // 只能点这个出品口、配置限定分类、逐行按出品口核对权限、空房不能点、合计对不上整单拒绝、撤单（作废明细）留痕、点单记录。全部是合成数据。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import type { RoomCenterBoard } from '../src/shared/room-center';
 import type { DiningMenu } from '../src/shared/dining';
 import { roomOrderCategoryOf, type RoomOrderConfigAdmin, type RoomOrderHistory, type RoomOrderResult } from '../src/shared/room-orders';
@@ -83,8 +84,8 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx.close());
 
-describe('房态点单（P07）', () => {
-  it('康美部在在用的房间点水吧：挂到客人账上、出品单送到房间、备注进出品单；卡片写单数与金额；原样重提不重复', async () => {
+test('房态点单（P07）', async ({ step }) => {
+  await step('康美部在在用的房间点水吧：挂到客人账上、出品单送到房间、备注进出品单；卡片写单数与金额；原样重提不重复', async () => {
     const g = await checkIn('H601');
     expect((await card('H601')).orders).toBeNull();
     const base = await billLines(g.visitId);
@@ -133,8 +134,7 @@ describe('房态点单（P07）', () => {
     expect((await place('H601', 'fruit', [{ name: '果盘' }])).status).toBe(200);
     expect((await card('H601')).orders).toEqual({ count: 2, amount: 9600 });
   });
-
-  it('空房、别的出品口的菜、餐厅的菜、合计对不上都整单拒绝；不能点的岗位进不来', async () => {
+  await step('空房、别的出品口的菜、餐厅的菜、合计对不上都整单拒绝；不能点的岗位进不来', async () => {
     const empty = await place('H602', 'water', [{ name: '柠檬茶' }]);
     expect(empty.status).toBe(409);
     expect(empty.body.error.code).toBe('ROOM_NOT_IN_USE');
@@ -153,8 +153,7 @@ describe('房态点单（P07）', () => {
     expect(n!.n).toBe(0);
     expect((await api(ctx.app, km, 'POST', '/api/room-center/rooms/x1/orders', {})).status).toBe(404);
   });
-
-  it('门店按出品口限定能点的分类：后台列出现有分类；限定以后别的分类拒绝；改回全部', async () => {
+  await step('门店按出品口限定能点的分类：后台列出现有分类；限定以后别的分类拒绝；改回全部', async () => {
     const admin = (await api(ctx.app, ctx.owner, 'GET', '/api/admin/room-order-config')).body as RoomOrderConfigAdmin;
     expect(admin.available.fruit).toEqual(['水果', '鲜榨']);
     expect(admin.available.water).toEqual(['手作饮料']);
@@ -178,8 +177,7 @@ describe('房态点单（P07）', () => {
     expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/room-order-config', { outlets: { water: { categories: null }, fruit: { categories: null } } })).status).toBe(200);
     expect((await place('H603', 'fruit', [{ name: '西瓜汁' }])).status).toBe(200);
   });
-
-  it('撤单：康美部按行作废（要原因、留审计），记录里写谁退的；卡片上的单数与金额跟着变，退光的那一单不算', async () => {
+  await step('撤单：康美部按行作废（要原因、留审计），记录里写谁退的；卡片上的单数与金额跟着变，退光的那一单不算', async () => {
     const before = await history('H601');
     expect(before.current).toEqual({ count: 2, amount: 9600 });
     expect(before.orders.map((o) => o.outlet)).toEqual(['fruit', 'water']);
@@ -199,8 +197,7 @@ describe('房态点单（P07）', () => {
     const id = fruit.id;
     await expect(Promise.resolve().then(async () => ctx.sql`UPDATE room_orders SET note = 'x' WHERE id = ${id}`)).rejects.toThrow();
   });
-
-  it('必选做法照点单页的规矩：不选拒绝，选了能下、写进出品单（Codex 审查 90a09c7）', async () => {
+  await step('必选做法照点单页的规矩：不选拒绝，选了能下、写进出品单（Codex 审查 90a09c7）', async () => {
     const made = await api(ctx.app, ctx.owner, 'POST', '/api/dining/dishes', {
       clientKey: randomUUID(),
       name: '冰柠水',
@@ -230,8 +227,7 @@ describe('房态点单（P07）', () => {
     expect(ok.body.order.lines[0]!.note).toContain('去冰');
     expect(ok.body.order.tagCode).toBe(g.tagCode);
   });
-
-  it('只有「在水吧下单」的账号：能下单，断网后也能查回、确认作废（Codex 审查 90a09c7）', async () => {
+  await step('只有「在水吧下单」的账号：能下单，断网后也能查回、确认作废（Codex 审查 90a09c7）', async () => {
     const made = await api(ctx.app, ctx.owner, 'POST', '/api/staff', {
       username: 'rwater',
       displayName: '只点水吧',
@@ -286,8 +282,7 @@ describe('房态点单（P07）', () => {
     expect((await api(ctx.app, water, 'POST', `/api/room-center/order-ops/water/${fruitKey}/abandon`, {})).body).toEqual({ found: false, abandoned: false });
     expect((await api(ctx.app, km, 'GET', `/api/room-center/order-ops/fruit/${fruitKey}`)).body).toMatchObject({ found: true, type: 'room_order' });
   });
-
-  it('只为点单来看房态的：看板只给精简的卡片，不给客人、手牌、技师、金额、客房房价（Codex 安全审查 e1c3203）', async () => {
+  await step('只为点单来看房态的：看板只给精简的卡片，不给客人、手牌、技师、金额、客房房价（Codex 安全审查 e1c3203）', async () => {
     const full = await card('H601', ctx.clerk);
     expect(full.hotel?.stay?.tagCode).toBeTruthy();
     // 只有「在水吧下单」的账号（上一条建的）：只为点单来看房态

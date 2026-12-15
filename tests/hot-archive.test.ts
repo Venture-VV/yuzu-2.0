@@ -1,6 +1,7 @@
 // 热表归档（8.1.47，迁移 483，docs/DB_REVIEW_V8147.md 第 5 节）：超过保留天数的位置轨迹段与事件、对外调用记录、发完的企业微信推送挪进 archived_*；
 // 还被当前位置、留下的轨迹段引用的事件不挪；没发完的推送不挪；原表平时照样不能删、不能改。
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import { archiveOnce } from '../src/server/modules/archive';
 import { setup, type TestContext } from './helpers';
 
@@ -15,8 +16,8 @@ const now = new Date();
 const ago = (days: number) => new Date(now.getTime() - days * DAY);
 const id = async (q: Promise<{ id: number | string }[]>) => Number((await q)[0]!.id);
 
-describe('热表归档', () => {
-  it('挪走过期的、留下还在用的；挪完原表与归档表合起来一条不少', async () => {
+test('热表归档', async ({ step }) => {
+  await step('挪走过期的、留下还在用的；挪完原表与归档表合起来一条不少', async () => {
     const sql = ctx.sql;
     const floor = await id(sql`SELECT id FROM floors ORDER BY id LIMIT 1`).catch(() => 1);
     const ev = (tech: number, kind: 'at' | 'left', at: Date) =>
@@ -81,8 +82,7 @@ describe('热表归档', () => {
       wecomPushes: 0,
     });
   });
-
-  it('原表平时照样只追加；只有归档任务的事务里能删，改仍然不行；归档表只追加', async () => {
+  await step('原表平时照样只追加；只有归档任务的事务里能删，改仍然不行；归档表只追加', async () => {
     const sql = ctx.sql;
     const [row] = await sql<{ id: number }[]>`
       INSERT INTO integration_calls (kind, provider, action, mode, request_summary, ok, result_summary, duration_ms) VALUES ('einvoice', 'mock', 'x', 'mock', '{}', true, '{}', 1) RETURNING id`;

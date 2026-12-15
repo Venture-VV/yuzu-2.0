@@ -2,7 +2,8 @@
 // 出品部的人建单页上看得到、点了带出原料与用量；别的部门看不到；导入用的卡不进当日汇总、历史记录与看板；
 // ERP 里已有的同名原料沿用；同一份表再导一遍什么都不多建；改了用量的换成新卡；整份一个事务、记一条审计。
 import { createHash, randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import type { CostCard, CostCardOptions } from '../src/shared/cost-cards';
 import { buildWorkbook } from '../src/server/lib/xlsx';
 import { applyCostCardImport, IMPORT_VOID_REASON, previewCostCardImport, readCostCardBook } from '../src/server/modules/cost-card-import/index';
@@ -82,8 +83,8 @@ beforeAll(async () => {
 }, 60_000);
 afterAll(async () => ctx?.close());
 
-describe('成本卡导入', () => {
-  it('预览只读：认出三张卡、要新建的原料与沿用的黄油，三张快捷成本卡都是新建', async () => {
+test('成本卡导入', async ({ step }) => {
+  await step('预览只读：认出三张卡、要新建的原料与沿用的黄油，三张快捷成本卡都是新建', async () => {
     const p = await previewCostCardImport(ctx.sql, readCostCardBook(book()), 'kitchen', sha(book()));
     expect(p.plan.errors).toEqual([]);
     expect(p.plan.cards.map((c) => c.name)).toEqual(['炒蛋', '单面煎', '沙姜鸡']);
@@ -91,8 +92,7 @@ describe('成本卡导入', () => {
     expect(p.plan.items.find((i) => i.name === '黄油')!.existing).toMatchObject({ priceCents: 3000 });
     expect((await ctx.sql`SELECT count(*)::int AS n FROM cost_items WHERE board = 'dining'`)[0]!.n).toBe(1);
   });
-
-  it('写入：原料建在餐饮板块；出品部的人看得到快捷成本卡、点了带出原料与用量，建出来的卡与表格一样；餐饮部看不到', async () => {
+  await step('写入：原料建在餐饮板块；出品部的人看得到快捷成本卡、点了带出原料与用量，建出来的卡与表格一样；餐饮部看不到', async () => {
     const r = await run(book());
     expect(r).toMatchObject({ cards: 3, itemsCreated: 4, itemsReused: 1, quicksCreated: 3, quicksReplaced: 0, quicksSame: 0 });
     const opts = await options(chef);
@@ -117,8 +117,7 @@ describe('成本卡导入', () => {
     ]);
     expect(card.totalCents).toBe(877);
   });
-
-  it('导入用的卡随即作废：不进当日汇总、历史记录与看板，快捷成本卡照旧带得出原料', async () => {
+  await step('导入用的卡随即作废：不进当日汇总、历史记录与看板，快捷成本卡照旧带得出原料', async () => {
     const voided = await ctx.sql<{ voidReason: string; dept: string; createdBy: number }[]>`
       SELECT void_reason, dept, created_by FROM cost_cards WHERE id IN (SELECT card_id FROM cost_card_quicks)`;
     expect(voided).toHaveLength(3);
@@ -129,16 +128,14 @@ describe('成本卡导入', () => {
     const board = (await api(ctx.app, ctx.owner, 'GET', `/api/erp/cost-cards/board?from=${bizDate}&to=${bizDate}`)).body;
     expect(board.count).toBe(1);
   });
-
-  it('同一份表再导一遍：原料都已建好、快捷成本卡没变，什么都不多建', async () => {
+  await step('同一份表再导一遍：原料都已建好、快捷成本卡没变，什么都不多建', async () => {
     const before = (await ctx.sql`SELECT count(*)::int AS n FROM cost_cards`)[0]!.n;
     const p = await previewCostCardImport(ctx.sql, readCostCardBook(book()), 'kitchen', sha(book()));
     expect(p.quicks).toEqual(['same', 'same', 'same']);
     expect(await run(book())).toMatchObject({ itemsCreated: 0, itemsReused: 5, quicksCreated: 0, quicksReplaced: 0, quicksSame: 3 });
     expect((await ctx.sql`SELECT count(*)::int AS n FROM cost_cards`)[0]!.n).toBe(before);
   });
-
-  it('改了用量的那张换成新卡（同名只留一张）；导入记审计', async () => {
+  await step('改了用量的那张换成新卡（同名只留一张）；导入记审计', async () => {
     const r = await run(book(3));
     expect(r).toMatchObject({ itemsCreated: 0, quicksReplaced: 1, quicksSame: 2 });
     const quicks = (await options(chef)).quicks.filter((q) => q.name === '炒蛋');

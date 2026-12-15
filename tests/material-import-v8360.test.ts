@@ -9,7 +9,8 @@
 //     全部覆盖同一个文件多确认一次可以再写（ES36）
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import { buildWorkbook, type WbSheet } from '../src/server/lib/xlsx';
 import { todayIn } from '../src/server/modules/inventory/common';
 import {
@@ -51,8 +52,8 @@ const row = (code: string) =>
   ctx.sql<{ id: number; code: string; name: string; category: string; inventoryUnit: string; refPriceCents: number | null; note: string; active: boolean; importId: number | null }[]>`
     SELECT id, code, name, category, inventory_unit, ref_price_cents, note, active, import_id FROM materials WHERE code = ${code}`.then((r) => r[0]);
 
-describe('认表头（纯函数）', () => {
-  it('三种表头都认得出，SCM 的「分类」当使用对象', () => {
+test('认表头（纯函数）', async ({ step }) => {
+  await step('三种表头都认得出，SCM 的「分类」当使用对象', () => {
     expect(isMaterialHeader(SCM_HEAD)).toBe(true);
     expect(isMaterialHeader(SKU_HEAD.map((c) => c ?? ''))).toBe(true);
     expect(isMaterialHeader(['编码', '名称', '库存单位'])).toBe(true);
@@ -68,7 +69,7 @@ describe('认表头（纯函数）', () => {
     expect(sku.col.get('区域')).toBe(10);
     expect(materialFormat(['编码', '名称', '分类', '库存单位']).kind).toBe('plain');
   });
-  it('两列以上像编码要人选；「新物品编号 + 原物品编号」分得清的不用选；选的列要是编码列、一列一种用途', () => {
+  await step('两列以上像编码要人选；「新物品编号 + 原物品编号」分得清的不用选；选的列要是编码列、一列一种用途', () => {
     const head = ['SCM编码', '物品编码', '名称', '库存单位', '条形码'];
     const cols = codeColumns(head, [{ cells: ['0101000002', 'A-01', '毛巾', '条', '6901234567890'] }, { cells: ['', 'A-02', '浴巾', '条', ''] }]);
     expect(cols.map((c) => [c.index, c.suggested, c.samples])).toEqual([
@@ -86,7 +87,7 @@ describe('认表头（纯函数）', () => {
     const f = materialFormat(head, { code: 1, oldCode: 0, barcode: null });
     expect([f.col.get('编码'), f.col.get('原编码'), f.has('条形码')]).toEqual([1, 0, false]);
   });
-  it('单价四舍五入到分、编码补零、备注拼接', () => {
+  await step('单价四舍五入到分、编码补零、备注拼接', () => {
     expect(roundYuanToCents('13.4721235521236')).toBe(1347);
     expect(roundYuanToCents('12.8250')).toBe(1283);
     expect(roundYuanToCents('5')).toBe(500);
@@ -97,8 +98,8 @@ describe('认表头（纯函数）', () => {
   });
 });
 
-describe('导入', () => {
-  it('模板是 SCM 明细的样式，原样导入认得出两行示例', async () => {
+test('导入', async ({ step }) => {
+  await step('模板是 SCM 明细的样式，原样导入认得出两行示例', async () => {
     const t = await ctx.app.inject({ method: 'GET', url: '/api/inventory/material-imports/template', headers: { cookie: ctx.owner } });
     expect(t.statusCode).toBe(200);
     const pv = await api(ctx.app, ctx.owner, 'POST', '/api/inventory/material-imports/preview', upload('物料导入模板.xlsx', t.rawPayload.toString('base64'), 'append'));
@@ -107,8 +108,7 @@ describe('导入', () => {
     expect(pv.body.ready.map((r: { code: string }) => r.code)).toEqual(['0101000002', '0411000866']);
     expect(pv.body.failed).toEqual([]);
   });
-
-  it('物资编码总表（第一列空、两张表）追加：只读第一张，分类、备注照拼，单位空的按「个」建并提醒，已有编码跳过', async () => {
+  await step('物资编码总表（第一列空、两张表）追加：只读第一张，分类、备注照拼，单位空的按「个」建并提醒，已有编码跳过', async () => {
     await material('0401000022', '已有的档案袋');
     const items: Cell[][] = [
       [null, '作业推车', '0411000866', '清洁车', '台', null, '物料类', '清洁用具', 'B', '部门用品', null, '子类续编'],
@@ -136,8 +136,7 @@ describe('导入', () => {
     expect(await row('0902000943')).toMatchObject({ inventoryUnit: '个', note: '顾客用；区域：道具制作与空间陈列' });
     expect((await row('0401000022'))!.name).toBe('已有的档案袋');
   });
-
-  it('SCM 明细全部覆盖：按编码更新、按原编号改码、表里没有的停用、有问题的行原物料不动、有流水的不改单位；新编号待确认的先用原编号（ES35）；同一个文件多确认一次可以再写（ES36）', async () => {
+  await step('SCM 明细全部覆盖：按编码更新、按原编号改码、表里没有的停用、有问题的行原物料不动、有流水的不改单位；新编号待确认的先用原编号（ES35）；同一个文件多确认一次可以再写（ES36）', async () => {
     const a = await material('0101009001', '旧名称 A', { active: false });
     const b = await material('0416009002', '旧编码 B');
     const c = await material('0101009003', '表里没有 C');
@@ -259,8 +258,7 @@ describe('导入', () => {
     expect(await row('0101009004')).toBeUndefined();
     expect(await row('0105009010')).toMatchObject({ id: e.id, category: '酒水类/收费饮品', note: '顾客用' });
   });
-
-  it('追加时原物品编号已有的：预览列出来问要不要覆盖，不勾跳过，勾了把原物料改成新编号并按表更新', async () => {
+  await step('追加时原物品编号已有的：预览列出来问要不要覆盖，不勾跳过，勾了把原物料改成新编号并按表更新', async () => {
     const old = await material('0416009100', '旧编码的拖把');
     const book = xlsx([
       {
@@ -296,8 +294,7 @@ describe('导入', () => {
     expect(await row('0411009100')).toMatchObject({ id: old.id, name: '拖把', category: '物料类/清洁用具', inventoryUnit: '把', refPriceCents: 2500 });
     expect(await row('0411009101')).toMatchObject({ name: '水桶' });
   });
-
-  it('SCM 单价按库存单位：已有物料按原换算折成每个采购单位的价；单位对不上（有流水改不了）的参考价不改', async () => {
+  await step('SCM 单价按库存单位：已有物料按原换算折成每个采购单位的价；单位对不上（有流水改不了）的参考价不改', async () => {
     const box = await material('0101009200', '整箱的', { inventoryUnit: '包', purchaseUnit: '箱', purchaseFactorMilli: 12000, refPriceCents: 9900 });
     const locked = await material('0101009201', '有流水的', { inventoryUnit: '包', purchaseUnit: '箱', purchaseFactorMilli: 6000, refPriceCents: 5000 });
     const opening = await api(ctx.app, ctx.owner, 'POST', '/api/inventory/docs', {
@@ -333,7 +330,7 @@ describe('导入', () => {
     expect(await row('0101009200')).toMatchObject({ id: box.id, inventoryUnit: '包', refPriceCents: 12000 });
     expect(await row('0101009201')).toMatchObject({ id: locked.id, inventoryUnit: '包', refPriceCents: 5000 });
   });
-  it('表里两列编码（店主 2026-12-10，ES24）：预览先让人选、没选不能写入；选错报错；选了按选的列建，条形码照选的列记', async () => {
+  await step('表里两列编码（店主 2026-12-10，ES24）：预览先让人选、没选不能写入；选错报错；选了按选的列建，条形码照选的列记', async () => {
     const head = ['SCM编码', '物品编码', '名称', '库存单位', '条形码'];
     const book = xlsx([
       {

@@ -6,7 +6,8 @@
 // 全部是合成数据。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect } from 'vitest';
+import { test } from './steps';
 import { slotKey, type DiningMenu, type DiningZonesAdmin, type KitchenBoard } from '../src/shared/dining';
 import type { DishRow, DishesBoard } from '../src/shared/dishes';
 import { startMockPrinter, type MockPrinter } from '../src/server/devices/mock-printer';
@@ -72,15 +73,14 @@ afterAll(async () => {
   await ctx?.close();
 });
 
-describe('第 1 批：菜单带楼层（分区）', () => {
-  it('没有菜限分区时菜都不带 zoneIds；菜单带这家店的分区（在用的、停用的都在）', async () => {
+test('第 1 批：菜单带楼层（分区）', async ({ step }) => {
+  await step('没有菜限分区时菜都不带 zoneIds；菜单带这家店的分区（在用的、停用的都在）', async () => {
     const m = await menu();
     expect(m.zones!.map((z) => z.name)).toEqual(expect.arrayContaining(['二楼餐厅', '三楼餐厅']));
     expect(m.zones!.every((z) => typeof z.active === 'boolean')).toBe(true);
     expect(m.dishes.filter((d) => d.zoneIds)).toEqual([]);
   });
-
-  it('限了分区的菜带上分区编号（按分区的排序），没限的不带；停用的分区照样带', async () => {
+  await step('限了分区的菜带上分区编号（按分区的排序），没限的不带；停用的分区照样带', async () => {
     const two = await zoneId('二楼餐厅');
     const three = await zoneId('三楼餐厅');
     expect((await updateDish(await dishOf('二楼炒饭'), { zoneIds: [two] })).status).toBe(200);
@@ -110,8 +110,8 @@ const createDish = (body: Record<string, unknown>, key = randomUUID()) =>
     ...body,
   });
 
-describe('第 2 批：包房套餐与人数范围', () => {
-  it('新建包房套餐：同一道菜照旧单卖、也在套餐里；菜单带人数范围；同一个操作编号重提拿回第一次的', async () => {
+test('第 2 批：包房套餐与人数范围', async ({ step }) => {
+  await step('新建包房套餐：同一道菜照旧单卖、也在套餐里；菜单带人数范围；同一个操作编号重提拿回第一次的', async () => {
     const key = randomUUID();
     const body = {
       name: '包房套餐 888',
@@ -137,8 +137,7 @@ describe('第 2 批：包房套餐与人数范围', () => {
     expect(m.dishes.find((d) => d.name === '二楼炒饭')!.roomSet).toBeUndefined();
     expect((await dishOf('二楼炒饭')).usedBy).toContain('套餐「包房套餐 888」');
   });
-
-  it('人数：最少大于最多、0 位被拒；包房套餐至少含一道菜', async () => {
+  await step('人数：最少大于最多、0 位被拒；包房套餐至少含一道菜', async () => {
     const bad = await createDish({ name: '包房套餐 X', prices: { standard: 50000 }, combo: [{ itemId: item['白灼菜心'], quantity: 1 }], roomSet: { minGuests: 8, maxGuests: 6 } });
     expect(bad.status).toBe(400);
     expect(JSON.stringify(bad.body)).toContain('最少人数不能大于最多人数');
@@ -149,8 +148,7 @@ describe('第 2 批：包房套餐与人数范围', () => {
     expect(empty.body.error?.code).toBe('ROOM_SET_EMPTY');
     expect((await dishOf('包房套餐 888')).combo.length).toBe(2);
   });
-
-  it('改人数范围记审计；不带 roomSet 的保存不改；清空套餐内容被拒；null 不再是包房套餐', async () => {
+  await step('改人数范围记审计；不带 roomSet 的保存不改；清空套餐内容被拒；null 不再是包房套餐', async () => {
     const d = await dishOf('包房套餐 888');
     const combo = d.combo.map((c) => ({ itemId: c.itemId, quantity: c.quantity }));
     const r = await updateDish(d, { combo, roomSet: { minGuests: 8, maxGuests: 10 } });
@@ -172,8 +170,7 @@ describe('第 2 批：包房套餐与人数范围', () => {
     expect((await menu()).dishes.find((x) => x.name === '包房套餐 888')!.roomSet).toBeUndefined();
     expect((await updateDish(await dishOf('包房套餐 888'), { combo, roomSet: { minGuests: 6, maxGuests: 8 } })).status).toBe(200);
   });
-
-  it('包房套餐最多含 20 样，普通套餐照旧 12 样', async () => {
+  await step('包房套餐最多含 20 样，普通套餐照旧 12 样', async () => {
     const ids: number[] = [];
     for (let i = 1; i <= 13; i++) {
       const r = await createDish({ name: `桌菜 ${i}`, prices: { standard: 1000 + i } });
@@ -281,142 +278,140 @@ describe('第 3 批：包房套餐逐道出品、拆分等叫', () => {
     session = o.body.id;
   }, 60_000);
 
-  it('包房套餐每道菜单独一张子项单（同档口的也是），下单时勾的那道等叫着、厨房做不了；普通套餐照旧', async () => {
-    const r = await order(
-      [
-        { itemId: dish['包房套餐 666'], quantity: 1, holdParts: [dish['清蒸鲈鱼']] },
-        { itemId: dish['双拼套餐'], quantity: 1 },
-      ],
-      SET + PAIR,
-    );
-    expect(r.status, JSON.stringify(r.body)).toBe(200);
-    await print();
-    const list = await pending();
-    const set = list.find((x) => x.name === '包房套餐 666')!;
-    expect(set.hold).toBe(false);
-    expect(set.parts!.map((x) => [x.name, x.status, x.hold])).toEqual([
-      ['清蒸鲈鱼', 'queued', true],
-      ['炒时蔬', 'queued', false],
-      ['凉拌木耳', 'queued', false],
-    ]);
-    // 普通套餐：与套餐同档口的跟着套餐那一张，只有别的档口的单独出
-    expect(list.find((x) => x.name === '双拼套餐')!.parts!.map((x) => x.name)).toEqual(['凉拌木耳']);
+  test('5 个场景', async ({ step }) => {
+    await step('包房套餐每道菜单独一张子项单（同档口的也是），下单时勾的那道等叫着、厨房做不了；普通套餐照旧', async () => {
+      const r = await order(
+        [
+          { itemId: dish['包房套餐 666'], quantity: 1, holdParts: [dish['清蒸鲈鱼']] },
+          { itemId: dish['双拼套餐'], quantity: 1 },
+        ],
+        SET + PAIR,
+      );
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      await print();
+      const list = await pending();
+      const set = list.find((x) => x.name === '包房套餐 666')!;
+      expect(set.hold).toBe(false);
+      expect(set.parts!.map((x) => [x.name, x.status, x.hold])).toEqual([
+        ['清蒸鲈鱼', 'queued', true],
+        ['炒时蔬', 'queued', false],
+        ['凉拌木耳', 'queued', false],
+      ]);
+      // 普通套餐：与套餐同档口的跟着套餐那一张，只有别的档口的单独出
+      expect(list.find((x) => x.name === '双拼套餐')!.parts!.map((x) => x.name)).toEqual(['凉拌木耳']);
 
-    const kds = (await api<KitchenBoard>(ctx.app, ctx.owner, 'GET', '/api/kitchen')).body;
-    expect(kds.parts!.find((x) => x.id === part(set, '清蒸鲈鱼').id)!.hold).toBe(true);
-    expect(kds.parts!.find((x) => x.id === part(set, '炒时蔬').id)!.hold).toBe(false);
-    const tickets = kds.items.find((k) => k.id === set.id)!.partTickets!;
-    expect(tickets.map((t) => [t.name, !!t.hold])).toEqual([
-      ['清蒸鲈鱼', true],
-      ['炒时蔬', false],
-      ['凉拌木耳', false],
-    ]);
+      const kds = (await api<KitchenBoard>(ctx.app, ctx.owner, 'GET', '/api/kitchen')).body;
+      expect(kds.parts!.find((x) => x.id === part(set, '清蒸鲈鱼').id)!.hold).toBe(true);
+      expect(kds.parts!.find((x) => x.id === part(set, '炒时蔬').id)!.hold).toBe(false);
+      const tickets = kds.items.find((k) => k.id === set.id)!.partTickets!;
+      expect(tickets.map((t) => [t.name, !!t.hold])).toEqual([
+        ['清蒸鲈鱼', true],
+        ['炒时蔬', false],
+        ['凉拌木耳', false],
+      ]);
 
-    for (const action of ['start', 'done']) {
-      const held = await partAct(part(set, '清蒸鲈鱼').id, action);
-      expect(held.status).toBe(409);
-      expect(held.body.error?.code).toBe('DISH_HELD');
-    }
-    expect((await partAct(part(set, '炒时蔬').id, 'start')).status).toBe(200);
-  });
+      for (const action of ['start', 'done']) {
+        const held = await partAct(part(set, '清蒸鲈鱼').id, action);
+        expect(held.status).toBe(409);
+        expect(held.body.error?.code).toBe('DISH_HELD');
+      }
+      expect((await partAct(part(set, '炒时蔬').id, 'start')).status).toBe(200);
+    });
+    await step('下单以后一道道等叫 / 起菜：开始做了的不能等叫；起菜只给这一道补起菜小单；再标一次一样的不变', async () => {
+      const set = (await pending()).find((x) => x.name === '包房套餐 666')!;
+      const orderNo = await orderNoOf(set.id);
+      const started = await partFlags([part(set, '炒时蔬').id], true);
+      expect(started.status).toBe(409);
+      expect(started.body.error?.code).toBe('DISH_STARTED');
 
-  it('下单以后一道道等叫 / 起菜：开始做了的不能等叫；起菜只给这一道补起菜小单；再标一次一样的不变', async () => {
-    const set = (await pending()).find((x) => x.name === '包房套餐 666')!;
-    const orderNo = await orderNoOf(set.id);
-    const started = await partFlags([part(set, '炒时蔬').id], true);
-    expect(started.status).toBe(409);
-    expect(started.body.error?.code).toBe('DISH_STARTED');
-
-    const fire = await partFlags([part(set, '清蒸鲈鱼').id], false);
-    expect(fire.status, JSON.stringify(fire.body)).toBe(200);
-    expect(fire.body.updated).toBe(1);
-    expect(await fireSlips(orderNo)).toEqual([['清蒸鲈鱼']]);
-    const [audit] = await ctx.sql<{ detail: { summary: string } }[]>`
+      const fire = await partFlags([part(set, '清蒸鲈鱼').id], false);
+      expect(fire.status, JSON.stringify(fire.body)).toBe(200);
+      expect(fire.body.updated).toBe(1);
+      expect(await fireSlips(orderNo)).toEqual([['清蒸鲈鱼']]);
+      const [audit] = await ctx.sql<{ detail: { summary: string } }[]>`
       SELECT detail FROM audit_logs WHERE action = 'dining_kitchen_flags' ORDER BY id DESC LIMIT 1`;
-    expect(audit!.detail.summary).toBe('单独起菜：「包房套餐 666」里的清蒸鲈鱼');
-    const again = await partFlags([part(set, '清蒸鲈鱼').id], false);
-    expect(again.body.updated).toBe(0);
-    expect(await fireSlips(orderNo)).toHaveLength(1);
-    expect((await partAct(part(set, '清蒸鲈鱼').id, 'start')).status).toBe(200);
+      expect(audit!.detail.summary).toBe('单独起菜：「包房套餐 666」里的清蒸鲈鱼');
+      const again = await partFlags([part(set, '清蒸鲈鱼').id], false);
+      expect(again.body.updated).toBe(0);
+      expect(await fireSlips(orderNo)).toHaveLength(1);
+      expect((await partAct(part(set, '清蒸鲈鱼').id, 'start')).status).toBe(200);
 
-    // 还没做的照样能单独等叫
-    const hold = await partFlags([part(set, '凉拌木耳').id], true);
-    expect(hold.status, JSON.stringify(hold.body)).toBe(200);
-    expect(part((await pending()).find((x) => x.id === set.id)!, '凉拌木耳').hold).toBe(true);
-  });
+      // 还没做的照样能单独等叫
+      const hold = await partFlags([part(set, '凉拌木耳').id], true);
+      expect(hold.status, JSON.stringify(hold.body)).toBe(200);
+      expect(part((await pending()).find((x) => x.id === set.id)!, '凉拌木耳').hold).toBe(true);
+    });
+    await step('整套等叫与单道等叫各管各的：整套起菜以后单独等叫的照旧等着，起菜单上也不写它', async () => {
+      expect((await order([{ itemId: dish['包房套餐 666'], quantity: 1 }], SET)).status).toBe(200);
+      await print();
+      const set = (await pending()).filter((x) => x.name === '包房套餐 666').at(-1)!;
+      const orderNo = await orderNoOf(set.id);
+      expect(set.parts!.every((x) => !x.hold)).toBe(true);
+      expect((await itemFlags([set.id], true)).status).toBe(200);
+      expect((await partFlags([part(set, '凉拌木耳').id], true)).status).toBe(200);
+      const blocked = await partAct(part(set, '炒时蔬').id, 'start');
+      expect(blocked.body.error?.code).toBe('DISH_HELD');
+      // 整套还等着时单道起菜：取消这一道的等叫，不补起菜单（整套起菜时再写）
+      expect((await partFlags([part(set, '凉拌木耳').id], false)).status).toBe(200);
+      expect(await fireSlips(orderNo)).toEqual([]);
+      expect((await partFlags([part(set, '凉拌木耳').id], true)).status).toBe(200);
 
-  it('整套等叫与单道等叫各管各的：整套起菜以后单独等叫的照旧等着，起菜单上也不写它', async () => {
-    expect((await order([{ itemId: dish['包房套餐 666'], quantity: 1 }], SET)).status).toBe(200);
-    await print();
-    const set = (await pending()).filter((x) => x.name === '包房套餐 666').at(-1)!;
-    const orderNo = await orderNoOf(set.id);
-    expect(set.parts!.every((x) => !x.hold)).toBe(true);
-    expect((await itemFlags([set.id], true)).status).toBe(200);
-    expect((await partFlags([part(set, '凉拌木耳').id], true)).status).toBe(200);
-    const blocked = await partAct(part(set, '炒时蔬').id, 'start');
-    expect(blocked.body.error?.code).toBe('DISH_HELD');
-    // 整套还等着时单道起菜：取消这一道的等叫，不补起菜单（整套起菜时再写）
-    expect((await partFlags([part(set, '凉拌木耳').id], false)).status).toBe(200);
-    expect(await fireSlips(orderNo)).toEqual([]);
-    expect((await partFlags([part(set, '凉拌木耳').id], true)).status).toBe(200);
+      expect((await itemFlags([set.id], false)).status).toBe(200);
+      const slips = (await fireSlips(orderNo)).flat();
+      expect(slips).toEqual(expect.arrayContaining(['清蒸鲈鱼', '炒时蔬']));
+      expect(slips).not.toContain('凉拌木耳');
+      const now = (await pending()).find((x) => x.id === set.id)!;
+      expect(now.hold).toBe(false);
+      expect(part(now, '凉拌木耳').hold).toBe(true);
+      expect((await partAct(part(set, '凉拌木耳').id, 'start')).body.error?.code).toBe('DISH_HELD');
+      expect((await partAct(part(set, '炒时蔬').id, 'start')).status).toBe(200);
+    });
+    await step('普通套餐、不在套餐里的菜、跟着套餐出的子项不能单独等叫；退套餐时子项单一起退', async () => {
+      const plain = await order([{ itemId: dish['双拼套餐'], quantity: 1, holdParts: [dish['清蒸鲈鱼']] }], PAIR);
+      expect(plain.status).toBe(422);
+      expect(plain.body.error?.code).toBe('PART_HOLD_NOT_ROOM_SET');
+      const stray = await order([{ itemId: dish['包房套餐 666'], quantity: 1, holdParts: [item['白灼菜心']] }], SET);
+      expect(stray.status).toBe(422);
+      expect(stray.body.error?.code).toBe('PART_HOLD_INVALID');
+      expect((await partFlags([], true)).status).toBe(400);
 
-    expect((await itemFlags([set.id], false)).status).toBe(200);
-    const slips = (await fireSlips(orderNo)).flat();
-    expect(slips).toEqual(expect.arrayContaining(['清蒸鲈鱼', '炒时蔬']));
-    expect(slips).not.toContain('凉拌木耳');
-    const now = (await pending()).find((x) => x.id === set.id)!;
-    expect(now.hold).toBe(false);
-    expect(part(now, '凉拌木耳').hold).toBe(true);
-    expect((await partAct(part(set, '凉拌木耳').id, 'start')).body.error?.code).toBe('DISH_HELD');
-    expect((await partAct(part(set, '炒时蔬').id, 'start')).status).toBe(200);
-  });
+      const pair = (await pending()).find((x) => x.name === '双拼套餐')!;
+      const [follow] = await ctx.sql<{ id: number }[]>`SELECT id FROM kitchen_item_parts WHERE kitchen_item_id = ${pair.id} AND NOT split`;
+      const notSplit = await partFlags([Number(follow!.id)], true);
+      expect(notSplit.status).toBe(422);
+      expect(notSplit.body.error?.code).toBe('PART_HOLD_INVALID');
 
-  it('普通套餐、不在套餐里的菜、跟着套餐出的子项不能单独等叫；退套餐时子项单一起退', async () => {
-    const plain = await order([{ itemId: dish['双拼套餐'], quantity: 1, holdParts: [dish['清蒸鲈鱼']] }], PAIR);
-    expect(plain.status).toBe(422);
-    expect(plain.body.error?.code).toBe('PART_HOLD_NOT_ROOM_SET');
-    const stray = await order([{ itemId: dish['包房套餐 666'], quantity: 1, holdParts: [item['白灼菜心']] }], SET);
-    expect(stray.status).toBe(422);
-    expect(stray.body.error?.code).toBe('PART_HOLD_INVALID');
-    expect((await partFlags([], true)).status).toBe(400);
+      const set = (await pending()).filter((x) => x.name === '包房套餐 666').at(-1)!;
+      const v = await api(ctx.app, ctx.owner, 'POST', `/api/dining/tables/lines/${set.billLineId}/void`, { reason: '客人不要了' });
+      expect(v.status, JSON.stringify(v.body)).toBe(200);
+      const left = await ctx.sql<{ status: string }[]>`SELECT status FROM kitchen_item_parts WHERE kitchen_item_id = ${set.id}`;
+      expect(left.map((x) => x.status)).toEqual(['cancelled', 'cancelled', 'cancelled']);
+      const gone = await partFlags([part(set, '凉拌木耳').id], false);
+      expect(gone.status).toBe(409);
+      expect(gone.body.error?.code).toBe('DISH_CHANGED');
+    });
+    await step('厨房岗位（没有点单权限）不能单独等叫、起菜；套餐上齐了，单独等叫着的自动起菜、补起菜单', async () => {
+      await createStaff(ctx.sql, { username: 'rs-cook', displayName: '后厨', role: 'backoffice', password: PASSWORD, mustChangePassword: false });
+      const cook = await login(ctx.app, 'rs-cook');
+      expect((await order([{ itemId: dish['包房套餐 666'], quantity: 1, holdParts: [dish['凉拌木耳']] }], SET)).status).toBe(200);
+      await print();
+      const set = (await pending()).filter((x) => x.name === '包房套餐 666').at(-1)!;
+      const held = part(set, '凉拌木耳');
+      expect(held.hold).toBe(true);
+      expect((await api(ctx.app, cook, 'POST', '/api/dining/parts/flags', { ids: [held.id], hold: false })).status).toBe(403);
 
-    const pair = (await pending()).find((x) => x.name === '双拼套餐')!;
-    const [follow] = await ctx.sql<{ id: number }[]>`SELECT id FROM kitchen_item_parts WHERE kitchen_item_id = ${pair.id} AND NOT split`;
-    const notSplit = await partFlags([Number(follow!.id)], true);
-    expect(notSplit.status).toBe(422);
-    expect(notSplit.body.error?.code).toBe('PART_HOLD_INVALID');
-
-    const set = (await pending()).filter((x) => x.name === '包房套餐 666').at(-1)!;
-    const v = await api(ctx.app, ctx.owner, 'POST', `/api/dining/tables/lines/${set.billLineId}/void`, { reason: '客人不要了' });
-    expect(v.status, JSON.stringify(v.body)).toBe(200);
-    const left = await ctx.sql<{ status: string }[]>`SELECT status FROM kitchen_item_parts WHERE kitchen_item_id = ${set.id}`;
-    expect(left.map((x) => x.status)).toEqual(['cancelled', 'cancelled', 'cancelled']);
-    const gone = await partFlags([part(set, '凉拌木耳').id], false);
-    expect(gone.status).toBe(409);
-    expect(gone.body.error?.code).toBe('DISH_CHANGED');
-  });
-
-  it('厨房岗位（没有点单权限）不能单独等叫、起菜；套餐上齐了，单独等叫着的自动起菜、补起菜单', async () => {
-    await createStaff(ctx.sql, { username: 'rs-cook', displayName: '后厨', role: 'backoffice', password: PASSWORD, mustChangePassword: false });
-    const cook = await login(ctx.app, 'rs-cook');
-    expect((await order([{ itemId: dish['包房套餐 666'], quantity: 1, holdParts: [dish['凉拌木耳']] }], SET)).status).toBe(200);
-    await print();
-    const set = (await pending()).filter((x) => x.name === '包房套餐 666').at(-1)!;
-    const held = part(set, '凉拌木耳');
-    expect(held.hold).toBe(true);
-    expect((await api(ctx.app, cook, 'POST', '/api/dining/parts/flags', { ids: [held.id], hold: false })).status).toBe(403);
-
-    const orderNo = await orderNoOf(set.id);
-    const done = await api(ctx.app, ctx.owner, 'POST', `/api/kitchen/items/${set.id}/done`, {});
-    expect(done.status, JSON.stringify(done.body)).toBe(200);
-    const [k] = await ctx.sql<{ status: string }[]>`SELECT status FROM kitchen_items WHERE id = ${set.id}`;
-    if (k!.status !== 'served') expect((await api(ctx.app, ctx.owner, 'POST', `/api/kitchen/items/${set.id}/serve`, { from: 'done' })).status).toBe(200);
-    const [after] = await ctx.sql<{ hold: boolean; status: string }[]>`SELECT hold, status FROM kitchen_item_parts WHERE id = ${held.id}`;
-    expect(after).toEqual({ hold: false, status: 'queued' });
-    expect(await fireSlips(orderNo)).toEqual([['凉拌木耳']]);
-    expect((await partAct(held.id, 'start')).status).toBe(200);
-    const late = await partFlags([part(set, '炒时蔬').id], true);
-    expect(late.status).toBe(409);
-    expect(late.body.error?.code).toBe('DISH_CHANGED');
+      const orderNo = await orderNoOf(set.id);
+      const done = await api(ctx.app, ctx.owner, 'POST', `/api/kitchen/items/${set.id}/done`, {});
+      expect(done.status, JSON.stringify(done.body)).toBe(200);
+      const [k] = await ctx.sql<{ status: string }[]>`SELECT status FROM kitchen_items WHERE id = ${set.id}`;
+      if (k!.status !== 'served') expect((await api(ctx.app, ctx.owner, 'POST', `/api/kitchen/items/${set.id}/serve`, { from: 'done' })).status).toBe(200);
+      const [after] = await ctx.sql<{ hold: boolean; status: string }[]>`SELECT hold, status FROM kitchen_item_parts WHERE id = ${held.id}`;
+      expect(after).toEqual({ hold: false, status: 'queued' });
+      expect(await fireSlips(orderNo)).toEqual([['凉拌木耳']]);
+      expect((await partAct(held.id, 'start')).status).toBe(200);
+      const late = await partFlags([part(set, '炒时蔬').id], true);
+      expect(late.status).toBe(409);
+      expect(late.body.error?.code).toBe('DISH_CHANGED');
+    });
   });
 });

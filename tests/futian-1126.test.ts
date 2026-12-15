@@ -6,6 +6,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import type { DiningGroupSummary } from '../src/shared/dining';
 import type { RoomCenterBoard, RoomCheckoutPreview, RoomHistory } from '../src/shared/room-center';
 import { supplementSlipNo } from '../src/shared/backfill';
@@ -140,8 +141,8 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx.close());
 
-describe('房态中心规则（后台）', () => {
-  it('没设过的按默认：三个时限 15 分钟、不收房费；看板带上时限；店员不能改；时限超范围拒绝', async () => {
+test('房态中心规则（后台）', async ({ step }) => {
+  await step('没设过的按默认：三个时限 15 分钟、不收房费；看板带上时限；店员不能改；时限超范围拒绝', async () => {
     const r = (await api(ctx.app, ctx.owner, 'GET', '/api/admin/room-center-rules')).body as RoomCenterRules;
     expect(r).toMatchObject({ swapTechMinutes: 15, revokeMinutes: 15, freeAfterClockOffMinutes: 15, roomFees: [] });
     expect(DEFAULT_ROOM_CENTER_RULES.revokeMinutes).toBe(15);
@@ -155,8 +156,7 @@ describe('房态中心规则（后台）', () => {
     });
     expect(bad.status).toBe(400);
   });
-
-  it('房费算法（纯函数）：没到开始计费为 0；不足起步按起步；之后按计费单位向上取整；封顶', () => {
+  await step('房费算法（纯函数）：没到开始计费为 0；不足起步按起步；之后按计费单位向上取整；封顶', () => {
     const rule = { minMinutes: 60, stepMinutes: 30, capCents: 0 };
     const t0 = new Date('2026-11-26T10:00:00Z');
     const at = (m: number) => new Date(t0.getTime() + m * 60_000);
@@ -188,8 +188,8 @@ describe('FT-02 项目编号', () => {
   });
 });
 
-describe('FT-09 撤房', () => {
-  it('默认 15 分钟内：撤房不收费（明细作废、账单减回去）、房间回到空闲（不转待清）、技师空出来、留操作记录与审计', async () => {
+test('FT-09 撤房', async ({ step }) => {
+  await step('默认 15 分钟内：撤房不收费（明细作废、账单减回去）、房间回到空闲（不转待清）、技师空出来、留操作记录与审计', async () => {
     const [g] = await enter();
     const r = await register('S301', { tagCode: g!.tagCode, technicianId: tech['01'] });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
@@ -214,8 +214,7 @@ describe('FT-09 撤房', () => {
     expect((await register('S301', { tagCode: g2!.tagCode, technicianId: tech['01'] })).status).toBe(200);
     await release('S301');
   });
-
-  it('换过技师再撤房：换掉的钟也不算用过房间，房间照样回到空闲', async () => {
+  await step('换过技师再撤房：换掉的钟也不算用过房间，房间照样回到空闲', async () => {
     const [g] = await enter();
     expect((await register('S301', { tagCode: g!.tagCode, technicianId: tech['01'] })).status).toBe(200);
     const s = (await room('S301')).guests[0]!.sessions[0]!;
@@ -225,8 +224,7 @@ describe('FT-09 撤房', () => {
     expect((await room('S301')).status).toBe('free');
     expect((await bill(g!.visitId)).bill.amountCents).toBe(0);
   });
-
-  it('默认 15 分钟：开房 16 分钟以后不能撤（REVOKE_TOO_LATE）；已经下钟的不能撤（REVOKE_DONE）', async () => {
+  await step('默认 15 分钟：开房 16 分钟以后不能撤（REVOKE_TOO_LATE）；已经下钟的不能撤（REVOKE_DONE）', async () => {
     const [g] = await enter();
     expect((await register('S302', { tagCode: g!.tagCode, technicianId: tech['02'] })).status).toBe(200);
     await ageRegistration('S302', 14);
@@ -245,8 +243,7 @@ describe('FT-09 撤房', () => {
     expect(done.body.error.code).toBe('REVOKE_DONE');
     await release('S302');
   });
-
-  it('自定义 30 分钟：20 分钟能撤、31 分钟不能；设成 0 是不开（REVOKE_OFF）', async () => {
+  await step('自定义 30 分钟：20 分钟能撤、31 分钟不能；设成 0 是不开（REVOKE_OFF）', async () => {
     await rules({ revokeMinutes: 30 });
     expect((await board()).limits.revokeMinutes).toBe(30);
     const [g] = await enter();
@@ -264,11 +261,11 @@ describe('FT-09 撤房', () => {
   });
 });
 
-describe('FT-06 换技师', () => {
+test('FT-06 换技师', async ({ step }) => {
   const swap = (code: string, body: Record<string, unknown>) =>
     api(ctx.app, ctx.clerk, 'POST', on(code, 'swap-tech'), { clientKey: randomUUID(), callType: 'designated', reason: '客人要换', ...body });
 
-  it('默认 15 分钟内能换：原明细作废、新技师挂同样的金额；新钟单回到「已派」，新技师上钟重新计时（FL6）；不写原因也行；16 分钟以后不能换', async () => {
+  await step('默认 15 分钟内能换：原明细作废、新技师挂同样的金额；新钟单回到「已派」，新技师上钟重新计时（FL6）；不写原因也行；16 分钟以后不能换', async () => {
     const [g] = await enter();
     expect((await register('S304', { tagCode: g!.tagCode, technicianId: tech['01'] })).status).toBe(200);
     const s = (await room('S304')).guests[0]!.sessions[0]!;
@@ -298,8 +295,7 @@ describe('FT-06 换技师', () => {
     expect(late.body.error.code).toBe('SWAP_TOO_LATE');
     await release('S304');
   });
-
-  it('自定义 30 分钟：上钟 20 分钟还能换、31 分钟不能；不在这间房的钟单拒绝', async () => {
+  await step('自定义 30 分钟：上钟 20 分钟还能换、31 分钟不能；不在这间房的钟单拒绝', async () => {
     await rules({ swapTechMinutes: 30 });
     const [g] = await enter();
     expect((await register('S304', { tagCode: g!.tagCode, technicianId: tech['01'] })).status).toBe(200);
@@ -348,14 +344,14 @@ describe('FT-11 换房只能换同类型', () => {
 
 // 店主 2026-12-11 追加第 2 条改了「房费只在收银台收」（2026-11-26）：房态中心退房时就按规则结房费、记进客人的消费，
 // 有房费的不带看过的金额（seenRoomFee）不许退；收银台不再另收（docs/CRM_ROOM_FLOW.md 第 37 节）
-describe('FT-10 下钟后免房费 + FT-17 按时间计费（退房时结房费，店主 2026-12-11）', () => {
+test('FT-10 下钟后免房费 + FT-17 按时间计费（退房时结房费，店主 2026-12-11）', async ({ step }) => {
   const cashier = async (visitId: number) =>
     (await api(ctx.app, ctx.clerk, 'GET', `/api/frontdesk/checkout-preview?ids=${visitId}`)).body as {
       totalAmount: number;
       visits: { visitId: number; roomFees: { room: string; chargedMinutes: number; amount: number }[]; amount: number }[];
     };
 
-  it('没设计费的不收；设了以后房态中心退房要看过房费才退、退房时记到账单上；收银台不再另收，房间历史有「房费」，只收一次', async () => {
+  await step('没设计费的不收；设了以后房态中心退房要看过房费才退、退房时记到账单上；收银台不再另收，房间历史有「房费」，只收一次', async () => {
     const [g] = await enter();
     expect((await register('S301', { tagCode: g!.tagCode, technicianId: tech['01'] })).status).toBe(200);
     for (const s of (await room('S301')).guests[0]!.sessions) expect((await finish(s.id)).status).toBe(200);
@@ -422,8 +418,7 @@ describe('FT-10 下钟后免房费 + FT-17 按时间计费（退房时结房费�
       }),
     ).rejects.toBe(rollback);
   });
-
-  it('自定义免费 30 分钟：没退房直接到收银台——下钟 20 分钟不收，40 分钟收；同房后来加的客人不重复收', async () => {
+  await step('自定义免费 30 分钟：没退房直接到收银台——下钟 20 分钟不收，40 分钟收；同房后来加的客人不重复收', async () => {
     await rules({ freeAfterClockOffMinutes: 30 });
     const [g, h] = await enter(2);
     expect((await register('S302', { tagCode: g!.tagCode, technicianId: tech['02'] })).status).toBe(200);
@@ -445,8 +440,8 @@ describe('FT-10 下钟后免房费 + FT-17 按时间计费（退房时结房费�
   });
 });
 
-describe('FT-19 补单', () => {
-  it('要「补录纸质单」权限；挂到手牌上、钟单记在这间房、记为已下钟，房间不占也不转待清；登记单记「补单」；结账后计入技师业绩', async () => {
+test('FT-19 补单', async ({ step }) => {
+  await step('要「补录纸质单」权限；挂到手牌上、钟单记在这间房、记为已下钟，房间不占也不转待清；登记单记「补单」；结账后计入技师业绩', async () => {
     // 客人 4 小时前入场（按纸质单补录的接待），3 小时前做的足疗漏开了单
     tagNo += 1;
     const code = `F${String(tagNo).padStart(3, '0')}`;
@@ -482,8 +477,7 @@ describe('FT-19 补单', () => {
     const gone = await api(ctx.app, ctx.owner, 'POST', on('S304', 'backfill'), { clientKey: randomUUID(), ...body });
     expect(gone.body.error.code).toBe('TAG_NOT_IN_STORE');
   });
-
-  it('手工单号选填（8.3.43）：不填记 BD-月日-时分（按实际开始时间、门店时区），只记一条补录记录（以前记两条），房间历史写「没填手工单号」；以前记「补单」被数据库拒', async () => {
+  await step('手工单号选填（8.3.43）：不填记 BD-月日-时分（按实际开始时间、门店时区），只记一条补录记录（以前记两条），房间历史写「没填手工单号」；以前记「补单」被数据库拒', async () => {
     tagNo += 1;
     const code = `F${String(tagNo).padStart(3, '0')}`;
     const ci = await api(ctx.app, ctx.owner, 'POST', '/api/frontdesk/checkins', {
@@ -548,8 +542,8 @@ const upload = async (cookie: string) => {
   return r.body.id as number;
 };
 
-describe('FT-03 留宿确认单照片 + FT-04 待清房标留宿', () => {
-  it('过夜客人：不传照片照样开房（待补传）；补传以后详情里看得到（已上传）；没选过夜的不收；退房以后待清的卡片标「留宿」，清洁完成就没了', async () => {
+test('FT-03 留宿确认单照片 + FT-04 待清房标留宿', async ({ step }) => {
+  await step('过夜客人：不传照片照样开房（待补传）；补传以后详情里看得到（已上传）；没选过夜的不收；退房以后待清的卡片标「留宿」，清洁完成就没了', async () => {
     const [g] = await enter();
     const r = await register('S302', { tagCode: g!.tagCode, technicianId: tech['01'], overnight: true });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
@@ -571,8 +565,7 @@ describe('FT-03 留宿确认单照片 + FT-04 待清房标留宿', () => {
     expect(audit).toBeTruthy();
     await release('S302'); // 退房 → 待清 → release 里清洁完成；这里分开看
   });
-
-  it('待清的房间：上次的客人过夜标「留宿」，没过夜的不标；清洁完成以后不再标', async () => {
+  await step('待清的房间：上次的客人过夜标「留宿」，没过夜的不标；清洁完成以后不再标', async () => {
     const [a] = await enter();
     expect((await register('S303', { tagCode: a!.tagCode, technicianId: tech['01'], overnight: true })).status).toBe(200);
     const [b] = await enter();
@@ -693,8 +686,8 @@ describe('FT-14 同一工位同时做多个项目', () => {
   });
 });
 
-describe('FT-15 休息大厅分区 + FT-16 大厅开单 + FT-12 下钟即空', () => {
-  it('后台建分区、把床位归进去；看板卡片带分区；重名拒绝；停用分区床位挪出来', async () => {
+test('FT-15 休息大厅分区 + FT-16 大厅开单 + FT-12 下钟即空', async ({ step }) => {
+  await step('后台建分区、把床位归进去；看板卡片带分区；重名拒绝；停用分区床位挪出来', async () => {
     const z1 = await api(ctx.app, ctx.owner, 'POST', '/api/admin/hall-zones', { name: 'A 区', sortOrder: 1 });
     expect(z1.status, JSON.stringify(z1.body)).toBe(200);
     expect((await api(ctx.app, ctx.owner, 'POST', '/api/admin/hall-zones', { name: 'a 区' })).status).toBe(409);
@@ -723,8 +716,7 @@ describe('FT-15 休息大厅分区 + FT-16 大厅开单 + FT-12 下钟即空', (
     expect((await room('H203')).hallZone).toEqual({ id: 'H2', name: 'H2排' });
     expect(((await api(ctx.app, ctx.owner, 'GET', '/api/admin/hall-zones')).body as { beds: { code: string; zoneId: number | null }[] }).beds.find((x) => x.code === 'H203')!.zoneId).toBeNull();
   });
-
-  it('大厅床位能登记（选床位、项目、技师）；技师下钟床位马上空闲（不转待清）；这位客人再去别的床位登记，原来那张自动收尾', async () => {
+  await step('大厅床位能登记（选床位、项目、技师）；技师下钟床位马上空闲（不转待清）；这位客人再去别的床位登记，原来那张自动收尾', async () => {
     const [g] = await enter();
     const r = await register('H201', { tagCode: g!.tagCode, technicianId: tech['03'] });
     expect(r.status, JSON.stringify(r.body)).toBe(200);

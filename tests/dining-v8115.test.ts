@@ -3,6 +3,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import type { TableActionResult, TableHistory } from '../src/shared/dining-v8115';
 import { createStaff } from '../src/server/modules/staff';
 import { api, login, PASSWORD, setup, type TestContext } from './helpers';
@@ -139,8 +140,8 @@ describe('维修、恢复', () => {
   });
 });
 
-describe('并台、拆台', () => {
-  it('附台不能单独结；主台结账带着附台一起结；预览自动带上一组；拆台后各结各的；撤台先拆台；不能串成几层', async () => {
+test('并台、拆台', async ({ step }) => {
+  await step('附台不能单独结；主台结账带着附台一起结；预览自动带上一组；拆台后各结各的；撤台先拆台；不能串成几层', async () => {
     const main = await opened('A4');
     const sub = await opened('A5');
     const empty = await opened('A6');
@@ -192,8 +193,7 @@ describe('并台、拆台', () => {
     const audits = await ctx.sql<{ action: string }[]>`SELECT action FROM audit_logs WHERE action IN ('table_merge', 'table_split', 'table_clear', 'table_maintenance', 'table_restore') ORDER BY id`;
     expect(new Set(audits.map((a) => a.action))).toEqual(new Set(['table_merge', 'table_split', 'table_clear', 'table_maintenance', 'table_restore']));
   });
-
-  it('拆台以后各结各的', async () => {
+  await step('拆台以后各结各的', async () => {
     const a = await opened('C1');
     const b = await opened('C2');
     expect((await order(a)).status).toBe(200);

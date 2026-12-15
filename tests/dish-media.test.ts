@@ -7,6 +7,7 @@
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import type { DishesBoard, DishMediaMoved } from '../src/shared/dishes';
 import type { EmenuAdmin, EmenuMenu } from '../src/shared/emenu';
 import { createStaff } from '../src/server/modules/staff';
@@ -56,8 +57,8 @@ afterAll(async () => {
   await ctx?.close();
 });
 
-describe('只改图文（LS3）', () => {
-  it('设计师看得到菜品表，能改英文、介绍、图片、平板菜名；单位、上下架改不了；菜品维护的都能改', async () => {
+test('只改图文（LS3）', async ({ step }) => {
+  await step('设计师看得到菜品表，能改英文、介绍、图片、平板菜名；单位、上下架改不了；菜品维护的都能改', async () => {
     const fish = item['清蒸鲈鱼']!;
     expect((await api(ctx.app, designer, 'GET', '/api/dining/dishes')).status).toBe(200);
     const img = (await api(ctx.app, designer, 'POST', '/api/dining/dishes/images', { mime: 'image/png', data: PNG })).body.id as number;
@@ -89,8 +90,7 @@ describe('只改图文（LS3）', () => {
     // 没有任何权限的：拒绝
     expect((await media(ctx.clerk, fish, mediaOf(d))).status).toBe(403);
   });
-
-  it('同一个操作编号原样重提只生效一次；内容不一样拒绝；版本旧了拒绝', async () => {
+  await step('同一个操作编号原样重提只生效一次；内容不一样拒绝；版本旧了拒绝', async () => {
     const veg = item['白灼菜心']!;
     const key = randomUUID();
     const rev = (await dishRow(veg)).rev;
@@ -111,8 +111,8 @@ describe('只改图文（LS3）', () => {
   });
 });
 
-describe('电子菜单从菜品里选（LS11）', () => {
-  it('位置里选菜：没有卡的建一张，再选一次返回同一张；下架的不能选；要「维护电子菜单」', async () => {
+test('电子菜单从菜品里选（LS11）', async ({ step }) => {
+  await step('位置里选菜：没有卡的建一张，再选一次返回同一张；下架的不能选；要「维护电子菜单」', async () => {
     const fish = item['清蒸鲈鱼']!;
     const first = await card(designer, fish);
     expect(first.status, JSON.stringify(first.body)).toBe(200);
@@ -136,8 +136,7 @@ describe('电子菜单从菜品里选（LS11）', () => {
     expect([off.status, off.body.error?.code]).toEqual([422, 'ITEM_NOT_ON_SHELF']);
     expect((await card(ctx.clerk, fish)).status).toBe(403);
   });
-
-  it('平板读菜品上的图文：单规格的卡显示平板菜名、介绍；菜品里改了平板跟着变', async () => {
+  await step('平板读菜品上的图文：单规格的卡显示平板菜名、介绍；菜品里改了平板跟着变', async () => {
     const fish = item['清蒸鲈鱼']!;
     const cardId = (await card(ctx.owner, fish)).body.dishId;
     let r = await api<EmenuAdmin>(ctx.app, ctx.owner, 'POST', '/api/admin/emenu/categories', { name: '午餐' });
@@ -158,8 +157,7 @@ describe('电子菜单从菜品里选（LS11）', () => {
     d = await onMenu();
     expect([d.name, d.description]).toEqual(['清蒸鲈鱼', '改过的介绍']);
   });
-
-  it('待上平板：还没有卡的建卡，有卡却哪一页都没排的也排进去；排好的页不动，再点一次什么都不加', async () => {
+  await step('待上平板：还没有卡的建卡，有卡却哪一页都没排的也排进去；排好的页不动，再点一次什么都不加', async () => {
     const veg = item['白灼菜心']!;
     const idle = (await card(ctx.owner, veg)).body.dishId;
     const before = await admin();

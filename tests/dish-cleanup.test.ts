@@ -8,7 +8,8 @@
 // 全部是合成数据。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import type { DishCleanupList, DishCleanupResult, DishesBoard } from '../src/shared/dishes';
 import type { PriceCatalogEntry, PriceCatalogOverview, PriceCatalogSet, PriceImportPreview } from '../src/shared/price-catalog';
 import { readXlsx } from '../src/server/lib/xlsx-read';
@@ -62,11 +63,11 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx?.close());
 
-describe('要清理的菜', () => {
+test('要清理的菜', async ({ step }) => {
   let entryTwo: PriceCatalogEntry & { id: number; version: number };
   let one: DishesBoard['dishes'][number];
 
-  it('只给能管价目的人；列出下架的菜（连对接的条目）与停用了、没有对接菜的价目表条目', async () => {
+  await step('只给能管价目的人；列出下架的菜（连对接的条目）与停用了、没有对接菜的价目表条目', async () => {
     expect((await api(ctx.app, ctx.clerk, 'GET', '/api/dining/dishes/cleanup')).status).toBe(403);
     expect((await cleanup({ dishes: [{ id: 1, rev: '1' }] }, ctx.clerk)).status).toBe(403);
 
@@ -130,8 +131,7 @@ describe('要清理的菜', () => {
     expect(list.rows.some((r) => r.name === '生滚牛肉粥')).toBe(false);
     expect(list.rows.some((r) => r.kind === 'dish' && r.id === two.id)).toBe(false);
   });
-
-  it('版本对不上、菜又上架了：整批不做', async () => {
+  await step('版本对不上、菜又上架了：整批不做', async () => {
     const porridge = await dishNamed('皮蛋瘦肉粥');
     const stale = await cleanup({ dishes: [{ id: porridge.id, rev: '1' }], entries: [{ id: entryTwo.id, version: entryTwo.version }] });
     expect(stale.status, JSON.stringify(stale.body)).toBe(409);
@@ -145,8 +145,7 @@ describe('要清理的菜', () => {
     const live1 = await cleanup({ entries: [{ id: entryOne.id, version: entryOne.version }] });
     expect(live1.status, JSON.stringify(live1.body)).toBe(422);
   });
-
-  it('成批删除：菜标删除、对接拿掉、条目标删除并记留痕；同一个编号重提只办一次；列表、条数、导出都不再有', async () => {
+  await step('成批删除：菜标删除、对接拿掉、条目标删除并记留痕；同一个编号重提只办一次；列表、条数、导出都不再有', async () => {
     const active = (await overview()).active!;
     const before = await setOf(active.id);
     const porridge = await dishNamed('皮蛋瘦肉粥');
@@ -188,8 +187,7 @@ describe('要清理的菜', () => {
     expect(cells).not.toContain('皮蛋瘦肉粥');
     expect((await cleanupList()).rows.some((row) => row.id === porridge.id || row.id === one.id || row.id === entryTwo.id)).toBe(false);
   });
-
-  it('草稿里同名的一起删：切换生效不会把删掉的菜建回来；恢复后是下架的、价目表那一项不回来', async () => {
+  await step('草稿里同名的一起删：切换生效不会把删掉的菜建回来；恢复后是下架的、价目表那一项不回来', async () => {
     const draft = await importDishes('新一版');
     expect((await setOf(draft.id)).entries.some((e) => e.name === '生滚牛肉粥')).toBe(true);
     const beef = await takeOff('生滚牛肉粥');
@@ -209,8 +207,7 @@ describe('要清理的菜', () => {
     expect(back.body.dish).toMatchObject({ deleted: false, active: false });
     expect(await linkOf(beef.id)).toBeNull();
   });
-
-  it('结果待确认的清理单：按编号查回、作废也只给能管价目的人', async () => {
+  await step('结果待确认的清理单：按编号查回、作废也只给能管价目的人', async () => {
     const key = randomUUID();
     expect((await api(ctx.app, ctx.clerk, 'POST', `/api/dining/dishes/ops/${key}/abandon`, { type: 'cleanup' })).status).toBe(403);
     const ab = await api(ctx.app, boss, 'POST', `/api/dining/dishes/ops/${key}/abandon`, { type: 'cleanup' });
@@ -219,8 +216,7 @@ describe('要清理的菜', () => {
     const late = await cleanup({ clientKey: key, entries: [], dishes: [{ id: 999999, rev: '1' }] });
     expect(late.status).toBe(409);
   });
-
-  it('第二家店：本店价目表还对接着的菜删不掉（菜全公司一份，只跟本店的价目表走）', async () => {
+  await step('第二家店：本店价目表还对接着的菜删不掉（菜全公司一份，只跟本店的价目表走）', async () => {
     const entity = await api(ctx.app, ctx.owner, 'POST', '/api/admin/entities', { name: '分店主体' });
     const storeId = (await api(ctx.app, ctx.owner, 'POST', '/api/admin/stores', { code: 'FD', name: '分店', entityId: entity.body.id })).body.id as number;
     await createStaff(ctx.sql, { username: 'fdmgr', displayName: '分店店总', role: 'store_manager', password: PASSWORD, mustChangePassword: false });

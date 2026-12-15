@@ -5,6 +5,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import type { ClockroomBoard } from '../src/shared/clockroom';
 import type { RoomCenterBoard, RoomCheckoutPreview, RoomGuestLookup, RoomHistory } from '../src/shared/room-center';
 import type { RoomCenterRules } from '../src/shared/room-center-rules';
@@ -97,8 +98,8 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx.close());
 
-describe('需求 2 下钟后自动转待清', () => {
-  it('默认 20 分钟；看板写到点时刻；到点自动退房转待清，记房间事件与审计；改分钟数只影响以后的；过夜的不转；设 0 不自动', async () => {
+test('需求 2 下钟后自动转待清', async ({ step }) => {
+  await step('默认 20 分钟；看板写到点时刻；到点自动退房转待清，记房间事件与审计；改分钟数只影响以后的；过夜的不转；设 0 不自动', async () => {
     expect((await board()).autoDirtyMinutes).toBe(20);
     const [a, b] = [await enter(), await enter()];
     expect((await register('S401', { tagCode: a.tagCode, technicianId: tech['01'] })).status).toBe(200);
@@ -149,8 +150,7 @@ describe('需求 2 下钟后自动转待清', () => {
     expect((await act('S401', 'cleaned')).status).toBe(200);
     for (const code of ['S402', 'S403']) await release(code);
   });
-
-  it('倒计时期间又上了钟（同房加人、派了新钟）：取消，不自动退房', async () => {
+  await step('倒计时期间又上了钟（同房加人、派了新钟）：取消，不自动退房', async () => {
     const [a, b] = [await enter(), await enter()];
     expect((await register('S401', { tagCode: a.tagCode, technicianId: tech['01'] })).status).toBe(200);
     expect((await finish((await room('S401')).guests[0]!.sessions[0]!.id)).status).toBe(200);
@@ -164,8 +164,8 @@ describe('需求 2 下钟后自动转待清', () => {
   });
 });
 
-describe('需求 6 重房检查', () => {
-  it('有人在用：拒绝并写冲突的单号、客人、时段（details.conflicts）；同房加人照旧', async () => {
+test('需求 6 重房检查', async ({ step }) => {
+  await step('有人在用：拒绝并写冲突的单号、客人、时段（details.conflicts）；同房加人照旧', async () => {
     const [a, b] = [await enter(), await enter()];
     expect((await register('S401', { tagCode: a.tagCode, technicianId: tech['01'] })).status).toBe(200);
     const sessionNo = (await room('S401')).guests[0]!.sessions[0]!.sessionNo;
@@ -178,8 +178,7 @@ describe('需求 6 重房检查', () => {
     expect(r.body.error.details.conflicts[0]).toMatchObject({ kind: 'guest', no: sessionNo, spaceId: spaceId.S401 });
     await release('S401');
   });
-
-  it('今天的预约：这一单的时段（现在起项目时长 × 钟数）和预约重叠的拒绝 ROOM_BOOKED，开单、换房、续钟都查；不重叠的照常', async () => {
+  await step('今天的预约：这一单的时段（现在起项目时长 × 钟数）和预约重叠的拒绝 ROOM_BOOKED，开单、换房、续钟都查；不重叠的照常', async () => {
     const today = (await board()).businessDate;
     const book = async (code: string, no: string, fromMin: number, toMin: number) => ctx.sql`
       INSERT INTO bookings (booking_no, kind, source, status, guest_name, guests, space_id, starts_at, ends_at, business_date, created_by, client_key, request_hash, confirmed_by, confirmed_at)
@@ -211,8 +210,7 @@ describe('需求 6 重房检查', () => {
     await ctx.sql`UPDATE bookings SET status = 'cancelled', cancelled_at = now(), cancel_reason = '合成：收掉' WHERE booking_no IN ('YY-SYN-1', 'YY-SYN-2')`;
     for (const code of ['S401', 'S404']) await release(code);
   });
-
-  it('项目没写时长：按钟房规则的默认分钟数算这一单的时段（与派钟同一个），不按 60 分钟', async () => {
+  await step('项目没写时长：按钟房规则的默认分钟数算这一单的时段（与派钟同一个），不按 60 分钟', async () => {
     const today = (await board()).businessDate;
     const made = await api(ctx.app, ctx.owner, 'POST', '/api/items', { name: '推拿（不定时）', category: '推拿', technicianRequired: true, price: 9900 });
     expect(made.status, JSON.stringify(made.body)).toBe(200);
@@ -307,180 +305,180 @@ describe('需求 12「项目安排」一次出单', () => {
       .filter((t) => t.state === 'on' && !t.busy && !t.suspendedAt && !except.includes(t.id))
       .sort((x, y) => x.position! - y.position!);
 
-  it('两位进同一间双人间（第二位按同房加人）、一位进单人间按轮钟：一次出三单，房态、钟单、账单与单独登记一样；原样重提不重复', async () => {
-    const [a, b, c] = [await enter(), await enter(), await enter()];
-    const rotation = (await idleQueue([tech['01']!, tech['02']!]))[0]!;
-    const key = randomUUID();
-    const rows = [row(a.tagCode, 'S401', tech['01']!), row(b.tagCode, 'S401', tech['02']!), row(c.tagCode, 'S403', rotation.id, 'rotation')];
-    const r = await batch(rows, key);
-    expect(r.status, JSON.stringify(r.body)).toBe(200);
-    const s401 = await room('S401');
-    expect(s401.guests.map((g) => g.tagCode).sort()).toEqual([a.tagCode, b.tagCode].sort());
-    expect(s401.guests.flatMap((g) => g.sessions.map((s) => s.status))).toEqual(['serving', 'serving']);
-    const s403 = await room('S403');
-    expect(s403.guests[0]!.sessions[0]).toMatchObject({ techNo: rotation.techNo, status: 'serving' });
-    for (const g of [a, b, c]) {
-      const v = (await api(ctx.app, ctx.clerk, 'GET', `/api/frontdesk/visits/${g.visitId}`)).body as { bill: { amountCents: number } };
-      expect(v.bill.amountCents).toBe(19800);
-    }
-    const h = (await api(ctx.app, ctx.clerk, 'GET', on('S401', 'history'))).body as RoomHistory;
-    expect(h.rows.filter((x) => x.kind === 'register' && (x.text.includes(a.tagCode) || x.text.includes(b.tagCode)))).toHaveLength(2);
-    const [audit] = await ctx.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM audit_logs WHERE action = 'room_center_batch_register'`;
-    expect(Number(audit!.n)).toBe(1);
-    // 原样重提（超时以后）：返回第一次的结果，不再出单
-    const lines = await lineCount();
-    const again = await batch(rows, key);
-    expect(again.status, JSON.stringify(again.body)).toBe(200);
-    expect(await lineCount()).toBe(lines);
-    // 同一个编号换了内容：拒绝
-    const changed = await batch([row(a.tagCode, 'S402', tech['01']!)], key);
-    expect(changed.status).toBe(409);
-    for (const code of ['S401', 'S403']) await release(code);
-  });
-
-  it('同一间房：轮钟的行写在点钟的前面——点钟的先派、先进房，轮钟的那位按同房加人，照样出单；开单员没填记登录账号', async () => {
-    const [a, b] = [await enter(), await enter()];
-    const rotation = (await idleQueue([tech['01']!]))[0]!;
-    // 开单员选填（店主 2026-12-14）：这一批没填，每一单都记这次登录的系统账号（店主登录出的单）
-    const r = await batch([row(a.tagCode, 'S401', rotation.id, 'rotation'), row(b.tagCode, 'S401', tech['01']!)], randomUUID(), ctx.owner, '');
-    expect(r.status, JSON.stringify(r.body)).toBe(200);
-    const s401 = await room('S401');
-    expect(s401.guests.map((g) => g.tagCode).sort()).toEqual([a.tagCode, b.tagCode].sort());
-    expect(s401.guests.find((g) => g.tagCode === a.tagCode)!.sessions[0]!.techNo).toBe(rotation.techNo);
-    expect(s401.guests.find((g) => g.tagCode === b.tagCode)!.sessions[0]!.techNo).toBe('01');
-    expect(s401.guests.map((g) => [g.sellerNo, g.sellerName])).toEqual([
-      ['owner', '测试店主'],
-      ['owner', '测试店主'],
-    ]);
-    await release('S401');
-  });
-
-  it('店主 2026-12-14：每一位能填自己的开单员——填了的记它，没填的照这一批最下面的；审计每一行写自己的；填错的拦下写第几位，一单都不出', async () => {
-    const [a, b, c] = [await enter(), await enter(), await enter()];
-    const lines = await lineCount();
-    // 第 2 位填了查不到的工号：整批不出，错误写第 2 位
-    const bad = await batch([row(a.tagCode, 'S401', tech['01']!), { ...row(b.tagCode, 'S401', tech['02']!), sellerNo: 'nobody' }]);
-    expect(bad.status).toBe(422);
-    expect(bad.body.error).toMatchObject({ code: 'SELLER_NOT_FOUND', details: { row: 2 } });
-    expect(bad.body.error.message).toMatch(/^第 2 位：/);
-    expect(await lineCount()).toBe(lines);
-    // 最下面填 clerk；第 2 位填自己的（大小写、空格照单间登记的口径），第 3 位空着的照最下面的
-    const key = randomUUID();
-    const rows = [row(a.tagCode, 'S401', tech['01']!), { ...row(b.tagCode, 'S401', tech['02']!), sellerNo: ' OWNER ' }, { ...row(c.tagCode, 'S403', tech['03']!), sellerNo: '' }];
-    const r = await batch(rows, key);
-    expect(r.status, JSON.stringify(r.body)).toBe(200);
-    const s401 = await room('S401');
-    expect(s401.guests.find((g) => g.tagCode === a.tagCode)).toMatchObject({ sellerNo: 'clerk', sellerName: '测试店员' });
-    expect(s401.guests.find((g) => g.tagCode === b.tagCode)).toMatchObject({ sellerNo: 'owner', sellerName: '测试店主' });
-    expect((await room('S403')).guests[0]).toMatchObject({ tagCode: c.tagCode, sellerNo: 'clerk' });
-    const [audit] = await ctx.sql<{ detail: { seller: string; rows: { seller: string }[] } }[]>`
-      SELECT detail FROM audit_logs WHERE action = 'room_center_batch_register' ORDER BY id DESC LIMIT 1`;
-    expect(audit!.detail.rows.map((x) => x.seller)).toEqual(['clerk 测试店员', 'owner 测试店主', 'clerk 测试店员']);
-    expect(audit!.detail.seller).toBe('clerk 测试店员、owner 测试店主');
-    // 原样重提：同一个结果，不再出单；只改了某一位的开单员算换了内容，拒绝
-    const after = await lineCount();
-    expect((await batch(rows, key)).status).toBe(200);
-    expect(await lineCount()).toBe(after);
-    expect((await batch([rows[0]!, { ...rows[1]!, sellerNo: 'clerk' }, rows[2]!], key)).status).toBe(409);
-    for (const code of ['S401', 'S403']) await release(code);
-  });
-
-  it('店主 2026-12-10 先轮排：没人空的那一位先开房候排（待排钟、不挂账、不派钟），钟房补排以后挂账派钟；候排的不能带技师', async () => {
-    const [a, b] = [await enter(), await enter()];
-    const lines = await lineCount();
-    const wait = { tagCode: b.tagCode, spaceId: spaceId.S403, itemId: foot, tier: 'standard', callType: 'rotation', awaitTech: true, expectedTotal: 19800 };
-    expect((await batch([{ ...wait, technicianId: tech['02'] }])).status).toBe(400);
-    expect((await batch([{ ...wait, callType: 'designated' }])).status).toBe(400);
-    // 候排的行写在前面：点钟的照样先派
-    const r = await batch([wait, row(a.tagCode, 'S401', tech['01']!)]);
-    expect(r.status, JSON.stringify(r.body)).toBe(200);
-    const s403 = await room('S403');
-    expect(s403).toMatchObject({ status: 'in_use', phase: 'await', techText: '待排钟' });
-    expect(s403.guests[0]).toMatchObject({ tagCode: b.tagCode, sessions: [], pending: { itemId: foot, quantity: 1 } });
-    expect((await room('S401')).guests[0]!.sessions[0]).toMatchObject({ techNo: '01', status: 'serving' });
-    const bill = async (visitId: number) => ((await api(ctx.app, ctx.clerk, 'GET', `/api/frontdesk/visits/${visitId}`)).body as { bill: { amountCents: number } }).bill.amountCents;
-    expect([await bill(a.visitId), await bill(b.visitId)]).toEqual([19800, 0]);
-    expect(await lineCount()).toBe(lines + 1);
-    const [audit] = await ctx.sql<{ detail: { rows: Record<string, unknown>[] } }[]>`SELECT detail FROM audit_logs WHERE action = 'room_center_batch_register' ORDER BY id DESC LIMIT 1`;
-    expect(audit!.detail.rows.some((x) => x.awaitTech === true && x.tag === b.tagCode)).toBe(true);
-    // 钟房补排技师：挂账、派钟，卡片上写技师
-    const assign = await api<RoomCenterBoard>(ctx.app, ctx.clerk, 'POST', on('S403', 'assign'), {
-      clientKey: randomUUID(),
-      registrationId: s403.guests[0]!.registrationId,
-      technicianId: tech['02'],
-      callType: 'designated',
-      expectedTotal: 19800,
+  test('场景 1–4', async ({ step }) => {
+    await step('两位进同一间双人间（第二位按同房加人）、一位进单人间按轮钟：一次出三单，房态、钟单、账单与单独登记一样；原样重提不重复', async () => {
+      const [a, b, c] = [await enter(), await enter(), await enter()];
+      const rotation = (await idleQueue([tech['01']!, tech['02']!]))[0]!;
+      const key = randomUUID();
+      const rows = [row(a.tagCode, 'S401', tech['01']!), row(b.tagCode, 'S401', tech['02']!), row(c.tagCode, 'S403', rotation.id, 'rotation')];
+      const r = await batch(rows, key);
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      const s401 = await room('S401');
+      expect(s401.guests.map((g) => g.tagCode).sort()).toEqual([a.tagCode, b.tagCode].sort());
+      expect(s401.guests.flatMap((g) => g.sessions.map((s) => s.status))).toEqual(['serving', 'serving']);
+      const s403 = await room('S403');
+      expect(s403.guests[0]!.sessions[0]).toMatchObject({ techNo: rotation.techNo, status: 'serving' });
+      for (const g of [a, b, c]) {
+        const v = (await api(ctx.app, ctx.clerk, 'GET', `/api/frontdesk/visits/${g.visitId}`)).body as { bill: { amountCents: number } };
+        expect(v.bill.amountCents).toBe(19800);
+      }
+      const h = (await api(ctx.app, ctx.clerk, 'GET', on('S401', 'history'))).body as RoomHistory;
+      expect(h.rows.filter((x) => x.kind === 'register' && (x.text.includes(a.tagCode) || x.text.includes(b.tagCode)))).toHaveLength(2);
+      const [audit] = await ctx.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM audit_logs WHERE action = 'room_center_batch_register'`;
+      expect(Number(audit!.n)).toBe(1);
+      // 原样重提（超时以后）：返回第一次的结果，不再出单
+      const lines = await lineCount();
+      const again = await batch(rows, key);
+      expect(again.status, JSON.stringify(again.body)).toBe(200);
+      expect(await lineCount()).toBe(lines);
+      // 同一个编号换了内容：拒绝
+      const changed = await batch([row(a.tagCode, 'S402', tech['01']!)], key);
+      expect(changed.status).toBe(409);
+      for (const code of ['S401', 'S403']) await release(code);
     });
-    expect(assign.status, JSON.stringify(assign.body)).toBe(200);
-    expect((await room('S403')).guests[0]!.sessions[0]).toMatchObject({ techNo: '02' });
-    expect(await bill(b.visitId)).toBe(19800);
-    for (const code of ['S401', 'S403']) await release(code);
+    await step('同一间房：轮钟的行写在点钟的前面——点钟的先派、先进房，轮钟的那位按同房加人，照样出单；开单员没填记登录账号', async () => {
+      const [a, b] = [await enter(), await enter()];
+      const rotation = (await idleQueue([tech['01']!]))[0]!;
+      // 开单员选填（店主 2026-12-14）：这一批没填，每一单都记这次登录的系统账号（店主登录出的单）
+      const r = await batch([row(a.tagCode, 'S401', rotation.id, 'rotation'), row(b.tagCode, 'S401', tech['01']!)], randomUUID(), ctx.owner, '');
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      const s401 = await room('S401');
+      expect(s401.guests.map((g) => g.tagCode).sort()).toEqual([a.tagCode, b.tagCode].sort());
+      expect(s401.guests.find((g) => g.tagCode === a.tagCode)!.sessions[0]!.techNo).toBe(rotation.techNo);
+      expect(s401.guests.find((g) => g.tagCode === b.tagCode)!.sessions[0]!.techNo).toBe('01');
+      expect(s401.guests.map((g) => [g.sellerNo, g.sellerName])).toEqual([
+        ['owner', '测试店主'],
+        ['owner', '测试店主'],
+      ]);
+      await release('S401');
+    });
+    await step('店主 2026-12-14：每一位能填自己的开单员——填了的记它，没填的照这一批最下面的；审计每一行写自己的；填错的拦下写第几位，一单都不出', async () => {
+      const [a, b, c] = [await enter(), await enter(), await enter()];
+      const lines = await lineCount();
+      // 第 2 位填了查不到的工号：整批不出，错误写第 2 位
+      const bad = await batch([row(a.tagCode, 'S401', tech['01']!), { ...row(b.tagCode, 'S401', tech['02']!), sellerNo: 'nobody' }]);
+      expect(bad.status).toBe(422);
+      expect(bad.body.error).toMatchObject({ code: 'SELLER_NOT_FOUND', details: { row: 2 } });
+      expect(bad.body.error.message).toMatch(/^第 2 位：/);
+      expect(await lineCount()).toBe(lines);
+      // 最下面填 clerk；第 2 位填自己的（大小写、空格照单间登记的口径），第 3 位空着的照最下面的
+      const key = randomUUID();
+      const rows = [row(a.tagCode, 'S401', tech['01']!), { ...row(b.tagCode, 'S401', tech['02']!), sellerNo: ' OWNER ' }, { ...row(c.tagCode, 'S403', tech['03']!), sellerNo: '' }];
+      const r = await batch(rows, key);
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      const s401 = await room('S401');
+      expect(s401.guests.find((g) => g.tagCode === a.tagCode)).toMatchObject({ sellerNo: 'clerk', sellerName: '测试店员' });
+      expect(s401.guests.find((g) => g.tagCode === b.tagCode)).toMatchObject({ sellerNo: 'owner', sellerName: '测试店主' });
+      expect((await room('S403')).guests[0]).toMatchObject({ tagCode: c.tagCode, sellerNo: 'clerk' });
+      const [audit] = await ctx.sql<{ detail: { seller: string; rows: { seller: string }[] } }[]>`
+      SELECT detail FROM audit_logs WHERE action = 'room_center_batch_register' ORDER BY id DESC LIMIT 1`;
+      expect(audit!.detail.rows.map((x) => x.seller)).toEqual(['clerk 测试店员', 'owner 测试店主', 'clerk 测试店员']);
+      expect(audit!.detail.seller).toBe('clerk 测试店员、owner 测试店主');
+      // 原样重提：同一个结果，不再出单；只改了某一位的开单员算换了内容，拒绝
+      const after = await lineCount();
+      expect((await batch(rows, key)).status).toBe(200);
+      expect(await lineCount()).toBe(after);
+      expect((await batch([rows[0]!, { ...rows[1]!, sellerNo: 'clerk' }, rows[2]!], key)).status).toBe(409);
+      for (const code of ['S401', 'S403']) await release(code);
+    });
+    await step('店主 2026-12-10 先轮排：没人空的那一位先开房候排（待排钟、不挂账、不派钟），钟房补排以后挂账派钟；候排的不能带技师', async () => {
+      const [a, b] = [await enter(), await enter()];
+      const lines = await lineCount();
+      const wait = { tagCode: b.tagCode, spaceId: spaceId.S403, itemId: foot, tier: 'standard', callType: 'rotation', awaitTech: true, expectedTotal: 19800 };
+      expect((await batch([{ ...wait, technicianId: tech['02'] }])).status).toBe(400);
+      expect((await batch([{ ...wait, callType: 'designated' }])).status).toBe(400);
+      // 候排的行写在前面：点钟的照样先派
+      const r = await batch([wait, row(a.tagCode, 'S401', tech['01']!)]);
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      const s403 = await room('S403');
+      expect(s403).toMatchObject({ status: 'in_use', phase: 'await', techText: '待排钟' });
+      expect(s403.guests[0]).toMatchObject({ tagCode: b.tagCode, sessions: [], pending: { itemId: foot, quantity: 1 } });
+      expect((await room('S401')).guests[0]!.sessions[0]).toMatchObject({ techNo: '01', status: 'serving' });
+      const bill = async (visitId: number) => ((await api(ctx.app, ctx.clerk, 'GET', `/api/frontdesk/visits/${visitId}`)).body as { bill: { amountCents: number } }).bill.amountCents;
+      expect([await bill(a.visitId), await bill(b.visitId)]).toEqual([19800, 0]);
+      expect(await lineCount()).toBe(lines + 1);
+      const [audit] = await ctx.sql<{ detail: { rows: Record<string, unknown>[] } }[]>`SELECT detail FROM audit_logs WHERE action = 'room_center_batch_register' ORDER BY id DESC LIMIT 1`;
+      expect(audit!.detail.rows.some((x) => x.awaitTech === true && x.tag === b.tagCode)).toBe(true);
+      // 钟房补排技师：挂账、派钟，卡片上写技师
+      const assign = await api<RoomCenterBoard>(ctx.app, ctx.clerk, 'POST', on('S403', 'assign'), {
+        clientKey: randomUUID(),
+        registrationId: s403.guests[0]!.registrationId,
+        technicianId: tech['02'],
+        callType: 'designated',
+        expectedTotal: 19800,
+      });
+      expect(assign.status, JSON.stringify(assign.body)).toBe(200);
+      expect((await room('S403')).guests[0]!.sessions[0]).toMatchObject({ techNo: '02' });
+      expect(await bill(b.visitId)).toBe(19800);
+      for (const code of ['S401', 'S403']) await release(code);
+    });
   });
 
-  it('任何一行不过整批不出：第 3 行超了核定人数 →「第 3 位：」、details.row = 3，前两行也没出', async () => {
-    const [a, b, c] = [await enter(), await enter(), await enter()];
-    const [lines, regs] = [await lineCount(), await regCount()];
-    const r = await batch([row(a.tagCode, 'S403', tech['01']!), row(b.tagCode, 'S401', tech['02']!), row(c.tagCode, 'S403', tech['03']!)]);
-    expect(r.status).toBe(409);
-    expect(r.body.error.code).toBe('ROOM_FULL');
-    expect(r.body.error.message.startsWith('第 3 位：')).toBe(true);
-    expect(r.body.error.details.row).toBe(3);
-    expect([await lineCount(), await regCount()]).toEqual([lines, regs]);
-    expect((await room('S403')).status).toBe('free');
-    expect((await room('S401')).status).toBe('free');
-    // 技师没被派出去：01 号照样空闲
-    expect((await idleQueue([])).some((t) => t.id === tech['01'])).toBe(true);
-  });
+  test('场景 5–8', async ({ step }) => {
+    await step('任何一行不过整批不出：第 3 行超了核定人数 →「第 3 位：」、details.row = 3，前两行也没出', async () => {
+      const [a, b, c] = [await enter(), await enter(), await enter()];
+      const [lines, regs] = [await lineCount(), await regCount()];
+      const r = await batch([row(a.tagCode, 'S403', tech['01']!), row(b.tagCode, 'S401', tech['02']!), row(c.tagCode, 'S403', tech['03']!)]);
+      expect(r.status).toBe(409);
+      expect(r.body.error.code).toBe('ROOM_FULL');
+      expect(r.body.error.message.startsWith('第 3 位：')).toBe(true);
+      expect(r.body.error.details.row).toBe(3);
+      expect([await lineCount(), await regCount()]).toEqual([lines, regs]);
+      expect((await room('S403')).status).toBe('free');
+      expect((await room('S401')).status).toBe('free');
+      // 技师没被派出去：01 号照样空闲
+      expect((await idleQueue([])).some((t) => t.id === tech['01'])).toBe(true);
+    });
 
-  // 店主 2026-12-12（docs/CRM_ROOM_FLOW.md 第 42 节）：有人在用、还没满的多人间能接着安排，页面上确认过的行带 join
-  it('有人在用的双人间：没确认同房加人的拒绝（ROOM_IN_USE）；带 join 的按同房加人出单；满了再带 join 也拒绝（ROOM_FULL）', async () => {
-    const [a, b, c] = [await enter(), await enter(), await enter()];
-    expect((await register('S402', { tagCode: a.tagCode, technicianId: tech['01'] })).status).toBe(200);
-    const plain = await batch([row(b.tagCode, 'S402', tech['02']!)]);
-    expect(plain.status).toBe(409);
-    expect(plain.body.error.code).toBe('ROOM_IN_USE');
-    expect(plain.body.error.details.row).toBe(1);
-    const joined = await batch([{ ...row(b.tagCode, 'S402', tech['02']!), join: true }]);
-    expect(joined.status, JSON.stringify(joined.body)).toBe(200);
-    const s402 = await room('S402');
-    expect(s402.guests.map((g) => g.tagCode).sort()).toEqual([a.tagCode, b.tagCode].sort());
-    const h = (await api(ctx.app, ctx.clerk, 'GET', on('S402', 'history'))).body as RoomHistory;
-    expect(h.rows.some((x) => x.kind === 'register' && x.text.includes(`手牌 ${b.tagCode}（同房加人）`))).toBe(true);
-    const full = await batch([{ ...row(c.tagCode, 'S402', tech['03']!), join: true }]);
-    expect(full.status).toBe(409);
-    expect(full.body.error.code).toBe('ROOM_FULL');
-    await release('S402');
-  });
+    // 店主 2026-12-12（docs/CRM_ROOM_FLOW.md 第 42 节）：有人在用、还没满的多人间能接着安排，页面上确认过的行带 join
+    await step('有人在用的双人间：没确认同房加人的拒绝（ROOM_IN_USE）；带 join 的按同房加人出单；满了再带 join 也拒绝（ROOM_FULL）', async () => {
+      const [a, b, c] = [await enter(), await enter(), await enter()];
+      expect((await register('S402', { tagCode: a.tagCode, technicianId: tech['01'] })).status).toBe(200);
+      const plain = await batch([row(b.tagCode, 'S402', tech['02']!)]);
+      expect(plain.status).toBe(409);
+      expect(plain.body.error.code).toBe('ROOM_IN_USE');
+      expect(plain.body.error.details.row).toBe(1);
+      const joined = await batch([{ ...row(b.tagCode, 'S402', tech['02']!), join: true }]);
+      expect(joined.status, JSON.stringify(joined.body)).toBe(200);
+      const s402 = await room('S402');
+      expect(s402.guests.map((g) => g.tagCode).sort()).toEqual([a.tagCode, b.tagCode].sort());
+      const h = (await api(ctx.app, ctx.clerk, 'GET', on('S402', 'history'))).body as RoomHistory;
+      expect(h.rows.some((x) => x.kind === 'register' && x.text.includes(`手牌 ${b.tagCode}（同房加人）`))).toBe(true);
+      const full = await batch([{ ...row(c.tagCode, 'S402', tech['03']!), join: true }]);
+      expect(full.status).toBe(409);
+      expect(full.body.error.code).toBe('ROOM_FULL');
+      await release('S402');
+    });
 
-  // 店主 2026-12-12（docs/CRM_ROOM_FLOW.md 第 43 节）：「自动排房」排的那几位带 autoRoom，房间历史、排房记录里写「自动排房」；手选的不写
-  it('自动排房排的行带 autoRoom：房间历史写「自动排房」，同一批手选的不写', async () => {
-    const [a, b] = [await enter(), await enter()];
-    const r = await batch([{ ...row(a.tagCode, 'S401', tech['01']!), autoRoom: true }, row(b.tagCode, 'S401', tech['02']!)]);
-    expect(r.status, JSON.stringify(r.body)).toBe(200);
-    const h = (await api(ctx.app, ctx.clerk, 'GET', on('S401', 'history'))).body as RoomHistory;
-    const reg = (tag: string) => h.rows.find((x) => x.kind === 'register' && x.text.includes(`手牌 ${tag}`))!.text;
-    expect(reg(a.tagCode)).toContain('自动排房');
-    expect(reg(b.tagCode)).not.toContain('自动排房');
-    await release('S401');
-  });
-
-  it('同一张手牌两行、没在店的手牌、点钟的技师不空闲、一行都没有、超过上限：都拦下，写第几行', async () => {
-    const [a, b] = [await enter(), await enter()];
-    const dup = await batch([row(a.tagCode, 'S401', tech['01']!), row(a.tagCode, 'S403', tech['02']!)]);
-    expect(dup.status).toBe(400);
-    expect(dup.body.error.message).toContain('第 2 位：');
-    expect(dup.body.error.message).toContain('和第 1 位重复');
-    const gone = await batch([row('F059', 'S401', tech['01']!)]);
-    expect(gone.status).toBe(409);
-    expect(gone.body.error.code).toBe('TAG_NOT_IN_STORE');
-    expect(gone.body.error.message.startsWith('第 1 位：')).toBe(true);
-    const busy = await batch([row(a.tagCode, 'S401', tech['01']!), row(b.tagCode, 'S403', tech['01']!)]);
-    expect(busy.status).toBe(409);
-    expect(busy.body.error.code).toBe('TECHNICIAN_NOT_IDLE');
-    expect(busy.body.error.details.row).toBe(2);
-    expect((await room('S401')).status).toBe('free');
-    expect((await batch([])).status).toBe(400);
-    const many = Array.from({ length: 13 }, (_, i) => row(`F0${40 + i}`, 'S404', tech['01']!));
-    expect((await batch(many)).status).toBe(400);
+    // 店主 2026-12-12（docs/CRM_ROOM_FLOW.md 第 43 节）：「自动排房」排的那几位带 autoRoom，房间历史、排房记录里写「自动排房」；手选的不写
+    await step('自动排房排的行带 autoRoom：房间历史写「自动排房」，同一批手选的不写', async () => {
+      const [a, b] = [await enter(), await enter()];
+      const r = await batch([{ ...row(a.tagCode, 'S401', tech['01']!), autoRoom: true }, row(b.tagCode, 'S401', tech['02']!)]);
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      const h = (await api(ctx.app, ctx.clerk, 'GET', on('S401', 'history'))).body as RoomHistory;
+      const reg = (tag: string) => h.rows.find((x) => x.kind === 'register' && x.text.includes(`手牌 ${tag}`))!.text;
+      expect(reg(a.tagCode)).toContain('自动排房');
+      expect(reg(b.tagCode)).not.toContain('自动排房');
+      await release('S401');
+    });
+    await step('同一张手牌两行、没在店的手牌、点钟的技师不空闲、一行都没有、超过上限：都拦下，写第几行', async () => {
+      const [a, b] = [await enter(), await enter()];
+      const dup = await batch([row(a.tagCode, 'S401', tech['01']!), row(a.tagCode, 'S403', tech['02']!)]);
+      expect(dup.status).toBe(400);
+      expect(dup.body.error.message).toContain('第 2 位：');
+      expect(dup.body.error.message).toContain('和第 1 位重复');
+      const gone = await batch([row('F059', 'S401', tech['01']!)]);
+      expect(gone.status).toBe(409);
+      expect(gone.body.error.code).toBe('TAG_NOT_IN_STORE');
+      expect(gone.body.error.message.startsWith('第 1 位：')).toBe(true);
+      const busy = await batch([row(a.tagCode, 'S401', tech['01']!), row(b.tagCode, 'S403', tech['01']!)]);
+      expect(busy.status).toBe(409);
+      expect(busy.body.error.code).toBe('TECHNICIAN_NOT_IDLE');
+      expect(busy.body.error.details.row).toBe(2);
+      expect((await room('S401')).status).toBe('free');
+      expect((await batch([])).status).toBe(400);
+      const many = Array.from({ length: 13 }, (_, i) => row(`F0${40 + i}`, 'S404', tech['01']!));
+      expect((await batch(many)).status).toBe(400);
+    });
   });
 });

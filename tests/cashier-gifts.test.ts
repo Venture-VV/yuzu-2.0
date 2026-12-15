@@ -2,6 +2,7 @@
 // 结账、点单里怎么用见 tests/massage-gift.test.ts、tests/water-bar-v829.test.ts。全部是合成数据。
 
 import { describe, expect, it } from 'vitest';
+import { test } from './steps';
 import {
   DEFAULT_MASSAGE_GIFT_RULES,
   massageGiftBareOf,
@@ -27,17 +28,17 @@ const visit = (visitId: number, member: boolean, massage: number, tickets: [numb
   tickets: tickets.map(([base, segments], index) => ({ index, base, segments })),
 });
 
-describe('水吧赠饮：免哪一行', () => {
+test('水吧赠饮：免哪一行', async ({ step }) => {
   const lines = [
     { lineId: 1, unitPrice: 1800, amount: 1800 },
     { lineId: 2, unitPrice: 3800, amount: 7600 },
     { lineId: 3, unitPrice: 0, amount: 0 },
   ];
-  it('没免过就免单价最贵的那一行（一行只免一杯的钱）；0 元的不算', () => {
+  await step('没免过就免单价最贵的那一行（一行只免一杯的钱）；0 元的不算', () => {
     expect(waterGiftLine(lines, null, t0, 2)?.lineId).toBe(2);
     expect(waterGiftLine([lines[2]!], null, t0, 2)).toBeNull();
   });
-  it('上一杯满 N 小时才再免：差一分钟不免，正好满免', () => {
+  await step('上一杯满 N 小时才再免：差一分钟不免，正好满免', () => {
     expect(waterGiftLine(lines, new Date(t0.getTime() - 2 * H + 60_000), t0, 2)).toBeNull();
     expect(waterGiftLine(lines, new Date(t0.getTime() - 2 * H), t0, 2)?.lineId).toBe(2);
     expect(waterGiftLine(lines, new Date(t0.getTime() - H), t0, 1)?.lineId).toBe(2);
@@ -55,8 +56,8 @@ describe('按摩礼遇：每张票最多减多少', () => {
   });
 });
 
-describe('按摩礼遇：得几张、减谁的', () => {
-  it('会员每满 ¥1600、非会员每满 ¥1800 得一张，按每张手牌自己的按摩算', () => {
+test('按摩礼遇：得几张、减谁的', async ({ step }) => {
+  await step('会员每满 ¥1600、非会员每满 ¥1800 得一张，按每张手牌自己的按摩算', () => {
     const p = massageGiftPlan(R, [visit(1, true, 160_000), visit(2, false, 179_999), visit(3, false, 180_000), visit(4, true, 159_999)]);
     expect(p.visits.map((v) => [v.visitId, v.earned, v.amount])).toEqual([
       [1, 1, 49_900],
@@ -64,8 +65,7 @@ describe('按摩礼遇：得几张、减谁的', () => {
     ]);
     expect(p).toMatchObject({ total: 99_800, earned: 2, used: 2 });
   });
-
-  it('先减本牌的票（在店两天的两张都能减，价高的先）；多的再减同行的，同行里也是价高的先；抵不完的作废', () => {
+  await step('先减本牌的票（在店两天的两张都能减，价高的先）；多的再减同行的，同行里也是价高的先；抵不完的作废', () => {
     const p = massageGiftPlan(R, [
       visit(1, true, 480_000, [
         [49_900, 1],
@@ -88,21 +88,18 @@ describe('按摩礼遇：得几张、减谁的', () => {
     const q = massageGiftPlan(R, [visit(1, true, 640_000), visit(2, false, 0), visit(3, false, 0, [])]);
     expect(q).toMatchObject({ total: 99_800, earned: 4, used: 2 });
   });
-
-  it('不能减的牌（打过折、免票、团队套餐里的：tickets 为空）自己不减，够数的照样能减同行的', () => {
+  await step('不能减的牌（打过折、免票、团队套餐里的：tickets 为空）自己不减，够数的照样能减同行的', () => {
     const p = massageGiftPlan(R, [visit(1, false, 180_000, []), visit(2, false, 0, [[69_900, 1]])]);
     expect(p.visits.map((v) => [v.visitId, v.earned, v.amount])).toEqual([
       [1, 1, 0],
       [2, 0, 49_900],
     ]);
   });
-
-  it('后台关了、门槛不对的都不减', () => {
+  await step('后台关了、门槛不对的都不减', () => {
     expect(massageGiftPlan({ ...R, enabled: false }, [visit(1, true, 999_900)])).toMatchObject({ total: 0, earned: 0, visits: [] });
     expect(massageGiftPlan({ ...R, memberEvery: 0 }, [visit(1, true, 999_900)])).toMatchObject({ total: 0 });
   });
-
-  it('账单、小票上那一句：减了多少、按摩多少、满多少；同行的写是谁的按摩', () => {
+  await step('账单、小票上那一句：减了多少、按摩多少、满多少；同行的写是谁的按摩', () => {
     const p = massageGiftPlan(R, [visit(1, true, 330_050), visit(2, false, 0)]);
     expect(massageGiftNote(p.visits.find((v) => v.visitId === 1)!)).toBe('按摩礼遇 −¥499（按摩 ¥3,300.50，满 ¥1,600 · 2 张）');
     expect(massageGiftNote(p.visits.find((v) => v.visitId === 2)!)).toBe('按摩礼遇 −¥499（同行 A001 的按摩）');
@@ -134,27 +131,26 @@ describe('按摩礼遇：裸票跟门票价走（店主 2026-12-13）', () => {
     t(8, '12 不含餐促销票', { price12h: 45_900 }),
   ];
 
-  it('没选的自动取在用、不含餐、不是夜间票 / 6 小时票 / 免票里最便宜的；12 小时票不当 24 小时裸票', () => {
-    expect(massageGiftBareOf(DEFAULT_MASSAGE_GIFT_RULES, tickets, 12)).toEqual({ ticket: { id: 8, name: '12 不含餐促销票', itemCode: 'MD0008' }, price: 45_900, auto: true, stale: false });
-    expect(massageGiftBareOf(DEFAULT_MASSAGE_GIFT_RULES, tickets, 24)).toMatchObject({ ticket: { id: 2 }, price: 59_900, auto: true });
-  });
-
-  it('后台按编码选了的，按那张票此刻的价减；门票改价跟着变', () => {
-    const rules = { bare12hCode: 'MD0001', bare24hCode: 'MD0002' };
-    expect(massageGiftPrices(rules, tickets)).toEqual({ bare12h: 49_900, bare24h: 59_900 });
-    const raised = tickets.map((x) => (x.id === 1 ? { ...x, price12h: 52_900 } : x));
-    expect(massageGiftPrices(rules, raised)).toEqual({ bare12h: 52_900, bare24h: 59_900 });
-  });
-
-  it('选的票停用了、改成含餐了、选的是含餐票：对不上，按自动取的减并标出来', () => {
-    expect(massageGiftBareOf({ bare12hCode: 'MD0007' }, tickets, 12)).toMatchObject({ ticket: { id: 8 }, auto: true, stale: true });
-    expect(massageGiftBareOf({ bare12hCode: 'MD0003' }, tickets, 12)).toMatchObject({ ticket: { id: 8 }, stale: true });
-    expect(massageGiftBareOf({ bare24hCode: 'MD0001' }, tickets, 24)).toMatchObject({ ticket: { id: 2 }, stale: true });
-  });
-
-  it('升级前的两档票种（不分时长）两档都能当；一张能用的都没有时减不了', () => {
-    const legacy = [t(9, '不含餐', { hours: null, price12h: 49_900, price24h: 59_900 })];
-    expect(massageGiftPrices({}, legacy)).toEqual({ bare12h: 49_900, bare24h: 59_900 });
-    expect(massageGiftBareOf({}, [tickets[2]!, tickets[5]!], 12)).toEqual({ ticket: null, price: 0, auto: true, stale: false });
+  test('4 个场景', async ({ step }) => {
+    await step('没选的自动取在用、不含餐、不是夜间票 / 6 小时票 / 免票里最便宜的；12 小时票不当 24 小时裸票', () => {
+      expect(massageGiftBareOf(DEFAULT_MASSAGE_GIFT_RULES, tickets, 12)).toEqual({ ticket: { id: 8, name: '12 不含餐促销票', itemCode: 'MD0008' }, price: 45_900, auto: true, stale: false });
+      expect(massageGiftBareOf(DEFAULT_MASSAGE_GIFT_RULES, tickets, 24)).toMatchObject({ ticket: { id: 2 }, price: 59_900, auto: true });
+    });
+    await step('后台按编码选了的，按那张票此刻的价减；门票改价跟着变', () => {
+      const rules = { bare12hCode: 'MD0001', bare24hCode: 'MD0002' };
+      expect(massageGiftPrices(rules, tickets)).toEqual({ bare12h: 49_900, bare24h: 59_900 });
+      const raised = tickets.map((x) => (x.id === 1 ? { ...x, price12h: 52_900 } : x));
+      expect(massageGiftPrices(rules, raised)).toEqual({ bare12h: 52_900, bare24h: 59_900 });
+    });
+    await step('选的票停用了、改成含餐了、选的是含餐票：对不上，按自动取的减并标出来', () => {
+      expect(massageGiftBareOf({ bare12hCode: 'MD0007' }, tickets, 12)).toMatchObject({ ticket: { id: 8 }, auto: true, stale: true });
+      expect(massageGiftBareOf({ bare12hCode: 'MD0003' }, tickets, 12)).toMatchObject({ ticket: { id: 8 }, stale: true });
+      expect(massageGiftBareOf({ bare24hCode: 'MD0001' }, tickets, 24)).toMatchObject({ ticket: { id: 2 }, stale: true });
+    });
+    await step('升级前的两档票种（不分时长）两档都能当；一张能用的都没有时减不了', () => {
+      const legacy = [t(9, '不含餐', { hours: null, price12h: 49_900, price24h: 59_900 })];
+      expect(massageGiftPrices({}, legacy)).toEqual({ bare12h: 49_900, bare24h: 59_900 });
+      expect(massageGiftBareOf({}, [tickets[2]!, tickets[5]!], 12)).toEqual({ ticket: null, price: 0, auto: true, stale: false });
+    });
   });
 });

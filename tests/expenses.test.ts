@@ -3,6 +3,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { ClaimInput, claimRequestHash } from '../src/server/modules/expenses';
 import { todayIn } from '../src/server/modules/inventory/common';
 import { createStaff } from '../src/server/modules/staff';
@@ -145,8 +146,8 @@ describe('权限（D10：岗位 + 职责）', () => {
   });
 });
 
-describe('费用报销：固定选项与互校', () => {
-  it('用途、发票类型与税点、发票号、费用科目、差异原因、付款来源', async () => {
+test('费用报销：固定选项与互校', async ({ step }) => {
+  await step('用途、发票类型与税点、发票号、费用科目、差异原因、付款来源', async () => {
     const bad = async (body: Record<string, unknown>) => (await claim(coster, body)).body.error?.code ?? 'OK';
     expect(await bad({ purpose: '随便写' })).toBe('PURPOSE_INVALID');
     expect(await bad({ invoiceType: 'vat_special', taxRateBp: 0, invoiceNo: '12345678' })).toBe('TAX_RATE_MISMATCH');
@@ -159,8 +160,7 @@ describe('费用报销：固定选项与互校', () => {
     expect((await claim(coster, { paySource: 'petty' })).status).toBe(400);
     expect((await claim(coster, { expenseDate: '2099-01-01' })).body.error.code).toBe('FUTURE_DATE');
   });
-
-  it('店主改规则：门槛、用途、发票类型；改后的选项立即生效', async () => {
+  await step('店主改规则：门槛、用途、发票类型；改后的选项立即生效', async () => {
     const rules = (await api(ctx.app, boss, 'GET', '/api/erp/expenses/rules')).body;
     const saved = await api(ctx.app, boss, 'PUT', '/api/erp/expenses/rules', { ...rules, purposes: [...rules.purposes, '团建'] });
     expect(saved.status).toBe(200);
@@ -172,8 +172,8 @@ describe('费用报销：固定选项与互校', () => {
   });
 });
 
-describe('费用确认（8.2.12 B1：报销都要审批，不再登记即确认）', () => {
-  it('门槛以内也进待办；自己不能确认、登记时不能同时确认；负责人确认、退回、重新提交、撤回', async () => {
+test('费用确认（8.2.12 B1：报销都要审批，不再登记即确认）', async ({ step }) => {
+  await step('门槛以内也进待办；自己不能确认、登记时不能同时确认；负责人确认、退回、重新提交、撤回', async () => {
     const before = (await api(ctx.app, approver, 'GET', '/api/inventory/todo-count')).body.count;
     const small = await claimRaw(coster, { lines: [line({ amountCents: 200_000 })] });
     expect(small.body.claim).toMatchObject({ status: 'submitted', needsApproval: true, amountCents: 200_000 });
@@ -220,8 +220,7 @@ describe('费用确认（8.2.12 B1：报销都要审批，不再登记即确认�
     expect(list2.body).toContain(small.body.claim.docNo);
     expect(list2.body).toContain('登记即确认');
   });
-
-  it('升级前带「登记时同时确认」提交、已入账没收到结果的：原样重提拿回原单，新登记照样拒绝', async () => {
+  await step('升级前带「登记时同时确认」提交、已入账没收到结果的：原样重提拿回原单，新登记照样拒绝', async () => {
     const body = {
       clientKey: randomUUID(),
       expenseDate: today,
@@ -249,8 +248,7 @@ describe('费用确认（8.2.12 B1：报销都要审批，不再登记即确认�
     expect((await claimRaw(boss, { ...body, approveNow: false })).body.error.code).toBe('IDEMPOTENCY_CONFLICT');
     expect((await claimRaw(boss, { ...body, clientKey: randomUUID(), approveNow: true })).status).toBe(403);
   });
-
-  it('报销单内容不可改、不能删（数据库兜底）', async () => {
+  await step('报销单内容不可改、不能删（数据库兜底）', async () => {
     const c = (await claim(coster)).body.claim;
     await expect(ctx.sql`UPDATE expense_claims SET amount_cents = 1 WHERE id = ${c.id}`).rejects.toThrow(/不可修改/);
     await expect(ctx.sql`DELETE FROM expense_claims WHERE id = ${c.id}`).rejects.toThrow(/禁止删除/);
@@ -258,8 +256,8 @@ describe('费用确认（8.2.12 B1：报销都要审批，不再登记即确认�
   });
 });
 
-describe('备用金：按部门平账（D14）', () => {
-  it('打款 − 支出 = 应退回；应退回 − 实际退回 = 未退回；花超了待补付', async () => {
+test('备用金：按部门平账（D14）', async ({ step }) => {
+  await step('打款 − 支出 = 应退回；应退回 − 实际退回 = 未退回；花超了待补付', async () => {
     const a = (await advance(coster)).body.advance;
     expect(a).toMatchObject({ advanceCents: 100_000, spentCents: 0, dueCents: 100_000, outstandingCents: 100_000, state: 'open' });
 
@@ -301,8 +299,7 @@ describe('备用金：按部门平账（D14）', () => {
     const csv = await api(ctx.app, payer, 'GET', `/api/erp/petty/daily/export?from=${today}&to=${today}`);
     expect(String(csv.body)).toContain(a.docNo);
   });
-
-  it('超过 7 天没退清标「超期未退」；别的部门的打款不能用；日期不能早于打款', async () => {
+  await step('超过 7 天没退清标「超期未退」；别的部门的打款不能用；日期不能早于打款', async () => {
     const old = (await advance(coster, { advanceDate: daysAgo(10), amountCents: 20_000 })).body.advance;
     expect(old).toMatchObject({ state: 'overdue', ageDays: 10, outstandingCents: 20_000 });
     const list = await api(ctx.app, coster, 'GET', '/api/erp/petty/advances?unsettled=1');
@@ -313,8 +310,7 @@ describe('备用金：按部门平账（D14）', () => {
     const daily = (await api(ctx.app, coster, 'GET', `/api/erp/petty/daily?from=${daysAgo(30)}&to=${today}`)).body;
     expect(daily.openByDepartment.find((o: { department: { id: number } }) => o.department.id === deptA).overdue).toBeGreaterThanOrEqual(1);
   });
-
-  it('冲销打款：下面还有有效的报销或退回时拒绝；冲销后不能再用', async () => {
+  await step('冲销打款：下面还有有效的报销或退回时拒绝；冲销后不能再用', async () => {
     const a = (await advance(coster, { amountCents: 10_000 })).body.advance;
     const c = (await claim(coster, { paySource: 'petty', advanceId: a.id, lines: [line({ amountCents: 4_000 })] })).body.claim;
     const s = (await settle(coster, a.id, 'return', 6_000)).body;
@@ -368,140 +364,140 @@ describe('现付供应商与按采购单报销', () => {
       lines: [{ materialId: mat.id, poLineId: po.lines[0]!.id, deliveredMilli: q(accepted), acceptedMilli: q(accepted) }],
     });
 
-  it('现付供应商的收货不记应付、不能在货款里付款核销；按采购单报销取采购与到货数量，同一行只能报一次', async () => {
-    const before = (await api(ctx.app, boss, 'GET', '/api/payables/overview')).body.suppliers.find((s: { code: string }) => s.code === 'S004');
-    const po = await newPo(cashSup.id);
-    const rc = await receive(po, cashSup.id, 500);
-    expect(rc.status).toBe(201);
-    const after = (await api(ctx.app, boss, 'GET', '/api/payables/overview')).body.suppliers.find((s: { code: string }) => s.code === 'S004');
-    expect(after.receivedCents).toBe(before.receivedCents);
-    const open = (await api(ctx.app, boss, 'GET', `/api/payables/suppliers/${cashSup.id}/open-items`)).body;
-    expect(open.some((i: { id: number }) => i.id === rc.body.doc.id)).toBe(false);
+  test('3 个场景', async ({ step }) => {
+    await step('现付供应商的收货不记应付、不能在货款里付款核销；按采购单报销取采购与到货数量，同一行只能报一次', async () => {
+      const before = (await api(ctx.app, boss, 'GET', '/api/payables/overview')).body.suppliers.find((s: { code: string }) => s.code === 'S004');
+      const po = await newPo(cashSup.id);
+      const rc = await receive(po, cashSup.id, 500);
+      expect(rc.status).toBe(201);
+      const after = (await api(ctx.app, boss, 'GET', '/api/payables/overview')).body.suppliers.find((s: { code: string }) => s.code === 'S004');
+      expect(after.receivedCents).toBe(before.receivedCents);
+      const open = (await api(ctx.app, boss, 'GET', `/api/payables/suppliers/${cashSup.id}/open-items`)).body;
+      expect(open.some((i: { id: number }) => i.id === rc.body.doc.id)).toBe(false);
 
-    const candidates = (await api(ctx.app, coster, 'GET', `/api/erp/expenses/po-candidates?q=${po.docNo}`)).body;
-    expect(candidates).toEqual([expect.objectContaining({ id: po.id, openLines: 1 })]);
-    const forClaim = (await api(ctx.app, coster, 'GET', `/api/erp/expenses/po/${po.id}`)).body;
-    const pl = forClaim.lines[0];
-    expect(pl).toMatchObject({ boughtMilli: q(1000), receivedMilli: q(500), unit: '张', amountCents: 90_000, claimedBy: null });
+      const candidates = (await api(ctx.app, coster, 'GET', `/api/erp/expenses/po-candidates?q=${po.docNo}`)).body;
+      expect(candidates).toEqual([expect.objectContaining({ id: po.id, openLines: 1 })]);
+      const forClaim = (await api(ctx.app, coster, 'GET', `/api/erp/expenses/po/${po.id}`)).body;
+      const pl = forClaim.lines[0];
+      expect(pl).toMatchObject({ boughtMilli: q(1000), receivedMilli: q(500), unit: '张', amountCents: 90_000, claimedBy: null });
 
-    const byPo = (over: Record<string, unknown> = {}) =>
-      claim(coster, {
+      const byPo = (over: Record<string, unknown> = {}) =>
+        claim(coster, {
+          purchaseOrderId: po.id,
+          purpose: '客用消耗',
+          lines: [{ name: pl.name, category: 'low_value', unit: pl.unit, boughtMilli: pl.boughtMilli, receivedMilli: pl.receivedMilli, amountCents: 88_000, poLineId: pl.poLineId, ...over }],
+        });
+      expect((await byPo()).body.error.code).toBe('DIFF_REASON_REQUIRED');
+      expect((await byPo({ receivedMilli: q(1000), diffReason: '' })).body.error.code).toBe('PO_CHANGED');
+      const ok = await byPo({ diffReason: '另一箱下周到' });
+      expect(ok.status).toBe(201);
+      expect(ok.body.claim).toMatchObject({ status: 'confirmed', purchaseOrder: { id: po.id, docNo: po.docNo } });
+      expect((await byPo({ diffReason: '另一箱下周到' })).body.error.code).toBe('PO_LINE_CLAIMED');
+      // 已按采购单报销的收货单不能冲销（到货数量取自收货），先冲销报销（测试服回归报告，v0.7.11）
+      const blocked = await api(ctx.app, keeper, 'POST', `/api/inventory/docs/${rc.body.doc.id}/void`, { reason: '测试冲销' });
+      expect(blocked.status).toBe(409);
+      expect(blocked.body.error.code).toBe('NOT_VOIDABLE');
+      expect(blocked.body.error.message).toContain(ok.body.claim.docNo);
+      expect((await api(ctx.app, coster, 'GET', `/api/erp/expenses/po/${po.id}`)).body.lines[0].claimedBy).toBe(ok.body.claim.docNo);
+
+      // 冲销后可以重新报；按采购单报销时可以单独加一行运费（#15，v0.7.12）：不对应采购单的物料行
+      await api(ctx.app, coster, 'POST', `/api/erp/expenses/${ok.body.claim.id}/void`, { reason: '金额登记错了' });
+      const again = await claim(coster, {
         purchaseOrderId: po.id,
         purpose: '客用消耗',
-        lines: [{ name: pl.name, category: 'low_value', unit: pl.unit, boughtMilli: pl.boughtMilli, receivedMilli: pl.receivedMilli, amountCents: 88_000, poLineId: pl.poLineId, ...over }],
+        lines: [
+          { name: pl.name, category: 'low_value', unit: pl.unit, boughtMilli: pl.boughtMilli, receivedMilli: pl.receivedMilli, diffReason: '另一箱下周到', amountCents: 90_000, poLineId: pl.poLineId },
+          { name: '运费', category: 'freight', unit: '次', boughtMilli: q(1), receivedMilli: q(1), amountCents: 2_000 },
+        ],
       });
-    expect((await byPo()).body.error.code).toBe('DIFF_REASON_REQUIRED');
-    expect((await byPo({ receivedMilli: q(1000), diffReason: '' })).body.error.code).toBe('PO_CHANGED');
-    const ok = await byPo({ diffReason: '另一箱下周到' });
-    expect(ok.status).toBe(201);
-    expect(ok.body.claim).toMatchObject({ status: 'confirmed', purchaseOrder: { id: po.id, docNo: po.docNo } });
-    expect((await byPo({ diffReason: '另一箱下周到' })).body.error.code).toBe('PO_LINE_CLAIMED');
-    // 已按采购单报销的收货单不能冲销（到货数量取自收货），先冲销报销（测试服回归报告，v0.7.11）
-    const blocked = await api(ctx.app, keeper, 'POST', `/api/inventory/docs/${rc.body.doc.id}/void`, { reason: '测试冲销' });
-    expect(blocked.status).toBe(409);
-    expect(blocked.body.error.code).toBe('NOT_VOIDABLE');
-    expect(blocked.body.error.message).toContain(ok.body.claim.docNo);
-    expect((await api(ctx.app, coster, 'GET', `/api/erp/expenses/po/${po.id}`)).body.lines[0].claimedBy).toBe(ok.body.claim.docNo);
+      expect(again.status).toBe(201);
+      expect(again.body.claim).toMatchObject({ amountCents: 92_000, purchaseOrder: { id: po.id } });
+      expect(again.body.claim.lines).toEqual([
+        expect.objectContaining({ category: 'low_value', poLineId: pl.poLineId, amountCents: 90_000 }),
+        expect.objectContaining({ category: 'freight', poLineId: null, amountCents: 2_000 }),
+      ]);
+      expect((await api(ctx.app, coster, 'GET', `/api/erp/expenses/po/${po.id}`)).body.lines[0].claimedBy).toBe(again.body.claim.docNo);
 
-    // 冲销后可以重新报；按采购单报销时可以单独加一行运费（#15，v0.7.12）：不对应采购单的物料行
-    await api(ctx.app, coster, 'POST', `/api/erp/expenses/${ok.body.claim.id}/void`, { reason: '金额登记错了' });
-    const again = await claim(coster, {
-      purchaseOrderId: po.id,
-      purpose: '客用消耗',
-      lines: [
-        { name: pl.name, category: 'low_value', unit: pl.unit, boughtMilli: pl.boughtMilli, receivedMilli: pl.receivedMilli, diffReason: '另一箱下周到', amountCents: 90_000, poLineId: pl.poLineId },
-        { name: '运费', category: 'freight', unit: '次', boughtMilli: q(1), receivedMilli: q(1), amountCents: 2_000 },
-      ],
+      // 现付收货的退货也不记应付扣款
+      const ret = await api(ctx.app, keeper, 'POST', '/api/inventory/docs', {
+        clientKey: randomUUID(),
+        docType: 'supplier_return',
+        docDate: today,
+        sourceDocId: rc.body.doc.id,
+        note: '破损',
+        lines: [{ sourceLineId: rc.body.doc.lines[0].id, qtyMilli: q(10) }],
+      });
+      expect(ret.status).toBe(201);
+      // 负责人确认后等供应商同意（#20，v0.7.12），采购登记同意后才出库
+      const retApproved = await api(ctx.app, approver, 'POST', `/api/inventory/docs/${ret.body.doc.id}/approve`, {});
+      expect(retApproved.body).toMatchObject({ status: 'awaiting_supplier' });
+      const retOk = await api(ctx.app, buyer, 'POST', `/api/inventory/docs/${ret.body.doc.id}/supplier-answer`, { agreed: true, date: today });
+      expect(retOk.body).toMatchObject({ status: 'confirmed' });
+      // 现付供应商的退货不记应付，整笔等供应商退款（不算进供应商余额的可抵扣）
+      expect(retOk.body.returnCredit).toMatchObject({ settlement: 'cash', appliedCents: 0, availableCents: retOk.body.amountCents });
+      const final = (await api(ctx.app, boss, 'GET', '/api/payables/overview')).body.suppliers.find((s: { code: string }) => s.code === 'S004');
+      expect(final.returnCreditCents).toBe(before.returnCreditCents);
+      expect(final.balanceCents).toBe(before.balanceCents);
     });
-    expect(again.status).toBe(201);
-    expect(again.body.claim).toMatchObject({ amountCents: 92_000, purchaseOrder: { id: po.id } });
-    expect(again.body.claim.lines).toEqual([
-      expect.objectContaining({ category: 'low_value', poLineId: pl.poLineId, amountCents: 90_000 }),
-      expect.objectContaining({ category: 'freight', poLineId: null, amountCents: 2_000 }),
-    ]);
-    expect((await api(ctx.app, coster, 'GET', `/api/erp/expenses/po/${po.id}`)).body.lines[0].claimedBy).toBe(again.body.claim.docNo);
+    await step('供应商改了结算方式：挂账收下的采购单不能再报销；已按采购单报销的，之后收货也不记应付', async () => {
+      const s2 = await supplier('S002');
+      const setSettlement = (settlement: 'credit' | 'cash') => api(ctx.app, buyer, 'PUT', `/api/inventory/suppliers/${s2.id}`, { code: s2.code, name: s2.name, settlement });
+      expect(s2.settlement).toBe('credit');
+      // ① 挂账时收的货（已记应付），之后供应商改成现付：这张采购单仍按挂账，不能报销
+      const credited = await newPo(s2.id);
+      const rc1 = await receive(credited, s2.id, 500);
+      expect(rc1.status).toBe(201);
+      await setSettlement('cash');
+      expect((await api(ctx.app, coster, 'GET', `/api/erp/expenses/po/${credited.id}`)).body.error.code).toBe('CREDIT_SUPPLIER');
+      expect((await api(ctx.app, coster, 'GET', `/api/erp/expenses/po-candidates?q=${credited.docNo}`)).body).toEqual([]);
+      const pl1 = credited.lines[0];
+      const r1 = await claim(coster, {
+        purchaseOrderId: credited.id,
+        lines: [{ name: '床单', category: 'low_value', unit: '张', boughtMilli: q(1000), receivedMilli: q(500), diffReason: '分批到', amountCents: 45_000, poLineId: pl1.id }],
+      });
+      expect(r1.body.error.code).toBe('CREDIT_SUPPLIER');
+      // 同一张采购单后面的收货也跟着挂账（记应付）
+      const rc1b = await receive(credited, s2.id, 100);
+      expect((await ctx.sql`SELECT settlement FROM inv_docs WHERE id = ${rc1b.body.doc.id}`)[0]!.settlement).toBe('credit');
 
-    // 现付收货的退货也不记应付扣款
-    const ret = await api(ctx.app, keeper, 'POST', '/api/inventory/docs', {
-      clientKey: randomUUID(),
-      docType: 'supplier_return',
-      docDate: today,
-      sourceDocId: rc.body.doc.id,
-      note: '破损',
-      lines: [{ sourceLineId: rc.body.doc.lines[0].id, qtyMilli: q(10) }],
+      // ② 现付时按采购单报销（货还没到），之后供应商改回挂账：后来的收货仍按现付，不记应付
+      const cashPo = await newPo(s2.id);
+      const fc = (await api(ctx.app, coster, 'GET', `/api/erp/expenses/po/${cashPo.id}`)).body;
+      const paid = await claim(coster, {
+        purchaseOrderId: cashPo.id,
+        purpose: '客用消耗',
+        lines: [
+          {
+            name: fc.lines[0].name,
+            category: 'low_value',
+            unit: fc.lines[0].unit,
+            boughtMilli: q(1000),
+            receivedMilli: 0,
+            diffReason: '先付款后到货',
+            amountCents: 90_000,
+            poLineId: fc.lines[0].poLineId,
+          },
+        ],
+      });
+      expect(paid.status).toBe(201);
+      await setSettlement('credit');
+      const rc2 = await receive(cashPo, s2.id, 1000);
+      expect(rc2.status).toBe(201);
+      expect((await ctx.sql`SELECT settlement FROM inv_docs WHERE id = ${rc2.body.doc.id}`)[0]!.settlement).toBe('cash');
+      expect((await ctx.sql`SELECT count(*)::int AS n FROM ap_entries WHERE inv_doc_id = ${rc2.body.doc.id}`)[0]!.n).toBe(0);
+      const open = (await api(ctx.app, boss, 'GET', `/api/payables/suppliers/${s2.id}/open-items`)).body;
+      expect(open.some((i: { id: number }) => i.id === rc2.body.doc.id)).toBe(false);
+      expect(open.some((i: { id: number }) => i.id === rc1.body.doc.id)).toBe(true);
+      for (const c of (await api(ctx.app, boss, 'GET', '/api/erp/expenses/checks')).body) expect(c, c.label).toMatchObject({ ok: true });
     });
-    expect(ret.status).toBe(201);
-    // 负责人确认后等供应商同意（#20，v0.7.12），采购登记同意后才出库
-    const retApproved = await api(ctx.app, approver, 'POST', `/api/inventory/docs/${ret.body.doc.id}/approve`, {});
-    expect(retApproved.body).toMatchObject({ status: 'awaiting_supplier' });
-    const retOk = await api(ctx.app, buyer, 'POST', `/api/inventory/docs/${ret.body.doc.id}/supplier-answer`, { agreed: true, date: today });
-    expect(retOk.body).toMatchObject({ status: 'confirmed' });
-    // 现付供应商的退货不记应付，整笔等供应商退款（不算进供应商余额的可抵扣）
-    expect(retOk.body.returnCredit).toMatchObject({ settlement: 'cash', appliedCents: 0, availableCents: retOk.body.amountCents });
-    const final = (await api(ctx.app, boss, 'GET', '/api/payables/overview')).body.suppliers.find((s: { code: string }) => s.code === 'S004');
-    expect(final.returnCreditCents).toBe(before.returnCreditCents);
-    expect(final.balanceCents).toBe(before.balanceCents);
-  });
-
-  it('供应商改了结算方式：挂账收下的采购单不能再报销；已按采购单报销的，之后收货也不记应付', async () => {
-    const s2 = await supplier('S002');
-    const setSettlement = (settlement: 'credit' | 'cash') => api(ctx.app, buyer, 'PUT', `/api/inventory/suppliers/${s2.id}`, { code: s2.code, name: s2.name, settlement });
-    expect(s2.settlement).toBe('credit');
-    // ① 挂账时收的货（已记应付），之后供应商改成现付：这张采购单仍按挂账，不能报销
-    const credited = await newPo(s2.id);
-    const rc1 = await receive(credited, s2.id, 500);
-    expect(rc1.status).toBe(201);
-    await setSettlement('cash');
-    expect((await api(ctx.app, coster, 'GET', `/api/erp/expenses/po/${credited.id}`)).body.error.code).toBe('CREDIT_SUPPLIER');
-    expect((await api(ctx.app, coster, 'GET', `/api/erp/expenses/po-candidates?q=${credited.docNo}`)).body).toEqual([]);
-    const pl1 = credited.lines[0];
-    const r1 = await claim(coster, {
-      purchaseOrderId: credited.id,
-      lines: [{ name: '床单', category: 'low_value', unit: '张', boughtMilli: q(1000), receivedMilli: q(500), diffReason: '分批到', amountCents: 45_000, poLineId: pl1.id }],
+    await step('挂账供应商的采购单不能按采购单报销', async () => {
+      const credit = await supplier('S001');
+      expect(credit.settlement).toBe('credit');
+      const po = await newPo(credit.id);
+      expect((await api(ctx.app, coster, 'GET', `/api/erp/expenses/po/${po.id}`)).body.error.code).toBe('CREDIT_SUPPLIER');
+      const r = await claim(coster, { purchaseOrderId: po.id, lines: [line({ poLineId: po.lines[0].id })] });
+      expect(r.body.error.code).toBe('CREDIT_SUPPLIER');
     });
-    expect(r1.body.error.code).toBe('CREDIT_SUPPLIER');
-    // 同一张采购单后面的收货也跟着挂账（记应付）
-    const rc1b = await receive(credited, s2.id, 100);
-    expect((await ctx.sql`SELECT settlement FROM inv_docs WHERE id = ${rc1b.body.doc.id}`)[0]!.settlement).toBe('credit');
-
-    // ② 现付时按采购单报销（货还没到），之后供应商改回挂账：后来的收货仍按现付，不记应付
-    const cashPo = await newPo(s2.id);
-    const fc = (await api(ctx.app, coster, 'GET', `/api/erp/expenses/po/${cashPo.id}`)).body;
-    const paid = await claim(coster, {
-      purchaseOrderId: cashPo.id,
-      purpose: '客用消耗',
-      lines: [
-        {
-          name: fc.lines[0].name,
-          category: 'low_value',
-          unit: fc.lines[0].unit,
-          boughtMilli: q(1000),
-          receivedMilli: 0,
-          diffReason: '先付款后到货',
-          amountCents: 90_000,
-          poLineId: fc.lines[0].poLineId,
-        },
-      ],
-    });
-    expect(paid.status).toBe(201);
-    await setSettlement('credit');
-    const rc2 = await receive(cashPo, s2.id, 1000);
-    expect(rc2.status).toBe(201);
-    expect((await ctx.sql`SELECT settlement FROM inv_docs WHERE id = ${rc2.body.doc.id}`)[0]!.settlement).toBe('cash');
-    expect((await ctx.sql`SELECT count(*)::int AS n FROM ap_entries WHERE inv_doc_id = ${rc2.body.doc.id}`)[0]!.n).toBe(0);
-    const open = (await api(ctx.app, boss, 'GET', `/api/payables/suppliers/${s2.id}/open-items`)).body;
-    expect(open.some((i: { id: number }) => i.id === rc2.body.doc.id)).toBe(false);
-    expect(open.some((i: { id: number }) => i.id === rc1.body.doc.id)).toBe(true);
-    for (const c of (await api(ctx.app, boss, 'GET', '/api/erp/expenses/checks')).body) expect(c, c.label).toMatchObject({ ok: true });
-  });
-
-  it('挂账供应商的采购单不能按采购单报销', async () => {
-    const credit = await supplier('S001');
-    expect(credit.settlement).toBe('credit');
-    const po = await newPo(credit.id);
-    expect((await api(ctx.app, coster, 'GET', `/api/erp/expenses/po/${po.id}`)).body.error.code).toBe('CREDIT_SUPPLIER');
-    const r = await claim(coster, { purchaseOrderId: po.id, lines: [line({ poLineId: po.lines[0].id })] });
-    expect(r.body.error.code).toBe('CREDIT_SUPPLIER');
   });
 });
 
@@ -532,8 +528,8 @@ describe('幂等与并发', () => {
   });
 });
 
-describe('结果待确认：按编号查回与确认作废（v0.7.8）', () => {
-  it('作废后原请求再到也不登记；已登记的作废只返回原单据；按原业务的权限作废，只拦同类型', async () => {
+test('结果待确认：按编号查回与确认作废（v0.7.8）', async ({ step }) => {
+  await step('作废后原请求再到也不登记；已登记的作废只返回原单据；按原业务的权限作废，只拦同类型', async () => {
     const lookup = (cookie: string, key: string, type: string) => api(ctx.app, cookie, 'GET', `/api/erp/ops/${key}?type=${type}`);
     const abandon = (cookie: string, key: string, type: string) => api(ctx.app, cookie, 'POST', `/api/erp/ops/${key}/abandon`, { type, summary: '测试' });
 
@@ -564,8 +560,7 @@ describe('结果待确认：按编号查回与确认作废（v0.7.8）', () => {
     expect((await lookup(keeper, k5, 'petty_settlement')).body).toEqual({ found: true, abandoned: false, refId: s.body.settlementId, advanceId: a.id });
     expect((await api(ctx.app, ctx.clerk, 'GET', `/api/erp/ops/${k5}?type=petty_settlement`)).status).toBe(403);
   });
-
-  it('报销列表的合计按全部单据算，不受列表张数限制', async () => {
+  await step('报销列表的合计按全部单据算，不受列表张数限制', async () => {
     const list = (await api(ctx.app, boss, 'GET', `/api/erp/expenses?from=${today}&to=${today}`)).body;
     expect(list.truncated).toBe(false);
     expect(list.totals.count).toBe(list.claims.length);
@@ -574,15 +569,14 @@ describe('结果待确认：按编号查回与确认作废（v0.7.8）', () => {
   });
 });
 
-describe('自检', () => {
-  it('费用报销单与明细一致、备用金台账一致、现付供应商的收货不记应付，全部通过；库存自检照旧', async () => {
+test('自检', async ({ step }) => {
+  await step('费用报销单与明细一致、备用金台账一致、现付供应商的收货不记应付，全部通过；库存自检照旧', async () => {
     const checks = (await api(ctx.app, boss, 'GET', '/api/erp/expenses/checks')).body;
     expect(checks.map((c: { key: string }) => c.key)).toEqual(['expense_claims', 'petty_ledger', 'cash_receipts', 'petty_uses']);
     for (const c of checks) expect(c, c.label).toMatchObject({ ok: true });
     for (const c of (await api(ctx.app, boss, 'GET', '/api/inventory/checks')).body) expect(c, c.label).toMatchObject({ ok: true });
   });
-
-  it('现付的收货被记了应付时，自检能查出来', async () => {
+  await step('现付的收货被记了应付时，自检能查出来', async () => {
     const [rc] = await ctx.sql<{ id: number; supplierId: number; amountCents: number }[]>`
       SELECT id, supplier_id, amount_cents FROM inv_docs WHERE doc_type = 'receipt' AND settlement = 'cash' AND status = 'confirmed' LIMIT 1`;
     await ctx.sql`INSERT INTO ap_entries (supplier_id, entry_type, amount_delta_cents, inv_doc_id, entry_date, operator_id)

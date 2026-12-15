@@ -3,6 +3,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import type { VisitDetail } from '../src/shared/frontdesk';
 import { buildKitchenTicket } from '../src/server/devices/kitchen-slip';
 import { decodePrintedText } from '../src/server/devices/escpos';
@@ -46,7 +47,7 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx.close());
 
-describe('水吧赠饮（店主 2026-12-13，取代首杯免费）', () => {
+test('水吧赠饮（店主 2026-12-13，取代首杯免费）', async ({ step }) => {
   /** 把这张账单上最近一杯赠饮挪到 minutes 分钟前（折扣记录只能撤下、不能改，用例里临时关掉保护） */
   const giftAgo = async (visitId: number, minutes: number) =>
     ctx.sql.begin(async (tx) => {
@@ -59,7 +60,7 @@ describe('水吧赠饮（店主 2026-12-13，取代首杯免费）', () => {
     });
   const gift = (ls: Awaited<ReturnType<typeof lines>>, name: string) => ls.filter((l) => l.name === name).map((l) => l.discount?.rule ?? null);
 
-  it('入场第一单免最贵的那一杯（一行只免一杯，餐厅的不算）；不满 2 小时照价，满 2 小时再免一杯；结账单标【赠】', async () => {
+  await step('入场第一单免最贵的那一杯（一行只免一杯，餐厅的不算）；不满 2 小时照价，满 2 小时再免一杯；结账单标【赠】', async () => {
     const v = await checkin();
     const first = await order(
       v,
@@ -144,8 +145,7 @@ describe('水吧赠饮（店主 2026-12-13，取代首杯免费）', () => {
     };
     expect(print.bills[0]!.lines.find((l) => l.name === '柠檬茶')!.lineDiscount).toEqual({ finalAmount: 3800, rule: 'water_gift' });
   });
-
-  it('免票儿童不送；不参与水吧赠送的饮品不送；赠饮那一行作废了等于没送；每几小时能改；门店能关掉', async () => {
+  await step('免票儿童不送；不参与水吧赠送的饮品不送；赠饮那一行作废了等于没送；每几小时能改；门店能关掉', async () => {
     // 免票儿童（接待时选免票，开关默认关、不用授权）
     const types = (await api(ctx.app, ctx.clerk, 'GET', '/api/frontdesk/ticket-types')).body as { id: number; name: string }[];
     tagNo += 1;

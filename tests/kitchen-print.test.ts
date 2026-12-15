@@ -2,6 +2,7 @@
 // 下单就登记、断网（打印机离线）等恢复补打且不过期、缺纸回补、发了一半的自动重打一次、横幅里的补打与「不用打了」、本机打印不出、后台配打印机。
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import type { DiningAdmin, KitchenBoard } from '../src/shared/dining';
 import type { KitchenPrintAlerts } from '../src/shared/kitchen-print';
 import { checkDevicesOnce, resumeWaitingJobs, waitForDeviceJobs } from '../src/server/modules/devices';
@@ -141,8 +142,8 @@ describe('后台：档口配出单打印机', () => {
   });
 });
 
-describe('下单出厨房单', () => {
-  it('下单就登记：配了打印机的档口各一张，不配的（水吧）不出；派发后按档口打出来，横幅里什么都没有', async () => {
+test('下单出厨房单', async ({ step }) => {
+  await step('下单就登记：配了打印机的档口各一张，不配的（水吧）不出；派发后按档口打出来，横幅里什么都没有', async () => {
     const h0 = hot.jobs.length;
     const w0 = west.jobs.length;
     const o = await order(
@@ -171,8 +172,7 @@ describe('下单出厨房单', () => {
     const a = await alerts();
     expect(a).toMatchObject({ localMode: false, printers: [], tickets: [] });
   });
-
-  it('打印方式是本机打印：不登记厨房单，横幅提示；改回网口照常', async () => {
+  await step('打印方式是本机打印：不登记厨房单，横幅提示；改回网口照常', async () => {
     await setPrintMode('local');
     const o = await order([{ itemId: item['宫保鸡丁']!, quantity: 1 }], 4800);
     expect(await tickets(o.orderNo)).toHaveLength(0);
@@ -182,8 +182,8 @@ describe('下单出厨房单', () => {
   });
 });
 
-describe('断网、缺纸不漏单', () => {
-  it('打印机离线：单子先记着（等打印机恢复），横幅列出来；等多久都不过期；插回后自动补打', async () => {
+test('断网、缺纸不漏单', async ({ step }) => {
+  await step('打印机离线：单子先记着（等打印机恢复），横幅列出来；等多久都不过期；插回后自动补打', async () => {
     await hot.stop();
     await checkDevicesOnce(ctx);
     await checkDevicesOnce(ctx, later(6_000));
@@ -211,8 +211,7 @@ describe('断网、缺纸不漏单', () => {
     expect(out.some((x) => x.includes('宫保鸡丁') && x.includes('×3'))).toBe(true);
     expect((await alerts()).tickets.find((x) => x.ticketId === t.id)).toBeUndefined();
   });
-
-  it('缺纸回补：缺纸前 2 分钟内打完的厨房单再排一次，换好纸一起补打，单头写可能重复；不重复排', async () => {
+  await step('缺纸回补：缺纸前 2 分钟内打完的厨房单再排一次，换好纸一起补打，单头写可能重复；不重复排', async () => {
     const o = await order([{ itemId: item['宫保鸡丁']!, quantity: 1, note: '不要花生' }], 4800);
     const t = await ticketAt(o.orderNo, '中厨');
     await dispatch();
@@ -243,8 +242,7 @@ describe('断网、缺纸不漏单', () => {
     // 换好纸以后：不再回补
     expect(await dispatch()).toBe(0);
   });
-
-  it('发了一半（重启时还在发）：自动重打一次，单头写上一次可能没打完；再不行进横幅等人处理', async () => {
+  await step('发了一半（重启时还在发）：自动重打一次，单头写上一次可能没打完；再不行进横幅等人处理', async () => {
     const o = await order([{ itemId: item['黑椒牛排']!, quantity: 2 }], 8800 * 2);
     const t = await ticketAt(o.orderNo, '西厨');
     await dispatch();
@@ -304,8 +302,8 @@ describe('应用在首次派发前停机', () => {
   });
 });
 
-describe('横幅里的补打与「不用打了」', () => {
-  it('补打：同一个编号只打一张，可以改打到别台；没有厨房、点单权限的不能按', async () => {
+test('横幅里的补打与「不用打了」', async ({ step }) => {
+  await step('补打：同一个编号只打一张，可以改打到别台；没有厨房、点单权限的不能按', async () => {
     const o = await order([{ itemId: item['黑椒牛排']!, quantity: 1, note: '七分熟' }], 8800);
     const t = await ticketAt(o.orderNo, '西厨');
     await dispatch();
@@ -337,8 +335,7 @@ describe('横幅里的补打与「不用打了」', () => {
     await dispatch();
     await settle();
   });
-
-  it('不用打了：排着、等恢复的那一次一起取消，之后恢复也不补打；重提照样成功；之后不能再补打', async () => {
+  await step('不用打了：排着、等恢复的那一次一起取消，之后恢复也不补打；重提照样成功；之后不能再补打', async () => {
     await west.stop();
     await checkDevicesOnce(ctx);
     await checkDevicesOnce(ctx, later(6_000));
@@ -373,8 +370,7 @@ describe('横幅里的补打与「不用打了」', () => {
     const [audit] = await ctx.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM audit_logs WHERE action = 'kitchen_ticket_dismissed' AND target_id = ${t.id}`;
     expect(audit!.n).toBe(1);
   });
-
-  it('厨房单只追加：打印记录不能改、厨房单不能删', async () => {
+  await step('厨房单只追加：打印记录不能改、厨房单不能删', async () => {
     const [t] = await ctx.sql<{ id: number }[]>`SELECT id FROM kitchen_tickets ORDER BY id LIMIT 1`;
     await expect(ctx.sql`DELETE FROM kitchen_tickets WHERE id = ${t!.id}`).rejects.toThrow();
     await expect(ctx.sql`UPDATE kitchen_ticket_prints SET reason = 'manual' WHERE ticket_id = ${t!.id}`).rejects.toThrow();
@@ -417,87 +413,89 @@ describe('Codex #275 第 1 轮', () => {
   const finishSending = (jobId: number) =>
     ctx.sql`UPDATE device_jobs SET status = 'failed', error_code = 'DEVICE_FAULT', error_message = '用例收尾', finished_at = now() WHERE id = ${jobId} AND status = 'sending'`;
 
-  it('补打与发送线程同时：等发送线程放手后按锁住的状态（发送中）拒绝，不多出一张', async () => {
-    const { t, jobId } = await waitingTicket();
-    const release = await claimBySender(jobId);
-    const pending = api(ctx.app, cook, 'POST', `/api/kitchen/tickets/${t.id}/reprint`, { clientKey: randomUUID() });
-    await new Promise((r) => setTimeout(r, 300));
-    await release();
-    const r = await pending;
-    expect(r.status, JSON.stringify(r.body)).toBe(409);
-    expect(r.body.error.code).toBe('TICKET_PRINTING');
-    expect((await prints(t.id)).map((p) => p.status)).toEqual(['sending']);
-    await finishSending(jobId);
-    await checkDevicesOnce(ctx);
+  test('场景 1–2', async ({ step }) => {
+    await step('补打与发送线程同时：等发送线程放手后按锁住的状态（发送中）拒绝，不多出一张', async () => {
+      const { t, jobId } = await waitingTicket();
+      const release = await claimBySender(jobId);
+      const pending = api(ctx.app, cook, 'POST', `/api/kitchen/tickets/${t.id}/reprint`, { clientKey: randomUUID() });
+      await new Promise((r) => setTimeout(r, 300));
+      await release();
+      const r = await pending;
+      expect(r.status, JSON.stringify(r.body)).toBe(409);
+      expect(r.body.error.code).toBe('TICKET_PRINTING');
+      expect((await prints(t.id)).map((p) => p.status)).toEqual(['sending']);
+      await finishSending(jobId);
+      await checkDevicesOnce(ctx);
+    });
+    await step('「不用打了」与发送线程同时：正在发的不让点（发不成会回到等恢复、照样打出来），没记「不用打了」', async () => {
+      const { t, jobId } = await waitingTicket();
+      const release = await claimBySender(jobId);
+      const pending = api(ctx.app, cook, 'POST', `/api/kitchen/tickets/${t.id}/dismiss`, { clientKey: randomUUID() });
+      await new Promise((r) => setTimeout(r, 300));
+      await release();
+      const r = await pending;
+      expect(r.status, JSON.stringify(r.body)).toBe(409);
+      expect(r.body.error.code).toBe('TICKET_PRINTING');
+      const [row] = await ctx.sql<{ dismissedAt: Date | null }[]>`SELECT dismissed_at FROM kitchen_tickets WHERE id = ${t.id}`;
+      expect(row!.dismissedAt).toBeNull();
+      await finishSending(jobId);
+      await checkDevicesOnce(ctx);
+    });
   });
 
-  it('「不用打了」与发送线程同时：正在发的不让点（发不成会回到等恢复、照样打出来），没记「不用打了」', async () => {
-    const { t, jobId } = await waitingTicket();
-    const release = await claimBySender(jobId);
-    const pending = api(ctx.app, cook, 'POST', `/api/kitchen/tickets/${t.id}/dismiss`, { clientKey: randomUUID() });
-    await new Promise((r) => setTimeout(r, 300));
-    await release();
-    const r = await pending;
-    expect(r.status, JSON.stringify(r.body)).toBe(409);
-    expect(r.body.error.code).toBe('TICKET_PRINTING');
-    const [row] = await ctx.sql<{ dismissedAt: Date | null }[]>`SELECT dismissed_at FROM kitchen_tickets WHERE id = ${t.id}`;
-    expect(row!.dismissedAt).toBeNull();
-    await finishSending(jobId);
-    await checkDevicesOnce(ctx);
-  });
-
-  it('派不出去的旧单不占满一页：停用的打印机攒了一页以上的单，别的档口新下的照样派出去；启用后旧单补上', async () => {
-    await checkDevicesOnce(ctx);
-    await ctx.sql`UPDATE devices SET enabled = false WHERE id = ${printer['西厨打印机']!}`;
-    const stuck = [];
-    for (let i = 0; i < 3; i += 1) stuck.push(await order([{ itemId: item['黑椒牛排']!, quantity: 1 }], 8800));
-    const fresh = await order([{ itemId: item['宫保鸡丁']!, quantity: 1 }], 4800);
-    // 一页两张：停用的那台的单子要是进了候选，就会每一轮占满一页，后下的中厨单永远轮不到
-    await dispatchKitchenTickets(deps(), { pageSize: 2 });
-    await settle();
-    expect((await prints((await ticketAt(fresh.orderNo, '中厨')).id)).map((p) => p.status)).toEqual(['done']);
-    for (const o of stuck) expect(await prints((await ticketAt(o.orderNo, '西厨')).id)).toEqual([]);
-    await ctx.sql`UPDATE devices SET enabled = true WHERE id = ${printer['西厨打印机']!}`;
-    await dispatchKitchenTickets(deps(), { pageSize: 2 });
-    await settle();
-    for (const o of stuck) expect((await prints((await ticketAt(o.orderNo, '西厨')).id)).map((p) => p.status)).toEqual(['done']);
-  });
-
-  it('出单打印机按门店配：第二家店给同一个档口配自己的打印机，不覆盖本店的；本店下的单照旧打到本店那台', async () => {
-    const entity = await api(ctx.app, ctx.owner, 'POST', '/api/admin/entities', { name: '厨房单二店主体' });
-    expect(entity.status, JSON.stringify(entity.body)).toBe(201);
-    const store2 = await api(ctx.app, ctx.owner, 'POST', '/api/admin/stores', { code: 'KT2', name: '厨房单二店', entityId: entity.body.id });
-    expect(store2.status, JSON.stringify(store2.body)).toBe(201);
-    expect((await api(ctx.app, ctx.owner, 'POST', '/api/auth/store', { storeId: store2.body.id })).status).toBe(200);
-    try {
-      const dev = await api(ctx.app, ctx.owner, 'POST', '/api/devices', {
-        clientKey: randomUUID(),
-        code: 'PRN-ZC-02',
-        name: '二店中厨打印机',
-        kind: 'printer',
-        area: '后厨',
-        connection: 'network',
-        host: '10.0.0.20',
-        port: 9100,
-      });
-      expect(dev.status, JSON.stringify(dev.body)).toBe(200);
-      // 本店的打印机在二店选不了
-      const other = await api(ctx.app, ctx.owner, 'PUT', `/api/admin/dining/stations/${station['中厨']}`, { name: '中厨', sortOrder: 0, active: true, printerDeviceId: printer['中厨打印机'] });
-      expect(other.status, JSON.stringify(other.body)).toBe(404);
-      const put = await api<DiningAdmin>(ctx.app, ctx.owner, 'PUT', `/api/admin/dining/stations/${station['中厨']}`, { name: '中厨', sortOrder: 0, active: true, printerDeviceId: dev.body.id });
-      expect(put.status, JSON.stringify(put.body)).toBe(200);
-      expect(put.body.stations.find((s) => s.name === '中厨')).toMatchObject({ printerDeviceId: dev.body.id, printerName: '二店中厨打印机' });
-      // 西厨在二店没配：不出纸单（本店配的不带过来）
-      expect(put.body.stations.find((s) => s.name === '西厨')?.printerDeviceId).toBeNull();
-    } finally {
-      expect((await api(ctx.app, ctx.owner, 'POST', '/api/auth/store', { storeId: 1 })).status).toBe(200);
-    }
-    const mine = await api<DiningAdmin>(ctx.app, ctx.owner, 'GET', '/api/admin/dining');
-    expect(mine.body.stations.find((s) => s.name === '中厨')).toMatchObject({ printerDeviceId: printer['中厨打印机'], printerName: '中厨打印机' });
-    const o = await order([{ itemId: item['宫保鸡丁']!, quantity: 1 }], 4800);
-    const t = await ticketAt(o.orderNo, '中厨');
-    await dispatch();
-    await settle();
-    expect((await prints(t.id)).map((p) => [Number(p.deviceId), p.status])).toEqual([[printer['中厨打印机'], 'done']]);
+  test('场景 3–4', async ({ step }) => {
+    await step('派不出去的旧单不占满一页：停用的打印机攒了一页以上的单，别的档口新下的照样派出去；启用后旧单补上', async () => {
+      await checkDevicesOnce(ctx);
+      await ctx.sql`UPDATE devices SET enabled = false WHERE id = ${printer['西厨打印机']!}`;
+      const stuck = [];
+      for (let i = 0; i < 3; i += 1) stuck.push(await order([{ itemId: item['黑椒牛排']!, quantity: 1 }], 8800));
+      const fresh = await order([{ itemId: item['宫保鸡丁']!, quantity: 1 }], 4800);
+      // 一页两张：停用的那台的单子要是进了候选，就会每一轮占满一页，后下的中厨单永远轮不到
+      await dispatchKitchenTickets(deps(), { pageSize: 2 });
+      await settle();
+      expect((await prints((await ticketAt(fresh.orderNo, '中厨')).id)).map((p) => p.status)).toEqual(['done']);
+      for (const o of stuck) expect(await prints((await ticketAt(o.orderNo, '西厨')).id)).toEqual([]);
+      await ctx.sql`UPDATE devices SET enabled = true WHERE id = ${printer['西厨打印机']!}`;
+      await dispatchKitchenTickets(deps(), { pageSize: 2 });
+      await settle();
+      for (const o of stuck) expect((await prints((await ticketAt(o.orderNo, '西厨')).id)).map((p) => p.status)).toEqual(['done']);
+    });
+    await step('出单打印机按门店配：第二家店给同一个档口配自己的打印机，不覆盖本店的；本店下的单照旧打到本店那台', async () => {
+      const entity = await api(ctx.app, ctx.owner, 'POST', '/api/admin/entities', { name: '厨房单二店主体' });
+      expect(entity.status, JSON.stringify(entity.body)).toBe(201);
+      const store2 = await api(ctx.app, ctx.owner, 'POST', '/api/admin/stores', { code: 'KT2', name: '厨房单二店', entityId: entity.body.id });
+      expect(store2.status, JSON.stringify(store2.body)).toBe(201);
+      expect((await api(ctx.app, ctx.owner, 'POST', '/api/auth/store', { storeId: store2.body.id })).status).toBe(200);
+      try {
+        const dev = await api(ctx.app, ctx.owner, 'POST', '/api/devices', {
+          clientKey: randomUUID(),
+          code: 'PRN-ZC-02',
+          name: '二店中厨打印机',
+          kind: 'printer',
+          area: '后厨',
+          connection: 'network',
+          host: '10.0.0.20',
+          port: 9100,
+        });
+        expect(dev.status, JSON.stringify(dev.body)).toBe(200);
+        // 本店的打印机在二店选不了
+        const other = await api(ctx.app, ctx.owner, 'PUT', `/api/admin/dining/stations/${station['中厨']}`, { name: '中厨', sortOrder: 0, active: true, printerDeviceId: printer['中厨打印机'] });
+        expect(other.status, JSON.stringify(other.body)).toBe(404);
+        const put = await api<DiningAdmin>(ctx.app, ctx.owner, 'PUT', `/api/admin/dining/stations/${station['中厨']}`, { name: '中厨', sortOrder: 0, active: true, printerDeviceId: dev.body.id });
+        expect(put.status, JSON.stringify(put.body)).toBe(200);
+        expect(put.body.stations.find((s) => s.name === '中厨')).toMatchObject({ printerDeviceId: dev.body.id, printerName: '二店中厨打印机' });
+        // 西厨在二店没配：不出纸单（本店配的不带过来）
+        expect(put.body.stations.find((s) => s.name === '西厨')?.printerDeviceId).toBeNull();
+      } finally {
+        expect((await api(ctx.app, ctx.owner, 'POST', '/api/auth/store', { storeId: 1 })).status).toBe(200);
+      }
+      const mine = await api<DiningAdmin>(ctx.app, ctx.owner, 'GET', '/api/admin/dining');
+      expect(mine.body.stations.find((s) => s.name === '中厨')).toMatchObject({ printerDeviceId: printer['中厨打印机'], printerName: '中厨打印机' });
+      const o = await order([{ itemId: item['宫保鸡丁']!, quantity: 1 }], 4800);
+      const t = await ticketAt(o.orderNo, '中厨');
+      await dispatch();
+      await settle();
+      expect((await prints(t.id)).map((p) => [Number(p.deviceId), p.status])).toEqual([[printer['中厨打印机'], 'done']]);
+    });
   });
 });

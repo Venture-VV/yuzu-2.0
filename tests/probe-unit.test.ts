@@ -1,6 +1,7 @@
 // 操作与配置探针的纯逻辑（进化线 E18，docs/EVOLUTION.md「探针」一节）：词表命中、来回修改、同名只差后缀、「其他」手填与打码、
 // 内存计数（路由、最慢 5%、错误码、重提、页面报错）、没配凭据时推送不报错。不要数据库。
 import { beforeEach, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { opsMemorySummary, recordClientError, recordResponse, resetOpsMetrics } from '../src/server/ops/probe-metrics';
 import { probeRecord, pushProbeReport } from '../src/server/ops/probe-push';
 import { configChangesOf, formatProbeReport, switchesOffIn, type ProbeReport } from '../src/server/ops/probe-report';
@@ -16,16 +17,15 @@ const emptyReport = (): ProbeReport => ({
   notes: [],
 });
 
-describe('词表', () => {
-  it('名字、备注里的绕路写法：临时、手动、测试、勿用、「按…算」都认；正常名字不报', () => {
+test('词表', async ({ step }) => {
+  await step('名字、备注里的绕路写法：临时、手动、测试、勿用、「按…算」都认；正常名字不报', () => {
     expect(workaroundHits('临时套餐（手动改价）')).toEqual(['临时', '手动']);
     expect(workaroundHits('测试票 勿用')).toEqual(['测试', '勿用']);
     expect(workaroundHits('夜场按小时算')).toEqual(['按…算']);
     expect(workaroundHits('双人按摩 90 分钟')).toEqual([]);
     expect(workaroundHits(null)).toEqual([]);
   });
-
-  it('同名只差后缀：数字、括号、副本、字母后缀归一组；不同的名字不归', () => {
+  await step('同名只差后缀：数字、括号、副本、字母后缀归一组；不同的名字不归', () => {
     expect(nameBase('足疗 60 分钟(2)')).toBe('足疗 60 分钟');
     expect(nameBase('自助餐-副本')).toBe('自助餐');
     expect(similarNameGroups(['自助餐', '自助餐2', '自助餐（新）', '午市自助', '足疗A', '足疗B', '搓澡'])).toEqual([
@@ -35,15 +35,13 @@ describe('词表', () => {
     // 一个字的底名不算（「A1」「A2」这类桌号是正常编号）
     expect(similarNameGroups(['A1', 'A2'])).toEqual([]);
   });
-
-  it('「其他」手填：认出手填的那段；不是「其他」返回 null', () => {
+  await step('「其他」手填：认出手填的那段；不是「其他」返回 null', () => {
     expect(otherNote('其他：客人说不要了')).toBe('客人说不要了');
     expect(otherNote('其它 点错了')).toBe('点错了');
     expect(otherNote('其他')).toBe('');
     expect(otherNote('顾客取消消费')).toBeNull();
   });
-
-  it('常见词：一条备注里同一个词只算一次，一个字、纯数字、打码留下的不算', () => {
+  await step('常见词：一条备注里同一个词只算一次，一个字、纯数字、打码留下的不算', () => {
     const words = topWords(['点错了 点错了', '客人点错了', '张* 价格不对', '价格不对 123'], 5);
     expect(words).toContainEqual({ word: '价格', times: 2 });
     // 「点错了 点错了」一条里出现两次只算一次：带「错」的词最多 2 条备注
@@ -56,37 +54,37 @@ describe('词表', () => {
 describe('来回修改', () => {
   const now = new Date('2026-12-13T00:00:00Z');
   const at = (daysAgo: number) => new Date(now.getTime() - daysAgo * 86_400_000);
-  it('7 天内同一项改了 3 次以上才算；超过 7 天的不算；不同项分开数', () => {
-    const changes = [
-      { action: 'settings_updated', target: '设置 storeName', at: at(1) },
-      { action: 'settings_updated', target: '设置 storeName', at: at(2) },
-      { action: 'settings_updated', target: '设置 storeName', at: at(3) },
-      { action: 'settings_updated', target: '设置 maxRechargeCents', at: at(1) },
-      { action: 'settings_updated', target: '设置 maxRechargeCents', at: at(2) },
-      { action: 'settings_updated', target: '设置 maxRechargeCents', at: at(9) },
-    ];
-    expect(flipFlops(changes, now)).toEqual([{ action: 'settings_updated', target: '设置 storeName', times: 3, last: at(1).toISOString() }]);
-  });
-
-  it('settings_updated 一次改几项按每一项拆开；只记真的变了的项；有 key 的按 key', () => {
-    const t = new Date();
-    expect(
-      configChangesOf({ action: 'settings_updated', targetType: 'settings', targetId: null, detail: { before: { a: 1, b: 2 }, after: { a: 1, b: 3, c: true } }, at: t }).map((c) => c.target),
-    ).toEqual(['设置 b', '设置 c']);
-    expect(configChangesOf({ action: 'settings_updated', targetType: 'settings', targetId: null, detail: { key: 'room_rules' }, at: t })[0]!.target).toBe('设置 room_rules');
-    expect(configChangesOf({ action: 'ticket_type_saved', targetType: 'ticket_type', targetId: '7', detail: {}, at: t })[0]!.target).toBe('ticket_type #7');
-  });
-
-  it('关着的开关：enabled、xxxEnabled、erp_modules 里关的模块', () => {
-    expect(
-      switchesOffIn([
-        { key: 'room_rules', value: { enabled: false, defaultDeposit: 0 } },
-        { key: 'purchase_rules', value: { stockCheckEnabled: false, cutoffEnabled: true } },
-        { key: 'erp_modules', value: { canteen: false, patrol: true } },
-        { key: 'dining_rules', value: { enabled: true } },
-        { key: 'emenu_rules', value: { enabled: false }, store: 2 },
-      ]),
-    ).toEqual(['emenu_rules（门店 2）', 'erp_modules.canteen', 'purchase_rules.stockCheckEnabled', 'room_rules']);
+  test('3 个场景', async ({ step }) => {
+    await step('7 天内同一项改了 3 次以上才算；超过 7 天的不算；不同项分开数', () => {
+      const changes = [
+        { action: 'settings_updated', target: '设置 storeName', at: at(1) },
+        { action: 'settings_updated', target: '设置 storeName', at: at(2) },
+        { action: 'settings_updated', target: '设置 storeName', at: at(3) },
+        { action: 'settings_updated', target: '设置 maxRechargeCents', at: at(1) },
+        { action: 'settings_updated', target: '设置 maxRechargeCents', at: at(2) },
+        { action: 'settings_updated', target: '设置 maxRechargeCents', at: at(9) },
+      ];
+      expect(flipFlops(changes, now)).toEqual([{ action: 'settings_updated', target: '设置 storeName', times: 3, last: at(1).toISOString() }]);
+    });
+    await step('settings_updated 一次改几项按每一项拆开；只记真的变了的项；有 key 的按 key', () => {
+      const t = new Date();
+      expect(
+        configChangesOf({ action: 'settings_updated', targetType: 'settings', targetId: null, detail: { before: { a: 1, b: 2 }, after: { a: 1, b: 3, c: true } }, at: t }).map((c) => c.target),
+      ).toEqual(['设置 b', '设置 c']);
+      expect(configChangesOf({ action: 'settings_updated', targetType: 'settings', targetId: null, detail: { key: 'room_rules' }, at: t })[0]!.target).toBe('设置 room_rules');
+      expect(configChangesOf({ action: 'ticket_type_saved', targetType: 'ticket_type', targetId: '7', detail: {}, at: t })[0]!.target).toBe('ticket_type #7');
+    });
+    await step('关着的开关：enabled、xxxEnabled、erp_modules 里关的模块', () => {
+      expect(
+        switchesOffIn([
+          { key: 'room_rules', value: { enabled: false, defaultDeposit: 0 } },
+          { key: 'purchase_rules', value: { stockCheckEnabled: false, cutoffEnabled: true } },
+          { key: 'erp_modules', value: { canteen: false, patrol: true } },
+          { key: 'dining_rules', value: { enabled: true } },
+          { key: 'emenu_rules', value: { enabled: false }, store: 2 },
+        ]),
+      ).toEqual(['emenu_rules（门店 2）', 'erp_modules.canteen', 'purchase_rules.stockCheckEnabled', 'room_rules']);
+    });
   });
 });
 
@@ -145,8 +143,8 @@ describe('内存计数', () => {
   });
 });
 
-describe('推送', () => {
-  it('没配凭据：不报错、不发请求，返回未推送的原因', async () => {
+test('推送', async ({ step }) => {
+  await step('没配凭据：不报错、不发请求，返回未推送的原因', async () => {
     let called = 0;
     const res = await pushProbeReport(emptyReport(), 'x', {}, async () => {
       called += 1;
@@ -155,8 +153,7 @@ describe('推送', () => {
     expect(res).toEqual({ pushed: false, reason: '没配 FEISHU_APP_ID、FEISHU_APP_SECRET、YUZU_PROBE_BITABLE、YUZU_PROBE_TABLE' });
     expect(called).toBe(0);
   });
-
-  it('配齐了：先取 tenant_access_token 再写一行；字段都是次数与文字', async () => {
+  await step('配齐了：先取 tenant_access_token 再写一行；字段都是次数与文字', async () => {
     const calls: { url: string; body: any }[] = [];
     const res = await pushProbeReport(
       emptyReport(),
@@ -171,8 +168,7 @@ describe('推送', () => {
     expect(calls[1]!.url).toContain('/bitable/v1/apps/app1/tables/tbl1/records');
     expect(Object.keys(calls[1]!.body.fields)).toEqual(Object.keys(probeRecord(emptyReport(), '')));
   });
-
-  it('飞书报错：抛出来（由调用方记日志），消息里不带凭据', async () => {
+  await step('飞书报错：抛出来（由调用方记日志），消息里不带凭据', async () => {
     await expect(
       pushProbeReport(emptyReport(), 'x', { FEISHU_APP_ID: 'id-secret', FEISHU_APP_SECRET: 'sec-secret', YUZU_PROBE_BITABLE: 'a', YUZU_PROBE_TABLE: 't' }, async () => ({
         json: async () => ({ code: 99991663, msg: 'invalid' }),

@@ -5,6 +5,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { DRAFT_KEEP_DAYS, DRAFT_MAX_PER_STAFF, type RequestDraft, type RequestDraftsList, type RequestDraftSummary } from '@shared/requests';
 import { runMinuteJobs } from '../src/server/jobs';
 import { sweepDrafts } from '../src/server/modules/request-drafts';
@@ -176,8 +177,8 @@ describe('存草稿', () => {
   });
 });
 
-describe('删除与提交', () => {
-  it('删除以后草稿箱里没有；迟到的保存请求不会把它又建出来；再删一次不报错', async () => {
+test('删除与提交', async ({ step }) => {
+  await step('删除以后草稿箱里没有；迟到的保存请求不会把它又建出来；再删一次不报错', async () => {
     const key = randomUUID();
     await save(reqA, key, 0);
     expect((await remove(reqA, key)).body).toEqual({ ok: true });
@@ -193,8 +194,7 @@ describe('删除与提交', () => {
     expect((await remove(reqA, key)).status).toBe(200);
     expect((await remove(reqA, randomUUID())).status).toBe(404);
   });
-
-  it('提交成需求单时草稿在同一个事务里关掉；提交被拒绝的草稿还在；原样重提不受影响', async () => {
+  await step('提交成需求单时草稿在同一个事务里关掉；提交被拒绝的草稿还在；原样重提不受影响', async () => {
     const img = await upload(reqA, 'submit');
     const key = randomUUID();
     await save(reqA, key, 0, body([line({ imageIds: [img.id] })]));
@@ -221,8 +221,7 @@ describe('删除与提交', () => {
     expect(replayOld.status).toBe(200);
     expect(replayOld.body.request.id).toBe(done.body.request.id);
   });
-
-  it('草稿还没来得及存过就提交了：第一次保存的请求之后才到，也不会建出草稿', async () => {
+  await step('草稿还没来得及存过就提交了：第一次保存的请求之后才到，也不会建出草稿', async () => {
     const img = await upload(reqA, 'race');
     const key = randomUUID();
     const done = await api(ctx.app, reqA, 'POST', '/api/erp/requests', { clientKey: randomUUID(), draftKey: key, lines: [fullLine(img.id, { name: '还没存过草稿' })] });
@@ -241,7 +240,7 @@ describe('删除与提交', () => {
   });
 });
 
-describe('修改需求单的草稿', () => {
+test('修改需求单的草稿', async ({ step }) => {
   const create = async (name: string) => {
     const img = await upload(reqA, name);
     const r = await api(ctx.app, reqA, 'POST', '/api/erp/requests', { clientKey: randomUUID(), lines: [fullLine(img.id, { name })] });
@@ -249,7 +248,7 @@ describe('修改需求单的草稿', () => {
     return { id: r.body.request.id as number, docNo: r.body.request.docNo as string, img: img.id };
   };
 
-  it('一张需求单一人一份；只能给自己能改的需求单存；改好提交后清掉', async () => {
+  await step('一张需求单一人一份；只能给自己能改的需求单存；改好提交后清掉', async () => {
     const r = await create('要改的需求');
     const key = randomUUID();
     const first = await save(reqA, key, 0, body([line({ name: '改到一半' })]), { requestId: r.id });
@@ -274,8 +273,7 @@ describe('修改需求单的草稿', () => {
     expect((await list(reqA)).drafts).toEqual([]);
     expect((await save(reqA, key2, 1, body(), { requestId: r.id })).body.error.code).toBe('DRAFT_CLOSED');
   });
-
-  it('需求单通过、撤回以后它的修改草稿清掉，也不能再存', async () => {
+  await step('需求单通过、撤回以后它的修改草稿清掉，也不能再存', async () => {
     const a = await create('会被通过');
     const b = await create('会被撤回');
     const ka = randomUUID();

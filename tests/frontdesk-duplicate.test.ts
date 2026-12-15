@@ -4,7 +4,8 @@
 // 第二次（同一编号、同一内容）开头查编号时第一次还没提交，接着排在第一次的锁后面。放行后第一次提交，第二次拿到锁。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import { createStaff } from '../src/server/modules/staff';
 import { api, login, PASSWORD, setup, type TestContext } from './helpers';
 
@@ -81,8 +82,8 @@ const selfCheck = async () => {
   }
 };
 
-describe('同一编号同时提交两次：后到的那次返回第一次的结果', () => {
-  it('接待：只发一张牌，两次拿到同一来访（不提示手牌已在店）', async () => {
+test('同一编号同时提交两次：后到的那次返回第一次的结果', async ({ step }) => {
+  await step('接待：只发一张牌，两次拿到同一来访（不提示手牌已在店）', async () => {
     const body = checkinBody('D001');
     const [a, b] = await race(await holdCounter('bill'), () => api(ctx.app, ctx.clerk, 'POST', '/api/frontdesk/checkins', body));
     expect(a.status, JSON.stringify(a.body)).toBe(201);
@@ -92,8 +93,7 @@ describe('同一编号同时提交两次：后到的那次返回第一次的结�
     expect(await openOnTag('D001')).toBe(1);
     await selfCheck();
   });
-
-  it('不同编号（真的是另一台终端）照旧提示手牌已在店；同一编号换了内容提示编号已用于另一笔', async () => {
+  await step('不同编号（真的是另一台终端）照旧提示手牌已在店；同一编号换了内容提示编号已用于另一笔', async () => {
     const [a, b] = await race(
       await holdCounter('bill'),
       () => api(ctx.app, ctx.clerk, 'POST', '/api/frontdesk/checkins', checkinBody('D002')),
@@ -115,8 +115,7 @@ describe('同一编号同时提交两次：后到的那次返回第一次的结�
     expect(await openOnTag('D002')).toBe(1);
     expect(await openOnTag('D003')).toBe(1);
   });
-
-  it('换牌：只换一次，后到的那次也返回成功（不提示刚刚已换过牌）', async () => {
+  await step('换牌：只换一次，后到的那次也返回成功（不提示刚刚已换过牌）', async () => {
     const v = await api(ctx.app, ctx.clerk, 'POST', '/api/frontdesk/checkins', checkinBody('D004'));
     const visitId = v.body.visits[0].id as number;
     const body = { clientKey: randomUUID(), toTagCode: 'D005', reason: '柜门坏了' };
@@ -133,8 +132,7 @@ describe('同一编号同时提交两次：后到的那次返回第一次的结�
     expect(swaps!.n).toBe(1);
     await selfCheck();
   });
-
-  it('结账：只结一次，两次拿到同一结账单（不提示客人已结账）', async () => {
+  await step('结账：只结一次，两次拿到同一结账单（不提示客人已结账）', async () => {
     const v = await api(ctx.app, ctx.clerk, 'POST', '/api/frontdesk/checkins', checkinBody('D006'));
     const visitId = v.body.visits[0].id as number;
     const pre = (await api(ctx.app, ctx.clerk, 'GET', `/api/frontdesk/checkout-preview?ids=${visitId}`)).body;
@@ -147,8 +145,7 @@ describe('同一编号同时提交两次：后到的那次返回第一次的结�
     expect(checkouts!.n).toBe(1);
     await selfCheck();
   });
-
-  it('开台：只开一桌，两次拿到同一开台（不提示桌台正在用餐）', async () => {
+  await step('开台：只开一桌，两次拿到同一开台（不提示桌台正在用餐）', async () => {
     const body = { clientKey: randomUUID(), tableId: table.B1, guests: 2 };
     const [a, b] = await race(await holdCounter('bill'), () => api(ctx.app, ctx.clerk, 'POST', '/api/dining/tables/open', body));
     expect(a.status, JSON.stringify(a.body)).toBe(200);
@@ -157,8 +154,7 @@ describe('同一编号同时提交两次：后到的那次返回第一次的结�
     const [sessions] = await ctx.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM table_sessions WHERE table_id = ${table.B1!}`;
     expect(sessions!.n).toBe(1);
   });
-
-  it('桌台点单（最后一份）：只下一次单，后到的那次不提示已沽清；桌台结账只结一次', async () => {
+  await step('桌台点单（最后一份）：只下一次单，后到的那次不提示已沽清；桌台结账只结一次', async () => {
     const s = (await api(ctx.app, ctx.clerk, 'POST', '/api/dining/tables/open', { clientKey: randomUUID(), tableId: table.B2, guests: 2 })).body as { id: number };
     expect((await api(ctx.app, ctx.clerk, 'PUT', `/api/kitchen/limits/${dish}`, { remaining: 1 })).status).toBe(200);
     const orderBody = { clientKey: randomUUID(), lines: [{ itemId: dish, quantity: 1 }], expectedTotal: 4800 };

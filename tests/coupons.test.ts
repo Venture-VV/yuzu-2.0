@@ -7,6 +7,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { shiftDate } from '../src/shared/labels';
 import { formatStoreCouponCode, type CouponRow, type CouponTemplate, type MemberCoupons } from '../src/shared/coupons';
 import { issueBirthdayCoupons } from '../src/server/modules/coupons';
@@ -91,8 +92,8 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx.close());
 
-describe('券模板', () => {
-  it('三种券：代金券、折扣券、兑换券；条件不全时拒绝；没有维护权限的岗位不能建', async () => {
+test('券模板', async ({ step }) => {
+  await step('三种券：代金券、折扣券、兑换券；条件不全时拒绝；没有维护权限的岗位不能建', async () => {
     tpl.cash = await template({ name: '洗浴代金券', kind: 'cash', faceValue: 3000, threshold: 5000, scope: 'categories', scopeCategories: ['券洗浴'] });
     expect(tpl.cash.summary).toBe('代金券 ¥30.00 · 满 ¥50.00 可用 · 限券洗浴');
     tpl.discount = await template({ name: '八八折', kind: 'discount', ratePercent: 88, maxOff: 1000 });
@@ -121,8 +122,7 @@ describe('券模板', () => {
     expect((await api(ctx.app, am, 'GET', '/api/coupons/templates')).status).toBe(200);
     expect((await api(ctx.app, ctx.clerk, 'GET', '/api/coupons/templates')).status).toBe(403);
   });
-
-  it('发过券的模板：面额等条件不能改，名称、停用可以改；版本号对不上拒绝', async () => {
+  await step('发过券的模板：面额等条件不能改，名称、停用可以改；版本号对不上拒绝', async () => {
     const m = await createMember(ctx, '模板锁定', '19900008001');
     expect((await issue(m.id, tpl.discount!.id)).status).toBe(201);
     const t = (await api(ctx.app, ctx.owner, 'GET', '/api/coupons/templates')).body.find((x: CouponTemplate) => x.id === tpl.discount!.id) as CouponTemplate;
@@ -134,8 +134,7 @@ describe('券模板', () => {
     expect((await api(ctx.app, ctx.owner, 'PUT', `/api/coupons/templates/${t.id}`, { ...base, name: '又改' })).body.error.code).toBe('TEMPLATE_STALE');
     tpl.discount = renamed.body;
   });
-
-  it('新建模板与发券规则带操作编号：没收到结果再提交返回原来那个、不多建；同一编号换了内容拒绝', async () => {
+  await step('新建模板与发券规则带操作编号：没收到结果再提交返回原来那个、不多建；同一编号换了内容拒绝', async () => {
     const before = ((await api(ctx.app, ctx.owner, 'GET', '/api/coupons/templates')).body as CouponTemplate[]).length;
     const key = randomUUID();
     const body = { clientKey: key, name: '重提测试', kind: 'cash', faceValue: 500, validity: 'days', validDays: 7 };
@@ -161,8 +160,8 @@ describe('券模板', () => {
   });
 });
 
-describe('发券', () => {
-  it('手动发：客户经理可以发；同一操作编号重提不重复发；限定等级的券只发给对应等级；店员不能发', async () => {
+test('发券', async ({ step }) => {
+  await step('手动发：客户经理可以发；同一操作编号重提不重复发；限定等级的券只发给对应等级；店员不能发', async () => {
     const m = await createMember(ctx, '手动发券', '19900008002');
     const key = randomUUID();
     const a = await issue(m.id, tpl.cash!.id, 2, am, key);
@@ -178,8 +177,7 @@ describe('发券', () => {
     expect((await issue(m.id, tpl.vip!.id)).body.error.code).toBe('COUPON_LEVEL');
     expect((await issue(m.id, tpl.cash!.id, 1, ctx.clerk)).status).toBe(403);
   });
-
-  it('合并会员时同时发券：发券等合并锁住的会员一行，合并提交后拒绝，券不会落到合并掉的会员名下（8.1.10）', async () => {
+  await step('合并会员时同时发券：发券等合并锁住的会员一行，合并提交后拒绝，券不会落到合并掉的会员名下（8.1.10）', async () => {
     const source = await createMember(ctx, '并发发券来源', '19900008030');
     const target = await createMember(ctx, '并发发券目标', '19900008031');
     const other = await ctx.sql.reserve();
@@ -209,16 +207,14 @@ describe('发券', () => {
       await ctx.sql`UPDATE members SET status = 'active', merged_into_id = NULL WHERE id = ${source.id}`;
     }
   });
-
-  it('开卡礼：建档时按规则发；期初导入、演示数据不走这条路', async () => {
+  await step('开卡礼：建档时按规则发；期初导入、演示数据不走这条路', async () => {
     await rule({ kind: 'open_card', templateId: tpl.discount!.id });
     const r = await api(ctx.app, ctx.clerk, 'POST', '/api/members', { name: '新会员', phone: '19900008003' });
     expect(r.status, JSON.stringify(r.body)).toBe(201);
     const mine = await couponsOf(r.body.id);
     expect(mine.coupons.map((c) => [c.templateName, c.issueKind, c.state])).toEqual([['八八折（老客）', 'open_card', 'available']]);
   });
-
-  it('充值赠券与升级礼：套餐挂的券随充值发；新升到的每一档发一次升级礼，不重复', async () => {
+  await step('充值赠券与升级礼：套餐挂的券随充值发；新升到的每一档发一次升级礼，不重复', async () => {
     const plan = await api(ctx.app, ctx.owner, 'POST', '/api/plans', { name: '充一千', payAmount: 100000, bonusAmount: 10000 });
     expect(plan.status, JSON.stringify(plan.body)).toBe(200);
     const [p] = await ctx.sql<{ id: number }[]>`SELECT id FROM recharge_plans WHERE name = '充一千'`;
@@ -262,7 +258,7 @@ describe('发券', () => {
   });
 
   // 8.0.4 起生日前 3 天到账（会员规则「生日礼提前几天到账」，需求表 09）；原来是生日当月第一天
-  it('生日礼：生日前 3 天到账，每年每条规则一次；没填生日、生日还远的不发', async () => {
+  await step('生日礼：生日前 3 天到账，每年每条规则一次；没填生日、生日还远的不发', async () => {
     await rule({ kind: 'birthday', level: 0, templateId: tpl.cash!.id });
     const yes = await api(ctx.app, ctx.clerk, 'POST', '/api/members', { name: '寿星', phone: '19900008006', birthday: `1990-${shiftDate(today, 2).slice(5)}` });
     const no = await api(ctx.app, ctx.clerk, 'POST', '/api/members', { name: '生日还远', phone: '19900008007', birthday: `1990-${shiftDate(today, 10).slice(5)}` });
@@ -274,8 +270,7 @@ describe('发券', () => {
     expect((await couponsOf(yes.body.id)).coupons.filter((c) => c.issueKind === 'birthday')).toHaveLength(1);
     expect((await couponsOf(no.body.id)).coupons.filter((c) => c.issueKind === 'birthday')).toHaveLength(0);
   });
-
-  it('生日礼：发不出的候选会员不占名额，编号靠后的寿星照样发到（Codex 审查 8e4472a）', async () => {
+  await step('生日礼：发不出的候选会员不占名额，编号靠后的寿星照样发到（Codex 审查 8e4472a）', async () => {
     // 再加一条 L2 的生日规则（这两位寿星都是 L0）：上一条用例的「寿星」已拿到 L0 的礼，却一直缺这一条，永远算候选
     const added = await api(ctx.app, ctx.owner, 'POST', '/api/coupons/rules', { clientKey: randomUUID(), kind: 'birthday', level: 2, templateId: tpl.cash!.id, quantity: 1 });
     expect(added.status, JSON.stringify(added.body)).toBe(200);
@@ -292,8 +287,7 @@ describe('发券', () => {
     const off = await api(ctx.app, ctx.owner, 'POST', `/api/coupons/rules/${added.body.ruleId}/deactivate`);
     expect(off.status, JSON.stringify(off.body)).toBe(200);
   });
-
-  it('无记名券：生成一批、导出券码、按批作废没用的；限定等级的模板不能做无记名券', async () => {
+  await step('无记名券：生成一批、导出券码、按批作废没用的；限定等级的模板不能做无记名券', async () => {
     const r = await api(ctx.app, ctx.owner, 'POST', '/api/coupons/batches', { clientKey: randomUUID(), templateId: tpl.anon!.id, quantity: 3, note: '开业派发' });
     expect(r.status, JSON.stringify(r.body)).toBe(201);
     expect(r.body.counts.available).toBe(3);
@@ -311,13 +305,13 @@ describe('发券', () => {
   });
 });
 
-describe('结账用券', () => {
+test('结账用券', async ({ step }) => {
   let member: { id: number };
   let cash: CouponRow;
   let visitId: number;
   let checkoutId: number;
 
-  it('结账核对列出会员能用的券与能抵多少；用券后抵扣只分摊到适用的部门，日结单列券抵扣，自检一致', async () => {
+  await step('结账核对列出会员能用的券与能抵多少；用券后抵扣只分摊到适用的部门，日结单列券抵扣，自检一致', async () => {
     member = await createMember(ctx, '用券会员', '19900008010');
     cash = (await issue(member.id, tpl.cash!.id)).body.coupons[0];
     await issue(member.id, tpl.discount!.id);
@@ -374,8 +368,7 @@ describe('结账用券', () => {
     expect(st.business.byMethod.find((m: { method: string }) => m.method === 'store_coupon').amount).toBe(3000);
     await checks();
   });
-
-  it('用过的券不能再用、不能作废；部分退款最多退实收（扣掉券抵扣）；反结账退回券，可以再用', async () => {
+  await step('用过的券不能再用、不能作废；部分退款最多退实收（扣掉券抵扣）；反结账退回券，可以再用', async () => {
     const v2 = await enter([{ itemId: item['券搓澡']!, quantity: 1, price: 6800 }]);
     const pre2 = await preview(v2);
     expect(
@@ -410,8 +403,7 @@ describe('结账用券', () => {
     expect(again.status, JSON.stringify(again.body)).toBe(200);
     await checks();
   });
-
-  it('门票兑换券：抵一位客人的门票，不超过「最多抵」；折扣券按适用合计打折、分以下舍去', async () => {
+  await step('门票兑换券：抵一位客人的门票，不超过「最多抵」；折扣券按适用合计打折、分以下舍去', async () => {
     const m = await createMember(ctx, '兑换会员', '19900008011');
     const t = (await issue(m.id, tpl.ticket!.id)).body.coupons[0] as CouponRow;
     const v = await enter([], m.id);
@@ -430,8 +422,7 @@ describe('结账用券', () => {
     expect(pre2.storeCoupons.find((x) => x.code === c.code)!.amount).toBe(Math.floor((pre2.totalAmount * 10) / 100));
     await checks();
   });
-
-  it('桌台结账输入无记名券码：核对能抵多少、结账用掉；对账包 10-券.csv 只显示券码后 4 位', async () => {
+  await step('桌台结账输入无记名券码：核对能抵多少、结账用掉；对账包 10-券.csv 只显示券码后 4 位', async () => {
     expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/rules', { enabled: true, tablesEnabled: true })).status).toBe(200);
     const st = await api(ctx.app, ctx.owner, 'POST', '/api/admin/dining/stations', { name: '券热菜' });
     expect(st.status, JSON.stringify(st.body)).toBe(200);
@@ -471,12 +462,12 @@ describe('结账用券', () => {
   });
 });
 
-describe('结果待确认：查回与确认作废（Codex 复审 6c3765c）', () => {
+test('结果待确认：查回与确认作废（Codex 复审 6c3765c）', async ({ step }) => {
   const abandon = (key: string, type: string, cookie = ctx.owner) => api(ctx.app, cookie, 'POST', `/api/erp/ops/${key}/abandon`, { type, summary: '测试' });
   const lookup = (key: string, type: string, cookie = ctx.owner) => api(ctx.app, cookie, 'GET', `/api/erp/ops/${key}?type=${type}`);
   const activeRules = async () => ((await api(ctx.app, ctx.owner, 'GET', '/api/coupons/rules')).body as { active: boolean }[]).filter((r) => r.active).length;
 
-  it('加规则：先确认作废的编号，原请求晚到整笔拒绝、不多出规则；已加上的编号查回那条规则，作废不了，重提返回同一条', async () => {
+  await step('加规则：先确认作废的编号，原请求晚到整笔拒绝、不多出规则；已加上的编号查回那条规则，作废不了，重提返回同一条', async () => {
     const t = await template({ name: '待确认规则券', kind: 'cash', faceValue: 800 });
     const before = await activeRules();
     const late = randomUUID();
@@ -503,8 +494,7 @@ describe('结果待确认：查回与确认作废（Codex 复审 6c3765c）', ()
     expect((await couponsOf(m.id)).coupons.filter((c) => c.templateId === t.id)).toHaveLength(1);
     expect((await api(ctx.app, ctx.owner, 'POST', `/api/coupons/rules/${ruleId}/deactivate`, {})).status).toBe(200);
   });
-
-  it('发券、新建模板、生成无记名券：作废后原请求晚到都拒绝；发券的编号查回发券记录；没有对应权限的不能查回、作废', async () => {
+  await step('发券、新建模板、生成无记名券：作废后原请求晚到都拒绝；发券的编号查回发券记录；没有对应权限的不能查回、作废', async () => {
     const m = await createMember(ctx, '待确认发券', '19900008102');
     // 前面的用例加过开卡礼规则：建档时可能已经有券，按前后差核对
     const before = (await couponsOf(m.id)).coupons.length;

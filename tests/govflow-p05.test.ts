@@ -4,6 +4,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { withCreditCheck } from '../src/shared/govflow-supply';
 import { act, okShot, setupPeople, yuan, type People } from './govflow-helpers';
 import { api, setup, type TestContext } from './helpers';
@@ -132,15 +133,15 @@ describe('正常付款（场景 11）', () => {
   });
 });
 
-describe('无合同付款（场景 13、24）', () => {
-  it('采购 / 服务 / 工程到 1 万必须签合同：9,999.99 可以，10,000.00 拦截', async () => {
+test('无合同付款（场景 13、24）', async ({ step }) => {
+  await step('采购 / 服务 / 工程到 1 万必须签合同：9,999.99 可以，10,000.00 拦截', async () => {
     const ok = await pay({ category: 'purchase', payeeName: '合成杂货', payeeAccount: '6222555566667777', amountCents: yuan(10_000) - 1 });
     expect(ok.status).toBe(200);
     expect(labels(await doc(ok.body.docId))).toEqual(['部门负责人', '财务审核人', '出纳']);
     const no = await pay({ category: 'purchase', payeeName: '合成杂货', payeeAccount: '6222555566667777', amountCents: yuan(10_000) });
     expect(no.body.error.code).toBe('GF_CONTRACT_REQUIRED');
   });
-  it('高额（≥ 5 万）或异常的无合同付款：CFO → CEO → 董事长；49,999.99 不升级', async () => {
+  await step('高额（≥ 5 万）或异常的无合同付款：CFO → CEO → 董事长；49,999.99 不升级', async () => {
     const low = await pay({ category: 'tax', payeeName: '合成税务', payeeAccount: '6222999900001111', amountCents: yuan(50_000) - 1 });
     expect(labels(await doc(low.body.docId))).toEqual(['部门负责人', '财务审核人', '出纳']);
     const high = await pay({ category: 'tax', payeeName: '合成税务', payeeAccount: '6222999900001111', amountCents: yuan(50_000) });
@@ -167,7 +168,7 @@ describe('发票（场景 21）', () => {
   });
 });
 
-describe('紧急特批（场景 14–16）', () => {
+test('紧急特批（场景 14–16）', async ({ step }) => {
   const special = (body: Record<string, unknown>) =>
     api(ctx.app, c('gf_clerk'), 'POST', '/api/gf/specials', {
       clientKey: randomUUID(),
@@ -180,7 +181,7 @@ describe('紧急特批（场景 14–16）', () => {
       okScreenshot: okShot(randomUUID()),
       ...body,
     });
-  it('未入库供应商：CFO＋经营主体负责人微信确认后，出纳独立核验；分次累计不超特批金额；换账户要重新特批', async () => {
+  await step('未入库供应商：CFO＋经营主体负责人微信确认后，出纳独立核验；分次累计不超特批金额；换账户要重新特批', async () => {
     const s = await special({});
     expect(s.status, JSON.stringify(s.body)).toBe(200);
     const base = { category: 'service', payeeName: '合成抢修队', payeeAccount: '6222777788889999', specialId: s.body.id, acceptanceBasis: '' };
@@ -205,7 +206,7 @@ describe('紧急特批（场景 14–16）', () => {
     });
     expect(paid.body).toMatchObject({ paidCents: yuan(10_000), specialRemainingCents: yuan(10_000) });
   });
-  it('确认人不是 CFO＋经营主体负责人的不算；供应商已入库且合同有效的不用紧急特批', async () => {
+  await step('确认人不是 CFO＋经营主体负责人的不算；供应商已入库且合同有效的不用紧急特批', async () => {
     const bad = await special({ confirmerIds: [p.ids.gf_cfo, p.ids.gf_chief] });
     expect((await pay({ category: 'service', payeeName: '合成抢修队', payeeAccount: '6222777788889999', specialId: bad.body.id, amountCents: yuan(100) })).body.error.code).toBe(
       'GF_SPECIAL_CONFIRMERS',

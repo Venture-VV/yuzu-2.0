@@ -3,6 +3,7 @@
 
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { PRICE_ITEM_CODE_PREFIX } from '@shared/price-catalog';
 import {
   BUILTIN_PRODUCTS,
@@ -28,8 +29,8 @@ import {
 
 const ALL_CODES = new Set(PRODUCT_ROOTS.flatMap((r) => [r.prefix, ...r.children.map(([no]) => childCategoryCode(r.prefix, no))]));
 
-describe('内置类目清单', () => {
-  it('十个一级：前缀两位大写、互不相同、不用系统单号的字母；计数行互不相同，价目表的五个板块沿用原来那一行', () => {
+test('内置类目清单', async ({ step }) => {
+  await step('十个一级：前缀两位大写、互不相同、不用系统单号的字母；计数行互不相同，价目表的五个板块沿用原来那一行', () => {
     expect(PRODUCT_ROOTS).toHaveLength(10);
     const prefixes = PRODUCT_ROOTS.map((r) => r.prefix);
     expect(new Set(prefixes).size).toBe(prefixes.length);
@@ -43,8 +44,7 @@ describe('内置类目清单', () => {
     for (const [sheet, prefix] of Object.entries(PRICE_ITEM_CODE_PREFIX)) expect(PRODUCT_ROOTS.find((r) => r.prefix === prefix)?.counterKey).toBe(sheet);
     for (const r of PRODUCT_ROOTS.filter((x) => !Object.values(PRICE_ITEM_CODE_PREFIX).includes(x.prefix as never))) expect(r.counterKey).toBe(counterKeyOf(r.prefix));
   });
-
-  it('内置二级：序号在 01–20 里或是 99，同一个一级下面不重号不重名，每个一级都有「其他」那一格；名称放得下', () => {
+  await step('内置二级：序号在 01–20 里或是 99，同一个一级下面不重号不重名，每个一级都有「其他」那一格；名称放得下', () => {
     for (const r of PRODUCT_ROOTS) {
       const nos = r.children.map(([no]) => no);
       expect(new Set(nos).size, r.prefix).toBe(nos.length);
@@ -58,13 +58,11 @@ describe('内置类目清单', () => {
       expect(r.scope.length).toBeLessThanOrEqual(100);
     }
   });
-
-  it('系统收费各归到清单里有的类目，键不重复', () => {
+  await step('系统收费各归到清单里有的类目，键不重复', () => {
     expect(new Set(BUILTIN_PRODUCTS.map((b) => b.key)).size).toBe(BUILTIN_PRODUCTS.length);
     for (const b of BUILTIN_PRODUCTS) expect(ALL_CODES.has(b.category), b.key).toBe(true);
   });
-
-  it('编码规则三段都在（页面、导出、文档写的是这一份）', () => {
+  await step('编码规则三段都在（页面、导出、文档写的是这一份）', () => {
     expect(PRODUCT_RULES.map((g) => g.title)).toEqual(['SKU 编码', '类目', '建档', '导入']);
     for (const g of PRODUCT_RULES) expect(g.lines.length).toBeGreaterThan(0);
   });
@@ -82,8 +80,8 @@ describe('文档与代码是同一份', () => {
   });
 });
 
-describe('编码', () => {
-  it('前缀 + 至少四位顺序号，过了 9999 接着往上数；档位写成「编码-档位号」', () => {
+test('编码', async ({ step }) => {
+  await step('前缀 + 至少四位顺序号，过了 9999 接着往上数；档位写成「编码-档位号」', () => {
     expect(skuCode('AM', 12)).toBe('AM0012');
     expect(skuCode('CP', 9999)).toBe('CP9999');
     expect(skuCode('CP', 10000)).toBe('CP10000');
@@ -96,14 +94,12 @@ describe('编码', () => {
     expect(childCategoryCode('AM-01', 2)).toBe('AM-01-02');
     expect(otherCategoryCode('SP')).toBe('SP-99');
   });
-
-  it('编码已经有了：类目留在同一个一级下面，规则归到别的一级的放回这个一级的「其他」', () => {
+  await step('编码已经有了：类目留在同一个一级下面，规则归到别的一级的放回这个一级的「其他」', () => {
     expect(categoryForCode('AM0001', 'AM-02')).toBe('AM-02');
     expect(categoryForCode('AM0001', 'SP-01')).toBe('AM-99');
     expect(categoryForCode('MD0007', null)).toBe('MD-99');
   });
-
-  it('搜商品：编码（含以前用过的）、名称、规格，不分大小写、不管空格', () => {
+  await step('搜商品：编码（含以前用过的）、名称、规格，不分大小写、不管空格', () => {
     const p = { skuCode: 'QT0008', formerCodes: ['SP0002'], name: '打火机', spec: '一次性 · 个' };
     expect(matchesProduct(p, 'qt 0008')).toBe(true);
     expect(matchesProduct(p, 'sp0002')).toBe(true);

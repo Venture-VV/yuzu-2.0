@@ -3,7 +3,8 @@
 // 按模板格式导出——导出的文件原样再导入，条目逐项一样（页面改过的也在），不丢、不重复；分类留空向下沿用；报错带文件名与行号。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import { PRICE_SHEETS, type PriceCatalogEntry, type PriceCatalogOverview, type PriceCatalogSet, type PriceImportPreview, type PriceSheet } from '../src/shared/price-catalog';
 import { buildWorkbook } from '../src/server/lib/xlsx';
 import { readXlsx } from '../src/server/lib/xlsx-read';
@@ -49,10 +50,10 @@ const ofSheet = (set: PriceCatalogSet, sheet: PriceSheet) =>
     .map(facts)
     .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
 
-describe('价目表各模块单独的模板', () => {
+test('价目表各模块单独的模板', async ({ step }) => {
   let full: PriceCatalogSet;
 
-  it('五张表各一个模板：照门店拆出来的表格（第 1 行门店名、表头），导进来 0 项、没有表头错误', async () => {
+  await step('五张表各一个模板：照门店拆出来的表格（第 1 行门店名、表头），导进来 0 项、没有表头错误', async () => {
     for (const sheet of PRICE_SHEETS) {
       const t = await download(`/api/admin/price-catalog/template?sheet=${sheet}`);
       const book = readXlsx(t.buf);
@@ -62,8 +63,7 @@ describe('价目表各模块单独的模板', () => {
       expect(p.issues.filter((i) => i.field === '表头' || i.field === '工作表')).toEqual([]);
     }
   });
-
-  it('导出 → 原样再导入：每张表的条目逐项一样，不丢、不重复；别的表照原样', async () => {
+  await step('导出 → 原样再导入：每张表的条目逐项一样，不丢、不重复；别的表照原样', async () => {
     full = await importFile(priceWorkbook());
     // 导入会替换草稿：每次从上一次导出、再导入的那份草稿接着导
     let current = full;
@@ -81,8 +81,7 @@ describe('价目表各模块单独的模板', () => {
     for (const s of PRICE_SHEETS) expect(ofSheet(back, s)).toEqual(ofSheet(full, s));
     expect(back.notes).toEqual(full.notes);
   });
-
-  it('页面上改价、新增一道菜以后导出再导入：改的价、新增的菜都在；只导一张表时别的表上的修改不动', async () => {
+  await step('页面上改价、新增一道菜以后导出再导入：改的价、新增的菜都在；只导一张表时别的表上的修改不动', async () => {
     const ov = (await api(ctx.app, ctx.owner, 'GET', '/api/admin/price-catalog')).body as PriceCatalogOverview;
     let draft = (await api(ctx.app, ctx.owner, 'GET', `/api/admin/price-catalog/sets/${ov.draft!.id}`)).body as PriceCatalogSet & { entries: (PriceCatalogEntry & { id: number; version: number })[] };
     const spa = draft.entries.find((e) => e.name === 'spa房')!;
@@ -105,8 +104,7 @@ describe('价目表各模块单独的模板', () => {
       expect(again.entries.find((e) => e.name === '古法中式')!.price2Cents).toBe(61900);
     }
   });
-
-  it('只导一张表：没有草稿时从生效的那份起草，别的表照生效的；条数对照只列这一张', async () => {
+  await step('只导一张表：没有草稿时从生效的那份起草，别的表照生效的；条数对照只列这一张', async () => {
     // 先把草稿切换生效
     const ov = (await api(ctx.app, ctx.owner, 'GET', '/api/admin/price-catalog')).body as PriceCatalogOverview;
     const act = await api(ctx.app, ctx.owner, 'POST', '/api/admin/price-catalog/activate', { draftId: ov.draft!.id, opKey: randomUUID(), countReason: '用例：合成的表格条数与原表不同' });
@@ -124,8 +122,7 @@ describe('价目表各模块单独的模板', () => {
     // 生效中的那份没动
     expect(ofSheet((await api(ctx.app, ctx.owner, 'GET', `/api/admin/price-catalog/sets/${active.id}`)).body, 'entertainment').length).toBeGreaterThan(1);
   });
-
-  it('新格式的读法：类型 / 房型 / 菜品分类只在组首行写（没合并）也认；中餐零点与中式零点统一；工作表改了名也认；报错带文件名、行号、字段', async () => {
+  await step('新格式的读法：类型 / 房型 / 菜品分类只在组首行写（没合并）也认；中餐零点与中式零点统一；工作表改了名也认；报错带文件名、行号、字段', async () => {
     const store = priceSheet('Sheet1', [
       ['汤崎（宝安池里）'],
       ['类型', '项目', '价格', '备注', '时间'],
@@ -192,8 +189,7 @@ describe('价目表各模块单独的模板', () => {
     const none = await preview(buildWorkbook([priceSheet('a', [['x']]), priceSheet('b', [['y']])]).toString('base64'), 'room');
     expect(none.issues.some((i) => i.field === '工作表' && i.level === 'error')).toBe(true);
   });
-
-  it('房号清单写回表格：连着的号写成一段', () => {
+  await step('房号清单写回表格：连着的号写成一段', () => {
     expect(roomsText(['S301', 'S302', 'S303', 'Q301', 'Q303', 'R01', 'R02'])).toBe('S301-S303 Q301 Q303 R01-R02');
     expect(roomsText(['V999', 'V888'])).toBe('V999 V888');
     expect(roomsText([])).toBe('');

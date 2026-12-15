@@ -5,6 +5,7 @@
 //   · 只有部门负责人能回复整改，回复回到客服部；负责人打开这条差评算看过；转发时限过了没回复标红。
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import {
   CS_ALL_FROM,
   type CsActivity,
@@ -64,8 +65,8 @@ afterAll(async () => {
   await ctx?.close();
 });
 
-describe('客服部与权限', () => {
-  it('客服部是固定部门；客服部员工能登记，别的部门员工只能看', async () => {
+test('客服部与权限', async ({ step }) => {
+  await step('客服部是固定部门；客服部员工能登记，别的部门员工只能看', async () => {
     const [dept] = await ctx.sql<{ name: string; parentKey: string }[]>`SELECT name, parent_key FROM org_departments WHERE key = 'cs'`;
     expect(dept).toMatchObject({ name: '客服部', parentKey: 'gmo' });
     const me = (await api<CsMe>(ctx.app, cs, 'GET', '/api/cs-reviews/me')).body;
@@ -78,16 +79,15 @@ describe('客服部与权限', () => {
     // 公示栏全店可看（KF3）
     expect((await api(ctx.app, kitchenStaff, 'GET', '/api/cs-reviews')).status).toBe(200);
   });
-
-  it('平板账号看不到公示栏', async () => {
+  await step('平板账号看不到公示栏', async () => {
     await createStaff(ctx.sql, { username: 'pad', displayName: '平板', role: 'tablet', password: PASSWORD, mustChangePassword: false });
     const pad = await login(ctx.app, 'pad');
     expect((await api(ctx.app, pad, 'GET', '/api/cs-reviews')).status).toBe(403);
   });
 });
 
-describe('登记与抄送', () => {
-  it('登记差评强制抄送部门负责人，负责人收到站内通知；原样重提不重复，改了内容拒绝', async () => {
+test('登记与抄送', async ({ step }) => {
+  await step('登记差评强制抄送部门负责人，负责人收到站内通知；原样重提不重复，改了内容拒绝', async () => {
     const { id, body } = await submit(cs, 'kitchen', '菜上得太慢，等了四十分钟');
     const again = await api<{ id: number }>(ctx.app, cs, 'POST', '/api/cs-reviews', body);
     expect(again.body.id).toBe(id);
@@ -102,8 +102,7 @@ describe('登记与抄送', () => {
     // 登记的人自己不收
     expect(await notices(csId)).toEqual([]);
   });
-
-  it('抄送的负责人就是汤崎 WCP 通讯录里的部门主管：组织架构指定的优先，标明绑没绑小程序（店主 2026-12-14，KF19）', async () => {
+  await step('抄送的负责人就是汤崎 WCP 通讯录里的部门主管：组织架构指定的优先，标明绑没绑小程序（店主 2026-12-14，KF19）', async () => {
     const heads = async () => {
       const dir = (await api<Directory>(ctx.app, cs, 'GET', '/api/oa/directory')).body;
       const mine = (await api<CsDepartment[]>(ctx.app, cs, 'GET', '/api/cs-reviews/departments')).body;
@@ -135,15 +134,13 @@ describe('登记与抄送', () => {
       await ctx.sql`UPDATE org_departments SET head_staff_id = NULL, version = version + 1 WHERE key = 'front'`;
     }
   });
-
-  it('没有负责人的部门记「没有负责人」', async () => {
+  await step('没有负责人的部门记「没有负责人」', async () => {
     const { id } = await submit(cs, 'security', '巡场的人态度不好');
     const d = await detail(cs, id);
     expect(d.headCc).toMatchObject({ hasHead: false, readAt: null });
     expect(d.events[0]!.recipients).toEqual([expect.objectContaining({ role: 'cc', deptKey: 'security', staffId: null })]);
   });
-
-  it('差评日期不能晚于今天，部门要在组织架构里', async () => {
+  await step('差评日期不能晚于今天，部门要在组织架构里', async () => {
     const future = await api(ctx.app, cs, 'POST', '/api/cs-reviews', { clientKey: randomUUID(), occurredOn: '2099-01-01', deptKey: 'kitchen', content: 'x' });
     expect(code(future)).toBe('DATE_IN_FUTURE');
     const bad = await api(ctx.app, cs, 'POST', '/api/cs-reviews', { clientKey: randomUUID(), occurredOn: today(), deptKey: 'company', content: 'x' });
@@ -151,8 +148,8 @@ describe('登记与抄送', () => {
   });
 });
 
-describe('评查状态按顺序走（KF4）', () => {
-  it('待评查不能直接闭环；要填结论；版本不对拒绝；闭环后不能再改', async () => {
+test('评查状态按顺序走（KF4）', async ({ step }) => {
+  await step('待评查不能直接闭环；要填结论；版本不对拒绝；闭环后不能再改', async () => {
     const { id } = await submit(cs, 'kitchen', '汤是凉的');
     let d = await detail(cs, id);
     expect(code(await review(cs, id, { version: d.version, status: 'closed', note: '已处理' }))).toBe('STATUS_ORDER');
@@ -170,8 +167,7 @@ describe('评查状态按顺序走（KF4）', () => {
     await expect(ctx.sql`UPDATE cs_reviews SET status = 'pending' WHERE id = ${id}`).rejects.toThrow();
     await expect(ctx.sql`DELETE FROM cs_reviews WHERE id = ${id}`).rejects.toThrow();
   });
-
-  it('评查结果原样重提只算一次', async () => {
+  await step('评查结果原样重提只算一次', async () => {
     const { id } = await submit(cs, 'front', '前台没人接电话');
     const d = await detail(cs, id);
     const body = { clientKey: randomUUID(), version: d.version, status: 'checking', note: '查了监控属实' };
@@ -181,8 +177,7 @@ describe('评查状态按顺序走（KF4）', () => {
     expect(b.status).toBe(200);
     expect(b.body.events.filter((e) => e.kind === 'review')).toHaveLength(1);
   });
-
-  it('批量闭环跳过待评查和已闭环的，原样重提回答一样', async () => {
+  await step('批量闭环跳过待评查和已闭环的，原样重提回答一样', async () => {
     const p = await submit(cs, 'kitchen', '筷子不干净');
     const c = await submit(cs, 'kitchen', '服务员态度差');
     const cd = await detail(cs, c.id);
@@ -201,8 +196,8 @@ describe('评查状态按顺序走（KF4）', () => {
   });
 });
 
-describe('转发、回复与看过', () => {
-  it('转发给指定的人并自动抄送负责人；时限过了没回复标红；只有负责人能回复；回复后回到客服部复核', async () => {
+test('转发、回复与看过', async ({ step }) => {
+  await step('转发给指定的人并自动抄送负责人；时限过了没回复标红；只有负责人能回复；回复后回到客服部复核', async () => {
     const { id } = await submit(cs, 'kitchen', '菜里有头发');
     const fw = await api<{ sendId: number; cc: { name: string }[] }>(ctx.app, cs, 'POST', '/api/cs-reviews/forward', {
       clientKey: randomUUID(),
@@ -240,8 +235,7 @@ describe('转发、回复与看过', () => {
     const after = await review(cs, id, { version: ok.body.version, status: 'checking', note: '复核整改到位' });
     expect(after.body.replyToCheck).toBe(false);
   });
-
-  it('负责人打开差评算看过，别人打开不算', async () => {
+  await step('负责人打开差评算看过，别人打开不算', async () => {
     const { id } = await submit(cs, 'kitchen', '包间空调不凉');
     await api(ctx.app, kitchenStaff, 'POST', `/api/cs-reviews/${id}/seen`);
     expect((await detail(cs, id)).headCc?.readAt).toBeNull();
@@ -251,8 +245,8 @@ describe('转发、回复与看过', () => {
   });
 });
 
-describe('公示栏、统计与抄送记录', () => {
-  it('按部门、状态筛选与分页；统计、抄送记录与导出', async () => {
+test('公示栏、统计与抄送记录', async ({ step }) => {
+  await step('按部门、状态筛选与分页；统计、抄送记录与导出', async () => {
     const kitchen = (await api<CsReviewPage>(ctx.app, kitchenStaff, 'GET', '/api/cs-reviews?dept=kitchen&status=all')).body;
     expect(kitchen.items.length).toBeGreaterThan(3);
     expect(kitchen.items.every((i) => i.deptKey === 'kitchen')).toBe(true);
@@ -275,8 +269,7 @@ describe('公示栏、统计与抄送记录', () => {
     expect(csv.statusCode).toBe(200);
     expect(csv.body).toContain('负责人抄送');
   });
-
-  it('勾选的几条：公示栏只取这几条，导出 CSV 只导这几条（代码包第二版）', async () => {
+  await step('勾选的几条：公示栏只取这几条，导出 CSV 只导这几条（代码包第二版）', async () => {
     const a = await submit(cs, 'kitchen', '勾选导出 A：米饭夹生');
     const b = await submit(cs, 'front', '勾选导出 B：毛巾有味');
     const list = (await api<CsReviewPage>(ctx.app, kitchenStaff, 'GET', `/api/cs-reviews?status=all&ids=${b.id},${a.id}`)).body;
@@ -292,8 +285,7 @@ describe('公示栏、统计与抄送记录', () => {
     const many = Array.from({ length: 101 }, (_, i) => i + 1).join(',');
     expect((await api(ctx.app, cs, 'GET', `/api/cs-reviews?ids=${many}`)).status).toBe(400);
   });
-
-  it('实时动态：新的在前，一次转发几条并成一条，带抄送；全店都能看（KF16），平板看不到', async () => {
+  await step('实时动态：新的在前，一次转发几条并成一条，带抄送；全店都能看（KF16），平板看不到', async () => {
     const a = await submit(cs, 'kitchen', '动态 A：汤太咸');
     const b = await submit(cs, 'front', '动态 B：拖鞋太小');
     const fw = await api<{ sendId: number }>(ctx.app, cs, 'POST', '/api/cs-reviews/forward', { clientKey: randomUUID(), ids: [a.id, b.id], to: [], note: '一起看看', dueHours: null });
@@ -323,8 +315,7 @@ describe('公示栏、统计与抄送记录', () => {
     expect((await api(ctx.app, pad, 'GET', '/api/cs-reviews/activity')).status).toBe(403);
     expect((await api(ctx.app, pad, 'GET', '/api/cs-reviews/ranking')).status).toBe(403);
   });
-
-  it('改进关注榜：全店都能看，按近 7 天 / 近一个月 / 全部排（KF13）', async () => {
+  await step('改进关注榜：全店都能看，按近 7 天 / 近一个月 / 全部排（KF13）', async () => {
     const get = async (range: string) => {
       const r = await api<CsRanking>(ctx.app, kitchenStaff, 'GET', `/api/cs-reviews/ranking?range=${range}`);
       expect(r.status, JSON.stringify(r.body)).toBe(200);

@@ -1,6 +1,7 @@
 // 8.0.21 银行账户与网银流水（docs/FINANCE_V8021.md 第 4 节，CW-C / CW3 / CW16 / CW17；迁移 144）
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import { detectColumns, parseStatementRows } from '../src/shared/bank';
 import { FENCED_OPS } from '../src/server/lib/fences';
 import { createStaff } from '../src/server/modules/staff';
@@ -44,8 +45,8 @@ beforeAll(async () => {
 }, 60_000);
 afterAll(async () => ctx.close());
 
-describe('对账单解析', () => {
-  it('按同义词认列：借方 / 贷方发生额；交易金额 + 借贷标志；认不出日期列给提示', () => {
+test('对账单解析', async ({ step }) => {
+  await step('按同义词认列：借方 / 贷方发生额；交易金额 + 借贷标志；认不出日期列给提示', () => {
     expect(detectColumns(['交易日期', '摘要', '借方发生额', '贷方发生额', '余额', '对方户名', '对方账号', '交易流水号'])).toEqual({
       date: '交易日期',
       summary: '摘要',
@@ -77,7 +78,7 @@ describe('对账单解析', () => {
     ]);
     expect(problems).toEqual([{ row: 6, message: '日期「2026-13-01」认不出' }]);
   });
-  it('合计行只认日期那一格不是日期的：摘要里写「合计支付」的有日期的一笔照常认', () => {
+  await step('合计行只认日期那一格不是日期的：摘要里写「合计支付」的有日期的一笔照常认', () => {
     const header = ['交易日期', '交易金额', '对方户名', '摘要'];
     const map = detectColumns(header);
     const { lines: ls, problems } = parseStatementRows(
@@ -92,7 +93,7 @@ describe('对账单解析', () => {
     expect(ls.map((l) => [l.txnDate, l.direction, l.amountCents, l.summary])).toEqual([['2026-11-14', 'out', 12_345, '合计支付11月货款']]);
     expect(problems).toEqual([]);
   });
-  it('借贷标志：借方 / 贷方、Dr / Cr、转出 / 转入都认；认不出的非空标志记成问题、不按金额正负猜成收入', () => {
+  await step('借贷标志：借方 / 贷方、Dr / Cr、转出 / 转入都认；认不出的非空标志记成问题、不按金额正负猜成收入', () => {
     const header = ['交易日期', '交易金额', '借贷标志', '对方户名'];
     const map = detectColumns(header);
     const { lines: ls, problems } = parseStatementRows(
@@ -116,8 +117,7 @@ describe('对账单解析', () => {
     ]);
     expect(problems).toEqual([{ row: 6, message: '借贷标志「冲正」认不出（认得借 / 贷、借方 / 贷方、支出 / 收入、D / C）' }]);
   });
-
-  it('没有流水号、没有余额：打给不同账号的是两笔；内容完全一样的几笔按先后编号，各记各的', () => {
+  await step('没有流水号、没有余额：打给不同账号的是两笔；内容完全一样的几笔按先后编号，各记各的', () => {
     const header = ['交易日期', '交易金额', '对方户名', '对方账号', '摘要'];
     const map = detectColumns(header);
     const parse = (rows: string[][]) =>
@@ -137,8 +137,8 @@ describe('对账单解析', () => {
   });
 });
 
-describe('银行流水', () => {
-  it('账户只记后四位；对账付款能维护，成本岗只能看', async () => {
+test('银行流水', async ({ step }) => {
+  await step('账户只记后四位；对账付款能维护，成本岗只能看', async () => {
     expect((await api(ctx.app, payer, 'POST', '/api/erp/bank/accounts', { name: '基本户', bankName: '工商银行城东支行', accountTail: '6222020000001234' })).status).toBe(400);
     expect((await api(ctx.app, viewer, 'POST', '/api/erp/bank/accounts', { name: '基本户', bankName: '工商银行', accountTail: '1234' })).status).toBe(403);
     const a = await api(ctx.app, payer, 'POST', '/api/erp/bank/accounts', { name: '基本户', bankName: '工商银行城东支行', accountTail: '1234', template: 'icbc' });
@@ -146,8 +146,7 @@ describe('银行流水', () => {
     accountId = a.body.id;
     expect((await api(ctx.app, viewer, 'GET', '/api/erp/bank')).status).toBe(200);
   });
-
-  it('导入：认列、去重、同一份文件只导一次；自动勾对只认金额、日期前后 3 天、户名都对上且只有一个候选的', async () => {
+  await step('导入：认列、去重、同一份文件只导一次；自动勾对只认金额、日期前后 3 天、户名都对上且只有一个候选的', async () => {
     const pay1 = await payment(58_000, shift(today, -1));
     // 两笔同金额同户名：不自动对（有两个候选）
     await payment(12_000, today);
@@ -186,8 +185,7 @@ describe('银行流水', () => {
     expect(all.accounts[0].columnMap).toMatchObject({ date: '交易日期', out: '借方发生额', in: '贷方发生额' });
     expect(FENCED_OPS).toContain('bank_import');
   });
-
-  it('Excel 对账单：日期存成序号的，按对上的那一列换（手动对的英文表头、带说明的中文表头都认）', async () => {
+  await step('Excel 对账单：日期存成序号的，按对上的那一列换（手动对的英文表头、带说明的中文表头都认）', async () => {
     // 2026-11-15 的 Excel 序号是 46341
     const serial = (iso: string) => Math.round((Date.parse(`${iso}T00:00:00Z`) - Date.UTC(1899, 11, 30)) / 86_400_000);
     expect(serial('2026-11-15')).toBe(46_341);
@@ -212,8 +210,7 @@ describe('银行流水', () => {
     expect(zh.status, JSON.stringify(zh.body)).toBe(200);
     expect(zh.body.lines[0]).toMatchObject({ txnDate: today, direction: 'in', amountCents: 8_800 });
   });
-
-  it('没有流水号、没有余额的两笔：同一天同金额同户名同摘要、打给不同账号，导入时两笔都记（原来按重复只记一笔）', async () => {
+  await step('没有流水号、没有余额的两笔：同一天同金额同户名同摘要、打给不同账号，导入时两笔都记（原来按重复只记一笔）', async () => {
     const content = csv([
       ['2026-11-12', '代付', '100.00', '', '', '同名供应商', '6222000000000101', ''],
       ['2026-11-12', '代付', '100.00', '', '', '同名供应商', '6222000000000202', ''],
@@ -222,8 +219,7 @@ describe('银行流水', () => {
     expect(r.status, JSON.stringify(r.body)).toBe(201);
     expect(r.body.import).toMatchObject({ newCount: 2, dupCount: 0 });
   });
-
-  it('人工勾对：候选里有同金额的；合计超过流水拒绝；同一笔不能对两条；撤销写原因；不用对的（利息）要写原因', async () => {
+  await step('人工勾对：候选里有同金额的；合计超过流水拒绝；同一笔不能对两条；撤销写原因；不用对的（利息）要写原因', async () => {
     const all = await lines();
     const line = all.lines.find((l: { bankRef: string }) => l.bankRef === 'ICBC002');
     const cand = (await api(ctx.app, payer, 'GET', `/api/erp/bank/lines/${line.id}/candidates`)).body;
@@ -255,8 +251,7 @@ describe('银行流水', () => {
     await expect(ctx.sql`UPDATE bank_statement_lines SET amount_cents = 1 WHERE id = ${line.id}`).rejects.toThrow(/不能改/);
     await expect(ctx.sql`DELETE FROM bank_matches WHERE id = ${ok.body.matches[0].id}`).rejects.toThrow(/不能删除/);
   });
-
-  it('待办：超过 7 天没对上的流水；有流水以后、超过 7 天没对上流水的付款', async () => {
+  await step('待办：超过 7 天没对上的流水；有流水以后、超过 7 天没对上流水的付款', async () => {
     const old = shift(today, -10);
     await payment(33_300, old);
     const content = csv([[old, '房租', '5000.00', '', '1.00', '某物业', '', 'ICBC-OLD-1']]);

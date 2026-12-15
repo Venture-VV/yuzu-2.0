@@ -7,6 +7,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { patrolDateAt, patrolDayRounds, patrolLink, parsePatrolToken, patrolRoundMinutesOn, patrolRoundPreview, patrolRoundsOf } from '../src/shared/patrol';
 import { minuteOfDay } from '../src/shared/business-date';
 import type { AppConfig } from '../src/server/config';
@@ -199,8 +200,8 @@ describe('谁能巡场、谁能看（XC1、XC2；8.2.44 起按 WCP 保安部，8
   });
 });
 
-describe('巡场打卡（员工端）', () => {
-  it('扫整个地址或单独的码都认；同一个编号原样返回；同一个场所这一轮打过以后，谁再扫都只提示「这一轮已打过卡」（XC14）', async () => {
+test('巡场打卡（员工端）', async ({ step }) => {
+  await step('扫整个地址或单独的码都认；同一个编号原样返回；同一个场所这一轮打过以后，谁再扫都只提示「这一轮已打过卡」（XC14）', async () => {
     const north = points['北门停车场']!;
     const link = patrolLink('https://staff.example.com', north.token);
     expect(parsePatrolToken(link)).toBe(north.token);
@@ -230,8 +231,7 @@ describe('巡场打卡（员工端）', () => {
     // 别的场所照样能打
     expect((await scan(guard2, points['屋顶水箱']!.token)).body).toMatchObject({ status: 'ok', checkin: { pointName: '屋顶水箱间' }, pointCount: 1 });
   });
-
-  it('不是巡场码、换过码的旧码、停用的场所都拒绝；时间比门店快太多、24 小时以前的拒绝；断网补交的标「离线补登」', async () => {
+  await step('不是巡场码、换过码的旧码、停用的场所都拒绝；时间比门店快太多、24 小时以前的拒绝；断网补交的标「离线补登」', async () => {
     expect((await scan(guard, 'YZC1:12:345:ABCDEFGH')).body.error.code).toBe('PATROL_CODE_INVALID');
     expect((await scan(guard, 'https://example.com/whatever')).body.error.code).toBe('PATROL_CODE_INVALID');
     // 换码前的旧码：认不出
@@ -257,8 +257,7 @@ describe('巡场打卡（员工端）', () => {
     expect(late.status, JSON.stringify(late.body)).toBe(200);
     expect(late.body.checkin.late).toBe(true);
   });
-
-  it('这台手机换了人登录：上一位断网扫的不记到这一位名下（Codex 审查 ae12728）', async () => {
+  await step('这台手机换了人登录：上一位断网扫的不记到这一位名下（Codex 审查 ae12728）', async () => {
     const north = points['北门停车场']!;
     const before = (await ctx.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM patrol_checkins`)[0]!.n;
     // 登录的是老张，交的这一笔记在小李名下：不记，回 409（手机上留着等小李登录再交）
@@ -270,8 +269,7 @@ describe('巡场打卡（员工端）', () => {
     expect(status).toBe(400);
     expect((await ctx.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM patrol_checkins`)[0]!.n).toBe(before);
   });
-
-  it('WCP 账号调离保安部、饭卡停用以后马上没有巡场；饭卡的部门不算数', async () => {
+  await step('WCP 账号调离保安部、饭卡停用以后马上没有巡场；饭卡的部门不算数', async () => {
     const extra = await hire('A103', '保安临时', null, 'security.staff');
     expect(await apps(extra)).toEqual(['patrol']);
     await ctx.sql`UPDATE staff SET position = NULL WHERE id = ${extra.staffId}`;
@@ -284,8 +282,8 @@ describe('巡场打卡（员工端）', () => {
   });
 });
 
-describe('每天的清单、记录与导出、作废', () => {
-  it('后台「今天」：每个场所每一轮谁几点巡过，这一轮还没巡的个数；手机上保安只看今天，指定的人看以前的', async () => {
+test('每天的清单、记录与导出、作废', async ({ step }) => {
+  await step('后台「今天」：每个场所每一轮谁几点巡过，这一轮还没巡的个数；手机上保安只看今天，指定的人看以前的', async () => {
     const day = (await admin('GET', '/api/erp/patrol/day')).body as {
       points: { name: string; count: number; byRound: unknown[][] }[];
       total: number;
@@ -317,8 +315,7 @@ describe('每天的清单、记录与导出、作废', () => {
     // 码不给员工端
     expect(JSON.stringify(mine.body)).not.toContain(points['北门停车场']!.token);
   });
-
-  it('记录按营业日、场所、人筛选，导出与页面一致；作废要写原因、作废的不算数、不能改不能删', async () => {
+  await step('记录按营业日、场所、人筛选，导出与页面一致；作废要写原因、作废的不算数、不能改不能删', async () => {
     const d = await today();
     const all = (await admin('GET', `/api/erp/patrol/records?from=${d}&to=${d}`)).body as {
       rows: { id: number; name: string; late: boolean; voidedAt: string | null; roundNo: number | null }[];
@@ -370,8 +367,7 @@ describe('每天的清单、记录与导出、作废', () => {
     expect((await admin('GET', `/api/erp/patrol/records?from=${d}&to=${d}&pointId=${fire.id}`)).body.total).toBe(1);
     expect((await api(ctx.app, ctx.clerk, 'GET', '/api/erp/patrol/point-options')).status).toBe(403);
   });
-
-  it('这一轮已打过卡的那一笔也记下操作编号：原来那条后来被作废，重提照样是「已打过卡」、不再记一条（Codex 审查 94f53d5）', async () => {
+  await step('这一轮已打过卡的那一笔也记下操作编号：原来那条后来被作废，重提照样是「已打过卡」、不再记一条（Codex 审查 94f53d5）', async () => {
     // 小李那条刚被作废：这一轮这个场所又能打了
     const water = points['屋顶水箱']!;
     const first = await scan(guard, water.token);
@@ -391,8 +387,7 @@ describe('每天的清单、记录与导出、作废', () => {
     expect((await scan(guard2, water.token, {}, key)).body.error.code).toBe('IDEMPOTENCY_CONFLICT');
     await expect(ctx.sql`DELETE FROM patrol_checkin_repeats WHERE client_key = ${key}`).rejects.toThrow(/只追加/);
   });
-
-  it('安保巡场模块关掉：员工端回「巡场还没开」、工作台里没有巡场，后台接口按模块拦截', async () => {
+  await step('安保巡场模块关掉：员工端回「巡场还没开」、工作台里没有巡场，后台接口按模块拦截', async () => {
     expect((await admin('PUT', '/api/erp/modules', { modules: { canteen: true, patrol: false } })).status).toBe(200);
     expect((await scan(guard, points['北门停车场']!.token)).body.error.code).toBe('PATROL_CLOSED');
     expect(await apps(guard)).toEqual([]);
@@ -401,8 +396,8 @@ describe('每天的清单、记录与导出、作废', () => {
   });
 });
 
-describe('巡场轮次（8.0.11，XC13–XC15）', () => {
-  it('分轮：从营业日切换时间起每 N 分钟一轮，除不尽时最后一轮短一些；某一天用不晚于它的最后一次改动', () => {
+test('巡场轮次（8.0.11，XC13–XC15）', async ({ step }) => {
+  await step('分轮：从营业日切换时间起每 N 分钟一轮，除不尽时最后一轮短一些；某一天用不晚于它的最后一次改动', () => {
     const three = patrolRoundsOf('2026-11-11', 'Asia/Shanghai', 6, 180);
     expect(three).toHaveLength(8);
     expect(three[0]).toEqual({ no: 1, start: '2026-11-10T22:00:00.000Z', end: '2026-11-11T01:00:00.000Z' });
@@ -420,8 +415,7 @@ describe('巡场轮次（8.0.11，XC13–XC15）', () => {
     expect(patrolRoundMinutesOn(changes, '2026-11-05')).toBe(240);
     expect(patrolRoundMinutesOn(changes, '2026-11-10')).toBe(120);
   });
-
-  it('按轮的清单：每一轮哪些场所打了（谁几点）、哪些漏巡；同一轮谁再扫都不另记，作废以后这一轮又能打；数据库唯一索引兜底', async () => {
+  await step('按轮的清单：每一轮哪些场所打了（谁几点）、哪些漏巡；同一轮谁再扫都不另记，作废以后这一轮又能打；数据库唯一索引兜底', async () => {
     const t = await today();
     const day = new Date(Date.parse(`${t}T00:00:00Z`) - 10 * 86_400_000).toISOString().slice(0, 10);
     // 两个专门的场所，建档时间拨到那一天以前（今天建的场所那一天不用巡）
@@ -503,8 +497,7 @@ describe('巡场轮次（8.0.11，XC13–XC15）', () => {
     const recs = (await admin('GET', `/api/erp/patrol/records?from=${day}&to=${day}&voided=exclude`)).body as { rows: { pointName: string; roundNo: number }[] };
     expect(recs.rows.map((r) => `${r.pointName}${r.roundNo}`).sort()).toEqual(['轮次乙2', '轮次乙3', '轮次甲1', '轮次甲2']);
   });
-
-  it('巡场间隔可以调（半小时一档，30 分钟到 24 小时）：从今天起按新的分轮，以前的日子照旧；带版本号', async () => {
+  await step('巡场间隔可以调（半小时一档，30 分钟到 24 小时）：从今天起按新的分轮，以前的日子照旧；带版本号', async () => {
     let s = await settings();
     for (const bad of [45, 20, 1500, 90.5]) {
       const r = await admin('PUT', '/api/erp/patrol/settings', { roundMinutes: bad, rev: s.rev });
@@ -527,7 +520,7 @@ describe('巡场轮次（8.0.11，XC13–XC15）', () => {
   });
 });
 
-describe('巡查起始时间（店主 2026-11-24，XC17、XC18）', () => {
+test('巡查起始时间（店主 2026-11-24，XC17、XC18）', async ({ step }) => {
   const D = '2026-11-11';
   const tz = 'Asia/Shanghai';
   // 北京时间 = UTC + 8：营业日 06:00 切换 = 前一天 22:00Z
@@ -536,7 +529,7 @@ describe('巡查起始时间（店主 2026-11-24，XC17、XC18）', () => {
     return new Date(Date.UTC(2026, 10, 11 + (nextDay ? 1 : 0), h - 8, m)).toISOString();
   };
 
-  it('起始 9:00、间隔 2 小时：巡场的一天从 9:00 起 24 小时，12 轮每轮都是 2 小时，到第二天 9:00（XC19）', () => {
+  await step('起始 9:00、间隔 2 小时：巡场的一天从 9:00 起 24 小时，12 轮每轮都是 2 小时，到第二天 9:00（XC19）', () => {
     const r = patrolRoundsOf(D, tz, 6, 120, 9);
     expect(r).toHaveLength(12);
     expect(r[0]).toEqual({ no: 1, start: z('09:00'), end: z('11:00') });
@@ -547,8 +540,7 @@ describe('巡查起始时间（店主 2026-11-24，XC17、XC18）', () => {
     expect(p.map((x) => `${x.start}-${x.end}`).slice(0, 4)).toEqual(['09:00-11:00', '11:00-13:00', '13:00-15:00', '15:00-17:00']);
     expect(p).toHaveLength(r.length);
   });
-
-  it('店主 2026-11-24：00:00 起每 4 小时一轮 = 一天 6 轮、每轮 4 小时（00–04……20–24），不被营业日切换截短', () => {
+  await step('店主 2026-11-24：00:00 起每 4 小时一轮 = 一天 6 轮、每轮 4 小时（00–04……20–24），不被营业日切换截短', () => {
     const p = patrolRoundPreview(6, 240, 0);
     expect(p.map((x) => `${x.no} ${x.start}-${x.end} ${x.minutes}`)).toEqual([
       '1 00:00-04:00 240',
@@ -570,8 +562,7 @@ describe('巡查起始时间（店主 2026-11-24，XC17、XC18）', () => {
     // 除不尽 24 小时的：最后一轮短一些
     expect(patrolRoundPreview(6, 300, 0).map((x) => x.minutes)).toEqual([300, 300, 300, 300, 240]);
   });
-
-  it('凌晨（营业日还没切换）改成 00:00 起：这一天到改的那一刻为止，下一天从那一刻开始，已经过去的不挪', () => {
+  await step('凌晨（营业日还没切换）改成 00:00 起：这一天到改的那一刻为止，下一天从那一刻开始，已经过去的不挪', () => {
     const changes = [{ from: D, minutes: 240, startHour: 0, at: z('03:00', true) }];
     const today = patrolDayRounds(changes, D, tz, 6).rounds;
     expect(today[0]!.start).toBe(z('06:00'));
@@ -585,8 +576,7 @@ describe('巡查起始时间（店主 2026-11-24，XC17、XC18）', () => {
     ]);
     expect(next.at(-1)!.end).toBe(new Date(Date.UTC(2026, 10, 12, 16)).toISOString());
   });
-
-  it('不设起始时间：与原来完全一致；起始整点恰好是切换时间也一样', () => {
+  await step('不设起始时间：与原来完全一致；起始整点恰好是切换时间也一样', () => {
     for (const m of [30, 120, 180, 300, 1440]) {
       expect(patrolRoundsOf(D, tz, 6, m, null)).toEqual(patrolRoundsOf(D, tz, 6, m));
       expect(patrolRoundsOf(D, tz, 6, m, 6)).toEqual(patrolRoundsOf(D, tz, 6, m));
@@ -594,8 +584,7 @@ describe('巡查起始时间（店主 2026-11-24，XC17、XC18）', () => {
     }
     expect(patrolDayRounds([], D, tz, 6).rounds).toEqual(patrolRoundsOf(D, tz, 6, 180));
   });
-
-  it('当天改起始时间：之前开始的轮不动，正在巡的那一轮到新起点的下一个整点为止，之后按新的排；第二天整天按新的', () => {
+  await step('当天改起始时间：之前开始的轮不动，正在巡的那一轮到新起点的下一个整点为止，之后按新的排；第二天整天按新的', () => {
     // 原来每 3 小时（06、09、12…）；10:30 改成 9:00 起每 2 小时
     const changes = [{ from: D, minutes: 120, startHour: 9, at: z('10:30') }];
     const { rounds, minutesOf } = patrolDayRounds(changes, D, tz, 6);
@@ -634,8 +623,7 @@ describe('巡查起始时间（店主 2026-11-24，XC17、XC18）', () => {
     // 前一天：照旧
     expect(patrolDayRounds(changes, '2026-11-10', tz, 6).rounds).toEqual(patrolRoundsOf('2026-11-10', tz, 6, 180));
   });
-
-  it('接口：起始时间只收整点 0–23，null 是取消；保存记下改的时刻，只影响之后的轮；不传不改；带版本号', async () => {
+  await step('接口：起始时间只收整点 0–23，null 是取消；保存记下改的时刻，只影响之后的轮；不传不改；带版本号', async () => {
     let s = await settings();
     for (const bad of [24, -1, 9.5, '9']) {
       const r = await admin('PUT', '/api/erp/patrol/settings', { startHour: bad, rev: s.rev });
@@ -671,7 +659,7 @@ describe('巡查起始时间（店主 2026-11-24，XC17、XC18）', () => {
     // 旧版本号：拒绝
     expect((await admin('PUT', '/api/erp/patrol/settings', { startHour: 10, rev: s.rev })).body.error.code).toBe('PATROL_SETTINGS_CHANGED');
   });
-  it('8.1.27 按旧分界记下日期的打卡：「今天」、记录筛选、记录里的日期与轮次都按新的分界（Codex 审查 86d338a、f1efa4a）', async () => {
+  await step('8.1.27 按旧分界记下日期的打卡：「今天」、记录筛选、记录里的日期与轮次都按新的分界（Codex 审查 86d338a、f1efa4a）', async () => {
     const [row] = await ctx.sql<{ value: Record<string, unknown> }[]>`SELECT value FROM settings WHERE key = 'patrol'`;
     const saved = row!.value;
     try {

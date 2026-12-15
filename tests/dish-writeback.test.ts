@@ -10,7 +10,8 @@
 // 全部是合成数据。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import { slotKey } from '../src/shared/dining';
 import type { DishRow, DishSaveResult, DishesBoard } from '../src/shared/dishes';
 import type { PriceCatalogEntry, PriceCatalogOverview, PriceCatalogSet, PriceImportPreview } from '../src/shared/price-catalog';
@@ -70,8 +71,8 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx?.close());
 
-describe('改价写回价目表', () => {
-  it('生效中的那一项跟着改、留痕；整份同步不变回去；列表上写明记在哪一节', async () => {
+test('改价写回价目表', async ({ step }) => {
+  await step('生效中的那一项跟着改、留痕；整份同步不变回去；列表上写明记在哪一节', async () => {
     const d = await dishNamed('生滚牛肉粥');
     expect(d.priceEntry).toMatchObject({ section: '早餐', active: true });
     const before = (await entryNamed(activeId, '生滚牛肉粥'))!;
@@ -89,8 +90,7 @@ describe('改价写回价目表', () => {
     await resync();
     expect((await dishNamed('生滚牛肉粥')).price).toBe(4200);
   });
-
-  it('几档价不一样的拒绝；第二家店照旧拒绝', async () => {
+  await step('几档价不一样的拒绝；第二家店照旧拒绝', async () => {
     const d = await dishNamed('生滚牛肉粥');
     const two = await api(ctx.app, ctx.owner, 'POST', `/api/dining/dishes/${d.id}/price`, {
       clientKey: randomUUID(),
@@ -113,8 +113,7 @@ describe('改价写回价目表', () => {
     expect(JSON.stringify(r.body)).toContain('PRICE_LINKED');
     expect((await entryNamed(activeId, '生滚牛肉粥'))!.priceCents).toBe(4200);
   });
-
-  it('草稿里还是原价的跟着改；另定了价的不动、提醒一句，切换生效以后以草稿为准', async () => {
+  await step('草稿里还是原价的跟着改；另定了价的不动、提醒一句，切换生效以后以草稿为准', async () => {
     const draft = await importDishes('新一版');
     const porridge = (await entryNamed(draft.id, '皮蛋瘦肉粥'))!;
     // 草稿里另定了皮蛋瘦肉粥的价
@@ -145,8 +144,8 @@ describe('改价写回价目表', () => {
   });
 });
 
-describe('改名、删除写回价目表', () => {
-  it('改名：生效中的那一项一起改、对接跟着走，整份同步不改回去；同一节同一分类里已有的名字拒绝', async () => {
+test('改名、删除写回价目表', async ({ step }) => {
+  await step('改名：生效中的那一项一起改、对接跟着走，整份同步不改回去；同一节同一分类里已有的名字拒绝', async () => {
     const d = await dishNamed('玻璃脆皮妙龄乳鸽');
     const r = await api<DishSaveResult>(ctx.app, ctx.owner, 'PUT', `/api/dining/dishes/${d.id}`, { clientKey: randomUUID(), rev: d.rev, ...fieldsOf(d), name: '脆皮乳鸽' });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
@@ -163,8 +162,7 @@ describe('改名、删除写回价目表', () => {
     expect((await dishNamed('皮蛋瘦肉粥')).id).toBe(p.id);
     expect((await entries(activeId)).filter((e) => e.name === '生滚牛肉粥')).toHaveLength(1);
   });
-
-  it('删除：对接拿掉、价目表那一项标删除，切换生效不再把菜建回来', async () => {
+  await step('删除：对接拿掉、价目表那一项标删除，切换生效不再把菜建回来', async () => {
     const d = await dishNamed('脆皮乳鸽');
     const r = await api(ctx.app, ctx.owner, 'POST', `/api/dining/dishes/${d.id}/delete`, { clientKey: randomUUID(), rev: d.rev });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
@@ -178,8 +176,8 @@ describe('改名、删除写回价目表', () => {
   });
 });
 
-describe('单道新增记进价目表', () => {
-  it('餐厅的菜：在生效中的价目表加一项（选的那一节）、对接上，以后改价照样写回；水吧的菜记进「水吧」那一节', async () => {
+test('单道新增记进价目表', async ({ step }) => {
+  await step('餐厅的菜：在生效中的价目表加一项（选的那一节）、对接上，以后改价照样写回；水吧的菜记进「水吧」那一节', async () => {
     const b = await board();
     expect(b.priceSections).toEqual(['2楼零点', '早餐', '午餐', '晚餐']);
     const stationId = b.stations[0]!.id;
@@ -214,8 +212,7 @@ describe('单道新增记进价目表', () => {
     expect(await entryNamed(activeId, '合成柠檬茶')).toMatchObject({ section: '水吧', priceCents: 5800, active: true });
     expect(await linkOf(bar.body.dish.id)).not.toBeNull();
   });
-
-  it('有导好还没切换的草稿：草稿里同时加一项，草稿切换生效以后这道菜还在价目表里、还对接着', async () => {
+  await step('有导好还没切换的草稿：草稿里同时加一项，草稿切换生效以后这道菜还在价目表里、还对接着', async () => {
     const draft = await importDishes('再一版');
     const b = await board();
     const r = await api<DishSaveResult>(ctx.app, ctx.owner, 'POST', '/api/dining/dishes', {
@@ -247,8 +244,8 @@ describe('单道新增记进价目表', () => {
   });
 });
 
-describe('别处不再改菜（第 3b 批，LS1）', () => {
-  it('生效中价目表：对接了菜的零点菜品不能改、停用，零点菜品不能新增；没对接菜的、草稿里的照旧能改', async () => {
+test('别处不再改菜（第 3b 批，LS1）', async ({ step }) => {
+  await step('生效中价目表：对接了菜的零点菜品不能改、停用，零点菜品不能新增；没对接菜的、草稿里的照旧能改', async () => {
     const linked = (await entryNamed(activeId, '皮蛋瘦肉粥'))!;
     const edit = await api(ctx.app, ctx.owner, 'POST', `/api/admin/price-catalog/entries/${linked.id}`, { ...linked, priceCents: 9900, opKey: randomUUID() });
     expect(edit.status).toBe(422);
@@ -302,8 +299,7 @@ describe('别处不再改菜（第 3b 批，LS1）', () => {
     });
     expect(draftAdd.status, JSON.stringify(draftAdd.body)).toBe(201);
   });
-
-  it('消费项目不列菜，也不能改、删、恢复菜；不是菜的照常', async () => {
+  await step('消费项目不列菜，也不能改、删、恢复菜；不是菜的照常', async () => {
     const d = await dishNamed('玻璃脆皮妙龄乳鸽');
     const catalog = (await api(ctx.app, ctx.owner, 'GET', '/api/catalog?all=1')).body as { items: { id: number; dish?: boolean }[] };
     expect(catalog.items.find((i) => i.id === d.id)?.dish).toBe(true);

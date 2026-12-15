@@ -8,6 +8,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { minuteOfDay } from '../src/shared/business-date';
 import { DEFAULT_MEAL_PERIODS } from '../src/shared/dining-meals';
 import { slotKey, type DiningMenu, type DiningZonesAdmin } from '../src/shared/dining';
@@ -110,8 +111,8 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx.close());
 
-describe('后台「分类在哪能点」', () => {
-  it('列出分区与点单分类，没设过的为空（按默认）；餐饮设置的人能读能改，店员读写都不行', async () => {
+test('后台「分类在哪能点」', async ({ step }) => {
+  await step('列出分区与点单分类，没设过的为空（按默认）；餐饮设置的人能读能改，店员读写都不行', async () => {
     const m = await matrix();
     expect(m.zones.map((z) => z.name)).toEqual(expect.arrayContaining(['大厅', '2 楼', '自助区']));
     expect(m.zones.find((z) => z.name === '自助区')!.buffet).toBe(true);
@@ -130,8 +131,7 @@ describe('后台「分类在哪能点」', () => {
     const [audit] = await ctx.sql<{ summary: string }[]>`SELECT detail->>'summary' AS summary FROM audit_logs WHERE action = 'dining_category_rules_saved' ORDER BY id DESC LIMIT 1`;
     expect(audit!.summary).toBe('分类在哪能点：2 楼 · 水吧 · 手作饮料：能 → 不能');
   });
-
-  it('「收钱，记手牌」这一批还不能选；分类、分区、值不对的拒绝；同一分区交两次拒绝', async () => {
+  await step('「收钱，记手牌」这一批还不能选；分类、分区、值不对的拒绝；同一分区交两次拒绝', async () => {
     expect(code(await setCells('自助区', { 'water:手作饮料': 'charge' }))).toBe('ACCESS_NOT_READY');
     expect((await setCells('自助区', { 'water:不存在': 'on' })).status).toBe(400);
     expect((await setCells('自助区', { 'water:手作饮料': 'maybe' })).status).toBe(400);
@@ -152,8 +152,8 @@ describe('后台「分类在哪能点」', () => {
   });
 });
 
-describe('桌台点单按分区核对', () => {
-  it('收费分区设成「不能」的分类整笔拒绝、写明哪道菜在哪个分区不能点；能点的照常；别的分区不受影响', async () => {
+test('桌台点单按分区核对', async ({ step }) => {
+  await step('收费分区设成「不能」的分类整笔拒绝、写明哪道菜在哪个分区不能点；能点的照常；别的分区不受影响', async () => {
     const s = await open(table.E1!);
     const r = await tableOrder(
       s,
@@ -171,13 +171,11 @@ describe('桌台点单按分区核对', () => {
     const d = await open(table.D1!);
     expect((await tableOrder(d, [{ itemId: item['杨枝甘露']!, quantity: 1 }], 3800)).status).toBe(200);
   });
-
-  it('只刷手牌的单不看分区（同一道菜照常点）', async () => {
+  await step('只刷手牌的单不看分区（同一道菜照常点）', async () => {
     const v = await enter();
     expect((await wristOrder(v.id, [{ itemId: item['杨枝甘露']!, quantity: 1 }], 3800)).status).toBe(200);
   });
-
-  it('自助分区：没设过的和以前一样只点餐厅的菜；设成「免费」的水吧能点、照样折成 0；餐厅设成「不能点」的拒绝', async () => {
+  await step('自助分区：没设过的和以前一样只点餐厅的菜；设成「免费」的水吧能点、照样折成 0；餐厅设成「不能点」的拒绝', async () => {
     const s = await open(table.Z1!);
     const before = await tableOrder(s, [{ itemId: item['杨枝甘露']!, quantity: 1 }], 3800);
     expect(code(before)).toBe('BUFFET_DISH_NOT_RESTAURANT');
@@ -209,8 +207,7 @@ describe('桌台点单按分区核对', () => {
     expect(no.body.error.message).toContain('「红烧肉」在「自助区」不能点');
     expect((await setCells('自助区', { 'restaurant:餐饮': 'on' })).status).toBe(200);
   });
-
-  it('关掉分区的自助开关：开着的自助桌照旧按自助算；新开的台按收费分区算（设过「免费」的按「能」）', async () => {
+  await step('关掉分区的自助开关：开着的自助桌照旧按自助算；新开的台按收费分区算（设过「免费」的按「能」）', async () => {
     const s = await open(table.Z2!);
     const zid = await zoneId('自助区');
     expect((await api(ctx.app, ctx.owner, 'PUT', `/api/admin/dining/zones/${zid}`, { name: '自助区', active: true, buffet: false })).status).toBe(200);
@@ -271,43 +268,46 @@ describe('按餐段卖', () => {
     expect(r.status, JSON.stringify(r.body)).toBe(200);
   });
 
-  it('勾了晚餐的现在点不了：菜单标停售、写起止，手牌和桌台都整笔拒绝；改成午餐就能点；全天随时能点', async () => {
-    const d = await dishOf('红烧肉');
-    const saved = await updateDish(d, { salePeriods: ['dinner'] });
-    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
-    expect((saved.body.dish as DishRow).salePeriods).toEqual(['dinner']);
-    const m = (await menu()).dishes.find((x) => x.id === d.id)!;
-    expect(m).toMatchObject({ salePeriods: ['dinner'], saleWindows: [{ start: at(120), end: at(180) }], offSale: true });
+  test('2 个场景', async ({ step }) => {
+    await step('勾了晚餐的现在点不了：菜单标停售、写起止，手牌和桌台都整笔拒绝；改成午餐就能点；全天随时能点', async () => {
+      const d = await dishOf('红烧肉');
+      const saved = await updateDish(d, { salePeriods: ['dinner'] });
+      expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+      expect((saved.body.dish as DishRow).salePeriods).toEqual(['dinner']);
+      const m = (await menu()).dishes.find((x) => x.id === d.id)!;
+      expect(m).toMatchObject({ salePeriods: ['dinner'], saleWindows: [{ start: at(120), end: at(180) }], offSale: true });
 
-    const v = await enter();
-    const r = await wristOrder(v.id, [{ itemId: d.id, quantity: 1 }], 6800);
-    expect(r.status).toBe(409);
-    expect(code(r)).toBe('DISH_NOT_ON_SALE');
-    // 晚餐设在「现在起 2–3 小时」：本地 21 点到 22 点跑的时候跨过零点，起止写成「23:02–次日 00:02」（windowText 的写法）
-    expect(r.body.error.message).toMatch(/^「红烧肉」只在晚餐卖（\d\d:\d\d–(次日 )?\d\d:\d\d），现在点不了，请换一道菜$/);
-    const s = await open(table.D2!);
-    expect(code(await tableOrder(s, [{ itemId: d.id, quantity: 1 }], 6800))).toBe('DISH_NOT_ON_SALE');
+      const v = await enter();
+      const r = await wristOrder(v.id, [{ itemId: d.id, quantity: 1 }], 6800);
+      expect(r.status).toBe(409);
+      expect(code(r)).toBe('DISH_NOT_ON_SALE');
+      // 晚餐设在「现在起 2–3 小时」：本地 21 点到 22 点跑的时候跨过零点，起止写成「23:02–次日 00:02」（windowText 的写法）
+      expect(r.body.error.message).toMatch(/^「红烧肉」只在晚餐卖（\d\d:\d\d–(次日 )?\d\d:\d\d），现在点不了，请换一道菜$/);
+      const s = await open(table.D2!);
+      expect(code(await tableOrder(s, [{ itemId: d.id, quantity: 1 }], 6800))).toBe('DISH_NOT_ON_SALE');
 
-    expect((await updateDish(await dishOf('红烧肉'), { salePeriods: ['lunch', 'dinner'] })).status).toBe(200);
-    expect((await menu()).dishes.find((x) => x.id === d.id)).toMatchObject({ offSale: false });
-    expect((await wristOrder(v.id, [{ itemId: d.id, quantity: 1 }], 6800)).status).toBe(200);
+      expect((await updateDish(await dishOf('红烧肉'), { salePeriods: ['lunch', 'dinner'] })).status).toBe(200);
+      expect((await menu()).dishes.find((x) => x.id === d.id)).toMatchObject({ offSale: false });
+      expect((await wristOrder(v.id, [{ itemId: d.id, quantity: 1 }], 6800)).status).toBe(200);
 
-    const all = await updateDish(await dishOf('红烧肉'), { salePeriods: ['all'] });
-    expect(all.status).toBe(200);
-    const shown = (await menu()).dishes.find((x) => x.id === d.id)!;
-    expect(shown.salePeriods).toEqual(['all']);
-    expect(shown).not.toHaveProperty('offSale');
-    // 审计写了改了什么
-    const [audit] = await ctx.sql<{ summary: string }[]>`SELECT detail->>'summary' AS summary FROM audit_logs WHERE action = 'dish_saved' AND detail->>'summary' LIKE '%售卖餐段%' ORDER BY id LIMIT 1`;
-    expect(audit?.summary).toContain('售卖餐段 不按餐段（看售卖时段） → 晚餐');
-  });
-
-  it('改回不按餐段（null）照旧看售卖时段；餐段写错了拒绝', async () => {
-    const back = await updateDish(await dishOf('红烧肉'), { salePeriods: null });
-    expect(back.status).toBe(200);
-    expect((back.body.dish as DishRow).salePeriods).toBeNull();
-    expect((await menu()).dishes.find((x) => x.name === '红烧肉')).not.toHaveProperty('salePeriods');
-    expect((await updateDish(await dishOf('红烧肉'), { salePeriods: ['teatime'] })).status).toBe(400);
+      const all = await updateDish(await dishOf('红烧肉'), { salePeriods: ['all'] });
+      expect(all.status).toBe(200);
+      const shown = (await menu()).dishes.find((x) => x.id === d.id)!;
+      expect(shown.salePeriods).toEqual(['all']);
+      expect(shown).not.toHaveProperty('offSale');
+      // 审计写了改了什么
+      const [audit] = await ctx.sql<
+        { summary: string }[]
+      >`SELECT detail->>'summary' AS summary FROM audit_logs WHERE action = 'dish_saved' AND detail->>'summary' LIKE '%售卖餐段%' ORDER BY id LIMIT 1`;
+      expect(audit?.summary).toContain('售卖餐段 不按餐段（看售卖时段） → 晚餐');
+    });
+    await step('改回不按餐段（null）照旧看售卖时段；餐段写错了拒绝', async () => {
+      const back = await updateDish(await dishOf('红烧肉'), { salePeriods: null });
+      expect(back.status).toBe(200);
+      expect((back.body.dish as DishRow).salePeriods).toBeNull();
+      expect((await menu()).dishes.find((x) => x.name === '红烧肉')).not.toHaveProperty('salePeriods');
+      expect((await updateDish(await dishOf('红烧肉'), { salePeriods: ['teatime'] })).status).toBe(400);
+    });
   });
 });
 

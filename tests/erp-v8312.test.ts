@@ -7,6 +7,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { todayIn } from '../src/server/modules/inventory/common';
 import { docRequestHashes, parseDocRequest } from '../src/server/modules/inventory/docs';
 import { createStaff } from '../src/server/modules/staff';
@@ -127,8 +128,8 @@ describe('FR-06 到货日期、FR-01 有效期选填', () => {
   });
 });
 
-describe('兼容与图片', () => {
-  it('没填到货日期的收货请求，摘要与升级前（没有 arrivedOn 这个字段）一样；填了的不一样', () => {
+test('兼容与图片', async ({ step }) => {
+  await step('没填到货日期的收货请求，摘要与升级前（没有 arrivedOn 这个字段）一样；填了的不一样', () => {
     const raw = { clientKey: randomUUID(), docType: 'receipt', docDate: today, supplierId: 1, purchaseOrderId: 2, lines: [{ materialId: 3, poLineId: 4, deliveredMilli: q(1), acceptedMilli: q(1) }] };
     const { body, meta } = parseDocRequest(raw);
     const { arrivedOn: _gone, ...pre } = body as typeof body & { arrivedOn?: string | null };
@@ -136,8 +137,7 @@ describe('兼容与图片', () => {
     const dated = parseDocRequest({ ...raw, arrivedOn: today });
     expect(docRequestHashes(dated.body, dated.meta).requestHash).not.toBe(docRequestHashes(body, meta).requestHash);
   });
-
-  it('库存卡的封面图：管库存的人从库存接口取得到；没挂在物料上的图取不到', async () => {
+  await step('库存卡的封面图：管库存的人从库存接口取得到；没挂在物料上的图取不到', async () => {
     const m = (await material('IMG1')).body as { id: number };
     const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
     const img = (await api(ctx.app, ctx.owner, 'POST', '/api/erp/images', { mime: 'image/png', data: PNG })).body as { id: number };

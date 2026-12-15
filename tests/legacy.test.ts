@@ -2,6 +2,7 @@
 // 只用合成样例（legacy-samples）；原始文件是真实业务数据，不进 Git。
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import type { LegacyAudit } from '../src/shared/legacy';
 import expected from '../src/server/demo/legacy-expected.json';
 import { DEFAULT_EXPENSE_RULES } from '../src/shared/expenses';
@@ -17,8 +18,8 @@ import { createStaff } from '../src/server/modules/staff';
 import { seedLegacyDemo } from '../src/server/seed-legacy';
 import { api, login, PASSWORD, setup, type TestContext } from './helpers';
 
-describe('读 Excel 与规整', () => {
-  it('单元格引用、日期序号、四则运算公式、元换分、文字日期', () => {
+test('读 Excel 与规整', async ({ step }) => {
+  await step('单元格引用、日期序号、四则运算公式、元换分、文字日期', () => {
     expect(parseRef('J3')).toEqual({ row: 3, col: 9 });
     expect(parseRef('AA10')).toEqual({ row: 10, col: 26 });
     expect(serialToDate(46265)).toBe('2026-08-31');
@@ -40,8 +41,7 @@ describe('读 Excel 与规整', () => {
     expect(parseExact('1e999')).toBeNull();
     expect(toSignificant(parseExact('12345678901234567890')!, 15)).toEqual({ n: 12345678901234600000n, d: 1n });
   });
-
-  it('公式与金额用精确的十进制算，不经过二进制浮点数（Codex PR #26 P1）', () => {
+  await step('公式与金额用精确的十进制算，不经过二进制浮点数（Codex PR #26 P1）', () => {
     const cents = (formula: string) => toCents(evalArithmetic(formula)!);
     // 用浮点数算是 0.99499… → 99 分、0.00499… → 0 分
     expect(cents('1.005-0.01')).toBe(100);
@@ -57,8 +57,7 @@ describe('读 Excel 与规整', () => {
     expect(parseDateText('2026-02-30')).toBeNull();
     expect(parseDateText('9.4')).toBeNull();
   });
-
-  it('读出合成样例的共享字符串、公式、合并格、超链接与 WPS 单元格图', () => {
+  await step('读出合成样例的共享字符串、公式、合并格、超链接与 WPS 单元格图', () => {
     const [ledger, , ordered, brand] = legacySampleFiles();
     const wb = readXlsx(ledger!.data);
     expect(wb.sheets.map((s) => s.name)).toEqual(['Sheet1', 'Sheet2']);
@@ -71,8 +70,7 @@ describe('读 Excel 与规整', () => {
     expect(ow.cellImages.size).toBe(2);
     expect(ow.cellImages.get('ID_SAMPLE_A')!.data.equals(solidPng(0x2f, 0x6f, 0x5e))).toBe(true);
   });
-
-  it('认出四份表；行数、合计行、单元格图与固定预期一致；认不出的文件整份拒绝', () => {
+  await step('认出四份表；行数、合计行、单元格图与固定预期一致；认不出的文件整份拒绝', () => {
     const parsed = legacySampleFiles().map((f) => parseLegacyWorkbook(f.data));
     expect(parsed.map((p) => p.source)).toEqual(['purchase_ledger', 'material_detail', 'ordered_materials', 'brand_requests']);
     for (const p of parsed) {
@@ -106,8 +104,7 @@ describe('读 Excel 与规整', () => {
     expect(() => parseLegacyWorkbook(other)).toThrow(LegacyParseError);
     expect(() => parseLegacyWorkbook(Buffer.from('not a zip'))).toThrow(LegacyParseError);
   });
-
-  it('认出是哪份表后，其余写了东西的表认不出就整份拒绝（不悄悄少导入一个月）；空白的表跳过（Codex PR #26）', () => {
+  await step('认出是哪份表后，其余写了东西的表认不出就整份拒绝（不悄悄少导入一个月）；空白的表跳过（Codex PR #26）', () => {
     const header = ['序号', '购买日期', '物品名', '用途', '金额', '购买数量', '到货数量', '部门', '发票（专票、普票）', '税点', '备注（办公费、固定资产、低值易耗等）'];
     const row = [1, 46265, '样例-水杯', null, 9.9, 2, 2, '餐厅', '普票', 0.01, '固定资产'];
     const month = (name: string, h: string[]) => ({ name, rows: { 1: ['采购物资明细表（合成样例）'], 2: h, 3: row } });
@@ -207,91 +204,89 @@ describe('核验规则（纯计算）', () => {
     ...over,
   });
 
-  it('第 5 条：发票写法换成新账字典的类别，再核对税点（Codex PR #26）', () => {
-    expect(legacyInvoiceType('普通', types)?.key).toBe('vat_normal');
-    expect(legacyInvoiceType('专 票', types)?.key).toBe('vat_special');
-    expect(legacyInvoiceType('增值税普通发票', types)?.key).toBe('vat_normal');
-    expect(legacyInvoiceType('电子票', types)).toBeNull();
-    const issue = (invoice: string, taxText: string, taxRateBp: number | null) => legacyInvoiceIssue({ invoice, taxText, taxRateBp }, types);
-    expect(issue('普票', '0.01', 100)).toBeNull();
-    expect(issue('专票', '0.13', 1300)).toBeNull();
-    expect(issue('无票', '', null)).toBeNull();
-    expect(issue('收据', '0.13', 1300)).toMatchObject({ kind: 'rate' });
-    expect(issue('专票', '0', 0)).toMatchObject({ kind: 'rate' });
-    expect(issue('专票', '', null)).toMatchObject({ kind: 'missing' });
-    expect(issue('', '', null)).toMatchObject({ kind: 'missing', why: '发票与税点都没填' });
-    expect(issue('电子票', '0.01', 100)).toMatchObject({ kind: 'unknown' });
-    expect(issue('普票', '免税', null)).toMatchObject({ kind: 'unknown' });
+  test('5 个场景', async ({ step }) => {
+    await step('第 5 条：发票写法换成新账字典的类别，再核对税点（Codex PR #26）', () => {
+      expect(legacyInvoiceType('普通', types)?.key).toBe('vat_normal');
+      expect(legacyInvoiceType('专 票', types)?.key).toBe('vat_special');
+      expect(legacyInvoiceType('增值税普通发票', types)?.key).toBe('vat_normal');
+      expect(legacyInvoiceType('电子票', types)).toBeNull();
+      const issue = (invoice: string, taxText: string, taxRateBp: number | null) => legacyInvoiceIssue({ invoice, taxText, taxRateBp }, types);
+      expect(issue('普票', '0.01', 100)).toBeNull();
+      expect(issue('专票', '0.13', 1300)).toBeNull();
+      expect(issue('无票', '', null)).toBeNull();
+      expect(issue('收据', '0.13', 1300)).toMatchObject({ kind: 'rate' });
+      expect(issue('专票', '0', 0)).toMatchObject({ kind: 'rate' });
+      expect(issue('专票', '', null)).toMatchObject({ kind: 'missing' });
+      expect(issue('', '', null)).toMatchObject({ kind: 'missing', why: '发票与税点都没填' });
+      expect(issue('电子票', '0.01', 100)).toMatchObject({ kind: 'unknown' });
+      expect(issue('普票', '免税', null)).toMatchObject({ kind: 'unknown' });
 
-    const audit = legacyAudit(data({ materials: [mat(0), mat(1, { invoice: '收据', taxText: '0.13', taxRateBp: 1300 }), mat(2, { invoice: '', taxText: '', taxRateBp: null })] }));
-    const r5 = audit.rules.find((r) => r.no === 5)!;
-    expect(r5.count).toBe(2);
-    expect(r5.result).toContain('2 行对不上（1 行没填、0 行写法认不出、1 行税点不在这类发票的范围里）');
-    expect(r5.rows.map((r) => r.rowNo)).toEqual([4, 5]);
-    // 店主在模块设置里给收据加上 13% 后就对得上
-    const loose = types.map((t) => (t.key === 'receipt' ? { ...t, taxRatesBp: [0, 1300] } : t));
-    expect(legacyAudit(data({ materials: [mat(1, { invoice: '收据', taxText: '0.13', taxRateBp: 1300 })], invoiceTypes: loose })).rules.find((r) => r.no === 5)!.count).toBe(0);
-  });
-
-  it('第 1 条：明细表没有金额、物品名的行也算；只导入明细表也核对，两份都没导入才不核对（Codex PR #26）', () => {
-    const audit = legacyAudit(data({ imported: ['material_detail'], materials: [mat(0), mat(1, { amountCents: null, mergedInto: 3 }), mat(2, { item: '' })] }));
-    const r1 = audit.rules.find((r) => r.no === 1)!;
-    expect(r1.count).toBe(2);
-    expect(r1.result).toBe('「采购台账」还没有导入；明细表 1 行无金额、1 行无物品名');
-    expect(r1.rows.map((r) => r.text)).toEqual(['「8月」第 4 行「样例-1」：金额与第 3 行合并', '「8月」第 5 行：没有物品名']);
-    expect(legacyAudit(data({ imported: [] })).rules.find((r) => r.no === 1)).toMatchObject({ count: null });
-  });
-
-  it('第 6 条：问题行超过 300 行时，条数按全部行算，只列前 300 行（Codex PR #26）', () => {
-    const audit = legacyAudit(data({ materials: Array.from({ length: 301 }, (_, i) => mat(i, { category: '耗材' })) }));
-    const r6 = audit.rules.find((r) => r.no === 6)!;
-    expect(r6.count).toBe(301);
-    expect(r6.rows).toHaveLength(300);
-  });
-
-  it('付款台账没写日期的行：金额算进合计并单列，不算进每日平账（Codex PR #26）', () => {
-    const pay = (rowNo: number, date: string | null, advance: number | null, should: number | null, returned: number | null): LegacyPaymentDay => ({
-      rowNo,
-      date,
-      dateText: date ?? '九月初',
-      advanceCents: advance,
-      advanceFormula: null,
-      shouldReturnCents: should,
-      shouldReturnFormula: null,
-      returnedCents: returned,
-      returnedFormula: null,
-      note: '',
-      raw: {},
+      const audit = legacyAudit(data({ materials: [mat(0), mat(1, { invoice: '收据', taxText: '0.13', taxRateBp: 1300 }), mat(2, { invoice: '', taxText: '', taxRateBp: null })] }));
+      const r5 = audit.rules.find((r) => r.no === 5)!;
+      expect(r5.count).toBe(2);
+      expect(r5.result).toContain('2 行对不上（1 行没填、0 行写法认不出、1 行税点不在这类发票的范围里）');
+      expect(r5.rows.map((r) => r.rowNo)).toEqual([4, 5]);
+      // 店主在模块设置里给收据加上 13% 后就对得上
+      const loose = types.map((t) => (t.key === 'receipt' ? { ...t, taxRatesBp: [0, 1300] } : t));
+      expect(legacyAudit(data({ materials: [mat(1, { invoice: '收据', taxText: '0.13', taxRateBp: 1300 })], invoiceTypes: loose })).rules.find((r) => r.no === 5)!.count).toBe(0);
     });
-    const audit = legacyAudit(
-      data({ imported: ['purchase_ledger'], ledgerSheet: 'Sheet1', paymentSheet: 'Sheet2', payments: [pay(2, '2026-09-01', 10000, null, null), pay(3, null, 50000, 20000, 15000)] }),
-    );
-    const ov = audit.overview.find((o) => o.label === '采购台账（付款台账）')!;
-    expect(ov.amountText).toBe('打款 ¥600.00 / 应退回 ¥200.00 / 实际退回 ¥150.00');
-    expect(ov.problems).toBe('应退回比实际退回多 ¥50.00；1 行没有日期（金额算进合计，没算进每日平账）');
-    expect(audit.crossChecks.find((c) => c.key === 'should_vs_returned')!.detail).toContain('少退 ¥50.00');
-    expect(audit.daily!.days.map((x) => x.date)).toEqual(['2026-09-01']);
-    expect(audit.rules.find((r) => r.no === 3)!.result).toContain('付款台账另有 1 行没有日期');
-    const f = audit.fieldIssues.find((x) => x.key === 'payment_undated')!;
-    expect(f.detail).toContain('打款 ¥500.00、应退回 ¥200.00、退回出纳 ¥150.00');
-    expect(f.rows.map((r) => r.text)).toEqual(['第 3 行：日期写成「九月初」，认不出']);
-    // 都有日期时不单列
-    expect(legacyAudit(data({ imported: ['purchase_ledger'], payments: [pay(2, '2026-09-01', 10000, null, null)] })).fieldIssues.some((x) => x.key === 'payment_undated')).toBe(false);
-  });
-
-  it('第 12 条与品牌清单完整度：只写了商品、店铺名称没有网址的算没有链接（Codex PR #26）', () => {
-    const brand = [
-      brandLine(3, { linkText: '样例店铺 玻璃杯', linkUrl: 'https://example.com/a' }),
-      brandLine(4, { linkText: '样例店铺 托盘' }),
-      brandLine(5, { linkText: '【样例】托盘 https://example.com/b 点击链接直接打开' }),
-      brandLine(6, { linkText: 'javascript:alert(1)' }),
-      brandLine(7, { linkUrl: 'ftp://example.com/c' }),
-    ];
-    const audit = legacyAudit(data({ imported: ['brand_requests'], brand, brandTableRows: 5 }));
-    const r12 = audit.rules.find((r) => r.no === 12)!;
-    expect(r12.rows.map((r) => r.rowNo)).toEqual([4, 6, 7]);
-    expect(r12.rows[0]!.text).toContain('只写了「样例店铺 托盘」，没有能点开的网址');
-    expect(audit.overview.find((o) => o.source === 'brand_requests')!.problems).toContain('3 行缺链接 / 用途 / 数量');
+    await step('第 1 条：明细表没有金额、物品名的行也算；只导入明细表也核对，两份都没导入才不核对（Codex PR #26）', () => {
+      const audit = legacyAudit(data({ imported: ['material_detail'], materials: [mat(0), mat(1, { amountCents: null, mergedInto: 3 }), mat(2, { item: '' })] }));
+      const r1 = audit.rules.find((r) => r.no === 1)!;
+      expect(r1.count).toBe(2);
+      expect(r1.result).toBe('「采购台账」还没有导入；明细表 1 行无金额、1 行无物品名');
+      expect(r1.rows.map((r) => r.text)).toEqual(['「8月」第 4 行「样例-1」：金额与第 3 行合并', '「8月」第 5 行：没有物品名']);
+      expect(legacyAudit(data({ imported: [] })).rules.find((r) => r.no === 1)).toMatchObject({ count: null });
+    });
+    await step('第 6 条：问题行超过 300 行时，条数按全部行算，只列前 300 行（Codex PR #26）', () => {
+      const audit = legacyAudit(data({ materials: Array.from({ length: 301 }, (_, i) => mat(i, { category: '耗材' })) }));
+      const r6 = audit.rules.find((r) => r.no === 6)!;
+      expect(r6.count).toBe(301);
+      expect(r6.rows).toHaveLength(300);
+    });
+    await step('付款台账没写日期的行：金额算进合计并单列，不算进每日平账（Codex PR #26）', () => {
+      const pay = (rowNo: number, date: string | null, advance: number | null, should: number | null, returned: number | null): LegacyPaymentDay => ({
+        rowNo,
+        date,
+        dateText: date ?? '九月初',
+        advanceCents: advance,
+        advanceFormula: null,
+        shouldReturnCents: should,
+        shouldReturnFormula: null,
+        returnedCents: returned,
+        returnedFormula: null,
+        note: '',
+        raw: {},
+      });
+      const audit = legacyAudit(
+        data({ imported: ['purchase_ledger'], ledgerSheet: 'Sheet1', paymentSheet: 'Sheet2', payments: [pay(2, '2026-09-01', 10000, null, null), pay(3, null, 50000, 20000, 15000)] }),
+      );
+      const ov = audit.overview.find((o) => o.label === '采购台账（付款台账）')!;
+      expect(ov.amountText).toBe('打款 ¥600.00 / 应退回 ¥200.00 / 实际退回 ¥150.00');
+      expect(ov.problems).toBe('应退回比实际退回多 ¥50.00；1 行没有日期（金额算进合计，没算进每日平账）');
+      expect(audit.crossChecks.find((c) => c.key === 'should_vs_returned')!.detail).toContain('少退 ¥50.00');
+      expect(audit.daily!.days.map((x) => x.date)).toEqual(['2026-09-01']);
+      expect(audit.rules.find((r) => r.no === 3)!.result).toContain('付款台账另有 1 行没有日期');
+      const f = audit.fieldIssues.find((x) => x.key === 'payment_undated')!;
+      expect(f.detail).toContain('打款 ¥500.00、应退回 ¥200.00、退回出纳 ¥150.00');
+      expect(f.rows.map((r) => r.text)).toEqual(['第 3 行：日期写成「九月初」，认不出']);
+      // 都有日期时不单列
+      expect(legacyAudit(data({ imported: ['purchase_ledger'], payments: [pay(2, '2026-09-01', 10000, null, null)] })).fieldIssues.some((x) => x.key === 'payment_undated')).toBe(false);
+    });
+    await step('第 12 条与品牌清单完整度：只写了商品、店铺名称没有网址的算没有链接（Codex PR #26）', () => {
+      const brand = [
+        brandLine(3, { linkText: '样例店铺 玻璃杯', linkUrl: 'https://example.com/a' }),
+        brandLine(4, { linkText: '样例店铺 托盘' }),
+        brandLine(5, { linkText: '【样例】托盘 https://example.com/b 点击链接直接打开' }),
+        brandLine(6, { linkText: 'javascript:alert(1)' }),
+        brandLine(7, { linkUrl: 'ftp://example.com/c' }),
+      ];
+      const audit = legacyAudit(data({ imported: ['brand_requests'], brand, brandTableRows: 5 }));
+      const r12 = audit.rules.find((r) => r.no === 12)!;
+      expect(r12.rows.map((r) => r.rowNo)).toEqual([4, 6, 7]);
+      expect(r12.rows[0]!.text).toContain('只写了「样例店铺 托盘」，没有能点开的网址');
+      expect(audit.overview.find((o) => o.source === 'brand_requests')!.problems).toContain('3 行缺链接 / 用途 / 数量');
+    });
   });
 });
 
@@ -307,8 +302,8 @@ afterAll(async () => ctx.close());
 
 const get = async (cookie: string, url: string) => (await api(ctx.app, cookie, 'GET', url)).body;
 
-describe('导入只读表与核验', () => {
-  it('四份合成样例导入后，核验页的每一个数与固定预期一致；店员看不到', async () => {
+test('导入只读表与核验', async ({ step }) => {
+  await step('四份合成样例导入后，核验页的每一个数与固定预期一致；店员看不到', async () => {
     const r = await seedLegacyDemo(ctx.sql, { env: 'test' });
     expect(r.skipped).toBe(false);
     expect((await seedLegacyDemo(ctx.sql, { env: 'test' })).skipped).toBe(true);
@@ -371,8 +366,7 @@ describe('导入只读表与核验', () => {
         .join('；'),
     ).toContain('只写了「样例店铺 香薰」，没有能点开的网址');
   });
-
-  it('逐行接口、原图；只读表不能改不能删；同一个文件再导入返回原来那次；换文件要写原因', async () => {
+  await step('逐行接口、原图；只读表不能改不能删；同一个文件再导入返回原来那次；换文件要写原因', async () => {
     const ledger = await get(keeper, '/api/erp/legacy/rows/purchase_ledger');
     expect(ledger.ledger).toHaveLength(expected.files.purchase_ledger.sheets.Sheet1);
     expect(ledger.payments).toHaveLength(expected.files.purchase_ledger.sheets.Sheet2);
@@ -417,8 +411,7 @@ describe('导入只读表与核验', () => {
     const [logs] = await ctx.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM audit_logs WHERE action IN ('legacy_imported', 'legacy_import_voided')`;
     expect(logs!.n).toBeGreaterThanOrEqual(6);
   });
-
-  it('自检：只读表的行数与导入记录一致；被动过时报出来', async () => {
+  await step('自检：只读表的行数与导入记录一致；被动过时报出来', async () => {
     expect((await legacyChecks(ctx.sql)).ok).toBe(true);
     const [imp] = await ctx.sql<{ id: number }[]>`SELECT id FROM legacy_imports WHERE source = 'material_detail' AND status = 'active'`;
     const id = imp!.id;

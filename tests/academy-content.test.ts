@@ -1,7 +1,8 @@
 // 汤崎学堂第三批：课件与 AI（docs/ACADEMY.md 第 5、6 节，PENDING_DECISIONS XT10–XT12）：导入内置课件包、表格导入题、AI 出题、问柚子。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import type { AcademyAiGenerateResult, AcademyPackImportResult, AcademyPackStatus, AcademyTutorAnswer, AcademyTutorView } from '../src/shared/academy';
 import { mockAiProvider } from '../src/server/integrations/ai';
 import { hashRequest } from '../src/server/lib/idempotency';
@@ -22,8 +23,8 @@ afterAll(async () => {
 const status = async () => (await api<AcademyPackStatus>(ctx.app, ctx.owner, 'GET', '/api/admin/academy/packs')).body;
 const importPacks = (body: Record<string, unknown>) => api<AcademyPackImportResult>(ctx.app, ctx.owner, 'POST', '/api/admin/academy/packs/import', { clientKey: randomUUID(), ...body });
 
-describe('学堂 · 内置课件包', () => {
-  it('导入前全是「还没导入」；导入成草稿：课、课时、题都建好，地图建好、指派停用；原样重提返回第一次的结果；再导一次都不变', async () => {
+test('学堂 · 内置课件包', async ({ step }) => {
+  await step('导入前全是「还没导入」；导入成草稿：课、课时、题都建好，地图建好、指派停用；原样重提返回第一次的结果；再导一次都不变', async () => {
     const before = await status();
     expect(before.courses).toHaveLength(35);
     expect(before.courses.every((c) => c.state === 'new')).toBe(true);
@@ -53,8 +54,7 @@ describe('学堂 · 内置课件包', () => {
     expect(again.body.courses.every((c) => c.result === 'unchanged')).toBe(true);
     expect((await status()).courses.every((c) => c.state === 'same')).toBe(true);
   });
-
-  it('本地改过的不覆盖；包里有新内容、本地没改过的更新课时与题，上架状态不变', async () => {
+  await step('本地改过的不覆盖；包里有新内容、本地没改过的更新课时与题，上架状态不变', async () => {
     const st = await status();
     const front = st.courses.find((c) => c.code === 'mk-front')!;
     const spa = st.courses.find((c) => c.code === 'spa-103')!;
@@ -81,8 +81,7 @@ describe('学堂 · 内置课件包', () => {
     expect(course).toMatchObject({ status: 'published', title: '前厅与收银应知应会（本店版）' });
     expect((await ctx.sql`SELECT status FROM academy_courses WHERE id = ${spa.courseId}`)[0]!.status).toBe('published');
   });
-
-  it('包里两张已上架的地图有新内容：都写完以后一起补记，先学完的人两张都记上、各发一张证书（Codex 审查 b72dc70）', async () => {
+  await step('包里两张已上架的地图有新内容：都写完以后一起补记，先学完的人两张都记上、各发一张证书（Codex 审查 b72dc70）', async () => {
     const codes = ['spa-general', 'safety-annual'];
     const paths = await ctx.sql<{ id: number }[]>`SELECT id FROM academy_paths WHERE code IN ${ctx.sql(codes)}`;
     const ids = paths.map((p) => Number(p.id));
@@ -104,8 +103,7 @@ describe('学堂 · 内置课件包', () => {
     expect(certs).toHaveLength(4);
     expect(new Set(certs.map((c) => c.certNo)).size).toBe(4);
   });
-
-  it('课的新内容去掉了一节、地图没变：原来只差这一节的人导入后算学完地图并发证书（Codex 审查 7a6eee0）', async () => {
+  await step('课的新内容去掉了一节、地图没变：原来只差这一节的人导入后算学完地图并发证书（Codex 审查 7a6eee0）', async () => {
     const [path] = await ctx.sql<{ id: number }[]>`SELECT id FROM academy_paths WHERE code = 'safety-annual'`;
     const pathId = Number(path!.id);
     const [first] = await ctx.sql<{ courseId: number }[]>`SELECT course_id FROM academy_path_courses WHERE path_id = ${pathId} ORDER BY seq LIMIT 1`;
@@ -127,8 +125,8 @@ describe('学堂 · 内置课件包', () => {
   });
 });
 
-describe('学堂 · 表格导入题', () => {
-  it('门店的应知应会表：问答两列导成问答卡；有错标出行号整批不导；带操作编号原样重提返回同一批', async () => {
+test('学堂 · 表格导入题', async ({ step }) => {
+  await step('门店的应知应会表：问答两列导成问答卡；有错标出行号整批不导；带操作编号原样重提返回同一批', async () => {
     const [c] = await ctx.sql<{ id: number }[]>`SELECT id FROM academy_courses WHERE code = 'mk-general'`;
     const bad = await api(ctx.app, ctx.owner, 'POST', `/api/admin/academy/courses/${c!.id}/questions/import`, {
       clientKey: randomUUID(),
@@ -156,8 +154,7 @@ describe('学堂 · 表格导入题', () => {
     const replay = await api(ctx.app, ctx.owner, 'POST', `/api/admin/academy/courses/${c!.id}/questions/import`, body);
     expect(replay.body.questions.map((q: { id: number }) => q.id)).toEqual(ok.body.questions.map((q: { id: number }) => q.id));
   });
-
-  it('页面选的 CSV 文件服务端读成行再导；表格只能给一种', async () => {
+  await step('页面选的 CSV 文件服务端读成行再导；表格只能给一种', async () => {
     const [c] = await ctx.sql<{ id: number }[]>`SELECT id FROM academy_courses WHERE code = 'mk-general'`;
     const csv = '题干,选项A,选项B,选项C,答案,解析\n客人晕堂第一步做什么？,扶到通风处平躺,让他继续泡,先去找经理,A,先让客人离开高温环境\n';
     const r = await api(ctx.app, ctx.owner, 'POST', `/api/admin/academy/courses/${c!.id}/questions/import`, { clientKey: randomUUID(), csv });
@@ -167,8 +164,7 @@ describe('学堂 · 表格导入题', () => {
     const both = await api(ctx.app, ctx.owner, 'POST', `/api/admin/academy/courses/${c!.id}/questions/import`, { clientKey: randomUUID(), csv, rows: [['问题', '答案']] });
     expect(both.status).toBe(400);
   });
-
-  it('500 行的表超过默认 64 KB 的请求上限也导得进（Codex 审查 6ee05cd）', async () => {
+  await step('500 行的表超过默认 64 KB 的请求上限也导得进（Codex 审查 6ee05cd）', async () => {
     const [c] = await ctx.sql<{ id: number }[]>`SELECT id FROM academy_courses WHERE code = 'mk-general'`;
     const line = (i: number) => `第 ${i} 题：客人在汤池边滑倒、说脚踝疼，当班员工第一步应该怎么做？,先让客人别动、问清哪里疼，再叫值班经理与急救箱，不要自己去扶着走（${i}）`;
     const csv = `问题,答案\n${Array.from({ length: 500 }, (_, i) => line(i + 1)).join('\n')}\n`;
@@ -179,8 +175,8 @@ describe('学堂 · 表格导入题', () => {
   });
 });
 
-describe('学堂 · AI 出题与问柚子', () => {
-  it('原编号卡在「进行中」：中途断了（超过 15 分钟）的按没做成给原因；题没存上的记失败，再提给原因（Codex 审查 a69d88e）', async () => {
+test('学堂 · AI 出题与问柚子', async ({ step }) => {
+  await step('原编号卡在「进行中」：中途断了（超过 15 分钟）的按没做成给原因；题没存上的记失败，再提给原因（Codex 审查 a69d88e）', async () => {
     setAiProviderForTests(mockAiProvider());
     const [lesson] = await ctx.sql<{ id: number; courseId: number }[]>`
       SELECT l.id, l.course_id FROM academy_lessons l JOIN academy_courses c ON c.id = l.course_id WHERE c.code = 'spa-103' AND l.pack_key = 'faint'`;
@@ -214,8 +210,7 @@ describe('学堂 · AI 出题与问柚子', () => {
     expect(again.body.error.code).toBe('ACADEMY_AI_FAILED');
     expect((await ctx.sql`SELECT 1 FROM academy_questions WHERE source = 'ai' AND course_id = ${lesson!.courseId}`).length).toBe(0);
   });
-
-  it('没配模型服务时都拒绝；配了（模拟）以后 AI 按课中小测出草稿题，原样重提返回同一批', async () => {
+  await step('没配模型服务时都拒绝；配了（模拟）以后 AI 按课中小测出草稿题，原样重提返回同一批', async () => {
     const [lesson] = await ctx.sql<{ id: number }[]>`
       SELECT l.id FROM academy_lessons l JOIN academy_courses c ON c.id = l.course_id WHERE c.code = 'spa-103' AND l.pack_key = 'faint'`;
     setAiProviderForTests(null);
@@ -237,8 +232,7 @@ describe('学堂 · AI 出题与问柚子', () => {
     const [call] = await ctx.sql`SELECT action, mode, ok FROM integration_calls WHERE action = 'academy_questions' ORDER BY id DESC LIMIT 1`;
     expect(call).toMatchObject({ mode: 'mock', ok: true });
   });
-
-  it('问柚子：只按这门课的课件答、注明出自哪几个课时；课件里没有的说没讲到；原样重提不再问一次；每天有上限', async () => {
+  await step('问柚子：只按这门课的课件答、注明出自哪几个课时；课件里没有的说没讲到；原样重提不再问一次；每天有上限', async () => {
     const [spa] = await ctx.sql<{ id: number }[]>`SELECT id FROM academy_courses WHERE code = 'spa-103'`;
     const courseId = spa!.id;
     const key = randomUUID();
@@ -269,8 +263,7 @@ describe('学堂 · AI 出题与问柚子', () => {
     const [call] = await ctx.sql`SELECT request_summary FROM integration_calls WHERE action = 'academy_tutor' ORDER BY id DESC LIMIT 1`;
     expect(JSON.stringify(call!.requestSummary)).not.toContain('测试店员');
   });
-
-  it('问柚子：用了 29 次时同一编号同时问两次，都拿到同一个回答，不被限额挡住；很长的一段不会让别的材料都挑不上（Codex 审查 7a6eee0）', async () => {
+  await step('问柚子：用了 29 次时同一编号同时问两次，都拿到同一个回答，不被限额挡住；很长的一段不会让别的材料都挑不上（Codex 审查 7a6eee0）', async () => {
     const [spa] = await ctx.sql<{ id: number }[]>`SELECT id FROM academy_courses WHERE code = 'spa-103'`;
     const courseId = spa!.id;
     await ctx.sql`

@@ -3,7 +3,8 @@
 // 自助餐开关（只管新开的台，开着的自助桌照旧到清台）、保存桌台时把新区名补进列表；「餐饮设置」的人直接调接口能改，店员不能。全部是合成数据。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import { MAX_DINING_ZONES, TABLE_ZONES, type DiningAdmin, type DiningZonesAdmin, type KitchenPassConfig } from '../src/shared/dining';
 import { startMockPrinter, type MockPrinter } from '../src/server/devices/mock-printer';
 import { checkDevicesOnce } from '../src/server/modules/devices';
@@ -61,8 +62,8 @@ afterAll(async () => {
   await ctx.close();
 });
 
-describe('列表与权限', () => {
-  it('升级后的默认四个分区，按顺序；「餐饮设置」的人能读能加，店员读写都不行', async () => {
+test('列表与权限', async ({ step }) => {
+  await step('升级后的默认四个分区，按顺序；「餐饮设置」的人能读能加，店员读写都不行', async () => {
     const z = await zones();
     expect(z.zones.map((x) => x.name)).toEqual([...TABLE_ZONES]);
     expect(z.zones.every((x) => x.active && !x.buffet && x.tableCount === 0)).toBe(true);
@@ -79,8 +80,7 @@ describe('列表与权限', () => {
     const [audit] = await ctx.sql<{ summary: string }[]>`SELECT detail->>'summary' AS summary FROM audit_logs WHERE action = 'dining_zone_saved' ORDER BY id DESC LIMIT 1`;
     expect(audit!.summary).toBe('新加分区「露台」');
   });
-
-  it('保存桌台时区名不在列表里的补进来（排最后）；建桌、桌数跟着变', async () => {
+  await step('保存桌台时区名不在列表里的补进来（排最后）；建桌、桌数跟着变', async () => {
     await addTable('L1', '露台');
     await addTable('L2', '露台');
     await addTable('S1', '散桌');
@@ -90,8 +90,7 @@ describe('列表与权限', () => {
     expect(z.zones.find((x) => x.name === '露台')!.tableCount).toBe(2);
     expect(z.unlisted).toEqual([]);
   });
-
-  it('排序：带全部分区的新先后；少带、多带、重复的拒绝；桌台页、传菜方案按新顺序', async () => {
+  await step('排序：带全部分区的新先后；少带、多带、重复的拒绝；桌台页、传菜方案按新顺序', async () => {
     const ids = (await zones()).zones.map((x) => x.id);
     expect(code(await api(ctx.app, lead, 'PUT', '/api/admin/dining/zones/order', { ids: ids.slice(1) }))).toBe('ZONES_CHANGED');
     expect(code(await api(ctx.app, lead, 'PUT', '/api/admin/dining/zones/order', { ids: [...ids.slice(1), ids[1]!] }))).toBe('ZONES_CHANGED');
@@ -105,8 +104,8 @@ describe('列表与权限', () => {
   });
 });
 
-describe('改名、停用、删除', () => {
-  it('改名：桌台、区域打印机一起改，传菜方案版本加 1；开着的台照旧；不能改成已有的名字', async () => {
+test('改名、停用、删除', async ({ step }) => {
+  await step('改名：桌台、区域打印机一起改，传菜方案版本加 1；开着的台照旧；不能改成已有的名字', async () => {
     const p0 = await pass();
     const saved = await api<DiningAdmin>(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/pass', {
       clientKey: randomUUID(),
@@ -139,8 +138,7 @@ describe('改名、停用、删除', () => {
     expect((await putZone('花园', {})).status).toBe(200);
     expect(Number((await ctx.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM audit_logs WHERE action = 'dining_zone_saved'`)[0]!.n)).toBe(n);
   });
-
-  it('停用：区里的桌不能开台、不能换台过来；开着的照旧；启用后照常', async () => {
+  await step('停用：区里的桌不能开台、不能换台过来；开着的照旧；启用后照常', async () => {
     expect((await putZone('花园', { active: false })).status).toBe(200);
     const no = await open(table.L2!);
     expect(no.status).toBe(409);
@@ -158,8 +156,7 @@ describe('改名、停用、删除', () => {
     const yes = await open(table.L2!);
     expect(yes.status, JSON.stringify(yes.body)).toBe(200);
   });
-
-  it('删除：区里有桌（停用的桌也算）的不能删；空的删掉，配的区域打印机一起去掉', async () => {
+  await step('删除：区里有桌（停用的桌也算）的不能删；空的删掉，配的区域打印机一起去掉', async () => {
     const z = await zoneOf('花园');
     expect(code(await api(ctx.app, lead, 'POST', `/api/admin/dining/zones/${z.id}/delete`, {}))).toBe('ZONE_HAS_TABLES');
     expect((await api(ctx.app, ctx.clerk, 'POST', `/api/admin/dining/zones/${z.id}/delete`, {})).status).toBe(403);
@@ -187,8 +184,7 @@ describe('改名、停用、删除', () => {
     expect(p1.areaPrinters.map((x) => x.area)).toEqual(['花园']);
     expect((await api(ctx.app, lead, 'POST', `/api/admin/dining/zones/${empty.id}/delete`, {})).status).toBe(404);
   });
-
-  it('一家店最多 30 个分区：加满了拒绝，保存桌台带新区名也拒绝', async () => {
+  await step('一家店最多 30 个分区：加满了拒绝，保存桌台带新区名也拒绝', async () => {
     const have = (await zones()).zones.length;
     for (let i = have; i < MAX_DINING_ZONES; i++) expect((await api(ctx.app, ctx.owner, 'POST', '/api/admin/dining/zones', { name: `区${i}` })).status).toBe(200);
     expect(code(await api(ctx.app, ctx.owner, 'POST', '/api/admin/dining/zones', { name: '再多一个' }))).toBe('ZONE_LIMIT');
@@ -200,8 +196,8 @@ describe('改名、停用、删除', () => {
   });
 });
 
-describe('自助餐开关（MC12）', () => {
-  it('打开：新开的台是自助桌，开着的收费台照旧；关掉：新开的按收费台，开着的自助桌照旧到清台', async () => {
+test('自助餐开关（MC12）', async ({ step }) => {
+  await step('打开：新开的台是自助桌，开着的收费台照旧；关掉：新开的按收费台，开着的自助桌照旧到清台', async () => {
     const before = await open(table.W1!);
     expect(before.body.kind).toBe('regular');
     expect((await putZone('外卖窗口', { buffet: true }, lead)).status).toBe(200);
@@ -221,8 +217,7 @@ describe('自助餐开关（MC12）', () => {
     const [audit] = await ctx.sql<{ summary: string }[]>`SELECT detail->>'summary' AS summary FROM audit_logs WHERE action = 'dining_zone_saved' ORDER BY id DESC LIMIT 1`;
     expect(audit!.summary).toBe('分区「外卖窗口」关掉自助餐（已经开着的自助桌照旧到清台）');
   });
-
-  it('桌台点单没开：开了自助的分区也不算自助餐区，后台提示不生效', async () => {
+  await step('桌台点单没开：开了自助的分区也不算自助餐区，后台提示不生效', async () => {
     expect((await putZone('外卖窗口', { buffet: true })).status).toBe(200);
     expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/rules', { tablesEnabled: false })).status).toBe(200);
     expect((await zones()).buffetLive).toBe(false);

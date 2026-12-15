@@ -4,7 +4,8 @@
 //   · 切换生效写到对接的菜上：空着不改、写「无」去掉、写到主档口的不写（记审计）；每道改了的记菜品操作记录；
 //   · 导出写这道菜现在的设置；从别的一份带过来的条目不再写一遍（不盖掉菜品管理后来的改动）。全部是合成数据。
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import type { DishesBoard } from '../src/shared/dishes';
 import type { PriceCatalogOverview, PriceCatalogSet, PriceImportPreview } from '../src/shared/price-catalog';
 import { readXlsx } from '../src/server/lib/xlsx-read';
@@ -78,15 +79,14 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx?.close());
 
-describe('模板与预览', () => {
-  it('零点菜品的模板有「同时出单档口」一列', async () => {
+test('模板与预览', async ({ step }) => {
+  await step('零点菜品的模板有「同时出单档口」一列', async () => {
     const res = await ctx.app.inject({ method: 'GET', url: '/api/admin/price-catalog/template?sheet=dish', headers: { cookie: ctx.owner } });
     expect(res.statusCode).toBe(200);
     const texts = [...readXlsx(res.rawPayload).sheets[0]!.rows.values()].flatMap((r) => [...r.values()].map((c) => c.value));
     expect(texts).toContain('同时出单档口');
   });
-
-  it('写法不对、档口没有或停用了：预览报在那一行那一列，整份不导', async () => {
+  await step('写法不对、档口没有或停用了：预览报在那一行那一列，整份不导', async () => {
     const file = book([
       [1, '中式零点', '合成甲', 38, '份', '合成面点、合成凉菜、合成烤炉、合成停用'],
       [2, '中式零点', '合成乙', 38, '份', '合成面点（饼'],
@@ -110,8 +110,8 @@ describe('模板与预览', () => {
   });
 });
 
-describe('切换生效写到菜上', () => {
-  it('写了的写上（主档口不写）；空着的不改；每道改了的记菜品操作记录', async () => {
+test('切换生效写到菜上', async ({ step }) => {
+  await step('写了的写上（主档口不写）；空着的不改；每道改了的记菜品操作记录', async () => {
     await importAndActivate(
       book(
         [
@@ -136,8 +136,7 @@ describe('切换生效写到菜上', () => {
       SELECT detail FROM audit_logs WHERE action = 'price_catalog' AND detail->>'action' = 'print_stations' ORDER BY id DESC LIMIT 1`;
     expect(cat!.detail.label).toContain('「合成叉烧」的「合成烤炉」（是这道菜的主档口）');
   });
-
-  it('导出写菜现在的设置；再导入：空着不改（不把带过来的旧写法再写一遍），写「无」去掉', async () => {
+  await step('导出写菜现在的设置；再导入：空着不改（不把带过来的旧写法再写一遍），写「无」去掉', async () => {
     // 菜品管理里改：烤鸭只留凉菜，乳鸽加面点，柠檬茶去掉
     const roast = await dish('合成烤鸭');
     const pigeon = await dish('合成乳鸽');

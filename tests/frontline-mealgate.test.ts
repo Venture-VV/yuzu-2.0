@@ -2,7 +2,8 @@
 // 这一位怎么收、为什么加不进这一组、这一餐的统计、作废时按明细编号在账单里找那一行餐费、读卡器什么时候不读。秒级，不连数据库。
 // 认读卡器、去重、恢复框里的字是共用部件 deskCard.ts 的事（tests/frontline-deskcard.test.ts）。
 
-import { describe, expect, it } from 'vitest';
+import { expect } from 'vitest';
+import { test } from './steps';
 import type { BillLine } from '../src/shared/frontdesk';
 import type { TagCardFound } from '../src/shared/frontdesk-risk';
 import { DEFAULT_DINING_RULES } from '../src/shared/dining';
@@ -87,8 +88,8 @@ const line = (over: Partial<BillLine> = {}): BillLine =>
     ...over,
   }) as BillLine;
 
-describe('餐厅入口 · 餐段', () => {
-  it('此刻的餐段照服务端（价钱 0 的段不供餐）；夜宵跨过午夜', () => {
+test('餐厅入口 · 餐段', async ({ step }) => {
+  await step('此刻的餐段照服务端（价钱 0 的段不供餐）；夜宵跨过午夜', () => {
     expect(periodAt(DEFAULT_MEAL_PERIODS, 18 * 60)?.key).toBe('dinner');
     expect(periodAt(DEFAULT_MEAL_PERIODS, 60)?.key).toBe('supper');
     expect(periodAt(DEFAULT_MEAL_PERIODS, 4 * 60)).toBeNull();
@@ -99,7 +100,7 @@ describe('餐厅入口 · 餐段', () => {
       ),
     ).toBeNull();
   });
-  it('不在供餐时间写下一餐几点开始；过了夜宵是明天的早餐', () => {
+  await step('不在供餐时间写下一餐几点开始；过了夜宵是明天的早餐', () => {
     expect(nextPeriod(DEFAULT_MEAL_PERIODS, 15 * 60)?.key).toBe('dinner');
     expect(nextPeriod(DEFAULT_MEAL_PERIODS, 4 * 60)?.key).toBe('breakfast');
     expect(closedText(DEFAULT_MEAL_PERIODS, 4 * 60)).toBe('现在不是供餐时间，下一餐 早餐 06:00 开始');
@@ -107,8 +108,8 @@ describe('餐厅入口 · 餐段', () => {
   });
 });
 
-describe('餐厅入口 · 这一位怎么收、能不能加进这一组', () => {
-  it('含餐写为什么含、折 0；照价写价钱和为什么（2026-12-10 含餐自助：早午夜宵不限顿数，晚餐每张票一顿）', () => {
+test('餐厅入口 · 这一位怎么收、能不能加进这一组', async ({ step }) => {
+  await step('含餐写为什么含、折 0；照价写价钱和为什么（2026-12-10 含餐自助：早午夜宵不限顿数，晚餐每张票一顿）', () => {
     const lunch = { key: 'lunch' as const, label: '午餐', range: '11:00–14:30', price: 19900 };
     expect(chargeText(preview({ period: lunch, cap: null, used: 5 }))).toBe('含餐（票含午餐，吃几顿都含），折 0');
     expect(chargeText(preview())).toBe('含餐（这次能含 1 顿晚餐，这是第 1 顿），折 0');
@@ -119,7 +120,7 @@ describe('餐厅入口 · 这一位怎么收、能不能加进这一组', () => 
     expect(chargeText(preview({ kind: 'paid', allowance: 0, ticketName: '全日自助餐' }))).toBe('照价 ¥299.00（票种「全日自助餐」没设含餐：后台「门票票种」里设 12 / 24 小时档含几餐）');
     expect(chargeText(preview({ kind: 'paid', allowance: 0, ticketName: null }))).toBe('照价 ¥299.00（票里不含餐）');
   });
-  it('照价合计只算照价的', () => {
+  await step('照价合计只算照价的', () => {
     expect(
       groupPaid([
         { code: 'A8061', preview: preview() },
@@ -127,7 +128,7 @@ describe('餐厅入口 · 这一位怎么收、能不能加进这一组', () => 
       ]),
     ).toBe(29900);
   });
-  it('已登记写几点谁登的；锁牌外出写锁到几点；不在供餐时间；能登的为 null', () => {
+  await step('已登记写几点谁登的；锁牌外出写锁到几点；不在供餐时间；能登的为 null', () => {
     expect(previewProblem(preview(), [], hm)).toBeNull();
     expect(previewProblem(preview({ entered: true }), [row()], hm)).toBe('手牌 A8061 今天的晚餐已经登记过了（18:30 · 演示迎宾），不再登记');
     // 8.3.47（入2）：锁牌外出由预览带着
@@ -135,7 +136,7 @@ describe('餐厅入口 · 这一位怎么收、能不能加进这一组', () => 
     expect(previewProblem(preview({ awayLock: { lockUntil: null } }), [], hm)).toContain('锁牌外出（不限时）');
     expect(previewProblem(preview({ period: null, kind: null }), [], hm)).toContain('现在不是供餐时间');
   });
-  it('1206-07：入口不再拦人；随门票结写清结账时按票算、折 0 不算照价合计（登记过的照旧写几点谁登的）；餐段那一行写含餐、随门票结折 0', () => {
+  await step('1206-07：入口不再拦人；随门票结写清结账时按票算、折 0 不算照价合计（登记过的照旧写几点谁登的）；餐段那一行写含餐、随门票结折 0', () => {
     const p = preview({ kind: 'ticket' });
     expect(chargeText(p)).toBe('随门票结：先折 0，结账时按吃了哪几餐定票种');
     expect(previewProblem(p, [], hm)).toBeNull();
@@ -144,7 +145,7 @@ describe('餐厅入口 · 这一位怎么收、能不能加进这一组', () => 
     expect(groupPaid([{ code: 'A8061', preview: p }])).toBe(0);
     expect(periodPriceText({ price: 39900 })).toBe('含餐的、随门票结的折 0；别的 ¥399.00 / 位（票种单定了价的照票种的价）');
   });
-  it('芯片号查到的牌：在店能用；空牌、停用、锁定写原因', () => {
+  await step('芯片号查到的牌：在店能用；空牌、停用、锁定写原因', () => {
     const f = (state: TagCardFound['state']): TagCardFound =>
       ({
         found: true,
@@ -158,7 +159,7 @@ describe('餐厅入口 · 这一位怎么收、能不能加进这一组', () => 
     expect(mealCardProblem(f('inactive'))).toContain('已停用');
     expect(mealCardProblem(f('locked'))).toContain('已锁定（丢失）');
   });
-  it('登上以后那一句：含餐的晚餐写还剩几顿（按登记接口回的，不到 0），早午夜宵不限顿数不写；照价的写价钱；没拿到登记以后的不写还剩', () => {
+  await step('登上以后那一句：含餐的晚餐写还剩几顿（按登记接口回的，不到 0），早午夜宵不限顿数不写；照价的写价钱；没拿到登记以后的不写还剩', () => {
     expect(mealDoneText('A8061', preview(), preview({ cap: 2, capUsed: 1 }))).toBe('A8061 含餐折 0（晚餐还剩 1 顿）');
     expect(mealDoneText('A8061', preview(), preview({ capUsed: 1 }))).toBe('A8061 含餐折 0（晚餐还剩 0 顿）');
     expect(mealsLeft({ cap: 1, capUsed: 3 })).toBe(0);
@@ -168,7 +169,7 @@ describe('餐厅入口 · 这一位怎么收、能不能加进这一组', () => 
     expect(mealDoneText('A8061', preview({ kind: 'paid' }), preview({ kind: 'paid', used: 2 }))).toBe('A8061 照价 ¥299.00');
     expect(mealDoneText('A8061', preview(), null)).toBe('A8061 含餐折 0');
   });
-  it('牌号认法、服务端原因加牌号', () => {
+  await step('牌号认法、服务端原因加牌号', () => {
     expect(toTagCode(' a8061 ')).toBe('A8061');
     expect(toTagCode('zz?')).toBeNull();
     expect(rejectText('手牌 A8061 今天的晚餐已经登记过了', 'A8061')).toBe('手牌 A8061 今天的晚餐已经登记过了');
@@ -176,47 +177,43 @@ describe('餐厅入口 · 这一位怎么收、能不能加进这一组', () => 
   });
 });
 
-describe('餐厅入口 · 列表与统计', () => {
-  it('这一餐的统计不算作废的、不算别的餐', () => {
+test('餐厅入口 · 列表与统计', async ({ step }) => {
+  await step('这一餐的统计不算作废的、不算别的餐', () => {
     const list = [row({ id: 1 }), row({ id: 2, kind: 'included' }), row({ id: 3, voided: true }), row({ id: 4, period: 'lunch' })];
     expect(periodStats(list, 'dinner')).toEqual({ count: 2, included: 1, paid: 1, paidSum: 29900 });
     // 不在供餐时间：算今天全部没作废的（统计标签换成「今天登记」）
     expect(periodStats(list, null)).toEqual({ count: 3, included: 1, paid: 2, paidSum: 59800 });
   });
-  it('今天共几条：作废的也算（同旧版「今天登记的（N）」），另数作废了几条', () => {
+  await step('今天共几条：作废的也算（同旧版「今天登记的（N）」），另数作废了几条', () => {
     expect(todayTotal([row(), row({ id: 2, voided: true }), row({ id: 3, period: 'lunch' })])).toEqual({ all: 3, voided: 1 });
     expect(todayTotal([])).toEqual({ all: 0, voided: 0 });
   });
-  it('选中作废的一行写「原因 · 作废人 时间」（照 demo）', () => {
+  await step('选中作废的一行写「原因 · 作废人 时间」（照 demo）', () => {
     const hm = (iso: string) => iso.slice(11, 16);
     expect(voidedText({ voidReason: '刷错了牌', voidedByName: '林岚', voidedAt: '2026-12-01T18:40:00.000Z' }, hm)).toBe('刷错了牌 · 林岚 18:40');
     expect(voidedText({ voidReason: null, voidedByName: null, voidedAt: null }, hm)).toBe('原因没写');
   });
-  it('作废的排在后面，其余新的在前', () => {
-    expect(sortEntries([row({ id: 1 }), row({ id: 2, voided: true }), row({ id: 3 })]).map((e) => e.id)).toEqual([3, 1, 2]);
-  });
+  await step('作废的排在后面，其余新的在前', () => expect(sortEntries([row({ id: 1 }), row({ id: 2, voided: true }), row({ id: 3 })]).map((e) => e.id)).toEqual([3, 1, 2]));
 });
 
-describe('餐厅入口 · 作废时找那一行餐费', () => {
-  it('按入口列表带的明细编号找（8.3.47 入1），不按名字、金额对', () => {
+test('餐厅入口 · 作废时找那一行餐费', async ({ step }) => {
+  await step('按入口列表带的明细编号找（8.3.47 入1），不按名字、金额对', () => {
     expect(mealLineOf([line({ id: 9 }), line({ id: 50, name: '别的名字', amount: 1 })], row())?.id).toBe(50);
     // 名字、金额、时间都对得上、编号不是这一行的：不认
     expect(mealLineOf([line({ id: 51 })], row())).toBeNull();
     expect(mealLineOf([], row())).toBeNull();
   });
-  it('小额判断照柚子（默认上限 ¥50，餐费一般超过）', () => {
-    expect(DEFAULT_DINING_RULES.voidFreeCents).toBeLessThan(9900);
-  });
+  await step('小额判断照柚子（默认上限 ¥50，餐费一般超过）', () => expect(DEFAULT_DINING_RULES.voidFreeCents).toBeLessThan(9900));
 });
 
-describe('餐厅入口 · 读卡器什么时候不读', () => {
-  it('正在登记、正在作废、问作废原因时不读；平时读', () => {
+test('餐厅入口 · 读卡器什么时候不读', async ({ step }) => {
+  await step('正在登记、正在作废、问作废原因时不读；平时读', () => {
     expect(mealSwipePaused({ askTitle: null, registering: false, voiding: false })).toBeNull();
     expect(mealSwipePaused({ askTitle: null, registering: true, voiding: false })).toContain('正在登记这一组');
     expect(mealSwipePaused({ askTitle: null, registering: false, voiding: true })).toContain('正在作废登记');
     expect(mealSwipePaused({ askTitle: '作废登记 · 手牌 A8061 晚餐', registering: false, voiding: false })).toContain('正在「作废登记 · 手牌 A8061 晚餐」这一步：刷卡没有读');
   });
-  it('作废原因像刷到的卡号就不当原因', () => {
+  await step('作废原因像刷到的卡号就不当原因', () => {
     expect(looksLikeScan('A8061')).toBe(true);
     expect(looksLikeScan('E2EC70001')).toBe(true);
     expect(looksLikeScan('刷错了牌')).toBe(false);

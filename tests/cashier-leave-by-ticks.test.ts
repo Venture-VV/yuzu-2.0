@@ -7,6 +7,7 @@
 //   · CX79：主手牌结账时没勾还在店的、已离场没勾的，提示写清；同行的人带 master / teamLeft。
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import type { CheckoutPreview } from '@shared/checkout';
 import type { VisitDetail } from '@shared/frontdesk';
 import { leaveRouteOf, type GroupBookingDetail, type GroupPackage, type GroupPackageOptions, type TeamLeavePlan, type TeamSplit } from '@shared/group-reception';
@@ -108,8 +109,8 @@ beforeAll(async () => {
 }, 60_000);
 afterAll(async () => ctx?.close());
 
-describe('CX80 几张团员一起离场', () => {
-  it('部分自付：自付的合计一次收、按张拆成各张的预付；对不上、少收多收拒绝；原样重提只记一次；主手牌最后一起结对得上', async () => {
+test('CX80 几张团员一起离场', async ({ step }) => {
+  await step('部分自付：自付的合计一次收、按张拆成各张的预付；对不上、少收多收拒绝；原样重提只记一次；主手牌最后一起结对得上', async () => {
     const packageId = await pkg({ code: 'T-A', name: '洗浴挂主', rules: { coverTicket: true, includedCategories: ['洗浴'] } });
     const v = await team({ teamName: '一起走团', expectedCount: 4, packageId }, ['K001', 'K002', 'K003', 'K004']);
     await post(v.K002!, fruit);
@@ -185,8 +186,7 @@ describe('CX80 几张团员一起离场', () => {
     expect((await checkoutOnly([v.K001!, v.K002!, v.K003!, v.K004!])).status).toBe(200);
     expect([...(await deposits(v.K002!)), ...(await deposits(v.K003!))].every((d) => d.status === 'refunded')).toBe(true);
   });
-
-  it('全部挂主：几张直接一起离场、不收钱（带钱拒绝）', async () => {
+  await step('全部挂主：几张直接一起离场、不收钱（带钱拒绝）', async () => {
     const v = await team({ teamName: '挂主一起走', expectedCount: 4 }, ['K011', 'K012', 'K013', 'K014']);
     await post(v.K012!, fruit);
     const p = (await plan([v.K012!, v.K013!]))!;
@@ -202,8 +202,7 @@ describe('CX80 几张团员一起离场', () => {
     expect(await leftAt(v.K013!)).not.toBeNull();
     expect((await checkoutOnly([v.K011!, v.K012!, v.K013!, v.K014!])).status).toBe(200);
   });
-
-  it('CX81：一张办不了整笔不办；跨团、带主手牌、勾的是最后几位都拒绝', async () => {
+  await step('CX81：一张办不了整笔不办；跨团、带主手牌、勾的是最后几位都拒绝', async () => {
     const v = await team({ teamName: '拦截团', expectedCount: 4 }, ['K021', 'K022', 'K023', 'K024']);
     const w = await team({ teamName: '别的团', expectedCount: 2 }, ['K031', 'K032']);
     // K023 押着现金押金：整笔拒绝，写明 K023，K022 也没走
@@ -254,8 +253,7 @@ describe('CX80 几张团员一起离场', () => {
     expect(last.blockers.join()).toContain('最后还在店');
     expect(code(await leaveTogether(last))).toBe('TEAM_LEAVE_BLOCKED');
   });
-
-  it('主手牌已先走、部分自付：几张合起来按全团还差的封顶，与一张一张办同一个数', async () => {
+  await step('主手牌已先走、部分自付：几张合起来按全团还差的封顶，与一张一张办同一个数', async () => {
     const packageId = await pkg({ code: 'T-D', name: '洗浴挂主二', rules: { coverTicket: true, includedCategories: ['洗浴'] } });
     const v = await team({ teamName: '负责人先走团', expectedCount: 4, packageId }, ['K051', 'K052', 'K053', 'K054']);
     // 负责人先走、定金多收 1 万

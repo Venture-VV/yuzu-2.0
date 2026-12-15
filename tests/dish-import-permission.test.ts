@@ -7,6 +7,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { dishImportChanges, type PriceCatalogEntry, type PriceCatalogOverview, type PriceCatalogSet, type PriceChange, type PriceImportPreview } from '../src/shared/price-catalog';
 import { createStaff } from '../src/server/modules/staff';
 import { priceSheet, priceWorkbook, type Row } from './price-workbook';
@@ -61,13 +62,12 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx?.close());
 
-describe('只有「导入菜品表」的：只看得到、只导得了零点菜品', () => {
-  it('没有这项权限的（只有菜品权限）进不来', async () => {
+test('只有「导入菜品表」的：只看得到、只导得了零点菜品', async ({ step }) => {
+  await step('没有这项权限的（只有菜品权限）进不来', async () => {
     expect((await api(ctx.app, chef, 'GET', '/api/admin/price-catalog')).status).toBe(403);
     expect((await previewAs(chef, onlyDishes(DISHES_V1), 'dish')).status).toBe(403);
   });
-
-  it('看得到价目表，条目只有零点菜品', async () => {
+  await step('看得到价目表，条目只有零点菜品', async () => {
     const ov = await api(ctx.app, importer, 'GET', '/api/admin/price-catalog');
     expect(ov.status).toBe(200);
     const active = (ov.body as PriceCatalogOverview).active!;
@@ -83,8 +83,7 @@ describe('只有「导入菜品表」的：只看得到、只导得了零点菜�
     // 店主看得到全部
     expect((await ownerSet(active.id)).entries.some((e) => e.sheet !== 'dish')).toBe(true);
   });
-
-  it('模板、导出、预览、导入只能是零点菜品那一张', async () => {
+  await step('模板、导出、预览、导入只能是零点菜品那一张', async () => {
     const id = (await overview()).active!.id;
     expect((await api(ctx.app, importer, 'GET', '/api/admin/price-catalog/template?sheet=dish')).status).toBe(200);
     expect((await api(ctx.app, importer, 'GET', '/api/admin/price-catalog/template')).status).toBe(403);
@@ -97,8 +96,7 @@ describe('只有「导入菜品表」的：只看得到、只导得了零点菜�
     const ok = await previewAs(importer, onlyDishes(DISHES_V1), 'dish');
     expect(ok.status, JSON.stringify(ok.body)).toBe(200);
   });
-
-  it('别的几样照旧要「管理充值套餐与消费项目」', async () => {
+  await step('别的几样照旧要「管理充值套餐与消费项目」', async () => {
     const id = (await overview()).active!.id;
     const massage = (await ownerSet(id)).entries.find((e) => e.sheet === 'massage')!;
     for (const [method, url, body] of [
@@ -111,8 +109,7 @@ describe('只有「导入菜品表」的：只看得到、只导得了零点菜�
       expect((await api(ctx.app, importer, method, url, body)).status, url).toBe(403);
     }
   });
-
-  it('导零点菜品：预览带变更清单，导成草稿、切换生效；别的表一项不变', async () => {
+  await step('导零点菜品：预览带变更清单，导成草稿、切换生效；别的表一项不变', async () => {
     const before = await ownerSet((await overview()).active!.id);
     const next: Row[] = [['午餐自助零点菜品'], HEAD, [1, '中式零点', '合成乳鸽', 178, '位'], [2, '中式零点', '合成烧鹅', 98, '份'], [3, '中式零点', '合成叉烧', 68, '份']];
     const p = await previewAs(importer, onlyDishes(next), 'dish');
@@ -145,8 +142,7 @@ describe('只有「导入菜品表」的：只看得到、只导得了零点菜�
     const ids = new Set(after.entries.filter((e) => e.sheet === 'dish').map((e) => e.id!));
     expect(changesSeen.every((c) => ids.has(c.entryId))).toBe(true);
   });
-
-  it('草稿里别人改了别的表：只有「导入菜品表」的不能切换、不能放弃，店主能', async () => {
+  await step('草稿里别人改了别的表：只有「导入菜品表」的不能切换、不能放弃，店主能', async () => {
     const id = (await overview()).active!.id;
     const massage = (await ownerSet(id)).entries.find((e) => e.sheet === 'massage' && e.active)!;
     // 店主导一份零点菜品成草稿，再在草稿里停用一项按摩
@@ -169,8 +165,7 @@ describe('只有「导入菜品表」的：只看得到、只导得了零点菜�
     // 店主能放弃
     expect((await api(ctx.app, ctx.owner, 'POST', '/api/admin/price-catalog/discard', { draftId, opKey: randomUUID() })).status).toBe(200);
   });
-
-  it('查回、作废自己的价目表操作（导入、切换生效）；整体回滚的不行', async () => {
+  await step('查回、作废自己的价目表操作（导入、切换生效）；整体回滚的不行', async () => {
     const key = randomUUID();
     expect((await api(ctx.app, importer, 'GET', `/api/erp/ops/${key}?type=price_import`)).status).toBe(200);
     expect((await api(ctx.app, importer, 'GET', `/api/erp/ops/${key}?type=price_set`)).status).toBe(200);
@@ -189,7 +184,7 @@ describe('迁移 948：建议权限', () => {
   });
 });
 
-describe('变更清单（dishImportChanges）', () => {
+test('变更清单（dishImportChanges）', async ({ step }) => {
   const e = (over: Partial<PriceCatalogEntry>): PriceCatalogEntry =>
     ({
       sheet: 'dish',
@@ -216,7 +211,7 @@ describe('变更清单（dishImportChanges）', () => {
       ...over,
     }) as PriceCatalogEntry;
 
-  it('新增、改价、停售、重新上架；没写到的那一处不算', () => {
+  await step('新增、改价、停售、重新上架；没写到的那一处不算', () => {
     const base = [
       e({ name: '甲' }),
       e({ name: '乙', priceCents: 2000 }),
@@ -233,8 +228,5 @@ describe('变更清单（dishImportChanges）', () => {
     // 原来就停用的（戊）表里没有：不算停售
     expect(out.some((c) => c.name === '戊')).toBe(false);
   });
-
-  it('表里没有零点菜品：没有清单', () => {
-    expect(dishImportChanges([e({ name: '甲' })], [e({ sheet: 'massage', name: '足浴' })])).toEqual([]);
-  });
+  await step('表里没有零点菜品：没有清单', () => expect(dishImportChanges([e({ name: '甲' })], [e({ sheet: 'massage', name: '足浴' })])).toEqual([]));
 });

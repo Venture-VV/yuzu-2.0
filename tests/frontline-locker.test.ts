@@ -1,5 +1,6 @@
 // 前端线第三波 · 柜况新版的纯逻辑（src/client/features/frontline/lockerDeskModel.ts，验收单 docs/FRONTLINE_LOCKER.md）
-import { describe, expect, it } from 'vitest';
+import { expect } from 'vitest';
+import { test } from './steps';
 import type { BoardTag } from '../src/shared/frontdesk';
 import type { LockerSelectView } from '../src/shared/lockers';
 import { canResend, isPending, lockerDeskPending, ofStore, resendable } from '../src/client/features/frontline/lockerDeskPending';
@@ -50,8 +51,8 @@ const TAGS: BoardTag[] = [
   tag('D6581', { zone: 'female', serviceStatus: 'repair', serviceNote: '锁打不开' }),
 ];
 
-describe('分区页签', () => {
-  it('普通柜按区、VIP 各级合成一个页签（需求方第 2 条 B），VIP 按等级排', () => {
+test('分区页签', async ({ step }) => {
+  await step('普通柜按区、VIP 各级合成一个页签（需求方第 2 条 B），VIP 按等级排', () => {
     expect(zonesOf(TAGS, 'male')).toEqual(['male:A', 'male:B', 'male:VIP']);
     expect(zonesOf(TAGS, 'female')).toEqual(['female:A', 'female:D']);
     expect(zoneTags(TAGS, 'male:VIP').map((t) => t.code)).toEqual(['9033', '8001']);
@@ -60,28 +61,28 @@ describe('分区页签', () => {
     expect(zoneTitle('female:VIP', true)).toBe('VIP 柜');
     expect(zoneTitle(PHONE_ZONE, true)).toBe('手机柜');
   });
-  it('各状态计数', () => {
+  await step('各状态计数', () => {
     const c = countStates(TAGS);
     expect(c.locked).toBe(1);
     expect(c.repair).toBe(1);
     expect(c.free).toBe(5);
   });
-  it('柜子三类型计数（单号下柜、双号上柜、VIP 柜默认通柜）', () => {
+  await step('柜子三类型计数（单号下柜、双号上柜、VIP 柜默认通柜）', () => {
     const male = TAGS.filter((t) => t.zone === 'male');
     expect(countTiers(male, 'even_upper')).toEqual({ upper: 2, lower: 1, full: 2 });
     expect(countTiers(male, 'none')).toEqual({ upper: 0, lower: 0, full: 0 });
   });
 });
 
-describe('敲柜号、区名', () => {
-  it('柜号就是手牌号：整号、小写、全角、只输数字都认', () => {
+test('敲柜号、区名', async ({ step }) => {
+  await step('柜号就是手牌号：整号、小写、全角、只输数字都认', () => {
     expect(findLocker(TAGS, 'a8061')?.code).toBe('A8061');
     expect(findLocker(TAGS, 'Ａ８０６１')?.code).toBe('A8061');
     expect(findLocker(TAGS, '8186')?.code).toBe('B8186');
     expect(findLocker(TAGS, '8001')?.code).toBe('8001');
     expect(findLocker(TAGS, '7777')).toBeNull();
   });
-  it('区名换区，前面可以带男 / 女；对不上的写「没有对得上」', () => {
+  await step('区名换区，前面可以带男 / 女；对不上的写「没有对得上」', () => {
     const ctx = { tags: TAGS, sex: 'male' as const, phones: null };
     expect(resolveQuery('b', ctx)).toEqual({ kind: 'zone', sex: 'male', zone: 'male:B' });
     expect(resolveQuery('女d区', ctx)).toEqual({ kind: 'zone', sex: 'female', zone: 'female:D' });
@@ -94,24 +95,24 @@ describe('敲柜号、区名', () => {
     const miss = resolveQuery('A9999', ctx);
     expect(miss.kind === 'none' && miss.text).toContain('柜号就是手牌号');
   });
-  it('手机柜号', () => {
+  await step('手机柜号', () => {
     const phones = [{ no: 'P012', uid: null, doorOpen: null, since: null, holder: null, issue: null }] as LockerSelectView[];
     expect(resolveQuery('p12', { tags: TAGS, sex: 'male', phones })).toEqual({ kind: 'phone', no: 'P012' });
   });
 });
 
-describe('写原因', () => {
+test('写原因', async ({ step }) => {
   const opts = ['找回手牌了', '查过了，能正常用'];
-  it('框里只有 1 位数字再回车才算选常用原因，别的字都当原因', () => {
+  await step('框里只有 1 位数字再回车才算选常用原因，别的字都当原因', () => {
     expect(reasonEnter('2', -1, opts)).toEqual({ kind: 'pick', value: '查过了，能正常用' });
     expect(reasonEnter('12 点的客人说打不开', -1, opts)).toEqual({ kind: 'text', value: '12 点的客人说打不开' });
     expect(reasonEnter('3', -1, opts).kind).toBe('hint');
   });
-  it('空着回车：↑↓ 动过选高亮的，没动过提示，不默认选第 1 项', () => {
+  await step('空着回车：↑↓ 动过选高亮的，没动过提示，不默认选第 1 项', () => {
     expect(reasonEnter('', 1, opts)).toEqual({ kind: 'pick', value: '查过了，能正常用' });
     expect(reasonEnter('', -1, opts).kind).toBe('hint');
   });
-  it('原因 2–100 字；像刷到的卡号的不算', () => {
+  await step('原因 2–100 字；像刷到的卡号的不算', () => {
     expect(reasonProblem('坏')).not.toBeNull();
     expect(reasonProblem('A8061')).toContain('卡号');
     expect(reasonProblem('04A1B2C3')).toContain('卡号');
@@ -120,8 +121,8 @@ describe('写原因', () => {
   });
 });
 
-describe('锁牌、报修、暂停的结果待确认', () => {
-  it('柜子现在的样子是不是要的结果', () => {
+test('锁牌、报修、暂停的结果待确认', async ({ step }) => {
+  await step('柜子现在的样子是不是要的结果', () => {
     expect(tagOpDone('lock', { locked: true, serviceStatus: 'normal' })).toBe(true);
     expect(tagOpDone('unlock', { locked: true, serviceStatus: 'normal' })).toBe(false);
     expect(tagOpDone('repair', { locked: false, serviceStatus: 'repair' })).toBe(true);
@@ -129,18 +130,18 @@ describe('锁牌、报修、暂停的结果待确认', () => {
     expect(tagOpDone('fixed', { locked: false, serviceStatus: 'normal' })).toBe(true);
     expect(tagOpDone('resume', { locked: false, serviceStatus: 'paused' })).toBe(false);
   });
-  it('请求：锁定带原因；报修、暂停、恢复走 /service，原因写进说明', () => {
+  await step('请求：锁定带原因；报修、暂停、恢复走 /service，原因写进说明', () => {
     expect(tagOpRequest('lock', 7, '柜门坏了')).toEqual({ url: '/api/frontdesk/tags/7/lock', body: { reason: '柜门坏了' } });
     expect(tagOpRequest('repair', 7, '锁打不开')).toEqual({ url: '/api/frontdesk/tags/7/service', body: { status: 'repair', note: '锁打不开' } });
     expect(tagOpRequest('resume', 7, '查过了')).toEqual({ url: '/api/frontdesk/tags/7/service', body: { status: 'normal', note: '查过了' } });
   });
-  it('做完以后还发不发得出去', () => {
+  await step('做完以后还发不发得出去', () => {
     expect(afterText(TAGS[0]!)).toBe('现在可以发');
     expect(afterText(TAGS[1]!)).toContain('锁定了（柜锁故障）');
   });
 });
 
-describe('柜况「结果待确认」的本机记录（Codex 安全审查）', () => {
+test('柜况「结果待确认」的本机记录（Codex 安全审查）', async ({ step }) => {
   const ok = {
     id: '1b4e28ba-2fa1-11d2-883f-0016d3cca427',
     storeId: 1,
@@ -152,7 +153,7 @@ describe('柜况「结果待确认」的本机记录（Codex 安全审查）', (
     reason: '客人说丢了',
     at: '2026-12-02T12:00:00.000Z',
   };
-  it('只认格式对的：不存请求地址与内容，项目只能是那六种，柜号、原因有长度，时间不在以后', () => {
+  await step('只认格式对的：不存请求地址与内容，项目只能是那六种，柜号、原因有长度，时间不在以后', () => {
     expect(isPending(ok)).toBe(true);
     expect(isPending({ ...ok, op: 'delete' })).toBe(false);
     expect(isPending({ ...ok, staffId: undefined })).toBe(false);
@@ -163,7 +164,7 @@ describe('柜况「结果待确认」的本机记录（Codex 安全审查）', (
     expect(isPending({ ...ok, at: new Date(Date.now() + 86_400_000).toISOString() })).toBe(false);
     expect(isPending(null)).toBe(false);
   });
-  it('本店的都列出来（换班的同事也看得到）；按原内容重提只认这个页面自己记下、现在登录的这位', () => {
+  await step('本店的都列出来（换班的同事也看得到）；按原内容重提只认这个页面自己记下、现在登录的这位', () => {
     const list = [ok, { ...ok, id: 'b0000000-0000', staffId: 8 }, { ...ok, id: 'c0000000-0000', storeId: 2 }].filter(isPending);
     expect(ofStore(list, 1).map((p) => p.id)).toEqual([ok.id, 'b0000000-0000']);
     // 本机记录里写着是 7 号记的，但不是这个页面记下的：不能重提

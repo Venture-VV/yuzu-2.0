@@ -3,7 +3,8 @@
 // 不是菜品的项目照旧只记审计；改成一样的价什么都不做；带了打开时看到的价、别人刚改过的拒绝。全部是合成数据。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import type { DishPriceChange, DishesBoard } from '../src/shared/dishes';
 import { storePriceChangeText } from '../src/shared/frontdesk-v8117';
 import { api, login, setup, type TestContext } from './helpers';
@@ -42,8 +43,8 @@ beforeAll(async () => {
 }, 90_000);
 afterAll(async () => ctx.close());
 
-describe('BW-11 本店价改价留痕', () => {
-  it('要写原因；改了以后改价记录里有：哪家店、同全公司 → 新价、那时的全公司价、谁、原因、来源「本店价」', async () => {
+test('BW-11 本店价改价留痕', async ({ step }) => {
+  await step('要写原因；改了以后改价记录里有：哪家店、同全公司 → 新价、那时的全公司价、谁、原因、来源「本店价」', async () => {
     expect((await put({ itemId: dishId, tier: 'standard', price: 3500 })).status).toBe(400);
     expect((await put({ itemId: dishId, tier: 'standard', price: 3500, reason: '一' })).status).toBe(400);
     const r = await put({ itemId: dishId, tier: 'standard', price: 3500, expected: null, reason: '南山店开业促销' });
@@ -67,8 +68,7 @@ describe('BW-11 本店价改价留痕', () => {
     const [audit] = await ctx.sql<{ detail: Record<string, unknown> }[]>`SELECT detail FROM audit_logs WHERE action = 'store_price_changed' AND target_id = ${String(dishId)} ORDER BY id DESC LIMIT 1`;
     expect(audit!.detail).toMatchObject({ before: null, after: 3500, basePrice: 3800, reason: '南山店开业促销', dish: true });
   });
-
-  it('改成一样的价什么都不做（回复丢了再点一次不多记）；带了打开时看到的价、别人刚改过的拒绝', async () => {
+  await step('改成一样的价什么都不做（回复丢了再点一次不多记）；带了打开时看到的价、别人刚改过的拒绝', async () => {
     const before = (await changes(`?store=${ft}`)).length;
     const same = await put({ itemId: dishId, tier: 'standard', price: 3500, expected: null, reason: '南山店开业促销' });
     expect(same.status).toBe(200);
@@ -78,15 +78,13 @@ describe('BW-11 本店价改价留痕', () => {
     expect(stale.status).toBe(409);
     expect(stale.body.error.code).toBe('STORE_PRICE_STALE');
   });
-
-  it('两人同时改同一档：一个接一个，记录前后接得上（第二条的改前就是第一条的改后）', async () => {
+  await step('两人同时改同一档：一个接一个，记录前后接得上（第二条的改前就是第一条的改后）', async () => {
     const [a, b] = await Promise.all([put({ itemId: dishId, tier: 'standard', price: 3300, reason: '同时改甲' }), put({ itemId: dishId, tier: 'standard', price: 3200, reason: '同时改乙' })]);
     expect([a.status, b.status]).toEqual([200, 200]);
     const mine = (await changes(`?store=${ft}`)).filter((x) => x.itemId === dishId).reverse();
     for (let i = 1; i < mine.length; i++) expect(mine[i]!.oldPrice, `第 ${i} 条`).toBe(mine[i - 1]!.newPrice);
   });
-
-  it('回到全公司的价：记「改前 → 同全公司」；按门店筛：全公司的价目、这家店的本店价各看各的', async () => {
+  await step('回到全公司的价：记「改前 → 同全公司」；按门店筛：全公司的价目、这家店的本店价各看各的', async () => {
     const cur = (await changes(`?store=${ft}`)).find((x) => x.itemId === dishId)!.newPrice;
     expect((await put({ itemId: dishId, tier: 'standard', price: null, expected: cur, reason: '促销结束' })).status).toBe(200);
     const last = (await changes(`?store=${ft}`)).find((x) => x.itemId === dishId)!;
@@ -112,8 +110,7 @@ describe('BW-11 本店价改价留痕', () => {
     // 单道菜的记录也带着本店价的
     expect((await changes(`?itemId=${dishId}`)).length).toBe(all.length);
   });
-
-  it('不是菜品的项目：本店价照改、照记审计，不进菜品的改价记录；本店里改本店价照旧拒绝', async () => {
+  await step('不是菜品的项目：本店价照改、照记审计，不进菜品的改价记录；本店里改本店价照旧拒绝', async () => {
     const r = await put({ itemId: towelId, tier: 'standard', price: 1200, reason: '南山店清仓' });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     expect((await changes()).some((x) => x.itemId === towelId)).toBe(false);

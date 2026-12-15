@@ -1,7 +1,8 @@
 // 多公司主体（8.0.22，docs/MULTISTORE_V8022.md 第 9 节，MD-C）：合同、银行账户默认当前门店的主体，可以指定；
 // 合同台账按主体筛；有几个主体时合同的「我方」用主体的名称；开票申请跟着结账发生的门店走。
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import { DEFAULT_PAYMENT_TERMS } from '../src/shared/contracts';
 import { shiftDate } from '../src/shared/labels';
 import { todayIn } from '../src/server/lib/dates';
@@ -48,8 +49,8 @@ beforeAll(async () => {
 }, 90_000);
 afterAll(async () => ctx.close());
 
-describe('多公司主体', () => {
-  it('合同：默认当前门店的主体，也可以指定；台账按主体筛；有几个主体时「我方」用主体名称', async () => {
+test('多公司主体', async ({ step }) => {
+  await step('合同：默认当前门店的主体，也可以指定；台账按主体筛；有几个主体时「我方」用主体名称', async () => {
     const hq = await createContract();
     const inFt = await inStore(ft, () => createContract());
     const picked = await createContract({ entityId: ftEntity });
@@ -67,8 +68,7 @@ describe('多公司主体', () => {
     const doc = await api(ctx.app, ctx.owner, 'GET', `/api/erp/contracts/${inFt.id}/document`);
     if (doc.status === 200) expect(JSON.stringify(doc.body)).toContain('福田汤泉有限公司');
   });
-
-  it('银行账户：默认当前门店的主体；清单带主体名称', async () => {
+  await step('银行账户：默认当前门店的主体；清单带主体名称', async () => {
     const hq = await api(ctx.app, ctx.owner, 'POST', '/api/erp/bank/accounts', { name: '本公司基本户', bankName: '工商银行', accountTail: '1234' });
     expect(hq.status, JSON.stringify(hq.body)).toBeLessThan(300);
     const fd = await inStore(ft, () => api(ctx.app, ctx.owner, 'POST', '/api/erp/bank/accounts', { name: '福田基本户', bankName: '招商银行', accountTail: '5678' }));
@@ -76,8 +76,7 @@ describe('多公司主体', () => {
     expect(hq.body).toMatchObject({ entityId: 1 });
     expect(fd.body).toMatchObject({ entityId: ftEntity, entityName: '福田汤泉有限公司' });
   });
-
-  it('开票申请：结账发生在福田店的，销售方是福田店的主体', async () => {
+  await step('开票申请：结账发生在福田店的，销售方是福田店的主体', async () => {
     const clerk = ctx.owner;
     await inStore(ft, async () => {
       expect((await api(ctx.app, clerk, 'POST', '/api/frontdesk/tags/batch', { prefix: 'K', from: 1, to: 1, width: 3, zone: 'male' })).status).toBe(200);

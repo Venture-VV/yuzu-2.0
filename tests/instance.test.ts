@@ -2,6 +2,7 @@
 // 演示账号提示只在开发环境出现；会员演示数据在试用、正式环境一律拒绝（--force 也不能绕过）。
 
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { buildApp } from '../src/server/app';
 import { loadConfig, resolveInstance, type AppConfig } from '../src/server/config';
 import { seedDemo } from '../src/server/seed';
@@ -13,15 +14,14 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx.close());
 
-describe('实例标识（YUZU_INSTANCE）', () => {
-  it('没设置时按 APP_ENV 推出；正式环境不推断', () => {
+test('实例标识（YUZU_INSTANCE）', async ({ step }) => {
+  await step('没设置时按 APP_ENV 推出；正式环境不推断', () => {
     expect(resolveInstance('development', undefined)).toBe('dev');
     expect(resolveInstance('test', '')).toBe('dev');
     expect(resolveInstance('trial', undefined)).toBe('trial');
     expect(resolveInstance('production', '  ')).toBe('unset');
   });
-
-  it('只接受 prod / shadow / test / demo；prod 只能用于正式环境', () => {
+  await step('只接受 prod / shadow / test / demo；prod 只能用于正式环境', () => {
     expect(resolveInstance('production', 'prod')).toBe('prod');
     expect(resolveInstance('production', 'shadow')).toBe('shadow');
     expect(resolveInstance('production', ' test ')).toBe('test');
@@ -61,8 +61,8 @@ describe('版本与提交 SHA', () => {
   });
 });
 
-describe('外网正式服在反向代理后面（8.0.0，docs/RELEASE_V800.md）', () => {
-  it('TRUST_PROXY 读成地址清单；没设时不信任转发头', () => {
+test('外网正式服在反向代理后面（8.0.0，docs/RELEASE_V800.md）', async ({ step }) => {
+  await step('TRUST_PROXY 读成地址清单；没设时不信任转发头', () => {
     const saved = process.env.TRUST_PROXY;
     try {
       process.env.TRUST_PROXY = ' 127.0.0.1 , 100.64.0.0/10 ';
@@ -74,8 +74,7 @@ describe('外网正式服在反向代理后面（8.0.0，docs/RELEASE_V800.md）
       else process.env.TRUST_PROXY = saved;
     }
   });
-
-  it('信任代理时登录记下真实来源 IP、Cookie 加 Secure；不信任时转发头不算', async () => {
+  await step('信任代理时登录记下真实来源 IP、Cookie 加 Secure；不信任时转发头不算', async () => {
     const login = async (config: AppConfig) => {
       const app = await buildApp(ctx.sql, config);
       try {
@@ -109,7 +108,7 @@ describe('会员演示数据（seed-demo）', () => {
   });
 });
 
-describe('登录页与会话里的实例标识', () => {
+test('登录页与会话里的实例标识', async ({ step }) => {
   async function publicInfo(config: AppConfig) {
     const app = await buildApp(ctx.sql, config);
     try {
@@ -120,15 +119,14 @@ describe('登录页与会话里的实例标识', () => {
     }
   }
 
-  it('库里有演示数据时，只有开发环境提示演示账号', async () => {
+  await step('库里有演示数据时，只有开发环境提示演示账号', async () => {
     await seedDemo(ctx.sql, ctx.config, { days: 1 });
     const sha = 'b'.repeat(40);
     expect(await publicInfo({ ...ctx.config, env: 'development', instance: 'demo', commit: sha })).toMatchObject({ instance: 'demo', commit: sha, demoHint: true });
     expect(await publicInfo({ ...ctx.config, env: 'trial', instance: 'trial' })).toMatchObject({ instance: 'trial', demoHint: false });
     expect(await publicInfo({ ...ctx.config, env: 'production', instance: 'test' })).toMatchObject({ instance: 'test', demoHint: false });
   });
-
-  it('会话带上实例标识、版本与提交 SHA', async () => {
+  await step('会话带上实例标识、版本与提交 SHA', async () => {
     const me = await api(ctx.app, ctx.owner, 'GET', '/api/auth/me');
     expect(me.body).toMatchObject({ instance: ctx.config.instance, version: ctx.config.version, commit: ctx.config.commit });
   });

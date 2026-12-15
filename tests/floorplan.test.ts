@@ -6,6 +6,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import expected from '../src/server/demo/floorplan-expected.json';
 import { FLOORPLAN_SAMPLE_EXPECTED, floorplanSampleDxf, floorplanSampleFloorSwapDxf } from '../src/server/demo/floorplan-sample';
 import { classifyLayer, codesIn, convertDrawing, polygonArea, simplifyLine, textCenter, type ConvertResult } from '../src/server/floorplan/convert';
@@ -59,8 +60,8 @@ function room(x0: number, y0: number, w: number, h: number, layer = 'A-WALL'): P
   ];
 }
 
-describe('解析规则', () => {
-  it('房号：区域字母 + 楼层 + 两位序号，前后不能紧挨字母数字或乘号', () => {
+test('解析规则', async ({ step }) => {
+  await step('房号：区域字母 + 楼层 + 两位序号，前后不能紧挨字母数字或乘号', () => {
     expect(codesIn('SPA S301 1人间')).toEqual(['S301']);
     expect(codesIn('派对房P205')).toEqual(['P205']);
     expect(codesIn('S301/S302')).toEqual(['S301', 'S302']);
@@ -68,8 +69,7 @@ describe('解析规则', () => {
     expect(codesIn('AS301')).toEqual([]);
     expect(codesIn('S3011')).toEqual([]);
   });
-
-  it('图层白名单：先剔除家具、天花、机电、标注，再认只围合的完成面与门套，最后认墙门窗楼梯', () => {
+  await step('图层白名单：先剔除家具、天花、机电、标注，再认只围合的完成面与门套，最后认墙门窗楼梯', () => {
     expect(classifyLayer('A-新隔墙')).toEqual({ cls: 'base', kind: 'wall' });
     expect(classifyLayer('AD-土建柱轮廓线')).toEqual({ cls: 'base', kind: 'wall' });
     expect(classifyLayer('M-消防门')).toEqual({ cls: 'base', kind: 'door' });
@@ -86,14 +86,12 @@ describe('解析规则', () => {
     }
     expect(classifyLayer('0').cls).toBe('other');
   });
-
-  it('多行文字去掉格式代码；DXF 文字的 \\U+ 转义与 %% 代码', () => {
+  await step('多行文字去掉格式代码；DXF 文字的 \\U+ 转义与 %% 代码', () => {
     expect(plainMText('{\\fSimSun|b0|i0;SPA S301}\\P1人间')).toBe('SPA S301 1人间');
     expect(plainMText('\\H2.5x;派对房P205')).toBe('派对房P205');
     expect(dxfText('\\U+6D74\\U+65CF %%c50 %%d %%p')).toBe('浴族 Ø50 ° ±');
   });
-
-  it('文字中心按对齐点与估算的宽度算；简化去掉共线点；面积按鞋带公式', () => {
+  await step('文字中心按对齐点与估算的宽度算；简化去掉共线点；面积按鞋带公式', () => {
     const left: PlanText = { layer: 'L', text: '走道', x: 0, y: 0, height: 100, rotation: 0, ax: 0, ay: 0 };
     expect(textCenter(left)).toEqual([100, 50]);
     expect(textCenter({ ...left, ax: 0.5, ay: 0.5 })).toEqual([0, 0]);
@@ -124,8 +122,7 @@ describe('解析规则', () => {
       ]),
     ).toBe(50);
   });
-
-  it('认文件格式：DWG 看文件头版本号，DXF 看段落开头，PDF 看文件头「%PDF-」（读法见 floorplan-pdf.test.ts），其余拒绝', () => {
+  await step('认文件格式：DWG 看文件头版本号，DXF 看段落开头，PDF 看文件头「%PDF-」（读法见 floorplan-pdf.test.ts），其余拒绝', () => {
     expect(detectFormat(enc('AC1032\0\0\0'))).toBe('dwg');
     expect(detectFormat(enc(floorplanSampleDxf()))).toBe('dxf');
     expect(detectFormat(enc('0\nSECTION\n2\nENTITIES\n0\nENDSEC\n0\nEOF\n'))).toBe('dxf');
@@ -186,51 +183,49 @@ describe('读 DWG（libredwg-web 输出的形状）', () => {
   };
   const d = fromDwgDatabase(db);
 
-  it('多段线（闭合标志 512、凸度圆弧）、块参照展开、0 层随块参照、去掉图层前缀', () => {
-    expect(d.paths[0]).toMatchObject({ layer: 'A-WALL', closed: true });
-    expect(d.paths[0]!.pts).toHaveLength(4);
-    const bulge = d.paths[1]!.pts;
-    expect(bulge.some(([x, y]) => Math.abs(x - 500) < 1 && Math.abs(y + 500) < 1)).toBe(true);
-    const door = d.paths.find((p) => p.layer === 'A-DOOR')!;
-    expect(door.pts[0]![0]).toBeCloseTo(5000);
-    expect(door.pts[0]![1]).toBeCloseTo(0);
-    expect(door.pts[1]![0]).toBeCloseTo(5000);
-    expect(door.pts[1]![1]).toBeCloseTo(900);
-    expect(d.stats.inserts).toBe(1);
-  });
-
-  it('文字：块属性随块参照的图层，对齐的单行文字用第二对齐点，多行文字按附着点', () => {
-    expect(d.texts.find((t) => t.text === 'S301')).toMatchObject({ layer: 'A-DOOR', x: 5000, y: 100, ax: 0, ay: 0 });
-    expect(d.texts.find((t) => t.text === 'SPA S301')).toMatchObject({ x: 300, y: 400, ax: 0.5, ay: 0.5 });
-    expect(d.texts.find((t) => t.text === 'P205')).toMatchObject({ x: 10, y: 20, ax: 0.5, ay: 0.5 });
-  });
-
-  it('镜像的圆弧、圆；填充计入未转换；坐标离谱的、不可见的不要', () => {
-    const arc = d.paths.find((p) => p.layer === 'A-WALL' && !p.closed && p.pts.length > 2 && p.pts[0]![0] < -900)!;
-    expect(arc.pts[0]![0]).toBeCloseTo(-1000);
-    expect(arc.pts[arc.pts.length - 1]![1]).toBeCloseTo(1000);
-    expect(d.paths.find((p) => p.layer === 'A-COLS')).toMatchObject({ closed: true });
-    expect(d.stats.skipped).toEqual({ HATCH: 1 });
-    expect(d.paths.some((p) => p.pts.some(([x]) => x > 1e9))).toBe(false);
-    expect(d.paths.filter((p) => p.layer === 'A-WALL' && p.pts.length === 2 && p.pts[1]![0] === 10)).toHaveLength(0);
-    expect(d.layerCounts['A-WALL']).toBeGreaterThan(0);
-  });
-
-  it('真的 DWG 读不了时给出能看懂的原因（加载 LibreDWG 的 WebAssembly）', async () => {
-    await expect(readDwg(enc('AC1032 不是真的 DWG'))).rejects.toThrow(/读不了这个文件.*错误码 2048/);
+  test('4 个场景', async ({ step }) => {
+    await step('多段线（闭合标志 512、凸度圆弧）、块参照展开、0 层随块参照、去掉图层前缀', () => {
+      expect(d.paths[0]).toMatchObject({ layer: 'A-WALL', closed: true });
+      expect(d.paths[0]!.pts).toHaveLength(4);
+      const bulge = d.paths[1]!.pts;
+      expect(bulge.some(([x, y]) => Math.abs(x - 500) < 1 && Math.abs(y + 500) < 1)).toBe(true);
+      const door = d.paths.find((p) => p.layer === 'A-DOOR')!;
+      expect(door.pts[0]![0]).toBeCloseTo(5000);
+      expect(door.pts[0]![1]).toBeCloseTo(0);
+      expect(door.pts[1]![0]).toBeCloseTo(5000);
+      expect(door.pts[1]![1]).toBeCloseTo(900);
+      expect(d.stats.inserts).toBe(1);
+    });
+    await step('文字：块属性随块参照的图层，对齐的单行文字用第二对齐点，多行文字按附着点', () => {
+      expect(d.texts.find((t) => t.text === 'S301')).toMatchObject({ layer: 'A-DOOR', x: 5000, y: 100, ax: 0, ay: 0 });
+      expect(d.texts.find((t) => t.text === 'SPA S301')).toMatchObject({ x: 300, y: 400, ax: 0.5, ay: 0.5 });
+      expect(d.texts.find((t) => t.text === 'P205')).toMatchObject({ x: 10, y: 20, ax: 0.5, ay: 0.5 });
+    });
+    await step('镜像的圆弧、圆；填充计入未转换；坐标离谱的、不可见的不要', () => {
+      const arc = d.paths.find((p) => p.layer === 'A-WALL' && !p.closed && p.pts.length > 2 && p.pts[0]![0] < -900)!;
+      expect(arc.pts[0]![0]).toBeCloseTo(-1000);
+      expect(arc.pts[arc.pts.length - 1]![1]).toBeCloseTo(1000);
+      expect(d.paths.find((p) => p.layer === 'A-COLS')).toMatchObject({ closed: true });
+      expect(d.stats.skipped).toEqual({ HATCH: 1 });
+      expect(d.paths.some((p) => p.pts.some(([x]) => x > 1e9))).toBe(false);
+      expect(d.paths.filter((p) => p.layer === 'A-WALL' && p.pts.length === 2 && p.pts[1]![0] === 10)).toHaveLength(0);
+      expect(d.layerCounts['A-WALL']).toBeGreaterThan(0);
+    });
+    await step('真的 DWG 读不了时给出能看懂的原因（加载 LibreDWG 的 WebAssembly）', async () => {
+      await expect(readDwg(enc('AC1032 不是真的 DWG'))).rejects.toThrow(/读不了这个文件.*错误码 2048/);
+    });
   });
 });
 
-describe('读 DXF', () => {
-  it('合成样例：墙体轮廓、块参照的门、单行与多行文字、楼层标题', () => {
+test('读 DXF', async ({ step }) => {
+  await step('合成样例：墙体轮廓、块参照的门、单行与多行文字、楼层标题', () => {
     const d = readDxf(enc(floorplanSampleDxf()));
     expect(d.stats.inserts).toBe(13);
     expect(d.texts.map((t) => t.text)).toEqual(expect.arrayContaining(['样例 SPA T301 1人间', '样例客房 W302', '三层平面图', '二层平面图', '走道']));
     expect(d.texts.find((t) => t.text === '样例客房 W302')).toMatchObject({ ax: 0.5, ay: 0.5 });
     expect(d.paths.filter((p) => p.layer === 'A-DOOR')).toHaveLength(26);
   });
-
-  it('R2007 之前的文件按 $DWGCODEPAGE 解码（ANSI_936 = GBK）', () => {
+  await step('R2007 之前的文件按 $DWGCODEPAGE 解码（ANSI_936 = GBK）', () => {
     const head = enc(
       '0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1015\n9\n$DWGCODEPAGE\n3\nANSI_936\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n0\nTEXT\n8\nW-区域文字\n10\n0\n20\n0\n40\n300\n1\n'.replace(
         'W-区域文字',
@@ -245,20 +240,17 @@ describe('读 DXF', () => {
     bytes.set(tail, head.length + gbk.length);
     expect(readDxf(bytes).texts[0]!.text).toBe('走道');
   });
-
-  it('多行文字的旋转：组码 50 按度（AutoCAD 实际按度写，DXF 参考手册写的弧度有误，ezdxf 同样按度），有方向向量时以方向向量为准', () => {
+  await step('多行文字的旋转：组码 50 按度（AutoCAD 实际按度写，DXF 参考手册写的弧度有误，ezdxf 同样按度），有方向向量时以方向向量为准', () => {
     const mtext = (extra: string) => readDxf(enc(`0\nSECTION\n2\nENTITIES\n0\nMTEXT\n8\nW-区域文字\n10\n0\n20\n0\n40\n300\n71\n5\n${extra}1\nG301\n0\nENDSEC\n0\nEOF\n`)).texts[0]!.rotation;
     expect(mtext('50\n90\n')).toBeCloseTo(Math.PI / 2);
     expect(mtext('11\n0\n21\n1\n50\n45\n')).toBeCloseTo(Math.PI / 2);
     expect(mtext('')).toBe(0);
   });
-
-  it('二进制 DXF、损坏的组码给出原因', () => {
+  await step('二进制 DXF、损坏的组码给出原因', () => {
     expect(() => readDxf(enc('AutoCAD Binary DXF\r\n\x1a\0'))).toThrow(/二进制 DXF/);
     expect(() => readDxf(enc('0\nSECTION\n2\nENTITIES\nabc\nLINE\n'))).toThrow(/不是组码/);
   });
-
-  it('docs/data 里的样例图纸与生成器一致', () => {
+  await step('docs/data 里的样例图纸与生成器一致', () => {
     expect(readFileSync('docs/data/floorplan-sample.dxf', 'utf8')).toBe(floorplanSampleDxf(1));
     expect(readFileSync('docs/data/floorplan-sample-v2.dxf', 'utf8')).toBe(floorplanSampleDxf(2));
     expect(readFileSync('docs/data/floorplan-sample-v2-swap.dxf', 'utf8')).toBe(floorplanSampleFloorSwapDxf());
@@ -268,62 +260,59 @@ describe('读 DXF', () => {
 describe('转换：合成样例', () => {
   const r = sampleV1();
 
-  it('分出两层（按墙线的空隙），楼层由房号的楼层位定，标题取图上的', () => {
-    expect(r.floors.map((f) => f.code)).toEqual(expected.floors);
-    expect(r.floors.map((f) => f.title)).toEqual(['二层平面图', '三层平面图']);
-    expect(r.issues).toEqual([]);
-  });
-
-  it('房间：配上轮廓、几间连成一片、连到走廊，与固定预期一致', () => {
-    expect(statuses(r, 'ok')).toEqual([...expected.v1.ok].sort());
-    expect(statuses(r, 'merged')).toEqual(expected.v1.merged);
-    expect(statuses(r, 'leak')).toEqual(expected.v1.leak);
-    expect(r.rooms).toHaveLength(FLOORPLAN_SAMPLE_EXPECTED.rooms);
-    expect(r.rooms.find((x) => x.code === 'W303')!.with).toEqual(['W305']);
-  });
-
-  it('轮廓贴着墙：面积与房间的净面积相近（门的开启扇形算走道的），都在图框内', () => {
-    const area = (code: string) => r.rooms.find((x) => x.code === code)!.areaM2!;
-    // T301 净尺寸 4.85 × 5.85 = 28.4 ㎡，扣掉门的开启扇形约 0.64 ㎡
-    expect(area('T301')).toBeGreaterThan(26);
-    expect(area('T301')).toBeLessThan(29);
-    // X201 净尺寸 9.85 × 4.85 = 47.8 ㎡
-    expect(area('X201')).toBeGreaterThan(45);
-    expect(area('X201')).toBeLessThan(48.5);
-    for (const room of r.rooms) {
-      const floor = r.floors.find((f) => f.code === room.floor)!;
-      for (const [x, y] of [...(room.polygon ?? []), room.labelAt]) {
-        expect(x >= 0 && y >= 0 && x <= floor.width && y <= floor.height, `${room.code} ${x},${y}`).toBe(true);
+  test('6 个场景', async ({ step }) => {
+    await step('分出两层（按墙线的空隙），楼层由房号的楼层位定，标题取图上的', () => {
+      expect(r.floors.map((f) => f.code)).toEqual(expected.floors);
+      expect(r.floors.map((f) => f.title)).toEqual(['二层平面图', '三层平面图']);
+      expect(r.issues).toEqual([]);
+    });
+    await step('房间：配上轮廓、几间连成一片、连到走廊，与固定预期一致', () => {
+      expect(statuses(r, 'ok')).toEqual([...expected.v1.ok].sort());
+      expect(statuses(r, 'merged')).toEqual(expected.v1.merged);
+      expect(statuses(r, 'leak')).toEqual(expected.v1.leak);
+      expect(r.rooms).toHaveLength(FLOORPLAN_SAMPLE_EXPECTED.rooms);
+      expect(r.rooms.find((x) => x.code === 'W303')!.with).toEqual(['W305']);
+    });
+    await step('轮廓贴着墙：面积与房间的净面积相近（门的开启扇形算走道的），都在图框内', () => {
+      const area = (code: string) => r.rooms.find((x) => x.code === code)!.areaM2!;
+      // T301 净尺寸 4.85 × 5.85 = 28.4 ㎡，扣掉门的开启扇形约 0.64 ㎡
+      expect(area('T301')).toBeGreaterThan(26);
+      expect(area('T301')).toBeLessThan(29);
+      // X201 净尺寸 9.85 × 4.85 = 47.8 ㎡
+      expect(area('X201')).toBeGreaterThan(45);
+      expect(area('X201')).toBeLessThan(48.5);
+      for (const room of r.rooms) {
+        const floor = r.floors.find((f) => f.code === room.floor)!;
+        for (const [x, y] of [...(room.polygon ?? []), room.labelAt]) {
+          expect(x >= 0 && y >= 0 && x <= floor.width && y <= floor.height, `${room.code} ${x},${y}`).toBe(true);
+        }
+        expect(room.polygon === null).toBe(room.status !== 'ok');
       }
-      expect(room.polygon === null).toBe(room.status !== 'ok');
-    }
-  });
-
-  it('底图：结构线按类分组、不带房号（房号由轮廓那一层显示）、没有脚本，远小于 1 MB', () => {
-    const svg = r.floors.find((f) => f.code === 'L3')!.svg;
-    expect(svg.startsWith('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ')).toBe(true);
-    for (const cls of ['wall', 'door', 'window', 'stair']) expect(svg).toContain(`class="${cls}"`);
-    for (const label of ['走道', '设备间', '布草间']) expect(svg).toContain(`>${label}</text>`);
-    expect(svg).not.toContain('T301');
-    expect(svg).not.toContain('<script');
-    expect(r.floors.every((f) => f.svgBytes < 50_000 && f.svgBytes === Buffer.byteLength(f.svg))).toBe(true);
-  });
-
-  it('同样的输入转换两次结果一样（可重跑）', () => {
-    const again = sampleV1();
-    expect(JSON.stringify({ ...again, convertMs: 0 })).toBe(JSON.stringify({ ...r, convertMs: 0 }));
-  });
-
-  it('第二版：T303 改成 T305、W306 的洞改成门、X202 拆掉', () => {
-    const v2 = convertDrawing(readDxf(enc(floorplanSampleDxf(2))));
-    expect(statuses(v2, 'ok')).toEqual([...expected.v2.ok].sort());
-    expect(statuses(v2, 'merged')).toEqual(expected.v2.merged);
-    expect(statuses(v2, 'leak')).toEqual([]);
+    });
+    await step('底图：结构线按类分组、不带房号（房号由轮廓那一层显示）、没有脚本，远小于 1 MB', () => {
+      const svg = r.floors.find((f) => f.code === 'L3')!.svg;
+      expect(svg.startsWith('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ')).toBe(true);
+      for (const cls of ['wall', 'door', 'window', 'stair']) expect(svg).toContain(`class="${cls}"`);
+      for (const label of ['走道', '设备间', '布草间']) expect(svg).toContain(`>${label}</text>`);
+      expect(svg).not.toContain('T301');
+      expect(svg).not.toContain('<script');
+      expect(r.floors.every((f) => f.svgBytes < 50_000 && f.svgBytes === Buffer.byteLength(f.svg))).toBe(true);
+    });
+    await step('同样的输入转换两次结果一样（可重跑）', () => {
+      const again = sampleV1();
+      expect(JSON.stringify({ ...again, convertMs: 0 })).toBe(JSON.stringify({ ...r, convertMs: 0 }));
+    });
+    await step('第二版：T303 改成 T305、W306 的洞改成门、X202 拆掉', () => {
+      const v2 = convertDrawing(readDxf(enc(floorplanSampleDxf(2))));
+      expect(statuses(v2, 'ok')).toEqual([...expected.v2.ok].sort());
+      expect(statuses(v2, 'merged')).toEqual(expected.v2.merged);
+      expect(statuses(v2, 'leak')).toEqual([]);
+    });
   });
 });
 
-describe('转换：例外与提示', () => {
-  it('同一层两处写了同一个编码：编码重复；文字压在密密的墙线里：找不到空地', () => {
+test('转换：例外与提示', async ({ step }) => {
+  await step('同一层两处写了同一个编码：编码重复；文字压在密密的墙线里：找不到空地', () => {
     const paths = [...room(0, 0, 5000, 5000), ...room(6000, 0, 5000, 5000), ...room(12000, 0, 5000, 5000)];
     // 一块 6 × 6 米、间距 100 的密线（例如画错图层的填充），文字放在中间
     for (let y = 10000; y <= 16000; y += 100)
@@ -341,8 +330,7 @@ describe('转换：例外与提示', () => {
       ['G303', 'no_seed'],
     ]);
   });
-
-  it('隔得很远的两块图形分成两层；没有房号与标题的零星小块不报，大块报出来；图框外的编码、楼层位不符的编码列为提示', () => {
+  await step('隔得很远的两块图形分成两层；没有房号与标题的零星小块不报，大块报出来；图框外的编码、楼层位不符的编码列为提示', () => {
     const l3 = [...room(0, 0, 5000, 5000), ...room(6000, 0, 5000, 5000), ...room(12000, 0, 5000, 5000)];
     const l2 = [...room(100000, 0, 5000, 5000), ...room(106000, 0, 5000, 5000)];
     const legend = Array.from({ length: 12 }, (_, i) =>
@@ -375,8 +363,7 @@ describe('转换：例外与提示', () => {
     expect(r.issues.find((i) => i.kind === 'code_floor_digit')).toMatchObject({ floor: 'L3', code: 'G202' });
     expect(r.issues.find((i) => i.kind === 'code_outside')).toMatchObject({ code: 'G309' });
   });
-
-  it('楼层先看图上的标题：个别房号换了楼层（楼层位对不上）不会让整层认错，只列提示；一个标题只给最近的一块', () => {
+  await step('楼层先看图上的标题：个别房号换了楼层（楼层位对不上）不会让整层认错，只列提示；一个标题只给最近的一块', () => {
     const l3 = [...room(0, 0, 5000, 5000), ...room(6000, 0, 5000, 5000), ...room(12000, 0, 5000, 5000)];
     const l2 = [...room(100000, 0, 5000, 5000), ...room(106000, 0, 5000, 5000)];
     const texts = [
@@ -402,16 +389,14 @@ describe('转换：例外与提示', () => {
     ).toEqual(['G303', 'P201']);
     expect(r.issues.some((i) => i.kind === 'floor_duplicate')).toBe(false);
   });
-
-  it('区域文字里的 < & > 在底图里转义', () => {
+  await step('区域文字里的 < & > 在底图里转义', () => {
     const paths = [...room(0, 0, 5000, 5000), ...room(6000, 0, 5000, 5000), ...room(0, 6000, 5000, 5000)];
     const r = convertDrawing(drawing(paths, [text('W-区域文字', 'G301', 2500, 2500), text('W-区域文字', '<b>&"走道"', 8500, 2500)]));
     const svg = r.floors[0]!.svg;
     expect(svg).toContain('&lt;b&gt;&amp;&quot;走道&quot;');
     expect(svg).not.toContain('<b>');
   });
-
-  it('读图的非致命错误码列为提示', () => {
+  await step('读图的非致命错误码列为提示', () => {
     const d = readDxf(enc(floorplanSampleDxf()));
     d.stats.readErrorCode = 64;
     const r = convertDrawing(d);

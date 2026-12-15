@@ -5,6 +5,7 @@
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { detectMarkerKind, type GuideAdmin, type GuideData } from '../src/shared/guide';
 import type { FloorplanDetail } from '../src/shared/floorplans';
 import { floorplanSampleDxf } from '../src/server/demo/floorplan-sample';
@@ -96,8 +97,8 @@ describe('识别与坐标（纯函数）', () => {
   });
 });
 
-describe('对客导览数据', () => {
-  it('所有岗位默认都能看；按区域并成色块，写中英文区域名；不带房号、房态、人员', async () => {
+test('对客导览数据', async ({ step }) => {
+  await step('所有岗位默认都能看；按区域并成色块，写中英文区域名；不带房号、房态、人员', async () => {
     for (const cookie of [ctx.clerk, boss, am, bo]) expect((await api(ctx.app, cookie, 'GET', '/api/guide')).status).toBe(200);
     const g = await guide();
     expect(g.batchId).toBe(batchId);
@@ -114,8 +115,7 @@ describe('对客导览数据', () => {
     for (const code of ['T301', 'W301', 'X201', 'V312']) expect(json).not.toContain(code);
     expect(g.carouselSeconds).toBe(15);
   });
-
-  it('底图去掉了图上的文字（员工区名称、设计标注不显示）；没有「看对客导览」的岗位 403', async () => {
+  await step('底图去掉了图上的文字（员工区名称、设计标注不显示）；没有「看对客导览」的岗位 403', async () => {
     const res = await ctx.app.inject({ method: 'GET', url: `/api/guide/floors/L3/svg?b=${batchId}`, headers: { cookie: ctx.clerk } });
     expect(res.statusCode).toBe(200);
     expect(res.headers['content-type']).toContain('image/svg+xml');
@@ -167,8 +167,8 @@ describe('后台：区域的导览分类与颜色', () => {
   });
 });
 
-describe('后台：设施图标', () => {
-  it('按在用底图识别：卫生间、楼梯、电梯、前台、出入口认出来，员工更衣不认；导览图上画出来', async () => {
+test('后台：设施图标', async ({ step }) => {
+  await step('按在用底图识别：卫生间、楼梯、电梯、前台、出入口认出来，员工更衣不认；导览图上画出来', async () => {
     expect((await api(ctx.app, ctx.clerk, 'POST', '/api/admin/guide/markers/detect', {})).status).toBe(403);
     const r = await api(ctx.app, ctx.owner, 'POST', '/api/admin/guide/markers/detect', {});
     expect(r.status, JSON.stringify(r.body)).toBe(200);
@@ -180,8 +180,7 @@ describe('后台：设施图标', () => {
     expect(g.markers).toHaveLength(6);
     expect(g.markers.find((m) => m.kind === 'toilet')).toMatchObject({ floorCode: 'L3', label: '卫生间', labelEn: 'Restroom' });
   });
-
-  it('手工补加、挪位置、隐藏、改中英文标签（版本号）；重新识别只替换自动识别的，手工加的不动', async () => {
+  await step('手工补加、挪位置、隐藏、改中英文标签（版本号）；重新识别只替换自动识别的，手工加的不动', async () => {
     const floor = (await admin()).floors.find((f) => f.code === 'L3')!;
     // 补加带操作编号（缺了 400）
     expect((await api(ctx.app, ctx.owner, 'POST', '/api/admin/guide/markers', { floorCode: 'L3', kind: 'smoking', x: 100, y: 100 })).status).toBe(400);

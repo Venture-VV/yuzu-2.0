@@ -2,7 +2,8 @@
 // 清单带当时的客人；找回（解锁）清掉；没人用过、在店的牌不能这样登记。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import type { CheckoutPreview } from '../src/shared/checkout';
 import type { TagException } from '../src/shared/frontdesk';
 import { api, setup, type TestContext } from './helpers';
@@ -41,8 +42,8 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx.close());
 
-describe('异常手牌清单', () => {
-  it('结了账没还牌：登记未交回，清单带当时的客人；找回以后清掉、能再发', async () => {
+test('异常手牌清单', async ({ step }) => {
+  await step('结了账没还牌：登记未交回，清单带当时的客人；找回以后清掉、能再发', async () => {
     const v = await checkin('X01');
     await checkout(v);
     const r = await api(ctx.app, ctx.clerk, 'POST', `/api/frontdesk/tags/${tagId.X01}/lock`, { reason: '客人带走了', kind: 'unreturned' });
@@ -62,8 +63,7 @@ describe('异常手牌清单', () => {
     expect(audit?.detail.recovered).toBe('unreturned');
     await checkout(await checkin('X01'));
   });
-
-  it('丢牌换牌：原牌进挂失清单（记下这位客人）；只锁不登记丢失的照旧是手动锁定', async () => {
+  await step('丢牌换牌：原牌进挂失清单（记下这位客人）；只锁不登记丢失的照旧是手动锁定', async () => {
     const v = await checkin('X02');
     const r = await api(ctx.app, ctx.clerk, 'POST', `/api/frontdesk/visits/${v}/swap`, { clientKey: randomUUID(), toTagCode: 'X03', reason: '客人手牌丢失', lockOld: true, lost: true });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
@@ -75,8 +75,7 @@ describe('异常手牌清单', () => {
     const kinds = (await list()).map((t) => t.kind);
     expect(kinds.indexOf('lost')).toBeLessThan(kinds.indexOf('locked'));
   });
-
-  it('没人用过、在店的牌不能登记未交回 / 挂失', async () => {
+  await step('没人用过、在店的牌不能登记未交回 / 挂失', async () => {
     expect(code(await api(ctx.app, ctx.clerk, 'POST', `/api/frontdesk/tags/${tagId.X09}/lock`, { reason: '找不到了', kind: 'lost' }))).toBe('TAG_NEVER_USED');
     await checkin('X08');
     expect(code(await api(ctx.app, ctx.clerk, 'POST', `/api/frontdesk/tags/${tagId.X08}/lock`, { reason: '找不到了', kind: 'unreturned' }))).toBe('TAG_IN_USE');

@@ -8,6 +8,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { slotKey } from '../src/shared/dining';
 import type { DishCleanupList, DishesBoard, DishRow } from '../src/shared/dishes';
 import { dishImportChanges, dishSectionsPeriods, dishTwinKey, widenedSalePeriods, type PriceCatalogEntry, type PriceCatalogOverview, type PriceImportPreview } from '../src/shared/price-catalog';
@@ -103,8 +104,8 @@ describe('导入菜品表的变更清单（第 4b 批）：一道菜只列一行
   });
 });
 
-describe('价目表导入：同名同价写在几节里只建一道', () => {
-  it('午餐、晚餐都写了同价的「合成炸酱面」：一道菜、午餐晚餐都卖；同名不同价的各建一道', async () => {
+test('价目表导入：同名同价写在几节里只建一道', async ({ step }) => {
+  await step('午餐、晚餐都写了同价的「合成炸酱面」：一道菜、午餐晚餐都卖；同名不同价的各建一道', async () => {
     await importAndActivate(
       book([...lunch([1, '面食', '合成炸酱面', 28, '碗'], [2, '面食', '合成牛肉面', 38, '碗']), ...dinner([1, '面食', '合成炸酱面', 28, '碗'], [2, '面食', '合成牛肉面', 42, '碗'])]),
     );
@@ -115,8 +116,7 @@ describe('价目表导入：同名同价写在几节里只建一道', () => {
     await exportAndActivate();
     expect((await dishes('合成炸酱面')).length).toBe(1);
   });
-
-  it('菜品管理改价：两项一起改；再切换生效还是一道', async () => {
+  await step('菜品管理改价：两项一起改；再切换生效还是一道', async () => {
     const d = await only('合成炸酱面');
     ok(
       await api(ctx.app, ctx.owner, 'POST', `/api/dining/dishes/${d.id}/price`, {
@@ -134,8 +134,7 @@ describe('价目表导入：同名同价写在几节里只建一道', () => {
     await exportAndActivate();
     expect(await only('合成炸酱面')).toMatchObject({ salePeriods: ['lunch', 'dinner'] });
   });
-
-  it('菜品管理下架、上架：两项一起停用、启用', async () => {
+  await step('菜品管理下架、上架：两项一起停用、启用', async () => {
     const d = await only('合成炸酱面');
     ok(await api(ctx.app, ctx.owner, 'POST', `/api/dining/dishes/${d.id}/active`, { clientKey: randomUUID(), active: false, rev: d.rev }));
     expect((await activeEntries('合成炸酱面')).map((e) => e.active)).toEqual([false, false]);
@@ -145,8 +144,7 @@ describe('价目表导入：同名同价写在几节里只建一道', () => {
     await exportAndActivate();
     expect(await only('合成炸酱面')).toMatchObject({ active: true, salePeriods: ['lunch', 'dinner'] });
   });
-
-  it('菜品管理改名：两项一起改名，再切换生效还是一道', async () => {
+  await step('菜品管理改名：两项一起改名，再切换生效还是一道', async () => {
     const d = await only('合成炸酱面');
     ok(
       await api(ctx.app, ctx.owner, 'PUT', `/api/dining/dishes/${d.id}`, {
@@ -168,8 +166,7 @@ describe('价目表导入：同名同价写在几节里只建一道', () => {
     expect(await only('合成老北京炸酱面')).toMatchObject({ active: true, salePeriods: ['lunch', 'dinner'] });
     expect(await dishes('合成炸酱面')).toEqual([]);
   });
-
-  it('以后又写在早餐里（同价）：不另建，售卖餐段补上早餐', async () => {
+  await step('以后又写在早餐里（同价）：不另建，售卖餐段补上早餐', async () => {
     await importAndActivate(
       book([
         ...breakfast([1, '面食', '合成老北京炸酱面', 30, '碗']),
@@ -179,8 +176,7 @@ describe('价目表导入：同名同价写在几节里只建一道', () => {
     );
     expect(await only('合成老北京炸酱面')).toMatchObject({ active: true, salePeriods: ['breakfast', 'lunch', 'dinner'] });
   });
-
-  it('下架以后在「要清理的菜」里：跟着的几项不另列；删了以后三项都标删除，再切换生效也不建回来', async () => {
+  await step('下架以后在「要清理的菜」里：跟着的几项不另列；删了以后三项都标删除，再切换生效也不建回来', async () => {
     const d = await only('合成老北京炸酱面');
     ok(await api(ctx.app, ctx.owner, 'POST', `/api/dining/dishes/${d.id}/active`, { clientKey: randomUUID(), active: false, rev: d.rev }));
     const list = (await api(ctx.app, ctx.owner, 'GET', '/api/dining/dishes/cleanup')).body as DishCleanupList;
@@ -193,8 +189,8 @@ describe('价目表导入：同名同价写在几节里只建一道', () => {
   });
 });
 
-describe('对接菜的那一项没了、跟着的还在', () => {
-  it('午餐那一行删了、晚餐还在：还是原来那道菜；同时改了价也是那一道', async () => {
+test('对接菜的那一项没了、跟着的还在', async ({ step }) => {
+  await step('午餐那一行删了、晚餐还在：还是原来那道菜；同时改了价也是那一道', async () => {
     await importAndActivate(
       book([...lunch([1, '面食', '合成酸辣粉', 18, '碗'], [2, '面食', '合成凉皮', 12, '份']), ...dinner([1, '面食', '合成酸辣粉', 18, '碗'], [2, '面食', '合成凉皮', 12, '份'])]),
     );
@@ -207,8 +203,7 @@ describe('对接菜的那一项没了、跟着的还在', () => {
     await exportAndActivate();
     expect((await only('合成酸辣粉')).id).toBe(noodle.id);
   });
-
-  it('剩下同名的几行价不一样：接到与这道菜现在的价一样的那行，别的另建', async () => {
+  await step('剩下同名的几行价不一样：接到与这道菜现在的价一样的那行，别的另建', async () => {
     await importAndActivate(book([...lunch([1, '面食', '合成拌面', 10, '碗']), ...dinner([1, '面食', '合成拌面', 10, '碗'])]));
     const before = await only('合成拌面');
     await importAndActivate(book([...breakfast([1, '面食', '合成拌面', 12, '碗']), ...dinner([1, '面食', '合成拌面', 10, '碗'])]));

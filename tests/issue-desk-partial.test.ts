@@ -2,7 +2,8 @@
 // 原来把没发的牌连儿童一起算进男 / 女格，儿童格又照旧算一遍，重新分牌时就多分出几张。
 // 这里核对：留下的大人回到男 / 女格、儿童回到儿童格，按留下的人数重新分牌正好是没发的那几张、不多分，儿童还是最后几张。秒级，不连数据库。
 
-import { describe, expect, it } from 'vitest';
+import { expect } from 'vitest';
+import { test } from './steps';
 import type { AreaStatus } from '../src/shared/desk-areas';
 import type { BoardTag } from '../src/shared/frontdesk';
 import { leftAfterPartial, planTags, type Sex } from '../src/client/features/frontline/issueDeskModel';
@@ -21,8 +22,8 @@ function order(adults: Record<Sex, number>, kids: number, kidSex: Sex, manual: R
 }
 const num = (s: string) => (s ? Number(s) : 0);
 
-describe('leftAfterPartial：只发出去一部分以后留在接待单里的', () => {
-  it('男宾 9 + 男童 4 + 女宾 1，第一次发了 12 张（含 2 位男童）：留下 1 位男童，男 / 女格不多算', () => {
+test('leftAfterPartial：只发出去一部分以后留在接待单里的', async ({ step }) => {
+  await step('男宾 9 + 男童 4 + 女宾 1，第一次发了 12 张（含 2 位男童）：留下 1 位男童，男 / 女格不多算', () => {
     const first = order({ male: 9, female: 1 }, 4, 'male');
     expect(first.plan.male.codes).toHaveLength(13);
     const kidCodes = [...first.kids];
@@ -42,8 +43,7 @@ describe('leftAfterPartial：只发出去一部分以后留在接待单里的', 
     expect(again.plan.female.codes).toEqual([]);
     expect([...again.kids]).toEqual([kidCodes[3]]);
   });
-
-  it('儿童都发出去了：儿童格清空，只留大人', () => {
+  await step('儿童都发出去了：儿童格清空，只留大人', () => {
     const first = order({ male: 11, female: 2 }, 2, 'female');
     const got = new Set([...first.plan.male.codes.slice(0, 8), ...first.plan.female.codes]);
     const left = leftAfterPartial(first.plan, got, first.kids, 'female');
@@ -52,8 +52,7 @@ describe('leftAfterPartial：只发出去一部分以后留在接待单里的', 
     const again = order({ male: 3, female: 0 }, 0, 'female', left.manual);
     expect(again.plan.male.codes).toEqual(first.plan.male.codes.slice(8));
   });
-
-  it('没有儿童：和原来一样，没发的都回男 / 女格', () => {
+  await step('没有儿童：和原来一样，没发的都回男 / 女格', () => {
     const first = order({ male: 10, female: 4 }, 0, 'male');
     const got = new Set(first.plan.male.codes.slice(0, 10).concat(first.plan.female.codes.slice(0, 2)));
     const left = leftAfterPartial(first.plan, got, first.kids, 'male');

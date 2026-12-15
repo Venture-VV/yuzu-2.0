@@ -5,7 +5,8 @@
 //   · 导出的 CSV：一行一个项目，部门小计与合计，带 BOM，记审计；权限同经营总览。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect } from 'vitest';
+import { test } from './steps';
 import { departmentItemTable, sharePercent, type DepartmentItem, type ExecutiveReport } from '../src/shared/reports';
 import { createStaff } from '../src/server/modules/staff';
 import { shiftDate } from '../src/shared/labels';
@@ -117,36 +118,35 @@ describe('分组、小计与占比（页面与 CSV 共用的算法）', () => {
     { category: '冲回', name: '只有反结账', quantity: -1, amount: -5000, discount: 0, refund: 0 },
   ];
 
-  it('部门按销售金额从大到小、部门内按金额（同额按数量）；小计、净额、占比、合计', () => {
-    const t = departmentItemTable(rows);
-    expect(t.groups.map((g) => [g.category, g.items.map((i) => i.name)])).toEqual([
-      ['按摩', ['足疗', '精油']],
-      ['洗浴', ['搓澡', '修脚']],
-      ['冲回', ['只有反结账']],
-    ]);
-    const bath = t.groups[1]!;
-    expect([bath.quantity, bath.amount, bath.discount, bath.refund, bath.net]).toEqual([4, 30200, 100, 3000, 27100]);
-    expect(bath.items.map((i) => [i.net, sharePercent(i.share)])).toEqual([
-      [17300, '67.5%'],
-      [9800, '32.5%'],
-    ]);
-    expect(t.total).toEqual({ quantity: 6, amount: 64800, discount: 100, refund: 3000, net: 61700 });
-    expect(sharePercent(t.groups[0]!.share)).toBe('61.1%');
-    // 只有冲回的部门：金额是负数，占比不写
-    expect(t.groups[2]!.share).toBeNull();
-    expect(t.groups[2]!.items[0]!.share).toBeNull();
-    expect(sharePercent(null)).toBe('—');
-  });
-
-  it('没有数据：空表、合计为 0', () => {
-    expect(departmentItemTable([])).toEqual({ groups: [], total: { quantity: 0, amount: 0, discount: 0, refund: 0, net: 0 } });
+  test('2 个场景', async ({ step }) => {
+    await step('部门按销售金额从大到小、部门内按金额（同额按数量）；小计、净额、占比、合计', () => {
+      const t = departmentItemTable(rows);
+      expect(t.groups.map((g) => [g.category, g.items.map((i) => i.name)])).toEqual([
+        ['按摩', ['足疗', '精油']],
+        ['洗浴', ['搓澡', '修脚']],
+        ['冲回', ['只有反结账']],
+      ]);
+      const bath = t.groups[1]!;
+      expect([bath.quantity, bath.amount, bath.discount, bath.refund, bath.net]).toEqual([4, 30200, 100, 3000, 27100]);
+      expect(bath.items.map((i) => [i.net, sharePercent(i.share)])).toEqual([
+        [17300, '67.5%'],
+        [9800, '32.5%'],
+      ]);
+      expect(t.total).toEqual({ quantity: 6, amount: 64800, discount: 100, refund: 3000, net: 61700 });
+      expect(sharePercent(t.groups[0]!.share)).toBe('61.1%');
+      // 只有冲回的部门：金额是负数，占比不写
+      expect(t.groups[2]!.share).toBeNull();
+      expect(t.groups[2]!.items[0]!.share).toBeNull();
+      expect(sharePercent(null)).toBe('—');
+    });
+    await step('没有数据：空表、合计为 0', () => expect(departmentItemTable([])).toEqual({ groups: [], total: { quantity: 0, amount: 0, discount: 0, refund: 0, net: 0 } }));
   });
 });
 
-describe('经营总览的部门项目明细', () => {
+test('经营总览的部门项目明细', async ({ step }) => {
   let a: { id: number; totalAmount: number };
 
-  it('结账以后：每个部门各项相加 = 部门构成，合计 = 应收与净营业额；优惠按项目分摊', async () => {
+  await step('结账以后：每个部门各项相加 = 部门构成，合计 = 应收与净营业额；优惠按项目分摊', async () => {
     a = await sale(
       [
         { itemId: item['明细搓澡']!, quantity: 2 },
@@ -172,8 +172,7 @@ describe('经营总览的部门项目明细', () => {
     expect(r.items.map((i) => i.category).filter((c, i, all) => all.indexOf(c) === i)).toEqual(r.departments.map((d) => d.category));
     for (const g of t.groups) expect(g.items.map((i) => i.amount)).toEqual(g.items.map((i) => i.amount).sort((x, y) => y - x));
   });
-
-  it('退款单：冲减这个项目的数量与净额，销售金额不变；作废的退款单不算', async () => {
+  await step('退款单：冲减这个项目的数量与净额，销售金额不变；作废的退款单不算', async () => {
     const before = await exec();
     const r1 = await refund(a.id, { items: [{ category: '明细洗浴', name: '明细搓澡', quantity: 1, amount: 3000 }], payments: [{ method: 'cash', amount: 3000 }] });
     expect(r1.status, JSON.stringify(r1.body)).toBe(201);
@@ -188,8 +187,7 @@ describe('经营总览的部门项目明细', () => {
     expect(r.kpis.net).toBe(before.kpis.net - 3000);
     expect(r.kpis.receivable).toBe(before.kpis.receivable);
   });
-
-  it('反结账：这张单的各项整项冲回（同一天结、同一天反，抵成 0 的项目不列）', async () => {
+  await step('反结账：这张单的各项整项冲回（同一天结、同一天反，抵成 0 的项目不列）', async () => {
     const before = await exec();
     const c = await sale([{ itemId: item['明细修脚']!, quantity: 2 }]);
     const mid = await exec();
@@ -202,8 +200,7 @@ describe('经营总览的部门项目明细', () => {
     expect(r.kpis.net).toBe(before.kpis.net);
     await checks();
   });
-
-  it('没有结账的时段：空表', async () => {
+  await step('没有结账的时段：空表', async () => {
     const y = shiftDate(today, -1);
     const r = await exec(y, y);
     expect(r.items).toEqual([]);
@@ -211,8 +208,8 @@ describe('经营总览的部门项目明细', () => {
   });
 });
 
-describe('导出 CSV', () => {
-  it('一行一个项目、部门小计、合计，与页面同一份数；带 BOM；记审计', async () => {
+test('导出 CSV', async ({ step }) => {
+  await step('一行一个项目、部门小计、合计，与页面同一份数；带 BOM；记审计', async () => {
     const r = await exec();
     const t = departmentItemTable(r.items);
     const out = await csv();
@@ -244,15 +241,13 @@ describe('导出 CSV', () => {
       SELECT count(*)::int AS n FROM audit_logs WHERE action = 'export' AND target_type = 'executive_items' AND target_id = ${`${today}~${today}`} AND staff_id = ${ctx.ownerId}`;
     expect(audit!.n).toBe(1);
   });
-
-  it('没有数据的时段：只有表头、合计与对照行', async () => {
+  await step('没有数据的时段：只有表头、合计与对照行', async () => {
     const y = shiftDate(today, -1);
     const out = await csv(ctx.owner, `from=${y}&to=${y}`);
     expect(out.status).toBe(200);
     expect(cells(out.text).map((x) => x[0])).toEqual(['部门', '合计', `对照：应收（${y} 至 ${y}）`, `对照：净营业额（${y} 至 ${y}）`]);
   });
-
-  it('权限与时段：同经营总览（店主、店总能导；值班经理、店员不能；时段不对拒绝）', async () => {
+  await step('权限与时段：同经营总览（店主、店总能导；值班经理、店员不能；时段不对拒绝）', async () => {
     expect((await csv(boss)).status).toBe(200);
     expect((await csv(duty)).status).toBe(403);
     expect((await csv(ctx.clerk)).status).toBe(403);

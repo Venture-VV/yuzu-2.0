@@ -8,6 +8,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import type { DishesBoard, DishTwinGroup, DishTwinList } from '../src/shared/dishes';
 import { mergedTwinPeriods } from '../src/shared/menu-rules';
 import { api, setup, type TestContext } from './helpers';
@@ -103,8 +104,8 @@ describe('售卖餐段合起来（规则）', () => {
   });
 });
 
-describe('「同名菜」清单', () => {
-  it('同名同价的一组（留编号最小的）写明会挪什么；同名不同价的单列', async () => {
+test('「同名菜」清单', async ({ step }) => {
+  await step('同名同价的一组（留编号最小的）写明会挪什么；同名不同价的单列', async () => {
     const list = await twins();
     const g = list.groups.find((x) => x.name === '合成炸酱面')!;
     expect(g.ids).toEqual([id.keep, id.gone]);
@@ -115,15 +116,14 @@ describe('「同名菜」清单', () => {
     expect(list.groups.some((x) => x.name === '合成牛肉面')).toBe(false);
     expect(list.differentPrice.find((x) => x.name === '合成牛肉面')!.dishes.map((d) => d.id)).toEqual([id.beef, id.beef2]);
   });
-
-  it('没有「管理价目」权限的看不到、合不了', async () => {
+  await step('没有「管理价目」权限的看不到、合不了', async () => {
     expect((await api(ctx.app, ctx.clerk, 'GET', '/api/dining/dishes/twins')).status).toBe(403);
     expect((await api(ctx.app, ctx.clerk, 'POST', '/api/dining/dishes/twins/merge', { clientKey: randomUUID(), ids: [id.keep, id.gone], revs: ['1', '1'] })).status).toBe(403);
   });
 });
 
-describe('确认合并', () => {
-  it('挂在要合掉的那道上的都挪到留下的那道；要合掉的删掉；同一个编号再提返回第一次的结果', async () => {
+test('确认合并', async ({ step }) => {
+  await step('挂在要合掉的那道上的都挪到留下的那道；要合掉的删掉；同一个编号再提返回第一次的结果', async () => {
     const g = (await groupOf('合成炸酱面'))!;
     const key = randomUUID();
     const r = await merge(g, key);
@@ -172,8 +172,7 @@ describe('确认合并', () => {
     expect(stale.status).toBe(409);
     expect(stale.body.error.code).toBe('DISH_CHANGED');
   });
-
-  it('第二家店设的本店价几道不一样：不能合（合了那家店悄悄变价）；改成一样以后能合', async () => {
+  await step('第二家店设的本店价几道不一样：不能合（合了那家店悄悄变价）；改成一样以后能合', async () => {
     const a = await create('合成凉皮', 1200);
     const b = await twin('合成凉皮', 1200);
     const [store2] = await ctx.sql<{ id: number }[]>`INSERT INTO stores (code, name, entity_id) VALUES ('HCB2', '合成乙店', 1) RETURNING id`;
@@ -192,8 +191,7 @@ describe('确认合并', () => {
     expect(same.blockers).toEqual([]);
     expect((await merge(same)).status).toBe(200);
   });
-
-  it('留下的那道还是草稿、下架着，要合掉的在卖：不能合，清单上写明', async () => {
+  await step('留下的那道还是草稿、下架着，要合掉的在卖：不能合，清单上写明', async () => {
     const a = await create('合成酸辣粉', 1600);
     await twin('合成酸辣粉', 1600);
     await ctx.sql`UPDATE service_items SET active = false WHERE id = ${a}`;

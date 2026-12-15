@@ -2,6 +2,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { api, balanceOf, consumeBody, createMember, login, rechargeBody, setup, type TestContext } from './helpers';
 
 let ctx: TestContext;
@@ -15,8 +16,8 @@ const ledgerCount = async (memberId: number) => {
   return row!.count;
 };
 
-describe('幂等：重复点击与超时重试', () => {
-  it('同一操作编号重复提交只入账一次，返回同一张单', async () => {
+test('幂等：重复点击与超时重试', async ({ step }) => {
+  await step('同一操作编号重复提交只入账一次，返回同一张单', async () => {
     const member = await createMember(ctx, '重复点击', '19900003001');
     const body = rechargeBody(member.id, 10000);
     const first = await api(ctx.app, ctx.clerk, 'POST', '/api/recharges', body);
@@ -29,8 +30,7 @@ describe('幂等：重复点击与超时重试', () => {
     expect(await balanceOf(ctx, member.id)).toEqual({ principal: 10000, bonus: 0 });
     expect(await ledgerCount(member.id)).toBe(1);
   });
-
-  it('同一操作编号并发提交 10 次，只生成一张单', async () => {
+  await step('同一操作编号并发提交 10 次，只生成一张单', async () => {
     const member = await createMember(ctx, '并发同键', '19900003002');
     await api(ctx.app, ctx.clerk, 'POST', '/api/recharges', rechargeBody(member.id, 10000));
     const body = consumeBody(member.id, 3000);
@@ -41,8 +41,7 @@ describe('幂等：重复点击与超时重试', () => {
     expect(await balanceOf(ctx, member.id)).toEqual({ principal: 7000, bonus: 0 });
     expect(await ledgerCount(member.id)).toBe(2);
   });
-
-  it('同一操作编号用于不同内容时拒绝', async () => {
+  await step('同一操作编号用于不同内容时拒绝', async () => {
     const member = await createMember(ctx, '编号冲突', '19900003003');
     const body = rechargeBody(member.id, 10000);
     await api(ctx.app, ctx.clerk, 'POST', '/api/recharges', body);
@@ -51,8 +50,7 @@ describe('幂等：重复点击与超时重试', () => {
     expect(conflict.body.error.code).toBe('IDEMPOTENCY_CONFLICT');
     expect(await balanceOf(ctx, member.id)).toEqual({ principal: 10000, bonus: 0 });
   });
-
-  it('超时后可按操作编号查回原单结果', async () => {
+  await step('超时后可按操作编号查回原单结果', async () => {
     const member = await createMember(ctx, '超时查询', '19900003004');
     const body = rechargeBody(member.id, 8800);
     await api(ctx.app, ctx.clerk, 'POST', '/api/recharges', body);
@@ -63,16 +61,15 @@ describe('幂等：重复点击与超时重试', () => {
     const missing = await api(ctx.app, ctx.clerk, 'GET', `/api/operations/${randomUUID()}`);
     expect(missing.body).toEqual({ found: false, abandoned: false });
   });
-
-  it('重复提交会记入日结异常', async () => {
+  await step('重复提交会记入日结异常', async () => {
     const me = await api(ctx.app, ctx.owner, 'GET', '/api/auth/me');
     const s = await api(ctx.app, ctx.owner, 'GET', `/api/settlements/${me.body.today}`);
     expect(s.body.anomalies.some((a: { kind: string }) => a.kind === 'duplicate_blocked')).toBe(true);
   });
 });
 
-describe('多人同时操作', () => {
-  it('两台终端同时扣款，不会透支', async () => {
+test('多人同时操作', async ({ step }) => {
+  await step('两台终端同时扣款，不会透支', async () => {
     const member = await createMember(ctx, '并发扣款', '19900003101');
     await api(ctx.app, ctx.clerk, 'POST', '/api/recharges', rechargeBody(member.id, 10000));
     const other = await login(ctx.app, 'owner');
@@ -87,8 +84,7 @@ describe('多人同时操作', () => {
     const afters = ok.map((r) => r.body.balanceAfter.principal).sort((a: number, b: number) => b - a);
     expect(afters).toEqual([7000, 4000, 1000]);
   });
-
-  it('两位店主同时撤销同一张单，只恢复一次', async () => {
+  await step('两位店主同时撤销同一张单，只恢复一次', async () => {
     const member = await createMember(ctx, '并发撤销', '19900003102');
     await api(ctx.app, ctx.clerk, 'POST', '/api/recharges', rechargeBody(member.id, 10000));
     const c = await api(ctx.app, ctx.clerk, 'POST', '/api/consumptions', consumeBody(member.id, 4000));
@@ -100,8 +96,7 @@ describe('多人同时操作', () => {
     expect(results.filter((r) => r.status === 409 && r.body.error.code === 'ALREADY_REVERSED')).toHaveLength(2);
     expect(await balanceOf(ctx, member.id)).toEqual({ principal: 10000, bonus: 0 });
   });
-
-  it('确认期间余额被其他终端改动时，要求重新确认', async () => {
+  await step('确认期间余额被其他终端改动时，要求重新确认', async () => {
     const member = await createMember(ctx, '余额变动', '19900003103');
     await api(ctx.app, ctx.clerk, 'POST', '/api/recharges', rechargeBody(member.id, 10000));
     const seen = await balanceOf(ctx, member.id);
@@ -111,8 +106,7 @@ describe('多人同时操作', () => {
     expect(res.body.error.code).toBe('BALANCE_CHANGED');
     expect(await balanceOf(ctx, member.id)).toEqual({ principal: 9000, bonus: 0 });
   });
-
-  it('会员被长时间锁住时，记账在 5 秒内明确失败且不入账', async () => {
+  await step('会员被长时间锁住时，记账在 5 秒内明确失败且不入账', async () => {
     const member = await createMember(ctx, '锁等待', '19900003104');
     await api(ctx.app, ctx.clerk, 'POST', '/api/recharges', rechargeBody(member.id, 10000));
     let release!: () => void;
@@ -133,8 +127,7 @@ describe('多人同时操作', () => {
     expect(await balanceOf(ctx, member.id)).toEqual({ principal: 10000, bonus: 0 });
     expect(await ledgerCount(member.id)).toBe(1);
   });
-
-  it('单号按营业日连续编号，不会重复', async () => {
+  await step('单号按营业日连续编号，不会重复', async () => {
     const rows = await ctx.sql<{ docNo: string }[]>`SELECT doc_no FROM recharges ORDER BY id`;
     const numbers = rows.map((r) => r.docNo);
     expect(new Set(numbers).size).toBe(numbers.length);

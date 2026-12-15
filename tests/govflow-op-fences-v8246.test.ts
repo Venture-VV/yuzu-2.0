@@ -3,7 +3,8 @@
 // 只能查、作废自己的（SELF_OPS）；合成数据、测试库。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import { setupPeople, type People } from './govflow-helpers';
 import { fenceKey } from '../src/server/lib/fences';
 import { api, setup, type TestContext } from './helpers';
@@ -24,8 +25,8 @@ afterAll(async () => {
   await ctx.sql.end();
 });
 
-describe('业财法审批的确认作废（8.2.46）', () => {
-  it('发起：查得到自己发起的；别人查、作废都是 403；作废了的编号再提被拒', async () => {
+test('业财法审批的确认作废（8.2.46）', async ({ step }) => {
+  await step('发起：查得到自己发起的；别人查、作废都是 403；作废了的编号再提被拒', async () => {
     const key = randomUUID();
     const made = await create(key);
     expect(made.status, JSON.stringify(made.body)).toBe(200);
@@ -41,8 +42,7 @@ describe('业财法审批的确认作废（8.2.46）', () => {
     // 作废记在谁名下：别人不能借这个编号查
     expect((await lookup(lost, 'gf_create', c('gf_clerk2'))).status).toBe(403);
   });
-
-  it('处理：查得到自己处理的那一步；作废了的编号再提被拒', async () => {
+  await step('处理：查得到自己处理的那一步；作废了的编号再提被拒', async () => {
     const made = await create(randomUUID());
     const docId = made.body.id as number;
     const key = randomUUID();
@@ -56,8 +56,7 @@ describe('业财法审批的确认作废（8.2.46）', () => {
     const late = await api(ctx.app, c('gf_fin'), 'POST', `/api/gf/docs/${docId}/act`, { clientKey: lost, action: 'approve', level: 2, comment: '' });
     expect(late.body.error?.code, JSON.stringify(late.body)).toBe('OP_ABANDONED');
   });
-
-  it('作废登记在编号锁里认已提交的审批单与处理记录：不登记、回已有结果（Codex 审查 #102）', async () => {
+  await step('作废登记在编号锁里认已提交的审批单与处理记录：不登记、回已有结果（Codex 审查 #102）', async () => {
     const key = randomUUID();
     const made = await create(key);
     const actKey = randomUUID();

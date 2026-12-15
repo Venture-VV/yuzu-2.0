@@ -2,6 +2,7 @@
 // 整页手牌板列哪几个分区、按状态筛；客人卡那一位的同组；页头「高风险」几位；在店已登记那一栏哪些牌要列色标。秒级，不连数据库。
 
 import { describe, expect, it } from 'vitest';
+import { test } from './steps';
 import type { BoardTag, BoardVisit } from '../src/shared/frontdesk';
 import { boardShows, boardZones, groupMates, groupTags, highRiskCount, visitMarked } from '../src/client/features/frontline/issueDeskModel';
 
@@ -37,13 +38,12 @@ let nextId = 1;
 const tag = (code: string, over: Partial<BoardTag> = {}): BoardTag =>
   ({ id: nextId++, code, zone: 'male', kind: 'normal', vipLevel: null, active: true, locked: false, lockReason: null, serviceStatus: 'normal', serviceNote: null, visit: null, ...over }) as BoardTag;
 
-describe('整页手牌板：分区与状态筛选', () => {
-  it('只有男宾、女宾的牌时不列儿童区；库里还有旧儿童区的牌才列', () => {
+test('整页手牌板：分区与状态筛选', async ({ step }) => {
+  await step('只有男宾、女宾的牌时不列儿童区；库里还有旧儿童区的牌才列', () => {
     expect(boardZones([tag('A1'), tag('B1', { zone: 'female' })])).toEqual(['male', 'female']);
     expect(boardZones([tag('A1'), tag('C1', { zone: 'child' })])).toEqual(['male', 'female', 'child']);
   });
-
-  it('在店 / 空闲 / 锁定一栏：空闲只算现在能发的，锁定一栏也列暂停使用、维修中的', () => {
+  await step('在店 / 空闲 / 锁定一栏：空闲只算现在能发的，锁定一栏也列暂停使用、维修中的', () => {
     const inUse = tag('A1', { visit: visit(1) });
     const free = tag('A2');
     const locked = tag('A3', { locked: true, lockReason: '未归还' });
@@ -70,8 +70,8 @@ describe('客人卡那一位的同组', () => {
   });
 });
 
-describe('页头「高风险」与在店已登记的色标', () => {
-  it('在店超过阈值小时数、或挂账超过阈值金额的算高风险；阈值为 0 的那一条不算；空闲的牌不算', () => {
+test('页头「高风险」与在店已登记的色标', async ({ step }) => {
+  await step('在店超过阈值小时数、或挂账超过阈值金额的算高风险；阈值为 0 的那一条不算；空闲的牌不算', () => {
     const tags = [
       tag('A1', { visit: visit(1, { checkedInAt: hoursAgo(25) }) }),
       tag('A2', { visit: visit(2, { amountCents: 200_000 }) }),
@@ -82,8 +82,7 @@ describe('页头「高风险」与在店已登记的色标', () => {
     expect(highRiskCount(tags, NOW, { risk: { ...RULES.risk, stayHours: 0 } })).toBe(1);
     expect(highRiskCount(tags, NOW, { risk: { ...RULES.risk, stayHours: 0, amountCents: 0 } })).toBe(0);
   });
-
-  it('满 24 小时（第 2 张浴票，收银台改版 CX37 取代超 12 小时）、高风险、外出、锁牌外出、有异常待办的要标；刚进店、什么都没有的不标', () => {
+  await step('满 24 小时（第 2 张浴票，收银台改版 CX37 取代超 12 小时）、高风险、外出、锁牌外出、有异常待办的要标；刚进店、什么都没有的不标', () => {
     expect(visitMarked(visit(1), NOW, RULES)).toBe(false);
     expect(visitMarked(visit(1, { checkedInAt: hoursAgo(11.9) }), NOW, RULES)).toBe(false);
     // 不按在店时长算高风险（stayHours 0）时只看浴票：12 小时不再标，满 24 小时标

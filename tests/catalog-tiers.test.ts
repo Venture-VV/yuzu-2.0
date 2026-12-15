@@ -5,7 +5,8 @@
 //   · 老的价目清单导入（CSV）8.1.34 删除：价目以「全品类价目表」为准（docs/PRICE_V8134.md）。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect } from 'vitest';
+import { test } from './steps';
 import { api, createMember, rechargeBody, setup, type TestContext } from './helpers';
 
 let ctx: TestContext;
@@ -19,8 +20,8 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx.close());
 
-describe('项目多档价格与属性', () => {
-  it('多档项目：价格按标准、专业、优选排序，默认档价格写入 price；只提供「专业」档时默认档为专业', async () => {
+test('项目多档价格与属性', async ({ step }) => {
+  await step('多档项目：价格按标准、专业、优选排序，默认档价格写入 price；只提供「专业」档时默认档为专业', async () => {
     const r = await saveItem({
       name: '泰式经典按摩',
       category: '全身按摩',
@@ -53,8 +54,7 @@ describe('项目多档价格与属性', () => {
     await saveItem({ name: '柠檬水', category: '饮品', price: 1800 });
     expect(await itemNamed('柠檬水')).toMatchObject({ price: 1800, prices: [{ tier: 'standard', price: 1800 }] });
   });
-
-  it('修改价格档：去掉标准档后默认档变为专业；至少要有一档；店员不能维护项目', async () => {
+  await step('修改价格档：去掉标准档后默认档变为专业；至少要有一档；店员不能维护项目', async () => {
     const item = await itemNamed('泰式经典按摩');
     const r = await saveItem({ name: item.name, category: '全身按摩', prices: { professional: 49900, premium: 55900 }, durationMinutes: 90 }, item.id);
     expect(r.status).toBe(200);
@@ -92,48 +92,49 @@ describe('会员消费按档计价', () => {
       expectedSplit: { principal: expectedTotal, bonus: 0 },
     });
 
-  it('选「专业」档按专业价扣款，明细留存档位与带档位的名称；单档项目名称不变', async () => {
-    const thai = await itemNamed('泰式经典按摩');
-    const lemon = await itemNamed('柠檬水');
-    const key = randomUUID();
-    const r = await consume(
-      [
-        { itemId: thai.id, quantity: 1, tier: 'professional' },
-        { itemId: lemon.id, quantity: 2 },
-      ],
-      48900 + 3600,
-      key,
-    );
-    expect(r.status).toBe(200);
-    expect(r.body.consumption.lines).toMatchObject([
-      { itemId: thai.id, tier: 'professional', name: '泰式经典按摩（专业）', unitPrice: 48900, quantity: 1, amount: 48900 },
-      { itemId: lemon.id, tier: 'standard', name: '柠檬水', unitPrice: 1800, quantity: 2, amount: 3600 },
-    ]);
-    // 同一编号原样重提：返回第一次的结果
-    const replay = await consume(
-      [
-        { itemId: thai.id, quantity: 1, tier: 'professional' },
-        { itemId: lemon.id, quantity: 2 },
-      ],
-      48900 + 3600,
-      key,
-    );
-    expect(replay.body.replayed).toBe(true);
-  });
-
-  it('不带档位（升级前的待确认请求）按默认档计价；项目没有的档位、价格变动都要求重新选择', async () => {
-    const thai = await itemNamed('泰式经典按摩');
-    const legacy = await consume([{ itemId: thai.id, quantity: 1 }], 40900);
-    expect(legacy.status).toBe(200);
-    expect(legacy.body.consumption.lines[0]).toMatchObject({ tier: 'standard', name: '泰式经典按摩（标准）', unitPrice: 40900 });
-    const noPremium = await consume([{ itemId: thai.id, quantity: 1, tier: 'premium' }], 50000);
-    expect(noPremium.status).toBe(409);
-    expect(noPremium.body.error).toMatchObject({ code: 'ITEM_UNAVAILABLE' });
-    expect(noPremium.body.error.message).toContain('优选');
-    const stale = await consume([{ itemId: thai.id, quantity: 1, tier: 'professional' }], 47900);
-    expect(stale.body.error.code).toBe('PRICE_CHANGED');
-    const bad = await consume([{ itemId: thai.id, quantity: 1, tier: 'vip' }], 48900);
-    expect(bad.status).toBe(400);
+  test('2 个场景', async ({ step }) => {
+    await step('选「专业」档按专业价扣款，明细留存档位与带档位的名称；单档项目名称不变', async () => {
+      const thai = await itemNamed('泰式经典按摩');
+      const lemon = await itemNamed('柠檬水');
+      const key = randomUUID();
+      const r = await consume(
+        [
+          { itemId: thai.id, quantity: 1, tier: 'professional' },
+          { itemId: lemon.id, quantity: 2 },
+        ],
+        48900 + 3600,
+        key,
+      );
+      expect(r.status).toBe(200);
+      expect(r.body.consumption.lines).toMatchObject([
+        { itemId: thai.id, tier: 'professional', name: '泰式经典按摩（专业）', unitPrice: 48900, quantity: 1, amount: 48900 },
+        { itemId: lemon.id, tier: 'standard', name: '柠檬水', unitPrice: 1800, quantity: 2, amount: 3600 },
+      ]);
+      // 同一编号原样重提：返回第一次的结果
+      const replay = await consume(
+        [
+          { itemId: thai.id, quantity: 1, tier: 'professional' },
+          { itemId: lemon.id, quantity: 2 },
+        ],
+        48900 + 3600,
+        key,
+      );
+      expect(replay.body.replayed).toBe(true);
+    });
+    await step('不带档位（升级前的待确认请求）按默认档计价；项目没有的档位、价格变动都要求重新选择', async () => {
+      const thai = await itemNamed('泰式经典按摩');
+      const legacy = await consume([{ itemId: thai.id, quantity: 1 }], 40900);
+      expect(legacy.status).toBe(200);
+      expect(legacy.body.consumption.lines[0]).toMatchObject({ tier: 'standard', name: '泰式经典按摩（标准）', unitPrice: 40900 });
+      const noPremium = await consume([{ itemId: thai.id, quantity: 1, tier: 'premium' }], 50000);
+      expect(noPremium.status).toBe(409);
+      expect(noPremium.body.error).toMatchObject({ code: 'ITEM_UNAVAILABLE' });
+      expect(noPremium.body.error.message).toContain('优选');
+      const stale = await consume([{ itemId: thai.id, quantity: 1, tier: 'professional' }], 47900);
+      expect(stale.body.error.code).toBe('PRICE_CHANGED');
+      const bad = await consume([{ itemId: thai.id, quantity: 1, tier: 'vip' }], 48900);
+      expect(bad.status).toBe(400);
+    });
   });
 });
 
@@ -152,32 +153,32 @@ describe('前台挂账按档计价与性别限定', () => {
   const post = (visitId: number, lines: unknown[], expectedTotal: number) =>
     api(ctx.app, ctx.clerk, 'POST', `/api/frontdesk/visits/${visitId}/charges`, { clientKey: randomUUID(), lines, expectedTotal });
 
-  it('挂「专业」档：明细名称带档位、记下档位，账单合计按专业价；自检通过', async () => {
-    const thai = await itemNamed('泰式经典按摩');
-    const r = await post(maleVisit, [{ itemId: thai.id, quantity: 1, tier: 'professional' }], 48900);
-    expect(r.status).toBe(200);
-    expect(r.body.lines[0]).toMatchObject({ tier: 'professional', name: '泰式经典按摩（专业）', unitPrice: 48900, amount: 48900 });
-    expect(r.body.bill.amountCents).toBe(48900);
-    for (const c of (await api(ctx.app, ctx.owner, 'GET', '/api/frontdesk/checks')).body) expect(c, c.label).toMatchObject({ ok: true });
-  });
-
-  it('仅女宾的项目不能挂到男宾手牌，女宾可以', async () => {
-    const bath = await itemNamed('私汤木桶浴');
-    const male = await post(maleVisit, [{ itemId: bath.id, quantity: 1 }], 18900);
-    expect(male.status).toBe(422);
-    expect(male.body.error).toMatchObject({ code: 'ITEM_GENDER' });
-    expect(male.body.error.message).toContain('仅限女宾');
-    const female = await post(femaleVisit, [{ itemId: bath.id, quantity: 1 }], 18900);
-    expect(female.status).toBe(200);
-    expect(female.body.lines[0]).toMatchObject({ name: '私汤木桶浴', tier: 'standard', amount: 18900 });
-  });
-
-  it('数据库层：挂账明细名称放宽到 48 字，带档位的长名称也能留存', async () => {
-    const name = '砭石香薰肩颈舒压、采耳、按头、按肩、按手、眼部热疗';
-    await saveItem({ name, category: '大堂按摩', prices: { standard: 20900, professional: 24900, premium: 24900 }, durationMinutes: 45 });
-    const item = await itemNamed(name);
-    const r = await post(femaleVisit, [{ itemId: item.id, quantity: 1, tier: 'premium' }], 24900);
-    expect(r.status).toBe(200);
-    expect(r.body.lines.at(-1)).toMatchObject({ name: `${name}（优选）`, tier: 'premium' });
+  test('3 个场景', async ({ step }) => {
+    await step('挂「专业」档：明细名称带档位、记下档位，账单合计按专业价；自检通过', async () => {
+      const thai = await itemNamed('泰式经典按摩');
+      const r = await post(maleVisit, [{ itemId: thai.id, quantity: 1, tier: 'professional' }], 48900);
+      expect(r.status).toBe(200);
+      expect(r.body.lines[0]).toMatchObject({ tier: 'professional', name: '泰式经典按摩（专业）', unitPrice: 48900, amount: 48900 });
+      expect(r.body.bill.amountCents).toBe(48900);
+      for (const c of (await api(ctx.app, ctx.owner, 'GET', '/api/frontdesk/checks')).body) expect(c, c.label).toMatchObject({ ok: true });
+    });
+    await step('仅女宾的项目不能挂到男宾手牌，女宾可以', async () => {
+      const bath = await itemNamed('私汤木桶浴');
+      const male = await post(maleVisit, [{ itemId: bath.id, quantity: 1 }], 18900);
+      expect(male.status).toBe(422);
+      expect(male.body.error).toMatchObject({ code: 'ITEM_GENDER' });
+      expect(male.body.error.message).toContain('仅限女宾');
+      const female = await post(femaleVisit, [{ itemId: bath.id, quantity: 1 }], 18900);
+      expect(female.status).toBe(200);
+      expect(female.body.lines[0]).toMatchObject({ name: '私汤木桶浴', tier: 'standard', amount: 18900 });
+    });
+    await step('数据库层：挂账明细名称放宽到 48 字，带档位的长名称也能留存', async () => {
+      const name = '砭石香薰肩颈舒压、采耳、按头、按肩、按手、眼部热疗';
+      await saveItem({ name, category: '大堂按摩', prices: { standard: 20900, professional: 24900, premium: 24900 }, durationMinutes: 45 });
+      const item = await itemNamed(name);
+      const r = await post(femaleVisit, [{ itemId: item.id, quantity: 1, tier: 'premium' }], 24900);
+      expect(r.status).toBe(200);
+      expect(r.body.lines.at(-1)).toMatchObject({ name: `${name}（优选）`, tier: 'premium' });
+    });
   });
 });

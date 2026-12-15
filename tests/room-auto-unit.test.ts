@@ -2,6 +2,7 @@
 // 这里核对「项目安排」的排法（autoArrange）：一起来的几位尽量排进一间放得下的最小空房，放不下的先占能放最多的；
 // 这一批已经排了人、还有空位的先坐满；跳过有人在用、维修、待清、预约撞上、留给排队别人的、后台「不加入自动排房」的；没填核定人数的按一位排。不要数据库。
 import { describe, expect, it } from 'vitest';
+import { test } from './steps';
 import type { BoardTechnician } from '../src/shared/clockroom';
 import type { RoomCard, RoomGuestLookup } from '../src/shared/room-center';
 import type { RoomWaitView } from '../src/shared/room-waits';
@@ -59,48 +60,47 @@ describe('自动排房：按人数挑空房', () => {
   const R3 = room('F103', 3);
   const R4 = room('F104', 4);
 
-  it('三位一起来：排进刚好三人的那间（不占四人间），写为什么', () => {
-    const rows = [row(1), row(2), row(3)];
-    const got = autoArrange(rows, env([R4, R3, R2, R1]), NONE);
-    expect(codes(rows, got)).toEqual(['F103', 'F103', 'F103']);
-    expect(got.seats.get('r1')!.reason).toBe('3 人间，刚好 3 位 · 第 1、2、3 位排在一起');
-    expect(got.misses).toEqual([]);
-    expect(got.targets).toBe(3);
-  });
-
-  it('两位、没有两人间：挑放得下的最小的（三人间）；一位：挑一人间', () => {
-    const two = [row(1), row(2)];
-    const got = autoArrange(two, env([R4, R3, R1]), NONE);
-    expect(codes(two, got)).toEqual(['F103', 'F103']);
-    expect(got.seats.get('r1')!.reason).toBe('3 人间，够 2 位里最小的 · 第 1、2 位排在一起');
-    const one = [row(1)];
-    expect(autoArrange(one, env([R4, R3, R2, R1]), NONE).seats.get('r1')).toEqual({ room: R1, reason: '1 人间，刚好 1 位' });
-  });
-
-  it('五位、最大四人间：先占四人间排四位，剩下一位再挑', () => {
-    const rows = [1, 2, 3, 4, 5].map((n) => row(n));
-    const got = autoArrange(rows, env([R1, R2, R4]), NONE);
-    expect(codes(rows, got)).toEqual(['F104', 'F104', 'F104', 'F104', 'F101']);
-    expect(got.seats.get('r1')!.reason).toBe('4 人间：5 位一间放不下，第 1、2、3、4 位先排这间');
-    expect(got.seats.get('r5')!.reason).toBe('1 人间，刚好 1 位');
-  });
-
-  it('后台关了「按核定人数拦」也不超员；没填核定人数的按一位排，一样大的先挑填了核定人数的', () => {
-    const rows = [row(1), row(2)];
-    expect(codes(rows, autoArrange(rows, env([R1, room('F105', 1)], { capacityCheck: false }), NONE))).toEqual(['F101', 'F105']);
-    const X = room('F099', null);
-    expect(autoSeats(X)).toBe(1);
-    const one = [row(1)];
-    expect(autoArrange(one, env([X, R1]), NONE).seats.get('r1')!.room.code).toBe('F101');
-    expect(autoArrange(one, env([X]), NONE).seats.get('r1')!.reason).toBe('没填核定人数，按一位排');
-    // 休息大厅的床位一位
-    const bed = room('L201', 4, { kind: 'hall', businessType: '休息大厅', categoryKey: 'hall' });
-    expect(codes(rows, autoArrange(rows, env([bed]), NONE))).toEqual(['L201', null]);
+  test('4 个场景', async ({ step }) => {
+    await step('三位一起来：排进刚好三人的那间（不占四人间），写为什么', () => {
+      const rows = [row(1), row(2), row(3)];
+      const got = autoArrange(rows, env([R4, R3, R2, R1]), NONE);
+      expect(codes(rows, got)).toEqual(['F103', 'F103', 'F103']);
+      expect(got.seats.get('r1')!.reason).toBe('3 人间，刚好 3 位 · 第 1、2、3 位排在一起');
+      expect(got.misses).toEqual([]);
+      expect(got.targets).toBe(3);
+    });
+    await step('两位、没有两人间：挑放得下的最小的（三人间）；一位：挑一人间', () => {
+      const two = [row(1), row(2)];
+      const got = autoArrange(two, env([R4, R3, R1]), NONE);
+      expect(codes(two, got)).toEqual(['F103', 'F103']);
+      expect(got.seats.get('r1')!.reason).toBe('3 人间，够 2 位里最小的 · 第 1、2 位排在一起');
+      const one = [row(1)];
+      expect(autoArrange(one, env([R4, R3, R2, R1]), NONE).seats.get('r1')).toEqual({ room: R1, reason: '1 人间，刚好 1 位' });
+    });
+    await step('五位、最大四人间：先占四人间排四位，剩下一位再挑', () => {
+      const rows = [1, 2, 3, 4, 5].map((n) => row(n));
+      const got = autoArrange(rows, env([R1, R2, R4]), NONE);
+      expect(codes(rows, got)).toEqual(['F104', 'F104', 'F104', 'F104', 'F101']);
+      expect(got.seats.get('r1')!.reason).toBe('4 人间：5 位一间放不下，第 1、2、3、4 位先排这间');
+      expect(got.seats.get('r5')!.reason).toBe('1 人间，刚好 1 位');
+    });
+    await step('后台关了「按核定人数拦」也不超员；没填核定人数的按一位排，一样大的先挑填了核定人数的', () => {
+      const rows = [row(1), row(2)];
+      expect(codes(rows, autoArrange(rows, env([R1, room('F105', 1)], { capacityCheck: false }), NONE))).toEqual(['F101', 'F105']);
+      const X = room('F099', null);
+      expect(autoSeats(X)).toBe(1);
+      const one = [row(1)];
+      expect(autoArrange(one, env([X, R1]), NONE).seats.get('r1')!.room.code).toBe('F101');
+      expect(autoArrange(one, env([X]), NONE).seats.get('r1')!.reason).toBe('没填核定人数，按一位排');
+      // 休息大厅的床位一位
+      const bed = room('L201', 4, { kind: 'hall', businessType: '休息大厅', categoryKey: 'hall' });
+      expect(codes(rows, autoArrange(rows, env([bed]), NONE))).toEqual(['L201', null]);
+    });
   });
 });
 
-describe('自动排房：已经排的、用不了的', () => {
-  it('这一批已经有人选了的房间还有空位：先坐满它（一起来的排在一起），手选的不动', () => {
+test('自动排房：已经排的、用不了的', async ({ step }) => {
+  await step('这一批已经有人选了的房间还有空位：先坐满它（一起来的排在一起），手选的不动', () => {
     const R3 = room('F103', 3);
     const rows = [row(1, { roomKey: R3.key }), row(2), row(3), row(4)];
     const got = autoArrange(rows, env([room('F101', 1), R3, room('F102', 2)]), NONE);
@@ -109,8 +109,7 @@ describe('自动排房：已经排的、用不了的', () => {
     expect(got.seats.get('r3')!.reason).toBe('和第 1、2 位同房 · 3 人间');
     expect(got.targets).toBe(3);
   });
-
-  it('有人在用（多人间也不自动同房加人）、维修、待清、预约撞上、后台「不加入自动排房」的都跳过', () => {
+  await step('有人在用（多人间也不自动同房加人）、维修、待清、预约撞上、后台「不加入自动排房」的都跳过', () => {
     const rows = [row(1)];
     const busy = room('F201', 4, { status: 'in_use', guests: [{ tagCode: 'B8186' }] as RoomCard['guests'] });
     const fix = room('F202', 1, { status: 'maintenance' });
@@ -128,8 +127,7 @@ describe('自动排房：已经排的、用不了的', () => {
     expect(none.seats.size).toBe(0);
     expect(none.misses).toEqual([{ row: 1, text: '没有能做「足疗」的空房（不加入自动排房的、留给排队等房的不算）' }]);
   });
-
-  it('留给排队等房的：留给别人的不排，留给这一位的先给他', () => {
+  await step('留给排队等房的：留给别人的不排，留给这一位的先给他', () => {
     const A = room('F301', 2);
     const B = room('F302', 2);
     const wait = (visitId: number, spaceId: number) => ({ visitId, tagCode: `B900${visitId}`, status: 'held', heldSpaceId: spaceId }) as unknown as RoomWaitView;
@@ -142,8 +140,7 @@ describe('自动排房：已经排的、用不了的', () => {
     expect(got.seats.get('r2')!.reason).toBe('留给这位客人（排队等到的）');
     expect(got.seats.get('r1')!.reason).toBe('和第 2 位同房 · 2 人间');
   });
-
-  it('项目只在某几间做：按每一位的项目挑，做不了的分开排；排不下的写原因', () => {
+  await step('项目只在某几间做：按每一位的项目挑，做不了的分开排；排不下的写原因', () => {
     const A = room('F401', 2);
     const B = room('M402', 2, { businessType: '按摩' });
     const MASSAGE = mkItem(2, '泰式按摩', [B.spaceId!]);
@@ -152,8 +149,7 @@ describe('自动排房：已经排的、用不了的', () => {
     expect(codes(rows, got)).toEqual(['F401', 'M402', 'M402', null]);
     expect(got.misses).toEqual([{ row: 4, text: '能用的空房这一批都排满了：手动选一间，或少排一位' }]);
   });
-
-  it('空列不排；include 的那一列（选房弹窗里点的）没刷手牌也排；都选了房间的 targets 为 0', () => {
+  await step('空列不排；include 的那一列（选房弹窗里点的）没刷手牌也排；都选了房间的 targets 为 0', () => {
     const rows = [row(1), blankRow('r2'), blankRow('r3')];
     const rooms = [room('F101', 1), room('F102', 2)];
     expect(autoArrange(rows, env(rooms), NONE).targets).toBe(1);

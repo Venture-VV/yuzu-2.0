@@ -8,6 +8,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import type { CheckoutPreview } from '../src/shared/checkout';
 import type { CheckinResult, FrontdeskBoard, FrontdeskCheck, VisitDetail } from '../src/shared/frontdesk';
 import type { BlacklistEntry, IncidentTodoList, MemberRisk, TagByCard } from '../src/shared/frontdesk-risk';
@@ -74,11 +75,11 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx?.close());
 
-describe('手牌芯片号', () => {
+test('手牌芯片号', async ({ step }) => {
   const bind = (cookie: string, code: string, cardUid: string | null) => api(ctx.app, cookie, 'PUT', `/api/frontdesk/tags/${tagIds.get(code)}/card`, { cardUid });
   const byCard = async (uid: string) => (await api<TagByCard>(ctx.app, ctx.clerk, 'GET', `/api/frontdesk/tags/by-card?uid=${encodeURIComponent(uid)}`)).body;
 
-  it('绑定要「维护手牌池」；读卡器报的写法不一，存的是去掉分隔符的大写；清单带出芯片号；留审计', async () => {
+  await step('绑定要「维护手牌池」；读卡器报的写法不一，存的是去掉分隔符的大写；清单带出芯片号；留审计', async () => {
     expect((await bind(ctx.clerk, 'R070', '04A1B2C3')).status).toBe(403);
     const r = await bind(duty, 'R070', ' 04:a1:b2:c3 ');
     expect(r.status, JSON.stringify(r.body)).toBe(200);
@@ -91,8 +92,7 @@ describe('手牌芯片号', () => {
     expect((await bind(duty, 'R070', '04a1b2c3')).status).toBe(200);
     expect(await audits('hand_tag_card')).toHaveLength(1);
   });
-
-  it('一个芯片号只绑一张牌：绑到别的牌上拒绝并写明是哪张；格式不对拒绝；解绑以后才能绑到别的牌', async () => {
+  await step('一个芯片号只绑一张牌：绑到别的牌上拒绝并写明是哪张；格式不对拒绝；解绑以后才能绑到别的牌', async () => {
     const taken = await bind(duty, 'R071', '04A1B2C3');
     expect([taken.status, err(taken), taken.body.error.details]).toEqual([409, 'CARD_BOUND', { code: 'R070' }]);
     expect(taken.body.error.message).toContain('R070');
@@ -101,15 +101,13 @@ describe('手牌芯片号', () => {
     expect((await bind(duty, 'R071', '04A1B2C3')).status).toBe(200);
     expect((await bind(duty, 'R070', '0012345678')).status).toBe(200);
   });
-
-  it('两张牌同时绑同一张卡：只有一张绑上', async () => {
+  await step('两张牌同时绑同一张卡：只有一张绑上', async () => {
     const [a, b] = await Promise.all([bind(duty, 'R072', 'RACE0001'), bind(duty, 'R073', 'RACE0001')]);
     expect([a.status, b.status].sort()).toEqual([200, 409]);
     const [count] = await ctx.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM hand_tags WHERE card_uid = 'RACE0001'`;
     expect(count!.n).toBe(1);
   });
-
-  it('按芯片号查牌：没绑、空闲、已在店（带来访）、已锁定、已停用', async () => {
+  await step('按芯片号查牌：没绑、空闲、已在店（带来访）、已锁定、已停用', async () => {
     expect(await byCard('FFFF0000')).toEqual({ found: false, cardUid: 'FFFF0000' });
     expect((await api(ctx.app, ctx.clerk, 'GET', '/api/frontdesk/tags/by-card?uid=1')).status).toBe(400);
     expect((await api(ctx.app, back, 'GET', '/api/frontdesk/tags/by-card?uid=0012345678')).status).toBe(403);
@@ -130,8 +128,8 @@ describe('手牌芯片号', () => {
   });
 });
 
-describe('发牌前风控 · 黑名单', () => {
-  it('加入、解除要「维护黑名单」；命中的会员发牌被拒绝、不产生来访、留一条审计；解除以后照常发牌', async () => {
+test('发牌前风控 · 黑名单', async ({ step }) => {
+  await step('加入、解除要「维护黑名单」；命中的会员发牌被拒绝、不产生来访、留一条审计；解除以后照常发牌', async () => {
     const m = await createMember(ctx, '黑名单甲');
     expect((await blacklist(ctx.clerk, { memberId: m.id, reason: '多次逃单' })).status).toBe(403);
     expect((await api(ctx.app, ctx.clerk, 'GET', '/api/frontdesk/blacklist')).status).toBe(403);
@@ -173,8 +171,7 @@ describe('发牌前风控 · 黑名单', () => {
     expect((await audits('blacklist_added')).length).toBeGreaterThanOrEqual(2);
     expect((await audits('blacklist_lifted')).at(-1)!.detail).toMatchObject({ reason: '已和客人谈妥' });
   });
-
-  it('黑名单跟着人走：在黑名单上的会员合并到另一位以后，那一位发牌照样被拒、看得到这一条；解除以后照常发牌（Codex 审查 35c4338）', async () => {
+  await step('黑名单跟着人走：在黑名单上的会员合并到另一位以后，那一位发牌照样被拒、看得到这一条；解除以后照常发牌（Codex 审查 35c4338）', async () => {
     const a = await createMember(ctx, '合并甲');
     const b = await createMember(ctx, '合并乙');
     const added = await blacklist(duty, { memberId: a.id, reason: '多次逃单' });
@@ -202,8 +199,7 @@ describe('发牌前风控 · 黑名单', () => {
     expect((await risk(b.id)).blacklist).toBeNull();
     await enter(b.id);
   });
-
-  it('按手机号登记：号码是会员的记成那位会员；不是会员的要写称呼，这个号码以后办了会员照样拦', async () => {
+  await step('按手机号登记：号码是会员的记成那位会员；不是会员的要写称呼，这个号码以后办了会员照样拦', async () => {
     const m = await createMember(ctx, '黑名单乙', '13811110001');
     const byPhone = await blacklist(duty, { phone: '13811110001', reason: '醉酒闹事' });
     expect(byPhone.body as BlacklistEntry).toMatchObject({ memberId: m.id, phone: null, name: '黑名单乙' });
@@ -227,8 +223,7 @@ describe('发牌前风控 · 黑名单', () => {
     });
     expect(err(mixed)).toBe('GUEST_BLACKLISTED');
   });
-
-  it('黑名单只能「登记 → 解除」：数据库不许改登记内容、不许删、解除了的不许再改', async () => {
+  await step('黑名单只能「登记 → 解除」：数据库不许改登记内容、不许删、解除了的不许再改', async () => {
     const [row] = await ctx.sql<{ id: number }[]>`SELECT id FROM guest_blacklist WHERE lifted_at IS NOT NULL LIMIT 1`;
     const [open] = await ctx.sql<{ id: number }[]>`SELECT id FROM guest_blacklist WHERE lifted_at IS NULL LIMIT 1`;
     await expect(ctx.sql`UPDATE guest_blacklist SET reason = '改掉原因' WHERE id = ${open!.id}`).rejects.toThrow(/不可修改/);
@@ -491,66 +486,65 @@ describe('发牌前风控 · 未结离店、重复到店、预约', () => {
     expect(b).toEqual({ status: before, businessDate: tomorrow, arrivalVisitId: null });
   });
 
-  it('同一编号并发两次：只发一次牌；两位客人同时发同一张牌：一位成功、一位被告知已在店', async () => {
-    const m = await createMember(ctx, '并发甲');
-    const code = nextTag();
-    const key = randomUUID();
-    const body = { guests: [{ tagCode: code, zone: 'male', memberId: m.id }] };
-    const [a, b] = await Promise.all([checkinRaw(ctx.clerk, body, key), checkinRaw(ctx.clerk, body, key)]);
-    expect([a.status, b.status].sort()).toEqual([200, 201]);
-    expect(a.body.visits[0].id).toBe(b.body.visits[0].id);
-    const same = nextTag();
-    const m2 = await createMember(ctx, '并发乙');
-    const [x, y] = await Promise.all([checkinRaw(ctx.clerk, { guests: [{ tagCode: same, zone: 'male', memberId: m2.id }] }), checkinRaw(duty, { guests: [{ tagCode: same, zone: 'male' }] })]);
-    expect([x.status, y.status].sort()).toEqual([201, 409]);
-    expect(err(x.status === 409 ? x : y)).toBe('TAG_OCCUPIED');
-    const [count] = await ctx.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM visits v JOIN hand_tags t ON t.id = v.tag_id WHERE t.code = ${same} AND v.status = 'open'`;
-    expect(count!.n).toBe(1);
-  });
-
-  it('登记黑名单与发牌同时来：要么发牌在前（照常发出），要么黑名单在前（发牌被拒绝），不会登记成功了还发出去', async () => {
-    for (let i = 0; i < 4; i++) {
-      const m = await createMember(ctx, `赛跑${i}`);
+  test('4 个场景', async ({ step }) => {
+    await step('同一编号并发两次：只发一次牌；两位客人同时发同一张牌：一位成功、一位被告知已在店', async () => {
+      const m = await createMember(ctx, '并发甲');
       const code = nextTag();
-      const [b, c] = await Promise.all([blacklist(duty, { memberId: m.id, reason: '同时登记' }), checkinRaw(ctx.clerk, { guests: [{ tagCode: code, zone: 'male', memberId: m.id }] })]);
-      expect(b.status).toBe(201);
-      if (c.status === 201) {
-        // 发牌先提交：黑名单在它之后登记，登记时刻不早于发牌时刻
-        const [row] = await ctx.sql<{ ok: boolean }[]>`
+      const key = randomUUID();
+      const body = { guests: [{ tagCode: code, zone: 'male', memberId: m.id }] };
+      const [a, b] = await Promise.all([checkinRaw(ctx.clerk, body, key), checkinRaw(ctx.clerk, body, key)]);
+      expect([a.status, b.status].sort()).toEqual([200, 201]);
+      expect(a.body.visits[0].id).toBe(b.body.visits[0].id);
+      const same = nextTag();
+      const m2 = await createMember(ctx, '并发乙');
+      const [x, y] = await Promise.all([checkinRaw(ctx.clerk, { guests: [{ tagCode: same, zone: 'male', memberId: m2.id }] }), checkinRaw(duty, { guests: [{ tagCode: same, zone: 'male' }] })]);
+      expect([x.status, y.status].sort()).toEqual([201, 409]);
+      expect(err(x.status === 409 ? x : y)).toBe('TAG_OCCUPIED');
+      const [count] = await ctx.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM visits v JOIN hand_tags t ON t.id = v.tag_id WHERE t.code = ${same} AND v.status = 'open'`;
+      expect(count!.n).toBe(1);
+    });
+    await step('登记黑名单与发牌同时来：要么发牌在前（照常发出），要么黑名单在前（发牌被拒绝），不会登记成功了还发出去', async () => {
+      for (let i = 0; i < 4; i++) {
+        const m = await createMember(ctx, `赛跑${i}`);
+        const code = nextTag();
+        const [b, c] = await Promise.all([blacklist(duty, { memberId: m.id, reason: '同时登记' }), checkinRaw(ctx.clerk, { guests: [{ tagCode: code, zone: 'male', memberId: m.id }] })]);
+        expect(b.status).toBe(201);
+        if (c.status === 201) {
+          // 发牌先提交：黑名单在它之后登记，登记时刻不早于发牌时刻
+          const [row] = await ctx.sql<{ ok: boolean }[]>`
           SELECT b.created_at >= v.checked_in_at AS ok FROM guest_blacklist b, visits v WHERE b.id = ${b.body.id} AND v.id = ${c.body.visits[0].id}`;
-        expect(row!.ok).toBe(true);
-      } else {
-        expect(err(c)).toBe('GUEST_BLACKLISTED');
+          expect(row!.ok).toBe(true);
+        } else {
+          expect(err(c)).toBe('GUEST_BLACKLISTED');
+        }
       }
-    }
-  });
-
-  it('补录纸质单不查风控（客人早已按纸质单进过店）', async () => {
-    const m = await createMember(ctx, '补录甲');
-    expect((await blacklist(duty, { memberId: m.id, reason: '补录前登记' })).status).toBe(201);
-    const r = await checkinRaw(duty, { guests: [{ tagCode: nextTag(), zone: 'male', memberId: m.id }], backfill: { slipNo: 'RK-0001', at: new Date(Date.now() - 30 * 60_000).toISOString() } });
-    expect(r.status, JSON.stringify(r.body)).toBe(201);
-  });
-
-  it('开关关掉：发牌与以前一样（不查黑名单、不拦未结离店、不带预约）；只有店主能改开关', async () => {
-    expect((await api(ctx.app, duty, 'PUT', '/api/frontdesk/risk-rules', { enabled: false })).status).toBe(403);
-    const off = await api(ctx.app, ctx.owner, 'PUT', '/api/frontdesk/risk-rules', { enabled: false });
-    expect(off.body).toEqual({ enabled: false });
-    expect((await board()).risk.enabled).toBe(false);
-    const m = await createMember(ctx, '关着甲');
-    expect((await blacklist(duty, { memberId: m.id, reason: '关着也能登记' })).status).toBe(201);
-    expect(await risk(m.id)).toMatchObject({ enabled: false, blacklist: null, unsettled: [], bookings: [] });
-    expect(err(await grant({ kind: 'checkin', memberIds: [m.id], reason: '关着不用授权' }))).toBe('GRANT_NOT_NEEDED');
-    const v = await enter(m.id);
-    expect((await visit(v.id)).status).toBe('open');
-    expect((await api(ctx.app, ctx.owner, 'PUT', '/api/frontdesk/risk-rules', { enabled: true })).body).toEqual({ enabled: true });
-    expect((await board()).risk.enabled).toBe(true);
-    expect((await risk(m.id)).blacklist).toBeTruthy();
+    });
+    await step('补录纸质单不查风控（客人早已按纸质单进过店）', async () => {
+      const m = await createMember(ctx, '补录甲');
+      expect((await blacklist(duty, { memberId: m.id, reason: '补录前登记' })).status).toBe(201);
+      const r = await checkinRaw(duty, { guests: [{ tagCode: nextTag(), zone: 'male', memberId: m.id }], backfill: { slipNo: 'RK-0001', at: new Date(Date.now() - 30 * 60_000).toISOString() } });
+      expect(r.status, JSON.stringify(r.body)).toBe(201);
+    });
+    await step('开关关掉：发牌与以前一样（不查黑名单、不拦未结离店、不带预约）；只有店主能改开关', async () => {
+      expect((await api(ctx.app, duty, 'PUT', '/api/frontdesk/risk-rules', { enabled: false })).status).toBe(403);
+      const off = await api(ctx.app, ctx.owner, 'PUT', '/api/frontdesk/risk-rules', { enabled: false });
+      expect(off.body).toEqual({ enabled: false });
+      expect((await board()).risk.enabled).toBe(false);
+      const m = await createMember(ctx, '关着甲');
+      expect((await blacklist(duty, { memberId: m.id, reason: '关着也能登记' })).status).toBe(201);
+      expect(await risk(m.id)).toMatchObject({ enabled: false, blacklist: null, unsettled: [], bookings: [] });
+      expect(err(await grant({ kind: 'checkin', memberIds: [m.id], reason: '关着不用授权' }))).toBe('GRANT_NOT_NEEDED');
+      const v = await enter(m.id);
+      expect((await visit(v.id)).status).toBe('open');
+      expect((await api(ctx.app, ctx.owner, 'PUT', '/api/frontdesk/risk-rules', { enabled: true })).body).toEqual({ enabled: true });
+      expect((await board()).risk.enabled).toBe(true);
+      expect((await risk(m.id)).blacklist).toBeTruthy();
+    });
   });
 });
 
-describe('发牌后的异常处置', () => {
-  it('提醒：记一条「已提醒」，进经办记录；同一编号重提不重复；编号用在别的内容上拒绝；没有发牌挂账权限的不能记', async () => {
+test('发牌后的异常处置', async ({ step }) => {
+  await step('提醒：记一条「已提醒」，进经办记录；同一编号重提不重复；编号用在别的内容上拒绝；没有发牌挂账权限的不能记', async () => {
     const v = await enter(null);
     const key = randomUUID();
     expect((await incident(back, v.id, { kind: 'remind', note: '已电话提醒' })).status).toBe(403);
@@ -568,8 +562,7 @@ describe('发牌后的异常处置', () => {
     expect((await incident(ctx.clerk, v.id, { kind: 'report', note: '' })).status).toBe(400);
     expect((await audits('visit_incident')).at(-1)!.detail).toMatchObject({ kind: 'remind', tagCode: v.code });
   });
-
-  it('临时外出 / 返回：手牌板上写着外出，牌照旧占着、不能发给别人；回来点返回', async () => {
+  await step('临时外出 / 返回：手牌板上写着外出，牌照旧占着、不能发给别人；回来点返回', async () => {
     const v = await enter(null);
     const away = await incident(ctx.clerk, v.id, { kind: 'away', note: '出去吃饭' });
     expect(away.status, JSON.stringify(away.body)).toBe(200);
@@ -587,8 +580,7 @@ describe('发牌后的异常处置', () => {
     await settle(v.id);
     expect(err(await incident(ctx.clerk, v.id, { kind: 'return' }))).toBe('VISIT_CLOSED');
   });
-
-  it('超时加收：值班经理直接加，店员要当场授权；就是一条手动金额的明细，结账时一起收；重提不重复挂', async () => {
+  await step('超时加收：值班经理直接加，店员要当场授权；就是一条手动金额的明细，结账时一起收；重提不重复挂', async () => {
     const v = await enter(null);
     const noAuth = await incident(ctx.clerk, v.id, { kind: 'surcharge', amount: 5000, note: '超 12 小时加收' });
     expect([noAuth.status, err(noAuth)]).toEqual([422, 'SURCHARGE_AUTH_REQUIRED']);
@@ -629,8 +621,7 @@ describe('发牌后的异常处置', () => {
     expect(total).toBeGreaterThanOrEqual(8000);
     for (const k of await selfCheck()) expect(k, k.detail).toMatchObject({ ok: true });
   });
-
-  it('上报：指给一位责任人，进「异常待办」；能改派、能写处理结果（只能写一次）；手牌板上数得出', async () => {
+  await step('上报：指给一位责任人，进「异常待办」；能改派、能写处理结果（只能写一次）；手牌板上数得出', async () => {
     const v = await enter(null);
     const before = (await board()).risk.openTodos;
     const r = await incident(ctx.clerk, v.id, { kind: 'report', note: '客人在大厅睡了一夜，叫不醒', assigneeId: dutyId });
@@ -672,8 +663,7 @@ describe('发牌后的异常处置', () => {
     expect((await audits('incident_assigned')).at(-1)!.detail).toMatchObject({ incidentId: todo.id, assigneeId: ctx.ownerId });
     expect((await audits('incident_resolved')).at(-1)!.detail).toMatchObject({ incidentId: todo.id, kind: 'report' });
   });
-
-  it('结果待确认：按编号查回这次来访；作废过的编号再登记被拒绝；没有前台权限的人不能作废', async () => {
+  await step('结果待确认：按编号查回这次来访；作废过的编号再登记被拒绝；没有前台权限的人不能作废', async () => {
     const v = await enter(null);
     const key = randomUUID();
     expect((await api(ctx.app, ctx.clerk, 'GET', `/api/frontdesk/ops/${key}?type=visit_incident`)).body).toEqual({ found: false, abandoned: false });
@@ -696,8 +686,7 @@ describe('发牌后的异常处置', () => {
     expect((await api(ctx.app, ctx.clerk, 'POST', `/api/frontdesk/ops/${other}/abandon`, { type: 'bill_post' })).body).toEqual({ found: false, abandoned: true });
     expect((await incident(ctx.clerk, v.id, { kind: 'remind', note: '类型对不上的作废不拦' }, other)).status).toBe(200);
   });
-
-  it('来访不存在、已离店的不能再记；异常与处理记录数据库只追加', async () => {
+  await step('来访不存在、已离店的不能再记；异常与处理记录数据库只追加', async () => {
     expect((await incident(ctx.clerk, 99999999, { kind: 'remind' })).status).toBe(422);
     const v = await enter(null);
     await settle(v.id);

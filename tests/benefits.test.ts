@@ -6,7 +6,8 @@
 //   · 会员详情「本月可享」、看板汇总、自检。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import { BENEFIT_CATALOG, benefitEligible, benefitQuantity, periodEnd, TICKET_EXTENSION_DEFAULT_ROWS, type Benefit, type BenefitCatalog, type MemberBenefits } from '../src/shared/benefits';
 import { businessDateOf } from '../src/shared/business-date';
 import type { CouponTemplate, MemberCoupons } from '../src/shared/coupons';
@@ -137,8 +138,8 @@ afterAll(async () => {
   await ctx?.close();
 });
 
-describe('权益清单', () => {
-  it('一键导入：店主、店总；59 项全是草稿，暂缓 4 项；再导入编号已有的跳过', async () => {
+test('权益清单', async ({ step }) => {
+  await step('一键导入：店主、店总；59 项全是草稿，暂缓 4 项；再导入编号已有的跳过', async () => {
     expect((await api(ctx.app, ctx.clerk, 'POST', '/api/benefits/import')).status).toBe(403);
     expect((await api(ctx.app, duty, 'GET', '/api/benefits')).status).toBe(403);
     const first = await api(ctx.app, manager, 'POST', '/api/benefits/import');
@@ -192,8 +193,7 @@ describe('权益清单', () => {
       }
     }
   });
-
-  it('发布要条件齐全：券类要券模板；折扣类要适用明细与折扣（QY-011 按会员文档预填）；没配置起点的不能发布；版本号对不上拒绝', async () => {
+  await step('发布要条件齐全：券类要券模板；折扣类要适用明细与折扣（QY-011 按会员文档预填）；没配置起点的不能发布；版本号对不上拒绝', async () => {
     const noTemplate = await setStatus('QY-040', 'published');
     expect(noTemplate.status).toBe(422);
     expect(noTemplate.body.error.code).toBe('BENEFIT_NOT_PUBLISHABLE');
@@ -230,10 +230,10 @@ describe('权益清单', () => {
   });
 });
 
-describe('券类：当场补发、每期发放', () => {
+test('券类：当场补发、每期发放', async ({ step }) => {
   let m: number;
 
-  it('发布「按摩/足浴项目券」（L2·初 起每月 1 张，L3·初 起 2 张）；升到 L2 当场发 1 张、升到 L3 再补 1 张，有效到月底', async () => {
+  await step('发布「按摩/足浴项目券」（L2·初 起每月 1 张，L3·初 起 2 张）；升到 L2 当场发 1 张、升到 L3 再补 1 张，有效到月底', async () => {
     await publish('QY-040', { templateId: massage.id, quantity: 1, tierQuantities: [{ grade: 3, tier: 0, quantity: 2 }] });
     m = await newMember('券类会员');
     await recharge(m, yuan(5000));
@@ -254,8 +254,7 @@ describe('券类：当场补发、每期发放', () => {
     expect(await itemOf(m, 'QY-040')).toMatchObject({ category: 'coupon', quantity: 2, granted: 2, available: 2, periodKey: today.slice(0, 7) });
     await allChecksOk();
   });
-
-  it('每天的自动任务：本月已发够不再发；下个月第一天按档阶发 2 张，有效到下月底；当天再跑什么都不做', async () => {
+  await step('每天的自动任务：本月已发够不再发；下个月第一天按档阶发 2 张，有效到下月底；当天再跑什么都不做', async () => {
     const run = await runBenefitsDaily({ sql: ctx.sql, config: ctx.config }, noonOf(today));
     expect(run).toMatchObject({ processed: 0, coupons: 0, error: null, thisRun: { processed: 0, coupons: 0 } });
     expect(await runBenefitsDaily({ sql: ctx.sql, config: ctx.config }, noonOf(today))).toBeNull();
@@ -269,8 +268,7 @@ describe('券类：当场补发、每期发放', () => {
     expect(await runBenefitsDaily({ sql: ctx.sql, config: ctx.config }, noonOf(next))).toBeNull();
     await allChecksOk();
   });
-
-  it('权益清单改了（数量加到 3），同一天再跑一次只补差额；暂缓以后不再发，已发的照常可用', async () => {
+  await step('权益清单改了（数量加到 3），同一天再跑一次只补差额；暂缓以后不再发，已发的照常可用', async () => {
     const next = nextMonthFirst(today);
     expect((await edit('QY-040', { tierQuantities: [{ grade: 3, tier: 0, quantity: 3 }] })).status).toBe(200);
     // 运行记录一个营业日一条，同一天再跑累加：上一次 1 位 2 张，这次 1 位 1 张（thisRun 是这一次的，日志只写它）
@@ -286,8 +284,8 @@ describe('券类：当场补发、每期发放', () => {
   });
 });
 
-describe('事件礼', () => {
-  it('首充礼只在第一笔充值发；升级礼在充值升档、消费升阶时各发一次；同一档再充值不发', async () => {
+test('事件礼', async ({ step }) => {
+  await step('首充礼只在第一笔充值发；升级礼在充值升档、消费升阶时各发一次；同一档再充值不发', async () => {
     await publish('QY-051', { templateId: gift.id, quantity: 1 });
     await publish('QY-052', { templateId: gift.id, quantity: 1, tierQuantities: [{ grade: 3, tier: 0, quantity: 2 }] });
     const m = await newMember('事件礼会员');
@@ -310,8 +308,7 @@ describe('事件礼', () => {
     expect(item).toMatchObject({ category: 'event', granted: 3, quantity: 2 });
     await allChecksOk();
   });
-
-  it('保级礼：周期到期时消费达到尊阶门槛保级，发一次', async () => {
+  await step('保级礼：周期到期时消费达到尊阶门槛保级，发一次', async () => {
     await publish('QY-053', { templateId: gift.id, quantity: 1 });
     const m = await newMember('保级会员');
     await recharge(m, yuan(5000));
@@ -328,7 +325,7 @@ describe('事件礼', () => {
   });
 
   // 8.0.4 起生日前 3 天到账（会员规则「生日礼提前几天到账」，需求表 09）；原来是生日当月
-  it('生日礼：L1·初 起；建档时还是 L0 不发，生日前 3 天里升到 L1 当场发，每年一次', async () => {
+  await step('生日礼：L1·初 起；建档时还是 L0 不发，生日前 3 天里升到 L1 当场发，每年一次', async () => {
     await publish('QY-020', { templateId: gift.id, quantity: 1 });
     const birthday = shiftDate(today, 2);
     const m = await newMember('生日会员', `1992-${birthday.slice(5)}`);
@@ -341,8 +338,7 @@ describe('事件礼', () => {
     await runBenefitsDaily({ sql: ctx.sql, config: ctx.config }, noonOf(today));
     expect((await grantsOf(m)).filter((g) => g.code === 'QY-020')).toHaveLength(1);
   });
-
-  it('节日关怀：设置的日期当天起 7 天内由每天的自动任务发给够格的会员，每个日期一次；不够格的不发', async () => {
+  await step('节日关怀：设置的日期当天起 7 天内由每天的自动任务发给够格的会员，每个日期一次；不够格的不发', async () => {
     const festival = shiftDate(today, 2);
     await publish('QY-055', { templateId: gift.id, quantity: 1, festivalDates: [festival] });
     const l0 = await newMember('节日 L0');
@@ -358,8 +354,7 @@ describe('事件礼', () => {
     expect((await grantsOf(late)).filter((g) => g.code === 'QY-055')).toHaveLength(0);
     await allChecksOk();
   });
-
-  it('看板汇总与后台清单的本月数字；发券规则里还有启用的升级礼时提示会各发一份', async () => {
+  await step('看板汇总与后台清单的本月数字；发券规则里还有启用的升级礼时提示会各发一份', async () => {
     const s = await api(ctx.app, manager, 'GET', '/api/benefits/summary');
     expect(s.status).toBe(200);
     expect(s.body.coupons).toBeGreaterThan(0);
@@ -371,11 +366,11 @@ describe('事件礼', () => {
   });
 });
 
-describe('服务类：登记使用', () => {
+test('服务类：登记使用', async ({ step }) => {
   let m: number;
   let channel: Benefit;
 
-  it('「会员专属通道」L2·初 起每月 2 次：够格才能登记，到上限拒绝；作废后可以再登记', async () => {
+  await step('「会员专属通道」L2·初 起每月 2 次：够格才能登记，到上限拒绝；作废后可以再登记', async () => {
     channel = await publish('QY-001', { period: 'month', quantity: 2 });
     const l0 = await newMember('服务 L0');
     const no = await use(l0, channel.id);
@@ -400,8 +395,7 @@ describe('服务类：登记使用', () => {
     expect((await use(m, channel.id)).status).toBe(201);
     await allChecksOk();
   });
-
-  it('同一编号重提返回原来那条；内容不同拒绝；确认作废后原请求晚到也不登记', async () => {
+  await step('同一编号重提返回原来那条；内容不同拒绝；确认作废后原请求晚到也不登记', async () => {
     const key = randomUUID();
     expect((await api(ctx.app, ctx.owner, 'POST', `/api/benefit-uses/${(await benefitsOf(m)).uses[0]!.id}/void`, { reason: '腾出次数' })).status).toBe(200);
     const a = await use(m, channel.id, { key });
@@ -421,8 +415,7 @@ describe('服务类：登记使用', () => {
     expect(late.status).toBe(409);
     expect(late.body.error.code).toBe('OP_ABANDONED');
   });
-
-  it('券类、没发布的、暂缓的不能登记；不计次的服务可以登记留痕；他店查询岗位不能登记', async () => {
+  await step('券类、没发布的、暂缓的不能登记；不计次的服务可以登记留痕；他店查询岗位不能登记', async () => {
     const coupon = await byCode('QY-019');
     expect((await use(m, coupon.id)).body.error.code).toBe('BENEFIT_UNAVAILABLE');
     const gift52 = await byCode('QY-052');
@@ -435,8 +428,7 @@ describe('服务类：登记使用', () => {
     expect((await setStatus('QY-010', 'paused')).status).toBe(200);
     expect((await use(m, free.id)).body.error.code).toBe('BENEFIT_UNAVAILABLE');
   });
-
-  it('会员详情「本月可享」：按会员现在的档阶列出能用的，还没够格的列在「升档以后」', async () => {
+  await step('会员详情「本月可享」：按会员现在的档阶列出能用的，还没够格的列在「升档以后」', async () => {
     const mine = await benefitsOf(m);
     expect(mine.state.grade).toBe(2);
     const codes = mine.items.map((i) => i.code);
@@ -452,7 +444,7 @@ describe('服务类：登记使用', () => {
 
 // Codex 自动审查 98806a3、32d3f31：每天的自动发放当天跑完以后不再翻会员——补填的生日、当周才够格的节日关怀要当场看；
 // 停机后补跑到期、一次连走几步时，本期券类与生日礼按走完以后的状态发，中间早已过去的档阶不发；到期还没处理的会员不按旧档阶发
-describe('当天改了生日、节日当周才够格、补跑多步到期', () => {
+test('当天改了生日、节日当周才够格、补跑多步到期', async ({ step }) => {
   const profileOf = async (memberId: number) => (await api(ctx.app, ctx.owner, 'GET', `/api/members/${memberId}`)).body as { name: string; phone: string };
   const setBirthday = async (memberId: number, birthday: string | null) => {
     const { name, phone } = await profileOf(memberId);
@@ -461,7 +453,7 @@ describe('当天改了生日、节日当周才够格、补跑多步到期', () =
   };
   const birthdayGrants = async (memberId: number) => (await grantsOf(memberId)).filter((g) => g.code === 'QY-020');
 
-  it('自动发放今天已经跑完，再补填快到了的生日：当场发生日礼，再改成另一个快到了的日期、改到还远的日子都不再发', async () => {
+  await step('自动发放今天已经跑完，再补填快到了的生日：当场发生日礼，再改成另一个快到了的日期、改到还远的日子都不再发', async () => {
     const m = await newMember('补填生日');
     await recharge(m, yuan(5000));
     expect(await birthdayGrants(m)).toEqual([]);
@@ -475,8 +467,7 @@ describe('当天改了生日、节日当周才够格、补跑多步到期', () =
     expect(await birthdayGrants(m)).toHaveLength(1);
     await allChecksOk();
   });
-
-  it('节日关怀的那一周里升档才够格：当场发，不等第二天（自动发放当天已跑完，节日只剩当天也不错过）', async () => {
+  await step('节日关怀的那一周里升档才够格：当场发，不等第二天（自动发放当天已跑完，节日只剩当天也不错过）', async () => {
     const b = await byCode('QY-055');
     expect((await edit('QY-055', { festivalDates: [...b.festivalDates, today] })).status).toBe(200);
     await runBenefitsDaily({ sql: ctx.sql, config: ctx.config }, noonOf(today));
@@ -491,8 +482,7 @@ describe('当天改了生日、节日当周才够格、补跑多步到期', () =
     expect(await festivalGrants(m)).toHaveLength(1);
     await allChecksOk();
   });
-
-  it('L2 会员周期与补充期都过了才处理（先进补充期、再降到 L1）：处理之前的自动发放与生日礼都跳过这位；本月券与生日礼按 L1 发，不按中间的 L2', async () => {
+  await step('L2 会员周期与补充期都过了才处理（先进补充期、再降到 L1）：处理之前的自动发放与生日礼都跳过这位；本月券与生日礼按 L1 发，不按中间的 L2', async () => {
     // L2·初 起的月度券、生日礼改成 L2·初 起；L1·尊 起的月度券作对照（L1·尊 够格，处理完当场补发）
     await publish('QY-038', { templateId: massage.id, startGrade: 2, startTier: 0, period: 'month', quantity: 1 });
     await publish('QY-036', { templateId: massage.id, startGrade: 1, startTier: 2, period: 'month', quantity: 1 });
@@ -532,8 +522,7 @@ describe('当天改了生日、节日当周才够格、补跑多步到期', () =
     expect((await grantsOf(m)).filter((g) => g.periodKey === day.slice(0, 7)).map((g) => g.code)).toEqual(['QY-036']);
     await allChecksOk();
   });
-
-  it('到期还没处理的会员：「本月可享」按推算到当天的档阶列；登记服务类先处理到期，不按应该已经降掉的 L2 判断够格', async () => {
+  await step('到期还没处理的会员：「本月可享」按推算到当天的档阶列；登记服务类先处理到期，不按应该已经降掉的 L2 判断够格', async () => {
     const m = await newMember('到期未处理登记');
     await recharge(m, yuan(5000));
     await recharge(m, yuan(5000));
@@ -553,8 +542,7 @@ describe('当天改了生日、节日当周才够格、补跑多步到期', () =
     ).rejects.toMatchObject({ code: 'BENEFIT_NOT_ELIGIBLE', message: expect.stringContaining('L1') });
     expect(await ctx.sql`SELECT id FROM benefit_uses WHERE member_id = ${m}`).toHaveLength(0);
   });
-
-  it('自动发放跑的时候券模板停着、发不出；同一天又启用了，再跑一次补上（用到的券模板也算清单版本）', async () => {
+  await step('自动发放跑的时候券模板停着、发不出；同一天又启用了，再跑一次补上（用到的券模板也算清单版本）', async () => {
     const tpl = await template('停用验证券');
     await publish('QY-039', { templateId: tpl.id, startGrade: 0, startTier: null, period: 'month', quantity: 1 });
     const m = await newMember('模板停用验证');

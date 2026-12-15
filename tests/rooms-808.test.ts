@@ -7,6 +7,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import type { RoomBoard, RoomBoardRoom, RoomTimeline } from '../src/shared/rooms';
 import { api, setup, type TestContext } from './helpers';
 
@@ -73,8 +74,8 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx?.close());
 
-describe('改房态要确认、可备注、能撤回（B04）', () => {
-  it('带上看到的房态：刚被别人改过拒绝；记下谁改的、从哪到哪、备注；撤回一次回到改之前，不能再撤', async () => {
+test('改房态要确认、可备注、能撤回（B04）', async ({ step }) => {
+  await step('带上看到的房态：刚被别人改过拒绝；记下谁改的、从哪到哪、备注；撤回一次回到改之前，不能再撤', async () => {
     expect(await tile('W302')).toMatchObject({ status: 'vacant', housekeeping: 'clean', lastChange: null });
     expect((await housekeep('W302', { status: 'dirty', expectedFrom: 'clean' })).status).toBe(200);
     // 另一个窗口还以为是「已打扫」
@@ -97,8 +98,7 @@ describe('改房态要确认、可备注、能撤回（B04）', () => {
       ['clean', 'dirty', 'revert', '撤回上一次修改'],
     ]);
   });
-
-  it('改维修必须写原因；撤回成维修时恢复原来的原因；有人住着不能撤回成维修', async () => {
+  await step('改维修必须写原因；撤回成维修时恢复原来的原因；有人住着不能撤回成维修', async () => {
     expect((await housekeep('W303', { status: 'maintenance' })).status).toBe(400);
     expect((await housekeep('W303', { status: 'maintenance', note: '空调不制冷', expectedFrom: 'clean' })).status).toBe(200);
     expect((await housekeep('W303', { status: 'clean', note: '修好了', expectedFrom: 'maintenance' })).status).toBe(200);

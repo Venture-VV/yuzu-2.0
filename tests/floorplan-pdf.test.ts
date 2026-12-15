@@ -6,6 +6,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import expected from '../src/server/demo/floorplan-expected.json';
 import { floorplanSampleDxf, floorplanSamplePdf, writePdf } from '../src/server/demo/floorplan-sample';
 import { convertDrawing, textCenter, type ConvertResult } from '../src/server/floorplan/convert';
@@ -66,71 +67,71 @@ describe('读 PDF：合成样例', () => {
     dxf = readDxf(enc(floorplanSampleDxf(1)));
   });
 
-  it('线与文字的数量与 DXF 第一版相同（不画家具；文字多两段比例）；没有图层时线都在「PDF-墙」、文字都在「PDF-区域文字」', () => {
-    const lines = dxf.paths.filter((p) => p.layer !== FURNITURE);
-    expect(pdf.paths).toHaveLength(lines.length);
-    expect(pdf.texts).toHaveLength(dxf.texts.length + 2);
-    expect(byLayer(pdf.paths)).toEqual({ [PDF_PATH_LAYER]: lines.length });
-    expect(byLayer(pdf.texts)).toEqual({ [PDF_TEXT_LAYER]: dxf.texts.length + 2 });
-    expect(pdf.layerCounts).toEqual({ [PDF_PATH_LAYER]: lines.length, [PDF_TEXT_LAYER]: dxf.texts.length + 2 });
-    expect(pdf.stats).toEqual({
-      entities: lines.length + dxf.texts.length + 2,
-      layers: 2,
-      inserts: 0,
-      skipped: {},
-      pdf: { pages: 2, scale: 100, scaleFrom: 'text', textScale: 100 },
-    });
-  });
-
-  it('单位：纸上的点按 1:100 换成实际毫米、y 朝上，与 DXF 的坐标只差每页的平移；门的开启弧线（贝塞尔曲线）折成圆弧上的点', () => {
-    const lines = dxf.paths.filter((p) => p.layer !== FURNITURE);
-    let arcs = 0;
-    lines.forEach((d, i) => {
-      const p = pdf.paths[i]!;
-      const [dx, dy] = shiftOf(d.pts[0]![0]);
-      expect(p.closed, `第 ${i} 条`).toBe(d.closed);
-      if (!d.closed && d.pts.length > 2) {
-        // DXF 按圆弧折、PDF 按贝塞尔曲线折，点数不同：两头对上，点都在以铰点（门扇的起点）为圆心、900 毫米的圆上
-        arcs++;
-        const [hx, hy] = pdf.paths[i - 1]!.pts[0]!;
-        for (const [j, k] of [
-          [0, 0],
-          [d.pts.length - 1, p.pts.length - 1],
-        ] as const) {
-          expect(p.pts[k]![0]).toBeCloseTo(d.pts[j]![0] + dx, 1);
-          expect(p.pts[k]![1]).toBeCloseTo(d.pts[j]![1] + dy, 1);
-        }
-        for (const [x, y] of p.pts) expect(Math.abs(Math.hypot(x - hx, y - hy) - 900)).toBeLessThan(1);
-        return;
-      }
-      expect(p.pts).toHaveLength(d.pts.length);
-      d.pts.forEach(([x, y], j) => {
-        expect(p.pts[j]![0]).toBeCloseTo(x + dx, 1);
-        expect(p.pts[j]![1]).toBeCloseTo(y + dy, 1);
+  test('3 个场景', async ({ step }) => {
+    await step('线与文字的数量与 DXF 第一版相同（不画家具；文字多两段比例）；没有图层时线都在「PDF-墙」、文字都在「PDF-区域文字」', () => {
+      const lines = dxf.paths.filter((p) => p.layer !== FURNITURE);
+      expect(pdf.paths).toHaveLength(lines.length);
+      expect(pdf.texts).toHaveLength(dxf.texts.length + 2);
+      expect(byLayer(pdf.paths)).toEqual({ [PDF_PATH_LAYER]: lines.length });
+      expect(byLayer(pdf.texts)).toEqual({ [PDF_TEXT_LAYER]: dxf.texts.length + 2 });
+      expect(pdf.layerCounts).toEqual({ [PDF_PATH_LAYER]: lines.length, [PDF_TEXT_LAYER]: dxf.texts.length + 2 });
+      expect(pdf.stats).toEqual({
+        entities: lines.length + dxf.texts.length + 2,
+        layers: 2,
+        inserts: 0,
+        skipped: {},
+        pdf: { pages: 2, scale: 100, scaleFrom: 'text', textScale: 100 },
       });
     });
-    expect(arcs).toBe(13);
-  });
-
-  it('文字：基线起点（ax = ay = 0）、字高按文字矩阵、不旋转；中心点与 DXF 样例的文字中心对得上', () => {
-    const labels = pdf.texts.filter((t) => !t.text.includes('1:100'));
-    expect(labels).toHaveLength(dxf.texts.length);
-    expect(labels.map((t) => t.text)).toEqual(expect.arrayContaining(['SPA T301', 'ROOM W302', 'CORRIDOR', 'L3', 'PARTY X201', 'L2']));
-    dxf.texts.forEach((d, i) => {
-      const p = labels[i]!;
-      expect(p).toMatchObject({ ax: 0, ay: 0, rotation: 0 });
-      expect(p.height).toBeCloseTo(d.height, 1);
-      const [cx, cy] = textCenter(d);
-      const [dx, dy] = shiftOf(cx);
-      const [px, py] = textCenter(p);
-      expect(px).toBeCloseTo(cx + dx, 0);
-      expect(py).toBeCloseTo(cy + dy, 0);
+    await step('单位：纸上的点按 1:100 换成实际毫米、y 朝上，与 DXF 的坐标只差每页的平移；门的开启弧线（贝塞尔曲线）折成圆弧上的点', () => {
+      const lines = dxf.paths.filter((p) => p.layer !== FURNITURE);
+      let arcs = 0;
+      lines.forEach((d, i) => {
+        const p = pdf.paths[i]!;
+        const [dx, dy] = shiftOf(d.pts[0]![0]);
+        expect(p.closed, `第 ${i} 条`).toBe(d.closed);
+        if (!d.closed && d.pts.length > 2) {
+          // DXF 按圆弧折、PDF 按贝塞尔曲线折，点数不同：两头对上，点都在以铰点（门扇的起点）为圆心、900 毫米的圆上
+          arcs++;
+          const [hx, hy] = pdf.paths[i - 1]!.pts[0]!;
+          for (const [j, k] of [
+            [0, 0],
+            [d.pts.length - 1, p.pts.length - 1],
+          ] as const) {
+            expect(p.pts[k]![0]).toBeCloseTo(d.pts[j]![0] + dx, 1);
+            expect(p.pts[k]![1]).toBeCloseTo(d.pts[j]![1] + dy, 1);
+          }
+          for (const [x, y] of p.pts) expect(Math.abs(Math.hypot(x - hx, y - hy) - 900)).toBeLessThan(1);
+          return;
+        }
+        expect(p.pts).toHaveLength(d.pts.length);
+        d.pts.forEach(([x, y], j) => {
+          expect(p.pts[j]![0]).toBeCloseTo(x + dx, 1);
+          expect(p.pts[j]![1]).toBeCloseTo(y + dy, 1);
+        });
+      });
+      expect(arcs).toBe(13);
+    });
+    await step('文字：基线起点（ax = ay = 0）、字高按文字矩阵、不旋转；中心点与 DXF 样例的文字中心对得上', () => {
+      const labels = pdf.texts.filter((t) => !t.text.includes('1:100'));
+      expect(labels).toHaveLength(dxf.texts.length);
+      expect(labels.map((t) => t.text)).toEqual(expect.arrayContaining(['SPA T301', 'ROOM W302', 'CORRIDOR', 'L3', 'PARTY X201', 'L2']));
+      dxf.texts.forEach((d, i) => {
+        const p = labels[i]!;
+        expect(p).toMatchObject({ ax: 0, ay: 0, rotation: 0 });
+        expect(p.height).toBeCloseTo(d.height, 1);
+        const [cx, cy] = textCenter(d);
+        const [dx, dy] = shiftOf(cx);
+        const [px, py] = textCenter(p);
+        expect(px).toBeCloseTo(cx + dx, 0);
+        expect(py).toBeCloseTo(cy + dy, 0);
+      });
     });
   });
 });
 
-describe('转换：PDF 样例', () => {
-  it('与 DXF 同样的转换：两层、楼层标题取图上的；房间与固定预期一致（与 DXF 只差 W306，见 floorplan-expected.json 的 pdf.说明）', async () => {
+test('转换：PDF 样例', async ({ step }) => {
+  await step('与 DXF 同样的转换：两层、楼层标题取图上的；房间与固定预期一致（与 DXF 只差 W306，见 floorplan-expected.json 的 pdf.说明）', async () => {
     const r = convertDrawing(await readPdf(floorplanSamplePdf()));
     expect(r.floors.map((f) => f.code)).toEqual(expected.pdf.floors);
     expect(r.floors.map((f) => f.title)).toEqual(expected.pdf.titles);
@@ -151,14 +152,12 @@ describe('转换：PDF 样例', () => {
     expect(svg).toContain('>CORRIDOR</text>');
     expect(svg).not.toContain('T301');
   });
-
-  it('同样的输入读、转换两次结果一样（可重跑）', async () => {
+  await step('同样的输入读、转换两次结果一样（可重跑）', async () => {
     const a = convertDrawing(await readPdf(floorplanSamplePdf()));
     const b = convertDrawing(await readPdf(floorplanSamplePdf()));
     expect(JSON.stringify({ ...b, convertMs: 0 })).toBe(JSON.stringify({ ...a, convertMs: 0 }));
   });
-
-  it('带图层（可选内容组）的 PDF：线与文字按所在组的名字当图层，白名单照用（家具剔除、门窗楼梯分开）；结果与没有图层的一样', async () => {
+  await step('带图层（可选内容组）的 PDF：线与文字按所在组的名字当图层，白名单照用（家具剔除、门窗楼梯分开）；结果与没有图层的一样', async () => {
     const d = await readPdf(floorplanSamplePdf('layers'));
     const dxf = readDxf(enc(floorplanSampleDxf(1)));
     expect(byLayer(d.paths)).toEqual(byLayer(dxf.paths));
@@ -178,8 +177,8 @@ describe('转换：PDF 样例', () => {
   });
 });
 
-describe('图纸比例：上传时填的、图上的文字、都没有', () => {
-  it('上传时填了就按填的（「按页面大小打印」的 PDF 上写的比例不准，要能改正）、记下图上写的；没填按图上的；都没有拒绝；填的比例不在 1–10000 之内拒绝', async () => {
+test('图纸比例：上传时填的、图上的文字、都没有', async ({ step }) => {
+  await step('上传时填了就按填的（「按页面大小打印」的 PDF 上写的比例不准，要能改正）、记下图上写的；没填按图上的；都没有拒绝；填的比例不在 1–10000 之内拒绝', async () => {
     const std = await readPdf(floorplanSamplePdf());
     const same = await readPdf(floorplanSamplePdf(), { scale: 100 });
     expect(same.stats.pdf).toEqual({ pages: 2, scale: 100, scaleFrom: 'option', textScale: 100 });
@@ -208,8 +207,7 @@ describe('图纸比例：上传时填的、图上的文字、都没有', () => {
 
     for (const scale of [0, 0.5, 20_000, Number.NaN]) await expect(readPdf(floorplanSamplePdf(), { scale })).rejects.toThrow('图纸比例要在 1 到 10000 之间');
   });
-
-  it('readDrawing 把上传时填的比例交给 PDF；DWG / DXF 不受影响', async () => {
+  await step('readDrawing 把上传时填的比例交给 PDF；DWG / DXF 不受影响', async () => {
     const viaRead = await readDrawing(floorplanSamplePdf('no-scale'), { pdfScale: 100 });
     expect(viaRead.format).toBe('pdf');
     expect(viaRead.drawing.stats.pdf).toEqual({ pages: 2, scale: 100, scaleFrom: 'option', textScale: null });
@@ -219,21 +217,18 @@ describe('图纸比例：上传时填的、图上的文字、都没有', () => {
   });
 });
 
-describe('拒绝', () => {
-  it('没有任何文字（导出时文字转成了曲线）：认不出房号', async () => {
+test('拒绝', async ({ step }) => {
+  await step('没有任何文字（导出时文字转成了曲线）：认不出房号', async () => {
     await expect(readPdf(floorplanSamplePdf('no-text'), { scale: 100 })).rejects.toThrow(/^PDF 里没有可读的文字（可能导出时把文字转成了曲线），认不出房号/);
   });
-
-  it('只有图片（扫描件，带看不见的识别文字）：没有矢量线条，写明有几张图片', async () => {
+  await step('只有图片（扫描件，带看不见的识别文字）：没有矢量线条，写明有几张图片', async () => {
     await expect(readPdf(floorplanSamplePdf('scanned'))).rejects.toThrow(/^PDF 里没有矢量线条（只有 1 张图片），可能是扫描件或图片转成的 PDF/);
   });
-
-  it('只有裁剪路径、零长度的线、页面外的线：都不算矢量线条', async () => {
+  await step('只有裁剪路径、零长度的线、页面外的线：都不算矢量线条', async () => {
     const bytes = writePdf([{ width: 200, height: 100, content: '10 10 40 20 re W n 5 5 m 5 5 l S 500 500 m 600 600 l S BT /F1 10 Tf 20 20 Td (G301 1:100) Tj ET' }]);
     await expect(readPdf(bytes)).rejects.toThrow(/^PDF 里没有矢量线条，可能是扫描件/);
   });
-
-  it('坏文件', async () => {
+  await step('坏文件', async () => {
     await expect(readPdf(enc('%PDF-1.7\nhello\n'))).rejects.toThrow(/^读不了这个 PDF：文件损坏或不是 PDF/);
   });
 });

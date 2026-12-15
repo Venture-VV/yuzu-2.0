@@ -7,7 +7,8 @@
 // 全部是合成数据。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import type { DiningZonesAdmin } from '../src/shared/dining';
 import type { DishRow, DishesBoard } from '../src/shared/dishes';
 import { createStaff } from '../src/server/modules/staff';
@@ -50,8 +51,8 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx?.close());
 
-describe('菜品管理：批量改档口、售卖餐段、能点的分区（菜品理顺第 3c 批）', () => {
-  it('勾哪一样改哪一样，没带的不动；本来就是这样的不算；审计写明改了哪几道', async () => {
+test('菜品管理：批量改档口、售卖餐段、能点的分区（菜品理顺第 3c 批）', async ({ step }) => {
+  await step('勾哪一样改哪一样，没带的不动；本来就是这样的不算；审计写明改了哪几道', async () => {
     const before = [await dishOf('回锅肉'), await dishOf('拍黄瓜'), await dishOf('酸辣粉')];
     const r = await bulk(before, { stationId: station['热菜档'], salePeriods: ['lunch', 'dinner'] });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
@@ -79,8 +80,7 @@ describe('菜品管理：批量改档口、售卖餐段、能点的分区（菜�
     expect((await bulk([await dishOf('回锅肉'), await dishOf('酸辣粉')], { zoneIds: [] })).body).toEqual({ changed: 2, replayed: false });
     expect((await dishOf('酸辣粉')).zoneIds).toEqual([]);
   });
-
-  it('有一道被别人先改过、有一道没权限、档口停用、删了的菜：整批拒绝，一道都没改', async () => {
+  await step('有一道被别人先改过、有一道没权限、档口停用、删了的菜：整批拒绝，一道都没改', async () => {
     const stale = await dishOf('回锅肉');
     const fresh = await dishOf('酸辣粉');
     // 别人先改了回锅肉（页面上的版本旧了）
@@ -108,8 +108,7 @@ describe('菜品管理：批量改档口、售卖餐段、能点的分区（菜�
     expect((await bulk([deleted, await dishOf('酸辣粉')], { salePeriods: ['all'] })).status).toBe(404);
     expect((await dishOf('酸辣粉')).salePeriods).toEqual(['lunch', 'dinner']);
   });
-
-  it('不带要改的、餐段传空或 null、版本对不上的请求格式拒绝', async () => {
+  await step('不带要改的、餐段传空或 null、版本对不上的请求格式拒绝', async () => {
     const d = await dishOf('酸辣粉');
     for (const patch of [{}, { salePeriods: [] }, { salePeriods: null }]) {
       expect((await bulk([d], patch)).status, JSON.stringify(patch)).toBe(400);
@@ -117,8 +116,7 @@ describe('菜品管理：批量改档口、售卖餐段、能点的分区（菜�
     const r = await api(ctx.app, ctx.owner, 'POST', '/api/dining/dishes/fields-bulk', { clientKey: randomUUID(), ids: [d.id], revs: [], salePeriods: ['all'] });
     expect(r.status).toBe(400);
   });
-
-  it('同一个编号原样重提只办一次；换了内容拒绝；确认作废以后原请求再到不办', async () => {
+  await step('同一个编号原样重提只办一次；换了内容拒绝；确认作废以后原请求再到不办', async () => {
     const key = randomUUID();
     const rows = [await dishOf('酸辣粉')];
     expect((await bulk(rows, { salePeriods: ['breakfast'] }, ctx.owner, key)).body).toEqual({ changed: 1, replayed: false });

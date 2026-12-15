@@ -7,6 +7,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { minuteOfDay } from '../src/shared/business-date';
 import { slotKey, type DiningMenu, type DiningReceipt, type KitchenItem } from '../src/shared/dining';
 import type { DiningSubtotals } from '../src/shared/dining-v8139';
@@ -60,8 +61,8 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx.close());
 
-describe('分时段自动沽清（R3）', () => {
-  it('不在售卖时段：菜单标停售，手牌点单整笔拒绝、写明几点卖；在时段里照常点', async () => {
+test('分时段自动沽清（R3）', async ({ step }) => {
+  await step('不在售卖时段：菜单标停售，手牌点单整笔拒绝、写明几点卖；在时段里照常点', async () => {
     const d = await dishOf('早茶虾饺');
     const w = laterWindow();
     const saved = await update(d, { saleWindows: [w] });
@@ -92,8 +93,7 @@ describe('分时段自动沽清（R3）', () => {
     // 清掉（空数组）就是全天卖
     expect((await update(await dishOf('早茶虾饺'), { saleWindows: [] })).body.dish.saleWindows).toEqual([]);
   });
-
-  it('桌台点单同样拒绝；时段写错了不让存', async () => {
+  await step('桌台点单同样拒绝；时段写错了不让存', async () => {
     const d = await dishOf('砂锅粥');
     expect((await update(d, { saleWindows: [laterWindow()] })).status).toBe(200);
     const t = await api(ctx.app, ctx.owner, 'POST', '/api/admin/dining/tables', { name: 'B1' });
@@ -139,8 +139,8 @@ describe('出品档口按时段切换', () => {
   });
 });
 
-describe('菜单小分类（R4）', () => {
-  it('默认名单照旧；加了新的小分类就能把菜挪进去，名单里没有的拒绝', async () => {
+test('菜单小分类（R4）', async ({ step }) => {
+  await step('默认名单照旧；加了新的小分类就能把菜挪进去，名单里没有的拒绝', async () => {
     const admin = (await api(ctx.app, ctx.owner, 'GET', '/api/admin/dining')).body;
     expect(admin.rules.outletGroups).toEqual({ restaurant: ['餐饮', '酒水'], water: ['手作饮料', '糖水', '调酒'] });
     const d = await dishOf('早茶虾饺');
@@ -155,8 +155,7 @@ describe('菜单小分类（R4）', () => {
     expect(bad.body.error.code).toBe('DINING_SLOT_UNKNOWN');
     expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/items', { items: [{ id: (await dishOf('砂锅粥')).id, slot: 'restaurant:中餐' }] })).status).toBe(200);
   });
-
-  it('还有菜在用的小分类不能删、不能改名；名字超过 8 个字、重复的不让存', async () => {
+  await step('还有菜在用的小分类不能删、不能改名；名字超过 8 个字、重复的不让存', async () => {
     const used = await rules({ outletGroups: { restaurant: ['中餐', '烧腊', '餐饮', '酒水'], water: ['手作饮料', '糖水', '调酒'] } });
     expect(used.status).toBe(409);
     expect(used.body.error.code).toBe('DINING_GROUP_IN_USE');

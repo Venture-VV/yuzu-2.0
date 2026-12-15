@@ -7,6 +7,7 @@
 
 import { randomBytes, randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { shiftDate } from '../src/shared/labels';
 import { todayIn } from '../src/server/modules/inventory/common';
 import { createStaff } from '../src/server/modules/staff';
@@ -103,125 +104,127 @@ beforeAll(async () => {
 afterAll(async () => ctx.close());
 
 describe('费用预算（BI01–BI06）', () => {
-  it('只有店主能设额度；额度从这个月起每月沿用，改下个月不影响这个月；保存时核对页面看到的额度', async () => {
-    expect((await api(ctx.app, coster, 'GET', `/api/erp/expenses/budgets?month=${month}`)).status).toBe(200);
-    const denied = await api(ctx.app, coster, 'PUT', '/api/erp/expenses/budgets', { month, cells: [{ departmentId: deptA, category: 'office', amountCents: 100_000, seenCents: null }] });
-    expect(denied.status).toBe(403);
-    expect(cellOf(await grid(), deptA)).toMatchObject({ budgetCents: null, fromMonth: null, level: 'none' });
-    const saved = await ok(setBudget(deptA, 100_000), 200);
-    expect(saved.changed).toBe(1);
-    expect(cellOf(saved.grid, deptA)).toMatchObject({ budgetCents: 100_000, fromMonth: month });
-    const next = shiftDate(`${month}-01`, 40).slice(0, 7);
-    expect(cellOf(await grid(next), deptA)).toMatchObject({ budgetCents: 100_000, fromMonth: month });
-    await ok(setBudget(deptA, 200_000, next), 200);
-    expect(cellOf(await grid(), deptA)).toMatchObject({ budgetCents: 100_000 });
-    expect(cellOf(await grid(next), deptA)).toMatchObject({ budgetCents: 200_000, fromMonth: next });
-    // 别人刚改过：页面看到的额度对不上，整批拒绝
-    const stale = await api(ctx.app, boss, 'PUT', '/api/erp/expenses/budgets', { month, cells: [{ departmentId: deptA, category: 'office', amountCents: 150_000, seenCents: 90_000 }] });
-    expect(stale.status).toBe(409);
-    expect(stale.body.error.code).toBe('BUDGET_CHANGED');
-    // 和现在一样的不动
-    expect((await ok(setBudget(deptA, 100_000), 200)).changed).toBe(0);
-  });
-
-  it('占用 = 待确认、退回、已确认的报销明细；达到 80% 黄灯；撤回、冲销的不算；登记页带出额度与已占用', async () => {
-    await ok(setBudget(deptB, 100_000), 200);
-    const c1 = (await ok(claim({ departmentId: deptB, lines: [line({ amountCents: 70_000 })] }))).claim;
-    expect(c1).toMatchObject({ status: 'confirmed', overBudget: false });
-    expect(c1.budgetCheck).toEqual([{ category: 'office', month, budgetCents: 100_000, usedBeforeCents: 0, claimCents: 70_000 }]);
-    expect(cellOf(await grid(), deptB)).toMatchObject({ usedCents: 70_000, confirmedCents: 70_000, pendingCents: 0, level: 'ok' });
-    const c2 = (await ok(claim({ departmentId: deptB, lines: [line({ amountCents: 15_000 }), line({ name: '运费', category: 'freight', amountCents: 5_000 })] }))).claim;
-    expect(c2.overBudget).toBe(false);
-    // 运费没设额度，不算进核对
-    expect(c2.budgetCheck).toEqual([{ category: 'office', month, budgetCents: 100_000, usedBeforeCents: 70_000, claimCents: 15_000 }]);
-    expect(cellOf(await grid(), deptB)).toMatchObject({ usedCents: 85_000, level: 'warn' });
-    const usage = (await api(ctx.app, coster, 'GET', `/api/erp/expenses/budgets/usage?departmentId=${deptB}&date=${today}`)).body;
-    expect(usage.cells.find((c: any) => c.category === 'office')).toMatchObject({ budgetCents: 100_000, usedCents: 85_000, level: 'warn' });
-    expect(usage.cells.find((c: any) => c.category === 'freight')).toMatchObject({ budgetCents: null, usedCents: 5_000, level: 'none' });
-    // 冲销以后额度回来
-    expect((await api(ctx.app, payer, 'POST', `/api/erp/expenses/${c2.id}/void`, { reason: '登错了' })).status).toBe(200);
-    expect(cellOf(await grid(), deptB)).toMatchObject({ usedCents: 70_000, level: 'ok' });
-  });
-
-  it('门槛以内超预算：不拦登记，走「超预算报销」负责人 → 店主（8.2.12 起门槛以内也要负责人审）；负责人批完还要店主', async () => {
-    await ok(setBudget(deptC, 50_000), 200);
-    await ok(claim({ departmentId: deptC, lines: [line({ amountCents: 40_000 })] }));
-    const over = (await ok(claim({ departmentId: deptC, lines: [line({ amountCents: 20_000 })] }))).claim;
-    expect(over).toMatchObject({ status: 'submitted', overBudget: true, needsApproval: true });
-    expect(over.budgetCheck).toEqual([{ category: 'office', month, budgetCents: 50_000, usedBeforeCents: 40_000, claimCents: 20_000 }]);
-    expect(over.approval).toMatchObject({ docType: 'expense_over_budget', currentLevel: 1 });
-    expect(over.approval.stepLabels).toEqual(['负责人', '店主']);
-    // 审批页的摘要写着超了多少
-    const card = (await api(ctx.app, boss, 'GET', `/api/approvals/${over.approval.requestId}`)).body;
-    expect(card.doc.facts.find((f: { label: string }) => f.label === '超预算').value).toContain('超出 ¥100.00');
-    expect((await ok(approveClaim(over.id, approver), 200)).status).toBe('submitted');
-    expect((await ok(approveClaim(over.id, boss), 200)).status).toBe('confirmed');
-  });
-
-  it('门槛以上超预算：负责人 → 店主两级；店主为「超预算报销」建的规则优先', async () => {
-    await ok(setBudget(deptD, 300_000), 200);
-    await ok(claim({ departmentId: deptD, lines: [line({ amountCents: 100_000 })] }));
-    const big = (await ok(claim({ departmentId: deptD, lines: [line({ amountCents: 250_000 })] }))).claim;
-    expect(big).toMatchObject({ status: 'submitted', overBudget: true });
-    expect(big.approval.stepLabels).toEqual(['负责人', '店主']);
-    expect((await ok(approveClaim(big.id, approver), 200)).status).toBe('submitted');
-    expect((await ok(approveClaim(big.id, boss), 200)).status).toBe('confirmed');
-    // 店主建了「超预算报销」的规则：按规则（一级财务）
-    const rule = await api(ctx.app, boss, 'POST', '/api/approvals/rules', {
-      clientKey: randomUUID(),
-      docType: 'expense_over_budget',
-      minCents: 0,
-      steps: [{ group: 'finance' }],
-      note: '超预算财务看',
+  test('场景 1–2', async ({ step }) => {
+    await step('只有店主能设额度；额度从这个月起每月沿用，改下个月不影响这个月；保存时核对页面看到的额度', async () => {
+      expect((await api(ctx.app, coster, 'GET', `/api/erp/expenses/budgets?month=${month}`)).status).toBe(200);
+      const denied = await api(ctx.app, coster, 'PUT', '/api/erp/expenses/budgets', { month, cells: [{ departmentId: deptA, category: 'office', amountCents: 100_000, seenCents: null }] });
+      expect(denied.status).toBe(403);
+      expect(cellOf(await grid(), deptA)).toMatchObject({ budgetCents: null, fromMonth: null, level: 'none' });
+      const saved = await ok(setBudget(deptA, 100_000), 200);
+      expect(saved.changed).toBe(1);
+      expect(cellOf(saved.grid, deptA)).toMatchObject({ budgetCents: 100_000, fromMonth: month });
+      const next = shiftDate(`${month}-01`, 40).slice(0, 7);
+      expect(cellOf(await grid(next), deptA)).toMatchObject({ budgetCents: 100_000, fromMonth: month });
+      await ok(setBudget(deptA, 200_000, next), 200);
+      expect(cellOf(await grid(), deptA)).toMatchObject({ budgetCents: 100_000 });
+      expect(cellOf(await grid(next), deptA)).toMatchObject({ budgetCents: 200_000, fromMonth: next });
+      // 别人刚改过：页面看到的额度对不上，整批拒绝
+      const stale = await api(ctx.app, boss, 'PUT', '/api/erp/expenses/budgets', { month, cells: [{ departmentId: deptA, category: 'office', amountCents: 150_000, seenCents: 90_000 }] });
+      expect(stale.status).toBe(409);
+      expect(stale.body.error.code).toBe('BUDGET_CHANGED');
+      // 和现在一样的不动
+      expect((await ok(setBudget(deptA, 100_000), 200)).changed).toBe(0);
     });
-    expect(rule.status, JSON.stringify(rule.body)).toBe(201);
-    const ruled = (await ok(claim({ departmentId: deptD, lines: [line({ amountCents: 10_000 })] }))).claim;
-    expect(ruled.approval.stepLabels).toEqual(['财务']);
-    const r = rule.body.rules.find((x: { id: number }) => x.id === rule.body.id);
-    await ok(api(ctx.app, boss, 'POST', `/api/approvals/rules/${r.id}/active`, { version: r.version, active: false }), 200);
-  });
-
-  it('退回后重新提交按现在的额度再核对：额度调高以后不再超预算（退回的再提交照旧要确认）', async () => {
-    const [dept] = await ctx.sql<{ id: number }[]>`INSERT INTO departments (name) VALUES ('预算戊部') RETURNING id`;
-    const d = Number(dept!.id);
-    await ok(setBudget(d, 10_000), 200);
-    const c = (await ok(claim({ departmentId: d, lines: [line({ amountCents: 30_000 })] }))).claim;
-    expect(c.overBudget).toBe(true);
-    await ok(api(ctx.app, boss, 'POST', `/api/erp/expenses/${c.id}/return`, { reason: '超预算，先调额度' }), 200);
-    await ok(setBudget(d, 50_000), 200);
-    const again = await ok(api(ctx.app, coster, 'POST', `/api/erp/expenses/${c.id}/resubmit`, {}), 200);
-    expect(again).toMatchObject({ status: 'submitted', overBudget: false });
-    expect(again.budgetCheck).toEqual([{ category: 'office', month, budgetCents: 50_000, usedBeforeCents: 0, claimCents: 30_000 }]);
-    expect(again.approval).toMatchObject({ docType: 'expense_claim' });
-    expect(again.approval.stepLabels).toEqual(['负责人']);
-  });
-
-  it('两张同时登记：同一部门同一科目串行，只有后登记的那张算超预算', async () => {
-    const [dept] = await ctx.sql<{ id: number }[]>`INSERT INTO departments (name) VALUES ('预算己部') RETURNING id`;
-    const d = Number(dept!.id);
-    await ok(setBudget(d, 100_000), 200);
-    const [a, b] = await Promise.all([claim({ departmentId: d, lines: [line({ amountCents: 60_000 })] }), claim({ departmentId: d, lines: [line({ amountCents: 60_000 })] })]);
-    expect(a.status, JSON.stringify(a.body)).toBe(201);
-    expect(b.status, JSON.stringify(b.body)).toBe(201);
-    expect([a.body.claim.overBudget, b.body.claim.overBudget].sort()).toEqual([false, true]);
-  });
-
-  it('门槛以内、命中了审批规则的报销：登记进审批，不再报错（报销单的守护放开「要不要审批」）', async () => {
-    const rule = await api(ctx.app, boss, 'POST', '/api/approvals/rules', {
-      clientKey: randomUUID(),
-      docType: 'expense_claim',
-      minCents: 0,
-      maxCents: 1_000,
-      steps: [{ group: 'owner' }],
-      note: '十块以内店主看',
+    await step('占用 = 待确认、退回、已确认的报销明细；达到 80% 黄灯；撤回、冲销的不算；登记页带出额度与已占用', async () => {
+      await ok(setBudget(deptB, 100_000), 200);
+      const c1 = (await ok(claim({ departmentId: deptB, lines: [line({ amountCents: 70_000 })] }))).claim;
+      expect(c1).toMatchObject({ status: 'confirmed', overBudget: false });
+      expect(c1.budgetCheck).toEqual([{ category: 'office', month, budgetCents: 100_000, usedBeforeCents: 0, claimCents: 70_000 }]);
+      expect(cellOf(await grid(), deptB)).toMatchObject({ usedCents: 70_000, confirmedCents: 70_000, pendingCents: 0, level: 'ok' });
+      const c2 = (await ok(claim({ departmentId: deptB, lines: [line({ amountCents: 15_000 }), line({ name: '运费', category: 'freight', amountCents: 5_000 })] }))).claim;
+      expect(c2.overBudget).toBe(false);
+      // 运费没设额度，不算进核对
+      expect(c2.budgetCheck).toEqual([{ category: 'office', month, budgetCents: 100_000, usedBeforeCents: 70_000, claimCents: 15_000 }]);
+      expect(cellOf(await grid(), deptB)).toMatchObject({ usedCents: 85_000, level: 'warn' });
+      const usage = (await api(ctx.app, coster, 'GET', `/api/erp/expenses/budgets/usage?departmentId=${deptB}&date=${today}`)).body;
+      expect(usage.cells.find((c: any) => c.category === 'office')).toMatchObject({ budgetCents: 100_000, usedCents: 85_000, level: 'warn' });
+      expect(usage.cells.find((c: any) => c.category === 'freight')).toMatchObject({ budgetCents: null, usedCents: 5_000, level: 'none' });
+      // 冲销以后额度回来
+      expect((await api(ctx.app, payer, 'POST', `/api/erp/expenses/${c2.id}/void`, { reason: '登错了' })).status).toBe(200);
+      expect(cellOf(await grid(), deptB)).toMatchObject({ usedCents: 70_000, level: 'ok' });
     });
-    expect(rule.status, JSON.stringify(rule.body)).toBe(201);
-    const small = (await ok(claimRaw({ lines: [line({ amountCents: 500 })] }))).claim;
-    expect(small).toMatchObject({ status: 'submitted', needsApproval: true, overBudget: false });
-    expect(small.approval.stepLabels).toEqual(['店主']);
-    expect((await ok(approveClaim(small.id, boss), 200)).status).toBe('confirmed');
-    const r = rule.body.rules.find((x: { id: number }) => x.id === rule.body.id);
-    await ok(api(ctx.app, boss, 'POST', `/api/approvals/rules/${r.id}/active`, { version: r.version, active: false }), 200);
+  });
+
+  test('场景 3–5', async ({ step }) => {
+    await step('门槛以内超预算：不拦登记，走「超预算报销」负责人 → 店主（8.2.12 起门槛以内也要负责人审）；负责人批完还要店主', async () => {
+      await ok(setBudget(deptC, 50_000), 200);
+      await ok(claim({ departmentId: deptC, lines: [line({ amountCents: 40_000 })] }));
+      const over = (await ok(claim({ departmentId: deptC, lines: [line({ amountCents: 20_000 })] }))).claim;
+      expect(over).toMatchObject({ status: 'submitted', overBudget: true, needsApproval: true });
+      expect(over.budgetCheck).toEqual([{ category: 'office', month, budgetCents: 50_000, usedBeforeCents: 40_000, claimCents: 20_000 }]);
+      expect(over.approval).toMatchObject({ docType: 'expense_over_budget', currentLevel: 1 });
+      expect(over.approval.stepLabels).toEqual(['负责人', '店主']);
+      // 审批页的摘要写着超了多少
+      const card = (await api(ctx.app, boss, 'GET', `/api/approvals/${over.approval.requestId}`)).body;
+      expect(card.doc.facts.find((f: { label: string }) => f.label === '超预算').value).toContain('超出 ¥100.00');
+      expect((await ok(approveClaim(over.id, approver), 200)).status).toBe('submitted');
+      expect((await ok(approveClaim(over.id, boss), 200)).status).toBe('confirmed');
+    });
+    await step('门槛以上超预算：负责人 → 店主两级；店主为「超预算报销」建的规则优先', async () => {
+      await ok(setBudget(deptD, 300_000), 200);
+      await ok(claim({ departmentId: deptD, lines: [line({ amountCents: 100_000 })] }));
+      const big = (await ok(claim({ departmentId: deptD, lines: [line({ amountCents: 250_000 })] }))).claim;
+      expect(big).toMatchObject({ status: 'submitted', overBudget: true });
+      expect(big.approval.stepLabels).toEqual(['负责人', '店主']);
+      expect((await ok(approveClaim(big.id, approver), 200)).status).toBe('submitted');
+      expect((await ok(approveClaim(big.id, boss), 200)).status).toBe('confirmed');
+      // 店主建了「超预算报销」的规则：按规则（一级财务）
+      const rule = await api(ctx.app, boss, 'POST', '/api/approvals/rules', {
+        clientKey: randomUUID(),
+        docType: 'expense_over_budget',
+        minCents: 0,
+        steps: [{ group: 'finance' }],
+        note: '超预算财务看',
+      });
+      expect(rule.status, JSON.stringify(rule.body)).toBe(201);
+      const ruled = (await ok(claim({ departmentId: deptD, lines: [line({ amountCents: 10_000 })] }))).claim;
+      expect(ruled.approval.stepLabels).toEqual(['财务']);
+      const r = rule.body.rules.find((x: { id: number }) => x.id === rule.body.id);
+      await ok(api(ctx.app, boss, 'POST', `/api/approvals/rules/${r.id}/active`, { version: r.version, active: false }), 200);
+    });
+    await step('退回后重新提交按现在的额度再核对：额度调高以后不再超预算（退回的再提交照旧要确认）', async () => {
+      const [dept] = await ctx.sql<{ id: number }[]>`INSERT INTO departments (name) VALUES ('预算戊部') RETURNING id`;
+      const d = Number(dept!.id);
+      await ok(setBudget(d, 10_000), 200);
+      const c = (await ok(claim({ departmentId: d, lines: [line({ amountCents: 30_000 })] }))).claim;
+      expect(c.overBudget).toBe(true);
+      await ok(api(ctx.app, boss, 'POST', `/api/erp/expenses/${c.id}/return`, { reason: '超预算，先调额度' }), 200);
+      await ok(setBudget(d, 50_000), 200);
+      const again = await ok(api(ctx.app, coster, 'POST', `/api/erp/expenses/${c.id}/resubmit`, {}), 200);
+      expect(again).toMatchObject({ status: 'submitted', overBudget: false });
+      expect(again.budgetCheck).toEqual([{ category: 'office', month, budgetCents: 50_000, usedBeforeCents: 0, claimCents: 30_000 }]);
+      expect(again.approval).toMatchObject({ docType: 'expense_claim' });
+      expect(again.approval.stepLabels).toEqual(['负责人']);
+    });
+  });
+
+  test('场景 6–7', async ({ step }) => {
+    await step('两张同时登记：同一部门同一科目串行，只有后登记的那张算超预算', async () => {
+      const [dept] = await ctx.sql<{ id: number }[]>`INSERT INTO departments (name) VALUES ('预算己部') RETURNING id`;
+      const d = Number(dept!.id);
+      await ok(setBudget(d, 100_000), 200);
+      const [a, b] = await Promise.all([claim({ departmentId: d, lines: [line({ amountCents: 60_000 })] }), claim({ departmentId: d, lines: [line({ amountCents: 60_000 })] })]);
+      expect(a.status, JSON.stringify(a.body)).toBe(201);
+      expect(b.status, JSON.stringify(b.body)).toBe(201);
+      expect([a.body.claim.overBudget, b.body.claim.overBudget].sort()).toEqual([false, true]);
+    });
+    await step('门槛以内、命中了审批规则的报销：登记进审批，不再报错（报销单的守护放开「要不要审批」）', async () => {
+      const rule = await api(ctx.app, boss, 'POST', '/api/approvals/rules', {
+        clientKey: randomUUID(),
+        docType: 'expense_claim',
+        minCents: 0,
+        maxCents: 1_000,
+        steps: [{ group: 'owner' }],
+        note: '十块以内店主看',
+      });
+      expect(rule.status, JSON.stringify(rule.body)).toBe(201);
+      const small = (await ok(claimRaw({ lines: [line({ amountCents: 500 })] }))).claim;
+      expect(small).toMatchObject({ status: 'submitted', needsApproval: true, overBudget: false });
+      expect(small.approval.stepLabels).toEqual(['店主']);
+      expect((await ok(approveClaim(small.id, boss), 200)).status).toBe('confirmed');
+      const r = rule.body.rules.find((x: { id: number }) => x.id === rule.body.id);
+      await ok(api(ctx.app, boss, 'POST', `/api/approvals/rules/${r.id}/active`, { version: r.version, active: false }), 200);
+    });
   });
 });
 

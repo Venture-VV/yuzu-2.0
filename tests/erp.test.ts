@@ -5,6 +5,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { ERP_MODULE_KEYS, ERP_MODULES, erpModuleOfApi, erpModuleOfPage } from '../src/shared/erp';
 import { createStaff } from '../src/server/modules/staff';
 import { api, login, PASSWORD, setup, type TestContext } from './helpers';
@@ -54,8 +55,8 @@ describe('模块注册表', () => {
 // 8.0.20 起所有模块默认开（店主 2026-11-14，KG1）；原来员工食堂、安保巡场默认关
 const OFF_BY_DEFAULT: string[] = [];
 
-describe('ERP 模块开关', () => {
-  it('升级后默认开启（8.0.20 起员工食堂、安保巡场也默认开）；会话带实际能用的模块；能进 ERP 的人都能看模块列表，前台岗位不能', async () => {
+test('ERP 模块开关', async ({ step }) => {
+  await step('升级后默认开启（8.0.20 起员工食堂、安保巡场也默认开）；会话带实际能用的模块；能进 ERP 的人都能看模块列表，前台岗位不能', async () => {
     // 员工食堂（docs/CANTEEN.md，K1）、安保巡场（8.0.9，docs/PATROL_V809.md，依赖员工食堂）原来默认关，8.0.20 起与其余一样默认开
     expect(ERP_MODULE_KEYS.filter((k) => !ERP_MODULES[k].defaultEnabled)).toEqual(OFF_BY_DEFAULT);
     expect(await modules(ctx.owner)).toEqual(ERP_MODULE_KEYS.filter((k) => !OFF_BY_DEFAULT.includes(k)));
@@ -65,8 +66,7 @@ describe('ERP 模块开关', () => {
     expect(list.body.updatedBy).toBeNull();
     expect((await api(ctx.app, ctx.clerk, 'GET', '/api/erp/modules')).status).toBe(403);
   });
-
-  it('只有店主能改开关；不认识的模块拒绝；改动记审计', async () => {
+  await step('只有店主能改开关；不认识的模块拒绝；改动记审计', async () => {
     expect((await switchModules(boss, { modules: { revenue: false } })).status).toBe(403);
     expect((await switchModules(ctx.owner, { modules: { crm: true } })).status).toBe(400);
     const r = await switchModules(ctx.owner, { modules: { revenue: false } });
@@ -80,8 +80,7 @@ describe('ERP 模块开关', () => {
     expect((await switchModules(ctx.owner, { modules: { revenue: true } })).status).toBe(200);
     expect(await modules(boss)).toContain('revenue');
   });
-
-  it('关掉库存：库存、采购、货款、审批待办、合同、付款都用不了（依赖库存），接口拒绝；营业数据不受影响；再开就恢复', async () => {
+  await step('关掉库存：库存、采购、货款、审批待办、合同、付款都用不了（依赖库存），接口拒绝；营业数据不受影响；再开就恢复', async () => {
     expect((await switchModules(ctx.owner, { modules: { inventory: false } })).status).toBe(200);
     try {
       const info = (await api(ctx.app, ctx.owner, 'GET', '/api/erp/modules')).body.modules as { key: string; switchedOn: boolean; enabled: boolean }[];
@@ -165,8 +164,7 @@ describe('ERP 模块开关', () => {
     expect((await api(ctx.app, ctx.owner, 'GET', '/api/inventory/materials')).status).toBe(200);
     expect(await modules(ctx.owner)).toEqual(ERP_MODULE_KEYS.filter((k) => !OFF_BY_DEFAULT.includes(k)));
   });
-
-  it('关掉采购只拦采购：库存、货款照常', async () => {
+  await step('关掉采购只拦采购：库存、货款照常', async () => {
     expect((await switchModules(ctx.owner, { modules: { purchasing: false } })).status).toBe(200);
     try {
       expect((await api(ctx.app, ctx.owner, 'GET', '/api/purchase-orders')).body.error.code).toBe('ERP_MODULE_DISABLED');
@@ -178,8 +176,8 @@ describe('ERP 模块开关', () => {
   });
 });
 
-describe('营业数据（只读）', () => {
-  it('店主、店总能看，与经营总览同一口径；前台岗位与库存职责（含对账付款）不能看', async () => {
+test('营业数据（只读）', async ({ step }) => {
+  await step('店主、店总能看，与经营总览同一口径；前台岗位与库存职责（含对账付款）不能看', async () => {
     const today = (await api(ctx.app, ctx.owner, 'GET', '/api/auth/me')).body.today as string;
     const q = `?from=${today}&to=${today}`;
     const r = await api(ctx.app, boss, 'GET', `/api/erp/revenue${q}`);
@@ -203,8 +201,7 @@ describe('营业数据（只读）', () => {
     for (const cookie of [ctx.clerk, finance, stock]) expect((await api(ctx.app, cookie, 'GET', `/api/erp/revenue${q}`)).status).toBe(403);
     expect((await api(ctx.app, boss, 'GET', `/api/erp/revenue?from=${today}&to=2999-01-01`)).status).toBe(400);
   });
-
-  it('列出已确认日结的营业日；模块关闭时拒绝', async () => {
+  await step('列出已确认日结的营业日；模块关闭时拒绝', async () => {
     const today = (await api(ctx.app, ctx.owner, 'GET', '/api/auth/me')).body.today as string;
     const [owner] = await ctx.sql<{ id: number }[]>`SELECT id FROM staff WHERE username = 'owner'`;
     await ctx.sql`

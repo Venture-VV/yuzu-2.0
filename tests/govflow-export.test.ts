@@ -2,6 +2,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { act, newDoc, okShot, setupPeople, yuan, type People } from './govflow-helpers';
 import { hashRequest } from '../src/server/lib/idempotency';
 import { todayIn } from '../src/server/lib/dates';
@@ -34,8 +35,8 @@ afterAll(async () => {
   await ctx.sql.end();
 });
 
-describe('微信特批：登记时必传 OK 截图', () => {
-  it('不传、传 PDF、内容对不上的都拒绝；登记后补登只要需求说明', async () => {
+test('微信特批：登记时必传 OK 截图', async ({ step }) => {
+  await step('不传、传 PDF、内容对不上的都拒绝；登记后补登只要需求说明', async () => {
     expect((await special({ okScreenshot: undefined })).status).toBe(400);
     expect((await special({ okScreenshot: { ...okShot(), mime: 'application/pdf' } })).status).toBe(400);
     expect((await special({ okScreenshot: { ...okShot(), mime: 'image/jpeg' } })).body.error.code).toBe('GF_FILE_TYPE');
@@ -48,8 +49,7 @@ describe('微信特批：登记时必传 OK 截图', () => {
     expect(b.status, JSON.stringify(b.body)).toBe(200);
     expect(b.body.backfilledAt).not.toBeNull();
   });
-
-  it('同一张截图用在两笔特批上：照样登记（只提示），两笔都标出对方', async () => {
+  await step('同一张截图用在两笔特批上：照样登记（只提示），两笔都标出对方', async () => {
     const shot = okShot('same-screenshot');
     const a = await special({ okScreenshot: shot });
     const b = await special({ okScreenshot: shot });

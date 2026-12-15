@@ -1,6 +1,7 @@
 // 后厨完善第二步（8.4.5，店主 2026-12-06，docs/KITCHEN_OVERVIEW.md 第 2.3–2.4 节）：损耗快记（走自动扣料，不开报损单、不走确认）、备菜到期倒计时。
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import type { PrepItem, WasteDay, WasteOptions } from '../src/shared/kitchen-waste';
 import { todayIn } from '../src/server/modules/inventory/common';
 import { voidDoc } from '../src/server/modules/inventory/docs';
@@ -49,8 +50,8 @@ beforeAll(async () => {
 }, 60_000);
 afterAll(async () => ctx.close());
 
-describe('损耗快记', () => {
-  it('能选的：设了用料的菜、管库存的原料、在用的托盘、仓；自动扣料开着', async () => {
+test('损耗快记', async ({ step }) => {
+  await step('能选的：设了用料的菜、管库存的原料、在用的托盘、仓；自动扣料开着', async () => {
     const o = (await api<WasteOptions>(ctx.app, ctx.clerk, 'GET', '/api/kitchen/waste/options')).body;
     expect(o.items.find((i) => i.id === item['红烧肉'])).toMatchObject({ hasRecipe: true });
     expect(o.materials.map((m) => m.name)).toEqual(expect.arrayContaining(['五花肉', '草莓']));
@@ -58,8 +59,7 @@ describe('损耗快记', () => {
     expect(o.deducting).toBe(true);
     expect(o.warehouses.some((w) => w.id === o.defaultWarehouseId)).toBe(true);
   });
-
-  it('记菜品：按成本卡折成用料，扣料任务合成耗用单（不进审批）；同一个编号重发只记一条，内容不同拒绝', async () => {
+  await step('记菜品：按成本卡折成用料，扣料任务合成耗用单（不进审批）；同一个编号重发只记一条，内容不同拒绝', async () => {
     const key = randomUUID();
     const r = await waste({ clientKey: key, reason: 'leftover', subject: 'item', subjectId: item['红烧肉'], qtyMilli: q(2) });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
@@ -88,8 +88,7 @@ describe('损耗快记', () => {
     expect(mine.records.find((x) => x.id === rec.id)!.costCents).toBe(1800);
     expect(mine.byReason.find((b) => b.reason === 'leftover')).toMatchObject({ count: 1, costCents: 1800 });
   });
-
-  it('记原料：按数量扣，小数位要对；托盘只记不扣；份数要是整数', async () => {
+  await step('记原料：按数量扣，小数位要对；托盘只记不扣；份数要是整数', async () => {
     const r = await waste({ reason: 'spoiled', subject: 'material', subjectId: mat['草莓'], qtyMilli: q(1.5) });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     expect(r.body.records[0]).toMatchObject({ subject: 'material', unit: '千克', deducted: true });
@@ -102,8 +101,7 @@ describe('损耗快记', () => {
     await run();
     expect(await stock(mat['草莓']!)).toBe(before - q(1.5) - 1);
   });
-
-  it('撤销：今天的能撤、要写原因，扣的料冲回；撤过的再撤照旧；记录只追加', async () => {
+  await step('撤销：今天的能撤、要写原因，扣的料冲回；撤过的再撤照旧；记录只追加', async () => {
     const r = await waste({ reason: 'dropped', subject: 'item', subjectId: item['红烧肉'], qtyMilli: q(1) });
     const id = r.body.records[0]!.id;
     expect((await api(ctx.app, ctx.clerk, 'POST', `/api/kitchen/waste/${id}/void`, { reason: '' })).status).toBe(400);
@@ -130,8 +128,7 @@ describe('损耗快记', () => {
     expect(past.status).toBe(409);
     expect(code(past)).toBe('WASTE_PAST_DAY');
   });
-
-  it('自动扣料关着：只记损耗、不扣库存', async () => {
+  await step('自动扣料关着：只记损耗、不扣库存', async () => {
     expect((await api(ctx.app, ctx.owner, 'PUT', '/api/inventory/usage/rules', { enabled: false })).status).toBe(200);
     const r = await waste({ reason: 'returned', subject: 'item', subjectId: item['红烧肉'], qtyMilli: q(1) });
     expect(r.body.records[0]).toMatchObject({ deducted: false });
@@ -420,9 +417,9 @@ describe('撤销已入账的损耗（8.4.7 验收 P1，#269）', () => {
   });
 });
 
-describe('备菜到期', () => {
+test('备菜到期', async ({ step }) => {
   type Admin = PrepItem[];
-  it('后台一键加常用的（重发不多加），改能放多久；前台账号不能改', async () => {
+  await step('后台一键加常用的（重发不多加），改能放多久；前台账号不能改', async () => {
     const a = await api<Admin>(ctx.app, ctx.owner, 'POST', '/api/admin/dining/prep-items/presets');
     expect(a.status).toBe(200);
     const n = a.body.length;
@@ -434,8 +431,7 @@ describe('备菜到期', () => {
     const put = await api<Admin>(ctx.app, ctx.owner, 'PUT', `/api/admin/dining/prep-items/${melon.id}`, { name: '切好的西瓜', shelfMinutes: 90, sortOrder: 0, active: true });
     expect(put.body.find((p) => p.id === melon.id)!.shelfMinutes).toBe(90);
   });
-
-  it('做一批（重发只记一批）、用完；倒掉记一条损耗（到点了是过期）；别人记过的再点说清楚', async () => {
+  await step('做一批（重发只记一批）、用完；倒掉记一条损耗（到点了是过期）；别人记过的再点说清楚', async () => {
     const list = (await api<PrepItem[]>(ctx.app, ctx.clerk, 'GET', '/api/kitchen/prep')).body;
     const melon = list.find((p) => p.name === '切好的西瓜')!;
     const key = randomUUID();

@@ -7,6 +7,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import type { MemberRefundPlan } from '../src/shared/member-refunds';
 import type { MemberAccountHistory, MergeCheck } from '../src/shared/member-admin';
 import type { MembershipRules } from '../src/shared/membership';
@@ -59,8 +60,8 @@ const merge = (source: number, c: MergeCheck, extra: Record<string, unknown> = {
     ...extra,
   });
 
-describe('停用 / 启用（M76）', () => {
-  it('店员不能停用；店主停用写原因，停用后不能充值、VIP 柜按散客；同一编号重提返回原来那条，内容不同拒绝', async () => {
+test('停用 / 启用（M76）', async ({ step }) => {
+  await step('店员不能停用；店主停用写原因，停用后不能充值、VIP 柜按散客；同一编号重提返回原来那条，内容不同拒绝', async () => {
     const m = (await createMember(ctx, '停用会员', '19933330001')).id;
     await recharge(m, yuan(10000));
     expect((await setStatus(m, 'frozen', ctx.clerk)).status).toBe(403);
@@ -82,8 +83,7 @@ describe('停用 / 启用（M76）', () => {
     expect((await memberGradeBadges(ctx.sql, [m], today)).get(m)!.lockerLevel).toBeGreaterThan(0);
     expect((await historyOf(m)).statusEvents.map((e) => e.toStatus)).toEqual(['active', 'frozen']);
   });
-
-  it('有在店手牌不能停用；确认作废以后原请求再到也不生效', async () => {
+  await step('有在店手牌不能停用；确认作废以后原请求再到也不生效', async () => {
     const m = (await createMember(ctx, '在店会员', '19933330002')).id;
     const v = await api(ctx.app, ctx.clerk, 'POST', '/api/frontdesk/checkins', { clientKey: randomUUID(), guests: [{ tagCode: 'A001', zone: 'male', memberId: m }] });
     expect(v.status, JSON.stringify(v.body)).toBe(201);
@@ -122,12 +122,12 @@ describe('换手机号（M77）', () => {
   });
 });
 
-describe('合并（M78、M79）', () => {
+test('合并（M78、M79）', async ({ step }) => {
   let source: number;
   let target: number;
   let mergeNo: string;
 
-  it('核对：两位的余额、档阶与合并以后的档阶；前提不满足的列出原因', async () => {
+  await step('核对：两位的余额、档阶与合并以后的档阶；前提不满足的列出原因', async () => {
     source = (await createMember(ctx, '旧档案', '19933330020')).id;
     target = (await createMember(ctx, '新档案', '19933330021')).id;
     await recharge(source, yuan(12000), 'wechat');
@@ -159,8 +159,7 @@ describe('合并（M78、M79）', () => {
     // 页面核对之后余额变了：拒绝
     expect((await merge(source, { ...c, principal: yuan(1) })).body.error.code).toBe('MERGE_CHANGED');
   });
-
-  it('合并：余额与赠金批次转过去，目标取高的档阶，来源停用并记「合并到」；同一编号重提返回原来那张；自检全过', async () => {
+  await step('合并：余额与赠金批次转过去，目标取高的档阶，来源停用并记「合并到」；同一编号重提返回原来那张；自检全过', async () => {
     const c = await checkMerge(source, target);
     const key = randomUUID();
     const done = await merge(source, c, { clientKey: key });
@@ -189,8 +188,7 @@ describe('合并（M78、M79）', () => {
     expect(checks.filter((x) => !x.ok)).toEqual([]);
     expect(checks.filter((x) => x.label.startsWith('会员合并'))).toHaveLength(2);
   });
-
-  it('合并以后：来源会员不能再撤销合并前的消费、不能接待、不能改资料、不能再合并；线上到账记到目标会员', async () => {
+  await step('合并以后：来源会员不能再撤销合并前的消费、不能接待、不能改资料、不能再合并；线上到账记到目标会员', async () => {
     const [cons] = await ctx.sql<{ id: number }[]>`SELECT id FROM consumptions WHERE member_id = ${source}`;
     const rev = await api(ctx.app, ctx.owner, 'POST', `/api/consumptions/${cons!.id}/reverse`, { idempotencyKey: randomUUID(), reason: '合并后撤销' });
     expect(rev.body.error.code).toBe('MEMBER_MERGED');
@@ -203,8 +201,7 @@ describe('合并（M78、M79）', () => {
     const online = await ctx.sql.begin((tx) => rechargeOnline(tx, deps, { memberId: source, paidAmount: yuan(500), planId: null, paymentRef: 'WX-AFTER-MERGE', orderNo: 'MP-M1' }));
     expect(online).toMatchObject({ memberId: target, mergedFrom: source });
   });
-
-  it('储值退回：并进来的本金算作「合并转入」一笔（没有原收款方式，员工选）；最近的先退', async () => {
+  await step('储值退回：并进来的本金算作「合并转入」一笔（没有原收款方式，员工选）；最近的先退', async () => {
     const plan = (await api(ctx.app, ctx.clerk, 'GET', `/api/members/${target}/refund-plan`)).body as MemberRefundPlan;
     expect(plan.sources.map((s) => [s.source, s.docNo, s.method, s.remaining])).toEqual([
       ['recharge', expect.any(String), 'wechat', yuan(500)],
@@ -213,8 +210,7 @@ describe('合并（M78、M79）', () => {
     ]);
     expect((await api(ctx.app, ctx.clerk, 'GET', `/api/members/${source}/refund-plan`)).body.blocked).toBeTruthy();
   });
-
-  it('前提：有能用的券、在店手牌、已停用的都不能合并；确认作废以后原请求不生效', async () => {
+  await step('前提：有能用的券、在店手牌、已停用的都不能合并；确认作废以后原请求不生效', async () => {
     const a = (await createMember(ctx, '有券的', '19933330030')).id;
     const b = (await createMember(ctx, '目标', '19933330031')).id;
     const tpl = await api(ctx.app, ctx.owner, 'POST', '/api/coupons/templates', { clientKey: randomUUID(), name: '合并前的券', kind: 'cash', faceValue: 1000, validity: 'days', validDays: 30 });
@@ -270,8 +266,8 @@ const groupCheckin = (memberId: number, codes: [string, string]) =>
   });
 const openVisitsOf = async (memberId: number) => (await ctx.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM visits WHERE member_id = ${memberId} AND status = 'open'`)[0]!.n;
 
-describe('接待与合并、停用并发（测试会话 dcbf252 的 P2：接待在会员一行的共享锁里再核对一次）', () => {
-  it('接待已经核对过「没合并」、还没写来访时合并提交：接待被拒 MEMBER_MERGED，原档案不会在店', async () => {
+test('接待与合并、停用并发（测试会话 dcbf252 的 P2：接待在会员一行的共享锁里再核对一次）', async ({ step }) => {
+  await step('接待已经核对过「没合并」、还没写来访时合并提交：接待被拒 MEMBER_MERGED，原档案不会在店', async () => {
     const source = (await createMember(ctx, '并发旧档案', '19933330040')).id;
     const target = (await createMember(ctx, '并发新档案', '19933330041')).id;
     await recharge(source, yuan(1000));
@@ -294,8 +290,7 @@ describe('接待与合并、停用并发（测试会话 dcbf252 的 P2：接待�
     expect(await balanceOf(ctx, source)).toEqual({ principal: 0, bonus: 0 });
     expect((await consistencyChecks(ctx.sql, ctx.config.timezone)).filter((x) => !x.ok)).toEqual([]);
   });
-
-  it('接待先拿到会员一行的共享锁：合并等它写完来访，再核对时看到在店手牌，拒绝合并', async () => {
+  await step('接待先拿到会员一行的共享锁：合并等它写完来访，再核对时看到在店手牌，拒绝合并', async () => {
     const source = (await createMember(ctx, '先接待的旧档案', '19933330042')).id;
     const target = (await createMember(ctx, '先接待的新档案', '19933330043')).id;
     const check = await checkMerge(source, target);
@@ -332,8 +327,7 @@ describe('接待与合并、停用并发（测试会话 dcbf252 的 P2：接待�
       });
     expect((await memberMergeChecks(ctx.sql)).every((x) => x.ok)).toBe(true);
   });
-
-  it('接待核对之后会员被停用：接待被拒 MEMBER_CHANGED（VIP 柜按停用前算的不作数），重新核对后按散客接待', async () => {
+  await step('接待核对之后会员被停用：接待被拒 MEMBER_CHANGED（VIP 柜按停用前算的不作数），重新核对后按散客接待', async () => {
     const m = (await createMember(ctx, '并发停用', '19933330044')).id;
     const release = await hold('LOCK TABLE visit_groups IN SHARE MODE');
     const pending = groupCheckin(m, ['A007', 'A008']);

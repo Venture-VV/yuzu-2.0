@@ -1,6 +1,7 @@
 // 文档检查（工程治理一期，scripts/check-docs.mjs）：每一条认得出该认的、放得过该放的。不要数据库。
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { test } from './steps';
 // @ts-expect-error 脚本是 .mjs，没有类型声明
 import * as docsCheck from '../scripts/check-docs.mjs';
 
@@ -208,11 +209,11 @@ describe('文档检查', () => {
     expect(patternToRegExp('miniprogram/').test('miniprogram/src/app.ts')).toBe(true);
   });
 
-  describe('决定编号不撞号（第 7 项，进化线 E13）', () => {
+  test('决定编号不撞号（第 7 项，进化线 E13）', async ({ step }) => {
     const table = (rows: string[]) => ['| 编号 | 事项 | 默认 |', '| ---- | ---- | ---- |', ...rows.map((id) => `| ${id} | 事项 | 默认 |`)].join('\n');
     const doc = (...groups: [string, string[]][]) => ['# 待确认经营事项', '', ...groups.flatMap(([title, ids]) => [`### ${title}`, '', table(ids), ''])].join('\n');
 
-    it('E1 那一次：新开的一组用了别的组已经用过的前缀 JX，报出来，指出两组和行号', () => {
+    await step('E1 那一次：新开的一组用了别的组已经用过的前缀 JX，报出来，指出两组和行号', () => {
       const text = doc(['8.0.20 那一批', ['JX1', 'JX2', 'JX3']], ['进化线', ['JX1', 'JX2']]);
       const problems = decisionPrefixProblems(text, 'docs/PENDING_DECISIONS.md', {});
       expect(problems.some((p) => p.includes('前缀 JX 撞号') && p.includes('「8.0.20 那一批」') && p.includes('「进化线」'))).toBe(true);
@@ -220,13 +221,11 @@ describe('文档检查', () => {
       // 不同的前缀就放过
       expect(decisionPrefixProblems(doc(['8.0.20 那一批', ['JX1', 'JX2', 'JX3']], ['进化线', ['JH1', 'JH2']]), undefined, {})).toEqual([]);
     });
-
-    it('编号范围叠在一起也算撞（新组从 JX2 编起，没有一模一样的编号）；同一组里同一个编号写两遍也报', () => {
+    await step('编号范围叠在一起也算撞（新组从 JX2 编起，没有一模一样的编号）；同一组里同一个编号写两遍也报', () => {
       expect(decisionPrefixProblems(doc(['甲', ['JX1', 'JX5']], ['乙', ['JX2', 'JX3']]), undefined, {})).toEqual([expect.stringContaining('前缀 JX 撞号')]);
       expect(decisionPrefixProblems(doc(['甲', ['M1', 'M2', 'M01']]), undefined, {})).toEqual([expect.stringContaining('编号 M1 写了 2 遍')]);
     });
-
-    it('放得过：接着编号的续篇、带后缀的子条目、表头、代码块里的样例', () => {
+    await step('放得过：接着编号的续篇、带后缀的子条目、表头、代码块里的样例', () => {
       const text = [
         doc(['人脸 2.0', ['FV1', 'FV9']], ['食堂刷脸', ['FV10', 'FV14']], ['改录入', ['FV15', 'FV19']]),
         doc(['复核', ['V71-a', 'V71-b', '**CX00**', 'CX01']]),
@@ -239,8 +238,7 @@ describe('文档检查', () => {
       expect(ids.map((x) => x.key)).toEqual(['FV1', 'FV9', 'FV10', 'FV14', 'FV15', 'FV19', 'V71-a', 'V71-b', 'CX0', 'CX1']);
       expect(ids[2]?.group.title).toBe('食堂刷脸');
     });
-
-    it('历史基线里的前缀只核对组数与重复次数：不超过放过，再开一组或再写一遍报出来', () => {
+    await step('历史基线里的前缀只核对组数与重复次数：不超过放过，再开一组或再写一遍报出来', () => {
       const baseline = { V: { groups: 2, repeat: 2, why: '原有' } };
       const old = doc(['8.0.7', ['V1', 'V2']], ['8.0.18', ['V1', 'V2']]);
       expect(decisionPrefixProblems(old, undefined, baseline)).toEqual([]);
@@ -249,8 +247,7 @@ describe('文档检查', () => {
         expect.stringContaining('编号 V1 写了 3 遍，超过历史基线 2 遍'),
       ]);
     });
-
-    it('仓库里现有的 docs/PENDING_DECISIONS.md 全部通过、历史基线一条都不多给；末尾再开一组 JX 就报', () => {
+    await step('仓库里现有的 docs/PENDING_DECISIONS.md 全部通过、历史基线一条都不多给；末尾再开一组 JX 就报', () => {
       const real = readFileSync('docs/PENDING_DECISIONS.md', 'utf8');
       expect(decisionPrefixProblems(real)).toEqual([]);
       for (const [prefix, entry] of Object.entries(DECISION_PREFIX_BASELINE)) {
@@ -259,8 +256,7 @@ describe('文档检查', () => {
       }
       expect(decisionPrefixProblems(`${real}\n${doc(['进化线（重开）', ['JX1', 'JX2']])}`)).toEqual(expect.arrayContaining([expect.stringContaining('前缀 JX 撞号')]));
     });
-
-    it('接进整套检查：撞号的决定文档让 check:docs 不过', () => {
+    await step('接进整套检查：撞号的决定文档让 check:docs 不过', () => {
       const clash = doc(['8.0.20 那一批', ['JX1']], ['进化线', ['JX1']]);
       expect(problemsOf({ 'docs/PENDING_DECISIONS.md': clash })).toEqual([expect.stringContaining('docs/PENDING_DECISIONS.md 的决定编号撞号 2 处')]);
       expect(problemsOf({ 'docs/PENDING_DECISIONS.md': doc(['进化线', ['JH1']]) })).toEqual([]);

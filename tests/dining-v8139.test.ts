@@ -2,6 +2,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { createStaff } from '../src/server/modules/staff';
 import { api, login, PASSWORD, setup, type TestContext } from './helpers';
 
@@ -56,8 +57,8 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx.close());
 
-describe('菜品的计价方式（R5、R15、R16）', () => {
-  it('只有有改价权限的能改计价方式，记审计；菜单带上计价方式', async () => {
+test('菜品的计价方式（R5、R15、R16）', async ({ step }) => {
+  await step('只有有改价权限的能改计价方式，记审计；菜单带上计价方式', async () => {
     expect((await api(ctx.app, ctx.clerk, 'POST', `/api/dining/dishes/${item['清蒸石斑']}/price-mode`, { priceMode: 'weight' })).status).toBe(403);
     expect((await api(ctx.app, ctx.owner, 'POST', `/api/dining/dishes/${item['清蒸石斑']}/price-mode`, { priceMode: 'weight' })).body).toEqual({ id: item['清蒸石斑'], priceMode: 'weight' });
     expect((await api(ctx.app, ctx.owner, 'POST', `/api/dining/dishes/${item['开瓶费']}/price-mode`, { priceMode: 'open' })).status).toBe(200);
@@ -69,8 +70,7 @@ describe('菜品的计价方式（R5、R15、R16）', () => {
     const [a] = await ctx.sql<{ detail: { from: string; to: string } }[]>`SELECT detail FROM audit_logs WHERE action = 'dish_price_mode' AND target_id = ${item['清蒸石斑']!}`;
     expect(a!.detail).toMatchObject({ from: 'fixed', to: 'weight' });
   });
-
-  it('桌台点单：称重按每斤单价 × 斤数记一份，单价可改；杂项填一次金额，退的时候整行退；按价目的不能改价', async () => {
+  await step('桌台点单：称重按每斤单价 × 斤数记一份，单价可改；杂项填一次金额，退的时候整行退；按价目的不能改价', async () => {
     const s = await open(table['A1']!);
     // 称重：1.35 斤 × ¥168 = ¥226.80；没填斤数拒绝；按价目的菜带了价拒绝
     expect((await order(s, [{ itemId: item['清蒸石斑'], quantity: 1 }], 16800)).body.error.code).toBe('DISH_NEEDS_WEIGHT');
@@ -101,8 +101,7 @@ describe('菜品的计价方式（R5、R15、R16）', () => {
     expect(v.status, JSON.stringify(v.body)).toBe(200);
     expect((await detail(s)).lines.filter((l) => l.name === '开瓶费').length).toBe(1);
   });
-
-  it('手牌点单同样按填的价、斤数计', async () => {
+  await step('手牌点单同样按填的价、斤数计', async () => {
     const v = await checkin();
     const r = await wristOrder(v, [{ itemId: item['清蒸石斑'], quantity: 1, weight: 200 }], 33600);
     expect(r.status, JSON.stringify(r.body)).toBe(200);

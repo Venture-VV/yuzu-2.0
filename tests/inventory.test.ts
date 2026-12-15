@@ -3,6 +3,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { todayIn } from '../src/server/modules/inventory/common';
 import { createStaff } from '../src/server/modules/staff';
 import { api, login, PASSWORD, setup, type TestContext, useLegacyQuoteThreshold } from './helpers';
@@ -191,8 +192,8 @@ describe('核心案例（库存部分）：拖鞋 箱入双出、拒收、领用
   });
 });
 
-describe('包装换算与退回', () => {
-  it('饮用水箱入瓶出：退回 12 瓶、报损 4 瓶', async () => {
+test('包装换算与退回', async ({ step }) => {
+  await step('饮用水箱入瓶出：退回 12 瓶、报损 4 瓶', async () => {
     const water = await material('M018', { name: '瓶装饮用水', inventoryUnit: '瓶', purchaseUnit: '箱', purchaseFactorMilli: q(24) });
     await opening(water.id, q(48));
     const waterPo = await approvedPo(water.id, q(10), 3600);
@@ -238,8 +239,7 @@ describe('包装换算与退回', () => {
     expect(detail.body.children.map((c: { docNo: string }) => c.docNo)).toEqual([back.docNo]);
     expect(detail.body.lines[0].returnedMilli).toBe(q(12));
   });
-
-  it('直接耗用只出库一次；小数位按物料精度校验', async () => {
+  await step('直接耗用只出库一次；小数位按物料精度校验', async () => {
     const bags = await material('M014', { name: '垃圾袋卷', inventoryUnit: '卷', purchaseUnit: '包', purchaseFactorMilli: q(10) });
     await opening(bags.id, q(10));
     const use = await okDoc(keeper, { docType: 'direct_use', note: '总库清洁', lines: [{ materialId: bags.id, qtyMilli: q(1) }] });
@@ -291,8 +291,8 @@ describe('初始库存、库存不足与冲销', () => {
   });
 });
 
-describe('盘点期间有新收发', () => {
-  it('旧盘点结果不能覆盖新变动，需要按最新账面重新核对', async () => {
+test('盘点期间有新收发', async ({ step }) => {
+  await step('旧盘点结果不能覆盖新变动，需要按最新账面重新核对', async () => {
     const m = await material('M012', { name: '卷纸', inventoryUnit: '卷', purchaseUnit: '提', purchaseFactorMilli: q(10) });
     await opening(m.id, q(90));
     const count = await okDoc(keeper, { docType: 'count', action: 'save', lines: [{ materialId: m.id, countedMilli: q(89) }] });
@@ -334,8 +334,7 @@ describe('盘点期间有新收发', () => {
     expect(late.body.error.code).toBe('COUNT_STALE');
     expect(await stockOf(m.id)).toBe(q(79));
   });
-
-  it('页面上的账面数与服务端不一致时拒绝建单（填实盘期间有收发）', async () => {
+  await step('页面上的账面数与服务端不一致时拒绝建单（填实盘期间有收发）', async () => {
     const m = await material('M015', { name: '丁腈手套', inventoryUnit: '盒', purchaseUnit: '箱', purchaseFactorMilli: q(10) });
     await opening(m.id, q(4));
     // 员工看到账面 4 盒时开始数，期间别人领走 1 盒
@@ -347,8 +346,7 @@ describe('盘点期间有新收发', () => {
     expect(ok.status).toBe(201);
     expect(ok.body.doc.status).toBe('confirmed');
   });
-
-  it('没有差异的盘点直接生效，不产生调整流水', async () => {
+  await step('没有差异的盘点直接生效，不产生调整流水', async () => {
     const m = await material('M013', { name: '抽纸', inventoryUnit: '包', purchaseUnit: '箱', purchaseFactorMilli: q(30) });
     await opening(m.id, q(60));
     const count = await okDoc(keeper, { docType: 'count', lines: [{ materialId: m.id, countedMilli: q(60) }] });
@@ -358,8 +356,8 @@ describe('盘点期间有新收发', () => {
   });
 });
 
-describe('重复提交与并发', () => {
-  it('同一操作编号重试只生效一次；改了内容的重放被拒绝', async () => {
+test('重复提交与并发', async ({ step }) => {
+  await step('同一操作编号重试只生效一次；改了内容的重放被拒绝', async () => {
     const m = await material('M060', { name: '牙具套装', inventoryUnit: '套' });
     await opening(m.id, q(50));
     const key = randomUUID();
@@ -382,8 +380,7 @@ describe('重复提交与并发', () => {
     const missing = await api(ctx.app, keeper, 'GET', `/api/inventory/docs/by-key/${randomUUID()}`);
     expect(missing.body.found).toBe(false);
   });
-
-  it('并发领用不会产生负库存', async () => {
+  await step('并发领用不会产生负库存', async () => {
     const m = await material('M061', { name: '一次性梳子', inventoryUnit: '把' });
     await opening(m.id, q(10));
     const results = await Promise.all(Array.from({ length: 6 }, () => doc(keeper, { docType: 'issue', departmentId: deptId, handler: '浴区', lines: [{ materialId: m.id, qtyMilli: q(3) }] })));
@@ -392,8 +389,7 @@ describe('重复提交与并发', () => {
     expect(results.filter((r) => r.status === 422).every((r) => r.body.error.code === 'INSUFFICIENT_STOCK')).toBe(true);
     expect(await stockOf(m.id)).toBe(q(1));
   });
-
-  it('同一单内多行同一物料合并校验库存', async () => {
+  await step('同一单内多行同一物料合并校验库存', async () => {
     const m = await material('M062', { name: '剃须套装', inventoryUnit: '套' });
     await opening(m.id, q(5));
     const res = await doc(keeper, {
@@ -410,8 +406,8 @@ describe('重复提交与并发', () => {
   });
 });
 
-describe('职责权限', () => {
-  it('库存职责不带来会员与财务权限；无职责的店员看不到库存', async () => {
+test('职责权限', async ({ step }) => {
+  await step('库存职责不带来会员与财务权限；无职责的店员看不到库存', async () => {
     expect((await api(ctx.app, keeper, 'GET', '/api/members?q=1')).status).toBe(403);
     expect((await api(ctx.app, keeper, 'GET', '/api/ledger')).status).toBe(403);
     expect((await api(ctx.app, keeper, 'GET', `/api/settlements/${today}`)).status).toBe(403);
@@ -431,8 +427,7 @@ describe('职责权限', () => {
     expect(me.body.permissions).not.toContain('member.read');
     expect(me.body.permissions).not.toContain('inventory.approve');
   });
-
-  it('初始库存提交后由负责人确认；撤回只限本人或负责人', async () => {
+  await step('初始库存提交后由负责人确认；撤回只限本人或负责人', async () => {
     const m = await material('M071', { name: '润肤乳', inventoryUnit: '瓶' });
     const d = await okDoc(keeper, { docType: 'opening', lines: [{ materialId: m.id, qtyMilli: q(6) }] });
     expect(d.status).toBe('submitted');

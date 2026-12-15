@@ -5,6 +5,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { CANTEEN_FACE, CANTEEN_FACE_AUTO } from '../src/shared/canteen-terminal';
 import { DET_SIZE, detInputSize, frontFaces, mainFaceFirst, type FaceBox } from '../src/shared/face-detect';
 import { autoResult, autoRetrying, autoSettle, autoStart, autoStep, primeKey, type AutoFrame, type AutoState } from '../src/client/features/canteen-terminal/face-auto';
@@ -38,8 +39,8 @@ function fired(at = 0) {
   return { state: r.state, id: 1, at: at + R.steadyMs };
 }
 
-describe('哪几张脸算跟前（@shared/face-detect）', () => {
-  it('主脸是最大的那张，排第一；只有一张、本来就在第一位时原样返回', () => {
+test('哪几张脸算跟前（@shared/face-detect）', async ({ step: checkStep }) => {
+  await checkStep('主脸是最大的那张，排第一；只有一张、本来就在第一位时原样返回', () => {
     const small = { box: box(80), tag: 'small' };
     const big = { box: box(220), tag: 'big' };
     const mid = { box: box(150), tag: 'mid' };
@@ -50,7 +51,7 @@ describe('哪几张脸算跟前（@shared/face-detect）', () => {
     expect(mainFaceFirst(sorted)).toBe(sorted);
     expect(mainFaceFirst([])).toEqual([]);
   });
-  it('后面排队的小脸（宽不到主脸的 sideFaceRatio）不算；并排差不多大的算', () => {
+  await checkStep('后面排队的小脸（宽不到主脸的 sideFaceRatio）不算；并排差不多大的算', () => {
     const main = { box: box(200) };
     const behind = { box: box(200 * CANTEEN_FACE.sideFaceRatio - 1, 520) };
     const beside = { box: box(200 * CANTEEN_FACE.sideFaceRatio, 520) };
@@ -223,7 +224,7 @@ describe('自动刷脸什么时候抓帧（face-auto）', () => {
 
   // Codex 审查 #264（P1）：排队时上一位认完走开，下一位沿同一个位置顶上来——画面里一直有脸、中心没怎么挪。
   // 只看中心挪没挪会把下一位当成上一位：他怎么站都不认，画面底下还写着上一位的名字
-  describe('排队的下一位顶上来：算新的一个人', () => {
+  test('排队的下一位顶上来：算新的一个人', async ({ step: checkStep }) => {
     /** 上一位认完了（时刻 at 出的结果），之后每 200 毫秒一帧，脸宽依次是 widths（中心不动）；回每一帧的结果与最后的状态 */
     const handoff = (widths: number[], cx = 320) => {
       const f = fired();
@@ -238,7 +239,7 @@ describe('自动刷脸什么时候抓帧（face-auto）', () => {
       };
     };
 
-    it('上一位走开、露出后面小一号的脸，再走上前：中心没动也认（审查给的那组输入）', () => {
+    await checkStep('上一位走开、露出后面小一号的脸，再走上前：中心没动也认（审查给的那组输入）', () => {
       const r = handoff([180, 140, 180, 200, 200, 200, 200]);
       const fires = r.out.map((o) => o.fire).filter((x) => x !== null);
       expect(fires).toHaveLength(1);
@@ -247,15 +248,13 @@ describe('自动刷脸什么时候抓帧（face-auto）', () => {
       // 上一位那条结果不留给下一位：换人那一帧起就不是「done」了
       expect(r.out.slice(1).every((o) => o.hint !== 'done')).toBe(true);
     });
-
-    it('一点一点换的（每一帧脸宽都只变一成）：出过结果以后脸「先小后大」也算换了人', () => {
+    await checkStep('一点一点换的（每一帧脸宽都只变一成）：出过结果以后脸「先小后大」也算换了人', () => {
       const r = handoff([180, 162, 146, 160, 176, 194, 200, 200, 200, 200]);
       const fires = r.out.map((o) => o.fire).filter((x) => x !== null);
       expect(fires).toHaveLength(1);
       expect(fires[0]).not.toBe(r.first);
     });
-
-    it('旁边的人横着挪过来（一样大，中心挪了大半个脸宽）', () => {
+    await checkStep('旁边的人横着挪过来（一样大，中心挪了大半个脸宽）', () => {
       const f = fired();
       const at = f.at + 300;
       const state = autoResult(f.state, f.id, 'recognized', at);
@@ -268,8 +267,7 @@ describe('自动刷脸什么时候抓帧（face-auto）', () => {
       expect(r.out[1]!.fire).not.toBeNull();
       expect(r.out[1]!.fire).not.toBe(f.id);
     });
-
-    it('换上来的人还不够近：上一位算走了，等他走近再认', () => {
+    await checkStep('换上来的人还不够近：上一位算走了，等他走近再认', () => {
       // 比「跟前」的门槛小一点、但比放宽的门槛大：不能沿用给上一位的放宽
       const farish = R.minFaceRatio * W * 0.9;
       const r = handoff([farish, farish, 200, 200, 200, 200]);
@@ -279,8 +277,7 @@ describe('自动刷脸什么时候抓帧（face-auto）', () => {
       expect(fires).toHaveLength(1);
       expect(fires[0]).not.toBe(r.first);
     });
-
-    it('同一个人站着的正常晃动（脸宽上下 5%、中心挪一成）：不算换人，不重复认', () => {
+    await checkStep('同一个人站着的正常晃动（脸宽上下 5%、中心挪一成）：不算换人，不重复认', () => {
       const widths = Array.from({ length: 40 }, (_, i) => 200 * (1 + 0.05 * Math.sin(i * 1.7)));
       const f = fired();
       const at = f.at + 300;
@@ -292,8 +289,7 @@ describe('自动刷脸什么时候抓帧（face-auto）', () => {
       expect(r.out.every((o) => o.hint === 'done' && o.fire === null)).toBe(true);
       expect(r.state.subject?.id).toBe(f.id);
     });
-
-    it('保底：看不出换没换人时，出过结果的人还在跟前，隔 rearmMs 悄悄再认一次（每次只认一次，不连着试）', () => {
+    await checkStep('保底：看不出换没换人时，出过结果的人还在跟前，隔 rearmMs 悄悄再认一次（每次只认一次，不连着试）', () => {
       const f = fired();
       const at = f.at + 300;
       let state = autoResult(f.state, f.id, 'recognized', at);
@@ -325,7 +321,7 @@ describe('自动刷脸什么时候抓帧（face-auto）', () => {
   });
 });
 
-describe('分情况播报（店主 2026-12-07，FV22 改、FV25、FV26）', () => {
+test('分情况播报（店主 2026-12-07，FV22 改、FV25、FV26）', async ({ step: checkStep }) => {
   /** 一步一步喂（open 是不是开饭时间），回每一步要念的与要不要抓 */
   function say(start: AutoState, steps: [at: number, f: AutoFrame, open: boolean][]) {
     let state = start;
@@ -338,7 +334,7 @@ describe('分情况播报（店主 2026-12-07，FV22 改、FV25、FV26）', () =
     return { state, out };
   }
 
-  it('不在开饭时间：照样找脸、不抓；站定了念一次「现在不是开饭时间」，人不走不再念；走开换下一位再念', () => {
+  await checkStep('不在开饭时间：照样找脸、不抓；站定了念一次「现在不是开饭时间」，人不走不再念；走开换下一位再念', () => {
     const { out } = say(autoStart(), [
       [0, frame(NEAR), false],
       [R.steadyMs, frame(NEAR), false],
@@ -356,8 +352,7 @@ describe('分情况播报（店主 2026-12-07，FV22 改、FV25、FV26）', () =
       { say: 'closed', fire: null },
     ]);
   });
-
-  it('不在开饭时间：路过的（一直在动）、太远的不念', () => {
+  await checkStep('不在开饭时间：路过的（一直在动）、太远的不念', () => {
     const steps: [number, AutoFrame, boolean][] = [0, 1, 2, 3, 4].map((i) => [i * 200, frame(box(200, 120 + i * 200 * (R.steadyMove + 0.1))), false]);
     expect(say(autoStart(), steps).out.every((o) => o.say === null)).toBe(true);
     const far = box(R.minFaceRatio * W - 10);
@@ -368,8 +363,7 @@ describe('分情况播报（店主 2026-12-07，FV22 改、FV25、FV26）', () =
       ]).out.every((o) => o.say === null),
     ).toBe(true);
   });
-
-  it('站在跟前时开饭了：接着自动认', () => {
+  await checkStep('站在跟前时开饭了：接着自动认', () => {
     const { out } = say(autoStart(), [
       [0, frame(NEAR), false],
       [R.steadyMs, frame(NEAR), false],
@@ -377,8 +371,7 @@ describe('分情况播报（店主 2026-12-07，FV22 改、FV25、FV26）', () =
     ]);
     expect(out.map((o) => o.fire)).toEqual([null, null, 1]);
   });
-
-  it('跟前站了两个人一会儿：开饭时间念一次「请一个一个来」，不在开饭时间念一次「现在不是开饭时间」；刚凑过来的不念', () => {
+  await checkStep('跟前站了两个人一会儿：开饭时间念一次「请一个一个来」，不在开饭时间念一次「现在不是开饭时间」；刚凑过来的不念', () => {
     const beside = box(180, 520);
     const open = say(autoStart(), [
       [0, frame(NEAR, beside), true],
@@ -395,8 +388,7 @@ describe('分情况播报（店主 2026-12-07，FV22 改、FV25、FV26）', () =
     ]);
     expect(closed.out.map((o) => o.say)).toEqual([null, 'closed', null, null]);
   });
-
-  it('没认出来以后还认不认（autoRetrying）：第一次没认出来还认（先提醒）；再没认出来、认出来、出错、换了人都不认了', () => {
+  await checkStep('没认出来以后还认不认（autoRetrying）：第一次没认出来还认（先提醒）；再没认出来、认出来、出错、换了人都不认了', () => {
     const f = fired();
     const miss1 = autoResult(f.state, f.id, 'miss', f.at + 500);
     expect(autoRetrying(miss1, f.id)).toBe(true);
@@ -409,10 +401,10 @@ describe('分情况播报（店主 2026-12-07，FV22 改、FV25、FV26）', () =
   });
 });
 
-describe('站到跟前到抓帧要快（店主 2026-12-10「人需要站在前面等5秒钟」，第 11.6 节）', () => {
+test('站到跟前到抓帧要快（店主 2026-12-10「人需要站在前面等5秒钟」，第 11.6 节）', async ({ step: checkStep }) => {
   // 原来：终端在 640×640 上找脸（慢的终端一次近 1 秒，再隔 1.5 倍才找下一次）、站定 0.4 秒、再隔 0.25 秒拍 3 帧，人要站好几秒。
   // 这几条把「时间预算」钉住：谁把找脸改回大画面、把站定或拍帧拉长，这里会红。
-  it('一动不动站到跟前：按 detectMs 一次次找，站定 steadyMs 就抓；从看到到抓帧不超过 0.3 秒', () => {
+  await checkStep('一动不动站到跟前：按 detectMs 一次次找，站定 steadyMs 就抓；从看到到抓帧不超过 0.3 秒', () => {
     let state = autoStart();
     let firedAt: number | null = null;
     for (let at = 0; at <= 2000 && firedAt === null; at += R.detectMs) {
@@ -429,8 +421,7 @@ describe('站到跟前到抓帧要快（店主 2026-12-10「人需要站在前�
     expect(CANTEEN_FACE.frames).toBe(2);
     expect((CANTEEN_FACE.frames - 1) * CANTEEN_FACE.intervalMs).toBeLessThanOrEqual(100);
   });
-
-  it('还在往前走（中心不动、脸一步步变大）：不算站定、不抓；停下来站定了再抓', () => {
+  await checkStep('还在往前走（中心不动、脸一步步变大）：不算站定、不抓；停下来站定了再抓', () => {
     const grow = 1 + R.steadyGrow + 0.05;
     expect(grow).toBeLessThan(R.sizeJump);
     const steps: [number, AutoFrame][] = [];
@@ -441,8 +432,7 @@ describe('站到跟前到抓帧要快（店主 2026-12-10「人需要站在前�
     expect(out.map((o) => o.fire)).toEqual([null, null, null, null, null, 1]);
     expect(out.slice(0, 4).map((o) => o.hint)).toEqual(['hold', 'hold', 'hold', 'hold']);
   });
-
-  it('站定时先拍好的第一帧（primeKey）：人没动过，抓帧那一刻还是同一个；一挪就换；出过结果、没人时没有', () => {
+  await checkStep('站定时先拍好的第一帧（primeKey）：人没动过，抓帧那一刻还是同一个；一挪就换；出过结果、没人时没有', () => {
     expect(primeKey(autoStart())).toBeNull();
     const a = autoStep(autoStart(), frame(NEAR), 0);
     expect(a.hint).toBe('hold');
@@ -464,8 +454,7 @@ describe('站到跟前到抓帧要快（店主 2026-12-10「人需要站在前�
     // 人走了：没有
     expect(primeKey(autoStep(c.state, frame(), R.steadyMs + R.leaveMs + 100).state)).toBeNull();
   });
-
-  it('浏览器里找脸画多大：长边 256、补到 32 的倍数；模型不认小画面时退回 640×640；算的量不到原来的八分之一', () => {
+  await checkStep('浏览器里找脸画多大：长边 256、补到 32 的倍数；模型不认小画面时退回 640×640；算的量不到原来的八分之一', () => {
     expect(detectSizes(640, 480, 'small')).toEqual({ draw: { width: 256, height: 192 }, input: { width: 256, height: 192 } });
     expect(detectSizes(1280, 720, 'small')).toEqual({ draw: { width: 256, height: 144 }, input: { width: 256, height: 160 } });
     expect(detectSizes(480, 640, 'small')).toEqual({ draw: { width: 192, height: 256 }, input: { width: 192, height: 256 } });
@@ -485,8 +474,7 @@ describe('站到跟前到抓帧要快（店主 2026-12-10「人需要站在前�
       expect(input.width * input.height, `${w}×${h}`).toBeLessThanOrEqual((DET_SIZE * DET_SIZE) / 8);
     }
   });
-
-  it('上一位用了多久（画面下面那行小字）', () => {
+  await checkStep('上一位用了多久（画面下面那行小字）', () => {
     expect(speedText({ standMs: 820, recognizeMs: 410, detectMs: 44.6 })).toBe('上一位 0.8 秒出结果（认人 0.4 秒 · 找脸每次 45 毫秒）');
     expect(speedText({ standMs: 95, recognizeMs: 60, detectMs: null })).toBe('上一位 0.10 秒出结果（认人 0.06 秒）');
   });

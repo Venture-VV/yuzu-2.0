@@ -6,7 +6,8 @@
 //   ⑨（8.1.52）带门店默认值的表不在事务外直接用连接池写（多门店时会落到本店）。
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect } from 'vitest';
+import { test } from './steps';
 import { ARCHIVED_TABLES } from '../src/server/modules/archive';
 // @ts-expect-error 生成脚本是 .mjs，没有类型声明
 import { DICTIONARY_PATH, renderDictionary } from '../scripts/gen-data-dictionary.mjs';
@@ -48,17 +49,17 @@ afterAll(async () => ctx?.close());
 const list = async (q: Promise<{ x: string }[]>) => (await q).map((r) => r.x);
 
 describe('库结构体检', () => {
-  it('① 每张表有主键', async () => {
-    const rows = await list(ctx.sql`
+  test('场景 1–5', async ({ step }) => {
+    await step('① 每张表有主键', async () => {
+      const rows = await list(ctx.sql`
       SELECT c.relname AS x FROM pg_class c
       WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'p')
         AND NOT EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conrelid = c.oid AND k.contype = 'p')
       ORDER BY 1`);
-    expect(rows, '这些表没有主键').toEqual([]);
-  });
-
-  it('② 外键都有以它打头的索引（指向员工、门店的除外）', async () => {
-    const rows = await list(ctx.sql`
+      expect(rows, '这些表没有主键').toEqual([]);
+    });
+    await step('② 外键都有以它打头的索引（指向员工、门店的除外）', async () => {
+      const rows = await list(ctx.sql`
       SELECT k.conrelid::regclass::text || '.' || k.conname || ' → ' || k.confrelid::regclass::text AS x
       FROM pg_constraint k
       WHERE k.contype = 'f' AND k.connamespace = 'public'::regnamespace
@@ -69,81 +70,78 @@ describe('库结构体检', () => {
             AND (i.indkey::int2[])[0:array_length(k.conkey, 1) - 1] @> k.conkey
             AND (i.indkey::int2[])[0:array_length(k.conkey, 1) - 1] <@ k.conkey)
       ORDER BY 1`);
-    expect(rows, '这些外键没有以它打头的索引：在同一份迁移里 CREATE INDEX（可空的列建 WHERE 列 IS NOT NULL 的部分索引）').toEqual([]);
-  });
-
-  it('③ 每张表有库内注释（COMMENT ON TABLE）', async () => {
-    const rows = await list(ctx.sql`
+      expect(rows, '这些外键没有以它打头的索引：在同一份迁移里 CREATE INDEX（可空的列建 WHERE 列 IS NOT NULL 的部分索引）').toEqual([]);
+    });
+    await step('③ 每张表有库内注释（COMMENT ON TABLE）', async () => {
+      const rows = await list(ctx.sql`
       SELECT c.relname AS x FROM pg_class c
       WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'p') AND obj_description(c.oid, 'pg_class') IS NULL
       ORDER BY 1`);
-    expect(rows, '这些表没有注释：建表的迁移里写 COMMENT ON TABLE，再重新生成数据字典').toEqual([]);
-  });
-
-  it('④ 没有完全重复的索引', async () => {
-    const rows = await list(ctx.sql`
+      expect(rows, '这些表没有注释：建表的迁移里写 COMMENT ON TABLE，再重新生成数据字典').toEqual([]);
+    });
+    await step('④ 没有完全重复的索引', async () => {
+      const rows = await list(ctx.sql`
       SELECT string_agg(i.indexrelid::regclass::text, ' = ' ORDER BY i.indexrelid::regclass::text) AS x
       FROM pg_index i JOIN pg_class c ON c.oid = i.indrelid
       WHERE c.relnamespace = 'public'::regnamespace
       GROUP BY i.indrelid, i.indkey::text, i.indclass::text, coalesce(pg_get_expr(i.indexprs, i.indrelid), ''), coalesce(pg_get_expr(i.indpred, i.indrelid), '')
       HAVING count(*) > 1
       ORDER BY 1`);
-    expect(rows, '这些索引的列、写法、条件完全一样，留一个').toEqual([]);
-  });
-
-  it('⑤ 没核对过的约束（NOT VALID）只有白名单里的', async () => {
-    const rows = await list(ctx.sql`
+      expect(rows, '这些索引的列、写法、条件完全一样，留一个').toEqual([]);
+    });
+    await step('⑤ 没核对过的约束（NOT VALID）只有白名单里的', async () => {
+      const rows = await list(ctx.sql`
       SELECT k.conrelid::regclass::text || '.' || k.conname AS x FROM pg_constraint k
       WHERE k.connamespace = 'public'::regnamespace AND NOT k.convalidated ORDER BY 1`);
-    expect(
-      rows.filter((r) => !NOT_VALID_ALLOWED.includes(r)),
-      '这些约束还是 NOT VALID：加完以后在迁移里 VALIDATE CONSTRAINT',
-    ).toEqual([]);
+      expect(
+        rows.filter((r) => !NOT_VALID_ALLOWED.includes(r)),
+        '这些约束还是 NOT VALID：加完以后在迁移里 VALIDATE CONSTRAINT',
+      ).toEqual([]);
+    });
   });
 
-  it('⑥ 以 _id 结尾的列都挂了外键（白名单里有意不挂的除外）', async () => {
-    const rows = await list(ctx.sql`
+  test('场景 6–9', async ({ step }) => {
+    await step('⑥ 以 _id 结尾的列都挂了外键（白名单里有意不挂的除外）', async () => {
+      const rows = await list(ctx.sql`
       SELECT c.relname || '.' || a.attname AS x
       FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
       WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'p') AND a.attname ~ '_id$'
         AND c.relname !~ '^archived_'
         AND NOT EXISTS (SELECT 1 FROM pg_constraint k WHERE k.contype = 'f' AND k.conrelid = c.oid AND a.attnum = ANY (k.conkey))
       ORDER BY 1`);
-    expect(
-      rows.filter((r) => !ID_WITHOUT_FK_ALLOWED.has(r)),
-      '这些 _id 列没有外键：挂上 REFERENCES，或有意不挂的加进白名单、评估报告里写明',
-    ).toEqual([]);
-    // 白名单里已经挂上外键（或已删掉）的，从白名单里拿掉，免得越积越多
-    expect(
-      [...ID_WITHOUT_FK_ALLOWED].filter((x) => !rows.includes(x)),
-      '白名单里这些已经不需要了',
-    ).toEqual([]);
-  });
-
-  it('⑦ 归档表与原表同列，只多 archived_at', async () => {
-    const colsOf = async (t: string) =>
-      list(ctx.sql`
+      expect(
+        rows.filter((r) => !ID_WITHOUT_FK_ALLOWED.has(r)),
+        '这些 _id 列没有外键：挂上 REFERENCES，或有意不挂的加进白名单、评估报告里写明',
+      ).toEqual([]);
+      // 白名单里已经挂上外键（或已删掉）的，从白名单里拿掉，免得越积越多
+      expect(
+        [...ID_WITHOUT_FK_ALLOWED].filter((x) => !rows.includes(x)),
+        '白名单里这些已经不需要了',
+      ).toEqual([]);
+    });
+    await step('⑦ 归档表与原表同列，只多 archived_at', async () => {
+      const colsOf = async (t: string) =>
+        list(ctx.sql`
         SELECT a.attname || ' ' || format_type(a.atttypid, a.atttypmod) AS x FROM pg_attribute a
         WHERE a.attrelid = ${t}::regclass AND a.attnum > 0 AND NOT a.attisdropped ORDER BY a.attnum`);
-    for (const [archived, source] of Object.entries(ARCHIVED_TABLES)) {
-      expect(await colsOf(archived), `${archived} 与 ${source} 的列不一致：原表加了列，同一份迁移里给归档表也加上`).toEqual([...(await colsOf(source)), 'archived_at timestamp with time zone']);
-    }
-  });
-
-  it('⑧ 数据字典与库一致', async () => {
-    const want = await renderDictionary(ctx.sql);
-    const have = readFileSync(new URL(`../${DICTIONARY_PATH}`, import.meta.url), 'utf8');
-    expect(have === want, `${DICTIONARY_PATH} 不是最新的：照 scripts/gen-data-dictionary.mjs 开头的命令重新生成`).toBe(true);
-  });
-
-  it('⑨ 带门店默认值的表不在事务外直接用连接池写（多门店：池上的写入拿不到请求的门店，会落到本店）', async () => {
-    const tables = await list(ctx.sql`
+      for (const [archived, source] of Object.entries(ARCHIVED_TABLES)) {
+        expect(await colsOf(archived), `${archived} 与 ${source} 的列不一致：原表加了列，同一份迁移里给归档表也加上`).toEqual([...(await colsOf(source)), 'archived_at timestamp with time zone']);
+      }
+    });
+    await step('⑧ 数据字典与库一致', async () => {
+      const want = await renderDictionary(ctx.sql);
+      const have = readFileSync(new URL(`../${DICTIONARY_PATH}`, import.meta.url), 'utf8');
+      expect(have === want, `${DICTIONARY_PATH} 不是最新的：照 scripts/gen-data-dictionary.mjs 开头的命令重新生成`).toBe(true);
+    });
+    await step('⑨ 带门店默认值的表不在事务外直接用连接池写（多门店：池上的写入拿不到请求的门店，会落到本店）', async () => {
+      const tables = await list(ctx.sql`
       SELECT table_name AS x FROM information_schema.columns
       WHERE table_schema = 'public' AND column_name = 'store_id' AND column_default LIKE '%yuzu_store()%'`);
-    const re = new RegExp(String.raw`\b(?:sql|deps\.sql)\`\s*INSERT INTO (${tables.join('|')})\b`, 'g');
-    const root = new URL('../src/server/', import.meta.url).pathname;
-    const walk = (d: string): string[] => readdirSync(d).flatMap((f) => (statSync(join(d, f)).isDirectory() ? walk(join(d, f)) : f.endsWith('.ts') ? [join(d, f)] : []));
-    const hits = walk(root).flatMap((f) => [...readFileSync(f, 'utf8').matchAll(re)].map((m) => `${f.slice(root.length)}：${m[1]}`));
-    expect(hits, '这些写入直接用连接池，门店会落到本店：放进 sql.begin 事务里（事务开头记上当前门店），或显式写 store_id').toEqual([]);
+      const re = new RegExp(String.raw`\b(?:sql|deps\.sql)\`\s*INSERT INTO (${tables.join('|')})\b`, 'g');
+      const root = new URL('../src/server/', import.meta.url).pathname;
+      const walk = (d: string): string[] => readdirSync(d).flatMap((f) => (statSync(join(d, f)).isDirectory() ? walk(join(d, f)) : f.endsWith('.ts') ? [join(d, f)] : []));
+      const hits = walk(root).flatMap((f) => [...readFileSync(f, 'utf8').matchAll(re)].map((m) => `${f.slice(root.length)}：${m[1]}`));
+      expect(hits, '这些写入直接用连接池，门店会落到本店：放进 sql.begin 事务里（事务开头记上当前门店），或显式写 store_id').toEqual([]);
+    });
   });
 });

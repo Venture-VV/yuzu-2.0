@@ -5,6 +5,7 @@
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { solidPng } from '../src/server/modules/legacy/samples';
 import { createStaff } from '../src/server/modules/staff';
 import { setDesignQuotaForTest } from '../src/server/modules/design';
@@ -263,47 +264,47 @@ describe('素材库', () => {
     }
   }, 60_000);
 
-  it('同一个新文件同时传两次：只建一份素材（按内容摘要排队）', async () => {
-    const png = solidPng(0x44, 0x55, 0x66);
-    // 两位设计师各传一次（同一个人同时只能传一个，Codex 审查）
-    const [a, b] = await Promise.all([upload(ctx.app, designer, 'kind=image&name=并发一', png), upload(ctx.app, designer2, 'kind=image&name=并发二', png)]);
-    expect([a.status, b.status].every((x) => x === 201)).toBe(true);
-    expect(a.body.id).toBe(b.body.id);
-  });
-
-  it('加新版重传：A 传成功没收到回复、别人接着传了 B，再重传 A 不另加一版，B 还是最新（Codex 审查）', async () => {
-    const first = (await upload(ctx.app, designer, 'kind=image&name=重传', solidPng(0x70, 0x10, 0x10))).body as { id: number };
-    const fileA = solidPng(0x70, 0x20, 0x20);
-    const a = (await upload(ctx.app, designer, `kind=image&assetId=${first.id}`, fileA)).body as { latest: { id: number; versionNo: number } };
-    const b = (await upload(ctx.app, designer, `kind=image&assetId=${first.id}`, solidPng(0x70, 0x30, 0x30))).body as { latest: { id: number; versionNo: number } };
-    expect(b.latest.versionNo).toBe(a.latest.versionNo + 1);
-    const retry = await upload(ctx.app, designer, `kind=image&assetId=${first.id}`, fileA);
-    expect(retry.status).toBe(201);
-    expect(retry.body.latest).toMatchObject({ id: b.latest.id, versionNo: b.latest.versionNo });
-    expect(retry.body.versions).toHaveLength(3);
-    // 旧文件要再用：直接把那一版换上（页面「选更早的版本」），不用重传
-    const cur = ((await api(ctx.app, clerk, 'GET', '/api/design/current')).body as Record<string, number | null>)['portal.banner'] ?? null;
-    expect((await assign(designer, 'portal.banner', a.latest.id, cur)).status).toBe(200);
-    expect((await api(ctx.app, clerk, 'GET', '/api/design/current')).body['portal.banner']).toBe(a.latest.id);
-    expect((await assign(designer, 'portal.banner', null, a.latest.id)).status).toBe(200);
-  });
-
-  it('平板菜单英文字体：设了用途就用素材库的，后台显示来源；切回不用素材照旧读 brand-fonts 目录', async () => {
-    const font = ((await api(ctx.app, designer, 'GET', '/api/design/assets?kind=font')).body as { latest: { id: number } }[])[0]!;
-    expect((await assign(designer, 'emenu.font.en', font.latest.id, null)).status).toBe(200);
-    // 只按版本号给 ETag，内容转到 /api/design/files/:id 取（那里有下载占位与分段读；Codex 安全审查）
-    const res = await ctx.app.inject({ method: 'GET', url: '/api/emenu/fonts/brand-en', headers: { cookie: ctx.owner } });
-    expect(res.statusCode).toBe(302);
-    expect(res.headers.location).toBe(`/api/design/files/${font.latest.id}`);
-    expect(res.headers.etag).toBe(`"design-${font.latest.id}"`);
-    const same = await ctx.app.inject({ method: 'GET', url: '/api/emenu/fonts/brand-en', headers: { cookie: ctx.owner, 'if-none-match': `"design-${font.latest.id}"` } });
-    expect(same.statusCode).toBe(304);
-    const file = await ctx.app.inject({ method: 'GET', url: res.headers.location as string, headers: { cookie: ctx.owner } });
-    expect([file.statusCode, file.headers['content-type']]).toEqual([200, 'font/woff2']);
-    expect((await ctx.app.inject({ method: 'GET', url: '/api/emenu/fonts/brand-en' })).statusCode).toBe(401);
-    expect((await api(ctx.app, ctx.owner, 'GET', '/api/admin/emenu/brand-font')).body).toMatchObject({ state: 'active', source: 'library' });
-    expect((await assign(designer, 'emenu.font.en', null, font.latest.id)).status).toBe(200);
-    expect((await api(ctx.app, ctx.owner, 'GET', '/api/admin/emenu/brand-font')).body.source).not.toBe('library');
+  test('3 个场景', async ({ step }) => {
+    await step('同一个新文件同时传两次：只建一份素材（按内容摘要排队）', async () => {
+      const png = solidPng(0x44, 0x55, 0x66);
+      // 两位设计师各传一次（同一个人同时只能传一个，Codex 审查）
+      const [a, b] = await Promise.all([upload(ctx.app, designer, 'kind=image&name=并发一', png), upload(ctx.app, designer2, 'kind=image&name=并发二', png)]);
+      expect([a.status, b.status].every((x) => x === 201)).toBe(true);
+      expect(a.body.id).toBe(b.body.id);
+    });
+    await step('加新版重传：A 传成功没收到回复、别人接着传了 B，再重传 A 不另加一版，B 还是最新（Codex 审查）', async () => {
+      const first = (await upload(ctx.app, designer, 'kind=image&name=重传', solidPng(0x70, 0x10, 0x10))).body as { id: number };
+      const fileA = solidPng(0x70, 0x20, 0x20);
+      const a = (await upload(ctx.app, designer, `kind=image&assetId=${first.id}`, fileA)).body as { latest: { id: number; versionNo: number } };
+      const b = (await upload(ctx.app, designer, `kind=image&assetId=${first.id}`, solidPng(0x70, 0x30, 0x30))).body as { latest: { id: number; versionNo: number } };
+      expect(b.latest.versionNo).toBe(a.latest.versionNo + 1);
+      const retry = await upload(ctx.app, designer, `kind=image&assetId=${first.id}`, fileA);
+      expect(retry.status).toBe(201);
+      expect(retry.body.latest).toMatchObject({ id: b.latest.id, versionNo: b.latest.versionNo });
+      expect(retry.body.versions).toHaveLength(3);
+      // 旧文件要再用：直接把那一版换上（页面「选更早的版本」），不用重传
+      const cur = ((await api(ctx.app, clerk, 'GET', '/api/design/current')).body as Record<string, number | null>)['portal.banner'] ?? null;
+      expect((await assign(designer, 'portal.banner', a.latest.id, cur)).status).toBe(200);
+      expect((await api(ctx.app, clerk, 'GET', '/api/design/current')).body['portal.banner']).toBe(a.latest.id);
+      expect((await assign(designer, 'portal.banner', null, a.latest.id)).status).toBe(200);
+    });
+    await step('平板菜单英文字体：设了用途就用素材库的，后台显示来源；切回不用素材照旧读 brand-fonts 目录', async () => {
+      const font = ((await api(ctx.app, designer, 'GET', '/api/design/assets?kind=font')).body as { latest: { id: number } }[])[0]!;
+      expect((await assign(designer, 'emenu.font.en', font.latest.id, null)).status).toBe(200);
+      // 只按版本号给 ETag，内容转到 /api/design/files/:id 取（那里有下载占位与分段读；Codex 安全审查）
+      const res = await ctx.app.inject({ method: 'GET', url: '/api/emenu/fonts/brand-en', headers: { cookie: ctx.owner } });
+      expect(res.statusCode).toBe(302);
+      expect(res.headers.location).toBe(`/api/design/files/${font.latest.id}`);
+      expect(res.headers.etag).toBe(`"design-${font.latest.id}"`);
+      const same = await ctx.app.inject({ method: 'GET', url: '/api/emenu/fonts/brand-en', headers: { cookie: ctx.owner, 'if-none-match': `"design-${font.latest.id}"` } });
+      expect(same.statusCode).toBe(304);
+      const file = await ctx.app.inject({ method: 'GET', url: res.headers.location as string, headers: { cookie: ctx.owner } });
+      expect([file.statusCode, file.headers['content-type']]).toEqual([200, 'font/woff2']);
+      expect((await ctx.app.inject({ method: 'GET', url: '/api/emenu/fonts/brand-en' })).statusCode).toBe(401);
+      expect((await api(ctx.app, ctx.owner, 'GET', '/api/admin/emenu/brand-font')).body).toMatchObject({ state: 'active', source: 'library' });
+      expect((await assign(designer, 'emenu.font.en', null, font.latest.id)).status).toBe(200);
+      expect((await api(ctx.app, ctx.owner, 'GET', '/api/admin/emenu/brand-font')).body.source).not.toBe('library');
+    });
   });
 });
 
@@ -364,10 +365,10 @@ describe('换用途要发布权限（Codex 安全审查）', () => {
   });
 });
 
-describe('官网接素材库（8.1.46，docs/BOARDS.md 第 5 节）', () => {
+test('官网接素材库（8.1.46，docs/BOARDS.md 第 5 节）', async ({ step }) => {
   const pub = (name: string, headers: Record<string, string> = {}) => ctx.app.inject({ method: 'GET', url: `/api/public/website/${name}`, headers });
 
-  it('不要登录：没设 404；设了给文件（ETag、按段取）；只开官网两个用途，别的用途、按编号取都不给', async () => {
+  await step('不要登录：没设 404；设了给文件（ETag、按段取）；只开官网两个用途，别的用途、按编号取都不给', async () => {
     expect((await pub('hero-video')).statusCode).toBe(404);
     expect((await pub('share-image')).statusCode).toBe(404);
     expect((await pub('portal-banner')).statusCode).toBe(404);
@@ -414,8 +415,7 @@ describe('官网接素材库（8.1.46，docs/BOARDS.md 第 5 节）', () => {
     expect((await assign(designer, 'website.hero.video', null, v2.latest.id)).status).toBe(200);
     expect((await pub('hero-video')).statusCode).toBe(404);
   });
-
-  it('全公司一份：只在总店换；分店看到的是总店那一份', async () => {
+  await step('全公司一份：只在总店换；分店看到的是总店那一份', async () => {
     const branch = await login(ctx.app, 'dsart', 'dsart-2026x');
     const states = (await api(ctx.app, branch, 'GET', '/api/design/slots')).body as { slot: string; current: { versionId: number } | null }[];
     const share = states.find((s) => s.slot === 'website.share.image')!;

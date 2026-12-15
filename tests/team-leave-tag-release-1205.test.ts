@@ -5,6 +5,7 @@
 //   · 离场的来访锁着、最后跟主手牌一起结（金额对、预付在结账时退、没有收两次）；主手牌、不在团里的照旧不动。
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import type { CheckoutPreview } from '@shared/checkout';
 import type { DiningGuest } from '@shared/dining';
 import { matchByDigits } from '@shared/emenu';
@@ -96,8 +97,8 @@ beforeAll(async () => {
 }, 60_000);
 afterAll(async () => ctx?.close());
 
-describe('成员结账即挂主离场、手牌收回再发', () => {
-  it('套餐内挂主、只收超出部分；离场后手牌空出来发给新客人，按牌号、芯片号找到的是新客人；离场的来访最后跟主手牌一起结、没有收两次', async () => {
+test('成员结账即挂主离场、手牌收回再发', async ({ step }) => {
+  await step('套餐内挂主、只收超出部分；离场后手牌空出来发给新客人，按牌号、芯片号找到的是新客人；离场的来访最后跟主手牌一起结、没有收两次', async () => {
     const v = await team({ teamName: '收牌团', expectedCount: 3, packageId }, ['T001', 'T002', 'T003']);
     const left = v.T002!;
     expect((await post(left, fruit, 8800)).status).toBe(200);
@@ -194,8 +195,7 @@ describe('成员结账即挂主离场、手牌收回再发', () => {
     await settle([fresh]);
     await checksOk();
   });
-
-  it('全部挂主、没有超出套餐的：不用收钱直接离场；同一张牌再一次收回编成「离2」', async () => {
+  await step('全部挂主、没有超出套餐的：不用收钱直接离场；同一张牌再一次收回编成「离2」', async () => {
     const v = await team({ teamName: '全挂主团', expectedCount: 2 }, ['T011', 'T012']);
     expect((await split(v.T012!))!).toMatchObject({ payMode: 'all_master', master: false, needPrepay: 0 });
     expect((await leave(v.T012!)).status).toBe(200);
@@ -209,8 +209,7 @@ describe('成员结账即挂主离场、手牌收回再发', () => {
     await settle([again.T013!, again.T012!]);
     await checksOk();
   });
-
-  it('主手牌先离场：手牌不收回（团队主牌照旧拿着）；不在团里的结账照旧', async () => {
+  await step('主手牌先离场：手牌不收回（团队主牌照旧拿着）；不在团里的结账照旧', async () => {
     const v = await team({ teamName: '主牌团', expectedCount: 2 }, ['T021', 'T022']);
     const s = (await split(v.T021!))!;
     expect(s.master).toBe(true);

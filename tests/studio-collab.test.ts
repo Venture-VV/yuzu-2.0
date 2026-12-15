@@ -2,6 +2,7 @@
 // 「谁在改」、设计包（导出、导进来：图按内容重新核对）。
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { defaultStudioDoc, type StudioDoc, type StudioNode, type StudioPack } from '../src/shared/studio';
 import { createStaff } from '../src/server/modules/staff';
 import { studioPublishedRef } from '../src/server/modules/studio/published';
@@ -38,8 +39,8 @@ async function publishWith(change: (doc: StudioDoc) => void, note: string, effec
 }
 const inMinutes = (m: number) => new Date(Date.now() + m * 60_000).toISOString();
 
-describe('定时发布（GZ27）', () => {
-  it('现在发布的马上生效；定在以后的到点前不换、写在「定时」里；时间太近、太远的拒绝', async () => {
+test('定时发布（GZ27）', async ({ step }) => {
+  await step('现在发布的马上生效；定在以后的到点前不换、写在「定时」里；时间太近、太远的拒绝', async () => {
     const now1 = await publishWith((doc) => (doc.theme.colors.tan = '#8a6d3b'), '现在换强调色');
     expect(now1.status, JSON.stringify(now1.body)).toBe(200);
     expect(now1.body.effectiveAt).toBeNull();
@@ -67,8 +68,7 @@ describe('定时发布（GZ27）', () => {
     const badTime = await d('POST', '/api/studio/emenu/publish', { clientKey: randomUUID(), rev: s.draft.rev, note: 'x', effectiveAt: '明天' });
     expect(badTime.status).toBe(400);
   });
-
-  it('到点的定时那一版生效（到点前又发的一版，到点照样换成定时的）；撤销没生效的、撤过的原样返回；生效了的、不是定时的撤不了', async () => {
+  await step('到点的定时那一版生效（到点前又发的一版，到点照样换成定时的）；撤销没生效的、撤过的原样返回；生效了的、不是定时的撤不了', async () => {
     const versions = (await d('GET', '/api/studio/emenu/versions')).body as { id: number; version: number; effectiveAt: string | null }[];
     const pending = versions.find((v) => v.effectiveAt)!;
     // 撤销：没生效的能撤；再撤一次原样返回
@@ -104,7 +104,7 @@ describe('定时发布（GZ27）', () => {
   });
 });
 
-describe('定时发布的撤销与生效时间（PR #116 测试会话在 045560f 报的 P2）', () => {
+test('定时发布的撤销与生效时间（PR #116 测试会话在 045560f 报的 P2）', async ({ step }) => {
   const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
   async function waitFor(check: () => Promise<boolean>, what: string) {
     for (let i = 0; i < 100; i += 1) {
@@ -124,7 +124,7 @@ describe('定时发布的撤销与生效时间（PR #116 测试会话在 045560f
     return row!;
   }
 
-  it('撤销排在版本锁后面、等到过了生效时间：按锁之后此刻的时钟判断，已经生效的撤不了，现在用的还是定时的那一版', async () => {
+  await step('撤销排在版本锁后面、等到过了生效时间：按锁之后此刻的时钟判断，已经生效的撤不了，现在用的还是定时的那一版', async () => {
     await insertVersion(1, null);
     const v2 = await insertVersion(2, 2);
     expect((await studioPublishedRef(ctx.sql, 'mp'))?.version).toBe(1);
@@ -153,8 +153,7 @@ describe('定时发布的撤销与生效时间（PR #116 测试会话在 045560f
     expect((await ctx.sql`SELECT 1 FROM studio_version_cancels c JOIN studio_versions v ON v.id = c.version_id WHERE v.surface = 'mp'`).length).toBe(0);
     expect((await studioPublishedRef(ctx.sql, 'mp'))?.version).toBe(2);
   });
-
-  it('离生效不到一分钟的撤不了（来不及：撤销提交以前可能已经到点）；一分钟以上的照常能撤', async () => {
+  await step('离生效不到一分钟的撤不了（来不及：撤销提交以前可能已经到点）；一分钟以上的照常能撤', async () => {
     await insertVersion(3, 30);
     const soon = await d('POST', '/api/studio/mp/versions/3/cancel', {});
     expect([soon.status, soon.body.error?.code]).toEqual([422, 'STUDIO_ALREADY_LIVE']);

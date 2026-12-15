@@ -5,7 +5,8 @@
 // 用合成的小表，不放门店的原表。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import { zip } from '../src/server/lib/xlsx';
 import { readXlsx } from '../src/server/lib/xlsx-read';
 import { parsePriceCatalog, splitZhEn } from '../src/server/modules/price-catalog/parse';
@@ -93,14 +94,13 @@ const sheets = [
 const previewOf = async (xlsx: Buffer, extra: object = {}) =>
   api(ctx.app, ctx.owner, 'POST', '/api/admin/price-catalog/import/preview', { fileName: '厨房零点总表_中英对照.xlsx', xlsxBase64: xlsx.toString('base64'), sheet: 'dish', ...extra });
 
-describe('品牌部新菜单：中英、单元格图片、覆盖原有的菜', () => {
-  it('中英两行拆开：带中文的行是中文名，不带的是英文名；只有一行的整行是中文名', () => {
+test('品牌部新菜单：中英、单元格图片、覆盖原有的菜', async ({ step }) => {
+  await step('中英两行拆开：带中文的行是中文名，不带的是英文名；只有一行的整行是中文名', () => {
     expect(splitZhEn('蚝皇扣鲍鱼\nAbalone with Oyster Sauce')).toEqual({ zh: '蚝皇扣鲍鱼', en: 'Abalone with Oyster Sauce' });
     expect(splitZhEn('Mini牛肉汉堡\nMini Beef Burger')).toEqual({ zh: 'Mini牛肉汉堡', en: 'Mini Beef Burger' });
     expect(splitZhEn('生滚牛肉粥')).toEqual({ zh: '生滚牛肉粥', en: '' });
   });
-
-  it('读表：四张零点表按餐段排，每道菜的图按这一格自己的图片编号对上（不按先后）；没图的提醒；图片编号找不到报错', () => {
+  await step('读表：四张零点表按餐段排，每道菜的图按这一格自己的图片编号对上（不按先后）；没图的提醒；图片编号找不到报错', () => {
     const book = readXlsx(brandBook(sheets, IMAGES));
     const p = parsePriceCatalog(book, { only: 'dish', fileName: 'x.xlsx' });
     expect(p.entries.map((e) => [e.section, e.category, e.categoryEn, e.name, e.nameEn, e.priceCents, e.unit, e.imageRef, e.sourceRow])).toEqual([
@@ -119,8 +119,7 @@ describe('品牌部新菜单：中英、单元格图片、覆盖原有的菜', (
     const q = parsePriceCatalog(readXlsx(brandBook(broken, IMAGES)), { only: 'dish', fileName: 'x.xlsx' });
     expect(q.issues.find((i) => i.level === 'error')).toMatchObject({ sheet: '午餐零点', row: 3, field: '图片' });
   });
-
-  it('导入：图没传完不能导；按路径传好以后预览带图片编号；勾「覆盖」切换生效，图片、英文、单位写到菜品，餐厅里没对上的菜下架、酒水不动', async () => {
+  await step('导入：图没传完不能导；按路径传好以后预览带图片编号；勾「覆盖」切换生效，图片、英文、单位写到菜品，餐厅里没对上的菜下架、酒水不动', async () => {
     // 餐厅原有的菜（不在新菜单里）与一瓶酒
     const [station] = await ctx.sql<{ id: number }[]>`INSERT INTO kitchen_stations (name) VALUES ('合成热菜') RETURNING id`;
     // 菜品理顺第 4 批（LS8）：价目表新建的菜挂小类的默认档口（没设的成草稿、先不上架）

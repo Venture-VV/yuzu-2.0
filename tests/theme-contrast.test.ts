@@ -3,6 +3,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { test } from './steps';
 
 const css = readFileSync(resolve(__dirname, '../src/client/styles.css'), 'utf8');
 
@@ -80,8 +81,8 @@ describe.each([
   });
 });
 
-describe('两套主题的变量', () => {
-  it('深色把纸色、墨色、主色都换了；没有写漏成浅色的', () => {
+test('两套主题的变量', async ({ step }) => {
+  await step('深色把纸色、墨色、主色都换了；没有写漏成浅色的', () => {
     for (const name of [
       'paper',
       'paper-2',
@@ -108,8 +109,7 @@ describe('两套主题的变量', () => {
       expect(dark[name], name).not.toBe(light[name]);
     }
   });
-
-  it('深色的纸比墨暗，浅色的纸比墨亮', () => {
+  await step('深色的纸比墨暗，浅色的纸比墨亮', () => {
     expect(luminance(light.paper!)).toBeGreaterThan(luminance(light.ink!));
     expect(luminance(dark.paper!)).toBeLessThan(luminance(dark.ink!));
   });

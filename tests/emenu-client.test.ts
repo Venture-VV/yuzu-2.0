@@ -2,6 +2,7 @@
 // 以及切到英文时每样内容取哪一份（录了英文的用英文，没录的显示中文，单位、规格、常见忌口有内置的英文）。不开浏览器、不连数据库。
 
 import { describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { homeIsEmenu } from '../src/client/lib/landing';
 import { permissionsOf, type Permission } from '../src/shared/permissions';
 import {
@@ -44,8 +45,8 @@ import { editHeaderGap, headerGaps, neighborGaps, roundSpot } from '../src/clien
 
 const view = (patch: Partial<ViewportNow> = {}): ViewportNow => ({ width: 1280, height: 800, visibleTop: 0, visibleHeight: patch.height ?? 800, editing: false, ...patch });
 
-describe('键盘弹起时舞台怎么摆', () => {
-  it('稳定的窗口大小：正在输入时高度变小当作键盘，不认；宽度变了、高度变大、没在输入时变矮都认', () => {
+test('键盘弹起时舞台怎么摆', async ({ step }) => {
+  await step('稳定的窗口大小：正在输入时高度变小当作键盘，不认；宽度变了、高度变大、没在输入时变矮都认', () => {
     const start = nextStable(null, view());
     expect(start).toEqual({ w: 1280, h: 800 });
     // 安卓键盘把网页可用的高度压到 420：正在输入 → 还是原来的大小
@@ -57,8 +58,7 @@ describe('键盘弹起时舞台怎么摆', () => {
     // 键盘收起：高度回来
     expect(nextStable({ w: 1280, h: 420 }, view({ height: 800, editing: true }))).toEqual({ w: 1280, h: 800 });
   });
-
-  it('缩放只按稳定的大小算：键盘弹起前后页面一样大、位置一样（搜索框在最上面，不用挪）', () => {
+  await step('缩放只按稳定的大小算：键盘弹起前后页面一样大、位置一样（搜索框在最上面，不用挪）', () => {
     const stable = { w: 1280, h: 800 };
     const before = stageLayout(stable, view(), null);
     expect(before.scale).toBeCloseTo(800 / STAGE_H, 6);
@@ -71,8 +71,7 @@ describe('键盘弹起时舞台怎么摆', () => {
     // 键盘上面看得见 420 屏幕像素 → 设计稿里的 403
     expect(kb.visible).toBeCloseTo(420 / before.scale, 6);
   });
-
-  it('输入框在键盘下面：整页往上挪到它露出来（留 12 设计像素），最多挪键盘那么高；键盘收起回到原位', () => {
+  await step('输入框在键盘下面：整页往上挪到它露出来（留 12 设计像素），最多挪键盘那么高；键盘收起回到原位', () => {
     const stable = { w: 1024, h: 768 };
     // 备注抽屉的自定义备注：下沿 656；键盘盖到 420
     const kb = stageLayout(stable, view({ width: 1024, height: 420, editing: true }), 656);
@@ -91,8 +90,8 @@ describe('键盘弹起时舞台怎么摆', () => {
   });
 });
 
-describe('翻页的手感', () => {
-  it('拖过头有阻尼：越拖越走不动，永远到不了一整屏', () => {
+test('翻页的手感', async ({ step }) => {
+  await step('拖过头有阻尼：越拖越走不动，永远到不了一整屏', () => {
     expect(rubberBand(0, STAGE_W)).toBe(0);
     expect(rubberBand(-5, STAGE_W)).toBe(0);
     const a = rubberBand(100, STAGE_W);
@@ -104,8 +103,7 @@ describe('翻页的手感', () => {
     expect(b - a).toBeLessThan(300 * 0.55);
     expect(c).toBeLessThan(STAGE_W);
   });
-
-  it('拖动时页面跟手；第一页往右、最后一页往左带阻尼', () => {
+  await step('拖动时页面跟手；第一页往右、最后一页往左带阻尼', () => {
     // 5 页，停在第 2 页（1024）：往左拖 300 → 1324
     expect(dragPosition(1024, -300, 5)).toBe(1324);
     expect(dragPosition(1024, 300, 5)).toBe(724);
@@ -120,8 +118,7 @@ describe('翻页的手感', () => {
     // 只有一页：两头都带阻尼
     expect(Math.abs(dragPosition(0, -200, 1))).toBeLessThan(200);
   });
-
-  it('松手：拖过五分之一屏或者甩得够快翻一页，一次最多一页，两头不出界', () => {
+  await step('松手：拖过五分之一屏或者甩得够快翻一页，一次最多一页，两头不出界', () => {
     expect(settlePage(2, 100, 0, 5)).toBe(2);
     expect(settlePage(2, 250, 0, 5)).toBe(3);
     expect(settlePage(2, -250, 0, 5)).toBe(1);
@@ -136,7 +133,7 @@ describe('翻页的手感', () => {
   });
 });
 
-describe('中 / EN：每样内容取哪一份', () => {
+test('中 / EN：每样内容取哪一份', async ({ step }) => {
   const dish = {
     name: '砂锅焗溪鳗',
     nameEn: 'Clay Pot Baked Stream Eel',
@@ -151,7 +148,7 @@ describe('中 / EN：每样内容取哪一份', () => {
   };
   const bare = { name: '小炒黑猪肉', nameEn: '', tagline: '例份', taglineEn: '', description: '现炒。', descriptionEn: '', attrs: ['微辣'], attrsEn: [], unit: '盅', unitEn: '' };
 
-  it('中文模式与 8.0.12 一样：中文为主、英文名是下面的小字', () => {
+  await step('中文模式与 8.0.12 一样：中文为主、英文名是下面的小字', () => {
     expect(dishNames(dish, 'zh')).toEqual({ main: '砂锅焗溪鳗', sub: 'Clay Pot Baked Stream Eel', mainEn: false });
     expect(dishTagline(dish, 'zh')).toEqual({ text: '煎档', en: false });
     expect(dishDescription(dish, 'zh')).toEqual({ text: '砂锅慢焗。', en: false });
@@ -160,8 +157,7 @@ describe('中 / EN：每样内容取哪一份', () => {
     expect(specLabel({ label: '大份', labelEn: 'Big' }, 'zh')).toBe('大份');
     expect(optionLabel('不加香菜', 'zh', { 不加香菜: 'No coriander' })).toBe('不加香菜');
   });
-
-  it('切到英文：只有英文，下面不再带中文小字（8.4.x EE1）；介绍、小字、属性行、单位、规格用英文', () => {
+  await step('切到英文：只有英文，下面不再带中文小字（8.4.x EE1）；介绍、小字、属性行、单位、规格用英文', () => {
     expect(dishNames(dish, 'en')).toEqual({ main: 'Clay Pot Baked Stream Eel', sub: '', mainEn: true });
     expect(dishTagline(dish, 'en')).toEqual({ text: 'Pan-fried', en: true });
     expect(dishDescription(dish, 'en')).toEqual({ text: 'Slow-baked.', en: true });
@@ -170,8 +166,7 @@ describe('中 / EN：每样内容取哪一份', () => {
     expect(dishUnit(dish, 'en')).toEqual({ text: 'portion', en: true });
     expect(dishUnit({ unit: '份', unitEn: 'pot' }, 'en')).toEqual({ text: 'pot', en: true });
   });
-
-  it('没录英文：名字照旧显示中文（不能空着，EE2）；小字、介绍、属性行、没有英文的单位不显示（原来的 EN4 显示中文）', () => {
+  await step('没录英文：名字照旧显示中文（不能空着，EE2）；小字、介绍、属性行、没有英文的单位不显示（原来的 EN4 显示中文）', () => {
     expect(dishNames(bare, 'en')).toEqual({ main: '小炒黑猪肉', sub: '', mainEn: false });
     expect(dishTagline(bare, 'en')).toEqual({ text: '', en: true });
     expect(dishDescription(bare, 'en')).toEqual({ text: '', en: true });
@@ -188,8 +183,7 @@ describe('中 / EN：每样内容取哪一份', () => {
     expect(dishTagline(bare, 'zh')).toEqual({ text: '例份', en: false });
     expect(namePair('西式午餐', 'Western Lunch', 'zh')).toEqual({ main: '西式午餐', sub: 'Western Lunch', mainEn: false });
   });
-
-  it('单位、规格、忌口：后台填的 → 内置的 → 中文', () => {
+  await step('单位、规格、忌口：后台填的 → 内置的 → 中文', () => {
     expect(emenuUnitEn('瓶', '')).toBe('bottle');
     expect(emenuUnitEn('瓶', ' btl ')).toBe('btl');
     expect(emenuUnitEn('桌', '')).toBe('桌');
@@ -202,8 +196,7 @@ describe('中 / EN：每样内容取哪一份', () => {
     expect(emenuOptionEn('不加折耳根', {})).toBe('不加折耳根');
     expect(optionLabel('慢起', 'en', {})).toBe('Serve later');
   });
-
-  it('售罄、下架、时段不可售按语言排主次；缺英文的判断', () => {
+  await step('售罄、下架、时段不可售按语言排主次；缺英文的判断', () => {
     expect(blockLabel('sold_out', 'zh')).toEqual({ main: '已售罄', sub: 'Sold Out', mainEn: false });
     expect(blockLabel('sold_out', 'en')).toEqual({ main: 'Sold Out', sub: '', mainEn: true });
     expect(blockLabel('closed', 'en').main).toBe('Not Available Now');
@@ -214,8 +207,7 @@ describe('中 / EN：每样内容取哪一份', () => {
     // 本来就没有介绍的不算
     expect(dishMissingEnglish({ nameEn: 'Pork', description: '', descriptionEn: '' })).toBe(false);
   });
-
-  it('两种语言的词表一样全；门店系统的拒绝码有英文（8.1.6 起服务员那一步也有），没有对应英文的照门店系统给的', () => {
+  await step('两种语言的词表一样全；门店系统的拒绝码有英文（8.1.6 起服务员那一步也有），没有对应英文的照门店系统给的', () => {
     const zh = messages('zh');
     const en = messages('en');
     expect(Object.keys(en).sort()).toEqual(Object.keys(zh).sort());
@@ -251,23 +243,21 @@ describe('中 / EN：每样内容取哪一份', () => {
   });
 });
 
-describe('离开电子菜单以后去哪（8.1.15，TC3）', () => {
+test('离开电子菜单以后去哪（8.1.15，TC3）', async ({ step }) => {
   const canOf = (role: Parameters<typeof permissionsOf>[0]['role']) => {
     const set = new Set(permissionsOf({ position: null, role, duties: [] }));
     return (p: Permission) => set.has(p);
   };
-  it('「点餐平板」设备账号登录后只能进菜单：没有主系统可回，只有退出登录', () => {
-    expect(homeIsEmenu(canOf('tablet'))).toBe(true);
-  });
-  it('店主、店长、值班经理、店员、设计师有自己的首页：有「返回工作台」', () => {
+  await step('「点餐平板」设备账号登录后只能进菜单：没有主系统可回，只有退出登录', () => expect(homeIsEmenu(canOf('tablet'))).toBe(true));
+  await step('店主、店长、值班经理、店员、设计师有自己的首页：有「返回工作台」', () => {
     for (const role of ['owner', 'store_manager', 'duty_manager', 'clerk', 'designer'] as const) expect(homeIsEmenu(canOf(role)), role).toBe(false);
   });
 });
 
-describe('早中晚时段（8.1.5，docs/EMENU.md 第 14.1 节）', () => {
+test('早中晚时段（8.1.5，docs/EMENU.md 第 14.1 节）', async ({ step }) => {
   const P = DEFAULT_EMENU_PERIODS;
   const hm = (h: number, m = 0) => h * 60 + m;
-  it('哪一段：开始时间算这一段，比早餐还早的算前一天的晚餐；晚餐的结束是第二天早餐的开始', () => {
+  await step('哪一段：开始时间算这一段，比早餐还早的算前一天的晚餐；晚餐的结束是第二天早餐的开始', () => {
     expect(periodAt(P, hm(6)).key).toBe('breakfast');
     expect(periodAt(P, hm(10, 59)).key).toBe('breakfast');
     expect(periodAt(P, hm(11)).key).toBe('lunch');
@@ -277,8 +267,7 @@ describe('早中晚时段（8.1.5，docs/EMENU.md 第 14.1 节）', () => {
     expect(periodAt(P, hm(5, 59)).key).toBe('dinner');
     expect(periodWindow(P, 'dinner')).toEqual({ start: hm(17), end: hm(6) });
   });
-
-  it('分类供不供应：没勾的是全天；勾了的只在那几段；另外限定的时间同时满足才算', () => {
+  await step('分类供不供应：没勾的是全天；勾了的只在那几段；另外限定的时间同时满足才算', () => {
     expect(categoryOpenAt({ periods: [], window: null }, P, hm(3))).toBe(true);
     expect(categoryOpenAt({ periods: ['breakfast'], window: null }, P, hm(7))).toBe(true);
     expect(categoryOpenAt({ periods: ['breakfast'], window: null }, P, hm(12))).toBe(false);
@@ -290,8 +279,7 @@ describe('早中晚时段（8.1.5，docs/EMENU.md 第 14.1 节）', () => {
     expect(categoryOpenAt(supper, P, hm(1))).toBe(true);
     expect(categoryOpenAt(supper, P, hm(3))).toBe(false);
   });
-
-  it('下一次可能切换：时段交界与另外限定时间的起止里最近的一个，正好在交界上算到下一次（1–1440 分钟）', () => {
+  await step('下一次可能切换：时段交界与另外限定时间的起止里最近的一个，正好在交界上算到下一次（1–1440 分钟）', () => {
     expect(minutesToNextChange(hm(10, 30), P, [])).toBe(30);
     expect(minutesToNextChange(hm(11), P, [])).toBe(hm(6));
     expect(minutesToNextChange(hm(20), P, [{ start: hm(22), end: hm(2) }])).toBe(120);
@@ -308,8 +296,7 @@ describe('早中晚时段（8.1.5，docs/EMENU.md 第 14.1 节）', () => {
       ),
     ).toBe(1);
   });
-
-  it('存的设置：缺的补默认、名称空着用默认、开始时间顺序不对的整套用默认的时间；后台列表的写法', () => {
+  await step('存的设置：缺的补默认、名称空着用默认、开始时间顺序不对的整套用默认的时间；后台列表的写法', () => {
     expect(normalizePeriods(undefined)).toEqual(P);
     expect(normalizePeriods([{ key: 'lunch', name: ' 中午 ', nameEn: '', start: hm(10, 30) }])).toEqual([P[0], { key: 'lunch', name: '中午', nameEn: 'Lunch', start: hm(10, 30) }, P[2]]);
     expect(normalizePeriods([{ key: 'breakfast', start: hm(12) }]).map((p) => p.start)).toEqual(P.map((p) => p.start));
@@ -410,83 +397,85 @@ describe('顶栏的位置与间距（8.1.6，QZ8、QZ9）', () => {
     }
     return next;
   };
-  it('间距：左页边、每两块之间、右页边；按框从左到右排', () => {
-    expect(headerGaps(boxes).map((g) => [g.left, g.right])).toEqual([
-      [null, 'logo'],
-      ['logo', 'cats'],
-      ['cats', 'lang'],
-      ['lang', 'search'],
-      ['search', 'order'],
-      ['order', 'tag'],
-      ['tag', null],
-    ]);
-    expect(values(boxes)).toEqual([40, 56.3, 46.7, 21.4, 21.6, 42.8, 36.4]);
-  });
-  it('改一条间距只动那一条：右边一组靠右贴住、它左边的几块一起挪，分类那一块收放；左边改了分类的左边收放', () => {
-    const right = editHeaderGap(boxes, 4, 30)!;
-    expect(right.moves).toEqual([
-      { key: 'lang', dx: expect.closeTo(-8.4, 6) },
-      { key: 'search', dx: expect.closeTo(-8.4, 6) },
-    ]);
-    expect(values(apply(boxes, right))).toEqual([40, 56.3, 46.7, 21.4, 30, 42.8, 36.4]);
-    const margin = editHeaderGap(boxes, 6, 40)!;
-    expect(values(apply(boxes, margin))).toEqual([40, 56.3, 46.7, 21.4, 21.6, 42.8, 40]);
-    const left = editHeaderGap(boxes, 0, 60)!;
-    expect(left.moves).toEqual([{ key: 'logo', dx: 20 }]);
-    expect(values(apply(boxes, left))).toEqual([60, 56.3, 46.7, 21.4, 21.6, 42.8, 36.4]);
-    expect(editHeaderGap(boxes, 1, 20)!.moves).toEqual([]);
-    expect(values(apply(boxes, editHeaderGap(boxes, 1, 20)!))).toEqual([40, 20, 46.7, 21.4, 21.6, 42.8, 36.4]);
-    // 分类那一块会窄过 120：改不了
-    expect(editHeaderGap(boxes, 2, 500)).toBeNull();
-    expect(editHeaderGap(boxes, 3, 21.4)).toEqual({ moves: [], cats: null });
-  });
-  it('填的间距原样显示：放大一档的默认位置不在 0.1 上、手牌左边跟着字宽走（填 30 不会变 29.9，2026-12-14 CI 上碰到）', () => {
-    // 放大一档：订单绕 842 放大 1.3 倍（830.365），手牌右边贴住 984、往左长到字宽（字体决定，量到的是 1/64 像素的整数倍：每一种都试）
-    const big = (tagW: number) =>
-      new Map([
-        ['logo', { x: 40, y: 40, w: 147.23, h: 37.18 }],
-        ['cats', { x: 192, y: 27.1, w: 498, h: 59.8 }],
-        ['lang', { x: 749.705, y: 42.6, w: 28.99, h: 28.99 }],
-        ['search', { x: 782.675, y: 42.6, w: 26.65, h: 26.65 }],
-        ['order', { x: 830.365, y: 43.5, w: 23.27, h: 26.52 }],
-        ['tag', { x: 984 - tagW, y: 42.6, w: tagW, h: 28.99 }],
+  test('4 个场景', async ({ step }) => {
+    await step('间距：左页边、每两块之间、右页边；按框从左到右排', () => {
+      expect(headerGaps(boxes).map((g) => [g.left, g.right])).toEqual([
+        [null, 'logo'],
+        ['logo', 'cats'],
+        ['cats', 'lang'],
+        ['lang', 'search'],
+        ['search', 'order'],
+        ['order', 'tag'],
+        ['tag', null],
       ]);
-    // 照工作台存位置：挪的几块存 round(原位置 + 挪的量)，分类存 round(左边)、round(宽)
-    type Boxes = ReturnType<typeof big>;
-    const store = (round: (v: number) => number, b: Boxes, edit: NonNullable<ReturnType<typeof editHeaderGap>>) => {
-      const next = new Map([...b].map(([k, v]) => [k, { ...v }]));
-      for (const m of edit.moves) next.get(m.key)!.x = round(next.get(m.key)!.x + m.dx);
-      if (edit.cats) {
-        const c = next.get('cats')!;
-        next.set('cats', { ...c, x: round(c.x + edit.cats.dx), w: round(c.w + edit.cats.dw) });
-      }
-      return next;
-    };
-    const r1 = (v: number) => Math.round(v * 10) / 10;
-    let oldWrong = 0;
-    for (let k = 0; k < 64; k++) {
-      const boxes = big(90 + k / 64);
-      const before = headerGaps(boxes).map((g) => g.value);
-      for (const index of [2, 3, 4, 5, 6]) {
-        for (const value of [20, 25.5, 30, 33.3, 40]) {
-          const edit = editHeaderGap(boxes, index, value);
-          if (!edit) continue;
-          const after = headerGaps(store(roundSpot, boxes, edit)).map((g) => g.value);
-          expect(r1(after[index]!), `手牌宽 90+${k}/64，第 ${index} 条填 ${value}`).toBe(value);
-          for (let i = 0; i < after.length; i++) if (i !== index) expect(Math.abs(after[i]! - before[i]!), `第 ${index} 条填 ${value} 时第 ${i} 条`).toBeLessThan(0.011);
-          // 以前（挪的量与位置都取到 0.1）：有的组合显示出来差 0.1——这条用例拦得住
-          const oldDelta = r1(value - before[index]!);
-          const oldEdit = { moves: edit.moves.map((m) => ({ ...m, dx: -oldDelta })), cats: edit.cats && { dx: 0, dw: -oldDelta } };
-          if (r1(headerGaps(store(r1, boxes, oldEdit)).map((g) => g.value)[index]!) !== value) oldWrong++;
+      expect(values(boxes)).toEqual([40, 56.3, 46.7, 21.4, 21.6, 42.8, 36.4]);
+    });
+    await step('改一条间距只动那一条：右边一组靠右贴住、它左边的几块一起挪，分类那一块收放；左边改了分类的左边收放', () => {
+      const right = editHeaderGap(boxes, 4, 30)!;
+      expect(right.moves).toEqual([
+        { key: 'lang', dx: expect.closeTo(-8.4, 6) },
+        { key: 'search', dx: expect.closeTo(-8.4, 6) },
+      ]);
+      expect(values(apply(boxes, right))).toEqual([40, 56.3, 46.7, 21.4, 30, 42.8, 36.4]);
+      const margin = editHeaderGap(boxes, 6, 40)!;
+      expect(values(apply(boxes, margin))).toEqual([40, 56.3, 46.7, 21.4, 21.6, 42.8, 40]);
+      const left = editHeaderGap(boxes, 0, 60)!;
+      expect(left.moves).toEqual([{ key: 'logo', dx: 20 }]);
+      expect(values(apply(boxes, left))).toEqual([60, 56.3, 46.7, 21.4, 21.6, 42.8, 36.4]);
+      expect(editHeaderGap(boxes, 1, 20)!.moves).toEqual([]);
+      expect(values(apply(boxes, editHeaderGap(boxes, 1, 20)!))).toEqual([40, 20, 46.7, 21.4, 21.6, 42.8, 36.4]);
+      // 分类那一块会窄过 120：改不了
+      expect(editHeaderGap(boxes, 2, 500)).toBeNull();
+      expect(editHeaderGap(boxes, 3, 21.4)).toEqual({ moves: [], cats: null });
+    });
+    await step('填的间距原样显示：放大一档的默认位置不在 0.1 上、手牌左边跟着字宽走（填 30 不会变 29.9，2026-12-14 CI 上碰到）', () => {
+      // 放大一档：订单绕 842 放大 1.3 倍（830.365），手牌右边贴住 984、往左长到字宽（字体决定，量到的是 1/64 像素的整数倍：每一种都试）
+      const big = (tagW: number) =>
+        new Map([
+          ['logo', { x: 40, y: 40, w: 147.23, h: 37.18 }],
+          ['cats', { x: 192, y: 27.1, w: 498, h: 59.8 }],
+          ['lang', { x: 749.705, y: 42.6, w: 28.99, h: 28.99 }],
+          ['search', { x: 782.675, y: 42.6, w: 26.65, h: 26.65 }],
+          ['order', { x: 830.365, y: 43.5, w: 23.27, h: 26.52 }],
+          ['tag', { x: 984 - tagW, y: 42.6, w: tagW, h: 28.99 }],
+        ]);
+      // 照工作台存位置：挪的几块存 round(原位置 + 挪的量)，分类存 round(左边)、round(宽)
+      type Boxes = ReturnType<typeof big>;
+      const store = (round: (v: number) => number, b: Boxes, edit: NonNullable<ReturnType<typeof editHeaderGap>>) => {
+        const next = new Map([...b].map(([k, v]) => [k, { ...v }]));
+        for (const m of edit.moves) next.get(m.key)!.x = round(next.get(m.key)!.x + m.dx);
+        if (edit.cats) {
+          const c = next.get('cats')!;
+          next.set('cats', { ...c, x: round(c.x + edit.cats.dx), w: round(c.w + edit.cats.dw) });
+        }
+        return next;
+      };
+      const r1 = (v: number) => Math.round(v * 10) / 10;
+      let oldWrong = 0;
+      for (let k = 0; k < 64; k++) {
+        const boxes = big(90 + k / 64);
+        const before = headerGaps(boxes).map((g) => g.value);
+        for (const index of [2, 3, 4, 5, 6]) {
+          for (const value of [20, 25.5, 30, 33.3, 40]) {
+            const edit = editHeaderGap(boxes, index, value);
+            if (!edit) continue;
+            const after = headerGaps(store(roundSpot, boxes, edit)).map((g) => g.value);
+            expect(r1(after[index]!), `手牌宽 90+${k}/64，第 ${index} 条填 ${value}`).toBe(value);
+            for (let i = 0; i < after.length; i++) if (i !== index) expect(Math.abs(after[i]! - before[i]!), `第 ${index} 条填 ${value} 时第 ${i} 条`).toBeLessThan(0.011);
+            // 以前（挪的量与位置都取到 0.1）：有的组合显示出来差 0.1——这条用例拦得住
+            const oldDelta = r1(value - before[index]!);
+            const oldEdit = { moves: edit.moves.map((m) => ({ ...m, dx: -oldDelta })), cats: edit.cats && { dx: 0, dw: -oldDelta } };
+            if (r1(headerGaps(store(r1, boxes, oldEdit)).map((g) => g.value)[index]!) !== value) oldWrong++;
+          }
         }
       }
-    }
-    expect(oldWrong).toBeGreaterThan(0);
-  });
-  it('拖着一块时它左右两边的间距：最近的那一块（没有就是屏幕边）', () => {
-    expect(neighborGaps(boxes, 'search')).toEqual({ left: { from: 774, to: 795.4, with: 'lang' }, right: { from: 815.9, to: 837.5, with: 'order' } });
-    expect(neighborGaps(boxes, 'logo')!.left).toEqual({ from: 0, to: 40, with: null });
-    expect(neighborGaps(boxes, 'tag')!.right.with).toBeNull();
+      expect(oldWrong).toBeGreaterThan(0);
+    });
+    await step('拖着一块时它左右两边的间距：最近的那一块（没有就是屏幕边）', () => {
+      expect(neighborGaps(boxes, 'search')).toEqual({ left: { from: 774, to: 795.4, with: 'lang' }, right: { from: 815.9, to: 837.5, with: 'order' } });
+      expect(neighborGaps(boxes, 'logo')!.left).toEqual({ from: 0, to: 40, with: null });
+      expect(neighborGaps(boxes, 'tag')!.right.with).toBeNull();
+    });
   });
 });
 
@@ -499,42 +488,42 @@ describe('封面标题右下角的手绘圆环', async () => {
     return n.flatMap((x, i) => (i % 2 === 0 ? [[x, n[i + 1]!] as const] : []));
   };
 
-  it('两笔：一个留着缺口的环（不闭合成同心的两圈）加缺口处的一个墨点；每一笔都收口', () => {
-    expect(subpaths).toHaveLength(2);
-    for (const sub of subpaths) expect(sub.endsWith('Z')).toBe(true);
-    // 环是几百段曲线，墨点只有几段
-    const curves = subpaths.map((sub) => (sub.match(/C/g) ?? []).length);
-    expect(curves[0]).toBeGreaterThan(100);
-    expect(curves[1]).toBeLessThan(10);
-    // 只有 M、C、L、Z 四种命令（脚本生成的，没有相对坐标、弧线）
-    expect(COVER_RING_PATH.replace(/[-\d. ]/g, '').replace(/[MCLZ]/g, '')).toBe('');
-  });
-
-  it('画满那一格、不出格：路径上的点都在外框里，上下左右都贴到边（差不到 1%）', () => {
-    const [x, y, w, h] = COVER_RING_VIEWBOX.split(' ').map(Number) as [number, number, number, number];
-    expect(w).toBeCloseTo(h, 5);
-    const pts = points(COVER_RING_PATH);
-    const xs = pts.map((p) => p[0]);
-    const ys = pts.map((p) => p[1]);
-    // 控制点可以比曲线本身略出去一点（最多 0.5%）
-    for (const v of xs) expect(v >= x - w * 0.005 && v <= x + w * 1.005).toBe(true);
-    for (const v of ys) expect(v >= y - h * 0.005 && v <= y + h * 1.005).toBe(true);
-    expect(Math.min(...xs) - x).toBeLessThan(w * 0.01);
-    expect(x + w - Math.max(...xs)).toBeLessThan(w * 0.01);
-    expect(Math.min(...ys) - y).toBeLessThan(h * 0.01);
-    expect(y + h - Math.max(...ys)).toBeLessThan(h * 0.01);
-  });
-
-  it('不是正圆、有粗有细：环上的点离中心最近与最远差一成以上；墨点在右上角', () => {
-    const [x, y, w, h] = COVER_RING_VIEWBOX.split(' ').map(Number) as [number, number, number, number];
-    const cx = x + w / 2;
-    const cy = y + h / 2;
-    const r = points(subpaths[0]!).map((p) => Math.hypot(p[0] - cx, p[1] - cy));
-    expect(Math.max(...r) / Math.min(...r)).toBeGreaterThan(1.1);
-    const dot = points(subpaths[1]!);
-    for (const p of dot) {
-      expect(p[0]).toBeGreaterThan(cx);
-      expect(p[1]).toBeLessThan(cy);
-    }
+  test('3 个场景', async ({ step }) => {
+    await step('两笔：一个留着缺口的环（不闭合成同心的两圈）加缺口处的一个墨点；每一笔都收口', () => {
+      expect(subpaths).toHaveLength(2);
+      for (const sub of subpaths) expect(sub.endsWith('Z')).toBe(true);
+      // 环是几百段曲线，墨点只有几段
+      const curves = subpaths.map((sub) => (sub.match(/C/g) ?? []).length);
+      expect(curves[0]).toBeGreaterThan(100);
+      expect(curves[1]).toBeLessThan(10);
+      // 只有 M、C、L、Z 四种命令（脚本生成的，没有相对坐标、弧线）
+      expect(COVER_RING_PATH.replace(/[-\d. ]/g, '').replace(/[MCLZ]/g, '')).toBe('');
+    });
+    await step('画满那一格、不出格：路径上的点都在外框里，上下左右都贴到边（差不到 1%）', () => {
+      const [x, y, w, h] = COVER_RING_VIEWBOX.split(' ').map(Number) as [number, number, number, number];
+      expect(w).toBeCloseTo(h, 5);
+      const pts = points(COVER_RING_PATH);
+      const xs = pts.map((p) => p[0]);
+      const ys = pts.map((p) => p[1]);
+      // 控制点可以比曲线本身略出去一点（最多 0.5%）
+      for (const v of xs) expect(v >= x - w * 0.005 && v <= x + w * 1.005).toBe(true);
+      for (const v of ys) expect(v >= y - h * 0.005 && v <= y + h * 1.005).toBe(true);
+      expect(Math.min(...xs) - x).toBeLessThan(w * 0.01);
+      expect(x + w - Math.max(...xs)).toBeLessThan(w * 0.01);
+      expect(Math.min(...ys) - y).toBeLessThan(h * 0.01);
+      expect(y + h - Math.max(...ys)).toBeLessThan(h * 0.01);
+    });
+    await step('不是正圆、有粗有细：环上的点离中心最近与最远差一成以上；墨点在右上角', () => {
+      const [x, y, w, h] = COVER_RING_VIEWBOX.split(' ').map(Number) as [number, number, number, number];
+      const cx = x + w / 2;
+      const cy = y + h / 2;
+      const r = points(subpaths[0]!).map((p) => Math.hypot(p[0] - cx, p[1] - cy));
+      expect(Math.max(...r) / Math.min(...r)).toBeGreaterThan(1.1);
+      const dot = points(subpaths[1]!);
+      for (const p of dot) {
+        expect(p[0]).toBeGreaterThan(cx);
+        expect(p[1]).toBeLessThan(cy);
+      }
+    });
   });
 });

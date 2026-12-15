@@ -1,6 +1,7 @@
 // 8.1.18 组织架构与岗位（docs/POSITIONS_V8118.md）：岗位模板按店主表格《分部门岗位职权配置》逐列核对，不要数据库。
 
 import { describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { ALL_PERMISSIONS, LOCKED_PERMISSIONS, permissionsOf, type Permission } from '../src/shared/permissions';
 import { ERP_MODULES } from '../src/shared/erp';
 import {
@@ -29,8 +30,8 @@ const columnsOf = (perms: readonly Permission[]) => new Set(perms.map((p) => PER
 /** 去掉店主点名给的例外（OWNER_GRANTS）：表 3 逐列的核对只看表里的 */
 const withoutOwnerGrants = (key: PositionKey, perms: readonly Permission[]) => perms.filter((p) => !(OWNER_GRANTS[key as keyof typeof OWNER_GRANTS] ?? []).includes(p));
 
-describe('组织架构（表 1）', () => {
-  it('总裁、总经办与十三个部门；大客户部新增；保安部、技术支持部 8.2.41 新增；客服部 2026-12-09 新增；每个部门下设负责人与员工', () => {
+test('组织架构（表 1）', async ({ step }) => {
+  await step('总裁、总经办与十三个部门；大客户部新增；保安部、技术支持部 8.2.41 新增；客服部 2026-12-09 新增；每个部门下设负责人与员工', () => {
     expect(ORG_DEPARTMENTS.map((d) => d.name)).toEqual([
       '汤崎汤泉生活（公司）',
       '总经办',
@@ -60,8 +61,7 @@ describe('组织架构（表 1）', () => {
     // 不再单独设库存岗、采购岗（表 4 第 4 条）：岗位里没有
     expect(POSITIONS.some((p) => /库存|采购|仓库/.test(p.title))).toBe(false);
   });
-
-  it('三级管理员（表 2）：总裁 = 超级管理员；总经办成员、各部门负责人 = 高级管理员；各部门员工 = 管理员；技术支持部等同超级管理员', () => {
+  await step('三级管理员（表 2）：总裁 = 超级管理员；总经办成员、各部门负责人 = 高级管理员；各部门员工 = 管理员；技术支持部等同超级管理员', () => {
     expect(positionOf('president').level).toBe('super');
     expect(positionOf('president').legacyRole).toBe('owner');
     expect(positionOf('gmo').level).toBe('senior');
@@ -73,147 +73,141 @@ describe('组织架构（表 1）', () => {
 });
 
 describe('权限模板（表 3 逐列）', () => {
-  it('每项权限都归到了八列中的一列', () => {
-    for (const p of ALL_PERMISSIONS) expect(PERMISSION_COLUMN[p], p).toBeTruthy();
+  test('场景 1–6', async ({ step }) => {
+    await step('每项权限都归到了八列中的一列', () => {
+      for (const p of ALL_PERMISSIONS) expect(PERMISSION_COLUMN[p], p).toBeTruthy();
+    });
+    await step('总裁、技术支持部全部权限；别的岗位都没有「基础数据 / 价格配置」与店主专属的权限', () => {
+      expect(positionDefaults('president', ALL_PERMISSIONS)).toEqual(ALL_PERMISSIONS);
+      expect(positionDefaults('tech.staff', ALL_PERMISSIONS)).toEqual(ALL_PERMISSIONS);
+      for (const pos of POSITIONS.filter((p) => !hasAllPermissions(p.key))) {
+        // 店主点名给的例外（OWNER_GRANTS，如导入菜品表）不算：只放过那里列的几项
+        const perms = withoutOwnerGrants(pos.key, positionDefaults(pos.key, ALL_PERMISSIONS));
+        expect(columnsOf(perms).has('base'), pos.title).toBe(false);
+        for (const l of LOCKED_PERMISSIONS) expect(perms, `${pos.title} ${l}`).not.toContain(l);
+      }
+    });
+    await step('岗位只拿表上打了 ✔ 的那几列里的权限', () => {
+      for (const pos of POSITIONS.filter((p) => !hasAllPermissions(p.key))) {
+        const cols = columnsOf(withoutOwnerGrants(pos.key, positionDefaults(pos.key, ALL_PERMISSIONS)));
+        for (const c of cols) expect(pos.columns, `${pos.title}：${c}`).toContain(c);
+      }
+    });
+    await step('管理员（各部门员工）：不能审核审批、不能配置账号权限与基础数据；只有财务部员工能看本岗账务、大客户部员工能登记权益', () => {
+      for (const d of TABLE3_DEPARTMENTS) {
+        const cols = columnsOf(positionDefaults(`${d}.staff`, ALL_PERMISSIONS));
+        for (const c of ['approve', 'account', 'base', 'cross'] as PermissionColumn[]) expect(cols.has(c), `${d}.staff ${c}`).toBe(false);
+        expect(cols.has('dept'), `${d}.staff dept`).toBe(d === 'finance');
+        expect(cols.has('member'), `${d}.staff member`).toBe(d === 'vip');
+        expect(cols.has('entry'), `${d}.staff entry`).toBe(true);
+      }
+    });
+    await step('负责人：账号与权限配置（本部门员工）除财务部外都有；跨部门、会员与券按表', () => {
+      const cross: Record<string, boolean> = {
+        hr: true,
+        front: true,
+        male: false,
+        female: false,
+        ent: false,
+        dining: true,
+        kangmei: false,
+        kitchen: true,
+        wellness: false,
+        eng: true,
+        finance: true,
+        outreach: true,
+        vip: true,
+      };
+      const member: Record<string, boolean> = {
+        hr: false,
+        front: true,
+        male: false,
+        female: false,
+        ent: false,
+        dining: false,
+        kangmei: true,
+        kitchen: false,
+        wellness: true,
+        eng: false,
+        finance: true,
+        outreach: false,
+        vip: true,
+      };
+      for (const d of TABLE3_DEPARTMENTS) {
+        const perms = positionDefaults(`${d}.lead`, ALL_PERMISSIONS);
+        expect(perms.includes('staff.dept'), `${d} staff.dept`).toBe(d !== 'finance');
+        expect(perms, `${d} approval`).toContain('approval.act');
+        expect(columnsOf(perms).has('cross'), `${d} cross`).toBe(cross[d]);
+        expect(columnsOf(perms).has('member'), `${d} member`).toBe(member[d]);
+      }
+    });
+    await step('库存、采购归外联部（表 4 第 4 条）：入库、采购、库存台账在外联部；负责人审核', () => {
+      const staff = positionDefaults('outreach.staff', ALL_PERMISSIONS);
+      for (const p of ['inventory.operate', 'purchase.manage', 'supplierReturn.create'] as Permission[]) expect(staff).toContain(p);
+      const lead = positionDefaults('outreach.lead', ALL_PERMISSIONS);
+      for (const p of ['inventory.read', 'inventory.approve', 'request.review', 'payable.read'] as Permission[]) expect(lead).toContain(p);
+      // 别的部门的员工都不能入库、采购
+      for (const d of LINED_DEPARTMENTS.filter((x) => x !== 'outreach' && x !== 'tech')) {
+        const perms = positionDefaults(`${d}.staff`, ALL_PERMISSIONS);
+        expect(perms, d).not.toContain('inventory.operate');
+        expect(perms, d).not.toContain('purchase.manage');
+      }
+    });
   });
 
-  it('总裁、技术支持部全部权限；别的岗位都没有「基础数据 / 价格配置」与店主专属的权限', () => {
-    expect(positionDefaults('president', ALL_PERMISSIONS)).toEqual(ALL_PERMISSIONS);
-    expect(positionDefaults('tech.staff', ALL_PERMISSIONS)).toEqual(ALL_PERMISSIONS);
-    for (const pos of POSITIONS.filter((p) => !hasAllPermissions(p.key))) {
-      // 店主点名给的例外（OWNER_GRANTS，如导入菜品表）不算：只放过那里列的几项
-      const perms = withoutOwnerGrants(pos.key, positionDefaults(pos.key, ALL_PERMISSIONS));
-      expect(columnsOf(perms).has('base'), pos.title).toBe(false);
-      for (const l of LOCKED_PERMISSIONS) expect(perms, `${pos.title} ${l}`).not.toContain(l);
-    }
-  });
-
-  it('岗位只拿表上打了 ✔ 的那几列里的权限', () => {
-    for (const pos of POSITIONS.filter((p) => !hasAllPermissions(p.key))) {
-      const cols = columnsOf(withoutOwnerGrants(pos.key, positionDefaults(pos.key, ALL_PERMISSIONS)));
-      for (const c of cols) expect(pos.columns, `${pos.title}：${c}`).toContain(c);
-    }
-  });
-
-  it('管理员（各部门员工）：不能审核审批、不能配置账号权限与基础数据；只有财务部员工能看本岗账务、大客户部员工能登记权益', () => {
-    for (const d of TABLE3_DEPARTMENTS) {
-      const cols = columnsOf(positionDefaults(`${d}.staff`, ALL_PERMISSIONS));
-      for (const c of ['approve', 'account', 'base', 'cross'] as PermissionColumn[]) expect(cols.has(c), `${d}.staff ${c}`).toBe(false);
-      expect(cols.has('dept'), `${d}.staff dept`).toBe(d === 'finance');
-      expect(cols.has('member'), `${d}.staff member`).toBe(d === 'vip');
-      expect(cols.has('entry'), `${d}.staff entry`).toBe(true);
-    }
-  });
-
-  it('负责人：账号与权限配置（本部门员工）除财务部外都有；跨部门、会员与券按表', () => {
-    const cross: Record<string, boolean> = {
-      hr: true,
-      front: true,
-      male: false,
-      female: false,
-      ent: false,
-      dining: true,
-      kangmei: false,
-      kitchen: true,
-      wellness: false,
-      eng: true,
-      finance: true,
-      outreach: true,
-      vip: true,
-    };
-    const member: Record<string, boolean> = {
-      hr: false,
-      front: true,
-      male: false,
-      female: false,
-      ent: false,
-      dining: false,
-      kangmei: true,
-      kitchen: false,
-      wellness: true,
-      eng: false,
-      finance: true,
-      outreach: false,
-      vip: true,
-    };
-    for (const d of TABLE3_DEPARTMENTS) {
-      const perms = positionDefaults(`${d}.lead`, ALL_PERMISSIONS);
-      expect(perms.includes('staff.dept'), `${d} staff.dept`).toBe(d !== 'finance');
-      expect(perms, `${d} approval`).toContain('approval.act');
-      expect(columnsOf(perms).has('cross'), `${d} cross`).toBe(cross[d]);
-      expect(columnsOf(perms).has('member'), `${d} member`).toBe(member[d]);
-    }
-  });
-
-  it('库存、采购归外联部（表 4 第 4 条）：入库、采购、库存台账在外联部；负责人审核', () => {
-    const staff = positionDefaults('outreach.staff', ALL_PERMISSIONS);
-    for (const p of ['inventory.operate', 'purchase.manage', 'supplierReturn.create'] as Permission[]) expect(staff).toContain(p);
-    const lead = positionDefaults('outreach.lead', ALL_PERMISSIONS);
-    for (const p of ['inventory.read', 'inventory.approve', 'request.review', 'payable.read'] as Permission[]) expect(lead).toContain(p);
-    // 别的部门的员工都不能入库、采购
-    for (const d of LINED_DEPARTMENTS.filter((x) => x !== 'outreach' && x !== 'tech')) {
-      const perms = positionDefaults(`${d}.staff`, ALL_PERMISSIONS);
-      expect(perms, d).not.toContain('inventory.operate');
-      expect(perms, d).not.toContain('purchase.manage');
-    }
-  });
-
-  it('入库、采购、负责人确认的岗位都看得到库存（ERP 的库存、采购页要先有「查看库存与物资单据」）', () => {
-    for (const pos of POSITIONS) {
-      const perms = positionDefaults(pos.key, ALL_PERMISSIONS);
-      if (perms.some((p) => ['inventory.operate', 'purchase.manage', 'inventory.approve'].includes(p))) expect(perms, pos.title).toContain('inventory.read');
-    }
-  });
-
-  it('能登记布草的岗位都看得到对应的页面（页面与列表接口要「看」那一项，Codex 审查 036b336）；备用金申用一项就能进申用页（8.1.42）', () => {
-    for (const pos of POSITIONS) {
-      const perms = positionDefaults(pos.key, ALL_PERMISSIONS);
-      if (perms.includes('linen.manage')) expect(perms, pos.title).toContain('linen.read');
-    }
-    expect(ERP_MODULES.expenses.perms).toContain('petty.use');
-    // 原来零采备用金的两项不再有（迁移 340 改成 petty.use）
-    expect(ALL_PERMISSIONS.some((p) => p.startsWith('pool.'))).toBe(false);
-    expect(positionDefaults('outreach.staff', ALL_PERMISSIONS)).toContain('petty.use');
-  });
-
-  it('退菜按出品口（8.1.17）跟着下单：能在哪个出品口下单就能退哪个出品口的菜；康美部没有餐厅', () => {
-    for (const pos of POSITIONS.filter((p) => p.key !== 'president')) {
-      const perms = positionDefaults(pos.key, ALL_PERMISSIONS);
-      for (const [order, voids] of [
-        ['dining.orderRestaurant', 'dining.voidRestaurant'],
-        ['dining.orderWater', 'dining.voidWater'],
-        ['dining.orderFruit', 'dining.voidFruit'],
-      ] as [Permission, Permission][])
-        expect(perms.includes(voids), `${pos.title} ${voids}`).toBe(perms.includes(order));
-    }
-    expect(positionDefaults('kangmei.staff', ALL_PERMISSIONS)).not.toContain('dining.voidRestaurant');
-  });
-
-  it('能点单的岗位都能在平板上确认下单（要「餐饮点单」+「前台挂账」，Codex 审查 4e118c1）', () => {
-    for (const pos of POSITIONS) {
-      const perms = positionDefaults(pos.key, ALL_PERMISSIONS);
-      if (perms.includes('dining.order')) expect(perms, pos.title).toContain('frontdesk.operate');
-    }
-  });
-
-  it('总经办成员：跨部门，除账号与基础数据外都开', () => {
-    const perms = positionDefaults('gmo', ALL_PERMISSIONS);
-    expect(perms).toContain('report.executive');
-    expect(perms).toContain('approval.act');
-    expect(perms).not.toContain('catalog.manage');
-    expect(perms).not.toContain('staff.dept');
+  test('场景 7–11', async ({ step }) => {
+    await step('入库、采购、负责人确认的岗位都看得到库存（ERP 的库存、采购页要先有「查看库存与物资单据」）', () => {
+      for (const pos of POSITIONS) {
+        const perms = positionDefaults(pos.key, ALL_PERMISSIONS);
+        if (perms.some((p) => ['inventory.operate', 'purchase.manage', 'inventory.approve'].includes(p))) expect(perms, pos.title).toContain('inventory.read');
+      }
+    });
+    await step('能登记布草的岗位都看得到对应的页面（页面与列表接口要「看」那一项，Codex 审查 036b336）；备用金申用一项就能进申用页（8.1.42）', () => {
+      for (const pos of POSITIONS) {
+        const perms = positionDefaults(pos.key, ALL_PERMISSIONS);
+        if (perms.includes('linen.manage')) expect(perms, pos.title).toContain('linen.read');
+      }
+      expect(ERP_MODULES.expenses.perms).toContain('petty.use');
+      // 原来零采备用金的两项不再有（迁移 340 改成 petty.use）
+      expect(ALL_PERMISSIONS.some((p) => p.startsWith('pool.'))).toBe(false);
+      expect(positionDefaults('outreach.staff', ALL_PERMISSIONS)).toContain('petty.use');
+    });
+    await step('退菜按出品口（8.1.17）跟着下单：能在哪个出品口下单就能退哪个出品口的菜；康美部没有餐厅', () => {
+      for (const pos of POSITIONS.filter((p) => p.key !== 'president')) {
+        const perms = positionDefaults(pos.key, ALL_PERMISSIONS);
+        for (const [order, voids] of [
+          ['dining.orderRestaurant', 'dining.voidRestaurant'],
+          ['dining.orderWater', 'dining.voidWater'],
+          ['dining.orderFruit', 'dining.voidFruit'],
+        ] as [Permission, Permission][])
+          expect(perms.includes(voids), `${pos.title} ${voids}`).toBe(perms.includes(order));
+      }
+      expect(positionDefaults('kangmei.staff', ALL_PERMISSIONS)).not.toContain('dining.voidRestaurant');
+    });
+    await step('能点单的岗位都能在平板上确认下单（要「餐饮点单」+「前台挂账」，Codex 审查 4e118c1）', () => {
+      for (const pos of POSITIONS) {
+        const perms = positionDefaults(pos.key, ALL_PERMISSIONS);
+        if (perms.includes('dining.order')) expect(perms, pos.title).toContain('frontdesk.operate');
+      }
+    });
+    await step('总经办成员：跨部门，除账号与基础数据外都开', () => {
+      const perms = positionDefaults('gmo', ALL_PERMISSIONS);
+      expect(perms).toContain('report.executive');
+      expect(perms).toContain('approval.act');
+      expect(perms).not.toContain('catalog.manage');
+      expect(perms).not.toContain('staff.dept');
+    });
   });
 });
 
-describe('保安部、技术支持部与自建部门（8.2.41，店主 2026-11-30）', () => {
-  it('保安部只有巡场：员工后台什么都不开（巡场在 WCP 里按岗位），负责人只看巡场记录', () => {
+test('保安部、技术支持部与自建部门（8.2.41，店主 2026-11-30）', async ({ step }) => {
+  await step('保安部只有巡场：员工后台什么都不开（巡场在 WCP 里按岗位），负责人只看巡场记录', () => {
     expect(positionDefaults('security.staff', ALL_PERMISSIONS)).toEqual([]);
     expect(positionDefaults('security.lead', ALL_PERMISSIONS)).toEqual(['patrol.read']);
     expect(positionOf('security.lead').level).toBe('senior');
     expect(positionOf('security.staff').level).toBe('admin');
   });
-
-  it('客服部（KF1、KF7）：负责人、员工都有差评评查；负责人另有审批、本部门员工账号与排班考勤；总经办也有差评评查', () => {
+  await step('客服部（KF1、KF7）：负责人、员工都有差评评查；负责人另有审批、本部门员工账号与排班考勤；总经办也有差评评查', () => {
     expect(positionDefaults('cs.staff', ALL_PERMISSIONS)).toContain('csReview.manage');
     expect(positionDefaults('cs.lead', ALL_PERMISSIONS)).toEqual(expect.arrayContaining(['csReview.manage', 'approval.act', 'staff.dept', 'hr.attendanceDept']));
     expect(positionDefaults('cs.lead', ALL_PERMISSIONS)).not.toContain('ledger.readToday');
@@ -222,16 +216,14 @@ describe('保安部、技术支持部与自建部门（8.2.41，店主 2026-11-3
     expect(positionDefaults('front.lead', ALL_PERMISSIONS)).not.toContain('csReview.manage');
     expect(positionOf('cs.lead').legacyRole).toBe('backoffice');
   });
-
-  it('技术支持部在平台上的权限等同超级管理员：含店主专属的几项；个人微调不减', () => {
+  await step('技术支持部在平台上的权限等同超级管理员：含店主专属的几项；个人微调不减', () => {
     for (const key of ['tech.lead', 'tech.staff'] as const) {
       expect(permissionsOf({ role: 'backoffice', position: key })).toEqual(ALL_PERMISSIONS);
       expect(permissionsOf({ role: 'backoffice', position: key, adjust: { add: [], remove: ['staff.manage'] } })).toContain('staff.manage');
     }
     for (const l of LOCKED_PERMISSIONS) expect(permissionsOf({ role: 'backoffice', position: 'tech.staff' })).toContain(l);
   });
-
-  it('自建部门（x + 9 个小写字母）：两个岗位按键认，名字跟着部门名，权限按库里的建议、没有时按默认', () => {
+  await step('自建部门（x + 9 个小写字母）：两个岗位按键认，名字跟着部门名，权限按库里的建议、没有时按默认', () => {
     expect(isPositionKey('xabcdefghi.lead')).toBe(true);
     expect(isPositionKey('xabcdefghi.staff')).toBe(true);
     expect(isPositionKey('xabc.lead')).toBe(false);
@@ -256,8 +248,8 @@ describe('保安部、技术支持部与自建部门（8.2.41，店主 2026-11-3
   });
 });
 
-describe('算权限', () => {
-  it('有岗位的按岗位模板，后台按岗位的调整与个人微调依次生效；店主专属的加不上', () => {
+test('算权限', async ({ step }) => {
+  await step('有岗位的按岗位模板，后台按岗位的调整与个人微调依次生效；店主专属的加不上', () => {
     const subject = { role: 'clerk' as const, duties: [], position: 'front.staff' as PositionKey };
     const base = permissionsOf(subject);
     expect(base).toEqual(positionDefaults('front.staff', ALL_PERMISSIONS));
@@ -276,29 +268,26 @@ describe('算权限', () => {
     // 旧岗位的调整不影响有岗位的人
     expect(permissionsOf(subject, { roles: { clerk: { add: ['ledger.export'], remove: [] } }, positions: {} })).not.toContain('ledger.export');
   });
-
-  it('总裁全部；没有岗位的老账号照旧按旧岗位', () => {
+  await step('总裁全部；没有岗位的老账号照旧按旧岗位', () => {
     expect(permissionsOf({ role: 'owner', position: 'president' })).toEqual(ALL_PERMISSIONS);
     expect(permissionsOf({ role: 'duty_manager', position: null })).toContain('ledger.readHistory');
     expect(permissionsOf({ role: 'duty_manager', position: null })).not.toContain('staff.dept');
   });
-
-  it('有财务职责的账号照旧看不到营销成本（HY14）：财务部负责人', () => {
-    expect(permissionsOf({ role: 'backoffice', duties: ['payable', 'cost'], position: 'finance.lead', adjust: { add: ['marketing.cost'], remove: [] } })).not.toContain('marketing.cost');
-  });
+  await step('有财务职责的账号照旧看不到营销成本（HY14）：财务部负责人', () =>
+    expect(permissionsOf({ role: 'backoffice', duties: ['payable', 'cost'], position: 'finance.lead', adjust: { add: ['marketing.cost'], remove: [] } })).not.toContain('marketing.cost'),
+  );
 });
 
-describe('老账号自己选岗（GW7，店主定方案 B：按原来的岗位与职责限定部门）', () => {
+test('老账号自己选岗（GW7，店主定方案 B：按原来的岗位与职责限定部门）', async ({ step }) => {
   const keys = (role: Parameters<typeof selfSelectablePositions>[0], duties: Parameters<typeof selfSelectablePositions>[1] = []) => selfSelectablePositions(role, duties).map((p) => p.key);
 
-  it('前台店员只能选一线部门的员工；选不了财务部、外联部、大客户部，也选不了负责人（Codex 安全审查 02d66df）', () => {
+  await step('前台店员只能选一线部门的员工；选不了财务部、外联部、大客户部，也选不了负责人（Codex 安全审查 02d66df）', () => {
     const clerk = keys('clerk');
     expect(clerk).toContain('front.staff');
     expect(clerk).toContain('wellness.staff');
     for (const k of ['finance.staff', 'outreach.staff', 'vip.staff', 'hr.staff', 'front.lead', 'gmo', 'president']) expect(clerk, k).not.toContain(k);
   });
-
-  it('财务、外联、大客户部要有对应的旧职责或岗位；财务部负责人谁也选不了', () => {
+  await step('财务、外联、大客户部要有对应的旧职责或岗位；财务部负责人谁也选不了', () => {
     expect(keys('backoffice', ['payable'])).toContain('finance.staff');
     expect(keys('backoffice', ['stock'])).toEqual(expect.arrayContaining(['outreach.staff']));
     expect(keys('backoffice', ['stock'])).not.toContain('finance.staff');
@@ -310,8 +299,7 @@ describe('老账号自己选岗（GW7，店主定方案 B：按原来的岗位�
       expect(keys(r, ['payable', 'cost']), r).not.toContain('finance.lead');
     }
   });
-
-  it('值班经理选一线部门的负责人或员工；店总还能选总经办，不能选财务部、外联部；店主不用选', () => {
+  await step('值班经理选一线部门的负责人或员工；店总还能选总经办，不能选财务部、外联部；店主不用选', () => {
     expect(keys('duty_manager')).toContain('front.lead');
     expect(keys('duty_manager')).not.toContain('gmo');
     expect(keys('duty_manager')).not.toContain('hr.lead');

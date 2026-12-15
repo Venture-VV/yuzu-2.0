@@ -2,6 +2,7 @@
 // 从 PENDING_DECISIONS 的表格与列表拆出待确认的项、Issue 里点名的编号、按影响开业排档、和飞书「待确认」表比对（不重复登记、已定同步）。
 // 用的是自己造的文档与 Issue，不连飞书、不连 GitHub、不要数据库。
 import { describe, expect, it } from 'vitest';
+import { test } from './steps';
 // @ts-expect-error 脚本是 .mjs，没有类型声明
 import * as d from '../scripts/pending-digest.mjs';
 
@@ -107,14 +108,13 @@ describe('拆出待确认的项', () => {
   });
 });
 
-describe('Issue 里等店主定的', () => {
-  it('标题里的编号与范围展开；PR 号、进化线编号不算', () => {
+test('Issue 里等店主定的', async ({ step }) => {
+  await step('标题里的编号与范围展开；PR 号、进化线编号不算', () => {
     expect(d.idsInTitle('TO5–TO14 待店主确认')).toHaveLength(10);
     expect(d.idsInTitle('CX83–CX86、RF46、RF47（#428）')).toEqual(['CX83', 'CX84', 'CX85', 'CX86', 'RF46', 'RF47']);
     expect(d.idsInTitle('PR #490 与 E12、P1')).toEqual([]);
   });
-
-  it('原处待确认的补上 Issue 出处；原处没登记的以 Issue 登记；原处已不标的照列并提醒；没编号的整个 Issue 一项；台账类与不等店主的不算', () => {
+  await step('原处待确认的补上 Issue 出处；原处没登记的以 Issue 登记；原处已不标的照列并提醒；没编号的整个 Issue 一项；台账类与不等店主的不算', () => {
     const docIds = d.idsInDoc(DOC);
     const { items, stale } = d.mergeIssues(d.parsePending(DOC), ISSUES, docIds);
     const by = (k: string) => items.find((x: { key: string }) => x.key === k);
@@ -131,23 +131,23 @@ describe('按影响开业排', () => {
   const { ranked } = d.digest({ docText: DOC, issues: ISSUES, triage: TRIAGE });
   const tier = (id: string) => ranked.find((x: { id: string }) => x.id === id)?.impact;
 
-  it('阻断只来自人工名单；碰钱的是影响；后台类是不影响；阻断排在最前', () => {
-    expect(tier('RD00e')).toBe('阻断');
-    expect(tier('QY1')).toBe('阻断');
-    expect(tier('RD03')).toBe('影响');
-    expect(tier('ES20')).toBe('不影响');
-    expect(ranked.slice(0, 2).map((x: { impact: string }) => x.impact)).toEqual(['阻断', '阻断']);
-    expect(ranked.map((x: { order: number }) => x.order)).toEqual(ranked.map((_: unknown, i: number) => i + 1));
-  });
-
-  it('同一份输入连跑两次结果一致（Issue 顺序打乱也一样）', () => {
-    const again = d.digest({ docText: DOC, issues: [...ISSUES].reverse(), triage: TRIAGE });
-    expect(JSON.stringify(again.ranked)).toBe(JSON.stringify(ranked));
-  });
-
-  it('阻断名单里原处已经不是待确认的，提醒删掉（飞书需求文档那几条不查）', () => {
-    const r = d.digest({ docText: DOC, issues: [], triage: { blockers: { RD04: 'x', '需求文档 五#Q33': 'y' } } });
-    expect(r.missingBlockers).toEqual(['RD04']);
+  test('3 个场景', async ({ step }) => {
+    await step('阻断只来自人工名单；碰钱的是影响；后台类是不影响；阻断排在最前', () => {
+      expect(tier('RD00e')).toBe('阻断');
+      expect(tier('QY1')).toBe('阻断');
+      expect(tier('RD03')).toBe('影响');
+      expect(tier('ES20')).toBe('不影响');
+      expect(ranked.slice(0, 2).map((x: { impact: string }) => x.impact)).toEqual(['阻断', '阻断']);
+      expect(ranked.map((x: { order: number }) => x.order)).toEqual(ranked.map((_: unknown, i: number) => i + 1));
+    });
+    await step('同一份输入连跑两次结果一致（Issue 顺序打乱也一样）', () => {
+      const again = d.digest({ docText: DOC, issues: [...ISSUES].reverse(), triage: TRIAGE });
+      expect(JSON.stringify(again.ranked)).toBe(JSON.stringify(ranked));
+    });
+    await step('阻断名单里原处已经不是待确认的，提醒删掉（飞书需求文档那几条不查）', () => {
+      const r = d.digest({ docText: DOC, issues: [], triage: { blockers: { RD04: 'x', '需求文档 五#Q33': 'y' } } });
+      expect(r.missingBlockers).toEqual(['RD04']);
+    });
   });
 });
 
@@ -158,58 +158,56 @@ describe('和飞书「待确认」表比对', () => {
   const { ranked } = d.digest({ docText: DOC, issues: ISSUES, triage: TRIAGE });
   const asRows = (rows: Record<string, unknown>[]) => rows.map((f, i) => ({ record_id: `rec${i}`, fields: f }));
 
-  it('第一次全部新增（状态「待店主」、带去重键与出处）；原样再跑一次不新增、不更新', () => {
-    const first = d.planPending([], ranked, { sha, today, docIds });
-    expect(first.create).toHaveLength(ranked.length);
-    expect(first.create[0]).toMatchObject({ 状态: '待店主', 影响开业: '阻断', 排序: 1 });
-    expect(first.create.every((r: { 出处: string }) => r.出处)).toBe(true);
-    const second = d.planPending(asRows(first.create), ranked, { sha, today: '2026-12-15', docIds });
-    expect(second.create).toHaveLength(0);
-    expect(second.update).toHaveLength(0);
-  });
-
-  it('原处不再标待确认的同步成「已定」；店主在表里定了、原处还标着的列成待落地；需求探针的行不动', () => {
-    const first = d.planPending([], ranked, { sha, today, docIds });
-    const rows = asRows([...first.create, { 去重键: 'PD#RD04', 编号: 'RD04', 状态: '待店主' }, { 出处: '需求文档 五#Q1', 状态: '待店主', 事项: '状态：已定（D12）', 影响开业: '不影响' }]);
-    const qy1 = rows.find((r) => r.fields.去重键 === 'PD#QY1')!;
-    qy1.fields.状态 = '已定';
-    const plan = d.planPending(rows, ranked, { sha, today, docIds });
-    expect(plan.decided).toEqual(['PD#RD04']);
-    expect(plan.update.find((u: { record_id: string }) => u.record_id === rows.find((r) => r.fields.去重键 === 'PD#RD04')!.record_id).fields).toMatchObject({ 状态: '已定' });
-    expect(plan.toLand.map((x: { id: string }) => x.id)).toEqual(['QY1']);
-    expect(plan.update.some((u: { record_id: string }) => u.record_id === rows.at(-1)!.record_id)).toBe(false);
-  });
-
-  it('「说明」是店主写答复的地方：店主定了、写了答复，重跑不盖掉（Codex 审查 #538 P1）', () => {
-    const first = d.planPending([], ranked, { sha, today, docIds });
-    expect(first.create.every((r: Record<string, unknown>) => !('说明' in r))).toBe(true);
-    const rows = asRows([...first.create, { 去重键: 'PD#RD04', 编号: 'RD04', 状态: '待店主' }]);
-    const qy1 = rows.find((r) => r.fields.去重键 === 'PD#QY1')!;
-    Object.assign(qy1.fields, { 状态: '已定', 说明: '店主：值班经理两百以内' });
-    const plan = d.planPending(rows, ranked, { sha, today: '2026-12-15', docIds });
-    expect(plan.update.some((u: { record_id: string }) => u.record_id === qy1.record_id)).toBe(false);
-    expect(plan.update.every((u: { fields: Record<string, unknown> }) => !('说明' in u.fields))).toBe(true);
-    expect(plan.toLand.map((x: { id: string }) => x.id)).toEqual(['QY1']);
-  });
-
-  it('同一去重键有几行（两个会话同时推）：留最早那一行，其余删掉', () => {
-    const first = d.planPending([], ranked, { sha, today, docIds });
-    const rows = asRows([...first.create, first.create[0]]);
-    const plan = d.planPending(rows, ranked, { sha, today, docIds });
-    expect(plan.remove).toEqual([`rec${first.create.length}`]);
-    expect(plan.create).toHaveLength(0);
-  });
-
-  it('需求探针登记的拍板问题：补档位、原文写着已定的同步「已定」、不阻塞的「照推荐」，人改过的不动', () => {
-    const rows = asRows([
-      { 出处: '需求文档 五#Q3', 事项: '编号：Q3；问题：需求优先级；状态：已定（D12）', 状态: '待店主' },
-      { 出处: '需求文档 五#Q22', 事项: '编号：Q22；问题：发票归类；状态：不阻塞：按默认', 状态: '待店主', 影响开业: '不影响' },
-      { 出处: '需求文档 五#Q33', 事项: '编号：Q33；问题：退款方式；状态：待确认', 状态: '待店主', 影响开业: '影响' },
-    ]);
-    const out = d.planProbeRows(rows, TRIAGE);
-    expect(out).toEqual([
-      { record_id: 'rec0', fields: { 影响开业: '不影响', 状态: '已定' } },
-      { record_id: 'rec1', fields: { 状态: '照推荐' } },
-    ]);
+  test('5 个场景', async ({ step }) => {
+    await step('第一次全部新增（状态「待店主」、带去重键与出处）；原样再跑一次不新增、不更新', () => {
+      const first = d.planPending([], ranked, { sha, today, docIds });
+      expect(first.create).toHaveLength(ranked.length);
+      expect(first.create[0]).toMatchObject({ 状态: '待店主', 影响开业: '阻断', 排序: 1 });
+      expect(first.create.every((r: { 出处: string }) => r.出处)).toBe(true);
+      const second = d.planPending(asRows(first.create), ranked, { sha, today: '2026-12-15', docIds });
+      expect(second.create).toHaveLength(0);
+      expect(second.update).toHaveLength(0);
+    });
+    await step('原处不再标待确认的同步成「已定」；店主在表里定了、原处还标着的列成待落地；需求探针的行不动', () => {
+      const first = d.planPending([], ranked, { sha, today, docIds });
+      const rows = asRows([...first.create, { 去重键: 'PD#RD04', 编号: 'RD04', 状态: '待店主' }, { 出处: '需求文档 五#Q1', 状态: '待店主', 事项: '状态：已定（D12）', 影响开业: '不影响' }]);
+      const qy1 = rows.find((r) => r.fields.去重键 === 'PD#QY1')!;
+      qy1.fields.状态 = '已定';
+      const plan = d.planPending(rows, ranked, { sha, today, docIds });
+      expect(plan.decided).toEqual(['PD#RD04']);
+      expect(plan.update.find((u: { record_id: string }) => u.record_id === rows.find((r) => r.fields.去重键 === 'PD#RD04')!.record_id).fields).toMatchObject({ 状态: '已定' });
+      expect(plan.toLand.map((x: { id: string }) => x.id)).toEqual(['QY1']);
+      expect(plan.update.some((u: { record_id: string }) => u.record_id === rows.at(-1)!.record_id)).toBe(false);
+    });
+    await step('「说明」是店主写答复的地方：店主定了、写了答复，重跑不盖掉（Codex 审查 #538 P1）', () => {
+      const first = d.planPending([], ranked, { sha, today, docIds });
+      expect(first.create.every((r: Record<string, unknown>) => !('说明' in r))).toBe(true);
+      const rows = asRows([...first.create, { 去重键: 'PD#RD04', 编号: 'RD04', 状态: '待店主' }]);
+      const qy1 = rows.find((r) => r.fields.去重键 === 'PD#QY1')!;
+      Object.assign(qy1.fields, { 状态: '已定', 说明: '店主：值班经理两百以内' });
+      const plan = d.planPending(rows, ranked, { sha, today: '2026-12-15', docIds });
+      expect(plan.update.some((u: { record_id: string }) => u.record_id === qy1.record_id)).toBe(false);
+      expect(plan.update.every((u: { fields: Record<string, unknown> }) => !('说明' in u.fields))).toBe(true);
+      expect(plan.toLand.map((x: { id: string }) => x.id)).toEqual(['QY1']);
+    });
+    await step('同一去重键有几行（两个会话同时推）：留最早那一行，其余删掉', () => {
+      const first = d.planPending([], ranked, { sha, today, docIds });
+      const rows = asRows([...first.create, first.create[0]]);
+      const plan = d.planPending(rows, ranked, { sha, today, docIds });
+      expect(plan.remove).toEqual([`rec${first.create.length}`]);
+      expect(plan.create).toHaveLength(0);
+    });
+    await step('需求探针登记的拍板问题：补档位、原文写着已定的同步「已定」、不阻塞的「照推荐」，人改过的不动', () => {
+      const rows = asRows([
+        { 出处: '需求文档 五#Q3', 事项: '编号：Q3；问题：需求优先级；状态：已定（D12）', 状态: '待店主' },
+        { 出处: '需求文档 五#Q22', 事项: '编号：Q22；问题：发票归类；状态：不阻塞：按默认', 状态: '待店主', 影响开业: '不影响' },
+        { 出处: '需求文档 五#Q33', 事项: '编号：Q33；问题：退款方式；状态：待确认', 状态: '待店主', 影响开业: '影响' },
+      ]);
+      const out = d.planProbeRows(rows, TRIAGE);
+      expect(out).toEqual([
+        { record_id: 'rec0', fields: { 影响开业: '不影响', 状态: '已定' } },
+        { record_id: 'rec1', fields: { 状态: '照推荐' } },
+      ]);
+    });
   });
 });

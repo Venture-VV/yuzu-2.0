@@ -4,7 +4,8 @@
 //   · 团队最后一起结账：团员抹掉的零头算进全团的自动抹零，主手牌那一单收整数，不再替团员补零头；
 //   · 收的钱和抹零对不上（照原来收 ¥12.10）明确拒绝。
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import type { CheckoutPreview } from '@shared/checkout';
 import { previewPayable } from '@shared/checkout-payable';
 import type { VisitDetail } from '@shared/frontdesk';
@@ -118,8 +119,8 @@ beforeAll(async () => {
 }, 60_000);
 afterAll(async () => ctx?.close());
 
-describe('团员结账照门店自动抹零收（CX95）', () => {
-  it('验收原样：服务费 10%、抹到元，团员自付 ¥12.10 收 ¥12；照 ¥12.10 收被拒；主手牌最后结收整数', async () => {
+test('团员结账照门店自动抹零收（CX95）', async ({ step }) => {
+  await step('验收原样：服务费 10%、抹到元，团员自付 ¥12.10 收 ¥12；照 ¥12.10 收被拒；主手牌最后结收整数', async () => {
     await setRules({ serviceFeeBp: 1000, roundOff: 'jiao' });
     try {
       const [a, b, c] = await team('验收团', ['R001', 'R002', 'R003']);
@@ -151,8 +152,7 @@ describe('团员结账照门店自动抹零收（CX95）', () => {
       await setRules({ serviceFeeBp: 0, roundOff: 'none' });
     }
   });
-
-  it('两位团员分两次走：各自抹掉的零头加起来算进最后的抹零，主手牌不替他们补 ¥1', async () => {
+  await step('两位团员分两次走：各自抹掉的零头加起来算进最后的抹零，主手牌不替他们补 ¥1', async () => {
     await setRules({ serviceFeeBp: 0, roundOff: 'jiao' });
     try {
       const [a, b, c] = await team('两次走', ['R011', 'R012', 'R013']);
@@ -179,8 +179,7 @@ describe('团员结账照门店自动抹零收（CX95）', () => {
       await setRules({ serviceFeeBp: 0, roundOff: 'none' });
     }
   });
-
-  it('几张一起结账：合计抹一次零，零头记在要付最多的那张；不抹零的店照原样收', async () => {
+  await step('几张一起结账：合计抹一次零，零头记在要付最多的那张；不抹零的店照原样收', async () => {
     await setRules({ serviceFeeBp: 0, roundOff: 'jiao' });
     try {
       const [, b, c] = await team('一起走', ['R021', 'R022', 'R023']);

@@ -1,7 +1,8 @@
 // 需求文档第 7 节的合成验收案例：充值本金 100 → 消费 30 → 余额 70 → 撤销 → 恢复 100。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import { api, balanceOf, consumeBody, createMember, rechargeBody, setup, type TestContext } from './helpers';
 
 let ctx: TestContext;
@@ -10,8 +11,8 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx.close());
 
-describe('验收：充值 100 → 消费 30 → 撤销', () => {
-  it('完整走通，余额与流水一致', async () => {
+test('验收：充值 100 → 消费 30 → 撤销', async ({ step }) => {
+  await step('完整走通，余额与流水一致', async () => {
     const member = await createMember(ctx, '验收会员', '19900000001');
 
     const r = await api(ctx.app, ctx.clerk, 'POST', '/api/recharges', rechargeBody(member.id, 10000));
@@ -73,8 +74,7 @@ describe('验收：充值 100 → 消费 30 → 撤销', () => {
     expect(s.body.checks.every((check: { ok: boolean }) => check.ok)).toBe(true);
     expect(s.body.anomalies.map((a: { kind: string }) => a.kind)).toContain('reversal');
   });
-
-  it('余额不足时拒绝扣款，且不产生任何单据', async () => {
+  await step('余额不足时拒绝扣款，且不产生任何单据', async () => {
     const member = await createMember(ctx, '余额不足会员', '19900000002');
     await api(ctx.app, ctx.clerk, 'POST', '/api/recharges', rechargeBody(member.id, 2000));
     const res = await api(ctx.app, ctx.clerk, 'POST', '/api/consumptions', consumeBody(member.id, 2500));
@@ -85,8 +85,7 @@ describe('验收：充值 100 → 消费 30 → 撤销', () => {
     const [row] = await ctx.sql<{ count: number }[]>`SELECT count(*) AS count FROM consumptions WHERE member_id = ${member.id}`;
     expect(row!.count).toBe(0);
   });
-
-  it('充值必须确认已收款', async () => {
+  await step('充值必须确认已收款', async () => {
     const member = await createMember(ctx, '未确认收款', '19900000003');
     const res = await api(ctx.app, ctx.clerk, 'POST', '/api/recharges', rechargeBody(member.id, 5000, 0, { paymentConfirmed: false }));
     expect(res.status).toBe(400);

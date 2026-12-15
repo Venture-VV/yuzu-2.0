@@ -2,6 +2,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { test } from './steps';
 import { settledTechnicianLines, withCommission } from '../src/server/modules/commission';
 import { createStaff } from '../src/server/modules/staff';
 import { api, login, PASSWORD, setup, type TestContext } from './helpers';
@@ -103,8 +104,8 @@ describe('上牌与轮钟队列', () => {
   });
 });
 
-describe('派钟、上钟、加钟、下钟', () => {
-  it('轮钟派给队首；不派给队首要写原因（记日志），被跳过的不动牌；派了轮钟的排到队尾', async () => {
+test('派钟、上钟、加钟、下钟', async ({ step }) => {
+  await step('轮钟派给队首；不派给队首要写原因（记日志），被跳过的不动牌；派了轮钟的排到队尾', async () => {
     // 队列：03 02 01 04
     const v = await enter();
     const skip = await dispatch({ visitId: v, itemId: foot, technicianId: tech['01'], callType: 'rotation', expectedTotal: 19800 });
@@ -136,8 +137,7 @@ describe('派钟、上钟、加钟、下钟', () => {
     // 派轮钟时已经排到队尾，下钟不再动
     expect(await queue()).toEqual(['03', '01', '04', '02']);
   });
-
-  it('点钟派钟时不动牌、下钟后排到队尾（8.1.38）；在钟上的技师可以被点钟（等钟），下钟后再上钟', async () => {
+  await step('点钟派钟时不动牌、下钟后排到队尾（8.1.38）；在钟上的技师可以被点钟（等钟），下钟后再上钟', async () => {
     const v = await enter();
     // 点 01：派钟时不动牌
     expect((await dispatch({ visitId: v, itemId: gua, technicianId: tech['01'], callType: 'designated', expectedTotal: 12800 })).status).toBe(200);
@@ -188,8 +188,7 @@ describe('派钟、上钟、加钟、下钟', () => {
     for (const no of ['03', '01', '02', '04']) expect((await state(no, 'to_end', '排回用例的顺序')).status).toBe(200);
     expect(await queue()).toEqual(['03', '01', '02', '04']);
   });
-
-  it('退钟：作废这张钟单的明细，技师回到原位；连续被退 3 次排到队尾；取消派钟同样回原位', async () => {
+  await step('退钟：作废这张钟单的明细，技师回到原位；连续被退 3 次排到队尾；取消派钟同样回原位', async () => {
     // 队列：03 01 02 04；03 连续被退 3 次
     for (let i = 1; i <= 3; i++) {
       const v = await enter();
@@ -222,8 +221,7 @@ describe('派钟、上钟、加钟、下钟', () => {
     expect(await sessionOf(v2)).toBeUndefined();
     expect(await queue()).toEqual(['01', '02', '04', '03']);
   });
-
-  it('钟单明细只能作废，钟单编号不能改；结账时还没结束的钟单一起收尾，反结账重开也不再冒出来', async () => {
+  await step('钟单明细只能作废，钟单编号不能改；结账时还没结束的钟单一起收尾，反结账重开也不再冒出来', async () => {
     const v = await enter();
     expect((await dispatch({ visitId: v, itemId: gua, technicianId: tech['01'], callType: 'designated', expectedTotal: 12800 })).status).toBe(200);
     // 同一位客人又点了 04 号，技师还没到（待上钟）
@@ -280,8 +278,8 @@ describe('派钟、上钟、加钟、下钟', () => {
   });
 });
 
-describe('钟房与轮钟规则', () => {
-  it('只有店主能改；下钟后排尾、点钟算一轮按规则执行', async () => {
+test('钟房与轮钟规则', async ({ step }) => {
+  await step('只有店主能改；下钟后排尾、点钟算一轮按规则执行', async () => {
     expect((await api(ctx.app, boss, 'PUT', '/api/admin/technicians/clockroom-rules', { afterRotation: 'finish' })).status).toBe(403);
     const r = await api(ctx.app, ctx.owner, 'PUT', '/api/admin/technicians/clockroom-rules', { afterRotation: 'finish', afterDesignated: 'end' });
     expect(r.status).toBe(200);
@@ -304,8 +302,7 @@ describe('钟房与轮钟规则', () => {
     const rules = (await api(ctx.app, ctx.owner, 'GET', '/api/admin/rules')).body as { key: string; isDefault: boolean }[];
     expect(rules.find((x) => x.key === 'clockroom_rules.afterRotation')!.isDefault).toBe(true);
   });
-
-  it('按工种分队（8.1.38）：排位只在本工种里数，轮钟只和同工种的比；看板与前台选技师的排位一致；叫号不念排位号', async () => {
+  await step('按工种分队（8.1.38）：排位只在本工种里数，轮钟只和同工种的比；看板与前台选技师的排位一致；叫号不念排位号', async () => {
     const kinds = await api(ctx.app, ctx.owner, 'PUT', '/api/technician-admin/kinds', { kinds: ['足浴', '按摩', 'SPA', '中医', '采耳', '其他'] });
     expect(kinds.status, JSON.stringify(kinds.body)).toBe(200);
     const q0 = await queue();

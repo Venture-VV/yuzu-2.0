@@ -7,6 +7,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { businessDateOf, businessDayStart } from '../src/shared/business-date';
 import { checkoutServiceFee } from '../src/shared/frontdesk-billing';
 import type { LeisurePlan } from '../src/shared/leisure';
@@ -122,8 +123,8 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx?.close());
 
-describe('票种与后台「畅玩券」页', () => {
-  it('6 小时票一定参与按实际定票种（不勾也存成参与）、价要大于 0', async () => {
+test('票种与后台「畅玩券」页', async ({ step }) => {
+  await step('6 小时票一定参与按实际定票种（不勾也存成参与）、价要大于 0', async () => {
     const [t] = await ctx.sql<{ autoPick: boolean; hours: number }[]>`SELECT auto_pick, hours FROM ticket_types WHERE id = ${type['6小时浴票+畅玩券']!}`;
     expect(t).toEqual({ autoPick: true, hours: 6 });
     const zero = await api(ctx.app, ctx.owner, 'POST', '/api/frontdesk/ticket-types', {
@@ -143,8 +144,7 @@ describe('票种与后台「畅玩券」页', () => {
     });
     expect(zero.status).toBe(400);
   });
-
-  it('规则关着（之前的用例都关着）：网吧照价挂账；打开后认出价目表「畅玩卷」99；只有价目权限能改', async () => {
+  await step('规则关着（之前的用例都关着）：网吧照价挂账；打开后认出价目表「畅玩卷」99；只有价目权限能改', async () => {
     const off = (await api<PlayPassView>(ctx.app, ctx.owner, 'GET', '/api/admin/play-pass')).body;
     expect(off).toMatchObject({ active: false, passItem: { name: '畅玩卷', price: 9900 }, leisureTypes: ['网吧'] });
     const g = await enterAt(clock(9), type['12小时浴票']!);
@@ -161,8 +161,8 @@ describe('票种与后台「畅玩券」页', () => {
   });
 });
 
-describe('结账按每张票定畅玩券（规则开着）', () => {
-  it('套餐 6 小时内：网吧 3 小时记原价、折成 0；结账只收套餐 168，不另收', async () => {
+test('结账按每张票定畅玩券（规则开着）', async ({ step }) => {
+  await step('套餐 6 小时内：网吧 3 小时记原价、折成 0；结账只收套餐 168，不另收', async () => {
     await putRules({});
     const g = await enterAt(clock(10), type['6小时浴票+畅玩券']!);
     await play(g, 'NB02', clock(10, 30), clock(13, 30));
@@ -183,16 +183,14 @@ describe('结账按每张票定畅玩券（规则开着）', () => {
     expect(lines.some((l) => l.chargeKind === 'leisure_extra')).toBe(false);
     await checks();
   });
-
-  it('套餐超过 6 小时、没玩：换成 12 小时票，不收畅玩券', async () => {
+  await step('套餐超过 6 小时、没玩：换成 12 小时票，不收畅玩券', async () => {
     const g = await enterAt(clock(8), type['6小时浴票+畅玩券']!);
     const t = (await previewCheckout(deps, [g.id], clock(16))).visits[0]!.ticket!;
     expect(t).toMatchObject({ typeId: type['12小时浴票'], amount: 16800 });
     expect(t.pick!.leisureAmount ?? 0).toBe(0);
     expect(t.pick!.cards[0]!.pass ?? null).toBeNull();
   });
-
-  it('套餐超过 6 小时、网吧 2 小时 39（不到券价）：12 小时票 + 随票娱乐费 39 一行；反结账作废它', async () => {
+  await step('套餐超过 6 小时、网吧 2 小时 39（不到券价）：12 小时票 + 随票娱乐费 39 一行；反结账作废它', async () => {
     const g = await enterAt(clock(8), type['6小时浴票+畅玩券']!);
     await play(g, 'NB03', clock(9), clock(11));
     const { preview, checkout: c } = await settle(g.id, clock(16));
@@ -209,8 +207,7 @@ describe('结账按每张票定畅玩券（规则开着）', () => {
     expect((await linesOf(g.id)).find((l) => l.chargeKind === 'leisure_extra')).toMatchObject({ status: 'voided' });
     await checks();
   });
-
-  it('12 小时票待 8 小时、网吧 6 小时 118.6（超过券价）：自动收一张畅玩券并进门票那一行，娱乐费不收', async () => {
+  await step('12 小时票待 8 小时、网吧 6 小时 118.6（超过券价）：自动收一张畅玩券并进门票那一行，娱乐费不收', async () => {
     const g = await enterAt(clock(8), type['12小时浴票']!);
     await play(g, 'NB04', clock(9), clock(15));
     const { preview } = await settle(g.id, clock(16));
@@ -222,8 +219,7 @@ describe('结账按每张票定畅玩券（规则开着）', () => {
     expect(lines.some((l) => l.chargeKind === 'leisure_extra')).toBe(false);
     await checks();
   });
-
-  it('12 小时票 6 小时内走、网吧 3 小时：与套餐比，按套餐 168 收（WQ7）', async () => {
+  await step('12 小时票 6 小时内走、网吧 3 小时：与套餐比，按套餐 168 收（WQ7）', async () => {
     const g = await enterAt(clock(9), type['12小时浴票']!);
     await play(g, 'NB05', clock(9, 10), clock(12, 10));
     const t = (await previewCheckout(deps, [g.id], clock(13))).visits[0]!.ticket!;
@@ -232,8 +228,8 @@ describe('结账按每张票定畅玩券（规则开着）', () => {
   });
 });
 
-describe('娱乐接待台录新生乐园门票', () => {
-  it('开着设备的拦下；录了的记原价折 0，原样重提只录一次；结账一定收一张畅玩券', async () => {
+test('娱乐接待台录新生乐园门票', async ({ step }) => {
+  await step('开着设备的拦下；录了的记原价折 0，原样重提只录一次；结账一定收一张畅玩券', async () => {
     const g = await enterAt(clock(8), type['12小时浴票']!);
     const u = await openUsage(deps, { clientKey: randomUUID(), spaceId: space['NB06'], tagCode: g.tagCode, guests: 1 }, { actor: owner, at: clock(8, 30) });
     const busy = await api(ctx.app, ctx.clerk, 'POST', '/api/leisure/park-tickets', { clientKey: randomUUID(), tagCode: g.tagCode });
@@ -260,8 +256,7 @@ describe('娱乐接待台录新生乐园门票', () => {
     expect(t.pick).toMatchObject({ leisureAmount: 0, cards: [{ pass: { source: 'park', amount: 9900 } }] });
     await checks();
   });
-
-  it('没选票种、没在店的手牌录不了', async () => {
+  await step('没选票种、没在店的手牌录不了', async () => {
     const none = await api(ctx.app, ctx.clerk, 'POST', '/api/leisure/park-tickets', { clientKey: randomUUID(), tagCode: 'Q039' });
     expect(none.status).toBe(409);
     expect(none.body.error.code).toBe('TAG_NOT_IN_STORE');
@@ -287,8 +282,8 @@ describe('统计', () => {
 
 // 2026-12-11 运维报的 P1（play-pass-zeroed-leisure-lost-when-rule-inactive-at-checkout）：规则开着时随门票结（折成 0）的那几行，
 // 结账时规则不生效了（关开关、「畅玩卷」停用 / 改名 / 价改成 0、重新导入认不出）或新生乐园门票那一项换了，原来读不到就当没有、全免。
-describe('已随门票结、结账前规则变了', () => {
-  it('关掉规则：已折成 0 的网吧 39、新生乐园门票 50 照价收进随票娱乐费（门票 168 + 89），不收畅玩券；核对与入账一个数', async () => {
+test('已随门票结、结账前规则变了', async ({ step }) => {
+  await step('关掉规则：已折成 0 的网吧 39、新生乐园门票 50 照价收进随票娱乐费（门票 168 + 89），不收畅玩券；核对与入账一个数', async () => {
     await putRules({});
     const g = await enterAt(clock(9), type['12小时浴票']!);
     await play(g, 'NB01', clock(9), clock(11));
@@ -310,8 +305,7 @@ describe('已随门票结、结账前规则变了', () => {
     await checks();
     await putRules({});
   });
-
-  it('规则开着、新生乐园门票那一项后来不设了：录过的那张票照样收一张畅玩券', async () => {
+  await step('规则开着、新生乐园门票那一项后来不设了：录过的那张票照样收一张畅玩券', async () => {
     const g = await enterAt(clock(9), type['12小时浴票']!);
     const park = await api(ctx.app, ctx.clerk, 'POST', '/api/leisure/park-tickets', { clientKey: randomUUID(), tagCode: g.tagCode });
     expect(park.status, JSON.stringify(park.body)).toBe(200);
@@ -371,153 +365,151 @@ describe('单独买的畅玩券、转单、团队（2026-12-11）', () => {
   // 验收 2026-12-11 P1 manual-pass-separate-postings-undercharge（v8.4.86 #408 起）：分几次各挂一份，原来每一份都折成 0、结账只收一张，
   // 每多挂一次少收 99；转单把别人单独买的那张转过来也一样。一张票只配一张，多出来的照价收（与一次挂两份照价收的一样多）
   const ticketLine = async (id: number) => (await linesOf(id)).find((l) => l.ticketTypeId !== null && l.status === 'active');
-  it('12 小时票、08:10 与 08:20 各挂一份畅玩卷、18:00 结账：收 168 + 198 = 366，与一次挂两份一样（原来只收 267）', async () => {
-    const g = await enterAt(clock(8), type['12小时浴票']!);
-    await buyPass(g.id, clock(8, 10));
-    await buyPass(g.id, clock(8, 20));
-    expect((await linesOf(g.id)).filter((l) => l.name === '畅玩卷').map((l) => [l.amount, l.final])).toEqual([
-      [9900, 0],
-      [9900, 0],
-    ]);
-    const { preview, checkout: c } = await settle(g.id, clock(18));
-    expect(preview.visits[0]!.ticket!).toMatchObject({ typeId: type['12小时浴票'], amount: 16800 + 2 * 9900 });
-    expect(preview.visits[0]!.ticket!.pick).toMatchObject({ cards: [{ pass: { source: 'manual', amount: 2 * 9900, extra: { count: 1, amount: 9900 } } }] });
-    expect(preview.visits[0]!.amount - (preview.visits[0]!.lineDiscount ?? 0)).toBe(36600);
-    expect(c.status).toBe('completed');
-    expect(await ticketLine(g.id)).toMatchObject({ amount: 16800 + 2 * 9900 });
-    await checks();
+  test('5 个场景', async ({ step }) => {
+    await step('12 小时票、08:10 与 08:20 各挂一份畅玩卷、18:00 结账：收 168 + 198 = 366，与一次挂两份一样（原来只收 267）', async () => {
+      const g = await enterAt(clock(8), type['12小时浴票']!);
+      await buyPass(g.id, clock(8, 10));
+      await buyPass(g.id, clock(8, 20));
+      expect((await linesOf(g.id)).filter((l) => l.name === '畅玩卷').map((l) => [l.amount, l.final])).toEqual([
+        [9900, 0],
+        [9900, 0],
+      ]);
+      const { preview, checkout: c } = await settle(g.id, clock(18));
+      expect(preview.visits[0]!.ticket!).toMatchObject({ typeId: type['12小时浴票'], amount: 16800 + 2 * 9900 });
+      expect(preview.visits[0]!.ticket!.pick).toMatchObject({ cards: [{ pass: { source: 'manual', amount: 2 * 9900, extra: { count: 1, amount: 9900 } } }] });
+      expect(preview.visits[0]!.amount - (preview.visits[0]!.lineDiscount ?? 0)).toBe(36600);
+      expect(c.status).toBe('completed');
+      expect(await ticketLine(g.id)).toMatchObject({ amount: 16800 + 2 * 9900 });
+      await checks();
 
-    // 对照：同样时序一次挂两份，照价挂 198、门票 168，合计一样 366
-    const once = await enterAt(clock(8), type['12小时浴票']!);
-    await buyPass(once.id, clock(8, 10), 2);
-    const o = await settle(once.id, clock(18));
-    expect(o.preview.visits[0]!.amount - (o.preview.visits[0]!.lineDiscount ?? 0)).toBe(36600);
-    await checks();
-  });
-
-  it('A、B 各单独买了一份，把 A 的转给 B：B 那张票只配一张、转来的照价收，两人合计 534（原来 435）', async () => {
-    const a = await enterAt(clock(8), type['12小时浴票']!);
-    const b = await enterAt(clock(8), type['12小时浴票']!);
-    await buyPass(a.id, clock(8, 10));
-    await buyPass(b.id, clock(8, 15));
-    const moved = (
-      await ctx.sql<{ id: number }[]>`
+      // 对照：同样时序一次挂两份，照价挂 198、门票 168，合计一样 366
+      const once = await enterAt(clock(8), type['12小时浴票']!);
+      await buyPass(once.id, clock(8, 10), 2);
+      const o = await settle(once.id, clock(18));
+      expect(o.preview.visits[0]!.amount - (o.preview.visits[0]!.lineDiscount ?? 0)).toBe(36600);
+      await checks();
+    });
+    await step('A、B 各单独买了一份，把 A 的转给 B：B 那张票只配一张、转来的照价收，两人合计 534（原来 435）', async () => {
+      const a = await enterAt(clock(8), type['12小时浴票']!);
+      const b = await enterAt(clock(8), type['12小时浴票']!);
+      await buyPass(a.id, clock(8, 10));
+      await buyPass(b.id, clock(8, 15));
+      const moved = (
+        await ctx.sql<{ id: number }[]>`
       SELECT l.id FROM bill_lines l JOIN visits v ON v.bill_id = l.bill_id WHERE v.id = ${a.id} AND l.status = 'active' AND l.name = '畅玩卷'`
-    ).map((r) => Number(r.id));
-    await moveLines(deps, { clientKey: randomUUID(), lineIds: moved, toTagCode: b.tagCode, reason: '挂错手牌' }, { actor: owner, at: clock(9) });
-    expect((await linesOf(b.id)).filter((l) => l.status === 'active' && l.name === '畅玩卷').map((l) => l.final)).toEqual([0, 0]);
-    const sa = await settle(a.id, clock(18));
-    const sb = await settle(b.id, clock(18));
-    const due = (s: typeof sa) => s.preview.visits[0]!.amount - (s.preview.visits[0]!.lineDiscount ?? 0);
-    expect(due(sa)).toBe(16800);
-    expect(due(sb)).toBe(16800 + 2 * 9900);
-    expect(due(sa) + due(sb)).toBe(53400);
-    expect(await ticketLine(b.id)).toMatchObject({ amount: 16800 + 2 * 9900 });
-    await checks();
-  });
-
-  it('单独买的畅玩券折成 0 以后规则关了：结账照价收进随票娱乐费 99（不能当没有，R39）', async () => {
-    const g = await enterAt(clock(9), type['12小时浴票']!);
-    await buyPass(g.id, clock(9, 10));
-    expect(await putRules({ enabled: false })).toMatchObject({ active: false });
-    const { preview, checkout: c } = await settle(g.id, clock(16));
-    expect(preview.visits[0]!.ticket!).toMatchObject({ typeId: type['12小时浴票'], amount: 16800 });
-    expect(preview.visits[0]!.ticket!.pick).toMatchObject({ leisureAmount: 9900 });
-    expect(preview.visits[0]!.amount - (preview.visits[0]!.lineDiscount ?? 0)).toBe(16800 + 9900);
-    expect(c.status).toBe('completed');
-    await checks();
-    await putRules({});
-  });
-
-  it('随门票结的网吧挂错手牌：转到另一位有票的客人，那边照样折成 0、按开台时间算进那边的票（随票娱乐费 39）', async () => {
-    const a = await enterAt(clock(9), type['12小时浴票']!);
-    const b = await enterAt(clock(9), type['12小时浴票']!);
-    await play(a, 'NB03', clock(10), clock(12));
-    const ids = (
-      await ctx.sql<{ id: number }[]>`
+      ).map((r) => Number(r.id));
+      await moveLines(deps, { clientKey: randomUUID(), lineIds: moved, toTagCode: b.tagCode, reason: '挂错手牌' }, { actor: owner, at: clock(9) });
+      expect((await linesOf(b.id)).filter((l) => l.status === 'active' && l.name === '畅玩卷').map((l) => l.final)).toEqual([0, 0]);
+      const sa = await settle(a.id, clock(18));
+      const sb = await settle(b.id, clock(18));
+      const due = (s: typeof sa) => s.preview.visits[0]!.amount - (s.preview.visits[0]!.lineDiscount ?? 0);
+      expect(due(sa)).toBe(16800);
+      expect(due(sb)).toBe(16800 + 2 * 9900);
+      expect(due(sa) + due(sb)).toBe(53400);
+      expect(await ticketLine(b.id)).toMatchObject({ amount: 16800 + 2 * 9900 });
+      await checks();
+    });
+    await step('单独买的畅玩券折成 0 以后规则关了：结账照价收进随票娱乐费 99（不能当没有，R39）', async () => {
+      const g = await enterAt(clock(9), type['12小时浴票']!);
+      await buyPass(g.id, clock(9, 10));
+      expect(await putRules({ enabled: false })).toMatchObject({ active: false });
+      const { preview, checkout: c } = await settle(g.id, clock(16));
+      expect(preview.visits[0]!.ticket!).toMatchObject({ typeId: type['12小时浴票'], amount: 16800 });
+      expect(preview.visits[0]!.ticket!.pick).toMatchObject({ leisureAmount: 9900 });
+      expect(preview.visits[0]!.amount - (preview.visits[0]!.lineDiscount ?? 0)).toBe(16800 + 9900);
+      expect(c.status).toBe('completed');
+      await checks();
+      await putRules({});
+    });
+    await step('随门票结的网吧挂错手牌：转到另一位有票的客人，那边照样折成 0、按开台时间算进那边的票（随票娱乐费 39）', async () => {
+      const a = await enterAt(clock(9), type['12小时浴票']!);
+      const b = await enterAt(clock(9), type['12小时浴票']!);
+      await play(a, 'NB03', clock(10), clock(12));
+      const ids = (
+        await ctx.sql<{ id: number }[]>`
       SELECT l.id FROM bill_lines l JOIN visits v ON v.bill_id = l.bill_id WHERE v.id = ${a.id} AND l.status = 'active' ORDER BY l.id`
-    ).map((r) => Number(r.id));
-    expect(ids).toHaveLength(1);
-    await moveLines(deps, { clientKey: randomUUID(), lineIds: ids, toTagCode: b.tagCode, reason: '挂错手牌' }, { actor: owner, at: clock(12, 5) });
-    expect((await linesOf(a.id)).filter((l) => l.status === 'active')).toEqual([]);
-    expect((await linesOf(b.id)).filter((l) => l.status === 'active')).toEqual([expect.objectContaining({ amount: 3900, final: 0, rule: 'play_pass' })]);
-    const { preview, checkout: c } = await settle(b.id, clock(16));
-    expect(preview.visits[0]!.ticket!.pick).toMatchObject({ leisureAmount: 3900 });
-    expect(c.status).toBe('completed');
-    expect((await linesOf(b.id)).find((l) => l.chargeKind === 'leisure_extra')).toMatchObject({ name: '随票娱乐费 · 网吧', amount: 3900 });
-    await checks();
-  });
+      ).map((r) => Number(r.id));
+      expect(ids).toHaveLength(1);
+      await moveLines(deps, { clientKey: randomUUID(), lineIds: ids, toTagCode: b.tagCode, reason: '挂错手牌' }, { actor: owner, at: clock(12, 5) });
+      expect((await linesOf(a.id)).filter((l) => l.status === 'active')).toEqual([]);
+      expect((await linesOf(b.id)).filter((l) => l.status === 'active')).toEqual([expect.objectContaining({ amount: 3900, final: 0, rule: 'play_pass' })]);
+      const { preview, checkout: c } = await settle(b.id, clock(16));
+      expect(preview.visits[0]!.ticket!.pick).toMatchObject({ leisureAmount: 3900 });
+      expect(c.status).toBe('completed');
+      expect((await linesOf(b.id)).find((l) => l.chargeKind === 'leisure_extra')).toMatchObject({ name: '随票娱乐费 · 网吧', amount: 3900 });
+      await checks();
+    });
+    await step('团队套餐清单配了畅玩卷：团员没玩也收一张、主手牌付；没配的团员录了新生乐园门票，那张畅玩券团员自付', async () => {
+      const shift = await api(ctx.app, ctx.clerk, 'POST', '/api/shifts', { openingCash: 0 });
+      expect([200, 409]).toContain(shift.status);
+      const today = (await api<{ date: string }>(ctx.app, ctx.clerk, 'GET', '/api/group-bookings')).body.date;
+      const team = async (code: string, withPass: boolean) => {
+        const lines = [{ kind: 'ticket', refId: type['12小时浴票'], qty: 1 }, ...(withPass ? [{ kind: 'item', refId: passItemId, qty: 1 }] : [])];
+        const pkg = await api<{ id: number; code: string }[]>(ctx.app, ctx.owner, 'POST', '/api/group-packages', { code, name: `团队${code}`, defaultPayMode: 'partial_self', lines });
+        expect(pkg.status, JSON.stringify(pkg.body)).toBe(200);
+        const b = await api<{ id: number }>(ctx.app, ctx.owner, 'POST', '/api/group-bookings', {
+          clientKey: randomUUID(),
+          businessDate: today,
+          leaderName: '负责人',
+          teamName: `团${code}`,
+          expectedCount: 2,
+          packageId: pkg.body.find((p) => p.code === code)!.id,
+          ticketTypeId: type['12小时浴票'],
+          payMode: 'partial_self',
+        });
+        expect(b.status, JSON.stringify(b.body)).toBe(200);
+        const codes = [`Q${String(++tagNo).padStart(3, '0')}`, `Q${String(++tagNo).padStart(3, '0')}`];
+        const r = await api<{ visits: { id: number; tagCode: string }[] }>(ctx.app, ctx.clerk, 'POST', '/api/frontdesk/checkins', {
+          clientKey: randomUUID(),
+          guests: codes.map((tagCode) => ({ tagCode, zone: 'male', ticketTypeId: type['12小时浴票'] })),
+          groupBookingId: b.body.id,
+        });
+        expect(r.status, JSON.stringify(r.body)).toBe(201);
+        return r.body.visits.find((v) => v.tagCode === codes[1])!;
+      };
+      const splitAt = (id: number, at: Date) => ctx.sql.begin((tx) => teamSplitOf(tx, deps, id, at));
+      const later = new Date(Date.now() + 10 * 3_600_000);
 
-  it('团队套餐清单配了畅玩卷：团员没玩也收一张、主手牌付；没配的团员录了新生乐园门票，那张畅玩券团员自付', async () => {
-    const shift = await api(ctx.app, ctx.clerk, 'POST', '/api/shifts', { openingCash: 0 });
-    expect([200, 409]).toContain(shift.status);
-    const today = (await api<{ date: string }>(ctx.app, ctx.clerk, 'GET', '/api/group-bookings')).body.date;
-    const team = async (code: string, withPass: boolean) => {
-      const lines = [{ kind: 'ticket', refId: type['12小时浴票'], qty: 1 }, ...(withPass ? [{ kind: 'item', refId: passItemId, qty: 1 }] : [])];
-      const pkg = await api<{ id: number; code: string }[]>(ctx.app, ctx.owner, 'POST', '/api/group-packages', { code, name: `团队${code}`, defaultPayMode: 'partial_self', lines });
-      expect(pkg.status, JSON.stringify(pkg.body)).toBe(200);
-      const b = await api<{ id: number }>(ctx.app, ctx.owner, 'POST', '/api/group-bookings', {
-        clientKey: randomUUID(),
-        businessDate: today,
-        leaderName: '负责人',
-        teamName: `团${code}`,
-        expectedCount: 2,
-        packageId: pkg.body.find((p) => p.code === code)!.id,
-        ticketTypeId: type['12小时浴票'],
-        payMode: 'partial_self',
-      });
-      expect(b.status, JSON.stringify(b.body)).toBe(200);
-      const codes = [`Q${String(++tagNo).padStart(3, '0')}`, `Q${String(++tagNo).padStart(3, '0')}`];
-      const r = await api<{ visits: { id: number; tagCode: string }[] }>(ctx.app, ctx.clerk, 'POST', '/api/frontdesk/checkins', {
-        clientKey: randomUUID(),
-        guests: codes.map((tagCode) => ({ tagCode, zone: 'male', ticketTypeId: type['12小时浴票'] })),
-        groupBookingId: b.body.id,
-      });
-      expect(r.status, JSON.stringify(r.body)).toBe(201);
-      return r.body.visits.find((v) => v.tagCode === codes[1])!;
-    };
-    const splitAt = (id: number, at: Date) => ctx.sql.begin((tx) => teamSplitOf(tx, deps, id, at));
-    const later = new Date(Date.now() + 10 * 3_600_000);
+      const withPass = await team('PP-1', true);
+      const s1 = (await splitAt(withPass.id, later))!;
+      // 团队套餐按成交价收（店主 2026-12-11 TD7、TD12）：主手牌付 1 份成交价（门票 + 畅玩卷的清单合计），门票与畅玩卷都在套餐内
+      expect(s1.lines.filter((l) => l.lineId === null).map((l) => [l.name, l.payer, l.amount])).toEqual([
+        ['团队套餐（1 份）', 'master', 16800 + 9900],
+        [expect.stringContaining('门票'), 'master', 0],
+        ['畅玩卷（随门票）（套餐内）', 'master', 0],
+      ]);
+      expect(s1.selfAmount).toBe(0);
+      expect(s1.masterAmount).toBe(16800 + 9900);
 
-    const withPass = await team('PP-1', true);
-    const s1 = (await splitAt(withPass.id, later))!;
-    // 团队套餐按成交价收（店主 2026-12-11 TD7、TD12）：主手牌付 1 份成交价（门票 + 畅玩卷的清单合计），门票与畅玩卷都在套餐内
-    expect(s1.lines.filter((l) => l.lineId === null).map((l) => [l.name, l.payer, l.amount])).toEqual([
-      ['团队套餐（1 份）', 'master', 16800 + 9900],
-      [expect.stringContaining('门票'), 'master', 0],
-      ['畅玩卷（随门票）（套餐内）', 'master', 0],
-    ]);
-    expect(s1.selfAmount).toBe(0);
-    expect(s1.masterAmount).toBe(16800 + 9900);
+      const noPass = await team('PP-2', false);
+      const park = await api(ctx.app, ctx.clerk, 'POST', '/api/leisure/park-tickets', { clientKey: randomUUID(), tagCode: noPass.tagCode });
+      expect(park.status, JSON.stringify(park.body)).toBe(200);
+      const s2 = (await splitAt(noPass.id, later))!;
+      expect(s2.lines.filter((l) => l.lineId === null).map((l) => [l.name, l.payer, l.amount])).toEqual([
+        ['团队套餐（1 份）', 'master', 16800],
+        [expect.stringContaining('门票'), 'master', 0],
+        ['畅玩卷（随门票）', 'self', 9900],
+      ]);
+      expect(s2.selfAmount).toBe(9900);
 
-    const noPass = await team('PP-2', false);
-    const park = await api(ctx.app, ctx.clerk, 'POST', '/api/leisure/park-tickets', { clientKey: randomUUID(), tagCode: noPass.tagCode });
-    expect(park.status, JSON.stringify(park.body)).toBe(200);
-    const s2 = (await splitAt(noPass.id, later))!;
-    expect(s2.lines.filter((l) => l.lineId === null).map((l) => [l.name, l.payer, l.amount])).toEqual([
-      ['团队套餐（1 份）', 'master', 16800],
-      [expect.stringContaining('门票'), 'master', 0],
-      ['畅玩卷（随门票）', 'self', 9900],
-    ]);
-    expect(s2.selfAmount).toBe(9900);
-
-    // 清单配 1 份畅玩卷、团员又分两次单独买了两份（这张票配一张、多出来一张）：套餐只抵一张，多出来的那张团员照价付。
-    // 拦的是：结账与核对（group-deal.ts passAmountsOf）把并进门票的 198 当成一张，整笔被套餐抵掉、多出来那张白送（#444 审查 P1）
-    const extra = await team('PP-3', true);
-    await buyPass(extra.id, new Date(Date.now() + 3_600_000));
-    await buyPass(extra.id, new Date(Date.now() + 2 * 3_600_000));
-    const p3 = await previewCheckout(deps, [extra.id], later);
-    const v3 = p3.visits[0]!;
-    expect(v3.ticket!.pick).toMatchObject({ cards: [{ pass: { amount: 2 * 9900, extra: { count: 1, amount: 9900 } } }] });
-    expect(v3.deal).toMatchObject({ price: 16800 + 9900, coveredTotal: 16800 + 9900 });
-    expect(v3.amount - (v3.lineDiscount ?? 0)).toBe(16800 + 9900 + 9900);
-    const s3 = (await splitAt(extra.id, later))!;
-    expect(s3.lines.filter((l) => l.lineId === null).map((l) => [l.name, l.payer, l.amount])).toEqual([
-      ['团队套餐（1 份）', 'master', 16800 + 9900],
-      [expect.stringContaining('门票'), 'master', 0],
-      ['畅玩卷（随门票）（套餐内）', 'master', 0],
-      ['畅玩卷（随门票）', 'self', 9900],
-    ]);
-    expect(s3.selfAmount).toBe(9900);
+      // 清单配 1 份畅玩卷、团员又分两次单独买了两份（这张票配一张、多出来一张）：套餐只抵一张，多出来的那张团员照价付。
+      // 拦的是：结账与核对（group-deal.ts passAmountsOf）把并进门票的 198 当成一张，整笔被套餐抵掉、多出来那张白送（#444 审查 P1）
+      const extra = await team('PP-3', true);
+      await buyPass(extra.id, new Date(Date.now() + 3_600_000));
+      await buyPass(extra.id, new Date(Date.now() + 2 * 3_600_000));
+      const p3 = await previewCheckout(deps, [extra.id], later);
+      const v3 = p3.visits[0]!;
+      expect(v3.ticket!.pick).toMatchObject({ cards: [{ pass: { amount: 2 * 9900, extra: { count: 1, amount: 9900 } } }] });
+      expect(v3.deal).toMatchObject({ price: 16800 + 9900, coveredTotal: 16800 + 9900 });
+      expect(v3.amount - (v3.lineDiscount ?? 0)).toBe(16800 + 9900 + 9900);
+      const s3 = (await splitAt(extra.id, later))!;
+      expect(s3.lines.filter((l) => l.lineId === null).map((l) => [l.name, l.payer, l.amount])).toEqual([
+        ['团队套餐（1 份）', 'master', 16800 + 9900],
+        [expect.stringContaining('门票'), 'master', 0],
+        ['畅玩卷（随门票）（套餐内）', 'master', 0],
+        ['畅玩卷（随门票）', 'self', 9900],
+      ]);
+      expect(s3.selfAmount).toBe(9900);
+    });
   });
 });

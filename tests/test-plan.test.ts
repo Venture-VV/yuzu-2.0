@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { test } from './steps';
 // @ts-expect-error 脚本是 .mjs，没有类型声明
 import * as planModule from '../scripts/test-plan.mjs';
 // @ts-expect-error 同上
@@ -497,13 +498,12 @@ describe('浏览器验收的通道（scripts/ci/e2e-plan.mjs）', () => {
   });
 });
 
-describe('迁移的数据风险', () => {
-  it('拆语句：跳过字符串、$$ 块与注释里的分号', () => {
+test('迁移的数据风险', async ({ step }) => {
+  await step('拆语句：跳过字符串、$$ 块与注释里的分号', () => {
     const sql = "-- a; b\nINSERT INTO t VALUES ('x;y');\nDO $$ BEGIN PERFORM 1; END $$;\nSELECT 1";
     expect(m.splitStatements(sql)).toHaveLength(3);
   });
-
-  it('删数据、整表改写、改账本、改类型、改名、加 NOT NULL、重建作废约束都报出来', () => {
+  await step('删数据、整表改写、改账本、改类型、改名、加 NOT NULL、重建作废约束都报出来', () => {
     const rules = (sql: string) => m.findRisks(sql).map((f) => f.rule);
     expect(rules('ALTER TABLE x DROP COLUMN y;')).toEqual(['drop']);
     expect(rules('UPDATE dishes SET price = 0;')).toEqual(['unbounded-write']);
@@ -529,8 +529,7 @@ describe('迁移的数据风险', () => {
     // 加表、加列、建索引：不报
     expect(rules('CREATE TABLE x (id int); ALTER TABLE x ADD COLUMN y text; CREATE INDEX ON x (y);')).toEqual([]);
   });
-
-  it('写了「-- 风险已知：原因」算说明过', () => {
+  await step('写了「-- 风险已知：原因」算说明过', () => {
     expect(m.findRisks('-- 风险已知：这张表 8.1.3 起没人写，先导出备份\nDROP TABLE old_drafts;').map((f) => f.acknowledged)).toEqual([true]);
     expect(m.findRisks('DROP TABLE old_drafts;').map((f) => f.acknowledged)).toEqual([false]);
   });
@@ -626,36 +625,37 @@ describe('浏览器验收汇总（复用 plan 阶段 expectedCounts）', () => {
     o1: makeReport([{ project: '手机', file: 'e2e/viewports.spec.ts', count: 2 }], { expected: 1, skipped: 1 }),
   };
 
-  it('通道齐全、逐单元精确一致、无失败无重试：通过', () => {
-    expect(expectedCounts.byLane).toEqual({ s1: 5, s2: 3, o1: 2 });
-    expect(runSummary(planDoc, okReports)).toBe(0);
-  });
-
-  it('少通道、少用例、多跑非计划文件、单元错配、有失败、有重试或总数对不上：全部拦截', () => {
-    expect(runSummary(planDoc, { s1: okReports.s1, s2: okReports.s2 })).toBe(1);
-    expect(runSummary(planDoc, { ...okReports, o1: makeReport([{ project: '手机', file: 'e2e/viewports.spec.ts', count: 1 }]) })).toBe(1);
-    // 总数凑对（2+3=5）但文件错配：必须拦住
-    expect(
-      runSummary(planDoc, {
-        ...okReports,
-        s1: makeReport([
-          { project: '门店电脑', file: 'e2e/dishes.spec.ts', count: 4 },
-          { project: '门店电脑', file: 'e2e/flows.spec.ts', count: 1 },
-        ]),
-      }),
-    ).toBe(1);
-    expect(
-      runSummary(planDoc, {
-        ...okReports,
-        o1: makeReport([
-          { project: '手机', file: 'e2e/viewports.spec.ts', count: 2 },
-          { project: '手机', file: 'e2e/extra.spec.ts', count: 1 },
-        ]),
-      }),
-    ).toBe(1);
-    expect(runSummary(planDoc, { ...okReports, o1: makeReport([{ project: '手机', file: 'e2e/viewports.spec.ts', count: 2 }], { expected: 1, unexpected: 1 }) })).toBe(1);
-    expect(runSummary(planDoc, { ...okReports, o1: makeReport([{ project: '手机', file: 'e2e/viewports.spec.ts', count: 2 }], { expected: 1, flaky: 1 }) })).toBe(1);
-    expect(runSummary({ ...planDoc, e2e: { ...planDoc.e2e, expectedCounts: { ...expectedCounts, total: 11 } } }, okReports)).toBe(1);
+  test('2 个场景', async ({ step }) => {
+    await step('通道齐全、逐单元精确一致、无失败无重试：通过', () => {
+      expect(expectedCounts.byLane).toEqual({ s1: 5, s2: 3, o1: 2 });
+      expect(runSummary(planDoc, okReports)).toBe(0);
+    });
+    await step('少通道、少用例、多跑非计划文件、单元错配、有失败、有重试或总数对不上：全部拦截', () => {
+      expect(runSummary(planDoc, { s1: okReports.s1, s2: okReports.s2 })).toBe(1);
+      expect(runSummary(planDoc, { ...okReports, o1: makeReport([{ project: '手机', file: 'e2e/viewports.spec.ts', count: 1 }]) })).toBe(1);
+      // 总数凑对（2+3=5）但文件错配：必须拦住
+      expect(
+        runSummary(planDoc, {
+          ...okReports,
+          s1: makeReport([
+            { project: '门店电脑', file: 'e2e/dishes.spec.ts', count: 4 },
+            { project: '门店电脑', file: 'e2e/flows.spec.ts', count: 1 },
+          ]),
+        }),
+      ).toBe(1);
+      expect(
+        runSummary(planDoc, {
+          ...okReports,
+          o1: makeReport([
+            { project: '手机', file: 'e2e/viewports.spec.ts', count: 2 },
+            { project: '手机', file: 'e2e/extra.spec.ts', count: 1 },
+          ]),
+        }),
+      ).toBe(1);
+      expect(runSummary(planDoc, { ...okReports, o1: makeReport([{ project: '手机', file: 'e2e/viewports.spec.ts', count: 2 }], { expected: 1, unexpected: 1 }) })).toBe(1);
+      expect(runSummary(planDoc, { ...okReports, o1: makeReport([{ project: '手机', file: 'e2e/viewports.spec.ts', count: 2 }], { expected: 1, flaky: 1 }) })).toBe(1);
+      expect(runSummary({ ...planDoc, e2e: { ...planDoc.e2e, expectedCounts: { ...expectedCounts, total: 11 } } }, okReports)).toBe(1);
+    });
   });
 });
 

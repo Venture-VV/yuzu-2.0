@@ -5,6 +5,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { shiftDate } from '@shared/labels';
 import { todayIn } from '../src/server/modules/inventory/common';
 import { sweepStockAlerts } from '../src/server/modules/inventory';
@@ -63,8 +64,8 @@ afterAll(async () => {
   await ctx?.close();
 });
 
-describe('FR-09 库存预警', () => {
-  it('物料档案记着提醒时间；格式不对拒绝；修改不带保持原样', async () => {
+test('FR-09 库存预警', async ({ step }) => {
+  await step('物料档案记着提醒时间；格式不对拒绝；修改不带保持原样', async () => {
     const m = await material('AL00', { lowStockMilli: q(5), lowStockRemindAt: '09:30' });
     expect(m.lowStockRemindAt).toBe('09:30');
     expect(
@@ -91,8 +92,7 @@ describe('FR-09 库存预警', () => {
     });
     expect(clear.body.lowStockRemindAt).toBeNull();
   });
-
-  it('实时：低于提醒线记一条（当时库存、提醒线），只记一条；回到提醒线以上自动解除；再低再记', async () => {
+  await step('实时：低于提醒线记一条（当时库存、提醒线），只记一条；回到提醒线以上自动解除；再低再记', async () => {
     const m = await material('AL01', { lowStockMilli: q(10) });
     await stockIn(m.id, 12);
     await sweep();
@@ -120,8 +120,7 @@ describe('FR-09 库存预警', () => {
     expect(await alertsOf(m.id, 'open')).toHaveLength(1);
     expect(await alertsOf(m.id)).toHaveLength(2);
   });
-
-  it('每天固定时间：记下但到点前不算进提醒数字；去掉提醒线自动解除', async () => {
+  await step('每天固定时间：记下但到点前不算进提醒数字；去掉提醒线自动解除', async () => {
     const m = await material('AL02', { lowStockMilli: q(10) });
     await stockIn(m.id, 3);
     // 提醒时间设成「现在的前一分钟」：今天这个点已过，要到明天才提醒
@@ -157,8 +156,7 @@ describe('FR-09 库存预警', () => {
     await sweep();
     expect(await alertsOf(m.id, 'open')).toEqual([]);
   });
-
-  it('还没到提醒时间的，物料改成实时后下一次扫就算进提醒数字；已经提醒过的不动', async () => {
+  await step('还没到提醒时间的，物料改成实时后下一次扫就算进提醒数字；已经提醒过的不动', async () => {
     const m = await material('AL06', { lowStockMilli: q(10) });
     await stockIn(m.id, 2);
     const [row] = await ctx.sql<{ hhmm: string }[]>`SELECT to_char((now() - interval '1 minute') AT TIME ZONE ${ctx.config.timezone}, 'HH24:MI') AS hhmm`;
@@ -178,8 +176,7 @@ describe('FR-09 库存预警', () => {
     expect(await sweep()).toMatchObject({ rescheduled: 0 });
     expect((await alertsOf(m.id))[0]).toMatchObject({ id: a.id, due: true });
   });
-
-  it('预警记录按游标分页：limit 条一页，nextCursor 接着取，取完为空', async () => {
+  await step('预警记录按游标分页：limit 条一页，nextCursor 接着取，取完为空', async () => {
     const m = await material('AL07', { lowStockMilli: q(10) });
     for (let i = 0; i < 3; i++) {
       await stockIn(m.id, 1);
@@ -196,8 +193,7 @@ describe('FR-09 库存预警', () => {
     expect(p2.nextCursor).toBeNull();
     expect((await api(ctx.app, ctx.owner, 'GET', `/api/inventory/stock-alerts?limit=201`)).status).toBe(400);
   });
-
-  it('按需采购、没设提醒线的不预警', async () => {
+  await step('按需采购、没设提醒线的不预警', async () => {
     const a = await material('AL03', { lowStockMilli: q(10), replenishMode: 'on_demand' });
     const b = await material('AL04');
     await stockIn(a.id, 1);

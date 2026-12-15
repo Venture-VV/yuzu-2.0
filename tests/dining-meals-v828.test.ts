@@ -3,6 +3,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { DEFAULT_MEAL_PERIODS, mealAllowance, mealPeriodAt, mealPeriodRange } from '../src/shared/dining-meals';
 import type { CheckoutPreview } from '../src/shared/checkout';
 import type { VisitDetail } from '../src/shared/frontdesk';
@@ -92,8 +93,8 @@ describe('餐段与含餐（纯函数）', () => {
   });
 });
 
-describe('餐厅入口', () => {
-  it('含餐：这一行原价照记、自动折成 0；同一餐只登记一次；含的餐用完照价收；那一行作废了可以重新登记', async () => {
+test('餐厅入口', async ({ step }) => {
+  await step('含餐：这一行原价照记、自动折成 0；同一餐只登记一次；含的餐用完照价收；那一行作废了可以重新登记', async () => {
     const g = await checkin(ticket['含餐门票']);
     const pv = (await api(ctx.app, ctx.clerk, 'GET', `/api/dining/meal-entries/preview?tag=${g.tagCode}`)).body;
     expect(pv).toMatchObject({ tagCode: g.tagCode, ticketName: '含餐门票', allowance: 1, used: 0, entered: false, kind: 'included', period: { key: 'lunch', price: 19900 } });
@@ -129,8 +130,7 @@ describe('餐厅入口', () => {
     const rows = await ctx.sql`SELECT kind FROM meal_entries WHERE visit_id = ${g.id} ORDER BY id`;
     expect(rows.map((x) => x.kind)).toEqual(['included', 'included']);
   });
-
-  it('裸票照时段价收；锁牌外出、没在店的不能登记；结果待确认（作废、查回）', async () => {
+  await step('裸票照时段价收；锁牌外出、没在店的不能登记；结果待确认（作废、查回）', async () => {
     const g = await checkin();
     const r = await enter(g.tagCode);
     expect(r.status, JSON.stringify(r.body)).toBe(200);
@@ -156,8 +156,7 @@ describe('餐厅入口', () => {
     // 进餐登记只追加
     await expect(ctx.sql`UPDATE meal_entries SET kind = 'paid' WHERE visit_id = ${g2.id}`).rejects.toThrow();
   });
-
-  it('8.3.47（入2）：刷牌预览带锁牌外出（锁到几点、不限时）；登记照旧由挂账拦', async () => {
+  await step('8.3.47（入2）：刷牌预览带锁牌外出（锁到几点、不限时）；登记照旧由挂账拦', async () => {
     const g = await checkin();
     const pv = async () => (await api(ctx.app, ctx.clerk, 'GET', `/api/dining/meal-entries/preview?tag=${g.tagCode}`)).body as { awayLock: { lockUntil: string | null } | null };
     expect((await pv()).awayLock).toBeNull();
@@ -173,8 +172,7 @@ describe('餐厅入口', () => {
     await ctx.sql`UPDATE visit_tag_locks SET released_at = now(), release_kind = 'expired' WHERE visit_id = ${g.id}`;
     expect((await pv()).awayLock).toBeNull();
   });
-
-  it('Codex 审查：只认预览时看到的客人；餐费不能转单；只有餐厅权限的岗位也能查回、作废', async () => {
+  await step('Codex 审查：只认预览时看到的客人；餐费不能转单；只有餐厅权限的岗位也能查回、作废', async () => {
     const g = await checkin();
     // 预览之后这张牌换了人（这里直接给一个别的来访）：拒绝，不记到别人头上
     const other = await checkin();
@@ -225,8 +223,7 @@ describe('餐厅入口', () => {
     const gone = randomUUID();
     expect((await api(ctx.app, pad, 'POST', `/api/dining/meal-entry-ops/${gone}/abandon`, {})).status).toBe(200);
   });
-
-  it('餐台点菜折零：登记了这一餐的客人点的餐厅的菜折成 0，水吧照价；没登记的照价', async () => {
+  await step('餐台点菜折零：登记了这一餐的客人点的餐厅的菜折成 0，水吧照价；没登记的照价', async () => {
     const g = await checkin();
     expect((await enter(g.tagCode)).status).toBe(200);
     const o = await api(ctx.app, ctx.clerk, 'POST', '/api/dining/orders', {
@@ -255,8 +252,7 @@ describe('餐厅入口', () => {
     const p = await due(g.id);
     expect(p.lineDiscountAmount).toBe(11600);
   });
-
-  it('Codex 安全审查：系统打的折扣不能手动撤、改；餐费作废了，这一餐带出来的自助折扣一并撤下', async () => {
+  await step('Codex 安全审查：系统打的折扣不能手动撤、改；餐费作废了，这一餐带出来的自助折扣一并撤下', async () => {
     const g = await checkin();
     expect((await enter(g.tagCode)).status).toBe(200);
     const o = await api(ctx.app, ctx.clerk, 'POST', '/api/dining/orders', { clientKey: randomUUID(), visitId: g.id, lines: [{ itemId: item['小炒肉'], quantity: 1 }], expectedTotal: 5800 });

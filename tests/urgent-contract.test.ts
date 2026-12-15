@@ -7,6 +7,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { todayIn } from '../src/server/modules/inventory/common';
 import { createStaff } from '../src/server/modules/staff';
 import { seedInventoryDemo } from '../src/server/seed-inventory';
@@ -155,213 +156,210 @@ describe('急采后补合同', () => {
     expect((await saveRules({ stockCheckHours: 200 })).status).toBe(400);
   });
 
-  it('生效时达到 ¥20,000 的要补合同，没达到的不要；补上之前付款申请、直接登记付款都拦；清单与待办数', async () => {
-    const big = await urgentReceipt(10, 2_500); // ¥25,000
-    const small = await urgentReceipt(2, 2_500); // ¥5,000
-    expect(big.amountCents).toBe(2_500_000);
-    expect(await needsContract(big.id)).toBe(true);
-    expect(await needsContract(small.id)).toBe(false);
+  test('6 个场景', async ({ step }) => {
+    await step('生效时达到 ¥20,000 的要补合同，没达到的不要；补上之前付款申请、直接登记付款都拦；清单与待办数', async () => {
+      const big = await urgentReceipt(10, 2_500); // ¥25,000
+      const small = await urgentReceipt(2, 2_500); // ¥5,000
+      expect(big.amountCents).toBe(2_500_000);
+      expect(await needsContract(big.id)).toBe(true);
+      expect(await needsContract(small.id)).toBe(false);
 
-    // 还没补采购单、也没补合同：清单里有，期限 = 生效那天 + 15 天
-    const row = (await dueList()).find((r) => r.receiptId === big.id)!;
-    expect(row).toMatchObject({ docNo: big.docNo, poId: null, dueOn: shiftDate(today, 15), daysLeft: 15, amountCents: 2_500_000 });
-    expect((await dueList()).some((r) => r.receiptId === small.id)).toBe(false);
-    expect((await ok(api(ctx.app, buyer, 'GET', '/api/inventory/supply-todo'), 200)).contractDue).toBeGreaterThanOrEqual(1);
+      // 还没补采购单、也没补合同：清单里有，期限 = 生效那天 + 15 天
+      const row = (await dueList()).find((r) => r.receiptId === big.id)!;
+      expect(row).toMatchObject({ docNo: big.docNo, poId: null, dueOn: shiftDate(today, 15), daysLeft: 15, amountCents: 2_500_000 });
+      expect((await dueList()).some((r) => r.receiptId === small.id)).toBe(false);
+      expect((await ok(api(ctx.app, buyer, 'GET', '/api/inventory/supply-todo'), 200)).contractDue).toBeGreaterThanOrEqual(1);
 
-    // 补采购单以后照样要补合同：详情里写着期限
-    const po = await backfill(big.id);
-    const detail = await ok<PurchaseOrder>(api(ctx.app, buyer, 'GET', `/api/purchase-orders/${po.id}`), 200);
-    expect(detail.contractDue).toEqual({ dueOn: shiftDate(today, 15), daysLeft: 15 });
-    expect((await dueList()).find((r) => r.receiptId === big.id)).toMatchObject({ poId: po.id, poNo: po.docNo });
+      // 补采购单以后照样要补合同：详情里写着期限
+      const po = await backfill(big.id);
+      const detail = await ok<PurchaseOrder>(api(ctx.app, buyer, 'GET', `/api/purchase-orders/${po.id}`), 200);
+      expect(detail.contractDue).toEqual({ dueOn: shiftDate(today, 15), daysLeft: 15 });
+      expect((await dueList()).find((r) => r.receiptId === big.id)).toMatchObject({ poId: po.id, poNo: po.docNo });
 
-    // 付款申请、直接登记付款都拦
-    expect((await payablesRequest(big.id, 1_000)).body.error.code).toBe('CONTRACT_REQUIRED');
-    const direct = await api(ctx.app, payer, 'POST', '/api/payables/payments', {
-      clientKey: randomUUID(),
-      supplierId,
-      payDate: today,
-      amountCents: 1_000,
-      method: 'bank_transfer',
-      evidence: '流水尾号 0001',
-      allocations: [{ kind: 'receipt', targetId: big.id, amountCents: 1_000 }],
-    });
-    expect(direct.body.error?.code, JSON.stringify(direct.body)).toBe('CONTRACT_REQUIRED');
-
-    // 超期：把生效时间往前挪 20 天（已生效的单据有触发器拦改，测试库里临时关掉）
-    await ctx.sql.begin(async (tx) => {
-      await tx`ALTER TABLE inv_docs DISABLE TRIGGER inv_docs_guard`;
-      await tx`UPDATE inv_docs SET confirmed_at = confirmed_at - interval '20 days' WHERE id = ${big.id}`;
-      await tx`ALTER TABLE inv_docs ENABLE TRIGGER inv_docs_guard`;
-    });
-    expect((await dueList()).find((r) => r.receiptId === big.id)!.daysLeft).toBe(-5);
-  });
-
-  it('预付款带不带付款申请都不能核销到要补合同、还没补上的急采；补上以后带申请的照常核销（Codex 审查 8f01337）', async () => {
-    const rc = await urgentReceipt(10, 2_500); // ¥25,000：要补合同
-    expect(await needsContract(rc.id)).toBe(true);
-    // 没带申请的预付款
-    const loose = await ok<{ payment: { id: number; status: string } }>(
-      api(ctx.app, payer, 'POST', '/api/payables/payments', {
+      // 付款申请、直接登记付款都拦
+      expect((await payablesRequest(big.id, 1_000)).body.error.code).toBe('CONTRACT_REQUIRED');
+      const direct = await api(ctx.app, payer, 'POST', '/api/payables/payments', {
         clientKey: randomUUID(),
         supplierId,
         payDate: today,
-        amountCents: 2_000,
+        amountCents: 1_000,
         method: 'bank_transfer',
-        evidence: '流水尾号 0810',
-        note: '零星预付',
-        prepay: true,
-        approveNow: false,
-        allocations: [],
-      }),
-    );
-    if (loose.payment.status !== 'confirmed') await ok(api(ctx.app, mgr, 'POST', `/api/payables/payments/${loose.payment.id}/approve`, {}), 200);
-    // 带申请的预付款：合同预付段的付款申请批完、按申请登记付款，记为预付款
-    const c = await signedContract({ prepayBp: 1000 });
-    const req = await ok(
-      api(ctx.app, buyer, 'POST', '/api/erp/payments/requests', {
-        clientKey: randomUUID(),
-        expectedDate: today,
-        purpose: '预付款',
-        source: { kind: 'contract', contractId: c.id, stage: 'prepay', amountCents: 100_000 },
-      }),
-    );
-    const rid = req.request.approval.requestId;
-    await ok(approveAt(payer, rid, 1), 200);
-    await ok(approveAt(mgr, rid, 2), 200);
-    const paid = await ok(
-      api(ctx.app, payer, 'POST', `/api/erp/payments/requests/${req.request.id}/pay`, {
-        clientKey: randomUUID(),
-        payDate: today,
-        method: 'bank_transfer',
-        evidence: '流水尾号 0811',
-        amountCents: 100_000,
-        prepay: true,
-      }),
-    );
-    const fromReq = Number(paid.payment.id);
-    const offset = (creditId: number) =>
-      api(ctx.app, payer, 'POST', '/api/payables/offsets', {
-        clientKey: randomUUID(),
-        supplierId,
-        offsetDate: today,
-        credit: { kind: 'prepayment', id: creditId },
-        lines: [{ kind: 'receipt', targetId: rc.id, amountCents: 1_000 }],
+        evidence: '流水尾号 0001',
+        allocations: [{ kind: 'receipt', targetId: big.id, amountCents: 1_000 }],
       });
-    expect((await offset(loose.payment.id)).body.error?.code).toBe('CONTRACT_REQUIRED');
-    expect((await offset(fromReq)).body.error?.code).toBe('CONTRACT_REQUIRED');
+      expect(direct.body.error?.code, JSON.stringify(direct.body)).toBe('CONTRACT_REQUIRED');
 
-    // 补上合同以后：带申请的预付款照常核销；没带申请的照 P7 先走付款申请
-    const po = await backfill(rc.id);
-    await ok(attach(po.id, { contractId: c.id }), 200);
-    const after = await offset(fromReq);
-    expect(after.status, JSON.stringify(after.body)).toBe(201);
-    expect((await offset(loose.payment.id)).body.error?.code).toBe('PAYMENT_REQUEST_REQUIRED');
-  });
+      // 超期：把生效时间往前挪 20 天（已生效的单据有触发器拦改，测试库里临时关掉）
+      await ctx.sql.begin(async (tx) => {
+        await tx`ALTER TABLE inv_docs DISABLE TRIGGER inv_docs_guard`;
+        await tx`UPDATE inv_docs SET confirmed_at = confirmed_at - interval '20 days' WHERE id = ${big.id}`;
+        await tx`ALTER TABLE inv_docs ENABLE TRIGGER inv_docs_guard`;
+      });
+      expect((await dueList()).find((r) => r.receiptId === big.id)!.daysLeft).toBe(-5);
+    });
+    await step('预付款带不带付款申请都不能核销到要补合同、还没补上的急采；补上以后带申请的照常核销（Codex 审查 8f01337）', async () => {
+      const rc = await urgentReceipt(10, 2_500); // ¥25,000：要补合同
+      expect(await needsContract(rc.id)).toBe(true);
+      // 没带申请的预付款
+      const loose = await ok<{ payment: { id: number; status: string } }>(
+        api(ctx.app, payer, 'POST', '/api/payables/payments', {
+          clientKey: randomUUID(),
+          supplierId,
+          payDate: today,
+          amountCents: 2_000,
+          method: 'bank_transfer',
+          evidence: '流水尾号 0810',
+          note: '零星预付',
+          prepay: true,
+          approveNow: false,
+          allocations: [],
+        }),
+      );
+      if (loose.payment.status !== 'confirmed') await ok(api(ctx.app, mgr, 'POST', `/api/payables/payments/${loose.payment.id}/approve`, {}), 200);
+      // 带申请的预付款：合同预付段的付款申请批完、按申请登记付款，记为预付款
+      const c = await signedContract({ prepayBp: 1000 });
+      const req = await ok(
+        api(ctx.app, buyer, 'POST', '/api/erp/payments/requests', {
+          clientKey: randomUUID(),
+          expectedDate: today,
+          purpose: '预付款',
+          source: { kind: 'contract', contractId: c.id, stage: 'prepay', amountCents: 100_000 },
+        }),
+      );
+      const rid = req.request.approval.requestId;
+      await ok(approveAt(payer, rid, 1), 200);
+      await ok(approveAt(mgr, rid, 2), 200);
+      const paid = await ok(
+        api(ctx.app, payer, 'POST', `/api/erp/payments/requests/${req.request.id}/pay`, {
+          clientKey: randomUUID(),
+          payDate: today,
+          method: 'bank_transfer',
+          evidence: '流水尾号 0811',
+          amountCents: 100_000,
+          prepay: true,
+        }),
+      );
+      const fromReq = Number(paid.payment.id);
+      const offset = (creditId: number) =>
+        api(ctx.app, payer, 'POST', '/api/payables/offsets', {
+          clientKey: randomUUID(),
+          supplierId,
+          offsetDate: today,
+          credit: { kind: 'prepayment', id: creditId },
+          lines: [{ kind: 'receipt', targetId: rc.id, amountCents: 1_000 }],
+        });
+      expect((await offset(loose.payment.id)).body.error?.code).toBe('CONTRACT_REQUIRED');
+      expect((await offset(fromReq)).body.error?.code).toBe('CONTRACT_REQUIRED');
 
-  it('补合同：这家供应商、生效中、到期日不早于下单日（开始日可以晚）；超出合同价要说明；同一份重提照原样，挂上以后不能换', async () => {
-    const rc = await urgentReceipt(10, 2_600); // ¥26,000，单价比合同高 ¥100
-    const po = await backfill(rc.id);
-    // 普通采购单不在这里补合同
-    const normal = await ok(
-      api(ctx.app, ctx.owner, 'POST', '/api/purchase-orders', {
-        clientKey: randomUUID(),
-        supplierId,
-        orderDate: today,
-        approveNow: true,
-        lines: [{ materialId: matId, purchaseQtyMilli: q(1), priceCents: 1_000 }],
-      }),
-    );
-    const later = await signedContract({ startDate: shiftDate(today, 3) }); // 补签：开始日晚于下单日
-    expect((await attach(normal.po.id, { contractId: later.id })).body.error.code).toBe('NOT_BACKFILL');
+      // 补上合同以后：带申请的预付款照常核销；没带申请的照 P7 先走付款申请
+      const po = await backfill(rc.id);
+      await ok(attach(po.id, { contractId: c.id }), 200);
+      const after = await offset(fromReq);
+      expect(after.status, JSON.stringify(after.body)).toBe(201);
+      expect((await offset(loose.payment.id)).body.error?.code).toBe('PAYMENT_REQUEST_REQUIRED');
+    });
+    await step('补合同：这家供应商、生效中、到期日不早于下单日（开始日可以晚）；超出合同价要说明；同一份重提照原样，挂上以后不能换', async () => {
+      const rc = await urgentReceipt(10, 2_600); // ¥26,000，单价比合同高 ¥100
+      const po = await backfill(rc.id);
+      // 普通采购单不在这里补合同
+      const normal = await ok(
+        api(ctx.app, ctx.owner, 'POST', '/api/purchase-orders', {
+          clientKey: randomUUID(),
+          supplierId,
+          orderDate: today,
+          approveNow: true,
+          lines: [{ materialId: matId, purchaseQtyMilli: q(1), priceCents: 1_000 }],
+        }),
+      );
+      const later = await signedContract({ startDate: shiftDate(today, 3) }); // 补签：开始日晚于下单日
+      expect((await attach(normal.po.id, { contractId: later.id })).body.error.code).toBe('NOT_BACKFILL');
 
-    // 能选的合同：这家的、到期日不早于下单日；别家的不出现
-    const others = await signedContract({ supplierId: otherSupplierId });
-    const options = await ok<{ id: number }[]>(api(ctx.app, buyer, 'GET', `/api/purchase-orders/${po.id}/contract-options`), 200);
-    expect(options.map((o) => o.id)).toContain(later.id);
-    expect(options.map((o) => o.id)).not.toContain(others.id);
-    expect((await attach(po.id, { contractId: others.id })).body.error.code).toBe('CONTRACT_MISMATCH');
+      // 能选的合同：这家的、到期日不早于下单日；别家的不出现
+      const others = await signedContract({ supplierId: otherSupplierId });
+      const options = await ok<{ id: number }[]>(api(ctx.app, buyer, 'GET', `/api/purchase-orders/${po.id}/contract-options`), 200);
+      expect(options.map((o) => o.id)).toContain(later.id);
+      expect(options.map((o) => o.id)).not.toContain(others.id);
+      expect((await attach(po.id, { contractId: others.id })).body.error.code).toBe('CONTRACT_MISMATCH');
 
-    // 单价超过合同价：要写说明
-    expect((await attach(po.id, { contractId: later.id })).body.error.code).toBe('CONTRACT_DEVIATION_REASON_REQUIRED');
-    const done = await ok<PurchaseOrder>(attach(po.id, { contractId: later.id, contractNote: '急用，按当天市价' }), 200);
-    expect(done.contract).toMatchObject({ id: later.id });
-    expect(done.contractAddedByName).toBeTruthy();
-    expect(done.contractNote).toBe('急用，按当天市价');
-    // 同一份重提照原样；换另一份拒绝
-    expect((await attach(po.id, { contractId: later.id, contractNote: '急用，按当天市价' })).status).toBe(200);
-    const another = await signedContract();
-    expect((await attach(po.id, { contractId: another.id, contractNote: '换一份' })).body.error.code).toBe('PO_CONTRACT_SET');
+      // 单价超过合同价：要写说明
+      expect((await attach(po.id, { contractId: later.id })).body.error.code).toBe('CONTRACT_DEVIATION_REASON_REQUIRED');
+      const done = await ok<PurchaseOrder>(attach(po.id, { contractId: later.id, contractNote: '急用，按当天市价' }), 200);
+      expect(done.contract).toMatchObject({ id: later.id });
+      expect(done.contractAddedByName).toBeTruthy();
+      expect(done.contractNote).toBe('急用，按当天市价');
+      // 同一份重提照原样；换另一份拒绝
+      expect((await attach(po.id, { contractId: later.id, contractNote: '急用，按当天市价' })).status).toBe(200);
+      const another = await signedContract();
+      expect((await attach(po.id, { contractId: another.id, contractNote: '换一份' })).body.error.code).toBe('PO_CONTRACT_SET');
 
-    // 补上以后：不在清单里、详情不再写期限；货款照合同走（应付货款来源的申请拒绝）
-    expect((await dueList()).some((r) => r.receiptId === rc.id)).toBe(false);
-    expect((await ok<PurchaseOrder>(api(ctx.app, buyer, 'GET', `/api/purchase-orders/${po.id}`), 200)).contractDue).toBeNull();
-    expect((await payablesRequest(rc.id, 1_000)).body.error.code).toBe('RECEIPT_UNDER_CONTRACT');
-  });
+      // 补上以后：不在清单里、详情不再写期限；货款照合同走（应付货款来源的申请拒绝）
+      expect((await dueList()).some((r) => r.receiptId === rc.id)).toBe(false);
+      expect((await ok<PurchaseOrder>(api(ctx.app, buyer, 'GET', `/api/purchase-orders/${po.id}`), 200)).contractDue).toBeNull();
+      expect((await payablesRequest(rc.id, 1_000)).body.error.code).toBe('RECEIPT_UNDER_CONTRACT');
+    });
+    await step('合同在下单日以前就到期了的不能挂；已经在付款申请里的补单采购单不能补合同', async () => {
+      const rc = await urgentReceipt(2, 2_500); // ¥5,000：不要求补合同，照样能补
+      const po = await backfill(rc.id);
+      const expired = await signedContract({ startDate: shiftDate(today, -400), endDate: shiftDate(today, -30) });
+      expect((await attach(po.id, { contractId: expired.id })).body.error.code).toBe('CONTRACT_NOT_EFFECTIVE');
+      // 不要求补合同的急采照常从应付货款付：登记发票、提付款申请以后就不能再补合同
+      await ok(invoice(po.id, rc.amountCents));
+      await ok(payablesRequest(rc.id, rc.amountCents));
+      const c = await signedContract();
+      expect((await attach(po.id, { contractId: c.id })).body.error.code).toBe('PO_ALREADY_PAID');
+    });
+    await step('用预付款核销过（没冲销）的补单采购单不能补合同；那笔核销冲销了以后能补（Codex 审查 06f6d58）', async () => {
+      const rc = await urgentReceipt(2, 2_500); // ¥5,000：不要求补合同，照常能核销
+      expect(await needsContract(rc.id)).toBe(false);
+      const po = await backfill(rc.id);
+      const pre = await ok<{ payment: { id: number; status: string } }>(
+        api(ctx.app, payer, 'POST', '/api/payables/payments', {
+          clientKey: randomUUID(),
+          supplierId,
+          payDate: today,
+          amountCents: 3_000,
+          method: 'bank_transfer',
+          evidence: '流水尾号 0812',
+          note: '零星预付',
+          prepay: true,
+          approveNow: false,
+          allocations: [],
+        }),
+      );
+      if (pre.payment.status !== 'confirmed') await ok(api(ctx.app, mgr, 'POST', `/api/payables/payments/${pre.payment.id}/approve`, {}), 200);
+      const off = await ok<{ offset: { id: number; docNo: string } }>(
+        api(ctx.app, payer, 'POST', '/api/payables/offsets', {
+          clientKey: randomUUID(),
+          supplierId,
+          offsetDate: today,
+          credit: { kind: 'prepayment', id: pre.payment.id },
+          lines: [{ kind: 'receipt', targetId: rc.id, amountCents: 1_000 }],
+        }),
+      );
+      const c = await signedContract();
+      const blocked = await attach(po.id, { contractId: c.id });
+      expect(blocked.body.error?.code, JSON.stringify(blocked.body)).toBe('PO_ALREADY_PAID');
+      expect(blocked.body.error.message).toContain(off.offset.docNo);
+      // 冲销那笔核销以后能补
+      await ok(api(ctx.app, payer, 'POST', `/api/payables/offsets/${off.offset.id}/void`, { reason: '核销错了单' }), 200);
+      expect((await ok<PurchaseOrder>(attach(po.id, { contractId: c.id }), 200)).contract).toMatchObject({ id: c.id });
+    });
+    await step('现付供应商的急采：要补合同、还没补上的不能按补单采购单报销；金额线设 0 以后不再要求', async () => {
+      const cash = await ok(api(ctx.app, buyer, 'GET', `/api/inventory/suppliers`), 200);
+      const s = (cash as { id: number; code: string; name: string }[]).find((x) => x.id === otherSupplierId)!;
+      await ok(api(ctx.app, buyer, 'PUT', `/api/inventory/suppliers/${s.id}`, { code: s.code, name: s.name, settlement: 'cash' }), 200);
+      const rc = await urgentReceipt(10, 2_500, otherSupplierId);
+      expect(await needsContract(rc.id)).toBe(true);
+      const po = await backfill(rc.id);
+      const prefill = await api(ctx.app, ctx.owner, 'GET', `/api/erp/expenses/po/${po.id}/prefill`);
+      expect(prefill.body.error?.code, JSON.stringify(prefill.body)).toBe('CONTRACT_REQUIRED');
 
-  it('合同在下单日以前就到期了的不能挂；已经在付款申请里的补单采购单不能补合同', async () => {
-    const rc = await urgentReceipt(2, 2_500); // ¥5,000：不要求补合同，照样能补
-    const po = await backfill(rc.id);
-    const expired = await signedContract({ startDate: shiftDate(today, -400), endDate: shiftDate(today, -30) });
-    expect((await attach(po.id, { contractId: expired.id })).body.error.code).toBe('CONTRACT_NOT_EFFECTIVE');
-    // 不要求补合同的急采照常从应付货款付：登记发票、提付款申请以后就不能再补合同
-    await ok(invoice(po.id, rc.amountCents));
-    await ok(payablesRequest(rc.id, rc.amountCents));
-    const c = await signedContract();
-    expect((await attach(po.id, { contractId: c.id })).body.error.code).toBe('PO_ALREADY_PAID');
-  });
-
-  it('用预付款核销过（没冲销）的补单采购单不能补合同；那笔核销冲销了以后能补（Codex 审查 06f6d58）', async () => {
-    const rc = await urgentReceipt(2, 2_500); // ¥5,000：不要求补合同，照常能核销
-    expect(await needsContract(rc.id)).toBe(false);
-    const po = await backfill(rc.id);
-    const pre = await ok<{ payment: { id: number; status: string } }>(
-      api(ctx.app, payer, 'POST', '/api/payables/payments', {
-        clientKey: randomUUID(),
-        supplierId,
-        payDate: today,
-        amountCents: 3_000,
-        method: 'bank_transfer',
-        evidence: '流水尾号 0812',
-        note: '零星预付',
-        prepay: true,
-        approveNow: false,
-        allocations: [],
-      }),
-    );
-    if (pre.payment.status !== 'confirmed') await ok(api(ctx.app, mgr, 'POST', `/api/payables/payments/${pre.payment.id}/approve`, {}), 200);
-    const off = await ok<{ offset: { id: number; docNo: string } }>(
-      api(ctx.app, payer, 'POST', '/api/payables/offsets', {
-        clientKey: randomUUID(),
-        supplierId,
-        offsetDate: today,
-        credit: { kind: 'prepayment', id: pre.payment.id },
-        lines: [{ kind: 'receipt', targetId: rc.id, amountCents: 1_000 }],
-      }),
-    );
-    const c = await signedContract();
-    const blocked = await attach(po.id, { contractId: c.id });
-    expect(blocked.body.error?.code, JSON.stringify(blocked.body)).toBe('PO_ALREADY_PAID');
-    expect(blocked.body.error.message).toContain(off.offset.docNo);
-    // 冲销那笔核销以后能补
-    await ok(api(ctx.app, payer, 'POST', `/api/payables/offsets/${off.offset.id}/void`, { reason: '核销错了单' }), 200);
-    expect((await ok<PurchaseOrder>(attach(po.id, { contractId: c.id }), 200)).contract).toMatchObject({ id: c.id });
-  });
-
-  it('现付供应商的急采：要补合同、还没补上的不能按补单采购单报销；金额线设 0 以后不再要求', async () => {
-    const cash = await ok(api(ctx.app, buyer, 'GET', `/api/inventory/suppliers`), 200);
-    const s = (cash as { id: number; code: string; name: string }[]).find((x) => x.id === otherSupplierId)!;
-    await ok(api(ctx.app, buyer, 'PUT', `/api/inventory/suppliers/${s.id}`, { code: s.code, name: s.name, settlement: 'cash' }), 200);
-    const rc = await urgentReceipt(10, 2_500, otherSupplierId);
-    expect(await needsContract(rc.id)).toBe(true);
-    const po = await backfill(rc.id);
-    const prefill = await api(ctx.app, ctx.owner, 'GET', `/api/erp/expenses/po/${po.id}/prefill`);
-    expect(prefill.body.error?.code, JSON.stringify(prefill.body)).toBe('CONTRACT_REQUIRED');
-
-    // 金额线设 0：新生效的急采不要求（已经生效的照旧要补）
-    expect((await saveRules({ urgentContractMinCents: 0 })).status).toBe(200);
-    const after = await urgentReceipt(10, 2_500);
-    expect(await needsContract(after.id)).toBe(false);
-    expect(await needsContract(rc.id)).toBe(true);
-    expect((await saveRules({ urgentContractMinCents: 2_000_000 })).status).toBe(200);
+      // 金额线设 0：新生效的急采不要求（已经生效的照旧要补）
+      expect((await saveRules({ urgentContractMinCents: 0 })).status).toBe(200);
+      const after = await urgentReceipt(10, 2_500);
+      expect(await needsContract(after.id)).toBe(false);
+      expect(await needsContract(rc.id)).toBe(true);
+      expect((await saveRules({ urgentContractMinCents: 2_000_000 })).status).toBe(200);
+    });
   });
 });

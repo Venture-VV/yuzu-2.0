@@ -2,7 +2,8 @@
 // 别的用例在 setup() 里把这些开关关上、从「都关着」开始；这里不关，核对真正的默认与迁移 126。
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import { ERP_MODULE_KEYS } from '../src/shared/erp';
 import { loadGiftRules } from '../src/server/modules/gifts';
 import { loadRiskRules } from '../src/server/modules/frontdesk/risk';
@@ -23,8 +24,8 @@ afterAll(async () => {
   await ctx.close();
 });
 
-describe('功能开关都默认开（8.0.20）', () => {
-  it('新装的库、没保存过设置：技师、餐饮、客房、平板点餐、ERP 各模块（含员工食堂、安保巡场）、实时位置、企业微信周推都开着', async () => {
+test('功能开关都默认开（8.0.20）', async ({ step }) => {
+  await step('新装的库、没保存过设置：技师、餐饮、客房、平板点餐、ERP 各模块（含员工食堂、安保巡场）、实时位置、企业微信周推都开着', async () => {
     const me = await api(ctx.app, ctx.owner, 'GET', '/api/auth/me');
     expect(me.status).toBe(200);
     expect(me.body).toMatchObject({ technicians: true, dining: true, rooms: true, emenu: true });
@@ -43,16 +44,14 @@ describe('功能开关都默认开（8.0.20）', () => {
     const dining = await api(ctx.app, ctx.owner, 'GET', '/api/admin/dining');
     expect(dining.body.rules).toMatchObject({ enabled: true, tablesEnabled: true });
   });
-
-  it('没有动的：售次卡仍是停售、点单密码仍是不要、员工自己登记仍关着（KG3）', async () => {
+  await step('没有动的：售次卡仍是停售、点单密码仍是不要、员工自己登记仍关着（KG3）', async () => {
     expect((await loadSettings(ctx.sql)).countCardSales).toBe(false);
     const emenu = await api(ctx.app, ctx.owner, 'GET', '/api/admin/emenu');
     expect(emenu.body.rules).toMatchObject({ enabled: true, requirePin: false });
     const [reg] = await ctx.sql<{ value: { enabled?: boolean } }[]>`SELECT value FROM settings WHERE key = 'canteen_registration'`;
     expect(reg?.value?.enabled ?? false).toBe(false);
   });
-
-  it('迁移 126：已经保存成关的改成开，同一个键里别的数不动；规矩类与小程序线的键不碰；再执行一次什么都不变', async () => {
+  await step('迁移 126：已经保存成关的改成开，同一个键里别的数不动；规矩类与小程序线的键不碰；再执行一次什么都不变', async () => {
     const put = (key: string, value: unknown) => ctx.sql`INSERT INTO settings (key, value) VALUES (${key}, ${ctx.sql.json(value as never)}) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`;
     await put('technician_rules', { enabled: false, requireTechnician: false });
     await put('room_rules', { enabled: false, defaultDeposit: 12300 });

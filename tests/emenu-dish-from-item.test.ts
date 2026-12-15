@@ -4,6 +4,7 @@
 //     下架的、没挂档口的拒绝；在菜品图文里停用了的拒绝；没有电子菜单权限的拒绝。
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import type { EmenuAdmin } from '../src/shared/emenu';
 import { emenuDishPool, searchDishPool } from '../src/shared/emenu-dish-pool';
 import type { DishesBoard } from '../src/shared/dishes';
@@ -66,8 +67,8 @@ describe('后台「电子菜单」带上菜品管理上架的菜', () => {
   });
 });
 
-describe('选了还没配图文的菜：照菜品管理建一道图文', () => {
-  it('名称、英文名、单位照菜品管理；一个规格；记审计；返回的后台数据里已经有这道菜，菜池里换成这道菜', async () => {
+test('选了还没配图文的菜：照菜品管理建一道图文', async ({ step }) => {
+  await step('名称、英文名、单位照菜品管理；一个规格；记审计；返回的后台数据里已经有这道菜，菜池里换成这道菜', async () => {
     const r = await fromItem(item['黑椒牛仔骨']!);
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     expect(r.body.created).toBe(true);
@@ -79,8 +80,7 @@ describe('选了还没配图文的菜：照菜品管理建一道图文', () => {
     const [audit] = await ctx.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM audit_logs WHERE action = 'emenu_saved' AND target_type = 'emenu_dish' AND target_id = ${String(r.body.dishId)}`;
     expect(audit!.n).toBe(1);
   });
-
-  it('同一道菜再来（没收到结果再点一次）：拿回同一道，不多建', async () => {
+  await step('同一道菜再来（没收到结果再点一次）：拿回同一道，不多建', async () => {
     const first = await fromItem(item['陈皮普洱']!);
     expect(first.status, JSON.stringify(first.body)).toBe(200);
     const again = await fromItem(item['陈皮普洱']!);
@@ -88,16 +88,14 @@ describe('选了还没配图文的菜：照菜品管理建一道图文', () => {
     expect(again.body).toMatchObject({ dishId: first.body.dishId, created: false });
     expect(await dishCount(item['陈皮普洱']!)).toBe(1);
   });
-
-  it('两个窗口同时选同一道菜：只建一道，两边拿到的是同一道', async () => {
+  await step('两个窗口同时选同一道菜：只建一道，两边拿到的是同一道', async () => {
     const [a, b] = await Promise.all([fromItem(item['龙虾班尼迪蛋']!), fromItem(item['龙虾班尼迪蛋']!)]);
     expect([a.status, b.status]).toEqual([200, 200]);
     expect(a.body.dishId).toBe(b.body.dishId);
     expect([a.body.created, b.body.created].sort()).toEqual([false, true]);
     expect(await dishCount(item['龙虾班尼迪蛋']!)).toBe(1);
   });
-
-  it('下架的、没挂档口的拒绝；找不到的 404；卡停用了的开回来（菜品理顺第 2 批：「菜品图文」页签取消，没处改回来）', async () => {
+  await step('下架的、没挂档口的拒绝；找不到的 404；卡停用了的开回来（菜品理顺第 2 批：「菜品图文」页签取消，没处改回来）', async () => {
     const off = await fromItem(item['没挂档口的菜']!);
     expect(off.status).toBe(422);
     expect(off.body.error?.code).toBe('ITEM_NOT_ON_SHELF');
@@ -120,8 +118,7 @@ describe('选了还没配图文的菜：照菜品管理建一道图文', () => {
     expect(back.body.dishes.find((d) => d.id === dishId.id)).toMatchObject({ active: true });
     expect(await dishCount(item['陈皮普洱']!)).toBe(1);
   });
-
-  it('没有电子菜单权限的拒绝', async () => {
+  await step('没有电子菜单权限的拒绝', async () => {
     const r = await fromItem(item['没挂档口的菜']!, ctx.clerk);
     expect(r.status).toBe(403);
   });

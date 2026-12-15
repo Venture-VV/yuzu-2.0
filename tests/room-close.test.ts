@@ -3,7 +3,8 @@
 // 收银台结账不把下一拨客人的包房标回待清台、结单的单不走返台补低消。全部是合成数据。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import { createStaff } from '../src/server/modules/staff';
 import { api, login, PASSWORD, setup, type TestContext } from './helpers';
 
@@ -89,8 +90,8 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx.close());
 
-describe('包房结单', () => {
-  it('只有包房能结单：散台照旧转挂账；看板带上房型，页面据此把「转挂账」换成「结单」', async () => {
+test('包房结单', async ({ step: checkStep }) => {
+  await checkStep('只有包房能结单：散台照旧转挂账；看板带上房型，页面据此把「转挂账」换成「结单」', async () => {
     const a1 = await open(table.A1!);
     expect((await order(a1, [{ itemId: item['小炒肉']!, quantity: 1 }], 5800)).status).toBe(200);
     await serveAll(a1);
@@ -103,8 +104,7 @@ describe('包房结单', () => {
     expect(p.status, JSON.stringify(p.body)).toBe(200);
     expect((await parkedList()).find((x) => x.id === a1)).toMatchObject({ parkKind: 'park', reason: '签单，月结' });
   });
-
-  it('还有没上的菜不能结单（列出来）；上齐了结单：包房待清台、挂账中标结单、不能加菜，同一编号重提返回第一次的', async () => {
+  await checkStep('还有没上的菜不能结单（列出来）；上齐了结单：包房待清台、挂账中标结单、不能加菜，同一编号重提返回第一次的', async () => {
     const v1 = await open(table.V1!);
     expect(
       (
@@ -147,8 +147,7 @@ describe('包房结单', () => {
     const [audit] = await ctx.sql<{ action: string }[]>`SELECT action FROM audit_logs WHERE target_type = 'table_session' AND target_id = ${String(v1)} ORDER BY id DESC LIMIT 1`;
     expect(audit!.action).toBe('table_room_close');
   });
-
-  it('结单的单退菜照常（ZB29），不走返台补低消（客人回来加菜用撤销结单）', async () => {
+  await checkStep('结单的单退菜照常（ZB29），不走返台补低消（客人回来加菜用撤销结单）', async () => {
     const [v1] = (await parkedList()).filter((x) => x.tableName === 'V1');
     const line = (await detail(v1!.id)).lines.find((l: { name: string; status: string }) => l.name === '小炒肉' && l.status === 'active');
     const v = await api(ctx.app, ctx.owner, 'POST', `/api/dining/tables/lines/${line.id}/void`, { reason: '客人说太咸' });
@@ -158,8 +157,7 @@ describe('包房结单', () => {
     expect(code(ret)).toBe('RETURN_NOT_ALLOWED');
     expect(ret.body.error.message).toContain('撤销结单');
   });
-
-  it('撤销结单：要写原因；待清台的包房回到用餐中、可以接着点，历史与操作记录写原因', async () => {
+  await checkStep('撤销结单：要写原因；待清台的包房回到用餐中、可以接着点，历史与操作记录写原因', async () => {
     const [v1] = (await parkedList()).filter((x) => x.tableName === 'V1');
     expect((await reopen(v1!.id, '加')).status).toBe(400);
     expect((await reopen(v1!.id, '客人还要加菜', randomUUID(), pad)).status).toBe(403);
@@ -182,8 +180,7 @@ describe('包房结单', () => {
       SELECT action, detail FROM audit_logs WHERE action = 'table_room_reopen' AND target_id = ${String(v1!.id)} ORDER BY id DESC LIMIT 1`;
     expect(audit).toMatchObject({ action: 'table_room_reopen', detail: { reason: '客人还要加菜' } });
   });
-
-  it('包房清台、开给下一拨客人以后不能撤销结单；收银台结那张单不把下一拨客人的包房标回待清台，低消照规则补足', async () => {
+  await checkStep('包房清台、开给下一拨客人以后不能撤销结单；收银台结那张单不把下一拨客人的包房标回待清台，低消照规则补足', async () => {
     const v2 = await open(table.V2!);
     expect((await order(v2, [{ itemId: item['清蒸鱼']!, quantity: 1 }], 8800)).status).toBe(200);
     await serveAll(v2);
@@ -218,8 +215,7 @@ describe('包房结单', () => {
     expect((await detail(next)).status).toBe('open');
     expect((await parkedList()).some((x) => x.id === v2)).toBe(false);
   });
-
-  it('部分上菜时结单提示只列未上的份数，结单及清台仍被拦', async () => {
+  await checkStep('部分上菜时结单提示只列未上的份数，结单及清台仍被拦', async () => {
     const session = await open(table.V4!);
     expect((await order(session, [{ itemId: item['清蒸鱼']!, quantity: 2 }], 17600)).status).toBe(200);
     const [dish] = await ctx.sql<{ id: number }[]>`SELECT id FROM kitchen_items WHERE table_session_id = ${session}`;
@@ -240,8 +236,7 @@ describe('包房结单', () => {
     const clear = await api(ctx.app, ctx.clerk, 'POST', `/api/dining/tables/${table.V4}/clear`, { clientKey: randomUUID() });
     expect(code(clear)).toBe('TABLE_NOT_DIRTY');
   });
-
-  it('结单的单不能改成别的样子：库里约束拦住没转挂账却标着结单的开台', async () => {
+  await checkStep('结单的单不能改成别的样子：库里约束拦住没转挂账却标着结单的开台', async () => {
     const v3 = await open(table.V3!);
     await expect(ctx.sql`UPDATE table_sessions SET park_kind = 'close' WHERE id = ${v3}`).rejects.toThrow(/table_sessions_park_kind_check/);
     await expect(ctx.sql`UPDATE table_sessions SET park_kind = 'gone' WHERE id = ${v3}`).rejects.toThrow(/table_sessions_park_kind_check/);

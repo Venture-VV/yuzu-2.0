@@ -2,6 +2,7 @@
 // 付款码尾号 0000 失败、1111 第二次查询成功、2222 一直在等、3333 退款失败，其余直接成功。
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { sweepPaying, sweepRefunds } from '../src/server/modules/pay-terminal';
 import { createStaff } from '../src/server/modules/staff';
 import { api, createMember, login, PASSWORD, rechargeBody, setup, type TestContext } from './helpers';
@@ -129,94 +130,94 @@ describe('扫码收款', () => {
     expect((await checkout([v], await total([v]), [{ method: 'cash', amount: await total([v]) }])).status).toBe(200);
   });
 
-  it('原路退款停在「退款中」（记下以后进程停了）：每分钟再去退一次（同一个退款编号）；刚记的不碰；页面上也能手动再退', async () => {
-    const paid = await scan({ amountCents: 500 });
-    expect(paid.body.status, JSON.stringify(paid.body)).toBe('paid');
-    const [me] = await ctx.sql<{ id: number }[]>`SELECT id FROM staff ORDER BY id LIMIT 1`;
-    const stuck = async (no: string, minutesAgo: number) =>
-      Number(
-        (
-          await ctx.sql<{ id: number }[]>`
+  test('3 个场景', async ({ step }) => {
+    await step('原路退款停在「退款中」（记下以后进程停了）：每分钟再去退一次（同一个退款编号）；刚记的不碰；页面上也能手动再退', async () => {
+      const paid = await scan({ amountCents: 500 });
+      expect(paid.body.status, JSON.stringify(paid.body)).toBe('paid');
+      const [me] = await ctx.sql<{ id: number }[]>`SELECT id FROM staff ORDER BY id LIMIT 1`;
+      const stuck = async (no: string, minutesAgo: number) =>
+        Number(
+          (
+            await ctx.sql<{ id: number }[]>`
             INSERT INTO pay_refunds (tx_id, out_refund_no, amount_cents, reason, staff_id, created_at, updated_at)
             VALUES (${paid.body.id}, ${no}, 100, '中途断了', ${me!.id}, now() - make_interval(mins => ${minutesAgo}), now() - make_interval(mins => ${minutesAgo}))
             RETURNING id`
-        )[0]!.id,
-      );
-    const old = await stuck(`YZRSTUCK${String(Date.now()).slice(-6)}A`, 5);
-    const recent = await stuck(`YZRSTUCK${String(Date.now()).slice(-6)}B`, 0);
-    expect(await sweepRefunds({ sql: ctx.sql, config: ctx.config }, new Date())).toBe(1);
-    const statusOf = async (id: number) => (await ctx.sql<{ status: string }[]>`SELECT status FROM pay_refunds WHERE id = ${id}`)[0]!.status;
-    expect(await statusOf(old)).toBe('done');
-    expect(await statusOf(recent)).toBe('pending');
-    // 页面上「再去退一次」：退款中的也能重试
-    const retried = await api(ctx.app, duty, 'POST', `/api/pay/refunds/${recent}/resolve`, { action: 'retry' });
-    expect(retried.status, JSON.stringify(retried.body)).toBe(200);
-    expect(await statusOf(recent)).toBe('done');
-  });
-
-  it('反结账解开用过的扫码收款（不自动退钱），挂到重新结账；退款单原路退回、退款失败的改线下已退；有原路退回的退款单不能作废', async () => {
-    const v = await enter();
-    const amount = await total([v]);
-    const p = (await scan({ amountCents: amount, authCode: code('3333') })).body;
-    const c = (await checkout([v], amount, [{ method: 'wechat', amount, payTxId: p.id }])).body;
-    const voided = await api(ctx.app, duty, 'POST', `/api/frontdesk/checkouts/${c.id}/void`, { clientKey: randomUUID(), reason: '结错了账', expectedTotal: amount });
-    expect(voided.status, JSON.stringify(voided.body)).toBe(200);
-    expect((await api(ctx.app, ctx.clerk, 'GET', `/api/pay/terminal/${p.id}`)).body).toMatchObject({ status: 'paid', consumed: null, refundCents: 0 });
-    const events = await ctx.sql<{ action: string }[]>`SELECT action FROM pay_tx_events WHERE tx_id = ${p.id} ORDER BY id`;
-    expect(events.map((e) => e.action)).toEqual(['consume', 'release']);
-    // 重新结账：挂这一笔
-    const c2 = await checkout([v], amount, [{ method: 'wechat', amount, payTxId: p.id }]);
-    expect(c2.status, JSON.stringify(c2.body)).toBe(200);
-
-    // 退款单：扫码收的部分默认原路退回
-    const opts = (await api(ctx.app, duty, 'GET', `/api/frontdesk/checkouts/${c2.body.id}/refund-options`)).body;
-    expect(opts.terminal).toEqual([{ method: 'wechat', refundable: amount }]);
-    const item = opts.items[0];
-    const refund = await api(ctx.app, duty, 'POST', `/api/frontdesk/checkouts/${c2.body.id}/refunds`, {
-      clientKey: randomUUID(),
-      items: [{ category: item.category, name: item.name, quantity: 0, amount: 1_000 }],
-      payments: [{ method: 'wechat', amount: 1_000, viaTerminal: true }],
-      reason: '服务补偿',
+          )[0]!.id,
+        );
+      const old = await stuck(`YZRSTUCK${String(Date.now()).slice(-6)}A`, 5);
+      const recent = await stuck(`YZRSTUCK${String(Date.now()).slice(-6)}B`, 0);
+      expect(await sweepRefunds({ sql: ctx.sql, config: ctx.config }, new Date())).toBe(1);
+      const statusOf = async (id: number) => (await ctx.sql<{ status: string }[]>`SELECT status FROM pay_refunds WHERE id = ${id}`)[0]!.status;
+      expect(await statusOf(old)).toBe('done');
+      expect(await statusOf(recent)).toBe('pending');
+      // 页面上「再去退一次」：退款中的也能重试
+      const retried = await api(ctx.app, duty, 'POST', `/api/pay/refunds/${recent}/resolve`, { action: 'retry' });
+      expect(retried.status, JSON.stringify(retried.body)).toBe(200);
+      expect(await statusOf(recent)).toBe('done');
     });
-    expect(refund.status, JSON.stringify(refund.body)).toBe(201);
-    // 尾号 3333：支付方退款失败 → 留在待办
-    let tx = (await api(ctx.app, ctx.clerk, 'GET', `/api/pay/terminal/${p.id}`)).body;
-    expect(tx.refundCents).toBe(1_000);
-    expect(tx.refunds).toMatchObject([{ status: 'failed', amountCents: 1_000, refundNo: refund.body.refundNo }]);
-    expect(((await api(ctx.app, ctx.clerk, 'GET', '/api/pay/terminal/open')).body as { id: number }[]).some((t) => t.id === p.id)).toBe(true);
-    // 有原路退回的退款单不能作废
-    expect((await api(ctx.app, duty, 'POST', `/api/frontdesk/refunds/${refund.body.id}/void`, { reason: '开错了' })).body.error.code).toBe('REFUND_VIA_TERMINAL');
-    // 线下已退
-    expect((await api(ctx.app, duty, 'POST', `/api/pay/refunds/${tx.refunds[0].id}/resolve`, { action: 'offline', note: '', method: 'other' })).status).toBe(400);
-    tx = (await api(ctx.app, duty, 'POST', `/api/pay/refunds/${tx.refunds[0].id}/resolve`, { action: 'offline', note: '商户后台手工退了', method: 'other' })).body;
-    expect(tx.refunds[0]).toMatchObject({ status: 'offline', offlineNote: '商户后台手工退了' });
-    // 原路退回超过扫码收的：拒绝
-    const over = await api(ctx.app, duty, 'POST', `/api/frontdesk/checkouts/${c2.body.id}/refunds`, {
-      clientKey: randomUUID(),
-      items: [{ category: item.category, name: item.name, quantity: 0, amount: amount }],
-      payments: [{ method: 'wechat', amount: amount, viaTerminal: true }],
-      reason: '全退',
+    await step('反结账解开用过的扫码收款（不自动退钱），挂到重新结账；退款单原路退回、退款失败的改线下已退；有原路退回的退款单不能作废', async () => {
+      const v = await enter();
+      const amount = await total([v]);
+      const p = (await scan({ amountCents: amount, authCode: code('3333') })).body;
+      const c = (await checkout([v], amount, [{ method: 'wechat', amount, payTxId: p.id }])).body;
+      const voided = await api(ctx.app, duty, 'POST', `/api/frontdesk/checkouts/${c.id}/void`, { clientKey: randomUUID(), reason: '结错了账', expectedTotal: amount });
+      expect(voided.status, JSON.stringify(voided.body)).toBe(200);
+      expect((await api(ctx.app, ctx.clerk, 'GET', `/api/pay/terminal/${p.id}`)).body).toMatchObject({ status: 'paid', consumed: null, refundCents: 0 });
+      const events = await ctx.sql<{ action: string }[]>`SELECT action FROM pay_tx_events WHERE tx_id = ${p.id} ORDER BY id`;
+      expect(events.map((e) => e.action)).toEqual(['consume', 'release']);
+      // 重新结账：挂这一笔
+      const c2 = await checkout([v], amount, [{ method: 'wechat', amount, payTxId: p.id }]);
+      expect(c2.status, JSON.stringify(c2.body)).toBe(200);
+
+      // 退款单：扫码收的部分默认原路退回
+      const opts = (await api(ctx.app, duty, 'GET', `/api/frontdesk/checkouts/${c2.body.id}/refund-options`)).body;
+      expect(opts.terminal).toEqual([{ method: 'wechat', refundable: amount }]);
+      const item = opts.items[0];
+      const refund = await api(ctx.app, duty, 'POST', `/api/frontdesk/checkouts/${c2.body.id}/refunds`, {
+        clientKey: randomUUID(),
+        items: [{ category: item.category, name: item.name, quantity: 0, amount: 1_000 }],
+        payments: [{ method: 'wechat', amount: 1_000, viaTerminal: true }],
+        reason: '服务补偿',
+      });
+      expect(refund.status, JSON.stringify(refund.body)).toBe(201);
+      // 尾号 3333：支付方退款失败 → 留在待办
+      let tx = (await api(ctx.app, ctx.clerk, 'GET', `/api/pay/terminal/${p.id}`)).body;
+      expect(tx.refundCents).toBe(1_000);
+      expect(tx.refunds).toMatchObject([{ status: 'failed', amountCents: 1_000, refundNo: refund.body.refundNo }]);
+      expect(((await api(ctx.app, ctx.clerk, 'GET', '/api/pay/terminal/open')).body as { id: number }[]).some((t) => t.id === p.id)).toBe(true);
+      // 有原路退回的退款单不能作废
+      expect((await api(ctx.app, duty, 'POST', `/api/frontdesk/refunds/${refund.body.id}/void`, { reason: '开错了' })).body.error.code).toBe('REFUND_VIA_TERMINAL');
+      // 线下已退
+      expect((await api(ctx.app, duty, 'POST', `/api/pay/refunds/${tx.refunds[0].id}/resolve`, { action: 'offline', note: '', method: 'other' })).status).toBe(400);
+      tx = (await api(ctx.app, duty, 'POST', `/api/pay/refunds/${tx.refunds[0].id}/resolve`, { action: 'offline', note: '商户后台手工退了', method: 'other' })).body;
+      expect(tx.refunds[0]).toMatchObject({ status: 'offline', offlineNote: '商户后台手工退了' });
+      // 原路退回超过扫码收的：拒绝
+      const over = await api(ctx.app, duty, 'POST', `/api/frontdesk/checkouts/${c2.body.id}/refunds`, {
+        clientKey: randomUUID(),
+        items: [{ category: item.category, name: item.name, quantity: 0, amount: amount }],
+        payments: [{ method: 'wechat', amount: amount, viaTerminal: true }],
+        reason: '全退',
+      });
+      expect(over.body.error.code).toMatch(/REFUND_METHOD_EXCEEDS|REFUND_EXCEEDS|PAY_REFUND_OVER/);
     });
-    expect(over.body.error.code).toMatch(/REFUND_METHOD_EXCEEDS|REFUND_EXCEEDS|PAY_REFUND_OVER/);
-  });
+    await step('充值带交易编号入账；确认作废以后原请求不生效', async () => {
+      const m = await createMember(ctx);
+      const p = (await scan({ amountCents: 50_000, purpose: 'recharge' })).body;
+      const r = await api(ctx.app, ctx.clerk, 'POST', '/api/recharges', rechargeBody(m.id, 50_000, 0, { payTxId: p.id }));
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      const [row] = await ctx.sql<{ paymentRef: string; payTxId: number }[]>`SELECT payment_ref, pay_tx_id FROM recharges WHERE member_id = ${m.id}`;
+      expect(row).toMatchObject({ paymentRef: p.providerTradeNo, payTxId: p.id });
+      expect((await api(ctx.app, ctx.clerk, 'GET', `/api/pay/terminal/${p.id}`)).body.consumed).toMatchObject({ kind: 'recharge' });
 
-  it('充值带交易编号入账；确认作废以后原请求不生效', async () => {
-    const m = await createMember(ctx);
-    const p = (await scan({ amountCents: 50_000, purpose: 'recharge' })).body;
-    const r = await api(ctx.app, ctx.clerk, 'POST', '/api/recharges', rechargeBody(m.id, 50_000, 0, { payTxId: p.id }));
-    expect(r.status, JSON.stringify(r.body)).toBe(200);
-    const [row] = await ctx.sql<{ paymentRef: string; payTxId: number }[]>`SELECT payment_ref, pay_tx_id FROM recharges WHERE member_id = ${m.id}`;
-    expect(row).toMatchObject({ paymentRef: p.providerTradeNo, payTxId: p.id });
-    expect((await api(ctx.app, ctx.clerk, 'GET', `/api/pay/terminal/${p.id}`)).body.consumed).toMatchObject({ kind: 'recharge' });
-
-    // 请求没到：查不到 → 确认作废 → 原请求晚到也不生效
-    const key = randomUUID();
-    expect((await api(ctx.app, ctx.clerk, 'GET', `/api/pay/terminal/by-key/${key}`)).status).toBe(404);
-    expect((await api(ctx.app, ctx.clerk, 'POST', `/api/pay/terminal/by-key/${key}/abandon`, {})).body).toEqual({ abandoned: true, tx: null });
-    expect((await scan({ clientKey: key, amountCents: 1_000 })).body.error.code).toBe('OP_ABANDONED');
-    // 已经有结果的作废不了，返回那一笔
-    const k2 = randomUUID();
-    const p2 = (await scan({ clientKey: k2, amountCents: 1_000 })).body;
-    expect((await api(ctx.app, ctx.clerk, 'POST', `/api/pay/terminal/by-key/${k2}/abandon`, {})).body).toMatchObject({ abandoned: false, tx: { id: p2.id } });
+      // 请求没到：查不到 → 确认作废 → 原请求晚到也不生效
+      const key = randomUUID();
+      expect((await api(ctx.app, ctx.clerk, 'GET', `/api/pay/terminal/by-key/${key}`)).status).toBe(404);
+      expect((await api(ctx.app, ctx.clerk, 'POST', `/api/pay/terminal/by-key/${key}/abandon`, {})).body).toEqual({ abandoned: true, tx: null });
+      expect((await scan({ clientKey: key, amountCents: 1_000 })).body.error.code).toBe('OP_ABANDONED');
+      // 已经有结果的作废不了，返回那一笔
+      const k2 = randomUUID();
+      const p2 = (await scan({ clientKey: k2, amountCents: 1_000 })).body;
+      expect((await api(ctx.app, ctx.clerk, 'POST', `/api/pay/terminal/by-key/${k2}/abandon`, {})).body).toMatchObject({ abandoned: false, tx: { id: p2.id } });
+    });
   });
 });

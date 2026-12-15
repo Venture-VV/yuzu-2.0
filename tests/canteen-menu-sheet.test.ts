@@ -4,7 +4,8 @@
 // 横着合并两格、一行星期、午餐晚餐的餐次竖着合并、一格里换行写了两道菜、一格写「/」、最后一行合并的「备注：……」。
 
 import { readFileSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import { describe, expect } from 'vitest';
+import { test } from './steps';
 import { AppError } from '../src/server/lib/errors';
 import { parseMenuFile, parseMenuGrid, type Grid } from '../src/server/modules/canteen/menu-sheet';
 
@@ -28,8 +29,8 @@ function code(fn: () => unknown): string {
   return 'no error';
 }
 
-describe('厨房的一周菜单表（.xls）', () => {
-  it('标题认出哪一周；合并格的餐次、换行的两道菜、「/」不算、备注', () => {
+test('厨房的一周菜单表（.xls）', async ({ step }) => {
+  await step('标题认出哪一周；合并格的餐次、换行的两道菜、「/」不算、备注', () => {
     const w = parseMenuFile({ fileName: '员工餐菜单.xls', xlsxBase64: fixture() }, { timeZone: TZ, now: NOW });
     expect([w.firstDate, w.dateSource, w.sheet]).toEqual(['2026-12-14', 'title', 'Sheet1']);
     expect(w.days).toEqual(['2026-12-14', '2026-12-15', '2026-12-16', '2026-12-17', '2026-12-18', '2026-12-19', '2026-12-20']);
@@ -51,16 +52,14 @@ describe('厨房的一周菜单表（.xls）', () => {
     expect(w.note).toBe('如当天食材到货有变化，则菜单会做灵活调整');
     expect(w.issues).toEqual([]);
   });
-
-  it('页面上选了第一天就按选的；选的不是表里第一天的星期，报错', () => {
+  await step('页面上选了第一天就按选的；选的不是表里第一天的星期，报错', () => {
     const w = parseMenuFile({ fileName: 'x.xls', xlsxBase64: fixture() }, { timeZone: TZ, now: NOW, firstDate: '2026-12-21' });
     expect([w.firstDate, w.dateSource, w.days[6]]).toEqual(['2026-12-21', 'input', '2026-12-27']);
     expect(code(() => parseMenuFile({ fileName: 'x.xls', xlsxBase64: fixture() }, { timeZone: TZ, now: NOW, firstDate: '2026-12-22' }))).toBe(
       'CANTEEN_MENU_WEEKDAY:选的是12月22日（周二），表里第一天是周一，对不上：请在上面选第一天（周一）的日子',
     );
   });
-
-  it('不是表格的文件、没有星期那一行的表：说清楚', () => {
+  await step('不是表格的文件、没有星期那一行的表：说清楚', () => {
     expect(code(() => parseMenuFile({ fileName: 'x.xls', xlsxBase64: Buffer.from('hello').toString('base64') }, { timeZone: TZ, now: NOW }))).toMatch(/^IMPORT_FILE_INVALID:/);
     expect(code(() => parseMenuFile({ fileName: 'x.csv', csv: '菜名,价格\n红烧肉,20\n' }, { timeZone: TZ, now: NOW }))).toMatch(/^CANTEEN_MENU_NO_HEADER:认不出菜单/);
     expect(code(() => parseMenuFile({ fileName: 'x.csv', csv: ',周一,周二\n午餐,,\n' }, { timeZone: TZ, now: NOW, firstDate: '2026-12-14' }))).toMatch(/^CANTEEN_MENU_EMPTY:/);
@@ -73,82 +72,80 @@ describe('哪一周', () => {
     ['午餐', '大荤', ...week7((d) => `菜${d}`)],
   ];
 
-  it('没写年份取离今天最近的一年：12 月底导下一周（1 月）', () => {
-    const w = parseMenuGrid(grid([['1月4号-1月10号'], ...body]), { fileName: 'x.xls', today: '2026-12-30' })!;
-    expect([w.firstDate, w.days[6]]).toEqual(['2027-01-04', '2027-01-10']);
-  });
-
-  it('带年份的标题；标题里没有就看文件名', () => {
-    expect(parseMenuGrid(grid([['2026年12月14日至12月20日员工餐'], ...body]), { fileName: 'x.xls', today: TODAY })!.firstDate).toBe('2026-12-14');
-    const w = parseMenuGrid(grid([['员工餐菜单'], ...body]), { fileName: '汤崎员工餐菜单-12.14-12.20_-.xls', today: TODAY })!;
-    expect([w.firstDate, w.dateSource]).toEqual(['2026-12-14', 'file']);
-  });
-
-  it('表头每一列写着日子（文字或 Excel 日期）：照写的', () => {
-    const w = parseMenuGrid(
-      grid([
-        ['', '', '12/14 周一', '12/15 周二', '12/16 周三'],
-        ['午餐', '', 'a', 'b', 'c'],
-      ]),
-      { fileName: 'x', today: TODAY },
-    )!;
-    expect([w.dateSource, ...w.days]).toEqual(['header', '2026-12-14', '2026-12-15', '2026-12-16']);
-    // Excel 日期序号 46005 = 2025-12-14、46370 = 2026-12-14
-    const serial = parseMenuGrid(
-      grid([
-        ['', '46370', '46371'],
-        ['晚餐', 'a', 'b'],
-      ]),
-      { fileName: 'x', today: TODAY },
-    )!;
-    expect(serial.days).toEqual(['2026-12-14', '2026-12-15']);
-    expect(
-      code(() =>
-        parseMenuGrid(
-          grid([
-            ['', '12/14 周二', '12/15 周三'],
-            ['午餐', 'a', 'b'],
-          ]),
-          { fileName: 'x', today: TODAY },
+  test('5 个场景', async ({ step }) => {
+    await step('没写年份取离今天最近的一年：12 月底导下一周（1 月）', () => {
+      const w = parseMenuGrid(grid([['1月4号-1月10号'], ...body]), { fileName: 'x.xls', today: '2026-12-30' })!;
+      expect([w.firstDate, w.days[6]]).toEqual(['2027-01-04', '2027-01-10']);
+    });
+    await step('带年份的标题；标题里没有就看文件名', () => {
+      expect(parseMenuGrid(grid([['2026年12月14日至12月20日员工餐'], ...body]), { fileName: 'x.xls', today: TODAY })!.firstDate).toBe('2026-12-14');
+      const w = parseMenuGrid(grid([['员工餐菜单'], ...body]), { fileName: '汤崎员工餐菜单-12.14-12.20_-.xls', today: TODAY })!;
+      expect([w.firstDate, w.dateSource]).toEqual(['2026-12-14', 'file']);
+    });
+    await step('表头每一列写着日子（文字或 Excel 日期）：照写的', () => {
+      const w = parseMenuGrid(
+        grid([
+          ['', '', '12/14 周一', '12/15 周二', '12/16 周三'],
+          ['午餐', '', 'a', 'b', 'c'],
+        ]),
+        { fileName: 'x', today: TODAY },
+      )!;
+      expect([w.dateSource, ...w.days]).toEqual(['header', '2026-12-14', '2026-12-15', '2026-12-16']);
+      // Excel 日期序号 46005 = 2025-12-14、46370 = 2026-12-14
+      const serial = parseMenuGrid(
+        grid([
+          ['', '46370', '46371'],
+          ['晚餐', 'a', 'b'],
+        ]),
+        { fileName: 'x', today: TODAY },
+      )!;
+      expect(serial.days).toEqual(['2026-12-14', '2026-12-15']);
+      expect(
+        code(() =>
+          parseMenuGrid(
+            grid([
+              ['', '12/14 周二', '12/15 周三'],
+              ['午餐', 'a', 'b'],
+            ]),
+            { fileName: 'x', today: TODAY },
+          ),
         ),
-      ),
-    ).toMatch(/^CANTEEN_MENU_WEEKDAY:第 1 行写的12月14日（周一），格子里写的却是周二/);
-  });
-
-  it('认不出哪一周、标题的日子与星期对不上、星期重复：报错请选日子', () => {
-    expect(code(() => parseMenuGrid(grid([['员工餐'], ...body]), { fileName: 'menu.xls', today: TODAY }))).toMatch(/^CANTEEN_MENU_NO_DATE:/);
-    expect(code(() => parseMenuGrid(grid([['12月15号-12月21号'], ...body]), { fileName: 'x', today: TODAY }))).toBe(
-      'CANTEEN_MENU_WEEKDAY:表上写的第一天是12月15日（周二），表里第一天是周一，对不上：请在上面选第一天（周一）的日子',
-    );
-    expect(
-      code(() =>
-        parseMenuGrid(
-          grid([
-            ['', '周一', '周三', '周二'],
-            ['午餐', 'a', 'b', 'c'],
-          ]),
-          { fileName: 'x', today: TODAY, firstDate: '2026-12-14' },
+      ).toMatch(/^CANTEEN_MENU_WEEKDAY:第 1 行写的12月14日（周一），格子里写的却是周二/);
+    });
+    await step('认不出哪一周、标题的日子与星期对不上、星期重复：报错请选日子', () => {
+      expect(code(() => parseMenuGrid(grid([['员工餐'], ...body]), { fileName: 'menu.xls', today: TODAY }))).toMatch(/^CANTEEN_MENU_NO_DATE:/);
+      expect(code(() => parseMenuGrid(grid([['12月15号-12月21号'], ...body]), { fileName: 'x', today: TODAY }))).toBe(
+        'CANTEEN_MENU_WEEKDAY:表上写的第一天是12月15日（周二），表里第一天是周一，对不上：请在上面选第一天（周一）的日子',
+      );
+      expect(
+        code(() =>
+          parseMenuGrid(
+            grid([
+              ['', '周一', '周三', '周二'],
+              ['午餐', 'a', 'b', 'c'],
+            ]),
+            { fileName: 'x', today: TODAY, firstDate: '2026-12-14' },
+          ),
         ),
-      ),
-    ).toMatch(/^CANTEEN_MENU_HEADER:/);
-  });
-
-  it('从周四排到下周三也行：按星期往后数', () => {
-    const w = parseMenuGrid(
-      grid([
-        ['', '周四', '周五', '周六', '周日', '周一', '周二', '周三'],
-        ['午餐', ...week7((d) => `菜${d}`)],
-      ]),
-      { fileName: 'x', today: TODAY, firstDate: '2026-12-17' },
-    )!;
-    expect(w.days).toEqual(['2026-12-17', '2026-12-18', '2026-12-19', '2026-12-20', '2026-12-21', '2026-12-22', '2026-12-23']);
+      ).toMatch(/^CANTEEN_MENU_HEADER:/);
+    });
+    await step('从周四排到下周三也行：按星期往后数', () => {
+      const w = parseMenuGrid(
+        grid([
+          ['', '周四', '周五', '周六', '周日', '周一', '周二', '周三'],
+          ['午餐', ...week7((d) => `菜${d}`)],
+        ]),
+        { fileName: 'x', today: TODAY, firstDate: '2026-12-17' },
+      )!;
+      expect(w.days).toEqual(['2026-12-17', '2026-12-18', '2026-12-19', '2026-12-20', '2026-12-21', '2026-12-22', '2026-12-23']);
+    });
   });
 });
 
-describe('餐次、菜、备注', () => {
+test('餐次、菜、备注', async ({ step }) => {
   const opts = { fileName: 'x.csv', today: TODAY, firstDate: '2026-12-14' };
 
-  it('没有合并格（CSV）：餐次写在第一行，往下接着算到下一个餐次；餐次之前的行跳过并写明', () => {
+  await step('没有合并格（CSV）：餐次写在第一行，往下接着算到下一个餐次；餐次之前的行跳过并写明', () => {
     const w = parseMenuGrid(
       grid([
         ['', '', '周一', '周二'],
@@ -172,8 +169,7 @@ describe('餐次、菜、备注', () => {
     ]);
     expect(w.issues).toEqual([{ row: 2, message: '不知道是哪一餐（左边写上「午餐」「晚餐」），这一行没有导入' }]);
   });
-
-  it('菜名超过 20 个字、一餐超过 30 道：跳过并写明；一道都没收下的那一餐不算（不会把原来的换成空的）', () => {
+  await step('菜名超过 20 个字、一餐超过 30 道：跳过并写明；一道都没收下的那一餐不算（不会把原来的换成空的）', () => {
     const long = '超长的菜名一二三四五六七八九十一二三四五六七八';
     const rows = [
       ['', '周一', '周二'],
@@ -191,8 +187,7 @@ describe('餐次、菜、备注', () => {
       '12月15日（周二）午餐超过 30 道菜，「第30道」没有导入',
     ]);
   });
-
-  it('几行备注连起来、超过 100 字截断；往下又是一行星期的不导', () => {
+  await step('几行备注连起来、超过 100 字截断；往下又是一行星期的不导', () => {
     const w = parseMenuGrid(grid([['', '周一', '周二'], ['午餐', 'a', 'b'], ['备注：食材到货有变化会调整；'], ['注：周五加餐。'], ['', '周一', '周二'], ['午餐', 'x', 'y']]), opts)!;
     expect(w.note).toBe('食材到货有变化会调整；周五加餐');
     expect(w.menus.map((m) => m.dishes.map((d) => d.name).join())).toEqual(['a', 'b']);
@@ -201,8 +196,7 @@ describe('餐次、菜、备注', () => {
     expect([...long.note]).toHaveLength(100);
     expect(long.issues.map((i) => i.message)).toEqual(['备注超过 100 个字，只导前 100 个字']);
   });
-
-  it('标题写着「周一至周日」、合并格铺开的标题不当星期那一行', () => {
+  await step('标题写着「周一至周日」、合并格铺开的标题不当星期那一行', () => {
     const w = parseMenuGrid(
       grid([
         ['一周菜单（周一至周日）', '一周菜单（周一至周日）'],

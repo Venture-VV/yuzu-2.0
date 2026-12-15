@@ -5,7 +5,8 @@
 // 全部是合成数据。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import { permissionsOf } from '../src/shared/permissions';
 import { createStaff } from '../src/server/modules/staff';
 import { api, login, PASSWORD, setup, type TestContext } from './helpers';
@@ -69,8 +70,8 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx.close());
 
-describe('BW-4 退菜按出品口', () => {
-  it('默认：原来能退菜的岗位三项都有，康美部有水吧、果吧（没有餐厅、没有「前台挂账」）', async () => {
+test('BW-4 退菜按出品口', async ({ step }) => {
+  await step('默认：原来能退菜的岗位三项都有，康美部有水吧、果吧（没有餐厅、没有「前台挂账」）', async () => {
     for (const role of ['owner', 'store_manager', 'duty_manager', 'clerk'] as const) {
       expect(permissionsOf({ position: null, role })).toEqual(expect.arrayContaining(['frontdesk.operate', 'dining.voidRestaurant', 'dining.voidWater', 'dining.voidFruit']));
     }
@@ -80,8 +81,7 @@ describe('BW-4 退菜按出品口', () => {
     expect(me.permissions).not.toContain('dining.voidRestaurant');
     expect(me.permissions).not.toContain('frontdesk.operate');
   });
-
-  it('康美部自己退水吧、果吧的菜（小额直接退，照旧写原因与责任岗位）；餐厅的菜、不是餐饮的明细都退不了', async () => {
+  await step('康美部自己退水吧、果吧的菜（小额直接退，照旧写原因与责任岗位）；餐厅的菜、不是餐饮的明细都退不了', async () => {
     const v = await enter();
     expect((await order(v, ['柠檬茶', '果盘'], km)).status).toBe(200);
     expect((await order(v, ['宫保鸡丁'])).status).toBe(200);
@@ -105,8 +105,7 @@ describe('BW-4 退菜按出品口', () => {
     expect((await voidLine(chicken.id, ctx.clerk)).status).toBe(200);
     expect((await voidLine(rub.id, ctx.clerk)).status).toBe(200);
   });
-
-  it('超过小额的：康美部本人 15 分钟内直接退；别人点的要当场授权——康美部也能申请，授权照旧绑定这一条', async () => {
+  await step('超过小额的：康美部本人 15 分钟内直接退；别人点的要当场授权——康美部也能申请，授权照旧绑定这一条', async () => {
     const v = await enter();
     expect((await order(v, ['大果盘'], km)).status).toBe(200);
     const own = await lineOf(v, '大果盘');
@@ -136,8 +135,7 @@ describe('BW-4 退菜按出品口', () => {
     expect(r.status).toBe(403);
     expect(r.body.error.code).toBe('OUTLET_VOID_FORBIDDEN');
   });
-
-  it('后台去掉店员的「退菜：水吧」：手牌、桌台都退不了水吧的菜，别的出品口照旧；改回去又能退', async () => {
+  await step('后台去掉店员的「退菜：水吧」：手牌、桌台都退不了水吧的菜，别的出品口照旧；改回去又能退', async () => {
     expect((await setClerkPermissions(['dining.voidWater'])).status).toBe(200);
     const clerk = await login(ctx.app, 'clerk');
     const v = await enter();
@@ -161,16 +159,15 @@ describe('BW-4 退菜按出品口', () => {
     expect((await voidLine(tea.id, again)).status).toBe(200);
     expect((await api(ctx.app, again, 'POST', `/api/dining/tables/sessions/${sessionId}/cancel`, { reason: '用例收尾' })).status).toBe(200);
   });
-
-  it('前台自检照旧全部通过', async () => {
+  await step('前台自检照旧全部通过', async () => {
     const r = await api(ctx.app, ctx.owner, 'GET', '/api/frontdesk/checks');
     expect(r.status).toBe(200);
     expect((r.body as { ok: boolean; name: string }[]).filter((c) => !c.ok)).toEqual([]);
   });
 });
 
-describe('BW-3 发卡台「加项目」按出品口核对', () => {
-  it('去掉店员的「在水吧下单」：加项目里有水吧的菜整单拒绝（写明哪一道）；餐厅的菜、不进厨房的项目照常挂；原样重提照原样返回第一次的结果', async () => {
+test('BW-3 发卡台「加项目」按出品口核对', async ({ step }) => {
+  await step('去掉店员的「在水吧下单」：加项目里有水吧的菜整单拒绝（写明哪一道）；餐厅的菜、不进厨房的项目照常挂；原样重提照原样返回第一次的结果', async () => {
     const v = await enter();
     const key = randomUUID();
     expect((await charge(v, ['柠檬茶'], ctx.clerk, key)).status).toBe(200);
@@ -194,8 +191,7 @@ describe('BW-3 发卡台「加项目」按出品口核对', () => {
       expect((await setClerkPermissions([])).status).toBe(200);
     }
   });
-
-  it('前台自检照旧全部通过', async () => {
+  await step('前台自检照旧全部通过', async () => {
     const r = await api(ctx.app, ctx.owner, 'GET', '/api/frontdesk/checks');
     expect((r.body as { ok: boolean }[]).filter((c) => !c.ok)).toEqual([]);
   });

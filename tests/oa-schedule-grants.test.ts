@@ -5,7 +5,8 @@
 //     五类范围（group / dept / dept_tree / staff / all_company）、仅 view/edit/publish 不可转授、
 //     部门经理授考勤组带部门上限防跨部门提权、调岗即失效、有效期校验、撤销与全程审计、erp-ops 本人查回与作废。
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import type { AttendanceSetup, MySchedule, NotificationPage, PunchToday, ScheduleAccessSummary, ScheduleGrantPage, ScheduleGrantSaved, SchedulePublishResult, ScheduleWeek } from '../src/shared/oa';
 import { shiftDate } from '../src/shared/labels';
 import { DEFAULT_STORE_ID } from '../src/server/lib/store-context';
@@ -67,8 +68,8 @@ beforeAll(async () => {
 
 afterAll(async () => ctx.close());
 
-describe('员工办公 v1.1 第 2 批：排班发布与排班授权', () => {
-  it('排班草稿与发布隔离：修改/清空已发布班次在发布前仍保留原线上排班；发布幂等、作废围栏与打卡冲突拦截', async () => {
+test('员工办公 v1.1 第 2 批：排班发布与排班授权', async ({ step }) => {
+  await step('排班草稿与发布隔离：修改/清空已发布班次在发布前仍保留原线上排班；发布幂等、作废围栏与打卡冲突拦截', async () => {
     const d1 = shiftDate(today, 2);
     const d2 = shiftDate(today, 3);
     // 1. 先排早班并发布
@@ -145,8 +146,7 @@ describe('员工办公 v1.1 第 2 批：排班发布与排班授权', () => {
     ).toBe(200);
     expect((await publishRange(ctx.owner, d1, d2)).status).toBe(200);
   });
-
-  it('部门经理授权主管（不可转授、考勤组范围带部门上限、erp-ops 自查自废、撤销与审计）', async () => {
+  await step('部门经理授权主管（不可转授、考勤组范围带部门上限、erp-ops 自查自废、撤销与审计）', async () => {
     const d5 = shiftDate(today, 5);
     // 未授权时主管无排班权限
     const acc0 = (await api(ctx.app, frontSup.cookie, 'GET', '/api/oa/attendance/schedule-access')).body as ScheduleAccessSummary;
@@ -360,8 +360,7 @@ describe('员工办公 v1.1 第 2 批：排班发布与排班授权', () => {
     const notifs = (await api(ctx.app, frontSup.cookie, 'GET', '/api/oa/notifications')).body as NotificationPage;
     expect(notifs.items.some((n) => n.title === '收到排班授权')).toBe(true);
   });
-
-  it('调岗即失效、未生效有效期与未核实自选岗位限制；上级部门树 dept_tree 覆盖下级部门', async () => {
+  await step('调岗即失效、未生效有效期与未核实自选岗位限制；上级部门树 dept_tree 覆盖下级部门', async () => {
     const mover = await hire('sg_mover', 'front.staff');
     const g = ((await api(ctx.app, ctx.owner, 'GET', '/api/oa/attendance/setup')).body as AttendanceSetup).groups.find((x) => x.id === mixedGroupId)!;
     expect(

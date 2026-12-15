@@ -1,6 +1,7 @@
 // 工作台元素自由编辑（8.4.x，品牌部《工作台元素自由编辑需求》，docs/STUDIO_FREE_EDIT.md）：只测格式与纯函数（不连数据库）。
 // 单页覆盖与「应用到同版式的所有页」、两档联动（按比例、切换不跑位）、元素各自改、层级、排版检查（越界、重叠、没对齐、字号不统一）。
 import { describe, expect, it } from 'vitest';
+import { test } from './steps';
 import {
   applyPageToLayout,
   autoHeight,
@@ -48,45 +49,45 @@ describe('元素的登记（需求一）', () => {
 
 describe('单页覆盖（需求四）', () => {
   const page = pageKeyOf(12, 0);
-  it('默认只改这一页：版式不变，别的页看不到；「应用到同版式的所有页」以后写进版式、单独改的都去掉', () => {
-    let d = editSlot(doc0(), { layout: 'cover', page }, 'photo', (o) => syncedSpotEdit(def('cover', 'photo'), o, 'design', { x: 520 }, true));
-    expect(d.templates).toBeUndefined();
-    expect(d.pages?.[page]).toEqual({ layout: 'cover', slots: { photo: { design: { x: 520 } } } });
-    expect(spot(d, 'cover', 'photo', 'design', page).x).toBe(520);
-    expect(spot(d, 'cover', 'photo', 'design', pageKeyOf(12, 3)).x).toBe(555.5);
-    expect(spot(d, 'cover', 'photo', 'design').x).toBe(555.5);
-    // 另一页也单独改过同一种版式：应用以后也变成这一页的样子
-    d = editSlot(d, { layout: 'cover', page: pageKeyOf(13, 0) }, 'detail', (o) => syncedSpotEdit(def('cover', 'detail'), o, 'design', { y: 500 }, true));
-    expect(pagesChangedIn(d, 'cover').sort()).toEqual([page, pageKeyOf(13, 0)].sort());
-    const all = applyPageToLayout(d, page);
-    expect(all.pages).toBeUndefined();
-    expect(all.templates?.cover?.photo).toEqual({ design: { x: 520 } });
-    expect(spot(all, 'cover', 'photo', 'design', pageKeyOf(13, 0)).x).toBe(520);
-    expect(spot(all, 'cover', 'detail', 'design', pageKeyOf(13, 0)).y).toBe(509.1);
-  });
-
-  it('版式改过、这一页再改回去：存明确的值盖住版式；这一页恢复默认回到版式的样子；换了版式的页不再套用', () => {
-    let d = editSlot(doc0(), { layout: 'cover' }, 'photo', (o) => syncedSpotEdit(def('cover', 'photo'), o, 'design', { x: 500 }, true));
-    d = editSlot(d, { layout: 'cover', page }, 'photo', (o) => syncedSpotEdit(def('cover', 'photo'), o, 'design', { x: 555.5 }, true));
-    expect(d.pages?.[page]?.slots.photo?.design).toEqual({ x: 555.5 });
-    expect(spot(d, 'cover', 'photo', 'design', page).x).toBe(555.5);
-    expect(spot(resetSlotIn(d, { layout: 'cover', page }, 'photo'), 'cover', 'photo', 'design', page).x).toBe(500);
-    expect(resetPage(d, page).pages).toBeUndefined();
-    // 这一页现在是别的版式：记着的封面改动不算
-    expect(effectiveOverride(d, { layout: 'duo_row', page }, 'photo')).toBeUndefined();
-  });
-
-  it('藏起来：版式里藏了，这一页显示出来存「关」', () => {
-    let d = editSlot(doc0(), { layout: 'cover' }, 'detail', (o) => ({ ...o, hidden: true }));
-    d = editSlot(d, { layout: 'cover', page }, 'detail', (o) => ({ ...o, hidden: false }));
-    expect(d.pages?.[page]?.slots.detail).toEqual({ hidden: false });
-    expect(resolveSlot(def('cover', 'detail'), effectiveOverride(d, { layout: 'cover', page }, 'detail')).hidden).toBe(false);
-    expect(DocSchema.safeParse(d).success).toBe(true);
+  test('3 个场景', async ({ step }) => {
+    await step('默认只改这一页：版式不变，别的页看不到；「应用到同版式的所有页」以后写进版式、单独改的都去掉', () => {
+      let d = editSlot(doc0(), { layout: 'cover', page }, 'photo', (o) => syncedSpotEdit(def('cover', 'photo'), o, 'design', { x: 520 }, true));
+      expect(d.templates).toBeUndefined();
+      expect(d.pages?.[page]).toEqual({ layout: 'cover', slots: { photo: { design: { x: 520 } } } });
+      expect(spot(d, 'cover', 'photo', 'design', page).x).toBe(520);
+      expect(spot(d, 'cover', 'photo', 'design', pageKeyOf(12, 3)).x).toBe(555.5);
+      expect(spot(d, 'cover', 'photo', 'design').x).toBe(555.5);
+      // 另一页也单独改过同一种版式：应用以后也变成这一页的样子
+      d = editSlot(d, { layout: 'cover', page: pageKeyOf(13, 0) }, 'detail', (o) => syncedSpotEdit(def('cover', 'detail'), o, 'design', { y: 500 }, true));
+      expect(pagesChangedIn(d, 'cover').sort()).toEqual([page, pageKeyOf(13, 0)].sort());
+      const all = applyPageToLayout(d, page);
+      expect(all.pages).toBeUndefined();
+      expect(all.templates?.cover?.photo).toEqual({ design: { x: 520 } });
+      expect(spot(all, 'cover', 'photo', 'design', pageKeyOf(13, 0)).x).toBe(520);
+      expect(spot(all, 'cover', 'detail', 'design', pageKeyOf(13, 0)).y).toBe(509.1);
+    });
+    await step('版式改过、这一页再改回去：存明确的值盖住版式；这一页恢复默认回到版式的样子；换了版式的页不再套用', () => {
+      let d = editSlot(doc0(), { layout: 'cover' }, 'photo', (o) => syncedSpotEdit(def('cover', 'photo'), o, 'design', { x: 500 }, true));
+      d = editSlot(d, { layout: 'cover', page }, 'photo', (o) => syncedSpotEdit(def('cover', 'photo'), o, 'design', { x: 555.5 }, true));
+      expect(d.pages?.[page]?.slots.photo?.design).toEqual({ x: 555.5 });
+      expect(spot(d, 'cover', 'photo', 'design', page).x).toBe(555.5);
+      expect(spot(resetSlotIn(d, { layout: 'cover', page }, 'photo'), 'cover', 'photo', 'design', page).x).toBe(500);
+      expect(resetPage(d, page).pages).toBeUndefined();
+      // 这一页现在是别的版式：记着的封面改动不算
+      expect(effectiveOverride(d, { layout: 'duo_row', page }, 'photo')).toBeUndefined();
+    });
+    await step('藏起来：版式里藏了，这一页显示出来存「关」', () => {
+      let d = editSlot(doc0(), { layout: 'cover' }, 'detail', (o) => ({ ...o, hidden: true }));
+      d = editSlot(d, { layout: 'cover', page }, 'detail', (o) => ({ ...o, hidden: false }));
+      expect(d.pages?.[page]?.slots.detail).toEqual({ hidden: false });
+      expect(resolveSlot(def('cover', 'detail'), effectiveOverride(d, { layout: 'cover', page }, 'detail')).hidden).toBe(false);
+      expect(DocSchema.safeParse(d).success).toBe(true);
+    });
   });
 });
 
-describe('两档联动（需求五）', () => {
-  it('放大一档跟着原样一档的项：同步时只改原样一档；不同步时放大一档定在原来的位置', () => {
+test('两档联动（需求五）', async ({ step }) => {
+  await step('放大一档跟着原样一档的项：同步时只改原样一档；不同步时放大一档定在原来的位置', () => {
     const o = syncedSpotEdit(def('cover', 'photo'), {}, 'design', { x: 565.5 }, true);
     expect(o).toEqual({ design: { x: 565.5 } });
     const off = syncedSpotEdit(def('cover', 'photo'), {}, 'design', { x: 565.5 }, false);
@@ -94,8 +95,7 @@ describe('两档联动（需求五）', () => {
     expect(slotSpot(r, 'design').x).toBe(565.5);
     expect(slotSpot(r, 'big').x).toBe(555.5);
   });
-
-  it('放大一档另有位置的：挪多少跟着挪多少，宽按两档的宽比换算；切换两档不跑位（来回改不累积）', () => {
+  await step('放大一档另有位置的：挪多少跟着挪多少，宽按两档的宽比换算；切换两档不跑位（来回改不累积）', () => {
     const d6 = def('list_image', 'd0');
     let o = syncedSpotEdit(d6, {}, 'design', { x: 646.9, w: 190 }, true);
     let r = resolveSlot(d6, o);
@@ -111,15 +111,13 @@ describe('两档联动（需求五）', () => {
     const c = resolveSlot(cover, syncedSpotEdit(cover, {}, 'design', { y: 354 }, true));
     expect(slotSpot(c, 'big').bottom).toBe(495);
   });
-
-  it('顶栏分类的间距：同步时另一档按分类那一块两档的宽换算', () => {
+  await step('顶栏分类的间距：同步时另一档按分类那一块两档的宽换算', () => {
     const cats = def('header', 'cats');
     const o = syncedGapEdit(cats, {}, 'design', 132, true);
     expect(o.design?.gap).toBe(132);
     expect(o.big?.gap).toBe(Math.round(132 * (498 / 528) * 10) / 10);
   });
-
-  it('元素的字号：同步时两档写同一个数（放大一档整块放大，看到的正好按比例）；不同步时放大一档定在原来的值', () => {
+  await step('元素的字号：同步时两档写同一个数（放大一档整块放大，看到的正好按比例）；不同步时放大一档定在原来的值', () => {
     const synced = partEdit({}, 'name', 'design', { size: 18 }, { sync: true });
     expect(partOf(resolveSlot(def('cover', 'text'), synced), 'name', true)?.size).toBe(18);
     const alone = partEdit({}, 'name', 'design', { size: 18 }, { sync: false, pin: { size: 16 } });
@@ -130,8 +128,7 @@ describe('两档联动（需求五）', () => {
     expect(partOf(resolveSlot(def('cover', 'text'), bigOnly), 'price', false)?.size).toBeUndefined();
     expect(partOf(resolveSlot(def('cover', 'text'), bigOnly), 'price', true)?.size).toBe(12);
   });
-
-  it('挪元素：同步时两档一起挪；不同步只挪这一档；挪回原位不留改动', () => {
+  await step('挪元素：同步时两档一起挪；不同步只挪这一档；挪回原位不留改动', () => {
     let o = partMove({}, 'desc', 'design', 6, -2, true);
     expect(o.parts?.desc).toEqual({ design: { dx: 6, dy: -2 }, big: {} });
     o = partMove(o, 'desc', 'big', 4, 0, false);
@@ -170,9 +167,9 @@ describe('核对：元素、单页、裁切只给能改的', () => {
   });
 });
 
-describe('改完草稿照样存得上（Codex #262 第 1 轮）', () => {
+test('改完草稿照样存得上（Codex #262 第 1 轮）', async ({ step }) => {
   const withText = (o: NonNullable<StudioDoc['templates']>[string][string]): StudioDoc => ({ ...doc0(), templates: { cover: { text: o } } });
-  it('文字块从「固定高」回到「高跟随内容」：两档写过的高一起去掉，核对照样过', () => {
+  await step('文字块从「固定高」回到「高跟随内容」：两档写过的高一起去掉，核对照样过', () => {
     const text = def('cover', 'text');
     const fixed = { ...syncedSpotEdit(text, {}, 'big', { h: 140 }, true), fixedH: true };
     expect(fixed.design?.h ?? fixed.big?.h).toBeDefined();
@@ -183,25 +180,23 @@ describe('改完草稿照样存得上（Codex #262 第 1 轮）', () => {
     // 只关固定高、留着高（以前的做法）核对不过
     expect(errorsOf(withText({ ...fixed, fixedH: false }))).not.toEqual([]);
   });
-  it('元素回到「高跟随内容」：两档的高去掉，宽留着', () => {
+  await step('元素回到「高跟随内容」：两档的高去掉，宽留着', () => {
     const fixed = setPartFlags(partEdit({}, 'name', 'design', { h: 30, w: 200 }, { sync: false, pin: { h: 28, w: 190 } }), 'name', { fixedH: true });
     const auto = autoPartHeight(fixed, 'name');
     expect(auto.parts?.name).toMatchObject({ fixedH: false, design: { w: 200 }, big: { w: 190 } });
     expect([auto.parts?.name?.design?.h, auto.parts?.name?.big?.h]).toEqual([undefined, undefined]);
     expect(errorsOf(withText(auto))).toEqual([]);
   });
-  it('加号改大小存成 size（平板按 size 画）；写宽高核对不过', () => {
+  await step('加号改大小存成 size（平板按 size 画）；写宽高核对不过', () => {
     expect(errorsOf(withText(partEdit({}, 'plus', 'design', { size: 24 }, { sync: true })))).toEqual([]);
     expect(errorsOf(withText(partEdit({}, 'plus', 'design', { w: 24, h: 24 }, { sync: true })))).toEqual(['「菜名、介绍、价格」的「加号」不能改宽高']);
   });
 });
 
-describe('排版检查（需求八）', () => {
-  it('设计稿原来的版面一条都不报', () => {
-    expect(layoutWarnings(doc0())).toEqual([]);
-  });
+test('排版检查（需求八）', async ({ step }) => {
+  await step('设计稿原来的版面一条都不报', () => expect(layoutWarnings(doc0())).toEqual([]));
 
-  it('拖出安全边：报是哪一块、哪个方向、多少', () => {
+  await step('拖出安全边：报是哪一块、哪个方向、多少', () => {
     const d = editSlot(doc0(), { layout: 'cover' }, 'photo', (o) => syncedSpotEdit(def('cover', 'photo'), o, 'design', { x: 600 }, true));
     const w = layoutWarnings(d);
     const hit = w.find((i) => i.message.startsWith('「分类封面」「餐品图」超出页面安全边'));
@@ -216,8 +211,7 @@ describe('排版检查（需求八）', () => {
     const right = editSlot(doc0(), { layout: 'list_text' }, 'r1', (o) => syncedSpotEdit(row, o, 'design', { x: row.x + 30 }, true));
     expect(layoutWarnings(right).some((i) => i.message.includes('「第 2 行」') && i.message.includes('超出页面安全边'))).toBe(true);
   });
-
-  it('重叠、没对齐、同层级字号不统一，指到具体的块与元素；单独改过的一页也查', () => {
+  await step('重叠、没对齐、同层级字号不统一，指到具体的块与元素；单独改过的一页也查', () => {
     const page = pageKeyOf(7, 1);
     let d = editSlot(doc0(), { layout: 'duo_row', page }, 'a.text', (o) => syncedSpotEdit(def('duo_row', 'a.text'), o, 'design', { y: 558.6 }, true));
     expect(layoutWarnings(d).map((i) => i.message)).toContain('「两菜 · 并排」单独改过的一页（分类 7 · 第 2 页）「第 1 道的文字」与「第 2 道的文字」上沿差 1.5，没对齐');

@@ -1,6 +1,7 @@
 // OA-02 账号与批量开通（docs/OA.md 第 5 节）：模板、预览核对、开通（临时密码、岗位、档案、门店）、原样重提、作废、权限。
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import type { StaffImportPreview, StaffImportResult } from '../src/shared/oa';
 import { api, login, PASSWORD, setup, type TestContext } from './helpers';
 
@@ -20,16 +21,15 @@ const HEAD = '姓名,手机号,工号,部门,岗位,入职日期,登录名';
 const csv = (...rows: string[]) => [HEAD, ...rows].join('\n');
 const code = (r: { body: unknown }) => (r.body as { error: { code: string } }).error.code;
 
-describe('OA-02 账号与批量开通', () => {
-  it('权限与模板：人力行政部负责人能下载模板；前台员工不能', async () => {
+test('OA-02 账号与批量开通', async ({ step }) => {
+  await step('权限与模板：人力行政部负责人能下载模板；前台员工不能', async () => {
     const t = await ctx.app.inject({ method: 'GET', url: '/api/oa/employees/import/template', headers: { cookie: hrLead } });
     expect(t.statusCode).toBe(200);
     expect(t.headers['content-type']).toContain('spreadsheetml');
     expect(t.rawPayload.subarray(0, 2).toString()).toBe('PK');
     expect((await api(ctx.app, ctx.clerk, 'POST', '/api/oa/employees/import/preview', { fileName: 'a.csv', csv: csv('甲,13811110000,,前厅部,,,') })).status).toBe(403);
   });
-
-  it('预览：逐行写出问题；人力行政部负责人不能开部门负责人', async () => {
+  await step('预览：逐行写出问题；人力行政部负责人不能开部门负责人', async () => {
     const r = await api(ctx.app, hrLead, 'POST', '/api/oa/employees/import/preview', {
       fileName: '员工.csv',
       csv: csv(
@@ -66,8 +66,7 @@ describe('OA-02 账号与批量开通', () => {
     expect(a.status).toBe(422);
     expect(code(a)).toBe('IMPORT_INVALID');
   });
-
-  it('开通：建账号（临时密码、首次登录要改）、岗位、档案、门店；原样重提不开两遍、不再给密码', async () => {
+  await step('开通：建账号（临时密码、首次登录要改）、岗位、档案、门店；原样重提不开两遍、不再给密码', async () => {
     const body = { clientKey: randomUUID(), fileName: '十一月新人.csv', csv: csv('孙七,13811110011,E201,人力行政部,,2026-11-01,', '周八,13811110012,,人力行政部,员工,,13811110012') };
     const r = await api(ctx.app, hrLead, 'POST', '/api/oa/employees/import', body);
     expect(r.status, JSON.stringify(r.body)).toBe(201);
@@ -110,8 +109,7 @@ describe('OA-02 账号与批量开通', () => {
     const dup = await api(ctx.app, hrLead, 'POST', '/api/oa/employees/import/preview', { fileName: 'x.csv', csv: csv('孙七,13811110011,E201,人力行政部,,,') });
     expect((dup.body as StaffImportPreview).rows[0]!.issues).toHaveLength(2);
   });
-
-  it('确认作废以后，原请求晚到也不开；总裁能开部门负责人与各部门员工', async () => {
+  await step('确认作废以后，原请求晚到也不开；总裁能开部门负责人与各部门员工', async () => {
     const key = randomUUID();
     const ab = await api(ctx.app, hrLead, 'POST', `/api/erp/ops/${key}/abandon`, { type: 'oa_staff_import', summary: '批量开通' });
     expect(ab.status, JSON.stringify(ab.body)).toBe(200);

@@ -9,6 +9,7 @@ import { originalLayout } from '../src/shared/print-design';
 import { randomUUID } from 'node:crypto';
 import net from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import type { DeviceJob } from '../src/shared/devices';
 import type { PrintPrinter } from '../src/shared/print';
 import { startMockPrinter, type MockPrinter } from '../src/server/devices/mock-printer';
@@ -87,8 +88,8 @@ afterAll(async () => {
   await ctx?.close();
 });
 
-describe('业务单据打到小票机', () => {
-  it('结账单：内容与浏览器打印同一份（金额用「￥」）；同一编号只打一张；换了单据拒绝', async () => {
+test('业务单据打到小票机', async ({ step }) => {
+  await step('结账单：内容与浏览器打印同一份（金额用「￥」）；同一编号只打一张；换了单据拒绝', async () => {
     const printers = (await api(ctx.app, ctx.clerk, 'GET', '/api/print/printers')).body as PrintPrinter[];
     expect(printers).toEqual([expect.objectContaining({ code: 'PRN-SY-09', status: 'online', paperWidth: 80, waiting: 0 })]);
     const key = randomUUID();
@@ -109,8 +110,7 @@ describe('业务单据打到小票机', () => {
     expect(printer.jobs.length).toBe(before + 1);
     expect((await printDoc({ type: 'settlement', date: today }, ctx.clerk, prnId, key)).body.error.code).toBe('IDEMPOTENCY_CONFLICT');
   });
-
-  it('自定义结账单共用原单金额、保留签字和出单信息', async () => {
+  await step('自定义结账单共用原单金额、保留签字和出单信息', async () => {
     const layout = originalLayout('checkout');
     const url = '/api/admin/print-design/checkout';
     const update = async (action: string, version: number) => api(ctx.app, ctx.owner, 'PUT', url, { clientKey: randomUUID(), action, layout, storeId: 1, version });
@@ -134,7 +134,7 @@ describe('业务单据打到小票机', () => {
       await update('disable', 1);
     }
   });
-  it('交班表、日结单、退款单；权限：要「打印单据到小票机」且能看那张单据', async () => {
+  await step('交班表、日结单、退款单；权限：要「打印单据到小票机」且能看那张单据', async () => {
     const mine = (await api(ctx.app, ctx.clerk, 'GET', '/api/shifts/current')).body.shift;
     const dutyShift = (await api(ctx.app, duty, 'GET', '/api/shifts/current')).body.shift;
     const s = await printDoc({ type: 'shift', id: mine.id });
@@ -207,70 +207,70 @@ describe('断网打印队列', () => {
     expect(lastText()).toContain(checkoutNo);
   });
 
-  it('还没开始发就连不上的也排队（不算失败）；等超过 30 分钟不再打', async () => {
-    const d = await api(ctx.app, ctx.owner, 'POST', '/api/devices', {
-      clientKey: randomUUID(),
-      code: 'PRN-SY-10',
-      name: '收银小票机 2',
-      kind: 'printer',
-      area: '收银',
-      connection: 'network',
-      host: '127.0.0.1',
-      port: await closedPort(),
+  test('3 个场景', async ({ step }) => {
+    await step('还没开始发就连不上的也排队（不算失败）；等超过 30 分钟不再打', async () => {
+      const d = await api(ctx.app, ctx.owner, 'POST', '/api/devices', {
+        clientKey: randomUUID(),
+        code: 'PRN-SY-10',
+        name: '收银小票机 2',
+        kind: 'printer',
+        area: '收银',
+        connection: 'network',
+        host: '127.0.0.1',
+        port: await closedPort(),
+      });
+      expect(d.status).toBe(200);
+      // 状态还是「未知」（还没心跳过）：照常排队去发，连不上（被拒）三次后进「等打印机恢复」
+      const r = await printDoc({ type: 'checkout', id: checkoutId }, ctx.clerk, d.body.id);
+      expect(r.body.status).toBe('queued');
+      await waitForDeviceJobs();
+      expect(await getJob(r.body.id)).toMatchObject({ status: 'waiting', waitCode: 'DEVICE_REFUSED', attempts: 3, errorCode: null });
+      // 30 分钟内不过期；过了不再打
+      expect((await resumeWaitingJobs(ctx, { now: later(10 * 60_000) })).expired).toBe(0);
+      expect((await resumeWaitingJobs(ctx, { now: later(31 * 60_000) })).expired).toBe(1);
+      expect(await getJob(r.body.id)).toMatchObject({ status: 'failed', errorCode: 'DEVICE_WAIT_EXPIRED' });
+      const dev = await deviceOf(d.body.id);
+      await api(ctx.app, ctx.owner, 'POST', `/api/devices/${d.body.id}/enabled`, { enabled: false, expectedVersion: dev.version });
     });
-    expect(d.status).toBe(200);
-    // 状态还是「未知」（还没心跳过）：照常排队去发，连不上（被拒）三次后进「等打印机恢复」
-    const r = await printDoc({ type: 'checkout', id: checkoutId }, ctx.clerk, d.body.id);
-    expect(r.body.status).toBe('queued');
-    await waitForDeviceJobs();
-    expect(await getJob(r.body.id)).toMatchObject({ status: 'waiting', waitCode: 'DEVICE_REFUSED', attempts: 3, errorCode: null });
-    // 30 分钟内不过期；过了不再打
-    expect((await resumeWaitingJobs(ctx, { now: later(10 * 60_000) })).expired).toBe(0);
-    expect((await resumeWaitingJobs(ctx, { now: later(31 * 60_000) })).expired).toBe(1);
-    expect(await getJob(r.body.id)).toMatchObject({ status: 'failed', errorCode: 'DEVICE_WAIT_EXPIRED' });
-    const dev = await deviceOf(d.body.id);
-    await api(ctx.app, ctx.owner, 'POST', `/api/devices/${d.body.id}/enabled`, { enabled: false, expectedVersion: dev.version });
-  });
-
-  it('取消：只能取消自己的（维护设备的人能取消全部）；停用打印机时等恢复的记失败；取消的不补打', async () => {
-    await printer.stop();
-    await checkDevicesOnce(ctx, later(6_000));
-    const a = await printDoc({ type: 'checkout', id: checkoutId });
-    expect(a.body.status).toBe('waiting');
-    expect((await api(ctx.app, duty, 'POST', `/api/print/jobs/${a.body.id}/cancel`, {})).status).toBe(403);
-    const c = await api(ctx.app, ctx.clerk, 'POST', `/api/print/jobs/${a.body.id}/cancel`, {});
-    expect(c.body).toMatchObject({ status: 'canceled', canceledByName: '测试店员' });
-    expect((await api(ctx.app, ctx.clerk, 'POST', `/api/print/jobs/${a.body.id}/cancel`, {})).body.error.code).toBe('JOB_NOT_CANCELABLE');
-    // 店主（维护设备）能取消别人的
-    const b = await printDoc({ type: 'checkout', id: checkoutId });
-    expect((await api(ctx.app, ctx.owner, 'POST', `/api/print/jobs/${b.body.id}/cancel`, {})).body.status).toBe('canceled');
-    // 停用：等恢复的记失败；启用回来
-    const w = await printDoc({ type: 'settlement', date: today });
-    expect(w.body.status).toBe('waiting');
-    let dev = await deviceOf(prnId);
-    await api(ctx.app, ctx.owner, 'POST', `/api/devices/${prnId}/enabled`, { enabled: false, expectedVersion: dev.version });
-    expect(await getJob(w.body.id)).toMatchObject({ status: 'failed', errorCode: 'DEVICE_DISABLED' });
-    dev = await deviceOf(prnId);
-    await api(ctx.app, ctx.owner, 'POST', `/api/devices/${prnId}/enabled`, { enabled: true, expectedVersion: dev.version });
-    // 插回：取消的、停用时记失败的都不补打
-    const before = printer.jobs.length;
-    await printer.start();
-    await checkDevicesOnce(ctx);
-    expect((await resumeWaitingJobs(ctx)).resumed).toBe(0);
-    await waitForDeviceJobs();
-    expect(printer.jobs.length).toBe(before);
-    expect((await api(ctx.app, ctx.clerk, 'GET', '/api/print/queue')).body).toEqual([]);
-  });
-
-  it('结果待确认：确认作废后原请求晚到整笔拒绝；建好后查回能找到', async () => {
-    const key = randomUUID();
-    const ab = await api(ctx.app, ctx.clerk, 'POST', `/api/erp/ops/${key}/abandon`, { type: 'doc_print', summary: '结账单 → 收银小票机' });
-    expect(ab.body).toMatchObject({ found: false, abandoned: true });
-    expect((await printDoc({ type: 'checkout', id: checkoutId }, ctx.clerk, prnId, key)).body.error.code).toBe('OP_ABANDONED');
-    const key2 = randomUUID();
-    const r = await printDoc({ type: 'checkout', id: checkoutId }, ctx.clerk, prnId, key2);
-    await waitForDeviceJobs();
-    expect((await api(ctx.app, ctx.clerk, 'GET', `/api/erp/ops/${key2}?type=doc_print`)).body).toEqual({ found: true, abandoned: false, refId: r.body.id });
-    expect((await api(ctx.app, am, 'POST', `/api/erp/ops/${randomUUID()}/abandon`, { type: 'doc_print' })).status).toBe(403);
+    await step('取消：只能取消自己的（维护设备的人能取消全部）；停用打印机时等恢复的记失败；取消的不补打', async () => {
+      await printer.stop();
+      await checkDevicesOnce(ctx, later(6_000));
+      const a = await printDoc({ type: 'checkout', id: checkoutId });
+      expect(a.body.status).toBe('waiting');
+      expect((await api(ctx.app, duty, 'POST', `/api/print/jobs/${a.body.id}/cancel`, {})).status).toBe(403);
+      const c = await api(ctx.app, ctx.clerk, 'POST', `/api/print/jobs/${a.body.id}/cancel`, {});
+      expect(c.body).toMatchObject({ status: 'canceled', canceledByName: '测试店员' });
+      expect((await api(ctx.app, ctx.clerk, 'POST', `/api/print/jobs/${a.body.id}/cancel`, {})).body.error.code).toBe('JOB_NOT_CANCELABLE');
+      // 店主（维护设备）能取消别人的
+      const b = await printDoc({ type: 'checkout', id: checkoutId });
+      expect((await api(ctx.app, ctx.owner, 'POST', `/api/print/jobs/${b.body.id}/cancel`, {})).body.status).toBe('canceled');
+      // 停用：等恢复的记失败；启用回来
+      const w = await printDoc({ type: 'settlement', date: today });
+      expect(w.body.status).toBe('waiting');
+      let dev = await deviceOf(prnId);
+      await api(ctx.app, ctx.owner, 'POST', `/api/devices/${prnId}/enabled`, { enabled: false, expectedVersion: dev.version });
+      expect(await getJob(w.body.id)).toMatchObject({ status: 'failed', errorCode: 'DEVICE_DISABLED' });
+      dev = await deviceOf(prnId);
+      await api(ctx.app, ctx.owner, 'POST', `/api/devices/${prnId}/enabled`, { enabled: true, expectedVersion: dev.version });
+      // 插回：取消的、停用时记失败的都不补打
+      const before = printer.jobs.length;
+      await printer.start();
+      await checkDevicesOnce(ctx);
+      expect((await resumeWaitingJobs(ctx)).resumed).toBe(0);
+      await waitForDeviceJobs();
+      expect(printer.jobs.length).toBe(before);
+      expect((await api(ctx.app, ctx.clerk, 'GET', '/api/print/queue')).body).toEqual([]);
+    });
+    await step('结果待确认：确认作废后原请求晚到整笔拒绝；建好后查回能找到', async () => {
+      const key = randomUUID();
+      const ab = await api(ctx.app, ctx.clerk, 'POST', `/api/erp/ops/${key}/abandon`, { type: 'doc_print', summary: '结账单 → 收银小票机' });
+      expect(ab.body).toMatchObject({ found: false, abandoned: true });
+      expect((await printDoc({ type: 'checkout', id: checkoutId }, ctx.clerk, prnId, key)).body.error.code).toBe('OP_ABANDONED');
+      const key2 = randomUUID();
+      const r = await printDoc({ type: 'checkout', id: checkoutId }, ctx.clerk, prnId, key2);
+      await waitForDeviceJobs();
+      expect((await api(ctx.app, ctx.clerk, 'GET', `/api/erp/ops/${key2}?type=doc_print`)).body).toEqual({ found: true, abandoned: false, refId: r.body.id });
+      expect((await api(ctx.app, am, 'POST', `/api/erp/ops/${randomUUID()}/abandon`, { type: 'doc_print' })).status).toBe(403);
+    });
   });
 });

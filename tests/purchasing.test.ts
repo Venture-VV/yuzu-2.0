@@ -2,7 +2,8 @@
 // 付款核销（不超额、不重复、并发）、对账单与权限。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect } from 'vitest';
+import { test } from './steps';
 import { todayIn } from '../src/server/modules/inventory/common';
 import { createStaff } from '../src/server/modules/staff';
 import { demoData, seedInventoryDemo } from '../src/server/seed-inventory';
@@ -43,8 +44,8 @@ beforeAll(async () => {
 }, 120_000);
 afterAll(async () => ctx.close());
 
-describe('合成数据：与附件预期结果逐项一致', () => {
-  it('20 项试点物料的期末库存', async () => {
+test('合成数据：与附件预期结果逐项一致', async ({ step }) => {
+  await step('20 项试点物料的期末库存', async () => {
     const res = await api(ctx.app, boss, 'GET', `/api/inventory/summary?from=2026-10-01&to=${today}`);
     for (const e of demo.expected.inventory) {
       const row = res.body.find((r: { code: string }) => r.code === e.materialCode);
@@ -72,8 +73,7 @@ describe('合成数据：与附件预期结果逐项一致', () => {
       });
     }
   });
-
-  it('两级库存（v0.7.11）：领料进领料部门的小仓，部门小仓结存 = 领料 − 退回；领料都待部门签收', async () => {
+  await step('两级库存（v0.7.11）：领料进领料部门的小仓，部门小仓结存 = 领料 − 退回；领料都待部门签收', async () => {
     const expected = new Map<string, number>();
     const issueDept = new Map(demo.issues.map((i) => [i.id, i.department]));
     for (const i of demo.issues) for (const l of i.lines) expected.set(`${i.department}|${l.materialCode}`, (expected.get(`${i.department}|${l.materialCode}`) ?? 0) + q(Number(l.quantity)));
@@ -89,8 +89,7 @@ describe('合成数据：与附件预期结果逐项一致', () => {
     const unsigned = await api(ctx.app, boss, 'GET', '/api/inventory/docs?type=issue&unsigned=1');
     expect(unsigned.body).toHaveLength(demo.issues.length);
   });
-
-  it('供应商货款：期初未付 + 收货 − 退货 − 付款 = 余额', async () => {
+  await step('供应商货款：期初未付 + 收货 − 退货 − 付款 = 余额', async () => {
     const res = await api(ctx.app, boss, 'GET', '/api/payables/overview');
     for (const e of demo.expected.suppliers) {
       const s = res.body.suppliers.find((x: { code: string }) => x.code === e.supplierCode);
@@ -116,8 +115,7 @@ describe('合成数据：与附件预期结果逐项一致', () => {
       warrantyHeldCents: 0,
     });
   });
-
-  it('核心订单 PO-001：确认货款 1,800、退货 18、已付 1,000、未付 782；拒收的 2 箱未入库未计款', async () => {
+  await step('核心订单 PO-001：确认货款 1,800、退货 18、已付 1,000、未付 782；拒收的 2 箱未入库未计款', async () => {
     const list = await api(ctx.app, boss, 'GET', '/api/purchase-orders');
     const s001 = await supplierId('S001');
     const po001 = list.body.filter((p: { supplierId: number }) => p.supplierId === s001).find((p: { summary: string }) => p.summary.includes('拖鞋'));
@@ -135,8 +133,7 @@ describe('合成数据：与附件预期结果逐项一致', () => {
     const first = (await api(ctx.app, boss, 'GET', `/api/inventory/docs/${po.receipts[0].id}`)).body;
     expect(first.lines[0]).toMatchObject({ deliveredMilli: q(1000), qtyMilli: q(800), rejectedMilli: q(200), amountCents: 144000 });
   });
-
-  it('同规格比价：洗发水 110 → 115 元/桶，+4.55%', async () => {
+  await step('同规格比价：洗发水 110 → 115 元/桶，+4.55%', async () => {
     const pc = demo.expected.priceComparison;
     const m = await byCode(pc.materialCode);
     const docs = await api(ctx.app, boss, 'GET', `/api/inventory/docs?type=receipt&materialId=${m.id}`);
@@ -152,8 +149,7 @@ describe('合成数据：与附件预期结果逐项一致', () => {
     const first = (await api(ctx.app, boss, 'GET', `/api/inventory/docs/${docs.body[1].id}`)).body;
     expect(first.lines.find((l: { materialId: number }) => l.materialId === m.id).compare).toEqual({ baseline: null, changePercent: null });
   });
-
-  it('低库存提醒与待处理事项', async () => {
+  await step('低库存提醒与待处理事项', async () => {
     const res = await api(ctx.app, boss, 'GET', '/api/inventory/materials');
     expect(
       res.body
@@ -170,8 +166,7 @@ describe('合成数据：与附件预期结果逐项一致', () => {
     const counts = await api(ctx.app, boss, 'GET', '/api/inventory/docs?type=count&status=submitted');
     expect(counts.body).toHaveLength(1);
   });
-
-  it('自检全部通过；再次执行跳过；试用环境与已有真实数据时拒绝', async () => {
+  await step('自检全部通过；再次执行跳过；试用环境与已有真实数据时拒绝', async () => {
     const checks = await api(ctx.app, boss, 'GET', '/api/inventory/checks');
     for (const c of checks.body) expect(c, c.label).toMatchObject({ ok: true });
     expect((await seedInventoryDemo(ctx.sql, ctx.config)).skipped).toBe(true);
@@ -207,124 +202,124 @@ describe('采购单', () => {
       lines: [{ materialId: mat.id, poLineId, deliveredMilli: q(accepted), acceptedMilli: q(accepted) }],
     });
 
-  it('确认后才能收货；分批收货不能超出未到数量；改版保留旧版本并重新确认；关闭后不能再收', async () => {
-    expect((await newPo(keeper)).status).toBe(403);
-    const created = await newPo(buyer);
-    expect(created.status).toBe(201);
-    const po = created.body.po;
-    expect(po.status).toBe('submitted');
-    expect(po.lines[0]).toMatchObject({ baseQtyMilli: q(1000), amountCents: 90000 });
-    // 有同口径成交价（RC-005 的 450 元/箱）
-    expect(po.lines[0].compare.changePercent).toBe(0);
+  test('3 个场景', async ({ step }) => {
+    await step('确认后才能收货；分批收货不能超出未到数量；改版保留旧版本并重新确认；关闭后不能再收', async () => {
+      expect((await newPo(keeper)).status).toBe(403);
+      const created = await newPo(buyer);
+      expect(created.status).toBe(201);
+      const po = created.body.po;
+      expect(po.status).toBe('submitted');
+      expect(po.lines[0]).toMatchObject({ baseQtyMilli: q(1000), amountCents: 90000 });
+      // 有同口径成交价（RC-005 的 450 元/箱）
+      expect(po.lines[0].compare.changePercent).toBe(0);
 
-    const early = await receive(po.id, po.lines[0].id, 500);
-    expect(early.status).toBe(422);
-    expect(early.body.error.code).toBe('PO_NOT_APPROVED');
-    // 采购经办不能自己确认
-    expect((await api(ctx.app, buyer, 'POST', `/api/purchase-orders/${po.id}/approve`, {})).status).toBe(403);
-    expect((await api(ctx.app, approver, 'POST', `/api/purchase-orders/${po.id}/approve`, {})).body.status).toBe('approved');
+      const early = await receive(po.id, po.lines[0].id, 500);
+      expect(early.status).toBe(422);
+      expect(early.body.error.code).toBe('PO_NOT_APPROVED');
+      // 采购经办不能自己确认
+      expect((await api(ctx.app, buyer, 'POST', `/api/purchase-orders/${po.id}/approve`, {})).status).toBe(403);
+      expect((await api(ctx.app, approver, 'POST', `/api/purchase-orders/${po.id}/approve`, {})).body.status).toBe('approved');
 
-    const r1 = await receive(po.id, po.lines[0].id, 500);
-    expect(r1.status).toBe(201);
-    // 库管看不到金额（8.3.14 FR-08），采购看得到
-    expect(r1.body.doc.amountCents).toBeNull();
-    expect((await api(ctx.app, buyer, 'GET', `/api/inventory/docs/${r1.body.doc.id}`)).body.amountCents).toBe(45000);
-    const over = await receive(po.id, po.lines[0].id, 600);
-    expect(over.status).toBe(422);
-    expect(over.body.error.code).toBe('RECEIPT_EXCEEDS_ORDER');
-    let detail = (await api(ctx.app, buyer, 'GET', `/api/purchase-orders/${po.id}`)).body;
-    expect(detail.receiving).toBe('partial');
+      const r1 = await receive(po.id, po.lines[0].id, 500);
+      expect(r1.status).toBe(201);
+      // 库管看不到金额（8.3.14 FR-08），采购看得到
+      expect(r1.body.doc.amountCents).toBeNull();
+      expect((await api(ctx.app, buyer, 'GET', `/api/inventory/docs/${r1.body.doc.id}`)).body.amountCents).toBe(45000);
+      const over = await receive(po.id, po.lines[0].id, 600);
+      expect(over.status).toBe(422);
+      expect(over.body.error.code).toBe('RECEIPT_EXCEEDS_ORDER');
+      let detail = (await api(ctx.app, buyer, 'GET', `/api/purchase-orders/${po.id}`)).body;
+      expect(detail.receiving).toBe('partial');
 
-    const revise = (lines: unknown) => api(ctx.app, buyer, 'POST', `/api/purchase-orders/${po.id}/revise`, { supplierId: sup, orderDate: today, lines });
-    const below = await revise([{ id: po.lines[0].id, materialId: mat.id, purchaseQtyMilli: 500, priceCents: 45000 }]);
-    expect(below.body.error.code).toBe('PO_QTY_BELOW_RECEIVED');
-    const reprice = await revise([{ id: po.lines[0].id, materialId: mat.id, purchaseQtyMilli: q(3), priceCents: 46000 }]);
-    expect(reprice.body.error.code).toBe('PO_PRICE_LOCKED');
-    const ok = await revise([{ id: po.lines[0].id, materialId: mat.id, purchaseQtyMilli: q(3), priceCents: 45000 }]);
-    expect(ok.status).toBe(200);
-    expect(ok.body).toMatchObject({ status: 'submitted', revision: 2, totalCents: 135000 });
-    expect(ok.body.revisions[0]).toMatchObject({ revision: 1 });
-    expect(ok.body.revisions[0].snapshot.totalCents).toBe(90000);
-    // 改版待确认期间不能收货
-    expect((await receive(po.id, po.lines[0].id, 500)).body.error.code).toBe('PO_NOT_APPROVED');
-    await api(ctx.app, approver, 'POST', `/api/purchase-orders/${po.id}/approve`, {});
-    expect((await receive(po.id, po.lines[0].id, 500)).status).toBe(201);
+      const revise = (lines: unknown) => api(ctx.app, buyer, 'POST', `/api/purchase-orders/${po.id}/revise`, { supplierId: sup, orderDate: today, lines });
+      const below = await revise([{ id: po.lines[0].id, materialId: mat.id, purchaseQtyMilli: 500, priceCents: 45000 }]);
+      expect(below.body.error.code).toBe('PO_QTY_BELOW_RECEIVED');
+      const reprice = await revise([{ id: po.lines[0].id, materialId: mat.id, purchaseQtyMilli: q(3), priceCents: 46000 }]);
+      expect(reprice.body.error.code).toBe('PO_PRICE_LOCKED');
+      const ok = await revise([{ id: po.lines[0].id, materialId: mat.id, purchaseQtyMilli: q(3), priceCents: 45000 }]);
+      expect(ok.status).toBe(200);
+      expect(ok.body).toMatchObject({ status: 'submitted', revision: 2, totalCents: 135000 });
+      expect(ok.body.revisions[0]).toMatchObject({ revision: 1 });
+      expect(ok.body.revisions[0].snapshot.totalCents).toBe(90000);
+      // 改版待确认期间不能收货
+      expect((await receive(po.id, po.lines[0].id, 500)).body.error.code).toBe('PO_NOT_APPROVED');
+      await api(ctx.app, approver, 'POST', `/api/purchase-orders/${po.id}/approve`, {});
+      expect((await receive(po.id, po.lines[0].id, 500)).status).toBe(201);
 
-    // 已有收货的采购单不能撤回，只能关闭
-    expect((await api(ctx.app, buyer, 'POST', `/api/purchase-orders/${po.id}/cancel`, { reason: '不要了' })).status).toBe(409);
-    const closed = await api(ctx.app, buyer, 'POST', `/api/purchase-orders/${po.id}/close`, { reason: '供应商缺货，剩余不再到货' });
-    expect(closed.body.status).toBe('closed');
-    expect((await receive(po.id, po.lines[0].id, 500)).body.error.code).toBe('PO_NOT_APPROVED');
-    detail = (await api(ctx.app, buyer, 'GET', `/api/purchase-orders/${po.id}`)).body;
-    expect(detail.lines[0].receivedMilli).toBe(q(1000));
-    expect(detail.approvals.map((a: { action: string }) => a.action)).toEqual(['create', 'submit', 'approve', 'revise', 'submit', 'approve', 'close']);
-  });
-
-  it('同一操作编号只建一张采购单', async () => {
-    const key = randomUUID();
-    const body = { clientKey: key, supplierId: sup, orderDate: today, action: 'save', lines: [{ materialId: mat.id, purchaseQtyMilli: q(1), priceCents: 45000 }] };
-    const [a, b] = await Promise.all([api(ctx.app, buyer, 'POST', '/api/purchase-orders', body), api(ctx.app, buyer, 'POST', '/api/purchase-orders', body)]);
-    expect([a.status, b.status].sort()).toEqual([200, 201]);
-    expect(a.body.po.id).toBe(b.body.po.id);
-  });
-
-  it('急采与补单：采购登记、按金额审批、仓库验收后进部门小仓；补单只关联原收货、提交即确认，不再入库、不再形成应付（v0.7.11，#19；8.0.1 CG05）', async () => {
-    const material = async () => (await api(ctx.app, boss, 'GET', '/api/inventory/materials')).body.find((m: { id: number }) => m.id === mat.id);
-    const before = await material();
-    const balance = async () => (await api(ctx.app, boss, 'GET', '/api/payables/overview')).body.suppliers.find((s: { supplierId: number }) => s.supplierId === sup).balanceCents;
-    // 没有采购单不能收货（#19）；库管不带单价（店主 2026-12-13，docs/ERP_SUPPLY_1209.md 第 22 节）
-    const direct = await api(ctx.app, keeper, 'POST', '/api/inventory/docs', {
-      clientKey: randomUUID(),
-      docType: 'receipt',
-      docDate: today,
-      supplierId: sup,
-      lines: [{ materialId: mat.id, deliveredMilli: q(500), acceptedMilli: q(500) }],
+      // 已有收货的采购单不能撤回，只能关闭
+      expect((await api(ctx.app, buyer, 'POST', `/api/purchase-orders/${po.id}/cancel`, { reason: '不要了' })).status).toBe(409);
+      const closed = await api(ctx.app, buyer, 'POST', `/api/purchase-orders/${po.id}/close`, { reason: '供应商缺货，剩余不再到货' });
+      expect(closed.body.status).toBe('closed');
+      expect((await receive(po.id, po.lines[0].id, 500)).body.error.code).toBe('PO_NOT_APPROVED');
+      detail = (await api(ctx.app, buyer, 'GET', `/api/purchase-orders/${po.id}`)).body;
+      expect(detail.lines[0].receivedMilli).toBe(q(1000));
+      expect(detail.approvals.map((a: { action: string }) => a.action)).toEqual(['create', 'submit', 'approve', 'revise', 'submit', 'approve', 'close']);
     });
-    expect(direct.status).toBe(422);
-    expect(direct.body.error.code).toBe('PO_REQUIRED');
-    const [dept] = await ctx.sql<{ id: number }[]>`SELECT id FROM departments WHERE name = '浴区'`;
-    const urgent = {
-      docType: 'receipt',
-      docDate: today,
-      supplierId: sup,
-      urgent: true,
-      departmentId: dept!.id,
-      lines: [{ materialId: mat.id, deliveredMilli: q(500), acceptedMilli: q(500), priceCents: 45000 }],
-    };
-    // 8.0.1 起部门申购不能登记急采（收拢到采购，CG05）
-    await createStaff(ctx.sql, { username: 'bath-req', displayName: '浴区申购', role: 'backoffice', duties: ['request'], departmentId: dept!.id, password: PASSWORD, mustChangePassword: false });
-    const deptUser = await login(ctx.app, 'bath-req');
-    expect((await api(ctx.app, deptUser, 'POST', '/api/erp/dept-stock/docs', { clientKey: randomUUID(), ...urgent })).status).toBe(400);
-    // 采购登记急采，按金额分级审批（没指定审批人时由负责人审）
-    const rc = await api(ctx.app, buyer, 'POST', '/api/inventory/docs', { clientKey: randomUUID(), ...urgent });
-    expect(rc.status, JSON.stringify(rc.body)).toBe(201);
-    expect(rc.body.doc).toMatchObject({ status: 'submitted', urgent: true, noPo: true, urgentApprovedAt: null, urgentCapCents: 3_000_000, amountCents: 45000 });
-    expect((await api(ctx.app, approver, 'POST', `/api/inventory/docs/${rc.body.doc.id}/approve`, {})).status).toBe(200);
-    // 仓库到部门验收后生效：进部门小仓，总仓不变
-    const verified = await api(ctx.app, keeper, 'POST', `/api/inventory/docs/${rc.body.doc.id}/verify-urgent`, {});
-    expect(verified.body.status).toBe('confirmed');
-    const afterReceipt = await balance();
-    expect((await material()).stockMilli).toBe(before.stockMilli);
-    expect((await material()).deptStockMilli).toBe(before.deptStockMilli + q(500));
+    await step('同一操作编号只建一张采购单', async () => {
+      const key = randomUUID();
+      const body = { clientKey: key, supplierId: sup, orderDate: today, action: 'save', lines: [{ materialId: mat.id, purchaseQtyMilli: q(1), priceCents: 45000 }] };
+      const [a, b] = await Promise.all([api(ctx.app, buyer, 'POST', '/api/purchase-orders', body), api(ctx.app, buyer, 'POST', '/api/purchase-orders', body)]);
+      expect([a.status, b.status].sort()).toEqual([200, 201]);
+      expect(a.body.po.id).toBe(b.body.po.id);
+    });
+    await step('急采与补单：采购登记、按金额审批、仓库验收后进部门小仓；补单只关联原收货、提交即确认，不再入库、不再形成应付（v0.7.11，#19；8.0.1 CG05）', async () => {
+      const material = async () => (await api(ctx.app, boss, 'GET', '/api/inventory/materials')).body.find((m: { id: number }) => m.id === mat.id);
+      const before = await material();
+      const balance = async () => (await api(ctx.app, boss, 'GET', '/api/payables/overview')).body.suppliers.find((s: { supplierId: number }) => s.supplierId === sup).balanceCents;
+      // 没有采购单不能收货（#19）；库管不带单价（店主 2026-12-13，docs/ERP_SUPPLY_1209.md 第 22 节）
+      const direct = await api(ctx.app, keeper, 'POST', '/api/inventory/docs', {
+        clientKey: randomUUID(),
+        docType: 'receipt',
+        docDate: today,
+        supplierId: sup,
+        lines: [{ materialId: mat.id, deliveredMilli: q(500), acceptedMilli: q(500) }],
+      });
+      expect(direct.status).toBe(422);
+      expect(direct.body.error.code).toBe('PO_REQUIRED');
+      const [dept] = await ctx.sql<{ id: number }[]>`SELECT id FROM departments WHERE name = '浴区'`;
+      const urgent = {
+        docType: 'receipt',
+        docDate: today,
+        supplierId: sup,
+        urgent: true,
+        departmentId: dept!.id,
+        lines: [{ materialId: mat.id, deliveredMilli: q(500), acceptedMilli: q(500), priceCents: 45000 }],
+      };
+      // 8.0.1 起部门申购不能登记急采（收拢到采购，CG05）
+      await createStaff(ctx.sql, { username: 'bath-req', displayName: '浴区申购', role: 'backoffice', duties: ['request'], departmentId: dept!.id, password: PASSWORD, mustChangePassword: false });
+      const deptUser = await login(ctx.app, 'bath-req');
+      expect((await api(ctx.app, deptUser, 'POST', '/api/erp/dept-stock/docs', { clientKey: randomUUID(), ...urgent })).status).toBe(400);
+      // 采购登记急采，按金额分级审批（没指定审批人时由负责人审）
+      const rc = await api(ctx.app, buyer, 'POST', '/api/inventory/docs', { clientKey: randomUUID(), ...urgent });
+      expect(rc.status, JSON.stringify(rc.body)).toBe(201);
+      expect(rc.body.doc).toMatchObject({ status: 'submitted', urgent: true, noPo: true, urgentApprovedAt: null, urgentCapCents: 3_000_000, amountCents: 45000 });
+      expect((await api(ctx.app, approver, 'POST', `/api/inventory/docs/${rc.body.doc.id}/approve`, {})).status).toBe(200);
+      // 仓库到部门验收后生效：进部门小仓，总仓不变
+      const verified = await api(ctx.app, keeper, 'POST', `/api/inventory/docs/${rc.body.doc.id}/verify-urgent`, {});
+      expect(verified.body.status).toBe('confirmed');
+      const afterReceipt = await balance();
+      expect((await material()).stockMilli).toBe(before.stockMilli);
+      expect((await material()).deptStockMilli).toBe(before.deptStockMilli + q(500));
 
-    // 补单：急采已经按金额审批过，提交即确认；只关联原收货
-    const bf = await api(ctx.app, buyer, 'POST', '/api/purchase-orders/backfill', { clientKey: randomUUID(), receiptDocId: rc.body.doc.id });
-    expect(bf.status).toBe(201);
-    expect(bf.body.po).toMatchObject({ backfill: true, status: 'approved', totalCents: 45000, receiving: 'full', receivedCents: 45000 });
-    const again = await api(ctx.app, buyer, 'POST', '/api/purchase-orders/backfill', { clientKey: randomUUID(), receiptDocId: rc.body.doc.id });
-    expect(again.body.error.code).toBe('BACKFILL_LINKED');
-    const linked = (await api(ctx.app, boss, 'GET', `/api/inventory/docs/${rc.body.doc.id}`)).body;
-    expect(linked.purchaseOrder.id).toBe(bf.body.po.id);
-    expect((await material()).deptStockMilli).toBe(before.deptStockMilli + q(500));
-    expect(await balance()).toBe(afterReceipt);
-    // 补单不能当作普通采购单继续收货
-    const open = await api(ctx.app, keeper, 'GET', `/api/purchase-orders?open=1&supplierId=${sup}`);
-    expect(open.body.some((p: { id: number }) => p.id === bf.body.po.id)).toBe(false);
+      // 补单：急采已经按金额审批过，提交即确认；只关联原收货
+      const bf = await api(ctx.app, buyer, 'POST', '/api/purchase-orders/backfill', { clientKey: randomUUID(), receiptDocId: rc.body.doc.id });
+      expect(bf.status).toBe(201);
+      expect(bf.body.po).toMatchObject({ backfill: true, status: 'approved', totalCents: 45000, receiving: 'full', receivedCents: 45000 });
+      const again = await api(ctx.app, buyer, 'POST', '/api/purchase-orders/backfill', { clientKey: randomUUID(), receiptDocId: rc.body.doc.id });
+      expect(again.body.error.code).toBe('BACKFILL_LINKED');
+      const linked = (await api(ctx.app, boss, 'GET', `/api/inventory/docs/${rc.body.doc.id}`)).body;
+      expect(linked.purchaseOrder.id).toBe(bf.body.po.id);
+      expect((await material()).deptStockMilli).toBe(before.deptStockMilli + q(500));
+      expect(await balance()).toBe(afterReceipt);
+      // 补单不能当作普通采购单继续收货
+      const open = await api(ctx.app, keeper, 'GET', `/api/purchase-orders?open=1&supplierId=${sup}`);
+      expect(open.body.some((p: { id: number }) => p.id === bf.body.po.id)).toBe(false);
+    });
   });
 });
 
-describe('付款登记', () => {
-  it('不能超额、不能重复核销；核销合计必须等于付款；并发时只有一笔成功', async () => {
+test('付款登记', async ({ step }) => {
+  await step('不能超额、不能重复核销；核销合计必须等于付款；并发时只有一笔成功', async () => {
     const s2 = await supplierId('S002');
     const items = (await api(ctx.app, payer, 'GET', `/api/payables/suppliers/${s2}/open-items`)).body;
     // RC-003 1,214 元已付 1,000；RC-008 230 元未付
@@ -375,8 +370,7 @@ describe('付款登记', () => {
     const reopened = (await api(ctx.app, payer, 'GET', `/api/payables/suppliers/${s2}/open-items`)).body.find((i: { id: number }) => i.id === rc008.id);
     expect(reopened.openCents).toBe(23000);
   });
-
-  it('对账单：上期结余 + 本期各项 = 期末，与余额一致；导出受权限控制', async () => {
+  await step('对账单：上期结余 + 本期各项 = 期末，与余额一致；导出受权限控制', async () => {
     const s1 = await supplierId('S001');
     const st = (await api(ctx.app, payer, 'GET', `/api/payables/statement?supplierId=${s1}&from=2026-10-01&to=${today}`)).body;
     expect(st.beginCents).toBe(0);
@@ -394,8 +388,7 @@ describe('付款登记', () => {
     expect(csv.status).toBe(200);
     expect(String(csv.body)).toContain('3102.00');
   });
-
-  it('期初未付：已核销的不能冲销', async () => {
+  await step('期初未付：已核销的不能冲销', async () => {
     const s3 = await supplierId('S003');
     const openings = (await api(ctx.app, payer, 'GET', `/api/payables/openings?supplierId=${s3}`)).body;
     expect(openings[0]).toMatchObject({ amountCents: 20000, paidCents: 20000, status: 'confirmed' });

@@ -6,6 +6,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { slotKey } from '../src/shared/dining';
 import type { DishesBoard } from '../src/shared/dishes';
 import type { DishMediaSheetPlan } from '../src/shared/dish-media-sheet';
@@ -62,8 +63,8 @@ afterAll(async () => {
   await ctx?.close();
 });
 
-describe('批量上传（MU4、MU28）', () => {
-  it('预览：按编码、按菜名都对得上；同名按菜名对不上；不存在的编码整行不收；空格子不动；预览不改库', async () => {
+test('批量上传（MU4、MU28）', async ({ step }) => {
+  await step('预览：按编码、按菜名都对得上；同名按菜名对不上；不存在的编码整行不收；空格子不动；预览不改库', async () => {
     const pork = item['红烧肉']!;
     // 先给红烧肉一段已有的英文介绍：表里空着的这一格不能被清掉
     expect(
@@ -153,8 +154,7 @@ describe('批量上传（MU4、MU28）', () => {
     expect(third.body.changes).toEqual([]);
     expect((await apply(designer, { clientKey: randomUUID(), planHash: third.body.planHash, fileName: '图文表.csv', csv })).body.error.code).toBe('IMPORT_NOTHING');
   });
-
-  it('预览以后有人改了这道菜：生效时对不上，整份不改（IMPORT_CHANGED）', async () => {
+  await step('预览以后有人改了这道菜：生效时对不上，整份不改（IMPORT_CHANGED）', async () => {
     const veg = item['清炒时蔬']!;
     const csv = csvOf([HEAD, [code['清炒时蔬']!, '', '', '', '爽口', 'Crisp', '', '', '', '', '']]);
     const r = await preview(designer, { csv });
@@ -167,8 +167,7 @@ describe('批量上传（MU4、MU28）', () => {
     expect(stale.body.error.code).toBe('IMPORT_CHANGED');
     expect((await dishRow(veg)).media.tagline).toBe('');
   });
-
-  it('设计师能改平板上的菜名（MU17）；没有任何权限的拒绝；只传照片也行', async () => {
+  await step('设计师能改平板上的菜名（MU17）；没有任何权限的拒绝；只传照片也行', async () => {
     const pork = item['红烧肉']!;
     const csv = csvOf([HEAD, [code['红烧肉']!, '', '招牌红烧肉', '', '', '', '', '', '', '', '']]);
     const r = await preview(designer, { csv });

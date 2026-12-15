@@ -2,6 +2,7 @@
 // 跨天班、部门负责人只看本部门、员工「我的排班」、排班变更通知、审计。
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { scheduleSpan, type AttendanceSetup, type MySchedule, type NotificationPage, type ScheduleBatchResult, type ScheduleWeek } from '../src/shared/oa';
 import { shiftDate } from '../src/shared/labels';
 import { DEFAULT_STORE_ID } from '../src/server/lib/store-context';
@@ -299,7 +300,7 @@ describe('OA-05 排班', () => {
     expect((await ctx.sql`SELECT 1 FROM oa_schedules WHERE staff_id = ${mv.id} AND store_id = ${DEFAULT_STORE_ID}`).length).toBe(1);
   });
 
-  describe('批量排班（店主 2026-11-24《考勤排班功能优化需求说明》第 2、3 条）', () => {
+  test('批量排班（店主 2026-11-24《考勤排班功能优化需求说明》第 2、3 条）', async ({ step }) => {
     const batch = (body: object, cookie = ctx.owner) => api(ctx.app, cookie, 'POST', '/api/oa/attendance/schedule/batch', { storeId: DEFAULT_STORE_ID, groupId, ...body });
     const range = (from: string, n: number) => Array.from({ length: n }, (_, i) => shiftDate(from, i));
     const cellsOf = async (staffId: number, dates: string[]) =>
@@ -307,7 +308,7 @@ describe('OA-05 排班', () => {
         { workDate: string; shiftId: number }[]
       >`SELECT work_date::text AS work_date, shift_id FROM oa_schedules WHERE staff_id = ${staffId} AND NOT pending_delete AND work_date IN ${ctx.sql(dates)} ORDER BY work_date`;
 
-    it('单员工一个月一次排完：预览只读、写几格；已有别的排班的不勾覆盖跳过、勾了换掉；原样重提不重复；发布后推通知', async () => {
+    await step('单员工一个月一次排完：预览只读、写几格；已有别的排班的不勾覆盖跳过、勾了换掉；原样重提不重复；发布后推通知', async () => {
       const m = await hire('sch_month', 'front.staff');
       const g = ((await api(ctx.app, ctx.owner, 'GET', '/api/oa/attendance/setup')).body as AttendanceSetup).groups.find((x) => x.id === groupId)!;
       expect(
@@ -357,8 +358,7 @@ describe('OA-05 排班', () => {
       const n = (await api(ctx.app, m.cookie, 'GET', '/api/oa/notifications')).body as NotificationPage;
       expect(n.items.some((x) => x.kind === 'schedule_change' && x.title === '你的排班有更新')).toBe(true);
     });
-
-    it('多员工 × 一段日子统一排：请假的日子自动跳过并列出；过去的跳过；不在组里的拒绝；外部门负责人与无授权员工不能排', async () => {
+    await step('多员工 × 一段日子统一排：请假的日子自动跳过并列出；过去的跳过；不在组里的拒绝；外部门负责人与无授权员工不能排', async () => {
       const g = ((await api(ctx.app, ctx.owner, 'GET', '/api/oa/attendance/setup')).body as AttendanceSetup).groups.find((x) => x.id === groupId)!;
       const c3 = await hire('sch_c3', 'front.staff');
       expect(
