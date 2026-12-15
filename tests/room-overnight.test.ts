@@ -201,6 +201,11 @@ describe('收银台：还没记上的房费（客人直接来结账）', () => {
     const fee = cp0.visits[0]!.roomFees[0]!;
     expect(fee).toMatchObject({ amount: 59800, overnight: { massage: 98000, standard: 180000, reached: false } });
     const body = { visitIds: [b.visitId], registrationId: fee.registrationId, expectedAmount: 59800 };
+    // 拿别人的手牌来免这间房：这几张手牌上没有这笔房费，不去算这间房的按摩
+    const stranger = await enter();
+    const foreign = await waive({ ...body, visitIds: [stranger.visitId] });
+    expect(code(foreign)).toBe('NO_ROOM_FEE');
+    expect(JSON.stringify(foreign.body)).not.toContain('98000');
     const refused = await waive(body);
     expect(refused.status).toBe(422);
     expect(code(refused)).toBe('OVERNIGHT_NOT_REACHED');

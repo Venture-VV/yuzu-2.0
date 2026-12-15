@@ -11,6 +11,7 @@ import { formatYuan } from '@shared/money';
 import { OVERNIGHT_WAIVE_LABEL, overnightRefusal } from '@shared/room-overnight';
 import type { Tx } from '../../db';
 import type { Deps, OpContext } from '../../lib/context';
+import { currentStoreId } from '../../lib/store-context';
 import { conflict, notFound, unprocessable } from '../../lib/errors';
 import { parse } from '../../lib/validate';
 import { cashierRoomFees, chargeCashierRoomFeesTx, loadRoomCenterRules } from '../room-center-fees';
@@ -47,16 +48,14 @@ export async function waiveRoomFee(deps: Deps, raw: unknown, ctx: OpContext) {
     const at = ctx.at ?? new Date();
     const visits = await lockVisits(tx, visitIds);
     const [reg] = await tx<{ id: number; spaceId: number; visitId: number; code: string }[]>`
-      SELECT r.id, r.space_id, r.visit_id, sp.code FROM room_registrations r JOIN spaces sp ON sp.id = r.space_id WHERE r.id = ${payload.registrationId}`;
+      SELECT r.id, r.space_id, r.visit_id, sp.code FROM room_registrations r JOIN spaces sp ON sp.id = r.space_id
+      WHERE r.id = ${payload.registrationId} AND sp.store_id = ${currentStoreId()}`;
     if (!reg) throw notFound('这笔房费不存在，请刷新后重试');
     const room = reg.code;
     // 账单按 id 升序锁（与结账同一个顺序），锁住以后再看这张登记单记上的房费
     const billIds = [...visits.values()].map((v) => Number(v.billId)).sort((a, b) => a - b);
     await tx`SELECT id FROM bills WHERE id IN ${tx(billIds)} ORDER BY id FOR UPDATE`;
     const charged = await chargedLinesOf(tx, Number(reg.id), billIds);
-    const rules = await loadRoomCenterRules(tx);
-    const check = await roomOvernightOf(tx, Number(reg.spaceId), [Number(reg.id)], rules.overnightStandard);
-    if (!check.reached) throw unprocessable('OVERNIGHT_NOT_REACHED', overnightRefusal(room, check), { ...check });
     const date = await businessDate(tx, deps, at);
     const changed = (now: number) => conflict('ROOM_FEE_CHANGED', `${room} 的房费在你看过以后变了（现在 ${formatYuan(now)}），请重新看一遍`, { roomFee: now });
     const payerOf = (visitId: number) => {
@@ -66,7 +65,9 @@ export async function waiveRoomFee(deps: Deps, raw: unknown, ctx: OpContext) {
       return v;
     };
     const ownerOf = (billId: number) => payerOf([...visits.values()].find((v) => Number(v.billId) === billId)!.id);
-    let lines: { lineId: number; billId: number; amount: number }[];
+    // 先认清这几张手牌上确实有这张登记单的房费、金额与看到的一样，再算按摩比标准（不相干的登记单不去算别的房间）
+    let lines: { lineId: number; billId: number; amount: number }[] = [];
+    let pending: Awaited<ReturnType<typeof cashierRoomFees>> = [];
     let payer: ReturnType<typeof payerOf>;
     if (charged.length) {
       // 已经记上的（在房态退了房、自动转待清、先结了账的补差）：免还没免的那几行，每一行所在的账单都要在店、没锁单
@@ -79,11 +80,17 @@ export async function waiveRoomFee(deps: Deps, raw: unknown, ctx: OpContext) {
       payer = ownerOf(lines[0]!.billId);
     } else {
       // 还没记上的：照结账的算法（这几张手牌一起算）算出这一笔，核对过再记上那一行、再免
-      const fee = (await cashierRoomFees(tx, visitIds, at)).find((f) => f.registrationId === Number(reg.id));
+      pending = (await cashierRoomFees(tx, visitIds, at)).filter((f) => f.registrationId === Number(reg.id));
+      const fee = pending[0];
       if (!fee) throw conflict('NO_ROOM_FEE', `${room} 这次结账没有要收的房费，不用${OVERNIGHT_WAIVE_LABEL}`);
       if (fee.quote.amount !== payload.expectedAmount) throw changed(fee.quote.amount);
       payer = payerOf(fee.visitId);
-      const added = await chargeCashierRoomFeesTx(tx, [fee], { billOf: (id) => Number(visits.get(id)!.billId), key, at, today: date, staffId: ctx.actor.id });
+    }
+    const rules = await loadRoomCenterRules(tx);
+    const check = await roomOvernightOf(tx, Number(reg.spaceId), [Number(reg.id)], rules.overnightStandard);
+    if (!check.reached) throw unprocessable('OVERNIGHT_NOT_REACHED', overnightRefusal(room, check), { ...check });
+    if (pending.length) {
+      const added = await chargeCashierRoomFeesTx(tx, pending.slice(0, 1), { billOf: (id) => Number(visits.get(id)!.billId), key, at, today: date, staffId: ctx.actor.id });
       lines = added.map((l) => ({ lineId: l.lineId, billId: l.billId, amount: l.amount }));
     }
     for (const l of lines) await waiveRoomFeeLineTx(tx, { ...l, check, visit: ownerOf(l.billId), ctx, opKey: key, date, at });
