@@ -108,14 +108,7 @@ export async function assertDishLocations(db: Db, at: { area: string; buffet: bo
     const { assertZoneCategories } = await import('./menu-rules');
     return assertZoneCategories(db, at, itemIds);
   }
-  const items = await dishOutlets(db, itemIds);
-  if (items.length === 0) return;
-  const zone = at.area ? (await zonesWithKind(db)).find((z) => z.name === at.area) : undefined;
-  const blocked = items.filter((i) => {
-    const loc = map.get(i.id);
-    if (!zone) return loc?.zones !== undefined;
-    return !zoneAllowed(loc, zone, i.outlet, at.buffet);
-  });
+  const { zone, blocked } = await blockedAt(db, map, at, itemIds);
   if (blocked.length === 0) return;
   const names = blocked.map((b) => b.name);
   // 自助位置的桌：没勾的就是不在自助里（自助桌不收刷手牌的单，要收钱的到吧台买，SM4）
@@ -125,6 +118,28 @@ export async function assertDishLocations(db: Db, at: { area: string; buffet: bo
       ? '不在自助里，自助桌不能点（要收钱的酒水、饮品请到吧台买）'
       : `在「${zone.name}」不能点（菜品表里这个出餐位置没勾），请换一道菜`;
   throw unprocessable('DISH_NOT_IN_ZONE', `${quoted(names)}${why}`, { items: names, zone: zone?.name ?? null });
+}
+
+/** 这几道菜里在这个位置不能点的（与下单核对同一条规则） */
+async function blockedAt(db: Db, map: DishLocations, at: { area: string; buffet: boolean }, itemIds: number[]) {
+  const items = await dishOutlets(db, itemIds);
+  const zone = at.area ? (await zonesWithKind(db)).find((z) => z.name === at.area) : undefined;
+  const blocked = items.filter((i) => {
+    const loc = map.get(i.id);
+    if (!zone) return loc?.zones !== undefined;
+    return !zoneAllowed(loc, zone, i.outlet, at.buffet);
+  });
+  return { zone, blocked };
+}
+
+/**
+ * 平板菜单按桌显示（电子菜单第 E4 批，MU30）：这几道菜里这个位置不卖的（下单时 assertDishLocations 会拒的）。
+ * 还没换算的门店返回空（照旧不按位置藏）
+ */
+export async function itemsBlockedAt(db: Db, at: { area: string; buffet: boolean }, itemIds: number[]): Promise<Set<number>> {
+  const map = await loadDishLocations(db);
+  if (map === null || itemIds.length === 0) return new Set();
+  return new Set((await blockedAt(db, map, at, itemIds)).blocked.map((b) => b.id));
 }
 
 /**

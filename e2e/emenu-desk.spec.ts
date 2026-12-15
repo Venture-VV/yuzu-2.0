@@ -5,7 +5,7 @@
 // 只在「门店电脑」这一组跑，另开小米平板 6S Pro 12.4 大小的窗口（1355 × 903）；菜单、桌、下单都是拦在浏览器里的合成数据（不进库）。
 // 只要 seed-demo 的店主 linlan（密码 yuzu2026）。可重复执行。
 import { expect, test } from '@playwright/test';
-import { DEFAULT_EMENU_PERIODS, type EmenuLayout, type EmenuMenu, type EmenuOrderBody } from '../src/shared/emenu';
+import { DEFAULT_EMENU_PERIODS, type EmenuDishView, type EmenuLayout, type EmenuMenu, type EmenuOrderBody } from '../src/shared/emenu';
 import type { TabletMenus, TabletTables } from '../src/shared/emenu-menus';
 import { passPortal } from './portal';
 
@@ -32,8 +32,10 @@ function syntheticMenu(): EmenuMenu {
   });
   const short = dish(1, '牛肉面', 'Beef Noodles');
   const long = dish(2, '清蒸鱼', 'Steamed Fish');
+  // 不在 SKU 表出餐时间的（第 E4 批，MU30）：灰显、写「11:00 开卖」，加号点不了
+  const later = { ...dish(3, '白粥', 'Congee'), specs: [{ ...dish(3, '白粥', 'Congee').specs[0]!, state: 'closed' as const, opensAt: 660 }] };
 
-  const page = (layout: EmenuLayout, dishes: (ReturnType<typeof dish> | null)[]) => ({ layout, title: '精品推荐', titleEn: 'BEST SELLERS', dishes });
+  const page = (layout: EmenuLayout, dishes: (EmenuDishView | null)[]) => ({ layout, title: '精品推荐', titleEn: 'BEST SELLERS', dishes });
   return {
     serverTime: new Date().toISOString(),
     businessDate: '2026-12-15',
@@ -62,8 +64,8 @@ function syntheticMenu(): EmenuMenu {
         periods: [],
         window: null,
         open: true,
-        // 一键导入的排法：两行的后面空一格
-        pages: [page('trio_row', [short, long])],
+        // 一键导入的排法：两行的后面空一格（第三格放一道不在出餐时间的）
+        pages: [page('trio_row', [short, long, later])],
       },
     ],
     later: [],
@@ -200,7 +202,10 @@ test('平板开台：解锁、选菜单、选桌、交给客人、下单带着�
     await page.getByTestId('emenu-key-2').click();
     await page.getByTestId('emenu-ask-go').click();
     await expect(page.getByTestId('emenu-header')).toBeVisible();
-    expect(menuUrls.at(-1)).toBe('?menu=7');
+    expect(menuUrls.at(-1)).toBe('?menu=7&table=A1');
+    // 不在出餐时间的菜：写几点开卖、加号点不了（MU30）
+    await expect(page.getByTestId('emenu-dish-3')).toContainText('11:00 开卖');
+    await expect(page.getByTestId('emenu-add-3').first()).toBeDisabled();
     // 门店系统核对通过的这一刻才开台（第 E3 批第三步，MU18）：带着选的菜单、手牌、人数
     expect(opens).toHaveLength(1);
     expect(opens[0]).toMatchObject({ menuId: 7, visitId: 1, tagCode: 'A8060', guests: 2 });
