@@ -50,6 +50,7 @@ import { seedPresetsFor } from './cashierDeskPay';
 import { dueSplitText, reduceAuthLines, reduceLiveText, reducePreviewOf, type DueSplit } from './cashierDeskReduce';
 import { frontdeskPendingNow, type useFrontdeskOp } from '../frontdesk/pending';
 import { previewCovers, type useBoard, type useRefreshFrontdesk, type useTicketTypes } from '../frontdesk/queries';
+import { autoFocusField } from '../../lib/keysMode';
 
 type VisitOp = ReturnType<typeof useFrontdeskOp<VisitDetail>>;
 
@@ -1118,7 +1119,7 @@ export function useCashierDeskPayKeys({
       const root = b.parentElement?.parentElement;
       b.click();
       // 新加的那一笔在列表最后：光标放到它的金额框（同 PaymentsSection）
-      requestAnimationFrame(() => root?.querySelector<HTMLInputElement>('ul > li:last-child input')?.focus());
+      requestAnimationFrame(() => autoFocusField(root?.querySelector<HTMLInputElement>('ul > li:last-child input')));
     } else toast({ tone: 'info', title: r.text, body: r.body });
     return true;
   });

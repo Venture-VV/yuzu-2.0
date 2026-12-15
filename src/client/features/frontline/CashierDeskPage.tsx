@@ -69,6 +69,7 @@ import { useCashierDeskResume } from './cashierDeskResume';
 import { CashierDeskAwayRecords } from './CashierDeskAwayList';
 import { deskSearchHandlers } from './cashierDeskSearch';
 import { payEscOf, usePayHeld } from './cashierDeskHeld';
+import { autoFocusField } from '../../lib/keysMode';
 
 export function CashierDeskPage() {
   const session = useSession();
@@ -341,7 +342,7 @@ export function CashierDeskPage() {
     // CX12：留下的几张按开始收款这一刻重新取一次全额
     for (const id of stayIds) void qc.invalidateQueries({ queryKey: stayQuoteKey(id) });
     setPaying(true);
-    window.setTimeout(() => inputRef.current?.focus(), 30);
+    window.setTimeout(() => autoFocusField(inputRef.current), 30);
   };
   useCashierDeskResume({ selectedId, v, open, paying, startPay, setRecordsId }); // 带着 resume 过来（cashierDeskResume.ts）
   const submit = async () => {
@@ -449,7 +450,7 @@ export function CashierDeskPage() {
     setGiftOffFor('');
     select(next);
     if (next) setTab('lines');
-    inputRef.current?.focus();
+    autoFocusField(inputRef.current);
   };
   /** 全选 / 全不选（I06，Ctrl+A 在两者之间切）：代付的跟着付钱的那张走 */
   const checkAll = (on: boolean) => {

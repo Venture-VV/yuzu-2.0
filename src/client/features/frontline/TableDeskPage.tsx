@@ -87,6 +87,7 @@ import {
   type TileState,
 } from './tableDeskModel';
 import { DetailBox, Legend, RecentBox, RulesBox, Soon, TableTile, WatchBox, ZoneHead, type DetailLine, type Recent, type WatchItem } from './tableDeskSide';
+import { autoFocusField, autoFocusOn } from '../../lib/keysMode';
 
 /** 底部一排键（照 demo 的键位） */
 const KEYS = [
@@ -1247,7 +1248,7 @@ export function TableDeskPage() {
                         dirtyAlert={dirtyAlert}
                         onPick={() => {
                           choose(t.id);
-                          inputRef.current?.focus();
+                          autoFocusField(inputRef.current);
                           // 照 demo：点空桌直接开台（只能看的岗位、桌台点单下架、正在问别的时只选中）
                           if (!kit.ask && !t.session && t.state === 'available' && canOrder && !tablesOff) void openFlow(t);
                         }}
@@ -1278,7 +1279,7 @@ export function TableDeskPage() {
               cur={Math.min(lineCur, Math.max(0, lines.length - 1))}
               onLine={(i) => {
                 setLineCur(i);
-                inputRef.current?.focus();
+                autoFocusField(inputRef.current);
               }}
               acts={acts}
               note={<BillChips bills={bills} cur={s?.id ?? null} onPick={(b) => choose(host!.id, b.main ? null : { kind: 'shared', sessionId: b.id })} />}
@@ -1324,7 +1325,7 @@ export function TableDeskPage() {
             </span>
             <input
               ref={inputRef}
-              autoFocus
+              autoFocus={autoFocusOn()}
               value={kit.ask ? kit.text : text}
               onChange={(e) => {
                 if (kit.ask) return onAskInput(e.target.value);

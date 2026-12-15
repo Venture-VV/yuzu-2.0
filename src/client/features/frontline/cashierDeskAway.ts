@@ -35,6 +35,7 @@ import { stayMinutes, stayText } from '../frontdesk/queries';
 import { FRONTLINE_PATHS } from './frontlinePaths';
 import type { Ask, Mate } from './cashierDeskModel';
 import { prepayPaymentsOf } from './cashierDeskTeamLeave';
+import { autoFocusField } from '../../lib/keysMode';
 
 type AskFor = (a: Omit<Ask, 'resolve'>) => Promise<string | null>;
 type VisitOp = ReturnType<typeof useFrontdeskOp<VisitDetail>>;
@@ -299,7 +300,7 @@ export function useAwayPayPlan(o: {
       o.reset();
       setPlan(p);
       o.setPaying(true);
-      window.setTimeout(() => o.inputRef.current?.focus(), 30);
+      window.setTimeout(() => autoFocusField(o.inputRef.current), 30);
     },
   };
 }

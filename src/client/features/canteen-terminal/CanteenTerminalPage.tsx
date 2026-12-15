@@ -21,6 +21,7 @@ import { faceErrorVoice, faceMissVoice, SCAN_VOICE_LINES, SCAN_VOICE_PREF, SCAN_
 import { useScannerHead } from '../../canteen-kit/scanner-head';
 import { useYuzuVoice } from '../../canteen-kit/voice';
 import { FacePanel, type FaceOutcome, type FaceShown } from './FacePanel';
+import { autoFocusOn } from '../../lib/keysMode';
 
 /** 名单上的一行：成功（这次记上的）、已打过、未通过（码不对、停用……）、没登记上（网络、不在开饭时间……） */
 export interface ScanEntry {
@@ -196,7 +197,7 @@ function PairScreen({ onPaired }: { onPaired: (me: CanteenTerminalMe) => void })
         <input
           value={code}
           onChange={(e) => setCode(e.target.value)}
-          autoFocus
+          autoFocus={autoFocusOn()}
           autoComplete="off"
           spellCheck={false}
           maxLength={TERMINAL_PAIR_LENGTH + 4}

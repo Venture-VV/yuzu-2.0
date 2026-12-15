@@ -5,6 +5,7 @@ import { formatQty, packText, parseQty, planQtyUnitSwitch, toBaseQty, toPurchase
 import { useDropPlacement } from '../../lib/dropPlacement';
 import { cn } from '../../lib/utils';
 import { Qty } from './parts';
+import { autoFocusOn } from '../../lib/keysMode';
 
 // ───────────────────────── 物料选择 ─────────────────────────
 
@@ -252,7 +253,7 @@ export function QtyInput({
           autoComplete="off"
           aria-label={`${label}（${unitLabel}）`}
           aria-invalid={invalid || !!r.error || undefined}
-          autoFocus={autoFocus}
+          autoFocus={!!autoFocus && autoFocusOn()}
           className="num w-full min-w-0 bg-transparent px-3 text-right text-[15px] font-bold outline-none"
         />
         {pack ? (

@@ -64,6 +64,7 @@ import {
 import { readComplaintPending, useComplaintPending, type ComplaintOutcome } from './complaintDeskPending';
 import { DetailBox, ElsewhereBox, RecentBox, type Recent } from './complaintDeskSide';
 import { createDigitHold } from './roomDeskModel';
+import { autoFocusField, autoFocusOn } from '../../lib/keysMode';
 
 /** 底部一排键（照 demo） */
 const KEYS = [
@@ -787,7 +788,7 @@ export function ComplaintDeskPage() {
       onClick={() => {
         if (kit.ask) return no('先完成右下这一步，或按 Esc 返回');
         onClick();
-        inputRef.current?.focus();
+        autoFocusField(inputRef.current);
       }}
       className={cn('tap relative h-8 rounded-full px-3 text-[13px] font-semibold', on ? 'bg-pine text-paper' : 'bg-paper-2 text-ink-2 hover:bg-paper-3')}
       data-testid={testId}
@@ -916,7 +917,7 @@ export function ComplaintDeskPage() {
                 onRetry={() => void listQ.refetch()}
                 onRowClick={(r) => {
                   setSelId(r.remarkId);
-                  inputRef.current?.focus();
+                  autoFocusField(inputRef.current);
                 }}
                 rowLabel={(r) => `${r.tag}，手牌 ${r.tagCode}，${r.note}`}
                 rowClassName={(r) =>
@@ -961,7 +962,7 @@ export function ComplaintDeskPage() {
             </span>
             <input
               ref={inputRef}
-              autoFocus
+              autoFocus={autoFocusOn()}
               value={kit.ask ? kit.text : text}
               onChange={(e) => {
                 if (kit.ask) return onAskInput(e.target.value);
