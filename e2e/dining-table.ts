@@ -40,14 +40,23 @@ export async function closeOrderTable(req: APIRequestContext, name: string): Pro
   await call(req, 'post', `/api/dining/tables/sessions/${t.session.id}/cancel`, { reason: 'E2E：收尾' });
 }
 
-/** 准备一张专用桌并开台（店主的请求）；返回桌名、开台编号、账单 */
-export async function ensureOrderTable(owner: APIRequestContext, name: string, opts: { guests?: number; guestLabel?: string } = {}): Promise<{ name: string; sessionId: number; billId: number }> {
+/**
+ * 只建好这张专用桌与它的区域（「E2E 点单区」），不开台。
+ * 菜品 SKU 表第 3 批 3b：在菜品管理里新建的菜按建的时候已有的位置默认勾，后来才有的位置不勾（和表里新加一列一样）；
+ * 要在这桌上点新建的菜，先调这个再建菜
+ */
+export async function prepareOrderTable(owner: APIRequestContext, name: string): Promise<void> {
   const admin = await call<{ rules: { enabled: boolean; tablesEnabled: boolean } }>(owner, 'get', '/api/admin/dining');
   if (!admin.rules.enabled || !admin.rules.tablesEnabled) await call(owner, 'put', '/api/admin/dining/rules', { enabled: true, tablesEnabled: true });
   const tables = await call<{ tables: { id: number; name: string; active: boolean }[] }>(owner, 'get', '/api/admin/dining/tables');
   const old = tables.tables.find((t) => t.name === name);
   if (!old) await call(owner, 'post', '/api/admin/dining/tables', { name, area: ORDER_TABLE_AREA, seats: 4 });
   else if (!old.active) await call(owner, 'put', `/api/admin/dining/tables/${old.id}`, { name, area: ORDER_TABLE_AREA, seats: 4, active: true });
+}
+
+/** 准备一张专用桌并开台（店主的请求）；返回桌名、开台编号、账单 */
+export async function ensureOrderTable(owner: APIRequestContext, name: string, opts: { guests?: number; guestLabel?: string } = {}): Promise<{ name: string; sessionId: number; billId: number }> {
+  await prepareOrderTable(owner, name);
   await closeOrderTable(owner, name);
   const id = (await sessionOf(owner, name))!.id;
   const s = await call<SessionDetail>(owner, 'post', '/api/dining/tables/open', {

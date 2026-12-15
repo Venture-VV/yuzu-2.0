@@ -10,7 +10,7 @@ import { readFile } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
 import type { DiningAdmin, DiningMenu, KitchenBoard } from '../src/shared/dining';
 import type { DishRow, DishSaveResult, DishesBoard } from '../src/shared/dishes';
-import { closeOrderTable, ensureOrderTable, orderAtTable } from './dining-table';
+import { closeOrderTable, ensureOrderTable, orderAtTable, prepareOrderTable } from './dining-table';
 import { expectFits } from './fits';
 import { passPortal } from './portal';
 
@@ -68,6 +68,8 @@ test.describe('8.1.15 菜品管理', () => {
     try {
       // ① 准备：开着餐饮；两个专用档口；加料「加蛋」、套餐里的「柠檬茶」用接口建（下面在页面上建牛肉面与套餐）
       await send(page, 'put', '/api/admin/dining/rules', { enabled: true, trackServed: true });
+      // 下单用的专用桌先建好：新建的菜按当时已有的位置默认勾（SKU 表第 3 批 3b），桌所在的「E2E 点单区」要在建菜之前就有
+      await prepareOrderTable(page.request, 'E2E菜品桌');
       let admin = await getJson<DiningAdmin>(page, '/api/admin/dining');
       for (const name of [HOT, BAR]) {
         const old = admin.stations.find((s) => s.name === name);
