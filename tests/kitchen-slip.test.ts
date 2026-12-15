@@ -89,6 +89,8 @@ describe('厨房单版式', () => {
     expect(kitchenWhere({ tableName: 'A08', tagCode: 'A8060', deliverRoom: 'W301', deliverTo: '' })).toBe('桌 A08');
     expect(kitchenWhere({ tableName: null, tagCode: 'A8060', deliverRoom: 'W301', deliverTo: '' })).toBe('房 W301');
     expect(kitchenWhere({ tableName: null, tagCode: 'A8060', deliverRoom: '', deliverTo: '' })).toBe('手牌 A8060');
+    // 平板刷手牌下单（送到哪张桌也记着）：桌号和手牌都写
+    expect(kitchenWhere({ tableName: null, tagCode: 'A8060', deliverRoom: '', deliverTo: 'P1' })).toBe('P1 桌 · 手牌 A8060');
     expect(kitchenWhere({ tableName: null, tagCode: null, deliverRoom: '', deliverTo: '客房 8012' })).toBe('客房 8012');
     expect(kitchenWhere({ tableName: null, tagCode: null, deliverRoom: '', deliverTo: '' })).toBe('散客');
   });
