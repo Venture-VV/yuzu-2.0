@@ -44,6 +44,8 @@ import {
   DISH_SHEET_NOTES_NAME,
   DISH_SHEET_ROOMS,
   DISH_SHEET_STATIONS,
+  DISH_SHEET_WATER,
+  DISH_SHEET_WATER_FILE,
   MAX_DISH_SHEET_PRICE,
   MAX_DISH_SHEET_ROWS,
   coStationsText,
@@ -64,7 +66,8 @@ import {
   NEW_DISH_CATEGORY,
   DISH_GROUP_BAD,
 } from '@shared/dish-sheet';
-import { DISH_DRAFT_PRICE, DISH_OUTLET_PERMISSIONS, DISH_PRICE_PERMISSION, DISH_PRICE_TIER, keptDishPrice, MAX_DISH_NAME } from '@shared/dishes';
+import { DISH_DRAFT_PRICE, DISH_OUTLET_PERMISSIONS, DISH_PRICE_PERMISSION, DISH_PRICE_TIER, keptDishPrice, MAX_DISH_NAME, type DishMethodGroup, type DishMethodOption } from '@shared/dishes';
+import { mergeWater, parseWaterChoices, waterTextOf, type WaterChoice, type WaterField } from '@shared/water-drinks';
 import { can } from '@shared/permissions';
 import { defaultRooms, defaultZoneAllowed, type DishLocation } from '@shared/dish-locations';
 import { effectiveAccess, isCategoryAccess } from '@shared/menu-rules';
@@ -91,7 +94,7 @@ import { loadDishLocations, saveDishLocations, writeDishLocations, type DishLoca
 import { printStationsOf, writePrintStations } from './dish-print-stations';
 import { writeSalePeriods } from './dish-sale-fields';
 import { loadDishZoneLimits } from './dish-zones';
-import { assertOutlet, changeDishPriceTx, createDishTx, lockDishLedger, lockItems, runDishOp, setDishActiveTx } from './dishes';
+import { assertOutlet, changeDishPriceTx, createDishTx, lockDishLedger, lockItems, replaceDishMethodsTx, runDishOp, setDishActiveTx, type MethodSet } from './dishes';
 import { skuCodesOf } from './product-sku-codes';
 import { syncProductLibrary } from './product-library';
 
@@ -133,6 +136,8 @@ interface DishNow {
   updatedAt: string;
   rev: string;
   draft: boolean;
+  /** 做法与做法组（水吧饮品的温度、糖度从这里读，docs/WATER_DRINKS.md） */
+  methods: MethodSet;
   /** 导出时换算不出来、要人看一眼的 */
   notes: string[];
 }
@@ -216,7 +221,7 @@ export async function loadSheetState(db: Db): Promise<SheetState> {
     WHERE NOT i.technician_required AND i.dish_deleted_at IS NULL
     ORDER BY i.id`;
   const ids = rows.map((r) => Number(r.id));
-  const [stationRows, zoneRows, codes, co, windows, limits, storedRooms, drafts, cellRows, roomCfg, locations] = await Promise.all([
+  const [stationRows, zoneRows, codes, co, windows, limits, storedRooms, drafts, cellRows, roomCfg, locations, methodRows, methodGroupRows] = await Promise.all([
     db<{ id: number; name: string; active: boolean; outlet: string | null }[]>`SELECT id, name, active, outlet FROM kitchen_stations ORDER BY sort_order, id`,
     db<ZoneNow[]>`SELECT id, name, active, buffet FROM dining_zones WHERE store_id = ${currentStoreId()} ORDER BY sort_order, id`,
     skuCodesOf(db, 'service_item'),
@@ -228,7 +233,15 @@ export async function loadSheetState(db: Db): Promise<SheetState> {
     db<{ zoneId: number; slot: string; access: string }[]>`SELECT zone_id, slot, access FROM dining_category_rules WHERE store_id = ${currentStoreId()}`,
     db<{ outlet: string; categories: string[] | null }[]>`SELECT outlet, categories FROM room_order_outlets WHERE store_id = ${currentStoreId()}`,
     loadDishLocations(db),
+    db<{ itemId: number; name: string; groupName: string | null; price: number }[]>`
+      SELECT item_id, name, group_name, price FROM dish_methods WHERE item_id = ANY(${ids}) ORDER BY item_id, sort_no, name`,
+    db<{ itemId: number; name: string; required: boolean }[]>`
+      SELECT item_id, name, required FROM dish_method_groups WHERE item_id = ANY(${ids}) ORDER BY item_id, sort_no, name`,
   ]);
+  const methodsOf = new Map<number, MethodSet>();
+  const methodSetOf = (id: number) => methodsOf.get(id) ?? (methodsOf.set(id, { options: [], groups: [] }), methodsOf.get(id)!);
+  for (const m of methodRows) methodSetOf(Number(m.itemId)).options.push({ name: m.name, group: m.groupName ?? '', price: Number(m.price) } satisfies DishMethodOption);
+  for (const g of methodGroupRows) methodSetOf(Number(g.itemId)).groups.push({ name: g.name, required: g.required } satisfies DishMethodGroup);
   const allZones = zoneRows.map((z) => ({ ...z, id: Number(z.id) }));
   const roomsZone = allZones.find((z) => z.name === DISH_SHEET_ROOMS) ?? null;
   const zones = allZones.filter((z) => z.active && z.id !== roomsZone?.id);
@@ -333,6 +346,7 @@ export async function loadSheetState(db: Db): Promise<SheetState> {
       updatedAt: new Date(r.updatedAt).toISOString(),
       rev: r.rev,
       draft: drafts.has(id),
+      methods: methodsOf.get(id) ?? { options: [], groups: [] },
       notes,
     };
   });
@@ -354,6 +368,8 @@ function rowOf(s: SheetState, d: DishNow, row: number): DishSheetRow {
     station: station?.name ?? '',
     coStations: d.coStations.map((c) => ({ name: c.name, task: c.task })),
     price: d.price,
+    // 水吧饮品的温度、糖度（别处的菜没有这两格）
+    ...(d.slot.outlet === 'water' ? waterTextOf(d.methods.options, d.methods.groups) : {}),
   };
 }
 
@@ -394,21 +410,36 @@ export async function dishSheetRowsNow(db: Db): Promise<{ rows: DishSheetRow[]; 
 
 const EXPORT_STAMP = '导出时间（上传时核对用，不要改）';
 
-export async function dishSheetXlsx(db: Db): Promise<{ buffer: Buffer; fileName: string; count: number }> {
+/**
+ * 导出菜品表。outlet 给了只导这一处的菜（「水吧饮品表」：只有水吧的饮品，上传只改水吧，SM21）；表头照旧是整张表的列，
+ * 最后两列是水吧饮品的温度、糖度（店主 2026-12-15，docs/WATER_DRINKS.md）
+ */
+export async function dishSheetXlsx(db: Db, opts: { outlet?: DiningOutlet } = {}): Promise<{ buffer: Buffer; fileName: string; count: number }> {
   const s = await loadSheetState(db);
-  const rows = sheetRowsNow(s);
+  const rows = sheetRowsNow(s, opts.outlet ? [opts.outlet] : undefined);
   const locations = [...s.zones.map((z) => z.name), DISH_SHEET_ROOMS];
-  const head = [DISH_SHEET_HEAD.code, DISH_SHEET_HEAD.name, DISH_SHEET_HEAD.group, ...DISH_SHEET_MEALS.map((m) => m.label), ...locations, ...DISH_SHEET_STATIONS, DISH_SHEET_HEAD.price];
+  const head = [
+    DISH_SHEET_HEAD.code,
+    DISH_SHEET_HEAD.name,
+    DISH_SHEET_HEAD.group,
+    ...DISH_SHEET_MEALS.map((m) => m.label),
+    ...locations,
+    ...DISH_SHEET_STATIONS,
+    DISH_SHEET_HEAD.price,
+    ...DISH_SHEET_WATER.map((w) => w.head),
+  ];
   const mealsAt = 3;
   const locAt = mealsAt + DISH_SHEET_MEALS.length;
   const stAt = locAt + locations.length;
   const priceAt = stAt + DISH_SHEET_STATIONS.length;
+  const waterAt = priceAt + 1;
   const groupRow: WbCell[] = head.map(() => ({ v: null, style: 'banner' }));
   groupRow[0] = { v: 'SKU 信息', style: 'banner' };
   groupRow[mealsAt] = { v: '出餐时间（多选）', style: 'banner' };
   groupRow[locAt] = { v: '出餐位置（多选）', style: 'banner' };
   groupRow[stAt] = { v: '厨房档口', style: 'banner' };
   groupRow[priceAt] = { v: '价格', style: 'banner' };
+  groupRow[waterAt] = { v: '水吧饮品（只填水吧的，「/」隔开）', style: 'banner' };
   const tick = (on: boolean): WbCell => ({ v: on ? '√' : null, style: 'body' });
   const dishes = new Map(s.dishes.map((d) => [d.id, d]));
   const body = rows.map((r) => ({
@@ -425,6 +456,7 @@ export async function dishSheetXlsx(db: Db): Promise<{ buffer: Buffer; fileName:
         return { v: c ? (c.task ? `${c.name}（${c.task}）` : c.name) : null, style: 'body' as const };
       }),
       { v: r.price === null ? null : r.price / 100, style: 'body' as const },
+      ...DISH_SHEET_WATER.map((w) => ({ v: r[w.key] || null, style: 'body' as const })),
     ],
   }));
   const last = Math.max(rows.length + 2, 3) + 300;
@@ -432,13 +464,24 @@ export async function dishSheetXlsx(db: Db): Promise<{ buffer: Buffer; fileName:
   const stationNames = s.stations.filter((x) => x.active).map((x) => x.name);
   const main: WbSheet = {
     name: DISH_SHEET_NAME,
-    widths: head.map((h, i) => (i === 1 ? 22 : i === 0 ? 11 : i >= stAt && i < priceAt ? 14 : Math.max(6, Math.min(12, h.length * 2 + 2)))),
+    widths: head.map((h, i) => (i === 1 ? 22 : i === 0 ? 11 : i >= waterAt ? 30 : i >= stAt && i < priceAt ? 14 : Math.max(6, Math.min(12, h.length * 2 + 2)))),
     rows: [{ cells: groupRow }, { cells: head.map((h) => ({ v: h, style: 'required' as const })) }, ...body],
-    merges: [`A1:C1`, `${colName(mealsAt)}1:${colName(locAt - 1)}1`, `${colName(locAt)}1:${colName(stAt - 1)}1`, `${colName(stAt)}1:${colName(priceAt - 1)}1`],
+    merges: [
+      `A1:C1`,
+      `${colName(mealsAt)}1:${colName(locAt - 1)}1`,
+      `${colName(locAt)}1:${colName(stAt - 1)}1`,
+      `${colName(stAt)}1:${colName(priceAt - 1)}1`,
+      `${colName(waterAt)}1:${colName(waterAt + DISH_SHEET_WATER.length - 1)}1`,
+    ],
     freezeRows: 2,
     validations: [
       { sqref: range(mealsAt, stAt - 1), list: ['√'], promptTitle: '勾选', prompt: '勾了写「√」，不勾空着' },
       ...(stationNames.length ? [{ sqref: range(stAt, stAt), list: { name: 'opt_station' }, promptTitle: '档口1', prompt: '主档口，必填；档口2、档口3 是同时出单档口，可写「面点（饼）」' }] : []),
+      {
+        sqref: range(waterAt, waterAt + DISH_SHEET_WATER.length - 1),
+        promptTitle: '温度、糖度',
+        prompt: '只填水吧的饮品：几种用「/」隔开，第一个是默认，如「正常冰/少冰/去冰」；要加价写「热+2」；空着 = 不设',
+      },
     ],
     active: true,
   };
@@ -449,6 +492,14 @@ export async function dishSheetXlsx(db: Db): Promise<{ buffer: Buffer; fileName:
     { cells: [`「${DISH_SHEET_ROOMS}」= 房态中心的房间（康美房、休息房、客房）用房态点单点${s.roomsZone ? `；分区「${DISH_SHEET_ROOMS}」的桌也按这一列` : ''}`] },
     { cells: ['档口1 必填（主档口，出单、沽清、扣料算它）；档口2、档口3 同时出一张单，括号里写这边做什么，如「面点（饼）」'] },
     { cells: ['分类 = 点单页的分类（最多 8 个字，不带空格、冒号）；果吧不分类，空着。售价写元，最多两位小数；新菜空着先记成草稿，补了价才能上架'] },
+    {
+      cells: [
+        '温度、糖度只填水吧的饮品：几种用「/」隔开，如「正常冰/少冰/少少冰/去冰」「冰沙」「冷/热」「正常糖/少糖/无糖」；第一个是点单时默认选的；要加价写「热+2」；空着 = 这杯不选这一项。别处的菜空着',
+      ],
+    },
+    ...(opts.outlet
+      ? [{ cells: [`这一份只有${DINING_OUTLET_LABELS[opts.outlet]}的菜：上传只改${DINING_OUTLET_LABELS[opts.outlet]}，表里没有的${DINING_OUTLET_LABELS[opts.outlet]}的菜停售；别处的菜一道不动`] }]
+      : []),
     {
       cells: [
         { v: EXPORT_STAMP, style: 'note' },
@@ -464,7 +515,7 @@ export async function dishSheetXlsx(db: Db): Promise<{ buffer: Buffer; fileName:
     },
     ...s.stations.filter((x) => x.active).map((x) => ({ cells: [x.name, DINING_OUTLET_LABELS[x.outlet]] as (string | null)[] })),
   ];
-  const stationStart = 10;
+  const stationStart = 11 + (opts.outlet ? 1 : 0);
   const pending = rows.flatMap((r) => (dishes.get(r.itemId!)?.notes ?? []).map((n) => ({ r, n })));
   if (pending.length) {
     notesRows.push({ cells: [] }, { cells: [{ v: '换算时要看一眼的（不改这几格，上传后照旧）', style: 'title' }] });
@@ -472,7 +523,7 @@ export async function dishSheetXlsx(db: Db): Promise<{ buffer: Buffer; fileName:
   }
   const notes: WbSheet = { name: DISH_SHEET_NOTES_NAME, widths: [40, 70], rows: notesRows };
   const names = stationNames.length ? [{ name: 'opt_station', sheet: DISH_SHEET_NOTES_NAME, range: `$A$${stationStart}:$A$${stationStart + stationNames.length - 1}` }] : [];
-  return { buffer: buildWorkbook([main, notes], names), fileName: DISH_SHEET_FILE, count: rows.length };
+  return { buffer: buildWorkbook([main, notes], names), fileName: opts.outlet === 'water' ? DISH_SHEET_WATER_FILE : DISH_SHEET_FILE, count: rows.length };
 }
 
 // ───────────────────────── 读表 ─────────────────────────
@@ -521,7 +572,9 @@ function parseUpload(f: z.output<typeof PreviewInput>, s: SheetState): ParsedShe
   ] as const;
   const missing = must.filter(([, i]) => i < 0).map(([n]) => n);
   if (missing.length) throw unprocessable('DISH_SHEET_HEADER', `表头少了「${missing.join('」「')}」：请用菜品管理里「导出菜品表」的那张表填`);
-  const known = new Set<number>(must.map(([, i]) => i));
+  // 水吧饮品的温度、糖度（店主 2026-12-15）：以前导出的表没有这两列，没有的不改
+  const waterCols = DISH_SHEET_WATER.map((w) => ({ ...w, col: at(w.head) }));
+  const known = new Set<number>([...must.map(([, i]) => i), ...waterCols.filter((w) => w.col >= 0).map((w) => w.col)]);
   const zoneColumns: { col: number; name: string }[] = [];
   header.forEach((h, i) => {
     if (known.has(i) || h === '') return;
@@ -559,6 +612,13 @@ function parseUpload(f: z.output<typeof PreviewInput>, s: SheetState): ParsedShe
     }
     const price = parseSheetPriceCell(cell(priceCol));
     if (Number.isNaN(price)) bad(`售价「${cell(priceCol)}」看不懂：写元，最多两位小数`);
+    // 写法在这里整理成标准的（「冷 / 热」→「冷/热」）；写错的、不是水吧的菜填了的，核对时（planSheet，看得出出品口）再报
+    const water: Partial<Record<WaterField, string>> = {};
+    for (const w of waterCols) {
+      if (w.col < 0) continue;
+      const p = parseWaterChoices(cell(w.col), w.head);
+      water[w.key] = p.ok ? p.text : cell(w.col);
+    }
     rows.push({
       row: line.row,
       code: cell(at(DISH_SHEET_HEAD.code)).toUpperCase(),
@@ -570,6 +630,7 @@ function parseUpload(f: z.output<typeof PreviewInput>, s: SheetState): ParsedShe
       station: cell(at(DISH_SHEET_STATIONS[0])),
       coStations,
       price: Number.isNaN(price) ? null : price,
+      ...water,
     });
   }
   if (rows.length === 0) throw unprocessable('IMPORT_EMPTY', '表里没有菜');
@@ -590,6 +651,8 @@ const RowSchema = z.object({
   station: z.string().max(40),
   coStations: z.array(z.object({ name: z.string().max(40), task: z.string().max(20) })).max(6),
   price: z.number().int().min(0).max(MAX_DISH_SHEET_PRICE).nullable(),
+  temp: z.string().max(400).optional(),
+  sugar: z.string().max(400).optional(),
 });
 
 interface PlanItem {
@@ -606,7 +669,9 @@ interface PlanItem {
   rooms: boolean;
   /** 新菜没填价的记成草稿 */
   price: number | null;
-  write: { name: boolean; slot: boolean; station: boolean; co: boolean; meals: boolean; zones: boolean; rooms: boolean; price: boolean; active: boolean };
+  /** 水吧饮品换上表里的温度、糖度以后的整套做法（表里没有这两列、不是水吧的菜为 null） */
+  methods: MethodSet | null;
+  write: { name: boolean; slot: boolean; station: boolean; co: boolean; meals: boolean; zones: boolean; rooms: boolean; price: boolean; active: boolean; methods: boolean };
 }
 
 interface Plan {
@@ -714,13 +779,32 @@ function planSheet(s: SheetState, rows: DishSheetRow[], opts: { actor: Actor; ex
       group = '';
     } else if (!group) bad(`${DINING_OUTLET_LABELS[outlet]}的菜要填分类（点单页的分类）`);
     else if (group.length > MAX_DINING_GROUP_NAME || DISH_GROUP_BAD.test(group)) bad(`分类「${group}」最多 ${MAX_DINING_GROUP_NAME} 个字，不带空格、冒号`);
+    // 水吧饮品的温度、糖度（docs/WATER_DRINKS.md）：只给水吧的饮品填；换上以后连同别的做法一起核对上限与重名
+    const water: Partial<Record<WaterField, WaterChoice[]>> = {};
+    for (const w of DISH_SHEET_WATER) {
+      const raw = r[w.key];
+      if (raw === undefined) continue;
+      if (outlet !== 'water') {
+        if (raw.trim()) bad(`「${w.head}」只给水吧的饮品填：这道菜属于${DINING_OUTLET_LABELS[outlet]}，空着`);
+        continue;
+      }
+      const p = parseWaterChoices(raw, w.head);
+      if (!p.ok) bad(p.message);
+      else water[w.key] = p.choices;
+    }
+    let methods: MethodSet | null = null;
+    if (Object.keys(water).length) {
+      const merged = mergeWater(cur?.methods ?? { options: [], groups: [] }, water);
+      if (!merged.ok) bad(merged.message);
+      else methods = { options: merged.options, groups: merged.groups };
+    }
     if (issues.length > before) continue;
     const slot: DiningSlot = { outlet, group };
     // 权限：页面上看不出来的在这里先说清（生效时锁里再按库里的核对一遍）
     if (cur && !can(opts.actor, DISH_OUTLET_PERMISSIONS[cur.slot.outlet])) bad(`没有${DINING_OUTLET_LABELS[cur.slot.outlet]}的菜品维护权限，不能改「${cur.name}」`);
     if (!can(opts.actor, DISH_OUTLET_PERMISSIONS[outlet])) bad(`没有${DINING_OUTLET_LABELS[outlet]}的菜品维护权限`);
     const details: string[] = [];
-    const write = { name: false, slot: false, station: false, co: false, meals: false, zones: false, rooms: false, price: false, active: false };
+    const write = { name: false, slot: false, station: false, co: false, meals: false, zones: false, rooms: false, price: false, active: false, methods: false };
     if (cur) {
       if (cur.name !== r.name) {
         write.name = true;
@@ -752,6 +836,15 @@ function planSheet(s: SheetState, rows: DishSheetRow[], opts: { actor: Actor; ex
         write.price = true;
         details.push(`售价 ${priceCellText(cur.price)} → ${priceCellText(r.price)}`);
       }
+      if (methods) {
+        const now = waterTextOf(cur.methods.options, cur.methods.groups);
+        const next = waterTextOf(methods.options, methods.groups);
+        for (const w of DISH_SHEET_WATER) {
+          if (now[w.key] === next[w.key]) continue;
+          write.methods = true;
+          details.push(`${w.head} ${now[w.key] || '（不设）'} → ${next[w.key] || '（不设）'}`);
+        }
+      }
       if (!cur.active) {
         if (cur.draft) notes.push({ row: r.row, name: label, message: '是导入的草稿：先在菜品管理里补齐，再上架' });
         else write.active = true;
@@ -771,6 +864,7 @@ function planSheet(s: SheetState, rows: DishSheetRow[], opts: { actor: Actor; ex
       zoneIds,
       rooms: r.rooms,
       price: r.price,
+      methods,
       write,
     });
   }
@@ -828,6 +922,13 @@ function planSheet(s: SheetState, rows: DishSheetRow[], opts: { actor: Actor; ex
   return { issues, notes, items, stops, outlets, groups, sorts, reordered };
 }
 
+/** 新的水吧饮品在变更清单上多写一句温度、糖度 */
+function waterNewText(methods: MethodSet | null): string {
+  if (!methods) return '';
+  const t = waterTextOf(methods.options, methods.groups);
+  return DISH_SHEET_WATER.map((w) => `；${w.head} ${t[w.key] || '不设'}`).join('');
+}
+
 function previewOf(fileName: string, rows: DishSheetRow[], p: Plan, exportedAt: string | null, s: SheetState): Omit<DishSheetPreview, 'digest'> {
   const byId = new Map(s.dishes.map((d) => [d.id, d]));
   const changes: DishSheetChange[] = [
@@ -841,7 +942,7 @@ function previewOf(fileName: string, rows: DishSheetRow[], p: Plan, exportedAt: 
         details:
           i.kind === 'new'
             ? [
-                `${mealsText(i.meals)}；${locationsText(i.row)}；档口 ${i.row.station}${i.row.coStations.length ? `、${coStationsText(i.row.coStations)}` : ''}；${i.price === null ? '待定价（草稿）' : `售价 ${priceCellText(i.price)}`}`,
+                `${mealsText(i.meals)}；${locationsText(i.row)}；档口 ${i.row.station}${i.row.coStations.length ? `、${coStationsText(i.row.coStations)}` : ''}；${i.price === null ? '待定价（草稿）' : `售价 ${priceCellText(i.price)}`}${waterNewText(i.methods)}`,
               ]
             : i.details,
         ...(i.id && exportedAt && byId.get(i.id)!.updatedAt > exportedAt ? { editedSinceExport: true } : {}),
@@ -1041,7 +1142,8 @@ async function applyPlan(
           slot: slotKey(i.slot),
           stationId: i.stationId,
           imageId: null,
-          methods: [],
+          methods: i.methods?.options ?? [],
+          methodGroups: i.methods?.groups,
           addons: [],
           combo: [],
           saleWindows: undefined,
@@ -1076,6 +1178,7 @@ async function applyPlan(
     if (i.write.co) await writePrintStations(tx, i.id, i.coStations, i.stationId, ctx.actor.id);
     if (i.write.meals) await writeSalePeriods(tx, i.id, i.meals.length === MEAL_PERIOD_KEYS.length ? ['all'] : i.meals);
     if (i.write.price) await changeDishPriceTx(tx, ctx, i.id, [{ tier: DISH_PRICE_TIER, price: i.price! }], { reason: opts.reason, source: 'import' });
+    if (i.write.methods) await replaceDishMethodsTx(tx, i.id, i.methods!);
     if (i.write.active) await setDishActiveTx(tx, ctx, i.id, true);
   }
   for (const d of p.stops) await setDishActiveTx(tx, ctx, d.id, false);
@@ -1220,14 +1323,18 @@ async function applyRollback(deps: Deps, raw: unknown, ctx: OpContext): Promise<
 
 // ───────────────────────── 路由 ─────────────────────────
 
+const ExportQuery = z.object({ outlet: z.enum(DINING_OUTLET_KEYS, '出品口不对').optional() });
+
 export function registerDishSheetRoutes(app: FastifyInstance, deps: Deps) {
   const { sql } = deps;
   // 导出、上传、退回：「导入菜品表」或能管价目的人（与原来的价目表上传同一批人）；每道菜在锁里再按出品口、定价核对
   const sheet = guardAny('dish.import', 'catalog.manage');
-  app.get('/api/dining/dishes/sheet.xlsx', { preHandler: sheet }, async (_req, reply) => {
+  app.get('/api/dining/dishes/sheet.xlsx', { preHandler: sheet }, async (req, reply) => {
+    // ?outlet=water：只导水吧的饮品（「水吧饮品表」，温度、糖度成批填，docs/WATER_DRINKS.md）
+    const { outlet } = parse(ExportQuery, req.query ?? {});
     // 先让商品库给刚建的菜发号（和每分钟的任务同一个；没有要发的只读不写），导出的表里尽量都有编码
     await syncProductLibrary(sql).catch(() => undefined);
-    const { buffer, fileName } = await dishSheetXlsx(sql);
+    const { buffer, fileName } = await dishSheetXlsx(sql, { outlet });
     reply.header('content-type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet').header('content-disposition', `attachment; filename*=UTF-8''${encodeURIComponent(fileName)}`);
     return buffer;
   });

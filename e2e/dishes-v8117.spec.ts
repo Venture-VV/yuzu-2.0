@@ -135,8 +135,14 @@ test.describe('8.1.17 菜品补完', () => {
       await expectFits(page);
       await page.getByTestId('dish-save').click();
       await expect(page.getByText(`「${SET}」已保存`)).toBeVisible();
-      await expect(page.getByTestId(`dish-combo-${SET}`)).toContainText(`${COLA}×1（可换 ${JUICE} +¥3）`);
-      await expect(row(page, JUICE)).toContainText(`套餐「${SET}」里可换成的菜`);
+      const set = await dishOf(page, SET);
+      expect(set.combo.find((c) => c.name === COLA)).toMatchObject({ quantity: 1, swappable: true, swaps: [{ itemId: (await dishOf(page, JUICE)).id, priceDiff: 300 }] });
+      // 店主 2026-12-15：「用在哪」不再列在行里，打开「编辑」看（水吧的饮品是水吧饮品弹窗）
+      await page.getByTestId(`dish-edit-${JUICE}`).click();
+      await expect(page.getByTestId('water-drink-editor')).toBeVisible();
+      await expect(page.getByTestId('dish-facts-used-by')).toContainText(`套餐「${SET}」里可换成的菜`);
+      await page.keyboard.press('Escape');
+      await expect(page.getByTestId('water-drink-editor')).toHaveCount(0);
 
       // ④ 排序（BW10）菜品 SKU 表第 3 批 3a 删掉：菜的先后就是上传的菜品表里行的先后
       const listed = () => page.locator('[data-testid^="dish-row-"]').evaluateAll((rows) => rows.map((r) => r.getAttribute('data-testid')!.replace('dish-row-', '')));

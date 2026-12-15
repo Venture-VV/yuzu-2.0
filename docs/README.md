@@ -245,6 +245,7 @@
 - [`V830_ACADEMY_HUMANITIES.md`](V830_ACADEMY_HUMANITIES.md)：学堂人文课：世界哲学史 · 世界艺术史（店主 2026-12-01）
 - [`VERIFICATION.md`](VERIFICATION.md)：验证体系（店主 2026-12-05）
 - [`WAREHOUSES.md`](WAREHOUSES.md)：两级库存：总仓 + 部门小仓（v0.7.11，RQ-002 第一步）
+- [`WATER_DRINKS.md`](WATER_DRINKS.md)：水吧饮品：单独的编辑弹窗、温度与糖度、水吧饮品表（店主 2026-12-15）
 - [`WEBSITE.md`](WEBSITE.md)：柚子官网（店主 2026-11-24）
 - [`WORKBENCH_V811.md`](WORKBENCH_V811.md)：UI 工作台（8.1.1–8.1.2）：设计师在系统里直接改版面
 - [`WORKSPACE.md`](WORKSPACE.md)：云端开发与本地交接

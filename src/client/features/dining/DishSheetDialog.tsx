@@ -5,10 +5,11 @@
 
 import { useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { CircleAlert, CircleCheck, Download, FileSearch, FileUp, History, Undo2 } from 'lucide-react';
+import { CircleAlert, CircleCheck, CupSoda, Download, FileSearch, FileUp, History, Undo2 } from 'lucide-react';
 import {
   DISH_SHEET_CHANGE_LABELS,
   DISH_SHEET_FILE,
+  DISH_SHEET_WATER_FILE,
   MAX_DISH_SHEET_ROWS,
   type DishSheetApplyResult,
   type DishSheetChange,
@@ -270,6 +271,10 @@ export function DishSheetDialog({ open, onClose, onDone }: { open: boolean; onCl
           <ul className="list-disc space-y-0.5 pl-5 text-[12.5px] leading-relaxed text-ink-3">
             <li>SKU 编码别改；新菜编码空着，上传后发号。表里没有的菜停售（只看表里出现的餐厅 / 水吧 / 果吧那几处），不删。</li>
             <li>出餐时间、出餐位置写「√」；档口1 必填，档口2、档口3 是同时出单档口。售价写元；新菜空着先记成草稿。一次最多 {MAX_DISH_SHEET_ROWS} 行。</li>
+            <li>
+              水吧饮品的温度、糖度在最后两列，几种用「/」隔开，如「正常冰/少冰/少少冰/去冰」「冰沙」「冷/热」，第一个是默认；空着 =
+              不设。只配水吧的，导出「水吧饮品表」：只有水吧的饮品，传回去只改水吧。
+            </li>
           </ul>
           <div className="flex flex-wrap items-center gap-2">
             <label className="flex min-h-11 min-w-0 flex-1 basis-64 cursor-pointer items-center gap-3 rounded-md border border-dashed border-line-strong px-4 py-2 text-[13.5px] hover:border-ink-3">
@@ -298,6 +303,15 @@ export function DishSheetDialog({ open, onClose, onDone }: { open: boolean; onCl
             >
               <Download className="size-4" aria-hidden />
               导出现在的表
+            </a>
+            <a
+              href={DISH_SHEET_URL + '.xlsx?outlet=water'}
+              download={DISH_SHEET_WATER_FILE}
+              className="tap relative flex min-h-11 items-center gap-1.5 rounded-md border border-line-strong bg-card px-3 text-[13px] font-bold text-ink-2 hover:border-ink-3 hover:text-ink"
+              data-testid="dish-sheet-download-water"
+            >
+              <CupSoda className="size-4" aria-hidden />
+              导出水吧饮品表
             </a>
           </div>
           {error && <Notice tone="error" title={error} data-testid="dish-sheet-error" />}

@@ -630,7 +630,7 @@ async function checkFields(tx: Tx, cur: ItemState | null, f: DishFieldsData, ref
   return station;
 }
 
-interface MethodSet {
+export interface MethodSet {
   options: DishMethodOption[];
   groups: DishMethodGroup[];
 }
@@ -674,6 +674,14 @@ async function writeMethods(tx: Tx, id: number, set: MethodSet, fresh = false) {
       SELECT ${id}, m, nullif(g, ''), p, (ord - 1)::int
       FROM unnest(${set.options.map((o) => o.name)}::text[], ${set.options.map((o) => o.group)}::text[], ${set.options.map((o) => o.price)}::bigint[]) WITH ORDINALITY AS t(m, g, p, ord)`;
   }
+}
+
+/**
+ * 整套做法换成算好的（菜品表上传改水吧饮品的温度、糖度，dish-sheet.ts，docs/WATER_DRINKS.md）：调用方已锁菜品行，
+ * 并用 @shared/water-drinks 的 mergeWater 核对过上限与重名；这里再照编辑框的规矩核对组（每一组至少一种、做法的组写在分组里）
+ */
+export async function replaceDishMethodsTx(tx: Tx, id: number, set: MethodSet): Promise<void> {
+  await writeMethods(tx, id, normalizeMethods({ methods: set.options, methodGroups: set.groups }, null));
 }
 
 async function writeAddons(tx: Tx, id: number, addons: number[], fresh = false) {
