@@ -8,23 +8,46 @@ import { describe, expect, it } from 'vitest';
 import * as skillsCheck from '../scripts/check-skills.mjs';
 
 type Report = { dir: string; kind: string; autoInvoke: boolean; lines: number; warnings: string[] }[];
+type Changed = { path: string; deletions?: number; status?: string };
+type Touched = { skill: string; path: string; files: string[] };
 type History = (path: string) => { since: number | string | null; isNew?: boolean; changedAfter: (file: string, since: number | string) => number };
-const { escapeRegExp, parseFrontmatter, repoPaths, npmScripts, skillNames, skillDirs, vendoredSkillDirs, similarity, skillProblems, skillReport, machineScore, gitHistory, SKILL_LINES_SOFT_MAX } =
-  skillsCheck as {
-    gitHistory: (opts: { cwd: string; mainRef?: string }) => History;
-    escapeRegExp: (text: string) => string;
-    parseFrontmatter: (text: string) => { fields: Record<string, string>; bodyStart: number } | null;
-    repoPaths: (text: string) => string[];
-    npmScripts: (text: string) => string[];
-    skillNames: (text: string) => string[];
-    skillDirs: (files: string[]) => string[];
-    vendoredSkillDirs: (files: string[]) => string[];
-    similarity: (a: string, b: string) => number;
-    skillProblems: (files: string[], read: (p: string) => string | null, pkgScripts: string[]) => string[];
-    skillReport: (files: string[], read: (p: string) => string | null, opts?: { history?: History | null }) => Report;
-    machineScore: (hardCount: number, warningCount: number) => number;
-    SKILL_LINES_SOFT_MAX: number;
-  };
+const {
+  escapeRegExp,
+  parseFrontmatter,
+  repoPaths,
+  npmScripts,
+  skillNames,
+  skillDirs,
+  vendoredSkillDirs,
+  similarity,
+  skillProblems,
+  skillReport,
+  machineScore,
+  gitHistory,
+  skillsTouchedBy,
+  renderTouched,
+  usageCounts,
+  SKILL_LINES_SOFT_MAX,
+  PROJECT_SKILLS_MAX,
+} = skillsCheck as {
+  gitHistory: (opts: { cwd: string; mainRef?: string }) => History;
+  escapeRegExp: (text: string) => string;
+  parseFrontmatter: (text: string) => { fields: Record<string, string>; bodyStart: number } | null;
+  repoPaths: (text: string) => string[];
+  npmScripts: (text: string) => string[];
+  skillNames: (text: string) => string[];
+  skillDirs: (files: string[]) => string[];
+  vendoredSkillDirs: (files: string[]) => string[];
+  similarity: (a: string, b: string) => number;
+  skillProblems: (files: string[], read: (p: string) => string | null, pkgScripts: string[]) => string[];
+  skillReport: (files: string[], read: (p: string) => string | null, opts?: { history?: History | null }) => Report;
+  machineScore: (hardCount: number, warningCount: number) => number;
+  skillsTouchedBy: (changed: Changed[], files: string[], read: (p: string) => string | null) => Touched[];
+  renderTouched: (list: Touched[], opts?: { markdown?: boolean }) => string;
+  usageCounts: (prs: { number: number; body: string | null }[], names: string[]) => Record<string, { declared: number[]; mentioned: number[] }>;
+  SKILL_LINES_SOFT_MAX: number;
+  PROJECT_SKILLS_MAX: number;
+};
 
 const DEMO_DESC = '柚子 yuzu 演示用的项目 skill：往独立演示库里写演示数据、核对固定预期之前用，照着它选命令与数据集。不用于门店试用库与正式库，也不用于写功能。';
 const PROJECT = ['---', 'name: yuzu-demo', `description: ${DEMO_DESC}`, '---', '', '# 演示', '', '规则在 `docs/DEMO.md`，跑 `npm run check:docs`；交 PR 用 `yuzu-demo`。'].join('\n');
@@ -111,6 +134,23 @@ describe('skill 体检 · 硬条件', () => {
     expect(problemsOf({ [registry]: head + entry + entry + other }).join()).toContain('重复登记 yuzu-demo');
     expect(problemsOf({ [registry]: head + entry + other + '| 旧 | `stale` | 参考 |' }).join()).toContain('目录不存在 stale');
     expect(problemsOf({ [registry]: head + entry + other + '## 3. 历史\n' + entry })).toEqual([]);
+  });
+
+  it('项目 skill 的个数封顶：到上限还过，多一个就不过；第三方副本不算在里面', () => {
+    const extra = (n: number) => {
+      const o: Record<string, string> = {};
+      const rows = ['## 2. 名册', '| 动作 | `yuzu-demo` | 使用时机 |', '| 外部 | `upstream` | 参考 |'];
+      for (let i = 1; i <= n; i++) {
+        o[`.claude/skills/yuzu-x${i}/SKILL.md`] = PROJECT.replace('name: yuzu-demo', `name: yuzu-x${i}`);
+        rows.push(`| 动作 | \`yuzu-x${i}\` | 使用时机 |`);
+      }
+      o['docs/SKILLS.md'] = `${rows.join('\n')}\n\n## 3. 硬条件`;
+      return o;
+    };
+    expect(problemsOf(extra(PROJECT_SKILLS_MAX - 1))).toEqual([]);
+    const over = problemsOf(extra(PROJECT_SKILLS_MAX));
+    expect(over).toHaveLength(1);
+    expect(over[0]).toContain(`超过上限 ${PROJECT_SKILLS_MAX}`);
   });
 
   it('小仓库整套通过；第三方副本里指向上游没收的文件不查', () => {
@@ -277,5 +317,63 @@ describe('gitHistory：「引用的文件又改过」按合并到 main 的先后
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('改到就提醒：这次改动改写了哪个 skill 依据的文件', () => {
+  const touchedOf = (changed: Changed[], overrides: Record<string, string | null> = {}) => {
+    const r = repo(overrides);
+    return skillsTouchedBy(changed, r.list, r.read);
+  };
+
+  it('依据的文件改写或删了内容、skill 没跟着动：提醒；只追加的不提醒', () => {
+    expect(touchedOf([{ path: 'docs/DEMO.md', deletions: 3 }])).toEqual([{ skill: 'yuzu-demo', path: '.claude/skills/yuzu-demo/SKILL.md', files: ['docs/DEMO.md'] }]);
+    expect(touchedOf([{ path: 'docs/DEMO.md', deletions: 0 }])).toEqual([]);
+    // 没给删了几行的（算不出来）当改写
+    expect(touchedOf([{ path: 'docs/DEMO.md' }])).toHaveLength(1);
+  });
+
+  it('这次连 skill 一起改了、改的是别的文件、改的是一直在追加的大文件：都不提醒', () => {
+    expect(
+      touchedOf([
+        { path: 'docs/DEMO.md', deletions: 3 },
+        { path: '.claude/skills/yuzu-demo/SKILL.md', deletions: 1 },
+      ]),
+    ).toEqual([]);
+    expect(touchedOf([{ path: 'docs/OTHER.md', deletions: 9 }], { 'docs/OTHER.md': '# 别的\n' })).toEqual([]);
+    const growing = PROJECT.replace('`docs/DEMO.md`', '`docs/PENDING_DECISIONS.md`');
+    expect(touchedOf([{ path: 'docs/PENDING_DECISIONS.md', deletions: 9 }], { '.claude/skills/yuzu-demo/SKILL.md': growing, 'docs/PENDING_DECISIONS.md': '# 待定\n' })).toEqual([]);
+  });
+
+  it('依据的文件整个删了（已经不在文件清单里）照样提醒；第三方副本不管', () => {
+    expect(touchedOf([{ path: 'docs/DEMO.md', status: 'removed', deletions: 2 }], { 'docs/DEMO.md': null })).toEqual([
+      { skill: 'yuzu-demo', path: '.claude/skills/yuzu-demo/SKILL.md', files: ['docs/DEMO.md'] },
+    ]);
+    expect(touchedOf([{ path: '.claude/skills/upstream/SOURCE.md', deletions: 2 }])).toEqual([]);
+  });
+
+  it('提醒的文字：写清哪个 skill、哪个文件、怎么办；没有命中是空串', () => {
+    const list = touchedOf([{ path: 'docs/DEMO.md', deletions: 3 }]);
+    const md = renderTouched(list, { markdown: true });
+    expect(md).toContain('`yuzu-demo`');
+    expect(md).toContain('`docs/DEMO.md`');
+    expect(md).toContain('只提醒，不拦');
+    expect(renderTouched(list)).toContain('skill 已核对，不用改');
+    expect(renderTouched([])).toBe('');
+  });
+});
+
+describe('用没用：从合并了的 PR 说明里数', () => {
+  it('写进「用到的 skill」那一行的算用了；别处提到的另算；模板的注释、名字只是前缀的不算', () => {
+    const prs = [
+      { number: 1, body: '## 测试\n用到的 skill：yuzu-demo、yuzu-other\n' },
+      { number: 2, body: '照 `yuzu-demo` 的第 3 节核对了。\n用到的 skill: 无' },
+      { number: 3, body: '<!-- 用到的 skill：照哪几个 yuzu-demo 做的写上 -->\n用到的skill：yuzu-demo-extra' },
+      { number: 4, body: null },
+    ];
+    const c = usageCounts(prs, ['yuzu-demo', 'yuzu-other', 'yuzu-unused']);
+    expect(c['yuzu-demo']).toEqual({ declared: [1], mentioned: [2] });
+    expect(c['yuzu-other']).toEqual({ declared: [1], mentioned: [] });
+    expect(c['yuzu-unused']).toEqual({ declared: [], mentioned: [] });
   });
 });

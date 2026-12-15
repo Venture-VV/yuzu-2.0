@@ -7,11 +7,20 @@
 //     2. 来历清楚：项目自己的叫 yuzu-*，没有 SOURCE.md；第三方原样副本有 SOURCE.md 与许可文件；两样都不是的不许放进来（docs/GOVERNANCE.md ZL5：第三方的东西先审再进）；
 //     3. 第三方原样副本一律 disable-model-invocation: true：只在点名或经 yuzu-* skill 指过去时读，不自己抢着触发（它们的规矩和项目冲突的地方见 docs/UI_CRAFT.md）；
 //     4. 项目 skill 的 description 写了「不用于」（什么时候别用它，防误触发）；
-//     5. 项目 skill 里写到的仓库路径、`npm run` 命令、`yuzu-*` skill 名都指得到。
+//     5. 项目 skill 里写到的仓库路径、`npm run` 命令、`yuzu-*` skill 名都指得到；
+//     6. docs/SKILLS.md 第 2 节名册与技能目录逐一对应；
+//     7. 项目 skill 不超过 PROJECT_SKILLS_MAX 个（店主 2026-12-13「不要无限制的叠加 skill」、2026-12-15 定封顶）：满了要加先并或删。
 //   软指标（！，只报告、不拦）：周检会话据此打分、挑低质量的改写或替换——体积、过期的说法、引用的文件在 skill 之后又改过几次、
 //     与别的会自动触发的 skill 触发描述重叠。
 //
+// 另外两样只给人看、不拦（docs/SKILLS.md 第 6 节，店主 2026-12-15）：
+//   改到就提醒：这次改动改写或删了某个项目 skill 依据的写做法的文件、却没动那个 skill——当场提醒核对（审查名额评论、npm run test:plan 末尾都会列）。
+//   用没用：从合并了的 PR 说明里数每个 skill 被写进「用到的 skill」几次、被提到几次（周日的周检用）。
+//
 // 用法：npm run check:skills [-- --json | --markdown]
+//       npm run check:skills -- --touched [--base origin/main]     这次改动（相对 base）碰到哪些 skill 依据的文件
+//       npm run check:skills -- --usage --since 2026-12-13          这一天（或时刻）以后合并进 main 的 PR 里每个 skill 用了几次（要 gh）
+//       npm run check:skills -- --usage <PR 清单.json>              同上，PR 清单自己给：[{ number, body }, …]
 // 退出码：0 硬条件都过；1 有 ✗。软指标不影响退出码。
 
 import { execFileSync } from 'node:child_process';
@@ -23,6 +32,8 @@ const ROOT = resolve(fileURLToPath(import.meta.url), '../..');
 export const SKILLS_DIR = '.claude/skills/';
 /** 项目自己的 skill 名字的前缀 */
 export const PROJECT_PREFIX = 'yuzu-';
+/** 项目 skill 的个数上限（硬条件 7）：满了要加先并进已有的或删一个，docs/SKILLS.md 第 3 节 */
+export const PROJECT_SKILLS_MAX = 12;
 /** description 的上限（Agent Skills 规范：1024 个字符） */
 export const DESCRIPTION_MAX = 1024;
 /** SKILL.md 超过这么多行算偏长（Anthropic 的 skill 写法建议：正文 500 行以内，细节拆到同目录的参考文件） */
@@ -223,6 +234,9 @@ export function skillProblems(files, read, pkgScripts) {
     for (const n of npmScripts(body)) if (!pkgScripts.includes(n)) problems.push(`${where}：写到的「npm run ${n}」在 package.json 里没有`);
     for (const n of skillNames(body)) if (!dirs.includes(n)) problems.push(`${where}：写到的 skill「${n}」不存在`);
   }
+  const projectCount = dirs.filter((d) => describeSkill(d, present, read).kind === 'project').length;
+  if (projectCount > PROJECT_SKILLS_MAX)
+    problems.push(`${SKILLS_DIR}：项目 skill 有 ${projectCount} 个，超过上限 ${PROJECT_SKILLS_MAX}——先把能并的并进已有的、没人用的删掉，再加新的（docs/SKILLS.md 第 3 节第 7 条）`);
   // 只认名册表的第二列。历史与许可段落提到已撤下的副本，不表示当前仍可调用。
   if (!dirs.length && !fileSet.has('docs/SKILLS.md')) return problems;
   const registry = read('docs/SKILLS.md') ?? '';
@@ -298,6 +312,71 @@ export function machineScore(hardCount, warningCount) {
   return Math.max(0, 100 - 10 * warningCount);
 }
 
+// ───────────────────────── 改到就提醒、用没用 ─────────────────────────
+
+/** 一个项目 skill 依据的写做法的文件：它写到的、仓库里有的、在 HOWTO_ROOTS 下的，去掉一直在追加别的事的大文件和它自己目录里的 */
+function howtoRefs(s, present) {
+  const own = `${SKILLS_DIR}${s.dir}/`;
+  return repoPaths(s.text ?? '').filter((p) => present.includes(p) && HOWTO_ROOTS.some((r) => p.startsWith(r)) && !ALWAYS_GROWING.has(p) && !p.startsWith(own));
+}
+
+/**
+ * 改到就提醒：这次改动里，哪些项目 skill 依据的文件被改写或删了、而 skill 自己没跟着动。
+ * changed = [{ path, deletions?, status? }]（deletions 是删掉的行数）。只追加的改动（deletions 为 0）不提醒：
+ * 往规矩文档里加一条、加一行台账，一般不会让 skill 的步骤过期，每次都提醒就没人看了；没给 deletions 的当改写算。
+ * 返回 [{ skill, path, files: [依据的文件] }]，按 skill 名排序。
+ */
+export function skillsTouchedBy(changed, files, read) {
+  const present = [...new Set(files)];
+  const rewritten = new Set();
+  const touched = new Set();
+  for (const c of changed) {
+    touched.add(c.path);
+    if (c.status === 'removed' || c.status === 'renamed' || c.deletions === undefined || c.deletions > 0) rewritten.add(c.path);
+  }
+  const out = [];
+  for (const dir of skillDirs(present)) {
+    const s = describeSkill(dir, present, read);
+    if (s.kind !== 'project' || s.text === null) continue;
+    if (touched.has(s.path)) continue; // 这次连 skill 一起改了
+    // 被删掉的文件已经不在清单里了：拿「改动前写到的路径」再对一遍
+    const refs = new Set([...howtoRefs(s, present), ...repoPaths(s.text).filter((p) => rewritten.has(p) && HOWTO_ROOTS.some((r) => p.startsWith(r)) && !ALWAYS_GROWING.has(p))]);
+    const hit = [...refs].filter((p) => rewritten.has(p)).sort();
+    if (hit.length) out.push({ skill: dir, path: s.path, files: hit });
+  }
+  return out;
+}
+
+/** 「改到就提醒」的文字。markdown = true 给 PR 评论用；没有命中返回空串 */
+export function renderTouched(list, { markdown = false } = {}) {
+  if (!list.length) return '';
+  const q = (t) => (markdown ? `\`${t}\`` : t);
+  const lines = [
+    markdown ? '### 这次改动碰到 skill 依据的文件（只提醒，不拦；docs/SKILLS.md 第 6 节）' : '这次改动碰到 skill 依据的文件（只提醒，不拦；docs/SKILLS.md 第 6 节）：',
+    ...list.map((t) => `${markdown ? '- ' : '  · '}${q(t.skill)}：依据的 ${t.files.map(q).join('、')} 改写或删了内容——核对 ${q(t.path)} 的步骤还对不对`),
+    `${markdown ? '' : '  '}要改就在这个 PR 里一起改；不用改的在 PR 说明里写一句「skill 已核对，不用改」。`,
+  ];
+  return lines.join('\n');
+}
+
+/**
+ * 用没用：从合并了的 PR 说明里数。prs = [{ number, body }]，names = skill 名。
+ * declared：说明里「用到的 skill：…」那一行写了它的 PR（PR 模板「测试」一节的那一行）；mentioned：别处提到它、但没写进那一行的 PR。
+ */
+export function usageCounts(prs, names) {
+  const out = Object.fromEntries(names.map((n) => [n, { declared: [], mentioned: [] }]));
+  for (const pr of prs) {
+    const body = String(pr.body ?? '').replace(/<!--[\s\S]*?-->/g, '');
+    const declaredText = [...body.matchAll(/用到的 ?skill\s*[:：]([^\n]*)/gi)].map((m) => m[1]).join('\n');
+    for (const n of names) {
+      const re = new RegExp(`(?<![a-z0-9-])${escapeRegExp(n)}(?![a-z0-9-])`);
+      if (re.test(declaredText)) out[n].declared.push(pr.number);
+      else if (re.test(body)) out[n].mentioned.push(pr.number);
+    }
+  }
+  return out;
+}
+
 // ───────────────────────── 命令行 ─────────────────────────
 
 function git(args) {
@@ -345,9 +424,8 @@ export function gitHistory({ cwd = ROOT, mainRef = 'origin/main' } = {}) {
   };
 }
 
-function main() {
-  const asJson = process.argv.includes('--json');
-  const asMarkdown = process.argv.includes('--markdown');
+/** 仓库的文件清单与读文件的函数（读不到返回 null）。审查名额评论、测试计划也用它算「改到就提醒」 */
+export function repoReader() {
   const files = listFiles();
   const cache = new Map();
   const read = (p) => {
@@ -360,6 +438,70 @@ function main() {
     }
     return cache.get(p);
   };
+  return { files, read };
+}
+
+/** 相对 base 这次改了哪些文件、各删了几行（含还没提交的）：给 --touched 用 */
+function changedSince(base) {
+  let from = base;
+  try {
+    from = git(['merge-base', 'HEAD', base]) || base;
+  } catch {
+    // 没有共同祖先就直接和 base 比
+  }
+  const out = [];
+  for (const line of git(['diff', '--numstat', '--no-renames', from]).split('\n')) {
+    const [added, deleted, path] = line.split('\t');
+    if (!path) continue;
+    out.push({ path, deletions: deleted === '-' ? 1 : Number(deleted), additions: added === '-' ? 1 : Number(added) });
+  }
+  return out;
+}
+
+/** 某个时刻以后合并进 main 的 PR 的编号与说明：gh api 一页 100 个，按更新时间往回翻，翻到整页都早于 since 为止 */
+function mergedPrsSince(since) {
+  const from = new Date(since);
+  if (Number.isNaN(from.getTime())) throw new Error(`--since 认不出来：${since}（写 2026-12-13 或完整的时刻）`);
+  const repo = process.env.GITHUB_REPOSITORY || 'tiebanyinshi/yuzu-2.0';
+  const out = [];
+  for (let page = 1; page <= 30; page++) {
+    const text = execFileSync('gh', ['api', `repos/${repo}/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=100&page=${page}`], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
+    const list = JSON.parse(text);
+    for (const pr of list) if (pr.merged_at && new Date(pr.merged_at) >= from) out.push({ number: pr.number, body: pr.body });
+    if (list.length < 100 || list.every((pr) => new Date(pr.updated_at) < from)) break;
+  }
+  return out;
+}
+
+function main() {
+  const argv = process.argv.slice(2);
+  const valueOf = (flag) => (argv.includes(flag) ? argv[argv.indexOf(flag) + 1] : undefined);
+  const asJson = argv.includes('--json');
+  const asMarkdown = argv.includes('--markdown');
+  const { files, read } = repoReader();
+  if (argv.includes('--touched')) {
+    const list = skillsTouchedBy(changedSince(valueOf('--base') ?? 'origin/main'), files, read);
+    console.log(asJson ? JSON.stringify(list, null, 2) : renderTouched(list, { markdown: asMarkdown }) || `${MARK.ok} 这次改动没有改写 skill 依据的文件`);
+    return;
+  }
+  if (argv.includes('--usage')) {
+    const since = valueOf('--since');
+    const prs = since ? mergedPrsSince(since) : JSON.parse(readFileSync(resolve(process.cwd(), valueOf('--usage') ?? ''), 'utf8'));
+    const names = skillDirs(files).filter((d) => describeSkill(d, files, read).kind === 'project');
+    const counts = usageCounts(prs, names);
+    if (asJson) return console.log(JSON.stringify({ prs: prs.length, counts }, null, 2));
+    const nums = (a) => (a.length ? `${a.length}（${a.map((n) => `#${n}`).join('、')}）` : '0');
+    console.log(
+      [
+        `合并的 PR ${prs.length} 个：`,
+        '',
+        '| skill | 写进「用到的 skill」 | 只是提到 |',
+        '| --- | --- | --- |',
+        ...names.map((n) => `| \`${n}\` | ${nums(counts[n].declared)} | ${nums(counts[n].mentioned)} |`),
+      ].join('\n'),
+    );
+    return;
+  }
   const pkgScripts = Object.keys(JSON.parse(read('package.json') ?? '{}').scripts ?? {});
   const problems = skillProblems(files, read, pkgScripts);
   const report = skillReport(files, read, { history: gitHistory() }).map((s) => {
