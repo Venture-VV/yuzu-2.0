@@ -340,7 +340,7 @@ function TablePicker({
               className={cn(
                 'tap relative flex min-h-24 flex-col items-start rounded-xl border p-3 text-left',
                 t.state === 'free' && 'border-black/15 bg-card',
-                t.state === 'dining' && 'border-room-in-use bg-room-in-use-soft',
+                t.state === 'dining' && 'border-ember bg-ember-soft',
                 off && 'border-black/10 bg-black/5 text-black/45',
               )}
               onClick={() => void pick(t)}
