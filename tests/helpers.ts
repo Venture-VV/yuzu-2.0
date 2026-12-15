@@ -10,6 +10,7 @@ import { createSql, type Sql } from '../src/server/db';
 import { migrate, NO_TRANSACTION_MARK, splitSimpleStatements } from '../src/server/migrate';
 import { createStaff } from '../src/server/modules/staff';
 import { demoSeedWindow } from '../src/server/ops/demo-time';
+import { splitSlotKey } from '../src/shared/dining';
 
 import { dropPublicSchema, recreateFromTemplate, resetPublicSchema, restoreOldSchema, testDbUrl } from './test-db';
 
@@ -223,6 +224,20 @@ export async function useLegacyQuoteThreshold(ctx: TestContext) {
  */
 export async function patchDiningRules(ctx: TestContext, patch: Record<string, unknown>) {
   await ctx.sql`INSERT INTO settings (key, value) VALUES ('dining_rules', ${ctx.sql.json(patch as never)}) ON CONFLICT (key) DO UPDATE SET value = settings.value || excluded.value`;
+}
+
+/**
+ * 把商品库里已有的项目挂到出品档口、定点单分类：旧接口「PUT /api/admin/dining/items」菜品 SKU 表第 3 批 3e 删了（第 5 节），
+ * 用例备菜、造升级前那样的旧数据就直接写库（不走菜品管理的核对与审计）。stationId 为 null 是不进厨房，slot 为 null 是清掉分类、按默认归；不带的不改
+ */
+export async function mapItems(ctx: { sql: Sql }, items: readonly { id: number; stationId?: number | null; slot?: string | null }[]): Promise<void> {
+  for (const i of items) {
+    if (i.stationId !== undefined) await ctx.sql`UPDATE service_items SET station_id = ${i.stationId}, updated_at = now() WHERE id = ${i.id}`;
+    if (i.slot !== undefined) {
+      const s = i.slot === null ? null : splitSlotKey(i.slot);
+      await ctx.sql`UPDATE service_items SET dining_outlet = ${s?.outlet ?? null}, dining_group = ${s?.group ?? ''}, updated_at = now() WHERE id = ${i.id}`;
+    }
+  }
 }
 
 export function demoSeedTime(now = new Date()): Date {

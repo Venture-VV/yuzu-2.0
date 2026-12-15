@@ -8,7 +8,7 @@ import type { RoomCenterBoard } from '../src/shared/room-center';
 import type { DiningMenu } from '../src/shared/dining';
 import { roomOrderCategoryOf, type RoomOrderHistory, type RoomOrderResult } from '../src/shared/room-orders';
 import { createStaff } from '../src/server/modules/staff';
-import { api, login, PASSWORD, setup, type TestContext } from './helpers';
+import { api, login, mapItems, PASSWORD, setup, type TestContext } from './helpers';
 
 let ctx: TestContext;
 let km: string; // 康美部：只有水吧、果吧的下单与退菜
@@ -69,7 +69,7 @@ beforeAll(async () => {
   ] as const) {
     const r = await api(ctx.app, ctx.owner, 'POST', '/api/items', { name, category, price: price[name] });
     item[name] = r.body.items.find((i: { name: string }) => i.name === name).id;
-    expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/items', { items: [{ id: item[name], stationId: station[st] }] })).status).toBe(200);
+    await mapItems(ctx, [{ id: item[name]!, stationId: station[st] }]);
   }
   expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/rules', { enabled: true })).status).toBe(200);
   expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/rooms/rules', { enabled: true, checkoutMinute: 720, lateFullMinute: 1080, hourlyGraceMinutes: 15, defaultDeposit: 0 })).status).toBe(200);

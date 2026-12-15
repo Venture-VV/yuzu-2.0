@@ -112,8 +112,6 @@ describe('只有「餐饮设置」', () => {
     // 桌台、房型有低消与服务费：照旧要「管理价目」
     expect((await api(ctx.app, lead, 'POST', '/api/admin/dining/tables', { name: 'P1', area: '散桌', seats: 4 })).status).toBe(403);
     expect((await api(ctx.app, lead, 'POST', '/api/admin/dining/room-types', { name: '大包', minSpend: 100000 })).status).toBe(403);
-    // 逐道菜改档口与点单分类的接口照旧要「管理价目」（页面上的那张卡去掉了）
-    expect((await api(ctx.app, lead, 'PUT', '/api/admin/dining/items', { items: [] })).status).toBe(403);
     expect((await api(ctx.app, lead, 'GET', '/api/admin/emenu')).status).toBe(403);
     expect((await api(ctx.app, lead, 'POST', '/api/items', { name: '越权项目', category: '其他', price: 100 })).status).toBe(403);
   });

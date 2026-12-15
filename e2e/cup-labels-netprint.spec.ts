@@ -46,7 +46,7 @@ const findDish = async (page: Page) => {
   return null;
 };
 
-/** 专用档口与一杯水吧饮品（上架、挂到这个档口、不限量）；上次收拾时下架、拿下档口的找回来 */
+/** 专用档口与一杯水吧饮品（上架、挂到这个档口、不限量）；上次收拾时下架的找回来 */
 async function setUp(page: Page): Promise<{ stationId: number; drink: number }> {
   type Admin = { rules: { enabled: boolean }; stations: { id: number; name: string; active: boolean }[] };
   let admin = await getJson<Admin>(page, '/api/admin/dining');
@@ -57,13 +57,6 @@ async function setUp(page: Page): Promise<{ stationId: number; drink: number }> 
   admin = await getJson<Admin>(page, '/api/admin/dining');
   const stationId = admin.stations.find((s) => s.name === STATION)!.id;
   let d = await findDish(page);
-  if (!d) {
-    const it = (await getJson<{ items: { id: number; name: string }[] }>(page, '/api/catalog?all=1')).items.find((i) => i.name === DRINK.name);
-    if (it) {
-      await send(page, 'put', '/api/admin/dining/items', { items: [{ id: it.id, stationId, slot: DRINK.slot }] });
-      d = await findDish(page);
-    }
-  }
   const fields = { name: DRINK.name, category: 'E2E 杯贴', slot: DRINK.slot, stationId, methods: [], addons: [], combo: [] };
   if (d?.deleted) d = (await send<{ dish: DishRow }>(page, 'post', `/api/dining/dishes/${d.id}/restore`, { clientKey: randomUUID(), rev: d.rev })).dish;
   if (!d) d = (await send<{ dish: DishRow }>(page, 'post', '/api/dining/dishes', { clientKey: randomUUID(), ...fields, prices: { standard: DRINK.price }, active: true })).dish;
@@ -165,7 +158,6 @@ test('杯贴页 ?auto=1：服务器直接打到本机记过的标签机，一杯
     if (ids) {
       const dish = await findDish(page);
       if (dish?.active) await send(page, 'post', `/api/dining/dishes/${dish.id}/active`, { clientKey: randomUUID(), active: false, rev: dish.rev });
-      await send(page, 'put', '/api/admin/dining/items', { items: [{ id: ids.drink, stationId: null }] });
       await send(page, 'put', `/api/admin/dining/stations/${ids.stationId}`, { name: STATION, sortOrder: 97, active: false });
     }
     await printer.close();

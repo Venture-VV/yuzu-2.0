@@ -1,4 +1,4 @@
-// S5 餐饮第一步浏览器验收：后台建出品档口、把菜挂到档口、开启餐饮 → 限量（接口设）→ 点单页按桌点菜（限量写剩几份）
+// S5 餐饮第一步浏览器验收：后台建出品档口、在菜品管理里建菜、开启餐饮 → 限量（接口设）→ 点单页按桌点菜（限量写剩几份）
 // → 厨房开始做、出餐、上菜、退菜（接口，限量份数加回）→ 沽清（接口设）后点单页点不了 → 账单里出品状态对。
 // 8.3.23 起旧版沽清、发卡台、收银台删了（店主 2026-12-03 QM9）：限量与沽清改用接口设，账单与结账核对不再在旧版页面上看。
 // 8.3.24 起旧版点单、厨房出品删了（QM10）：点单在新版上点；厨房、上菜、退菜用接口（新版各自的用例见 frontline-kitchen / frontline-tablet.spec.ts），
@@ -11,6 +11,7 @@ import { expect, test, type Page } from '@playwright/test';
 import type { DiningAdmin, DiningMenu, KitchenBoard } from '../src/shared/dining';
 import { formatYuan } from '../src/shared/money';
 import { closeOrderTable, ensureOrderTable } from './dining-table';
+import { ensureDish } from './dish-fixture';
 import { useKitchenScreen } from './kitchen-screen';
 import { clickNav } from './nav';
 import { passPortal } from './portal';
@@ -59,21 +60,13 @@ interface BoardTag {
 
 /** 店主：专用菜品、档口、菜品的档口都准备好（接口办理），开启餐饮、规则恢复默认 */
 async function prepareByApi(page: Page) {
-  for (const d of DISHES) {
-    const items = (await getJson<{ items: { id: number; name: string; active: boolean }[] }>(page, '/api/catalog?all=1')).items;
-    const old = items.find((i) => i.name === d.name);
-    const body = { name: d.name, category: d.category, price: d.price };
-    if (!old) await send(page, 'post', '/api/items', body);
-    else if (!old.active) await send(page, 'put', `/api/items/${old.id}`, { ...body, active: true });
-  }
   let admin = await getJson<DiningAdmin>(page, '/api/admin/dining');
   for (const name of new Set(DISHES.map((d) => d.station))) {
     const old = admin.stations.find((s) => s.name === name);
     if (!old) admin = (await (await send(page, 'post', '/api/admin/dining/stations', { name })).json()) as DiningAdmin;
     else if (!old.active) admin = (await (await send(page, 'put', `/api/admin/dining/stations/${old.id}`, { name, sortOrder: old.sortOrder, active: true })).json()) as DiningAdmin;
   }
-  const items = DISHES.map((d) => ({ id: admin.items.find((i) => i.name === d.name)!.id, stationId: admin.stations.find((s) => s.name === d.station)!.id, slot: d.slot }));
-  await send(page, 'put', '/api/admin/dining/items', { items });
+  for (const d of DISHES) await ensureDish(page.request, { name: d.name, category: d.category, price: d.price, stationId: admin.stations.find((s) => s.name === d.station)!.id, slot: d.slot });
   await send(page, 'put', '/api/admin/dining/rules', { enabled: true, trackServed: true, warnMinutes: 15 });
 }
 
@@ -87,14 +80,7 @@ test.describe('S5 餐饮', () => {
     // 厨房出餐这一步是在厨房屏上点的（2c 起厨房屏默认停用，SM22）
     const restoreScreen = await useKitchenScreen(page.request);
     try {
-      // ① 店主：专用菜品（没有就建）；后台「餐饮」里建档口、把菜挂到档口、开启餐饮（规则先恢复默认）
-      for (const d of DISHES) {
-        const items = (await getJson<{ items: { id: number; name: string; active: boolean }[] }>(page, '/api/catalog?all=1')).items;
-        const old = items.find((i) => i.name === d.name);
-        const body = { name: d.name, category: d.category, price: d.price };
-        if (!old) await send(page, 'post', '/api/items', body);
-        else if (!old.active) await send(page, 'put', `/api/items/${old.id}`, { ...body, active: true });
-      }
+      // ① 店主：后台「餐饮」里建档口、在菜品管理里建菜（没有就建）、开启餐饮（规则先恢复默认）
       await send(page, 'put', '/api/admin/dining/rules', { trackServed: true, warnMinutes: 15 });
       await page.goto('/admin');
       await page.getByTestId('admin-nav-dining').click();
@@ -115,13 +101,8 @@ test.describe('S5 餐饮', () => {
       }
       await page.reload();
       admin = await getJson<DiningAdmin>(page, '/api/admin/dining');
-      // 逐道菜改档口的那张卡 12-10 去掉了（档口跟着分组走，个别菜在「菜品管理」里改）；这里用照旧保留的接口挂档口
-      await send(page, 'put', '/api/admin/dining/items', {
-        items: DISHES.map((d) => ({ id: admin.items.find((i) => i.name === d.name)!.id, stationId: admin.stations.find((s) => s.name === d.station)!.id })),
-      });
-      // 8.1.7：点单分类写明（宫保鸡丁在餐厅，柠檬茶在水吧）
-      admin = await getJson<DiningAdmin>(page, '/api/admin/dining');
-      await send(page, 'put', '/api/admin/dining/items', { items: DISHES.map((d) => ({ id: admin.items.find((i) => i.name === d.name)!.id, slot: d.slot })) });
+      // 菜在菜品管理里建（档口、点单分类写明：宫保鸡丁在餐厅，柠檬茶在水吧；旧的挂档口接口 3e 删了）
+      for (const d of DISHES) await ensureDish(page.request, { name: d.name, category: d.category, price: d.price, stationId: admin.stations.find((s) => s.name === d.station)!.id, slot: d.slot });
       await page.getByTestId('subnav-settings').click();
       const rules = page.getByTestId('dining-rules-card');
       await rules.getByRole('radiogroup', { name: '餐饮功能' }).getByRole('radio', { name: '开启' }).click();

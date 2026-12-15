@@ -13,7 +13,7 @@ import { MP_FOOD_DUPLICATE_DISH, MP_FOOD_LINE_MAX_QUANTITY, MP_FOOD_MAX_LINES, M
 import { buildMpApp } from '../src/server/modules/mp/app';
 import { foodAdminData, foodMenu, makeTableCode, orderFood, tableIdOf } from '../src/server/modules/mp/food';
 import { consistencyChecks } from '../src/server/ops/consistency';
-import { api, setup, type TestContext } from './helpers';
+import { api, mapItems, setup, type TestContext } from './helpers';
 
 const KEY = 'test-gateway-key-0123456789abcdef-0123';
 const SECRET = 'test-code-secret-0123456789abcdef-0123456789';
@@ -43,10 +43,7 @@ beforeAll(async () => {
   const st = await api(ctx.app, ctx.owner, 'POST', '/api/admin/dining/stations', { name: '厨房' });
   expect(st.status, JSON.stringify(st.body)).toBe(200);
   const stationId = st.body.stations.find((s: { name: string }) => s.name === '厨房').id as number;
-  const mapped = await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/items', {
-    items: ['宫保鸡丁', '柠檬茶', '玫瑰花茶', '龙虾'].map((n) => ({ id: item[n], stationId })),
-  });
-  expect(mapped.status, JSON.stringify(mapped.body)).toBe(200);
+  await mapItems(ctx, ['宫保鸡丁', '柠檬茶', '玫瑰花茶', '龙虾'].map((n) => ({ id: item[n]!, stationId })));
   for (const name of ['A8', 'B2']) {
     const tb = await api(ctx.app, ctx.owner, 'POST', '/api/admin/dining/tables', { name, area: '餐厅', seats: 4 });
     expect(tb.status, JSON.stringify(tb.body)).toBe(200);
@@ -453,7 +450,7 @@ describe('一单的上限按后台的设置（N1，主线 8.0.7「经营规则 �
       PRICE[name] = 100;
       snacks.push(id);
     }
-    expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/items', { items: snacks.map((id) => ({ id, stationId: station!.id })) })).status).toBe(200);
+    await mapItems(ctx, snacks.map((id) => ({ id, stationId: station!.id })));
     expect((await saveRules(true, ['宫保鸡丁', '柠檬茶', ...snacks.map((_, i) => `小菜${String(i + 1).padStart(2, '0')}`)])).status).toBe(200);
     await setLimits({ mpFoodMaxQuantity: 200, mpFoodMaxTotalCents: 500_000 });
     const a = await member('演示·点餐上限 200');

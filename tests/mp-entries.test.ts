@@ -19,7 +19,7 @@ import {
 } from '../src/server/modules/mp-entries';
 import { trialChecks } from '../src/server/modules/member-trials';
 import { consistencyChecks } from '../src/server/ops/consistency';
-import { api, setup, type TestContext } from './helpers';
+import { api, mapItems, setup, type TestContext } from './helpers';
 
 let ctx: TestContext;
 let deps: Deps;
@@ -102,13 +102,10 @@ beforeAll(async () => {
   const st = await api(ctx.app, ctx.owner, 'POST', '/api/admin/dining/stations', { name: '厨房' });
   expect(st.status, JSON.stringify(st.body)).toBe(200);
   const stationId = st.body.stations.find((s: { name: string }) => s.name === '厨房').id as number;
-  const mapped = await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/items', {
-    items: [
-      { id: item['宫保鸡丁'], stationId },
-      { id: item['柠檬茶'], stationId },
-    ],
-  });
-  expect(mapped.status, JSON.stringify(mapped.body)).toBe(200);
+  await mapItems(ctx, [
+    { id: item['宫保鸡丁']!, stationId },
+    { id: item['柠檬茶']!, stationId },
+  ]);
   const tb = await api(ctx.app, ctx.owner, 'POST', '/api/admin/dining/tables', { name: 'A8', area: '餐厅', seats: 4 });
   expect(tb.status, JSON.stringify(tb.body)).toBe(200);
   tableId = tb.body.tables.find((t: { name: string }) => t.name === 'A8').id;

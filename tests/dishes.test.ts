@@ -14,7 +14,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { slotKey, type DiningMenu, type DiningReceipt, type KitchenItem } from '../src/shared/dining';
 import { addonNote, composeDishNote, type DishPriceChange, type DishRow, type DishesBoard } from '../src/shared/dishes';
 import { createStaff } from '../src/server/modules/staff';
-import { api, login, PASSWORD, setup, type TestContext } from './helpers';
+import { api, login, mapItems, PASSWORD, setup, type TestContext } from './helpers';
 
 let ctx: TestContext;
 /** 水吧主管：只有水吧的维护权限（没有改价）；厨师长：餐厅的维护权限 + 改价 */
@@ -101,7 +101,7 @@ beforeAll(async () => {
     const r = await api(ctx.app, ctx.owner, 'POST', '/api/items', { name, category, price });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     legacy[name] = r.body.items.find((i: { name: string }) => i.name === name).id;
-    if (at) expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/items', { items: [{ id: legacy[name], stationId: station[at] }] })).status).toBe(200);
+    if (at) await mapItems(ctx, [{ id: legacy[name]!, stationId: station[at] }]);
   }
   // 档口停用：已经挂在上面的菜照旧，新挂的不行
   expect((await api(ctx.app, ctx.owner, 'PUT', `/api/admin/dining/stations/${station['旧档口']}`, { name: '旧档口', sortOrder: 9, active: false })).status).toBe(200);
@@ -570,7 +570,7 @@ describe('维护权限按出品口分三项，改价另一项', () => {
     const legacyDish = async (name: string, category: string, at: string) => {
       const made = await api(ctx.app, ctx.owner, 'POST', '/api/items', { name, category, price: 1200 });
       const id = made.body.items.find((i: { name: string }) => i.name === name).id as number;
-      expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/items', { items: [{ id, stationId: station[at] }] })).status).toBe(200);
+      await mapItems(ctx, [{ id, stationId: station[at] }]);
       return dishOf(name);
     };
     const tea = await legacyDish('冰红茶', '饮品', '水吧');
