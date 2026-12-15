@@ -828,9 +828,11 @@ export function EmenuPage() {
    * 返回 / 退出那一层（8.1.15，TC1–TC10）：左下角的键 + 点开的退出界面。弹窗、抽屉、大图开着或正在输入信息时键不显示。
    * 菜单取不回来、平板点餐没开的那两种画面也有——原来卡在那里只能长按版权行，而那两屏没有版权行
    */
-  const leaveLayer = (where: 'menu' | 'start', tone: string) => (
+  // overDesk：选桌页盖在上面（菜单页那一屏）时不出这个键——选桌页自己有「退出平板点餐」；
+  // 「平板点餐没有开启」「菜单取不回来」那两屏没有选桌页，照旧出
+  const leaveLayer = (where: 'menu' | 'start', tone: string, overDesk = false) => (
     <>
-      {!overlay && phase !== 'input' && <ExitKey kind={layout.preview ? 'preview' : where === 'menu' ? 'back' : 'exit'} tone={tone} onClick={() => setOverlay({ kind: 'leave' })} />}
+      {!overlay && phase !== 'input' && !overDesk && <ExitKey kind={layout.preview ? 'preview' : where === 'menu' ? 'back' : 'exit'} tone={tone} onClick={() => setOverlay({ kind: 'leave' })} />}
       {overlay?.kind === 'leave' && (
         <LeaveSheet
           phase={where}
@@ -1385,8 +1387,7 @@ export function EmenuPage() {
               </span>
             </SmallDialog>
           )}
-          {/* 锁着的选桌页有自己的退出键。点开后仍用同一个退出界面，后面不再压一个可聚焦的键。 */}
-          {(phase !== 'desk' || overlay?.kind === 'leave') && leaveLayer(inMenu ? 'menu' : 'start', inMenu ? 'var(--em-mute)' : menu.rules.coverUrl ? 'var(--em-bg)' : 'var(--em-ink)')}
+          {leaveLayer(inMenu ? 'menu' : 'start', inMenu ? 'var(--em-mute)' : menu.rules.coverUrl ? 'var(--em-bg)' : 'var(--em-ink)', phase === 'desk')}
           <StudioPreviewBand preview={layout.preview} error={layout.previewError} />
           <QueueBar text={bar?.text ?? null} tone={bar?.tone ?? 'calm'} onClick={bar && 'open' in bar && bar.open ? () => setOverlay({ kind: 'pending' }) : undefined} />
           <Toast text={toast} />

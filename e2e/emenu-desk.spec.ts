@@ -45,7 +45,6 @@ function syntheticMenu(): EmenuMenu {
       avoidOptions: [],
       serveOptions: ['即起'],
       idleMinutes: 0,
-      buffetAreas: ['自助区'],
       offHours: 'hide',
       langSwitch: true,
       optionsEn: {},
@@ -70,7 +69,7 @@ function syntheticMenu(): EmenuMenu {
       },
     ],
     later: [],
-    tables: [{ name: 'A5', area: '自助区' }],
+    tables: [],
     meal: 'lunch',
   } as unknown as EmenuMenu;
 }
@@ -157,7 +156,8 @@ test('平板开台：解锁、选菜单、选桌、交给客人、下单带着�
       if (request.method() !== 'GET') return route.abort();
       if (url.pathname === '/api/emenu/menu') {
         menuUrls.push(url.search);
-        return route.fulfill({ json: syntheticMenu() });
+        const menu = syntheticMenu();
+        return route.fulfill({ json: { ...menu, rules: { ...menu.rules, buffetAreas: ['自助区'] }, tables: [{ name: 'A5', area: '自助区' }] } });
       }
       if (url.pathname === '/api/emenu/menus') return route.fulfill({ json: MENUS });
       if (url.pathname === '/api/emenu/tables') {
