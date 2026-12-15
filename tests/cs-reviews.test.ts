@@ -495,6 +495,20 @@ describe('多部门联动、多选责任人、评查导图与应用总开关（K
     expect((await notices(kitchenStaffId)).at(-1)?.title).toContain('已核实');
     // 评查图本店员工可读
     expect((await ctx.app.inject({ method: 'GET', url: `/api/oa/attachments/${reviewImg}`, headers: { cookie: kitchenStaff } })).statusCode).toBe(200);
+
+    // 结果待确认回归（Codex P1）：已生效的多选责任人评查，即使责任人随后改名或停用，带原 clientKey 原样重提仍应返回已生效结果
+    const tempOwnerId = await createStaff(ctx.sql, { username: 'cs_retry_owner', displayName: '原名责任人', role: 'clerk', password: PASSWORD, mustChangePassword: false });
+    const retryKey = randomUUID();
+    const curVer = res.body.version;
+    const retryBody = { clientKey: retryKey, version: curVer, status: 'rectifying', note: '已指定责任人整改', ownerStaffIds: [tempOwnerId] };
+    const firstCommit = await api<CsReviewDetail>(ctx.app, cs, 'POST', `/api/cs-reviews/${id}/review`, retryBody);
+    expect(firstCommit.status, JSON.stringify(firstCommit.body)).toBe(200);
+    await ctx.sql`UPDATE staff SET display_name = '改名后责任人', active = false WHERE id = ${tempOwnerId}`;
+    const replay = await api<CsReviewDetail>(ctx.app, cs, 'POST', `/api/cs-reviews/${id}/review`, retryBody);
+    expect(replay.status, JSON.stringify(replay.body)).toBe(200);
+    expect(replay.body.ownerName).toBe('原名责任人');
+    const badReplay = await api(ctx.app, cs, 'POST', `/api/cs-reviews/${id}/review`, { ...retryBody, note: '换了内容' });
+    expect(code(badReplay)).toBe('IDEMPOTENCY_CONFLICT');
   });
 
   it('应用总开关：关闭后非管理员全部返回 503 CS_REVIEWS_CLOSED，管理员仍可配置开启并记审计', async () => {

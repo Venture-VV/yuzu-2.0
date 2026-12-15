@@ -839,17 +839,18 @@ export async function updateReview(deps: Deps, actor: Actor, id: number, raw: un
   if (b.status !== 'pending' && !b.note) throw unprocessable('NOTE_REQUIRED', '请填写评查结论');
   await deps.sql.begin(async (tx) => {
     await lockOpKey(tx, `cs_review:${b.clientKey}`);
-    const selectedOwners = await assertActiveEmployees(tx, ownerStaffIds, 'OWNER_INVALID', '责任人要选在职员工，请刷新后重选');
-    const resolvedOwnerName = selectedOwners.length ? clip(selectedOwners.map((o) => o.name).join('、'), CS_MAX_OWNER) : b.ownerName;
-
     const [seen] = await tx<{ reviewId: number; status: CsStatus; note: string; ownerName: string; ownerStaffIds: (number | string)[] | null }[]>`
       SELECT review_id, status, note, owner_name, owner_staff_ids FROM cs_review_events WHERE client_key = ${b.clientKey} AND kind = 'review'`;
     if (seen) {
-      if (Number(seen.reviewId) !== id || seen.status !== b.status || seen.note !== b.note || seen.ownerName !== resolvedOwnerName || !sameIds(numArr(seen.ownerStaffIds), ownerStaffIds)) {
+      // 先按稳定请求字段判幂等，再查当前员工在职状态与姓名，防止已生效的多选责任人评查在责任人停用或改名后原样重提被拒（结果待确认）
+      const sameOwner = ownerStaffIds.length > 0 ? sameIds(numArr(seen.ownerStaffIds), ownerStaffIds) : numArr(seen.ownerStaffIds).length === 0 && seen.ownerName === b.ownerName;
+      if (Number(seen.reviewId) !== id || seen.status !== b.status || seen.note !== b.note || !sameOwner) {
         throw IDEMPOTENCY_CONFLICT();
       }
       return;
     }
+    const selectedOwners = await assertActiveEmployees(tx, ownerStaffIds, 'OWNER_INVALID', '责任人要选在职员工，请刷新后重选');
+    const resolvedOwnerName = selectedOwners.length ? clip(selectedOwners.map((o) => o.name).join('、'), CS_MAX_OWNER) : b.ownerName;
     const [r] = await tx<{ status: CsStatus; note: string; ownerName: string; ownerStaffIds: (number | string)[] | null; version: number; deptKey: string; deptName: string }[]>`
       SELECT status, note, owner_name, owner_staff_ids, version, dept_key, dept_name FROM cs_reviews WHERE id = ${id} AND store_id = ${currentStoreId()} FOR UPDATE`;
     if (!r) throw notFound('这条差评不存在');
