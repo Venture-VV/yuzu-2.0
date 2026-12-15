@@ -19,9 +19,12 @@ export type KitchenTicketKind = (typeof KITCHEN_TICKET_KINDS)[number];
 export const KITCHEN_TICKET_ROUTES = ['station', 'pass', 'area'] as const;
 export type KitchenTicketRoute = (typeof KITCHEN_TICKET_ROUTES)[number];
 /** 小单是为什么出的（ZB17） */
-export const KITCHEN_CHANGE_KINDS = ['void', 'urgent', 'fire'] as const;
+// 催单（菜品 SKU 表第 2 批 2c，SM22）：厨房屏停用时催单打一张小单
+export const KITCHEN_CHANGE_KINDS = ['void', 'urgent', 'fire', 'rush'] as const;
 export type KitchenChangeKind = (typeof KITCHEN_CHANGE_KINDS)[number];
-export const KITCHEN_CHANGE_LABELS: Record<KitchenChangeKind, string> = { void: '退菜', urgent: '加急', fire: '起菜' };
+export const KITCHEN_CHANGE_LABELS: Record<KitchenChangeKind, string> = { void: '退菜', urgent: '加急', fire: '起菜', rush: '催单' };
+/** 小单打出来的标题（催单本身带「单」字，不写成「催单单」） */
+export const KITCHEN_CHANGE_TITLES: Record<KitchenChangeKind, string> = { void: '退菜单', urgent: '加急单', fire: '起菜单', rush: '催单' };
 
 /** 传菜方案（ZB3，按店）：不出传菜单 / ① 传菜口（总档口各配一台，出一样的总单）/ ② 区域（一单全部的菜合成一张，打到这桌所在区域的那台，ZB15） */
 export const KITCHEN_PASS_MODES = ['none', 'pass', 'area'] as const;
@@ -33,7 +36,7 @@ export const KITCHEN_AREA_OTHER_LABEL = '其他';
 
 /** 单头的小字：哪一种单（第 1 批的独立档口是「厨房单」） */
 export function kitchenTicketTitle(t: { kind: KitchenTicketKind; route: KitchenTicketRoute; changeKind?: KitchenChangeKind | null }): string {
-  if (t.kind === 'change') return `${KITCHEN_CHANGE_LABELS[t.changeKind ?? 'void']}单`;
+  if (t.kind === 'change') return KITCHEN_CHANGE_TITLES[t.changeKind ?? 'void'];
   if (t.route === 'pass') return '传菜单';
   if (t.route === 'area') return '区域单';
   return t.kind === 'master' ? '总单' : t.kind === 'dish' ? '分单' : '厨房单';

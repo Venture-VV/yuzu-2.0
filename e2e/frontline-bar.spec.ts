@@ -17,6 +17,7 @@ import { expect, request, test, type APIRequestContext, type Browser, type Page 
 import type { DiningReceipt, KitchenBoard } from '../src/shared/dining';
 import type { BoardTag, VisitDetail } from '../src/shared/frontdesk';
 import { expectFits } from './fits';
+import { useKitchenScreen } from './kitchen-screen';
 import { passPortal } from './portal';
 
 const PASSWORD = 'yuzu2026';
@@ -58,6 +59,8 @@ async function send<T = unknown>(page: Page, method: 'post' | 'put', url: string
 // 这一页要餐饮功能开着：同一条 CI 通道里排在前面的用例（如 dining-817）收尾会把它关掉。
 // 关着的就临时打开（只改这一个开关），这个文件跑完恢复原样（照 frontline-tablet、frontline-kitchen 的做法）
 let diningWasOff = false;
+// 热菜套餐里的炒饭在热菜档口开始做、做好是按厨房屏写的（SM22 起厨房屏默认停用，餐厅的菜出单就算已出餐）：临时启用，跑完恢复
+let restoreScreen: ((api?: APIRequestContext) => Promise<void>) | null = null;
 async function ownerRequest(): Promise<APIRequestContext> {
   const api = await request.newContext({ baseURL: BASE });
   const r = await api.post('/api/auth/login', { data: { username: 'linlan', password: PASSWORD } });
@@ -70,12 +73,13 @@ test.beforeAll(async () => {
   expect(res.ok(), `/api/admin/dining → ${res.status()}`).toBe(true);
   diningWasOff = !((await res.json()) as { rules: { enabled: boolean } }).rules.enabled;
   if (diningWasOff) expect((await api.put('/api/admin/dining/rules', { data: { enabled: true } })).ok(), '临时打开餐饮功能').toBe(true);
+  restoreScreen = await useKitchenScreen(api);
   await api.dispose();
 });
 test.afterAll(async () => {
-  if (!diningWasOff) return;
   const api = await ownerRequest();
-  await api.put('/api/admin/dining/rules', { data: { enabled: false } });
+  await restoreScreen?.(api);
+  if (diningWasOff) await api.put('/api/admin/dining/rules', { data: { enabled: false } });
   await api.dispose();
 });
 

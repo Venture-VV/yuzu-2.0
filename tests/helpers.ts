@@ -38,7 +38,9 @@ export async function legacySwitchesOff(sql: Sql): Promise<void> {
   await sql`INSERT INTO settings (key, value) VALUES
     ('technician_rules', ${sql.json(off)}), ('room_rules', ${sql.json(off)}), ('emenu_rules', ${sql.json(off)}), ('location_rules', ${sql.json(off)}),
     -- 8.1.15 块 B1：结账以后先待清台（默认开）；之前的用例按结账后桌台直接可用编写，这里关上，新行为由 tests/dining-v8115*.test.ts 打开了验证
-    ('dining_rules', ${sql.json({ enabled: false, tablesEnabled: false, clearAfterCheckout: false })}),
+    -- 菜品 SKU 表第 2 批 2c（SM22）：厨房屏默认停用（餐厅的菜出单就算已出餐）；之前的用例按厨房屏上开始做、做好编写，这里打开，
+    -- 停用的行为由 tests/kitchen-screen.test.ts 关了验证
+    ('dining_rules', ${sql.json({ enabled: false, tablesEnabled: false, clearAfterCheckout: false, kitchenScreen: true })}),
     ('erp_modules', ${sql.json({ canteen: false, patrol: false })}),
     ('wecom_weekly_push', 'false'::jsonb),
     -- 自动补货（8.0.20 新加的）到点会自己建采购单草稿，结果随钟点变；别的用例里关着，它自己的用例里打开
@@ -655,6 +657,8 @@ export const ALL_MIGRATIONS: readonly string[] = [
   '911_room_type_import_validate.sql',
   '912_cs_reviews.sql',
   '913_cs_reviews_validate.sql',
+  '914_kitchen_rush_slip.sql',
+  '915_kitchen_rush_slip_validate.sql',
   '920_org_layout_op.sql',
   '921_org_layout_op_validate.sql',
   '922_menu_replace.sql',

@@ -11,6 +11,7 @@ import { expect, test, type Page } from '@playwright/test';
 import type { DiningAdmin, DiningMenu, KitchenBoard } from '../src/shared/dining';
 import { formatYuan } from '../src/shared/money';
 import { closeOrderTable, ensureOrderTable } from './dining-table';
+import { useKitchenScreen } from './kitchen-screen';
 import { clickNav } from './nav';
 import { passPortal } from './portal';
 
@@ -83,6 +84,8 @@ test.describe('S5 餐饮', () => {
   test('后台建档口、挂菜、开启 → 限量 → 点单 → 厨房出餐 → 上菜 → 退菜 → 沽清 → 账单', async ({ page }) => {
     await login(page, 'linlan');
     let table: { name: string; sessionId: number } | null = null;
+    // 厨房出餐这一步是在厨房屏上点的（2c 起厨房屏默认停用，SM22）
+    const restoreScreen = await useKitchenScreen(page.request);
     try {
       // ① 店主：专用菜品（没有就建）；后台「餐饮」里建档口、把菜挂到档口、开启餐饮（规则先恢复默认）
       for (const d of DISHES) {
@@ -231,6 +234,7 @@ test.describe('S5 餐饮', () => {
       if (table) await closeOrderTable(page.request, table.name);
       const res = await page.request.put('/api/admin/dining/rules', { data: { enabled: false } });
       expect(res.ok(), await res.text()).toBe(true);
+      await restoreScreen();
     }
   });
 

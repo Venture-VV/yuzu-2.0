@@ -7,6 +7,14 @@
 import { renderReceipt } from './print-raster';
 import { pickupLabel } from '@shared/dining-meals';
 import { KITCHEN_CHANGE_LABELS, KITCHEN_REPRINT_TITLES, type KitchenChangeKind, type KitchenPrintReason } from '@shared/kitchen-print';
+
+/** 小单第一行：这几样怎么了（催单：厨房屏停用时服务员催的，SM22） */
+const CHANGE_LEADS: Record<KitchenChangeKind, string> = {
+  void: '下面这几样退了，不用做了',
+  urgent: '下面这几样加急，先做',
+  fire: '下面这几样起菜，可以做了',
+  rush: '下面这几样客人在催，请尽快出',
+};
 import { copyLineName, copyLineNote } from '@shared/dish-print-stations';
 import { formatYuan } from '@shared/money';
 import { columnsOf, EscPos, textWidth } from './escpos';
@@ -141,7 +149,7 @@ export function buildKitchenTicket(d: KitchenTicketDoc, meta: KitchenSlipMeta): 
   }
   if (d.change) {
     p.bold(true);
-    text(d.change.kind === 'void' ? '下面这几样退了，不用做了' : d.change.kind === 'urgent' ? '下面这几样加急，先做' : '下面这几样起菜，可以做了');
+    text(CHANGE_LEADS[d.change.kind]);
     if (d.change.note) text(`${KITCHEN_CHANGE_LABELS[d.change.kind]}原因：${d.change.note}`);
     p.bold(false);
   }
