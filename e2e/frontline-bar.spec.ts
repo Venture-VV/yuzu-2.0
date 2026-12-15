@@ -543,8 +543,9 @@ const tearDownExtra = (page: Page, x: Extra | null) =>
       )
     : Promise.resolve();
 
-const order = (page: Page, visitId: number, itemId: number, price: number) =>
-  send(page, 'post', '/api/dining/orders', { clientKey: randomUUID(), visitId, lines: [{ itemId, quantity: 1 }], expectedTotal: price });
+/** 刷手牌点一份；deliverRoom：送到客房（点单页只刷手牌不能点餐厅的菜，要开台或送到客房，菜品 SKU 表第 2 批 SM17） */
+const order = (page: Page, visitId: number, itemId: number, price: number, deliverRoom?: string) =>
+  send(page, 'post', '/api/dining/orders', { clientKey: randomUUID(), visitId, lines: [{ itemId, quantity: 1 }], expectedTotal: price, ...(deliverRoom ? { deliverRoom } : {}) });
 const statusOf = async (page: Page, id: number) => (await getJson<KitchenBoard>(page, '/api/kitchen')).items.find((k) => k.id === id)?.status;
 const partStatus = async (page: Page, id: number) => (await getJson<KitchenBoard>(page, '/api/kitchen')).parts?.find((p) => p.id === id)?.status;
 
@@ -763,7 +764,8 @@ test.describe('前端线 · 吧台（新版）· 照旧版补的', () => {
       x = await setUpExtra(page);
       const [g] = await checkin(page, ['E2E 前端线吧台套餐']);
       visits.push(g!.visitId);
-      await order(page, g!.visitId, x.setHot, SET_HOT.price);
+      // 热菜套餐是餐厅的菜：送到客房点（还是这张手牌的单）
+      await order(page, g!.visitId, x.setHot, SET_HOT.price, 'E2E801');
       await order(page, g!.visitId, x.setBar, SET_BAR.price);
       const barNo = await lastPickup(page, g!.visitId);
       const board = await getJson<KitchenBoard>(page, '/api/kitchen');

@@ -116,7 +116,11 @@ async function tearDown(page: Page, visits: number[], ids: { stationId: number; 
   await send(page, 'put', `/api/admin/dining/stations/${ids.stationId}`, { name: STATION, sortOrder: 95, active: false });
 }
 
-/** 发一张女宾牌（不结账，留在店里），点一道专用的菜；返回牌号、来访、出品单 */
+/**
+ * 发一张女宾牌（不结账，留在店里），点一道专用的菜；返回牌号、来访、出品单、传菜口那一格。
+ * 菜品 SKU 表第 2 批（SM17）：点单页只刷手牌不能点餐厅的菜（要开台），这里点成「送到客房」（还是这张手牌的单，
+ * 房号用 K + 牌号）；传菜口在「房 K牌号」那一格，敲牌号、滴卡照样筛到这一格（按格里每道菜的手牌筛）
+ */
 async function guestWithDish(page: Page, dishId: number, label: string) {
   const board = await getJson<{ tags: BoardTag[] }>(page, '/api/frontdesk/board');
   const free = board.tags.filter((t) => t.zone === 'female' && t.kind === 'normal' && t.active && !t.locked && !t.visit);
@@ -124,9 +128,10 @@ async function guestWithDish(page: Page, dishId: number, label: string) {
   await send(page, 'post', '/api/frontdesk/checkins', { clientKey: randomUUID(), guests: [{ tagCode: code, zone: 'female', guestLabel: label }] });
   const after = await getJson<{ tags: BoardTag[] }>(page, '/api/frontdesk/board');
   const visitId = after.tags.find((t) => t.code === code)!.visit!.id;
-  await send(page, 'post', '/api/dining/orders', { clientKey: randomUUID(), visitId, lines: [{ itemId: dishId, quantity: 2 }], expectedTotal: DISH.price * 2 });
+  const room = `K${code}`;
+  await send(page, 'post', '/api/dining/orders', { clientKey: randomUUID(), visitId, deliverRoom: room, lines: [{ itemId: dishId, quantity: 2 }], expectedTotal: DISH.price * 2 });
   const k = (await getJson<KitchenBoard>(page, '/api/kitchen')).items.find((x) => x.tagCode === code && x.name === DISH.name && x.status === 'queued')!;
-  return { code, visitId, itemId: k.id };
+  return { code, visitId, itemId: k.id, where: `房 ${room}` };
 }
 
 /** 人手敲字的间隔（毫秒）：deskCard 把 50 毫秒以内、至少 4 位的一串当读卡器（同 frontline-leisure.spec.ts） */
@@ -232,7 +237,7 @@ test.describe('前端线 · 后厨出品（新版）', () => {
       await openStation(page, STATION);
       const row = page.getByTestId(`kitchen-row-i${g.itemId}`);
       await expect(row).toContainText(DISH.name);
-      await expect(row).toContainText(`手牌 ${g.code}`);
+      await expect(row).toContainText(g.where);
       await expect(row).toContainText('待做');
       // 进化线 F3：档口屏（选中这一道的详情、页头说明）不出现「暂未开放」
       await expect(page.getByTestId('kitchen-detail')).toBeVisible();
@@ -254,10 +259,10 @@ test.describe('前端线 · 后厨出品（新版）', () => {
       await page.keyboard.press('F7');
       await expect(recent).toContainText(`撤回了「开始做 ${DISH.name} ×2」`);
       await expect(row).toContainText('待做');
-      // 传菜口：这张手牌一格
+      // 传菜口：这张手牌的单一格（送到客房的在「房」那一格）
       await page.keyboard.press('Alt+2');
       await expect(page.getByTestId('kitchen-title')).toContainText('传菜口');
-      const cell = page.getByTestId(`kitchen-cell-手牌 ${g.code}`);
+      const cell = page.getByTestId(`kitchen-cell-${g.where}`);
       await expect(cell).toBeVisible();
       await expect(cell).toContainText('齐了 0 / 1');
       // 进化线 S2 第 9 条：送出、同区一趟送、撤回上一趟、换传菜口不显示；键盘按到照样提示「暂未开放」
@@ -323,7 +328,7 @@ test.describe('前端线 · 后厨出品（新版）· 刷卡', () => {
       await bindCard(page, pool.find((x) => x.code === g.code)!.id, CARD.guest);
       await page.goto(NEW_URL);
       await page.getByTestId('kitchen-screen-pass').click();
-      await expect(page.getByTestId(`kitchen-cell-手牌 ${g.code}`)).toBeVisible();
+      await expect(page.getByTestId(`kitchen-cell-${g.where}`)).toBeVisible();
       const input = page.getByTestId('kitchen-input');
 
       // 快的读卡器：等于敲了牌号，筛到这一格；框里是牌号，不是卡号
@@ -446,7 +451,7 @@ test.describe('前端线 · 后厨出品（新版）· 照旧版补的（8.3.24�
       }
       // 店主：传菜口选甲那一格，F6 上菜（一道直接上，整道 2 份）
       await page.keyboard.press('Alt+2');
-      const cellA = page.getByTestId(`kitchen-cell-手牌 ${a.code}`);
+      const cellA = page.getByTestId(`kitchen-cell-${a.where}`);
       await expect(cellA).toContainText('齐了 1 / 1', { timeout: 15_000 });
       await cellA.click();
       await expect(page.getByTestId('kitchen-key-F6')).toContainText('上菜');
@@ -467,7 +472,7 @@ test.describe('前端线 · 后厨出品（新版）· 照旧版补的（8.3.24�
           await v3.goto(NEW_URL);
           await expect(v3.getByTestId('kitchen-who')).toContainText('只能看');
           await v3.getByTestId('kitchen-screen-pass').tap();
-          const cellB = v3.getByTestId(`kitchen-cell-手牌 ${b.code}`);
+          const cellB = v3.getByTestId(`kitchen-cell-${b.where}`);
           await cellB.tap();
           const act = v3.getByTestId('kitchen-act-cell-F6');
           await expect(act).toBeVisible();

@@ -90,7 +90,8 @@ test.describe('8.0.20 进销存做深与客房', () => {
       guests: [{ tagCode: tag, zone: 'male', guestLabel: 'E2E 扣料' }],
     });
     const visitId = checked.visits[0]!.id;
-    await send(page.request, 'post', '/api/dining/orders', { clientKey: randomUUID(), visitId, lines: [{ itemId, quantity: 2 }], expectedTotal: 9600 });
+    // 菜品 SKU 表第 2 批（SM17）：点单页只刷手牌不能点餐厅的菜（要开台），这里点成送到客房（还是这张手牌的单）
+    await send(page.request, 'post', '/api/dining/orders', { clientKey: randomUUID(), visitId, deliverRoom: 'E2E802', lines: [{ itemId, quantity: 2 }], expectedTotal: 9600 });
     const kitchen = await get<{ items: { id: number; visitId: number; name: string }[] }>(page.request, '/api/kitchen');
     const ticket = kitchen.items.find((k) => k.visitId === visitId && k.name === dish)!;
     await send(page.request, 'post', `/api/kitchen/items/${ticket.id}/done`, {});
