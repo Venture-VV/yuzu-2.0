@@ -67,6 +67,8 @@ verify 要一个本机的 PostgreSQL、账号能建库。地址取 `VERIFY_DATAB
 | 1      | ✗ 有用例没过、重试后才过（算没过）、`cli check` 没过、构建没过 | 屏幕上有每条没过的用例的标题、位置、报错头几行与截图路径（`.cache/verify/test-results/`）；修了再跑。要看过程加 `--trace` |
 | 3      | 受阻未测                                                       | 连不上数据库、超过时限。PR 说明里照写「受阻未测——原因」，**不写通过**；交给 CI                                            |
 
+浏览器验收按源码摘要与整份前后端产物核对缓存。每轮先在 `.cache/verify/` 建独立运行副本，页面、脚本、服务端、灌演示数据和自检全程用同一份，退出时清除。其间重建 `dist/` 不会影响换岗登录。复制时发现文件不一致会报受阻，请先核对并发构建。
+
 完整输出在 `.cache/verify/verify.log`，应用日志在 `.cache/verify/app.log`，上一次的结论在 `.cache/verify/last.json`（都不进 Git）。
 
 `--serve` 是给「想亲眼看一下」用的：它打印应用地址，演示账号见 [`docs/EVALUATION.md`](EVALUATION.md) 第 2 节；可以自己写几行 Playwright 脚本点开改到的页面、截图看。这一步不强制，改了页面版式、说不清用例覆盖到没有时值得做。

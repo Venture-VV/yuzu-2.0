@@ -20,12 +20,13 @@
 
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { run, SEEDS, stop, waitHealthy } from './ci/e2e-lanes.mjs';
-import { loadTimings } from './ci/shards.mjs';
+import { buildDigest, verifyCopy } from './workspace/verify-build.mjs';
+import { estimate, loadTimings } from './ci/shards.mjs';
 import { databaseUrl, DB_PREFIX, DEFAULT_BUDGET, isLocalDatabase, pickSpecs, PROJECT, runDbName, specArg, staleDatabases, summarize, templateDbName, timeBucket, verifyLine } from './verify-plan.mjs';
 
 const ROOT = resolve(fileURLToPath(import.meta.url), '../..');
@@ -61,6 +62,7 @@ function digest(paths) {
 }
 
 const BUILD_INPUTS = [
+  'package.json',
   'package-lock.json',
   'vite.config.ts',
   'tsconfig.json',
@@ -70,7 +72,7 @@ const BUILD_INPUTS = [
   'scripts/dvh-fallback.ts',
   'scripts/check-ocr-assets.mjs',
 ];
-const BUILD_OUTPUTS = ['dist/server/index.js', 'dist/server/cli.js', 'dist/client/index.html'];
+const DIST = resolve(ROOT, 'dist');
 
 function stamps() {
   const src = walkFiles('src');
@@ -81,24 +83,22 @@ function stamps() {
   };
 }
 
-const outputMtimes = () => BUILD_OUTPUTS.map((f) => (existsSync(resolve(ROOT, f)) ? Math.round(statSync(resolve(ROOT, f)).mtimeMs) : 0));
-
-/** 构建：源码内容没变、产物还是上次那一份就跳过 */
+/** 构建命中要同时满足源码与完整前后端产物一致。另一路写 dist 时绝不使用半份产物。 */
 async function ensureBuild(buildStamp, log) {
   const file = resolve(CACHE, 'build.json');
-  let last = null;
   try {
-    last = JSON.parse(readFileSync(file, 'utf8'));
+    const last = JSON.parse(readFileSync(file, 'utf8'));
+    if (last.stamp === buildStamp && last.output && last.output === buildDigest(DIST)) return { built: false, output: last.output };
   } catch {
-    last = null;
+    // 首次、旧格式、缓存失效或文件不全，重新构建。
   }
-  const mt = outputMtimes();
-  if (last && last.stamp === buildStamp && mt.every((m, i) => m > 0 && m === last.outputs[i])) return { built: false };
   const started = Date.now();
   const code = await run('npm', ['run', 'build'], { env: {}, log, prefix: '[构建]', echo: onlyProblems });
   if (code !== 0) throw new Stop('构建没过（npm run build），完整输出在 .cache/verify/verify.log', 'fail');
-  writeFileSync(file, JSON.stringify({ stamp: buildStamp, outputs: outputMtimes() }));
-  return { built: true, seconds: Math.round((Date.now() - started) / 1000) };
+  const output = buildDigest(DIST);
+  if (stamps().build !== buildStamp) throw new Stop('构建期间源码发生变化，请在独立工作树重试');
+  writeFileSync(file, JSON.stringify({ stamp: buildStamp, output }));
+  return { built: true, seconds: Math.round((Date.now() - started) / 1000), output };
 }
 
 // ───────────────────────── 数据库 ─────────────────────────
@@ -186,7 +186,7 @@ async function dropDatabase(admin, name) {
 }
 
 /** 灌好演示数据并自检过的模板库：按「服务端代码 + 时段」缓存，没有就建（约 12 秒） */
-async function ensureTemplate(admin, adminUrl, key, log) {
+async function ensureTemplate(admin, adminUrl, key, log, runtime) {
   const find = async () => (await admin`SELECT datname FROM pg_database WHERE datname LIKE ${`${DB_PREFIX}tpl_${key}_%`} ORDER BY datname DESC LIMIT 1`)[0]?.datname ?? null;
   const existing = await find();
   if (existing) return { name: existing, built: false };
@@ -198,9 +198,9 @@ async function ensureTemplate(admin, adminUrl, key, log) {
     const started = Date.now();
     const building = `${DB_PREFIX}building_${Math.floor(started / 1000)}_${process.pid}`;
     await admin.unsafe(`CREATE DATABASE ${quoteIdent(building)}`);
-    const env = { DATABASE_URL: databaseUrl(adminUrl, building), APP_ENV: 'development' };
+    const env = { DATABASE_URL: databaseUrl(adminUrl, building), APP_ENV: 'development', STATIC_DIR: runtime.client };
     for (const cmd of [...SEEDS, 'check']) {
-      const code = await run(process.execPath, ['dist/server/cli.js', cmd], { env, log, prefix: '[演示库]', echo: onlyProblems });
+      const code = await run(process.execPath, [runtime.cli, cmd], { env, log, prefix: '[演示库]', echo: onlyProblems });
       if (code !== 0) {
         await dropDatabase(admin, building).catch(() => {});
         // 灌完演示数据自检没过是真问题（这次改动把演示数据或自检弄坏了）；灌不进去多半是环境
@@ -252,7 +252,14 @@ function parseArgs(argv) {
 
 /** 这次跑哪些：指定了就用指定的；没指定按测试计划挑 */
 async function choose(args) {
-  if (args.specs.length) return { run: args.specs.map((file) => ({ file, seconds: 0, why: '指定的' })), left: [], reason: '' };
+  if (args.specs.length) {
+    const durations = estimate(
+      args.specs.map((file) => PROJECT + '|' + file),
+      loadTimings().e2e,
+    );
+    const run = args.specs.map((file, i) => ({ file, seconds: Math.max(1, Math.round(durations[i].seconds)), why: '指定的' }));
+    return { run, left: [], reason: '' };
+  }
   const { collectRepo, makePlan, moduleKeywords, specMatches } = await import('./test-plan.mjs');
   const repo = collectRepo({ base: args.base, head: null });
   const plan = makePlan(repo);
@@ -306,6 +313,7 @@ async function main() {
   const log = createWriteStream(resolve(CACHE, 'verify.log'));
   let admin = null;
   let app = null;
+  let runtime = null;
   let dbName = null;
   try {
     admin = await openAdmin(adminUrl);
@@ -316,18 +324,25 @@ async function main() {
       await dropDatabase(admin, name).catch(() => {});
 
     const stamp = stamps();
-    const build = await ensureBuild(stamp.build, log);
+    let build;
+    try {
+      build = await ensureBuild(stamp.build, log);
+      runtime = verifyCopy(DIST, CACHE, build.output);
+    } catch (error) {
+      if (error instanceof Stop) throw error;
+      throw new Stop('构建文件不可读或复制时有变化，请检查工作树与磁盘后重试');
+    }
     console.log(build.built ? `构建：${build.seconds} 秒` : '构建：源码没变，用上次的');
     const key = createHash('sha1').update(stamp.server).update(timeBucket(Date.now())).digest('hex').slice(0, 12);
-    const template = await ensureTemplate(admin, adminUrl, key, log);
+    const template = await ensureTemplate(admin, adminUrl, key, log, runtime);
     console.log(template.built ? `演示库：新灌一份模板（${template.seconds} 秒）` : '演示库：用缓存的模板');
     dbName = runDbName(Date.now(), process.pid);
     await admin.unsafe(`CREATE DATABASE ${quoteIdent(dbName)} TEMPLATE ${quoteIdent(template.name)}`);
 
     const port = await freePort();
-    const env = { DATABASE_URL: databaseUrl(adminUrl, dbName), PORT: String(port), APP_ENV: 'development' };
+    const env = { DATABASE_URL: databaseUrl(adminUrl, dbName), PORT: String(port), APP_ENV: 'development', STATIC_DIR: runtime.client };
     const appLog = createWriteStream(resolve(CACHE, 'app.log'));
-    app = spawn(process.execPath, ['dist/server/index.js'], { cwd: ROOT, env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+    app = spawn(process.execPath, [runtime.app], { cwd: ROOT, env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
     app.stdout.pipe(appLog);
     app.stderr.pipe(appLog);
     const base = `http://127.0.0.1:${port}`;
@@ -380,7 +395,7 @@ async function main() {
       /* 没写出报告：按退出码算 */
     }
     // 与 CI 的每条通道一样：应用开着时自检（会员、营业口径、库存、前台全部 ✓）
-    const check = (await run(process.execPath, ['dist/server/cli.js', 'check'], { env, log, prefix: '[自检]', echo: onlyProblems })) === 0;
+    const check = (await run(process.execPath, [runtime.cli, 'check'], { env, log, prefix: '[自检]', echo: onlyProblems })) === 0;
     const ok = code === 0 && stats.failed === 0 && stats.flaky === 0 && check;
     for (const f of stats.failures) {
       console.log(`\n✗ ${f.title}（${f.file}）${f.flaky ? '——重试后才过' : ''}\n  ${f.error}`);
@@ -392,7 +407,11 @@ async function main() {
     if (!(e instanceof Stop) || e.status === 'usage') throw e;
     return finish({ status: e.status, reason: e.message });
   } finally {
-    if (app) await stop(app);
+    try {
+      if (app) await stop(app);
+    } finally {
+      runtime?.close();
+    }
     if (admin) {
       if (dbName && !args.keep) await dropDatabase(admin, dbName).catch(() => {});
       else if (dbName) console.log(`库留着：${dbName}（用完 DROP DATABASE）`);
