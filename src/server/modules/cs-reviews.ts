@@ -1,36 +1,41 @@
-// CRM「客服」板块 · 差评评查与部门联动（店主 2026-12-09 KF1–KF12，docs/CS_REVIEWS.md）。
+// WCP 应用工作台 · 差评公示与多部门联动（docs/CS_REVIEWS.md；迁移 912、968）：
 //
 // 谁能做什么：
-//   · 看：登录的员工都能看全部门的差评（KF3「公示栏全店可看」；点餐平板、他店查询、设计师这几种专用账号不算）；
-//   · 登记、评查、转发、批量闭环、导出、看抄送记录：「差评评查 · 管理」csReview.manage（KF7：总经办、客服部）；
-//   · 回复整改：差评所在部门现在的负责人（KF5，组织架构里的主管，与 oa/org.ts 的 effectiveHead 同一个口径）。
-// 抄送（KF2、KF8）：登记、转发、评查更新、批量闭环都在同一个事务里记一次发送（cs_review_sends），强制抄送涉及部门的负责人
-//   （cs_review_recipients，部门没有负责人记「没有负责人」），并给收件人与负责人发站内通知（oa notify，员工小程序读同一个接口）。
-//   负责人在「差评公示」里打开这条差评记「看过」（KF10）。
-// 操作编号：每个写操作带 clientKey，新表自带唯一（差评、发送按编号唯一，流水按编号 + 差评唯一）；同编号原样重提返回原来的结果，
-//   内容不同拒绝（IDEMPOTENCY_CONFLICT）。
+//   · 看：登录的员工都能看全部门的差评公示（KF3，专用账号不算）；应用开关（settings.cs_reviews_settings.enabled）关闭时，
+//     普通员工与员工小程序接口返回 503 CS_REVIEWS_CLOSED，有管理权限的管理员仍可进 WCP 应用工作台重新开启；
+//   · 管理（登记、评查、转发、批量闭环、导出、看抄送记录、应用开关设置）：「差评公示 · 管理」csReview.manage
+//     （默认收敛为店主、店总、总经办、大客户部负责人与员工；超级管理员固定全权限）；
+//   · 回复整改：差评涉及的任一部门现在的 WCP 负责人（KF5，与 oa/org.ts 的 effectiveHead 同一个口径）。
+// 抄送与通知（KF2、KF8）：
+//   · 登记支持多选部门，登记、转发、评查更新、批量闭环在同一事务里记一次发送（cs_review_sends），强制抄送全部涉及部门的 WCP 负责人；
+//   · 实时评查支持多选责任人并导入图片（挂在 cs_review_event 上），保存时将责任人选择同步抄送给全部涉及部门负责人并通知所选责任人；
+//   · 负责人在网页或员工小程序里打开差评或回复整改，自动标记 cs_review_recipients 与关联的 oa_notifications 已读，并改变待回复/待复核状态。
+// 操作编号：每个写操作带 clientKey，新表自带唯一；同编号原样重提返回原来的结果，内容不同拒绝（IDEMPOTENCY_CONFLICT）。
 // 锁（docs/LOCKING.md「客服：差评评查」）：
-//   · 登记：操作编号的咨询锁 → 查编号 → 插入差评 → 发送、收件人 → 流水 → 通知；不锁已有的行；
-//   · 评查：操作编号的咨询锁 → 差评一行 FOR UPDATE（带版本）→ 改 → 发送 → 流水 → 通知；
-//   · 批量闭环：操作编号的咨询锁 → 这几条差评按 id 升序 FOR UPDATE → 同上；
-//   · 转发：操作编号的咨询锁 → 这几条差评按 id 升序 FOR SHARE → 发送 → 流水 → 通知；
-//   · 回复：操作编号的咨询锁 → 差评一行 FOR SHARE → 流水 → 通知（与评查互不改同一行，FOR SHARE 只挡住同时闭环）；
-//   · 看过：只改自己那几行收件人的 read_at（不锁差评）。
+//   · 设置：lockSettings(tx) → settings；
+//   · 登记：操作编号咨询锁 → 查编号 → 插入差评与关联部门 → 绑定图片 → 发送、收件人 → 流水 → 通知；
+//   · 评查：操作编号咨询锁 → 差评一行 FOR UPDATE（带版本）→ 改 → 绑定评查图片 → 发送 → 流水 → 通知；
+//   · 批量闭环：操作编号咨询锁 → 这几条差评按 id 升序 FOR UPDATE → 同上；
+//   · 转发：操作编号咨询锁 → 这几条差评按 id 升序 FOR SHARE → 发送 → 流水 → 通知；
+//   · 回复：操作编号咨询锁 → 差评一行 FOR SHARE → 流水 → 绑定整改图片 → 标已读（抄送 + 通知）→ 通知；
+//   · 看过：只改自己名下收件人与关联站内通知的 read_at（不锁差评）。
 
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import {
   canMoveStatus,
+  CS_ACTIVITY_LIMIT,
   CS_BATCH_CLOSE_NOTE,
   CS_BATCH_CLOSE_OWNER,
-  CS_ACTIVITY_LIMIT,
   CS_DUE_HOURS,
   CS_MAX_BATCH,
   CS_MAX_CONTENT,
+  CS_MAX_DEPTS,
   CS_MAX_FORWARD_NOTE,
   CS_MAX_IMAGES,
   CS_MAX_NOTE,
   CS_MAX_OWNER,
+  CS_MAX_OWNERS,
   CS_MAX_PICK,
   CS_MAX_RECIPIENTS,
   CS_MAX_SUMMARY,
@@ -40,19 +45,25 @@ import {
   CS_STATUS_LABELS,
   CS_STATUSES,
   csRangeDates,
+  DEFAULT_CS_REVIEW_SETTINGS,
+  normalizeCsReviewSettings,
   rankDepts,
   type CsActivity,
   type CsBatchResult,
   type CsDepartment,
+  type CsDeptHead,
   type CsEvent,
+  type CsHeadCc,
   type CsImage,
   type CsMe,
   type CsRankRange,
   type CsRanking,
   type CsRecipient,
+  type CsReviewDept,
   type CsReviewDetail,
   type CsReviewPage,
   type CsReviewRow,
+  type CsReviewSettings,
   type CsSendKind,
   type CsSendLog,
   type CsSendPage,
@@ -69,14 +80,18 @@ import { writeAudit } from '../lib/audit';
 import type { Actor, Deps } from '../lib/context';
 import { csvReply, toCsv } from '../lib/csv';
 import { todayIn } from '../lib/dates';
-import { conflict, forbidden, notFound, unprocessable } from '../lib/errors';
+import { AppError, conflict, forbidden, notFound, unprocessable } from '../lib/errors';
 import { lockOpKey } from '../lib/fences';
+import { lockSettings } from '../lib/rule-settings';
 import { currentStoreId } from '../lib/store-context';
 import { dateSchema, idParam, parse } from '../lib/validate';
 import { bindAttachments, loadOrg, notify, NOT_EMPLOYEE_ROLES, registerAttachmentRef } from './oa/index';
 
 const IMAGE_REF = 'cs_review';
+const EVENT_IMAGE_REF = 'cs_review_event';
 const MANAGE = 'csReview.manage' as const;
+export const CS_REVIEWS_SETTINGS_KEY = 'cs_reviews_settings';
+
 const IDEMPOTENCY_CONFLICT = () => conflict('IDEMPOTENCY_CONFLICT', '该操作编号已用于另一笔不同的业务，请刷新页面后重新发起');
 const PAGE_DEFAULT = 50;
 const PAGE_MAX = 200;
@@ -88,13 +103,55 @@ function assertEmployee(actor: Actor) {
   if (!isEmployee(actor)) throw forbidden('这个账号不是员工账号，看不了差评公示');
 }
 
-// 差评的附图：登录的员工都能看（公示栏全店可看，KF3）——只限本店的差评（Codex 审查 #356：附件接口不看门店，这里核对）；
-// strict：挂上以后上传的人也要过这条核对（换了门店或改成非员工账号就看不到）
+// ───────────────────────── 应用开关设置 ─────────────────────────
+
+export async function loadCsReviewSettings(db: Db): Promise<CsReviewSettings> {
+  const [row] = await db<{ value: Partial<CsReviewSettings> }[]>`SELECT value FROM settings WHERE key = ${CS_REVIEWS_SETTINGS_KEY}`;
+  return normalizeCsReviewSettings(row?.value ?? DEFAULT_CS_REVIEW_SETTINGS);
+}
+
+export async function saveCsReviewSettings(tx: Tx, patch: Partial<CsReviewSettings>, staffId: number): Promise<CsReviewSettings> {
+  await lockSettings(tx);
+  const cur = await loadCsReviewSettings(tx);
+  const next = normalizeCsReviewSettings({ ...cur, ...patch });
+  await tx`
+    INSERT INTO settings (key, value, updated_by, updated_at)
+    VALUES (${CS_REVIEWS_SETTINGS_KEY}, ${tx.json(next as never)}, ${staffId}, now())
+    ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_by = EXCLUDED.updated_by, updated_at = now()`;
+  return next;
+}
+
+/** 员工端读/回复前核对应用开关：关闭时非管理人员返回 503 CS_REVIEWS_CLOSED，管理员在 WCP 后台仍可查看并重新开启 */
+async function assertEnabledForViewer(db: Db, actor: Actor): Promise<CsReviewSettings> {
+  const settings = await loadCsReviewSettings(db);
+  if (!settings.enabled && !can(actor, MANAGE)) {
+    throw new AppError(503, 'CS_REVIEWS_CLOSED', '差评公示应用当前已关闭，请联系管理员在 WCP 应用工作台开启');
+  }
+  return settings;
+}
+
+// 差评附图与评查/整改附图：登录的员工都能看（只限本店的差评，strict 核对；应用关闭时非管理人员不可读）
 registerAttachmentRef(
   IMAGE_REF,
   async (db, actor, refId) => {
     if (!isEmployee(actor)) return false;
+    const settings = await loadCsReviewSettings(db);
+    if (!settings.enabled && !can(actor, MANAGE)) return false;
     const [r] = await db<{ id: number }[]>`SELECT id FROM cs_reviews WHERE id = ${refId} AND store_id = ${currentStoreId()}`;
+    return !!r;
+  },
+  { strict: true },
+);
+
+registerAttachmentRef(
+  EVENT_IMAGE_REF,
+  async (db, actor, refId) => {
+    if (!isEmployee(actor)) return false;
+    const settings = await loadCsReviewSettings(db);
+    if (!settings.enabled && !can(actor, MANAGE)) return false;
+    const [r] = await db<{ id: number }[]>`
+      SELECT e.id FROM cs_review_events e JOIN cs_reviews r ON r.id = e.review_id
+      WHERE e.id = ${refId} AND r.store_id = ${currentStoreId()}`;
     return !!r;
   },
   { strict: true },
@@ -103,11 +160,8 @@ registerAttachmentRef(
 // ───────────────────────── 部门与负责人 ─────────────────────────
 
 /**
- * 部门现在的负责人（KF5；店主 2026-12-14「登记差评时选部门，按汤崎 OA 小程序里的部门负责人抄送」）：
- * 直接用 OA 组织架构的 loadOrg / effectiveHead——汤崎 WCP 小程序通讯录给每个部门标的「主管」、WCP 审批找的主管都是它，
- * 不在这里另写一份同口径的查询，免得两边以后改得不一样。指定的主管在职就用他；没指定或不在职，按本部门在职负责人岗位里
- * 最早建的账号；总经办取总经办岗位。组织架构全公司一份、不分门店（WO1）。
- * wcp：这位负责人现在绑着汤崎 WCP 小程序（没解绑）——绑了的在小程序「通知」里收得到抄送，没绑的只在门户铃铛里。
+ * 部门现在的负责人（KF5、KF19）：直接复用 OA 组织架构的 loadOrg / effectiveHead，
+ * 与汤崎 WCP 小程序通讯录里每个部门标的「主管」完全同一口径。
  */
 export async function csDepartments(db: Db, keys?: readonly string[]): Promise<CsDepartment[]> {
   if (keys && !keys.length) return [];
@@ -124,29 +178,48 @@ export async function csDepartments(db: Db, keys?: readonly string[]): Promise<C
   }));
 }
 
-async function csMe(db: Db, actor: Actor): Promise<CsMe> {
+async function csMe(db: Db, actor: Actor, settings: CsReviewSettings): Promise<CsMe> {
   const deptKey = departmentOfPosition(actor.position ?? null);
   const depts = await csDepartments(db);
+  const headOf = depts.filter((d) => d.head?.id === actor.id).map((d) => d.key);
+  let pendingReplyCount = 0;
+  if (headOf.length) {
+    const [pending] = await db<{ n: number }[]>`
+      SELECT count(*)::int AS n FROM cs_reviews r
+      WHERE r.store_id = ${currentStoreId()} AND r.status <> 'closed'
+        AND EXISTS (SELECT 1 FROM cs_review_departments d WHERE d.review_id = r.id AND d.dept_key IN ${db(headOf)})
+        AND (
+          (SELECT max(e.created_at) FROM cs_review_events e WHERE e.review_id = r.id AND e.kind = 'reply') IS NULL
+          OR (SELECT max(e.created_at) FROM cs_review_events e WHERE e.review_id = r.id AND e.kind = 'reply')
+             < (SELECT max(sd.created_at) FROM cs_review_send_items i JOIN cs_review_sends sd ON sd.id = i.send_id WHERE i.review_id = r.id AND sd.kind = 'forward')
+        )`;
+    pendingReplyCount = pending?.n ?? 0;
+  }
+  const [unread] = await db<{ n: number }[]>`
+    SELECT count(*)::int AS n FROM oa_notifications
+    WHERE staff_id = ${actor.id} AND kind = 'cs_review' AND read_at IS NULL`;
   return {
     deptKey,
     deptName: deptKey ? (depts.find((d) => d.key === deptKey)?.name ?? null) : null,
-    headOf: depts.filter((d) => d.head?.id === actor.id).map((d) => d.key),
+    headOf,
     canManage: can(actor, MANAGE),
+    enabled: settings.enabled,
+    pendingReplyCount,
+    unreadNoticeCount: unread?.n ?? 0,
   };
 }
 
 // ───────────────────────── 读 ─────────────────────────
 
+const DeptKeySchema = z.string().regex(/^[a-z]{1,12}$/, '部门不正确');
+
 const ListQuery = z.object({
   from: dateSchema('开始日期').optional(),
   to: dateSchema('结束日期').optional(),
-  dept: z
-    .string()
-    .regex(/^[a-z]{1,12}$/, '部门不正确')
-    .optional(),
+  dept: DeptKeySchema.optional(),
   status: z.enum([...CS_STATUSES, 'open', 'all'] as const).default('all'),
   q: z.string().trim().max(50, '关键词太长').optional(),
-  /** 只看这几条（勾选的导出、打印，代码包第二版）：逗号分隔的编号 */
+  /** 只看这几条（勾选的导出、打印）：逗号分隔的编号 */
   ids: z
     .string()
     .regex(new RegExp(`^\\d{1,12}(,\\d{1,12}){0,${CS_MAX_PICK - 1}}$`), `勾选的差评不正确（一次最多 ${CS_MAX_PICK} 条）`)
@@ -166,9 +239,9 @@ function filterSql(db: Db, f: Omit<ListFilter, 'before' | 'limit'>) {
   return db`r.store_id = ${currentStoreId()}
     ${f.from ? db`AND r.occurred_on >= ${f.from}` : db``}
     ${f.to ? db`AND r.occurred_on <= ${f.to}` : db``}
-    ${f.dept ? db`AND r.dept_key = ${f.dept}` : db``}
+    ${f.dept ? db`AND EXISTS (SELECT 1 FROM cs_review_departments d WHERE d.review_id = r.id AND d.dept_key = ${f.dept})` : db``}
     ${f.status === 'open' ? db`AND r.status <> 'closed'` : f.status !== 'all' ? db`AND r.status = ${f.status}` : db``}
-    ${like ? db`AND (r.content ILIKE ${like} OR r.summary ILIKE ${like})` : db``}
+    ${like ? db`AND (r.content ILIKE ${like} OR r.summary ILIKE ${like} OR r.owner_name ILIKE ${like})` : db``}
     ${f.ids ? db`AND r.id IN ${db(f.ids)}` : db``}`;
 }
 
@@ -182,13 +255,11 @@ interface RowDb {
   status: CsStatus;
   note: string;
   ownerName: string;
+  ownerStaffIds: (number | string)[] | null;
   version: number;
   createdAt: Date;
   createdByName: string;
   overdue: boolean;
-  ccName: string | null;
-  ccHasHead: boolean | null;
-  ccReadAt: Date | null;
   dueAt: Date | null;
   lastForwardAt: Date | null;
   lastReplyAt: Date | null;
@@ -196,32 +267,92 @@ interface RowDb {
 }
 
 const iso = (d: Date | string | null) => (d === null ? null : new Date(d).toISOString());
+const numArr = (v: readonly (number | string)[] | null | undefined): number[] => (v ?? []).map(Number).filter((n) => Number.isInteger(n) && n > 0);
+const sameIds = (a: readonly number[], b: readonly number[]) => a.length === b.length && a.every((x, i) => x === b[i]);
 
-/** 一行的计算列：最近一次抄送这个部门的负责人、最近一次转发的时限、最近一次回复与评查 */
 function rowSelect(db: Db) {
   return db`
-    SELECT r.id, r.occurred_on::text AS occurred_on, r.dept_key, r.dept_name, r.content, r.summary, r.status, r.note, r.owner_name, r.version,
+    SELECT r.id, r.occurred_on::text AS occurred_on, r.dept_key, r.dept_name, r.content, r.summary, r.status, r.note,
+           r.owner_name, r.owner_staff_ids, r.version,
            r.created_at, s.display_name AS created_by_name,
            (r.status <> 'closed' AND r.created_at < now() - make_interval(hours => ${CS_OVERDUE_HOURS})) AS overdue,
-           cc.name AS cc_name, (cc.staff_id IS NOT NULL) AS cc_has_head, cc.read_at AS cc_read_at,
            fw.due_at, fw.created_at AS last_forward_at,
            (SELECT max(e.created_at) FROM cs_review_events e WHERE e.review_id = r.id AND e.kind = 'reply') AS last_reply_at,
            (SELECT max(e.created_at) FROM cs_review_events e WHERE e.review_id = r.id AND e.kind IN ('submit', 'review')) AS last_review_at
     FROM cs_reviews r
     JOIN staff s ON s.id = r.created_by
     LEFT JOIN LATERAL (
-      SELECT rc.name, rc.staff_id, rc.read_at FROM cs_review_send_items i JOIN cs_review_recipients rc ON rc.send_id = i.send_id
-      WHERE i.review_id = r.id AND rc.role = 'cc' AND rc.dept_key = r.dept_key ORDER BY i.send_id DESC LIMIT 1) cc ON true
-    LEFT JOIN LATERAL (
       SELECT sd.due_at, sd.created_at FROM cs_review_send_items i JOIN cs_review_sends sd ON sd.id = i.send_id
       WHERE i.review_id = r.id AND sd.kind = 'forward' ORDER BY sd.id DESC LIMIT 1) fw ON true`;
 }
 
-async function imagesOf(db: Db, ids: readonly number[]): Promise<Map<number, CsImage[]>> {
+/** 批量查差评涉及的全部部门（主部门排第一，其余按 dept_key 排） */
+async function departmentsOfReviews(db: Db, reviews: readonly { id: number; deptKey: string; deptName: string }[]): Promise<Map<number, CsReviewDept[]>> {
+  const out = new Map<number, CsReviewDept[]>();
+  if (!reviews.length) return out;
+  const ids = [...new Set(reviews.map((r) => Number(r.id)))];
+  const rows = await db<{ reviewId: number; deptKey: string; deptName: string }[]>`
+    SELECT review_id, dept_key, dept_name FROM cs_review_departments WHERE review_id IN ${db(ids)} ORDER BY review_id, dept_key`;
+  const primary = new Map(reviews.map((r) => [Number(r.id), { key: r.deptKey, name: r.deptName }]));
+  for (const r of rows) {
+    const rid = Number(r.reviewId);
+    const list = out.get(rid) ?? [];
+    list.push({ key: r.deptKey, name: r.deptName });
+    out.set(rid, list);
+  }
+  for (const [rid, p] of primary) {
+    const list = out.get(rid);
+    if (!list?.length) {
+      out.set(rid, [p]);
+    } else {
+      list.sort((a, b) => (a.key === p.key ? -1 : b.key === p.key ? 1 : a.key.localeCompare(b.key)));
+    }
+  }
+  return out;
+}
+
+/** 批量查每条差评涉及的各部门最近一次抄送状态 */
+async function headCcsOfReviews(db: Db, ids: readonly number[], deptsMap: Map<number, CsReviewDept[]>): Promise<Map<number, CsHeadCc[]>> {
+  const out = new Map<number, CsHeadCc[]>();
+  if (!ids.length) return out;
+  const rows = await db<{ reviewId: number; deptKey: string; name: string; staffId: number | null; readAt: Date | null }[]>`
+    SELECT DISTINCT ON (i.review_id, rc.dept_key) i.review_id, rc.dept_key, rc.name, rc.staff_id, rc.read_at
+    FROM cs_review_send_items i
+    JOIN cs_review_recipients rc ON rc.send_id = i.send_id
+    WHERE i.review_id IN ${db([...ids])} AND rc.role = 'cc' AND rc.dept_key IS NOT NULL
+    ORDER BY i.review_id, rc.dept_key, i.send_id DESC`;
+  const byReview = new Map<number, Map<string, { name: string; hasHead: boolean; readAt: string | null }>>();
+  for (const r of rows) {
+    const rid = Number(r.reviewId);
+    const map = byReview.get(rid) ?? new Map();
+    map.set(r.deptKey, { name: r.name, hasHead: r.staffId !== null, readAt: iso(r.readAt) });
+    byReview.set(rid, map);
+  }
+  for (const rid of ids) {
+    const ccMap = byReview.get(rid);
+    if (!ccMap?.size) {
+      out.set(rid, []);
+      continue;
+    }
+    const depts = deptsMap.get(rid) ?? [];
+    const list: CsHeadCc[] = [];
+    for (const d of depts) {
+      const cc = ccMap.get(d.key);
+      if (cc) list.push({ deptKey: d.key, deptName: d.name, ...cc });
+    }
+    for (const [k, cc] of ccMap) {
+      if (!list.some((x) => x.deptKey === k)) list.push({ deptKey: k, deptName: k, ...cc });
+    }
+    out.set(rid, list);
+  }
+  return out;
+}
+
+async function imagesOf(db: Db, refType: string, ids: readonly number[]): Promise<Map<number, CsImage[]>> {
   const out = new Map<number, CsImage[]>();
   if (!ids.length) return out;
   const rows = await db<{ id: number; refId: number; hasThumb: boolean }[]>`
-    SELECT id, ref_id, thumb IS NOT NULL AS has_thumb FROM oa_attachments WHERE ref_type = ${IMAGE_REF} AND ref_id IN ${db([...ids])} ORDER BY id`;
+    SELECT id, ref_id, thumb IS NOT NULL AS has_thumb FROM oa_attachments WHERE ref_type = ${refType} AND ref_id IN ${db([...ids])} ORDER BY id`;
   for (const r of rows) {
     const id = Number(r.id);
     const list = out.get(Number(r.refId)) ?? [];
@@ -231,28 +362,52 @@ async function imagesOf(db: Db, ids: readonly number[]): Promise<Map<number, CsI
   return out;
 }
 
-function toRow(r: RowDb, images: CsImage[]): CsReviewRow {
+/** 批量查每条差评在评查/整改阶段导入的附图汇总 */
+async function reviewImagesOf(db: Db, reviewIds: readonly number[]): Promise<Map<number, CsImage[]>> {
+  const out = new Map<number, CsImage[]>();
+  if (!reviewIds.length) return out;
+  const rows = await db<{ id: number; reviewId: number; hasThumb: boolean }[]>`
+    SELECT a.id, e.review_id, a.thumb IS NOT NULL AS has_thumb
+    FROM oa_attachments a
+    JOIN cs_review_events e ON e.id = a.ref_id
+    WHERE a.ref_type = ${EVENT_IMAGE_REF} AND e.review_id IN ${db([...reviewIds])}
+    ORDER BY a.id`;
+  for (const r of rows) {
+    const id = Number(r.id);
+    const list = out.get(Number(r.reviewId)) ?? [];
+    list.push({ id, url: `/api/oa/attachments/${id}`, thumbUrl: r.hasThumb ? `/api/oa/attachments/${id}/thumb` : null });
+    out.set(Number(r.reviewId), list);
+  }
+  return out;
+}
+
+function toRow(r: RowDb, departments: CsReviewDept[], headCcs: CsHeadCc[], images: CsImage[], reviewImages: CsImage[]): CsReviewRow {
   const open = r.status !== 'closed';
   const lastReply = r.lastReplyAt ? new Date(r.lastReplyAt).getTime() : null;
   const lastForward = r.lastForwardAt ? new Date(r.lastForwardAt).getTime() : null;
   const needsReply = open && (lastReply === null || (lastForward !== null && lastReply < lastForward));
   const due = r.dueAt ? new Date(r.dueAt).getTime() : null;
+  const primaryCc = headCcs.find((c) => c.deptKey === r.deptKey) ?? headCcs[0] ?? null;
   return {
     id: Number(r.id),
     occurredOn: r.occurredOn,
     deptKey: r.deptKey,
-    deptName: r.deptName,
+    deptName: departments.map((d) => d.name).join('、') || r.deptName,
+    departments,
     content: r.content,
     summary: r.summary,
     status: r.status,
     note: r.note,
     ownerName: r.ownerName,
+    ownerStaffIds: numArr(r.ownerStaffIds),
     version: r.version,
     createdAt: iso(r.createdAt)!,
     createdByName: r.createdByName,
     images,
+    reviewImages,
     overdue: r.overdue,
-    headCc: r.ccName === null ? null : { name: r.ccName, hasHead: !!r.ccHasHead, readAt: iso(r.ccReadAt) },
+    headCc: primaryCc ? { name: primaryCc.name, hasHead: primaryCc.hasHead, readAt: primaryCc.readAt } : null,
+    headCcs,
     replyDueAt: iso(r.dueAt),
     lastReplyAt: iso(r.lastReplyAt),
     needsReply,
@@ -270,11 +425,20 @@ async function listReviews(db: Db, f: ListFilter): Promise<CsReviewPage> {
     ORDER BY r.occurred_on DESC, r.id DESC
     LIMIT ${f.limit + 1}`;
   const page = rows.slice(0, f.limit);
-  const images = await imagesOf(
-    db,
-    page.map((r) => Number(r.id)),
-  );
-  const items = page.map((r) => toRow(r, images.get(Number(r.id)) ?? []));
+  const ids = page.map((r) => Number(r.id));
+  const [deptsMap, images, reviewImages] = await Promise.all([
+    departmentsOfReviews(
+      db,
+      page.map((r) => ({ id: Number(r.id), deptKey: r.deptKey, deptName: r.deptName })),
+    ),
+    imagesOf(db, IMAGE_REF, ids),
+    reviewImagesOf(db, ids),
+  ]);
+  const headCcsMap = await headCcsOfReviews(db, ids, deptsMap);
+  const items = page.map((r) => {
+    const id = Number(r.id);
+    return toRow(r, deptsMap.get(id) ?? [{ key: r.deptKey, name: r.deptName }], headCcsMap.get(id) ?? [], images.get(id) ?? [], reviewImages.get(id) ?? []);
+  });
   const last = items[items.length - 1];
   return { items, nextCursor: rows.length > f.limit && last ? `${last.occurredOn}_${last.id}` : null };
 }
@@ -296,19 +460,46 @@ async function reviewDetail(db: Db, actor: Actor, id: number): Promise<CsReviewD
   const [row] = await db<RowDb[]>`${rowSelect(db)} WHERE r.id = ${id} AND r.store_id = ${currentStoreId()}`;
   if (!row) throw notFound('这条差评不存在');
   const events = await db<
-    { id: number; kind: CsEvent['kind']; status: CsStatus | null; note: string; ownerName: string; planDate: string | null; staffName: string; createdAt: Date; sendId: number | null }[]
+    {
+      id: number;
+      kind: CsEvent['kind'];
+      status: CsStatus | null;
+      note: string;
+      ownerName: string;
+      ownerStaffIds: (number | string)[] | null;
+      planDate: string | null;
+      staffName: string;
+      createdAt: Date;
+      sendId: number | null;
+    }[]
   >`
-    SELECT e.id, e.kind, e.status, e.note, e.owner_name, e.plan_date::text AS plan_date, s.display_name AS staff_name, e.created_at, e.send_id
+    SELECT e.id, e.kind, e.status, e.note, e.owner_name, e.owner_staff_ids, e.plan_date::text AS plan_date,
+           s.display_name AS staff_name, e.created_at, e.send_id
     FROM cs_review_events e JOIN staff s ON s.id = e.staff_id
     WHERE e.review_id = ${id} ORDER BY e.id`;
-  const recipients = await recipientsOf(
-    db,
-    events.filter((e) => e.sendId !== null).map((e) => Number(e.sendId)),
-  );
-  const images = await imagesOf(db, [id]);
-  const [dept] = await csDepartments(db, [row.deptKey]);
-  const head = dept?.head ?? null;
-  const base = toRow(row, images.get(id) ?? []);
+  const eventIds = events.map((e) => Number(e.id));
+  const [deptsMap, recipients, images, eventImages] = await Promise.all([
+    departmentsOfReviews(db, [{ id, deptKey: row.deptKey, deptName: row.deptName }]),
+    recipientsOf(
+      db,
+      events.filter((e) => e.sendId !== null).map((e) => Number(e.sendId)),
+    ),
+    imagesOf(db, IMAGE_REF, [id]),
+    imagesOf(db, EVENT_IMAGE_REF, eventIds),
+  ]);
+  const reviewDepts = deptsMap.get(id) ?? [{ key: row.deptKey, name: row.deptName }];
+  const [headCcsMap, orgDepts] = await Promise.all([
+    headCcsOfReviews(db, [id], deptsMap),
+    csDepartments(
+      db,
+      reviewDepts.map((d) => d.key),
+    ),
+  ]);
+  const orgByKey = new Map(orgDepts.map((d) => [d.key, d]));
+  const heads: CsDeptHead[] = reviewDepts.map((d) => ({ deptKey: d.key, deptName: d.name, head: orgByKey.get(d.key)?.head ?? null }));
+  const primaryHead = heads.find((h) => h.deptKey === row.deptKey)?.head ?? heads[0]?.head ?? null;
+  const allReviewImages = eventIds.flatMap((eid) => eventImages.get(eid) ?? []);
+  const base = toRow(row, reviewDepts, headCcsMap.get(id) ?? [], images.get(id) ?? [], allReviewImages);
   return {
     ...base,
     events: events.map((e) => ({
@@ -317,22 +508,27 @@ async function reviewDetail(db: Db, actor: Actor, id: number): Promise<CsReviewD
       status: e.status,
       note: e.note,
       ownerName: e.ownerName,
+      ownerStaffIds: numArr(e.ownerStaffIds),
       planDate: e.planDate,
       staffName: e.staffName,
       createdAt: iso(e.createdAt)!,
+      images: eventImages.get(Number(e.id)) ?? [],
       recipients: e.sendId === null ? [] : (recipients.get(Number(e.sendId)) ?? []),
     })),
-    head,
-    canReply: base.status !== 'closed' && head?.id === actor.id,
+    head: primaryHead,
+    heads,
+    canReply: base.status !== 'closed' && heads.some((h) => h.head?.id === actor.id),
   };
 }
 
-/** 本店这段日期里按部门的差评条数（多的在前，同数按部门名）；部门名取最近一条记下的 */
+/** 本店这段日期里按部门的差评条数（支持多部门关联：一条差评涉及几个部门就分别计入；多的在前，同数按部门名） */
 async function deptCounts(db: Db, from: string, to: string): Promise<CsRanking['byDept']> {
   const rows = await db<{ deptKey: string; deptName: string; n: number }[]>`
-    SELECT r.dept_key, (array_agg(r.dept_name ORDER BY r.id DESC))[1] AS dept_name, count(*)::int AS n
-    FROM cs_reviews r WHERE r.store_id = ${currentStoreId()} AND r.occurred_on BETWEEN ${from} AND ${to}
-    GROUP BY r.dept_key`;
+    SELECT d.dept_key, (array_agg(d.dept_name ORDER BY r.id DESC))[1] AS dept_name, count(*)::int AS n
+    FROM cs_review_departments d
+    JOIN cs_reviews r ON r.id = d.review_id
+    WHERE r.store_id = ${currentStoreId()} AND r.occurred_on BETWEEN ${from} AND ${to}
+    GROUP BY d.dept_key`;
   return rankDepts(rows.map((d) => ({ deptKey: d.deptKey, deptName: d.deptName, n: d.n })));
 }
 
@@ -349,12 +545,13 @@ async function stats(db: Db, timeZone: string): Promise<CsStats> {
   const monthTo = todayIn(timeZone);
   const monthFrom = shiftDate(monthTo, -CS_MONTH_DAYS);
   const store = currentStoreId();
-  const [t] = await db<{ total: number; closed: number; open: number; overdue: number; replied: number }[]>`
+  const [t] = await db<{ total: number; closed: number; open: number; overdue: number; replied: number; monthTotal: number }[]>`
     SELECT count(*)::int AS total,
            count(*) FILTER (WHERE status = 'closed')::int AS closed,
            count(*) FILTER (WHERE status <> 'closed')::int AS open,
            count(*) FILTER (WHERE status <> 'closed' AND created_at < now() - make_interval(hours => ${CS_OVERDUE_HOURS}))::int AS overdue,
-           count(*) FILTER (WHERE EXISTS (SELECT 1 FROM cs_review_events e WHERE e.review_id = r.id AND e.kind = 'reply'))::int AS replied
+           count(*) FILTER (WHERE EXISTS (SELECT 1 FROM cs_review_events e WHERE e.review_id = r.id AND e.kind = 'reply'))::int AS replied,
+           count(*) FILTER (WHERE occurred_on BETWEEN ${monthFrom} AND ${monthTo})::int AS month_total
     FROM cs_reviews r WHERE r.store_id = ${store}`;
   const [toCheck] = await db<{ n: number }[]>`
     SELECT count(*)::int AS n FROM cs_reviews r
@@ -372,7 +569,7 @@ async function stats(db: Db, timeZone: string): Promise<CsStats> {
   return {
     monthFrom,
     monthTo,
-    monthCount: ranked.reduce((a, d) => a + d.n, 0),
+    monthCount: t!.monthTotal,
     monthDepts: ranked.length,
     open: t!.open,
     overdue: t!.overdue,
@@ -404,10 +601,14 @@ async function listSends(db: Db, q: z.infer<typeof SendQuery>): Promise<CsSendPa
   const ids = page.map((r) => Number(r.id));
   const recipients = await recipientsOf(db, ids);
   const items = ids.length
-    ? await db<{ sendId: number; id: number; deptName: string; occurredOn: string }[]>`
-        SELECT i.send_id, r.id, r.dept_name, r.occurred_on::text AS occurred_on
+    ? await db<{ sendId: number; id: number; deptKey: string; deptName: string; occurredOn: string }[]>`
+        SELECT i.send_id, r.id, r.dept_key, r.dept_name, r.occurred_on::text AS occurred_on
         FROM cs_review_send_items i JOIN cs_reviews r ON r.id = i.review_id WHERE i.send_id IN ${db(ids)} ORDER BY i.send_id, r.id`
     : [];
+  const deptsMap = await departmentsOfReviews(
+    db,
+    items.map((i) => ({ id: Number(i.id), deptKey: i.deptKey, deptName: i.deptName })),
+  );
   const out: CsSendLog[] = page.map((r) => ({
     id: Number(r.id),
     kind: r.kind,
@@ -415,7 +616,13 @@ async function listSends(db: Db, q: z.infer<typeof SendQuery>): Promise<CsSendPa
     dueAt: iso(r.dueAt),
     staffName: r.staffName,
     createdAt: iso(r.createdAt)!,
-    reviews: items.filter((i) => Number(i.sendId) === Number(r.id)).map((i) => ({ id: Number(i.id), deptName: i.deptName, occurredOn: i.occurredOn })),
+    reviews: items
+      .filter((i) => Number(i.sendId) === Number(r.id))
+      .map((i) => ({
+        id: Number(i.id),
+        deptName: (deptsMap.get(Number(i.id)) ?? []).map((d) => d.name).join('、') || i.deptName,
+        occurredOn: i.occurredOn,
+      })),
     recipients: recipients.get(Number(r.id)) ?? [],
   }));
   return { items: out, nextCursor: rows.length > q.limit && out.length ? String(out[out.length - 1]!.id) : null };
@@ -426,31 +633,53 @@ async function staffOptions(db: Db): Promise<CsStaffOption[]> {
     SELECT s.id, s.display_name AS name, s.position FROM staff s LEFT JOIN staff_profiles p ON p.staff_id = s.id
     WHERE s.active AND NOT s.system AND s.role <> ALL(${NOT_EMPLOYEE_ROLES}) AND COALESCE(p.status, 'active') = 'active'
     ORDER BY s.display_name, s.id`;
-  const depts = new Map((await csDepartments(db)).map((d) => [d.key, d.name]));
+  const allDepts = await csDepartments(db);
+  const deptNames = new Map(allDepts.map((d) => [d.key, d.name]));
+  const headIds = new Set(allDepts.flatMap((d) => (d.head ? [d.head.id] : [])));
   return rows.map((r) => {
+    const id = Number(r.id);
     const key = departmentOfPosition((r.position ?? null) as Parameters<typeof departmentOfPosition>[0]);
-    return { id: Number(r.id), name: r.name, deptName: key ? (depts.get(key) ?? '') : '' };
+    return { id, name: r.name, deptKey: key ?? null, deptName: key ? (deptNames.get(key) ?? '') : '', isHead: headIds.has(id) };
   });
 }
 
 const ActivityQuery = z.object({ limit: z.coerce.number().int().min(1).max(100).default(CS_ACTIVITY_LIMIT) });
 
 /**
- * 实时动态（代码包第二版）：本店差评的登记、评查、转发、部门回复，新的在前。
+ * 实时动态：本店差评的登记、评查、转发、部门回复，新的在前。
  * 同一次发送（一次转发几条、一次批量闭环几条）的流水并成一条；多取几倍的流水再并，并完取前 limit 条。
  */
 async function activity(db: Db, q: z.infer<typeof ActivityQuery>): Promise<CsActivity[]> {
   const events = await db<
-    { id: number; kind: CsActivity['kind']; status: CsStatus | null; note: string; staffName: string; createdAt: Date; sendId: number | null; reviewId: number; deptName: string; content: string }[]
+    {
+      id: number;
+      kind: CsActivity['kind'];
+      status: CsStatus | null;
+      note: string;
+      staffName: string;
+      createdAt: Date;
+      sendId: number | null;
+      reviewId: number;
+      deptKey: string;
+      deptName: string;
+      content: string;
+    }[]
   >`
-    SELECT e.id, e.kind, e.status, e.note, s.display_name AS staff_name, e.created_at, e.send_id, r.id AS review_id, r.dept_name, left(r.content, 60) AS content
+    SELECT e.id, e.kind, e.status, e.note, s.display_name AS staff_name, e.created_at, e.send_id,
+           r.id AS review_id, r.dept_key, r.dept_name, left(r.content, 60) AS content
     FROM cs_review_events e JOIN cs_reviews r ON r.id = e.review_id JOIN staff s ON s.id = e.staff_id
     WHERE r.store_id = ${currentStoreId()}
     ORDER BY e.id DESC LIMIT ${q.limit * 5}`;
+  const deptsMap = await departmentsOfReviews(
+    db,
+    events.map((e) => ({ id: Number(e.reviewId), deptKey: e.deptKey, deptName: e.deptName })),
+  );
   const out: (CsActivity & { sendId: number | null })[] = [];
   const bySend = new Map<string, CsActivity>();
   for (const e of events) {
-    const review = { id: Number(e.reviewId), deptName: e.deptName, content: clip(e.content, 40) };
+    const rid = Number(e.reviewId);
+    const fullDeptName = (deptsMap.get(rid) ?? []).map((d) => d.name).join('、') || e.deptName;
+    const review = { id: rid, deptName: fullDeptName, content: clip(e.content, 40) };
     const group = e.sendId === null ? null : `${e.kind}:${e.sendId}`;
     const seen = group ? bySend.get(group) : undefined;
     if (seen) {
@@ -481,11 +710,11 @@ async function activity(db: Db, q: z.infer<typeof ActivityQuery>): Promise<CsAct
 
 // ───────────────────────── 写：共用 ─────────────────────────
 
-/** 记一次发送：收件人（to）+ 涉及部门的负责人（cc，强制）；返回发送编号与该发通知的员工 */
+/** 记一次发送：收件人（to）+ 涉及的全部部门的负责人（cc，强制）；返回发送编号与该发通知的员工 */
 async function recordSend(
   tx: Tx,
   actor: Actor,
-  input: { clientKey: string; kind: CsSendKind; note: string; dueAt: Date | null; reviews: { id: number; deptKey: string }[]; to: { id: number; name: string }[] },
+  input: { clientKey: string; kind: CsSendKind; note: string; dueAt: Date | null; reviews: { id: number; deptKeys: string[] }[]; to: { id: number; name: string }[] },
 ): Promise<{ sendId: number; notifyIds: number[]; heads: Map<string, { id: number; name: string } | null> }> {
   const [send] = await tx<{ id: number }[]>`
     INSERT INTO cs_review_sends (store_id, client_key, kind, note, due_at, staff_id)
@@ -493,7 +722,7 @@ async function recordSend(
   const sendId = Number(send!.id);
   for (const r of input.reviews) await tx`INSERT INTO cs_review_send_items (send_id, review_id) VALUES (${sendId}, ${r.id})`;
   for (const t of input.to) await tx`INSERT INTO cs_review_recipients (send_id, role, staff_id, name) VALUES (${sendId}, 'to', ${t.id}, ${t.name})`;
-  const deptKeys = [...new Set(input.reviews.map((r) => r.deptKey))];
+  const deptKeys = [...new Set(input.reviews.flatMap((r) => r.deptKeys))];
   const depts = await csDepartments(tx, deptKeys);
   const heads = new Map<string, { id: number; name: string } | null>();
   for (const key of deptKeys) {
@@ -501,14 +730,14 @@ async function recordSend(
     heads.set(key, head);
     await tx`INSERT INTO cs_review_recipients (send_id, role, staff_id, dept_key, name) VALUES (${sendId}, 'cc', ${head?.id ?? null}, ${key}, ${head?.name ?? '没有负责人'})`;
   }
-  const notifyIds = [...input.to.map((t) => t.id), ...[...heads.values()].flatMap((h) => (h ? [h.id] : []))].filter((id) => id !== actor.id);
+  const notifyIds = [...new Set([...input.to.map((t) => t.id), ...[...heads.values()].flatMap((h) => (h ? [h.id] : []))])].filter((id) => id !== actor.id);
   return { sendId, notifyIds, heads };
 }
 
 const boardLink = (reviewIds: readonly number[]) => (reviewIds.length === 1 ? `/crm/cs-board?review=${reviewIds[0]}` : '/crm/cs-board');
 
-/** 汤崎 WCP 小程序的「通知」里只看得到这几个字（小程序还没有差评的页面，点开不跳），写明去哪儿看全、回复（KF19） */
-const WHERE_TO_SEE = '在门户「CRM → 差评公示」打开这一条看全文与图片';
+/** 汤崎 WCP 员工小程序与门户铃铛共用这条通知：提示负责人查看并回复整改以变更消息状态 */
+const WHERE_TO_SEE = '请在汤崎 WCP 员工小程序「差评公示」或门户打开查看并回复整改';
 
 async function notifySend(tx: Tx, staffIds: readonly number[], sendId: number, title: string, body: string, reviewIds: readonly number[]) {
   await notify(tx, staffIds, { kind: 'cs_review', title, body: `${body}（${WHERE_TO_SEE}）`, link: boardLink(reviewIds), ref: { type: 'cs_review_send', id: sendId } });
@@ -516,49 +745,82 @@ async function notifySend(tx: Tx, staffIds: readonly number[], sendId: number, t
 
 const clip = (text: string, n: number) => ([...text].length > n ? `${[...text].slice(0, n).join('')}…` : text);
 
-// ───────────────────────── 写：登记 ─────────────────────────
+async function assertActiveEmployees(tx: Tx, ids: readonly number[], code: string, message: string): Promise<{ id: number; name: string }[]> {
+  if (!ids.length) return [];
+  const staff = await tx<{ id: number; name: string }[]>`
+    SELECT s.id, s.display_name AS name FROM staff s LEFT JOIN staff_profiles p ON p.staff_id = s.id
+    WHERE s.id IN ${tx([...ids])} AND s.active AND NOT s.system AND s.role <> ALL(${NOT_EMPLOYEE_ROLES}) AND COALESCE(p.status, 'active') = 'active' ORDER BY s.id`;
+  if (staff.length !== ids.length) throw unprocessable(code, message);
+  return staff.map((s) => ({ id: Number(s.id), name: s.name }));
+}
 
-const SubmitInput = z.object({
-  clientKey: z.uuid('操作编号不正确'),
-  occurredOn: dateSchema('差评日期'),
-  deptKey: z.string('请选择部门').regex(/^[a-z]{1,12}$/, '部门不正确'),
-  content: z.string('请填写差评内容').trim().min(1, '请填写差评内容').max(CS_MAX_CONTENT, `差评内容最多 ${CS_MAX_CONTENT} 个字`),
-  summary: z.string().trim().max(CS_MAX_SUMMARY, `总结最多 ${CS_MAX_SUMMARY} 个字`).default(''),
-  imageIds: z.array(z.number().int().positive()).max(CS_MAX_IMAGES, `最多 ${CS_MAX_IMAGES} 张图片`).default([]),
-});
+async function bindEventImages(tx: Tx, actor: Actor, eventId: number, imageIds: readonly number[]): Promise<void> {
+  if (!imageIds.length) return;
+  const unique = [...new Set(imageIds)];
+  const imgs = await tx<{ mime: string }[]>`SELECT mime FROM oa_attachments WHERE id IN ${tx(unique)}`;
+  if (imgs.length !== unique.length || imgs.some((i) => !i.mime.startsWith('image/'))) throw unprocessable('ATTACHMENT_INVALID', '只能上传图片附件');
+  await bindAttachments(tx, unique, actor, { type: EVENT_IMAGE_REF, id: eventId });
+}
+
+// ───────────────────────── 写：登记（支持多部门选择联动） ─────────────────────────
+
+const SubmitInput = z
+  .object({
+    clientKey: z.uuid('操作编号不正确'),
+    occurredOn: dateSchema('差评日期'),
+    deptKey: DeptKeySchema.optional(),
+    deptKeys: z.array(DeptKeySchema).min(1, '请至少选择一个部门').max(CS_MAX_DEPTS, `一次最多选 ${CS_MAX_DEPTS} 个部门`).optional(),
+    content: z.string('请填写差评内容').trim().min(1, '请填写差评内容').max(CS_MAX_CONTENT, `差评内容最多 ${CS_MAX_CONTENT} 个字`),
+    summary: z.string().trim().max(CS_MAX_SUMMARY, `总结最多 ${CS_MAX_SUMMARY} 个字`).default(''),
+    imageIds: z.array(z.number().int().positive()).max(CS_MAX_IMAGES, `最多 ${CS_MAX_IMAGES} 张图片`).default([]),
+  })
+  .refine((v) => !!(v.deptKeys?.length || v.deptKey), { message: '请至少选择一个部门', path: ['deptKeys'] });
 
 export async function submitReview(deps: Deps, actor: Actor, raw: unknown, ip?: string): Promise<{ id: number }> {
   const b = parse(SubmitInput, raw);
+  const deptKeys = [...new Set(b.deptKeys?.length ? b.deptKeys : b.deptKey ? [b.deptKey] : [])];
   if (b.occurredOn > todayIn(deps.config.timezone)) throw unprocessable('DATE_IN_FUTURE', '差评日期不能晚于今天');
   return deps.sql.begin(async (tx) => {
     await lockOpKey(tx, `cs_review:${b.clientKey}`);
     const [seen] = await tx<{ id: number; occurredOn: string; deptKey: string; content: string; summary: string }[]>`
       SELECT id, occurred_on::text AS occurred_on, dept_key, content, summary FROM cs_reviews WHERE client_key = ${b.clientKey}`;
     if (seen) {
-      if (seen.occurredOn !== b.occurredOn || seen.deptKey !== b.deptKey || seen.content !== b.content || seen.summary !== b.summary) throw IDEMPOTENCY_CONFLICT();
+      const seenDepts = (await tx<{ deptKey: string }[]>`SELECT dept_key FROM cs_review_departments WHERE review_id = ${seen.id} ORDER BY dept_key`).map((d) => d.deptKey);
+      const wantDepts = [...deptKeys].sort();
+      const sameDepts = seenDepts.length === wantDepts.length && seenDepts.every((k, i) => k === wantDepts[i]);
+      if (seen.occurredOn !== b.occurredOn || !sameDepts || seen.content !== b.content || seen.summary !== b.summary) throw IDEMPOTENCY_CONFLICT();
       return { id: Number(seen.id) };
     }
-    const [dept] = await tx<{ name: string }[]>`SELECT name FROM org_departments WHERE key = ${b.deptKey} AND key <> 'company'`;
-    if (!dept) throw unprocessable('DEPT_INVALID', '组织架构里没有这个部门，请刷新后重选');
+    const orgDepts = await tx<{ key: string; name: string }[]>`
+      SELECT key, name FROM org_departments WHERE key IN ${tx(deptKeys)} AND key <> 'company'`;
+    if (orgDepts.length !== deptKeys.length) throw unprocessable('DEPT_INVALID', '组织架构里没有所选的部门，请刷新后重选');
+    const nameByKey = new Map(orgDepts.map((d) => [d.key, d.name]));
+    const primaryKey = deptKeys[0]!;
+    const primaryName = nameByKey.get(primaryKey)!;
     const [row] = await tx<{ id: number }[]>`
       INSERT INTO cs_reviews (store_id, client_key, occurred_on, dept_key, dept_name, content, summary, created_by)
-      VALUES (${currentStoreId()}, ${b.clientKey}, ${b.occurredOn}, ${b.deptKey}, ${dept.name}, ${b.content}, ${b.summary}, ${actor.id}) RETURNING id`;
+      VALUES (${currentStoreId()}, ${b.clientKey}, ${b.occurredOn}, ${primaryKey}, ${primaryName}, ${b.content}, ${b.summary}, ${actor.id}) RETURNING id`;
     const id = Number(row!.id);
-    if (b.imageIds.length) {
-      const imgs = await tx<{ mime: string }[]>`SELECT mime FROM oa_attachments WHERE id IN ${tx(b.imageIds)}`;
-      if (imgs.some((i) => !i.mime.startsWith('image/'))) throw unprocessable('ATTACHMENT_INVALID', '差评只能传图片');
-      await bindAttachments(tx, b.imageIds, actor, { type: IMAGE_REF, id });
+    for (const key of deptKeys) {
+      await tx`INSERT INTO cs_review_departments (review_id, dept_key, dept_name) VALUES (${id}, ${key}, ${nameByKey.get(key)!})`;
     }
-    const send = await recordSend(tx, actor, { clientKey: b.clientKey, kind: 'submit', note: '', dueAt: null, reviews: [{ id, deptKey: b.deptKey }], to: [] });
+    if (b.imageIds.length) {
+      const uniqueImgs = [...new Set(b.imageIds)];
+      const imgs = await tx<{ mime: string }[]>`SELECT mime FROM oa_attachments WHERE id IN ${tx(uniqueImgs)}`;
+      if (imgs.length !== uniqueImgs.length || imgs.some((i) => !i.mime.startsWith('image/'))) throw unprocessable('ATTACHMENT_INVALID', '差评只能传图片');
+      await bindAttachments(tx, uniqueImgs, actor, { type: IMAGE_REF, id });
+    }
+    const send = await recordSend(tx, actor, { clientKey: b.clientKey, kind: 'submit', note: '', dueAt: null, reviews: [{ id, deptKeys }], to: [] });
     await tx`INSERT INTO cs_review_events (review_id, client_key, kind, status, note, owner_name, send_id, staff_id)
-      VALUES (${id}, ${b.clientKey}, 'submit', 'pending', '客服部登记差评', ${actor.displayName.slice(0, CS_MAX_OWNER)}, ${send.sendId}, ${actor.id})`;
-    await notifySend(tx, send.notifyIds, send.sendId, `${dept.name}有一条新差评`, `${b.occurredOn}：${clip(b.content, 60)}`, [id]);
-    await writeAudit(tx, { staffId: actor.id, action: 'cs_review_submit', targetType: 'cs_review', targetId: id, detail: { dept: b.deptKey, occurredOn: b.occurredOn }, ip });
+      VALUES (${id}, ${b.clientKey}, 'submit', 'pending', '登记差评', ${actor.displayName.slice(0, CS_MAX_OWNER)}, ${send.sendId}, ${actor.id})`;
+    const deptNames = deptKeys.map((k) => nameByKey.get(k)!).join('、');
+    await notifySend(tx, send.notifyIds, send.sendId, `${clip(deptNames, 30)}有一条新差评`, `${b.occurredOn}：${clip(b.content, 60)}`, [id]);
+    await writeAudit(tx, { staffId: actor.id, action: 'cs_review_submit', targetType: 'cs_review', targetId: id, detail: { dept: primaryKey, depts: deptKeys, occurredOn: b.occurredOn }, ip });
     return { id };
   });
 }
 
-// ───────────────────────── 写：评查 ─────────────────────────
+// ───────────────────────── 写：实时评查（支持多选责任人 + 导入图片 + 同步负责人） ─────────────────────────
 
 const ReviewInput = z.object({
   clientKey: z.uuid('操作编号不正确'),
@@ -566,34 +828,71 @@ const ReviewInput = z.object({
   status: z.enum(CS_STATUSES, '评查状态不正确'),
   note: z.string().trim().max(CS_MAX_NOTE, `评查结论最多 ${CS_MAX_NOTE} 个字`).default(''),
   ownerName: z.string().trim().max(CS_MAX_OWNER, `责任人最多 ${CS_MAX_OWNER} 个字`).default(''),
+  ownerStaffIds: z.array(z.number().int().positive()).max(CS_MAX_OWNERS, `责任人最多选 ${CS_MAX_OWNERS} 位`).default([]),
+  imageIds: z.array(z.number().int().positive()).max(CS_MAX_IMAGES, `最多 ${CS_MAX_IMAGES} 张图片`).default([]),
 });
 
 export async function updateReview(deps: Deps, actor: Actor, id: number, raw: unknown, ip?: string): Promise<CsReviewDetail> {
   const b = parse(ReviewInput, raw);
+  const ownerStaffIds = [...new Set(b.ownerStaffIds)].sort((x, y) => x - y);
+  const imageIds = [...new Set(b.imageIds)];
   if (b.status !== 'pending' && !b.note) throw unprocessable('NOTE_REQUIRED', '请填写评查结论');
   await deps.sql.begin(async (tx) => {
     await lockOpKey(tx, `cs_review:${b.clientKey}`);
-    const [seen] = await tx<{ reviewId: number; status: CsStatus; note: string; ownerName: string }[]>`
-      SELECT review_id, status, note, owner_name FROM cs_review_events WHERE client_key = ${b.clientKey} AND kind = 'review'`;
+    const selectedOwners = await assertActiveEmployees(tx, ownerStaffIds, 'OWNER_INVALID', '责任人要选在职员工，请刷新后重选');
+    const resolvedOwnerName = selectedOwners.length ? clip(selectedOwners.map((o) => o.name).join('、'), CS_MAX_OWNER) : b.ownerName;
+
+    const [seen] = await tx<{ reviewId: number; status: CsStatus; note: string; ownerName: string; ownerStaffIds: (number | string)[] | null }[]>`
+      SELECT review_id, status, note, owner_name, owner_staff_ids FROM cs_review_events WHERE client_key = ${b.clientKey} AND kind = 'review'`;
     if (seen) {
-      if (Number(seen.reviewId) !== id || seen.status !== b.status || seen.note !== b.note || seen.ownerName !== b.ownerName) throw IDEMPOTENCY_CONFLICT();
+      if (Number(seen.reviewId) !== id || seen.status !== b.status || seen.note !== b.note || seen.ownerName !== resolvedOwnerName || !sameIds(numArr(seen.ownerStaffIds), ownerStaffIds)) {
+        throw IDEMPOTENCY_CONFLICT();
+      }
       return;
     }
-    const [r] = await tx<{ status: CsStatus; note: string; ownerName: string; version: number; deptKey: string; deptName: string }[]>`
-      SELECT status, note, owner_name, version, dept_key, dept_name FROM cs_reviews WHERE id = ${id} AND store_id = ${currentStoreId()} FOR UPDATE`;
+    const [r] = await tx<{ status: CsStatus; note: string; ownerName: string; ownerStaffIds: (number | string)[] | null; version: number; deptKey: string; deptName: string }[]>`
+      SELECT status, note, owner_name, owner_staff_ids, version, dept_key, dept_name FROM cs_reviews WHERE id = ${id} AND store_id = ${currentStoreId()} FOR UPDATE`;
     if (!r) throw notFound('这条差评不存在');
     if (r.version !== b.version) throw conflict('VERSION_CONFLICT', '这条差评刚被别人更新过，请刷新后再改');
     if (r.status === 'closed') throw unprocessable('REVIEW_CLOSED', '这条差评已经闭环，不能再改');
     if (!canMoveStatus(r.status, b.status)) {
       throw unprocessable('STATUS_ORDER', `评查状态要按顺序走：${CS_STATUS_LABELS[r.status]}之后只能改成${r.status === 'pending' ? '已核实' : r.status === 'checking' ? '整改中或已闭环' : '已闭环'}`);
     }
-    if (r.status === b.status && r.note === b.note && r.ownerName === b.ownerName) throw unprocessable('NO_CHANGE', '没有改动');
-    await tx`UPDATE cs_reviews SET status = ${b.status}, note = ${b.note}, owner_name = ${b.ownerName}, version = version + 1, updated_at = now() WHERE id = ${id}`;
-    const send = await recordSend(tx, actor, { clientKey: b.clientKey, kind: 'review', note: '', dueAt: null, reviews: [{ id, deptKey: r.deptKey }], to: [] });
-    await tx`INSERT INTO cs_review_events (review_id, client_key, kind, status, note, owner_name, send_id, staff_id)
-      VALUES (${id}, ${b.clientKey}, 'review', ${b.status}, ${b.note}, ${b.ownerName}, ${send.sendId}, ${actor.id})`;
-    await notifySend(tx, send.notifyIds, send.sendId, `${r.deptName}的差评：${CS_STATUS_LABELS[b.status]}`, clip(b.note || '评查已更新', 80), [id]);
-    await writeAudit(tx, { staffId: actor.id, action: 'cs_review_update', targetType: 'cs_review', targetId: id, detail: { from: r.status, to: b.status }, ip });
+    if (r.status === b.status && r.note === b.note && r.ownerName === resolvedOwnerName && sameIds(numArr(r.ownerStaffIds), ownerStaffIds) && imageIds.length === 0) {
+      throw unprocessable('NO_CHANGE', '没有改动');
+    }
+    const depts = (await departmentsOfReviews(tx, [{ id, deptKey: r.deptKey, deptName: r.deptName }])).get(id) ?? [{ key: r.deptKey, name: r.deptName }];
+    const deptKeys = depts.map((d) => d.key);
+    const deptNames = depts.map((d) => d.name).join('、');
+
+    await tx`
+      UPDATE cs_reviews
+      SET status = ${b.status}, note = ${b.note}, owner_name = ${resolvedOwnerName}, owner_staff_ids = ${ownerStaffIds}, version = version + 1, updated_at = now()
+      WHERE id = ${id}`;
+    const send = await recordSend(tx, actor, {
+      clientKey: b.clientKey,
+      kind: 'review',
+      note: '',
+      dueAt: null,
+      reviews: [{ id, deptKeys }],
+      to: selectedOwners,
+    });
+    const [ev] = await tx<{ id: number }[]>`
+      INSERT INTO cs_review_events (review_id, client_key, kind, status, note, owner_name, owner_staff_ids, send_id, staff_id)
+      VALUES (${id}, ${b.clientKey}, 'review', ${b.status}, ${b.note}, ${resolvedOwnerName}, ${ownerStaffIds}, ${send.sendId}, ${actor.id})
+      RETURNING id`;
+    await bindEventImages(tx, actor, Number(ev!.id), imageIds);
+    const noticeBody =
+      [resolvedOwnerName ? `责任人：${resolvedOwnerName}` : '', b.note ? clip(b.note, 80) : '', imageIds.length ? `附评查图 ${imageIds.length} 张` : ''].filter(Boolean).join(' · ') || '评查已更新';
+    await notifySend(tx, send.notifyIds, send.sendId, `${clip(deptNames, 30)}的差评：${CS_STATUS_LABELS[b.status]}`, noticeBody, [id]);
+    await writeAudit(tx, {
+      staffId: actor.id,
+      action: 'cs_review_update',
+      targetType: 'cs_review',
+      targetId: id,
+      detail: { from: r.status, to: b.status, ownerStaffIds, images: imageIds.length },
+      ip,
+    });
   });
   return reviewDetail(deps.sql, actor, id);
 }
@@ -608,10 +907,9 @@ export async function batchClose(deps: Deps, actor: Actor, raw: unknown, ip?: st
   return deps.sql.begin(async (tx) => {
     await lockOpKey(tx, `cs_review:${b.clientKey}`);
     const [sent] = await tx<{ kind: CsSendKind }[]>`SELECT kind FROM cs_review_sends WHERE client_key = ${b.clientKey}`;
-    const rows = await tx<{ id: number; status: CsStatus; deptKey: string }[]>`
-      SELECT id, status, dept_key FROM cs_reviews WHERE id IN ${tx(ids)} AND store_id = ${currentStoreId()} ORDER BY id FOR UPDATE`;
+    const rows = await tx<{ id: number; status: CsStatus; deptKey: string; deptName: string }[]>`
+      SELECT id, status, dept_key, dept_name FROM cs_reviews WHERE id IN ${tx(ids)} AND store_id = ${currentStoreId()} ORDER BY id FOR UPDATE`;
     if (sent) {
-      // 原样重提：按这个编号当时闭环的那几条回答（编号用在别的操作上的拒绝）
       if (sent.kind !== 'review') throw IDEMPOTENCY_CONFLICT();
       const done = await tx<{ reviewId: number }[]>`SELECT review_id FROM cs_review_events WHERE client_key = ${b.clientKey} AND kind = 'review' ORDER BY review_id`;
       const closed = done.map((d) => Number(d.reviewId));
@@ -619,16 +917,18 @@ export async function batchClose(deps: Deps, actor: Actor, raw: unknown, ip?: st
       return { closed, skipped: ids.filter((i) => !closed.includes(i)).map((i) => ({ id: i, reason: '没有闭环' })) };
     }
     const skipped: CsBatchResult['skipped'] = ids.filter((i) => !rows.some((r) => Number(r.id) === i)).map((i) => ({ id: i, reason: '差评不存在' }));
-    const target: { id: number; deptKey: string }[] = [];
+    const targetRows: { id: number; deptKey: string; deptName: string }[] = [];
     for (const r of rows) {
       if (r.status === 'closed') skipped.push({ id: Number(r.id), reason: '已经闭环' });
       else if (r.status === 'pending') skipped.push({ id: Number(r.id), reason: '待评查的要先核实，不能直接闭环' });
-      else target.push({ id: Number(r.id), deptKey: r.deptKey });
+      else targetRows.push({ id: Number(r.id), deptKey: r.deptKey, deptName: r.deptName });
     }
-    if (!target.length) throw unprocessable('NOTHING_TO_CLOSE', skipped.every((s) => s.reason === '已经闭环') ? '所选差评都已闭环' : '所选差评没有能闭环的：待评查的要先核实');
+    if (!targetRows.length) throw unprocessable('NOTHING_TO_CLOSE', skipped.every((s) => s.reason === '已经闭环') ? '所选差评都已闭环' : '所选差评没有能闭环的：待评查的要先核实');
+    const deptsMap = await departmentsOfReviews(tx, targetRows);
+    const target = targetRows.map((t) => ({ id: t.id, deptKeys: (deptsMap.get(t.id) ?? [{ key: t.deptKey, name: t.deptName }]).map((d) => d.key) }));
     const send = await recordSend(tx, actor, { clientKey: b.clientKey, kind: 'review', note: '', dueAt: null, reviews: target, to: [] });
     for (const t of target) {
-      await tx`UPDATE cs_reviews SET status = 'closed', note = ${CS_BATCH_CLOSE_NOTE}, owner_name = ${CS_BATCH_CLOSE_OWNER}, version = version + 1, updated_at = now() WHERE id = ${t.id}`;
+      await tx`UPDATE cs_reviews SET status = 'closed', note = ${CS_BATCH_CLOSE_NOTE}, owner_name = ${CS_BATCH_CLOSE_OWNER}, owner_staff_ids = '{}', version = version + 1, updated_at = now() WHERE id = ${t.id}`;
       await tx`INSERT INTO cs_review_events (review_id, client_key, kind, status, note, owner_name, send_id, staff_id)
         VALUES (${t.id}, ${b.clientKey}, 'review', 'closed', ${CS_BATCH_CLOSE_NOTE}, ${CS_BATCH_CLOSE_OWNER}, ${send.sendId}, ${actor.id})`;
     }
@@ -675,25 +975,24 @@ export async function forwardReviews(deps: Deps, actor: Actor, raw: unknown, ip?
     const rows = await tx<{ id: number; deptKey: string; deptName: string }[]>`
       SELECT id, dept_key, dept_name FROM cs_reviews WHERE id IN ${tx(ids)} AND store_id = ${currentStoreId()} ORDER BY id FOR SHARE`;
     if (rows.length !== ids.length) throw notFound('有差评不存在，请刷新');
-    const staff = to.length
-      ? await tx<{ id: number; name: string }[]>`
-          SELECT s.id, s.display_name AS name FROM staff s LEFT JOIN staff_profiles p ON p.staff_id = s.id
-          WHERE s.id IN ${tx(to)} AND s.active AND NOT s.system AND s.role <> ALL(${NOT_EMPLOYEE_ROLES}) AND COALESCE(p.status, 'active') = 'active' ORDER BY s.id`
-      : [];
-    if (staff.length !== to.length) throw unprocessable('RECIPIENT_INVALID', '收件人要选在职员工，请刷新后重选');
+    const staff = await assertActiveEmployees(tx, to, 'RECIPIENT_INVALID', '收件人要选在职员工，请刷新后重选');
     const [due] = b.dueHours ? await tx<{ at: Date }[]>`SELECT now() + make_interval(hours => ${b.dueHours}) AS at` : [];
+    const deptsMap = await departmentsOfReviews(
+      tx,
+      rows.map((r) => ({ id: Number(r.id), deptKey: r.deptKey, deptName: r.deptName })),
+    );
     const send = await recordSend(tx, actor, {
       clientKey: b.clientKey,
       kind: 'forward',
       note: b.note,
       dueAt: due?.at ?? null,
-      reviews: rows.map((r) => ({ id: Number(r.id), deptKey: r.deptKey })),
-      to: staff.map((s) => ({ id: Number(s.id), name: s.name })),
+      reviews: rows.map((r) => ({ id: Number(r.id), deptKeys: (deptsMap.get(Number(r.id)) ?? [{ key: r.deptKey, name: r.deptName }]).map((d) => d.key) })),
+      to: staff,
     });
     for (const r of rows) {
       await tx`INSERT INTO cs_review_events (review_id, client_key, kind, note, send_id, staff_id) VALUES (${r.id}, ${b.clientKey}, 'forward', ${b.note}, ${send.sendId}, ${actor.id})`;
     }
-    const deptNames = [...new Set(rows.map((r) => r.deptName))].join('、');
+    const deptNames = [...new Set(rows.flatMap((r) => (deptsMap.get(Number(r.id)) ?? [{ key: r.deptKey, name: r.deptName }]).map((d) => d.name)))].join('、');
     const dueText = b.dueHours ? `请 ${b.dueHours} 小时内回复整改。` : '';
     await notifySend(
       tx,
@@ -710,18 +1009,21 @@ export async function forwardReviews(deps: Deps, actor: Actor, raw: unknown, ip?
   return { sendId, cc: (recipients.get(sendId) ?? []).filter((r) => r.role === 'cc') };
 }
 
-// ───────────────────────── 写：部门回复 ─────────────────────────
+// ───────────────────────── 写：部门负责人回复整改（更改消息与抄送状态） ─────────────────────────
 
 const ReplyInput = z.object({
   clientKey: z.uuid('操作编号不正确'),
   note: z.string('请填写整改措施').trim().min(1, '请填写整改措施').max(CS_MAX_NOTE, `整改措施最多 ${CS_MAX_NOTE} 个字`),
   planDate: dateSchema('预计完成日期').nullable().default(null),
+  imageIds: z.array(z.number().int().positive()).max(CS_MAX_IMAGES, `最多 ${CS_MAX_IMAGES} 张图片`).default([]),
 });
 
-/** 部门负责人回复整改（KF5）：只有这个部门现在的负责人；回复记进流水并告诉登记的人 */
+/** 部门负责人回复整改（KF5）：任一涉及部门现在的负责人均可回复；回复同步标记抄送与站内通知已读，消息状态变为「已回复 · 待复核」 */
 export async function replyReview(deps: Deps, actor: Actor, id: number, raw: unknown, ip?: string): Promise<CsReviewDetail> {
   assertEmployee(actor);
+  await assertEnabledForViewer(deps.sql, actor);
   const b = parse(ReplyInput, raw);
+  const imageIds = [...new Set(b.imageIds)];
   await deps.sql.begin(async (tx) => {
     await lockOpKey(tx, `cs_review:${b.clientKey}`);
     const [seen] = await tx<{ reviewId: number; kind: string; note: string; planDate: string | null }[]>`
@@ -734,32 +1036,60 @@ export async function replyReview(deps: Deps, actor: Actor, id: number, raw: unk
       SELECT status, dept_key, dept_name, created_by FROM cs_reviews WHERE id = ${id} AND store_id = ${currentStoreId()} FOR SHARE`;
     if (!r) throw notFound('这条差评不存在');
     if (r.status === 'closed') throw unprocessable('REVIEW_CLOSED', '这条差评已经闭环，不用再回复');
-    const [dept] = await csDepartments(tx, [r.deptKey]);
-    if (dept?.head?.id !== actor.id) throw forbidden(`只有${r.deptName}的负责人能回复整改`);
-    await tx`INSERT INTO cs_review_events (review_id, client_key, kind, note, plan_date, staff_id)
-      VALUES (${id}, ${b.clientKey}, 'reply', ${b.note}, ${b.planDate}, ${actor.id})`;
-    // 回复了就算看过
+    const reviewDepts = (await departmentsOfReviews(tx, [{ id, deptKey: r.deptKey, deptName: r.deptName }])).get(id) ?? [{ key: r.deptKey, name: r.deptName }];
+    const orgDepts = await csDepartments(
+      tx,
+      reviewDepts.map((d) => d.key),
+    );
+    const myDepts = reviewDepts.filter((d) => orgDepts.find((o) => o.key === d.key)?.head?.id === actor.id);
+    if (!myDepts.length) {
+      const names = reviewDepts.map((d) => d.name).join('、');
+      throw forbidden(`只有${names}的负责人能回复整改`);
+    }
+    const [ev] = await tx<{ id: number }[]>`
+      INSERT INTO cs_review_events (review_id, client_key, kind, note, plan_date, staff_id)
+      VALUES (${id}, ${b.clientKey}, 'reply', ${b.note}, ${b.planDate}, ${actor.id})
+      RETURNING id`;
+    await bindEventImages(tx, actor, Number(ev!.id), imageIds);
+    // 回复即视为已处理：同步把本人名下的抄送记录与关联站内通知标为已读
     await markSeen(tx, actor, id);
+    const myDeptNames = myDepts.map((d) => d.name).join('、');
     const notifyIds = [Number(r.createdBy)].filter((x) => x !== actor.id);
     await notify(tx, notifyIds, {
       kind: 'cs_review',
-      title: `${r.deptName}回复了整改`,
-      body: clip(b.note, 80),
-      link: `/crm/cs-reviews/review?review=${id}`,
+      title: `${clip(myDeptNames, 30)}回复了整改`,
+      body: `${clip(b.note, 80)}${imageIds.length ? `（附整改图 ${imageIds.length} 张）` : ''}`,
+      link: `/admin/cs-reviews/review?review=${id}`,
       ref: { type: 'cs_review_reply', id },
     });
-    await writeAudit(tx, { staffId: actor.id, action: 'cs_review_reply', targetType: 'cs_review', targetId: id, detail: { planDate: b.planDate }, ip });
+    await writeAudit(tx, {
+      staffId: actor.id,
+      action: 'cs_review_reply',
+      targetType: 'cs_review',
+      targetId: id,
+      detail: { planDate: b.planDate, depts: myDepts.map((d) => d.key), images: imageIds.length },
+      ip,
+    });
   });
   return reviewDetail(deps.sql, actor, id);
 }
 
-/** 打开这条差评就算看过（KF10）：这条差评涉及的发送里，发给我的、还没看过的 */
+/** 打开这条差评或回复整改就算看过（KF10）：同步标已读本人的抄送记录与关联站内通知 */
 async function markSeen(db: Db, actor: Actor, id: number): Promise<number> {
   const rows = await db`
     UPDATE cs_review_recipients SET read_at = now()
     WHERE staff_id = ${actor.id} AND read_at IS NULL
       AND send_id IN (SELECT i.send_id FROM cs_review_send_items i JOIN cs_reviews r ON r.id = i.review_id WHERE i.review_id = ${id} AND r.store_id = ${currentStoreId()})
     RETURNING id`;
+  await db`
+    UPDATE oa_notifications SET read_at = now()
+    WHERE staff_id = ${actor.id} AND kind = 'cs_review' AND read_at IS NULL
+      AND (
+        (ref_type = 'cs_review_send' AND ref_id IN (
+          SELECT i.send_id FROM cs_review_send_items i JOIN cs_reviews r ON r.id = i.review_id WHERE i.review_id = ${id} AND r.store_id = ${currentStoreId()}
+        ))
+        OR (ref_type = 'cs_review_reply' AND ref_id = ${id})
+      )`;
   return rows.length;
 }
 
@@ -767,72 +1097,94 @@ async function markSeen(db: Db, actor: Actor, id: number): Promise<number> {
 
 async function exportCsv(db: Db, f: ListFilter): Promise<string> {
   const rows = await db<RowDb[]>`${rowSelect(db)} WHERE ${filterSql(db, f)} ORDER BY r.occurred_on DESC, r.id DESC LIMIT ${EXPORT_MAX}`;
+  const ids = rows.map((r) => Number(r.id));
+  const deptsMap = await departmentsOfReviews(
+    db,
+    rows.map((r) => ({ id: Number(r.id), deptKey: r.deptKey, deptName: r.deptName })),
+  );
+  const headCcsMap = await headCcsOfReviews(db, ids, deptsMap);
   const lines: (string | number)[][] = [['编号', '日期', '部门', '差评内容', '总结', '评查状态', '评查结论', '责任人', '登记人', '登记时间', '负责人抄送', '负责人看过']];
   for (const r of rows) {
-    const row = toRow(r, []);
-    lines.push([
-      row.id,
-      row.occurredOn,
-      row.deptName,
-      row.content,
-      row.summary,
-      CS_STATUS_LABELS[row.status],
-      row.note,
-      row.ownerName,
-      row.createdByName,
-      row.createdAt,
-      row.headCc?.name ?? '',
-      row.headCc ? (row.headCc.readAt ? '已读' : row.headCc.hasHead ? '未读' : '没有负责人') : '',
-    ]);
+    const id = Number(r.id);
+    const row = toRow(r, deptsMap.get(id) ?? [{ key: r.deptKey, name: r.deptName }], headCcsMap.get(id) ?? [], [], []);
+    const ccNames = row.headCcs.length ? row.headCcs.map((c) => (c.hasHead ? `${c.deptName}:${c.name}` : `${c.deptName}:没有负责人`)).join('；') : '';
+    const ccReads = row.headCcs.length ? row.headCcs.map((c) => (c.readAt ? '已读' : c.hasHead ? '未读' : '没有负责人')).join('；') : '';
+    lines.push([row.id, row.occurredOn, row.deptName, row.content, row.summary, CS_STATUS_LABELS[row.status], row.note, row.ownerName, row.createdByName, row.createdAt, ccNames, ccReads]);
   }
   return toCsv(lines);
 }
 
 // ───────────────────────── 路由 ─────────────────────────
 
+const SettingsInput = z.object({
+  enabled: z.boolean(),
+});
+
 export function registerCsReviewRoutes(app: FastifyInstance, deps: Deps) {
   const { sql } = deps;
   const viewer = guard();
 
-  // 看（登录的员工都能看，KF3）
+  // 看与回复（登录的员工都能用；应用开关关闭时非管理人员返回 503 CS_REVIEWS_CLOSED）
   app.get('/api/cs-reviews/me', { preHandler: viewer }, async (req): Promise<CsMe> => {
     assertEmployee(req.actor);
-    return csMe(sql, req.actor);
+    const settings = await assertEnabledForViewer(sql, req.actor);
+    return csMe(sql, req.actor, settings);
   });
   app.get('/api/cs-reviews/departments', { preHandler: viewer }, async (req): Promise<CsDepartment[]> => {
     assertEmployee(req.actor);
+    await assertEnabledForViewer(sql, req.actor);
     return csDepartments(sql);
   });
   app.get('/api/cs-reviews', { preHandler: viewer }, async (req): Promise<CsReviewPage> => {
     assertEmployee(req.actor);
+    await assertEnabledForViewer(sql, req.actor);
     return listReviews(sql, parse(ListQuery, req.query ?? {}));
   });
   app.get('/api/cs-reviews/stats', { preHandler: viewer }, async (req): Promise<CsStats> => {
     assertEmployee(req.actor);
+    await assertEnabledForViewer(sql, req.actor);
     return stats(sql, deps.config.timezone);
   });
-  // 改进关注榜与实时动态：全店都能看（KF13、KF16，店主 2026-12-14）
   app.get('/api/cs-reviews/ranking', { preHandler: viewer }, async (req): Promise<CsRanking> => {
     assertEmployee(req.actor);
+    await assertEnabledForViewer(sql, req.actor);
     return ranking(sql, deps.config.timezone, parse(RankingQuery, req.query ?? {}).range);
   });
   app.get('/api/cs-reviews/activity', { preHandler: viewer }, async (req): Promise<CsActivity[]> => {
     assertEmployee(req.actor);
+    await assertEnabledForViewer(sql, req.actor);
     return activity(sql, parse(ActivityQuery, req.query ?? {}));
   });
   app.get('/api/cs-reviews/:id', { preHandler: viewer }, async (req): Promise<CsReviewDetail> => {
     assertEmployee(req.actor);
+    await assertEnabledForViewer(sql, req.actor);
     return reviewDetail(sql, req.actor, parse(idParam, req.params).id);
   });
-  // 看过（KF10）：只改自己那几行收件人；重复点不报错
   app.post('/api/cs-reviews/:id/seen', { preHandler: viewer }, async (req): Promise<{ marked: number }> => {
     assertEmployee(req.actor);
+    await assertEnabledForViewer(sql, req.actor);
     return { marked: await markSeen(sql, req.actor, parse(idParam, req.params).id) };
   });
-  // 部门负责人回复整改（KF5）
   app.post('/api/cs-reviews/:id/reply', { preHandler: viewer }, async (req) => replyReview(deps, req.actor, parse(idParam, req.params).id, req.body, req.ip));
 
-  // 管（客服部，KF7）
+  // WCP 应用工作台管理（默认收敛为店主、店总、总经办、大客户部负责人与员工）
+  app.get('/api/admin/cs-reviews/settings', { preHandler: guard(MANAGE) }, async (): Promise<CsReviewSettings> => loadCsReviewSettings(sql));
+  app.put('/api/admin/cs-reviews/settings', { preHandler: guard(MANAGE) }, async (req): Promise<CsReviewSettings> => {
+    const patch = parse(SettingsInput, req.body);
+    return sql.begin(async (tx) => {
+      const before = await loadCsReviewSettings(tx);
+      const after = await saveCsReviewSettings(tx, patch, req.actor.id);
+      await writeAudit(tx, {
+        staffId: req.actor.id,
+        action: 'cs_reviews_settings_saved',
+        targetType: 'settings',
+        targetId: CS_REVIEWS_SETTINGS_KEY,
+        detail: { before, after },
+        ip: req.ip,
+      });
+      return after;
+    });
+  });
   app.get('/api/cs-reviews/sends', { preHandler: guard(MANAGE) }, async (req): Promise<CsSendPage> => listSends(sql, parse(SendQuery, req.query ?? {})));
   app.get('/api/cs-reviews/staff', { preHandler: guard(MANAGE) }, async (): Promise<CsStaffOption[]> => staffOptions(sql));
   app.get('/api/cs-reviews/export.csv', { preHandler: guard(MANAGE) }, async (req, reply) => {

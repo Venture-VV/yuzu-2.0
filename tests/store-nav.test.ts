@@ -51,8 +51,6 @@ describe('主导航的业务域', () => {
       会员: '会员',
       客户部: '会员',
       管家: '会员',
-      差评评查: '会员',
-      差评公示: '会员',
       流水: '财务',
       日结: '财务',
       交班: '财务',
@@ -89,11 +87,11 @@ describe('主导航的业务域', () => {
     expect(storeDomainOf('/crm/room-arrange')).toBe('arrange');
     expect(storeDomainOf('/crm/leisure')).toBe('leisure');
     expect(storeDomainOf('/crm/leisure/rooms')).toBe('leisure');
-    // 只有管家职责的后勤：会员这一组只剩「管家」，加上所有岗位都能看的差评公示与导览
+    // 只有管家职责的后勤：会员这一组只剩「管家」，加上所有岗位都能看的导览（差评公示已迁至 WCP 应用工作台）
     const concierge: Permission[] = ['concierge.read', 'guide.view'];
     const nav = visibleStoreNav(canOf(concierge), session({ permissions: concierge }));
     expect(nav.map((d) => [d.label, d.items.map((i) => i.label)])).toEqual([
-      ['会员', ['管家', '差评公示']],
+      ['会员', ['管家']],
       ['设置', ['导览']],
     ]);
     // 他店查询：没有会员查看权限、有「查会员档阶」的看到「会员查询」，看得到会员的不另显示
@@ -174,22 +172,16 @@ describe('主导航的业务域', () => {
   });
 });
 
-describe('客服（2026-12-09，docs/CS_REVIEWS.md）', () => {
-  it('差评评查要「差评评查」权限；差评公示全店员工都有，和导览一样不算门店的工作页面', () => {
+describe('差评公示迁至 WCP 应用工作台（2026-12-15，KF22，docs/CS_REVIEWS.md）', () => {
+  it('差评评查与差评公示不再占 CRM 侧栏；只有 csReview.manage 的账号通过 WCP 应用工作台进入，不影响普通员工的 CRM 入口', () => {
     const staff: Permission[] = ['guide.view'];
     const nav = visibleStoreNav(canOf(staff), session({ permissions: staff }));
-    expect(nav.map((d) => [d.label, d.items.map((i) => i.label)])).toEqual([
-      ['会员', ['差评公示']],
-      ['设置', ['导览']],
-    ]);
-    // 只有导览与差评公示的（只用 ERP 的后勤）：没有门店的工作页面，ERP 不多出「返回门店」
+    expect(nav.map((d) => [d.label, d.items.map((i) => i.label)])).toEqual([['设置', ['导览']]]);
     expect(nav.flatMap((d) => d.items).filter(isStoreWorkPage)).toEqual([]);
     const cs: Permission[] = ['guide.view', 'csReview.manage'];
-    const items = visibleStoreNav(canOf(cs), session({ permissions: cs })).flatMap((d) => d.items);
-    expect(items.filter(isStoreWorkPage).map((i) => i.label)).toEqual(['差评评查']);
-    expect(storeDomainOf('/crm/cs-reviews/sends')).toBe('members');
-    expect(storePageOf('/crm/cs-reviews/review')?.label).toBe('差评评查');
-    expect(storePageOf('/crm/cs-board')?.label).toBe('差评公示');
+    expect(visibleAdminSections(canOf(cs), [])).toEqual(['apps', 'csReviews']);
+    expect(storePageOf('/crm/cs-reviews')).toBeNull();
+    expect(storePageOf('/crm/cs-board')).toBeNull();
   });
 });
 

@@ -7,7 +7,19 @@
 import { useCallback, useMemo, useState } from 'react';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { RotateCw } from 'lucide-react';
-import { CS_STATUS_LABELS, CS_STATUSES, type CsActivity, type CsDepartment, type CsMe, type CsRankRange, type CsRanking, type CsStats, type CsStatus } from '@shared/cs-reviews';
+import {
+  CS_STATUS_LABELS,
+  CS_STATUSES,
+  type CsActivity,
+  type CsDepartment,
+  type CsMe,
+  type CsRankRange,
+  type CsRanking,
+  type CsReviewSettings,
+  type CsStaffOption,
+  type CsStats,
+  type CsStatus,
+} from '@shared/cs-reviews';
 import { api, errorMessage, UncertainError } from '../../lib/api';
 import { createLocalOps, type LocalOp } from '../../lib/localOps';
 import { useSession } from '../../lib/session';
@@ -42,6 +54,24 @@ export function useCsRanking(range: CsRankRange) {
 /** 实时动态（全店都能看，KF16）：登记、评查、转发、部门回复，新的在前 */
 export function useCsActivity() {
   return useQuery({ queryKey: [...CS_KEY, 'activity'], queryFn: () => api.get<CsActivity[]>('/api/cs-reviews/activity') });
+}
+
+export function useCsReviewSettings(enabled = true) {
+  return useQuery({
+    queryKey: [...CS_KEY, 'settings'],
+    queryFn: () => api.get<CsReviewSettings>('/api/admin/cs-reviews/settings'),
+    enabled,
+    staleTime: 30_000,
+  });
+}
+
+export function useCsStaff(enabled = true) {
+  return useQuery({
+    queryKey: [...CS_KEY, 'staff'],
+    queryFn: () => api.get<CsStaffOption[]>('/api/cs-reviews/staff'),
+    enabled,
+    staleTime: 60_000,
+  });
 }
 
 /** 写完以后差评的各处都重取（公示栏、队列、统计、抄送记录、详情） */
@@ -87,8 +117,10 @@ export function csOpLabel(op: Pick<LocalOp, 'key' | 'method' | 'url' | 'body'>):
   const b = (op.body ?? {}) as Body;
   if (op.method !== 'POST' || !isUuid(b.clientKey) || b.clientKey !== op.key) return null;
   if (op.url === '/api/cs-reviews') {
-    if (!str(b.content) || !str(b.deptKey, 12) || !str(b.occurredOn, 10)) return null;
-    return `登记差评（${b.occurredOn}）：${clip(String(b.content), 40)}`;
+    const hasDepts = Array.isArray(b.deptKeys) && b.deptKeys.length > 0 && b.deptKeys.length <= 20 && b.deptKeys.every((k) => str(k, 12));
+    if (!str(b.content) || (!hasDepts && !str(b.deptKey, 12)) || !str(b.occurredOn, 10)) return null;
+    const deptCount = hasDepts ? (b.deptKeys as string[]).length : 1;
+    return `登记差评（${b.occurredOn}${deptCount > 1 ? ` · ${deptCount}个部门` : ''}）：${clip(String(b.content), 40)}`;
   }
   if (op.url === '/api/cs-reviews/batch-close') return ids(b.ids) ? `批量闭环 ${(b.ids as number[]).length} 条差评` : null;
   if (op.url === '/api/cs-reviews/forward') {

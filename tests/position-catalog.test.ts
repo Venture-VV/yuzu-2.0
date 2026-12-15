@@ -126,6 +126,11 @@ describe('岗位职权数据（P04）', () => {
         // 948（菜品理顺 LS2）：「导入菜品表」给总经办与出品部负责人
         'gmo',
         'kitchen.lead',
+        // 968（差评公示迁至 WCP 应用工作台，KF22）：csReview.manage 从客服部移除，默认授权大客户部负责人与员工
+        'cs.lead',
+        'cs.staff',
+        'vip.lead',
+        'vip.staff',
         // 974（12.13 技师需求第 3 条）：「技师提成绩效」给总经办与保健部负责人（高级管理员）
         'gmo',
         'wellness.lead',
@@ -142,6 +147,13 @@ describe('岗位职权数据（P04）', () => {
         'kangmei.staff',
       ].map((k) => ['suggestions', k]),
     );
+    // 968：差评公示管理默认收敛为总经办、大客户部负责人与员工（店主/超级管理员全权不列在 position_suggestions）
+    expect(
+      rows
+        .filter((r) => r.permission === 'csReview.manage')
+        .map((r) => r.positionKey)
+        .sort(),
+    ).toEqual(['gmo', 'vip.lead', 'vip.staff']);
     // 979：「项目安排」「看平面图」只给这三个岗位（别的部门有钟房派钟 + 前台操作的本来就能用项目安排，不靠它）
     for (const perm of ['room.arrange', 'room.map']) {
       expect(

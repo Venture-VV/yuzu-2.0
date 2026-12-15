@@ -70,9 +70,49 @@ export const CS_MAX_PICK = 100;
 export const CS_MAX_CONTENT = 1000;
 export const CS_MAX_SUMMARY = 1000;
 export const CS_MAX_NOTE = 1000;
-export const CS_MAX_OWNER = 40;
+export const CS_MAX_OWNER = 200;
+export const CS_MAX_DEPTS = 20;
+export const CS_MAX_OWNERS = 20;
 export const CS_MAX_FORWARD_NOTE = 500;
 export const CS_MAX_IMAGES = 4;
+
+/** 差评公示应用设置（存于 settings.cs_reviews_settings，WCP 应用工作台 → 差评公示 → 设置） */
+export interface CsReviewSettings {
+  /** 应用总开关：关闭时员工小程序与普通员工端隐藏入口且拒绝访问，WCP 后台管理员仍可进设置页开启 */
+  enabled: boolean;
+}
+
+export const DEFAULT_CS_REVIEW_SETTINGS: CsReviewSettings = {
+  enabled: true,
+};
+
+export function normalizeCsReviewSettings(raw: Partial<CsReviewSettings> | null | undefined): CsReviewSettings {
+  return {
+    enabled: typeof raw?.enabled === 'boolean' ? raw.enabled : DEFAULT_CS_REVIEW_SETTINGS.enabled,
+  };
+}
+
+/** 差评涉及的一个部门（多部门选择联动） */
+export interface CsReviewDept {
+  key: string;
+  name: string;
+}
+
+/** 差评抄送给某个部门负责人的状态 */
+export interface CsHeadCc {
+  deptKey: string;
+  deptName: string;
+  name: string;
+  hasHead: boolean;
+  readAt: string | null;
+}
+
+/** 差评涉及的一个部门与它现在的 WCP 负责人 */
+export interface CsDeptHead {
+  deptKey: string;
+  deptName: string;
+  head: CsHead | null;
+}
 /** 一次转发、批量闭环最多几条 */
 export const CS_MAX_BATCH = 100;
 /** 一次转发最多几位收件人（抄送的负责人另算） */
@@ -114,13 +154,19 @@ export function csHeadNote(h: CsHead): string {
   return `${who} · ${how} · ${where}`;
 }
 
-/** 这位员工在差评这件事上是谁：所在部门、是哪几个部门的负责人、能不能管 */
+/** 这位员工在差评这件事上是谁：所在部门、是哪几个部门的负责人、能不能管、当前待办数与开关状态 */
 export interface CsMe {
   deptKey: string | null;
   deptName: string | null;
   /** 我是哪几个部门的负责人（能回复这几个部门的差评） */
   headOf: string[];
   canManage: boolean;
+  /** 应用总开关是否开启 */
+  enabled: boolean;
+  /** 我负责的部门里还没回复整改的未闭环差评条数 */
+  pendingReplyCount: number;
+  /** 我名下还没读的差评站内通知条数 */
+  unreadNoticeCount: number;
 }
 
 export interface CsImage {
@@ -133,21 +179,32 @@ export interface CsImage {
 export interface CsReviewRow {
   id: number;
   occurredOn: string;
+  /** 主部门键（第一个选中的部门，向后兼容） */
   deptKey: string;
+  /** 涉及部门展示名（多部门时以顿号拼接，单部门与旧口径一致） */
   deptName: string;
+  /** 涉及的全部部门（多部门选择联动） */
+  departments: CsReviewDept[];
   content: string;
   summary: string;
   status: CsStatus;
   note: string;
   ownerName: string;
+  /** 实时评查多选的责任人员工编号 */
+  ownerStaffIds: number[];
   version: number;
   createdAt: string;
   createdByName: string;
+  /** 登记差评时的附图 */
   images: CsImage[];
+  /** 实时评查与整改回复导入的附图汇总 */
+  reviewImages: CsImage[];
   /** 没闭环、登记超过 48 小时 */
   overdue: boolean;
-  /** 抄送给这个部门负责人的最近一次：谁、看过没有；还没抄送过为 null */
+  /** 抄送给主部门负责人的最近一次：谁、看过没有；还没抄送过为 null（向后兼容） */
   headCc: { name: string; hasHead: boolean; readAt: string | null } | null;
+  /** 涉及的全部部门负责人最近一次抄送状态 */
+  headCcs: CsHeadCc[];
   /** 最近一次转发选的反馈时限；没有为 null */
   replyDueAt: string | null;
   lastReplyAt: string | null;
@@ -178,19 +235,24 @@ export interface CsEvent {
   status: CsStatus | null;
   note: string;
   ownerName: string;
+  ownerStaffIds: number[];
   planDate: string | null;
   staffName: string;
   createdAt: string;
+  /** 这一步导入的图片（实时评查、整改回复） */
+  images: CsImage[];
   /** 这一步发给了谁（登记、转发、评查更新） */
   recipients: CsRecipient[];
 }
 
 export interface CsReviewDetail extends CsReviewRow {
   events: CsEvent[];
-  /** 我能不能回复（我是这个部门现在的负责人、还没闭环） */
+  /** 我能不能回复（我是任一涉及部门现在的负责人、还没闭环） */
   canReply: boolean;
-  /** 这个部门现在的负责人 */
+  /** 主部门现在的负责人（向后兼容） */
   head: CsHead | null;
+  /** 涉及的全部部门与它们现在的 WCP 负责人 */
+  heads: CsDeptHead[];
 }
 
 export interface CsStats {
@@ -251,11 +313,14 @@ export interface CsActivity {
 /** 实时动态默认取几条 */
 export const CS_ACTIVITY_LIMIT = 40;
 
-/** 收件人候选：在职员工 */
+/** 收件人 / 责任人候选：在职员工 */
 export interface CsStaffOption {
   id: number;
   name: string;
+  deptKey: string | null;
   deptName: string;
+  /** 是否是所在部门的 WCP 负责人 */
+  isHead: boolean;
 }
 
 /** 批量闭环的结果 */

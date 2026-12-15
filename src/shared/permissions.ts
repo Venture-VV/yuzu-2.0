@@ -208,7 +208,7 @@ export const PERMISSIONS = {
   'patrol.read': { roles: ['owner', 'store_manager'] },
   /** 安保巡场：场所与二维码（新增、换码、停用、打印）、设置（巡场部门、手机上能看记录的人）、作废记录 */
   'patrol.manage': { roles: ['owner', 'store_manager'] },
-  /** 差评评查（店主 2026-12-09 KF7 待确认，docs/CS_REVIEWS.md）：登记差评、评查、转发抄送、批量闭环、导出、看抄送记录；岗位默认给总经办与客服部。看公示栏不要权限（KF3：全店可看） */
+  /** 差评公示管理（WCP 应用工作台，迁移 968 权限收敛，docs/CS_REVIEWS.md）：登记差评、实时评查、转发抄送、批量闭环、导出、看抄送记录、开关设置；默认收敛为店主、店总、总经办、大客户部负责人与员工。看公示栏与部门负责人回复整改不要此权限（全店员工可看） */
   'csReview.manage': { roles: ['owner', 'store_manager'] },
   /** 柚子饭堂改菜单（8.2.44，店主 2026-11-30「出品部的人可以改菜单」）：员工小程序的饭堂里编辑、发布菜单；岗位默认给出品部 */
   'canteen.menu': { roles: ['owner', 'store_manager'] },
@@ -696,7 +696,7 @@ export const PERMISSION_LABELS: Record<Permission, string> = {
   'canteen.manage': '员工食堂：名单、开通卡片、用餐记录与设置',
   'patrol.read': '安保巡场：看巡场清单、记录与导出',
   'patrol.manage': '安保巡场：场所与二维码、设置、作废记录',
-  'csReview.manage': '差评评查：登记差评、评查、转发抄送、批量闭环、导出、看抄送记录',
+  'csReview.manage': '差评公示：登记差评、评查、转发抄送、批量闭环、导出、抄送记录与应用设置',
   'canteen.menu': '柚子饭堂：改菜单（员工小程序）',
   'canteen.checkin': '柚子饭堂：核餐（扫饭卡码、手动登记、撤销）',
   'canteen.mailbox': '柚子饭堂：柚子信箱（看、回员工留言）',

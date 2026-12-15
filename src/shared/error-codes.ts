@@ -117,4 +117,6 @@ export const CLIENT_ERROR_CODES = {
   VISIT_CLOSED: '这位客人已经结账离店：页面写明不能再登记、再点',
   TRAY_CHANGED: '自助餐托盘刚有人点过（或结果不确定的那一次已经记上）：后厨总览取回新的颜色，不再重记',
   PREP_CLOSED: '这一批备菜刚有人记了用完或倒掉：后厨总览取回最新的，不再重记',
+  // ── 差评公示（WCP 应用工作台，迁移 968，docs/CS_REVIEWS.md） ──
+  CS_REVIEWS_CLOSED: '差评公示应用总开关已关闭：非管理员访问被拦截，页面提示联系管理员在 WCP 应用工作台开启',
 } as const;

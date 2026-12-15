@@ -14,6 +14,7 @@ import {
   type CsRanking,
   type CsReviewDetail,
   type CsReviewPage,
+  type CsReviewSettings,
   type CsSendPage,
   type CsStats,
 } from '../src/shared/cs-reviews';
@@ -23,11 +24,15 @@ import { createStaff } from '../src/server/modules/staff';
 import { api, login, PASSWORD, setup, type TestContext } from './helpers';
 
 let ctx: TestContext;
-let cs: string; // 客服部员工
+let cs: string; // 大客户部员工（拥有 csReview.manage，权限收敛后默认管理端账号）
+let csStaffCookie: string; // 客服部员工（权限收敛后默认不含 csReview.manage）
+let vipLeadCookie: string; // 大客户部负责人
 let kitchenLead: string; // 厨房部负责人
 let kitchenLeadId: number;
 let kitchenStaff: string; // 厨房部员工
+let kitchenStaffId: number;
 let frontLead: string; // 前厅部负责人
+let frontLeadId: number;
 let csId: number;
 const code = (r: { body: unknown }) => (r.body as { error: { code: string } }).error.code;
 const today = () => new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
@@ -47,34 +52,45 @@ async function submit(cookie: string, deptKey: string, content: string, extra: R
 const detail = async (cookie: string, id: number) => (await api<CsReviewDetail>(ctx.app, cookie, 'GET', `/api/cs-reviews/${id}`)).body;
 const review = (cookie: string, id: number, body: Record<string, unknown>) => api<CsReviewDetail>(ctx.app, cookie, 'POST', `/api/cs-reviews/${id}/review`, { clientKey: randomUUID(), ...body });
 const notices = (staffId: number) =>
-  ctx.sql<{ title: string; body: string; link: string }[]>`SELECT title, body, link FROM oa_notifications WHERE staff_id = ${staffId} AND kind = 'cs_review' ORDER BY id`;
+  ctx.sql<{ id: number; title: string; body: string; link: string; readAt: Date | null }[]>`
+    SELECT id, title, body, link, read_at FROM oa_notifications WHERE staff_id = ${staffId} AND kind = 'cs_review' ORDER BY id`;
 
 beforeAll(async () => {
   ctx = await setup();
-  const c = await account('cs1', '客服小王', 'cs.staff');
+  const c = await account('vip1', '大客户小王', 'vip.staff');
   cs = c.cookie;
   csId = c.id;
+  csStaffCookie = (await account('cs_plain', '客服普通员', 'cs.staff')).cookie;
+  vipLeadCookie = (await account('vip_lead1', '大客户主管', 'vip.lead')).cookie;
   const k = await account('kl', '厨房主管', 'kitchen.lead');
   kitchenLead = k.cookie;
   kitchenLeadId = k.id;
-  kitchenStaff = (await account('ks', '厨房员工', 'kitchen.staff')).cookie;
-  frontLead = (await account('fl', '前厅主管', 'front.lead')).cookie;
+  const ks = await account('ks', '厨房员工', 'kitchen.staff');
+  kitchenStaff = ks.cookie;
+  kitchenStaffId = ks.id;
+  const fl = await account('fl', '前厅主管', 'front.lead');
+  frontLead = fl.cookie;
+  frontLeadId = fl.id;
 });
 afterAll(async () => {
   await ctx?.close();
 });
 
-describe('客服部与权限', () => {
-  it('客服部是固定部门；客服部员工能登记，别的部门员工只能看', async () => {
+describe('WCP 差评公示权限边界（KF22）', () => {
+  it('默认管理权收敛至店主、店总、总经办、大客户部负责人与员工；客服部与其他部门员工只能看公示', async () => {
     const [dept] = await ctx.sql<{ name: string; parentKey: string }[]>`SELECT name, parent_key FROM org_departments WHERE key = 'cs'`;
     expect(dept).toMatchObject({ name: '客服部', parentKey: 'gmo' });
     const me = (await api<CsMe>(ctx.app, cs, 'GET', '/api/cs-reviews/me')).body;
-    expect(me).toMatchObject({ deptKey: 'cs', deptName: '客服部', canManage: true });
+    expect(me).toMatchObject({ deptKey: 'vip', deptName: '大客户部', canManage: true, enabled: true });
+    expect((await api<CsMe>(ctx.app, vipLeadCookie, 'GET', '/api/cs-reviews/me')).body.canManage).toBe(true);
+    expect((await api<CsMe>(ctx.app, csStaffCookie, 'GET', '/api/cs-reviews/me')).body.canManage).toBe(false);
     const km = (await api<CsMe>(ctx.app, kitchenLead, 'GET', '/api/cs-reviews/me')).body;
     expect(km).toMatchObject({ deptKey: 'kitchen', headOf: ['kitchen'], canManage: false });
+    expect((await api(ctx.app, csStaffCookie, 'POST', '/api/cs-reviews', { clientKey: randomUUID(), occurredOn: today(), deptKeys: ['kitchen'], content: 'x' })).status).toBe(403);
     const r = await api(ctx.app, kitchenStaff, 'POST', '/api/cs-reviews', { clientKey: randomUUID(), occurredOn: today(), deptKey: 'kitchen', content: 'x' });
     expect(r.status).toBe(403);
     expect((await api(ctx.app, kitchenStaff, 'GET', '/api/cs-reviews/sends')).status).toBe(403);
+    expect((await api(ctx.app, kitchenStaff, 'GET', '/api/admin/cs-reviews/settings')).status).toBe(403);
     // 公示栏全店可看（KF3）
     expect((await api(ctx.app, kitchenStaff, 'GET', '/api/cs-reviews')).status).toBe(200);
   });
@@ -235,7 +251,10 @@ describe('转发、回复与看过', () => {
     expect(ok.status, JSON.stringify(ok.body)).toBe(200);
     expect(ok.body).toMatchObject({ needsReply: false, replyOverdue: false, replyToCheck: true });
     expect(ok.body.headCc?.readAt).not.toBeNull();
-    expect((await notices(csId)).at(-1)).toMatchObject({ title: '出品部回复了整改', link: `/crm/cs-reviews/review?review=${id}` });
+    expect((await notices(csId)).at(-1)).toMatchObject({ title: '出品部回复了整改', link: `/admin/cs-reviews/review?review=${id}` });
+    // 回复整改同步把负责人名下该条差评的站内通知标为已读（KF24）
+    const leadNotices = await notices(kitchenLeadId);
+    expect(leadNotices.every((n) => !n.link.includes(`review=${id}`) || n.readAt !== null)).toBe(true);
     // 客服部再评查后不再是待复核
     const after = await review(cs, id, { version: ok.body.version, status: 'checking', note: '复核整改到位' });
     expect(after.body.replyToCheck).toBe(false);
@@ -301,7 +320,7 @@ describe('公示栏、统计与抄送记录', () => {
     const r = await api<CsActivity[]>(ctx.app, cs, 'GET', '/api/cs-reviews/activity');
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     const [first, second] = r.body;
-    expect(first).toMatchObject({ kind: 'forward', note: '一起看看', staffName: '客服小王' });
+    expect(first).toMatchObject({ kind: 'forward', note: '一起看看', staffName: '大客户小王' });
     expect(first!.reviews.map((x) => x.id)).toEqual([a.id, b.id].sort((x, y) => x - y));
     expect(
       first!.recipients
@@ -389,5 +408,123 @@ describe('差评附图（Codex 审查 #356：只限本店的差评）', () => {
     expect((await ctx.app.inject({ method: 'GET', url: `/api/oa/attachments/${img2}`, headers: { cookie: cs } })).statusCode).not.toBe(200);
     expect((await ctx.app.inject({ method: 'GET', url: `/api/oa/attachments/${img}`, headers: { cookie: cs } })).statusCode).toBe(200);
     expect((await ctx.app.inject({ method: 'GET', url: `/api/oa/attachments/${img2}/thumb`, headers: { cookie: kitchenStaff } })).statusCode).not.toBe(200);
+  });
+});
+
+describe('多部门联动、多选责任人、评查导图与应用总开关（KF20–KF24）', () => {
+  const PNG = Buffer.from('89504e470d0a1a0a0000000d4948445200000001000000010806000000', 'hex').toString('base64');
+  const uploadBy = async (cookie: string, name = '评查图.png') => {
+    const r = await api<{ id: number }>(ctx.app, cookie, 'POST', '/api/oa/attachments', { clientKey: randomUUID(), fileName: name, mime: 'image/png', data: PNG });
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    return r.body.id;
+  };
+
+  it('登记多部门联动：推送全部涉及部门负责人，按任一部门均可筛选，任一涉及部门负责人可回复并标已读', async () => {
+    const body = { clientKey: randomUUID(), occurredOn: today(), deptKeys: ['kitchen', 'front'], content: '多部门测试：前厅引导慢且出品凉了', summary: '跨部门协同' };
+    const created = await api<{ id: number }>(ctx.app, cs, 'POST', '/api/cs-reviews', body);
+    expect(created.status, JSON.stringify(created.body)).toBe(200);
+    const id = created.body.id;
+
+    // 幂等校验：部门集合不同必须报冲突
+    const conflictRes = await api(ctx.app, cs, 'POST', '/api/cs-reviews', { ...body, deptKeys: ['kitchen'] });
+    expect(code(conflictRes)).toBe('IDEMPOTENCY_CONFLICT');
+
+    const d = await detail(cs, id);
+    expect(d.deptKey).toBe('kitchen');
+    expect(d.deptName).toBe('出品部、前厅部');
+    expect(d.departments.map((x) => x.key)).toEqual(['kitchen', 'front']);
+    expect(d.headCcs.map((c) => c.deptKey)).toEqual(['kitchen', 'front']);
+    expect(d.heads.map((h) => h.head?.id)).toEqual([kitchenLeadId, frontLeadId]);
+
+    // 两位负责人均收到提醒且都可回复
+    expect((await notices(kitchenLeadId)).at(-1)?.title).toContain('出品部、前厅部');
+    expect((await notices(frontLeadId)).at(-1)?.title).toContain('出品部、前厅部');
+    expect((await detail(kitchenLead, id)).canReply).toBe(true);
+    expect((await detail(frontLead, id)).canReply).toBe(true);
+    expect((await detail(kitchenStaff, id)).canReply).toBe(false);
+
+    // 按任一涉及部门均可筛选出来
+    const byKitchen = (await api<CsReviewPage>(ctx.app, kitchenStaff, 'GET', '/api/cs-reviews?dept=kitchen&status=all')).body;
+    const byFront = (await api<CsReviewPage>(ctx.app, kitchenStaff, 'GET', '/api/cs-reviews?dept=front&status=all')).body;
+    expect(byKitchen.items.some((x) => x.id === id)).toBe(true);
+    expect(byFront.items.some((x) => x.id === id)).toBe(true);
+
+    // 前厅负责人带图回复整改：状态切为已回复待复核，通知同步标已读
+    const replyImg = await uploadBy(frontLead, '整改图.png');
+    const replied = await api<CsReviewDetail>(ctx.app, frontLead, 'POST', `/api/cs-reviews/${id}/reply`, {
+      clientKey: randomUUID(),
+      note: '前厅已优化取牌流程并附现场整改图',
+      planDate: null,
+      imageIds: [replyImg],
+    });
+    expect(replied.status, JSON.stringify(replied.body)).toBe(200);
+    expect(replied.body).toMatchObject({ needsReply: false, replyToCheck: true });
+    expect(replied.body.events.at(-1)?.images.map((i) => i.id)).toEqual([replyImg]);
+    expect(replied.body.headCcs.find((c) => c.deptKey === 'front')?.readAt).not.toBeNull();
+    const frontNotice = (await notices(frontLeadId)).find((n) => n.link === `/crm/cs-board?review=${id}`);
+    expect(frontNotice?.readAt).not.toBeNull();
+  });
+
+  it('实时评查多选责任人与导入图片：同步抄送部门负责人并提醒所选责任人，图片按本店严格隔离', async () => {
+    const { id } = await submit(cs, 'kitchen', '实时评查多选责任人测试：面条坨了');
+    const before = await detail(cs, id);
+    const reviewImg = await uploadBy(cs, '评查现场.png');
+    const res = await review(cs, id, {
+      version: before.version,
+      status: 'checking',
+      note: '已核实监控并明确当班责任人',
+      ownerStaffIds: [kitchenStaffId, frontLeadId],
+      imageIds: [reviewImg],
+    });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body.ownerStaffIds).toEqual([kitchenStaffId, frontLeadId].sort((a, b) => a - b));
+    expect(res.body.ownerName).toContain('厨房员工');
+    expect(res.body.ownerName).toContain('前厅主管');
+    expect(res.body.reviewImages.map((i) => i.id)).toEqual([reviewImg]);
+    const ev = res.body.events.at(-1)!;
+    expect(ev.images.map((i) => i.id)).toEqual([reviewImg]);
+    expect(
+      ev.recipients
+        .filter((r) => r.role === 'to')
+        .map((r) => r.staffId)
+        .sort(),
+    ).toEqual([kitchenStaffId, frontLeadId].sort());
+    expect(ev.recipients.filter((r) => r.role === 'cc').map((r) => r.staffId)).toEqual([kitchenLeadId]);
+    // 部门负责人收到的通知含责任人信息，且所选责任人本人也收到通知
+    expect((await notices(kitchenLeadId)).at(-1)?.body).toContain('责任人：');
+    expect((await notices(kitchenStaffId)).at(-1)?.title).toContain('已核实');
+    // 评查图本店员工可读
+    expect((await ctx.app.inject({ method: 'GET', url: `/api/oa/attachments/${reviewImg}`, headers: { cookie: kitchenStaff } })).statusCode).toBe(200);
+  });
+
+  it('应用总开关：关闭后非管理员全部返回 503 CS_REVIEWS_CLOSED，管理员仍可配置开启并记审计', async () => {
+    const cur = await api<CsReviewSettings>(ctx.app, cs, 'GET', '/api/admin/cs-reviews/settings');
+    expect(cur.status).toBe(200);
+    expect(cur.body).toEqual({ enabled: true });
+
+    const off = await api<CsReviewSettings>(ctx.app, cs, 'PUT', '/api/admin/cs-reviews/settings', { enabled: false });
+    expect(off.status).toBe(200);
+    expect(off.body).toEqual({ enabled: false });
+
+    try {
+      // 普通员工与非管理员部门负责人均被 503 拦截
+      for (const path of ['/api/cs-reviews/me', '/api/cs-reviews', '/api/cs-reviews/stats', '/api/cs-reviews/ranking', '/api/cs-reviews/activity']) {
+        const blocked = await api(ctx.app, kitchenStaff, 'GET', path);
+        expect(blocked.status, path).toBe(503);
+        expect(code(blocked), path).toBe('CS_REVIEWS_CLOSED');
+      }
+      // 管理员仍可访问设置页与数据
+      const mgrMe = await api<CsMe>(ctx.app, cs, 'GET', '/api/cs-reviews/me');
+      expect(mgrMe.status).toBe(200);
+      expect(mgrMe.body.enabled).toBe(false);
+    } finally {
+      const on = await api<CsReviewSettings>(ctx.app, cs, 'PUT', '/api/admin/cs-reviews/settings', { enabled: true });
+      expect(on.status).toBe(200);
+      expect(on.body).toEqual({ enabled: true });
+    }
+    // 开启后普通员工恢复正常
+    expect((await api(ctx.app, kitchenStaff, 'GET', '/api/cs-reviews/me')).status).toBe(200);
+    const audits = await ctx.sql<{ action: string }[]>`SELECT action FROM audit_logs WHERE action = 'cs_reviews_settings_saved'`;
+    expect(audits.length).toBeGreaterThanOrEqual(2);
   });
 });

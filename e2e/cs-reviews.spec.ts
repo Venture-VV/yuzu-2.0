@@ -1,13 +1,15 @@
-// CRM「客服」板块 · 差评评查（店主 2026-12-09，docs/CS_REVIEWS.md）：店主（带「差评评查 · 管理」）登记一条差评 →
-// 公示栏里有、负责人抄送一列有值 → 实时评查里按顺序改成「已核实」（待评查不能直接选已闭环）→ 差评公示（全店可看）里看得到。
-// 2026-12-14（第 8 节）：选部门以后写明抄送汤崎 WCP 里的哪位负责人（KF19）、实时评查下面的实时动态、公示栏的领奖台与日期快捷；
-// 差评公示里的改进关注榜（可切近 7 天）与实时动态（KF13、KF16）。
-// 每次用新的内容，不依赖 seed-cs-reviews-demo。集成：tests/cs-reviews。
+// WCP 应用工作台 · 差评公示（docs/CS_REVIEWS.md；迁移 912、968）：
+//   · 从 WCP 应用工作台（/admin/apps）进入「差评公示」（/admin/cs-reviews）；旧地址 /crm/cs-reviews 自动跳转；
+//   · 多部门勾选登记差评 → 实时预览多部门负责人抄送 → 公示栏与领奖台展示；
+//   · 实时评查按顺序改成「已核实」、多选责任人同步部门负责人、评查结论下方导入图片；
+//   · 设置页签切换应用总开关（关闭与恢复开启）；
+//   · 全店差评公示页（/crm/cs-board）可看改进关注榜与实时动态。
 
 import { expect, test, type Page } from '@playwright/test';
 import { passPortal } from './portal';
 
 const PASSWORD = 'yuzu2026';
+const TINY_PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
 
 async function login(page: Page, username: string) {
   await page.goto('/login');
@@ -18,39 +20,60 @@ async function login(page: Page, username: string) {
   await expect(page.getByRole('navigation', { name: '主导航' })).toBeVisible({ timeout: 30_000 });
 }
 
-test.describe('客服：差评评查', () => {
-  test('登记 → 公示栏 → 按顺序评查 → 差评公示', async ({ page }, testInfo) => {
+test.describe('WCP 应用工作台：差评公示', () => {
+  test('应用工作台入口 → 多部门登记 → 实时评查多选责任人与导图 → 应用开关 → 差评公示', async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== '门店电脑', '会登记差评，只在门店电脑尺寸跑一次');
     await login(page, 'linlan');
-    const content = `测试差评 ${Date.now() % 1_000_000}：水吧出餐慢`;
+    const content = `测试差评 ${Date.now() % 1_000_000}：水吧出餐慢且前厅指引不清`;
 
-    await page.goto('/crm/cs-reviews');
+    // 从 WCP 应用工作台进入差评公示
+    await page.goto('/admin/apps');
+    await expect(page.getByTestId('apps-card-csReviews')).toContainText('差评公示');
+    await page.getByTestId('apps-open-csReviews').click();
+    await expect(page).toHaveURL(/\/admin\/cs-reviews/);
+
+    // 登记差评：勾选多个部门联动
     await page.getByTestId('cs-add').click();
-    await page.locator('#cs-new-dept').selectOption('front');
-    // 选好部门就写明会抄送谁（汤崎 WCP 组织架构里的负责人），没有负责人时提醒照样能登记
-    await expect(page.getByTestId('cs-new-head')).toContainText(/抄送|没有负责人/);
+    await page.getByTestId('cs-new-dept-front').click();
+    await page.getByTestId('cs-new-dept-kitchen').click();
+    await expect(page.getByTestId('cs-new-head')).toContainText(/抄送|提醒|没有负责人/);
     await page.locator('#cs-new-content').fill(content);
     await page.getByTestId('cs-submit').click();
 
     // 保存后跳到实时评查的这一条
-    await expect(page).toHaveURL(/\/crm\/cs-reviews\/review\?review=\d+/);
+    await expect(page).toHaveURL(/\/admin\/cs-reviews\/review\?review=\d+/);
     const panel = page.getByTestId('cs-review-panel');
     await expect(panel).toContainText(content);
+    await expect(panel).toContainText('前厅部');
+    await expect(panel).toContainText('出品部');
+
     // 按顺序走：待评查只能改成已核实
     const options = await page.locator('#cs-status-next option').allTextContents();
     expect(options).toEqual(['待评查（不改）', '已核实']);
-    await page.locator('#cs-note').fill('查了监控，情况属实');
+
+    // 多选责任人（勾选前两位在职员工）+ 导入评查图片
+    const ownerPicker = page.getByTestId('cs-owner-picker');
+    const ownerBoxes = ownerPicker.locator('[data-testid^="cs-owner-opt-"]');
+    const count = await ownerBoxes.count();
+    if (count > 0) await ownerBoxes.nth(0).click();
+    if (count > 1) await ownerBoxes.nth(1).click();
+
+    await page.locator('#cs-note').fill('查了监控，已确认多部门责任人并附现场截图');
+    await page.getByTestId('cs-review-images-input').setInputFiles({
+      name: 'review-proof.png',
+      mimeType: 'image/png',
+      buffer: TINY_PNG,
+    });
+    await expect(page.getByTestId('cs-review-images').locator('img')).toHaveCount(1);
+
     await page.getByTestId('cs-review-submit').click();
     await expect(panel.getByText('已核实').first()).toBeVisible();
-    await expect(page.getByTestId('cs-timeline')).toContainText('查了监控，情况属实');
-    // 实时动态：刚才的登记与评查都在
+    await expect(page.getByTestId('cs-timeline')).toContainText('查了监控，已确认多部门责任人并附现场截图');
     await expect(page.getByTestId('cs-activity')).toContainText(content.slice(0, 12));
 
-    // 公示栏：负责人抄送一列有值（有负责人写名字、没有写「没有负责人」）
+    // 公示栏：改进关注榜、日期快捷与表格筛选
     await page.getByRole('link', { name: '公示栏' }).click();
-    // 领奖台：近一个月至少有刚登记的这一条，第一名有部门
     await expect(page.getByTestId('cs-podium-1')).toBeVisible();
-    // 日期快捷：选「全部」再清除筛选回到近一个月
     await page.getByRole('radiogroup', { name: '日期范围' }).getByRole('radio', { name: '全部' }).click();
     await page.getByTestId('cs-filter-clear').click();
     await expect(page.getByTestId('cs-filter-clear')).toHaveCount(0);
@@ -59,7 +82,20 @@ test.describe('客服：差评评查', () => {
     await expect(row).toBeVisible();
     await expect(row).toContainText('已核实');
 
-    // 差评公示：全店可看；改进关注榜与实时动态也在这里（KF13、KF16，店主 2026-12-14）
+    // 设置页签：验证应用开关切换并恢复开启
+    await page.getByTestId('subnav-settings').click();
+    await expect(page.getByTestId('cs-settings-state')).toHaveText('已开启');
+    await page.getByTestId('cs-settings-toggle').click();
+    await expect(page.getByTestId('cs-settings-state')).toHaveText('已关闭');
+    await expect(page.getByTestId('cs-closed-banner')).toBeVisible();
+    await page.getByTestId('cs-settings-toggle').click();
+    await expect(page.getByTestId('cs-settings-state')).toHaveText('已开启');
+
+    // 旧地址 /crm/cs-reviews 自动重定向至 /admin/cs-reviews
+    await page.goto('/crm/cs-reviews');
+    await expect(page).toHaveURL(/\/admin\/cs-reviews/);
+
+    // 全店差评公示页（/crm/cs-board）：可看关注榜、实时动态与差评
     await page.goto('/crm/cs-board');
     const podium = page.getByTestId('cs-podium');
     await expect(podium.getByTestId('cs-podium-1')).toBeVisible();
