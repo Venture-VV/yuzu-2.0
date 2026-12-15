@@ -91,6 +91,7 @@ import { hallOrder } from './roomDeskHall';
 import { RoomOrdersBox, useOrderVoid } from './roomDeskOrders';
 import { LooseClocksBar, useLooseClocks } from './roomDeskLoose';
 import { roomOrderTarget, useRoomOrderOutlets } from './roomOutlets';
+import { useCartPicker } from './roomCartPicker';
 import { RoomCallAlerts } from './RoomCallAlerts';
 import { RoomRecordsDialog, type RecordsRoom } from './RoomRecordsPanel';
 import {
@@ -651,6 +652,8 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
     setShowOrders(false);
   }, [sel?.key]);
   const orderVoid = useOrderVoid({ kit, can, say, no, fail, refresh: () => refresh() });
+  // 点单、零售 / 杂项弹出点选窗口（店主 2026-12-15，roomCartPicker.tsx）
+  const cartPicker = useCartPicker();
   const extras = useRoomExtras({
     kit,
     board,
@@ -666,6 +669,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
     fail,
     refresh: () => refresh(),
     goDining: (r) => void goDining(r),
+    pickCart: cartPicker.pick,
   });
   /** 选中一间房，被筛选挡住的放开（到房核对异常、候排超时的房号，照旧版房态点了打开那间） */
   const openRoom = (r: Room | null | undefined) => {
@@ -1414,6 +1418,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
       {/* 房态优化需求 4、5：消费明细（输 xf） */}
       {d12.dialog}
       {/* 记录查询的窗口：全店，或只看选中的这一间（输 cx / 点「房态记录」） */}
+      {cartPicker.dialog}
       {records && <RoomRecordsDialog room={records === 'all' ? null : records} onAllRooms={() => setRecords('all')} onClose={() => setRecords(null)} />}
       {/* 底部：左输入框 + F 键，右「就地问一句」 */}
       <footer className="flex shrink-0 flex-wrap items-end gap-x-6 gap-y-3 border-t border-line bg-paper-2 px-4 pt-3 pb-4 lg:px-6" data-testid="room-bar">
