@@ -2144,9 +2144,12 @@ test.describe('前端线 · 收银台（新版）· 收款方式与 ⌥ 键（�
 });
 
 /** 键盘式读卡器：很快打出芯片号再回车（delay 8 是一般的读卡器） */
+/**
+ * 快的读卡器（字间隔 delay 毫秒）：和 slowReader 一样按真读卡器的样子发键、带上按下的时间。
+ * 原来用 keyboard.type 的 delay：前一张刚打开、页面正忙时，页面量到的字间隔会超过 120 毫秒，第二次滴卡不被认成刷卡（CI 上「本次已刷」没出来）
+ */
 async function swipeCard(page: Page, uid: string, delay: number) {
-  await page.keyboard.type(uid, { delay });
-  await page.keyboard.press('Enter');
+  await slowReader(page, uid, delay);
 }
 /**
  * 慢的读卡器（字间隔 60–100 毫秒）：按真读卡器的样子发键——每个键带上「按下的时间」（gapMs 一个字排好）、到点才发（CDP 的

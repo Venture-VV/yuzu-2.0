@@ -10,7 +10,7 @@ import { readFile } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
 import type { DiningAdmin, DiningMenu, KitchenBoard } from '../src/shared/dining';
 import type { DishRow, DishSaveResult, DishesBoard } from '../src/shared/dishes';
-import { closeOrderTable, ensureOrderTable, orderAtTable } from './dining-table';
+import { closeOrderTable, ensureOrderTable, orderAtTable, prepareOrderTable } from './dining-table';
 import { expectFits } from './fits';
 import { passPortal } from './portal';
 
@@ -68,6 +68,8 @@ test.describe('8.1.15 菜品管理', () => {
     try {
       // ① 准备：开着餐饮；两个专用档口；加料「加蛋」、套餐里的「柠檬茶」用接口建（下面在页面上建牛肉面与套餐）
       await send(page, 'put', '/api/admin/dining/rules', { enabled: true, trackServed: true });
+      // 下单用的专用桌先建好：新建的菜按当时已有的位置默认勾（SKU 表第 3 批 3b），桌所在的「E2E 点单区」要在建菜之前就有
+      await prepareOrderTable(page.request, 'E2E菜品桌');
       let admin = await getJson<DiningAdmin>(page, '/api/admin/dining');
       for (const name of [HOT, BAR]) {
         const old = admin.stations.find((s) => s.name === name);
@@ -92,9 +94,9 @@ test.describe('8.1.15 菜品管理', () => {
       const editor = page.getByTestId('dish-editor');
       await expect(editor).toBeVisible();
       await page.getByTestId('dish-name').fill(NOODLE);
-      await page.getByTestId('dish-slot').selectOption('restaurant:餐饮');
+      // 菜品 SKU 表第 3 批 3b：和表一样先选档口1（出品口跟着它），再写分类；价目分类不再显示
       await page.getByTestId('dish-station').selectOption({ label: HOT });
-      await page.getByTestId('dish-category').fill('E2E 菜品');
+      await page.getByTestId('dish-group').fill('餐饮');
       await page.getByTestId('dish-price-input-standard').fill('38');
       await editor.getByRole('button', { name: '+ 微辣' }).click();
       await page.getByTestId('dish-method-input').fill('面硬');
@@ -114,9 +116,9 @@ test.describe('8.1.15 菜品管理', () => {
       // ④ 新增一个套餐：含牛肉面 ×1、柠檬茶 ×2
       await page.getByTestId('dishes-new').click();
       await page.getByTestId('dish-name').fill(COMBO);
-      await page.getByTestId('dish-slot').selectOption('restaurant:餐饮');
+      // 菜品 SKU 表第 3 批 3b：和表一样先选档口1（出品口跟着它），再写分类；价目分类不再显示
       await page.getByTestId('dish-station').selectOption({ label: HOT });
-      await page.getByTestId('dish-category').fill('E2E 菜品');
+      await page.getByTestId('dish-group').fill('餐饮');
       await page.getByTestId('dish-price-input-standard').fill('48');
       await page.getByTestId('dish-combo-search').fill(NOODLE);
       await page.getByTestId(`dish-combo-pick-${NOODLE}`).click();

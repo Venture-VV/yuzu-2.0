@@ -8,9 +8,7 @@
 
 import { useMemo, useState } from 'react';
 import { ArrowDown, ArrowUp, Plus, X } from 'lucide-react';
-import { allDiningSlots, slotKey, slotLabel } from '@shared/dining';
 import { DISH_OUTLET_PERMISSIONS, DISH_PRICE_PERMISSION, type DishBody, type DishRow, type DishSaveResult, type DishesBoard } from '@shared/dishes';
-import { normalizeSalePeriods, SALE_PERIOD_KEYS, SALE_PERIOD_LABELS, type SalePeriod } from '@shared/menu-rules';
 import { formatYuan, parseYuan, centsToInput } from '@shared/money';
 import { matchesQuery, normalizeQuery } from '@shared/pinyin-initials';
 import { MAX_ROOM_SET_GUESTS, MAX_ROOM_SET_ITEMS, roomSetGuestsText, roomSetProblem } from '@shared/room-sets';
@@ -20,12 +18,12 @@ import { cn, uuid } from '../../lib/utils';
 import { LoadFailed } from '../../components/LoadFailed';
 import { QtyInput } from '../../components/QtyInput';
 import { useToast } from '../../components/Toast';
-import { Badge, Button, Card, Field, Input, MoneyInput, Notice, SectionTitle, Select, Skeleton } from '../../components/ui';
+import { Badge, Button, Card, Field, Input, MoneyInput, Notice, SectionTitle, Skeleton } from '../../components/ui';
 import { DishPendingNotice } from './DishPendingNotice';
 import { DishPriceDialog } from './DishPriceDialog';
 import { useDishes, useRefreshDishes } from './dishQueries';
 import { pendingOf, sendDishOp, useDishPending } from './dishPendingStore';
-import { useDiningOutlets } from './queries';
+import { DishManageLink } from '../../components/DishManageLink';
 
 /** 按金额从低到高，同价按名字（RS7） */
 /** 人数的两格：与别处的输入框一样的边框，固定宽（99 以内两位数） */
@@ -126,11 +124,6 @@ interface Draft {
   price: string;
   min: number;
   max: number;
-  stationId: number | null;
-  slot: string;
-  zones: number[];
-  /** 售卖餐段；null 为自定钟点（在菜品管理里改，这里不动） */
-  periods: SalePeriod[] | null;
   items: { itemId: number; quantity: number }[];
 }
 
@@ -145,7 +138,7 @@ function RoomSetEditor({
 }: {
   dish: DishRow | null;
   board: DishesBoard;
-  /** 已有的包房套餐：新建时默认勾它们用的分区（RS9） */
+  /** 已有的包房套餐：新建时默认勾它们用的出餐位置（RS9） */
   others: readonly DishRow[];
   onPrice: (d: DishRow) => void;
   onCancel: () => void;
@@ -154,7 +147,6 @@ function RoomSetEditor({
 }) {
   const can = useCan();
   const session = useSession();
-  const slots = allDiningSlots(useDiningOutlets()).filter((s) => s.outlet === 'restaurant');
   const [f, setF] = useState<Draft>(() =>
     dish
       ? {
@@ -162,10 +154,6 @@ function RoomSetEditor({
           price: '',
           min: dish.roomSet!.minGuests,
           max: dish.roomSet!.maxGuests,
-          stationId: dish.stationId,
-          slot: slotKey(dish),
-          zones: [...(dish.zoneIds ?? [])],
-          periods: dish.salePeriods ? [...dish.salePeriods] : null,
           items: dish.combo.map((c) => ({ itemId: c.itemId, quantity: c.quantity })),
         }
       : {
@@ -173,10 +161,6 @@ function RoomSetEditor({
           price: '',
           min: 6,
           max: 8,
-          stationId: board.stations.find((s) => s.active)?.id ?? null,
-          slot: slotKey(slots.find((s) => s.group === '包房套餐') ?? slots[0] ?? { outlet: 'restaurant', group: '' }),
-          zones: [...new Set(others.flatMap((d) => d.zoneIds ?? []))],
-          periods: ['all'],
           items: [],
         },
   );
@@ -194,7 +178,11 @@ function RoomSetEditor({
   const word = normalizeQuery(q);
   const found = word ? board.dishes.filter((d) => d.id !== dish?.id && !d.deleted && d.combo.length === 0 && matchesQuery(word, [d.name])).slice(0, 8) : [];
   const editable = can(DISH_OUTLET_PERMISSIONS.restaurant);
-  const stations = board.stations.filter((s) => s.active || s.id === dish?.stationId);
+  // 新建的套餐：档口1 先挂第一个在用的餐厅档口、分类「包房套餐」（没有就加上）、全天、出餐位置照已有的包房套餐（RS9）；
+  // 以后在菜品表或菜品管理里改（包房菜品管理只管套餐里的菜与人数，docs/DISH_SKU_MATRIX.md 第 6 节）
+  const newStation = board.stations.find((s) => s.active && (s.outlet ?? 'restaurant') === 'restaurant') ?? null;
+  const sheetOthers = others.flatMap((d) => (d.sheet ? [d.sheet] : []));
+  const newLocations = sheetOthers.length ? { zones: [...new Set(sheetOthers.flatMap((x) => x.zones))], rooms: sheetOthers.some((x) => x.rooms) } : undefined;
   const single = f.items.reduce((sum, it) => sum + (byId.get(it.itemId)?.price ?? 0) * it.quantity, 0);
 
   const addItem = (id: number) => {
@@ -214,11 +202,11 @@ function RoomSetEditor({
   const save = async () => {
     const name = f.name.trim();
     if (!name) return setError('请填写套餐名称');
-    if (f.stationId === null) return setError('请选择出品档口');
+    const stationId = dish ? dish.stationId : newStation?.id;
+    if (stationId === undefined) return setError('还没有在用的餐厅档口：先在「餐饮设置 → 出品档口」建一个');
     const people = roomSetProblem({ minGuests: f.min, maxGuests: f.max });
     if (people) return setError(people);
     if (f.items.length === 0) return setError('包房套餐至少要含一道菜：在下面搜菜名加进来');
-    if (f.periods && f.periods.length === 0) return setError('售卖餐段至少勾一项：全天，或卖的餐段');
     // 原来的可换设置、做法、加料、图片照原样带上（这里不改）
     const combo: DishBody['combo'] = f.items.map((it) => {
       const old = dish?.combo.find((c) => c.itemId === it.itemId);
@@ -226,16 +214,15 @@ function RoomSetEditor({
     });
     const body: DishBody = {
       name,
-      category: dish?.category ?? '餐饮',
-      slot: f.slot,
-      stationId: f.stationId,
+      category: dish?.category ?? '',
+      group: dish ? dish.group : '包房套餐',
+      stationId,
       imageId: dish?.imageId ?? null,
       methods: dish ? dish.methodOptions : [],
       methodGroups: dish ? dish.methodGroups : [],
       addons: dish ? dish.addons.map((a) => a.itemId) : [],
       combo,
-      zoneIds: f.zones,
-      ...(f.periods ? { salePeriods: normalizeSalePeriods(f.periods) } : {}),
+      ...(dish ? {} : { salePeriods: ['all'], ...(newLocations ? { locations: newLocations } : {}) }),
       roomSet: { minGuests: f.min, maxGuests: f.max },
     };
     let extra: Record<string, unknown>;
@@ -305,89 +292,16 @@ function RoomSetEditor({
           </div>
           {hint && <p className="mt-1 text-[12.5px] text-clay">{hint}</p>}
         </Field>
-        <Field label="出品档口" htmlFor="room-set-station" hint="套餐那一张出品单出在这里；套餐里的菜各出各的档口">
-          <Select
-            id="room-set-station"
-            className="min-h-11"
-            value={f.stationId ?? ''}
-            onChange={(e) => set({ stationId: e.target.value ? Number(e.target.value) : null })}
-            data-testid="room-set-station"
-          >
-            {f.stationId === null && <option value="">请选择</option>}
-            {stations.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.name}
-                {s.active ? '' : '（已停用）'}
-              </option>
-            ))}
-          </Select>
-        </Field>
-        <Field label="小类" htmlFor="room-set-slot" hint="点单页上包房套餐单独一栏，小类只管报表与电子菜单">
-          <Select id="room-set-slot" className="min-h-11" value={f.slot} onChange={(e) => set({ slot: e.target.value })} data-testid="room-set-slot">
-            {slots.map((s) => (
-              <option key={slotKey(s)} value={slotKey(s)}>
-                {slotLabel(s)}
-              </option>
-            ))}
-          </Select>
-        </Field>
-      </section>
-
-      <section>
-        <SectionTitle className="mb-2">能在哪些分区（楼层）点</SectionTitle>
-        {(board.zones ?? []).length === 0 ? (
-          <p className="text-[13px] text-ink-3">这家店还没有分区：在「餐饮设置 → 分区」建好楼层，这里再勾。</p>
-        ) : (
-          <div className="flex flex-wrap gap-2" data-testid="room-set-zones">
-            {(board.zones ?? []).map((z) => {
-              const on = f.zones.includes(z.id);
-              return (
-                <button
-                  key={z.id}
-                  type="button"
-                  aria-pressed={on}
-                  onClick={() => set({ zones: on ? f.zones.filter((x) => x !== z.id) : [...f.zones, z.id] })}
-                  className={cn(
-                    'tap relative min-h-11 rounded-lg border px-3 text-[14px] font-semibold',
-                    on ? 'border-pine bg-pine-tint text-pine' : 'border-line bg-card text-ink-2 hover:border-line-strong',
-                  )}
-                >
-                  {z.name}
-                  {z.active ? '' : '（停用）'}
-                </button>
-              );
-            })}
-          </div>
-        )}
-        <p className="mt-1.5 text-[12.5px] text-ink-3">{f.zones.length ? '只在勾的分区点单页上列、能点' : '没勾的话每个分区都列（建议只勾包房所在的楼层）'}</p>
-      </section>
-
-      <section>
-        <SectionTitle className="mb-2">售卖餐段</SectionTitle>
-        {f.periods === null ? (
-          <p className="text-[13px] text-ink-3">这道套餐按自定钟点卖：在「菜品管理」里改。</p>
-        ) : (
-          <div className="flex flex-wrap gap-2" data-testid="room-set-periods">
-            {SALE_PERIOD_KEYS.map((k) => {
-              const on = f.periods!.includes(k);
-              const toggle = () => set({ periods: on ? f.periods!.filter((x) => x !== k) : k === 'all' ? ['all'] : [...f.periods!.filter((x) => x !== 'all'), k] });
-              return (
-                <button
-                  key={k}
-                  type="button"
-                  aria-pressed={on}
-                  onClick={toggle}
-                  className={cn(
-                    'tap relative min-h-11 rounded-lg border px-3 text-[14px] font-semibold',
-                    on ? 'border-pine bg-pine-tint text-pine' : 'border-line bg-card text-ink-2 hover:border-line-strong',
-                  )}
-                >
-                  {SALE_PERIOD_LABELS[k]}
-                </button>
-              );
-            })}
-          </div>
-        )}
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-ink-3 sm:col-span-2" data-testid="room-set-sheet-note">
+          {dish ? (
+            <span>
+              档口1 {dish.stationName} · 分类 {dish.group || '—'}：档口、分类、出餐时间、出餐位置和别的菜一样在菜品表里改
+            </span>
+          ) : (
+            <span>新建的先挂{newStation ? `「${newStation.name}」` : '第一个餐厅档口'}、分类「包房套餐」、全天；档口、分类、出餐时间、出餐位置在菜品表里改</span>
+          )}
+          {dish && <DishManageLink from="包房菜品管理" dish={dish.id} />}
+        </div>
       </section>
 
       <section>

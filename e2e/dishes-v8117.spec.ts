@@ -13,12 +13,13 @@ import { expect, test, type Page } from '@playwright/test';
 import type { DiningAdmin, DiningMenu, KitchenBoard, KitchenItem, KitchenPartItem } from '../src/shared/dining';
 import type { DishRow, DishSaveResult, DishesBoard } from '../src/shared/dishes';
 import { DEFAULT_EMENU_PERIODS, type EmenuMenu } from '../src/shared/emenu';
-import { closeOrderTable, ensureOrderTable, orderAtTable } from './dining-table';
+import { closeOrderTable, ensureOrderTable, orderAtTable, prepareOrderTable } from './dining-table';
 import { expectFits } from './fits';
 import { passPortal } from './portal';
 
 const PASSWORD = 'yuzu2026';
 const HOT = 'E2E 菜品 热菜';
+const TABLE = 'E2E补完桌';
 const BAR = 'E2E 菜品 水吧';
 const RUN = Date.now().toString(36).slice(-5).toUpperCase();
 const FISH = `水煮鱼 ${RUN}`;
@@ -73,6 +74,8 @@ test.describe('8.1.17 菜品补完', () => {
       }
       const hot = admin.stations.find((s) => s.name === HOT)!.id;
       const bar = admin.stations.find((s) => s.name === BAR)!.id;
+      // 菜品 SKU 表第 3 批 3b：新建的菜只勾建的时候已有的出餐位置——第 ⑦ 步要在专用桌上点，先把这张桌（和它的区域）建好再建菜
+      await prepareOrderTable(page.request, TABLE);
       const make = async (body: Record<string, unknown>) => (await send<DishSaveResult>(page, 'post', '/api/dining/dishes', { clientKey: randomUUID(), category: 'E2E 菜品', ...body })).dish;
       const egg = await make({ name: EGG, slot: 'restaurant:餐饮', stationId: hot, prices: { standard: 300 } });
       await make({ name: FISH, slot: 'restaurant:餐饮', stationId: hot, prices: { standard: 3800, premium: 4800 }, addons: [egg.id] });
@@ -198,7 +201,7 @@ test.describe('8.1.17 菜品补完', () => {
       //    必选的做法没选不能下单的规矩见 tests/dishes-v8117.test.ts）：新版菜单上套餐写着可选换菜；开一张专用桌，用接口下单——
       //    水煮鱼优选、特辣（+¥2）、加蛋配水煮鱼，套餐可乐换橙汁（+¥3）
       // 菜品 SKU 表第 2 批（SM17）：餐厅的菜要先开台、在桌上点（只刷手牌的单不收）——开一张专用桌
-      table = await ensureOrderTable(page.request, 'E2E补完桌', { guestLabel: 'E2E 菜品补完客人' });
+      table = await ensureOrderTable(page.request, TABLE, { guestLabel: 'E2E 菜品补完客人' });
       const menu = await getJson<DiningMenu>(page, '/api/dining/menu');
       const idOf = (name: string) => menu.dishes.find((d) => d.name === name)!.id;
       // 菜品管理搬到后台以后，点单要回前台餐饮

@@ -120,12 +120,14 @@ async function steps(page: Page) {
   await expect(page.getByText(`「${PORRIDGE}」已改价，价目表同时改了`)).toBeVisible();
   expect((await entryOf(page, PORRIDGE))?.priceCents).toBe(4200);
 
-  // 新增餐厅的菜：选「晚餐」，保存后价目表里多一项
+  // 新增餐厅的菜：出餐时间只勾「晚」，记进价目表的「晚餐」那一节（3b 起按出餐时间推，不再选）
   await page.getByTestId('dishes-new').click();
   await page.getByTestId('dish-name').fill(BEEF);
   await page.getByTestId('dish-station').selectOption({ index: 1 });
+  await page.getByTestId('dish-group').fill('餐饮');
   await page.getByTestId('dish-price-input-standard').fill('58');
-  await page.getByTestId('dish-price-section').selectOption('晚餐');
+  for (const k of ['breakfast', 'lunch', 'supper']) await page.getByTestId(`dish-meal-${k}`).click();
+  await expect(page.getByTestId('dish-price-section-auto')).toContainText('「晚餐」');
   await page.getByTestId('dish-save').click();
   await expect(page.getByText(`已新增「${BEEF}」`)).toBeVisible();
   await expect(page.getByTestId(`dish-price-entry-${BEEF}`)).toContainText('价目表 · 晚餐');
