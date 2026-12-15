@@ -363,14 +363,15 @@ export type EmenuMenuView = EmenuPeriodKey | 'all';
  * 平板上的菜单：设置、现在显示的分类与各页、每道菜的状态、桌台。每 15 秒取一次，价格、沽清、上下架、版面都跟得上；
  * 时段交界（8.1.5）与分类另外限定时间的起止由 nextChangeAt 告诉平板，到点马上再取。
  */
-export async function emenuMenu(db: Db, deps: Deps, view?: EmenuMenuView, actor?: Actor): Promise<EmenuMenu> {
+export async function emenuMenu(db: Db, deps: Deps, view?: EmenuMenuView, actor?: Actor, opts: { menuId?: number } = {}): Promise<EmenuMenu> {
   const now = new Date();
   const today = await businessDate(db, deps, now);
   const rules = await loadEmenuRules(db);
   const diningOn = (await loadDiningRules(db)).enabled;
   const minute = minuteOfDay(now, deps.config.timezone);
   // 电子菜单第 E2 批（docs/EMENU_MENUS.md 第 6 节）：只看平板现在用的那一份菜单（E3 服务员每餐选菜单之前：排在最前、管现在这一段的）
-  const menuId = (await tabletMenuId(db, deps, now)) ?? 0;
+  // Studio 画布按菜单切换（电子菜单第 E2 批，MU34）：给了菜单看那一份（调用方已核对是这家店的），不给看平板现在用的
+  const menuId = opts.menuId ?? (await tabletMenuId(db, deps, now)) ?? 0;
   const cats = await db<{ id: number; name: string; nameEn: string; periods: string[]; startMinute: number | null; endMinute: number | null }[]>`
     SELECT id, name, name_en, periods, start_minute, end_minute FROM emenu_categories WHERE active AND menu_id = ${menuId} ORDER BY sort_order, id`;
   const pages = await db<{ id: number; categoryId: number; layout: EmenuLayout; title: string; titleEn: string; crops: EmenuCrops | null }[]>`

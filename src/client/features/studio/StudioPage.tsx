@@ -21,6 +21,7 @@ import {
   STUDIO_SURFACES,
   themeVars,
   type StudioAssetView,
+  type StudioMenuList,
   type StudioDoc,
   type StudioIssue,
   type StudioNode,
@@ -104,9 +105,21 @@ export function StudioPage() {
   // 时段（8.1.5，PP8）：画布上按现在 / 早餐 / 午餐 / 晚餐 / 全部分类看，只是预览、不改平板。
   // 8.4.x（品牌部第 3 条）起默认看全部分类：按「现在」看时，不在这一段的分类（只供早餐的，下午打开）整个看不到，画布上就成了「还没有排菜」
   const [periodView, setPeriodView] = useState<'now' | EmenuPeriodKey | 'all'>('all');
+  // 按哪一份菜单看（电子菜单第 E2 批，docs/EMENU_MENUS.md 第 10 节，MU34）：null 为平板现在用的那一份
+  const [menuView, setMenuView] = useState<number | null>(null);
+  const menusQ = useQuery({
+    queryKey: ['studio', 'menus'],
+    queryFn: () => api.get<StudioMenuList>('/api/studio/emenu/menus'),
+    staleTime: 60_000,
+    refetchOnWindowFocus: true,
+    enabled: isEmenu,
+  });
   const menuQ = useQuery({
-    queryKey: ['studio', 'menu', periodView],
-    queryFn: () => api.get<EmenuMenu>(periodView === 'now' ? '/api/studio/emenu/menu' : `/api/studio/emenu/menu?period=${periodView}`),
+    queryKey: ['studio', 'menu', periodView, menuView],
+    queryFn: () => {
+      const q = new URLSearchParams({ ...(periodView === 'now' ? {} : { period: periodView }), ...(menuView === null ? {} : { menu: String(menuView) }) }).toString();
+      return api.get<EmenuMenu>(`/api/studio/emenu/menu${q ? `?${q}` : ''}`);
+    },
     staleTime: 60_000,
     // 后台改完切回这个窗口：再取一次（「重新同步」也行）
     refetchOnWindowFocus: true,
@@ -274,7 +287,8 @@ export function StudioPage() {
   // 手机界面在工作台里画：那个界面自己的样式表不在这里，主题色、字体全写上（员工食堂的默认值也要）
   const vars = useMemo(() => themeVars(doc, phone), [doc, phone]);
   // 后台排了什么、画布按哪个时段看、菜单页空着时的说明、重新同步（8.4.x，品牌部第 3 条）
-  const sync = useMenuSync(isEmenu, periodView, menuQ);
+  const shownMenu = menusQ.data?.menus.find((m) => m.id === (menuView ?? menusQ.data?.tabletMenuId));
+  const sync = useMenuSync(isEmenu, periodView, menuQ, { menuId: menuView, menuName: shownMenu?.name ?? null });
   const { emptyHint } = sync;
   const blocks = useMemo(
     () =>
@@ -713,6 +727,28 @@ export function StudioPage() {
               </option>
             ))}
             <option value="all">全部分类</option>
+          </Select>
+        )}
+        {isEmenu && (tplMode || screen === 'menu') && menusQ.data && menusQ.data.menus.length > 0 && (
+          <Select
+            fullWidth={false}
+            className="ml-1 h-8 w-auto max-w-44 text-[12px]"
+            value={menuView ?? ''}
+            onChange={(e) => {
+              setMenuView(e.target.value === '' ? null : Number(e.target.value));
+              setPageIndex(0);
+              tpl.setPageNo(0);
+            }}
+            title="画布上看哪一份菜单（只是预览，不改平板）"
+            data-testid="studio-menu"
+          >
+            <option value="">菜单：平板现在用的{menusQ.data.tabletMenuId ? `（${menusQ.data.menus.find((m) => m.id === menusQ.data!.tabletMenuId)?.name ?? ''}）` : ''}</option>
+            {menusQ.data.menus.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.name}
+                {m.active ? '' : '（停用）'}
+              </option>
+            ))}
           </Select>
         )}
         {tplMode ? (
