@@ -70,6 +70,7 @@ import {
 import { canResend, lockerDeskPending, ofStore, resendable, useLockerDeskPending, type LockerDeskPending } from './lockerDeskPending';
 import { CleanBox, EncoderBox, LockerCard, LockerDetail, PhoneCard, PhoneDetail, RecentBox, RulesBox, STATE_STYLE, TagPendingPanel, type Act, type Recent } from './lockerDeskSide';
 import { createDigitHold } from './roomDeskModel';
+import { autoFocusField, autoFocusOn } from '../../lib/keysMode';
 
 const exKey = ['frontdesk', 'tag-exceptions'] as const;
 const NEED_TAGS = '要「维护手牌池」权限（店长、值班经理）';
@@ -766,7 +767,7 @@ function LockerDesk() {
                         setPfilter('all');
                         setSelCode(null);
                         setSelNo(null);
-                        inputRef.current?.focus();
+                        autoFocusField(inputRef.current);
                       }}
                       className={cn(
                         'tap relative flex min-h-10 flex-col justify-center rounded-[10px] border px-3 py-0.5 text-left',
@@ -824,7 +825,7 @@ function LockerDesk() {
                     setIdleSort(!idleSort);
                     writeIdleSort(!idleSort);
                     setSelCode(null);
-                    inputRef.current?.focus();
+                    autoFocusField(inputRef.current);
                   }}
                   className={cn('tap relative h-8 rounded-full border px-3 text-[12.5px] font-semibold lg:ml-auto', idleSort ? 'border-pine bg-pine-soft text-pine' : 'border-line text-ink-2')}
                   data-testid="locker-sort-idle"
@@ -901,7 +902,7 @@ function LockerDesk() {
                     just={justCodes.has(t.code)}
                     onPick={() => {
                       setSelCode(t.code);
-                      inputRef.current?.focus();
+                      autoFocusField(inputRef.current);
                     }}
                   />
                 ))}
@@ -969,7 +970,7 @@ function LockerDesk() {
             </span>
             <input
               ref={inputRef}
-              autoFocus
+              autoFocus={autoFocusOn()}
               value={kit.ask ? kit.text : text}
               onChange={(e) => {
                 if (kit.ask) return onAskInput(e.target.value);

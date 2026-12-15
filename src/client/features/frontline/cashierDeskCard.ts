@@ -11,6 +11,7 @@ import type { CheckoutDetail, CheckoutSummary } from '@shared/checkout';
 import type { BoardTag, VisitDetail } from '@shared/frontdesk';
 import { createDeferredPick, lookupInfoOf, swipeOption, swipePausedText, type Ask, type DeferredPick, type Mate, type MidTab, type PayStep } from './cashierDeskModel';
 import { useDeskCardSwipe, type DeskCardHit } from './deskCard';
+import { autoFocusField } from '../../lib/keysMode';
 
 /**
  * 就地问一句时数字键选第几项：等一下再选（读卡器打卡号时前三个字会先到页面，卡号里的数字不能当成选项；cashierDeskModel 的 PICK_DELAY_MS）。
@@ -41,7 +42,7 @@ export function useLaterFocus(target: RefObject<HTMLInputElement | null>) {
   return {
     later: () => {
       window.clearTimeout(timer.current);
-      timer.current = window.setTimeout(() => target.current?.focus(), 30);
+      timer.current = window.setTimeout(() => autoFocusField(target.current), 30);
     },
     /** 问答关掉：取消等着的聚焦，输入框失焦 */
     drop: () => {
