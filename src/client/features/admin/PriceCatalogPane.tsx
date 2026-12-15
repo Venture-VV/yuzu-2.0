@@ -8,13 +8,14 @@
 // （房态中心房型配置、菜品管理、康美部项目等页面的「价目表」入口带过来）。
 // 1206-03（店主 2026-12-06）：门票、夜间票、餐票不在这里管（服务端读条目时就略过）；「门店价格」只剩服务费，看这张表时写明去哪配。
 // 店主 2026-12-11（PL1）：门店价格里再列出门票、夜间票与餐价（只看、带编码，StoreLinkedPrices.tsx），改还是去门票页、餐段。
+// 菜品 SKU 表第 3 批（3c，docs/DISH_SKU_MATRIX.md）：零点菜品不在这里管了（菜在「餐饮 → 菜品管理」导出、上传《菜品SKU》表），
+// 四个模块：门店 / 娱乐 / 房间 / 按摩及助浴。
 
 import { useMemo, useState } from 'react';
-import { Link, useSearchParams } from 'react-router';
+import { useSearchParams } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, Download, FileUp, History, Plus, Undo2 } from 'lucide-react';
 import {
-  DISH_SECTIONS,
   PRICE_CHANGE_LABELS,
   MASSAGE_SECTIONS,
   PRICE_KIND_LABELS,
@@ -42,7 +43,7 @@ import { api, ApiError, errorMessage, UncertainError } from '../../lib/api';
 import { ErpPendingStoreError, sendErpOp, useErpRecorded } from '../../lib/erpPending';
 import { useSession } from '../../lib/session';
 import { bytesToBase64, loadTableFile, type LoadedTable } from '../../lib/import-file';
-import { isMediaPart, slimXlsx, zipEntries, type ZipEntry } from '../../lib/xlsx-slim';
+import { isMediaPart, slimXlsx, zipEntries } from '../../lib/xlsx-slim';
 import { formatDateTime, uuid } from '../../lib/utils';
 import { DataTable, type DataColumn } from '../../components/DataTable';
 import { LoadFailed } from '../../components/LoadFailed';
@@ -54,8 +55,6 @@ import { ChangeLines, PriceEntryDialog, PriceEntryHistory } from './PriceEntryDi
 import { PriceCategoryChecks } from './PriceCategoryChecks';
 import { PriceLinksCard } from './PriceLinksCard';
 import { StoreLinkedPrices } from './StoreLinkedPrices';
-import { PriceDishPreview, priceImageUrl, uploadSheetImages } from './PriceDishPreview';
-import { PriceDishChanges } from './PriceDishChanges';
 import { invalidatePriceCaches, PENDING_TYPES } from './priceOps';
 import { LeisureSyncNotice } from './PriceActivateNotices';
 
@@ -75,14 +74,9 @@ function useModuleSheet(): PriceSheet | null {
   return (PRICE_SHEETS as readonly string[]).includes(v ?? '') ? (v as PriceSheet) : null;
 }
 
-/**
- * dishOnly：只有「导入菜品表」、没有「管理充值套餐与消费项目」的人（菜品理顺第 4b 批，店主 2026-12-13 LS2）——
- * 只看、只导零点菜品那一张；切换生效、放弃草稿照常（草稿里改了别的表的，服务端拒绝、要店主或店总来）；不显示整体回滚、对接收银项目、分类核对与本店价
- */
-export function PriceCatalogPane({ dishOnly = false }: { dishOnly?: boolean } = {}) {
+export function PriceCatalogPane() {
   const qc = useQueryClient();
-  const urlSheet = useModuleSheet();
-  const moduleSheet = dishOnly ? 'dish' : urlSheet;
+  const moduleSheet = useModuleSheet();
   const overview = useQuery({ queryKey: overviewKey, queryFn: () => api.get<PriceCatalogOverview>('/api/admin/price-catalog') });
   const [which, setWhich] = useState<Which>('active');
   const data = overview.data;
@@ -96,14 +90,14 @@ export function PriceCatalogPane({ dishOnly = false }: { dishOnly?: boolean } = 
     <div className="space-y-4" data-testid="price-catalog">
       {/* 导入、整体回滚结果不确定时（断网、超时）：查回、按原内容重新提交（同一编号）或确认作废，不另起一笔 */}
       <ErpPendingPanel types={PENDING_TYPES} className="space-y-2" onFound={() => void invalidatePriceCaches(qc)} />
-      <ImportCard initial={moduleSheet} dishOnly={dishOnly} onImported={() => setWhich('draft')} />
+      <ImportCard initial={moduleSheet} onImported={() => setWhich('draft')} />
       {overview.isPending ? (
         <Skeleton className="h-48" />
       ) : overview.isError && !data ? (
         <LoadFailed title="价目表取不回来" onRetry={() => void overview.refetch()} />
       ) : !shown ? (
         <Notice tone="info" title="还没有全品类价目表">
-          {dishOnly ? '用上面的「导入」把零点菜品表导进来，先存成草稿，核对条数后再切换生效。' : '用上面的「导入」把《汤崎宝安全品类价目表》六张表导进来，先存成草稿，核对条数后再切换生效。'}
+          用上面的「导入」把《汤崎宝安全品类价目表》导进来，先存成草稿，核对条数后再切换生效。零点菜品不在这里导：菜在「餐饮 → 菜品管理」上传《菜品SKU》表。
         </Notice>
       ) : (
         <>
@@ -140,8 +134,8 @@ export function PriceCatalogPane({ dishOnly = false }: { dishOnly?: boolean } = 
                 {k}（本次不录入）：{v}
               </p>
             ))}
-            <SetActions shown={shown} previous={dishOnly ? null : (data?.previous ?? null)} onDone={(which) => setWhich(which)} />
-            {!dishOnly && (
+            <SetActions shown={shown} previous={data?.previous ?? null} onDone={(which) => setWhich(which)} />
+            {
               <a
                 href={`/api/admin/price-catalog/sets/${shown.id}/export`}
                 download={`${shown.title}.xlsx`}
@@ -151,9 +145,9 @@ export function PriceCatalogPane({ dishOnly = false }: { dishOnly?: boolean } = 
                 <Download className="size-4" />
                 导出这一份（逐项核对用）
               </a>
-            )}
-            <ExportSheets setId={shown.id} title={shown.title} sheets={dishOnly ? ['dish'] : undefined} />
-            <CountTable {...(dishOnly ? dishCounts(shown.counts) : { counts: shown.counts, total: shown.total })} />
+            }
+            <ExportSheets setId={shown.id} title={shown.title} />
+            <CountTable counts={shown.counts} total={shown.total} />
           </Card>
           {other && otherSet.data && set.data && <DiffCard current={set.data} other={otherSet.data} />}
           {set.isPending ? (
@@ -161,11 +155,11 @@ export function PriceCatalogPane({ dishOnly = false }: { dishOnly?: boolean } = 
           ) : set.isError && !set.data ? (
             <LoadFailed title="条目取不回来" onRetry={() => void set.refetch()} />
           ) : set.data ? (
-            <EntryList key={set.data.id} setId={set.data.id} active={set.data.status === 'active'} entries={set.data.entries} initialSheet={moduleSheet} dishOnly={dishOnly} />
+            <EntryList key={set.data.id} setId={set.data.id} entries={set.data.entries} initialSheet={moduleSheet} />
           ) : null}
           {/* 第四批：生效中的价目表对接收银项目（开单、房态点单取价） */}
-          {shown.status === 'active' && !dishOnly && <PriceCategoryChecks />}
-          {shown.status === 'active' && !dishOnly && set.data && <PriceLinksCard entries={set.data.entries} />}
+          {shown.status === 'active' && <PriceCategoryChecks />}
+          {shown.status === 'active' && set.data && <PriceLinksCard entries={set.data.entries} />}
           <ChangesCard setId={shown.id} />
         </>
       )}
@@ -176,24 +170,16 @@ export function PriceCatalogPane({ dishOnly = false }: { dishOnly?: boolean } = 
 // ───────────────────────── 按模板格式导出 ─────────────────────────
 
 /** 按导入模板的格式导出（整份，或某个模块的一张表）：页面上改过的也在里面，导出的文件原样再导入不丢、不重复 */
-/** 只有「导入菜品表」的：条数对照只看零点菜品那几节 */
-function dishCounts(counts: PriceCountCheck[]): { counts: PriceCountCheck[]; total: { expected: number; actual: number } } {
-  const mine = counts.filter((c) => c.sheet === 'dish');
-  return { counts: mine, total: { expected: mine.reduce((n, c) => n + c.expected, 0), actual: mine.reduce((n, c) => n + c.actual, 0) } };
-}
-
-function ExportSheets({ setId, title, sheets }: { setId: number; title: string; /** 只列这几张（不给整份）；不给就是整份加六张 */ sheets?: readonly PriceSheet[] }) {
+function ExportSheets({ setId, title }: { setId: number; title: string }) {
   const link = 'tap relative inline-flex h-9 items-center gap-1.5 rounded-md border border-line-strong bg-card px-3 text-[13px] font-bold text-ink-2 hover:border-ink-3 hover:text-ink';
   return (
     <div className="mt-3 flex flex-wrap items-center gap-2" data-testid="price-catalog-export-sheets">
       <span className="text-[12.5px] text-ink-3">按模板格式导出（改好再导回来）：</span>
-      {!sheets && (
-        <a href={`/api/admin/price-catalog/sets/${setId}/export-sheets`} download={`${title}（导入格式）.xlsx`} className={link} data-testid="price-export-all">
-          <Download className="size-4" />
-          整份
-        </a>
-      )}
-      {(sheets ?? PRICE_SHEETS).map((s) => (
+      <a href={`/api/admin/price-catalog/sets/${setId}/export-sheets`} download={`${title}（导入格式）.xlsx`} className={link} data-testid="price-export-all">
+        <Download className="size-4" />
+        整份
+      </a>
+      {PRICE_SHEETS.map((s) => (
         <a key={s} href={`/api/admin/price-catalog/sets/${setId}/export-sheets?sheet=${s}`} download={`${PRICE_SHEET_NAMES[s]}.xlsx`} className={link} data-testid={`price-export-${s}`}>
           <Download className="size-4" />
           {PRICE_SHEET_NAMES[s]}
@@ -250,25 +236,9 @@ function CountTable({ counts, total }: { counts: PriceCountCheck[]; total: { exp
 
 const UNCERTAIN_ENTRY = '这一笔结果待确认：已记在本机，请在页面上方查回、按原内容重新提交或作废，确认之前先不改别的项';
 
-function EntryList({
-  setId,
-  active,
-  entries,
-  initialSheet,
-  dishOnly,
-}: {
-  setId: number;
-  active: boolean;
-  entries: PriceCatalogEntry[];
-  initialSheet: PriceSheet | null;
-  /** 只有「导入菜品表」的：只有零点菜品这一张，不列别的表、不列本店价 */
-  dishOnly: boolean;
-}) {
+function EntryList({ setId, entries, initialSheet }: { setId: number; entries: PriceCatalogEntry[]; initialSheet: PriceSheet | null }) {
   const qc = useQueryClient();
   const session = useSession();
-  // 菜品理顺第 3b 批（店主 2026-12-13 LS1、LS5）：生效中价目表的零点菜品在「餐饮 → 菜品管理」里改价、改名、删除、新增（那边同时改这里）；
-  // 草稿（导入核对）与第二家店照旧在这里改
-  const dishesElsewhere = active && session.store.id === 1;
   // 单条改动、导入（会替换整份草稿）、切换 / 放弃 / 回滚有结果待确认的：查回、重提或作废之前不再改，
   // 不然原请求晚到会把刚改的连同草稿一起换掉（AGENTS.md「结果待确认」）
   const locked = useErpRecorded(PENDING_TYPES).length > 0;
@@ -300,7 +270,7 @@ function EntryList({
   const [section, setSection] = useState('');
   const [q, setQ] = useState('');
   const [only, setOnly] = useState<Only>('active');
-  const sections: readonly string[] = sheet === 'massage' ? MASSAGE_SECTIONS : sheet === 'dish' ? DISH_SECTIONS : [];
+  const sections: readonly string[] = sheet === 'massage' ? MASSAGE_SECTIONS : [];
   const rows = useMemo(
     () =>
       entries.filter(
@@ -337,20 +307,10 @@ function EntryList({
       key: 'name',
       header: '名称',
       cell: (e) => (
-        <span className="flex items-center gap-2">
-          {e.imageId ? <img src={priceImageUrl(e.imageId)} alt="" loading="lazy" className="size-10 shrink-0 rounded-md border border-line object-cover" data-testid="price-entry-image" /> : null}
-          <span className="min-w-0">
-            <span className="flex flex-wrap items-center gap-1.5">
-              <span className="font-semibold">{e.name}</span>
-              {!e.orderable && <Badge tone="ember">不可下单</Badge>}
-              {!e.active && <Badge>已停用</Badge>}
-            </span>
-            {e.nameEn ? (
-              <span className="block text-[12px] text-ink-3" lang="en" data-testid="price-entry-en">
-                {e.nameEn}
-              </span>
-            ) : null}
-          </span>
+        <span className="flex flex-wrap items-center gap-1.5">
+          <span className="font-semibold">{e.name}</span>
+          {!e.orderable && <Badge tone="ember">不可下单</Badge>}
+          {!e.active && <Badge>已停用</Badge>}
         </span>
       ),
       dataLabel: '名称',
@@ -384,20 +344,12 @@ function EntryList({
       dataLabel: '操作',
       cell: (e) => (
         <span className="flex justify-end gap-1">
-          {dishesElsewhere && e.sheet === 'dish' ? (
-            <Link to="/admin/dining/dishes" className="tap relative inline-flex h-8 items-center px-2 text-[12.5px] font-semibold text-pine hover:underline" data-testid="price-entry-dishes">
-              去菜品管理
-            </Link>
-          ) : (
-            <>
-              <Button size="sm" variant="ghost" disabled={locked} onClick={() => setEditing(e)} data-testid="price-entry-edit">
-                改
-              </Button>
-              <Button size="sm" variant="ghost" disabled={locked} onClick={() => setToggling(e)} data-testid="price-entry-toggle">
-                {e.active ? '停用' : '启用'}
-              </Button>
-            </>
-          )}
+          <Button size="sm" variant="ghost" disabled={locked} onClick={() => setEditing(e)} data-testid="price-entry-edit">
+            改
+          </Button>
+          <Button size="sm" variant="ghost" disabled={locked} onClick={() => setToggling(e)} data-testid="price-entry-toggle">
+            {e.active ? '停用' : '启用'}
+          </Button>
           <Button size="sm" variant="ghost" icon={<History className="size-3.5" />} onClick={() => setHistory(e)} data-testid="price-entry-history-open">
             记录
           </Button>
@@ -421,21 +373,19 @@ function EntryList({
       </SectionTitle>
       {notice && <Notice tone={notice.tone} title={notice.text} className="mt-3" data-testid="price-catalog-entry-notice" />}
       <div className="mt-3 flex flex-wrap items-center gap-2">
-        {!dishOnly && (
-          <Segmented<SheetFilter>
-            size="sm"
-            value={sheet}
-            onChange={(v) => {
-              setSheet(v);
-              setSection('');
-            }}
-            ariaLabel="工作表"
-            options={[{ value: 'all', label: '全部' }, ...PRICE_SHEETS.map((s) => ({ value: s, label: PRICE_SHEET_NAMES[s].replace('价格', '') }))]}
-          />
-        )}
+        <Segmented<SheetFilter>
+          size="sm"
+          value={sheet}
+          onChange={(v) => {
+            setSheet(v);
+            setSection('');
+          }}
+          ariaLabel="工作表"
+          options={[{ value: 'all', label: '全部' }, ...PRICE_SHEETS.map((s) => ({ value: s, label: PRICE_SHEET_NAMES[s].replace('价格', '') }))]}
+        />
         {sections.length > 0 && (
-          <Select fullWidth={false} value={section} onChange={(e) => setSection(e.target.value)} aria-label={sheet === 'massage' ? '板块' : '餐段'} className="h-9" data-testid="price-catalog-section">
-            <option value="">{sheet === 'massage' ? '全部板块' : '全部餐段'}</option>
+          <Select fullWidth={false} value={section} onChange={(e) => setSection(e.target.value)} aria-label="板块" className="h-9" data-testid="price-catalog-section">
+            <option value="">全部板块</option>
             {sections.map((s) => (
               <option key={s} value={s}>
                 {s}
@@ -452,7 +402,7 @@ function EntryList({
           <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="搜名称、编号、分类、房号" aria-label="搜索价目" data-testid="price-catalog-search" />
         </span>
       </div>
-      {!dishOnly && (sheet === 'store' || sheet === 'all') && <StoreLinkedPrices q={q} />}
+      {(sheet === 'store' || sheet === 'all') && <StoreLinkedPrices q={q} />}
       <p className="mt-2 text-[12.5px] text-ink-3" data-testid="price-catalog-shown">
         共 {rows.length} 项{only !== 'inactive' && rows.length !== activeCount ? `（在用的一共 ${activeCount} 项）` : ''}
       </p>
@@ -471,8 +421,7 @@ function EntryList({
           open={editing !== null}
           setId={setId}
           entry={editing === 'new' ? null : editing}
-          defaultSheet={sheet === 'all' || sheet === 'store' || (dishesElsewhere && sheet === 'dish') ? 'massage' : sheet}
-          noDish={dishesElsewhere}
+          defaultSheet={sheet === 'all' || sheet === 'store' ? 'massage' : sheet}
           onClose={() => setEditing(null)}
           onUncertain={() => {
             setNotice({ tone: 'error', text: UNCERTAIN_ENTRY });
@@ -754,19 +703,16 @@ function DiffCard({ current, other }: { current: PriceCatalogSet; other: PriceCa
 // ───────────────────────── 导入 ─────────────────────────
 
 /** 导入成草稿以后直接看草稿（onImported） */
-function ImportCard({ initial, dishOnly, onImported }: { initial: PriceSheet | null; /** 只有「导入菜品表」的：只导零点菜品 */ dishOnly: boolean; onImported: () => void }) {
+function ImportCard({ initial, onImported }: { initial: PriceSheet | null; onImported: () => void }) {
   const qc = useQueryClient();
-  // 导哪一份：整份六张表，或某个模块单独的一张表（草稿里只换这一张）
+  // 导哪一份：整份，或某个模块单独的一张表（草稿里只换这一张）
   const [target, setTarget] = useState<'all' | PriceSheet>(initial ?? 'all');
   const sheetOf = target === 'all' ? {} : { sheet: target };
   // 导入方式（店主 2026-12-11）：以新表为准（覆盖）或只追加原来没有的；预览、导入都带着，换了要重新预览
   const [mode, setMode] = useState<PriceImportMode>('replace');
   const [file, setFile] = useState<LoadedTable | null>(null);
-  // 带图片的表格（品牌部的零点总表）：原文件留在本机，表格部分去掉图片本体后上传；图片逐张取出、压缩、上传（docs/PRICE_CATALOG.md 第 11 节）
-  const [source, setSource] = useState<{ file: File; entries: ZipEntry[]; droppedBytes: number } | null>(null);
-  const [images, setImages] = useState<Record<string, number>>({});
-  const [progress, setProgress] = useState<{ n: number; total: number } | null>(null);
-  const [replaceDishes, setReplaceDishes] = useState(false);
+  // 带图片的表格：只上传表格部分（图片本体不读进来、不上传；3c 起价目表不再收菜的图片），记下去掉了多少
+  const [dropped, setDropped] = useState<number | null>(null);
   const session = useSession();
   const pending = useErpRecorded(PENDING_TYPES);
   const [preview, setPreview] = useState<(PriceImportPreview & { digest: string }) | null>(null);
@@ -777,9 +723,7 @@ function ImportCard({ initial, dishOnly, onImported }: { initial: PriceSheet | n
     setPreview(null);
     setError(null);
     setDone(null);
-    setSource(null);
-    setImages({});
-    setReplaceDishes(false);
+    setDropped(null);
     if (!f) return;
     try {
       if (!/\.xlsx$/i.test(f.name)) throw new Error('价目表要用 Excel（.xlsx）导入');
@@ -787,9 +731,7 @@ function ImportCard({ initial, dishOnly, onImported }: { initial: PriceSheet | n
       const parts = await zipEntries(f);
       if (parts.some((e) => isMediaPart(e.name))) {
         const slim = await slimXlsx(f);
-        setSource({ file: f, entries: slim.entries, droppedBytes: slim.droppedBytes });
-        // 带图的是品牌部的零点菜品表（只有菜品）：只导「零点菜品价格」，别的表照原样
-        if (target === 'all') setTarget('dish');
+        setDropped(slim.droppedBytes);
         setFile({ fileName: f.name, xlsxBase64: bytesToBase64(slim.bytes.buffer as ArrayBuffer), encoding: 'Excel' });
         return;
       }
@@ -807,23 +749,10 @@ function ImportCard({ initial, dishOnly, onImported }: { initial: PriceSheet | n
     setError(null);
     try {
       const body = { fileName: file.fileName, xlsxBase64: file.xlsxBase64, ...sheetOf, mode };
-      let p = await api.post<PriceImportPreview & { digest: string }>('/api/admin/price-catalog/import/preview', body);
-      const refs = p.imageRefs ?? [];
-      if (refs.length) {
-        if (!source) throw new Error('这份表格里的图片读不出来，请重新选文件');
-        // 每张图按它在文件里的路径取、传完一张再传下一张；预览再按路径把图对回每一格
-        const dishOf = (ref: string) => p.entries.find((e) => e.imageRef === ref)?.name ?? ref;
-        const map = await uploadSheetImages(source.file, source.entries, refs, images, dishOf, (n, total) => setProgress({ n, total }));
-        setImages(map);
-        p = await api.post<PriceImportPreview & { digest: string }>('/api/admin/price-catalog/import/preview', { ...body, images: map });
-        // 品牌部的表（有图、有英文）默认按「覆盖」导：切换生效时餐厅里没对上的菜下架；可以取消勾选（只追加时不勾）
-        if ((target === 'dish' || target === 'all') && mode === 'replace') setReplaceDishes(true);
-      }
-      setPreview(p);
+      setPreview(await api.post<PriceImportPreview & { digest: string }>('/api/admin/price-catalog/import/preview', body));
     } catch (e) {
       setError(errorMessage(e));
     } finally {
-      setProgress(null);
       setBusy(null);
     }
   };
@@ -835,28 +764,25 @@ function ImportCard({ initial, dishOnly, onImported }: { initial: PriceSheet | n
     setError(null);
     try {
       const key = uuid();
-      const withImages = preview.imageRefs?.length ? { images } : {};
-      const replace = replaceDishes && mode === 'replace' && (target === 'dish' || target === 'all') ? { replaceDishes: true } : {};
       const append = mode === 'append' ? preview.append : undefined;
       const set = await sendErpOp<PriceCatalogSet>({
         key,
         type: 'price_import',
         url: '/api/admin/price-catalog/import',
-        body: { fileName: file.fileName, xlsxBase64: file.xlsxBase64, ...sheetOf, ...withImages, ...replace, mode, previewDigest: preview.digest, opKey: key },
-        summary: `价目表${append ? '追加' : '导入'}${target === 'all' ? '' : `（${PRICE_SHEET_NAMES[target]}）`} · ${file.fileName} · ${append ? `新加 ${append.added} 项` : `${preview.total.actual} 项`}${replace.replaceDishes ? ' · 覆盖餐厅原有的菜' : ''}`,
+        body: { fileName: file.fileName, xlsxBase64: file.xlsxBase64, ...sheetOf, mode, previewDigest: preview.digest, opKey: key },
+        summary: `价目表${append ? '追加' : '导入'}${target === 'all' ? '' : `（${PRICE_SHEET_NAMES[target]}）`} · ${file.fileName} · ${append ? `新加 ${append.added} 项` : `${preview.total.actual} 项`}`,
         staffName: session.staff.displayName,
       });
       setDone(
-        (append
+        append
           ? `已追加到草稿「${set.title}」：新加 ${append.added} 项${append.existing.length ? `，原来有的 ${append.existing.length} 项没动` : ''}。核对后再切换生效。`
           : target === 'all'
             ? `已存成草稿「${set.title}」：${set.total.actual} 项。核对下面的条数与价格，确认后再切换生效。`
-            : `${PRICE_SHEET_NAMES[target]}已导入草稿「${set.title}」（${preview.total.actual} 项，别的表照原样）。核对后再切换生效。`) +
-          (replace.replaceDishes ? '切换生效时，餐厅里没对上这份零点菜品的菜会下架（不删）；表里的图片、英文名、单位照表写到菜上，平板跟着变。' : ''),
+            : `${PRICE_SHEET_NAMES[target]}已导入草稿「${set.title}」（${preview.total.actual} 项，别的表照原样）。核对后再切换生效。`,
       );
       setPreview(null);
       setFile(null);
-      setSource(null);
+      setDropped(null);
       onImported();
       await qc.invalidateQueries({ queryKey: overviewKey });
     } catch (e) {
@@ -864,7 +790,7 @@ function ImportCard({ initial, dishOnly, onImported }: { initial: PriceSheet | n
         setError('导入结果待确认：已记在本机，请在页面上方查回、按原内容重新提交或作废，不要换了文件再导入');
         setPreview(null);
         setFile(null);
-        setSource(null);
+        setDropped(null);
       } else if (e instanceof ErpPendingStoreError) setError(e.message);
       else setError(e instanceof ApiError ? e.message : errorMessage(e));
     } finally {
@@ -892,11 +818,7 @@ function ImportCard({ initial, dishOnly, onImported }: { initial: PriceSheet | n
       </SectionTitle>
       <div className="mt-2 flex flex-wrap items-center gap-2">
         <span className="text-[13px] text-ink-3">导入</span>
-        {dishOnly ? (
-          <span className="text-[13px] font-semibold" data-testid="price-catalog-target-dish">
-            「{PRICE_SHEET_NAMES.dish}」（你的权限只导这一张）
-          </span>
-        ) : (
+        {
           <Select
             fullWidth={false}
             className="h-9 min-w-44"
@@ -911,14 +833,14 @@ function ImportCard({ initial, dishOnly, onImported }: { initial: PriceSheet | n
             aria-label="导入哪一份"
             data-testid="price-catalog-target"
           >
-            <option value="all">整份（六张表）</option>
+            <option value="all">整份</option>
             {PRICE_SHEETS.map((s) => (
               <option key={s} value={s}>
                 只导「{PRICE_SHEET_NAMES[s]}」
               </option>
             ))}
           </Select>
-        )}
+        }
       </div>
       <div className="mt-2 flex flex-wrap items-center gap-2" data-testid="price-catalog-mode">
         <span className="text-[13px] text-ink-3">方式</span>
@@ -931,7 +853,6 @@ function ImportCard({ initial, dishOnly, onImported }: { initial: PriceSheet | n
             setPreview(null);
             setDone(null);
             setError(null);
-            if (v === 'append') setReplaceDishes(false);
           }}
           options={[
             { value: 'replace', label: '以新表为准（覆盖）' },
@@ -946,7 +867,7 @@ function ImportCard({ initial, dishOnly, onImported }: { initial: PriceSheet | n
       </p>
       <p className="mt-2 text-[12.5px] text-ink-3">
         {target === 'all'
-          ? '选《汤崎宝安全品类价目表》（六张工作表在一个 Excel 里）→ 预览逐行核对 → 没有问题再导入。导入先存成草稿（替换原来的草稿），不影响正在用的价格；核对条数后再切换生效。'
+          ? '选《汤崎宝安全品类价目表》（几张工作表在一个 Excel 里）→ 预览逐行核对 → 没有问题再导入。导入先存成草稿（替换原来的草稿），不影响正在用的价格；核对条数后再切换生效。零点菜品不在这里导：菜在「餐饮 → 菜品管理」上传《菜品SKU》表。'
           : `选「${PRICE_SHEET_NAMES[target]}」表格（门店单独的一张，或在这里下载的模板 / 导出的文件）→ 预览逐行核对 → 导入。草稿里只换这一张表，别的表照现在的草稿（没有草稿就照生效中的）原样带过来；核对后再切换生效。`}
       </p>
       <label className="mt-3 flex cursor-pointer flex-wrap items-center gap-3 rounded-md border border-dashed border-line-strong px-4 py-3 text-[13px] hover:border-ink-3">
@@ -956,7 +877,7 @@ function ImportCard({ initial, dishOnly, onImported }: { initial: PriceSheet | n
       </label>
       <div className="mt-3 flex flex-wrap items-center gap-2">
         <Button variant="secondary" disabled={!file || busy !== null || pending.length > 0} loading={busy === 'preview'} onClick={() => void runPreview()} data-testid="price-catalog-preview">
-          {source ? '上传图片并预览' : '预览'}
+          预览
         </Button>
         <Button
           variant="primary"
@@ -968,27 +889,10 @@ function ImportCard({ initial, dishOnly, onImported }: { initial: PriceSheet | n
           {preview && errors.length === 0 ? (preview.append ? `追加到草稿（${preview.append.added} 项）` : `导入成草稿（${preview.total.actual} 项）`) : '导入成草稿'}
         </Button>
       </div>
-      {source && (
+      {dropped !== null && (
         <p className="mt-2 text-[12.5px] text-ink-2" data-testid="price-catalog-slim">
-          这份表格带图片（约 {Math.round(source.droppedBytes / 1024 / 1024)} MB）：表格部分直接上传；图片按每一格自己的图片编号逐张取出、压缩到 1 MB 以内再传，传完一张再传下一张，不会错位。
+          这份表格带图片（约 {Math.round(dropped / 1024 / 1024)} MB）：只上传表格部分，图片不导入。
         </p>
-      )}
-      {progress && (
-        <p className="mt-2 text-[13px] font-semibold text-pine" role="status" data-testid="price-catalog-progress">
-          正在上传图片 {progress.n} / {progress.total}…
-        </p>
-      )}
-      {preview && mode === 'replace' && (target === 'dish' || target === 'all') && preview.entries.some((e) => e.sheet === 'dish') && (
-        <label className="mt-3 flex items-start gap-2 rounded-md border border-line px-3 py-2 text-[13px]" data-testid="price-catalog-replace">
-          <input type="checkbox" className="mt-0.5 size-4" checked={replaceDishes} disabled={busy !== null} onChange={(e) => setReplaceDishes(e.target.checked)} />
-          <span>
-            <span className="font-bold">覆盖餐厅原有的菜</span> <Badge tone="ember">待确认</Badge>
-            <span className="block text-ink-3">
-              切换生效时，餐厅里（不含酒水）没对上这份零点菜品的菜一律下架，不删；已开的单照旧。表格里的图片、英文名、单位照表写到菜上（表里没有的清掉），平板跟着变。
-              表里没写到餐厅那几节（只导水吧、果吧）时不覆盖。
-            </span>
-          </span>
-        </label>
       )}
       {error && <Notice tone="error" title={error} className="mt-3" />}
       {done && <Notice tone="success" title={done} className="mt-3" data-testid="price-catalog-done" />}
@@ -1013,8 +917,6 @@ function ImportCard({ initial, dishOnly, onImported }: { initial: PriceSheet | n
             </Notice>
           )}
           <CountTable counts={preview.counts} total={preview.total} />
-          {preview.dishChanges && errors.length === 0 && <PriceDishChanges changes={preview.dishChanges} />}
-          {preview.entries.some((e) => e.sheet === 'dish' && (e.imageRef !== undefined || e.nameEn)) && <PriceDishPreview entries={preview.entries} />}
           {preview.issues.length > 0 && (
             <ul className="max-h-72 divide-y divide-line/70 overflow-y-auto rounded-lg border border-line text-[12.5px]" data-testid="price-catalog-issues">
               {preview.issues.map((i, n) => (

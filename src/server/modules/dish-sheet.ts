@@ -11,7 +11,7 @@
 //     应用启动时 ensureDishLocations 换算一次：按当时实际生效的「分类在哪能点」×「能点的分区」×「房态点单能点的分类」算出每道菜的位置，
 //     与默认不一样的才存（换算前后点单结果不变）；还没换算的门店第一次上传时先换算。
 //
-// 加锁（docs/LOCKING.md「菜品管理」）：操作编号 →「菜品维护」咨询锁（runDishOp）→ 价目表（lockDishCatalog）→ 菜品行（id 升序）→
+// 加锁（docs/LOCKING.md「菜品管理」）：操作编号 →「菜品维护」咨询锁（runDishOp）→ 菜品行（id 升序）→
 // 规则锁（小分类名单）→ 门店的「分区」锁（限定分区）→ 菜品草稿那一行设置（最后）；锁住以后按同一份代码重算，摘要对不上 IMPORT_CHANGED。
 
 import type { FastifyInstance } from 'fastify';
@@ -92,7 +92,6 @@ import { printStationsOf, writePrintStations } from './dish-print-stations';
 import { writeSalePeriods } from './dish-sale-fields';
 import { loadDishZoneLimits } from './dish-zones';
 import { assertOutlet, changeDishPriceTx, createDishTx, lockDishLedger, lockItems, runDishOp, setDishActiveTx } from './dishes';
-import { assertNotPriceLinked, lockDishCatalog, writeBackDishName, writeBackNewDish, type DishCatalog } from './price-catalog';
 import { skuCodesOf } from './product-sku-codes';
 import { syncProductLibrary } from './product-library';
 
@@ -1032,8 +1031,6 @@ async function applyPlan(
   const peek = await loadSheetState(tx);
   const peekPlan = planSheet(peek, rows, { actor: ctx.actor, exportedAt: opts.exportedAt, outlets: opts.outlets, rollback: opts.rollback });
   const ids = [...new Set([...peekPlan.items.flatMap((i) => (i.id ? [i.id] : [])), ...peekPlan.stops.map((d) => d.id), ...peekPlan.sorts.keys()])];
-  const hasNew = peekPlan.items.some((i) => i.kind === 'new');
-  const cat: DishCatalog | null = await lockDishCatalog(tx, ids, { withSets: hasNew });
   await lockItems(tx, ids);
   const s = await loadSheetState(tx);
   const p = planSheet(s, rows, { actor: ctx.actor, exportedAt: opts.exportedAt, outlets: opts.outlets, rollback: opts.rollback });
@@ -1082,19 +1079,6 @@ async function applyPlan(
         },
         { reason: opts.reason, source: 'import' },
       );
-      if (!draft) {
-        const section =
-          i.slot.outlet === 'water'
-            ? '水吧'
-            : i.slot.outlet === 'fruit'
-              ? '果吧'
-              : i.meals.length === 1 && i.meals[0] === 'breakfast'
-                ? '早餐'
-                : i.meals.length === 1 && i.meals[0] === 'dinner'
-                  ? '晚餐'
-                  : '午餐';
-        await writeBackNewDish(tx, ctx, cat, { itemId: id, name: i.row.name, group: i.slot.group, prices: [{ tier: 'standard', price }], section });
-      }
       created.push({ id, row: i.row, draft });
       continue;
     }
@@ -1102,7 +1086,6 @@ async function applyPlan(
     const cur = byId.get(i.id)!;
     assertOutlet(ctx.actor, cur.slot.outlet, `改「${cur.name}」`);
     if (i.slot.outlet !== cur.slot.outlet) assertOutlet(ctx.actor, i.slot.outlet, `把「${cur.name}」挪到${DINING_OUTLET_LABELS[i.slot.outlet]}`);
-    if (i.write.name && !(await writeBackDishName(tx, ctx, cat, i.id, i.row.name))) await assertNotPriceLinked(tx, [i.id], { what: '名称', managedOnly: true });
     const sets = [
       i.write.name ? tx`name = ${i.row.name},` : tx``,
       i.write.slot ? tx`dining_outlet = ${i.slot.outlet}, dining_group = ${i.slot.group},` : tx``,
@@ -1116,14 +1099,14 @@ async function applyPlan(
     if (i.write.co) await writePrintStations(tx, i.id, i.coStations, i.stationId, ctx.actor.id);
     if (i.write.meals) await writeSalePeriods(tx, i.id, i.meals.length === MEAL_PERIOD_KEYS.length ? ['all'] : i.meals);
     if (i.write.price && i.tierPrices) {
-      await changeDishPriceTx(tx, ctx, i.id, sortTiers(i.tierPrices), { reason: opts.reason, source: 'import', catalog: cat });
+      await changeDishPriceTx(tx, ctx, i.id, sortTiers(i.tierPrices), { reason: opts.reason, source: 'import' });
     } else if (i.write.price) {
       const prices = cur.prices.length ? cur.prices.map((x) => ({ tier: x.tier, price: i.price! })) : [{ tier: 'standard' as const, price: i.price! }];
-      await changeDishPriceTx(tx, ctx, i.id, prices, { reason: opts.reason, source: 'import', catalog: cat });
+      await changeDishPriceTx(tx, ctx, i.id, prices, { reason: opts.reason, source: 'import' });
     }
-    if (i.write.active) await setDishActiveTx(tx, ctx, i.id, true, { catalog: cat });
+    if (i.write.active) await setDishActiveTx(tx, ctx, i.id, true);
   }
-  for (const d of p.stops) await setDishActiveTx(tx, ctx, d.id, false, { catalog: cat });
+  for (const d of p.stops) await setDishActiveTx(tx, ctx, d.id, false);
   // 新菜排在表里那一行的位置
   if (created.length) {
     const nextOutlets = s.outlets.map((o) => ((o.key === 'restaurant' || o.key === 'water') && p.groups[o.key] ? { ...o, groups: p.groups[o.key]! } : o));

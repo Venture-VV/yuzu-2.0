@@ -179,11 +179,11 @@ const WRITE: Record<ErpOpType, Permission[]> = {
   oa_face_enroll: [],
   // OA-07 人脸审核：与审核接口一致
   oa_face_review: ['hr.attendance'],
-  // 菜品理顺第 4b 批（LS2）：只有「导入菜品表」的也导零点菜品、切换生效、放弃草稿，与那几个接口一致
-  price_import: ['catalog.manage', 'dish.import'],
+  // 菜品 SKU 表第 3 批（3c）：价目表不再管菜，「导入菜品表」只管菜品管理的《菜品SKU》表，价目表的几个只认能管价目的人
+  price_import: ['catalog.manage'],
   price_rollback: ['catalog.manage'],
   price_entry: ['catalog.manage'],
-  price_set: ['catalog.manage', 'dish.import'],
+  price_set: ['catalog.manage'],
   price_link: ['catalog.manage'],
   // OA-09 假种与假期余额：与新建、调整接口一致
   oa_leave_type: ['hr.attendance'],
@@ -313,11 +313,11 @@ const READ: Record<ErpOpType, Permission[]> = {
   oa_face_enroll: [],
   // OA-07 人脸审核：与审核接口一致
   oa_face_review: ['hr.attendance'],
-  // 菜品理顺第 4b 批（LS2）：只有「导入菜品表」的也导零点菜品、切换生效、放弃草稿，与那几个接口一致
-  price_import: ['catalog.manage', 'dish.import'],
+  // 菜品 SKU 表第 3 批（3c）：价目表不再管菜，「导入菜品表」只管菜品管理的《菜品SKU》表，价目表的几个只认能管价目的人
+  price_import: ['catalog.manage'],
   price_rollback: ['catalog.manage'],
   price_entry: ['catalog.manage'],
-  price_set: ['catalog.manage', 'dish.import'],
+  price_set: ['catalog.manage'],
   price_link: ['catalog.manage'],
   // OA-09 假种与假期余额：与新建、调整接口一致
   oa_leave_type: ['hr.attendance'],

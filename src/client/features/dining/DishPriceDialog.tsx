@@ -129,12 +129,6 @@ export function DishPriceDialog({
       }
     >
       <div className="space-y-4" data-testid="dish-price-dialog">
-        {/* 菜品理顺第 3 批（LS1）：对接了全品类价目表的菜在这里改价，价目表那一项同时改（一道菜一个价） */}
-        {dish.priceEntry && (
-          <Notice tone="info" title={`全品类价目表「${dish.priceEntry.section}」里的这一项同时改`} data-testid="dish-price-catalog">
-            价目表里一道菜只有一个价：几个规格请填同一个价。下次导出价目表就是新价。
-          </Notice>
-        )}
         {waiting && <DishPendingNotice op={waiting} onApplied={(saved) => (saved ? onSaved(saved) : onRejected())} onAbandoned={onRejected} />}
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           {PRICE_TIERS.map((tier, i) => (

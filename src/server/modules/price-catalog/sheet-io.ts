@@ -1,12 +1,11 @@
 // 价目表的导入模板与「按模板导出」：整份、各张表都照店主 2026-12-13 给的《价目表 1119》的版式（TZ1，docs/PRICE_CATALOG.md 第 15 节）——
-// 门店价格、娱乐价格第 1 行门店名；娱乐四列；房间价格没有标题行、表头「房型 总数 收费参考 （空） 备注 （空）」；零点菜品四节、每节八列；
+// 门店价格、娱乐价格第 1 行门店名；娱乐四列；房间价格没有标题行、表头「房型 总数 收费参考 （空） 备注 （空）」；零点菜品 3c 起不在里面；
 // 按摩及助浴十二列；分类只在组首行写。模板就是这几张表的表头、数据留空；导出多一列「项目编码（系统生成）」，
 // 把页面上改过的价目按同一个格式写回去：导出的文件原样再导入，条目不丢、不重复（tests/price-catalog-sheets.test.ts 逐项核对）。
 // 写法与 parse.ts 的读法一一对应：「39/2h」「加钟/19.9」「399/2H起开」「超时199/H」「999封顶」「6小时：999」「S301-S339」……
 
-import { DISH_SECTIONS, PRICE_SHEET_NAMES, STORED_VALUE_SHEET_NAME, type PriceCatalogEntry, type PriceSheet, type PriceVariant } from '@shared/price-catalog';
+import { PRICE_SHEETS, PRICE_SHEET_NAMES, STORED_VALUE_SHEET_NAME, type PriceCatalogEntry, type PriceSheet, type PriceVariant } from '@shared/price-catalog';
 import type { WbCell, WbSheet } from '../../lib/xlsx';
-import { PRINT_STATIONS_HEAD } from '@shared/dish-print-stations';
 import { STORE_LINKED_KIND_LABELS, type StoreLinkedRow } from '@shared/price-store-linked';
 import { roomCodesNoFour } from './parse';
 
@@ -184,60 +183,6 @@ function roomEntryRows(e: PriceCatalogEntry): Cell[][] {
 
 const roomRows = (entries: PriceCatalogEntry[]) => live(entries, 'room').flatMap(roomEntryRows);
 
-// ───────────────────────── 零点菜品价格 ─────────────────────────
-
-const DISH_TITLES: Record<(typeof DISH_SECTIONS)[number], string> = {
-  '2楼零点': '2楼餐厅零点菜品',
-  早餐: '早餐自助零点菜品',
-  午餐: '午餐自助零点菜品',
-  晚餐: '晚餐自助零点菜品',
-  // 菜品理顺第 4 批（LS7）：水吧、果吧两节，标题照这样写导回来认得
-  水吧: '水吧零点菜品',
-  果吧: '果吧零点菜品',
-};
-/**
- * 《价目表 1119》每节八列：成本、成本率、标签系统不存（导入不读），导出空着。
- * 第九列「同时出单档口」（店主 2026-12-14，TS10）：导出写这道菜现在的设置（index.ts 导出前换成菜上的），导回来空着是不改
- */
-const DISH_HEAD = ['序号', '菜品分类', '菜品名称', '售价', '单位', '成本', '成本率', '标签', PRINT_STATIONS_HEAD];
-
-function dishSheet(entries: PriceCatalogEntry[], withEmpty: boolean, template: boolean): Pick<WbSheet, 'rows' | 'merges'> {
-  const head8 = template ? DISH_HEAD : [...DISH_HEAD, ITEM_CODE_HEAD];
-  const last = String.fromCharCode(64 + head8.length);
-  const rows: WbSheet['rows'] = [];
-  const merges: string[] = [];
-  const dishes = live(entries, 'dish');
-  for (const section of DISH_SECTIONS) {
-    const mine = dishes.filter((d) => d.section === section);
-    if (!mine.length && !withEmpty) continue;
-    rows.push(banner(DISH_TITLES[section], head8.length));
-    merges.push(`A${rows.length}:${last}${rows.length}`);
-    rows.push(head(head8));
-    let prev = '';
-    for (const d of mine) {
-      // 有英文的照品牌部的表写成一格「中文 换行 英文」，导回来分得开（图片导不出来，导回来没图的行不动原来的图）
-      const bi = (zh: string, en: string | undefined) => (en ? `${zh}\n${en}` : zh);
-      rows.push(
-        row([
-          d.code,
-          d.category === prev ? '' : bi(d.category, d.categoryEn),
-          bi(d.name, d.nameEn),
-          d.priceCents !== null ? yuan(d.priceCents) : '',
-          d.unit,
-          '',
-          '',
-          '',
-          d.printStations ?? '',
-          ...(template ? [] : [code(d)]),
-        ]),
-      );
-      prev = d.category;
-    }
-    if (!mine.length) rows.push({ cells: [] });
-  }
-  return { rows, merges };
-}
-
 // ───────────────────────── 按摩及助浴价格 ─────────────────────────
 
 /** 《价目表 1119》十二列：核心定位、思路系统不存（导入不读），导出空着 */
@@ -312,15 +257,12 @@ export function priceSheet(sheet: PriceSheet, entries: PriceCatalogEntry[], stor
   if (sheet === 'room') {
     return { name, widths: [12, 8, 26, 20, 40, 30, 12], rows: [head(withCode(ROOM_SHEET_HEAD)), ...roomRows(entries).map((r) => row(cut(r)))] };
   }
-  if (sheet === 'dish') {
-    return { name, widths: [6, 12, 30, 8, 6, 8, 8, 10, 24, 12], ...dishSheet(entries, entries.length === 0, template) };
-  }
   return { name, widths: [10, 6, 22, 10, 8, 8, 8, 30, 30, 30, 16, 20, 12], rows: [head(withCode(MASSAGE_HEAD)), ...massageRows(entries).map((r) => row(cut(r)))] };
 }
 
-/** 整份（五张表 + 储值政策那一句），与《价目表 1119》同一个格式；template 见 priceSheet */
+/** 整份（几张表 + 储值政策那一句），与《价目表 1119》同一个格式；template 见 priceSheet */
 export function priceSheets(entries: PriceCatalogEntry[], storeName: string, notes: Record<string, string>, linked: readonly StoreLinkedRow[] = [], template = false): WbSheet[] {
-  const sheets: WbSheet[] = (['store', 'entertainment', 'room', 'dish', 'massage'] as const).map((s) => priceSheet(s, entries, storeName, s === 'store' ? linked : [], template));
+  const sheets: WbSheet[] = PRICE_SHEETS.map((s) => priceSheet(s, entries, storeName, s === 'store' ? linked : [], template));
   sheets.push({ name: STORED_VALUE_SHEET_NAME, widths: [40], rows: [banner(STORED_VALUE_SHEET_NAME, 1), ...(notes[STORED_VALUE_SHEET_NAME] ? [row([notes[STORED_VALUE_SHEET_NAME]])] : [])] });
   sheets[0]!.active = true;
   return sheets;

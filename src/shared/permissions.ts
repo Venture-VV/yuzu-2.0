@@ -481,7 +481,7 @@ export const PERMISSIONS = {
   'dish.price': { roles: ['owner', 'store_manager'] },
   /**
    * 导入菜品表（菜品理顺第 4b 批，店主 2026-12-13 LS2：「出品部负责人及以上岗位有权限更改，这个功能也可以单独配置给某一个人」）：
-   * 全品类价目表里只看得到、只导得了零点菜品那一张，草稿里只改了零点菜品时能确认生效、放弃；别的表、回滚、对接仍要「管理充值套餐与消费项目」。
+   * 菜品 SKU 表第 3 批 3c 起在「餐饮 → 菜品管理」导出、上传《菜品SKU》表（看得到菜品列表）；全品类价目表不再管菜，也不再给它看。
    * 新岗位默认出品部负责人、总经办（总裁全有）；旧岗位默认店主、店总；给某一个人用个人微调
    */
   'dish.import': { roles: ['owner', 'store_manager'] },
@@ -800,7 +800,7 @@ export const PERMISSION_LABELS: Record<Permission, string> = {
   'dish.water': '菜品管理：维护水吧的菜品（新增、编辑、上下架、做法、加料、套餐）',
   'dish.fruit': '菜品管理：维护果吧的菜品（新增、编辑、上下架、做法、加料、套餐）',
   'dish.price': '菜品管理：定价与改价（还要有那个出品口的维护权限；每次改价留记录）',
-  'dish.import': '菜品管理：导入菜品表（全品类价目表里的零点菜品；导入、确认生效）',
+  'dish.import': '菜品管理：导出、上传《菜品SKU》表（核对、确认生效、退回上一份）',
   'dining.voidRestaurant': '退菜：餐厅的菜',
   'dining.voidWater': '退菜：水吧的菜',
   'dining.voidFruit': '退菜：果吧的菜',
