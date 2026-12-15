@@ -70,6 +70,7 @@ import { PickPanel, type Picking, type Step } from './orderDeskPick';
 import { TeamCard } from './TeamCard';
 import { FloorPicker, MealTabs, roomSetParts, roomSetSmall, useMenuTiers, type MenuTier } from './orderDeskTiers';
 import { cartHold, holdPartsText, sheetHold } from './orderDeskRoomSet';
+import { autoFocusField, autoFocusOn } from '../../lib/keysMode';
 
 /** 一次退菜：退哪一行、留几份（只退其中几份时）、责任岗位、原因 */
 type Voiding = { t: Target; line: DiningReceiptLine; p: PendingDish | null; keep: number; blame: VoidBlame; reason: string };
@@ -1081,7 +1082,7 @@ export function OrderDeskPage() {
                 onPick={(id) => {
                   tiers.setDeviceFloor(id);
                   setGroup(ALL);
-                  inputRef.current?.focus();
+                  autoFocusField(inputRef.current);
                 }}
               />
             )}
@@ -1383,7 +1384,7 @@ export function OrderDeskPage() {
             </span>
             <input
               ref={inputRef}
-              autoFocus
+              autoFocus={autoFocusOn()}
               value={kit.ask ? kit.text : text}
               onChange={(e) => {
                 const v = e.target.value;

@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
+import { noKeys, typesText } from '../lib/keysMode';
 import { useExitGhost } from '../lib/motion';
 import { cn } from '../lib/utils';
 import { IconButton } from './ui';
@@ -21,7 +22,11 @@ function useEscape(onClose: () => void, enabled: boolean, panel: React.RefObject
   }, [onClose, enabled, panel]);
 }
 
-/** 打开时把焦点移入面板，关闭时还给原来的元素 */
+/**
+ * 打开时把焦点移入面板，关闭时还给原来的元素。
+ * iPad（lib/keysMode.ts）不把光标放进能敲字的框：data-autofocus 是输入框的只把焦点放在面板上，关窗以后也不还给输入框——
+ * 放进去就弹出软键盘（店主 2026-12-15「只需要自己点击输入栏再出现这个键盘」）；按钮照样聚焦
+ */
 function useFocusReturn(open: boolean, panel: React.RefObject<HTMLElement | null>) {
   useEffect(() => {
     if (!open) return;
@@ -29,12 +34,13 @@ function useFocusReturn(open: boolean, panel: React.RefObject<HTMLElement | null
     const t = setTimeout(() => {
       const el = panel.current;
       if (el && !el.contains(document.activeElement)) {
-        (el.querySelector<HTMLElement>('[data-autofocus]') ?? el).focus();
+        const first = el.querySelector<HTMLElement>('[data-autofocus]');
+        (first && !(noKeys() && typesText(first)) ? first : el).focus();
       }
     }, 30);
     return () => {
       clearTimeout(t);
-      previous?.focus?.();
+      if (!(noKeys() && typesText(previous))) previous?.focus?.();
     };
   }, [open, panel]);
 }

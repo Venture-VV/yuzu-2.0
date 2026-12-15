@@ -38,7 +38,7 @@ import { api, ApiError, errorMessage, isRejected } from '../../lib/api';
 import { useCatalog } from '../../lib/queries';
 import { useLivePoll } from '../../lib/livePoll';
 import { useServerNow } from '../../lib/serverClock';
-import { keyed, noKeys } from '../../lib/keysMode';
+import { autoFocusField, autoFocusOn, keyed, noKeys } from '../../lib/keysMode';
 import { useCan, useSession } from '../../lib/session';
 import { cn, isTypingTarget } from '../../lib/utils';
 import { LoadFailed } from '../../components/LoadFailed';
@@ -258,7 +258,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
     fail,
     refresh,
     cleared: () => setText(''),
-    focusInput: () => inputRef.current?.focus(),
+    focusInput: () => autoFocusField(inputRef.current),
   });
   const { order, setOrder, item, op, waitOp } = arrange;
 
@@ -1424,7 +1424,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
             </span>
             <input
               ref={inputRef}
-              autoFocus
+              autoFocus={autoFocusOn()}
               value={kit.ask ? kit.text : text}
               onChange={(e) => {
                 if (kit.ask) return onAskInput(e.target.value);

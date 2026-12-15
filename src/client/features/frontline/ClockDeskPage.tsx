@@ -80,6 +80,7 @@ import { ClockCallsTable, useCallLog } from './ClockDeskCalls';
 import { ShiftRollPanel, useShiftRoll } from './ClockDeskRoll';
 import { useCatalog } from '../../lib/queries';
 import { clockroomKey, useClockroom } from './roomQueries';
+import { autoFocusField, autoFocusOn } from '../../lib/keysMode';
 
 type State = Exclude<TechFilter, 'all'>;
 type TabKey = 'techs' | 'serving' | 'waiting' | 'pending' | 'log' | 'calls' | 'shiftOn' | 'shiftOff';
@@ -1257,7 +1258,7 @@ export function ClockDeskPage() {
             </span>
             <input
               ref={inputRef}
-              autoFocus
+              autoFocus={autoFocusOn()}
               value={kit.ask ? kit.text : text}
               onChange={(e) => {
                 if (kit.ask) return kit.onInput(e.target.value);
@@ -1307,7 +1308,7 @@ export function ClockDeskPage() {
                 // 鼠标点和键盘一样（S2 流程测试 #10）：点一下 = 输 qb 回车（先说清上谁、跳过谁），再点一下或回车才上；原来只往输入框里填 qb
                 setTab('techs');
                 setText('qb');
-                inputRef.current?.focus();
+                autoFocusField(inputRef.current);
                 void signInAll();
               }}
               className="flex h-8 items-center gap-1.5 rounded-full border border-line bg-card px-2.5 text-[12.5px] font-semibold text-ink-2 hover:border-line-strong"
