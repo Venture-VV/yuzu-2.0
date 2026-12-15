@@ -480,6 +480,11 @@ export interface BillLine {
   addonOf?: number | null;
   /** 商品库的 SKU 编码（店主 2026-12-11，docs/PRODUCT_LIBRARY.md）：对不上的（服务费、房费）、还没编码的为 null；升级前的服务端没有这一项 */
   skuCode?: string | null;
+  /**
+   * 店主 2026-12-15 需求 2：房态中心按时间记的房费那一行（哪张登记单的）——不能赠送、打折、改价，按摩到了今日过夜标准可以「免房费」；
+   * 别的明细为 null，升级前的服务端没有这一项
+   */
+  roomFee?: { registrationId: number } | null;
 }
 
 export interface VisitMember {

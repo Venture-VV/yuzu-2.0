@@ -625,6 +625,8 @@ export interface RoomCheckoutPreview {
     overMinutes?: number;
     /** 这一段里先在收银台结了账的客人已经收过的房费（分）；amount 已经扣掉它，只补差 */
     alreadyCharged?: number;
+    /** 店主 2026-12-15 需求 2：这间房客人的按摩合计与今日过夜标准，到了可以免房费（@shared/room-overnight）；升级前的服务端没有这一项 */
+    overnight?: import('./room-overnight').OvernightCheck;
   } | null;
 }
 

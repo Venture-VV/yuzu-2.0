@@ -17,6 +17,7 @@ import { z } from 'zod';
 import { PRICE_TIER_LABELS, PRICE_TIERS } from '@shared/catalog';
 import { normalizeTagCode, TAG_CODE_PATTERN } from '@shared/frontdesk';
 import { formatYuan } from '@shared/money';
+import { OVERNIGHT_WAIVE_LABEL, overnightRefusal } from '@shared/room-overnight';
 import {
   MAX_MAINTENANCE_DAYS,
   MAX_MAINTENANCE_REASON,
@@ -62,6 +63,7 @@ import {
 } from './room-center-core';
 import { getUsage, loadUsageRules, OpenUsageInput, openUsageTx } from './usages';
 import { chargeRoomEndFeeTx, loadRoomCenterRules, quoteRoomFee } from './room-center-fees';
+import { roomOvernightOf, waiveRoomFeeLineTx } from './room-overnight';
 import { assertDesignatedIdle, assertNoBookingClash, conflictText, guestConflicts, remainingMinutes } from './room-center-conflicts';
 import { assertItemsFitRoom, claimRoomForItem, takeHeldRoom } from './room-waits';
 import { memberGradeBadges } from './membership';
@@ -852,7 +854,18 @@ export async function roomCheckoutPreview(deps: Deps, spaceId: number): Promise<
   if (!room) throw notFound('房间不存在，请刷新后重试');
   const guests = checkoutGuests(room);
   // 房费：按现在退房、截止到这一刻要收多少（店主 2026-12-11 追加第 2 条起退房时就记进客人的消费，退房要带回这个金额）
-  const q = roomKindOf(room.space.businessType, (await loadUsageRules(deps.sql)).businessTypes) === 'service' ? await quoteRoomFee(deps.sql, room, new Date()) : null;
+  const rules = await loadRoomCenterRules(deps.sql);
+  const q = roomKindOf(room.space.businessType, (await loadUsageRules(deps.sql)).businessTypes) === 'service' ? await quoteRoomFee(deps.sql, room, new Date(), rules) : null;
+  // 需求 2：有房费的带上这间房客人的按摩合计与今日过夜标准（到了前台可以选免房费）
+  const overnight =
+    q && q.amount > 0
+      ? await roomOvernightOf(
+          deps.sql,
+          spaceId,
+          guests.map((g) => g.registrationId),
+          rules.overnightStandard,
+        )
+      : undefined;
   const roomFee = q
     ? {
         amount: q.amount,
@@ -867,6 +880,7 @@ export async function roomCheckoutPreview(deps: Deps, spaceId: number): Promise<
         includedMinutes: q.includedMinutes,
         overMinutes: q.overMinutes,
         alreadyCharged: q.alreadyCharged,
+        ...(overnight ? { overnight } : {}),
       }
     : null;
   return { spaceId, code: room.space.code, version: room.state?.version ?? 0, guests, unpaidTotal: guests.reduce((n, g) => n + g.billAmount, 0), roomFee };
@@ -884,6 +898,11 @@ export const RoomCheckoutInput = z.object({
    * 没带、或与这一刻算出来的对不上的拒绝（ROOM_FEE_CONFIRM / ROOM_FEE_CHANGED），不许直接退
    */
   seenRoomFee: z.number().int().min(0).nullable().default(null),
+  /**
+   * 店主 2026-12-15 需求 2：免房费（已达过夜标准）。这间房客人的按摩合计到了今日过夜标准才行（退房这一刻重算，没到的拒绝 OVERNIGHT_NOT_REACHED）；
+   * 房费照常记进消费，再记一条收 0 的单项折扣
+   */
+  waiveRoomFee: z.boolean().default(false),
 });
 
 /**
@@ -896,7 +915,10 @@ export const RoomCheckoutInput = z.object({
  */
 export async function checkoutRoom(deps: Deps, spaceId: number, raw: unknown, ctx: OpContext): Promise<void> {
   const { clientKey: key, ...input } = parse(RoomCheckoutInput, raw);
-  await runRoomOp(deps, ctx, { key, opType: 'space_dispatch', requestHash: hashRequest({ op: 'room_checkout', spaceId, ...input }) }, async (tx, at, today) => {
+  // 不免房费的照升级前的写法算请求摘要（升级前没收到结果的那一笔原样重提照样认）
+  const { waiveRoomFee, ...hashed } = input;
+  const requestHash = hashRequest({ op: 'room_checkout', spaceId, ...hashed, ...(waiveRoomFee ? { waiveRoomFee } : {}) });
+  await runRoomOp(deps, ctx, { key, opType: 'space_dispatch', requestHash }, async (tx, at, today) => {
     const x = roomOf(await openRooms(tx, today, [spaceId]), spaceId);
     assertRoomVersion(x.version, input.expectedVersion, x.label);
     if (x.kind === 'hotel') throw unprocessable('ROOM_NOT_SERVICE', HOTEL_ELSEWHERE);
@@ -907,7 +929,8 @@ export async function checkoutRoom(deps: Deps, spaceId: number, raw: unknown, ct
     );
     // 房费（店主 2026-12-11 追加第 2、3 条，改了福田店 2026-11-26「只在收银台收」）：房间结束就按规则结——有房费的要经办人看过金额，
     // 记进先登记的那位客人的消费（收银台结账时不再收）；超过规定时间的提示超了多少。没带、对不上的不许直接退
-    const fee = x.kind === 'service' ? await quoteRoomFee(tx, x.room, at) : null;
+    const rules = await loadRoomCenterRules(tx);
+    const fee = x.kind === 'service' ? await quoteRoomFee(tx, x.room, at, rules) : null;
     const payer = fee && fee.amount > 0 ? visits.get(fee.visitId) : undefined;
     if (payer) await tx`SELECT id FROM bills WHERE id = ${payer.billId} FOR UPDATE`;
     // 登记单按 id 升序锁（与结账时结束登记单同一个顺序）；锁住以后以它为准
@@ -946,14 +969,26 @@ export async function checkoutRoom(deps: Deps, spaceId: number, raw: unknown, ct
         throw conflict('ROOM_FEE_CHANGED', `房费在你看过以后变了（现在 ${formatYuan(feeAmount)}，用了 ${fee.minutes} 分钟），请重新看一遍再退房`, { roomFee: feeAmount });
       assertBillUnlocked(visits.get(fee.visitId)!, fee.tagCode);
     }
-    const unpaid = billed + feeAmount;
+    // 店主 2026-12-15 需求 2：免房费（已达过夜标准）——退房这一刻重算这间房客人的按摩合计，到了今日过夜标准才行，没到照「房间价格」收
+    if (input.waiveRoomFee && (!fee || feeAmount <= 0)) throw unprocessable('NO_ROOM_FEE', `${x.label} 这次没有房费，不用${OVERNIGHT_WAIVE_LABEL}`);
+    const waive = input.waiveRoomFee
+      ? await roomOvernightOf(
+          tx,
+          spaceId,
+          guests.map((g) => g.registrationId),
+          rules.overnightStandard,
+        )
+      : null;
+    if (waive && !waive.reached) throw unprocessable('OVERNIGHT_NOT_REACHED', overnightRefusal(x.label, waive), { ...waive });
+    const feeOwed = waive ? 0 : feeAmount;
+    const unpaid = billed + feeOwed;
     if (unpaid > 0 && !input.inHouse) {
       throw unprocessable('UNPAID_CONFIRM', `账单还有 ${formatYuan(unpaid)} 没结：请客人到收银台结清，或确认「客人带着手牌继续在店，离店时在收银台结」再退房`, { unpaid });
     }
     if (fee && feeAmount > 0) {
       const v = visits.get(fee.visitId)!;
       const reg = guests.find((g) => g.visitId === fee.visitId)!;
-      await chargeRoomEndFeeTx(tx, fee, {
+      const charged = await chargeRoomEndFeeTx(tx, fee, {
         registrationId: reg.registrationId,
         spaceId,
         label: x.label,
@@ -965,9 +1000,13 @@ export async function checkoutRoom(deps: Deps, spaceId: number, raw: unknown, ct
         today,
         staffId: ctx.actor.id,
       });
+      // 免的房费：照常记进消费，再记一条收 0 的单项折扣（写明按摩多少、标准多少、谁免的）
+      if (waive && charged) {
+        await waiveRoomFeeLineTx(tx, { lineId: charged.lineId, billId: Number(v.billId), amount: charged.amount, check: waive, visit: v, ctx, opKey: key, date: today, at });
+      }
     }
     for (const g of guests) {
-      const owed = g.billAmount + (fee && g.visitId === fee.visitId ? feeAmount : 0);
+      const owed = g.billAmount + (fee && g.visitId === fee.visitId ? feeOwed : 0);
       await tx`
         UPDATE room_registrations SET status = 'closed', closed_at = greatest(opened_at, ${at}), closed_by = ${ctx.actor.id}, close_kind = 'checkout', unpaid_cents = ${owed}
         WHERE id = ${g.registrationId}`;
@@ -978,8 +1017,17 @@ export async function checkoutRoom(deps: Deps, spaceId: number, raw: unknown, ct
     await bumpRoomVersion(tx, [spaceId, ...partners.map((p) => Number(p.spaceId))], ctx.actor.id, at);
     const events: number[] = [];
     for (const g of guests) {
-      const owed = g.billAmount + (fee && g.visitId === fee.visitId ? feeAmount : 0);
-      const detail = { room: x.label, tag: g.tagCode, roomAmount: g.roomAmount, unpaid: owed, inHouse: owed > 0, ...(fee && g.visitId === fee.visitId && feeAmount > 0 ? { roomFee: feeAmount } : {}) };
+      const owed = g.billAmount + (fee && g.visitId === fee.visitId ? feeOwed : 0);
+      const payerFee = fee && g.visitId === fee.visitId && feeAmount > 0;
+      const detail = {
+        room: x.label,
+        tag: g.tagCode,
+        roomAmount: g.roomAmount,
+        unpaid: owed,
+        inHouse: owed > 0,
+        ...(payerFee ? { roomFee: feeAmount } : {}),
+        ...(payerFee && waive ? { roomFeeWaived: true, massage: waive.massage, overnightStandard: waive.standard } : {}),
+      };
       events.push(await logRoomEvent(tx, { spaceId, kind: 'checkout', registrationId: g.registrationId, detail, staffId: ctx.actor.id, at }));
     }
     await writeAudit(tx, {
@@ -987,7 +1035,14 @@ export async function checkoutRoom(deps: Deps, spaceId: number, raw: unknown, ct
       action: 'room_center_checkout',
       targetType: 'space',
       targetId: spaceId,
-      detail: { room: x.label, tags: guests.map((g) => g.tagCode), unpaid, inHouse: unpaid > 0, ...(feeAmount > 0 ? { roomFee: feeAmount, roomMinutes: fee!.minutes } : {}) },
+      detail: {
+        room: x.label,
+        tags: guests.map((g) => g.tagCode),
+        unpaid,
+        inHouse: unpaid > 0,
+        ...(feeAmount > 0 ? { roomFee: feeAmount, roomMinutes: fee!.minutes } : {}),
+        ...(waive ? { roomFeeWaived: true, massage: waive.massage, overnightStandard: waive.standard } : {}),
+      },
       ip: ctx.ip,
       businessDate: today,
     });

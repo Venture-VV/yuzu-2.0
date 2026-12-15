@@ -84,7 +84,7 @@ function catalogQuote(price: CatalogRoomPrice, start: Date, end: Date, graceMinu
  * 收银台 cashierRoomFees 房间还有人时只收这一段先登记的那一张；房间结束时（退房、自动转待清，或最后一位在收银台结账）用这里的「已收」扣掉，
  * 同一段不收两次。
  */
-async function roomSegmentOf(db: Db, spaceId: number, openIds: number[]): Promise<{ start: Date; charged: number; ids: number[] }> {
+export async function roomSegmentOf(db: Db, spaceId: number, openIds: number[]): Promise<{ start: Date; charged: number; ids: number[] }> {
   const [row] = await db<{ start: string; charged: number; ids: number[] }[]>`
     WITH RECURSIVE seg(id, opened_at, closed_at) AS (
       SELECT id, opened_at, closed_at FROM room_registrations WHERE id IN ${db(openIds)}
@@ -337,8 +337,12 @@ export async function cashierRoomFees(db: Db, visitIds: number[], at: Date): Pro
   return out;
 }
 
-/** 收银台结账时记房费（事务里；来访、账单已锁）：挂一行明细、记一条房间事件、记哪张登记单收过 */
+/**
+ * 收银台结账时记房费（事务里；来访、账单已锁）：挂一行明细、记一条房间事件、记哪张登记单收过。
+ * 返回记上的那几行（需求 2：收银台免房费先记上再免）
+ */
 export async function chargeCashierRoomFeesTx(tx: Tx, fees: CashierRoomFee[], a: { billOf: (visitId: number) => number; key: string; at: Date; today: string; staffId: number }) {
+  const out: { registrationId: number; billId: number; lineId: number; amount: number }[] = [];
   for (const f of fees) {
     const r = await chargeRoomFeeTx(tx, f.quote, {
       spaceId: f.spaceId,
@@ -355,22 +359,25 @@ export async function chargeCashierRoomFeesTx(tx: Tx, fees: CashierRoomFee[], a:
     await tx`
       INSERT INTO room_fee_charges (registration_id, bill_line_id, amount, starts_at, ends_at, charged_minutes)
       VALUES (${f.registrationId}, ${r.lineId}, ${r.amount}, ${f.quote.startsAt}, ${f.endsAt}, ${f.quote.chargedMinutes})`;
+    out.push({ registrationId: f.registrationId, billId: a.billOf(f.visitId), lineId: r.lineId, amount: r.amount });
   }
+  return out;
 }
 
 /**
  * 房间结束时记房费（店主 2026-12-11 追加第 2、3 条：退房、立即转待清、下钟后自动转待清都调；事务里，房态行、来访、账单都已锁）：
- * 记一行明细与一条房间事件，记下是哪张登记单收的（收银台结账时不再收）。金额为 0 的不记；返回记了多少
+ * 记一行明细与一条房间事件，记下是哪张登记单收的（收银台结账时不再收）。金额为 0 的不记（返回 null）；返回记了多少、记在哪一行
+ * （需求 2：退房时免房费的，调用方给这一行记免房费的折扣）
  */
 export async function chargeRoomEndFeeTx(
   tx: Tx,
   q: RoomFeeQuote,
   a: { registrationId: number; spaceId: number; label: string; businessType: string; code: string; billId: number; key: string; at: Date; today: string; staffId: number },
-): Promise<number> {
+): Promise<{ amount: number; lineId: number } | null> {
   const r = await chargeRoomFeeTx(tx, q, a);
-  if (!r) return 0;
+  if (!r) return null;
   await tx`
     INSERT INTO room_fee_charges (registration_id, bill_line_id, amount, starts_at, ends_at, charged_minutes)
     VALUES (${a.registrationId}, ${r.lineId}, ${r.amount}, ${q.startsAt ?? a.at}, ${a.at}, ${Math.max(1, q.chargedMinutes)})`;
-  return r.amount;
+  return r;
 }

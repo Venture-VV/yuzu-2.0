@@ -31,20 +31,32 @@ export interface MassageGiftResult {
 }
 
 /**
+ * 这几张账单上算「按摩」的明细（价目表「按摩及助浴」那几个板块，没作废的）与原价、单项打折以后的价；按摩礼遇与过夜标准（需求 2，
+ * room-overnight.ts）共用这一个口径。只读
+ */
+export async function massageLinesOf(db: Db, billIds: readonly number[]) {
+  if (billIds.length === 0) return [];
+  return db<{ id: number; billId: number; amount: number; finalAmount: number | null }[]>`
+    SELECT l.id, l.bill_id, l.amount, d.final_amount
+    FROM bill_lines l
+    JOIN service_items i ON i.id = l.item_id
+    LEFT JOIN bill_line_discounts d ON d.line_id = l.id AND d.status = 'active'
+    WHERE l.status = 'active' AND l.bill_id IN ${db([...billIds])}
+      AND (i.catalog_key LIKE 'massage|%' OR i.category = ANY(${[...MASSAGE_GIFT_CATEGORIES]}::text[]))
+    ORDER BY l.id`;
+}
+
+/**
  * 按此刻的账单算按摩礼遇。holdLineIds 是收款前登记的团购券抵的明细（算 0，AY6）；off = 这一单不用礼遇（AY7）。
  * 只读：来访、账单在结账事务里已锁，核对时在只读事务里
  */
 export async function massageGiftOf(db: Db, rules: MassageGiftRules, visits: readonly MassageGiftVisitInput[], o: { holdLineIds: ReadonlySet<number>; off: boolean }): Promise<MassageGiftResult> {
   const empty = { plan: { visits: [], total: 0, earned: 0, used: 0 }, lines: new Map<number, number[]>(), off: o.off };
   if (!rules.enabled || o.off || visits.length === 0) return empty;
-  const rows = await db<{ id: number; billId: number; amount: number; finalAmount: number | null }[]>`
-    SELECT l.id, l.bill_id, l.amount, d.final_amount
-    FROM bill_lines l
-    JOIN service_items i ON i.id = l.item_id
-    LEFT JOIN bill_line_discounts d ON d.line_id = l.id AND d.status = 'active'
-    WHERE l.status = 'active' AND l.bill_id IN ${db(visits.map((v) => v.billId))}
-      AND (i.catalog_key LIKE 'massage|%' OR i.category = ANY(${[...MASSAGE_GIFT_CATEGORIES]}::text[]))
-    ORDER BY l.id`;
+  const rows = await massageLinesOf(
+    db,
+    visits.map((v) => v.billId),
+  );
   const lines = new Map<number, number[]>();
   const massage = new Map<number, number>();
   for (const v of visits) {
