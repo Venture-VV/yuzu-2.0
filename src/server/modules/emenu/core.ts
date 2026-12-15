@@ -90,11 +90,22 @@ import { derivedKey } from '../../lib/derived-key';
 
 // ───────────────────────── 设置 ─────────────────────────
 
+/** 库里存着的整数被存成了文字（如 "12"）：照数字认；别的原样交给保存时的核对 */
+const storedInt = (v: unknown): unknown => (typeof v === 'string' && /^\d{1,9}$/.test(v.trim()) ? Number(v.trim()) : v);
+
 export async function loadEmenuRules(db: SettingSource): Promise<EmenuRules> {
   const row = await settingRow<Partial<EmenuRules>>(db, 'emenu_rules');
   const rules = { ...DEFAULT_EMENU_RULES, ...row?.value };
-  // 早中晚时段（8.1.5）：8.1.5 以前存的设置里没有这一项，用默认；按早中晚排好
-  return { ...rules, periods: normalizePeriods(rules.periods) };
+  // 店主 2026-12-15：库里氛围大图的编号存成了文字，「餐饮设置 → 平板点餐」与电子菜单的设置都存不了（报英文的 expected number）。
+  // 读的时候照数字认；认不出的（不是正整数）当没有大图。没改的项不该拦住别的项保存
+  const cover = storedInt(rules.coverImageId);
+  return {
+    ...rules,
+    coverImageId: typeof cover === 'number' && Number.isSafeInteger(cover) && cover > 0 ? cover : null,
+    idleMinutes: storedInt(rules.idleMinutes) as number,
+    // 早中晚时段（8.1.5）：8.1.5 以前存的设置里没有这一项，用默认；按早中晚排好
+    periods: normalizePeriods(rules.periods),
+  };
 }
 
 /** 平板点餐现在能不能用：自己的开关与餐饮功能都开着 */
