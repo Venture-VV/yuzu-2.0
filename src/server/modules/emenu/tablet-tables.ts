@@ -1,0 +1,117 @@
+// 电子菜单第 E3 批（docs/EMENU_MENUS.md 第 7 节，MU10、MU11、MU12、MU19、MU24）：平板每餐选菜单、选桌页。只读、不加锁。
+//   · 这一餐能选哪几份菜单：启用、管这一餐的（两段之间算下一段）；
+//   · 选桌页：这份菜单所在位置的桌（散台、自助桌；包房不在这里），每张桌空闲 / 用餐中 / 收银开的台 / 待清台。
+//     用餐中按两样认：平板开的自助桌（table_sessions，kind = buffet）、手牌在这张桌下过单且客人还在店（emenu_orders + visits）。
+//     收银开的收费台（kind = regular 的开台）平板上不能点（MU24）；手牌开台记到桌上在下一步（第 E3 批后半，要迁移）。
+
+import { minuteOfDay } from '@shared/emenu';
+import { MEAL_PERIOD_LABELS } from '@shared/dining-meals';
+import { tableGroupOf, tabletMealAt, tabletMenusFor, type TabletMenus, type TabletTable, type TabletTables } from '@shared/emenu-menus';
+import type { Db } from '../../db';
+import type { Deps } from '../../lib/context';
+import { conflict, notFound } from '../../lib/errors';
+import { currentStoreId, DEFAULT_STORE_ID } from '../../lib/store-context';
+import { loadDiningRules } from '../dining';
+import { activeBuffetAreas } from '../buffet-tables';
+import { DISH_SHEET_ROOMS } from '@shared/dish-sheet';
+import { loadMenus } from './tablet-menu';
+
+/** 这家店的菜单；一份都没建的店照旧用本店那一份（与 tabletMenuId 一样，只读） */
+async function storeMenus(db: Db) {
+  const mine = await loadMenus(db);
+  return mine.length === 0 && currentStoreId() !== DEFAULT_STORE_ID ? loadMenus(db, DEFAULT_STORE_ID) : mine;
+}
+
+/** 这一餐（两段之间算下一段） */
+export async function tabletMeal(db: Db, deps: Deps, now = new Date()) {
+  const { mealPeriods } = await loadDiningRules(db);
+  return tabletMealAt(mealPeriods, minuteOfDay(now, deps.config.timezone));
+}
+
+/** 这一餐能选的菜单（MU10：只列现在这个时间段用得上的） */
+export async function tabletMenus(db: Db, deps: Deps, now = new Date()): Promise<TabletMenus> {
+  const meal = await tabletMeal(db, deps, now);
+  const menus = tabletMenusFor(await storeMenus(db), meal?.key ?? null);
+  return {
+    meal: meal ? { ...meal, name: MEAL_PERIOD_LABELS[meal.key] } : null,
+    menus: menus.map((m) => ({ id: m.id, name: m.name, nameEn: m.nameEn })),
+  };
+}
+
+/** 这份菜单（本店的；没建菜单的店用本店那一份）；不是的当不存在 */
+export async function tabletMenuById(db: Db, id: number) {
+  const menu = (await storeMenus(db)).find((m) => m.id === id);
+  if (!menu) throw notFound('这份菜单不存在，请重新选菜单');
+  return menu;
+}
+
+/** 选桌页：这份菜单所在位置的桌与状态 */
+export async function tabletTables(db: Db, menuId: number): Promise<TabletTables> {
+  const menu = await tabletMenuById(db, menuId);
+  // 出餐位置（与 menus.ts 的 menuZones 同一句；不引它：menus.ts 引菜品表、菜品表又引 core.ts，会转一圈）
+  const zones = (
+    await db<{ id: number; name: string }[]>`
+    SELECT id, name FROM dining_zones WHERE store_id = ${currentStoreId()} AND active AND name <> ${DISH_SHEET_ROOMS} ORDER BY sort_order, id`
+  ).map((z) => ({ ...z, id: Number(z.id) }));
+  const areas = (menu.allZones ? zones : zones.filter((z) => menu.zoneIds.includes(z.id))).map((z) => z.name);
+  const buffet = new Set(await activeBuffetAreas(db));
+  const store = currentStoreId();
+  const rows = await db<{ id: number; name: string; area: string; state: string }[]>`
+    SELECT id, name, area, state FROM dining_tables
+     WHERE store_id = ${store} AND active AND deleted_at IS NULL AND room_type_id IS NULL AND state <> 'maintenance' AND area = ANY(${areas}::text[])
+     ORDER BY sort_order, id`;
+  if (rows.length === 0) return { menuId, tables: [] };
+  const ids = rows.map((r) => Number(r.id));
+  const sessions = await db<{ tableId: number; kind: string; guests: number; openedAt: string; orders: number }[]>`
+    SELECT s.table_id, s.kind, s.guests, s.opened_at,
+           (SELECT count(*)::int FROM emenu_orders o WHERE o.table_session_id = s.id) AS orders
+      FROM table_sessions s
+     WHERE s.store_id = ${store} AND s.status = 'open' AND s.parked_at IS NULL AND s.table_id = ANY(${ids}::bigint[])
+     ORDER BY s.shared, s.id`;
+  // 手牌在这张桌下过单、客人还在店（12 小时内的单；桌名照下单时写的，不分大小写与首尾空格）
+  const tagged = await db<{ tableKey: string; visitId: number; code: string; guests: number; createdAt: string }[]>`
+    SELECT lower(btrim(o.table_name)) AS table_key, o.visit_id, h.code, o.guests, o.created_at
+      FROM emenu_orders o
+      JOIN visits v ON v.id = o.visit_id AND v.status = 'open'
+      JOIN hand_tags h ON h.id = v.tag_id
+     WHERE o.store_id = ${store} AND o.visit_id IS NOT NULL AND o.created_at > now() - interval '12 hours'
+     ORDER BY o.created_at, o.id`;
+  const tables = rows.map((r): TabletTable => {
+    const id = Number(r.id);
+    const base = { id, name: r.name, area: r.area, group: tableGroupOf(r.name), buffet: buffet.has(r.area), guests: null, tags: [], since: null, orders: 0 };
+    const s = sessions.find((x) => Number(x.tableId) === id);
+    if (s) {
+      const since = new Date(s.openedAt).toISOString();
+      if (s.kind === 'buffet') return { ...base, state: 'dining', guests: s.guests, since, orders: s.orders };
+      return { ...base, state: 'cashier', guests: s.guests, since };
+    }
+    const mine = tagged.filter((t) => t.tableKey === r.name.trim().toLowerCase());
+    if (mine.length > 0) {
+      const tags = [...new Map(mine.map((t) => [Number(t.visitId), { visitId: Number(t.visitId), code: t.code }])).values()];
+      return { ...base, state: 'dining', guests: mine.at(-1)!.guests, tags, since: new Date(mine[0]!.createdAt).toISOString(), orders: mine.length };
+    }
+    return { ...base, state: r.state === 'dirty' ? 'dirty' : 'free' };
+  });
+  return { menuId, tables };
+}
+
+/** 这一餐的点单最晚还能在下一餐开始后多久下完（MU10：正在点的客人照旧点完这一单；与平板上没下单的菜留 3 小时一样） */
+const FINISH_WINDOW_MS = 3 * 60 * 60 * 1000;
+
+/**
+ * 下单按哪一份菜单核对（MU10）：平板带了服务员选的菜单（menuId）就用它——要是本店的、启用的、管这一餐的；
+ * 到了下一餐，这张桌是上一餐交给客人的（menuSince 在 3 小时内、那时这份菜单管那一餐）照旧收这一单。旧平板不带：照以前自动挑的那份
+ */
+export async function orderMenuId(db: Db, deps: Deps, menuId: number | undefined, menuSince: string | undefined, at: Date, fallback: () => Promise<number | null>): Promise<number> {
+  if (menuId === undefined) return (await fallback()) ?? 0;
+  const menu = await tabletMenuById(db, menuId);
+  if (!menu.active) throw conflict('MENU_STOPPED', `「${menu.name}」刚停用了，请服务员重新选这一餐的菜单`);
+  const meal = await tabletMeal(db, deps, at);
+  if (meal && menu.periods.includes(meal.key)) return menu.id;
+  const since = menuSince ? new Date(menuSince) : null;
+  if (since && since <= at && at.getTime() - since.getTime() <= FINISH_WINDOW_MS) {
+    const then = await tabletMeal(db, deps, since);
+    if (then && menu.periods.includes(then.key)) return menu.id;
+  }
+  throw conflict('MENU_ENDED', `「${menu.name}」不管${meal ? MEAL_PERIOD_LABELS[meal.key] : '现在这个时间'}了，请服务员选这一餐的菜单`);
+}

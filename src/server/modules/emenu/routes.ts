@@ -29,6 +29,7 @@ import { abandonEmenuOrder, checkEmenuTable, emenuGuest, emenuImage, emenuMenu, 
 import { clearOrderPin, orderPinStatus, resolveWaiter, setOrderPin } from './pins';
 import { copyMenu, createMenu, fillMenu, importMenu, menuWork, menuZones, swapMenuDish, updateMenu } from './menus';
 import { loadMenus, tabletMenuId } from './tablet-menu';
+import { tabletMenuById, tabletMenus, tabletTables } from './tablet-tables';
 import { brandFontStatus, readBrandFont } from './fonts';
 import type { BrandFontStatus } from '@shared/emenu-brand-font';
 import { slotVersion } from '../design';
@@ -55,7 +56,20 @@ export function registerEmenuRoutes(app: FastifyInstance, deps: Deps) {
   // 维护电子菜单的人预览时也读这一份
   // 设计师在工作台点「预览 → 在这台电脑上打开」也读这一份（8.1.1，只读；按手牌找客人、下单照旧只给平板）
   // 8.1.17（BW3）：打开平板点餐的账号按自己的出品口下单权限标「请找服务员点」（后台预览、工作台不限）
-  app.get('/api/emenu/menu', { preHandler: guardAny('emenu.view', 'emenu.manage', 'studio.edit') }, async (req) => readSnapshot(sql, (tx) => emenuMenu(tx, deps, undefined, req.actor)));
+  // menu（第 E3 批，MU10）：服务员这一餐选的那一份（本店的，不是的当不存在）；不给照以前自动挑的那份
+  app.get('/api/emenu/menu', { preHandler: guardAny('emenu.view', 'emenu.manage', 'studio.edit') }, async (req) => {
+    const { menu } = parse(z.object({ menu: z.coerce.number().int().positive().optional() }), req.query ?? {});
+    return readSnapshot(sql, async (tx) => {
+      if (menu !== undefined) await tabletMenuById(tx, menu);
+      return emenuMenu(tx, deps, undefined, req.actor, menu === undefined ? {} : { menuId: menu });
+    });
+  });
+  // 第 E3 批（MU10、MU12）：这一餐能选的菜单；选桌页（这份菜单所在位置的桌与状态）
+  app.get('/api/emenu/menus', { preHandler: tablet }, async () => readSnapshot(sql, (tx) => tabletMenus(tx, deps)));
+  app.get('/api/emenu/tables', { preHandler: tablet }, async (req) => {
+    const { menu } = parse(z.object({ menu: z.coerce.number('请先选菜单').int().positive('请先选菜单') }), req.query ?? {});
+    return readSnapshot(sql, (tx) => tabletTables(tx, menu));
+  });
   app.get('/api/emenu/guest', { preHandler: tablet }, async (req) => emenuGuest(sql, req.query ?? {}));
   app.get('/api/emenu/table', { preHandler: tablet }, async (req) => checkEmenuTable(sql, req.query ?? {}));
   app.post('/api/emenu/orders', { preHandler: tablet }, async (req) => {

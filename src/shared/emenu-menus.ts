@@ -73,6 +73,74 @@ export function tabletMenuOf<M extends Pick<EmenuMenuAdmin, 'id' | 'periods' | '
   return (now ? live.find((m) => m.periods.includes(now)) : undefined) ?? live[0] ?? null;
 }
 
+// ───────────────────────── 平板每餐选菜单、选桌页（第 E3 批，docs/EMENU_MENUS.md 第 7 节，MU10、MU12、MU19） ─────────────────────────
+
+/**
+ * 平板上「这一餐」是哪一段：在某一段里就是那一段；两段之间的空当算下一段（午餐前半小时就能把平板备好）。
+ * 一段都没有的为 null。until 是这一段到几点（一天里的第几分钟）
+ */
+export function tabletMealAt(periods: readonly MealPeriod[], minute: number): { key: MealPeriodKey; until: number } | null {
+  if (periods.length === 0) return null;
+  const hit = periods.find((p) => inPeriod(p, minute));
+  if (hit) return { key: hit.key, until: hit.end };
+  // 往后找最近开始的一段（跨过午夜也算）
+  const ahead = (p: MealPeriod) => (p.start - minute + 1440) % 1440;
+  const next = [...periods].sort((a, b) => ahead(a) - ahead(b))[0]!;
+  return { key: next.key, until: next.end };
+}
+
+/** 这一餐能选的菜单：启用、管这一餐的，按排序（只有一份时平板直接选上） */
+export function tabletMenusFor<M extends Pick<EmenuMenuAdmin, 'id' | 'periods' | 'sortOrder' | 'active'>>(menus: readonly M[], meal: MealPeriodKey | null): M[] {
+  if (!meal) return [];
+  return menus.filter((m) => m.active && m.periods.includes(meal)).sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id);
+}
+
+/** 选桌页顶上的分区：桌号的首字母（大写）；不是字母开头的归「其他」 */
+export const TABLE_GROUP_OTHER = '其他';
+export function tableGroupOf(name: string): string {
+  const c = name.trim().charAt(0).toUpperCase();
+  return /^[A-Z]$/.test(c) ? c : TABLE_GROUP_OTHER;
+}
+
+/** 有哪些分区：字母按 A–Z，「其他」排最后 */
+export function tableGroups(names: readonly string[]): string[] {
+  const set = new Set(names.map(tableGroupOf));
+  const letters = [...set].filter((g) => g !== TABLE_GROUP_OTHER).sort();
+  return set.has(TABLE_GROUP_OTHER) ? [...letters, TABLE_GROUP_OTHER] : letters;
+}
+
+/** 平板这一餐能选的菜单（GET /api/emenu/menus） */
+export interface TabletMenus {
+  /** 这一餐（两段之间算下一段）；餐饮设置一段都没有的为 null */
+  meal: { key: MealPeriodKey; name: string; until: number } | null;
+  menus: { id: number; name: string; nameEn: string }[];
+}
+
+/**
+ * 选桌页上一张桌（GET /api/emenu/tables?menu=）：
+ * free 空闲；dining 用餐中（平板接着点）；cashier 收银开的收费台（平板上不能点，MU24）；dirty 待清台
+ */
+export type TabletTableState = 'free' | 'dining' | 'cashier' | 'dirty';
+export interface TabletTable {
+  id: number;
+  name: string;
+  area: string;
+  /** 首字母分区 */
+  group: string;
+  state: TabletTableState;
+  /** 在自助位置（手牌可以不填） */
+  buffet: boolean;
+  /** 用餐中：几位（取最近一单写的）、哪几张手牌、从几点起、下过几单 */
+  guests: number | null;
+  tags: { visitId: number; code: string }[];
+  since: string | null;
+  orders: number;
+}
+export interface TabletTables {
+  menuId: number;
+  tables: TabletTable[];
+}
+
 // ───────────────────────── 一键导入、补进的排法（MU25） ─────────────────────────
 
 export const IMAGE_PAGE_LAYOUT = 'trio_row' as const;
