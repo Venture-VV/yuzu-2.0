@@ -5,6 +5,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { RoomCenterBoard } from '../src/shared/room-center';
+import type { SpaceLedger } from '../src/shared/spaces';
 import type { DiningMenu } from '../src/shared/dining';
 import { roomOrderCategoryOf, type RoomOrderHistory, type RoomOrderResult } from '../src/shared/room-orders';
 import { createStaff } from '../src/server/modules/staff';
@@ -18,6 +19,10 @@ const item: Record<string, number> = {};
 const price: Record<string, number> = { 宫保鸡丁: 4800, 柠檬茶: 1800, 椰子水: 2200, 果盘: 3800, 西瓜汁: 2600 };
 const room: Record<string, number> = {};
 const station: Record<string, number> = {};
+/** 两人间的足浴房（几位客人同在一间）与派钟用的项目、技师 */
+let foot = 0;
+const space: Record<string, number> = {};
+const tech: Record<string, number> = {};
 
 const enter = async () => {
   tagNo += 1;
@@ -75,11 +80,23 @@ beforeAll(async () => {
   expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/rooms/rules', { enabled: true, checkoutMinute: 720, lateFullMinute: 1080, hourlyGraceMinutes: 15, defaultDeposit: 0 })).status).toBe(200);
   const rt = await api(ctx.app, ctx.owner, 'POST', '/api/admin/rooms/types', { name: '大床房', kind: 'daily', price: 30000 });
   const typeId = rt.body.types.find((x: { name: string }) => x.name === '大床房').id;
-  for (const roomNo of ['H601', 'H602', 'H603', 'H604']) {
+  for (const roomNo of ['H601', 'H602', 'H603', 'H604', 'H605']) {
     const rm = await api(ctx.app, ctx.owner, 'POST', '/api/admin/rooms/rooms', { roomNo, floor: '6', roomTypeId: typeId });
     room[roomNo] = rm.body.rooms.find((x: { roomNo: string }) => x.roomNo === roomNo).id;
     expect((await api(ctx.app, ctx.owner, 'PUT', `/api/rooms/${room[roomNo]}/housekeeping`, { status: 'clean' })).status).toBe(200);
   }
+  const csv = ['楼层,区域字母,编码,业态,容量(人),建议显示名,面积,编码图原始标注,备注', 'L3,F,F371,足浴,2,合成足浴三七一,,合成 F371,'].join('\r\n');
+  const imp = await api(ctx.app, ctx.owner, 'POST', '/api/admin/spaces/imports', { kind: 'spaces', fileName: 'spaces.csv', csv, encoding: 'UTF-8', clientKey: randomUUID() });
+  expect(imp.status, JSON.stringify(imp.body)).toBe(201);
+  for (const s of ((await api(ctx.app, ctx.owner, 'GET', '/api/admin/spaces')).body as SpaceLedger).spaces) space[s.code] = s.id;
+  const footRes = await api(ctx.app, ctx.owner, 'POST', '/api/items', { name: '房点足疗', category: '足疗', durationMinutes: 90, technicianRequired: true, price: 19800 });
+  foot = footRes.body.items.find((i: { name: string }) => i.name === '房点足疗').id;
+  for (const no of ['71', '72']) {
+    const r = await api(ctx.app, ctx.owner, 'POST', '/api/admin/technicians', { techNo: no, name: `技师${no}`, gender: 'female', grade: 'professional' });
+    tech[no] = r.body.technicians.find((t: { techNo: string }) => t.techNo === no).id;
+  }
+  expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/technicians/rules', { enabled: true })).status).toBe(200);
+  for (const id of Object.values(tech)) expect((await api(ctx.app, ctx.clerk, 'POST', `/api/clockroom/technicians/${id}/state`, { action: 'sign_in' })).status).toBe(200);
 });
 afterAll(async () => ctx.close());
 
@@ -224,6 +241,96 @@ describe('房态点单（P07）', () => {
     expect(ok.status, JSON.stringify(ok.body)).toBe(200);
     expect(ok.body.order.lines[0]!.note).toContain('去冰');
     expect(ok.body.order.tagCode).toBe(g.tagCode);
+  });
+
+  it('点单页的房间点单（店主 2026-12-15）：加料、加急照点单页的字段交，挂账与计价同点单页、记进这间房的点单；原样重提不重复', async () => {
+    const make = async (body: Record<string, unknown>) => {
+      const r = await api(ctx.app, ctx.owner, 'POST', '/api/dining/dishes', { clientKey: randomUUID(), category: '饮品', slot: 'water:手作饮料', stationId: station['水吧'], ...body });
+      expect(r.status, JSON.stringify(r.body)).toBe(201);
+      return r.body.dish.id as number;
+    };
+    const pearl = await make({ name: '房点珍珠', prices: { standard: 200 } });
+    const tea = await make({ name: '房点奶茶', prices: { standard: 1500 }, addons: [pearl] });
+    const g = await checkIn('H605');
+    const before = await card('H605');
+    const key = randomUUID();
+    const body = {
+      clientKey: key,
+      outlet: 'water',
+      lines: [
+        { itemId: tea, quantity: 1, urgent: true, note: '少糖' },
+        { itemId: pearl, quantity: 1, addonOf: 0 },
+      ],
+      expectedTotal: 1700,
+      orderNote: '房间点单',
+    };
+    const r = await api<RoomOrderResult>(ctx.app, km, 'POST', `/api/room-center/rooms/r${room['H605']}/orders`, body);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body.order).toMatchObject({ roomCode: 'H605', outlet: 'water', tagCode: g.tagCode, postedTotal: 1700, total: 1700, note: '房间点单' });
+    const lines = await ctx.sql<{ name: string; unitPrice: number; addonOf: number | null }[]>`
+      SELECT l.name, l.unit_price, l.addon_of FROM bill_lines l JOIN visits v ON v.bill_id = l.bill_id WHERE v.id = ${g.visitId} AND l.name LIKE '房点%' ORDER BY l.id`;
+    expect(lines.map((l) => [l.name.startsWith('房点奶茶'), l.unitPrice, l.addonOf !== null])).toEqual([
+      [true, 1500, false],
+      [false, 200, true],
+    ]);
+    const kitchen = await ctx.sql<{ urgent: boolean; deliverTo: string }[]>`SELECT urgent, deliver_to FROM kitchen_items WHERE order_no = ${r.body.order.orderNo} ORDER BY id`;
+    // 加料跟着主菜加急（dish-lines kitchenFlagsOf，与点单页一样）
+    expect(kitchen.map((k) => [k.urgent, k.deliverTo])).toEqual([
+      [true, '房 H605'],
+      [true, '房 H605'],
+    ]);
+    expect((await card('H605')).orders).toEqual({ count: (before.orders?.count ?? 0) + 1, amount: (before.orders?.amount ?? 0) + 1700 });
+    // 原样重提：同一单，不再挂账；换了内容（去掉加急）同一个编号拒绝
+    const again = await api<RoomOrderResult>(ctx.app, km, 'POST', `/api/room-center/rooms/r${room['H605']}/orders`, body);
+    expect(again.body).toMatchObject({ replayed: true, order: { id: r.body.order.id } });
+    const changed = await api(ctx.app, km, 'POST', `/api/room-center/rooms/r${room['H605']}/orders`, { ...body, lines: [{ ...body.lines[0], urgent: false }, body.lines[1]] });
+    expect(changed.body.error.code).toBe('IDEMPOTENCY_CONFLICT');
+    // 字段不对的（加急不是是否）照点单页一样拒绝
+    const bad = await api(ctx.app, km, 'POST', `/api/room-center/rooms/r${room['H605']}/orders`, { ...body, clientKey: randomUUID(), lines: [{ itemId: tea, quantity: 1, urgent: 'yes' }] });
+    expect(bad.status).toBe(400);
+  });
+
+  it('几位客人同在一间：点单页带上选的那一位，挂到他的手牌；不在这间房的拒绝；不带的照旧挂第一位（Codex 审查 ac0ad2d P1）', async () => {
+    const [a, b, outsider] = [await enter(), await enter(), await enter()];
+    // 一批派进同一间（先派的开房、后派的同房加人）
+    const seat = (g: { tagCode: string }, t: number) => ({ tagCode: g.tagCode, spaceId: space['F371'], itemId: foot, technicianId: t, callType: 'designated', expectedTotal: 19800 });
+    const arranged = await api(ctx.app, ctx.clerk, 'POST', '/api/room-center/arrange-batch', {
+      clientKey: randomUUID(),
+      sellerNo: 'clerk',
+      start: 'later',
+      rows: [seat(a, tech['71']!), seat(b, tech['72']!)],
+    });
+    expect(arranged.status, JSON.stringify(arranged.body)).toBe(200);
+    const url = `/api/room-center/rooms/s${space['F371']}/orders`;
+    const order = (extra: Record<string, unknown>, clientKey = randomUUID()) =>
+      api<RoomOrderResult & { error: { code: string } }>(ctx.app, km, 'POST', url, {
+        clientKey,
+        outlet: 'water',
+        lines: [{ itemId: item['柠檬茶'], quantity: 1 }],
+        expectedTotal: price['柠檬茶'],
+        ...extra,
+      });
+    const [a0, b0] = [await billLines(a.visitId), await billLines(b.visitId)];
+    // 选了第二位：挂到第二位，第一位的账不动
+    const key = randomUUID();
+    const toB = await order({ visitId: b.visitId }, key);
+    expect(toB.status, JSON.stringify(toB.body)).toBe(200);
+    expect(await billLines(b.visitId)).toEqual({ n: b0.n + 1, amount: b0.amount + price['柠檬茶']! });
+    expect(await billLines(a.visitId)).toEqual(a0);
+    const [row] = await ctx.sql<{ visitId: number }[]>`SELECT visit_id FROM room_orders WHERE op_key = ${key}`;
+    expect(Number(row!.visitId)).toBe(b.visitId);
+    // 原样重提拿回原单；同一个编号换成第一位，明确拒绝
+    expect((await order({ visitId: b.visitId }, key)).body).toMatchObject({ replayed: true });
+    expect((await order({ visitId: a.visitId }, key)).body.error.code).toBe('IDEMPOTENCY_CONFLICT');
+    // 不在这间房的客人：拒绝，谁的账都不动
+    const wrong = await order({ visitId: outsider.visitId });
+    expect(wrong.status).toBe(409);
+    expect(wrong.body.error.code).toBe('ROOM_GUEST_CHANGED');
+    expect(await billLines(outsider.visitId)).toEqual({ n: 0, amount: 0 });
+    // 不带（房态里就地点的）：照旧挂这间房的第一位
+    expect((await order({})).status).toBe(200);
+    expect(await billLines(a.visitId)).toEqual({ n: a0.n + 1, amount: a0.amount + price['柠檬茶']! });
+    expect(await billLines(b.visitId)).toEqual({ n: b0.n + 1, amount: b0.amount + price['柠檬茶']! });
   });
 
   it('只有「在水吧下单」的账号：能下单，断网后也能查回、确认作废（Codex 审查 90a09c7）', async () => {

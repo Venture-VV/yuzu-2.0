@@ -37,7 +37,10 @@ export interface ExtrasCtx {
   no: (title: string, body?: string) => void;
   fail: (title: string, e: unknown) => void;
   refresh: () => void;
-  goDining: (r: Room) => void;
+  /** asRoom：房间点单整个去点单页（店主 2026-12-15：康美部照餐饮部在桌台点菜一样点，「桌号」是这间房） */
+  goDining: (r: Room, asRoom?: boolean) => void;
+  /** 康美部（只看房态的账户）在房里点单都去点单页（店主 2026-12-15，orderDeskRoom.ts）；别的岗位水吧、果吧照旧在这里就地点 */
+  orderPage: boolean;
 }
 
 /** 敲「可乐 2」「kl*2」：名字或首字母，后面可以跟数量 */
@@ -189,6 +192,7 @@ export function useRoomExtras(c: ExtrasCtx) {
       ...(r.orderOutlets.includes('restaurant') && c.can('dining.order') ? (['restaurant'] as const) : []),
     ];
     if (!outlets.length) return no(r.orderOutlets.length ? '你的岗位不能在这间房点单' : `${roomName(r)}没有开点单`, r.orderOutlets.length ? undefined : '店里后台「房态中心房型」可以开');
+    if (c.orderPage) return c.goDining(r, true);
     let outlet = outlets[0]!;
     if (outlets.length > 1) {
       const v = await kit.askFor({
