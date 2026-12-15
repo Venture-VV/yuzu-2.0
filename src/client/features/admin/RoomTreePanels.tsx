@@ -419,7 +419,7 @@ function CategoryPanel({ d, node, open, onSelect, onSaved }: PanelProps & { node
       }
     >
       <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-[14px] sm:grid-cols-3">
-        <InfoItem label="板块">{c.source === 'hotel' ? '康美养生（客房一律）' : c.department ? DEPARTMENT_NAMES[c.department] : '没单独设，按业态分'}</InfoItem>
+        <InfoItem label="板块">{c.source === 'hotel' ? '康美养生（客房一律）' : c.department ? DEPARTMENT_NAMES[c.department] : '没单独设（按业态分），改房型时定下来'}</InfoItem>
         <InfoItem label="大类">{c.groupName || '自己就是一个大类'}</InfoItem>
         <InfoItem label="排序">{c.sortOrder}</InfoItem>
         <InfoItem label="房间编号开头字母">

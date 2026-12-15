@@ -39,6 +39,9 @@ test.describe('福田店整改 2026-11-26', () => {
     await page.goto('/admin/rooms/rules');
     const rulesCard = page.getByTestId('room-center-rules');
     await expect(rulesCard).toBeVisible();
+    // 店主 2026-12-15（FJ20）：「归休闲娱乐的业态」清单去掉了，板块只看房型上设的
+    await expect(page.getByTestId('room-center-arrange-rules')).toBeVisible();
+    await expect(page.getByTestId('rc-rule-leisure')).toHaveCount(0);
     await expect(rulesCard.getByTestId('rc-rule-revokeMinutes')).toHaveValue('15');
     await rulesCard.getByTestId('rc-rule-revokeMinutes').fill('20');
     await rulesCard.getByTestId('rc-rules-save').click();
