@@ -33,6 +33,7 @@ import { AuthorizeDialog } from '../../components/AuthorizeDialog';
 import { Button, Input, Kbd, Notice } from '../../components/ui';
 import { PendingPanel, useFrontdeskOp } from '../frontdesk/pending';
 import { createDeferredPick, lineFixable, lineOpBlock, type DeferredPick } from './cashierDeskModel';
+import { autoFocusField } from '../../lib/keysMode';
 
 export type LineOp = 'free' | 'rate' | 'price' | 'void' | 'restore' | 'waive';
 
@@ -143,8 +144,8 @@ export function LineOpStrip({
     setGrant(null);
   };
   useEffect(() => {
-    if (kind === 'rate' || kind === 'price') numRef.current?.focus();
-    else if (kind === 'free' || kind === 'void') reasonRef.current?.focus();
+    if (kind === 'rate' || kind === 'price') autoFocusField(numRef.current);
+    else if (kind === 'free' || kind === 'void') autoFocusField(reasonRef.current);
   }, [kind]);
 
   /**

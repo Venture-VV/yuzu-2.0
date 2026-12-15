@@ -60,7 +60,7 @@ import { useLeisureSetup } from './leisureDeskSetup';
 import { DetailBox, RecentBox, RulesBox, SpaceCard, statusOf, TodayBox } from './leisureDeskSide';
 import { askNote, createDigitHold, REPAIR_CHOICES } from './roomDeskModel';
 import { LeisureSwitch } from './LeisureSwitch';
-import { keyed, noKeys } from '../../lib/keysMode';
+import { autoFocusOn, keyed, noKeys } from '../../lib/keysMode';
 
 const boardKey = ['usages', 'board'] as const;
 const PARK_URL = '/api/leisure/park-tickets';
@@ -1010,7 +1010,7 @@ export function LeisureDeskPage() {
             </span>
             <input
               ref={inputRef}
-              autoFocus
+              autoFocus={autoFocusOn()}
               value={kit.ask ? kit.text : text}
               onChange={(e) => {
                 setReaderMsg(null);
