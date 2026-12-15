@@ -36,8 +36,9 @@ import { NOT_EMPLOYEE_ROLES } from '../oa/org';
 import { docScope, insertDoc, latestFlow, loadDoc, loadMembers, registerHooks, rolesOf, submitFlow, type DocRow } from './engine';
 import { inLibrary } from './supply';
 import { templateFor } from './types';
+import { DEFAULT_STORE_TIMEZONE } from '@shared/business-date';
 
-let TZ = 'Asia/Shanghai';
+let TZ = DEFAULT_STORE_TIMEZONE;
 const uuid = z.uuid('缺少有效的操作编号，请刷新页面后重试');
 const yuan = (c: number) => `¥${formatAmount(c)}`;
 
@@ -224,7 +225,9 @@ registerHooks('contract', {
       await tx`UPDATE gf_docs SET payload = payload || ${tx.json({ signedAt: new Date().toISOString() } as never)} WHERE id = ${doc.id}`;
     } else if (step === 'complete') {
       // 用印：1 个工作日内扫描归档（没归档前是「后补待完成」，过期算逾期）
-      const holidays = new Map((await tx<{ day: string; kind: 'holiday' | 'workday' }[]>`SELECT day::text AS day, kind FROM oa_holidays WHERE day >= current_date - 7`).map((h) => [h.day, h.kind]));
+      const holidays = new Map(
+        (await tx<{ day: string; kind: 'holiday' | 'workday' }[]>`SELECT day::text AS day, kind FROM oa_holidays WHERE day >= ${todayIn(TZ)}::date - 7`).map((h) => [h.day, h.kind]),
+      );
       const due = addWorkdays(todayIn(TZ), 1, holidays);
       await tx`UPDATE gf_docs SET due_on = ${due}, backfill_open = true, payload = payload || ${tx.json({ sealedAt: new Date().toISOString() } as never)} WHERE id = ${doc.id}`;
     } else {

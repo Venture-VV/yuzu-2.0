@@ -13,6 +13,7 @@ import { api, errorMessage, UncertainError } from '../../lib/api';
 import { sendErpOp } from '../../lib/erpPending';
 import { useCan, useSession } from '../../lib/session';
 import { useResetOnOpen } from '../../lib/useResetOnOpen';
+import { parseStoreWall, storeWallValue } from '../../lib/storeTime';
 import { cn, formatDateTime, uuid } from '../../lib/utils';
 import { PageHeader } from '../../components/AppShell';
 import { DataTable } from '../../components/DataTable';
@@ -148,12 +149,8 @@ function RedeemTab({ today }: { today: string }) {
   );
 }
 
-/** datetime-local 的值（本机时区）与 ISO 互转 */
-const localNow = () => {
-  const d = new Date();
-  d.setSeconds(0, 0);
-  return new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
-};
+/** datetime-local 的默认值：门店系统的现在、门店时区（不按这台电脑的钟与时区，docs/CONVENTIONS.md 第 7 节） */
+const localNow = () => storeWallValue();
 
 function RedeemDialog({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
   const session = useSession();
@@ -174,9 +171,11 @@ function RedeemDialog({ onClose, onDone }: { onClose: () => void; onDone: () => 
   });
   const faceCents = parseYuan(face);
   const settleCents = settle.trim() === '' ? null : parseYuan(settle);
-  const ok = code.replace(/[\s-]/g, '').length >= 6 && faceCents !== null && (settle.trim() === '' || (settleCents !== null && settleCents <= faceCents!)) && !!at;
+  // 输入框里是门店时区的钟点
+  const atIso = parseStoreWall(at)?.toISOString() ?? null;
+  const ok = code.replace(/[\s-]/g, '').length >= 6 && faceCents !== null && (settle.trim() === '' || (settleCents !== null && settleCents <= faceCents!)) && !!atIso;
   const submit = async () => {
-    if (faceCents === null) return;
+    if (faceCents === null || !atIso) return;
     setBusy(true);
     setError(null);
     try {
@@ -184,7 +183,7 @@ function RedeemDialog({ onClose, onDone }: { onClose: () => void; onDone: () => 
         key,
         type: 'platform_redemption',
         url: '/api/platform/redemptions',
-        body: { clientKey: key, platform, code, dealName: deal.trim(), faceValue: faceCents, settleAmount: settleCents, redeemedAt: new Date(at).toISOString(), note: note.trim() },
+        body: { clientKey: key, platform, code, dealName: deal.trim(), faceValue: faceCents, settleAmount: settleCents, redeemedAt: atIso, note: note.trim() },
         summary: `${COUPON_PLATFORM_LABELS[platform]} ${code} 面值 ${formatYuan(faceCents)}`,
         staffName: session.staff.displayName,
       });

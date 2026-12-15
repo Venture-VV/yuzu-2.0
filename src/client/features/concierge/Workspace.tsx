@@ -10,7 +10,8 @@ import { loadReceipt, loadWorkspace, pendingRequests } from './api';
 import { announceRevision } from './live';
 import { useNavigate, useParams } from 'react-router';
 import { api } from '../../lib/api';
-import { downloadBlob } from '../../lib/utils';
+import { shiftDate } from '@shared/labels';
+import { displayTimeZone, downloadBlob } from '../../lib/utils';
 import { useCan } from '../../lib/session';
 import { conciergeFetch as fetch } from './api';
 
@@ -1097,7 +1098,7 @@ export default function Workspace({ initialData }: { initialData: WorkspaceData 
                   {view === 'dashboard' && (
                     <span className="heading-date">
                       {new Intl.DateTimeFormat('zh-CN', {
-                        timeZone: 'Asia/Shanghai',
+                        timeZone: displayTimeZone(),
                         month: 'long',
                         day: 'numeric',
                         weekday: 'long',
@@ -1345,11 +1346,11 @@ export default function Workspace({ initialData }: { initialData: WorkspaceData 
                       )}
                     </div>
                     <div className="date-controls">
-                      <button className="icon-btn" aria-label="前一天" onClick={() => setDay(dayKey(new Date(new Date(`${day}T12:00:00+08:00`).getTime() - 86400000)))}>
+                      <button className="icon-btn" aria-label="前一天" onClick={() => setDay(shiftDate(day, -1))}>
                         <ChevronLeft size={18} />
                       </button>
                       <input aria-label="预约日期" type="date" value={day} onChange={(e) => setDay(e.target.value || today)} />
-                      <button className="icon-btn" aria-label="后一天" onClick={() => setDay(dayKey(new Date(new Date(`${day}T12:00:00+08:00`).getTime() + 86400000)))}>
+                      <button className="icon-btn" aria-label="后一天" onClick={() => setDay(shiftDate(day, 1))}>
                         <ChevronRight size={18} />
                       </button>
                       <button className="text-btn" onClick={() => setDay(today)}>

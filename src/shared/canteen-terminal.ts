@@ -60,6 +60,11 @@ export interface CanteenTerminalMe {
    * 终端本机时钟慢 1 分钟以上时，原来按本机时间报，码在门店系统看来「还没到」，一律当过期（docs/V8243_CANTEEN_TERMINAL.md 第 6 节）
    */
   serverTime: string;
+  /**
+   * 门店时区（APP_TIMEZONE，店主 2026-12-15）：终端顶上的钟、「几点开饭」按它算，不按终端自己设的时区——
+   * 商米终端的时区没设成上海时，原来顶上的钟、开饭提示会差几个小时（docs/CONVENTIONS.md 第 7 节）
+   */
+  timezone: string;
 }
 
 /**

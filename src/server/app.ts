@@ -198,6 +198,7 @@ import { registerDiningReceiptRoutes } from './modules/dining-receipt';
 import { registerEmenuRoutes } from './modules/emenu/routes';
 import { registerStudioRoutes } from './modules/studio';
 import { registerRoomRoutes } from './modules/rooms';
+import { setStoreTimeZone } from './lib/dates';
 import { registerSpaceRoutes } from './modules/spaces';
 import { registerRoomTypeRoutes } from './modules/room-types';
 import { registerSpaceImportRoutes } from './modules/space-import';
@@ -289,6 +290,8 @@ export async function buildApp(sql: Sql, config: AppConfig): Promise<FastifyInst
     trustProxy: config.trustProxy.length ? config.trustProxy : false,
   });
   const deps: Deps = { sql, config };
+  // 门店时区（docs/CONVENTIONS.md 第 7 节）：深处拿不到 deps 的校验、提示按它算日子与钟点（lib/dates）
+  setStoreTimeZone(config.timezone);
   // 附件存到库外（QM14 S1）：设了 YUZU_BLOB_DIR 就打开专用卷——目录不在、没有读写权限启动报错；卷的标记、空间不对只拒绝写、健康检查报出来
   await initBlobStore(config);
   // 自建部门的名字（岗位名用，8.2.41）：启动时读一次，组织架构改了以后再读（lib/org-names.ts）。只用来显示，读不到不耽误启动
@@ -426,7 +429,7 @@ export async function buildApp(sql: Sql, config: AppConfig): Promise<FastifyInst
     await sql`SELECT 1`;
     // 附件存储（QM14 S1）：没配为 null；配了报卷能不能写（只报代号）。卷不对不算应用不健康（库里的附件照旧能读，重启也修不好卷）
     const blobStore = await blobHealthOf(config);
-    return { ok: true, version: config.version, commit: config.commit, instance: config.instance, blobStore, time: new Date().toISOString() };
+    return { ok: true, version: config.version, commit: config.commit, instance: config.instance, blobStore, time: new Date().toISOString(), timezone: config.timezone };
   });
 
   // 页面问「连不连得上」（8.1.3 WL3）：不查数据库、不读会话、不受过载保护与频率限制；顺带告诉页面服务器上这一版页面的入口文件，
@@ -434,7 +437,7 @@ export async function buildApp(sql: Sql, config: AppConfig): Promise<FastifyInst
   const clientEntry = readClientEntry(resolve(process.env.STATIC_DIR ?? 'dist/client'));
   app.get('/api/ping', async (_req, reply): Promise<PingReply> => {
     reply.header('cache-control', 'no-store');
-    return { ok: true, version: config.version, commit: config.commit, instance: config.instance, client: clientEntry, time: new Date().toISOString() };
+    return { ok: true, version: config.version, commit: config.commit, instance: config.instance, client: clientEntry, time: new Date().toISOString(), timezone: config.timezone };
   });
   registerClientErrorRoutes(app);
   // 操作与配置探针的汇总（进化线 E18，ops/probe-report.ts）：只读快照。汇总是整个实例的（几家店合在一起，内存那一段也分不出店），

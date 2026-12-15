@@ -10,7 +10,7 @@ import {
   catalogRoomFee,
   bedsOf,
   inspectorLoadText,
-  parseRemindAt,
+  parseRemindAt as parseRemindAtIn,
   planInspectAssign,
   MAX_RECORD_DAYS,
   recentRecordRange,
@@ -24,12 +24,22 @@ import {
 import { DEFAULT_ROOM_CENTER_RULES, normalizeRoomCenterRules } from '../src/shared/room-center-rules';
 
 describe('需求 2 提醒时间', () => {
-  // 2026-12-11 22:10（本机时区）
-  const now = new Date(2026, 11, 11, 22, 10).getTime();
+  // 2026-12-11 22:10（门店时区，北京时间）；用例进程是 UTC（tests/app-only-env.ts），钟点要按传进去的门店时区算
+  const TZ = 'Asia/Shanghai';
+  const bj = (iso: string) => new Date(`${iso}+08:00`).getTime();
+  const now = bj('2026-12-11T22:10');
+  const parseRemindAt = (raw: string, nowMs: number) => parseRemindAtIn(raw, nowMs, TZ);
   it('钟点：今天还没到就是今天，过了是明天；几种写法都认', () => {
-    for (const raw of ['23:30', '2330', '23点30', '23：30']) expect(parseRemindAt(raw, now)).toEqual({ at: new Date(2026, 11, 11, 23, 30).getTime() });
-    expect(parseRemindAt('7:30', now)).toEqual({ at: new Date(2026, 11, 12, 7, 30).getTime() });
-    expect(parseRemindAt('7点', now)).toEqual({ at: new Date(2026, 11, 12, 7, 0).getTime() });
+    for (const raw of ['23:30', '2330', '23点30', '23：30']) expect(parseRemindAt(raw, now)).toEqual({ at: bj('2026-12-11T23:30') });
+    expect(parseRemindAt('7:30', now)).toEqual({ at: bj('2026-12-12T07:30') });
+    expect(parseRemindAt('7点', now)).toEqual({ at: bj('2026-12-12T07:00') });
+  });
+  it('钟点按门店时区，不按进程时区：北京时间凌晨 1 点（UTC 还是前一天）写 7:30 是当天早上', () => {
+    const early = bj('2026-12-12T01:00');
+    expect(parseRemindAt('7:30', early)).toEqual({ at: bj('2026-12-12T07:30') });
+    expect(parseRemindAt('0:30', early)).toEqual({ at: bj('2026-12-13T00:30') });
+    // 别的时区照传进去的算
+    expect(parseRemindAtIn('7:30', Date.parse('2026-12-12T00:00:00Z'), 'Etc/GMT+5')).toEqual({ at: Date.parse('2026-12-12T12:30:00Z') });
   });
   it('几分钟以后；看不懂、超出范围的说原因', () => {
     expect(parseRemindAt('+30', now)).toEqual({ at: now + 30 * 60_000 });

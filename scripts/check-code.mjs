@@ -14,6 +14,11 @@
 //      商米终端的 QQ 浏览器上没写底色的按钮画成白底，深底上的浅色字整个看不见（2026-12-09 饭堂终端「重新打开摄像头」；VERIFICATION 第 6 节）。
 //   8. 页面里不写自带边框的原生 <select>（className 里有 border 却没有 appearance-none）：浏览器各画各的箭头，Mac 的 Chrome 上箭头错位、
 //      和别的下拉不一样（2026-12-11 店主截图「库存板块 icon 显示错位」；VERIFICATION 第 6 节）。用 components/ui 的 Select（统一的箭头）。
+//   9. 门店的日期、钟点按门店时区与门店系统的钟（店主 2026-12-15「饭卡码一个都刷不上」之后，docs/CONVENTIONS.md 第 7 节）：src 里
+//      不用按进程、设备时区的 getHours / setHours / getDate / getTimezoneOffset 这些；不拿 new Date().toISOString().slice(0, 10) 当今天；
+//      时区名 Asia/Shanghai 只写在 src/shared/business-date.ts（DEFAULT_STORE_TIMEZONE）；不写死 +08:00 去拼时刻；
+//      Intl.DateTimeFormat 写明 timeZone；服务端、共用代码的 toLocaleDateString / toLocaleTimeString 写明 timeZone（页面的显示记在 check:gov 的 locale-time）；
+//      服务端的 SQL 不用 current_date / now()::date / localtimestamp（数据库会话的时区：正式库随容器是门店时区，CI 是 UTC），传门店的日子进去。
 // 第 1 条顺带就是类型检查（CI 里不再单独跑一遍 npm run typecheck）：编译器没跑完——被信号终止（内存不够被系统杀掉）、
 // 退出码不是 0 却一条诊断也没有——算检查没做完，照样不过，不当成「没查出问题」。
 // 小程序线的目录与文件（scripts/check-line-scope.mjs 的 classify 认作小程序线自己的）不查，由小程序线决定什么时候接上。
@@ -202,6 +207,56 @@ export function wrongTerms(code) {
   return found;
 }
 
+/**
+ * 9. 门店时间（docs/CONVENTIONS.md 第 7 节，店主 2026-12-15）：src 里按进程、设备的时区或时钟算门店日期、钟点的写法。返回 [{ line, text }]
+ * 只看代码（整行注释、行尾注释不算）。小程序线的目录不查（main 里跳过）。
+ */
+const LOCAL_CLOCK = /\.(?:get|set)(?:Hours|Minutes|Seconds|Date|Day|Month|FullYear)\(|\.getTimezoneOffset\(/;
+const UTC_TODAY = /new Date\((?:(?:Date\.now|serverNowMs)\(\)[^)]*)?\)\.toISOString\(\)\.slice\(0,\s*10\)/;
+const ZONE_LITERAL = /['"`]Asia\/Shanghai['"`]/;
+const FIXED_OFFSET = /(?:new Date|Date\.parse)\([^;]*\+08:?00/;
+const LOCALE_NO_ZONE = /\.toLocale(?:Date|Time)String\(/;
+const SQL_SESSION_DATE = /\bcurrent_date\b|\bCURRENT_DATE\b|\bnow\(\)\s*::\s*date\b|\blocaltimestamp\b|\bLOCALTIMESTAMP\b/;
+export const STORE_TIME_HOME = 'src/shared/business-date.ts';
+export function storeTimeProblems(rel, code) {
+  const found = [];
+  const server = rel.startsWith('src/server/') || rel.startsWith('src/shared/');
+  const lines = code.split('\n');
+  lines.forEach((raw, i) => {
+    const trimmed = raw.trim();
+    if (trimmed.startsWith('//') || trimmed.startsWith('*') || trimmed.startsWith('/*')) return;
+    const text = raw.replace(/(^|[^:'"`\\])\/\/.*$/, '$1');
+    const add = (why) => found.push({ line: i + 1, text: why });
+    if (LOCAL_CLOCK.test(text))
+      add(
+        `按${server ? '服务器进程' : '这台设备'}的时区取、改钟点日子（getHours / setHours / getDate / getTimezoneOffset…）：改用 ${server ? 'lib/dates 的 todayIn / dateIn / clockIn 或 @shared/business-date 的 zonedParts / zonedTime，时区用 config.timezone（深处用 storeTimeZone()）' : 'lib/storeTime 的 storeParts / storeTimeAt / storeToday'}`,
+      );
+    if (UTC_TODAY.test(text)) add(`拿 UTC 的日子当今天（北京时间 0–8 点是昨天）：${server ? 'lib/dates 的 todayIn(config.timezone)' : 'lib/storeTime 的 storeToday()'}`);
+    if (ZONE_LITERAL.test(text) && rel !== STORE_TIME_HOME)
+      add(
+        `写死了时区名：${server ? '服务端用 config.timezone（深处用 lib/dates 的 storeTimeZone()）' : '页面用 lib/utils 的 displayTimeZone()'}，缺省值是 @shared/business-date 的 DEFAULT_STORE_TIMEZONE`,
+      );
+    if (FIXED_OFFSET.test(text)) add(`写死 +08:00 拼时刻：门店时区的「某天几点」用 zonedTime（页面 lib/storeTime 的 parseStoreWall / storeTimeAt）`);
+    if (server && LOCALE_NO_ZONE.test(text) && !/timeZone/.test(text))
+      add('toLocaleDateString / toLocaleTimeString 没写 timeZone（按服务器进程的时区）：写 { timeZone: config.timezone, … }，或用 lib/dates 的 clockIn / dateIn');
+    if (rel.startsWith('src/server/') && SQL_SESSION_DATE.test(text))
+      add('SQL 里的 current_date / now()::date 按数据库会话的时区（正式库是门店时区、CI 是 UTC）：传门店的日子进去，${todayIn(config.timezone)}::date，或写 AT TIME ZONE ${config.timezone}');
+  });
+  // Intl.DateTimeFormat 的选项里要有 timeZone（选项常常跨几行：从「(」数到配对的「)」）
+  for (const m of code.matchAll(/new Intl\.DateTimeFormat\(/g)) {
+    const before = code.slice(code.lastIndexOf('\n', m.index) + 1, m.index).trim();
+    if (before.startsWith('//') || before.startsWith('*')) continue;
+    let depth = 0;
+    let end = m.index + m[0].length - 1;
+    for (; end < code.length; end += 1) {
+      if (code[end] === '(') depth += 1;
+      else if (code[end] === ')' && (depth -= 1) === 0) break;
+    }
+    if (!/\btimeZone\b/.test(code.slice(m.index, end))) found.push({ line: code.slice(0, m.index).split('\n').length, text: 'Intl.DateTimeFormat 没写 timeZone（按进程、设备的时区）：写明门店时区' });
+  }
+  return found.sort((a, b) => a.line - b.line);
+}
+
 /** .tap 没带定位：页面代码里一串样式（引号里、按空白分开、至少一个带「-」的样式名）含 tap 却没有 relative / absolute / sticky / fixed */
 export function tapWithoutPosition(code) {
   const found = [];
@@ -311,6 +366,7 @@ function main() {
   const grades = techGrades();
   const staleGrades = [];
   const keyHits = [];
+  const storeTime = [];
   for (const dir of ['src', 'tests', 'e2e', 'e2e-canteen', 'scripts']) {
     let files = [];
     try {
@@ -324,6 +380,7 @@ function main() {
       const code = readFileSync(file, 'utf8');
       if (rel.startsWith('src/server/')) for (const f of floatingQueries(rel, code)) floating.push(`${rel}:${f.line}  ${f.text}`);
       if (rel.startsWith('src/server/')) for (const f of keyHitsWithoutCompare(rel, code)) keyHits.push(`${rel}:${f.line}  ${f.text}`);
+      if (rel.startsWith('src/')) for (const f of storeTimeProblems(rel, code)) storeTime.push(`${rel}:${f.line}  ${f.text}`);
       for (const f of inlineTypeImports(code, rel)) typeImports.push(`${rel}:${f.line}  ${f.text}`);
       for (const f of wrongTerms(code)) terms.push(`${rel}:${f.line}  ${f.text}`);
       if (rel.startsWith('src/client/') && rel.endsWith('.tsx')) for (const f of tapWithoutPosition(code)) taps.push(`${rel}:${f.line}  ${f.text}`);
@@ -344,6 +401,10 @@ function main() {
   if (selects.length)
     problems.push(`自带边框的原生下拉 ${selects.length} 处（改用 components/ui 的 Select；Mac 的 Chrome 上箭头错位，docs/VERIFICATION.md 第 6 节 2026-12-11）：\n  ${selects.join('\n  ')}`);
   if (staleGrades.length) problems.push(`用例里建技师用了已经没有的等级 ${staleGrades.length} 处（docs/VERIFICATION.md 第 6 节 2026-12-08）：\n  ${staleGrades.join('\n  ')}`);
+  if (storeTime.length)
+    problems.push(
+      `门店的日期、钟点没按门店时区算 ${storeTime.length} 处（docs/CONVENTIONS.md 第 7 节；饭堂终端按本机时钟报扫码时间、饭卡码一个都刷不上，docs/VERIFICATION.md 第 6 节 2026-12-15）：\n  ${storeTime.join('\n  ')}`,
+    );
   if (terms.length) problems.push(`名词没统一 ${terms.length} 处（docs/CONVENTIONS.md「名词」）：\n  ${terms.join('\n  ')}`);
 
   if (problems.length) {
@@ -351,7 +412,7 @@ function main() {
     process.exit(1);
   }
   console.log(
-    '✓ 代码整洁检查通过：没有没用到的导入与变量、没有不等结果的查询、类型导入写法统一、名词统一、点按热区带定位、浅色字的按钮写明底色、没有自带边框的原生下拉、用例里的技师等级都还在、锁里按操作编号查到的都核对了内容（小程序线的目录不查）',
+    '✓ 代码整洁检查通过：没有没用到的导入与变量、没有不等结果的查询、类型导入写法统一、名词统一、点按热区带定位、浅色字的按钮写明底色、没有自带边框的原生下拉、用例里的技师等级都还在、锁里按操作编号查到的都核对了内容、门店的日期钟点都按门店时区（小程序线的目录不查）',
   );
 }
 

@@ -3,6 +3,7 @@
  * this Site; receipt images are never sent to a third-party OCR endpoint.
  * Every extracted value is a suggestion for an employee to verify.
  */
+import { storeTimeAt } from '../../lib/storeTime';
 export type ReceiptOcrResult = {
   rawText: string;
   number?: string;
@@ -134,7 +135,8 @@ function dateFromLine(line: string): string | undefined {
   const calendar = new Date(Date.UTC(year, month - 1, day));
   if (calendar.getUTCFullYear() !== year || calendar.getUTCMonth() !== month - 1 || calendar.getUTCDate() !== day) return undefined;
   const pad = (value: number) => String(value).padStart(2, '0');
-  return new Date(`${year}-${pad(month)}-${pad(day)}T${pad(hour)}:${pad(minute)}:${pad(second)}+08:00`).toISOString();
+  // 小票上印的是门店时区的钟点（不写死 +08:00，docs/CONVENTIONS.md 第 7 节）
+  return new Date(storeTimeAt(`${year}-${pad(month)}-${pad(day)}`, hour, minute).getTime() + second * 1000).toISOString();
 }
 function parseDate(lines: TextLine[]): string | undefined {
   const available = lines.filter((line) => !/打印|上传|拍照|开票日期/.test(line.compact));

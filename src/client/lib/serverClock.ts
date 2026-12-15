@@ -21,6 +21,16 @@ export function noteServerTime(serverTime: string, receivedAt: number) {
 /** 以服务器时间为准的「现在」（毫秒，不订阅）：还没有接口带回服务器时间时按本机时间 */
 export const serverNowMs = () => Date.now() + (offsetMs ?? 0);
 
+/** 本机时钟比门店系统快（正）、慢（负）多少毫秒；还没有接口带回服务器时间时为 null（门店终端据此提示「本机钟慢了几分钟」） */
+export const localClockSkewMs = (): number | null => (offsetMs === null ? null : -offsetMs);
+
+/** 本机钟差一分钟以上时的一句提示（已按门店系统的钟走，只是让人去把设备的自动对时打开）；差得不多为 null */
+export function clockSkewText(skewMs: number | null): string | null {
+  if (skewMs === null || Math.abs(skewMs) < 60_000) return null;
+  const min = Math.round(Math.abs(skewMs) / 60_000);
+  return `本机钟${skewMs < 0 ? '慢' : '快'} ${min} 分钟，已按门店系统时间`;
+}
+
 const subscribe = (l: () => void) => {
   listeners.add(l);
   return () => {

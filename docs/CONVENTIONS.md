@@ -1,6 +1,6 @@
 # 开发约定（专题）
 
-资金、幂等、迁移这几条**核心规则**在 `AGENTS.md`「开发约定」，加锁顺序在 [`LOCKING.md`](LOCKING.md)。这里是其余的约定：功能开关、多门店、公共小工具、页面部件、登记处。
+资金、幂等、迁移这几条**核心规则**在 `AGENTS.md`「开发约定」，加锁顺序在 [`LOCKING.md`](LOCKING.md)。这里是其余的约定：功能开关、多门店、公共小工具、页面部件、登记处、名词、时间与时区。
 每一条都是从 `AGENTS.md` 原样搬来的（工程治理一期，`docs/GOVERNANCE.md`），只分了节、长句按分号拆成子项，文字没有改。新的约定加在这里对应的一节，`AGENTS.md` 只在「按任务去哪看」里指路。
 
 ## 写入与数据结构
@@ -85,3 +85,15 @@
   - 只限物料库存这个意思。**财务与会员的「期初」不改**：期初未付、应付期初、期初余额、会员期初导入、旧次卡期初、期初与旧账；审批规则里的单据类型「期初」同时管初始库存单与期初未付，也照旧。期间收发汇总的「期初结存 / 期末结存」是这一期开始、结束时的结存，照旧。券、会员卡那边的「临期」，别处的「现有」（如「总仓现有 20 包」）不动。
   - 数据库与接口的名字不动（`slow_moving_days`、`/api/inventory/slow-moving`、`slowMoving`、`expiry-lots`、单据类型 `opening`、`tracked`），页面元素的 `data-testid` 也不动。已发布的迁移文件、以前的交接说明、变更记录、发版说明与决定记录里的旧写法不回头改。
   - `npm run check:code` 第 4 条拦「呆滞」「待滞」「受管物料」「未建期初」（主线的 `.ts` / `.tsx`；小程序线的目录由小程序线自己改）；「期初」「临期」「现有」在别的领域是正常用词，不拦，靠评审。
+
+## 7. 时间与时区
+
+店主 2026-12-15（饭堂门口终端按自己的钟报扫码时间，钟慢了几分钟，饭卡码一个都刷不上、全播「陌生人」；`docs/V8243_CANTEEN_TERMINAL.md` 第 6 节）。排查步骤与例子在 skill `yuzu-time`，决定记在 `docs/PENDING_DECISIONS.md` JN10。
+
+- **一个钟：门店系统的钟。** 判断过期、迟到、窗口、营业日的「现在」以门店系统（服务端）为准。页面把一个时刻交给门店系统核对（扫到的时间、核销时间、补单时间、提醒时间），用 `lib/serverClock` 的 `serverNowMs()` 取，不用 `Date.now()`；页面一打开就调的接口带回 `serverTime`（照 `terminalMe`）。设备本机的钟只用来量间隔（两次之间隔多久、去重、防抖，`Date.now()` / `performance.now()`）。可靠性清单 R42。
+- **一个时区：门店时区。** 只从配置来：`APP_TIMEZONE`（不写为上海；写错的启动时拦下，只收 `Asia/Shanghai`、`Etc/GMT-8` 这种 IANA 名，不收光写偏移的 `+08:00`——数据库的 `AT TIME ZONE` 会把它当成西八区）。服务端用 `config.timezone`，拿不到 `deps` 的深处用 `lib/dates` 的 `storeTimeZone()`；页面用 `lib/utils` 的 `displayTimeZone()`（登录后是会话里的门店时区，饭堂终端由 `terminalMe` 带回）。时区名只写在 `@shared/business-date` 的 `DEFAULT_STORE_TIMEZONE` 一处。
+- **算日子、钟点显式传时区。** 服务端：`lib/dates` 的 `todayIn` / `dateIn` / `clockIn`；共用：`@shared/business-date` 的 `businessDateOf`（营业日，按切换点）、`calendarDateOf`（自然日，零点）、`zonedParts`、`zonedTime`（门店时区某天几点是哪一刻）、`offsetTextOf`；页面：`lib/storeTime` 的 `storeToday` / `storeParts` / `storeMinuteOfDay` / `storeTimeAt` / `storeWallValue` / `parseStoreWall`（`datetime-local` 输入框来回换算）。先想清楚是营业日还是自然日，写在注释里。
+- **不用的写法**（`npm run check:code` 第 9 条拦，src 里一处都不许）：`getHours` / `setHours` / `getDate` / `getMonth` / `getTimezoneOffset` 这些按进程、设备时区的取法；`new Date().toISOString().slice(0, 10)` 当今天（那是 UTC 的日子，北京时间 0–8 点是昨天）；写死 `'Asia/Shanghai'`、拿 `+08:00` 拼时刻；没写 `timeZone` 的 `Intl.DateTimeFormat`，服务端没写 `timeZone` 的 `toLocaleDateString` / `toLocaleTimeString`；服务端 SQL 里的 `current_date` / `now()::date` / `localtimestamp`（按数据库会话的时区：正式库随容器是门店时区、CI 是 UTC），改成把门店的日子当参数传进去（`${todayIn(tz)}::date`）或写 `AT TIME ZONE ${tz}`。页面上没写 `timeZone` 的 `toLocaleTimeString` / `toLocaleString` 是存量，`npm run check:gov` 的 `locale-time` 只降不升，新写的用 `formatTime` / `formatDateTime` / `formatDate`。
+- **存与传。** 时刻存 `timestamptz`、接口里传带时区的 ISO（`…Z` 或带偏移）；只存日子的用 `YYYY-MM-DD` 的门店日子，列的注释写明是营业日还是自然日。`toISOString().slice(0, 10)` 只用在本来就是 UTC 零点的日期加减上（`shiftDate`）。
+- **测试。** vitest 的进程固定在 UTC（`tests/app-only-env.ts` 的 `pinProcessTimeZone`，与 CI 一样），门店时区和进程时区不同，按进程时区算的写法在用例里就会错；算日子的用例写一条北京时间 0 点到营业日切换之间（UTC 还是前一天）的时刻。浏览器用例的 `timezoneId` 是上海。设备时钟偏了的用例只改页面的 `Date`（照 `e2e-canteen/terminal.spec.ts` 的「终端时钟慢 3 分钟」），不用 `page.clock`（会连 `performance.now` 一起改，扫码枪的按键间隔跟着乱）。跨零点的用例照可靠性清单 R40。
+- **设备。** 门店的终端、平板、收银机开「自动设置时间」与「自动设置时区」。页面照旧按门店系统的钟走；本机钟差一分钟以上时饭堂终端顶上提示「本机钟慢 N 分钟，已按门店系统时间」，看到就去设备上打开自动对时。

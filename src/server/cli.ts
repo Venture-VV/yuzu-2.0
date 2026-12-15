@@ -184,6 +184,7 @@ import { BLOB_OFFLOAD_DOMAINS, BLOB_OFFLOAD_MODES, blobSummary, setBlobOffloadMo
 import { restoreQuarantinedBlob, runBlobGc, setBlobGcSettings } from './modules/blob-gc';
 import { backfillDomainBlobs, pullBackDomainBlobs, type BlobMoveReport } from './modules/blob-moves';
 import { DEFAULT_PURGE_BATCH_SIZE, MAX_PURGE_BATCH_SIZE, purgeDomainDbCopies } from './modules/blob-purge';
+import { clockIn, storeTimeZone } from './lib/dates';
 
 /** --control 人数,本金,赠金,累计充值（金额单位元），例如 1234,567890.12,12345,987654 */
 function parseControl(text: string | undefined) {
@@ -356,7 +357,7 @@ async function offlineCommand(command: string | undefined, args: string[]): Prom
         .map((x) => x.trim())
         .filter(Boolean);
       const status = printer && !args.includes('--no-status') ? cupsStatus(printer) : undefined;
-      const relay = await startUsbRelay({ host: flag(args, 'listen') ?? '0.0.0.0', port, sink, status, allow, log: (line) => console.log(`${new Date().toLocaleTimeString()} ${line}`) });
+      const relay = await startUsbRelay({ host: flag(args, 'listen') ?? '0.0.0.0', port, sink, status, allow, log: (line) => console.log(`${clockIn(storeTimeZone())} ${line}`) });
       console.log(
         `USB 打印中继在 ${relay.host}:${relay.port} → ${printer ? `打印队列「${printer}」` : device ? `设备文件 ${device}` : `目录 ${dir}（不打印）`}${allow.length ? `；只接受 ${allow.join('、')}` : ''}`,
       );

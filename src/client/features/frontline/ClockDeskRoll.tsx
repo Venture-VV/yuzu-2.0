@@ -29,6 +29,7 @@ import type { TechState } from '@shared/clockroom';
 import { matchesQuery, normalizeQuery } from '@shared/pinyin-initials';
 import { shiftTimeText } from '@shared/technician-admin';
 import { api } from '../../lib/api';
+import { storeMinuteOfDay } from '../../lib/storeTime';
 import { cn, formatTime } from '../../lib/utils';
 import { DataTable, type DataColumn } from '../../components/DataTable';
 import { useToast } from '../../components/Toast';
@@ -80,8 +81,7 @@ export function useShiftRoll(o: { mode: RollMode | null; text: string; staffName
   const [marks, setMarks] = useState<Record<string, RollMark>>({});
   const [cur, setCur] = useState(0);
   const [armed, setArmed] = useState<string | null>(null);
-  const now = new Date();
-  const shift = view && mode ? (view.shifts.find((s) => s.shift.id === picked[mode]) ?? nearest(view.shifts, mode, now.getHours() * 60 + now.getMinutes())) : null;
+  const shift = view && mode ? (view.shifts.find((s) => s.shift.id === picked[mode]) ?? nearest(view.shifts, mode, storeMinuteOfDay())) : null;
   const tokens = o.text.trim().split(/\s+/).filter(Boolean).map(normalizeQuery);
   const rows = shift ? shift.rows.filter((r) => tokens.every((t) => matchesQuery(t, [r.techNo, r.name, r.kind]))) : [];
   const keyOf = (r: RollRow) => `${mode}:${shift?.shift.id}:${r.technicianId}`;

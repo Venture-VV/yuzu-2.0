@@ -18,6 +18,7 @@ import {
   type HrBatchView,
 } from '@shared/govflow-hr';
 import { api, errorMessage, isRejected } from '../../lib/api';
+import { storeToday } from '../../lib/storeTime';
 import { formatDate, formatDateTime, uuid } from '../../lib/utils';
 import { DataTable } from '../../components/DataTable';
 import { Money } from '../../components/Money';
@@ -50,10 +51,9 @@ function BatchDialog({ meta, onClose }: { meta: GfMeta; onClose: () => void }) {
   const navigate = useNavigate();
   const toast = useToast();
   const [clientKey] = useState(uuid);
-  const now = new Date();
   const [f, setF] = useState({
     kind: 'salary' as HrBatchKind,
-    period: `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`,
+    period: storeToday().slice(0, 7),
     departmentId: '' as number | '',
     originalBatchNo: '',
     reason: '',

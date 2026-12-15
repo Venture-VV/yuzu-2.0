@@ -24,6 +24,7 @@ import type { Sql } from '../db';
 import { loadSettings } from '../modules/settings';
 import { floorplanSampleDxf } from './floorplan-sample';
 import { SAMPLE_SPACES_CSV, SAMPLE_ZONES_CSV } from './space-sample';
+import { storeTimeZone, todayIn } from '../lib/dates';
 
 export const SHOWCASE_KEY = 'demo_showcase';
 export const SHOWCASE_PROGRESS_KEY = 'demo_showcase_progress';
@@ -385,7 +386,7 @@ export async function seedShowcaseDemo(sql: Sql, config: AppConfig): Promise<Sho
           // 入库登记（v0.7.19）
           sourceKind: 'other',
           sourceNote: '合成样例（演示）',
-          receivedOn: new Date().toISOString().slice(0, 10),
+          receivedOn: todayIn(storeTimeZone()),
         });
       // 带设施文字的样例（v0.7.19：对客导览按文字识别卫生间、电梯等图标）
       const sample = floorplanSampleDxf(1, { facilities: true });

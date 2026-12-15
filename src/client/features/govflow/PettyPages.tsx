@@ -9,6 +9,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { GfDocDetail, GfMeta } from '@shared/govflow';
 import { DEFAULT_GF_RULES, PETTY_KINDS, PETTY_KIND_LABELS, pettyBasicText, rulesYuan, type GfRules, type PettyKind, type PettyPreview, type PettyQuotaView } from '@shared/govflow-petty';
 import { api, errorMessage } from '../../lib/api';
+import { storeToday } from '../../lib/storeTime';
 import { cn, uuid } from '../../lib/utils';
 import { Money } from '../../components/Money';
 import { Dialog } from '../../components/Overlay';
@@ -189,9 +190,10 @@ function AdjustDialog({ meta, onClose }: { meta: GfMeta; onClose: () => void }) 
   const navigate = useNavigate();
   const toast = useToast();
   const [clientKey] = useState(uuid);
-  const now = new Date();
-  const next = new Date(now.getFullYear(), now.getMonth() + 1, 1);
-  const [f, setF] = useState({ departmentId: '' as number | '', month: `${next.getFullYear()}-${String(next.getMonth() + 1).padStart(2, '0')}`, daily: '10000', monthly: '50000', reason: '' });
+  // 门店的下个月（门店系统的钟、门店时区）
+  const [y, mo] = storeToday().split('-').map(Number) as [number, number];
+  const nextMonth = mo === 12 ? `${y + 1}-01` : `${y}-${String(mo + 1).padStart(2, '0')}`;
+  const [f, setF] = useState({ departmentId: '' as number | '', month: nextMonth, daily: '10000', monthly: '50000', reason: '' });
   const m = useMutation({
     mutationFn: () =>
       api.post<{ docId: number }>('/api/gf/quota-adjust', {

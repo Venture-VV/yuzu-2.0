@@ -12,13 +12,15 @@ import { FilePenLine, NotebookPen, X } from 'lucide-react';
 import { BACKFILL_WINDOW_HOURS, SLIP_NO_PATTERN, supplementSlipNo, type BackfillRequest } from '@shared/backfill';
 import type { SupplementIssuer } from '@shared/frontdesk-v8223';
 import { api } from '../../lib/api';
-import { formatDateTime } from '../../lib/utils';
+import { serverNowMs } from '../../lib/serverClock';
+import { parseStoreWall, storeWallValue } from '../../lib/storeTime';
+import { displayTimeZone, formatDateTime } from '../../lib/utils';
 import { Button, Input, Notice, Select } from '../../components/ui';
 
 interface BackfillState {
   active: boolean;
   slipNo: string;
-  /** datetime-local 的值（门店电脑的本地时间） */
+  /** datetime-local 的值（门店时区的「YYYY-MM-DDTHH:MM」，lib/storeTime） */
   at: string;
   /** paper 补录纸质单（默认）/ supplement 补单（8.2.3） */
   mode?: 'paper' | 'supplement';
@@ -43,14 +45,15 @@ export function BackfillProvider({ children }: { children: ReactNode }) {
   const value = useMemo<BackfillValue>(() => {
     if (!state.active) return { state, setState, request: null, problem: null };
     const supplement = state.mode === 'supplement';
-    const at = state.at ? new Date(state.at) : null;
+    const at = state.at ? parseStoreWall(state.at) : null;
     // 补单的单号选填：没填按实际时间记 BD-月日-时分
-    const slipNo = state.slipNo.trim() || (supplement && at && !Number.isNaN(at.getTime()) ? supplementSlipNo(at) : '');
+    const slipNo = state.slipNo.trim() || (supplement && at && !Number.isNaN(at.getTime()) ? supplementSlipNo(at, displayTimeZone()) : '');
     let problem: string | null = null;
     if (!SLIP_NO_PATTERN.test(slipNo)) problem = supplement ? '单号只能是字母、数字或短横线' : '请填写纸质单号（字母、数字或短横线）';
     else if (!at || Number.isNaN(at.getTime())) problem = supplement ? '请填写实际时间' : '请填写纸质单上的实际时间';
-    else if (at.getTime() > Date.now() + 60_000) problem = '实际时间不能晚于现在';
-    else if (Date.now() - at.getTime() > BACKFILL_WINDOW_HOURS * 3_600_000) problem = `只能补 ${BACKFILL_WINDOW_HOURS} 小时以内的`;
+    // 按门店系统的钟比（服务端也按它核对；前台电脑的钟不准不影响）
+    else if (at.getTime() > serverNowMs() + 60_000) problem = '实际时间不能晚于现在';
+    else if (serverNowMs() - at.getTime() > BACKFILL_WINDOW_HOURS * 3_600_000) problem = `只能补 ${BACKFILL_WINDOW_HOURS} 小时以内的`;
     else if (supplement && !state.issuerId) problem = '请选择出单员';
     const request = problem || !at ? null : { slipNo, at: at.toISOString(), ...(supplement ? { issuerId: state.issuerId! } : {}) };
     return { state, setState, request, problem };
@@ -66,16 +69,15 @@ export const backfillBody = (b: BackfillValue) => (b.request ? { backfill: b.req
 export const backfillSummary = (b: BackfillValue) =>
   b.request ? (b.request.issuerId ? `（补单，实际时间 ${formatDateTime(b.request.at)}）` : `（补录纸质单 ${b.request.slipNo}，实际时间 ${formatDateTime(b.request.at)}）`) : '';
 
-const pad = (n: number) => String(n).padStart(2, '0');
-/** datetime-local 的取值格式（本地时间，到分钟） */
-const localValue = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+/** datetime-local 的取值格式（门店时区，到分钟；不按前台电脑自己的时区） */
+const localValue = (d: Date) => storeWallValue(d);
 
 /** 前台顶部的补录条：纸质单号、实际时间、退出补录 */
 export function BackfillBar() {
   const { state, setState, problem } = useBackfill();
   if (!state.active) return null;
   if (state.mode === 'supplement') return <SupplementBar />;
-  const now = new Date();
+  const now = new Date(serverNowMs());
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-[14px] border-2 border-ember bg-ember-soft px-3.5 py-2.5" data-testid="backfill-bar">
       {/* 橙色整条常显（CX44）：开着时每一笔都按纸质单的时间入账，一眼看得出还开着 */}
@@ -124,7 +126,7 @@ export function BackfillBar() {
 function SupplementBar() {
   const { state, setState, problem } = useBackfill();
   const issuers = useQuery({ queryKey: ['frontdesk', 'supplement-issuers'], queryFn: () => api.get<SupplementIssuer[]>('/api/frontdesk/supplement/issuers'), staleTime: 60_000 });
-  const now = new Date();
+  const now = new Date(serverNowMs());
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-[14px] border-2 border-ember bg-ember-soft px-3.5 py-2.5" data-testid="supplement-bar">
       <span className="flex items-center gap-1.5 text-[14px] font-bold text-ember-deep">

@@ -31,6 +31,7 @@ import { lockPaymentShift, openShiftOf } from '../shifts';
 import { systemAutoStaffId } from '../system-staff';
 import { assertBillUnlocked, assertOpen, businessDate, hashRequest, lockTagsByCode, lockVisits, runIdempotent, saveKey, setTxTimeouts } from './common';
 import { CollectDepositInput, depositPinProofs, insertDeposit } from './tag-deposits';
+import { clockIn, storeTimeZone } from '../../lib/dates';
 
 const MAX_MINUTES = AWAY_LOCK_MAX_HOURS * 60;
 /** 只锁牌不收钱时锁牌记录的原因（8.3.28 I05 起；店主 2026-12-04 FL2 起有应收也能不收） */
@@ -135,7 +136,7 @@ export async function assertNotAwayLocked(tx: Tx, visitId: number, tagCode?: str
   if (!l) return;
   const until = l.lockUntil ? new Date(l.lockUntil) : null;
   // CX34：限时的到点不自动解锁，照旧拦着，写明已经到点
-  const when = until ? `到 ${String(until.getHours()).padStart(2, '0')}:${String(until.getMinutes()).padStart(2, '0')}${until.getTime() <= Date.now() ? '，已到点' : ''}` : '不限时';
+  const when = until ? `到 ${clockIn(storeTimeZone(), until)}${until.getTime() <= Date.now() ? '，已到点' : ''}` : '不限时';
   throw conflict('TAG_AWAY_LOCKED', `手牌${tagCode ? ` ${tagCode} ` : ''}的客人外出、牌锁着（${when}），不能挂账；客人回来先在收银台解锁`);
 }
 
