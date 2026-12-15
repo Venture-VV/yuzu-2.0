@@ -43,7 +43,7 @@ import { parse } from '../../lib/validate';
 import { erpOpAbandoned } from '../erp-ops';
 import { EMENU_PERIODS, minuteOfDay, periodAt } from '@shared/emenu';
 import { emenuMenu, loadEmenuRules } from '../emenu/core';
-import { tabletMenuId } from '../emenu/tablet-menu';
+import { tabletMenuId } from '../emenu';
 import { assetHeaders, parseStudioAsset } from './assets';
 import { registerStudioCollab } from './collab';
 import { bindStudioBlobConfig, readStudioAssetById, saveStudioAsset, studioPublishedRef } from './published';

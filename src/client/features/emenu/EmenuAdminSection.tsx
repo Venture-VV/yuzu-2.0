@@ -65,7 +65,8 @@ import { PageCropPanel, startCrop } from './pageCrop';
 import { PagePreviewDialog } from './pagePreviewDialog';
 import { DishDeleteDialog } from './dishDelete';
 import { DISH_ADMIN_PATH, DishSlotPicker } from './dishPicker';
-import { PendingDishesDialog, pendingItems, placementsOf } from './pendingDishes';
+import { placementsOf } from './pendingDishes';
+import { MenuPicker, MenusTab, useEmenuMenus } from './menus';
 import { DishMediaTab } from './dishMedia';
 import { useLivePoll } from '../../lib/livePoll';
 import { onTabSignal } from '../../lib/tabSignal';
@@ -86,6 +87,7 @@ export function EmenuAdminSection() {
   // 二级页签（8.0.17）：写进地址（/admin/emenu/dishes）；顺序与别的分区一样——设置在前，再是清单
   const tabs = [
     { key: 'settings', label: '设置' },
+    { key: 'menus', label: '菜单' },
     { key: 'pages', label: admin.data ? `分类与版面（${admin.data.categories.length}）` : '分类与版面' },
     { key: 'dishes', label: '菜品图文' },
   ];
@@ -134,6 +136,8 @@ function EmenuAdminBody({ data, apply, tabs }: { data: EmenuAdmin; apply: Apply;
   // 英文还缺的地方（8.1.6，QZ6）：点「去补」切到那个页签、打开那一处（分类、菜品的弹窗，设置里的那一格）
   const gaps = data.rules.langSwitch ? emenuEnglishGaps(data) : [];
   const [focus, setFocus] = useState<EnFocus | null>(null);
+  // 「分类与版面」排哪一份菜单（电子菜单第 E2 批）：「菜单」里点「排版面」跳过去选好；没选过用平板现在用的那一份
+  const [pagesMenu, setPagesMenu] = useState<number | null>(null);
   const fix = (g: EmenuEnglishGap) => {
     // 菜的英文在「菜品图文」里补（店主 2026-12-14 MU3）
     if (g.kind === 'dishName' || g.kind === 'dishIntro') {
@@ -153,8 +157,18 @@ function EmenuAdminBody({ data, apply, tabs }: { data: EmenuAdmin; apply: Apply;
         <SubPane tab="settings" lazy>
           <SettingsTab data={data} apply={apply} />
         </SubPane>
+        <SubPane tab="menus" lazy>
+          <MenusTab
+            admin={data}
+            onOpenPages={(id) => {
+              setPagesMenu(id);
+              go('pages');
+            }}
+            onOpenDishes={() => go('dishes')}
+          />
+        </SubPane>
         <SubPane tab="pages" lazy>
-          <PagesTab data={data} apply={apply} />
+          <PagesTab data={data} apply={apply} menuId={pagesMenu} onMenu={setPagesMenu} onOpenMenus={() => go('menus')} />
         </SubPane>
         <SubPane tab="dishes" lazy>
           <DishMediaTab />
@@ -351,8 +365,12 @@ function pageProblem(p: EmenuPageAdmin): string | null {
 /** 「分类与版面」开着时多久再取一次（菜品管理在别的电脑上上下架，这边跟上；同一台电脑的别的标签页改了马上取，tabSignal.ts） */
 const POOL_REFRESH_MS = 15_000;
 
-function PagesTab({ data, apply }: { data: EmenuAdmin; apply: Apply }) {
+function PagesTab({ data: all, apply, menuId: picked, onMenu, onOpenMenus }: { data: EmenuAdmin; apply: Apply; menuId: number | null; onMenu: (id: number) => void; onOpenMenus: () => void }) {
   const toast = useToast();
+  // 电子菜单第 E2 批：分类属于一份菜单，这里只排选中的那一份（没选过用平板现在用的；升级前的服务端分类没有 menuId，全列）
+  const menusQ = useEmenuMenus();
+  const menuId = picked ?? menusQ.data?.tabletMenuId ?? menusQ.data?.menus[0]?.id ?? null;
+  const data = useMemo(() => ({ ...all, categories: all.categories.filter((c) => c.menuId === undefined || c.menuId === menuId) }), [all, menuId]);
   const qc = useQueryClient();
   // 店主 2026-12-13《品牌部菜单需求》：菜品管理上架、下架以后，选菜的下拉不用刷新页面就跟上（docs/EMENU_DISH_POOL_1213.md 第 4 节）。
   // 只是再取一次，手上没保存的版面不动（版本号没变的分类照旧用手上的）
@@ -374,9 +392,6 @@ function PagesTab({ data, apply }: { data: EmenuAdmin; apply: Apply }) {
   const [previewLang, setPreviewLang] = useState<EmenuLang>('zh');
   // 「预览」打开的是第几页（店主 2026-12-11）；null 为没打开
   const [previewAt, setPreviewAt] = useState<number | null>(null);
-  // 待上平板（菜品理顺第 2 批 LS11）
-  const [pendingOpen, setPendingOpen] = useState(false);
-  const pendingCount = pendingItems(data).length;
 
   // 「英文还缺」里点了去补（8.1.6）：分类名打开这个分类的弹窗；页的小标题选中这个分类、光标放到那一页的英文小标题
   useEnFocus(['category', 'pageTitle'], (g) => {
@@ -472,16 +487,17 @@ function PagesTab({ data, apply }: { data: EmenuAdmin; apply: Apply }) {
   return (
     <div className="grid gap-5 lg:grid-cols-[250px_minmax(0,1fr)]">
       <div className="h-fit space-y-3">
+        {menusQ.data && <MenuPicker data={menusQ.data} value={menuId} onChange={onMenu} />}
         <Button
-          variant={pendingCount > 0 ? 'primary' : 'secondary'}
+          variant="secondary"
           className="min-h-11 w-full"
           icon={<ListPlus className="size-4" />}
           disabled={dirty}
-          title={dirty ? '先保存或放弃现在这个分类的改动' : '在售、还没排进任何一页的菜'}
-          onClick={() => setPendingOpen(true)}
+          title={dirty ? '先保存或放弃现在这个分类的改动' : '在「菜单」里看这份菜单的待上平板、一键补进'}
+          onClick={onOpenMenus}
           data-testid="emenu-admin-pending-open"
         >
-          待上平板（{pendingCount}）
+          待上平板、要处理
         </Button>
         <Card className="p-3" data-testid="emenu-admin-categories">
           <div className="flex items-center justify-between px-1 pb-2">
@@ -530,7 +546,6 @@ function PagesTab({ data, apply }: { data: EmenuAdmin; apply: Apply }) {
           </p>
         </Card>
       </div>
-      <PendingDishesDialog open={pendingOpen} data={data} onClose={() => setPendingOpen(false)} apply={apply} />
 
       <div className="min-w-0 space-y-4">
         {!cat ? (
@@ -636,6 +651,7 @@ function PagesTab({ data, apply }: { data: EmenuAdmin; apply: Apply }) {
       <CategoryDialog
         target={editing}
         data={data}
+        menuId={menuId}
         onClose={() => setEditing(null)}
         onSaved={(next, id) => {
           const saved = next.categories.find((c) => c.id === id);
@@ -838,7 +854,20 @@ function PageCard({
   );
 }
 
-function CategoryDialog({ target, data, onClose, onSaved }: { target: EmenuCategoryAdmin | 'new' | null; data: EmenuAdmin; onClose: () => void; onSaved: (next: EmenuAdmin, id: number) => void }) {
+function CategoryDialog({
+  target,
+  data,
+  menuId,
+  onClose,
+  onSaved,
+}: {
+  target: EmenuCategoryAdmin | 'new' | null;
+  data: EmenuAdmin;
+  /** 新建的分类建在哪一份菜单里（电子菜单第 E2 批）；没有菜单的库（升级前）不带 */
+  menuId: number | null;
+  onClose: () => void;
+  onSaved: (next: EmenuAdmin, id: number) => void;
+}) {
   const toast = useToast();
   const existing = target && target !== 'new' ? target : null;
   const [name, setName] = useState('');
@@ -878,8 +907,8 @@ function CategoryDialog({ target, data, onClose, onSaved }: { target: EmenuCateg
       const body = { name, nameEn, periods, window: allDay ? null : { start: s!, end: e! }, sortOrder: order, active };
       const next = existing
         ? await api.put<EmenuAdmin>(`/api/admin/emenu/categories/${existing.id}`, { ...body, version: existing.version })
-        : await api.post<EmenuAdmin>('/api/admin/emenu/categories', body);
-      const id = existing?.id ?? next.categories.find((c) => c.name.trim().toLowerCase() === name.trim().toLowerCase())?.id ?? 0;
+        : await api.post<EmenuAdmin>('/api/admin/emenu/categories', { ...body, ...(menuId !== null ? { menuId } : {}) });
+      const id = existing?.id ?? next.categories.find((c) => (menuId === null || c.menuId === undefined || c.menuId === menuId) && c.name.trim().toLowerCase() === name.trim().toLowerCase())?.id ?? 0;
       onSaved(next, id);
       toast({ tone: 'success', title: existing ? '分类已保存' : `已新建分类「${name.trim()}」` });
       onClose();
