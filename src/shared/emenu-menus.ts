@@ -130,9 +130,12 @@ export interface TabletTable {
   state: TabletTableState;
   /** 在自助位置（手牌可以不填） */
   buffet: boolean;
-  /** 用餐中：几位（取最近一单写的）、哪几张手牌、从几点起、下过几单 */
+  /**
+   * 用餐中：几位（取最近一单写的）、哪几张手牌、从几点起、下过几单。手牌只给末两位（「··61」）：完整的牌号与来访
+   * 能往那张牌上记账，列表谁拿着平板都看得到（#615 安全审查 P1），要接着点走 resume（服务员输点单密码）
+   */
   guests: number | null;
-  tags: { visitId: number; code: string }[];
+  tags: string[];
   since: string | null;
   orders: number;
 }
@@ -140,6 +143,17 @@ export interface TabletTables {
   menuId: number;
   tables: TabletTable[];
 }
+
+/** 选桌页点了用餐中的桌（POST /api/emenu/tables/:id/resume，服务员输点单密码）：接着给哪张手牌点 */
+export interface TabletResume {
+  tableName: string;
+  buffet: boolean;
+  guests: number | null;
+  tags: { visitId: number; code: string }[];
+}
+
+/** 手牌在选桌页上只露末两位 */
+export const maskTag = (code: string) => `··${code.slice(-2)}`;
 
 // ───────────────────────── 一键导入、补进的排法（MU25） ─────────────────────────
 

@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { DiningZonesAdmin } from '../src/shared/dining';
 import { DEFAULT_MEAL_PERIODS, MEAL_PERIOD_KEYS, type MealPeriodKey } from '../src/shared/dining-meals';
 import { minuteOfDay, type EmenuAdmin, type EmenuMenu } from '../src/shared/emenu';
-import { tableGroupOf, tableGroups, tabletMealAt, type EmenuMenuAdmin, type TabletMenus, type TabletTables } from '../src/shared/emenu-menus';
+import { maskTag, tableGroupOf, tableGroups, tabletMealAt, type EmenuMenuAdmin, type TabletMenus, type TabletTables } from '../src/shared/emenu-menus';
 import { createStaff } from '../src/server/modules/staff';
 import { api, login, PASSWORD, setup, type TestContext } from './helpers';
 
@@ -98,7 +98,8 @@ describe('这一餐与分区（共用的规则）', () => {
     expect(tabletMealAt(P, 3 * 60)?.key).toBe('breakfast');
     expect(tabletMealAt([], 600)).toBeNull();
   });
-  it('首字母分区：字母大写，不是字母开头的归「其他」排最后', () => {
+  it('首字母分区：字母大写，不是字母开头的归「其他」排最后；手牌只露末两位', () => {
+    expect(maskTag('A8061')).toBe('··61');
     expect(tableGroupOf('a12')).toBe('A');
     expect(tableGroupOf('8号')).toBe('其他');
     expect(tableGroups(['B1', '8号', 'A2', 'a1'])).toEqual(['A', 'B', '其他']);
@@ -135,10 +136,26 @@ describe('选桌页（MU12、MU19、MU24）', () => {
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     const by = Object.fromEntries(r.body.tables.map((t) => [t.name, t]));
     expect(by.Z1).toMatchObject({ state: 'dining', buffet: true, guests: 3, orders: 1, group: 'Z' });
-    expect(by.A1).toMatchObject({ state: 'dining', buffet: false, guests: 3, orders: 1, tags: [{ visitId: visit.T001, code: 'T001' }] });
+    // 手牌只露末两位、不给来访（#615 安全审查 P1：完整牌号与来访能往那张牌上记账）
+    expect(by.A1).toMatchObject({ state: 'dining', buffet: false, guests: 3, orders: 1, tags: ['··01'] });
+    expect(JSON.stringify(r.body)).not.toContain('T001');
+    expect(JSON.stringify(r.body)).not.toContain('visitId');
     expect(by.A2).toMatchObject({ state: 'cashier', guests: 2 });
     expect(by.B1).toMatchObject({ state: 'free', tags: [], orders: 0 });
     expect(by['8号']!.group).toBe('其他');
+  });
+  it('接着点用餐中的桌：服务员输点单密码才给这张桌的手牌（不管后台开没开点单密码）；收银开的台、空桌不给', async () => {
+    const resume = (name: string, pin?: string) => api(ctx.app, pad, 'POST', `/api/emenu/tables/${table[name]}/resume`, pin === undefined ? {} : { pin });
+    expect((await resume('A1')).status).toBe(400);
+    const pin = (await api(ctx.app, ctx.owner, 'POST', `/api/staff/${ctx.clerkId}/order-pin`)).body.pin as string;
+    const wrong = pin === '000000' ? '111111' : '000000';
+    expect(code(await resume('A1', wrong))).toBe('PIN_INVALID');
+    const ok = await resume('A1', pin);
+    expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+    expect(ok.body).toMatchObject({ tableName: 'A1', buffet: false, guests: 3, tags: [{ visitId: visit.T001, code: 'T001' }] });
+    expect((await resume('Z1', pin)).body).toMatchObject({ tableName: 'Z1', buffet: true, guests: 3, tags: [] });
+    expect(code(await resume('A2', pin))).toBe('TABLE_CASHIER_OPENED');
+    expect(code(await resume('B1', pin))).toBe('TABLE_NOT_DINING');
   });
   it('没选菜单 400；别家店的、不存在的菜单 404', async () => {
     expect((await api(ctx.app, pad, 'GET', '/api/emenu/tables')).status).toBe(400);

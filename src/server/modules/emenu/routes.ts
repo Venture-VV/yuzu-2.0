@@ -29,7 +29,7 @@ import { abandonEmenuOrder, checkEmenuTable, emenuGuest, emenuImage, emenuMenu, 
 import { clearOrderPin, orderPinStatus, resolveWaiter, setOrderPin } from './pins';
 import { copyMenu, createMenu, fillMenu, importMenu, menuWork, menuZones, swapMenuDish, updateMenu } from './menus';
 import { loadMenus, tabletMenuId } from './tablet-menu';
-import { tabletMenuById, tabletMenus, tabletTables } from './tablet-tables';
+import { tabletMenuById, tabletMenus, tabletResume, tabletTables } from './tablet-tables';
 import { brandFontStatus, readBrandFont } from './fonts';
 import type { BrandFontStatus } from '@shared/emenu-brand-font';
 import { slotVersion } from '../design';
@@ -69,6 +69,13 @@ export function registerEmenuRoutes(app: FastifyInstance, deps: Deps) {
   app.get('/api/emenu/tables', { preHandler: tablet }, async (req) => {
     const { menu } = parse(z.object({ menu: z.coerce.number('请先选菜单').int().positive('请先选菜单') }), req.query ?? {});
     return readSnapshot(sql, (tx) => tabletTables(tx, menu));
+  });
+  // 用餐中的桌接着点：服务员的点单密码换这张桌的手牌（#615 安全审查 P1）
+  app.post('/api/emenu/tables/:id/resume', { preHandler: tablet }, async (req) => {
+    const { id } = parse(idParam, req.params);
+    const { pin } = parse(z.object({ pin: z.string('请输入点单密码').optional() }), req.body ?? {});
+    await resolveWaiter(deps, pin, req.actor, req.ip);
+    return readSnapshot(sql, (tx) => tabletResume(tx, id));
   });
   app.get('/api/emenu/guest', { preHandler: tablet }, async (req) => emenuGuest(sql, req.query ?? {}));
   app.get('/api/emenu/table', { preHandler: tablet }, async (req) => checkEmenuTable(sql, req.query ?? {}));

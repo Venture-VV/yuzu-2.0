@@ -6,7 +6,7 @@
 
 import { minuteOfDay } from '@shared/emenu';
 import { MEAL_PERIOD_LABELS } from '@shared/dining-meals';
-import { tableGroupOf, tabletMealAt, tabletMenusFor, type TabletMenus, type TabletTable, type TabletTables } from '@shared/emenu-menus';
+import { maskTag, tableGroupOf, tabletMealAt, tabletMenusFor, type TabletMenus, type TabletResume, type TabletTable, type TabletTables } from '@shared/emenu-menus';
 import type { Db } from '../../db';
 import type { Deps } from '../../lib/context';
 import { conflict, notFound } from '../../lib/errors';
@@ -56,27 +56,40 @@ export async function tabletTables(db: Db, menuId: number): Promise<TabletTables
   const areas = (menu.allZones ? zones : zones.filter((z) => menu.zoneIds.includes(z.id))).map((z) => z.name);
   const buffet = new Set(await activeBuffetAreas(db));
   const store = currentStoreId();
-  const rows = await db<{ id: number; name: string; area: string; state: string }[]>`
+  const rows = await db<TableRow[]>`
     SELECT id, name, area, state FROM dining_tables
      WHERE store_id = ${store} AND active AND deleted_at IS NULL AND room_type_id IS NULL AND state <> 'maintenance' AND area = ANY(${areas}::text[])
      ORDER BY sort_order, id`;
   if (rows.length === 0) return { menuId, tables: [] };
   const ids = rows.map((r) => Number(r.id));
-  const sessions = await db<{ tableId: number; kind: string; guests: number; openedAt: string; orders: number }[]>`
+  const sessions = await db<SessionRow[]>`
     SELECT s.table_id, s.kind, s.guests, s.opened_at,
            (SELECT count(*)::int FROM emenu_orders o WHERE o.table_session_id = s.id) AS orders
       FROM table_sessions s
      WHERE s.store_id = ${store} AND s.status = 'open' AND s.parked_at IS NULL AND s.table_id = ANY(${ids}::bigint[])
      ORDER BY s.shared, s.id`;
-  // 手牌在这张桌下过单、客人还在店（12 小时内的单；桌名照下单时写的，不分大小写与首尾空格）
-  const tagged = await db<{ tableKey: string; visitId: number; code: string; guests: number; createdAt: string }[]>`
+  const tagged = await taggedOrders(db);
+  const tables = await tableRows(db, rows, buffet, tagged, sessions);
+  return { menuId, tables };
+}
+
+type TableRow = { id: number; name: string; area: string; state: string };
+type TaggedRow = { tableKey: string; visitId: number; code: string; guests: number; createdAt: string };
+type SessionRow = { tableId: number; kind: string; guests: number; openedAt: string; orders: number };
+
+/** 手牌在这张桌下过单、客人还在店（12 小时内的单；桌名照下单时写的，不分大小写与首尾空格） */
+async function taggedOrders(db: Db): Promise<TaggedRow[]> {
+  return db<TaggedRow[]>`
     SELECT lower(btrim(o.table_name)) AS table_key, o.visit_id, h.code, o.guests, o.created_at
       FROM emenu_orders o
       JOIN visits v ON v.id = o.visit_id AND v.status = 'open'
       JOIN hand_tags h ON h.id = v.tag_id
-     WHERE o.store_id = ${store} AND o.visit_id IS NOT NULL AND o.created_at > now() - interval '12 hours'
+     WHERE o.store_id = ${currentStoreId()} AND o.visit_id IS NOT NULL AND o.created_at > now() - interval '12 hours'
      ORDER BY o.created_at, o.id`;
-  const tables = rows.map((r): TabletTable => {
+}
+
+async function tableRows(_db: Db, rows: TableRow[], buffet: Set<string>, tagged: TaggedRow[], sessions: SessionRow[]): Promise<TabletTable[]> {
+  return rows.map((r): TabletTable => {
     const id = Number(r.id);
     const base = { id, name: r.name, area: r.area, group: tableGroupOf(r.name), buffet: buffet.has(r.area), guests: null, tags: [], since: null, orders: 0 };
     const s = sessions.find((x) => Number(x.tableId) === id);
@@ -87,12 +100,30 @@ export async function tabletTables(db: Db, menuId: number): Promise<TabletTables
     }
     const mine = tagged.filter((t) => t.tableKey === r.name.trim().toLowerCase());
     if (mine.length > 0) {
-      const tags = [...new Map(mine.map((t) => [Number(t.visitId), { visitId: Number(t.visitId), code: t.code }])).values()];
+      const tags = [...new Map(mine.map((t) => [Number(t.visitId), maskTag(t.code)])).values()];
       return { ...base, state: 'dining', guests: mine.at(-1)!.guests, tags, since: new Date(mine[0]!.createdAt).toISOString(), orders: mine.length };
     }
     return { ...base, state: r.state === 'dirty' ? 'dirty' : 'free' };
   });
-  return { menuId, tables };
+}
+
+/**
+ * 选桌页点了用餐中的桌（MU7）：服务员输点单密码（不管后台开没开「点单密码」，MU10「服务员输点单密码解锁」），
+ * 门店系统才给这张桌的手牌与来访——平板拿着它接着往那张牌上点（#615 安全审查 P1：列表不给）
+ */
+export async function tabletResume(db: Db, tableId: number): Promise<TabletResume> {
+  const [t] = await db<TableRow[]>`
+    SELECT id, name, area, state FROM dining_tables WHERE id = ${tableId} AND store_id = ${currentStoreId()} AND active AND deleted_at IS NULL AND room_type_id IS NULL`;
+  if (!t) throw notFound('这张桌不存在，请刷新选桌页');
+  const buffet = (await activeBuffetAreas(db)).includes(t.area);
+  const key = t.name.trim().toLowerCase();
+  const mine = (await taggedOrders(db)).filter((x) => x.tableKey === key);
+  const [s] = await db<{ kind: string; guests: number }[]>`
+    SELECT kind, guests FROM table_sessions WHERE table_id = ${tableId} AND status = 'open' AND parked_at IS NULL ORDER BY shared, id LIMIT 1`;
+  if (s && s.kind !== 'buffet') throw conflict('TABLE_CASHIER_OPENED', `桌 ${t.name} 是收银开的收费台，平板上不能点：请在点单页点`);
+  const tags = [...new Map(mine.map((x) => [Number(x.visitId), { visitId: Number(x.visitId), code: x.code }])).values()];
+  if (!s && tags.length === 0) throw conflict('TABLE_NOT_DINING', `桌 ${t.name} 现在没有客人在用餐：请点空桌交给客人`);
+  return { tableName: t.name, buffet, guests: s ? s.guests : (mine.at(-1)?.guests ?? null), tags };
 }
 
 /** 这一餐的点单最晚还能在下一餐开始后多久下完（MU10：正在点的客人照旧点完这一单；与平板上没下单的菜留 3 小时一样） */
