@@ -77,7 +77,7 @@ test.describe('空间台账（店主 2026-12-14 瘦身后）', () => {
     try {
       // 店主 2026-12-15（FJ1）：台账一栏与「新建空间」跟着房型树搬到后台「房间」；空间台账只剩楼层与区域、底图、实时位置
       await page.goto('/admin/rooms');
-      await expect(page.getByRole('heading', { name: '房间' })).toBeVisible();
+      await expect(page.getByRole('heading', { name: '房间', exact: true })).toBeVisible();
       await expect(page.getByTestId('spaces-summary')).toBeVisible();
       // 去掉的几样（KT2、KT3、KT6）
       await expect(page.getByTestId('spaces-export')).toHaveCount(0);
