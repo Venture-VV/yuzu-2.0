@@ -156,10 +156,11 @@ describe('二级页签', () => {
     expect(first('TechniciansSection.tsx')).toBe('rules');
     // 菜单配置第 1 批（店主 2026-12-10）：餐饮的「餐饮规则」「档口与出品」合成「餐饮设置」，照旧排第一
     expect(first('DiningSection.tsx')).toBe('settings');
-    expect(first('RoomsSection.tsx')).toBe('rules');
+    // 店主 2026-12-15（FJ1，docs/PENDING_DECISIONS.md）：「房间」的房型树跟着 12-11「房态房型排第一个」排第一，规则第二；导入导出照旧排最后
+    expect(first('RoomsSection.tsx')).toBe('types');
     // 导入与工具排在最后
     // （价目与套餐 8.1.34 起没有导入页签：价目从「全品类价目表」导入，docs/PRICE_V8134.md）
-    for (const f of ['DevicesSection.tsx']) {
+    for (const f of ['DevicesSection.tsx', 'RoomsSection.tsx']) {
       const keys = [...readFileSync(join(ADMIN_DIR, f), 'utf8').matchAll(/\{ key: '([^']+)', label: '[^']*' \}/g)].map((m) => m[1]);
       expect(keys.at(-1), f).toBe('import');
     }
