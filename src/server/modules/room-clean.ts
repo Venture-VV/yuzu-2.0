@@ -45,6 +45,7 @@ import { businessDate } from './frontdesk';
 import { loadSettings } from './settings';
 import { loadRoomFacts, lockRoomStates, logRoomEvent, roomLabel, statusOfFacts, type RoomFacts } from './room-center-core';
 import { runRoomOp } from './room-center-ops';
+import { loadUsageRules } from './usages';
 import { systemAutoStaffId } from './system-staff';
 
 const clientKey = z.uuid('缺少有效的操作编号，请刷新页面后重试');
@@ -310,7 +311,10 @@ export async function autoAssignClean(deps: Deps, raw: unknown, ctx: OpContext):
   if (!pool.length) throw unprocessable('NO_INSPECTOR', `今天还没设${label}：先点「${label}」，从当天在班的康美部员工里选几位`, { duty: role });
   const facts = await loadRoomFacts(db, today);
   const tasks = await openCleanTasks(db);
+  // 店主 2026-12-15：休闲娱乐的台位在台位页自己收拾（不在房态页、清房员的单子上也看不到），一键分配不分给清房员、查房员（待确认 RF75）
+  const tables = new Set((await loadUsageRules(db)).leisureTypes ?? []);
   const rooms = [...facts.values()].flatMap((f) => {
+    if (tables.has(f.space.businessType)) return [];
     const d = roomNeeds(f, role);
     const id = Number(f.space.id);
     // 同一个编号原样重提：上一次已经分了的那几间不再分（挂着另一种的，房态刚变、还没收掉，照样分：事务里先收掉）

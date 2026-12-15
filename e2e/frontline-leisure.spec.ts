@@ -6,12 +6,15 @@
 //      问备注（选填）→ 再刷一次 → 问结束计时（写人数、收费项目、金额、备注）→ 选 1 结束 → 「今天结束的」有这一条；再开一台按 F8 撤单（写原因，不收费）；
 //      没设计费的一类：写去哪设（后台「客房 → 派对房等」），结束不收费、提醒场次费到收银台挂（新老页面合并补的，docs/FRONTLINE_MERGE.md）；
 //      底部常显读卡器连没连上（共用的 ReaderStatusLine）；
-//   ③ 只能看的岗位（后勤 lixiao：有「客房打扫、维修」，没有「客房入住、退房」）：输一张开在第二台上的手牌能选中那一台，
-//      开台、F6 都提示要权限（R-1，审稿抓到过按手牌定位不了）；
+//      结束以后的「待清」选中按 F9 清洁完成，台位不走待查、直接空闲（店主 2026-12-15）；
+//   ③ 只能打扫的岗位（后勤 lixiao：有「客房打扫、维修」，没有「客房入住、退房」）：店主 2026-12-15 起进得去台位页，只能改房态——
+//      开台提示要权限，F10 标待清、F9 清洁完成照做；
 //   ④ 三台目标设备的四个尺寸（docs/DEVICES.md）下不横向溢出（在门店电脑这一组里另开窗口，只读）；
 //   ⑤ 刷卡（需求方 2026-12-01，共用部件 deskCard.ts，只在门店电脑跑）：给这条用例的客人和一张空牌绑专用的芯片号（E2EC5 开头），
 //      键盘式读卡器（快、慢）滴卡 = 敲牌号；同一次操作再滴「本次已刷」；问开哪一台时以 1 开头的卡号不把第 1 项按下去；
 //      空牌、没绑的写原因；人手 150 毫秒一个字敲 8 位回车照旧是敲的字。走完解绑。
+//   ⑥ 台位改房态（店主 2026-12-15，只在门店电脑跑）：空闲的台 F9 用不上写为什么；F10 标待清 → F9 清洁完成（不走待查）；
+//      F11 维修写原因、选几时修好 → 维修中开不了台 → F9 恢复使用。
 // 依赖演示数据（seed-demo、seed-frontdesk-demo：店主 linlan，密码 yuzu2026；仅独立演示库）。
 // 专用的业态、台位（三层 V951、V952）、计费项目留在库里下次沿用；「开单即占用」的规则用完恢复原样，「待清」点掉，来访撤销，可重复执行。
 import { randomUUID } from 'node:crypto';
@@ -87,6 +90,11 @@ async function setUp(page: Page): Promise<UsageRules> {
 async function tearDown(page: Page, original: UsageRules | null, tag: string | null) {
   const board = await getJson<UsageBoard>(page, '/api/usages/board');
   for (const s of board.spaces) if (SPACES.includes(s.code) && s.usage) await send(page, 'post', `/api/usages/${s.usage.id}/cancel`, { clientKey: randomUUID(), reason: 'E2E 收拾' });
+  // 店主 2026-12-15：台位页能设维修（F11），半路失败留下的维修先恢复使用
+  const maint = await getJson<RoomCenterBoard>(page, '/api/room-center');
+  for (const r of [...maint.tables, ...maint.rooms])
+    if (SPACES.includes(r.code) && r.maintenance && r.spaceId !== null)
+      await send(page, 'post', `/api/room-center/rooms/${r.spaceId}/restore`, { clientKey: randomUUID(), expectedVersion: r.version, note: 'E2E 收拾' });
   const rc = await getJson<RoomCenterBoard>(page, '/api/room-center');
   // 店主 2026-12-10：台位单独列在 tables（不算房间）
   for (const r of [...rc.tables, ...rc.rooms])
@@ -238,6 +246,13 @@ test.describe('前端线 · 休闲娱乐（新版）', () => {
       // 结束以后是空闲，「开单即占用」的业态房态随即记「待清」（照样能开台，卡片写「可开台 · 还没收拾」），两样都对
       await expect(card).toHaveAttribute('data-status', /^(free|dirty)$/);
       await expect(page.getByTestId('leisure-today')).toContainText(`${opened.code} · 手牌 ${tag}`);
+      // 店主 2026-12-15：结束以后的「待清」就在这一页收拾——选中按 F9 清洁完成；台位不走待查（演示库开着「先待查」），直接空闲
+      await expect(card).toHaveAttribute('data-status', 'dirty');
+      await card.click();
+      await expect(page.getByTestId('leisure-detail')).toContainText('F9「清洁完成」');
+      await page.keyboard.press('F9');
+      await expect(page.getByTestId('leisure-recent')).toContainText(`${opened.code} 清洁完成`);
+      await expect(card).toHaveAttribute('data-status', 'free');
 
       // 再开一台（备注直接回车不写），F8 撤单：写原因，不收费
       await typeEnter(page, tag);
@@ -307,20 +322,111 @@ test.describe('前端线 · 休闲娱乐（新版）', () => {
   });
 });
 
+test.describe('前端线 · 休闲娱乐（新版）· 台位改房态', () => {
+  // 店主 2026-12-15：台位（网吧、桌球）的待清、维修在台位页上改——F9 收拾好了（清洁完成 / 查房完成 / 恢复使用）、F10 标待清、F11 维修
+  test('空闲的台 F10 标待清 → F9 清洁完成（不走待查）；F11 维修写原因、选几时修好 → 开不了台 → F9 恢复使用', async ({ page }, testInfo) => {
+    test.skip(testInfo.project.name !== '门店电脑', '会改房态，只在门店电脑尺寸跑一次');
+    await login(page, 'linlan');
+    let original: UsageRules | null = null;
+    try {
+      original = await setUp(page);
+      await tearDown(page, null, null);
+      await page.goto(NEW_URL);
+      await expect(page.getByTestId('leisure-keys')).toContainText('F9 清洁完成');
+      await expect(page.getByTestId('leisure-keys')).toContainText('F11 维修');
+      const code = SPACES[1]!;
+      const card = page.getByTestId(`leisure-space-${code}`);
+      await expect(card).toHaveAttribute('data-status', 'free');
+      await card.click();
+      const ask = page.getByTestId('leisure-ask');
+      const recent = page.getByTestId('leisure-recent');
+
+      // 空闲的台按 F9：用不上，写为什么
+      await page.keyboard.press('F9');
+      await expect(page.getByText(`${code} 现在不能清洁完成`)).toBeVisible();
+
+      // F10 标待清：说明选填，回车
+      await page.keyboard.press('F10');
+      await expect(ask).toContainText(`标待清 · ${code}`);
+      await typeEnter(page, 'E2E 洒了饮料');
+      await expect(recent).toContainText(`${code} 标待清`);
+      await expect(card).toHaveAttribute('data-status', 'dirty');
+
+      // F9 清洁完成：台位直接空闲，不走待查
+      await page.keyboard.press('F9');
+      await expect(recent).toContainText(`${code} 清洁完成`);
+      await expect(card).toHaveAttribute('data-status', 'free');
+
+      // F11 维修：写原因、按 1 选「1小时」；维修中开不了台
+      await page.keyboard.press('F11');
+      await expect(ask).toContainText(`维修 · ${code}`);
+      await typeEnter(page, 'E2E 键盘坏了');
+      await expect(ask).toContainText(`预计多久修好 · ${code}`);
+      await page.keyboard.press('1');
+      await expect(recent).toContainText(`${code} 设为维修：E2E 键盘坏了`);
+      await expect(card).toHaveAttribute('data-status', 'maintenance');
+      await expect(page.getByTestId('leisure-detail')).toContainText('F9 恢复使用');
+      await page.keyboard.press('Enter');
+      await expect(page.getByText(`${code} 维修中（E2E 键盘坏了），不能开台`)).toBeVisible();
+
+      // F9 恢复使用：说明选填，回车；回到空闲
+      await page.keyboard.press('F9');
+      await expect(ask).toContainText(`恢复使用 · ${code}`);
+      await typeEnter(page, 'E2E 换好了');
+      await expect(recent).toContainText(`${code} 恢复使用`);
+      await expect(card).toHaveAttribute('data-status', 'free');
+      await expect(page.locator('[role="dialog"]')).toHaveCount(0);
+    } finally {
+      await tearDown(page, original, null);
+    }
+  });
+});
+
 test.describe('前端线 · 休闲娱乐（新版）· 进入权限', () => {
-  // 8.3.19 换到原地址以后照原入口的权限（「客房入住、退房」）：只有「客房打扫、维修」的后勤打开原地址、-old、/crm/new/leisure 都被带走。
-  // 换过去以前新地址给后勤留的「只能看」进不来了，同柜况、客诉台账换过去时一样（进入权限照原来，FRONTLINE_MERGE.md 第 1 节）
-  test('后勤打开休闲娱乐被带走，不画新版', async ({ page }, testInfo) => {
+  // 8.3.19 换到原地址以后照原入口的权限（「客房入住、退房」），只能打扫的后勤进不来。
+  // 店主 2026-12-15：收拾、报修台位要在台位页上做，只有「客房打扫、维修」的后勤也进得去，只能改房态（开台、结束照旧要「客房入住、退房」）；
+  // 侧栏上照旧是「房间」那一个，从「房间」页头的「台位」过来
+  test('后勤打开休闲娱乐进得去：只能改房态——开台要权限，F10 标待清、F9 清洁完成', async ({ page, browser }, testInfo) => {
     test.skip(testInfo.project.name !== '门店电脑', '地址与权限，与尺寸无关');
-    // 后勤的首页在 ERP、不在门店导航里：直接用接口登录再开页面（照 frontline-cashier.spec.ts）
-    const res = await page.request.post('/api/auth/login', { data: { username: 'lixiao', password: PASSWORD } });
-    expect(res.ok(), await res.text()).toBe(true);
-    const me = (await res.json()) as { permissions: string[] };
-    test.skip(!me.permissions.includes('room.housekeep') || me.permissions.includes('room.operate'), '演示账号 lixiao 的权限和预期的不一样（应该只有「客房打扫、维修」）');
-    for (const path of [NEW_URL, `${NEW_URL}-old`, '/crm/new/leisure']) {
-      await page.goto(path);
-      await expect(page, path).not.toHaveURL(/\/crm\/(new\/)?leisure(-old)?$/);
-      await expect(page.getByTestId('leisure-desk'), path).toHaveCount(0);
+    // 店主另开一个窗口建专用的台位、收拾
+    const ownerCtx = await browser.newContext({ baseURL: BASE, locale: 'zh-CN' });
+    const owner = await ownerCtx.newPage();
+    let original: UsageRules | null = null;
+    try {
+      await login(owner, 'linlan');
+      original = await setUp(owner);
+      await tearDown(owner, null, null);
+      // 后勤的首页在 ERP、不在门店导航里：直接用接口登录再开页面（照 frontline-cashier.spec.ts）
+      const res = await page.request.post('/api/auth/login', { data: { username: 'lixiao', password: PASSWORD } });
+      expect(res.ok(), await res.text()).toBe(true);
+      const me = (await res.json()) as { permissions: string[] };
+      test.skip(!me.permissions.includes('room.housekeep') || me.permissions.includes('room.operate'), '演示账号 lixiao 的权限和预期的不一样（应该只有「客房打扫、维修」）');
+      for (const path of [`${NEW_URL}-old`, '/crm/new/leisure']) {
+        await page.goto(path);
+        await expect(page, path).toHaveURL(new RegExp(`${NEW_URL}$`));
+      }
+      await page.goto(NEW_URL);
+      await expect(page.getByTestId('leisure-desk')).toBeVisible();
+      await expect(page.getByTestId('leisure-desk')).toContainText('只能改房态');
+      const code = SPACES[0]!;
+      const card = page.getByTestId(`leisure-space-${code}`);
+      await expect(card).toHaveAttribute('data-status', 'free');
+      await card.click();
+      // 开台要「客房入住、退房」
+      await page.keyboard.press('Enter');
+      await expect(page.getByText('客房入住、退房').first()).toBeVisible();
+      await page.keyboard.press('Escape');
+      // 改房态照房态页要「客房打扫、维修」：标待清、清洁完成
+      await page.keyboard.press('F10');
+      await expect(page.getByTestId('leisure-ask')).toContainText(`标待清 · ${code}`);
+      await page.keyboard.press('Enter');
+      await expect(card).toHaveAttribute('data-status', 'dirty');
+      await page.keyboard.press('F9');
+      await expect(page.getByTestId('leisure-recent')).toContainText(`${code} 清洁完成`);
+      await expect(card).toHaveAttribute('data-status', 'free');
+    } finally {
+      await tearDown(owner, original, null);
+      await ownerCtx.close();
     }
   });
 });

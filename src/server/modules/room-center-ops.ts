@@ -1157,7 +1157,8 @@ export async function markDirty(deps: Deps, spaceId: number, raw: unknown, ctx: 
 
 /**
  * 清洁完成：待清 → 空闲（今天有预订的回到已预订）。
- * 店主 2026-12-14：房态中心规则「清洁完成以后要查房」开着（默认）时转「待查」，等查房员查房完成；虫洞位按清洁时段打扫，不查房
+ * 店主 2026-12-14：房态中心规则「清洁完成以后要查房」开着（默认）时转「待查」，等查房员查房完成；虫洞位按清洁时段打扫，不查房。
+ * 店主 2026-12-15：休闲娱乐的台位（PS5、台球、大厅电竞……开单即占用里选进台位的业态）在台位页收拾，清洁完成直接空闲，也不走待查（待确认 RF75）
  */
 export async function markCleaned(deps: Deps, spaceId: number, raw: unknown, ctx: OpContext): Promise<void> {
   const input = parse(VersionInput, raw);
@@ -1167,7 +1168,8 @@ export async function markCleaned(deps: Deps, spaceId: number, raw: unknown, ctx
     // 记成「最近一次用完」以后的时刻（两台电脑的钟差一点也不会刚点完又变回待清）
     const cleanedAt = new Date(Math.max(at.getTime(), x.room.lastUsedAt ? new Date(x.room.lastUsedAt).getTime() : 0));
     const rules = await loadRoomCenterRules(tx);
-    const inspect = rules.inspectStep && !isWormholeType(rules, x.room.space.businessType);
+    const tables = (await loadUsageRules(tx)).leisureTypes ?? [];
+    const inspect = rules.inspectStep && !isWormholeType(rules, x.room.space.businessType) && !tables.includes(x.room.space.businessType);
     await tx`UPDATE space_room_states SET cleaned_at = ${cleanedAt}, dirty_at = NULL, dirty_note = '', inspect_at = ${inspect ? cleanedAt : null} WHERE space_id = ${spaceId}`;
     return { since: x.room.lastUsedAt, ...(inspect ? { inspect: true } : {}) };
   });
