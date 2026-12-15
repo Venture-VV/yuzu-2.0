@@ -68,7 +68,7 @@ export async function technicianPerformance(db: Db, from: string, to: string): P
     seen.add(board);
     r.byBoard[board] = (r.byBoard[board] ?? 0) + money;
     r.commission += money;
-    if (l.call?.status === 'pending') r.pending += l.base;
+    if (l.call?.status === 'pending') r.pending += l.base + l.bonus;
   }
   const older = [...seen].filter((b) => b !== PERFORMANCE_OTHER_BOARD && !current.includes(b));
   const boards = [...current, ...older, ...(seen.has(PERFORMANCE_OTHER_BOARD) ? [PERFORMANCE_OTHER_BOARD] : [])];

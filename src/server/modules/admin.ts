@@ -17,7 +17,7 @@ import { DEDUCTION_RULE_LABELS, describeHours, ROLE_LABELS } from '@shared/label
 import { MEMBER_FORM_FIELD_LABELS, MEMBER_FORM_FIELDS } from '@shared/member-form';
 import { DEFAULT_MEMBERSHIP_RULES, type MembershipRules } from '@shared/membership';
 import { CALL_TYPE_LABELS, DEFAULT_TECHNICIAN_RULES } from '@shared/technicians';
-import { AFTER_DESIGNATED_LABELS, AFTER_ROTATION_LABELS, DEFAULT_CLOCKROOM_RULES, DEFAULT_COMMISSION_RULES, describeCommissionBase, PREP_OVERDUE_LABELS } from '@shared/clockroom';
+import { AFTER_DESIGNATED_LABELS, AFTER_ROTATION_LABELS, DEFAULT_CLOCKROOM_RULES, DEFAULT_COMMISSION_RULES, describeCommissionBase, describePerMinute, PREP_OVERDUE_LABELS } from '@shared/clockroom';
 import { DEFAULT_DINING_RULES } from '@shared/dining';
 import { DEFAULT_EMENU_RULES, EMENU_PERIODS, formatPeriod } from '@shared/emenu';
 import { DEFAULT_ROOM_RULES } from '@shared/rooms';
@@ -708,9 +708,23 @@ export async function ruleCatalog(db: Db): Promise<RuleEntry[]> {
     dflt: crd.shiftEndAutoOff,
     metaKey: 'clockroom_rules',
   });
+  add({
+    key: 'clockroom_rules.singleClockMaxMinutes',
+    group: 'technicians',
+    label: '单双钟加钟分界',
+    value: `≤ ${cr.singleClockMaxMinutes} 分钟为单钟（原价原时长）；> ${cr.singleClockMaxMinutes} 分钟为双钟（加单钟半价半时长 / 加双钟原价全时长）`,
+    defaultValue: `≤ ${crd.singleClockMaxMinutes} 分钟为单钟（原价原时长）；> ${crd.singleClockMaxMinutes} 分钟为双钟（加单钟半价半时长 / 加双钟原价全时长）`,
+    pending: false,
+    section: 'technicians',
+    current: cr.singleClockMaxMinutes,
+    dflt: crd.singleClockMaxMinutes,
+    metaKey: 'clockroom_rules',
+  });
   const cs = await commissionSettings(db);
   const commissionText = (r: typeof cs.current.rules) =>
-    `${describeCommissionBase(r.base)}；点钟每钟另加 ${formatYuan(r.designatedBonus)}${Object.keys(r.items).length ? `；${Object.keys(r.items).length} 个项目单独设置` : ''}`;
+    r.perMinute
+      ? `${describePerMinute(r.perMinute, r.callBonus)}${Object.keys(r.items).length ? `；${Object.keys(r.items).length} 个项目单独设置` : ''}`
+      : `${describeCommissionBase(r.base)}${r.callBonus ? `；扩钟每钟另加 ${formatYuan(r.callBonus)}` : ''}${Object.keys(r.items).length ? `；${Object.keys(r.items).length} 个项目单独设置` : ''}`;
   entries.push({
     key: 'commission_rules',
     group: 'technicians',

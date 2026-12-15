@@ -111,6 +111,8 @@ export interface CommissionLine {
   category: string | null;
   /** 项目每钟时长（分钟）；没设为空 */
   duration: number | null;
+  /** 明细显式计划时长（迁移 686：双钟加单钟半时长等）；空时按 duration × quantity */
+  plannedMinutes?: number | null;
   /** 钟单的上下钟时刻（没上钟为空） */
   startedAt: string | null;
   endedAt: string | null;
@@ -129,7 +131,7 @@ export async function settledTechnicianLines(db: Db, from: string, to: string): 
     SELECT k.sign, k.id AS checkout_id, k.checkout_no, k.created_at AS checkout_at, k.business_date::text AS business_date,
            h.code AS tag_code, l.technician_id, l.item_id, l.name, l.tier, l.quantity, l.amount, l.call_type,
            l.clock_extension AS extension, l.tech_star AS star, k.store_id::int AS store_id,
-           l.id AS line_id, l.session_id, i.category, i.duration_minutes AS duration, s.started_at, s.ended_at, s.paused_seconds
+           l.id AS line_id, l.session_id, i.category, i.duration_minutes AS duration, l.planned_minutes, s.started_at, s.ended_at, s.paused_seconds
     FROM k JOIN checkout_bills cb ON cb.checkout_id = k.id
     JOIN bill_lines l ON l.bill_id = cb.bill_id AND l.posted_at <= k.created_at AND (l.voided_at IS NULL OR l.voided_at > k.created_at)
     JOIN visits v ON v.id = cb.visit_id JOIN hand_tags h ON h.id = v.tag_id
@@ -149,8 +151,8 @@ export function sessionMinutes(startedAt: string | null, endedAt: string | null,
   return Math.max(0, Math.round((end - new Date(startedAt).getTime() - Math.max(0, Number(pausedSeconds ?? 0)) * 1000) / 60_000));
 }
 
-/** 计划分钟：项目时长 × 钟数；没设时长的为空 */
-const plannedOf = (l: CommissionLine) => (l.duration ? l.duration * l.quantity : null);
+/** 计划分钟：明细显式计划时长优先（如双钟加单钟半时长），否则项目时长 × 钟数；没设时长的为空 */
+const plannedOf = (l: CommissionLine) => l.plannedMinutes ?? (l.duration ? l.duration * l.quantity : null);
 
 /**
  * 每条明细的实际分钟（12.08，docs/TECH_COMMISSION_1208.md 第 4.2 节）：同一次结账（或冲回）、同一张钟单的几条明细按计划分钟分钟单的实际分钟（TK6）；
@@ -237,13 +239,15 @@ export async function withCommission(db: Db, lines: CommissionLine[]) {
   );
   return computed.map(({ l, versionId, c, perMinute, minutes: m }) => {
     let base = c.base;
+    let bonus = c.bonus;
     let formula = c.formula;
     let call: CallCommission | null = null;
     if (perMinute && l.callType === 'call') {
+      const suggested = c.base + c.bonus;
       const r = reviews.get(Number(l.lineId));
       call = {
         status: r ? 'confirmed' : 'pending',
-        suggested: c.base,
+        suggested,
         confirmed: r ? r.confirmedAmount : null,
         reviewId: r ? r.id : null,
         reason: r?.reason ?? '',
@@ -252,10 +256,11 @@ export async function withCommission(db: Db, lines: CommissionLine[]) {
       };
       if (r) {
         base = r.confirmedAmount;
-        if (r.confirmedAmount !== c.base) formula = `${formula}；扩钟确认为 ¥${(r.confirmedAmount / 100).toFixed(2)}`;
+        bonus = 0;
+        if (r.confirmedAmount !== suggested) formula = `${formula}；扩钟确认为 ¥${(r.confirmedAmount / 100).toFixed(2)}`;
       } else formula = `${formula}（扩钟待确认）`;
     }
-    return { ...l, versionId, minutes: m, formula, board: c.board, call, base: l.sign * base, bonus: l.sign * c.bonus };
+    return { ...l, versionId, minutes: m, formula, board: c.board, call, base: l.sign * base, bonus: l.sign * bonus };
   });
 }
 

@@ -87,7 +87,13 @@ export function registerClockroomRoutes(app: FastifyInstance, deps: Deps) {
     const { PostInput, postChargesTx } = await loadBills();
     // 操作编号的摘要按提交上来的（钟单、钟数、合计）算，不按查出来的明细算：价格档在两次提交之间变了（PC28，标准档换成专业档）
     // 原样重提照样认得出是同一笔（与房态中心续钟同一个做法）
-    const requestHash = hashRequest({ op: 'session_extend', sessionId: id, quantity: e.quantity, expectedTotal: e.expectedTotal });
+    const requestHash = hashRequest({
+      op: 'session_extend',
+      sessionId: id,
+      quantity: e.quantity,
+      ...(e.extendMode ? { extendMode: e.extendMode } : {}),
+      expectedTotal: e.expectedTotal,
+    });
     // 升级前发出、没收到结果的原请求，编号记的是按当时明细算的摘要：对得上就原样当重提
     const [had] = await sql<{ opType: string; requestHash: string }[]>`SELECT op_type, request_hash FROM idempotency_keys WHERE key = ${e.clientKey}`;
     if (had && had.opType === 'bill_post' && had.requestHash !== requestHash) {
@@ -104,7 +110,7 @@ export function registerClockroomRoutes(app: FastifyInstance, deps: Deps) {
         tx,
         deps,
         x.visitId,
-        parse(PostInput, { clientKey: e.clientKey, lines: [x.line], expectedTotal: e.expectedTotal }),
+        parse(PostInput, { clientKey: e.clientKey, lines: [{ ...x.line, ...(e.extendMode ? { extendMode: e.extendMode } : {}) }], expectedTotal: e.expectedTotal }),
         { key: e.clientKey, requestHash, backfill: null },
         ctxOf(req),
         {

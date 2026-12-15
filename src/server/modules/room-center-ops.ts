@@ -15,6 +15,7 @@
 
 import { z } from 'zod';
 import { PRICE_TIER_LABELS, PRICE_TIERS } from '@shared/catalog';
+import { EXTEND_MODES, quoteExtension } from '@shared/clockroom';
 import { normalizeTagCode, TAG_CODE_PATTERN } from '@shared/frontdesk';
 import { formatYuan } from '@shared/money';
 import {
@@ -611,6 +612,8 @@ export const RoomExtendInput = z.object({
   /** 档次（价格档）：另选的项目是双价的、或档次可选时带上；价格跟技师等级时不带 */
   tier: z.enum(PRICE_TIERS, '档次不正确').optional(),
   quantity: z.number('请填写钟数').int('钟数要是整数').min(1, '续钟至少 1 个').max(9, '一次最多续 9 个钟').default(1),
+  /** 单双钟加钟方式（2026-12-15 需求 2）：single 加单钟 / double 加双钟；不带则按原项目完整时长与原价 */
+  extendMode: z.enum(EXTEND_MODES, '加钟方式应为加单钟或加双钟').optional(),
   expectedTotal: positiveCents('本次合计'),
   /** 续钟时改「客人是否过夜」（不带不改；PC25） */
   overnight: z.boolean().optional(),
@@ -637,7 +640,10 @@ export async function extendRoom(deps: Deps, spaceId: number, raw: unknown, ctx:
     if (input.itemId === undefined && orig?.catalogKey && orig.durationMinutes !== null && input.quantity !== 1) {
       throw unprocessable('CATALOG_FIXED_DURATION', `「${orig.name}」的时长由价目表带出（${orig.durationMinutes} 分钟），加钟请再选一个项目，不选钟数`);
     }
-    const line = input.itemId === undefined ? ext.line : { ...ext.line, itemId: input.itemId, quantity: 1, tier: input.tier };
+    const line =
+      input.itemId === undefined
+        ? { ...ext.line, ...(input.extendMode ? { extendMode: input.extendMode } : {}) }
+        : { ...ext.line, itemId: input.itemId, quantity: 1, tier: input.tier, ...(input.extendMode ? { extendMode: input.extendMode } : {}) };
     // 店主 2026-12-15 需求 4：另选的项目要是这间房的房型能做的（按原项目加钟不再核对：原来做着的照旧能续）
     if (input.itemId !== undefined) {
       await assertItemsFitRoom(tx, { spaceId, businessType: x.room.space.businessType, roomCategoryId: x.room.space.roomCategoryId, label: x.label, itemIds: [input.itemId] });
@@ -646,8 +652,11 @@ export async function extendRoom(deps: Deps, spaceId: number, raw: unknown, ctx:
     const [added] = await tx<{ durationMinutes: number | null }[]>`SELECT duration_minutes FROM service_items WHERE id = ${line.itemId}`;
     // 包房终端暂停计时（迁移 990）：正在暂停、暂停过的，计划下钟顺延暂停的时长
     const base = s.startedAt ? Math.max(at.getTime(), plannedEndMs(s, at.getTime())!) : at.getTime() + s.minutes * 60_000;
-    const perClock = added?.durationMinutes ?? (await loadClockroomRules(tx)).defaultMinutes;
-    await assertNoBookingClash(tx, x, new Date(base), perClock * line.quantity, deps.config.timezone);
+    const clockRules = await loadClockroomRules(tx);
+    const rawPerClock = added?.durationMinutes ?? clockRules.defaultMinutes;
+    const perClock = input.extendMode ? quoteExtension(rawPerClock, 100, input.extendMode, clockRules.singleClockMaxMinutes).minutes : rawPerClock;
+    const addMinutes = perClock * line.quantity;
+    await assertNoBookingClash(tx, x, new Date(base), addMinutes, deps.config.timezone);
     const posted = await postChargesTx(tx, deps, ext.visitId, parse(PostInput, { clientKey: key, lines: [line], expectedTotal: input.expectedTotal }), { key, requestHash, backfill: null }, ctx, {
       session: { extendId: input.sessionId, extendAnyItem: input.itemId !== undefined },
     });
@@ -659,6 +668,8 @@ export async function extendRoom(deps: Deps, spaceId: number, raw: unknown, ctx:
       item: input.itemId === undefined ? s.itemName : posted.lines[0]!.name,
       technician: `${s.techNo} 号 ${s.techName}`,
       clocks: input.quantity,
+      minutes: addMinutes,
+      ...(input.extendMode ? { extendMode: input.extendMode } : {}),
       amount: posted.total,
       sessionNo: s.sessionNo,
       ...(input.itemId !== undefined ? { picked: true } : {}),

@@ -267,11 +267,12 @@ export async function changeSessionItem(deps: Deps, sessionId: number, raw: unkn
  * 「挂过」连已作废的明细一起看：作废了另选的那一行以后，剩下的也要按项目时长重算，不能再按平均每钟（Codex 审查 9101d88）。
  */
 export async function mixedSessionMinutes(tx: Tx, sessionId: number, itemId: number): Promise<number | null> {
-  const [mixed] = await tx<{ n: number }[]>`SELECT count(*)::int AS n FROM bill_lines WHERE session_id = ${sessionId} AND item_id IS DISTINCT FROM ${itemId}`;
+  const [mixed] = await tx<{ n: number }[]>`
+    SELECT count(*)::int AS n FROM bill_lines WHERE session_id = ${sessionId} AND (item_id IS DISTINCT FROM ${itemId} OR planned_minutes IS NOT NULL)`;
   if (!mixed || mixed.n === 0) return null;
   const rules = await loadClockroomRules(tx);
   const [r] = await tx<{ minutes: number }[]>`
-    SELECT coalesce(sum(l.quantity * coalesce(i.duration_minutes, ${rules.defaultMinutes})), 0)::int AS minutes
+    SELECT coalesce(sum(coalesce(l.planned_minutes, l.quantity * coalesce(i.duration_minutes, ${rules.defaultMinutes}))), 0)::int AS minutes
     FROM bill_lines l LEFT JOIN service_items i ON i.id = l.item_id
     WHERE l.session_id = ${sessionId} AND l.status = 'active'`;
   return r!.minutes;

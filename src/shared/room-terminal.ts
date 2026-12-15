@@ -3,6 +3,8 @@
 // 换技师 / 换项目 / 换房提交给钟房确认（BT1）；退钟、加项目店主 2026-12-10 定为从终端去掉、由钟房直接办（BT11）。
 // 终端上不显示提成（BT3），不收款、不改价。
 
+import type { ExtendOption } from './clockroom';
+
 /** 申请的全部种类：库里与列表认这几种（退钟、加项目是 2026-12-10 以前终端提交的，旧申请照常显示、照常能办） */
 export const TERMINAL_REQUEST_KINDS = ['transfer', 'change_item', 'move_room', 'void', 'add_item'] as const;
 export type TerminalRequestKind = (typeof TERMINAL_REQUEST_KINDS)[number];
@@ -101,6 +103,10 @@ export interface TerminalSession {
   unitPrice: number | null;
   /** 原项目每一钟几分钟 */
   perClockMinutes: number;
+  /** 单双钟属性（≤ 单双钟分界为 single，否则 double） */
+  clockCategory?: 'single' | 'double';
+  /** 单双钟加钟可选项（单钟 1 项原价原时长；双钟 2 项：加单钟半价半时长 / 加双钟原价全时长） */
+  extendOptions?: ExtendOption[];
 }
 
 export interface TerminalRequest {

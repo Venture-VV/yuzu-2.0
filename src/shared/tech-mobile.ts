@@ -9,6 +9,11 @@ export const TECH_MOBILE_DEVICE_HEADER = 'x-device-key';
 export const TECH_MOBILE_MODEL_HEADER = 'x-device-model';
 export const TECH_MOBILE_OS_HEADER = 'x-device-os';
 
+/** 康美部开房派单推送至技师手机端占屏接钟的时限（分钟）：满 5 分钟未接单自动倒牌 */
+export const MOBILE_DISPATCH_ACCEPT_MINUTES = 5;
+/** 技师手机端接单后需在对应包房终端起钟的时限（分钟）：满 10 分钟未起钟钟房标红 + 右上角弹窗提醒 + 写钟房日志 */
+export const MOBILE_DISPATCH_START_MINUTES = 10;
+
 export const TECH_MOBILE_COMMISSION_PERIODS = ['today', 'week', 'month'] as const;
 export type TechMobileCommissionPeriod = (typeof TECH_MOBILE_COMMISSION_PERIODS)[number];
 
@@ -137,6 +142,23 @@ export interface TechMobileBookingItem {
   version: number;
 }
 
+export type MobileDispatchStatus = 'pending' | 'accepted' | 'expired';
+
+/** 待技师在汤崎 OA 手机端接钟的开房派单（5 分钟占屏倒计时与震动提示） */
+export interface TechMobilePendingDispatch {
+  sessionId: number;
+  sessionNo: string;
+  itemName: string;
+  callType: CallType;
+  clocks: number;
+  minutes: number;
+  roomCode: string | null;
+  roomName: string | null;
+  tagCode: string;
+  dispatchedAt: string;
+  acceptDeadline: string;
+}
+
 export interface TechMobileSessionItem {
   id: number;
   sessionNo: string;
@@ -153,6 +175,12 @@ export interface TechMobileSessionItem {
   startedAt: string | null;
   endedAt: string | null;
   voidReason: string | null;
+  mobileDispatchStatus?: MobileDispatchStatus | null;
+  mobileAcceptDeadline?: string | null;
+  mobileAcceptedAt?: string | null;
+  mobileStartDeadline?: string | null;
+  mobileStartOverdueAt?: string | null;
+  mobileExpiredAt?: string | null;
 }
 
 export interface TechMobileReminderItem {
@@ -178,10 +206,15 @@ export interface TechMobileCommissionLine {
   quantity: number;
   minutes: number | null;
   amountCents: number;
+  /** 基础提成（分）：已确认扩钟时等于确认总金额 */
+  baseCents: number;
+  /** 扩钟 / 奖励提成（分） */
+  callBonusCents: number;
   commissionCents: number;
   formula: string;
   settled: boolean;
   callPending: boolean;
+  callStatus: 'pending' | 'confirmed' | null;
 }
 
 export interface TechMobileDisputeRow {
@@ -220,6 +253,7 @@ export interface TechMobileCommissionView {
 }
 
 export interface TechMobileDashboard {
+  serverTime: string;
   today: string;
   storeName: string;
   settings: TechMobileSettings;
@@ -256,6 +290,8 @@ export interface TechMobileDashboard {
   pendingBookingCount: number;
   pendingBookingPreview: TechMobileBookingItem | null;
   latestReceipt: TechMobileBookingItem | null;
+  /** 开房派单待接钟列表（5 分钟占屏接钟弹窗，按派单先后） */
+  pendingDispatches: TechMobilePendingDispatch[];
   todayStats: {
     clocks: number;
     waitingSessions: number;

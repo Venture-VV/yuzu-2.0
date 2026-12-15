@@ -74,19 +74,24 @@ WCP 后台「权限与岗位」中可按岗位模板微调，或在员工个人�
 
 ## 5. 钟单、收派钟提醒与提成
 
-- **本人钟单（`GET /api/tech-mobile/sessions`）**：按营业日（默认今日）读取当前技师在 `technician_sessions` 中的全部钟单，包含状态、房间、项目、钟型（排钟 / 点钟 / 加钟 / 扩钟）、上下钟时刻与预计时长。
+- **本人钟单（`GET /api/tech-mobile/sessions`）**：按营业日（默认今日）读取当前技师在 `technician_sessions` 中的全部钟单，包含状态、房间、项目、钟型（排钟 / 点钟 / 加钟 / 扩钟）、上下钟时刻、预计时长及手机端接钟状态。
+- **开房派单 5 分钟占屏接钟与超时闭环（`GET /api/tech-mobile/dispatches/pending`、`POST /api/tech-mobile/dispatches/:id/accept`，2026-12-15 需求 3）**：
+  - 康美部开房派单给已关联员工账号的技师时，钟单记入 `mobile_dispatch_status = 'pending'`、`mobile_accept_deadline = 派单时刻 + 5 分钟`，汤崎 OA 手机端弹出 5 分钟占屏接钟界面并震动提醒；
+  - 技师点击「立即接钟」（`clientKey` 幂等）后取消弹窗，并写入 `mobile_start_deadline = 接单时刻 + 10 分钟`；
+  - 若满 5 分钟未接单，超时扫检（`sweepMobileDispatchTimeouts`）置为 `expired`、自动将技师倒牌至队尾并写钟房日志；
+  - 若接单后满 10 分钟仍未在对应包房终端起钟，扫检记 `mobile_start_overdue_at`、写钟房日志，前端钟房页面自动标红该技师并在右上角弹出提醒卡片。
 - **实时收派钟提醒（`GET /api/tech-mobile/reminders`）**：`clockroom.ts` 的 `logEvent` 在同一事务中调用 `notifyClockEventTx(tx, e)`，将派钟、上钟、下钟、加钟、取消、退钟、叫号、转钟、换项目等事件写入 `tech_mobile_events` 并推送 OA 站内通知。
 - **只读提成与申诉（`GET /api/tech-mobile/commission`、`POST /api/tech-mobile/disputes`）**：
-  - 按 `today` / `week` / `month` 统计当前技师已结账明细提成（复用 `commission.ts`），受应用设置 `showCommission` 与权限 `techMobile.commission` 双重控制。
+  - 按 `today` / `week` / `month` 统计当前技师已结账与未结账明细提成（复用 `commission.ts`：两档专业/资深、按分钟板块单价 + 扩钟固定提成 + 扩钟页确认金额），受应用设置 `showCommission` 与权限 `techMobile.commission` 双重控制。
   - 技师对任意一笔明细存在疑问时，可在手机端提交申诉（`clientKey` 幂等），由后台 `/admin/tech-mobile` 复核并记录结果、回传站内通知。
 
 ---
 
 ## 6. 数据表与迁移
 
-- 迁移文件：`977_tech_mobile.sql`（建表、加列、岗位建议权限、`NOT VALID` 约束与外键索引）、`978_tech_mobile_validate.sql`（`-- yuzu:no-transaction`，`VALIDATE` 全部 32 条约束）。
-- 回滚脚本：`docs/rollback/978_tech_mobile_validate.down.sql` → `docs/rollback/977_tech_mobile.down.sql`。
-- 新增表：`tech_mobile_devices`、`tech_mobile_rebind_requests`、`tech_mobile_disputes`、`tech_mobile_events`（只追加，`yuzu_forbid_mutation` 触发器保护）；`bookings` 新增 5 列回执字段。
+- 迁移文件：`977_tech_mobile.sql` / `978_tech_mobile_validate.sql`（技师手机端首期）、`686_tech_sync_extend_dispatch.sql` / `687_tech_sync_extend_dispatch_validate.sql`（单双钟加钟与开房派单手机端接钟/超时追踪列）。
+- 回滚脚本：`docs/rollback/687_tech_sync_extend_dispatch_validate.down.sql` → `docs/rollback/686_tech_sync_extend_dispatch.down.sql`；`docs/rollback/978_tech_mobile_validate.down.sql` → `docs/rollback/977_tech_mobile.down.sql`。
+- 新增表：`tech_mobile_devices`、`tech_mobile_rebind_requests`、`tech_mobile_disputes`、`tech_mobile_events`（只追加，`yuzu_forbid_mutation` 触发器保护）；`bookings` 新增 5 列回执字段；`technician_sessions` 新增 7 列手机端派单接钟与超时字段。
 
 ---
 

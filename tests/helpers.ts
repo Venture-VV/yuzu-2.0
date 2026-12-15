@@ -519,6 +519,8 @@ export const ALL_MIGRATIONS: readonly string[] = [
   '683_team_leave_round_off_validate.sql',
   '684_room_inspectors.sql',
   '685_room_inspectors_validate.sql',
+  '686_tech_sync_extend_dispatch.sql',
+  '687_tech_sync_extend_dispatch_validate.sql',
   '700_self_purchase.sql',
   '710_gf_role_snapshot.sql',
   '720_gf_flow_config.sql',

@@ -8,6 +8,7 @@
 
 import { PRICE_TIERS, type PriceTier } from './catalog';
 import type { CallType, Technician, TechnicianBookingHint, TechnicianRules } from './technicians';
+import { spaceLabel } from './spaces';
 import { normalizeQuery } from './pinyin-initials';
 import { matchesTechnician, servesCategory, type AnnouncerClaim, type ClockCall, type LeaveType, type TechShift } from './technician-admin';
 
@@ -57,6 +58,74 @@ export interface ClockroomRules {
    * 还在钟上的下钟后下牌（期间不接新的派钟、轮钟）；下钟时已进了下一个班次的留在牌上、人工下牌。关掉时下牌全靠人工
    */
   shiftEndAutoOff: boolean;
+  /**
+   * 单双钟加钟分界时长（分钟，2026-12-15《技师需求开发》需求 2，默认 70）：
+   * ≤ 此分钟数的项目为单钟（加钟按项目原价、原时长）；> 此分钟数的项目为双钟（加钟可选加单钟=原价一半/时长一半，或加双钟=原价/完整时长）
+   */
+  singleClockMaxMinutes: number;
+}
+
+export const EXTEND_MODES = ['single', 'double'] as const;
+export type ExtendMode = (typeof EXTEND_MODES)[number];
+export const EXTEND_MODE_LABELS: Record<ExtendMode, string> = {
+  single: '加单钟',
+  double: '加双钟',
+};
+export const DEFAULT_SINGLE_CLOCK_MAX_MINUTES = 70;
+
+/** 按项目时长判断属于单钟还是双钟：≤ 分界（默认 70 分钟）为单钟，> 分界为双钟 */
+export const itemClockCategory = (durationMinutes: number, singleClockMaxMinutes = DEFAULT_SINGLE_CLOCK_MAX_MINUTES): 'single' | 'double' =>
+  durationMinutes <= singleClockMaxMinutes ? 'single' : 'double';
+
+/**
+ * 计算加钟价格（分）与时长（分钟）：
+ *   · 单钟项目（≤ 分界）：加钟为原价、原时长（仅支持 single）；
+ *   · 双钟项目（> 分界）：加单钟为原价一半（四舍五入整数分）、时长一半（四舍五入整数分钟，至少 1 分钟）；加双钟为原价、完整时长
+ */
+export function quoteExtension(
+  itemMinutes: number,
+  unitPriceCents: number,
+  mode: ExtendMode,
+  singleClockMaxMinutes = DEFAULT_SINGLE_CLOCK_MAX_MINUTES,
+): { category: 'single' | 'double'; mode: ExtendMode; unitPrice: number; minutes: number } {
+  const category = itemClockCategory(itemMinutes, singleClockMaxMinutes);
+  if (category === 'double' && mode === 'single') {
+    return {
+      category,
+      mode: 'single',
+      unitPrice: Math.max(1, Math.round(unitPriceCents / 2)),
+      minutes: Math.max(1, Math.round(itemMinutes / 2)),
+    };
+  }
+  return {
+    category,
+    mode: category === 'single' ? 'single' : 'double',
+    unitPrice: unitPriceCents,
+    minutes: Math.max(1, itemMinutes),
+  };
+}
+
+export interface ExtendOption {
+  mode: ExtendMode;
+  label: string;
+  unitPrice: number;
+  minutes: number;
+  category: 'single' | 'double';
+}
+
+/** 根据项目时长与原价列出可选加钟方式（单钟项目 1 项，双钟项目 2 项） */
+export function extensionOptionsFor(itemMinutes: number, unitPriceCents: number, singleClockMaxMinutes = DEFAULT_SINGLE_CLOCK_MAX_MINUTES): ExtendOption[] {
+  const category = itemClockCategory(itemMinutes, singleClockMaxMinutes);
+  if (category === 'single') {
+    const q = quoteExtension(itemMinutes, unitPriceCents, 'single', singleClockMaxMinutes);
+    return [{ ...q, label: '加单钟（原价 · 原时长）' }];
+  }
+  const single = quoteExtension(itemMinutes, unitPriceCents, 'single', singleClockMaxMinutes);
+  const dbl = quoteExtension(itemMinutes, unitPriceCents, 'double', singleClockMaxMinutes);
+  return [
+    { ...single, label: '加单钟（原价一半 · 时长一半）' },
+    { ...dbl, label: '加双钟（原价 · 完整时长）' },
+  ];
 }
 
 export const PREP_OVERDUE = ['remind', 'late', 'start'] as const;
@@ -94,6 +163,7 @@ export const DEFAULT_CLOCKROOM_RULES: ClockroomRules = {
   prepFemaleMinutes: null,
   prepOverdue: 'late',
   shiftEndAutoOff: false,
+  singleClockMaxMinutes: DEFAULT_SINGLE_CLOCK_MAX_MINUTES,
 };
 
 /** 点钟按哪个时机排到队尾：「与轮钟相同」跟着轮钟的设置（12.08） */
@@ -164,6 +234,59 @@ export const EVENT_KIND_LABELS: Record<ClockEventKind, string> = {
   call: '叫号',
 };
 
+/** 接单后满 10 分钟未在对应包房终端起钟的钟房标红与右上角告警 */
+export interface ClockStartOverdueAlert {
+  sessionId: number;
+  sessionNo: string;
+  technicianId: number;
+  techNo: string;
+  techName: string;
+  itemName: string;
+  tagCode: string;
+  roomLabel: string | null;
+  acceptedAt: string;
+  overdueAt: string;
+}
+
+/** 从钟房看板活跃钟单中提取「接单满 10 分钟仍未起钟」告警，同时给出按技师索引（用于技师牌标红） */
+export function startOverdueAlertsOf(
+  sessions: readonly {
+    id: number;
+    sessionNo: string;
+    technicianId: number;
+    techNo: string;
+    techName: string;
+    itemName: string;
+    tagCode: string;
+    status: 'waiting' | 'serving';
+    spaceCode: string | null;
+    spaceName: string | null;
+    mobileAcceptedAt: string | Date | null;
+    mobileStartOverdueAt: string | Date | null;
+  }[],
+): { alerts: ClockStartOverdueAlert[]; byTech: Map<number, ClockStartOverdueAlert> } {
+  const alerts: ClockStartOverdueAlert[] = [];
+  const byTech = new Map<number, ClockStartOverdueAlert>();
+  for (const s of sessions) {
+    if (s.status !== 'waiting' || !s.mobileStartOverdueAt) continue;
+    const item: ClockStartOverdueAlert = {
+      sessionId: Number(s.id),
+      sessionNo: s.sessionNo,
+      technicianId: Number(s.technicianId),
+      techNo: s.techNo,
+      techName: s.techName,
+      itemName: s.itemName,
+      tagCode: s.tagCode,
+      roomLabel: s.spaceCode ? spaceLabel(s.spaceCode, s.spaceName ?? '') : null,
+      acceptedAt: new Date(s.mobileAcceptedAt ?? s.mobileStartOverdueAt).toISOString(),
+      overdueAt: new Date(s.mobileStartOverdueAt).toISOString(),
+    };
+    alerts.push(item);
+    if (!byTech.has(item.technicianId)) byTech.set(item.technicianId, item);
+  }
+  return { alerts, byTech };
+}
+
 /** 钟房看板上的技师 */
 export interface BoardTechnician extends Technician {
   state: TechState;
@@ -191,6 +314,8 @@ export interface BoardTechnician extends Technician {
   overtime: boolean;
   /** 暂离中（8.3.44）：回来排第几位、暂离的原因与开始时间；不在暂离为 null */
   away: BoardAway | null;
+  /** 手机端接单满 10 分钟仍未在对应包房终端起钟：非空时钟房自动把该技师标红 */
+  startOverdue?: ClockStartOverdueAlert | null;
 }
 
 /** 暂离中的技师（8.3.44）：position 按后台「暂离回来排哪」算（保留原位就是原来的位置）；since 取今天最后一条暂离的钟房日志，查不到为 null */
@@ -234,6 +359,10 @@ export interface BoardSession {
   prepLate?: boolean;
   /** 包房终端暂停计时（迁移 990）：正在暂停的这一次从什么时候起；没在暂停为 null */
   pausedAt?: string | null;
+  /** 技师手机端接钟状态（迁移 686） */
+  mobileDispatchStatus?: 'pending' | 'accepted' | 'expired' | null;
+  mobileAcceptedAt?: string | null;
+  mobileStartOverdueAt?: string | null;
 }
 
 /**
@@ -299,6 +428,8 @@ export interface ClockroomBoard {
   /** 最近的叫号（8.1.15，旧的在前）与主播报终端 */
   calls: ClockCall[];
   announcer: AnnouncerClaim | null;
+  /** 接单 10 分钟未在对应终端起钟的告警列表（钟房页右上角弹窗提醒） */
+  startOverdueAlerts?: ClockStartOverdueAlert[];
 }
 
 /**
@@ -408,7 +539,11 @@ export interface ClockEvent {
 
 // ───────────────────────── 提成 ─────────────────────────
 
-/** 一个项目（或默认）的提成：按明细金额的比例（基点，40% = 4000），或每钟固定金额（按价格档，分） */
+/** 技师提成固定两档（与前端技师等级「专业」「资深」同步） */
+export const TECH_COMMISSION_TIERS = ['professional', 'premium'] as const;
+export type TechCommissionTier = (typeof TECH_COMMISSION_TIERS)[number];
+
+/** 一个项目（或默认）的提成：历史按明细金额比例（基点，40% = 4000），或每钟固定金额（两档：专业 / 资深，分） */
 export type CommissionBase = { kind: 'percent'; rateBp: number } | { kind: 'fixed'; perClock: Partial<Record<PriceTier, number>> };
 
 /**
@@ -442,8 +577,9 @@ export interface CommissionRules {
   /** 按星级覆盖默认（8.2.2，键为星级 1–10）：项目覆盖优先，其次星级，最后默认 */
   stars?: Record<string, CommissionBase>;
   /**
-   * 按分钟（12.08）：设了就是「实际分钟 × 板块单价」，点钟、扩钟奖励都不算；没归板块的项目照上面的规则算（不加奖励，TK5）；
-   * 扩钟按建议金额、到后台确认（TK11）。没设（null）照原来的规则
+   * 按分钟（12.08，2026-12-15 补齐扩钟固定提成）：设了就是「实际分钟 × 板块单价」；如有扩钟（callType = 'call'）且设了 callBonus > 0，
+   * 额外加上扩钟提成（callBonus × 钟数），并到「扩钟提成」页签确认金额；没归板块的项目照两档固定金额规则算（不加点钟奖励，TK5）。
+   * 没设（null）照每钟固定金额（或历史比例）规则
    */
   perMinute?: PerMinuteRules | null;
 }
@@ -480,6 +616,13 @@ export interface LineCommission {
   board: string | null;
 }
 
+/** 两档每钟固定金额取值：资深优先资深，专业或单价项目（standard / null）优先专业，兼容历史 standard */
+function fixedPerClockOf(perClock: Partial<Record<PriceTier, number>>, tier: PriceTier | null): number {
+  if (tier === 'premium') return perClock.premium ?? perClock.professional ?? perClock.standard ?? 0;
+  if (tier === 'professional') return perClock.professional ?? perClock.standard ?? perClock.premium ?? 0;
+  return perClock.standard ?? perClock.professional ?? perClock.premium ?? 0;
+}
+
 /**
  * 一条技师明细的提成（金额与钟数取正数，冲回时由调用方乘 −1，保证正负完全相抵）。
  * minutes：这条明细的实际分钟（按分钟的规则用；调用方按钟单分好，splitMinutes）
@@ -498,12 +641,16 @@ export function lineCommission(
   },
 ): LineCommission {
   if (rules.perMinute) {
+    const callPer = line.callType === 'call' && (rules.callBonus ?? 0) > 0 ? rules.callBonus! : 0;
+    const callBonus = callPer * line.quantity;
     const board = minuteBoardOf(rules.perMinute, { itemId: line.itemId, category: line.category ?? null });
     if (board && line.minutes !== null && line.minutes !== undefined) {
       const rate = minuteRateOf(board, line.tier);
       const base = Math.round(line.minutes * rate);
       const grade = board.professional === board.premium ? '不分等级' : line.tier === 'premium' ? '资深' : '专业';
-      return { base, bonus: 0, formula: `${line.minutes} 分钟 × ${yuan2(rate)}（${board.name} · ${grade}）= ${yuan2(base)}`, minutes: line.minutes, board: board.name };
+      let formula = `${line.minutes} 分钟 × ${yuan2(rate)}（${board.name} · ${grade}）= ${yuan2(base)}`;
+      if (callBonus > 0) formula += ` + 扩钟提成 ${line.quantity} × ${yuan2(callPer)} = ${yuan2(base + callBonus)}`;
+      return { base, bonus: callBonus, formula, minutes: line.minutes, board: board.name };
     }
   }
   const rule = (line.itemId !== null && rules.items[String(line.itemId)]) || (line.star ? rules.stars?.[String(line.star)] : undefined) || rules.base;
@@ -513,13 +660,17 @@ export function lineCommission(
     base = Math.round((line.amount * rule.rateBp) / 10_000);
     formula = `${yuan2(line.amount)} × ${(rule.rateBp / 100).toFixed(rule.rateBp % 100 ? 2 : 0)}% = ${yuan2(base)}`;
   } else {
-    const tier = line.tier ?? 'standard';
-    const per = rule.perClock[tier] ?? PRICE_TIERS.map((t) => rule.perClock[t]).find((v) => v !== undefined) ?? 0;
+    const per = fixedPerClockOf(rule.perClock, line.tier);
     base = per * line.quantity;
     formula = `${line.quantity} 钟 × ${yuan2(per)} = ${yuan2(base)}`;
   }
-  // 按分钟的版本里没归板块的项目：只算基本提成，不加点钟、扩钟奖励（TK5）
-  if (rules.perMinute) return { base, bonus: 0, formula: `${formula}（没归板块，按原规则）`, minutes: null, board: null };
+  // 按分钟的版本里没归板块的项目：基本提成按每钟固定（不加点钟奖励，TK5），扩钟若设了扩钟提成则加上
+  if (rules.perMinute) {
+    const callPer = line.callType === 'call' && (rules.callBonus ?? 0) > 0 ? rules.callBonus! : 0;
+    const callBonus = callPer * line.quantity;
+    if (callBonus > 0) formula += ` + 扩钟提成 ${line.quantity} × ${yuan2(callPer)} = ${yuan2(base + callBonus)}`;
+    return { base, bonus: callBonus, formula: `${formula}（没归板块，按原规则）`, minutes: null, board: null };
+  }
   // 扩钟奖励没单独设的与点钟一样（8.2.2）
   const perBonus = line.callType === 'designated' ? rules.designatedBonus : line.callType === 'call' ? (rules.callBonus ?? rules.designatedBonus) : 0;
   const bonus = perBonus * line.quantity;
@@ -601,8 +752,8 @@ export const describeCommissionBase = (b: CommissionBase) =>
         .join(' / ')}`;
 
 /** 按分钟的规则写成一句（后台总览、历史版本） */
-export const describePerMinute = (r: PerMinuteRules) =>
-  `按分钟：${r.boards.map((b) => (b.professional === b.premium ? `${b.name} ${yuan2(b.professional)}/分钟` : `${b.name} 专业 ${yuan2(b.professional)} · 资深 ${yuan2(b.premium)}/分钟`)).join('；')}`;
+export const describePerMinute = (r: PerMinuteRules, callBonus?: number | null) =>
+  `按分钟：${r.boards.map((b) => (b.professional === b.premium ? `${b.name} ${yuan2(b.professional)}/分钟` : `${b.name} 专业 ${yuan2(b.professional)} · 资深 ${yuan2(b.premium)}/分钟`)).join('；')}${callBonus && callBonus > 0 ? `；扩钟提成另加 ${yuan2(callBonus)}/钟` : ''}`;
 
 export interface CommissionVersion {
   id: number | null;

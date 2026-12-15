@@ -645,6 +645,7 @@ export type AuditAction =
   | 'tech_mobile_booking_push'
   | 'tech_mobile_booking_confirm'
   | 'tech_mobile_booking_decline'
+  | 'tech_mobile_dispatch_accept'
   | 'tech_mobile_dispute_created'
   | 'tech_mobile_dispute_resolved';
 

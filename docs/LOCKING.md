@@ -588,3 +588,6 @@
   - 收派钟提醒（`notifyClockEventTx`）：在 `clockroom.ts` 的 `logEvent` 同一事务中只读技师关联的 `staff_id`、仅追加 `tech_mobile_events` 与 `oa_notifications`，不新取锁、不影响钟房原有加锁顺序。
   - 技师关联 WCP 账号（`adminSetTechLink`）：先取技师咨询锁 / 技师行（`technicians` `FOR UPDATE`）→ 核对目标员工在职且未被其他技师占用（`technicians_staff_id_uq` 兜底）→ 更新 `technicians.staff_id`。
   - 提成申诉提交（`submitCommissionDispute`）靠 `client_key` 唯一索引去重，只追加新行；后台复核（`adminResolveDispute`）只锁申诉单一行（`tech_mobile_disputes` `FOR UPDATE`）；应用设置保存沿用规则设置咨询锁（`saveRuleSetting`）。
+- **开房派单手机端接钟与超时处理**（`src/server/modules/tech-mobile/service.ts`、`src/server/modules/clockroom-mobile-timeout.ts`，迁移 `686`–`687`）：
+  - 技师手机端接钟（`acceptMyDispatch`）：先取操作编号咨询锁（`lockOpKey`，沿用 `technician_state` 业务类型）→ 技师队列锁（`lockQueue`）→ 钟单一行（`technician_sessions` `FOR UPDATE`），核对归属本人、仍为待上钟且未过 5 分钟截止后写 `mobile_dispatch_status = 'accepted'`、`mobile_accepted_at`、`mobile_accepted_by` 与 10 分钟起钟截止 `mobile_start_deadline`，写钟房日志与 `tech_mobile_events`。与钟房常规动作同向（先队列后钟单），不成环。
+  - 5 分钟未接单自动倒牌与接单 10 分钟未起钟标红告警（`sweepMobileDispatchTimeouts`）：先只读筛出到期钟单编号，逐张独立事务执行 `lockQueue` → `technician_sessions FOR UPDATE`；5 分钟未接时设 `mobile_dispatch_status = 'expired'`、`mobile_expired_at`，在岗技师把 `queue_key` 排至队尾并记钟房日志（`to_end`）；接单 10 分钟未在对应终端起钟时设 `mobile_start_overdue_at`、记钟房日志（`call`）与站内告警并唤醒钟房告警推送。
