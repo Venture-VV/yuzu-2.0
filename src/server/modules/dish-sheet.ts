@@ -46,6 +46,7 @@ import {
   DISH_SHEET_STATIONS,
   DISH_SHEET_WATER,
   DISH_SHEET_WATER_FILE,
+  MAX_DISH_SHEET_FIXES,
   MAX_DISH_SHEET_PRICE,
   MAX_DISH_SHEET_ROWS,
   coStationsText,
@@ -58,6 +59,8 @@ import {
   type DishSheetApplyResult,
   type DishSheetChange,
   type DishSheetChangeKind,
+  type DishSheetField,
+  type DishSheetFix,
   type DishSheetIssue,
   type DishSheetPreview,
   type DishSheetRow,
@@ -528,12 +531,39 @@ export async function dishSheetXlsx(db: Db, opts: { outlet?: DiningOutlet } = {}
 
 // ───────────────────────── 读表 ─────────────────────────
 
+/** 弹窗里就地改的一行（SM43，`DishSheetFix`） */
+const FixSchema = z.object({
+  row: z.number().int().min(1).max(100_000),
+  skip: z.boolean().optional(),
+  code: z.string().max(40).optional(),
+  name: z.string().max(200).optional(),
+  group: z.string().max(40).optional(),
+  meals: z.array(z.enum(MEAL_PERIOD_KEYS)).max(MEAL_PERIOD_KEYS.length).optional(),
+  zones: z.array(z.string().max(40)).max(40).optional(),
+  rooms: z.boolean().optional(),
+  station: z.string().max(40).optional(),
+  co: z
+    .array(z.object({ name: z.string().trim().max(40), task: z.string().trim().max(20).default('') }))
+    .max(DISH_SHEET_STATIONS.length - 1)
+    .optional(),
+  price: z.string().max(40).optional(),
+  temp: z.string().max(400).optional(),
+  sugar: z.string().max(400).optional(),
+});
+
 const fileFields = {
   fileName: z.string().trim().max(120).default(''),
   csv: z.string().max(2_000_000, '文件太大').optional(),
   xlsxBase64: z.string().max(1_400_000, '文件太大，请删掉没用的行再传').optional(),
 };
-const PreviewInput = z.object(fileFields).refine((f) => (f.csv === undefined) !== (f.xlsxBase64 === undefined), '请选一个文件');
+const PreviewInput = z
+  .object({
+    ...fileFields,
+    /** 弹窗里就地改的行、点了「留着在售」的菜（SM43） */
+    fixes: z.array(FixSchema).max(MAX_DISH_SHEET_FIXES, `一次最多在这里改 ${MAX_DISH_SHEET_FIXES} 行`).default([]),
+    keep: z.array(z.number().int().positive()).max(MAX_DISH_SHEET_ROWS).default([]),
+  })
+  .refine((f) => (f.csv === undefined) !== (f.xlsxBase64 === undefined), '请选一个文件');
 
 interface ParsedSheet {
   rows: DishSheetRow[];
@@ -591,27 +621,33 @@ function parseUpload(f: z.output<typeof PreviewInput>, s: SheetState): ParsedShe
     const cell = (i: number) => (line.cells[i] ?? '').trim();
     const name = cell(at(DISH_SHEET_HEAD.name)).replace(/\s+/g, ' ');
     const label = name || `第 ${line.row} 行`;
-    const bad = (message: string) => issues.push({ row: line.row, name: label, message });
-    const ticks = (cols: { col: number; label: string }[]) =>
+    const bad = (message: string, field: DishSheetField) => issues.push({ row: line.row, name: label, message, field });
+    const ticks = (cols: { col: number; label: string }[], field: DishSheetField) =>
       cols.filter(({ col, label: l }) => {
         const v = cell(col);
         if (isCheckedCell(v)) return true;
-        if (!isBlankCell(v)) bad(`「${l}」写的是「${v}」：勾了写「√」，不勾空着`);
+        if (!isBlankCell(v)) bad(`「${l}」写的是「${v}」：勾了写「√」，不勾空着`, field);
         return false;
       });
-    const meals = ticks(DISH_SHEET_MEALS.map((m) => ({ col: at(m.label), label: m.label }))).map((c) => DISH_SHEET_MEALS.find((m) => m.label === c.label)!.key);
-    const zones = ticks(zoneColumns.map((z) => ({ col: z.col, label: z.name }))).map((c) => c.label);
-    const rooms = ticks([{ col: at(DISH_SHEET_ROOMS), label: DISH_SHEET_ROOMS }]).length > 0;
+    const meals = ticks(
+      DISH_SHEET_MEALS.map((m) => ({ col: at(m.label), label: m.label })),
+      'meals',
+    ).map((c) => DISH_SHEET_MEALS.find((m) => m.label === c.label)!.key);
+    const zones = ticks(
+      zoneColumns.map((z) => ({ col: z.col, label: z.name })),
+      'zones',
+    ).map((c) => c.label);
+    const rooms = ticks([{ col: at(DISH_SHEET_ROOMS), label: DISH_SHEET_ROOMS }], 'zones').length > 0;
     const coStations: { name: string; task: string }[] = [];
     for (const x of DISH_SHEET_STATIONS.slice(1)) {
       const raw = cell(at(x));
       if (!raw) continue;
       const p = parsePrintStationsCell(raw);
-      if (!p.ok) bad(`「${x}」：${p.message}`);
+      if (!p.ok) bad(`「${x}」：${p.message}`, 'co');
       else if (p.cell.kind === 'set') coStations.push(...p.cell.list);
     }
-    const price = parseSheetPriceCell(cell(priceCol));
-    if (Number.isNaN(price)) bad(`售价「${cell(priceCol)}」看不懂：写元，最多两位小数`);
+    const price = sheetPrice(cell(priceCol));
+    if (price.error) bad(price.error, 'price');
     // 写法在这里整理成标准的（「冷 / 热」→「冷/热」）；写错的、不是水吧的菜填了的，核对时（planSheet，看得出出品口）再报
     const water: Partial<Record<WaterField, string>> = {};
     for (const w of waterCols) {
@@ -629,12 +665,69 @@ function parseUpload(f: z.output<typeof PreviewInput>, s: SheetState): ParsedShe
       rooms,
       station: cell(at(DISH_SHEET_STATIONS[0])),
       coStations,
-      price: Number.isNaN(price) ? null : price,
+      price: price.price,
       ...water,
     });
   }
   if (rows.length === 0) throw unprocessable('IMPORT_EMPTY', '表里没有菜');
   return { rows, issues, zoneColumns: zoneColumns.map((z) => z.name), exportedAt };
+}
+
+/** 售价一格（表里的、弹窗里改的一样）：看不懂、太大的写原因，售价记成空 */
+function sheetPrice(raw: string): { price: number | null; error?: string } {
+  const price = parseSheetPriceCell(raw);
+  if (Number.isNaN(price)) return { price: null, error: `售价「${raw}」看不懂：写元，最多两位小数` };
+  if (price !== null && price > MAX_DISH_SHEET_PRICE) return { price: null, error: `售价「${raw}」太大了：一道菜最多 ${MAX_DISH_SHEET_PRICE / 100} 元` };
+  return { price };
+}
+
+/**
+ * 上传弹窗里就地改的（SM43，店主 2026-12-15「应该在这个弹窗里全部都弄好」）：换掉表里那一行的那几格，写法与读表一样整理；
+ * 改了的那一格读表时报的问题不再报（改成的值由 planSheet 重新核对）。skip 的整行拿掉
+ */
+function applyFixes(parsed: ParsedSheet, fixes: DishSheetFix[]): void {
+  for (const f of fixes) {
+    const at = parsed.rows.findIndex((r) => r.row === f.row);
+    if (at < 0) continue;
+    if (f.skip) {
+      parsed.rows.splice(at, 1);
+      parsed.issues = parsed.issues.filter((i) => i.row !== f.row || !i.field);
+      continue;
+    }
+    const r = parsed.rows[at]!;
+    const fixed = new Set<DishSheetField>();
+    const add: DishSheetIssue[] = [];
+    if (f.code !== undefined) r.code = f.code.trim().toUpperCase();
+    if (f.name !== undefined) r.name = f.name.trim().replace(/\s+/g, ' ');
+    if (f.group !== undefined) r.group = f.group.trim();
+    if (f.meals !== undefined) {
+      r.meals = DISH_SHEET_MEALS.filter((m) => f.meals!.includes(m.key)).map((m) => m.key);
+      fixed.add('meals');
+    }
+    if (f.zones !== undefined || f.rooms !== undefined) {
+      if (f.zones !== undefined) r.zones = [...new Set(f.zones.map((z) => z.trim()).filter(Boolean))];
+      if (f.rooms !== undefined) r.rooms = f.rooms;
+      fixed.add('zones');
+    }
+    if (f.station !== undefined) r.station = f.station.trim();
+    if (f.co !== undefined) {
+      r.coStations = f.co.filter((c) => c.name);
+      fixed.add('co');
+    }
+    if (f.price !== undefined) {
+      const p = sheetPrice(f.price.trim());
+      r.price = p.price;
+      fixed.add('price');
+      if (p.error) add.push({ row: r.row, name: r.name || `第 ${r.row} 行`, message: p.error, field: 'price' });
+    }
+    for (const w of DISH_SHEET_WATER) {
+      const raw = f[w.key];
+      if (raw === undefined) continue;
+      const p = parseWaterChoices(raw, w.head);
+      r[w.key] = p.ok ? p.text : raw.trim();
+    }
+    parsed.issues = [...parsed.issues.filter((i) => i.row !== f.row || !i.field || !fixed.has(i.field)), ...add];
+  }
 }
 
 // ───────────────────────── 核对与变更清单（预览、生效、退回共用） ─────────────────────────
@@ -679,6 +772,8 @@ interface Plan {
   notes: DishSheetIssue[];
   items: PlanItem[];
   stops: DishNow[];
+  /** 表里没有、留着在售的（SM43） */
+  kept: DishNow[];
   outlets: DiningOutlet[];
   /** 点单分类名单（餐厅、水吧）：表里的先后在前 */
   groups: Partial<Record<'restaurant' | 'water', string[]>>;
@@ -689,14 +784,25 @@ interface Plan {
 
 const sameSet = <T>(a: readonly T[], b: readonly T[]) => a.length === b.length && a.every((x) => b.includes(x));
 
-function planSheet(s: SheetState, rows: DishSheetRow[], opts: { actor: Actor; exportedAt: string | null; outlets?: DiningOutlet[]; rollback?: boolean }): Plan {
+function planSheet(s: SheetState, rows: DishSheetRow[], opts: { actor: Actor; exportedAt: string | null; outlets?: DiningOutlet[]; rollback?: boolean; keep?: readonly number[] }): Plan {
   const issues: DishSheetIssue[] = [];
   const notes: DishSheetIssue[] = [];
   const byCode = new Map(s.dishes.filter((d) => d.code).map((d) => [d.code.toUpperCase(), d]));
-  // 还没有编码的菜（商品库每分钟发一次号；归不了类的要在商品库里先归类）：编码空着的行按菜名对上这一道
-  const uncodedByName = new Map<string, DishNow[]>();
-  for (const d of s.dishes.filter((x) => !x.code)) uncodedByName.set(d.name.toLowerCase(), [...(uncodedByName.get(d.name.toLowerCase()) ?? []), d]);
   const byId = new Map(s.dishes.map((d) => [d.id, d]));
+  // 编码空着的行按菜名对上现有的菜（SM43：店主拿自己的表填，编码没抄过来；还没发编码的菜本来就这样对）。
+  // 别的行按编码、留底认走了的不算（那一道可能在表里改了名，这一行的菜名正好是它的旧名字）
+  const claimed = new Set<number>();
+  for (const r of rows) {
+    const d = r.itemId !== undefined ? byId.get(r.itemId) : r.code ? byCode.get(r.code.toUpperCase()) : undefined;
+    if (d) claimed.add(d.id);
+  }
+  const byName = new Map<string, DishNow[]>();
+  for (const d of s.dishes) {
+    if (claimed.has(d.id)) continue;
+    const k = d.name.trim().toLowerCase();
+    byName.set(k, [...(byName.get(k) ?? []), d]);
+  }
+  let matchedByName = 0;
   const stationByName = (n: string) => s.stations.find((x) => x.name.trim().toLowerCase() === n.trim().toLowerCase());
   const seenCodes = new Map<string, number>();
   const seenIds = new Set<number>();
@@ -705,7 +811,7 @@ function planSheet(s: SheetState, rows: DishSheetRow[], opts: { actor: Actor; ex
   const zoneOf = (name: string) => s.zones.find((z) => z.name === name) ?? s.allZones.find((z) => z.name === name && z.id !== s.roomsZone?.id);
   for (const r of rows) {
     const label = r.name || `第 ${r.row} 行`;
-    const bad = (message: string) => issues.push({ row: r.row, name: label, message });
+    const bad = (message: string, field?: DishSheetField) => issues.push({ row: r.row, name: label, message, ...(field ? { field } : {}) });
     const before = issues.length;
     let cur: DishNow | undefined;
     if (r.itemId !== undefined) {
@@ -716,49 +822,54 @@ function planSheet(s: SheetState, rows: DishSheetRow[], opts: { actor: Actor; ex
       }
     } else if (r.code) {
       cur = byCode.get(r.code.toUpperCase());
-      if (!cur) bad(`SKU 编码「${r.code}」在菜品里找不到（新菜编码空着，上传后发号）`);
+      if (!cur) bad(`SKU 编码「${r.code}」在菜品里找不到（新菜编码空着，上传后发号）`, 'code');
       const dup = seenCodes.get(r.code.toUpperCase());
-      if (dup !== undefined) bad(`SKU 编码「${r.code}」和第 ${dup} 行重复了`);
+      if (dup !== undefined) bad(`SKU 编码「${r.code}」和第 ${dup} 行重复了`, 'code');
       seenCodes.set(r.code.toUpperCase(), r.row);
-    } else if (r.name && uncodedByName.get(r.name.toLowerCase())?.length === 1) {
-      cur = uncodedByName.get(r.name.toLowerCase())![0]!;
-      notes.push({ row: r.row, name: label, message: '这道菜商品库还没发编码：按菜名对上了（发了号以后导出的表里就有编码）' });
+    } else if (r.name) {
+      const found = byName.get(r.name.trim().toLowerCase()) ?? [];
+      if (found.length > 1) bad(`有 ${found.length} 道菜都叫「${r.name}」：SKU 编码填上要改的那一道（${found.map((d) => d.code || '还没发编码').join('、')}）`, 'code');
+      else if (found.length === 1) {
+        cur = found[0]!;
+        if (!cur.code) notes.push({ row: r.row, name: label, message: '这道菜商品库还没发编码：按菜名对上了（发了号以后导出的表里就有编码）' });
+        else matchedByName += 1;
+      }
     }
     if (cur) {
-      if (seenIds.has(cur.id)) bad(`「${cur.name}」在表里出现了两次`);
+      if (seenIds.has(cur.id)) bad(`「${cur.name}」在表里出现了两次`, 'code');
       seenIds.add(cur.id);
     }
-    if (!r.name) bad('菜品名称不能空着');
-    else if (r.name.length > MAX_DISH_NAME) bad(`菜品名称最多 ${MAX_DISH_NAME} 个字`);
+    if (!r.name) bad('菜品名称不能空着', 'name');
+    else if (r.name.length > MAX_DISH_NAME) bad(`菜品名称最多 ${MAX_DISH_NAME} 个字`, 'name');
     const nameKey = r.name.toLowerCase();
     if (r.name) {
       const dup = seenNames.get(nameKey);
-      if (dup !== undefined) bad(`菜名和第 ${dup} 行重复了（同名的菜请在名字上区分，如「牛肉面（自助）」）`);
+      if (dup !== undefined) bad(`菜名和第 ${dup} 行重复了（同名的菜请在名字上区分，如「牛肉面（自助）」）`, 'name');
       seenNames.set(nameKey, r.row);
     }
-    if (r.meals.length === 0) bad('出餐时间至少勾一个');
-    if (r.zones.length === 0 && !r.rooms) bad('出餐位置至少勾一个');
+    if (r.meals.length === 0) bad('出餐时间至少勾一个', 'meals');
+    if (r.zones.length === 0 && !r.rooms) bad('出餐位置至少勾一个', 'zones');
     const zoneIds: number[] = [];
     for (const zn of r.zones) {
       const z = zoneOf(zn);
-      if (!z) bad(`出餐位置「${zn}」现在没有了`);
+      if (!z) bad(`出餐位置「${zn}」现在没有了`, 'zones');
       else zoneIds.push(z.id);
     }
     // 档口：档口1 必填；停用的档口只有原来就挂着的能留
     const main = r.station ? stationByName(r.station) : undefined;
-    if (!r.station) bad('档口1 必填（主档口）');
-    else if (!main) bad(`档口1「${r.station}」不是现在的档口`);
-    else if (!main.active && main.id !== cur?.stationId) bad(`档口「${main.name}」已停用，请换一个`);
+    if (!r.station) bad('档口1 必填（主档口）', 'station');
+    else if (!main) bad(`档口1「${r.station}」不是现在的档口`, 'station');
+    else if (!main.active && main.id !== cur?.stationId) bad(`档口「${main.name}」已停用，请换一个`, 'station');
     const coStations: { stationId: number; task: string }[] = [];
     for (const c of r.coStations) {
       const st = stationByName(c.name);
-      if (!st) bad(`同时出单档口「${c.name}」不是现在的档口`);
-      else if (main && st.id === main.id) bad(`档口2、档口3 不能和档口1 一样（「${st.name}」）`);
-      else if (!st.active && !cur?.coStations.some((x) => x.stationId === st.id)) bad(`档口「${st.name}」已停用，请换一个`);
-      else if (coStations.some((x) => x.stationId === st.id)) bad(`档口「${st.name}」写重复了`);
+      if (!st) bad(`同时出单档口「${c.name}」不是现在的档口`, 'co');
+      else if (main && st.id === main.id) bad(`档口2、档口3 不能和档口1 一样（「${st.name}」）`, 'co');
+      else if (!st.active && !cur?.coStations.some((x) => x.stationId === st.id)) bad(`档口「${st.name}」已停用，请换一个`, 'co');
+      else if (coStations.some((x) => x.stationId === st.id)) bad(`档口「${st.name}」写重复了`, 'co');
       // 几个档口要在同一处（SM13，菜跟着档口1 走）：原来就挂着的照旧（原样导出再传回不变），新写的不在同一处报错
       else if (main && st.outlet !== main.outlet && !cur?.coStations.some((x) => x.stationId === st.id)) {
-        bad(`档口「${st.name}」属于${DINING_OUTLET_LABELS[st.outlet]}，和档口1「${main.name}」（${DINING_OUTLET_LABELS[main.outlet]}）不在同一处`);
+        bad(`档口「${st.name}」属于${DINING_OUTLET_LABELS[st.outlet]}，和档口1「${main.name}」（${DINING_OUTLET_LABELS[main.outlet]}）不在同一处`, 'co');
       } else coStations.push({ stationId: st.id, task: c.task });
     }
     // 表里只有档口2、档口3 两格；菜品管理里加的第 3 个同时出单档口照原样留着（MAX_PRINT_STATIONS = 3）
@@ -769,7 +880,7 @@ function planSheet(s: SheetState, rows: DishSheetRow[], opts: { actor: Actor; ex
         notes.push({ row: r.row, name: label, message: `第 3 个同时出单档口「${c.name}」表里没有格子，照原样留着（要改在菜品管理里改）` });
       }
     }
-    if (r.price === null && cur) bad('售价不能空着（新菜才能空着，先记成草稿）');
+    if (r.price === null && cur) bad('售价不能空着（新菜才能空着，先记成草稿）', 'price');
     // 出品口跟着档口1 所属的那一处（第 4.2 节）；档口1 没换的照这道菜原来的出品口（SM13 原来就这样挂着的照旧：
     // 升级时档口按挂着的多数推算，少数几道原样导出再传回不能被挪到别处——餐厅的菜变成水吧的，点单、出餐全跟着变）
     const outlet = cur && main && main.id === cur.stationId ? cur.slot.outlet : (main?.outlet ?? cur?.slot.outlet ?? 'restaurant');
@@ -777,25 +888,26 @@ function planSheet(s: SheetState, rows: DishSheetRow[], opts: { actor: Actor; ex
     if (outlet === 'fruit') {
       if (group) notes.push({ row: r.row, name: label, message: `档口「${main?.name ?? ''}」属于果吧，果吧不分类，「分类」这一格不管` });
       group = '';
-    } else if (!group) bad(`${DINING_OUTLET_LABELS[outlet]}的菜要填分类（点单页的分类）`);
-    else if (group.length > MAX_DINING_GROUP_NAME || DISH_GROUP_BAD.test(group)) bad(`分类「${group}」最多 ${MAX_DINING_GROUP_NAME} 个字，不带空格、冒号`);
+    } else if (!group) bad(`${DINING_OUTLET_LABELS[outlet]}的菜要填分类（点单页的分类）`, 'group');
+    else if (group.length > MAX_DINING_GROUP_NAME || DISH_GROUP_BAD.test(group)) bad(`分类「${group}」最多 ${MAX_DINING_GROUP_NAME} 个字，不带空格、冒号`, 'group');
     // 水吧饮品的温度、糖度（docs/WATER_DRINKS.md）：只给水吧的饮品填；换上以后连同别的做法一起核对上限与重名
     const water: Partial<Record<WaterField, WaterChoice[]>> = {};
     for (const w of DISH_SHEET_WATER) {
       const raw = r[w.key];
       if (raw === undefined) continue;
       if (outlet !== 'water') {
-        if (raw.trim()) bad(`「${w.head}」只给水吧的饮品填：这道菜属于${DINING_OUTLET_LABELS[outlet]}，空着`);
+        if (raw.trim()) bad(`「${w.head}」只给水吧的饮品填：这道菜属于${DINING_OUTLET_LABELS[outlet]}，空着`, w.key);
         continue;
       }
       const p = parseWaterChoices(raw, w.head);
-      if (!p.ok) bad(p.message);
+      if (!p.ok) bad(p.message, w.key);
       else water[w.key] = p.choices;
     }
     let methods: MethodSet | null = null;
     if (Object.keys(water).length) {
       const merged = mergeWater(cur?.methods ?? { options: [], groups: [] }, water);
-      if (!merged.ok) bad(merged.message);
+      // 弹窗里温度、糖度两格一起给改
+      if (!merged.ok) bad(merged.message, merged.message.includes('温度') ? 'temp' : 'sugar');
       else methods = { options: merged.options, groups: merged.groups };
     }
     if (issues.length > before) continue;
@@ -872,11 +984,16 @@ function planSheet(s: SheetState, rows: DishSheetRow[], opts: { actor: Actor; ex
   const renamedAway = new Set(items.filter((i) => i.id !== null).map((i) => i.id!));
   for (const i of items.filter((x) => x.id === null)) {
     const clash = s.dishes.find((d) => d.name.toLowerCase() === i.row.name.toLowerCase() && !renamedAway.has(d.id));
-    if (clash) issues.push({ row: i.row.row, name: i.row.name, message: `已经有一道「${clash.name}」（${clash.active ? '在售' : '下架了'}，不在表里）：同名请在名字上区分` });
+    if (clash) issues.push({ row: i.row.row, name: i.row.name, message: `已经有一道「${clash.name}」（${clash.active ? '在售' : '下架了'}，不在表里）：同名请在名字上区分`, field: 'name' });
   }
+  if (matchedByName) notes.unshift({ row: 0, name: '', message: `编码空着的 ${matchedByName} 行按菜名对上了现有的菜：改这几道，不新加（变更清单里写着编码）` });
   const outlets = opts.outlets ?? [...new Set(items.map((i) => i.slot.outlet))];
   const inSheet = new Set(items.filter((i) => i.id !== null).map((i) => i.id!));
-  const stops = s.dishes.filter((d) => d.active && outlets.includes(d.slot.outlet) && !inSheet.has(d.id));
+  // 表里没有的停售（SM21）；弹窗里点了「留着在售」的不停（SM43）
+  const keep = new Set(opts.keep ?? []);
+  const absent = s.dishes.filter((d) => d.active && outlets.includes(d.slot.outlet) && !inSheet.has(d.id));
+  const stops = absent.filter((d) => !keep.has(d.id));
+  const kept = absent.filter((d) => keep.has(d.id));
   for (const d of stops) {
     if (!can(opts.actor, DISH_OUTLET_PERMISSIONS[d.slot.outlet])) issues.push({ row: 0, name: d.name, message: `没有${DINING_OUTLET_LABELS[d.slot.outlet]}的菜品维护权限，不能停售「${d.name}」` });
   }
@@ -919,7 +1036,7 @@ function planSheet(s: SheetState, rows: DishSheetRow[], opts: { actor: Actor; ex
   if (opts.exportedAt) {
     for (const i of items) if (i.id !== null && i.kind && byId.get(i.id)!.updatedAt > opts.exportedAt) i.details.push('（导出以后又在菜品管理里改过，以表为准）');
   }
-  return { issues, notes, items, stops, outlets, groups, sorts, reordered };
+  return { issues, notes, items, stops, kept, outlets, groups, sorts, reordered };
 }
 
 /** 新的水吧饮品在变更清单上多写一句温度、糖度 */
@@ -947,7 +1064,14 @@ function previewOf(fileName: string, rows: DishSheetRow[], p: Plan, exportedAt: 
             : i.details,
         ...(i.id && exportedAt && byId.get(i.id)!.updatedAt > exportedAt ? { editedSinceExport: true } : {}),
       })),
-    ...p.stops.map((d) => ({ kind: 'stop' as const, row: null, code: d.code, name: d.name, details: [`${DINING_OUTLET_LABELS[d.slot.outlet]}的菜，表里没有：停售（不删，能再上架）`] })),
+    ...p.stops.map((d) => ({
+      kind: 'stop' as const,
+      row: null,
+      code: d.code,
+      name: d.name,
+      itemId: d.id,
+      details: [`${DINING_OUTLET_LABELS[d.slot.outlet]}的菜，表里没有：停售（不删，能再上架）`],
+    })),
   ];
   const count = (k: DishSheetChangeKind) => changes.filter((c) => c.kind === k).length;
   return {
@@ -961,6 +1085,9 @@ function previewOf(fileName: string, rows: DishSheetRow[], p: Plan, exportedAt: 
     reordered: p.reordered,
     groups: p.groups,
     exportedAt,
+    kept: p.kept.map((d) => ({ itemId: d.id, code: d.code, name: d.name })),
+    stations: s.stations.filter((x) => x.active).map((x) => x.name),
+    zoneNames: s.zones.map((z) => z.name),
   };
 }
 
@@ -978,7 +1105,9 @@ async function previewUpload(db: Db, raw: unknown, ctx: OpContext): Promise<Dish
   const f = parse(PreviewInput, raw);
   const s = await loadSheetState(db);
   const parsed = parseUpload(f, s);
-  const p = planSheet(s, parsed.rows, { actor: ctx.actor, exportedAt: parsed.exportedAt });
+  applyFixes(parsed, f.fixes);
+  if (parsed.rows.length === 0) throw unprocessable('IMPORT_EMPTY', '表里的行都不要了：没有要传的');
+  const p = planSheet(s, parsed.rows, { actor: ctx.actor, exportedAt: parsed.exportedAt, keep: f.keep });
   p.issues.unshift(...parsed.issues);
   const out = previewOf(f.fileName, parsed.rows, p, parsed.exportedAt, s);
   return { ...out, digest: digestOf(parsed.rows, p, s) };
@@ -991,6 +1120,8 @@ const ApplyInput = z.object({
   fileName: z.string().trim().max(120).default(''),
   rows: z.array(RowSchema).min(1).max(MAX_DISH_SHEET_ROWS),
   exportedAt: z.string().max(40).nullable().default(null),
+  /** 表里没有、留着在售的菜（SM43，预览给的 kept 原样带回） */
+  keep: z.array(z.number().int().positive()).max(MAX_DISH_SHEET_ROWS).default([]),
   digest: z.string().regex(/^[0-9a-f]{64}$/, '摘要不对，请重新上传'),
 });
 
@@ -1103,15 +1234,15 @@ async function applyPlan(
   tx: Tx,
   ctx: OpContext,
   rows: DishSheetRow[],
-  opts: { digest: string; exportedAt: string | null; outlets?: DiningOutlet[]; rollback?: boolean; reason: string },
+  opts: { digest: string; exportedAt: string | null; outlets?: DiningOutlet[]; rollback?: boolean; keep?: readonly number[]; reason: string },
 ): Promise<{ changed: number; counts: DishSheetPreview['counts']; before: DishSheetRow[]; after: DishSheetRow[]; outlets: DiningOutlet[]; summary: string }> {
   // 先按锁外看到的确定要锁哪些菜（锁住以后重算，摘要对不上就整笔拒绝，不会漏锁）
   const peek = await loadSheetState(tx);
-  const peekPlan = planSheet(peek, rows, { actor: ctx.actor, exportedAt: opts.exportedAt, outlets: opts.outlets, rollback: opts.rollback });
+  const peekPlan = planSheet(peek, rows, { actor: ctx.actor, exportedAt: opts.exportedAt, outlets: opts.outlets, rollback: opts.rollback, keep: opts.keep });
   const ids = [...new Set([...peekPlan.items.flatMap((i) => (i.id ? [i.id] : [])), ...peekPlan.stops.map((d) => d.id), ...peekPlan.sorts.keys()])];
   await lockItems(tx, ids);
   const s = await loadSheetState(tx);
-  const p = planSheet(s, rows, { actor: ctx.actor, exportedAt: opts.exportedAt, outlets: opts.outlets, rollback: opts.rollback });
+  const p = planSheet(s, rows, { actor: ctx.actor, exportedAt: opts.exportedAt, outlets: opts.outlets, rollback: opts.rollback, keep: opts.keep });
   if (p.issues.length) throw unprocessable('DISH_SHEET_INVALID', `表里有 ${p.issues.length} 处问题，请重新上传核对`, { issues: p.issues.slice(0, 50) });
   if (digestOf(rows, p, s) !== opts.digest) throw conflict('IMPORT_CHANGED', '上传以后菜品又被改过，请重新上传核对一遍');
   const pre = previewOf('', rows, p, opts.exportedAt, s);
@@ -1213,7 +1344,7 @@ async function applyPlan(
   const drafts = created.filter((c) => c.draft);
   if (drafts.length) await writeDishDrafts(tx, new Map(drafts.map((c) => [c.id, ['价格' as const]])), ctx.actor.id);
   const after = sheetRowsNow(await loadSheetState(tx), p.outlets);
-  const summary = `新增 ${pre.counts.new}、修改 ${pre.counts.update}、重新上架 ${pre.counts.resume}、停售 ${pre.counts.stop}${p.reordered ? `、调了 ${p.reordered} 道的先后` : ''}`;
+  const summary = `新增 ${pre.counts.new}、修改 ${pre.counts.update}、重新上架 ${pre.counts.resume}、停售 ${pre.counts.stop}${p.kept.length ? `、表里没有留着在售 ${p.kept.length}` : ''}${p.reordered ? `、调了 ${p.reordered} 道的先后` : ''}`;
   return { changed: pre.changes.length, counts: pre.counts, before, after, outlets: p.outlets, summary };
 }
 
@@ -1221,7 +1352,7 @@ async function applyUpload(deps: Deps, raw: unknown, ctx: OpContext): Promise<Di
   const { clientKey: key, ...input } = parse(ApplyInput, raw);
   const rows = input.rows as DishSheetRow[];
   const run = await runDishOp(deps, { key, opType: 'sheet', requestHash: hashRequest(input), staffId: ctx.actor.id }, async (tx) => {
-    const done = await applyPlan(tx, ctx, rows, { digest: input.digest, exportedAt: input.exportedAt, reason: `上传菜品表${input.fileName ? `「${input.fileName}」` : ''}` });
+    const done = await applyPlan(tx, ctx, rows, { digest: input.digest, exportedAt: input.exportedAt, keep: input.keep, reason: `上传菜品表${input.fileName ? `「${input.fileName}」` : ''}` });
     const [up] = await tx<{ id: number }[]>`
       INSERT INTO dish_sheet_uploads (kind, file_name, before_rows, after_rows, summary, staff_id)
       VALUES ('upload', ${input.fileName}, ${tx.json(done.before as never)}, ${tx.json(done.after as never)}, ${done.summary}, ${ctx.actor.id})

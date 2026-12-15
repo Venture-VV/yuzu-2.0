@@ -101,12 +101,40 @@ export const mealsText = (meals: readonly MealPeriodKey[]): string =>
 export const coStationsText = (list: readonly { name: string; task: string }[]): string => list.map((c) => (c.task ? `${c.name}（${c.task}）` : c.name)).join('、');
 export const locationsText = (r: Pick<DishSheetRow, 'zones' | 'rooms'>): string => [...r.zones, ...(r.rooms ? [DISH_SHEET_ROOMS] : [])].join('、') || '（没勾）';
 
+/** 一处问题指的是哪一格：上传弹窗里就地给那一格的输入框改（店主 2026-12-15「应该在这个弹窗里全部都弄好」，SM43） */
+export type DishSheetField = 'code' | 'name' | 'group' | 'meals' | 'zones' | 'station' | 'co' | 'price' | 'temp' | 'sugar';
+
 /** 一处问题：哪一行、哪道菜、什么问题（有一处整份不生效） */
 export interface DishSheetIssue {
   row: number;
   name: string;
   message: string;
+  /** 改哪一格能解决；没有 = 弹窗里改不了（表头、权限、整份的） */
+  field?: DishSheetField;
 }
+
+/**
+ * 在上传弹窗里就地改的一行（SM43）：只改这一次上传，选的文件不动。给了的格子换掉表里的那一格（写法和表里一样：
+ * 售价写元，温度、糖度用「/」隔开）；skip = 这一行不要了（不新加、不改；它对上的菜表里没有了，照 SM21 停售）
+ */
+export interface DishSheetFix {
+  row: number;
+  skip?: boolean;
+  code?: string;
+  name?: string;
+  group?: string;
+  meals?: MealPeriodKey[];
+  zones?: string[];
+  rooms?: boolean;
+  station?: string;
+  /** 档口2、档口3（同时出单档口），最多两个 */
+  co?: { name: string; task: string }[];
+  price?: string;
+  temp?: string;
+  sugar?: string;
+}
+/** 一次最多就地改多少行 */
+export const MAX_DISH_SHEET_FIXES = 500;
 
 /** 变更清单的一项 */
 export type DishSheetChangeKind = 'new' | 'update' | 'stop' | 'resume';
@@ -121,6 +149,8 @@ export interface DishSheetChange {
   details: string[];
   /** 导出以后又在菜品管理里改过（SM20：以表为准） */
   editedSinceExport?: boolean;
+  /** 停售的那道菜（弹窗里点「留着在售」用，SM43） */
+  itemId?: number;
 }
 
 /** 上传预览（只读）：有问题的整份不生效；没问题的列变更清单，确认后带着 rows 与 digest 提交 */
@@ -141,6 +171,11 @@ export interface DishSheetPreview {
   groups: Partial<Record<'restaurant' | 'water', string[]>>;
   /** 表里「说明」页记的导出时间（导出以后又在页面上改过的标出来，SM20）；提交时原样带回 */
   exportedAt: string | null;
+  /** 表里没有、点了「留着在售」的菜（SM43）：不停售；提交时把编号原样带回 */
+  kept: { itemId: number; code: string; name: string }[];
+  /** 就地改时选的：在用的档口、表里的出餐位置（不含「其他包房」） */
+  stations: string[];
+  zoneNames: string[];
   digest: string;
 }
 
