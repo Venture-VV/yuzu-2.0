@@ -1,6 +1,7 @@
 // 8.0.20 客房点餐与会员联动房价（docs/ERP_V8020.md 第 5、6 节，JX-F / JX-G / JX7 / JX8；迁移 139）。
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import type { BenefitCatalog } from '../src/shared/benefits';
 import type { CheckoutPreview } from '../src/shared/checkout';
 import { rechargeOutcome, type MemberGradeInfo, type MembershipRules } from '../src/shared/membership';
@@ -85,8 +86,8 @@ beforeAll(async () => {
 }, 60_000);
 afterAll(async () => ctx.close());
 
-describe('会员联动房价', () => {
-  it('房型的会员价：某一档起的价，要低于门市价、同一档只能一个；不传不动、传空清掉；门市价不能降到会员价以下', async () => {
+test('会员联动房价', async ({ step }) => {
+  await step('房型的会员价：某一档起的价，要低于门市价、同一档只能一个；不传不动、传空清掉；门市价不能降到会员价以下', async () => {
     expect((await saveType({ memberPrices: [{ grade: 3, price: 30000 }] })).status).toBe(400);
     expect(
       (
@@ -117,8 +118,7 @@ describe('会员联动房价', () => {
     // 店员不能改
     expect((await api(ctx.app, ctx.clerk, 'PUT', `/api/admin/rooms/types/${typeId}`, { name: '会员价大床房', kind: 'daily', price: 30000, memberPrices: [] })).status).toBe(403);
   });
-
-  it('报价：散客与没到那一档的会员是门市价；L3、L4 用 L3 起的价，L5 用 L5 起的价；入住按报价，对不上拒绝并给出现在的价', async () => {
+  await step('报价：散客与没到那一档的会员是门市价；L3、L4 用 L3 起的价，L5 用 L5 起的价；入住按报价，对不上拒绝并给出现在的价', async () => {
     const guest = await enter(null);
     const l1 = await enter(await member('一档会员', 1000));
     const l3id = await member('三档会员', 30000);
@@ -143,8 +143,7 @@ describe('会员联动房价', () => {
     const g2 = await enter(null);
     expect((await checkin('H503', g2.tagCode, 26000)).body.error).toMatchObject({ code: 'PRICE_CHANGED', details: { rate: 30000 } });
   });
-
-  it('不叠加、取低的：发布了客房折扣以后，折后价更低的不用会员价；已经按会员价入住的房费结账时不再打会员折扣', async () => {
+  await step('不叠加、取低的：发布了客房折扣以后，折后价更低的不用会员价；已经按会员价入住的房费结账时不再打会员折扣', async () => {
     // 之前按会员价入住的三档会员：现在发布 QY-011（客房房费 L3 7.5 折）
     const catalog = (await api(ctx.app, ctx.owner, 'GET', '/api/benefits')).body as BenefitCatalog;
     const qy = catalog.items.find((b) => b.code === 'QY-011')!;

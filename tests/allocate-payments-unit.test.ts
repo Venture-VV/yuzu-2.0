@@ -1,10 +1,11 @@
 // 收款区收的几笔钱按张拆（团员一起离场 CX80、锁牌外出 AW3，店主 2026-12-13「收钱方式跟收银一样就行」）：按张的先后每张收它那一份，
 // 一笔不够一张的接着用下一笔，一笔给了一张有剩的接着给下一张；合计对不上报错；应收为 0 的那张不分。不要数据库。
-import { describe, expect, it } from 'vitest';
+import { expect } from 'vitest';
+import { test } from './steps';
 import { allocatePayments } from '../src/shared/tag-deposit';
 
-describe('几笔钱按张拆（allocatePayments）', () => {
-  it('一笔一张；一笔拆给两张；两笔给一张', () => {
+test('几笔钱按张拆（allocatePayments）', async ({ step }) => {
+  await step('一笔一张；一笔拆给两张；两笔给一张', () => {
     expect(allocatePayments([8800], [8800])).toEqual([{ card: 0, payment: 0, amount: 8800 }]);
     expect(allocatePayments([10_000, 7_600], [8800, 8800])).toEqual([
       { card: 0, payment: 0, amount: 8800 },
@@ -16,20 +17,17 @@ describe('几笔钱按张拆（allocatePayments）', () => {
       { card: 0, payment: 1, amount: 3800 },
     ]);
   });
-
-  it('应收为 0 的那张不分；正好用完一笔接着下一笔', () => {
+  await step('应收为 0 的那张不分；正好用完一笔接着下一笔', () => {
     expect(allocatePayments([100, 200], [0, 100, 0, 200])).toEqual([
       { card: 1, payment: 0, amount: 100 },
       { card: 3, payment: 1, amount: 200 },
     ]);
   });
-
-  it('合计对不上报错（调用方先核对，这里兜底）', () => {
+  await step('合计对不上报错（调用方先核对，这里兜底）', () => {
     expect(() => allocatePayments([100], [101])).toThrow();
     expect(() => allocatePayments([101], [100])).toThrow();
   });
-
-  it('随便拆：每张分到的正好是它的应收，每笔用掉的正好是它的金额', () => {
+  await step('随便拆：每张分到的正好是它的应收，每笔用掉的正好是它的金额', () => {
     let seed = 7;
     const rnd = (n: number) => {
       seed = (seed * 48_271) % 2_147_483_647;

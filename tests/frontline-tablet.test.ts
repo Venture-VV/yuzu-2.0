@@ -3,6 +3,7 @@
 // 认读卡器、去重、恢复框里的字是共用部件 deskCard.ts 的事（tests/frontline-deskcard.test.ts）。
 
 import { describe, expect, it } from 'vitest';
+import { test } from './steps';
 import type { KitchenItem, TablesBoard } from '../src/shared/dining';
 import { DEFAULT_MEAL_PERIODS } from '../src/shared/dining-meals';
 import {
@@ -85,16 +86,15 @@ const table = (name: string, session: { id: number; guests: number } | null = nu
     },
   }) as unknown as BoardTable;
 
-describe('出品单按桌归成一行', () => {
-  it('桌台的按桌号、平板扫桌上码的按送到的桌、送客房的按房号、其余按手牌', () => {
+test('出品单按桌归成一行', async ({ step }) => {
+  await step('桌台的按桌号、平板扫桌上码的按送到的桌、送客房的按房号、其余按手牌', () => {
     expect(rowKeyOf(item({ tableName: 'A01' }))).toMatchObject({ key: 't:A01', kind: 'table', label: 'A01' });
     expect(rowKeyOf(item({ deliverTo: 'B02' }))).toMatchObject({ key: 't:B02', kind: 'table', label: 'B02' });
     expect(rowKeyOf(item({ deliverRoom: '301' }))).toMatchObject({ key: 'r:301', kind: 'room', label: '房 301' });
     expect(rowKeyOf(item({ deliverTo: '房 T301' }))).toMatchObject({ key: 'r:T301', kind: 'room' });
     expect(rowKeyOf(item({ tagCode: 'A8099' }))).toMatchObject({ key: 'g:A8099', kind: 'tag', label: '手牌 A8099' });
   });
-
-  it('同一张桌的桌台点单与平板单合成一行；桌台开着没点菜的也列；只有退了的菜不列；排序固定', () => {
+  await step('同一张桌的桌台点单与平板单合成一行；桌台开着没点菜的也列；只有退了的菜不列；排序固定', () => {
     const rows = buildRows(
       [
         item({ tableName: 'A01', status: 'done', doneAt: ago(1) }),
@@ -115,8 +115,7 @@ describe('出品单按桌归成一行', () => {
     expect(rows[1]!.open).toHaveLength(0);
     expect(rows[2]!.tone).toBe('ok');
   });
-
-  it('结账离店的手牌、等叫、整单备注都记下；颜色：卡住了红、等叫或离店黄、在做蓝、上齐绿', () => {
+  await step('结账离店的手牌、等叫、整单备注都记下；颜色：卡住了红、等叫或离店黄、在做蓝、上齐绿', () => {
     const [r] = buildRows([item({ deliverTo: 'A05', hold: true, visitClosed: true, orderNote: '少辣' })], [], NOW, 15);
     expect(r!.hold).toHaveLength(1);
     expect(r!.closedTags).toEqual(['A8062']);
@@ -125,7 +124,7 @@ describe('出品单按桌归成一行', () => {
     const [bad] = buildRows([item({ deliverTo: 'A06', createdAt: ago(20) })], [], NOW, 15);
     expect(bad!.tone).toBe('bad');
   });
-  it('客人结账走了：上过的、退了的不列（上一拨客人的），没上的照样列、提醒已结账离店', () => {
+  await step('客人结账走了：上过的、退了的不列（上一拨客人的），没上的照样列、提醒已结账离店', () => {
     const rows = buildRows(
       [
         item({ deliverTo: 'A07', status: 'served', visitClosed: true }),
@@ -156,21 +155,21 @@ describe('卡住了（需求方 3 A：按每一步，能用现成数据算的就
     expect(stuckOf(item({ status: 'served', doneAt: ago(30) }), NOW, 15)).toBeNull();
     expect(stuckOf(item({ status: 'cancelled', createdAt: ago(30) }), NOW, 15)).toBeNull();
   });
-  it('厨房屏停用（菜品 SKU 表第 2 批 2c，SM22）：出单就算出餐的不算「出餐几分钟还没上」', () => {
-    expect(stuckOf(item({ status: 'done', doneAt: ago(30), paper: true }), NOW, 15)).toBeNull();
-  });
-  it('全店卡住的按卡得久的排前面', () => {
-    const rows = buildRows([item({ deliverTo: 'A01', createdAt: ago(16) }), item({ deliverTo: 'B01', status: 'done', doneAt: ago(9) }), item({ deliverTo: 'B01', createdAt: ago(30) })], [], NOW, 15);
-    expect(allStuck(rows).map((s) => [s.row.label, s.minutes])).toEqual([
-      ['B01', 30],
-      ['A01', 16],
-      ['B01', 9],
-    ]);
+  test('厨房屏停用和积压顺序', async ({ step }) => {
+    await step('厨房屏停用（菜品 SKU 表第 2 批 2c，SM22）：出单就算出餐的不算「出餐几分钟还没上」', () => expect(stuckOf(item({ status: 'done', doneAt: ago(30), paper: true }), NOW, 15)).toBeNull());
+    await step('全店卡住的按卡得久的排前面', () => {
+      const rows = buildRows([item({ deliverTo: 'A01', createdAt: ago(16) }), item({ deliverTo: 'B01', status: 'done', doneAt: ago(9) }), item({ deliverTo: 'B01', createdAt: ago(30) })], [], NOW, 15);
+      expect(allStuck(rows).map((s) => [s.row.label, s.minutes])).toEqual([
+        ['B01', 30],
+        ['A01', 16],
+        ['B01', 9],
+      ]);
+    });
   });
 });
 
-describe('划菜、步骤', () => {
-  it('只有已出餐、还有没上的份数才能划；步骤照柚子四步', () => {
+test('划菜、步骤', async ({ step }) => {
+  await step('只有已出餐、还有没上的份数才能划；步骤照柚子四步', () => {
     expect(servable(item({ status: 'done' }))).toBe(true);
     expect(servable(item({ status: 'done', quantity: 2, servedQty: 2 }))).toBe(false);
     expect(servable(item({ status: 'cooking' }))).toBe(false);
@@ -179,14 +178,14 @@ describe('划菜、步骤', () => {
     expect(stepText(item({ status: 'done', quantity: 3, servedQty: 1 }))).toBe('已出餐 · 已上 1/3');
     expect(stepText(item({ status: 'served' }))).toBe('已上菜');
   });
-  it('上了几份：空着是全部，1 到剩余', () => {
+  await step('上了几份：空着是全部，1 到剩余', () => {
     expect(parseServeQty('', 3)).toBe(3);
     expect(parseServeQty('2', 3)).toBe(2);
     expect(parseServeQty('4', 3)).toBeNull();
     expect(parseServeQty('0', 3)).toBeNull();
     expect(parseServeQty('两', 3)).toBeNull();
   });
-  it('人数：空着是手牌张数，1–99', () => {
+  await step('人数：空着是手牌张数，1–99', () => {
     expect(parseGuests('', 3)).toBe(3);
     expect(parseGuests('5', 3)).toBe(5);
     expect(parseGuests('0', 3)).toBeNull();
@@ -197,54 +196,52 @@ describe('划菜、步骤', () => {
 describe('输入框敲的是什么', () => {
   const rows = buildRows([item({ deliverTo: 'A05', tagCode: 'A8062' }), item({ tagCode: 'B8279' })], [table('A05'), table('B01')], NOW, 15);
   const names = ['A05', 'B01', 'B10'];
-  it('桌号（大小写、少写 0 都行）选中那一行', () => {
-    expect(matchRow('a5', rows)?.label).toBe('A05');
-    expect(parseInput('A05', rows, names)).toMatchObject({ kind: 'row' });
-  });
-  it('「桌号 手牌 手牌」是平板开台', () => {
-    expect(parseInput('b1 A8062 8095', rows, names)).toEqual({ kind: 'seat', table: 'B01', tags: ['A8062', '8095'] });
-  });
-  it('手牌（全号或只敲数字）找它的菜在哪一行；没有菜的也认成手牌', () => {
-    expect(rowOfTag('8062', rows)?.label).toBe('A05');
-    expect(parseInput('A8062', rows, names)).toMatchObject({ kind: 'tag', code: 'A8062' });
-    expect(parseInput('B8279', rows, names)).toMatchObject({ kind: 'tag', row: { label: '手牌 B8279' } });
-    expect(parseInput('A8999', rows, names)).toMatchObject({ kind: 'tag', row: null });
-  });
-  it('只敲数字找到的行，提示里写全号；开台只敲数字的按出品单里的手牌补全号（唯一一张才认）', () => {
-    expect(parseInput('8062', rows, names)).toMatchObject({ kind: 'tag', code: 'A8062', row: { label: 'A05' } });
-    expect(tagInRow('8062', rows[0]!)).toBe('A8062');
-    expect(tagByDigits('8062', rows)).toBe('A8062');
-    expect(tagByDigits('8999', rows)).toBeNull();
-    const twin = buildRows([item({ tagCode: 'A8062' }), item({ tagCode: 'B8062' })], [], NOW, 15);
-    expect(tagByDigits('8062', twin)).toBeNull();
-  });
-  it('只敲一张空桌的桌号（没点菜、表里没有这一行）：在这一桌平板开台', () => {
-    expect(parseInput('b1', rows, names)).toEqual({ kind: 'seat', table: 'B01', tags: [] });
-  });
-  it('别的按筛出来的；都对不上为 none', () => {
-    expect(filterRows(rows, '手牌').map((r) => r.label)).toEqual(['手牌 B8279']);
-    expect(parseInput('zzz', rows, names)).toEqual({ kind: 'none' });
-  });
-  it('桌号只认一张：a1 对不上 B01，b1 认 B01；10 号桌不和 1 号混', () => {
-    expect(tableOf('a1', names)).toBeNull();
-    expect(tableOf('b1', names)).toBe('B01');
-    expect(tableOf('b10', names)).toBe('B10');
-  });
-  it('表里一行都没显示：敲了字说「没有对得上」（一张有菜的桌都没有时补半句），没敲字才写空状态', () => {
-    expect(emptyNote(0, '')).toEqual({ kind: 'none' });
-    expect(emptyNote(0, '   ')).toEqual({ kind: 'none' });
-    expect(emptyNote(0, ' zzz ')).toEqual({ kind: 'nomatch', text: '没有对得上「zzz」的桌：现在还没有点菜的桌（空桌按 F2 平板开台）' });
-    expect(emptyNote(rows.length, 'zzz')).toEqual({ kind: 'nomatch', text: '没有对得上「zzz」的桌（是空桌的话按 F2 平板开台）' });
-    expect(filterRows([], 'zzz')).toEqual([]);
+  test('桌号匹配、空桌与筛选结果', async ({ step }) => {
+    await step('桌号（大小写、少写 0 都行）选中那一行', () => {
+      expect(matchRow('a5', rows)?.label).toBe('A05');
+      expect(parseInput('A05', rows, names)).toMatchObject({ kind: 'row' });
+    });
+    await step('「桌号 手牌 手牌」是平板开台', () => expect(parseInput('b1 A8062 8095', rows, names)).toEqual({ kind: 'seat', table: 'B01', tags: ['A8062', '8095'] }));
+    await step('手牌（全号或只敲数字）找它的菜在哪一行；没有菜的也认成手牌', () => {
+      expect(rowOfTag('8062', rows)?.label).toBe('A05');
+      expect(parseInput('A8062', rows, names)).toMatchObject({ kind: 'tag', code: 'A8062' });
+      expect(parseInput('B8279', rows, names)).toMatchObject({ kind: 'tag', row: { label: '手牌 B8279' } });
+      expect(parseInput('A8999', rows, names)).toMatchObject({ kind: 'tag', row: null });
+    });
+    await step('只敲数字找到的行，提示里写全号；开台只敲数字的按出品单里的手牌补全号（唯一一张才认）', () => {
+      expect(parseInput('8062', rows, names)).toMatchObject({ kind: 'tag', code: 'A8062', row: { label: 'A05' } });
+      expect(tagInRow('8062', rows[0]!)).toBe('A8062');
+      expect(tagByDigits('8062', rows)).toBe('A8062');
+      expect(tagByDigits('8999', rows)).toBeNull();
+      const twin = buildRows([item({ tagCode: 'A8062' }), item({ tagCode: 'B8062' })], [], NOW, 15);
+      expect(tagByDigits('8062', twin)).toBeNull();
+    });
+    await step('只敲一张空桌的桌号（没点菜、表里没有这一行）：在这一桌平板开台', () => expect(parseInput('b1', rows, names)).toEqual({ kind: 'seat', table: 'B01', tags: [] }));
+    await step('别的按筛出来的；都对不上为 none', () => {
+      expect(filterRows(rows, '手牌').map((r) => r.label)).toEqual(['手牌 B8279']);
+      expect(parseInput('zzz', rows, names)).toEqual({ kind: 'none' });
+    });
+    await step('桌号只认一张：a1 对不上 B01，b1 认 B01；10 号桌不和 1 号混', () => {
+      expect(tableOf('a1', names)).toBeNull();
+      expect(tableOf('b1', names)).toBe('B01');
+      expect(tableOf('b10', names)).toBe('B10');
+    });
+    await step('表里一行都没显示：敲了字说「没有对得上」（一张有菜的桌都没有时补半句），没敲字才写空状态', () => {
+      expect(emptyNote(0, '')).toEqual({ kind: 'none' });
+      expect(emptyNote(0, '   ')).toEqual({ kind: 'none' });
+      expect(emptyNote(0, ' zzz ')).toEqual({ kind: 'nomatch', text: '没有对得上「zzz」的桌：现在还没有点菜的桌（空桌按 F2 平板开台）' });
+      expect(emptyNote(rows.length, 'zzz')).toEqual({ kind: 'nomatch', text: '没有对得上「zzz」的桌（是空桌的话按 F2 平板开台）' });
+      expect(filterRows([], 'zzz')).toEqual([]);
+    });
   });
 });
 
-describe('餐段与刷卡', () => {
-  it('表头写现在是哪一餐（柚子默认餐段）', () => {
+test('餐段与刷卡', async ({ step }) => {
+  await step('表头写现在是哪一餐（柚子默认餐段）', () => {
     expect(mealNow(DEFAULT_MEAL_PERIODS, 12 * 60)?.label).toBe('午餐');
     expect(mealNow(DEFAULT_MEAL_PERIODS, 16 * 60)).toBeNull();
   });
-  it('刷卡：问手牌时填进去；问别的、正在提交时不读；平时找桌', () => {
+  await step('刷卡：问手牌时填进去；问别的、正在提交时不读；平时找桌', () => {
     expect(tabletSwipeRoute({ askTitle: '平板开台 · A05', askingTags: true, busy: null })).toEqual({ kind: 'fill' });
     expect(tabletSwipeRoute({ askTitle: '退菜原因 · A05', askingTags: false, busy: null })).toMatchObject({ kind: 'busy', text: expect.stringContaining('正在「退菜原因 · A05」这一步，刷卡没有读') });
     expect(tabletSwipeRoute({ askTitle: null, askingTags: false, busy: '给 A05 划菜' })).toMatchObject({ kind: 'busy', text: expect.stringContaining('正在给 A05 划菜') });

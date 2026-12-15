@@ -3,6 +3,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { materializeGroupStations } from '../src/server/modules/dining-v8224';
 import { lockDishLedger } from '../src/server/modules/dishes';
 import { frontdeskChecks } from '../src/server/modules/frontdesk/checks';
@@ -89,10 +90,10 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx.close());
 
-describe('菜单分组的默认档口（点心不再跑到中厨）', () => {
+test('菜单分组的默认档口（点心不再跑到中厨）', async ({ step }) => {
   // 菜品 SKU 表第 3 批 3a（SM8「小分类对应的是点餐页面的 tab，档口对应的是出单机」）：后台的分组默认档口与「单独设档口」删掉，
   // 出单只看菜自己配的档口；升级时（应用启动）把还存着的分组默认档口落到菜上，换算前后出单一样
-  it('升级换算：跟分组走的菜改成分组的档口，单独设了的、分组档口停用的不动；清掉餐饮规则里的分组默认档口，再换一次什么都不做', async () => {
+  await step('升级换算：跟分组走的菜改成分组的档口，单独设了的、分组档口停用的不动；清掉餐饮规则里的分组默认档口，再换一次什么都不做', async () => {
     expect((await api(ctx.app, boss, 'GET', '/api/admin/dining/group-stations')).status).toBe(404);
     expect((await api(ctx.app, boss, 'PUT', '/api/admin/dining/group-stations', { groupStations: {} })).status).toBe(404);
     expect((await api(ctx.app, boss, 'PUT', '/api/admin/dining/items/pinned', { items: [{ id: item['虾饼'], pinned: true }] })).status).toBe(404);
@@ -146,8 +147,7 @@ describe('菜单分组的默认档口（点心不再跑到中厨）', () => {
     expect(saved.body.rules.groupStations).toBeUndefined();
     expect((await api(ctx.app, boss, 'PUT', `/api/admin/dining/stations/${station['旧档口']}`, { name: '旧档口', active: true })).status).toBe(200);
   });
-
-  it('出品口没存的老菜换档口：先存上换之前的出品口与分类，不跟着新档口的名字变到水吧（Codex 审查）', async () => {
+  await step('出品口没存的老菜换档口：先存上换之前的出品口与分类，不跟着新档口的名字变到水吧（Codex 审查）', async () => {
     const r = await api(ctx.app, boss, 'POST', '/api/admin/dining/stations', { name: '水吧台' });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     const bar = r.body.stations.find((s: { name: string }) => s.name === '水吧台').id as number;
@@ -169,8 +169,7 @@ describe('菜单分组的默认档口（点心不再跑到中厨）', () => {
     await ctx.sql`UPDATE service_items SET station_id = ${station['中厨']!} WHERE station_id = ${bar}`;
     expect((await api(ctx.app, boss, 'PUT', `/api/admin/dining/stations/${bar}`, { name: '水吧台', active: false })).status).toBe(200);
   });
-
-  it('手工下的临时项目选了档口：记在餐饮、照常出厨房单；不选的照旧不进厨房；停用的档口拒绝', async () => {
+  await step('手工下的临时项目选了档口：记在餐饮、照常出厨房单；不选的照旧不进厨房；停用的档口拒绝', async () => {
     const v = await checkin();
     const post = (customLines: Record<string, unknown>[], total: number) =>
       api(ctx.app, ctx.clerk, 'POST', `/api/frontdesk/visits/${v}/charges`, { clientKey: randomUUID(), lines: [], customLines, expectedTotal: total });
@@ -205,8 +204,7 @@ describe('菜单分组的默认档口（点心不再跑到中厨）', () => {
     const checks = (await api(ctx.app, ctx.owner, 'GET', '/api/frontdesk/checks')).body as { key: string; ok: boolean; detail: string }[];
     expect(checks.filter((c) => !c.ok)).toEqual([]);
   });
-
-  it('8.2.5：临时项目进厨房也按出品口核对下单权限——没有「在餐厅下单」的不能借临时项目送进餐厅的档口（Codex 审查）', async () => {
+  await step('8.2.5：临时项目进厨房也按出品口核对下单权限——没有「在餐厅下单」的不能借临时项目送进餐厅的档口（Codex 审查）', async () => {
     const v = await checkin();
     const post = (customLines: Record<string, unknown>[], total: number) =>
       api(ctx.app, ctx.clerk, 'POST', `/api/frontdesk/visits/${v}/charges`, { clientKey: randomUUID(), lines: [], customLines, expectedTotal: total });
@@ -227,8 +225,8 @@ describe('菜单分组的默认档口（点心不再跑到中厨）', () => {
   });
 });
 
-describe('包房房型：低消、中消、只收房费；服务费门店默认', () => {
-  it('中消与桌台规则的先后（纯函数）', () => {
+test('包房房型：低消、中消、只收房费；服务费门店默认', async ({ step }) => {
+  await step('中消与桌台规则的先后（纯函数）', () => {
     const rt = { name: '中房', chargeMode: 'min_spend' as const, minSpend: 80000, midSpend: 50000, midStart: 14 * 60, midEnd: 17 * 60, midMaxGuests: 4, roomFee: 0 };
     expect(usesMidSpend(rt, { openedMinute: 15 * 60, guests: 8 })).toBe(true);
     expect(usesMidSpend(rt, { openedMinute: 19 * 60, guests: 4 })).toBe(true);
@@ -246,8 +244,7 @@ describe('包房房型：低消、中消、只收房费；服务费门店默认'
     expect(tableRuleOf({ minSpend: 0, serviceFeeBp: null, roomType: null }, store, { openedMinute: 0, guests: 2 }).serviceFeeBp).toBe(0);
     expect(tableRuleOf({ minSpend: 0, serviceFeeBp: null, roomType: null }, { ...store, serviceFeeScope: 'all' }, { openedMinute: 0, guests: 2 }).serviceFeeBp).toBe(1500);
   });
-
-  it('后台建房型、桌台挂房型；人数少用中消；桌台自己设的优先；只收房费的结账记一行房费；服务费跟门店默认', async () => {
+  await step('后台建房型、桌台挂房型；人数少用中消；桌台自己设的优先；只收房费的结账记一行房费；服务费跟门店默认', async () => {
     const add = (body: Record<string, unknown>) => api(ctx.app, boss, 'POST', '/api/admin/dining/room-types', body);
     expect((await api(ctx.app, ctx.clerk, 'POST', '/api/admin/dining/room-types', { name: '小房', chargeMode: 'min_spend', minSpend: 50000 })).status).toBe(403);
     expect((await add({ name: '小房', chargeMode: 'min_spend', minSpend: 50000, midSpend: 30000 })).status).toBe(400);
@@ -302,10 +299,10 @@ describe('包房房型：低消、中消、只收房费；服务费门店默认'
   });
 });
 
-describe('返台补低消', () => {
+test('返台补低消', async ({ step }) => {
   const back = (sessionId: number, body: Record<string, unknown>, cookie = boss) => api(ctx.app, cookie, 'POST', `/api/dining/tables/sessions/${sessionId}/return`, body);
 
-  it('转挂账的包房单：低消没够的返台回到桌台继续点；同一编号重提照第一次；低消够了不用返台；大厅不能返台', async () => {
+  await step('转挂账的包房单：低消没够的返台回到桌台继续点；同一编号重提照第一次；低消够了不用返台；大厅不能返台', async () => {
     const s = table.two!;
     expect((await api(ctx.app, ctx.clerk, 'POST', `/api/dining/tables/sessions/${s}/park`, { reason: '客人去泡池子，账先挂着' })).status).toBe(200);
     const key = randomUUID();
@@ -336,8 +333,7 @@ describe('返台补低消', () => {
     const [a] = await ctx.sql<{ detail: { from: string; minSpend: number } }[]>`SELECT detail FROM audit_logs WHERE action = 'table_return' AND target_id = ${s}`;
     expect(a!.detail).toMatchObject({ from: 'parked', minSpend: 30000 });
   });
-
-  it('已结账、补了低消的包房单：客人没走（待清台）时返台——反结账、自动记的几行作废、桌台回到用餐中；清了台的不能返台', async () => {
+  await step('已结账、补了低消的包房单：客人没走（待清台）时返台——反结账、自动记的几行作废、桌台回到用餐中；清了台的不能返台', async () => {
     // 包B：低消 200，服务费 0；点了 116，补足低消结账
     await saveTable('包B', { minSpend: 20000 });
     const s = table.four!;
@@ -393,8 +389,7 @@ describe('返台补低消', () => {
     const checks = (await api(ctx.app, ctx.owner, 'GET', '/api/frontdesk/checks')).body as { key: string; ok: boolean; detail: string }[];
     expect(checks.filter((c) => !c.ok)).toEqual([]);
   });
-
-  it('清了台（客人走了）的已结账单不能返台，整笔不反结账', async () => {
+  await step('清了台（客人走了）的已结账单不能返台，整笔不反结账', async () => {
     const s = await open(table['包A']!, 3);
     expect((await order(s, [{ itemId: item['小炒肉'], quantity: 1 }], 5800)).status).toBe(200);
     const p = await preview([s]);

@@ -3,7 +3,8 @@
 // 校验、零星采购超额的合并特批照样追加；试算列出每一级是谁、排链调整，没人能审的只提示不报错；清除后回到内置流程。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import { act, newDoc, setupPeople, yuan, type People } from './govflow-helpers';
 import { todayIn } from '../src/server/lib/dates';
 import { api, setup, type TestContext } from './helpers';
@@ -36,8 +37,8 @@ afterAll(async () => {
   await ctx.sql.end();
 });
 
-describe('阈值（WB4）', () => {
-  it('没改过的等于原来的常量（升级后行为不变），升级审核默认财总；员工能读到现在的阈值', async () => {
+test('阈值（WB4）', async ({ step }) => {
+  await step('没改过的等于原来的常量（升级后行为不变），升级审核默认财总；员工能读到现在的阈值', async () => {
     const cfg = await config();
     // 业财法 V2.0 第 1 批加的微信特批补登期限：预置 5 个工作日（原来写死 1 个）
     expect(cfg.rules).toEqual({ ...OLD, pettyEscalationRole: 'finance_chief', specialBackfillWorkdays: 5 });
@@ -46,8 +47,7 @@ describe('阈值（WB4）', () => {
     expect(cfg.flows.every((f: { active: unknown }) => f.active === null)).toBe(true);
     expect((await api(ctx.app, c('gf_clerk'), 'GET', '/api/gf/settings')).body.rules).toMatchObject(OLD);
   });
-
-  it('只有店主（gf.roles）能看、能改、能试算', async () => {
+  await step('只有店主（gf.roles）能看、能改、能试算', async () => {
     expect((await api(ctx.app, c('gf_clerk'), 'GET', '/api/gf/config')).status).toBe(403);
     expect((await api(ctx.app, c('gf_chief'), 'GET', '/api/gf/config')).status).toBe(403);
     expect((await putRules({ ...OLD, pettyEscalationRole: null }, c('gf_chief'))).status).toBe(403);
@@ -55,8 +55,7 @@ describe('阈值（WB4）', () => {
     expect((await api(ctx.app, c('gf_chief'), 'POST', '/api/gf/config/flows/general/clear', {})).status).toBe(403);
     expect((await preview({ docType: 'general' }, c('gf_clerk'))).status).toBe(403);
   });
-
-  it('改基础审核线：分级与提示跟着变；改前改后记操作日志；没改动、月小于日拒绝', async () => {
+  await step('改基础审核线：分级与提示跟着变；改前改后记操作日志；没改动、月小于日拒绝', async () => {
     const d = await dept('配置分级');
     const r = await putRules({ ...OLD, pettyBasicCents: yuan(5000), pettyBasicQty: 20, pettyEscalationRole: 'finance_chief', reason: '试点调高' });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
@@ -87,8 +86,7 @@ describe('阈值（WB4）', () => {
     expect((await putRules({ ...OLD, deptDailyCents: yuan(60_000), pettyEscalationRole: null })).status).toBe(400);
     expect((await putRules({ ...OLD, pettyEscalationRole: 'nobody' })).status).toBe(400);
   });
-
-  it('改默认日额度：没核定过的部门按新的算，超了加合并特批', async () => {
+  await step('改默认日额度：没核定过的部门按新的算，超了加合并特批', async () => {
     expect((await putRules({ ...OLD, deptDailyCents: yuan(500), pettyEscalationRole: 'finance_chief' })).status).toBe(200);
     const d = await dept('配置额度');
     expect((await api(ctx.app, c('gf_ic'), 'GET', `/api/gf/petty/quota/${d}`)).body.dailyLimit).toBe(yuan(500));
@@ -101,8 +99,8 @@ describe('阈值（WB4）', () => {
   });
 });
 
-describe('各类事项的流程', () => {
-  it('校验：1–6 级、会签 2–3 个不同的角色、角色要对、没有部门 / 不选履约执行人的不能放那一级、什么都不改要用清除', async () => {
+test('各类事项的流程', async ({ step }) => {
+  await step('校验：1–6 级、会签 2–3 个不同的角色、角色要对、没有部门 / 不选履约执行人的不能放那一级、什么都不改要用清除', async () => {
     const role = (r: string) => ({ kind: 'role', role: r });
     const bad = async (docType: string, nodes: unknown[], code = 'GF_FLOW_INVALID') => {
       const r = await putFlow(docType, { nodes });
@@ -128,8 +126,7 @@ describe('各类事项的流程', () => {
     const [cnt] = await ctx.sql`SELECT count(*)::int AS n FROM gf_flow_configs`;
     expect(cnt!.n).toBe(0);
   });
-
-  it('设了流程：之后提交的按设的排（记第几版），已经在审的不变；知会按设的角色；清除后回到内置', async () => {
+  await step('设了流程：之后提交的按设的排（记第几版），已经在审的不变；知会按设的角色；清除后回到内置', async () => {
     const before = await newDoc(ctx, c('gf_clerk'), { departmentId: p.deptId, amountCents: yuan(5000) });
     expect(before.status, JSON.stringify(before.body)).toBe(200);
     expect(labels(await doc(before.body.id))).toEqual(['部门负责人', '财务、法务分别审核', '财总']);
@@ -186,8 +183,7 @@ describe('各类事项的流程', () => {
     const ops = await ctx.sql<{ op: string }[]>`SELECT detail->>'op' AS op FROM audit_logs WHERE action = 'gf_config' AND target_type = 'gf_flow_config' ORDER BY id`;
     expect(ops.map((o) => o.op)).toEqual(['flow', 'flow', 'flow_clear']);
   });
-
-  it('零星采购改了流程，超额的财总＋CFO 合并特批照样追加在最后', async () => {
+  await step('零星采购改了流程，超额的财总＋CFO 合并特批照样追加在最后', async () => {
     expect((await putFlow('petty_purchase', { nodes: [{ kind: 'dept_head' }, { kind: 'role', role: 'finance_chief', stage: 'final' }] })).status).toBe(200);
     const d = await dept('配置零星');
     const small = await petty(c('gf_clerk'), d, { amountCents: yuan(100) });
@@ -199,8 +195,8 @@ describe('各类事项的流程', () => {
   });
 });
 
-describe('试算', () => {
-  it('列出每一级是谁、回避上移、知会；用的是哪一版', async () => {
+test('试算', async ({ step }) => {
+  await step('列出每一级是谁、回避上移、知会；用的是哪一版', async () => {
     const r = await preview({ docType: 'general', amountCents: yuan(5000), departmentId: p.deptId, submittedBy: p.ids.gf_chief });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     expect(r.body.source).toBe('builtin');
@@ -222,8 +218,7 @@ describe('试算', () => {
     expect(o.body.nodes[0].seats[0].names).toEqual(['合成章证管理员']);
     expect(o.body.cc).toEqual([{ role: 'legal', label: '法务', names: ['合成法务'] }]);
   });
-
-  it('没人能审、部门没有负责人：只提示不报错', async () => {
+  await step('没人能审、部门没有负责人：只提示不报错', async () => {
     const noHead = await dept('配置无负责人', null);
     const r = await preview({ docType: 'general', amountCents: yuan(100), departmentId: noHead });
     expect(r.status).toBe(200);
@@ -234,8 +229,7 @@ describe('试算', () => {
     expect(s.body.warnings.join('；')).toContain('「章证管理员」现在没有可以审批的人');
     expect(s.body.nodes[0].seats[0].names).toEqual([]);
   });
-
-  it('零星采购：带分级、额度与升级审核；内置流程要看单据内容的，没填排不出来只提示', async () => {
+  await step('零星采购：带分级、额度与升级审核；内置流程要看单据内容的，没填排不出来只提示', async () => {
     const d = await dept('配置试算零星');
     const r = await preview({ docType: 'petty_purchase', amountCents: yuan(3000) + 1, departmentId: d, submittedBy: p.ids.gf_clerk, payload: { qty: 3 } });
     expect(r.status, JSON.stringify(r.body)).toBe(200);

@@ -1,6 +1,7 @@
 // 8.3.35 I20 结账单开票二维码（docs/CASHIER_V8326.md 第 23 节；迁移 816 / 817）
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import type { CheckoutPrint } from '@shared/print';
 import type { InvoiceQrView, SalesInvoice } from '@shared/sales-invoices';
 import { decodePrintedQrCodes, decodePrintedText } from '../src/server/devices/escpos';
@@ -55,8 +56,8 @@ beforeAll(async () => {
 }, 60_000);
 afterAll(async () => ctx.close());
 
-describe('结账单开票码', () => {
-  it('后台对外地址：默认空（不出码）；只收 http(s) 网址，去掉结尾的斜杠', async () => {
+test('结账单开票码', async ({ step }) => {
+  await step('后台对外地址：默认空（不出码）；只收 http(s) 网址，去掉结尾的斜杠', async () => {
     expect((await api(ctx.app, ctx.clerk, 'GET', '/api/frontdesk/rules')).body.invoiceQrBaseUrl).toBe('');
     for (const bad of ['yuzu.example.com', 'ftp://yuzu.example.com', 'https://yuzu.example.com/?a=1', 'https://yuzu.example.com/#x', `https://${'a'.repeat(200)}.com`]) {
       expect((await setBase(bad)).status, bad).toBe(400);
@@ -66,8 +67,7 @@ describe('结账单开票码', () => {
     expect(ok.body.invoiceQrBaseUrl).toBe(BASE);
     expect((await setBase('')).body.invoiceQrBaseUrl).toBe('');
   });
-
-  it('打结账单：已结清、能开的金额大于 0、填了对外地址才出码；小票机打一个二维码，内容是对外地址 + /p/invoice/令牌', async () => {
+  await step('打结账单：已结清、能开的金额大于 0、填了对外地址才出码；小票机打一个二维码，内容是对外地址 + /p/invoice/令牌', async () => {
     const done = await enterAndPay([{ method: 'wechat', amount: 49_900, ref: 'WX1111' }]);
     const token = await tokenOf(done.id);
     expect(token).toMatch(/^[0-9a-f]{32}$/);
@@ -102,8 +102,7 @@ describe('结账单开票码', () => {
     }
     expect((await printOf(wallet.id)).invoiceQr).toBeNull();
   });
-
-  it('客人扫码（不用登录）：看到门店、单号、能开多少；填抬头与邮箱申请，进开票申请（客人扫码、经办人系统账号）；开好有文件的能下载', async () => {
+  await step('客人扫码（不用登录）：看到门店、单号、能开多少；填抬头与邮箱申请，进开票申请（客人扫码、经办人系统账号）；开好有文件的能下载', async () => {
     await setBase(BASE);
     const m = await createMember(ctx, '扫码会员');
     const done = await enterAndPay([{ method: 'alipay', amount: 49_900, ref: 'WX2222' }], m.id);
@@ -157,8 +156,7 @@ describe('结账单开票码', () => {
     expect(file.headers['content-type']).toBe('application/pdf');
     expect(String(file.body).startsWith('%PDF-1.4')).toBe(true);
   });
-
-  it('驳回以后页面上看到原因、能重新申请；反结账的不能申请', async () => {
+  await step('驳回以后页面上看到原因、能重新申请；反结账的不能申请', async () => {
     const done = await enterAndPay([{ method: 'bank_card', amount: 49_900, ref: 'WX3333' }]);
     const url = `/api/public/invoice-qr/${await tokenOf(done.id)}`;
     const first = await pub('POST', `${url}/request`, { clientKey: randomUUID(), amountCents: 49_900, titleType: 'personal', title: '李女士', email: 'li@example.com' });
@@ -181,7 +179,7 @@ describe('结账单开票码', () => {
   });
 
   // 放最后：试错满 30 次以后，这个来源地址 10 分钟里连对的令牌也拦
-  it('令牌不对：404，不说是哪种不对；同一来源地址试错满 30 次以后拦下', async () => {
+  await step('令牌不对：404，不说是哪种不对；同一来源地址试错满 30 次以后拦下', async () => {
     const done = await enterAndPay([{ method: 'cash', amount: 49_900 }]);
     const good = `/api/public/invoice-qr/${await tokenOf(done.id)}`;
     const wrong = await pub('GET', `/api/public/invoice-qr/${'0'.repeat(32)}`);

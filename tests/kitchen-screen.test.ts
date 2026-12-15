@@ -8,6 +8,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { DEFAULT_DINING_RULES, type KitchenBoard, type PendingDish } from '../src/shared/dining';
 import { startMockPrinter, type MockPrinter } from '../src/server/devices/mock-printer';
 import { checkDevicesOnce, waitForDeviceJobs } from '../src/server/modules/devices';
@@ -125,8 +126,8 @@ afterAll(async () => {
   await ctx?.close();
 });
 
-describe('厨房屏停用（默认）', () => {
-  it('没设过就是停用；餐厅的菜下单就算已出餐、出品单照打；水吧的饮品照旧待做（与吧台屏分菜同一个算法，不看档口名）；还没上的菜标出来', async () => {
+test('厨房屏停用（默认）', async ({ step }) => {
+  await step('没设过就是停用；餐厅的菜下单就算已出餐、出品单照打；水吧的饮品照旧待做（与吧台屏分菜同一个算法，不看档口名）；还没上的菜标出来', async () => {
     expect(DEFAULT_DINING_RULES.kitchenScreen).toBe(false);
     // 升级上来的店设置里没有这一项：按默认停用
     await ctx.sql`UPDATE settings SET value = value - 'kitchenScreen' WHERE key = 'dining_rules'`;
@@ -162,8 +163,7 @@ describe('厨房屏停用（默认）', () => {
     const again = await api(ctx.app, ctx.owner, 'POST', `/api/kitchen/items/${meat.id}/done`, { from: 'queued' });
     expect(again.status).toBe(409);
   });
-
-  it('催单：已出餐还没上的能催，档口打一张「催单」；上了的不能再催；水吧的照旧只记次数', async () => {
+  await step('催单：已出餐还没上的能催，档口打一张「催单」；上了的不能再催；水吧的照旧只记次数', async () => {
     const session = await openAndOrder('A2', [
       { itemId: dish['红烧肉']!, quantity: 1 },
       { itemId: dish['柠檬水']!, quantity: 1 },
@@ -194,8 +194,7 @@ describe('厨房屏停用（默认）', () => {
     expect(late.status).toBe(409);
     expect(await changeSlips(meat.orderNo, 'rush')).toBe(1);
   });
-
-  it('催单带操作编号：回包丢了原样重提、同时提两次，都只记一次、只打一张；编号用在别的菜上拒绝（#599 Codex 审查）', async () => {
+  await step('催单带操作编号：回包丢了原样重提、同时提两次，都只记一次、只打一张；编号用在别的菜上拒绝（#599 Codex 审查）', async () => {
     const session = await openAndOrder('A8', [
       { itemId: dish['红烧肉']!, quantity: 1 },
       { itemId: dish['柠檬水']!, quantity: 1 },
@@ -236,8 +235,7 @@ describe('厨房屏停用（默认）', () => {
     expect(second.status, JSON.stringify(second.body)).toBe(200);
     expect((await itemOf(session, '柠檬水')).rushCount).toBe(1);
   });
-
-  it('没配打印机的档口：催单记了次数，打不出来（返回 0 张）', async () => {
+  await step('没配打印机的档口：催单记了次数，打不出来（返回 0 张）', async () => {
     const session = await openAndOrder('A3', [{ itemId: dish['清蒸鱼']!, quantity: 1 }]);
     await print();
     const fish = await itemOf(session, '清蒸鱼');
@@ -247,8 +245,7 @@ describe('厨房屏停用（默认）', () => {
     expect(r.body.slips).toBe(0);
     expect((await itemOf(session, '清蒸鱼')).rushCount).toBe(1);
   });
-
-  it('「出餐后要点上菜」关着：下单就算已上，不在还没上的菜里', async () => {
+  await step('「出餐后要点上菜」关着：下单就算已上，不在还没上的菜里', async () => {
     await rules({ trackServed: false });
     try {
       const session = await openAndOrder('A4', [{ itemId: dish['红烧肉']!, quantity: 1 }]);
@@ -260,8 +257,7 @@ describe('厨房屏停用（默认）', () => {
       await rules({ trackServed: true });
     }
   });
-
-  it('等叫的不算出餐：起菜那一刻才算；包房套餐里单独等叫的那一道也是', async () => {
+  await step('等叫的不算出餐：起菜那一刻才算；包房套餐里单独等叫的那一道也是', async () => {
     const session = await openAndOrder('A5', [
       { itemId: dish['红烧肉']!, quantity: 1, hold: true },
       { itemId: dish['包房套餐 388']!, quantity: 1, holdParts: [dish['炒时蔬']!] },
@@ -292,8 +288,7 @@ describe('厨房屏停用（默认）', () => {
       ['凉拌木耳', 'done'],
     ]);
   });
-
-  it('「出餐即算上菜」又有单独等叫的：套餐出单就算已上，但还列在还没上的菜里，等叫的那一道照样能起菜；起了以后才不列（Codex 审查）', async () => {
+  await step('「出餐即算上菜」又有单独等叫的：套餐出单就算已上，但还列在还没上的菜里，等叫的那一道照样能起菜；起了以后才不列（Codex 审查）', async () => {
     await rules({ trackServed: false });
     try {
       const session = await openAndOrder('A7', [{ itemId: dish['包房套餐 388']!, quantity: 1, holdParts: [dish['炒时蔬']!] }]);

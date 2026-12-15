@@ -3,7 +3,8 @@
 // 新建票种当场取号，升级前的票种与四段餐启动时补号（只做一次、记审计）；导出带这几行，原样再导入跳过、逐行提示，条目不变。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import type { TicketType } from '../src/shared/checkout';
 import type { PriceCatalogSet, PriceImportPreview } from '../src/shared/price-catalog';
 import { MEAL_LINKED_KEYS, type StoreLinkedRow } from '../src/shared/price-store-linked';
@@ -37,8 +38,8 @@ const numberOf = (code: string) => Number(code.slice(2));
 /** 门店计数用到第几号 */
 const storeNo = async () => Number((await ctx.sql<{ lastNo: number }[]>`SELECT last_no FROM price_item_code_counters WHERE sheet = 'store'`)[0]!.lastNo);
 
-describe('门票、夜间票与餐价在门店价格里看（店主 2026-12-11）', () => {
-  it('补号以前也列得出来（编码空着）；补号：票种按门票页的排序、再早午晚夜宵，MD 接着往下排；再跑一次什么都不做；记审计', async () => {
+test('门票、夜间票与餐价在门店价格里看（店主 2026-12-11）', async ({ step }) => {
+  await step('补号以前也列得出来（编码空着）；补号：票种按门票页的排序、再早午晚夜宵，MD 接着往下排；再跑一次什么都不做；记审计', async () => {
     const before = await linked();
     const all = await types();
     expect(before.filter((r) => r.kind !== 'meal').map((r) => r.name)).toEqual(all.map((t) => t.name));
@@ -60,8 +61,7 @@ describe('门票、夜间票与餐价在门店价格里看（店主 2026-12-11�
     const audits = await ctx.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM audit_logs WHERE target_type = 'price_item_codes' AND detail->>'action' = 'store_linked_codes_backfill'`;
     expect(audits[0]!.n).toBe(1);
   });
-
-  it('新建票种当场取下一个号；改名、改价、停用编码不变，停用的照样列（标停用）；说明写含餐与另收的餐价', async () => {
+  await step('新建票种当场取下一个号；改名、改价、停用编码不变，停用的照样列（标停用）；说明写含餐与另收的餐价', async () => {
     const lastNo = await storeNo();
     const made = await api(ctx.app, ctx.owner, 'POST', '/api/frontdesk/ticket-types', {
       name: '编码测试含餐票',
@@ -87,8 +87,7 @@ describe('门票、夜间票与餐价在门店价格里看（店主 2026-12-11�
     // 计数只多用了一个号
     expect(await storeNo()).toBe(lastNo + 1);
   });
-
-  it('夜间票写成夜间票带时段；餐价不供餐的那一段标出来', async () => {
+  await step('夜间票写成夜间票带时段；餐价不供餐的那一段标出来', async () => {
     const made = await api(ctx.app, ctx.owner, 'POST', '/api/frontdesk/ticket-types', {
       name: '编码测试夜间票',
       price12h: 59900,
@@ -106,8 +105,7 @@ describe('门票、夜间票与餐价在门店价格里看（店主 2026-12-11�
     const meals = (await linked()).filter((r) => r.kind === 'meal');
     expect(meals.every((r) => r.link === '/admin/dining/settings' && r.time.includes('–'))).toBe(true);
   });
-
-  it('门店的编码不重复：价目表的服务费与门票、餐价同一个计数，各是各的号', async () => {
+  await step('门店的编码不重复：价目表的服务费与门票、餐价同一个计数，各是各的号', async () => {
     await importDraft('门店编码');
     const rows = await ctx.sql<{ itemCode: string }[]>`SELECT item_code FROM price_item_codes WHERE item_code LIKE 'MD%'`;
     expect(rows.length).toBeGreaterThan(4);
@@ -115,8 +113,7 @@ describe('门票、夜间票与餐价在门店价格里看（店主 2026-12-11�
     // 名称键不同的登记不共用编码（改名带过来的同一项除外，门店这几项没有改过名）
     expect(new Set(codes).size).toBe(codes.length);
   });
-
-  it('导出：门店价格里带门票、夜间票与餐价（名称、价格、编码）；原样再导入这几行跳过、逐行提示，条目不变', async () => {
+  await step('导出：门店价格里带门票、夜间票与餐价（名称、价格、编码）；原样再导入这几行跳过、逐行提示，条目不变', async () => {
     const draft = await importDraft('门店导出');
     const res = await ctx.app.inject({ method: 'GET', url: `/api/admin/price-catalog/sets/${draft.id}/export-sheets?sheet=store`, headers: { cookie: ctx.owner } });
     expect(res.statusCode).toBe(200);
@@ -141,8 +138,7 @@ describe('门票、夜间票与餐价在门店价格里看（店主 2026-12-11�
     const again = await importDraft('门店导出 再导', file);
     expect(again.entries.length).toBe(draft.entries.length);
   });
-
-  it('只有管价目的能看', async () => {
+  await step('只有管价目的能看', async () => {
     const res = await api(ctx.app, ctx.clerk, 'GET', '/api/admin/price-catalog/store-linked');
     expect(res.status).toBe(403);
   });

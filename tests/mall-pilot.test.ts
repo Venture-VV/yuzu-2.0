@@ -3,6 +3,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { todayIn } from '../src/server/modules/inventory/common';
 import { createStaff } from '../src/server/modules/staff';
 import { seedInventoryDemo } from '../src/server/seed-inventory';
@@ -160,8 +161,8 @@ describe('退回后在原单补资料', () => {
   });
 });
 
-describe('接单、成交方案、转采购单、收货待补', () => {
-  it('BP 接单记方案；部门看不到价格，确认方案；BP 代记微信确认要写一句；转采购单带上方案；收货待补不超过拒收', async () => {
+test('接单、成交方案、转采购单、收货待补', async ({ step }) => {
+  await step('BP 接单记方案；部门看不到价格，确认方案；BP 代记微信确认要写一句；转采购单带上方案；收货待补不超过拒收', async () => {
     const r = (
       await submit(
         brand,
@@ -253,8 +254,7 @@ describe('接单、成交方案、转采购单、收货待补', () => {
     expect((await api(ctx.app, buyer, 'POST', `/api/erp/shop/quotes/${qa!.id}/withdraw`, { clientKey: randomUUID() })).status).toBe(200);
     expect(((await api(ctx.app, buyer, 'GET', `/api/erp/requests/open-lines?ids=${lineId}`)).body as { plan: unknown }[])[0]?.plan).toBeNull();
   });
-
-  it('收货：待补不能多于拒收；记下的待补留在收货单上', async () => {
+  await step('收货：待补不能多于拒收；记下的待补留在收货单上', async () => {
     const mat = (await ctx.sql<{ id: number; purchaseUnit: string }[]>`SELECT id, purchase_unit FROM materials WHERE active AND tracked ORDER BY id LIMIT 1`)[0]!;
     const dept = Number((await ctx.sql<{ id: number }[]>`SELECT id FROM departments WHERE name = '客房部'`)[0]!.id);
     const base = { docType: 'receipt', docDate: today, urgent: true, departmentId: dept, supplierId: supId };
@@ -273,95 +273,98 @@ describe('接单、成交方案、转采购单、收货待补', () => {
 describe('Codex 审查后的边界', () => {
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64').toString('base64');
 
-  it('定制说明合起来超过 1000 字：拒绝，不截断', async () => {
-    const long = customLine({
-      details: '要'.repeat(800),
-      customSpec: { size: '尺'.repeat(120), craft: '工'.repeat(200), scene: '场'.repeat(200), sample: true, budgetCents: null, material: '纸', drawingUrl: 'https://example.com/d.pdf' },
+  test('定制说明长度与方案重提', async ({ step }) => {
+    await step('定制说明合起来超过 1000 字：拒绝，不截断', async () => {
+      const long = customLine({
+        details: '要'.repeat(800),
+        customSpec: { size: '尺'.repeat(120), craft: '工'.repeat(200), scene: '场'.repeat(200), sample: true, budgetCents: null, material: '纸', drawingUrl: 'https://example.com/d.pdf' },
+      });
+      expect((await submit(brand, long)).body.error.code).toBe('DETAILS_TOO_LONG');
     });
-    expect((await submit(brand, long)).body.error.code).toBe('DETAILS_TOO_LONG');
-  });
-
-  it('方案：同一个编号换了内容拒绝；报价截图单独一类，只有采购看得到；记了方案的单被退回也能在原单补资料', async () => {
-    const r = (await submit(brand, customLine({ name: '工服' }))).body.request as { id: number; lines: { id: number }[] };
-    const lineId = r.lines[0]!.id;
-    // 截图：采购传到报价截图接口；部门、只看库存的人都取不到
-    const shot = await api(ctx.app, buyer, 'POST', '/api/erp/shop/quote-images', { mime: 'image/png', data: png });
-    expect(shot.status, JSON.stringify(shot.body)).toBe(201);
-    const imgId = shot.body.id as number;
-    // 需求单图片那条不能用来挂方案截图
-    const general = (await api(ctx.app, buyer, 'POST', '/api/erp/images', { mime: 'image/png', data: png })).body.id as number;
-    const quote = (over: Record<string, unknown> = {}) => ({ clientKey: randomUUID(), lineId, supplierId: supId, unitPriceCents: 6800, taxRateBp: 600, leadDays: 10, ...over });
-    expect((await api(ctx.app, buyer, 'POST', `/api/erp/shop/requests/${r.id}/quotes`, quote({ imageIds: [general] }))).body.error.code).toBe('IMAGE_INVALID');
-    const key = randomUUID();
-    expect((await api(ctx.app, buyer, 'POST', `/api/erp/shop/requests/${r.id}/quotes`, quote({ clientKey: key, imageIds: [imgId] }))).status).toBe(201);
-    expect((await api(ctx.app, buyer, 'POST', `/api/erp/shop/requests/${r.id}/quotes`, quote({ clientKey: key, imageIds: [imgId], unitPriceCents: 1 }))).body.error.code).toBe('IDEMPOTENCY_CONFLICT');
-    // 只有采购审核、没有主数据维护权限的账号（Codex 审查）：方案的查回、确认作废照样能做
-    await createStaff(ctx.sql, { username: 'pilot_reviewer', displayName: '采购审核', role: 'backoffice', duties: ['approve'], password: PASSWORD, mustChangePassword: false });
-    const reviewer = await login(ctx.app, 'pilot_reviewer');
-    expect((await api(ctx.app, reviewer, 'GET', `/api/erp/ops/${key}?type=mall_quote`)).body).toMatchObject({ found: true, refId: r.id });
-    const lost = randomUUID();
-    expect((await api(ctx.app, reviewer, 'POST', `/api/erp/ops/${lost}/abandon`, { type: 'mall_quote', summary: '作废方案' })).body).toMatchObject({ found: false, abandoned: true });
-    expect((await api(ctx.app, buyer, 'POST', `/api/erp/shop/requests/${r.id}/quotes`, quote({ clientKey: lost }))).body.error.code).toBe('OP_ABANDONED');
-    expect((await api(ctx.app, brand, 'GET', `/api/erp/ops/${key}?type=mall_quote`)).status).toBe(403);
-    const stock = await login(ctx.app, 'lixiao', 'yuzu2026'); // 物资经办：能看库存、看需求单图片
-    for (const cookie of [stock, brand]) {
-      expect((await ctx.app.inject({ method: 'GET', url: `/api/erp/images/${imgId}`, headers: { cookie } })).statusCode).toBe(404);
-      expect((await ctx.app.inject({ method: 'GET', url: `/api/erp/shop/quote-images/${imgId}`, headers: { cookie } })).statusCode).toBe(403);
-    }
-    expect((await ctx.app.inject({ method: 'GET', url: `/api/erp/shop/quote-images/${imgId}`, headers: { cookie: buyer } })).statusCode).toBe(200);
-    // 部门确认了方案；之后采购退回 → 原单补资料（方案挂在行上，原地改行，不撞外键；选定的退回待确认）
-    const qt = ((await detail(brand, r.id)).quotes as { id: number }[])[0]!;
-    expect((await api(ctx.app, brand, 'POST', `/api/erp/shop/quotes/${qt.id}/select`, { clientKey: randomUUID(), mode: 'dept' })).status).toBe(200);
-    expect((await api(ctx.app, boss, 'POST', `/api/erp/requests/${r.id}/return`, { reason: '请写尺码', fixItems: mustFix(r) })).status).toBe(200);
-    const back = await detail(brand, r.id);
-    const ok = await api(ctx.app, brand, 'PUT', `/api/erp/shop/requests/${r.id}/resubmit`, {
-      clientKey: randomUUID(),
-      expectedUpdatedAt: back.updatedAt,
-      contactName: '品牌部小王',
-      budgetProject: '品牌物料',
-      needBy: shiftDate(today, 12),
-      deliveryAddress: '总店前台',
-      priority: 'normal',
-      remark: '补了尺码',
-      lines: [
-        {
-          id: lineId,
-          qtyMilli: q(20),
-          customKind: 'custom',
-          customSpec: { size: 'S 5 / M 10 / L 5', craft: '涤棉', scene: '前台', sample: false, budgetCents: null, material: '涤棉', drawingUrl: 'https://example.com/d.pdf' },
-          details: '',
-        },
-      ],
+    await step('方案：同一个编号换了内容拒绝；报价截图单独一类，只有采购看得到；记了方案的单被退回也能在原单补资料', async () => {
+      const r = (await submit(brand, customLine({ name: '工服' }))).body.request as { id: number; lines: { id: number }[] };
+      const lineId = r.lines[0]!.id;
+      // 截图：采购传到报价截图接口；部门、只看库存的人都取不到
+      const shot = await api(ctx.app, buyer, 'POST', '/api/erp/shop/quote-images', { mime: 'image/png', data: png });
+      expect(shot.status, JSON.stringify(shot.body)).toBe(201);
+      const imgId = shot.body.id as number;
+      // 需求单图片那条不能用来挂方案截图
+      const general = (await api(ctx.app, buyer, 'POST', '/api/erp/images', { mime: 'image/png', data: png })).body.id as number;
+      const quote = (over: Record<string, unknown> = {}) => ({ clientKey: randomUUID(), lineId, supplierId: supId, unitPriceCents: 6800, taxRateBp: 600, leadDays: 10, ...over });
+      expect((await api(ctx.app, buyer, 'POST', `/api/erp/shop/requests/${r.id}/quotes`, quote({ imageIds: [general] }))).body.error.code).toBe('IMAGE_INVALID');
+      const key = randomUUID();
+      expect((await api(ctx.app, buyer, 'POST', `/api/erp/shop/requests/${r.id}/quotes`, quote({ clientKey: key, imageIds: [imgId] }))).status).toBe(201);
+      expect((await api(ctx.app, buyer, 'POST', `/api/erp/shop/requests/${r.id}/quotes`, quote({ clientKey: key, imageIds: [imgId], unitPriceCents: 1 }))).body.error.code).toBe(
+        'IDEMPOTENCY_CONFLICT',
+      );
+      // 只有采购审核、没有主数据维护权限的账号（Codex 审查）：方案的查回、确认作废照样能做
+      await createStaff(ctx.sql, { username: 'pilot_reviewer', displayName: '采购审核', role: 'backoffice', duties: ['approve'], password: PASSWORD, mustChangePassword: false });
+      const reviewer = await login(ctx.app, 'pilot_reviewer');
+      expect((await api(ctx.app, reviewer, 'GET', `/api/erp/ops/${key}?type=mall_quote`)).body).toMatchObject({ found: true, refId: r.id });
+      const lost = randomUUID();
+      expect((await api(ctx.app, reviewer, 'POST', `/api/erp/ops/${lost}/abandon`, { type: 'mall_quote', summary: '作废方案' })).body).toMatchObject({ found: false, abandoned: true });
+      expect((await api(ctx.app, buyer, 'POST', `/api/erp/shop/requests/${r.id}/quotes`, quote({ clientKey: lost }))).body.error.code).toBe('OP_ABANDONED');
+      expect((await api(ctx.app, brand, 'GET', `/api/erp/ops/${key}?type=mall_quote`)).status).toBe(403);
+      const stock = await login(ctx.app, 'lixiao', 'yuzu2026'); // 物资经办：能看库存、看需求单图片
+      for (const cookie of [stock, brand]) {
+        expect((await ctx.app.inject({ method: 'GET', url: `/api/erp/images/${imgId}`, headers: { cookie } })).statusCode).toBe(404);
+        expect((await ctx.app.inject({ method: 'GET', url: `/api/erp/shop/quote-images/${imgId}`, headers: { cookie } })).statusCode).toBe(403);
+      }
+      expect((await ctx.app.inject({ method: 'GET', url: `/api/erp/shop/quote-images/${imgId}`, headers: { cookie: buyer } })).statusCode).toBe(200);
+      // 部门确认了方案；之后采购退回 → 原单补资料（方案挂在行上，原地改行，不撞外键；选定的退回待确认）
+      const qt = ((await detail(brand, r.id)).quotes as { id: number }[])[0]!;
+      expect((await api(ctx.app, brand, 'POST', `/api/erp/shop/quotes/${qt.id}/select`, { clientKey: randomUUID(), mode: 'dept' })).status).toBe(200);
+      expect((await api(ctx.app, boss, 'POST', `/api/erp/requests/${r.id}/return`, { reason: '请写尺码', fixItems: mustFix(r) })).status).toBe(200);
+      const back = await detail(brand, r.id);
+      const ok = await api(ctx.app, brand, 'PUT', `/api/erp/shop/requests/${r.id}/resubmit`, {
+        clientKey: randomUUID(),
+        expectedUpdatedAt: back.updatedAt,
+        contactName: '品牌部小王',
+        budgetProject: '品牌物料',
+        needBy: shiftDate(today, 12),
+        deliveryAddress: '总店前台',
+        priority: 'normal',
+        remark: '补了尺码',
+        lines: [
+          {
+            id: lineId,
+            qtyMilli: q(20),
+            customKind: 'custom',
+            customSpec: { size: 'S 5 / M 10 / L 5', craft: '涤棉', scene: '前台', sample: false, budgetCents: null, material: '涤棉', drawingUrl: 'https://example.com/d.pdf' },
+            details: '',
+          },
+        ],
+      });
+      expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+      expect(ok.body.lines[0]).toMatchObject({ id: lineId, qtyMilli: q(20) });
+      expect(ok.body.quotes[0]).toMatchObject({ id: qt.id, status: 'proposed' });
+      // 再退回、补资料时改了单位（Codex 审查）：按原单位报的方案全部撤下，不拿 ¥/件 的价当 ¥/箱 用
+      expect((await api(ctx.app, boss, 'POST', `/api/erp/requests/${r.id}/return`, { reason: '按箱买', fixItems: mustFix(r) })).status).toBe(200);
+      const back3 = await detail(brand, r.id);
+      const boxed = await api(ctx.app, brand, 'PUT', `/api/erp/shop/requests/${r.id}/resubmit`, {
+        clientKey: randomUUID(),
+        expectedUpdatedAt: back3.updatedAt,
+        contactName: '品牌部小王',
+        budgetProject: '品牌物料',
+        needBy: shiftDate(today, 12),
+        deliveryAddress: '总店前台',
+        priority: 'normal',
+        remark: '改成按箱',
+        lines: [
+          {
+            id: lineId,
+            qtyMilli: q(1),
+            unit: '箱',
+            customKind: 'custom',
+            customSpec: { size: '一箱 20 件', craft: '涤棉', scene: '前台', sample: false, budgetCents: null, material: '涤棉', drawingUrl: 'https://example.com/d.pdf' },
+            details: '',
+          },
+        ],
+      });
+      expect(boxed.status, JSON.stringify(boxed.body)).toBe(200);
+      expect(boxed.body.quotes).toHaveLength(0);
+      const [gone] = await ctx.sql<{ status: string }[]>`SELECT status FROM mall_request_quotes WHERE id = ${qt.id}`;
+      expect(gone!.status).toBe('withdrawn');
     });
-    expect(ok.status, JSON.stringify(ok.body)).toBe(200);
-    expect(ok.body.lines[0]).toMatchObject({ id: lineId, qtyMilli: q(20) });
-    expect(ok.body.quotes[0]).toMatchObject({ id: qt.id, status: 'proposed' });
-    // 再退回、补资料时改了单位（Codex 审查）：按原单位报的方案全部撤下，不拿 ¥/件 的价当 ¥/箱 用
-    expect((await api(ctx.app, boss, 'POST', `/api/erp/requests/${r.id}/return`, { reason: '按箱买', fixItems: mustFix(r) })).status).toBe(200);
-    const back3 = await detail(brand, r.id);
-    const boxed = await api(ctx.app, brand, 'PUT', `/api/erp/shop/requests/${r.id}/resubmit`, {
-      clientKey: randomUUID(),
-      expectedUpdatedAt: back3.updatedAt,
-      contactName: '品牌部小王',
-      budgetProject: '品牌物料',
-      needBy: shiftDate(today, 12),
-      deliveryAddress: '总店前台',
-      priority: 'normal',
-      remark: '改成按箱',
-      lines: [
-        {
-          id: lineId,
-          qtyMilli: q(1),
-          unit: '箱',
-          customKind: 'custom',
-          customSpec: { size: '一箱 20 件', craft: '涤棉', scene: '前台', sample: false, budgetCents: null, material: '涤棉', drawingUrl: 'https://example.com/d.pdf' },
-          details: '',
-        },
-      ],
-    });
-    expect(boxed.status, JSON.stringify(boxed.body)).toBe(200);
-    expect(boxed.body.quotes).toHaveLength(0);
-    const [gone] = await ctx.sql<{ status: string }[]>`SELECT status FROM mall_request_quotes WHERE id = ${qt.id}`;
-    expect(gone!.status).toBe('withdrawn');
   });
 });

@@ -2,7 +2,8 @@
 // 迟到 / 早退次数与分钟、缺卡（旷工的不重复算）、旷工、外勤；按部门筛；部门负责人只看本部门；员工不能看；导出 Excel 记审计；
 // 员工「我的考勤」带本月汇总。结算结果直接写库（结算本身见 oa-attendance-daily.test.ts）。
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import type { AttendanceMonth, AttendanceSetup, MyAttendance } from '../src/shared/oa';
 import { DEFAULT_STORE_ID } from '../src/server/lib/store-context';
 import { api, login, PASSWORD, setup, type TestContext } from './helpers';
@@ -51,8 +52,8 @@ afterAll(async () => {
   await ctx.close();
 });
 
-describe('OA-09 考勤月报', () => {
-  it('按员工汇总：应出勤、实际出勤、迟到、早退、缺卡、旷工、外勤', async () => {
+test('OA-09 考勤月报', async ({ step }) => {
+  await step('按员工汇总：应出勤、实际出勤、迟到、早退、缺卡、旷工、外勤', async () => {
     const m = await month();
     expect(m.month).toBe(M);
     expect(m.rows.find((r) => r.staffId === emp.front!.id)).toMatchObject({
@@ -69,8 +70,7 @@ describe('OA-09 考勤月报', () => {
     });
     expect(m.rows.find((r) => r.staffId === emp.eng!.id)).toMatchObject({ scheduledDays: 1, attendedDays: 1, department: '工程部' });
   });
-
-  it('按部门筛；部门负责人只看本部门；员工不能看', async () => {
+  await step('按部门筛；部门负责人只看本部门；员工不能看', async () => {
     expect((await month(ctx.owner, '&dept=front')).rows.map((r) => r.staffId)).toEqual([emp.front!.id]);
     const lead = await month(emp.lead!.cookie);
     expect(lead.rows.map((r) => r.staffId)).toEqual([emp.eng!.id]);
@@ -78,8 +78,7 @@ describe('OA-09 考勤月报', () => {
     expect((await month(emp.lead!.cookie, '&dept=front')).rows).toEqual([]);
     expect((await api(ctx.app, emp.front!.cookie, 'GET', `/api/oa/attendance/monthly?month=${M}`)).status).toBe(403);
   });
-
-  it('导出 Excel：本部门的、记审计', async () => {
+  await step('导出 Excel：本部门的、记审计', async () => {
     const res = await ctx.app.inject({ method: 'GET', url: `/api/oa/attendance/monthly.xlsx?month=${M}`, headers: { cookie: emp.lead!.cookie } });
     expect(res.statusCode).toBe(200);
     expect(res.headers['content-type']).toContain('spreadsheetml');
@@ -88,8 +87,7 @@ describe('OA-09 考勤月报', () => {
     const [a] = await ctx.sql<{ detail: { count: number } }[]>`SELECT detail FROM audit_logs WHERE action = 'export' AND target_type = 'oa_attendance_monthly'`;
     expect(a!.detail.count).toBe(1);
   });
-
-  it('员工「我的考勤」带本月汇总', async () => {
+  await step('员工「我的考勤」带本月汇总', async () => {
     const me = (await api(ctx.app, emp.front!.cookie, 'GET', `/api/oa/me/attendance?month=${M}`)).body as MyAttendance;
     expect(me.summary).toMatchObject({ scheduledDays: 7, attendedDays: 5, lateCount: 1, missingCount: 1, absentCount: 1 });
     const empty = (await api(ctx.app, emp.front!.cookie, 'GET', '/api/oa/me/attendance?month=2031-01')).body as MyAttendance;

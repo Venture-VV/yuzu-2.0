@@ -6,6 +6,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { businessDayStart } from '../src/shared/business-date';
 import { shiftDate } from '../src/shared/labels';
 import type { Actor } from '../src/server/lib/context';
@@ -34,8 +35,8 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx.close());
 
-describe('测试服补充报告', () => {
-  it('交班页「今天的班次」：店员、客户经理只看到自己的班次，值班经理看全部（与单个班次的规则一致）', async () => {
+test('测试服补充报告', async ({ step }) => {
+  await step('交班页「今天的班次」：店员、客户经理只看到自己的班次，值班经理看全部（与单个班次的规则一致）', async () => {
     expect((await api(ctx.app, ctx.owner, 'POST', '/api/shifts', { openingCash: 50000 })).status).toBe(200);
     expect((await api(ctx.app, ctx.clerk, 'POST', '/api/shifts', { openingCash: 20000 })).status).toBe(200);
     const mine = (await api(ctx.app, ctx.clerk, 'GET', `/api/shifts?date=${today}`)).body as { staffName: string }[];
@@ -44,8 +45,7 @@ describe('测试服补充报告', () => {
     const all = (await api(ctx.app, duty, 'GET', `/api/shifts?date=${today}`)).body as { staffName: string }[];
     expect(all.map((s) => s.staffName).sort()).toEqual(['测试店主', '测试店员']);
   });
-
-  it('会员搜索：文字里的数字不当作手机号片段；纯数字（可带空格、横线）照常按手机号找', async () => {
+  await step('会员搜索：文字里的数字不当作手机号片段；纯数字（可带空格、横线）照常按手机号找', async () => {
     await createMember(ctx, '搜索甲', '19900099901');
     const search = async (q: string) => ((await api(ctx.app, ctx.clerk, 'GET', `/api/members?q=${encodeURIComponent(q)}`)).body as { name: string }[]).map((m) => m.name);
     expect(await search('zzz-绝不存在-999')).toEqual([]);

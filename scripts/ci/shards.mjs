@@ -9,6 +9,7 @@ import { mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { checkedVitest } from './vitest-results.mjs';
 
 export const TIMINGS_FILE = fileURLToPath(new URL('./timings.json', import.meta.url));
 
@@ -83,19 +84,12 @@ export function checkedTimings(plan, vitestReports, playwrightReports) {
   const vitest = {},
     e2e = {};
   for (const report of vitestReports) {
-    requireMatch(report.success === true && report.numFailedTests === 0 && report.numPendingTests === 0 && report.testResults.length > 0, '集成测试未全部通过');
-    let assertions = 0;
+    checkedVitest(report);
     for (const t of report.testResults) {
       const name = t.name.replaceAll('\\', '/').replace(/^.*\/(?=tests\/)/, '');
-      requireMatch(
-        files.delete(name) && name.startsWith('tests/') && t.status === 'passed' && Number.isFinite(t.startTime) && Number.isFinite(t.endTime) && t.endTime >= t.startTime,
-        '集成测试文件或用时不符',
-      );
-      requireMatch(t.assertionResults.length > 0 && t.assertionResults.every((a) => a.status === 'passed'), '集成测试明细缺失或未通过');
-      assertions += t.assertionResults.length;
+      requireMatch(files.delete(name) && name.startsWith('tests/') && Number.isFinite(t.startTime) && Number.isFinite(t.endTime) && t.endTime >= t.startTime, '集成测试文件或用时不符');
       vitest[name] = Math.round((t.endTime - t.startTime + VITEST_FILE_OVERHEAD * 1000) / 100) / 10;
     }
-    requireMatch(assertions === report.numPassedTests && assertions === report.numTotalTests && report.numTodoTests === 0, '集成测试通过数与明细不符');
   }
   requireMatch(files.size === 0, '缺少集成测试文件');
 

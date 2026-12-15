@@ -6,6 +6,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { rateText, usageRate, type CouponUsage } from '../src/shared/coupon-usage';
 import { evaluateCoupon, type CouponTemplate } from '../src/shared/coupons';
 import type { MarketingCost } from '../src/shared/marketing-cost';
@@ -147,8 +148,8 @@ describe('P0-03 次卡停售', () => {
   });
 });
 
-describe('P1-04 充值当日储值消费比例', () => {
-  it('充 10 万：当天储值最多用 7 万，超过拦下并给剩余额度；用到 7 万为止', async () => {
+test('P1-04 充值当日储值消费比例', async ({ step }) => {
+  await step('充 10 万：当天储值最多用 7 万，超过拦下并给剩余额度；用到 7 万为止', async () => {
     expect((await api(ctx.app, ctx.owner, 'PUT', '/api/settings', { rechargeSpendPct: 70 })).status).toBe(200);
     const m = await createMember(ctx, '比例会员', '13900180002');
     const r = await api(ctx.app, ctx.clerk, 'POST', '/api/recharges', rechargeBody(m.id, yuan(100_000)));
@@ -172,8 +173,7 @@ describe('P1-04 充值当日储值消费比例', () => {
     expect((await api(ctx.app, ctx.owner, 'PUT', '/api/settings', { rechargeSpendPct: null })).status).toBe(200);
     expect((await api(ctx.app, ctx.owner, 'POST', '/api/consumptions', consumeBody(m.id, yuan(1_000)))).status).toBe(200);
   });
-
-  it('充值前用掉的原来的钱，充值后撤销了那笔消费：退回来的照样能用（8.0.5，8.0.4 独立验收 P2）', async () => {
+  await step('充值前用掉的原来的钱，充值后撤销了那笔消费：退回来的照样能用（8.0.5，8.0.4 独立验收 P2）', async () => {
     expect((await api(ctx.app, ctx.owner, 'PUT', '/api/settings', { rechargeSpendPct: 70 })).status).toBe(200);
     try {
       // 期初导入：卡里原来有 ¥100
@@ -199,8 +199,7 @@ describe('P1-04 充值当日储值消费比例', () => {
       await api(ctx.app, ctx.owner, 'PUT', '/api/settings', { rechargeSpendPct: null });
     }
   });
-
-  it('撤销充值前的消费，退回的赠金批次已经到期、随即作废：作废的不算进额度（Codex 自动审查 2f24f8a）', async () => {
+  await step('撤销充值前的消费，退回的赠金批次已经到期、随即作废：作废的不算进额度（Codex 自动审查 2f24f8a）', async () => {
     const DAY = 86_400_000;
     const deps = { sql: ctx.sql, config: ctx.config };
     const owner: Actor = { id: ctx.ownerId, username: 'owner', displayName: '测试店主', role: 'owner', duties: [], mustChangePassword: false };
@@ -266,8 +265,8 @@ describe('P1-05 标签', () => {
   });
 });
 
-describe('P1-06 批量发券', () => {
-  it('圈 100 位会员全部到账；重提不重发；会员端到账、到期提醒；短信进待发箱、按通道发出', async () => {
+test('P1-06 批量发券', async ({ step }) => {
+  await step('圈 100 位会员全部到账；重提不重发；会员端到账、到期提醒；短信进待发箱、按通道发出', async () => {
     const tag = (await api(ctx.app, ctx.owner, 'POST', '/api/member-tags', { groupName: '活动', name: '百人圈选' })).body as { id: number };
     const ids: number[] = [];
     for (let i = 0; i < 100; i++) ids.push((await createMember(ctx, `圈选会员${i}`, `1370018${String(i).padStart(4, '0')}`)).id);
@@ -309,8 +308,7 @@ describe('P1-06 批量发券', () => {
     const csv = await ctx.app.inject({ method: 'GET', url: `/api/coupons/campaigns/${first.body.id}/sms.csv`, headers: { cookie: ctx.owner } });
     expect(csv.statusCode).toBe(200);
   });
-
-  it('阿里云短信签名与官方文档的示例一致', () => {
+  await step('阿里云短信签名与官方文档的示例一致', () => {
     const { signature } = aliyunSign(
       {
         AccessKeyId: 'testId',
@@ -332,8 +330,7 @@ describe('P1-06 批量发券', () => {
     );
     expect(signature).toBe('zJDF+Lrzhj/ThnlvIToysFRq6t4=');
   });
-
-  it('两批短信叠在一起跑（前一批还在发）：后一批认领不到，每条只发一次；租约过期没记结果的再发（Codex 自动审查 8603568）', async () => {
+  await step('两批短信叠在一起跑（前一批还在发）：后一批认领不到，每条只发一次；租约过期没记结果的再发（Codex 自动审查 8603568）', async () => {
     const ids = (
       await ctx.sql<{ id: number }[]>`
         INSERT INTO sms_outbox (phone, purpose, params, content, dedupe_key)
@@ -398,8 +395,8 @@ describe('P1-07 充值记录与消费记录', () => {
   });
 });
 
-describe('P2-09 买一赠一与生日礼', () => {
-  it('买一赠一：有买的项目又有赠的项目（同一项目 2 份）才能用，抵最便宜的一份，可设最多抵', () => {
+test('P2-09 买一赠一与生日礼', async ({ step }) => {
+  await step('买一赠一：有买的项目又有赠的项目（同一项目 2 份）才能用，抵最便宜的一份，可设最多抵', () => {
     const terms = {
       kind: 'bogo' as const,
       faceValue: null,
@@ -431,8 +428,7 @@ describe('P2-09 买一赠一与生日礼', () => {
     expect(evaluateCoupon(gift, [line(1, 2, 3800, 1)]).usable).toBe(false);
     expect(evaluateCoupon(gift, [line(1, 3, 9900, 1), line(2, 2, 3800, 1)])).toMatchObject({ usable: true, amount: 3800 });
   });
-
-  it('生日礼：生日前 3 天到账，到生日当月底都补；2 月 29 日平年按 2 月 28 日', () => {
+  await step('生日礼：生日前 3 天到账，到生日当月底都补；2 月 29 日平年按 2 月 28 日', () => {
     expect(birthdayDueYear('1990-11-12', '2026-11-09', 3)).toBe('2026');
     expect(birthdayDueYear('1990-11-13', '2026-11-09', 3)).toBeNull();
     expect(birthdayDueYear('1990-11-01', '2026-11-30', 3)).toBe('2026');
@@ -442,8 +438,7 @@ describe('P2-09 买一赠一与生日礼', () => {
     expect(birthdayDueYear('1992-02-29', '2027-02-25', 3)).toBe('2027');
     expect(birthdayDueYear('1992-02-29', '2027-02-24', 3)).toBeNull();
   });
-
-  it('改了「生日礼提前几天」，今天已经跑完的会员权益任务同一天再跑一次（Codex 自动审查 8603568）', async () => {
+  await step('改了「生日礼提前几天」，今天已经跑完的会员权益任务同一天再跑一次（Codex 自动审查 8603568）', async () => {
     const deps = { sql: ctx.sql, config: ctx.config };
     await runBenefitsDaily(deps);
     // 什么都没改：今天不再跑
@@ -457,8 +452,7 @@ describe('P2-09 买一赠一与生日礼', () => {
     expect((await api(ctx.app, ctx.owner, 'PUT', '/api/membership/rules', { ...rules, birthdayLeadDays: rules.birthdayLeadDays })).status).toBe(200);
     expect(await runBenefitsDaily(deps)).not.toBeNull();
   });
-
-  it('结账用了买一赠一券：赠品自动出库记账；库存不够记失败、补库存后重试；反结账冲销', async () => {
+  await step('结账用了买一赠一券：赠品自动出库记账；库存不够记失败、补库存后重试；反结账冲销', async () => {
     const material = await api(ctx.app, ctx.owner, 'POST', '/api/inventory/materials', {
       code: 'ZG-FRUIT',
       name: '赠品果盘',
@@ -530,8 +524,7 @@ describe('P2-09 买一赠一与生日礼', () => {
     const c = await cost();
     expect(c.giftOuts.counts).toMatchObject({ done: 1, voided: 1 });
   });
-
-  it('开单的事务提交了、还没记下单号进程就断了，之后反结账：按操作编号找到那张单、照样冲销，库存回来（Codex 自动审查 8603568）', async () => {
+  await step('开单的事务提交了、还没记下单号进程就断了，之后反结账：按操作编号找到那张单、照样冲销，库存回来（Codex 自动审查 8603568）', async () => {
     const material = await api(ctx.app, ctx.owner, 'POST', '/api/inventory/materials', {
       code: 'ZG-RECON',
       name: '对账赠品',
@@ -597,8 +590,8 @@ describe('P2-09 买一赠一与生日礼', () => {
   });
 });
 
-describe('P2-08 使用率与 P2-10、11 营销成本', () => {
-  it('使用率：发放 5、领取 4、核销 2 → 核销率 40%；按 1000 / 600 / 420 算核销率 42%', async () => {
+test('P2-08 使用率与 P2-10、11 营销成本', async ({ step }) => {
+  await step('使用率：发放 5、领取 4、核销 2 → 核销率 40%；按 1000 / 600 / 420 算核销率 42%', async () => {
     expect(usageRate(420, 1000)).toBe(42);
     expect(rateText(420, 1000)).toBe('42%');
     expect(rateText(1, 0)).toBe('—');
@@ -638,8 +631,7 @@ describe('P2-08 使用率与 P2-10、11 营销成本', () => {
     const [audit] = await ctx.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM audit_logs WHERE action = 'coupon_usage_exported'`;
     expect(audit!.n).toBe(1);
   });
-
-  it('营销成本（实核）：5 张 50 元券用了 2 张 → 券成本 100 元；反结账冲回；服务类按次数 × 测算单价', async () => {
+  await step('营销成本（实核）：5 张 50 元券用了 2 张 → 券成本 100 元；反结账冲回；服务类按次数 × 测算单价', async () => {
     const t = await template({ name: '成本代金券', kind: 'cash', faceValue: yuan(50) });
     const ids: number[] = [];
     for (let i = 0; i < 5; i++) {
@@ -682,8 +674,7 @@ describe('P2-08 使用率与 P2-10、11 营销成本', () => {
     const audits = await ctx.sql<{ action: string }[]>`SELECT action FROM audit_logs WHERE action IN ('marketing_cost_param_saved', 'marketing_cost_exported') ORDER BY id`;
     expect(audits.map((a) => a.action)).toEqual(['marketing_cost_param_saved', 'marketing_cost_exported']);
   });
-
-  it('与财务隔离：有财务职责的账号看不到营销成本（后台岗位权限加了也不生效），店主、店总看得到；测算的数不进日结', async () => {
+  await step('与财务隔离：有财务职责的账号看不到营销成本（后台岗位权限加了也不生效），店主、店总看得到；测算的数不进日结', async () => {
     expect((await api(ctx.app, ctx.owner, 'GET', `/api/marketing-cost?from=${today}&to=${today}`)).status).toBe(200);
     expect((await api(ctx.app, manager, 'GET', `/api/marketing-cost?from=${today}&to=${today}`)).status).toBe(200);
     expect((await api(ctx.app, finance, 'GET', `/api/marketing-cost?from=${today}&to=${today}`)).status).toBe(403);

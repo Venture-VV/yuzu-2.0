@@ -1,6 +1,7 @@
 // 汤崎学堂（docs/ACADEMY.md 第 5、6 节）：课件文本的解析、等级与截止日的计算。不要数据库，秒级。
 
 import { describe, expect, it } from 'vitest';
+import { test } from './steps';
 import {
   academyDeptRates,
   academyDueOn,
@@ -21,8 +22,8 @@ const ok = (src: string) => {
   return r.blocks;
 };
 
-describe('学堂课件文本', () => {
-  it('正文：段落、小标题、列表、有序列表、引用；中文换行直接接，英文之间补空格', () => {
+test('学堂课件文本', async ({ step }) => {
+  await step('正文：段落、小标题、列表、有序列表、引用；中文换行直接接，英文之间补空格', () => {
     const blocks = ok(['## 本课目标', '', '学完能**说清**泡汤的', '三个禁忌。', '', '- 酒后', '- 空腹', '1. 先冲淋', '2、再入池', '', '> 安全第一', 'Hot', 'spring'].join('\n'));
     expect(blocks).toEqual([
       { type: 'heading', text: '本课目标' },
@@ -38,8 +39,7 @@ describe('学堂课件文本', () => {
       { text: '泡汤', bold: false },
     ]);
   });
-
-  it('块：要点 / 注意 / 禁忌、步骤、记忆卡、表格、情景', () => {
+  await step('块：要点 / 注意 / 禁忌、步骤、记忆卡、表格、情景', () => {
     const blocks = ok(
       [
         ':::ban 这些人不宜泡汤',
@@ -82,8 +82,7 @@ describe('学堂课件文本', () => {
     expect(blocks[3]).toMatchObject({ head: ['池子', '温度'], rows: [['热池', '38–42℃']] });
     expect(blocks[4]).toMatchObject({ situation: '一位客人从热池出来说头晕。', options: [{ best: true }, { best: false }] });
   });
-
-  it('题：课中小测按对的个数认单选 / 多选；判断题写「答案：」；题库题要题型与知识点；问答卡要「答：」', () => {
+  await step('题：课中小测按对的个数认单选 / 多选；判断题写「答案：」；题库题要题型与知识点；问答卡要「答：」', () => {
     const blocks = ok(
       [
         ':::check',
@@ -117,8 +116,7 @@ describe('学堂课件文本', () => {
     expect(recall).toMatchObject({ answerText: '先安抚，核对身份后挂失补牌，按门店规定收赔偿。', options: [], level: 1 });
     expect(academyPlainText(blocks)).toContain('酒后血管扩张');
   });
-
-  it('写错的块报出行号，不进结果', () => {
+  await step('写错的块报出行号，不进结果', () => {
     const { blocks, problems } = parseAcademyMarkup(
       ['开头一段', ':::question single', '没写知识点', '- [x] 甲', '- [x] 乙', ':::', ':::huh', ':::', ':::scenario', '情景', '- [ ] 只有一个｜反馈', ':::', ':::', ':::cards', '只有正面'].join('\n'),
     );
@@ -128,23 +126,21 @@ describe('学堂课件文本', () => {
   });
 });
 
-describe('学堂等级与截止日', () => {
-  it('每个分类、状态、课时类型、题型都有中文名', () => {
+test('学堂等级与截止日', async ({ step }) => {
+  await step('每个分类、状态、课时类型、题型都有中文名', () => {
     expect(ACADEMY_CATEGORIES.map((c) => ACADEMY_CATEGORY_LABELS[c])).toEqual(['汤崎之道', '应知应会', '行业通识', '岗位技能', '系统小课堂', '安全', '管理', '人文素养']);
     expect(Object.values(ACADEMY_STATUS_LABELS)).toEqual(['草稿', '已上架', '已下架']);
     expect(Object.values(ACADEMY_QUESTION_SOURCE_LABELS)).toEqual(['手写', '课件包', 'AI 出题', '表格导入']);
     expect(ACADEMY_LESSON_KINDS.every((k) => ACADEMY_LESSON_KIND_LABELS[k])).toBe(true);
     expect(ACADEMY_QUESTION_KINDS.map((k) => ACADEMY_QUESTION_KIND_LABELS[k])).toEqual(['单选', '多选', '判断', '问答卡', '排序', '配对']);
   });
-
-  it('等级按学分门槛（XT05），满级没有下一级', () => {
+  await step('等级按学分门槛（XT05），满级没有下一级', () => {
     expect(academyLevelOf(0)).toEqual({ current: ACADEMY_LEVELS[0], next: ACADEMY_LEVELS[1] });
     expect(academyLevelOf(59).current.level).toBe(1);
     expect(academyLevelOf(60).current).toMatchObject({ level: 2, title: '温汤渐暖' });
     expect(academyLevelOf(5000)).toEqual({ current: ACADEMY_LEVELS[5], next: null });
   });
-
-  it('截止日 = max(指派生效日, 入职日) + 天数；没设天数为空', () => {
+  await step('截止日 = max(指派生效日, 入职日) + 天数；没设天数为空', () => {
     expect(academyDueOn('2026-11-01', null, 30)).toBe('2026-12-01');
     expect(academyDueOn('2026-11-01', '2026-11-20', 30)).toBe('2026-12-20');
     expect(academyDueOn('2026-11-01', '2026-01-01', 7)).toBe('2026-11-08');
@@ -166,8 +162,8 @@ describe('指派按部门的完成率（8.3.1，docs/V830_ACADEMY_HUMANITIES.md 
   });
 });
 
-describe('8.3.4 排序、配对与看图（docs/V830_ACADEMY_HUMANITIES.md 第 4.3、9 节）', () => {
-  it('排序、配对按写的顺序定答案；看图块要有图、出处、许可', () => {
+test('8.3.4 排序、配对与看图（docs/V830_ACADEMY_HUMANITIES.md 第 4.3、9 节）', async ({ step }) => {
+  await step('排序、配对按写的顺序定答案；看图块要有图、出处、许可', () => {
     const [order, match, figure] = ok(
       [
         ':::check order',
@@ -203,8 +199,7 @@ describe('8.3.4 排序、配对与看图（docs/V830_ACADEMY_HUMANITIES.md 第 4
     const bad = parseAcademyMarkup(':::figure 说明\n图：../x.jpg\n:::').problems.map((p) => p.message);
     expect(bad).toEqual(['看图块写「图：文件名」（小写字母、数字、短横线，.jpg / .png / .webp）', '看图块要写「出处：」（作品、作者、来源页面）', '看图块要写「许可：」（只用公有领域或 CC0）']);
   });
-
-  it('打乱：同一个种子同一个样子，不会碰巧就是正确顺序；判分整串一模一样才算对', () => {
+  await step('打乱：同一个种子同一个样子，不会碰巧就是正确顺序；判分整串一模一样才算对', () => {
     const q = { kind: 'order' as const, options: ['甲', '乙', '丙', '丁'], answer: [0, 1, 2, 3] };
     const a = academyPresent(q, 's1');
     expect(academyPresent(q, 's1')).toEqual(a);

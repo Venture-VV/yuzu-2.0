@@ -7,16 +7,17 @@
 // ⑥ 「撤下备注」在命令里，不占 F 键。秒级，不连数据库。
 
 import { describe, expect, it } from 'vitest';
+import { test } from './steps';
 import type { BillLine } from '../src/shared/frontdesk';
 import type { VisitRemark } from '../src/shared/frontdesk-remarks';
 import { CMDS, giftOriginText, lineFixable, moveSetOf, remarkKeyFor, removableRemarks } from '../src/client/features/frontline/cashierDeskModel';
 
-describe('giftOriginText：签赠券的来历', () => {
-  it('四项都有：渠道 · 发放 · 授权 · 事由', () => {
-    expect(giftOriginText({ channel: '管家部', issuerName: '林岚', authorizerName: '张经理', reason: 'E2E：老客户回馈' })).toBe('管家部 · 发放 林岚 · 授权 张经理 · E2E：老客户回馈');
-  });
+test('giftOriginText：签赠券的来历', async ({ step }) => {
+  await step('四项都有：渠道 · 发放 · 授权 · 事由', () =>
+    expect(giftOriginText({ channel: '管家部', issuerName: '林岚', authorizerName: '张经理', reason: 'E2E：老客户回馈' })).toBe('管家部 · 发放 林岚 · 授权 张经理 · E2E：老客户回馈'),
+  );
 
-  it('缺发放人、授权人、事由时不出空段', () => {
+  await step('缺发放人、授权人、事由时不出空段', () => {
     expect(giftOriginText({ channel: '前台', issuerName: '', authorizerName: null, reason: '' })).toBe('前台');
     expect(giftOriginText({ channel: '前台', authorizerName: '张经理' })).toBe('前台 · 授权 张经理');
   });
@@ -29,32 +30,28 @@ const line = (over: Partial<BillLine> = {}): BillLine =>
 describe('lineFixable：这一行这个账号能不能转走、作废', () => {
   const opts = { staffId: 5, now: T0 + 10 * 60_000, selfMinutes: 15, canCorrect: false };
 
-  it('有「前台更正」：别人挂的、早挂的都可以', () => {
-    expect(lineFixable(line({ postedById: 9, postedAt: new Date(T0 - 86_400_000).toISOString() }), { ...opts, canCorrect: true })).toBe(true);
-  });
+  test('按经办人、权限和时限判断更正资格', async ({ step }) => {
+    await step('有「前台更正」：别人挂的、早挂的都可以', () =>
+      expect(lineFixable(line({ postedById: 9, postedAt: new Date(T0 - 86_400_000).toISOString() }), { ...opts, canCorrect: true })).toBe(true),
+    );
 
-  it('自己挂的、还在规定分钟内：可以（正好到点也算）', () => {
-    expect(lineFixable(line(), opts)).toBe(true);
-    expect(lineFixable(line(), { ...opts, now: T0 + 15 * 60_000 })).toBe(true);
-  });
+    await step('自己挂的、还在规定分钟内：可以（正好到点也算）', () => {
+      expect(lineFixable(line(), opts)).toBe(true);
+      expect(lineFixable(line(), { ...opts, now: T0 + 15 * 60_000 })).toBe(true);
+    });
+    await step('自己挂的、超过规定分钟：不行', () => expect(lineFixable(line(), { ...opts, now: T0 + 16 * 60_000 })).toBe(false));
 
-  it('自己挂的、超过规定分钟：不行', () => {
-    expect(lineFixable(line(), { ...opts, now: T0 + 16 * 60_000 })).toBe(false);
-  });
-
-  it('别人挂的：没有「前台更正」就不行', () => {
-    expect(lineFixable(line({ postedById: 9 }), opts)).toBe(false);
+    await step('别人挂的：没有「前台更正」就不行', () => expect(lineFixable(line({ postedById: 9 }), opts)).toBe(false));
   });
 });
 
-describe('moveSetOf：转项转哪几行', () => {
-  it('选中的这一行加上挂在它上面、没退的加料；别的行、退了的加料不带', () => {
+test('moveSetOf：转项转哪几行', async ({ step }) => {
+  await step('选中的这一行加上挂在它上面、没退的加料；别的行、退了的加料不带', () => {
     const main = line({ id: 10 });
     const lines = [main, line({ id: 11, addonOf: 10 }), line({ id: 12, addonOf: 10, status: 'voided' }), line({ id: 13 }), line({ id: 14, addonOf: 13 })];
     expect(moveSetOf(main, lines).map((l) => l.id)).toEqual([10, 11]);
   });
-
-  it('没有加料：只有它自己', () => {
+  await step('没有加料：只有它自己', () => {
     const one = line({ id: 20 });
     expect(moveSetOf(one, [one, line({ id: 21 })]).map((l) => l.id)).toEqual([20]);
   });
@@ -78,29 +75,24 @@ const remark = (over: Partial<VisitRemark> = {}): VisitRemark => ({
 describe('removableRemarks：撤下备注能撤哪几条', () => {
   const list = [remark({ id: 1 }), remark({ id: 2, createdById: 9 }), remark({ id: 3, removed: { byName: '林岚', at: new Date(T0).toISOString(), reason: '写错了' } })];
 
-  it('没有「前台更正」：只有自己写的、没撤下的', () => {
-    expect(removableRemarks(list, 5, false).map((r) => r.id)).toEqual([1]);
-  });
+  test('按前台更正权限判断移除范围', async ({ step }) => {
+    await step('没有「前台更正」：只有自己写的、没撤下的', () => expect(removableRemarks(list, 5, false).map((r) => r.id)).toEqual([1]));
 
-  it('有「前台更正」：别人写的也能撤；撤下过的不再列', () => {
-    expect(removableRemarks(list, 5, true).map((r) => r.id)).toEqual([1, 2]);
+    await step('有「前台更正」：别人写的也能撤；撤下过的不再列', () => expect(removableRemarks(list, 5, true).map((r) => r.id)).toEqual([1, 2]));
   });
 });
 
-describe('remarkKeyFor：备注的操作编号', () => {
+test('remarkKeyFor：备注的操作编号', async ({ step }) => {
   let n = 0;
   const fresh = () => `k${++n}`;
 
-  it('第一次记：新编号', () => {
-    expect(remarkKeyFor(null, '1|single||过敏', fresh)).toEqual({ sig: '1|single||过敏', key: 'k1' });
-  });
+  await step('第一次记：新编号', () => expect(remarkKeyFor(null, '1|single||过敏', fresh)).toEqual({ sig: '1|single||过敏', key: 'k1' }));
 
-  it('没收到结果、原样再记：沿用上次的编号（服务端只记一条）', () => {
+  await step('没收到结果、原样再记：沿用上次的编号（服务端只记一条）', () => {
     const prev = { sig: '1|single||过敏', key: 'k1' };
     expect(remarkKeyFor(prev, '1|single||过敏', fresh)).toBe(prev);
   });
-
-  it('换了内容、标签或范围：换新编号', () => {
+  await step('换了内容、标签或范围：换新编号', () => {
     const prev = { sig: '1|single||过敏', key: 'k1' };
     expect(remarkKeyFor(prev, '1|single|客诉|过敏', fresh).key).not.toBe('k1');
     expect(remarkKeyFor(prev, '1|group||过敏', fresh).key).not.toBe('k1');

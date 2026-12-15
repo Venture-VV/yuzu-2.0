@@ -7,7 +7,8 @@
 // 全部是合成数据。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import type { ClockroomBoard } from '../src/shared/clockroom';
 import { shiftDate } from '../src/shared/labels';
 import type { ScheduleView, TechLeave, TechnicianAdminView } from '../src/shared/technician-admin';
@@ -86,8 +87,8 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx.close());
 
-describe('名册：花名、类型、入职日期', () => {
-  it('默认的类型清单；改清单要「维护技师名册」，不能空、不能重复', async () => {
+test('名册：花名、类型、入职日期', async ({ step }) => {
+  await step('默认的类型清单；改清单要「维护技师名册」，不能空、不能重复', async () => {
     const v = await view();
     expect(v.kinds).toEqual(['足浴', '按摩', 'SPA', '采耳', '其他']);
     expect(v.canManage).toBe(true);
@@ -101,8 +102,7 @@ describe('名册：花名、类型、入职日期', () => {
     // 钟房的看板带着清单（筛选用）
     expect((await board()).kinds).toContain('修脚');
   });
-
-  it('花名、类型、入职日期保存进名册，钟房看板马上看得到；类型不在清单里的拒绝；后台原来的保存（不带这三样）不动它们', async () => {
+  await step('花名、类型、入职日期保存进名册，钟房看板马上看得到；类型不在清单里的拒绝；后台原来的保存（不带这三样）不动它们', async () => {
     const base = { name: '张小明', gender: 'female', grade: 'professional', skills: ['足疗'], note: '', active: true, sortOrder: 0 };
     const bad = await api(ctx.app, ctx.owner, 'PUT', `/api/admin/technicians/${tech['11']}`, { ...base, kind: '美甲' });
     expect(bad.status).toBe(400);
@@ -129,16 +129,14 @@ describe('名册：花名、类型、入职日期', () => {
     tech['19'] = created.body.technicians.find((t: { techNo: string }) => t.techNo === '19').id;
     expect((await view()).technicians.find((t) => t.techNo === '19')).toMatchObject({ nickname: '琪琪', kind: 'SPA', hiredOn: '2026-01-15' });
   });
-
-  it('停用（离职）记下离职日期，重新启用清掉', async () => {
+  await step('停用（离职）记下离职日期，重新启用清掉', async () => {
     const body = { name: '周琪', gender: 'female', grade: 'professional', skills: [], note: '', sortOrder: 0 };
     expect((await api(ctx.app, ctx.owner, 'PUT', `/api/admin/technicians/${tech['19']}`, { ...body, active: false })).status).toBe(200);
     expect((await view()).technicians.find((t) => t.techNo === '19')).toMatchObject({ active: false, leftOn: today, nickname: '琪琪' });
     expect((await api(ctx.app, ctx.owner, 'PUT', `/api/admin/technicians/${tech['19']}`, { ...body, active: true })).status).toBe(200);
     expect((await view()).technicians.find((t) => t.techNo === '19')).toMatchObject({ active: true, leftOn: null });
   });
-
-  it('权限：钟房的岗位能看（不能改），没有这两样权限的看不了', async () => {
+  await step('权限：钟房的岗位能看（不能改），没有这两样权限的看不了', async () => {
     const v = await view(ctx.clerk);
     expect(v.canManage).toBe(false);
     expect(v.technicians.length).toBe(5);
@@ -147,8 +145,8 @@ describe('名册：花名、类型、入职日期', () => {
   });
 });
 
-describe('组别：分组与组长', () => {
-  it('新建组别带组员与组长（组长自动算组员）；重名、停用的技师拒绝；钟房的岗位不能建', async () => {
+test('组别：分组与组长', async ({ step }) => {
+  await step('新建组别带组员与组长（组长自动算组员）；重名、停用的技师拒绝；钟房的岗位不能建', async () => {
     expect((await api(ctx.app, ctx.clerk, 'POST', '/api/technician-admin/groups', { name: '足浴一组' })).status).toBe(403);
     const r = await api<TechnicianAdminView>(ctx.app, ctx.owner, 'POST', '/api/technician-admin/groups', { name: '足浴一组', leaderId: tech['11'], memberIds: [tech['12']] });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
@@ -163,8 +161,7 @@ describe('组别：分组与组长', () => {
     expect((await api(ctx.app, ctx.owner, 'POST', '/api/technician-admin/groups', { name: '不存在的人', memberIds: [999_999] })).body.error.code).toBe('GROUP_MEMBER_INVALID');
     expect((await audits('technician_group')).at(-1)!.summary).toBe('新建技师组别「足浴一组」：2 人，组长 11 号 张小明');
   });
-
-  it('把组长挪到另一个组：原来的组没有组长了；组员整份提交，不在名单里的退出；停用的组不留人', async () => {
+  await step('把组长挪到另一个组：原来的组没有组长了；组员整份提交，不在名单里的退出；停用的组不留人', async () => {
     const r = await api<TechnicianAdminView>(ctx.app, ctx.owner, 'POST', '/api/technician-admin/groups', { name: '足浴二组', memberIds: [tech['11'], tech['13']] });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     const one = r.body.groups.find((x) => x.name === '足浴一组')!;
@@ -182,7 +179,7 @@ describe('组别：分组与组长', () => {
   });
 });
 
-describe('班次、排班表、临时调班', () => {
+test('班次、排班表、临时调班', async ({ step }) => {
   let early = 0;
   let late = 0;
   const schedule = async (from = today, days = 7) => (await api(ctx.app, ctx.clerk, 'GET', `/api/technician-admin/schedule?from=${from}&days=${days}`)).body as ScheduleView;
@@ -190,7 +187,7 @@ describe('班次、排班表、临时调班', () => {
   const adjust = (body: Record<string, unknown>) => api<ScheduleView & Fail>(ctx.app, ctx.owner, 'POST', `/api/technician-admin/schedule/adjust?from=${today}&days=7`, body);
   const cellOf = (v: ScheduleView, no: string, date: string) => v.cells.find((c) => c.technicianId === tech[no] && c.date === date) ?? null;
 
-  it('班次：名字、起止时间；重名、起止相同的拒绝', async () => {
+  await step('班次：名字、起止时间；重名、起止相同的拒绝', async () => {
     const a = await api<TechnicianAdminView>(ctx.app, ctx.owner, 'POST', '/api/technician-admin/shifts', { name: '早班', startMinute: 600, endMinute: 1080 });
     expect(a.status, JSON.stringify(a.body)).toBe(200);
     const b = await api<TechnicianAdminView>(ctx.app, ctx.owner, 'POST', '/api/technician-admin/shifts', { name: '晚班', startMinute: 1080, endMinute: 120, sortOrder: 1 });
@@ -205,8 +202,7 @@ describe('班次、排班表、临时调班', () => {
     expect((await api(ctx.app, ctx.clerk, 'POST', '/api/technician-admin/shifts', { name: '中班', startMinute: 0, endMinute: 60 })).status).toBe(403);
     expect((await audits('technician_shift')).at(-1)!.summary).toBe('新建技师班次「晚班」18:00–次日 02:00');
   });
-
-  it('排班：整批排、没变的不记；今天没排的可以直接排，已经排了的要走临时调班；过去的、停用的技师与班次拒绝', async () => {
+  await step('排班：整批排、没变的不记；今天没排的可以直接排，已经排了的要走临时调班；过去的、停用的技师与班次拒绝', async () => {
     const tomorrow = shiftDate(today, 1);
     const r = await plan([
       { technicianId: tech['11'], date: today, shiftId: early },
@@ -244,8 +240,7 @@ describe('班次、排班表、临时调班', () => {
     expect(await boardTech('12')).toMatchObject({ shiftToday: null, restToday: true });
     expect((await view()).technicians.find((t) => t.techNo === '12')).toMatchObject({ restToday: true });
   });
-
-  it('临时调班：改当天已经排了的班、两人对调，都要写原因，逐条留痕；没变化的拒绝', async () => {
+  await step('临时调班：改当天已经排了的班、两人对调，都要写原因，逐条留痕；没变化的拒绝', async () => {
     expect((await adjust({ technicianId: tech['11'], date: today, shiftId: late, reason: '' })).status).toBe(400);
     const a = await adjust({ technicianId: tech['11'], date: today, shiftId: late, reason: '晚班缺人' });
     expect(a.status, JSON.stringify(a.body)).toBe(200);
@@ -267,8 +262,7 @@ describe('班次、排班表、临时调班', () => {
     // 改动记录只追加
     await expect(ctx.sql`UPDATE technician_schedule_changes SET reason = '改掉'`).rejects.toThrow();
   });
-
-  it('「全部上牌」跳过今天排休的，要上可以单独点', async () => {
+  await step('「全部上牌」跳过今天排休的，要上可以单独点', async () => {
     const r = await api(ctx.app, ctx.clerk, 'POST', '/api/clockroom/sign-in-all');
     expect(r.status).toBe(200);
     const b = r.body as ClockroomBoard;
@@ -280,8 +274,8 @@ describe('班次、排班表、临时调班', () => {
   });
 });
 
-describe('休假：申请、审批，批了的不进排位', () => {
-  it('申请：钟房的岗位替技师提；同一个编号重提返回同一张；日期重叠、过去的、太长的拒绝', async () => {
+test('休假：申请、审批，批了的不进排位', async ({ step }) => {
+  await step('申请：钟房的岗位替技师提；同一个编号重提返回同一张；日期重叠、过去的、太长的拒绝', async () => {
     const key = randomUUID();
     const tomorrow = shiftDate(today, 1);
     const first = await apply({ technicianId: tech['14'], fromDate: tomorrow, toDate: shiftDate(today, 2) }, ctx.clerk, key);
@@ -301,8 +295,7 @@ describe('休假：申请、审批，批了的不进排位', () => {
     expect((await view()).pendingLeaves).toBe(1);
     expect((await audits('technician_leave')).at(-1)).toMatchObject({ action: 'apply' });
   });
-
-  it('批准要「维护技师名册」；以后才开始的休假今天不受影响；驳回要写原因；待审批的钟房能撤回', async () => {
+  await step('批准要「维护技师名册」；以后才开始的休假今天不受影响；驳回要写原因；待审批的钟房能撤回', async () => {
     const list = (await api(ctx.app, ctx.clerk, 'GET', '/api/technician-admin/leaves?status=pending')).body as TechLeave[];
     expect(list).toHaveLength(1);
     const id = list[0]!.id;
@@ -330,8 +323,7 @@ describe('休假：申请、审批，批了的不进排位', () => {
     expect((await cancel(id, '不休了', ctx.clerk)).status).toBe(403);
     expect((await cancel(id, '')).status).toBe(400);
   });
-
-  it('批准含今天的休假：马上从排位里拿掉、看板上是休假；在钟上的先下钟才能批', async () => {
+  await step('批准含今天的休假：马上从排位里拿掉、看板上是休假；在钟上的先下钟才能批', async () => {
     const before = await board();
     expect(queueOf(before)).toEqual(['12', '13', '14', '19', '11']);
     // 12 号在钟上：不能批今天开始的休假
@@ -354,8 +346,7 @@ describe('休假：申请、审批，批了的不进排位', () => {
     const log = (await api(ctx.app, ctx.clerk, 'GET', '/api/clockroom/events')).body as { kind: string; techNo: string; text: string }[];
     expect(log.find((e) => e.kind === 'leave' && e.techNo === '12')!.text).toBe(`休假单 ${busy.body.id} 批准`);
   });
-
-  it('休假里的技师：钟房不能上牌、不能取消休假、不能派钟、不能叫号，提示去销假；销假以后回到未上牌、照常上牌', async () => {
+  await step('休假里的技师：钟房不能上牌、不能取消休假、不能派钟、不能叫号，提示去销假；销假以后回到未上牌、照常上牌', async () => {
     for (const action of ['sign_in', 'sign_out', 'back']) {
       const r = await state('12', action);
       expect(r.status, action).toBe(422);
@@ -378,8 +369,7 @@ describe('休假：申请、审批，批了的不进排位', () => {
     expect(await boardTech('12')).toMatchObject({ state: 'on' });
     expect((await audits('technician_leave')).at(-1)).toMatchObject({ action: 'revoke' });
   });
-
-  it('休假是之前批的、今天才开始：不用谁去点，读看板时就是休假（今天记着在岗也不算）', async () => {
+  await step('休假是之前批的、今天才开始：不用谁去点，读看板时就是休假（今天记着在岗也不算）', async () => {
     expect((await boardTech('13')).state).toBe('on');
     // 相当于几天前批了一张含今天的休假单（当时不含今天，所以没动过今天的上牌状态）
     const [row] = await ctx.sql<{ id: number }[]>`
@@ -400,8 +390,7 @@ describe('休假：申请、审批，批了的不进排位', () => {
     expect((await cancel(row!.id, '销假回来上班')).status).toBe(200);
     expect(await boardTech('13')).toMatchObject({ state: 'on', approvedLeave: null });
   });
-
-  it('钟房自己设的当天休假（没有休假单）照旧：上牌即取消', async () => {
+  await step('钟房自己设的当天休假（没有休假单）照旧：上牌即取消', async () => {
     // 19 号手上没有钟（14 号刚被派了轮钟，在钟上的不能设休假）
     expect((await state('14', 'leave')).body.error.code).toBe('TECHNICIAN_BUSY');
     expect((await state('19', 'leave')).status).toBe(200);
@@ -411,8 +400,8 @@ describe('休假：申请、审批，批了的不进排位', () => {
   });
 });
 
-describe('上钟播报：叫号记录与主播报终端', () => {
-  it('派钟自动记一条叫号：排位号、工号、花名（没有花名念名字）、房间；看板带最近的叫号', async () => {
+test('上钟播报：叫号记录与主播报终端', async ({ step }) => {
+  await step('派钟自动记一条叫号：排位号、工号、花名（没有花名念名字）、房间；看板带最近的叫号', async () => {
     const b0 = await board();
     const queue = b0.technicians.filter((t) => t.position !== null && !t.busy).sort((x, y) => x.position! - y.position!);
     const t = queue[0]!;
@@ -432,8 +421,7 @@ describe('上钟播报：叫号记录与主播报终端', () => {
     // 叫号记录只追加
     await expect(ctx.sql`DELETE FROM technician_calls`).rejects.toThrow();
   });
-
-  it('手动叫号：再叫一次派了没到房的（念那一张的房间）；8.3.44 起已经上钟的拒绝；没上牌的不能叫；没有钟房权限的不能叫', async () => {
+  await step('手动叫号：再叫一次派了没到房的（念那一张的房间）；8.3.44 起已经上钟的拒绝；没上牌的不能叫；没有钟房权限的不能叫', async () => {
     const b0 = await board();
     const s = b0.sessions.find((x) => x.space?.id === roomId)!;
     const w = b0.sessions.find((x) => x.status === 'waiting')!;
@@ -466,8 +454,7 @@ describe('上钟播报：叫号记录与主播报终端', () => {
     expect((await state(idle.techNo, 'sign_in')).status).toBe(200);
     expect((await api(ctx.app, backoffice, 'POST', '/api/clockroom/calls', { technicianId: idle.id })).status).toBe(403);
   });
-
-  it('上钟播报单独授权（回测整改 P03）：只有「上钟播报」的账号看得到排位、能叫号、能登记播报终端，钟房的操作做不了', async () => {
+  await step('上钟播报单独授权（回测整改 P03）：只有「上钟播报」的账号看得到排位、能叫号、能登记播报终端，钟房的操作做不了', async () => {
     const made = await api(ctx.app, ctx.owner, 'POST', '/api/staff', {
       username: 'paiwei',
       displayName: '排位员',
@@ -491,8 +478,7 @@ describe('上钟播报：叫号记录与主播报终端', () => {
     // 两样都没有的看不到排位
     expect((await api(ctx.app, backoffice, 'GET', '/api/clockroom')).status).toBe(403);
   });
-
-  it('主播报终端：登记、另一台接管、只有它自己能放下、报到只认登记的那一台；接管与放下记审计', async () => {
+  await step('主播报终端：登记、另一台接管、只有它自己能放下、报到只认登记的那一台；接管与放下记审计', async () => {
     const a = 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa';
     const z = 'bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb';
     const announcer = (body: Record<string, unknown>, cookie = ctx.clerk) => api<ClockroomBoard>(ctx.app, cookie, 'POST', '/api/clockroom/announcer', body);

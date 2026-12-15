@@ -2,7 +2,8 @@
 // 别的页面不拿这四色表示别的状态。
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { expect } from 'vitest';
+import { test } from './steps';
 import { ROOM_COLOR_STATES, ROOM_COLORS } from '../src/shared/room-colors';
 
 const root = resolve(__dirname, '..');
@@ -26,8 +27,8 @@ function hsl(hex: string): { h: number; l: number } {
 }
 const hueGap = (a: number, b: number) => Math.min(Math.abs(a - b), 360 - Math.abs(a - b));
 
-describe('房态四色', () => {
-  it('样式表浅色主题的 --color-room-* 与 @shared/room-colors 一致；深色主题四样都有', () => {
+test('房态四色', async ({ step }) => {
+  await step('样式表浅色主题的 --color-room-* 与 @shared/room-colors 一致；深色主题四样都有', () => {
     for (const s of ROOM_COLOR_STATES) {
       const n = cssName(s);
       expect(token(lightBlock, `room-${n}`), s).toBe(ROOM_COLORS[s].solid);
@@ -36,8 +37,7 @@ describe('房态四色', () => {
       for (const suffix of ['', '-soft', '-ink']) expect(token(darkBlock, `room-${n}${suffix}`), `${s}${suffix}`).toBeTruthy();
     }
   });
-
-  it('四种颜色的色相两两至少差 40 度：空闲绿、在用蓝、待清黄、维修红', () => {
+  await step('四种颜色的色相两两至少差 40 度：空闲绿、在用蓝、待清黄、维修红', () => {
     const hues = ROOM_COLOR_STATES.map((s) => hsl(ROOM_COLORS[s].solid).h);
     for (let i = 0; i < hues.length; i++) for (let j = i + 1; j < hues.length; j++) expect(hueGap(hues[i]!, hues[j]!), `${ROOM_COLOR_STATES[i]} / ${ROOM_COLOR_STATES[j]}`).toBeGreaterThanOrEqual(40);
     expect(hsl(ROOM_COLORS.free.solid).h).toBeGreaterThan(90);
@@ -50,8 +50,7 @@ describe('房态四色', () => {
     // 明度也拉开：在用（蓝）与待清（黄）差得最多，空闲与在用也不在一个档
     expect(Math.abs(hsl(ROOM_COLORS.free.solid).l - hsl(ROOM_COLORS.in_use.solid).l)).toBeGreaterThan(0.03);
   });
-
-  it('只有房态的几个文件用 room-* 这四色（别的业务状态不复用）', () => {
+  await step('只有房态的几个文件用 room-* 这四色（别的业务状态不复用）', () => {
     const allowed = new Set(['src/client/styles.css', 'src/client/features/frontline/roomStatus.tsx', 'src/client/features/frontline/RoomCard.tsx']);
     const hits: string[] = [];
     const walk = (dir: string) => {

@@ -3,7 +3,8 @@
 // 不是 DXF / SVG 的对抗输入要在限时内给出结论，正常文件照旧认得出。
 // 原来的写法在这些输入上指数级或平方级回溯（本机实测：DXF 124 字节 3 秒、SVG 215 字节 86 秒、$ACADVER 后 64 KB 空行 2 秒），
 // 上传平面图、UI 工作台素材就能把服务卡住。
-import { describe, expect, it } from 'vitest';
+import { expect } from 'vitest';
+import { test } from './steps';
 import { floorplanSampleDxf } from '../src/server/demo/floorplan-sample';
 import { isDxf, readDxf } from '../src/server/floorplan/read-dxf';
 import { AppError } from '../src/server/lib/errors';
@@ -31,16 +32,15 @@ function errorCode(fn: () => unknown): string | undefined {
 // 下面「正常文件」的期望值，改写时在本机与原来的正则逐个对照过、结果一致（只有 SVG 一处变严，见那条用例）。
 // 原来的正则不放进用例里对照：它本身就是 CodeQL 要报的写法（#345 第一次提交在这里报了 3 条）。
 
-describe('平面图：DXF 识别不回溯（CodeQL #13 #14）', () => {
-  it('对抗输入限时内判为不是 DXF', () => {
+test('平面图：DXF 识别不回溯（CodeQL #13 #14）', async ({ step }) => {
+  await step('对抗输入限时内判为不是 DXF', () => {
     for (const s of ['999' + '\n\n\n999'.repeat(1000) + 'x', '999\n' + '\r\n999\n'.repeat(1000), '\n'.repeat(4000) + 'x', ' \r\n'.repeat(1300) + '0']) {
       const r = timed(() => isDxf(enc(s)));
       expect(r.value).toBe(false);
       expect(r.ms).toBeLessThan(LIMIT_MS);
     }
   });
-
-  it('正常文件照旧认得出：999 注释、CRLF、BOM、开头空行、0 与 SECTION 之间空行', () => {
+  await step('正常文件照旧认得出：999 注释、CRLF、BOM、开头空行、0 与 SECTION 之间空行', () => {
     const yes = [
       floorplanSampleDxf(),
       '0\nSECTION\n2\nENTITIES\n0\nENDSEC\n0\nEOF\n',
@@ -54,8 +54,7 @@ describe('平面图：DXF 识别不回溯（CodeQL #13 #14）', () => {
     for (const s of yes) expect(isDxf(enc(s)), JSON.stringify(s.slice(0, 40))).toBe(true);
     for (const s of no) expect(isDxf(enc(s)), JSON.stringify(s)).toBe(false);
   });
-
-  it('文件头里 $ACADVER、$DWGCODEPAGE 后面一长串空行：限时内读完（原来平方级回溯）', () => {
+  await step('文件头里 $ACADVER、$DWGCODEPAGE 后面一长串空行：限时内读完（原来平方级回溯）', () => {
     for (const key of ['$ACADVER', '$DWGCODEPAGE']) {
       const s = `0\nSECTION\n2\nHEADER\n9\n${key}${'\n'.repeat(60_000)}x\n0\nENDSEC\n0\nEOF\n`;
       const r = timed(() => errorCode(() => readDxf(enc(s))));
@@ -64,8 +63,8 @@ describe('平面图：DXF 识别不回溯（CodeQL #13 #14）', () => {
   });
 });
 
-describe('UI 工作台素材：SVG 识别不回溯（CodeQL #15）', () => {
-  it('对抗输入限时内判为不是 SVG，上传接口照旧拒绝', () => {
+test('UI 工作台素材：SVG 识别不回溯（CodeQL #15）', async ({ step }) => {
+  await step('对抗输入限时内判为不是 SVG，上传接口照旧拒绝', () => {
     const inputs = ['<!--' + '--><!--'.repeat(1000) + 'x', '<!--' + '-'.repeat(200_000), '<?xml' + ' '.repeat(200_000), ' '.repeat(200_000) + 'x'];
     for (const s of inputs) {
       const r = timed(() => startsAsSvg(s));
@@ -76,14 +75,12 @@ describe('UI 工作台素材：SVG 识别不回溯（CodeQL #15）', () => {
       expect(p.ms).toBeLessThan(LIMIT_MS);
     }
   });
-
-  it('几兆的注释后面跟 <svg>：线性扫完、认得出', () => {
+  await step('几兆的注释后面跟 <svg>：线性扫完、认得出', () => {
     const r = timed(() => startsAsSvg('<!---->'.repeat(600_000) + '<svg>'));
     expect(r.value).toBe(true);
     expect(r.ms).toBeLessThan(LIMIT_MS);
   });
-
-  it('正常 SVG 照旧认得出：XML 声明、多段注释、DOCTYPE、大小写', () => {
+  await step('正常 SVG 照旧认得出：XML 声明、多段注释、DOCTYPE、大小写', () => {
     const yes = [
       '<svg xmlns="http://www.w3.org/2000/svg"></svg>',
       '  \n<SVG viewBox="0 0 1 1">',
@@ -97,8 +94,7 @@ describe('UI 工作台素材：SVG 识别不回溯（CodeQL #15）', () => {
     // 只有这一处比原来严：两段注释之间夹着正文（原来的懒惰匹配能跨过第一个 --> 把它算进注释，放过），这本来就不是合法的 XML
     expect(startsAsSvg('<!-- a --> 正文 --> <svg>')).toBe(false);
   });
-
-  it('上传接口：正常 SVG 收下、带脚本的照旧拒绝', () => {
+  await step('上传接口：正常 SVG 收下、带脚本的照旧拒绝', () => {
     const ok = '<?xml version="1.0"?><!-- x --><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 20"><rect width="40" height="20"/></svg>\n';
     const parsed = parseStudioAsset(Buffer.from(ok).toString('base64'));
     expect(parsed.mime).toBe('image/svg+xml');

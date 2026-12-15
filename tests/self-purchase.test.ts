@@ -3,7 +3,8 @@
 // 提交一律要负责人审批（提交人不能审），超过 ¥2,000（采购规则里可改）再加店主；收货不选供应商；结算按现金（不进应付）。
 
 import { createHash, randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import { hashRequest } from '../src/server/lib/idempotency';
 import { todayIn } from '../src/server/modules/inventory/common';
 import { poRequestHashOf } from '../src/server/modules/inventory/purchasing';
@@ -64,8 +65,8 @@ beforeAll(async () => {
 }, 120_000);
 afterAll(async () => ctx.close());
 
-describe('自购采购单', () => {
-  it('供应商采购照旧要供应商；自购要填自购信息、不能带供应商；「其他」原因要写说明', async () => {
+test('自购采购单', async ({ step }) => {
+  await step('供应商采购照旧要供应商；自购要填自购信息、不能带供应商；「其他」原因要写说明', async () => {
     expect((await newPo({})).body.error.code).toBe('SUPPLIER_REQUIRED');
     expect((await newPo({ purchaseMethod: 'self' })).body.error.code).toBe('SELF_INFO_REQUIRED');
     expect((await newPo({ purchaseMethod: 'self', self: selfInfo({ reason: 'other' }) })).body.error.code).toBe('SELF_REASON_NOTE_REQUIRED');
@@ -76,8 +77,7 @@ describe('自购采购单', () => {
     // 数据库也拦：自购不能有供应商、供应商采购不能没有
     await expect(ctx.sql`UPDATE purchase_orders SET supplier_id = NULL WHERE purchase_method = 'supplier'`).rejects.toThrow();
   });
-
-  it('自购 ¥900：提交后等负责人审批（不自动通过、提交人不能审），审完已确认；列表与单号直达写「自购 · 渠道」', async () => {
+  await step('自购 ¥900：提交后等负责人审批（不自动通过、提交人不能审），审完已确认；列表与单号直达写「自购 · 渠道」', async () => {
     const r = await newPo({ purchaseMethod: 'self', self: selfInfo() });
     expect(r.status, JSON.stringify(r.body)).toBe(201);
     const po = r.body.po;
@@ -119,14 +119,12 @@ describe('自购采购单', () => {
     const prefill = await api(ctx.app, ctx.owner, 'GET', `/api/erp/expenses/po/${po.id}/prefill`);
     expect(prefill.status, JSON.stringify(prefill.body)).toBe(200);
   });
-
-  it('自购超过 ¥2,000：负责人之后加店主一级', async () => {
+  await step('自购超过 ¥2,000：负责人之后加店主一级', async () => {
     const r = await newPo({ purchaseMethod: 'self', self: selfInfo(), lines: [{ materialId: matId, purchaseQtyMilli: q(10), priceCents: 45_000 }] });
     expect(r.status, JSON.stringify(r.body)).toBe(201);
     expect(await pendingLevels(r.body.po.id)).toEqual(['manager', 'owner']);
   });
-
-  it('自购不能连供应商门户；没有自购的供应商采购单照旧', async () => {
+  await step('自购不能连供应商门户；没有自购的供应商采购单照旧', async () => {
     const sup = (await api(ctx.app, ctx.owner, 'GET', '/api/inventory/suppliers?all=1')).body[0];
     const r = await newPo({ supplierId: sup.id, action: 'save' });
     expect(r.status, JSON.stringify(r.body)).toBe(201);
@@ -136,8 +134,8 @@ describe('自购采购单', () => {
   });
 });
 
-describe('Codex 审查后补（8.2.13）', () => {
-  it('供应商采购单的操作编号摘要与升级前一样：升级前提交、结果没确认的原样重提照旧认', async () => {
+test('Codex 审查后补（8.2.13）', async ({ step }) => {
+  await step('供应商采购单的操作编号摘要与升级前一样：升级前提交、结果没确认的原样重提照旧认', async () => {
     const sup = (await api(ctx.app, ctx.owner, 'GET', '/api/inventory/suppliers?all=1')).body[0];
     const raw = { clientKey: randomUUID(), supplierId: sup.id, orderDate: today, action: 'save', lines: [{ materialId: matId, purchaseQtyMilli: q(1), priceCents: 45_000 }] };
     // 升级前（8.2.12）的写法：PoBody 没有 purchaseMethod、self，按解析后的键顺序算
@@ -165,8 +163,7 @@ describe('Codex 审查后补（8.2.13）', () => {
     expect(again.status).toBe(200);
     expect(again.body.po.id).toBe(first.body.po.id);
   });
-
-  it('草稿从供应商采购改成自购并提交（店主勾了「直接确认」）：按自购走负责人审批，不直接确认', async () => {
+  await step('草稿从供应商采购改成自购并提交（店主勾了「直接确认」）：按自购走负责人审批，不直接确认', async () => {
     const sup = (await api(ctx.app, ctx.owner, 'GET', '/api/inventory/suppliers?all=1')).body[0];
     const draft = (await newPo({ supplierId: sup.id, action: 'save' }, ctx.owner)).body.po;
     expect(draft.status).toBe('draft');
@@ -188,8 +185,7 @@ describe('Codex 审查后补（8.2.13）', () => {
     expect(r.body.status).toBe('submitted');
     expect(await pendingLevels(draft.id)).toEqual(['manager']);
   });
-
-  it('草稿从自购改成供应商采购并提交：照旧核询价门槛（¥4,500 没有询价的拒绝）', async () => {
+  await step('草稿从自购改成供应商采购并提交：照旧核询价门槛（¥4,500 没有询价的拒绝）', async () => {
     const sup = (await api(ctx.app, ctx.owner, 'GET', '/api/inventory/suppliers?all=1')).body[0];
     const draft = (await newPo({ purchaseMethod: 'self', self: selfInfo(), action: 'save', lines: [{ materialId: matId, purchaseQtyMilli: q(10), priceCents: 45_000 }] })).body.po;
     expect(draft.status).toBe('draft');
@@ -208,8 +204,7 @@ describe('Codex 审查后补（8.2.13）', () => {
     const [row] = await ctx.sql<{ status: string; purchaseMethod: string }[]>`SELECT status, purchase_method FROM purchase_orders WHERE id = ${draft.id}`;
     expect(row).toEqual({ status: 'draft', purchaseMethod: 'self' });
   });
-
-  it('采购单列表按采购方式在服务端筛（收货时列自购 / 供应商采购的单）', async () => {
+  await step('采购单列表按采购方式在服务端筛（收货时列自购 / 供应商采购的单）', async () => {
     const self = (await api(ctx.app, buyer, 'GET', '/api/purchase-orders?method=self')).body;
     const sup = (await api(ctx.app, buyer, 'GET', '/api/purchase-orders?method=supplier')).body;
     expect(self.length).toBeGreaterThan(0);
@@ -218,8 +213,7 @@ describe('Codex 审查后补（8.2.13）', () => {
     expect(sup.every((p: { purchaseMethod: string }) => p.purchaseMethod === 'supplier')).toBe(true);
     expect((await api(ctx.app, buyer, 'GET', '/api/purchase-orders?method=other')).status).toBe(400);
   });
-
-  it('改版已确认的自购单换票据：改版前的版本留下自购信息与原票据', async () => {
+  await step('改版已确认的自购单换票据：改版前的版本留下自购信息与原票据', async () => {
     const created = (await newPo({ purchaseMethod: 'self', self: selfInfo() })).body.po;
     expect((await api(ctx.app, approver, 'POST', `/api/purchase-orders/${created.id}/approve`, {})).status).toBe(200);
     const data = Buffer.from('self-purchase-receipt-photo-2');
@@ -255,11 +249,11 @@ describe('Codex 审查后补（8.2.13）', () => {
 });
 
 // 8.2.13 之后（不改版本号）：自购店主复核的金额在「采购规则」里可改（PS5「后台可改」），提交时按当时的值定审批级数
-describe('自购店主复核金额可改', () => {
+test('自购店主复核金额可改', async ({ step }) => {
   const rulesUrl = '/api/inventory/purchase-rules';
   const selfPo = (qty: number) => newPo({ purchaseMethod: 'self', self: selfInfo(), lines: [{ materialId: matId, purchaseQtyMilli: q(qty), priceCents: 45_000 }] });
 
-  it('默认 ¥2,000；只有能「维护采购规则」的能改，范围核对', async () => {
+  await step('默认 ¥2,000；只有能「维护采购规则」的能改，范围核对', async () => {
     expect((await api(ctx.app, buyer, 'GET', rulesUrl)).body.selfOwnerReviewCents).toBe(200_000);
     expect((await api(ctx.app, buyer, 'PUT', rulesUrl, { selfOwnerReviewCents: 500_000 })).status).toBe(403);
     expect((await api(ctx.app, approver, 'PUT', rulesUrl, { selfOwnerReviewCents: 500_000 })).status).toBe(403);
@@ -268,8 +262,7 @@ describe('自购店主复核金额可改', () => {
     expect((await api(ctx.app, ctx.owner, 'PUT', rulesUrl, { selfOwnerReviewCents: 1.5 })).status).toBe(400);
     expect((await api(ctx.app, buyer, 'GET', rulesUrl)).body.selfOwnerReviewCents).toBe(200_000);
   });
-
-  it('改成 ¥5,000：¥4,500 的自购只要负责人，¥5,400 的加店主；改之前提交的照旧按提交时的级数；改动记审计', async () => {
+  await step('改成 ¥5,000：¥4,500 的自购只要负责人，¥5,400 的加店主；改之前提交的照旧按提交时的级数；改动记审计', async () => {
     // 改之前提交的 ¥4,500（超过 ¥2,000）：负责人 + 店主
     const before = await selfPo(10);
     expect(before.status, JSON.stringify(before.body)).toBe(201);

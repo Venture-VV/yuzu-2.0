@@ -5,6 +5,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { test } from './steps';
 import { businessDayStart } from '../src/shared/business-date';
 import { shiftDate } from '../src/shared/labels';
 import type { PlatformReconcile } from '../src/shared/platform';
@@ -35,8 +36,8 @@ afterAll(async () => {
   await ctx?.close();
 });
 
-describe('补登记', () => {
-  it('登记一笔；同一编号重提返回原来那笔；同一张券不能再登；时间、应结不对拒绝', async () => {
+test('补登记', async ({ step }) => {
+  await step('登记一笔；同一编号重提返回原来那笔；同一张券不能再登；时间、应结不对拒绝', async () => {
     const key = randomUUID();
     const r = await redeem({ code: 'mt-1234 5678', settleAmount: 16800 }, ctx.clerk, key);
     expect(r.status, JSON.stringify(r.body)).toBe(200);
@@ -51,8 +52,7 @@ describe('补登记', () => {
     expect((await redeem({ code: 'MT00000002', redeemedAt: new Date(Date.now() - 40 * 86_400_000).toISOString() })).body.error.code).toBe('PLATFORM_TIME');
     expect((await redeem({ code: 'MT00000003', settleAmount: 20000 })).status).toBe(400);
   });
-
-  it('和前台结账里的团购券互相拦：补登记过的券结账时不能再用；结账用过的券不能补登记', async () => {
+  await step('和前台结账里的团购券互相拦：补登记过的券结账时不能再用；结账用过的券不能补登记', async () => {
     const v = await api(ctx.app, ctx.clerk, 'POST', '/api/frontdesk/checkins', { clientKey: randomUUID(), guests: [{ tagCode: 'P001', zone: 'male' }] });
     expect(v.status, JSON.stringify(v.body)).toBe(201);
     const id = v.body.visits[0].id as number;
@@ -72,8 +72,7 @@ describe('补登记', () => {
     expect(again.body.error.code).toBe('PLATFORM_CODE_USED');
     expect(again.body.error.message).toContain(ok.body.checkoutNo);
   });
-
-  it('作废：店员不能；值班经理写原因作废；作废后同一张券可以重新补登记', async () => {
+  await step('作废：店员不能；值班经理写原因作废；作废后同一张券可以重新补登记', async () => {
     const r = await redeem({ code: 'DY99990000', platform: 'douyin', faceValue: 8800 });
     expect(r.status).toBe(200);
     const id = r.body.redemption.id as number;

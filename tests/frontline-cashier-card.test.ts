@@ -3,6 +3,7 @@
 // 以及这一页用 deskCard 默认的认法（审稿：慢读卡器放宽到 200 毫秒会把人手敲的长串吞掉）。秒级，不连数据库。
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { test } from './steps';
 import { createDeferredPick, PICK_DELAY_MS, swipeOption, swipePausedText, type Ask } from '../src/client/features/frontline/cashierDeskModel';
 import { createSwipeRecognizer, SWIPE_SLOW_GAP_MS, type SwipeKey } from '../src/client/features/frontline/deskCard';
 
@@ -86,25 +87,21 @@ describe('数字键等一下再选（createDeferredPick）', () => {
   });
 });
 
-describe('这时候滴卡读不读（swipePausedText）', () => {
+test('这时候滴卡读不读（swipePausedText）', async ({ step }) => {
   const idle = { ask: null, paying: false, lineOp: false, supplement: false };
 
-  it('平常（命令栏）照常读', () => {
-    expect(swipePausedText(idle)).toBeNull();
-  });
+  await step('平常（命令栏）照常读', () => expect(swipePausedText(idle)).toBeNull());
 
-  it('问牌号（tag）、问几张手牌（option）的那一句照常读', () => {
+  await step('问牌号（tag）、问几张手牌（option）的那一句照常读', () => {
     expect(swipePausedText({ ...idle, ask: ask({ title: '换手牌', swipe: 'tag' }) })).toBeNull();
     expect(swipePausedText({ ...idle, ask: ask({ title: '代付', swipe: 'option' }) })).toBeNull();
   });
-
-  it('问金额、原因、备注时不读：写清是哪一步', () => {
+  await step('问金额、原因、备注时不读：写清是哪一步', () => {
     const t = swipePausedText({ ...idle, ask: ask() });
     expect(t).toContain('正在「整单减免」');
     expect(t).toContain('不认刷卡');
   });
-
-  it('问句优先于收款；收款、单项操作、补单台各有各的话', () => {
+  await step('问句优先于收款；收款、单项操作、补单台各有各的话', () => {
     expect(swipePausedText({ ...idle, ask: ask({ title: '代付', swipe: 'option' }), paying: true })).toBeNull();
     expect(swipePausedText({ ...idle, paying: true })).toMatch(/^正在收款：刷卡没有读/);
     expect(swipePausedText({ ...idle, lineOp: true })).toMatch(/^正在做单项操作/);
@@ -123,23 +120,22 @@ describe('问几张手牌时滴到的是哪一项（swipeOption）', () => {
     ],
   });
 
-  it('牌号对上一项：选上那一项', () => {
-    expect(swipeOption(a, 'B8287')?.value).toBe('12');
-  });
+  test('多张手牌中刷到的牌号', async ({ step }) => {
+    await step('牌号对上一项：选上那一项', () => expect(swipeOption(a, 'B8287')?.value).toBe('12'));
 
-  it('不在列出来的几张里：null（页面提示「不在这几张里」）', () => {
-    expect(swipeOption(a, 'C1234')).toBeNull();
-    expect(swipeOption(ask(), 'A8071')).toBeNull();
+    await step('不在列出来的几张里：null（页面提示「不在这几张里」）', () => {
+      expect(swipeOption(a, 'C1234')).toBeNull();
+      expect(swipeOption(ask(), 'A8071')).toBeNull();
+    });
   });
 });
 
-describe('这一页用 deskCard 默认的认法（不放宽慢读卡器）', () => {
-  it('慢读卡器（80、100 毫秒一个字）的芯片号认得出', () => {
+test('这一页用 deskCard 默认的认法（不放宽慢读卡器）', async ({ step }) => {
+  await step('慢读卡器（80、100 毫秒一个字）的芯片号认得出', () => {
     expect(codeOf(keys('0007779411', 80))).toBe('0007779411');
     expect(codeOf(keys('E2EC29C03', 100))).toBe('E2EC29C03');
   });
-
-  it('人手 150、180 毫秒一个字敲 8 位以上再回车：不算刷卡（金额、POS 参考号、手机号照常能敲）', () => {
+  await step('人手 150、180 毫秒一个字敲 8 位以上再回车：不算刷卡（金额、POS 参考号、手机号照常能敲）', () => {
     expect(codeOf(keys('10000000', 150))).toBeNull();
     expect(codeOf(keys('10000000', 180))).toBeNull();
     expect(codeOf(keys('202612010001', 150))).toBeNull();

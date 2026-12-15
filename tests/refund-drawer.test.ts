@@ -6,7 +6,8 @@
 //   · 只有能反结账的岗位能看可选的钱箱。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import { createStaff } from '../src/server/modules/staff';
 import { api, login, PASSWORD, setup, type TestContext } from './helpers';
 
@@ -61,8 +62,8 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx.close());
 
-describe('跨钱箱退款', () => {
-  it('从原收款人的钱箱退：退款记到收银员的班次，与原单相抵；值班经理的班次不变；交班表写明是谁反结账的', async () => {
+test('跨钱箱退款', async ({ step }) => {
+  await step('从原收款人的钱箱退：退款记到收银员的班次，与原单相抵；值班经理的班次不变；交班表写明是谁反结账的', async () => {
     const mine = await openShift(ctx.clerk, 50000);
     const dutyShift = await openShift(duty, 0);
     const c = await cashCheckout(ctx.clerk);
@@ -100,8 +101,7 @@ describe('跨钱箱退款', () => {
     expect((closed.body.summary as Summary).voids.find((v) => v.checkoutNo === c.checkoutNo)?.voidedByName).toBe('值班经理');
     expect((await closeShift(duty, dutyShift.id, (await current(duty))!.summary.cash.expected)).status).toBe(200);
   });
-
-  it('原单的班次已交班：默认自己的班次；自己没开班、只有一位当班时默认那一位；都没有时不预选', async () => {
+  await step('原单的班次已交班：默认自己的班次；自己没开班、只有一位当班时默认那一位；都没有时不预选', async () => {
     const day = await openShift(ctx.clerk, 0);
     const c = await cashCheckout(ctx.clerk);
     expect((await closeShift(ctx.clerk, day.id, (await current(ctx.clerk))!.summary.cash.expected)).status).toBe(200);
@@ -128,8 +128,7 @@ describe('跨钱箱退款', () => {
       expect((await closeShift(cookie, id, (await current(cookie))!.summary.cash.expected)).status).toBe(200);
     }
   });
-
-  it('所选钱箱的班次已交班或是升级前开的：整笔拒绝，结账单、来访、班次都不变', async () => {
+  await step('所选钱箱的班次已交班或是升级前开的：整笔拒绝，结账单、来访、班次都不变', async () => {
     const s = await openShift(ctx.clerk, 0);
     const c = await cashCheckout(ctx.clerk);
     const other = await openShift(clerk2, 0);
@@ -153,8 +152,7 @@ describe('跨钱箱退款', () => {
     expect((await current(ctx.clerk))!.summary.cash.expected).toBe(0);
     expect((await closeShift(ctx.clerk, s.id, 0)).status).toBe(200);
   });
-
-  it('原单没收现金（只收了扫码）：不能选钱箱，整笔拒绝；反结账人要先开班，原路退回的提醒记到自己的班次（PR #17 复测 P2）', async () => {
+  await step('原单没收现金（只收了扫码）：不能选钱箱，整笔拒绝；反结账人要先开班，原路退回的提醒记到自己的班次（PR #17 复测 P2）', async () => {
     const night = await openShift(clerk2, 0);
     const c = await cashCheckout(clerk2, 'wechat');
     expect(await current(duty2)).toBeNull();
@@ -179,8 +177,7 @@ describe('跨钱箱退款', () => {
       expect((await closeShift(cookie, id, (await current(cookie))!.summary.cash.expected)).status).toBe(200);
     }
   });
-
-  it('只有能反结账的岗位能看可选的钱箱；前台自检与日结核对照常通过', async () => {
+  await step('只有能反结账的岗位能看可选的钱箱；前台自检与日结核对照常通过', async () => {
     const s = await openShift(ctx.clerk, 0);
     const c = await cashCheckout(ctx.clerk);
     expect((await api(ctx.app, ctx.clerk, 'GET', `/api/frontdesk/checkouts/${c.id}/refund-shifts`)).status).toBe(403);

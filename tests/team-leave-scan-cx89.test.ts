@@ -7,7 +7,8 @@
 //   · 两张牌同时拿同一笔扫码离场：一张成、一张拒绝，没有半截。
 //   模拟的付款码（tests/helpers.ts 的配置）：尾号 3333 到账但退款失败，其余直接成功。
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import type { CheckoutPreview } from '@shared/checkout';
 import type { VisitDetail } from '@shared/frontdesk';
 import type { GroupBookingDetail, GroupPackage, TeamLeavePlan, TeamSplit } from '@shared/group-reception';
@@ -107,8 +108,8 @@ beforeAll(async () => {
 }, 60_000);
 afterAll(async () => ctx?.close());
 
-describe('CX89 团员结账离场扫码收', () => {
-  it('一张：扫的码记成被这次离场用掉，预付带支付方单号与交易；原样重提只记一次；用过的不能再用', async () => {
+test('CX89 团员结账离场扫码收', async ({ step }) => {
+  await step('一张：扫的码记成被这次离场用掉，预付带支付方单号与交易；原样重提只记一次；用过的不能再用', async () => {
     const v = await team({ teamName: '扫码团一', expectedCount: 3, packageId }, ['S001', 'S002', 'S003']);
     await post(v.S002!, fruit);
     await post(v.S002!, scrub);
@@ -144,8 +145,7 @@ describe('CX89 团员结账离场扫码收', () => {
     expect((await deposits(v.S002!))[0]!.status).not.toBe('held');
     expect((await txOf(t.id)).consumed).toMatchObject({ kind: 'team_leave', id: v.S002 });
   });
-
-  it('对不上的都拒绝、什么都不记：别的手牌扫的、金额不对、方式不对、同一笔写两次', async () => {
+  await step('对不上的都拒绝、什么都不记：别的手牌扫的、金额不对、方式不对、同一笔写两次', async () => {
     const v = await team({ teamName: '扫码团二', expectedCount: 3, packageId }, ['S011', 'S012', 'S013']);
     await post(v.S012!, fruit);
     const p = (await plan([v.S012!]))!;
@@ -172,8 +172,7 @@ describe('CX89 团员结账离场扫码收', () => {
     // 对的那笔照样能用
     expect((await leave(p, [{ method: 'alipay', amount: 8800, ref: '', payTxId: ali.id }])).status).toBe(200);
   });
-
-  it('几张一起走：一笔扫码拆给几张、每张都带这笔交易；加现金；主手牌最后一起结抵扣', async () => {
+  await step('几张一起走：一笔扫码拆给几张、每张都带这笔交易；加现金；主手牌最后一起结抵扣', async () => {
     const v = await team({ teamName: '扫码团三', expectedCount: 4, packageId }, ['S021', 'S022', 'S023', 'S024']);
     await post(v.S022!, fruit);
     await post(v.S023!, fruit);
@@ -195,8 +194,7 @@ describe('CX89 团员结账离场扫码收', () => {
     expect((await checkoutAll([v.S021!, v.S022!, v.S023!, v.S024!])).status).toBe(200);
     expect([...(await deposits(v.S022!)), ...(await deposits(v.S023!))].every((d) => d.status !== 'held')).toBe(true);
   });
-
-  it('主手牌（负责人）先走的定金不收扫码；手工登记的微信照结账的开关（CX74）', async () => {
+  await step('主手牌（负责人）先走的定金不收扫码；手工登记的微信照结账的开关（CX74）', async () => {
     const v = await team({ teamName: '扫码团四', expectedCount: 3, packageId }, ['S031', 'S032', 'S033']);
     await post(v.S031!, fruit);
     const m = await split(v.S031!);
@@ -224,8 +222,7 @@ describe('CX89 团员结账离场扫码收', () => {
       expect((await api(ctx.app, ctx.owner, 'PUT', '/api/frontdesk/rules', { manualScanPayBlock: false })).status).toBe(200);
     }
   });
-
-  it('两张牌同时拿同一笔扫码离场：一张成、一张拒绝，拒绝的那张没留下半截', async () => {
+  await step('两张牌同时拿同一笔扫码离场：一张成、一张拒绝，拒绝的那张没留下半截', async () => {
     const v = await team({ teamName: '扫码团五', expectedCount: 3, packageId }, ['S041', 'S042', 'S043']);
     await post(v.S042!, fruit);
     await post(v.S043!, fruit);

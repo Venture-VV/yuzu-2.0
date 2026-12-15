@@ -5,7 +5,8 @@
 import { readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import { ALL_PERMISSIONS } from '../src/shared/permissions';
 import { CUSTOM_DEFAULTS } from '../src/shared/positions';
 import type { OrgOverview, StaffImportPreview } from '../src/shared/oa';
@@ -46,8 +47,8 @@ afterAll(async () => {
   await ctx?.close();
 });
 
-describe('迁移 777', () => {
-  it('保安部、技术支持部挂在总经办下；技术支持部的两个岗位固定全部权限；保安部负责人只看巡场记录', async () => {
+test('迁移 777', async ({ step }) => {
+  await step('保安部、技术支持部挂在总经办下；技术支持部的两个岗位固定全部权限；保安部负责人只看巡场记录', async () => {
     const o = await org();
     expect(o.departments.find((d) => d.key === 'security')).toMatchObject({ name: '保安部', parentKey: 'gmo', builtin: true });
     expect(o.departments.find((d) => d.key === 'tech')).toMatchObject({ name: '技术支持部', parentKey: 'gmo', builtin: true });
@@ -64,8 +65,7 @@ describe('迁移 777', () => {
     >`SELECT position_key, permission FROM position_suggestions WHERE position_key LIKE 'security.%' OR position_key LIKE 'tech.%'`;
     expect(sug).toEqual([{ positionKey: 'security.lead', permission: 'patrol.read' }]);
   });
-
-  it('补给已建部门的默认建议权限与代码里的 CUSTOM_DEFAULTS 逐项一致', () => {
+  await step('补给已建部门的默认建议权限与代码里的 CUSTOM_DEFAULTS 逐项一致', () => {
     const file = readFileSync(new URL('../src/server/migrations/777_org_positions_v8241.sql', import.meta.url), 'utf8');
     const arrays = [...file.matchAll(/unnest\(ARRAY\[([^\]]+)\]\)/g)].map((m) => m[1]!.split(',').map((x) => x.trim().replace(/'/g, '')));
     expect(arrays).toHaveLength(2);
@@ -74,10 +74,10 @@ describe('迁移 777', () => {
   });
 });
 
-describe('新建的部门自带岗位（店主：「新建部门，实际上不会有专门的部门岗位权限出来让我选择」）', () => {
+test('新建的部门自带岗位（店主：「新建部门，实际上不会有专门的部门岗位权限出来让我选择」）', async ({ step }) => {
   let dept: string;
 
-  it('新建就有「负责人」「员工」两个岗位与默认的建议权限；分部门岗位职权配置里列得出', async () => {
+  await step('新建就有「负责人」「员工」两个岗位与默认的建议权限；分部门岗位职权配置里列得出', async () => {
     dept = await newDept('新生乐园');
     const cat = await ctx.sql<{ key: string; title: string; level: string }[]>`SELECT key, title, level FROM position_catalog WHERE department = ${dept} ORDER BY sort`;
     expect(cat).toEqual([
@@ -92,8 +92,7 @@ describe('新建的部门自带岗位（店主：「新建部门，实际上不�
       [`${dept}.staff`, [...CUSTOM_DEFAULTS.staff].sort()],
     ]);
   });
-
-  it('能在这个部门开账号；权限按库里的建议权限，改了建议下一次请求就生效；负责人管得到本部门员工', async () => {
+  await step('能在这个部门开账号；权限按库里的建议权限，改了建议下一次请求就生效；负责人管得到本部门员工', async () => {
     await phoneAccount('13700000001', '乐园员工', `${dept}.staff`);
     const lead = await phoneAccount('13700000002', '乐园负责人', `${dept}.lead`);
     const staffCookie = await login(ctx.app, '13700000001');
@@ -115,16 +114,14 @@ describe('新建的部门自带岗位（店主：「新建部门，实际上不�
     // 组织架构里的成员数按岗位算
     expect((await org()).departments.find((d) => d.key === dept)!.memberCount).toBe(2);
   });
-
-  it('部门改名：两个岗位的名字跟着改', async () => {
+  await step('部门改名：两个岗位的名字跟着改', async () => {
     const d = (await org()).departments.find((x) => x.key === dept)!;
     const r = await owner('PUT', `/api/oa/org/departments/${dept}`, { name: '新生乐园部', parentKey: d.parentKey, headStaffId: null, version: d.version });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     const titles = await ctx.sql<{ title: string }[]>`SELECT title FROM position_catalog WHERE department = ${dept} ORDER BY sort`;
     expect(titles.map((t) => t.title)).toEqual(['新生乐园部负责人', '新生乐园部员工']);
   });
-
-  it('删除：有人用它的岗位（在职、停用的都算）不能删；都换走以后两个岗位一起删；岗位权限改过（有变更记录）的不能删', async () => {
+  await step('删除：有人用它的岗位（在职、停用的都算）不能删；都换走以后两个岗位一起删；岗位权限改过（有变更记录）的不能删', async () => {
     const del = async (key: string) => {
       const d = (await org()).departments.find((x) => x.key === key)!;
       return owner('POST', `/api/oa/org/departments/${key}/delete`, { version: d.version });
@@ -154,8 +151,8 @@ describe('新建的部门自带岗位（店主：「新建部门，实际上不�
   });
 });
 
-describe('保安部与技术支持部', () => {
-  it('技术支持部的账号权限等同超级管理员（含管理员工账号、修改经营规则），但不是店主', async () => {
+test('保安部与技术支持部', async ({ step }) => {
+  await step('技术支持部的账号权限等同超级管理员（含管理员工账号、修改经营规则），但不是店主', async () => {
     const id = await phoneAccount('13700000011', '陆技术', 'tech.staff');
     const cookie = await login(ctx.app, '13700000011');
     const m = await me(cookie);
@@ -167,8 +164,7 @@ describe('保安部与技术支持部', () => {
     // 「设立岗位」里没有它（固定全部权限）
     expect(code(await owner('PUT', '/api/admin/position-permissions', { positions: { 'tech.staff': ['guide.view'] } }))).toBe('BAD_REQUEST');
   });
-
-  it('保安部：后台没有权限；饭卡对上的 WCP 账号在保安部就能扫码巡场，负责人还能看记录；离开保安部就不能了', async () => {
+  await step('保安部：后台没有权限；饭卡对上的 WCP 账号在保安部就能扫码巡场，负责人还能看记录；离开保安部就不能了', async () => {
     expect((await owner('PUT', '/api/erp/modules', { modules: { canteen: true, patrol: true } })).status).toBe(200);
     const guard = await phoneAccount('13700000061', '保安甲', 'security.staff');
     const chief = await phoneAccount('13700000062', '保安乙', 'security.lead');
@@ -193,8 +189,8 @@ describe('保安部与技术支持部', () => {
   });
 });
 
-describe('账号就是手机号（店主：「账号信息不可以随便起，只能是手机号，然后姓名，工号」）', () => {
-  it('添加员工：手机号当登录账号，工号、手机号进员工档案；重复的手机号、工号拒绝；登录账号与手机号不一致拒绝', async () => {
+test('账号就是手机号（店主：「账号信息不可以随便起，只能是手机号，然后姓名，工号」）', async ({ step }) => {
+  await step('添加员工：手机号当登录账号，工号、手机号进员工档案；重复的手机号、工号拒绝；登录账号与手机号不一致拒绝', async () => {
     const id = await phoneAccount('13700000031', '张手机', 'front.staff', 'E031');
     const s = await staffByUser('13700000031');
     expect(s).toMatchObject({ id, phone: '13700000031', empNo: 'E031', profileVersion: 1 });
@@ -210,8 +206,7 @@ describe('账号就是手机号（店主：「账号信息不可以随便起，�
     expect(code(await owner('POST', '/api/staff', { phone: '13700000034', displayName: '撞档案', position: 'front.staff' }))).toBe('PHONE_EXISTS');
     await ctx.sql`UPDATE staff_profiles SET phone = NULL WHERE staff_id = ${ctx.clerkId}`;
   });
-
-  it('登录：手机号；老账号名照旧；老账号档案里有手机号的也能用手机号登录；审计里手机号打码', async () => {
+  await step('登录：手机号；老账号名照旧；老账号档案里有手机号的也能用手机号登录；审计里手机号打码', async () => {
     expect(await login(ctx.app, '13700000031')).toContain('yuzu_sid=');
     expect(await login(ctx.app, 'owner')).toContain('yuzu_sid=');
     await ctx.sql`INSERT INTO staff_profiles (staff_id, phone) VALUES (${ctx.ownerId}, '13700000040') ON CONFLICT (staff_id) DO UPDATE SET phone = EXCLUDED.phone`;
@@ -225,8 +220,7 @@ describe('账号就是手机号（店主：「账号信息不可以随便起，�
     const wcp = await staffApp.inject({ method: 'POST', url: '/api/staffmp/auth/login', payload: { username: '13700000031', password: PASSWORD } });
     expect(wcp.statusCode, wcp.body).toBe(200);
   });
-
-  it('改手机号（员工账号、组织架构两处）：登录账号跟着改；版本对不上拒绝；负责人改不了；老账号名的账号只改档案', async () => {
+  await step('改手机号（员工账号、组织架构两处）：登录账号跟着改；版本对不上拒绝；负责人改不了；老账号名的账号只改档案', async () => {
     const s = await staffByUser('13700000031');
     expect(code(await owner('PUT', `/api/staff/${s.id}`, { displayName: s.displayName, active: true, phone: '13700000035', profileVersion: 0 }))).toBe('VERSION_CONFLICT');
     const r = await owner('PUT', `/api/staff/${s.id}`, { displayName: s.displayName, active: true, phone: '13700000035', empNo: 'E035', profileVersion: s.profileVersion });
@@ -257,8 +251,7 @@ describe('账号就是手机号（店主：「账号信息不可以随便起，�
       (await api(ctx.app, leadCookie, 'PUT', `/api/staff/${target.id}`, { displayName: target.displayName, active: true, phone: '13700000039', profileVersion: target.profileVersion })).status,
     ).toBe(403);
   });
-
-  it('批量开通：登录账号就是手机号；新建的部门、保安部能开；总经办总裁能开；技术支持部不在这里开；旧模板的「登录名」写了别的提示去掉', async () => {
+  await step('批量开通：登录账号就是手机号；新建的部门、保安部能开；总经办总裁能开；技术支持部不在这里开；旧模板的「登录名」写了别的提示去掉', async () => {
     const dept = await newDept('池里商业');
     const csv = [
       '姓名,手机号,工号,部门,岗位,入职日期,登录名',

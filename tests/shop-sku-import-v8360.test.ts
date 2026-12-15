@@ -5,7 +5,8 @@
 //   · 勾了覆盖：草稿按表改；已上架核心信息没变只改交期备注、变了提改动（审核通过才生效）；待审核改核心、换物料供应商的有问题
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import { shiftDate } from '../src/shared/labels';
 import { todayIn } from '../src/server/modules/inventory/common';
 import { seedInventoryDemo } from '../src/server/seed-inventory';
@@ -35,8 +36,8 @@ beforeAll(async () => {
 }, 120_000);
 afterAll(async () => ctx?.close());
 
-describe('SKU 批量导入', () => {
-  it('模板能下载、原样导入认得出表头；没有「采购管理」的不能导入', async () => {
+test('SKU 批量导入', async ({ step }) => {
+  await step('模板能下载、原样导入认得出表头；没有「采购管理」的不能导入', async () => {
     const t = await ctx.app.inject({ method: 'GET', url: '/api/erp/shop/sku-imports/template', headers: { cookie: buyer } });
     expect(t.statusCode).toBe(200);
     const pv = await api(ctx.app, buyer, 'POST', '/api/erp/shop/sku-imports/preview', { fileName: 't.xlsx', xlsxBase64: t.rawPayload.toString('base64') });
@@ -45,8 +46,7 @@ describe('SKU 批量导入', () => {
     const keeper = await login(ctx.app, 'lixiao', 'yuzu2026');
     expect((await api(ctx.app, keeper, 'POST', '/api/erp/shop/sku-imports/preview', file([`X1,${mat.code},,${sup.code},,10,,,,,2027-01-01,,`]))).status).toBe(403);
   });
-
-  it('预览逐行校验；写入建成草稿，报价单位照物料抄；同一个文件只写一次', async () => {
+  await step('预览逐行校验；写入建成草稿，报价单位照物料抄；同一个文件只写一次', async () => {
     const valid = shiftDate(today, 180);
     const rows = [
       `IMP-001,${mat.code},,${sup.code},,8.5,13,100,5,0,${valid},,导入的`, // 第 2 行：能建
@@ -104,8 +104,7 @@ describe('SKU 批量导入', () => {
     const list = await api(ctx.app, buyer, 'GET', '/api/erp/shop/sku-imports');
     expect(list.body[0]).toMatchObject({ id: ap.body.import.id, createdCount: 3 });
   });
-
-  it('勾了「提交审核」建成待审核，审核人照常能批上架', async () => {
+  await step('勾了「提交审核」建成待审核，审核人照常能批上架', async () => {
     const ap = await api(ctx.app, buyer, 'POST', '/api/erp/shop/sku-imports', {
       ...file([`IMP-101,${mat.code},,${sup.code},,12,,,,,${shiftDate(today, 90)},,`], 'submit.csv'),
       clientKey: randomUUID(),
@@ -120,8 +119,7 @@ describe('SKU 批量导入', () => {
     expect(ok.status, JSON.stringify(ok.body)).toBe(200);
     expect(ok.body.status).toBe('approved');
   });
-
-  it('编码已有的：预览问要不要覆盖；勾了按状态改——草稿直接改、已上架改价提改动、只改交期的直接改，待审核改价和换供应商有问题', async () => {
+  await step('编码已有的：预览问要不要覆盖；勾了按状态改——草稿直接改、已上架改价提改动、只改交期的直接改，待审核改价和换供应商有问题', async () => {
     const valid = shiftDate(today, 120);
     const other = (await ctx.sql<{ code: string }[]>`SELECT code FROM suppliers WHERE code <> 'S004' AND active ORDER BY id LIMIT 1`)[0]!;
     const make = async (code: string, extra: Record<string, unknown> = {}) => {

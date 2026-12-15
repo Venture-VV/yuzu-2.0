@@ -8,6 +8,7 @@
 //   · CX25 负责人回来了：在原预订下按普通客人另发一张牌（不进团、不能挂主）。
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import type { CheckoutPreview } from '@shared/checkout';
 import type { VisitDetail } from '@shared/frontdesk';
 import type { GroupBookingDetail, GroupPackage, TeamSplit } from '@shared/group-reception';
@@ -82,8 +83,8 @@ beforeAll(async () => {
 }, 60_000);
 afterAll(async () => ctx?.close());
 
-describe('CX20 / CX21 团员离场走结账', () => {
-  it('有自付：自付的当场收、与离场同一笔；挂主的记在团里；页面的金额对不上拒绝；原样重提只收一次；一起结账时金额对得上', async () => {
+test('CX20 / CX21 团员离场走结账', async ({ step }) => {
+  await step('有自付：自付的当场收、与离场同一笔；挂主的记在团里；页面的金额对不上拒绝；原样重提只收一次；一起结账时金额对得上', async () => {
     const packageId = await pkg({ code: 'CX20-A', name: '洗浴挂主', rules: { coverTicket: true, includedCategories: ['洗浴'] } });
     const v = await team({ teamName: '自付团', expectedCount: 3, packageId }, ['K001', 'K002', 'K003']);
     expect((await post(v.K002!, fruit)).status).toBe(200);
@@ -141,8 +142,7 @@ describe('CX20 / CX21 团员离场走结账', () => {
     expect((await checkoutOnly(ids)).status).toBe(200);
     expect((await deposits(v.K002!)).every((d) => d.status === 'refunded')).toBe(true);
   });
-
-  it('全部挂主：确认就离场、不收钱（带钱拒绝），门票停表、放牌；没有自付的不出 ¥0 的单', async () => {
+  await step('全部挂主：确认就离场、不收钱（带钱拒绝），门票停表、放牌；没有自付的不出 ¥0 的单', async () => {
     const v = await team({ teamName: '挂主团', expectedCount: 2 }, ['K011', 'K012']);
     expect((await post(v.K012!, fruit)).status).toBe(200);
     const s = (await split(v.K012!))!;
@@ -163,8 +163,7 @@ describe('CX20 / CX21 团员离场走结账', () => {
     expect((await checkoutOnly([v.K011!, v.K012!])).status).toBe(200);
     await checkoutOnly([again.body.visits[0].id]);
   });
-
-  it('没有消费（门票挂主）：直接离场，不收钱、不出单', async () => {
+  await step('没有消费（门票挂主）：直接离场，不收钱、不出单', async () => {
     const packageId = await pkg({ code: 'CX20-C', name: '门票挂主', rules: { coverTicket: true, includedCategories: [] } });
     const v = await team({ teamName: '空手团', expectedCount: 2, packageId }, ['K021', 'K022']);
     const s = (await split(v.K022!))!;
@@ -175,16 +174,15 @@ describe('CX20 / CX21 团员离场走结账', () => {
     expect(await checkoutsOf(v.K022!)).toBe(0);
     expect((await checkoutOnly([v.K021!, v.K022!])).status).toBe(200);
   });
-
-  it('CX22：没人先离场时，主手牌也不能撇下团员单独结（TEAM_MASTER_LAST）', async () => {
+  await step('CX22：没人先离场时，主手牌也不能撇下团员单独结（TEAM_MASTER_LAST）', async () => {
     const v = await team({ teamName: '主牌最后团', expectedCount: 2 }, ['K031', 'K032']);
     expect(code(await checkoutOnly([v.K031!]))).toBe('TEAM_MASTER_LAST');
     expect((await checkoutOnly([v.K031!, v.K032!])).status).toBe(200);
   });
 });
 
-describe('CX23 负责人先离场', () => {
-  it('套餐团：定金建议 = 套餐价 × 人数（比全团应收大时）；少收拒绝、能多收；走了不能回来、门票停表、只限主手牌', async () => {
+test('CX23 负责人先离场', async ({ step }) => {
+  await step('套餐团：定金建议 = 套餐价 × 人数（比全团应收大时）；少收拒绝、能多收；走了不能回来、门票停表、只限主手牌', async () => {
     const packageId = await pkg({ code: 'CX23-A', name: '贵宾套餐', perPersonPriceCents: 100_000, rules: { coverTicket: true, includedCategories: ['洗浴'] } });
     const v = await team({ teamName: '套餐团', expectedCount: 3, packageId }, ['K041', 'K042', 'K043']);
     const s = (await split(v.K041!))!;
@@ -215,8 +213,7 @@ describe('CX23 负责人先离场', () => {
     expect((await split(v.K042!))!.lines.find((l) => l.name === '搓澡')!.payer).toBe('master');
     expect((await checkoutOnly([v.K041!, v.K042!, v.K043!])).status).toBe(200);
   });
-
-  it('全部挂主的团（没有套餐价）：定金估全团此刻应收', async () => {
+  await step('全部挂主的团（没有套餐价）：定金估全团此刻应收', async () => {
     const v = await team({ teamName: '定金团', expectedCount: 2 }, ['K051', 'K052']);
     expect((await post(v.K052!, fruit)).status).toBe(200);
     const s = (await split(v.K051!))!;

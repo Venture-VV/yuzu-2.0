@@ -11,7 +11,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdtemp, readFile as fsReadFile, rm, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import type { PayrollBatchSummary, PayrollImportResult, PayslipTemplate } from '../src/shared/oa-payroll';
 import { newTrainingUploadKey, TRAINING_CHUNK_BYTES } from '../src/shared/training';
 import { createSql, type Sql } from '../src/server/db';
@@ -202,8 +203,8 @@ afterAll(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
-describe('QM14 S7 · 迁移 799 守卫与按批清理库内旧副本', () => {
-  it('① 初始迁移干净且无未封口约束；第 1 层触发器拦截 8 张单列 bytea 表 INSERT external 带字节', async () => {
+test('QM14 S7 · 迁移 799 守卫与按批清理库内旧副本', async ({ step }) => {
+  await step('① 初始迁移干净且无未封口约束；第 1 层触发器拦截 8 张单列 bytea 表 INSERT external 带字节', async () => {
     expect(await migrate(ctx.sql)).toEqual([]);
     for (const d of BLOB_OFFLOAD_DOMAINS) {
       expect(await isDomainPurgeSealed(ctx.sql, d)).toBe(false);
@@ -274,8 +275,7 @@ describe('QM14 S7 · 迁移 799 守卫与按批清理库内旧副本', () => {
 
     await ctx.sql`DELETE FROM blob_objects WHERE id = ${oid}`;
   });
-
-  it('② 7 域 9 表均写入 db 样本并部分回填（保留 B13 旧副本与未回填 db 行），验证 oa bindAttachments 照常工作', async () => {
+  await step('② 7 域 9 表均写入 db 样本并部分回填（保留 B13 旧副本与未回填 db 行），验证 oa bindAttachments 照常工作', async () => {
     // 1) training：1 份保留在 db，1 份跨 2 块（4 MB + 333 B）用于回填后清列与 Range 206 验证
     const tKeep = await uploadTraining(syntheticPdf(2048, 71), 's7-keep.pdf');
     trainingKeepSha = tKeep.sha256;
@@ -441,8 +441,7 @@ describe('QM14 S7 · 迁移 799 守卫与按批清理库内旧副本', () => {
     expect(sum.tables.oa.externalWithDbCopy).toBe(2);
     expect(sum.purgeSeals).toEqual([]);
   });
-
-  it('③ 安全门禁：dry-run、非 write 拒绝、回退窗口（含缩短至 3 天与跳过标记）、backed_up_at、损坏/缺失/隔离与卷不可用保护', async () => {
+  await step('③ 安全门禁：dry-run、非 write 拒绝、回退窗口（含缩短至 3 天与跳过标记）、backed_up_at、损坏/缺失/隔离与卷不可用保护', async () => {
     // 1. 非 write 模式下 dry-run 照常预览且不写审计；真实清理被拒 BLOB_MODE_NOT_WRITE
     await setBlobOffloadMode(ctx.sql, store, 'read', ctx.ownerId, { domain: 'oa' });
     const dryOff = await purgeDomainDbCopies(ctx.sql, null, 'oa', { staffId: ctx.ownerId, dryRun: true });
@@ -548,8 +547,7 @@ describe('QM14 S7 · 迁移 799 守卫与按批清理库内旧副本', () => {
     expect(badPfRes.failed).toEqual([{ ref: `oa_payroll_files#${payrollFilePurgeId}`, code: 'BLOB_CORRUPT' }]);
     await writeFile(pfDisk, pfOrig!.ciphertext);
   });
-
-  it('④ 全 7 域 9 表按批断点清理、每批记审计、--validate 封口核验（幂等），db 行零触碰且读 / Range / 解密照旧', async () => {
+  await step('④ 全 7 域 9 表按批断点清理、每批记审计、--validate 封口核验（幂等），db 行零触碰且读 / Range / 解密照旧', async () => {
     const afterWindow = new Date(Date.now() + 10 * 86400_000);
 
     // 1. media 跨 3 张表按 limit=1, batchSize=1 断点续跑，共 3 批 3 条审计；前 2 次 --validate 拒封口，第 3 次成功
@@ -674,8 +672,7 @@ describe('QM14 S7 · 迁移 799 守卫与按批清理库内旧副本', () => {
     expect(sum.tables.studio.externalWithDbCopy).toBe(0);
     expect(sum.tables.technicianPhotos.externalWithDbCopy).toBe(0);
   });
-
-  it('⑤ 封口后守卫拦住违规写入；blob-pull-back 无损搬回与再 blob-backfill 同步置空；GC 锁互斥；799 回滚与干净重升', async () => {
+  await step('⑤ 封口后守卫拦住违规写入；blob-pull-back 无损搬回与再 blob-backfill 同步置空；GC 锁互斥；799 回滚与干净重升', async () => {
     // 1. 封口后：单列 bytea 表 CHECK 约束拦住 db → external 保留非空字节
     const [oaObj] = await ctx.sql<{ id: number }[]>`SELECT id FROM blob_objects WHERE domain = 'oa' LIMIT 1`;
     await expect(ctx.sql`UPDATE oa_attachments SET storage = 'external', object_id = ${Number(oaObj!.id)} WHERE id = ${oaKeepId}`).rejects.toThrow(

@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { fixture, folders, REPO } from './merge-train-fixture';
 // @ts-expect-error 脚本是 .mjs，没有类型声明
 import * as t from '../scripts/ci/merge-train.mjs';
@@ -27,52 +28,54 @@ describe('合并列车：规则', () => {
   });
   const green = [{ name: 'CI 结论（按改动挑选）', status: 'completed', conclusion: 'success', started_at: '1' }];
 
-  it('排队：插队的在前，其余按加标签的先后，同时的按 PR 号', () => {
-    const q = [
-      { number: 5, labeledAt: '2026-12-10T02:00:00Z' },
-      { number: 9, labeledAt: '2026-12-10T01:00:00Z' },
-      { number: 3, labeledAt: '2026-12-10T03:00:00Z', priority: true },
-      { number: 4, labeledAt: '2026-12-10T01:00:00Z' },
-    ];
-    expect(t.orderQueue(q).map((x: { number: number }) => x.number)).toEqual([3, 4, 9, 5]);
-  });
+  test('编组顺序、准入和全量结论', async ({ step }) => {
+    await step('排队：插队的在前，其余按加标签的先后，同时的按 PR 号', () => {
+      const q = [
+        { number: 5, labeledAt: '2026-12-10T02:00:00Z' },
+        { number: 9, labeledAt: '2026-12-10T01:00:00Z' },
+        { number: 3, labeledAt: '2026-12-10T03:00:00Z', priority: true },
+        { number: 4, labeledAt: '2026-12-10T01:00:00Z' },
+      ];
+      expect(t.orderQueue(q).map((x: { number: number }) => x.number)).toEqual([3, 4, 9, 5]);
+    });
 
-  it('上车条件：开着、不是草稿、往 main、本仓库的分支、最后一个提交上非草稿的「CI 结论」通过', () => {
-    expect(t.boardingBlockers({ pr: pr(), checkRuns: green, repo: REPO })).toEqual([]);
-    const why = (over: Record<string, unknown>, runs: unknown[] = green) => t.boardingBlockers({ pr: pr(over), checkRuns: runs, repo: REPO }).join('｜');
-    expect(why({ draft: true })).toContain('草稿');
-    expect(why({ state: 'closed' })).toContain('不是开着的');
-    expect(why({ base: { ref: 'release' } })).toContain('列车只开往 main');
-    expect(why({ head: { sha: 'b'.repeat(40), ref: 'x', repo: { full_name: 'someone/fork' } } })).toContain('不在本仓库');
-    expect(why({}, [])).toContain('没有非草稿');
-    expect(why({}, [{ name: 'CI 结论（草稿快检）', status: 'completed', conclusion: 'success', started_at: '1' }])).toContain('没有非草稿');
-    expect(why({}, [{ name: 'CI 结论（全量）', status: 'in_progress', conclusion: null, started_at: '1' }])).toContain('还没出结论');
-    expect(why({}, [{ name: 'CI 结论（全量）', status: 'completed', conclusion: 'failure', started_at: '1' }])).toContain('failure');
-  });
+    await step('上车条件：开着、不是草稿、往 main、本仓库的分支、最后一个提交上非草稿的「CI 结论」通过', () => {
+      expect(t.boardingBlockers({ pr: pr(), checkRuns: green, repo: REPO })).toEqual([]);
+      const why = (over: Record<string, unknown>, runs: unknown[] = green) => t.boardingBlockers({ pr: pr(over), checkRuns: runs, repo: REPO }).join('｜');
+      expect(why({ draft: true })).toContain('草稿');
+      expect(why({ state: 'closed' })).toContain('不是开着的');
+      expect(why({ base: { ref: 'release' } })).toContain('列车只开往 main');
+      expect(why({ head: { sha: 'b'.repeat(40), ref: 'x', repo: { full_name: 'someone/fork' } } })).toContain('不在本仓库');
+      expect(why({}, [])).toContain('没有非草稿');
+      expect(why({}, [{ name: 'CI 结论（草稿快检）', status: 'completed', conclusion: 'success', started_at: '1' }])).toContain('没有非草稿');
+      expect(why({}, [{ name: 'CI 结论（全量）', status: 'in_progress', conclusion: null, started_at: '1' }])).toContain('还没出结论');
+      expect(why({}, [{ name: 'CI 结论（全量）', status: 'completed', conclusion: 'failure', started_at: '1' }])).toContain('failure');
+    });
 
-  it('对半拆、合并提交的标题、认工作流文件', () => {
-    expect(t.splitBatch([1, 2, 3, 4, 5])).toEqual([
-      [1, 2, 3],
-      [4, 5],
-    ]);
-    expect(t.splitBatch([1, 2])).toEqual([[1], [2]]);
-    expect(t.mergeMessage({ number: 12, title: ' 【主线】改一下 ', head: { ref: 'claude/x', repo: { full_name: 'owner/repo' } } })).toBe(
-      'Merge pull request #12 from owner/claude/x\n\n【主线】改一下',
-    );
-    expect(t.touchesWorkflows(['src/a.ts', '.github/workflows/ci.yml'])).toBe(true);
-    expect(t.touchesWorkflows(['.github/actions/npm-ci/action.yml', 'manual/a.md'])).toBe(false);
-  });
+    await step('对半拆、合并提交的标题、认工作流文件', () => {
+      expect(t.splitBatch([1, 2, 3, 4, 5])).toEqual([
+        [1, 2, 3],
+        [4, 5],
+      ]);
+      expect(t.splitBatch([1, 2])).toEqual([[1], [2]]);
+      expect(t.mergeMessage({ number: 12, title: ' 【主线】改一下 ', head: { ref: 'claude/x', repo: { full_name: 'owner/repo' } } })).toBe(
+        'Merge pull request #12 from owner/claude/x\n\n【主线】改一下',
+      );
+      expect(t.touchesWorkflows(['src/a.ts', '.github/workflows/ci.yml'])).toBe(true);
+      expect(t.touchesWorkflows(['.github/actions/npm-ci/action.yml', 'manual/a.md'])).toBe(false);
+    });
 
-  it('候选提交的 CI：整次成功而且有通过的「CI 结论（全量）」才算；不是全量的、被取消的、没跑完的都不算', () => {
-    const job = (name: string, conclusion: string) => ({ name, status: 'completed', conclusion });
-    const done = (conclusion: string) => ({ status: 'completed', conclusion });
-    expect(t.ciPassed(done('success'), [job('静态检查', 'success'), job('演示数据', 'skipped'), job('CI 结论（全量）', 'success')]).ok).toBe(true);
-    expect(t.ciPassed(done('success'), [job('CI 结论（按改动挑选）', 'success')]).reason).toContain('不是全量');
-    const red = t.ciPassed(done('failure'), [job('集成测试（2/3）', 'failure'), job('CI 结论（全量）', 'failure')]);
-    expect(red.ok).toBe(false);
-    expect(red.failed).toEqual(['集成测试（2/3）', 'CI 结论（全量）']);
-    expect(t.ciPassed(done('cancelled'), []).ok).toBe(false);
-    expect(t.ciPassed({ status: 'in_progress', conclusion: null }, []).reason).toContain('没有跑完');
+    await step('候选提交的 CI：整次成功而且有通过的「CI 结论（全量）」才算；不是全量的、被取消的、没跑完的都不算', () => {
+      const job = (name: string, conclusion: string) => ({ name, status: 'completed', conclusion });
+      const done = (conclusion: string) => ({ status: 'completed', conclusion });
+      expect(t.ciPassed(done('success'), [job('静态检查', 'success'), job('演示数据', 'skipped'), job('CI 结论（全量）', 'success')]).ok).toBe(true);
+      expect(t.ciPassed(done('success'), [job('CI 结论（按改动挑选）', 'success')]).reason).toContain('不是全量');
+      const red = t.ciPassed(done('failure'), [job('集成测试（2/3）', 'failure'), job('CI 结论（全量）', 'failure')]);
+      expect(red.ok).toBe(false);
+      expect(red.failed).toEqual(['集成测试（2/3）', 'CI 结论（全量）']);
+      expect(t.ciPassed(done('cancelled'), []).ok).toBe(false);
+      expect(t.ciPassed({ status: 'in_progress', conclusion: null }, []).reason).toContain('没有跑完');
+    });
   });
 
   it('变更记录碎片并进 CHANGELOG.md：写上版本号、后合进来的在上面、原有内容不动；不出版本写「下一版」', () => {
@@ -169,6 +172,17 @@ describe('合并列车：ci.yml 的列车模式与工作流', () => {
     expect(plan({ EVENT: 'pull_request', DIFF_BASE: 'HEAD^1', GITHUB_REF: 'refs/pull/1/merge' })[0]).toBe('');
     // 工作流里 DIFF_BASE 的来历：列车给了起点用起点，别的都是第一父提交
     expect(ci).toContain("DIFF_BASE: ${{ inputs.train_base || 'HEAD^1' }}");
+  });
+
+  it('从相同起点复制的两套仓库互不推送，后开的副本也看不到前一份改动', () => {
+    const first = fixture(),
+      second = fixture();
+    const initial = first.remoteSha('refs/heads/main');
+    const changed = first.directCommit('manual/isolated.md', '仅本例');
+    expect(changed).not.toBe(initial);
+    expect(first.remoteSha('refs/heads/main')).toBe(changed);
+    expect(second.remoteSha('refs/heads/main')).toBe(initial);
+    expect(fixture().remoteSha('refs/heads/main')).toBe(initial);
   });
 
   it('候选提交核对：train/ 分支、起点在 main 的第一父历史上、中间全是列车写的提交', async () => {

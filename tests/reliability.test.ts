@@ -3,6 +3,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { test } from './steps';
 // @ts-expect-error 脚本是 .mjs，没有类型声明
 import * as budgetModule from '../scripts/review-budget.mjs';
 // @ts-expect-error 同上
@@ -52,8 +53,8 @@ const ROOT = resolve(__dirname, '..');
 const plus = (path: string, ...lines: string[]): Change => ({ path, patch: lines.map((l) => `+${l}`).join('\n'), status: 'modified' });
 const ids = (files: Change[]) => r.matchItems(files).map((m) => m.item.id);
 
-describe('读改动', () => {
-  it('git diff（带文件头与 @@）：只要新增的行，行号是新文件里的', () => {
+test('读改动', async ({ step }) => {
+  await step('git diff（带文件头与 @@）：只要新增的行，行号是新文件里的', () => {
     const patch = [
       'diff --git a/src/a.ts b/src/a.ts',
       'index 111..222 100644',
@@ -72,24 +73,21 @@ describe('读改动', () => {
       { n: 42, text: 'const c = 4;' },
     ]);
   });
-
-  it('GitHub 接口的 patch（带上下文行）：上下文行占行号、不算新增', () => {
+  await step('GitHub 接口的 patch（带上下文行）：上下文行占行号、不算新增', () => {
     const patch = ['@@ -1,3 +1,4 @@', ' line1', '+added', ' line2', '-gone', '+again'].join('\n');
     expect(r.addedLines(patch)).toEqual([
       { n: 2, text: 'added' },
       { n: 4, text: 'again' },
     ]);
   });
-
-  it('没跟踪的新文件（整份内容每行前面加 +）：从第 1 行数；没有 patch（太大的文件）不出错', () => {
+  await step('没跟踪的新文件（整份内容每行前面加 +）：从第 1 行数；没有 patch（太大的文件）不出错', () => {
     expect(r.addedLines('+a\n+b')).toEqual([
       { n: 1, text: 'a' },
       { n: 2, text: 'b' },
     ]);
     expect(r.addedLines(undefined)).toEqual([]);
   });
-
-  it('认得出新文件：接口的 status、git 的文件头、没跟踪的', () => {
+  await step('认得出新文件：接口的 status、git 的文件头、没跟踪的', () => {
     expect(r.isNewFile({ path: 'a', status: 'added' })).toBe(true);
     expect(r.isNewFile({ path: 'a', status: 'modified', patch: '+x' })).toBe(false);
     expect(r.isNewFile({ path: 'a', patch: 'diff --git a/a b/a\nnew file mode 100644\n--- /dev/null\n+++ b/a\n@@ -0,0 +1 @@\n+x' })).toBe(true);
@@ -101,23 +99,25 @@ describe('读改动', () => {
 describe('命中规则', () => {
   const only = (item: Partial<Item>): Item[] => [{ id: 'T01', title: '测', line: '主线', check: '核对', source: '来源', ...item }];
 
-  it('路径要对上、例外的不算；只写了路径的改到就算', () => {
-    const list = only({ paths: ['src/server/**'], except: ['src/server/migrations/**'] });
-    expect(r.matchItems([plus('src/server/modules/a.ts', 'x')], list)).toHaveLength(1);
-    expect(r.matchItems([plus('src/server/migrations/900_a.sql', 'x')], list)).toHaveLength(0);
-    expect(r.matchItems([plus('src/client/a.tsx', 'x')], list)).toHaveLength(0);
-  });
+  test('按路径与例外匹配规则', async ({ step }) => {
+    await step('路径要对上、例外的不算；只写了路径的改到就算', () => {
+      const list = only({ paths: ['src/server/**'], except: ['src/server/migrations/**'] });
+      expect(r.matchItems([plus('src/server/modules/a.ts', 'x')], list)).toHaveLength(1);
+      expect(r.matchItems([plus('src/server/migrations/900_a.sql', 'x')], list)).toHaveLength(0);
+      expect(r.matchItems([plus('src/client/a.tsx', 'x')], list)).toHaveLength(0);
+    });
 
-  it('写了 added 的：新增的行里有才算，删掉的行、整行注释不算；位置带行号', () => {
-    const list = only({ paths: ['src/**'], added: [/危险写法\(/] });
-    const patch = ['@@ -5,2 +5,3 @@', '-危险写法(1)', '+// 以前这里是 危险写法(1)', '+安全写法(1)', '+  危险写法(2)'].join('\n');
-    const [m] = r.matchItems([{ path: 'src/a.ts', patch }], list);
-    expect(m!.hits).toEqual([{ path: 'src/a.ts', line: 7 }]);
-    expect(r.matchItems([{ path: 'src/a.ts', patch: '@@ -5 +5 @@\n-危险写法(1)\n+// 危险写法(1)' }], list)).toHaveLength(0);
-    // comments: true 的条目连注释也看（密钥、待确认的规则）
-    expect(r.matchItems([{ path: 'src/a.ts', patch: '+// 危险写法(1)' }], only({ comments: true, added: [/危险写法\(/] }))).toHaveLength(1);
-    for (const line of ['// a', '  /* a', ' * a', '-- a', '# a']) expect(r.isCommentLine(line)).toBe(true);
-    for (const line of ['const a = 1; // 行尾注释不算整行注释', 'a-- ', 'x * y']) expect(r.isCommentLine(line)).toBe(false);
+    await step('写了 added 的：新增的行里有才算，删掉的行、整行注释不算；位置带行号', () => {
+      const list = only({ paths: ['src/**'], added: [/危险写法\(/] });
+      const patch = ['@@ -5,2 +5,3 @@', '-危险写法(1)', '+// 以前这里是 危险写法(1)', '+安全写法(1)', '+  危险写法(2)'].join('\n');
+      const [m] = r.matchItems([{ path: 'src/a.ts', patch }], list);
+      expect(m!.hits).toEqual([{ path: 'src/a.ts', line: 7 }]);
+      expect(r.matchItems([{ path: 'src/a.ts', patch: '@@ -5 +5 @@\n-危险写法(1)\n+// 危险写法(1)' }], list)).toHaveLength(0);
+      // comments: true 的条目连注释也看（密钥、待确认的规则）
+      expect(r.matchItems([{ path: 'src/a.ts', patch: '+// 危险写法(1)' }], only({ comments: true, added: [/危险写法\(/] }))).toHaveLength(1);
+      for (const line of ['// a', '  /* a', ' * a', '-- a', '# a']) expect(r.isCommentLine(line)).toBe(true);
+      for (const line of ['const a = 1; // 行尾注释不算整行注释', 'a-- ', 'x * y']) expect(r.isCommentLine(line)).toBe(false);
+    });
   });
 
   it('newFile 的只认新加的文件；删掉的文件什么都不命中', () => {
@@ -269,82 +269,83 @@ describe('清单本身不烂', () => {
   const tokens = (text: string) => [...text.matchAll(/`([^`]+)`/g)].map((m) => m[1]!).filter((t) => !/[…*<>\s=[\]]/.test(t));
   const isPath = (t: string) => t.includes('/') || /^[\w-]+\.(ts|tsx|sql|mjs|md|json|sh)$/.test(t);
 
-  it('编号不重复、每条都有标题、归属、要核对什么、来源；触发条件至少有一样', () => {
-    expect(new Set(items.map((i) => i.id)).size).toBe(items.length);
-    for (const item of items) {
-      expect(item.id, item.id).toMatch(/^R\d{2}$/);
-      expect(item.title.length, item.id).toBeGreaterThan(2);
-      expect(LINES, item.id).toContain(item.line);
-      expect(item.check.length, item.id).toBeGreaterThan(20);
-      // 没有来源的不收：规则、事故或 PR
-      expect(item.source, item.id).toMatch(/AGENTS\.md|docs\/|#\d+|店主/);
-      expect(Boolean(item.paths || item.added), item.id).toBe(true);
-      for (const re of item.added ?? []) expect(re, item.id).toBeInstanceOf(RegExp);
-      // 带 g / y 的正则 test 有状态，同一行测两次结果不一样
-      for (const re of item.added ?? []) expect(re.flags, item.id).not.toMatch(/[gy]/);
-    }
-  });
-
-  it('触发条件指的路径在仓库里还在（文件搬走、改名以后这里会红）', () => {
-    for (const item of items) {
-      for (const glob of item.paths ?? []) {
-        // 新文件类的条目指的是目录
-        const hit = repoFiles.some((f) => matchGlob(f, glob));
-        expect(hit, `${item.id} 的路径 ${glob} 一个文件都对不上`).toBe(true);
+  test('编号、触发路径和核对依据', async ({ step }) => {
+    await step('编号不重复、每条都有标题、归属、要核对什么、来源；触发条件至少有一样', () => {
+      expect(new Set(items.map((i) => i.id)).size).toBe(items.length);
+      for (const item of items) {
+        expect(item.id, item.id).toMatch(/^R\d{2}$/);
+        expect(item.title.length, item.id).toBeGreaterThan(2);
+        expect(LINES, item.id).toContain(item.line);
+        expect(item.check.length, item.id).toBeGreaterThan(20);
+        // 没有来源的不收：规则、事故或 PR
+        expect(item.source, item.id).toMatch(/AGENTS\.md|docs\/|#\d+|店主/);
+        expect(Boolean(item.paths || item.added), item.id).toBe(true);
+        for (const re of item.added ?? []) expect(re, item.id).toBeInstanceOf(RegExp);
+        // 带 g / y 的正则 test 有状态，同一行测两次结果不一样
+        for (const re of item.added ?? []) expect(re.flags, item.id).not.toMatch(/[gy]/);
       }
-    }
-  });
-
-  it('要核对的内容里提到的文件、函数、部件在仓库里搜得到（改名以后这里会红）', () => {
-    const sources = repoFiles
-      .filter((f) => /\.(ts|tsx|mjs|sql|sh|yml|yaml)$/.test(f) && !/(^|\/)reliability[.\w-]*$/.test(f))
-      .map((f) => {
-        try {
-          return readFileSync(resolve(ROOT, f), 'utf8');
-        } catch {
-          return '';
-        }
-      })
-      .join('\n');
-    const missing: string[] = [];
-    for (const item of items) {
-      for (const t of tokens(item.check)) {
-        if (isPath(t)) {
-          if (!pathExists(t)) missing.push(`${item.id} 路径 ${t}`);
-        } else {
-          const word = t.replace(/\(.*$/, '');
-          if (/^[A-Za-z_][\w.-]*$/.test(word) && !sources.includes(word)) missing.push(`${item.id} 名字 ${t}`);
+    });
+    await step('触发条件指的路径在仓库里还在（文件搬走、改名以后这里会红）', () => {
+      for (const item of items) {
+        for (const glob of item.paths ?? []) {
+          // 新文件类的条目指的是目录
+          const hit = repoFiles.some((f) => matchGlob(f, glob));
+          expect(hit, `${item.id} 的路径 ${glob} 一个文件都对不上`).toBe(true);
         }
       }
-      for (const t of tokens(item.source)) if (isPath(t) && !pathExists(t)) missing.push(`${item.id} 来源里的路径 ${t}`);
-    }
-    expect(missing).toEqual([]);
+    });
+    await step('要核对的内容里提到的文件、函数、部件在仓库里搜得到（改名以后这里会红）', () => {
+      const sources = repoFiles
+        .filter((f) => /\.(ts|tsx|mjs|sql|sh|yml|yaml)$/.test(f) && !/(^|\/)reliability[.\w-]*$/.test(f))
+        .map((f) => {
+          try {
+            return readFileSync(resolve(ROOT, f), 'utf8');
+          } catch {
+            return '';
+          }
+        })
+        .join('\n');
+      const missing: string[] = [];
+      for (const item of items) {
+        for (const t of tokens(item.check)) {
+          if (isPath(t)) {
+            if (!pathExists(t)) missing.push(`${item.id} 路径 ${t}`);
+          } else {
+            const word = t.replace(/\(.*$/, '');
+            if (/^[A-Za-z_][\w.-]*$/.test(word) && !sources.includes(word)) missing.push(`${item.id} 名字 ${t}`);
+          }
+        }
+        for (const t of tokens(item.source)) if (isPath(t) && !pathExists(t)) missing.push(`${item.id} 来源里的路径 ${t}`);
+      }
+      expect(missing).toEqual([]);
+    });
   });
 });
 
 describe('输出', () => {
   const matches = r.matchItems([plus('src/server/modules/dishes.ts', "  app.post('/api/dishes', { preHandler: guard('dish.manage') }, async (req) => {")]);
 
-  it('终端：命中几条、每条在哪、要核对什么；没命中写明没命中', () => {
-    const text = r.renderText(matches);
-    expect(text).toContain(`命中 ${matches.length} 条`);
-    expect(text).toContain('R01 新的写接口带操作编号');
-    expect(text).toContain('src/server/modules/dishes.ts:1');
-    expect(r.renderText([])).toContain('没有命中');
-  });
-
-  it('PR 评论：没命中不占地方；有命中的接在名额评论后面，自己不含半角的审查口令', () => {
-    expect(r.renderMarkdown([])).toBe('');
-    const md = r.renderMarkdown(matches);
-    expect(md).toContain('**R01 新的写接口带操作编号**');
-    const b = budgetModule as { MARKER: string; renderBudget: (input: unknown) => string };
-    const tier = { tier: 'standard', label: '标准', rounds: 2, maxRounds: 3, reasons: ['一般代码'] };
-    const rounds = { outcomes: [], pending: false, reservedNative: true, used: 1 };
-    const body = b.renderBudget({ tier, rounds, head: 'c'.repeat(40), checklist: md });
-    expect(body.startsWith(b.MARKER)).toBe(true);
-    expect(body).toContain('### 可靠性清单：这次改动命中');
-    expect(body).not.toMatch(/@codex\s+review/i);
-    // 没有清单时和原来一样
-    expect(b.renderBudget({ tier, rounds, head: 'c'.repeat(40) })).not.toContain('可靠性清单');
+  test('终端结果与 PR 说明', async ({ step }) => {
+    await step('终端：命中几条、每条在哪、要核对什么；没命中写明没命中', () => {
+      const text = r.renderText(matches);
+      expect(text).toContain(`命中 ${matches.length} 条`);
+      expect(text).toContain('R01 新的写接口带操作编号');
+      expect(text).toContain('src/server/modules/dishes.ts:1');
+      expect(r.renderText([])).toContain('没有命中');
+    });
+    await step('PR 评论：没命中不占地方；有命中的接在名额评论后面，自己不含半角的审查口令', () => {
+      expect(r.renderMarkdown([])).toBe('');
+      const md = r.renderMarkdown(matches);
+      expect(md).toContain('**R01 新的写接口带操作编号**');
+      const b = budgetModule as { MARKER: string; renderBudget: (input: unknown) => string };
+      const tier = { tier: 'standard', label: '标准', rounds: 2, maxRounds: 3, reasons: ['一般代码'] };
+      const rounds = { outcomes: [], pending: false, reservedNative: true, used: 1 };
+      const body = b.renderBudget({ tier, rounds, head: 'c'.repeat(40), checklist: md });
+      expect(body.startsWith(b.MARKER)).toBe(true);
+      expect(body).toContain('### 可靠性清单：这次改动命中');
+      expect(body).not.toMatch(/@codex\s+review/i);
+      // 没有清单时和原来一样
+      expect(b.renderBudget({ tier, rounds, head: 'c'.repeat(40) })).not.toContain('可靠性清单');
+    });
   });
 });

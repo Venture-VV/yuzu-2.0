@@ -1,19 +1,19 @@
 // 汤崎学堂的学习算法（docs/ACADEMY.md 第 7 节）：FSRS 间隔复习、BKT 掌握度、测验按掌握度抽题。不要数据库，秒级。
 
 import { describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { bktUpdate, BKT, FSRS_GRADE_LABELS, FSRS_W, fsrsInterval, fsrsRetrievability, fsrsReview, MASTERY_STATUS_LABELS, masteryStatus } from '../src/shared/academy-algo';
 import { pickQuestions } from '../src/server/modules/academy/assess';
 
-describe('FSRS 每日一练', () => {
-  it('过了 S 天还记得的概率是 0.9；目标保持率 0.9 时间隔就是 S 天（四舍五入，1–180 天）', () => {
+test('FSRS 每日一练', async ({ step }) => {
+  await step('过了 S 天还记得的概率是 0.9；目标保持率 0.9 时间隔就是 S 天（四舍五入，1–180 天）', () => {
     expect(fsrsRetrievability(10, 10)).toBeCloseTo(0.9, 10);
     expect(fsrsRetrievability(0, 3)).toBe(1);
     expect(fsrsInterval(15.69105)).toBe(16);
     expect(fsrsInterval(0.40255)).toBe(1);
     expect(fsrsInterval(5000)).toBe(180);
   });
-
-  it('第一次：稳定度取 w0–w3，难度 D0 = w4 − e^(w5·(G−1)) + 1', () => {
+  await step('第一次：稳定度取 w0–w3，难度 D0 = w4 − e^(w5·(G−1)) + 1', () => {
     const good = fsrsReview(null, 3, 0);
     expect(good.stability).toBe(FSRS_W[2]);
     expect(good.difficulty).toBeCloseTo(FSRS_W[4] - Math.exp(FSRS_W[5] * 2) + 1, 10);
@@ -21,8 +21,7 @@ describe('FSRS 每日一练', () => {
     expect(fsrsReview(null, 1, 0)).toMatchObject({ stability: FSRS_W[0], difficulty: FSRS_W[4], intervalDays: 1 });
     expect(fsrsReview(null, 4, 0).intervalDays).toBe(16);
   });
-
-  it('之后：按时复习记得的稳定度变大（很熟 > 记得 > 模糊）；忘了的稳定度不超过原来、难度变高；难度限在 1–10', () => {
+  await step('之后：按时复习记得的稳定度变大（很熟 > 记得 > 模糊）；忘了的稳定度不超过原来、难度变高；难度限在 1–10', () => {
     const card = fsrsReview(null, 3, 0);
     const hard = fsrsReview(card, 2, 3);
     const good = fsrsReview(card, 3, 3);

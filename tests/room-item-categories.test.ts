@@ -7,6 +7,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import type { RoomCategoriesAdmin, RoomCenterBoard } from '../src/shared/room-center';
 import type { SpaceLedger } from '../src/shared/spaces';
 import { api, setup, type TestContext } from './helpers';
@@ -122,8 +123,8 @@ describe('后台：房型能做的项目分类', () => {
   });
 });
 
-describe('设了的房型只做勾的那几类（每个入口都核对）', () => {
-  it('登记：足浴房不做 SPA、休息大厅只做大堂项目；能做的照常；没设的 SPA 房不限；项目配了可用房间的照项目的', async () => {
+test('设了的房型只做勾的那几类（每个入口都核对）', async ({ step }) => {
+  await step('登记：足浴房不做 SPA、休息大厅只做大堂项目；能做的照常；没设的 SPA 房不限；项目配了可用房间的照项目的', async () => {
     const [a, b, c, d, e] = [await enter(), await enter(), await enter(), await enter(), await enter()];
     refused(await register('F311', a.tagCode, item.spa), 'SPA身体');
     refused(await register('H201', a.tagCode, item.foot), '足部疗愈');
@@ -138,8 +139,7 @@ describe('设了的房型只做勾的那几类（每个入口都核对）', () =
     expect(other.body.error.message).toContain('只在配好的房型、房间里做');
     expect((await register('F313', e.tagCode, item.special, tech['04'])).status).toBe(200);
   });
-
-  it('加项目、排队的钟、补单：足浴房里的客人加 SPA 都拒绝，大堂项目照常；续钟只能加正在做的项目', async () => {
+  await step('加项目、排队的钟、补单：足浴房里的客人加 SPA 都拒绝，大堂项目照常；续钟只能加正在做的项目', async () => {
     const r = await room('F311');
     const g = r.guests[0]!;
     const s = g.sessions[0]!;
@@ -189,8 +189,7 @@ describe('设了的房型只做勾的那几类（每个入口都核对）', () =
     );
     expect((await api(ctx.app, ctx.clerk, 'POST', on('F311', 'extend'), { clientKey: randomUUID(), sessionId: s.id, quantity: 1, expectedTotal: 19800 })).status).toBe(200);
   });
-
-  it('钟房派钟进房间、钟单补选房间、换项目：做不了的都拒绝（整间换房本来就只能换同一个房型）', async () => {
+  await step('钟房派钟进房间、钟单补选房间、换项目：做不了的都拒绝（整间换房本来就只能换同一个房型）', async () => {
     const g = await enter();
     const dispatch = (spaceIdOrNull: number | null, itemId: number, technicianId: number) =>
       api(ctx.app, ctx.clerk, 'POST', '/api/clockroom/dispatch', {
@@ -215,8 +214,7 @@ describe('设了的房型只做勾的那几类（每个入口都核对）', () =
     const s = await sessionOf('F311');
     refused(await api(ctx.app, ctx.clerk, 'POST', `/api/clockroom/sessions/${s.id}/change`, { clientKey: randomUUID(), itemId: item.spa, quantity: 1, expectedTotal: 19800 }), 'SPA身体');
   });
-
-  it('改回不限：足浴房又什么项目都能下（升级前一样）', async () => {
+  await step('改回不限：足浴房又什么项目都能下（升级前一样）', async () => {
     expect((await setCategories(footRoom, null)).body.itemCategories[String(footRoom)]).toBeUndefined();
     expect((await room('F312')).itemCategories).toBeNull();
     const g = await enter();

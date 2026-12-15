@@ -7,6 +7,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { TANGQI_ITEMS } from '@shared/tangqi-items';
 import { sweepPrepOverdue } from '../src/server/modules/clockroom-prep';
 import { api, setup, type TestContext } from './helpers';
@@ -72,8 +73,8 @@ beforeAll(async () => {
 }, 90_000);
 afterAll(async () => ctx.close());
 
-describe('泡池准备期（第 2 批）', () => {
-  it('默认开、10 分钟、超时提醒并标迟到；分钟写错的拒绝', async () => {
+test('泡池准备期（第 2 批）', async ({ step }) => {
+  await step('默认开、10 分钟、超时提醒并标迟到；分钟写错的拒绝', async () => {
     const r = (await board()).rules;
     expect(r).toMatchObject({ prepEnabled: true, prepMinutes: 10, prepMaleMinutes: null, prepFemaleMinutes: null, prepOverdue: 'late' });
     expect((await rules({ prepMinutes: 0 })).status).toBe(400);
@@ -82,8 +83,7 @@ describe('泡池准备期（第 2 批）', () => {
     expect((await rules({ prepOverdue: 'nope' })).status).toBe(400);
     expect((await api(ctx.app, ctx.clerk, 'PUT', '/api/admin/technicians/clockroom-rules', { prepMinutes: 8 })).status).toBe(403);
   });
-
-  it('泡池派钟先准备中、记准备截止（门店默认 → 区域 → 项目）；不带 prep 的照旧马上上钟', async () => {
+  await step('泡池派钟先准备中、记准备截止（门店默认 → 区域 → 项目）；不带 prep 的照旧马上上钟', async () => {
     // 门店默认 10 分钟
     const a = await enter();
     const r = await dispatch({ visitId: a, itemId: pool, technicianId: tech['71'], expectedTotal: 8800, prep: true });
@@ -134,8 +134,7 @@ describe('泡池准备期（第 2 批）', () => {
     await release((await sessionOf(e)).id);
     expect((await rules({ prepEnabled: true })).status).toBe(200);
   });
-
-  it('确认到岗 = 上钟：截止前到的不标迟到；过了截止才到的标迟到，超时报表也算一次', async () => {
+  await step('确认到岗 = 上钟：截止前到的不标迟到；过了截止才到的标迟到，超时报表也算一次', async () => {
     const a = await enter();
     await dispatch({ visitId: a, itemId: pool, technicianId: tech['71'], expectedTotal: 8800, prep: true });
     const sa = await sessionOf(a);
@@ -160,8 +159,7 @@ describe('泡池准备期（第 2 批）', () => {
     expect(late('72')).toBe(1);
     expect(late('71')).toBe(0);
   });
-
-  it('每分钟的任务：「提醒并标迟到」再叫一次号、标迟到，只处理一次；「只提醒」不标；「自动上钟」从截止起计时', async () => {
+  await step('每分钟的任务：「提醒并标迟到」再叫一次号、标迟到，只处理一次；「只提醒」不标；「自动上钟」从截止起计时', async () => {
     // 提醒并标迟到（默认）
     const a = await enter();
     await dispatch({ visitId: a, itemId: pool, technicianId: tech['71'], expectedTotal: 8800, prep: true });
@@ -215,8 +213,7 @@ describe('泡池准备期（第 2 批）', () => {
     await release(sc.id);
     expect((await rules({ prepOverdue: 'late' })).status).toBe(200);
   });
-
-  it('自动上钟中途断了整笔回滚，不留「标了超时却没上钟」的钟单，下一分钟照样从截止起上钟（验收 pool-prep-autostart-lost-after-worker-interruption）', async () => {
+  await step('自动上钟中途断了整笔回滚，不留「标了超时却没上钟」的钟单，下一分钟照样从截止起上钟（验收 pool-prep-autostart-lost-after-worker-interruption）', async () => {
     expect((await rules({ prepOverdue: 'start' })).status).toBe(200);
     const c = await enter();
     await dispatch({ visitId: c, itemId: pool, technicianId: tech['71'], expectedTotal: 8800, prep: true });
@@ -246,8 +243,7 @@ describe('泡池准备期（第 2 批）', () => {
     await release(sc.id);
     expect((await rules({ prepOverdue: 'late' })).status).toBe(200);
   });
-
-  it('两家店：一家店的自动上钟一直写不进去，不耽误另一家店（验收 v8.4.56 双店对照）', async () => {
+  await step('两家店：一家店的自动上钟一直写不进去，不耽误另一家店（验收 v8.4.56 双店对照）', async () => {
     expect((await rules({ prepOverdue: 'start' })).status).toBe(200);
     const [b] = await ctx.sql<{ id: number }[]>`INSERT INTO stores (code, name, entity_id) VALUES ('PS2', '泡池乙店', 1) RETURNING id`;
     const storeB = Number(b!.id);
@@ -292,8 +288,7 @@ describe('泡池准备期（第 2 批）', () => {
     await release(sc.id);
     expect((await rules({ prepOverdue: 'late' })).status).toBe(200);
   });
-
-  it('作废了的准备中钟单不再处理', async () => {
+  await step('作废了的准备中钟单不再处理', async () => {
     const a = await enter();
     await dispatch({ visitId: a, itemId: pool, technicianId: tech['72'], expectedTotal: 8800, prep: true });
     const sa = await sessionOf(a);
@@ -304,8 +299,8 @@ describe('泡池准备期（第 2 批）', () => {
   });
 });
 
-describe('项目钟型、准备分钟与分类快捷键（第 3 批）', () => {
-  it('钟型与准备分钟能存能读；写错的拒绝；没传的保持原样', async () => {
+test('项目钟型、准备分钟与分类快捷键（第 3 批）', async ({ step }) => {
+  await step('钟型与准备分钟能存能读；写错的拒绝；没传的保持原样', async () => {
     const items = async () => (await api(ctx.app, ctx.owner, 'GET', '/api/catalog?all=1')).body;
     const p = (await items()).items.find((i: { id: number }) => i.id === pool);
     expect(p).toMatchObject({ clockKind: 'single', prepMinutes: null });
@@ -324,8 +319,7 @@ describe('项目钟型、准备分钟与分类快捷键（第 3 批）', () => {
     expect((await items()).items.find((i: { id: number }) => i.id === pool)).toMatchObject({ clockKind: null, prepMinutes: null });
     expect((await put({ clockKind: 'single' })).status).toBe(200);
   });
-
-  it('分类快捷键：整份覆盖、一个数字一个分类；店员不能改；收银台读得到', async () => {
+  await step('分类快捷键：整份覆盖、一个数字一个分类；店员不能改；收银台读得到', async () => {
     const put = (body: unknown, cookie = ctx.owner) => api(ctx.app, cookie, 'PUT', '/api/admin/catalog/category-keys', body);
     expect((await put({ 助浴: '1', 足疗采耳: '1' })).status).toBe(400);
     expect((await put({ 助浴: '0' })).status).toBe(400);

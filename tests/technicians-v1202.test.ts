@@ -3,6 +3,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import type { ShiftRollView, RollRecord } from '../src/shared/clockroom-roll';
 import type { CallLog, TimeoutReport } from '../src/shared/technician-timeouts';
 import type { ApprovalDetail, ApprovalSaved, ApprovalTemplate } from '../src/shared/oa-approval';
@@ -80,8 +81,8 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx.close());
 
-describe('整班上下班', () => {
-  it('整班上班：名单按今天的排班，默认上班；记休假、推迟的照记，上班的排到队尾；同一个编号重提不重复记', async () => {
+test('整班上下班', async ({ step }) => {
+  await step('整班上班：名单按今天的排班，默认上班；记休假、推迟的照记，上班的排到队尾；同一个编号重提不重复记', async () => {
     const view = (await api<ShiftRollView>(ctx.app, ctx.clerk, 'GET', '/api/clockroom/shift-roll?mode=on')).body;
     expect(view.shifts.map((x) => [x.shift.name, x.rows.map((r) => [r.techNo, r.mark, r.expect])])).toEqual([
       [
@@ -130,8 +131,7 @@ describe('整班上下班', () => {
     expect((await state('04', 'sign_in')).status).toBe(200);
     expect(await queue()).toEqual(['01', '02', '04']);
   });
-
-  it('整班下班：在钟上的记成下钟后下牌，下钟这一下自动下牌；记加班的留在牌上；空闲的直接下牌', async () => {
+  await step('整班下班：在钟上的记成下钟后下牌，下钟这一下自动下牌；记加班的留在牌上；空闲的直接下牌', async () => {
     const session = await dispatch('01', true);
     const view = (await api<ShiftRollView>(ctx.app, ctx.clerk, 'GET', '/api/clockroom/shift-roll?mode=off')).body;
     expect(view.shifts[0]!.rows.map((r) => [r.techNo, r.expect])).toEqual([
@@ -250,12 +250,10 @@ describe('叫号记录与超时统计', () => {
   });
 });
 
-describe('员工端休假申请', () => {
-  it('假种名对到技师休假的类型', () => {
-    expect(['事假', '病假', '年假', '调休', '婚假'].map(techLeaveTypeOf)).toEqual(['personal', 'sick', 'annual', 'rest', 'personal']);
-  });
+test('员工端休假申请', async ({ step }) => {
+  await step('假种名对到技师休假的类型', () => expect(['事假', '病假', '年假', '调休', '婚假'].map(techLeaveTypeOf)).toEqual(['personal', 'sick', 'annual', 'rest', 'personal']));
 
-  it('技师绑员工账号；WCP 请假通过后同步成技师已批准的休假单，今天起就在休假里', async () => {
+  await step('技师绑员工账号；WCP 请假通过后同步成技师已批准的休假单，今天起就在休假里', async () => {
     const hire = async (username: string, position: string) => {
       const r = await api(ctx.app, ctx.owner, 'POST', '/api/staff', { username, displayName: username, position, password: PASSWORD });
       expect(r.status, JSON.stringify(r.body)).toBe(201);

@@ -3,7 +3,8 @@
 // 已读登记与名单统计、编辑乐观锁、撤回隐藏公告与通知、操作编号幂等与确认作废围栏、非员工/离职隔离。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import type { NotificationPage, OaAnnouncement, OaAnnouncementList, OaAnnouncementReaders, OaAnnouncementSaved, OaAttachment } from '../src/shared/oa';
 import { createStaff } from '../src/server/modules/staff';
 import { api, login, PASSWORD, setup, type TestContext } from './helpers';
@@ -54,8 +55,8 @@ async function uploadPng(cookie: string, fileName = '通知配图.png'): Promise
   return r.body;
 }
 
-describe('员工办公 v1.1 第 5 批：公司公告', () => {
-  it('权限边界与非员工/离职隔离', async () => {
+test('员工办公 v1.1 第 5 批：公司公告', async ({ step }) => {
+  await step('权限边界与非员工/离职隔离', async () => {
     // 普通员工无 oa.announce 不能调用管理接口
     expect((await api(ctx.app, frontCookie, 'GET', '/api/admin/oa/announcements')).status).toBe(403);
     expect(
@@ -76,8 +77,7 @@ describe('员工办公 v1.1 第 5 批：公司公告', () => {
     // hr.lead 默认具备 oa.announce
     expect((await api(ctx.app, hrCookie, 'GET', '/api/admin/oa/announcements')).status).toBe(200);
   });
-
-  it('全员公告发布（带附件、幂等重放、作废围栏）、站内通知与已读名单', async () => {
+  await step('全员公告发布（带附件、幂等重放、作废围栏）、站内通知与已读名单', async () => {
     const att = await uploadPng(hrCookie, '消防图.png');
     const pubKey = randomUUID();
     const payload = {
@@ -144,8 +144,7 @@ describe('员工办公 v1.1 第 5 批：公司公告', () => {
     expect(readers.body.readers.map((x) => x.staffId)).toContain(frontId);
     expect(readers.body.targetCount).toBeGreaterThanOrEqual(3);
   });
-
-  it('指定部门公告严格隔离（可见性、附件与通知），支持编辑乐观锁与撤回隐藏', async () => {
+  await step('指定部门公告严格隔离（可见性、附件与通知），支持编辑乐观锁与撤回隐藏', async () => {
     const att = await uploadPng(ctx.owner, '前厅排班须知.png');
     const pub = await api<OaAnnouncementSaved>(ctx.app, ctx.owner, 'POST', '/api/admin/oa/announcements', {
       clientKey: randomUUID(),

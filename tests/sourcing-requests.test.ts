@@ -5,7 +5,8 @@
 //   · 补货建议：询价中的数量算在途；自检报出一行需求同时在两张没撤销的询价单里。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import { todayIn } from '../src/server/modules/inventory/common';
 import { sourcingChecks } from '../src/server/modules/inventory/sourcing';
 import { createStaff } from '../src/server/modules/staff';
@@ -72,8 +73,8 @@ beforeAll(async () => {
 }, 120_000);
 afterAll(async () => ctx.close());
 
-describe('询价接上需求单（v0.7.29 的已知问题）', () => {
-  it('需求单 → 改为询价（带需求行）→ 定标 → 转采购单带上需求行 → 过门槛提交；需求单显示询价中、已下单；采购单撤回后可以再转', async () => {
+test('询价接上需求单（v0.7.29 的已知问题）', async ({ step }) => {
+  await step('需求单 → 改为询价（带需求行）→ 定标 → 转采购单带上需求行 → 过门槛提交；需求单显示询价中、已下单；采购单撤回后可以再转', async () => {
     // 两个部门都要护理床单：合计 20 箱（每箱 ¥450，¥9,000 到了询价门槛 ¥5,000）
     const ra = await approvedRequest(reqA, [{ materialId: mat.id, name: mat.name, qtyMilli: q(12) }]);
     const rb = await approvedRequest(reqB, [{ materialId: mat.id, name: mat.name, qtyMilli: q(8) }]);
@@ -140,8 +141,7 @@ describe('询价接上需求单（v0.7.29 的已知问题）', () => {
     expect(again.body.po.lines[0].requests).toHaveLength(2);
     expect((await sourcingChecks(ctx.sql))[0]).toMatchObject({ key: 'sourcing_links', ok: true });
   });
-
-  it('转出采购单以后从采购单上解开的需求行放开：可以另转采购单、另发起询价；采购单撤回时只有还在上面的回到询价中，再转只带这些（Codex 自动审查 abe2842）', async () => {
+  await step('转出采购单以后从采购单上解开的需求行放开：可以另转采购单、另发起询价；采购单撤回时只有还在上面的回到询价中，再转只带这些（Codex 自动审查 abe2842）', async () => {
     const r = await approvedRequest(reqA, [
       { materialId: mat.id, name: mat.name, qtyMilli: q(2) },
       { materialId: mat.id, name: mat.name, qtyMilli: q(2) },
@@ -192,8 +192,7 @@ describe('询价接上需求单（v0.7.29 的已知问题）', () => {
     expect(again.status, JSON.stringify(again.body)).toBe(201);
     expect(again.body.po.lines[0].requests.map((x: { lineId: number }) => x.lineId)).toEqual([la]);
   });
-
-  it('拒绝：没有审核需求单权限、需求单没通过、物料不一致、同一行需求重复；撤销询价单后需求行回到待转采购单', async () => {
+  await step('拒绝：没有审核需求单权限、需求单没通过、物料不一致、同一行需求重复；撤销询价单后需求行回到待转采购单', async () => {
     const img = await upload(reqA, 'slipper');
     const r = await approvedRequest(reqA, [
       { materialId: mat.id, name: mat.name, qtyMilli: q(2) },
@@ -244,8 +243,7 @@ describe('询价接上需求单（v0.7.29 的已知问题）', () => {
     expect(replay.status).toBe(200);
     expect(replay.body.event.id).toBe(first.body.event.id);
   });
-
-  it('补货建议：询价中、已定标没转出的询价单算在途；转出采购单以后按采购单算；自检报出一行需求在两张询价单里', async () => {
+  await step('补货建议：询价中、已定标没转出的询价单算在途；转出采购单以后按采购单算；自检报出一行需求在两张询价单里', async () => {
     const res = await api(ctx.app, buyer, 'POST', '/api/inventory/materials', {
       code: 'SQ01',
       name: '洗衣液（询价）',

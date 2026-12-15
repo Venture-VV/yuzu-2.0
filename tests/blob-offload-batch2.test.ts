@@ -10,7 +10,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdtemp, readFile as fsReadFile, rm, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import type { PayrollBatchSummary, PayrollImportResult, PayslipTemplate } from '../src/shared/oa-payroll';
 import { createSql, type Sql } from '../src/server/db';
 import { migrate } from '../src/server/migrate';
@@ -157,8 +158,8 @@ function buildPayrollXlsx(netYuan: number, marker: string): Buffer {
   return buildWorkbook([{ name: '工资表', widths: [], rows: [{ cells: header }, { cells: row }] }]);
 }
 
-describe('QM14 S6 第 2 批（迁移 798）：工资密文 / Design / 媒体图片', () => {
-  it('默认全域 off，顶层 training 开 write 不影响 payroll / design / media；9 张引用表与外键一致', async () => {
+test('QM14 S6 第 2 批（迁移 798）：工资密文 / Design / 媒体图片', async ({ step }) => {
+  await step('默认全域 off，顶层 training 开 write 不影响 payroll / design / media；9 张引用表与外键一致', async () => {
     const fks = await ctx.sql<{ rel: string }[]>`
       SELECT conrelid::regclass::text AS rel FROM pg_constraint
       WHERE contype = 'f' AND confrelid = 'public.blob_objects'::regclass
@@ -182,8 +183,7 @@ describe('QM14 S6 第 2 批（迁移 798）：工资密文 / Design / 媒体图�
     expect(cfg.domains.media).toBe('off');
     await setBlobOffloadMode(ctx.sql, store, 'off', ctx.ownerId);
   });
-
-  it('payroll（oa_payroll_files.ciphertext）：仅密文落盘不含明文、iv/tag 留库、重提免写盘、服务端解密、跨店隔离、503 拒写、回填与搬回', async () => {
+  await step('payroll（oa_payroll_files.ciphertext）：仅密文落盘不含明文、iv/tag 留库、重提免写盘、服务端解密、跨店隔离、503 拒写、回填与搬回', async () => {
     // 1. payroll = off 时写库
     const b1 = await api<PayrollBatchSummary>(ctx.app, ctx.owner, 'POST', '/api/oa/payroll/batches', {
       month: '2026-10',
@@ -338,8 +338,7 @@ describe('QM14 S6 第 2 批（迁移 798）：工资密文 / Design / 媒体图�
     expect((await rawGet(`/api/oa/payroll/batches/${b2.body.id}/files/${imp2.body.fileId}`, ctx.owner)).rawPayload.equals(xlsxExt)).toBe(true);
     setBlobStoreForTest(ctx.config, store);
   });
-
-  it('design（design_asset_versions.data）：库外写、去重、Range 206 / ETag 304 / 416 / HEAD、权限、只追加守卫与搬运', async () => {
+  await step('design（design_asset_versions.data）：库外写、去重、Range 206 / ETag 304 / 416 / HEAD、权限、只追加守卫与搬运', async () => {
     const uploadDesign = (query: string, buf: Buffer, cookie = ctx.owner) =>
       ctx.app.inject({ method: 'POST', url: `/api/design/upload?${query}`, headers: { cookie, 'content-type': 'application/octet-stream' }, payload: buf });
 
@@ -433,8 +432,7 @@ describe('QM14 S6 第 2 批（迁移 798）：工资密文 / Design / 媒体图�
     await setBlobOffloadMode(ctx.sql, store, 'off', ctx.ownerId, { domain: 'design' });
     expect((await rawGet(`/api/design/files/${v1Id}`, ctx.owner)).rawPayload.equals(imgDb)).toBe(true);
   });
-
-  it('media（emenu_images / studio_assets / technician_photos）：跨表去重、设计包、小程序 3 参 readStudioAssetFor、守卫、多表断点回填与 GC 保护', async () => {
+  await step('media（emenu_images / studio_assets / technician_photos）：跨表去重、设计包、小程序 3 参 readStudioAssetFor、守卫、多表断点回填与 GC 保护', async () => {
     const dbEmenuPng = makePng('s6b2-media-db-emenu');
     const dbStudioPng = makePng('s6b2-media-db-studio');
     const dbTechPng = makePng('s6b2-media-db-tech');
@@ -638,8 +636,7 @@ describe('QM14 S6 第 2 批（迁移 798）：工资密文 / Design / 媒体图�
     expect(sum.tables.technicianPhotos.external).toBeGreaterThanOrEqual(2);
     expect(sum.tables.design.external).toBeGreaterThanOrEqual(2);
   });
-
-  it('798 回滚：仍有 external 时拒绝；全部搬回后干净回滚、仅清第 2 批开关且保留第 1 批设置，重跑迁移干净重升', async () => {
+  await step('798 回滚：仍有 external 时拒绝；全部搬回后干净回滚、仅清第 2 批开关且保留第 1 批设置，重跑迁移干净重升', async () => {
     const downSql = await fsReadFile(ROLLBACK_798, 'utf8');
     // 仍有 design / media 的 external 行 → 拒绝回滚
     await expect(single.unsafe(downSql)).rejects.toThrow(/blob-pull-back/);

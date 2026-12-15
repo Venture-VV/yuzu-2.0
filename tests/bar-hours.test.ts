@@ -6,7 +6,8 @@
 // 时段按「现在」往前、往后挪出来，不依赖跑用例的时刻。全部是合成数据。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import { minuteOfDay } from '../src/shared/business-date';
 import type { DiningAdmin, DiningMenu } from '../src/shared/dining';
 import type { DishesBoard } from '../src/shared/dishes';
@@ -77,8 +78,8 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx.close());
 
-describe('餐饮设置里的水吧、果吧供应时间', () => {
-  it('默认不限（升级上来的店和以前一样，SM42）；「餐饮设置」的人能设、能改回不限', async () => {
+test('餐饮设置里的水吧、果吧供应时间', async ({ step }) => {
+  await step('默认不限（升级上来的店和以前一样，SM42）；「餐饮设置」的人能设、能改回不限', async () => {
     const before = (await api<DiningAdmin>(ctx.app, ctx.owner, 'GET', '/api/admin/dining')).body;
     expect(before.rules.barHours).toEqual({ water: null, fruit: null });
     const w = { start: 600, end: 60 };
@@ -91,21 +92,21 @@ describe('餐饮设置里的水吧、果吧供应时间', () => {
     const cleared = await rules({ barHours: { water: null, fruit: null } }, lead);
     expect(cleared.body.rules.barHours).toEqual({ water: null, fruit: null });
   });
-  it('开始和结束一样、时间不对的拒绝', async () => {
+  await step('开始和结束一样、时间不对的拒绝', async () => {
     const same = await rules({ barHours: { water: { start: 600, end: 600 }, fruit: null } });
     expect(same.status).toBe(400);
     expect(JSON.stringify(same.body)).toContain('开始和结束不能是同一时间');
     expect((await rules({ barHours: { water: { start: 600, end: 1440 }, fruit: null } })).status).toBe(400);
   });
-  it('存在库里的旧规则没有这一项：读出来是不限', async () => {
+  await step('存在库里的旧规则没有这一项：读出来是不限', async () => {
     await ctx.sql`UPDATE settings SET value = value - 'barHours' WHERE key = 'dining_rules'`;
     const r = (await api<DiningAdmin>(ctx.app, ctx.owner, 'GET', '/api/admin/dining')).body;
     expect(r.rules.barHours).toEqual({ water: null, fruit: null });
   });
 });
 
-describe('不在供应时间里的水吧饮品', () => {
-  it('菜单灰掉、写供应时间；手牌点单整笔拒绝、写明水吧几点供应；餐厅的菜、没设的果吧照常', async () => {
+test('不在供应时间里的水吧饮品', async ({ step }) => {
+  await step('菜单灰掉、写供应时间；手牌点单整笔拒绝、写明水吧几点供应；餐厅的菜、没设的果吧照常', async () => {
     const w = laterWindow();
     expect((await rules({ barHours: { water: w, fruit: null } })).status).toBe(200);
     const m = await menu();
@@ -144,13 +145,13 @@ describe('不在供应时间里的水吧饮品', () => {
     );
     expect(ok.status, JSON.stringify(ok.body)).toBe(200);
   });
-  it('套餐里的水吧饮品跟着套餐卖，不看供应时间（SM41）', async () => {
+  await step('套餐里的水吧饮品跟着套餐卖，不看供应时间（SM41）', async () => {
     expect((await rules({ barHours: { water: laterWindow(), fruit: null } })).status).toBe(200);
     const v = await enter();
     const r = await order(v, [{ itemId: dish['面茶套餐']!, quantity: 1 }], 5000);
     expect(r.status, JSON.stringify(r.body)).toBe(200);
   });
-  it('果吧设了也一样', async () => {
+  await step('果吧设了也一样', async () => {
     const w = laterWindow();
     expect((await rules({ barHours: { water: null, fruit: w } })).status).toBe(200);
     expect((await menu()).dishes.find((d) => d.id === dish['西瓜汁'])).toMatchObject({ saleWindows: [w], offSale: true });
@@ -161,8 +162,8 @@ describe('不在供应时间里的水吧饮品', () => {
   });
 });
 
-describe('在供应时间里的水吧饮品', () => {
-  it('照常点；菜单写着几点供应、不灰', async () => {
+test('在供应时间里的水吧饮品', async ({ step }) => {
+  await step('照常点；菜单写着几点供应、不灰', async () => {
     const w = nowWindow();
     expect((await rules({ barHours: { water: w, fruit: null } })).status).toBe(200);
     expect((await menu()).dishes.find((d) => d.id === dish['柠檬茶'])).toMatchObject({ saleWindows: [w], offSale: false });
@@ -170,7 +171,7 @@ describe('在供应时间里的水吧饮品', () => {
     const r = await order(v, [{ itemId: dish['柠檬茶']!, quantity: 2 }], 3600);
     expect(r.status, JSON.stringify(r.body)).toBe(200);
   });
-  it('菜品编辑框拿得到供应时间', async () => {
+  await step('菜品编辑框拿得到供应时间', async () => {
     const board = (await api<DishesBoard>(ctx.app, ctx.owner, 'GET', '/api/dining/dishes')).body;
     expect(board.barHours?.water).toEqual(nowWindow());
     expect(board.barHours?.fruit).toBeNull();

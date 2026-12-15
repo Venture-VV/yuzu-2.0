@@ -4,7 +4,8 @@
 // 选择器只给已入库与有效 SKU、历史数据迁移先进待审、收款账号按最小权限。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import { withCreditCheck } from '../src/shared/govflow-supply';
 import { inLibrary } from '../src/server/modules/govflow/supply';
 import { act, setupPeople, yuan, type People } from './govflow-helpers';
@@ -55,8 +56,8 @@ afterAll(async () => {
   await ctx.sql.end();
 });
 
-describe('一级供应商库', () => {
-  it('统一社会信用代码：校验位不对拒绝；重复的不能建档；经办人建档是「待准入」', async () => {
+test('一级供应商库', async ({ step }) => {
+  await step('统一社会信用代码：校验位不对拒绝；重复的不能建档；经办人建档是「待准入」', async () => {
     const bad = await newSupplier({ creditCode: '91440300MA5000000X' });
     expect(bad.body.error.code).toBe('GF_CREDIT_CODE');
     const code = credit();
@@ -66,15 +67,13 @@ describe('一级供应商库', () => {
     expect(dup.status).toBe(409);
     expect(dup.body.error.code).toBe('GF_SUPPLIER_DUP');
   });
-
-  it('资料：统一必填 + 按品类触发（食品要食品经营许可证），缺的不能提交入库', async () => {
+  await step('资料：统一必填 + 按品类触发（食品要食品经营许可证），缺的不能提交入库', async () => {
     const s = await newSupplier({ categories: ['food'] });
     expect(s.body.missing).toEqual(['缺「食品经营许可证」']);
     const a = await api(ctx.app, c('gf_clerk'), 'POST', `/api/gf/suppliers/${s.body.id}/admit`, { clientKey: randomUUID() });
     expect(a.body.error.code).toBe('GF_QUALIFICATION');
   });
-
-  it('场景 28：入库 供应链负责人 → 内控（新供应商）→ 董事长，通过后已入库并知会 CFO、财总', async () => {
+  await step('场景 28：入库 供应链负责人 → 内控（新供应商）→ 董事长，通过后已入库并知会 CFO、财总', async () => {
     const s = await newSupplier();
     const a = await api(ctx.app, c('gf_clerk'), 'POST', `/api/gf/suppliers/${s.body.id}/admit`, { clientKey: randomUUID() });
     const d = await doc(a.body.docId);
@@ -92,8 +91,7 @@ describe('一级供应商库', () => {
     expect(after.supplier.status).toBe('active');
     expect(after.versions.map((v: { version: number }) => v.version)).toEqual([1]);
   });
-
-  it('退回后供应商回到「待准入」，改了资料可以再提交', async () => {
+  await step('退回后供应商回到「待准入」，改了资料可以再提交', async () => {
     const s = await newSupplier();
     const a = await api(ctx.app, c('gf_clerk'), 'POST', `/api/gf/suppliers/${s.body.id}/admit`, { clientKey: randomUUID() });
     const r = await act(ctx, c('gf_sc'), a.body.docId, 1, 'return', '开户证明模糊');
@@ -102,16 +100,14 @@ describe('一级供应商库', () => {
     const again = await api(ctx.app, c('gf_clerk'), 'POST', `/api/gf/docs/${a.body.docId}/submit`, { version: r.body.version });
     expect(again.body.status).toBe('reviewing');
   });
-
-  it('收款账号按最小权限：经办人以外的普通员工只看尾号，CFO 看全', async () => {
+  await step('收款账号按最小权限：经办人以外的普通员工只看尾号，CFO 看全', async () => {
     const id = await activeSupplier();
     const other = (await api(ctx.app, c('gf_clerk2'), 'GET', `/api/gf/suppliers/${id}`)).body.supplier;
     expect(other.bankAccount).toBe('****2222');
     expect(other.bankMasked).toBe(true);
     expect((await api(ctx.app, c('gf_cfo'), 'GET', `/api/gf/suppliers/${id}`)).body.supplier.bankAccount).toBe('6222000011112222');
   });
-
-  it('场景 37：历史数据迁移一律进「待准入」，查重的跳过；不能直接用', async () => {
+  await step('场景 37：历史数据迁移一律进「待准入」，查重的跳过；不能直接用', async () => {
     const code = credit();
     const rows = [
       { clientKey: randomUUID(), name: '历史供应商甲', creditCode: code, categories: ['general'] },
@@ -129,8 +125,8 @@ describe('一级供应商库', () => {
   });
 });
 
-describe('二级 SKU 库', () => {
-  it('SKU 只能挂在已入库的供应商下', async () => {
+test('二级 SKU 库', async ({ step }) => {
+  await step('SKU 只能挂在已入库的供应商下', async () => {
     const s = await newSupplier();
     const r = await api(ctx.app, c('gf_clerk'), 'POST', '/api/gf/sku-batches', {
       clientKey: randomUUID(),
@@ -139,8 +135,7 @@ describe('二级 SKU 库', () => {
     });
     expect(r.body.error.code).toBe('GF_SUPPLIER_STATUS');
   });
-
-  it('场景 29、31、35：一批 SKU 一张单逐个建码；董事长要逐个确认异常的（价格高、核心品类），不能一键全过', async () => {
+  await step('场景 29、31、35：一批 SKU 一张单逐个建码；董事长要逐个确认异常的（价格高、核心品类），不能一键全过', async () => {
     const base = await activeSupplier();
     const b0 = await api(ctx.app, c('gf_clerk'), 'POST', '/api/gf/sku-batches', {
       clientKey: randomUUID(),
@@ -198,8 +193,8 @@ describe('二级 SKU 库', () => {
   });
 });
 
-describe('变更', () => {
-  it('场景 32：收款账户（核心）变更 供应链负责人 → 董事长；审核期间不能再变更、不算库内简化；通过后新版本、历史版本保留', async () => {
+test('变更', async ({ step }) => {
+  await step('场景 32：收款账户（核心）变更 供应链负责人 → 董事长；审核期间不能再变更、不算库内简化；通过后新版本、历史版本保留', async () => {
     const sid = await activeSupplier();
     expect((await inLibrary(ctx.sql, sid)).ok).toBe(true);
     const ch = await api(ctx.app, c('gf_clerk'), 'POST', `/api/gf/suppliers/${sid}/change`, { clientKey: randomUUID(), reason: '换开户行', changes: { bankAccount: '6222999988887777' } });
@@ -220,8 +215,7 @@ describe('变更', () => {
     expect((v1!.snapshot as { bankAccount: string }).bankAccount).toBe('6222000011112222');
     expect((await inLibrary(ctx.sql, sid)).ok).toBe(true);
   });
-
-  it('一般资料（电话）只要供应链负责人审核留痕，不知会', async () => {
+  await step('一般资料（电话）只要供应链负责人审核留痕，不知会', async () => {
     const sid = await activeSupplier();
     const ch = await api(ctx.app, c('gf_clerk'), 'POST', `/api/gf/suppliers/${sid}/change`, { clientKey: randomUUID(), reason: '换电话', changes: { phone: '0755-1234' } });
     const done = await act(ctx, c('gf_sc'), ch.body.docId, 1);
@@ -229,8 +223,7 @@ describe('变更', () => {
     expect(done.body.status).toBe('to_execute');
     expect(done.body.cc).toEqual([]);
   });
-
-  it('SKU 协议价变更：新版本、旧版本保留；变动超过 10% 加内控', async () => {
+  await step('SKU 协议价变更：新版本、旧版本保留；变动超过 10% 加内控', async () => {
     const sid = await activeSupplier();
     const b = await api(ctx.app, c('gf_clerk'), 'POST', '/api/gf/sku-batches', {
       clientKey: randomUUID(),

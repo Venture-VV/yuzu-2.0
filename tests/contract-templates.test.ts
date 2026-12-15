@@ -1,7 +1,8 @@
 // 8.0.21 合同模板与导出（docs/FINANCE_V8021.md 第 6 节，CW-E / CW20；迁移 146）
 import { randomUUID } from 'node:crypto';
 import { inflateRawSync } from 'node:zlib';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import { amountInChinese, renderContractDoc } from '../src/shared/contract-templates';
 import type { ContractContent } from '../src/shared/contracts';
 import { ContentInput } from '../src/server/modules/contracts/content';
@@ -59,8 +60,8 @@ beforeAll(async () => {
 }, 60_000);
 afterAll(async () => ctx.close());
 
-describe('渲染', () => {
-  it('人民币大写', () => {
+test('渲染', async ({ step }) => {
+  await step('人民币大写', () => {
     expect(amountInChinese(1_234_500)).toBe('壹万贰仟叁佰肆拾伍元整');
     expect(amountInChinese(100_000_007)).toBe('壹佰万元零柒分');
     expect(amountInChinese(1_000_050)).toBe('壹万元伍角');
@@ -69,7 +70,7 @@ describe('渲染', () => {
     expect(amountInChinese(0)).toBe('零元整');
     expect(amountInChinese(305_00)).toBe('叁佰零伍元整');
   });
-  it('占位换成值、表格单独成段、勾的条款接在后面；没填的显示【字段】', () => {
+  await step('占位换成值、表格单独成段、勾的条款接在后面；没填的显示【字段】', () => {
     const c = { ...(content() as unknown as ContractContent), template: { id: 1, code: 'HT-001', version: 1, name: '保洁', values: { 服务区域: '一楼大堂' }, clauses: ['k2'] } };
     const blocks = renderContractDoc(
       c,
@@ -98,20 +99,20 @@ describe('渲染', () => {
       { kind: 'para', text: '1. 违约：按 扣当月服务费 5%' },
     ]);
   });
-  it('内置字段以合同本身为准：模板值里有同名的（旧数据）也盖不掉总价、相对方', () => {
+  await step('内置字段以合同本身为准：模板值里有同名的（旧数据）也盖不掉总价、相对方', () => {
     const c = { ...(content() as unknown as ContractContent), template: { id: 1, code: 'HT-001', version: 1, name: '保洁', values: { 总价: '¥999.00', 相对方: '别人' }, clauses: [] } };
     const blocks = renderContractDoc(c, { contractNo: 'HT2026-001', counterparty: '城南保洁', storeName: '汤崎', versionLabel: '草稿' }, { body: '乙方 {{相对方}}，总价 {{总价}}。', clauses: [] });
     expect(blocks[1]).toEqual({ kind: 'para', text: '乙方 城南保洁，总价 ¥12,345.00。' });
   });
-  it('没选模板时解析结果里没有 template 这个键（原请求摘要与升级前一样），传 null 也一样', () => {
+  await step('没选模板时解析结果里没有 template 这个键（原请求摘要与升级前一样），传 null 也一样', () => {
     expect('template' in ContentInput.parse(content())).toBe(false);
     expect(JSON.stringify(ContentInput.parse({ ...content(), template: null }))).toBe(JSON.stringify(ContentInput.parse(content())));
     expect(ContentInput.parse({ ...content(), template: { id: 3 } }).template).toEqual({ id: 3, values: {}, clauses: [] });
   });
 });
 
-describe('合同模板', () => {
-  it('维护要「管理合同」；改版 = 停用旧版、写新版；已经起草的合同记着旧版；导出 Word 与打印用的内容', async () => {
+test('合同模板', async ({ step }) => {
+  await step('维护要「管理合同」；改版 = 停用旧版、写新版；已经起草的合同记着旧版；导出 Word 与打印用的内容', async () => {
     const body = {
       name: '保洁服务（标准版）',
       category: 'service',
@@ -202,8 +203,7 @@ describe('合同模板', () => {
     expect(xml).toContain('<w:tbl>');
     expect(unzipEntry(docx.rawPayload, 'word/header1.xml')).toContain(c.contractNo);
   });
-
-  it('长模板：正文与条款在上限以内、请求体超过 64 KB 的也能新建、改版（Codex 审查 58100ca 后补）', async () => {
+  await step('长模板：正文与条款在上限以内、请求体超过 64 KB 的也能新建、改版（Codex 审查 58100ca 后补）', async () => {
     const long = {
       name: '长篇服务合同',
       category: 'service',

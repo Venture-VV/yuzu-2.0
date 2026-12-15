@@ -5,7 +5,8 @@
 //   · CX09 手牌还在店时退预付要值班经理授权（值班经理以上退自己收的除外），固定押金照旧一键退。
 //   模拟的付款码（tests/helpers.ts 的配置）：尾号 3333 到账但退款失败，其余直接成功。
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import { createStaff } from '../src/server/modules/staff';
 import { api, login, PASSWORD, setup, type TestContext } from './helpers';
 
@@ -61,8 +62,8 @@ beforeAll(async () => {
 }, 60_000);
 afterAll(async () => ctx?.close());
 
-describe('买单不离场按手牌（CX12）', () => {
-  it('A 离场、B 留下：一次收齐，A 照常结账，B 记一笔预付写付款人；金额按此刻的全额核对；只能从现金类里取', async () => {
+test('买单不离场按手牌（CX12）', async ({ step }) => {
+  await step('A 离场、B 留下：一次收齐，A 照常结账，B 记一笔预付写付款人；金额按此刻的全额核对；只能从现金类里取', async () => {
     const a = await enter();
     const b = await enter();
     const due = await total([a]);
@@ -88,8 +89,7 @@ describe('买单不离场按手牌（CX12）', () => {
     // B 还在店，结账时照押金抵扣：已先付够了
     expect(await quote(b)).toBe(0);
   });
-
-  it('扫码一笔替留下的先付：扫码金额 = 结账 + 先付；记下是哪笔扫码；那张结账单不能反结账；先单独退掉（原路退回付款人）才能反结账', async () => {
+  await step('扫码一笔替留下的先付：扫码金额 = 结账 + 先付；记下是哪笔扫码；那张结账单不能反结账；先单独退掉（原路退回付款人）才能反结账', async () => {
     const a = await enter();
     const b = await enter();
     const due = await total([a]);
@@ -119,8 +119,7 @@ describe('买单不离场按手牌（CX12）', () => {
     // 退掉以后能反结账了
     expect((await api(ctx.app, duty, 'POST', `/api/frontdesk/checkouts/${done.body.id}/void`, { reason: '收错了' })).status).toBe(200);
   });
-
-  it('CX13：留下的那张结账时扫码先付的比应收多，多出的原路退回付款人；日报「收款中原路退回」写明', async () => {
+  await step('CX13：留下的那张结账时扫码先付的比应收多，多出的原路退回付款人；日报「收款中原路退回」写明', async () => {
     const a = await enter();
     const b = await enter();
     const due = await total([a]);
@@ -140,8 +139,7 @@ describe('买单不离场按手牌（CX12）', () => {
     const back = report.groups.find((x) => x.kind === 'pay_refund_back')!;
     expect(back.items.some((i) => i.description.includes(d!.depositNo) && i.description.includes('原路退回付款人'))).toBe(true);
   });
-
-  it('CX13：别人付的现金预付多出来，结账要写一句退给谁（记在结账单备注）；抵扣行的方式、编号要对得上', async () => {
+  await step('CX13：别人付的现金预付多出来，结账要写一句退给谁（记在结账单备注）；抵扣行的方式、编号要对得上', async () => {
     const a = await enter();
     const b = await enter();
     const due = await total([a]);
@@ -163,8 +161,7 @@ describe('买单不离场按手牌（CX12）', () => {
     expect(ok.status, JSON.stringify(ok.body)).toBe(200);
     expect(ok.body.note).toContain('多出的预付退给：退给 A 本人');
   });
-
-  it('CX09：固定押金照旧一键退；值班经理退自己收的预付不用授权', async () => {
+  await step('CX09：固定押金照旧一键退；值班经理退自己收的预付不用授权', async () => {
     const v = await enter();
     const dep = await api(ctx.app, ctx.clerk, 'POST', `/api/frontdesk/visits/${v}/deposits`, { clientKey: randomUUID(), amount: 5000, method: 'cash', reason: '外出留牌' });
     expect(dep.status, JSON.stringify(dep.body)).toBe(200);

@@ -3,6 +3,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import type { CheckoutPreview } from '../src/shared/checkout';
 import type { DiningGuest, DiningLedger, DiningReceipt, KitchenBoard } from '../src/shared/dining';
 import { addonNote } from '../src/shared/dishes';
@@ -87,8 +88,8 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx.close());
 
-describe('按出品口下单（B3）', () => {
-  it('康美部只有水吧、果吧：点餐厅的菜整单拒绝；不用「前台挂账」也能下单；店员三处都能点', async () => {
+test('按出品口下单（B3）', async ({ step }) => {
+  await step('康美部只有水吧、果吧：点餐厅的菜整单拒绝；不用「前台挂账」也能下单；店员三处都能点', async () => {
     const me = (await api(ctx.app, km, 'GET', '/api/auth/me')).body as { permissions: string[] };
     expect(me.permissions).toEqual(expect.arrayContaining(['dining.order', 'dining.orderWater', 'dining.orderFruit']));
     expect(me.permissions).not.toContain('dining.orderRestaurant');
@@ -106,8 +107,7 @@ describe('按出品口下单（B3）', () => {
     // 康美部不能开台、不能给桌台点单（桌台照旧要「前台挂账」）
     expect((await api(ctx.app, km, 'POST', '/api/dining/tables/open', { clientKey: randomUUID(), tableId, guests: 1 })).status).toBe(403);
   });
-
-  it('后台去掉店员的「在水吧下单」：点单页、桌台都逐行拒绝；原样重提照原样返回第一次的结果', async () => {
+  await step('后台去掉店员的「在水吧下单」：点单页、桌台都逐行拒绝；原样重提照原样返回第一次的结果', async () => {
     const g = await enter();
     const key = randomUUID();
     expect((await order(g.visitId, ['柠檬茶'], {}, ctx.clerk, key)).status).toBe(200);
@@ -250,9 +250,9 @@ describe('整单备注（B3）', () => {
   });
 });
 
-describe('台账合并退菜（B2）', () => {
+test('台账合并退菜（B2）', async ({ step }) => {
   let gift: GiftType;
-  it('类型筛选：正常 / 退菜 / 赠送 / 折扣；退菜带原因、审批方式与审批人、责任岗位；退菜率；导出跟着筛选', async () => {
+  await step('类型筛选：正常 / 退菜 / 赠送 / 折扣；退菜带原因、审批方式与审批人、责任岗位；退菜率；导出跟着筛选', async () => {
     // 退菜：店员小额直接退（责任岗位：厨房）；桌台的菜经理退（责任岗位：水吧）；不选责任岗位的照旧能退（记「—」）
     const g = await enter();
     expect((await order(g.visitId, ['柠檬茶', '果盘'])).status).toBe(200);
@@ -372,8 +372,7 @@ describe('台账合并退菜（B2）', () => {
     expect(rows.at(-1)![0]).toBe('合计');
     expect(rows.at(-1)![12]).toMatch(/^退菜率 \d+\.\d%（金额 \d+\.\d%）$/);
   });
-
-  it('反结账以后不再算赠送、折扣（券退回了）', async () => {
+  await step('反结账以后不再算赠送、折扣（券退回了）', async () => {
     const before = await ledger('&type=discount');
     const [c] = await ctx.sql<{ id: number }[]>`
       SELECT c.id FROM checkouts c JOIN checkout_payments p ON p.checkout_id = c.id
