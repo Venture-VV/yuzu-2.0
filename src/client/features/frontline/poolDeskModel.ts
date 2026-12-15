@@ -13,6 +13,9 @@
  *
  * 门店 2026-12-14《泡池系统点单逻辑优化详细需求》（docs/FRONTLINE_POOL.md 第 8 节）：技师不会拼音，取消输项目首字母，
  * 改成一级「项目面板」按分类点选（poolMenu、menuGroups）→ 二级男汤 / 女汤（原页面）→ 刷手牌 → 技师 → 派钟。
+ *
+ * 店主 2026-12-15（docs/FRONTLINE_POOL.md 第 9 节，PENDING_DECISIONS.md PO7）：「项目里面只留助浴的项目，其余的不需要」——
+ * 项目面板只列「助浴」分类（poolMenu）；SPA、足疗、头疗、康养、中医这些照旧在钟房、康美养生下单，服务端派钟不变。
  */
 import { AFTER_DESIGNATED_LABELS, AFTER_ROTATION_LABELS, designatedToEndAt, type BoardSession, type BoardTechnician, type ClockroomRules } from '@shared/clockroom';
 import { tierPrice, type PriceTier } from '@shared/catalog';
@@ -20,8 +23,8 @@ import type { PoolSide } from '@shared/pool';
 import { canServe, tierFor, type CallType } from '@shared/technicians';
 import type { ServiceItem } from '@shared/types';
 
-/** 价目表里泡池项目的分类名（需求方 5 C） */
-export const POOL_CATEGORY = '泡池';
+/** 泡池页只列这一类项目（店主 2026-12-15：只留助浴） */
+export const BATH_CATEGORY = '助浴';
 /** 「刚刚」角标留多久（照休闲娱乐：原型 wkLast 2 分钟） */
 export const JUST_MS = 2 * 60_000;
 
@@ -79,16 +82,13 @@ export function rotationPick<T extends Pick<BoardTechnician, 'position' | 'skill
   return [...list].filter((t) => t.position !== null && isFree(t) && (!item || !canServe(t, item, tierByGrade))).sort((a, b) => a.position! - b.position!)[0] ?? null;
 }
 
-/** 这一项是不是价目表「泡池」分类的（项目的分类或价目表分类叫「泡池」） */
-export const isPoolCategory = (i: Pick<ServiceItem, 'category' | 'catalogCategory'>) => i.category.trim() === POOL_CATEGORY || i.catalogCategory?.name.trim() === POOL_CATEGORY;
-
 /**
- * 项目面板（一级）列的项目：在用、价目表里「需要技师」的（同旧版泡池；服务端派钟碰到不需要技师的会拒绝），男女都列（限性别的标出来）。
- * 「泡池」分类的排在前面（需求方 5 C 的意思留着），其余照价目表原来的先后
+ * 项目面板（一级）列的项目：在用、「需要技师」（服务端派钟碰到不需要技师的会拒绝）、归「助浴」这一类的（店主 2026-12-15），
+ * 男女都列（限性别的标出来），照价目表原来的先后。归哪一类同面板的分段（menuGroupOf：价目表的分类优先，没有的看项目自己的分类），
+ * 面板上就只有「助浴」一段。原来「需要技师」的都列、「泡池」分类排前（12-02 合并、12-14 两级）到这里为止
  */
 export function poolMenu(items: readonly ServiceItem[]): ServiceItem[] {
-  const list = items.filter((i) => i.active && i.technicianRequired);
-  return [...list.filter(isPoolCategory), ...list.filter((i) => !isPoolCategory(i))];
+  return items.filter((i) => i.active && i.technicianRequired && menuGroupOf(i) === BATH_CATEGORY);
 }
 
 /** 这一边能下的项目：项目面板里性别不限或同性别的 */
@@ -99,7 +99,7 @@ export function poolItems(items: readonly ServiceItem[], side: PoolSide): Servic
 /** 项目在面板上归哪一类：价目表的分类名，没有的用项目自己的分类；都空的归「其他」 */
 export const menuGroupOf = (i: Pick<ServiceItem, 'category' | 'catalogCategory'>) => i.catalogCategory?.name.trim() || i.category.trim() || '其他';
 
-/** 项目面板的分类（一级的页签与分段）：照 poolMenu 的先后，每类第一次出现的位置定先后，所以「泡池」在前 */
+/** 项目面板的分类（一级的页签与分段）：照 poolMenu 的先后，每类第一次出现的位置定先后；只留助浴以后只有一段，页签不显示 */
 export function menuGroups(list: readonly ServiceItem[]): { name: string; items: ServiceItem[] }[] {
   const groups = new Map<string, ServiceItem[]>();
   for (const i of list) {

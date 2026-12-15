@@ -3,7 +3,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createStaff } from '../src/server/modules/staff';
-import { api, createMember, login, PASSWORD, rechargeBody, setup, type TestContext } from './helpers';
+import { api, createMember, login, mapItems, PASSWORD, rechargeBody, setup, type TestContext } from './helpers';
 
 let ctx: TestContext;
 let boss: string;
@@ -64,16 +64,10 @@ beforeAll(async () => {
     const r = await api(ctx.app, ctx.owner, 'POST', '/api/items', { name, category, price });
     item[name] = r.body.items.find((i: { name: string }) => i.name === name).id;
   }
-  expect(
-    (
-      await api(ctx.app, boss, 'PUT', '/api/admin/dining/items', {
-        items: [
-          { id: item['宫保鸡丁'], stationId: station['热菜'] },
-          { id: item['柠檬茶'], stationId: station['水吧'] },
-        ],
-      })
-    ).status,
-  ).toBe(200);
+  await mapItems(ctx, [
+    { id: item['宫保鸡丁']!, stationId: station['热菜'] },
+    { id: item['柠檬茶']!, stationId: station['水吧'] },
+  ]);
   // 8.0.8（A05）起桌台点单默认下架：这组用例测的是桌台，先打开
   expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/rules', { enabled: true, tablesEnabled: true })).status).toBe(200);
 });

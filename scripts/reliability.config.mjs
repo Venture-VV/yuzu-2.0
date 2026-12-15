@@ -467,4 +467,16 @@ export const RELIABILITY = [
     source:
       '店主 2026-12-13（`docs/PENDING_DECISIONS.md` LS6、LS13：「关于删除的菜品信息就不要再存在与列表内里，很多看着就会很杂」，价目表零点菜品里还列着已停用、名字叫「1」的条目）；docs/VERIFICATION.md 第 6 节台账 2026-12-13',
   },
+  // ───────────── 页面：交给门店系统的时刻 ─────────────
+  {
+    id: 'R42',
+    title: '页面交给门店系统核对的时刻用门店系统的钟',
+    line: '主线',
+    paths: CLIENT,
+    added: [/\b[a-z]\w*At\s*:\s*new Date\((?!\))[^)]*\)\.toISOString\(\)/],
+    check:
+      '页面在本机记下一个时刻（扫到的时间、核销时间、确认时间……）交给门店系统、门店系统拿它核对时效或定日子的，这个时刻用 `serverNowMs()`（`src/client/lib/serverClock.ts`：接口回复带 `serverTime` 时收到的那一刻记下时差）取，不用 `Date.now()`。门店里的终端、平板、收银机时钟常常不准，差一两分钟就会把对的码当成过期、把单子记到别的时段。页面一打开就调、带回 `serverTime` 的接口要有（照 `terminalMe`）；只在本机显示、本机算间隔的照旧用 `Date.now()`。',
+    source:
+      '店主 2026-12-15「饭卡码一个都刷不上、提醒陌生人」：饭堂门口终端从 8.2.43 起按本机时钟报扫到的时间（`docs/V8243_CANTEEN_TERMINAL.md` 第 6 节）；v0.7.7 前台电脑时钟不准（`src/client/lib/serverClock.ts`）；docs/VERIFICATION.md 第 6 节台账 2026-12-15',
+  },
 ];

@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 import type { DiningAdmin, DiningZonesAdmin, KitchenBoard, TableSessionDetail } from '../src/shared/dining';
 import type { EmenuAdmin, EmenuMenu, EmenuOpLookup } from '../src/shared/emenu';
+import { ensureDish } from './dish-fixture';
 import { afterPasswordChange, passPortal } from './portal';
 
 async function login(page: Page, username: string, password: string) {
@@ -75,8 +76,11 @@ test('离线补单被拒后，隔离待确认门店，回原店按原编号查�
     }
     const home = setupStores[0]!.id;
     const branch = setupStores[1]!.id;
-    const { items } = await request<{ items: { name: string; id: number }[] }>(owner, 'post', '/api/items', { name, category: '热菜', price: 5800 });
-    const itemId = items.find((item) => item.name === name)!.id;
+    // 菜在菜品管理里建（先挂一个专用档口；两家店各自的档口在 configure 里换过去）
+    const firstStation = `E2E 出品 ${suffix}`;
+    const made = await request<DiningAdmin>(owner, 'post', '/api/admin/dining/stations', { name: firstStation });
+    const dish = { name, category: '热菜', price: 5800, slot: 'restaurant:餐饮' };
+    const itemId = await ensureDish(owner, { ...dish, stationId: made.stations.find((station) => station.name === firstStation)!.id });
     let menu = await request<EmenuAdmin>(owner, 'post', '/api/admin/emenu/dishes', { name, specs: [{ itemId }] });
     const dishId = menu.dishes.find((dish) => dish.name === name)!.id;
     menu = await request<EmenuAdmin>(owner, 'post', '/api/admin/emenu/categories', { name: category });
@@ -98,9 +102,7 @@ test('离线补单被拒后，隔离待确认门店，回原店按原编号查�
       const tableId = tables.tables.find((table) => table.name === tableName)!.id;
       const dining = await request<DiningAdmin>(owner, 'post', '/api/admin/dining/stations', { name: stationName });
       const stationId = dining.stations.find((station) => station.name === stationName)!.id;
-      await request(owner, 'put', '/api/admin/dining/items', {
-        items: [{ id: itemId, stationId, slot: 'restaurant:餐饮' }],
-      });
+      expect(await ensureDish(owner, { ...dish, stationId })).toBe(itemId);
       const { rulesRev } = await request<EmenuAdmin>(owner, 'get', '/api/admin/emenu');
       await request(owner, 'put', '/api/admin/emenu/rules', {
         rev: rulesRev,

@@ -10,7 +10,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { DishesBoard, DishMediaMoved } from '../src/shared/dishes';
 import type { EmenuAdmin, EmenuMenu } from '../src/shared/emenu';
 import { createStaff } from '../src/server/modules/staff';
-import { api, login, PASSWORD, setup, type TestContext } from './helpers';
+import { api, login, mapItems, PASSWORD, setup, type TestContext } from './helpers';
 
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
 
@@ -41,7 +41,10 @@ beforeAll(async () => {
   }
   const st = await api(ctx.app, ctx.owner, 'POST', '/api/admin/dining/stations', { name: '厨房' });
   stationId = st.body.stations.find((s: { name: string }) => s.name === '厨房').id;
-  expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/items', { items: Object.values(item).map((id) => ({ id, stationId })) })).status).toBe(200);
+  await mapItems(
+    ctx,
+    Object.values(item).map((id) => ({ id, stationId })),
+  );
   expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/rules', { enabled: true })).status).toBe(200);
   // 设计师：岗位上加「维护电子菜单」，没有菜品维护权限
   await createStaff(ctx.sql, { username: 'artist', displayName: '设计师', role: 'designer', password: PASSWORD, mustChangePassword: false });
@@ -185,7 +188,10 @@ describe('升级搬数据（迁移 929，LS10）', () => {
       const r = await api(ctx.app, ctx.owner, 'POST', '/api/items', { name, category: '午餐', price: 5800 });
       made[name] = r.body.items.find((i: { name: string }) => i.name === name).id;
     }
-    expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/items', { items: Object.values(made).map((id) => ({ id, stationId })) })).status).toBe(200);
+    await mapItems(
+      ctx,
+      Object.values(made).map((id) => ({ id, stationId })),
+    );
     await ctx.sql`UPDATE service_items SET dish_name_en = 'Old Shrimp', dish_unit = '份' WHERE id = ${made['椒盐虾']!}`;
     // 升级前的电子菜单：图文在卡上
     const [shrimp] = await ctx.sql<{ id: number }[]>`
