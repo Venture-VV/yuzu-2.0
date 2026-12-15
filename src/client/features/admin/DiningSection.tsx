@@ -260,8 +260,22 @@ function RulesCard() {
           true,
         )}
         {row(
+          '厨房屏',
+          '停用时（默认，后厨只看纸单）餐厅的菜出单就算已出餐，服务员上菜照上面那一项；没出餐的超时标红只看水吧、果吧；催菜在档口打一张「催单」。水吧、果吧照旧用吧台屏。',
+          <Segmented
+            ariaLabel="厨房屏"
+            value={draft.kitchenScreen ? 'on' : 'off'}
+            onChange={(v) => editable && set({ kitchenScreen: v === 'on' })}
+            options={[
+              { value: 'off', label: '停用', disabled: !editable },
+              { value: 'on', label: '启用', disabled: !editable },
+            ]}
+          />,
+          true,
+        )}
+        {row(
           '多久没出餐标红',
-          '下单超过这么多分钟还没出餐，厨房屏上标红提醒。',
+          draft.kitchenScreen ? '下单超过这么多分钟还没出餐，厨房屏、吧台屏上标红提醒。' : '下单超过这么多分钟还没出餐，吧台屏上标红提醒（厨房屏停用，餐厅的菜出单就算已出餐）。',
           <span className="flex shrink-0 items-center gap-2 whitespace-nowrap">
             <Input
               type="number"
@@ -454,6 +468,7 @@ function RulesCard() {
         </span>
         {editable &&
           (draft.trackServed !== DEFAULT_DINING_RULES.trackServed ||
+            draft.kitchenScreen !== DEFAULT_DINING_RULES.kitchenScreen ||
             draft.warnMinutes !== DEFAULT_DINING_RULES.warnMinutes ||
             draft.tablesEnabled !== DEFAULT_DINING_RULES.tablesEnabled ||
             draft.clearAfterCheckout !== DEFAULT_DINING_RULES.clearAfterCheckout ||

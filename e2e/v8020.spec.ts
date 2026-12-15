@@ -6,6 +6,7 @@
 //   · 后台 → 客房 → 房型：填会员价、保存后还在；点餐页的找客人写着「手牌号或房号」。
 import { randomUUID } from 'node:crypto';
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import { useKitchenScreen } from './kitchen-screen';
 import { passPortal } from './portal';
 
 const PASSWORD = 'yuzu2026';
@@ -58,74 +59,80 @@ test.describe('8.0.20 进销存做深与客房', () => {
     }
     await send(page.request, 'put', '/api/admin/dining/items', { items: [{ id: itemId, stationId }] });
     await send(page.request, 'put', '/api/admin/dining/rules', { enabled: true });
-    await send(page.request, 'put', '/api/inventory/usage/rules', { enabled: true });
+    // 菜品 SKU 表第 2 批 2c（SM22）：厨房屏默认停用（餐厅的菜出单就算已出餐）；这里按厨房屏上「出品完成」走，临时启用、跑完恢复
+    const restoreScreen = await useKitchenScreen(page.request);
+    try {
+      await send(page.request, 'put', '/api/inventory/usage/rules', { enabled: true });
 
-    // 页面上设用料：0.2 千克、损耗 5%
-    // 2026-12-13 起是导航里单独的一项（/erp/usage）
-    await page.goto('/erp/usage');
-    await expect(page.getByTestId('usage-tab')).toBeVisible();
-    await page.getByTestId('usage-search').fill(dish);
-    const row = page.getByTestId(`usage-item-${itemId}`);
-    await expect(row).toContainText('没设用料');
-    await page.getByTestId(`usage-edit-${itemId}`).click();
-    const dialog = page.getByTestId('recipe-dialog');
-    await dialog.getByTestId('recipe-material-0').selectOption(String(material.id));
-    await dialog.getByTestId('recipe-qty-0').fill('0.2');
-    await dialog.getByTestId('recipe-loss-0').fill('5');
-    await page.getByTestId('recipe-save').click();
-    await expect(page.getByText('用料已保存')).toBeVisible();
-    await expect(row).toContainText('出品时扣');
-    await expect(row).toContainText('损耗 5%');
-    // 一份成本 = 0.21 千克 × 10 元 = 2.10 元
-    await expect(row).toContainText('¥2.10');
+      // 页面上设用料：0.2 千克、损耗 5%
+      // 2026-12-13 起是导航里单独的一项（/erp/usage）
+      await page.goto('/erp/usage');
+      await expect(page.getByTestId('usage-tab')).toBeVisible();
+      await page.getByTestId('usage-search').fill(dish);
+      const row = page.getByTestId(`usage-item-${itemId}`);
+      await expect(row).toContainText('没设用料');
+      await page.getByTestId(`usage-edit-${itemId}`).click();
+      const dialog = page.getByTestId('recipe-dialog');
+      await dialog.getByTestId('recipe-material-0').selectOption(String(material.id));
+      await dialog.getByTestId('recipe-qty-0').fill('0.2');
+      await dialog.getByTestId('recipe-loss-0').fill('5');
+      await page.getByTestId('recipe-save').click();
+      await expect(page.getByText('用料已保存')).toBeVisible();
+      await expect(row).toContainText('出品时扣');
+      await expect(row).toContainText('损耗 5%');
+      // 一份成本 = 0.21 千克 × 10 元 = 2.10 元
+      await expect(row).toContainText('¥2.10');
 
-    // 接待一位客人、点 2 份、出品完成
-    const board = await get<{ tags: { code: string; zone: string; kind: string; active: boolean; locked: boolean; visit: { id: number } | null }[] }>(page.request, '/api/frontdesk/board');
-    const tag = board.tags
-      .filter((t) => t.zone === 'male' && t.kind === 'normal' && t.active && !t.locked && !t.visit)
-      .map((t) => t.code)
-      .reverse()[0]!;
-    const checked = await send<{ visits: { id: number }[] }>(page.request, 'post', '/api/frontdesk/checkins', {
-      clientKey: randomUUID(),
-      guests: [{ tagCode: tag, zone: 'male', guestLabel: 'E2E 扣料' }],
-    });
-    const visitId = checked.visits[0]!.id;
-    // 菜品 SKU 表第 2 批（SM17）：点单页只刷手牌不能点餐厅的菜（要开台），这里点成送到客房（还是这张手牌的单）
-    await send(page.request, 'post', '/api/dining/orders', { clientKey: randomUUID(), visitId, deliverRoom: 'E2E802', lines: [{ itemId, quantity: 2 }], expectedTotal: 9600 });
-    const kitchen = await get<{ items: { id: number; visitId: number; name: string }[] }>(page.request, '/api/kitchen');
-    const ticket = kitchen.items.find((k) => k.visitId === visitId && k.name === dish)!;
-    await send(page.request, 'post', `/api/kitchen/items/${ticket.id}/done`, {});
+      // 接待一位客人、点 2 份、出品完成
+      const board = await get<{ tags: { code: string; zone: string; kind: string; active: boolean; locked: boolean; visit: { id: number } | null }[] }>(page.request, '/api/frontdesk/board');
+      const tag = board.tags
+        .filter((t) => t.zone === 'male' && t.kind === 'normal' && t.active && !t.locked && !t.visit)
+        .map((t) => t.code)
+        .reverse()[0]!;
+      const checked = await send<{ visits: { id: number }[] }>(page.request, 'post', '/api/frontdesk/checkins', {
+        clientKey: randomUUID(),
+        guests: [{ tagCode: tag, zone: 'male', guestLabel: 'E2E 扣料' }],
+      });
+      const visitId = checked.visits[0]!.id;
+      // 菜品 SKU 表第 2 批（SM17）：点单页只刷手牌不能点餐厅的菜（要开台），这里点成送到客房（还是这张手牌的单）
+      await send(page.request, 'post', '/api/dining/orders', { clientKey: randomUUID(), visitId, deliverRoom: 'E2E802', lines: [{ itemId, quantity: 2 }], expectedTotal: 9600 });
+      const kitchen = await get<{ items: { id: number; visitId: number; name: string }[] }>(page.request, '/api/kitchen');
+      const ticket = kitchen.items.find((k) => k.visitId === visitId && k.name === dish)!;
+      await send(page.request, 'post', `/api/kitchen/items/${ticket.id}/done`, {});
 
-    // 待扣料：0.42 千克；现在扣一次 → 开出耗用单
-    await page.reload();
-    const pending = page.getByTestId(`usage-pending-${code}`);
-    // 每分钟的扣料任务也可能在「出品完成」到刷新之间就扣掉了（8.1.39 CI 上撞上过一次）：那时页面上没有这一行。
-    // 等到「页面上有这一行」或者「服务端已经没有待扣的了」，有这一行就核对数量；扣的数量下面按库存再核对一次
-    const stillPending = async () => (await get<{ pending: { materialCode: string }[] }>(page.request, '/api/inventory/usage')).pending.some((p) => p.materialCode === code);
-    await expect.poll(async () => (await pending.count()) > 0 || !(await stillPending())).toBe(true);
-    if ((await pending.count()) > 0) {
-      await expect(pending).toContainText('该扣 0.42 千克');
-      await expect(pending).toContainText('配方耗用');
-      await page.getByTestId('usage-run').click();
-      // 每分钟的扣料任务可能刚好抢先扣掉（8.1.0 CI 上撞上过一次）：那时这一次是 0 张、写「没有待扣的了」；两种都对，下面核对结果
-      await expect(page.getByText(/开了 \d+ 张耗用单|没有待扣的了/)).toBeVisible();
+      // 待扣料：0.42 千克；现在扣一次 → 开出耗用单
+      await page.reload();
+      const pending = page.getByTestId(`usage-pending-${code}`);
+      // 每分钟的扣料任务也可能在「出品完成」到刷新之间就扣掉了（8.1.39 CI 上撞上过一次）：那时页面上没有这一行。
+      // 等到「页面上有这一行」或者「服务端已经没有待扣的了」，有这一行就核对数量；扣的数量下面按库存再核对一次
+      const stillPending = async () => (await get<{ pending: { materialCode: string }[] }>(page.request, '/api/inventory/usage')).pending.some((p) => p.materialCode === code);
+      await expect.poll(async () => (await pending.count()) > 0 || !(await stillPending())).toBe(true);
+      if ((await pending.count()) > 0) {
+        await expect(pending).toContainText('该扣 0.42 千克');
+        await expect(pending).toContainText('配方耗用');
+        await page.getByTestId('usage-run').click();
+        // 每分钟的扣料任务可能刚好抢先扣掉（8.1.0 CI 上撞上过一次）：那时这一次是 0 张、写「没有待扣的了」；两种都对，下面核对结果
+        await expect(page.getByText(/开了 \d+ 张耗用单|没有待扣的了/)).toBeVisible();
+      }
+      // 刷新前就被扣料任务扣掉了的，页面上没有「待扣料」这一块，「现在扣一次」也就不在（8.3.25 CI 上撞上过一次），直接核对结果
+      await expect(page.getByTestId(`usage-pending-${code}`)).toHaveCount(0);
+      await expect(page.getByTestId('usage-batches')).toContainText('配方耗用');
+      const mat = await get<{ stockMilli: number }>(page.request, `/api/inventory/materials/${material.id}`);
+      expect(mat.stockMilli).toBe(5_000 - 420);
+
+      // 成本页：库存金额里有这样物料（4.58 千克 × 10 元 = 45.80），耗用成本里有「配方耗用」
+      await page.goto('/inventory/cost');
+      await expect(page.getByTestId('cost-tab')).toBeVisible();
+      const stockRow = page.getByTestId('cost-stock').locator('tr', { hasText: code });
+      await expect(stockRow).toContainText('4.58 千克');
+      await expect(stockRow).toContainText('¥45.80');
+      await expect(page.getByTestId('cost-usage')).toContainText('配方耗用');
+      await expect(page.getByTestId('cost-export')).toHaveAttribute('href', /\/api\/inventory\/cost\/export\?from=/);
+      // 撤销这位客人的来访（不留在店里）
+      await page.request.post(`/api/frontdesk/visits/${visitId}/cancel`, { data: { clientKey: randomUUID(), reason: 'E2E 结束' } });
+    } finally {
+      await restoreScreen();
     }
-    // 刷新前就被扣料任务扣掉了的，页面上没有「待扣料」这一块，「现在扣一次」也就不在（8.3.25 CI 上撞上过一次），直接核对结果
-    await expect(page.getByTestId(`usage-pending-${code}`)).toHaveCount(0);
-    await expect(page.getByTestId('usage-batches')).toContainText('配方耗用');
-    const mat = await get<{ stockMilli: number }>(page.request, `/api/inventory/materials/${material.id}`);
-    expect(mat.stockMilli).toBe(5_000 - 420);
-
-    // 成本页：库存金额里有这样物料（4.58 千克 × 10 元 = 45.80），耗用成本里有「配方耗用」
-    await page.goto('/inventory/cost');
-    await expect(page.getByTestId('cost-tab')).toBeVisible();
-    const stockRow = page.getByTestId('cost-stock').locator('tr', { hasText: code });
-    await expect(stockRow).toContainText('4.58 千克');
-    await expect(stockRow).toContainText('¥45.80');
-    await expect(page.getByTestId('cost-usage')).toContainText('配方耗用');
-    await expect(page.getByTestId('cost-export')).toHaveAttribute('href', /\/api\/inventory\/cost\/export\?from=/);
-    // 撤销这位客人的来访（不留在店里）
-    await page.request.post(`/api/frontdesk/visits/${visitId}/cancel`, { data: { clientKey: randomUUID(), reason: 'E2E 结束' } });
   });
 
   test('自动补货：补货建议页顶上有一条，能「现在跑一次」', async ({ page }) => {

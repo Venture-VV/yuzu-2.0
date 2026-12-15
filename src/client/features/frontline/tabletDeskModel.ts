@@ -91,7 +91,8 @@ export function stuckOf(k: KitchenItem, now: number, warnMinutes: number): Stuck
     if (w < warnMinutes) return null;
     return { item: k, minutes: w, text: `下单 ${w} 分钟还没${k.status === 'queued' ? '开始做' : '出餐'}` };
   }
-  if (servable(k) && k.doneAt) {
+  // 厨房屏停用（SM22）：餐厅的菜出单就算出餐，「出餐几分钟还没上」不算
+  if (servable(k) && k.doneAt && !k.paper) {
     const w = kitchenElapsed(k.doneAt, now);
     if (w < SERVE_LIMIT_MIN) return null;
     return { item: k, minutes: w, text: `出餐 ${w} 分钟还没上${(k.servedQty ?? 0) > 0 ? `（已上 ${k.servedQty}/${k.quantity}）` : ''}` };

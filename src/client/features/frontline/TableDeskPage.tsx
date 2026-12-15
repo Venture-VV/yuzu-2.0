@@ -635,9 +635,12 @@ export function TableDeskPage() {
     if (l.status === 'voided') return no(`${l.name} 已经退了`);
     if (!p) return no(l.kitchen ? `${l.name} 已经上了` : `${l.name} 不进厨房，不用催`);
     if (p.hold) return no(`${l.name} 在等叫，先按 F2 起菜`);
-    if (p.status === 'done') return no(`${l.name} 已经出餐了，按 F4 划菜`);
-    const ok = await run(() => api.post(`/api/dining/items/${p.id}/rush`), `${l.name} 没催成`, sel!.id);
-    if (ok) say(`已催 ${l.name}（第 ${p.rushCount + 1} 次）`, `${x.tableName} · 厨房屏写「催 ${p.rushCount + 1}」`, sel!.id);
+    // 厨房屏停用（SM22）：餐厅的菜出单就算出餐，出了单还没上的照样能催，档口打一张「催单」
+    if (p.status === 'done' && !p.paper) return no(`${l.name} 已经出餐了，按 F4 划菜`);
+    const res = await run(() => api.post<{ slips: number | null }>(`/api/dining/items/${p.id}/rush`), `${l.name} 没催成`, sel!.id);
+    if (!res) return;
+    if (res.slips === 0) return say(`已催 ${l.name}，但「催单」没打出来`, `${x.tableName} · 档口没配打印机或原单还没打出来，请口头告诉后厨`, sel!.id, 'warn');
+    say(`已催 ${l.name}（第 ${p.rushCount + 1} 次）`, `${x.tableName} · ${res.slips === null ? `厨房屏写「催 ${p.rushCount + 1}」` : '档口打一张「催单」'}`, sel!.id);
   };
   const serve = async () => {
     const x = needLine();

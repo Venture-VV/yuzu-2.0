@@ -155,13 +155,16 @@ describe('卡住了（需求方 3 A：按每一步，能用现成数据算的就
     expect(stuckOf(item({ status: 'served', doneAt: ago(30) }), NOW, 15)).toBeNull();
     expect(stuckOf(item({ status: 'cancelled', createdAt: ago(30) }), NOW, 15)).toBeNull();
   });
-  it('全店卡住的按卡得久的排前面', () => {
-    const rows = buildRows([item({ deliverTo: 'A01', createdAt: ago(16) }), item({ deliverTo: 'B01', status: 'done', doneAt: ago(9) }), item({ deliverTo: 'B01', createdAt: ago(30) })], [], NOW, 15);
-    expect(allStuck(rows).map((s) => [s.row.label, s.minutes])).toEqual([
-      ['B01', 30],
-      ['A01', 16],
-      ['B01', 9],
-    ]);
+  test('2 个场景', async ({ step }) => {
+    await step('厨房屏停用（菜品 SKU 表第 2 批 2c，SM22）：出单就算出餐的不算「出餐几分钟还没上」', () => expect(stuckOf(item({ status: 'done', doneAt: ago(30), paper: true }), NOW, 15)).toBeNull());
+    await step('全店卡住的按卡得久的排前面', () => {
+      const rows = buildRows([item({ deliverTo: 'A01', createdAt: ago(16) }), item({ deliverTo: 'B01', status: 'done', doneAt: ago(9) }), item({ deliverTo: 'B01', createdAt: ago(30) })], [], NOW, 15);
+      expect(allStuck(rows).map((s) => [s.row.label, s.minutes])).toEqual([
+        ['B01', 30],
+        ['A01', 16],
+        ['B01', 9],
+      ]);
+    });
   });
 });
 

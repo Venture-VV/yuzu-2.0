@@ -15,6 +15,7 @@ import { businessDate, setTxTimeouts } from './frontdesk/index';
 import { cupLabels } from './cup-label-data';
 import { kitchenBoard } from './dining';
 import { registerKitchenChanges } from './kitchen-print';
+import { paperKitchenDone } from './kitchen-screen';
 
 const FlagsInput = z
   .object({
@@ -65,7 +66,11 @@ export async function setKitchenFlags(deps: Deps, raw: unknown, ctx: OpContext):
     }
     if (input.hold === false) {
       const fired = rows.filter((r) => r.hold).map((r) => Number(r.id));
-      if (fired.length) await registerKitchenChanges(tx, { kitchenItemIds: fired, kind: 'fire', at, actorId: actor });
+      if (fired.length) {
+        await registerKitchenChanges(tx, { kitchenItemIds: fired, kind: 'fire', at, actorId: actor });
+        // 厨房屏关着（菜品 SKU 表第 2 批 2c，SM22）：起菜出单就算已出餐
+        await paperKitchenDone(tx, { itemIds: fired, at, actorId: actor });
+      }
     }
     const what = (Object.keys(FLAG_LABELS) as (keyof typeof FLAG_LABELS)[])
       .filter((k) => input[k] !== undefined)

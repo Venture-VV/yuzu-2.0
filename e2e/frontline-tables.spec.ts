@@ -27,6 +27,7 @@ import { formatYuan } from '../src/shared/money';
 import { DEMO_PASSWORD } from '../src/server/seed';
 import { expectFits } from './fits';
 import { passPortal } from './portal';
+import { useKitchenScreen } from './kitchen-screen';
 import { closeShiftAtExpected } from './shift';
 
 const PASSWORD = process.env.YUZU_DEMO_PASSWORD ?? DEMO_PASSWORD;
@@ -83,18 +84,21 @@ async function ownerRequest(): Promise<APIRequestContext> {
   if (!r.ok()) throw new Error(`店主登录失败（${r.status()}）`);
   return api;
 }
+// 主流程是按厨房屏上开始做、做好写的（SM22 起厨房屏默认停用）：临时启用，跑完恢复
+let restoreScreen: ((api?: APIRequestContext) => Promise<void>) | null = null;
 test.beforeAll(async () => {
   const api = await ownerRequest();
   const res = await api.get('/api/admin/dining');
   expect(res.ok(), `/api/admin/dining → ${res.status()}`).toBe(true);
   diningWasOff = !((await res.json()) as { rules: { enabled: boolean } }).rules.enabled;
   if (diningWasOff) expect((await api.put('/api/admin/dining/rules', { data: { enabled: true } })).ok(), '临时打开餐饮功能').toBe(true);
+  restoreScreen = await useKitchenScreen(api);
   await api.dispose();
 });
 test.afterAll(async () => {
-  if (!diningWasOff) return;
   const api = await ownerRequest();
-  await api.put('/api/admin/dining/rules', { data: { enabled: false } });
+  await restoreScreen?.(api);
+  if (diningWasOff) await api.put('/api/admin/dining/rules', { data: { enabled: false } });
   await api.dispose();
 });
 

@@ -157,9 +157,9 @@ export async function fireFlow(c: DishCtx, r: DeskRow) {
   }
 }
 
-/** F4 催菜（需求方 4 A：整桌一起）：还在等厨房的（待做、制作中，不含等叫）逐道调催单 */
+/** F4 催菜（需求方 4 A：整桌一起）：还在等厨房的（待做、制作中，不含等叫）逐道调催单；厨房屏停用时餐厅的菜出了单还没上的也催（打「催单」，SM22） */
 export async function rushFlow(c: DishCtx, r: DeskRow) {
-  const list = r.open.filter((k) => (k.status === 'queued' && !k.hold) || k.status === 'cooking');
+  const list = r.open.filter((k) => (k.status === 'queued' && !k.hold) || k.status === 'cooking' || (k.paper && k.status === 'done'));
   if (!list.length) return c.no(`${r.label} 没有在等厨房的菜`, r.hold.length ? `等叫的 ${r.hold.length} 道先按 F3 起菜` : undefined);
   c.setBusy(`给 ${r.label} 催菜`);
   const ok: KitchenItem[] = [];
@@ -178,7 +178,8 @@ export async function rushFlow(c: DishCtx, r: DeskRow) {
     c.refresh();
   }
   if (!ok.length) return c.say(`${r.label} 催菜没成`, bad.join('\n'), r, 'error');
-  c.say(`${r.label} 催菜：${names(ok)}`, ['厨房屏上标出催了几次；按加急、被催排到前面暂未开放', ...bad.map((b) => `没催上 ${b}`)].join('\n'), r, bad.length ? 'warn' : 'ok');
+  const how = ok.every((k) => k.paper) ? '档口打了「催单」' : ok.some((k) => k.paper) ? '餐厅的在档口打了「催单」，水吧、果吧的屏上标出催了几次' : '厨房屏上标出催了几次；按加急、被催排到前面暂未开放';
+  c.say(`${r.label} 催菜：${names(ok)}`, [how, ...bad.map((b) => `没催上 ${b}`)].join('\n'), r, bad.length ? 'warn' : 'ok');
 }
 
 /** F5 加急（整桌）：还没出餐的（待做、等叫、制作中）一次标上 */

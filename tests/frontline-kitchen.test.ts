@@ -151,6 +151,11 @@ test('传菜口：一桌、一张手牌、一个房间一格（需求方第 8 �
       ['手牌 A8001', false, false, 2],
     ]);
   });
+  await checkStep('厨房屏停用（菜品 SKU 表第 2 批 2c，SM22）：出单就算出餐的不标压单、不算总控的压在传菜口', () => {
+    const b = board([item({ status: 'done', doneAt: minsAgo(10), paper: true })]);
+    expect(passCells(b, NOW)[0]!.pressed).toBe(false);
+    expect(stationSummaries(b, NOW).find((x) => x.station.id === 1)!.pressed).toBe(0);
+  });
   await checkStep('出餐即算上菜开着时不标压单', () => {
     const b = board([item({ status: 'done', doneAt: minsAgo(10) })], { rules: { ...DEFAULT_DINING_RULES, trackServed: false, warnMinutes: 15 } });
     expect(passCells(b, NOW)[0]!.pressed).toBe(false);
