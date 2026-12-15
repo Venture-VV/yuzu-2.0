@@ -10,6 +10,7 @@ import type { DiningAdmin } from '../src/shared/dining';
 import type { BoardTag } from '../src/shared/frontdesk';
 import type { RoomCenterBoard } from '../src/shared/room-center';
 import type { SpaceLedger } from '../src/shared/spaces';
+import { ensureDish } from './dish-fixture';
 import { clickNav, navItem } from './nav';
 import { afterPasswordChange, passPortal } from './portal';
 
@@ -79,8 +80,8 @@ async function prepare(owner: Page) {
     dining = await send<DiningAdmin>(owner, 'post', '/api/admin/dining/stations', { name: '水吧' });
     station = dining.stations.find((s) => s.name === '水吧')!;
   }
-  const drinkId = await ensureItem(owner, DRINK);
-  await send(owner, 'put', '/api/admin/dining/items', { items: [{ id: drinkId, stationId: station.id }] });
+  // 菜品 SKU 表第 3 批 3e 删了旧的挂档口接口（PUT /api/admin/dining/items）：饮品在菜品管理里建好、挂水吧（e2e/dish-fixture.ts）
+  const drinkId = await ensureDish(owner.request, { ...DRINK, slot: 'water:手作饮料', stationId: station.id });
   await clearRoom(owner, spaceId);
   return { spaceId, itemId, techId: tech.id, drinkId };
 }
