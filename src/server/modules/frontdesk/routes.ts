@@ -23,6 +23,7 @@ import { checkBackfillAt } from './backfill';
 import { moveLines, postCharges, voidLine, type PostInputData } from './bills';
 import { splitLine } from './line-split';
 import { discountLine, revokeLineDiscount } from './line-discounts';
+import { waiveRoomFee } from './room-fee-waive';
 import { collectDeposit, collectSplitDeposits, refundDeposit } from './tag-deposits';
 import { awayLockVisit, awayUnlockVisit } from './away-lock';
 import { lockBills, unlockBills } from './bill-lock';
@@ -324,6 +325,8 @@ export function registerFrontdeskRoutes(app: FastifyInstance, deps: Deps) {
     const { id } = parse(idParam, req.params);
     return revokeLineDiscount(deps, id, req.body, ctxOf(req));
   });
+  // 店主 2026-12-15 需求 2：免房费（已达过夜标准）——这间房客人的按摩到了今日过夜标准，房费那一行记一条收 0 的折扣
+  app.post('/api/frontdesk/room-fees/waive', { preHandler: guard('frontdesk.checkout') }, async (req) => waiveRoomFee(deps, req.body, ctxOf(req)));
   // 手牌押金（8.2.1）：收、一键退；两个台都能办
   app.post('/api/frontdesk/visits/:id/deposits', { preHandler: guard('frontdesk.operate') }, async (req) => {
     const { id } = parse(idParam, req.params);

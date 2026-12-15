@@ -107,7 +107,7 @@ async function autoCheckout(deps: Pick<Deps, 'sql' | 'config'>, spaceId: number,
     let feeAmount = 0;
     if (fee && payer && !payer.billLockedAt) {
       const reg = guests.find((g) => Number(g.visit.id) === fee.visitId)!;
-      feeAmount = await chargeRoomEndFeeTx(tx, fee, {
+      const charged = await chargeRoomEndFeeTx(tx, fee, {
         registrationId: Number(reg.registration!.id),
         spaceId,
         label: x.label,
@@ -119,6 +119,7 @@ async function autoCheckout(deps: Pick<Deps, 'sql' | 'config'>, spaceId: number,
         today,
         staffId,
       });
+      feeAmount = charged?.amount ?? 0;
     }
     const owedOf = (g: (typeof guests)[number]) => g.visit.billAmount + (fee && Number(g.visit.id) === fee.visitId ? feeAmount : 0);
     for (const g of guests) {

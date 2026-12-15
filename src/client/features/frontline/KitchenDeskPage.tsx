@@ -88,7 +88,7 @@ import {
 import { ActButtons, shownActs, CellDetail, CfgLogCard, DishDetail, GoneCard, HintCard, PassRuleCard, RecentCard, RowDetail, StationDetail, StuckCard, type Act, type Recent } from './kitchenDeskSide';
 import { AllDayStrip, CfgTable, PassGrid, StationTable, SummaryTable } from './kitchenDeskViews';
 import { createDigitHold } from './roomDeskModel';
-import { KitchenPrintBanner } from '../dining/KitchenPrintBanner';
+import { KitchenAttentionButton } from '../dining/KitchenAttention';
 import { KitchenOpsPanel } from '../dining/kitchenOps';
 import { autoFocusOn } from '../../lib/keysMode';
 
@@ -771,13 +771,12 @@ export function KitchenDeskPage() {
             </button>
           ))}
         </div>
-        {/* 损耗快记（8.4.5）：剩菜、变质、做坏掉了…… */}
-        <span className="ml-auto">
+        {/* 损耗快记（8.4.5）：剩菜、变质、做坏掉了……；注意项（2026-12-15）：后厨出单机的异常收在这一个按钮里，有异常变红（docs/KITCHEN_ATTENTION.md） */}
+        <span className="ml-auto flex items-center gap-2">
           <WasteQuickButton />
+          <KitchenAttentionButton alerts={board?.print} canAct={canSee} onChanged={() => void boardQ.refetch()} />
         </span>
       </header>
-      {/* 餐厅第 1 批：打印机缺纸、离线，厨房单没打出来时才出现（docs/DINING_BUFFET_ROOM.md 第 4.1 节） */}
-      <KitchenPrintBanner alerts={board?.print} canAct={canSee} onChanged={() => void boardQ.refetch()} className="shrink-0 px-4 pt-3 lg:px-6" />
       {/* 菜品 SKU 表第 2 批 2c（SM22）：厨房屏停用时餐厅的菜出单就算已出餐，这块屏上不用点开始做、做好 */}
       {board && !board.rules.kitchenScreen && (
         <Notice tone="info" title="厨房屏停用：餐厅的菜出单就算已出餐" className="mx-4 mt-3 shrink-0 lg:mx-6" data-testid="kitchen-screen-off">

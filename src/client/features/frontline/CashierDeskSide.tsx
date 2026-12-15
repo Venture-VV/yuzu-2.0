@@ -29,6 +29,7 @@ import type { CashierDeskAway } from './cashierDeskAway';
 import { AwaySideList, AwaySideToggle } from './CashierDeskAwayList';
 import type { TeamLeavePlan } from '@shared/group-reception';
 import { leaveCollectOf, leaveRoundOffText } from './cashierDeskTeamLeave';
+import { RoomFeeWaive } from './CashierRoomFeeWaive';
 
 /** 一张在店手牌的风险：「挂账多」的门槛跟后台「客人规则」走（收银台抢救 2026-12-05，原来写死 ¥2,000）；取不到时按默认规则 */
 /** 团队套餐抵掉的门票（含并进门票的畅玩券，店主 2026-12-11 TD7、TD12）：没有为 0 */
@@ -500,11 +501,15 @@ export function CashierDeskReceipt({
                   </div>
                 ))}
                 {x.roomFees.map((f) => (
-                  <div key={f.room} className="mt-1 flex items-baseline justify-between gap-2 text-ink-2">
-                    <span>
-                      房费 · {f.room}（{f.chargedMinutes} 分钟）
-                    </span>
-                    <Money cents={f.amount} />
+                  <div key={f.room}>
+                    <div className="mt-1 flex items-baseline justify-between gap-2 text-ink-2">
+                      <span>
+                        房费 · {f.room}（{f.chargedMinutes} 分钟）
+                      </span>
+                      <Money cents={f.amount} />
+                    </div>
+                    {/* 店主 2026-12-15 需求 2：按摩到没到今日过夜标准，到了可以免房费 */}
+                    <RoomFeeWaive fee={f} payIds={payIds} tagCode={x.tagCode} disabled={paying} />
                   </div>
                 ))}
                 {x.lines.map((l) => {

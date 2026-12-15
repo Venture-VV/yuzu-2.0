@@ -5,6 +5,8 @@
  * 餐饮的菜（店主 2026-12-11 同意按推荐做）也在这里退，照退菜现成的规矩（服务端 authorizeLineVoid）：小额直接退、经理直接退、
  * 本人规定分钟内直接退，别的回 VOID_NEEDS_GRANT，这里弹「退菜」当场授权、带授权再提一次；挂在这道菜上没退的加料一起退（withAddons）。
  * 按「已出菜 / 没出菜」分开的规矩没定，暂不分（docs/PENDING_DECISIONS.md QY3）。
+ * 店主 2026-12-15 需求 2：房态中心按时间记的房费那一行不给赠送、打折、改价，换成「免房费（已达过夜标准）」——服务端按这间房客人的按摩合计
+ * 与今日过夜标准核对，到了才免（POST /api/frontdesk/room-fees/waive），没到说差多少。
  */
 import { useEffect, useRef, useState } from 'react';
 import { ShieldCheck } from 'lucide-react';
@@ -22,6 +24,7 @@ import {
 } from '@shared/line-discount';
 import type { LineDiscountGrant, LineVoidGrantRequest } from '@shared/grants';
 import { formatYuan, parseYuan } from '@shared/money';
+import { OVERNIGHT_WAIVE_LABEL } from '@shared/room-overnight';
 import { api, ApiError, errorMessage, isRejected } from '../../lib/api';
 import { useCan, useReasons, useSession } from '../../lib/session';
 import { useServerNow } from '../../lib/serverClock';
@@ -32,7 +35,7 @@ import { PendingPanel, useFrontdeskOp } from '../frontdesk/pending';
 import { createDeferredPick, lineFixable, lineOpBlock, type DeferredPick } from './cashierDeskModel';
 import { autoFocusField } from '../../lib/keysMode';
 
-export type LineOp = 'free' | 'rate' | 'price' | 'void' | 'restore';
+export type LineOp = 'free' | 'rate' | 'price' | 'void' | 'restore' | 'waive';
 
 /**
  * 消费明细里选中的那一行（↑↓ 选的，lineId）：还在就是它；退掉了就选它下面的一行，下面没有了选上面的一行；
@@ -46,7 +49,7 @@ export function curLineOf<L extends Pick<BillLine, 'id' | 'status'>>(lines: read
   return lines.slice(i + 1).find(active) ?? lines.slice(0, i).reverse().find(active) ?? null;
 }
 
-const OP_LABELS: Record<LineOp, string> = { free: '赠送', rate: '打折', price: '改价', void: '退项', restore: '恢复原价' };
+const OP_LABELS: Record<LineOp, string> = { free: '赠送', rate: '打折', price: '改价', void: '退项', restore: '恢复原价', waive: '免房费' };
 
 export function LineOpStrip({
   visit,
@@ -97,13 +100,17 @@ export function LineOpStrip({
   /** 挂在这道菜上、还没退的加料：退菜时一起退（同点单页「加料一起退」默认勾上） */
   const addons = dining ? visit.lines.filter((l) => l.status === 'active' && l.addonOf === line.id) : [];
   const addonText = addons.length ? `连同加料${addons.map((a) => `「${a.name}」`).join('')}` : '';
-  const ops: LineOp[] = ['free', 'rate', 'price', 'void', ...(line.discount ? (['restore'] as const) : [])];
+  // 需求 2：房费那一行只能免房费（达标的）、退项、恢复原价
+  const roomFee = line.roomFee ?? null;
+  const ops: LineOp[] = [...(roomFee ? (line.discount ? [] : (['waive'] as const)) : (['free', 'rate', 'price'] as const)), 'void', ...(line.discount ? (['restore'] as const) : [])];
   // 退项前的权限提示（同旧版账单行上灰着的「作废」）：不是自己挂的、超过规定分钟的要「前台更正」；赠送、打折、改价要结账权限
   const selfMinutes = rules?.selfVoidMinutes ?? DEFAULT_FRONTDESK_RULES.selfVoidMinutes;
   const fixable = lineFixable(line, { staffId: session.staff.id, now, selfMinutes, canCorrect: can('frontdesk.correct') });
   const blockOf = (k: LineOp) => lineOpBlock(k, { dining, fixable, canDiscount: can('frontdesk.checkout'), selfMinutes });
   const blocked = kind ? blockOf(kind) : null;
   const list = line.amount;
+  // 免房费按这张登记单在这张账单上还没免的房费合计核对（先记的与退房补上的多出时间可能是两行，一起免）
+  const waiveAmount = roomFee ? visit.lines.filter((l) => l.status === 'active' && !l.discount && l.roomFee?.registrationId === roomFee.registrationId).reduce((n, l) => n + l.amount, 0) : 0;
   const floors = rules?.lineDiscountFloors ?? DEFAULT_LINE_DISCOUNT_FLOORS;
   const tier = lineDiscountTierOf(session.staff);
   // QY1：赠送（打到 0 元）按单笔限额，其余按下限；与服务端同一份判断（shared/line-discount 的 lineDiscountAllowed）
@@ -119,7 +126,11 @@ export function LineOpStrip({
   const grantOk = !needsGrant || (!!grant && grant.scope.lineId === line.id && grant.scope.finalAmount === finalAmount && new Date(grant.expiresAt).getTime() > Date.now());
   const reasonOk = reason.trim().length >= 2;
   const busy = op.busy || voiding;
-  const ready = !busy && !op.locked && !blocked && (kind === 'restore' ? true : kind === 'void' ? reasonOk : discounting ? finalAmount !== null && !problem && (kind !== 'free' || reasonOk) : false);
+  const ready =
+    !busy &&
+    !op.locked &&
+    !blocked &&
+    (kind === 'restore' || kind === 'waive' ? true : kind === 'void' ? reasonOk : discounting ? finalAmount !== null && !problem && (kind !== 'free' || reasonOk) : false);
   const scope: LineDiscountScope | null = discounting && finalAmount !== null ? { lineId: line.id, name: line.name, listAmount: list, finalAmount, reason: reason.trim() } : null;
   const reasons = kind === 'void' ? voidReasons : discountReasons;
 
@@ -169,6 +180,17 @@ export function LineOpStrip({
       return;
     }
     if (kind === 'void') return sendVoid();
+    if (kind === 'waive' && roomFee) {
+      const v = await op.submit((key) => ({
+        url: '/api/frontdesk/room-fees/waive',
+        body: { clientKey: key, visitIds: [visit.id], registrationId: roomFee.registrationId, expectedAmount: waiveAmount },
+        tagCodes: [visit.tag.code],
+        summary: `「${line.name}」${OVERNIGHT_WAIVE_LABEL}`,
+        amount: waiveAmount,
+      }));
+      if (v) onDone(v, `「${line.name}」已免（达到今日过夜标准）`);
+      return;
+    }
     if (kind === 'restore') {
       const v = await op.submit((key) => ({
         url: `/api/frontdesk/lines/${line.id}/discount/revoke`,
@@ -297,7 +319,7 @@ export function LineOpStrip({
                     />
                   </label>
                 )}
-                {kind !== 'restore' && (
+                {kind !== 'restore' && kind !== 'waive' && (
                   <label className="flex min-w-[220px] flex-1 items-center gap-2 text-[13px] font-semibold whitespace-nowrap">
                     原因
                     <Input
@@ -315,7 +337,7 @@ export function LineOpStrip({
                   {busy ? '正在处理…' : needsGrant && !grantOk ? '请经理授权' : `确认${OP_LABELS[kind]}`} <Kbd>Enter</Kbd>
                 </Button>
               </div>
-              {kind !== 'restore' && (
+              {kind !== 'restore' && kind !== 'waive' && (
                 <div className="flex flex-wrap items-center gap-1.5">
                   {reasons.slice(0, 9).map((r, i) => (
                     <button
@@ -335,6 +357,8 @@ export function LineOpStrip({
                     ? `退菜：出品单改成已退，扣过的沽清加回${addonText ? `，${addonText}一起退` : ''}。原价 ${formatYuan(list)}。小额直接退；超过小额上限、又不是你 ${selfMinutes} 分钟内点的，回车后请值班经理当场授权。`
                     : `退掉以后不算进应收，明细留着并写上原因和经办人。原价 ${formatYuan(list)}。`)}
                 {kind === 'restore' && `恢复成原价 ${formatYuan(list)}，回车确认。`}
+                {kind === 'waive' &&
+                  `房费 ${formatYuan(waiveAmount)}${waiveAmount !== list ? '（这间房还没免的几行一起）' : ''}：系统把这间房客人的按摩加起来，到了今日过夜标准就免掉（记上按摩多少、标准多少、经办人），没到会说差多少、照收。回车确认。`}
                 {discounting &&
                   (finalAmount !== null && !problem
                     ? `原价 ${formatYuan(list)} → 收 ${formatYuan(finalAmount)}，优惠 ${formatYuan(list - finalAmount)}。你是${LINE_DISCOUNT_TIER_LABELS[tier]}，${lineDiscountRuleLabel(tier, floors, limits, finalAmount)}。`
