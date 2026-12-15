@@ -103,6 +103,9 @@ test('02、09：一走一留——结清汇总、确认按钮、完成页都写�
 
     // 乙买单不离场，丙不管：大字 = 甲离场的 + 乙此刻的全额
     await page.getByTestId(`team-tag-${b}`).click();
+    // 等乙的账取回来、左栏这一行成了当前行再按：还在取的那一下页面上没有打开的账，按键不算数
+    // （同 frontline-cashier-stay.spec.ts；首条用例赶上同组明细取得慢时，紧跟着按的 ⇧空格 落空过一次）
+    await expect(page.getByTestId(`team-tag-${b}`)).toHaveAttribute('aria-pressed', 'true');
     await page.keyboard.press('Shift+Space');
     await expect(page.getByTestId('team-count')).toHaveAttribute('data-stay', '1');
     await expect.poll(() => cents(due)).toBeGreaterThan(leave);
@@ -142,6 +145,8 @@ test('02、09：一走一留——结清汇总、确认按钮、完成页都写�
     await expect(page.getByTestId(`team-check-${c}`)).not.toBeChecked();
     await expect(page.getByTestId(`team-check-${a}`)).toHaveCount(0);
     await expect(page.getByTestId('checkout-area')).not.toContainText(`手牌 ${a}`);
+    // 下一位的账取回来了（左栏有一行是当前行）再按 F12：没取回来时按了也进不了收款，那样后面这一句等于没验
+    await expect(page.locator('[data-testid^="team-tag-"][aria-pressed="true"]')).toHaveCount(1);
     await page.keyboard.press('F12');
     await expect(page.getByTestId('pay-dock')).toHaveCount(0);
   } finally {
