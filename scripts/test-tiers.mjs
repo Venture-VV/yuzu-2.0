@@ -131,6 +131,28 @@ function run(files, options = []) {
   }
 }
 
+export async function changedTests(args) {
+  const selectedBase = args.find((arg) => arg.startsWith('--base='));
+  const base = selectedBase?.slice(7) ?? 'origin/main';
+  const list = args.includes('--list');
+  if (!base || base.startsWith('-') || /\s/.test(base) || base.includes('\0') || args.length !== Number(list) + Number(selectedBase !== undefined))
+    throw new Error('选测只支持 --list 和 --base=<Git 基线>');
+  const { localFocus } = await import('./test-plan.mjs');
+  const chosen = localFocus(base);
+  const unit = chosen.filter((row) => !row.db).map((row) => row.file);
+  const related = chosen.filter((row) => row.db).map((row) => row.file);
+  console.log('本机开发选测 · 单元 ' + unit.length + ' 文件 · 集成 ' + related.length + ' 文件 · 未覆盖浏览器和正式门禁');
+  for (const { file, reason, db } of chosen) console.log('  ' + (db ? '集成' : '单元') + '  ' + file + '  ← ' + reason);
+  if (!chosen.length) {
+    const message = '未匹配测试，未执行。可指定测试文件或运行 npm run test:quick -- --isolated。';
+    if (list) return console.log(message);
+    throw new Error(message);
+  }
+  if (list) return;
+  run(unit, ['-c', 'vitest.unit.config.ts']);
+  if (related.length) return (await import('./workspace/lab.mjs')).lab(related);
+}
+
 async function main() {
   const [tier, ...rest] = process.argv.slice(2);
   const listOnly = rest.includes('--list');

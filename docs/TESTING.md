@@ -139,6 +139,8 @@ E2E_MP_PORT=<小程序端口> E2E_MP_GATEWAY_KEY=<网关密钥> E2E_BASE_URL=htt
 | Google TAP、Chromium CQ（大公司做法，没有开源仓库）                                                                                    | —                | 提交前按影响挑、合并后全量，全量没过先修主干 → main 每次合并全量（6.3）                            |
 | [openai/codex](https://github.com/openai/codex)、[anthropics/claude-code](https://github.com/anthropics/claude-code)（AGENTS.md 约定） | 13.6 万、15.6 万 | 给 AI 的规则写成可执行的检查和一条命令，不靠记 → `npm run test:plan` 一条命令给出计划与要跑的命令  |
 
+开发中可以用 `node scripts/yuzu.mjs test --changed --list` 先看改动直接涉及哪些单元和集成文件，去掉 `--list` 即可执行。选择顺序为直接改动、导入关系、模块名和业务清单，每个文件只运行一次。默认从与 `origin/main` 的共同祖先起算，加 `--base=HEAD` 则只查本地未提交的改动。此处不展开高风险全量，也不含浏览器。没有匹配时执行命令会报错。写完一块、提交 PR 和发版仍按本节的正式计划运行。
+
 ### 6.2 怎么挑（`scripts/test-plan.mjs`，规则在 `scripts/test-plan.config.mjs`）
 
 测试计划、可靠性清单和审查分级共用 `scripts/ci/changes.mjs`。给定两个提交时从分叉点比较，本机未给 `--head` 时加上暂存、未暂存和未跟踪的文件。一次读取变更路径、行数与补丁，移动文件按删除与新增两端检查。读取失败会停止，不发出空计划。计划摘要还会标明顾客小程序专属路径和第三方 OCR 资源。遇到主线禁改文件，推送前对照 `AGENTS.md` 核对归属，保留其他工作线已有改动。

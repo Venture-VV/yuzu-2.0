@@ -497,7 +497,8 @@ export function buildExpectedE2eCounts(plan, shards, catalog) {
   return { total: catalog.totalTests, byUnit, byLane, laneUnits };
 }
 
-export function collectRepo({ base, head }) {
+function inventory({ base, head }, local = false) {
+  const diff = readChanges(base, head);
   const cache = new Map();
   const read = (path) => {
     if (!cache.has(path)) cache.set(path, readFileSafe(path));
@@ -505,13 +506,48 @@ export function collectRepo({ base, head }) {
   };
   const exists = (path) => read(path) !== null;
   const tests = listFiles('tests', /\.test\.ts$/);
+  // 开发时只改了测试文件，直接判定这些文件是否需要数据库。
+  if (local && diff.changed.every((f) => /^tests\/.*\.test\.ts$/.test(f))) {
+    const direct = tests.filter((t) => diff.changed.includes(t));
+    return { ...diff, tests: direct, unitTests: direct.filter((t) => !needsDatabase(t, read, exists)), graph: new Map() };
+  }
   const unitTests = tests.filter((t) => !needsDatabase(t, read, exists));
   const specs = listFiles('e2e', /\.spec\.ts$/);
   const sources = [...listFiles('src', /\.(ts|tsx|mjs)$/), ...tests, ...listFiles('tests', /\.ts$/).filter((f) => !f.endsWith('.test.ts')), ...specs];
+  if (local) sources.push(...listFiles('scripts', /\.mjs$/));
   const graph = buildGraph(sources, read, exists);
+  return { ...diff, tests, unitTests, specs, graph };
+}
+
+/** 本机开发时的一轮短反馈。与正式计划共用导入图、模块名和业务清单，不影响 CI 和发布选择。 */
+export function focusedTests({ changed, graph, tests, unitTests }) {
+  const reasons = new Map();
+  const unit = new Set(unitTests);
+  const targets = new Set(tests);
+  const mark = (file, reason) => {
+    if (!reasons.has(file)) reasons.set(file, reason);
+  };
+  for (const file of changed) if (targets.has(file)) mark(file, '改动文件');
+  for (const file of affectedBy(changed, graph)) if (targets.has(file)) mark(file, '导入关系');
+  const sources = changed.filter((f) => !f.startsWith('tests/'));
+  const keywords = [...new Set(sources.flatMap(moduleKeywords))];
+  for (const file of tests) if (keywords.some((k) => nameMatches(file, k))) mark(file, '模块名');
+  for (const area of AREAS) {
+    if (!sources.some((f) => matchAny(f, area.paths))) continue;
+    for (const file of tests) if (matchAny(file, area.tests)) mark(file, '业务清单');
+  }
+  return tests.filter((file) => reasons.has(file)).map((file) => ({ file, reason: reasons.get(file), db: !unit.has(file) }));
+}
+
+export function localFocus(base) {
+  return focusedTests(inventory({ base, head: null }, true));
+}
+
+export function collectRepo(options) {
+  const repo = inventory(options);
   const e2eCatalog = listE2eCatalog();
-  const e2eUnits = e2eCatalog?.units ?? specs.map((file) => ({ project: '门店电脑', file }));
-  return { ...readChanges(base, head), tests, unitTests, specs, e2eUnits, e2eCatalog, graph };
+  const e2eUnits = e2eCatalog?.units ?? repo.specs.map((file) => ({ project: '门店电脑', file }));
+  return { ...repo, e2eUnits, e2eCatalog };
 }
 
 // ───────────────────────── 输出 ─────────────────────────
