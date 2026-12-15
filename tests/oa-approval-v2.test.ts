@@ -5,6 +5,7 @@
 //   · 处理：退回到之前通过过的某一级、归档；常用置顶；超时提醒只发一次；内置模板有功能区。
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { APPROVAL_MODELS } from '../src/shared/oa-approval-models';
 import type { ApprovalDetail, ApprovalSaved, LaunchTemplate, ManagedTemplate, TemplateDraft, TemplateVersionItem } from '../src/shared/oa-approval';
 import { runApprovalTimeoutReminders } from '../src/server/modules/oa/approvals';
@@ -45,8 +46,8 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx?.close());
 
-describe('模板 2.0：权限与状态', () => {
-  it('普通员工不能新建；人事行政员工能建草稿，草稿只有创建人、编辑人、管理员看得到；发布后全员可发起', async () => {
+test('模板 2.0：权限与状态', async ({ step }) => {
+  await step('普通员工不能新建；人事行政员工能建草稿，草稿只有创建人、编辑人、管理员看得到；发布后全员可发起', async () => {
     expect((await create(emp.staff!, model('car'))).status).toBe(403);
     const r = await create(emp.hrStaff!, model('car'));
     expect(r.status, JSON.stringify(r.body)).toBe(201);
@@ -71,8 +72,7 @@ describe('模板 2.0：权限与状态', () => {
     const versions = (await api<TemplateVersionItem[]>(ctx.app, emp.hrLead!.cookie, 'GET', `/api/oa/approval/designer/templates/${r.body.id}/versions`)).body;
     expect(versions.map((v) => v.action)).toEqual(['disable', 'publish', 'create']);
   });
-
-  it('编辑授权：创建人指定的人能编辑那一个模板；未授权的被拒；增删即时生效；被指定的人不能新建（没有新建权限时）', async () => {
+  await step('编辑授权：创建人指定的人能编辑那一个模板；未授权的被拒；增删即时生效；被指定的人不能新建（没有新建权限时）', async () => {
     const t = (await create(emp.hrStaff!, { ...model('goods'), name: '物品领用A' }, true)).body;
     const edit = (who: Emp, cur: ManagedTemplate, name: string) =>
       api<ManagedTemplate>(ctx.app, who.cookie, 'PUT', `/api/oa/approval/designer/templates/${cur.id}`, { version: cur.version, draft: { ...model('goods'), name } });
@@ -105,8 +105,7 @@ describe('模板 2.0：权限与状态', () => {
     expect(leave).toMatchObject({ builtin: true, zone: 'hr', can: { delete: false } });
     expect((await api(ctx.app, emp.hrLead!.cookie, 'POST', `/api/oa/approval/designer/templates/${leave.id}/status`, { version: leave.version, status: 'deleted' })).status).toBe(403);
   });
-
-  it('核对：没有字段、没有节点、条件字段不存在、同名都拒；同一个操作编号重提拿回同一个', async () => {
+  await step('核对：没有字段、没有节点、条件字段不存在、同名都拒；同一个操作编号重提拿回同一个', async () => {
     const base = model('general_apply');
     expect(err(await create(emp.hrStaff!, { ...base, name: '空的', fields: [] }))).toBe('TEMPLATE_INVALID');
     expect(err(await create(emp.hrStaff!, { ...base, name: '没节点', flow: [] }))).toBe('TEMPLATE_INVALID');
@@ -144,8 +143,8 @@ describe('模板 2.0：没收到结果', () => {
   });
 });
 
-describe('模板 2.0：流程', () => {
-  it('付款申请模型：金额不超过 5000 走主管 → 财务；超过加总经办；单据记发起时的版本，改模板不影响已发起的', async () => {
+test('模板 2.0：流程', async ({ step }) => {
+  await step('付款申请模型：金额不超过 5000 走主管 → 财务；超过加总经办；单据记发起时的版本，改模板不影响已发起的', async () => {
     const t = (await create(emp.hrLead!, model('payment'), true)).body;
     const small = await submit(emp.staff!, t.id, { payee: '供应商甲', amount: 300_000, title: '货款' });
     expect(small.status, JSON.stringify(small.body)).toBe(201);
@@ -169,8 +168,7 @@ describe('模板 2.0：流程', () => {
     const old = await api<ApprovalDetail>(ctx.app, emp.staff!.cookie, 'GET', `/api/oa/approvals/${small.body.approval.id}`);
     expect(old.body.steps.map((s) => s.approverId)).toEqual([emp.lead!.id, emp.fin!.id]);
   });
-
-  it('发起人自选：不选不让提交、不能选自己；选了的人审批', async () => {
+  await step('发起人自选：不选不让提交、不能选自己；选了的人审批', async () => {
     const t = (await create(emp.hrLead!, model('dispatch'), true)).body;
     const form = { title: '换灯泡', place: '男宾大堂', due: '2026-12-31T10:00', urgency: '一般' };
     expect(err(await submit(emp.staff!, t.id, form))).toBe('APPROVER_PICK');
@@ -179,8 +177,7 @@ describe('模板 2.0：流程', () => {
     expect(ok.status, JSON.stringify(ok.body)).toBe(201);
     expect(ok.body.approval.steps.map((s) => s.approverId)).toEqual([emp.lead!.id, emp.eng!.id]);
   });
-
-  it('退回到之前通过过的一级：从那一级重新审；归档：结束了的单才行，归档后默认列表不显示', async () => {
+  await step('退回到之前通过过的一级：从那一级重新审；归档：结束了的单才行，归档后默认列表不显示', async () => {
     const t = (await create(emp.hrLead!, { ...model('transfer'), name: '调岗申请A' }, true)).body;
     const s = (await submit(emp.staff!, t.id, { from: '收银', to: '接待', date: '2027-01-01', reason: '个人意愿' })).body.approval;
     expect(s.steps.map((x) => x.approverId)).toEqual([emp.lead!.id, emp.hrLead!.id, emp.gmo!.id]);
@@ -212,8 +209,7 @@ describe('模板 2.0：流程', () => {
     const archived = (await api<{ items: { id: number }[] }>(ctx.app, emp.staff!.cookie, 'GET', '/api/oa/approvals?box=mine&archived=1')).body.items;
     expect(archived.map((x) => x.id)).toEqual([s.id]);
   });
-
-  it('可见部门：不在范围里的看不到、发不了；常用置顶；超时提醒只发一次', async () => {
+  await step('可见部门：不在范围里的看不到、发不了；常用置顶；超时提醒只发一次', async () => {
     const t = (await create(emp.hrLead!, { ...model('certificate'), name: '证明开具A', scope: ['front'] }, true)).body;
     expect((await launchable(emp.staff!)).some((x) => x.id === t.id)).toBe(true);
     expect((await launchable(emp.eng!)).some((x) => x.id === t.id)).toBe(false);

@@ -5,6 +5,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import type { RoomCategoriesAdmin } from '../src/shared/room-center';
 import type { RoomTypeImportRecord, RoomTypePreview } from '../src/shared/room-types';
 import type { SpaceLedger } from '../src/shared/spaces';
@@ -58,8 +59,8 @@ const write = (csv: string, body: Record<string, unknown> = {}) =>
     ...body,
   });
 
-describe('停用的空间多选删除', () => {
-  it('只删停用的：在用的、刚被改过的整批拒绝；删了的台账不再列、库里留着（记了谁删的）；原样重提照样成功；没有权限的拒绝', async () => {
+test('停用的空间多选删除', async ({ step }) => {
+  await step('只删停用的：在用的、刚被改过的整批拒绝；删了的台账不再列、库里留着（记了谁删的）；原样重提照样成功；没有权限的拒绝', async () => {
     await space('D301', false);
     await space('D302', false);
     await space('D303', true);
@@ -95,8 +96,7 @@ describe('停用的空间多选删除', () => {
     expect(put.status).toBe(409);
     expect(errorOf(put.body).message).toContain('删掉的空间');
   });
-
-  it('里面有人用着（虫洞休息开着）、挂着客房房间的不能删，整批拒绝并写明房号', async () => {
+  await step('里面有人用着（虫洞休息开着）、挂着客房房间的不能删，整批拒绝并写明房号', async () => {
     const id = await space('D311', false);
     await api(ctx.app, ctx.owner, 'POST', '/api/frontdesk/tags/batch', { prefix: 'D', from: 1, to: 3, width: 3, zone: 'female' });
     const v = await api(ctx.app, ctx.owner, 'POST', '/api/frontdesk/checkins', { clientKey: randomUUID(), guests: [{ tagCode: 'D001', zone: 'female' }] });
@@ -119,8 +119,7 @@ describe('停用的空间多选删除', () => {
     const ok = await deleteSpaces(await pick('D311'));
     expect(ok.status, JSON.stringify(ok.body)).toBe(200);
   });
-
-  it('删掉的房间：房型台账导入写到同一个房号时按原来那间恢复（不另建、删除标记清掉）', async () => {
+  await step('删掉的房间：房型台账导入写到同一个房号时按原来那间恢复（不另建、删除标记清掉）', async () => {
     expect((await rowOf('D302')).deleted).toBe(true);
     const before = (await rowOf('D302')).id;
     const csv = TPL_CSV(['删测恢复房,1间,99/H,,SPA,房态中心,"单人间：D302（1间）",']);

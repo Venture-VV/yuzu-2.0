@@ -4,6 +4,16 @@
 
 店主 2026-11-02 提出「精简开发测试与 CI 等待时间」，同日定 Q31 选 A：与 RQ-007（演示数据，见 `docs/DEMO_DATA.md`）合成一版 v0.7.18。目标是日常开发反馈更快、PR 不用长时间等，同时资金、权限、数据安全的核心验证一项不少。默认做法（待确认）见 `docs/PENDING_DECISIONS.md`「演示数据与 CI」。
 
+## 新增测试时怎么选
+
+- 相同规则、相同准备、只变输入和预期，用[表驱动测试](https://go.dev/wiki/TableDrivenTests)。在断言上标出当前行，失败能直接定位。
+- 一条规则有几步不同的操作时，参照 [库存](../tests/inventory.test.ts) 从 `./steps` 导入 `test`，在 `async ({ step })` 里逐个 `await step('原场景名', 回调)`。每一步有自己的变量，失败保留原堆栈，其余步骤继续执行。整组共用原有超时和钩子。步骤名在组内须唯一。
+- 能独立失败和重试的业务路径、依赖独立钩子或不同超时的用例、备份与迁移、替换模块的测试，继续用普通 `it`。未建模的场景不能用循环跳过。切勿只为减少计数把无关测试并在一起。
+
+`vitest -t` 选择规则，按步骤名找原文件可用 `git grep -nF '盘点期间' -- 'tests/*.test.ts'`。用 `node scripts/yuzu.mjs test tests/inventory.test.ts` 复现。分步测试在 JSON 的 `meta.steps` 记录实际步骤。汇总中的「项」是独立注册数，「场景」是展开后的检查路径数，两者均不代表断言数。实现使用 [Vitest 测试夹具](https://vitest.dev/api/test)，借鉴了 [Playwright 的命名步骤](https://playwright.dev/docs/api/class-test#test-step)。
+
+本机一次性库通过 [Vitest 的批量运行接口](https://vitest.dev/api/advanced/vitest#runtestspecifications) 共用发现、转换和迁移。按 CI 用时把长文件轮流分到三批，避免多份整库恢复挤在一起。按[批内顺序](https://vitest.dev/config/sequence#sequence-sequencer)先跑长文件，每批最多为并发数的十倍，批末回收进程。复用时每个文件先[重置模块](https://vitest.dev/api/vi#vi-resetmodules)。每次 `setup()` 都从[模板](https://www.postgresql.org/docs/16/sql-createdatabase.html)复制工作库并重新启动应用、登录两个账号。模板只含共同的初始数据。升级从空库或旧版快照开始，生产迁移仍照常执行。仅本次随机创建、无持久卷、结束即销毁的临时 PostgreSQL 使用[非持久化参数](https://www.postgresql.org/docs/16/non-durability.html)，不用于崩溃恢复验收。普通 `npm test` 与 CI 仍逐文件隔离。本机的 `npm run test:unit` 复用进程，按文件重置模块、时钟和环境变量。可用 `npx vitest run -c vitest.unit.config.ts --isolate tests/workspace.test.ts` 对照。
+
 ## 1. 现状（实测）
 
 测的是 PR #33 一次完整通过的 CI：head `92d2ab1`，[运行记录 41391566365](https://github.com/Venture-VV/yuzu/actions/runs/41391566365)。

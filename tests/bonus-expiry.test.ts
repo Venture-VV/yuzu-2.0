@@ -5,7 +5,8 @@
 // 用 ctx.at 指定业务发生时间来模拟「过了 N 天」。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import { bonusExpiryAt, businessDateOf, businessDayStart } from '../src/shared/business-date';
 import { shiftDate } from '../src/shared/labels';
 import type { Actor } from '../src/server/lib/context';
@@ -75,8 +76,8 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx.close());
 
-describe('有效期的设置与计算', () => {
-  it('套餐有效期 30 天：从充值的营业日算起 30 个营业日可用，第 31 天营业日开始时作废', async () => {
+test('有效期的设置与计算', async ({ step }) => {
+  await step('套餐有效期 30 天：从充值的营业日算起 30 个营业日可用，第 31 天营业日开始时作废', async () => {
     const m = await createMember(ctx, '三十天', '19900007001');
     const catalog = (await api(ctx.app, ctx.clerk, 'GET', '/api/catalog')).body;
     expect(catalog.plans.find((p: { id: number }) => p.id === plan30)).toMatchObject({ bonusValidDays: 30 });
@@ -88,16 +89,14 @@ describe('有效期的设置与计算', () => {
     const detail = (await api(ctx.app, ctx.clerk, 'GET', `/api/members/${m.id}`)).body;
     expect(detail.bonusLots).toEqual([{ remaining: 5000, expiresAt: expected.toISOString() }]);
   });
-
-  it('员工确认时看到的有效期与当前不一致时拒绝；不带有效期的旧请求不核对', async () => {
+  await step('员工确认时看到的有效期与当前不一致时拒绝；不带有效期的旧请求不核对', async () => {
     const m = await createMember(ctx, '有效期变动', '19900007002');
     const stale = await api(ctx.app, ctx.owner, 'POST', '/api/recharges', planRecharge(m.id, plan30, 50000, 5000, { bonusValidDays: null }));
     expect(stale.status).toBe(409);
     expect(stale.body.error).toMatchObject({ code: 'PLAN_CHANGED', details: { bonusValidDays: 30 } });
     expect((await api(ctx.app, ctx.owner, 'POST', '/api/recharges', planRecharge(m.id, plan30, 50000, 5000))).status).toBe(200);
   });
-
-  it('自定义赠金按经营规则的默认有效期；默认长期有效；无赠金的充值不建批次', async () => {
+  await step('自定义赠金按经营规则的默认有效期；默认长期有效；无赠金的充值不建批次', async () => {
     const m = await createMember(ctx, '自定义赠金', '19900007003');
     await recharge(deps, customRecharge(m.id, 10000, 1000), { actor: owner });
     expect((await api(ctx.app, ctx.owner, 'PUT', '/api/settings', { customBonusValidDays: 7 })).status).toBe(200);
@@ -115,8 +114,7 @@ describe('有效期的设置与计算', () => {
     ]);
     expect((await api(ctx.app, ctx.owner, 'PUT', '/api/settings', { customBonusValidDays: 0 })).status).toBe(400);
   });
-
-  it('套餐有效期可改为长期有效；编辑套餐不带有效期时保持原值', async () => {
+  await step('套餐有效期可改为长期有效；编辑套餐不带有效期时保持原值', async () => {
     const created = await api(ctx.app, ctx.owner, 'POST', '/api/plans', { name: '临时套餐', payAmount: 30000, bonusAmount: 1000, bonusValidDays: 90 });
     const plan = created.body.plans.find((p: { name: string }) => p.name === '临时套餐');
     const kept = await api(ctx.app, ctx.owner, 'PUT', `/api/plans/${plan.id}`, { name: '临时套餐', payAmount: 30000, bonusAmount: 1000 });
@@ -125,16 +123,15 @@ describe('有效期的设置与计算', () => {
     expect(cleared.body.plans.find((p: { id: number }) => p.id === plan.id).bonusValidDays).toBeNull();
     expect((await api(ctx.app, ctx.owner, 'PUT', `/api/plans/${plan.id}`, { name: '临时套餐', payAmount: 30000, bonusAmount: 1000, bonusValidDays: 0 })).status).toBe(400);
   });
-
-  it('营业日口径：凌晨 2 点仍属前一营业日，有效 1 天的赠金当天营业日结束（次日 06:00）作废', () => {
+  await step('营业日口径：凌晨 2 点仍属前一营业日，有效 1 天的赠金当天营业日结束（次日 06:00）作废', () => {
     const early = new Date('2026-10-29T02:00:00+08:00');
     expect(businessDateOf(early, TZ, 6)).toBe('2026-10-28');
     expect(bonusExpiryAt(early, 1, TZ, 6).toISOString()).toBe('2026-10-28T22:00:00.000Z');
   });
 });
 
-describe('先用最早到期的批次；到期作废', () => {
-  it('三个批次（10 天、长期、3 天）：消费 120 先扣 3 天的 50、再扣 10 天的 70，长期的最后用', async () => {
+test('先用最早到期的批次；到期作废', async ({ step }) => {
+  await step('三个批次（10 天、长期、3 天）：消费 120 先扣 3 天的 50、再扣 10 天的 70，长期的最后用', async () => {
     const m = await createMember(ctx, '先到期先用', '19900007101');
     const base = Date.now() - 2 * DAY;
     const set = (days: number | null) => api(ctx.app, ctx.owner, 'PUT', '/api/settings', { customBonusValidDays: days });
@@ -172,8 +169,7 @@ describe('先用最早到期的批次；到期作废', () => {
     expect(st.expiry).toEqual({ count: 1, bonus: 30 });
     await allChecksOk(date);
   });
-
-  it('到期作废在记账前先处理：员工按含到期赠金的余额确认时要求重新确认，按新余额确认后入账', async () => {
+  await step('到期作废在记账前先处理：员工按含到期赠金的余额确认时要求重新确认，按新余额确认后入账', async () => {
     const m = await createMember(ctx, '记账前作废', '19900007102');
     const base = Date.now() - 40 * DAY;
     await recharge(deps, planRecharge(m.id, plan30, 50000, 5000), { actor: owner, at: at(0, base) });
@@ -204,8 +200,7 @@ describe('先用最早到期的批次；到期作废', () => {
     expect(ok.status).toBe(200);
     await allChecksOk(today);
   });
-
-  it('打开会员详情时作废到期赠金；后台扫描处理其余会员，再扫一次没有新的作废', async () => {
+  await step('打开会员详情时作废到期赠金；后台扫描处理其余会员，再扫一次没有新的作废', async () => {
     const base = Date.now() - 31 * DAY;
     const a = await createMember(ctx, '详情触发', '19900007103');
     const b = await createMember(ctx, '扫描触发一', '19900007104');
@@ -220,8 +215,7 @@ describe('先用最早到期的批次；到期作废', () => {
     expect(expiries!.n).toBe(3);
     await allChecksOk(today);
   });
-
-  it('一位会员一直作废不了，不耽误编号在后面的会员（验收 v8.4.56 双店对照的同类：每分钟的任务一条失败拖住后面的）', async () => {
+  await step('一位会员一直作废不了，不耽误编号在后面的会员（验收 v8.4.56 双店对照的同类：每分钟的任务一条失败拖住后面的）', async () => {
     const base = Date.now() - 31 * DAY;
     const bad = await createMember(ctx, '作废不了', '19900007107');
     const good = await createMember(ctx, '照常作废', '19900007108');
@@ -245,8 +239,7 @@ describe('先用最早到期的批次；到期作废', () => {
     expect((await balanceOf(ctx, bad.id)).bonus).toBe(0);
     await allChecksOk(today);
   });
-
-  it('并发：扫描、打开详情与消费同时处理同一位会员，只作废一次，余额与批次一致', async () => {
+  await step('并发：扫描、打开详情与消费同时处理同一位会员，只作废一次，余额与批次一致', async () => {
     const m = await createMember(ctx, '并发作废', '19900007106');
     await recharge(deps, planRecharge(m.id, plan30, 50000, 5000), { actor: owner, at: at(-35) });
     await Promise.all([
@@ -262,8 +255,8 @@ describe('先用最早到期的批次；到期作废', () => {
   });
 });
 
-describe('撤销消费时赠金回到原批次', () => {
-  it('批次未到期：赠金回到原批次，剩余恢复', async () => {
+test('撤销消费时赠金回到原批次', async ({ step }) => {
+  await step('批次未到期：赠金回到原批次，剩余恢复', async () => {
     const m = await createMember(ctx, '撤销回批次', '19900007201');
     await recharge(deps, planRecharge(m.id, plan30, 50000, 5000), { actor: owner });
     const c = await consume(deps, spend(m.id, 3000, { expectedSplit: { principal: 0, bonus: 3000 } }), { actor: clerk });
@@ -276,8 +269,7 @@ describe('撤销消费时赠金回到原批次', () => {
     expect((await lotsOf(m.id))[0]!.remaining).toBe(5000);
     await allChecksOk(today);
   });
-
-  it('批次已到期：撤销恢复的赠金随即作废，回执说明并显示作废后的余额；本金照常恢复', async () => {
+  await step('批次已到期：撤销恢复的赠金随即作废，回执说明并显示作废后的余额；本金照常恢复', async () => {
     const m = await createMember(ctx, '撤销遇到期', '19900007202');
     const base = Date.now() - 31 * DAY;
     await recharge(deps, planRecharge(m.id, plan30, 50000, 5000), { actor: owner, at: at(0, base) });
@@ -300,8 +292,7 @@ describe('撤销消费时赠金回到原批次', () => {
     expect(rows[0]).toMatchObject({ entryType: 'expire', summary: '赠金到期作废（撤销恢复时已过期）' });
     await allChecksOk(today);
   });
-
-  it('升级前的消费没有批次记录：恢复为长期有效的批次', async () => {
+  await step('升级前的消费没有批次记录：恢复为长期有效的批次', async () => {
     const m = await createMember(ctx, '升级前消费', '19900007203');
     await recharge(deps, customRecharge(m.id, 10000, 0), { actor: owner });
     const c = await consume(deps, spend(m.id, 1000, { expectedSplit: { principal: 1000, bonus: 0 } }), { actor: clerk });
@@ -321,8 +312,8 @@ describe('撤销消费时赠金回到原批次', () => {
   });
 });
 
-describe('数据库兜底与日结快照', () => {
-  it('批次只能改剩余、不能删除；批次变动与过期单只追加', async () => {
+test('数据库兜底与日结快照', async ({ step }) => {
+  await step('批次只能改剩余、不能删除；批次变动与过期单只追加', async () => {
     const m = await createMember(ctx, '兜底', '19900007301');
     await recharge(deps, planRecharge(m.id, plan30, 50000, 5000), { actor: owner });
     const [lot] = await ctx.sql<{ id: number }[]>`SELECT id FROM bonus_lots WHERE member_id = ${m.id}`;
@@ -338,8 +329,7 @@ describe('数据库兜底与日结快照', () => {
       INSERT INTO ledger_entries (member_id, entry_type, expiry_id, doc_no, principal_delta, bonus_delta, principal_after, bonus_after, business_date)
       VALUES (${m.id}, 'expire', ${exp!.id}, 'GQ-X', -1, 0, 0, 0, ${today})`).rejects.toThrow(/ledger_entries_check/);
   });
-
-  it('改了赠金余额却没有对应批次时，自检发现不一致', async () => {
+  await step('改了赠金余额却没有对应批次时，自检发现不一致', async () => {
     const m = await createMember(ctx, '篡改赠金', '19900007302');
     await recharge(deps, customRecharge(m.id, 10000, 0), { actor: owner });
     await ctx.sql`UPDATE members SET bonus_balance = bonus_balance + 100 WHERE id = ${m.id}`;
@@ -348,8 +338,7 @@ describe('数据库兜底与日结快照', () => {
     await ctx.sql`UPDATE members SET bonus_balance = bonus_balance - 100 WHERE id = ${m.id}`;
     expect((await checksOf(today)).find((c) => c.key === 'bonus_lots')!.ok).toBe(true);
   });
-
-  it('升级前确认的日结快照没有「赠金过期」口径：不误报日结后有变动；导出包含赠金过期', async () => {
+  await step('升级前确认的日结快照没有「赠金过期」口径：不误报日结后有变动；导出包含赠金过期', async () => {
     const date = shiftDate(today, -100);
     expect((await api(ctx.app, ctx.owner, 'POST', `/api/settlements/${date}/close`, { note: '旧快照' })).status).toBe(200);
     await ctx.sql`UPDATE daily_settlements SET snapshot = snapshot - 'expiry' WHERE business_date = ${date}`;

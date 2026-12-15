@@ -3,7 +3,8 @@
 // 都马上生效；库位写进物料档案）、同一份文件只能导入一次、结果待确认的查回、导出台账（系统导出的不能再导入）。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import { todayIn } from '../src/server/modules/inventory/common';
 import { readXlsx } from '../src/server/lib/xlsx-read';
 import { seedInventoryDemo } from '../src/server/seed-inventory';
@@ -76,8 +77,8 @@ beforeAll(async () => {
 }, 120_000);
 afterAll(async () => ctx.close());
 
-describe('出入库台账', () => {
-  it('模板：直接是门店的《库管出入库明细及库位表》——入库登记表格、仓库库位表两张合在一个文件里，文件名「出入库台账」；不带单价列与说明页；没有库存操作的下载不了', async () => {
+test('出入库台账', async ({ step }) => {
+  await step('模板：直接是门店的《库管出入库明细及库位表》——入库登记表格、仓库库位表两张合在一个文件里，文件名「出入库台账」；不带单价列与说明页；没有库存操作的下载不了', async () => {
     const res = await ctx.app.inject({ method: 'GET', url: '/api/inventory/ledger/template', headers: { cookie: keeper } });
     expect(res.statusCode).toBe(200);
     expect(res.headers['content-type']).toContain('spreadsheetml');
@@ -115,8 +116,7 @@ describe('出入库台账', () => {
     expect(line(3)).toEqual(['1']);
     expect((await api(ctx.app, buyer, 'GET', '/api/inventory/ledger/template')).status).toBe(403);
   });
-
-  it('门店「仓库库位表」的一行表头：入库日期取第 2 列「日期」，三组出库（出库数量、日期、领料人）；日期列写着别的、没有入库数量的行不算入库', async () => {
+  await step('门店「仓库库位表」的一行表头：入库日期取第 2 列「日期」，三组出库（出库数量、日期、领料人）；日期列写着别的、没有入库数量的行不算入库', async () => {
     const before = await stock(mat.id);
     const HEAD = [
       '序号',
@@ -178,8 +178,7 @@ describe('出入库台账', () => {
     expect(p.body.rows[2].issues.join('|')).toContain('入库的日期写在第 2 列「日期」');
     expect(await stock(mat.id)).toBe(before);
   });
-
-  it('门店的整份文件（几张表）：只读表头两行、有入库出库分组的「仓库库位表」，入库登记表格不导入；没有单价列取参考价', async () => {
+  await step('门店的整份文件（几张表）：只读表头两行、有入库出库分组的「仓库库位表」，入库登记表格不导入；没有单价列取参考价', async () => {
     const { buildWorkbook } = await import('../src/server/lib/xlsx');
     const before = await stock(mat.id);
     const register = {
@@ -213,8 +212,7 @@ describe('出入库台账', () => {
     expect(p.body.docs.map((d: { kind: string }) => d.kind)).toEqual(['receipt']);
     expect(await stock(mat.id)).toBe(before);
   });
-
-  it('预览逐行核对：有问题的标出来、整份不能导入；上期库存量、库存量对不上只提醒', async () => {
+  await step('预览逐行核对：有问题的标出来、整份不能导入；上期库存量、库存量对不上只提醒', async () => {
     const before = await stock(mat.id);
     const csv = ledger(`宝安店出入库记录（${today.slice(0, 4)}年）`, [
       // 没问题，但上期写错了：只提醒
@@ -242,8 +240,7 @@ describe('出入库台账', () => {
     expect(refused.body.error.code).toBe('IMPORT_INVALID');
     expect(await stock(mat.id)).toBe(before);
   });
-
-  it('导入：入库生成库管入库、出库生成部门领料，都马上生效；库位写进档案；同一份只能导入一次；能查回', async () => {
+  await step('导入：入库生成库管入库、出库生成部门领料，都马上生效；库位写进档案；同一份只能导入一次；能查回', async () => {
     const s1 = await stock(mat.id);
     const s2 = await stock(bare.id);
     const md = `${Number(today.slice(5, 7))}月${Number(today.slice(8, 10))}日`;
@@ -304,8 +301,7 @@ describe('出入库台账', () => {
     expect((await api(ctx.app, keeper, 'GET', `/api/erp/ops/${key}?type=ledger_import`)).body).toMatchObject({ found: true, refId: done.body.import.id });
     expect((await api(ctx.app, keeper, 'GET', `/api/inventory/ledger/imports/${done.body.import.id}`)).body.docs).toHaveLength(3);
   });
-
-  it('同一种物料：第一行只有核对、后面两行入库单价不一样，也拦下来', async () => {
+  await step('同一种物料：第一行只有核对、后面两行入库单价不一样，也拦下来', async () => {
     const csv = ledger('台账', [
       row({ seq: '1', name: mat.name, open: '1' }),
       row({ seq: '2', supplier: sup.name, name: mat.name, in1: [today, '1'], price: '2' }),
@@ -315,8 +311,7 @@ describe('出入库台账', () => {
     expect(p.body.rows[1].issues).toEqual([]);
     expect(p.body.rows[2].issues.join('|')).toContain('在第 5 行也有入库，两行的单价不一样');
   });
-
-  it('预览以后参考价改了：导入整份拒绝（IMPORT_STALE），重新预览后能导', async () => {
+  await step('预览以后参考价改了：导入整份拒绝（IMPORT_STALE），重新预览后能导', async () => {
     await ctx.sql`UPDATE materials SET ref_price_cents = 100 WHERE id = ${bare.id}`;
     const before = await stock(bare.id);
     const csv = ledger('台账', [row({ supplier: sup.name, name: bare.name, in1: [today, '1'], note: `stale ${Date.now()}` })]);
@@ -333,8 +328,7 @@ describe('出入库台账', () => {
     expect((await api(ctx.app, ctx.owner, 'GET', `/api/inventory/ledger/imports/${ok.body.import.id}`)).body.import.amountCents).toBe(900);
     await ctx.sql`UPDATE materials SET ref_price_cents = NULL WHERE id = ${bare.id}`;
   });
-
-  it('组数封顶：入库超过 62 组整份拒绝（IMPORT_TOO_MANY）', async () => {
+  await step('组数封顶：入库超过 62 组整份拒绝（IMPORT_TOO_MANY）', async () => {
     const n = 63;
     const top = ['序号', '物料名称', ...Array.from({ length: n }, () => ['入库', '']).flat()];
     const sub = ['', '', ...Array.from({ length: n }, () => ['日期', '数量']).flat()];
@@ -342,15 +336,13 @@ describe('出入库台账', () => {
     const r = await api(ctx.app, keeper, 'POST', '/api/inventory/ledger/import/preview', { fileName: '太多.csv', csv });
     expect(r.body.error.code).toBe('IMPORT_TOO_MANY');
   });
-
-  it('作废了编号的导入不再写', async () => {
+  await step('作废了编号的导入不再写', async () => {
     const lost = randomUUID();
     expect((await api(ctx.app, keeper, 'POST', `/api/erp/ops/${lost}/abandon`, { type: 'ledger_import' })).body).toMatchObject({ abandoned: true });
     const csv = ledger('台账', [row({ supplier: sup.name, name: mat.name, in1: [today, '1'], price: '2' })]);
     expect((await api(ctx.app, keeper, 'POST', '/api/inventory/ledger/import', { fileName: '作废.csv', csv, clientKey: lost, previewDigest: '0'.repeat(64) })).body.error.code).toBe('OP_ABANDONED');
   });
-
-  it('导出台账：这个月总仓的出入库，同一个版式；标题带「系统导出」，原样再导入被拒绝', async () => {
+  await step('导出台账：这个月总仓的出入库，同一个版式；标题带「系统导出」，原样再导入被拒绝', async () => {
     const res = await ctx.app.inject({ method: 'GET', url: `/api/inventory/ledger/export?month=${today.slice(0, 7)}`, headers: { cookie: keeper } });
     expect(res.statusCode).toBe(200);
     const s = readXlsx(res.rawPayload).sheets[0]!;

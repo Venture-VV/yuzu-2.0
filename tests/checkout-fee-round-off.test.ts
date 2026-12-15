@@ -6,6 +6,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import type { Benefit, BenefitCatalog } from '../src/shared/benefits';
 import type { CheckoutPreview } from '../src/shared/checkout';
 import { checkoutRoundOff, checkoutServiceFee, withServiceFees } from '../src/shared/frontdesk-billing';
@@ -109,11 +110,11 @@ describe('服务费 10%（1205-00）', () => {
   });
 });
 
-describe('自动抹零（1205-18）', () => {
+test('自动抹零（1205-18）', async ({ step }) => {
   let visitId: number;
   let checkoutId: number;
 
-  it('抹掉角和分：收款没扣抹零被拒；扣了结清，记成门票那一行的自动折扣（不用授权），报表优惠算进去；自检一致', async () => {
+  await step('抹掉角和分：收款没扣抹零被拒；扣了结清，记成门票那一行的自动折扣（不用授权），报表优惠算进去；自检一致', async () => {
     await setRules({ serviceFeeBp: 0, roundOff: 'jiao' });
     visitId = await enter('R003');
     await charge(visitId, fruit, 1255);
@@ -137,8 +138,7 @@ describe('自动抹零（1205-18）', () => {
     expect((await discountKpi()) - before).toBe(55);
     await checks();
   });
-
-  it('反结账：门票那一行作废、抹零撤下，账单回到 ¥12.55；重新结账照样抹零；自检一致', async () => {
+  await step('反结账：门票那一行作废、抹零撤下，账单回到 ¥12.55；重新结账照样抹零；自检一致', async () => {
     const v = await api(ctx.app, ctx.owner, 'POST', `/api/frontdesk/checkouts/${checkoutId}/void`, { reason: '收款方式记错' });
     expect(v.status, JSON.stringify(v.body)).toBe(200);
     expect((await roundOffRows(visitId)).map((r) => r.status)).toEqual(['revoked']);

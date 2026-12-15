@@ -3,6 +3,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { planTagCodes } from '../src/shared/frontdesk';
 import { api, setup, type TestContext } from './helpers';
 
@@ -19,8 +20,8 @@ const generate = (body: object, cookie = ctx.owner) =>
   api(ctx.app, cookie, 'POST', '/api/frontdesk/tags/generate', { prefix: 'A', start: 1, count: 10, width: 3, zone: 'male', clientKey: randomUUID(), storeId: 1, ...body });
 const checkin = (code: string, zone = 'male') => api(ctx.app, ctx.clerk, 'POST', '/api/frontdesk/checkins', { clientKey: randomUUID(), guests: [{ tagCode: code, zone }] });
 
-describe('按规则批量生成', () => {
-  it('规则（纯函数）：尾数是 4、7 的跳过；含 4 的跳过；已有的跳过、接着往后凑够数量；号码用完了就停', () => {
+test('按规则批量生成', async ({ step }) => {
+  await step('规则（纯函数）：尾数是 4、7 的跳过；含 4 的跳过；已有的跳过、接着往后凑够数量；号码用完了就停', () => {
     const end = planTagCodes({ prefix: 'A', start: 1, count: 10, width: 3, skipEndDigits: [4, 7], skipAnyDigits: [] }, new Set());
     expect(end.codes).toEqual(['A001', 'A002', 'A003', 'A005', 'A006', 'A008', 'A009', 'A010', 'A011', 'A012']);
     expect(end.skippedByRule).toBe(2);
@@ -32,8 +33,7 @@ describe('按规则批量生成', () => {
     const out = planTagCodes({ prefix: 'B', start: 97, count: 5, width: 2, skipEndDigits: [], skipAnyDigits: [] }, new Set());
     expect(out).toMatchObject({ codes: ['B97', 'B98', 'B99'], exhausted: true });
   });
-
-  it('预览不建；生成 10 张男宾牌（跳过尾数 4、7），再生成一次接着往后、不重号；店员不能生成；把 0–9 都排除了拒绝', async () => {
+  await step('预览不建；生成 10 张男宾牌（跳过尾数 4、7），再生成一次接着往后、不重号；店员不能生成；把 0–9 都排除了拒绝', async () => {
     const pv = await generate({ skipEndDigits: [4, 7], preview: true });
     expect(pv.status, JSON.stringify(pv.body)).toBe(200);
     expect(pv.body).toMatchObject({ created: 0, codes: ['A001', 'A002', 'A003', 'A005', 'A006', 'A008', 'A009', 'A010', 'A011', 'A012'] });
@@ -52,8 +52,7 @@ describe('按规则批量生成', () => {
     expect((await generate({ skipAnyDigits: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] })).status).toBe(400);
     expect((await generate({ prefix: 'B', zone: 'female', count: 5 })).body).toMatchObject({ created: 5 });
   });
-
-  it('操作编号：没带拒绝；原样重提返回第一次的牌号、不再建一批；同一编号换内容拒绝；确认作废过的编号不再写入', async () => {
+  await step('操作编号：没带拒绝；原样重提返回第一次的牌号、不再建一批；同一编号换内容拒绝；确认作废过的编号不再写入', async () => {
     expect((await generate({ prefix: 'C', clientKey: undefined })).status).toBe(400);
     const key = randomUUID();
     const first = await generate({ prefix: 'C', count: 4, clientKey: key });

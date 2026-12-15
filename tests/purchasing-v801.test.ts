@@ -4,6 +4,7 @@
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { shiftDate } from '../src/shared/labels';
 import { todayIn } from '../src/server/modules/inventory/common';
 import { createStaff } from '../src/server/modules/staff';
@@ -68,8 +69,8 @@ beforeAll(async () => {
 }, 120_000);
 afterAll(async () => ctx.close());
 
-describe('需求单：采购优先级与待审核排序（02）、每日截单（03）', () => {
-  it('紧急在前、期望到货日期早的在前、提交早的在前；待转采购单同样排序', async () => {
+test('需求单：采购优先级与待审核排序（02）、每日截单（03）', async ({ step }) => {
+  await step('紧急在前、期望到货日期早的在前、提交早的在前；待转采购单同样排序', async () => {
     const later = shiftDate(today, 5);
     const sooner = shiftDate(today, 2);
     const n1 = await submit({ needBy: sooner });
@@ -102,8 +103,7 @@ describe('需求单：采购优先级与待审核排序（02）、每日截单�
     // 优先级只能是紧急 / 普通
     expect((await api(ctx.app, reqA, 'POST', '/api/erp/requests', { clientKey: randomUUID(), priority: 'asap', lines: [line()] })).status).toBe(400);
   });
-
-  it('截单打开后：截单以后提交的照常提交，当天不能审核通过（退回、不采购可以），截单关了以后可以通过', async () => {
+  await step('截单打开后：截单以后提交的照常提交，当天不能审核通过（退回、不采购可以），截单关了以后可以通过', async () => {
     expect((await api(ctx.app, reqA, 'GET', '/api/erp/requests/meta')).body.cutoff).toEqual({ enabled: false, time: '17:00' });
     // 截单时间 00:00：任何时候提交都在截单以后
     await setRules({ cutoffEnabled: true, cutoffTime: '00:00' });
@@ -135,8 +135,8 @@ describe('需求单：采购优先级与待审核排序（02）、每日截单�
   });
 });
 
-describe('需求单转的采购单（04）', () => {
-  it('行都来自审核过的需求单：超过免确认门槛也提交即确认；夹了别的行、或在采购规则里关掉时照旧等负责人确认', async () => {
+test('需求单转的采购单（04）', async ({ step }) => {
+  await step('行都来自审核过的需求单：超过免确认门槛也提交即确认；夹了别的行、或在采购规则里关掉时照旧等负责人确认', async () => {
     const r1 = await approve((await submit({}, [line({ qtyMilli: q(7) })])).id);
     // 7 箱 × 450 元 = 3,150 元：超过免确认门槛（2,000 元），没到询价门槛（5,000 元）
     const direct = await po([{ materialId: mat.id, purchaseQtyMilli: q(7), priceCents: 45_000, requestLineIds: [r1.lines[0]!.id] }]);
@@ -167,8 +167,7 @@ describe('需求单转的采购单（04）', () => {
     expect(off.body.po).toMatchObject({ status: 'submitted' });
     await setRules({ requestPoDirect: true });
   });
-
-  it('提交即确认的采购单：还没有收货、报销、发票时经办人可以撤回，需求行回到待转采购单；收了货就不能撤回', async () => {
+  await step('提交即确认的采购单：还没有收货、报销、发票时经办人可以撤回，需求行回到待转采购单；收了货就不能撤回', async () => {
     const r = await approve((await submit({}, [line({ qtyMilli: q(6) })])).id);
     const lineId = r.lines[0]!.id;
     const p1 = (await po([{ materialId: mat.id, purchaseQtyMilli: q(6), priceCents: 45_000, requestLineIds: [lineId] }])).body.po;
@@ -203,7 +202,7 @@ describe('需求单转的采购单（04）', () => {
 
 // 8.0.2：测试会话在 a6b2b6d 上报的 P2——撤回与登记发票要在同一张采购单的行锁上串行（锁住以后再核对），
 // 不能出现「采购单已撤回、却挂着有效发票」。两种交错顺序都用另一个事务锁住一行、让一方停在半路来稳定重现。
-describe('采购单撤回与登记发票串行（8.0.2）', () => {
+test('采购单撤回与登记发票串行（8.0.2）', async ({ step }) => {
   const staffId = async (username: string) => (await ctx.sql<{ id: number }[]>`SELECT id FROM staff WHERE username = ${username}`)[0]!.id;
   const poStatus = async (poId: number) => (await ctx.sql<{ status: string }[]>`SELECT status FROM purchase_orders WHERE id = ${poId}`)[0]!.status;
   const validInvoiceLines = async (poId: number) =>
@@ -266,7 +265,7 @@ describe('采购单撤回与登记发票串行（8.0.2）', () => {
     throw new Error(`没有观察到预期的并发交错：${fragments.join(' / ')}`);
   };
 
-  it('先撤回、后登记发票：登记发票等撤回提交以后再核对，采购单已撤回就拒绝（PO_NOT_ORDERED），不会有发票挂在已撤回的单上', async () => {
+  await step('先撤回、后登记发票：登记发票等撤回提交以后再核对，采购单已撤回就拒绝（PO_NOT_ORDERED），不会有发票挂在已撤回的单上', async () => {
     const p = await directPo(3);
     // 撤回已经锁住采购单、改成已撤回，记日志时停住（日志的外键要对经办人一行加共享锁）
     const release = await holdRow('staff', await staffId('zhouyi'));
@@ -294,8 +293,7 @@ describe('采购单撤回与登记发票串行（8.0.2）', () => {
     expect(await poStatus(p.id)).toBe('cancelled');
     expect(await validInvoiceLines(p.id)).toBe(0);
   });
-
-  it('先登记发票、后撤回：撤回等发票提交以后再核对，已经有发票就拒绝（PO_IN_USE），采购单仍是已确认', async () => {
+  await step('先登记发票、后撤回：撤回等发票提交以后再核对，已经有发票就拒绝（PO_IN_USE），采购单仍是已确认', async () => {
     const p = await directPo(3);
     // 登记发票已经锁住采购单，写发票时停住（发票的外键要对供应商一行加共享锁）
     const release = await holdRow('suppliers', supplierId);
@@ -322,8 +320,7 @@ describe('采购单撤回与登记发票串行（8.0.2）', () => {
     expect(await poStatus(p.id)).toBe('approved');
     expect(await validInvoiceLines(p.id)).toBe(1);
   });
-
-  it('待确认的采购单登记了发票：撤回同样拒绝（PO_IN_USE），发票作废以后可以撤回', async () => {
+  await step('待确认的采购单登记了发票：撤回同样拒绝（PO_IN_USE），发票作废以后可以撤回', async () => {
     // 不是需求单转的、超过免确认门槛：提交后待负责人确认
     const res = await po([{ materialId: other.id, purchaseQtyMilli: q(10), priceCents: 25_000 }]);
     expect(res.status, JSON.stringify(res.body)).toBe(201);

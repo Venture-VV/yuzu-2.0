@@ -2,7 +2,8 @@
 // 不进钟房「待派钟」、钟房不能补派；选了技师的照旧建钟单；只有补单接口认 techNone。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import { api, setup, type TestContext } from './helpers';
 
 let ctx: TestContext;
@@ -43,8 +44,8 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx.close());
 
-describe('1206-01 收银台补单：没选技师的技师项目只记账、不派钟', () => {
-  it('带 techNone：挂得上、记 no_dispatch，不进「待派钟」，钟房不能补派；不要技师的那一行不标', async () => {
+test('1206-01 收银台补单：没选技师的技师项目只记账、不派钟', async ({ step }) => {
+  await step('带 techNone：挂得上、记 no_dispatch，不进「待派钟」，钟房不能补派；不要技师的那一行不标', async () => {
     const v = await enter();
     // 后台要求必须选技师：不带 techNone 照旧拒绝
     const missing = await post(v, { lines: [{ itemId: foot, quantity: 1 }], expectedTotal: 12800 });
@@ -73,8 +74,7 @@ describe('1206-01 收银台补单：没选技师的技师项目只记账、不�
     expect(assigned.body.error.code).toBe('LINE_NO_DISPATCH');
     expect((await linesOf(v))[0]).toMatchObject({ technicianId: null, sessionId: null });
   });
-
-  it('同一单里选了技师的照旧建钟单、不标；没选的那一行才标', async () => {
+  await step('同一单里选了技师的照旧建钟单、不标；没选的那一行才标', async () => {
     const v = await enter();
     const r = await post(v, {
       lines: [
@@ -96,8 +96,7 @@ describe('1206-01 收银台补单：没选技师的技师项目只记账、不�
     expect(b.sessions.filter((s) => s.visitId === v).map((s) => s.techNo)).toEqual(['11']);
     expect(b.pending.filter((p) => p.visitId === v)).toEqual([]);
   });
-
-  it('升级前在途的 techLater 请求照旧进「待派钟」；别的入口带 techNone 一律拒绝', async () => {
+  await step('升级前在途的 techLater 请求照旧进「待派钟」；别的入口带 techNone 一律拒绝', async () => {
     const v = await enter();
     const later = await post(v, { lines: [{ itemId: foot, quantity: 1 }], expectedTotal: 12800, techLater: true });
     expect(later.status, JSON.stringify(later.body)).toBe(200);

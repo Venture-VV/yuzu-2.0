@@ -5,7 +5,8 @@
 //   · 房态中心规则里「按导入的房间价格」关掉时不按价目表算。全部是合成数据（演示价目表的价也是合成的）。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import type { FloorMapData } from '../src/shared/floormap';
 import type { RoomCenterRules } from '../src/shared/room-center-rules';
 import type { UsageBoard, UsageDetail } from '../src/shared/usages';
@@ -116,8 +117,8 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx?.close());
 
-describe('轰趴房按价目表那几档计房费', () => {
-  it('6 小时内、6 到 12 小时、超 12 小时：一条房费，名称写收了哪几档；在业态计费之前、不另收开台费', async () => {
+test('轰趴房按价目表那几档计房费', async ({ step }) => {
+  await step('6 小时内、6 到 12 小时、超 12 小时：一条房费，名称写收了哪几档；在业态计费之前、不另收开台费', async () => {
     const a = await useFor('P202', 5 * 60);
     expect(a.u).toMatchObject({ priced: true, catalog: { name: '轰趴房', graceMinutes: 10 } });
     expect(a.done).toMatchObject({ status: 'closed', priced: true, fee: { amount: 99900, chargedMinutes: 360, openFee: 0 } });
@@ -137,16 +138,14 @@ describe('轰趴房按价目表那几档计房费', () => {
     expect(dept).toEqual({ category: '派对房', amount: 269800 });
     expect((await frontdeskChecks(ctx.sql)).every((x) => x.ok)).toBe(true);
   });
-
-  it('包天：超 12 小时、一天以内收包天；超过一天按包天一天一天收、零头另算；12 小时比 6 小时便宜的就低收（业态没设计费的轰趴房也收）', async () => {
+  await step('包天：超 12 小时、一天以内收包天；超过一天按包天一天一天收、零头另算；12 小时比 6 小时便宜的就低收（业态没设计费的轰趴房也收）', async () => {
     expect((await useFor('P201', 4 * 60)).lines).toEqual([{ name: '轰趴房 P201 房费（120平 12小时）', quantity: 1, unitPrice: 259900, amount: 259900, source: 'other' }]);
     expect((await useFor('P201', 20 * 60)).lines).toEqual([{ name: '轰趴房 P201 房费（120平 包天）', quantity: 1, unitPrice: 399900, amount: 399900, source: 'other' }]);
     const d = await useFor('P201', 30 * 60);
     expect(d.lines).toEqual([{ name: '轰趴房 P201 房费（120平 包天+120平 12小时）', quantity: 1, unitPrice: 659800, amount: 659800, source: 'other' }]);
     expect(d.done.fee).toMatchObject({ amount: 659800, chargedMinutes: 1440 + 720 });
   });
-
-  it('没写到的房间照旧按业态计费；重提不重复挂；结账前要先结束，预览里有按价目表的估算；看板、平面图带上几档', async () => {
+  await step('没写到的房间照旧按业态计费；重提不重复挂；结账前要先结束，预览里有按价目表的估算；看板、平面图带上几档', async () => {
     // P203 不在价目表里：照旧按小时与开台费
     const plain = await useFor('P203', 90);
     expect(plain.lines.map((l) => l.name)).toEqual(['派对房 P203 房费（每 30 分钟）', '派对房 P203 开台费']);
@@ -170,8 +169,7 @@ describe('轰趴房按价目表那几档计房费', () => {
     expect((await pay(g.visitId)).status).toBe(200);
     expect((await frontdeskChecks(ctx.sql)).every((x) => x.ok)).toBe(true);
   });
-
-  it('房态中心「按导入的房间价格」关掉：不按价目表算（轰趴房没设业态计费，结束不收、结账时自动结束）', async () => {
+  await step('房态中心「按导入的房间价格」关掉：不按价目表算（轰趴房没设业态计费，结束不收、结账时自动结束）', async () => {
     await roomRules({ roomPrice: { enabled: false, graceMinutes: 10 } });
     try {
       const g = await enter();

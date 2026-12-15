@@ -5,7 +5,8 @@
 
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import { expect } from 'vitest';
+import { test } from './steps';
 import { EMENU_SURFACE } from '../src/shared/studio/surfaces';
 
 const css = readFileSync(new URL('../src/client/features/emenu/emenu.css', import.meta.url), 'utf8');
@@ -35,8 +36,8 @@ const SERIF = 'TangqiSerifWide-Light.woff2';
 const EN_HEAD = ['Em Box En', 'Em Num', 'Em En', 'TW-Sung', 'Zhuque Fangsong'];
 const ZH_HEAD = ['Em Box Zh', 'Em Num', 'Em Latin', 'TW-Sung', 'Zhuque Fangsong'];
 
-describe('中文与数字：TW-Sung（品牌部《工作台字体需求》第 1 条，ZX1、ZX2、ZX4）', () => {
-  it('随应用打包的是品牌部给的那份 TTF 只修了竖排表版本号的一份（scripts/emenu-fonts.py sung），授权说明跟着', () => {
+test('中文与数字：TW-Sung（品牌部《工作台字体需求》第 1 条，ZX1、ZX2、ZX4）', async ({ step }) => {
+  await step('随应用打包的是品牌部给的那份 TTF 只修了竖排表版本号的一份（scripts/emenu-fonts.py sung），授权说明跟着', () => {
     const font = fontFile(SUNG);
     expect(sha256(font)).toBe('b588adc33ff981bdfd5db91ab11275051d826448dd50e3807f01281ba960d44f');
     expect(font.subarray(0, 4).equals(Buffer.from([0, 1, 0, 0]))).toBe(true);
@@ -52,8 +53,7 @@ describe('中文与数字：TW-Sung（品牌部《工作台字体需求》第 1 
     expect(license).toContain('668c97e7fa4a4b86242fd7bf5c8be207c100e598b06d57d9a87267211410e0c1');
     expect(license).toContain('b588adc33ff981bdfd5db91ab11275051d826448dd50e3807f01281ba960d44f');
   });
-
-  it('TW-Sung 管中文；Em Num 是同一个文件、只管 0–9；字重都覆盖 1–1000（写了粗体浏览器也不描粗，ZX9）', () => {
+  await step('TW-Sung 管中文；Em Num 是同一个文件、只管 0–9；字重都覆盖 1–1000（写了粗体浏览器也不描粗，ZX9）', () => {
     const [sung] = facesOf('TW-Sung');
     expect(facesOf('TW-Sung')).toHaveLength(1);
     expect(descriptor(sung!, 'src')).toBe(`url('./fonts/${SUNG}') format('truetype')`);
@@ -66,8 +66,8 @@ describe('中文与数字：TW-Sung（品牌部《工作台字体需求》第 1 
   });
 });
 
-describe('英文：Source Serif Light、字宽 110%（品牌部《工作台字体需求》第 2 条，ZX3、ZX5）', () => {
-  it('随应用打包的是脚本生成的那一份（改名 Tangqi Serif Wide），OFL 许可跟着、写明改了什么', () => {
+test('英文：Source Serif Light、字宽 110%（品牌部《工作台字体需求》第 2 条，ZX3、ZX5）', async ({ step }) => {
+  await step('随应用打包的是脚本生成的那一份（改名 Tangqi Serif Wide），OFL 许可跟着、写明改了什么', () => {
     const font = fontFile(SERIF);
     expect(font.subarray(0, 4).toString('latin1')).toBe('wOF2');
     // scripts/emenu-fonts.py en 用品牌部给的 SourceSerif4_18pt-Light.ttf 生成，同样的输入出同样的文件
@@ -82,8 +82,7 @@ describe('英文：Source Serif Light、字宽 110%（品牌部《工作台字�
     expect(script).toContain("SERIF_SHA256 = 'e4266050c1643f076efe541b54bd69ca11cd16c39e0c2c5f525a9fd836cb69b8'");
     expect(ofl).toContain('Source Serif 4 18pt Light');
   });
-
-  it('Em En、Em Latin 只有正体一条（勾了斜体的由浏览器斜过来），字重覆盖 1–1000（页面写了粗体也是这一款 Light），数字不在范围里', () => {
+  await step('Em En、Em Latin 只有正体一条（勾了斜体的由浏览器斜过来），字重覆盖 1–1000（页面写了粗体也是这一款 Light），数字不在范围里', () => {
     for (const family of ['Em En', 'Em Latin']) {
       const faces = facesOf(family);
       expect(
@@ -108,8 +107,8 @@ describe('英文：Source Serif Light、字宽 110%（品牌部《工作台字�
   });
 });
 
-describe('三串字体、工作台主题、顶栏量宽（ZX1–ZX5）', () => {
-  it('样式表：英文、菜名英文（衬线展示体）、中文三串都是 行框 → 数字 → 英文 → TW-Sung → 朱雀仿宋', () => {
+test('三串字体、工作台主题、顶栏量宽（ZX1–ZX5）', async ({ step }) => {
+  await step('样式表：英文、菜名英文（衬线展示体）、中文三串都是 行框 → 数字 → 英文 → TW-Sung → 朱雀仿宋', () => {
     expect(stackOf('--em-en').slice(0, 5)).toEqual(EN_HEAD);
     expect(stackOf('--em-en-display').slice(0, 5)).toEqual(EN_HEAD);
     expect(stackOf('--em-zh').slice(0, 5)).toEqual(ZH_HEAD);
@@ -121,8 +120,7 @@ describe('三串字体、工作台主题、顶栏量宽（ZX1–ZX5）', () => {
     expect(css).toMatch(/\.emenu \.em-en \{\s*font-family: var\(--em-en\);\s*letter-spacing: 0;/);
     expect(css).toMatch(/\.emenu\[data-lang='en'\] \{\s*font-family: var\(--em-en\);\s*letter-spacing: 0;/);
   });
-
-  it('工作台主题：默认两项与样式表同一串；别的选项也先用这两款，系统字体只兜底', () => {
+  await step('工作台主题：默认两项与样式表同一串；别的选项也先用这两款，系统字体只兜底', () => {
     const zhDefault = EMENU_SURFACE.fonts.zh.find((f) => f.key === EMENU_SURFACE.fonts.default.zh)!;
     const enDefault = EMENU_SURFACE.fonts.en.find((f) => f.key === EMENU_SURFACE.fonts.default.en)!;
     expect(split(zhDefault.stack)).toEqual(stackOf('--em-zh'));
@@ -130,8 +128,7 @@ describe('三串字体、工作台主题、顶栏量宽（ZX1–ZX5）', () => {
     for (const f of EMENU_SURFACE.fonts.en) expect(split(f.stack).slice(0, 4), f.key).toEqual(EN_HEAD.slice(0, 4));
     for (const f of EMENU_SURFACE.fonts.zh) expect(split(f.stack).slice(0, 4), f.key).toEqual(ZH_HEAD.slice(0, 4));
   });
-
-  it('顶栏量分类字宽的两串与样式表一致（去掉行框字体）', () => {
+  await step('顶栏量分类字宽的两串与样式表一致（去掉行框字体）', () => {
     expect(split(/const EN_FONTS = "([^"]+)"/.exec(header)![1]!)).toEqual(stackOf('--em-en-display').slice(1));
     expect(split(/const ZH_FONTS = "([^"]+)"/.exec(header)![1]!)).toEqual(stackOf('--em-zh').slice(1));
   });

@@ -2,7 +2,8 @@
 //   · 初始数据与最新的岗位职权表（代码里的 positionDefaults）逐项一致；
 //   · 算权限按库里的建议权限：库里改了，员工下一次请求就按新的（不再写死在代码里）；同一个岗位名在不同部门各自一份；
 //   · 老账号还在用旧岗位的要先选岗位，专用账号照旧；配置日志只追加。
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import { ALL_PERMISSIONS } from '../src/shared/permissions';
 import { hasAllPermissions, ORG_DEPARTMENTS, POSITIONS, positionDefaults } from '../src/shared/positions';
 import { readXlsx } from '../src/server/lib/xlsx-read';
@@ -16,8 +17,8 @@ afterAll(async () => ctx.close());
 
 const me = async (cookie: string) => (await api(ctx.app, cookie, 'GET', '/api/auth/me')).body as { permissions: string[] };
 
-describe('岗位职权数据（P04）', () => {
-  it('初始数据：部门、岗位、每个岗位的建议权限与 8.1.18 的岗位职权表逐项一致；总裁固定全部权限', async () => {
+test('岗位职权数据（P04）', async ({ step }) => {
+  await step('初始数据：部门、岗位、每个岗位的建议权限与 8.1.18 的岗位职权表逐项一致；总裁固定全部权限', async () => {
     const depts = await ctx.sql<{ key: string; name: string }[]>`SELECT key, name FROM org_departments ORDER BY sort`;
     expect(depts).toEqual(ORG_DEPARTMENTS.map((d) => ({ key: d.key, name: d.name })));
     const cat = await ctx.sql<{ key: string; department: string; title: string; level: string; allPermissions: boolean }[]>`
@@ -165,8 +166,7 @@ describe('岗位职权数据（P04）', () => {
     }
     await expect(ctx.sql`DELETE FROM position_config_log`).rejects.toThrow();
   });
-
-  it('算权限按库里的建议权限：前厅部员工的建议里去掉一项、加一项，下一次请求就生效；别的部门的员工不受影响', async () => {
+  await step('算权限按库里的建议权限：前厅部员工的建议里去掉一项、加一项，下一次请求就生效；别的部门的员工不受影响', async () => {
     const hire = async (username: string, position: string) => {
       const r = await api(ctx.app, ctx.owner, 'POST', '/api/staff', { username, displayName: username, position, password: PASSWORD });
       expect(r.status, JSON.stringify(r.body)).toBe(201);
@@ -196,7 +196,7 @@ describe('岗位职权数据（P04）', () => {
   });
 });
 
-describe('分部门岗位职权配置（P05）', () => {
+test('分部门岗位职权配置（P05）', async ({ step }) => {
   type View = {
     departments: { key: string; name: string; positions: { key: string; title: string; suggested: string[]; version: string; staff: number; adjusted: boolean }[] }[];
     log: { action: string; positionKey: string | null; added: string[]; removed: string[]; staffName: string | null }[];
@@ -205,7 +205,7 @@ describe('分部门岗位职权配置（P05）', () => {
   const view = async (cookie = ctx.owner) => (await api(ctx.app, cookie, 'GET', '/api/admin/position-catalog')).body as View;
   const pos = (v: View, key: string) => v.departments.flatMap((d) => d.positions).find((p) => p.key === key)!;
 
-  it('按部门列出岗位（不含总裁）：岗位名、建议权限项数、在职人数；同一个岗位名在不同部门是两行', async () => {
+  await step('按部门列出岗位（不含总裁）：岗位名、建议权限项数、在职人数；同一个岗位名在不同部门是两行', async () => {
     const v = await view();
     // 总裁、技术支持部固定全部权限，不列（8.2.41）
     expect(v.departments.map((d) => d.key)).toEqual(ORG_DEPARTMENTS.map((d) => d.key).filter((k) => k !== 'company' && k !== 'tech'));
@@ -216,8 +216,7 @@ describe('分部门岗位职权配置（P05）', () => {
     expect(pos(v, 'front.staff').suggested.sort()).toEqual([...positionDefaults('front.staff', ALL_PERMISSIONS)].sort());
     expect(v.log.map((l) => l.action).slice(-2)).toEqual(['legacy_migrate', 'init']);
   });
-
-  it('改一个岗位的建议权限：整批换、记日志与审计；版本对不上拒绝；总裁专属的不能建议；只有总裁能改', async () => {
+  await step('改一个岗位的建议权限：整批换、记日志与审计；版本对不上拒绝；总裁专属的不能建议；只有总裁能改', async () => {
     const before = pos(await view(), 'kangmei.staff');
     const want = [...before.suggested.filter((p) => p !== 'dining.orderFruit'), 'ledger.readHistory'];
     const r = await api(ctx.app, ctx.owner, 'PUT', '/api/admin/position-catalog/kangmei.staff', { permissions: want, version: before.version });
@@ -244,8 +243,7 @@ describe('分部门岗位职权配置（P05）', () => {
     const back = await api(ctx.app, ctx.owner, 'PUT', '/api/admin/position-catalog/kangmei.staff', { permissions: before.suggested, version: after.version });
     expect(pos(back.body as View, 'kangmei.staff').suggested.sort()).toEqual([...before.suggested].sort());
   });
-
-  it('导出 Excel：职权表（权限 × 岗位打 ✔）、岗位汇总、变更记录', async () => {
+  await step('导出 Excel：职权表（权限 × 岗位打 ✔）、岗位汇总、变更记录', async () => {
     const res = await ctx.app.inject({ method: 'GET', url: '/api/admin/position-catalog/export', headers: { cookie: ctx.owner } });
     expect(res.statusCode).toBe(200);
     expect(decodeURIComponent(res.headers['content-disposition'] as string)).toContain('分部门岗位职权配置-');

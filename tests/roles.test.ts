@@ -2,6 +2,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { createStaff } from '../src/server/modules/staff';
 import { api, consumeBody, createMember, login, PASSWORD, rechargeBody, setup, type TestContext } from './helpers';
 
@@ -36,8 +37,8 @@ describe('店主可以建两个新岗位', () => {
   });
 });
 
-describe('值班经理', () => {
-  it('可以撤销消费、看历史营业日、导出、确认日结、当场授权 VIP 柜；不能授权超限、自定赠金、管理员工与规则', async () => {
+test('值班经理', async ({ step }) => {
+  await step('可以撤销消费、看历史营业日、导出、确认日结、当场授权 VIP 柜；不能授权超限、自定赠金、管理员工与规则', async () => {
     const perms = await permissionsOf(dutyManager);
     expect(perms).toEqual(expect.arrayContaining(['consume.reverse', 'ledger.readHistory', 'ledger.export', 'settlement.close', 'frontdesk.correct', 'frontdesk.tags', 'auth.vipOverride']));
     for (const p of ['auth.overLimit', 'recharge.customBonus', 'staff.manage', 'settings.manage', 'catalog.manage', 'audit.read', 'inventory.read']) {
@@ -59,8 +60,7 @@ describe('值班经理', () => {
     expect((await api(ctx.app, dutyManager, 'POST', '/api/recharges', rechargeBody(m.id, 10000, 500, { bonusMode: 'custom' }))).status).toBe(403);
     expect((await api(ctx.app, dutyManager, 'POST', '/api/staff', { username: 'nope', displayName: 'x', role: 'clerk', duties: [] })).status).toBe(403);
   });
-
-  it('可以作废店员超时或他人的前台明细（店员自己只能作废本人时限内的）', async () => {
+  await step('可以作废店员超时或他人的前台明细（店员自己只能作废本人时限内的）', async () => {
     await api(ctx.app, ctx.owner, 'POST', '/api/frontdesk/tags/batch', { prefix: 'R', from: 1, to: 2, width: 3, zone: 'male' });
     const visit = (await api(ctx.app, ctx.owner, 'POST', '/api/frontdesk/checkins', { clientKey: randomUUID(), guests: [{ tagCode: 'R001', zone: 'male' }] })).body.visits[0];
     // 店主挂的明细：店员不能作废，值班经理可以

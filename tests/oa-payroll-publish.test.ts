@@ -4,6 +4,7 @@
 // 调出门店范围的行不能再改。
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import type { ApprovalTemplate } from '../src/shared/oa-approval';
 import type { MyPayslipDetail, MyPayslipItem, PayrollAuditPage, PayrollBatchDetail, PayrollBatchSummary, PayslipTemplate } from '../src/shared/oa-payroll';
 import { createStaff } from '../src/server/modules/staff';
@@ -49,25 +50,23 @@ afterAll(async () => {
   await ctx.close();
 });
 
-describe('OA-18 发放', () => {
+test('OA-18 发放', async ({ step: checkStep }) => {
   let batch: PayrollBatchSummary;
 
-  it('挂门店的 HR 建的表不含总裁', async () => {
+  await checkStep('挂门店的 HR 建的表不含总裁', async () => {
     batch = await newBatch('11 月工资');
     const ids = (await detail(batch.id)).slips.map((s) => s.staffId);
     const [owner] = await ctx.sql<{ id: number }[]>`SELECT id FROM staff WHERE role = 'owner' AND NOT system ORDER BY id LIMIT 1`;
     expect(ids).not.toContain(Number(owner!.id));
     expect(ids).toContain(emp.a!.id);
   });
-
-  it('发放前核对：一项都没填的、表是空的都拦下', async () => {
+  await checkStep('发放前核对：一项都没填的、表是空的都拦下', async () => {
     expect(code(await api(ctx.app, hr(), 'POST', `/api/oa/payroll/batches/${batch.id}/publish`))).toBe('PAYROLL_BLANK');
     const empty = await newBatch('空表');
     for (const s of (await detail(empty.id)).slips) await api(ctx.app, hr(), 'POST', `/api/oa/payroll/batches/${empty.id}/slips/${s.staffId}/remove`);
     expect(code(await api(ctx.app, hr(), 'POST', `/api/oa/payroll/batches/${empty.id}/publish`))).toBe('PAYROLL_EMPTY');
   });
-
-  it('发放：状态变已发放、每人一条通知（点开到本人的工资条）；再点一次算成功、不重复通知；发放后不能改、不能作废、不能导入', async () => {
+  await checkStep('发放：状态变已发放、每人一条通知（点开到本人的工资条）；再点一次算成功、不重复通知；发放后不能改、不能作废、不能导入', async () => {
     await keepOnly(batch.id, [emp.a!, emp.b!]);
     const r = await api<PayrollBatchSummary>(ctx.app, hr(), 'POST', `/api/oa/payroll/batches/${batch.id}/publish`);
     expect(r.status, JSON.stringify(r.body)).toBe(200);
@@ -87,8 +86,7 @@ describe('OA-18 发放', () => {
     const logs = await ctx.sql`SELECT detail FROM audit_logs WHERE action = 'oa_payroll_published'`;
     expect(JSON.stringify(logs)).not.toMatch(/500000|400000/);
   });
-
-  it('同一个人同月同标题只能有一张已发放的（门店范围不同的两张同名表，后发的拦下并写清是谁）', async () => {
+  await checkStep('同一个人同月同标题只能有一张已发放的（门店范围不同的两张同名表，后发的拦下并写清是谁）', async () => {
     const other = await newBatch('11 月工资', ctx.owner);
     expect(other.id).not.toBe(batch.id);
     for (const s of (await detail(other.id, ctx.owner)).slips) if (s.staffId !== emp.a!.id) await api(ctx.app, ctx.owner, 'POST', `/api/oa/payroll/batches/${other.id}/slips/${s.staffId}/remove`);
@@ -97,8 +95,7 @@ describe('OA-18 发放', () => {
     expect(code(r)).toBe('PAYROLL_DUPLICATE');
     expect(JSON.stringify(r.body)).toContain(emp.a!.name);
   });
-
-  it('建表后调出门店范围的人：那一行不能再改（只能移出），发放时拦下', async () => {
+  await checkStep('建表后调出门店范围的人：那一行不能再改（只能移出），发放时拦下', async () => {
     const t = await newBatch('调店');
     await keepOnly(t.id, [emp.c!]);
     const [storeB] = await ctx.sql<{ id: number }[]>`INSERT INTO stores (code, name, entity_id) VALUES ('PPB', '乙店', 1) RETURNING id`;
@@ -110,11 +107,11 @@ describe('OA-18 发放', () => {
   });
 });
 
-describe('OA-18 员工端与签收', () => {
+test('OA-18 员工端与签收', async ({ step: checkStep }) => {
   let slipA: number;
   let slipB: number;
 
-  it('员工只看得到本人、已发放的工资条；别人的、草稿里的编号都当没有', async () => {
+  await checkStep('员工只看得到本人、已发放的工资条；别人的、草稿里的编号都当没有', async () => {
     const mine = (await api<MyPayslipItem[]>(ctx.app, emp.a!.cookie, 'GET', '/api/oa/my/payslips')).body;
     expect(mine).toHaveLength(1);
     expect(mine[0]!).toMatchObject({ month: '2026-11', title: '11 月工资', signedAt: null });
@@ -132,8 +129,7 @@ describe('OA-18 员工端与签收', () => {
     await createStaff(ctx.sql, { username: 'pp_tablet', displayName: '平板', role: 'tablet', password: PASSWORD, mustChangePassword: false });
     expect((await api(ctx.app, await login(ctx.app, 'pp_tablet'), 'GET', '/api/oa/my/payslips')).status).toBe(403);
   });
-
-  it('打开看明细：记第一次查看时间与员工查看的审计；确认签收记时间，签过再点不变、记查看', async () => {
+  await checkStep('打开看明细：记第一次查看时间与员工查看的审计；确认签收记时间，签过再点不变、记查看', async () => {
     const d = await api<MyPayslipDetail>(ctx.app, emp.a!.cookie, 'GET', `/api/oa/my/payslips/${slipA}`);
     expect(d.status).toBe(200);
     expect(d.body.values).toEqual({ f1: 500000, f10: 400000 });
@@ -152,8 +148,7 @@ describe('OA-18 员工端与签收', () => {
     expect(row.find((x) => x.staffId === emp.b!.id)!.signedAt).toBeNull();
     expect((await ctx.sql`SELECT 1 FROM oa_payroll_audit WHERE action = 'employee_sign' AND target_id = ${emp.a!.id}`).length).toBe(1);
   });
-
-  it('一键提醒只提醒没签的；10 分钟内再点算成功、不重复发；草稿不用提醒', async () => {
+  await checkStep('一键提醒只提醒没签的；10 分钟内再点算成功、不重复发；草稿不用提醒', async () => {
     const [row] = await ctx.sql<{ batchId: number }[]>`SELECT batch_id FROM oa_payslips WHERE id = ${slipA}`;
     const batchId = Number(row!.batchId);
     // 先把之前的通知都读掉，好数新的
@@ -172,8 +167,8 @@ describe('OA-18 员工端与签收', () => {
   });
 });
 
-describe('OA-18 薪资审计与异议', () => {
-  it('审计页：按时间倒序列发放、提醒、员工查看与签收，不带金额；能按动作筛；别的门店的 HR 看不到这张表的记录；员工打不开', async () => {
+test('OA-18 薪资审计与异议', async ({ step: checkStep }) => {
+  await checkStep('审计页：按时间倒序列发放、提醒、员工查看与签收，不带金额；能按动作筛；别的门店的 HR 看不到这张表的记录；员工打不开', async () => {
     const page = (await api<PayrollAuditPage>(ctx.app, hr(), 'GET', '/api/oa/payroll/audit')).body;
     const actions = page.items.map((i) => i.action);
     for (const a of ['publish', 'remind', 'employee_view', 'employee_sign', 'view_batch']) expect(actions, a).toContain(a);
@@ -190,8 +185,7 @@ describe('OA-18 薪资审计与异议', () => {
     expect((await api<PayrollAuditPage>(ctx.app, hrB.cookie, 'GET', '/api/oa/payroll/audit')).body.items).toEqual([]);
     expect((await api(ctx.app, emp.a!.cookie, 'GET', '/api/oa/payroll/audit')).status).toBe(403);
   });
-
-  it('工资条异议：办公审批的新模板，审批人是人力行政部负责人', async () => {
+  await checkStep('工资条异议：办公审批的新模板，审批人是人力行政部负责人', async () => {
     const templates = (await api<ApprovalTemplate[]>(ctx.app, emp.a!.cookie, 'GET', '/api/oa/approval/templates')).body;
     const t = templates.find((x) => x.code === 'payslip_objection')!;
     expect(t.name).toBe('工资条异议');

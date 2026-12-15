@@ -8,6 +8,7 @@
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { buildApp } from '../src/server/app';
 import { makeMemberCode } from '../src/server/modules/mp/member';
 import { createStaff } from '../src/server/modules/staff';
@@ -76,8 +77,8 @@ afterAll(async () => {
   await ctx?.close();
 });
 
-describe('挂会员只认刷卡、扫码（CX60）', () => {
-  it('不带 via、按手机号查到就挂的拒绝；刷在用的卡挂上，记下谁、什么时候、怎么挂的', async () => {
+test('挂会员只认刷卡、扫码（CX60）', async ({ step }) => {
+  await step('不带 via、按手机号查到就挂的拒绝；刷在用的卡挂上，记下谁、什么时候、怎么挂的', async () => {
     const m = await richMember('刷卡会员');
     const v = await enter();
     const old = await bind(v, { memberId: m.id });
@@ -96,8 +97,7 @@ describe('挂会员只认刷卡、扫码（CX60）', () => {
     await ctx.sql`UPDATE member_cards SET status = 'lost', ended_by = ${ctx.ownerId}, ended_at = now(), end_reason = '丢了' WHERE card_no = ${n.card}`;
     expect((await bind(await enter(), { via: 'card', cardNo: n.card })).status).toBe(404);
   });
-
-  it('扫小程序会员码：照会员码的核验（签名、时间、绑定）认出会员再挂；过期的拒绝', async () => {
+  await step('扫小程序会员码：照会员码的核验（签名、时间、绑定）认出会员再挂；过期的拒绝', async () => {
     const m = await richMember('扫码会员', 0);
     const [b] = await ctx.sql<{ id: number }[]>`
       INSERT INTO mp_bindings (openid, member_id, phone, client_key) VALUES (${`cx60-openid-${m.id}`}, ${m.id}, ${m.phone}, ${randomUUID()}) RETURNING id`;
@@ -108,8 +108,7 @@ describe('挂会员只认刷卡、扫码（CX60）', () => {
     expect(ok.status, JSON.stringify(ok.body)).toBe(200);
     expect(ok.body.memberAttach).toMatchObject({ via: 'mp_code' });
   });
-
-  it('当场办卡：本人刚建、没来过的新会员直接挂；别人建的、来过的不认', async () => {
+  await step('当场办卡：本人刚建、没来过的新会员直接挂；别人建的、来过的不认', async () => {
     const mine = (await api(ctx.app, ctx.clerk, 'POST', '/api/members', { name: '新客甲', phone: '13912340001' })).body as { id: number };
     const v = await enter();
     expect((await bind(v, { via: 'new_member', memberId: mine.id }, clerk2)).body.error.code).toBe('ATTACH_PROOF_REQUIRED');
@@ -141,8 +140,8 @@ describe('没带卡也没手机：值班经理授权按手机号挂（CX62）', 
   });
 });
 
-describe('消费密码（CX61、CX63）', () => {
-  it('前台设：两次要一样、不能太简单；改要先输对旧的', async () => {
+test('消费密码（CX61、CX63）', async ({ step }) => {
+  await step('前台设：两次要一样、不能太简单；改要先输对旧的', async () => {
     const m = await richMember('设密码会员', 0);
     expect((await api(ctx.app, ctx.clerk, 'POST', `/api/frontdesk/members/${m.id}/pay-pin`, { clientKey: randomUUID(), pin: '135790', pinAgain: '135791' })).status).toBe(400);
     expect((await setPin(m.id, '123456')).body.error.code).toBe('PAY_PIN_WEAK');
@@ -168,8 +167,7 @@ describe('消费密码（CX61、CX63）', () => {
     const events = await ctx.sql<{ kind: string }[]>`SELECT kind FROM member_pin_events WHERE member_id = ${m.id} ORDER BY id`;
     expect(events.map((e) => e.kind)).toEqual(['set', 'change']);
   });
-
-  it('储值付款要输：没带拒绝、错了提示还剩几次、对了结账；请求摘要不含密码（换个密码原样重提是同一笔）', async () => {
+  await step('储值付款要输：没带拒绝、错了提示还剩几次、对了结账；请求摘要不含密码（换个密码原样重提是同一笔）', async () => {
     const m = await richMember('储值会员');
     expect((await setPin(m.id, '314159')).status).toBe(200);
     const v = await enter(m.id);
@@ -191,8 +189,7 @@ describe('消费密码（CX61、CX63）', () => {
     const [k] = await ctx.sql<{ hash: string }[]>`SELECT request_hash AS hash FROM idempotency_keys WHERE key = ${key}`;
     expect(k!.hash).toMatch(/^[0-9a-f]{64}$/);
   });
-
-  it('储值押金（收押金、锁牌外出收预售）也要输；没设密码的会员照旧不用输', async () => {
+  await step('储值押金（收押金、锁牌外出收预售）也要输；没设密码的会员照旧不用输', async () => {
     const m = await richMember('押金会员');
     const plain = await richMember('没密码会员');
     expect((await setPin(m.id, '202612')).status).toBe(200);
@@ -219,8 +216,7 @@ describe('消费密码（CX61、CX63）', () => {
     const p = await enter(plain.id);
     expect((await checkout([p], await total([p]), [wallet(plain.id, await total([p]))])).status).toBe(200);
   });
-
-  it('错满 5 次这一营业日锁住（对的也不行），换营业日解开', async () => {
+  await step('错满 5 次这一营业日锁住（对的也不行），换营业日解开', async () => {
     const m = await richMember('锁住会员');
     expect((await setPin(m.id, '975310')).status).toBe(200);
     const v = await enter(m.id);
@@ -242,8 +238,8 @@ describe('消费密码（CX61、CX63）', () => {
   });
 });
 
-describe('会员管理页取消密码（CX65）', () => {
-  it('要改资料权限、写原因；取消后储值付款不用密码；记录查得到、进日报', async () => {
+test('会员管理页取消密码（CX65）', async ({ step }) => {
+  await step('要改资料权限、写原因；取消后储值付款不用密码；记录查得到、进日报', async () => {
     const m = await richMember('取消密码会员');
     expect((await setPin(m.id, '864209')).status).toBe(200);
     // 没有改资料权限的岗位（后勤）不能取消
@@ -263,8 +259,7 @@ describe('会员管理页取消密码（CX65）', () => {
     const items = await sensitive('member_pin_cancel');
     expect(items.some((i) => i.description.includes('取消密码会员') && i.description.includes('客人忘了密码'))).toBe(true);
   });
-
-  it('结果待确认（Codex #334 第 1 轮）：设、取消都能按编号查回；办过的作废不了、返回原结果；作废了的编号再到也不办；没权限的查不回、作废不了', async () => {
+  await step('结果待确认（Codex #334 第 1 轮）：设、取消都能按编号查回；办过的作废不了、返回原结果；作废了的编号再到也不办；没权限的查不回、作废不了', async () => {
     const m = await richMember('待确认密码会员');
     const lookup = (key: string, type: string, cookie = ctx.clerk) => api(ctx.app, cookie, 'GET', `/api/erp/ops/${key}?type=${type}`);
     const abandon = (key: string, type: string, cookie = ctx.clerk) => api(ctx.app, cookie, 'POST', `/api/erp/ops/${key}/abandon`, { type, summary: '测试' });
@@ -298,8 +293,8 @@ describe('会员管理页取消密码（CX65）', () => {
   });
 });
 
-describe('撤下会员（CX66）', () => {
-  it('挂的人 15 分钟内自己撤；不是挂的人要值班经理授权；写原因、进日报', async () => {
+test('撤下会员（CX66）', async ({ step }) => {
+  await step('挂的人 15 分钟内自己撤；不是挂的人要值班经理授权；写原因、进日报', async () => {
     const m = await richMember('撤下会员甲', 0);
     const v = await enter();
     expect((await bind(v, { via: 'card', cardNo: m.card })).status).toBe(200);
@@ -318,8 +313,7 @@ describe('撤下会员（CX66）', () => {
     const items = await sensitive('member_detach');
     expect(items.some((i) => i.description.includes('撤下会员甲') && i.description.includes('刷错卡了') && i.description.includes('挂的人 测试店员'))).toBe(true);
   });
-
-  it('挂上超过 15 分钟要授权（授权写的原因要对上）；押着储值押金的先退押金', async () => {
+  await step('挂上超过 15 分钟要授权（授权写的原因要对上）；押着储值押金的先退押金', async () => {
     const m = await richMember('撤下会员乙');
     const v = await enter();
     expect((await bind(v, { via: 'card', cardNo: m.card })).status).toBe(200);

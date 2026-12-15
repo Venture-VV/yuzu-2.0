@@ -6,7 +6,8 @@
 // 开着时的那一套在 tests/r1-funds.test.ts、tests/ticket-downgrade-v8331.test.ts 等（那里把开关打开测）。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import { isTicketCut, ticketChangeNeedsGrant } from '../src/shared/checkout';
 import { TICKET_AUTH_ENABLED } from '../src/shared/grants';
 import { sensitiveOpsOf } from '../src/shared/sensitive-ops';
@@ -38,8 +39,8 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx?.close());
 
-describe('免票和降档也放开（8.3.50）', () => {
-  it('开关默认关：往便宜改照样算得出来，但不用授权', () => {
+test('免票和降档也放开（8.3.50）', async ({ step }) => {
+  await step('开关默认关：往便宜改照样算得出来，但不用授权', () => {
     expect(TICKET_AUTH_ENABLED).toBe(false);
     const free = { price12h: 0, price24h: 0 };
     const cheap = { price12h: 49900, price24h: 59900 };
@@ -51,8 +52,7 @@ describe('免票和降档也放开（8.3.50）', () => {
     expect(ticketChangeNeedsGrant(free, null)).toBe(false);
     expect(ticketChangeNeedsGrant(cheap, dear)).toBe(false);
   });
-
-  it('接待时选儿童免票直接发牌；审计记下哪几张手牌，没有授权人', async () => {
+  await step('接待时选儿童免票直接发牌；审计记下哪几张手牌，没有授权人', async () => {
     const child = tickets['儿童免票（1 米以下）']!;
     const guests = [
       { tagCode: 'F001', zone: 'male', ticketTypeId: tickets['不含餐'] },
@@ -71,8 +71,7 @@ describe('免票和降档也放开（8.3.50）', () => {
     expect(plain.status).toBe(201);
     expect((await auditOf('frontdesk_checkin', plain.body.visits[0].id))[0]!.detail).not.toHaveProperty('freeTickets');
   });
-
-  it('在店改便宜的票种、改免票直接改；改贵的照旧；往便宜改的审计里标出来', async () => {
+  await step('在店改便宜的票种、改免票直接改；改贵的照旧；往便宜改的审计里标出来', async () => {
     const r = await api(ctx.app, ctx.clerk, 'POST', '/api/frontdesk/checkins', {
       clientKey: randomUUID(),
       guests: [{ tagCode: 'F006', zone: 'male', ticketTypeId: tickets['全日自助餐'] }],
@@ -90,8 +89,7 @@ describe('免票和降档也放开（8.3.50）', () => {
     ]);
     expect((await auditOf('frontdesk_ticket', v)).map((a) => a.detail.cut ?? false)).toEqual([true, false, true]);
   });
-
-  it('结账时补选免票直接结', async () => {
+  await step('结账时补选免票直接结', async () => {
     const r = await api(ctx.app, ctx.clerk, 'POST', '/api/frontdesk/checkins', { clientKey: randomUUID(), guests: [{ tagCode: 'F007', zone: 'male' }] });
     const v = r.body.visits[0].id as number;
     await ctx.sql`UPDATE visits SET ticket_type_id = NULL, ticket_price_12h = NULL, ticket_price_24h = NULL WHERE id = ${v}`;
@@ -105,8 +103,7 @@ describe('免票和降档也放开（8.3.50）', () => {
     expect(done.status, JSON.stringify(done.body)).toBeLessThan(300);
     expect((await auditOf('frontdesk_ticket', v)).map((a) => a.detail)).toMatchObject([{ from: null, name: '儿童免票（1 米以下）', cut: true, atCheckout: true }]);
   });
-
-  it('门票降档：后台打开「每次都要授权」、降第二档都写原因就降；降档授权不再签发', async () => {
+  await step('门票降档：后台打开「每次都要授权」、降第二档都写原因就降；降档授权不再签发', async () => {
     expect((await api(ctx.app, ctx.owner, 'PUT', '/api/frontdesk/rules', { ticketDowngradeRequireAuth: true })).status).toBe(200);
     const clerk = { id: ctx.clerkId, username: 'clerk', displayName: '测试店员', role: 'clerk', duties: [], mustChangePassword: false } as Actor;
     const c = await checkin({ sql: ctx.sql, config: ctx.config }, { clientKey: randomUUID(), guests: [{ tagCode: 'F008', zone: 'male' }] }, { actor: clerk, at: new Date(Date.now() - 25 * H) });
@@ -122,8 +119,7 @@ describe('免票和降档也放开（8.3.50）', () => {
     const adj = await ctx.sql<{ approvedBy: number | null }[]>`SELECT approved_by FROM visit_ticket_adjustments WHERE visit_id = ${id} ORDER BY id`;
     expect(adj).toEqual([{ approvedBy: null }, { approvedBy: null }]);
   });
-
-  it('日结异常与每日敏感操作汇总照样列出：免票、往便宜改、结账时补选免票、降档；改贵的不算', async () => {
+  await step('日结异常与每日敏感操作汇总照样列出：免票、往便宜改、结账时补选免票、降档；改贵的不算', async () => {
     const list = await anomalies();
     const overrides = list.filter((a) => a.kind === 'ticket_override');
     const texts = overrides.map((a) => a.description);

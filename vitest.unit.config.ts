@@ -9,6 +9,7 @@ import { clearAppOnlyEnv, pinProcessTimeZone } from './tests/app-only-env.ts';
 clearAppOnlyEnv();
 // 用例一律在 UTC 下跑（与 CI 一致；门店时区和进程时区不同，按进程时区取钟点的写法会被用例抓到），见 tests/app-only-env.ts
 pinProcessTimeZone();
+const reuse = !process.env.CI;
 
 export default defineConfig({
   resolve: {
@@ -21,7 +22,10 @@ export default defineConfig({
     environment: 'node',
     pool: 'forks',
     // 升级用例（tests/upgrade-*.test.ts）的时限另放宽到 2 分钟，见 tests/setup-timeouts.ts
-    setupFiles: ['tests/setup-timeouts.ts'],
+    // 本机只复用进程，文件重新加载模块。CI 和 --isolate 仍然逐文件开进程。
+    isolate: !reuse,
+    sequence: { setupFiles: 'list' },
+    setupFiles: [...(reuse ? ['tests/setup-worker.ts'] : []), 'tests/setup-timeouts.ts'],
     testTimeout: 30_000,
   },
 });

@@ -1,6 +1,7 @@
 // 8.0.21 后台「对外接口」（docs/INTEGRATIONS_V8021.md 第 1 节）：模式只看运行环境、门店开关默认开、最近的对外调用。
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import { loadIntegrationsConfig, modeOf } from '../src/server/integrations/config';
 import { api, setup, type TestContext } from './helpers';
 
@@ -11,8 +12,8 @@ beforeAll(async () => {
 }, 60_000);
 afterAll(async () => ctx.close());
 
-describe('对外接口', () => {
-  it('模式：模拟只许开发、测试实例；和正式密钥同时配置拒绝；正式的要那一样的变量都在', () => {
+test('对外接口', async ({ step }) => {
+  await step('模式：模拟只许开发、测试实例；和正式密钥同时配置拒绝；正式的要那一样的变量都在', () => {
     expect(() => loadIntegrationsConfig({ INTEGRATIONS_MOCK: 'true' }, 'production', 'demo')).toThrow(/只能用在/);
     expect(() => loadIntegrationsConfig({ INTEGRATIONS_MOCK: 'true' }, 'development', 'prod')).toThrow(/不能用在 prod/);
     expect(() => loadIntegrationsConfig({ INTEGRATIONS_MOCK: 'true', MEITUAN_APP_KEY: 'x' }, 'development', 'demo')).toThrow(/不能和正式接口的密钥同时配置/);
@@ -22,8 +23,7 @@ describe('对外接口', () => {
     expect(modeOf(full, 'pay_terminal')).toBe('live');
     expect(modeOf(full, 'platform_voucher')).toBe('off');
   });
-
-  it('后台看模式、门店开关（默认开、06:10）、改开关只改提交的字段；关了扫码收款以后收不了；要「门店设置」', async () => {
+  await step('后台看模式、门店开关（默认开、06:10）、改开关只改提交的字段；关了扫码收款以后收不了；要「门店设置」', async () => {
     expect((await api(ctx.app, ctx.clerk, 'GET', '/api/admin/integrations')).status).toBe(403);
     const info = (await api(ctx.app, ctx.owner, 'GET', '/api/admin/integrations')).body;
     expect(info.kinds.map((k: { kind: string; mode: string }) => [k.kind, k.mode])).toEqual([

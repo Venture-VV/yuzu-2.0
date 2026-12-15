@@ -6,7 +6,8 @@
 //   · 需求 8：盘点选库位：只盘选的库位，不在库位里的行列出行号、整单不保存；部门小仓不能选库位；差异照旧算；摘要兼容
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect } from 'vitest';
+import { test } from './steps';
 import type { InTransitList } from '../src/shared/inbound';
 import { CENTRAL_WAREHOUSE_ID, type InvDoc } from '../src/shared/inventory';
 import type { OpenRequestLine, PurchaseRequest, RequestMeta } from '../src/shared/requests';
@@ -62,12 +63,12 @@ beforeAll(async () => {
 }, 120_000);
 afterAll(async () => ctx.close());
 
-describe('需求 3 收货入库位置可选', () => {
+test('需求 3 收货入库位置可选', async ({ step }) => {
   const receipt = (lines: Record<string, unknown>[], extra: Record<string, unknown> = {}, who = () => keeper) =>
     api(ctx.app, who(), 'POST', '/api/inventory/docs', { clientKey: randomUUID(), docType: 'receipt', docDate: today, supplierId, direct: true, lines, ...extra });
   const line = (materialId: number, n: number, over: Record<string, unknown> = {}) => ({ materialId, deliveredMilli: q(n), acceptedMilli: q(n), ...over });
 
-  it('库管收货选部门小仓：数量记到那个小仓、总仓不动；单据记着这个仓；按仓查库存查得到', async () => {
+  await step('库管收货选部门小仓：数量记到那个小仓、总仓不动；单据记着这个仓；按仓查库存查得到', async () => {
     const m = await material('R01');
     const res = await receipt([line(m, 5, { warehouseId: deptWarehouseId, shelf: '冷柜' })], { warehouseId: deptWarehouseId });
     expect(res.status, JSON.stringify(res.body)).toBe(201);
@@ -83,8 +84,7 @@ describe('需求 3 收货入库位置可选', () => {
     const stock = await ok<{ materialId: number; stockMilli: number }[]>(api(ctx.app, keeper, 'GET', `/api/inventory/warehouses/${deptWarehouseId}/stock`));
     expect(stock.find((r) => r.materialId === m)?.stockMilli).toBe(q(5));
   });
-
-  it('不选是总仓（与升级前一样）；行上的仓与表头不一致列出行号、整单不保存', async () => {
+  await step('不选是总仓（与升级前一样）；行上的仓与表头不一致列出行号、整单不保存', async () => {
     const m = await material('R02');
     const res = await receipt([line(m, 2)]);
     expect(res.status, JSON.stringify(res.body)).toBe(201);
@@ -95,8 +95,7 @@ describe('需求 3 收货入库位置可选', () => {
     expect(bad.body.error.code).toBe('RECEIPT_LINE_INVALID');
     expect(bad.body.error.details.rows).toEqual([1]);
   });
-
-  it('不存在的仓、门店主仓拒收；急采不能另选仓', async () => {
+  await step('不存在的仓、门店主仓拒收；急采不能另选仓', async () => {
     const m = await material('R03');
     const missing = await receipt([line(m, 1)], { warehouseId: 999_999 });
     expect(missing.status).toBe(422);
@@ -120,8 +119,7 @@ describe('需求 3 收货入库位置可选', () => {
     });
     expect(urgent.status).toBe(400);
   });
-
-  it('请求摘要：不选仓（总仓）时与升级前的请求一样', () => {
+  await step('请求摘要：不选仓（总仓）时与升级前的请求一样', () => {
     const raw = { clientKey: randomUUID(), docType: 'receipt', docDate: today, supplierId, direct: true, lines: [line(1, 1)] };
     const before = parseDocRequest(raw);
     const now = parseDocRequest({ ...raw, warehouseId: null });
@@ -131,12 +129,12 @@ describe('需求 3 收货入库位置可选', () => {
   });
 });
 
-describe('需求 5 + 7 申请人填供应商、库管看采购在途', () => {
+test('需求 5 + 7 申请人填供应商、库管看采购在途', async ({ step }) => {
   let requestId: number;
   let lineId: number;
   let mat: number;
 
-  it('申请人选档案里的供应商、写一段供应商信息：详情原样带着；停用的供应商拒收', async () => {
+  await step('申请人选档案里的供应商、写一段供应商信息：详情原样带着；停用的供应商拒收', async () => {
     const meta = await ok<RequestMeta>(api(ctx.app, requester, 'GET', '/api/erp/requests/meta'));
     expect(meta.suppliers.some((x) => x.id === supplierId && x.name === 'P03 供应商')).toBe(true);
     mat = await material('T01', 'A-1');
@@ -165,8 +163,7 @@ describe('需求 5 + 7 申请人填供应商、库管看采购在途', () => {
     });
     expect(tooLong.status).toBe(400);
   });
-
-  it('同一个操作编号原样重提：不带供应商两项的旧请求与带空值的新请求摘要一样（升级前「结果待确认」照样认得出）', async () => {
+  await step('同一个操作编号原样重提：不带供应商两项的旧请求与带空值的新请求摘要一样（升级前「结果待确认」照样认得出）', async () => {
     const clientKey = randomUUID();
     const base = { clientKey, lines: [{ materialId: mat, name: 'P03T01', purpose: '客用消耗', qtyMilli: q(2), unit: '瓶' }] };
     const first = await ok<{ request: PurchaseRequest; replayed: boolean }>(api(ctx.app, requester, 'POST', '/api/erp/requests', base), 201);
@@ -174,8 +171,7 @@ describe('需求 5 + 7 申请人填供应商、库管看采购在途', () => {
     expect(again.status, JSON.stringify(again.body)).toBeLessThan(300);
     expect(again.body.request.id).toBe(first.request.id);
   });
-
-  it('审核后转采购单的待转行带着申请人写的供应商；下单、部分到货后库管的「采购在途」列出在途数量、预计到货与申请部门', async () => {
+  await step('审核后转采购单的待转行带着申请人写的供应商；下单、部分到货后库管的「采购在途」列出在途数量、预计到货与申请部门', async () => {
     await ok(api(ctx.app, buyer, 'POST', `/api/erp/requests/${requestId}/approve`, {}));
     const open = await ok<OpenRequestLine[]>(api(ctx.app, buyer, 'GET', `/api/erp/requests/open-lines?ids=${lineId}`));
     expect(open[0]!.supplier?.id).toBe(supplierId);
@@ -239,8 +235,7 @@ describe('需求 5 + 7 申请人填供应商、库管看采购在途', () => {
     const after = await ok<InTransitList>(api(ctx.app, keeper, 'GET', '/api/inventory/in-transit?days=0'));
     expect(after.lines.some((l) => l.poLineId === poLineId)).toBe(false);
   });
-
-  it('没确认的不算在途；只看近期：下单日期早于范围的不列；只能选 7、30、90 天或全部；没有「查看库存」的看不了', async () => {
+  await step('没确认的不算在途；只看近期：下单日期早于范围的不列；只能选 7、30、90 天或全部；没有「查看库存」的看不了', async () => {
     const m = await material('T02');
     const old = shiftDate(today, -40);
     const po = (
@@ -281,71 +276,71 @@ describe('需求 8 盘点选库位', () => {
     none = await material('C04');
   });
 
-  it('只盘选的库位：单据记下库位，差异照旧按账面算', async () => {
-    const res = await count(
-      [
-        { materialId: a1, countedMilli: q(3) },
-        { materialId: a2, countedMilli: 0 },
-      ],
-      { locations: ['A-1', 'A-1', ' A-1 '] },
-    );
-    expect(res.status, JSON.stringify(res.body)).toBe(201);
-    const doc = res.body.doc as InvDoc;
-    expect(doc.countLocations).toEqual(['A-1']);
-    // 账面 0、实盘 3 → 差异 +3（与不选库位时一样的算法）
-    expect(doc.lines.map((l) => [l.materialId, l.qtyMilli])).toEqual([
-      [a1, q(3)],
-      [a2, 0],
-    ]);
-  });
-
-  it('不在选的库位里的行列出行号、整单不保存；没填库位的物料用空字符串选', async () => {
-    const before = Number((await ctx.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM inv_docs WHERE doc_type = 'count'`)[0]!.n);
-    const bad = await count(
-      [
-        { materialId: a1, countedMilli: 0 },
-        { materialId: b1, countedMilli: 0 },
-        { materialId: none, countedMilli: 0 },
-      ],
-      { locations: ['A-1'] },
-    );
-    expect(bad.status).toBe(422);
-    expect(bad.body.error.code).toBe('COUNT_LOCATION_MISMATCH');
-    expect(bad.body.error.details.rows).toEqual([2, 3]);
-    expect(Number((await ctx.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM inv_docs WHERE doc_type = 'count'`)[0]!.n)).toBe(before);
-    const okRes = await count(
-      [
-        { materialId: b1, countedMilli: 0 },
-        { materialId: none, countedMilli: 0 },
-      ],
-      { locations: ['B-2', ''] },
-    );
-    expect(okRes.status, JSON.stringify(okRes.body)).toBe(201);
-    expect(okRes.body.doc.countLocations).toEqual(['', 'B-2']);
-  });
-
-  it('不选是全部库位（与升级前一样，摘要不变）；部门小仓不能选库位；别的单据不记库位', async () => {
-    const all = await count([
-      { materialId: b1, countedMilli: 0 },
-      { materialId: a1, countedMilli: 0 },
-    ]);
-    expect(all.status, JSON.stringify(all.body)).toBe(201);
-    expect(all.body.doc.countLocations).toEqual([]);
-    const dept = await api(ctx.app, ctx.owner, 'POST', '/api/inventory/docs', {
-      clientKey: randomUUID(),
-      docType: 'count',
-      docDate: today,
-      action: 'save',
-      warehouseId: deptWarehouseId,
-      locations: ['A-1'],
-      lines: [{ materialId: a1, countedMilli: 0 }],
+  test('局部盘点边界与全库盘点', async ({ step }) => {
+    await step('只盘选的库位：单据记下库位，差异照旧按账面算', async () => {
+      const res = await count(
+        [
+          { materialId: a1, countedMilli: q(3) },
+          { materialId: a2, countedMilli: 0 },
+        ],
+        { locations: ['A-1', 'A-1', ' A-1 '] },
+      );
+      expect(res.status, JSON.stringify(res.body)).toBe(201);
+      const doc = res.body.doc as InvDoc;
+      expect(doc.countLocations).toEqual(['A-1']);
+      // 账面 0、实盘 3 → 差异 +3（与不选库位时一样的算法）
+      expect(doc.lines.map((l) => [l.materialId, l.qtyMilli])).toEqual([
+        [a1, q(3)],
+        [a2, 0],
+      ]);
     });
-    expect(dept.status).toBe(400);
-    const raw = { clientKey: randomUUID(), docType: 'count', docDate: today, lines: [{ materialId: a1, countedMilli: 0 }] };
-    const before = parseDocRequest(raw);
-    const now = parseDocRequest({ ...raw, locations: [] });
-    expect(docRequestHashes(now.body, now.meta).requestHash).toBe(docRequestHashes(before.body, before.meta).requestHash);
-    const stray = await ctx.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM inv_docs WHERE doc_type <> 'count' AND cardinality(count_locations) > 0`;
-    expect(stray[0]!.n).toBe(0);
+    await step('不在选的库位里的行列出行号、整单不保存；没填库位的物料用空字符串选', async () => {
+      const before = Number((await ctx.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM inv_docs WHERE doc_type = 'count'`)[0]!.n);
+      const bad = await count(
+        [
+          { materialId: a1, countedMilli: 0 },
+          { materialId: b1, countedMilli: 0 },
+          { materialId: none, countedMilli: 0 },
+        ],
+        { locations: ['A-1'] },
+      );
+      expect(bad.status).toBe(422);
+      expect(bad.body.error.code).toBe('COUNT_LOCATION_MISMATCH');
+      expect(bad.body.error.details.rows).toEqual([2, 3]);
+      expect(Number((await ctx.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM inv_docs WHERE doc_type = 'count'`)[0]!.n)).toBe(before);
+      const okRes = await count(
+        [
+          { materialId: b1, countedMilli: 0 },
+          { materialId: none, countedMilli: 0 },
+        ],
+        { locations: ['B-2', ''] },
+      );
+      expect(okRes.status, JSON.stringify(okRes.body)).toBe(201);
+      expect(okRes.body.doc.countLocations).toEqual(['', 'B-2']);
+    });
+    await step('不选是全部库位（与升级前一样，摘要不变）；部门小仓不能选库位；别的单据不记库位', async () => {
+      const all = await count([
+        { materialId: b1, countedMilli: 0 },
+        { materialId: a1, countedMilli: 0 },
+      ]);
+      expect(all.status, JSON.stringify(all.body)).toBe(201);
+      expect(all.body.doc.countLocations).toEqual([]);
+      const dept = await api(ctx.app, ctx.owner, 'POST', '/api/inventory/docs', {
+        clientKey: randomUUID(),
+        docType: 'count',
+        docDate: today,
+        action: 'save',
+        warehouseId: deptWarehouseId,
+        locations: ['A-1'],
+        lines: [{ materialId: a1, countedMilli: 0 }],
+      });
+      expect(dept.status).toBe(400);
+      const raw = { clientKey: randomUUID(), docType: 'count', docDate: today, lines: [{ materialId: a1, countedMilli: 0 }] };
+      const before = parseDocRequest(raw);
+      const now = parseDocRequest({ ...raw, locations: [] });
+      expect(docRequestHashes(now.body, now.meta).requestHash).toBe(docRequestHashes(before.body, before.meta).requestHash);
+      const stray = await ctx.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM inv_docs WHERE doc_type <> 'count' AND cardinality(count_locations) > 0`;
+      expect(stray[0]!.n).toBe(0);
+    });
   });
 });

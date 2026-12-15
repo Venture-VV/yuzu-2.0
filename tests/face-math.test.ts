@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import jpeg from 'jpeg-js';
 import * as ort from 'onnxruntime-web';
 import { afterAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { DET_BROWSER_LONG, decodeDetections, detInput, detInputSize, DET_SIZE, mainFaceFirst, type DetInputSize, type RgbaImage } from '../src/shared/face-detect';
 import { createLocalEngine, mockMeasure, modelDir } from '../src/server/face/engine';
 import { DET_MODEL, DET_MODEL_ANYSIZE, workerThreads } from '../src/server/face/worker';
@@ -34,8 +35,8 @@ const measure = (u: number, opts: Partial<FaceMeasure> & { feature?: number[] } 
   ...opts,
 });
 
-describe('人脸 2.0 · 纯计算', () => {
-  it('姿态：正脸 u≈0；鼻尖右移 u 变大；平面照片怎么斜拿 u 不变', () => {
+test('人脸 2.0 · 纯计算', async ({ step: checkStep }) => {
+  await checkStep('姿态：正脸 u≈0；鼻尖右移 u 变大；平面照片怎么斜拿 u 不变', () => {
     expect(poseOf(face()).u).toBeCloseTo(0, 5);
     expect(poseOf(face(12)).u).toBeCloseTo(0.2, 5);
     const flat = poseOf(face(12)).u;
@@ -44,8 +45,7 @@ describe('人脸 2.0 · 纯计算', () => {
     // 镜像：u 反号
     expect(poseOf(face(-12)).u).toBeCloseTo(-0.2, 5);
   });
-
-  it('相似变换：把点准确映射回去；余弦相似度', () => {
+  await checkStep('相似变换：把点准确映射回去；余弦相似度', () => {
     const src = face();
     const dst = src.map((p) => ({ x: 0.5 * p.x - 0.2 * p.y + 7, y: 0.2 * p.x + 0.5 * p.y - 3 }));
     const t = similarityTransform(src, dst);
@@ -57,8 +57,7 @@ describe('人脸 2.0 · 纯计算', () => {
     expect(cosine([1, 0], [0, 1])).toBe(0);
     expect(cosine([0, 0], [1, 0])).toBe(0);
   });
-
-  it('质量：没脸、多张脸、太小、糊、暗、角度不对都报出来', () => {
+  await checkStep('质量：没脸、多张脸、太小、糊、暗、角度不对都报出来', () => {
     expect(qualityIssues(measure(0), 'front')).toEqual([]);
     expect(qualityIssues({ width: 480, height: 640, faces: [], main: null })).toEqual(['no_face']);
     const two = measure(0);
@@ -70,8 +69,7 @@ describe('人脸 2.0 · 纯计算', () => {
     expect(qualityIssues(measure(0.02), 'turn')).toEqual(['pose']);
     expect(qualityIssues(measure(-0.2), 'turn')).toEqual([]);
   });
-
-  it('动作活体：按动作方向转够了才过；平面照片（不转）、换人、画面跳、帧不全都不过', () => {
+  await checkStep('动作活体：按动作方向转够了才过；平面照片（不转）、换人、画面跳、帧不全都不过', () => {
     const run = (actions: ('left' | 'right')[], turn: (i: number) => number, opts: { end?: number[]; jumpX?: number } = {}) => {
       const frames: LivenessFrame[] = [{ step: 'start', measure: measure(0, { feature: [1, 0] }) }];
       actions.forEach((_, i) => frames.push({ step: i, measure: measure(turn(i)) }));
@@ -100,8 +98,7 @@ describe('人脸 2.0 · 纯计算', () => {
       ),
     ).toMatchObject({ ok: false, failure: 'face' });
   });
-
-  it('随机动作：2–3 个、左右交替', () => {
+  await checkStep('随机动作：2–3 个、左右交替', () => {
     for (let i = 0; i < 50; i++) {
       const a = randomActions();
       expect(a.length).toBeGreaterThanOrEqual(2);
@@ -109,8 +106,7 @@ describe('人脸 2.0 · 纯计算', () => {
       for (let k = 1; k < a.length; k++) expect(a[k]).not.toBe(a[k - 1]);
     }
   });
-
-  it('特征加密：解得回来；换了密钥解不开；没配密钥（不模拟）为空', () => {
+  await checkStep('特征加密：解得回来；换了密钥解不开；没配密钥（不模拟）为空', () => {
     const key = faceKeyOf({ faceDataKey: 'x'.repeat(40), integrations: { mock: false, liveConfigured: [] } })!;
     const f = Array.from({ length: 128 }, (_, i) => Math.sin(i));
     const enc = encryptFeature(key, f);
@@ -122,8 +118,7 @@ describe('人脸 2.0 · 纯计算', () => {
     expect(faceKeyOf({ faceDataKey: null, integrations: { mock: false, liveConfigured: [] } })).toBeNull();
     expect(faceKeyOf({ faceDataKey: null, integrations: { mock: true, liveConfigured: [] } })).not.toBeNull();
   });
-
-  it('模拟：按文件名造结果', () => {
+  await checkStep('模拟：按文件名造结果', () => {
     const m = (name: string) => mockMeasure(Buffer.from([0xff, 0xd8]), name, true);
     expect(m('正面.jpg')).toMatchObject({ ok: true, measure: { main: { pose: { u: 0 } } } });
     expect(m('稍向左.jpg')).toMatchObject({ ok: true, measure: { main: { pose: { u: 0.2 } } } });

@@ -3,6 +3,7 @@
 //   · 要客户部的查看权限；只读（不写任何东西）。
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { createStaff } from '../src/server/modules/staff';
 import { api, createMember, PASSWORD, rechargeBody, setup, type TestContext } from './helpers';
 
@@ -21,8 +22,8 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx?.close());
 
-describe('客户部同步指纹', () => {
-  it('要客户部的查看权限；没有变化时不变', async () => {
+test('客户部同步指纹', async ({ step }) => {
+  await step('要客户部的查看权限；没有变化时不变', async () => {
     expect((await api(ctx.app, '', 'GET', '/api/customer/revision')).status).toBe(401);
     expect((await api(ctx.app, ctx.clerk, 'GET', '/api/customer/revision')).status).toBe(403);
     const a = await revision();
@@ -32,8 +33,7 @@ describe('客户部同步指纹', () => {
     expect((await api(ctx.app, ctx.owner, 'GET', '/api/customer/overview')).status).toBe(200);
     expect(await revision()).toBe(a);
   });
-
-  it('充值、来访、前台挂账与撤销挂账、客户部记录服务、绑定申请与审核之后都会变', async () => {
+  await step('充值、来访、前台挂账与撤销挂账、客户部记录服务、绑定申请与审核之后都会变', async () => {
     const seen = new Set<string>([await revision()]);
     const changed = async (what: string) => {
       const next = await revision();

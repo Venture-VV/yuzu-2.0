@@ -3,7 +3,8 @@
 // 也按整单——改成服务端按这几张一起结账算一次（GET /api/frontdesk/visits/:id/prepay-quote?also=…，@shared/checkout-payable）。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import type { Benefit, BenefitCatalog } from '../src/shared/benefits';
 import { previewPayable } from '../src/shared/checkout-payable';
 import type { CheckoutPreview } from '../src/shared/checkout';
@@ -51,8 +52,8 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx?.close());
 
-describe('几张一起预付', () => {
-  it('两张各欠 ¥100 + 门票：合计是两张一起结要付的；A 上已经预付了两张的：再按 F8 是 ¥0；预付了一部分：只收还差的', async () => {
+test('几张一起预付', async ({ step }) => {
+  await step('两张各欠 ¥100 + 门票：合计是两张一起结要付的；A 上已经预付了两张的：再按 F8 是 ¥0；预付了一部分：只收还差的', async () => {
     const a = await enter('Q001');
     const b = await enter('Q002');
     const both = await quote(a, [b]);
@@ -66,8 +67,7 @@ describe('几张一起预付', () => {
     expect((await quote(a, [b])).currentDueCents).toBe(0);
     expect((await quote(b)).currentDueCents).toBeGreaterThan(0);
   });
-
-  it('两位会员各有会员折扣：一张结账单只用一种，合计按一起结账算（不是两份折后金额相加，Codex #306）', async () => {
+  await step('两位会员各有会员折扣：一张结账单只用一种，合计按一起结账算（不是两份折后金额相加，Codex #306）', async () => {
     // 会员日（QY-054）整张账单 9 折，今天算
     const r = (await api(ctx.app, ctx.clerk, 'GET', '/api/membership/rules')).body as MembershipRules;
     expect((await api(ctx.app, ctx.owner, 'PUT', '/api/membership/rules', { ...r, firstRechargeMinCents: 100000, topUpMinCents: 100000 })).status).toBe(200);

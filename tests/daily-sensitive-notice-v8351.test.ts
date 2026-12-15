@@ -7,7 +7,8 @@
 //   · 员工小程序读的是同一个通知接口（铃铛的未读数 breakdown 也算进去）。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import type { NotificationPage } from '../src/shared/oa';
 import { DEFAULT_TUNABLES } from '../src/shared/tunables';
 import type { VisitDetail } from '../src/shared/frontdesk';
@@ -61,13 +62,12 @@ beforeAll(async () => {
 }, 60_000);
 afterAll(async () => ctx?.close());
 
-describe('敏感操作日报（CQ8）', () => {
-  it('开关默认：站内通知开、推群关', () => {
+test('敏感操作日报（CQ8）', async ({ step }) => {
+  await step('开关默认：站内通知开、推群关', () => {
     expect(DEFAULT_TUNABLES.dailySensitiveNotice).toBe(true);
     expect(DEFAULT_TUNABLES.wecomDailySensitive).toBe(false);
   });
-
-  it('营业日切换 30 分钟以后发给总裁、总经办、店主，一天只发一次；开关关着、不到半小时不发', async () => {
+  await step('营业日切换 30 分钟以后发给总裁、总经办、店主，一天只发一次；开关关着、不到半小时不发', async () => {
     const deps = { sql: ctx.sql, config: ctx.config };
     const day = (await ctx.sql<{ d: string }[]>`SELECT business_date::text AS d FROM audit_logs WHERE action = 'frontdesk_line_discount' ORDER BY id DESC LIMIT 1`)[0]!.d;
     const next = nextDay(day);
@@ -100,8 +100,7 @@ describe('敏感操作日报（CQ8）', () => {
     expect(none[0]!.title).toContain('共 0 笔');
     expect(none[0]!.body).toContain('没有门票降档、打折');
   });
-
-  it('列表与未读数里看得到（员工小程序读同一个接口）；部门负责人看不到；换了岗位以后看不到', async () => {
+  await step('列表与未读数里看得到（员工小程序读同一个接口）；部门负责人看不到；换了岗位以后看不到', async () => {
     const mine = await list(gmo);
     expect(mine.length).toBe(2);
     expect(mine.every((n) => n.link?.startsWith('/settlement/'))).toBe(true);

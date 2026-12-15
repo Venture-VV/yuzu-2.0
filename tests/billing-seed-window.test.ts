@@ -3,7 +3,8 @@
 // 班次与全部演示结账单（含反结账）落在同一个营业日，金额、交班与 billing-expected.json 的固定预期一致，自检全过。
 // 用前一个营业日的 07:10（切换后 70 分钟）灌，不依赖跑用例的时刻。
 
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import { businessDayStart, businessDateOf } from '../src/shared/business-date';
 import { shiftDate } from '../src/shared/labels';
 import expected from '../src/server/demo/billing-expected.json';
@@ -26,16 +27,15 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx?.close());
 
-describe('切换后 70 分钟灌结账演示', () => {
-  it('班次、结账单、反结账都落在当天营业日（不跨营业日）', async () => {
+test('切换后 70 分钟灌结账演示', async ({ step }) => {
+  await step('班次、结账单、反结账都落在当天营业日（不跨营业日）', async () => {
     const dates = await ctx.sql<{ date: string }[]>`
       SELECT DISTINCT business_date::text AS date FROM checkouts WHERE note = '结账演示'
       UNION SELECT DISTINCT void_business_date::text FROM checkouts WHERE note = '结账演示' AND void_business_date IS NOT NULL
       UNION SELECT DISTINCT s.business_date::text FROM shifts s JOIN staff t ON t.id = s.staff_id WHERE t.username IN ('chenyin', 'zhangjl')`;
     expect(dates.map((d) => d.date)).toEqual([day]);
   });
-
-  it('金额与交班照固定预期；日结核对全部通过', async () => {
+  await step('金额与交班照固定预期；日结核对全部通过', async () => {
     const s = (await api(ctx.app, owner, 'GET', `/api/settlements/${day}`)).body;
     expect({ checkouts: s.business.checkouts, voids: s.business.voids, net: s.business.net, ticket: s.business.ticket }).toEqual({
       checkouts: expected.business.checkouts,

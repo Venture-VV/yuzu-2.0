@@ -3,7 +3,8 @@
 //   · 供应商真的变成已准入时，在同一个事务里给名单里当时在职的人各发一条站内通知；重提、暂停、没设、离职的不发；
 //   · 批量准入每位抄送人只发一条汇总；审计 supplier_admission 记抄送给了谁。
 
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import { createStaff } from '../src/server/modules/staff';
 import { api, login, PASSWORD, setup, type TestContext } from './helpers';
 
@@ -75,8 +76,8 @@ const auditOf = async (supplierId: number) =>
   ctx.sql<{ detail: { to: string; cc?: number[]; batch?: number } }[]>`
     SELECT detail FROM audit_logs WHERE action = 'supplier_admission' AND target_id = ${supplierId} ORDER BY id`;
 
-describe('供应商准入抄送', () => {
-  it('设置：没有「维护采购规则」的改不了、看得到；不在职、专用账号、不存在的拒；超过 10 人拒；重复的只记一次；保存记审计', async () => {
+test('供应商准入抄送', async ({ step }) => {
+  await step('设置：没有「维护采购规则」的改不了、看得到；不在职、专用账号、不存在的拒；超过 10 人拒；重复的只记一次；保存记审计', async () => {
     expect((await api(ctx.app, buyer, 'PUT', URL, { staffIds: [zhang] })).status).toBe(403);
     expect((await api(ctx.app, null, 'GET', URL)).status).toBe(401);
     const empty = await api(ctx.app, buyer, 'GET', URL);
@@ -115,8 +116,7 @@ describe('供应商准入抄送', () => {
     // 看得到库存的人看得到抄送给谁（只有姓名与在不在职）
     expect((await api(ctx.app, buyer, 'GET', URL)).body).toEqual(saved);
   });
-
-  it('逐家准入：名单里在职的每人一条、离职的不发；重提不再发；暂停不发；重新准入再发一条并带说明；审计记抄送名单', async () => {
+  await step('逐家准入：名单里在职的每人一条、离职的不发；重提不再发；暂停不发；重新准入再发一条并带说明；审计记抄送名单', async () => {
     await setCc([zhang, li, gone]);
     // 设好以后有人离职：名单里标出来，准入时不发给这个人
     await ctx.sql`INSERT INTO staff_profiles (staff_id, status) VALUES (${gone}, 'left') ON CONFLICT (staff_id) DO UPDATE SET status = 'left'`;
@@ -157,8 +157,7 @@ describe('供应商准入抄送', () => {
     expect(await counts(zhang, li, gone)).toEqual([after[0]! + 1, after[1]! + 1, after[2]!]);
     expect((await sentTo(li)).at(-1)!.body).toBe(`编码 ${s.code}；准入人：测试店主；说明：整改完成`);
   });
-
-  it('没营业执照准入不了的不发；没设抄送人不发；准入人自己在名单里也照发', async () => {
+  await step('没营业执照准入不了的不发；没设抄送人不发；准入人自己在名单里也照发', async () => {
     await setCc([zhang]);
     const bare = await supplier('没执照的小铺', false);
     const before = await counts(zhang, ctx.ownerId);
@@ -177,8 +176,7 @@ describe('供应商准入抄送', () => {
     expect(await counts(zhang, ctx.ownerId)).toEqual([before[0]! + 1, before[1]! + 1]);
     expect((await sentTo(ctx.ownerId)).at(-1)!.title).toBe('供应商已准入：松间布草洗涤');
   });
-
-  it('批量准入：每位抄送人只发一条汇总（列前五家、等 N 家），已经准入的、离职的不算；重提不再发；整批被拒不发；只准入一家时发那一家的', async () => {
+  await step('批量准入：每位抄送人只发一条汇总（列前五家、等 N 家），已经准入的、离职的不算；重提不再发；整批被拒不发；只准入一家时发那一家的', async () => {
     // 名单里留着一位设好以后离职的（上一条里离职了；已经离职的设不进去，这里直接写成设置里原来就有）
     await setCc([zhang, li]);
     await ctx.sql`UPDATE settings SET value = ${ctx.sql.json({ staffIds: [zhang, li, gone] })} WHERE key = 'supplier_admission_cc'`;

@@ -9,6 +9,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import type { AwayList } from '../src/shared/away-lock';
 import type { BoardTag, VisitDetail } from '../src/shared/frontdesk';
 import { overstayOf } from '../src/shared/frontdesk-risk';
@@ -223,8 +224,8 @@ describe('CX32 几个人一起外出', () => {
   });
 });
 
-describe('CX35 保管位置、CX31 外出清单', () => {
-  it('锁的时候填放在哪；只追加改不了；不带的（升级前的页面）记空；太长的拒绝', async () => {
+test('CX35 保管位置、CX31 外出清单', async ({ step }) => {
+  await step('锁的时候填放在哪；只追加改不了；不带的（升级前的页面）记空；太长的拒绝', async () => {
     const v = await enter();
     expect((await lock(v.id, { keepAt: '前台'.repeat(17) })).status).toBe(400);
     const r = await lock(v.id, { keepAt: ' 前台 2 号格 ', minutes: 60 });
@@ -236,8 +237,7 @@ describe('CX35 保管位置、CX31 外出清单', () => {
     expect(legacy.status, JSON.stringify(legacy.body)).toBe(200);
     expect(legacy.body.awayLock).toMatchObject({ keepAt: '' });
   });
-
-  it('外出清单：本店此刻锁着的，先锁的在前；牌号、客人、开始、锁到几点、预付、保管位置、经办人；解锁了的不列；要登录', async () => {
+  await step('外出清单：本店此刻锁着的，先锁的在前；牌号、客人、开始、锁到几点、预付、保管位置、经办人；解锁了的不列；要登录', async () => {
     const v = await enter();
     expect((await post(v.id)).status).toBe(200);
     expect((await lock(v.id, { minutes: 90, keepAt: '前台抽屉 5', deposit: { amount: 8800, method: 'cash', kind: 'current_bill_prepay' } })).status).toBe(200);
@@ -300,8 +300,8 @@ describe('CX34 限时外出到点：不自动解锁，通知值班经理一次',
   });
 });
 
-describe('CX37 超时提醒按浴票', () => {
-  it('满 24、48……小时各提醒一次（取代 12 / 24 / 72 小时三档）；取消了的那一张不再标红、下一张照旧', () => {
+test('CX37 超时提醒按浴票', async ({ step }) => {
+  await step('满 24、48……小时各提醒一次（取代 12 / 24 / 72 小时三档）；取消了的那一张不再标红、下一张照旧', () => {
     expect(overtimeReminderLevel(24 * 60 - 1)).toBeNull();
     expect(overtimeReminderLevel(24 * 60)).toBe(24);
     expect(overtimeReminderLevel(47 * 60)).toBe(24);
@@ -311,8 +311,7 @@ describe('CX37 超时提醒按浴票', () => {
     expect(overstayOf(25 * 60, 24)).toMatchObject({ dismissed: true });
     expect(overstayOf(49 * 60, 24)).toEqual({ hours: 48, ticketNo: 3, label: '第 3 张浴票', dismissed: false });
   });
-
-  it('值班经理取消本次提醒：要前台更正、要原因、只能取消此刻这一张；写处理结果、留记录、进日报；下一张浴票开始时照旧提醒', async () => {
+  await step('值班经理取消本次提醒：要前台更正、要原因、只能取消此刻这一张；写处理结果、留记录、进日报；下一张浴票开始时照旧提醒', async () => {
     const v = await enterAgo(25);
     expect(await sweepOvertimeReminders(deps(), new Date())).toBeGreaterThanOrEqual(1);
     const [inc] = await ctx.sql<{ id: number; note: string }[]>`SELECT id, note FROM visit_incidents WHERE visit_id = ${v.id} AND kind = 'overtime' AND overtime_hours = 24`;
@@ -355,8 +354,7 @@ describe('CX37 超时提醒按浴票', () => {
     expect(overstayOf(49 * 60, bv.overtimeDismissedHours)?.dismissed).toBe(false);
     await checks();
   });
-
-  it('取消在先、任务还没记到的那一张不再记；确认作废过的编号原请求再到不生效；在店不满 24 小时没有要取消的', async () => {
+  await step('取消在先、任务还没记到的那一张不再记；确认作废过的编号原请求再到不生效；在店不满 24 小时没有要取消的', async () => {
     const v = await enterAgo(26);
     const r = await dismiss(v.id, { hours: 24, reason: '刚提醒过客人' });
     expect(r.status, JSON.stringify(r.body)).toBe(200);

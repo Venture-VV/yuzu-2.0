@@ -7,6 +7,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { shiftDate } from '../src/shared/labels';
 import { DEFAULT_PURCHASE_RULES, REPLENISH_LOOKBACK_DAYS, replenishSkipWhy } from '../src/shared/purchasing';
 import { coverFor, todayIn } from '../src/server/modules/inventory/common';
@@ -114,9 +115,9 @@ beforeAll(async () => {
 }, 120_000);
 afterAll(async () => ctx.close());
 
-describe('补货方式：识别规则（纯函数）', () => {
+test('补货方式：识别规则（纯函数）', async ({ step }) => {
   const base = { replenishMode: 'auto' as const, coverDays: null, lowStockMilli: null, consumable: false, hasAsset: false, useDays: 1 };
-  it('按需采购不提、常备一直提；自动识别依次看提醒、资产卡片、领用天数', () => {
+  await step('按需采购不提、常备一直提；自动识别依次看提醒、资产卡片、领用天数', () => {
     expect(DEFAULT_PURCHASE_RULES.regularUseDays).toBe(2);
     expect(REPLENISH_LOOKBACK_DAYS).toBe(90);
     // 档案里定了的：不看别的
@@ -139,8 +140,7 @@ describe('补货方式：识别规则（纯函数）', () => {
     // 建过资产卡片的不提，领得再勤也一样
     expect(replenishSkipWhy({ ...base, hasAsset: true, useDays: 30 }, 2)).toBe('asset');
   });
-
-  it('低库存提醒：按需采购的不提醒，别的照旧', () => {
+  await step('低库存提醒：按需采购的不提醒，别的照旧', () => {
     expect(coverFor(0, 2800, 28, { coverDays: 5, lowStockMilli: null }).isLow).toBe(true);
     expect(coverFor(0, 2800, 28, { coverDays: 5, lowStockMilli: null, replenishMode: 'stock' }).isLow).toBe(true);
     expect(coverFor(0, 2800, 28, { coverDays: 5, lowStockMilli: null, replenishMode: 'on_demand' }).isLow).toBe(false);
@@ -149,8 +149,8 @@ describe('补货方式：识别规则（纯函数）', () => {
   });
 });
 
-describe('补货建议按补货方式过滤', () => {
-  it('手机：买 2 台、部门一次领走——自动识别成一次性采购，不提补货、列在「没提补货的」里；改成常备就提，定为按需采购不提', async () => {
+test('补货建议按补货方式过滤', async ({ step }) => {
+  await step('手机：买 2 台、部门一次领走——自动识别成一次性采购，不提补货、列在「没提补货的」里；改成常备就提，定为按需采购不提', async () => {
     const phone = await mkMaterial({ code: 'BH-P1', name: '工作手机' });
     expect(phone.replenishMode).toBe('auto');
     await stockIn(phone.id, 2);
@@ -191,8 +191,7 @@ describe('补货建议按补货方式过滤', () => {
     await ok(api(ctx.app, ctx.owner, 'PUT', '/api/inventory/purchase-rules', { regularUseDays: 2 }), 200);
     expect(lineOf(await suggest(), phone.id)).toBeNull();
   });
-
-  it('经常领用的耗材照常提：两天都有领用就算常用；90 天以前的那次不算', async () => {
+  await step('经常领用的耗材照常提：两天都有领用就算常用；90 天以前的那次不算', async () => {
     const soap = await mkMaterial({ code: 'BH-S1', name: '洗手液（补货方式）', inventoryUnit: '瓶', purchaseUnit: '瓶', refPriceCents: 1_500 });
     await stockIn(soap.id, 30, shiftDate(today, -100));
     // 100 天前领过一次、今天领一次：识别窗口（90 天）里只有 1 天 → 还看不出是不是常备（结存只剩 1 瓶，本来会提）
@@ -210,8 +209,7 @@ describe('补货建议按补货方式过滤', () => {
     // 近 28 天用了 28 瓶（日均 1 瓶）、结存 1 瓶：够用 1 天 < 7 天 → 补到 14 天：14 − 1 = 13 瓶
     expect(lineOf(d, soap.id)).toMatchObject({ reason: 'cover', stockMilli: q(1), dailyUsageMilli: q(1), daysOfCover: 1, suggestedPurchaseMilli: q(13) });
   });
-
-  it('设了提醒天数或提醒数量的算常备：只领过一次也照常提（人已经说了要备货）', async () => {
+  await step('设了提醒天数或提醒数量的算常备：只领过一次也照常提（人已经说了要备货）', async () => {
     const tissue = await mkMaterial({ code: 'BH-T1', name: '抽纸（补货方式）', inventoryUnit: '包', purchaseUnit: '包', refPriceCents: 500, coverDays: 5 });
     await stockIn(tissue.id, 30);
     await issue(tissue.id, 28);
@@ -234,8 +232,7 @@ describe('补货建议按补货方式过滤', () => {
     const listed = (await api(ctx.app, keeper, 'GET', '/api/inventory/materials')).body.find((m: { id: number }) => m.id === cup.id);
     expect(listed).toMatchObject({ replenishMode: 'on_demand', isLow: false });
   });
-
-  it('档案里标明是消耗品的算常备：台面日耗品、管效期的、称重的头一次领用就提；什么都没标的同样情形不提', async () => {
+  await step('档案里标明是消耗品的算常备：台面日耗品、管效期的、称重的头一次领用就提；什么都没标的同样情形不提', async () => {
     const mk = (code: string, name: string, extra: Record<string, unknown>) => mkMaterial({ code, name, inventoryUnit: '个', purchaseUnit: '个', refPriceCents: 100, ...extra });
     const plain = await mk('BH-X0', '挂钩（补货方式）', {});
     const counter = await mk('BH-X1', '一次性牙刷（补货方式）', { counterUse: true });
@@ -275,8 +272,7 @@ describe('补货建议按补货方式过滤', () => {
     await ok(setMode(buyer, counter.id, 'on_demand'), 200);
     expect(skipOf(await suggest(), counter.id)).toMatchObject({ why: 'on_demand' });
   });
-
-  it('建过资产卡片的不提补货（领得再勤也一样）；设为常备以后照常提', async () => {
+  await step('建过资产卡片的不提补货（领得再勤也一样）；设为常备以后照常提', async () => {
     const dryer = await mkMaterial({ code: 'BH-D1', name: '吹风机（补货方式）' });
     const rc = await stockIn(dryer.id, 6, shiftDate(today, -3));
     await issue(dryer.id, 3, shiftDate(today, -3));

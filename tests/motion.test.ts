@@ -2,6 +2,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { dwellMs, GHOST_MS } from '../src/client/lib/motion';
 
 const ROOT = join(__dirname, '..', 'src', 'client');
@@ -27,8 +28,8 @@ describe('提示条停留多久（UI7）', () => {
   });
 });
 
-describe('动效的规矩（静态检查）', () => {
-  it('时间与曲线的变量都在；没有匀速的进退场', () => {
+test('动效的规矩（静态检查）', async ({ step }) => {
+  await step('时间与曲线的变量都在；没有匀速的进退场', () => {
     for (const name of ['--ease-out-soft', '--ease-out-expo', '--ease-in-quick', '--ease-spring', '--dur-micro', '--dur-fast', '--dur-base', '--dur-slow']) {
       expect(css, name).toContain(`${name}:`);
     }
@@ -37,8 +38,7 @@ describe('动效的规矩（静态检查）', () => {
     expect(ours.length).toBeGreaterThan(8);
     expect(ours.filter((l) => /\blinear\b/.test(l))).toEqual([]);
   });
-
-  it('退场比进场快：影子的退场都不超过 220 毫秒，影子留的时间比最慢的退场长', () => {
+  await step('退场比进场快：影子的退场都不超过 220 毫秒，影子留的时间比最慢的退场长', () => {
     const outs = [...css.matchAll(/animation: mo-(fade|dialog|sheet|toast|menu)-out ([^;]+);/g)].map((m) => m[2]!);
     expect(outs).toHaveLength(5);
     const ms = (v: string) => {
@@ -55,8 +55,7 @@ describe('动效的规矩（静态检查）', () => {
     // 进场：弹窗、提示条 260，抽屉 380
     expect(Number.parseFloat(/--dur-base:\s*(\d+)ms/.exec(css)![1]!)).toBeGreaterThan(Number.parseFloat(/--dur-fast:\s*(\d+)ms/.exec(css)![1]!));
   });
-
-  it('页面上写的每一种退场（data-mo-out）在样式表里都有；用了影子的组件都标了怎么退', () => {
+  await step('页面上写的每一种退场（data-mo-out）在样式表里都有；用了影子的组件都标了怎么退', () => {
     const kinds = new Set<string>();
     const users: string[] = [];
     for (const f of files(ROOT)) {
@@ -70,8 +69,7 @@ describe('动效的规矩（静态检查）', () => {
     expect(users.length).toBeGreaterThanOrEqual(3);
     for (const f of users) expect(readFileSync(f, 'utf8'), f).toMatch(/data-mo-out="/);
   });
-
-  it('系统「减少动态效果」时全部关掉；影子不能点', () => {
+  await step('系统「减少动态效果」时全部关掉；影子不能点', () => {
     const reduce = css.slice(css.indexOf('@media (prefers-reduced-motion: reduce)'));
     expect(reduce).toContain('animation-duration: 0.01ms !important');
     expect(reduce).toContain('transition-duration: 0.01ms !important');
@@ -79,8 +77,7 @@ describe('动效的规矩（静态检查）', () => {
     // 影子在系统要求减少动态效果时根本不留
     expect(readFileSync(join(ROOT, 'lib', 'motion.tsx'), 'utf8')).toMatch(/!node\.isConnected \|\| prefersReducedMotion\(\)/);
   });
-
-  it('不引入动画库（UI4）', () => {
+  await step('不引入动画库（UI4）', () => {
     const pkg = JSON.parse(readFileSync(join(__dirname, '..', 'package.json'), 'utf8')) as { dependencies?: Record<string, string>; devDependencies?: Record<string, string> };
     const all = Object.keys({ ...pkg.dependencies, ...pkg.devDependencies });
     expect(all.filter((n) => /^(framer-motion|motion|gsap|animejs|@react-spring\/|react-transition-group|lottie)/.test(n))).toEqual([]);

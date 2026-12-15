@@ -2,7 +2,8 @@
 // 不一致整批不导入；正式环境必须给控制总数。排除清单（没有合格手机号等、之后补导的会员）只用来对总数。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import { compareOpeningControl, sumOpeningCsv, type OpeningImportReport } from '../src/shared/opening-import';
 import { applyOpeningImport } from '../src/server/modules/opening';
 import { api, setup, type TestContext } from './helpers';
@@ -23,15 +24,14 @@ const control = { count: 4, principal: 18050, bonus: 2500, legacyRecharged: 1800
 const body = (extra: Record<string, unknown> = {}) => ({ source: 'EBC', fileName: 'ebc.csv', note: '控制总数测试', csv, ...extra });
 const importCount = async () => Number((await ctx.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM opening_imports`)[0]!.n);
 
-describe('排除清单与比对', () => {
-  it('排除清单逐行累计人数与金额，不核对手机号；金额写错的行报错', () => {
+test('排除清单与比对', async ({ step }) => {
+  await step('排除清单逐行累计人数与金额，不核对手机号；金额写错的行报错', () => {
     expect(sumOpeningCsv(excluded)).toEqual({ totals: { count: 2, principal: 3000, bonus: 500, legacyRecharged: 30000 }, errors: [] });
     const bad = sumOpeningCsv([HEADER, '甲,,,abc,,,,,,', '乙,,,10,,,,,,'].join('\n'));
     expect(bad.totals.count).toBe(1);
     expect(bad.errors).toEqual([{ line: 2, message: expect.stringContaining('本金、赠金或累计充值不正确') }]);
   });
-
-  it('四项都一致才算一致；不一致时写明差额', () => {
+  await step('四项都一致才算一致；不一致时写明差额', () => {
     const imported = { count: 2, principal: 15050, bonus: 2000, legacyRecharged: 150000 };
     const ex = { count: 2, principal: 3000, bonus: 500, legacyRecharged: 30000 };
     expect(compareOpeningControl(control, imported, ex)).toMatchObject({ ok: true, mismatches: [] });
@@ -41,8 +41,8 @@ describe('排除清单与比对', () => {
   });
 });
 
-describe('预览与导入', () => {
-  it('预览：给了控制总数与排除清单时逐项比对；没给时不比对', async () => {
+test('预览与导入', async ({ step }) => {
+  await step('预览：给了控制总数与排除清单时逐项比对；没给时不比对', async () => {
     const ok = (await api<OpeningImportReport>(ctx.app, ctx.owner, 'POST', '/api/opening-imports/preview', body({ control, excludedCsv: excluded }))).body;
     expect(ok.control).toMatchObject({ ok: true, imported: { count: 2, principal: 15050 }, excluded: { count: 2, principal: 3000 } });
     const off = (await api<OpeningImportReport>(ctx.app, ctx.owner, 'POST', '/api/opening-imports/preview', body({ control, excludedCsv: '' }))).body;
@@ -50,8 +50,7 @@ describe('预览与导入', () => {
     expect(off.control?.mismatches[0]).toContain('人数：导入 2 位，控制总数 4 位，少 2 位');
     expect((await api<OpeningImportReport>(ctx.app, ctx.owner, 'POST', '/api/opening-imports/preview', body())).body.control).toBeNull();
   });
-
-  it('与控制总数不一致：整批不导入', async () => {
+  await step('与控制总数不一致：整批不导入', async () => {
     const before = await importCount();
     const res = await api(ctx.app, ctx.owner, 'POST', '/api/opening-imports', body({ control: { ...control, bonus: 2400 }, excludedCsv: excluded, clientKey: randomUUID() }));
     expect(res.status).toBe(422);
@@ -59,16 +58,14 @@ describe('预览与导入', () => {
     expect(res.body.error.message).toContain('赠金');
     expect(await importCount()).toBe(before);
   });
-
-  it('正式环境必须给控制总数', async () => {
+  await step('正式环境必须给控制总数', async () => {
     const actor = { id: ctx.ownerId, username: 'owner', displayName: '测试店主', role: 'owner' as const, duties: [], mustChangePassword: false };
     await expect(applyOpeningImport({ sql: ctx.sql, config: { ...ctx.config, env: 'production' } }, { ...body(), clientKey: randomUUID() }, { actor })).rejects.toMatchObject({
       code: 'OPENING_CONTROL_REQUIRED',
     });
     expect(await importCount()).toBe(0);
   });
-
-  it('一致时照常导入，审计里记下控制总数与排除清单合计', async () => {
+  await step('一致时照常导入，审计里记下控制总数与排除清单合计', async () => {
     const res = await api<OpeningImportReport>(ctx.app, ctx.owner, 'POST', '/api/opening-imports', body({ control, excludedCsv: excluded, clientKey: randomUUID() }));
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ total: 2, principalTotal: 15050, bonusTotal: 2000 });

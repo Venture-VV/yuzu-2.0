@@ -2,7 +2,8 @@
 //   · 认旧系统「技师导入模板」的表头（前面有填写须知也行）；性别必填、等级没写按专业、Excel 日期序号与文字日期都认；
 //   · 在第二家店里导：技师号已有的跳过、组别没有的建、按组别跳过（测试组）；只预览不写；再导一次什么都不建。
 
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import { legacyDate, parseGradeMap, parseTechnicianTable } from '../src/shared/technician-import';
 import { csvToTable } from '../src/shared/csv-read';
 import { importTechnicians } from '../src/server/modules/technician-import';
@@ -11,16 +12,15 @@ import { api, setup, type TestContext } from './helpers';
 
 const HEADER = ['技师号', '姓名', '性别', '手机号', '技师类型', '技师等级', '入职日期', '是否挂牌', '挂牌日期', '技师组别', '昵称'];
 
-describe('技师导入模板解析', () => {
-  it('CSV 引号没有配对：整份拒绝，不只导前半段（Codex 审查）', () => {
+test('技师导入模板解析', async ({ step }) => {
+  await step('CSV 引号没有配对：整份拒绝，不只导前半段（Codex 审查）', () => {
     expect(() => csvToTable('技师号,姓名,性别\n1,甲,女\n2,"乙,女\n3,丙,男\n')).toThrow(/第 3 行的引号没有配对/);
     expect(csvToTable('技师号,姓名,性别\n1,"甲,乙",女\n')).toEqual([
       ['技师号', '姓名', '性别'],
       ['1', '甲,乙', '女'],
     ]);
   });
-
-  it('日期：Excel 序号、文字日期；认不出来的报出来', () => {
+  await step('日期：Excel 序号、文字日期；认不出来的报出来', () => {
     expect(legacyDate('44965')).toBe('2023-02-08');
     expect(legacyDate('2021-05-06 00:00:00')).toBe('2021-05-06');
     expect(legacyDate('2021/5/6')).toBe('2021-05-06');
@@ -28,8 +28,7 @@ describe('技师导入模板解析', () => {
     expect(legacyDate('2021-02-30')).toBeUndefined();
     expect(legacyDate('昨天')).toBeUndefined();
   });
-
-  it('旧系统的星级按 --grade-map 对照；写错的对照报出来', () => {
+  await step('旧系统的星级按 --grade-map 对照；写错的对照报出来', () => {
     const map = parseGradeMap('一星=专业，五星=资深, 七星=优选');
     expect(map).toEqual({ 一星: 'professional', 五星: 'premium', 七星: 'premium' });
     const p = parseTechnicianTable([HEADER, ['1', '甲', '女', '', '', '五星', '', '', '', '', ''], ['2', '乙', '女', '', '', '八星', '', '', '', '', '']], {
@@ -40,8 +39,7 @@ describe('技师导入模板解析', () => {
     // 12.08 起没有「标准」等级（TK1）
     expect(parseGradeMap('一星=标准')).toContain('看不懂');
   });
-
-  it('表头前有填写须知也认；性别必填、等级没写按专业、技师号格式与重复报出来', () => {
+  await step('表头前有填写须知也认；性别必填、等级没写按专业、技师号格式与重复报出来', () => {
     const p = parseTechnicianTable([
       ['填写须知：请勿修改表头'],
       HEADER,
@@ -86,8 +84,8 @@ beforeAll(async () => {
 }, 90_000);
 afterAll(async () => ctx.close());
 
-describe('技师名册导入（第二家店）', () => {
-  it('预览不写；导入建技师与分组（测试组跳过）；技师号已有的跳过；再导一次什么都不建；本店不受影响', async () => {
+test('技师名册导入（第二家店）', async ({ step }) => {
+  await step('预览不写；导入建技师与分组（测试组跳过）；技师号已有的跳过；再导一次什么都不建；本店不受影响', async () => {
     const parsed = parseTechnicianTable([
       HEADER,
       ['101', '甲', '女', '', '', '', '44965', '是', '', '按摩师A组', ''],
@@ -119,8 +117,7 @@ describe('技师名册导入（第二家店）', () => {
     const [audit] = await ctx.sql<{ detail: { created: number } }[]>`SELECT detail FROM audit_logs WHERE action = 'technicians_imported' ORDER BY id DESC LIMIT 1`;
     expect(audit!.detail.created).toBe(3);
   });
-
-  it('表里的组别对上这家店停用了的组（大小写、首尾空格不同也算）：预览说重新启用，导入时启用它、技师挂上去，不撞唯一索引（Codex 审查）', async () => {
+  await step('表里的组别对上这家店停用了的组（大小写、首尾空格不同也算）：预览说重新启用，导入时启用它、技师挂上去，不撞唯一索引（Codex 审查）', async () => {
     await ctx.sql`INSERT INTO technician_groups (store_id, name, sort_order, active) VALUES (${storeId}, 'Spa组', 50, false)`;
     const parsed = parseTechnicianTable([HEADER, ['201', '丁', '女', '', '', '', '', '是', '', ' spa组 ', '']]);
     expect(parsed.errors).toEqual([]);

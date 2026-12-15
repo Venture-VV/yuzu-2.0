@@ -5,6 +5,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import {
   countMismatches,
   diffPriceCatalogs,
@@ -45,8 +46,8 @@ afterAll(async () => ctx.close());
 const preview = async (xlsxBase64: string, cookie = ctx.owner) => api(ctx.app, cookie, 'POST', '/api/admin/price-catalog/import/preview', { fileName: '汤崎宝安全品类价目表1119.xlsx', xlsxBase64 });
 const find = (p: { entries: PriceCatalogEntry[] }, name: string) => p.entries.find((e) => e.name === name)!;
 
-describe('价目表录入 第一批：数据模型与导入', () => {
-  it('写法拆字段：元 → 分、时长换算成分钟、时段、房号清单', () => {
+test('价目表录入 第一批：数据模型与导入', async ({ step }) => {
+  await step('写法拆字段：元 → 分、时长换算成分钟、时段、房号清单', () => {
     expect(yuanToCents('19.9')).toBe(1990);
     expect(yuanToCents('499')).toBe(49900);
     expect(yuanToCents('0')).toBeNull();
@@ -61,8 +62,7 @@ describe('价目表录入 第一批：数据模型与导入', () => {
     expect(roomNumbersOf('R01-R03')).toEqual(['R01', 'R02', 'R03']);
     expect(roomNumbersOf('70平（H203-205) 4人位')).toEqual(['H203', 'H204', 'H205']);
   });
-
-  it('预览：各张表逐项读成条目，价格字段口径照需求说明（双价 / 单价、服务费比例、空值不存 0）；旧文件里的零点菜品那张不读', async () => {
+  await step('预览：各张表逐项读成条目，价格字段口径照需求说明（双价 / 单价、服务费比例、空值不存 0）；旧文件里的零点菜品那张不读', async () => {
     const res = await preview(workbook({ 零点菜品价格: OLD_DISH_SHEET }));
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     const p = res.body as PriceImportPreview;
@@ -135,8 +135,7 @@ describe('价目表录入 第一批：数据模型与导入', () => {
         .join('|'),
     ).toContain('12 小时价（2000）比 6 小时价（2399）还低');
   });
-
-  it('逐行校验：报错写明工作表、行号、字段与原因（价格为空、时长格式不支持、名称重复、板块不存在、少了工作表）', async () => {
+  await step('逐行校验：报错写明工作表、行号、字段与原因（价格为空、时长格式不支持、名称重复、板块不存在、少了工作表）', async () => {
     const bad = workbook({
       按摩及助浴价格: sheet('按摩及助浴价格', [
         ['板块分类', '编号', '项目名称', '类型', '时长', '专业价', '资深价', '核心针对人群', '服务操作内容', '项目亮点'],
@@ -169,8 +168,7 @@ describe('价目表录入 第一批：数据模型与导入', () => {
     });
     expect(refused.status).toBe(422);
   });
-
-  it('导入成草稿：条目落库、条数对照；再导一份替换原来的草稿；生效的价目表不受影响；只有能管理项目的能导', async () => {
+  await step('导入成草稿：条目落库、条数对照；再导一份替换原来的草稿；生效的价目表不受影响；只有能管理项目的能导', async () => {
     const file = workbook();
     const p = (await preview(file)).body as PriceImportPreview & { digest: string };
     // 换了文件（摘要对不上）不导
@@ -230,8 +228,7 @@ describe('价目表录入 第一批：数据模型与导入', () => {
     expect((await preview(file, ctx.clerk)).status).toBe(403);
     expect((await api(ctx.app, ctx.clerk, 'GET', '/api/admin/price-catalog')).status).toBe(403);
   });
-
-  it('导入模板：与《价目表 1119》同结构（零点菜品那张 3c 起不在里面）', async () => {
+  await step('导入模板：与《价目表 1119》同结构（零点菜品那张 3c 起不在里面）', async () => {
     const res = await ctx.app.inject({ method: 'GET', url: '/api/admin/price-catalog/template', headers: { cookie: ctx.owner } });
     expect(res.statusCode).toBe(200);
     expect(decodeURIComponent(String(res.headers['content-disposition']))).toContain('价目表导入模板.xlsx');
@@ -247,8 +244,7 @@ describe('价目表录入 第一批：数据模型与导入', () => {
     expect(p.issues.filter((i) => i.field === '工作表')).toEqual([]);
     expect(p.total.actual).toBe(0);
   });
-
-  it('第二批 列表与搜索：价格写法（待定价不写 0 元）、规格一行、搜索名称 / 编号 / 房号、草稿与生效对比', async () => {
+  await step('第二批 列表与搜索：价格写法（待定价不写 0 元）、规格一行、搜索名称 / 编号 / 房号、草稿与生效对比', async () => {
     const p = (await preview(workbook())).body as PriceImportPreview;
     const yuan = (c: number) => `¥${c / 100}`;
     expect(priceText(find(p, '古法中式'), yuan)).toBe('专业 ¥499 / 资深 ¥599');
@@ -280,7 +276,7 @@ describe('价目表录入 第一批：数据模型与导入', () => {
   });
 });
 
-describe('价目表录入 第三批：编辑与校验', () => {
+test('价目表录入 第三批：编辑与校验', async ({ step }) => {
   const yuan = (c: number) => `¥${c / 100}`;
   const importDraft = async (title: string) => {
     const file = workbook();
@@ -300,7 +296,7 @@ describe('价目表录入 第三批：编辑与校验', () => {
     api(ctx.app, cookie, 'POST', `/api/admin/price-catalog/entries/${e.id}`, { ...e, opKey: randomUUID(), ...patch });
   const changes = async (setId: number, q = '') => (await api(ctx.app, ctx.owner, 'GET', `/api/admin/price-catalog/sets/${setId}/changes${q}`)).body as PriceChange[];
 
-  it('校验（页面与服务端同一份）：价格形态与价格一致、金额大于 0、待定价不填 0、板块认得', async () => {
+  await step('校验（页面与服务端同一份）：价格形态与价格一致、金额大于 0、待定价不填 0、板块认得', async () => {
     const p = (await preview(workbook())).body as PriceImportPreview;
     const massage = find(p, '古法中式');
     expect(priceEntryProblems(massage)).toEqual([]);
@@ -317,8 +313,7 @@ describe('价目表录入 第三批：编辑与校验', () => {
       '按摩及助浴价格 · 康疗：系统 3 / 表格 4',
     ]);
   });
-
-  it('改价留痕、版本号、名称重复、单条新增、停用 / 启用；切换生效（条数对不上要写原因）、改旧版被拒、整体回滚、放弃草稿', async () => {
+  await step('改价留痕、版本号、名称重复、单条新增、停用 / 启用；切换生效（条数对不上要写原因）、改旧版被拒、整体回滚、放弃草稿', async () => {
     const draft = await importDraft('第三批草稿');
     const gufa = draft.entries.find((e) => e.name === '古法中式')!;
     expect(gufa.version).toBe(1);
@@ -485,390 +480,385 @@ describe('价目表录入 审查修正（PR #160）', () => {
   const issuesOf = async (over: Partial<Record<string, WbSheet>>) => ((await preview(workbook(over))).body as PriceImportPreview).issues;
   const ent = (rows: Row[]) => sheet('娱乐价格', [['汤崎'], ['类型', '数量', '价格', '备注'], ...rows]);
 
-  it('导入带操作编号：原样重提返回第一次的草稿；草稿被替换后再重提拒绝；同一编号换文件拒绝；两次导入同时来只留一份草稿', async () => {
-    const file = workbook();
-    const p = (await preview(file)).body as PriceImportPreview & { digest: string };
-    const body = { fileName: '重提.xlsx', xlsxBase64: file, previewDigest: p.digest, opKey: OP['retry-op-0001'] };
-    const first = await api(ctx.app, ctx.owner, 'POST', '/api/admin/price-catalog/import', body);
-    expect(first.status, JSON.stringify(first.body)).toBe(201);
-    const again = await api(ctx.app, ctx.owner, 'POST', '/api/admin/price-catalog/import', body);
-    expect(again.status).toBe(201);
-    expect(again.body.id).toBe(first.body.id);
-    // 缺编号不导
-    expect((await api(ctx.app, ctx.owner, 'POST', '/api/admin/price-catalog/import', { ...body, opKey: undefined })).status).toBe(400);
-    // 同一个编号换了文件
-    const other = workbook({ 娱乐价格: ent([['台球', 4, '49/2h', '加钟/19.9']]) });
-    const p2 = (await preview(other)).body as PriceImportPreview & { digest: string };
-    expect((await api(ctx.app, ctx.owner, 'POST', '/api/admin/price-catalog/import', { ...body, xlsxBase64: other, previewDigest: p2.digest })).body.error.code).toBe('IMPORT_OP_REUSED');
-    // 别人导了新草稿以后，旧请求的重提不覆盖它
-    const newer = await api(ctx.app, ctx.owner, 'POST', '/api/admin/price-catalog/import', { ...body, opKey: OP['retry-op-0002'] });
-    expect(newer.status).toBe(201);
-    const late = await api(ctx.app, ctx.owner, 'POST', '/api/admin/price-catalog/import', body);
-    expect(late.status).toBe(409);
-    expect(late.body.error.code).toBe('IMPORT_DONE');
-    expect(((await api(ctx.app, ctx.owner, 'GET', '/api/admin/price-catalog')).body as PriceCatalogOverview).draft!.id).toBe(newer.body.id);
-    // 两次导入同时来：门店级的锁排队，都成功、最后只有一份草稿（不撞唯一索引报 500）
-    const both = await Promise.all([OP['race-op-0001'], OP['race-op-0002']].map((opKey) => api(ctx.app, ctx.owner, 'POST', '/api/admin/price-catalog/import', { ...body, opKey })));
-    expect(both.map((r) => r.status)).toEqual([201, 201]);
-    const [draftRow] = await ctx.sql<{ drafts: number }[]>`SELECT count(*)::int AS drafts FROM price_catalog_sets WHERE status = 'draft'`;
-    expect(draftRow!.drafts).toBe(1);
-  });
+  test('导入重提、草稿对比与回滚', async ({ step }) => {
+    await step('导入带操作编号：原样重提返回第一次的草稿；草稿被替换后再重提拒绝；同一编号换文件拒绝；两次导入同时来只留一份草稿', async () => {
+      const file = workbook();
+      const p = (await preview(file)).body as PriceImportPreview & { digest: string };
+      const body = { fileName: '重提.xlsx', xlsxBase64: file, previewDigest: p.digest, opKey: OP['retry-op-0001'] };
+      const first = await api(ctx.app, ctx.owner, 'POST', '/api/admin/price-catalog/import', body);
+      expect(first.status, JSON.stringify(first.body)).toBe(201);
+      const again = await api(ctx.app, ctx.owner, 'POST', '/api/admin/price-catalog/import', body);
+      expect(again.status).toBe(201);
+      expect(again.body.id).toBe(first.body.id);
+      // 缺编号不导
+      expect((await api(ctx.app, ctx.owner, 'POST', '/api/admin/price-catalog/import', { ...body, opKey: undefined })).status).toBe(400);
+      // 同一个编号换了文件
+      const other = workbook({ 娱乐价格: ent([['台球', 4, '49/2h', '加钟/19.9']]) });
+      const p2 = (await preview(other)).body as PriceImportPreview & { digest: string };
+      expect((await api(ctx.app, ctx.owner, 'POST', '/api/admin/price-catalog/import', { ...body, xlsxBase64: other, previewDigest: p2.digest })).body.error.code).toBe('IMPORT_OP_REUSED');
+      // 别人导了新草稿以后，旧请求的重提不覆盖它
+      const newer = await api(ctx.app, ctx.owner, 'POST', '/api/admin/price-catalog/import', { ...body, opKey: OP['retry-op-0002'] });
+      expect(newer.status).toBe(201);
+      const late = await api(ctx.app, ctx.owner, 'POST', '/api/admin/price-catalog/import', body);
+      expect(late.status).toBe(409);
+      expect(late.body.error.code).toBe('IMPORT_DONE');
+      expect(((await api(ctx.app, ctx.owner, 'GET', '/api/admin/price-catalog')).body as PriceCatalogOverview).draft!.id).toBe(newer.body.id);
+      // 两次导入同时来：门店级的锁排队，都成功、最后只有一份草稿（不撞唯一索引报 500）
+      const both = await Promise.all([OP['race-op-0001'], OP['race-op-0002']].map((opKey) => api(ctx.app, ctx.owner, 'POST', '/api/admin/price-catalog/import', { ...body, opKey })));
+      expect(both.map((r) => r.status)).toEqual([201, 201]);
+      const [draftRow] = await ctx.sql<{ drafts: number }[]>`SELECT count(*)::int AS drafts FROM price_catalog_sets WHERE status = 'draft'`;
+      expect(draftRow!.drafts).toBe(1);
+    });
+    await step('文件与写法：合并区域过大整份拒绝；加钟价多出来的位数、时长超范围、表头写错、房号过多都报错', async () => {
+      const huge = sheet('储值政策', [['储值政策']], ['A1:Z5000']);
+      const res = await preview(workbook({ 储值政策: huge }));
+      expect(res.status).toBe(422);
+      expect(res.body.error.code).toBe('IMPORT_FILE_INVALID');
 
-  it('文件与写法：合并区域过大整份拒绝；加钟价多出来的位数、时长超范围、表头写错、房号过多都报错', async () => {
-    const huge = sheet('储值政策', [['储值政策']], ['A1:Z5000']);
-    const res = await preview(workbook({ 储值政策: huge }));
-    expect(res.status).toBe(422);
-    expect(res.body.error.code).toBe('IMPORT_FILE_INVALID');
+      expect((await issuesOf({ 娱乐价格: ent([['台球', 4, '39/2h', '加钟/19.999']]) })).find((i) => i.level === 'error')).toMatchObject({ sheet: '娱乐价格', row: 3, field: '备注' });
 
-    expect((await issuesOf({ 娱乐价格: ent([['台球', 4, '39/2h', '加钟/19.999']]) })).find((i) => i.level === 'error')).toMatchObject({ sheet: '娱乐价格', row: 3, field: '备注' });
+      const massage = (dur: string) =>
+        sheet('按摩及助浴价格', [
+          ['板块分类', '编号', '项目名称', '类型', '时长', '专业价', '资深价', '核心针对人群', '服务操作内容', '项目亮点'],
+          ['康疗', 1, '古法中式', '房间', dur, 499, 599],
+        ]);
+      for (const dur of ['0min', '3000min']) {
+        expect((await issuesOf({ 按摩及助浴价格: massage(dur) })).find((i) => i.level === 'error')).toMatchObject({ row: 2, field: '时长' });
+      }
 
-    const massage = (dur: string) =>
-      sheet('按摩及助浴价格', [
+      // 表头写错、少了价格列（3c 以前用的是零点菜品那张，改用娱乐价格）
+      const ents = (head: Row) => sheet('娱乐价格', [['汤崎（宝安池里）'], head, ['台球', 4, '39/2h', '加钟/19.9']]);
+      const misspelled = (await issuesOf({ 娱乐价格: ents(['类别', '数量', '价格', '备注']) })).filter((i) => i.level === 'error');
+      expect(misspelled[0]).toMatchObject({ sheet: '娱乐价格', field: '表头' });
+      expect(misspelled[0]!.message).toContain('类型');
+      const noPrice = (await issuesOf({ 娱乐价格: ents(['类型', '数量', '备注']) })).filter((i) => i.level === 'error');
+      expect(noPrice[0]!.message).toContain('价格');
+
+      const rooms = sheet('房间价格', [
+        ['房型', '总数', '收费参考', null, '备注'],
+        ['spa房', '35间', '399/2H起开', '超时199/H\n999封顶过夜', 'S100-S299 T100-T299'],
+      ]);
+      expect((await issuesOf({ 房间价格: rooms })).find((i) => i.level === 'error')!.message).toContain('房号太多');
+      expect(roomNumbersOf('S301-S303 S302 s301')).toEqual(['S301', 'S302', 'S303']);
+    });
+    await step('草稿与生效对比：只改了分档价格（客房大房间、轰趴房非最低档）也算改价', async () => {
+      const p = (await preview(workbook())).body as PriceImportPreview;
+      const guest = find(p, '客房');
+      const changed = p.entries.map((e) => (e.name === '客房' ? { ...e, variants: e.variants.map((v, i) => (i === 1 ? { ...v, priceCents: 79900 } : v)) } : e));
+      expect(guest.variants.length).toBeGreaterThan(1);
+      expect(diffPriceCatalogs(changed, p.entries).map((d) => [d.change, d.draft?.name])).toEqual([['changed', '客房']]);
+    });
+    await step('第二轮审查：导入查重与编辑同一个键、时段的分钟要合法、表格行数上限、改分档价主价格跟着变', async () => {
+      // 导入查重与编辑同一个键：不管空格（3c 以前用的是零点菜品那张，改用按摩）
+      const twins = sheet('按摩及助浴价格', [
         ['板块分类', '编号', '项目名称', '类型', '时长', '专业价', '资深价', '核心针对人群', '服务操作内容', '项目亮点'],
-        ['康疗', 1, '古法中式', '房间', dur, 499, 599],
+        ['康疗', 1, '古法中式', '房间', '80min', 499, 599],
+        [null, 2, '古法 中式', '房间', '80min', 599, 699],
       ]);
-    for (const dur of ['0min', '3000min']) {
-      expect((await issuesOf({ 按摩及助浴价格: massage(dur) })).find((i) => i.level === 'error')).toMatchObject({ row: 2, field: '时长' });
-    }
+      expect((await issuesOf({ 按摩及助浴价格: twins })).find((i) => i.level === 'error')).toMatchObject({ row: 3, field: '项目名称' });
 
-    // 表头写错、少了价格列（3c 以前用的是零点菜品那张，改用娱乐价格）
-    const ents = (head: Row) => sheet('娱乐价格', [['汤崎（宝安池里）'], head, ['台球', 4, '39/2h', '加钟/19.9']]);
-    const misspelled = (await issuesOf({ 娱乐价格: ents(['类别', '数量', '价格', '备注']) })).filter((i) => i.level === 'error');
-    expect(misspelled[0]).toMatchObject({ sheet: '娱乐价格', field: '表头' });
-    expect(misspelled[0]!.message).toContain('类型');
-    const noPrice = (await issuesOf({ 娱乐价格: ents(['类型', '数量', '备注']) })).filter((i) => i.level === 'error');
-    expect(noPrice[0]!.message).toContain('价格');
+      expect(windowOf('7:99--10:00')).toBeNull();
+      expect(windowOf('24:00--2:00')).toBeNull();
+      expect(windowOf('23：30--2：00')).toEqual([1410, 120]);
 
-    const rooms = sheet('房间价格', [
-      ['房型', '总数', '收费参考', null, '备注'],
-      ['spa房', '35间', '399/2H起开', '超时199/H\n999封顶过夜', 'S100-S299 T100-T299'],
-    ]);
-    expect((await issuesOf({ 房间价格: rooms })).find((i) => i.level === 'error')!.message).toContain('房号太多');
-    expect(roomNumbersOf('S301-S303 S302 s301')).toEqual(['S301', 'S302', 'S303']);
+      const many = sheet('娱乐价格', [['类型', '数量', '价格', '备注'], ...Array.from({ length: 2100 }, (_, i): Row => [`台${i}`, 1, 39, null])]);
+      const tooMany = await preview(workbook({ 娱乐价格: many }));
+      expect(tooMany.status).toBe(422);
+      expect(tooMany.body.error.code).toBe('IMPORT_FILE_INVALID');
+
+      // 改客房小房间的过夜价：主价格（过夜价里最低的）跟着变
+      const draft = (
+        await api(ctx.app, ctx.owner, 'GET', `/api/admin/price-catalog/sets/${((await api(ctx.app, ctx.owner, 'GET', '/api/admin/price-catalog')).body as PriceCatalogOverview).draft!.id}`)
+      ).body as PriceCatalogSet;
+      const guest = draft.entries.find((e) => e.name === '客房')!;
+      expect(guest.priceCents).toBe(59900);
+      const variants = guest.variants.map((v) => (v.unit === '晚' && v.priceCents === 59900 ? { ...v, priceCents: 79900 } : v));
+      const saved = await api(ctx.app, ctx.owner, 'POST', `/api/admin/price-catalog/entries/${guest.id}`, { ...guest, variants, opKey: randomUUID() });
+      expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+      expect(saved.body.priceCents).toBe(69900);
+    });
+    await step('第三轮审查：导入、回滚接上「结果待确认」（查回、确认作废后原请求不再生效）；娱乐价格时长不合法报错；轰趴房合并行过多整份拒绝', async () => {
+      const file = workbook();
+      const p = (await preview(file)).body as PriceImportPreview & { digest: string };
+      const body = { fileName: '作废.xlsx', xlsxBase64: file, previewDigest: p.digest, opKey: randomUUID() };
+      // 查回：没导过的查不到；确认作废以后，原请求晚到也不导
+      expect((await api(ctx.app, ctx.owner, 'GET', `/api/erp/ops/${body.opKey}?type=price_import`)).body).toMatchObject({ found: false, abandoned: false });
+      expect((await api(ctx.app, ctx.owner, 'POST', `/api/erp/ops/${body.opKey}/abandon`, { type: 'price_import', summary: '演练' })).body).toMatchObject({ found: false, abandoned: true });
+      const late = await api(ctx.app, ctx.owner, 'POST', '/api/admin/price-catalog/import', body);
+      expect(late.status).toBe(409);
+      expect(late.body.error.code).toBe('OP_ABANDONED');
+      // 导过的查回能找到那份草稿
+      const ok = await api(ctx.app, ctx.owner, 'POST', '/api/admin/price-catalog/import', { ...body, opKey: randomUUID() });
+      expect(ok.status).toBe(201);
+      const [okOp] = await ctx.sql<{ opKey: string }[]>`SELECT op_key FROM price_catalog_import_ops WHERE set_id = ${ok.body.id}`;
+      expect((await api(ctx.app, ctx.owner, 'GET', `/api/erp/ops/${okOp!.opKey}?type=price_import`)).body).toMatchObject({ found: true, refId: ok.body.id });
+      // 回滚作废后原请求不生效；店员不能查回
+      const rb = randomUUID();
+      await api(ctx.app, ctx.owner, 'POST', `/api/erp/ops/${rb}/abandon`, { type: 'price_rollback' });
+      const ov = (await api(ctx.app, ctx.owner, 'GET', '/api/admin/price-catalog')).body as PriceCatalogOverview;
+      const r = await api(ctx.app, ctx.owner, 'POST', '/api/admin/price-catalog/rollback', { activeId: ov.active!.id, reason: '演练', opKey: rb });
+      expect(r.body.error.code).toBe('OP_ABANDONED');
+      expect((await api(ctx.app, ctx.clerk, 'GET', `/api/erp/ops/${rb}?type=price_rollback`)).status).toBe(403);
+
+      for (const bad of ['39/0min', '39/3000min']) {
+        const issues = (await issuesOf({ 娱乐价格: ent([['台球', 4, bad, '加钟/19.9']]) })).filter((i) => i.level === 'error');
+        expect(issues[0]).toMatchObject({ row: 3, field: '价格' });
+      }
+
+      const party = sheet(
+        '房间价格',
+        [
+          ['房型', '总数', '收费参考', null, '备注'],
+          ...Array.from({ length: 30 }, (_, i): Row => [i === 0 ? '轰趴房' : null, i === 0 ? '9间' : null, '6小时：999', null, `${i + 40}平（H2${String(i).padStart(2, '0')})`]),
+        ],
+        ['A2:A31', 'B2:B31'],
+      );
+      const tooMany = await preview(workbook({ 房间价格: party }));
+      expect(tooMany.status).toBe(422);
+      expect(tooMany.body.error.code).toBe('IMPORT_FILE_INVALID');
+    });
   });
 
-  it('草稿与生效对比：只改了分档价格（客房大房间、轰趴房非最低档）也算改价', async () => {
-    const p = (await preview(workbook())).body as PriceImportPreview;
-    const guest = find(p, '客房');
-    const changed = p.entries.map((e) => (e.name === '客房' ? { ...e, variants: e.variants.map((v, i) => (i === 1 ? { ...v, priceCents: 79900 } : v)) } : e));
-    expect(guest.variants.length).toBeGreaterThan(1);
-    expect(diffPriceCatalogs(changed, p.entries).map((d) => [d.change, d.draft?.name])).toEqual([['changed', '客房']]);
-  });
+  test('房间金额、封顶规则与草稿切换', async ({ step }) => {
+    await step('第四轮审查：房间价格多写了小数位整段报错（不截出其中一段）；基础价含的时长改了也算改价', async () => {
+      const rooms = (price: string, rule: string | null, type = '客房') =>
+        sheet('房间价格', [
+          ['房型', '总数', '收费参考', null, '备注'],
+          [type, '7间', price, rule, 'R01-R07'],
+        ]);
+      const guest = (await issuesOf({ 房间价格: rooms('小房间 599.999/晚\n大房间 699/晚', '399/3小时') })).filter((i) => i.level === 'error');
+      expect(guest[0]).toMatchObject({ sheet: '房间价格', row: 2, field: '收费参考' });
+      expect(guest[0]!.message).toContain('599.999');
+      const party = (await issuesOf({ 房间价格: rooms('6小时：999.999\n12小时 ：1599', null, '轰趴房') })).filter((i) => i.level === 'error');
+      expect(party[0]!.message).toContain('999.999');
 
-  it('第二轮审查：导入查重与编辑同一个键、时段的分钟要合法、表格行数上限、改分档价主价格跟着变', async () => {
-    // 导入查重与编辑同一个键：不管空格（3c 以前用的是零点菜品那张，改用按摩）
-    const twins = sheet('按摩及助浴价格', [
-      ['板块分类', '编号', '项目名称', '类型', '时长', '专业价', '资深价', '核心针对人群', '服务操作内容', '项目亮点'],
-      ['康疗', 1, '古法中式', '房间', '80min', 499, 599],
-      [null, 2, '古法 中式', '房间', '80min', 599, 699],
-    ]);
-    expect((await issuesOf({ 按摩及助浴价格: twins })).find((i) => i.level === 'error')).toMatchObject({ row: 3, field: '项目名称' });
+      const p = (await preview(workbook())).body as PriceImportPreview;
+      const ball = find(p, '台球');
+      const shorter = p.entries.map((e) => (e.name === '台球' ? { ...e, durationMinutes: 60 } : e));
+      expect(diffPriceCatalogs(shorter, p.entries).map((d) => [d.change, d.draft?.name])).toEqual([['changed', '台球']]);
+      expect(ball.durationMinutes).toBe(120);
+    });
+    await step('第五轮审查：单条改动带操作编号（重提只记一次、作废后不生效）；按摩表少了「资深价」列报错；房间分档 0 小时报错', async () => {
+      const ov = (await api(ctx.app, ctx.owner, 'GET', '/api/admin/price-catalog')).body as PriceCatalogOverview;
+      const setId = (ov.draft ?? ov.active)!.id;
+      const live = (await api(ctx.app, ctx.owner, 'GET', `/api/admin/price-catalog/sets/${setId}`)).body as PriceCatalogSet;
+      const item = live.entries.find((e) => e.sheet === 'entertainment' && e.active)!;
+      const opKey = randomUUID();
+      const body = { ...item, extraPriceCents: (item.extraPriceCents ?? 1000) + 100, extraMinutes: item.extraMinutes ?? 60, opKey };
+      const first = await api(ctx.app, ctx.owner, 'POST', `/api/admin/price-catalog/entries/${item.id}`, body);
+      expect(first.status, JSON.stringify(first.body)).toBe(200);
+      // 原样重提（版本号已经旧了）：返回这一项现在的样子，不再写一次、不报版本冲突
+      const again = await api(ctx.app, ctx.owner, 'POST', `/api/admin/price-catalog/entries/${item.id}`, body);
+      expect(again.status).toBe(200);
+      expect(again.body.version).toBe(first.body.version);
+      const [logged] = await ctx.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM price_catalog_changes WHERE op_key = ${opKey}`;
+      expect(logged!.n).toBe(1);
+      expect((await api(ctx.app, ctx.owner, 'GET', `/api/erp/ops/${opKey}?type=price_entry`)).body).toMatchObject({ found: true, refId: item.id });
+      // 作废过的编号：原请求晚到也不改
+      const fenced = randomUUID();
+      await api(ctx.app, ctx.owner, 'POST', `/api/erp/ops/${fenced}/abandon`, { type: 'price_entry' });
+      const late = await api(ctx.app, ctx.owner, 'POST', `/api/admin/price-catalog/entries/${item.id}/active`, { version: first.body.version, active: false, opKey: fenced });
+      expect(late.body.error.code).toBe('OP_ABANDONED');
+      // 缺编号不改
+      expect((await api(ctx.app, ctx.owner, 'POST', `/api/admin/price-catalog/entries/${item.id}`, { ...first.body })).status).toBe(400);
 
-    expect(windowOf('7:99--10:00')).toBeNull();
-    expect(windowOf('24:00--2:00')).toBeNull();
-    expect(windowOf('23：30--2：00')).toEqual([1410, 120]);
-
-    const many = sheet('娱乐价格', [['类型', '数量', '价格', '备注'], ...Array.from({ length: 2100 }, (_, i): Row => [`台${i}`, 1, 39, null])]);
-    const tooMany = await preview(workbook({ 娱乐价格: many }));
-    expect(tooMany.status).toBe(422);
-    expect(tooMany.body.error.code).toBe('IMPORT_FILE_INVALID');
-
-    // 改客房小房间的过夜价：主价格（过夜价里最低的）跟着变
-    const draft = (await api(ctx.app, ctx.owner, 'GET', `/api/admin/price-catalog/sets/${((await api(ctx.app, ctx.owner, 'GET', '/api/admin/price-catalog')).body as PriceCatalogOverview).draft!.id}`))
-      .body as PriceCatalogSet;
-    const guest = draft.entries.find((e) => e.name === '客房')!;
-    expect(guest.priceCents).toBe(59900);
-    const variants = guest.variants.map((v) => (v.unit === '晚' && v.priceCents === 59900 ? { ...v, priceCents: 79900 } : v));
-    const saved = await api(ctx.app, ctx.owner, 'POST', `/api/admin/price-catalog/entries/${guest.id}`, { ...guest, variants, opKey: randomUUID() });
-    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
-    expect(saved.body.priceCents).toBe(69900);
-  });
-
-  it('第三轮审查：导入、回滚接上「结果待确认」（查回、确认作废后原请求不再生效）；娱乐价格时长不合法报错；轰趴房合并行过多整份拒绝', async () => {
-    const file = workbook();
-    const p = (await preview(file)).body as PriceImportPreview & { digest: string };
-    const body = { fileName: '作废.xlsx', xlsxBase64: file, previewDigest: p.digest, opKey: randomUUID() };
-    // 查回：没导过的查不到；确认作废以后，原请求晚到也不导
-    expect((await api(ctx.app, ctx.owner, 'GET', `/api/erp/ops/${body.opKey}?type=price_import`)).body).toMatchObject({ found: false, abandoned: false });
-    expect((await api(ctx.app, ctx.owner, 'POST', `/api/erp/ops/${body.opKey}/abandon`, { type: 'price_import', summary: '演练' })).body).toMatchObject({ found: false, abandoned: true });
-    const late = await api(ctx.app, ctx.owner, 'POST', '/api/admin/price-catalog/import', body);
-    expect(late.status).toBe(409);
-    expect(late.body.error.code).toBe('OP_ABANDONED');
-    // 导过的查回能找到那份草稿
-    const ok = await api(ctx.app, ctx.owner, 'POST', '/api/admin/price-catalog/import', { ...body, opKey: randomUUID() });
-    expect(ok.status).toBe(201);
-    const [okOp] = await ctx.sql<{ opKey: string }[]>`SELECT op_key FROM price_catalog_import_ops WHERE set_id = ${ok.body.id}`;
-    expect((await api(ctx.app, ctx.owner, 'GET', `/api/erp/ops/${okOp!.opKey}?type=price_import`)).body).toMatchObject({ found: true, refId: ok.body.id });
-    // 回滚作废后原请求不生效；店员不能查回
-    const rb = randomUUID();
-    await api(ctx.app, ctx.owner, 'POST', `/api/erp/ops/${rb}/abandon`, { type: 'price_rollback' });
-    const ov = (await api(ctx.app, ctx.owner, 'GET', '/api/admin/price-catalog')).body as PriceCatalogOverview;
-    const r = await api(ctx.app, ctx.owner, 'POST', '/api/admin/price-catalog/rollback', { activeId: ov.active!.id, reason: '演练', opKey: rb });
-    expect(r.body.error.code).toBe('OP_ABANDONED');
-    expect((await api(ctx.app, ctx.clerk, 'GET', `/api/erp/ops/${rb}?type=price_rollback`)).status).toBe(403);
-
-    for (const bad of ['39/0min', '39/3000min']) {
-      const issues = (await issuesOf({ 娱乐价格: ent([['台球', 4, bad, '加钟/19.9']]) })).filter((i) => i.level === 'error');
-      expect(issues[0]).toMatchObject({ row: 3, field: '价格' });
-    }
-
-    const party = sheet(
-      '房间价格',
-      [
-        ['房型', '总数', '收费参考', null, '备注'],
-        ...Array.from({ length: 30 }, (_, i): Row => [i === 0 ? '轰趴房' : null, i === 0 ? '9间' : null, '6小时：999', null, `${i + 40}平（H2${String(i).padStart(2, '0')})`]),
-      ],
-      ['A2:A31', 'B2:B31'],
-    );
-    const tooMany = await preview(workbook({ 房间价格: party }));
-    expect(tooMany.status).toBe(422);
-    expect(tooMany.body.error.code).toBe('IMPORT_FILE_INVALID');
-  });
-
-  it('第四轮审查：房间价格多写了小数位整段报错（不截出其中一段）；基础价含的时长改了也算改价', async () => {
-    const rooms = (price: string, rule: string | null, type = '客房') =>
-      sheet('房间价格', [
-        ['房型', '总数', '收费参考', null, '备注'],
-        [type, '7间', price, rule, 'R01-R07'],
+      const massage = sheet('按摩及助浴价格', [
+        ['板块分类', '编号', '项目名称', '类型', '时长', '专业价', '资深价格'],
+        ['康疗', 1, '古法中式', '房间', '80min', 499, 599],
       ]);
-    const guest = (await issuesOf({ 房间价格: rooms('小房间 599.999/晚\n大房间 699/晚', '399/3小时') })).filter((i) => i.level === 'error');
-    expect(guest[0]).toMatchObject({ sheet: '房间价格', row: 2, field: '收费参考' });
-    expect(guest[0]!.message).toContain('599.999');
-    const party = (await issuesOf({ 房间价格: rooms('6小时：999.999\n12小时 ：1599', null, '轰趴房') })).filter((i) => i.level === 'error');
-    expect(party[0]!.message).toContain('999.999');
+      const head = (await issuesOf({ 按摩及助浴价格: massage })).filter((i) => i.level === 'error');
+      expect(head[0]).toMatchObject({ sheet: '按摩及助浴价格', row: 1, field: '表头' });
+      expect(head[0]!.message).toContain('资深价');
 
-    const p = (await preview(workbook())).body as PriceImportPreview;
-    const ball = find(p, '台球');
-    const shorter = p.entries.map((e) => (e.name === '台球' ? { ...e, durationMinutes: 60 } : e));
-    expect(diffPriceCatalogs(shorter, p.entries).map((d) => [d.change, d.draft?.name])).toEqual([['changed', '台球']]);
-    expect(ball.durationMinutes).toBe(120);
-  });
+      const rooms = (price: string, rule: string | null, type: string) =>
+        sheet('房间价格', [
+          ['房型', '总数', '收费参考', null, '备注'],
+          [type, '7间', price, rule, 'R01-R07'],
+        ]);
+      for (const [price, rule, type] of [
+        ['6小时：999\n0小时：999', null, '轰趴房'],
+        ['小房间 599/晚', '499/0小时', '客房'],
+      ] as const) {
+        const errs = (await issuesOf({ 房间价格: rooms(price, rule, type) })).filter((i) => i.level === 'error');
+        expect(errs[0], `${type} ${price} ${rule}`).toMatchObject({ sheet: '房间价格', row: 2 });
+      }
+    });
+    await step('第六轮审查：切换生效、放弃草稿带操作编号（重提什么都不改、作废后不生效）；娱乐表名称重复报错；按摩表说明列少了报错', async () => {
+      const file = workbook();
+      const p = (await preview(file)).body as PriceImportPreview & { digest: string };
+      const draft = (await api(ctx.app, ctx.owner, 'POST', '/api/admin/price-catalog/import', { fileName: '第六轮.xlsx', xlsxBase64: file, previewDigest: p.digest, opKey: randomUUID() }))
+        .body as PriceCatalogSet;
+      const opKey = randomUUID();
+      const on = await api(ctx.app, ctx.owner, 'POST', '/api/admin/price-catalog/activate', { draftId: draft.id, countReason: '演练', opKey });
+      expect(on.status, JSON.stringify(on.body)).toBe(200);
+      // 原样重提：什么都不改，返回现在的样子（不报「草稿已经变了」）
+      const again = await api(ctx.app, ctx.owner, 'POST', '/api/admin/price-catalog/activate', { draftId: draft.id, countReason: '演练', opKey });
+      expect(again.status).toBe(200);
+      expect(again.body.active.id).toBe(draft.id);
+      expect((await api(ctx.app, ctx.owner, 'GET', `/api/erp/ops/${opKey}?type=price_set`)).body).toMatchObject({ found: true, refId: draft.id });
+      // 放弃草稿：作废过的编号原请求晚到也不删
+      const next = (await api(ctx.app, ctx.owner, 'POST', '/api/admin/price-catalog/import', { fileName: '第六轮二.xlsx', xlsxBase64: file, previewDigest: p.digest, opKey: randomUUID() }))
+        .body as PriceCatalogSet;
+      const fenced = randomUUID();
+      await api(ctx.app, ctx.owner, 'POST', `/api/erp/ops/${fenced}/abandon`, { type: 'price_set' });
+      expect((await api(ctx.app, ctx.owner, 'POST', '/api/admin/price-catalog/discard', { draftId: next.id, opKey: fenced })).body.error.code).toBe('OP_ABANDONED');
+      expect(((await api(ctx.app, ctx.owner, 'GET', '/api/admin/price-catalog')).body as PriceCatalogOverview).draft!.id).toBe(next.id);
+      const drop = randomUUID();
+      expect((await api(ctx.app, ctx.owner, 'POST', '/api/admin/price-catalog/discard', { draftId: next.id, opKey: drop })).status).toBe(200);
+      expect((await api(ctx.app, ctx.owner, 'POST', '/api/admin/price-catalog/discard', { draftId: next.id, opKey: drop })).status).toBe(200);
+      expect((await api(ctx.app, ctx.owner, 'GET', `/api/erp/ops/${drop}?type=price_set`)).body).toMatchObject({ found: true });
+      // 缺编号不切换
+      expect((await api(ctx.app, ctx.owner, 'POST', '/api/admin/price-catalog/activate', { draftId: next.id })).status).toBe(400);
 
-  it('第五轮审查：单条改动带操作编号（重提只记一次、作废后不生效）；按摩表少了「资深价」列报错；房间分档 0 小时报错', async () => {
-    const ov = (await api(ctx.app, ctx.owner, 'GET', '/api/admin/price-catalog')).body as PriceCatalogOverview;
-    const setId = (ov.draft ?? ov.active)!.id;
-    const live = (await api(ctx.app, ctx.owner, 'GET', `/api/admin/price-catalog/sets/${setId}`)).body as PriceCatalogSet;
-    const item = live.entries.find((e) => e.sheet === 'entertainment' && e.active)!;
-    const opKey = randomUUID();
-    const body = { ...item, extraPriceCents: (item.extraPriceCents ?? 1000) + 100, extraMinutes: item.extraMinutes ?? 60, opKey };
-    const first = await api(ctx.app, ctx.owner, 'POST', `/api/admin/price-catalog/entries/${item.id}`, body);
-    expect(first.status, JSON.stringify(first.body)).toBe(200);
-    // 原样重提（版本号已经旧了）：返回这一项现在的样子，不再写一次、不报版本冲突
-    const again = await api(ctx.app, ctx.owner, 'POST', `/api/admin/price-catalog/entries/${item.id}`, body);
-    expect(again.status).toBe(200);
-    expect(again.body.version).toBe(first.body.version);
-    const [logged] = await ctx.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM price_catalog_changes WHERE op_key = ${opKey}`;
-    expect(logged!.n).toBe(1);
-    expect((await api(ctx.app, ctx.owner, 'GET', `/api/erp/ops/${opKey}?type=price_entry`)).body).toMatchObject({ found: true, refId: item.id });
-    // 作废过的编号：原请求晚到也不改
-    const fenced = randomUUID();
-    await api(ctx.app, ctx.owner, 'POST', `/api/erp/ops/${fenced}/abandon`, { type: 'price_entry' });
-    const late = await api(ctx.app, ctx.owner, 'POST', `/api/admin/price-catalog/entries/${item.id}/active`, { version: first.body.version, active: false, opKey: fenced });
-    expect(late.body.error.code).toBe('OP_ABANDONED');
-    // 缺编号不改
-    expect((await api(ctx.app, ctx.owner, 'POST', `/api/admin/price-catalog/entries/${item.id}`, { ...first.body })).status).toBe(400);
+      const dupe = (
+        await issuesOf({
+          娱乐价格: ent([
+            ['台球', 4, '39/2h', '加钟/19.9'],
+            ['台 球', 4, '49/2h', '加钟/19.9'],
+          ]),
+        })
+      ).filter((i) => i.level === 'error');
+      expect(dupe[0]).toMatchObject({ sheet: '娱乐价格', row: 4, field: '名称' });
+      expect(dupe[0]!.message).toContain('第 3 行');
 
-    const massage = sheet('按摩及助浴价格', [
-      ['板块分类', '编号', '项目名称', '类型', '时长', '专业价', '资深价格'],
-      ['康疗', 1, '古法中式', '房间', '80min', 499, 599],
-    ]);
-    const head = (await issuesOf({ 按摩及助浴价格: massage })).filter((i) => i.level === 'error');
-    expect(head[0]).toMatchObject({ sheet: '按摩及助浴价格', row: 1, field: '表头' });
-    expect(head[0]!.message).toContain('资深价');
-
-    const rooms = (price: string, rule: string | null, type: string) =>
-      sheet('房间价格', [
-        ['房型', '总数', '收费参考', null, '备注'],
-        [type, '7间', price, rule, 'R01-R07'],
+      const massage = sheet('按摩及助浴价格', [
+        ['板块分类', '编号', '项目名称', '类型', '时长', '专业价', '资深价', '核心针对人', '服务操作内容', '项目亮点'],
+        ['康疗', 1, '古法中式', '房间', '80min', 499, 599, '久坐办公'],
       ]);
-    for (const [price, rule, type] of [
-      ['6小时：999\n0小时：999', null, '轰趴房'],
-      ['小房间 599/晚', '499/0小时', '客房'],
-    ] as const) {
-      const errs = (await issuesOf({ 房间价格: rooms(price, rule, type) })).filter((i) => i.level === 'error');
-      expect(errs[0], `${type} ${price} ${rule}`).toMatchObject({ sheet: '房间价格', row: 2 });
-    }
+      expect((await issuesOf({ 按摩及助浴价格: massage })).find((i) => i.level === 'error')!.message).toContain('核心针对人群');
+    });
+    await step('第七轮审查：房间分档写了不合法的金额报错；只改计价单位也算改价', async () => {
+      const rooms = (price: string, rule: string | null, type: string) =>
+        sheet('房间价格', [
+          ['房型', '总数', '收费参考', null, '备注'],
+          [type, '9间', price, rule, 'H201-H209'],
+        ]);
+      for (const [price, rule] of [
+        ['6小时：0\n12小时：1599', null],
+        ['6小时：999\n12小时：1599', '包天：0'],
+      ] as const) {
+        const errs = (await issuesOf({ 房间价格: rooms(price, rule, '轰趴房') })).filter((i) => i.level === 'error');
+        expect(errs[0], `${price} ${rule}`).toMatchObject({ sheet: '房间价格', row: 2, field: '收费参考' });
+      }
+      const p = (await preview(workbook())).body as PriceImportPreview;
+      const changed = p.entries.map((e) => (e.name === '餐饮包房' ? { ...e, unit: '桌' } : e));
+      expect(diffPriceCatalogs(changed, p.entries).map((d) => [d.change, d.draft?.name])).toEqual([['changed', '餐饮包房']]);
+    });
+    await step('第八轮审查：房间写了封顶 / 超时却金额不对，报错（不当成没有封顶、没有超时价）', async () => {
+      const rooms = (rule: string, type = 'spa房', price = '399/2H起开') =>
+        sheet('房间价格', [
+          ['房型', '总数', '收费参考', null, '备注'],
+          [type, '3间', price, rule, 'S301-S303'],
+        ]);
+      for (const rule of ['超时199/H\n0封顶过夜', '超时0/H\n999封顶过夜']) {
+        const errs = (await issuesOf({ 房间价格: rooms(rule) })).filter((i) => i.level === 'error');
+        expect(errs[0], rule).toMatchObject({ sheet: '房间价格', row: 2, field: '收费参考' });
+      }
+      const dining = (await issuesOf({ 房间价格: rooms('或者套餐低消', '餐饮包房', '688元/位\n次日11：00退房，超出按照0元/小时收费。') })).filter((i) => i.level === 'error');
+      expect(dining[0]).toMatchObject({ row: 2, field: '收费参考' });
+    });
   });
 
-  it('第六轮审查：切换生效、放弃草稿带操作编号（重提什么都不改、作废后不生效）；娱乐表名称重复报错；按摩表说明列少了报错', async () => {
-    const file = workbook();
-    const p = (await preview(file)).body as PriceImportPreview & { digest: string };
-    const draft = (await api(ctx.app, ctx.owner, 'POST', '/api/admin/price-catalog/import', { fileName: '第六轮.xlsx', xlsxBase64: file, previewDigest: p.digest, opKey: randomUUID() }))
-      .body as PriceCatalogSet;
-    const opKey = randomUUID();
-    const on = await api(ctx.app, ctx.owner, 'POST', '/api/admin/price-catalog/activate', { draftId: draft.id, countReason: '演练', opKey });
-    expect(on.status, JSON.stringify(on.body)).toBe(200);
-    // 原样重提：什么都不改，返回现在的样子（不报「草稿已经变了」）
-    const again = await api(ctx.app, ctx.owner, 'POST', '/api/admin/price-catalog/activate', { draftId: draft.id, countReason: '演练', opKey });
-    expect(again.status).toBe(200);
-    expect(again.body.active.id).toBe(draft.id);
-    expect((await api(ctx.app, ctx.owner, 'GET', `/api/erp/ops/${opKey}?type=price_set`)).body).toMatchObject({ found: true, refId: draft.id });
-    // 放弃草稿：作废过的编号原请求晚到也不删
-    const next = (await api(ctx.app, ctx.owner, 'POST', '/api/admin/price-catalog/import', { fileName: '第六轮二.xlsx', xlsxBase64: file, previewDigest: p.digest, opKey: randomUUID() }))
-      .body as PriceCatalogSet;
-    const fenced = randomUUID();
-    await api(ctx.app, ctx.owner, 'POST', `/api/erp/ops/${fenced}/abandon`, { type: 'price_set' });
-    expect((await api(ctx.app, ctx.owner, 'POST', '/api/admin/price-catalog/discard', { draftId: next.id, opKey: fenced })).body.error.code).toBe('OP_ABANDONED');
-    expect(((await api(ctx.app, ctx.owner, 'GET', '/api/admin/price-catalog')).body as PriceCatalogOverview).draft!.id).toBe(next.id);
-    const drop = randomUUID();
-    expect((await api(ctx.app, ctx.owner, 'POST', '/api/admin/price-catalog/discard', { draftId: next.id, opKey: drop })).status).toBe(200);
-    expect((await api(ctx.app, ctx.owner, 'POST', '/api/admin/price-catalog/discard', { draftId: next.id, opKey: drop })).status).toBe(200);
-    expect((await api(ctx.app, ctx.owner, 'GET', `/api/erp/ops/${drop}?type=price_set`)).body).toMatchObject({ found: true });
-    // 缺编号不切换
-    expect((await api(ctx.app, ctx.owner, 'POST', '/api/admin/price-catalog/activate', { draftId: next.id })).status).toBe(400);
-
-    const dupe = (
-      await issuesOf({
-        娱乐价格: ent([
-          ['台球', 4, '39/2h', '加钟/19.9'],
-          ['台 球', 4, '49/2h', '加钟/19.9'],
-        ]),
-      })
-    ).filter((i) => i.level === 'error');
-    expect(dupe[0]).toMatchObject({ sheet: '娱乐价格', row: 4, field: '名称' });
-    expect(dupe[0]!.message).toContain('第 3 行');
-
-    const massage = sheet('按摩及助浴价格', [
-      ['板块分类', '编号', '项目名称', '类型', '时长', '专业价', '资深价', '核心针对人', '服务操作内容', '项目亮点'],
-      ['康疗', 1, '古法中式', '房间', '80min', 499, 599, '久坐办公'],
-    ]);
-    expect((await issuesOf({ 按摩及助浴价格: massage })).find((i) => i.level === 'error')!.message).toContain('核心针对人群');
-  });
-
-  it('第七轮审查：房间分档写了不合法的金额报错；只改计价单位也算改价', async () => {
-    const rooms = (price: string, rule: string | null, type: string) =>
-      sheet('房间价格', [
-        ['房型', '总数', '收费参考', null, '备注'],
-        [type, '9间', price, rule, 'H201-H209'],
+  test('包房超时、分档和停用同名项', async ({ step }) => {
+    await step('第九轮审查：餐饮包房「超出按照」金额认不出来报错；适用时段、是否含餐改了也算改价', async () => {
+      const dining = (rule: string) =>
+        sheet('房间价格', [
+          ['房型', '总数', '收费参考', null, '备注'],
+          ['餐饮包房', '5间', `688元/位\n次日11：00退房，${rule}`, null, '2楼：V999'],
+        ]);
+      for (const rule of ['超出按照-588元/小时收费。', '超出按照另议收费。']) {
+        expect(
+          (await issuesOf({ 房间价格: dining(rule) })).find((i) => i.level === 'error'),
+          rule,
+        ).toMatchObject({ row: 2, field: '收费参考' });
+      }
+      const p = (await preview(workbook())).body as PriceImportPreview;
+      // 时段、是否含餐改了也算改动（1206-03 起价目表里没有门票、餐票，用台球改这两样核对）
+      const pool = p.entries.find((e) => e.name === '台球')!;
+      const later = p.entries.map((e) => (e === pool ? { ...e, windowStart: (e.windowStart ?? 0) + 30 } : e));
+      expect(diffPriceCatalogs(later, p.entries).map((d) => [d.change, d.draft?.name])).toEqual([['changed', pool.name]]);
+      const meal = p.entries.map((e) => (e === pool ? { ...e, includesMeal: !e.includesMeal } : e));
+      expect(diffPriceCatalogs(meal, p.entries)).toHaveLength(1);
+    });
+    await step('第十轮审查：房间金额写成负数报错（不丢掉负号当正价）', async () => {
+      const rooms = (type: string, price: string, rule: string | null) =>
+        sheet('房间价格', [
+          ['房型', '总数', '收费参考', null, '备注'],
+          [type, '3间', price, rule, 'S301-S303'],
+        ]);
+      for (const [type, price, rule] of [
+        ['客房', '小房间 -599/晚\n大房间 699/晚', '399/3小时'],
+        ['spa房', '399/2H起开', '超时199/H\n-999封顶过夜'],
+      ] as const) {
+        const errs = (await issuesOf({ 房间价格: rooms(type, price, rule) })).filter((i) => i.level === 'error');
+        expect(errs[0], price).toMatchObject({ row: 2, field: '收费参考' });
+        expect(errs[0]!.message).toContain('负数');
+      }
+    });
+    await step('第十一轮审查：轰趴房有一行分档认不出来，报错（不只留下认得的档）', async () => {
+      const party = (price: string, rule: string | null) =>
+        sheet('房间价格', [
+          ['房型', '总数', '收费参考', null, '备注'],
+          ['轰趴房', '9间', price, rule, '70平（H203-209) 4人位'],
+        ]);
+      for (const [price, rule] of [
+        ['6小时：999\n12小时：abc', null],
+        ['6小时：999\n12小时：1599', '包天：另议'],
+      ] as const) {
+        const errs = (await issuesOf({ 房间价格: party(price, rule) })).filter((i) => i.level === 'error');
+        expect(errs[0], `${price} ${rule}`).toMatchObject({ row: 2, field: '收费参考' });
+      }
+    });
+    await step('第十三轮审查：客房过夜价 / 钟点价有一行认不出、两列个数对不上、负数，报错（不跳过再按先后配对）；条目与分档过多', async () => {
+      const guest = (price: string, rule: string | null) =>
+        sheet('房间价格', [
+          ['房型', '总数', '收费参考', null, '备注'],
+          ['客房', '7间', price, rule, 'R01-R07'],
+        ]);
+      for (const [price, rule] of [
+        ['小房间 599/晚\n大房间 699/晚', 'abc/3小时\n499/3小时'],
+        ['小房间 599/晚\n大房间 699/晚', '499/3小时'],
+        ['小房间 599/晚\n大房间 另议', '399/3小时\n499/3小时'],
+        ['小房间 -599/晚\n大房间 699/晚', null],
+      ] as const) {
+        const errs = (await issuesOf({ 房间价格: guest(price, rule) })).filter((i) => i.level === 'error');
+        expect(errs[0], `${price} ${rule}`).toMatchObject({ row: 2, field: '收费参考' });
+      }
+      // 正常的照旧：大小房各一档过夜价、一档钟点价，钟点价配给对的房
+      const ok = await preview(workbook({ 房间价格: guest('小房间 599/晚\n大房间 699/晚', '399/3小时\n499/3小时') }));
+      const room = find(ok.body as PriceImportPreview, '客房');
+      expect(room.variants.map((v) => [v.label, v.priceCents])).toEqual([
+        ['小房间 过夜', 59900],
+        ['大房间 过夜', 69900],
+        ['小房间 3小时', 39900],
+        ['大房间 3小时', 49900],
       ]);
-    for (const [price, rule] of [
-      ['6小时：0\n12小时：1599', null],
-      ['6小时：999\n12小时：1599', '包天：0'],
-    ] as const) {
-      const errs = (await issuesOf({ 房间价格: rooms(price, rule, '轰趴房') })).filter((i) => i.level === 'error');
-      expect(errs[0], `${price} ${rule}`).toMatchObject({ sheet: '房间价格', row: 2, field: '收费参考' });
-    }
-    const p = (await preview(workbook())).body as PriceImportPreview;
-    const changed = p.entries.map((e) => (e.name === '餐饮包房' ? { ...e, unit: '桌' } : e));
-    expect(diffPriceCatalogs(changed, p.entries).map((d) => [d.change, d.draft?.name])).toEqual([['changed', '餐饮包房']]);
-  });
 
-  it('第八轮审查：房间写了封顶 / 超时却金额不对，报错（不当成没有封顶、没有超时价）', async () => {
-    const rooms = (rule: string, type = 'spa房', price = '399/2H起开') =>
-      sheet('房间价格', [
+      // 一项的分档太多（一格写了 21 个位价，超过页面编辑的上限 20 档）：报错
+      const many = Array.from({ length: 21 }, (_, i) => `${600 + i}元/位`).join('\n');
+      const dining = sheet('房间价格', [
         ['房型', '总数', '收费参考', null, '备注'],
-        [type, '3间', price, rule, 'S301-S303'],
+        ['餐饮包房', '5间', many, null, 'V999'],
       ]);
-    for (const rule of ['超时199/H\n0封顶过夜', '超时0/H\n999封顶过夜']) {
-      const errs = (await issuesOf({ 房间价格: rooms(rule) })).filter((i) => i.level === 'error');
-      expect(errs[0], rule).toMatchObject({ sheet: '房间价格', row: 2, field: '收费参考' });
-    }
-    const dining = (await issuesOf({ 房间价格: rooms('或者套餐低消', '餐饮包房', '688元/位\n次日11：00退房，超出按照0元/小时收费。') })).filter((i) => i.level === 'error');
-    expect(dining[0]).toMatchObject({ row: 2, field: '收费参考' });
-  });
-
-  it('第九轮审查：餐饮包房「超出按照」金额认不出来报错；适用时段、是否含餐改了也算改价', async () => {
-    const dining = (rule: string) =>
-      sheet('房间价格', [
-        ['房型', '总数', '收费参考', null, '备注'],
-        ['餐饮包房', '5间', `688元/位\n次日11：00退房，${rule}`, null, '2楼：V999'],
-      ]);
-    for (const rule of ['超出按照-588元/小时收费。', '超出按照另议收费。']) {
-      expect(
-        (await issuesOf({ 房间价格: dining(rule) })).find((i) => i.level === 'error'),
-        rule,
-      ).toMatchObject({ row: 2, field: '收费参考' });
-    }
-    const p = (await preview(workbook())).body as PriceImportPreview;
-    // 时段、是否含餐改了也算改动（1206-03 起价目表里没有门票、餐票，用台球改这两样核对）
-    const pool = p.entries.find((e) => e.name === '台球')!;
-    const later = p.entries.map((e) => (e === pool ? { ...e, windowStart: (e.windowStart ?? 0) + 30 } : e));
-    expect(diffPriceCatalogs(later, p.entries).map((d) => [d.change, d.draft?.name])).toEqual([['changed', pool.name]]);
-    const meal = p.entries.map((e) => (e === pool ? { ...e, includesMeal: !e.includesMeal } : e));
-    expect(diffPriceCatalogs(meal, p.entries)).toHaveLength(1);
-  });
-
-  it('第十轮审查：房间金额写成负数报错（不丢掉负号当正价）', async () => {
-    const rooms = (type: string, price: string, rule: string | null) =>
-      sheet('房间价格', [
-        ['房型', '总数', '收费参考', null, '备注'],
-        [type, '3间', price, rule, 'S301-S303'],
-      ]);
-    for (const [type, price, rule] of [
-      ['客房', '小房间 -599/晚\n大房间 699/晚', '399/3小时'],
-      ['spa房', '399/2H起开', '超时199/H\n-999封顶过夜'],
-    ] as const) {
-      const errs = (await issuesOf({ 房间价格: rooms(type, price, rule) })).filter((i) => i.level === 'error');
-      expect(errs[0], price).toMatchObject({ row: 2, field: '收费参考' });
-      expect(errs[0]!.message).toContain('负数');
-    }
-  });
-
-  it('第十一轮审查：轰趴房有一行分档认不出来，报错（不只留下认得的档）', async () => {
-    const party = (price: string, rule: string | null) =>
-      sheet('房间价格', [
-        ['房型', '总数', '收费参考', null, '备注'],
-        ['轰趴房', '9间', price, rule, '70平（H203-209) 4人位'],
-      ]);
-    for (const [price, rule] of [
-      ['6小时：999\n12小时：abc', null],
-      ['6小时：999\n12小时：1599', '包天：另议'],
-    ] as const) {
-      const errs = (await issuesOf({ 房间价格: party(price, rule) })).filter((i) => i.level === 'error');
-      expect(errs[0], `${price} ${rule}`).toMatchObject({ row: 2, field: '收费参考' });
-    }
-  });
-
-  it('第十三轮审查：客房过夜价 / 钟点价有一行认不出、两列个数对不上、负数，报错（不跳过再按先后配对）；条目与分档过多', async () => {
-    const guest = (price: string, rule: string | null) =>
-      sheet('房间价格', [
-        ['房型', '总数', '收费参考', null, '备注'],
-        ['客房', '7间', price, rule, 'R01-R07'],
-      ]);
-    for (const [price, rule] of [
-      ['小房间 599/晚\n大房间 699/晚', 'abc/3小时\n499/3小时'],
-      ['小房间 599/晚\n大房间 699/晚', '499/3小时'],
-      ['小房间 599/晚\n大房间 另议', '399/3小时\n499/3小时'],
-      ['小房间 -599/晚\n大房间 699/晚', null],
-    ] as const) {
-      const errs = (await issuesOf({ 房间价格: guest(price, rule) })).filter((i) => i.level === 'error');
-      expect(errs[0], `${price} ${rule}`).toMatchObject({ row: 2, field: '收费参考' });
-    }
-    // 正常的照旧：大小房各一档过夜价、一档钟点价，钟点价配给对的房
-    const ok = await preview(workbook({ 房间价格: guest('小房间 599/晚\n大房间 699/晚', '399/3小时\n499/3小时') }));
-    const room = find(ok.body as PriceImportPreview, '客房');
-    expect(room.variants.map((v) => [v.label, v.priceCents])).toEqual([
-      ['小房间 过夜', 59900],
-      ['大房间 过夜', 69900],
-      ['小房间 3小时', 39900],
-      ['大房间 3小时', 49900],
-    ]);
-
-    // 一项的分档太多（一格写了 21 个位价，超过页面编辑的上限 20 档）：报错
-    const many = Array.from({ length: 21 }, (_, i) => `${600 + i}元/位`).join('\n');
-    const dining = sheet('房间价格', [
-      ['房型', '总数', '收费参考', null, '备注'],
-      ['餐饮包房', '5间', many, null, 'V999'],
-    ]);
-    expect((await issuesOf({ 房间价格: dining })).some((i) => i.level === 'error' && i.message.includes('超过 20 档'))).toBe(true);
-    // 整份认出的项过多：整份拒绝
-    const ents: Row[] = [['汤崎（宝安池里）'], ['类型', '数量', '价格', '备注']];
-    for (let i = 1; i <= 1990; i += 1) ents.push([`娱乐${i}`, 1, '39/2h', '加钟/19.9']);
-    const massage: Row[] = [['板块分类', '编号', '项目名称', '类型', '时长', '专业价', '资深价', '核心针对人群', '服务操作内容', '项目亮点']];
-    for (let i = 1; i <= 1100; i += 1) massage.push(['康疗', i, `项目${i}`, '房间', '80min', 499, 599]);
-    const res = await preview(workbook({ 娱乐价格: sheet('娱乐价格', ents), 按摩及助浴价格: sheet('按摩及助浴价格', massage) }));
-    expect(res.status).toBe(422);
-    expect(res.body.error).toMatchObject({ code: 'IMPORT_FILE_INVALID' });
-    expect(res.body.error.message).toContain('超过 3000 项');
-  });
-
-  it('第十二轮审查：同名的停用项不会盖掉在用项，在用项改价照样对比得出', async () => {
-    const p = (await preview(workbook())).body as PriceImportPreview;
-    const pool = find(p, '台球');
-    const retiredTwin = { ...pool, active: false, priceCents: 9900, sortOrder: pool.sortOrder + 100 };
-    const activeSide = [...p.entries, retiredTwin];
-    const draftSide = [...p.entries.map((e) => (e === pool ? { ...e, priceCents: 5800 } : e)), retiredTwin];
-    expect(diffPriceCatalogs(draftSide, activeSide).map((d) => [d.change, d.draft?.name, d.draft?.priceCents])).toEqual([['changed', '台球', 5800]]);
+      expect((await issuesOf({ 房间价格: dining })).some((i) => i.level === 'error' && i.message.includes('超过 20 档'))).toBe(true);
+      // 整份认出的项过多：整份拒绝
+      const ents: Row[] = [['汤崎（宝安池里）'], ['类型', '数量', '价格', '备注']];
+      for (let i = 1; i <= 1990; i += 1) ents.push([`娱乐${i}`, 1, '39/2h', '加钟/19.9']);
+      const massage: Row[] = [['板块分类', '编号', '项目名称', '类型', '时长', '专业价', '资深价', '核心针对人群', '服务操作内容', '项目亮点']];
+      for (let i = 1; i <= 1100; i += 1) massage.push(['康疗', i, `项目${i}`, '房间', '80min', 499, 599]);
+      const res = await preview(workbook({ 娱乐价格: sheet('娱乐价格', ents), 按摩及助浴价格: sheet('按摩及助浴价格', massage) }));
+      expect(res.status).toBe(422);
+      expect(res.body.error).toMatchObject({ code: 'IMPORT_FILE_INVALID' });
+      expect(res.body.error.message).toContain('超过 3000 项');
+    });
+    await step('第十二轮审查：同名的停用项不会盖掉在用项，在用项改价照样对比得出', async () => {
+      const p = (await preview(workbook())).body as PriceImportPreview;
+      const pool = find(p, '台球');
+      const retiredTwin = { ...pool, active: false, priceCents: 9900, sortOrder: pool.sortOrder + 100 };
+      const activeSide = [...p.entries, retiredTwin];
+      const draftSide = [...p.entries.map((e) => (e === pool ? { ...e, priceCents: 5800 } : e)), retiredTwin];
+      expect(diffPriceCatalogs(draftSide, activeSide).map((d) => [d.change, d.draft?.name, d.draft?.priceCents])).toEqual([['changed', '台球', 5800]]);
+    });
   });
 });
 
@@ -970,286 +960,288 @@ describe('价目表录入 第四批：对接收银项目', () => {
     Object.fromEntries((await ctx.sql<{ tier: string; price: number }[]>`SELECT tier, price FROM service_item_prices WHERE item_id = ${id} ORDER BY tier`).map((r) => [r.tier, Number(r.price)]));
   const link = (body: Record<string, unknown>) => api(ctx.app, ctx.owner, 'POST', '/api/admin/price-catalog/links', { opKey: randomUUID(), ...body });
 
-  it('按名称自动对接、手工对接 / 取消；切换、改价、回滚时收银项目的价跟着变，已开的单不变；后台价目不能另改对接了的项目的价', async () => {
-    // 前面几条用例切换生效时已经落过库：清掉，从「门店原有的收银项目」开始
-    await ctx.sql`DELETE FROM price_catalog_links`;
-    await ctx.sql`UPDATE service_items SET active = false, catalog_managed = false, catalog_key = NULL WHERE catalog_managed`;
-    const yoga = await item({ name: '瑜伽泰式', category: '按摩', prices: { standard: 50000 }, technicianRequired: true });
-    const pool = await item({ name: '台 球', category: '娱乐', price: 3000 });
-    const snooker1 = await item({ name: '斯诺克', category: '娱乐', price: 9000 });
-    const snooker2 = await item({ name: '斯诺克', category: '娱乐', price: 9100 });
-    await activateNew('对接演练上一版');
-    const set = await activateNew('对接演练');
+  test('名称对接、房号上限与低消', async ({ step }) => {
+    await step('按名称自动对接、手工对接 / 取消；切换、改价、回滚时收银项目的价跟着变，已开的单不变；后台价目不能另改对接了的项目的价', async () => {
+      // 前面几条用例切换生效时已经落过库：清掉，从「门店原有的收银项目」开始
+      await ctx.sql`DELETE FROM price_catalog_links`;
+      await ctx.sql`UPDATE service_items SET active = false, catalog_managed = false, catalog_key = NULL WHERE catalog_managed`;
+      const yoga = await item({ name: '瑜伽泰式', category: '按摩', prices: { standard: 50000 }, technicianRequired: true });
+      const pool = await item({ name: '台 球', category: '娱乐', price: 3000 });
+      const snooker1 = await item({ name: '斯诺克', category: '娱乐', price: 9000 });
+      const snooker2 = await item({ name: '斯诺克', category: '娱乐', price: 9100 });
+      await activateNew('对接演练上一版');
+      const set = await activateNew('对接演练');
 
-    // 切换生效时落库（重做第一批）：名称（不管空格）恰好对上一个在用项目的对上它；两个「斯诺克」对不准，另建一个价目表的收银项目
-    const opKey = randomUUID();
-    const auto = await api(ctx.app, ctx.owner, 'POST', '/api/admin/price-catalog/links/auto', { opKey });
-    expect(auto.status, JSON.stringify(auto.body)).toBe(200);
-    expect(auto.body).toMatchObject({ linked: 0 });
-    const links = (await api(ctx.app, ctx.owner, 'GET', '/api/admin/price-catalog/links')).body as { entryKey: string; itemId: number; prices: { tier: string; price: number }[] }[];
-    const keyOf = (name: string) => links.find((l) => l.entryKey.endsWith(`|${name}`))?.itemId;
-    expect(keyOf('瑜伽泰式')).toBe(yoga);
-    expect(keyOf('台球')).toBe(pool);
-    expect([snooker1, snooker2]).not.toContain(keyOf('斯诺克'));
-    expect(keyOf('斯诺克')).toBeDefined();
-    // 双价：标准 / 专业 = 专业价，优选 = 资深价（PC7）；单价：每一档都是这个价
-    expect(await tiers(yoga)).toEqual({ premium: 69900, professional: 59900 });
-    expect(await tiers(pool)).toEqual({ standard: 3900 });
-    // 原样重提：返回第一次的结果，不再对一遍
-    const again = await api(ctx.app, ctx.owner, 'POST', '/api/admin/price-catalog/links/auto', { opKey });
-    expect(again.body).toEqual(auto.body);
-    expect((await api(ctx.app, ctx.owner, 'GET', `/api/erp/ops/${opKey}?type=price_link`)).body).toMatchObject({ found: true });
+      // 切换生效时落库（重做第一批）：名称（不管空格）恰好对上一个在用项目的对上它；两个「斯诺克」对不准，另建一个价目表的收银项目
+      const opKey = randomUUID();
+      const auto = await api(ctx.app, ctx.owner, 'POST', '/api/admin/price-catalog/links/auto', { opKey });
+      expect(auto.status, JSON.stringify(auto.body)).toBe(200);
+      expect(auto.body).toMatchObject({ linked: 0 });
+      const links = (await api(ctx.app, ctx.owner, 'GET', '/api/admin/price-catalog/links')).body as { entryKey: string; itemId: number; prices: { tier: string; price: number }[] }[];
+      const keyOf = (name: string) => links.find((l) => l.entryKey.endsWith(`|${name}`))?.itemId;
+      expect(keyOf('瑜伽泰式')).toBe(yoga);
+      expect(keyOf('台球')).toBe(pool);
+      expect([snooker1, snooker2]).not.toContain(keyOf('斯诺克'));
+      expect(keyOf('斯诺克')).toBeDefined();
+      // 双价：标准 / 专业 = 专业价，优选 = 资深价（PC7）；单价：每一档都是这个价
+      expect(await tiers(yoga)).toEqual({ premium: 69900, professional: 59900 });
+      expect(await tiers(pool)).toEqual({ standard: 3900 });
+      // 原样重提：返回第一次的结果，不再对一遍
+      const again = await api(ctx.app, ctx.owner, 'POST', '/api/admin/price-catalog/links/auto', { opKey });
+      expect(again.body).toEqual(auto.body);
+      expect((await api(ctx.app, ctx.owner, 'GET', `/api/erp/ops/${opKey}?type=price_link`)).body).toMatchObject({ found: true });
 
-    // 后台价目改对接了的项目的价被拒；8.1.34 起名称、分类也以价目表为准（说明、排序、停用这些照常能改）
-    const edit = await api(ctx.app, ctx.owner, 'PUT', `/api/items/${pool}`, { name: '台 球', category: '娱乐', price: 3500 });
-    expect(edit.status).toBe(409);
-    expect(edit.body.error.code).toBe('PRICE_LINKED');
-    // 价目表新建的（斯诺克）：名称、分类随价目表同步，这里改名被拒
-    const managed = keyOf('斯诺克')!;
-    const [mp] = (await ctx.sql<{ price: number }[]>`SELECT price FROM service_item_prices WHERE item_id = ${managed} ORDER BY tier LIMIT 1`) as unknown as [{ price: number }];
-    const renameRefused = await api(ctx.app, ctx.owner, 'PUT', `/api/items/${managed}`, { name: '桌上斯诺克', category: '娱乐', price: Number(mp.price) });
-    expect(renameRefused.body.error?.code).toBe('PRICE_LINKED');
-    expect(renameRefused.body.error?.message).toContain('名称、分类');
-    // 门店原有、后来对接上的（台 球）：价目表不改它的名称、分类，这里照常能改（Codex 审查：不然两边都改不了）；改价照旧被拒
-    expect((await api(ctx.app, ctx.owner, 'PUT', `/api/items/${pool}`, { name: '桌球', category: '娱乐', price: 3900 })).status).toBe(200);
-    expect((await api(ctx.app, ctx.owner, 'PUT', `/api/items/${pool}`, { name: '台 球', category: '娱乐', price: 3900 })).status).toBe(200);
-    expect((await api(ctx.app, ctx.owner, 'PUT', `/api/items/${pool}`, { name: '台 球', category: '娱乐', price: 3900, note: '按小时' })).status).toBe(200);
+      // 后台价目改对接了的项目的价被拒；8.1.34 起名称、分类也以价目表为准（说明、排序、停用这些照常能改）
+      const edit = await api(ctx.app, ctx.owner, 'PUT', `/api/items/${pool}`, { name: '台 球', category: '娱乐', price: 3500 });
+      expect(edit.status).toBe(409);
+      expect(edit.body.error.code).toBe('PRICE_LINKED');
+      // 价目表新建的（斯诺克）：名称、分类随价目表同步，这里改名被拒
+      const managed = keyOf('斯诺克')!;
+      const [mp] = (await ctx.sql<{ price: number }[]>`SELECT price FROM service_item_prices WHERE item_id = ${managed} ORDER BY tier LIMIT 1`) as unknown as [{ price: number }];
+      const renameRefused = await api(ctx.app, ctx.owner, 'PUT', `/api/items/${managed}`, { name: '桌上斯诺克', category: '娱乐', price: Number(mp.price) });
+      expect(renameRefused.body.error?.code).toBe('PRICE_LINKED');
+      expect(renameRefused.body.error?.message).toContain('名称、分类');
+      // 门店原有、后来对接上的（台 球）：价目表不改它的名称、分类，这里照常能改（Codex 审查：不然两边都改不了）；改价照旧被拒
+      expect((await api(ctx.app, ctx.owner, 'PUT', `/api/items/${pool}`, { name: '桌球', category: '娱乐', price: 3900 })).status).toBe(200);
+      expect((await api(ctx.app, ctx.owner, 'PUT', `/api/items/${pool}`, { name: '台 球', category: '娱乐', price: 3900 })).status).toBe(200);
+      expect((await api(ctx.app, ctx.owner, 'PUT', `/api/items/${pool}`, { name: '台 球', category: '娱乐', price: 3900, note: '按小时' })).status).toBe(200);
 
-    // 前台挂账按收银项目取价 = 价目表的价
-    await api(ctx.app, ctx.owner, 'POST', '/api/frontdesk/tags/batch', { prefix: 'P', from: 1, to: 2, width: 3, zone: 'male' });
-    const visit = (await api(ctx.app, ctx.clerk, 'POST', '/api/frontdesk/checkins', { clientKey: randomUUID(), guests: [{ tagCode: 'P001', zone: 'male' }] })).body.visits[0].id as number;
-    const charge = await api(ctx.app, ctx.clerk, 'POST', `/api/frontdesk/visits/${visit}/charges`, { clientKey: randomUUID(), lines: [{ itemId: pool, quantity: 2 }], expectedTotal: 7800 });
-    expect(charge.status, JSON.stringify(charge.body)).toBe(200);
+      // 前台挂账按收银项目取价 = 价目表的价
+      await api(ctx.app, ctx.owner, 'POST', '/api/frontdesk/tags/batch', { prefix: 'P', from: 1, to: 2, width: 3, zone: 'male' });
+      const visit = (await api(ctx.app, ctx.clerk, 'POST', '/api/frontdesk/checkins', { clientKey: randomUUID(), guests: [{ tagCode: 'P001', zone: 'male' }] })).body.visits[0].id as number;
+      const charge = await api(ctx.app, ctx.clerk, 'POST', `/api/frontdesk/visits/${visit}/charges`, { clientKey: randomUUID(), lines: [{ itemId: pool, quantity: 2 }], expectedTotal: 7800 });
+      expect(charge.status, JSON.stringify(charge.body)).toBe(200);
 
-    // 改生效中的价目：收银项目跟着变；已开的单照旧
-    const active = (await api(ctx.app, ctx.owner, 'GET', `/api/admin/price-catalog/sets/${set.id}`)).body as PriceCatalogSet;
-    const poolEntry = find(active, '台球');
-    expect((await api(ctx.app, ctx.owner, 'POST', `/api/admin/price-catalog/entries/${poolEntry.id}`, { ...poolEntry, priceCents: 4500, opKey: randomUUID() })).status).toBe(200);
-    expect(await tiers(pool)).toEqual({ standard: 4500 });
-    const [line] = await ctx.sql<{ unitPrice: number }[]>`SELECT unit_price FROM bill_lines WHERE item_id = ${pool}`;
-    expect(Number(line!.unitPrice)).toBe(3900);
-    // 改名：对接跟着这一项走
-    const renamed = (
-      await api(ctx.app, ctx.owner, 'POST', `/api/admin/price-catalog/entries/${poolEntry.id}`, {
-        ...poolEntry,
-        version: poolEntry.version! + 1,
-        name: '台球（2 小时）',
-        priceCents: 4500,
-        opKey: randomUUID(),
-      })
-    ).body as PriceCatalogEntry;
-    expect(renamed.name).toBe('台球（2 小时）');
-    expect(((await api(ctx.app, ctx.owner, 'GET', '/api/admin/price-catalog/links')).body as { entryKey: string; itemId: number }[]).find((l) => l.itemId === pool)?.entryKey).toMatch(
-      /台球（2小时）$/,
-    );
+      // 改生效中的价目：收银项目跟着变；已开的单照旧
+      const active = (await api(ctx.app, ctx.owner, 'GET', `/api/admin/price-catalog/sets/${set.id}`)).body as PriceCatalogSet;
+      const poolEntry = find(active, '台球');
+      expect((await api(ctx.app, ctx.owner, 'POST', `/api/admin/price-catalog/entries/${poolEntry.id}`, { ...poolEntry, priceCents: 4500, opKey: randomUUID() })).status).toBe(200);
+      expect(await tiers(pool)).toEqual({ standard: 4500 });
+      const [line] = await ctx.sql<{ unitPrice: number }[]>`SELECT unit_price FROM bill_lines WHERE item_id = ${pool}`;
+      expect(Number(line!.unitPrice)).toBe(3900);
+      // 改名：对接跟着这一项走
+      const renamed = (
+        await api(ctx.app, ctx.owner, 'POST', `/api/admin/price-catalog/entries/${poolEntry.id}`, {
+          ...poolEntry,
+          version: poolEntry.version! + 1,
+          name: '台球（2 小时）',
+          priceCents: 4500,
+          opKey: randomUUID(),
+        })
+      ).body as PriceCatalogEntry;
+      expect(renamed.name).toBe('台球（2 小时）');
+      expect(((await api(ctx.app, ctx.owner, 'GET', '/api/admin/price-catalog/links')).body as { entryKey: string; itemId: number }[]).find((l) => l.itemId === pool)?.entryKey).toMatch(
+        /台球（2小时）$/,
+      );
 
-    // 手工对接：斯诺克对第一个；换成第二个（原来那个取消）；一个收银项目只对一项
-    const snookerKey = `entertainment|||斯诺克`;
-    const l1 = await link({ entryKey: snookerKey, itemId: snooker1 });
-    expect(l1.status, JSON.stringify(l1.body)).toBe(200);
-    expect(l1.body).toMatchObject({ linked: 1, unlinked: 1, synced: [{ itemId: snooker1, changed: true }] });
-    expect(await tiers(snooker1)).toEqual({ standard: 9900 });
-    // 价目表新建的那个斯诺克被换下来、不再对接（Codex 审查）：接口说它没对接着，名称、分类照常能改，不再按「来源是价目表」锁着
-    const items = (await api(ctx.app, ctx.owner, 'GET', '/api/catalog')).body.items as { id: number; catalogManaged: boolean; catalogLinked: boolean }[];
-    expect(items.find((i) => i.id === managed)).toMatchObject({ catalogManaged: true, catalogLinked: false });
-    expect(items.find((i) => i.id === snooker1)).toMatchObject({ catalogManaged: false, catalogLinked: true });
-    expect((await api(ctx.app, ctx.owner, 'PUT', `/api/items/${managed}`, { name: '斯诺克（旧）', category: '娱乐', price: Number(mp.price) })).status).toBe(200);
-    expect((await link({ entryKey: snookerKey, itemId: snooker2 })).body).toMatchObject({ linked: 1, unlinked: 1 });
-    expect(await tiers(snooker2)).toEqual({ standard: 9900 });
-    const taken = await link({ entryKey: snookerKey, itemId: yoga });
-    expect(taken.status).toBe(409);
-    expect(taken.body.error.code).toBe('PRICE_LINK_TAKEN');
-    expect((await link({ entryKey: 'massage|康疗||不存在的项目', itemId: snooker1 })).status).toBe(404);
-    // 取消对接以后后台价目又能改价
-    expect((await link({ entryKey: snookerKey, itemId: null })).body).toMatchObject({ unlinked: 1 });
-    expect((await api(ctx.app, ctx.owner, 'PUT', `/api/items/${snooker2}`, { name: '斯诺克', category: '娱乐', price: 8800 })).status).toBe(200);
+      // 手工对接：斯诺克对第一个；换成第二个（原来那个取消）；一个收银项目只对一项
+      const snookerKey = `entertainment|||斯诺克`;
+      const l1 = await link({ entryKey: snookerKey, itemId: snooker1 });
+      expect(l1.status, JSON.stringify(l1.body)).toBe(200);
+      expect(l1.body).toMatchObject({ linked: 1, unlinked: 1, synced: [{ itemId: snooker1, changed: true }] });
+      expect(await tiers(snooker1)).toEqual({ standard: 9900 });
+      // 价目表新建的那个斯诺克被换下来、不再对接（Codex 审查）：接口说它没对接着，名称、分类照常能改，不再按「来源是价目表」锁着
+      const items = (await api(ctx.app, ctx.owner, 'GET', '/api/catalog')).body.items as { id: number; catalogManaged: boolean; catalogLinked: boolean }[];
+      expect(items.find((i) => i.id === managed)).toMatchObject({ catalogManaged: true, catalogLinked: false });
+      expect(items.find((i) => i.id === snooker1)).toMatchObject({ catalogManaged: false, catalogLinked: true });
+      expect((await api(ctx.app, ctx.owner, 'PUT', `/api/items/${managed}`, { name: '斯诺克（旧）', category: '娱乐', price: Number(mp.price) })).status).toBe(200);
+      expect((await link({ entryKey: snookerKey, itemId: snooker2 })).body).toMatchObject({ linked: 1, unlinked: 1 });
+      expect(await tiers(snooker2)).toEqual({ standard: 9900 });
+      const taken = await link({ entryKey: snookerKey, itemId: yoga });
+      expect(taken.status).toBe(409);
+      expect(taken.body.error.code).toBe('PRICE_LINK_TAKEN');
+      expect((await link({ entryKey: 'massage|康疗||不存在的项目', itemId: snooker1 })).status).toBe(404);
+      // 取消对接以后后台价目又能改价
+      expect((await link({ entryKey: snookerKey, itemId: null })).body).toMatchObject({ unlinked: 1 });
+      expect((await api(ctx.app, ctx.owner, 'PUT', `/api/items/${snooker2}`, { name: '斯诺克', category: '娱乐', price: 8800 })).status).toBe(200);
 
-    // 改双价：专业 619、资深 719
-    const yogaEntry = find(active, '瑜伽泰式');
-    expect((await api(ctx.app, ctx.owner, 'POST', `/api/admin/price-catalog/entries/${yogaEntry.id}`, { ...yogaEntry, priceCents: 61900, price2Cents: 71900, opKey: randomUUID() })).status).toBe(200);
-    expect(await tiers(yoga)).toEqual({ premium: 71900, professional: 61900 });
+      // 改双价：专业 619、资深 719
+      const yogaEntry = find(active, '瑜伽泰式');
+      expect((await api(ctx.app, ctx.owner, 'POST', `/api/admin/price-catalog/entries/${yogaEntry.id}`, { ...yogaEntry, priceCents: 61900, price2Cents: 71900, opKey: randomUUID() })).status).toBe(
+        200,
+      );
+      expect(await tiers(yoga)).toEqual({ premium: 71900, professional: 61900 });
 
-    // 整体回滚：收银项目回到上一版的价（瑜伽泰式 599 / 699）；改了名的台球在上一版里没有这个名字，不动（同步结果里写明）；同步记审计
-    const overview = (await api(ctx.app, ctx.owner, 'GET', '/api/admin/price-catalog')).body as PriceCatalogOverview;
-    expect((await api(ctx.app, ctx.owner, 'POST', '/api/admin/price-catalog/rollback', { opKey: randomUUID(), activeId: overview.active!.id, reason: '演练回滚' })).status).toBe(200);
-    expect(await tiers(yoga)).toEqual({ premium: 69900, professional: 59900 });
-    expect(await tiers(pool)).toEqual({ standard: 4500 });
-    const audits = await ctx.sql<{ detail: { action: string; label: string } }[]>`SELECT detail FROM audit_logs WHERE action = 'price_catalog' ORDER BY id`;
-    expect(audits.map((a) => a.detail.action)).toEqual(expect.arrayContaining(['link', 'unlink', 'sync']));
-    expect(audits.filter((a) => a.detail.action === 'sync').at(-1)!.detail.label).toContain('整体回滚');
+      // 整体回滚：收银项目回到上一版的价（瑜伽泰式 599 / 699）；改了名的台球在上一版里没有这个名字，不动（同步结果里写明）；同步记审计
+      const overview = (await api(ctx.app, ctx.owner, 'GET', '/api/admin/price-catalog')).body as PriceCatalogOverview;
+      expect((await api(ctx.app, ctx.owner, 'POST', '/api/admin/price-catalog/rollback', { opKey: randomUUID(), activeId: overview.active!.id, reason: '演练回滚' })).status).toBe(200);
+      expect(await tiers(yoga)).toEqual({ premium: 69900, professional: 59900 });
+      expect(await tiers(pool)).toEqual({ standard: 4500 });
+      const audits = await ctx.sql<{ detail: { action: string; label: string } }[]>`SELECT detail FROM audit_logs WHERE action = 'price_catalog' ORDER BY id`;
+      expect(audits.map((a) => a.detail.action)).toEqual(expect.arrayContaining(['link', 'unlink', 'sync']));
+      expect(audits.filter((a) => a.detail.action === 'sync').at(-1)!.detail.label).toContain('整体回滚');
 
-    // 作废过的编号：原请求晚到也不对接；店员不能对接
-    const dead = randomUUID();
-    await api(ctx.app, ctx.owner, 'POST', `/api/erp/ops/${dead}/abandon`, { type: 'price_link' });
-    const late = await link({ opKey: dead, entryKey: snookerKey, itemId: snooker1 });
-    expect(late.body.error?.code).toBe('OP_ABANDONED');
-    expect((await api(ctx.app, ctx.clerk, 'POST', '/api/admin/price-catalog/links/auto', { opKey: randomUUID() })).status).toBe(403);
-  });
+      // 作废过的编号：原请求晚到也不对接；店员不能对接
+      const dead = randomUUID();
+      await api(ctx.app, ctx.owner, 'POST', `/api/erp/ops/${dead}/abandon`, { type: 'price_link' });
+      const late = await link({ opKey: dead, entryKey: snookerKey, itemId: snooker1 });
+      expect(late.body.error?.code).toBe('OP_ABANDONED');
+      expect((await api(ctx.app, ctx.clerk, 'POST', '/api/admin/price-catalog/links/auto', { opKey: randomUUID() })).status).toBe(403);
+    });
+    await step('第十四轮审查：同名的停用历史项改名，不把在用项的对接迁走；在用项改价照样同步', async () => {
+      const set = await activateNew('对接改名演练');
+      const ball = await item({ name: `乒乓球演练${Date.now() % 100000}`, category: '娱乐', price: 3000 });
+      const entries = (await api(ctx.app, ctx.owner, 'GET', `/api/admin/price-catalog/sets/${set.id}`)).body as PriceCatalogSet;
+      const old = find(entries, '乒乓球');
+      // 停用原来那项，再新增一项同名的（在用），对接收银项目
+      expect((await api(ctx.app, ctx.owner, 'POST', `/api/admin/price-catalog/entries/${old.id}/active`, { version: old.version, active: false, reason: '换新', opKey: randomUUID() })).status).toBe(
+        200,
+      );
+      const created = await api(ctx.app, ctx.owner, 'POST', `/api/admin/price-catalog/sets/${set.id}/entries`, { ...old, active: undefined, priceCents: 4900, opKey: randomUUID() });
+      expect(created.status, JSON.stringify(created.body)).toBe(201);
+      const fresh = created.body as PriceCatalogEntry;
+      const key = 'entertainment|||乒乓球';
+      expect((await link({ entryKey: key, itemId: ball })).status).toBe(200);
+      expect(await tiers(ball)).toEqual({ standard: 4900 });
+      // 改停用的那项的名字：对接留在原来的键上
+      const stale = ((await api(ctx.app, ctx.owner, 'GET', `/api/admin/price-catalog/sets/${set.id}`)).body as PriceCatalogSet).entries.find((e) => e.id === old.id)!;
+      expect((await api(ctx.app, ctx.owner, 'POST', `/api/admin/price-catalog/entries/${old.id}`, { ...stale, name: '乒乓球（旧）', opKey: randomUUID() })).status).toBe(200);
+      expect(((await api(ctx.app, ctx.owner, 'GET', '/api/admin/price-catalog/links')).body as { entryKey: string; itemId: number }[]).find((l) => l.itemId === ball)?.entryKey).toBe(key);
+      // 在用的那项改价，收银项目跟着变
+      expect((await api(ctx.app, ctx.owner, 'POST', `/api/admin/price-catalog/entries/${fresh.id}`, { ...fresh, priceCents: 5900, opKey: randomUUID() })).status).toBe(200);
+      expect(await tiers(ball)).toEqual({ standard: 5900 });
+    });
+    await step('第十五轮审查：房号上限导入、校验、编辑一致（201 个房号能导也能改；超过 300 个导入报错）', async () => {
+      const spa = (rooms: string) =>
+        sheet('房间价格', [
+          ['房型', '总数', '收费参考', null, '备注'],
+          ['spa房', '201间', '399/2H起开', '超时199/H\n999封顶过夜', rooms],
+        ]);
+      // 区间里尾号 4 的不算（店主 2026-12-11）：S001-S223 去掉 22 个尾号 4 正好 201 个
+      const file = workbook({ 房间价格: spa('S001-S223') });
+      const p = (await preview(file)).body as PriceImportPreview & { digest: string };
+      expect(p.errorCount).toBe(0);
+      expect(find(p, 'spa房').roomNumbers).toHaveLength(201);
+      const draft = (
+        await api(ctx.app, ctx.owner, 'POST', '/api/admin/price-catalog/import', { fileName: '房号.xlsx', xlsxBase64: file, previewDigest: p.digest, title: '房号演练', opKey: randomUUID() })
+      ).body as PriceCatalogSet;
+      const e = find(draft, 'spa房');
+      const saved = await api(ctx.app, ctx.owner, 'POST', `/api/admin/price-catalog/entries/${e.id}`, { ...e, note: '只改备注', opKey: randomUUID() });
+      expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+      const over = ((await preview(workbook({ 房间价格: spa('S001-S200 S201-S301') }))).body as PriceImportPreview).issues;
+      expect(over.some((i) => i.level === 'error' && i.message.includes('超过 300 个'))).toBe(true);
+    });
+    await step('第十六轮审查：停用已对接的项、新增同名的一项，收银项目马上换成新的价；长的房号区间照实展开', async () => {
+      const set = await activateNew('新增同步演练');
+      const ball = await item({ name: `手动足球演练${Date.now() % 100000}`, category: '娱乐', price: 3000 });
+      const key = 'entertainment|||手动足球';
+      expect((await link({ entryKey: key, itemId: ball })).status).toBe(200);
+      expect(await tiers(ball)).toEqual({ standard: 3900 });
+      const old = find((await api(ctx.app, ctx.owner, 'GET', `/api/admin/price-catalog/sets/${set.id}`)).body as PriceCatalogSet, '手动足球');
+      expect((await api(ctx.app, ctx.owner, 'POST', `/api/admin/price-catalog/entries/${old.id}/active`, { version: old.version, active: false, reason: '换新', opKey: randomUUID() })).status).toBe(
+        200,
+      );
+      const created = await api(ctx.app, ctx.owner, 'POST', `/api/admin/price-catalog/sets/${set.id}/entries`, { ...old, active: undefined, priceCents: 4900, opKey: randomUUID() });
+      expect(created.status, JSON.stringify(created.body)).toBe(201);
+      expect(await tiers(ball)).toEqual({ standard: 4900 });
 
-  it('第十四轮审查：同名的停用历史项改名，不把在用项的对接迁走；在用项改价照样同步', async () => {
-    const set = await activateNew('对接改名演练');
-    const ball = await item({ name: `乒乓球演练${Date.now() % 100000}`, category: '娱乐', price: 3000 });
-    const entries = (await api(ctx.app, ctx.owner, 'GET', `/api/admin/price-catalog/sets/${set.id}`)).body as PriceCatalogSet;
-    const old = find(entries, '乒乓球');
-    // 停用原来那项，再新增一项同名的（在用），对接收银项目
-    expect((await api(ctx.app, ctx.owner, 'POST', `/api/admin/price-catalog/entries/${old.id}/active`, { version: old.version, active: false, reason: '换新', opKey: randomUUID() })).status).toBe(200);
-    const created = await api(ctx.app, ctx.owner, 'POST', `/api/admin/price-catalog/sets/${set.id}/entries`, { ...old, active: undefined, priceCents: 4900, opKey: randomUUID() });
-    expect(created.status, JSON.stringify(created.body)).toBe(201);
-    const fresh = created.body as PriceCatalogEntry;
-    const key = 'entertainment|||乒乓球';
-    expect((await link({ entryKey: key, itemId: ball })).status).toBe(200);
-    expect(await tiers(ball)).toEqual({ standard: 4900 });
-    // 改停用的那项的名字：对接留在原来的键上
-    const stale = ((await api(ctx.app, ctx.owner, 'GET', `/api/admin/price-catalog/sets/${set.id}`)).body as PriceCatalogSet).entries.find((e) => e.id === old.id)!;
-    expect((await api(ctx.app, ctx.owner, 'POST', `/api/admin/price-catalog/entries/${old.id}`, { ...stale, name: '乒乓球（旧）', opKey: randomUUID() })).status).toBe(200);
-    expect(((await api(ctx.app, ctx.owner, 'GET', '/api/admin/price-catalog/links')).body as { entryKey: string; itemId: number }[]).find((l) => l.itemId === ball)?.entryKey).toBe(key);
-    // 在用的那项改价，收银项目跟着变
-    expect((await api(ctx.app, ctx.owner, 'POST', `/api/admin/price-catalog/entries/${fresh.id}`, { ...fresh, priceCents: 5900, opKey: randomUUID() })).status).toBe(200);
-    expect(await tiers(ball)).toEqual({ standard: 5900 });
-  });
-
-  it('第十五轮审查：房号上限导入、校验、编辑一致（201 个房号能导也能改；超过 300 个导入报错）', async () => {
-    const spa = (rooms: string) =>
-      sheet('房间价格', [
-        ['房型', '总数', '收费参考', null, '备注'],
-        ['spa房', '201间', '399/2H起开', '超时199/H\n999封顶过夜', rooms],
+      // 房号区间：S001-S300 照实展开（尾号 4 的 30 个不算，店主 2026-12-11，剩 270 个）；S001-S301 报「超过 300 个」（不再悄悄当成一个房号）
+      const spa = (rooms: string) =>
+        sheet('房间价格', [
+          ['房型', '总数', '收费参考', null, '备注'],
+          ['spa房', '300间', '399/2H起开', '超时199/H\n999封顶过夜', rooms],
+        ]);
+      const ok = (await preview(workbook({ 房间价格: spa('S001-S300') }))).body as PriceImportPreview;
+      expect(find(ok, 'spa房').roomNumbers).toHaveLength(270);
+      expect(find(ok, 'spa房').roomNumbers.at(-1)).toBe('S300');
+      const over = ((await preview(workbook({ 房间价格: spa('S001-S301') }))).body as PriceImportPreview).issues;
+      expect(over.some((i) => i.level === 'error' && i.message.includes('超过 300 个'))).toBe(true);
+    });
+    await step('第二十二轮审查：餐饮包房写了「低消」却认不出金额，报错（不当成没有最低消费）', async () => {
+      const dining = (price: string) =>
+        sheet('房间价格', [
+          ['房型', '总数', '收费参考', null, '备注'],
+          ['餐饮包房', '5间', price, null, 'V999'],
+        ]);
+      const bad = ((await preview(workbook({ 房间价格: dining('688元/位\n低消：另议') }))).body as PriceImportPreview).issues.filter((i) => i.level === 'error');
+      expect(bad[0]).toMatchObject({ row: 2, field: '收费参考' });
+      // 位价逐行核对：有一行认不出（「abc元/位」）报错，不只留下认得的那档
+      const badSeat = ((await preview(workbook({ 房间价格: dining('688元/位（只限餐饮）\nabc元/位（只限餐饮）') }))).body as PriceImportPreview).issues.filter((i) => i.level === 'error');
+      expect(badSeat[0]).toMatchObject({ row: 2, field: '收费参考' });
+      const ok = (await preview(workbook({ 房间价格: dining('688元/位\n低消：3000') }))).body as PriceImportPreview;
+      expect(ok.errorCount).toBe(0);
+      expect(find(ok, '餐饮包房').variants.map((v) => [v.label, v.priceCents])).toEqual([
+        ['位价', 68800],
+        ['低消', 300000],
       ]);
-    // 区间里尾号 4 的不算（店主 2026-12-11）：S001-S223 去掉 22 个尾号 4 正好 201 个
-    const file = workbook({ 房间价格: spa('S001-S223') });
-    const p = (await preview(file)).body as PriceImportPreview & { digest: string };
-    expect(p.errorCount).toBe(0);
-    expect(find(p, 'spa房').roomNumbers).toHaveLength(201);
-    const draft = (
-      await api(ctx.app, ctx.owner, 'POST', '/api/admin/price-catalog/import', { fileName: '房号.xlsx', xlsxBase64: file, previewDigest: p.digest, title: '房号演练', opKey: randomUUID() })
-    ).body as PriceCatalogSet;
-    const e = find(draft, 'spa房');
-    const saved = await api(ctx.app, ctx.owner, 'POST', `/api/admin/price-catalog/entries/${e.id}`, { ...e, note: '只改备注', opKey: randomUUID() });
-    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
-    const over = ((await preview(workbook({ 房间价格: spa('S001-S200 S201-S301') }))).body as PriceImportPreview).issues;
-    expect(over.some((i) => i.level === 'error' && i.message.includes('超过 300 个'))).toBe(true);
+    });
   });
 
-  it('第十六轮审查：停用已对接的项、新增同名的一项，收银项目马上换成新的价；长的房号区间照实展开', async () => {
-    const set = await activateNew('新增同步演练');
-    const ball = await item({ name: `手动足球演练${Date.now() % 100000}`, category: '娱乐', price: 3000 });
-    const key = 'entertainment|||手动足球';
-    expect((await link({ entryKey: key, itemId: ball })).status).toBe(200);
-    expect(await tiers(ball)).toEqual({ standard: 3900 });
-    const old = find((await api(ctx.app, ctx.owner, 'GET', `/api/admin/price-catalog/sets/${set.id}`)).body as PriceCatalogSet, '手动足球');
-    expect((await api(ctx.app, ctx.owner, 'POST', `/api/admin/price-catalog/entries/${old.id}/active`, { version: old.version, active: false, reason: '换新', opKey: randomUUID() })).status).toBe(200);
-    const created = await api(ctx.app, ctx.owner, 'POST', `/api/admin/price-catalog/sets/${set.id}/entries`, { ...old, active: undefined, priceCents: 4900, opKey: randomUUID() });
-    expect(created.status, JSON.stringify(created.body)).toBe(201);
-    expect(await tiers(ball)).toEqual({ standard: 4900 });
-
-    // 房号区间：S001-S300 照实展开（尾号 4 的 30 个不算，店主 2026-12-11，剩 270 个）；S001-S301 报「超过 300 个」（不再悄悄当成一个房号）
-    const spa = (rooms: string) =>
-      sheet('房间价格', [
+  test('金额格式、分档说明与缺失名称', async ({ step }) => {
+    await step('第二十三轮审查：房间金额带千位分隔符（「3,000」「1,999」）报错，不截成一段当价格', async () => {
+      const room = (type: string, price: string, rule: string | null, note: string) =>
+        sheet('房间价格', [
+          ['房型', '总数', '收费参考', null, '备注'],
+          [type, '5间', price, rule, note],
+        ]);
+      for (const s of [
+        room('餐饮包房', '688元/位\n低消：3,000', null, 'V999'),
+        room('轰趴房', '6小时：1,999\n12小时：2599', null, '70平（H203-209) 4人位'),
+        room('spa房', '399/2H起开', '超时199/H\n1,999封顶过夜', 'S301-S305'),
+      ]) {
+        const errs = ((await preview(workbook({ 房间价格: s }))).body as PriceImportPreview).issues.filter((i) => i.level === 'error');
+        expect(errs.some((i) => i.row === 2 && i.message.includes('千位分隔符'))).toBe(true);
+      }
+      // 娱乐的加钟价同样不截：「加钟/1,999」报错；「加钟/19.9，周末另算」照常认 19.9
+      const ent = (note: string) => sheet('娱乐价格', [['汤崎'], ['类型', '数量', '价格', '备注'], ['台球', 4, '39/2h', note]]);
+      const bad = ((await preview(workbook({ 娱乐价格: ent('加钟/1,999') }))).body as PriceImportPreview).issues.filter((i) => i.level === 'error');
+      expect(bad[0]).toMatchObject({ row: 3, field: '备注' });
+      const ok = (await preview(workbook({ 娱乐价格: ent('加钟/19.9，周末另算') }))).body as PriceImportPreview;
+      expect(ok.errorCount).toBe(0);
+      expect(find(ok, '台球').extraPriceCents).toBe(1990);
+    });
+    await step('第二十六轮审查：按时计费的房型另写的价格档逐行核对（「abc/12H」报错，不只留下 8H 档）', async () => {
+      const chess = (rule: string) =>
+        sheet('房间价格', [
+          ['房型', '总数', '收费参考', null, '备注'],
+          ['棋牌房', '5间', '399/2H起开', rule, 'Q301 Q302'],
+        ]);
+      const bad = ((await preview(workbook({ 房间价格: chess('超时199/H\n699/8H\nabc/12H') }))).body as PriceImportPreview).issues.filter((i) => i.level === 'error');
+      expect(bad[0]).toMatchObject({ row: 2, field: '收费参考' });
+      const ok = (await preview(workbook({ 房间价格: chess('超时199/H\n699/8H\n999封顶') }))).body as PriceImportPreview;
+      expect(ok.errorCount).toBe(0);
+      expect(find(ok, '棋牌房').variants.map((v) => [v.label, v.priceCents])).toEqual([['8小时', 69900]]);
+    });
+    await step('第二十七轮审查：分档说明等字段的长度上限导入与编辑一致（低消说明超过 200 字报错）', async () => {
+      const dining = sheet('房间价格', [
         ['房型', '总数', '收费参考', null, '备注'],
-        ['spa房', '300间', '399/2H起开', '超时199/H\n999封顶过夜', rooms],
+        ['餐饮包房', '5间', `688元/位\n低消：3000元起${'含酒水'.repeat(70)}`, null, 'V999'],
       ]);
-    const ok = (await preview(workbook({ 房间价格: spa('S001-S300') }))).body as PriceImportPreview;
-    expect(find(ok, 'spa房').roomNumbers).toHaveLength(270);
-    expect(find(ok, 'spa房').roomNumbers.at(-1)).toBe('S300');
-    const over = ((await preview(workbook({ 房间价格: spa('S001-S301') }))).body as PriceImportPreview).issues;
-    expect(over.some((i) => i.level === 'error' && i.message.includes('超过 300 个'))).toBe(true);
-  });
-
-  it('第二十二轮审查：餐饮包房写了「低消」却认不出金额，报错（不当成没有最低消费）', async () => {
-    const dining = (price: string) =>
-      sheet('房间价格', [
+      const errs = ((await preview(workbook({ 房间价格: dining }))).body as PriceImportPreview).issues.filter((i) => i.level === 'error');
+      expect(errs.some((i) => i.message.includes('说明最多 200 个字'))).toBe(true);
+      const e = find((await preview(workbook())).body as PriceImportPreview, '古法中式');
+      expect(priceEntryProblems({ ...e, content: 'x'.repeat(801) })).toContain('服务操作内容最多 800 个字');
+      // 导入时不先截断：服务操作内容 801 字的那一行报错，不悄悄裁成 800 字导进来
+      const massage = sheet('按摩及助浴价格', [
+        ['板块分类', '编号', '项目名称', '类型', '时长', '专业价', '资深价', '核心针对人群', '服务操作内容', '项目亮点'],
+        ['康疗', 1, '古法中式', '房间', '80min', 499, 599, '久坐', '甲'.repeat(801), '亮点'],
+      ]);
+      const long = ((await preview(workbook({ 按摩及助浴价格: massage }))).body as PriceImportPreview).issues.filter((i) => i.level === 'error');
+      expect(long.some((i) => i.row === 2 && i.message.includes('服务操作内容最多 800 个字'))).toBe(true);
+    });
+    await step('第二十九轮审查：相邻两行写了同一个房型（不是轰趴房），后一行报错，不悄悄丢掉', async () => {
+      const twice = sheet('房间价格', [
         ['房型', '总数', '收费参考', null, '备注'],
-        ['餐饮包房', '5间', price, null, 'V999'],
+        ['spa房', '1间', '399/2H起开', '超时199/H', 'S301'],
+        ['spa房', '1间', '599/2H起开', '超时199/H', 'S302'],
       ]);
-    const bad = ((await preview(workbook({ 房间价格: dining('688元/位\n低消：另议') }))).body as PriceImportPreview).issues.filter((i) => i.level === 'error');
-    expect(bad[0]).toMatchObject({ row: 2, field: '收费参考' });
-    // 位价逐行核对：有一行认不出（「abc元/位」）报错，不只留下认得的那档
-    const badSeat = ((await preview(workbook({ 房间价格: dining('688元/位（只限餐饮）\nabc元/位（只限餐饮）') }))).body as PriceImportPreview).issues.filter((i) => i.level === 'error');
-    expect(badSeat[0]).toMatchObject({ row: 2, field: '收费参考' });
-    const ok = (await preview(workbook({ 房间价格: dining('688元/位\n低消：3000') }))).body as PriceImportPreview;
-    expect(ok.errorCount).toBe(0);
-    expect(find(ok, '餐饮包房').variants.map((v) => [v.label, v.priceCents])).toEqual([
-      ['位价', 68800],
-      ['低消', 300000],
-    ]);
-  });
-
-  it('第二十三轮审查：房间金额带千位分隔符（「3,000」「1,999」）报错，不截成一段当价格', async () => {
-    const room = (type: string, price: string, rule: string | null, note: string) =>
-      sheet('房间价格', [
-        ['房型', '总数', '收费参考', null, '备注'],
-        [type, '5间', price, rule, note],
+      const errs = ((await preview(workbook({ 房间价格: twice }))).body as PriceImportPreview).issues.filter((i) => i.level === 'error');
+      expect(errs.some((i) => i.row === 3 && i.field === '房型')).toBe(true);
+    });
+    await step('第三十轮审查：按摩缺了名称却还写着价格等内容，报错（不当空行跳过）', async () => {
+      const massage = sheet('按摩及助浴价格', [
+        ['板块分类', '编号', '项目名称', '类型', '时长', '专业价', '资深价', '核心针对人群', '服务操作内容', '项目亮点'],
+        ['康疗', 1, '古法中式', '房间', '80min', 499, 599],
+        ['康疗', 2, null, '房间', '90min', 599, 699],
       ]);
-    for (const s of [
-      room('餐饮包房', '688元/位\n低消：3,000', null, 'V999'),
-      room('轰趴房', '6小时：1,999\n12小时：2599', null, '70平（H203-209) 4人位'),
-      room('spa房', '399/2H起开', '超时199/H\n1,999封顶过夜', 'S301-S305'),
-    ]) {
-      const errs = ((await preview(workbook({ 房间价格: s }))).body as PriceImportPreview).issues.filter((i) => i.level === 'error');
-      expect(errs.some((i) => i.row === 2 && i.message.includes('千位分隔符'))).toBe(true);
-    }
-    // 娱乐的加钟价同样不截：「加钟/1,999」报错；「加钟/19.9，周末另算」照常认 19.9
-    const ent = (note: string) => sheet('娱乐价格', [['汤崎'], ['类型', '数量', '价格', '备注'], ['台球', 4, '39/2h', note]]);
-    const bad = ((await preview(workbook({ 娱乐价格: ent('加钟/1,999') }))).body as PriceImportPreview).issues.filter((i) => i.level === 'error');
-    expect(bad[0]).toMatchObject({ row: 3, field: '备注' });
-    const ok = (await preview(workbook({ 娱乐价格: ent('加钟/19.9，周末另算') }))).body as PriceImportPreview;
-    expect(ok.errorCount).toBe(0);
-    expect(find(ok, '台球').extraPriceCents).toBe(1990);
-  });
-
-  it('第二十六轮审查：按时计费的房型另写的价格档逐行核对（「abc/12H」报错，不只留下 8H 档）', async () => {
-    const chess = (rule: string) =>
-      sheet('房间价格', [
-        ['房型', '总数', '收费参考', null, '备注'],
-        ['棋牌房', '5间', '399/2H起开', rule, 'Q301 Q302'],
-      ]);
-    const bad = ((await preview(workbook({ 房间价格: chess('超时199/H\n699/8H\nabc/12H') }))).body as PriceImportPreview).issues.filter((i) => i.level === 'error');
-    expect(bad[0]).toMatchObject({ row: 2, field: '收费参考' });
-    const ok = (await preview(workbook({ 房间价格: chess('超时199/H\n699/8H\n999封顶') }))).body as PriceImportPreview;
-    expect(ok.errorCount).toBe(0);
-    expect(find(ok, '棋牌房').variants.map((v) => [v.label, v.priceCents])).toEqual([['8小时', 69900]]);
-  });
-
-  it('第二十七轮审查：分档说明等字段的长度上限导入与编辑一致（低消说明超过 200 字报错）', async () => {
-    const dining = sheet('房间价格', [
-      ['房型', '总数', '收费参考', null, '备注'],
-      ['餐饮包房', '5间', `688元/位\n低消：3000元起${'含酒水'.repeat(70)}`, null, 'V999'],
-    ]);
-    const errs = ((await preview(workbook({ 房间价格: dining }))).body as PriceImportPreview).issues.filter((i) => i.level === 'error');
-    expect(errs.some((i) => i.message.includes('说明最多 200 个字'))).toBe(true);
-    const e = find((await preview(workbook())).body as PriceImportPreview, '古法中式');
-    expect(priceEntryProblems({ ...e, content: 'x'.repeat(801) })).toContain('服务操作内容最多 800 个字');
-    // 导入时不先截断：服务操作内容 801 字的那一行报错，不悄悄裁成 800 字导进来
-    const massage = sheet('按摩及助浴价格', [
-      ['板块分类', '编号', '项目名称', '类型', '时长', '专业价', '资深价', '核心针对人群', '服务操作内容', '项目亮点'],
-      ['康疗', 1, '古法中式', '房间', '80min', 499, 599, '久坐', '甲'.repeat(801), '亮点'],
-    ]);
-    const long = ((await preview(workbook({ 按摩及助浴价格: massage }))).body as PriceImportPreview).issues.filter((i) => i.level === 'error');
-    expect(long.some((i) => i.row === 2 && i.message.includes('服务操作内容最多 800 个字'))).toBe(true);
-  });
-
-  it('第二十九轮审查：相邻两行写了同一个房型（不是轰趴房），后一行报错，不悄悄丢掉', async () => {
-    const twice = sheet('房间价格', [
-      ['房型', '总数', '收费参考', null, '备注'],
-      ['spa房', '1间', '399/2H起开', '超时199/H', 'S301'],
-      ['spa房', '1间', '599/2H起开', '超时199/H', 'S302'],
-    ]);
-    const errs = ((await preview(workbook({ 房间价格: twice }))).body as PriceImportPreview).issues.filter((i) => i.level === 'error');
-    expect(errs.some((i) => i.row === 3 && i.field === '房型')).toBe(true);
-  });
-
-  it('第三十轮审查：按摩缺了名称却还写着价格等内容，报错（不当空行跳过）', async () => {
-    const massage = sheet('按摩及助浴价格', [
-      ['板块分类', '编号', '项目名称', '类型', '时长', '专业价', '资深价', '核心针对人群', '服务操作内容', '项目亮点'],
-      ['康疗', 1, '古法中式', '房间', '80min', 499, 599],
-      ['康疗', 2, null, '房间', '90min', 599, 699],
-    ]);
-    const m = ((await preview(workbook({ 按摩及助浴价格: massage }))).body as PriceImportPreview).issues.filter((i) => i.level === 'error');
-    expect(m.some((i) => i.row === 3 && i.field === '项目名称')).toBe(true);
+      const m = ((await preview(workbook({ 按摩及助浴价格: massage }))).body as PriceImportPreview).issues.filter((i) => i.level === 'error');
+      expect(m.some((i) => i.row === 3 && i.field === '项目名称')).toBe(true);
+    });
   });
 });
 
-describe('价目表重做 第一批：分类与落库到收银项目', () => {
-  it('分类编码 + 分类名称独立存，不拼进名称；顺序与表格一致；同一个分类在哪儿编码都一样', () => {
+test('价目表重做 第一批：分类与落库到收银项目', async ({ step }) => {
+  await step('分类编码 + 分类名称独立存，不拼进名称；顺序与表格一致；同一个分类在哪儿编码都一样', () => {
     const p = parsePriceCatalog(readXlsx(Buffer.from(workbook(), 'base64')));
     // 1206-03：门店价格只读服务费（门票、夜间票、餐票不在价目表里管）
     expect(p.entries.filter((e) => e.sheet === 'store').map((e) => e.name)).toEqual(['服务费']);
@@ -1269,8 +1261,7 @@ describe('价目表重做 第一批：分类与落库到收银项目', () => {
     // 稳定：同一个分类再算一次是同一个编码
     expect(priceCategoryOf(p.entries.find((e) => e.name === 'spa房')!).code).toBe(cat('spa房').code);
   });
-
-  it('切换生效后每一项都有收银项目（服务费、房型、门票与餐票除外）；旧文件里的零点菜品不建菜；前台按价目表的分类切换；停用跟着走', async () => {
+  await step('切换生效后每一项都有收银项目（服务费、房型、门票与餐票除外）；旧文件里的零点菜品不建菜；前台按价目表的分类切换；停用跟着走', async () => {
     // 从一家还没有收银项目的门店开始（前面的用例建过同名的）
     await ctx.sql`DELETE FROM price_catalog_links`;
     await ctx.sql`UPDATE service_items SET active = false, catalog_managed = false, catalog_key = NULL`;
@@ -1374,8 +1365,7 @@ describe('价目表重做 第一批：分类与落库到收银项目', () => {
     const [line] = await ctx.sql<{ name: string; unitPrice: number }[]>`SELECT name, unit_price FROM bill_lines WHERE item_id = ${ticket.id}`;
     expect(line).toMatchObject({ name: '畅玩卷', unitPrice: 9900 });
   });
-
-  it('PC28：门店原有的同名收银项目对上以后补齐设置（需要技师、时长、专业 / 优选两档），房态中心登记看得到；别的门店定了本店价的档留着；原有的菜（3c 起）不动', async () => {
+  await step('PC28：门店原有的同名收银项目对上以后补齐设置（需要技师、时长、专业 / 优选两档），房态中心登记看得到；别的门店定了本店价的档留着；原有的菜（3c 起）不动', async () => {
     const activateNew = async (title: string) => {
       const file = workbook();
       const p = (await preview(file)).body as PriceImportPreview & { digest: string };

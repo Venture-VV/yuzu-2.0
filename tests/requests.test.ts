@@ -4,6 +4,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { todayIn } from '../src/server/modules/inventory/common';
 import { createStaff } from '../src/server/modules/staff';
 import { seedInventoryDemo } from '../src/server/seed-inventory';
@@ -96,8 +97,8 @@ describe('图片', () => {
   });
 });
 
-describe('提需求单', () => {
-  it('部门申购只能给本部门提；没填所属部门的提不了；新产品必须有链接和图片；用途是固定选项', async () => {
+test('提需求单', async ({ step }) => {
+  await step('部门申购只能给本部门提；没填所属部门的提不了；新产品必须有链接和图片；用途是固定选项', async () => {
     const img = await upload(reqA, 'line-1');
     const noDept = await submit(reqNoDept, [newLine({ imageIds: [img.id] })]);
     expect(noDept.body.error.code).toBe('DEPARTMENT_REQUIRED');
@@ -115,8 +116,7 @@ describe('提需求单', () => {
     // 店主可以替任何部门提
     expect((await submit(boss, [newLine({ imageIds: [img.id] })], { departmentId: deptB })).body.request.department.id).toBe(deptB);
   });
-
-  it('提单用的选项：用途、部门、库存物料；部门申购没有库存查看权限也能选物料', async () => {
+  await step('提单用的选项：用途、部门、库存物料；部门申购没有库存查看权限也能选物料', async () => {
     expect((await api(ctx.app, reqA, 'GET', '/api/inventory/materials')).status).toBe(403);
     const meta = (await api(ctx.app, reqA, 'GET', '/api/erp/requests/meta')).body;
     expect(meta.purposes).toContain('客用消耗');
@@ -125,8 +125,7 @@ describe('提需求单', () => {
     expect(meta.me).toMatchObject({ departmentId: deptA, departmentName: '采购部', canCreate: true, canReview: false });
     expect((await api(ctx.app, ctx.clerk, 'GET', '/api/erp/requests/meta')).status).toBe(403);
   });
-
-  it('看得到：部门申购只看本部门的与自己提的；采购看全部；前台店员看不到', async () => {
+  await step('看得到：部门申购只看本部门的与自己提的；采购看全部；前台店员看不到', async () => {
     const img = await upload(reqB, 'b');
     const b = (await submit(reqB, [newLine({ name: '柠檬', imageIds: [img.id] })])).body.request;
     const listA = (await api(ctx.app, reqA, 'GET', '/api/erp/requests')).body;
@@ -140,8 +139,8 @@ describe('提需求单', () => {
   });
 });
 
-describe('审核、转采购单、进度回写', () => {
-  it('退回后改了再提交；通过后不能再改；转采购单后下单 / 到货 / 退货自动回写；采购单撤回后回到未下单', async () => {
+test('审核、转采购单、进度回写', async ({ step }) => {
+  await step('退回后改了再提交；通过后不能再改；转采购单后下单 / 到货 / 退货自动回写；采购单撤回后回到未下单', async () => {
     const img = await upload(reqA, 'flow');
     const created = (await submit(reqA, [newLine({ name: '一次性床单（新款）', materialId: mat.id, link: '', imageIds: [], qtyMilli: q(2), unit: '箱' }), newLine({ imageIds: [img.id] })])).body
       .request;
@@ -262,8 +261,7 @@ describe('审核、转采购单、进度回写', () => {
     expect(detail.lines[0].progress).toMatchObject({ state: 'received', receivedMilli: q(1000), returnedMilli: q(20) });
     expect(detail.receivedLines).toBe(1);
   });
-
-  it('没通过的需求单不能转；不采购与撤回都要原因', async () => {
+  await step('没通过的需求单不能转；不采购与撤回都要原因', async () => {
     const img = await upload(reqA, 'np');
     const r = (await submit(reqA, [newLine({ imageIds: [img.id] })])).body.request;
     const po = await api(ctx.app, buyer, 'POST', '/api/purchase-orders', {
@@ -278,8 +276,7 @@ describe('审核、转采购单、进度回写', () => {
     const r2 = (await submit(reqA, [newLine({ imageIds: [img.id] })])).body.request;
     expect((await api(ctx.app, reqA, 'POST', `/api/erp/requests/${r2.id}/cancel`, { reason: '重复了' })).body.status).toBe('cancelled');
   });
-
-  it('几个部门要同一种物料：合并成采购单的一行；确认后图片与需求关联不能再改', async () => {
+  await step('几个部门要同一种物料：合并成采购单的一行；确认后图片与需求关联不能再改', async () => {
     const a = (await submit(reqA, [{ materialId: other.id, name: '纸巾', purpose: '客用消耗', qtyMilli: q(3), unit: '箱' }])).body.request;
     const b = (await submit(reqB, [{ materialId: other.id, name: '纸巾', purpose: '客用消耗', qtyMilli: q(2), unit: '箱' }])).body.request;
     for (const r of [a, b]) await api(ctx.app, buyer, 'POST', `/api/erp/requests/${r.id}/approve`, {});
@@ -310,8 +307,7 @@ describe('审核、转采购单、进度回写', () => {
     await expect(ctx.sql`DELETE FROM purchase_order_line_images WHERE po_line_id = ${po.lines[0].id}`).rejects.toThrow(/不能修改明细/);
     await expect(ctx.sql`INSERT INTO purchase_order_line_requests (po_line_id, request_line_id) VALUES (${po.lines[0].id}, ${b.lines[0].id})`).rejects.toThrow(/不能修改明细/);
   });
-
-  it('测试服回归报告（店主确认）：负责人能审核需求单；采购单关闭后需求行显示「采购单已关闭」；流转的审计记下 IP', async () => {
+  await step('测试服回归报告（店主确认）：负责人能审核需求单；采购单关闭后需求行显示「采购单已关闭」；流转的审计记下 IP', async () => {
     const r = (await submit(reqA, [{ materialId: other.id, name: '纸巾', purpose: '客用消耗', qtyMilli: q(2), unit: '箱' }])).body.request;
     // 负责人（只有确认职责）退回、通过需求单；转采购单仍要能编采购单
     expect((await api(ctx.app, approver, 'POST', `/api/erp/requests/${r.id}/return`, { reason: '数量再核一下' })).body.status).toBe('returned');
@@ -355,8 +351,7 @@ describe('审核、转采购单、进度回写', () => {
     expect(audits.map((a) => a.action)).toEqual([null, 'return', 'update', 'approve', null, 'cancel']);
     for (const a of audits) expect(a.ip, a.action ?? 'create').toBeTruthy();
   });
-
-  it('同一个操作编号同时转两次采购单：两次都返回同一张采购单（不报「已在采购单里」）', async () => {
+  await step('同一个操作编号同时转两次采购单：两次都返回同一张采购单（不报「已在采购单里」）', async () => {
     const img = await upload(reqA, 'same-key-po');
     const r = (await submit(reqA, [{ materialId: mat.id, name: mat.name, purpose: '客用消耗', qtyMilli: q(1), unit: '箱' }, newLine({ imageIds: [img.id] })])).body.request;
     await api(ctx.app, buyer, 'POST', `/api/erp/requests/${r.id}/approve`, {});
@@ -371,8 +366,7 @@ describe('审核、转采购单、进度回写', () => {
     expect([a.status, b.status].sort()).toEqual([200, 201]);
     expect(a.body.po.id).toBe(b.body.po.id);
   });
-
-  it('同一操作编号只提交一次', async () => {
+  await step('同一操作编号只提交一次', async () => {
     const img = await upload(reqA, 'idem');
     const body = { clientKey: randomUUID(), lines: [newLine({ imageIds: [img.id] })] };
     const [a, b] = await Promise.all([api(ctx.app, reqA, 'POST', '/api/erp/requests', body), api(ctx.app, reqA, 'POST', '/api/erp/requests', body)]);

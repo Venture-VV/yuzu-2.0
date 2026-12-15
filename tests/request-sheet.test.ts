@@ -5,7 +5,8 @@
 //     超链接取地址、数量里拆单位、用途原样记、线下已下单的默认不导入、部门在页面上选；8.0.1 旧模板照旧能导（见 purchasing-v801.test.ts）。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import { shiftDate } from '@shared/labels';
 import { DEPT_SHEET_COLUMNS, REQUEST_IMPORT_COLUMNS, REQUEST_IMPORT_TITLE, type DeptSheetPreview, type RequestImportPreview } from '@shared/requests';
 import { todayIn } from '../src/server/lib/dates';
@@ -51,8 +52,8 @@ beforeAll(async () => {
 }, 120_000);
 afterAll(async () => ctx.close());
 
-describe('部门表格导入（02）', () => {
-  it('下载模板：需求表（表头一行，部门、物品、用途、优先级是下拉，点到单元格有提示）、填写说明、选项（部门、用途、物料档案）', async () => {
+test('部门表格导入（02）', async ({ step }) => {
+  await step('下载模板：需求表（表头一行，部门、物品、用途、优先级是下拉，点到单元格有提示）、填写说明、选项（部门、用途、物料档案）', async () => {
     const res = await ctx.app.inject({ method: 'GET', url: '/api/erp/requests/sheet/template', headers: { cookie: reqA } });
     expect(res.statusCode).toBe(200);
     const book = readXlsx(res.rawPayload);
@@ -84,8 +85,7 @@ describe('部门表格导入（02）', () => {
     expect((await ctx.app.inject({ method: 'GET', url: '/api/erp/requests/sheet/template', headers: { cookie: buyer } })).statusCode).toBe(403);
     expect((await api(ctx.app, buyer, 'POST', '/api/erp/requests/sheet/preview', { fileName: 'x.csv', csv: '物品名称,用途,数量\n纸巾,客用消耗,1' })).status).toBe(403);
   });
-
-  it('逐行核对：有问题的行写明哪一列、为什么；有一行有问题整份不导入', async () => {
+  await step('逐行核对：有问题的行写明哪一列、为什么；有一行有问题整份不导入', async () => {
     const [m1, m2] = mats;
     const later = shiftDate(today, 5);
     const csv = csvOf(DEPT_SHEET_COLUMNS, [
@@ -142,8 +142,7 @@ describe('部门表格导入（02）', () => {
     expect(wrong.status).toBe(422);
     expect(wrong.body.error.code).toBe('IMPORT_COLUMNS');
   });
-
-  it('50 行一次导入成功：一张待审核的需求单（来源「表格导入」），与手填的一样审核；超过 50 行按顺序拆单', async () => {
+  await step('50 行一次导入成功：一张待审核的需求单（来源「表格导入」），与手填的一样审核；超过 50 行按顺序拆单', async () => {
     const rows50 = Array.from({ length: 50 }, (_, i) =>
       deptRow({ 序号: i + 1, 物品名称: mats[i % mats.length]!.name, 物料编号: mats[i % mats.length]!.code, 用途: '客用消耗', 数量: i + 1, 备注: `第 ${i + 1} 行` }),
     );
@@ -194,8 +193,7 @@ describe('部门表格导入（02）', () => {
     );
     expect(tooMany.body.error.code).toBe('IMPORT_TOO_MANY');
   });
-
-  it('同一份文件再导入：提醒上次谁导入过，要确认；操作编号重提只算一次、能查回；确认作废后原请求不再登记', async () => {
+  await step('同一份文件再导入：提醒上次谁导入过，要确认；操作编号重提只算一次、能查回；确认作废后原请求不再登记', async () => {
     const csv = csvOf(DEPT_SHEET_COLUMNS, [deptRow({ 物品名称: mats[3]!.name, 物料编号: mats[3]!.code, 用途: '客用消耗', 数量: 4 })]);
     const key = randomUUID();
     const first = await api(ctx.app, reqA, 'POST', '/api/erp/requests/sheet/import', { fileName: '每周补货.csv', csv, clientKey: key });
@@ -234,8 +232,7 @@ describe('部门表格导入（02）', () => {
     expect(reuse.status).toBe(409);
     expect(reuse.body.error.code).toBe('IDEMPOTENCY_CONFLICT');
   });
-
-  it('店主、采购可以替别的部门导入；Excel 的日期序号与超链接都认', async () => {
+  await step('店主、采购可以替别的部门导入；Excel 的日期序号与超链接都认', async () => {
     const book = buildWorkbook([
       {
         name: '需求表',
@@ -280,8 +277,8 @@ function excelSerial(iso: string) {
   return Math.round((Date.parse(`${iso}T00:00:00Z`) - Date.UTC(1899, 11, 30)) / 86_400_000);
 }
 
-describe('集采模板最终版（01）', () => {
-  it('下载模板就是「品牌新增寻款采购清单」：标题行合并、表头一行、是否下单 / 到货 / 退货是下拉、冻结标题与表头，另有填写说明', async () => {
+test('集采模板最终版（01）', async ({ step }) => {
+  await step('下载模板就是「品牌新增寻款采购清单」：标题行合并、表头一行、是否下单 / 到货 / 退货是下拉、冻结标题与表头，另有填写说明', async () => {
     const res = await ctx.app.inject({ method: 'GET', url: '/api/erp/requests/import/template', headers: { cookie: buyer } });
     expect(res.statusCode).toBe(200);
     const book = readXlsx(res.rawPayload);
@@ -295,8 +292,7 @@ describe('集采模板最终版（01）', () => {
     for (const c of ['B', 'C', 'D']) expect(xml).toMatch(new RegExp(`type="list"[^>]*sqref="${c}3:${c}502"><formula1>"是,否"</formula1>`));
     expect(xml).toContain('promptTitle="采购数量（必填）"');
   });
-
-  it('按最终版填的表原样导入：表头自动找、超链接取地址、数量里拆单位、用途原样记；线下已下单的默认不导入；部门在页面上选', async () => {
+  await step('按最终版填的表原样导入：表头自动找、超链接取地址、数量里拆单位、用途原样记；线下已下单的默认不导入；部门在页面上选', async () => {
     const link1 = 'https://item.taobao.com/item.htm?id=929520192795';
     const link2 = 'https://detail.tmall.com/item.htm?id=807785650103';
     const link3 = 'https://detail.tmall.com/item.htm?id=1086143632280';

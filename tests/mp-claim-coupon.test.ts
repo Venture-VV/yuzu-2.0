@@ -6,7 +6,8 @@
 //   · 会员的券里照常显示、标「小程序领取」；自检照常全过。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import type { CouponTemplate, MemberCoupons } from '../src/shared/coupons';
 import type { Deps } from '../src/server/lib/context';
 import { issueMpClaimCoupon, mpClaimEligibility, type MpClaimInput } from '../src/server/modules/coupons';
@@ -43,11 +44,11 @@ const issuesOf = (memberId: number) =>
     SELECT i.kind, i.quantity, i.dedupe_key, s.username AS issued_by, i.reason
     FROM coupon_issues i JOIN staff s ON s.id = i.issued_by WHERE i.member_id = ${memberId} ORDER BY i.id`;
 
-describe('小程序领取', () => {
+test('小程序领取', async ({ step }) => {
   let memberId: number;
   let cash: CouponTemplate;
 
-  it('发 1 张：种类「小程序领取」、经办人系统账号「小程序」、有效期照模板；会员的券里能看到', async () => {
+  await step('发 1 张：种类「小程序领取」、经办人系统账号「小程序」、有效期照模板；会员的券里能看到', async () => {
     memberId = (await createMember(ctx, '领券会员', '19977770001')).id;
     cash = await template({ name: '线上领三十', kind: 'cash', faceValue: 3000, threshold: 5000, validDays: 15 });
     const r = await claim({ templateId: cash.id, memberId, claimId: 101 });
@@ -59,8 +60,7 @@ describe('小程序领取', () => {
     const mine = await couponsOf(memberId);
     expect(mine.coupons.map((c) => [c.templateName, c.issueKind])).toEqual([['线上领三十', 'mp_claim']]);
   });
-
-  it('同一个领取记录再调用返回第一次那张，不多发；发给别的模板或会员拒绝；字符串编号也行', async () => {
+  await step('同一个领取记录再调用返回第一次那张，不多发；发给别的模板或会员拒绝；字符串编号也行', async () => {
     const again = await claim({ templateId: cash.id, memberId, claimId: 101 });
     expect(again.replayed).toBe(true);
     expect((await couponsOf(memberId)).coupons).toHaveLength(1);
@@ -75,8 +75,7 @@ describe('小程序领取', () => {
     // 编号格式不对的拒绝（不进去重键）
     expect((await errorOf(claim({ templateId: other.id, memberId, claimId: 'a b' }))).status).toBe(400);
   });
-
-  it('两个事务同时发同一个领取记录：只出一张，后到的返回第一次那张', async () => {
+  await step('两个事务同时发同一个领取记录：只出一张，后到的返回第一次那张', async () => {
     const t = await template({ name: '并发领券', kind: 'cash', faceValue: 500 });
     const [a, b] = await Promise.all([claim({ templateId: t.id, memberId, claimId: 'race-1' }), claim({ templateId: t.id, memberId, claimId: 'race-1' })]);
     expect([a.replayed, b.replayed].sort()).toEqual([false, true]);
@@ -84,8 +83,7 @@ describe('小程序领取', () => {
     const [n] = await ctx.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM coupons WHERE template_id = ${t.id}`;
     expect(n!.n).toBe(1);
   });
-
-  it('拒绝：模板停用、固定有效期已过、档级不够、会员停用或已合并；调用方的事务回滚，什么都不留', async () => {
+  await step('拒绝：模板停用、固定有效期已过、档级不够、会员停用或已合并；调用方的事务回滚，什么都不留', async () => {
     const before = (await couponsOf(memberId)).coupons.length;
     const off = await template({ name: '停用的券', kind: 'cash', faceValue: 500, active: false });
     expect((await errorOf(claim({ templateId: off.id, memberId, claimId: 201 }))).code).toBe('TEMPLATE_INACTIVE');
@@ -117,8 +115,7 @@ describe('小程序领取', () => {
     expect((await errorOf(claim({ templateId: cash.id, memberId: merged, claimId: 208 }))).code).toBe('MEMBER_MERGED');
     expect((await couponsOf(memberId)).coupons).toHaveLength(before);
   });
-
-  it('只读判断与发券同一套规则：能领的 ok，领不了的给同样的原因；不写任何东西', async () => {
+  await step('只读判断与发券同一套规则：能领的 ok，领不了的给同样的原因；不写任何东西', async () => {
     const [b] = await ctx.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM coupon_issues`;
     expect(await eligible(cash.id, memberId)).toEqual({ ok: true });
     const off = await template({ name: '停用的券二', kind: 'cash', faceValue: 500, active: false });
@@ -143,8 +140,7 @@ describe('小程序领取', () => {
     const [a] = await ctx.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM coupon_issues`;
     expect(a!.n).toBe(b!.n);
   });
-
-  it('自检照常全过；发券记录的约束：小程序领取只能 1 张、要有会员和去重键', async () => {
+  await step('自检照常全过；发券记录的约束：小程序领取只能 1 张、要有会员和去重键', async () => {
     const checks = await consistencyChecks(ctx.sql, ctx.config.timezone);
     expect(checks.filter((c) => !c.ok)).toEqual([]);
     const [t] = await ctx.sql<{ id: number }[]>`SELECT id FROM coupon_templates WHERE name = '线上领三十'`;

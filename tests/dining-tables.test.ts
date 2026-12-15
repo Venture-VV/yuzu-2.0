@@ -2,6 +2,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { createStaff } from '../src/server/modules/staff';
 import { api, createMember, login, mapItems, PASSWORD, rechargeBody, setup, type TestContext } from './helpers';
 
@@ -95,8 +96,8 @@ describe('后台桌台', () => {
   });
 });
 
-describe('开台、点单、转台、退菜、撤台', () => {
-  it('开台：同一编号重提不重复；桌台在用、停用都拒绝；用餐中的桌不能停用；餐饮关闭时不能开台；后勤不能开台', async () => {
+test('开台、点单、转台、退菜、撤台', async ({ step }) => {
+  await step('开台：同一编号重提不重复；桌台在用、停用都拒绝；用餐中的桌不能停用；餐饮关闭时不能开台；后勤不能开台', async () => {
     const key = randomUUID();
     const a = await open(table['A1']!, { guests: 3, guestLabel: '张总' }, ctx.clerk, key);
     expect(a.status, JSON.stringify(a.body)).toBe(200);
@@ -125,8 +126,7 @@ describe('开台、点单、转台、退菜、撤台', () => {
     const opener = both[0]!.status === 200 ? ctx.clerk : duty;
     expect((await api(ctx.app, opener, 'POST', `/api/dining/tables/sessions/${won.id}/cancel`, { reason: '测试并发' })).status).toBe(200);
   });
-
-  it('点单到桌台：记在这桌的账单（餐饮），出品单显示桌号；只能点进厨房的菜；沽清同样扣减；同一编号只下一次', async () => {
+  await step('点单到桌台：记在这桌的账单（餐饮），出品单显示桌号；只能点进厨房的菜；沽清同样扣减；同一编号只下一次', async () => {
     const s = (await board()).tables.find((t) => t.name === 'A1')!.session!;
     const key = randomUUID();
     const r = await order(
@@ -171,8 +171,7 @@ describe('开台、点单、转台、退菜、撤台', () => {
     expect((await limit(item['柠檬茶']!, null)).status).toBe(200);
     expect((await board()).tables.find((t) => t.name === 'A1')!.session).toMatchObject({ amount: 11100, pendingDishes: 3 });
   });
-
-  it('转台：账单跟着走，记原因；转去的桌在用时拒绝；厨房屏显示新桌号', async () => {
+  await step('转台：账单跟着走，记原因；转去的桌在用时拒绝；厨房屏显示新桌号', async () => {
     const s = (await board()).tables.find((t) => t.name === 'A1')!.session!;
     const other = (await open(table['A3']!)).body;
     expect((await api(ctx.app, ctx.clerk, 'POST', `/api/dining/tables/sessions/${s.id}/move`, { toTableId: table['A3'], reason: '客人想换桌' })).body.error.code).toBe('TABLE_TAKEN');
@@ -190,8 +189,7 @@ describe('开台、点单、转台、退菜、撤台', () => {
     // 撤掉刚开的空台
     expect((await api(ctx.app, ctx.clerk, 'POST', `/api/dining/tables/sessions/${other.id}/cancel`, { reason: '开错桌' })).body.status).toBe('cancelled');
   });
-
-  it('退菜：作废明细、出品单已退、沽清加回；有没结的菜不能撤台，退完可以撤', async () => {
+  await step('退菜：作废明细、出品单已退、沽清加回；有没结的菜不能撤台，退完可以撤', async () => {
     const s = (await open(table['包1']!, { guests: 6 })).body;
     expect((await limit(item['宫保鸡丁']!, 5)).status).toBe(200);
     const r = await order(s.id, [{ itemId: item['宫保鸡丁']!, quantity: 2 }], 9600);
@@ -214,8 +212,8 @@ describe('开台、点单、转台、退菜、撤台', () => {
   });
 });
 
-describe('桌台结账与反结账', () => {
-  it('核对、收款：应收变了拒绝、少收拒绝；结清后桌台空出来，结账单写桌号与人数；同一编号只结一次', async () => {
+test('桌台结账与反结账', async ({ step }) => {
+  await step('核对、收款：应收变了拒绝、少收拒绝；结清后桌台空出来，结账单写桌号与人数；同一编号只结一次', async () => {
     const s = (await board()).tables.find((t) => t.name === 'A2')!.session!;
     const preview = (await api(ctx.app, ctx.clerk, 'GET', `/api/dining/tables/checkout-preview?ids=${s.id}`)).body;
     expect(preview).toMatchObject({ totalAmount: 11100, sessions: [{ sessionId: s.id, tableName: 'A2', guests: 4, amount: 11100 }] });
@@ -244,8 +242,7 @@ describe('桌台结账与反结账', () => {
     const kds = (await api(ctx.app, cook, 'GET', '/api/kitchen')).body.items as { tableName: string | null; visitClosed: boolean }[];
     expect(kds.filter((k) => k.tableName === 'A2').every((k) => k.visitClosed)).toBe(true);
   });
-
-  it('储值只能由这桌登记的会员付，消费单写桌号；优惠授权的对象是这几桌，手牌的授权不能用', async () => {
+  await step('储值只能由这桌登记的会员付，消费单写桌号；优惠授权的对象是这几桌，手牌的授权不能用', async () => {
     const m = await createMember(ctx, '桌台会员', '19900008801');
     expect((await api(ctx.app, ctx.owner, 'POST', '/api/recharges', rechargeBody(m.id, 50000))).status).toBe(200);
     const other = await createMember(ctx, '旁人', '19900008802');
@@ -283,8 +280,7 @@ describe('桌台结账与反结账', () => {
     expect(k!.note).toContain('桌台 A1');
     expect((await api(ctx.app, ctx.clerk, 'GET', `/api/members/${m.id}`)).body.principalBalance).toBe(46000);
   });
-
-  it('反结账：开台与账单恢复，储值退回；桌台已开给别人时拒绝，撤掉那一桌后可以反结账，再结一次', async () => {
+  await step('反结账：开台与账单恢复，储值退回；桌台已开给别人时拒绝，撤掉那一桌后可以反结账，再结一次', async () => {
     const list = (await api(ctx.app, ctx.clerk, 'GET', `/api/frontdesk/checkouts?date=${today}`)).body as { id: number; tableNames: string[]; status: string }[];
     const target = list.find((c) => c.tableNames.includes('A1') && c.status === 'completed')!;
     const newcomer = (await open(table['A1']!)).body;
@@ -300,8 +296,7 @@ describe('桌台结账与反结账', () => {
     // 再结一次（现金）
     expect((await pay([s.id], 4800, [{ method: 'cash', amount: 4800 }])).status).toBe(200);
   });
-
-  it('收款前先开班的规则对桌台结账同样生效，结账单记在班次上', async () => {
+  await step('收款前先开班的规则对桌台结账同样生效，结账单记在班次上', async () => {
     expect((await api(ctx.app, ctx.owner, 'PUT', '/api/settings', { requireOpenShift: true })).status).toBe(200);
     try {
       const s = (await open(table['A3']!)).body;

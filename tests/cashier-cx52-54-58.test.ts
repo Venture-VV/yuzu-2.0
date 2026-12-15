@@ -4,6 +4,7 @@
 //   模拟的付款码（tests/helpers.ts 的配置）：尾号 3333 到账但退款失败，其余直接成功。
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { createStaff } from '../src/server/modules/staff';
 import { api, createMember, login, PASSWORD, rechargeBody, setup, type TestContext } from './helpers';
 
@@ -49,8 +50,8 @@ beforeAll(async () => {
 }, 60_000);
 afterAll(async () => ctx?.close());
 
-describe('多扫了自动原路退回（CX52）', () => {
-  it('页面带上多扫的金额、对得上才结；扫码那笔按要收的记，多出的原路退回；小票、日报写明；退款单只能退剩下的', async () => {
+test('多扫了自动原路退回（CX52）', async ({ step }) => {
+  await step('页面带上多扫的金额、对得上才结；扫码那笔按要收的记，多出的原路退回；小票、日报写明；退款单只能退剩下的', async () => {
     const v = await enter();
     const amount = await total([v]);
     const t = await scan(amount);
@@ -93,8 +94,7 @@ describe('多扫了自动原路退回（CX52）', () => {
     const opts = (await api(ctx.app, duty, 'GET', `/api/frontdesk/checkouts/${done.body.id}/refund-options`)).body;
     expect(opts.terminal).toEqual([{ method: 'wechat', refundable: amount - 500 }]);
   });
-
-  it('一笔扫码整笔都多了：不记收款、整笔退回，照样算这张单用掉的（不再出现在待处理里）；多出的不是扫码收的不能自动退', async () => {
+  await step('一笔扫码整笔都多了：不记收款、整笔退回，照样算这张单用掉的（不再出现在待处理里）；多出的不是扫码收的不能自动退', async () => {
     const v = await enter();
     const amount = await total([v]);
     const a = await scan(amount);
@@ -128,8 +128,7 @@ describe('多扫了自动原路退回（CX52）', () => {
     expect(bad.body.error.code).toBe('NOT_SETTLED');
     expect((await txOf(c.id)).refundCents).toBe(0);
   });
-
-  it('多扫的退款没退成：照样结账，小票写明、留在待处理；反结账以后剩下的那部分回到「没入账」，原路退回只退剩下的', async () => {
+  await step('多扫的退款没退成：照样结账，小票写明、留在待处理；反结账以后剩下的那部分回到「没入账」，原路退回只退剩下的', async () => {
     const v = await enter();
     const amount = await total([v]);
     const t = await scan(amount, '3333');
@@ -163,10 +162,10 @@ describe('多扫了自动原路退回（CX52）', () => {
   });
 });
 
-describe('没入账的扫码钱只回原来的手牌（CX54）', () => {
+test('没入账的扫码钱只回原来的手牌（CX54）', async ({ step }) => {
   const authorize = (scope: Record<string, unknown>) => api(ctx.app, ctx.clerk, 'POST', '/api/auth/authorize', { username: 'qduty', password: PASSWORD, purpose: 'pay_tx_reuse', scope });
 
-  it('扫码记下为哪张手牌收的；结别的手牌要值班经理授权，授权要对得上这一笔与这几张，用过一次作废；进日报', async () => {
+  await step('扫码记下为哪张手牌收的；结别的手牌要值班经理授权，授权要对得上这一笔与这几张，用过一次作废；进日报', async () => {
     const a = await enter();
     const b = await enter();
     const amount = await total([b]);
@@ -218,8 +217,7 @@ describe('没入账的扫码钱只回原来的手牌（CX54）', () => {
     });
     expect(closed.body.error.code).toBe('VISIT_CLOSED');
   });
-
-  it('结账收的与充值收的不能互挪（授权也不行）', async () => {
+  await step('结账收的与充值收的不能互挪（授权也不行）', async () => {
     const m = await createMember(ctx, '挪用测试');
     const v = await enter();
     const amount = await total([v]);

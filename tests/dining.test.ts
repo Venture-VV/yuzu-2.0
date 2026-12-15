@@ -2,6 +2,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { diningGuest, diningGuestOf } from '../src/server/modules/dining';
 import { createStaff } from '../src/server/modules/staff';
 import { api, login, mapItems, PASSWORD, setup, type TestContext } from './helpers';
@@ -118,8 +119,8 @@ describe('后台「餐饮」', () => {
   });
 });
 
-describe('点单与厨房出品', () => {
-  it('点单挂到客人的账单（记在餐饮），同一次下单一张出品单，口味备注进厨房；不进厨房的菜只能到前台登记', async () => {
+test('点单与厨房出品', async ({ step }) => {
+  await step('点单挂到客人的账单（记在餐饮），同一次下单一张出品单，口味备注进厨房；不进厨房的菜只能到前台登记', async () => {
     const v = await enter();
     const r = await order(
       v.id,
@@ -153,8 +154,7 @@ describe('点单与厨房出品', () => {
     expect(fd.status).toBe(200);
     expect((await itemsOf(v.id)).map((k) => k.name)).toContain('拍黄瓜');
   });
-
-  it('同一操作编号重提不重复下单；同一编号改了口味备注按不同请求拒绝', async () => {
+  await step('同一操作编号重提不重复下单；同一编号改了口味备注按不同请求拒绝', async () => {
     const v = await enter();
     const key = randomUUID();
     const lines = [{ itemId: item['拍黄瓜']!, quantity: 1, note: '多放蒜' }];
@@ -163,8 +163,7 @@ describe('点单与厨房出品', () => {
     expect(await itemsOf(v.id)).toHaveLength(1);
     expect((await order(v.id, [{ ...lines[0]!, note: '不要蒜' }], 1800, ctx.clerk, key)).status).toBe(409);
   });
-
-  it('厨房：开始做 → 出餐 → 上菜，可以撤回一步；催单记次数；服务员只能上菜，客户经理看不到厨房', async () => {
+  await step('厨房：开始做 → 出餐 → 上菜，可以撤回一步；催单记次数；服务员只能上菜，客户经理看不到厨房', async () => {
     const v = await enter();
     await order(v.id, [{ itemId: item['宫保鸡丁']!, quantity: 1 }], 4800);
     const [k] = await itemsOf(v.id);
@@ -189,8 +188,7 @@ describe('点单与厨房出品', () => {
     await expect(ctx.sql`UPDATE kitchen_items SET status = 'queued', done_at = NULL, served_at = NULL WHERE id = ${k!.id}`).rejects.toThrow('出品状态不能');
     await expect(ctx.sql`DELETE FROM kitchen_items WHERE id = ${k!.id}`).rejects.toThrow('禁止删除');
   });
-
-  it('连点两下「撤回」只退一步；只有点单权限的岗位只能上菜与撤回上菜（在锁内判断）', async () => {
+  await step('连点两下「撤回」只退一步；只有点单权限的岗位只能上菜与撤回上菜（在锁内判断）', async () => {
     const v = await enter();
     await order(
       v.id,
@@ -223,8 +221,7 @@ describe('点单与厨房出品', () => {
       expect((await setDuty(before)).status).toBe(200);
     }
   });
-
-  it('规则「出餐即算上菜」：出餐直接记为已上菜', async () => {
+  await step('规则「出餐即算上菜」：出餐直接记为已上菜', async () => {
     expect((await rules({ trackServed: false })).status).toBe(200);
     try {
       const v = await enter();
@@ -238,8 +235,8 @@ describe('点单与厨房出品', () => {
   });
 });
 
-describe('沽清与退菜', () => {
-  it('限量份数下单时扣减，不够整笔拒绝；退菜按原份数加回；沽清后不能点；取消沽清不限量；只有厨房的岗位能设', async () => {
+test('沽清与退菜', async ({ step }) => {
+  await step('限量份数下单时扣减，不够整笔拒绝；退菜按原份数加回；沽清后不能点；取消沽清不限量；只有厨房的岗位能设', async () => {
     const dish = item['宫保鸡丁']!;
     expect((await limit(dish, 3, ctx.clerk)).status).toBe(200); // 店员默认也能在厨房屏上设
     expect((await limit(dish, 3, am)).status).toBe(403);
@@ -265,8 +262,7 @@ describe('沽清与退菜', () => {
     expect(await remainingOf(dish)).toBeNull();
     expect((await order(v.id, [{ itemId: dish, quantity: 5 }], 24000)).status).toBe(200);
   });
-
-  it('最后一份两台同时点：只有一台成功', async () => {
+  await step('最后一份两台同时点：只有一台成功', async () => {
     const dish = item['拍黄瓜']!;
     expect((await limit(dish, 1)).status).toBe(200);
     const [a, b] = [await enter(), await enter()];
@@ -277,8 +273,8 @@ describe('沽清与退菜', () => {
   });
 });
 
-describe('结账与补录', () => {
-  it('结账核对列出还没上的菜（只提醒）；结账后厨房屏标出客人已离店', async () => {
+test('结账与补录', async ({ step }) => {
+  await step('结账核对列出还没上的菜（只提醒）；结账后厨房屏标出客人已离店', async () => {
     const v = await enter();
     await order(v.id, [{ itemId: item['柠檬茶']!, quantity: 1 }], 1500);
     const preview = (await api(ctx.app, ctx.clerk, 'GET', `/api/frontdesk/checkout-preview?ids=${v.id}`)).body;
@@ -295,8 +291,7 @@ describe('结账与补录', () => {
     expect(await diningGuestOf(ctx.sql, v.id)).toMatchObject({ visitId: v.id, tagCode: v.code, pending: [expect.objectContaining({ name: '柠檬茶', status: 'queued' })] });
     await expect(diningGuest(ctx.sql, v.code)).rejects.toMatchObject({ status: 404 });
   });
-
-  it('按纸质单补录的菜早已上过：出品单直接记为已上菜，不扣沽清', async () => {
+  await step('按纸质单补录的菜早已上过：出品单直接记为已上菜，不扣沽清', async () => {
     const dish = item['柠檬茶']!;
     expect((await limit(dish, 5)).status).toBe(200);
     // 纸质单：2 小时前接待、半小时前点了两杯柠檬茶
@@ -321,8 +316,7 @@ describe('结账与补录', () => {
     const checks = (await api(ctx.app, ctx.owner, 'GET', '/api/frontdesk/checks')).body as { ok: boolean; label: string }[];
     expect(checks.filter((c) => !c.ok)).toEqual([]);
   });
-
-  it('8.2.33 收银台补单（noKitchen）：菜只记账、不出厨房单（直接已上菜，不扣沽清）；不带时照旧进厨房', async () => {
+  await step('8.2.33 收银台补单（noKitchen）：菜只记账、不出厨房单（直接已上菜，不扣沽清）；不带时照旧进厨房', async () => {
     const dish = item['柠檬茶']!;
     expect((await limit(dish, 5)).status).toBe(200);
     const v = await enter();

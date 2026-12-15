@@ -1,6 +1,7 @@
 // 前端线第三波 · 吧台新版（docs/FRONTLINE_BAR.md）的纯逻辑：出品单合成一单一张卡、到哪一步、在哪一栏、先后、超时、
 // 空格推进一步动哪几杯、撤一杯按状态分、卡片上的号、敲字对得上。
-import { describe, expect, it } from 'vitest';
+import { expect } from 'vitest';
+import { test } from './steps';
 import {
   addonsForCups,
   withCups,
@@ -56,8 +57,8 @@ function cup(p: Partial<KitchenItem> & Pick<KitchenItem, 'orderNo'>): KitchenIte
   };
 }
 
-describe('吧台：一单一张卡', () => {
-  it('按单号、出品口合成；餐厅的菜、临时项目不在；一单有水吧果吧的分成两张', () => {
+test('吧台：一单一张卡', async ({ step }) => {
+  await step('按单号、出品口合成；餐厅的菜、临时项目不在；一单有水吧果吧的分成两张', () => {
     const items = [
       cup({ orderNo: 'CD-0001' }),
       cup({ orderNo: 'CD-0001', name: '美式' }),
@@ -70,16 +71,14 @@ describe('吧台：一单一张卡', () => {
     expect(barTickets({ items }, 'fruit').map((t) => t.items[0]!.name)).toEqual(['西瓜']);
     expect(water[0]!.where).toBe('手牌 A8061');
   });
-
-  it('到哪一步：有制作中的 = 制作中；还有没开始的 = 待制作；都做好没取 = 待取餐；都取了 = 已取；都撤了 = 已撤（撤了的不算）', () => {
+  await step('到哪一步：有制作中的 = 制作中；还有没开始的 = 待制作；都做好没取 = 待取餐；都取了 = 已取；都撤了 = 已撤（撤了的不算）', () => {
     expect(ticketState([{ status: 'queued' }, { status: 'cooking' }])).toBe('cooking');
     expect(ticketState([{ status: 'queued' }, { status: 'done' }])).toBe('queued');
     expect(ticketState([{ status: 'done' }, { status: 'served' }, { status: 'cancelled' }])).toBe('done');
     expect(ticketState([{ status: 'served' }, { status: 'cancelled' }])).toBe('served');
     expect(ticketState([{ status: 'cancelled' }])).toBe('gone');
   });
-
-  it('制作栏加急的在前、再按下单先后；已取最近的在前', () => {
+  await step('制作栏加急的在前、再按下单先后；已取最近的在前', () => {
     const items = [
       cup({ orderNo: 'A', createdAt: minsAgo(10) }),
       cup({ orderNo: 'B', createdAt: minsAgo(3), urgent: true }),
@@ -91,8 +90,7 @@ describe('吧台：一单一张卡', () => {
     expect(tabList(t, 'make').map((x) => x.orderNo)).toEqual(['B', 'A', 'C']);
     expect(tabList(t, 'served').map((x) => x.orderNo)).toEqual(['E', 'D']);
   });
-
-  it('超时照后台一个数，待制作、制作中的从下单算；待取餐不标', () => {
+  await step('超时照后台一个数，待制作、制作中的从下单算；待取餐不标', () => {
     const [late] = barTickets({ items: [cup({ orderNo: 'A', createdAt: minsAgo(16) })] }, 'water');
     const [ok] = barTickets({ items: [cup({ orderNo: 'B', createdAt: minsAgo(14) })] }, 'water');
     const [done] = barTickets({ items: [cup({ orderNo: 'C', createdAt: minsAgo(30), status: 'done' })] }, 'water');
@@ -100,15 +98,14 @@ describe('吧台：一单一张卡', () => {
     expect(ticketLate(ok!, NOW, 15)).toBe(false);
     expect(ticketLate(done!, NOW, 15)).toBe(false);
   });
-
-  it('一杯一行：第几杯 / 一共几杯；老单一行几杯的写 1–2/3', () => {
+  await step('一杯一行：第几杯 / 一共几杯；老单一行几杯的写 1–2/3', () => {
     const [t] = barTickets({ items: [cup({ orderNo: 'A', quantity: 2 }), cup({ orderNo: 'A' })] }, 'water');
     expect(cupRows(t!).map((r) => r.seq)).toEqual(['1–2/3', '3/3']);
   });
 });
 
-describe('吧台：空格推进一步', () => {
-  it('待制作 → 开始做（等叫的不动）；制作中 → 做好了（没开始的一起做好）；待取餐 → 已取餐', () => {
+test('吧台：空格推进一步', async ({ step }) => {
+  await step('待制作 → 开始做（等叫的不动）；制作中 → 做好了（没开始的一起做好）；待取餐 → 已取餐', () => {
     const held = cup({ orderNo: 'A', hold: true });
     const free = cup({ orderNo: 'A' });
     const [q] = barTickets({ items: [held, free] }, 'water');
@@ -120,7 +117,7 @@ describe('吧台：空格推进一步', () => {
     const pd = advancePlan(d!);
     expect('action' in pd && pd.action === 'serve' && pd.cups.length).toBe(1);
   });
-  it('同一单里一杯等叫、一杯不等叫：不等叫的做好了照样能取餐，等叫的不动（Codex 审查 8ad0089）', () => {
+  await step('同一单里一杯等叫、一杯不等叫：不等叫的做好了照样能取餐，等叫的不动（Codex 审查 8ad0089）', () => {
     const held = cup({ orderNo: 'H', hold: true });
     const ready = cup({ orderNo: 'H', status: 'done' });
     const [t] = barTickets({ items: [held, ready] }, 'water');
@@ -132,7 +129,7 @@ describe('吧台：空格推进一步', () => {
     expect(advancePlan(cooking!)).toMatchObject({ action: 'done' });
     expect('cups' in advancePlan(cooking!) && advancePlan(cooking!)).toMatchObject({ cups: [expect.objectContaining({ status: 'cooking' })] });
   });
-  it('都在等叫、已取、已撤的写原因', () => {
+  await step('都在等叫、已取、已撤的写原因', () => {
     const [h] = barTickets({ items: [cup({ orderNo: 'A', hold: true })] }, 'water');
     expect(advancePlan(h!)).toEqual({ reason: '都在等叫' });
     const [s] = barTickets({ items: [cup({ orderNo: 'B', status: 'served' })] }, 'water');
@@ -140,21 +137,21 @@ describe('吧台：空格推进一步', () => {
   });
 });
 
-describe('吧台：撤一杯、号、敲字', () => {
-  it('撤饮品按状态（需求方第 4 条 A）：排队直接撤、制作中选责任方、做好的已取的要授权', () => {
+test('吧台：撤一杯、号、敲字', async ({ step }) => {
+  await step('撤饮品按状态（需求方第 4 条 A）：排队直接撤、制作中选责任方、做好的已取的要授权', () => {
     expect(voidKind('queued')).toBe('direct');
     expect(voidKind('cooking')).toBe('blame');
     expect(voidKind('done')).toBe('grant');
     expect(voidKind('served')).toBe('grant');
     expect(voidKind('cancelled')).toBeNull();
   });
-  it('号：水吧照柚子 A012；还没取到号写单号后半截；果吧写「果吧单」', () => {
+  await step('号：水吧照柚子 A012；还没取到号写单号后半截；果吧写「果吧单」', () => {
     expect(ticketLabel({ outlet: 'water', orderNo: 'CD20261202-0012' }, 12)).toBe('A012');
     expect(ticketLabel({ outlet: 'water', orderNo: 'CD20261202-0012' }, null)).toBe('单 0012');
     expect(ticketLabel({ outlet: 'fruit', orderNo: 'CD20261202-0013' }, 5)).toBe('果吧单 0013');
     expect(orderTail('X')).toBe('X');
   });
-  it('敲取餐号（A012、a12、12、全角）认得；对得上取餐号、手牌号、饮品首字母', () => {
+  await step('敲取餐号（A012、a12、12、全角）认得；对得上取餐号、手牌号、饮品首字母', () => {
     expect(parsePickupNo('A012')).toBe(12);
     expect(parsePickupNo('a12')).toBe(12);
     expect(parsePickupNo('１２')).toBe(12);
@@ -167,11 +164,9 @@ describe('吧台：撤一杯、号、敲字', () => {
   });
 });
 
-describe('限量压了杯数，加料跟着缩（Codex 审查 ed038fe）', () => {
-  it('点 3 杯、每杯 2 份珍珠，只剩 1 杯 → 加 1 杯、2 份珍珠', () => {
-    expect(addonsForCups([{ dishId: 9, quantity: 6 }], 3, 1)).toEqual([{ dishId: 9, quantity: 2 }]);
-  });
-  it('没压（fit = n）原样', () => {
+test('限量压了杯数，加料跟着缩（Codex 审查 ed038fe）', async ({ step }) => {
+  await step('点 3 杯、每杯 2 份珍珠，只剩 1 杯 → 加 1 杯、2 份珍珠', () => expect(addonsForCups([{ dishId: 9, quantity: 6 }], 3, 1)).toEqual([{ dishId: 9, quantity: 2 }]));
+  await step('没压（fit = n）原样', () => {
     expect(
       addonsForCups(
         [
@@ -188,17 +183,15 @@ describe('限量压了杯数，加料跟着缩（Codex 审查 ed038fe）', () =>
   });
 });
 
-describe('改杯数时加料跟着改（Codex 审查 e758adc）', () => {
+test('改杯数时加料跟着改（Codex 审查 e758adc）', async ({ step }) => {
   const cart = [
     { key: 'a', dishId: 1, quantity: 3 },
     { key: 'p', dishId: 9, quantity: 3, addonOf: 'a' },
     { key: 'b', dishId: 2, quantity: 1 },
     { key: 'q', dishId: 9, quantity: 1, addonOf: 'b' },
   ];
-  it('3 杯每杯一份珍珠减到 2 杯 → 2 份珍珠；别的杯不动', () => {
-    expect(withCups(cart, 'a', 2).map((x) => x.quantity)).toEqual([2, 2, 1, 1]);
-  });
-  it('加到 4 杯 → 4 份；加料至少留 1 份', () => {
+  await step('3 杯每杯一份珍珠减到 2 杯 → 2 份珍珠；别的杯不动', () => expect(withCups(cart, 'a', 2).map((x) => x.quantity)).toEqual([2, 2, 1, 1]));
+  await step('加到 4 杯 → 4 份；加料至少留 1 份', () => {
     expect(withCups(cart, 'a', 4).map((x) => x.quantity)).toEqual([4, 4, 1, 1]);
     expect(
       withCups(

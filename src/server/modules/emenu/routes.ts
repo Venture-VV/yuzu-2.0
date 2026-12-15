@@ -6,6 +6,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { can } from '@shared/permissions';
+import { MAX_TABLE_NAME } from '@shared/dining';
 import { guard, guardAny } from '../../auth/guard';
 import { readSnapshot } from '../../db';
 import { ctxOf, type Deps } from '../../lib/context';
@@ -59,10 +60,11 @@ export function registerEmenuRoutes(app: FastifyInstance, deps: Deps) {
   // 8.1.17（BW3）：打开平板点餐的账号按自己的出品口下单权限标「请找服务员点」（后台预览、工作台不限）
   // menu（第 E3 批，MU10）：服务员这一餐选的那一份（本店的，不是的当不存在）；不给照以前自动挑的那份
   app.get('/api/emenu/menu', { preHandler: guardAny('emenu.view', 'emenu.manage', 'studio.edit') }, async (req) => {
-    const { menu } = parse(z.object({ menu: z.coerce.number().int().positive().optional() }), req.query ?? {});
+    // table（电子菜单第 E4 批，MU30）：服务员在选桌页选好的桌，只显示这张桌的出餐位置卖的菜
+    const { menu, table } = parse(z.object({ menu: z.coerce.number().int().positive().optional(), table: z.string().trim().min(1).max(MAX_TABLE_NAME).optional() }), req.query ?? {});
     return readSnapshot(sql, async (tx) => {
       if (menu !== undefined) await tabletMenuById(tx, menu);
-      return emenuMenu(tx, deps, undefined, req.actor, menu === undefined ? {} : { menuId: menu });
+      return emenuMenu(tx, deps, undefined, req.actor, { ...(menu === undefined ? {} : { menuId: menu }), ...(table ? { table } : {}) });
     });
   });
   // 第 E3 批（MU10、MU12）：这一餐能选的菜单；选桌页（这份菜单所在位置的桌与状态）
