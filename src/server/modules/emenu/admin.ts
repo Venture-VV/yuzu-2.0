@@ -293,7 +293,8 @@ export async function saveEmenuRules(deps: Deps, raw: unknown, ctx: OpContext, s
       if (emenuNoteWorstCase(next.avoidOptions, next.serveOptions) > EMENU_MAX_NOTE) {
         throw unprocessable('REMARK_OPTIONS_TOO_LONG', `忌口与起菜方式的选项加起来太长了：全选上再写满自定义备注要放进 ${EMENU_MAX_NOTE} 个字里，请减少或缩短选项`);
       }
-      if (next.coverImageId !== null) {
+      // 只在换了氛围大图时核对图片在不在：没动大图的保存（如「餐饮设置」改点单密码）不因它拦下
+      if (next.coverImageId !== null && next.coverImageId !== before.coverImageId) {
         const [img] = await tx<{ id: number }[]>`SELECT id FROM emenu_images WHERE id = ${next.coverImageId}`;
         if (!img) throw unprocessable('IMAGE_NOT_FOUND', '氛围大图不存在，请重新上传');
       }

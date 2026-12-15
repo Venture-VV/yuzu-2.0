@@ -158,6 +158,46 @@ describe('只有「餐饮设置」', () => {
     const stale = await api(ctx.app, lead, 'PUT', '/api/admin/dining/tablet', { rev: tab.body.rulesRev, requirePin: tab.body.rules.requirePin });
     expect(stale.status, JSON.stringify(stale.body)).toBe(409);
   });
+
+  // 店主 2026-12-15：库里氛围大图的编号存成了文字（"12"），点单密码点「要」存不了，报英文的 expected number, received string
+  it('平板点餐：库里没动的项存成了文字（氛围大图编号 "12"）或指向没有的图，改点单密码照样存得上；电子菜单那边也存得上', async () => {
+    const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a5X8AAAAASUVORK5CYII=';
+    const img = await api<{ id: number }>(ctx.app, ctx.owner, 'POST', '/api/admin/emenu/images', { mime: 'image/png', data: png });
+    expect(img.status, JSON.stringify(img.body)).toBe(201);
+    const stored = async (value: Record<string, unknown>) => {
+      const [row] = await ctx.sql<{ value: Record<string, unknown> }[]>`SELECT value FROM settings WHERE key = 'emenu_rules'`;
+      await ctx.sql`UPDATE settings SET value = ${ctx.sql.json({ ...row!.value, ...value } as never)} WHERE key = 'emenu_rules'`;
+    };
+    const flipPin = async () => {
+      const tab = await api<DiningTabletAdmin>(ctx.app, lead, 'GET', '/api/admin/dining/tablet');
+      const r = await api<DiningTabletAdmin>(ctx.app, lead, 'PUT', '/api/admin/dining/tablet', { rev: tab.body.rulesRev, requirePin: !tab.body.rules.requirePin });
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      expect(r.body.rules.requirePin).toBe(!tab.body.rules.requirePin);
+    };
+
+    // 编号存成了文字：读出来是数字，改点单密码存得上，存回去也是数字
+    await stored({ coverImageId: String(img.body.id), idleMinutes: '7' });
+    expect((await emenu()).rules).toMatchObject({ coverImageId: img.body.id, idleMinutes: 7 });
+    await flipPin();
+    const [after] = await ctx.sql<{ value: Record<string, unknown> }[]>`SELECT value FROM settings WHERE key = 'emenu_rules'`;
+    expect(after!.value).toMatchObject({ coverImageId: img.body.id, idleMinutes: 7 });
+    // 电子菜单那边（设计师）改显示上的项也存得上
+    const admin = await emenu();
+    const design = await api<EmenuAdmin>(ctx.app, designer, 'PUT', '/api/admin/emenu/rules', { rev: admin.rulesRev, motion: !admin.rules.motion });
+    expect(design.status, JSON.stringify(design.body)).toBe(200);
+
+    // 认不出的编号当没有大图；指向没有的图、这次又没换大图的，不拦改点单密码
+    await stored({ coverImageId: 'abc' });
+    expect((await emenu()).rules.coverImageId).toBeNull();
+    await flipPin();
+    await stored({ coverImageId: 999_999 });
+    await flipPin();
+    // 换成没有的图照旧拒绝
+    const cur = await emenu();
+    const bad = await api(ctx.app, ctx.owner, 'PUT', '/api/admin/emenu/rules', { rev: cur.rulesRev, coverImageId: 999_998 });
+    expect(bad.status, JSON.stringify(bad.body)).toBe(422);
+    await stored({ coverImageId: null });
+  });
 });
 
 describe('只有「电子菜单」', () => {
