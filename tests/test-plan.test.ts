@@ -510,8 +510,8 @@ describe('浏览器验收的通道（scripts/ci/e2e-plan.mjs）', () => {
     const base = 'postgres://yuzu:x@127.0.0.1:5432/yuzu_e2e';
     expect(lanes.browserAppMocks(['e2e/dining.spec.ts'])).toEqual({});
     expect(lanes.browserAppMocks(['e2e/oa-attendance-setup.spec.ts'])).toEqual({ GEO_PROVIDER: 'mock' });
-    expect(lanes.browserAppMocks(['e2e/platform-verify.spec.ts'])).toEqual({ INTEGRATIONS_MOCK: 'true' });
-    expect(lanes.browserAppMocks(['e2e/oa-attendance-setup.spec.ts', 'e2e/platform-verify.spec.ts'])).toEqual({ GEO_PROVIDER: 'mock', INTEGRATIONS_MOCK: 'true' });
+    expect(lanes.browserAppMocks(['e2e/platform-verify.spec.ts'])).toEqual({});
+    expect(lanes.browserAppMocks(['e2e/oa-attendance-setup.spec.ts', 'e2e/platform-verify.spec.ts'])).toEqual({ GEO_PROVIDER: 'mock' });
     expect(lanes.laneDatabaseUrl(base, 0)).toBe(base);
     expect(lanes.laneDatabaseUrl(base, 1)).toBe('postgres://yuzu:x@127.0.0.1:5432/yuzu_e2e_l2');
     const r = plan(['src/server/modules/wallet.ts']);

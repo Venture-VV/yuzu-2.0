@@ -22,7 +22,6 @@ export function lanesOf(plan, jobId, { databaseUrl, port }) {
 // 只有运行这些场景的合成库应用使用模拟服务。准备数据库、浏览器、单元测试及开发者的 Shell 不继承。
 export function browserAppMocks(files) {
   return {
-    ...(files.includes('e2e/platform-verify.spec.ts') ? { INTEGRATIONS_MOCK: 'true' } : {}),
     ...(files.includes('e2e/oa-attendance-setup.spec.ts') ? { GEO_PROVIDER: 'mock' } : {}),
   };
 }
