@@ -281,6 +281,9 @@
 .warn-text {
   color: var(--warn);
 }
+.ok-text {
+  color: var(--success);
+}
 
 .action-row {
   display: flex;
@@ -360,4 +363,90 @@
 }
 .sheet-confirm {
   margin-left: 20rpx !important;
+}
+
+/* 开房派单 5 分钟占屏接钟弹窗 */
+.dispatch-tip-body {
+  margin-top: 8rpx;
+}
+.dispatch-overlay {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 120;
+  background-color: rgba(28, 26, 23, 0.8);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 32rpx;
+  box-sizing: border-box;
+}
+.dispatch-modal {
+  width: 100%;
+  background-color: var(--surface);
+  border: 4rpx solid var(--danger);
+  border-radius: var(--radius-sheet);
+  padding: 36rpx 32rpx;
+  box-sizing: border-box;
+}
+.dispatch-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.dispatch-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 8rpx 20rpx;
+  border-radius: 999rpx;
+  background-color: var(--danger);
+  color: var(--on-ink);
+  font-size: var(--fs-body);
+  font-weight: 600;
+}
+.dispatch-more {
+  color: var(--danger);
+  font-weight: 600;
+}
+.dispatch-countdown-box {
+  margin-top: 28rpx;
+  padding: 24rpx 20rpx;
+  border-radius: var(--radius-card);
+  background-color: var(--danger-soft);
+  text-align: center;
+}
+.dispatch-timer {
+  font-size: 96rpx;
+  line-height: 1.05;
+  font-weight: 600;
+  color: var(--danger);
+  margin-bottom: 10rpx;
+}
+.dispatch-info-card {
+  margin-top: 24rpx;
+  padding: 24rpx;
+  border-radius: var(--radius-card);
+  background-color: var(--bg);
+  border: 1px solid var(--line);
+}
+.dispatch-room {
+  color: var(--ink);
+}
+.dispatch-item {
+  margin-top: 8rpx;
+  color: var(--wood-text);
+}
+.dispatch-meta {
+  margin-top: 10rpx;
+}
+.dispatch-rule-note {
+  margin-top: 20rpx;
+}
+.dispatch-accept-btn {
+  margin-top: 28rpx !important;
+  height: 104rpx !important;
+  background-color: var(--danger) !important;
+  color: var(--on-ink) !important;
 }

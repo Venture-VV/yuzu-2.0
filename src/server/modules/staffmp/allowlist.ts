@@ -144,7 +144,7 @@ export const STAFFMP_ALLOWLIST: readonly string[] = [
   // 账号：老账号第一次登录选新岗位（8.1.18，GW7）——一线员工不用去找电脑（外面的地址 /api/staffmp/account/…）
   'GET /api/auth/position-options',
   'POST /api/auth/position',
-  // 技师手机端（员工小程序 1.18.0，docs/TECH_MOBILE.md）：工作台概览、一人一机绑定与换机审批、本人预约确认/婉拒、本人钟单、收派钟提醒、只读提成明细与申诉、主管端换机审批；
+  // 技师手机端（员工小程序 1.18.0，1.19.0 补齐开房派单 5 分钟占屏接钟，docs/TECH_MOBILE.md）：工作台概览、一人一机绑定与换机审批、本人预约确认/婉拒、开房派单待接钟与立即接钟、本人钟单、收派钟提醒、只读提成明细与申诉、主管端换机审批；
   // 后台管理（/api/admin/tech-mobile/*）不在这里，权限与一人一机由技师手机端模块当场核对
   'GET /api/tech-mobile/home',
   'POST /api/tech-mobile/device/bind',
@@ -153,6 +153,8 @@ export const STAFFMP_ALLOWLIST: readonly string[] = [
   'GET /api/tech-mobile/bookings',
   'POST /api/tech-mobile/bookings/:id/confirm',
   'POST /api/tech-mobile/bookings/:id/decline',
+  'GET /api/tech-mobile/dispatches/pending',
+  'POST /api/tech-mobile/dispatches/:id/accept',
   'GET /api/tech-mobile/sessions',
   'GET /api/tech-mobile/reminders',
   'GET /api/tech-mobile/commission',
