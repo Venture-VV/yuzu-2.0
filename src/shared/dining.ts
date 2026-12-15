@@ -52,15 +52,10 @@ export interface DiningRules {
   /** 待清台超过多少分钟算久了（8.1.17 BW-2，默认 15）：格子上标出、进餐饮的待办数 */
   dirtyAlertMinutes: number;
   /**
-   * 餐厅、水吧的小分类（8.1.39 餐饮 B，R4 菜单分类分界面）：后台「餐饮」里改，默认就是原来写死的那两份名单；
-   * 果吧不细分。还有菜用着的小分类不能删、不能改名（先把菜挪走）
+   * 餐厅、水吧的小分类（8.1.39 餐饮 B，R4 菜单分类分界面），默认就是原来写死的那两份名单；果吧不细分。
+   * 菜品 SKU 表第 3 批起只由上传的菜品表定（表里出现的分类，docs/DISH_SKU_MATRIX.md 第 4.2 节），保存餐饮规则不动它
    */
   outletGroups: DiningOutletGroups;
-  /**
-   * 菜单分组的默认档口（8.2.4，docs/V8224_DINING.md 第 1 节）：点单分类（restaurant:点心）→ 档口。
-   * 菜品没「单独设档口」的按分组走（例如「点心」→ 茶点档口）；在后台「档口与出品」里改（能管理价目的岗位），保存餐饮规则不动它
-   */
-  groupStations: Record<string, number>;
   /** 门店的服务费默认（8.2.4，万分之几，默认 0）：桌台没单独设比例的按它收 */
   serviceFeeBp: number;
   /** 门店默认的服务费用在哪些桌（8.2.4）：rooms 只用在挂了房型的包房（默认），all 所有桌台 */
@@ -132,7 +127,6 @@ export const DEFAULT_DINING_RULES: DiningRules = {
   autoRestore: false,
   dirtyAlertMinutes: 15,
   outletGroups: DEFAULT_OUTLET_GROUPS,
-  groupStations: {},
   serviceFeeBp: 0,
   serviceFeeScope: 'rooms',
   returnWindowMinutes: 30,

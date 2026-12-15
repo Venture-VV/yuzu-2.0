@@ -11,7 +11,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { DishesBoard } from '../src/shared/dishes';
 import { carriedDishEntries, type PriceCatalogEntry, type PriceCatalogOverview, type PriceCatalogSet, type PriceImportPreview } from '../src/shared/price-catalog';
 import { priceSheet, priceWorkbook, type Row } from './price-workbook';
-import { api, setup, type TestContext } from './helpers';
+import { api, setup, type TestContext, setLegacyGroupStations } from './helpers';
 
 let ctx: TestContext;
 let hot = 0;
@@ -63,8 +63,7 @@ const setActive = async (name: string, active: boolean) => {
   return api(ctx.app, ctx.owner, 'POST', `/api/dining/dishes/${d.id}/active`, { clientKey: randomUUID(), active, rev: d.rev });
 };
 const setGroupStations = async (groupStations: Record<string, number>) => {
-  const r = await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/group-stations', { groupStations });
-  expect(r.status, JSON.stringify(r.body)).toBe(200);
+  await setLegacyGroupStations(ctx, groupStations);
 };
 
 beforeAll(async () => {

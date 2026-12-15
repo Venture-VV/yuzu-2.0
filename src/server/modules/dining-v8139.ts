@@ -1,79 +1,30 @@
 // 8.1.39（餐饮 B，docs/V8139_DINING_B.md）：菜单的小分类可以在后台改（R4）、菜品的售卖时段与档口时段（R3、分时段出品档口）、
 // 前台结账核对时只看餐饮（R10）。
 //
-//   · 小分类：存在餐饮规则（settings 'dining_rules'.outletGroups）里，默认是原来写死的名单；保存时删掉、改名的小分类还有菜在用
-//     （设过的，或者按默认归进去的）整笔拒绝（409 DINING_GROUP_IN_USE），写明几道菜；
+//   · 小分类：存在餐饮规则（settings 'dining_rules'.outletGroups）里，默认是原来写死的名单；菜品 SKU 表第 3 批起只由上传的菜品表定
+//     （表里出现的分类，dish-sheet.ts），后台的小分类编辑卡与保存时的核对删掉；
 //   · 售卖时段、档口时段：菜品编辑里改（dishes.ts 调这里的读写），下单时在 dining.ts 的 takeDishLimits / kitchenStationsOf 里核对与选档口；
 //   · 只看餐饮：只读，不加锁。
-// 这个文件不引用 dining.ts（dining.ts 引用这里的输入格式，免得两个文件互相引用时先后不定）。
+// 这个文件不引用 dining.ts（dining.ts 引用这里，免得两个文件互相引用时先后不定）。
 
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { DINING_OUTLET_LABELS, diningOutletsOf, diningSlotOf, GROUPED_OUTLETS, MAX_DINING_GROUP_NAME, MAX_DINING_GROUPS, type DiningOutletDef, type DiningRules } from '@shared/dining';
+import { diningOutletsOf, type DiningOutletDef, type DiningRules } from '@shared/dining';
 import { MAX_SALE_WINDOWS, MAX_STATION_WINDOWS, windowsProblem, windowsText, type DiningSubtotals, type DishStationWindow, type DishWindow } from '@shared/dining-v8139';
 import type { Db, Tx } from '../db';
 import { guardAny, sessionReady } from '../auth/guard';
 import type { Deps } from '../lib/context';
-import { badRequest, conflict, notFound, unprocessable } from '../lib/errors';
+import { badRequest, notFound, unprocessable } from '../lib/errors';
 import { parse } from '../lib/validate';
 import { settingRow } from '../lib/store-settings';
 import { currentStoreId } from '../lib/store-context';
 
 // ───────────────────────── 小分类（R4） ─────────────────────────
 
-const groupName = z
-  .string('小分类要写名字')
-  .trim()
-  .min(1, '小分类不能是空的')
-  .max(MAX_DINING_GROUP_NAME, `小分类最多 ${MAX_DINING_GROUP_NAME} 个字`)
-  .refine((g) => !/[:：\s]/.test(g), '小分类里不要带冒号或空格');
-const groupList = (label: string) =>
-  z
-    .array(groupName)
-    .min(1, `${label}至少要有一个小分类`)
-    .max(MAX_DINING_GROUPS, `${label}最多 ${MAX_DINING_GROUPS} 个小分类`)
-    .refine((list) => new Set(list).size === list.length, `${label}的小分类重复了`);
-/** 餐饮规则里的小分类（dining.ts 的 RulesInput 用） */
-export const OutletGroupsInput = z.object({ restaurant: groupList('餐厅'), water: groupList('水吧') });
-
-/** 现在的三处与小分类（按当前门店的餐饮规则） */
+/** 现在的三处与小分类（按当前门店的餐饮规则；菜品 SKU 表第 3 批起小分类只由上传的菜品表定） */
 export async function loadDiningOutlets(db: Db): Promise<readonly DiningOutletDef[]> {
   const row = await settingRow<Partial<DiningRules>>(db, 'dining_rules');
   return diningOutletsOf(row?.value);
-}
-
-/**
- * 保存餐饮规则前（规则锁已取）：名单里去掉的小分类（删掉或改了名）还有菜在用——后台设到这一类的，或者没设、按默认归进来的——整笔拒绝。
- * 只算菜品（挂了档口、不要技师、没删除的，下架的也算：再上架还在这一类）
- */
-export async function assertGroupsUnused(tx: Tx, before: Pick<DiningRules, 'outletGroups'>, after: Pick<DiningRules, 'outletGroups'>) {
-  const was = diningOutletsOf(before);
-  const now = diningOutletsOf(after);
-  const removed = GROUPED_OUTLETS.flatMap((o) =>
-    was
-      .find((x) => x.key === o)!
-      .groups.filter((g) => !now.find((x) => x.key === o)!.groups.includes(g))
-      .map((group) => ({ outlet: o, group })),
-  );
-  if (removed.length === 0) return;
-  const rows = await tx<{ category: string; diningOutlet: string | null; diningGroup: string; stationName: string }[]>`
-    SELECT i.category, i.dining_outlet, i.dining_group, s.name AS station_name
-    FROM service_items i JOIN kitchen_stations s ON s.id = i.station_id WHERE NOT i.technician_required AND i.dish_deleted_at IS NULL`;
-  const used = removed
-    .map((r) => ({
-      ...r,
-      count: rows.filter((d) => {
-        const at = diningSlotOf({ outlet: d.diningOutlet, group: d.diningGroup, category: d.category, stationName: d.stationName }, was);
-        return at.outlet === r.outlet && at.group === r.group;
-      }).length,
-    }))
-    .filter((r) => r.count > 0);
-  if (used.length === 0) return;
-  throw conflict(
-    'DINING_GROUP_IN_USE',
-    `${used.map((u) => `「${DINING_OUTLET_LABELS[u.outlet]} · ${u.group}」还有 ${u.count} 道菜`).join('，')}在用（含没设分类、按默认归进来的），不能删除或改名；先在菜品表里把这些菜挪到别的小类再改`,
-    { groups: used },
-  );
 }
 
 // ───────────────────────── 售卖时段、档口时段（R3） ─────────────────────────

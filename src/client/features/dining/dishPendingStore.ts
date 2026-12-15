@@ -112,9 +112,6 @@ const STATE_OPS: readonly DishOpType[] = ['active', 'bulk_active', 'delete', 're
 /** 这道菜上改上架状态、结果待确认的那一笔（单道的看 itemId，批量的看 itemIds） */
 export const stateBlockerOf = (list: readonly DishPendingOp[], itemId: number) => list.find((op) => STATE_OPS.includes(op.type) && (op.itemId === itemId || (op.itemIds ?? []).includes(itemId)));
 
-/** 这一个点单小类上结果待确认的排序 */
-export const sortPendingOf = (list: readonly DishPendingOp[], slot: string) => list.find((op) => op.type === 'sort' && op.scope === slot);
-
 /** 记录存不进本机：一旦没收到结果就查不回原编号，所以这一笔不发 */
 export class DishPendingStoreError extends Error {
   readonly code = 'PENDING_STORE_FAILED';

@@ -5,7 +5,7 @@
 //   · 按餐段卖（MC8）：每道菜勾「全天」或勾卖的几个餐段（早、午、晚、夜宵，时间读餐饮规则的餐段），两个餐段中间的空档不卖；
 //     没勾过的照旧看原来的「售卖时段」（自定钟点，没设的全天）。
 
-import type { DiningOutlet, DiningSlot } from './dining';
+import type { DiningSlot } from './dining';
 import { MEAL_PERIOD_KEYS, MEAL_PERIOD_LABELS, type MealPeriod } from './dining-meals';
 import { inWindow, onSaleAt, windowsText, type DishWindow } from './dining-v8139';
 
@@ -13,9 +13,6 @@ export const CATEGORY_ACCESS = ['on', 'charge', 'off'] as const;
 /** on = 能（自助分区里是免费）；charge = 收钱，记手牌（只在自助分区有意义，第 3b 批起能选）；off = 不能点 */
 export type CategoryAccess = (typeof CATEGORY_ACCESS)[number];
 export const isCategoryAccess = (v: unknown): v is CategoryAccess => typeof v === 'string' && (CATEGORY_ACCESS as readonly string[]).includes(v);
-
-/** 第 3a 批能选的（「收钱，记手牌」要等第 3b 批把自助桌记手牌做好） */
-export const SELECTABLE_ACCESS: readonly CategoryAccess[] = ['on', 'off'];
 
 /** 没设过的一格按默认（和升级前一样）：收费分区都能点；自助分区餐厅的菜免费、水吧果吧不能点 */
 export const defaultAccess = (slot: Pick<DiningSlot, 'outlet'>, buffet: boolean): CategoryAccess => (buffet && slot.outlet !== 'restaurant' ? 'off' : 'on');
@@ -28,31 +25,10 @@ export function effectiveAccess(stored: CategoryAccess | undefined, slot: Pick<D
 
 export const accessLabel = (a: CategoryAccess, buffet: boolean): string => (buffet ? { on: '免费', charge: '收钱，记手牌', off: '不能点' }[a] : a === 'off' ? '不能' : '能');
 
-/** 后台「餐饮设置 → 分类」：分区（列）× 点单分类（行），每格设过的值 */
-export interface CategoryRulesAdmin {
-  zones: { id: number; name: string; buffet: boolean; active: boolean }[];
-  slots: { key: string; label: string; outlet: DiningOutlet }[];
-  /** 分区编号 → 分类编码 → 设过的值（没设过的不在里面，按默认算） */
-  rules: Record<string, Record<string, CategoryAccess>>;
-  updatedAt: string | null;
-  updatedBy: string | null;
-}
-
 // ───────────── 按餐段卖（MC8） ─────────────
 
 export const SALE_PERIOD_KEYS = ['all', ...MEAL_PERIOD_KEYS] as const;
 
-/**
- * 合并同名菜时留下那道的售卖餐段（菜品理顺第 4d 批 LS4）：几道都按餐段卖的合起来；有一道全天（{all}）的改成全天；
- * 有一道没按餐段设（照旧看钟点或全天）的不动。第一个是留下的那道。返回要写的新值，不用改的返回 undefined
- */
-export function mergedTwinPeriods(list: readonly (readonly string[] | null)[]): string[] | undefined {
-  const keep = list[0];
-  if (!keep || list.some((p) => p === null || p.length === 0)) return undefined;
-  const all = list.flatMap((p) => p ?? []);
-  const next = all.includes('all') ? ['all'] : SALE_PERIOD_KEYS.filter((k) => all.includes(k));
-  return next.length === keep.length && next.every((k) => keep.includes(k)) ? undefined : [...next];
-}
 /** all = 全天；其余为餐段 */
 export type SalePeriod = (typeof SALE_PERIOD_KEYS)[number];
 export const isSalePeriod = (v: unknown): v is SalePeriod => typeof v === 'string' && (SALE_PERIOD_KEYS as readonly string[]).includes(v);

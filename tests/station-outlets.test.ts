@@ -113,14 +113,22 @@ describe('出品档口属于哪一处（SM1）', () => {
 });
 
 describe('升级：空着的档口按挂着的菜写上（SM28 更新版本就换）', () => {
-  it('多数在哪一处算哪一处，没有菜的看名字；换过的不再换；记一条审计', async () => {
+  it('多数在哪一处算哪一处，挂得一样多、没有菜的看名字；换过的不再换；记一条审计', async () => {
     await addStation('混合档');
     await addStation('果吧机');
     await addDish('混合一', 'water:手作饮料', '混合档');
     await addDish('混合二', 'water:手作饮料', '混合档');
     await addDish('混合三', 'restaurant:餐饮', '混合档');
+    // 挂得一样多：名字指的那一处在其中照名字（水吧），不在其中按餐厅、水吧、果吧的先后
+    await addStation('水吧平票档');
+    await addDish('平票水', 'water:手作饮料', '水吧平票档');
+    await addDish('平票菜', 'restaurant:餐饮', '水吧平票档');
+    await addStation('平票二档');
+    await addDish('平票饮', 'water:手作饮料', '平票二档');
+    await addDish('平票果', 'fruit', '平票二档');
     // 升级前的样子：这几个档口还没写属于哪一处
-    await ctx.sql`UPDATE kitchen_stations SET outlet = NULL WHERE id IN ${ctx.sql([station['混合档']!, station['果吧机']!, station['热菜档']!])}`;
+    const ids = ['混合档', '果吧机', '热菜档', '水吧平票档', '平票二档'].map((n) => station[n]!);
+    await ctx.sql`UPDATE kitchen_stations SET outlet = NULL WHERE id IN ${ctx.sql(ids)}`;
     // 还空着时后台照名字显示
     expect((await stationOf('混合档')).outlet).toBe('restaurant');
     const run = () =>
@@ -128,10 +136,10 @@ describe('升级：空着的档口按挂着的菜写上（SM28 更新版本就�
         await lockDishLedger(tx);
         return fillStationOutlets(tx);
       });
-    expect(await run()).toBe(3);
+    expect(await run()).toBe(5);
     const rows = await ctx.sql<{ name: string; outlet: string }[]>`
-      SELECT name, outlet FROM kitchen_stations WHERE id IN ${ctx.sql([station['混合档']!, station['果吧机']!, station['热菜档']!])} ORDER BY id`;
-    expect(Object.fromEntries(rows.map((r) => [r.name, r.outlet]))).toEqual({ 热菜档: 'restaurant', 混合档: 'water', 果吧机: 'fruit' });
+      SELECT name, outlet FROM kitchen_stations WHERE id IN ${ctx.sql(ids)} ORDER BY id`;
+    expect(Object.fromEntries(rows.map((r) => [r.name, r.outlet]))).toEqual({ 热菜档: 'restaurant', 混合档: 'water', 果吧机: 'fruit', 水吧平票档: 'water', 平票二档: 'water' });
     expect(await run()).toBe(0);
     const audits = await ctx.sql<{ detail: { summary: string } }[]>`SELECT detail FROM audit_logs WHERE action = 'kitchen_station_outlets_filled'`;
     expect(audits).toHaveLength(1);
@@ -150,6 +158,8 @@ describe('上传菜品表：几个档口要在同一处（SM13）', () => {
     const same = await preview(sheetFile(header, rows));
     expect(same.status, JSON.stringify(same.body)).toBe(200);
     expect(same.body.issues).toEqual([]);
+    // 档口按多数推算以后挂在别处档口上的少数几道（混合档的餐厅菜、平票档的餐厅菜和果吧的菜）原样传回不挪出品口
+    expect(same.body.changes.filter((c) => ['混合三', '平票菜', '平票果'].includes(c.name))).toEqual([]);
     // 柠檬茶（水吧）新写一个餐厅的档口2：报错
     const tea = rows.find((r) => r['菜品名称'] === '柠檬茶')!;
     const bad = await preview(

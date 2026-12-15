@@ -14,7 +14,7 @@ import type { PriceCatalogEntry, PriceCatalogOverview, PriceCatalogSet, PriceImp
 import { readXlsx } from '../src/server/lib/xlsx-read';
 import { createStaff } from '../src/server/modules/staff';
 import { priceWorkbook } from './price-workbook';
-import { api, login, PASSWORD, setup, type TestContext } from './helpers';
+import { api, login, PASSWORD, setup, type TestContext, setLegacyGroupStations } from './helpers';
 
 let ctx: TestContext;
 let boss: string;
@@ -57,7 +57,7 @@ beforeAll(async () => {
   // 价目表新建的菜挂小类的默认档口（菜品理顺第 4 批 LS8）：先有一个档口、一道原有的菜，给「餐厅 · 餐饮」设默认档口
   const [station] = await ctx.sql<{ id: number }[]>`INSERT INTO kitchen_stations (name) VALUES ('合成热菜') RETURNING id`;
   await ctx.sql`INSERT INTO service_items (name, category, price, station_id, dining_outlet, dining_group) VALUES ('合成原有菜', '餐饮', 4800, ${station!.id}, 'restaurant', '餐饮')`;
-  expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/group-stations', { groupStations: { 'restaurant:餐饮': station!.id } })).status).toBe(200);
+  await setLegacyGroupStations(ctx, { 'restaurant:餐饮': station!.id });
   await activate((await importDishes('零点菜品')).id);
 });
 afterAll(async () => ctx?.close());

@@ -378,9 +378,7 @@ export function filterDishes<T extends Filterable>(rows: readonly T[], f: DishFi
   });
 }
 
-/** 同一个点单小类里的先后存成「小类的位置 × 1000 + 第几个」（8.1.17 BW10）：整张表、点单页按它排时同一个小类挨在一起 */
-export const DISH_SORT_SLOT_SPAN = 1000;
-/** 一次最多给多少道菜排序、批量上下架 */
+/** 一次最多给多少道菜批量上下架 */
 export const MAX_DISH_BATCH = 500;
 
 /** 沽清一格的字 */
@@ -487,6 +485,7 @@ export interface DishSaveResult {
 
 /** 菜品维护的五种写入，各带一个操作编号（记在 dish_ops） */
 /** 8.1.17（迁移 196）多四种：批量上下架、删除、恢复、排序 */
+/** 菜品 SKU 表第 3 批删掉了排序、批量改、合并同名菜（sort、bulk_fields、merge）：类型留着，以前记下的操作、本机还没查回的「结果待确认」照样认得 */
 export const DISH_OP_TYPES = [
   'create',
   'update',
@@ -553,48 +552,6 @@ export interface DishCleanupList {
   quietDays: number;
   rows: DishCleanupRow[];
 }
-/**
- * 菜品理顺第 4d 批「同名菜」清单（店主 2026-12-13 LS4，docs/DISH_UNIFY.md 第 6 节）：同一处、同名（不管空格、大小写）、
- * 价格每一档都一样的几道菜。店主或店总看过点确认才合：留编号最小的那道（keep），别的按删除处理，挂在它们上面的东西挪到留下的那道
- */
-export interface DishTwinDish {
-  id: number;
-  name: string;
-  /** 出品口 · 小类 */
-  where: string;
-  active: boolean;
-  salePeriods: SalePeriod[] | null;
-  rev: string;
-}
-export interface DishTwinGroup {
-  /** 同一组的几道菜的编号（第一个是留下的那道），确认合并时原样带回 */
-  ids: number[];
-  name: string;
-  prices: TierPrice[];
-  keep: DishTwinDish;
-  others: DishTwinDish[];
-  /** 合并时会一起挪过去的（加料、套餐、券、次卡、成本卡、平板位置、价目表对接、售卖餐段） */
-  moves: string[];
-  /** 合并以后要人去办的（系统不替别的模块改的设置） */
-  todo: string[];
-  /** 不能合的原因：有一条就不能合，先照着办 */
-  blockers: string[];
-}
-/** 同名、价不一样的几道菜：不合，建议改名区分 */
-export interface DishTwinMismatch {
-  name: string;
-  dishes: { id: number; name: string; where: string; prices: TierPrice[] }[];
-}
-export interface DishTwinList {
-  groups: DishTwinGroup[];
-  differentPrice: DishTwinMismatch[];
-}
-export interface DishMergeResult {
-  keptId: number;
-  merged: number;
-  replayed: boolean;
-}
-
 export interface DishCleanupResult {
   dishes: number;
   /** 删掉的价目表条目（含草稿里同名的） */

@@ -545,31 +545,20 @@ describe('BW10 菜品排序、批量上下架、删除', () => {
     }
   });
   const slotIds = async (slot: string) => (await board()).dishes.filter((d) => !d.deleted && slotKey(d) === slot).map((d) => d);
-  const sort = (slot: string, ids: number[], cookie = ctx.owner, key: string = randomUUID()) => api(ctx.app, cookie, 'POST', '/api/dining/dishes/sort', { clientKey: key, slot, ids });
 
-  it('排序：一个小类里全部的菜按交上来的先后；点单页、菜品表按这个排；同一个编号重提不重复记；少交、多交的拒绝', async () => {
-    const before = await slotIds('water:手作饮料');
-    expect(before.map((d) => d.name)).toEqual(['柠檬茶', '橙汁', '西瓜汁']);
-    const [tea, orange, melon] = before;
-    const wanted = [melon!.id, tea!.id, orange!.id];
-    const key = randomUUID();
-    const r = await sort('water:手作饮料', wanted, ctx.owner, key);
-    expect(r.status, JSON.stringify(r.body)).toBe(200);
-    expect(r.body).toEqual({ count: 3, replayed: false });
-    expect((await sort('water:手作饮料', wanted, ctx.owner, key)).body).toEqual({ count: 3, replayed: true });
+  it('排序：菜品表第几行定先后（菜品 SKU 表第 3 批删掉了排序对话框）；挪到别的小类，原来排的先后不再算', async () => {
+    expect((await api(ctx.app, ctx.owner, 'POST', '/api/dining/dishes/sort', { clientKey: randomUUID(), slot: 'water:手作饮料', ids: [] })).status).toBe(404);
+    expect((await slotIds('water:手作饮料')).map((d) => d.name)).toEqual(['柠檬茶', '橙汁', '西瓜汁']);
+    // 上传菜品表按表里第几行写 dish_sort（dish-sheet.ts）；这里直接写，等同于表里西瓜汁、柠檬茶、橙汁的先后
+    for (const [name, n] of [
+      ['西瓜汁', 2001],
+      ['柠檬茶', 2002],
+      ['橙汁', 2003],
+    ] as const)
+      await ctx.sql`UPDATE service_items SET dish_sort = ${n} WHERE id = ${(await dishOf(name)).id}`;
     expect((await slotIds('water:手作饮料')).map((d) => `${d.name}|${d.sort}`)).toEqual(['西瓜汁|2001', '柠檬茶|2002', '橙汁|2003']);
     // 点单页：同一个小类里按排的先后
     expect((await menu()).dishes.filter((d) => d.outlet === 'water').map((d) => d.name)).toEqual(['西瓜汁', '柠檬茶', '橙汁']);
-    const audits = await ctx.sql<{ summary: string }[]>`SELECT detail->>'summary' AS summary FROM audit_logs WHERE action = 'dishes_sorted'`;
-    expect(audits.map((a) => a.summary)).toEqual(['「水吧 · 手作饮料」排序：西瓜汁、柠檬茶、橙汁']);
-    // 少交一道、交了别的小类的菜：拒绝
-    const missing = await sort('water:手作饮料', [melon!.id, tea!.id]);
-    expect(missing.status).toBe(409);
-    expect(missing.body.error.code).toBe('DISH_SORT_STALE');
-    const fish = await dishOf('水煮鱼');
-    expect((await sort('water:手作饮料', [...wanted, fish.id])).body.error.code).toBe('DISH_SORT_STALE');
-    // 没有那一处的维护权限：拒绝
-    expect((await sort('restaurant:餐饮', [fish.id], waterLead)).status).toBe(403);
     // 挪到别的小类：原来排的先后不再算（排在新小类的最后）
     const moved = await update(await dishOf('柠檬茶'), { slot: 'water:糖水' });
     expect(moved.status, JSON.stringify(moved.body)).toBe(200);
@@ -629,15 +618,6 @@ describe('BW10 菜品排序、批量上下架、删除', () => {
     expect((await menu()).dishes.map((d) => d.name)).not.toContain('橙汁');
     // 以前的订单照旧：账单明细、出品单都在
     expect((await billLines(v.id)).map((l) => `${l.name}|${l.status}|${l.amount}`)).toEqual(['橙汁|active|1800']);
-    // 排序时不算删除了的
-    expect(
-      (
-        await sort(
-          'water:手作饮料',
-          (await slotIds('water:手作饮料')).map((d) => d.id),
-        )
-      ).status,
-    ).toBe(200);
     // 恢复：回到菜品表，还是下架的
     const back = await api(ctx.app, waterLead, 'POST', `/api/dining/dishes/${orange.id}/restore`, { clientKey: randomUUID(), rev: (await dishOf('橙汁')).rev });
     expect(back.body.dish).toMatchObject({ deleted: false, active: false });
@@ -655,7 +635,7 @@ describe('BW10 菜品排序、批量上下架、删除', () => {
     expect((await api(ctx.app, waterLead, 'POST', `/api/dining/dishes/${fish.id}/delete`, { clientKey: randomUUID(), rev: fish.rev })).status).toBe(403);
   });
 
-  it('结果待确认（与 8.1.16 的菜品维护同一套）：批量上下架、删除、恢复带页面看到的版本，晚到的旧请求被拒绝；排序等能按编号查回、确认作废', async () => {
+  it('结果待确认（与 8.1.16 的菜品维护同一套）：批量上下架、删除、恢复带页面看到的版本，晚到的旧请求被拒绝；批量上下架等能按编号查回、确认作废', async () => {
     const lookup = (key: string, type: string) => api(ctx.app, ctx.owner, 'GET', `/api/dining/dishes/ops/${key}?type=${type}`);
     const abandon = (key: string, body: Record<string, unknown>) => api(ctx.app, ctx.owner, 'POST', `/api/dining/dishes/ops/${key}/abandon`, body);
     // 页面看到西瓜汁上架时发出批量下架（A），没收到结果；之后别人下架又上架了一次：A 晚到，版本对不上，整批不做
@@ -674,15 +654,16 @@ describe('BW10 菜品排序、批量上下架、删除', () => {
     const done = randomUUID();
     expect((await bulk(['西瓜汁'], false, done)).status).toBe(200);
     expect((await lookup(done, 'bulk_active')).body).toMatchObject({ found: true, type: 'bulk_active', itemId: null, result: { changed: 1 } });
-    // 确认作废一笔还没到的排序：之后原请求再到整笔不做
+    // 确认作废一笔还没到的批量上下架：之后原请求再到整笔不做
     const lost = randomUUID();
-    expect((await abandon(lost, { type: 'sort', itemId: null })).body).toEqual({ found: false, abandoned: true });
-    const order = (await slotIds('water:手作饮料')).map((d) => d.id).reverse();
-    const after = await sort('water:手作饮料', order, ctx.owner, lost);
+    expect((await abandon(lost, { type: 'bulk_active', itemId: null })).body).toEqual({ found: false, abandoned: true });
+    const after = await bulk(['西瓜汁'], true, lost);
     expect(after.status).toBe(409);
     expect(after.body.error.code).toBe('OP_ABANDONED');
-    expect((await lookup(lost, 'sort')).body).toEqual({ found: false, abandoned: true });
+    expect((await lookup(lost, 'bulk_active')).body).toEqual({ found: false, abandoned: true });
     const audits = await ctx.sql<{ summary: string }[]>`SELECT detail->>'summary' AS summary FROM audit_logs WHERE action = 'dish_op_abandoned' ORDER BY id`;
-    expect(audits.at(-1)?.summary).toBe('作废结果待确认的菜品排序：原请求之后再到也不生效');
+    expect(audits.at(-1)?.summary).toBe('作废结果待确认的批量上架 / 下架：原请求之后再到也不生效');
+    // 删掉了的排序：本机还没查回的那一笔照样能确认作废（类型留着，DISH_OP_TYPES）
+    expect((await abandon(randomUUID(), { type: 'sort', itemId: null })).body).toEqual({ found: false, abandoned: true });
   });
 });

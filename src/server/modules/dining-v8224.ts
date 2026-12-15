@@ -1,187 +1,87 @@
-// 8.2.4 餐饮（会议纪要「餐饮系统需求对接会」，docs/V8224_DINING.md 第 1 节）：菜单分组的默认档口。
+// 8.2.4 餐饮（会议纪要「餐饮系统需求对接会」，docs/V8224_DINING.md 第 1 节）原来有「菜单分组的默认档口」：给点单分类设一个默认档口，
+// 没「单独设档口」的菜下单时按分组走。菜品 SKU 表第 3 批 3a（店主 2026-12-14 SM8「小分类对应的是点餐页面的 tab，档口对应的是出单机，
+// 这个不冲突；配置时必须配上就行」，docs/DISH_SKU_MATRIX.md 第 4.4、5 节）删掉：出单只看菜自己配的档口。
 //
-//   · 后台给点单分类（例如「餐厅 · 点心」）设一个默认档口（茶点），存在餐饮规则 dining_rules.groupStations 里；
-//   · 菜品没「单独设档口」（service_items.station_pinned = false）的，下单时按分组的默认档口出；单独设了的照自己的档口；
-//     设了档口时段的（8.1.39）时段里照时段的档口——先后：档口时段 → 分组默认 → 菜自己的档口；
-//   · 分组的默认档口停用了的不算（照菜自己的档口）；
-//   · 后台的核对列表列出菜自己的档口与分组默认不一致的菜，可以一道道改成「跟分组」或「单独设」。
-// 锁：保存分组默认档口走规则的咨询锁（saveRuleSetting）；改「单独设」按项目 id 升序锁菜品行。都不碰钱。
-// 这个文件不引用 dining.ts（dining.ts 引用这里），读餐饮规则直接读设置行。
+// 这里只剩升级时的一次换算（SM28「更新版本就换」）：应用启动时把还存着的分组默认档口落到菜上——跟分组走的菜（没单独设、
+// 分组的默认档口在用、和自己的不一样）把自己的档口改成它，换算前后出单一样；导入的草稿因为小类设了默认档口才算配好档口的，
+// 去掉「出品档口」这一样标记；然后清掉餐饮规则里的分组默认档口（各门店的一起清）。
+// 锁：调用方已取「菜品维护」咨询锁 → 菜品行（id 升序）→ 规则锁 → 菜品草稿那一行设置（最后），与上传菜品表一样。不碰钱。
 
-import type { FastifyInstance } from 'fastify';
-import { z } from 'zod';
-import { DEFAULT_DINING_RULES, diningOutletsOf, diningSlotOf, parseSlotKey, slotKey, slotLabel, type DiningRules, type DiningSlot } from '@shared/dining';
-import type { GroupStationMismatch, GroupStationsAdmin } from '@shared/dining-v8224';
-import type { Db } from '../db';
-import { guardAny } from '../auth/guard';
+import { DEFAULT_DINING_RULES, diningOutletsOf, diningSlotOf, slotKey, type DiningRules } from '@shared/dining';
+import type { DishDraftField } from '@shared/dishes';
+import type { Tx } from '../db';
 import { writeAudit } from '../lib/audit';
-import { ctxOf } from '../lib/context';
-import { badRequest, notFound, unprocessable } from '../lib/errors';
-import { parse } from '../lib/validate';
-import { saveRuleSetting } from '../lib/rule-settings';
-import { settingRow } from '../lib/store-settings';
-import type { Deps } from '../lib/context';
+import { lockSettings } from '../lib/rule-settings';
+import { loadDishDrafts, writeDishDrafts } from './dish-drafts';
 
-async function rulesOf(db: Db): Promise<DiningRules> {
-  const row = await settingRow<Partial<DiningRules>>(db, 'dining_rules');
-  return { ...DEFAULT_DINING_RULES, ...row?.value };
+interface Stored {
+  storeId: number | null;
+  value: Partial<DiningRules> & { groupStations?: Record<string, number> | null };
 }
 
-interface DishRow {
-  id: number;
-  name: string;
-  category: string;
-  diningOutlet: string | null;
-  diningGroup: string;
-  stationId: number;
-  stationName: string;
-  stationPinned: boolean;
-}
-
-/**
- * 这几道菜里跟分组走的：项目 → 分组默认档口（只含与菜自己的档口不一样、档口在用的）。
- * 没设任何分组默认档口时不查库
- */
-export async function groupStationOverrides(db: Db, itemIds: number[]): Promise<Map<number, { id: number; name: string }>> {
-  const unique = [...new Set(itemIds)];
-  if (unique.length === 0) return new Map();
-  const rules = await rulesOf(db);
-  const wanted = [...new Set(Object.values(rules.groupStations ?? {}))];
-  if (wanted.length === 0) return new Map();
-  const stations = await db<{ id: number; name: string }[]>`SELECT id, name FROM kitchen_stations WHERE id IN ${db(wanted)} AND active`;
-  if (stations.length === 0) return new Map();
-  const rows = await db<DishRow[]>`
+/** 换算一次；没有要换的（各门店都没存分组默认档口）返回 null，换了返回改了几道菜的档口、去掉了几道草稿的标记 */
+export async function materializeGroupStations(tx: Tx): Promise<{ moved: number; drafts: number } | null> {
+  const has = await tx<{ n: number }[]>`
+    SELECT ((SELECT count(*) FROM settings WHERE key = 'dining_rules' AND value ? 'groupStations')
+          + (SELECT count(*) FROM store_settings WHERE key = 'dining_rules' AND value ? 'groupStations'))::int AS n`;
+  if (!has[0]?.n) return null;
+  const dishes = await tx<{ id: number; name: string; category: string; diningOutlet: string | null; diningGroup: string; stationId: number; stationName: string; stationPinned: boolean }[]>`
     SELECT i.id, i.name, i.category, i.dining_outlet, i.dining_group, i.station_id, s.name AS station_name, i.station_pinned
     FROM service_items i JOIN kitchen_stations s ON s.id = i.station_id
-    WHERE i.id IN ${db(unique)} AND NOT i.station_pinned AND NOT i.technician_required`;
-  const outlets = diningOutletsOf(rules);
-  const out = new Map<number, { id: number; name: string }>();
-  for (const r of rows) {
-    const slot = diningSlotOf({ outlet: r.diningOutlet, group: r.diningGroup, category: r.category, stationName: r.stationName }, outlets);
-    const target = stations.find((s) => s.id === rules.groupStations[slotKey(slot)]);
-    if (target && target.id !== r.stationId) out.set(r.id, target);
+    WHERE NOT i.technician_required AND i.dish_deleted_at IS NULL
+    ORDER BY i.id FOR NO KEY UPDATE OF i`;
+  await lockSettings(tx);
+  const stored = [
+    ...(await tx<Stored[]>`SELECT NULL::bigint AS store_id, value FROM settings WHERE key = 'dining_rules' AND value ? 'groupStations'`),
+    ...(await tx<Stored[]>`SELECT store_id, value FROM store_settings WHERE key = 'dining_rules' AND value ? 'groupStations' ORDER BY store_id`),
+  ];
+  // 菜品与档口全公司一套：按本店（全公司那一份规则）的分组默认档口落；第二家店单独设过、又和本店不一样的，记进审计
+  const own = stored.find((r) => r.storeId === null);
+  const groupStations = own?.value.groupStations ?? {};
+  const others = stored.filter((r) => r.storeId !== null && JSON.stringify(r.value.groupStations ?? {}) !== JSON.stringify(groupStations)).map((r) => Number(r.storeId));
+  const wanted = [...new Set(Object.values(groupStations).map(Number))];
+  const stations = wanted.length ? await tx<{ id: number; name: string; active: boolean }[]>`SELECT id, name, active FROM kitchen_stations WHERE id IN ${tx(wanted)}` : [];
+  const outlets = diningOutletsOf({ ...DEFAULT_DINING_RULES, ...own?.value } as DiningRules);
+  const drafts = await loadDishDrafts(tx);
+  const moved: { id: number; name: string; from: string; to: string }[] = [];
+  const draftDone = new Map<number, DishDraftField[]>();
+  for (const d of dishes) {
+    const slot = diningSlotOf({ outlet: d.diningOutlet, group: d.diningGroup, category: d.category, stationName: d.stationName }, outlets);
+    const targetId = groupStations[slotKey(slot)];
+    if (targetId === undefined) continue;
+    // 导入的草稿：小类设了默认档口的原来就算配好了档口（不管那个档口在不在用），去掉这一样标记
+    const draft = drafts.get(Number(d.id));
+    if (draft?.includes('出品档口'))
+      draftDone.set(
+        Number(d.id),
+        draft.filter((f) => f !== '出品档口'),
+      );
+    const target = stations.find((s) => Number(s.id) === Number(targetId));
+    if (d.stationPinned || !target?.active || Number(target.id) === Number(d.stationId)) continue;
+    // 出品口没存的老菜按档口名字推（diningSlotOf）：换了档口会跟着变，先把换之前推出来的出品口与分类存上，点单页、维护权限不变（Codex 审查）
+    if (slot.assigned) await tx`UPDATE service_items SET station_id = ${target.id}, updated_at = now() WHERE id = ${d.id}`;
+    else await tx`UPDATE service_items SET station_id = ${target.id}, dining_outlet = ${slot.outlet}, dining_group = ${slot.group}, updated_at = now() WHERE id = ${d.id}`;
+    moved.push({ id: Number(d.id), name: d.name, from: d.stationName, to: target.name });
   }
-  return out;
-}
-
-/**
- * 菜品编辑选了档口以后「单独设」记成什么（8.2.4）：这道菜的点单分类设了默认档口、而选的不是它，就是单独设（以后不跟分组走）；
- * 选的就是分组的默认档口或分组没设默认的，跟分组
- */
-export async function pinnedForStation(db: Db, slot: DiningSlot, stationId: number): Promise<boolean> {
-  const rules = await rulesOf(db);
-  const target = rules.groupStations?.[slotKey(slot)];
-  return target !== undefined && target !== stationId;
-}
-
-/** 后台：分组默认档口与核对列表（菜自己的档口与分组默认不一致的菜，含停用的档口设成默认的） */
-export async function groupStationsAdmin(db: Db): Promise<GroupStationsAdmin> {
-  const rules = await rulesOf(db);
-  const groupStations = rules.groupStations ?? {};
-  const wanted = [...new Set(Object.values(groupStations))];
-  if (wanted.length === 0) return { groupStations, mismatches: [] };
-  const stations = await db<{ id: number; name: string }[]>`SELECT id, name FROM kitchen_stations WHERE id IN ${db(wanted)}`;
-  const rows = await db<(DishRow & { hasWindows: boolean })[]>`
-    SELECT i.id, i.name, i.category, i.dining_outlet, i.dining_group, i.station_id, s.name AS station_name, i.station_pinned,
-           EXISTS (SELECT 1 FROM dish_station_windows w WHERE w.item_id = i.id) AS has_windows
-    FROM service_items i JOIN kitchen_stations s ON s.id = i.station_id
-    WHERE NOT i.technician_required AND i.dish_deleted_at IS NULL ORDER BY i.dish_sort NULLS LAST, i.sort_order, i.id`;
-  const outlets = diningOutletsOf(rules);
-  const mismatches: GroupStationMismatch[] = [];
-  for (const r of rows) {
-    const slot = diningSlotOf({ outlet: r.diningOutlet, group: r.diningGroup, category: r.category, stationName: r.stationName }, outlets);
-    const key = slotKey(slot);
-    const target = stations.find((s) => s.id === groupStations[key]);
-    if (!target || target.id === r.stationId) continue;
-    mismatches.push({
-      itemId: r.id,
-      name: r.name,
-      slot: key,
-      slotLabel: slotLabel(slot),
-      ownStationId: r.stationId,
-      ownStationName: r.stationName,
-      groupStationId: target.id,
-      groupStationName: target.name,
-      pinned: r.stationPinned,
-      hasStationWindows: r.hasWindows,
-    });
-  }
-  return { groupStations, mismatches };
-}
-
-const GroupStationsInput = z.object({
-  /** 点单分类 → 档口；档口为空的是不设（清掉） */
-  groupStations: z.record(z.string().max(40), z.number().int().positive().nullable()),
-});
-
-const PinInput = z.object({
-  items: z
-    .array(z.object({ id: z.number().int().positive(), pinned: z.boolean() }))
-    .min(1, '没有要调整的菜品')
-    .max(500),
-});
-
-export function registerDiningV8224Routes(app: FastifyInstance, deps: Deps) {
-  const { sql } = deps;
-  app.get('/api/admin/dining/group-stations', { preHandler: guardAny('settings.manage', 'catalog.manage', 'dining.settings') }, async () => groupStationsAdmin(sql));
-
-  // 分组默认档口：能管理价目的岗位（与菜品挂档口一样）；存在餐饮规则里，走规则的咨询锁
-  app.put('/api/admin/dining/group-stations', { preHandler: guardAny('catalog.manage', 'dining.settings') }, async (req) => {
-    const input = parse(GroupStationsInput, req.body);
-    await saveRuleSetting(
-      sql,
-      'dining_rules',
-      rulesOf,
-      async (before, tx) => {
-        const outlets = diningOutletsOf(before);
-        const next: Record<string, number> = {};
-        for (const [key, stationId] of Object.entries(input.groupStations)) {
-          if (stationId === null) continue;
-          const slot = parseSlotKey(key, outlets);
-          if (!slot) throw badRequest(`点单分类「${key}」不在现在的小分类名单里，请刷新后重试`);
-          next[slotKey(slot)] = stationId;
-        }
-        const ids = [...new Set(Object.values(next))];
-        const stations = ids.length ? await tx<{ id: number; name: string; active: boolean }[]>`SELECT id, name, active FROM kitchen_stations WHERE id IN ${tx(ids)}` : [];
-        if (stations.length !== ids.length) throw notFound('有档口不存在，请刷新后重试');
-        // 停用的档口不能新设成默认（原来就设着的照留，下单时不算）
-        const off = stations.find((s) => !s.active && !Object.entries(next).every(([k, v]) => v !== s.id || before.groupStations?.[k] === s.id));
-        if (off) throw unprocessable('STATION_INACTIVE', `档口「${off.name}」已停用，请换一个`);
-        return { ...before, groupStations: next };
-      },
-      ctxOf(req),
-    );
-    return groupStationsAdmin(sql);
+  await tx`UPDATE settings SET value = value - 'groupStations', updated_at = now() WHERE key = 'dining_rules' AND value ? 'groupStations'`;
+  await tx`UPDATE store_settings SET value = value - 'groupStations', updated_at = now() WHERE key = 'dining_rules' AND value ? 'groupStations'`;
+  await writeDishDrafts(tx, draftDone, null);
+  await writeAudit(tx, {
+    staffId: null,
+    action: 'dish_group_stations_materialized',
+    targetType: 'dish',
+    detail: {
+      summary: (
+        `分组默认档口落到菜上：${moved.length} 道菜改成原来实际出到的档口` +
+        (moved.length ? `（${moved.map((m) => `${m.name} ${m.from}→${m.to}`).join('、')}）` : '') +
+        (draftDone.size ? `；${draftDone.size} 道导入的草稿算配好了档口` : '') +
+        (others.length ? `；门店 ${others.join('、')} 单独设过不一样的分组默认档口，一并清掉（菜照本店的落）` : '')
+      ).slice(0, 500),
+      moved: moved.length,
+      drafts: draftDone.size,
+      groupStations,
+      ...(others.length ? { otherStores: others } : {}),
+    },
   });
-
-  // 菜品「单独设档口」：true 照菜自己的档口出，false 跟分组的默认档口（按项目 id 升序锁菜品行）
-  app.put('/api/admin/dining/items/pinned', { preHandler: guardAny('catalog.manage', 'dining.settings') }, async (req) => {
-    const { items } = parse(PinInput, req.body);
-    const ids = [...new Set(items.map((i) => i.id))].sort((a, b) => a - b);
-    if (ids.length !== items.length) throw unprocessable('DUPLICATE_ITEM', '同一道菜提交了两次');
-    await sql.begin(async (tx) => {
-      const rows = await tx<{ id: number; name: string; stationPinned: boolean; stationId: number | null }[]>`
-        SELECT id, name, station_pinned, station_id FROM service_items WHERE id IN ${tx(ids)} ORDER BY id FOR UPDATE`;
-      if (rows.length !== ids.length) throw notFound('有菜品不存在，请刷新后重试');
-      const notDish = rows.find((r) => r.stationId === null);
-      if (notDish) throw unprocessable('DISH_NOT_KITCHEN', `「${notDish.name}」没挂档口，不是进厨房的菜`);
-      const changed = rows.filter((r) => r.stationPinned !== items.find((i) => i.id === r.id)!.pinned);
-      for (const r of changed) await tx`UPDATE service_items SET station_pinned = ${!r.stationPinned}, updated_at = now() WHERE id = ${r.id}`;
-      if (changed.length) {
-        await writeAudit(tx, {
-          staffId: req.actor.id,
-          action: 'items_station_pinned',
-          targetType: 'item',
-          detail: {
-            summary: changed
-              .map((r) => `${r.name} → ${r.stationPinned ? '跟分组默认档口' : '单独设档口'}`)
-              .join('；')
-              .slice(0, 500),
-          },
-          ip: req.ip,
-        });
-      }
-    });
-    return groupStationsAdmin(sql);
-  });
+  return { moved: moved.length, drafts: draftDone.size };
 }

@@ -137,28 +137,3 @@ export interface ReturnableSession {
   /** 结账时补的低消（分） */
   topUp: number;
 }
-
-// ───────────── 分组默认档口 ─────────────
-
-/** 后台核对列表的一行：菜自己的档口与分组默认档口不一致的菜 */
-export interface GroupStationMismatch {
-  itemId: number;
-  name: string;
-  /** 点单分类（restaurant:点心） */
-  slot: string;
-  slotLabel: string;
-  ownStationId: number;
-  ownStationName: string;
-  groupStationId: number;
-  groupStationName: string;
-  /** 单独设了档口：照自己的档口出；没单独设的跟分组默认档口出 */
-  pinned: boolean;
-  /** 设了档口时段的（这些时段里按时段的档口出） */
-  hasStationWindows: boolean;
-}
-
-export interface GroupStationsAdmin {
-  /** 分组 → 默认档口 */
-  groupStations: Record<string, number>;
-  mismatches: GroupStationMismatch[];
-}
