@@ -185,9 +185,9 @@ async function loadItemOptions(db: Db): Promise<EmenuItemOption[]> {
 }
 
 /** 现在发布的版面里的卡片模板、菜的几种样子（8.1.2）与单独改过的页（8.4.x）：后台的版面预览照它画 */
-async function publishedCards(db: Db): Promise<Pick<EmenuAdmin, 'templates' | 'dishStates' | 'pages'>> {
+async function publishedCards(db: Db): Promise<Pick<EmenuAdmin, 'templates' | 'dishStates' | 'pages' | 'layouts'>> {
   const doc = (await readPublishedStudio(db, 'emenu'))?.doc;
-  return { templates: doc?.templates ?? null, dishStates: doc?.dishStates ?? null, pages: doc?.pages ?? null };
+  return { templates: doc?.templates ?? null, dishStates: doc?.dishStates ?? null, pages: doc?.pages ?? null, layouts: doc?.layouts ?? null };
 }
 
 export async function emenuAdmin(db: Db): Promise<EmenuAdmin> {

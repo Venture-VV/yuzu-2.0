@@ -2,9 +2,11 @@
 // 位置、大小、藏起来、照片圆角与「恢复默认」。傻瓜：一块改了以后用这种版式的每一页都跟着变；改坏了点「恢复默认」。
 // 8.1.6（QZ8、QZ9）：最上面多了「顶栏」——字标、分类、中英切换、搜索、订单、手牌六块各自挪、等比改大小，右边多一栏「间距」：
 // 从左到右每两块之间、两头到屏幕边各多远，直接改数字（改哪一个只动那一条，分类那一块收放）。
+// 2026-12-15（《工作台优化需求》第 4 条，docs/EMENU_STUDIO_1215.md 第 5 节）：「版式」旁边「+ 添加版式」（上传版式文件、照现有的复制一份），
+// 11 种下面列新增的各种；选中一种可以导出版式文件，新增的还能改名、删掉（layoutDialog.tsx）。
 
 import { useState } from 'react';
-import { Lock, RotateCcw } from 'lucide-react';
+import { Lock, Plus, RotateCcw } from 'lucide-react';
 import { EMENU_LAYOUT_INFO, EMENU_LAYOUTS, type EmenuLayout, type EmenuMenu } from '@shared/emenu';
 import {
   DISH_STATE_DEFAULT,
@@ -20,6 +22,8 @@ import {
   scalableSize,
   slotRatio,
   slotScalable,
+  pageVariant,
+  resetCustomLayout,
   resetLayoutTemplate,
   resetSlot,
   resetSlotIn,
@@ -40,7 +44,8 @@ import { Button } from '../../components/ui';
 import { ColorField, NumberInput, PanelTitle, Row } from './panels';
 import { round1, type Box } from './model';
 import { ratioSize } from './snapping';
-import { pagesWithLayout } from './templateModel';
+import { pagesOfVariant } from './templateModel';
+import { customLayouts, LayoutFileBar, variantLabel } from './layoutDialog';
 import { CATS_MIN_W, editHeaderGap, headerGaps, roundSpot } from './headerGaps';
 import { HeaderQuick, ownOverride, PartPanel, ScopeBar, SlotExtras } from './elementPanel';
 import { AlignHint, AlignPanel } from './alignPanel';
@@ -69,10 +74,13 @@ const KIND_LABELS: Record<EmenuSlotKind, string> = {
   tag: '手牌',
 };
 
-/** 这种版式里改过几块：整种版式改过的，加上单独改过的页里改过的（同一块只算一次，8.4.x） */
-export const changedSlots = (doc: StudioDoc, layout: string) => {
-  const keys = new Set(Object.keys(doc.templates?.[layout] ?? {}));
-  for (const p of Object.values(doc.pages ?? {})) if (p.layout === layout) for (const k of Object.keys(p.slots)) keys.add(k);
+/**
+ * 这种版式里改过几块：整种版式改过的，加上单独改过的页里改过的（同一块只算一次，8.4.x）。
+ * variant（2026-12-15）：新增的那一种里改过的，加上用它的页里单独改过的；不给时不算用新增版式的页
+ */
+export const changedSlots = (doc: StudioDoc, layout: string, variant: string | null = null) => {
+  const keys = new Set(Object.keys((variant ? doc.layouts?.[variant]?.slots : doc.templates?.[layout]) ?? {}));
+  for (const [k, p] of Object.entries(doc.pages ?? {})) if (p.layout === layout && pageVariant(doc, k, layout) === variant) for (const s of Object.keys(p.slots)) keys.add(s);
   return keys.size;
 };
 
@@ -80,7 +88,9 @@ export function TemplatesPanel({
   doc,
   menu,
   layout,
+  variant = null,
   onLayout,
+  onAddLayout,
   slot,
   onSlot,
   state,
@@ -91,7 +101,11 @@ export function TemplatesPanel({
   doc: StudioDoc;
   menu: EmenuMenu | null;
   layout: TplLayout;
-  onLayout: (l: TplLayout) => void;
+  /** 在看新增的哪一种（2026-12-15；layout 是它的基础版式） */
+  variant?: string | null;
+  onLayout: (l: TplLayout, variant?: string | null) => void;
+  /** 「+ 添加版式」 */
+  onAddLayout?: () => void;
   slot: string | null;
   onSlot: (key: string | null) => void;
   /** 在改菜的哪种状态（变体）；选了就不选块 */
@@ -101,7 +115,9 @@ export function TemplatesPanel({
   /** 改到哪（8.4.x）：列表里的「改过」「藏起来了」按画布上这一页看到的 */
   scope?: EmenuScope;
 }) {
-  const changed = changedSlots(doc, layout);
+  const changed = changedSlots(doc, layout, variant);
+  const customs = customLayouts(doc);
+  const curLabel = layout === EMENU_HEADER_LAYOUT ? HEAD_LABEL : variantLabel(doc, layout, variant);
   return (
     <div className="space-y-4" data-testid="studio-templates">
       <p className="text-[12px] leading-relaxed text-ink-3">
@@ -123,16 +139,26 @@ export function TemplatesPanel({
         </button>
       </div>
       <div>
-        <PanelTitle>版式</PanelTitle>
+        <PanelTitle
+          aside={
+            onAddLayout && (
+              <button type="button" className="flex items-center gap-1 text-[12px] text-pine hover:underline" onClick={onAddLayout} data-testid="studio-layout-add">
+                <Plus className="size-3" /> 添加版式
+              </button>
+            )
+          }
+        >
+          版式
+        </PanelTitle>
         <div className="space-y-0.5">
           {EMENU_LAYOUTS.map((l) => {
             const n = changedSlots(doc, l);
-            const used = pagesWithLayout(menu, l).length;
+            const used = pagesOfVariant(doc, menu, l, null).length;
             return (
               <button
                 key={l}
                 type="button"
-                className={cn('flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[12.5px]', l === layout ? 'bg-pine-tint text-pine' : 'text-ink-2 hover:bg-paper-2')}
+                className={cn('flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[12.5px]', l === layout && !variant ? 'bg-pine-tint text-pine' : 'text-ink-2 hover:bg-paper-2')}
                 onClick={() => {
                   onLayout(l);
                   onSlot(null);
@@ -148,6 +174,40 @@ export function TemplatesPanel({
             );
           })}
         </div>
+        {customs.length > 0 && (
+          <div className="mt-2 space-y-0.5" data-testid="studio-layout-customs">
+            <div className="px-2 text-[12px] text-ink-3">新增的</div>
+            {customs.map(([id, c]) => {
+              const base = c.base as EmenuLayout;
+              const n = changedSlots(doc, base, id);
+              const used = pagesOfVariant(doc, menu, base, id).length;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  className={cn('flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[12.5px]', variant === id ? 'bg-pine-tint text-pine' : 'text-ink-2 hover:bg-paper-2')}
+                  onClick={() => {
+                    onLayout(base, id);
+                    onSlot(null);
+                  }}
+                  title={`在「${EMENU_LAYOUT_INFO[base]?.label ?? base}」上改出来的`}
+                  data-testid={`studio-layout-custom-${id}`}
+                >
+                  <span className="min-w-0 flex-1 truncate">{c.name}</span>
+                  {n > 0 && <span className="shrink-0 rounded bg-yuzu-soft px-1 text-[12px] text-yuzu-deep">改过 {n} 块</span>}
+                  <span className={cn('shrink-0 text-[12px]', used ? 'text-ink-3' : 'text-ink-3/50')} title="菜单里用这种版式的页数">
+                    {used} 页
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+        {layout !== EMENU_HEADER_LAYOUT && (
+          <div className="mt-2">
+            <LayoutFileBar doc={doc} layout={layout} variant={variant} onChange={onChange} />
+          </div>
+        )}
       </div>
       <div>
         <PanelTitle
@@ -157,7 +217,8 @@ export function TemplatesPanel({
                 type="button"
                 className="flex items-center gap-1 text-[12px] text-ink-3 hover:text-clay"
                 onClick={() => {
-                  if (window.confirm(`「${layoutLabel(layout)}」里改过的 ${changed} 块都恢复成设计稿的样子？（可以撤销）`)) onChange((d) => resetLayoutTemplate(d, layout));
+                  if (window.confirm(`「${curLabel}」里改过的 ${changed} 块都恢复成设计稿的样子？（可以撤销）`))
+                    onChange((d) => (variant ? resetCustomLayout(d, variant) : resetLayoutTemplate(d, layout)));
                 }}
                 data-testid="studio-layout-reset"
               >
@@ -168,7 +229,10 @@ export function TemplatesPanel({
         >
           {layout === EMENU_HEADER_LAYOUT ? '顶栏里的各块' : '这种版式里的各块'}
         </PanelTitle>
-        <p className="mb-1.5 text-[12px] text-ink-3">{layoutHint(layout)}</p>
+        <p className="mb-1.5 text-[12px] text-ink-3">
+          {variant ? `新增的「${curLabel}」：在「${layoutLabel(layout)}」上改出来的另一种，改它不影响「${layoutLabel(layout)}」。` : ''}
+          {layoutHint(layout)}
+        </p>
         <div className="space-y-0.5">
           {EMENU_ALL_TEMPLATES[layout]!.slots.map((def) => {
             const o = effectiveOverride(doc, scope ?? { layout }, def.key);
@@ -362,6 +426,7 @@ export function SlotPanel({
   const mode = big ? 'big' : 'design';
   const modeName = big ? '放大' : '原样';
   const isHead = layout === EMENU_HEADER_LAYOUT;
+  const curLabel = isHead ? HEAD_LABEL : variantLabel(doc, layout, tpl.variant);
   const def = tpl.slot ? EMENU_ALL_TEMPLATES[layout]!.slots.find((s) => s.key === tpl.slot) : undefined;
   const scopeBar = <ScopeBar tpl={tpl} doc={doc} onChange={onChange} />;
   const gapsPanel = isHead && tpl.boxes && tpl.boxes.size > 1 ? <HeaderGapsPanel boxes={tpl.boxes} big={big} onChange={onChange} /> : null;
@@ -394,7 +459,7 @@ export function SlotPanel({
   if (!def) {
     return (
       <div className="space-y-3 text-[12.5px] leading-relaxed text-ink-2" data-testid="studio-slot-panel-empty">
-        <PanelTitle>{layoutLabel(layout)}</PanelTitle>
+        <PanelTitle>{curLabel}</PanelTitle>
         {scopeBar}
         <p>
           {isHead
@@ -416,7 +481,7 @@ export function SlotPanel({
   const canH = can.h || (def.kind === 'text' && s.fixedH);
   const ratio = slotRatio(def);
   const base = slotSpot(resolveSlot(def, undefined), mode);
-  const coalesce = `slot.${layout}.${tpl.scope.page ?? ''}.${def.key}.${mode}`;
+  const coalesce = `slot.${layout}.${tpl.scope.page ?? tpl.scope.variant ?? ''}.${def.key}.${mode}`;
   const set = (next: Parameters<typeof setSlotSpot>[4], field: string) => onChange((d) => editSlot(d, tpl.scope, def.key, (x) => syncedSpotEdit(def, x, mode, next, tpl.sync)), `${coalesce}.${field}`);
   const onPage = !!tpl.scope.page && !isHead;
   const kindHint: Partial<Record<EmenuSlotKind, string>> = {
@@ -439,7 +504,7 @@ export function SlotPanel({
           {s.locked && <Lock className="ml-1 inline size-3.5 text-ink-3" />}
         </PanelTitle>
         <p className="text-[12px] leading-relaxed text-ink-3">
-          {layoutLabel(layout)} · {kindHint[def.kind]}
+          {curLabel} · {kindHint[def.kind]}
         </p>
       </div>
       {scopeBar}

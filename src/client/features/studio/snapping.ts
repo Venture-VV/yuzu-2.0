@@ -90,13 +90,15 @@ export function spacingSnap(b: Box, others: readonly Box[], tol: number): { dx: 
   return { dx, dy, marks };
 }
 
-export type AlignHow = 'left' | 'hcenter' | 'right' | 'vcenter' | 'hspace' | 'vspace';
+export type AlignHow = 'left' | 'hcenter' | 'right' | 'top' | 'vcenter' | 'bottom' | 'hspace' | 'vspace';
 
 /**
  * 对齐、等距均分（需求六）：给回每一块要挪多少。left / right：对齐到选中的几块最左 / 最右的边；vcenter：上下居中——
  * 几块时对到它们合起来那一圈的中线，只有一块时对到 mid（顶栏的中线、页面安全区的中线）；hcenter：左右居中，对到合起来那一圈的中线；
  * hspace / vspace：两头的不动、中间的挪到间距一样（至少三块）。
- * ref（店主 2026-12-11《品牌部电子菜单工作台需求汇总》第 1 条）：给了参考（先选中的那一个）时，左、右、左右居中、上下居中都对到参考的边或中线，参考自己不动
+ * ref（店主 2026-12-11《品牌部电子菜单工作台需求汇总》第 1 条）：给了参考（先选中的那一个）时，左、右、左右居中、上下居中都对到参考的边或中线，参考自己不动。
+ * top / bottom（店主 2026-12-15《工作台优化需求》第 3 条「新增上对齐（顶对齐）」，docs/EMENU_STUDIO_1215.md 第 4 节）：上边对齐到参考的上边
+ * （没给参考时对到几块最上面的那一条），底对齐反过来
  */
 export function alignPlan(boxes: ReadonlyMap<string, Box>, how: AlignHow, mid?: number, ref?: string): Map<string, { dx: number; dy: number }> {
   const out = new Map<string, { dx: number; dy: number }>();
@@ -115,6 +117,12 @@ export function alignPlan(boxes: ReadonlyMap<string, Box>, how: AlignHow, mid?: 
   } else if (how === 'hcenter') {
     const c = r0 ? r0.x + r0.w / 2 : (Math.min(...list.map(([, b]) => b.x)) + Math.max(...list.map(([, b]) => b.x + b.w))) / 2;
     for (const [k, b] of list) set(k, c - (b.x + b.w / 2), 0);
+  } else if (how === 'top') {
+    const y = r0 ? r0.y : Math.min(...list.map(([, b]) => b.y));
+    for (const [k, b] of list) set(k, 0, y - b.y);
+  } else if (how === 'bottom') {
+    const btm = r0 ? r0.y + r0.h : Math.max(...list.map(([, b]) => b.y + b.h));
+    for (const [k, b] of list) set(k, 0, btm - b.y - b.h);
   } else if (how === 'vcenter') {
     const top = Math.min(...list.map(([, b]) => b.y));
     const btm = Math.max(...list.map(([, b]) => b.y + b.h));

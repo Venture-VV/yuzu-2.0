@@ -6,8 +6,10 @@
 //   · templates[版式][块]：整种版式的改动（8.1.2 起就有）；
 //   · pages[分类编号-第几页] = { layout, slots: {块: 改动} }：单独改过的一页，只存与版式不一样的，按「改完以后的值」存（不存差多少）；
 //   · 一块的改动里 parts[元素] = { design, big, hidden, locked, fixedH }：元素在两档里各自的改动，放大一档没写的项跟着原样一档。
+//   · layouts[编号] = { name, base, slots }：新增的版式（2026-12-15《工作台优化需求》第 4 条，docs/EMENU_STUDIO_1215.md 第 5 节）——
+//     在 base 这一种上改出来的另一种；用它的页在 pages[那一页].variant 里记，那一页的「版式那一层」换成它的 slots（不再叠 templates[base]）。
 
-import type { StudioDoc, StudioPageOverride, StudioPartOverride, StudioPartPatch, StudioSlotOverride } from './format';
+import type { StudioCustomLayout, StudioDoc, StudioPageOverride, StudioPartOverride, StudioPartPatch, StudioSlotOverride } from './format';
 import {
   cleanOverride,
   EMENU_ALL_TEMPLATES,
@@ -83,10 +85,38 @@ export function partOf(s: Pick<ResolvedSlot, 'parts'> | null | undefined, key: s
 
 // ───────────────────────── 单页覆盖 ─────────────────────────
 
-/** 改到哪：一种版式（page 为空：用这种版式的每一页）或其中一页；顶栏每一页都一样，只按版式改 */
+/**
+ * 改到哪：一种版式（page 为空：用这种版式的每一页）或其中一页；顶栏每一页都一样，只按版式改。
+ * variant（2026-12-15）：page 为空时改的是新增的这一种版式（layout 是它的基础版式）；改某一页时不看它，按那一页记着用的
+ */
 export interface EmenuScope {
   layout: string;
   page?: string | null;
+  variant?: string | null;
+}
+
+type Layered = Pick<StudioDoc, 'templates' | 'pages' | 'layouts'>;
+
+/** 这一页用的新增版式：那一页记着的、还在、基础版式与这一页的版式对得上；不然是 null（照基础版式画） */
+export function pageVariant(doc: Pick<StudioDoc, 'pages' | 'layouts'>, pageKey: string | null | undefined, layout: string): string | null {
+  if (!pageKey) return null;
+  const p = doc.pages?.[pageKey];
+  const v = p && p.layout === layout ? p.variant : undefined;
+  return v && doc.layouts?.[v]?.base === layout ? v : null;
+}
+
+/** 这个范围里「版式那一层」用的是哪一种新增版式（没有是 null：templates[layout]） */
+export function scopeVariant(doc: Pick<StudioDoc, 'pages' | 'layouts'>, scope: EmenuScope): string | null {
+  if (scope.layout === EMENU_HEADER_LAYOUT) return null;
+  if (scope.page) return pageVariant(doc, scope.page, scope.layout);
+  const v = scope.variant;
+  return v && doc.layouts?.[v]?.base === scope.layout ? v : null;
+}
+
+/** 「版式那一层」：新增版式的各块，或 templates[layout] */
+function layerOf(doc: Layered, scope: EmenuScope): Record<string, StudioSlotOverride> | undefined {
+  const v = scopeVariant(doc, scope);
+  return v ? doc.layouts?.[v]?.slots : doc.templates?.[scope.layout];
 }
 
 /** 一页的编号：分类编号-第几页（从 0 起） */
@@ -129,9 +159,12 @@ export function mergeOverride(t: StudioSlotOverride | undefined, p: StudioSlotOv
   return out;
 }
 
-/** 一块在这个范围里看到的改动（单页的叠在版式的上面） */
-export function effectiveOverride(doc: Pick<StudioDoc, 'templates' | 'pages'>, scope: EmenuScope, key: string): StudioSlotOverride | undefined {
-  const t = doc.templates?.[scope.layout]?.[key];
+/** 这一块在「版式那一层」里的改动（单独改一页时与它比，只存不一样的） */
+export const layerOverride = (doc: Layered, scope: EmenuScope, key: string): StudioSlotOverride | undefined => layerOf(doc, scope)?.[key];
+
+/** 一块在这个范围里看到的改动（单页的叠在版式的上面；用新增版式的页叠在那一种的上面） */
+export function effectiveOverride(doc: Layered, scope: EmenuScope, key: string): StudioSlotOverride | undefined {
+  const t = layerOf(doc, scope)?.[key];
   if (!scope.page || scope.layout === EMENU_HEADER_LAYOUT) return t;
   return mergeOverride(t, pageSlots(doc.pages, scope.page, scope.layout)?.[key]);
 }
@@ -198,68 +231,144 @@ function diffOverride(layout: string, def: EmenuSlotDef, t: StudioSlotOverride |
   return out;
 }
 
-/** 把一页里一块的改动写回版面（空了的块、页都去掉；那一页原来记着别的版式的改动整页换掉） */
-function writePageSlot(doc: StudioDoc, pageKey: string, layout: string, key: string, o: StudioSlotOverride): StudioDoc {
-  const clean = cleanOverride(o, true);
+/** 一页的记录写回版面：单独改的、用的新增版式都没有了就去掉这一页 */
+function writePage(doc: StudioDoc, pageKey: string, page: StudioPageOverride | null): StudioDoc {
   const all: Record<string, StudioPageOverride> = { ...doc.pages };
-  const cur = all[pageKey];
-  const slots = { ...(cur && cur.layout === layout ? cur.slots : {}) };
-  if (Object.keys(clean).length) slots[key] = clean;
-  else delete slots[key];
-  if (Object.keys(slots).length) all[pageKey] = { layout, slots };
+  if (page && (Object.keys(page.slots).length || page.variant)) all[pageKey] = page;
   else delete all[pageKey];
   const next: StudioDoc = { ...doc, pages: all };
   if (!Object.keys(all).length) delete next.pages;
   return next;
 }
 
-/** 改一块：fn 拿到这个范围里看到的改动、给回改完的；单独改一页时只存与版式不一样的 */
+/** 把一页里一块的改动写回版面（空了的块、页都去掉；那一页原来记着别的版式的改动整页换掉；用的新增版式留着） */
+function writePageSlot(doc: StudioDoc, pageKey: string, layout: string, key: string, o: StudioSlotOverride): StudioDoc {
+  const clean = cleanOverride(o, true);
+  const cur = doc.pages?.[pageKey];
+  const same = cur && cur.layout === layout ? cur : undefined;
+  const slots = { ...same?.slots };
+  if (Object.keys(clean).length) slots[key] = clean;
+  else delete slots[key];
+  return writePage(doc, pageKey, { layout, slots, ...(same?.variant ? { variant: same.variant } : {}) });
+}
+
+/** 把一块的改动写进新增的一种版式（空了的块去掉；这种版式一块都没改也留着） */
+export function writeVariantSlot(doc: StudioDoc, id: string, key: string, o: StudioSlotOverride): StudioDoc {
+  const cur = doc.layouts?.[id];
+  if (!cur || !findSlotDef(cur.base, key)) return doc;
+  const clean = cleanOverride(o);
+  const slots = { ...cur.slots };
+  if (Object.keys(clean).length) slots[key] = clean;
+  else delete slots[key];
+  return { ...doc, layouts: { ...doc.layouts, [id]: { ...cur, slots } } };
+}
+
+/** 改一块：fn 拿到这个范围里看到的改动、给回改完的；单独改一页时只存与版式（那一页用的那一种）不一样的 */
 export function editSlot(doc: StudioDoc, scope: EmenuScope, key: string, fn: (o: StudioSlotOverride) => StudioSlotOverride): StudioDoc {
   const def = findSlotDef(scope.layout, key);
   if (!def) return doc;
-  const t = doc.templates?.[scope.layout]?.[key];
-  if (!scope.page || scope.layout === EMENU_HEADER_LAYOUT) return writeTemplateSlot(doc, scope.layout, key, fn(structuredClone(t ?? {})));
+  const t = layerOf(doc, scope)?.[key];
+  if (!scope.page || scope.layout === EMENU_HEADER_LAYOUT) {
+    // 改新增的一种版式（它已经删了的不改：不落到 11 种原来的上面）
+    if (scope.variant && scope.layout !== EMENU_HEADER_LAYOUT) {
+      const v = scopeVariant(doc, scope);
+      return v ? writeVariantSlot(doc, v, key, fn(structuredClone(t ?? {}))) : doc;
+    }
+    return writeTemplateSlot(doc, scope.layout, key, fn(structuredClone(t ?? {})));
+  }
   const next = fn(structuredClone(effectiveOverride(doc, scope, key) ?? {}));
   return writePageSlot(doc, scope.page, scope.layout, key, diffOverride(scope.layout, def, t, next));
 }
 
-/** 一块恢复默认：单独改的一页回到版式的样子；整种版式回到设计稿 */
+/** 一块恢复默认：单独改的一页回到版式的样子；整种版式回到设计稿；新增的一种回到它的基础版式（设计稿） */
 export function resetSlotIn(doc: StudioDoc, scope: EmenuScope, key: string): StudioDoc {
-  if (!scope.page || scope.layout === EMENU_HEADER_LAYOUT) return writeTemplateSlot(doc, scope.layout, key, {});
+  if (!scope.page || scope.layout === EMENU_HEADER_LAYOUT) {
+    if (scope.variant && scope.layout !== EMENU_HEADER_LAYOUT) return writeVariantSlot(doc, scope.variant, key, {});
+    return writeTemplateSlot(doc, scope.layout, key, {});
+  }
   return writePageSlot(doc, scope.page, scope.layout, key, {});
 }
 
-/** 整页恢复默认：这一页单独改的都去掉（回到版式的样子） */
+/** 整页恢复默认：这一页单独改的都去掉（回到版式的样子；用新增版式的照旧用它） */
 export function resetPage(doc: StudioDoc, pageKey: string): StudioDoc {
-  if (!doc.pages?.[pageKey]) return doc;
-  const all = { ...doc.pages };
-  delete all[pageKey];
-  const next: StudioDoc = { ...doc, pages: all };
-  if (!Object.keys(all).length) delete next.pages;
-  return next;
+  const cur = doc.pages?.[pageKey];
+  if (!cur) return doc;
+  return writePage(doc, pageKey, cur.variant ? { layout: cur.layout, slots: {}, variant: cur.variant } : null);
 }
 
-/** 单独改过、用着这种版式的页 */
-export const pagesChangedIn = (doc: Pick<StudioDoc, 'pages'>, layout: string): string[] =>
+/** 单独改过、用着这种版式的页（variant：用新增的这一种的；不给：没用新增版式的） */
+export const pagesChangedIn = (doc: Pick<StudioDoc, 'pages' | 'layouts'>, layout: string, variant: string | null = null): string[] =>
   Object.entries(doc.pages ?? {})
-    .filter(([, p]) => p.layout === layout)
+    .filter(([k, p]) => p.layout === layout && Object.keys(p.slots).length > 0 && pageVariant(doc, k, layout) === variant)
     .map(([k]) => k);
 
 /**
- * 「应用到同版式的所有页」：这一页看到的样子写进版式（用这种版式的每一页都变成这样），
+ * 「应用到同版式的所有页」：这一页看到的样子写进版式（这一页用新增版式的写进那一种），用这种版式的每一页都变成这样，
  * 这一页与同版式别的页单独改的都去掉（它们也变成这一页的样子）
  */
 export function applyPageToLayout(doc: StudioDoc, pageKey: string): StudioDoc {
   const layer = doc.pages?.[pageKey];
   if (!layer) return doc;
   const layout = layer.layout;
+  const variant = pageVariant(doc, pageKey, layout);
   let next = doc;
   for (const key of Object.keys(layer.slots)) {
     const merged = effectiveOverride(doc, { layout, page: pageKey }, key);
-    next = writeTemplateSlot(next, layout, key, merged ?? {});
+    next = variant ? writeVariantSlot(next, variant, key, merged ?? {}) : writeTemplateSlot(next, layout, key, merged ?? {});
   }
-  for (const k of pagesChangedIn(next, layout)) next = resetPage(next, k);
+  for (const k of pagesChangedIn(next, layout, variant)) next = resetPage(next, k);
   return next;
+}
+
+// ───────────────────────── 新增的版式（2026-12-15） ─────────────────────────
+
+/** 新增一种版式（编号由调用的一方给：不撞已有的）。只留基础版式里有的块，空了的改动去掉 */
+export function addCustomLayout(doc: StudioDoc, id: string, layout: StudioCustomLayout): StudioDoc {
+  const slots: Record<string, StudioSlotOverride> = {};
+  for (const [k, o] of Object.entries(layout.slots)) {
+    if (!findSlotDef(layout.base, k)) continue;
+    const c = cleanOverride(o);
+    if (Object.keys(c).length) slots[k] = c;
+  }
+  return { ...doc, layouts: { ...doc.layouts, [id]: { name: layout.name.trim(), base: layout.base, slots } } };
+}
+
+/** 新增的版式改名 */
+export function renameCustomLayout(doc: StudioDoc, id: string, name: string): StudioDoc {
+  const cur = doc.layouts?.[id];
+  if (!cur || !name.trim()) return doc;
+  return { ...doc, layouts: { ...doc.layouts, [id]: { ...cur, name: name.trim() } } };
+}
+
+/** 用这一种新增版式的页（单独改过的一页里记着它的） */
+export function pagesUsingVariant(doc: Pick<StudioDoc, 'pages' | 'layouts'>, id: string): string[] {
+  const base = doc.layouts?.[id]?.base;
+  return base ? Object.keys(doc.pages ?? {}).filter((k) => pageVariant(doc, k, base) === id) : [];
+}
+
+/** 删掉一种新增版式：用它的页回到基础版式（那几页在它上面单独改的一起去掉：是照它改的） */
+export function deleteCustomLayout(doc: StudioDoc, id: string): StudioDoc {
+  if (!doc.layouts?.[id]) return doc;
+  let next: StudioDoc = doc;
+  for (const k of pagesUsingVariant(doc, id)) next = writePage(next, k, null);
+  const all = { ...next.layouts };
+  delete all[id];
+  next = { ...next, layouts: all };
+  if (!Object.keys(all).length) delete next.layouts;
+  return next;
+}
+
+/** 新增的一种版式整个恢复成基础版式（设计稿）的样子 */
+export function resetCustomLayout(doc: StudioDoc, id: string): StudioDoc {
+  const cur = doc.layouts?.[id];
+  if (!cur || !Object.keys(cur.slots).length) return doc;
+  return { ...doc, layouts: { ...doc.layouts, [id]: { ...cur, slots: {} } } };
+}
+
+/** 一页换用哪一种（variant 为空：回到基础版式）。这一页原来单独改的去掉——是照原来那一种改的，换了以后对不上 */
+export function setPageVariant(doc: StudioDoc, pageKey: string, layout: string, variant: string | null): StudioDoc {
+  if (variant && doc.layouts?.[variant]?.base !== layout) return doc;
+  return writePage(doc, pageKey, variant ? { layout, slots: {}, variant } : null);
 }
 
 // ───────────────────────── 两档联动 ─────────────────────────
@@ -429,7 +538,7 @@ export function resetPart(o: StudioSlotOverride, key: string): StudioSlotOverrid
 // ───────────────────────── 层级 ─────────────────────────
 
 /** 一种版式里各块从下到上的先后：写了层级的按层级，没写的按登记的先后（平板上就是这样叠的） */
-export function layerOrder(doc: Pick<StudioDoc, 'templates' | 'pages'>, scope: EmenuScope): string[] {
+export function layerOrder(doc: Layered, scope: EmenuScope): string[] {
   const slots = EMENU_ALL_TEMPLATES[scope.layout]?.slots ?? [];
   return slots
     .map((def, i) => ({ key: def.key, z: effectiveOverride(doc, scope, def.key)?.z ?? i + 1, i }))
