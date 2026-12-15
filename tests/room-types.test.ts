@@ -162,7 +162,8 @@ describe('房型台账：写入（第二批）', () => {
       expect(same.body.import).toMatchObject({ unchangedTypes: 1, updatedTypes: 0, createdTypes: 0, createdRooms: 0, updatedRooms: 0 });
       const exported = readSheet({ xlsxBase64: (await download('/api/admin/spaces/room-types/export')).toString('base64') });
       const row = exported.rows.find((x) => x.cells[0] === '头疗房')!.cells;
-      expect(row).toEqual(['头疗房', '8间', '399/2H起开', '超时199/H\n999封顶过夜', 'SPA', '房态中心', '单人间：S310、S311（2间）\n双人间：S312、S313、S315—S318（6间）', '']);
+      // 第 2 批 2b：导出多收费四列（收费方式、收费标准、套餐、能挂开瓶费），这个房型没设收费，四列空着
+      expect(row).toEqual(['头疗房', '8间', '399/2H起开', '超时199/H\n999封顶过夜', 'SPA', '房态中心', '单人间：S310、S311（2间）\n双人间：S312、S313、S315—S318（6间）', '', '', '', '', '']);
     });
     await step('覆盖：有变化的更新、新房型没确认的跳过且不挡别的行；预览写明「更新 / 新建 / 未变」', async () => {
       const csv = TPL_CSV(['头疗房,9间,459/2H起开,,SPA,房态中心,"单人间：S310—S311（2间）\n双人间：S312—S318、S320（7间）",改价', '茶室房,2间,,,茶室,房态中心,"Z501、Z502（2间）",']);
