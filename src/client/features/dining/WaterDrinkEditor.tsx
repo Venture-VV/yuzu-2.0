@@ -215,7 +215,7 @@ export function WaterDrinkEditor({
   return (
     <Dialog
       open={target !== null}
-      onClose={onClose}
+      onClose={() => !busy && onClose()}
       title={dish ? `编辑水吧饮品 · ${dish.name}` : '新增水吧饮品'}
       description="水吧的饮品只设温度和糖度，没有加料、套餐。点这杯时先选温度、再选糖度，默认选第一个；改价、上下架在菜品表里另点。"
       width="max-w-2xl"
@@ -226,7 +226,7 @@ export function WaterDrinkEditor({
               删除
             </Button>
           )}
-          <Button variant="ghost" className="min-h-11" onClick={onClose}>
+          <Button variant="ghost" className="min-h-11" disabled={busy} onClick={onClose}>
             取消
           </Button>
           <Button variant="primary" className="min-h-11 min-w-[112px]" loading={busy} disabled={!!waiting} onClick={() => void save()} data-testid="dish-save">
@@ -235,7 +235,8 @@ export function WaterDrinkEditor({
         </>
       }
     >
-      <div className="space-y-5" data-testid="water-drink-editor">
+      {/* 保存的请求在路上时整份锁住（docs/VERIFICATION.md R37）：回来以前不能改、不能关，免得回来的结果和屏幕上的对不上 */}
+      <fieldset disabled={busy} className="min-w-0 space-y-5" data-testid="water-drink-editor">
         {waiting && <DishPendingNotice op={waiting} onApplied={(saved) => (saved ? onSaved(saved, !dish) : onRejected())} onAbandoned={onRejected} />}
         {dish?.draft && (
           <Notice tone="warning" title={`这杯饮品是导入的${dishDraftText(dish.draft)}`}>
@@ -351,7 +352,7 @@ export function WaterDrinkEditor({
         {dish && <DishFacts dish={dish} />}
 
         {error && <Notice tone="error" title={error} data-testid="dish-editor-error" />}
-      </div>
+      </fieldset>
     </Dialog>
   );
 }
