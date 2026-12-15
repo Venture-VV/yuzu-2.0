@@ -73,7 +73,7 @@ import { assertOpen, businessDate, lockVisits, runIdempotent, saveKey } from '..
 import { abandonFrontdeskOp } from '../frontdesk/visits';
 import { pricesColumn } from '../pricing';
 import { resolveWaiter } from './pins';
-import { settingRow } from '../../lib/store-settings';
+import { settingRow, type SettingSource } from '../../lib/store-settings';
 import { currentStoreId } from '../../lib/store-context';
 import { studioPublishedRef } from '../studio/published';
 import { activeBuffetAreas, sessionKindFor } from '../buffet-tables';
@@ -85,7 +85,7 @@ import { derivedKey } from '../../lib/derived-key';
 
 // ───────────────────────── 设置 ─────────────────────────
 
-export async function loadEmenuRules(db: Db): Promise<EmenuRules> {
+export async function loadEmenuRules(db: SettingSource): Promise<EmenuRules> {
   const row = await settingRow<Partial<EmenuRules>>(db, 'emenu_rules');
   const rules = { ...DEFAULT_EMENU_RULES, ...row?.value };
   // 早中晚时段（8.1.5）：8.1.5 以前存的设置里没有这一项，用默认；按早中晚排好
@@ -93,7 +93,7 @@ export async function loadEmenuRules(db: Db): Promise<EmenuRules> {
 }
 
 /** 平板点餐现在能不能用：自己的开关与餐饮功能都开着 */
-export async function emenuEnabled(db: Db): Promise<boolean> {
+export async function emenuEnabled(db: SettingSource): Promise<boolean> {
   return (await loadEmenuRules(db)).enabled && (await loadDiningRules(db)).enabled;
 }
 

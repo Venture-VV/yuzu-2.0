@@ -8,7 +8,7 @@ import { compareHandoff, officialOrigin } from '../scripts/workspace/source.mjs'
 // @ts-expect-error CLI 只需 Node 内置模块
 import { originOf, probe } from '../scripts/workspace/probe.mjs';
 // @ts-expect-error CLI 只需 Node 内置模块
-import { labArgs, localPort } from '../scripts/workspace/lab.mjs';
+import { labArgs, localEndpoint, localPort } from '../scripts/workspace/lab.mjs';
 
 describe('跨机器交接', () => {
   const fact = { schema: 1, repository: 'tiebanyinshi/yuzu-2.0', head: 'a'.repeat(40), base: 'b'.repeat(40), files: ['a.ts'], tree: 'tree', lockSha256: 'lock' };
@@ -123,6 +123,24 @@ describe('一次性库边界', () => {
       ['--watch'],
     ])
       expect(() => labArgs(args)).toThrow();
+  });
+  it('门店时区仅接受一个有效的时区名，允许独立选择并发数', () => {
+    const file = 'tests/inventory.test.ts';
+    expect(labArgs([file, '--workers=2', '--timezone=Etc/GMT-1'])).toEqual({ files: [file], workers: 1, timezone: 'Etc/GMT-1' });
+    expect(labArgs(['--timezone=Asia/Shanghai', file]).timezone).toBe('Asia/Shanghai');
+    for (const args of [['--timezone='], ['--timezone=Nowhere/Shop'], ['--timezone=UTC', '--timezone=UTC'], ['--timezone=+18:00'], ['--timezone=Asia/Shanghai', '--workers=0']])
+      expect(() => labArgs([...args, file])).toThrow();
+  });
+  it('已选 Docker 上下文优先，测试和备份固定到同一个本机套接字', () => {
+    const local = 'unix:///var/run/docker.sock';
+    const pipe = 'npipe:////./pipe/docker_engine';
+    const named = { DOCKER_HOST: local, DOCKER_CONTEXT: 'desktop' };
+    expect(localEndpoint(named, (name: string) => (name === 'desktop' ? pipe : ''))).toBe(pipe);
+    expect(localEndpoint({ DOCKER_HOST: local }, () => 'unexpected')).toBe(local);
+    expect(localEndpoint({}, () => local)).toBe(local);
+    for (const endpoint of ['tcp://host:2376', 'ssh://remote', 'npipe:////host/pipe/shared', 'unix://relative', local + '\n' + local, '']) {
+      expect(() => localEndpoint(named, () => endpoint)).toThrow(/本机 Docker/);
+    }
   });
   it('端口只接受唯一 IPv4 回环映射', () => {
     expect(localPort('127.0.0.1:50123\n')).toBe(50123);

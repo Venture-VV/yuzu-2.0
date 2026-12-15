@@ -334,6 +334,90 @@ describe('撤销已入账的损耗（8.4.7 验收 P1，#269）', () => {
     expect(await stock(materialId)).toBe(before - q(0.2));
     expect((await ctx.sql`SELECT 1 FROM stock_usage_events WHERE material_id = ${materialId} AND state = 'pending'`).length).toBe(0);
   });
+
+  // #332 的旧版合成场景还有同一仓、同一种料的另一笔损耗。按原批次核对，不能只看最后没有待扣事件。
+  async function interrupted(label: string) {
+    const post = (url: string, body: unknown) => api(ctx.app, ctx.owner, 'POST', '/api/inventory/' + url, body);
+    const department = '恢复用仓' + label;
+    expect((await post('departments', { name: department })).status).toBe(200);
+    const [row] = await ctx.sql<{ id: number }[]>`SELECT w.id FROM warehouses w JOIN departments d ON d.id = w.department_id WHERE d.name = ${department} AND w.store_id = 1`;
+    const warehouseId = row!.id;
+    const materialId = mat['草莓']!;
+    const opening = await post('docs', { clientKey: randomUUID(), docDate: today, docType: 'opening', approveNow: true, warehouseId, lines: [{ materialId, qtyMilli: q(10) }] });
+    expect(opening.status, JSON.stringify(opening.body)).toBe(201);
+    const loss = async (kg: number) => {
+      const r = await waste({ reason: 'spoiled', subject: 'material', subjectId: materialId, qtyMilli: q(kg), warehouseId }, ctx.owner);
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      return r.body.records[0]!.id;
+    };
+    const balance = async () => (await ctx.sql`SELECT stock_milli FROM warehouse_stock WHERE warehouse_id = ${warehouseId} AND material_id = ${materialId}`)[0]!.stockMilli;
+    const moves = async () => (await ctx.sql`SELECT qty_delta_milli FROM stock_moves WHERE warehouse_id = ${warehouseId} AND material_id = ${materialId} ORDER BY id`).map((m) => m.qtyDeltaMilli);
+    const cancel = async (id: number) => expect((await api(ctx.app, ctx.owner, 'POST', `/api/kitchen/waste/${id}/void`, { reason: '撤销误记' })).status).toBe(200);
+    const undone = await loss(3);
+    const kept = await loss(2);
+    await run();
+    const docId = await postedDocId(kept);
+    expect(await postedDocId(undone)).toBe(docId);
+    expect(await balance()).toBe(q(5));
+    const interrupt = async () => {
+      await cancel(undone);
+      await voidDoc({ sql: ctx.sql, config: ctx.config } as Parameters<typeof voidDoc>[0], docId, { reason: automaticVoidReason }, await systemStockActor(ctx.sql));
+      expect(await balance()).toBe(q(10));
+    };
+    return { loss, balance, moves, cancel, interrupt, docId, undone, kept, warehouseId };
+  }
+
+  it('旧版整张冲销后中断，另一笔 30 千克受阻也只补回撤销的 3 千克，保留同批 2 千克', async () => {
+    const f = await interrupted('甲');
+    const blocked = await f.loss(30);
+    expect(await run()).toMatchObject({ blocked: 1 });
+    await f.interrupt();
+    await Promise.all([run(), run()]);
+    expect(await f.balance()).toBe(q(8));
+    expect(await f.moves()).toEqual([q(10), -q(5), q(5), -q(2)]);
+    const replacement = await postedDocId(f.kept);
+    expect(replacement).not.toBe(f.docId);
+    expect((await ctx.sql`SELECT status, warehouse_id FROM inv_docs WHERE id=${replacement}`)[0]).toMatchObject({ status: 'confirmed', warehouseId: f.warehouseId });
+    expect((await ctx.sql`SELECT state, batch_id, blocked_at IS NOT NULL AS blocked FROM stock_usage_events WHERE waste_id=${blocked}`)[0]).toMatchObject({
+      state: 'pending',
+      batchId: null,
+      blocked: true,
+    });
+    await run();
+    expect(await f.balance()).toBe(q(8));
+    await f.cancel(blocked);
+    await run();
+    expect(await f.moves()).toEqual([q(10), -q(5), q(5), -q(2)]);
+    await f.cancel(f.kept);
+    await run();
+    expect(await f.balance()).toBe(q(10));
+  });
+
+  it.each(['旧版已冲销', '本轮冲销'])('%s，提交前失败时其他批次仍扣足，重试只补记一次', async (scenario) => {
+    const legacy = scenario === '旧版已冲销';
+    const f = await interrupted(legacy ? '乙' : '丙');
+    if (legacy) await f.interrupt();
+    else await f.cancel(f.undone);
+    const fresh = await f.loss(3);
+    await ctx.sql`CREATE FUNCTION test_stop_recovery() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN RAISE EXCEPTION 'test_stop_recovery'; END $$`;
+    await ctx.sql`CREATE TRIGGER test_stop_recovery BEFORE UPDATE ON stock_usage_batches
+      FOR EACH ROW WHEN (OLD.status = 'done' AND NEW.status = 'released') EXECUTE FUNCTION test_stop_recovery()`;
+    try {
+      await run();
+      expect(await postedDocId(f.kept)).toBe(f.docId);
+      expect(await postedDocId(fresh)).not.toBe(f.docId);
+      expect(await f.moves()).toEqual((legacy ? [10, -5, 5, -3] : [10, -5, -3]).map(q));
+      expect((await ctx.sql`SELECT state FROM stock_usage_events WHERE waste_id=${f.undone} AND sign=-1`)[0]?.state).toBe('pending');
+    } finally {
+      await ctx.sql`DROP TRIGGER test_stop_recovery ON stock_usage_batches`;
+      await ctx.sql`DROP FUNCTION test_stop_recovery()`;
+    }
+    await run();
+    await run();
+    expect(await f.balance()).toBe(q(5));
+    expect(await f.moves()).toEqual((legacy ? [10, -5, 5, -3, -2] : [10, -5, -3, 5, -2]).map(q));
+  });
 });
 
 describe('备菜到期', () => {
