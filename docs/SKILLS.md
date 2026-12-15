@@ -24,6 +24,7 @@ skill 是 `.claude/skills/<名字>/SKILL.md`：Claude Code 按 description 判�
 | 计费       | `yuzu-charge-rule` | 变更票价、套餐、房费或分摊     |
 | 写入       | `yuzu-write-path`  | 处理业务写入、并发、撤销与导入 |
 | 数据库     | `yuzu-migration`   | 增加迁移、覆盖旧版升级和回滚   |
+| 时间与时区 | `yuzu-time`        | 设备时差排查，写日子与钟点     |
 | 提交       | `yuzu-review`      | 核查用例、CI、合并和交还       |
 | 工程巡检   | `yuzu-govern`      | 复核质量、治理基线与记分卡     |
 | 进化线     | `yuzu-evolve`      | 仅限[进化线](EVOLUTION.md)会话 |
@@ -43,7 +44,7 @@ skill 是 `.claude/skills/<名字>/SKILL.md`：Claude Code 按 description 判�
 4. 项目 skill 的 description 写「不用于……」：什么时候别用它，防误触发。
 5. 项目 skill 里写到的仓库路径、`npm run` 命令、`` `yuzu-*` `` skill 名都指得到。
 6. 第 2 节名册与技能目录逐一对应。新增、删除、改名时一起更新。
-7. 项目 skill 不超过 12 个（`PROJECT_SKILLS_MAX`；店主 2026-12-15，现在 9 个）：满了要加，先把能并的并进已有的、没人用的删掉。
+7. 项目 skill 不超过 12 个（`PROJECT_SKILLS_MAX`；店主 2026-12-15，现在 10 个）：满了要加，先把能并的并进已有的、没人用的删掉。
 
 硬条件只加不放宽；要放宽照 `AGENTS.md` 验证规则第 5 条单独一个提交、写明原因。
 
