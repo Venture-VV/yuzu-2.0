@@ -17,6 +17,7 @@ import { aiMaskName, aiMaskText, maskForAi, memberTextGuard } from '../src/serve
 import { aiTools } from '../src/server/modules/ai/tools';
 import { loadSettings } from '../src/server/modules/settings';
 import { businessDateOf } from '../src/shared/business-date';
+import { pinBusinessDayAwayFromNow } from './business-day-pin';
 import { api, createMember, rechargeBody, setup, type TestContext } from './helpers';
 
 let ctx: TestContext;
@@ -48,6 +49,8 @@ const noPersonal = (value: unknown) => {
 
 beforeAll(async () => {
   ctx = await setup();
+  // 「今天」只在这里取一次，后面「每天的经营小结」又按真实时间算昨天、今天：切换点挪开，跑完整个文件也不跨营业日
+  await pinBusinessDayAwayFromNow(ctx);
   const s = await loadSettings(ctx.sql);
   today = businessDateOf(new Date(), ctx.config.timezone, s.businessDayStartHour);
   // 一位会员、一笔充值：名字和手机号都不能出现在发给模型的内容里
