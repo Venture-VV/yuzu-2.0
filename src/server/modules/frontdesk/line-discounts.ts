@@ -14,6 +14,7 @@
 import { z } from 'zod';
 import { compLimitOf, lineDiscountAllowed, lineDiscountRuleLabel, lineDiscountTierOf, LINE_DISCOUNT_TIER_LABELS, rateLabel, discountedAmount } from '@shared/line-discount';
 import { formatYuan } from '@shared/money';
+import { OVERNIGHT_WAIVE_LABEL } from '@shared/room-overnight';
 import type { Db, Tx } from '../../db';
 import { writeAudit } from '../../lib/audit';
 import type { Deps, OpContext } from '../../lib/context';
@@ -98,6 +99,11 @@ export async function discountLine(deps: Deps, lineId: number, raw: unknown, ctx
     const at = ctx.at ?? new Date();
     const { visit, line, current } = await lockLine(tx, visitId, lineId);
     if (line.ticketTypeId !== null) throw unprocessable('LINE_NOT_DISCOUNTABLE', '门票按在店时长计价，不能单项打折；要降价请改票种');
+    // 店主 2026-12-15 需求 2：房态中心按时间记的房费不能赠送、打折、改价压低；按摩到了今日过夜标准的走「免房费」（room-fee-waive.ts）
+    const [fee] = await tx<{ ok: boolean }[]>`SELECT EXISTS (SELECT 1 FROM room_fee_charges WHERE bill_line_id = ${lineId}) AS ok`;
+    if (fee?.ok) {
+      throw unprocessable('ROOM_FEE_NO_DISCOUNT', `「${line.name}」是按使用时间收的房费，不能赠送、打折、改价；按摩到了今日过夜标准的，选「${OVERNIGHT_WAIVE_LABEL}」`);
+    }
     // 店主 2026-12-11 TD10：团队套餐内的按成交价收，不能再打折
     const deal = await dealCoverOfVisit(tx, visit);
     if (deal?.lines.has(lineId)) throw unprocessable('GROUP_DEAL_NO_DISCOUNT', `「${line.name}」在团队「${deal.teamName}」的套餐内，按成交价收，不能再打折`);

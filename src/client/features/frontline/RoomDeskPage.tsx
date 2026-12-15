@@ -145,7 +145,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
   const board = boardQ.data;
   const dispatcher = can('technician.dispatch');
   /**
-   * 店主 2026-12-15「让康美部能开房」（docs/CRM_ROOM_FLOW.md 第 56 节）：没有钟房派钟、有「项目安排」与前台操作的账户（康美部）在这里刷手牌、
+   * 店主 2026-12-15「让康美部能开房」（docs/CRM_ROOM_FLOW.md 第 57 节）：没有钟房派钟、有「项目安排」与前台操作的账户（康美部）在这里刷手牌、
    * 敲牌号、点空房的「开房」，都带进「项目安排」出单（选项目、技师、过夜，出单与钟房出的一样）；这一页的卡片照旧只看房态与手牌号（FT-13）
    */
   const arranger = !dispatcher && can('room.arrange') && can('frontdesk.operate') && session.technicians;

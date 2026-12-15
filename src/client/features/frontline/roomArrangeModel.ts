@@ -23,7 +23,7 @@ import { formatTime } from '../../lib/utils';
 export const ARRANGE_PATH = '/crm/room-arrange';
 
 /**
- * 从康美养生带着手牌、房间去项目安排（店主 2026-12-15「让康美部能开房」，docs/CRM_ROOM_FLOW.md 第 56 节）：
+ * 从康美养生带着手牌、房间去项目安排（店主 2026-12-15「让康美部能开房」，docs/CRM_ROOM_FLOW.md 第 57 节）：
  * 康美部在康美养生刷手牌、敲牌号、点空房的「开房」，到项目安排里第一位填好这张手牌（查出客人）、选好这间房，再选项目、技师出单
  */
 export function arrangeHref(tag: string | null, roomKey: string | null): string {

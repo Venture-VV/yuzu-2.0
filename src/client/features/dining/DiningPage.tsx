@@ -8,7 +8,7 @@
 // 8.1.15（块 B2）：「退菜记录」并进「台账」（按类型筛「退菜」），旧地址 /dining/voids 跳到台账的「退菜」。
 // 8.1.15：加「菜品管理」（docs/DISHES_V8115.md）——有任一项菜品权限（维护餐厅 / 水吧 / 果吧的菜品、定价与改价）的才看得到。
 
-import type { ComponentType } from 'react';
+import { useState, type ComponentType } from 'react';
 import { Navigate, NavLink, useLocation, useParams } from 'react-router';
 import { DEFAULT_DINING_RULES } from '@shared/dining';
 import { tableTodos } from '@shared/frontdesk-v8117';
@@ -65,6 +65,8 @@ export function DiningPage() {
   const { tab } = useParams();
   const { pathname, search, hash } = useLocation();
   const menu = useDiningMenu();
+  // 后厨总览的「注意项」画在页头右上角：页头留一个位置给它（OverviewTab 用 portal 画进来，数据跟着它自己的看板）
+  const [headerSlot, setHeaderSlot] = useState<HTMLSpanElement | null>(null);
   // 8.1.15：退菜记录并进台账，旧地址（书签、交接说明里的链接）跳到台账的「退菜」
   if (tab === 'voids') return <Navigate to="/crm/dining/ledger?type=voided" replace />;
   // 菜单配置第 1 批（MC23）：菜品管理挪到后台「餐饮」，旧地址（书签、交接说明里的链接）跳过去，查询参数照带
@@ -98,7 +100,13 @@ export function DiningPage() {
   return (
     <>
       {canonical}
-      {!NewTab && <PageHeader title="餐饮" subtitle={current.subtitle} />}
+      {!NewTab && (
+        <PageHeader
+          title="餐饮"
+          subtitle={current.subtitle}
+          actions={current.key === 'overview' ? <span ref={setHeaderSlot} className="flex shrink-0 items-center" data-testid="dining-header-slot" /> : undefined}
+        />
+      )}
       {tabs.length > 1 && (
         <div className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-line px-5 md:px-7" role="tablist" aria-label="餐饮">
           {tabs.map((t) => (
@@ -124,7 +132,7 @@ export function DiningPage() {
         </div>
       )}
       <div className={NewTab ? 'contents' : 'scroll-thin min-h-0 flex-1 overflow-y-auto'}>
-        {NewTab ? null : current.key === 'pickup' ? <PickupBoardTab /> : current.key === 'overview' ? <OverviewTab /> : current.key === 'ledger' ? <LedgerTab /> : null}
+        {NewTab ? null : current.key === 'pickup' ? <PickupBoardTab /> : current.key === 'overview' ? <OverviewTab headerSlot={headerSlot} /> : current.key === 'ledger' ? <LedgerTab /> : null}
       </div>
     </>
   );
