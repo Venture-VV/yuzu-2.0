@@ -335,9 +335,9 @@ export const RELIABILITY = [
     id: 'R23',
     title: '演示数据不进试用库与正式库',
     line: '主线',
-    paths: ['src/server/seed*.ts', 'src/server/demo/**'],
+    paths: ['src/server/seed*.ts', 'src/server/demo/**', 'src/server/cli.ts', 'src/server/cli/**'],
     check:
-      '新的演示数据命令在 trial / production 下拒绝执行（`cli.ts` 的 `refuseLiveEnv`）、没有绕过开关；重复执行不改已有记录；固定预期（`src/server/demo/*-expected.json`）跟着改；`demo-prepare` 与 `demo-check` 都过。验收只用新建的独立演示库。',
+      '新的演示数据命令在 trial / production 下拒绝执行（`cli/demo.ts` 的 `refuseLiveEnv`）、没有绕过开关；重复执行不改已有记录；固定预期（`src/server/demo/*-expected.json`）跟着改；`demo-prepare` 与 `demo-check` 都过。验收只用新建的独立演示库。',
     source: 'AGENTS.md「环境隔离（红线）」',
   },
   {

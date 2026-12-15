@@ -13,7 +13,7 @@ import { resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import postgres from 'postgres';
-import { lanesOf } from './e2e-plan.mjs';
+import { browserAppMocks, lanesOf } from './e2e-plan.mjs';
 export { lanesOf, laneDatabaseUrl } from './e2e-plan.mjs';
 
 export const SEEDS = ['seed-demo', 'seed-inventory-demo', 'seed-frontdesk-demo', 'seed-billing-demo', 'seed-legacy-demo'];
@@ -68,7 +68,7 @@ async function runLane(lane, { adminUrl, logDir }) {
   if ((await cli('check')) !== 0) return fail('灌完演示数据后的自检');
 
   const appLog = createWriteStream(`${logDir}/${lane.id}-app.log`);
-  const app = spawn(process.execPath, ['dist/server/index.js'], { env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const app = spawn(process.execPath, ['dist/server/index.js'], { env: { ...process.env, ...env, ...browserAppMocks(lane.files) }, stdio: ['ignore', 'pipe', 'pipe'] });
   app.stdout.pipe(appLog);
   app.stderr.pipe(appLog);
   const base = `http://127.0.0.1:${lane.port}`;

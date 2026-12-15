@@ -140,7 +140,7 @@ export function verifyLine(r) {
   if (!r.stats) return `验证（verify）：✗ ${r.reason}；${base}`;
   const names = r.files.map((f) => posix.basename(f, '.spec.ts')).join('、');
   const s = r.stats;
-  const counts = `${s.passed} 条通过${s.failed ? `、${s.failed} 条没过` : ''}${s.flaky ? `、${s.flaky} 条重试后才过（算没过）` : ''}${s.skipped ? `、按尺寸跳过 ${s.skipped}` : ''}`;
+  const counts = `${s.passed} 条通过${s.failed ? `、${s.failed} 条没过` : ''}${s.flaky ? `、${s.flaky} 条重试后才过（算没过）` : ''}${s.skipped ? `、跳过 ${s.skipped}` : ''}`;
   const left = r.left?.length ? `；没在本机跑、交给 CI 的 ${r.left.length} 个文件` : '';
   return `验证（verify）：${r.status === 'pass' ? '✓' : '✗'} ${PROJECT} ${r.files.length} 个文件（${names}）${counts}；改过数据之后 cli check ${r.check ? '✓' : '✗'}；${r.seconds} 秒；${base}${left}`;
 }

@@ -232,9 +232,24 @@ describe('清单里的触发条件（该命中的命中，不该命中的不命�
     ['R43', 'src/server/migrations/901_x.sql', "  WHERE (created_at AT TIME ZONE 'Asia/Shanghai')::date = d", false],
     ['R43', 'src/server/modules/ledger.ts', '  const at = new Date().toISOString();', false],
   ];
-  it.each(cases)('%s %s：%s', (id, path, line, expected) => {
-    expect(ids([plus(path, line)]).includes(id)).toBe(expected);
-  });
+  // 同一条规则的正反例一起跑，保留每行原名，按编号仍能单独复现。规则本身消失时，反例也不能误过。
+  const byRule = new Map<string, typeof cases>();
+  for (const row of cases) {
+    const [id] = row;
+    if (!byRule.has(id)) byRule.set(id, []);
+    byRule.get(id)!.push(row);
+  }
+  for (const [id, samples] of byRule) {
+    const rule = items.find((item) => item.id === id);
+    test(`${id} ${rule?.title ?? '找不到规则'}`, async ({ step }) => {
+      expect(rule, id).toBeDefined();
+      for (const [, path, line, expected] of samples) {
+        await step(`${id} ${path}：${line}`, () => {
+          expect(ids([plus(path, line)]).includes(id)).toBe(expected);
+        });
+      }
+    });
+  }
 
   it('新文件类的条目', () => {
     const added = (path: string): Change => ({ path, status: 'added', patch: '@@ -0,0 +1 @@\n+x' });

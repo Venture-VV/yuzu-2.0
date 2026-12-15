@@ -2,28 +2,30 @@
 // 生来就是新版；原来页头的「旧版厨房出品」8.3.24 随旧版厨房出品删了（店主 2026-12-03 QM9、QM10）。
 //   ① 新地址能打开：左边「每桌还差几道」、右边一栏、底部整页唯一的输入框与一排键都在；页头没有「旧版」；在餐饮的「上菜」页签下面画、页签行常在；侧栏「新版」一栏不再列；
 //      敲对不上的有提示；F1 提示在这一页没有用；没有弹窗；
-//   ② 主流程（会下单、划菜、退菜，只在门店电脑跑）：接待一位客人、点两份简餐一杯奶茶，厨房把简餐出餐 →
-//      敲手牌找到这一行 → Enter 划菜，选简餐、上了 1 份 →「刚刚」写还差 1 份；F7 分次上的撤回暂未开放；再 Enter 空着回车上齐；
-//      F7 撤回一次上齐的；F4 催菜、F5 加急整桌；F8 退奶茶（责任、原因，小额直接退）；简餐上齐以后 F8 退已上桌的（读点菜单对上明细，记一笔退菜）；
+//   ② 主流程（会下单、划菜、退菜，只在门店电脑跑）：接待一位客人、点两份果盘一杯奶茶，厨房把果盘出餐 →
+//      敲手牌找到这一行 → Enter 划菜，选果盘、上了 1 份 →「刚刚」写还差 1 份；F7 分次上的撤回暂未开放；再 Enter 空着回车上齐；
+//      F7 撤回一次上齐的；F4 催菜、F5 加急整桌；F8 退奶茶（责任、原因，小额直接退）；果盘上齐以后 F8 退已上桌的（读点菜单对上明细，记一笔退菜）；
 //   ③ 刷卡（需求方 2026-12-01，共用部件 deskCard.ts，只在门店电脑跑）：给客人和一张空牌绑专用的芯片号（E2EC91 开头），
 //      平时滴卡 = 找这张手牌的菜在哪一桌；F2 平板开台问手牌时只敲数字补成全号、滴卡加进这一桌，同一桌再滴「本次已刷」；空牌、没绑的写原因；
 //      人手 150 毫秒一个字敲 8 位回车照旧是敲的字。走完解绑；
 //   ④ 三台目标设备与平板横屏、竖屏下不横向溢出（在门店电脑这一组里另开窗口，只读）。
-// 依赖演示数据（seed-demo、seed-frontdesk-demo：店主 linlan，密码 yuzu2026；仅独立演示库；餐饮菜单有「演示简餐」「演示奶茶」）。
+// 使用独立合成库，专用档口、两道菜和测试桌由本文件准备。
 // 来访撤销、明细作废、芯片号解绑，可重复执行。
 import { randomUUID } from 'node:crypto';
-import { expect, request, test, type APIRequestContext, type Browser, type Page } from '@playwright/test';
-import type { DiningMenu, KitchenBoard, TablesBoard } from '../src/shared/dining';
+import { expect, type Browser, type Page } from '@playwright/test';
+import { diningTest, DEMO_PASSWORD as PASSWORD } from './dining-setup';
+import { prepareOrderTable } from './dining-table';
+import { ensureDish, offDish } from './dish-fixture';
+import type { DiningAdmin, DiningMenu, KitchenBoard, TablesAdmin, TablesBoard } from '../src/shared/dining';
 import type { BoardTag, VisitDetail } from '../src/shared/frontdesk';
 import { expectFits } from './fits';
 import { passPortal } from './portal';
 
-const PASSWORD = 'yuzu2026';
 const BASE = process.env.E2E_BASE_URL ?? 'http://localhost:8080';
 // 8.3.20 起是餐饮的「上菜」页签（docs/FRONTLINE_MERGE.md 第 4 节 D2）
 const NEW_URL = '/crm/dining/serve';
-const MEAL = '演示简餐';
-const TEA = '演示奶茶';
+const MEAL = 'E2E上菜果盘';
+const TEA = 'E2E上菜奶茶';
 
 const DEVICES = [
   { name: '商米 D3 Pro', viewport: { width: 1920, height: 1080 } },
@@ -55,28 +57,31 @@ async function send<T = unknown>(page: Page, method: 'post' | 'put', url: string
   return (await res.json()) as T;
 }
 
-// 这一页要餐饮功能开着：同一条 CI 通道里排在前面的用例（如 dining-817）收尾会把它关掉。
-// 关着的就临时打开（只改这一个开关），这个文件跑完恢复原样（照 frontline-order、frontline-soldout 的做法）
-let diningWasOff = false;
-async function ownerRequest(): Promise<APIRequestContext> {
-  const api = await request.newContext({ baseURL: process.env.E2E_BASE_URL ?? 'http://localhost:8080' });
-  const r = await api.post('/api/auth/login', { data: { username: 'linlan', password: PASSWORD } });
-  if (!r.ok()) throw new Error(`店主登录失败（${r.status()}）`);
-  return api;
-}
-test.beforeAll(async () => {
-  const api = await ownerRequest();
-  const res = await api.get('/api/admin/dining');
-  expect(res.ok(), `/api/admin/dining → ${res.status()}`).toBe(true);
-  diningWasOff = !((await res.json()) as { rules: { enabled: boolean } }).rules.enabled;
-  if (diningWasOff) expect((await api.put('/api/admin/dining/rules', { data: { enabled: true } })).ok(), '临时打开餐饮功能').toBe(true);
-  await api.dispose();
+// 只在门店电脑尺寸准备会写入的主流程。手牌单用果吧、水吧，沿用门店对餐厅必须先选桌的限制。
+const test = diningTest({ trackServed: true, tablesEnabled: true });
+const DESK = 'QT96';
+const STATION = 'E2E上菜';
+test.beforeAll(async ({ diningOwner: api }, info) => {
+  if (info.project.name !== '门店电脑') return;
+  await prepareOrderTable(api, DESK);
+  const admin = async () => (await (await api.get('/api/admin/dining')).json()) as DiningAdmin;
+  let station = (await admin()).stations.find((st) => st.name === STATION);
+  if (!station) expect((await api.post('/api/admin/dining/stations', { data: { name: STATION } })).ok()).toBe(true);
+  else if (!station.active) expect((await api.put(`/api/admin/dining/stations/${station.id}`, { data: { name: STATION, sortOrder: station.sortOrder, active: true } })).ok()).toBe(true);
+  station = (await admin()).stations.find((st) => st.name === STATION && st.active);
+  if (!station) throw new Error('合成档口未就绪');
+  await ensureDish(api, { name: MEAL, slot: 'fruit', price: 1800, stationId: station.id });
+  await ensureDish(api, { name: TEA, slot: 'water:手作饮料', price: 2800, stationId: station.id });
 });
-test.afterAll(async () => {
-  if (!diningWasOff) return;
-  const api = await ownerRequest();
-  await api.put('/api/admin/dining/rules', { data: { enabled: false } });
-  await api.dispose();
+test.afterAll(async ({ diningOwner: api }, info) => {
+  if (info.project.name !== '门店电脑') return;
+  for (const name of [MEAL, TEA]) await offDish(api, name);
+  const { stations } = (await (await api.get('/api/admin/dining')).json()) as DiningAdmin;
+  const st = stations.find((t) => t.name === STATION);
+  if (st?.active) expect((await api.put(`/api/admin/dining/stations/${st.id}`, { data: { name: STATION, sortOrder: st.sortOrder, active: false } })).ok()).toBe(true);
+  const { tables } = (await (await api.get('/api/admin/dining/tables')).json()) as TablesAdmin;
+  const t = tables.find((t) => t.name === DESK);
+  if (t?.active) expect((await api.put(`/api/admin/dining/tables/${t.id}`, { data: { name: DESK, area: t.area, seats: t.seats, sortOrder: t.sortOrder, active: false } })).ok()).toBe(true);
 });
 
 /** 发几张男宾牌（不结账，留在店里）；返回牌号与来访 */
@@ -178,7 +183,9 @@ test.describe('前端线 · 平板点餐与上菜（新版）', () => {
     const menu = await getJson<DiningMenu>(page, '/api/dining/menu');
     const meal = menu.dishes.find((x) => x.name === MEAL);
     const tea = menu.dishes.find((x) => x.name === TEA);
-    test.skip(!meal || !tea || tea.remaining === 0, `演示菜单里没有「${MEAL}」「${TEA}」`);
+    expect(meal).toBeDefined();
+    expect(tea).toBeDefined();
+    expect(tea!.remaining).not.toBe(0);
     const visits: number[] = [];
     try {
       const [g] = await checkin(page, ['E2E 前端线平板']);
@@ -205,7 +212,7 @@ test.describe('前端线 · 平板点餐与上菜（新版）', () => {
       await expect(row).toHaveAttribute('data-selected', 'true');
       const ask = page.getByTestId('tablet-ask');
       const recent = page.getByTestId('tablet-recent');
-      // Enter 划菜：选简餐，问上了几份，上 1 份
+      // Enter 划菜：选果盘，问上了几份，上 1 份
       await page.keyboard.press('Enter');
       await expect(ask).toContainText(`划菜 · 手牌 ${g!.code}`);
       await pickOption(page, MEAL);
@@ -240,7 +247,7 @@ test.describe('前端线 · 平板点餐与上菜（新版）', () => {
       await expect(ask).toContainText('退菜原因 ·');
       await typeEnter(page, 'E2E 客人不要了');
       await expect(recent).toContainText(`退了 ${TEA}`);
-      // 简餐两份一起上齐，再按 F8：已上桌的也列出来，记一笔退菜（本人刚点的，直接退）
+      // 果盘两份一起上齐，再按 F8：已上桌的也列出来，记一笔退菜（本人刚点的，直接退）
       await page.keyboard.press('Enter');
       await expect(ask).toContainText(`划菜 · 手牌 ${g!.code}`);
       await page.keyboard.press('Enter');
@@ -288,9 +295,10 @@ test.describe('前端线 · 平板点餐与上菜（新版）· 刷卡', () => {
     await unbindAll(page);
     const menu = await getJson<DiningMenu>(page, '/api/dining/menu');
     const meal = menu.dishes.find((x) => x.name === MEAL);
-    test.skip(!meal, `演示菜单里没有「${MEAL}」`);
+    expect(meal).toBeDefined();
     const tables = (await getJson<TablesBoard>(page, '/api/dining/tables')).tables.filter((t) => t.active);
-    test.skip(!tables.length, '演示库没有桌台');
+    const table = tables.find((t) => t.name === DESK);
+    expect(table).toBeDefined();
     const visits: number[] = [];
     try {
       const [a, b] = await checkin(page, ['E2E 前端线平板刷卡甲', 'E2E 前端线平板刷卡乙']);
@@ -299,7 +307,7 @@ test.describe('前端线 · 平板点餐与上菜（新版）· 刷卡', () => {
       const board = await getJson<{ tags: BoardTag[] }>(page, '/api/frontdesk/board');
       const pool = await poolOf(page);
       const free = board.tags.find((t) => t.kind === 'normal' && t.active && !t.locked && !t.visit && !pool.find((x) => x.code === t.code)?.cardUid)?.code;
-      test.skip(!free, '库里此刻挑不出一张没绑卡的空牌');
+      expect(free, '合成库中应有未绑卡的空牌').toBeDefined();
       const idOf = (code: string) => pool.find((x) => x.code === code)!.id;
       await bindCard(page, idOf(a!.code), CARD.a);
       await bindCard(page, idOf(b!.code), CARD.b);
@@ -313,23 +321,52 @@ test.describe('前端线 · 平板点餐与上菜（新版）· 刷卡', () => {
       // 平时：滴卡 = 敲了牌号，选中这张手牌的那一行；框里没有卡号
       await page.getByTestId('tablet-recent').click();
       await swipe(page, CARD.a);
+      // 只有一行时本来就高亮。等到读卡确实完成，再验慢回包不会把上一张带进新桌。
+      await expect(page.getByText(`选中了手牌 ${a!.code}`).first()).toBeVisible();
       await expect(rowA).toHaveAttribute('data-selected', 'true');
       await expect(input).toHaveValue('');
       await expect(page.getByTestId('ask-panel')).toHaveCount(0);
 
-      // F2 平板开台：选桌、刷手牌（快的、慢的），重复的不再读
-      await page.keyboard.press('F2');
-      await expect(ask).toContainText('在哪一桌开台');
-      await typeEnter(page, tables[0]!.name);
-      // 桌台那边已经开着的先问一句，选 1 接着刷
-      if (tables[0]!.session) {
-        await expect(ask).toContainText('已经开台了');
-        await page.keyboard.press('1');
+      // 再刷 A 找桌。这次特意让「找桌」结果晚于进入 F2 开台问手牌。
+      let allowLookup!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        allowLookup = resolve;
+      });
+      await page.route(
+        '**/tags/by-card?*',
+        async (route) => {
+          await gate;
+          await route.continue();
+        },
+        { times: 1 },
+      );
+      let lookups = 0;
+      page.on('request', (r) => {
+        if (new URL(r.url()).pathname.endsWith('/tags/by-card')) lookups++;
+      });
+      const lookup = page.waitForRequest('**/tags/by-card?*');
+      try {
+        await swipe(page, CARD.a);
+        await lookup;
+        await swipe(page, CARD.b); // 第二张也在找桌，排在 A 后面，还没送出去
+        await page.keyboard.press('F2');
+        await expect(ask).toContainText('在哪一桌开台');
+        await typeEnter(page, table!.name);
+        // 桌台那边已经开着的先问一句，选 1 接着刷
+        if (table!.session) {
+          await expect(ask).toContainText('已经开台了');
+          await page.keyboard.press('1');
+        }
+        await expect(ask).toContainText('刷这一桌客人的手牌');
+      } finally {
+        allowLookup();
       }
+      await expect(page.getByText('操作已切换，请重新刷卡').first()).toBeVisible();
       await expect(ask).toContainText('刷这一桌客人的手牌');
       // 只敲数字：补成全号
       await typeEnter(page, b!.code.replace(/^[A-Z]+/, ''));
       await expect(ask).toContainText(`已刷 ${b!.code}（1 张）`);
+      expect(lookups, '切到开台前排队的找桌也应失效').toBe(1);
       await swipe(page, CARD.b);
       await expect(page.getByText(`${b!.code} 本次已刷`).first()).toBeVisible();
       await expect(input).toHaveValue('');

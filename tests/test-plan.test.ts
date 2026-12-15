@@ -1,7 +1,7 @@
 // 测试计划（scripts/test-plan.mjs，docs/TESTING.md 第 6 节）：按改动与风险挑用例、按用时分组、迁移的数据风险。不要数据库。
 // 这里核对的是「不会少跑」：高风险一定全量，拿不准一定扩大，分组一项不少、不重复。
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -103,6 +103,7 @@ const s = shardsModule as {
   estimate: (keys: string[], table: Record<string, number>) => { key: string; seconds: number }[];
 };
 const lanes = lanesModule as {
+  browserAppMocks: (files: string[]) => Record<string, string>;
   laneDatabaseUrl: (base: string, k: number) => string;
   lanesOf: (plan: object, jobId: string, opts: { databaseUrl: string; port: number }) => { id: string; port: number; databaseUrl: string; args: string }[];
 };
@@ -255,12 +256,14 @@ describe('改动分级', () => {
 
 describe('挑用例', () => {
   it('高风险：全量，四个 job 都跑', () => {
-    const r = plan(['src/server/modules/wallet.ts']);
-    expect(r.full).toBe(true);
-    expect(r.integration.all && r.e2e.all).toBe(true);
-    expect(r.integration.files).not.toContain('tests/dishes-shared.test.ts'); // 秒级的在静态检查里跑
-    expect(r.e2e.units).toHaveLength(base.e2eUnits.length);
-    expect(r.jobs).toEqual({ upgrade: true, demo: true, canteen: true });
+    for (const file of ['src/server/modules/wallet.ts', 'src/server/cli.ts', 'src/server/cli/arguments.ts', 'src/server/cli/database.ts', 'src/server/cli/demo.ts']) {
+      const r = plan([file]);
+      expect(r.full, file).toBe(true);
+      expect(r.integration.all && r.e2e.all).toBe(true);
+      expect(r.integration.files).not.toContain('tests/dishes-shared.test.ts'); // 秒级的在静态检查里跑
+      expect(r.e2e.units).toHaveLength(base.e2eUnits.length);
+      expect(r.jobs).toEqual({ upgrade: true, demo: true, canteen: true });
+    }
   });
 
   test('显式全量与纯文档改动', async ({ step }) => {
@@ -505,6 +508,10 @@ describe('分组', () => {
 describe('浏览器验收的通道（scripts/ci/e2e-plan.mjs）', () => {
   it('每条通道自己的库与端口：第一条用 DATABASE_URL 本身，其余库名加 _l2、_l3，端口往后加 1', () => {
     const base = 'postgres://yuzu:x@127.0.0.1:5432/yuzu_e2e';
+    expect(lanes.browserAppMocks(['e2e/dining.spec.ts'])).toEqual({});
+    expect(lanes.browserAppMocks(['e2e/oa-attendance-setup.spec.ts'])).toEqual({ GEO_PROVIDER: 'mock' });
+    expect(lanes.browserAppMocks(['e2e/platform-verify.spec.ts'])).toEqual({});
+    expect(lanes.browserAppMocks(['e2e/oa-attendance-setup.spec.ts', 'e2e/platform-verify.spec.ts'])).toEqual({ GEO_PROVIDER: 'mock' });
     expect(lanes.laneDatabaseUrl(base, 0)).toBe(base);
     expect(lanes.laneDatabaseUrl(base, 1)).toBe('postgres://yuzu:x@127.0.0.1:5432/yuzu_e2e_l2');
     const r = plan(['src/server/modules/wallet.ts']);
@@ -555,20 +562,24 @@ test('迁移的数据风险', async ({ step }) => {
   });
 });
 
-describe('集成测试汇总', () => {
-  const run = (planJson: object, reports: Record<string, object>) => {
-    const dir = mkdtempSync(join(tmpdir(), 'vitest-summary-'));
-    const results = join(dir, 'results');
+const runReport = (kind: 'vitest' | 'e2e') => (planJson: object, reports: Record<string, object>) => {
+  const dir = mkdtempSync(join(tmpdir(), kind + '-summary-'));
+  const results = join(dir, 'results');
+  try {
     mkdirSync(results);
     writeFileSync(join(dir, 'plan.json'), JSON.stringify(planJson));
     for (const [name, r] of Object.entries(reports)) writeFileSync(join(results, `${name}.json`), JSON.stringify(r));
-    try {
-      execFileSync(process.execPath, ['scripts/ci/vitest-summary.mjs', join(dir, 'plan.json'), results], { encoding: 'utf8', stdio: 'pipe', env: { ...process.env, GITHUB_STEP_SUMMARY: '' } });
-      return 0;
-    } catch (e) {
-      return (e as { status: number }).status;
-    }
-  };
+    execFileSync(process.execPath, [`scripts/ci/${kind}-summary.mjs`, join(dir, 'plan.json'), results], { encoding: 'utf8', stdio: 'pipe', env: { ...process.env, GITHUB_STEP_SUMMARY: '' } });
+    return 0;
+  } catch (e) {
+    return (e as { status: number }).status;
+  } finally {
+    rmSync(dir, { force: true, recursive: true });
+  }
+};
+
+describe('集成测试汇总', () => {
+  const run = runReport('vitest');
   const planJson = { integration: { all: false, files: ['tests/a.test.ts', 'tests/b.test.ts'] }, shards: { integration: [{}, {}] } };
   const report = (files: string[], status = 'passed') => ({
     success: status === 'passed',
@@ -617,26 +628,17 @@ describe('集成测试汇总', () => {
 });
 
 describe('浏览器验收汇总（复用 plan 阶段 expectedCounts）', () => {
-  const runSummary = (planJson: object, reports: Record<string, object>) => {
-    const dir = mkdtempSync(join(tmpdir(), 'e2e-summary-'));
-    const results = join(dir, 'results');
-    mkdirSync(results);
-    writeFileSync(join(dir, 'plan.json'), JSON.stringify(planJson));
-    for (const [name, r] of Object.entries(reports)) writeFileSync(join(results, `${name}.json`), JSON.stringify(r));
-    try {
-      execFileSync(process.execPath, ['scripts/ci/e2e-summary.mjs', join(dir, 'plan.json'), results], { encoding: 'utf8', stdio: 'pipe', env: { ...process.env, GITHUB_STEP_SUMMARY: '' } });
-      return 0;
-    } catch (e) {
-      return (e as { status: number }).status;
-    }
-  };
+  const runSummary = runReport('e2e');
   const makeReport = (items: { project: string; file: string; count: number }[], overrides: Partial<{ expected: number; skipped: number; unexpected: number; flaky: number }> = {}) => {
     const total = items.reduce((a, b) => a + b.count, 0);
     return {
       stats: { expected: overrides.expected ?? total, skipped: overrides.skipped ?? 0, unexpected: overrides.unexpected ?? 0, flaky: overrides.flaky ?? 0, duration: 1000 },
       suites: items.map((it) => ({
         file: it.file.replace(/^e2e\//, ''),
-        specs: [{ file: it.file.replace(/^e2e\//, ''), tests: Array.from({ length: it.count }, () => ({ projectName: it.project })) }],
+        specs: Array.from({ length: it.count }, (_, i) => {
+          const status = i < (overrides.skipped ?? 0) ? 'skipped' : 'passed';
+          return { line: 1, column: 1, title: `场景 ${i}`, tests: [{ projectName: it.project, status: status === 'passed' ? 'expected' : 'skipped', expectedStatus: status, results: [{ status }] }] };
+        }),
       })),
     };
   };
@@ -677,6 +679,16 @@ describe('浏览器验收汇总（复用 plan 阶段 expectedCounts）', () => {
     await step('通道齐全、逐单元精确一致、无失败无重试：通过', () => {
       expect(expectedCounts.byLane).toEqual({ s1: 5, s2: 3, o1: 2 });
       expect(runSummary(planDoc, okReports)).toBe(0);
+    });
+    await step('同一行的两项中，一项在全部尺寸跳过，计数齐全也不能放行全量', () => {
+      // 手机上第一项跳过。让门店电脑也跳过第一项，同一行生成的第二项照常通过。
+      const reports = structuredClone(okReports);
+      const first = reports.s2.suites[1]!.specs[0]!.tests[0]!;
+      Object.assign(first, { status: 'skipped', expectedStatus: 'skipped', results: [{ status: 'skipped' }] });
+      reports.s2.stats.expected--;
+      reports.s2.stats.skipped++;
+      expect(runSummary(planDoc, reports)).toBe(1);
+      expect(runSummary({ ...planDoc, e2e: { ...planDoc.e2e, all: false } }, reports)).toBe(0);
     });
     await step('少通道、少用例、多跑非计划文件、单元错配、有失败、有重试或总数对不上：全部拦截', () => {
       expect(runSummary(planDoc, { s1: okReports.s1, s2: okReports.s2 })).toBe(1);

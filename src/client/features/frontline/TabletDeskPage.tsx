@@ -361,6 +361,7 @@ export function TabletDeskPage() {
     paused: kit.ask && !seating.asking ? tabletSwipePaused(kit.ask.title) : null,
     lookup: orderCardLookup(can),
     opKey: seating.asking ? `seat:${seating.seq}` : 'idle',
+    swipeScope: () => `${seating.seq}:${seating.asking ? 'seat' : kit.ask || busy.current ? 'paused' : 'find'}`,
     isDuplicate: (c) => seating.asking && seating.tags.includes(c),
     // 平板开台：芯片号查到的牌要有在店的客人（同点单页）；平时找桌不看
     check: (f) => (seating.asking ? cardProblemForOrder(f) : null),

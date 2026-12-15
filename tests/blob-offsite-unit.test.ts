@@ -555,10 +555,17 @@ describe('S5 编排层：增量加密推送、缺损拒传、解密取回、B9 �
     });
     expect(probeMismatch.ok).toBe(false);
 
-    // CLI 显式拒绝 --identity 明文私钥参数（不把私钥留在 ps / history）
-    await expect(
-      execFileAsync(process.execPath, ['--import', 'tsx', 'src/server/cli.ts', 'blob-offsite-pull', '--identity', kp.identity, '--backup', 'yuzu-20261205-040000-daily.dump']),
-    ).rejects.toThrow('禁止通过命令行明文传入私钥');
+    // 参数名本身就应被拒绝。命令行只传占位字符串，连临时测试私钥也不交给子进程。
+    for (const command of ['blob-offsite-pull', 'blob-offsite-check', 'blob-offsite-push']) {
+      for (const form of [['--identity', 'test-placeholder'], ['--identity=test-placeholder']]) {
+        const rest = command === 'blob-offsite-pull' ? ['--backup', 'yuzu-20261205-040000-daily.dump'] : [];
+        await expect(execFileAsync(process.execPath, ['--import', 'tsx', 'src/server/cli.ts', command, ...form, ...rest])).rejects.toMatchObject({
+          code: 1,
+          stdout: '',
+          stderr: expect.stringContaining('禁止通过命令行明文传入私钥'),
+        });
+      }
+    }
   });
 
   it('上传状态标记按异地目标隔离：切换前缀/桶/地域/端点后不沿用旧标记跳过，且 targetId 绝不含密钥', async () => {

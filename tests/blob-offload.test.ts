@@ -95,14 +95,33 @@ test('迁移 794 / 795', async ({ step }) => {
   await step('blob_objects：key 必须是 <安全域>/<前两位>/<摘要>；同一安全域同一份内容只登记一行（并发登记也是一行）', async () => {
     const h = sha(Buffer.from('register'));
     await expect(ctx.sql`INSERT INTO blob_objects (domain, key, sha256, size_bytes) VALUES ('oa', ${'oa/xx/' + h}, ${h}, 8)`).rejects.toThrow(/blob_objects_check/);
-    const ids = await Promise.all([1, 2, 3].map(() => ctx.sql.begin((tx) => registerBlobObject(tx, { domain: 'oa', sha256: h, sizeBytes: 8 }))));
-    expect(new Set(ids).size).toBe(1);
-    const [n] = await ctx.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM blob_objects WHERE sha256 = ${h}`;
-    expect(n!.n).toBe(1);
-    // 域与域之间不去重：另一个安全域是另一行
-    const other = await ctx.sql.begin((tx) => registerBlobObject(tx, { domain: 'erp', sha256: h, sizeBytes: 8 }));
-    expect(other).not.toBe(ids[0]);
-    await ctx.sql`DELETE FROM blob_objects WHERE sha256 = ${h}`;
+    const register = (digest: string, sizeBytes = 8) => ctx.sql.begin((tx) => registerBlobObject(tx, { domain: 'oa', sha256: digest, sizeBytes }));
+    // 覆盖同一域的多次首写竞争。先等到所有事务结束，出错也不留下残行干扰后面的后台核对。
+    const keys = [h, ...Array.from({ length: 8 }, (_, i) => sha(Buffer.from(`sample-${i}`)))];
+    try {
+      for (const digest of keys) {
+        const writes = await Promise.allSettled(Array.from({ length: digest === h ? 3 : 8 }, () => register(digest)));
+        const ids = writes.map((r) => {
+          if (r.status === 'rejected') throw r.reason;
+          return r.value;
+        });
+        expect(new Set(ids).size).toBe(1);
+        const [n] = await ctx.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM blob_objects WHERE sha256 = ${digest}`;
+        expect(n!.n).toBe(1);
+        if (digest !== h) continue;
+        // 域与域之间不去重：另一个安全域是另一行
+        const other = await ctx.sql.begin((tx) => registerBlobObject(tx, { domain: 'erp', sha256: h, sizeBytes: 8 }));
+        expect(other).not.toBe(ids[0]);
+        await ctx.sql`UPDATE blob_objects SET status = 'missing' WHERE id = ${ids[0]!}`;
+        const status = async () => (await ctx.sql`SELECT status FROM blob_objects WHERE id = ${ids[0]!}`)[0]!.status;
+        await expect(register(h, 9)).rejects.toMatchObject({ code: 'BLOB_CORRUPT' });
+        expect(await status()).toBe('missing');
+        expect(await register(h)).toBe(ids[0]);
+        expect(await status()).toBe('stored');
+      }
+    } finally {
+      await ctx.sql`DELETE FROM blob_objects WHERE sha256 IN ${ctx.sql(keys)} AND domain IN ('oa', 'erp')`;
+    }
   });
   await step('blob_manifests：清单写下以后对象列表与摘要不能改', async () => {
     const d = sha(Buffer.from('[]'));
