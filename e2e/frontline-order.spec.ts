@@ -24,6 +24,7 @@ import { swipe } from './card-reader';
 import { closeOrderTable, ensureOrderTable } from './dining-table';
 import { expectFits } from './fits';
 import { navItem } from './nav';
+import { useKitchenScreen } from './kitchen-screen';
 import { passPortal } from './portal';
 
 const PASSWORD = 'yuzu2026';
@@ -158,18 +159,20 @@ async function openDevice(browser: Browser, baseURL: string, d: (typeof DEVICES)
   return { ctx, page };
 }
 
-// 新版点单页要餐饮功能开着：关着的临时打开（只改这一个开关），这个文件跑完恢复原样
+// 新版点单页要餐饮功能开着：关着的临时打开，这个文件跑完恢复原样。下单后看「未上」是按厨房屏写的（SM22 起默认停用）：也临时启用
 let diningWasOff = false;
+let restoreScreen: ((api?: APIRequestContext) => Promise<void>) | null = null;
 test.beforeAll(async () => {
   const api = await ownerApi();
   diningWasOff = !(await send<DiningAdmin>(api, 'get', '/api/admin/dining')).rules.enabled;
   if (diningWasOff) await send(api, 'put', '/api/admin/dining/rules', { enabled: true });
+  restoreScreen = await useKitchenScreen(api);
   await api.dispose();
 });
 test.afterAll(async () => {
-  if (!diningWasOff) return;
   const api = await ownerApi();
-  await api.put('/api/admin/dining/rules', { data: { enabled: false } });
+  await restoreScreen?.(api);
+  if (diningWasOff) await api.put('/api/admin/dining/rules', { data: { enabled: false } });
   await api.dispose();
 });
 

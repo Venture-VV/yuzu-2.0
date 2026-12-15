@@ -8,6 +8,7 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
 import type { DiningAdmin, DiningMenu, DiningReceipt, KitchenBoard, TableSessionDetail, TablesAdmin, TablesBoard } from '../src/shared/dining';
+import { useKitchenScreen } from './kitchen-screen';
 import { passPortal } from './portal';
 
 const PASSWORD = 'yuzu2026';
@@ -112,6 +113,8 @@ test.describe('8.1.7 餐饮分区与点菜单', () => {
 
   test('后台选点单分类与分区 → 桌台分区详情 → 先选餐厅 / 水吧 / 果吧再点 → 点菜单标已上未上 → 台账、退菜记录按分类筛', async ({ page }) => {
     await login(page, 'linlan');
+    // 啤酒「出餐了没上」、甘露「在做」是厨房屏上点的（2c 起厨房屏默认停用，SM22）
+    const restoreScreen = await useKitchenScreen(page.request);
     try {
       await prepare(page);
 
@@ -248,6 +251,7 @@ test.describe('8.1.7 餐饮分区与点菜单', () => {
       if (mojito) await send(page, 'put', '/api/admin/dining/items', { items: [{ id: mojito.id, slot: null }] });
       const res = await page.request.put('/api/admin/dining/rules', { data: { enabled: false, tablesEnabled: false } });
       expect(res.ok(), await res.text()).toBe(true);
+      await restoreScreen();
     }
   });
 });
