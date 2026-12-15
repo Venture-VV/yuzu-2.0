@@ -28,6 +28,7 @@ import { cn, uuid } from '../../lib/utils';
 import { failText, useCc, writeOp } from './cc-context';
 import { LineChart } from './cc-chart';
 import { BoardPill, ConfirmModal, Ic, Modal, useHost, yuan } from './cc-kit';
+import { autoFocusOn } from '../../lib/keysMode';
 
 type PricesQuery = { data?: CostPriceChange[]; isPending: boolean; isError: boolean; isFetching: boolean; refetch: () => unknown };
 
@@ -192,7 +193,7 @@ export function PriceView({ prices, defaultBoard }: { prices: PricesQuery; defau
                         {isEditing ? (
                           <div className="inline-edit">
                             <input
-                              autoFocus
+                              autoFocus={autoFocusOn()}
                               onFocus={(e) => e.target.select()}
                               value={editing.value}
                               inputMode="decimal"

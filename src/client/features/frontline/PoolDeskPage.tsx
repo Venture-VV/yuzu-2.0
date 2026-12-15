@@ -81,6 +81,7 @@ import {
 import { PoolMenu } from './poolDeskMenu';
 import { OrderBox, QueueTable, RecentBox, TechBox, WaitBox, type DeskAct, type PoolRecent } from './poolDeskSide';
 import { createDigitHold } from './roomDeskModel';
+import { autoFocusField, autoFocusOn } from '../../lib/keysMode';
 
 const DISPATCH_URL = '/api/clockroom/dispatch';
 /**
@@ -812,7 +813,7 @@ export function PoolDeskPage() {
     setLevel('desk');
     no(`选中了刚才那一位：${label(t)}`, 'ok');
     // 焦点回到输入框：接着按回车是对选中的这位（下钟），不是再点一次「刚刚」
-    inputRef.current?.focus();
+    autoFocusField(inputRef.current);
   };
   /** 选的项目（几档价的带上档）：步骤、页头「已选」用 */
   const itemText = item ? `${item.name}${order?.tier && needsTier(item, tierByGrade) ? `（${TECH_TIER_LABELS[order.tier]}）` : ''}` : null;
@@ -942,7 +943,7 @@ export function PoolDeskPage() {
                       title={item?.gender && item.gender !== x ? `「${item.name}」${genderText(item.gender)}` : undefined}
                       onClick={() => {
                         if (x !== side) goStop({ side: x, kind: null });
-                        inputRef.current?.focus();
+                        autoFocusField(inputRef.current);
                       }}
                       className={cn(
                         'tap relative h-8 rounded-full px-3.5 text-[14px] font-bold',
@@ -965,7 +966,7 @@ export function PoolDeskPage() {
                         aria-selected={q.kind === cur?.kind}
                         onClick={() => {
                           if (q.kind !== cur?.kind) goStop(q);
-                          inputRef.current?.focus();
+                          autoFocusField(inputRef.current);
                         }}
                         className={cn('tap relative h-9 rounded-full px-3.5 text-[14px] font-semibold', q.kind === cur?.kind ? 'bg-pine text-paper' : 'text-ink-2 hover:bg-paper-3')}
                         data-testid={`pool-tab-${q.kind}`}
@@ -996,7 +997,7 @@ export function PoolDeskPage() {
                 // 窄屏（商米 V3）收成一行，点开看全句；宽屏照常折行
                 <p
                   className={cn('shrink-0 border-b border-line px-4 py-1.5 text-[12.5px] text-ink-2', !ruleOpen && 'max-sm:truncate')}
-                  onClick={() => (setRuleOpen((x) => !x), inputRef.current?.focus())}
+                  onClick={() => (setRuleOpen((x) => !x), autoFocusField(inputRef.current))}
                   title={ruleOpen ? undefined : '点开看全句'}
                   data-testid="pool-rule"
                 >
@@ -1024,7 +1025,7 @@ export function PoolDeskPage() {
                     nextId={shownNext?.id ?? null}
                     sessionOf={sessionOf}
                     now={now}
-                    onPick={(t) => (setSelId(t.id), inputRef.current?.focus())}
+                    onPick={(t) => (setSelId(t.id), autoFocusField(inputRef.current))}
                   />
                 )}
               </div>
@@ -1076,7 +1077,7 @@ export function PoolDeskPage() {
               </span>
               <input
                 ref={inputRef}
-                autoFocus
+                autoFocus={autoFocusOn()}
                 value={kit.ask ? kit.text : text}
                 onChange={(e) => {
                   if (kit.ask) return onAskInput(e.target.value);
