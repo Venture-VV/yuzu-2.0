@@ -208,6 +208,58 @@ test('清台、待清台（MU21）', async ({ step }) => {
   });
 });
 
+test('收银桌台页 F9 清平板手牌开的台（店主 2026-12-15）', async ({ step }) => {
+  /** 收银桌台页 F9：带确认时看到的那次开台 */
+  const deskClear = (name: string, sessionId: number, key = randomUUID()) => api(ctx.app, ctx.clerk, 'POST', `/api/dining/tables/${table[name]}/clear`, { clientKey: key, sessionId });
+  const tagT = 'T009';
+  await step('收银员清平板开的台：不是自己开的也能清（撤台按纠错时限会被拒）；桌台账单一起撤、记一条清台、选桌页空出来', async () => {
+    const r0 = await api(ctx.app, ctx.clerk, 'POST', '/api/frontdesk/checkins', { clientKey: randomUUID(), guests: [{ tagCode: tagT, zone: 'male' }] });
+    expect(r0.status, JSON.stringify(r0.body)).toBe(201);
+    visit[tagT] = r0.body.visits[0].id;
+    expect((await open('A1', { tag: tagT })).status).toBe(200);
+    const s = await sessionOf('A1');
+    expect(s).toMatchObject({ kind: 'tag', status: 'open' });
+    // 这一拨在 A1 点过菜（第一组的 T001 也在 A1 点过），清台以后人还在店（回去泡澡）
+    expect((await tagOrder('A1', tagT)).status).toBe(200);
+    // 以前收银只能走「撤台」：平板开的台不是收银员登记的，没有纠错权限撤不了
+    expect((await api(ctx.app, ctx.clerk, 'POST', `/api/dining/tables/sessions/${s.id}/cancel`, { reason: '客人走了' })).status).toBe(403);
+    const key = randomUUID();
+    const r = await deskClear('A1', s.id, key);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body).toMatchObject({ tableId: table.A1, kind: 'clear', replayed: false });
+    expect(await sessionOf('A1')).toMatchObject({ status: 'cancelled' });
+    expect((await ctx.sql`SELECT status FROM bills WHERE id = ${s.billId}`)[0]!.status).toBe('cancelled');
+    const ev = await ctx.sql<{ kind: string; sessionId: number }[]>`SELECT kind, session_id FROM table_events WHERE op_key = ${key}`;
+    expect(ev).toEqual([{ kind: 'clear', sessionId: s.id }]);
+    // 清台之前下的单不再把这张桌认回「用餐中」（客人还在店也一样），下一拨能开
+    expect((await board()).A1).toMatchObject({ state: 'free', tags: [] });
+    expect(code(await api(ctx.app, pad, 'POST', `/api/emenu/tables/${table.A1}/resume`, { pin }))).toBe('TABLE_NOT_DINING');
+    // 结果待确认：按编号查回是这一条清台
+    const look = await api(ctx.app, ctx.clerk, 'GET', `/api/frontdesk/ops/${key}`);
+    expect(look.body).toMatchObject({ found: true, type: 'table_state', action: { eventId: r.body.eventId, kind: 'clear' } });
+    // 原样重提拿回原结果，不多记一条；同一编号换一次开台明确拒绝
+    const replay = await deskClear('A1', s.id, key);
+    expect(replay.body).toMatchObject({ eventId: r.body.eventId, replayed: true });
+    expect((await ctx.sql`SELECT count(*)::int AS n FROM table_events WHERE op_key = ${key}`)[0]!.n).toBe(1);
+    expect(code(await deskClear('A1', s.id + 1000, key))).toBe('IDEMPOTENCY_CONFLICT');
+  });
+  await step('拿上一拨客人那次开台来清：桌上新开的不动（TABLE_CHANGED）；不是平板手牌开的台带 sessionId 拒绝', async () => {
+    const old = (await sessionOf('A1')).id;
+    expect((await open('A1', { tag: tagT })).status).toBe(200);
+    expect(code(await deskClear('A1', old))).toBe('TABLE_CHANGED');
+    expect((await sessionOf('A1')).status).toBe('open');
+    // 自助桌（平板只填桌号开的，第一组用例开着的 Z1）照旧走自助桌清台
+    expect(code(await deskClear('Z1', (await sessionOf('Z1')).id))).toBe('TABLE_NOT_DINING');
+    expect((await sessionOf('Z1')).status).toBe('open');
+    // 别的桌的开台号拿到这张桌来清也拒绝
+    expect(code(await deskClear('A2', (await sessionOf('A1')).id))).toBe('TABLE_NOT_DINING');
+    // 不带 sessionId 的照旧是「待清台 → 可用」
+    expect(code(await api(ctx.app, ctx.clerk, 'POST', `/api/dining/tables/${table.A1}/clear`, { clientKey: randomUUID() }))).toBe('TABLE_NOT_DIRTY');
+    // 清掉，A1 空着留给后面的用例
+    expect((await deskClear('A1', (await sessionOf('A1')).id)).status).toBe(200);
+  });
+});
+
 test('改人数、换手牌（MU20）', async ({ step }) => {
   const edit = async (name: string, body: Record<string, unknown>, o: { key?: string; pin?: string } = {}) =>
     api(ctx.app, pad, 'POST', `/api/emenu/tables/${table[name]}/edit`, { clientKey: o.key ?? randomUUID(), pin: o.pin ?? pin, sessionId: (await sessionOf(name)).id, ...body });

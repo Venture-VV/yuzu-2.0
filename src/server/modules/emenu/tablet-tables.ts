@@ -81,14 +81,22 @@ type TableRow = { id: number; name: string; area: string; state: string };
 type TaggedRow = { tableKey: string; visitId: number; code: string; guests: number; createdAt: string };
 type SessionRow = { id: number; tableId: number; kind: string; guests: number; openedAt: string; orders: number; tagCode: string | null; tagHere: boolean | null };
 
-/** 手牌在这张桌下过单、客人还在店（12 小时内的单；桌名照下单时写的，不分大小写与首尾空格） */
+/**
+ * 手牌在这张桌下过单、客人还在店（12 小时内的单；桌名照下单时写的，不分大小写与首尾空格）。
+ * 下单以后这张桌清过台（有开台撤了或结了）的不算：那是上一拨客人的单。不然清了台、客人回去泡澡还在店，
+ * 这张桌又认回「用餐中」，下一拨客人开不了（店主 2026-12-15「清台不方便」）
+ */
 async function taggedOrders(db: Db): Promise<TaggedRow[]> {
+  const store = currentStoreId();
   return db<TaggedRow[]>`
     SELECT lower(btrim(o.table_name)) AS table_key, o.visit_id, h.code, o.guests, o.created_at
       FROM emenu_orders o
       JOIN visits v ON v.id = o.visit_id AND v.status = 'open'
       JOIN hand_tags h ON h.id = v.tag_id
-     WHERE o.store_id = ${currentStoreId()} AND o.visit_id IS NOT NULL AND o.created_at > now() - interval '12 hours'
+     WHERE o.store_id = ${store} AND o.visit_id IS NOT NULL AND o.created_at > now() - interval '12 hours'
+       AND NOT EXISTS (
+         SELECT 1 FROM table_sessions s JOIN dining_tables d ON d.id = s.table_id
+          WHERE d.store_id = ${store} AND lower(btrim(d.name)) = lower(btrim(o.table_name)) AND s.status <> 'open' AND s.closed_at >= o.created_at)
      ORDER BY o.created_at, o.id`;
 }
 

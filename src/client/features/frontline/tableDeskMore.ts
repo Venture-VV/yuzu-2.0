@@ -120,8 +120,12 @@ export async function moreFlow(
   const { opts, add } = builder();
   // 餐厅第 3 批：自助桌不结账、不转挂账，吃完清台
   const buffet = s?.kind === 'buffet';
+  // 平板手牌开的台（店主 2026-12-15）：菜记在客人手牌上、离店一起结，这里不结账、不撤台（撤台按纠错时限，别人开的台收银撤不了），吃完清台
+  const tagged = s?.kind === 'tag';
   if (s && !s.mergedInto && buffet) {
     if (order) add('清台', '自助桌不结账：吃完清台，桌子直接空出来（同 F9）', () => ctx.clear());
+  } else if (s && !s.mergedInto && tagged) {
+    if (order) add('清台', '平板开的台：菜记在客人手牌上、离店时在前台一起结，这里不结账；吃完清台，桌子直接空出来（同 F9）', () => ctx.clear());
   } else if (s && !s.mergedInto) {
     if (c.can('frontdesk.checkout')) {
       add(
@@ -162,7 +166,7 @@ export async function moreFlow(
           ctx.subs.map((x, i) => ({ label: x.name, sub: `${x.session!.guests} 位 · ${formatYuan(x.session!.amount)}`, value: String(i), run: () => ctx.split(t, x) })),
         ),
       );
-    if (!s.mergedInto && !ctx.subs.length) {
+    if (!s.mergedInto && !ctx.subs.length && !tagged) {
       if (s.lineCount === 0) add('撤台', '开错台、还没点菜时用（原因必填）', () => cancelFlow(c, t));
       // 餐厅第 4 批（ZB28）：包房（后台挂了房型的桌）的转挂账叫「结单」，结单以后包房待清台
       else if (!buffet && t.roomTypeId) add('结单', '用完餐：包房变待清台，账单到收银台结（有没上的菜先上或退掉）', () => roomCloseFlow(c, t, ctx.pending));
