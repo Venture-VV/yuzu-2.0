@@ -18,7 +18,6 @@ import { unprocessable } from '../lib/errors';
 import { currentStoreId, DEFAULT_STORE_ID } from '../lib/store-context';
 import { upsertSetting } from '../lib/store-settings';
 import { loadDiningOutlets } from './dining-v8139';
-import { assertZoneCategories } from './menu-rules';
 
 export type DishLocations = Map<number, DishLocation>;
 
@@ -104,7 +103,11 @@ const quoted = (names: readonly string[]) => names.map((n) => `「${n}」`).join
  */
 export async function assertDishLocations(db: Db, at: { area: string; buffet: boolean }, itemIds: number[]): Promise<void> {
   const map = await loadDishLocations(db);
-  if (map === null) return assertZoneCategories(db, at, itemIds);
+  if (map === null) {
+    // 还没换算的门店照旧（menu-rules 经分区连到 dining.ts、收银挂账，在这里静态引用会和挂账绕成一圈：bills.ts 先求值时整单备注的模式还没定义）
+    const { assertZoneCategories } = await import('./menu-rules');
+    return assertZoneCategories(db, at, itemIds);
+  }
   const items = await dishOutlets(db, itemIds);
   if (items.length === 0) return;
   const zone = at.area ? (await zonesWithKind(db)).find((z) => z.name === at.area) : undefined;
