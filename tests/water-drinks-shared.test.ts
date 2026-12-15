@@ -45,6 +45,15 @@ describe('一格的写法', () => {
     expect(ok(r.text).choices).toEqual(r.choices);
   });
 
+  it('一长串空格、制表符不拖慢（CodeQL #644：原来的「\\s*[+]\\s*」要平方的时间）；加号两边的空格只在同一段里拼回', () => {
+    const started = performance.now();
+    expect(ok(`冷${'\t'.repeat(50_000)}热`).text).toBe('冷/热');
+    expect(ok(`冷${' '.repeat(50_000)}+${' '.repeat(50_000)}2`).text).toBe('冷+2');
+    expect(performance.now() - started).toBeLessThan(1_000);
+    expect(ok('冷 \t + \t 2 / 热').text).toBe('冷+2/热');
+    expect(bad('热+/冷')).toContain('看不懂');
+  });
+
   it('看不懂的、太长的、重复的、太多的、加价太大的拒绝，说清是哪一项', () => {
     expect(bad('少糖+')).toContain('糖度「少糖+」看不懂');
     expect(bad('糖度：少糖')).toContain('看不懂');

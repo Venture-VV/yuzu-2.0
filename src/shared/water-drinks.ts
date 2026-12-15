@@ -35,10 +35,29 @@ export interface WaterChoice {
   price: number;
 }
 
-/** 隔开几种的写法：「/」（店主的表）、顿号、逗号、分号、竖线、换行与空格 */
-const SPLIT = /[/／、,，;；|｜\s]+/;
-/** 一种的写法：名字，后面可以跟「+2」「＋¥2.5」「+2元」 */
-const ONE = /^(.+?)(?:[+＋]\s*¥?\s*([0-9０-９]+(?:[.．][0-9０-９]{1,2})?)\s*元?)?$/;
+/** 隔开几种的写法：「/」（店主的表）、顿号、逗号、分号、竖线；换行与空格另算，见 splitChoices */
+const SEPARATORS = /[/／、,，;；|｜]+/;
+const PLUS_START = /^[+＋]/;
+const PLUS_END = /[+＋]$/;
+
+/**
+ * 切成一种一段：「/」「、」这些一定隔开；空格也隔开，只是加号两边的不算（「热 + 2」「热+ ¥2」是一种）。
+ * 逐段拼回、不用会回溯的正则（CodeQL：一长串空格时「\s*[+]\s*」要平方的时间）
+ */
+function splitChoices(text: string): string[] {
+  const parts: string[] = [];
+  for (const chunk of text.split(SEPARATORS)) {
+    const words = chunk.split(/\s+/).filter(Boolean);
+    words.forEach((w, i) => {
+      if (i > 0 && (PLUS_START.test(w) || PLUS_END.test(words[i - 1]!))) parts[parts.length - 1] += w;
+      else parts.push(w);
+    });
+  }
+  return parts;
+}
+
+/** 一种的写法：名字，后面可以跟「+2」「＋¥2.5」「+2元」（切好的一段里没有空格） */
+const ONE = /^(.+?)(?:[+＋]¥?([0-9０-９]+(?:[.．][0-9０-９]{1,2})?)元?)?$/;
 /** 名字里不能留的：冒号（表里分组的写法）与加号 */
 const BAD_NAME = /[:：+＋]/;
 
@@ -57,9 +76,7 @@ export function parseWaterChoices(raw: string, label: string): WaterParse {
   const text = raw.trim();
   if (text === '' || ['无', '不设', '没有', '-', '—'].includes(text)) return { ok: true, choices: [], text: '' };
   const choices: WaterChoice[] = [];
-  // 「热 + 2」「热+ ¥2」：加号两边的空格不算隔开
-  for (const part of text.replace(/\s*([+＋])\s*/g, '$1').split(SPLIT)) {
-    if (!part) continue;
+  for (const part of splitChoices(text)) {
     const m = ONE.exec(part);
     const name = (m?.[1] ?? part).trim();
     if (!name || BAD_NAME.test(name)) return { ok: false, message: `${label}「${part}」看不懂：几种用「/」隔开，要加价的写「热+2」` };
