@@ -80,7 +80,8 @@ describe('8.1.14 → 8.1.15：迁移 189（菜品管理）', () => {
 
     // 老的价目、明细一行不动
     expect(await sql`SELECT id, name, category, price, active, station_id, dining_outlet, dining_group, updated_at FROM service_items ORDER BY id`).toEqual(itemsBefore);
-    expect(await sql`SELECT item_id, tier, price FROM service_item_prices ORDER BY item_id, tier`).toEqual(pricesBefore);
+    // 1215 的迁移 918（SM11 一道菜一个售价）：两档的宫保鸡丁只留标准价，删掉的优选价先记进改价记录；别的一行不动
+    expect(await sql`SELECT item_id, tier, price FROM service_item_prices ORDER BY item_id, tier`).toEqual(pricesBefore.filter((p) => !(p.itemId === chicken!.id && p.tier === 'premium')));
     // 8.1.17 的迁移 196 给明细加了 addon_of（加料挂在哪一行主菜上，老的为空）、8.1.39 的迁移 311 加了 charge_kind（结账时自动记的，老的为空）、
     // 8.2.2 的迁移 540 加了 clock_extension（老的为否）、tech_star（老的为空）、1206-01 的迁移 862 加了 no_dispatch（只记账不派钟，老的为否）：其余各列一样
     const [{ addonOf, chargeKind, clockExtension, techStar, noDispatch, ...lineAfter }] = (await sql`SELECT * FROM bill_lines WHERE id = ${line!.id}`) as unknown as [Record<string, unknown>];
@@ -93,17 +94,20 @@ describe('8.1.14 → 8.1.15：迁移 189（菜品管理）', () => {
     expect((await sql<{ dishImageId: number | null }[]>`SELECT dish_image_id FROM service_items`).every((r) => r.dishImageId === null)).toBe(true);
     // 出品单：多一项套餐内容，老的是空的；口味备注、状态照旧
     expect(await sql`SELECT note, status, parts FROM kitchen_items WHERE id = ${kitchen!.id}`).toEqual([{ note: '少辣', status: 'queued', parts: [] }]);
-    // 新表都是空的
-    for (const table of ['dish_methods', 'dish_addons', 'dish_combo_items', 'dish_price_changes', 'dish_ops']) {
+    // 新表都是空的；改价记录只有迁移 918 删掉的那一档
+    for (const table of ['dish_methods', 'dish_addons', 'dish_combo_items', 'dish_ops']) {
       expect((await sql.unsafe(`SELECT count(*)::int AS n FROM ${table}`))[0]!.n, table).toBe(0);
     }
+    expect(await sql`SELECT item_id, tier, old_price, new_price, source, staff_id FROM dish_price_changes`).toEqual([
+      { itemId: chicken!.id, tier: 'premium', oldPrice: 6800, newPrice: null, source: 'dishes', staffId: null },
+    ]);
 
     // 升级以后：老的菜就在菜品表里（出品口、价格照旧），不是菜品的不在
     app = await buildApp(sql, loadConfig({ databaseUrl: TEST_DB, env: 'test', logLevel: 'silent', integrations: { mock: true, liveConfigured: [] } }));
     const cookie = await login(app, 'owner');
     const board = (await api(app, cookie, 'GET', '/api/dining/dishes')).body as DishesBoard;
     expect(board.dishes.map((d) => `${d.name}|${d.outlet}|${d.group}|${d.slotAssigned}|${d.stationName}|${d.price}|${d.prices.length}|${d.active}`)).toEqual([
-      '宫保鸡丁|restaurant|餐饮|true|热菜|4800|2|true',
+      '宫保鸡丁|restaurant|餐饮|true|热菜|4800|1|true',
       '柠檬茶|water|手作饮料|false|水吧|1500|1|true',
     ]);
     expect(board.dishes.every((d) => d.methods.length === 0 && d.addons.length === 0 && d.combo.length === 0 && d.imageUrl === null)).toBe(true);
@@ -113,7 +117,7 @@ describe('8.1.14 → 8.1.15：迁移 189（菜品管理）', () => {
     expect(menu.dishes.every((d) => !('methods' in d) && !('addons' in d) && !('combo' in d))).toBe(true);
     // 厨房屏照常：老的出品单在，能开始做
     const kds = (await api(app, cookie, 'GET', '/api/kitchen')).body as KitchenBoard;
-    // 8.1.17（BW5）：出品单写账单那一行的名字，多档的菜带档名
+    // 8.1.17（BW5）：出品单写账单那一行的名字（升级前挂的那一行带着当时的档名，SM11 以后新点的不带）
     expect(kds.items.map((k) => `${k.name}×${k.quantity}|${k.note}|${JSON.stringify(k.parts)}|${k.status}`)).toEqual(['宫保鸡丁（标准）×2|少辣|[]|queued']);
     expect((await api(app, cookie, 'POST', `/api/kitchen/items/${kitchen!.id}/start`, { from: 'queued' })).status).toBe(200);
 
@@ -121,13 +125,13 @@ describe('8.1.14 → 8.1.15：迁移 189（菜品管理）', () => {
     const d = board.dishes[0]!;
     const priced = await api(app, cookie, 'POST', `/api/dining/dishes/${d.id}/price`, {
       clientKey: randomUUID(),
-      prices: { standard: 5200, premium: 6800 },
-      expected: { standard: 4800, premium: 6800 },
+      prices: { standard: 5200 },
+      expected: { standard: 4800 },
       rev: d.rev,
       reason: '升级后调价',
     });
     expect(priced.status, JSON.stringify(priced.body)).toBe(200);
-    expect(await sql`SELECT tier, old_price, new_price, reason, source FROM dish_price_changes`).toEqual([
+    expect(await sql`SELECT tier, old_price, new_price, reason, source FROM dish_price_changes WHERE staff_id IS NOT NULL`).toEqual([
       { tier: 'standard', oldPrice: 4800, newPrice: 5200, reason: '升级后调价', source: 'dishes' },
     ]);
     expect(await sql`SELECT unit_price, amount FROM bill_lines WHERE id = ${line!.id}`).toEqual([{ unitPrice: 4800, amount: 9600 }]);

@@ -97,7 +97,7 @@ test.describe('8.1.15 菜品管理', () => {
       // 菜品 SKU 表第 3 批 3b：和表一样先选档口1（出品口跟着它），再写分类；价目分类不再显示
       await page.getByTestId('dish-station').selectOption({ label: HOT });
       await page.getByTestId('dish-group').fill('餐饮');
-      await page.getByTestId('dish-price-input-standard').fill('38');
+      await page.getByTestId('dish-price-input').fill('38');
       await editor.getByRole('button', { name: '+ 微辣' }).click();
       await page.getByTestId('dish-method-input').fill('面硬');
       await page.getByTestId('dish-method-add').click();
@@ -119,7 +119,7 @@ test.describe('8.1.15 菜品管理', () => {
       // 菜品 SKU 表第 3 批 3b：和表一样先选档口1（出品口跟着它），再写分类；价目分类不再显示
       await page.getByTestId('dish-station').selectOption({ label: HOT });
       await page.getByTestId('dish-group').fill('餐饮');
-      await page.getByTestId('dish-price-input-standard').fill('48');
+      await page.getByTestId('dish-price-input').fill('48');
       await page.getByTestId('dish-combo-search').fill(NOODLE);
       await page.getByTestId(`dish-combo-pick-${NOODLE}`).click();
       await page.getByTestId('dish-combo-search').fill(TEA);
@@ -151,7 +151,7 @@ test.describe('8.1.15 菜品管理', () => {
       await page.getByTestId(`dish-price-${NOODLE}`).click();
       await expect(page.getByTestId('dish-price-dialog')).toBeVisible();
       await expect(page.getByTestId('dish-price-save')).toBeDisabled();
-      await page.getByTestId('dish-price-new-standard').fill('42');
+      await page.getByTestId('dish-price-new').fill('42');
       await expect(page.getByTestId('dish-price-diff')).toContainText('标准 ¥38.00 → ¥42.00');
       await page.getByTestId('dish-price-reasons').getByRole('button', { name: '食材涨价' }).click();
       await expectFits(page);

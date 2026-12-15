@@ -85,7 +85,7 @@ beforeAll(async () => {
     category: '餐饮',
     slot: 'restaurant:餐饮',
     stationId: station['热菜'],
-    prices: { standard: 3800, premium: 5800 },
+    prices: { standard: 3800 },
     methods: FISH_METHODS,
     methodGroups: FISH_GROUPS,
   });
@@ -201,21 +201,21 @@ describe('BW6 做法分组、加价、必选：点单', () => {
     const r = await orderTag(v.id, lines, total);
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     expect(await billLines(v.id)).toMatchObject([
-      { name: '水煮鱼（标准）', tier: 'standard', unitPrice: 4500, quantity: 2, amount: 9000, addonOf: null },
+      { name: '水煮鱼', tier: 'standard', unitPrice: 4500, quantity: 2, amount: 9000, addonOf: null },
       { name: '柠檬茶', unitPrice: 1500, quantity: 1, amount: 1500 },
     ]);
     expect(await billAmount(v.id)).toBe(total);
     // 出品单：做法按维护时的顺序，带加价的写「+¥2」，手写的接在后面
     const mine = (await kitchen()).filter((k) => k.visitId === v.id);
-    expect(mine.map((k) => `${k.name}|${k.note}`)).toEqual(['水煮鱼（标准）|特辣 +¥2，去冰，加芝士 +¥5，鱼片厚一点', '柠檬茶|去冰']);
+    expect(mine.map((k) => `${k.name}|${k.note}`)).toEqual(['水煮鱼|特辣 +¥2，去冰，加芝士 +¥5，鱼片厚一点', '柠檬茶|去冰']);
     // 前台账单上的这一行：单价、金额就是收的钱，备注写着加价
     const visit = (await api(ctx.app, ctx.owner, 'GET', `/api/frontdesk/visits/${v.id}`)).body;
-    const line = visit.lines.find((l: { name: string }) => l.name === '水煮鱼（标准）');
+    const line = visit.lines.find((l: { name: string }) => l.name === '水煮鱼');
     expect(line).toMatchObject({ unitPrice: 4500, amount: 9000, kitchen: { note: '特辣 +¥2，去冰，加芝士 +¥5，鱼片厚一点' } });
     // 台账与点菜单：金额对得上
     const ledger = (await api(ctx.app, ctx.owner, 'GET', `/api/dining/ledger?from=${today}&to=${today}`)).body as DiningLedger;
     const rows = ledger.rows.filter((x) => x.tagCode === v.code);
-    expect(rows.map((x) => `${x.name}|${x.unitPrice}|${x.amount}`)).toEqual(['水煮鱼（标准）|4500|9000', '柠檬茶|1500|1500']);
+    expect(rows.map((x) => `${x.name}|${x.unitPrice}|${x.amount}`)).toEqual(['水煮鱼|4500|9000', '柠檬茶|1500|1500']);
     const receipt = (await api(ctx.app, ctx.owner, 'GET', `/api/dining/receipt?visit=${v.id}`)).body as DiningReceipt;
     expect(receipt.totals.amount).toBe(total);
     // 结账核对的应收与账单一致
@@ -253,7 +253,7 @@ describe('BW6 做法分组、加价、必选：点单', () => {
     expect(bad.body.error.code).toBe('DISH_OPTIONS_NOT_ALLOWED');
   });
 
-  it('桌台点单同一套：必选核对、加价进单价；规格按选的档', async () => {
+  it('桌台点单同一套：必选核对、加价进单价；一道菜一个售价（SM11）', async () => {
     const t = await api(ctx.app, ctx.owner, 'POST', '/api/admin/dining/tables', { name: 'B1', seats: 4 });
     expect(t.status, JSON.stringify(t.body)).toBe(200);
     const tableId = t.body.tables.find((x: { name: string }) => x.name === 'B1').id;
@@ -264,39 +264,39 @@ describe('BW6 做法分组、加价、必选：点单', () => {
     const missing = await api(ctx.app, ctx.clerk, 'POST', url, { clientKey: randomUUID(), lines: [{ itemId: fish.id, quantity: 1 }], expectedTotal: 3800 });
     expect(missing.status).toBe(422);
     expect(missing.body.error.code).toBe('DISH_METHOD_REQUIRED');
-    const r = await api(ctx.app, ctx.clerk, 'POST', url, { clientKey: randomUUID(), lines: [{ itemId: fish.id, quantity: 1, tier: 'premium', methods: ['特辣'] }], expectedTotal: 6000 });
+    const r = await api(ctx.app, ctx.clerk, 'POST', url, { clientKey: randomUUID(), lines: [{ itemId: fish.id, quantity: 1, methods: ['特辣'] }], expectedTotal: 4000 });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
-    expect(r.body.lines.map((l: { name: string; unitPrice: number; amount: number }) => `${l.name}|${l.unitPrice}|${l.amount}`)).toEqual(['水煮鱼（优选）|6000|6000']);
-    expect(r.body.amount).toBe(6000);
+    expect(r.body.lines.map((l: { name: string; unitPrice: number; amount: number }) => `${l.name}|${l.unitPrice}|${l.amount}`)).toEqual(['水煮鱼|4000|4000']);
+    expect(r.body.amount).toBe(4000);
   });
 });
 
-describe('BW5 点单选规格（档）', () => {
-  it('多档的菜菜单上带各档的价，只有一档的不带', async () => {
+describe('BW5 → SM11 一道菜一个售价（12-14 起，迁移 918）', () => {
+  it('菜单不再带各档价；新建、改价只认售价，填了专业价、优选价的明确拒绝', async () => {
     const m = await menu();
-    expect(m.dishes.find((d) => d.name === '水煮鱼')!.prices).toEqual([
-      { tier: 'standard', price: 3800 },
-      { tier: 'premium', price: 5800 },
-    ]);
-    expect(m.dishes.find((d) => d.name === '柠檬茶')).not.toHaveProperty('prices');
+    const fish = m.dishes.find((d) => d.name === '水煮鱼')!;
+    expect(fish.price).toBe(3800);
+    expect(fish).not.toHaveProperty('prices');
+    const two = await create({ name: '双档鱼', category: '餐饮', slot: 'restaurant:餐饮', stationId: station['热菜'], prices: { standard: 3800, premium: 5800 } });
+    expect(two.status).toBe(400);
+    expect(JSON.stringify(two.body)).toContain('一道菜只有一个售价');
+    expect((await dishOf('水煮鱼')).prices).toEqual([{ tier: 'standard', price: 3800 }]);
   });
 
-  it('按选的档计价：账单与出品单写档名；这道菜没有的档拒绝；不带档的照旧按默认档', async () => {
+  it('点单按售价收：账单、出品单、「还没上的菜」不带档名；旧页面带了别的档明确拒绝、一分不记', async () => {
     const fish = await dishOf('水煮鱼');
     const v = await enter();
-    const r = await orderTag(v.id, [{ itemId: fish.id, quantity: 1, tier: 'premium', methods: ['中辣'] }], 5800);
+    const r = await orderTag(v.id, [{ itemId: fish.id, quantity: 1, methods: ['中辣'] }], 3800);
     expect(r.status, JSON.stringify(r.body)).toBe(200);
-    expect(await billLines(v.id)).toMatchObject([{ name: '水煮鱼（优选）', tier: 'premium', unitPrice: 5800 }]);
-    expect((await kitchen()).filter((k) => k.visitId === v.id).map((k) => k.name)).toEqual(['水煮鱼（优选）']);
-    // 点单页「还没上的菜」也写档名
+    expect(await billLines(v.id)).toMatchObject([{ name: '水煮鱼', tier: 'standard', unitPrice: 3800 }]);
+    expect((await kitchen()).filter((k) => k.visitId === v.id).map((k) => k.name)).toEqual(['水煮鱼']);
     const guest = (await api(ctx.app, ctx.clerk, 'GET', `/api/dining/guest?tag=${v.code}`)).body;
-    expect(guest.pending.map((p: { name: string }) => p.name)).toEqual(['水煮鱼（优选）']);
-    const none = await orderTag(v.id, [{ itemId: fish.id, quantity: 1, tier: 'professional', methods: ['中辣'] }], 3800);
-    expect(none.status).toBe(409);
-    expect(none.body.error.code).toBe('ITEM_UNAVAILABLE');
-    const plain = await orderTag(v.id, [{ itemId: fish.id, quantity: 1, methods: ['中辣'] }], 3800);
-    expect(plain.status, JSON.stringify(plain.body)).toBe(200);
-    expect((await billLines(v.id)).map((l) => `${l.name}|${l.unitPrice}`)).toEqual(['水煮鱼（优选）|5800', '水煮鱼（标准）|3800']);
+    expect(guest.pending.map((p: { name: string }) => p.name)).toEqual(['水煮鱼']);
+    // 升级前打开、还选着「优选」的页面（或结果待确认的旧请求）：明确拒绝，页面刷新后重点
+    const old = await orderTag(v.id, [{ itemId: fish.id, quantity: 1, tier: 'premium', methods: ['中辣'] }], 5800);
+    expect(old.status).toBe(409);
+    expect(old.body.error.code).toBe('ITEM_UNAVAILABLE');
+    expect((await billLines(v.id)).map((l) => `${l.name}|${l.unitPrice}`)).toEqual(['水煮鱼|3800']);
   });
 });
 

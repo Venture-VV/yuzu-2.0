@@ -244,7 +244,7 @@ async function ensureDish(page: Page, ctx: Ctx): Promise<MenuDish> {
   const d = (await getJson<DiningMenu>(page, '/api/dining/menu')).dishes.find((x) => x.id === id);
   expect(d, '专用菜要出现在点单页的菜单里').toBeTruthy();
   expect(d).toMatchObject({ name: DISH.name, price: DISH.price, outlet: 'restaurant', stationName: DISH.station });
-  expect(d!.remaining !== 0 && !d!.priceMode && !d!.combo?.length && !d!.methodGroups?.some((g) => g.required) && !d!.prices?.length && !d!.offSale, '专用菜要能在桌台直接点').toBe(true);
+  expect(d!.remaining !== 0 && !d!.priceMode && !d!.combo?.length && !d!.methodGroups?.some((g) => g.required) && !d!.offSale, '专用菜要能在桌台直接点').toBe(true);
   return d!;
 }
 
