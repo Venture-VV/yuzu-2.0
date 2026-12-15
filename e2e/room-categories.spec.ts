@@ -102,6 +102,8 @@ test.describe('房型的大类与板块（店主 2026-12-10）', () => {
       const dlg = page.getByTestId('room-category-dialog');
       await expect(dlg.getByTestId('room-category-group')).toHaveValue(G);
       await expect(dlg.getByTestId('room-category-dept-kangmei')).toHaveAttribute('aria-checked', 'true');
+      // 店主 2026-12-15（FJ20）：板块只看房型上设的，没有「按业态分」
+      await expect(dlg.getByTestId('room-category-dept-auto')).toHaveCount(0);
       await dlg.getByTestId('room-category-dept-leisure').click();
       await page.getByTestId('room-category-save').click();
       await expect(dlg).toHaveCount(0);

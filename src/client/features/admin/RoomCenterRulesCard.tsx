@@ -43,9 +43,6 @@ interface ArrangeDraft {
   /** CRM 房态 P01 需求 3：按核定人数拦；P02 需求 9：点钟只选当班空闲的 */
   capacityCheck: boolean;
   designatedIdleOnly: boolean;
-  /** P02 需求 11：另外归休闲娱乐的房型与业态 */
-  leisureCategoryIds: number[];
-  leisureTypes: string;
   /** FT-18 虫洞：哪几种业态（顿号或逗号分开）、清洁时段、费用项目 */
   wormholeTypes: string;
   cleanWindows: { start: string; end: string }[];
@@ -77,8 +74,6 @@ const toArrange = (r: RoomCenterRules): ArrangeDraft => ({
   awaitTechAlertMinutes: String(r.awaitTechAlertMinutes),
   capacityCheck: r.capacityCheck,
   designatedIdleOnly: r.designatedIdleOnly,
-  leisureCategoryIds: r.leisure.categoryIds,
-  leisureTypes: r.leisure.businessTypes.join('、'),
   wormholeTypes: r.wormhole.businessTypes.join('、'),
   cleanWindows: r.wormhole.cleanWindows,
   wormholeFeeItemId: r.wormhole.feeItemId,
@@ -324,7 +319,6 @@ export function RoomArrangeRulesCard() {
     awaitTechAlertMinutes: minutes(draft.awaitTechAlertMinutes, '候排提醒'),
     capacityCheck: draft.capacityCheck,
     designatedIdleOnly: draft.designatedIdleOnly,
-    leisure: { categoryIds: draft.leisureCategoryIds, businessTypes: splitList(draft.leisureTypes), rev: 2 },
     wormhole: {
       businessTypes: splitList(draft.wormholeTypes),
       cleanWindows: draft.cleanWindows.map((w) => {
@@ -379,16 +373,6 @@ export function RoomArrangeRulesCard() {
 
       <VipQueueRules draft={draft.queue} onChange={(queue) => setDraft({ ...draft, queue })} />
       <InspectRules draft={draft.queue} onChange={(queue) => setDraft({ ...draft, queue })} />
-
-      <div className="space-y-2 border-t border-line pt-4" data-testid="rc-rule-leisure">
-        <h3 className="text-[14px] font-bold text-ink">按部门划分：没单独设板块的房型</h3>
-        <p className="text-[12.5px] text-ink-3">
-          每个房型的板块在「房型与房价」里设；没设的，下面这几种业态的房间归「休闲娱乐」（侧栏「休闲娱乐」→ 房间），其余归「康美养生」。只是房间在哪一页列，房间与历史单据都不动（待确认）。
-        </p>
-        <Field label="归休闲娱乐的业态" htmlFor="rc-rule-leisure-types" hint="多个用顿号分开（默认：派对房、宠物轰趴房、电竞房）" className="max-w-md">
-          <Input id="rc-rule-leisure-types" value={draft.leisureTypes} onChange={(e) => setDraft({ ...draft, leisureTypes: e.target.value })} data-testid="rc-rule-leisure-types" />
-        </Field>
-      </div>
 
       <div className="space-y-2 border-t border-line pt-4" data-testid="rc-rule-wormhole">
         <h3 className="text-[14px] font-bold text-ink">虫洞（FT-18）</h3>
