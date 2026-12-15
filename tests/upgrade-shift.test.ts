@@ -135,7 +135,8 @@ beforeAll(async () => {
   // 转单过来的「随门票结」顺着转单记录找回最初那一行（2026-12-11，WQ21；转单记录 025 才有）：写入期间临时建最小的空表，迁移前删掉
   await sql`CREATE TABLE bill_line_moves (from_visit_id bigint, from_line_id bigint, to_visit_id bigint, to_line_id bigint)`;
   // 手牌押金（8.2.1，530 才有）：结账核对押金，写入期间临时建最小的空表，迁移前删掉
-  await sql`CREATE TABLE tag_deposits (id bigint, deposit_no text, visit_id bigint, method text, amount bigint, member_id bigint, consumption_id bigint, status text, store_id bigint, business_date date, refund_business_date date, staff_id bigint, refunded_by bigint, pay_tx_id bigint, paid_in_checkout_id bigint, payer_note text, round_off bigint NOT NULL DEFAULT 0)`;
+  // 现版本读结账单时还列出这张单结掉的押金 / 预付是哪一类、哪张手牌先付的（前台体验 06，2026-12-15；kind 802 才有）：最小的表多带 kind、checkout_id 两列
+  await sql`CREATE TABLE tag_deposits (id bigint, deposit_no text, visit_id bigint, method text, amount bigint, member_id bigint, consumption_id bigint, status text, store_id bigint, business_date date, refund_business_date date, staff_id bigint, refunded_by bigint, pay_tx_id bigint, paid_in_checkout_id bigint, payer_note text, round_off bigint NOT NULL DEFAULT 0, kind text, checkout_id bigint)`;
   // 补单（8.2.3，550 才有）：读明细时标出补单的出单员，写入期间临时建最小的空表，迁移前删掉
   await sql`CREATE TABLE bill_supplements (op_key uuid, visit_id bigint, issuer_id bigint, actual_at timestamptz, created_by bigint)`;
   // 锁牌外出（8.2.7，590 才有）：挂账核对牌锁没锁、结账时解锁，写入期间临时建最小的空表，迁移前删掉

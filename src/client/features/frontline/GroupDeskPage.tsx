@@ -7,8 +7,10 @@
  * 子手牌挂主离场、部分自付分账在收银台（8.3.39）。
  * 右边的详情按预订 id 换一个（key）：扫了一半的牌、签字与调人数的对话框都跟着那个团，换团清空，不会把 A 团扫的牌按 B 团发出去（Codex 审查 c9f0843）。
  * 现场新建、签字没收到结果的在页头下面列出来原样重提（groupOps.ts）。
+ * 前台体验 03（店主 2026-12-15）：搜了别的、选中的团不在搜索结果里时右边只能看——不能录牌、发牌、签字、调人数（原来搜不到新来的团，照样能把牌录给上一个团）；
+ * 扫了一半的牌按团记在这一页（drafts），换团不带过去，选回原团带回来接着发。
  */
-import { useMemo, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { normalizeTagCode, TAG_CODE_PATTERN, ZONE_LABELS, type CheckinResult, type TagZone } from '@shared/frontdesk';
 import { useBoard } from '../frontdesk/queries';
@@ -39,6 +41,8 @@ import { LeaderReturn } from './groupDeskLeaderReturn';
 /** 一次接待最多 12 位（服务端同样的上限） */
 const MAX_BATCH = 12;
 type Sex = 'male' | 'female';
+/** 扫了一半、还没发的一批（按团记着，前台体验 03） */
+type Draft = { codes: { code: string; zone: Sex }[]; masterCode: string | null };
 
 const STATUS_TONE = { reserved: 'lake', in_progress: 'pine', completed: 'neutral', cancelled: 'neutral' } as const;
 
@@ -60,6 +64,9 @@ export function GroupDeskPage() {
   useLivePoll(() => qc.invalidateQueries({ queryKey: ['group-bookings'] }), [qc], { intervalMs: 15_000 });
   const bookings = list.data?.bookings ?? [];
   const current = picked ?? bookings[0]?.id ?? null;
+  // 前台体验 03：搜着别的（还在找也算）、选中的团不在结果里：右边只能看，不能录牌发牌
+  const offList = picked !== null && q.trim() !== '' && !bookings.some((b) => b.id === picked);
+  const drafts = useRef(new Map<number, Draft>());
   const refresh = (b?: GroupBookingDetail) => {
     if (b) qc.setQueryData(groupKeys.booking(b.id), b);
     void qc.invalidateQueries({ queryKey: ['group-bookings'] });
@@ -88,7 +95,14 @@ export function GroupDeskPage() {
                 </Button>
               )}
             </div>
-            <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="团队名 / 负责人 / 预订号 / 电话" data-testid="group-search" />
+            <Input
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              // 搜到了按回车选第一个（原来只能点）
+              onKeyDown={(e) => e.key === 'Enter' && bookings[0] && setPicked(bookings[0].id)}
+              placeholder="团队名 / 负责人 / 预订号 / 电话"
+              data-testid="group-search"
+            />
           </div>
           <div className="scroll-thin min-h-0 flex-1 overflow-y-auto p-2">
             {list.isPending ? (
@@ -121,7 +135,19 @@ export function GroupDeskPage() {
           </div>
         </section>
         <section className="min-h-[320px] min-w-0 flex-1 overflow-y-auto rounded-[14px] border border-line bg-card" aria-label="团队详情">
-          {current === null ? <p className="p-6 text-[13px] text-ink-3">选一个团队，按实到的人发牌</p> : <GroupDetail key={current} id={current} onChanged={refresh} />}
+          {current === null ? (
+            <p className="p-6 text-[13px] text-ink-3">选一个团队，按实到的人发牌</p>
+          ) : (
+            <GroupDetail
+              key={current}
+              id={current}
+              onChanged={refresh}
+              offList={offList ? (list.isPending ? 'finding' : 'out') : null}
+              backToList={() => setQ('')}
+              draft={drafts.current.get(current)}
+              saveDraft={(d) => (d.codes.length ? drafts.current.set(current, d) : drafts.current.delete(current))}
+            />
+          )}
         </section>
       </main>
       <BookingDialog
@@ -132,6 +158,7 @@ export function GroupDeskPage() {
         onClose={() => setCreating(false)}
         onSaved={(b) => {
           setCreating(false);
+          setQ(''); // 新建的团不一定对得上正在搜的字：清掉，免得它一建好就「不在搜索结果里」
           setPicked(b.id);
           refresh(b);
           toast({ tone: 'success', title: `已建团队「${b.teamName}」`, body: '请负责人签字，然后按实到的人发牌' });
@@ -141,17 +168,41 @@ export function GroupDeskPage() {
   );
 }
 
-function GroupDetail({ id, onChanged }: { id: number; onChanged: (b?: GroupBookingDetail) => void }) {
-  const can = useCan();
+function GroupDetail({
+  id,
+  onChanged,
+  offList,
+  backToList,
+  draft,
+  saveDraft,
+}: {
+  id: number;
+  onChanged: (b?: GroupBookingDetail) => void;
+  /** 前台体验 03：选中的这个团不在左边的搜索结果里（finding = 还在找，out = 没有它）：只能看 */
+  offList: 'finding' | 'out' | null;
+  backToList: () => void;
+  /** 这个团上次扫了一半、还没发的一批（换团以前记下的） */
+  draft: Draft | undefined;
+  saveDraft: (d: Draft) => void;
+}) {
+  const allowed = useCan();
+  // 不在搜索结果里：录牌、发牌、签字、调人数、换主手牌这些都先不给办
+  const can: typeof allowed = (p) => !offList && allowed(p);
   const session = useSession();
   const toast = useToast();
   const detail = useQuery({ queryKey: groupKeys.booking(id), queryFn: () => api.get<GroupBookingDetail>(`/api/group-bookings/${id}`) });
   const [signing, setSigning] = useState(false);
   const [counting, setCounting] = useState(false);
-  const [codes, setCodes] = useState<{ code: string; zone: Sex }[]>([]);
+  const [codes, setCodes] = useState<Draft['codes']>(() => draft?.codes ?? []);
+  const [restored] = useState(() => draft?.codes.length ?? 0);
   const [input, setInput] = useState('');
   // 1205-06：主手牌单独点选（不默认第一位）；1205-05：男宾女宾按手牌的分区自己认，不用手选
-  const [masterCode, setMasterCode] = useState<string | null>(null);
+  const [masterCode, setMasterCode] = useState<string | null>(() => draft?.masterCode ?? null);
+  // 扫了一半的记到页面上（按团）：换去别的团再回来还在
+  useEffect(() => {
+    saveDraft({ codes, masterCode });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [codes, masterCode]);
   const [mastering, setMastering] = useState<number | null>(null);
   const board = useBoard();
   const [closing, setClosing] = useState(false);
@@ -176,7 +227,7 @@ function GroupDetail({ id, onChanged }: { id: number; onChanged: (b?: GroupBooki
   };
   // 2026-12-04 收银需求 02：团队接待滴手牌（M1 卡）按芯片号查到牌号加进这一批，可以连续滴；读卡器打进框里的那串卡号不留在框里
   const swipe = useDeskCardSwipe({
-    active: open && remaining > 0 && !op.pending,
+    active: open && remaining > 0 && !op.pending && !offList,
     // 发完一批换一批：已滴过的清掉
     opKey: `${id}:${b?.issuedCount ?? 0}`,
     isDuplicate: (code) => codes.some((c) => c.code === code),
@@ -210,7 +261,7 @@ function GroupDetail({ id, onChanged }: { id: number; onChanged: (b?: GroupBooki
   const needMaster = b.openCount === 0;
   const masterOfBatch = needMaster ? (codes.length === 1 ? codes[0]!.code : codes.some((c) => c.code === masterCode) ? masterCode : null) : null;
   const issue = async () => {
-    if (!codes.length) return;
+    if (!codes.length || offList) return;
     if (needMaster && !masterOfBatch) return toast({ tone: 'info', title: '先点一张设为主手牌', body: '主手牌单独选，不默认第一位；发了以后在「已发的牌」里也能换' });
     const first = b.issuedCount === 0;
     const ordered = masterOfBatch ? [...codes.filter((c) => c.code === masterOfBatch), ...codes.filter((c) => c.code !== masterOfBatch)] : codes;
@@ -279,7 +330,9 @@ function GroupDetail({ id, onChanged }: { id: number; onChanged: (b?: GroupBooki
         <h2 className="text-[18px] font-bold">{b.teamName}</h2>
         <Badge tone={STATUS_TONE[groupBookingShownStatus(b)]}>{GROUP_BOOKING_STATUS_LABELS[groupBookingShownStatus(b)]}</Badge>
         <Badge tone="neutral">{GROUP_BOOKING_SOURCE_LABELS[b.source]}</Badge>
-        <span className="text-[12.5px] text-ink-3">{b.bookingNo}</span>
+        <span className="text-[12.5px] text-ink-3" data-testid="group-detail-no">
+          {b.bookingNo} · {b.businessDate}
+        </span>
         <span className="flex-1" />
         {open && can('frontdesk.operate') && (
           <>
@@ -295,6 +348,20 @@ function GroupDetail({ id, onChanged }: { id: number; onChanged: (b?: GroupBooki
           </>
         )}
       </div>
+      {offList && (
+        <Notice
+          tone="warning"
+          title={offList === 'finding' ? `正在搜索，先不能给「${b.teamName}」录牌、发牌` : `「${b.teamName}」不在现在的搜索结果里，不能给它录牌、发牌`}
+          action={
+            <Button size="sm" onClick={backToList} data-testid="group-off-list-back">
+              清空搜索，回到这个团
+            </Button>
+          }
+          data-testid="group-off-list"
+        >
+          {codes.length > 0 ? `这个团扫了 ${codes.length} 张还没发（${codes.map((c) => c.code).join('、')}），留着；回到这个团再发。` : '新来的团在左边选中再发；搜不到的点「现场新建团队」。'}
+        </Notice>
+      )}
       <dl className="grid grid-cols-2 gap-x-6 gap-y-1.5 text-[13px] sm:grid-cols-4">
         <Info label="负责人">
           {b.leaderName}
@@ -372,6 +439,11 @@ function GroupDetail({ id, onChanged }: { id: number; onChanged: (b?: GroupBooki
             <span className="text-[12px] text-ink-3">男宾女宾按手牌自己认</span>
           </div>
           {needMaster && codes.length > 1 && !masterOfBatch && <p className="text-[12.5px] font-semibold text-ember-deep">点一张牌上的「设为主」，选主手牌</p>}
+          {restored > 0 && codes.length > 0 && (
+            <p className="text-[12.5px] font-semibold text-lake" data-testid="group-draft-back">
+              带回了这个团上次扫了没发的 {restored} 张；核对团名、日期和还能发几张再发
+            </p>
+          )}
           {codes.length > 0 && (
             <div className="flex flex-wrap gap-1.5" data-testid="group-batch">
               {codes.map((c) => (

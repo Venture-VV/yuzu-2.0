@@ -28,7 +28,20 @@ export type BookingAction = 'confirm' | 'reschedule' | 'arrive' | 'cancel' | 'no
  * 三种状态分开（需求 3）：正在取（骨架）、没取回来（写明加载失败 + 重试，原来会一直停在骨架上）、这一天真的没有能约的时段（一句话）。
  * 重试只重发时段这一个请求，弹窗里已经填的都不动。
  */
-export function SlotPicker({ kind, query, value, onChange }: { kind: BookingKind; query: UseQueryResult<BookingSlot[]>; value: string | null; onChange: (iso: string) => void }) {
+export function SlotPicker({
+  kind,
+  query,
+  value,
+  onChange,
+  current = null,
+}: {
+  kind: BookingKind;
+  query: UseQueryResult<BookingSlot[]>;
+  value: string | null;
+  onChange: (iso: string) => void;
+  /** 改时间（前台体验 05）：这张预约现在的开始时刻——标出来、不能再选它（选了等于没改） */
+  current?: string | null;
+}) {
   const slots = query.data;
   if (!slots) {
     if (query.isError)
@@ -89,15 +102,19 @@ export function SlotPicker({ kind, query, value, onChange }: { kind: BookingKind
         <button
           key={s.startsAt}
           type="button"
-          disabled={s.free < 1}
+          disabled={s.free < 1 || s.startsAt === current}
           onClick={() => onChange(s.startsAt)}
+          title={s.startsAt === current ? '现在就是这个时段' : undefined}
           className={cn(
-            'num rounded-md border px-2.5 py-1 text-[13px] disabled:cursor-not-allowed disabled:opacity-35',
-            value === s.startsAt ? 'border-pine bg-pine text-white' : 'border-line bg-card hover:border-pine',
+            'num rounded-md border px-2.5 py-1 text-[13px] disabled:cursor-not-allowed',
+            s.startsAt === current ? 'border-dashed border-pine text-pine' : 'disabled:opacity-35',
+            value === s.startsAt ? 'border-pine bg-pine text-white' : s.startsAt !== current && 'border-line bg-card hover:border-pine',
           )}
+          data-current={s.startsAt === current || undefined}
           data-testid={`booking-slot-${formatTime(s.startsAt)}`}
         >
           {formatTime(s.startsAt)}
+          {s.startsAt === current && ' 现在'}
         </button>
       ))}
     </div>
@@ -112,6 +129,8 @@ export function useSlots(q: {
   spaceId?: number | null;
   roomTypeId?: number | null;
   durationMinutes?: number | null;
+  /** 改时间：这张预约自己占的时段不算冲突（前台体验 05） */
+  excludeBookingId?: number | null;
 }) {
   const ready = q.kind === 'technician' ? !!q.itemId : q.kind === 'space' ? !!q.spaceId : !!q.roomTypeId;
   const params = new URLSearchParams({ kind: q.kind, date: q.date });
@@ -120,6 +139,7 @@ export function useSlots(q: {
   if (q.spaceId) params.set('spaceId', String(q.spaceId));
   if (q.roomTypeId) params.set('roomTypeId', String(q.roomTypeId));
   if (q.durationMinutes) params.set('durationMinutes', String(q.durationMinutes));
+  if (q.excludeBookingId) params.set('excludeBookingId', String(q.excludeBookingId));
   return useQuery({ queryKey: ['bookings', 'slots', params.toString()], queryFn: () => api.get<BookingSlot[]>(`/api/bookings/slots?${params}`), enabled: ready });
 }
 
@@ -140,7 +160,7 @@ export function BookingActionDialog({ board, booking: b, action, onClose }: { bo
   const duration = Math.round((Date.parse(b.endsAt) - Date.parse(b.startsAt)) / 60_000);
   const slots = useSlots(
     action === 'reschedule'
-      ? { kind: b.kind, date, itemId: b.itemId, technicianId, spaceId: b.spaceId, roomTypeId: b.roomTypeId, durationMinutes: b.kind === 'space' ? duration : null }
+      ? { kind: b.kind, date, itemId: b.itemId, technicianId, spaceId: b.spaceId, roomTypeId: b.roomTypeId, durationMinutes: b.kind === 'space' ? duration : null, excludeBookingId: b.id }
       : { kind: b.kind, date },
   );
   const op = useFrontdeskOp<BookingDetail>({
@@ -272,7 +292,13 @@ export function BookingActionDialog({ board, booking: b, action, onClose }: { bo
                 </Select>
               </Field>
             )}
-            <SlotPicker kind={b.kind} query={slots} value={startsAt} onChange={setStartsAt} />
+            {/* 前台体验 05：这张预约自己占的时段不算冲突，晚半小时可以直接改；别人占着的照旧不能选 */}
+            {b.kind !== 'room' && (
+              <p className="text-[12.5px] text-ink-3" data-testid="booking-reschedule-now">
+                现在是 {b.businessDate.slice(5)} {formatTime(b.startsAt)}–{formatTime(b.endsAt)}；它自己占的时段可以直接改过去，别的预约占着的不能选
+              </p>
+            )}
+            <SlotPicker kind={b.kind} query={slots} value={startsAt} onChange={setStartsAt} current={b.kind !== 'technician' || technicianId === b.technicianId ? b.startsAt : null} />
           </>
         )}
         {op.state.phase === 'error' && <Notice tone="error">{op.state.message}</Notice>}
