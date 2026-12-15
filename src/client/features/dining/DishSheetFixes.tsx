@@ -208,7 +208,7 @@ export function IssueFixList({
       {rows.length > 0 && (
         <>
           <p className="text-[12.5px] font-semibold text-ink-2">直接在这里改：改好点「按改的重新核对」。只改这一次上传，选的文件不变。</p>
-          <ul className="max-h-[50vh] divide-y divide-line/70 overflow-y-auto overscroll-contain rounded-lg border border-clay/40 bg-clay-soft/20 text-[13px]" data-testid="dish-sheet-fixes">
+          <ul className="max-h-[50dvh] divide-y divide-line/70 overflow-y-auto overscroll-contain rounded-lg border border-clay/40 bg-clay-soft/20 text-[13px]" data-testid="dish-sheet-fixes">
             {rows.map(({ row, issues }) => {
               const editors = EDITOR_ORDER.filter((e) => issues.some((i) => editorOf(i.field!) === e));
               const draft = drafts[row.row] ?? {};
