@@ -416,11 +416,19 @@ export const RELIABILITY = [
     line: '主线',
     paths: ['tests/**', 'e2e/**', 'e2e-canteen/**'],
     except: ['tests/reliability.test.ts'],
-    added: [/\/api\/business-day\b/, /[?&](?:from|to|date)=\$\{today\}/, /\b(?:from|to|date|businessDate):\s*today\b/, /\bmpToday\(/, /\bstartsAt\b.*\bDate\.now\(\)\s*\+/, /\bend:\s*['"]23:59['"]/],
+    added: [
+      /\/api\/business-day\b/,
+      /[?&](?:from|to|date)=\$\{today\}/,
+      /\b(?:from|to|date|businessDate):\s*today\b/,
+      /\bmpToday\(/,
+      /\bstartsAt\b.*\bDate\.now\(\)\s*\+/,
+      /\bend:\s*['"]23:59['"]/,
+      /\bbusinessDateOf\(\s*new Date\(\)/,
+    ],
     check:
-      '拿「今天」（营业日或自然日）去查，同一条用例里又把时刻放在「现在」前后（`Date.now() ± …`、`now() - interval …`）：北京时间 23 点以后会跨过零点，零点到营业日切换（默认 6 点）之间营业日还是昨天，这两段时间跑会少几条、后面的用例跟着红。同一营业日累计、对账时，固定 Date 到同一个时刻。跨日场景单独核对切换前后两边的记录，见 tests/platform-redemptions.test.ts 与 tests/mp-recharge-quota.test.ts。查范围可以放宽到前后各一天，或者把时刻定在当天中午。预约、订房这类有营业时段的，开始时刻别放在「现在 + 几小时」（`startsAt: Date.now() + …`）：北京时间晚上 10 点以后跑会落到时段外（技师预约 11:00–02:00）被拒，定在明天营业日的固定时刻（照 `tests/tech-1213.test.ts` 的 `startAt`）。时段设成 `00:00`–`23:59` 当「全天」也不行：结束那一分钟不算，23:59 跑就不在时段里，改成「现在」前后各一小时（跨夜照跨夜算，查记录前后各放宽一天，照 `e2e-canteen/terminal.spec.ts`）。本机用 `APP_TIMEZONE` 换个时区，让门店的「现在」落在 23 点多、2 点多各跑一次（时区 Etc/GMT-N 是 UTC+N），都过了再交。',
+      '拿「今天」（营业日或自然日）去查，同一条用例里又把时刻放在「现在」前后（`Date.now() ± …`、`now() - interval …`）：北京时间 23 点以后会跨过零点，零点到营业日切换（默认 6 点）之间营业日还是昨天，这两段时间跑会少几条、后面的用例跟着红。同一营业日累计、对账时，固定 Date 到同一个时刻。跨日场景单独核对切换前后两边的记录，见 tests/platform-redemptions.test.ts 与 tests/mp-recharge-quota.test.ts。查范围可以放宽到前后各一天，或者把时刻定在当天中午。预约、订房这类有营业时段的，开始时刻别放在「现在 + 几小时」（`startsAt: Date.now() + …`）：北京时间晚上 10 点以后跑会落到时段外（技师预约 11:00–02:00）被拒，定在明天营业日的固定时刻（照 `tests/tech-1213.test.ts` 的 `startAt`）。时段设成 `00:00`–`23:59` 当「全天」也不行：结束那一分钟不算，23:59 跑就不在时段里，改成「现在」前后各一小时（跨夜照跨夜算，查记录前后各放宽一天，照 `e2e-canteen/terminal.spec.ts`）。本机用 `APP_TIMEZONE` 换个时区，让门店的「现在」落在 23 点多、2 点多各跑一次（时区 Etc/GMT-N 是 UTC+N），都过了再交。在 `beforeAll` 里取一次「今天」（`businessDateOf(new Date(), …)`）、给技师上牌，后面的用例又按真实时间生成、找空闲技师：整个文件跑几分钟，碰上营业日切换（北京 06:00 = UTC 22:00）后面的就红，在 `beforeAll` 一开头调 `tests/business-day-pin.ts` 的 `pinBusinessDayAwayFromNow` 把切换点挪开。',
     source:
-      'docs/VERIFICATION.md 第 6 节台账（2026-12-11 合并列车 23:07 撞上 `tests/room-desk-1211.test.ts`；同日 #436 列车撞上 `tests/menu-rules.test.ts` 跨零点；同日 #446 的 CI 06:03 撞上 `tests/cashier-cx73-74.test.ts` 按 `date=${today}` 导出，起止不叫 from / to 没认出来；2026-12-14 #581 列车 23:26 撞上 `tests/tech-mobile.test.ts` 预约定在「现在 + 2 小时」，再上车 23:59 撞上 `e2e-canteen/terminal.spec.ts` 开饭时间 00:00–23:59）',
+      'docs/VERIFICATION.md 第 6 节台账（2026-12-11 合并列车 23:07 撞上 `tests/room-desk-1211.test.ts`；同日 #436 列车撞上 `tests/menu-rules.test.ts` 跨零点；同日 #446 的 CI 06:03 撞上 `tests/cashier-cx73-74.test.ts` 按 `date=${today}` 导出，起止不叫 from / to 没认出来；2026-12-14 #581 列车 23:26 撞上 `tests/tech-mobile.test.ts` 预约定在「现在 + 2 小时」，再上车 23:59 撞上 `e2e-canteen/terminal.spec.ts` 开饭时间 00:00–23:59；2026-12-15 #658 的 CI 北京 06:00 撞上 `tests/ai.test.ts` 在 `beforeAll` 取一次「今天」、`tests/crm-room-flow-p02.test.ts` 在 `beforeAll` 给技师上牌）',
   },
   {
     id: 'R31',
