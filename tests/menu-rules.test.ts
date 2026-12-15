@@ -1,5 +1,5 @@
 // 菜单配置第 3a 批（店主 2026-12-10 MC8、MC11、MC12、MC16，docs/MENU_CONFIG.md 第 3.5、3.8 节）：
-//   · 后台「分类在哪能点」：读写权限（餐饮设置的人能改、店员不能）、没设过的按默认、「收钱，记手牌」这一批还不能选、审计；
+//   · 后台「分类在哪能点」菜品 SKU 表第 3 批删掉了（404）；没换算过的库还按以前设过的核对（用例直接写进表）；
 //   · 桌台点单按桌所在分区核对：收费分区设成「不能」的分类整笔拒绝；自助分区没设过的和以前一样（BUFFET_DISH_NOT_RESTAURANT），
 //     设成「免费」的水吧也能点、照样折成 0；平板刷手牌、填了收费分区桌号的单同样核对；只刷手牌的单不看分区；
 //   · 按餐段卖：勾了餐段的不在餐段里整笔拒绝、写明哪几餐和起止，点单页菜单标停售；全天随时能点；
@@ -13,12 +13,10 @@ import { DEFAULT_MEAL_PERIODS } from '../src/shared/dining-meals';
 import { slotKey, type DiningMenu, type DiningZonesAdmin } from '../src/shared/dining';
 import type { DishRow, DishesBoard } from '../src/shared/dishes';
 import type { EmenuAdmin } from '../src/shared/emenu';
-import type { CategoryRulesAdmin } from '../src/shared/menu-rules';
 import { createStaff } from '../src/server/modules/staff';
-import { api, login, PASSWORD, setup, type TestContext } from './helpers';
+import { api, login, PASSWORD, patchDiningRules, setup, type TestContext } from './helpers';
 
 let ctx: TestContext;
-let lead: string;
 let pad: string;
 let tagNo = 0;
 const item: Record<string, number> = {};
@@ -28,15 +26,16 @@ const code = (r: { body: unknown }) => (r.body as { error?: { code: string } }).
 /** 现在往后挪 delta 分钟（一天里的第几分钟，绕回零点） */
 const at = (delta: number) => (((minuteOfDay(new Date(), ctx.config.timezone) + delta) % 1440) + 1440) % 1440;
 const rulesPut = (body: Record<string, unknown>) => api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/rules', body);
-const matrix = async (cookie = ctx.owner) => (await api<CategoryRulesAdmin>(ctx.app, cookie, 'GET', '/api/admin/dining/categories')).body;
 const zoneId = async (name: string) => (await api<DiningZonesAdmin>(ctx.app, ctx.owner, 'GET', '/api/admin/dining/zones')).body.zones.find((z) => z.name === name)!.id;
-const setCells = async (zone: string, cells: Record<string, string>, cookie = ctx.owner) => {
+/**
+ * 旧的「分类在哪能点」：菜品 SKU 表第 3 批删掉了后台那张表（docs/DISH_SKU_MATRIX.md 第 5 节），升级时换算成每道菜的出餐位置；
+ * 没换算过的库（这里的用例库）还按它核对，所以直接写进 dining_category_rules，等同于以前在后台设过。
+ */
+const setCells = async (zone: string, cells: Record<string, 'on' | 'off'>) => {
   const id = await zoneId(zone);
-  const cur = await matrix();
-  const z = cur.zones.find((x) => x.id === id)!;
-  // 整列提交：没写的格子带上现在显示的值（与页面一样）
-  const all = Object.fromEntries(cur.slots.map((s) => [s.key, cur.rules[id]?.[s.key] ?? (z.buffet && s.outlet !== 'restaurant' ? 'off' : 'on')]));
-  return api<CategoryRulesAdmin>(ctx.app, cookie, 'PUT', '/api/admin/dining/categories', { zones: [{ zoneId: id, cells: { ...all, ...cells } }] });
+  for (const [slot, access] of Object.entries(cells))
+    await ctx.sql`INSERT INTO dining_category_rules (zone_id, slot, access, updated_by) VALUES (${id}, ${slot}, ${access}, ${ctx.ownerId})
+      ON CONFLICT (zone_id, slot) DO UPDATE SET access = excluded.access, updated_at = now()`;
 };
 const open = async (tableId: number) => {
   const r = await api(ctx.app, ctx.clerk, 'POST', '/api/dining/tables/open', { clientKey: randomUUID(), tableId, guests: 2 });
@@ -76,8 +75,6 @@ beforeAll(async () => {
   ctx = await setup();
   await ctx.sql`INSERT INTO settings (key, value) VALUES ('role_permissions', ${ctx.sql.json({ backoffice: { add: ['dining.settings'], remove: [] } })})
                 ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`;
-  await createStaff(ctx.sql, { username: 'menulead', displayName: '餐饮负责人', role: 'backoffice', password: PASSWORD, mustChangePassword: false });
-  lead = await login(ctx.app, 'menulead');
   await createStaff(ctx.sql, { username: 'pad3a', displayName: '大厅平板', role: 'tablet', password: PASSWORD, mustChangePassword: false });
   pad = await login(ctx.app, 'pad3a');
   expect((await rulesPut({ enabled: true, tablesEnabled: true, clearAfterCheckout: false })).status).toBe(200);
@@ -111,44 +108,11 @@ beforeAll(async () => {
 afterAll(async () => ctx.close());
 
 describe('后台「分类在哪能点」', () => {
-  it('列出分区与点单分类，没设过的为空（按默认）；餐饮设置的人能读能改，店员读写都不行', async () => {
-    const m = await matrix();
-    expect(m.zones.map((z) => z.name)).toEqual(expect.arrayContaining(['大厅', '2 楼', '自助区']));
-    expect(m.zones.find((z) => z.name === '自助区')!.buffet).toBe(true);
-    expect(m.slots.map((s) => s.key)).toEqual(expect.arrayContaining(['restaurant:餐饮', 'restaurant:酒水', 'water:手作饮料', 'fruit']));
-    expect(m.rules).toEqual({});
-    expect(m.updatedAt).toBeNull();
-    expect((await api(ctx.app, lead, 'GET', '/api/admin/dining/categories')).status).toBe(200);
-    expect((await api(ctx.app, ctx.clerk, 'GET', '/api/admin/dining/categories')).status).toBe(403);
-    expect((await setCells('2 楼', { 'water:手作饮料': 'off' }, ctx.clerk)).status).toBe(403);
-    const ok = await setCells('2 楼', { 'water:手作饮料': 'off' }, lead);
-    expect(ok.status, JSON.stringify(ok.body)).toBe(200);
-    const id = await zoneId('2 楼');
-    expect(ok.body.rules[id]!['water:手作饮料']).toBe('off');
-    expect(ok.body.rules[id]!['restaurant:餐饮']).toBe('on');
-    expect(ok.body.updatedBy).toBe('餐饮负责人');
-    const [audit] = await ctx.sql<{ summary: string }[]>`SELECT detail->>'summary' AS summary FROM audit_logs WHERE action = 'dining_category_rules_saved' ORDER BY id DESC LIMIT 1`;
-    expect(audit!.summary).toBe('分类在哪能点：2 楼 · 水吧 · 手作饮料：能 → 不能');
-  });
-
-  it('「收钱，记手牌」这一批还不能选；分类、分区、值不对的拒绝；同一分区交两次拒绝', async () => {
-    expect(code(await setCells('自助区', { 'water:手作饮料': 'charge' }))).toBe('ACCESS_NOT_READY');
-    expect((await setCells('自助区', { 'water:不存在': 'on' })).status).toBe(400);
-    expect((await setCells('自助区', { 'water:手作饮料': 'maybe' })).status).toBe(400);
-    expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/categories', { zones: [{ zoneId: 999999, cells: {} }] })).status).toBe(404);
-    const id = await zoneId('大厅');
-    expect(
-      (
-        await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/categories', {
-          zones: [
-            { zoneId: id, cells: {} },
-            { zoneId: id, cells: {} },
-          ],
-        })
-      ).status,
-    ).toBe(400);
-    // 自助区没设过，还是空的
-    expect((await matrix()).rules[await zoneId('自助区')]).toBeUndefined();
+  it('菜品 SKU 表第 3 批删掉了：读、改都没有了（能在哪点只看菜品表勾的出餐位置）', async () => {
+    expect((await api(ctx.app, ctx.owner, 'GET', '/api/admin/dining/categories')).status).toBe(404);
+    expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/categories', { zones: [] })).status).toBe(404);
+    // 下面的用例按以前设过的核对：2 楼的水吧手作饮料不能点
+    await setCells('2 楼', { 'water:手作饮料': 'off' });
   });
 });
 
@@ -183,7 +147,7 @@ describe('桌台点单按分区核对', () => {
     expect(code(before)).toBe('BUFFET_DISH_NOT_RESTAURANT');
     expect(before.body.error.message).toBe('「杨枝甘露」不是餐厅的菜，自助桌不能点（要收钱的请记到客人的手牌上）');
 
-    expect((await setCells('自助区', { 'water:手作饮料': 'on', 'restaurant:酒水': 'off' })).status).toBe(200);
+    await setCells('自助区', { 'water:手作饮料': 'on', 'restaurant:酒水': 'off' });
     const ok = await tableOrder(
       s,
       [
@@ -203,11 +167,11 @@ describe('桌台点单按分区核对', () => {
       ['小炒肉', 5800, 0, 'buffet'],
     ]);
 
-    expect((await setCells('自助区', { 'restaurant:餐饮': 'off' })).status).toBe(200);
+    await setCells('自助区', { 'restaurant:餐饮': 'off' });
     const no = await tableOrder(s, [{ itemId: item['红烧肉']!, quantity: 1 }], 6800);
     expect(code(no)).toBe('DISH_NOT_IN_ZONE');
     expect(no.body.error.message).toContain('「红烧肉」在「自助区」不能点');
-    expect((await setCells('自助区', { 'restaurant:餐饮': 'on' })).status).toBe(200);
+    await setCells('自助区', { 'restaurant:餐饮': 'on' });
   });
 
   it('关掉分区的自助开关：开着的自助桌照旧按自助算；新开的台按收费分区算（设过「免费」的按「能」）', async () => {
@@ -315,7 +279,8 @@ describe('餐厅点单必须填桌号', () => {
   it('关着（默认）和以前一样；开着时只刷手牌的单不能点餐厅的菜，水吧照常、选了桌台照常；关掉恢复', async () => {
     const v = await enter();
     expect((await wristOrder(v.id, [{ itemId: item['小炒肉']!, quantity: 1 }], 5800)).status).toBe(200);
-    expect((await api(ctx.app, lead, 'PUT', '/api/admin/dining/rules', { requireTable: true })).status).toBe(200);
+    // 菜品 SKU 表第 3 批：餐饮设置里的开关删掉了，换算过的库一直要（SM17）；没换算过的库还看这一项，直接写
+    await patchDiningRules(ctx, { requireTable: true });
     const no = await wristOrder(
       v.id,
       [
@@ -331,7 +296,7 @@ describe('餐厅点单必须填桌号', () => {
     // 选了桌台点照常
     const s = await open(table.D3!);
     expect((await tableOrder(s, [{ itemId: item['小炒肉']!, quantity: 1 }], 5800)).status).toBe(200);
-    expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/rules', { requireTable: false })).status).toBe(200);
+    await patchDiningRules(ctx, { requireTable: false });
     expect((await wristOrder(v.id, [{ itemId: item['小炒肉']!, quantity: 1 }], 5800)).status).toBe(200);
   });
 });

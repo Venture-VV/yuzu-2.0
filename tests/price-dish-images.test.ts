@@ -12,7 +12,7 @@ import { parsePriceCatalog, splitZhEn } from '../src/server/modules/price-catalo
 import type { PriceCatalogSet, PriceImportPreview } from '../src/shared/price-catalog';
 import type { DishesBoard } from '../src/shared/dishes';
 import type { EmenuAdmin } from '../src/shared/emenu';
-import { api, setup, type TestContext } from './helpers';
+import { api, setup, type TestContext, setLegacyGroupStations } from './helpers';
 
 let ctx: TestContext;
 beforeAll(async () => {
@@ -124,7 +124,7 @@ describe('品牌部新菜单：中英、单元格图片、覆盖原有的菜', (
     // 餐厅原有的菜（不在新菜单里）与一瓶酒
     const [station] = await ctx.sql<{ id: number }[]>`INSERT INTO kitchen_stations (name) VALUES ('合成热菜') RETURNING id`;
     // 菜品理顺第 4 批（LS8）：价目表新建的菜挂小类的默认档口（没设的成草稿、先不上架）
-    expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/group-stations', { groupStations: { 'restaurant:餐饮': station!.id } })).status).toBe(200);
+    await setLegacyGroupStations(ctx, { 'restaurant:餐饮': station!.id });
     const [old] = await ctx.sql<{ id: number }[]>`
       INSERT INTO service_items (name, category, price, station_id, dining_outlet, dining_group) VALUES ('合成旧菜·干炒牛河', '餐饮', 4800, ${station!.id}, 'restaurant', '餐饮') RETURNING id`;
     const [wine] = await ctx.sql<{ id: number }[]>`

@@ -1,6 +1,6 @@
 // 8.1.17 菜品补完浏览器验收（docs/DISHES_V8117.md）：
 // ① 会写数据的流程（只在门店电脑这一组执行一次）：
-//    菜品编辑里做法分组、必选与加价（BW6）、套餐的一样标「可换」与差价（BW7）→ 排序（BW10）→ 批量下架、上架 → 删除与恢复
+//    菜品编辑里做法分组、必选与加价（BW6）、套餐的一样标「可换」与差价（BW7）→ 批量下架、上架 → 删除与恢复
 //    → 点单页（8.3.24 起是新版）的菜单上写着规格、套餐含哪几样 → 接口下单（规格、做法加价、加料、套餐换菜，合计对）
 //    → 子项单：套餐里在水吧做的一样单独出一张（开始做、出餐），套餐那一张写着进度 → 退主菜带加料（BW8）。都用接口核对
 //    （旧版点单的选做法对话框、旧版厨房屏 8.3.24 删了，店主 2026-12-03 QM10；新版的见 frontline-order / frontline-kitchen.spec.ts）。
@@ -135,23 +135,8 @@ test.describe('8.1.17 菜品补完', () => {
       await expect(page.getByTestId(`dish-combo-${SET}`)).toContainText(`${COLA}×1（可换 ${JUICE} +¥3）`);
       await expect(row(page, JUICE)).toContainText(`套餐「${SET}」里可换成的菜`);
 
-      // ④ 排序（BW10）：果吧这一类里把果盘乙挪到果盘甲前面
-      await page.getByTestId('dishes-sort').click();
-      await expect(page.getByTestId('dish-sort')).toBeVisible();
-      await page.getByTestId('dish-sort-slot').selectOption('fruit');
-      await expect(page.getByTestId(`dish-sort-row-${FRUIT_B}`)).toBeVisible();
-      // 这一类里可能还有别的菜：一格一格往上挪，挪到果盘甲前面为止
-      const order = async () => (await page.locator('[data-sort-row]').evaluateAll((rows) => rows.map((r) => r.getAttribute('data-testid')))).map((id) => id!.replace('dish-sort-row-', ''));
-      while ((await order()).indexOf(FRUIT_B) > (await order()).indexOf(FRUIT_A)) await page.getByTestId(`dish-sort-up-${FRUIT_B}`).click();
-      await expectFits(page);
-      await page.getByTestId('dish-sort-save').click();
-      await expect(page.getByText('「果吧」已排好')).toBeVisible();
-      const [a, b] = [await dishOf(page, FRUIT_A), await dishOf(page, FRUIT_B)];
-      expect(b.sort).not.toBeNull();
-      expect(b.sort!).toBeLessThan(a.sort!);
-      // 菜品表这一页按第一次取到的先后排（12-11，CY6）：排序以后照新的先后重排
+      // ④ 排序（BW10）菜品 SKU 表第 3 批 3a 删掉：菜的先后就是上传的菜品表里行的先后
       const listed = () => page.locator('[data-testid^="dish-row-"]').evaluateAll((rows) => rows.map((r) => r.getAttribute('data-testid')!.replace('dish-row-', '')));
-      await expect.poll(async () => (await listed()).indexOf(FRUIT_B) < (await listed()).indexOf(FRUIT_A)).toBe(true);
 
       // ⑤ 批量下架、上架：12-11 起点顶栏「多选」才出勾选框，批量做完留在多选里（CY5）；
       //    上下架以后这几道留在原处，不挪到「上架的在前」那一段去（CY6：挪了浏览器跟着滚，页面就跳了，店主 12-11 报的）

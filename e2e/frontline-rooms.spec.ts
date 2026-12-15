@@ -214,9 +214,7 @@ async function ensureParty(page: Page): Promise<number> {
     station = admin.stations.find((s) => s.name === '水吧')!;
   }
   await send(page, 'put', '/api/admin/dining/items', { items: [{ id: await ensureItem(page, DRINK), stationId: station.id }] });
-  const config = await getJson<{ outlets: Record<'water' | 'fruit', { categories: string[] | null }> }>(page, '/api/admin/room-order-config');
-  if (config.outlets.water.categories !== null && !config.outlets.water.categories.includes(DRINK.category))
-    await send(page, 'put', '/api/admin/room-order-config', { outlets: { ...config.outlets, water: { categories: null } } });
+  // 房间里能点什么：菜品 SKU 表第 2 批起看每道菜的出餐位置「其他包房」（水吧的菜默认能点），「房态点单能点的分类」设置第 3 批 3a 删掉
   let r = await cardBySpace(page, spaceId);
   if (r.usage) await send(page, 'post', `/api/usages/${r.usage.id}/cancel`, { clientKey: randomUUID(), reason: 'E2E：收掉上次留下的' });
   r = await cardBySpace(page, spaceId);

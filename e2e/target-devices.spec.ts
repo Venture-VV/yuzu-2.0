@@ -1251,16 +1251,11 @@ const PAGES: Record<PageKey, (page: Page) => Promise<void>> = {
     await expectOnScreen(page, ['dish-price-save', 'dish-price-new-standard', 'dish-price-new-premium', 'dish-price-reason']);
     await page.keyboard.press('Escape');
     await expect(page.getByTestId('dish-price-dialog')).toHaveCount(0);
-    // 8.1.17：套餐的一样标「可换」、能换成的菜与差价；排序弹窗；勾了几道出来的批量上下架
+    // 8.1.17：套餐的一样标「可换」、能换成的菜与差价；勾了几道出来的批量上下架（排序弹窗第 3 批 3a 删掉）
     await page.getByTestId(`dish-edit-${COMBO_DISH.name}`).click();
     await expect(page.getByTestId(`dish-combo-swaps-${TEA_PART}`)).toBeVisible();
     await expectFits(page);
     await expectOnScreen(page, [`dish-combo-swappable-${TEA_PART}`, `dish-combo-swap-diff-${TEA_PART}-杨枝甘露`]);
-    await page.keyboard.press('Escape');
-    await page.getByTestId('dishes-sort').click();
-    await expect(page.getByTestId('dish-sort')).toBeVisible();
-    await expectFits(page);
-    await expectOnScreen(page, ['dish-sort-slot', 'dish-sort-save']);
     await page.keyboard.press('Escape');
     // 12-11 起点顶栏「多选」才出勾选框（CY5）
     await page.getByTestId('dishes-multi').click();

@@ -9,7 +9,7 @@ import type { DishesBoard } from '../src/shared/dishes';
 import type { PriceCatalogOverview, PriceCatalogSet, PriceImportPreview } from '../src/shared/price-catalog';
 import { readXlsx } from '../src/server/lib/xlsx-read';
 import { priceSheet, priceWorkbook, type Row } from './price-workbook';
-import { api, setup, type TestContext } from './helpers';
+import { api, setup, type TestContext, setLegacyGroupStations } from './helpers';
 
 let ctx: TestContext;
 const station: Record<string, number> = {};
@@ -73,8 +73,7 @@ beforeAll(async () => {
     station[name] = Number(s!.id);
   }
   // 价目表新建的菜挂小类的默认档口：餐厅「餐饮」挂合成烤炉（主档口）
-  const r = await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/group-stations', { groupStations: { 'restaurant:餐饮': station['合成烤炉'] } });
-  expect(r.status, JSON.stringify(r.body)).toBe(200);
+  await setLegacyGroupStations(ctx, { 'restaurant:餐饮': station['合成烤炉']! });
 });
 afterAll(async () => ctx?.close());
 

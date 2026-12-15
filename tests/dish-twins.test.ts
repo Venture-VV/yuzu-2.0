@@ -12,7 +12,7 @@ import { slotKey } from '../src/shared/dining';
 import type { DishCleanupList, DishesBoard, DishRow } from '../src/shared/dishes';
 import { dishImportChanges, dishSectionsPeriods, dishTwinKey, widenedSalePeriods, type PriceCatalogEntry, type PriceCatalogOverview, type PriceImportPreview } from '../src/shared/price-catalog';
 import { priceSheet, priceWorkbook, type Row } from './price-workbook';
-import { api, setup, type TestContext } from './helpers';
+import { api, setup, type TestContext, setLegacyGroupStations } from './helpers';
 
 let ctx: TestContext;
 
@@ -58,7 +58,7 @@ const ok = (r: { status: number; body: unknown }) => expect(r.status, JSON.strin
 beforeAll(async () => {
   ctx = await setup();
   const [st] = await ctx.sql<{ id: number }[]>`INSERT INTO kitchen_stations (name) VALUES ('合成面档') RETURNING id`;
-  ok(await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/group-stations', { groupStations: { 'restaurant:餐饮': Number(st!.id) } }));
+  await setLegacyGroupStations(ctx, { 'restaurant:餐饮': st!.id });
 });
 afterAll(async () => ctx?.close());
 

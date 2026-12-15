@@ -31,7 +31,7 @@ import { minutesOf, parsePriceCatalog, roomNumbersOf, windowOf, yuanToCents } fr
 import { itemCategoryKey, itemCategoryTabs, matchesItemSearch } from '../src/shared/catalog';
 import type { Catalog } from '../src/shared/types';
 import type { DiningMenu } from '../src/shared/dining';
-import { api, setup, type TestContext } from './helpers';
+import { api, setup, type TestContext, setLegacyGroupStations } from './helpers';
 
 let ctx: TestContext;
 /** 用例里按名字取固定的操作编号（服务端要 UUID） */
@@ -46,8 +46,7 @@ const find = (p: { entries: PriceCatalogEntry[] }, name: string) => p.entries.fi
 /** 菜品理顺第 4 批（LS8）：价目表新建的菜挂小类的默认档口——给「餐厅 · 餐饮」设第一个在用的档口 */
 const setRestaurantStation = async () => {
   const [st] = await ctx.sql<{ id: number }[]>`SELECT id FROM kitchen_stations WHERE active ORDER BY sort_order, id LIMIT 1`;
-  const r = await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/group-stations', { groupStations: { 'restaurant:餐饮': Number(st!.id) } });
-  expect(r.status, JSON.stringify(r.body)).toBe(200);
+  await setLegacyGroupStations(ctx, { 'restaurant:餐饮': st!.id });
 };
 
 describe('价目表录入 第一批：数据模型与导入', () => {
