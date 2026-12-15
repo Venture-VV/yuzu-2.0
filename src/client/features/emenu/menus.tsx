@@ -47,12 +47,19 @@ function useRefreshMenus() {
 }
 
 /** 「分类与版面」顶上选哪一份菜单：默认平板现在用的那一份 */
-export function MenuPicker({ data, value, onChange }: { data: MenusData; value: number | null; onChange: (id: number) => void }) {
+export function MenuPicker({ data, value, onChange, disabled = false }: { data: MenusData; value: number | null; onChange: (id: number) => void; disabled?: boolean }) {
   if (data.menus.length === 0) return null;
   return (
     <label className="block">
       <span className="mb-1 block px-1 text-[12.5px] font-semibold text-ink-3">排哪一份菜单</span>
-      <Select className="h-11 font-semibold" value={value ?? ''} onChange={(e) => onChange(Number(e.target.value))} data-testid="emenu-admin-menu-picker">
+      <Select
+        className="h-11 font-semibold"
+        value={value ?? ''}
+        disabled={disabled}
+        title={disabled ? '先保存或放弃现在这个分类的改动，再换菜单' : undefined}
+        onChange={(e) => onChange(Number(e.target.value))}
+        data-testid="emenu-admin-menu-picker"
+      >
         {data.menus.map((m) => (
           <option key={m.id} value={m.id}>
             {m.name}

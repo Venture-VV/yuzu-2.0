@@ -369,7 +369,12 @@ function PagesTab({ data: all, apply, menuId: picked, onMenu, onOpenMenus }: { d
   const toast = useToast();
   // 电子菜单第 E2 批：分类属于一份菜单，这里只排选中的那一份（没选过用平板现在用的；升级前的服务端分类没有 menuId，全列）
   const menusQ = useEmenuMenus();
-  const menuId = picked ?? menusQ.data?.tabletMenuId ?? menusQ.data?.menus[0]?.id ?? null;
+  const wantedMenu = picked ?? menusQ.data?.tabletMenuId ?? menusQ.data?.menus[0]?.id ?? null;
+  // 手上有没保存的版面时不换菜单（#603 审查 P1：换了菜单这个分类就不在列表里了，草稿会被丢掉）：先保存或放弃，再换
+  const shownMenu = useRef<number | null>(wantedMenu);
+  const dirtyNow = useRef(false);
+  if (!dirtyNow.current) shownMenu.current = wantedMenu;
+  const menuId = shownMenu.current;
   const data = useMemo(() => ({ ...all, categories: all.categories.filter((c) => c.menuId === undefined || c.menuId === menuId) }), [all, menuId]);
   const qc = useQueryClient();
   // 店主 2026-12-13《品牌部菜单需求》：菜品管理上架、下架以后，选菜的下拉不用刷新页面就跟上（docs/EMENU_DISH_POOL_1213.md 第 4 节）。
@@ -407,6 +412,12 @@ function PagesTab({ data: all, apply, menuId: picked, onMenu, onOpenMenus }: { d
   const cat = data.categories.find((c) => c.id === selectedId) ?? data.categories[0] ?? null;
   // 没保存的改动：与门店系统现在的不一样，也与这份草稿照着排的那一份不一样（菜品理顺第 2 批：版面里「从平板撤下」改了门店系统的页）
   const dirty = !!draft && !!cat && draft.id === cat.id && !samePages(draft.pages, cat.pages) && !samePages(draft.pages, draft.base);
+  dirtyNow.current = dirty;
+  // 刚保存或放弃完（不再有没保存的改动）：换到要看的那一份菜单
+  const [, rerender] = useState(0);
+  useEffect(() => {
+    if (!dirty && shownMenu.current !== wantedMenu) rerender((n) => n + 1);
+  });
   // 换了分类、或门店系统里这个分类变了而这边没有没保存的改动：照门店系统的来
   if (cat && (!draft || draft.id !== cat.id || (draft.version !== cat.version && !dirty))) {
     setDraft({ id: cat.id, version: cat.version, pages: cat.pages, base: cat.pages });
@@ -487,7 +498,12 @@ function PagesTab({ data: all, apply, menuId: picked, onMenu, onOpenMenus }: { d
   return (
     <div className="grid gap-5 lg:grid-cols-[250px_minmax(0,1fr)]">
       <div className="h-fit space-y-3">
-        {menusQ.data && <MenuPicker data={menusQ.data} value={menuId} onChange={onMenu} />}
+        {menusQ.data && <MenuPicker data={menusQ.data} value={menuId} onChange={onMenu} disabled={dirty} />}
+        {dirty && wantedMenu !== menuId && (
+          <p className="px-1 text-[12.5px] text-clay" data-testid="emenu-admin-menu-held">
+            这个分类的版面还没保存：先保存或放弃，再换菜单
+          </p>
+        )}
         <Button
           variant="secondary"
           className="min-h-11 w-full"
