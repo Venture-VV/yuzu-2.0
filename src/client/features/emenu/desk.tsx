@@ -12,6 +12,8 @@ import { tableGroups, type TabletMenus, type TabletResume, type TabletTable, typ
 import { api, errorMessage } from '../../lib/api';
 import { useLivePoll } from '../../lib/livePoll';
 import { cn } from '../../lib/utils';
+import { Dialog } from '../../components/Overlay';
+import { LoadFailed } from '../../components/LoadFailed';
 import { loadDesk, saveDesk } from './store';
 
 /** 选桌页多久没人动自动锁（MU9） */
@@ -125,9 +127,9 @@ export function TableDesk({ locked, onLock, onMenu, onPick }: DeskProps) {
         </button>
       </div>
       {menusQ.isError ? (
-        <p className="p-6 text-[15px] text-clay" role="alert">
+        <LoadFailed className="m-6" title="这一餐的菜单没取回来" onRetry={() => void menusQ.refetch()} retrying={menusQ.isFetching} testId="emenu-desk-menus-failed">
           {errorMessage(menusQ.error)}
-        </p>
+        </LoadFailed>
       ) : !menusQ.data ? (
         <p className="p-6 text-[15px] text-black/60">正在取这一餐的菜单…</p>
       ) : chosen === null ? (
@@ -316,9 +318,14 @@ function TablePicker({
           data-testid="emenu-desk-search"
         />
       </div>
-      {(q.isError || error) && (
+      {q.isError && !q.data && (
+        <LoadFailed className="mx-5" title="桌台没取回来" onRetry={() => void q.refetch()} retrying={q.isFetching} testId="emenu-desk-tables-failed">
+          {errorMessage(q.error)}
+        </LoadFailed>
+      )}
+      {error && (
         <p className="px-5 text-[15px] text-clay" role="alert" data-testid="emenu-desk-error">
-          {error ?? errorMessage(q.error)}
+          {error}
         </p>
       )}
       <div className="grid min-h-0 flex-1 auto-rows-min grid-cols-3 gap-3 overflow-y-auto px-5 pb-5 sm:grid-cols-4 lg:grid-cols-6">
@@ -351,30 +358,24 @@ function TablePicker({
           );
         })}
       </div>
-      {choosing && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" role="dialog" aria-label={`桌 ${choosing.table.name} 接着给哪张手牌点`}>
-          <div className="w-[min(360px,90vw)] space-y-3 rounded-2xl bg-card p-5">
-            <div className="text-[17px] font-semibold">桌 {choosing.table.name}：给哪张手牌接着点？</div>
-            {choosing.info.tags.map((tag) => (
-              <button
-                key={tag.visitId}
-                type="button"
-                className="tap relative min-h-12 w-full rounded-lg border border-black/15 text-[17px]"
-                onClick={() => {
-                  setChoosing(null);
-                  onPick(choosing.table, { info: choosing.info, tag });
-                }}
-                data-testid={`emenu-desk-tag-${tag.code}`}
-              >
-                {tag.code}
-              </button>
-            ))}
-            <button type="button" className="tap relative min-h-11 w-full text-[15px] text-black/60" onClick={() => setChoosing(null)}>
-              取消
+      <Dialog open={!!choosing} onClose={() => setChoosing(null)} title={choosing ? `桌 ${choosing.table.name}：给哪张手牌接着点？` : ''} width="max-w-sm">
+        <div className="space-y-3">
+          {choosing?.info.tags.map((tag) => (
+            <button
+              key={tag.visitId}
+              type="button"
+              className="tap relative min-h-12 w-full rounded-lg border border-black/15 text-[17px]"
+              onClick={() => {
+                setChoosing(null);
+                onPick(choosing.table, { info: choosing.info, tag });
+              }}
+              data-testid={`emenu-desk-tag-${tag.code}`}
+            >
+              {tag.code}
             </button>
-          </div>
+          ))}
         </div>
-      )}
+      </Dialog>
     </div>
   );
 }
