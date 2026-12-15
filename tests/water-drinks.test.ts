@@ -2,7 +2,8 @@
 //   · 导出「水吧饮品表」（?outlet=water）：只有水吧的饮品，最后两列温度、糖度；上传只改水吧，别处的菜一道不动（SM21）；
 //   · 表里写「冷/热+2」「正常糖 / 少糖」：整理成标准写法，换掉这杯的温度、糖度（必选、第一个默认），别的做法（规格）留着；
 //   · 别处的菜填了温度、糖度，写法不对，和规格重名：整份不生效；新饮品连温度、糖度一起建；
-//   · 退回上一份：温度、糖度改回上传前；以前导出的表（没有这两列）不动做法。
+//   · 退回上一份：温度、糖度改回上传前；以前导出的表（没有这两列）不动做法；
+//   · 店主自己的表（SM43）：编码空着的按菜名对上现有的饮品（不当新菜、不报重名），问题在弹窗里就地改、拿掉一行、表里没有的留着在售。
 // 全部是合成数据。
 
 import { randomUUID } from 'node:crypto';
@@ -59,12 +60,13 @@ function sheetFile(header: string[], rows: Record<string, string | number>[]) {
 }
 
 const preview = (file: object) => api<DishSheetPreview>(ctx.app, ctx.owner, 'POST', '/api/dining/dishes/sheet/preview', file);
-const apply = (p: DishSheetPreview) =>
+const apply = (p: DishSheetPreview, keep: number[] = p.kept.map((k) => k.itemId)) =>
   api<DishSheetApplyResult & { replayed: boolean }>(ctx.app, ctx.owner, 'POST', '/api/dining/dishes/sheet', {
     clientKey: randomUUID(),
     fileName: p.fileName,
     rows: p.rows,
     exportedAt: p.exportedAt,
+    keep,
     digest: p.digest,
   });
 const detailsOf = (p: DishSheetPreview, name: string) => p.changes.find((c) => c.name === name)?.details.join('；') ?? '';
@@ -245,5 +247,95 @@ describe('水吧饮品表：上传', () => {
     expect((await apply(p.body)).status).toBe(200);
     expect(await methodsOf('杨枝甘露')).toEqual(before);
     expect((await dishOf('杨枝甘露')).prices).toEqual([{ tier: 'standard', price: 2300 }]);
+  });
+});
+
+describe('店主自己的表与弹窗里就地改（SM43）', () => {
+  it('编码空着：按菜名对上现有的饮品（下架了的重新上架），不当新菜、不报重名；别的行按编码认走了的那道不算', async () => {
+    const { header, records } = await exported('?outlet=water');
+    const codes = Object.fromEntries(records.map((r) => [r['菜品名称'], r['SKU编码']]));
+    expect(codes['柠檬茶']).toMatch(/\S/);
+    // 柠檬茶按编码改了名，另一行编码空着、叫原来的名字：是新的一杯
+    const renamed = records.map((r) => ({ ...r }));
+    renamed.find((r) => r['菜品名称'] === '柠檬茶')!['菜品名称'] = '柠檬茶（大杯）';
+    renamed.push({ ...records.find((r) => r['菜品名称'] === '柠檬茶')!, SKU编码: '' });
+    const pr = await preview(sheetFile(header, renamed));
+    expect(pr.status, JSON.stringify(pr.body)).toBe(200);
+    expect(pr.body.issues).toEqual([]);
+    expect(pr.body.changes.filter((c) => c.kind === 'new').map((c) => c.name)).toEqual(['柠檬茶']);
+
+    // 编码全空着（照自己的表抄的），再加一行下架了的芒果冰沙
+    const mine: Record<string, string>[] = records.map((r) => ({ ...r, SKU编码: '' }));
+    mine.push({ 菜品名称: '芒果冰沙', 分类: '水果茶', 中: '√', 晚: '√', 三楼水吧区: '√', 档口1: '水吧台', '售价(元)': '18', 温度: '冰沙', 糖度: '' });
+    const p = await preview(sheetFile(header, mine));
+    expect(p.status, JSON.stringify(p.body)).toBe(200);
+    expect(p.body.issues).toEqual([]);
+    expect(p.body.counts).toMatchObject({ new: 0, stop: 0, resume: 1 });
+    expect(p.body.notes.map((n) => n.message)).toContain(`编码空着的 ${records.length + 1} 行按菜名对上了现有的菜：改这几道，不新加（变更清单里写着编码）`);
+    const mango = p.body.changes.find((c) => c.name === '芒果冰沙')!;
+    expect(mango.kind).toBe('resume');
+    expect(mango.code).toMatch(/\S/);
+    expect((await apply(p.body)).status).toBe(200);
+    expect((await dishOf('芒果冰沙')).active).toBe(true);
+    const names = (await api<DishesBoard>(ctx.app, ctx.owner, 'GET', '/api/dining/dishes')).body.dishes.map((d) => d.name);
+    expect(names.filter((n) => n === '芒果冰沙')).toHaveLength(1);
+  });
+
+  it('问题指着哪一格；弹窗里改了那一格、拿掉不要的行，重新核对就过，生效的是改过的', async () => {
+    const { header, records } = await exported('?outlet=water');
+    const rows = records.map((r) => ({ ...r }));
+    rows.find((r) => r['菜品名称'] === '柠檬茶')!['档口1'] = '';
+    rows.push({ 菜品名称: '芋圆奶茶', 分类: '手作饮料', 中: '√', 三楼水吧区: '√', 档口1: '水吧台', '售价(元)': 'abc', 温度: '冷/热/冷', 糖度: '' });
+    rows.push({ 菜品名称: '', 分类: '手作饮料' });
+    const no = (name: string) => rows.findIndex((r) => r['菜品名称'] === name) + 3;
+    const junk = rows.length + 2;
+    const file = sheetFile(header, rows);
+    const p = await preview(file);
+    expect(p.status, JSON.stringify(p.body)).toBe(200);
+    const at = (row: number) => p.body.issues.filter((i) => i.row === row).map((i) => i.field);
+    expect(at(no('柠檬茶'))).toEqual(['station']);
+    expect(at(no('芋圆奶茶')).sort()).toEqual(['price', 'temp']);
+    expect(at(junk)).toContain('name');
+    expect(p.body.stations).toContain('水吧台');
+    expect(p.body.zoneNames).toContain('三楼水吧区');
+
+    // 只改了一格还有问题的照报；改成看不懂的售价照样拦
+    const half = await preview({ ...file, fixes: [{ row: no('芋圆奶茶'), price: '十九' }] });
+    expect(half.body.issues.find((i) => i.row === no('芋圆奶茶') && i.field === 'price')?.message).toContain('售价「十九」看不懂');
+
+    const fixes = [
+      { row: no('柠檬茶'), station: '水吧台' },
+      { row: no('芋圆奶茶'), price: '19', temp: '冷 / 热' },
+      { row: junk, skip: true },
+    ];
+    const ok = await preview({ ...file, fixes });
+    expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+    expect(ok.body.issues).toEqual([]);
+    expect(ok.body.counts).toMatchObject({ new: 1, stop: 0 });
+    expect(ok.body.rows.some((r) => r.row === junk)).toBe(false);
+    expect(ok.body.rows.find((r) => r.name === '芋圆奶茶')).toMatchObject({ price: 1900, temp: '冷/热' });
+    expect((await apply(ok.body)).status).toBe(200);
+    expect((await dishOf('芋圆奶茶')).prices).toEqual([{ tier: 'standard', price: 1900 }]);
+    expect(await methodsOf('芋圆奶茶')).toEqual({ groups: ['温度（必选）'], options: ['温度:冷', '温度:热'] });
+    expect((await dishOf('柠檬茶')).stationId).toBe(station['水吧台']);
+  });
+
+  it('表里没有的饮品点「留着在售」：不停售；提交的和预览的不一样（没带上）整笔拒绝', async () => {
+    const { header, records } = await exported('?outlet=water');
+    const mango = await dishOf('杨枝甘露');
+    const file = sheetFile(
+      header,
+      records.filter((r) => r['菜品名称'] !== '杨枝甘露'),
+    );
+    const p = await preview(file);
+    expect(p.body.changes.find((c) => c.kind === 'stop')).toMatchObject({ name: '杨枝甘露', itemId: mango.id });
+    const kept = await preview({ ...file, keep: [mango.id] });
+    expect(kept.body.issues).toEqual([]);
+    expect(kept.body.counts.stop).toBe(0);
+    expect(kept.body.kept).toEqual([{ itemId: mango.id, code: expect.stringMatching(/\S/), name: '杨枝甘露' }]);
+    expect(code(await apply(kept.body, []))).toBe('IMPORT_CHANGED');
+    // 表里和现在一样、只是留着：没有要改的
+    expect(code(await apply(kept.body))).toBe('IMPORT_NOTHING');
+    expect((await dishOf('杨枝甘露')).active).toBe(true);
   });
 });

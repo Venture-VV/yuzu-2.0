@@ -2,6 +2,8 @@
 //   · 选文件直接预览（只读）：有问题的整份不生效，逐行写哪一行、哪道菜、什么问题；没问题的列变更清单（新增、修改、停售、重新上架）；
 //   · 确认后一次生效：照菜品维护的老办法带操作编号，没收到结果的进「结果待确认」（类型 sheet），在菜品表上方查回、重提或作废；
 //   · 上传记录：最近一次没退过的能整份退回上一份（先看要改什么，再确认）。
+//   · 有问题的就在弹窗里改（SM43，店主 2026-12-15「应该在这个弹窗里全部都弄好」）：每处问题下面给那一格的输入框，
+//     一行不要了能拿掉，表里没有的菜能点「留着在售」；只改这一次上传，选的文件不变。编码空着的按菜名对上现有的菜。
 
 import { useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
@@ -14,7 +16,9 @@ import {
   type DishSheetApplyResult,
   type DishSheetChange,
   type DishSheetChangeKind,
+  type DishSheetFix,
   type DishSheetPreview,
+  type DishSheetRow,
   type DishSheetUpload,
 } from '@shared/dish-sheet';
 import { DINING_OUTLET_LABELS } from '@shared/dining';
@@ -29,6 +33,7 @@ import { Badge, Button, ConfirmCheck, Notice, Skeleton } from '../../components/
 import { StatusChip } from './DishChips';
 import { dishesKey } from './dishQueries';
 import { sendDishOp } from './dishPendingStore';
+import { IssueFixList, splitIssues, type FixDraft } from './DishSheetFixes';
 
 export const DISH_SHEET_URL = '/api/dining/dishes/sheet';
 
@@ -43,31 +48,111 @@ const hasWork = (p: DishSheetPreview) => p.changes.length > 0 || p.reordered > 0
 /** 写入按钮为什么点不了（店主 2026-12-11：按钮常驻、灰着写原因） */
 function blockedReason(p: DishSheetPreview | null, checked: boolean): string | null {
   if (!p) return '先选文件，看过要改什么';
-  if (p.issues.length > 0) return `有 ${p.issues.length} 处要先在表里改好（有一处问题整份不生效）`;
+  if (p.issues.length > 0) {
+    return splitIssues(p).other.length === 0
+      ? `有 ${p.issues.length} 处要先改好：直接在上面改，改好点「按改的重新核对」（有一处问题整份不生效）`
+      : `有 ${p.issues.length} 处要先改好（有一处问题整份不生效）`;
+  }
   if (!hasWork(p)) return '表里和现在一样，没有要改的';
   if (p.counts.stop > 0 && !checked) return `表里没有的 ${p.counts.stop} 道菜会停售：先勾上面的「我已核对」`;
   if (!checked) return '先勾上面的「我已核对」';
   return null;
 }
 
-function Changes({ preview }: { preview: DishSheetPreview }) {
+/** onKeep：上传时表里没有的菜点「留着在售」（SM43）；退回不给 */
+function Changes({ preview, onKeep, busy }: { preview: DishSheetPreview; onKeep?: (ids: number[]) => void; busy?: boolean }) {
   const list = [...preview.changes].sort((a, b) => KIND_ORDER[a.kind] - KIND_ORDER[b.kind] || (a.row ?? 0) - (b.row ?? 0));
   if (list.length === 0) return null;
+  const stops = list.flatMap((c) => (c.kind === 'stop' && c.itemId ? [c.itemId] : []));
   return (
-    <ul className="max-h-72 divide-y divide-line/70 overflow-y-auto overscroll-contain rounded-lg border border-line bg-card text-[13px]" data-testid="dish-sheet-changes">
-      {list.map((c: DishSheetChange, k) => (
-        <li key={k} className="space-y-0.5 px-4 py-2 [overflow-wrap:anywhere]">
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <Badge tone={KIND_TONE[c.kind]}>{DISH_SHEET_CHANGE_LABELS[c.kind]}</Badge>
-            {c.row !== null && <span className="num text-ink-3">第 {c.row} 行</span>}
-            <span className="font-semibold">{c.name}</span>
-            {c.code && <span className="num text-ink-3">{c.code}</span>}
-            {c.editedSinceExport && <span className="text-[12px] font-semibold text-clay">导出以后改过</span>}
-          </div>
-          {c.details.length > 0 && <p className="text-[12.5px] text-ink-3">{c.details.join('；')}</p>}
-        </li>
+    <>
+      {onKeep && stops.length > 0 && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px]">
+          <span className="font-semibold text-clay">表里没有的 {stops.length} 道会停售（不删，能再上架）；不想停的点「留着在售」</span>
+          {stops.length > 1 && (
+            <Button size="sm" className="min-h-11" disabled={busy} onClick={() => onKeep(stops)} data-testid="dish-sheet-keep-all">
+              全部留着在售
+            </Button>
+          )}
+        </div>
+      )}
+      <ul className="max-h-72 divide-y divide-line/70 overflow-y-auto overscroll-contain rounded-lg border border-line bg-card text-[13px]" data-testid="dish-sheet-changes">
+        {list.map((c: DishSheetChange, k) => (
+          <li key={k} className="space-y-0.5 px-4 py-2 [overflow-wrap:anywhere]">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <Badge tone={KIND_TONE[c.kind]}>{DISH_SHEET_CHANGE_LABELS[c.kind]}</Badge>
+              {c.row !== null && <span className="num text-ink-3">第 {c.row} 行</span>}
+              <span className="font-semibold">{c.name}</span>
+              {c.code && <span className="num text-ink-3">{c.code}</span>}
+              {c.editedSinceExport && <span className="text-[12px] font-semibold text-clay">导出以后改过</span>}
+              {onKeep && c.kind === 'stop' && c.itemId && (
+                <Button size="sm" className="ml-auto min-h-11" disabled={busy} onClick={() => onKeep([c.itemId!])} data-testid={`dish-sheet-keep-${c.itemId}`}>
+                  留着在售
+                </Button>
+              )}
+            </div>
+            {c.details.length > 0 && <p className="text-[12.5px] text-ink-3">{c.details.join('；')}</p>}
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}
+
+/** 在弹窗里改了什么（SM43）：拿掉的行、留着在售的菜，能一处处撤销或全部撤销 */
+function LocalEdits({
+  preview,
+  fixes,
+  labels,
+  busy,
+  onUnskip,
+  onUnkeep,
+  onReset,
+}: {
+  preview: DishSheetPreview;
+  fixes: Record<number, DishSheetFix>;
+  labels: Record<number, string>;
+  busy: boolean;
+  onUnskip: (row: number) => void;
+  onUnkeep: (id: number) => void;
+  onReset: () => void;
+}) {
+  const all = Object.values(fixes);
+  const skipped = all.filter((f) => f.skip);
+  const edited = all.length - skipped.length;
+  if (all.length === 0 && preview.kept.length === 0) return null;
+  return (
+    <div className="space-y-2 rounded-lg border border-line bg-paper px-4 py-3 text-[13px]" data-testid="dish-sheet-local">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <span className="font-semibold">
+          在这里{[edited ? `改了 ${edited} 行` : '', skipped.length ? `拿掉 ${skipped.length} 行` : '', preview.kept.length ? `留着在售 ${preview.kept.length} 道` : ''].filter(Boolean).join('、')}
+        </span>
+        <span className="text-ink-3">只改这一次上传，选的文件不变；下次再传先导出新表</span>
+        <Button size="sm" variant="ghost" className="ml-auto min-h-11" disabled={busy} onClick={onReset} data-testid="dish-sheet-local-reset">
+          全部撤销
+        </Button>
+      </div>
+      {skipped.map((f) => (
+        <div key={f.row} className="flex flex-wrap items-center gap-x-2" data-testid={`dish-sheet-skipped-${f.row}`}>
+          <span className="num text-ink-3">第 {f.row} 行</span>
+          <span className="font-semibold">{labels[f.row] || '（没写菜名）'}</span>
+          <span className="text-ink-3">不要了</span>
+          <Button size="sm" variant="ghost" className="min-h-11" disabled={busy} onClick={() => onUnskip(f.row)}>
+            撤销
+          </Button>
+        </div>
       ))}
-    </ul>
+      {preview.kept.map((k) => (
+        <div key={k.itemId} className="flex flex-wrap items-center gap-x-2" data-testid={`dish-sheet-kept-${k.itemId}`}>
+          <span className="font-semibold">{k.name}</span>
+          {k.code && <span className="num text-ink-3">{k.code}</span>}
+          <span className="text-ink-3">表里没有，留着在售</span>
+          <Button size="sm" variant="ghost" className="min-h-11" disabled={busy} onClick={() => onUnkeep(k.itemId)} data-testid={`dish-sheet-unkeep-${k.itemId}`}>
+            还是停售
+          </Button>
+        </div>
+      ))}
+    </div>
   );
 }
 
@@ -153,6 +238,11 @@ export function DishSheetDialog({ open, onClose, onDone }: { open: boolean; onCl
   const [busy, setBusy] = useState<'read' | 'preview' | 'apply' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
+  // 弹窗里改的（SM43）：核对过的修改、还没核对的、拿掉的行叫什么、留着在售的菜
+  const [fixes, setFixes] = useState<Record<number, DishSheetFix>>({});
+  const [drafts, setDrafts] = useState<Record<number, FixDraft>>({});
+  const [labels, setLabels] = useState<Record<number, string>>({});
+  const [keep, setKeep] = useState<number[]>([]);
   const selection = useRef(0);
   const reset = () => {
     selection.current += 1;
@@ -161,13 +251,21 @@ export function DishSheetDialog({ open, onClose, onDone }: { open: boolean; onCl
     setChecked(false);
     setBusy(null);
     setError(null);
+    setFixes({});
+    setDrafts({});
+    setLabels({});
+    setKeep([]);
   };
   useResetOnOpen(open, reset);
-  const runPreview = async (f: LoadedTable, ticket: number) => {
+  const runPreview = async (f: LoadedTable, ticket: number, nextFixes: Record<number, DishSheetFix> = fixes, nextKeep: number[] = keep) => {
     setBusy('preview');
     setError(null);
     try {
-      const result = await api.post<DishSheetPreview>(DISH_SHEET_URL + '/preview', { fileName: f.fileName, csv: f.csv, xlsxBase64: f.xlsxBase64 }, { timeoutMs: 60_000 });
+      const result = await api.post<DishSheetPreview>(
+        DISH_SHEET_URL + '/preview',
+        { fileName: f.fileName, csv: f.csv, xlsxBase64: f.xlsxBase64, fixes: Object.values(nextFixes), keep: nextKeep },
+        { timeoutMs: 60_000 },
+      );
       if (selection.current !== ticket) return;
       setPreview(result);
       setChecked(false);
@@ -186,13 +284,35 @@ export function DishSheetDialog({ open, onClose, onDone }: { open: boolean; onCl
       const loaded = await loadTableFile(picked);
       if (selection.current !== ticket) return;
       setFile(loaded);
-      await runPreview(loaded, ticket);
+      await runPreview(loaded, ticket, {}, []);
     } catch (e) {
       if (selection.current === ticket) {
         setError(errorMessage(e));
         setBusy(null);
       }
     }
+  };
+  // 改了以后按文件 + 修改重新核对；修改先记下（核对失败也不丢），没核对的清掉
+  const recheck = (nextFixes: Record<number, DishSheetFix>, nextKeep: number[]) => {
+    if (!file) return;
+    setFixes(nextFixes);
+    setKeep(nextKeep);
+    void runPreview(file, selection.current, nextFixes, nextKeep);
+  };
+  const applyDrafts = () => {
+    const next = { ...fixes };
+    for (const [row, d] of Object.entries(drafts)) next[Number(row)] = { ...next[Number(row)], ...d, row: Number(row) };
+    setDrafts({});
+    recheck(next, keep);
+  };
+  const skipRow = (row: DishSheetRow) => {
+    setLabels((l) => ({ ...l, [row.row]: row.name }));
+    setDrafts(({ [row.row]: _, ...rest }) => rest);
+    recheck({ ...fixes, [row.row]: { row: row.row, skip: true } }, keep);
+  };
+  const unskip = (row: number) => {
+    const { [row]: _, ...rest } = fixes;
+    recheck(rest, keep);
   };
   const blocked = blockedReason(preview, checked);
   const apply = async () => {
@@ -207,7 +327,7 @@ export function DishSheetDialog({ open, onClose, onDone }: { open: boolean; onCl
         itemId: null,
         method: 'post',
         url: DISH_SHEET_URL,
-        body: { clientKey: key, fileName: file.fileName, rows: preview.rows, exportedAt: preview.exportedAt, digest: preview.digest },
+        body: { clientKey: key, fileName: file.fileName, rows: preview.rows, exportedAt: preview.exportedAt, keep: preview.kept.map((k) => k.itemId), digest: preview.digest },
         summary: `上传菜品表 ${file.fileName}`.slice(0, 120),
         staffName: session.staff.displayName,
       });
@@ -248,7 +368,7 @@ export function DishSheetDialog({ open, onClose, onDone }: { open: boolean; onCl
               disabled={!file || busy === 'apply' || busy === 'read'}
               loading={busy === 'preview'}
               icon={<FileSearch className="size-4" />}
-              onClick={() => file && void runPreview(file, selection.current)}
+              onClick={applyDrafts}
               data-testid="dish-sheet-preview"
             >
               重新核对
@@ -269,7 +389,9 @@ export function DishSheetDialog({ open, onClose, onDone }: { open: boolean; onCl
       >
         <div className="space-y-3" data-testid="dish-sheet">
           <ul className="list-disc space-y-0.5 pl-5 text-[12.5px] leading-relaxed text-ink-3">
-            <li>SKU 编码别改；新菜编码空着，上传后发号。表里没有的菜停售（只看表里出现的餐厅 / 水吧 / 果吧那几处），不删。</li>
+            <li>
+              SKU 编码别改；编码空着的按菜名对上现有的菜，对不上的当新菜，上传后发号。表里没有的菜停售（只看表里出现的餐厅 / 水吧 / 果吧那几处），不删，不想停的点「留着在售」。有问题的直接在下面改。
+            </li>
             <li>出餐时间、出餐位置写「√」；档口1 必填，档口2、档口3 是同时出单档口。售价写元；新菜空着先记成草稿。一次最多 {MAX_DISH_SHEET_ROWS} 行。</li>
             <li>
               水吧饮品的温度、糖度在最后两列，几种用「/」隔开，如「正常冰/少冰/少少冰/去冰」「冰沙」「冷/热」，第一个是默认；空着 =
@@ -318,8 +440,32 @@ export function DishSheetDialog({ open, onClose, onDone }: { open: boolean; onCl
           {preview && (
             <section className="space-y-3" data-testid="dish-sheet-result">
               <Summary preview={preview} />
-              <IssueList items={preview.issues} tone="clay" testId="dish-sheet-issues" />
-              <Changes preview={preview} />
+              <IssueFixList
+                preview={preview}
+                drafts={drafts}
+                busy={busy !== null}
+                onDraft={(row, patch) => setDrafts((d) => ({ ...d, [row]: { ...d[row], ...patch } }))}
+                onSkip={skipRow}
+                onRecheck={applyDrafts}
+              />
+              <LocalEdits
+                preview={preview}
+                fixes={fixes}
+                labels={labels}
+                busy={busy !== null}
+                onUnskip={unskip}
+                onUnkeep={(id) =>
+                  recheck(
+                    fixes,
+                    keep.filter((x) => x !== id),
+                  )
+                }
+                onReset={() => {
+                  setDrafts({});
+                  recheck({}, []);
+                }}
+              />
+              <Changes preview={preview} busy={busy !== null} onKeep={(ids) => recheck(fixes, [...new Set([...keep, ...ids])])} />
               {preview.notes.length > 0 && (
                 <>
                   <p className="text-[12.5px] font-semibold text-ink-2">提醒（不拦）</p>
