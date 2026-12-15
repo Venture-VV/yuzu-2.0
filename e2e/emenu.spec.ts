@@ -425,14 +425,16 @@ test.describe('8.0.10 点餐系统 · 平板电子菜单', () => {
 
       // ⑤ 选桌页（电子菜单第 E3、E4 批）：小周输点单密码解锁 → 这一餐有几份菜单的选平板用的那一份 → 点一张空的收费桌交给客人
       await unlockDesk(pad, pin);
-      const menuPick = pad.getByTestId(`emenu-desk-menu-${prep.menuId}`);
-      await expect(pad.getByTestId('emenu-desk-menu-name').or(menuPick)).toBeVisible();
-      if (await menuPick.isVisible()) await menuPick.click();
       const deskTables = await getJson<TabletTables>(pad, `/api/emenu/tables?menu=${prep.menuId}`);
       expect(deskTables.tables.find((t) => t.name === TABLET_TABLE)).toMatchObject({ state: 'free', buffet: false });
       const table = TABLET_TABLE;
       tableUsed = table;
-      await pad.getByTestId(`emenu-desk-table-${table}`).click();
+      // 等这一餐的菜单取回来：别的用例建过菜单的库里要先选一份（取回来之前两样都还没有，不能当成「不用选」）
+      const menuPick = pad.getByTestId(`emenu-desk-menu-${prep.menuId}`);
+      const tableKey = pad.getByTestId(`emenu-desk-table-${table}`);
+      await expect(tableKey.or(menuPick)).toBeVisible();
+      if (await menuPick.isVisible()) await menuPick.click();
+      await tableKey.click();
       // 欢迎页：桌号带上了；手牌用键盘打（扫码枪也是这样进来的），人数用弹窗上的数字键盘
       await pad.getByTestId('emenu-start').click();
       await expect(pad.getByTestId('emenu-ask')).toBeVisible();
