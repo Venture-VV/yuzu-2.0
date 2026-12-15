@@ -58,7 +58,8 @@ const items = async (sessionId: number) =>
   ).map((r) => ({ ...r, id: Number(r.id), doneBy: r.doneBy === null ? null : Number(r.doneBy) }));
 const itemOf = async (sessionId: number, name: string) => (await items(sessionId)).find((r) => r.name === name)!;
 const pending = async (sessionId: number) => (await api(ctx.app, ctx.clerk, 'GET', `/api/dining/tables/sessions/${sessionId}`)).body.pending as PendingDish[];
-const rush = (id: number) => api<{ ok: boolean; slips: number | null; error?: { code: string } }>(ctx.app, ctx.clerk, 'POST', `/api/dining/items/${id}/rush`, {});
+const rush = (id: number, clientKey: string = randomUUID(), body: object = { clientKey }) =>
+  api<{ ok: boolean; slips: number | null; error?: { code: string } }>(ctx.app, ctx.clerk, 'POST', `/api/dining/items/${id}/rush`, body);
 const changeSlips = async (orderNo: string, kind: string) =>
   Number((await ctx.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM kitchen_tickets WHERE order_no = ${orderNo} AND kind = 'change' AND change_kind = ${kind}`)[0]!.n);
 /** 把排好的厨房单交给打印机，返回这一轮打出来的（原单交出去了，催单、起菜才补小单） */
@@ -112,7 +113,7 @@ beforeAll(async () => {
     ],
     roomSet: { minGuests: 2, maxGuests: 6 },
   });
-  for (const name of ['A1', 'A2', 'A3', 'A4', 'A5', 'A6', 'A7']) {
+  for (const name of ['A1', 'A2', 'A3', 'A4', 'A5', 'A6', 'A7', 'A8']) {
     const r = await api(ctx.app, ctx.owner, 'POST', '/api/admin/dining/tables', { name, area: '散桌', seats: 6 });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     table[name] = r.body.tables.find((t: { name: string }) => t.name === name).id;
@@ -192,6 +193,48 @@ describe('厨房屏停用（默认）', () => {
     const late = await rush(meat.id);
     expect(late.status).toBe(409);
     expect(await changeSlips(meat.orderNo, 'rush')).toBe(1);
+  });
+
+  it('催单带操作编号：回包丢了原样重提、同时提两次，都只记一次、只打一张；编号用在别的菜上拒绝（#599 Codex 审查）', async () => {
+    const session = await openAndOrder('A8', [
+      { itemId: dish['红烧肉']!, quantity: 1 },
+      { itemId: dish['柠檬水']!, quantity: 1 },
+    ]);
+    await print();
+    const meat = await itemOf(session, '红烧肉');
+    const water = await itemOf(session, '柠檬水');
+    // 没带编号的不收（旧页面没刷新）
+    expect((await rush(meat.id, '', {})).status).toBe(400);
+    expect(await changeSlips(meat.orderNo, 'rush')).toBe(0);
+
+    // 同一个编号同时提两次：一次催上、一次拿回同样的结果
+    const key = randomUUID();
+    const both = await Promise.all([rush(meat.id, key), rush(meat.id, key)]);
+    expect(both.map((x) => x.status)).toEqual([200, 200]);
+    expect(both.map((x) => x.body.slips)).toEqual([1, 1]);
+    expect(await changeSlips(meat.orderNo, 'rush')).toBe(1);
+    expect((await itemOf(session, '红烧肉')).rushCount).toBe(1);
+
+    // 回包丢了、过一会儿原样重提：拿回原来的结果，不多记、不多打
+    const again = await rush(meat.id, key);
+    expect(again.status, JSON.stringify(again.body)).toBe(200);
+    expect(again.body.slips).toBe(1);
+    expect(await changeSlips(meat.orderNo, 'rush')).toBe(1);
+    expect((await itemOf(session, '红烧肉')).rushCount).toBe(1);
+    expect((await print()).filter((t) => t.includes('催 单'))).toHaveLength(1);
+    // 上了菜以后原样重提那一次：照样拿回原来的结果（按编号查回排在最前）
+    expect((await api(ctx.app, ctx.clerk, 'POST', `/api/kitchen/items/${meat.id}/serve`, { from: 'done' })).status).toBe(200);
+    expect((await rush(meat.id, key)).body.slips).toBe(1);
+
+    // 同一个编号用在别的菜上：拒绝，那道菜不记
+    const other = await rush(water.id, key);
+    expect(other.status).toBe(409);
+    expect(other.body.error?.code).toBe('IDEMPOTENCY_CONFLICT');
+    expect((await itemOf(session, '柠檬水')).rushCount).toBe(0);
+    // 新编号再催一次是第二次
+    const second = await rush(water.id);
+    expect(second.status, JSON.stringify(second.body)).toBe(200);
+    expect((await itemOf(session, '柠檬水')).rushCount).toBe(1);
   });
 
   it('没配打印机的档口：催单记了次数，打不出来（返回 0 张）', async () => {

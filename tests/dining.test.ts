@@ -163,8 +163,8 @@ describe('点单与厨房出品', () => {
     const v = await enter();
     await order(v.id, [{ itemId: item['宫保鸡丁']!, quantity: 1 }], 4800);
     const [k] = await itemsOf(v.id);
-    expect((await api(ctx.app, ctx.clerk, 'POST', `/api/dining/items/${k!.id}/rush`)).status).toBe(200);
-    expect((await api(ctx.app, ctx.clerk, 'POST', `/api/dining/items/${k!.id}/rush`)).status).toBe(200);
+    expect((await api(ctx.app, ctx.clerk, 'POST', `/api/dining/items/${k!.id}/rush`, { clientKey: randomUUID() })).status).toBe(200);
+    expect((await api(ctx.app, ctx.clerk, 'POST', `/api/dining/items/${k!.id}/rush`, { clientKey: randomUUID() })).status).toBe(200);
     expect((await itemsOf(v.id))[0]!.rushCount).toBe(2);
     expect((await act(k!.id, 'start')).status).toBe(200);
     expect((await act(k!.id, 'undo')).status).toBe(200);
@@ -172,7 +172,7 @@ describe('点单与厨房出品', () => {
     expect((await act(k!.id, 'start')).status).toBe(200);
     expect((await act(k!.id, 'start')).body.error.code).toBe('DISH_CHANGED');
     expect((await act(k!.id, 'done')).status).toBe(200);
-    expect((await api(ctx.app, ctx.clerk, 'POST', `/api/dining/items/${k!.id}/rush`)).body.error.code).toBe('DISH_CHANGED');
+    expect((await api(ctx.app, ctx.clerk, 'POST', `/api/dining/items/${k!.id}/rush`, { clientKey: randomUUID() })).body.error.code).toBe('DISH_CHANGED');
     expect((await act(k!.id, 'serve')).status).toBe(200);
     expect((await itemsOf(v.id))[0]!.status).toBe('served');
     // 后勤（厨房）不能点单；客户经理看不到厨房、不能点单
