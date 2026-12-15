@@ -976,6 +976,8 @@ export async function getVisit(db: Db, id: number, timezone: string): Promise<Vi
              pp.emp_no AS posted_by_emp_no, right(pp.phone, 4) AS posted_by_phone_tail,
              -- 商品库的 SKU 编码（店主 2026-12-11）：对不上的、还没编码的为空
              ${lineSkuCodeSql(db, 'l')} AS sku_code,
+             -- 店主 2026-12-15 需求 2：房态中心按时间记的房费那一行（收银台不给赠送、打折、改价，达标的可以免房费）
+             (SELECT json_build_object('registrationId', c.registration_id) FROM room_fee_charges c WHERE c.bill_line_id = l.id) AS room_fee,
              ((l.item_id IS NULL AND l.ticket_type_id IS NULL AND l.source <> 'room' AND l.charge_kind IS NULL AND l.name NOT LIKE '手牌丢失赔偿%'
                AND NOT EXISTS (SELECT 1 FROM space_usage_charges uc WHERE uc.line_id = l.id))
               OR coalesce(si.price_mode, 'fixed') <> 'fixed') AS manual_price

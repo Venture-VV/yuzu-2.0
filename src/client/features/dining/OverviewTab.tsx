@@ -3,6 +3,7 @@
 // 只读：后厨与吧台从厨房看板（GET /api/kitchen，10 秒）现算，人数从 GET /api/kitchen/headcount（30 秒）。点区块进对应的台去操作。
 
 import { useCallback, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { Link } from 'react-router';
 import { ChefHat, Citrus, CupSoda, Hourglass, LayoutGrid, Recycle, Soup, UtensilsCrossed } from 'lucide-react';
 import type { KitchenBoard } from '@shared/dining';
@@ -18,7 +19,7 @@ import { diningTabPath } from './diningTabs';
 import { KitchenOpsPanel } from './kitchenOps';
 import { WastePanelBody } from './KitchenWaste';
 import { PrepBoard } from './PrepBoard';
-import { KitchenPrintBanner } from './KitchenPrintBanner';
+import { KitchenAttentionButton } from './KitchenAttention';
 
 const TONE = { fresh: 'bg-pine', aging: 'bg-yuzu', late: 'bg-clay' } as const;
 const AGING_LABEL = { fresh: '还早', aging: '快到了', late: '超时' } as const;
@@ -214,7 +215,8 @@ function usePolled<T>(url: string, intervalMs: number) {
   return { data, setData, failed: failed && data === null, fetching, retry: () => void load() };
 }
 
-export function OverviewTab() {
+/** headerSlot：餐饮页头右上角留给这一页的位置（DiningPage），注意项画在那里 */
+export function OverviewTab({ headerSlot }: { headerSlot?: HTMLElement | null }) {
   const board = usePolled<KitchenBoard>('/api/kitchen', 10_000);
   const heads = usePolled<KitchenHeadcount>('/api/kitchen/headcount', 30_000);
   const trays = usePolled<BuffetTray[]>('/api/kitchen/trays', 15_000);
@@ -239,8 +241,8 @@ export function OverviewTab() {
 
   return (
     <div className="mx-auto grid max-w-[1440px] gap-6 p-5 md:p-7 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]" data-testid="kitchen-overview">
-      {/* 餐厅第 1 批：打印机缺纸、离线，厨房单没打出来时才出现（看这一页的都有厨房出品或点单权限） */}
-      <KitchenPrintBanner alerts={b?.print} canAct onChanged={board.retry} className="xl:col-span-2" />
+      {/* 注意项（2026-12-15）：后厨出单机的异常，按钮画在餐饮页头的右上角（看这一页的都有厨房出品或点单权限；docs/KITCHEN_ATTENTION.md） */}
+      {headerSlot && createPortal(<KitchenAttentionButton alerts={b?.print} canAct onChanged={board.retry} />, headerSlot)}
       {/* 没收到结果的损耗、备菜操作（本人的）：只能原样重提（kitchenOps.tsx） */}
       <KitchenOpsPanel
         className="xl:col-span-2"

@@ -401,6 +401,15 @@ export interface CheckoutMember {
   spendQuota: SpendQuota | null;
 }
 
+/**
+ * 店主 2026-12-15 需求 2：一笔房费是哪张登记单的、这间房客人的按摩合计与今日过夜标准（@shared/room-overnight）；
+ * 收银台「免房费（已达过夜标准）」按登记单免（POST /api/frontdesk/room-fees/waive）
+ */
+export interface RoomFeeOvernight {
+  registrationId: number;
+  overnight: import('./room-overnight').OvernightCheck;
+}
+
 export interface CheckoutPreview {
   visits: {
     visitId: number;
@@ -420,7 +429,20 @@ export interface CheckoutPreview {
      * dealCovered：团队套餐抵掉多少（店主 2026-12-11 TD7，算进 lineDiscount，不在 discount 里；不是套餐团没有这一项）；
      * discountRule：discount 是哪一类（水吧赠饮、首杯等自动的规则；手工打折为 null），预结单照它标【赠】【折】（店主 2026-12-14），升级前的服务端没有这一项
      */
-    lines: { id: number; name: string; quantity: number; amount: number; discount: number; discountRule?: import('./dining-meals').AutoDiscountRule | null; dealCovered?: number }[];
+    lines: {
+      id: number;
+      name: string;
+      quantity: number;
+      amount: number;
+      discount: number;
+      discountRule?: import('./dining-meals').AutoDiscountRule | null;
+      dealCovered?: number;
+      /**
+       * 店主 2026-12-15 需求 2：房态中心按时间记的房费那一行——哪张登记单的、这间房客人的按摩到没到今日过夜标准（到了可以免房费）；
+       * 别的明细没有这一项，升级前的服务端也没有
+       */
+      roomFee?: RoomFeeOvernight;
+    }[];
     ticket: {
       typeId: number;
       name: string;
@@ -452,7 +474,7 @@ export interface CheckoutPreview {
     /** 还没有选票种（Batch 3 之前开的牌） */
     needsTicket: boolean;
     /** 房费（福田店：房间按时间计费的，只在收银台结账时收；结账时按那一刻重算）：哪间房、计了多少分钟、多少钱；没有为空 */
-    roomFees: { room: string; chargedMinutes: number; amount: number }[];
+    roomFees: ({ room: string; chargedMinutes: number; amount: number } & Partial<RoomFeeOvernight>)[];
     /** 这位客人账单上单项打折折掉的钱（8.2.1）；amount 照旧是原价算的。团队套餐抵掉的也算在这里（见 deal） */
     lineDiscount?: number;
     /**

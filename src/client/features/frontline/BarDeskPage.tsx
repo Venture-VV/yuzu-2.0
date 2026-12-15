@@ -26,7 +26,7 @@
  * 照后厨出品新版，断网、超时时马上重新取一次，写清现在是什么样。下单走「结果待确认」（useFrontdeskOp）。
  */
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { Navigate, NavLink } from 'react-router';
+import { Navigate } from 'react-router';
 import type { CupLabelAlert, CupLabelStatus } from '@shared/cup-label-print';
 import type { DiningReceipt, KitchenItem, MenuDish } from '@shared/dining';
 import { pickupLabel } from '@shared/dining-meals';
@@ -45,7 +45,6 @@ import { PendingPanel } from '../frontdesk/pending';
 import { useKitchenBoard, useServerNow } from '../dining/queries';
 import { useDeskCardSwipe, type CardMessage } from './deskCard';
 import { AskPanel, useAsk } from './deskKit';
-import { LEGACY_PATHS } from './frontlinePaths';
 import { cardProblemForOrder, orderCardLookup } from './orderDeskCard';
 import { createDigitHold } from './roomDeskModel';
 import {
@@ -1061,9 +1060,6 @@ function BarDesk() {
           {!canCook && ' · 只能看、点饮'}
           {!canOrder && ' · 不能点饮'}
         </span>
-        <NavLink to={LEGACY_PATHS.bar} className="text-[12.5px] font-semibold text-ink-3 underline-offset-2 hover:underline" data-testid="bar-old">
-          旧版取餐叫号
-        </NavLink>
         <div className="flex overflow-hidden rounded-full border border-line-strong" role="tablist" aria-label="出品口" data-testid="bar-outlets">
           {BAR_OUTLETS.map((o) => (
             <button
