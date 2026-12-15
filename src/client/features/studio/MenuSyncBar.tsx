@@ -140,22 +140,24 @@ export function MenuSyncBar({
  * 工作台里后台菜单的那几样（StudioPage 用）：后台一共排了什么（不分时段）、画布按哪个时段看、菜单页空着时说清为什么、重新同步。
  * 后台改完切回这个窗口也会再取一次。
  */
-export function useMenuSync(enabled: boolean, periodView: string, menuQ: UseQueryResult<EmenuMenu>) {
+export function useMenuSync(enabled: boolean, periodView: string, menuQ: UseQueryResult<EmenuMenu>, menu: { menuId: number | null; menuName: string | null } = { menuId: null, menuName: null }) {
   const toast = useToast();
+  // 后台排了什么也按画布上选的那一份菜单看（电子菜单第 E2 批，MU34）
   const catalogQ = useQuery({
-    queryKey: ['studio', 'catalog'],
-    queryFn: () => api.get<StudioEmenuCatalog>('/api/studio/emenu/catalog'),
+    queryKey: ['studio', 'catalog', menu.menuId],
+    queryFn: () => api.get<StudioEmenuCatalog>(menu.menuId === null ? '/api/studio/emenu/catalog' : `/api/studio/emenu/catalog?menu=${menu.menuId}`),
     staleTime: 60_000,
     refetchOnWindowFocus: true,
     enabled,
   });
   const [syncing, setSyncing] = useState(false);
-  const viewLabel =
+  const periodLabel =
     periodView === 'all'
       ? '全部分类'
       : periodView === 'now'
         ? `现在${catalogQ.data ? `（${catalogQ.data.nowPeriod.name}）` : ''}`
         : (menuQ.data?.rules.periods.find((p) => p.key === periodView)?.name ?? periodView);
+  const viewLabel = menu.menuName ? `${menu.menuName} · ${periodLabel}` : periodLabel;
   const catalogPages = catalogQ.data ? catalogTotals(catalogQ.data).pages : 0;
   const emptyHint = catalogPages > 0 ? `菜单页：按「${viewLabel}」看没有分类——后台排的 ${catalogPages} 页在别的时段。在上面「时段」里换成「全部分类」或那一段` : undefined;
   const refresh = useCallback(async () => {

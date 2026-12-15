@@ -1,5 +1,6 @@
 // 电子菜单第 E2 批「菜单」（店主 2026-12-14 确认，docs/EMENU_MENUS.md 第 6 节）：Design → 电子菜单 → 菜单
-//   新建一份（勾一个出餐位置、午餐）→ 卡片上写着位置与时间、有「一键导入」→ 点「排版面」到「分类与版面」，上面选的就是这一份。
+//   新建一份（勾一个出餐位置、午餐）→ 卡片上写着位置与时间、有「一键导入」→ 点「排版面」到「分类与版面」，上面选的就是这一份；
+//   工作台画布顶上的「菜单」下拉里有这一份，选了画布照常。
 // 会写演示库的电子菜单（一份专用的菜单，用完停用；菜单不能删，再跑一轮把它开回来）。可重复执行。只在独立演示库。
 
 import { expect, test, type Page } from '@playwright/test';
@@ -48,6 +49,13 @@ test.describe('电子菜单第 E2 批：菜单', () => {
       await expect(page).toHaveURL(/\/admin\/emenu\/pages$/);
       const id = (await menus(page)).menus.find((m) => m.name === MENU)!.id;
       await expect(page.getByTestId('emenu-admin-menu-picker')).toHaveValue(String(id));
+      // 工作台画布顶上的「菜单」下拉（MU34）：列着这一份，选了以后画布照常
+      await page.goto('/studio/emenu');
+      await expect(page.getByTestId('studio-canvas')).toBeVisible({ timeout: 30_000 });
+      await page.getByTestId('studio-screen-menu').click();
+      await page.getByTestId('studio-menu').selectOption(String(id));
+      await expect(page.getByTestId('studio-menu')).toHaveValue(String(id));
+      await expect(page.getByTestId('studio-canvas')).toBeVisible();
     } finally {
       const m = (await menus(page)).menus.find((x) => x.name === MENU);
       if (m?.active) {
@@ -55,5 +63,10 @@ test.describe('电子菜单第 E2 批：菜单', () => {
         expect(res.ok(), await res.text()).toBe(true);
       }
     }
+    // 停用以后：「分类与版面」不默认选这份停用的菜单（新建的分类会建进去、平板看不到；SKU 表会话在 #607 的浏览器验收里发现）
+    const stopped = (await menus(page)).menus.find((x) => x.name === MENU)!;
+    await page.goto('/admin/emenu/pages');
+    await expect(page.getByTestId('emenu-admin-menu-picker')).toBeVisible();
+    await expect(page.getByTestId('emenu-admin-menu-picker')).not.toHaveValue(String(stopped.id));
   });
 });
