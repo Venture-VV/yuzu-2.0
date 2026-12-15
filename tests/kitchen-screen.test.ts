@@ -112,7 +112,7 @@ beforeAll(async () => {
     ],
     roomSet: { minGuests: 2, maxGuests: 6 },
   });
-  for (const name of ['A1', 'A2', 'A3', 'A4', 'A5', 'A6']) {
+  for (const name of ['A1', 'A2', 'A3', 'A4', 'A5', 'A6', 'A7']) {
     const r = await api(ctx.app, ctx.owner, 'POST', '/api/admin/dining/tables', { name, area: '散桌', seats: 6 });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     table[name] = r.body.tables.find((t: { name: string }) => t.name === name).id;
@@ -248,6 +248,24 @@ describe('厨房屏停用（默认）', () => {
       ['炒时蔬', 'done'],
       ['凉拌木耳', 'done'],
     ]);
+  });
+
+  it('「出餐即算上菜」又有单独等叫的：套餐出单就算已上，但还列在还没上的菜里，等叫的那一道照样能起菜；起了以后才不列（Codex 审查）', async () => {
+    await rules({ trackServed: false });
+    try {
+      const session = await openAndOrder('A7', [{ itemId: dish['包房套餐 388']!, quantity: 1, holdParts: [dish['炒时蔬']!] }]);
+      await print();
+      expect((await itemOf(session, '包房套餐 388')).status).toBe('served');
+      const set = (await pending(session)).find((p) => p.name === '包房套餐 388')!;
+      expect(set.status).toBe('served');
+      const held = set.parts!.find((p) => p.name === '炒时蔬')!;
+      expect([held.status, !!held.hold]).toEqual(['queued', true]);
+      const fire = await api(ctx.app, ctx.clerk, 'POST', '/api/dining/parts/flags', { ids: [held.id], hold: false });
+      expect(fire.status, JSON.stringify(fire.body)).toBe(200);
+      expect(await pending(session)).toEqual([]);
+    } finally {
+      await rules({ trackServed: true });
+    }
   });
 });
 
