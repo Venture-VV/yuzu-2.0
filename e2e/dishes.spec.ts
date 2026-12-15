@@ -152,7 +152,7 @@ test.describe('8.1.15 菜品管理', () => {
       await expect(page.getByTestId('dish-price-dialog')).toBeVisible();
       await expect(page.getByTestId('dish-price-save')).toBeDisabled();
       await page.getByTestId('dish-price-new').fill('42');
-      await expect(page.getByTestId('dish-price-diff')).toContainText('标准 ¥38.00 → ¥42.00');
+      await expect(page.getByTestId('dish-price-diff')).toContainText('售价 ¥38.00 → ¥42.00');
       await page.getByTestId('dish-price-reasons').getByRole('button', { name: '食材涨价' }).click();
       await expectFits(page);
       await page.getByTestId('dish-price-save').click();
@@ -161,7 +161,7 @@ test.describe('8.1.15 菜品管理', () => {
       await page.getByTestId('dishes-history').click();
       const history = page.getByTestId('dish-price-history');
       await expect(history.locator('li').first()).toContainText(NOODLE);
-      await expect(history.locator('li').first()).toContainText('标准 ¥38.00 → ¥42.00');
+      await expect(history.locator('li').first()).toContainText('售价 ¥38.00 → ¥42.00');
       await expect(history.locator('li').first()).toContainText('食材涨价');
       await page.keyboard.press('Escape');
 

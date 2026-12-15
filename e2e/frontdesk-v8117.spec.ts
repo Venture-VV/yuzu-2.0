@@ -246,7 +246,7 @@ test.describe('8.1.17 前台、桌台、退菜（会登记单据）', () => {
       await page.getByTestId('price-history-store').selectOption(String(store.id));
       const history = page.getByTestId('dish-price-history');
       const rec = history.locator('li').filter({ hasText: dish });
-      await expect(rec).toContainText('标准 同全公司（¥38.00） → ¥35.00');
+      await expect(rec).toContainText('售价 同全公司（¥38.00） → ¥35.00');
       await expect(rec).toContainText(`本店价 · ${storeName}`);
       await expect(rec).toContainText('南店开业促销');
       await page.getByTestId('price-history-store').selectOption('hq');

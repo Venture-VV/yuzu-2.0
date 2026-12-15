@@ -62,7 +62,7 @@ describe('BW-11 本店价改价留痕', () => {
       storeId: ft,
       storeName: '南山店',
     });
-    expect(storePriceChangeText({ ...c!, basePrice: c!.basePrice ?? null })).toBe('标准 同全公司（¥38.00） → ¥35.00');
+    expect(storePriceChangeText({ ...c!, basePrice: c!.basePrice ?? null })).toBe('售价 同全公司（¥38.00） → ¥35.00');
     // 审计
     const [audit] = await ctx.sql<{ detail: Record<string, unknown> }[]>`SELECT detail FROM audit_logs WHERE action = 'store_price_changed' AND target_id = ${String(dishId)} ORDER BY id DESC LIMIT 1`;
     expect(audit!.detail).toMatchObject({ before: null, after: 3500, basePrice: 3800, reason: '南山店开业促销', dish: true });
