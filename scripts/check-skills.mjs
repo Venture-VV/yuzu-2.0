@@ -360,13 +360,30 @@ export function renderTouched(list, { markdown = false } = {}) {
 }
 
 /**
+ * 去掉 HTML 注释：PR 模板的填写提示写在注释里，GitHub 不显示，不算作者写的。
+ * 顺着找开头和收尾，不用正则替换（替换一遍可能又拼出一个新的注释开头）；没收尾的注释一直算到末尾，和 GitHub 显示的一致。
+ */
+export function withoutComments(text) {
+  let out = '';
+  let at = 0;
+  for (;;) {
+    const open = text.indexOf('<!--', at);
+    if (open < 0) return out + text.slice(at);
+    out += text.slice(at, open);
+    const close = text.indexOf('-->', open + 4);
+    if (close < 0) return out;
+    at = close + 3;
+  }
+}
+
+/**
  * 用没用：从合并了的 PR 说明里数。prs = [{ number, body }]，names = skill 名。
  * declared：说明里「用到的 skill：…」那一行写了它的 PR（PR 模板「测试」一节的那一行）；mentioned：别处提到它、但没写进那一行的 PR。
  */
 export function usageCounts(prs, names) {
   const out = Object.fromEntries(names.map((n) => [n, { declared: [], mentioned: [] }]));
   for (const pr of prs) {
-    const body = String(pr.body ?? '').replace(/<!--[\s\S]*?-->/g, '');
+    const body = withoutComments(String(pr.body ?? ''));
     const declaredText = [...body.matchAll(/用到的 ?skill\s*[:：]([^\n]*)/gi)].map((m) => m[1]).join('\n');
     for (const n of names) {
       const re = new RegExp(`(?<![a-z0-9-])${escapeRegExp(n)}(?![a-z0-9-])`);

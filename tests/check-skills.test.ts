@@ -27,6 +27,7 @@ const {
   skillsTouchedBy,
   renderTouched,
   usageCounts,
+  withoutComments,
   SKILL_LINES_SOFT_MAX,
   PROJECT_SKILLS_MAX,
 } = skillsCheck as {
@@ -45,6 +46,7 @@ const {
   skillsTouchedBy: (changed: Changed[], files: string[], read: (p: string) => string | null) => Touched[];
   renderTouched: (list: Touched[], opts?: { markdown?: boolean }) => string;
   usageCounts: (prs: { number: number; body: string | null }[], names: string[]) => Record<string, { declared: number[]; mentioned: number[] }>;
+  withoutComments: (text: string) => string;
   SKILL_LINES_SOFT_MAX: number;
   PROJECT_SKILLS_MAX: number;
 };
@@ -375,5 +377,13 @@ describe('用没用：从合并了的 PR 说明里数', () => {
     expect(c['yuzu-demo']).toEqual({ declared: [1], mentioned: [2] });
     expect(c['yuzu-other']).toEqual({ declared: [1], mentioned: [] });
     expect(c['yuzu-unused']).toEqual({ declared: [], mentioned: [] });
+  });
+
+  it('注释去干净：几段都去、没收尾的一直去到末尾、去完不再留下注释里的字', () => {
+    expect(withoutComments('前<!-- 一 -->中<!-- 二\n三 -->后')).toBe('前中后');
+    expect(withoutComments('正文\n<!-- 没收尾 yuzu-demo')).toBe('正文\n');
+    expect(withoutComments('没有注释 -->')).toBe('没有注释 -->');
+    const c = usageCounts([{ number: 5, body: '正文\n<!-- 用到的 skill：yuzu-demo\n还没收尾' }], ['yuzu-demo']);
+    expect(c['yuzu-demo']).toEqual({ declared: [], mentioned: [] });
   });
 });
