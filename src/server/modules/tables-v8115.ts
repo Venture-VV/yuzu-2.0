@@ -211,11 +211,21 @@ async function lockTable(tx: Tx, tableId: number): Promise<LockedTable> {
 
 const KeyInput = z.object({ clientKey: z.uuid('缺少有效的操作编号，请刷新页面后重试') });
 
-/** 清台：待清台 → 可用 */
+const ClearInput = KeyInput.extend({
+  /**
+   * 平板手牌开的台（电子菜单第 E3 批，MU21；店主 2026-12-15 收银桌台页 F9 直接清）：确认时看到的那次开台。
+   * 不带的照旧「待清台 → 可用」，请求摘要与以前一样
+   */
+  sessionId: z.number('请刷新桌台后再清台').int().positive('请刷新桌台后再清台').optional(),
+});
+
+/** 清台：待清台 → 可用；带 sessionId 的是平板手牌开的台（撤掉这次开台，和平板选桌页清台同一件事） */
 export async function clearTable(deps: Deps, tableId: number, raw: unknown, ctx: OpContext): Promise<TableActionResult> {
-  const { clientKey: key } = parse(KeyInput, raw);
-  const run = await runTableOp(deps, ctx, { key, opType: 'table_state', requestHash: hashRequest({ action: 'clear', tableId }) }, async (tx, at) => {
+  const { clientKey: key, sessionId } = parse(ClearInput, raw);
+  const requestHash = hashRequest(sessionId === undefined ? { action: 'clear', tableId } : { action: 'clear', tableId, sessionId });
+  const run = await runTableOp(deps, ctx, { key, opType: 'table_state', requestHash }, async (tx, at) => {
     const t = await lockTable(tx, tableId);
+    if (sessionId !== undefined) return clearTagSessionTx(tx, deps, ctx, t, sessionId, { key, at });
     if (t.state !== 'dirty') {
       throw conflict('TABLE_NOT_DIRTY', t.state === 'maintenance' ? `桌台「${t.name}」在维修，不用清台；修好了点「恢复」` : `桌台「${t.name}」已经是可用的，不用清台`);
     }
@@ -226,6 +236,34 @@ export async function clearTable(deps: Deps, tableId: number, raw: unknown, ctx:
     return eventId;
   });
   return actionResult(deps.sql, run);
+}
+
+/**
+ * 收银桌台页清平板手牌开的台：桌台（已锁）→ 这次开台 → 账单，与平板选桌页清台（emenu/tablet-open.ts）同一个顺序、同样的核对。
+ * 菜记在客人手牌上、离店一起结，桌台账单是空的：撤掉这次开台，桌子空出来。是正常清台，不按「撤台」的纠错时限核对；
+ * 只清确认时看到的那一次开台（别处刚清了、又给下一拨客人开了的拒绝）
+ */
+async function clearTagSessionTx(tx: Tx, deps: Deps, ctx: OpContext, t: LockedTable, sessionId: number, meta: { key: string; at: Date }): Promise<number> {
+  const [s] = await tx<{ id: number; sessionNo: string; billId: number; tableId: number; status: string; kind: SessionKind }[]>`
+    SELECT id, session_no, bill_id, table_id, status, kind FROM table_sessions WHERE id = ${sessionId} AND store_id = ${currentStoreId()} FOR UPDATE`;
+  if (!s || Number(s.tableId) !== t.id || s.kind !== 'tag') throw conflict('TABLE_NOT_DINING', `桌台「${t.name}」没有这次平板手牌开的台，请刷新桌台`);
+  if (s.status !== 'open') throw conflict('TABLE_CHANGED', `桌台「${t.name}」的这拨客人已经清台了，请刷新桌台`);
+  const [bill] = await tx<{ lineCount: number }[]>`SELECT line_count FROM bills WHERE id = ${s.billId} FOR UPDATE`;
+  if (bill!.lineCount > 0) throw conflict('BILL_UNSETTLED', `桌台「${t.name}」的桌台账单上有消费，请先处理再清台`);
+  await tx`UPDATE bills SET status = 'cancelled', closed_at = ${meta.at} WHERE id = ${s.billId}`;
+  await tx`UPDATE table_sessions SET status = 'cancelled', closed_at = ${meta.at}, closed_by = ${ctx.actor.id}, close_reason = '收银清台' WHERE id = ${s.id}`;
+  const date = await businessDate(tx, deps, meta.at);
+  const eventId = await insertEvent(tx, { tableId: t.id, kind: 'clear', sessionId: s.id }, { key: meta.key, actorId: ctx.actor.id, date, at: meta.at });
+  await writeAudit(tx, {
+    staffId: ctx.actor.id,
+    action: 'table_cancel',
+    targetType: 'table_session',
+    targetId: Number(s.id),
+    detail: { sessionNo: s.sessionNo, reason: '收银清台', table: t.name, tablet: true },
+    ip: ctx.ip,
+    businessDate: date,
+  });
+  return eventId;
 }
 
 const MaintenanceInput = z.object({

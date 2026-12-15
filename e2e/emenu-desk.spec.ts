@@ -229,14 +229,18 @@ test('平板开台：解锁、选菜单、选桌、交给客人、下单带着�
     await expect(page.getByTestId('emenu-success')).toBeVisible();
     expect(orders[1]).toMatchObject({ tableName: 'A2', visitId: 21, tagCode: 'A8061', guests: 3, menuId: 7 });
 
-    // ⑦ 清台（MU21）：待清台的 A3 平常点不了；点「清台」再点 A3、确认 → 带着点单密码清掉
+    // ⑦ 清台（MU21；店主 2026-12-15）：平板开的、客人已离店的 A3（待清台）直接点就问清台；顶上「清台」按钮照旧能进能退
     await expect(page.getByTestId('emenu-desk-locked')).toBeVisible({ timeout: 10_000 });
     await unlock();
-    await expect(page.getByTestId('emenu-desk-table-A3')).toBeDisabled();
+    await expect(page.getByTestId('emenu-desk-table-A3')).toBeEnabled();
     await expect(page.getByTestId('emenu-desk-table-A3')).toContainText('待清台');
+    await expect(page.getByTestId('emenu-desk-table-A3')).toContainText('点一下清台');
     await page.getByTestId('emenu-desk-clear-mode').click();
     await expect(page.getByTestId('emenu-desk-table-A1')).toBeDisabled();
+    await page.getByTestId('emenu-desk-clear-mode').click();
+    await expect(page.getByTestId('emenu-desk-clear-mode')).toHaveAttribute('aria-pressed', 'false');
     await page.getByTestId('emenu-desk-table-A3').click();
+    await expect(page.getByRole('dialog')).toContainText('客人已经结账离店');
     await page.getByTestId('emenu-desk-clear-ok').click();
     await expect.poll(() => clears.length).toBe(1);
     // 清的是确认时看到的那次开台（#634 审查 P1）
@@ -245,10 +249,18 @@ test('平板开台：解锁、选菜单、选桌、交给客人、下单带着�
     await expect.poll(() => page.evaluate(() => localStorage.getItem('yuzu.emenu.clear.v1'))).toBeNull();
     expect(String(clears[0]!.clientKey)).toMatch(/^[0-9a-f-]{36}$/);
 
-    // ⑧ 平板手牌开的桌（MU20）：点了先问接着点 / 改人数 / 换手牌；改人数带着这次开台与点单密码
+    // ⑧ 平板手牌开的桌（MU20；店主 2026-12-15）：点了先问继续点餐 / 改人数 / 换手牌 / 清台；改人数带着这次开台与点单密码
     await expect(page.getByTestId('emenu-desk-clear-mode')).toHaveAttribute('aria-pressed', 'false');
     await page.getByTestId('emenu-desk-table-A4').click();
-    await expect(page.getByTestId('emenu-desk-act-resume')).toBeVisible();
+    await expect(page.getByTestId('emenu-desk-act-resume')).toHaveText('继续点餐');
+    // 弹窗里的「清台」：不用先点顶上的按钮，问一句（客人还在店）；不清就关掉，不发请求
+    await page.getByTestId('emenu-desk-act-clear').click();
+    await expect(page.getByRole('dialog')).toContainText('清台：桌 A4');
+    await expect(page.getByRole('dialog')).toContainText('客人还在店');
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('emenu-desk-clear-ok')).toHaveCount(0);
+    expect(clears).toHaveLength(1);
+    await page.getByTestId('emenu-desk-table-A4').click();
     await page.getByTestId('emenu-desk-act-guests').click();
     await page.getByTestId('emenu-desk-edit-value').fill('4');
     await page.getByTestId('emenu-desk-edit-ok').click();

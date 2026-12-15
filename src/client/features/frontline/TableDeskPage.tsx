@@ -771,6 +771,7 @@ export function TableDeskPage() {
     if (!t || parkedNo('并台') || blocked() || !needOrder()) return;
     const s = t.session!;
     if (s.kind === 'buffet') return no(`${t.name} 是自助桌，不用并台`, '自助桌不结账：各桌吃完各自按 F9 清台');
+    if (s.kind === 'tag') return no(`${t.name} 是平板开的台，不用并台`, '菜记在客人手牌上、离店时在前台一起结：吃完按 F9 清台');
     if (s.mergedInto) return no(`${t.name} 已经并入 ${nameOfSession(s.mergedInto) ?? '别的桌'}，到那边去并`);
     const subs = subsOf(t);
     const mode = payModeOf(t.area);
@@ -781,13 +782,15 @@ export function TableDeskPage() {
           ? `${x.name} 没有在用餐，不能并台`
           : x.session.kind === 'buffet'
             ? `${x.name} 是自助桌，不用并台`
-            : x.session.mergedInto || subsOf(x).length
-              ? `${x.name} 自己并着台，先拆开`
-              : payModeOf(x.area) !== mode
-                ? `${x.name} 的结账方式和 ${t.name} 不一样，不能并台`
-                : subs.length + 2 > 10
-                  ? '一组最多 10 桌'
-                  : null,
+            : x.session.kind === 'tag'
+              ? `${x.name} 是平板开的台，不用并台`
+              : x.session.mergedInto || subsOf(x).length
+                ? `${x.name} 自己并着台，先拆开`
+                : payModeOf(x.area) !== mode
+                  ? `${x.name} 的结账方式和 ${t.name} 不一样，不能并台`
+                  : subs.length + 2 > 10
+                    ? '一组最多 10 桌'
+                    : null,
     );
     if (!sub) return;
     const r = await submitMerge(s.id, `/api/dining/tables/sessions/${s.id}/merge`, { subSessionIds: [sub.session!.id] }, `并台：桌 ${sub.name} 并入桌 ${t.name}`);
@@ -808,6 +811,7 @@ export function TableDeskPage() {
     if (s?.mergedInto) return no(`${t.name} 并入了 ${nameOfSession(s.mergedInto) ?? '主台'}，在主台结账、清台`, '要分开按 F8 拆台');
     if (s) {
       if (s.kind === 'buffet') return buffetClear(t);
+      if (s.kind === 'tag') return tagClear(t);
       // 餐厅第 4 批：包房用完餐先结单（包房变待清台，账单到收银台结），收拾好再清台
       if (t.roomTypeId && s.lineCount > 0) return no(`${t.name} 还没结单（${formatYuan(s.amount)}）`, '包房用完餐按 F8「结单」：包房变待清台、账单到收银台结，收拾好再按 F9 清台');
       if (payModeOf(t.area) === 'tag') return no('挂手牌的桌不等结账直接清台暂未开放', `现在照旧先按 F8 结账（${formatYuan(s.amount)}），结完再清台`);
@@ -843,6 +847,25 @@ export function TableDeskPage() {
     }
     const r = await submitState(t.id, `/api/dining/tables/sessions/${s.id}/buffet-clear`, voidReason ? { voidReason } : {}, voidReason ? `自助桌清台，退了没上的菜：${voidReason}` : '自助桌清台');
     if (r) say(`${t.name} 已清台，可以接下一桌`, voidReason ? `没上的 ${s.pendingDishes} 份已退、厨房出了退菜单 · 原因：${voidReason}` : '自助桌不结账，桌子直接空出来', t.id);
+  };
+  /**
+   * 平板手牌开的台清台（店主 2026-12-15）：菜记在客人手牌上、离店一起结，桌台账单是空的，不用结账；
+   * 问一句免得把还在吃的桌清掉。和平板选桌页清台是同一件事，只清确认时看到的这一次开台
+   */
+  const tagClear = async (t: Tile) => {
+    const s = t.session!;
+    // 平板手牌开台的称呼就是「手牌 X」（tablet-open.ts）
+    const ok = await kit.askFor({
+      title: `清台 ${t.name}（平板开的台${s.guestLabel ? ` · ${s.guestLabel}` : ''}）`,
+      prompt: '客人吃完走了？清台以后这张桌直接空出来；菜照旧记在客人手牌上，离店时在前台一起结',
+      options: [
+        { label: '清台', value: 'yes' },
+        { label: '还在吃', value: 'no' },
+      ],
+    });
+    if (ok !== 'yes') return;
+    const r = await submitState(t.id, `/api/dining/tables/${t.id}/clear`, { sessionId: s.id }, '清台（平板手牌开的台）');
+    if (r) say(`${t.name} 已清台，可以接下一桌`, '菜记在客人手牌上，离店时在前台一起结', t.id);
   };
   const restore = async () => {
     const t = sel;
@@ -1104,11 +1127,13 @@ export function TableDeskPage() {
             `${s.guests} 位 · ${s.openedByName ? `${s.openedByName} ` : ''}开台 ${Math.max(0, Math.floor((now - new Date(s.openedAt).getTime()) / 60_000))} 分钟`,
             s.kind === 'buffet'
               ? '自助桌：菜不收钱、不结账，吃完 F9 清台'
-              : mainTag
-                ? `主牌 ${mainTag}${canGroup ? '（同组的牌刷卡也认这桌）' : ''}`
-                : payModeOf(sel.area) === 'bill'
-                  ? '不用手牌，吃完 F8 结账'
-                  : '',
+              : s.kind === 'tag'
+                ? '平板开的台：菜记在客人手牌上、离店时在前台一起结，这里不结账，吃完 F9 清台'
+                : mainTag
+                  ? `主牌 ${mainTag}${canGroup ? '（同组的牌刷卡也认这桌）' : ''}`
+                  : payModeOf(sel.area) === 'bill'
+                    ? '不用手牌，吃完 F8 结账'
+                    : '',
             s.memberName ? `会员 ${s.memberName}${detail?.member ? `（${detail.member.memberNo}）` : ''}` : s.guestLabel && !mainTag ? s.guestLabel : '',
             subs.length ? `并着 ${subs.map((x) => x.name).join('、')}` : '',
             mainName ? `并入了 ${mainName}，在那边结账、清台` : '',
@@ -1140,8 +1165,13 @@ export function TableDeskPage() {
             { key: 'Delete', label: 'Del', name: '退菜', on: canOrder },
             { key: 'F5', name: '人数备注', on: canOrder },
             { key: 'F6', name: '转台', on: canOrder },
-            { key: 'F7', name: '并台', on: canOrder && s.kind !== 'buffet', why: s.kind === 'buffet' ? '自助桌不用并台' : undefined },
-            { key: 'F8', name: s.kind === 'buffet' ? '更多' : '结账 / 更多', on: true },
+            {
+              key: 'F7',
+              name: '并台',
+              on: canOrder && s.kind !== 'buffet' && s.kind !== 'tag',
+              why: s.kind === 'buffet' ? '自助桌不用并台' : s.kind === 'tag' ? '平板开的台不结账，不用并台' : undefined,
+            },
+            { key: 'F8', name: s.kind === 'buffet' || s.kind === 'tag' ? '更多' : '结账 / 更多', on: true },
             { key: 'F9', name: '清台', on: canOrder },
           ]
         : sel.state === 'dirty'
