@@ -289,13 +289,15 @@ async function dishesBoard(db: Db, deps: Deps, filter?: DishFilter): Promise<Dis
   const stations = sheet.stations.map((x) => ({ id: x.id, name: x.name, active: x.active, outlet: x.outlet }));
   const categories = await db<{ category: string }[]>`SELECT DISTINCT category FROM service_items WHERE category <> '' ORDER BY category`;
   // 菜单配置第 3a 批：表单里「按餐段卖」旁边写每个餐段的起止
-  const { mealPeriods } = await loadDiningRules(db);
+  const { mealPeriods, barHours } = await loadDiningRules(db);
   return {
     businessDate: today,
     dishes: filter ? filterDishes(all, filter) : all,
     stations,
     categories: categories.map((c) => c.category),
     mealPeriods: mealPeriods.map((p) => ({ key: p.key, start: p.start, end: p.end })),
+    // SM40：水吧、果吧的供应时间（表单里水吧、果吧的菜在出餐时间下面写一句）
+    barHours,
     zones: sheet.allZones.map((z) => ({ id: z.id, name: z.name, active: z.active, buffet: z.buffet })),
     onePriceNotice: await onePriceNotice(db),
   };

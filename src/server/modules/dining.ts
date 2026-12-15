@@ -76,15 +76,32 @@ import { loadSettings } from './settings';
 import { assertStationPrinter, kitchenPrintAlerts, kitchenPrinterOptions, registerKitchenChanges, registerKitchenTickets } from './kitchen-print';
 import { recordKitchenCopies } from './dish-print-stations';
 import { MEAL_PERIOD_KEYS, MEAL_PERIOD_LABELS, type MealPeriod } from '@shared/dining-meals';
-import { effectiveSaleWindows, isSalePeriod, normalizeSalePeriods, notInPeriodText, onSaleNow, salePeriodWindows, type SalePeriod } from '@shared/menu-rules';
+import {
+  BAR_OUTLETS,
+  barSaleWindows,
+  barWindowOf,
+  effectiveSaleWindows,
+  isSalePeriod,
+  normalizeSalePeriods,
+  notInBarHoursText,
+  notInPeriodText,
+  onSaleNow,
+  salePeriodWindows,
+  type BarHours,
+  type SalePeriod,
+} from '@shared/menu-rules';
 import { kitchenPassConfig, lockStationForParent, saveKitchenPass } from './kitchen-pass';
 import { cupLabelConfig, labelPrinterOptions, registerCupLabels, saveCupLabelConfig } from './cup-label-print';
 
 export async function loadDiningRules(db: SettingSource): Promise<DiningRules> {
   const row = await settingRow<Partial<DiningRules>>(db, 'dining_rules');
   const rules = { ...DEFAULT_DINING_RULES, ...row?.value };
-  // 1205-00 以前存的餐段没有「单独卖」：照以前的做法都能单买
-  return { ...rules, mealPeriods: rules.mealPeriods.map((p) => ({ ...p, sellAlone: p.sellAlone ?? true })) };
+  // 1205-00 以前存的餐段没有「单独卖」：照以前的做法都能单买；SM40 以前存的没有水吧、果吧供应时间：不限
+  return {
+    ...rules,
+    mealPeriods: rules.mealPeriods.map((p) => ({ ...p, sellAlone: p.sellAlone ?? true })),
+    barHours: { ...DEFAULT_DINING_RULES.barHours, ...rules.barHours },
+  };
 }
 
 // ───────────────────────── 挂账时建出品单（frontdesk/bills.ts 调用） ─────────────────────────
@@ -130,12 +147,12 @@ export interface DishLine {
  * 返回扣过沽清的项目（退菜时按原份数加回）。套餐的子项（8.1.17）与单点的同一道菜合起来算
  */
 export async function takeDishLimits(tx: Tx, lines: DishLine[], date: string, clock: DiningClock): Promise<Set<number>> {
-  const wanted = new Map<number, { label: string; quantity: number }>();
+  const wanted = new Map<number, { label: string; quantity: number; direct: boolean }>();
   for (const l of lines) {
     const cur = wanted.get(l.itemId);
     // 提示用单点的菜名；只在套餐里点了的写哪个套餐里的
     const label = l.within ? (cur?.label ?? `「${l.within}」里的「${l.name}」`) : `「${l.name}」`;
-    wanted.set(l.itemId, { label, quantity: (cur?.quantity ?? 0) + l.quantity });
+    wanted.set(l.itemId, { label, quantity: (cur?.quantity ?? 0) + l.quantity, direct: (cur?.direct ?? false) || !l.within });
   }
   if (wanted.size === 0) return new Set();
   // 8.1.39（R3）：售卖时段——不在时段里的菜整笔拒绝（手牌、桌台、电子菜单、小程序、房态点单都走这里；补录纸质单的不走）。只读、不加锁
@@ -156,19 +173,45 @@ export async function takeDishLimits(tx: Tx, lines: DishLine[], date: string, cl
   return new Set(rows.map((r) => r.itemId));
 }
 
-/** 售卖时段（8.1.39 R3）：这几道菜（含套餐的子项）此刻都要在时段里，有一道不在整笔拒绝（409 DISH_NOT_ON_SALE） */
-async function assertOnSale(db: Db, wanted: Map<number, { label: string }>, clock: DiningClock) {
+/**
+ * 售卖时段（8.1.39 R3）：这几道菜（含套餐的子项）此刻都要在时段里，有一道不在整笔拒绝（409 DISH_NOT_ON_SALE）。
+ * 水吧、果吧的供应时间（SM40）：单点的水吧果吧菜还要在这一处的供应时间里；套餐的子项不看供应时间（SM41，照套餐自己的时间卖）
+ */
+async function assertOnSale(db: Db, wanted: Map<number, { label: string; direct: boolean }>, clock: DiningClock) {
   // 菜单配置第 3a 批（MC8）：勾了餐段的按餐段卖（时间读餐饮规则的餐段，两餐之间的空档不卖），没勾的照旧看售卖时段
-  const rows = await db<{ id: number; saleWindows: DishWindow[] | null; salePeriods: string[] | null }[]>`
-    SELECT id, sale_windows, sale_periods FROM service_items
-    WHERE id IN ${db([...wanted.keys()])} AND (sale_windows IS NOT NULL OR sale_periods IS NOT NULL) ORDER BY id`;
+  const rules = await loadDiningRules(db);
+  const { mealPeriods } = rules;
+  const barSet = BAR_OUTLETS.some((o) => rules.barHours[o]);
+  const rows = await db<
+    {
+      id: number;
+      saleWindows: DishWindow[] | null;
+      salePeriods: string[] | null;
+      category: string;
+      diningOutlet: string | null;
+      diningGroup: string;
+      stationName: string | null;
+    }[]
+  >`
+    SELECT i.id, i.sale_windows, i.sale_periods, i.category, i.dining_outlet, i.dining_group, s.name AS station_name
+    FROM service_items i LEFT JOIN kitchen_stations s ON s.id = i.station_id
+    WHERE i.id IN ${db([...wanted.keys()])} AND (${barSet} OR i.sale_windows IS NOT NULL OR i.sale_periods IS NOT NULL) ORDER BY i.id`;
   if (rows.length === 0) return;
   const minute = minuteOfDay(clock.at, clock.timeZone);
-  const { mealPeriods } = await loadDiningRules(db);
+  const outlets = diningOutletsOf(rules);
   for (const r of rows) {
     const salePeriods = normalizeSalePeriods((r.salePeriods ?? []).filter(isSalePeriod));
+    const { label, direct } = wanted.get(r.id)!;
+    const outlet = barSet && direct ? diningSlotOf({ outlet: r.diningOutlet, group: r.diningGroup, category: r.category, stationName: r.stationName }, outlets).outlet : null;
+    const bar = outlet ? barSaleWindows({ salePeriods, saleWindows: r.saleWindows }, outlet, rules) : null;
+    if (bar) {
+      if (bar.some((w) => inWindow(w, minute))) continue;
+      throw conflict('DISH_NOT_ON_SALE', notInBarHoursText(label, DINING_OUTLET_LABELS[outlet!], barWindowOf(rules.barHours, outlet!)!, bar), {
+        itemId: r.id,
+        saleWindows: bar,
+      });
+    }
     if (onSaleNow({ salePeriods, saleWindows: r.saleWindows }, mealPeriods, minute)) continue;
-    const label = wanted.get(r.id)!.label;
     if (salePeriods) {
       const windows = salePeriodWindows(salePeriods, mealPeriods);
       throw conflict('DISH_NOT_ON_SALE', notInPeriodText(label, salePeriods, windows), { itemId: r.id, salePeriods, saleWindows: windows });
@@ -379,7 +422,11 @@ async function stationsWithCount(db: Db): Promise<KitchenStation[]> {
  * 菜品的售卖时间（点单页灰显、写几点卖）：菜单配置第 3a 批（MC8）起勾了餐段的按餐段算（勾了全天的不带），
  * 没勾的照旧带自己设的售卖时段（没设的不带）
  */
-function saleFields(item: { salePeriods: SalePeriod[] | null; saleWindows: DishWindow[] | null }, mealPeriods: MealPeriod[], minute: number | null) {
+function saleFields(item: { salePeriods: SalePeriod[] | null; saleWindows: DishWindow[] | null }, outlet: string, rules: { mealPeriods: MealPeriod[]; barHours: BarHours }, minute: number | null) {
+  const { mealPeriods } = rules;
+  // 水吧、果吧的供应时间（SM40）：这一处设了的，写重叠的那几段（点单页、吧台照它灰掉、写几点供应）
+  const bar = barSaleWindows(item, outlet, rules);
+  if (bar) return { ...(item.salePeriods ? { salePeriods: item.salePeriods } : {}), saleWindows: bar, offSale: minute !== null && !bar.some((w) => inWindow(w, minute)) };
   if (item.salePeriods) {
     if (item.salePeriods.includes('all')) return { salePeriods: item.salePeriods };
     const windows = effectiveSaleWindows(item, mealPeriods);
@@ -435,7 +482,7 @@ export async function kitchenDishes(db: Db, today: string, clock?: DiningClock):
     return {
       ...r,
       ...(timed ? { stationId: timed.stationId, stationName: timed.stationName ?? r.stationName } : {}),
-      ...saleFields({ salePeriods: normalizeSalePeriods((rawPeriods ?? []).filter(isSalePeriod)), saleWindows }, rules.mealPeriods, minute),
+      ...saleFields({ salePeriods: normalizeSalePeriods((rawPeriods ?? []).filter(isSalePeriod)), saleWindows }, slot.outlet, rules, minute),
       price: defaultPrice(prices),
       outlet: slot.outlet,
       group: slot.group,
@@ -913,6 +960,12 @@ const OWNER_ONLY_RULE_LABELS: Record<(typeof OWNER_ONLY_DINING_RULES)[number], s
   firstCupFree: '水吧赠饮',
   waterGiftHours: '水吧赠饮每几小时一杯',
 };
+const BarWindowInput = z
+  .object({
+    start: z.number('时间不正确').int('时间不正确').min(0, '时间不正确').max(1439, '时间不正确'),
+    end: z.number('时间不正确').int('时间不正确').min(0, '时间不正确').max(1439, '时间不正确'),
+  })
+  .refine((w) => w.start !== w.end, '供应时间的开始和结束不能是同一时间（不限时间就不用设）');
 const RulesInput = z.object({
   enabled: z.boolean(),
   trackServed: z.boolean(),
@@ -958,6 +1011,8 @@ const RulesInput = z.object({
     .length(MEAL_PERIOD_KEYS.length, '四个餐段都要填')
     .refine((ps) => new Set(ps.map((p) => p.key)).size === ps.length, '餐段重复了')
     .refine((ps) => ps.every((p) => p.start !== p.end), '餐段的开始和结束不能是同一时间'),
+  // 店主 2026-12-15 SM40：水吧、果吧的供应时间（null = 不限）。不设默认值：旧页面不带的照存着的（loadDiningRules 已补成不限）
+  barHours: z.object({ water: BarWindowInput.nullable(), fruit: BarWindowInput.nullable() }, '供应时间不正确'),
 });
 const StationInput = z.object({
   name: z.string().trim().min(1, '请填写档口名称').max(MAX_STATION_NAME, `档口名称最多 ${MAX_STATION_NAME} 字`),
