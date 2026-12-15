@@ -94,7 +94,8 @@ import { moveGuest } from './room-center-guest-move';
 import { loadRoomRules, roomsBoard } from './rooms';
 import { loadUsageRules, usageBoard } from './usages';
 import { lockCategories } from './table-types';
-import { loadFeePlans, saveFeePlan } from './room-fee-plans';
+import { loadFeePlans, saveFeePlan, saveFeePlans } from './room-fee-plans';
+import { feeConvertPreview } from './room-fee-convert';
 import { effectiveOrderSwitches, ORDER_SWITCHES, type OrderSwitch, type RoomOrderSummary } from '@shared/room-orders';
 import { roomOrderSums } from './room-orders';
 import { addRoomItem, leaveWormhole, openWormhole, openWormholeStays, postRoomGoods, registerHallZoneRoutes, wormholeStatus } from './room-center-hall';
@@ -1439,6 +1440,12 @@ export function registerRoomCenterRoutes(app: FastifyInstance, deps: Deps) {
   // 房型的收费方案（第 2 批）：跟房型同一道门，管价目的也能改
   app.put('/api/admin/room-categories/:id/fee-plan', { preHandler: admin }, async (req) => {
     await saveFeePlan(deps, parse(idParam, req.params).id, req.body, ctxOf(req));
+    return roomCategoriesAdmin(sql);
+  });
+  // 旧设置换算（第 2 批 2c）：只读的预览；店主勾选确认后一次写几个房型（同一把锁、按版本号，整批要么都写要么都不写）
+  app.get('/api/admin/room-fee-plans/convert', { preHandler: admin }, async () => feeConvertPreview(sql, await roomCategoriesAdmin(sql)));
+  app.put('/api/admin/room-fee-plans', { preHandler: admin }, async (req) => {
+    await saveFeePlans(deps, req.body, ctxOf(req));
     return roomCategoriesAdmin(sql);
   });
   app.put('/api/admin/room-categories/:id/order-outlets', { preHandler: guard('settings.manage') }, async (req) =>
