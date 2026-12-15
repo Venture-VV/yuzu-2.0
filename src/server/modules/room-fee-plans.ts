@@ -114,35 +114,53 @@ export async function saveFeePlan(deps: Deps, categoryId: number, raw: unknown, 
     if (cur ? version !== Number(cur.version) : version !== undefined) {
       throw conflict('FEE_PLAN_STALE', '这个房型的收费刚被别人改过，请刷新后再改');
     }
-    const at = ctx.at ?? new Date();
-    const packages = tx.json(plan.packages as never);
-    if (cur) {
-      await tx`
-        UPDATE room_category_fee_plans SET mode = ${plan.mode}, hour_price = ${plan.hourPrice}, min_hours = ${plan.minHours}, grace_minutes = ${plan.graceMinutes},
-               auto_package = ${plan.autoPackage}, night_price = ${plan.nightPrice}, packages = ${packages}, open_ask = ${plan.openAsk},
-               free_for_service = ${plan.freeForService}, corkage = ${plan.corkage}, capacity_block = ${plan.capacityBlock},
-               version = version + 1, updated_by = ${ctx.actor.id}, updated_at = ${at}
-        WHERE category_id = ${categoryId}`;
-    } else {
-      await tx`
-        INSERT INTO room_category_fee_plans (category_id, mode, hour_price, min_hours, grace_minutes, auto_package, night_price, packages, open_ask,
-                                             free_for_service, corkage, capacity_block, updated_by, updated_at)
-        VALUES (${categoryId}, ${plan.mode}, ${plan.hourPrice}, ${plan.minHours}, ${plan.graceMinutes}, ${plan.autoPackage}, ${plan.nightPrice}, ${packages},
-                ${plan.openAsk}, ${plan.freeForService}, ${plan.corkage}, ${plan.capacityBlock}, ${ctx.actor.id}, ${at})`;
-    }
-    const before = cur ? planOf(viewOf(cur)) : null;
-    await writeAudit(tx, {
-      staffId: ctx.actor.id,
-      action: 'room_fee_plan',
-      targetType: 'room_category',
-      targetId: categoryId,
-      detail: {
-        name: c.name,
-        summary: `房型「${c.name}」收费：${before ? `${feePlanText(before)} → ` : ''}${feePlanText(plan)}`,
-        before,
-        after: plan,
-      },
-      ip: ctx.ip,
-    });
+    await writeFeePlan(tx, { id: categoryId, name: c.name }, plan, cur ? planOf(viewOf(cur)) : null, { staffId: ctx.actor.id, at: ctx.at, ip: ctx.ip });
   });
+}
+
+/**
+ * 写一个房型的收费方案并留痕（改前、改后）。调用方已经取了房型清单的咨询锁、读过（锁过）这一行；before 为 null 是第一次设。
+ * 后台「改收费」与房型台账导入（room-types.ts，第 2 批 2b）共用；note 写在操作记录的一句话后面（导入时写文件名）
+ */
+export async function writeFeePlan(
+  tx: Db,
+  category: { id: number; name: string },
+  plan: RoomFeePlan,
+  before: RoomFeePlan | null,
+  by: { staffId: number; at?: Date; ip?: string; note?: string },
+): Promise<void> {
+  const at = by.at ?? new Date();
+  const packages = tx.json(plan.packages as never);
+  if (before) {
+    await tx`
+      UPDATE room_category_fee_plans SET mode = ${plan.mode}, hour_price = ${plan.hourPrice}, min_hours = ${plan.minHours}, grace_minutes = ${plan.graceMinutes},
+             auto_package = ${plan.autoPackage}, night_price = ${plan.nightPrice}, packages = ${packages}, open_ask = ${plan.openAsk},
+             free_for_service = ${plan.freeForService}, corkage = ${plan.corkage}, capacity_block = ${plan.capacityBlock},
+             version = version + 1, updated_by = ${by.staffId}, updated_at = ${at}
+      WHERE category_id = ${category.id}`;
+  } else {
+    await tx`
+      INSERT INTO room_category_fee_plans (category_id, mode, hour_price, min_hours, grace_minutes, auto_package, night_price, packages, open_ask,
+                                           free_for_service, corkage, capacity_block, updated_by, updated_at)
+      VALUES (${category.id}, ${plan.mode}, ${plan.hourPrice}, ${plan.minHours}, ${plan.graceMinutes}, ${plan.autoPackage}, ${plan.nightPrice}, ${packages},
+              ${plan.openAsk}, ${plan.freeForService}, ${plan.corkage}, ${plan.capacityBlock}, ${by.staffId}, ${at})`;
+  }
+  await writeAudit(tx, {
+    staffId: by.staffId,
+    action: 'room_fee_plan',
+    targetType: 'room_category',
+    targetId: category.id,
+    detail: {
+      name: category.name,
+      summary: `房型「${category.name}」收费：${before ? `${feePlanText(before)} → ` : ''}${feePlanText(plan)}${by.note ? `（${by.note}）` : ''}`,
+      before,
+      after: plan,
+    },
+    ip: by.ip,
+  });
+}
+
+/** 本店房型的收费方案，在事务里读（房型台账导入算计划时；调用方已取房型清单的咨询锁） */
+export async function feePlansByCategory(db: Db): Promise<Map<number, RoomFeePlan>> {
+  return new Map((await loadFeePlans(db)).map((p) => [p.categoryId, planOf(p)]));
 }

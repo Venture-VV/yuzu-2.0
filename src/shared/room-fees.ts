@@ -175,3 +175,138 @@ export function feePlanRulesText(plan: RoomFeePlan): string {
   if (plan.capacityBlock) parts.push('超人数拦住');
   return parts.join('，');
 }
+
+// ───────────────────────── 导入导出的四列（第 2 批 2b，docs/ROOM_BILLING_1215.md 第 7 节） ─────────────────────────
+// 房型台账多四列：收费方式、收费标准、套餐、能挂开瓶费。文件里写的只管这几样；开房时怎么问、宽限、为做按摩开的房不计费、超人数拦不拦
+// 照系统里原来的（没设过的按房间种类的初始值）。按小时写了套餐就是满额转（按小时的房开房时不选套餐，套餐只用来满额转）。
+
+export const FEE_COLUMNS = ['收费方式', '收费标准', '套餐', '能挂开瓶费'] as const;
+export type FeeColumn = (typeof FEE_COLUMNS)[number];
+
+/** 文件里那四列写的 */
+export interface FeeCells {
+  mode: FeeMode;
+  hourPrice: Cents | null;
+  minHours: number;
+  nightPrice: Cents | null;
+  packages: FeePackage[];
+  corkage: boolean;
+}
+
+const MODE_WORDS: Record<string, FeeMode> = {
+  不收房费: 'none',
+  不收: 'none',
+  不收费: 'none',
+  免费: 'none',
+  按小时: 'hourly',
+  按小时收: 'hourly',
+  计时: 'hourly',
+  只卖套餐: 'package',
+  套餐: 'package',
+  '过夜+钟点': 'hotel',
+  过夜钟点: 'hotel',
+  过夜: 'hotel',
+  客房: 'hotel',
+};
+const YES = new Set(['是', '能', '可以', '可', '√', '✓', 'Y', 'YES', '有']);
+const NO = new Set(['', '否', '不能', '不', '×', 'X', 'N', 'NO', '无']);
+
+/** 去空格、全角转半角、去掉 ¥ 与「元」，字母大写 */
+const squash = (text: string) =>
+  text
+    .normalize('NFKC')
+    .replace(/\s+/g, '')
+    .replace(/[¥￥元]/g, '')
+    .toUpperCase();
+const PRICE = String.raw`(\d{1,6}(?:\.\d{1,2})?)`;
+const HOUR = String.raw`(?:H|小时|个小时)`;
+const HOURLY_RE = new RegExp(String.raw`^${PRICE}/1?${HOUR}(?:[/,;、，；]?(\d{1,2})${HOUR}起开)?$`);
+const NIGHT_RE = new RegExp(String.raw`^${PRICE}(?:/(?:晚|过夜|夜))?$`);
+const PACKAGE_RE = new RegExp(String.raw`^${PRICE}/(\d{1,3})${HOUR}$`);
+const cents = (text: string) => Math.round(Number(text) * 100);
+
+/**
+ * 四列 → 写了什么；四列都空返回 null（这个房型的收费不动）。只认写法，套餐先后、范围这些由 feePlanProblem 在合到原来的方案以后核对
+ */
+export function parseFeeCells(cells: Record<FeeColumn, string>): { fee: FeeCells | null; errors: string[] } {
+  const modeText = squash(cells.收费方式);
+  const standard = squash(cells.收费标准);
+  const pkgText = cells.套餐.normalize('NFKC').trim();
+  const corkText = squash(cells.能挂开瓶费);
+  if (!modeText && !standard && !pkgText && !corkText) return { fee: null, errors: [] };
+  if (!modeText) return { fee: null, errors: ['写了收费标准、套餐或开瓶费，要先写收费方式（不收房费、按小时、只卖套餐、过夜 + 钟点）'] };
+  const mode = MODE_WORDS[modeText];
+  if (!mode) return { fee: null, errors: [`收费方式「${cells.收费方式.trim()}」看不懂，写不收房费、按小时、只卖套餐或过夜 + 钟点`] };
+  const errors: string[] = [];
+  let hourPrice: Cents | null = null;
+  let minHours = 0;
+  let nightPrice: Cents | null = null;
+  if (mode === 'hourly') {
+    const m = HOURLY_RE.exec(standard);
+    if (!m) errors.push(standard ? `收费标准「${cells.收费标准.trim()}」看不懂，按小时写成 88/1H/2H起开（每小时 88、起开 2 小时）或 88/1H` : '按小时要在收费标准里写每小时价，例如 88/1H/2H起开');
+    else {
+      hourPrice = cents(m[1]!);
+      minHours = m[2] ? Number(m[2]) : 0;
+    }
+  } else if (mode === 'hotel') {
+    const m = NIGHT_RE.exec(standard);
+    if (!m) errors.push(standard ? `收费标准「${cells.收费标准.trim()}」看不懂，客房写过夜价，例如 599/晚` : '过夜 + 钟点要在收费标准里写过夜价，例如 599/晚');
+    else nightPrice = cents(m[1]!);
+  } else if (standard) {
+    errors.push(mode === 'package' ? '只卖套餐的几档写在「套餐」里，收费标准空着' : '不收房费的收费标准空着');
+  }
+  const packages: FeePackage[] = [];
+  for (const item of pkgText
+    .split(/[、,，;；\n]+/)
+    .map(squash)
+    .filter(Boolean)) {
+    const m = PACKAGE_RE.exec(item);
+    if (!m) errors.push(`套餐「${item}」看不懂，写成 699/12H（12 小时 699），几档用顿号隔开`);
+    else packages.push({ hours: Number(m[2]), price: cents(m[1]!) });
+  }
+  if (mode === 'none' && packages.length) errors.push('不收房费的套餐空着');
+  let corkage = false;
+  if (YES.has(corkText)) corkage = true;
+  else if (!NO.has(corkText)) errors.push(`能挂开瓶费「${cells.能挂开瓶费.trim()}」看不懂，写「是」或空着`);
+  if (errors.length) return { fee: null, errors };
+  return { fee: { mode, hourPrice, minHours, nightPrice, packages: packages.sort((a, b) => a.hours - b.hours), corkage }, errors: [] };
+}
+
+/** 文件里写的合到原来的方案上（没设过的用按房间种类的初始值）：只换四列管的几样 */
+export function withFeeCells(base: RoomFeePlan, fee: FeeCells): RoomFeePlan {
+  return {
+    ...base,
+    mode: fee.mode,
+    hourPrice: fee.hourPrice,
+    minHours: fee.minHours,
+    nightPrice: fee.nightPrice,
+    packages: fee.packages,
+    corkage: fee.corkage,
+    autoPackage: fee.mode === 'hourly' && fee.packages.length > 0,
+    graceMinutes: base.mode === fee.mode ? base.graceMinutes : fee.mode === 'hotel' ? DEFAULT_HOTEL_GRACE_MINUTES : DEFAULT_GRACE_MINUTES,
+  };
+}
+
+/** 两份方案存的一样不一样（导入时判断这个房型的收费要不要改） */
+export function sameFeePlan(a: RoomFeePlan, b: RoomFeePlan): boolean {
+  const keys: (keyof RoomFeePlan)[] = ['mode', 'hourPrice', 'minHours', 'graceMinutes', 'autoPackage', 'nightPrice', 'openAsk', 'freeForService', 'corkage', 'capacityBlock'];
+  return keys.every((k) => a[k] === b[k]) && a.packages.length === b.packages.length && a.packages.every((p, i) => p.hours === b.packages[i]!.hours && p.price === b.packages[i]!.price);
+}
+
+const plainYuan = (c: Cents) => (c % 100 === 0 ? String(c / 100) : (c / 100).toFixed(2));
+
+/** 导出时这四列写什么（再导回来不变） */
+export function feeCellsOf(plan: RoomFeePlan): Record<FeeColumn, string> {
+  const standard =
+    plan.mode === 'hourly' && plan.hourPrice !== null
+      ? `${plainYuan(plan.hourPrice)}/1H${plan.minHours > 0 ? `/${plan.minHours}H起开` : ''}`
+      : plan.mode === 'hotel' && plan.nightPrice !== null
+        ? `${plainYuan(plan.nightPrice)}/晚`
+        : '';
+  return {
+    收费方式: FEE_MODE_LABELS[plan.mode],
+    收费标准: standard,
+    套餐: plan.packages.map((p) => `${plainYuan(p.price)}/${p.hours}H`).join('、'),
+    能挂开瓶费: plan.corkage ? '是' : '',
+  };
+}
