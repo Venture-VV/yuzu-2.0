@@ -1,0 +1,14 @@
+-- yuzu:no-transaction
+-- 688_room_category_fee_plans.sql 的外键与 CHECK 校验（新表没有旧数据，校验很快）。
+-- 风险已知：新表没有旧数据，VALIDATE 不会失败。
+-- 回滚：docs/rollback/689_room_category_fee_plans_validate.down.sql。
+
+ALTER TABLE room_category_fee_plans VALIDATE CONSTRAINT room_category_fee_plans_category_id_fkey;
+ALTER TABLE room_category_fee_plans VALIDATE CONSTRAINT room_category_fee_plans_store_id_fkey;
+ALTER TABLE room_category_fee_plans VALIDATE CONSTRAINT room_category_fee_plans_updated_by_fkey;
+ALTER TABLE room_category_fee_plans VALIDATE CONSTRAINT room_category_fee_plans_mode_check;
+ALTER TABLE room_category_fee_plans VALIDATE CONSTRAINT room_category_fee_plans_price_check;
+ALTER TABLE room_category_fee_plans VALIDATE CONSTRAINT room_category_fee_plans_minutes_check;
+ALTER TABLE room_category_fee_plans VALIDATE CONSTRAINT room_category_fee_plans_open_ask_check;
+ALTER TABLE room_category_fee_plans VALIDATE CONSTRAINT room_category_fee_plans_packages_check;
+ALTER TABLE room_category_fee_plans VALIDATE CONSTRAINT room_category_fee_plans_shape_check;
