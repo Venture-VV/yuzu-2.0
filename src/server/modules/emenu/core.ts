@@ -716,6 +716,14 @@ export async function placeEmenuOrder(deps: Deps, raw: unknown, device: Actor, s
       throw conflict('TAG_CHANGED', `这位客人现在用的是手牌 ${tag!.code}，不是 ${tagCode}，请回到起始页重新输入手牌`);
     }
     const tableName = await resolveTable(tx, input.tableName);
+    // 平板手牌开台的桌（第 E3 批）：这张桌开着的手牌开台连的不是这张牌（选桌页刚换了手牌）的不收，免得菜记到换下来的那张牌上
+    // （#643 审查 P1；换手牌那边先锁原来那张牌的来访，与这里锁来访排队）
+    const tagTables = await tx<{ visitId: number }[]>`
+      SELECT s.visit_id FROM table_sessions s JOIN dining_tables d ON d.id = s.table_id
+       WHERE d.store_id = ${currentStoreId()} AND lower(btrim(d.name)) = lower(btrim(${tableName})) AND s.status = 'open' AND s.kind = 'tag'`;
+    if (tagTables.length > 0 && !tagTables.some((r) => Number(r.visitId) === input.visitId)) {
+      throw conflict('TABLE_TAG_CHANGED', `桌 ${tableName} 开台连的不是手牌 ${tagCode}（刚在选桌页换了手牌）：请服务员回选桌页重新点这张桌`);
+    }
     const zone = await tableZoneOf(tx, tableName);
     if (await sheetRulesOn(tx)) {
       // 菜品 SKU 表第 2 批（SM28，docs/DISH_SKU_MATRIX.md 第 4.3 节）：按菜勾的出餐位置核对。自助位置的桌只填桌号点、勾了的免费；

@@ -237,6 +237,36 @@ describe('改人数、换手牌（MU20）', () => {
     // 下过单照样能改人数
     expect((await edit('B1', { guests: 5 })).body).toMatchObject({ guests: 5, tag: { code: 'T005' } });
   });
+  it('#643 审查 P1：换了手牌以后，拿换下来那张牌在这张桌下单拒绝（TABLE_TAG_CHANGED）', async () => {
+    // B1 现在连着 T005（上一条换过来的）；T004 是换下来的那张
+    expect(code(await tagOrder('B1', 'T004'))).toBe('TABLE_TAG_CHANGED');
+  });
+  it('#643 审查 P1：换手牌与原来那张牌的第一单同时来，只成一样（原来那张牌的来访锁排队）', async () => {
+    for (const tag of ['T007', 'T008']) {
+      const r = await api(ctx.app, ctx.clerk, 'POST', '/api/frontdesk/checkins', { clientKey: randomUUID(), guests: [{ tagCode: tag, zone: 'male' }] });
+      expect(r.status, JSON.stringify(r.body)).toBe(201);
+      visit[tag] = r.body.visits[0].id;
+    }
+    expect((await open('A1', { tag: 'T007' })).status).toBe(200);
+    const sessionId = (await sessionOf('A1')).id;
+    // 拿住原来那张牌（T007）的来访：两笔都排到锁后面，再放
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    const holder = ctx.sql.begin(async (tx) => {
+      await tx`SELECT id FROM visits WHERE id = ${visit.T007!} FOR UPDATE`;
+      await held;
+    });
+    const editing = api(ctx.app, pad, 'POST', `/api/emenu/tables/${table.A1}/edit`, { clientKey: randomUUID(), pin, sessionId, visitId: visit.T008, tagCode: 'T008' });
+    const ordering = tagOrder('A1', 'T007');
+    await new Promise((r) => setTimeout(r, 300));
+    release();
+    await holder;
+    const [e, o] = await Promise.all([editing, ordering]);
+    const ok = [e.status === 200, o.status === 200];
+    expect(ok.filter(Boolean), JSON.stringify([e.body, o.body])).toHaveLength(1);
+    if (e.status === 200) expect(code(o)).toBe('TABLE_TAG_CHANGED');
+    else expect(code(e)).toBe('TAG_LOCKED');
+  });
   it('拿上一拨客人那次开台的编号来改：拒绝（TABLE_CHANGED）', async () => {
     const old = (await sessionOf('B1')).id;
     expect((await clear('B1')).status).toBe(200);

@@ -122,6 +122,12 @@ export function saveDeskOp(kind: DeskOpKind, op: DeskOp): boolean {
   const back = read<DeskOp>(opKeyOf(kind));
   return !!back && back.key === op.key && JSON.stringify(back.body) === JSON.stringify(op.body);
 }
+/** 不管哪张桌：还有一份没确认结果的（换别的内容之前先把它原样重提、确认掉，#643 审查 P1） */
+export function loadAnyDeskOp(kind: DeskOpKind): DeskOp | null {
+  const op = read<DeskOp>(opKeyOf(kind));
+  if (!op || typeof op.key !== 'string' || typeof op.tableId !== 'number' || Date.now() - (op.at ?? 0) > DESK_OP_MS) return null;
+  return op;
+}
 export const dropDeskOp = (kind: DeskOpKind) => void write(opKeyOf(kind), null);
 
 /** 平板开台（第 E3 批）：这台平板这一餐选的菜单、选桌页上次点的分区 */

@@ -188,7 +188,9 @@ export async function tabletEditTable(
     const patch: { guests?: number; visitId?: number; code?: string } = {};
     if (input.guests !== undefined && input.guests !== s.guests) patch.guests = input.guests;
     if (input.visitId !== undefined && input.visitId !== Number(s.visitId)) {
-      // 下第一单之前才能换：这次开台以后这张手牌在平板上下过单的，菜已经记在它上面
+      // 下第一单之前才能换：这次开台以后这张手牌在平板上下过单的，菜已经记在它上面。
+      // 先锁原来那张手牌的来访（平板带手牌下单也锁它）：正在下的第一单等它提交了再数，数得到（#643 审查 P1）
+      await tx`SELECT id FROM visits WHERE id = ${s.visitId} FOR UPDATE`;
       const [cnt] = await tx<{ n: number }[]>`
         SELECT count(*)::int AS n FROM emenu_orders WHERE visit_id = ${s.visitId} AND created_at >= ${s.openedAt}`;
       const n = cnt?.n ?? 0;

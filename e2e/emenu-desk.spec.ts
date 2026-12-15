@@ -130,6 +130,8 @@ test('平板开台：解锁、选菜单、选桌、交给客人、下单带着�
       }
       if (url.pathname === '/api/emenu/tables/6/edit') {
         edits.push(request.postDataJSON() as Record<string, unknown>);
+        // 第一次没回话（断网、超时）：平板要原样重提存着的那一份
+        if (edits.length === 1) return route.abort('connectionreset');
         return route.fulfill({ json: { tableName: 'A4', guests: 4, tag: { visitId: 31, code: 'A8063' } } });
       }
       if (url.pathname === '/api/emenu/tables/5/clear') {
@@ -255,7 +257,20 @@ test('平板开台：解锁、选菜单、选桌、交给客人、下单带着�
     await page.getByTestId('emenu-desk-edit-ok').click();
     await expect.poll(() => edits.length).toBe(1);
     expect(edits[0]).toMatchObject({ sessionId: 66, guests: 4, pin: PIN });
+    // 没回话：存着的还在
+    await expect.poll(() => page.evaluate(() => localStorage.getItem('yuzu.emenu.edit.v1'))).not.toBeNull();
+    // #643 审查 P1：改成 5 再确定——先把没确认的「4 位」原样重提（同一个编号），确认了才停下让服务员看一眼
+    await page.getByTestId('emenu-desk-edit-value').fill('5');
+    await page.getByTestId('emenu-desk-edit-ok').click();
+    await expect.poll(() => edits.length).toBe(2);
+    expect(edits[1]).toMatchObject({ clientKey: edits[0]!.clientKey, guests: 4 });
+    await expect(page.getByRole('alert').filter({ hasText: '已经确认生效' }).first()).toBeVisible();
     await expect.poll(() => page.evaluate(() => localStorage.getItem('yuzu.emenu.edit.v1'))).toBeNull();
+    // 再点一次才发「5 位」，新编号
+    await page.getByTestId('emenu-desk-edit-ok').click();
+    await expect.poll(() => edits.length).toBe(3);
+    expect(edits[2]).toMatchObject({ guests: 5 });
+    expect(edits[2]!.clientKey).not.toBe(edits[0]!.clientKey);
   } finally {
     await ctx.close();
   }

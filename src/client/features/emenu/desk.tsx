@@ -14,7 +14,7 @@ import { useLivePoll } from '../../lib/livePoll';
 import { cn, uuid } from '../../lib/utils';
 import { Dialog } from '../../components/Overlay';
 import { LoadFailed } from '../../components/LoadFailed';
-import { dropDeskOp, loadDesk, loadDeskOp, saveDesk, saveDeskOp, type DeskOp } from './store';
+import { dropDeskOp, loadAnyDeskOp, loadDesk, loadDeskOp, saveDesk, saveDeskOp, type DeskOp } from './store';
 
 /** 选桌页多久没人动自动锁（MU9） */
 export const DESK_LOCK_MS = 60_000;
@@ -296,6 +296,8 @@ function TablePicker({
         const g = await api.get<{ visitId: number; tagCode: string }>(`/api/emenu/guest?tag=${encodeURIComponent(value.trim())}`);
         body = { sessionId: t.sessionId, visitId: g.visitId, tagCode: g.tagCode };
       }
+      // 还有一份没确认结果的修改（这张桌换了内容、或别的桌的）：先原样重提确认掉，不另起编号盖掉它（#643 审查 P1）
+      if (!(await settlePending('edit', 'edit', (p) => p.tableId === t.id && JSON.stringify(p.body) === JSON.stringify(body)))) return;
       const saved = loadDeskOp('edit', t.id);
       const op: DeskOp = saved && JSON.stringify(saved.body) === JSON.stringify(body) ? saved : { key: uuid(), tableId: t.id, body, at: Date.now() };
       if (op !== saved && !saveDeskOp('edit', op)) {
@@ -315,6 +317,29 @@ function TablePicker({
     }
   };
   const [toClear, setToClear] = useState<{ table: TabletTable; key: string } | null>(null);
+  /**
+   * 换内容之前先把没确认结果的那一份原样重提（#643 审查 P1）：成了或明确拒绝才清掉、才往下走；
+   * 还是没回话就停在这里（不另起一个编号盖掉它）。返回 true 表示可以发新的
+   */
+  const settlePending = async (kind: 'edit' | 'clear', path: 'edit' | 'clear', same: (op: DeskOp) => boolean): Promise<boolean> => {
+    const pend = loadAnyDeskOp(kind);
+    if (!pend || same(pend)) return true;
+    try {
+      await api.post(`/api/emenu/tables/${pend.tableId}/${path}`, { clientKey: pend.key, ...pend.body, pin: pin() ?? '' });
+      dropDeskOp(kind);
+      setError(kind === 'edit' ? '上一次没回话的修改已经确认生效了，请看一眼再改' : '上一次没回话的清台已经确认了，请看一眼再清');
+      return false;
+    } catch (e) {
+      if (isRejected(e)) {
+        dropDeskOp(kind);
+        return true;
+      }
+      setError(kind === 'edit' ? '上一次的修改还没确认结果、门店系统没回话：请等网通了再点一次' : '上一次的清台还没确认结果、门店系统没回话：请等网通了再点一次');
+      return false;
+    } finally {
+      void q.refetch();
+    }
+  };
   const clearOne = async () => {
     if (!toClear || busy) return;
     setBusy(true);
@@ -322,6 +347,8 @@ function TablePicker({
     try {
       // 结果待确认（#634 审查 P1）：先把编号与这次开台存在平板上、读回核对，存不了不发；没回话再点一次原样重提
       const op: DeskOp = { key: toClear.key, tableId: toClear.table.id, body: { sessionId: toClear.table.sessionId }, at: Date.now() };
+      // 别的桌、别的那次开台还有一份清台没确认：先把它确认掉（#643 审查 P1）
+      if (!(await settlePending('clear', 'clear', (p) => p.key === op.key))) return;
       if (!saveDeskOp('clear', op)) {
         setError('平板存不了待确认的清台记录，请检查平板的存储空间后再试');
         return;
