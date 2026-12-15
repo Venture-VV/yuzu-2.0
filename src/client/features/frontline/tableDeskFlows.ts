@@ -13,7 +13,8 @@ import type { LineVoidGrantRequest } from '@shared/grants';
 import { formatYuan } from '@shared/money';
 import type { Permission } from '@shared/permissions';
 import { api, ApiError, errorMessage } from '../../lib/api';
-import { formatDateTime } from '../../lib/utils';
+import { serverNowMs } from '../../lib/serverClock';
+import { displayTimeZone, formatDateTime } from '../../lib/utils';
 import type { useAsk } from './deskKit';
 import type { StrictSpec } from './tableDeskAsk';
 import type { BillPick, ParkedBill } from './tableDeskBills';
@@ -254,8 +255,9 @@ export async function shareFlow(c: FlowCtx, t: Tile) {
 export async function fixFlow(c: FlowCtx, t: Tile) {
   const reason = await askReason(c, `${t.name} · 设为维修`, '维修中不能开台、不能转过来', FIX_WHY);
   if (reason === null) return;
-  const now = Date.now();
-  const picks = untilChoices(now);
+  // 门店系统的钟、门店时区（服务端按门店系统的钟核对「要晚于现在」）
+  const now = serverNowMs();
+  const picks = untilChoices(now, displayTimeZone());
   const v = await askUntil(
     c,
     {
@@ -265,14 +267,14 @@ export async function fixFlow(c: FlowCtx, t: Tile) {
       placeholder: '预计恢复时间（必填）',
     },
     (x) => {
-      const at = /^\d{4}-/.test(x) ? new Date(x) : parseUntil(x, Date.now());
+      const at = /^\d{4}-/.test(x) ? new Date(x) : parseUntil(x, serverNowMs(), displayTimeZone());
       if (!at || Number.isNaN(at.getTime())) return '没看懂预计恢复时间（柚子必填）';
-      return at.getTime() <= Date.now() ? '预计恢复时间要晚于现在' : null;
+      return at.getTime() <= serverNowMs() ? '预计恢复时间要晚于现在' : null;
     },
     'until',
   );
   if (v === null) return;
-  const at = /^\d{4}-/.test(v) ? new Date(v) : parseUntil(v, Date.now())!;
+  const at = /^\d{4}-/.test(v) ? new Date(v) : parseUntil(v, serverNowMs(), displayTimeZone())!;
   const r = await c.submitState(
     t.id,
     `/api/dining/tables/${t.id}/maintenance`,

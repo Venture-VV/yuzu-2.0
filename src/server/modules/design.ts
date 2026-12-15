@@ -40,6 +40,7 @@ import { setTxTimeouts } from '../lib/tx';
 import { idParam, parse } from '../lib/validate';
 import { auditBlobReadFailure, cleanupQuarantinedAfterCommit, placeBufferBlob, registerBlobObject, withBlobGcSharedLock } from './blobs';
 import { assetHeaders, parseStudioAsset } from './studio/assets';
+import { storeTimeZone, todayIn } from '../lib/dates';
 
 // ───────────────────────── 认文件 ─────────────────────────
 
@@ -509,7 +510,7 @@ async function upload(deps: Deps, rawQuery: unknown, body: unknown, staffId: num
           if (dup) return { id: Number(dup.assetId), insertedExternal: false };
           if (txStorage === null) return null;
           await assertQuota(tx, file.bytes.length, staffId);
-          const name = q.name || file.fontFamily || `${DESIGN_KIND_LABELS[q.kind]} ${new Date().toISOString().slice(0, 10)}`;
+          const name = q.name || file.fontFamily || `${DESIGN_KIND_LABELS[q.kind]} ${todayIn(storeTimeZone())}`;
           const [row] = await tx<{ id: number }[]>`
             INSERT INTO design_assets (kind, name, note, created_by) VALUES (${q.kind}, ${name.slice(0, 60)}, ${q.note ?? ''}, ${staffId}) RETURNING id`;
           id = Number(row!.id);

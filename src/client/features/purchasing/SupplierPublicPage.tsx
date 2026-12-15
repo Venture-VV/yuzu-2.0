@@ -15,6 +15,7 @@ import { useParams } from 'react-router';
 import { centsToInput, formatAmount, parseYuan } from '@shared/money';
 import { formatQty, parseQty } from '@shared/quantity';
 import { SUPPLIER_LINK_LABELS, type SupplierPublicView } from '@shared/supplier-portal';
+import { storeToday } from '../../lib/storeTime';
 import { formatDateTime, uuid } from '../../lib/utils';
 import { DataTable } from '../../components/DataTable';
 import { Button, Field, Input, Notice, Skeleton, Textarea } from '../../components/ui';
@@ -430,7 +431,7 @@ function ConfirmForm({ token, view, onDone }: { token: string; view: SupplierPub
 }
 
 function DeliveryForm({ token, view, onDone }: { token: string; view: SupplierPublicView; onDone: (v: SupplierPublicView) => void }) {
-  const today = useMemo(() => new Date().toISOString().slice(0, 10), []);
+  const today = useMemo(() => storeToday(), []);
   const [qty, setQty] = useState<Record<number, string>>({});
   const [shipDate, setShipDate] = useState(today);
   const [eta, setEta] = useState(view.confirmation?.promisedDate ?? '');

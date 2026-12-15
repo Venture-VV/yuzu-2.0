@@ -9,10 +9,11 @@ import { formatYuan } from '@shared/money';
 import type { TeamPreauth } from '@shared/team-preauth';
 import { api } from '../../lib/api';
 import { useLivePoll } from '../../lib/livePoll';
+import { storeParts } from '../../lib/storeTime';
 
 const when = (iso: string) => {
-  const d = new Date(iso);
-  return `${d.getMonth() + 1}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  const d = storeParts(Date.parse(iso));
+  return `${d.month}-${String(d.day).padStart(2, '0')} ${String(d.hour).padStart(2, '0')}:${String(d.minute).padStart(2, '0')}`;
 };
 
 export function TeamPreauthBanner({ onAct }: { onAct: (p: TeamPreauth, action: 'complete' | 'void') => void }) {

@@ -37,7 +37,8 @@ import { api, errorMessage, UncertainError } from '../../lib/api';
 import { sendErpOp, useErpRecorded } from '../../lib/erpPending';
 import { useLivePoll } from '../../lib/livePoll';
 import { useSession } from '../../lib/session';
-import { cn, uuid } from '../../lib/utils';
+import { storeParts } from '../../lib/storeTime';
+import { cn, formatTime, uuid } from '../../lib/utils';
 import { PageHeader } from '../../components/AppShell';
 import { EmptyState } from '../../components/EmptyState';
 import { ErpPendingPanel } from '../../components/ErpPendingPanel';
@@ -71,10 +72,11 @@ export function ImPages() {
 }
 
 const timeText = (iso: string) => {
-  const d = new Date(iso);
-  const today = new Date();
-  const hm = d.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
-  return d.toDateString() === today.toDateString() ? hm : `${d.getMonth() + 1}/${d.getDate()} ${hm}`;
+  // 门店时区的钟点与日子（不按这台设备的时区）
+  const d = storeParts(Date.parse(iso));
+  const today = storeParts();
+  const hm = formatTime(iso);
+  return d.year === today.year && d.month === today.month && d.day === today.day ? hm : `${d.month}/${d.day} ${hm}`;
 };
 
 function ImListPage() {

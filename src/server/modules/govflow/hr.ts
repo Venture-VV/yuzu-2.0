@@ -43,8 +43,9 @@ import { NOT_EMPLOYEE_ROLES } from '../oa/org';
 import { notify } from '../oa/notifications';
 import { insertDoc, latestFlow, loadDoc, loadMembers, registerHooks, rolesOf, submitFlow } from './engine';
 import { templateFor } from './types';
+import { DEFAULT_STORE_TIMEZONE } from '@shared/business-date';
 
-let TZ = 'Asia/Shanghai';
+let TZ = DEFAULT_STORE_TIMEZONE;
 const uuid = z.uuid('缺少有效的操作编号，请刷新页面后重试');
 
 /** 收款账户摘要：人员 + 账号 + 金额，排好序取 SHA-256（出纳复核三者一致用） */

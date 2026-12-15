@@ -170,18 +170,24 @@ describe('退菜分级（照柚子：小额直接退、能更正的、自己点�
 });
 
 describe('维修的预计恢复时间（需求方第 7 条 A：必填、给快捷项）', () => {
+  // 门店时区（北京时间）；用例进程是 UTC（tests/app-only-env.ts），今天、明天、钟点要按传进去的门店时区算
+  const TZ = 'Asia/Shanghai';
+  const bj = (iso: string) => new Date(`${iso}+08:00`).getTime();
   it('快捷项过了的不给', () => {
-    expect(untilChoices(new Date(2026, 11, 1, 19, 0).getTime()).map((c) => c.label)).toEqual(['明天 10:00', '明天 18:00']);
+    expect(untilChoices(bj('2026-12-01T19:00'), TZ).map((c) => c.label)).toEqual(['明天 10:00', '明天 18:00']);
+    expect(untilChoices(bj('2026-12-01T19:00'), TZ)[0]!.at.getTime()).toBe(bj('2026-12-02T10:00'));
+    // 北京时间凌晨 1 点（UTC 还是前一天）：「今天 18:00」是当天的 18 点
+    expect(untilChoices(bj('2026-12-02T01:00'), TZ)[0]!.at.getTime()).toBe(bj('2026-12-02T18:00'));
   });
   it('敲的：时刻、今天 / 明天、几小时；看不懂的为 null', () => {
-    const base = new Date(2026, 11, 1, 12, 0).getTime();
-    expect(parseUntil('2 小时', base)?.getTime()).toBe(base + 2 * 3_600_000);
-    expect(parseUntil('明天 9:00', base)?.getDate()).toBe(2);
-    expect(parseUntil('18:30', base)?.toTimeString().slice(0, 5)).toBe('18:30');
+    const base = bj('2026-12-01T12:00');
+    expect(parseUntil('2 小时', base, TZ)?.getTime()).toBe(base + 2 * 3_600_000);
+    expect(parseUntil('明天 9:00', base, TZ)?.getTime()).toBe(bj('2026-12-02T09:00'));
+    expect(parseUntil('18:30', base, TZ)?.getTime()).toBe(bj('2026-12-01T18:30'));
     // 没写哪天、已经过了的时刻算明天
-    expect(parseUntil('9:00', base)?.getDate()).toBe(2);
-    expect(parseUntil('后天中午', base)).toBeNull();
-    expect(parseUntil('9', base)).toBeNull();
+    expect(parseUntil('9:00', base, TZ)?.getTime()).toBe(bj('2026-12-02T09:00'));
+    expect(parseUntil('后天中午', base, TZ)).toBeNull();
+    expect(parseUntil('9', base, TZ)).toBeNull();
   });
 });
 

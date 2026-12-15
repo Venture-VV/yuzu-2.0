@@ -554,8 +554,9 @@ const SpecialInput = z.object({
     .default(null),
 });
 
-async function holidays(db: Db): Promise<Map<string, 'holiday' | 'workday'>> {
-  const rows = await db<{ day: string; kind: 'holiday' | 'workday' }[]>`SELECT day::text AS day, kind FROM oa_holidays WHERE day >= current_date - 30`;
+async function holidays(db: Db, timeZone: string): Promise<Map<string, 'holiday' | 'workday'>> {
+  // 门店的今天（不用 current_date：那是数据库会话时区的日子，docs/CONVENTIONS.md 第 7 节）
+  const rows = await db<{ day: string; kind: 'holiday' | 'workday' }[]>`SELECT day::text AS day, kind FROM oa_holidays WHERE day >= ${todayIn(timeZone)}::date - 30`;
   return new Map(rows.map((r) => [r.day, r.kind]));
 }
 
@@ -607,7 +608,7 @@ async function createSpecial(deps: Deps, raw: unknown, actor: Actor, ip?: string
       // 补登期限从微信确认日起算 N 个工作日（「流程与阈值」里可改，预置 5）；期限已过才来登记的不收（事后倒签）
       const day = dateIn(confirmed, deps.config.timezone);
       const { specialBackfillWorkdays } = await loadGfRules(tx);
-      const dueOn = addWorkdays(day, specialBackfillWorkdays, await holidays(tx));
+      const dueOn = addWorkdays(day, specialBackfillWorkdays, await holidays(tx, deps.config.timezone));
       if (dueOn < todayIn(deps.config.timezone)) {
         throw unprocessable('GF_SPECIAL_LATE', `微信确认日 ${day} 起 ${specialBackfillWorkdays} 个工作日的补登期限（${dueOn}）已经过了：不能事后倒签登记，请走正常审批`);
       }

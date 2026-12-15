@@ -46,9 +46,10 @@ import { notify } from '../oa/notifications';
 import { addCc, deptHeadOf, docScope, insertDoc, latestFlow, loadDoc, registerHooks, rolesOf, submitFlow, type DocRow } from './engine';
 import { loadGfRules } from './rules';
 import { templateFor } from './types';
+import { DEFAULT_STORE_TIMEZONE } from '@shared/business-date';
 
 /** 应用配置的时区（注册路由时设；钩子里算日期用） */
-let TZ = 'Asia/Shanghai';
+let TZ = DEFAULT_STORE_TIMEZONE;
 const uuid = z.uuid('缺少有效的操作编号，请刷新页面后重试');
 const monthStart = (day: string) => `${day.slice(0, 7)}-01`;
 const addDays = (day: string, n: number) => {

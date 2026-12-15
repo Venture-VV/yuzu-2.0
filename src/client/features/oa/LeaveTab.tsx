@@ -11,6 +11,7 @@ import { api, ApiError, errorMessage, UncertainError } from '../../lib/api';
 import { ErpPendingStoreError, sendErpOp, useErpRecorded } from '../../lib/erpPending';
 import { useSession } from '../../lib/session';
 import { useResetOnOpen } from '../../lib/useResetOnOpen';
+import { storeParts } from '../../lib/storeTime';
 import { uuid } from '../../lib/utils';
 import { DataTable, type DataColumn } from '../../components/DataTable';
 import { ErpPendingPanel } from '../../components/ErpPendingPanel';
@@ -225,7 +226,7 @@ function BalancesCard({ data, onYear }: { data: LeaveYear; onYear: (y: number) =
   const [viewing, setViewing] = useState<StaffRow | null>(null);
   const [granting, setGranting] = useState(false);
   const types = data.types.filter((t) => t.hasBalance);
-  const now = new Date().getFullYear();
+  const now = storeParts().year;
   const grant = async () => {
     setGranting(true);
     try {

@@ -1,6 +1,8 @@
 import { useCan } from '../../lib/session';
 import { money, stamp } from './format';
-import { uuid } from '../../lib/utils';
+import { offsetTextOf } from '@shared/business-date';
+import { parseStoreWall } from '../../lib/storeTime';
+import { displayTimeZone, uuid } from '../../lib/utils';
 import { conciergeFetch as fetch } from './api';
 
 import { useEffect, useRef, useState } from 'react';
@@ -118,7 +120,7 @@ function localTime(s?: string) {
   if (Number.isNaN(d.getTime())) return '';
   const p = Object.fromEntries(
     new Intl.DateTimeFormat('en-GB', {
-      timeZone: 'Asia/Shanghai',
+      timeZone: displayTimeZone(),
       year: 'numeric',
       month: '2-digit',
       day: '2-digit',
@@ -137,13 +139,13 @@ function date(s?: string) {
   return stamp(s, s);
 }
 function detailTime(value: string) {
-  return /T.*(?:Z|[+-]\d{2}:\d{2})$/.test(value) && Number.isFinite(Date.parse(value)) ? localTime(value) + '+08:00' : value;
+  return /T.*(?:Z|[+-]\d{2}:\d{2})$/.test(value) && Number.isFinite(Date.parse(value)) ? localTime(value) + offsetTextOf(Date.parse(value), displayTimeZone()) : value;
 }
 function day(s: string) {
   return localTime(s).slice(0, 10);
 }
 function iso(s: string) {
-  return s ? new Date(`${s}${s.length === 16 ? ':00' : ''}+08:00`).toISOString() : '';
+  return s ? (parseStoreWall(s)?.toISOString() ?? '') : '';
 }
 function normalizeMethod(s: string) {
   return /会员|储值|余额|卡扣|扣卡/.test(s) ? '会员扣卡' : s.includes('微信') ? '微信' : s.includes('支付宝') ? '支付宝' : s.includes('银行卡') ? '银行卡' : s.includes('现金') ? '现金' : '其他待核';

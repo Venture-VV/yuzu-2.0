@@ -32,6 +32,7 @@ import {
 } from '@shared/oa-payroll';
 import { api, ApiError, errorMessage } from '../../lib/api';
 import { loadTableFile, type LoadedTable } from '../../lib/import-file';
+import { storeToday } from '../../lib/storeTime';
 import { downloadUrl, formatDateTime } from '../../lib/utils';
 import { DataTable, type DataColumn } from '../../components/DataTable';
 import { EmptyState } from '../../components/EmptyState';
@@ -67,10 +68,7 @@ function Body() {
 
 // ───────────────────────── 工资表 ─────────────────────────
 
-const thisMonth = () => {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-};
+const thisMonth = () => storeToday().slice(0, 7);
 
 function BatchesTab() {
   const q = useQuery({ queryKey: BATCHES_KEY, queryFn: () => api.get<PayrollBatchSummary[]>('/api/oa/payroll/batches') });

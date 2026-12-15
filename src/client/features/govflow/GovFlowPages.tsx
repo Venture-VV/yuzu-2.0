@@ -23,6 +23,7 @@ import {
   type GfStatus,
 } from '@shared/govflow';
 import { api, errorMessage } from '../../lib/api';
+import { parseStoreWall, storeWallValue } from '../../lib/storeTime';
 import { cn, formatDateTime, uuid } from '../../lib/utils';
 import { PageHeader } from '../../components/AppShell';
 import { EmptyState } from '../../components/EmptyState';
@@ -582,7 +583,8 @@ function SpecialDialog({ meta, docId, onClose }: { meta: GfMeta; docId: number |
   const [a, setA] = useState<number | ''>('');
   const [b, setB] = useState<number | ''>('');
   const [payeeAccount, setPayeeAccount] = useState('');
-  const [at, setAt] = useState(() => new Date(Date.now() - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 16));
+  // 门店时区的「YYYY-MM-DDTHH:MM」，默认门店系统的现在（不按这台电脑的钟与时区，docs/CONVENTIONS.md 第 7 节）
+  const [at, setAt] = useState(() => storeWallValue());
   // 微信 OK 截图（8.2.16，WB6）：登记时必传
   const [shot, setShot] = useState<File | null>(null);
   const cents = yuanToCents(amount);
@@ -597,7 +599,7 @@ function SpecialDialog({ meta, docId, onClose }: { meta: GfMeta; docId: number |
           amountCents: cents,
           reason,
           confirmerIds: [a, b],
-          confirmedAt: new Date(at).toISOString(),
+          confirmedAt: parseStoreWall(at)?.toISOString() ?? '',
           payeeAccount: payeeAccount || null,
           okScreenshot: { fileName: shot!.name.slice(0, 120), mime: shot!.type, base64: await readBase64(shot!) },
         },

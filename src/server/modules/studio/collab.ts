@@ -17,6 +17,7 @@ import { currentStoreId } from '../../lib/store-context';
 import { parse } from '../../lib/validate';
 import { parseStudioAsset } from './assets';
 import { readStudioAssetById, saveStudioAsset } from './published';
+import { storeTimeZone, todayIn } from '../../lib/dates';
 
 const NodeId = z.string().regex(/^[A-Za-z0-9_-]{1,40}$/, '节点编号不对');
 const CommentInput = z.object({
@@ -151,7 +152,7 @@ export function registerStudioCollab(
       doc,
       assets,
     };
-    const day = new Date().toISOString().slice(0, 10);
+    const day = todayIn(storeTimeZone());
     attachment(reply, `设计包-${surface}-${day}.json`, 'application/json; charset=utf-8');
     return JSON.stringify(pack);
   });

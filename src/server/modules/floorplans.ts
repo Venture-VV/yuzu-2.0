@@ -47,7 +47,7 @@ import { spacesGeoJson } from '../floorplan/geojson';
 import type { Pt } from '../floorplan/model';
 import { detectFormat, type DrawingFormat } from '../floorplan/read';
 import { startConversion, type RunningConversion, type WorkerOutput } from '../floorplan/run';
-import { todayIn } from '../lib/dates';
+import { storeTimeZone, todayIn } from '../lib/dates';
 import { setTxTimeouts } from '../lib/tx';
 import { outlineRev, registerOutlineRoutes } from './floorplan-outlines';
 import { attachment } from '../lib/csv';
@@ -462,7 +462,7 @@ export class FloorplanJobs {
   }
 }
 
-export async function uploadFloorplan(db: Sql, jobs: FloorplanJobs, raw: unknown, actor: Actor, ip?: string, timeZone = 'Asia/Shanghai'): Promise<{ batch: FloorplanBatch; replayed: boolean }> {
+export async function uploadFloorplan(db: Sql, jobs: FloorplanJobs, raw: unknown, actor: Actor, ip?: string, timeZone = storeTimeZone()): Promise<{ batch: FloorplanBatch; replayed: boolean }> {
   const input = parse(UploadSchema, raw);
   if (input.receivedOn > todayIn(timeZone)) throw unprocessable('FUTURE_DATE', '收图日期不能晚于今天');
   const bytes = Buffer.from(input.contentBase64, 'base64');

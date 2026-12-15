@@ -32,7 +32,8 @@ import {
 } from '@shared/room-center-1211';
 import type { Permission } from '@shared/permissions';
 import { api, ApiError, isRejected } from '../../lib/api';
-import { cn, formatTime, uuid } from '../../lib/utils';
+import { serverNowMs } from '../../lib/serverClock';
+import { cn, displayTimeZone, formatTime, uuid } from '../../lib/utils';
 import { Button } from '../../components/ui';
 import type { useAsk } from './deskKit';
 import type { useRoomAction } from './roomQueries';
@@ -94,7 +95,8 @@ export function useDesk1211(c: Desk1211Ctx) {
     while (at === null) {
       const t = await kit.askFor({ title: `设提醒 · 手牌 ${g.tagCode} · ${roomName(r)}`, prompt: '几点提醒？写 7:30、0730、7点30，或 +30（30 分钟以后）', placeholder: '时间' });
       if (t === null) return;
-      const p = parseRemindAt(t, Date.now());
+      // 按门店系统的钟、门店时区算（服务端拿门店系统的钟核对「提醒时间已经过了」）
+      const p = parseRemindAt(t, serverNowMs(), displayTimeZone());
       if ('error' in p) no(p.error);
       else at = p.at;
     }

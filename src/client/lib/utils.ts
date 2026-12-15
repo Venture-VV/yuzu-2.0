@@ -1,3 +1,4 @@
+import { DEFAULT_STORE_TIMEZONE } from '@shared/business-date';
 import { clsx, type ClassValue } from 'clsx';
 
 export const cn = (...inputs: ClassValue[]) => clsx(inputs);
@@ -14,18 +15,22 @@ export function uuid(): string {
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
 }
 
-// 时间按门店时区显示（登录后由会话信息设置）
+// 时间按门店时区显示（登录后由会话信息设置；不按这台设备自己的时区，docs/CONVENTIONS.md 第 7 节）
+let displayZone = DEFAULT_STORE_TIMEZONE;
+/** 页面现在按哪个门店时区显示、算日子（登录后是会话里的门店时区；没登录的页面是缺省的上海） */
+export const displayTimeZone = () => displayZone;
 let timeFmt: Intl.DateTimeFormat;
 let dateTimeFmt: Intl.DateTimeFormat;
 let shortDateFmt: Intl.DateTimeFormat;
 let dateFmt: Intl.DateTimeFormat;
 export function setDisplayTimeZone(timeZone: string) {
+  displayZone = timeZone;
   dateFmt = new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit', timeZone });
   timeFmt = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone });
   dateTimeFmt = new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false, timeZone });
   shortDateFmt = new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric', timeZone });
 }
-setDisplayTimeZone('Asia/Shanghai');
+setDisplayTimeZone(DEFAULT_STORE_TIMEZONE);
 
 export const formatTime = (iso: string) => timeFmt.format(new Date(iso));
 export const formatDateTime = (iso: string) => dateTimeFmt.format(new Date(iso));

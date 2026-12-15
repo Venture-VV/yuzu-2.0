@@ -4,15 +4,11 @@
 import { useState } from 'react';
 import { Download } from 'lucide-react';
 import { Input } from './ui';
+import { storeToday } from '../lib/storeTime';
 
-const monthStart = () => {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`;
-};
-const today = () => {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-};
+// 门店的今天、本月一号（门店系统的钟、门店时区，docs/CONVENTIONS.md 第 7 节）
+const monthStart = () => `${storeToday().slice(0, 8)}01`;
+const today = () => storeToday();
 
 export function RangeExport({ href, fileName, testId }: { href: string; fileName: string; testId: string }) {
   const [from, setFrom] = useState(monthStart);

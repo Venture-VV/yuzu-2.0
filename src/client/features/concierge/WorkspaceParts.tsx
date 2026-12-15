@@ -1,6 +1,7 @@
 // 管家部工作区的小部件与格式化（8.1.3 从 Workspace.tsx 拆出来，内容没改）
 import { clock, dayStamp, shortStamp } from './format';
-import { downloadBlob, uuid } from '../../lib/utils';
+import { parseStoreWall } from '../../lib/storeTime';
+import { displayTimeZone, downloadBlob, uuid } from '../../lib/utils';
 
 import { useEffect, useRef } from 'react';
 import type { ReactNode } from 'react';
@@ -12,7 +13,7 @@ export function dayKey(value: string | Date = new Date()) {
   return Number.isNaN(d.getTime())
     ? ''
     : new Intl.DateTimeFormat('en-CA', {
-        timeZone: 'Asia/Shanghai',
+        timeZone: displayTimeZone(),
         year: 'numeric',
         month: '2-digit',
         day: '2-digit',
@@ -23,7 +24,7 @@ export function localTime(value?: string) {
   if (Number.isNaN(d.getTime())) return '';
   const p = Object.fromEntries(
     new Intl.DateTimeFormat('en-GB', {
-      timeZone: 'Asia/Shanghai',
+      timeZone: displayTimeZone(),
       year: 'numeric',
       month: '2-digit',
       day: '2-digit',
@@ -36,9 +37,10 @@ export function localTime(value?: string) {
   );
   return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}`;
 }
+/** 输入框里门店时区的「YYYY-MM-DDTHH:MM」→ ISO 时刻（不写死 +08:00，docs/CONVENTIONS.md 第 7 节） */
 export function iso(value: string) {
   if (!value) return '';
-  return new Date(`${value}${value.length === 16 ? ':00' : ''}+08:00`).toISOString();
+  return parseStoreWall(value)?.toISOString() ?? '';
 }
 // 显示用的金额、时间都走 ./format（全店同一套，8.0.18）
 export function date(value?: string, time = true) {
