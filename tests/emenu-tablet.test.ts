@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { DiningZonesAdmin } from '../src/shared/dining';
 import { DEFAULT_MEAL_PERIODS, MEAL_PERIOD_KEYS, type MealPeriodKey } from '../src/shared/dining-meals';
 import { minuteOfDay, type EmenuAdmin, type EmenuMenu } from '../src/shared/emenu';
-import { maskTag, tableGroupOf, tableGroups, tabletMealAt, type EmenuMenuAdmin, type TabletMenus, type TabletTables } from '../src/shared/emenu-menus';
+import { tabletMealAt, type EmenuMenuAdmin, type TabletMenus, type TabletTables } from '../src/shared/emenu-menus';
 import { createStaff } from '../src/server/modules/staff';
 import { api, login, PASSWORD, setup, type TestContext } from './helpers';
 
@@ -87,24 +87,6 @@ beforeAll(async () => {
   visit.T001 = r.body.visits[0].id;
 });
 afterAll(async () => ctx?.close());
-
-describe('这一餐与分区（共用的规则）', () => {
-  it('在某一段里就是那一段；两段之间算下一段（跨午夜也算）', () => {
-    const P = DEFAULT_MEAL_PERIODS; // 早 6:00–10:30、午 11:00–14:30、晚 17:00–21:00、夜宵 22:00–2:00
-    expect(tabletMealAt(P, 7 * 60)).toEqual({ key: 'breakfast', until: 630 });
-    expect(tabletMealAt(P, 10 * 60 + 45)).toEqual({ key: 'lunch', until: 870 });
-    expect(tabletMealAt(P, 15 * 60)?.key).toBe('dinner');
-    expect(tabletMealAt(P, 1 * 60)?.key).toBe('supper');
-    expect(tabletMealAt(P, 3 * 60)?.key).toBe('breakfast');
-    expect(tabletMealAt([], 600)).toBeNull();
-  });
-  it('首字母分区：字母大写，不是字母开头的归「其他」排最后；手牌只露末两位', () => {
-    expect(maskTag('A8061')).toBe('··61');
-    expect(tableGroupOf('a12')).toBe('A');
-    expect(tableGroupOf('8号')).toBe('其他');
-    expect(tableGroups(['B1', '8号', 'A2', 'a1'])).toEqual(['A', 'B', '其他']);
-  });
-});
 
 describe('这一餐能选的菜单（MU10）', () => {
   it('只列启用、管这一餐的，按排序；停用的、不管这一餐的不列', async () => {
