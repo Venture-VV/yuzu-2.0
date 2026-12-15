@@ -24,16 +24,25 @@ ALTER TABLE cs_review_events DROP COLUMN IF EXISTS owner_staff_ids;
 
 INSERT INTO position_config_log (staff_id, action, position_key, detail)
 SELECT NULL, 'suggestions', c.key,
-  CASE
-    WHEN c.key IN ('vip.lead', 'vip.staff') THEN
-      jsonb_build_object('added', '[]'::jsonb, 'removed', '["csReview.manage"]'::jsonb, 'note', '回滚迁移 968（差评公示权限收敛）')
-    ELSE
-      jsonb_build_object('added', '["csReview.manage"]'::jsonb, 'removed', '[]'::jsonb, 'note', '回滚迁移 968（恢复客服部差评评查建议权限）')
-  END
+  jsonb_build_object('added', '[]'::jsonb, 'removed', '["csReview.manage"]'::jsonb, 'note', '回滚迁移 968（差评公示权限收敛）')
 FROM position_catalog c
-WHERE (c.key IN ('vip.lead', 'vip.staff') AND EXISTS (SELECT 1 FROM position_suggestions s WHERE s.position_key = c.key AND s.permission = 'csReview.manage'))
-   OR (c.key IN ('cs.lead', 'cs.staff') AND NOT EXISTS (SELECT 1 FROM position_suggestions s WHERE s.position_key = c.key AND s.permission = 'csReview.manage'))
+WHERE c.key IN ('vip.lead', 'vip.staff')
+  AND EXISTS (SELECT 1 FROM position_suggestions s WHERE s.position_key = c.key AND s.permission = 'csReview.manage')
 ORDER BY c.key;
+
+INSERT INTO position_config_log (staff_id, action, position_key, detail)
+SELECT NULL, 'suggestions', NULL,
+  jsonb_build_object(
+    'positions', '["cs.lead", "cs.staff"]'::jsonb,
+    'added', '["csReview.manage"]'::jsonb,
+    'removed', '[]'::jsonb,
+    'note', '回滚迁移 968（恢复客服部差评评查建议权限）'
+  )
+WHERE EXISTS (
+  SELECT 1 FROM position_catalog c
+  WHERE c.key IN ('cs.lead', 'cs.staff')
+    AND NOT EXISTS (SELECT 1 FROM position_suggestions s WHERE s.position_key = c.key AND s.permission = 'csReview.manage')
+);
 
 DELETE FROM position_suggestions WHERE position_key IN ('vip.lead', 'vip.staff') AND permission = 'csReview.manage';
 INSERT INTO position_suggestions (position_key, permission)

@@ -257,9 +257,9 @@ const TONES: Record<Tone, string> = {
   ink: 'bg-ink text-paper',
 };
 
-export function Badge({ tone = 'neutral', className, children, icon }: { tone?: Tone; className?: string; children: ReactNode; icon?: ReactNode }) {
+export function Badge({ tone = 'neutral', className, children, icon, 'data-testid': testId }: { tone?: Tone; className?: string; children: ReactNode; icon?: ReactNode; 'data-testid'?: string }) {
   return (
-    <span className={cn('inline-flex h-[22px] shrink-0 items-center gap-1 rounded-full px-2 text-[12px] leading-none font-semibold whitespace-nowrap', TONES[tone], className)}>
+    <span className={cn('inline-flex h-[22px] shrink-0 items-center gap-1 rounded-full px-2 text-[12px] leading-none font-semibold whitespace-nowrap', TONES[tone], className)} data-testid={testId}>
       {icon}
       {children}
     </span>

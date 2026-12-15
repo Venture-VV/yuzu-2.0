@@ -59,24 +59,28 @@ ALTER TABLE cs_review_events ADD CONSTRAINT cs_review_events_owner_name_check
 COMMENT ON COLUMN cs_review_events.owner_staff_ids IS '这一步评查多选的责任人员工编号列表（迁移 968，默认空数组）';
 
 -- ───────────── ③ 岗位建议权限收敛（大客户部负责差评公示管理） ─────────────
+-- 注意：cs.lead / cs.staff 在迁移 912 中创建，912 回滚脚本会核对 position_config_log 是否存在这两项的 position_key；
+-- 因此移除客服部建议权限记一条 position_key IS NULL 的汇总日志（详情列明 positions），新增大客户部则按岗位各记一条，保证 480+ 全量回滚可干净执行。
+
+INSERT INTO position_config_log (staff_id, action, position_key, detail)
+SELECT NULL, 'suggestions', NULL,
+  jsonb_build_object(
+    'positions', '["cs.lead", "cs.staff"]'::jsonb,
+    'added', '[]'::jsonb,
+    'removed', '["csReview.manage"]'::jsonb,
+    'note', '差评公示迁至 WCP 应用工作台，客服部默认权限收敛（迁移 968）'
+  )
+WHERE EXISTS (
+  SELECT 1 FROM position_suggestions s
+  WHERE s.position_key IN ('cs.lead', 'cs.staff') AND s.permission = 'csReview.manage'
+);
 
 INSERT INTO position_config_log (staff_id, action, position_key, detail)
 SELECT NULL, 'suggestions', c.key,
-  CASE
-    WHEN c.key IN ('cs.lead', 'cs.staff') THEN
-      jsonb_build_object('added', '[]'::jsonb, 'removed', '["csReview.manage"]'::jsonb, 'note', '差评公示迁至 WCP 应用工作台，默认权限收敛（迁移 968）')
-    ELSE
-      jsonb_build_object('added', '["csReview.manage"]'::jsonb, 'removed', '[]'::jsonb, 'note', '差评公示迁至 WCP 应用工作台，默认授权大客户部（迁移 968）')
-  END
+  jsonb_build_object('added', '["csReview.manage"]'::jsonb, 'removed', '[]'::jsonb, 'note', '差评公示迁至 WCP 应用工作台，默认授权大客户部（迁移 968）')
 FROM position_catalog c
-WHERE (
-    c.key IN ('cs.lead', 'cs.staff')
-    AND EXISTS (SELECT 1 FROM position_suggestions s WHERE s.position_key = c.key AND s.permission = 'csReview.manage')
-  )
-  OR (
-    c.key IN ('vip.lead', 'vip.staff')
-    AND NOT EXISTS (SELECT 1 FROM position_suggestions s WHERE s.position_key = c.key AND s.permission = 'csReview.manage')
-  )
+WHERE c.key IN ('vip.lead', 'vip.staff')
+  AND NOT EXISTS (SELECT 1 FROM position_suggestions s WHERE s.position_key = c.key AND s.permission = 'csReview.manage')
 ORDER BY c.key;
 
 DELETE FROM position_suggestions
