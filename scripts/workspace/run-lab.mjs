@@ -3,7 +3,7 @@
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
-import { createVitest } from 'vitest/node';
+import { BaseSequencer, createVitest } from 'vitest/node';
 import { checkedVitest } from '../ci/vitest-results.mjs';
 import { loadTimings } from '../ci/shards.mjs';
 import { labBatches, labArgs } from './lab.mjs';
@@ -11,13 +11,19 @@ import { ROOT } from './source.mjs';
 
 if (process.env.APP_ENV !== 'test' || process.env.TEST_DB_TEMPLATE !== '1') throw new Error('请通过 node scripts/yuzu.mjs test 使用一次性库');
 const { files, workers } = labArgs([...process.argv.slice(2), '--workers=' + process.env.TEST_WORKERS]);
+// Vitest 默认会按本机上轮缓存重新排序。沿用 labBatches 确定的顺序，换机器也一致。
+class LabOrder extends BaseSequencer {
+  async sort(specs) {
+    return specs;
+  }
+}
 const dir = mkdtempSync(join(tmpdir(), 'yuzu-report-'));
 const json = join(dir, 'result.json');
 let tests = 0;
 let scenarios = 0;
 let ctx;
 try {
-  ctx = await createVitest('test', { watch: false, isolate: workers === 1, reporters: ['default', 'json'], outputFile: { json } });
+  ctx = await createVitest('test', { watch: false, sequence: { sequencer: LabOrder, setupFiles: 'list' }, isolate: workers === 1, reporters: ['default', 'json'], outputFile: { json } });
   await ctx.standalone();
   const found = await ctx.globTestSpecifications();
   const specs = new Map(found.map((spec) => [relative(ROOT, spec.moduleId).replaceAll('\\', '/'), spec]));

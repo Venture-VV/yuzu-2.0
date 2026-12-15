@@ -37,6 +37,8 @@ node scripts/test-plan.mjs --base "$base" --head HEAD
 ## 3. 独立复现一条业务链
 
 ```sh
+node scripts/yuzu.mjs test --all --list
+node scripts/yuzu.mjs test --all
 node scripts/yuzu.mjs test --changed --list
 node scripts/yuzu.mjs test --changed
 node scripts/yuzu.mjs test tests/inventory.test.ts tests/stock-check.test.ts
@@ -45,9 +47,11 @@ npm run test:quick -- --list
 npm run test:quick -- --isolated
 ```
 
+`--all` 直接枚举当前目录的单元和集成文件，适合主线、独立标签和离线恢复。浏览器与升级演练按验收流程另跑。
+
 选测默认比较本地缓存的 `origin/main` 与工作树，包括已暂存、未暂存和未跟踪的文件。想只看尚未提交的改动，加 `--base=HEAD`。清单会说明选中理由。没有匹配时执行命令会报错，列清单仍可使用。选测仅供开发，正式检查照常运行。
 
-有集成用例时先准备本机的 `postgres:16-alpine` 镜像，按需自行执行 `docker pull postgres:16-alpine`。命令不拉取镜像，不挂载本机文件，不接受外部数据库地址。请用无个人配置的独立工作树。运行本机认可的代码，测试本身仍在本机执行。定向测试会创建随机命名的 PostgreSQL 16 临时库，仅映射到回环地址，按文件数与机器核数控制并发。至少 16 GiB 内存且一次选了 24 个以上文件时上限为 6，否则为 4。用 `--workers=1` 串行运行并逐文件重启进程，排查顺序相关故障。用 `--timezone=Etc/GMT-1` 指定测试门店的时区（此例为 UTC+1），只传给这次测试进程。快测先跑无需数据库的用例，再用同一测试计划选择集成测试。运行完成或正常中断后检查容器已清除。进程遭强制终止时，用 `docker ps --filter label=org.yuzu.purpose=local-test` 识别遗留测试容器，只处理自己创建的实例。
+有集成用例时先准备本机的 `postgres:16-alpine` 镜像，按需自行执行 `docker pull postgres:16-alpine`。命令不拉取镜像，不挂载本机文件，不接受外部数据库地址。请用无个人配置的独立工作树。运行本机认可的代码，测试本身仍在本机执行。定向测试会创建随机命名的 PostgreSQL 16 临时库，仅映射到回环地址，按文件数与机器核数控制并发。至少 16 GiB 内存且一次选了 24 个以上文件时上限为 6，否则为 4。同机有其他项目临时测试库时，新启动的任务默认最多用两个进程，原任务继续运行。显式指定并发数时，以指定值和文件数中较小的为准。用 `--workers=1` 串行运行并逐文件重启进程，排查顺序相关故障。用 `--timezone=Etc/GMT-1` 指定测试门店的时区（此例为 UTC+1），只传给这次测试进程。快测先跑无需数据库的用例，再用同一测试计划选择集成测试。运行完成或正常中断后检查容器已清除。进程遭强制终止时，用 `docker ps --filter label=org.yuzu.purpose=local-test` 识别遗留测试容器，只处理自己创建的实例。
 
 测试开始时按 Docker 的上下文选择规则锁定本机套接字，启动、就绪、备份与收尾共用。不会在切换默认上下文后误用另一台机器。macOS 和 Linux 下备份用例用临时容器内同版的真实 pg_dump 与 pg_restore，数据经标准输入输出传递，原样保留失败状态。Windows 要先装 PostgreSQL 16 客户端。
 

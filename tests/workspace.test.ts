@@ -9,7 +9,7 @@ import { compareHandoff, officialOrigin } from '../scripts/workspace/source.mjs'
 // @ts-expect-error CLI 只需 Node 内置模块
 import { originOf, probe } from '../scripts/workspace/probe.mjs';
 // @ts-expect-error CLI 只需 Node 内置模块
-import { labArgs, labBatches, localEndpoint, localPort } from '../scripts/workspace/lab.mjs';
+import { labArgs, labBatches, localEndpoint, localPort, sharedWorkers } from '../scripts/workspace/lab.mjs';
 
 describe('跨机器交接', () => {
   const fact = { schema: 1, repository: 'tiebanyinshi/yuzu-2.0', head: 'a'.repeat(40), base: 'b'.repeat(40), files: ['a.ts'], tree: 'tree', lockSha256: 'lock' };
@@ -128,15 +128,24 @@ describe('一次性库边界', () => {
       expect(() => labArgs(args)).toThrow();
   });
   it('按最近用时分批，新增文件、尾批、指定串行都恰好执行一次', () => {
-    const files = Array.from({ length: 121 }, (_, i) => 'tests/part-' + i + '.test.ts');
+    expect(sharedWorkers(6, false, ['self'], 'self')).toBe(6);
+    expect(sharedWorkers(6, false, ['other', 'self'], 'self')).toBe(2);
+    expect(sharedWorkers(4, true, ['self', 'other'], 'self')).toBe(4);
+    expect(sharedWorkers(1, false, ['other'], 'self')).toBe(1);
+    const files = Array.from({ length: 506 }, (_, i) => 'tests/part-' + i + '.test.ts');
     const times = { [files[100]!]: 2, [files[9]!]: 6 };
     for (const workers of [1, 2, 4, 6]) {
-      for (const n of [1, 2, 19, 20, 21, 59, 60, 61, 120, 121]) {
+      for (const n of [1, 2, 19, 20, 21, 59, 60, 61, 80, 81, 120, 121, 239, 242, 506]) {
         const selected = Object.freeze(files.slice(0, n));
         const batches: string[][] = labBatches(selected, workers, times);
         expect(batches).toHaveLength(workers === 1 ? 1 : Math.ceil(n / (10 * workers)));
         expect(batches.flat().sort()).toEqual([...selected].sort());
-        if (n > 100) expect(batches.flat().slice(0, 2)).toEqual([files[9], files[100]]);
+        if (n > 100) {
+          expect(batches[0]![0]).toBe(files[9]);
+          expect(batches.length === 1 ? batches[0]![1] : batches[1]![0]).toBe(files[100]);
+        }
+        const sizes = batches.map((batch) => batch.length);
+        expect(Math.max(...sizes) - Math.min(...sizes)).toBeLessThanOrEqual(1);
         if (workers > 1) expect(batches.every((batch) => batch.length > 0 && batch.length <= 10 * workers)).toBe(true);
       }
     }

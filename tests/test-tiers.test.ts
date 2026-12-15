@@ -94,6 +94,14 @@ describe('单条用例的时限', () => {
 describe('快测不把全量计划误当成无筛选再跑一遍', () => {
   const files = ['tests/pure.test.ts', 'tests/direct.test.ts', 'tests/deep.test.ts'];
   const repo = { tests: files, unitTests: files.slice(0, 1) };
+  it('离线全量只按测试文件与导入关系分档，不接受空仓、重名或错位', () => {
+    expect(tiers.fullFiles(repo)).toEqual({ unit: repo.unitTests, related: files.slice(1) });
+    expect(tiers.fullFiles({ tests: files, unitTests: files })).toEqual({ unit: files, related: [] });
+    expect(tiers.fullFiles({ tests: files, unitTests: [] })).toEqual({ unit: [], related: files });
+    expect(() => tiers.fullFiles({ tests: [], unitTests: [] })).toThrow();
+    expect(() => tiers.fullFiles({ tests: [...files, files[0]], unitTests: repo.unitTests })).toThrow();
+    expect(() => tiers.fullFiles({ tests: files, unitTests: ['tests/other.test.ts'] })).toThrow();
+  });
   it('全量两份清单不交叠，合起来是全部文件', () => {
     const { unit, related } = tiers.quickFiles(repo, { integration: { all: true, files: files.slice(1) } });
     expect([...unit, ...related]).toEqual(files);

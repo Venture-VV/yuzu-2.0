@@ -23,14 +23,25 @@ export function labArgs(args) {
   const limit = files.length >= 24 && totalmem() >= 16 * 1024 ** 3 ? 6 : 4;
   return { files, ...(timezone ? { timezone } : {}), workers: Math.min(files.length, option ? Number(option.at(-1)) : Math.min(limit, availableParallelism())) };
 }
-// 先跑上次耗时最长的文件。每批重新开进程，平均每个进程至多加载 10 份应用。
+// 最重的备份、恢复和迁移集中时会争抢同一个临时 PostgreSQL。
+// 每三批轮流各取一份长文件。批内长的先开始，短的填空。只排顺序，不按耗时删选。
 export function labBatches(files, workers, timings) {
   const sorted = [...files].sort((a, b) => (timings[b] ?? 0) - (timings[a] ?? 0));
-  const limit = workers === 1 ? files.length : 10 * workers;
-  const size = Math.ceil(files.length / Math.ceil(files.length / limit));
-  const batches = [];
-  for (let i = 0; i < sorted.length; i += size) batches.push(sorted.slice(i, i + size));
+  if (workers === 1) return [sorted];
+  const count = Math.ceil(files.length / (10 * workers));
+  const batches = Array.from({ length: count }, () => []);
+  for (let start = 0; start < count; start += 3) {
+    const width = Math.min(3, count - start);
+    const from = Math.floor((start * files.length) / count);
+    const end = Math.floor(((start + width) * files.length) / count);
+    for (let i = from; i < end; i++) batches[start + ((i - from) % width)].push(sorted[i]);
+  }
   return batches;
+}
+
+// 只数同一套接字下其他正在跑的临时库。已启动的任务不降级；同刻启动可同时礼让。
+export function sharedWorkers(requested, explicit, ids, self) {
+  return !explicit && ids.some((id) => id && id !== self) ? Math.min(2, requested) : requested;
 }
 
 export function localPort(text) {
@@ -48,7 +59,7 @@ function cli(args, extra = {}) {
   return execFileSync('docker', args, { env: { ...process.env, ...extra }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 45000 }).trim();
 }
 export async function lab(args) {
-  const { files, workers, timezone } = labArgs(args);
+  const { files, workers: requested, timezone } = labArgs(args);
   if (!existsSync(join(ROOT, 'node_modules/vitest/vitest.mjs'))) throw new Error('先运行 npm ci');
   if (readdirSync(ROOT).some((f) => /^\.env(?:\.|$)/.test(f) && f !== '.env.example')) throw new Error('请在没有本地 .env 配置的独立工作树里运行');
   const endpoint = localEndpoint(process.env, (name) => cli(['context', 'inspect', '--format', '{{.Endpoints.docker.Host}}', ...(name ? ['--', name] : [])]));
@@ -110,6 +121,10 @@ export async function lab(args) {
       }
       await delay(500, undefined, { signal: ctrl.signal });
     }
+    const explicit = args.some((s) => s.startsWith('--workers='));
+    const ids = !explicit && requested > 2 ? docker(['ps', '--quiet', '--no-trunc', '--filter', 'label=org.yuzu.purpose=local-test']).split(/\s+/) : [];
+    const workers = sharedWorkers(requested, explicit, ids, cid);
+    if (workers < requested) console.log('同机另有一次性测试，本次并发从 ' + requested + ' 降至 ' + workers);
     const env = Object.fromEntries(['PATH', 'HOME', 'USER', 'TMPDIR', 'TEMP', 'TMP', 'LANG', 'SystemRoot'].filter((k) => process.env[k]).map((k) => [k, process.env[k]]));
     if (process.platform !== 'win32') {
       commands = clients(cid, port, endpoint);
