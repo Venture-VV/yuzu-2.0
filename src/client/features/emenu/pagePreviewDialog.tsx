@@ -28,8 +28,6 @@ function previewCategories(data: EmenuAdmin, category: EmenuCategoryAdmin, pages
       id: c.id,
       name: c.name,
       nameEn: c.nameEn,
-      periods: c.periods,
-      window: c.window,
       open: true,
       pages: (c.id === category.id ? pages : c.pages).map((p) => ({ layout: p.layout, title: p.title, titleEn: p.titleEn, dishes: previewDishes(p, data), crops: p.crops })),
     }))

@@ -36,12 +36,6 @@ export function viewTotals(menu: EmenuMenu | null): MenuTotals {
   };
 }
 
-/** 后台排了页、但按现在选的时段画布上看不到的分类 */
-export function hiddenByView(catalog: StudioEmenuCatalog, menu: EmenuMenu | null): string[] {
-  const shown = new Set((menu?.categories ?? []).map((c) => c.id));
-  return catalog.categories.filter((c) => c.pages.length > 0 && !shown.has(c.id)).map((c) => c.name);
-}
-
 export type DishGapKind = '图' | '英文' | '价格';
 export interface DishGap {
   /** 在画布的页选择里是第几页（flatPages 的下标） */

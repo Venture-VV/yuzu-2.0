@@ -26,19 +26,10 @@ import {
   EMENU_MAX_OPTION_EN,
   EMENU_MAX_PAGES,
   EMENU_OPTION_EN,
-  describeCategoryHours,
-  EMENU_MAX_PERIOD_NAME,
-  EMENU_MAX_PERIOD_NAME_EN,
-  EMENU_PERIOD_SHORT,
   emenuEnglishGaps,
   emenuFooterEn,
   emenuImageUrl,
   emenuNoteWorstCase,
-  formatMinute,
-  formatPeriod,
-  parseMinute,
-  periodsValid,
-  sortPeriods,
   type EmenuAdmin,
   type EmenuCategoryAdmin,
   type EmenuDishAdmin,
@@ -46,11 +37,10 @@ import {
   type EmenuLang,
   type EmenuLayout,
   type EmenuPageAdmin,
-  type EmenuPeriod,
-  type EmenuPeriodKey,
   type EmenuRules,
 } from '@shared/emenu';
-import { categoryPeriodFilter, emenuDishPool, placePendingDish, withDishAt, type EmenuPoolEntry, type PendingSlot } from '@shared/emenu-dish-pool';
+import { MEAL_PERIOD_LABELS } from '@shared/dining-meals';
+import { emenuDishPool, menuPeriodFilter, placePendingDish, withDishAt, type EmenuPoolEntry, type PendingSlot } from '@shared/emenu-dish-pool';
 import { api, errorMessage, UncertainError } from '../../lib/api';
 import { qk } from '../../lib/queries';
 import { cn, formatDateTime } from '../../lib/utils';
@@ -210,7 +200,6 @@ const GAP_KINDS: { kinds: EmenuEnglishGap['kind'][]; label: string }[] = [
   { kinds: ['dishName'], label: '菜名' },
   { kinds: ['dishIntro'], label: '菜品介绍' },
   { kinds: ['option'], label: '忌口与起菜方式' },
-  { kinds: ['period'], label: '时段名' },
 ];
 
 function EnglishGaps({ gaps, onFix }: { gaps: EmenuEnglishGap[]; onFix: (g: EmenuEnglishGap) => void }) {
@@ -430,10 +419,11 @@ function PagesTab({ data: all, apply, menuId: picked, onMenu, onOpenMenus }: { d
   const pages = draft && cat && draft.id === cat.id ? draft.pages : [];
   const setPages = (next: EmenuPageAdmin[]) => draft && setDraft({ ...draft, pages: next });
   // 这个分类能选的菜（菜品管理里上架的；默认按分类的餐段筛，@shared/emenu-dish-pool）
-  const catPeriods = cat?.periods;
-  const pool = useMemo(() => emenuDishPool(data, catPeriods ?? []), [data, catPeriods]);
-  const filter = categoryPeriodFilter(catPeriods ?? []);
-  const periodText = filter ? filter.map((k) => data.rules.periods.find((p) => p.key === k)?.name ?? k).join('、') : null;
+  // 电子菜单第 E4 批：分类没有自己的供应时段了，按这一页所在菜单管的餐段筛（菜单的「时间段」）
+  const menuPeriods = menusQ.data?.menus.find((m) => m.id === cat?.menuId)?.periods;
+  const pool = useMemo(() => emenuDishPool(data, menuPeriods ?? []), [data, menuPeriods]);
+  const filter = menuPeriodFilter(menuPeriods ?? []);
+  const periodText = filter ? filter.map((k) => MEAL_PERIOD_LABELS[k]).join('、') : null;
   /**
    * 选了菜品管理上架、还没配图文的菜：照菜品管理建一道图文（服务端按价目项目认：再点一次拿回同一道，不会建两份），再放进点的那个位置。
    * 放的时候按「现在」的草稿放，等的时候在别处的改动都留着；那一页等的时候被挪、删、改过就不放，提示再选一次（PR #514 审查 P1）。
@@ -543,7 +533,7 @@ function PagesTab({ data: all, apply, menuId: picked, onMenu, onOpenMenus }: { d
                       {!c.active && <Badge tone="clay">停用</Badge>}
                     </span>
                     <span className="block truncate text-[12px] text-ink-3">
-                      {describeCategoryHours(c, data.rules.periods)} · {c.pages.length} 页{c.nameEn ? ` · ${c.nameEn}` : ''}
+                      {c.pages.length} 页{c.nameEn ? ` · ${c.nameEn}` : ''}
                     </span>
                   </button>
                   <button
@@ -574,9 +564,7 @@ function PagesTab({ data: all, apply, menuId: picked, onMenu, onOpenMenus }: { d
               <div className="min-w-0 flex-1">
                 <p className="text-[16px] font-bold">
                   {cat.name}
-                  <span className="ml-2 text-[13px] font-semibold text-ink-3">
-                    {pages.length} 页 · {describeCategoryHours(cat, data.rules.periods)}
-                  </span>
+                  <span className="ml-2 text-[13px] font-semibold text-ink-3">{pages.length} 页</span>
                 </p>
                 <p className="text-[12.5px] text-ink-3">客人在平板上从第 1 页往后翻；一页放不满的位置空着。</p>
               </div>
@@ -890,10 +878,6 @@ function CategoryDialog({
   const existing = target && target !== 'new' ? target : null;
   const [name, setName] = useState('');
   const [nameEn, setNameEn] = useState('');
-  const [periods, setPeriods] = useState<EmenuPeriodKey[]>([]);
-  const [allDay, setAllDay] = useState(true);
-  const [start, setStart] = useState('11:00');
-  const [end, setEnd] = useState('14:00');
   const [sortOrder, setSortOrder] = useState('0');
   const [active, setActive] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -903,26 +887,18 @@ function CategoryDialog({
     setLast(target);
     setName(existing?.name ?? '');
     setNameEn(existing?.nameEn ?? '');
-    setPeriods(existing?.periods ?? []);
-    setAllDay(!existing?.window);
-    setStart(existing?.window ? formatMinute(existing.window.start) : '11:00');
-    setEnd(existing?.window ? formatMinute(existing.window.end) : '14:00');
     setSortOrder(String(existing?.sortOrder ?? data.categories.reduce((m, c) => Math.max(m, c.sortOrder), 0) + 10));
     setActive(existing?.active ?? true);
     setError(null);
   }
 
   const save = async () => {
-    const s = parseMinute(start);
-    const e = parseMinute(end);
-    if (!allDay && (s === null || e === null)) return setError('另外限定的时间请按 11:00 这样填');
-    if (!allDay && s === e) return setError('另外限定时间的开始与结束不能相同');
     const order = Number(sortOrder);
     if (!Number.isInteger(order)) return setError('排序请填整数（小的排在前面）');
     setBusy(true);
     setError(null);
     try {
-      const body = { name, nameEn, periods, window: allDay ? null : { start: s!, end: e! }, sortOrder: order, active };
+      const body = { name, nameEn, sortOrder: order, active };
       const next = existing
         ? await api.put<EmenuAdmin>(`/api/admin/emenu/categories/${existing.id}`, { ...body, version: existing.version })
         : await api.post<EmenuAdmin>('/api/admin/emenu/categories', { ...body, ...(menuId !== null ? { menuId } : {}) });
@@ -963,51 +939,6 @@ function CategoryDialog({
             <Input id="ec-en" value={nameEn} maxLength={32} onChange={(e) => setNameEn(e.target.value)} />
           </Field>
         </div>
-        <Field
-          label="在哪几段供应"
-          hint={periods.length === 0 ? '都不勾是全天（饮品、酒水这类每段都有的）。时段的时间在「设置」里改。' : '平板只在勾了的时段显示、能点这个分类。时段的时间在「设置」里改。'}
-        >
-          <div className="flex flex-wrap gap-1.5" data-testid="emenu-admin-category-periods">
-            {data.rules.periods.map((p) => {
-              const on = periods.includes(p.key);
-              return (
-                <button
-                  key={p.key}
-                  type="button"
-                  aria-pressed={on}
-                  onClick={() => setPeriods(on ? periods.filter((k) => k !== p.key) : sortPeriods([...periods, p.key]))}
-                  className={cn(
-                    'tap relative h-8 rounded-full border px-3 text-[12.5px] font-semibold tabular-nums',
-                    on ? 'border-pine bg-pine-tint text-pine' : 'border-line bg-card text-ink-2 hover:border-line-strong',
-                  )}
-                  data-testid={`emenu-admin-category-period-${p.key}`}
-                >
-                  {formatPeriod(data.rules.periods, p.key)}
-                </button>
-              );
-            })}
-          </div>
-        </Field>
-        <Field label="另外限定时间" hint={allDay ? '不限：在上面的时段里都能点。' : '与上面的时段同时满足才能点，比如晚餐里的宵夜 22:00–02:00；结束早于开始算跨零点。'}>
-          <div className="flex flex-wrap items-center gap-2">
-            <Segmented
-              ariaLabel="另外限定时间"
-              value={allDay ? 'all' : 'window'}
-              onChange={(v) => setAllDay(v === 'all')}
-              options={[
-                { value: 'all', label: '不限' },
-                { value: 'window', label: '指定时间' },
-              ]}
-            />
-            {!allDay && (
-              <span className="flex items-center gap-1.5">
-                <Input type="time" fullWidth={false} className="w-[118px]" aria-label="开始时间" value={start} onChange={(e) => setStart(e.target.value)} />
-                <span className="text-ink-3">–</span>
-                <Input type="time" fullWidth={false} className="w-[118px]" aria-label="结束时间" value={end} onChange={(e) => setEnd(e.target.value)} />
-              </span>
-            )}
-          </div>
-        </Field>
         <div className="grid grid-cols-2 gap-3">
           <Field label="排序" htmlFor="ec-sort" hint="小的排在前面">
             <Input id="ec-sort" inputMode="numeric" value={sortOrder} onChange={(e) => setSortOrder(e.target.value)} />
@@ -1083,54 +1014,6 @@ function ImageSlot({ label, hint, imageId, onChange, testId }: { label: string; 
 // ───────────────────────── 设置 ─────────────────────────
 
 /** 选项（忌口、起菜方式）：一个个小块，能删、能加 */
-/** 早中晚三段（8.1.5）：名称、英文名、开始时间；结束是下一段的开始 */
-function PeriodsEditor({ value, onChange }: { value: EmenuPeriod[]; onChange: (next: EmenuPeriod[]) => void }) {
-  const patch = (i: number, p: Partial<EmenuPeriod>) => onChange(value.map((x, j) => (j === i ? { ...x, ...p } : x)));
-  return (
-    <div className="grid w-full gap-2 sm:w-auto" data-testid="emenu-admin-periods">
-      {value.map((p, i) => (
-        <div key={p.key} className="flex flex-wrap items-center gap-2">
-          <span className="w-5 text-[13px] font-bold text-ink-2">{EMENU_PERIOD_SHORT[p.key]}</span>
-          <Input
-            fullWidth={false}
-            className="w-[104px]"
-            aria-label={`${EMENU_PERIOD_SHORT[p.key]}时段的名称`}
-            value={p.name}
-            maxLength={EMENU_MAX_PERIOD_NAME}
-            onChange={(e) => patch(i, { name: e.target.value })}
-            data-testid={`emenu-admin-period-name-${p.key}`}
-          />
-          <Input
-            fullWidth={false}
-            className="w-[128px]"
-            aria-label={`${EMENU_PERIOD_SHORT[p.key]}时段的英文名`}
-            placeholder="英文名"
-            value={p.nameEn}
-            maxLength={EMENU_MAX_PERIOD_NAME_EN}
-            onChange={(e) => patch(i, { nameEn: e.target.value })}
-            data-testid={`emenu-admin-period-en-${p.key}`}
-          />
-          <Input
-            type="time"
-            fullWidth={false}
-            className="w-[140px]"
-            aria-label={`${EMENU_PERIOD_SHORT[p.key]}时段从几点开始`}
-            value={formatMinute(p.start)}
-            onChange={(e) => {
-              const m = parseMinute(e.target.value);
-              if (m !== null) patch(i, { start: m });
-            }}
-            data-testid={`emenu-admin-period-start-${p.key}`}
-          />
-          <span className="whitespace-nowrap text-[12.5px] text-ink-3">
-            到 {formatMinute(value[(i + 1) % value.length]!.start)}
-            {i === value.length - 1 ? '（第二天）' : ''}
-          </span>
-        </div>
-      ))}
-    </div>
-  );
-}
 
 function SettingsTab({ data, apply }: { data: EmenuAdmin; apply: Apply }) {
   const qc = useQueryClient();
@@ -1143,7 +1026,7 @@ function SettingsTab({ data, apply }: { data: EmenuAdmin; apply: Apply }) {
   const same = (a: EmenuRules, b: EmenuRules) => JSON.stringify(a) === JSON.stringify(b);
   const dirtyNow = !!draft && !same(draft, data.rules);
   // 「英文还缺」里点了去补（8.1.6）：光标放到那个选项、那一段的英文
-  useEnFocus(['option', 'period'], (g) => focusLater(g.kind === 'option' ? `[data-testid="emenu-admin-option-en-${CSS.escape(g.label)}"]` : `[data-testid="emenu-admin-period-en-${g.key}"]`));
+  useEnFocus(['option'], (g) => focusLater(`[data-testid="emenu-admin-option-en-${CSS.escape(g.label)}"]`));
   // 门店系统里的设置变了、这边没有没保存的改动：照门店系统的来
   if (!draft || (rev !== data.rulesRev && !dirtyNow)) {
     setDraft(data.rules);
@@ -1168,8 +1051,6 @@ function SettingsTab({ data, apply }: { data: EmenuAdmin; apply: Apply }) {
   };
   const dirty = !same(next, data.rules);
   const stale = rev !== data.rulesRev;
-  // 早中晚时段（8.1.5）：开始时间早 < 午 < 晚，名称不能空
-  const periodsOk = periodsValid(draft.periods) && draft.periods.every((p) => p.name.trim());
 
   const save = async () => {
     setBusy(true);
@@ -1350,29 +1231,7 @@ function SettingsTab({ data, apply }: { data: EmenuAdmin; apply: Apply }) {
           </span>,
           true,
         )}
-        {row(
-          '不在供应时段的分类',
-          '「不显示」：过了时段的分类平板上看不到；「显示但不能点」：看得到，菜上标「当前时段不可售」。',
-          <Segmented
-            ariaLabel="不在供应时段的分类"
-            value={draft.offHours}
-            onChange={(v) => set({ offHours: v })}
-            options={[
-              { value: 'hide', label: '不显示' },
-              { value: 'show', label: '显示但不能点' },
-            ]}
-          />,
-          true,
-        )}
-        {row(
-          '早中晚时段',
-          '三段首尾相接、盖满一天：一段的结束就是下一段的开始，平板到点自动换成那一段的菜单。分类在「分类与版面」里勾在哪几段供应，没勾的是全天。',
-          <PeriodsEditor value={draft.periods} onChange={(periods) => set({ periods })} />,
-          true,
-          true,
-        )}
       </div>
-      {!periodsOk && <Notice tone="error" className="mt-3" title="早、中、晚三段的开始时间要从早到晚排、不能相同，名称不能空着" />}
       {!idleOk && <Notice tone="error" className="mt-3" title={`分钟数请填 0–${EMENU_MAX_IDLE_MINUTES} 的整数`} />}
       {!noteOk && (
         <Notice tone="error" className="mt-3" title="忌口与起菜方式的选项加起来太长了">
@@ -1399,7 +1258,7 @@ function SettingsTab({ data, apply }: { data: EmenuAdmin; apply: Apply }) {
             放弃改动
           </Button>
         )}
-        <Button variant="primary" loading={busy} disabled={!dirty || !idleOk || !noteOk || !periodsOk} onClick={save} data-testid="emenu-admin-settings-save">
+        <Button variant="primary" loading={busy} disabled={!dirty || !idleOk || !noteOk} onClick={save} data-testid="emenu-admin-settings-save">
           保存设置
         </Button>
       </div>

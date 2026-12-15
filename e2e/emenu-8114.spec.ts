@@ -8,7 +8,7 @@
 //      在最后一个字母的外面（不压字）；不出左半边、不被裁。
 // 只要 seed-demo 的店主 linlan（密码 yuzu2026）。可重复执行。
 import { expect, test, type Browser, type Page } from '@playwright/test';
-import { DEFAULT_EMENU_PERIODS, EMENU_LAYOUTS, type EmenuLayout, type EmenuMenu } from '../src/shared/emenu';
+import { EMENU_LAYOUTS, type EmenuLayout, type EmenuMenu } from '../src/shared/emenu';
 import { EMENU_PLUS_GAP } from '../src/shared/studio';
 import { enterViaDesk, mockDesk } from './emenu-tablet';
 import { passPortal } from './portal';
@@ -66,8 +66,6 @@ function syntheticMenu(textSize: 'large' | 'design'): EmenuMenu {
     id,
     name,
     nameEn,
-    periods: [],
-    window: null,
     open: true,
     pages: pages.map(([layout, ids]) => ({
       layout,
@@ -85,17 +83,13 @@ function syntheticMenu(textSize: 'large' | 'design'): EmenuMenu {
       avoidOptions: ['不加香菜'],
       serveOptions: ['即起'],
       idleMinutes: 0,
-      offHours: 'hide',
       langSwitch: true,
       optionsEn: {},
       motion: false,
       requirePin: false,
       textSize,
-      periods: [...DEFAULT_EMENU_PERIODS],
       coverUrl: null,
     },
-    period: { ...DEFAULT_EMENU_PERIODS[1]!, end: DEFAULT_EMENU_PERIODS[2]!.start },
-    nextChangeAt: null,
     categories: [
       cat(1, '中式午餐', 'CHINESE LUNCH', [
         ['cover', [1]],
@@ -116,7 +110,6 @@ function syntheticMenu(textSize: 'large' | 'design'): EmenuMenu {
         ['trio_mixed', [7, 8, 9]],
       ]),
     ],
-    later: [],
     tables: [],
   };
 }

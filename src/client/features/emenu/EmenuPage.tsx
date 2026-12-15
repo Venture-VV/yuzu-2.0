@@ -15,9 +15,7 @@ import {
   EMENU_MAX_GUESTS,
   EMENU_MAX_LINES,
   EMENU_PIN_LENGTH,
-  formatWindow,
   matchTable,
-  periodWindow,
   type EmenuCategoryView,
   type EmenuDishView,
   type EmenuGuest,
@@ -387,30 +385,6 @@ export function EmenuPage() {
     if (next !== index || (strip.current && strip.current.page() !== next)) goTo(next, 'jump');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [flat]);
-  // 时段交界（8.1.5，PP3）：门店系统告诉了下一次可能有分类开、关的时刻，到点马上再取菜单（不等 15 秒一次的刷新）。
-  // 平板的钟可能不准，按门店系统的时间算还差多少；多等 1.5 秒，确保门店系统那边已经过了这一分钟
-  const nextChangeAt = menu?.nextChangeAt ?? null;
-  const serverTime = menu?.serverTime ?? null;
-  const fetchedAt = menuQ.dataUpdatedAt;
-  const refetchMenu = menuQ.refetch;
-  useEffect(() => {
-    if (!nextChangeAt || !serverTime) return;
-    const wait = Date.parse(nextChangeAt) - Date.parse(serverTime) - (Date.now() - fetchedAt);
-    const t = window.setTimeout(() => void refetchMenu(), Math.max(0, wait) + 1500);
-    return () => window.clearTimeout(t);
-  }, [nextChangeAt, serverTime, fetchedAt, refetchMenu]);
-  // 换了时段、显示的分类也跟着变了：停在菜单里的客人弹一句「已到午餐时段，菜单已换成午餐」
-  const period = menu?.period ?? null;
-  const categoryKey = categories.map((c) => c.id).join(',');
-  const lastShape = useRef<{ period: string; categories: string } | null>(null);
-  useEffect(() => {
-    if (!period) return;
-    const before = lastShape.current;
-    lastShape.current = { period: period.key, categories: categoryKey };
-    if (before && before.period !== period.key && before.categories !== categoryKey && phase === 'menu') {
-      say(m.periodSwitched(shown === 'en' && period.nameEn ? period.nameEn : period.name), 4000);
-    }
-  }, [period, categoryKey, phase, say, m, shown]);
   useEffect(() => {
     if (phase !== 'menu' || overlay) return;
     const onKey = (e: KeyboardEvent) => {
@@ -437,16 +411,7 @@ export function EmenuPage() {
     }
     return map;
   }, [categories]);
-  // 时段切换（8.1.5，PP3）：「未下单」里上一段的菜所在的分类收起来了（later），菜名、规格、价格照门店系统给的，
-  // 标「当前时段不可售」——页面刷新以后也一样（Codex 预检 0f7c701 的 P2：原来只记在页面里，刷新后成了「已不在菜单上」）；
-  // 真的从菜单上撤掉的仍是「已不在菜单上」
-  const laterIndex = useMemo(() => {
-    const map = new Map<number, CartHit>();
-    for (const c of menu?.later ?? []) for (const d of c.dishes) for (const s of d.specs) if (!map.has(s.itemId)) map.set(s.itemId, { dish: d, spec: { ...s, remaining: null }, open: false });
-    return map;
-  }, [menu]);
-
-  const hitOf = useCallback((itemId: number) => specIndex.get(itemId) ?? laterIndex.get(itemId), [specIndex, laterIndex]);
+  const hitOf = useCallback((itemId: number) => specIndex.get(itemId), [specIndex]);
   const rows = useMemo<CartRow[]>(() => cartRows(cart, hitOf, shown, m), [cart, hitOf, shown, m]);
   const total = rows.reduce((s, r) => s + r.price * r.quantity, 0);
   const count = cart.reduce((s, l) => s + l.quantity, 0);
@@ -830,7 +795,10 @@ export function EmenuPage() {
    */
   const leaveLayer = (where: 'menu' | 'start', tone: string) => (
     <>
-      {!overlay && phase !== 'input' && <ExitKey kind={layout.preview ? 'preview' : where === 'menu' ? 'back' : 'exit'} tone={tone} onClick={() => setOverlay({ kind: 'leave' })} />}
+      {/* 选桌页盖在上面时不出这个键：选桌页自己有「退出平板点餐」 */}
+      {!overlay && phase !== 'input' && phase !== 'desk' && (
+        <ExitKey kind={layout.preview ? 'preview' : where === 'menu' ? 'back' : 'exit'} tone={tone} onClick={() => setOverlay({ kind: 'leave' })} />
+      )}
       {overlay?.kind === 'leave' && (
         <LeaveSheet
           phase={where}
@@ -1030,7 +998,7 @@ export function EmenuPage() {
                   blocks: {
                     'menu.pages': () =>
                       flat.length === 0 ? (
-                        <NoMenu menu={menu} />
+                        <NoMenu />
                       ) : (
                         <div key={session.visitId} className="em-page-in" style={{ ...box(0, 0, 1024, 768) }}>
                           <MenuStrip
@@ -2017,17 +1985,11 @@ function Dot({ on, onClick, label, small, testId }: { on?: boolean; onClick: () 
   );
 }
 
-/** 一类菜什么时候供应：另外限定了时间的写那段时间，否则写它那几段的时间（8.1.5） */
-function laterHours(c: EmenuMenu['later'][number], periods: EmenuMenu['rules']['periods']): string {
-  if (c.window || c.periods.length === 0) return formatWindow(c.window);
-  return c.periods.map((k) => formatWindow(periodWindow(periods, k))).join(' / ');
-}
-
-/** 现在没有可点的分类（设计稿之外补的）：告诉客人各分类什么时候供应 */
-function NoMenu({ menu }: { menu: EmenuMenu }) {
+/** 这份菜单还没有可显示的分类（设计稿之外补的）：后台还在排、或这张桌一道都不卖 */
+function NoMenu() {
   const lang = useLang();
   const m = useM();
-  const title = menu.later.length ? namePair(ZH_M.noMenuResting, EN_M.noMenuResting, lang) : namePair(ZH_M.noMenuPreparing, EN_M.noMenuPreparing, lang);
+  const title = namePair(ZH_M.noMenuPreparing, EN_M.noMenuPreparing, lang);
   const large = useBig();
   return (
     <div className="em-page-in" style={{ ...box(0, 0, 1024, 768) }} data-testid="emenu-empty">
@@ -2048,15 +2010,7 @@ function NoMenu({ menu }: { menu: EmenuMenu }) {
           </>
         )}
         <div style={{ ...box(312, 384, 400), fontSize: 14, lineHeight: '28px', textAlign: 'center' }}>
-          {menu.later.map((c) => (
-            <div key={c.name}>
-              {namePair(c.name, c.nameEn, lang).mainEn ? <span className="em-en">{c.nameEn}</span> : c.name}
-              <span className="em-en" style={{ color: 'var(--em-mute)', marginLeft: 12 }}>
-                {laterHours(c, menu.rules.periods)}
-              </span>
-            </div>
-          ))}
-          {menu.later.length === 0 && <span style={{ fontSize: 12, color: 'var(--em-mute)' }}>{m.menuNotSet}</span>}
+          <span style={{ fontSize: 12, color: 'var(--em-mute)' }}>{m.menuNotSet}</span>
         </div>
       </div>
     </div>

@@ -26,7 +26,7 @@ import {
   type StudioDoc,
   type StudioEmenuCatalog,
 } from '@shared/studio';
-import { catalogTotals, dishGaps, dropPages, hiddenByView, stalePages, viewTotals } from '../src/client/features/studio/menuSync';
+import { catalogTotals, dishGaps, dropPages, stalePages, viewTotals } from '../src/client/features/studio/menuSync';
 import { makePresetText, patchTextNode, TEXT_PRESETS, textBoxFor } from '../src/client/features/studio/model';
 
 describe('目标设备', () => {
@@ -143,18 +143,15 @@ describe('后台菜单与画布核对', () => {
   });
   const catalog: StudioEmenuCatalog = {
     at: '2026-12-09T07:00:00.000Z',
-    nowPeriod: { key: 'lunch', name: '午餐' },
-    offHours: 'hide',
     categories: [
       {
         id: 1,
         name: '早餐',
         nameEn: 'Breakfast',
-        periods: ['breakfast'],
         pages: Array.from({ length: 11 }, (_, i) => ({ pageNo: i, layout: i === 0 ? 'cover' : 'duo_row', title: '', dishes: i === 0 ? 1 : 10 })),
       },
-      { id: 2, name: '饮品', nameEn: 'Drinks', periods: [], pages: [] },
-      { id: 3, name: '午市', nameEn: 'Lunch', periods: ['lunch'], pages: [{ pageNo: 0, layout: 'trio_row', title: '', dishes: 3 }] },
+      { id: 2, name: '饮品', nameEn: 'Drinks', pages: [] },
+      { id: 3, name: '午市', nameEn: 'Lunch', pages: [{ pageNo: 0, layout: 'trio_row', title: '', dishes: 3 }] },
     ],
   };
   const menu = (cats: { id: number; name: string; pages: (EmenuDishView | null)[][] }[]) =>
@@ -163,8 +160,6 @@ describe('后台菜单与画布核对', () => {
         id: c.id,
         name: c.name,
         nameEn: '',
-        periods: [],
-        window: null,
         open: true,
         pages: c.pages.map((dishes) => ({ layout: 'duo_row', title: '', titleEn: '', dishes })),
       })),
@@ -174,11 +169,9 @@ describe('后台菜单与画布核对', () => {
     expect(catalogTotals(catalog)).toEqual({ categories: 2, pages: 12, dishes: 104, empty: ['饮品'] });
   });
 
-  it('按「现在（午餐）」看时早餐整个看不到：报出来；画布上的数按看得到的算', () => {
+  it('画布上的数按画出来的算（这一份菜单的全部分类；电子菜单第 E4 批起不再按时段藏分类）', () => {
     const lunch = menu([{ id: 3, name: '午市', pages: [[dish(1), dish(2), null]] }]);
-    expect(hiddenByView(catalog, lunch)).toEqual(['早餐']);
     expect(viewTotals(lunch)).toEqual({ categories: 1, pages: 1, dishes: 2 });
-    expect(hiddenByView(catalog, null)).toEqual(['早餐', '午市']);
   });
 
   it('缺图、缺英文、缺价格的菜列出来，记在第一次出现的那一页', () => {

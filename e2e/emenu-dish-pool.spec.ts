@@ -1,7 +1,7 @@
 // 品牌部《品牌部菜单需求》（店主 2026-12-13，docs/EMENU_DISH_POOL_1213.md 第 6 节验收）的浏览器验收：只在「门店电脑」这一组执行。
 //   准备（接口）：专用档口；菜品管理里三道菜——午市（只在午餐卖）、早市（只在早餐卖）、新菜（午餐卖，先下架）；
-//                电子菜单一个只供午餐的专用分类，还没有页。
-//   标签页甲「电子菜单 → 分类与版面」：加一页，位置旁写着菜从菜品管理来、默认只列午餐的；下拉默认有午市、没有早市与新菜；
+//                电子菜单一份只管午餐的专用菜单（电子菜单第 E4 批起按菜单的餐段筛，分类不再有自己的时段）、里面一个专用分类，还没有页。
+//   标签页甲「电子菜单 → 分类与版面」：选那份菜单、点那个分类，加一页，位置旁写着菜从菜品管理来、默认只列午餐的；下拉默认有午市、没有早市与新菜；
 //          按名称搜早市：午餐里没有，点「在全部上架的里找」才出来、标「不在午餐」（验收 3）。
 //   标签页乙「餐饮 → 菜品管理」：把新菜上架。
 //   回到甲（不刷新）：下拉里搜得到新菜、标「没上平板」（菜品理顺第 2 批前叫「新，还没配图文」）；选它：照菜品管理建一道图文、放进这个位置；保存版面（验收 2）。
@@ -9,12 +9,14 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
 import type { EmenuAdmin } from '../src/shared/emenu';
+import type { EmenuMenuAdmin } from '../src/shared/emenu-menus';
 import type { DishesBoard } from '../src/shared/dishes';
 import { passPortal } from './portal';
 
 const PASSWORD = 'yuzu2026';
 const STATION = 'E2E 1213 档口';
 const CATEGORY = 'E2E 1213 午市';
+const MENU = 'E2E 1213 午市菜单';
 const LUNCH = 'E2E1213午市牛仔骨';
 const BREAKFAST = 'E2E1213早市粥';
 const FRESH = 'E2E1213新上架鱼';
@@ -47,8 +49,8 @@ async function shelf(page: Page, name: string, active: boolean) {
   if (d.active !== active) await send(page, 'post', `/api/dining/dishes/${d.id}/active`, { clientKey: randomUUID(), active, rev: d.rev });
 }
 
-/** 档口、三道菜、只供午餐的分类（没有页）；午市、早市上架，新菜下架、上一轮给它建的图文删掉；返回新菜的价目项目编号 */
-async function prepare(page: Page): Promise<number> {
+/** 档口、三道菜、只管午餐的菜单与它里面的分类（没有页）；午市、早市上架，新菜下架、上一轮给它建的图文删掉；返回新菜与菜单的编号 */
+async function prepare(page: Page): Promise<{ freshId: number; menuId: number }> {
   await send(page, 'put', '/api/admin/dining/rules', { enabled: true, trackServed: true });
   let dining = await getJson<{ stations: { id: number; name: string; sortOrder: number; active: boolean }[] }>(page, '/api/admin/dining');
   const station = dining.stations.find((s) => s.name === STATION);
@@ -73,24 +75,29 @@ async function prepare(page: Page): Promise<number> {
   // 上一轮选新菜时建的图文：删掉，这一轮它又是「还没配图文」
   const made = admin.dishes.find((d) => d.specs.some((s) => s.itemId === freshId));
   if (made) admin = await send(page, 'post', `/api/admin/emenu/dishes/${made.id}/delete`, { version: made.version });
-  const cat = admin.categories.find((c) => c.name === CATEGORY);
-  const body = { name: CATEGORY, nameEn: 'E2E LUNCH', periods: ['lunch'], window: null, active: true };
-  if (!cat) admin = await send(page, 'post', '/api/admin/emenu/categories', { ...body, sortOrder: 0 });
+  const menus = async () => (await getJson<{ menus: EmenuMenuAdmin[] }>(page, '/api/admin/emenu/menus')).menus;
+  let menu = (await menus()).find((m) => m.name === MENU);
+  if (!menu) {
+    await send(page, 'post', '/api/admin/emenu/menus', { name: MENU, nameEn: 'E2E LUNCH MENU', rooms: false, allZones: true, periods: ['lunch'] });
+    menu = (await menus()).find((m) => m.name === MENU)!;
+  } else if (!menu.active || menu.periods.join() !== 'lunch') await send(page, 'put', `/api/admin/emenu/menus/${menu.id}`, { ...menu, periods: ['lunch'], active: true });
+  admin = await getJson<EmenuAdmin>(page, '/api/admin/emenu');
+  const cat = admin.categories.find((c) => c.name === CATEGORY && c.menuId === menu.id);
+  const body = { name: CATEGORY, nameEn: 'E2E LUNCH', active: true };
+  if (!cat) admin = await send(page, 'post', '/api/admin/emenu/categories', { ...body, sortOrder: 0, menuId: menu.id });
   else admin = await send(page, 'put', `/api/admin/emenu/categories/${cat.id}`, { ...body, sortOrder: cat.sortOrder, version: cat.version });
-  const now = admin.categories.find((c) => c.name === CATEGORY)!;
+  const now = admin.categories.find((c) => c.name === CATEGORY && c.menuId === menu.id)!;
   if (now.pages.length) await send(page, 'put', `/api/admin/emenu/categories/${now.id}/pages`, { version: now.version, pages: [] });
-  return freshId;
+  return { freshId, menuId: menu.id };
 }
 
 async function retire(page: Page) {
   const admin = await getJson<EmenuAdmin>(page, '/api/admin/emenu');
-  const cat = admin.categories.find((c) => c.name === CATEGORY);
+  const cat = admin.categories.find((c) => c.name === CATEGORY && c.active);
   if (cat?.active)
     await send(page, 'put', `/api/admin/emenu/categories/${cat.id}`, {
       name: CATEGORY,
       nameEn: cat.nameEn,
-      periods: cat.periods,
-      window: null,
       sortOrder: cat.sortOrder,
       active: false,
       version: cat.version,
@@ -103,10 +110,11 @@ test.describe('2026-12-13 品牌部菜单需求：选菜的来源提示、实时
     test.skip(info.project.name !== '门店电脑', '会写菜品与电子菜单的流程只在门店电脑这一组执行一次');
     test.setTimeout(180_000);
     await login(page);
-    const freshId = await prepare(page);
+    const { freshId, menuId } = await prepare(page);
     try {
-      // 标签页甲：分类与版面，加一页（封面，1 个位置）
+      // 标签页甲：分类与版面，选只管午餐的那份菜单、点分类，加一页（封面，1 个位置）
       await page.goto('/admin/emenu/pages');
+      await page.getByTestId('emenu-admin-menu-picker').selectOption(String(menuId));
       await page.getByTestId(`emenu-admin-category-${CATEGORY}`).click();
       await page.getByTestId('emenu-admin-page-add').click();
       // 验收 1：菜品选择区域写着菜从哪来、去哪上架
@@ -155,7 +163,7 @@ test.describe('2026-12-13 品牌部菜单需求：选菜的来源提示、实时
       await expect(slot).toHaveAttribute('data-value', String(made.id));
       await page.getByTestId('emenu-admin-pages-save').click();
       await expect(page.getByText(`「${CATEGORY}」的版面已保存`)).toBeVisible();
-      const saved = (await getJson<EmenuAdmin>(page, '/api/admin/emenu')).categories.find((c) => c.name === CATEGORY)!;
+      const saved = (await getJson<EmenuAdmin>(page, '/api/admin/emenu')).categories.find((c) => c.name === CATEGORY && c.menuId === menuId)!;
       expect(saved.pages[0]!.dishIds).toEqual([made.id]);
     } finally {
       await retire(page);

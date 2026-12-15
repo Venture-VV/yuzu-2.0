@@ -128,9 +128,8 @@ test.describe('8.4.x 工作台元素自由编辑', () => {
     try {
       await page.goto('/studio/emenu');
       await expect(page.getByTestId('studio-canvas')).toBeVisible({ timeout: 30_000 });
-      // 「版式」里才有时段：看全部分类（专用分类没限定时段，「现在」也看得到，这里只是不靠当前时刻）
+      // 「版式」：画布看这份菜单的全部分类（电子菜单第 E4 批起没有「时段」下拉）
       await page.getByTestId('studio-tab-templates').click();
-      await page.getByTestId('studio-period').selectOption('all');
       await page.getByTestId('studio-layout-duo_row').click();
       await pickPage(1);
       // 真实的一页：默认只改这一页

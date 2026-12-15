@@ -10,7 +10,7 @@
 //     ⑦ 起始页的版权行（必需的功能块）「删除」：藏起来、提示一句，草稿里是 hidden。
 // 只要 seed-demo 的店主 linlan（密码 yuzu2026）。可重复执行。
 import { expect, test, type Browser, type Page } from '@playwright/test';
-import { DEFAULT_EMENU_PERIODS, type EmenuMenu } from '../src/shared/emenu';
+import type { EmenuMenu } from '../src/shared/emenu';
 import { defaultStudioDoc, EMENU_HEADER_LAYOUT, EMENU_LOGO_RATIO_V1, type StudioDoc, type StudioState } from '../src/shared/studio';
 import { passPortal } from './portal';
 
@@ -68,29 +68,22 @@ function syntheticMenu(): EmenuMenu {
       avoidOptions: [],
       serveOptions: [],
       idleMinutes: 0,
-      offHours: 'hide',
       langSwitch: true,
       optionsEn: {},
       motion: false,
       requirePin: false,
       textSize: 'large',
-      periods: [...DEFAULT_EMENU_PERIODS],
       coverUrl: null,
     },
-    period: { ...DEFAULT_EMENU_PERIODS[1]!, end: DEFAULT_EMENU_PERIODS[2]!.start },
-    nextChangeAt: null,
     categories: [
       {
         id: 1,
         name: '中式午餐',
         nameEn: 'CHINESE LUNCH',
-        periods: [],
-        window: null,
         open: true,
         pages: [{ layout: 'duo_row', title: '', titleEn: '', dishes: [dish(1, '和牛牛肉汉堡', 'Wagyu Beef Burger'), dish(2, '重庆辣子鸡', 'Chongqing Spicy Chicken')] }],
       },
     ],
-    later: [],
     tables: [],
   };
 }

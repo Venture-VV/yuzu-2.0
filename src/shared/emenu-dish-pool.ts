@@ -3,16 +3,16 @@
 //   · 菜池 = 「后台 → 餐饮 → 菜品管理」里上架的菜（价目项目在售、挂在启用的出品档口上、不需要技师，与点单页同一个范围）：
 //     已经配了图文的（「菜品图文」里没停用的）按那道菜列，一道菜几个规格只列一次；还没配图文的也列出来，选它时照菜品管理建一道图文。
 //     先后照菜品管理里排的。下架了的不列（已经放在页上的照旧显示在那个位置上，标「已下架」）。
-//   · 餐段：默认只列这一页所在分类供应的餐段（早 / 中 / 晚）里卖的菜。分类没勾餐段（全天）的不筛。
-//     菜在哪几段卖照菜品管理：勾了全天的、没按餐段卖也没设售卖时段的每段都卖；夜宵算「晚」（电子菜单的晚餐一直到第二天早餐）；
-//     没按餐段卖、设了售卖时段的，看时段与电子菜单的哪几段（设置里的早中晚时间）有重叠。
+//   · 餐段：默认只列这一页所在菜单管的餐段（早 / 中 / 晚 / 夜宵，电子菜单第 E2 批的「时间段」）里卖的菜；菜单四段都管的不筛。
+//     菜在哪几段卖照菜品管理（SKU 表的出餐时间）：勾了全天的、没按餐段卖的都算每段都卖（电子菜单第 E4 批起
+//     不再有电子菜单自己的早中晚，只设了售卖时段的不再折算成餐段）。
 //   · 名称搜索：中文名、英文名、菜品管理里的名称都认，不分大小写；空格隔开的几个词都要有。
 //     菜品理顺第 2 批（店主 2026-12-13 LS11）：拼音首字母（酸菜鱼 → scy）、商品库的 SKU 编码也认；每项带小图、出品口。
 //   · 卡停用了的（「菜品图文」页签取消以后没处开回来）按菜品管理的那道菜列，选它时门店系统把卡开回来。
 
-import { EMENU_LAYOUT_INFO, EMENU_PERIODS, periodWindow, sortPeriods, type EmenuAdmin, type EmenuItemOption, type EmenuPageAdmin, type EmenuPeriod, type EmenuPeriodKey } from './emenu';
+import { EMENU_LAYOUT_INFO, type EmenuAdmin, type EmenuItemOption, type EmenuPageAdmin } from './emenu';
+import { MEAL_PERIOD_KEYS, type MealPeriodKey } from './dining-meals';
 import { cropsWithoutDish } from './emenu-crops';
-import { minutesOf, type DishWindow } from './dining-v8139';
 import { pinyinInitials } from './pinyin-initials';
 
 export interface EmenuPoolEntry {
@@ -25,9 +25,9 @@ export interface EmenuPoolEntry {
   nameEn: string;
   /** 每个能点的规格的价（分） */
   prices: number[];
-  /** 在电子菜单的哪几段卖；null 为全天 */
-  periods: EmenuPeriodKey[] | null;
-  /** 在不在这一页所在分类的餐段里（分类全天的都算在） */
+  /** 在哪几个餐段卖（SKU 表）；null 为全天 */
+  periods: MealPeriodKey[] | null;
+  /** 在不在这一页所在菜单管的餐段里（菜单四段都管的都算在） */
   inPeriod: boolean;
   /** 搜索用：中文名、英文名、菜品管理里的名称、拼音首字母、SKU 编码，小写 */
   haystack: string;
@@ -44,44 +44,37 @@ const detailOf = (station: string, code: string) => [station, code].filter(Boole
 /** 选菜的范围：period 只列这一页的餐段（默认），all 列全部上架的 */
 export type EmenuPoolScope = 'period' | 'all';
 
-const overlaps = (a: DishWindow, b: DishWindow) => minutesOf(a).some(([s1, e1]) => minutesOf(b).some(([s2, e2]) => s1 < e2 && s2 < e1));
-
-/** 早中晚都占的就是全天（null），别的照早中晚排 */
-const asPeriods = (keys: Iterable<EmenuPeriodKey>): EmenuPeriodKey[] | null => {
-  const list = sortPeriods([...keys]);
-  return list.length === EMENU_PERIODS.length ? null : list;
+/** 四段都占的就是全天（null），别的照早中晚夜宵排 */
+const asPeriods = (keys: Iterable<string>): MealPeriodKey[] | null => {
+  const set = new Set(keys);
+  const list = MEAL_PERIOD_KEYS.filter((k) => set.has(k));
+  return list.length === MEAL_PERIOD_KEYS.length ? null : list;
 };
 
-/** 菜品管理里的一道菜在电子菜单哪几段卖；null 为全天 */
-export function itemEmenuPeriods(item: Pick<EmenuItemOption, 'salePeriods' | 'saleWindows'>, periods: readonly EmenuPeriod[]): EmenuPeriodKey[] | null {
+/** 菜品管理里的一道菜在哪几个餐段卖；null 为全天（勾了全天、没按餐段卖的） */
+export function itemMealPeriods(item: Pick<EmenuItemOption, 'salePeriods'>): MealPeriodKey[] | null {
   const sale = item.salePeriods;
-  if (sale && sale.length) {
-    if (sale.includes('all')) return null;
-    return asPeriods(sale.map((p) => (p === 'supper' ? 'dinner' : p)).filter((p): p is EmenuPeriodKey => (EMENU_PERIODS as readonly string[]).includes(p)));
-  }
-  const windows = item.saleWindows ?? [];
-  if (windows.length === 0) return null;
-  return asPeriods(EMENU_PERIODS.filter((k) => windows.some((w) => overlaps(w, periodWindow(periods, k)))));
+  if (!sale || sale.length === 0 || sale.includes('all')) return null;
+  return asPeriods(sale);
 }
 
-/** 分类按哪几段筛：没勾的（全天）、三段都勾了的不筛（null） */
-export function categoryPeriodFilter(categoryPeriods: readonly string[]): EmenuPeriodKey[] | null {
-  const list = sortPeriods(categoryPeriods);
-  return list.length === 0 ? null : asPeriods(list);
+/** 按菜单管的餐段筛：没勾的、四段都勾了的不筛（null） */
+export function menuPeriodFilter(menuPeriods: readonly string[]): MealPeriodKey[] | null {
+  return menuPeriods.length === 0 ? null : asPeriods(menuPeriods);
 }
 
-const inFilter = (periods: EmenuPeriodKey[] | null, filter: EmenuPeriodKey[] | null) => filter === null || periods === null || periods.some((p) => filter.includes(p));
+const inFilter = (periods: MealPeriodKey[] | null, filter: MealPeriodKey[] | null) => filter === null || periods === null || periods.some((p) => filter.includes(p));
 
-/** 一页能选的菜（先后照菜品管理）；categoryPeriods 是这一页所在分类勾的餐段 */
-export function emenuDishPool(data: Pick<EmenuAdmin, 'dishes' | 'items' | 'rules'>, categoryPeriods: readonly string[]): EmenuPoolEntry[] {
-  const filter = categoryPeriodFilter(categoryPeriods);
+/** 一页能选的菜（先后照菜品管理）；menuPeriods 是这一页所在菜单管的餐段 */
+export function emenuDishPool(data: Pick<EmenuAdmin, 'dishes' | 'items'>, menuPeriods: readonly string[]): EmenuPoolEntry[] {
+  const filter = menuPeriodFilter(menuPeriods);
   const itemById = new Map(data.items.map((i) => [i.id, i]));
   const dishById = new Map(data.dishes.map((d) => [d.id, d]));
-  const periodsOf = (itemIds: number[]): EmenuPeriodKey[] | null => {
-    const keys = new Set<EmenuPeriodKey>();
+  const periodsOf = (itemIds: number[]): MealPeriodKey[] | null => {
+    const keys = new Set<MealPeriodKey>();
     for (const id of itemIds) {
       const item = itemById.get(id);
-      const p = item ? itemEmenuPeriods(item, data.rules.periods) : null;
+      const p = item ? itemMealPeriods(item) : null;
       if (p === null) return null;
       for (const k of p) keys.add(k);
     }
@@ -120,7 +113,7 @@ export function emenuDishPool(data: Pick<EmenuAdmin, 'dishes' | 'items' | 'rules
       addDish(item.dishId);
       continue;
     }
-    const periods = itemEmenuPeriods(item, data.rules.periods);
+    const periods = itemMealPeriods(item);
     out.push({
       key: `i${item.id}`,
       kind: 'item',
