@@ -240,12 +240,14 @@ describe('改动分级', () => {
 
 describe('挑用例', () => {
   it('高风险：全量，四个 job 都跑', () => {
-    const r = plan(['src/server/modules/wallet.ts']);
-    expect(r.full).toBe(true);
-    expect(r.integration.all && r.e2e.all).toBe(true);
-    expect(r.integration.files).not.toContain('tests/dishes-shared.test.ts'); // 秒级的在静态检查里跑
-    expect(r.e2e.units).toHaveLength(base.e2eUnits.length);
-    expect(r.jobs).toEqual({ upgrade: true, demo: true, canteen: true });
+    for (const file of ['src/server/modules/wallet.ts', 'src/server/cli.ts', 'src/server/cli/arguments.ts', 'src/server/cli/database.ts']) {
+      const r = plan([file]);
+      expect(r.full, file).toBe(true);
+      expect(r.integration.all && r.e2e.all).toBe(true);
+      expect(r.integration.files).not.toContain('tests/dishes-shared.test.ts'); // 秒级的在静态检查里跑
+      expect(r.e2e.units).toHaveLength(base.e2eUnits.length);
+      expect(r.jobs).toEqual({ upgrade: true, demo: true, canteen: true });
+    }
   });
 
   it('要全量（main 上、ci:full、[ci full]）：照全量', () => {
