@@ -536,7 +536,7 @@ export function DishEditor({
               自定钟点不再用了：先按重叠的餐段勾上，看一遍再保存，保存以后按勾的餐段卖。
             </Notice>
           )}
-          <DishMealFields meals={f.meals} mealPeriods={board.mealPeriods} onChange={(meals) => set({ meals })} />
+          <DishMealFields meals={f.meals} mealPeriods={board.mealPeriods} outlet={outlet} barHours={board.barHours} onChange={(meals) => set({ meals })} />
         </Section>
 
         <Section title="出餐位置" hint="和菜品表的出餐位置那几列一样：勾了的位置能点，自助位置勾了的免费；「其他包房」是房态中心的房间（康美房、休息房、客房）。">
