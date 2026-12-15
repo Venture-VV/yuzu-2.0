@@ -10,6 +10,7 @@
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import { DEFAULT_EMENU_PERIODS, EMENU_LAYOUTS, type EmenuLayout, type EmenuMenu } from '../src/shared/emenu';
 import { EMENU_PLUS_GAP } from '../src/shared/studio';
+import { enterViaDesk, mockDesk } from './emenu-tablet';
 import { passPortal } from './portal';
 
 const PASSWORD = 'yuzu2026';
@@ -135,6 +136,7 @@ async function xiaomiPad(browser: Browser, baseURL: string | undefined, textSize
     // 授权的品牌英文字体：这里当作门店没放（404）——衬线展示体随应用打包，不靠它
     return route.fulfill({ status: 404, json: { error: { code: 'NOT_FOUND', message: '没有' } } });
   });
+  await mockDesk(page);
   await page.evaluate(() =>
     Object.keys(localStorage)
       .filter((k) => k.startsWith('yuzu.emenu.'))
@@ -145,15 +147,7 @@ async function xiaomiPad(browser: Browser, baseURL: string | undefined, textSize
 
 async function enterMenu(page: Page) {
   await page.goto('/emenu');
-  await page.getByTestId('emenu-start').click();
-  for (const d of '8060') await page.getByTestId(`emenu-key-${d}`).click();
-  await page.getByTestId('emenu-field-table').click();
-  await page.getByTestId('emenu-key-clear').click();
-  for (const d of '01') await page.getByTestId(`emenu-key-${d}`).click();
-  await page.getByTestId('emenu-field-guests').click();
-  await page.getByTestId('emenu-key-2').click();
-  await page.getByTestId('emenu-ask-go').click();
-  await expect(page.getByTestId('emenu-header')).toBeVisible();
+  await enterViaDesk(page);
   await page.evaluate(() => document.fonts.ready);
 }
 

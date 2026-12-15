@@ -312,7 +312,7 @@ describe('后台「电子菜单」', () => {
       'emenu_rules.offHours',
       'emenu_rules.periods',
     ]);
-    expect(catalog.find((r) => r.key === 'emenu_rules.idleMinutes')).toMatchObject({ isDefault: false, value: '5 分钟没人动回到起始页、清掉没下单的菜', section: 'emenu' });
+    expect(catalog.find((r) => r.key === 'emenu_rules.idleMinutes')).toMatchObject({ isDefault: false, value: '5 分钟没人动锁回选桌页、没下单的菜按桌留在平板上', section: 'emenu' });
     expect(catalog.find((r) => r.key === 'emenu_rules.idleMinutes')!.updatedBy).not.toBeNull();
     expect(catalog.find((r) => r.key === 'emenu_rules.offHours')).toMatchObject({ isDefault: true, value: '平板上不显示' });
     expect((await rules({ idleMinutes: 10 })).status).toBe(200);

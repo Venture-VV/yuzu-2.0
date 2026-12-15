@@ -19,9 +19,11 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { MEAL_PERIOD_KEYS } from '../src/shared/dining-meals';
 import { DEFAULT_EMENU_PERIODS, type EmenuAdmin, type EmenuMenu } from '../src/shared/emenu';
-import type { EmenuMenuAdmin } from '../src/shared/emenu-menus';
+import type { EmenuMenuAdmin, TabletTables } from '../src/shared/emenu-menus';
 import type { StaffRecord } from '../src/shared/types';
+import { closeOrderTable, prepareOrderTable } from './dining-table';
 import { ensureDish } from './dish-fixture';
+import { fillWelcome, handTable, mockDesk, unlockDesk } from './emenu-tablet';
 import { afterPasswordChange, passPortal } from './portal';
 
 const PASSWORD = 'yuzu2026';
@@ -163,7 +165,7 @@ async function prepareByApi(page: Page) {
     textSize: 'design',
   });
   const dishId = (name: string) => admin.dishes.find((x) => x.name === name)!.id;
-  return { itemId, dishId, hadCategory: !!cat, tables: admin.tables };
+  return { itemId, dishId, hadCategory: !!cat, tables: admin.tables, menuId: tabletMenuId! };
 }
 
 /** 店主：平板账号 e2epad（没有就建、停用的启用），每次都重置出一个临时密码 */
@@ -269,20 +271,17 @@ async function mockEmenu(page: Page, menu: () => EmenuMenu): Promise<string[]> {
     if (url.pathname === '/api/emenu/table') return route.fulfill({ json: { tableName: 'A01' } });
     return route.fulfill({ status: 404, json: { error: { code: 'NOT_FOUND', message: '没有' } } });
   });
+  // 选桌页（电子菜单第 E4 批起平板打开就是它）：解锁、开台的合成接口，不记进写请求
+  await mockDesk(page);
   return writes;
 }
 
-/** 起始页 → 输手牌 8060、桌号 01、2 人 → 进菜单 */
+/** 选桌页解锁 → 点空桌 A01 → 欢迎页输手牌 8060、2 人 → 进菜单 */
 async function enterMenu(page: Page) {
-  await page.getByTestId('emenu-start').click();
-  for (const d of '8060') await page.getByTestId(`emenu-key-${d}`).click();
-  await page.getByTestId('emenu-field-table').click();
-  await page.getByTestId('emenu-key-clear').click();
-  for (const d of '01') await page.getByTestId(`emenu-key-${d}`).click();
-  await page.getByTestId('emenu-field-guests').click();
-  await page.getByTestId('emenu-key-2').click();
-  await page.getByTestId('emenu-ask-go').click();
-  await expect(page.getByTestId('emenu-header')).toBeVisible();
+  // 锁着的选桌页：解锁、点空桌交给客人；已经在欢迎页的直接填
+  await expect(page.getByTestId('emenu-desk-locked').or(page.getByTestId('emenu-start'))).toBeVisible();
+  if (await page.getByTestId('emenu-desk-locked').isVisible()) await handTable(page);
+  await fillWelcome(page);
 }
 
 /**
@@ -303,6 +302,9 @@ const clearEmenuStorage = (page: Page) =>
       .forEach((k) => localStorage.removeItem(k)),
   );
 
+/** 平板开台用的专用桌（区域「E2E 点单区」，收费位置） */
+const TABLET_TABLE = 'E2E平板01';
+
 test.describe('8.0.10 点餐系统 · 平板电子菜单', () => {
   test('后台排菜单、发点单密码 → 平板账号登录 → 点餐、备注、服务员确认下单 → 账单与厨房屏 → 沽清 → 结束点餐', async ({ page, browser, baseURL }, info) => {
     test.skip(info.project.name !== '门店电脑', '会写数据的流程只在门店电脑这一组执行一次（平板那一段另开 1024×768 的窗口）');
@@ -311,8 +313,12 @@ test.describe('8.0.10 点餐系统 · 平板电子菜单', () => {
     const clerkPage = await (await browser.newContext({ baseURL, locale: 'zh-CN', timezoneId: 'Asia/Shanghai' })).newPage();
     const pad = await (await tabletContext(browser, baseURL)).newPage();
     let visitId: number | null = null;
+    let tableUsed: string | null = null;
     let padId: number | null = null;
     try {
+      // 选桌页要有一张收费桌（电子菜单第 E4 批起平板只从选桌页开台）：先建好专用桌与它的区域，再建菜（新建的菜默认勾建的时候已有的位置）
+      await prepareOrderTable(page.request, TABLET_TABLE);
+      await closeOrderTable(page.request, TABLET_TABLE);
       const prep = await prepareByApi(page);
       const fishId = prep.dishId(FISH.name);
       const porkId = prep.dishId(PORK.name);
@@ -408,9 +414,6 @@ test.describe('8.0.10 点餐系统 · 平板电子菜单', () => {
         .reverse()[0]!;
       await send(page, 'post', '/api/frontdesk/checkins', { clientKey: randomUUID(), guests: [{ tagCode: tag, zone: 'male', guestLabel: 'E2E 平板点餐客人' }] });
       visitId = (await getJson<{ tags: BoardTag[] }>(page, '/api/frontdesk/board')).tags.find((t) => t.code === tag)!.visit!.id;
-      // 桌号：店里建了桌台的用第一张（平板上只输里面的数字，对得上几张时点选）；没建桌台的照输入的记
-      const table = prep.tables.find((t) => /\d/.test(t.name))?.name ?? (prep.tables.length ? prep.tables[0]!.name : 'E2E01');
-      const tableTyped = prep.tables.length ? table.replace(/\D/g, '') || table : table;
 
       // ④ 平板：「点餐平板」账号首次登录先改密码，之后直接进点餐页；别的页面回到点餐页，门店系统别的接口被拒
       await login(pad, PAD.username, tablet.temporaryPassword);
@@ -421,7 +424,8 @@ test.describe('8.0.10 点餐系统 · 平板电子菜单', () => {
       await pad.getByRole('button', { name: '保存新密码' }).click();
       await afterPasswordChange(pad);
       await expect(pad).toHaveURL(/\/emenu$/, { timeout: 30_000 });
-      await expect(pad.getByTestId('emenu-start')).toBeVisible();
+      // 电子菜单第 E4 批起平板打开是锁着的选桌页
+      await expect(pad.getByTestId('emenu-desk-locked')).toBeVisible();
       await noScroll(pad);
       await pad.goto('/admin');
       await expect(pad).toHaveURL(/\/emenu$/);
@@ -430,21 +434,29 @@ test.describe('8.0.10 点餐系统 · 平板电子菜单', () => {
       expect((await pad.request.get('/api/members?q=1')).status()).toBe(403);
       expect((await pad.request.get('/api/frontdesk/board')).status()).toBe(403);
 
-      // ⑤ 输入信息：手牌用键盘打（扫码枪也是这样进来的），桌号、人数用弹窗上的数字键盘
+      // ⑤ 选桌页（电子菜单第 E3、E4 批）：小周输点单密码解锁 → 这一餐有几份菜单的选平板用的那一份 → 点一张空的收费桌交给客人
+      await unlockDesk(pad, pin);
+      const menuPick = pad.getByTestId(`emenu-desk-menu-${prep.menuId}`);
+      await expect(pad.getByTestId('emenu-desk-menu-name').or(menuPick)).toBeVisible();
+      if (await menuPick.isVisible()) await menuPick.click();
+      const deskTables = await getJson<TabletTables>(pad, `/api/emenu/tables?menu=${prep.menuId}`);
+      expect(deskTables.tables.find((t) => t.name === TABLET_TABLE)).toMatchObject({ state: 'free', buffet: false });
+      const table = TABLET_TABLE;
+      tableUsed = table;
+      await pad.getByTestId(`emenu-desk-table-${table}`).click();
+      // 欢迎页：桌号带上了；手牌用键盘打（扫码枪也是这样进来的），人数用弹窗上的数字键盘
       await pad.getByTestId('emenu-start').click();
       await expect(pad.getByTestId('emenu-ask')).toBeVisible();
+      await expect(pad.getByTestId('emenu-field-table')).toHaveAttribute('data-value', table);
       await pad.keyboard.type(tag);
       await expect(pad.getByTestId('emenu-field-tag')).toHaveAttribute('data-value', tag);
-      await pad.getByTestId('emenu-field-table').click();
-      await pad.getByTestId('emenu-key-clear').click();
-      await pad.keyboard.type(tableTyped);
       await pad.getByTestId('emenu-field-guests').click();
       await pad.getByTestId('emenu-key-3').click();
       await pad.getByTestId('emenu-ask-go').click();
-      const pickTable = pad.getByTestId(`emenu-pick-${table}`);
-      await expect(pad.getByTestId('emenu-header').or(pickTable)).toBeVisible();
-      if (await pickTable.isVisible()) await pickTable.click();
       await expect(pad.getByTestId('emenu-header')).toBeVisible();
+      // 门店系统这一刻开了台（MU18）：收银桌台看板上这张桌用餐中、记着这张手牌
+      const tile = (await getJson<{ tables: { name: string; session: { kind?: string } | null }[] }>(page, '/api/dining/tables')).tables.find((t) => t.name === table);
+      expect(tile?.session).not.toBeNull();
       await expect(pad.getByTestId('emenu-tag')).toContainText(tag);
 
       // ⑥ 菜单：点分类页签到这一类的第 1 页；单规格的直接加，多规格的进详情选
@@ -531,19 +543,14 @@ test.describe('8.0.10 点餐系统 · 平板电子菜单', () => {
       await confirm.getByTestId('emenu-confirm-go').click();
       await expect(pad.getByTestId('emenu-success')).toBeVisible();
       await expect(pad.getByTestId('emenu-success')).toBeHidden({ timeout: 10_000 });
-      // 店主 2026-11-14 的需求 7：下单成功提示完自动回起始页，手牌、桌号、没下单的菜都清掉——下一位不用服务员先退出
-      await expect(pad.getByTestId('emenu-start')).toBeVisible();
+      // 下成了回到选桌页、锁着（MU8、MU9）；这一次点餐不再留在平板上
+      await expect(pad.getByTestId('emenu-desk-locked')).toBeVisible();
       await expect(pad.getByTestId('emenu-header')).toHaveCount(0);
       expect(await pad.evaluate(() => localStorage.getItem('yuzu.emenu.state.v1'))).toBeNull();
-      // 同一位客人要接着点、看已下单：重新开始点单（手牌要重输，桌号记着上一次的）
-      await pad.getByTestId('emenu-start').click();
-      await expect(pad.getByTestId('emenu-field-tag')).toHaveAttribute('data-value', '');
-      await pad.keyboard.type(tag);
-      await pad.getByTestId('emenu-field-guests').click();
-      await pad.getByTestId('emenu-key-3').click();
-      await pad.getByTestId('emenu-ask-go').click();
-      await expect(pad.getByTestId('emenu-header').or(pickTable)).toBeVisible();
-      if (await pickTable.isVisible()) await pickTable.click();
+      // 同一位客人要接着点、看已下单（二次点单，MU7）：服务员解锁、点这张用餐中的桌 →「接着点」，直接进菜单
+      await unlockDesk(pad, pin);
+      await pad.getByTestId(`emenu-desk-table-${table}`).click();
+      await pad.getByTestId('emenu-desk-act-resume').click();
       await expect(pad.getByTestId('emenu-tag')).toContainText(tag);
       // 已下单：这张手牌点过的菜与合计；未下单清空了
       await pad.getByTestId('emenu-order-open').click();
@@ -586,10 +593,10 @@ test.describe('8.0.10 点餐系统 · 平板电子菜单', () => {
       await send(page, 'put', `/api/kitchen/limits/${teaItem}`, { remaining: null });
       expect(fishBig).toBeGreaterThan(0);
 
-      // ⑪ 点手牌结束点餐：回到起始页
+      // ⑪ 点手牌结束点餐：回到选桌页
       await pad.getByTestId('emenu-tag').click();
       await pad.getByTestId('emenu-end-ok').click();
-      await expect(pad.getByTestId('emenu-start')).toBeVisible();
+      await expect(pad.getByTestId('emenu-desk-locked')).toBeVisible();
 
       // ⑫ 自检全部一致（平板点餐单与餐饮明细）
       const checks = await getJson<{ key: string; ok: boolean }[]>(page, '/api/frontdesk/checks');
@@ -599,6 +606,8 @@ test.describe('8.0.10 点餐系统 · 平板电子菜单', () => {
       // 收尾：退掉没上的菜、撤销来访；关掉平板点餐与餐饮；停用平板账号（分类、平板上的卡、点单密码留着）
       await page.request.post('/api/auth/logout');
       await loginStaff(page, 'linlan');
+      // 平板开的台撤掉（先于撤销来访）
+      if (tableUsed) await closeOrderTable(page.request, tableUsed);
       if (visitId !== null) {
         const left = (await getJson<{ lines: Line[] }>(page, `/api/frontdesk/visits/${visitId}`)).lines.filter((l) => l.status === 'active');
         for (const l of left) await send(page, 'post', `/api/frontdesk/lines/${l.id}/void`, { reason: 'E2E：收尾' });
@@ -627,13 +636,15 @@ test.describe('8.0.10 点餐系统 · 平板电子菜单', () => {
       if (url.pathname === '/api/emenu/table') return route.fulfill({ json: { tableName: 'A01' } });
       return route.fulfill({ status: 404, json: { error: { code: 'NOT_FOUND', message: '没有' } } });
     });
+    await mockDesk(page);
     // 弹窗、抽屉的出场动画关掉（页面认「减少动态效果」），量位置时不用等
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await loginStaff(page, 'linlan');
     // 上一条用例（或上一次没走完）留在这台浏览器里的点餐状态不要
     await clearEmenuStorage(page);
     await page.goto('/emenu');
-    await expect(page.getByTestId('emenu-start')).toBeVisible();
+    // 选桌页解锁、点空桌交给客人：欢迎页
+    await handTable(page);
     const viewport = page.viewportSize()!;
     const scale = Math.min(viewport.width / 1024, viewport.height / 768);
     // 舞台：1024×768 等比缩放、居中、不出滚动条
@@ -661,9 +672,6 @@ test.describe('8.0.10 点餐系统 · 平板电子菜单', () => {
     near(key1.x, 448.2);
     near(key1.y, 262.5);
     for (const d of '8060') await page.getByTestId(`emenu-key-${d}`).click();
-    await page.getByTestId('emenu-field-table').click();
-    await page.getByTestId('emenu-key-clear').click();
-    for (const d of '01') await page.getByTestId(`emenu-key-${d}`).click();
     await page.getByTestId('emenu-field-guests').click();
     await page.getByTestId('emenu-key-2').click();
     await page.getByTestId('emenu-ask-go').click();
@@ -755,6 +763,7 @@ test.describe('8.0.10 点餐系统 · 平板电子菜单', () => {
       }
       return route.fulfill({ status: 404, json: { error: { code: 'NOT_FOUND', message: '没有' } } });
     });
+    await mockDesk(page);
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await loginStaff(page, 'linlan');
     await clearEmenuStorage(page);
@@ -783,7 +792,7 @@ test.describe('8.0.10 点餐系统 · 平板电子菜单', () => {
     expect(seen.lookups).toBe(0);
     expect(await page.evaluate(() => localStorage.getItem('yuzu.emenu.pending.v1'))).toBeNull();
     // 需求 7：这一单下成了，回到起始页；手牌、桌号、菜都清掉，这一次点餐不再留在平板上
-    await expect(page.getByTestId('emenu-start')).toBeVisible();
+    await expect(page.getByTestId('emenu-desk-locked')).toBeVisible();
     await expect(page.getByTestId('emenu-header')).toHaveCount(0);
     expect(await page.evaluate(() => localStorage.getItem('yuzu.emenu.state.v1'))).toBeNull();
 
@@ -833,7 +842,8 @@ test.describe('8.0.10 点餐系统 · 平板电子菜单', () => {
     await loginStaff(page, 'linlan');
     await clearEmenuStorage(page);
     await page.goto('/emenu');
-    await expect(page.getByTestId('emenu-start')).toBeVisible();
+    // 选桌页解锁、点空桌交给客人：欢迎页
+    await handTable(page);
     const viewport = page.viewportSize()!;
     const scale = Math.min(viewport.width / 1024, viewport.height / 768);
     const stage = (await page.locator('[data-emenu-stage]').boundingBox())!;
@@ -926,13 +936,14 @@ test.describe('8.0.10 点餐系统 · 平板电子菜单', () => {
     await page.getByTestId('emenu-tag').click();
     await expect(page.getByTestId('emenu-end')).toContainText('FINISH ORDERING');
     await page.getByTestId('emenu-end-ok').click();
-    await expect(page.getByTestId('emenu-start')).toBeVisible();
+    await expect(page.getByTestId('emenu-desk-locked')).toBeVisible();
+    await handTable(page);
     await expect(page.getByTestId('emenu-lang')).toHaveAttribute('data-lang', 'zh');
 
     // 后台关掉中英切换：没有开关，顶栏与 8.0.12 一样
     menu.rules.langSwitch = false;
     await page.reload();
-    await expect(page.getByTestId('emenu-start')).toBeVisible();
+    await handTable(page);
     await expect(page.getByTestId('emenu-lang')).toHaveCount(0);
     await enterMenu(page);
     await expect(page.getByTestId('emenu-lang')).toHaveCount(0);
@@ -994,6 +1005,7 @@ test.describe('8.0.10 点餐系统 · 平板电子菜单', () => {
       if (url.pathname === '/api/emenu/table') return route.fulfill({ json: { tableName: 'A01' } });
       return route.fulfill({ status: 404, json: { error: { code: 'NOT_FOUND', message: '没有' } } });
     });
+    await mockDesk(page);
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await loginStaff(page, 'linlan');
     await clearEmenuStorage(page);
@@ -1035,7 +1047,7 @@ test.describe('8.0.10 点餐系统 · 平板电子菜单', () => {
     await clearEmenuStorage(page);
     // 没放：门店系统回 404（合成接口照样回 404）
     await page.goto('/emenu');
-    await expect(page.getByTestId('emenu-start')).toBeVisible();
+    await expect(page.getByTestId('emenu-desk-locked')).toBeVisible();
     await page.waitForTimeout(500);
     await expect(page.getByTestId('emenu')).not.toHaveAttribute('data-brand-en');
     // 英文（.em-en）的字距：以前 100 号字时给顶替字体补 0.027em = 2.7px；8.4.x 起英文是 Source Serif Light 110%，不补（ZX6）
@@ -1102,7 +1114,7 @@ test.describe('8.0.10 点餐系统 · 平板电子菜单', () => {
     await loginStaff(page, 'linlan');
     await clearEmenuStorage(page);
     await page.goto('/emenu');
-    await expect(page.getByTestId('emenu-start')).toBeVisible();
+    await expect(page.getByTestId('emenu-desk-locked')).toBeVisible();
     // 动效开着（没有要求减少动态效果、后台也没设成简洁）
     await expect(page.getByTestId('emenu')).not.toHaveAttribute('data-motion', 'off');
     await enterMenu(page);
@@ -1254,11 +1266,13 @@ test.describe('8.0.10 点餐系统 · 平板电子菜单', () => {
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await loginStaff(page, 'linlan');
     await clearEmenuStorage(page);
+    await mockDesk(page);
     await page.goto('/emenu');
     await expect(page.getByTestId('emenu')).toHaveAttribute('data-size', 'large');
     const box = async (testId: string) => (await page.getByTestId(testId).boundingBox())!;
 
     // 输入信息的弹窗：绕屏幕正中放大 1.3 倍（429 × 501 → 558 × 651），整个在屏幕里
+    await handTable(page);
     await page.getByTestId('emenu-start').click();
     const ask = await box('emenu-ask');
     expect(ask.width).toBeCloseTo(429.1 * 1.3, 0);
@@ -1268,9 +1282,6 @@ test.describe('8.0.10 点餐系统 · 平板电子菜单', () => {
     expect(ask.y + ask.height).toBeLessThan(728);
     expect((await box('emenu-key-1')).width).toBeCloseTo(59.5 * 1.3, 0);
     for (const d of '8060') await page.getByTestId(`emenu-key-${d}`).click();
-    await page.getByTestId('emenu-field-table').click();
-    await page.getByTestId('emenu-key-clear').click();
-    for (const d of '01') await page.getByTestId(`emenu-key-${d}`).click();
     await page.getByTestId('emenu-field-guests').click();
     await page.getByTestId('emenu-key-2').click();
     await page.getByTestId('emenu-ask-go').click();
@@ -1370,7 +1381,7 @@ test.describe('8.0.10 点餐系统 · 平板电子菜单', () => {
     expect(seen.posts[0]).toMatchObject({ tagCode: 'A8060', tableName: 'A01', guests: 2, pin: '' });
     await expect(page.getByTestId('emenu-success')).toBeHidden({ timeout: 10_000 });
     // 需求 7：下单成功后回起始页（不要密码时也一样）
-    await expect(page.getByTestId('emenu-start')).toBeVisible();
+    await expect(page.getByTestId('emenu-desk-locked')).toBeVisible();
     await expect(page.getByTestId('emenu-header')).toHaveCount(0);
 
     // 没有答复：「结果待确认」里没有密码、没有数字键盘，三个按钮直接能点；作废的请求里也没有密码
@@ -1391,7 +1402,7 @@ test.describe('8.0.10 点餐系统 · 平板电子菜单', () => {
     expect(seen.abandons).toEqual([{ pin: '' }]);
     expect(await page.evaluate(() => localStorage.getItem('yuzu.emenu.pending.v1'))).toBeNull();
     // 需求 7：作废也算这一笔结束——回起始页、手牌与没下单的菜清掉，并说明那一单没有下成
-    await expect(page.getByTestId('emenu-start')).toBeVisible();
+    await expect(page.getByTestId('emenu-desk-locked')).toBeVisible();
     await expect(page.getByTestId('emenu-toast')).toContainText('已作废');
     await expect(page.getByTestId('emenu-header')).toHaveCount(0);
     expect(await page.evaluate(() => localStorage.getItem('yuzu.emenu.state.v1'))).toBeNull();
@@ -1444,12 +1455,19 @@ test.describe('8.0.10 点餐系统 · 平板电子菜单', () => {
     await page.clock.setSystemTime(t0 + 9 * 60_000);
     await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
     await expect(page.getByTestId('emenu-header')).toBeVisible();
-    // 过了 11 分钟亮屏：马上是起始页，手牌、没下单的菜都清掉了
+    // 过了 11 分钟亮屏：马上锁回选桌页，客人页上的手牌、菜都不在了；
+    // 没下单的菜按桌留在这台平板上（MU23，服务员再点到这张桌、同一拨客人接着点时拿回来）
     await page.clock.setSystemTime(t0 + 11 * 60_000);
     await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
-    await expect(page.getByTestId('emenu-start')).toBeVisible({ timeout: 2_000 });
+    await expect(page.getByTestId('emenu-desk-locked')).toBeVisible({ timeout: 2_000 });
     await expect(page.getByTestId('emenu-header')).toHaveCount(0);
     expect(await page.evaluate(() => localStorage.getItem('yuzu.emenu.state.v1'))).toBeNull();
+    const parked = await page.evaluate(() => JSON.parse(localStorage.getItem('yuzu.emenu.parked.v1') ?? '[]') as { table: string; visitId: number; cart: { itemId: number; quantity: number }[] }[]);
+    expect(parked).toHaveLength(1);
+    expect(parked[0]).toMatchObject({ table: 'A01', visitId: 1 });
+    expect(parked[0]!.cart.find((l) => l.itemId === 9003)?.quantity).toBe(2);
+    // 这张桌交给新的一拨客人：欢迎页手牌是空的，上一拨留下的菜扔掉
+    await handTable(page);
     await page.getByTestId('emenu-start').click();
     await expect(page.getByTestId('emenu-field-tag')).toHaveAttribute('data-value', '');
     expect(writes).toEqual([]);
@@ -1492,7 +1510,7 @@ test.describe('8.0.10 点餐系统 · 平板电子菜单', () => {
     await loginStaff(page, 'linlan');
     await clearEmenuStorage(page);
     await page.goto('/emenu');
-    await expect(page.getByTestId('emenu-start')).toBeVisible();
+    await expect(page.getByTestId('emenu-desk-locked')).toBeVisible();
     await expect(page.getByTestId('emenu-queue-bar')).toHaveCount(0);
     const queue = () => page.evaluate(() => JSON.parse(localStorage.getItem('yuzu.emenu.queue.v1') ?? '[]') as { key: string; body: Record<string, unknown> }[]);
     const goOffline = async () => {
@@ -1504,8 +1522,12 @@ test.describe('8.0.10 点餐系统 · 平板电子菜单', () => {
       net = 'up';
       await page.evaluate(() => window.dispatchEvent(new Event('online')));
     };
-    /** 断网时点一单：起始页只填桌号 → 加一道菜 → 下单（没有密码那一项）→「已存在平板上」→ 回到起始页 */
+    /** 断网时点一单：锁着的选桌页点「断网点餐」→ 欢迎页只填桌号 → 加一道菜 → 下单（没有密码那一项）→「已存在平板上」→ 回到选桌页 */
     const orderOffline = async () => {
+      // 在锁着的选桌页上点「断网点餐」（上一单刚取消、还停在欢迎页的直接填）
+      const entry = page.getByTestId('emenu-desk-offline').first();
+      await expect(entry.or(page.getByTestId('emenu-start'))).toBeVisible();
+      if (await entry.isVisible()) await entry.click();
       await page.getByTestId('emenu-start').click();
       await expect(page.getByTestId('emenu-field-tag')).toBeDisabled();
       await expect(page.getByTestId('emenu-ask')).toContainText('断网了：只填桌号');
@@ -1524,12 +1546,15 @@ test.describe('8.0.10 点餐系统 · 平板电子菜单', () => {
       await expect(page.getByTestId('emenu-confirm').getByTestId('emenu-field-tag')).toBeDisabled();
       await page.getByTestId('emenu-confirm-go').click();
       await expect(page.getByTestId('emenu-queued')).toBeVisible();
-      await expect(page.getByTestId('emenu-start')).toBeVisible({ timeout: 10_000 });
+      await expect(page.getByTestId('emenu-desk-locked')).toBeVisible({ timeout: 10_000 });
     };
 
     // ① 断网：上方写着断网了；不是自助餐区的桌不能点
     await goOffline();
     await expect(page.getByTestId('emenu-queue-bar')).toContainText('自助餐区的桌只填桌号照样能点');
+    // 断网解不了锁：锁着的选桌页上有「断网点餐」（电子菜单第 E4 批）
+    await expect(page.getByTestId('emenu-desk-locked')).toContainText('连不上门店系统');
+    await page.getByTestId('emenu-desk-offline').first().click();
     await page.getByTestId('emenu-start').click();
     await page.getByTestId('emenu-field-table').click();
     await page.getByTestId('emenu-key-clear').click();
@@ -1579,7 +1604,15 @@ test.describe('8.0.10 点餐系统 · 平板电子菜单', () => {
     await goOnline();
     await expect(page.getByTestId('emenu-queue-bar')).toContainText('1 单补发没成，请服务员处理', { timeout: 20_000 });
     expect(await queue()).toEqual([]);
-    await page.getByTestId('emenu-queue-bar').click();
+    // 回到选桌页了：顶上那一条（选桌页盖在整页上，再写一遍）。锁着时只写、点不开（#646 安全审查 P1：里面有完整手牌），
+    // 服务员解锁以后点开处理
+    const notice = page.getByTestId('emenu-desk-notice');
+    await expect(notice).toContainText('1 单补发没成');
+    await expect(notice).toContainText('服务员解锁后处理');
+    await expect(page.getByRole('button').and(notice)).toHaveCount(0);
+    await mockDesk(page);
+    await unlockDesk(page);
+    await notice.click();
     await expect(page.getByTestId('emenu-pending')).toContainText('补发时门店系统没收');
     await expect(page.getByTestId('emenu-pending')).toContainText('清过台');
     await page.getByTestId('emenu-pending-close').click();
@@ -1597,12 +1630,11 @@ test.describe('8.0.10 点餐系统 · 平板电子菜单', () => {
     await clearEmenuStorage(page);
     net = 'up';
     answer = 'server-error';
+    await mockDesk(page);
     await page.reload();
-    await expect(page.getByTestId('emenu-start')).toBeVisible();
+    // 网通着：服务员解锁、点自助桌 A01 交给客人，手牌不填
+    await handTable(page);
     await page.getByTestId('emenu-start').click();
-    await page.getByTestId('emenu-field-table').click();
-    await page.getByTestId('emenu-key-clear').click();
-    for (const d of '01') await page.getByTestId(`emenu-key-${d}`).click();
     await page.getByTestId('emenu-field-guests').click();
     await page.getByTestId('emenu-key-clear').click();
     await page.getByTestId('emenu-key-2').click();
