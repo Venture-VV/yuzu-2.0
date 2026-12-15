@@ -164,8 +164,11 @@ export function parkCart(table: string, visitId: number, cart: CartLine[], remar
   const rest = loadParked().filter((p) => !sameTable(p.table, table));
   write(PARKED_KEY, cart.length ? [...rest, { table, visitId, cart, remark, at: Date.now() }] : rest);
 }
-/** 拿回这张桌留着的菜（拿了就从平板上去掉）；换了一拨客人（手牌不同）的不给、扔掉 */
-export function takeParked(table: string, visitId: number): { cart: CartLine[]; remark: Remark } | null {
+/**
+ * 拿回这张桌留着的菜（拿了就从平板上去掉）。换了一拨客人的不给、扔掉：手牌不同；或者这张桌现在这次开台是存下以后才开的
+ * （清过台重新开——自助桌每拨客人都没有手牌，只能看开台时刻，#646 审查 P1）。不知道开台时刻的也不给
+ */
+export function takeParked(table: string, visitId: number, openedAt: string | null): { cart: CartLine[]; remark: Remark } | null {
   const all = loadParked();
   const hit = all.find((p) => sameTable(p.table, table));
   if (!hit) return null;
@@ -173,7 +176,9 @@ export function takeParked(table: string, visitId: number): { cart: CartLine[]; 
     PARKED_KEY,
     all.filter((p) => p !== hit),
   );
-  return hit.visitId === visitId ? { cart: hit.cart, remark: hit.remark ?? EMPTY_REMARK } : null;
+  const opened = openedAt ? new Date(openedAt).getTime() : NaN;
+  const same = hit.visitId === visitId && Number.isFinite(opened) && opened <= hit.at;
+  return same ? { cart: hit.cart, remark: hit.remark ?? EMPTY_REMARK } : null;
 }
 
 // ───────────────────────── 结果待确认 ─────────────────────────

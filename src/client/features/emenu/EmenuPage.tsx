@@ -952,7 +952,7 @@ export function EmenuPage() {
     const enter = (s: TableSession) => {
       setSession({ ...s, menuId, menuSince: since });
       // 这张桌上次没下单的菜还在（MU23）：接着点
-      const parked = takeParked(s.tableName, s.visitId);
+      const parked = takeParked(s.tableName, s.visitId, t.since);
       setCart(parked?.cart ?? []);
       setRemark(parked?.remark ?? EMPTY_REMARK);
       setIndex(0);
