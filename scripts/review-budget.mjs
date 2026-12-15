@@ -17,6 +17,7 @@
 import { execFileSync } from 'node:child_process';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { renderTouched, repoReader, skillsTouchedBy } from './check-skills.mjs';
 import { matchItems, renderMarkdown } from './reliability.mjs';
 import { describeTier, reviewTier } from './review-tier.mjs';
 
@@ -233,6 +234,16 @@ export function budgetFor({ pull, files, reviews, comments, commits }) {
   return { tier, rounds, remaining, allowed: remaining > 0 && !rounds.pending && !rounds.reservedNative, head: pull.head.sha };
 }
 
+/** 改到就提醒（docs/SKILLS.md 第 6 节）：这次改动改写了哪个 skill 依据的文件。算不出来就不写，不能让名额评论因此发不出去 */
+export function skillHint(files) {
+  try {
+    const { files: repoFiles, read } = repoReader();
+    return renderTouched(skillsTouchedBy(files, repoFiles, read), { markdown: true });
+  } catch {
+    return '';
+  }
+}
+
 function main() {
   const argv = process.argv.slice(2);
   const arg = (name, fallback) => (argv.includes(name) ? argv[argv.indexOf(name) + 1] : fallback);
@@ -268,7 +279,8 @@ function main() {
     console.log(`${describeTier(b.tier)}\n已用 ${b.rounds.used} 轮，剩 ${b.remaining} 轮${b.rounds.pending || b.rounds.reservedNative ? '（有一轮正在审）' : ''}`);
   }
   if (!argv.includes('--post') || data.pull.state !== 'open') return;
-  const body = renderBudget({ tier: b.tier, rounds: b.rounds, head: b.head, checklist: renderMarkdown(matchItems(data.files)), pause: REVIEW_PAUSE });
+  const checklist = [renderMarkdown(matchItems(data.files)), skillHint(data.files)].filter(Boolean).join('\n\n');
+  const body = renderBudget({ tier: b.tier, rounds: b.rounds, head: b.head, checklist, pause: REVIEW_PAUSE });
   const mine = data.comments.find((c) => isBot(c.user) && (c.body ?? '').startsWith(MARKER));
   if (mine && mine.body === body) return console.log('名额评论没变');
   if (mine) gh(['api', '-X', 'PATCH', `repos/${repo}/issues/comments/${mine.id}`, '--input', '-'], JSON.stringify({ body }));
