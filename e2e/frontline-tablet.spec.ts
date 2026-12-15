@@ -340,10 +340,15 @@ test.describe('前端线 · 平板点餐与上菜（新版）· 刷卡', () => {
         },
         { times: 1 },
       );
+      let lookups = 0;
+      page.on('request', (r) => {
+        if (new URL(r.url()).pathname.endsWith('/tags/by-card')) lookups++;
+      });
       const lookup = page.waitForRequest('**/tags/by-card?*');
       try {
         await swipe(page, CARD.a);
         await lookup;
+        await swipe(page, CARD.b); // 第二张也在找桌，排在 A 后面，还没送出去
         await page.keyboard.press('F2');
         await expect(ask).toContainText('在哪一桌开台');
         await typeEnter(page, table!.name);
@@ -361,6 +366,7 @@ test.describe('前端线 · 平板点餐与上菜（新版）· 刷卡', () => {
       // 只敲数字：补成全号
       await typeEnter(page, b!.code.replace(/^[A-Z]+/, ''));
       await expect(ask).toContainText(`已刷 ${b!.code}（1 张）`);
+      expect(lookups, '切到开台前排队的找桌也应失效').toBe(1);
       await swipe(page, CARD.b);
       await expect(page.getByText(`${b!.code} 本次已刷`).first()).toBeVisible();
       await expect(input).toHaveValue('');

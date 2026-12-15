@@ -380,6 +380,8 @@ export interface DeskCardSwipeOptions<S = unknown> {
   isTagCode?: (code: string) => boolean;
   /** 这一次操作的键（接待单、结账单的编号……）：变了就清空已刷的 */
   opKey?: unknown;
+  /** 同一处读卡会有不同用途时，入队、出队和回包都要是同一步。opKey 只管去重，有的页面连刷时它会变。 */
+  swipeScope?: () => string;
   /** 页面自己判断重复（例如收银台：这张牌已经在这一单里）；给了以后以它为准，这里另外只防 3 秒内同一张报两遍 */
   isDuplicate?: (code: string) => boolean;
   /** 按芯片号查到的牌这里能不能用（发卡台用 cardProblem）：能用返回 null；字符串按原因（error）显示 */
@@ -416,7 +418,16 @@ export function useDeskCardSwipe<S = unknown>(opts: DeskCardSwipeOptions<S>): De
   ledger.current ??= createSwipeLedger();
   const queue = useRef<Promise<void>>(Promise.resolve());
 
-  const handle = async (raw: string, via: DeskCardHit['via']) => {
+  const session = useRef(0);
+  const handle = async (raw: string, via: DeskCardHit['via'], started: number, scope: string | undefined) => {
+    const accepts = () => {
+      const o = latest.current;
+      if (!o.active || started !== session.current) return false;
+      if (scope === o.swipeScope?.()) return true;
+      o.onMessage({ tone: 'warn', text: '操作已切换，请重新刷卡' });
+      return false;
+    };
+    if (!accepts()) return;
     const o = latest.current;
     const book = ledger.current!;
     book.sync(o.opKey);
@@ -431,6 +442,7 @@ export function useDeskCardSwipe<S = unknown>(opts: DeskCardSwipeOptions<S>): De
       check: o.check && ((f) => (latest.current.check ?? o.check!)(f)),
       now: () => Date.now(),
     });
+    if (!accepts()) return;
     const now = latest.current;
     if (out.kind === 'message') return now.onMessage(out.message);
     let taken: void | boolean = undefined;
@@ -442,7 +454,10 @@ export function useDeskCardSwipe<S = unknown>(opts: DeskCardSwipeOptions<S>): De
     if (taken !== false) book.add(out.hit.code, Date.now());
   };
   const read = (raw: string, via: DeskCardHit['via'] = 'keyboard') => {
-    queue.current = queue.current.then(() => handle(raw, via)).catch(() => undefined);
+    // 同一串连刷，第二张在等第一张时，页面也可能已经到了另一步。
+    const started = session.current;
+    const scope = latest.current.swipeScope?.();
+    queue.current = queue.current.then(() => handle(raw, via, started, scope)).catch(() => undefined);
   };
 
   // 本机设备服务（桥）报的读卡：只认打开之后的新事件（照 TagCardInput 的 useCardReader）。
@@ -551,6 +566,7 @@ export function useDeskCardSwipe<S = unknown>(opts: DeskCardSwipeOptions<S>): De
     };
     window.addEventListener('keydown', onKey, true);
     return () => {
+      session.current += 1;
       window.removeEventListener('keydown', onKey, true);
       release();
     };
