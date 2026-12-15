@@ -42,6 +42,8 @@ export const STORE_SCOPED_SETTING_KEYS = [
   'dish_zone_limits',
   // 菜品 SKU 表的「其他包房」一列（店主 2026-12-14 SM4、SM27，dish-sheet.ts）：哪些菜在房态中心的房间里能点；按店存、不回落
   'dish_room_orders',
+  // 菜品 SKU 表第 2 批（店主 2026-12-15 SM28「更新版本就换」，dish-locations.ts）：每道菜自己的出餐位置；有这一行 = 这家店按表点单；按店存、不回落
+  'dish_locations',
 ] as const;
 
 export const STORE_CODE_PATTERN = /^[A-Z0-9]{2,8}$/;

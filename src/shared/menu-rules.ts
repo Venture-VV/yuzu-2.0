@@ -38,11 +38,6 @@ export interface CategoryRulesAdmin {
   updatedBy: string | null;
 }
 
-/** 保存：带上的分区整列替换（带上的每一格都记成设过的） */
-export interface CategoryRulesInput {
-  zones: { zoneId: number; cells: Record<string, CategoryAccess> }[];
-}
-
 // ───────────── 按餐段卖（MC8） ─────────────
 
 export const SALE_PERIOD_KEYS = ['all', ...MEAL_PERIOD_KEYS] as const;

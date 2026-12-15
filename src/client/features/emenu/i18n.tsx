@@ -400,6 +400,8 @@ const ERRORS_EN: Record<string, string> = {
   BUFFET_DISH_NOT_RESTAURANT: 'Drinks and fruit are charged — please enter your wristband tag, or ask our staff',
   // 菜单配置第 3a 批：这张桌所在区域不能点的菜
   DISH_NOT_IN_ZONE: 'A dish cannot be ordered at this table — please remove it, or ask our staff',
+  // 菜品 SKU 表第 2 批（SM4）：自助位置的桌不收刷手牌的单
+  BUFFET_TAG_ORDER: 'This table is in the buffet area — please order with the table number only, or ask our staff',
   EMENU_DISABLED: 'Tablet ordering is not available right now — please ask our staff',
   EMENU_CHANGED: 'The menu has just changed — please check and order again',
   DISH_SOLD_OUT: 'A dish has just sold out — please change it',

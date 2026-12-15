@@ -127,7 +127,9 @@ describe('只有「餐饮设置」', () => {
     for (const f of files) for (const m of readFileSync(`${dir}${f}.tsx`, 'utf8').matchAll(/api\.get(?:<[^>]*>)?\(\s*(['`])(\/api\/[^'`?$]*)\1/g)) reads.add(m[2]!);
     // 「桌台」页签只给「管理价目」（桌台、房型带低消与服务费），只开了「餐饮设置」的人看不到这个页签
     const tablesOnly = ['/api/admin/dining/tables'];
-    expect([...reads].sort()).toEqual(expect.arrayContaining(['/api/admin/dining', '/api/admin/dining/tablet', '/api/admin/room-order-config', ...tablesOnly]));
+    // 菜品 SKU 表第 2 批（SM28）：「房态点单能点的分类」卡片从这一页删掉了（看菜品表「其他包房」那一列），接口只留给还没换算的门店
+    expect([...reads].sort()).toEqual(expect.arrayContaining(['/api/admin/dining', '/api/admin/dining/tablet', ...tablesOnly]));
+    expect(reads.has('/api/admin/room-order-config')).toBe(false);
     for (const url of reads) {
       const r = await api(ctx.app, lead, 'GET', url);
       expect(r.status, `${url} ${JSON.stringify(r.body)}`).toBe(tablesOnly.includes(url) ? 403 : 200);
