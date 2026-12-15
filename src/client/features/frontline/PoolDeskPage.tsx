@@ -554,14 +554,18 @@ export function PoolDeskPage() {
   const back = () => {
     if (waiting && !pendHidden) return setPendHidden(true);
     if (text) return setText('');
+    // 全页按键每次渲染完才换上新的：刚认上手牌马上按 Esc，这里拿到的 order 可能还是没手牌的那一次，
+    // 一下退回项目面板（goMenu 读的是最新的，手牌又留着）。照 goMenu 读 orderRef（2026-12-15 verify 碰到）
+    const o = orderRef.current;
+    const it = o?.itemId ? (menu.find((i) => i.id === o.itemId) ?? null) : null;
     if (level === 'desk') {
-      if (order?.guest && item) {
-        setOrder({ ...order, guest: null, zoneOk: null });
-        return no(`退回到刷手牌：「${item.name}」还在，刷客人手牌或输牌号`, 'warn');
+      if (o?.guest && it) {
+        setOrder({ ...o, guest: null, zoneOk: null });
+        return no(`退回到刷手牌：「${it.name}」还在，刷客人手牌或输牌号`, 'warn');
       }
       return goMenu();
     }
-    if (order) {
+    if (o) {
       setOrder(null);
       return no('已取消这一单', 'warn');
     }
