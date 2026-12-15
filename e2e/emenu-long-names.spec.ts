@@ -4,7 +4,7 @@
 // 只在「门店电脑」这一组跑，另开小米平板 6S Pro 12.4 大小的窗口（1355 × 903）；菜单用合成的（只读）。
 // 只要 seed-demo 的店主 linlan（密码 yuzu2026）。可重复执行。
 import { expect, test, type Page } from '@playwright/test';
-import { DEFAULT_EMENU_PERIODS, type EmenuLayout, type EmenuMenu } from '../src/shared/emenu';
+import type { EmenuLayout, EmenuMenu } from '../src/shared/emenu';
 import { enterViaDesk, mockDesk } from './emenu-tablet';
 import { passPortal } from './portal';
 
@@ -43,30 +43,23 @@ function syntheticMenu(): EmenuMenu {
       avoidOptions: [],
       serveOptions: ['即起'],
       idleMinutes: 0,
-      offHours: 'hide',
       langSwitch: true,
       optionsEn: {},
       motion: false,
       requirePin: false,
       textSize: 'design',
-      periods: [...DEFAULT_EMENU_PERIODS],
       coverUrl: null,
     },
-    period: { ...DEFAULT_EMENU_PERIODS[1]!, end: DEFAULT_EMENU_PERIODS[2]!.start },
-    nextChangeAt: null,
     categories: [
       {
         id: 1,
         name: '主菜',
         nameEn: 'MAINS',
-        periods: [],
-        window: null,
         open: true,
         // 一键导入的排法：两行的后面空一格
         pages: [page('list_text', [short, long, null, longer, null]), page('trio_row', [short, long, longer])],
       },
     ],
-    later: [],
     tables: [],
   } as unknown as EmenuMenu;
 }

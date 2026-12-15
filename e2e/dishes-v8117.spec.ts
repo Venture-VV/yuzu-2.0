@@ -12,7 +12,7 @@ import { randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
 import type { DiningAdmin, DiningMenu, KitchenBoard, KitchenItem, KitchenPartItem } from '../src/shared/dining';
 import type { DishRow, DishSaveResult, DishesBoard } from '../src/shared/dishes';
-import { DEFAULT_EMENU_PERIODS, type EmenuMenu } from '../src/shared/emenu';
+import type { EmenuMenu } from '../src/shared/emenu';
 import { closeOrderTable, ensureOrderTable, orderAtTable, prepareOrderTable } from './dining-table';
 import { expectFits } from './fits';
 import { enterViaDesk, mockDesk } from './emenu-tablet';
@@ -358,24 +358,18 @@ async function mockEmenu(page: Page) {
       avoidOptions: ['不加香菜'],
       serveOptions: ['即起'],
       idleMinutes: 0,
-      offHours: 'hide',
       langSwitch: true,
       optionsEn: {},
       motion: true,
       requirePin: true,
       textSize: 'design',
-      periods: [...DEFAULT_EMENU_PERIODS],
       coverUrl: null,
     },
-    period: { ...DEFAULT_EMENU_PERIODS[1]!, end: DEFAULT_EMENU_PERIODS[2]!.start },
-    nextChangeAt: null,
     categories: [
       {
         id: 1,
         name: '午餐',
         nameEn: 'LUNCH',
-        periods: [],
-        window: null,
         open: true,
         pages: [
           {
@@ -418,7 +412,6 @@ async function mockEmenu(page: Page) {
         ],
       },
     ],
-    later: [],
     tables: [],
   };
   await page.route('**/api/emenu/**', (route) => {

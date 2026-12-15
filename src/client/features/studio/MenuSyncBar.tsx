@@ -10,7 +10,7 @@ import type { StudioDoc, StudioEmenuCatalog } from '@shared/studio';
 import { api, errorMessage } from '../../lib/api';
 import { useToast } from '../../components/Toast';
 import { cn } from '../../lib/utils';
-import { catalogTotals, dishGaps, hiddenByView, stalePageImageIds, stalePages, viewTotals } from './menuSync';
+import { catalogTotals, dishGaps, stalePageImageIds, stalePages, viewTotals } from './menuSync';
 
 const time = (iso: string) => new Date(iso).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 
@@ -22,7 +22,6 @@ export function MenuSyncBar({
   syncing,
   failed,
   onSync,
-  onShowAll,
   onJump,
   onDropStale,
   onFixImages,
@@ -30,13 +29,11 @@ export function MenuSyncBar({
   catalog: StudioEmenuCatalog | undefined;
   menu: EmenuMenu | null;
   doc: StudioDoc;
-  /** 画布现在按哪个时段看（「全部分类」「早餐」「现在（午餐）」） */
+  /** 画布看的是哪一份菜单 */
   viewLabel: string;
   syncing: boolean;
   failed: boolean;
   onSync: () => void;
-  /** 时段换成「全部分类」（当前时段看不到某些分类时给） */
-  onShowAll?: () => void;
   /** 跳到画布页选择里的第几页 */
   onJump: (index: number) => void;
   onDropStale: (keys: string[]) => void;
@@ -46,7 +43,6 @@ export function MenuSyncBar({
   const [open, setOpen] = useState(false);
   const total = catalog ? catalogTotals(catalog) : null;
   const view = viewTotals(menu);
-  const hidden = catalog ? hiddenByView(catalog, menu) : [];
   const gaps = dishGaps(menu);
   const stale = catalog ? stalePages(doc, catalog) : [];
   const lost = catalog && onFixImages ? stalePageImageIds(doc, catalog) : [];
@@ -65,17 +61,6 @@ export function MenuSyncBar({
         <span data-testid="studio-menu-sync-view">
           画布按「{viewLabel}」：{view.categories} 类 · {view.pages} 页 · {view.dishes} 道菜
         </span>
-        {hidden.length > 0 && (
-          <span className="text-clay" data-testid="studio-menu-sync-hidden">
-            另有 {hidden.length} 类不在这个时段（{hidden.slice(0, 3).join('、')}
-            {hidden.length > 3 ? '…' : ''}）
-            {onShowAll && (
-              <button type="button" className="ml-1 underline" onClick={onShowAll} data-testid="studio-menu-sync-show-all">
-                看全部分类
-              </button>
-            )}
-          </span>
-        )}
         {total && total.empty.length > 0 && (
           <span className="text-ink-3" title="后台「电子菜单 → 分类与版面」里这些分类还没排页，平板上不显示" data-testid="studio-menu-sync-empty">
             还没排菜：{total.empty.join('、')}
@@ -140,7 +125,7 @@ export function MenuSyncBar({
  * 工作台里后台菜单的那几样（StudioPage 用）：后台一共排了什么（不分时段）、画布按哪个时段看、菜单页空着时说清为什么、重新同步。
  * 后台改完切回这个窗口也会再取一次。
  */
-export function useMenuSync(enabled: boolean, periodView: string, menuQ: UseQueryResult<EmenuMenu>, menu: { menuId: number | null; menuName: string | null } = { menuId: null, menuName: null }) {
+export function useMenuSync(enabled: boolean, menuQ: UseQueryResult<EmenuMenu>, menu: { menuId: number | null; menuName: string | null } = { menuId: null, menuName: null }) {
   const toast = useToast();
   // 后台排了什么也按画布上选的那一份菜单看（电子菜单第 E2 批，MU34）
   const catalogQ = useQuery({
@@ -151,15 +136,7 @@ export function useMenuSync(enabled: boolean, periodView: string, menuQ: UseQuer
     enabled,
   });
   const [syncing, setSyncing] = useState(false);
-  const periodLabel =
-    periodView === 'all'
-      ? '全部分类'
-      : periodView === 'now'
-        ? `现在${catalogQ.data ? `（${catalogQ.data.nowPeriod.name}）` : ''}`
-        : (menuQ.data?.rules.periods.find((p) => p.key === periodView)?.name ?? periodView);
-  const viewLabel = menu.menuName ? `${menu.menuName} · ${periodLabel}` : periodLabel;
-  const catalogPages = catalogQ.data ? catalogTotals(catalogQ.data).pages : 0;
-  const emptyHint = catalogPages > 0 ? `菜单页：按「${viewLabel}」看没有分类——后台排的 ${catalogPages} 页在别的时段。在上面「时段」里换成「全部分类」或那一段` : undefined;
+  const viewLabel = menu.menuName ?? '平板现在用的菜单';
   const refresh = useCallback(async () => {
     setSyncing(true);
     try {
@@ -178,7 +155,6 @@ export function useMenuSync(enabled: boolean, periodView: string, menuQ: UseQuer
     failed: catalogQ.isError,
     syncing: syncing || catalogQ.isFetching || menuQ.isFetching,
     viewLabel,
-    emptyHint,
     refresh,
   };
 }

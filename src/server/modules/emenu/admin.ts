@@ -26,11 +26,6 @@ import {
   EMENU_MAX_AVOID_OPTIONS,
   EMENU_MAX_FOOTER,
   EMENU_MAX_IDLE_MINUTES,
-  EMENU_MAX_PERIOD_NAME,
-  EMENU_MAX_PERIOD_NAME_EN,
-  EMENU_PERIODS,
-  periodsValid,
-  sortPeriods,
   EMENU_MAX_NOTE,
   EMENU_MAX_OPTION_EN,
   EMENU_MAX_OPTION_LENGTH,
@@ -82,10 +77,8 @@ const rulesRev = (rules: EmenuRules) =>
   );
 
 async function loadCategories(db: Db): Promise<EmenuCategoryAdmin[]> {
-  const cats = await db<
-    { id: number; menuId: number; name: string; nameEn: string; periods: string[]; startMinute: number | null; endMinute: number | null; sortOrder: number; active: boolean; version: number }[]
-  >`
-    SELECT c.id, c.menu_id, c.name, c.name_en, c.periods, c.start_minute, c.end_minute, c.sort_order, c.active, c.version
+  const cats = await db<{ id: number; menuId: number; name: string; nameEn: string; sortOrder: number; active: boolean; version: number }[]>`
+    SELECT c.id, c.menu_id, c.name, c.name_en, c.sort_order, c.active, c.version
     FROM emenu_categories c JOIN emenu_menus m ON m.id = c.menu_id AND m.store_id = ${currentStoreId()}
     ORDER BY c.active DESC, c.sort_order, c.id`;
   // 只这家店菜单里的分类（#603 安全审查 P1）
@@ -103,8 +96,6 @@ async function loadCategories(db: Db): Promise<EmenuCategoryAdmin[]> {
     menuId: Number(c.menuId),
     name: c.name,
     nameEn: c.nameEn,
-    periods: sortPeriods(c.periods),
-    window: c.startMinute === null || c.endMinute === null ? null : { start: c.startMinute, end: c.endMinute },
     sortOrder: c.sortOrder,
     active: c.active,
     version: c.version,
@@ -242,25 +233,11 @@ const RulesInput = z.object({
   avoidOptions: optionList('忌口', EMENU_MAX_AVOID_OPTIONS),
   serveOptions: optionList('起菜方式', EMENU_MAX_SERVE_OPTIONS),
   idleMinutes: z.number('分钟数必须是整数').int('分钟数必须是整数').min(0, '不能小于 0').max(EMENU_MAX_IDLE_MINUTES, `最多 ${EMENU_MAX_IDLE_MINUTES} 分钟`),
-  offHours: z.enum(['hide', 'show'], '请选择不在供应时段的分类怎么显示'),
   langSwitch: z.boolean(),
   optionsEn: z.record(z.string().max(EMENU_MAX_OPTION_LENGTH), z.string().trim().max(EMENU_MAX_OPTION_EN, `选项的英文最多 ${EMENU_MAX_OPTION_EN} 个字符`)),
   motion: z.boolean(),
   requirePin: z.boolean(),
   textSize: z.enum(['large', 'design'], '请选择平板上的字用哪一档'),
-  // 早中晚三个时段（8.1.5，PP1）：按早、中、晚排，开始时间早 < 午 < 晚（首尾相接、盖满一天）
-  periods: z
-    .array(
-      z.object({
-        key: z.enum(EMENU_PERIODS),
-        name: z.string('请填写时段的名称').trim().min(1, '请填写时段的名称').max(EMENU_MAX_PERIOD_NAME, `时段的名称最多 ${EMENU_MAX_PERIOD_NAME} 个字`),
-        nameEn: z.string().trim().max(EMENU_MAX_PERIOD_NAME_EN, `时段的英文名最多 ${EMENU_MAX_PERIOD_NAME_EN} 个字符`),
-        start: z.number('时段的开始时间不对').int('时段的开始时间不对').min(0, '时段的开始时间不对').max(1439, '时段的开始时间不对'),
-      }),
-    )
-    .length(EMENU_PERIODS.length, '早、中、晚三个时段都要有')
-    .refine((list) => list.every((p, i) => p.key === EMENU_PERIODS[i]), '时段要按早、中、晚排')
-    .refine(periodsValid, '三个时段的开始时间要按早、午、晚从早到晚排，不能相同'),
   // 自助餐（餐厅第 3 批的全店开关与勾的区域）菜单配置第 2 批起是分区上的开关（MC10，dining-zones.ts），这里不再收
 });
 
@@ -325,22 +302,11 @@ export async function diningTabletAdmin(db: Db): Promise<DiningTabletAdmin> {
 
 // ───────────────────────── 分类与各页 ─────────────────────────
 
-const minute = z.number('时间不对').int('时间不对').min(0, '时间不对').max(1439, '时间不对');
+// 电子菜单第 E4 批：分类不再有自己的供应时段（在哪几段供应、另外限定时间）——菜能不能点看 SKU 表的出餐时间。
+// 旧页面、旧脚本带来的 periods、window 不认（丢掉），存的时候清空
 const CategoryFields = z.object({
   name: z.string('请填写分类名称').trim().min(1, '请填写分类名称').max(16, '分类名称最多 16 个字'),
   nameEn: z.string().trim().max(32, '英文名最多 32 个字').default(''),
-  /** 在哪几段供应（8.1.5）：早 breakfast、中 lunch、晚 dinner，可多选；空的是全天。存的时候按早中晚排、去掉重复 */
-  periods: z
-    .array(z.enum(EMENU_PERIODS, '时段不对'))
-    .max(EMENU_PERIODS.length)
-    .default([])
-    .transform((list) => sortPeriods(list)),
-  /** 另外限定的时间（一天里的第几分钟；8.0.10 的「指定时段」）；null 为不限 */
-  window: z
-    .object({ start: minute, end: minute })
-    .refine((w) => w.start !== w.end, '供应时段的开始与结束不能相同')
-    .nullable()
-    .default(null),
   sortOrder: z.number().int().min(-9999).max(9999).default(0),
   active: z.boolean().default(true),
 });
@@ -361,8 +327,8 @@ export async function createEmenuCategory(deps: Deps, raw: unknown, ctx: OpConte
         if (!m) throw notFound('菜单不存在，请重新载入');
       }
       const [row] = await tx<{ id: number }[]>`
-        INSERT INTO emenu_categories (menu_id, name, name_en, periods, start_minute, end_minute, sort_order, active, created_by, updated_by)
-        VALUES (${menuId}, ${c.name}, ${c.nameEn}, ${c.periods}::text[], ${c.window?.start ?? null}, ${c.window?.end ?? null}, ${c.sortOrder}, ${c.active}, ${ctx.actor.id}, ${ctx.actor.id})
+        INSERT INTO emenu_categories (menu_id, name, name_en, sort_order, active, created_by, updated_by)
+        VALUES (${menuId}, ${c.name}, ${c.nameEn}, ${c.sortOrder}, ${c.active}, ${ctx.actor.id}, ${ctx.actor.id})
         RETURNING id`;
       await writeAudit(tx, { staffId: ctx.actor.id, action: 'emenu_saved', targetType: 'emenu_category', targetId: row!.id, detail: { summary: `新建电子菜单分类「${c.name}」` }, ip: ctx.ip });
     });
@@ -389,7 +355,7 @@ export async function updateEmenuCategory(deps: Deps, id: number, raw: unknown, 
       await setTxTimeouts(tx);
       const cur = await lockCategory(tx, id, c.version);
       await tx`
-        UPDATE emenu_categories SET name = ${c.name}, name_en = ${c.nameEn}, periods = ${c.periods}::text[], start_minute = ${c.window?.start ?? null}, end_minute = ${c.window?.end ?? null},
+        UPDATE emenu_categories SET name = ${c.name}, name_en = ${c.nameEn}, periods = '{}', start_minute = NULL, end_minute = NULL,
                sort_order = ${c.sortOrder}, active = ${c.active}, version = version + 1, updated_by = ${ctx.actor.id}, updated_at = now()
         WHERE id = ${id}`;
       await writeAudit(tx, {
@@ -716,7 +682,6 @@ export async function generateEmenuDraft(deps: Deps, ctx: OpContext): Promise<Em
       const byCategory = new Map<string, EmenuItemOption[]>();
       for (const i of ordered) byCategory.set(categoryOf(i), [...(byCategory.get(categoryOf(i)) ?? []), i]);
       // 早餐、午餐、晚餐的分类带上供应时段（店主在电子菜单设置里开了分段才生效）；2 楼零点全天
-      const periodOf = (name: string) => (name.startsWith('早餐·') ? ['breakfast'] : name.startsWith('午餐·') ? ['lunch'] : name.startsWith('晚餐·') ? ['dinner'] : []);
       let categories = 0;
       let pages = 0;
       for (const [name, list] of byCategory) {
@@ -740,7 +705,7 @@ export async function generateEmenuDraft(deps: Deps, ctx: OpContext): Promise<Em
         if (!cat) {
           const [last] = await tx<{ n: number }[]>`SELECT coalesce(max(sort_order), 0)::int AS n FROM emenu_categories WHERE menu_id = ${menuId}`;
           [cat] = await tx<{ id: number }[]>`
-          INSERT INTO emenu_categories (menu_id, name, sort_order, periods, created_by, updated_by) VALUES (${menuId}, ${name}, ${last!.n + 10}, ${`{${periodOf(name).join(',')}}`}::text[], ${ctx.actor.id}, ${ctx.actor.id}) RETURNING id`;
+          INSERT INTO emenu_categories (menu_id, name, sort_order, created_by, updated_by) VALUES (${menuId}, ${name}, ${last!.n + 10}, ${ctx.actor.id}, ${ctx.actor.id}) RETURNING id`;
           categories += 1;
         }
         const [next] = await tx<{ n: number }[]>`SELECT coalesce(max(sort_no) + 1, 0)::int AS n FROM emenu_pages WHERE category_id = ${cat!.id}`;

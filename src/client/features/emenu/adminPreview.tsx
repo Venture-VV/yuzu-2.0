@@ -106,9 +106,7 @@ export function PagePreview({
   const lang = useContext(PreviewLang);
   const dishes = previewDishes(page, data);
   const brandEn = useBrandFont();
-  const tabs: EmenuCategoryView[] = data.categories
-    .filter((c) => c.active || c.id === category.id)
-    .map((c) => ({ id: c.id, name: c.name, nameEn: c.nameEn, periods: c.periods, window: c.window, open: true, pages: [] }));
+  const tabs: EmenuCategoryView[] = data.categories.filter((c) => c.active || c.id === category.id).map((c) => ({ id: c.id, name: c.name, nameEn: c.nameEn, open: true, pages: [] }));
   const frame = useRef<HTMLDivElement>(null);
   const [boxes, setBoxes] = useState<PhotoBox[]>([]);
   const clickable = onPhoto ? photoSlotsWithImage(page, data) : [];

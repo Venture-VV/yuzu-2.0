@@ -121,7 +121,6 @@ test.describe('2026-12-11 工作台多选对齐与后台删菜、预览、裁切
       await page.goto('/studio/emenu');
       await expect(page.getByTestId('studio-canvas')).toBeVisible({ timeout: 30_000 });
       await page.getByTestId('studio-tab-templates').click();
-      await page.getByTestId('studio-period').selectOption('all');
       await page.getByTestId('studio-layout-duo_row').click();
       await page.getByTestId('studio-template-page').selectOption({ label: `${CATEGORY} · 第 1 页` });
 

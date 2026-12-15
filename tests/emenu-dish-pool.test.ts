@@ -1,12 +1,10 @@
 // 「分类与版面」选菜的下拉（店主 2026-12-13《品牌部菜单需求》，docs/EMENU_DISH_POOL_1213.md）：菜池、餐段过滤、名称搜索（纯函数，不要数据库）。
 import { describe, expect } from 'vitest';
 import { test } from './steps';
-import { DEFAULT_EMENU_PERIODS, DEFAULT_EMENU_RULES, type EmenuAdmin, type EmenuDishAdmin, type EmenuItemOption } from '../src/shared/emenu';
+import type { EmenuAdmin, EmenuDishAdmin, EmenuItemOption } from '../src/shared/emenu';
 import { cropSlots } from '../src/shared/emenu-crops';
-import { categoryPeriodFilter, emenuDishPool, itemEmenuPeriods, placePendingDish, searchDishPool, withDishAt } from '../src/shared/emenu-dish-pool';
+import { emenuDishPool, itemMealPeriods, menuPeriodFilter, placePendingDish, searchDishPool, withDishAt } from '../src/shared/emenu-dish-pool';
 import type { EmenuPageAdmin } from '../src/shared/emenu';
-
-const periods = DEFAULT_EMENU_PERIODS.map((p) => ({ ...p })); // 早 06:00、午 11:00、晚 17:00（到第二天 06:00）
 
 const item = (id: number, name: string, o: Partial<EmenuItemOption> = {}): EmenuItemOption => ({
   id,
@@ -41,31 +39,21 @@ const dish = (id: number, name: string, specs: { itemId: number; orderable?: boo
   usedIn: [],
   ...o,
 });
-const data = (items: EmenuItemOption[], dishes: EmenuDishAdmin[]): Pick<EmenuAdmin, 'dishes' | 'items' | 'rules'> => ({ items, dishes, rules: { ...DEFAULT_EMENU_RULES, periods } });
+const data = (items: EmenuItemOption[], dishes: EmenuDishAdmin[]): Pick<EmenuAdmin, 'dishes' | 'items'> => ({ items, dishes });
 
-test('菜品管理的餐段 → 电子菜单的早中晚', async ({ step }) => {
-  await step('全天、没按餐段也没设时段的算每段都卖（null）；夜宵归晚；早中晚都勾了也是全天', () => {
-    expect(itemEmenuPeriods({ salePeriods: ['all'], saleWindows: [] }, periods)).toBeNull();
-    expect(itemEmenuPeriods({ salePeriods: null, saleWindows: [] }, periods)).toBeNull();
-    expect(itemEmenuPeriods({ salePeriods: ['lunch'], saleWindows: [] }, periods)).toEqual(['lunch']);
-    expect(itemEmenuPeriods({ salePeriods: ['supper'], saleWindows: [] }, periods)).toEqual(['dinner']);
-    expect(itemEmenuPeriods({ salePeriods: ['dinner', 'supper', 'breakfast'], saleWindows: [] }, periods)).toEqual(['breakfast', 'dinner']);
-    expect(itemEmenuPeriods({ salePeriods: ['breakfast', 'lunch', 'dinner'], saleWindows: [] }, periods)).toBeNull();
+test('菜品管理的餐段（SKU 表的出餐时间）', async ({ step }) => {
+  await step('勾了全天的、没按餐段卖的算每段都卖（null）；四段都勾了也是全天；夜宵单算（电子菜单第 E4 批起不再并进晚餐）', () => {
+    expect(itemMealPeriods({ salePeriods: ['all'] })).toBeNull();
+    expect(itemMealPeriods({ salePeriods: null })).toBeNull();
+    expect(itemMealPeriods({ salePeriods: ['lunch'] })).toEqual(['lunch']);
+    expect(itemMealPeriods({ salePeriods: ['supper'] })).toEqual(['supper']);
+    expect(itemMealPeriods({ salePeriods: ['supper', 'dinner', 'breakfast'] })).toEqual(['breakfast', 'dinner', 'supper']);
+    expect(itemMealPeriods({ salePeriods: ['breakfast', 'lunch', 'dinner', 'supper'] })).toBeNull();
   });
-  await step('没按餐段卖、设了售卖时段的：看与哪几段重叠（含开始、不含结束；跨零点照算）', () => {
-    // 11:30–14:00 只在午餐里
-    expect(itemEmenuPeriods({ salePeriods: null, saleWindows: [{ start: 690, end: 840 }] }, periods)).toEqual(['lunch']);
-    // 10:00–12:00 跨早、午
-    expect(itemEmenuPeriods({ salePeriods: null, saleWindows: [{ start: 600, end: 720 }] }, periods)).toEqual(['breakfast', 'lunch']);
-    // 22:00–次日 02:00 在晚餐里（晚餐到第二天 06:00）
-    expect(itemEmenuPeriods({ salePeriods: null, saleWindows: [{ start: 1320, end: 120 }] }, periods)).toEqual(['dinner']);
-    // 刚好在午餐开始时结束（06:00–11:00）：不算午餐
-    expect(itemEmenuPeriods({ salePeriods: null, saleWindows: [{ start: 360, end: 660 }] }, periods)).toEqual(['breakfast']);
-  });
-  await step('分类没勾餐段、三段都勾了的不筛', () => {
-    expect(categoryPeriodFilter([])).toBeNull();
-    expect(categoryPeriodFilter(['breakfast', 'lunch', 'dinner'])).toBeNull();
-    expect(categoryPeriodFilter(['dinner', 'lunch', 'nope'])).toEqual(['lunch', 'dinner']);
+  await step('按菜单管的餐段筛：没勾、四段都勾了的不筛；认不出的不算', () => {
+    expect(menuPeriodFilter([])).toBeNull();
+    expect(menuPeriodFilter(['breakfast', 'lunch', 'dinner', 'supper'])).toBeNull();
+    expect(menuPeriodFilter(['dinner', 'lunch', 'nope'])).toEqual(['lunch', 'dinner']);
   });
 });
 
@@ -97,14 +85,14 @@ describe('菜池', () => {
       expect(pool[0]).toMatchObject({ kind: 'dish', id: 10, prices: [8800, 4800], periods: ['lunch', 'dinner'], inPeriod: true });
       expect(pool[1]).toMatchObject({ kind: 'item', id: 3, name: '龙虾班尼迪蛋', prices: [1003], periods: ['breakfast'] });
       expect(pool[2]).toMatchObject({ kind: 'dish', id: 11, periods: null });
-      // 分类全天：都算在
+      // 菜单全天：都算在
       expect(pool.every((e) => e.inPeriod)).toBe(true);
     });
-    await step('按分类的餐段筛：只有午餐的分类列午餐卖的与全天的；晚餐的分类里有夜宵的菜', () => {
+    await step('按菜单的餐段筛：只管午餐的菜单列午餐卖的与全天的；管晚餐、夜宵的菜单里有夜宵的菜', () => {
       const lunch = emenuDishPool(data(items, dishes), ['lunch']);
       expect(searchDishPool(lunch, '', 'period').map((e) => e.key)).toEqual(['d10', 'd11']);
       expect(searchDishPool(lunch, '', 'all').map((e) => e.key)).toEqual(['d10', 'i3', 'd11', 'i5', 'i6']);
-      const dinner = emenuDishPool(data(items, dishes), ['dinner']);
+      const dinner = emenuDishPool(data(items, dishes), ['dinner', 'supper']);
       expect(searchDishPool(dinner, '', 'period').map((e) => e.key)).toEqual(['d10', 'd11', 'i6']);
       const breakfast = emenuDishPool(data(items, dishes), ['breakfast']);
       expect(searchDishPool(breakfast, '', 'period').map((e) => e.key)).toEqual(['i3', 'd11', 'i5']);

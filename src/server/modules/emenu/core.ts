@@ -30,20 +30,11 @@ import {
   EMENU_MAX_OPTION_LENGTH,
   matchByDigits,
   matchTable,
-  minutesToNextChange,
   minuteOfDay,
-  normalizePeriods,
-  periodAt,
-  periodsCover,
-  periodWindow,
-  sortPeriods,
-  windowOpen,
-  type EmenuPeriodKey,
   type EmenuCategoryView,
   type EmenuDishView,
   type EmenuGuest,
   type EmenuTableCheck,
-  type EmenuLaterDish,
   type EmenuLayout,
   type EmenuMenu,
   type EmenuOpLookup,
@@ -53,7 +44,6 @@ import {
   type EmenuComboSwapPart,
   type EmenuSpecOptions,
   type EmenuSpecState,
-  type EmenuWindow,
 } from '@shared/emenu';
 import { normalizeTagCode } from '@shared/frontdesk';
 import { MAX_IMAGE_BYTES } from '@shared/requests';
@@ -94,8 +84,10 @@ import { derivedKey } from '../../lib/derived-key';
 const storedInt = (v: unknown): unknown => (typeof v === 'string' && /^\d{1,9}$/.test(v.trim()) ? Number(v.trim()) : v);
 
 export async function loadEmenuRules(db: SettingSource): Promise<EmenuRules> {
-  const row = await settingRow<Partial<EmenuRules>>(db, 'emenu_rules');
-  const rules = { ...DEFAULT_EMENU_RULES, ...row?.value };
+  const row = await settingRow<Partial<EmenuRules> & { periods?: unknown; offHours?: unknown; tableDesk?: unknown }>(db, 'emenu_rules');
+  // 电子菜单第 E4 批删掉的项（自己的早中晚、不在供应时段的分类、平板开台开关）：以前存下的读的时候丢掉
+  const { periods: _periods, offHours: _offHours, tableDesk: _tableDesk, ...stored } = row?.value ?? {};
+  const rules = { ...DEFAULT_EMENU_RULES, ...stored };
   // 店主 2026-12-15：库里氛围大图的编号存成了文字，「餐饮设置 → 平板点餐」与电子菜单的设置都存不了（报英文的 expected number）。
   // 读的时候照数字认；认不出的（不是正整数）当没有大图。没改的项不该拦住别的项保存
   const cover = storedInt(rules.coverImageId);
@@ -103,8 +95,6 @@ export async function loadEmenuRules(db: SettingSource): Promise<EmenuRules> {
     ...rules,
     coverImageId: typeof cover === 'number' && Number.isSafeInteger(cover) && cover > 0 ? cover : null,
     idleMinutes: storedInt(rules.idleMinutes) as number,
-    // 早中晚时段（8.1.5）：8.1.5 以前存的设置里没有这一项，用默认；按早中晚排好
-    periods: normalizePeriods(rules.periods),
   };
 }
 
@@ -174,8 +164,6 @@ export async function emenuImage(db: Db, config: object, id: number, staffId: nu
 }
 
 // ───────────────────────── 平板上看到的菜单 ─────────────────────────
-
-const windowOf = (start: number | null, end: number | null): EmenuWindow | null => (start === null || end === null ? null : { start, end });
 
 interface DishRow {
   id: number;
@@ -420,30 +408,24 @@ export async function emenuTables(db: Db): Promise<{ name: string; area: string 
 }
 
 /**
- * 工作台按某一段看菜单（8.1.5，PP8）：早餐 / 午餐 / 晚餐只显示那一段的分类（分类另外限定的时间不算），all 全部分类都显示；
- * 不给是现在（与平板一样）
+ * 平板上的菜单：设置、分类与各页、每道菜的状态、桌台。每 15 秒取一次，价格、沽清、上下架、出餐时间、版面都跟得上。
+ * 电子菜单第 E4 批起分类不再有自己的供应时段：菜现在能不能点看 SKU 表的出餐时间（规格 closed，MU30）。
+ * studio：工作台的画布（不按出餐时间灰显、不按桌藏）
  */
-export type EmenuMenuView = EmenuPeriodKey | 'all';
-
-/**
- * 平板上的菜单：设置、现在显示的分类与各页、每道菜的状态、桌台。每 15 秒取一次，价格、沽清、上下架、版面都跟得上；
- * 时段交界（8.1.5）与分类另外限定时间的起止由 nextChangeAt 告诉平板，到点马上再取。
- */
-export async function emenuMenu(db: Db, deps: Deps, view?: EmenuMenuView, actor?: Actor, opts: { menuId?: number; table?: string } = {}): Promise<EmenuMenu> {
+export async function emenuMenu(db: Db, deps: Deps, actor?: Actor, opts: { menuId?: number; table?: string; studio?: boolean } = {}): Promise<EmenuMenu> {
   const now = new Date();
   const today = await businessDate(db, deps, now);
   const rules = await loadEmenuRules(db);
   const diningRules = await loadDiningRules(db);
   const diningOn = diningRules.enabled;
   const minute = minuteOfDay(now, deps.config.timezone);
-  // 水吧、果吧的供应时间（SM40）：此刻不在里面的那一处的菜按停售显示；到开、关的那一分钟平板再取一次
-  const barWindows = BAR_OUTLETS.map((o) => diningRules.barHours[o]);
+  // 水吧、果吧的供应时间（SM40）：此刻不在里面的那一处的菜按停售显示
   const barClosed = new Set(BAR_OUTLETS.filter((o) => diningRules.barHours[o] && !inWindow(diningRules.barHours[o]!, minute)));
   // 电子菜单第 E2 批（docs/EMENU_MENUS.md 第 6 节）：只看平板现在用的那一份菜单（E3 服务员每餐选菜单之前：排在最前、管现在这一段的）
   // Studio 画布按菜单切换（电子菜单第 E2 批，MU34）：给了菜单看那一份（调用方已核对是这家店的），不给看平板现在用的
   const menuId = opts.menuId ?? (await tabletMenuId(db, deps, now)) ?? 0;
-  const cats = await db<{ id: number; name: string; nameEn: string; periods: string[]; startMinute: number | null; endMinute: number | null }[]>`
-    SELECT id, name, name_en, periods, start_minute, end_minute FROM emenu_categories WHERE active AND menu_id = ${menuId} ORDER BY sort_order, id`;
+  const cats = await db<{ id: number; name: string; nameEn: string }[]>`
+    SELECT id, name, name_en FROM emenu_categories WHERE active AND menu_id = ${menuId} ORDER BY sort_order, id`;
   const pages = await db<{ id: number; categoryId: number; layout: EmenuLayout; title: string; titleEn: string; crops: EmenuCrops | null }[]>`
     SELECT p.id, p.category_id, p.layout, p.title, p.title_en, p.crops FROM emenu_pages p JOIN emenu_categories c ON c.id = p.category_id AND c.active AND c.menu_id = ${menuId}
     ORDER BY p.category_id, p.sort_no`;
@@ -458,8 +440,8 @@ export async function emenuMenu(db: Db, deps: Deps, view?: EmenuMenuView, actor?
     diningOn,
     tabletOutlets(actor),
     barClosed,
-    // 平板上（工作台按时段看时不算）：按 SKU 表的出餐时间灰显；选好桌的按这张桌的出餐位置只显示卖的（MU30）
-    view === undefined
+    // 平板上（工作台的画布不算）：按 SKU 表的出餐时间灰显；选好桌的按这张桌的出餐位置只显示卖的（MU30）
+    !opts.studio
       ? {
           minute,
           rules: diningRules,
@@ -468,38 +450,11 @@ export async function emenuMenu(db: Db, deps: Deps, view?: EmenuMenuView, actor?
       : null,
   );
 
-  // 现在是哪一段：工作台按某一段看时是那一段，看全部时没有
-  const nowPeriod = periodAt(rules.periods, minute);
-  const viewPeriod = view === 'all' ? null : view ? rules.periods.find((p) => p.key === view)! : nowPeriod;
   const categories: EmenuCategoryView[] = [];
-  const later: EmenuMenu['later'] = [];
   for (const c of cats) {
-    const window = windowOf(c.startMinute, c.endMinute);
-    const periods = sortPeriods(c.periods);
-    // 在这一段（或全天）并且在另外限定的时间里；工作台按某一段看时不算另外限定的时间，看全部时都算开着
-    const open = viewPeriod === null ? true : periodsCover(periods, viewPeriod.key) && (view ? true : windowOpen(window, minute));
     const mine = pages.filter((p) => Number(p.categoryId) === Number(c.id));
     // 一页都没排的分类不显示（后台还在编）
     if (mine.length === 0) continue;
-    if (!open && rules.offHours === 'hide') {
-      // 这一类里的菜：「未下单」里还有的照旧显示菜名、规格与价格（刷新页面以后也一样），标「当前时段不可售」
-      const laterDishes = new Map<number, EmenuLaterDish>();
-      for (const p of mine)
-        for (const sl of slots) {
-          const d = Number(sl.pageId) === Number(p.id) ? dishes.get(Number(sl.dishId)) : undefined;
-          if (!d || laterDishes.has(d.id)) continue;
-          laterDishes.set(d.id, {
-            id: d.id,
-            name: d.name,
-            nameEn: d.nameEn,
-            tagline: d.tagline,
-            taglineEn: d.taglineEn,
-            specs: d.specs.map((sp) => ({ itemId: sp.itemId, label: sp.label, labelEn: sp.labelEn, price: sp.price, state: sp.state })),
-          });
-        }
-      later.push({ name: c.name, nameEn: c.nameEn, periods, window, dishes: [...laterDishes.values()] });
-      continue;
-    }
     const views: EmenuPageView[] = mine.flatMap((p) => {
       const mineSlots = slots.filter((s) => Number(s.pageId) === Number(p.id));
       const size = mineSlots.reduce((m, s) => Math.max(m, s.slotNo + 1), 0);
@@ -515,36 +470,27 @@ export async function emenuMenu(db: Db, deps: Deps, view?: EmenuMenuView, actor?
       return [{ layout: p.layout, title: p.title, titleEn: p.titleEn, dishes: list, ...(hasCrops(p.crops ?? undefined) ? { crops: p.crops! } : {}) }];
     });
     if (views.length === 0) continue;
-    categories.push({ id: Number(c.id), name: c.name, nameEn: c.nameEn, periods, window, open, pages: views });
+    categories.push({ id: Number(c.id), name: c.name, nameEn: c.nameEn, open: true, pages: views });
   }
-  // 下一次可能有分类开、关：到那一分钟的 0 秒（平板到点再取）
-  const next = view
-    ? null
-    : new Date(Math.floor(now.getTime() / 60_000) * 60_000 + minutesToNextChange(minute, rules.periods, [...cats.map((c) => windowOf(c.startMinute, c.endMinute)), ...barWindows]) * 60_000);
   return {
     serverTime: now.toISOString(),
     businessDate: today,
     enabled: rules.enabled && diningOn,
-    period: viewPeriod ? { ...viewPeriod, end: periodWindow(rules.periods, viewPeriod.key).end } : null,
-    nextChangeAt: next ? next.toISOString() : null,
     rules: {
       footerText: rules.footerText,
       footerTextEn: rules.footerTextEn,
       avoidOptions: rules.avoidOptions,
       serveOptions: rules.serveOptions,
       idleMinutes: rules.idleMinutes,
-      offHours: rules.offHours,
       langSwitch: rules.langSwitch,
       optionsEn: rules.optionsEn,
       motion: rules.motion,
       requirePin: rules.requirePin,
       textSize: rules.textSize,
-      periods: rules.periods,
       coverUrl: emenuImageUrl(rules.coverImageId),
       buffetAreas: await activeBuffetAreas(db),
     },
     categories,
-    later,
     studio: await studioPublishedRef(db, 'emenu'),
     tables: await emenuTables(db),
     // 第 E3 批（MU10）：平板上的「这一餐」（两段之间算下一段）；服务员选的菜单不管这一餐了，选桌页提示重新选
@@ -693,25 +639,22 @@ export async function emenuTableGuestOf(db: Db, sessionId: number): Promise<Emen
 const tagRequired = (tableName: string) => unprocessable('TAG_REQUIRED', `桌 ${tableName} 不是自助餐区的桌，请输入手牌`, { field: 'tag' });
 
 /**
- * 这几个价目项目现在能不能在平板上点：要在电子菜单上（是一道启用的菜的规格、这道菜排在启用的分类的某一页上），
- * 而且所在的分类里至少有一个现在供应——在现在这一段（8.1.5，没勾时段的是全天）并且在另外限定的时间里
- * （DC9、PP3：页面可能还没刷新，门店系统按下单这一刻再核对一次）
+ * 这几个价目项目能不能在平板上点：要在这份电子菜单上（是一道启用的菜的规格、这道菜排在这份菜单启用的分类的某一页上）。
+ * 现在卖不卖（出餐时间）、这张桌卖不卖（出餐位置）由 SKU 表那一套核对（assertOnSale、assertDishLocations）；
+ * 电子菜单第 E4 批起分类不再有自己的供应时段
  */
-async function assertOnMenuNow(tx: Tx, itemIds: number[], minute: number, periods: EmenuRules['periods'], menuId: number) {
-  const now = periodAt(periods, minute).key;
-  const rows = await tx<{ itemId: number; name: string; dishActive: boolean | null; windows: { start: number | null; end: number | null; periods: string[] }[] | null }[]>`
+async function assertOnMenu(tx: Tx, itemIds: number[], menuId: number) {
+  const rows = await tx<{ itemId: number; name: string; dishActive: boolean | null; onMenu: boolean }[]>`
     SELECT i.id AS item_id, i.name, d.active AS dish_active,
-           (SELECT json_agg(json_build_object('start', c.start_minute, 'end', c.end_minute, 'periods', c.periods))
-            FROM emenu_categories c
-            WHERE c.active AND c.menu_id = ${menuId} AND EXISTS (SELECT 1 FROM emenu_pages p JOIN emenu_page_dishes pd ON pd.page_id = p.id WHERE p.category_id = c.id AND pd.dish_id = d.id)) AS windows
+           EXISTS (SELECT 1 FROM emenu_categories c JOIN emenu_pages p ON p.category_id = c.id JOIN emenu_page_dishes pd ON pd.page_id = p.id
+                    WHERE c.active AND c.menu_id = ${menuId} AND pd.dish_id = d.id) AS on_menu
     FROM service_items i LEFT JOIN emenu_dish_specs sp ON sp.item_id = i.id LEFT JOIN emenu_dishes d ON d.id = sp.dish_id
     WHERE i.id IN ${tx(itemIds)}`;
   for (const id of itemIds) {
     const r = rows.find((x) => Number(x.itemId) === id);
     if (!r) throw unprocessable('DISH_NOT_ON_MENU', '有菜不在电子菜单上，请刷新后重新点');
-    if (!r.dishActive || !r.windows?.length) throw unprocessable('DISH_NOT_ON_MENU', `「${r.name}」不在电子菜单上，请从菜单里重新点`, { itemId: id });
-    if (!r.windows.some((w) => periodsCover(w.periods, now) && windowOpen(windowOf(w.start, w.end), minute))) {
-      throw unprocessable('DISH_NOT_AVAILABLE_NOW', `「${r.name}」现在不在供应时段，请从未下单里去掉`, { itemId: id });
+    if (!r.dishActive || !rows.some((x) => Number(x.itemId) === id && x.dishActive && x.onMenu)) {
+      throw unprocessable('DISH_NOT_ON_MENU', `「${r.name}」不在电子菜单上，请从菜单里重新点`, { itemId: id });
     }
   }
 }
@@ -814,11 +757,9 @@ export async function placeEmenuOrder(deps: Deps, raw: unknown, device: Actor, s
       );
     }
     // 加料（8.1.17）不一定排在电子菜单上：按主菜配的加料核对（postChargesTx 里），这里只核对菜单上点的那几道
-    await assertOnMenuNow(
+    await assertOnMenu(
       tx,
       input.lines.filter((l) => l.addonOf === undefined).map((l) => l.itemId),
-      minuteOfDay(at, deps.config.timezone),
-      rules.periods,
       await orderMenuId(tx, deps, input.menuId, input.menuSince, at, () => tabletMenuId(tx, deps, at)),
     );
     // 8.1.17（BW3）：按出品口核对下单权限，与点单页同一个函数——这台平板的岗位（「点餐平板」默认三处都有）；
@@ -933,11 +874,9 @@ async function placeTableOrder(
       throw conflict('TABLE_NOT_BUFFET', `桌 ${t.name} 开的是收费台（${s.sessionNo}），只填桌号不能点：请输入手牌，或请服务员在点单页点`, { field: 'tag' });
     }
     // 断网补单按平板上下单那一刻的时段核对（断网期间换了早中晚时段的，照当时的菜单）
-    await assertOnMenuNow(
+    await assertOnMenu(
       tx,
       input.lines.filter((l) => l.addonOf === undefined).map((l) => l.itemId),
-      minuteOfDay(placedAt ?? at, deps.config.timezone),
-      rules.periods,
       await orderMenuId(tx, deps, input.menuId, input.menuSince, placedAt ?? at, () => tabletMenuId(tx, deps, placedAt ?? at)),
     );
     await assertTabletOutlets(tx, device, itemIds, 'tablet');

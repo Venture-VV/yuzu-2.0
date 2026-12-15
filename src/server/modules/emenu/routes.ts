@@ -64,7 +64,7 @@ export function registerEmenuRoutes(app: FastifyInstance, deps: Deps) {
     const { menu, table } = parse(z.object({ menu: z.coerce.number().int().positive().optional(), table: z.string().trim().min(1).max(MAX_TABLE_NAME).optional() }), req.query ?? {});
     return readSnapshot(sql, async (tx) => {
       if (menu !== undefined) await tabletMenuById(tx, menu);
-      return emenuMenu(tx, deps, undefined, req.actor, { ...(menu === undefined ? {} : { menuId: menu }), ...(table ? { table } : {}) });
+      return emenuMenu(tx, deps, req.actor, { ...(menu === undefined ? {} : { menuId: menu }), ...(table ? { table } : {}) });
     });
   });
   // 第 E3 批（MU10、MU12）：这一餐能选的菜单；选桌页（这份菜单所在位置的桌与状态）

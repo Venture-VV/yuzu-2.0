@@ -5,22 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { test } from './steps';
 import { homeIsEmenu } from '../src/client/lib/landing';
 import { permissionsOf, type Permission } from '../src/shared/permissions';
-import {
-  categoryOpenAt,
-  DEFAULT_EMENU_PERIODS,
-  describeCategoryHours,
-  dishMissingEnglish,
-  emenuEnglishGaps,
-  emenuOptionEn,
-  emenuSpecLabelEn,
-  emenuUnitEn,
-  minutesToNextChange,
-  normalizePeriods,
-  periodAt,
-  periodWindow,
-  type EmenuCategoryAdmin,
-  type EmenuDishAdmin,
-} from '../src/shared/emenu';
+import { dishMissingEnglish, emenuEnglishGaps, emenuOptionEn, emenuSpecLabelEn, emenuUnitEn, type EmenuCategoryAdmin, type EmenuDishAdmin } from '../src/shared/emenu';
 import {
   blockLabel,
   both,
@@ -200,6 +185,15 @@ test('中 / EN：每样内容取哪一份', async ({ step }) => {
     expect(blockLabel('sold_out', 'zh')).toEqual({ main: '已售罄', sub: 'Sold Out', mainEn: false });
     expect(blockLabel('sold_out', 'en')).toEqual({ main: 'Sold Out', sub: '', mainEn: true });
     expect(blockLabel('closed', 'en').main).toBe('Not Available Now');
+    // 不在 SKU 表出餐时间的（电子菜单第 E4 批，MU30）：写几点开卖；几个规格的取最早的
+    const later = {
+      specs: [
+        { state: 'closed' as const, opensAt: 17 * 60 },
+        { state: 'closed' as const, opensAt: 11 * 60 },
+      ],
+    };
+    expect(blockLabel('closed', 'zh', later)).toEqual({ main: '11:00 开卖', sub: 'Available from 11:00', mainEn: false });
+    expect(blockLabel('closed', 'en', later).main).toBe('Available from 11:00');
     expect(dishMissingEnglish(dish)).toBe(false);
     expect(dishMissingEnglish(bare)).toBe(true);
     // 有英文名、有中文介绍、没有英文介绍：也算缺
@@ -254,63 +248,10 @@ test('离开电子菜单以后去哪（8.1.15，TC3）', async ({ step }) => {
   });
 });
 
-test('早中晚时段（8.1.5，docs/EMENU.md 第 14.1 节）', async ({ step }) => {
-  const P = DEFAULT_EMENU_PERIODS;
-  const hm = (h: number, m = 0) => h * 60 + m;
-  await step('哪一段：开始时间算这一段，比早餐还早的算前一天的晚餐；晚餐的结束是第二天早餐的开始', () => {
-    expect(periodAt(P, hm(6)).key).toBe('breakfast');
-    expect(periodAt(P, hm(10, 59)).key).toBe('breakfast');
-    expect(periodAt(P, hm(11)).key).toBe('lunch');
-    expect(periodAt(P, hm(17)).key).toBe('dinner');
-    expect(periodAt(P, hm(23, 59)).key).toBe('dinner');
-    expect(periodAt(P, 0).key).toBe('dinner');
-    expect(periodAt(P, hm(5, 59)).key).toBe('dinner');
-    expect(periodWindow(P, 'dinner')).toEqual({ start: hm(17), end: hm(6) });
-  });
-  await step('分类供不供应：没勾的是全天；勾了的只在那几段；另外限定的时间同时满足才算', () => {
-    expect(categoryOpenAt({ periods: [], window: null }, P, hm(3))).toBe(true);
-    expect(categoryOpenAt({ periods: ['breakfast'], window: null }, P, hm(7))).toBe(true);
-    expect(categoryOpenAt({ periods: ['breakfast'], window: null }, P, hm(12))).toBe(false);
-    expect(categoryOpenAt({ periods: ['lunch', 'dinner'], window: null }, P, hm(18))).toBe(true);
-    // 晚餐里的宵夜 22:00–02:00（跨零点）
-    const supper = { periods: ['dinner'], window: { start: hm(22), end: hm(2) } };
-    expect(categoryOpenAt(supper, P, hm(21))).toBe(false);
-    expect(categoryOpenAt(supper, P, hm(23))).toBe(true);
-    expect(categoryOpenAt(supper, P, hm(1))).toBe(true);
-    expect(categoryOpenAt(supper, P, hm(3))).toBe(false);
-  });
-  await step('下一次可能切换：时段交界与另外限定时间的起止里最近的一个，正好在交界上算到下一次（1–1440 分钟）', () => {
-    expect(minutesToNextChange(hm(10, 30), P, [])).toBe(30);
-    expect(minutesToNextChange(hm(11), P, [])).toBe(hm(6));
-    expect(minutesToNextChange(hm(20), P, [{ start: hm(22), end: hm(2) }])).toBe(120);
-    expect(minutesToNextChange(hm(23), P, [null, { start: hm(22), end: hm(2) }])).toBe(180);
-    expect(
-      minutesToNextChange(
-        hm(5, 59),
-        [
-          { ...P[0]!, start: hm(6) },
-          { ...P[1]!, start: hm(6, 1) },
-          { ...P[2]!, start: hm(6, 2) },
-        ],
-        [],
-      ),
-    ).toBe(1);
-  });
-  await step('存的设置：缺的补默认、名称空着用默认、开始时间顺序不对的整套用默认的时间；后台列表的写法', () => {
-    expect(normalizePeriods(undefined)).toEqual(P);
-    expect(normalizePeriods([{ key: 'lunch', name: ' 中午 ', nameEn: '', start: hm(10, 30) }])).toEqual([P[0], { key: 'lunch', name: '中午', nameEn: 'Lunch', start: hm(10, 30) }, P[2]]);
-    expect(normalizePeriods([{ key: 'breakfast', start: hm(12) }]).map((p) => p.start)).toEqual(P.map((p) => p.start));
-    expect(describeCategoryHours({ periods: [], window: null }, P)).toBe('全天');
-    expect(describeCategoryHours({ periods: ['breakfast', 'lunch', 'dinner'], window: null }, P)).toBe('全天');
-    expect(describeCategoryHours({ periods: ['dinner', 'breakfast'], window: { start: hm(22), end: hm(2) } }, P)).toBe('早餐、晚餐 · 限 22:00–02:00');
-  });
-});
-
 describe('英文还缺哪些（8.1.6，docs/EMENU.md 第 15.6 节，QZ6）', () => {
   const page = (dishIds: (number | null)[], title = '', titleEn = '', layout: EmenuCategoryAdmin['pages'][number]['layout'] = 'list_image') => ({ layout, title, titleEn, dishIds });
   const dish = (id: number, name: string, nameEn: string, description = '', descriptionEn = '', active = true) => ({ id, name, nameEn, description, descriptionEn, active }) as EmenuDishAdmin;
-  const cat = (id: number, name: string, nameEn: string, pages: EmenuCategoryAdmin['pages'], active = true) =>
-    ({ id, name, nameEn, periods: [], window: null, sortOrder: id, active, version: 1, pages }) as EmenuCategoryAdmin;
+  const cat = (id: number, name: string, nameEn: string, pages: EmenuCategoryAdmin['pages'], active = true) => ({ id, name, nameEn, sortOrder: id, active, version: 1, pages }) as EmenuCategoryAdmin;
   it('只算客人看得到的：启用的分类、排进了启用分类的启用的菜、有小标题的版式；原文没有汉字的不算缺', () => {
     const gaps = emenuEnglishGaps({
       categories: [
@@ -331,11 +272,6 @@ describe('英文还缺哪些（8.1.6，docs/EMENU.md 第 15.6 节，QZ6）', () 
         avoidOptions: ['不加香菜', '少辣', '自定义忌口'],
         serveOptions: ['即起', 'Rare'],
         optionsEn: { 少辣: 'Mild' },
-        periods: [
-          { key: 'breakfast', name: '早餐', nameEn: 'Breakfast', start: 360 },
-          { key: 'lunch', name: '午市', nameEn: '', start: 660 },
-          { key: 'dinner', name: '晚餐', nameEn: 'Dinner', start: 1020 },
-        ],
       },
     });
     expect(gaps.map((g) => `${g.kind}:${g.label}`)).toEqual([
@@ -347,7 +283,6 @@ describe('英文还缺哪些（8.1.6，docs/EMENU.md 第 15.6 节，QZ6）', () 
       'dishIntro:广式猪脚姜',
       // 「不加香菜」「即起」系统自带英文；「少辣」后台填了；Rare 本来就是英文
       'option:自定义忌口',
-      'period:午市',
     ]);
     expect(gaps.find((g) => g.kind === 'pageTitle')).toMatchObject({ categoryId: 1, page: 0 });
     expect(gaps.find((g) => g.kind === 'option')).toMatchObject({ group: 'avoid' });

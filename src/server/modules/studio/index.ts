@@ -42,7 +42,6 @@ import { currentStoreId, DEFAULT_STORE_ID } from '../../lib/store-context';
 import { setTxTimeouts } from '../../lib/tx';
 import { parse } from '../../lib/validate';
 import { erpOpAbandoned } from '../erp-ops';
-import { EMENU_PERIODS, minuteOfDay, periodAt } from '@shared/emenu';
 import { emenuMenu, loadEmenuRules } from '../emenu/core';
 import { loadMenus, tabletMenuId } from '../emenu';
 import { assetHeaders, parseStudioAsset } from './assets';
@@ -471,13 +470,13 @@ export function registerStudioRoutes(app: FastifyInstance, deps: Deps) {
   });
 
   // 编辑器里用真实的菜单画菜单页、顶栏（设计师看不到「打开平板点餐」的接口）：与平板读的是同一份。
-  // period（8.1.5，PP8）：按早餐 / 午餐 / 晚餐某一段看、all 看全部分类；不给是现在
   // menu（电子菜单第 E2 批，MU34）：画布顶上按菜单切换，看这家店的某一份（不是这家店的当不存在）；不给看平板现在用的
   app.get('/api/studio/emenu/menu', { preHandler: edit }, async (req) => {
-    const { period, menu } = parse(z.object({ period: z.enum([...EMENU_PERIODS, 'all'], '时段不对').optional(), menu: z.coerce.number().int().positive().optional() }), req.query);
+    // 电子菜单第 E4 批：分类不再有自己的供应时段，「时段」下拉去掉（旧页面带的 period 不认、照常返回）
+    const { menu } = parse(z.object({ menu: z.coerce.number().int().positive().optional() }).passthrough(), req.query);
     return readSnapshot(sql, async (tx) => {
       if (menu !== undefined && !(await loadMenus(tx)).some((m) => m.id === menu)) throw notFound('菜单不存在，请重新选');
-      return emenuMenu(tx, deps, period, undefined, menu === undefined ? {} : { menuId: menu });
+      return emenuMenu(tx, deps, undefined, { studio: true, ...(menu === undefined ? {} : { menuId: menu }) });
     });
   });
   // 画布顶上的「菜单」下拉：这家店的菜单与平板现在用的那一份（Studio 的人不一定有「维护电子菜单」，单独给一份只读的）
@@ -497,28 +496,23 @@ export function registerStudioRoutes(app: FastifyInstance, deps: Deps) {
     { preHandler: edit },
     async (req): Promise<StudioEmenuCatalog> =>
       readSnapshot(sql, async (tx) => {
-        const rules = await loadEmenuRules(tx);
         const now = new Date();
         // 电子菜单第 E2 批（docs/EMENU_MENUS.md 第 10 节，MU34）：画布顶上选了哪一份就看哪一份，没选看平板现在用的
         const { menu: menuParam } = parse(z.object({ menu: z.coerce.number().int().positive().optional() }), req.query ?? {});
         if (menuParam !== undefined && !(await loadMenus(tx)).some((m) => m.id === menuParam)) throw notFound('菜单不存在，请重新选');
         const menuId = menuParam ?? (await tabletMenuId(tx, deps, now)) ?? 0;
-        const cats = await tx<{ id: number; name: string; nameEn: string; periods: string[] }[]>`
-        SELECT id, name, name_en, periods FROM emenu_categories WHERE active AND menu_id = ${menuId} ORDER BY sort_order, id`;
+        const cats = await tx<{ id: number; name: string; nameEn: string }[]>`
+        SELECT id, name, name_en FROM emenu_categories WHERE active AND menu_id = ${menuId} ORDER BY sort_order, id`;
         const pages = await tx<{ categoryId: number; layout: string; title: string; dishes: number }[]>`
         SELECT p.category_id, p.layout, p.title, (SELECT count(*)::int FROM emenu_page_dishes d WHERE d.page_id = p.id) AS dishes
         FROM emenu_pages p JOIN emenu_categories c ON c.id = p.category_id AND c.active AND c.menu_id = ${menuId}
         ORDER BY p.category_id, p.sort_no`;
-        const nowPeriod = periodAt(rules.periods, minuteOfDay(now, deps.config.timezone));
         return {
           at: now.toISOString(),
-          nowPeriod: { key: nowPeriod.key, name: nowPeriod.name },
-          offHours: rules.offHours,
           categories: cats.map((c) => ({
             id: Number(c.id),
             name: c.name,
             nameEn: c.nameEn,
-            periods: [...(c.periods ?? [])],
             pages: pages.filter((p) => Number(p.categoryId) === Number(c.id)).map((p, pageNo) => ({ pageNo, layout: p.layout, title: p.title, dishes: Number(p.dishes) })),
           })),
         };
