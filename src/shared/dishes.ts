@@ -452,8 +452,13 @@ export function priceDiff(before: readonly TierPrice[], after: readonly TierPric
  * 「售价 ¥38.00 → ¥42.00」「新加 售价 ¥58.00」；升级前的几档价记录照旧写档位：「去掉 专业（原 ¥48.00）」。
  * 一道菜一个售价以后（3d）标准那一档就叫「售价」
  */
+/** 改价记录里这一档叫什么：一道菜一个售价（SM11），叫「售价」；升级前删掉的专业、优选档照原名 */
+export function dishTierLabel(tier: PriceTier): string {
+  return tier === DISH_PRICE_TIER ? '售价' : PRICE_TIER_LABELS[tier];
+}
+
 export function priceChangeText(c: { tier: PriceTier; oldPrice: number | null; newPrice: number | null }): string {
-  const tier = c.tier === DISH_PRICE_TIER ? '售价' : PRICE_TIER_LABELS[c.tier];
+  const tier = dishTierLabel(c.tier);
   if (c.oldPrice === null) return `新加 ${tier} ${formatYuan(c.newPrice!)}`;
   if (c.newPrice === null) return `去掉 ${tier}（原 ${formatYuan(c.oldPrice)}）`;
   return `${tier} ${formatYuan(c.oldPrice)} → ${formatYuan(c.newPrice)}`;
