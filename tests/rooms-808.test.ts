@@ -8,7 +8,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { RoomBoard, RoomBoardRoom, RoomTimeline } from '../src/shared/rooms';
-import { api, setup, type TestContext } from './helpers';
+import { api, mapItems, setup, type TestContext } from './helpers';
 
 let ctx: TestContext;
 const room: Record<string, number> = {};
@@ -68,7 +68,7 @@ beforeAll(async () => {
   expect((await api(ctx.app, ctx.clerk, 'POST', `/api/clockroom/technicians/${techId}/state`, { action: 'sign_in' })).status).toBe(200);
   const st = await api(ctx.app, ctx.owner, 'POST', '/api/admin/dining/stations', { name: '厨房' });
   const stationId = st.body.stations.find((s: { name: string }) => s.name === '厨房').id as number;
-  expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/items', { items: [{ id: item['简餐'], stationId }] })).status).toBe(200);
+  await mapItems(ctx, [{ id: item['简餐']!, stationId }]);
   expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/rules', { enabled: true })).status).toBe(200);
 });
 afterAll(async () => ctx?.close());

@@ -6,6 +6,8 @@
 //   · 后台 → 客房 → 房型：填会员价、保存后还在；点餐页的找客人写着「手牌号或房号」。
 import { randomUUID } from 'node:crypto';
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import { diningSlotOf } from '../src/shared/dining';
+import { ensureDish } from './dish-fixture';
 import { useKitchenScreen } from './kitchen-screen';
 import { passPortal } from './portal';
 
@@ -49,15 +51,15 @@ test.describe('8.0.20 进销存做深与客房', () => {
     });
     await send(page.request, 'post', '/api/inventory/docs', { clientKey: randomUUID(), docDate: today, docType: 'opening', approveNow: true, lines: [{ materialId: material.id, qtyMilli: 5_000 }] });
     const dish = `验收炒鸡${stamp}`;
-    const items = await send<{ items: { id: number; name: string }[] }>(page.request, 'post', '/api/items', { name: dish, category: '热菜', price: 4800 });
-    const itemId = items.items.find((i) => i.name === dish)!.id;
     const stations = await get<{ stations: { id: number; name: string; active: boolean }[] }>(page.request, '/api/admin/dining');
-    let stationId = stations.stations.find((s) => s.active)?.id;
-    if (!stationId) {
-      const made = await send<{ stations: { id: number; name: string }[] }>(page.request, 'post', '/api/admin/dining/stations', { name: `验收档口${stamp}` });
-      stationId = made.stations.find((s) => s.name === `验收档口${stamp}`)!.id;
+    let station = stations.stations.find((s) => s.active);
+    if (!station) {
+      const made = await send<{ stations: { id: number; name: string; active: boolean }[] }>(page.request, 'post', '/api/admin/dining/stations', { name: `验收档口${stamp}` });
+      station = made.stations.find((s) => s.name === `验收档口${stamp}`)!;
     }
-    await send(page.request, 'put', '/api/admin/dining/items', { items: [{ id: itemId, stationId }] });
+    // 菜在菜品管理里建，点单分类照以前挂档口时的默认归法（按价目分类与档口名）
+    const slot = diningSlotOf({ outlet: null, group: null, category: '热菜', stationName: station.name });
+    const itemId = await ensureDish(page.request, { name: dish, category: '热菜', price: 4800, slot: `${slot.outlet}:${slot.group}`, stationId: station.id });
     await send(page.request, 'put', '/api/admin/dining/rules', { enabled: true });
     // 菜品 SKU 表第 2 批 2c（SM22）：厨房屏默认停用（餐厅的菜出单就算已出餐）；这里按厨房屏上「出品完成」走，临时启用、跑完恢复
     const restoreScreen = await useKitchenScreen(page.request);

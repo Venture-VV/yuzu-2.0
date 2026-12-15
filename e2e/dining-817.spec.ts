@@ -8,6 +8,7 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
 import type { DiningAdmin, DiningMenu, DiningReceipt, KitchenBoard, TableSessionDetail, TablesAdmin, TablesBoard } from '../src/shared/dining';
+import { ensureDish } from './dish-fixture';
 import { useKitchenScreen } from './kitchen-screen';
 import { passPortal } from './portal';
 
@@ -16,8 +17,8 @@ const DISHES = [
   { name: 'E2E 817 宫保鸡丁', category: 'E2E 817 餐饮', price: 4800, station: 'E2E 817 热菜', slot: 'restaurant:餐饮' },
   { name: 'E2E 817 青岛啤酒', category: 'E2E 817 餐饮', price: 1800, station: 'E2E 817 吧台', slot: 'restaurant:酒水' },
   { name: 'E2E 817 杨枝甘露', category: 'E2E 817 甜品', price: 3200, station: 'E2E 817 水吧', slot: 'water:糖水' },
-  // 莫吉托：准备时清掉分类（按默认归：档口名带「水吧」→ 水吧 · 手作饮料），在后台页面上改成调酒
-  { name: 'E2E 817 莫吉托', category: 'E2E 817 餐饮', price: 6800, station: 'E2E 817 水吧', slot: null },
+  // 莫吉托：准备时放在水吧 · 手作饮料，在菜品管理里改成调酒
+  { name: 'E2E 817 莫吉托', category: 'E2E 817 餐饮', price: 6800, station: 'E2E 817 水吧', slot: 'water:手作饮料' },
   { name: 'E2E 817 鲜切果盘', category: 'E2E 817 果吧', price: 3800, station: 'E2E 817 果吧', slot: 'fruit' },
 ] as const;
 const [KUNGPAO, BEER, SAGO, MOJITO, FRUIT] = DISHES;
@@ -65,21 +66,13 @@ async function clearTables(page: Page, reason: string) {
 
 /** 店主：专用菜品、档口、菜品的档口与点单分类、两张桌台（观澜在后台页面上建、选分区）都准备好，开启餐饮与桌台点单 */
 async function prepare(page: Page) {
-  for (const d of DISHES) {
-    const items = (await getJson<{ items: { id: number; name: string; active: boolean }[] }>(page, '/api/catalog?all=1')).items;
-    const old = items.find((i) => i.name === d.name);
-    const body = { name: d.name, category: d.category, price: d.price };
-    if (!old) await send(page, 'post', '/api/items', body);
-    else if (!old.active) await send(page, 'put', `/api/items/${old.id}`, { ...body, active: true });
-  }
   let admin = await getJson<DiningAdmin>(page, '/api/admin/dining');
   for (const name of new Set(DISHES.map((d) => d.station))) {
     const old = admin.stations.find((s) => s.name === name);
     if (!old) admin = await send<DiningAdmin>(page, 'post', '/api/admin/dining/stations', { name });
     else if (!old.active) admin = await send<DiningAdmin>(page, 'put', `/api/admin/dining/stations/${old.id}`, { name, sortOrder: old.sortOrder, active: true });
   }
-  const items = DISHES.map((d) => ({ id: admin.items.find((i) => i.name === d.name)!.id, stationId: admin.stations.find((s) => s.name === d.station)!.id, slot: d.slot }));
-  await send(page, 'put', '/api/admin/dining/items', { items });
+  for (const d of DISHES) await ensureDish(page.request, { name: d.name, category: d.category, price: d.price, slot: d.slot, stationId: admin.stations.find((s) => s.name === d.station)!.id });
   await send(page, 'put', '/api/admin/dining/rules', { enabled: true, trackServed: true, warnMinutes: 15, tablesEnabled: true, voidFreeCents: 5000 });
 
   // 桌台：观澜在后台页面上建（还没有时），分区从四个里选「景观包厢」；W1 用接口建在「休闲水吧区」
@@ -118,13 +111,14 @@ test.describe('8.1.7 餐饮分区与点菜单', () => {
     try {
       await prepare(page);
 
-      // ① 点单分类：没设的按默认归（档口名带「水吧」→ 水吧 · 手作饮料）；莫吉托改成水吧 · 调酒，保存后标成设过的。
-      // 后台逐道菜改分类的那张卡菜单配置第 1 批（店主 2026-12-10）去掉了（分类在「菜品管理」的菜品里改），这里用照旧保留的接口
+      // ① 点单分类：莫吉托在菜品管理里从水吧 · 手作饮料改成水吧 · 调酒（菜品 SKU 表第 3 批 3e 起旧的改分类接口删了；
+      // 没设分类、按默认归的只剩升级前的旧数据，见 tests/dining-817.test.ts）
       const before = (await getJson<DiningAdmin>(page, '/api/admin/dining')).items;
       const mojito = before.find((i) => i.name === MOJITO.name)!;
-      expect([mojito.slot, mojito.slotAssigned]).toEqual([{ outlet: 'water', group: '手作饮料' }, false]);
+      expect(mojito.slot).toEqual({ outlet: 'water', group: '手作饮料' });
       expect(before.find((i) => i.name === SAGO.name)!.slot).toEqual({ outlet: 'water', group: '糖水' });
-      await send(page, 'put', '/api/admin/dining/items', { items: [{ id: mojito.id, slot: 'water:调酒' }] });
+      const station = (await getJson<DiningAdmin>(page, '/api/admin/dining')).stations.find((s) => s.name === MOJITO.station)!;
+      expect(await ensureDish(page.request, { name: MOJITO.name, category: MOJITO.category, price: MOJITO.price, slot: 'water:调酒', stationId: station.id })).toBe(mojito.id);
       const saved = (await getJson<DiningAdmin>(page, '/api/admin/dining')).items.find((i) => i.name === MOJITO.name)!;
       expect([saved.slot, saved.slotAssigned]).toEqual([{ outlet: 'water', group: '调酒' }, true]);
       await relogin(page, 'xiaozhou');
@@ -245,10 +239,11 @@ test.describe('8.1.7 餐饮分区与点菜单', () => {
     } finally {
       await relogin(page, 'linlan');
       await clearTables(page, 'E2E：收尾');
-      // 莫吉托放回默认，下次照样从页面上改
+      // 莫吉托放回手作饮料，下次照样改（准备时也会放回）
       const admin = await getJson<DiningAdmin>(page, '/api/admin/dining');
-      const mojito = admin.items.find((i) => i.name === MOJITO.name);
-      if (mojito) await send(page, 'put', '/api/admin/dining/items', { items: [{ id: mojito.id, slot: null }] });
+      const station = admin.stations.find((s) => s.name === MOJITO.station);
+      if (station && admin.items.some((i) => i.name === MOJITO.name))
+        await ensureDish(page.request, { name: MOJITO.name, category: MOJITO.category, price: MOJITO.price, slot: MOJITO.slot, stationId: station.id });
       const res = await page.request.put('/api/admin/dining/rules', { data: { enabled: false, tablesEnabled: false } });
       expect(res.ok(), await res.text()).toBe(true);
       await restoreScreen();

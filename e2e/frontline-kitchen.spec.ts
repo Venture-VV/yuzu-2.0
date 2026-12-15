@@ -17,6 +17,7 @@ import { randomUUID } from 'node:crypto';
 import { expect, request, test, type APIRequestContext, type Browser, type Page } from '@playwright/test';
 import type { KitchenBoard } from '../src/shared/dining';
 import type { BoardTag, VisitDetail } from '../src/shared/frontdesk';
+import { ensureDish, offDish } from './dish-fixture';
 import { expectFits } from './fits';
 import { passPortal } from './portal';
 import { useKitchenScreen } from './kitchen-screen';
@@ -94,19 +95,14 @@ async function setUp(page: Page): Promise<{ stationId: number; dishId: number }>
   const st = admin.stations.find((s) => s.name === STATION);
   if (!st) await send(page, 'post', '/api/admin/dining/stations', { name: STATION, sortOrder: 95, active: true });
   else if (!st.active) await send(page, 'put', `/api/admin/dining/stations/${st.id}`, { name: STATION, sortOrder: 95, active: true });
-  type Items = { items: { id: number; name: string; active: boolean }[] };
-  const it = (await getJson<Items>(page, '/api/catalog?all=1')).items.find((i) => i.name === DISH.name);
-  if (!it) await send(page, 'post', '/api/items', DISH);
-  else if (!it.active) await send(page, 'put', `/api/items/${it.id}`, { ...DISH, active: true });
   admin = await getJson<DiningAdmin>(page, '/api/admin/dining');
   const stationId = admin.stations.find((s) => s.name === STATION)!.id;
-  const dishId = admin.items.find((i) => i.name === DISH.name)!.id;
-  await send(page, 'put', '/api/admin/dining/items', { items: [{ id: dishId, stationId, slot: 'restaurant:餐饮' }] });
+  const dishId = await ensureDish(page.request, { ...DISH, stationId, slot: 'restaurant:餐饮' });
   await send(page, 'put', `/api/kitchen/limits/${dishId}`, { remaining: null });
   return { stationId, dishId };
 }
 
-/** 收拾：明细作废、来访撤销（出品单跟着退）；菜从档口拿下、下架；档口停用 */
+/** 收拾：明细作废、来访撤销（出品单跟着退）；菜下架；档口停用 */
 async function tearDown(page: Page, visits: number[], ids: { stationId: number; dishId: number } | null) {
   for (const id of visits) {
     const v = await getJson<VisitDetail>(page, `/api/frontdesk/visits/${id}`);
@@ -115,8 +111,7 @@ async function tearDown(page: Page, visits: number[], ids: { stationId: number; 
     await send(page, 'post', `/api/frontdesk/visits/${id}/cancel`, { reason: 'E2E 收拾' });
   }
   if (!ids) return;
-  await send(page, 'put', '/api/admin/dining/items', { items: [{ id: ids.dishId, stationId: null }] });
-  await send(page, 'put', `/api/items/${ids.dishId}`, { ...DISH, active: false });
+  await offDish(page.request, ids.dishId);
   await send(page, 'put', `/api/admin/dining/stations/${ids.stationId}`, { name: STATION, sortOrder: 95, active: false });
 }
 

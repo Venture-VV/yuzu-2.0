@@ -7,7 +7,7 @@ import { DEFAULT_MEAL_PERIODS, mealAllowance, mealPeriodAt, mealPeriodRange } fr
 import type { CheckoutPreview } from '../src/shared/checkout';
 import type { VisitDetail } from '../src/shared/frontdesk';
 import { createStaff } from '../src/server/modules/staff';
-import { api, login, PASSWORD, setup, type TestContext } from './helpers';
+import { api, login, mapItems, PASSWORD, setup, type TestContext } from './helpers';
 
 let ctx: TestContext;
 let tagNo = 0;
@@ -54,13 +54,10 @@ beforeAll(async () => {
     const c = await api(ctx.app, ctx.owner, 'POST', '/api/items', { name, category, price });
     item[name] = c.body.items.find((i: { name: string }) => i.name === name).id;
   }
-  const set = await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/items', {
-    items: [
-      { id: item['小炒肉'], stationId, slot: 'restaurant:餐饮' },
-      { id: item['杨枝甘露'], stationId, slot: 'water:手作饮料' },
-    ],
-  });
-  expect(set.status, JSON.stringify(set.body)).toBe(200);
+  await mapItems(ctx, [
+    { id: item['小炒肉']!, stationId, slot: 'restaurant:餐饮' },
+    { id: item['杨枝甘露']!, stationId, slot: 'water:手作饮料' },
+  ]);
   expect((await api(ctx.app, ctx.owner, 'POST', '/api/frontdesk/tags/batch', { prefix: 'M', from: 1, to: 40, width: 3, zone: 'male' })).status).toBe(200);
   const types = (await api(ctx.app, ctx.owner, 'GET', '/api/frontdesk/ticket-types?all=1')).body as { id: number; name: string; meals12h: number; meals24h: number }[];
   for (const t of types) ticket[t.name] = t.id;
