@@ -85,6 +85,7 @@ const admin: RoomCategoriesAdmin = {
   itemCategories: {},
   itemPreferred: {},
   itemCategoryOptions: [],
+  feePlans: [],
 };
 
 /** 树摊平成「层级 + 标识」好比对 */

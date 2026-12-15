@@ -17,6 +17,7 @@ import type { OrderSwitch, RoomOrderSummary } from './room-orders';
 import type { BookingKind, BookingSource, BookingStatus } from './bookings';
 import type { RoomDepartment } from './room-center-rules';
 import type { RoomCleanTaskView, RoomCreditView, RoomReminderView } from './room-center-1211';
+import type { RoomFeePlanView } from './room-fees';
 
 /** 店主 2026-12-14：待清后面加「待查」（待清 → 待查 → 空闲，docs/CRM_ROOM_FLOW.md 第 50 节）；数组的先后就是房态页上分类的先后 */
 export const ROOM_STATUSES = ['free', 'in_use', 'dirty', 'inspect', 'maintenance', 'booked'] as const;
@@ -163,6 +164,8 @@ export interface RoomCategoriesAdmin {
   itemCategories: Record<string, string[]>;
   /** 店主 2026-12-15（FJ35）：房型首选的项目分类（键是房型编号）；首选的一定也能做 */
   itemPreferred: Record<string, string[]>;
+  /** 店主 2026-12-15 第 2 批：每个房型的收费方案（迁移 688）；没设的房型不在里面，价格总览里标「未定价」 */
+  feePlans: RoomFeePlanView[];
   /** 能勾的项目分类：在用、要技师的收银项目的分类（按项目的排序） */
   itemCategoryOptions: string[];
 }

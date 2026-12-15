@@ -584,6 +584,8 @@ export type AuditAction =
   | 'hall_zone_saved'
   | 'room_center_state'
   | 'room_category'
+  // 店主 2026-12-15 房间第 2 批：房型的收费方案（detail.before / after，docs/ROOM_BILLING_1215.md 第 3.2 节）
+  | 'room_fee_plan'
   // 8.1.15 技师管理（docs/TECHNICIANS_V8115.md）：组别、班次、排班与临时调班、休假单（detail.action：申请、批准、驳回、撤回、销假）、主播报终端的接管与放下
   | 'technician_group'
   | 'technician_shift'

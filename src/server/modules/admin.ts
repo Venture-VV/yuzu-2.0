@@ -1535,6 +1535,8 @@ const CHANGE_ACTIONS = [
   'dish_price_changed',
   'dishes_imported',
   'dish_price_mode',
+  // 店主 2026-12-15 房间第 2 批：房型的收费方案
+  'room_fee_plan',
 ];
 
 const SETTING_LABELS: Record<string, string> = {
@@ -1681,6 +1683,8 @@ function describeChange(action: string, detail: Record<string, unknown>): string
       return typeof detail.summary === 'string' ? detail.summary : '导入了菜品';
     case 'dish_price_mode':
       return typeof detail.summary === 'string' ? detail.summary : `菜品${name ? `「${name}」` : ''}改了计价方式`;
+    case 'room_fee_plan':
+      return typeof detail.summary === 'string' ? detail.summary : `改了房型${name ? `「${name}」` : ''}的收费`;
     default:
       return action;
   }
