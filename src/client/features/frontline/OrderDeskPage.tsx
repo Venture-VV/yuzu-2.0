@@ -843,7 +843,7 @@ export function OrderDeskPage() {
     }
     toast({
       tone: /没标上|没认出来/.test(marks) ? 'error' : 'success',
-      title: `已下单 ${n} 道，${t.kind === 'table' ? `记到桌 ${t.name}` : t.room ? `记到房 ${t.room.code}（手牌 ${t.g.tagCode}）` : `挂到手牌 ${t.g.tagCode}`}`,
+      title: `已下单 ${n} 道，${t.kind === 'table' ? `记到桌 ${t.name}` : t.room && roomOrder ? `记到房 ${t.room.code}（手牌 ${t.g.tagCode}）` : `挂到手牌 ${t.g.tagCode}`}`,
       body: [tail, marks].filter(Boolean).join('；') || undefined,
     });
     resetOrder();
@@ -1077,7 +1077,9 @@ export function OrderDeskPage() {
         : !target
           ? '感应手牌，或敲手牌号 / 桌号 / 房号回车；也可以先敲菜名首字母'
           : '敲菜名首字母回车加入（hl 2 = 2 份）；空着回车 = 下单；敲牌号 = 换人';
-  const mainText = problem ?? `下单 ${cart.length} 道 · ${formatYuan(total)} · ${target!.kind === 'table' ? `记到桌 ${target!.name}` : `挂手牌 ${target!.g.tagCode}`}`;
+  const mainText =
+    problem ??
+    `下单 ${cart.length} 道 · ${formatYuan(total)} · ${target!.kind === 'table' ? `记到桌 ${target!.name}` : roomOrder && spot ? `记到房 ${spot.code}（手牌 ${target!.g.tagCode}）` : `挂手牌 ${target!.g.tagCode}`}`;
 
   return (
     <div className="flex h-full min-h-0 flex-col" data-testid="order-desk">
