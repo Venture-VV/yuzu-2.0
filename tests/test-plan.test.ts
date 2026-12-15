@@ -212,6 +212,20 @@ describe('改动分级', () => {
     expect(p.classifyFile('src/server/modules/dishes.ts').level).toBe('code');
   });
 
+  it('共用执行器、步骤、时限或初始数据单独修改也跑全量', () => {
+    for (const file of [
+      'scripts/workspace/run-lab.mjs',
+      'tests/steps.ts',
+      'tests/upgrade-timeout.ts',
+      'tests/setup-timeouts.ts',
+      'tests/setup-database.ts',
+      'tests/setup-worker.ts',
+      'tests/store-fixture.ts',
+    ]) {
+      expect(p.classifyFile(file).level, file).toBe('high');
+    }
+  });
+
   it('模块名：目录与文件两层、去掉版本后缀、连字符取第一段；mp 这样的短词只认文件名开头', () => {
     expect(p.moduleKeywords('src/server/modules/dining-v8117.ts')).toEqual(expect.arrayContaining(['dining-v8117', 'dining']));
     expect(p.moduleKeywords('src/server/modules/mp/recharge.ts')).toEqual(expect.arrayContaining(['mp', 'recharge']));
