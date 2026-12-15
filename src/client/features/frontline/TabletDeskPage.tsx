@@ -245,6 +245,7 @@ export function TabletDeskPage() {
       busy.current = w;
     },
     reasons,
+    staffId: session.staff.id,
   };
   /** 平板开台：正在问手牌（刷卡填进去）、这一桌已经刷过的 */
   const seating = useRef({ asking: false, tags: [] as string[], seq: 0 }).current;

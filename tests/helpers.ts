@@ -674,6 +674,7 @@ export const ALL_MIGRATIONS: readonly string[] = [
   '913_cs_reviews_validate.sql',
   '914_kitchen_rush_slip.sql',
   '915_kitchen_rush_slip_validate.sql',
+  '916_kitchen_rush_ops.sql',
   '920_org_layout_op.sql',
   '921_org_layout_op_validate.sql',
   '922_menu_replace.sql',
