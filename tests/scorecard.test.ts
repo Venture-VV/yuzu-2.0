@@ -135,6 +135,37 @@ describe('合并、verify、台账', () => {
     expect(sc.mergeState(pull, [check('success', '2026-12-06T10:30:00Z', 'completed', 'CI 结论（全量）', '2026-12-06T10:20:00Z')])).toBe('early');
   });
 
+  it('合并动作本身还在收尾，独立检查须在合并前通过，只有草稿快检不算', () => {
+    const tail = check('success', '2026-12-06T10:00:09Z', 'completed', '合并列车');
+    const ok = check('success', '2026-12-06T09:00:00Z', 'completed', 'CI 结论（全量）');
+    expect(sc.mergeState(pull, [tail, ok])).toBe('green');
+    expect(sc.mergeState(pull, [tail])).toBe('none');
+    expect(sc.mergeState(pull, [ok, { ...tail, name: '合并列车回归' }])).toBe('early');
+    expect(sc.mergeState(pull, [tail, { ...ok, name: 'CI 结论（草稿快检）' }])).toBe('early');
+    expect(sc.mergeState(pull, [tail, { ...ok, conclusion: 'failure' }])).toBe('red');
+    expect(sc.mergeState(pull, [tail, { ...ok, completed_at: null }])).toBe('early');
+  });
+
+  it('按 GitHub 运行编号识别被非草稿结论替代的旧取消，不吸收别的工作流和重跑中的任务', () => {
+    const jobAt = (id: number, name: string, result = 'cancelled') => ({
+      ...check(result, '2026-12-06T09:20:00Z', 'completed', name),
+      details_url: 'https://github.com/org/repo/actions/runs/' + id + '/job/123',
+    });
+    const old = [jobAt(19, 'CI 结论（${{ … }}）'), jobAt(19, '集成测试（1/1）')];
+    const done = jobAt(20, 'CI 结论（按改动挑选）', 'success');
+    expect(sc.mergeState(pull, [...old, done])).toBe('green');
+    expect(sc.mergeState(pull, [done, ...old.reverse()])).toBe('green');
+    expect(sc.mergeState(pull, [...old, done, jobAt(18, '另一项检查')])).toBe('early');
+    expect(sc.mergeState(pull, [done, jobAt(21, 'CI 结论（全量）')])).toBe('early');
+    expect(sc.mergeState(pull, [...old, { ...done, details_url: '' }])).toBe('early');
+    expect(sc.mergeState(pull, [...old, { ...done, details_url: done.details_url.replace('/org/', '/other/') }])).toBe('early');
+    expect(sc.mergeState(pull, [...old, { ...done, name: 'CI 结论（草稿快检）' }])).toBe('early');
+    expect(sc.mergeState(pull, [...old, { ...done, conclusion: 'skipped' }])).toBe('early');
+    expect(sc.mergeState(pull, [...old, { ...done, completed_at: '2026-12-06T10:00:09Z' }])).toBe('early');
+    expect(sc.mergeState(pull, [...old, done, jobAt(19, '退回', 'failure')])).toBe('red');
+    expect(sc.mergeState(pull, [...old, done, { ...jobAt(19, '没跑完'), completed_at: '2026-12-06T10:00:09Z' }])).toBe('early');
+  });
+
   it('PR 说明里 verify 那一行', () => {
     expect(sc.verifyState('## 测试\n- 验证（verify）：✓ 门店电脑 1 个文件（flows）8 条通过；…')).toBe('pass');
     expect(sc.verifyState('验证（verify）：✗ 构建没过；基于 abc')).toBe('fail');
@@ -309,5 +340,61 @@ describe('记分卡与该做的事', () => {
     expect(text).toContain('没有。');
     expect(text).toContain('一次过 2（100%）');
     expect(text).toContain('--quick');
+  });
+});
+
+describe('合并列车的全量运行和 main 分开计数', () => {
+  const landed = 'a'.repeat(40);
+  const held = 'b'.repeat(40);
+  const candidate = { event: 'workflow_dispatch', head_branch: 'train/12-1', head_sha: landed, status: 'completed', conclusion: 'success', id: 8, run_attempt: 1 };
+  it('按运行去重，通过后按提交去重，未合并的失败或重跑不混入主线漏检', () => {
+    const stats = sc.trainSummary(
+      [
+        candidate,
+        candidate,
+        { ...candidate, id: 9, run_attempt: 2 },
+        { ...candidate, id: 10, head_sha: held },
+        { ...candidate, id: 11, head_sha: held, conclusion: 'failure' },
+        { ...candidate, id: 12, head_sha: held, conclusion: 'cancelled' },
+        { ...candidate, id: 13, head_sha: held, status: 'in_progress', conclusion: null },
+        { ...candidate, id: 14, event: 'push' },
+        { ...candidate, id: 15, head_branch: 'main' },
+        { ...candidate, id: 16, head_branch: 'v8.5.0' },
+        { ...candidate, id: 17, head_branch: 'train/bad' },
+      ],
+      new Set([landed]),
+    );
+    expect(stats).toEqual({ runs: 6, success: 3, failed: 1, cancelled: 1, running: 1, reruns: 1, commits: 2, landed: 1, pending: 1, unknown: 0 });
+    const card = sc.buildScorecard({ since: '2026-12-01', until: '2026-12-08', trains: stats, runs: [{ kind: 'first', sha: landed }] });
+    expect(card.escapes).toEqual([]);
+    expect(card.main.total).toBe(1);
+    expect(sc.renderScorecard(card)).toContain('已在 main 第一父历史 1');
+  });
+  it('浅克隆或主线未同步时既不声称合并，也不声称还没合并', () => {
+    const trains = sc.trainSummary([candidate], null);
+    expect(trains).toMatchObject({ commits: 1, landed: 0, pending: 0, unknown: 1 });
+    const card = sc.buildScorecard({ since: '2026-12-01', until: '2026-12-08', trains });
+    expect(sc.renderScorecard(card)).toContain('未能核对 1');
+    expect(card.main.total).toBe(0);
+  });
+  it('筛选窗口超过接口上限时两半覆盖原时间段，分页不重复计数，不取错分支', () => {
+    const items = Array.from({ length: 103 }, (_, id) => ({ ...candidate, id: id + 1 }));
+    const calls: string[] = [];
+    const got = sc.dispatchWindow(
+      (q: string) => {
+        calls.push(q);
+        const query = new URLSearchParams(q);
+        const span = query.get('created')!;
+        if (span === '2026-12-11T00:00:00Z..2026-12-11T00:00:03Z') return { total_count: 1001, workflow_runs: [] };
+        if (span === '2026-12-11T00:00:00Z..2026-12-11T00:00:01Z') return { total_count: 103, workflow_runs: query.get('page') === '1' ? items.slice(0, 100) : items.slice(100) };
+        if (span === '2026-12-11T00:00:02Z..2026-12-11T00:00:03Z') return { total_count: 1, workflow_runs: [{ ...candidate, id: 104 }] };
+        throw new Error(span);
+      },
+      '2026-12-11T00:00:00.000Z',
+      '2026-12-11T00:00:03.999Z',
+    );
+    expect(calls).toHaveLength(4);
+    expect(got).toHaveLength(104);
+    expect(() => sc.dispatchWindow(() => ({ total_count: 3, workflow_runs: [] }), '2026-12-11T00:00:00Z', '2026-12-11T00:00:01Z')).toThrow();
   });
 });

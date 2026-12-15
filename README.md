@@ -21,6 +21,8 @@ npm ci
 npm run test:unit
 ```
 
+开发时用 `node scripts/yuzu.mjs test --changed --list` 看改动会选中哪些测试，去掉 `--list` 运行。
+
 要看一条完整链路，准备好本机 Docker 和 `postgres:16-alpine`，执行 `node scripts/yuzu.mjs test tests/inventory.test.ts`。它会新建临时数据库，运行后清理。要启动可交互页面，见[开发指南](docs/DEVELOPMENT.md)。
 
 ## 从改动到门店

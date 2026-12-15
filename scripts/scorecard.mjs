@@ -118,21 +118,50 @@ export function ledgerRefs(markdown = '') {
   return new Set([...section.matchAll(/#(\d+)/g)].map((m) => Number(m[1])));
 }
 
+const PR_GATE = /^CI 结论（(?:全量|按改动挑选)）$/;
+const runOf = (c) => /^https:\/\/github\.com\/([^/]+\/[^/]+)\/actions\/runs\/([1-9]\d*)\/job\/\d+/.exec(c.details_url ?? '');
+
+/** 草稿转待审时，旧一轮有的 job 还没展开名字就被取消。只认同仓库、同提交、有明确新结论的整轮替换。 */
+function unsuperseded(checks, mergedAt) {
+  const passed = new Map();
+  const finished = (c) => c.status === 'completed' && c.completed_at && c.completed_at <= mergedAt;
+  for (const c of checks) {
+    if (!PR_GATE.test(c.name) || !finished(c) || c.conclusion !== 'success') continue;
+    const run = runOf(c);
+    if (run && BigInt(run[2]) > (passed.get(run[1]) ?? 0n)) passed.set(run[1], BigInt(run[2]));
+  }
+  const superseded = new Set();
+  for (const c of checks) {
+    if (!c.name?.startsWith('CI 结论（') || !finished(c) || c.conclusion !== 'cancelled') continue;
+    const run = runOf(c);
+    if (run && BigInt(run[2]) < (passed.get(run[1]) ?? 0n)) superseded.add(run[1] + '/' + run[2]);
+  }
+  return checks.filter((c) => {
+    if (c.conclusion !== 'cancelled' || !finished(c)) return true;
+    const run = runOf(c);
+    return !run || !superseded.has(run[1] + '/' + run[2]);
+  });
+}
+
 /**
  * 合并那一刻最后一个提交上的 CI：green 全过了 · early 还没出结论就合并了 · red 有没过的 · none 没有 CI
  * （检查没取到的不进这个函数，记成 unknown）
  * checkRuns：最后一个提交上的检查（只看 GitHub Actions 的）
  */
 export function mergeState(pull, checkRuns = []) {
-  const ci = checkRuns.filter((c) => (c.app?.slug ?? 'github-actions') === 'github-actions');
+  // 列车负责推进 main 和收尾，天然晚于合并完成。它自己的结果见工作流健康，不充当 PR 检查。
+  const ci = checkRuns.filter((c) => (c.app?.slug ?? 'github-actions') === 'github-actions' && c.name !== '合并列车');
   if (!ci.length) return 'none';
   // 合并那一刻的样子：只看合并以前开始的，同名的只看最后一次——
   // 重跑过的看重跑那次；「线范围」这类每来一个事件就顶掉上一次的，被顶掉（取消）的那次不算；合并以后才又跑的不算
   // （和合并同一秒才开始的是合并这个动作带起来的，也不算）
-  const atMerge = latestByName(ci.filter((c) => !c.started_at || c.started_at < pull.merged_at));
+  const before = ci.filter((c) => !c.started_at || c.started_at < pull.merged_at);
+  const atMerge = latestByName(unsuperseded(before, pull.merged_at));
   // 一项都还没开始就合并了、最后一次被取消了没人再跑、合并时还没跑完：都是没出结论
-  if (!atMerge.length || atMerge.some((c) => c.status !== 'completed' || c.conclusion === 'cancelled' || (c.completed_at ?? '') > pull.merged_at)) return 'early';
-  return atMerge.every((c) => GREEN.has(c.conclusion)) ? 'green' : 'red';
+  if (!atMerge.length || atMerge.some((c) => c.status !== 'completed' || c.conclusion === 'cancelled' || !c.completed_at || c.completed_at > pull.merged_at)) return 'early';
+  if (!atMerge.every((c) => GREEN.has(c.conclusion))) return 'red';
+  if (atMerge.some((c) => c.name?.startsWith('CI 结论（')) && !atMerge.some((c) => PR_GATE.test(c.name) && c.conclusion === 'success')) return 'early';
+  return 'green';
 }
 
 /** 同名的检查只留最后开始的那一次（开始时间一样的看编号） */
@@ -206,7 +235,7 @@ const pct = (a, b) => (b ? `${Math.round((a / b) * 100)}%` : '—');
 const day = (iso) => (iso ?? '').slice(0, 10);
 
 /** 把各部分的数字合成一份记分卡（纯数据），并列出「该做的事」 */
-export function buildScorecard({ since, until, runs = [], pulls = null, workflows = [], ledger = new Set(), quick = false, logs = { asked: 0, missed: 0, reason: '' } }) {
+export function buildScorecard({ since, until, trains = null, runs = [], pulls = null, workflows = [], ledger = new Set(), quick = false, logs = { asked: 0, missed: 0, reason: '' } }) {
   const count = (kind) => runs.filter((r) => r.kind === kind).length;
   const concluded = runs.filter((r) => ['first', 'rerun', 'recancel', 'failed'].includes(r.kind));
   const main = {
@@ -267,7 +296,7 @@ export function buildScorecard({ since, until, runs = [], pulls = null, workflow
     for (const n of checklist.noisy) todo.push(`收紧触发条件（太吵的清单没人看）：${n.id} ${n.title} 命中了 ${n.count}/${checklist.prs} 个 PR`);
   }
 
-  return { since, until, quick, main, firstPassRate: main.total ? main.first / main.total : null, flaky, escapes, broken, merge, verify, reviews, checklist, logs, todo };
+  return { since, until, quick, main, trains, firstPassRate: main.total ? main.first / main.total : null, flaky, escapes, broken, merge, verify, reviews, checklist, logs, todo };
 }
 
 /** 趋势里的一行 */
@@ -313,10 +342,21 @@ export function renderScorecard(card, history = []) {
     '',
     ...(card.todo.length ? card.todo.map((t) => `- [ ] ${t}`) : ['没有。']),
     '',
-    '### main 的 CI',
+    '### main 的 CI（直接推送）',
     '',
     `出了结论的 ${m.total} 次：一次过 ${m.first}（${pct(m.first, m.total)}）、第一次有失败重跑才过 ${m.rerun}、第一次被取消重跑通过 ${m.recancel}、没过 ${m.failed}；另有取消 ${m.cancelled}、还在跑 ${m.running}。`,
   ];
+  if (card.trains) {
+    const t = card.trains;
+    lines.push(
+      '',
+      '### 合并列车的候选检查',
+      '',
+      `共 ${t.runs} 次，通过 ${t.success}，失败 ${t.failed}，取消 ${t.cancelled}，运行中 ${t.running}。其中 ${t.reruns} 次有重跑。`,
+      '',
+      `通过后按提交去重共 ${t.commits} 个，已在 main 第一父历史 ${t.landed}，未在该历史 ${t.pending}，未能核对 ${t.unknown}。候选失败单列，趋势表沿用直接推送口径。`,
+    );
+  }
   if (card.flaky.length) lines.push('', '靠重跑才过的（同一项出现两次就当缺陷修）：', '', ...card.flaky.slice(0, 10).map((f) => `- ${f.unit}：${f.times} 次`));
   if (card.escapes.length)
     lines.push(
@@ -416,13 +456,88 @@ function pages(path, { pick = (x) => x, keep = () => true, max = 20 } = {}) {
   return out;
 }
 
-function collect(repo, since, { quick }) {
+/** 手动派发的列车和标签复核共用接口。按秒拆开过大的时间窗，避免只看到前一千次。 */
+export function dispatchWindow(get, since, until) {
+  const iso = (seconds) => new Date(seconds * 1000).toISOString().replace('.000Z', 'Z');
+  function query(start, end) {
+    const window = encodeURIComponent(`${iso(start)}..${iso(end)}`);
+    const load = (page) => get(`event=workflow_dispatch&created=${window}&per_page=100&page=${page}`);
+    const { total_count: count, workflow_runs: first } = load(1);
+    if (!Number.isSafeInteger(count) || count < 0 || !Array.isArray(first)) throw new Error('列车运行记录格式有误');
+    if (count >= 1000) {
+      if (start === end) throw new Error('一秒内的派发次数超过接口上限');
+      const middle = Math.floor((start + end) / 2);
+      return [...query(start, middle), ...query(middle + 1, end)];
+    }
+    const runs = [...first];
+    for (let page = 2; page <= Math.ceil(count / 100); page++) runs.push(...load(page).workflow_runs);
+    if (new Set(runs.map((r) => r.id)).size !== count || runs.length !== count) throw new Error('列车运行记录分页不完整');
+    return runs;
+  }
+  const start = Date.parse(since),
+    end = Date.parse(until);
+  if (!Number.isFinite(start) || !Number.isFinite(end) || start > end) throw new Error('运行记录起止时间有误');
+  return query(Math.floor(start / 1000), Math.floor(end / 1000));
+}
+
+/** 每个运行编号计一次结果。成功候选按完整提交去重，再独立核对它是否进入 main 的第一父历史。 */
+export function trainSummary(runs, firstParents) {
+  const latest = new Map();
+  for (const r of runs) {
+    if (r.event !== 'workflow_dispatch' || !/^train\/[0-9]+-[0-9]+$/.test(r.head_branch)) continue;
+    if (!Number.isSafeInteger(r.id) || !/^[0-9a-f]{40}$/.test(r.head_sha)) throw new Error('列车编号或提交不完整');
+    if (!latest.has(r.id) || (r.run_attempt ?? 1) >= (latest.get(r.id).run_attempt ?? 1)) latest.set(r.id, r);
+  }
+  const out = { runs: latest.size, success: 0, failed: 0, cancelled: 0, running: 0, reruns: 0, commits: 0, landed: 0, pending: 0, unknown: 0 };
+  const passed = new Set();
+  for (const run of latest.values()) {
+    if (run.run_attempt > 1) out.reruns++;
+    if (run.status !== 'completed') out.running++;
+    else if (run.conclusion === 'cancelled') out.cancelled++;
+    else if (run.conclusion === 'success') {
+      out.success++;
+      passed.add(run.head_sha);
+    } else out.failed++;
+  }
+  out.commits = passed.size;
+  for (const sha of passed) {
+    if (!firstParents) out.unknown++;
+    else if (firstParents.has(sha)) out.landed++;
+    else out.pending++;
+  }
+  return out;
+}
+
+/** 只读。锚定 GitHub 当前的 main，浅克隆或本机缺提交只能报未核对。 */
+function mainline(repo) {
+  const git = (...args) =>
+    execFileSync('git', args, {
+      cwd: ROOT,
+      encoding: 'utf8',
+      env: { ...process.env, GIT_NO_LAZY_FETCH: '1', GIT_NO_REPLACE_OBJECTS: '1' },
+      stdio: ['ignore', 'pipe', 'pipe'],
+      maxBuffer: 16 * 1024 * 1024,
+    }).trim();
+  try {
+    if (git('rev-parse', '--is-shallow-repository') !== 'false') return null;
+    const sha = api(`repos/${repo}/git/ref/heads/main`).object.sha;
+    if (!/^[0-9a-f]{40}$/.test(sha)) return null;
+    return new Set(git('rev-list', '--first-parent', sha).split('\n'));
+  } catch {
+    return null;
+  }
+}
+
+function collect(repo, since, { quick, until }) {
   const note = (text) => process.stderr.write(`${text}\n`);
   const date = since.slice(0, 10);
 
   note(`取 main 的 CI（${date} 起）…`);
   const logs = { asked: 0, missed: 0, reason: '' };
   const mainRuns = pages(`repos/${repo}/actions/workflows/ci.yml/runs?branch=main&event=push&created=%3E%3D${date}`, { pick: (x) => x.workflow_runs }).filter((r) => r.created_at >= since);
+  note('核对合并列车候选、运行结果和 main 第一父历史…');
+  const dispatches = dispatchWindow((query) => api(`repos/${repo}/actions/workflows/ci.yml/runs?${query}`), since, until);
+  const trains = trainSummary(dispatches, mainline(repo));
   const runs = mainRuns.map((run) => {
     const rerun = (run.run_attempt ?? 1) > 1;
     const needJobs = rerun || (run.status === 'completed' && run.conclusion !== 'success' && run.conclusion !== 'cancelled');
@@ -489,11 +604,12 @@ function collect(repo, since, { quick }) {
     });
     if (missedChecks.count) note(`⚠ ${missedChecks.count} 个 PR 的检查没取到：${missedChecks.reason || '没有报错内容'}`);
   }
-  return { runs, workflows, pulls, logs };
+  return { runs, workflows, pulls, logs, trains };
 }
 
 function main() {
   const argv = process.argv.slice(2);
+  if (argv.includes('--help')) return console.log('node scripts/scorecard.mjs [--days 1-90] [--quick] [--json] [--repo owner/repo] [--post]');
   const arg = (name, fallback) => (argv.includes(name) ? argv[argv.indexOf(name) + 1] : fallback);
   const days = Number(arg('--days', DEFAULT_DAYS));
   if (!Number.isInteger(days) || days < 1 || days > 90) {
@@ -514,7 +630,7 @@ function main() {
   } catch {
     // 没有这份文档（只检出了 scripts）：台账当空的
   }
-  const card = buildScorecard({ since, until: until.toISOString(), quick, ledger, ...collect(repo, since, { quick }) });
+  const card = buildScorecard({ since, until: until.toISOString(), quick, ledger, ...collect(repo, since, { quick, until: until.toISOString() }) });
   if (argv.includes('--json')) return console.log(JSON.stringify(card, null, 2));
   if (!argv.includes('--post')) return console.log(renderScorecard(card));
 

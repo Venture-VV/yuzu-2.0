@@ -20,6 +20,8 @@ import { execFileSync } from 'node:child_process';
 import { appendFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { mpFilesTouched, showPath } from './check-line-scope.mjs';
+import { changesSince } from './ci/changes.mjs';
 import { estimate, loadTimings, pack, shardCount } from './ci/shards.mjs';
 import { AFFECT_DEPTH, ALWAYS, AREAS, BROAD_KEYWORDS, BROAD_SHARE, CANTEEN, DATA_WRITE_TESTS, HUBS, PACKAGE_JOBS } from './test-plan.config.mjs';
 import { classifyFile, hasDataWrite, isVersionOnlyPackageChange, matchAny } from './plan-rules.mjs';
@@ -378,18 +380,6 @@ export function playwrightArgs(projects, files) {
 
 // ───────────────────────── 读仓库 ─────────────────────────
 
-/** git 命令；失败就抛错（拿不到改动就不能断定「没改」：比对失败时整份计划作废，不输出空计划。Codex 审查 9ef7126） */
-function git(args) {
-  try {
-    return execFileSync('git', args, { cwd: ROOT, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
-  } catch (e) {
-    const detail = String(e.stderr ?? e.message ?? '')
-      .trim()
-      .split('\n')[0];
-    throw new Error(`比对失败：git ${args.join(' ')}（${detail}）。先 git fetch 拿到这个提交或标签（CI 里要 fetch-depth: 0），再算测试计划`);
-  }
-}
-
 function listFiles(dir, pattern) {
   if (!existsSync(resolve(ROOT, dir))) return [];
   return readdirSync(resolve(ROOT, dir), { recursive: true })
@@ -410,34 +400,25 @@ function gitShowSafe(ref, file) {
 
 /** 改到的文件与每个文件的改动内容：给了 head 用两个提交之间的；没给就是相对 base 的已提交 + 没提交 + 没跟踪的 */
 function readChanges(base, head) {
-  // 两头都先核对存在，不存在直接报错（不当成没改动）
-  git(['rev-parse', '--verify', '--quiet', `${base}^{commit}`]);
-  if (head) {
-    git(['rev-parse', '--verify', '--quiet', `${head}^{commit}`]);
-    const compareBase = git(['merge-base', base, head]).trim();
-    const changed = git(['diff', '--name-only', `${base}...${head}`])
-      .split('\n')
-      .filter(Boolean);
-    const diffs = Object.fromEntries(changed.map((f) => [f, git(['diff', '-U0', `${base}...${head}`, '--', f])]));
-    const packageContents = {};
-    for (const f of VERSION_EXEMPT_FILES) {
-      if (changed.includes(f)) packageContents[f] = { base: gitShowSafe(compareBase, f), head: gitShowSafe(head, f) };
-    }
-    return { changed, diffs, packageContents };
+  let result;
+  try {
+    result = changesSince(base, head);
+  } catch (e) {
+    throw new Error(
+      '比对失败。请核对提交、完整历史与工作树。' +
+        String(e.stderr || e.message)
+          .trim()
+          .split('\n')[0],
+      { cause: e },
+    );
   }
-  // 本机：相对分叉点的已提交 + 暂存 + 没暂存 + 没跟踪的
-  const forkPoint = git(['merge-base', base, 'HEAD']).trim();
-  const tracked = git(['diff', '--name-only', forkPoint]).split('\n').filter(Boolean);
-  const untracked = git(['ls-files', '--others', '--exclude-standard']).split('\n').filter(Boolean);
-  const changed = [...new Set([...tracked, ...untracked])].sort();
-  const diffs = {};
-  for (const f of changed) {
-    if (untracked.includes(f)) diffs[f] = (readFileSafe(f) ?? '').replace(/^/gm, '+');
-    else diffs[f] = git(['diff', '-U0', forkPoint, '--', f]);
-  }
+  const { fork, target, files } = result;
+  const changed = files.map((f) => f.path);
+  if (!head) changed.sort();
+  const diffs = Object.fromEntries(files.map((f) => [f.path, f.patch]));
   const packageContents = {};
   for (const f of VERSION_EXEMPT_FILES) {
-    if (changed.includes(f)) packageContents[f] = { base: gitShowSafe(forkPoint, f), head: readFileSafe(f) };
+    if (changed.includes(f)) packageContents[f] = { base: gitShowSafe(fork, f), head: head ? gitShowSafe(target, f) : readFileSafe(f) };
   }
   return { changed, diffs, packageContents };
 }
@@ -517,7 +498,8 @@ export function buildExpectedE2eCounts(plan, shards, catalog) {
   return { total: catalog.totalTests, byUnit, byLane, laneUnits };
 }
 
-export function collectRepo({ base, head }) {
+function inventory({ base, head }, local = false) {
+  const diff = readChanges(base, head);
   const cache = new Map();
   const read = (path) => {
     if (!cache.has(path)) cache.set(path, readFileSafe(path));
@@ -525,13 +507,48 @@ export function collectRepo({ base, head }) {
   };
   const exists = (path) => read(path) !== null;
   const tests = listFiles('tests', /\.test\.ts$/);
+  // 开发时只改了测试文件，直接判定这些文件是否需要数据库。
+  if (local && diff.changed.every((f) => /^tests\/.*\.test\.ts$/.test(f))) {
+    const direct = tests.filter((t) => diff.changed.includes(t));
+    return { ...diff, tests: direct, unitTests: direct.filter((t) => !needsDatabase(t, read, exists)), graph: new Map() };
+  }
   const unitTests = tests.filter((t) => !needsDatabase(t, read, exists));
   const specs = listFiles('e2e', /\.spec\.ts$/);
   const sources = [...listFiles('src', /\.(ts|tsx|mjs)$/), ...tests, ...listFiles('tests', /\.ts$/).filter((f) => !f.endsWith('.test.ts')), ...specs];
+  if (local) sources.push(...listFiles('scripts', /\.mjs$/));
   const graph = buildGraph(sources, read, exists);
+  return { ...diff, tests, unitTests, specs, graph };
+}
+
+/** 本机开发时的一轮短反馈。与正式计划共用导入图、模块名和业务清单，不影响 CI 和发布选择。 */
+export function focusedTests({ changed, graph, tests, unitTests }) {
+  const reasons = new Map();
+  const unit = new Set(unitTests);
+  const targets = new Set(tests);
+  const mark = (file, reason) => {
+    if (!reasons.has(file)) reasons.set(file, reason);
+  };
+  for (const file of changed) if (targets.has(file)) mark(file, '改动文件');
+  for (const file of affectedBy(changed, graph)) if (targets.has(file)) mark(file, '导入关系');
+  const sources = changed.filter((f) => !f.startsWith('tests/'));
+  const keywords = [...new Set(sources.flatMap(moduleKeywords))];
+  for (const file of tests) if (keywords.some((k) => nameMatches(file, k))) mark(file, '模块名');
+  for (const area of AREAS) {
+    if (!sources.some((f) => matchAny(f, area.paths))) continue;
+    for (const file of tests) if (matchAny(file, area.tests)) mark(file, '业务清单');
+  }
+  return tests.filter((file) => reasons.has(file)).map((file) => ({ file, reason: reasons.get(file), db: !unit.has(file) }));
+}
+
+export function localFocus(base) {
+  return focusedTests(inventory({ base, head: null }, true));
+}
+
+export function collectRepo(options) {
+  const repo = inventory(options);
   const e2eCatalog = listE2eCatalog();
-  const e2eUnits = e2eCatalog?.units ?? specs.map((file) => ({ project: '门店电脑', file }));
-  return { ...readChanges(base, head), tests, unitTests, specs, e2eUnits, e2eCatalog, graph };
+  const e2eUnits = e2eCatalog?.units ?? repo.specs.map((file) => ({ project: '门店电脑', file }));
+  return { ...repo, e2eUnits, e2eCatalog };
 }
 
 // ───────────────────────── 输出 ─────────────────────────
@@ -545,6 +562,17 @@ export function describePlan(plan, shards) {
   const modeText = MODE_LABEL[plan.mode] ?? (plan.full ? '全量' : '按改动挑选');
   lines.push(`风险：${RISK_LABEL[plan.risk]}　方式：${modeText}　改到 ${plan.changed.length} 个文件`);
   for (const r of plan.reasons) lines.push(`  · ${r}`);
+  const paths = plan.changed.map(({ file }) => ({ path: file }));
+  const mp = mpFilesTouched(paths);
+  if (mp.length) lines.push(`顾客小程序线（主线禁改）共 ${mp.length} 项 · ${mp.slice(0, 8).map(showPath).join('、')}`);
+  const ocr = paths.filter(({ path }) => path.startsWith('src/client/public/concierge/ocr/'));
+  if (ocr.length)
+    lines.push(
+      `第三方 OCR 资源禁止改动 · ${ocr
+        .slice(0, 8)
+        .map(({ path }) => showPath(path))
+        .join('、')}`,
+    );
   lines.push(`秒级用例（不要数据库）：每次全跑`);
   lines.push(`集成测试（要数据库）：${plan.integration.all ? '全量 ' : ''}${plan.integration.files.length} 个文件`);
   if (!plan.integration.all && plan.integration.files.length) lines.push(`  ${plan.integration.files.map((f) => posix.basename(f, '.test.ts')).join('、')}`);

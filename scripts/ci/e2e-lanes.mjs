@@ -13,28 +13,10 @@ import { resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import postgres from 'postgres';
+import { lanesOf } from './e2e-plan.mjs';
+export { lanesOf, laneDatabaseUrl } from './e2e-plan.mjs';
 
 export const SEEDS = ['seed-demo', 'seed-inventory-demo', 'seed-frontdesk-demo', 'seed-billing-demo', 'seed-legacy-demo'];
-
-/** 第 k 条通道（从 0 起）的库地址：第一条就用 DATABASE_URL 本身，其余库名加 _l<k+1> */
-export function laneDatabaseUrl(base, k) {
-  if (k === 0) return base;
-  const u = new URL(base);
-  u.pathname = `/${decodeURIComponent(u.pathname.slice(1))}_l${k + 1}`;
-  return u.toString();
-}
-
-/** 这个 job 的各条通道：[{ id, name, args, seconds, port, databaseUrl }] */
-export function lanesOf(plan, jobId, { databaseUrl, port }) {
-  const job = (plan.shards.e2eJobs ?? []).find((j) => j.id === jobId);
-  if (!job) throw new Error(`测试计划里没有浏览器验收的 job「${jobId}」`);
-  const byId = Object.fromEntries(plan.shards.e2e.map((s) => [s.id, s]));
-  return job.lanes.map((id, k) => {
-    const lane = byId[id];
-    if (!lane) throw new Error(`job「${jobId}」的通道「${id}」不在测试计划的 shards.e2e 里`);
-    return { ...lane, port: port + k, databaseUrl: laneDatabaseUrl(databaseUrl, k) };
-  });
-}
 
 /** 跑一条命令：输出原样写进这条通道的日志，同时按行加上通道编号打到屏幕上（几条通道的输出交错时分得清）。echo 给了就只把它说要的行打到屏幕上（日志照旧全写） */
 export function run(cmd, args, { env, log, prefix, shell = false, echo = null }) {

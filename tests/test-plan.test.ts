@@ -12,7 +12,7 @@ import * as shardsModule from '../scripts/ci/shards.mjs';
 // @ts-expect-error 同上
 import * as migrationsModule from '../scripts/check-migrations.mjs';
 // @ts-expect-error 同上
-import * as lanesModule from '../scripts/ci/e2e-lanes.mjs';
+import * as lanesModule from '../scripts/ci/e2e-plan.mjs';
 // @ts-expect-error 同上
 import * as lockHashModule from '../scripts/ci/lockfile-hash.mjs';
 // @ts-expect-error 同上
@@ -69,7 +69,9 @@ const p = planModule as {
   isVersionOnlyPackageChange: (file: string, baseContent: string | null, headContent: string | null) => boolean;
   affectsClientLayout: (perFile: { file: string; level: string; why?: string }[]) => boolean;
   TABLET_PROJECTS: string[];
+  focusedTests: (input: PlanInput) => { file: string; reason: string; db: boolean }[];
   makePlan: (input: PlanInput) => Plan;
+  describePlan: (plan: Plan) => string;
   shardPlan: (plan: Plan, timings: { vitest: Record<string, number>; e2e: Record<string, number> }) => { integration: Shard[]; e2e: Shard[]; e2eJobs: Job[] };
   buildExpectedE2eCounts: (
     plan: Plan,
@@ -138,7 +140,45 @@ const base: PlanInput = {
 };
 const plan = (changed: string[], extra: Partial<PlanInput> = {}) => p.makePlan({ ...base, changed, ...extra });
 
+describe('本机按改动选测', () => {
+  const focus = (changed: string[], extra: Partial<PlanInput> = {}) => p.focusedTests({ ...base, changed, ...extra });
+
+  it('编辑用例时只跑它本身，空选择不会变成全量', () => {
+    expect(focus(['tests/dishes.test.ts'])).toEqual([{ file: 'tests/dishes.test.ts', reason: '改动文件', db: true }]);
+    expect(focus(['tests/no-longer-here.test.ts'])).toEqual([]);
+    expect(focus([])).toEqual([]);
+    expect(focus(['README.md'])).toEqual([]);
+  });
+  it('沿导入链找单元测试，按模块名找接口测试，多种命中只跑一次', () => {
+    const picked = focus(['src/shared/dishes.ts', 'src/server/modules/dishes.ts']);
+    expect(picked).toContainEqual({ file: 'tests/dishes-shared.test.ts', db: false, reason: '导入关系' });
+    expect(picked).toContainEqual({ file: 'tests/dishes.test.ts', db: true, reason: '模块名' });
+    expect(picked.filter((r) => r.file === 'tests/dishes.test.ts')).toHaveLength(1);
+    expect(picked.some((r) => r.file === 'tests/acceptance.test.ts')).toBe(false);
+  });
+  it('模块名未命中时可按业务清单找到跨模块用例', () => {
+    const picked = focus(['src/server/modules/inventory/docs.ts'], { tests: ['tests/stock-usage.test.ts'] });
+    expect(picked).toEqual([{ file: 'tests/stock-usage.test.ts', reason: '业务清单', db: true }]);
+  });
+  it('开发选测与高风险的正式计划相互独立', () => {
+    const changed = ['src/server/app.ts', 'tests/dishes.test.ts'];
+    const official = plan(changed);
+    expect(focus(changed).map((r) => r.file)).toContain('tests/dishes.test.ts');
+    expect(official.full).toBe(true);
+    expect(plan(changed)).toEqual(official);
+  });
+});
+
 describe('改动分级', () => {
+  it('交接前点出顾客小程序专属文件与不可改的 OCR 资源，主线用例和形似的目录不受影响', () => {
+    const paths = ['src/server/modules/mp/rules.ts', 'miniprogram/顾客端.ts', 'src/gateway/a.ts', 'src/client/features/mp/admin.tsx', 'src/shared/mp.ts'];
+    const text = p.describePlan(plan([...paths, 'src/client/public/concierge/ocr/worker.js']));
+    expect(text).toContain('主线禁改');
+    for (const file of paths) expect(text).toContain(file);
+    expect(text).toContain('第三方 OCR');
+    expect(p.describePlan(plan(['tests/mp-entries.test.ts', 'src/server/modules/mp-entries.ts', 'src/shared/mp-other.ts']))).not.toContain('主线禁改');
+  });
+
   it('glob：** 跨目录、* 不跨目录', () => {
     expect(p.globToRegExp('src/server/migrations/**').test('src/server/migrations/200_x.sql')).toBe(true);
     expect(p.globToRegExp('scripts/*.sh').test('scripts/lib/common.sh')).toBe(false);
@@ -441,7 +481,7 @@ describe('分组', () => {
   });
 });
 
-describe('浏览器验收的通道（scripts/ci/e2e-lanes.mjs）', () => {
+describe('浏览器验收的通道（scripts/ci/e2e-plan.mjs）', () => {
   it('每条通道自己的库与端口：第一条用 DATABASE_URL 本身，其余库名加 _l2、_l3，端口往后加 1', () => {
     const base = 'postgres://yuzu:x@127.0.0.1:5432/yuzu_e2e';
     expect(lanes.laneDatabaseUrl(base, 0)).toBe(base);

@@ -39,6 +39,8 @@ jobs:
       # 不写 ref：定时跑的是 main，手动跑的是选的那个分支
       - uses: actions/checkout@v5
         with:
+          # 以完整的第一父历史核对实际合入的候选提交。
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@v5
         with:
