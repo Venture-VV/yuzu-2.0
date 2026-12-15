@@ -16,7 +16,7 @@ npm run lint && npm run test:quick   # 再加这次新写的用例；整条门�
 
 写代码时随时跑 `npm run test:unit`。快测已含这批单元测试，不重复启动。提交前用独立合成库。在已准备好 PostgreSQL 16 镜像的本机可运行 `npm run test:quick -- --isolated`，见 `docs/WORKSPACE.md`。记录命令、结果和未测范围。
 
-`npm run test:plan` 的输出末尾是这次改动命中的**可靠性清单**：逐条对着代码核对（每条写着用哪个公共函数、跑哪条用例），拿不准的写进 PR 说明。
+`npm run test:plan` 的输出末尾是这次改动命中的**可靠性清单**：逐条对着代码核对（每条写着用哪个公共函数、跑哪条用例），拿不准的写进 PR 说明。末尾还会列「这次改动碰到 skill 依据的文件」（`docs/SKILLS.md` 第 6 节）：核对点到的那个 skill 的步骤，要改就在这个 PR 里一起改，不用改的在 PR 说明写一句「skill 已核对，不用改」。
 
 然后推送，**同时在后台**跑 verify（不等它，不拦提交，店主 2026-12-05）：
 
@@ -39,7 +39,7 @@ npm run verify        # 用 Bash 的 run_in_background 跑；一次性演示库 
 ## 3. 开 PR
 
 - 先开**草稿** PR（只跑「草稿快检」）；标题以【主线】开头、打「主线」标签（别的线照 `docs/COLLAB.md`）；一个会话同时只开一个 PR。
-- 照 `.github/pull_request_template.md` 填：改了什么、测试（命令与结果、新用例拦什么、verify 那一行、「审查暂停，未审」）、风险、怎么回退。
+- 照 `.github/pull_request_template.md` 填：改了什么、测试（命令与结果、新用例拦什么、verify 那一行、「审查暂停，未审」、一行「用到的 skill：yuzu-…」——这次照哪几个 skill 做的，没用写「无」，周检据此数每个 skill 用没用）、风险、怎么回退。
 - 会让版本号递增的（改到 `src/`、构建、运维脚本、依赖的）：写发版记录 `docs/releases/pr-<PR 号>.md` 与变更记录碎片 `changelog.d/<PR 号>.md`（写法见 `docs/releases/README.md`、`changelog.d/README.md`）；只改文档、测试、CI、skill 的不写。正常补丁版本由列车递增。店主明确要求跨次版本发布时按 `docs/COLLAB.md` 操作，标签交由列车创建。
 - 做完改成待审（`Ready for review`），自动跑完整 CI。
 
