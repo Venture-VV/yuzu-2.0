@@ -12,7 +12,7 @@
 // 删分区取「分区」锁以后顺手去掉；下单只读、不加锁。
 
 import { diningSlotOf, type DiningOutlet } from '@shared/dining';
-import { BAR_LOCATIONS, DISH_LOCATIONS_KEY, parseDishLocations, roomsAllowed, serializeDishLocations, zoneAllowed, type DishLocation } from '@shared/dish-locations';
+import { BAR_LOCATIONS, DISH_LOCATIONS_KEY, parseDishLocations, serializeDishLocations, zoneAllowed, type DishLocation } from '@shared/dish-locations';
 import type { Db, Tx } from '../db';
 import { unprocessable } from '../lib/errors';
 import { currentStoreId, DEFAULT_STORE_ID } from '../lib/store-context';
@@ -145,11 +145,6 @@ export async function assertBarLocations(db: Db, itemIds: number[]): Promise<voi
     items: blocked.map((b) => b.name),
     zone: blocked[0]!.where,
   });
-}
-
-/** 房态点单（已换算的门店）：「其他包房」没勾的菜；返回点不了的菜名 */
-export function roomsBlocked(map: DishLocations, items: readonly { id: number; name: string; outlet: DiningOutlet }[]): string[] {
-  return items.filter((i) => !roomsAllowed(map.get(i.id), i.outlet)).map((i) => i.name);
 }
 
 /**
