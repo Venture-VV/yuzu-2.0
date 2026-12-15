@@ -7,6 +7,7 @@ import type { RoomCard } from '@shared/room-center';
 import { formatYuan } from '@shared/money';
 import { PLAY_PASS_RULE_TEXTS } from '@shared/play-pass';
 import { durationText, pricingText, usageEstimate, usageMinutes, type UsageDetail } from '@shared/usages';
+import { keyed } from '../../lib/keysMode';
 import { cn, formatTime } from '../../lib/utils';
 import { Money } from '../../components/Money';
 import { Kbd } from '../../components/ui';
@@ -194,7 +195,7 @@ export function DetailBox({
             <dd className={cn('min-w-0 text-ink', TALL_ONLY)}>{u.usageNo}</dd>
             <Row k="没结束去结账">
               <span className={TALL_ONLY}>收银台拦下，先结束再结账（结账框里能就地点「结束使用并挂房费」）</span>
-              <span className={SHORT_ONLY}>收银台会拦下，先按 F6 结束</span>
+              <span className={SHORT_ONLY}>收银台会拦下，{keyed('先按 F6 结束', '先点「结束计时」')}</span>
             </Row>
           </>
         ) : (

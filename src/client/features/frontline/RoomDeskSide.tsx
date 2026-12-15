@@ -15,6 +15,7 @@ import { ROOM_STATUS_LABELS, asksOvernight, elapsedText, type RoomCard as Room, 
 import { CALL_TYPE_LABELS } from '@shared/technicians';
 import { CLEAN_MODE_LABELS, CREDIT_KIND_LABELS, creditText, vipText } from '@shared/room-center-1211';
 import { cn, formatDateTime, formatTime } from '../../lib/utils';
+import { keyed } from '../../lib/keysMode';
 import { Money } from '../../components/Money';
 import { Badge, Button, Kbd, Notice } from '../../components/ui';
 import { GuestNoteStrip } from '../frontdesk/guest';
@@ -133,12 +134,12 @@ export function OrderBox({
                   <span className="-my-0.5 flex min-w-0 flex-1 items-center gap-2">
                     <SlideSwitch on={r.toggle.on} onChange={r.toggle.set} label={r.toggle.label} testId={`room-order-${r.k}-switch`} />
                     <span className={cn('min-w-0 flex-1', r.toggle.on ? 'font-semibold text-pine' : 'text-ink-2')}>{r.v}</span>
-                    <span className="shrink-0 text-[12px] text-ink-3">{r.toggle.kbd}</span>
+                    <span className="shrink-0 text-[12px] text-ink-3 nokeys:hidden">{r.toggle.kbd}</span>
                   </span>
                 ) : r.night ? (
                   <span className="-my-0.5 flex min-w-0 flex-1 items-center justify-between gap-2">
                     <NightPick value={r.night.on} onChange={r.night.set} label="这一单过夜" small testId="room-order-night" />
-                    <span className="shrink-0 text-[12px] text-ink-3">F5</span>
+                    <span className="shrink-0 text-[12px] text-ink-3 nokeys:hidden">F5</span>
                   </span>
                 ) : r.fill ? (
                   <button
@@ -151,7 +152,7 @@ export function OrderBox({
                     <span className={cn('min-w-0', r.ok ? 'text-ink' : 'text-ink-3')}>{r.v}</span>
                     <span className="flex shrink-0 items-center gap-1 text-[12px] font-semibold text-pine">
                       填写
-                      <span className="font-normal text-ink-3">{r.fill.kbd}</span>
+                      <span className="font-normal text-ink-3 nokeys:hidden">{r.fill.kbd}</span>
                     </span>
                   </button>
                 ) : r.pick ? (
@@ -260,7 +261,8 @@ export function RoomDetailBox({
         )}
         {room.status === 'inspect' && (
           <li data-testid="room-detail-inspect">
-            待查{room.inspectSince ? `，${formatTime(room.inspectSince)} 清洁完成、已经等了 ${elapsedText(room.inspectSince, now)}` : ''}：查房员看过回车「查房完成」转空闲；没过按 F10 标回待清
+            待查{room.inspectSince ? `，${formatTime(room.inspectSince)} 清洁完成、已经等了 ${elapsedText(room.inspectSince, now)}` : ''}：
+            {keyed('查房员看过回车「查房完成」转空闲；没过按 F10 标回待清', '查房员看过点「查房完成」转空闲；没过点「标回待清」')}
           </li>
         )}
         {/* 房态优化需求 7：待清房指派给了谁（输 qs 指派 / 改派，清洁完成自动结束）；店主 2026-12-14 起待清派清房员、待查派查房员 */}
@@ -338,7 +340,9 @@ export function RoomDetailBox({
               手牌 {g.tagCode} · {g.pending!.itemName}
               {g.pending!.quantity > 1 ? ` × ${g.pending!.quantity}` : ''}
             </span>
-            <span className={cn('block', minutesSince(g.since, now) >= 30 && 'font-semibold text-clay')}>候排：已等 {minutesSince(g.since, now)} 分钟，有空闲技师按 F9 或回车排技师</span>
+            <span className={cn('block', minutesSince(g.since, now) >= 30 && 'font-semibold text-clay')}>
+              候排：已等 {minutesSince(g.since, now)} 分钟，{keyed('有空闲技师按 F9 或回车排技师', '有空闲技师点「排技师」')}
+            </span>
           </li>
         ))}
         {sessionsOf(room).map(({ g, s }) => {
@@ -428,23 +432,87 @@ export function RoomDetailBox({
           <Kbd className="shrink-0">Enter</Kbd>
         </Button>
       )}
-      <div className="mt-2 flex flex-wrap gap-1.5" data-testid="room-acts">
-        {acts.map((a) => (
-          <button
-            key={a.key}
-            type="button"
-            title={a.on ? undefined : a.why}
-            onClick={() => (a.run ? a.run() : window.dispatchEvent(new KeyboardEvent('keydown', { key: a.key, bubbles: true })))}
-            className={cn(
-              'tap relative flex h-8 items-center gap-1.5 rounded-full border border-line bg-paper-2 px-2.5 text-[12.5px] font-semibold',
-              a.on ? 'text-ink-2 hover:border-line-strong' : 'text-ink-4',
-            )}
-          >
-            <Kbd>{a.key}</Kbd> {a.name}
-          </button>
-        ))}
-      </div>
+      <RoomActs acts={acts} roomKey={room.key} />
       {children}
+    </div>
+  );
+}
+
+/** 右栏的操作按钮：一样大小的格子（电脑两个一行、字后面带键；iPad 三个一行、只写字），44 高 */
+export const actButton =
+  'tap relative flex h-11 min-w-0 touch-manipulation items-center justify-between gap-1.5 rounded-lg border border-line bg-paper-2 px-2.5 text-left text-[13px] leading-tight font-semibold select-none [-webkit-touch-callout:none] nokeys:justify-center nokeys:text-center';
+export const actGrid = 'grid grid-cols-2 gap-1.5 nokeys:grid-cols-3';
+
+/**
+ * 店主 2026-12-15「这些盒子都挤到了」：原来 20 多个药丸按钮（32 高、能用的和用不了的混在一起）挤成一团。
+ * 现在只列「现在能做的」，一样大的格子；用不了的收进「现在不能做的 N 项」，点开再看，点一个在下面写为什么
+ * （iPad 没有悬停，原来写在悬停提示里的原因看不到）
+ */
+function RoomActs({ acts, roomKey }: { acts: { key: string; name: string; on: boolean; why?: string; run?: () => void }[]; roomKey: string }) {
+  const [offOpen, setOffOpen] = useState(false);
+  const [why, setWhy] = useState<string | null>(null);
+  // 换了一间房：收起「不能做的」、清掉原因
+  useEffect(() => {
+    setOffOpen(false);
+    setWhy(null);
+  }, [roomKey]);
+  const ready = acts.filter((a) => a.on);
+  const off = acts.filter((a) => !a.on);
+  const run = (a: (typeof acts)[number]) => (a.run ? a.run() : window.dispatchEvent(new KeyboardEvent('keydown', { key: a.key, bubbles: true })));
+  return (
+    <div className="mt-3 border-t border-line pt-2.5" data-testid="room-acts">
+      <p className="mb-1.5 text-[12px] font-semibold text-ink-3">操作</p>
+      {ready.length > 0 ? (
+        <div className={actGrid}>
+          {ready.map((a) => (
+            <button key={a.key} type="button" onClick={() => run(a)} className={cn(actButton, 'text-ink-2 hover:border-line-strong')} data-testid={`room-act-${a.key}`}>
+              <span className="min-w-0">{a.name}</span>
+              <Kbd className="shrink-0">{a.key}</Kbd>
+            </button>
+          ))}
+        </div>
+      ) : (
+        <p className="text-[12.5px] text-ink-3">这间房现在没有能做的操作</p>
+      )}
+      {off.length > 0 && (
+        <>
+          <button
+            type="button"
+            onClick={() => {
+              setOffOpen((x) => !x);
+              setWhy(null);
+            }}
+            aria-expanded={offOpen}
+            className="tap relative mt-2 flex items-center gap-1 text-[12.5px] font-semibold text-ink-3 hover:text-ink"
+            data-testid="room-acts-off"
+          >
+            现在不能做的 {off.length} 项
+            <ChevronRight className={cn('size-3.5 transition-transform duration-150', offOpen && 'rotate-90')} aria-hidden />
+          </button>
+          {offOpen && (
+            <div className={cn(actGrid, 'mt-1.5')}>
+              {off.map((a) => (
+                <button
+                  key={a.key}
+                  type="button"
+                  onClick={() => setWhy(`${a.name}：${a.why || '现在不能做'}`)}
+                  aria-describedby={why?.startsWith(`${a.name}：`) ? 'room-acts-why' : undefined}
+                  className={cn(actButton, 'text-ink-4')}
+                  data-testid={`room-act-${a.key}`}
+                >
+                  <span className="min-w-0">{a.name}</span>
+                  <Kbd className="shrink-0">{a.key}</Kbd>
+                </button>
+              ))}
+            </div>
+          )}
+          {offOpen && why && (
+            <p id="room-acts-why" role="status" className="mt-1.5 rounded-md bg-paper-2 px-2.5 py-1.5 text-[12.5px] text-ink-2" data-testid="room-acts-why">
+              {why}
+            </p>
+          )}
+        </>
+      )}
     </div>
   );
 }
@@ -454,7 +522,12 @@ export function IdleBox() {
   return (
     <div className="rounded-[14px] border border-dashed border-line-strong px-4 py-3 text-[12.5px] text-ink-3" data-testid="room-idle">
       <p className="font-semibold text-ink-2">刷手牌开始安排</p>
-      <p className="mt-1">在底部输入框刷手牌（或敲牌号），再敲项目名或首字母；选房间、按轮钟定技师，回车派钟。技师到房以后选中那间按 F5 到房核对（技师填客人的手牌号）开始计时，做完再按 F5 下钟。</p>
+      <p className="mt-1">
+        {keyed(
+          '在底部输入框刷手牌（或敲牌号），再敲项目名或首字母；选房间、按轮钟定技师，回车派钟。技师到房以后选中那间按 F5 到房核对（技师填客人的手牌号）开始计时，做完再按 F5 下钟。',
+          '刷手牌（或点底部输入框敲牌号），再敲项目名或首字母；选房间、按轮钟定技师，点「派钟」。技师到房以后选中那间点「上钟 / 下钟」到房核对（技师填客人的手牌号）开始计时，做完再点一次下钟。',
+        )}
+      </p>
     </div>
   );
 }
@@ -582,7 +655,7 @@ export function AwaitLateBar({ rooms, minutes, vipMinutes = 0, onOpen }: { rooms
 /** 底部一排可以点的快捷键按钮：点了等于按那个键（memo：keys 是常量，敲字时不重画） */
 export const KeyButtons = memo(function KeyButtons({ keys }: { keys: DeskKey[] }) {
   return (
-    <div className="mt-2 hidden flex-wrap items-center gap-1.5 md:flex" data-testid="room-fkeys">
+    <div className="mt-2 hidden flex-wrap items-center gap-1.5 md:flex nokeys:!hidden" data-testid="room-fkeys">
       {keys.map((k) => (
         <button
           key={k.key}

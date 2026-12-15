@@ -58,6 +58,7 @@ import { useLeisureSetup } from './leisureDeskSetup';
 import { DetailBox, RecentBox, RulesBox, SpaceCard, statusOf, TodayBox } from './leisureDeskSide';
 import { createDigitHold } from './roomDeskModel';
 import { LeisureSwitch } from './LeisureSwitch';
+import { keyed, noKeys } from '../../lib/keysMode';
 
 const boardKey = ['usages', 'board'] as const;
 const PARK_URL = '/api/leisure/park-tickets';
@@ -69,9 +70,10 @@ const KEYS = [
   // 畅玩券（2026-12-10，WQ6、WQ10，docs/PLAY_PASS.md）：录新生乐园门票，随门票结
   { key: 'F7', name: '新生乐园门票' },
   { key: 'F8', name: '撤单' },
-  { key: 'ArrowRight', label: '↑↓←→', name: '选台' },
-  { key: 'Tab', name: '换一类' },
-  { key: 'Escape', label: 'Esc', name: '返回' },
+  // 只给键盘用的（iPad 不显示：选台直接点、换一类点上面的分类、返回点问答框里的按钮）
+  { key: 'ArrowRight', label: '↑↓←→', name: '选台', keysOnly: true },
+  { key: 'Tab', name: '换一类', keysOnly: true },
+  { key: 'Escape', label: 'Esc', name: '返回', keysOnly: true },
 ] as const;
 type Recent = { title: string; body?: string; spaceId: number | null; code: string | null; tone: 'ok' | 'warn' | 'error'; at: number };
 type Focus = { spaceId: number | null; usageId: number | null };
@@ -263,7 +265,7 @@ export function LeisureDeskPage() {
   const setup = useLeisureSetup({
     kit,
     enabled: canSetup,
-    blocked: () => !!kit.ask && (no('先完成右下这一步，或按 Esc 返回'), true),
+    blocked: () => !!kit.ask && (no(keyed('先完成右下这一步，或按 Esc 返回', '先完成右边这一步，或点「返回」')), true),
     say: (title, body, tone) => say(title, body, null, tone),
     onDone: () => {
       void qc.invalidateQueries({ queryKey: ['usages'] });
@@ -352,7 +354,7 @@ export function LeisureDeskPage() {
     for (;;) {
       if (!target) {
         const free = freeIn(spaces);
-        if (!free.length) return no(`${current}都在用，换一类或等人结束`, types.length > 1 ? '按 Tab 换一类' : undefined);
+        if (!free.length) return no(`${current}都在用，换一类或等人结束`, types.length > 1 ? keyed('按 Tab 换一类', '点上面的分类换一类') : undefined);
         const v = await kit.askFor({
           title: `开台 · 手牌 ${tag}`,
           prompt: `开哪一台？回车开第一台（最近的空台）${free.length > 9 ? '；后面的敲台号' : ''}`,
@@ -490,7 +492,7 @@ export function LeisureDeskPage() {
     if (reason === null) return;
     if (reason.trim().length < 2) return toast({ tone: 'error', title: '撤单原因至少写 2 个字' });
     // 键盘式读卡器在问原因时刷了一下：打进来的是牌号或芯片号加回车，不能当原因撤掉（会漏收钱）
-    if (looksLikeScan(reason)) return toast({ tone: 'error', title: '这像是刷到的卡号，不是撤单原因', body: '没有撤单。要撤单再按 F8，用字写原因' });
+    if (looksLikeScan(reason)) return toast({ tone: 'error', title: '这像是刷到的卡号，不是撤单原因', body: keyed('没有撤单。要撤单再按 F8，用字写原因', '没有撤单。要撤单再点「撤单」，用字写原因') });
     await focusOn(null, u.id);
     const d = await live.current.cancel.submit((key) => ({
       url: `/api/usages/${u.id}/cancel`,
@@ -670,7 +672,7 @@ export function LeisureDeskPage() {
       if (document.querySelector('[role="dialog"]')) return;
       if (/^F([1-9]|1[0-2])$/.test(e.key)) {
         e.preventDefault();
-        if (kit.ask) return no('先完成右下这一步，或按 Esc 返回');
+        if (kit.ask) return no(keyed('先完成右下这一步，或按 Esc 返回', '先完成右边这一步，或点「返回」'));
         if (e.key === 'F7') return void parkFlow();
         if (e.key !== 'F6' && e.key !== 'F8') return no(`${e.key} 在这一页没有用`, '看底下的快捷键：F6 结束计时、F7 新生乐园门票、F8 撤单');
         if (!sel) return no('先选一台在用的（↑↓←→）');
@@ -784,7 +786,7 @@ export function LeisureDeskPage() {
           {/* 一个台位都没有时不出空的页签行 */}
           {types.length > 0 && (
             <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-line px-4 py-2">
-              <div role="tablist" aria-label="娱乐类别" className="flex flex-wrap gap-1" data-testid="leisure-tabs">
+              <div role="tablist" aria-label="娱乐类别" className="scroll-thin flex max-w-full min-w-0 gap-1 overflow-x-auto overscroll-x-contain [&>*]:shrink-0" data-testid="leisure-tabs">
                 {types.map((t) => {
                   const list = all.filter((s) => s.businessType === t);
                   return (
@@ -808,7 +810,7 @@ export function LeisureDeskPage() {
                 })}
               </div>
               {types.length > 1 && (
-                <span className="text-[12px] text-ink-3">
+                <span className="text-[12px] text-ink-3 nokeys:hidden">
                   <Kbd>Tab</Kbd> 换一类
                 </span>
               )}
@@ -871,7 +873,8 @@ export function LeisureDeskPage() {
                     onPick={() => {
                       setSelId(s.id);
                       if (waiting) blocked();
-                      inputRef.current?.focus();
+                      // iPad：点台不弹软键盘（要刷手牌时再点输入框）
+                      if (!noKeys()) inputRef.current?.focus();
                     }}
                   />
                 ))}
@@ -922,13 +925,19 @@ export function LeisureDeskPage() {
             />
           </div>
           <ReaderStatusLine message={readerMsg} className="mt-2 py-1.5" />
-          <div className="mt-2 hidden flex-wrap items-center gap-1.5 md:flex" data-testid="leisure-keys">
+          <div
+            className="scroll-thin mt-2 hidden flex-wrap items-center gap-1.5 md:flex pointer-coarse:flex-nowrap pointer-coarse:overflow-x-auto pointer-coarse:overscroll-x-contain pointer-coarse:py-1.5 pointer-coarse:[&>*]:shrink-0"
+            data-testid="leisure-keys"
+          >
             {KEYS.map((k) => (
               <button
                 key={k.key}
                 type="button"
                 onClick={() => window.dispatchEvent(new KeyboardEvent('keydown', { key: k.key, bubbles: true }))}
-                className="tap relative flex h-8 items-center gap-1.5 rounded-full border border-line bg-card px-2.5 text-[12.5px] font-semibold text-ink-2 hover:border-line-strong"
+                className={cn(
+                  'tap relative flex h-8 items-center gap-1.5 rounded-full border border-line bg-card px-2.5 text-[12.5px] font-semibold text-ink-2 hover:border-line-strong',
+                  'keysOnly' in k && 'nokeys:hidden',
+                )}
               >
                 <Kbd>{'label' in k ? k.label : k.key}</Kbd> {k.name}
               </button>
@@ -942,7 +951,7 @@ export function LeisureDeskPage() {
               <p className="text-[14px] font-bold">
                 结果待确认 · {waiting.tagCodes.join('、')} {waiting.summary}
               </p>
-              <p className="mb-2 text-[12.5px] text-ink-2">网络断了，没收到结果。原编号已存在本机；这一步处理完之前不能做别的写操作。按 Esc 先收起。</p>
+              <p className="mb-2 text-[12.5px] text-ink-2">网络断了，没收到结果。原编号已存在本机；这一步处理完之前不能做别的写操作。{keyed('按 Esc 先收起。', '')}</p>
               <PendingPanel
                 op={waitOp}
                 onResolved={(u) => {
@@ -966,7 +975,7 @@ export function LeisureDeskPage() {
           {!kit.ask && parkWaiting && !pendHidden && (
             <div className="max-h-[45vh] overflow-y-auto rounded-[14px] border border-yuzu bg-card px-3.5 py-3 shadow-lift" data-testid="leisure-park-pending">
               <p className="text-[14px] font-bold">结果待确认 · {parkWaiting.summary}</p>
-              <p className="mb-2 text-[12.5px] text-ink-2">网络断了，没收到结果。原编号已存在本机；这一步处理完之前不能做别的写操作。按 Esc 先收起。</p>
+              <p className="mb-2 text-[12.5px] text-ink-2">网络断了，没收到结果。原编号已存在本机；这一步处理完之前不能做别的写操作。{keyed('按 Esc 先收起。', '')}</p>
               <PendingPanel op={parkOp} onResolved={(r) => say(`新生乐园门票那一笔核对过了：已经生效`, `手牌 ${r.tagCode} · 随门票结`, null)} />
               {parkOp.state.phase === 'error' && <Notice tone="error" title={parkOp.state.message} className="mt-2" />}
             </div>

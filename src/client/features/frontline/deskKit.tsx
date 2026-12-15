@@ -6,6 +6,7 @@
 import { useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from 'react';
 import { cn } from '../../lib/utils';
 import { Kbd } from '../../components/ui';
+import { noKeys } from '../../lib/keysMode';
 
 export type AskOpt = { label: string; sub?: string; value: string };
 export type Ask = {
@@ -48,6 +49,8 @@ export function useAsk(inputRef: RefObject<HTMLInputElement | null>) {
       setAsk({ ...a, resolve });
       window.clearTimeout(focusTimer.current);
       focusTimer.current = window.setTimeout(() => {
+        // iPad（不用快捷键）：有选项可点的就不把光标放进输入框，免得弹出软键盘盖住选项；要敲字的照样放进去
+        if (noKeys() && a.options?.length) return;
         inputRef.current?.focus();
         // 已经敲了字（读卡器、手快的人在聚焦之前敲的）就不再全选，免得下一个字把敲了的换掉
         if (a.initial && fresh.current) inputRef.current?.select();
@@ -136,7 +139,7 @@ export function AskPanel({ kit, className }: { kit: ReturnType<typeof useAsk>; c
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
         <span className="text-[14px] font-bold">{ask.title}</span>
         <span className="whitespace-pre-line text-[13px] text-ink-2">{ask.prompt}</span>
-        <span className="ml-auto text-[12px] text-ink-3">
+        <span className="ml-auto text-[12px] text-ink-3 nokeys:hidden">
           {ask.options?.length ? (
             <>
               <Kbd>↑</Kbd> <Kbd>↓</Kbd> 或数字键选 ·{' '}
@@ -144,6 +147,24 @@ export function AskPanel({ kit, className }: { kit: ReturnType<typeof useAsk>; c
           ) : null}
           <Kbd>Enter</Kbd> 确定 · <Kbd>Esc</Kbd> 返回
         </span>
+        {/* iPad 没有回车、Esc 键：给两个按钮（有选项的直接点选项，不另给「确定」） */}
+        {noKeys() && (
+          <span className="ml-auto flex gap-1.5" data-testid="ask-touch">
+            {!ask.options?.length && (
+              <button type="button" onClick={kit.enter} className="tap relative h-10 touch-manipulation rounded-[10px] bg-pine px-4 text-[14px] font-semibold text-paper">
+                确定
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => done(null)}
+              className="tap relative h-10 touch-manipulation rounded-[10px] border border-line bg-paper-2 px-4 text-[14px] font-semibold text-ink-2"
+              data-testid="ask-back"
+            >
+              返回
+            </button>
+          </span>
+        )}
       </div>
       {!!ask.options?.length && (
         <div className="mt-2 flex flex-wrap gap-1.5">
@@ -152,7 +173,10 @@ export function AskPanel({ kit, className }: { kit: ReturnType<typeof useAsk>; c
               key={o.value}
               type="button"
               onClick={() => done(o.value)}
-              className={cn('flex min-h-9 items-center gap-2 rounded-[10px] border px-3 py-1 text-left text-[13px]', i === cur && !text ? 'border-pine bg-pine-tint' : 'border-line bg-paper-2')}
+              className={cn(
+                'tap relative flex min-h-9 touch-manipulation items-center gap-2 rounded-[10px] border px-3 py-1 text-left text-[13px]',
+                i === cur && !text ? 'border-pine bg-pine-tint' : 'border-line bg-paper-2',
+              )}
             >
               <span className="num text-ink-3">{i + 1}</span>
               <span>
