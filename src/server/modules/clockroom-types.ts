@@ -1,7 +1,44 @@
-// 钟房挂账建钟单的参数类型（从 clockroom.ts 搬出来：那个文件超过 1500 行；clockroom.ts 照旧重新导出，调用方不用改）。
+// 钟房挂账建钟单的参数类型与路由输入校验（从 clockroom.ts 搬出来：那个文件接近 1500 行；clockroom.ts 照旧重新导出，调用方不用改）。
 
+import { z } from 'zod';
 import type { PriceTier } from '@shared/catalog';
-import type { CallType } from '@shared/technicians';
+import { EXTEND_MODES, type ExtendMode } from '@shared/clockroom';
+import { CALL_TYPES, type CallType } from '@shared/technicians';
+import { positiveCents } from '../lib/validate';
+
+const optId = () =>
+  z
+    .number()
+    .int()
+    .positive()
+    .nullish()
+    .transform((v) => v ?? undefined);
+
+export const DispatchInput = z.object({
+  clientKey: z.uuid('缺少有效的操作编号，请刷新页面后重试'),
+  visitId: z.number().int().positive(),
+  itemId: z.number().int().positive(),
+  tier: z.enum(['standard', 'professional', 'premium']).optional(),
+  quantity: z.number().int().min(1, '钟数至少为 1').max(9, '一次最多派 9 个钟'),
+  technicianId: z.number().int().positive(),
+  callType: z.enum(CALL_TYPES),
+  startNow: z.boolean().default(true),
+  /** 12.08 第 2 批：泡池派的（门店开着准备期时先进「准备中」，确认到岗才上钟） */
+  prep: z.boolean().optional(),
+  skipReason: z.string().trim().max(100, '原因最多 100 字').optional(),
+  /** 服务的房间（v0.7.16，可不选）；不带时与升级前的请求完全相同（幂等摘要不变） */
+  spaceId: optId(),
+  /** 预约到店派钟（8.0.8，A04）；不带时与升级前的请求完全相同（幂等摘要不变） */
+  bookingId: optId(),
+  expectedTotal: positiveCents('本次合计'),
+});
+
+export const ExtendInput = z.object({
+  clientKey: z.uuid('缺少有效的操作编号，请刷新页面后重试'),
+  quantity: z.number().int().min(1, '加钟至少 1 个').max(9, '一次最多加 9 个钟'),
+  extendMode: z.enum(EXTEND_MODES, '加钟方式应为加单钟或加双钟').optional(),
+  expectedTotal: positiveCents('本次合计'),
+});
 
 export interface SessionPostOptions {
   /** 加钟：明细挂到这张上钟中的钟单 */
@@ -45,4 +82,8 @@ export interface SessionLine {
   quantity: number;
   technicianId: number;
   callType: CallType;
+  /** 加钟明细的计划总时长（分钟，如双钟加单钟为半时长）；缺省时按项目时长 × 数量 */
+  plannedMinutes?: number;
+  /** 单双钟加钟选择（记录日志用） */
+  extendMode?: ExtendMode;
 }

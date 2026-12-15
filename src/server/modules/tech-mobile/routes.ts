@@ -9,6 +9,7 @@ import type { Deps } from '../../lib/context';
 import { idParam, parse } from '../../lib/validate';
 import { bindMyDevice, decideRebindRequest, deviceMetaFromHeaders, listAdminRebindRequests, submitRebindRequest, withdrawMyRebindRequest } from './devices';
 import {
+  acceptMyDispatch,
   BookingFilterQuery,
   CommissionPeriodQuery,
   confirmMyBooking,
@@ -16,6 +17,7 @@ import {
   getMyCommission,
   getTechMobileDashboard,
   listMyBookings,
+  listMyPendingDispatches,
   listMyReminders,
   listMySessions,
   requireBoundTechnician,
@@ -96,6 +98,17 @@ export function registerTechMobileRoutes(app: FastifyInstance, deps: Deps) {
   // 技师本人婉拒预约 → 原因回传钟房重新指派
   app.post('/api/tech-mobile/bookings/:id/decline', { preHandler: useGuard }, async (req) =>
     declineMyBooking(deps, req.actor, parse(idParam, req.params).id, req.body, deviceMetaFromHeaders(req), req.ip),
+  );
+
+  // 开房派单 5 分钟占屏接钟列表（供汤崎 OA 技师手机端轮询与震动提示）
+  app.get('/api/tech-mobile/dispatches/pending', { preHandler: useGuard }, async (req) => {
+    const { tech } = await requireBoundTechnician(sql, req.actor, deviceMetaFromHeaders(req));
+    return listMyPendingDispatches(sql, tech);
+  });
+
+  // 技师本人点击「立即接钟」（取消 5 分钟占屏弹窗并开始 10 分钟包房终端起钟倒计时）
+  app.post('/api/tech-mobile/dispatches/:id/accept', { preHandler: useGuard }, async (req) =>
+    acceptMyDispatch(deps, req.actor, parse(idParam, req.params).id, req.body, deviceMetaFromHeaders(req), req.ip),
   );
 
   // 本人钟单（今日或指定营业日）

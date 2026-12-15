@@ -69,7 +69,9 @@ export function PerMinuteEditor({ value, onChange, techItems, disabled }: { valu
   return (
     <div className="space-y-4" data-testid="per-minute-editor">
       <div className="flex flex-wrap items-center gap-2">
-        <p className="mr-auto text-[12.5px] text-ink-3">提成 = 实际分钟 × 板块单价（资深档用资深价，专业档与只有一个价的用专业价）；点钟、扩钟不另加钱，扩钟到「扩钟提成」页签确认金额。</p>
+        <p className="mr-auto text-[12.5px] text-ink-3">
+          提成 = 实际分钟 × 板块单价（资深档用资深价，专业档与单价项目用专业价）；点钟不另加钱，如有扩钟再额外加上下方「扩钟提成」并到「扩钟提成」页签确认金额。
+        </p>
         {!disabled && (
           <Button size="sm" variant="secondary" onClick={preset} data-testid="per-minute-preset">
             按正式表填好

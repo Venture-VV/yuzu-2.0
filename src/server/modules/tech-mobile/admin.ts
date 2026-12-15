@@ -36,6 +36,7 @@ const SettingsPatchInput = z.object({
   allowDispute: z.boolean().optional(),
   notifyOnDispatch: z.boolean().optional(),
   notifyOnBooking: z.boolean().optional(),
+  dispatchAcceptEnabled: z.boolean().optional(),
 });
 
 const TechIdParam = z.object({ technicianId: z.coerce.number().int().positive() });
