@@ -1,4 +1,5 @@
 // 按实际时间补录纸质单（R1.9，店主 2026-10-29 决定要做；细则待确认，见 docs/PENDING_DECISIONS.md）
+import { zonedParts } from './business-date';
 
 /** 只能补录这么多小时以内的业务 */
 export const BACKFILL_WINDOW_HOURS = 48;
@@ -32,14 +33,10 @@ export const backfillText = (m: BackfillMark) => (m.issuerName ? `补单 · 出�
 
 /**
  * 补单（8.2.3）没填单号时记的单号：BD-月日-时分（backfill_entries 的单号只许字母、数字、短横线）。
- * 页面上按这台电脑的时间；服务端（8.3.43 房态补单）传门店时区，不看服务器进程的时区
+ * 按门店时区（页面传 displayTimeZone()，服务端传 config.timezone），不看这台电脑、服务器进程的时区（docs/CONVENTIONS.md 第 7 节）
  */
-export function supplementSlipNo(at: Date, timeZone?: string): string {
-  if (timeZone) {
-    const parts = new Intl.DateTimeFormat('en-GB', { timeZone, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(at);
-    const get = (t: string) => parts.find((x) => x.type === t)?.value ?? '00';
-    return `BD-${get('month')}${get('day')}-${get('hour')}${get('minute')}`;
-  }
-  const p = (n: number) => String(n).padStart(2, '0');
-  return `BD-${p(at.getMonth() + 1)}${p(at.getDate())}-${p(at.getHours())}${p(at.getMinutes())}`;
+export function supplementSlipNo(at: Date, timeZone: string): string {
+  const p = zonedParts(at, timeZone);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `BD-${pad(p.month)}${pad(p.day)}-${pad(p.hour)}${pad(p.minute)}`;
 }

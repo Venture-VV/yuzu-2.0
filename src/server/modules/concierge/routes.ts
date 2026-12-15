@@ -14,6 +14,8 @@ import { maskUnservedPhone, nativeMemberSummary, nativeRevision, searchNativeMem
 import { nativeSpending } from './spending';
 import { registerConciergeInsightsRoutes } from './insights';
 import { registerConciergePraiseRoutes } from './praise';
+import { zonedTime } from '@shared/business-date';
+import { shiftDate } from '@shared/labels';
 const object = (v: unknown): Record<string, any> => {
   if (!v || typeof v !== 'object' || Array.isArray(v)) throw new WorkspaceError('请求格式不正确');
   return v as Record<string, any>;
@@ -144,8 +146,9 @@ export function registerConciergeRoutes(app: FastifyInstance, deps: Deps) {
         from = text(q.from, 10),
         to = text(q.to, 10);
       for (const d of [from, to]) if (d && (!/^\d{4}-\d\d-\d\d$/.test(d) || !Number.isFinite(Date.parse(d)))) throw new WorkspaceError('日期筛选不正确');
-      const start = from ? new Date(from + 'T00:00:00+08:00').toISOString() : null,
-        end = to ? new Date(Date.parse(to + 'T00:00:00+08:00') + 86400000).toISOString() : null;
+      // 起止按门店时区的零点（不写死 +08:00，docs/CONVENTIONS.md 第 7 节）
+      const start = from ? zonedTime(from, 0, 0, deps.config.timezone).toISOString() : null,
+        end = to ? zonedTime(shiftDate(to, 1), 0, 0, deps.config.timezone).toISOString() : null;
       const [upper] = await sql`SELECT coalesce(max(id),0)::text AS id FROM audit_logs`;
       let cursor = upper!.id;
       const cell = (v: unknown) => {

@@ -39,7 +39,7 @@ import { isUniqueViolation } from '../../db';
 import { guard } from '../../auth/guard';
 import { writeAudit } from '../../lib/audit';
 import type { Actor, Deps } from '../../lib/context';
-import { todayIn } from '../../lib/dates';
+import { storeTimeZone, todayIn } from '../../lib/dates';
 import { conflict, forbidden, notFound, unprocessable } from '../../lib/errors';
 import { hashRequest } from '../../lib/idempotency';
 import { nextDocNo, setTxTimeouts } from '../../lib/tx';
@@ -515,7 +515,7 @@ registerHooks('supplier_admission', {
   beforeSubmit: async (tx, doc) => {
     const s = await loadSupplier(tx, supplierIdOf(doc), true);
     if (s.status !== 'pending' && !(s.status === 'reviewing' && s.admissionDocId === doc.id)) throw conflict('GF_SUPPLIER_STATUS', '供应商不在「待准入」，不能提交入库');
-    const missing = qualificationProblems(s.categories, s.qualifications, new Date().toISOString().slice(0, 10));
+    const missing = qualificationProblems(s.categories, s.qualifications, todayIn(storeTimeZone()));
     if (missing.length) throw unprocessable('GF_QUALIFICATION', `资料不全：${missing.join('；')}`, { missing });
     if (!s.bankAccount || !s.accountName) throw unprocessable('GF_QUALIFICATION', '请先填收款账户（开户行、账号、账户名）');
     await tx`UPDATE gf_suppliers SET status = 'reviewing', admission_doc_id = ${doc.id}, updated_at = now() WHERE id = ${s.id}`;

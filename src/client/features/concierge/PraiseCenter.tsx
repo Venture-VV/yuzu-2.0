@@ -6,7 +6,7 @@ import { ArrowRight, Award, ChevronLeft, ChevronRight, Crown, Heart, ImagePlus, 
 import { Dialog } from '../../components/Overlay';
 import { Button, Field, Input, Select, Textarea } from '../../components/ui';
 import { api } from '../../lib/api';
-import { uuid } from '../../lib/utils';
+import { displayTimeZone, uuid } from '../../lib/utils';
 import type { PraiseCenterData, PraisePage, PraiseRanking, PraiseRecord, PraiseStaff } from '@shared/concierge/praise-types';
 import type { Member, Upload, WorkspaceData } from './types';
 import { conciergeFetch } from './api';
@@ -471,7 +471,7 @@ export function PraiseCenter({ data, busy, saveError, onMutate }: Props) {
         <PraiseDetail
           key={recordId}
           id={recordId}
-          timezone={center.data?.timezone || 'Asia/Shanghai'}
+          timezone={center.data?.timezone || displayTimeZone()}
           canManage={Boolean(center.data?.canManage)}
           busy={busy}
           saveError={saveError}

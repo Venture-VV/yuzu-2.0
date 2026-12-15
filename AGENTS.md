@@ -11,7 +11,7 @@
 | --- | --- |
 | 分工、范围、交接 | [协作](docs/COLLAB.md) · [跨机器](docs/WORKSPACE.md) · [路线图 §7](docs/ROADMAP.md) · [待确认](docs/PENDING_DECISIONS.md) |
 | 事务、计费、迁移 | [锁顺序](docs/LOCKING.md) · [开发约定](docs/CONVENTIONS.md) · [商品与 SKU](docs/PRODUCT_LIBRARY.md) · `yuzu-write-path`、`yuzu-charge-rule`、`yuzu-migration` |
-| 页面与设备 | [目标设备](docs/DEVICES.md) · [设计](docs/DESIGN.md) · [界面规范](docs/UI_V8016.md) · [界面实作](docs/UI_CRAFT.md) · `yuzu-ui` |
+| 页面与设备 | [目标设备](docs/DEVICES.md) · [设计](docs/DESIGN.md) · [界面规范](docs/UI_V8016.md) · [界面实作](docs/UI_CRAFT.md) · `yuzu-ui` · `yuzu-time` |
 | 开发、验证、CI | [命令](docs/COMMANDS.md) · [测试](docs/TESTING.md) · [验证规则](docs/VERIFICATION.md) · [治理基线](docs/GOVERNANCE.md) |
 | 审查、合并、发布 | [审查](docs/REVIEW.md) · [合并列车](docs/MERGE_FLOW.md) · [发布记录](docs/releases/README.md) · [环境](docs/RELEASE_V800.md) |
 | 进化线、技能 | [进化](docs/EVOLUTION.md) · 开工先跑 `npm run evolve:preflight` · [技能](docs/SKILLS.md) · 台账 #441、#467 |
@@ -50,6 +50,7 @@
 - 金额用整数分，库存数量用整数千分之一。钱包是唯一储值账本。单据、余额、流水同事务，已生效记录只追加，纠错走撤销、作废、冲销并记原因与经办人。
 - 写前先读锁顺序总则与模块规则。操作编号、行锁、约束共同兜底。收款先共享锁定未交班的经办班次，入账前已交班则整笔拒绝。事务里每条查询都 `await`，不等外部调用或长计算。
 - **结果待确认**。发送前保存并读回操作编号与原请求，存不了就不发。超时、断网、5xx 或回包中断时查回，未查到或重提遭拒仍可能已生效。只可原样重提，或按业务类型和权限在服务端确认作废原编号后重填。
+- 门店时间以门店系统的钟和门店时区（`APP_TIMEZONE`）为准：页面交给门店系统核对的时刻用 `serverNowMs()`，日子与钟点显式传时区，不按设备或进程的时区取。见[开发约定 §7](docs/CONVENTIONS.md) 与 `yuzu-time`。
 - 迁移只增不改。先去 [#384](https://github.com/tiebanyinshi/yuzu-2.0/issues/384) 占号，再登记路线图 §7。约束增量追加、索引、注释、字典及模块登记遵守[开发约定](docs/CONVENTIONS.md)。
 
 ## Review guidelines

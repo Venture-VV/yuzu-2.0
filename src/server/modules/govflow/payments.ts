@@ -36,8 +36,9 @@ import { NOT_EMPLOYEE_ROLES } from '../oa/org';
 import { docScope, everApproved, insertDoc, latestFlow, loadDoc, loadMembers, registerHooks, rolesOf, submitFlow, type DocRow } from './engine';
 import { inLibrary } from './supply';
 import { templateFor } from './types';
+import { DEFAULT_STORE_TIMEZONE } from '@shared/business-date';
 
-let TZ = 'Asia/Shanghai';
+let TZ = DEFAULT_STORE_TIMEZONE;
 const uuid = z.uuid('缺少有效的操作编号，请刷新页面后重试');
 const yuan = (c: number) => `¥${formatAmount(c)}`;
 
@@ -66,7 +67,7 @@ async function dupInvoice(tx: Tx, accounts: string[], invoiceNo: string, exclude
 }
 
 async function holidays(db: Db) {
-  const rows = await db<{ day: string; kind: 'holiday' | 'workday' }[]>`SELECT day::text AS day, kind FROM oa_holidays WHERE day >= current_date - 7`;
+  const rows = await db<{ day: string; kind: 'holiday' | 'workday' }[]>`SELECT day::text AS day, kind FROM oa_holidays WHERE day >= ${todayIn(TZ)}::date - 7`;
   return new Map(rows.map((r) => [r.day, r.kind]));
 }
 

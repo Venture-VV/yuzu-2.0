@@ -27,6 +27,7 @@ import { api, ApiError, errorMessage, UncertainError } from '../../lib/api';
 import { sendErpOp, useErpPending } from '../../lib/erpPending';
 import { useSession } from '../../lib/session';
 import { useDebounced } from '../../lib/useDebounced';
+import { storeToday } from '../../lib/storeTime';
 import { cn, uuid } from '../../lib/utils';
 import { DataTable, type DataColumn } from '../../components/DataTable';
 import { ErpPendingPanel } from '../../components/ErpPendingPanel';
@@ -41,10 +42,7 @@ import { JobTitlesCard, StaffOverwriteDialog, useJobTitles } from './OrgJobs';
 
 const ORG_KEY = ['oa', 'org'] as const;
 const ORG_PENDING_TYPES = ['oa_staff_import', 'oa_org_dept_create', 'oa_org_layout'] as const;
-const localToday = () => {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-};
+const localToday = () => storeToday();
 
 export function OrgSection() {
   const q = useQuery({ queryKey: ORG_KEY, queryFn: () => api.get<OrgOverview>('/api/oa/org') });

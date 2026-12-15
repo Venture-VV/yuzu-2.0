@@ -17,6 +17,7 @@ import { isStoreWorkPage, useStoreNavItems } from '../../components/storeNav';
 import { useDesignSlot } from '../../lib/design';
 import { homeIsEmenu, homeIsRoomTerminal } from '../../lib/landing';
 import { useCan, useSession } from '../../lib/session';
+import { storeParts } from '../../lib/storeTime';
 import { cn } from '../../lib/utils';
 import { NotificationBell } from '../oa/Notifications';
 import { useErpAccess } from '../erp/access';
@@ -165,7 +166,7 @@ function PortalTopBar() {
 }
 
 function greeting(): string {
-  const h = new Date().getHours();
+  const h = storeParts().hour;
   if (h < 5) return '夜深了';
   if (h < 11) return '早上好';
   if (h < 13) return '中午好';

@@ -2,6 +2,9 @@
 // 页面与服务端共用的类型与纯计算——客人提醒（需求 2）、提成人 / 扩钟人（需求 3）、VIP 队列的先后（需求 6）、
 // 待清房均匀分配（需求 7）、排房 / 下单 / 提醒 / 清扫记录（需求 9）。不连数据库，秒级用例 tests/room-desk-1211-unit.test.ts 核对。
 
+import { calendarDateOf, zonedTime } from './business-date';
+import { shiftDate } from './labels';
+
 // ───────────────────────── 需求 2 客人提醒 ─────────────────────────
 
 export const REMINDER_STATUSES = ['scheduled', 'notified', 'done', 'cancelled'] as const;
@@ -38,9 +41,9 @@ export interface RoomReminderView {
  * 敲的提醒时间 → 什么时刻（毫秒）。认三种写法：
  *   「7:30」「07:30」「0730」「7点30」「7点」：今天这个钟点，已经过了就是明天；
  *   「+30」「30分钟后」：从现在起多少分钟以后（1–600）。
- * 按这台设备的时区算（门店的电脑就是门店时区）。看不懂、超出范围的给出原因
+ * 钟点按门店时区算（timeZone：页面传 displayTimeZone()；不按这台设备自己的时区，docs/CONVENTIONS.md 第 7 节）。看不懂、超出范围的给出原因
  */
-export function parseRemindAt(raw: string, nowMs: number): { at: number } | { error: string } {
+export function parseRemindAt(raw: string, nowMs: number, timeZone: string): { at: number } | { error: string } {
   const s = raw.replace(/\s+/g, '').replace(/：/g, ':');
   if (!s) return { error: '写几点提醒，例如 7:30，或 +30（30 分钟以后）' };
   const rel = /^\+(\d{1,3})$/.exec(s) ?? /^(\d{1,3})分钟?后$/.exec(s);
@@ -54,10 +57,9 @@ export function parseRemindAt(raw: string, nowMs: number): { at: number } | { er
   const h = Number(hm[1]);
   const m = hm[2] === undefined ? 0 : Number(hm[2]);
   if (h > 23 || m > 59) return { error: '钟点写 0:00–23:59' };
-  const d = new Date(nowMs);
-  d.setHours(h, m, 0, 0);
-  if (d.getTime() <= nowMs) d.setDate(d.getDate() + 1);
-  return { at: d.getTime() };
+  const today = calendarDateOf(nowMs, timeZone);
+  const at = zonedTime(today, h, m, timeZone).getTime();
+  return { at: at > nowMs ? at : zonedTime(shiftDate(today, 1), h, m, timeZone).getTime() };
 }
 
 /** 提醒在页面上怎么标：还没到点 / 快到了（10 分钟内）/ 到点了还没人处理（待处理，标红） */

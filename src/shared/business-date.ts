@@ -1,5 +1,26 @@
 // 营业日口径（待确认）：营业日在每天 startHour 点切换。
 // 例如 startHour = 6 时，10月26日凌晨 02:00 的业务仍记入 10月25日 营业日。
+//
+// 时间与时区（docs/CONVENTIONS.md 第 7 节，店主 2026-12-15）：门店的日期、钟点一律按门店时区算，时区显式传进来
+// （服务端 config.timezone，页面 lib/storeTime 的 displayTimeZone()），不按服务器进程、设备自己的时区
+// （getHours / setHours / toISOString().slice(0, 10) 当今天 / 写死 +08:00 这些写法 npm run check:code 会拦）。
+
+/** 门店时区的缺省值（APP_TIMEZONE 没写时）。全仓库只在这里写这个名字（npm run check:code 查）：服务端用 config.timezone，页面用 displayTimeZone() */
+export const DEFAULT_STORE_TIMEZONE = 'Asia/Shanghai';
+
+/**
+ * 是不是认得的时区名（IANA 名，例如 Asia/Shanghai、Etc/GMT-8；写错的 Intl 会抛 RangeError）。
+ * 「+08:00」这种光写偏移的不收：浏览器、Node 认，数据库的 AT TIME ZONE 却按 POSIX 当成西八区，两边差 16 小时
+ */
+export function isValidTimeZone(timeZone: string): boolean {
+  if (!/^[A-Za-z][A-Za-z_]*(?:\/[A-Za-z0-9_+-]+)*$/.test(timeZone)) return false;
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone });
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 const formatters = new Map<string, Intl.DateTimeFormat>();
 
@@ -86,17 +107,85 @@ function zoneOffsetMs(at: Date, timeZone: string): number {
 
 /** 某个营业日开始的时刻（门店时区当天 startHour 点），例如 2026-11-27 → 2026-11-27 06:00（北京时间） */
 export function businessDayStart(date: string, timeZone: string, startHour: number): Date {
-  const [y, m, d] = date.split('-').map(Number) as [number, number, number];
-  const wall = Date.UTC(y, m - 1, d, startHour);
-  const first = wall - zoneOffsetMs(new Date(wall), timeZone);
-  // 夏令时切换附近按换算后的时刻再校正一次（中国无夏令时，这里只为通用）
-  return new Date(wall - zoneOffsetMs(new Date(first), timeZone));
+  return zonedTime(date, startHour, 0, timeZone);
 }
 
 const plusDays = (isoDate: string, days: number) => {
   const [y, m, d] = isoDate.split('-').map(Number) as [number, number, number];
   return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
 };
+
+/** 门店时区里某一刻的年、月（1–12）、日、时（0–23）、分、秒、星期（0 = 星期日） */
+export interface ZonedParts {
+  year: number;
+  month: number;
+  day: number;
+  hour: number;
+  minute: number;
+  second: number;
+  weekday: number;
+}
+
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const partFormatters = new Map<string, Intl.DateTimeFormat>();
+
+/** 门店时区里这一刻的年月日时分秒与星期（代替 getFullYear / getMonth / getDate / getHours / getMinutes / getDay，那几个按进程或设备的时区） */
+export function zonedParts(at: Date | number, timeZone: string): ZonedParts {
+  let f = partFormatters.get(timeZone);
+  if (!f) {
+    f = new Intl.DateTimeFormat('en-US', {
+      timeZone,
+      hourCycle: 'h23',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      weekday: 'short',
+    });
+    partFormatters.set(timeZone, f);
+  }
+  const p = Object.fromEntries(f.formatToParts(typeof at === 'number' ? new Date(at) : at).map((x) => [x.type, x.value]));
+  return {
+    year: Number(p.year),
+    month: Number(p.month),
+    day: Number(p.day),
+    hour: Number(p.hour),
+    minute: Number(p.minute),
+    second: Number(p.second),
+    weekday: WEEKDAYS.indexOf(p.weekday ?? ''),
+  };
+}
+
+const pad2 = (n: number) => String(n).padStart(2, '0');
+
+/** 门店时区里这一刻是哪天（YYYY-MM-DD，零点切换的自然日；按营业日算的用 businessDateOf）。「今天」= calendarDateOf(现在, 时区)，不用 toISOString().slice(0, 10)（那是 UTC 的日子，北京时间 0–8 点会是昨天） */
+export function calendarDateOf(at: Date | number, timeZone: string): string {
+  return businessDateOf(typeof at === 'number' ? new Date(at) : at, timeZone, 0);
+}
+
+/** 门店时区里这一刻的钟点「HH:MM」 */
+export function clockTextOf(at: Date | number, timeZone: string): string {
+  const p = zonedParts(at, timeZone);
+  return `${pad2(p.hour)}:${pad2(p.minute)}`;
+}
+
+/** 门店时区在这一刻相对 UTC 的偏移，写成「+08:00」（显示、拼 ISO 时刻用；不写死 +08:00） */
+export function offsetTextOf(at: Date | number, timeZone: string): string {
+  const min = Math.round(zoneOffsetMs(typeof at === 'number' ? new Date(at) : at, timeZone) / 60_000);
+  const abs = Math.abs(min);
+  return `${min < 0 ? '-' : '+'}${pad2(Math.floor(abs / 60))}:${pad2(abs % 60)}`;
+}
+
+/** 门店时区里某天（YYYY-MM-DD）某时某分是哪一刻：zonedTime('2026-12-15', 7, 30, 时区)。代替 setHours / setDate */
+export function zonedTime(date: string, hour: number, minute: number, timeZone: string): Date {
+  const [y, m, d] = date.split('-').map(Number) as [number, number, number];
+  const wall = Date.UTC(y, m - 1, d, hour, minute);
+  const first = wall - zoneOffsetMs(new Date(wall), timeZone);
+  // 夏令时切换附近按换算后的时刻再校正一次（中国无夏令时，这里只为通用）
+  return new Date(wall - zoneOffsetMs(new Date(first), timeZone));
+}
 
 /**
  * 赠金到期时刻（店主 #2，口径待确认）：有效期 N 天 = 从充值的营业日算起共 N 个营业日可用，

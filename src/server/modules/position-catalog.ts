@@ -20,6 +20,7 @@ import { badRequest, conflict, notFound } from '../lib/errors';
 import { lockSettings } from '../lib/rule-settings';
 import { parse } from '../lib/validate';
 import { buildWorkbook, type WbSheet } from '../lib/xlsx';
+import { todayIn } from '../lib/dates';
 
 const PERMISSION_ENUM = z.enum(ALL_PERMISSIONS as [Permission, ...Permission[]], '有不认识的权限，请刷新页面后重试');
 const SaveInput = z.object({
@@ -203,7 +204,7 @@ export function registerPositionCatalogRoutes(app: FastifyInstance, deps: Deps) 
   app.get('/api/admin/position-catalog', read, async () => positionCatalog(deps.sql));
   app.get('/api/admin/position-catalog/export', read, async (_req, reply) => {
     const buf = await positionCatalogWorkbook(deps.sql);
-    const day = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+    const day = todayIn(deps.config.timezone).replace(/-/g, '');
     attachment(reply, `分部门岗位职权配置-${day}.xlsx`, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     return reply.send(buf);
   });

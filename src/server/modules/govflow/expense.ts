@@ -40,8 +40,9 @@ import { idParam, parse } from '../../lib/validate';
 import { NOT_EMPLOYEE_ROLES } from '../oa/org';
 import { insertDoc, latestFlow, loadDoc, registerHooks, rolesOf, submitFlow, type NewDoc } from './engine';
 import { templateFor } from './types';
+import { DEFAULT_STORE_TIMEZONE } from '@shared/business-date';
 
-let TZ = 'Asia/Shanghai';
+let TZ = DEFAULT_STORE_TIMEZONE;
 const uuid = z.uuid('缺少有效的操作编号，请刷新页面后重试');
 const monthOf = (day: string) => `${day.slice(0, 7)}-01`;
 const nextMonth = (month: string) => {
@@ -55,7 +56,7 @@ const addDays = (day: string, n: number) => {
   return d.toISOString().slice(0, 10);
 };
 async function holidays(db: Db) {
-  const rows = await db<{ day: string; kind: 'holiday' | 'workday' }[]>`SELECT day::text AS day, kind FROM oa_holidays WHERE day >= current_date - 60`;
+  const rows = await db<{ day: string; kind: 'holiday' | 'workday' }[]>`SELECT day::text AS day, kind FROM oa_holidays WHERE day >= ${todayIn(TZ)}::date - 60`;
   return new Map(rows.map((r) => [r.day, r.kind]));
 }
 /** 在途 + 通过的同类事项（没撤回、最近一轮没驳回） */

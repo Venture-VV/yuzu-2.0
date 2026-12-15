@@ -4,16 +4,19 @@ import type { Receipt, Payment, TeamUser, ReceiptItem } from '@shared/concierge/
 import { applyCatalogMatches, normalizeReceiptPaymentMethod as paymentMethod, reviewReceipt } from '@shared/concierge/receipt-review';
 import { text, dateTime, optionalAmount, amountCents, idList, receiptItems, receiptTotals, receiptDetails, receiptReview, objectField, WorkspaceError, uuid } from './validation';
 import { requireMember, readCatalog } from './store';
+import { dateIn, storeTimeZone } from '../../lib/dates';
 async function findRecordUpload(db: Db, id: string) {
   const [r] = await db`SELECT id FROM concierge_uploads WHERE id=${uuid(id)}::uuid`;
   return r;
 }
+/** 小票是门店时区的哪一天（同一天、同店、同号的已确认小票算重复）；不写死 +8 小时（docs/CONVENTIONS.md 第 7 节） */
+const receiptDayOf = (occurredAt: string) => dateIn(occurredAt, storeTimeZone());
 async function findReceipt(db: Db, id: string) {
   const [r] = await db`SELECT data FROM concierge_records WHERE id=${uuid(id)}::uuid AND kind='receipt'`;
   return r;
 }
 async function findConfirmedReceipt(db: Db, id: string, number: string, store: string, occurredAt: string, kind: string) {
-  const day = new Date(Date.parse(occurredAt) + 8 * 3600000).toISOString().slice(0, 10);
+  const day = receiptDayOf(occurredAt);
   const [r] =
     await db`SELECT id FROM concierge_records WHERE kind='receipt' AND id<>${uuid(id)}::uuid AND data->>'number'=${number} AND data->>'store'=${store} AND data->>'receiptDay'=${day} AND data->>'kind'=${kind} AND data->>'status'='已确认'`;
   return r;
@@ -166,6 +169,6 @@ export async function buildReceipt(db: Db, p: Record<string, any>, before: any, 
     confirmedAt: before?.confirmedAt || (status === '已确认' ? ts : ''),
   };
 
-  data.receiptDay = data.occurredAt ? new Date(Date.parse(data.occurredAt) + 8 * 3600000).toISOString().slice(0, 10) : '';
+  data.receiptDay = data.occurredAt ? receiptDayOf(data.occurredAt) : '';
   return data;
 }

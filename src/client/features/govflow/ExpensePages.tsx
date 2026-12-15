@@ -7,6 +7,7 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import type { GfDocCard, GfMeta } from '@shared/govflow';
 import { SEAL_KINDS, SEAL_KIND_LABELS, type LicenseView, type SealKind, type TravelBudgetView } from '@shared/govflow-expense';
 import { api, errorMessage } from '../../lib/api';
+import { storeToday } from '../../lib/storeTime';
 import { uuid } from '../../lib/utils';
 import { DataTable } from '../../components/DataTable';
 import { Money } from '../../components/Money';
@@ -92,7 +93,7 @@ function NewDialog({ kind, meta, budgets, licenses, onClose }: { kind: Kind; met
   const toast = useToast();
   const [clientKey] = useState(uuid);
   const mine = useQuery({ queryKey: ['gf', 'docs', 'mine'], queryFn: () => api.get<GfDocCard[]>('/api/gf/docs?box=mine') });
-  const today = new Date().toISOString().slice(0, 10);
+  const today = storeToday();
   const [f, setF] = useState({
     departmentId: '' as number | '',
     title: '',

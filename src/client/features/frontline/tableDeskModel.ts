@@ -4,7 +4,9 @@
  */
 import { TABLE_ZONES, type DiningRules, type PendingDish, type TableSessionDetail, type TablesBoard } from '@shared/dining';
 import { normalizeTagCode, TAG_CODE_PATTERN } from '@shared/frontdesk';
+import { calendarDateOf, zonedTime } from '@shared/business-date';
 import { toHalfWidth } from '@shared/halfwidth';
+import { shiftDate } from '@shared/labels';
 import { MP_CODE } from '@shared/mp';
 
 export type Tile = TablesBoard['tables'][number];
@@ -219,14 +221,10 @@ export const REOPEN_WHY = ['客人还要加菜', '结单按早了，客人还没
 
 // ───────────── 维修的预计恢复时间 ─────────────
 
-/** 快捷项：今天 18:00、明天 10:00、明天 18:00（已经过了的不给） */
-export function untilChoices(now: number): { label: string; at: Date }[] {
-  const at = (days: number, h: number) => {
-    const d = new Date(now);
-    d.setDate(d.getDate() + days);
-    d.setHours(h, 0, 0, 0);
-    return d;
-  };
+/** 快捷项：今天 18:00、明天 10:00、明天 18:00（已经过了的不给）。今天、明天按门店时区（timeZone：页面传 displayTimeZone()） */
+export function untilChoices(now: number, timeZone: string): { label: string; at: Date }[] {
+  const today = calendarDateOf(now, timeZone);
+  const at = (days: number, h: number) => zonedTime(shiftDate(today, days), h, 0, timeZone);
   return [
     { label: '今天 18:00', at: at(0, 18) },
     { label: '明天 10:00', at: at(1, 10) },
@@ -234,8 +232,8 @@ export function untilChoices(now: number): { label: string; at: Date }[] {
   ].filter((c) => c.at.getTime() > now);
 }
 
-/** 敲的预计恢复时间：「18:30」「今天 18:30」「明天 9:00」「后天 14:00」「2 小时」；看不懂的为 null */
-export function parseUntil(raw: string, now: number): Date | null {
+/** 敲的预计恢复时间：「18:30」「今天 18:30」「明天 9:00」「后天 14:00」「2 小时」；看不懂的为 null。钟点按门店时区 */
+export function parseUntil(raw: string, now: number, timeZone: string): Date | null {
   const s = toHalfWidth(raw).trim().replace(/：/g, ':');
   const hours = /^(\d{1,2})\s*(个)?小时$/.exec(s);
   if (hours) return new Date(now + Number(hours[1]) * 3_600_000);
@@ -244,12 +242,10 @@ export function parseUntil(raw: string, now: number): Date | null {
   const h = Number(m[2]);
   const min = m[3] ? Number(m[3]) : 0;
   if (h > 23 || min > 59 || (!m[3] && !m[4] && !m[1])) return null;
-  const d = new Date(now);
-  d.setDate(d.getDate() + (m[1] === '明天' ? 1 : m[1] === '后天' ? 2 : 0));
-  d.setHours(h, min, 0, 0);
+  const today = calendarDateOf(now, timeZone);
+  const d = zonedTime(shiftDate(today, m[1] === '明天' ? 1 : m[1] === '后天' ? 2 : 0), h, min, timeZone);
   // 没写哪天、时刻已经过了的：算明天
-  if (!m[1] && d.getTime() <= now) d.setDate(d.getDate() + 1);
-  return d;
+  return !m[1] && d.getTime() <= now ? zonedTime(shiftDate(today, 1), h, min, timeZone) : d;
 }
 
 // ───────────── 原因、预计恢复时间、备注这几问的回车 ─────────────

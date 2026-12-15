@@ -32,6 +32,7 @@ import {
 } from '@shared/supplier-profile';
 import { lockSettings } from '../../lib/rule-settings';
 import { canSeePrices, priceGuard } from './price-guard';
+import { storeTimeZone } from '../../lib/dates';
 
 const MATERIAL_COLUMNS = (db: Db) => db`
   m.id, m.code, m.name, m.category, m.specification, m.inventory_unit, m.decimals, m.purchase_unit,
@@ -404,7 +405,7 @@ export async function saveSupplier(db: Db, id: number | null, raw: SupplierInput
         INSERT INTO suppliers (code, name, contact, phone, note, settlement, reconcile_cycle, reconcile_since, default_channel, contracted, active, is_synthetic, admission,
                                ${profileColumns(db)})
         VALUES (${s.code}, ${s.name}, ${s.contact}, ${s.phone}, ${s.note}, ${s.settlement ?? 'credit'}, ${cycle ?? 'monthly'},
-                ${cycle === 'batch' ? db`coalesce(${today}::date, CURRENT_DATE)` : null}, ${s.defaultChannel ?? null}, ${s.contracted ?? false}, ${s.active}, ${extra.isSynthetic ?? false},
+                ${cycle === 'batch' ? db`${today ?? todayIn(storeTimeZone())}::date` : null}, ${s.defaultChannel ?? null}, ${s.contracted ?? false}, ${s.active}, ${extra.isSynthetic ?? false},
                 ${extra.admission ?? 'approved'}, ${profileValues(db, p)})
         RETURNING id`;
       return row!.id;
@@ -415,7 +416,7 @@ export async function saveSupplier(db: Db, id: number | null, raw: SupplierInput
              settlement = coalesce(${s.settlement ?? null}, settlement),
              default_channel = ${s.defaultChannel === undefined ? db`default_channel` : s.defaultChannel},
              contracted = coalesce(${s.contracted ?? null}, contracted),
-             reconcile_since = CASE WHEN ${cycle}::text = 'batch' AND reconcile_cycle <> 'batch' THEN coalesce(${today}::date, CURRENT_DATE)
+             reconcile_since = CASE WHEN ${cycle}::text = 'batch' AND reconcile_cycle <> 'batch' THEN ${today ?? todayIn(storeTimeZone())}::date
                                     ELSE reconcile_since END,
              reconcile_cycle = coalesce(${cycle}::text, reconcile_cycle),
              active = ${s.active}, updated_at = now()
