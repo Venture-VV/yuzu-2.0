@@ -146,12 +146,13 @@ const STORE_NAV: StoreNavDomain[] = [
     label: '项目安排',
     icon: ListChecks,
     items: [
-      // 项目安排（CRM 房态流程优化 P04 需求 12，店主 2026-12-08）：几位客人一张表、一次出单；与房态中心的登记同一组岗位（派钟 + 前台操作），技师功能开着才有
+      // 项目安排（CRM 房态流程优化 P04 需求 12，店主 2026-12-08）：几位客人一张表、一次出单；与房态中心的登记同一组岗位（派钟 + 前台操作），技师功能开着才有。
+      // 店主 2026-12-15（docs/CRM_ROOM_FLOW.md 第 55 节）：没有钟房派钟的康美部靠「项目安排」（room.arrange）也有这个入口，同样要「前台操作」
       {
         to: '/crm/room-arrange',
         label: '项目安排',
         icon: ListChecks,
-        perm: 'technician.dispatch',
+        perm: ['technician.dispatch', 'room.arrange'],
         when: (s) => s.technicians && s.permissions.includes('frontdesk.operate'),
       },
     ],

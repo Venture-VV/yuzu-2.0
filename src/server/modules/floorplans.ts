@@ -664,8 +664,8 @@ export function registerFloorplanRoutes(
   const ADMIN = ['settings.manage', 'catalog.manage'] as const;
   // 与空间台账同一组权限（店主、店总）
   const admin = guardAny(...ADMIN);
-  // 在用的底图：后台与前台客房岗位都能看（第三段房态图）
-  const READ = [...ADMIN, 'room.operate', 'room.housekeep', 'frontdesk.checkout'] as const;
+  // 在用的底图：后台与前台客房岗位都能看（第三段房态图）；另有「看平面图」的（康美部，店主 2026-12-15）
+  const READ = [...ADMIN, 'room.operate', 'room.housekeep', 'frontdesk.checkout', 'room.map'] as const;
   const read = guardAny(...READ);
   const FloorParams = z.object({
     id: z.coerce.number().int().positive('编号不正确'),
