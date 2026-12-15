@@ -8,6 +8,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import type { RefundDetail, RefundOptions } from '../src/shared/checkout';
 import { createRefund } from '../src/server/modules/frontdesk/refunds';
 import { buildDailyRecon } from '../src/server/ops/recon';
@@ -91,11 +92,11 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx.close());
 
-describe('开退款单', () => {
+test('开退款单', async ({ step }) => {
   let checkoutId: number;
   let first: RefundDetail;
 
-  it('核对：每项的实收、每种方式还能退多少；店员没有开退款单的权限', async () => {
+  await step('核对：每项的实收、每种方式还能退多少；店员没有开退款单的权限', async () => {
     const c = await sale(
       (t) => [
         { method: 'wechat', amount: 30000, ref: 'POS0001' },
@@ -124,8 +125,7 @@ describe('开退款单', () => {
     expect((await api(ctx.app, ctx.clerk, 'GET', `/api/frontdesk/checkouts/${c.id}/refund-options`)).status).toBe(200);
     expect((await refund(c.id, {}, ctx.clerk)).status).toBe(403);
   });
-
-  it('按项退一份搓澡（现金）：退款单、交班扣现金、日结与部门冲减、自检一致', async () => {
+  await step('按项退一份搓澡（现金）：退款单、交班扣现金、日结与部门冲减、自检一致', async () => {
     const before = (await current(ctx.clerk)).summary.cash.expected;
     const dutyBefore = (await current(duty)).summary.cash.expected;
     const r = await refund(checkoutId, { items: [{ category: '退款洗浴', name: '退款搓澡', quantity: 1, amount: 6800 }], payments: [{ method: 'cash', amount: 6800 }] });
@@ -164,8 +164,7 @@ describe('开退款单', () => {
     expect(list.find((x) => x.id === checkoutId)!.refundedAmount).toBe(6800);
     await checks();
   });
-
-  it('超过剩下的份数或金额、没收过的方式、超过原单收的、两边对不上、扫码没登记退款单号：整笔拒绝', async () => {
+  await step('超过剩下的份数或金额、没收过的方式、超过原单收的、两边对不上、扫码没登记退款单号：整笔拒绝', async () => {
     const wash = { category: '退款洗浴', name: '退款搓澡' };
     const code = async (body: Record<string, unknown>) => (await refund(checkoutId, body)).body.error?.code ?? 'OK';
     expect(await code({ items: [{ ...wash, quantity: 2, amount: 6800 }], payments: [{ method: 'cash', amount: 6800 }] })).toBe('REFUND_EXCEEDS');
@@ -180,8 +179,7 @@ describe('开退款单', () => {
     // 没退过、没改过
     expect((await options(checkoutId)).refunds).toHaveLength(1);
   });
-
-  it('数量 0（只退钱）、扫码退款登记退款单号；同一操作编号重提返回原退款单，不重复退', async () => {
+  await step('数量 0（只退钱）、扫码退款登记退款单号；同一操作编号重提返回原退款单，不重复退', async () => {
     const key = randomUUID();
     const body = {
       items: [{ category: '退款按摩', name: '退款按摩', quantity: 0, amount: 5000 }],
@@ -206,8 +204,7 @@ describe('开退款单', () => {
     expect(slips.list.find((x) => x.refundNo === a.body.refundNo)).toMatchObject({ cash: 0, refs: [{ ref: 'WX20261102001' }] });
     await checks();
   });
-
-  it('有生效的退款单就不能反结账；作废退款单后可以；作废只能一次', async () => {
+  await step('有生效的退款单就不能反结账；作废退款单后可以；作废只能一次', async () => {
     const r = await api(ctx.app, duty, 'POST', `/api/frontdesk/checkouts/${checkoutId}/void`, { reason: '想整单撤销' });
     expect(r.body.error.code).toBe('REFUND_EXISTS');
     const all = (await options(checkoutId)).refunds;
@@ -233,8 +230,8 @@ describe('开退款单', () => {
   });
 });
 
-describe('钱箱、班次与作废', () => {
-  it('退现金选别人的钱箱：记到那个班次、扣它的应有现金；不退现金时不能选钱箱', async () => {
+test('钱箱、班次与作废', async ({ step }) => {
+  await step('退现金选别人的钱箱：记到那个班次、扣它的应有现金；不退现金时不能选钱箱', async () => {
     const shifts = (await api(ctx.app, ctx.owner, 'GET', `/api/shifts?date=${today}`)).body as { id: number; staffName: string; status: string }[];
     const clerkShift = shifts.find((s) => s.staffName === '测试店员' && s.status === 'open')!;
     const c = await sale((t) => [{ method: 'cash', amount: t }], [{ itemId: item['退款搓澡']!, quantity: 1 }]);
@@ -255,8 +252,7 @@ describe('钱箱、班次与作废', () => {
     });
     expect(bad.body.error.code).toBe('REFUND_SHIFT_NOT_CASH');
   });
-
-  it('记退款的班次交班以后不能作废；过了撤销时限只有店主能开', async () => {
+  await step('记退款的班次交班以后不能作废；过了撤销时限只有店主能开', async () => {
     const mine = await openShift(duty2, 0);
     const c = await sale((t) => [{ method: 'cash', amount: t }], [{ itemId: item['退款搓澡']!, quantity: 1 }]);
     const r = await refund(c.id, { items: [{ category: '退款洗浴', name: '退款搓澡', quantity: 1, amount: 3000 }], payments: [{ method: 'cash', amount: 3000 }] }, duty2);
@@ -274,8 +270,7 @@ describe('钱箱、班次与作废', () => {
     const input = { clientKey: randomUUID(), items: [{ category: '退款洗浴', name: '退款搓澡', quantity: 0, amount: 100 }], payments: [{ method: 'cash' as const, amount: 100 }], reason: '超时退款' };
     await expect(createRefund({ sql: ctx.sql, config: ctx.config } as never, c.id, input, { actor: dutyActor as never, ip: '127.0.0.1', at: late })).rejects.toMatchObject({ code: 'REFUND_WINDOW' });
   });
-
-  it('只用会员储值付的结账单不能部分退款：提示用反结账', async () => {
+  await step('只用会员储值付的结账单不能部分退款：提示用反结账', async () => {
     const m = await createMember(ctx, '退款储值', '19900007001');
     expect((await api(ctx.app, ctx.clerk, 'POST', '/api/recharges', rechargeBody(m.id, 100000, 0))).status).toBe(200);
     const c = await sale((t) => [{ method: 'wallet', memberId: m.id, amount: t, expectedSplit: { principal: t, bonus: 0 } }], [], m.id);
@@ -287,8 +282,7 @@ describe('钱箱、班次与作废', () => {
     );
     await checks();
   });
-
-  it('对账包：09-退款单逐项列出（含作废），部门参考表的退款一列与日结一致', async () => {
+  await step('对账包：09-退款单逐项列出（含作废），部门参考表的退款一列与日结一致', async () => {
     const pack = await buildDailyRecon(ctx.sql, ctx.config, today);
     const file = (name: string) => pack.files.find((f) => f.name === name)!.content;
     const refundsCsv = file('09-退款单.csv');

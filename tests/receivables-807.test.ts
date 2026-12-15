@@ -6,7 +6,8 @@
 //   · 账龄与平台回款、待办；自检一致。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import type { Actor } from '../src/server/lib/context';
 import { isCashLike } from '../src/shared/checkout';
 import { checkout, voidCheckout, type CheckoutInputData } from '../src/server/modules/frontdesk/checkout';
@@ -59,8 +60,8 @@ beforeAll(async () => {
 }, 60_000);
 afterAll(async () => ctx.close());
 
-describe('协议单位与结账挂账', () => {
-  it('名称、编码不重复；修改带版本号；前台只看到在用的单位', async () => {
+test('协议单位与结账挂账', async ({ step }) => {
+  await step('名称、编码不重复；修改带版本号；前台只看到在用的单位', async () => {
     expect((await api(ctx.app, ctx.owner, 'POST', '/api/erp/receivables/accounts', { code: 'XY01', name: '别的' })).body.error.code).toBe('CODE_EXISTS');
     expect((await api(ctx.app, ctx.owner, 'POST', '/api/erp/receivables/accounts', { code: 'XY09', name: '协议单位甲' })).body.error.code).toBe('NAME_EXISTS');
     const list = (await api(ctx.app, ctx.owner, 'POST', '/api/erp/receivables/accounts', { code: 'XY02', name: '已停用的单位', active: false })).body;
@@ -73,8 +74,7 @@ describe('协议单位与结账挂账', () => {
     // 店员没有「挂账」：看不到协议单位
     expect((await api(ctx.app, ctx.clerk, 'GET', '/api/ar-accounts/options')).status).toBe(403);
   });
-
-  it('值班经理能挂账：算营业额不算实收；店员不能挂；超额度、停用的拒绝', async () => {
+  await step('值班经理能挂账：算营业额不算实收；店员不能挂；超额度、停用的拒绝', async () => {
     const v1 = await enter();
     const total = await totalOf(v1);
     const denied = await errorOf(pay(clerk, [v1], total, [{ method: 'on_account', accountId, signer: '张会计', amount: total }]));
@@ -128,8 +128,8 @@ describe('协议单位与结账挂账', () => {
   });
 });
 
-describe('回款与核销、反结账', () => {
-  it('回款从最早的挂账核销；不能超过没结清的；同一编号只记一次；核销过的不能反结账，冲销回款以后可以', async () => {
+test('回款与核销、反结账', async ({ step }) => {
+  await step('回款从最早的挂账核销；不能超过没结清的；同一编号只记一次；核销过的不能反结账，冲销回款以后可以', async () => {
     const before = await detail();
     const open = before.account.outstandingCents as number;
     expect((await collect({ amountCents: open + 1 })).body.error.code).toBe('OVER_OUTSTANDING');
@@ -183,8 +183,7 @@ describe('回款与核销、反结账', () => {
     const fd = (await api(ctx.app, ctx.owner, 'GET', '/api/frontdesk/checks')).body as { ok: boolean; label: string; detail: string }[];
     for (const c of fd) expect(c.ok, `${c.label}：${c.detail}`).toBe(true);
   });
-
-  it('账龄、平台回款与待办', async () => {
+  await step('账龄、平台回款与待办', async () => {
     // 把还没结清的那笔挂账挪到 70 天前（模拟旧账）
     await ctx.sql`ALTER TABLE ar_charges DISABLE TRIGGER ar_charges_guard`;
     await ctx.sql`UPDATE ar_charges SET business_date = ${today}::date - 70 WHERE account_id = ${accountId} AND status = 'open'`;

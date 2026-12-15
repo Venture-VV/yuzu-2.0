@@ -7,6 +7,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { discountLines } from '../src/shared/benefits';
 import type { CouponLine } from '../src/shared/coupons';
 import type { FloorMapData } from '../src/shared/floormap';
@@ -133,8 +134,8 @@ describe('后台设计费', () => {
   });
 });
 
-describe('结束使用时挂房费', () => {
-  it('按时长挂房费（数量 = 计费单位个数）与开台费；部门是项目的分类；重提不重复挂；使用单记下房费', async () => {
+test('结束使用时挂房费', async ({ step }) => {
+  await step('按时长挂房费（数量 = 计费单位个数）与开台费；部门是项目的分类；重提不重复挂；使用单记下房费', async () => {
     const g = await enter();
     const u = await open('X301', g.tagCode);
     expect(u).toMatchObject({ priced: true, fee: null, pricing: { itemName: '派对房房费', hourPrice: 30000, minMinutes: 60, stepMinutes: 30, openFee: 5000 } });
@@ -159,8 +160,7 @@ describe('结束使用时挂房费', () => {
     expect(dept).toEqual({ category: '派对房', amount: 65000 });
     expect((await frontdeskChecks(ctx.sql)).every((c) => c.ok)).toBe(true);
   });
-
-  it('使用人结账前要先结束：预览里有到此刻的估算；没结束直接结账拒绝（USAGE_UNCHARGED），什么都不改', async () => {
+  await step('使用人结账前要先结束：预览里有到此刻的估算；没结束直接结账拒绝（USAGE_UNCHARGED），什么都不改', async () => {
     const g = await enter();
     const u = await open('X302', g.tagCode);
     const p = await previewCheckout(deps, [g.visitId], new Date(new Date(u.openedAt).getTime() + 75 * 60_000));
@@ -171,8 +171,7 @@ describe('结束使用时挂房费', () => {
     expect((await end(u.id)).body.fee).toMatchObject({ amount: 30000, chargedMinutes: 60, openFee: 5000 });
     expect((await pay(g.visitId)).status).toBe(200);
   });
-
-  it('撤单、撤销来访不收；没设计费的业态照旧（结账时自动结束、不挂房费）', async () => {
+  await step('撤单、撤销来访不收；没设计费的业态照旧（结账时自动结束、不挂房费）', async () => {
     const a = await enter();
     const ua = await open('X301', a.tagCode);
     expect((await api(ctx.app, ctx.clerk, 'POST', `/api/usages/${ua.id}/cancel`, { clientKey: randomUUID(), reason: '开错了房间' })).body).toMatchObject({ status: 'cancelled', fee: null });
@@ -189,8 +188,7 @@ describe('结束使用时挂房费', () => {
     expect(cancelled.status, JSON.stringify(cancelled.body)).toBe(200);
     expect((await api(ctx.app, ctx.clerk, 'GET', `/api/usages/${uc.id}`)).body).toMatchObject({ status: 'closed', closeKind: 'visit_cancel', fee: null });
   });
-
-  it('房费项目停用了：结束时拒绝（USAGE_PRICE_ITEM），使用单还开着；改回来能结束', async () => {
+  await step('房费项目停用了：结束时拒绝（USAGE_PRICE_ITEM），使用单还开着；改回来能结束', async () => {
     expect((await rules({ businessTypes: ['派对房', '娱乐室'], pricing: { 派对房: { feeItemId: item['停用的房费']!, minMinutes: 60, stepMinutes: 30, openFeeItemId: null } } })).status).toBe(200);
     const off = await api(ctx.app, ctx.owner, 'PUT', `/api/items/${item['停用的房费']}`, { name: '停用的房费', category: '派对房', price: 10000, active: false });
     expect(off.status, JSON.stringify(off.body)).toBe(200);
@@ -203,8 +201,8 @@ describe('结束使用时挂房费', () => {
   });
 });
 
-describe('包房房费折扣：派对房只在周一至周四（M44）', () => {
-  it('房费明细按它的营业日：周一的标出来、周五的不标；开台费都不标', async () => {
+test('包房房费折扣：派对房只在周一至周四（M44）', async ({ step }) => {
+  await step('房费明细按它的营业日：周一的标出来、周五的不标；开台费都不标', async () => {
     const endAt = async (when: string) => {
       const g = await enter();
       const u = await open('X302', g.tagCode);
@@ -217,8 +215,7 @@ describe('包房房费折扣：派对房只在周一至周四（M44）', () => {
     const friday = await endAt('2026-11-06T04:00:00Z');
     expect(friday.map((l) => [l.name, l.partyRoomDay])).toEqual([['派对房 X302 房费（每 30 分钟）', false]]);
   });
-
-  it('房费、开台费的项目在价目里分类选了「客房」：照样只在周一至周四打房费，开台费不打（测试会话 18d4344 的 P2）', async () => {
+  await step('房费、开台费的项目在价目里分类选了「客房」：照样只在周一至周四打房费，开台费不打（测试会话 18d4344 的 P2）', async () => {
     for (const [name, price] of [
       ['包房房费（客房分类）', 30000],
       ['包房开台费（客房分类）', 5000],

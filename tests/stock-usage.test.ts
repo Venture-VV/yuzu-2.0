@@ -1,6 +1,7 @@
 // 8.0.20 用料与配方、销售与出品扣库存（docs/ERP_V8020.md 第 2 节，JX-A / JX-B；迁移 128）。
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { usageMilli } from '../src/shared/stock-usage';
 import { todayIn } from '../src/server/modules/inventory/common';
 import { processGiftOuts } from '../src/server/modules/gift-outs';
@@ -89,15 +90,14 @@ beforeAll(async () => {
 }, 60_000);
 afterAll(async () => ctx.close());
 
-describe('用料', () => {
-  it('算法：一份用量 × 份数 ×（1 + 损耗率），按物料的小数位向上取整', () => {
+test('用料', async ({ step }) => {
+  await step('算法：一份用量 × 份数 ×（1 + 损耗率），按物料的小数位向上取整', () => {
     expect(usageMilli(q(1), 3, 0, 0)).toBe(q(3));
     expect(usageMilli(q(0.2), 2, 500, 3)).toBe(q(0.42));
     expect(usageMilli(q(0.2), 1, 333, 3)).toBe(207); // 0.2 × 1.0333 = 0.20666 → 0.207
     expect(usageMilli(q(1), 1, 1000, 0)).toBe(q(2)); // 1.1 瓶 → 整瓶算 2
   });
-
-  it('设用料：带版本，改 = 旧的停用、写一份新的；别人改过拒绝；同一样物料只能一次、小数位要对；清空 = 不再扣', async () => {
+  await step('设用料：带版本，改 = 旧的停用、写一份新的；别人改过拒绝；同一样物料只能一次、小数位要对；清空 = 不再扣', async () => {
     const r1 = await recipe(item['矿泉水']!, { expectedVersion: 0, lines: [{ materialId: mat['瓶装水'], qtyMilli: q(1) }] });
     expect(r1.status, JSON.stringify(r1.body)).toBe(200);
     expect(r1.body.version).toBe(1);
@@ -156,8 +156,8 @@ describe('用料', () => {
   });
 });
 
-describe('零售：结账时记、每分钟的任务开耗用单', () => {
-  it('结账：只对设了用料、不进厨房的明细记；任务开一张「销售出库」的耗用单、扣总仓；反结账冲回、重新结账与冲回轧平，不再出库', async () => {
+test('零售：结账时记、每分钟的任务开耗用单', async ({ step }) => {
+  await step('结账：只对设了用料、不进厨房的明细记；任务开一张「销售出库」的耗用单、扣总仓；反结账冲回、重新结账与冲回轧平，不再出库', async () => {
     const v = await enter();
     expect((await charge(v.id, item['矿泉水']!, 3, 500)).status).toBe(200);
     expect((await charge(v.id, item['没设用料的']!, 1, 300)).status).toBe(200);
@@ -195,8 +195,7 @@ describe('零售：结账时记、每分钟的任务开耗用单', () => {
     expect(await stock(mat['瓶装水']!)).toBe(q(7));
     expect((await api(ctx.app, keeper, 'GET', '/api/inventory/usage')).body.pending).toEqual([]);
   });
-
-  it('库存不够：不拦结账；缺的那样留在待扣料里，补了库存以后自动扣', async () => {
+  await step('库存不够：不拦结账；缺的那样留在待扣料里，补了库存以后自动扣', async () => {
     const v = await enter();
     expect((await charge(v.id, item['矿泉水']!, 9, 500)).status).toBe(200);
     await pay(v.id);
@@ -237,8 +236,8 @@ describe('零售：结账时记、每分钟的任务开耗用单', () => {
   });
 });
 
-describe('配方：出品完成时记', () => {
-  it('下单不记；出品完成按配方（含损耗）记；撤回冲回；退菜已出品的不退料；缺的物料留着、别的照扣', async () => {
+test('配方：出品完成时记', async ({ step }) => {
+  await step('下单不记；出品完成按配方（含损耗）记；撤回冲回；退菜已出品的不退料；缺的物料留着、别的照扣', async () => {
     const v = await enter();
     expect((await order(v.id, item['宫保鸡丁']!, 2, 4800)).status).toBe(200);
     expect(await events('recipe')).toEqual([]);
@@ -273,8 +272,7 @@ describe('配方：出品完成时记', () => {
     await pay(v.id);
     expect((await events('sale')).length).toBe(before);
   });
-
-  it('规则关着：不记；批次开了单没记下结果，下一轮按操作编号对账；没开出来的放回去重来', async () => {
+  await step('规则关着：不记；批次开了单没记下结果，下一轮按操作编号对账；没开出来的放回去重来', async () => {
     const off = await api(ctx.app, ctx.owner, 'PUT', '/api/inventory/usage/rules', { enabled: false });
     expect(off.status, JSON.stringify(off.body)).toBe(200);
     const v = await enter();

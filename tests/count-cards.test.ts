@@ -8,6 +8,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import type { CheckoutCountCardOption, CountCard, CountCardType } from '../src/shared/count-cards';
 import { allocateCountCards } from '../src/shared/count-cards';
 import { createStaff } from '../src/server/modules/staff';
@@ -115,11 +116,11 @@ describe('卡种', () => {
   });
 });
 
-describe('售卡与结账', () => {
+test('售卡与结账', async ({ step }) => {
   let member: number;
   let card: CountCard;
 
-  it('售卡：现金类收款记到班次；卡种刚改过拒绝；同一编号重提返回原来那张、内容不同拒绝；确认作废后原请求不生效', async () => {
+  await step('售卡：现金类收款记到班次；卡种刚改过拒绝；同一编号重提返回原来那张、内容不同拒绝；确认作废后原请求不生效', async () => {
     member = (await createMember(ctx, '次卡会员', '13955550001')).id;
     const shift = await api(ctx.app, ctx.clerk, 'POST', '/api/shifts', { openingCash: 10000 });
     expect(shift.status, JSON.stringify(shift.body)).toBe(200);
@@ -145,8 +146,7 @@ describe('售卡与结账', () => {
     expect(s.summary.countCards.sales).toMatchObject({ count: 1, total: 45000 });
     expect(s.summary.cash).toMatchObject({ countCard: 45000, expected: 10000 + 45000 });
   });
-
-  it('结账用次卡：核对列出能抵几份；抵两份足疗，其余现金；金额对不上、和券或优惠同用都拒绝；反结账退回', async () => {
+  await step('结账用次卡：核对列出能抵几份；抵两份足疗，其余现金；金额对不上、和券或优惠同用都拒绝；反结账退回', async () => {
     const visit = await enter(
       [
         { itemId: item['次卡足疗']!, quantity: 2, price: 19800 },
@@ -208,8 +208,7 @@ describe('售卡与结账', () => {
     expect((await pay(visit, p2.totalAmount, [{ method: 'cash', amount: p2.totalAmount }])).status).toBe(200);
     await checks();
   });
-
-  it('不是这位会员结账时不能用别人的卡；桌台结账不能用次卡', async () => {
+  await step('不是这位会员结账时不能用别人的卡；桌台结账不能用次卡', async () => {
     const visit = await enter([{ itemId: item['次卡足疗']!, quantity: 1, price: 19800 }]);
     const p = await preview(visit);
     expect(p.countCards).toEqual([]);
@@ -228,8 +227,7 @@ describe('售卡与结账', () => {
     expect(t.status).toBe(400);
     expect(t.body.error.message).toContain('桌台结账不能用次卡');
   });
-
-  it('退卡：店员不能退；按售价折算的上限；扫码退要退款单号；退了卡的结账单不能反结账', async () => {
+  await step('退卡：店员不能退；按售价折算的上限；扫码退要退款单号；退了卡的结账单不能反结账', async () => {
     // 先用掉一次，再退卡
     const visit = await enter([{ itemId: item['次卡足疗']!, quantity: 1, price: 19800 }], member);
     const p = await preview(visit);

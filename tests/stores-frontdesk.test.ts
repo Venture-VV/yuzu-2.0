@@ -1,7 +1,8 @@
 // 多门店的前台（8.0.22，docs/MULTISTORE_V8022.md 第 5 节）：第二家店的手牌、接待、结账、班次、日结与本店分开；
 // 两家店可以有同号的手牌；会员、钱包全公司通用，流水记发生在哪家店。
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import { api, login, setup, type TestContext } from './helpers';
 
 let ctx: TestContext;
@@ -56,8 +57,8 @@ beforeAll(async () => {
 }, 90_000);
 afterAll(async () => ctx.close());
 
-describe('多门店的前台', () => {
-  it('手牌按店：两家店可以有同号的手牌，看板、手牌清单只看自己店的', async () => {
+test('多门店的前台', async ({ step }) => {
+  await step('手牌按店：两家店可以有同号的手牌，看板、手牌清单只看自己店的', async () => {
     const rows = await ctx.sql<{ storeId: number; n: number }[]>`SELECT store_id, count(*)::int AS n FROM hand_tags WHERE code LIKE 'S00%' GROUP BY store_id ORDER BY store_id`;
     expect(rows).toEqual([
       { storeId: 1, n: 3 },
@@ -70,8 +71,7 @@ describe('多门店的前台', () => {
     // 第二家店没有 S003：牌号不存在
     expect((await checkin(ftClerk, 'S003')).body.error.code).toBe('TAG_NOT_FOUND');
   });
-
-  it('接待、结账、班次、日结各算各的', async () => {
+  await step('接待、结账、班次、日结各算各的', async () => {
     expect((await api(ctx.app, ftClerk, 'POST', '/api/shifts', { openingCash: 0 })).status).toBeLessThan(300);
     const hqShift = await api(ctx.app, ctx.clerk, 'POST', '/api/shifts', { openingCash: 0 });
     expect(hqShift.status === 201 || hqShift.status === 200 || hqShift.body.error?.code === 'SHIFT_ALREADY_OPEN').toBe(true);

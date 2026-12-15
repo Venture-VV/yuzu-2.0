@@ -2,7 +2,8 @@
 // 沿用菜品管理的删除标记，停用并隐藏，能恢复；对接了全品类价目表的不能在这里删；带页面看到的版本（rev），别人先改过的拒绝。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import type { ServiceItem } from '../src/shared/types';
 import { api, setup, type TestContext } from './helpers';
 
@@ -25,8 +26,8 @@ const send = async (id: number, kind: 'delete' | 'restore', who: 'owner' | 'cler
 const audits = (id: number) =>
   ctx.sql<{ action: string }[]>`SELECT action FROM audit_logs WHERE target_type = 'item' AND target_id = ${String(id)} AND action IN ('item_deleted', 'item_restored') ORDER BY id`;
 
-describe('消费项目：删除与恢复（CY2、CY3）', () => {
-  it('删除 = 停用并标记删除；后台列表照旧列出（带 deleted），收银的项目表不列；再删一次不重复记', async () => {
+test('消费项目：删除与恢复（CY2、CY3）', async ({ step }) => {
+  await step('删除 = 停用并标记删除；后台列表照旧列出（带 deleted），收银的项目表不列；再删一次不重复记', async () => {
     const item = await createItem('删除试菜');
     expect(item).toMatchObject({ active: true, deleted: false });
 
@@ -42,8 +43,7 @@ describe('消费项目：删除与恢复（CY2、CY3）', () => {
     expect(again.status).toBe(200);
     expect((await audits(item.id)).map((a) => a.action)).toEqual(['item_deleted']);
   });
-
-  it('恢复：去掉删除标记、仍是停用；之后在编辑框里启用照常', async () => {
+  await step('恢复：去掉删除标记、仍是停用；之后在编辑框里启用照常', async () => {
     const item = await createItem('恢复试菜');
     await send(item.id, 'delete');
     const r = await send(item.id, 'restore');
@@ -55,16 +55,14 @@ describe('消费项目：删除与恢复（CY2、CY3）', () => {
     expect(on.status, JSON.stringify(on.body)).toBe(200);
     expect((await adminItems()).find((i) => i.id === item.id)).toMatchObject({ active: true, deleted: false });
   });
-
-  it('删除了的直接在编辑框里启用：删除标记跟着去掉（与菜品管理同一个约束）', async () => {
+  await step('删除了的直接在编辑框里启用：删除标记跟着去掉（与菜品管理同一个约束）', async () => {
     const item = await createItem('启用即恢复');
     await send(item.id, 'delete');
     const on = await api(ctx.app, ctx.owner, 'PUT', `/api/items/${item.id}`, { name: item.name, category: '小吃', price: 1800, active: true });
     expect(on.status, JSON.stringify(on.body)).toBe(200);
     expect((await adminItems()).find((i) => i.id === item.id)).toMatchObject({ active: true, deleted: false });
   });
-
-  it('对接了全品类价目表的不能在这里删（PRICE_LINKED），项目不变', async () => {
+  await step('对接了全品类价目表的不能在这里删（PRICE_LINKED），项目不变', async () => {
     const item = await createItem('对接试菜');
     await ctx.sql`INSERT INTO price_catalog_links (entry_key, item_id, created_by) VALUES (${`dish|1|测试|对接试菜-${randomUUID()}`}, ${item.id}, ${ctx.ownerId})`;
     const r = await send(item.id, 'delete');
@@ -75,8 +73,7 @@ describe('消费项目：删除与恢复（CY2、CY3）', () => {
     expect(await audits(item.id)).toEqual([]);
     await ctx.sql`DELETE FROM price_catalog_links WHERE item_id = ${item.id}`;
   });
-
-  it('没有「管理充值套餐与消费项目」权限的拒绝；不存在的 404', async () => {
+  await step('没有「管理充值套餐与消费项目」权限的拒绝；不存在的 404', async () => {
     const item = await createItem('权限试菜');
     expect((await send(item.id, 'delete', 'clerk')).status).toBe(403);
     expect((await send(item.id, 'restore', 'clerk')).status).toBe(403);
@@ -84,8 +81,7 @@ describe('消费项目：删除与恢复（CY2、CY3）', () => {
     // 不带版本的拒绝（页面一定带）
     expect((await api(ctx.app, ctx.owner, 'POST', `/api/items/${item.id}/delete`, {})).status).toBe(400);
   });
-
-  it('晚到的旧请求：删除时看到的版本之后别人恢复过、改过，拒绝（VERSION_CONFLICT），不把别人刚改的又改回去', async () => {
+  await step('晚到的旧请求：删除时看到的版本之后别人恢复过、改过，拒绝（VERSION_CONFLICT），不把别人刚改的又改回去', async () => {
     const item = await createItem('乱序试菜');
     const seen = item.rev!;
     // 第一次删除成功；别人恢复、又启用（版本都变了）

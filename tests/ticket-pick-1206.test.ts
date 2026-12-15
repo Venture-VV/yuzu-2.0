@@ -6,7 +6,8 @@
 
 import { checkoutServiceFee } from '../src/shared/frontdesk-billing';
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import { businessDateOf, businessDayStart } from '../src/shared/business-date';
 import type { TicketType } from '../src/shared/checkout';
 import type { MealPeriod } from '../src/shared/dining-meals';
@@ -77,8 +78,8 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx?.close());
 
-describe('餐厅入口不拦人、随门票结', () => {
-  it('非餐门票吃了早餐、午餐：入口登记成随门票结（原价、折 0）；结账按含餐门票 699 算，不另收', async () => {
+test('餐厅入口不拦人、随门票结', async ({ step }) => {
+  await step('非餐门票吃了早餐、午餐：入口登记成随门票结（原价、折 0）；结账按含餐门票 699 算，不另收', async () => {
     const g = await enterAt(clock(day, 8));
     const b = await eat(g, clock(day, 9));
     expect(b).toMatchObject({ kind: 'ticket', period: { key: 'breakfast', price: 9900 } });
@@ -106,8 +107,7 @@ describe('餐厅入口不拦人、随门票结', () => {
     expect(bill!.detail).toMatchObject({ auto: true, mealAmount: 0, cards: [{ typeId: type['含餐门票（晚餐另付）'] }] });
     await checks();
   });
-
-  it('只吃了晚餐：非餐门票 + 随票餐费 399 一行（餐饮），服务费算上它；反结账作废随票餐费', async () => {
+  await step('只吃了晚餐：非餐门票 + 随票餐费 399 一行（餐饮），服务费算上它；反结账作废随票餐费', async () => {
     const g = await enterAt(clock(day, 16));
     expect(await eat(g, clock(day, 18))).toMatchObject({ kind: 'ticket', period: { key: 'dinner', price: 39900 } });
     const at = clock(day, 20);
@@ -128,8 +128,7 @@ describe('餐厅入口不拦人、随门票结', () => {
     expect(after.find((l) => l.chargeKind === 'service_fee')).toMatchObject({ status: 'voided' });
     await checks();
   });
-
-  it('满 24 小时另起一张：前 24 小时吃了早餐按含餐门票 24 小时档，之后只吃了晚餐按非餐门票 12 小时档 + 晚餐 399', async () => {
+  await step('满 24 小时另起一张：前 24 小时吃了早餐按含餐门票 24 小时档，之后只吃了晚餐按非餐门票 12 小时档 + 晚餐 399', async () => {
     const g = await enterAt(clock(day, 8));
     await eat(g, clock(day, 9));
     await eat(g, clock(day, 24 + 18));
@@ -142,8 +141,7 @@ describe('餐厅入口不拦人、随门票结', () => {
     ]);
     expect(t.pick!.reason).toContain('在店超过 24 小时');
   });
-
-  it('这次来访以前按老规矩在入口收过餐的不参与：之后的餐照旧含餐 / 照价，结账照入场选的票算', async () => {
+  await step('这次来访以前按老规矩在入口收过餐的不参与：之后的餐照旧含餐 / 照价，结账照入场选的票算', async () => {
     const id = type['含餐门票（晚餐另付）']!;
     await ctx.sql`UPDATE ticket_types SET auto_pick = false WHERE id = ${id}`;
     const g = await enterAt(clock(day, 8), id);

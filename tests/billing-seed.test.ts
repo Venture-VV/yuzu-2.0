@@ -2,6 +2,7 @@
 // 双口径日结与前台自检全部通过；交班规则（一人一个未交班班次、应有现金变化时拒绝交班、只能交自己的班）。
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { businessBreakdown } from '../src/shared/checkout';
 import expected from '../src/server/demo/billing-expected.json';
 import { seedBillingDemo } from '../src/server/seed-billing';
@@ -26,8 +27,8 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx.close());
 
-describe('结账演示数据', () => {
-  it('每张结账单的手牌、门票、收款与预期一致', async () => {
+test('结账演示数据', async ({ step }) => {
+  await step('每张结账单的手牌、门票、收款与预期一致', async () => {
     const list = (await api(ctx.app, owner, 'GET', `/api/frontdesk/checkouts?date=${date}`)).body as { id: number }[];
     const details = await Promise.all(list.map(async (c) => (await api(ctx.app, owner, 'GET', `/api/frontdesk/checkouts/${c.id}`)).body));
     expect(details).toHaveLength(expected.checkouts.length);
@@ -58,13 +59,11 @@ describe('结账演示数据', () => {
       if ('voidReason' in e) expect(d.voidReason).toBe(e.voidReason);
     }
   });
-
-  it('会员余额：充值后用储值支付 1200（先本金）', async () => {
+  await step('会员余额：充值后用储值支付 1200（先本金）', async () => {
     const [m] = await ctx.sql<{ principalBalance: number; bonusBalance: number }[]>`SELECT principal_balance, bonus_balance FROM members WHERE phone = ${expected.member.phone}`;
     expect(m).toEqual({ principalBalance: expected.member.principalBalance, bonusBalance: expected.member.bonusBalance });
   });
-
-  it('双口径日结：营业口径与预期一致，全部核对项通过', async () => {
+  await step('双口径日结：营业口径与预期一致，全部核对项通过', async () => {
     const s = (await api(ctx.app, owner, 'GET', `/api/settlements/${date}`)).body;
     const b = s.business;
     expect({ checkouts: b.checkouts, voids: b.voids, net: b.net, ticket: b.ticket, items: b.items }).toEqual({
@@ -92,8 +91,7 @@ describe('结账演示数据', () => {
     const board = (await api(ctx.app, owner, 'GET', '/api/frontdesk/board')).body;
     expect(board.stats.inStore).toBe(13);
   });
-
-  it('交班：陈茵已交班（短款 10 元）；张经理当班中，记有他做的反结账', async () => {
+  await step('交班：陈茵已交班（短款 10 元）；张经理当班中，记有他做的反结账', async () => {
     const shifts = (await api(ctx.app, owner, 'GET', `/api/shifts?date=${date}`)).body as {
       staffName: string;
       status: string;
@@ -118,8 +116,7 @@ describe('结账演示数据', () => {
     // 反结账退的现金算在张经理的班次（R1.2），与陈茵班次里的原现金单在同一钱箱合并核对时相抵
     expect(open.summary.cash).toMatchObject({ refund: expected.openShift.cashRefund, expected: expected.openShift.expectedCash });
   });
-
-  it('重复执行跳过；试用环境拒绝', async () => {
+  await step('重复执行跳过；试用环境拒绝', async () => {
     expect(await seedBillingDemo(ctx.sql, ctx.config)).toEqual({ skipped: true });
     await expect(seedBillingDemo(ctx.sql, { ...ctx.config, env: 'trial' })).rejects.toThrow(/试用/);
   });

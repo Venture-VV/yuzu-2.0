@@ -1,7 +1,8 @@
 // 8.1.40（B）钟房：排位调到某人前面、一次给多张手牌派钟（docs/V8140_B.md）。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import { createStaff } from '../src/server/modules/staff';
 import { entryKey } from '../src/server/modules/clockroom-batch';
 import { moveBeforeKeys } from '../src/server/modules/clockroom-queue';
@@ -72,8 +73,8 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx.close());
 
-describe('排位调到某人前面', () => {
-  it('算新的排位：只改要调的人；挤不下时往前依次提前 1 毫秒，被调到前面的那位和后面的不动', () => {
+test('排位调到某人前面', async ({ step }) => {
+  await step('算新的排位：只改要调的人；挤不下时往前依次提前 1 毫秒，被调到前面的那位和后面的不动', () => {
     // 有空隙：A(0) B(10) T(20) → 把 M 插到 T 前面
     expect([
       ...moveBeforeKeys(
@@ -120,8 +121,7 @@ describe('排位调到某人前面', () => {
       [1, 17],
     ]);
   });
-
-  it('调到同工种在岗的人前面，原因必填，记日志；暂离、未上牌、不同工种、调到自己前面都拒绝；没有钟房权限的不行', async () => {
+  await step('调到同工种在岗的人前面，原因必填，记日志；暂离、未上牌、不同工种、调到自己前面都拒绝；没有钟房权限的不行', async () => {
     for (const no of ['01', '02', '03', '04']) expect((await state(no, 'sign_in')).status).toBe(200);
     await lineUp(['01', '02', '03', '04']);
     expect(await queue()).toEqual(['01', '02', '03', '04']);
@@ -162,8 +162,7 @@ describe('排位调到某人前面', () => {
     // 没有钟房权限
     expect((await move('01', '03', '没有权限', await login(ctx.app, 'back'))).status).toBe(403);
   });
-
-  it('同一时刻上牌的几位（排位相同）也能调开；调完以后轮钟按新的排位派', async () => {
+  await step('同一时刻上牌的几位（排位相同）也能调开；调完以后轮钟按新的排位派', async () => {
     // 全部上牌：05 进来；把几位排成同一个 queue_key
     expect((await api(ctx.app, ctx.clerk, 'POST', '/api/clockroom/sign-in-all')).status).toBe(200);
     await ctx.sql`UPDATE technician_status SET queue_key = '2026-01-01T00:00:00Z'`;
@@ -188,8 +187,8 @@ describe('排位调到某人前面', () => {
   });
 });
 
-describe('一次给多张手牌派钟', () => {
-  it('几张手牌一次派：按来访先后算轮钟，全部生效；同一个编号重提不重复挂账', async () => {
+test('一次给多张手牌派钟', async ({ step }) => {
+  await step('几张手牌一次派：按来访先后算轮钟，全部生效；同一个编号重提不重复挂账', async () => {
     // 先把上一条派的钟取消，排好队：01 02 03 05（04 回到原位以后排尾）
     const prev = (await board()).sessions as { id: number }[];
     for (const s of prev) expect((await api(ctx.app, ctx.clerk, 'POST', `/api/clockroom/sessions/${s.id}/void`, { reason: '用例取消' })).status).toBe(200);
@@ -225,8 +224,7 @@ describe('一次给多张手牌派钟', () => {
     const changed = await api(ctx.app, ctx.clerk, 'POST', '/api/clockroom/dispatch-batch', { ...body, entries: body.entries.slice(0, 1) });
     expect(changed.body.error.code).toBe('IDEMPOTENCY_CONFLICT');
   });
-
-  it('有一条不行整批都不派（写明哪张手牌），轮钟跳过照样要原因；最多 10 条', async () => {
+  await step('有一条不行整批都不派（写明哪张手牌），轮钟跳过照样要原因；最多 10 条', async () => {
     // 队列 03 04 05（01 02 在钟上）
     const c = await enter();
     const d = await enter();
@@ -280,8 +278,7 @@ describe('一次给多张手牌派钟', () => {
     const many = Array.from({ length: 11 }, () => ({ visitId: c.id, itemId: gua, quantity: 1, technicianId: tech['04'], callType: 'designated', startNow: false, expectedTotal: 12800 }));
     expect((await api(ctx.app, ctx.clerk, 'POST', '/api/clockroom/dispatch-batch', { clientKey: randomUUID(), entries: many })).status).toBe(400);
   });
-
-  it('确认作废的编号原请求迟到也不生效；没有前台挂账权限的不能批量派', async () => {
+  await step('确认作废的编号原请求迟到也不生效；没有前台挂账权限的不能批量派', async () => {
     const e = await enter();
     const clientKey = randomUUID();
     expect((await api(ctx.app, ctx.clerk, 'POST', `/api/frontdesk/ops/${clientKey}/abandon`, { type: 'bill_post' })).status).toBe(200);
@@ -301,8 +298,7 @@ describe('一次给多张手牌派钟', () => {
       ).status,
     ).toBe(403);
   });
-
-  it('调排位带操作编号（合并前 Codex 审查 fca1ba4）：同一编号重提不再调一次；确认作废以后迟到的原请求不生效、之后另调的顺序不会被盖掉', async () => {
+  await step('调排位带操作编号（合并前 Codex 审查 fca1ba4）：同一编号重提不再调一次；确认作废以后迟到的原请求不生效、之后另调的顺序不会被盖掉', async () => {
     for (const no of ['01', '02', '03', '04']) {
       const s0 = await state(no, 'sign_in');
       expect(s0.status).toBe(200);

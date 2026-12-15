@@ -1,6 +1,7 @@
 // 多门店防护（8.1.52，后端评估 docs/BACKEND_REVIEW_V8148.md 第 7 节）：挂的门店都停用了的账号不再落到本店——
 // 登录拒绝 NO_STORE，已有的会话当作没登录；门店重新启用后照常。
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import { createStaff } from '../src/server/modules/staff';
 import { api, login, PASSWORD, setup, type TestContext } from './helpers';
 
@@ -10,8 +11,8 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx?.close());
 
-describe('挂的门店都停用了', () => {
-  it('登录拒绝、已有会话失效；门店重新启用后照常', async () => {
+test('挂的门店都停用了', async ({ step }) => {
+  await step('登录拒绝、已有会话失效；门店重新启用后照常', async () => {
     const [b] = await ctx.sql<{ id: number }[]>`INSERT INTO stores (code, name, entity_id) VALUES ('NS2', '乙店', 1) RETURNING id`;
     const id = await createStaff(ctx.sql, { username: 'bonly', displayName: '乙店店员', role: 'clerk', password: PASSWORD, mustChangePassword: false });
     await ctx.sql`INSERT INTO staff_stores (staff_id, store_id) VALUES (${id}, ${b!.id})`;
@@ -29,8 +30,7 @@ describe('挂的门店都停用了', () => {
     await ctx.sql`UPDATE stores SET active = true WHERE id = ${b!.id}`;
     expect((await api(ctx.app, cookie, 'GET', '/api/auth/me')).status).toBe(200);
   });
-
-  it('没挂任何门店的照旧按本店算（单店时与以往一样）', async () => {
+  await step('没挂任何门店的照旧按本店算（单店时与以往一样）', async () => {
     await createStaff(ctx.sql, { username: 'nostore', displayName: '没挂门店', role: 'clerk', password: PASSWORD, mustChangePassword: false });
     const cookie = await login(ctx.app, 'nostore');
     expect((await api(ctx.app, cookie, 'GET', '/api/auth/me')).status).toBe(200);

@@ -7,7 +7,8 @@
 // 店主 2026-12-12（ES39）：「核库操作是采购收到这笔部门在商城下的单之后做的，部门只管下单」——下面的核库都由采购（zhouyi）做，部门核不了。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import { todayIn } from '../src/server/modules/inventory/common';
 import { createStaff } from '../src/server/modules/staff';
 import { seedInventoryDemo } from '../src/server/seed-inventory';
@@ -90,8 +91,8 @@ beforeAll(async () => {
 }, 120_000);
 afterAll(async () => ctx.close());
 
-describe('按物品下单（ES38）', () => {
-  it('没有报价、仓库没货的物品直接提：挂着物品、没有供应商和价、按采购单位；进待核库；商城详情写仓库现有', async () => {
+test('按物品下单（ES38）', async ({ step }) => {
+  await step('没有报价、仓库没货的物品直接提：挂着物品、没有供应商和价、按采购单位；进待核库；商城详情写仓库现有', async () => {
     const r = await order([{ materialId: mats.none.id, qtyMilli: q(3) }]);
     expect(r.status, JSON.stringify(r.body)).toBe(201);
     const m = (r.body as { request: MallRequest }).request;
@@ -101,8 +102,7 @@ describe('按物品下单（ES38）', () => {
     expect(m.lines[0]!.centralStock).toMatchObject({ stockMilli: 0, inventoryUnit: '包', category: 'ES38纸品' });
     expect(m.can.answerSubstitute).toBe(false);
   });
-
-  it('选了报价的行总仓没货照旧不核库（只改按物品下单的行）；同一张里有按物品下单的行就核库', async () => {
+  await step('选了报价的行总仓没货照旧不核库（只改按物品下单的行）；同一张里有按物品下单的行就核库', async () => {
     const created = await ok<{ id: number }>(
       api(ctx.app, buyer, 'POST', '/api/erp/shop/skus', {
         materialId: mats.quoted.id,
@@ -146,8 +146,7 @@ describe('按物品下单（ES38）', () => {
     ]);
     expect(mixed.request.stockCheck).toBe('pending');
   });
-
-  it('停用的、不是库存物料的、同一样物品两行的拒绝；原样重提给同一张', async () => {
+  await step('停用的、不是库存物料的、同一样物品两行的拒绝；原样重提给同一张', async () => {
     expect(
       (
         await order([
@@ -168,8 +167,7 @@ describe('按物品下单（ES38）', () => {
     const again = await ok<{ request: MallRequest; replayed: boolean }>(api(ctx.app, req, 'POST', '/api/erp/shop/requests', body));
     expect(again).toMatchObject({ replayed: true, request: { id: first.request.id } });
   });
-
-  it('提交前的流程预览：按物品下单的行核库节点亮着、写明没有价', async () => {
+  await step('提交前的流程预览：按物品下单的行核库节点亮着、写明没有价', async () => {
     const qs = new URLSearchParams({ storeId: String(storeId), kind: 'catalog', materials: `${mats.none.id}:${q(2)}` });
     const p = await ok<ShopRoutePreview>(api(ctx.app, req, 'GET', `/api/erp/shop/route-preview?${qs}`));
     expect(p.nodes.find((n) => n.key === 'stock_check')).toMatchObject({ status: 'active' });
@@ -179,8 +177,8 @@ describe('按物品下单（ES38）', () => {
   });
 });
 
-describe('核库推荐平替（ES38）', () => {
-  it('核库是采购做（ES39）：采购收到部门在商城下的单就能核、待核库里看得到；部门只管下单、核不了；库管照旧能核', async () => {
+test('核库推荐平替（ES38）', async ({ step }) => {
+  await step('核库是采购做（ES39）：采购收到部门在商城下的单就能核、待核库里看得到；部门只管下单、核不了；库管照旧能核', async () => {
     const r = (await ok<{ request: MallRequest }>(order([{ materialId: mats.none.id, qtyMilli: q(1) }]), 201)).request;
     const lineId = r.lines[0]!.id;
     const queue = await ok<{ requests: { id: number; stockCheck: string }[]; me: { canStock: boolean } }>(api(ctx.app, buyer, 'GET', '/api/erp/requests?stock=open'));
@@ -195,8 +193,7 @@ describe('核库推荐平替（ES38）', () => {
     await ok(check(r.id, [{ lineId, decision: 'purchase' }]));
     expect((await detail(r.id)).lines[0]!.stock).toMatchObject({ decision: 'purchase', decidedByName: '周一（采购）' });
   });
-
-  it('替代品选项带分类；采购核库提议平替 → 部门在商城里看到、只有本部门能答复；同意了从总仓领用、整单转领用', async () => {
+  await step('替代品选项带分类；采购核库提议平替 → 部门在商城里看到、只有本部门能答复；同意了从总仓领用、整单转领用', async () => {
     const options = await ok<StockMaterialOption[]>(api(ctx.app, buyer, 'GET', '/api/erp/requests/stock-materials'));
     expect(options.find((o) => o.id === mats.sub.id)).toMatchObject({ category: 'ES38纸品', stockMilli: q(50) });
     expect(
@@ -223,8 +220,7 @@ describe('核库推荐平替（ES38）', () => {
     expect(done.lines[0]!.stock).toMatchObject({ substitute: { state: 'accepted' }, issueDoc: { voided: false } });
     expect(Number((await ctx.sql<{ s: number }[]>`SELECT stock_milli AS s FROM materials WHERE id = ${mats.sub.id}`)[0]!.s)).toBe(q(40));
   });
-
-  it('部门不用平替：这一行转采购，进采购审核', async () => {
+  await step('部门不用平替：这一行转采购，进采购审核', async () => {
     const r = (await ok<{ request: MallRequest }>(order([{ materialId: mats.none.id, qtyMilli: q(1) }]), 201)).request;
     const lineId = r.lines[0]!.id;
     await ok(check(r.id, [{ lineId, decision: 'substitute', materialId: mats.far.id, qtyMilli: q(2) }]));
@@ -233,8 +229,7 @@ describe('核库推荐平替（ES38）', () => {
     expect(after).toMatchObject({ status: 'submitted', stockCheck: 'done', displayStatus: 'reviewing' });
     expect(after.lines[0]!.stock).toMatchObject({ decision: 'substitute', substitute: { state: 'declined' } });
   });
-
-  it('都没有就转采购；退回时按物品下单的行只能标数量，补资料只改得了数量（名称跟着物品资料）', async () => {
+  await step('都没有就转采购；退回时按物品下单的行只能标数量，补资料只改得了数量（名称跟着物品资料）', async () => {
     const r = (await ok<{ request: MallRequest }>(order([{ materialId: mats.none.id, qtyMilli: q(4) }]), 201)).request;
     const lineId = r.lines[0]!.id;
     await ok(check(r.id, [{ lineId, decision: 'purchase' }]));

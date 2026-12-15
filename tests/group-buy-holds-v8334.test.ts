@@ -8,6 +8,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import type { CheckoutPreview } from '../src/shared/checkout';
 import type { VisitDetail } from '../src/shared/frontdesk';
 import { applyGroupBuys, withBenefit, type GroupBuyHold } from '../src/shared/group-buy';
@@ -53,7 +54,7 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx?.close());
 
-describe('每张抵多少（纯函数）', () => {
+test('每张抵多少（纯函数）', async ({ step }) => {
   const h = (id: number, faceCents: number, extra: Partial<GroupBuyHold> = {}): GroupBuyHold => ({
     id,
     visitId: 1,
@@ -69,7 +70,7 @@ describe('每张抵多少（纯函数）', () => {
     createdAt: '',
     ...extra,
   });
-  it('先算抵项目的、再按登记先后算通用的；面值比能抵的多按能抵的，不截断面值；抵不了的标出来', () => {
+  await step('先算抵项目的、再按登记先后算通用的；面值比能抵的多按能抵的，不截断面值；抵不了的标出来', () => {
     const r = applyGroupBuys([h(3, 5000), h(1, 20000, { lineIds: [11] }), h(2, 3000, { coverTicket: true }), h(4, 9000)], {
       lineNet: new Map([[11, 8800]]),
       ticketNet: new Map([[1, 2000]]),
@@ -88,7 +89,7 @@ describe('每张抵多少（纯函数）', () => {
       [0, true],
     ]);
   });
-  it('会员折扣、店内券、次卡先抵，通用代金券抵剩下的（Codex #169）；收银台按选好的重算与结账同一个结果', () => {
+  await step('会员折扣、店内券、次卡先抵，通用代金券抵剩下的（Codex #169）；收银台按选好的重算与结账同一个结果', () => {
     const holds = [h(1, 20000, { lineIds: [11] }), h(2, 10000)];
     const o = { lineNet: new Map([[11, 8800]]), ticketNet: new Map<number, number>(), due: 10000 + 8800 };
     // 没用会员折扣：通用的抵 10000（正好抵完）；用了 1000 的会员折扣：通用的只抵 9000，收款合计还是应收
@@ -105,8 +106,8 @@ describe('每张抵多少（纯函数）', () => {
   });
 });
 
-describe('登记、撤掉', () => {
-  it('通用代金券：抵多少按应收算；结账核对里扣掉；原样重提只登记一次；同一张券不能登记两次、不能再手输', async () => {
+test('登记、撤掉', async ({ step }) => {
+  await step('通用代金券：抵多少按应收算；结账核对里扣掉；原样重提只登记一次；同一张券不能登记两次、不能再手输', async () => {
     const v = await enter();
     await post(v.id);
     const before = await preview([v.id]);
@@ -132,8 +133,7 @@ describe('登记、撤掉', () => {
     ]);
     expect(code(manual)).toBe('COUPON_HELD');
   });
-
-  it('抵账单上的一项：抵多少不超过那一项；同一项不能被两张券抵；抵过的项不再算整单的基数', async () => {
+  await step('抵账单上的一项：抵多少不超过那一项；同一项不能被两张券抵；抵过的项不再算整单的基数', async () => {
     const v = await enter();
     const lineId = await post(v.id);
     const r = await hold(v.id, { code: 'MT0000000002', faceCents: 20000, lineIds: [lineId] });
@@ -146,8 +146,7 @@ describe('登记、撤掉', () => {
     const otherLine = await post(other.id);
     expect(code(await hold(v.id, { code: 'MT0000000004', faceCents: 1000, lineIds: [otherLine] }))).toBe('GROUP_BUY_LINES');
   });
-
-  it('抵门票：抵多少不超过门票；一位客人的门票只能抵一次', async () => {
+  await step('抵门票：抵多少不超过门票；一位客人的门票只能抵一次', async () => {
     const v = await enter();
     const p0 = await preview([v.id]);
     const ticket = p0.visits[0]!.ticket!.amount;
@@ -157,8 +156,7 @@ describe('登记、撤掉', () => {
     expect(p.groupBuys![0]).toMatchObject({ amount: ticket, coverText: '抵门票' });
     expect(code(await hold(v.id, { code: 'MT0000000006', faceCents: 1000, coverTicket: true }))).toBe('GROUP_BUY_COVERED');
   });
-
-  it('撤掉要写原因；撤掉以后同一张券能再登记；历史里两条都有', async () => {
+  await step('撤掉要写原因；撤掉以后同一张券能再登记；历史里两条都有', async () => {
     const v = await enter();
     await post(v.id);
     await hold(v.id, { code: 'MT0000000007', faceCents: 3000 });
@@ -171,8 +169,7 @@ describe('登记、撤掉', () => {
     const [row] = await ctx.sql<{ status: string; removeReason: string }[]>`SELECT status, remove_reason FROM visit_group_buys WHERE id = ${h!.id}`;
     expect(row).toMatchObject({ status: 'removed', removeReason: '客人不用了' });
   });
-
-  it('还登记着团购券的来访不能撤销（Codex #169）：先撤掉券再撤销，撤销以后同一张券能登记到别的客人', async () => {
+  await step('还登记着团购券的来访不能撤销（Codex #169）：先撤掉券再撤销，撤销以后同一张券能登记到别的客人', async () => {
     // 没点任何消费（门票结账时才挂上）就能登记通用券、抵门票的券；这时撤销来访不看账单，以前会把券一直占着
     const v = await enter();
     expect((await hold(v.id, { code: 'MT0000000020', faceCents: 3000 })).status).toBe(200);
@@ -195,8 +192,8 @@ describe('登记、撤掉', () => {
   });
 });
 
-describe('结账与反结账', () => {
-  it('每张登记都要带上、金额要对；结了变「已用」并记下抵的项；反结账回到登记着、能重结', async () => {
+test('结账与反结账', async ({ step }) => {
+  await step('每张登记都要带上、金额要对；结了变「已用」并记下抵的项；反结账回到登记着、能重结', async () => {
     const v = await enter();
     const lineId = await post(v.id);
     await hold(v.id, { code: 'MT0000000010', faceCents: 3000, lineIds: [lineId] });
@@ -226,8 +223,7 @@ describe('结账与反结账', () => {
       ['active', null],
     ]);
   });
-
-  it('会员用店内券、再登一张抵到底的通用代金券（Codex #169）：券先抵，通用代金券抵剩下的，结得了账', async () => {
+  await step('会员用店内券、再登一张抵到底的通用代金券（Codex #169）：券先抵，通用代金券抵剩下的，结得了账', async () => {
     const m = await api(ctx.app, ctx.clerk, 'POST', '/api/members', { name: '券客', phone: '19944440001' });
     expect(m.status, JSON.stringify(m.body)).toBe(201);
     const tpl = await api(ctx.app, ctx.owner, 'POST', '/api/coupons/templates', { clientKey: randomUUID(), name: '三十元券', kind: 'cash', faceValue: 3000, validity: 'days', validDays: 30 });
@@ -259,8 +255,7 @@ describe('结账与反结账', () => {
     const [g] = await ctx.sql<{ amount: number }[]>`SELECT g.amount FROM group_buy_coupons g JOIN visit_group_buys h ON h.group_buy_coupon_id = g.id WHERE h.visit_id = ${vid}`;
     expect(Number(g!.amount)).toBe(due(p) - 3000);
   });
-
-  it('验过的券面值比抵的项目多（Codex #169）：结账只记抵掉的，平台对账按面值比，不报金额不一致', async () => {
+  await step('验过的券面值比抵的项目多（Codex #169）：结账只记抵掉的，平台对账按面值比，不报金额不一致', async () => {
     const v = await enter();
     const lineId = await post(v.id);
     const code12 = 'MT20261204Q1';

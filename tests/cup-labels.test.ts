@@ -3,7 +3,8 @@
 //   · TSPL（芯烨等）：每张 SIZE / GAP / CLS / TEXT / PRINT，SIZE 按登记的标签宽高；
 //   · 按标签的行数取舍：长品名、长备注截到标签放得下，末行时刻与单号；窄标签不倍高。
 
-import { describe, expect, it } from 'vitest';
+import { expect } from 'vitest';
+import { test } from './steps';
 import type { CupLabels } from '../src/shared/dining';
 import { buildCupLabels, clipByWidth, cupLabelLines, labelGrid, NEXT_LABEL, wrapByWidth } from '../src/server/devices/cup-labels';
 import { decodePrintedText, textWidth } from '../src/server/devices/escpos';
@@ -26,8 +27,8 @@ const count = (buf: Buffer, needle: Buffer) => {
   return n;
 };
 
-describe('杯贴的版面', () => {
-  it('ESC/POS：一杯一张，每张 GS FF 走到下一张开头；中文按 GB18030；不切纸', () => {
+test('杯贴的版面', async ({ step }) => {
+  await step('ESC/POS：一杯一张，每张 GS FF 走到下一张开头；中文按 GB18030；不切纸', () => {
     const buf = buildCupLabels(order, { labelLanguage: 'escpos', labelWidthMm: 50, labelHeightMm: 30, timeZone: tz });
     expect(count(buf, NEXT_LABEL)).toBe(2);
     expect(buf.subarray(-2)).toEqual(NEXT_LABEL);
@@ -39,8 +40,7 @@ describe('杯贴的版面', () => {
     // 50 毫米的标签（打印宽 48 毫米）一行 32 个半角字，每一行都不超
     for (const line of text.split('\n')) expect(textWidth(line), line).toBeLessThanOrEqual(32);
   });
-
-  it('TSPL：每张 SIZE 按登记的宽高、各自 PRINT；第几杯靠右', () => {
+  await step('TSPL：每张 SIZE 按登记的宽高、各自 PRINT；第几杯靠右', () => {
     const buf = buildCupLabels(order, { labelLanguage: 'tspl', labelWidthMm: 40, labelHeightMm: 30, timeZone: tz });
     const text = new TextDecoder('gb18030').decode(buf);
     expect(text.match(/SIZE 40 mm,30 mm/g)).toHaveLength(2);
@@ -50,8 +50,7 @@ describe('杯贴的版面', () => {
     // 右边的「1/2」：40 毫米 = 320 点，减去边距 16 与 3 个半角字（36 点）
     expect(text).toContain('TEXT 268,16,"TSS24.BF2",0,1,1,"1/2"');
   });
-
-  it('长品名、长备注截到标签放得下；末行时刻与单号；没有取餐号写手牌桌号', () => {
+  await step('长品名、长备注截到标签放得下；末行时刻与单号；没有取餐号写手牌桌号', () => {
     const grid = labelGrid({ labelLanguage: 'escpos', labelWidthMm: 50, labelHeightMm: 30 });
     expect(grid).toEqual({ cols: 32, rows: 7 });
     const long: CupLabels = {
@@ -70,8 +69,7 @@ describe('杯贴的版面', () => {
     expect(lines.some((l) => l.text.endsWith('…'))).toBe(true);
     expect(lines.at(-1)!.text).toBe('14:03 CD20261212-0007');
   });
-
-  it('矮标签（20 毫米高）：头一行不倍高，品名照样有', () => {
+  await step('矮标签（20 毫米高）：头一行不倍高，品名照样有', () => {
     const grid = labelGrid({ labelLanguage: 'escpos', labelWidthMm: 40, labelHeightMm: 20 });
     expect(grid.rows).toBeLessThan(6);
     const lines = cupLabelLines(order, order.labels[0]!, grid, tz);
@@ -79,8 +77,7 @@ describe('杯贴的版面', () => {
     expect(lines.map((l) => l.text)).toContain('柠檬茶');
     expect(lines.reduce((n, l) => n + (l.tall ? 2 : 1), 0)).toBeLessThanOrEqual(grid.rows);
   });
-
-  it('按显示宽度换行、截断', () => {
+  await step('按显示宽度换行、截断', () => {
     expect(wrapByWidth('柠檬茶abc', 4)).toEqual(['柠檬', '茶ab', 'c']);
     expect(wrapByWidth('', 4)).toEqual(['']);
     expect(clipByWidth('柠檬绿茶', 6)).toBe('柠檬…');

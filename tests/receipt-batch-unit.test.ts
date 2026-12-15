@@ -1,7 +1,8 @@
 // 几张采购单一起收货、逐行选仓（店主 2026-12-12，docs/INBOUND.md 第 7 节）的拆单规则与页面上「与采购单对不上」的提醒：纯函数，不连数据库。
 // 建单、加锁、一起生效与原样重提在 tests/receipt-batch.test.ts。
 
-import { describe, expect, it } from 'vitest';
+import { expect } from 'vitest';
+import { test } from './steps';
 import { CENTRAL_WAREHOUSE_ID as C } from '../src/shared/inventory';
 import { receiptDiffKey, receiptDiffs } from '../src/shared/inbound';
 import { isReceiptBatch, lineWarehouse, planReceiptBatch, receiptPoIds, type BatchPoLine } from '../src/server/modules/inventory/receipt-batch';
@@ -18,21 +19,19 @@ const poLines: BatchPoLine[] = [
 const l = (materialId: number, poLineId: number | null, warehouseId: number | null = null) => ({ materialId, poLineId, warehouseId });
 const body = (over: Partial<Parameters<typeof isReceiptBatch>[0]>) => ({ urgent: false, purchaseOrderId: null, purchaseOrderIds: [], warehouseId: null, lines: [], ...over });
 
-describe('receiptPoIds / lineWarehouse / isReceiptBatch', () => {
-  it('几张的放 purchaseOrderIds（去重、保持页面上的先后），一张的照旧 purchaseOrderId', () => {
+test('receiptPoIds / lineWarehouse / isReceiptBatch', async ({ step }) => {
+  await step('几张的放 purchaseOrderIds（去重、保持页面上的先后），一张的照旧 purchaseOrderId', () => {
     expect(receiptPoIds({ purchaseOrderId: null, purchaseOrderIds: [20, 10, 20] })).toEqual([20, 10]);
     expect(receiptPoIds({ purchaseOrderId: 10, purchaseOrderIds: [] })).toEqual([10]);
     expect(receiptPoIds({ purchaseOrderId: null, purchaseOrderIds: [] })).toEqual([]);
   });
-
-  it('表头选了仓每行都进它；表头不选按行，行上也没写是总仓', () => {
+  await step('表头选了仓每行都进它；表头不选按行，行上也没写是总仓', () => {
     expect(lineWarehouse(D1, { warehouseId: null })).toBe(D1);
     expect(lineWarehouse(D1, { warehouseId: D2 })).toBe(D1);
     expect(lineWarehouse(null, { warehouseId: D2 })).toBe(D2);
     expect(lineWarehouse(null, { warehouseId: null })).toBe(C);
   });
-
-  it('不止一张采购单，或表头不选、明细进了不止一个仓才拆；急采不拆', () => {
+  await step('不止一张采购单，或表头不选、明细进了不止一个仓才拆；急采不拆', () => {
     expect(isReceiptBatch(body({ purchaseOrderIds: [10, 20] }))).toBe(true);
     expect(isReceiptBatch(body({ purchaseOrderId: 10, lines: [l(1, 101), l(2, 102)] }))).toBe(false);
     expect(isReceiptBatch(body({ lines: [l(1, null), l(2, null, D1)] }))).toBe(true);
@@ -44,8 +43,8 @@ describe('receiptPoIds / lineWarehouse / isReceiptBatch', () => {
   });
 });
 
-describe('planReceiptBatch', () => {
-  it('按「采购单 × 仓」分组：先按选采购单的先后、再按仓（总仓在前）；另加的行跟同一个仓里最前面的那张采购单', () => {
+test('planReceiptBatch', async ({ step }) => {
+  await step('按「采购单 × 仓」分组：先按选采购单的先后、再按仓（总仓在前）；另加的行跟同一个仓里最前面的那张采购单', () => {
     const plan = planReceiptBatch({
       poIds: [20, 10],
       header: null,
@@ -64,8 +63,7 @@ describe('planReceiptBatch', () => {
       { purchaseOrderId: 10, warehouseId: D1, rows: [1] },
     ]);
   });
-
-  it('表头选了仓：都进它，只按采购单拆；某行写了别的仓列出行号', () => {
+  await step('表头选了仓：都进它，只按采购单拆；某行写了别的仓列出行号', () => {
     const ok = planReceiptBatch({ poIds: [10, 20], header: D1, lines: [l(1, 101), l(3, 201), l(9, null)], poLines });
     expect(ok.groups).toEqual([
       { purchaseOrderId: 10, warehouseId: D1, rows: [0, 2] },
@@ -74,21 +72,18 @@ describe('planReceiptBatch', () => {
     const bad = planReceiptBatch({ poIds: [10, 20], header: D1, lines: [l(1, 101), l(3, 201, C)], poLines });
     expect(bad.problems).toEqual([{ row: 2, message: '仓库与这张单进的仓不一致' }]);
   });
-
-  it('没关联采购单（库管入库）：只按仓分', () => {
+  await step('没关联采购单（库管入库）：只按仓分', () => {
     const plan = planReceiptBatch({ poIds: [], header: null, lines: [l(1, null, D1), l(2, null), l(3, null, D1)], poLines: [] });
     expect(plan.groups).toEqual([
       { purchaseOrderId: null, warehouseId: C, rows: [1] },
       { purchaseOrderId: null, warehouseId: D1, rows: [0, 2] },
     ]);
   });
-
-  it('关联的采购单里一行都没收的那张不生成收货单', () => {
+  await step('关联的采购单里一行都没收的那张不生成收货单', () => {
     const plan = planReceiptBatch({ poIds: [10, 20], header: null, lines: [l(3, 201)], poLines });
     expect(plan.groups).toEqual([{ purchaseOrderId: 20, warehouseId: C, rows: [0] }]);
   });
-
-  it('逐行核对：采购单行不在关联的采购单里、物品对不上、同一采购单行收了两行，一起列出行号', () => {
+  await step('逐行核对：采购单行不在关联的采购单里、物品对不上、同一采购单行收了两行，一起列出行号', () => {
     const plan = planReceiptBatch({ poIds: [10], header: null, lines: [l(1, 101), l(3, 201), l(9, 102), l(1, 101, D1)], poLines: poLines.filter((p) => p.poId === 10) });
     expect(plan.problems).toEqual([
       { row: 2, message: '对应的采购单行不在关联的采购单里，请刷新后重新选采购单' },
@@ -96,15 +91,14 @@ describe('planReceiptBatch', () => {
       { row: 4, message: '与第 1 行是采购单的同一行，同一采购单行只能收在一行里' },
     ]);
   });
-
-  it('另加的行是关联的任何一张采购单里有的物品：不能按手填单价另收（PO_LINE_REQUIRED）', () => {
+  await step('另加的行是关联的任何一张采购单里有的物品：不能按手填单价另收（PO_LINE_REQUIRED）', () => {
     // 物品 1 在采购单 10 和 20 里都有；物品 3 只在 20 里
     const plan = planReceiptBatch({ poIds: [10, 20], header: null, lines: [l(2, 102), l(3, null), l(8, null)], poLines });
     expect(plan.extrasInPo).toEqual([{ row: 2, materialId: 3 }]);
   });
 });
 
-describe('receiptDiffs（IB16：明细与关联的采购单对不上的提醒）', () => {
+test('receiptDiffs（IB16：明细与关联的采购单对不上的提醒）', async ({ step }) => {
   const pos = [
     {
       id: 10,
@@ -118,12 +112,11 @@ describe('receiptDiffs（IB16：明细与关联的采购单对不上的提醒）
   ];
   const row = (n: number, materialId: number, poLineId: number | null, deliveredMilli: number | null) => ({ row: n, materialId, poLineId, deliveredMilli });
 
-  it('一一对应、送达等于未到数量：没有提醒（其中拒收或待判的由那一行自己写原因）；没关联采购单的不核对', () => {
+  await step('一一对应、送达等于未到数量：没有提醒（其中拒收或待判的由那一行自己写原因）；没关联采购单的不核对', () => {
     expect(receiptDiffs(pos, [row(1, 1, 101, 10_000), row(2, 3, 201, 3_000)])).toEqual([]);
     expect(receiptDiffs([], [row(1, 9, null, 1_000)])).toEqual([]);
   });
-
-  it('另加的、删掉的（已收齐的行不算）、送达少的、送达多的都列出来：另加的在前，再没收的，再数量不同的', () => {
+  await step('另加的、删掉的（已收齐的行不算）、送达少的、送达多的都列出来：另加的在前，再没收的，再数量不同的', () => {
     const diffs = receiptDiffs(pos, [row(1, 1, 101, 6_000), row(2, 9, null, 1_000)]);
     expect(diffs).toEqual([
       { kind: 'extra', row: 2, materialId: 9 },
@@ -134,12 +127,9 @@ describe('receiptDiffs（IB16：明细与关联的采购单对不上的提醒）
       { kind: 'over', row: 2, poNo: 'CG-B', name: '鲜虾', deliveredMilli: 3_200, outstandingMilli: 3_000, unit: '斤' },
     ]);
   });
+  await step('还没填好数量的行不比数量', () => expect(receiptDiffs(pos, [row(1, 1, 101, null), row(2, 3, 201, 3_000)])).toEqual([]));
 
-  it('还没填好数量的行不比数量', () => {
-    expect(receiptDiffs(pos, [row(1, 1, 101, null), row(2, 3, 201, 3_000)])).toEqual([]);
-  });
-
-  it('「已核对」跟着对不上的地方走：只改数量不用重新勾，多了一处或换了一处要重新勾', () => {
+  await step('「已核对」跟着对不上的地方走：只改数量不用重新勾，多了一处或换了一处要重新勾', () => {
     const a = receiptDiffKey(receiptDiffs(pos, [row(1, 1, 101, 6_000), row(2, 3, 201, 3_000)]));
     expect(receiptDiffKey(receiptDiffs(pos, [row(1, 1, 101, 7_000), row(2, 3, 201, 3_000)]))).toBe(a);
     expect(receiptDiffKey(receiptDiffs(pos, [row(1, 1, 101, 6_000)]))).not.toBe(a);

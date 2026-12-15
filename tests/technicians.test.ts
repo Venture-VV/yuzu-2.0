@@ -2,7 +2,8 @@
 // 明细保护、幂等、技师业绩（与部门构成同一口径）、结账单与对账包。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import { createStaff } from '../src/server/modules/staff';
 import { buildDailyRecon } from '../src/server/ops/recon';
 import { api, login, PASSWORD, setup, type TestContext } from './helpers';
@@ -51,8 +52,8 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx.close());
 
-describe('技师名册', () => {
-  it('店主、店总可以新建与编辑；店员、值班经理不能；工号唯一且保存后不变；改动记审计', async () => {
+test('技师名册', async ({ step }) => {
+  await step('店主、店总可以新建与编辑；店员、值班经理不能；工号唯一且保存后不变；改动记审计', async () => {
     const r = await tech('08', { name: '小李', grade: 'professional', skills: ['足疗', '足疗'] });
     expect(r.status).toBe(200);
     const li = r.body.technicians.find((t: { techNo: string }) => t.techNo === '08');
@@ -82,8 +83,7 @@ describe('技师名册', () => {
     // 分类按价目表顺序
     expect((await api(ctx.app, boss, 'GET', '/api/admin/technicians')).body.categories).toEqual(['足疗', '理疗', '洗浴']);
   });
-
-  it('技师规则：默认关闭；只有店主能改，只改提交的字段；规则总表与后台首页列出', async () => {
+  await step('技师规则：默认关闭；只有店主能改，只改提交的字段；规则总表与后台首页列出', async () => {
     const fd = await api(ctx.app, ctx.clerk, 'GET', '/api/frontdesk/technicians');
     expect(fd.status).toBe(200);
     expect(fd.body.rules).toEqual({ enabled: false, requireTechnician: true, tierByGrade: true, defaultCallType: 'rotation', rankingRefreshSeconds: 30 });
@@ -114,8 +114,7 @@ describe('技师名册', () => {
     expect(home.counts.technicians).toEqual({ active: 2, enabled: true });
     expect(home.recentChanges.some((c: { summary: string }) => c.summary === '修改了技师规则')).toBe(true);
   });
-
-  it('需要技师的项目：能管理价目的岗位按项目勾选；编辑项目时不带这一项保持原值', async () => {
+  await step('需要技师的项目：能管理价目的岗位按项目勾选；编辑项目时不带这一项保持原值', async () => {
     expect((await api(ctx.app, ctx.clerk, 'PUT', '/api/admin/technicians/items', { items: [{ id: foot, required: true }] })).status).toBe(403);
     const r = await api(ctx.app, boss, 'PUT', '/api/admin/technicians/items', {
       items: [
@@ -140,8 +139,8 @@ describe('技师名册', () => {
   });
 });
 
-describe('挂账选技师', () => {
-  it('需要技师的项目必须选技师；记下技师与点钟 / 轮钟，分在「技师服务」；价格按技师等级', async () => {
+test('挂账选技师', async ({ step }) => {
+  await step('需要技师的项目必须选技师；记下技师与点钟 / 轮钟，分在「技师服务」；价格按技师等级', async () => {
     const v = await enter();
     const li = await techId('08');
     const missing = await post(v, [{ itemId: foot, quantity: 1 }], 19800);
@@ -187,8 +186,7 @@ describe('挂账选技师', () => {
     const fd = (await api(ctx.app, ctx.clerk, 'GET', '/api/frontdesk/technicians')).body;
     expect(fd.technicians.find((t: { id: number }) => t.id === li).todayClocks).toBe(1);
   });
-
-  it('选了技师时价格档不对、技师不能做、停用、项目不需要技师：都拒绝并写明原因', async () => {
+  await step('选了技师时价格档不对、技师不能做、停用、项目不需要技师：都拒绝并写明原因', async () => {
     const v = await enter();
     const li = await techId('08');
     const wang = await techId('12');
@@ -226,8 +224,7 @@ describe('挂账选技师', () => {
     await api(ctx.app, ctx.owner, 'PUT', `/api/admin/technicians/${wang}`, { name: '小王', gender: 'male', grade: 'premium', active: true });
     expect((await post(v, [{ itemId: gua, quantity: 1, technicianId: 999999, callType: 'designated' }], 12800)).status).toBe(404);
   });
-
-  it('价格不跟等级时按所选档；不要求必须选技师时可以暂不指定；关闭功能后与升级前一样', async () => {
+  await step('价格不跟等级时按所选档；不要求必须选技师时可以暂不指定；关闭功能后与升级前一样', async () => {
     const li = await techId('08');
     await setRules({ tierByGrade: false, requireTechnician: false });
     const v = await enter();
@@ -252,8 +249,7 @@ describe('挂账选技师', () => {
     expect((await post(v, [{ itemId: foot, quantity: 1, technicianId: li, callType: 'designated' }], 23800)).body.error.code).toBe('TECHNICIAN_DISABLED');
     await setRules({ enabled: true });
   });
-
-  it('同一操作编号重提返回同一结果；换了技师拒绝；不带技师的旧请求与带 null 的请求是同一笔', async () => {
+  await step('同一操作编号重提返回同一结果；换了技师拒绝；不带技师的旧请求与带 null 的请求是同一笔', async () => {
     const v = await enter();
     const li = await techId('08');
     const key = randomUUID();
@@ -273,8 +269,7 @@ describe('挂账选技师', () => {
     expect(again.status).toBe(200);
     expect(again.body.lines.filter((l: { itemId: number }) => l.itemId === scrub).length).toBe(1);
   });
-
-  it('明细只能作废：技师、点钟 / 轮钟、价格档等都不能改；作废后照样显示是谁做的', async () => {
+  await step('明细只能作废：技师、点钟 / 轮钟、价格档等都不能改；作废后照样显示是谁做的', async () => {
     const v = await enter();
     const li = await techId('08');
     const wang = await techId('12');
@@ -296,8 +291,8 @@ describe('挂账选技师', () => {
   });
 });
 
-describe('技师业绩', () => {
-  it('按结账计：结账那一刻的技师明细计入，反结账冲回；在职技师没有钟也列出；店员看不到', async () => {
+test('技师业绩', async ({ step }) => {
+  await step('按结账计：结账那一刻的技师明细计入，反结账冲回；在职技师没有钟也列出；店员看不到', async () => {
     const base = (await report()).body;
     const li = await techId('08');
     const wang = await techId('12');
@@ -354,8 +349,7 @@ describe('技师业绩', () => {
     expect((await report(duty)).status).toBe(200);
     expect((await api(ctx.app, ctx.owner, 'GET', '/api/reports/technicians?from=2026-13-01&to=2026-13-02')).status).toBe(400);
   });
-
-  it('暂不指定技师的技师项目单列为「未指定」；对账包有技师业绩表', async () => {
+  await step('暂不指定技师的技师项目单列为「未指定」；对账包有技师业绩表', async () => {
     await setRules({ requireTechnician: false });
     const v = await enter();
     await post(v, [{ itemId: gua, quantity: 1 }], 12800);

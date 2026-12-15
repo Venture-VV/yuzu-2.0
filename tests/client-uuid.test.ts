@@ -6,7 +6,8 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
+import { expect } from 'vitest';
+import { test } from './steps';
 import { uuid } from '../src/client/lib/utils';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -22,8 +23,8 @@ function sources(dir: string): string[] {
 /** 去掉注释（说明里可以提到这个接口） */
 const code = (text: string) => text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
 
-describe('页面上生成操作编号', () => {
-  it('页面与前后端共用的代码里不直接调用 crypto.randomUUID（内网 HTTP 下没有）', () => {
+test('页面上生成操作编号', async ({ step }) => {
+  await step('页面与前后端共用的代码里不直接调用 crypto.randomUUID（内网 HTTP 下没有）', () => {
     // src/client：门店系统与管家部；src/canteen：员工手机端；src/shared：两边共用
     const dirs = ['src/client', 'src/canteen', 'src/shared']
       .map((d) => join(ROOT, d))
@@ -40,8 +41,7 @@ describe('页面上生成操作编号', () => {
     const hits = files.filter((f) => /\brandomUUID\b/.test(code(readFileSync(f, 'utf8')))).map((f) => relative(ROOT, f));
     expect(hits, `这些文件直接用了 crypto.randomUUID，请改用 lib/utils 的 uuid()：${hits.join('、')}`).toEqual([]);
   });
-
-  it('uuid() 不依赖 crypto.randomUUID：把它拿掉照样生成 v4 格式、不重复的编号', () => {
+  await step('uuid() 不依赖 crypto.randomUUID：把它拿掉照样生成 v4 格式、不重复的编号', () => {
     const c = globalThis.crypto as Crypto & { randomUUID?: unknown };
     const original = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(c), 'randomUUID') ?? Object.getOwnPropertyDescriptor(c, 'randomUUID');
     const owner = Object.getOwnPropertyDescriptor(c, 'randomUUID') ? c : Object.getPrototypeOf(c);

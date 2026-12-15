@@ -9,7 +9,8 @@
 // 全部是合成数据。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import { slotKey, type DiningMenu, type DiningZonesAdmin } from '../src/shared/dining';
 import type { DishRow, DishesBoard } from '../src/shared/dishes';
 import type { EmenuAdmin } from '../src/shared/emenu';
@@ -157,8 +158,8 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx?.close());
 
-describe('升级时换算（SM28「更新版本就换」）', () => {
-  it('换算前后导出的菜品表一模一样；只换一次（再启动不重复，审计一条）', async () => {
+test('升级时换算（SM28「更新版本就换」）', async ({ step }) => {
+  await step('换算前后导出的菜品表一模一样；只换一次（再启动不重复，审计一条）', async () => {
     const before = await exported();
     expect(await audits()).toBe(0);
     // 换算前：2 楼点不了手作饮料（老规则）
@@ -184,8 +185,7 @@ describe('升级时换算（SM28「更新版本就换」）', () => {
     expect(await audits()).toBe(1);
     expect(await exported()).toEqual(before);
   });
-
-  it('换算以后点单结果与以前一样：2 楼点不了手作饮料、红烧肉只在大厅；自助桌餐厅的菜免费、水吧的点不了', async () => {
+  await step('换算以后点单结果与以前一样：2 楼点不了手作饮料、红烧肉只在大厅；自助桌餐厅的菜免费、水吧的点不了', async () => {
     const e1 = await open('E1');
     const no = await tableOrder(e1, one('杨枝甘露'), 3800);
     expect(code(no)).toBe('DISH_NOT_IN_ZONE');
@@ -204,14 +204,12 @@ describe('升级时换算（SM28「更新版本就换」）', () => {
     expect(code(drink)).toBe('DISH_NOT_IN_ZONE');
     expect(drink.body.error.message).toBe('「柠檬水」不在自助里，自助桌不能点（要收钱的酒水、饮品请到吧台买）');
   });
-
-  it('房态点单：看「其他包房」那一列（原来按房态点单的分类换算）', async () => {
+  await step('房态点单：看「其他包房」那一列（原来按房态点单的分类换算）', async () => {
     const menu = (await api<DiningMenu>(ctx.app, ctx.owner, 'GET', '/api/room-center/order-menu')).body;
     expect(menu.dishes.map((d) => d.name)).not.toContain('杨枝甘露');
     expect(menu.dishes.map((d) => d.name)).not.toContain('柠檬水');
   });
-
-  it('被取代的设置没有了：「分类在哪能点」「房态点单能点的分类」读、改都没有（第 3 批删掉）', async () => {
+  await step('被取代的设置没有了：「分类在哪能点」「房态点单能点的分类」读、改都没有（第 3 批删掉）', async () => {
     expect((await api(ctx.app, ctx.owner, 'GET', '/api/admin/dining/categories')).status).toBe(404);
     expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/categories', { zones: [{ zoneId: await zoneId('2 楼'), cells: {} }] })).status).toBe(404);
     expect((await api(ctx.app, ctx.owner, 'GET', '/api/admin/room-order-config')).status).toBe(404);
@@ -222,8 +220,8 @@ describe('升级时换算（SM28「更新版本就换」）', () => {
   });
 });
 
-describe('换算以后的入口', () => {
-  it('平板刷手牌：收费位置的桌按位置核对；自助位置的桌不收（SM4）', async () => {
+test('换算以后的入口', async ({ step }) => {
+  await step('平板刷手牌：收费位置的桌按位置核对；自助位置的桌不收（SM4）', async () => {
     const v = await enter();
     expect(code(await tablet(v, 'E1', one('杨枝甘露'), 3800))).toBe('DISH_NOT_IN_ZONE');
     expect((await tablet(v, 'D2', one('杨枝甘露'), 3800)).status).toBe(200);
@@ -231,8 +229,7 @@ describe('换算以后的入口', () => {
     expect(code(buffet)).toBe('BUFFET_TAG_ORDER');
     expect(buffet.body.error.message).toContain('「Z2」在自助位置');
   });
-
-  it('点单页只刷手牌：餐厅的菜一律要选桌（SM17）；水吧照常；送到客房的照常、登记了这一餐也照价（不再折成 0）', async () => {
+  await step('点单页只刷手牌：餐厅的菜一律要选桌（SM17）；水吧照常；送到客房的照常、登记了这一餐也照价（不再折成 0）', async () => {
     const v = await enter();
     const r = await wristOrder(v.id, one('小炒肉'), 5800);
     expect(code(r)).toBe('TABLE_REQUIRED');
@@ -246,8 +243,7 @@ describe('换算以后的入口', () => {
       WHERE v.id = ${v.id} AND l.name = '小炒肉' AND l.status = 'active'`;
     expect(line!.final).toBeNull();
   });
-
-  it('桌台功能关着的店开不了台：只刷手牌照样能点餐厅的菜（SM17 的例外，待确认）', async () => {
+  await step('桌台功能关着的店开不了台：只刷手牌照样能点餐厅的菜（SM17 的例外，待确认）', async () => {
     const v = await enter();
     expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/rules', { tablesEnabled: false })).status).toBe(200);
     try {
@@ -258,8 +254,7 @@ describe('换算以后的入口', () => {
     }
     expect(code(await wristOrder(v.id, one('小炒肉'), 5800))).toBe('TABLE_REQUIRED');
   });
-
-  it('吧台刷手牌：有「水吧台」这个位置的，水吧的菜按它那一列核对（SM18）', async () => {
+  await step('吧台刷手牌：有「水吧台」这个位置的，水吧的菜按它那一列核对（SM18）', async () => {
     expect((await api(ctx.app, ctx.owner, 'POST', '/api/admin/dining/zones', { name: '水吧台' })).status).toBe(200);
     const v = await enter();
     // 杨枝甘露换算时写了位置（不含新建的水吧台）：水吧台没勾
@@ -283,8 +278,7 @@ describe('换算以后的入口', () => {
     expect((await updateDish(d, { zoneIds: [...d.zoneIds!, await zoneId('水吧台')] })).status).toBe(200);
     expect((await wristOrder(v.id, one('杨枝甘露'), 3800)).status).toBe(200);
   });
-
-  it('点单页菜单的「能点的分区」与下单时同一份规则：哪都能点的不带，水吧的不带自助位置', async () => {
+  await step('点单页菜单的「能点的分区」与下单时同一份规则：哪都能点的不带，水吧的不带自助位置', async () => {
     const menu = (await api<DiningMenu>(ctx.app, ctx.clerk, 'GET', '/api/dining/menu')).body;
     const of = (name: string) => menu.dishes.find((d) => d.name === name)!;
     expect(of('小炒肉').zoneIds).toBeUndefined();
@@ -293,8 +287,7 @@ describe('换算以后的入口', () => {
     const buffet = all.filter((z) => z.buffet).map((z) => z.id);
     expect(of('冰美式').zoneIds).toEqual(all.map((z) => z.id).filter((id) => !buffet.includes(id)));
   });
-
-  it('删分区：不再被「写了这个位置的菜」拦，删了顺手从菜的位置里去掉', async () => {
+  await step('删分区：不再被「写了这个位置的菜」拦，删了顺手从菜的位置里去掉', async () => {
     expect((await api(ctx.app, ctx.owner, 'POST', '/api/admin/dining/zones', { name: '露台' })).status).toBe(200);
     const terrace = await zoneId('露台');
     expect((await updateDish(await dishOf('红烧肉'), { zoneIds: [await zoneId('大厅'), terrace] })).status).toBe(200);

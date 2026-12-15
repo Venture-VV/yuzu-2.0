@@ -175,9 +175,17 @@ export function EmenuPage() {
   const saved = useMemo(() => loadState(RESTORE_MS), []);
   // 平板开台（第 E3 批）：服务员这一餐选的菜单（选桌页选好的；恢复的这一次点餐带着它）。没开平板开台的为 null，照以前自动挑的那份
   const [deskMenu, setDeskMenu] = useState<number | null>(saved?.session.menuId ?? null);
+  // 服务员在选桌页选的桌（第 E4 批，MU30）：菜单只显示这张桌的出餐位置卖的菜
+  const [deskTable, setDeskTable] = useState<string | null>(saved?.session.menuId !== undefined ? saved.session.tableName : null);
   const menuQ = useQuery({
-    queryKey: [...MENU_KEY, deskMenu],
-    queryFn: () => api.get<EmenuMenu>(deskMenu === null ? '/api/emenu/menu' : `/api/emenu/menu?menu=${deskMenu}`),
+    queryKey: [...MENU_KEY, deskMenu, deskTable],
+    queryFn: () => {
+      const q = new URLSearchParams();
+      if (deskMenu !== null) q.set('menu', String(deskMenu));
+      if (deskMenu !== null && deskTable) q.set('table', deskTable);
+      const s = q.toString();
+      return api.get<EmenuMenu>(s ? `/api/emenu/menu?${s}` : '/api/emenu/menu');
+    },
     refetchInterval: 15_000,
     staleTime: 5_000,
     placeholderData: keepPreviousData,
@@ -458,7 +466,7 @@ export function EmenuPage() {
       const name = dishNames(dish, shown).main;
       if (holdForPending) return say(m.pendingFirst);
       const block = dishBlock(dish, open);
-      if (block) return say(m.dishBlocked(name, blockLabel(block, shown).main));
+      if (block) return say(m.dishBlocked(name, blockLabel(block, shown, dish).main));
       if (spec.state === 'unavailable') return say(m.dishBlocked(name, blockLabel('unavailable', shown).main));
       if (spec.state !== 'ok') return say(m.specBlocked(name, spec.state === 'sold_out'));
       // 有做法、加料的（8.1.17 BW9）：先在右边的抽屉里选，选好了再加
@@ -949,6 +957,7 @@ export function EmenuPage() {
   const pickTable = async (t: TabletTable, menuId: number, resume: DeskResume | null) => {
     const since = new Date().toISOString();
     setDeskMenu(menuId);
+    setDeskTable(t.name);
     const enter = (s: TableSession) => {
       setSession({ ...s, menuId, menuSince: since });
       // 这张桌上次没下单的菜还在（MU23）：接着点

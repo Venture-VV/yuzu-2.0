@@ -3,6 +3,7 @@
 //   · 12：主手牌不能撇下团里还在店的人单独结（TEAM_MASTER_LAST；默认做法，待店主确认），团员能单独结，一起勾上能结
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { teamPayText, type GroupBookingDetail, type GroupPackage, type VisitTeamCard } from '@shared/group-reception';
 import { api, setup, type TestContext } from './helpers';
 
@@ -16,8 +17,8 @@ afterAll(async () => ctx?.close());
 
 const team = async (visitId: number) => (await api<{ team: VisitTeamCard | null }>(ctx.app, ctx.clerk, 'GET', `/api/frontdesk/visits/${visitId}/team`)).body.team;
 
-describe('团队手牌的套餐与备注', () => {
-  it('团队的牌：团队名、套餐、谁付什么、备注、主手牌；不是团队的牌为 null', async () => {
+test('团队手牌的套餐与备注', async ({ step }) => {
+  await step('团队的牌：团队名、套餐、谁付什么、备注、主手牌；不是团队的牌为 null', async () => {
     const pkgs = await api<GroupPackage[]>(ctx.app, ctx.owner, 'POST', '/api/group-packages', {
       code: 'TC-1',
       name: '团建套餐',
@@ -67,8 +68,7 @@ describe('团队手牌的套餐与备注', () => {
     const solo = await api<{ visits: { id: number }[] }>(ctx.app, ctx.clerk, 'POST', '/api/frontdesk/checkins', { clientKey: randomUUID(), guests: [{ tagCode: 'T005', zone: 'male' }] });
     expect(await team(solo.body.visits[0]!.id)).toBeNull();
   });
-
-  it('全部挂主一句话', () => {
+  await step('全部挂主一句话', () => {
     expect(teamPayText({ payMode: 'all_master', coverTicket: true, coveredCategories: [], coveredItems: [], selfPayItems: [], masterTagCode: 'A1' })).toBe('全部挂主手牌 A1');
     expect(teamPayText({ payMode: 'partial_self', coverTicket: false, coveredCategories: [], coveredItems: ['足疗'], selfPayItems: ['烟'], masterTagCode: null })).toBe('足疗挂主手牌；烟与其余自付');
   });

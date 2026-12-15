@@ -7,6 +7,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import {
   ALL_DINING_SLOTS,
   diningSlotOf,
@@ -25,14 +26,14 @@ import {
 import { createStaff } from '../src/server/modules/staff';
 import { api, login, mapItems, PASSWORD, setup, type TestContext } from './helpers';
 
-describe('点单分类：默认归类、编码与筛选（纯函数）', () => {
+test('点单分类：默认归类、编码与筛选（纯函数）', async ({ step }) => {
   const def = (category: string | null, stationName: string | null = null) => {
     const { assigned, ...s } = diningSlotOf({ outlet: null, group: null, category, stationName });
     expect(assigned).toBe(false);
     return slotLabel(s);
   };
 
-  it('后台设过的照设的；存的小分类配不上（以后改了名单）归到这一处的第一个', () => {
+  await step('后台设过的照设的；存的小分类配不上（以后改了名单）归到这一处的第一个', () => {
     expect(diningSlotOf({ outlet: 'water', group: '糖水', category: '热菜', stationName: '热菜' })).toEqual({ outlet: 'water', group: '糖水', assigned: true });
     expect(diningSlotOf({ outlet: 'fruit', group: '', category: '酒水', stationName: null })).toEqual({ outlet: 'fruit', group: '', assigned: true });
     expect(diningSlotOf({ outlet: 'water', group: '奶茶', category: null, stationName: null })).toEqual({ outlet: 'water', group: '手作饮料', assigned: true });
@@ -40,8 +41,7 @@ describe('点单分类：默认归类、编码与筛选（纯函数）', () => {
     // 库里不认识的入口按没设算
     expect(diningSlotOf({ outlet: 'bar', group: '', category: '酒水', stationName: null })).toMatchObject({ outlet: 'restaurant', group: '酒水', assigned: false });
   });
-
-  it('没设的按 CF3 从上往下：价目分类正好是小分类名（餐饮不算）→ 带果吧 / 调酒 / 糖水 / 酒 → 档口名 → 饮品饮料 → 餐厅 · 餐饮', () => {
+  await step('没设的按 CF3 从上往下：价目分类正好是小分类名（餐饮不算）→ 带果吧 / 调酒 / 糖水 / 酒 → 档口名 → 饮品饮料 → 餐厅 · 餐饮', () => {
     // ① 正好是小分类的名字
     expect(def('酒水')).toBe('餐厅 · 酒水');
     expect(def('手作饮料', '热菜')).toBe('水吧 · 手作饮料');
@@ -70,8 +70,7 @@ describe('点单分类：默认归类、编码与筛选（纯函数）', () => {
     expect(def('', null)).toBe('餐厅 · 餐饮');
     expect(def(null, null)).toBe('餐厅 · 餐饮');
   });
-
-  it('编码、显示与排序：入口和小分类配得上才算；果吧不分小类', () => {
+  await step('编码、显示与排序：入口和小分类配得上才算；果吧不分小类', () => {
     expect(ALL_DINING_SLOTS.map(slotKey)).toEqual(['restaurant:餐饮', 'restaurant:酒水', 'water:手作饮料', 'water:糖水', 'water:调酒', 'fruit']);
     expect(ALL_DINING_SLOTS.map(slotLabel)).toEqual(['餐厅 · 餐饮', '餐厅 · 酒水', '水吧 · 手作饮料', '水吧 · 糖水', '水吧 · 调酒', '果吧']);
     for (const s of ALL_DINING_SLOTS) expect(parseSlotKey(slotKey(s))).toEqual(s);
@@ -81,8 +80,7 @@ describe('点单分类：默认归类、编码与筛选（纯函数）', () => {
     expect(slotOrder({ outlet: 'restaurant', group: '餐饮' })).toBeLessThan(slotOrder({ outlet: 'water', group: '调酒' }));
     expect(slotOrder({ outlet: 'water', group: '调酒' })).toBeLessThan(slotOrder({ outlet: 'fruit', group: '' }));
   });
-
-  it('筛选：不带入口为全部；带入口、小分类为空为这一处全部；小分类可多选', () => {
+  await step('筛选：不带入口为全部；带入口、小分类为空为这一处全部；小分类可多选', () => {
     const tea = { outlet: 'water' as const, group: '手作饮料' };
     expect(slotMatches(tea, null, [])).toBe(true);
     expect(slotMatches(tea, null, ['糖水'])).toBe(true);
@@ -91,8 +89,7 @@ describe('点单分类：默认归类、编码与筛选（纯函数）', () => {
     expect(slotMatches(tea, 'water', ['糖水'])).toBe(false);
     expect(slotMatches(tea, 'fruit', [])).toBe(false);
   });
-
-  it('点菜单每道菜的状态（CF9）：退了的另计；出餐后还要点上菜时「已出餐」不算已上；没进厨房的算已上', () => {
+  await step('点菜单每道菜的状态（CF9）：退了的另计；出餐后还要点上菜时「已出餐」不算已上；没进厨房的算已上', () => {
     expect(receiptLineState('voided', 'served', true)).toBe('voided');
     expect(receiptLineState('active', 'cancelled', true)).toBe('voided');
     expect(receiptLineState('active', 'served', true)).toBe('served');
@@ -171,8 +168,8 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx.close());
 
-describe('后台：菜的点单分类（旧的「菜品挂档口」接口已删，用例直接写库准备）', () => {
-  it('没设的按默认归、标没设过；设、清掉、只改档口不动分类', async () => {
+test('后台：菜的点单分类（旧的「菜品挂档口」接口已删，用例直接写库准备）', async ({ step }) => {
+  await step('没设的按默认归、标没设过；设、清掉、只改档口不动分类', async () => {
     const slots = async () => Object.fromEntries((await admin()).items.filter((i) => item[i.name]).map((i) => [i.name, `${slotLabel(i.slot as never)}${i.slotAssigned ? '' : '（默认）'}`]));
     expect(await slots()).toEqual({
       宫保鸡丁: '餐厅 · 餐饮（默认）',
@@ -207,15 +204,13 @@ describe('后台：菜的点单分类（旧的「菜品挂档口」接口已删�
     await mapItems(ctx, [{ id: item['青岛啤酒']!, slot: 'restaurant:酒水' }]);
     expect((await slots())['宫保鸡丁']).toBe('餐厅 · 餐饮（默认）');
   });
-
-  it('数据库兜底：入口只能是三处之一，没入口时小分类为空，小分类不超过 8 个字', async () => {
+  await step('数据库兜底：入口只能是三处之一，没入口时小分类为空，小分类不超过 8 个字', async () => {
     const id = item['宫保鸡丁']!;
     await expect(ctx.sql`UPDATE service_items SET dining_outlet = 'bar' WHERE id = ${id}`).rejects.toThrow(/dining_slot/);
     await expect(ctx.sql`UPDATE service_items SET dining_outlet = NULL, dining_group = '餐饮' WHERE id = ${id}`).rejects.toThrow(/dining_slot/);
     await expect(ctx.sql`UPDATE service_items SET dining_outlet = 'water', dining_group = '一二三四五六七八九' WHERE id = ${id}`).rejects.toThrow(/dining_slot/);
   });
-
-  it('点单页的菜单带每道菜的点单分类（设过的照设的，没设的按默认）', async () => {
+  await step('点单页的菜单带每道菜的点单分类（设过的照设的，没设的按默认）', async () => {
     const menu = (await api(ctx.app, ctx.clerk, 'GET', '/api/dining/menu')).body as { dishes: MenuDish[] };
     const of = (name: string) => {
       const d = menu.dishes.find((x) => x.name === name)!;
@@ -298,8 +293,8 @@ describe('餐饮台账、退菜记录按点单分类筛（CF7）', () => {
   });
 });
 
-describe('点菜单（小票可视化，CF8、CF9）', () => {
-  it('一桌：按每次下单分段，每道菜已上 / 未上 / 制作中 / 已出餐 / 已退，合计；关了「还要点上菜」时出餐即已上；结账以后还能看', async () => {
+test('点菜单（小票可视化，CF8、CF9）', async ({ step }) => {
+  await step('一桌：按每次下单分段，每道菜已上 / 未上 / 制作中 / 已出餐 / 已退，合计；关了「还要点上菜」时出餐即已上；结账以后还能看', async () => {
     const t = await api(ctx.app, ctx.owner, 'POST', '/api/admin/dining/tables', { name: '观澜厅', area: '景观包厢', seats: 10 });
     expect(t.status, JSON.stringify(t.body)).toBeLessThan(300);
     const tableId = Number((await ctx.sql<{ id: number }[]>`SELECT id FROM dining_tables WHERE name = '观澜厅'`)[0]!.id);
@@ -366,8 +361,7 @@ describe('点菜单（小票可视化，CF8、CF9）', () => {
     expect(closed.closed).toBe(true);
     expect(closed.totals).toEqual(r.totals);
   });
-
-  it('手牌客人：标题是牌号，没有分区和人数；只有餐饮的菜，前台挂的洗浴项目不算', async () => {
+  await step('手牌客人：标题是牌号，没有分区和人数；只有餐饮的菜，前台挂的洗浴项目不算', async () => {
     const v = await enter();
     const bath = await api(ctx.app, ctx.owner, 'POST', '/api/items', { name: '搓背', category: '洗浴', price: 3800 });
     const rub = bath.body.items.find((i: { name: string }) => i.name === '搓背').id;
@@ -378,8 +372,7 @@ describe('点菜单（小票可视化，CF8、CF9）', () => {
     expect(r.orders.map((o) => o.lines.map((l) => `${l.name}×${l.quantity}:${l.state}`))).toEqual([['西瓜汁×2:waiting']]);
     expect(r.totals).toEqual({ quantity: 2, served: 0, waiting: 2, voided: 0, amount: 5600 });
   });
-
-  it('参数与权限：一桌、一位客人只能指定一样；不存在的 404；只有厨房出品权限的看不到', async () => {
+  await step('参数与权限：一桌、一位客人只能指定一样；不存在的 404；只有厨房出品权限的看不到', async () => {
     expect((await api(ctx.app, ctx.clerk, 'GET', '/api/dining/receipt')).status).toBe(400);
     expect((await api(ctx.app, ctx.clerk, 'GET', '/api/dining/receipt?session=1&visit=1')).status).toBe(400);
     expect((await api(ctx.app, ctx.clerk, 'GET', '/api/dining/receipt?session=abc')).status).toBe(400);

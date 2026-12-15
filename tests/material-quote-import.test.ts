@@ -4,7 +4,8 @@
 //   · 不勾「一并提交审核」建成草稿，勾了建成待审核；表里有报价要有维护商城 SKU 的权限、ERP 开着采购商城，否则整份拒绝（删掉报价几列照常导物品）
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import { shiftDate } from '../src/shared/labels';
 import { todayIn } from '../src/server/modules/inventory/common';
 import { seedInventoryDemo } from '../src/server/seed-inventory';
@@ -40,8 +41,8 @@ beforeAll(async () => {
 }, 120_000);
 afterAll(async () => ctx?.close());
 
-describe('SKU 物料信息导入：一张表建物品与报价', () => {
-  it('预览：新物品与已有物品都建报价；报价有问题整行不写；同一家已有的不重复建；写入后按勾选建成待审核', async () => {
+test('SKU 物料信息导入：一张表建物品与报价', async ({ step }) => {
+  await step('预览：新物品与已有物品都建报价；报价有问题整行不写；同一家已有的不重复建；写入后按勾选建成待审核', async () => {
     const n = `Q${Date.now() % 1_000_000_000}`;
     const rows = [
       `${n}1,导入的饮料,瓶,箱,12,${sup.code},8.5,13,2,${valid}`, // 第 2 行：新物品 + 报价
@@ -78,8 +79,7 @@ describe('SKU 物料信息导入：一张表建物品与报价', () => {
     expect(await skuOf(`${mat.code}-${other.code}`)).toMatchObject({ status: 'pending', unit: mat.unit, materialId: mat.id });
     expect(await ctx.sql`SELECT 1 FROM materials WHERE code IN (${`${n}2`}, ${`${n}4`}, ${`${n}5`})`).toHaveLength(0);
   });
-
-  it('这一家已有这样物品的报价：只提醒、不重复建；不勾提交审核建成草稿；表里同一样物品同一家重复的后一行有问题', async () => {
+  await step('这一家已有这样物品的报价：只提醒、不重复建；不勾提交审核建成草稿；表里同一样物品同一家重复的后一行有问题', async () => {
     const n = `R${Date.now() % 1_000_000_000}`;
     const rows = [
       `${mat.code},,,,,${other.code},9.5,,,${valid}`, // 第 2 行：上一条已经建了 → 提醒，不建
@@ -96,8 +96,7 @@ describe('SKU 物料信息导入：一张表建物品与报价', () => {
     expect(ap.body.import).toMatchObject({ createdCount: 1, quoteCount: 1, quoteSubmitted: false });
     expect(await skuOf(`${n}1-${other.code}`)).toMatchObject({ status: 'draft' });
   });
-
-  it('ERP 没开采购商城：带报价的表整份拒绝，删掉报价几列照常导物品', async () => {
+  await step('ERP 没开采购商城：带报价的表整份拒绝，删掉报价几列照常导物品', async () => {
     const [before] = await ctx.sql<{ value: Record<string, boolean> }[]>`SELECT value FROM settings WHERE key = 'erp_modules'`;
     await ctx.sql`UPDATE settings SET value = ${ctx.sql.json({ ...before!.value, shop: false })} WHERE key = 'erp_modules'`;
     try {

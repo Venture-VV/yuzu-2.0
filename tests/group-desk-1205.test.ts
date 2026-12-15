@@ -3,7 +3,8 @@
 //   · 1205-06：主手牌单独设置（服务端把这一批的第一位记成主手牌，页面把点选的那张排到最前面）；发了以后也能换，先离场的不能当、不能换走；
 //   · 1205-05 男宾女宾按手牌自己认只在页面（e2e/frontline-frontdesk.spec.ts 团队滴牌那一条）。
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import type { GroupBookingDetail, GroupBookingSummary } from '@shared/group-reception';
 import { createStaff } from '../src/server/modules/staff';
 import { api, login, PASSWORD, setup, type TestContext } from './helpers';
@@ -44,8 +45,8 @@ beforeAll(async () => {
 }, 60_000);
 afterAll(async () => ctx?.close());
 
-describe('1205-07 没结束的团队（跨天）', () => {
-  it('昨天的团没结束：列在发卡台「团队」里，今天照样续发；明天的不列、不能发', async () => {
+test('1205-07 没结束的团队（跨天）', async ({ step }) => {
+  await step('昨天的团没结束：列在发卡台「团队」里，今天照样续发；明天的不列、不能发', async () => {
     const b = await booking({ businessDate: today, teamName: '跨天团', leaderName: '甲', expectedCount: 4 });
     // 预订改到昨天（像是昨天就来了一批）
     await ctx.sql`UPDATE group_bookings SET business_date = ${yesterday} WHERE id = ${b.id}`;
@@ -63,8 +64,7 @@ describe('1205-07 没结束的团队（跨天）', () => {
     expect(second.status, JSON.stringify(second.body)).toBe(201);
     expect((await detail(b.id)).masterTagCode).toBe('K001');
   });
-
-  it('人都发齐、都结账离场的不再列；没发齐的（有人没来）要手动结束接待才不列', async () => {
+  await step('人都发齐、都结账离场的不再列；没发齐的（有人没来）要手动结束接待才不列', async () => {
     const full = await booking({ businessDate: today, teamName: '齐了的团', leaderName: '丙', expectedCount: 1 });
     const v = (await issue(full.id, ['K004'])).body.visits[0]!.id;
     expect(await openList()).toContain('齐了的团');
@@ -84,8 +84,8 @@ describe('1205-07 没结束的团队（跨天）', () => {
   });
 });
 
-describe('1205-06 主手牌单独设置', () => {
-  it('这一批的第一位记成主手牌（页面把点选的排前面）；在店的哪一张都能换成主手牌；店员能办', async () => {
+test('1205-06 主手牌单独设置', async ({ step }) => {
+  await step('这一批的第一位记成主手牌（页面把点选的排前面）；在店的哪一张都能换成主手牌；店员能办', async () => {
     const b = await booking({ businessDate: today, teamName: '换主团', leaderName: '戊', expectedCount: 4 });
     const r = await issue(b.id, ['K010', 'K008', 'K009']);
     expect(r.status, JSON.stringify(r.body)).toBe(201);
@@ -107,8 +107,7 @@ describe('1205-06 主手牌单独设置', () => {
     const [log] = await ctx.sql<{ detail: { from: number; to: number } }[]>`SELECT detail FROM audit_logs WHERE action = 'group_master_changed' ORDER BY id DESC LIMIT 1`;
     expect(log!.detail.to).toBe(k8);
   });
-
-  it('换主手牌带操作编号：甲的请求已生效、回应丢了，乙随后换走，甲原样重提只返回第一次的结果、不把主手牌改回去；同一编号换了内容拒绝（Codex #245）', async () => {
+  await step('换主手牌带操作编号：甲的请求已生效、回应丢了，乙随后换走，甲原样重提只返回第一次的结果、不把主手牌改回去；同一编号换了内容拒绝（Codex #245）', async () => {
     const b = await booking({ businessDate: today, teamName: '编号团', leaderName: '丁', expectedCount: 3 });
     const r = await issue(b.id, ['K015', 'K016', 'K017']);
     expect(r.status, JSON.stringify(r.body)).toBe(201);
@@ -123,8 +122,7 @@ describe('1205-06 主手牌单独设置', () => {
     expect(mismatch.status).toBe(409);
     expect((await detail(b.id)).masterTagCode).toBe('K017');
   });
-
-  it('不在这个团的、已离店的、先离场的不能设；主手牌先离场了不能换走；结束接待以后不能换', async () => {
+  await step('不在这个团的、已离店的、先离场的不能设；主手牌先离场了不能换走；结束接待以后不能换', async () => {
     const b = await booking({ businessDate: today, teamName: '换主拒绝团', leaderName: '己', expectedCount: 5 });
     const r = (await issue(b.id, ['K011', 'K012', 'K013'])).body.visits;
     const [m, x, y] = [r[0]!.id, r[1]!.id, r[2]!.id];

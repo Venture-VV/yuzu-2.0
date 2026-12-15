@@ -4,6 +4,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { withCreditCheck } from '../src/shared/govflow-supply';
 import { act, mapRole, setupPeople, yuan, type People } from './govflow-helpers';
 import { api, setup, type TestContext } from './helpers';
@@ -90,27 +91,29 @@ describe('档位（场景 6–10）与工程（场景 44）', () => {
     expect(labels(d).at(-1)).toBe(last);
     expect(labels(d)).toContain('内控');
   });
-  it('工程：5,000 元也到 CEO；300,000.00 起 CEO → 董事长', async () => {
-    const small = await contract({ type: 'engineering', substance: { construction: true }, totalExTaxCents: yuan(5_000) });
-    expect(labels(await doc(small.body.docId)).slice(-1)).toEqual(['CEO']);
-    const big = await contract({ type: 'engineering', substance: { construction: true }, totalExTaxCents: yuan(300_000) });
-    expect(labels(await doc(big.body.docId)).slice(-3)).toEqual(['内控', 'CEO', '董事长']);
-  });
-  it('预付款至少 CFO', async () => {
-    const r = await contract({ totalExTaxCents: yuan(100), flags: ['prepay'] });
-    expect(labels(await doc(r.body.docId)).at(-1)).toBe('CFO');
-  });
-  it('租赁按全合同期口径：每月 2 万 × 36 期 = 72 万 → 董事长', async () => {
-    const r = await contract({ type: 'lease', substance: { periodUse: true }, totalExTaxCents: null, perPeriodExTaxCents: yuan(20_000), periods: 36 });
-    const d = await doc(r.body.docId);
-    expect(d.amountCents).toBe(yuan(720_000));
-    expect(labels(d).at(-1)).toBe('董事长');
-    expect((await contract({ type: 'lease', substance: { periodUse: true }, totalExTaxCents: yuan(100) })).body.error.code).toBe('GF_PERIOD_AMOUNT');
+  test('工程、预付款和租赁的审批档位', async ({ step: checkStep }) => {
+    await checkStep('工程：5,000 元也到 CEO；300,000.00 起 CEO → 董事长', async () => {
+      const small = await contract({ type: 'engineering', substance: { construction: true }, totalExTaxCents: yuan(5_000) });
+      expect(labels(await doc(small.body.docId)).slice(-1)).toEqual(['CEO']);
+      const big = await contract({ type: 'engineering', substance: { construction: true }, totalExTaxCents: yuan(300_000) });
+      expect(labels(await doc(big.body.docId)).slice(-3)).toEqual(['内控', 'CEO', '董事长']);
+    });
+    await checkStep('预付款至少 CFO', async () => {
+      const r = await contract({ totalExTaxCents: yuan(100), flags: ['prepay'] });
+      expect(labels(await doc(r.body.docId)).at(-1)).toBe('CFO');
+    });
+    await checkStep('租赁按全合同期口径：每月 2 万 × 36 期 = 72 万 → 董事长', async () => {
+      const r = await contract({ type: 'lease', substance: { periodUse: true }, totalExTaxCents: null, perPeriodExTaxCents: yuan(20_000), periods: 36 });
+      const d = await doc(r.body.docId);
+      expect(d.amountCents).toBe(yuan(720_000));
+      expect(labels(d).at(-1)).toBe('董事长');
+      expect((await contract({ type: 'lease', substance: { periodUse: true }, totalExTaxCents: yuan(100) })).body.error.code).toBe('GF_PERIOD_AMOUNT');
+    });
   });
 });
 
-describe('类型判定（场景 36）', () => {
-  it('选的类型与经济实质不符拒绝；混合合同不写不能拆的原因拒绝', async () => {
+test('类型判定（场景 36）', async ({ step: checkStep }) => {
+  await checkStep('选的类型与经济实质不符拒绝；混合合同不写不能拆的原因拒绝', async () => {
     const wrong = await contract({ type: 'purchase', substance: { laborResult: true } });
     expect(wrong.body.error).toMatchObject({ code: 'GF_TYPE_MISMATCH', details: { suggested: 'service' } });
     const mixed = await contract({ type: 'purchase', substance: { ownership: true, laborResult: true } });
@@ -121,7 +124,7 @@ describe('类型判定（场景 36）', () => {
     const eng = await contract({ type: 'engineering', substance: { construction: true, ownership: true, equipmentInseparable: true } });
     expect(eng.status).toBe(200);
   });
-  it('「其他」类要财法确认归属才能签署；发起人不能自己确认', async () => {
+  await checkStep('「其他」类要财法确认归属才能签署；发起人不能自己确认', async () => {
     const r = await contract({ type: 'other', substance: {}, totalExTaxCents: yuan(500) });
     const id = r.body.docId;
     await through3(id);
@@ -138,8 +141,8 @@ describe('类型判定（场景 36）', () => {
   });
 });
 
-describe('库内供应商 + 有效 SKU', () => {
-  it('价格必须等于现行协议价；一致的免重复准入（不加内控），财法审核与金额终审保留', async () => {
+test('库内供应商 + 有效 SKU', async ({ step: checkStep }) => {
+  await checkStep('价格必须等于现行协议价；一致的免重复准入（不加内控），财法审核与金额终审保留', async () => {
     const bad = await contract({ type: 'purchase', substance: { ownership: true }, supplierId, lines: [{ skuId, qty: 100, priceCents: yuan(13) }], totalExTaxCents: yuan(1300) });
     expect(bad.body.error.code).toBe('GF_PRICE_MISMATCH');
     const sumBad = await contract({ type: 'purchase', substance: { ownership: true }, supplierId, lines: [{ skuId, qty: 100, priceCents: yuan(12.5) }], totalExTaxCents: yuan(1300) });
@@ -149,8 +152,7 @@ describe('库内供应商 + 有效 SKU', () => {
     expect(labels(d)).toEqual(['部门负责人', '内部履约执行人', '财务、法务并行分审（分别出结论）', '财总']);
     expect(d.payload.inLibrary).toBe(true);
   });
-
-  it('签署 → 用印 → 1 个工作日内归档（之前是后补待完成），合同知会财总、CFO', async () => {
+  await checkStep('签署 → 用印 → 1 个工作日内归档（之前是后补待完成），合同知会财总、CFO', async () => {
     const r = await contract({ type: 'purchase', substance: { ownership: true }, supplierId, lines: [{ skuId, qty: 10, priceCents: yuan(12.5) }], totalExTaxCents: yuan(125) });
     const id = r.body.docId;
     await through3(id);
@@ -176,7 +178,7 @@ describe('场景 43 复验：履约执行人与部门负责人同一人不重复
   });
 });
 
-describe('变更（场景 30）', () => {
+test('变更（场景 30）', async ({ step: checkStep }) => {
   async function approved(cents: number) {
     const r = await contract({ totalExTaxCents: cents });
     await through3(r.body.docId);
@@ -186,7 +188,7 @@ describe('变更（场景 30）', () => {
     await act(ctx, c(last), r.body.docId, 5);
     return r.body.docId as number;
   }
-  it('只减金额、其他不变：保留原审批，留变更记录', async () => {
+  await checkStep('只减金额、其他不变：保留原审批，留变更记录', async () => {
     const id = await approved(yuan(8_000));
     const ch = await api(ctx.app, c('gf_clerk'), 'POST', `/api/gf/contracts/${id}/change`, { clientKey: randomUUID(), fields: ['amount'], totalExTaxCents: yuan(7_000), reason: '减少频次' });
     expect(ch.body).toEqual({ docId: id, kept: true });
@@ -195,7 +197,7 @@ describe('变更（场景 30）', () => {
     const v = (await api(ctx.app, c('gf_clerk'), 'GET', `/api/gf/contracts/${id}`)).body.versions;
     expect(v.map((x: { kind: string }) => x.kind)).toEqual(['initial', 'decrease']);
   });
-  it('加金额：原审批作废，新事项按新金额重新路由（8,000 → 20,000 终审升到 CFO）', async () => {
+  await checkStep('加金额：原审批作废，新事项按新金额重新路由（8,000 → 20,000 终审升到 CFO）', async () => {
     const id = await approved(yuan(8_000));
     const ch = await api(ctx.app, c('gf_clerk'), 'POST', `/api/gf/contracts/${id}/change`, { clientKey: randomUUID(), fields: ['amount'], totalExTaxCents: yuan(20_000), reason: '增加范围' });
     expect(ch.body.kept).toBe(false);
@@ -208,7 +210,7 @@ describe('变更（场景 30）', () => {
       (await api(ctx.app, c('gf_clerk'), 'POST', `/api/gf/contracts/${id}/change`, { clientKey: randomUUID(), fields: ['amount'], totalExTaxCents: yuan(1), reason: '再改' })).body.error.code,
     ).toBe('GF_SUPERSEDED');
   });
-  it('改相对方（核心）：即使金额减少也重新路由', async () => {
+  await checkStep('改相对方（核心）：即使金额减少也重新路由', async () => {
     const id = await approved(yuan(8_000));
     const ch = await api(ctx.app, c('gf_clerk'), 'POST', `/api/gf/contracts/${id}/change`, {
       clientKey: randomUUID(),

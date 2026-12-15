@@ -5,7 +5,8 @@
 //   · 不限时外出不做逾期提醒（店主 2026-12-04 CQ2：时长从入场算，不用提醒；8.3.45 去掉 8.3.28 的「外出逾期」待办与通知）。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import type { BoardTag, VisitDetail } from '../src/shared/frontdesk';
 import type { PrepayQuote } from '../src/shared/tag-deposit';
 import { jobStatuses, runMinuteJobs } from '../src/server/jobs';
@@ -64,8 +65,8 @@ afterAll(async () => {
   await ctx?.close();
 });
 
-describe('预付当前消费', () => {
-  it('建议金额照结账核对的口径；收了以后再取是 0；记成「预付当前消费」，写谁付的，操作记录里看得到', async () => {
+test('预付当前消费', async ({ step }) => {
+  await step('建议金额照结账核对的口径；收了以后再取是 0；记成「预付当前消费」，写谁付的，操作记录里看得到', async () => {
     const v = await enter();
     expect((await post(v.id)).status).toBe(200);
     const q = await quote(v.id);
@@ -92,8 +93,7 @@ describe('预付当前消费', () => {
     // 数据库也兜底：种类只能是那三种
     await expect(ctx.sql`UPDATE tag_deposits SET kind = 'x' WHERE id = ${d.id}`).rejects.toThrow();
   });
-
-  it('一笔的上限照后台「收银台」设的（不超过 ¥100,000）；超了不收', async () => {
+  await step('一笔的上限照后台「收银台」设的（不超过 ¥100,000）；超了不收', async () => {
     const v = await enter();
     expect((await api(ctx.app, ctx.owner, 'PUT', '/api/frontdesk/rules', { tagDepositMaxCents: 50000 })).status).toBe(200);
     try {
@@ -110,8 +110,8 @@ describe('预付当前消费', () => {
   });
 });
 
-describe('不限时外出', () => {
-  it('预付当前消费以后不限时锁牌：到点扫描不解锁；锁着不能挂账；手牌板标着；同一编号只锁一次', async () => {
+test('不限时外出', async ({ step }) => {
+  await step('预付当前消费以后不限时锁牌：到点扫描不解锁；锁着不能挂账；手牌板标着；同一编号只锁一次', async () => {
     const v = await enter();
     expect((await post(v.id)).status).toBe(200);
     const q = await quote(v.id);
@@ -138,8 +138,7 @@ describe('不限时外出', () => {
     expect((await post(v.id)).status).toBe(200);
     await checks();
   });
-
-  it('押金可收可不收（店主 2026-12-04 FL2，收18）：有应收也能只锁牌不收钱，锁着照样不能挂账、结账时照常收；限时的到点通知（CX34 起不自动解锁）', async () => {
+  await step('押金可收可不收（店主 2026-12-04 FL2，收18）：有应收也能只锁牌不收钱，锁着照样不能挂账、结账时照常收；限时的到点通知（CX34 起不自动解锁）', async () => {
     const owing = await enter();
     expect((await post(owing.id)).status).toBe(200);
     expect((await quote(owing.id)).currentDueCents).toBeGreaterThan(0);
@@ -161,8 +160,7 @@ describe('不限时外出', () => {
     expect(code(await post(timed.id))).toBe('TAG_AWAY_LOCKED');
     await checks();
   });
-
-  it('只锁牌不收钱：同一编号原样重提只锁一次', async () => {
+  await step('只锁牌不收钱：同一编号原样重提只锁一次', async () => {
     const v = await enter();
     expect((await post(v.id)).status).toBe(200);
     const key = randomUUID();
@@ -171,8 +169,7 @@ describe('不限时外出', () => {
     expect(again.status, JSON.stringify(again.body)).toBe(200);
     expect((await ctx.sql`SELECT 1 FROM visit_tag_locks WHERE visit_id = ${v.id}`).length).toBe(1);
   });
-
-  it('不做逾期提醒（店主 2026-12-04 CQ2）：每分钟的任务跑到 25 小时以后也不记「外出逾期」、不推通知；牌照旧锁着；在店超时提醒照旧从入场算', async () => {
+  await step('不做逾期提醒（店主 2026-12-04 CQ2）：每分钟的任务跑到 25 小时以后也不记「外出逾期」、不推通知；牌照旧锁着；在店超时提醒照旧从入场算', async () => {
     const v = await enter();
     expect((await post(v.id)).status).toBe(200);
     const due = (await quote(v.id)).currentDueCents;

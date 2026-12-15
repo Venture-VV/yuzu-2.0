@@ -5,7 +5,8 @@
 //   · 停用的会员不能发卡；确认作废后原请求晚到整笔拒绝。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import type { MemberCard, MemberCardLookup } from '../src/shared/member-cards';
 import type { MemberSummary } from '../src/shared/types';
 import { createStaff } from '../src/server/modules/staff';
@@ -26,8 +27,8 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx?.close());
 
-describe('发卡与刷卡找会员', () => {
-  it('卡号规整；同一编号重提返回原来那张、内容不同拒绝；查找框刷卡找到这位会员', async () => {
+test('发卡与刷卡找会员', async ({ step }) => {
+  await step('卡号规整；同一编号重提返回原来那张、内容不同拒绝；查找框刷卡找到这位会员', async () => {
     const a = await createMember(ctx, '持卡甲', '19900000101');
     const key = randomUUID();
     const r = await issue(a.id, { cardNo: '0012 3456-78' }, ctx.clerk, key);
@@ -44,8 +45,7 @@ describe('发卡与刷卡找会员', () => {
     const b = await createMember(ctx, '持卡乙', '19900000102');
     expect((await issue(b.id, { cardNo: 'a1b2c3d4' }, am)).body.card).toMatchObject({ cardNo: 'A1B2C3D4', status: 'active' });
   });
-
-  it('一位会员一张在用的；同一张卡不能发给两个人；会员码不是卡号；卡号格式；停用的会员不能发卡', async () => {
+  await step('一位会员一张在用的；同一张卡不能发给两个人；会员码不是卡号；卡号格式；停用的会员不能发卡', async () => {
     const a = await createMember(ctx, '持卡丙', '19900000103');
     const b = await createMember(ctx, '持卡丁', '19900000104');
     expect((await issue(a.id, { cardNo: 'C0000001' })).status).toBe(200);
@@ -63,8 +63,8 @@ describe('发卡与刷卡找会员', () => {
   });
 });
 
-describe('挂失与补卡', () => {
-  it('卡坏了：补卡换下在用的（写原因），原卡号以后可以再发；挂失：原卡查不到人、提醒卡主，不能再发；挂失后补新卡', async () => {
+test('挂失与补卡', async ({ step }) => {
+  await step('卡坏了：补卡换下在用的（写原因），原卡号以后可以再发；挂失：原卡查不到人、提醒卡主，不能再发；挂失后补新卡', async () => {
     const a = await createMember(ctx, '持卡戊', '19900000105');
     const b = await createMember(ctx, '持卡己', '19900000106');
     const first = (await issue(a.id, { cardNo: 'E0000001' })).body.card as MemberCard;
@@ -95,8 +95,7 @@ describe('挂失与补卡', () => {
     expect(third.body.card).toMatchObject({ cardNo: 'E0000003', status: 'active', replacesId: second.body.card.id });
     expect((await search('E0000003'))[0]?.id).toBe(a.id);
   });
-
-  it('合并过的会员：刷原来那位的卡找到合并到的那位', async () => {
+  await step('合并过的会员：刷原来那位的卡找到合并到的那位', async () => {
     const src = await createMember(ctx, '合并来源', '19900000107');
     const dst = await createMember(ctx, '合并目标', '19900000108');
     expect((await issue(src.id, { cardNo: 'F0000001' })).status).toBe(200);
@@ -114,8 +113,7 @@ describe('挂失与补卡', () => {
     // 合并来源的档案不能再发卡
     expect((await issue(src.id, { cardNo: 'F0000002', replace: true })).body.error.code).toBe('MEMBER_MERGED');
   });
-
-  it('结果待确认：确认作废后原请求晚到整笔拒绝；建好后查回能找到', async () => {
+  await step('结果待确认：确认作废后原请求晚到整笔拒绝；建好后查回能找到', async () => {
     const a = await createMember(ctx, '持卡庚', '19900000109');
     const key = randomUUID();
     expect((await api(ctx.app, ctx.clerk, 'POST', `/api/erp/ops/${key}/abandon`, { type: 'member_card', summary: '发卡' })).body).toMatchObject({ abandoned: true });

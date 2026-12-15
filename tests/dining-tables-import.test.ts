@@ -14,6 +14,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import type { DiningZonesAdmin, TablesAdmin } from '../src/shared/dining';
 import { TABLE_IMPORT_COLUMNS, TABLE_LIST_NOTES, type TableImportPreview, type TableImportResult } from '../src/shared/tables-import';
 import { readSheet } from '../src/server/lib/sheet-read';
@@ -73,8 +74,8 @@ describe('下载模板', () => {
   });
 });
 
-describe('预览与导入', () => {
-  it('有问题的行逐行报出来，整份不写', async () => {
+test('预览与导入', async ({ step }) => {
+  await step('有问题的行逐行报出来，整份不写', async () => {
     const before = (await tables()).length;
     const file = {
       xlsxBase64: xlsxOf([
@@ -116,8 +117,7 @@ describe('预览与导入', () => {
     expect(code(r)).toBe('IMPORT_INVALID');
     expect((await tables()).length).toBe(before);
   });
-
-  it('房型名是包房、散台或空着不是包房；新分区加进列表；人数空着按 4；预览不写', async () => {
+  await step('房型名是包房、散台或空着不是包房；新分区加进列表；人数空着按 4；预览不写', async () => {
     const file = {
       xlsxBase64: xlsxOf([
         ['B1', '散台', '散桌', 4],
@@ -172,8 +172,7 @@ describe('预览与导入', () => {
     expect(more.status, JSON.stringify(more.body)).toBe(200);
     expect(more.body).toMatchObject({ created: 1, unchanged: 1 });
   });
-
-  it('CSV 与门店改过的表头写法也认；表头少列、空表报清楚', async () => {
+  await step('CSV 与门店改过的表头写法也认；表头少列、空表报清楚', async () => {
     const r = await apply({ csv: csvOf([['C1', '', '散桌', 2]], ['桌号', '类型', '区域', '座位']) });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     expect(r.body.created).toBe(1);
@@ -188,15 +187,13 @@ describe('预览与导入', () => {
     expect(empty.status).toBe(422);
     expect(code(empty)).toBe('IMPORT_EMPTY');
   });
-
-  it('只有「管理价目」能预览、导入', async () => {
+  await step('只有「管理价目」能预览、导入', async () => {
     const file = { fileName: 'x.csv', csv: csvOf([['D1', '', '', 4]]) };
     expect((await api(ctx.app, ctx.clerk, 'POST', '/api/admin/dining/tables/import/preview', file)).status).toBe(403);
     expect((await api(ctx.app, ctx.clerk, 'POST', '/api/admin/dining/tables/import', file)).status).toBe(403);
     expect((await tables()).some((t) => t.name === 'D1')).toBe(false);
   });
-
-  it('门店的七列新表：不像包房的类型建成普通桌台、提醒一句；带「包」字又对不上房型的报错；选填三列不存（TZ10）', async () => {
+  await step('门店的七列新表：不像包房的类型建成普通桌台、提醒一句；带「包」字又对不上房型的报错；选填三列不存（TZ10）', async () => {
     const head = '桌台号,桌台类型,消费分区,标准用餐人数,桌台名称,英文名,桌台描述';
     const sheet = (rows: string[][]) => ['填写须知：1、请勿修改表格结构 2、红色字段为必填项', head, ...rows.map((r) => r.join(','))].join('\r\n');
     const withBad = await preview({
@@ -224,8 +221,8 @@ describe('预览与导入', () => {
   });
 });
 
-describe('照表改、以新表为准（店主 2026-12-13，TZ14）', () => {
-  it('已有的桌照表改分区、座位、包房房型，停用的启用；低消不动；再导一次不变', async () => {
+test('照表改、以新表为准（店主 2026-12-13，TZ14）', async ({ step }) => {
+  await step('已有的桌照表改分区、座位、包房房型，停用的启用；低消不动；再导一次不变', async () => {
     const mk = async (body: Record<string, unknown>) => expect((await api(ctx.app, ctx.owner, 'POST', '/api/admin/dining/tables', body)).status).toBe(200);
     await mk({ name: 'E1', area: '散桌', seats: 4, minSpend: 5000 });
     await mk({ name: 'E2', area: '散桌', seats: 2, active: false });
@@ -253,8 +250,7 @@ describe('照表改、以新表为准（店主 2026-12-13，TZ14）', () => {
     const again = await preview(file);
     expect([again.createCount, again.updateCount, again.unchangedCount]).toEqual([0, 0, 2]);
   });
-
-  it('以新表为准：表里没有的删掉（后台不列），有客人在用的整份拒绝，张数对不上拒绝；同号再导入、新建时恢复', async () => {
+  await step('以新表为准：表里没有的删掉（后台不列），有客人在用的整份拒绝，张数对不上拒绝；同号再导入、新建时恢复', async () => {
     expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/rules', { enabled: true, tablesEnabled: true, clearAfterCheckout: false })).status).toBe(200);
     const file = {
       xlsxBase64: xlsxOf([
@@ -376,7 +372,7 @@ describe('操作编号（2026-12-13 审查：会改、会删以后，没收到�
   });
 });
 
-describe('与「新建桌台」一样的模板（店主 2026-12-14，TZ17）', () => {
+test('与「新建桌台」一样的模板（店主 2026-12-14，TZ17）', async ({ step }) => {
   /** 下载的模板原样填：第一行填写须知、第二行表头（从下载的文件里读出来），下面一行一张桌 */
   const templateFile = async (rows: (string | number | null)[][]) => {
     const r = await ctx.app.inject({ method: 'GET', url: '/api/admin/dining/tables/import/template', headers: { cookie: ctx.owner } });
@@ -390,7 +386,7 @@ describe('与「新建桌台」一样的模板（店主 2026-12-14，TZ17）', (
       .map((i) => i.message)
       .join('；');
 
-  it('下载的模板照「新建桌台」填好就能导：排序、低消、服务费都写进去；只有桌号必填', async () => {
+  await step('下载的模板照「新建桌台」填好就能导：排序、低消、服务费都写进去；只有桌号必填', async () => {
     const file = await templateFile([
       ['N1', '散桌', 6, 2, '', 800, 10],
       ['N2', '', '', '', '大包', '', ''],
@@ -418,8 +414,7 @@ describe('与「新建桌台」一样的模板（店主 2026-12-14，TZ17）', (
     const again = await preview(file);
     expect([again.createCount, again.updateCount, again.unchangedCount]).toEqual([0, 0, 4]);
   });
-
-  it('已有的桌：新模板空着的格子按「空着」改（低消不设、服务费跟门店默认、排序 0），预览写明；旧表没有这三列的不动', async () => {
+  await step('已有的桌：新模板空着的格子按「空着」改（低消不设、服务费跟门店默认、排序 0），预览写明；旧表没有这三列的不动', async () => {
     const made = await api(ctx.app, ctx.owner, 'POST', '/api/admin/dining/tables', { name: 'N5', area: '散桌', seats: 4, sortOrder: 3, minSpend: 5000, serviceFeeBp: 1000 });
     expect(made.status, JSON.stringify(made.body)).toBe(200);
     // 旧表（桌台号、桌台类型、消费分区、标准用餐人数）：只改座位，排序、低消、服务费不动
@@ -435,8 +430,7 @@ describe('与「新建桌台」一样的模板（店主 2026-12-14，TZ17）', (
     expect(r.body.updated).toBe(1);
     expect((await tables()).find((t) => t.name === 'N5')).toMatchObject({ seats: 6, sortOrder: 0, minSpend: 0, serviceFeeBp: null });
   });
-
-  it('读不出的格子逐行报（用表里写的列名）；Excel 百分比格式存的服务费 0.1 看不准、报错不猜；带「%」的 0.5% 认', async () => {
+  await step('读不出的格子逐行报（用表里写的列名）；Excel 百分比格式存的服务费 0.1 看不准、报错不猜；带「%」的 0.5% 认', async () => {
     const before = (await tables()).length;
     const file = await templateFile([
       ['N6', '', 100, '', '', '', ''],
@@ -460,8 +454,7 @@ describe('与「新建桌台」一样的模板（店主 2026-12-14，TZ17）', (
     expect(code(r)).toBe('IMPORT_INVALID');
     expect((await tables()).length).toBe(before);
   });
-
-  it('开着台的桌照表改了低消：不拦（与「编辑桌台」一样），预览提醒结账时按改过的算；只改座位的不提醒', async () => {
+  await step('开着台的桌照表改了低消：不拦（与「编辑桌台」一样），预览提醒结账时按改过的算；只改座位的不提醒', async () => {
     expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/rules', { enabled: true, tablesEnabled: true, clearAfterCheckout: false })).status).toBe(200);
     const n1 = (await tables()).find((t) => t.name === 'N1')!;
     const o = await api(ctx.app, ctx.owner, 'POST', '/api/dining/tables/open', { clientKey: randomUUID(), tableId: n1.id, guests: 2 });

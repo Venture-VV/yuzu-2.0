@@ -1,17 +1,12 @@
 // 合并列车（scripts/ci/merge-train.mjs，docs/MERGE_FLOW.md 第 3.2 节）：用临时的 git 裸仓当远端、假的 GitHub 接口，
 // 把编组、版本号、全量、原子到站、失败拆半、main 被人抢先、上车以后又推提交这些情形真跑一遍。不要数据库、不连 GitHub。
-import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { afterEach } from 'vitest';
+import { git as raw, gitFixture } from './git-fixture';
 // @ts-expect-error 脚本是 .mjs，没有类型声明
 import * as t from '../scripts/ci/merge-train.mjs';
 
 export const REPO = 'fixture/repo';
-export const folders: string[] = [];
-afterEach(() => folders.splice(0).forEach((folder) => rmSync(folder, { recursive: true, force: true })));
-
 type Git = ((args: string[]) => string) & { try: (args: string[]) => { ok: boolean; out: string; err: string }; cwd: string };
 interface Pr {
   number: number;
@@ -33,31 +28,14 @@ interface Run {
   branch: string;
 }
 
-/** 一个有 main、v1.2.3 标签的远端，一个开发用的检出，一个列车用的检出，加一套假的 GitHub 接口 */
-export function fixture() {
-  const folder = mkdtempSync(join(tmpdir(), 'yuzu-train-'));
-  folders.push(folder);
-  const remote = join(folder, 'remote.git');
-  const dev = join(folder, 'dev');
-  const train = join(folder, 'train');
-  const raw = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
-  mkdirSync(dev);
-  raw(folder, 'init', '--quiet', '--bare', '-b', 'main', remote);
-  raw(dev, 'init', '--quiet', '-b', 'main');
-  const identity = (cwd: string) => {
-    raw(cwd, 'config', 'user.name', 'test');
-    raw(cwd, 'config', 'user.email', 'test@example.test');
-    raw(cwd, 'config', 'commit.gpgsign', 'false');
-    raw(cwd, 'config', 'tag.gpgsign', 'false');
-  };
-  identity(dev);
-  raw(dev, 'remote', 'add', 'origin', remote);
-  const write = (cwd: string, file: string, text: string) => {
-    mkdirSync(dirname(join(cwd, file)), { recursive: true });
-    writeFileSync(join(cwd, file), text);
-  };
-  const pkg = (version: string) => JSON.stringify({ name: 'train-fixture', version }, null, 2) + '\n';
-  const lock = (version: string) => JSON.stringify({ name: 'train-fixture', version, packages: { '': { version } } }, null, 2) + '\n';
+const write = (cwd: string, file: string, text: string) => {
+  mkdirSync(dirname(join(cwd, file)), { recursive: true });
+  writeFileSync(join(cwd, file), text);
+};
+const pkg = (version: string) => JSON.stringify({ name: 'train-fixture', version }, null, 2) + '\n';
+const lock = (version: string) => JSON.stringify({ name: 'train-fixture', version, packages: { '': { version } } }, null, 2) + '\n';
+
+const start = gitFixture('yuzu-train-', (dev) => {
   write(dev, 'package.json', pkg('1.2.3'));
   write(dev, 'package-lock.json', lock('1.2.3'));
   write(dev, 'CHANGELOG.md', '# 变更记录\n\n## v1.2.3 · 旧的一版\n\n- 以前的事\n');
@@ -67,10 +45,12 @@ export function fixture() {
   raw(dev, 'add', '.');
   raw(dev, 'commit', '--quiet', '-m', 'v1.2.3');
   raw(dev, 'tag', '-a', 'v1.2.3', '-m', '柚子 yuzu v1.2.3');
-  raw(dev, 'push', '--quiet', '-u', 'origin', 'main', '--tags');
-  raw(folder, 'clone', '--quiet', remote, train);
-  identity(train);
+});
+export const folders = start.folders;
 
+/** 一个有 main、v1.2.3 标签的远端，一个开发用的检出，一个列车用的检出，加一套假的 GitHub 接口 */
+export function fixture() {
+  const { folder, remote, dev, work: train } = start.copy();
   const prs = new Map<number, Pr>();
   const state = {
     comments: [] as { number: number; body: string }[],

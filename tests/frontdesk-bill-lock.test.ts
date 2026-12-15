@@ -5,6 +5,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import type { CheckoutPreview } from '../src/shared/checkout';
 import type { VisitDetail } from '../src/shared/frontdesk';
 import { createStaff } from '../src/server/modules/staff';
@@ -59,8 +60,8 @@ afterAll(async () => {
   await ctx?.close();
 });
 
-describe('结账锁单', () => {
-  it('锁着不能挂账、转出转入、退项、打折、改票种；解锁要写原因；同一编号只锁一次', async () => {
+test('结账锁单', async ({ step }) => {
+  await step('锁着不能挂账、转出转入、退项、打折、改票种；解锁要写原因；同一编号只锁一次', async () => {
     const a = await enter();
     const b = await enter();
     const la = (await post(a.id)).body.lines.find((l) => l.status === 'active')!;
@@ -107,8 +108,7 @@ describe('结账锁单', () => {
     expect((await ctx.sql`SELECT 1 FROM audit_logs WHERE action = 'frontdesk_bill_locked' AND target_id = ${String(b.id)}`).length).toBe(1);
     await checks();
   });
-
-  it('结账照常，结完锁单自动解开；操作记录里有锁单、解锁', async () => {
+  await step('结账照常，结完锁单自动解开；操作记录里有锁单、解锁', async () => {
     const a = await enter();
     expect((await post(a.id)).status).toBe(200);
     expect((await lock([a.id])).status).toBe(200);
@@ -125,8 +125,7 @@ describe('结账锁单', () => {
     expect(code(await lock([a.id]))).toBe('VISIT_CLOSED');
     await checks();
   });
-
-  it('要结账权限：没有的 403；参数不对 400', async () => {
+  await step('要结账权限：没有的 403；参数不对 400', async () => {
     const a = await enter();
     await createStaff(ctx.sql, { username: 'kdesigner', displayName: '设计甲', role: 'designer', password: PASSWORD, mustChangePassword: false });
     const designer = await login(ctx.app, 'kdesigner');
@@ -136,8 +135,7 @@ describe('结账锁单', () => {
     expect((await lock(Array.from({ length: 31 }, (_, i) => i + 1))).status).toBe(400);
     expect((await unlock([a.id], 'x'.repeat(61))).status).toBe(400);
   });
-
-  it('确认作废过的编号：原请求再到不锁；锁成功的编号能查回', async () => {
+  await step('确认作废过的编号：原请求再到不锁；锁成功的编号能查回', async () => {
     const a = await enter();
     const key = randomUUID();
     const ab = await api(ctx.app, ctx.clerk, 'POST', `/api/frontdesk/ops/${key}/abandon`, { type: 'bill_lock' });

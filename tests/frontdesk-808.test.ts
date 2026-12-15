@@ -2,6 +2,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { api, setup, type TestContext } from './helpers';
 
 let ctx: TestContext;
@@ -115,158 +116,157 @@ describe('预约到店一键派钟、入住（A04）', () => {
     roomId = Number((await ctx.sql<{ id: number }[]>`SELECT id FROM rooms WHERE room_no = '801'`)[0]!.id);
   });
 
-  it('技师预约：到店后按预约派钟，钟单记预约；同一张预约不能再派；取消了能再派', async () => {
-    const v = await enter();
-    const tag = (await api(ctx.app, ctx.clerk, 'GET', `/api/frontdesk/visits/${v}`)).body.tag.code as string;
-    const id = await insertBooking({ kind: 'technician', itemId: foot808, technicianId: techId });
-    // 没到店不能按预约派
-    const early = await api(ctx.app, ctx.clerk, 'POST', '/api/clockroom/dispatch', {
-      clientKey: randomUUID(),
-      visitId: v,
-      itemId: foot808,
-      quantity: 1,
-      technicianId: techId,
-      callType: 'designated',
-      startNow: true,
-      bookingId: id,
-      expectedTotal: 16800,
+  test('技师和客房预约的到店处理', async ({ step }) => {
+    await step('技师预约：到店后按预约派钟，钟单记预约；同一张预约不能再派；取消了能再派', async () => {
+      const v = await enter();
+      const tag = (await api(ctx.app, ctx.clerk, 'GET', `/api/frontdesk/visits/${v}`)).body.tag.code as string;
+      const id = await insertBooking({ kind: 'technician', itemId: foot808, technicianId: techId });
+      // 没到店不能按预约派
+      const early = await api(ctx.app, ctx.clerk, 'POST', '/api/clockroom/dispatch', {
+        clientKey: randomUUID(),
+        visitId: v,
+        itemId: foot808,
+        quantity: 1,
+        technicianId: techId,
+        callType: 'designated',
+        startNow: true,
+        bookingId: id,
+        expectedTotal: 16800,
+      });
+      expect(early.body.error.code).toBe('BOOKING_NOT_ARRIVED');
+      expect((await arrive(id, tag)).service).toBeNull();
+      const d = await api(ctx.app, ctx.clerk, 'POST', '/api/clockroom/dispatch', {
+        clientKey: randomUUID(),
+        visitId: v,
+        itemId: foot808,
+        quantity: 1,
+        technicianId: techId,
+        callType: 'designated',
+        startNow: true,
+        bookingId: id,
+        expectedTotal: 16800,
+      });
+      expect(d.status, JSON.stringify(d.body)).toBe(200);
+      const linked = await booking(id);
+      expect(linked.service).toMatchObject({ kind: 'session' });
+      // 同一张预约再派：拒绝
+      const again = await api(ctx.app, ctx.clerk, 'POST', '/api/clockroom/dispatch', {
+        clientKey: randomUUID(),
+        visitId: v,
+        itemId: foot808,
+        quantity: 1,
+        technicianId: techId,
+        callType: 'designated',
+        startNow: false,
+        bookingId: id,
+        expectedTotal: 16800,
+      });
+      expect(again.body.error.code).toBe('BOOKING_DISPATCHED');
+      // 退钟以后能再派
+      const sid = ((await api(ctx.app, ctx.clerk, 'GET', '/api/clockroom')).body.sessions as { id: number; visitId: number }[]).find((s) => s.visitId === v)!.id;
+      expect((await api(ctx.app, ctx.owner, 'POST', `/api/clockroom/sessions/${sid}/void`, { reason: '客人要换项目' })).status).toBe(200);
+      expect((await booking(id)).service).toBeNull();
+      const re = await api(ctx.app, ctx.clerk, 'POST', '/api/clockroom/dispatch', {
+        clientKey: randomUUID(),
+        visitId: v,
+        itemId: foot808,
+        quantity: 1,
+        technicianId: techId,
+        callType: 'designated',
+        startNow: true,
+        bookingId: id,
+        expectedTotal: 16800,
+      });
+      expect(re.status).toBe(200);
+      // 别的手牌不能用这张预约
+      const v2 = await enter();
+      const wrong = await api(ctx.app, ctx.clerk, 'POST', '/api/clockroom/dispatch', {
+        clientKey: randomUUID(),
+        visitId: v2,
+        itemId: foot808,
+        quantity: 1,
+        technicianId: techId,
+        callType: 'designated',
+        startNow: false,
+        bookingId: id,
+        expectedTotal: 16800,
+      });
+      expect(wrong.body.error.code).toBe('BOOKING_VISIT_MISMATCH');
     });
-    expect(early.body.error.code).toBe('BOOKING_NOT_ARRIVED');
-    expect((await arrive(id, tag)).service).toBeNull();
-    const d = await api(ctx.app, ctx.clerk, 'POST', '/api/clockroom/dispatch', {
-      clientKey: randomUUID(),
-      visitId: v,
-      itemId: foot808,
-      quantity: 1,
-      technicianId: techId,
-      callType: 'designated',
-      startNow: true,
-      bookingId: id,
-      expectedTotal: 16800,
-    });
-    expect(d.status, JSON.stringify(d.body)).toBe(200);
-    const linked = await booking(id);
-    expect(linked.service).toMatchObject({ kind: 'session' });
-    // 同一张预约再派：拒绝
-    const again = await api(ctx.app, ctx.clerk, 'POST', '/api/clockroom/dispatch', {
-      clientKey: randomUUID(),
-      visitId: v,
-      itemId: foot808,
-      quantity: 1,
-      technicianId: techId,
-      callType: 'designated',
-      startNow: false,
-      bookingId: id,
-      expectedTotal: 16800,
-    });
-    expect(again.body.error.code).toBe('BOOKING_DISPATCHED');
-    // 退钟以后能再派
-    const sid = ((await api(ctx.app, ctx.clerk, 'GET', '/api/clockroom')).body.sessions as { id: number; visitId: number }[]).find((s) => s.visitId === v)!.id;
-    expect((await api(ctx.app, ctx.owner, 'POST', `/api/clockroom/sessions/${sid}/void`, { reason: '客人要换项目' })).status).toBe(200);
-    expect((await booking(id)).service).toBeNull();
-    const re = await api(ctx.app, ctx.clerk, 'POST', '/api/clockroom/dispatch', {
-      clientKey: randomUUID(),
-      visitId: v,
-      itemId: foot808,
-      quantity: 1,
-      technicianId: techId,
-      callType: 'designated',
-      startNow: true,
-      bookingId: id,
-      expectedTotal: 16800,
-    });
-    expect(re.status).toBe(200);
-    // 别的手牌不能用这张预约
-    const v2 = await enter();
-    const wrong = await api(ctx.app, ctx.clerk, 'POST', '/api/clockroom/dispatch', {
-      clientKey: randomUUID(),
-      visitId: v2,
-      itemId: foot808,
-      quantity: 1,
-      technicianId: techId,
-      callType: 'designated',
-      startNow: false,
-      bookingId: id,
-      expectedTotal: 16800,
-    });
-    expect(wrong.body.error.code).toBe('BOOKING_VISIT_MISMATCH');
-  });
-
-  it('客房预约：到店后入住记到预约（没带编号的自动记上）；同一张预约不能再入住；已到店没入住的占着房型名额', async () => {
-    const v = await enter();
-    const tag = (await api(ctx.app, ctx.clerk, 'GET', `/api/frontdesk/visits/${v}`)).body.tag.code as string;
-    const id = await insertBooking({ kind: 'room', roomTypeId });
-    await arrive(id, tag);
-    const today = (await api(ctx.app, ctx.clerk, 'GET', '/api/business-day')).body.today as string;
-    // 已到店、还没入住：照样占着名额（这个房型只有一间）
-    const slots = (await api(ctx.app, ctx.clerk, 'GET', `/api/bookings/slots?kind=room&date=${today}&roomTypeId=${roomTypeId}`)).body as { free: number }[];
-    expect(slots[0]?.free ?? 0).toBe(0);
-    // 不带预约编号入住：自动记到这张预约
-    const r = await api(ctx.app, ctx.clerk, 'POST', '/api/rooms/checkin', { clientKey: randomUUID(), roomId, tagCode: tag, guests: 2, expectedRate: 38800 });
-    expect(r.status, JSON.stringify(r.body)).toBe(200);
-    expect((await booking(id)).service).toMatchObject({ kind: 'stay', no: r.body.stayNo });
-    const dup = await api(ctx.app, ctx.clerk, 'POST', '/api/rooms/checkin', { clientKey: randomUUID(), roomId, tagCode: tag, guests: 2, expectedRate: 38800, bookingId: id });
-    expect(dup.status).toBe(409);
-  });
-
-  it('客房预约到店了没入住、客人离店（手牌撤销）以后不再占房型名额（Codex 审查 fb67dca）', async () => {
-    expect((await api(ctx.app, ctx.owner, 'POST', '/api/admin/rooms/types', { name: '预约标准间', kind: 'daily', price: 28800 })).status).toBeLessThan(300);
-    const typeId = Number((await ctx.sql<{ id: number }[]>`SELECT id FROM room_types WHERE name = '预约标准间'`)[0]!.id);
-    expect((await api(ctx.app, ctx.owner, 'POST', '/api/admin/rooms/rooms', { roomNo: '802', floor: '8', roomTypeId: typeId })).status).toBeLessThan(300);
-    const today = (await api(ctx.app, ctx.clerk, 'GET', '/api/business-day')).body.today as string;
-    const free = async () => ((await api(ctx.app, ctx.clerk, 'GET', `/api/bookings/slots?kind=room&date=${today}&roomTypeId=${typeId}`)).body as { free: number }[])[0]?.free ?? 0;
-    expect(await free()).toBe(1);
-    const v = await enter();
-    const tag = (await api(ctx.app, ctx.clerk, 'GET', `/api/frontdesk/visits/${v}`)).body.tag.code as string;
-    await arrive(await insertBooking({ kind: 'room', roomTypeId: typeId }), tag);
-    // 到店了、还在店里：照样占着
-    expect(await free()).toBe(0);
-    // 客人没入住就走了：作废门票、撤销来访以后不再占
-    const lines = (await api(ctx.app, ctx.owner, 'GET', `/api/frontdesk/visits/${v}`)).body.lines as { id: number; status: string }[];
-    for (const l of lines.filter((x) => x.status === 'active')) {
-      expect((await api(ctx.app, ctx.owner, 'POST', `/api/frontdesk/lines/${l.id}/void`, { reason: '客人没入住走了' })).status).toBe(200);
-    }
-    expect((await api(ctx.app, ctx.owner, 'POST', `/api/frontdesk/visits/${v}/cancel`, { reason: '客人没入住走了' })).status).toBe(200);
-    expect(await free()).toBe(1);
-  });
-
-  it('同一张手牌约了两种房型：直接入住按这间房的房型记预约；没有同房型的记最早的一张（换了房型入住）（Codex 审查 f14210c）', async () => {
-    const mk = async (name: string, price: number, roomNo: string) => {
-      expect((await api(ctx.app, ctx.owner, 'POST', '/api/admin/rooms/types', { name, kind: 'daily', price })).status).toBeLessThan(300);
-      const typeId = Number((await ctx.sql<{ id: number }[]>`SELECT id FROM room_types WHERE name = ${name}`)[0]!.id);
-      expect((await api(ctx.app, ctx.owner, 'POST', '/api/admin/rooms/rooms', { roomNo, floor: '8', roomTypeId: typeId })).status).toBeLessThan(300);
-      return { typeId, price, roomId: Number((await ctx.sql<{ id: number }[]>`SELECT id FROM rooms WHERE room_no = ${roomNo}`)[0]!.id) };
-    };
-    const family = await mk('预约家庭房', 48800, '811');
-    const twin = await mk('预约双床房', 32800, '812');
-    const suite = await mk('预约套房', 68800, '813');
-    const checkin = async (room: { roomId: number; price: number }, tagCode: string) => {
-      const r = await api(ctx.app, ctx.clerk, 'POST', '/api/rooms/checkin', { clientKey: randomUUID(), roomId: room.roomId, tagCode, guests: 2, expectedRate: room.price });
+    await step('客房预约：到店后入住记到预约（没带编号的自动记上）；同一张预约不能再入住；已到店没入住的占着房型名额', async () => {
+      const v = await enter();
+      const tag = (await api(ctx.app, ctx.clerk, 'GET', `/api/frontdesk/visits/${v}`)).body.tag.code as string;
+      const id = await insertBooking({ kind: 'room', roomTypeId });
+      await arrive(id, tag);
+      const today = (await api(ctx.app, ctx.clerk, 'GET', '/api/business-day')).body.today as string;
+      // 已到店、还没入住：照样占着名额（这个房型只有一间）
+      const slots = (await api(ctx.app, ctx.clerk, 'GET', `/api/bookings/slots?kind=room&date=${today}&roomTypeId=${roomTypeId}`)).body as { free: number }[];
+      expect(slots[0]?.free ?? 0).toBe(0);
+      // 不带预约编号入住：自动记到这张预约
+      const r = await api(ctx.app, ctx.clerk, 'POST', '/api/rooms/checkin', { clientKey: randomUUID(), roomId, tagCode: tag, guests: 2, expectedRate: 38800 });
       expect(r.status, JSON.stringify(r.body)).toBe(200);
-      return r.body.stayNo as string;
-    };
-    const tagOf = async (visitId: number) => (await api(ctx.app, ctx.clerk, 'GET', `/api/frontdesk/visits/${visitId}`)).body.tag.code as string;
+      expect((await booking(id)).service).toMatchObject({ kind: 'stay', no: r.body.stayNo });
+      const dup = await api(ctx.app, ctx.clerk, 'POST', '/api/rooms/checkin', { clientKey: randomUUID(), roomId, tagCode: tag, guests: 2, expectedRate: 38800, bookingId: id });
+      expect(dup.status).toBe(409);
+    });
+    await step('客房预约到店了没入住、客人离店（手牌撤销）以后不再占房型名额（Codex 审查 fb67dca）', async () => {
+      expect((await api(ctx.app, ctx.owner, 'POST', '/api/admin/rooms/types', { name: '预约标准间', kind: 'daily', price: 28800 })).status).toBeLessThan(300);
+      const typeId = Number((await ctx.sql<{ id: number }[]>`SELECT id FROM room_types WHERE name = '预约标准间'`)[0]!.id);
+      expect((await api(ctx.app, ctx.owner, 'POST', '/api/admin/rooms/rooms', { roomNo: '802', floor: '8', roomTypeId: typeId })).status).toBeLessThan(300);
+      const today = (await api(ctx.app, ctx.clerk, 'GET', '/api/business-day')).body.today as string;
+      const free = async () => ((await api(ctx.app, ctx.clerk, 'GET', `/api/bookings/slots?kind=room&date=${today}&roomTypeId=${typeId}`)).body as { free: number }[])[0]?.free ?? 0;
+      expect(await free()).toBe(1);
+      const v = await enter();
+      const tag = (await api(ctx.app, ctx.clerk, 'GET', `/api/frontdesk/visits/${v}`)).body.tag.code as string;
+      await arrive(await insertBooking({ kind: 'room', roomTypeId: typeId }), tag);
+      // 到店了、还在店里：照样占着
+      expect(await free()).toBe(0);
+      // 客人没入住就走了：作废门票、撤销来访以后不再占
+      const lines = (await api(ctx.app, ctx.owner, 'GET', `/api/frontdesk/visits/${v}`)).body.lines as { id: number; status: string }[];
+      for (const l of lines.filter((x) => x.status === 'active')) {
+        expect((await api(ctx.app, ctx.owner, 'POST', `/api/frontdesk/lines/${l.id}/void`, { reason: '客人没入住走了' })).status).toBe(200);
+      }
+      expect((await api(ctx.app, ctx.owner, 'POST', `/api/frontdesk/visits/${v}/cancel`, { reason: '客人没入住走了' })).status).toBe(200);
+      expect(await free()).toBe(1);
+    });
+    await step('同一张手牌约了两种房型：直接入住按这间房的房型记预约；没有同房型的记最早的一张（换了房型入住）（Codex 审查 f14210c）', async () => {
+      const mk = async (name: string, price: number, roomNo: string) => {
+        expect((await api(ctx.app, ctx.owner, 'POST', '/api/admin/rooms/types', { name, kind: 'daily', price })).status).toBeLessThan(300);
+        const typeId = Number((await ctx.sql<{ id: number }[]>`SELECT id FROM room_types WHERE name = ${name}`)[0]!.id);
+        expect((await api(ctx.app, ctx.owner, 'POST', '/api/admin/rooms/rooms', { roomNo, floor: '8', roomTypeId: typeId })).status).toBeLessThan(300);
+        return { typeId, price, roomId: Number((await ctx.sql<{ id: number }[]>`SELECT id FROM rooms WHERE room_no = ${roomNo}`)[0]!.id) };
+      };
+      const family = await mk('预约家庭房', 48800, '811');
+      const twin = await mk('预约双床房', 32800, '812');
+      const suite = await mk('预约套房', 68800, '813');
+      const checkin = async (room: { roomId: number; price: number }, tagCode: string) => {
+        const r = await api(ctx.app, ctx.clerk, 'POST', '/api/rooms/checkin', { clientKey: randomUUID(), roomId: room.roomId, tagCode, guests: 2, expectedRate: room.price });
+        expect(r.status, JSON.stringify(r.body)).toBe(200);
+        return r.body.stayNo as string;
+      };
+      const tagOf = async (visitId: number) => (await api(ctx.app, ctx.clerk, 'GET', `/api/frontdesk/visits/${visitId}`)).body.tag.code as string;
 
-    // 一张手牌约了家庭房（先约的）和双床房，都点了到店
-    const tag = await tagOf(await enter());
-    const forFamily = await insertBooking({ kind: 'room', roomTypeId: family.typeId });
-    const forTwin = await insertBooking({ kind: 'room', roomTypeId: twin.typeId });
-    await arrive(forFamily, tag);
-    await arrive(forTwin, tag);
-    // 先住双床房：记到双床房那张预约，不是先约的家庭房（修之前记到了家庭房）
-    const twinStay = await checkin(twin, tag);
-    expect((await booking(forTwin)).service).toMatchObject({ kind: 'stay', no: twinStay });
-    expect((await booking(forFamily)).service).toBeNull();
-    // 再住家庭房：记到家庭房那张
-    const familyStay = await checkin(family, tag);
-    expect((await booking(forFamily)).service).toMatchObject({ kind: 'stay', no: familyStay });
+      // 一张手牌约了家庭房（先约的）和双床房，都点了到店
+      const tag = await tagOf(await enter());
+      const forFamily = await insertBooking({ kind: 'room', roomTypeId: family.typeId });
+      const forTwin = await insertBooking({ kind: 'room', roomTypeId: twin.typeId });
+      await arrive(forFamily, tag);
+      await arrive(forTwin, tag);
+      // 先住双床房：记到双床房那张预约，不是先约的家庭房（修之前记到了家庭房）
+      const twinStay = await checkin(twin, tag);
+      expect((await booking(forTwin)).service).toMatchObject({ kind: 'stay', no: twinStay });
+      expect((await booking(forFamily)).service).toBeNull();
+      // 再住家庭房：记到家庭房那张
+      const familyStay = await checkin(family, tag);
+      expect((await booking(forFamily)).service).toMatchObject({ kind: 'stay', no: familyStay });
 
-    // 只约了家庭房、住进了套房（换了房型）：照样记到这张预约，不再占家庭房的名额
-    const tag2 = await tagOf(await enter());
-    const upgraded = await insertBooking({ kind: 'room', roomTypeId: family.typeId });
-    await arrive(upgraded, tag2);
-    const suiteStay = await checkin(suite, tag2);
-    expect((await booking(upgraded)).service).toMatchObject({ kind: 'stay', no: suiteStay });
+      // 只约了家庭房、住进了套房（换了房型）：照样记到这张预约，不再占家庭房的名额
+      const tag2 = await tagOf(await enter());
+      const upgraded = await insertBooking({ kind: 'room', roomTypeId: family.typeId });
+      await arrive(upgraded, tag2);
+      const suiteStay = await checkin(suite, tag2);
+      expect((await booking(upgraded)).service).toMatchObject({ kind: 'stay', no: suiteStay });
+    });
   });
 });
 

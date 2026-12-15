@@ -1,6 +1,7 @@
 // 8.3.24 · 后厨出品照旧版补的（docs/FRONTLINE_MERGE.md 第 4 节第 2 步、docs/FRONTLINE_KITCHEN.md 第 7 节）的纯逻辑：
 // 「全部档口」、新单高亮、传菜口 F6 上菜上哪几道、只出水吧果吧饮品的档口提示去吧台、这台屏记着「全部档口」。
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { test } from './steps';
 import {
   barStations,
   deskStations,
@@ -110,8 +111,8 @@ function board(items: KitchenItem[], p: Partial<KitchenBoard> = {}): KitchenBoar
 }
 const idOf = (r: DeskRow) => (r.kind === 'item' ? `i${r.k.id}` : `p${r.p.id}`);
 
-describe('「全部档口」（照旧版厨房出品的「全部档口」）', () => {
-  it('后厨所有档口排着的菜放在一张表里，先后照一个档口里的排法；停用了的档口还没做完的照样列；水吧果吧、做好了的不列', () => {
+test('「全部档口」（照旧版厨房出品的「全部档口」）', async ({ step }) => {
+  await step('后厨所有档口排着的菜放在一张表里，先后照一个档口里的排法；停用了的档口还没做完的照样列；水吧果吧、做好了的不列', () => {
     const old = item({ stationId: 5, stationName: '凉菜', createdAt: minsAgo(20) });
     const urgent = item({ stationId: 1, urgent: true, createdAt: minsAgo(1) });
     const cooking = item({ stationId: 1, status: 'cooking', startedAt: minsAgo(2), createdAt: minsAgo(6) });
@@ -119,15 +120,13 @@ describe('「全部档口」（照旧版厨房出品的「全部档口」）', (
     const b = board([old, urgent, cooking, offStation, item({ status: 'done' }), item({ outlet: 'water', stationId: 2 }), item({ status: 'served' }), item({ status: 'cancelled' })]);
     expect(everyRows(b).map(idOf)).toEqual([`i${urgent.id}`, `i${old.id}`, `i${offStation.id}`, `i${cooking.id}`]);
   });
-
-  it('套餐在别的档口出的子项单也列；只出饮品的档口的子项单不列（那是吧台的）', () => {
+  await step('套餐在别的档口出的子项单也列；只出饮品的档口的子项单不列（那是吧台的）', () => {
     const cold = part({ stationId: 5 });
     const drink = part({ stationId: 2, stationName: '水吧' });
     const done = part({ stationId: 5, status: 'done' });
     expect(everyRows(board([], { parts: [cold, drink, done] })).map(idOf)).toEqual([`p${cold.id}`]);
   });
-
-  it('两个档口以上才有「全部档口」页签（只有一个时就是它，照旧版）；Tab 依次换', () => {
+  await step('两个档口以上才有「全部档口」页签（只有一个时就是它，照旧版）；Tab 依次换', () => {
     const b = board([]);
     const desk = deskStations(b);
     expect(desk.map((s) => s.id)).toEqual([1, 5]);
@@ -140,14 +139,13 @@ describe('「全部档口」（照旧版厨房出品的「全部档口」）', (
   });
 });
 
-describe('只出水吧、果吧饮品的档口：提示去吧台', () => {
-  it('启用的、只挂饮品的档口列出来（去吧台）；停用的不列；一道菜都没挂的新档口还在档口屏', () => {
+test('只出水吧、果吧饮品的档口：提示去吧台', async ({ step }) => {
+  await step('启用的、只挂饮品的档口列出来（去吧台）；停用的不列；一道菜都没挂的新档口还在档口屏', () => {
     const b = board([], { stations: [...board([]).stations, { id: 8, name: '新档口', sortOrder: 8, active: true, itemCount: 0 }] });
     expect(barStations(b).map((s) => s.name)).toEqual(['水吧', '果吧']);
     expect(deskStations(b).map((s) => s.name)).toEqual(['中厨', '凉菜', '新档口']);
   });
-
-  it('只挂饮品的档口上还压着后厨的临时项目：留在档口屏做完，不提示去吧台', () => {
+  await step('只挂饮品的档口上还压着后厨的临时项目：留在档口屏做完，不提示去吧台', () => {
     const b = board([item({ stationId: 2, stationName: '水吧', itemId: null, outlet: 'restaurant' })]);
     expect(deskStations(b).map((s) => s.name)).toContain('水吧');
     expect(barStations(b).map((s) => s.name)).toEqual(['果吧']);
@@ -166,10 +164,10 @@ describe('新单高亮（照旧版：下单 60 秒内）', () => {
   });
 });
 
-describe('传菜口 F6 上菜（照旧版「待上菜」的「上菜」）', () => {
+test('传菜口 F6 上菜（照旧版「待上菜」的「上菜」）', async ({ step }) => {
   const cellOf = (items: KitchenItem[]) => passCells(board(items), NOW)[0]!;
 
-  it('只上做好了、还没上齐的；一道的直接上（不问）', () => {
+  await step('只上做好了、还没上齐的；一道的直接上（不问）', () => {
     const done = item({ visitId: 50, tagCode: 'A8150', status: 'done', doneAt: minsAgo(1) });
     const c = cellOf([done, item({ visitId: 50, tagCode: 'A8150', status: 'cooking', startedAt: minsAgo(1) })]);
     expect(c.items).toHaveLength(2);
@@ -177,8 +175,7 @@ describe('传菜口 F6 上菜（照旧版「待上菜」的「上菜」）', () 
     expect(serveChoices(c)).toEqual([]);
     expect(servableIn(cellOf([item({ tagCode: 'A8151' })]))).toEqual([]);
   });
-
-  it('几道的就地问：第一项「全部 n 道」，再一道一道；写还剩几份、已上了几份', () => {
+  await step('几道的就地问：第一项「全部 n 道」，再一道一道；写还剩几份、已上了几份', () => {
     const a = item({ visitId: 52, tagCode: 'A8152', name: '宫保鸡丁', quantity: 3, servedQty: 1, status: 'done', doneAt: minsAgo(2) });
     const b = item({ visitId: 52, tagCode: 'A8152', name: '麻婆豆腐', status: 'done', doneAt: minsAgo(1) });
     const c = cellOf([a, b]);

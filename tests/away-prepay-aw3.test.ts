@@ -8,7 +8,8 @@
 //   · 原样重提只锁一次；同一编号换内容拒绝；两张牌同时拿同一笔扫码：一张成、一张拒绝，没有半截。
 //   模拟的付款码（tests/helpers.ts 的配置）：直接成功。
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import type { AwayList } from '../src/shared/away-lock';
 import type { CheckoutPreview } from '../src/shared/checkout';
 import type { VisitDetail } from '../src/shared/frontdesk';
@@ -80,8 +81,8 @@ beforeAll(async () => {
 }, 60_000);
 afterAll(async () => ctx?.close());
 
-describe('AW3 外出收预付走收款区', () => {
-  it('一张、现金：收齐了才锁，记一笔预付当前消费；原样重提只锁一次；同一编号换内容拒绝；日报不算「没收预付」', async () => {
+test('AW3 外出收预付走收款区', async ({ step }) => {
+  await step('一张、现金：收齐了才锁，记一笔预付当前消费；原样重提只锁一次；同一编号换内容拒绝；日报不算「没收预付」', async () => {
     const v = await enter();
     await post(v.id);
     const d = await due(v.id);
@@ -106,8 +107,7 @@ describe('AW3 外出收预付走收款区', () => {
     expect(report.some((x) => x.kind === 'away_no_prepay' && x.description.includes(v.tagCode))).toBe(false);
     await checks();
   });
-
-  it('两张、扫码加现金：一笔扫码拆给两张，扫码记成被这次外出用掉；外出清单写合计与几种方式；锁着都不能单独退，解锁后照常要授权', async () => {
+  await step('两张、扫码加现金：一笔扫码拆给两张，扫码记成被这次外出用掉；外出清单写合计与几种方式；锁着都不能单独退，解锁后照常要授权', async () => {
     const a = await enter();
     const b = await enter();
     await post(a.id);
@@ -154,8 +154,7 @@ describe('AW3 外出收预付走收款区', () => {
     expect(code(await refund(hiDeps[1]!.id))).toBe('GRANT_REQUIRED');
     await checks();
   });
-
-  it('结账时照押金抵扣、自动解锁', async () => {
+  await step('结账时照押金抵扣、自动解锁', async () => {
     const v = await enter();
     await post(v.id);
     const d = await due(v.id);
@@ -174,8 +173,7 @@ describe('AW3 外出收预付走收款区', () => {
     expect((await locks(v.id))[0]).toMatchObject({ releaseKind: 'checkout' });
     await checks();
   });
-
-  it('应收变了回 PREPAY_CHANGED；对不上的扫码、合计不对、多选方式都拒绝，什么都不记、扫码没被用掉', async () => {
+  await step('应收变了回 PREPAY_CHANGED；对不上的扫码、合计不对、多选方式都拒绝，什么都不记、扫码没被用掉', async () => {
     const v = await enter();
     const other = await enter();
     await post(v.id);
@@ -213,8 +211,7 @@ describe('AW3 外出收预付走收款区', () => {
     expect((await locks(v.id))[0]).toMatchObject({ reason: '外出锁牌（未收预付）', tagDepositId: null });
     await checks();
   });
-
-  it('扫码通道正常时手工登记的微信不收（CX74，与结账同一个开关）；现金照收', async () => {
+  await step('扫码通道正常时手工登记的微信不收（CX74，与结账同一个开关）；现金照收', async () => {
     const v = await enter();
     await post(v.id);
     const d = await due(v.id);
@@ -227,8 +224,7 @@ describe('AW3 外出收预付走收款区', () => {
       expect((await api(ctx.app, ctx.owner, 'PUT', '/api/frontdesk/rules', { manualScanPayBlock: false })).status).toBe(200);
     }
   });
-
-  it('两张牌同时拿同一笔扫码外出：一张成、一张拒绝，拒绝的那张没锁、没记钱', async () => {
+  await step('两张牌同时拿同一笔扫码外出：一张成、一张拒绝，拒绝的那张没锁、没记钱', async () => {
     const a = await enter();
     const b = await enter();
     await post(a.id);

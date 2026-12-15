@@ -1,7 +1,8 @@
 // 打印数据（R1.3）：结账单带上结账那一刻的明细与储值扣前扣后余额；反结账的单照样打出当时的门票，
 // 重新结账的单只含新的门票。建在 seed-frontdesk-demo + seed-billing-demo 上。
 
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import type { CheckoutPrint } from '../src/shared/print';
 import expected from '../src/server/demo/billing-expected.json';
 import { createStaff } from '../src/server/modules/staff';
@@ -35,16 +36,15 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx.close());
 
-describe('结账单打印数据', () => {
-  it('每张结账单、每个手牌的明细合计等于结账时的金额', () => {
+test('结账单打印数据', async ({ step }) => {
+  await step('每张结账单、每个手牌的明细合计等于结账时的金额', () => {
     expect(prints).toHaveLength(expected.checkouts.length);
     for (const p of prints) {
       for (const b of p.bills) expect(b.linesTotal, `${p.checkoutNo} ${b.tagCode}`).toBe(b.amount);
       expect(p.bills.reduce((s, b) => s + b.amount, 0)).toBe(p.totalAmount);
     }
   });
-
-  it('储值支付带上这笔消费前后的会员余额（先扣本金）', () => {
+  await step('储值支付带上这笔消费前后的会员余额（先扣本金）', () => {
     const e = expected.checkouts[1]!;
     const wallet = byTags(e.tags, 'completed').payments.find((x) => x.method === 'wallet')!;
     const { paid, bonus } = expected.member.recharge;
@@ -59,8 +59,7 @@ describe('结账单打印数据', () => {
         .every((x) => x.balance === null),
     ).toBe(true);
   });
-
-  it('明细含门票与挂账项目：过夜客 24 小时档 + 12 小时档，山野简餐 ×2', () => {
+  await step('明细含门票与挂账项目：过夜客 24 小时档 + 12 小时档，山野简餐 ×2', () => {
     const p = byTags(expected.checkouts[3]!.tags, 'completed');
     const lines = p.bills[0]!.lines;
     expect(lines.find((l) => l.name.startsWith('门票 · 不含餐'))?.amount).toBe(expected.checkouts[3]!.tickets[0]!.amount);
@@ -69,8 +68,7 @@ describe('结账单打印数据', () => {
     const kid = byTags(expected.checkouts[2]!.tags, 'completed').bills.find((b) => b.ticketAmount === 0)!;
     expect(kid.lines.filter((l) => l.name.startsWith('门票'))).toEqual([]);
   });
-
-  it('反结账的单照样打出当时的门票；重新结账的单只含新的门票', () => {
+  await step('反结账的单照样打出当时的门票；重新结账的单只含新的门票', () => {
     const tags = expected.checkouts[4]!.tags;
     const voided = byTags(tags, 'voided');
     const again = byTags(tags, 'completed');
@@ -80,8 +78,7 @@ describe('结账单打印数据', () => {
     expect(voided.voidReason).toBe(expected.checkouts[4]!.voidReason);
     expect(voided.payments[0]).toMatchObject({ method: 'cash', balance: null });
   });
-
-  it('同一账单上前后两条门票（反结账时作废的、重新结账时挂的）各归各的结账单', async () => {
+  await step('同一账单上前后两条门票（反结账时作废的、重新结账时挂的）各归各的结账单', async () => {
     const tags = expected.checkouts[4]!.tags;
     const voided = byTags(tags, 'voided');
     const again = byTags(tags, 'completed');
@@ -97,8 +94,7 @@ describe('结账单打印数据', () => {
       SELECT ${again.bills[0]!.billId}, 'other', '结账后补挂', 100, 1, 100, gen_random_uuid(), business_date, operator_id
       FROM checkouts WHERE id = ${again.id}`).rejects.toThrow(/账单已结束/);
   });
-
-  it('没有前台查看权限的后勤人员不能取打印数据；结账单不存在时 404', async () => {
+  await step('没有前台查看权限的后勤人员不能取打印数据；结账单不存在时 404', async () => {
     await createStaff(ctx.sql, { username: 'houqin', displayName: '后勤', role: 'backoffice', password: 'yuzu-test-2026', mustChangePassword: false });
     const backoffice = await login(ctx.app, 'houqin', 'yuzu-test-2026');
     expect((await api(ctx.app, backoffice, 'GET', `/api/print/checkouts/${prints[0]!.id}`)).status).toBe(403);

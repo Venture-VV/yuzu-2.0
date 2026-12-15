@@ -6,7 +6,8 @@
 //   · GET /api/reports/sensitive-ops 每类带完整清单，byStaff 按经办人数各类几笔；没记经办人的（旧快照）归「没记经办人」。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import type { CheckoutPreview } from '../src/shared/checkout';
 import { checkoutRoundOff } from '../src/shared/frontdesk-billing';
 import { SENSITIVE_NO_STAFF, sensitiveOpsOf, type SensitiveOpsReport } from '../src/shared/sensitive-ops';
@@ -62,8 +63,8 @@ beforeAll(async () => {
 }, 60_000);
 afterAll(async () => ctx?.close());
 
-describe('日报加的几类（CX70）', () => {
-  it('一张结账单：团购券、挂账、手工登记的微信、自动抹零各列一行，经办人是结账的人；作废的团购券不算金额', async () => {
+test('日报加的几类（CX70）', async ({ step }) => {
+  await step('一张结账单：团购券、挂账、手工登记的微信、自动抹零各列一行，经办人是结账的人；作废的团购券不算金额', async () => {
     const list = (await api(ctx.app, ctx.owner, 'POST', '/api/erp/receivables/accounts', { code: 'RB01', name: '日报协议单位', creditLimitCents: 1_000_000 })).body;
     const accountId = list.find((x: { code: string }) => x.code === 'RB01').id as number;
     expect((await api(ctx.app, ctx.owner, 'PUT', '/api/frontdesk/rules', { roundOff: 'jiao' })).status).toBe(200);
@@ -88,8 +89,7 @@ describe('日报加的几类（CX70）', () => {
     expect((await anomalies()).filter((x) => x.kind === 'round_off')).toEqual([expect.objectContaining({ amount: round, staffName: '值班小王' })]);
     await checks();
   });
-
-  it('扫码收款入账的不算手工登记', async () => {
+  await step('扫码收款入账的不算手工登记', async () => {
     const v = await enter();
     await charge(v.id);
     const total = (await preview([v.id])).totalAmount;
@@ -98,8 +98,7 @@ describe('日报加的几类（CX70）', () => {
     const done = await settle(ctx.clerk, [v.id], total, [{ method: 'wechat', amount: total, payTxId: paid.body.id }]);
     expect((await anomalies()).filter((x) => x.docNo === done.checkoutNo && x.kind === 'manual_epay')).toEqual([]);
   });
-
-  it('押金一键退列「押金 / 预付退款」；锁牌外出没收预付列一行；锁到满 24 小时的列在满的那一天', async () => {
+  await step('押金一键退列「押金 / 预付退款」；锁牌外出没收预付列一行；锁到满 24 小时的列在满的那一天', async () => {
     const v = await enter();
     const d = await api(ctx.app, ctx.clerk, 'POST', `/api/frontdesk/visits/${v.id}/deposits`, { clientKey: randomUUID(), amount: 10000, method: 'cash', reason: '去别的区域' });
     expect(d.status, JSON.stringify(d.body)).toBe(200);
@@ -133,8 +132,7 @@ describe('日报加的几类（CX70）', () => {
     // 前一天锁的那一条不算今天的「没收预付」
     expect((await anomalies()).filter((x) => x.kind === 'away_no_prepay').map((x) => x.docNo)).toEqual([w.visitNo]);
   });
-
-  it('来访中途补记会员、结账用他的储值：列「结账前才挂会员并用储值」；接待时就记了会员的不列；只记账不派钟的明细列一行', async () => {
+  await step('来访中途补记会员、结账用他的储值：列「结账前才挂会员并用储值」；接待时就记了会员的不列；只记账不派钟的明细列一行', async () => {
     const m = await createMember(ctx, '中途会员');
     expect((await api(ctx.app, ctx.owner, 'POST', '/api/recharges', rechargeBody(m.id, 100000, 0))).status).toBe(200);
     const v = await enter();
@@ -170,8 +168,7 @@ describe('日报加的几类（CX70）', () => {
     expect((await anomalies()).filter((x) => x.kind === 'wallet_bind')).toHaveLength(1);
     await checks();
   });
-
-  it('扫码收款没入账整笔原路退回、原路退失败改线下已退：各列一行（审计记上营业日）', async () => {
+  await step('扫码收款没入账整笔原路退回、原路退失败改线下已退：各列一行（审计记上营业日）', async () => {
     const ok = await api(ctx.app, duty, 'POST', '/api/pay/terminal', { clientKey: randomUUID(), provider: 'wechat', purpose: 'checkout', authCode: code('8888'), amountCents: 600 });
     expect(ok.body.status, JSON.stringify(ok.body)).toBe('paid');
     expect((await api(ctx.app, duty, 'POST', `/api/pay/terminal/${ok.body.id}/refund`, { clientKey: randomUUID(), reason: '客人不要了' })).status).toBe(200);
@@ -193,8 +190,8 @@ describe('日报加的几类（CX70）', () => {
   });
 });
 
-describe('日报的完整清单与按经办人（CX71）', () => {
-  it('每类带完整清单；按经办人数各类几笔，笔数多的在前；与日结同一份', async () => {
+test('日报的完整清单与按经办人（CX71）', async ({ step }) => {
+  await step('每类带完整清单；按经办人数各类几笔，笔数多的在前；与日结同一份', async () => {
     const r = await report();
     const kinds = r.groups.map((g) => g.kind);
     for (const k of ['group_buy', 'manual_epay', 'deposit_refund', 'ar_charge', 'round_off', 'wallet_bind', 'no_dispatch', 'away_overdue', 'away_no_prepay', 'pay_refund_back', 'pay_refund_offline'])
@@ -206,8 +203,7 @@ describe('日报的完整清单与按经办人（CX71）', () => {
     expect(r.byStaff.map((p) => p.count)).toEqual(r.byStaff.map((p) => p.count).sort((a, b) => b - a));
     expect(r).toEqual(sensitiveOpsOf(today, await anomalies()));
   });
-
-  it('旧快照没记经办人：归「没记经办人」', () => {
+  await step('旧快照没记经办人：归「没记经办人」', () => {
     const r = sensitiveOpsOf('2026-12-01', [
       { kind: 'discount', at: null, docNo: 'A1', memberName: null, amount: 100, description: '优惠' },
       { kind: 'discount', at: null, docNo: 'A2', memberName: null, amount: 200, description: '优惠', staffName: '小李' },

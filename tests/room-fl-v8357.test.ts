@@ -4,7 +4,8 @@
 // 全部是合成数据。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import type { ArrangementRecord, RoomCenterBoard, RoomCheckoutPreview } from '../src/shared/room-center';
 import { shiftDate } from '../src/shared/labels';
 import type { SpaceLedger } from '../src/shared/spaces';
@@ -83,8 +84,8 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx.close());
 
-describe('房11（FL5）休息大厅床位显示休息客人', () => {
-  it('安排休息：床位算在用、卡片上是这位客人（休息）；同一编号重提只登记一次；不是大厅床位、没在店的牌、用着的床位拒绝', async () => {
+test('房11（FL5）休息大厅床位显示休息客人', async ({ step }) => {
+  await step('安排休息：床位算在用、卡片上是这位客人（休息）；同一编号重提只登记一次；不是大厅床位、没在店的牌、用着的床位拒绝', async () => {
     const g = await enter();
     expect((await rest('S401', g.tagCode)).body.error.code).toBe('NOT_LOBBY_BED');
     expect((await rest('H401', 'Q999')).body.error.code).toBe('TAG_NOT_IN_STORE');
@@ -104,8 +105,7 @@ describe('房11（FL5）休息大厅床位显示休息客人', () => {
     const h = await api(ctx.app, ctx.clerk, 'GET', on('H401', 'history'));
     expect(JSON.stringify(h.body)).toContain('在床位上休息');
   });
-
-  it('就地加项目：钟补到这张登记单上；下钟以后客人还在床位上（不按下钟即空）；离开床位（退房）以后转待清，清洁完成回空闲', async () => {
+  await step('就地加项目：钟补到这张登记单上；下钟以后客人还在床位上（不按下钟即空）；离开床位（退房）以后转待清，清洁完成回空闲', async () => {
     const g = await enter();
     expect((await rest('H402', g.tagCode)).status).toBe(200);
     const add = await api(ctx.app, ctx.clerk, 'POST', on('H402', 'add-item'), {
@@ -131,8 +131,7 @@ describe('房11（FL5）休息大厅床位显示休息客人', () => {
     expect((await act('H402', 'cleaned')).status).toBe(200);
     expect((await room('H402')).status).toBe('free');
   });
-
-  it('休息的客人去技师房间登记：床位那张收尾、床位转待清；结账离店的床位也转待清', async () => {
+  await step('休息的客人去技师房间登记：床位那张收尾、床位转待清；结账离店的床位也转待清', async () => {
     const g = await enter();
     expect((await rest('H403', g.tagCode)).status).toBe(200);
     const r = await register('S401', { tagCode: g.tagCode, technicianId: tech['02'] });
@@ -162,7 +161,7 @@ describe('房11（FL5）休息大厅床位显示休息客人', () => {
   });
 });
 
-describe('房2（FL3）排队的钟', () => {
+test('房2（FL3）排队的钟', async ({ step }) => {
   const queue = (code: string, body: Record<string, unknown>) =>
     api(ctx.app, ctx.clerk, 'POST', on(code, 'queue-item'), { clientKey: randomUUID(), itemId: ear, quantity: 1, expectedTotal: 8800, ...body });
   const guestIn = async (code: string, tagCode: string) => (await room(code)).guests.find((x) => x.tagCode === tagCode)!;
@@ -175,7 +174,7 @@ describe('房2（FL3）排队的钟', () => {
       SELECT id, line_id, status, session_id, hold_reason FROM queued_clocks WHERE visit_id = ${visitId} ORDER BY id DESC LIMIT 1`
     )[0]!;
 
-  it('同一位技师接着做：排进去就挂账、钟房看不到也派不了；前一个下钟时派给这位（点钟、已派、叫号），之后单独上钟下钟', async () => {
+  await step('同一位技师接着做：排进去就挂账、钟房看不到也派不了；前一个下钟时派给这位（点钟、已派、叫号），之后单独上钟下钟', async () => {
     const g = await enter();
     expect((await register('S401', { tagCode: g.tagCode, technicianId: tech['01'] })).status).toBe(200);
     const first = (await guestIn('S401', g.tagCode)).sessions[0]!;
@@ -206,8 +205,7 @@ describe('房2（FL3）排队的钟', () => {
     await leave('S401');
     expect((await act('S401', 'cleaned')).status).toBe(200);
   });
-
-  it('按轮钟的前一个下钟时交给钟房（进待派钟）；退掉不用写原因、明细作废，只能退自己排的；现在就派不等前一个下钟', async () => {
+  await step('按轮钟的前一个下钟时交给钟房（进待派钟）；退掉不用写原因、明细作废，只能退自己排的；现在就派不等前一个下钟', async () => {
     const g = await enter();
     expect((await register('S402', { tagCode: g.tagCode, technicianId: tech['02'] })).status).toBe(200);
     const first = (await guestIn('S402', g.tagCode)).sessions[0]!;
@@ -266,8 +264,7 @@ describe('房2（FL3）排队的钟', () => {
     await leave('S402');
     expect((await act('S402', 'cleaned')).status).toBe(200);
   });
-
-  it('到点了派不成的记下原因、每分钟再试；收银台作废了明细的不再排着', async () => {
+  await step('到点了派不成的记下原因、每分钟再试；收银台作废了明细的不再排着', async () => {
     const g = await enter();
     expect((await register('S401', { tagCode: g.tagCode, technicianId: tech['03'] })).status).toBe(200);
     const first = (await guestIn('S401', g.tagCode)).sessions[0]!;
@@ -310,7 +307,7 @@ describe('房2（FL3）排队的钟', () => {
   });
 });
 
-describe('房5（FL4）改已做完的安排、安排记录（房4）', () => {
+test('房5（FL4）改已做完的安排、安排记录（房4）', async ({ step }) => {
   const records = async () => (await api(ctx.app, ctx.clerk, 'GET', '/api/room-center/records')).body.records as ArrangementRecord[];
   const recordOf = async (sessionId: number) => (await records()).find((r) => r.sessionId === sessionId)!;
   const amend = (sessionId: number, body: Record<string, unknown>, who = ctx.owner) =>
@@ -320,7 +317,7 @@ describe('房5（FL4）改已做完的安排、安排记录（房4）', () => {
   const activeLines = (sessionId: number) =>
     ctx.sql<{ technicianId: number; amount: number; status: string }[]>`SELECT technician_id, amount, status FROM bill_lines WHERE session_id = ${sessionId} AND status = 'active'`;
 
-  it('改技师、改项目、改钟数、改为不收费、恢复收费：明细作废另挂、另建照原来时间的已下钟钟单，留修改记录；授权、原因、金额核对；离店的不能改', async () => {
+  await step('改技师、改项目、改钟数、改为不收费、恢复收费：明细作废另挂、另建照原来时间的已下钟钟单，留修改记录；授权、原因、金额核对；离店的不能改', async () => {
     const g = await enter();
     expect((await register('S402', { tagCode: g.tagCode, technicianId: tech['01'] })).status).toBe(200);
     const s0 = (await room('S402')).guests[0]!.sessions[0]!;
@@ -399,7 +396,7 @@ describe('房5（FL4）改已做完的安排、安排记录（房4）', () => {
   });
 
   // Codex 审查 21cc63d 的三条 P1
-  it('改技师照原来逐条的上钟方式与加钟标记；改为不收费也写编号（重提同结果、确认作废过的拒绝）；转钟、换掉的原钟单不能恢复收费', async () => {
+  await step('改技师照原来逐条的上钟方式与加钟标记；改为不收费也写编号（重提同结果、确认作废过的拒绝）；转钟、换掉的原钟单不能恢复收费', async () => {
     // 12.08 起默认续钟不算点钟；这条核对的是逐条标记照原样带过去，所以先设回「续钟算点钟」，两条明细标记才不同
     expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/technicians/clockroom-rules', { extensionAsDesignated: true })).status).toBe(200);
     const g = await enter();

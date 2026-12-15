@@ -2,7 +2,8 @@
 // Codex 审查 d12390f 的 P2：芯片号也可能「像」某张牌——芯片 00000001 绑在 A002，手牌池有 A001，按数字比较「00000001」配得上 A001；
 // 以前先认牌号，刷 A002 的卡反而选中了 A001。现在先按芯片号查绑定，没绑定的、本身是牌号的才当牌号。不要数据库。
 
-import { describe, expect, it } from 'vitest';
+import { expect } from 'vitest';
+import { test } from './steps';
 import { matchTags } from '../src/shared/frontdesk';
 import { resolveScan, type TagByCard } from '../src/shared/frontdesk-risk';
 
@@ -30,8 +31,8 @@ function binder() {
   };
 }
 
-describe('读卡器打进来的一串：先按芯片号查绑定，没绑定才当牌号', () => {
-  it('芯片号「像」另一张牌（00000001 配得上 A001）：照样选中绑着的 A002', async () => {
+test('读卡器打进来的一串：先按芯片号查绑定，没绑定才当牌号', async ({ step }) => {
+  await step('芯片号「像」另一张牌（00000001 配得上 A001）：照样选中绑着的 A002', async () => {
     expect(fuzzy('00000001')).toBe(true);
     const b = binder();
     const r = await resolveScan('00000001', { lookup: b.lookup, isTagCode: fuzzy, tagFallback: true });
@@ -40,8 +41,7 @@ describe('读卡器打进来的一串：先按芯片号查绑定，没绑定才�
     // 读卡器报的写法不一（带分隔符、小写）：照样按芯片号查
     expect(await resolveScan('00:00:00:01', { lookup: b.lookup, isTagCode: fuzzy, tagFallback: true })).toMatchObject({ kind: 'card' });
   });
-
-  it('没有绑定：扫进来的本身是牌号（扫了印着牌号的码）当牌号用；不是牌号的写明没绑', async () => {
+  await step('没有绑定：扫进来的本身是牌号（扫了印着牌号的码）当牌号用；不是牌号的写明没绑', async () => {
     const b = binder();
     expect(await resolveScan('b023', { lookup: b.lookup, isTagCode: fuzzy, tagFallback: true })).toEqual({ kind: 'tag', code: 'B023' });
     expect(b.asked).toEqual(['B023']);
@@ -50,8 +50,7 @@ describe('读卡器打进来的一串：先按芯片号查绑定，没绑定才�
     const strict = (code: string) => /^[A-Z]{0,2}[0-9]{1,5}$/.test(code);
     expect(await resolveScan('00000002', { lookup: b.lookup, isTagCode: strict, tagFallback: true })).toEqual({ kind: 'unbound', uid: '00000002' });
   });
-
-  it('桥报上来的一定是芯片号：没绑定也不当牌号猜；不像芯片号的写明没读全', async () => {
+  await step('桥报上来的一定是芯片号：没绑定也不当牌号猜；不像芯片号的写明没读全', async () => {
     const b = binder();
     expect(await resolveScan('B023', { lookup: b.lookup, isTagCode: fuzzy, tagFallback: false })).toEqual({ kind: 'unbound', uid: 'B023' });
     expect(await resolveScan('A1', { lookup: b.lookup, isTagCode: fuzzy, tagFallback: false })).toEqual({ kind: 'unreadable' });
@@ -60,8 +59,7 @@ describe('读卡器打进来的一串：先按芯片号查绑定，没绑定才�
     expect(await resolveScan('A1', { lookup: c.lookup, isTagCode: fuzzy, tagFallback: true })).toEqual({ kind: 'tag', code: 'A1' });
     expect(c.asked).toEqual([]);
   });
-
-  it('按芯片号查的时候出错（连不上服务器）：不当牌号猜，交给页面写明原因', async () => {
+  await step('按芯片号查的时候出错（连不上服务器）：不当牌号猜，交给页面写明原因', async () => {
     const r = await resolveScan('00000001', {
       lookup: async () => {
         throw new Error('连不上');

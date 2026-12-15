@@ -1,6 +1,7 @@
 // 8.0.21 开票申请（docs/FINANCE_V8021.md 第 3 节，CW-B / CW2 / CW13–CW15；迁移 143）
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import type { Actor } from '../src/server/lib/context';
 import { FENCED_OPS } from '../src/server/lib/fences';
 import { checkout, type CheckoutInputData } from '../src/server/modules/frontdesk/checkout';
@@ -40,8 +41,8 @@ beforeAll(async () => {
 }, 60_000);
 afterAll(async () => ctx.close());
 
-describe('开票申请', () => {
-  it('结账单：只按现金类实收开（储值不算），减掉退款；同一笔只能开一次；作废后能重新申请；反结账以后标红', async () => {
+test('开票申请', async ({ step }) => {
+  await step('结账单：只按现金类实收开（储值不算），减掉退款；同一笔只能开一次；作废后能重新申请；反结账以后标红', async () => {
     const m = await createMember(ctx, '开票会员');
     expect((await api(ctx.app, ctx.clerk, 'POST', '/api/recharges', rechargeBody(m.id, 100_000))).status).toBe(200);
     const done = await enterAndPay(
@@ -109,8 +110,7 @@ describe('开票申请', () => {
     // 反结账的来源不能再申请
     expect((await ask({ sourceType: 'checkout', sourceId: done.id, amountCents: 100 })).body.error.code).toBe('SOURCE_VOIDED');
   });
-
-  it('申请以后结账单退了款：处理时按现在的可开金额再核对，超了开不了（驳回后重申）；开票以后退了款的标「要红冲」', async () => {
+  await step('申请以后结账单退了款：处理时按现在的可开金额再核对，超了开不了（驳回后重申）；开票以后退了款的标「要红冲」', async () => {
     const done = await enterAndPay([{ method: 'wechat', amount: 49_900, ref: 'WX1234' }]);
     const refundSome = async (amount: number) => {
       const opts = (await api(ctx.app, ctx.owner, 'GET', `/api/frontdesk/checkouts/${done.id}/refund-options`)).body;
@@ -142,8 +142,7 @@ describe('开票申请', () => {
     const red = (await api(ctx.app, payer, 'GET', '/api/erp/sales-invoices?status=red')).body;
     expect((red.rows as { id: number; sourceReduced: boolean }[]).find((r) => r.id === again.id)).toMatchObject({ sourceReduced: true });
   });
-
-  it('会员充值按实收开（赠金不开）；交给服务商开（模拟），记对外调用；驳回的不占「只能开一次」', async () => {
+  await step('会员充值按实收开（赠金不开）；交给服务商开（模拟），记对外调用；驳回的不占「只能开一次」', async () => {
     const m = await createMember(ctx, '充值开票');
     const rc = await api(ctx.app, ctx.clerk, 'POST', '/api/recharges', rechargeBody(m.id, 50_000));
     expect(rc.status, JSON.stringify(rc.body)).toBe(200);
@@ -166,8 +165,7 @@ describe('开票申请', () => {
     // 驳回的不占「同一笔只能开一次」
     expect((await ask({ sourceType: 'checkout', sourceId: done2.id, amountCents: 10_000 })).status).toBe(201);
   });
-
-  it('服务商没接时「交给服务商开」拒绝；协议单位回款能申请；确认作废接进全店那一套', async () => {
+  await step('服务商没接时「交给服务商开」拒绝；协议单位回款能申请；确认作废接进全店那一套', async () => {
     expect(FENCED_OPS).toContain('invoice_request');
     // 关掉模拟：服务商没接
     const saved = ctx.config.integrations;

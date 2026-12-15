@@ -7,6 +7,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import type { BookingBoard, BookingDetail, BookingSlot } from '../src/shared/bookings';
 import type { Deps } from '../src/server/lib/context';
 import { bookingChecks, cancelBookingFromMp, createBookingFromMp, memberBookings, monthDayTime, mpBookingBan, sweepBookings, type MpBookingInput } from '../src/server/modules/bookings';
@@ -96,18 +97,17 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx?.close());
 
-describe('可约时段与前台新建', () => {
+test('可约时段与前台新建', async ({ step }) => {
   let first: BookingDetail;
 
-  it('看板里需要技师的项目带分类（新建预约里按分类分组、搜索用，店主 2026-11-14 的需求 6）；没写分类的归「其他」', async () => {
+  await step('看板里需要技师的项目带分类（新建预约里按分类分组、搜索用，店主 2026-11-14 的需求 6）；没写分类的归「其他」', async () => {
     const b = await board();
     expect(b.items.find((i) => i.name === '合成足疗')).toMatchObject({ category: '足疗', minutes: 60 });
     expect(b.items.every((i) => typeof i.category === 'string' && i.category.length > 0)).toBe(true);
     // 最远能约几天后：页面的日期条按它放开（需求 2）
     expect(b.rules.maxDaysAhead).toBe(7);
   });
-
-  it('技师：半小时一格；指定了技师的占掉那一位；「不指定」按空着的技师数；冲突拒绝', async () => {
+  await step('技师：半小时一格；指定了技师的占掉那一位；「不指定」按空着的技师数；冲突拒绝', async () => {
     const s = await slots({ kind: 'technician', date: tomorrow, itemId });
     expect(s.length).toBeGreaterThan(10);
     expect(s[0]).toMatchObject({ free: 2 });
@@ -134,8 +134,7 @@ describe('可约时段与前台新建', () => {
     expect(lookup.body).toMatchObject({ found: true, type: 'booking_create', booking: { id: once.body.id } });
     expect((await bookingChecks(ctx.sql)).ok).toBe(true);
   });
-
-  it('派对房：按时长；已有预约的时段不能再约；客房：按房型的房间数', async () => {
+  await step('派对房：按时长；已有预约的时段不能再约；客房：按房型的房间数', async () => {
     const s = await slots({ kind: 'space', date: tomorrow, spaceId, durationMinutes: 120 });
     const r = await create({ kind: 'space', spaceId, startsAt: s[2]!.startsAt, durationMinutes: 120, guests: 8 });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
@@ -150,8 +149,7 @@ describe('可约时段与前台新建', () => {
     expect(b.bookings.filter((x) => x.kind === 'room')[0]).toMatchObject({ roomTypeName: '合成大床房', status: 'confirmed' });
     expect(b.bookings.filter((x) => x.kind === 'room')[0]!.holdUntil).toBeTruthy();
   });
-
-  it('改时间带版本号；取消；记爽约；到店：派对房开使用单，手牌不在店拒绝', async () => {
+  await step('改时间带版本号；取消；记爽约；到店：派对房开使用单，手牌不在店拒绝', async () => {
     const s = await slots({ kind: 'technician', date: tomorrow, itemId });
     const stale = first.version;
     const moved = await change(first.id, { action: 'reschedule', expectedVersion: stale, startsAt: s[12]!.startsAt });
@@ -179,8 +177,8 @@ describe('可约时段与前台新建', () => {
   });
 });
 
-describe('小程序（3d）', () => {
-  it('「待确认」、对齐时段、claimKey 去重；每人同时最多 2 个；前台确认；开始前 2 小时以内不能自己取消、只能取消自己的', async () => {
+test('小程序（3d）', async ({ step }) => {
+  await step('「待确认」、对齐时段、claimKey 去重；每人同时最多 2 个；前台确认；开始前 2 小时以内不能自己取消、只能取消自己的', async () => {
     const m = await member('小程序预约会员');
     const s = await slots({ kind: 'technician', date: tomorrow, itemId });
     const free = s.filter((x) => x.free > 0);
@@ -206,8 +204,7 @@ describe('小程序（3d）', () => {
     expect((await errorOf(ctx.sql.begin((tx) => cancelBookingFromMp(tx, deps, { memberId: m, bookingId: late.id, claimKey: 'c-2', at: near })))).code).toBe('BOOKING_TOO_LATE');
     expect((await memberBookings(ctx.sql, m, near)).find((x) => x.id === late.id)!.cancellable).toBe(false);
   });
-
-  it('爽约 3 次后 30 天内不能在小程序预约（MP37）', async () => {
+  await step('爽约 3 次后 30 天内不能在小程序预约（MP37）', async () => {
     const m = await member('常爽约会员');
     for (let i = 0; i < 3; i += 1) {
       const s = (await slots({ kind: 'space', date: tomorrow, spaceId, durationMinutes: 120 })).filter((x) => x.free > 0);
@@ -218,8 +215,7 @@ describe('小程序（3d）', () => {
     const s = (await slots({ kind: 'technician', date: tomorrow, itemId })).filter((x) => x.free > 0);
     expect((await errorOf(mp({ memberId: m, kind: 'technician', itemId, startsAt: s[0]!.startsAt, claimKey: 'ns-x' }))).code).toBe('BOOKING_BANNED');
   });
-
-  it('爽约限制的提示按门店时间写到哪天几点：北京时间 0–8 点记的爽约不会早一天（小程序线 #55 的独立审查）', async () => {
+  await step('爽约限制的提示按门店时间写到哪天几点：北京时间 0–8 点记的爽约不会早一天（小程序线 #55 的独立审查）', async () => {
     expect(monthDayTime(new Date('2026-12-03T18:30:00Z'), 'Asia/Shanghai')).toBe('12月4日 02:30');
     expect(monthDayTime(new Date('2026-12-03T16:00:00Z'), 'Asia/Shanghai')).toBe('12月4日 00:00');
     const m = await member('凌晨爽约会员');
@@ -235,8 +231,7 @@ describe('小程序（3d）', () => {
     expect(refused.code).toBe('BOOKING_BANNED');
     expect(refused.message).toContain('12月4日 02:30 以后才能在小程序预约');
   });
-
-  it('开始前「自动取消的提前分钟」（默认 60）以内的时段不收（BOOKING_TOO_SOON），免得约上马上被自动取消；早一点的照常「待确认」', async () => {
+  await step('开始前「自动取消的提前分钟」（默认 60）以内的时段不收（BOOKING_TOO_SOON），免得约上马上被自动取消；早一点的照常「待确认」', async () => {
     const day = new Date(Date.parse(`${tomorrow}T12:00:00Z`) + 4 * 86_400_000).toISOString().slice(0, 10);
     const m = await member('临时约的会员');
     const s = (await slots({ kind: 'technician', date: day, itemId })).filter((x) => x.free > 0);
@@ -246,8 +241,7 @@ describe('小程序（3d）', () => {
     const ok = await mp({ memberId: m, kind: 'technician', itemId, startsAt: s[2]!.startsAt, claimKey: 'soon-2', at: new Date(start - 3 * 3_600_000) });
     expect(ok.booking).toMatchObject({ status: 'pending', source: 'mp' });
   });
-
-  it('「我的预约」带指定技师的工号 techNo（不指定的为 null；小程序线 2026-11-04 要的）', async () => {
+  await step('「我的预约」带指定技师的工号 techNo（不指定的为 null；小程序线 2026-11-04 要的）', async () => {
     // 用三天以后的一天，不占别的用例要用的明天、后天
     const day = new Date(Date.parse(`${tomorrow}T12:00:00Z`) + 3 * 86_400_000).toISOString().slice(0, 10);
     const m = await member('看工号的会员');
@@ -263,8 +257,8 @@ describe('小程序（3d）', () => {
   });
 });
 
-describe('每分钟的自动处理', () => {
-  it('小程序预约开始前 60 分钟还没确认的自动取消；过了开始时间 30 分钟没到店的记爽约；客房过了保留时间记爽约', async () => {
+test('每分钟的自动处理', async ({ step }) => {
+  await step('小程序预约开始前 60 分钟还没确认的自动取消；过了开始时间 30 分钟没到店的记爽约；客房过了保留时间记爽约', async () => {
     const m = await member('自动处理会员');
     const s = (await slots({ kind: 'space', date: tomorrow, spaceId, durationMinutes: 120 })).filter((x) => x.free > 0);
     const pending = await mp({ memberId: m, kind: 'space', spaceId, startsAt: s[0]!.startsAt, durationMinutes: 120, claimKey: 'auto-1' });
@@ -288,8 +282,7 @@ describe('每分钟的自动处理', () => {
     expect(rooms.every((x) => x.status !== 'confirmed')).toBe(true);
     expect((await bookingChecks(ctx.sql)).ok).toBe(true);
   });
-
-  it('停机后才跑：没确认的小程序预约过了开始时间也是自动取消，不记顾客爽约；刚改到以后的不动', async () => {
+  await step('停机后才跑：没确认的小程序预约过了开始时间也是自动取消，不记顾客爽约；刚改到以后的不动', async () => {
     const m = await member('停机会员');
     const s = (await slots({ kind: 'technician', date: tomorrow, itemId })).filter((x) => x.free > 0);
     const late = await mp({ memberId: m, kind: 'technician', itemId, startsAt: s[0]!.startsAt, claimKey: 'down-1' });
@@ -298,8 +291,7 @@ describe('每分钟的自动处理', () => {
     expect((await api(ctx.app, ctx.clerk, 'GET', `/api/bookings/${late.booking.id}`)).body).toMatchObject({ status: 'cancelled' });
     expect((await mpBookingBan(ctx.sql, m)).noShows).toBe(0);
   });
-
-  it('权限：没有「预约」权限的岗位看不到', async () => {
+  await step('权限：没有「预约」权限的岗位看不到', async () => {
     const { createStaff } = await import('../src/server/modules/staff');
     const { login, PASSWORD } = await import('./helpers');
     await createStaff(ctx.sql, { username: 'bo', displayName: '后勤', role: 'backoffice', password: PASSWORD, mustChangePassword: false });
@@ -445,8 +437,8 @@ describe('8.1.37：现场开单、现场入住让着已有的预订（对照领�
 
 // 前台体验 05（店主 2026-12-15）：同一间房把预约往后挪半小时——新时段和原预约自己重叠，原来在可约时段里是灰的、选不了，要先挪去别的时段再挪回来。
 // 拦什么：改时间时把这张预约自己占的时段算成冲突；带了 excludeBookingId 连别人的预约也放开；不带时口径变了（新建、小程序照旧）。
-describe('预约 · 改时间时不把自己占的时段算成冲突（excludeBookingId）', () => {
-  it('派对房：自己占的时段带上预约编号就空出来、能改过去；别人的预约照旧占着', async () => {
+test('预约 · 改时间时不把自己占的时段算成冲突（excludeBookingId）', async ({ step }) => {
+  await step('派对房：自己占的时段带上预约编号就空出来、能改过去；别人的预约照旧占着', async () => {
     const day = new Date(Date.parse(`${tomorrow}T12:00:00Z`) + 3 * 86_400_000).toISOString().slice(0, 10);
     const q = { kind: 'space', date: day, spaceId, durationMinutes: 120 } as const;
     const s = await slots(q);
@@ -474,7 +466,7 @@ describe('预约 · 改时间时不把自己占的时段算成冲突（excludeBo
     expect((await change(mine.body.id, { action: 'reschedule', expectedVersion: moved.body.version, startsAt: otherAt })).body.error.code).toBe('BOOKING_TAKEN');
     expect((await bookingChecks(ctx.sql)).ok).toBe(true);
   });
-  it('编号不是正整数：拒绝', async () => {
+  await step('编号不是正整数：拒绝', async () => {
     const r = await api(ctx.app, ctx.clerk, 'GET', `/api/bookings/slots?kind=space&date=${tomorrow}&spaceId=${spaceId}&durationMinutes=120&excludeBookingId=abc`);
     expect(r.status).toBe(400);
   });

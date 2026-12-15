@@ -13,7 +13,7 @@ import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { newTrainingUploadKey, TRAINING_CHUNK_BYTES } from '../src/shared/training';
 import { createSql, type Sql } from '../src/server/db';
 import { blobKey, FsBlobStore, setBlobStoreForTest } from '../src/server/lib/blob-store';
@@ -22,6 +22,7 @@ import { BLOB_MANIFEST_ALGORITHM, blobSummary, computeBlobManifestDigest, regist
 import { blobGcSettings, restoreQuarantinedBlob, runBlobGc, runBlobGcScheduled, setBlobGcSettings } from '../src/server/modules/blob-gc';
 import { backfillTrainingBlobs, pullBackTrainingBlobs } from '../src/server/modules/training-blob-moves';
 import { createBackup } from '../src/server/ops/backup';
+import * as backupBlobs from '../src/server/ops/backup-blobs';
 import { api, setup, TEST_DB, type TestContext } from './helpers';
 
 const ROLLBACK = new URL('../docs/rollback/', import.meta.url);
@@ -352,7 +353,7 @@ describe('S4 隔离区与 GC（迁移 796）', () => {
       });
       expect((await stat(store.pathOf(candidate.key))).isFile()).toBe(true);
 
-      // 2) 真正跑上传完成（延迟 sim 写盘制造窗口）与并发 GC 交错：上传期间 GC 拿不到独占锁而跳过，上传完成后新文件完好可读
+      // 2) 在实际写盘和备份复制的入口从另一条连接跑 GC。保留原操作及返回值，不靠计时器猜持锁窗口。
       const slowBytes = syntheticPdf(4500, 502);
       const start = await api(ctx.app, ctx.owner, 'POST', '/api/admin/training/uploads', {
         clientKey: newTrainingUploadKey(),
@@ -369,23 +370,24 @@ describe('S4 隔离区与 GC（迁移 796）', () => {
         ).status,
       ).toBe(200);
 
-      store.faults.delayMs = 250;
+      const put = store.put.bind(store);
       let gcWhileUpload!: Awaited<ReturnType<typeof runBlobGc>>;
+      const uploading = vi.spyOn(store, 'put').mockImplementationOnce(async (...args) => {
+        gcWhileUpload = await runBlobGc(conn2, store, { staffId: ctx.ownerId, now });
+        return put(...args);
+      });
       try {
-        const uploadPromise = api(ctx.app, ctx.owner, 'POST', `/api/admin/training/uploads/${start.body.uploadId}/complete`, {
+        const uploadRes = await api(ctx.app, ctx.owner, 'POST', `/api/admin/training/uploads/${start.body.uploadId}/complete`, {
           folderId: pubFolderId,
           fileId: null,
           title: '并发上传文件',
         });
-        await new Promise((r) => setTimeout(r, 80));
-        gcWhileUpload = await runBlobGc(conn2, store, { staffId: ctx.ownerId, now });
-        const uploadRes = await uploadPromise;
         expect(uploadRes.status).toBe(200);
         const readBack = await ctx.app.inject({ method: 'GET', url: `/api/training/files/${uploadRes.body.fileId}/content`, headers: { cookie: ctx.owner } });
         expect(readBack.statusCode).toBe(200);
         expect(sha(readBack.rawPayload)).toBe(sha(slowBytes));
       } finally {
-        store.faults.delayMs = 0;
+        uploading.mockRestore();
       }
       expect(gcWhileUpload.skippedLocked).toBe(true);
 
@@ -395,16 +397,16 @@ describe('S4 隔离区与 GC（迁移 796）', () => {
       const dbFile = await uploadTraining(dbOnlyBytes, '待回填文件.pdf');
       await setBlobOffloadMode(ctx.sql, store, 'write', ctx.ownerId);
 
-      store.faults.delayMs = 250;
       let gcWhileBackfill!: Awaited<ReturnType<typeof runBlobGc>>;
-      try {
-        const bfPromise = backfillTrainingBlobs(ctx.sql, store, { staffId: ctx.ownerId, limit: 1 });
-        await new Promise((r) => setTimeout(r, 80));
+      const backfilling = vi.spyOn(store, 'put').mockImplementationOnce(async (...args) => {
         gcWhileBackfill = await runBlobGc(conn2, store, { staffId: ctx.ownerId, now: new Date(now.getTime() + 40 * DAY) });
-        const bfRes = await bfPromise;
+        return put(...args);
+      });
+      try {
+        const bfRes = await backfillTrainingBlobs(ctx.sql, store, { staffId: ctx.ownerId, limit: 1 });
         expect(bfRes.moved).toBe(1);
       } finally {
-        store.faults.delayMs = 0;
+        backfilling.mockRestore();
       }
       expect(gcWhileBackfill.skippedLocked).toBe(true);
       const bfRead = await ctx.app.inject({ method: 'GET', url: `/api/training/files/${dbFile.fileId}/content`, headers: { cookie: ctx.owner } });
@@ -412,12 +414,19 @@ describe('S4 隔离区与 GC（迁移 796）', () => {
       expect(sha(bfRead.rawPayload)).toBe(sha(dbOnlyBytes));
 
       // 4) 真正跑备份（createBackup）与并发 GC 交错：备份期间持有共享锁，GC 跳过
-      const backupPromise = createBackup(ctx.config, backupDir, 'manual', new Date(now.getTime() + 45 * DAY));
-      await new Promise((r) => setTimeout(r, 150));
-      const gcWhileBackup = await runBlobGc(conn2, store, { staffId: ctx.ownerId, now: new Date(now.getTime() + 80 * DAY) });
-      const bm = await backupPromise;
-      expect(bm.verified, bm.verifyError).toBe(true);
-      expect(gcWhileBackup.skippedLocked).toBe(true);
+      const sync = backupBlobs.syncBackupBlobs;
+      let gcWhileBackup!: Awaited<ReturnType<typeof runBlobGc>>;
+      const copying = vi.spyOn(backupBlobs, 'syncBackupBlobs').mockImplementationOnce(async (...args) => {
+        gcWhileBackup = await runBlobGc(conn2, store, { staffId: ctx.ownerId, now: new Date(now.getTime() + 80 * DAY) });
+        return sync(...args);
+      });
+      try {
+        const bm = await createBackup(ctx.config, backupDir, 'manual', new Date(now.getTime() + 45 * DAY));
+        expect(bm.verified, bm.verifyError).toBe(true);
+        expect(gcWhileBackup.skippedLocked).toBe(true);
+      } finally {
+        copying.mockRestore();
+      }
     } finally {
       await conn2.end({ timeout: 5 });
     }

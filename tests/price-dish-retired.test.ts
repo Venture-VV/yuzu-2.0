@@ -7,6 +7,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import type { DishesBoard } from '../src/shared/dishes';
 import type { LibraryProduct } from '../src/shared/product-library';
 import { priceNameKey, type PriceCatalogOverview, type PriceCatalogSet, type PriceCategoryCheck, type PriceImportPreview } from '../src/shared/price-catalog';
@@ -80,8 +81,8 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx?.close());
 
-describe('以前导进来的零点菜品：价目表里不再显示、不能改', () => {
-  it('列表、条数、导出、分类核对都没有；条目改价、停用都拒绝', async () => {
+test('以前导进来的零点菜品：价目表里不再显示、不能改', async ({ step }) => {
+  await step('列表、条数、导出、分类核对都没有；条目改价、停用都拒绝', async () => {
     const set = await setOf(activeId);
     expect(set.entries.map((e) => e.name)).not.toContain('玻璃脆皮妙龄乳鸽');
     expect(set.counts.map((c) => c.name)).not.toContain('零点菜品价格');
@@ -112,8 +113,7 @@ describe('以前导进来的零点菜品：价目表里不再显示、不能改'
     expect(off.body.error.message).toContain('菜品管理');
     expect((await oldRows()).every((r) => r.version === 1 && r.active && !r.deleted)).toBe(true);
   });
-
-  it('旧文件里的「零点菜品价格」整张不导、提醒去菜品管理；只导一张表起草时不把以前的零点菜品带过去', async () => {
+  await step('旧文件里的「零点菜品价格」整张不导、提醒去菜品管理；只导一张表起草时不把以前的零点菜品带过去', async () => {
     const xlsxBase64 = priceWorkbook({ 零点菜品价格: OLD_DISH_SHEET });
     const p = (await api(ctx.app, ctx.owner, 'POST', '/api/admin/price-catalog/import/preview', { fileName: '旧价目表.xlsx', xlsxBase64 })).body as PriceImportPreview;
     expect(p.errorCount).toBe(0);
@@ -134,8 +134,8 @@ describe('以前导进来的零点菜品：价目表里不再显示、不能改'
   });
 });
 
-describe('价目表与菜互不写', () => {
-  it('切换生效（旧文件带着零点菜品那张）：不建菜、同名的菜价格与上下架不变', async () => {
+test('价目表与菜互不写', async ({ step }) => {
+  await step('切换生效（旧文件带着零点菜品那张）：不建菜、同名的菜价格与上下架不变', async () => {
     const before = await board();
     await importAndActivate(priceWorkbook({ 零点菜品价格: OLD_DISH_SHEET }));
     const after = await board();
@@ -145,8 +145,7 @@ describe('价目表与菜互不写', () => {
     expect((await ctx.sql`SELECT 1 FROM price_catalog_links`).length).toBeGreaterThan(0);
     expect(await ctx.sql`SELECT 1 FROM price_catalog_links l JOIN service_items i ON i.id = l.item_id WHERE i.station_id IS NOT NULL AND NOT i.technician_required`).toHaveLength(0);
   });
-
-  it('菜品管理改价、改名：价目表一项不动、不记改价留痕', async () => {
+  await step('菜品管理改价、改名：价目表一项不动、不记改价留痕', async () => {
     const changesBefore = (await ctx.sql`SELECT 1 FROM price_catalog_changes`).length;
     const price = await api(ctx.app, ctx.owner, 'POST', `/api/dining/dishes/${pigeon.id}/price`, {
       clientKey: randomUUID(),
@@ -172,8 +171,7 @@ describe('价目表与菜互不写', () => {
       ['玻璃脆皮妙龄乳鸽', 16800, 1],
     ]);
   });
-
-  it('价目表不对接菜：拒绝 PRICE_LINK_INVALID', async () => {
+  await step('价目表不对接菜：拒绝 PRICE_LINK_INVALID', async () => {
     const set = await setOf(((await api(ctx.app, ctx.owner, 'GET', '/api/admin/price-catalog')).body as PriceCatalogOverview).active!.id);
     const pool = set.entries.find((e) => e.name === '台球')!;
     const link = await api(ctx.app, ctx.owner, 'POST', '/api/admin/price-catalog/links', { opKey: randomUUID(), entryKey: priceNameKey(pool), itemId: pigeon.id });
@@ -211,8 +209,8 @@ describe('商品库（SM39）', () => {
   });
 });
 
-describe('「导入菜品表」只管《菜品SKU》表', () => {
-  it('进得了菜品管理、导出得了《菜品SKU》表；进不了全品类价目表', async () => {
+test('「导入菜品表」只管《菜品SKU》表', async ({ step }) => {
+  await step('进得了菜品管理、导出得了《菜品SKU》表；进不了全品类价目表', async () => {
     expect((await api(ctx.app, importer, 'GET', '/api/dining/dishes')).status).toBe(200);
     const xlsx = await ctx.app.inject({ method: 'GET', url: '/api/dining/dishes/sheet.xlsx', headers: { cookie: importer } });
     expect(xlsx.statusCode).toBe(200);
@@ -222,8 +220,7 @@ describe('「导入菜品表」只管《菜品SKU》表', () => {
     const p = await api(ctx.app, importer, 'POST', '/api/admin/price-catalog/import/preview', { fileName: 'x.xlsx', xlsxBase64: priceWorkbook() });
     expect(p.status).toBe(403);
   });
-
-  it('出品部负责人、总经办的建议权限照旧有「导入菜品表」（迁移 948）', async () => {
+  await step('出品部负责人、总经办的建议权限照旧有「导入菜品表」（迁移 948）', async () => {
     const rows = await ctx.sql<{ positionKey: string }[]>`SELECT position_key FROM position_suggestions WHERE permission = 'dish.import' ORDER BY position_key`;
     const keys = rows.map((r) => r.positionKey);
     for (const k of ['gmo', 'kitchen.lead']) {

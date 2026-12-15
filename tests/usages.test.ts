@@ -4,6 +4,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { spaceStatus, type FloorMapData, type FloorMapSpace } from '../src/shared/floormap';
 import type { LocationsCurrent } from '../src/shared/locations';
 import type { SpaceLedger } from '../src/shared/spaces';
@@ -133,8 +134,8 @@ describe('状态口径（共用的纯函数）', () => {
   });
 });
 
-describe('开单、结束、撤单', () => {
-  it('开单：在店客人的手牌、人数、备注；平面图使用中；使用人在那间房；同一间房再开拒绝', async () => {
+test('开单、结束、撤单', async ({ step }) => {
+  await step('开单：在店客人的手牌、人数、备注；平面图使用中；使用人在那间房；同一间房再开拒绝', async () => {
     const g = await enter();
     expect(await stateOf('X201')).toBe('vacant');
     const r = await open({ spaceId: sid.X201, tagCode: g.tagCode.toLowerCase(), note: '合成生日会' });
@@ -169,8 +170,7 @@ describe('开单、结束、撤单', () => {
     expect((await open({ spaceId: sid.X203, tagCode: g.tagCode })).status).toBe(200);
     expect((await usageCheck()).ok).toBe(true);
   });
-
-  it('开单的拒绝：手牌不在店、业态不按开单即占用、停售、人数超限、没有客房权限', async () => {
+  await step('开单的拒绝：手牌不在店、业态不按开单即占用、停售、人数超限、没有客房权限', async () => {
     const g = await enter();
     expect((await open({ spaceId: sid.X202, tagCode: 'U039' })).body.error.code).toBe('TAG_NOT_IN_STORE');
     expect((await open({ spaceId: sid.S201, tagCode: g.tagCode })).body.error.code).toBe('USAGE_NOT_ALLOWED');
@@ -180,8 +180,7 @@ describe('开单、结束、撤单', () => {
     expect((await open({ spaceId: sid.X202, tagCode: g.tagCode }, manager)).status).toBe(403);
     expect((await api(ctx.app, manager, 'GET', '/api/floormap')).status).toBe(403);
   });
-
-  it('结束使用：房间空闲、使用人离开那间房（位置不明）；再结束、再撤单拒绝；使用单只追加', async () => {
+  await step('结束使用：房间空闲、使用人离开那间房（位置不明）；再结束、再撤单拒绝；使用单只追加', async () => {
     const g = await enter();
     const u = (await open({ spaceId: sid.X202, tagCode: g.tagCode })).body as UsageDetail;
     expect(await stateOf('X202')).toBe('in_use');
@@ -198,8 +197,7 @@ describe('开单、结束、撤单', () => {
     // 结束后可以再开
     expect((await open({ spaceId: sid.X202, tagCode: g.tagCode })).status).toBe(200);
   });
-
-  it('撤单：写原因（至少 2 个字）；店员只能撤自己开的，店主都能撤', async () => {
+  await step('撤单：写原因（至少 2 个字）；店员只能撤自己开的，店主都能撤', async () => {
     const g = await enter();
     await freeUp('X201');
     const u = (await open({ spaceId: sid.X201, tagCode: g.tagCode }, ctx.owner)).body as UsageDetail;
@@ -215,8 +213,8 @@ describe('开单、结束、撤单', () => {
   });
 });
 
-describe('使用人结账、撤销来访', () => {
-  it('结账：预览提示开着的使用单；结账后自动结束（结束方式「使用人结账」），房间空闲，使用人离店；审计记下使用单号', async () => {
+test('使用人结账、撤销来访', async ({ step }) => {
+  await step('结账：预览提示开着的使用单；结账后自动结束（结束方式「使用人结账」），房间空闲，使用人离店；审计记下使用单号', async () => {
     const g = await enter();
     await freeUp('X201');
     const u = (await open({ spaceId: sid.X201, tagCode: g.tagCode })).body as UsageDetail;
@@ -231,8 +229,7 @@ describe('使用人结账、撤销来访', () => {
     expect(audit!.detail.usages).toEqual([u.usageNo]);
     expect((await usageCheck()).ok).toBe(true);
   });
-
-  it('撤销来访（误开的牌）：一起结束使用单（结束方式「撤销来访」）', async () => {
+  await step('撤销来访（误开的牌）：一起结束使用单（结束方式「撤销来访」）', async () => {
     const g = await enter();
     await freeUp('X202');
     const usage = (await open({ spaceId: sid.X202, tagCode: g.tagCode })).body as UsageDetail;
@@ -244,8 +241,8 @@ describe('使用人结账、撤销来访', () => {
   });
 });
 
-describe('空间台账、业态规则', () => {
-  it('有开着的使用单时不能停用、不能改业态；结束后可以', async () => {
+test('空间台账、业态规则', async ({ step }) => {
+  await step('有开着的使用单时不能停用、不能改业态；结束后可以', async () => {
     const g = await enter();
     await freeUp('X203');
     const u = (await open({ spaceId: sid.X203, tagCode: g.tagCode })).body as UsageDetail;
@@ -258,8 +255,7 @@ describe('空间台账、业态规则', () => {
     expect((await editSpace('X203', { businessType: '派对房' })).status).toBe(200);
     expect((await editSpace('X203', { businessType: '娱乐室' })).status).toBe(200);
   });
-
-  it('业态规则：店主可改（不能含客房、技师服务类）；改了以后只有规则里的业态能开单；规则总表列出（待确认）', async () => {
+  await step('业态规则：店主可改（不能含客房、技师服务类）；改了以后只有规则里的业态能开单；规则总表列出（待确认）', async () => {
     const g = await enter();
     expect((await api(ctx.app, ctx.clerk, 'PUT', '/api/admin/usage-rules', { businessTypes: ['派对房'] })).status).toBe(403);
     expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/usage-rules', { businessTypes: ['派对房', '客房'] })).status).toBe(400);
@@ -283,8 +279,8 @@ describe('空间台账、业态规则', () => {
   });
 });
 
-describe('操作编号与并发', () => {
-  it('同一编号重提只生效一次；按编号查回；改了内容拒绝；确认作废后原请求不再生效', async () => {
+test('操作编号与并发', async ({ step }) => {
+  await step('同一编号重提只生效一次；按编号查回；改了内容拒绝；确认作废后原请求不再生效', async () => {
     const g = await enter();
     await freeUp('X201');
     const key = randomUUID();
@@ -310,8 +306,7 @@ describe('操作编号与并发', () => {
     const endFound = (await api(ctx.app, ctx.clerk, 'GET', `/api/frontdesk/ops/${endKey}?type=usage_end`)).body;
     expect(endFound).toEqual({ found: false, abandoned: true });
   });
-
-  it('两台终端同时给同一间房开单：只有一张成功，另一张提示已被占用', async () => {
+  await step('两台终端同时给同一间房开单：只有一张成功，另一张提示已被占用', async () => {
     const a = await enter();
     const b = await enter();
     await freeUp('X203');
@@ -322,8 +317,7 @@ describe('操作编号与并发', () => {
     expect(loser.body.error.code).toBe('USAGE_TAKEN');
     expect((await map()).usages.filter((u) => u.spaceId === sid.X203)).toHaveLength(1);
   });
-
-  it('结账与开单同时进行：要么开单成功后随结账结束，要么开单因客人已离店被拒；没有留下离店客人开着的使用单', async () => {
+  await step('结账与开单同时进行：要么开单成功后随结账结束，要么开单因客人已离店被拒；没有留下离店客人开着的使用单', async () => {
     for (let i = 0; i < 3; i += 1) {
       const g = await enter();
       await freeUp('X202');
@@ -345,8 +339,8 @@ describe('操作编号与并发', () => {
   });
 });
 
-describe('自检、对账包、列表', () => {
-  it('自检：离店客人还有开着的使用单时报出来', async () => {
+test('自检、对账包、列表', async ({ step }) => {
+  await step('自检：离店客人还有开着的使用单时报出来', async () => {
     const g = await enter();
     await freeUp('X201');
     const u = (await open({ spaceId: sid.X201, tagCode: g.tagCode })).body as UsageDetail;
@@ -366,8 +360,7 @@ describe('自检、对账包、列表', () => {
     expect((await end(u.id)).status).toBe(200);
     expect((await usageCheck()).ok).toBe(true);
   });
-
-  it('当天的使用单列表与对账包 08-使用单.csv：房间、手牌、结束方式、撤单原因', async () => {
+  await step('当天的使用单列表与对账包 08-使用单.csv：房间、手牌、结束方式、撤单原因', async () => {
     const [today] = await ctx.sql<{ d: string }[]>`SELECT business_date::text AS d FROM space_usages ORDER BY id LIMIT 1`;
     const list = (await api(ctx.app, ctx.clerk, 'GET', `/api/usages?date=${today!.d}`)).body as UsageDetail[];
     expect(list.length).toBeGreaterThan(5);

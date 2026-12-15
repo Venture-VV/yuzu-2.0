@@ -11,6 +11,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { slotKey, type DiningMenu, type DiningReceipt, type KitchenItem } from '../src/shared/dining';
 import { addonNote, composeDishNote, type DishPriceChange, type DishRow, type DishesBoard } from '../src/shared/dishes';
 import { createStaff } from '../src/server/modules/staff';
@@ -108,8 +109,8 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx.close());
 
-describe('菜品表', () => {
-  it('菜品就是挂了出品档口的价目项目：出品口与小类没设的按默认归、标没设过；不是菜品的不在表里；带档口清单与已有的分类', async () => {
+test('菜品表', async ({ step }) => {
+  await step('菜品就是挂了出品档口的价目项目：出品口与小类没设的按默认归、标没设过；不是菜品的不在表里；带档口清单与已有的分类', async () => {
     const b = await board();
     expect(b.businessDate).toBe(today);
     expect(b.dishes.map((d) => `${d.name}|${d.outlet}|${d.group}|${d.slotAssigned}|${d.stationName}|${d.price}|${d.active}|${d.remaining}`)).toEqual([
@@ -121,8 +122,7 @@ describe('菜品表', () => {
     expect(b.stations.map((s) => `${s.name}:${s.active}`)).toEqual(['热菜:true', '水吧:true', '果吧档:true', '旧档口:false']);
     expect(b.categories).toEqual(expect.arrayContaining(['餐饮', '饮品', '果吧', '门票']));
   });
-
-  it('有任一项菜品权限就看得到全部（含自己改不了的出品口）；没有的看不到', async () => {
+  await step('有任一项菜品权限就看得到全部（含自己改不了的出品口）；没有的看不到', async () => {
     expect((await board(water)).dishes.map((d) => d.name)).toEqual(['宫保鸡丁', '柠檬茶', '鲜切果盘']);
     expect((await board(chef)).dishes.length).toBe(3);
     for (const url of ['/api/dining/dishes', '/api/dining/dishes/price-changes', '/api/dining/dishes/export.xlsx']) {
@@ -130,8 +130,7 @@ describe('菜品表', () => {
       expect((await api(ctx.app, null, 'GET', url)).status, url).toBe(401);
     }
   });
-
-  it('搜索与筛选：名称、出品口、状态（上架 / 下架 / 今日沽清）；今天的沽清带出来', async () => {
+  await step('搜索与筛选：名称、出品口、状态（上架 / 下架 / 今日沽清）；今天的沽清带出来', async () => {
     expect((await api(ctx.app, ctx.owner, 'PUT', `/api/kitchen/limits/${legacy['柠檬茶']}`, { remaining: 0 })).status).toBe(200);
     expect((await api(ctx.app, ctx.owner, 'PUT', `/api/kitchen/limits/${legacy['鲜切果盘']}`, { remaining: 6 })).status).toBe(200);
     const names = async (query: string) => (await board(ctx.owner, query)).dishes.map((d) => d.name);
@@ -147,8 +146,8 @@ describe('菜品表', () => {
   });
 });
 
-describe('新增与编辑', () => {
-  it('新增：写进价目（一道菜一个售价，SM11）、带做法；定价记一条改价记录；记审计；点单页的菜单马上有', async () => {
+test('新增与编辑', async ({ step }) => {
+  await step('新增：写进价目（一道菜一个售价，SM11）、带做法；定价记一条改价记录；记审计；点单页的菜单马上有', async () => {
     const two = await create({ ...base('双档面', '热菜', 'restaurant:餐饮'), prices: { standard: 3800, premium: 5800 } });
     expect(two.status).toBe(400);
     expect(JSON.stringify(two.body)).toContain('一道菜只有一个售价');
@@ -177,8 +176,7 @@ describe('新增与编辑', () => {
     const catalog = (await api(ctx.app, ctx.owner, 'GET', '/api/catalog?all=1')).body.items as { id: number; name: string }[];
     expect(catalog.find((i) => i.name === '牛肉面')?.id).toBe(d.id);
   });
-
-  it('同一个操作编号重提：内容一样返回第一次那道菜、不会多建一道；内容不同拒绝', async () => {
+  await step('同一个操作编号重提：内容一样返回第一次那道菜、不会多建一道；内容不同拒绝', async () => {
     const key = randomUUID();
     const body = base('葱油拌面', '热菜', 'restaurant:餐饮', 2200);
     const first = await create(body, ctx.owner, key);
@@ -199,8 +197,7 @@ describe('新增与编辑', () => {
     expect(both[0]!.body.dish.id).toBe(both[1]!.body.dish.id);
     expect((await ctx.sql`SELECT 1 FROM service_items WHERE name = '阳春面'`).length).toBe(1);
   });
-
-  it('新增被拒绝的：没有价格、出品口与小类配不上、档口不存在或已停用、重名、做法写得不对、没有操作编号', async () => {
+  await step('新增被拒绝的：没有价格、出品口与小类配不上、档口不存在或已停用、重名、做法写得不对、没有操作编号', async () => {
     const ok = base('试菜', '热菜', 'restaurant:餐饮');
     const cases: [Record<string, unknown>, number, string][] = [
       [{ ...ok, prices: {} }, 400, '请填写售价'],
@@ -226,8 +223,7 @@ describe('新增与编辑', () => {
     expect((await api(ctx.app, ctx.owner, 'POST', '/api/dining/dishes', ok)).status).toBe(400);
     expect((await ctx.sql`SELECT 1 FROM service_items WHERE name = '试菜'`).length).toBe(0);
   });
-
-  it('编辑：改名称、分类、出品口与小类、档口、做法、图片；改了什么写进审计；什么都没改不动这一行', async () => {
+  await step('编辑：改名称、分类、出品口与小类、档口、做法、图片；改了什么写进审计；什么都没改不动这一行', async () => {
     const img = await api(ctx.app, ctx.owner, 'POST', '/api/dining/dishes/images', { mime: 'image/png', data: PNG });
     expect(img.status, JSON.stringify(img.body)).toBe(201);
     const d = await dishOf('葱油拌面');
@@ -259,8 +255,7 @@ describe('新增与编辑', () => {
     // 改回去，后面的用例还用原来的名字
     expect((await update(same.body.dish, { name: '葱油拌面', category: '餐饮', slot: 'restaurant:餐饮', stationId: station['热菜'], methods: [], imageId: null })).status).toBe(200);
   });
-
-  it('按默认归的出品口：保存时选的还是默认那一处，不把「按默认」写成设过；真的换了才写', async () => {
+  await step('按默认归的出品口：保存时选的还是默认那一处，不把「按默认」写成设过；真的换了才写', async () => {
     const d = await dishOf('柠檬茶');
     expect(d.slotAssigned).toBe(false);
     const r = await update(d, { methods: ['去冰', '少冰', '热'] });
@@ -270,8 +265,7 @@ describe('新增与编辑', () => {
     expect(moved.body.dish).toMatchObject({ group: '糖水', slotAssigned: true });
     expect((await update(moved.body.dish, { slot: 'water:手作饮料' })).body.dish).toMatchObject({ group: '手作饮料', slotAssigned: true });
   });
-
-  it('版本对不上（别人先改过）拒绝；同一个操作编号重提返回第一次的结果、不再改一遍', async () => {
+  await step('版本对不上（别人先改过）拒绝；同一个操作编号重提返回第一次的结果、不再改一遍', async () => {
     const d = await dishOf('阳春面');
     const key = randomUUID();
     const first = await update(d, { methods: ['加蛋位'] }, ctx.owner, key);
@@ -297,8 +291,8 @@ describe('新增与编辑', () => {
   });
 });
 
-describe('加料与套餐的规矩', () => {
-  it('加料、套餐内容只能选菜品，不能选自己；存下来按选的顺序；被谁用在菜品表上看得到', async () => {
+test('加料与套餐的规矩', async ({ step }) => {
+  await step('加料、套餐内容只能选菜品，不能选自己；存下来按选的顺序；被谁用在菜品表上看得到', async () => {
     const egg = (await create(base('加蛋', '热菜', 'restaurant:餐饮', 300))).body.dish as DishRow;
     const beef = (await create(base('加牛肉', '热菜', 'restaurant:餐饮', 1500))).body.dish as DishRow;
     const noodle = await dishOf('牛肉面');
@@ -335,8 +329,7 @@ describe('加料与套餐的规矩', () => {
     }
     expect((await dishOf('牛肉面')).addons.map((a) => a.name)).toEqual(['加牛肉', '加蛋']);
   });
-
-  it('套餐：含哪几样、每样几份；套餐不套套餐，套餐不能当加料，当了加料、进了套餐的菜不能再做成套餐（数据库也兜底）', async () => {
+  await step('套餐：含哪几样、每样几份；套餐不套套餐，套餐不能当加料，当了加料、进了套餐的菜不能再做成套餐（数据库也兜底）', async () => {
     const tea = await dishOf('柠檬茶');
     const noodle = await dishOf('牛肉面');
     const combo = await create({
@@ -386,8 +379,8 @@ describe('加料与套餐的规矩', () => {
   });
 });
 
-describe('上下架', () => {
-  it('下架一点就生效：点单页的菜单马上没有、下单被拒绝；再上架照常；同号重提不重复记', async () => {
+test('上下架', async ({ step }) => {
+  await step('下架一点就生效：点单页的菜单马上没有、下单被拒绝；再上架照常；同号重提不重复记', async () => {
     const d = await dishOf('葱油拌面');
     const v = await enter();
     expect((await orderTag(v.id, [{ itemId: d.id, quantity: 1 }], 2200)).status).toBe(200);
@@ -412,8 +405,7 @@ describe('上下架', () => {
     expect((await orderTag(v.id, [{ itemId: d.id, quantity: 1 }], 2200)).status).toBe(200);
     expect((await audits('dish_active_set')).map((a) => a.summary)).toEqual(['菜品「葱油拌面」下架', '菜品「葱油拌面」上架']);
   });
-
-  it('加料下架：点单页不再列出这一种加料；套餐里的一样下架：套餐照卖，菜品表上标出来', async () => {
+  await step('加料下架：点单页不再列出这一种加料；套餐里的一样下架：套餐照卖，菜品表上标出来', async () => {
     const egg = await dishOf('加蛋');
     expect((await menuDish('牛肉面'))!.addons!.map((a) => a.name)).toEqual(['加牛肉', '加蛋']);
     expect((await setActive(egg.id, false)).status).toBe(200);
@@ -433,8 +425,8 @@ describe('上下架', () => {
   });
 });
 
-describe('改价', () => {
-  it('写改价记录（改前、改后、谁、原因）；售价跟着走；以前的订单照下单时的价，之后的按新价；带专业价、优选价的拒绝（SM11）', async () => {
+test('改价', async ({ step }) => {
+  await step('写改价记录（改前、改后、谁、原因）；售价跟着走；以前的订单照下单时的价，之后的按新价；带专业价、优选价的拒绝（SM11）', async () => {
     const d = await dishOf('宫保鸡丁');
     const v = await enter();
     expect((await orderTag(v.id, [{ itemId: d.id, quantity: 2 }], 9600)).status).toBe(200);
@@ -466,8 +458,7 @@ describe('改价', () => {
     await expect(ctx.sql`UPDATE dish_price_changes SET reason = '改一下' WHERE item_id = ${d.id}`).rejects.toThrow();
     await expect(ctx.sql`DELETE FROM dish_price_changes WHERE item_id = ${d.id}`).rejects.toThrow();
   });
-
-  it('被拒绝的：没写原因、价格没变、一档都不留、页面上看到的价已经不是现在的；同号重提不多记', async () => {
+  await step('被拒绝的：没写原因、价格没变、一档都不留、页面上看到的价已经不是现在的；同号重提不多记', async () => {
     const d = await dishOf('宫保鸡丁');
     const count = async () => (await history(d.id)).length;
     const before = await count();
@@ -495,8 +486,7 @@ describe('改价', () => {
     expect(await count()).toBe(before + 1);
     expect((await reprice(await dishOf('宫保鸡丁'), { standard: 4800 }, '改回原价')).status).toBe(200);
   });
-
-  it('后台价目（消费项目）不能改菜：拒绝、价格不变、不进改价记录（菜品理顺第 3b 批）；菜品管理改价照记；不是菜品的项目照常改、不记', async () => {
+  await step('后台价目（消费项目）不能改菜：拒绝、价格不变、不进改价记录（菜品理顺第 3b 批）；菜品管理改价照记；不是菜品的项目照常改、不记', async () => {
     const d = await dishOf('鲜切果盘');
     const refused = await api(ctx.app, ctx.owner, 'PUT', `/api/items/${d.id}`, { name: '鲜切果盘', category: '果吧', prices: { standard: 4200 } });
     expect(refused.status).toBe(422);
@@ -521,8 +511,8 @@ describe('改价', () => {
   });
 });
 
-describe('维护权限按出品口分三项，改价另一项', () => {
-  it('水吧主管（只有水吧）：能改水吧的菜、上下架；餐厅的菜改不了；挪到餐厅不行；不能新建（没有定价权限）、不能改价', async () => {
+test('维护权限按出品口分三项，改价另一项', async ({ step }) => {
+  await step('水吧主管（只有水吧）：能改水吧的菜、上下架；餐厅的菜改不了；挪到餐厅不行；不能新建（没有定价权限）、不能改价', async () => {
     const tea = await dishOf('柠檬茶');
     const ok = await update(tea, { methods: ['去冰', '少冰', '热', '少糖'] }, water);
     expect(ok.status, JSON.stringify(ok.body)).toBe(200);
@@ -544,8 +534,7 @@ describe('维护权限按出品口分三项，改价另一项', () => {
     expect((await reprice(tea, { standard: 1800 }, '想涨价', water)).status).toBe(403);
     expect((await dishOf('柠檬茶')).price).toBe(1500);
   });
-
-  it('厨师长（餐厅 + 改价）：能新建、改餐厅的菜、改餐厅的价；水吧的菜改不了、价也改不了、不能在水吧新建', async () => {
+  await step('厨师长（餐厅 + 改价）：能新建、改餐厅的菜、改餐厅的价；水吧的菜改不了、价也改不了、不能在水吧新建', async () => {
     const made = await create(base('酸辣土豆丝', '热菜', 'restaurant:餐饮', 2200), chef);
     expect(made.status, JSON.stringify(made.body)).toBe(201);
     expect((await history(made.body.dish.id))[0]).toMatchObject({ staffName: '厨师长', reason: '新建菜品' });
@@ -564,8 +553,7 @@ describe('维护权限按出品口分三项，改价另一项', () => {
     expect((await update(fruit, { methods: ['去皮'] }, water)).status).toBe(403);
     expect((await update(fruit, { methods: ['去皮'] })).status).toBe(200);
   });
-
-  it('按默认归的菜换了档口、分类：出品口照页面上选的那一处写明，不跟着跑；没有另一处权限的不能借换档口把菜挪过去', async () => {
+  await step('按默认归的菜换了档口、分类：出品口照页面上选的那一处写明，不跟着跑；没有另一处权限的不能借换档口把菜挪过去', async () => {
     // 价目里建的两道老菜，都没设过点单分类：冰红茶（分类「饮品」、水吧出）按默认归水吧 · 手作饮料；花雕酒（分类「酒水」、热菜档出）归餐厅 · 酒水
     const legacyDish = async (name: string, category: string, at: string) => {
       const made = await api(ctx.app, ctx.owner, 'POST', '/api/items', { name, category, price: 1200 });
@@ -595,8 +583,7 @@ describe('维护权限按出品口分三项，改价另一项', () => {
     expect(fruit.slotAssigned).toBe(false);
     expect((await update(fruit, { methods: ['去皮', '切块'] })).body.dish).toMatchObject({ outlet: 'fruit', slotAssigned: false });
   });
-
-  it('没有任何菜品权限的（店员）：维护、改价、传图都进不来', async () => {
+  await step('没有任何菜品权限的（店员）：维护、改价、传图都进不来', async () => {
     const tea = await dishOf('柠檬茶');
     expect((await update(tea, { methods: [] }, ctx.clerk)).status).toBe(403);
     expect((await setActive(tea.id, false, ctx.clerk)).status).toBe(403);
@@ -608,8 +595,8 @@ describe('维护权限按出品口分三项，改价另一项', () => {
   });
 });
 
-describe('点单带做法、加料、套餐', () => {
-  it('手牌点单：做法写进出品备注，加料另起一行、备注「配 某菜」各算各的钱，套餐一行、出品单上列出含的几样；账上的金额对', async () => {
+test('点单带做法、加料、套餐', async ({ step }) => {
+  await step('手牌点单：做法写进出品备注，加料另起一行、备注「配 某菜」各算各的钱，套餐一行、出品单上列出含的几样；账上的金额对', async () => {
     const m = await menu();
     const noodle = m.dishes.find((d) => d.name === '牛肉面')!;
     const set = m.dishes.find((d) => d.name === '牛肉面套餐')!;
@@ -670,8 +657,7 @@ describe('点单带做法、加料、套餐', () => {
     ]);
     expect(all.find((l) => l.name === '加蛋')).toMatchObject({ note: '配 牛肉面', parts: [] });
   });
-
-  it('出品单上的套餐内容是下单当时的：以后改了套餐，已经下的单不变、新下的按新的；这一项写入以后不可改', async () => {
+  await step('出品单上的套餐内容是下单当时的：以后改了套餐，已经下的单不变、新下的按新的；这一项写入以后不可改', async () => {
     const set = await dishOf('牛肉面套餐');
     const egg = await dishOf('加蛋');
     const old = (await kitchen()).filter((k) => k.name === '牛肉面套餐');
@@ -689,8 +675,7 @@ describe('点单带做法、加料、套餐', () => {
     // 出品状态照常能改（保护只管套餐内容）
     expect((await api(ctx.app, ctx.owner, 'POST', `/api/kitchen/items/${old[0]!.id}/start`)).status).toBe(200);
   });
-
-  it('桌台点单同一套：备注与套餐内容照样到出品单；金额记在这桌的账上', async () => {
+  await step('桌台点单同一套：备注与套餐内容照样到出品单；金额记在这桌的账上', async () => {
     const t = await api(ctx.app, ctx.owner, 'POST', '/api/admin/dining/tables', { name: 'A1', seats: 4 });
     expect(t.status, JSON.stringify(t.body)).toBe(200);
     const tableId = t.body.tables.find((x: { name: string }) => x.name === 'A1').id;
@@ -717,12 +702,12 @@ describe('点单带做法、加料、套餐', () => {
 
 // 8.1.16（Codex 审查 d12390f 的 P1）：上下架、改价、编辑都带页面看到的版本，延迟到达的旧请求被拒绝；
 // 页面结果不明时只能按编号查回、按原内容重提（同一编号）或确认作废（作废以后原请求再到也不生效）
-describe('结果待确认：延迟到达的旧请求、查回与作废', () => {
+test('结果待确认：延迟到达的旧请求、查回与作废', async ({ step }) => {
   const lookup = (key: string, type: string, cookie = ctx.owner) => api(ctx.app, cookie, 'GET', `/api/dining/dishes/ops/${key}?type=${type}`);
   const abandon = (key: string, body: Record<string, unknown>, cookie = ctx.owner) => api(ctx.app, cookie, 'POST', `/api/dining/dishes/ops/${key}/abandon`, body);
   const activeAudits = async (name: string) => (await audits('dish_active_set')).filter((a) => a.summary.includes(`「${name}」`)).map((a) => a.summary);
 
-  it('上架那一笔晚到：员工已经重新上架成功、又明确下架了，晚到的上架被拒绝（DISH_CHANGED），菜还是下架；同一编号重提返回第一次的结果', async () => {
+  await step('上架那一笔晚到：员工已经重新上架成功、又明确下架了，晚到的上架被拒绝（DISH_CHANGED），菜还是下架；同一编号重提返回第一次的结果', async () => {
     const made = await create({ ...base('延迟上架面', '热菜', 'restaurant:餐饮', 1800), active: false });
     expect(made.status, JSON.stringify(made.body)).toBe(201);
     const seen = made.body.dish as DishRow;
@@ -756,8 +741,7 @@ describe('结果待确认：延迟到达的旧请求、查回与作废', () => {
     expect(edit.status).toBe(409);
     expect(edit.body.error.code).toBe('DISH_CHANGED');
   });
-
-  it('改价那一笔晚到：价改过去又改回来，晚到的旧改价看到的价一样，但版本不一样，被拒绝；改价记录不多一条', async () => {
+  await step('改价那一笔晚到：价改过去又改回来，晚到的旧改价看到的价一样，但版本不一样，被拒绝；改价记录不多一条', async () => {
     const made = await create(base('延迟改价面', '热菜', 'restaurant:餐饮', 1800));
     const seen = made.body.dish as DishRow;
     const keyA = randomUUID();
@@ -772,8 +756,7 @@ describe('结果待确认：延迟到达的旧请求、查回与作废', () => {
     expect((await dishOf('延迟改价面')).price).toBe(1800);
     expect(await history(seen.id)).toHaveLength(before);
   });
-
-  it('查回：办过的返回这道菜现在的样子；作废：没办过的登记作废，原请求之后再到整笔不做（OP_ABANDONED）；办过的不作废、返回查回的结果', async () => {
+  await step('查回：办过的返回这道菜现在的样子；作废：没办过的登记作废，原请求之后再到整笔不做（OP_ABANDONED）；办过的不作废、返回查回的结果', async () => {
     const made = await create({ ...base('作废测试面', '热菜', 'restaurant:餐饮', 1800), active: false });
     const seen = made.body.dish as DishRow;
     // 办过的编号：查回 found，带这道菜现在的样子

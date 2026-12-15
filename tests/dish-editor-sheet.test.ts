@@ -8,6 +8,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import type { DiningZonesAdmin } from '../src/shared/dining';
 import type { DishesBoard, DishRow } from '../src/shared/dishes';
 import { readXlsx } from '../src/server/lib/xlsx-read';
@@ -108,8 +109,8 @@ describe('菜品表带出表里那一行', () => {
   });
 });
 
-describe('编辑框的分类：出品口跟着档口1', () => {
-  it('餐厅档口 + 新分类：归到餐厅，新分类接在餐厅名单最后；价目分类按出品口给', async () => {
+test('编辑框的分类：出品口跟着档口1', async ({ step }) => {
+  await step('餐厅档口 + 新分类：归到餐厅，新分类接在餐厅名单最后；价目分类按出品口给', async () => {
     expect(await groupsOf('restaurant')).not.toContain('凉菜');
     const r = await create('拍黄瓜', '热菜档', { group: '凉菜' });
     expect(r.status, JSON.stringify(r.body)).toBe(201);
@@ -121,8 +122,7 @@ describe('编辑框的分类：出品口跟着档口1', () => {
     expect((await create('凉拌木耳', '热菜档', { group: '凉菜' })).status).toBe(201);
     expect((await groupsOf('restaurant')).filter((g) => g === '凉菜')).toHaveLength(1);
   });
-
-  it('水吧档口归到水吧、果吧档口不分类', async () => {
+  await step('水吧档口归到水吧、果吧档口不分类', async () => {
     expect((await create('鲜榨橙汁', '水吧台', { group: '鲜榨' })).status).toBe(201);
     const juice = await dishOf('鲜榨橙汁');
     expect([juice.outlet, juice.group, juice.category]).toEqual(['water', '鲜榨', '水吧']);
@@ -131,16 +131,14 @@ describe('编辑框的分类：出品口跟着档口1', () => {
     const fruit = await dishOf('果盘');
     expect([fruit.outlet, fruit.group, fruit.category]).toEqual(['fruit', '', '果吧']);
   });
-
-  it('分类没填、带空格冒号、分类和出品口一起交：拒绝', async () => {
+  await step('分类没填、带空格冒号、分类和出品口一起交：拒绝', async () => {
     expect(code(await create('空分类', '热菜档', { group: '  ' }))).toBe('DISH_GROUP_REQUIRED');
     expect(code(await create('坏分类', '热菜档', { group: '凉:菜' }))).toBe('DISH_GROUP_INVALID');
     expect(code(await create('两样都交', '热菜档', { group: '凉菜', slot: 'restaurant:餐饮' }))).toBe('DISH_SLOT_TWICE');
     expect(code(await create('都没交', '热菜档'))).toBe('DISH_GROUP_REQUIRED');
     expect((await board()).dishes.map((d) => d.name)).not.toContain('都没交');
   });
-
-  it('换档口1 到水吧台：这道菜挪到水吧；档口1 没换的照原来的出品口（档口后来改了那一处也不挪）', async () => {
+  await step('换档口1 到水吧台：这道菜挪到水吧；档口1 没换的照原来的出品口（档口后来改了那一处也不挪）', async () => {
     const d = await dishOf('凉拌木耳');
     const r = await edit(d, { stationId: station['水吧台'], group: '小食' });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
@@ -159,8 +157,8 @@ describe('编辑框的分类：出品口跟着档口1', () => {
   });
 });
 
-describe('编辑框的出餐位置', () => {
-  it('第一次保存出餐位置：门店先换算，别的菜导出的表不变；这道菜照勾的写，改了什么记清', async () => {
+test('编辑框的出餐位置', async ({ step }) => {
+  await step('第一次保存出餐位置：门店先换算，别的菜导出的表不变；这道菜照勾的写，改了什么记清', async () => {
     expect(await loadDishLocations(ctx.sql)).toBeNull();
     const before = await exportedRows();
     const tea = await dishOf('柠檬茶');
@@ -178,8 +176,7 @@ describe('编辑框的出餐位置', () => {
     expect(change.before).toContain('餐厅包房');
     expect(change.before).toContain('其他包房');
   });
-
-  it('新建时勾的出餐位置照写；勾的和原来一样不算改', async () => {
+  await step('新建时勾的出餐位置照写；勾的和原来一样不算改', async () => {
     const zoneIds = [await zoneId('3楼自助餐厅'), await zoneId('餐厅包房')];
     expect((await create('自助小炒', '热菜档', { group: '凉菜', locations: { zones: zoneIds, rooms: true } })).status).toBe(201);
     const made = await dishOf('自助小炒');
@@ -189,8 +186,7 @@ describe('编辑框的出餐位置', () => {
     expect((await edit(made, { locations: { zones: [...zoneIds].reverse(), rooms: true } })).status).toBe(200);
     expect((await ctx.sql`SELECT 1 FROM audit_logs WHERE action = 'dish_saved' AND target_id = ${String(made.id)}`).length).toBe(n);
   });
-
-  it('一个都不勾、勾了「其他包房」那个分区或不认识的位置、与能点的分区一起交：拒绝，什么都不改', async () => {
+  await step('一个都不勾、勾了「其他包房」那个分区或不认识的位置、与能点的分区一起交：拒绝，什么都不改', async () => {
     const d = await dishOf('拍黄瓜');
     const kept = d.sheet;
     expect(code(await edit(d, { locations: { zones: [], rooms: false } }))).toBe('DISH_LOCATIONS_EMPTY');
@@ -199,14 +195,12 @@ describe('编辑框的出餐位置', () => {
     expect(code(await edit(d, { locations: { zones: [await zoneId('2楼零点')], rooms: true }, zoneIds: [] }))).toBe('DISH_ZONES_TWICE');
     expect((await dishOf('拍黄瓜')).sheet).toEqual(kept);
   });
-
-  it('只勾「其他包房」可以（只在房间里点）', async () => {
+  await step('只勾「其他包房」可以（只在房间里点）', async () => {
     const d = await dishOf('拍黄瓜');
     expect((await edit(d, { locations: { zones: [], rooms: true } })).status).toBe(200);
     expect((await dishOf('拍黄瓜')).sheet).toMatchObject({ zones: [], rooms: true });
   });
-
-  it('停用的位置上原来能点的照原样留着；编辑框只交在用的位置', async () => {
+  await step('停用的位置上原来能点的照原样留着；编辑框只交在用的位置', async () => {
     const d = await dishOf('自助小炒');
     const buffet = await zoneId('3楼自助餐厅');
     const room = await zoneId('餐厅包房');

@@ -3,6 +3,7 @@
 // 用合成的小表，不放门店的原表。不要数据库。
 
 import { describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { buildWorkbook } from '../src/server/lib/xlsx';
 import { readXlsx } from '../src/server/lib/xlsx-read';
 import { deviceCodesOf, parsePriceCatalog } from '../src/server/modules/price-catalog/parse';
@@ -35,8 +36,8 @@ describe('设备号的读法', () => {
   });
 });
 
-describe('娱乐价格新模版', () => {
-  it('「其他备注」的设备号记在这一行上；数量对不上提醒；没写设备号的照旧按数量；旧模版（没有其他备注）照样导', () => {
+test('娱乐价格新模版', async ({ step }) => {
+  await step('「其他备注」的设备号记在这一行上；数量对不上提醒；没写设备号的照旧按数量；旧模版（没有其他备注）照样导', () => {
     const p = parse([
       ['畅玩卷', null, 99, '新生及娱乐', null],
       ['PS5游戏机', 17, '39/2h', '加钟/19.9', '设备号：PS01～PS03、P S05～P S13、PS15～PS19'],
@@ -58,8 +59,7 @@ describe('娱乐价格新模版', () => {
     expect(old.issues).toEqual([]);
     expect(old.entries[0]).toMatchObject({ name: '台球', unitsCount: 4, roomNumbers: [] });
   });
-
-  it('设备号写在「备注」里也认；不像台位编码的、两种娱乐写了同一个号的报错', () => {
+  await step('设备号写在「备注」里也认；不像台位编码的、两种娱乐写了同一个号的报错', () => {
     const p = parse([['乒乓球', 2, '39/2h', '加钟/19.9 设备号：PP01、PP02', null]]);
     expect(p.issues).toEqual([]);
     expect(p.entries[0]).toMatchObject({ roomNumbers: ['PP01', 'PP02'], extraPriceCents: 1990, note: '' });
@@ -70,8 +70,7 @@ describe('娱乐价格新模版', () => {
     ]);
     expect(dupe.issues.find((i) => i.level === 'error')).toMatchObject({ row: 4, field: '其他备注' });
   });
-
-  it('按模板导出照《价目表 1119》四列（TZ1）：设备号写在备注最后，导回去一样', () => {
+  await step('按模板导出照《价目表 1119》四列（TZ1）：设备号写在备注最后，导回去一样', () => {
     const p = parse([['PS5游戏机', 17, '39/2h', '加钟/19.9', '设备号：PS01～PS03、P S05～P S13、PS15～PS19']]);
     const sheet = exportSheet('entertainment', p.entries, '合成门店');
     expect(sheet.rows[1]!.cells.map((c) => (c && typeof c === 'object' && 'v' in c ? c.v : c))).toEqual(['类型', '数量', '价格', '备注', '项目编码（系统生成）']);

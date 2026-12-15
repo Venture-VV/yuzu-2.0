@@ -2,6 +2,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import type {
   AcademyAdminCourse,
   AcademyAdminPath,
@@ -106,9 +107,9 @@ describe('学堂 · 题库', () => {
   });
 });
 
-describe('学堂 · 测验', () => {
+test('学堂 · 测验', async ({ step }) => {
   let failed: AcademyQuizResult;
-  it('开卷：按题数抽启用的客观题（不带答案、不抽问答卡、不抽停用的）；同一编号原样返回同一份；交错了不及格、不算完成；同一份再交返回第一次的结果', async () => {
+  await step('开卷：按题数抽启用的客观题（不带答案、不抽问答卡、不抽停用的）；同一编号原样返回同一份；交错了不及格、不算完成；同一份再交返回第一次的结果', async () => {
     const lessonView = (await api<AcademyLessonView>(ctx.app, ctx.clerk, 'GET', `/api/academy/lessons/${quizId}`)).body;
     expect(lessonView).toMatchObject({ quizBest: null, quizAvailable: 4, practical: null });
     const key = randomUUID();
@@ -130,8 +131,7 @@ describe('学堂 · 测验', () => {
     await expect(ctx.sql`UPDATE academy_attempts SET score = 100 WHERE id = ${quiz.body.attemptId}`).rejects.toThrow();
     expect((await api(ctx.app, diner, 'GET', `/api/academy/attempts/${quiz.body.attemptId}`)).status).toBe(404);
   });
-
-  it('答错的题记进掌握度（薄弱）与每日一练的卡；再考答对及格：课时完成、给测验学分；课时页显示最好成绩', async () => {
+  await step('答错的题记进掌握度（薄弱）与每日一练的卡；再考答对及格：课时完成、给测验学分；课时页显示最好成绩', async () => {
     const mastery = await ctx.sql<{ skill: string; pKnown: number }[]>`SELECT skill, p_known FROM academy_mastery WHERE staff_id = ${ctx.clerkId}`;
     expect(mastery.length).toBeGreaterThan(0);
     expect(mastery.every((m) => m.pKnown < 0.3)).toBe(true);

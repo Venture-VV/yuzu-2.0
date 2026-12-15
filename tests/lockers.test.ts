@@ -3,6 +3,7 @@
 // 第 7 节自选柜（手机柜，一张手牌只能占一个）：列出谁占着、标异常、远程开、释放、结果待确认。
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { test } from './steps';
 import type { BoardTag } from '../src/shared/frontdesk';
 import { analyzeSelectSlots, groupLockers, lockerState, LOCKER_UID_UNREADABLE, releaseTargetFor, settleLockerSelectPending, type LockerPending } from '../src/shared/lockers';
 import { loadLockerConfig } from '../src/server/config';
@@ -28,8 +29,8 @@ const tag = (over: Partial<BoardTag>): BoardTag =>
     ...over,
   }) as BoardTag;
 
-describe('柜子状态与分组（不要数据库）', () => {
-  it('在用优先，其次锁定、停用、维修、暂停，其余空闲', () => {
+test('柜子状态与分组（不要数据库）', async ({ step }) => {
+  await step('在用优先，其次锁定、停用、维修、暂停，其余空闲', () => {
     const visit = { id: 1 } as BoardTag['visit'];
     expect(lockerState(tag({ visit, locked: true, serviceStatus: 'repair' }))).toBe('in_use');
     expect(lockerState(tag({ locked: true, serviceStatus: 'repair' }))).toBe('locked');
@@ -38,8 +39,7 @@ describe('柜子状态与分组（不要数据库）', () => {
     expect(lockerState(tag({ serviceStatus: 'paused' }))).toBe('paused');
     expect(lockerState(tag({}))).toBe('free');
   });
-
-  it('普通柜按区、VIP 柜按等级分组计数，总数对得上', () => {
+  await step('普通柜按区、VIP 柜按等级分组计数，总数对得上', () => {
     const { groups, total } = groupLockers([
       tag({ id: 1, code: 'A8060' }),
       tag({ id: 2, code: 'A8061', visit: { id: 9 } as BoardTag['visit'] }),
@@ -59,8 +59,8 @@ describe('柜子状态与分组（不要数据库）', () => {
   });
 });
 
-describe('柜锁控制器（不要数据库）', () => {
-  it('配置：默认没配；http 要地址与至少 32 位密钥；写错的拒绝启动', () => {
+test('柜锁控制器（不要数据库）', async ({ step }) => {
+  await step('配置：默认没配；http 要地址与至少 32 位密钥；写错的拒绝启动', () => {
     expect(loadLockerConfig({})).toEqual({ driver: 'none', bridgeUrl: null, bridgeToken: null, capabilities: [], autoRelease: true, storeId: 1 });
     expect(loadLockerConfig({ LOCKER_DRIVER: 'mock' }).driver).toBe('mock');
     expect(() => loadLockerConfig({ LOCKER_DRIVER: 'rs485' })).toThrow(/LOCKER_DRIVER/);
@@ -75,8 +75,7 @@ describe('柜锁控制器（不要数据库）', () => {
       storeId: 1,
     });
   });
-
-  it('能力开关（第 6、7 节）：mock 四样都有；http 默认开柜、查柜门，单机锁只配发卡器；写错、写空拒绝启动', () => {
+  await step('能力开关（第 6、7 节）：mock 四样都有；http 默认开柜、查柜门，单机锁只配发卡器；写错、写空拒绝启动', () => {
     const http = { LOCKER_DRIVER: 'http', LOCKER_BRIDGE_URL: 'http://127.0.0.1:9300', LOCKER_BRIDGE_TOKEN: 't'.repeat(32) };
     expect(loadLockerConfig({ LOCKER_DRIVER: 'mock' }).capabilities).toEqual(['open', 'doors', 'card', 'select']);
     expect(loadLockerConfig({ ...http, LOCKER_CAPABILITIES: 'open,doors,card,select' }).capabilities).toEqual(['open', 'doors', 'card', 'select']);
@@ -94,8 +93,7 @@ describe('柜锁控制器（不要数据库）', () => {
     const c = createLockerController(loadLockerConfig({ ...http, LOCKER_CAPABILITIES: 'card' }));
     expect(c.info).toEqual({ driver: 'http', canOpen: false, canDoors: false, canCard: true, canSelect: false });
   });
-
-  it('模拟：开过的柜门是开着的', async () => {
+  await step('模拟：开过的柜门是开着的', async () => {
     const c = createLockerController(loadLockerConfig({ LOCKER_DRIVER: 'mock' }));
     expect(await c.open('A8060')).toMatchObject({ opened: true });
     expect(await c.doors(['A8060', 'A8061'])).toEqual([
@@ -103,8 +101,7 @@ describe('柜锁控制器（不要数据库）', () => {
       { code: 'A8061', doorOpen: false, known: true },
     ]);
   });
-
-  it('柜锁桥：带密钥调 /open、/doors；桥不认的柜号标出来；连不上时开柜返回没开、原因', async () => {
+  await step('柜锁桥：带密钥调 /open、/doors；桥不认的柜号标出来；连不上时开柜返回没开、原因', async () => {
     const calls: { url: string; auth: string | null; body: unknown }[] = [];
     const fakeFetch = (async (url: string, init: RequestInit) => {
       calls.push({ url, auth: new Headers(init.headers).get('authorization'), body: JSON.parse(String(init.body)) });
@@ -127,8 +124,7 @@ describe('柜锁控制器（不要数据库）', () => {
     expect(r).toMatchObject({ opened: false, uncertain: true });
     expect(r.message).toContain('柜门可能已经开了');
   });
-
-  it('结果待确认（Codex 审查 f8b2853）：没收到回答时写卡读回核对、开柜查柜门；对上了按做成算，对不上标待确认；4xx 是明确没做', async () => {
+  await step('结果待确认（Codex 审查 f8b2853）：没收到回答时写卡读回核对、开柜查柜门；对上了按做成算，对不上标待确认；4xx 是明确没做', async () => {
     const cfg = {
       driver: 'http' as const,
       bridgeUrl: 'http://bridge',
@@ -169,8 +165,7 @@ describe('柜锁控制器（不要数据库）', () => {
       uncertain: false,
     });
   });
-
-  it('发卡器（模拟）：读空白卡、写成柜号（只写衣物柜：固定柜）、清卡；读卡带出占着的手机柜；不是要写的那张卡不写；发卡器上没卡时说明', async () => {
+  await step('发卡器（模拟）：读空白卡、写成柜号（只写衣物柜：固定柜）、清卡；读卡带出占着的手机柜；不是要写的那张卡不写；发卡器上没卡时说明', async () => {
     const hw = new MockLockerHardware({ uid: '04A1B2C3', code: null, locks: [] });
     const c = createLockerController(loadLockerConfig({ LOCKER_DRIVER: 'mock' }), fetch, hw);
     expect(await c.readCard()).toMatchObject({ ok: true, uid: '04A1B2C3', code: null, locks: [] });
@@ -192,8 +187,7 @@ describe('柜锁控制器（不要数据库）', () => {
     expect(await c.readCard()).toMatchObject({ ok: false, uid: null });
     expect(await c.writeCard('A8060', null)).toMatchObject({ ok: false });
   });
-
-  it('发卡器（柜锁桥）：带密钥调 /card/*；桥报的芯片号照手牌的写法整理、不认识的锁类归「其他」、乱回的不当真；连不上时写卡返回没写成', async () => {
+  await step('发卡器（柜锁桥）：带密钥调 /card/*；桥报的芯片号照手牌的写法整理、不认识的锁类归「其他」、乱回的不当真；连不上时写卡返回没写成', async () => {
     const calls: { url: string; body: unknown }[] = [];
     const fakeFetch = (async (url: string, init: RequestInit) => {
       calls.push({ url, body: JSON.parse(String(init.body)) });
@@ -229,8 +223,7 @@ describe('柜锁控制器（不要数据库）', () => {
     expect(await down.writeCard('A8060', null)).toMatchObject({ ok: false, uncertain: true });
     await expect(down.readCard()).rejects.toThrow();
   });
-
-  it('模拟柜锁桥（cli locker-bridge-mock）：门店系统用真的 http 调过去，八个接口都通；密钥不对回 401', async () => {
+  await step('模拟柜锁桥（cli locker-bridge-mock）：门店系统用真的 http 调过去，八个接口都通；密钥不对回 401', async () => {
     const token = 'b'.repeat(32);
     const bridge = await startMockLockerBridge({ token, hardware: new MockLockerHardware({ uid: '04A1B2C3', code: null, locks: [] }) });
     try {
@@ -256,8 +249,8 @@ describe('柜锁控制器（不要数据库）', () => {
   });
 });
 
-describe('自选柜（手机柜，不要数据库）', () => {
-  it('模拟锁的网络拦一牌一柜：一张手牌只能占一个，别人占着的占不了；释放以后能再占', () => {
+test('自选柜（手机柜，不要数据库）', async ({ step }) => {
+  await step('模拟锁的网络拦一牌一柜：一张手牌只能占一个，别人占着的占不了；释放以后能再占', () => {
     const hw = new MockLockerHardware(null);
     expect(hw.take('P001', '04A1B2C3')).toBeNull();
     expect(hw.take('P002', '04A1B2C3')).toContain('已经占了手机柜 P001');
@@ -265,8 +258,7 @@ describe('自选柜（手机柜，不要数据库）', () => {
     expect(hw.selectRelease('P001', null)).toMatchObject({ ok: true });
     expect(hw.take('P002', '04A1B2C3')).toBeNull();
   });
-
-  it('标异常：一牌多柜、已退牌还占着、不认得的卡；空柜、在店客人占着的不标', () => {
+  await step('标异常：一牌多柜、已退牌还占着、不认得的卡；空柜、在店客人占着的不标', () => {
     const holders = new Map([
       ['04A1B2C3', { tagId: 1, code: 'A8060', visitNo: 'V001' }],
       ['0499AA11', { tagId: 2, code: 'A8061', visitNo: null }],
@@ -283,8 +275,7 @@ describe('自选柜（手机柜，不要数据库）', () => {
       ['P006', 'unknown', null],
     ]);
   });
-
-  it('柜锁桥：带密钥调 /select/*；乱回的柜号去掉、芯片号照手牌的写法整理、不像芯片号的记「无法识别」；没收到回答时再列一次核对，4xx 明确没做', async () => {
+  await step('柜锁桥：带密钥调 /select/*；乱回的柜号去掉、芯片号照手牌的写法整理、不像芯片号的记「无法识别」；没收到回答时再列一次核对，4xx 明确没做', async () => {
     const cfg = { driver: 'http' as const, bridgeUrl: 'http://bridge', bridgeToken: 'k'.repeat(32), capabilities: ['select' as const], autoRelease: false, storeId: 1 };
     const respond = (handlers: Record<string, () => Response>) =>
       (async (url: string) => {
@@ -349,8 +340,7 @@ describe('自选柜（手机柜，不要数据库）', () => {
     expect(await createLockerController(cfg, respond({ '/select/release': json({}, 409) })).selectRelease('P001', null)).toMatchObject({ ok: false, uncertain: false });
     await expect(createLockerController(cfg, respond({})).selectList()).rejects.toThrow();
   });
-
-  it('释放前核对（Codex 审查 38bdb98）：点「释放」时看到的那张还占着才放；换了人、空了、找不到、认不出芯片号都不放', () => {
+  await step('释放前核对（Codex 审查 38bdb98）：点「释放」时看到的那张还占着才放；换了人、空了、找不到、认不出芯片号都不放', () => {
     const snap = { no: 'P001', uid: '04A1B2C3' };
     expect(releaseTargetFor(snap, { no: 'P001', uid: '04A1B2C3' })).toEqual({ ok: true, uid: '04A1B2C3' });
     expect(releaseTargetFor(snap, { no: 'P001', uid: '0499AA11' })).toMatchObject({ ok: false, reason: expect.stringContaining('0499AA11') });
@@ -361,8 +351,7 @@ describe('自选柜（手机柜，不要数据库）', () => {
     const unreadable = { no: 'P002', uid: LOCKER_UID_UNREADABLE };
     expect(releaseTargetFor(unreadable, { no: 'P002', uid: LOCKER_UID_UNREADABLE })).toMatchObject({ ok: false, reason: expect.stringContaining('管理卡') });
   });
-
-  it('释放待确认：列表在释放之后列出来、柜子空了或换了人 → 释放了；还是那张手牌不下结论（可能还在桥里）；之前列的不算', () => {
+  await step('释放待确认：列表在释放之后列出来、柜子空了或换了人 → 释放了；还是那张手牌不下结论（可能还在桥里）；之前列的不算', () => {
     const at = '2026-11-27T20:00:00.000Z';
     const pending: LockerPending[] = [
       { id: 'r1', op: 'release', no: 'P001', uid: '04A1B2C3', storeId: 1, at },
@@ -391,60 +380,61 @@ describe('远程开柜接口', () => {
     await ctx?.close();
   });
 
-  it('看控制器；要「维护手牌池」权限、写原因；开过的记审计；查柜门', async () => {
-    const [t] = await ctx.sql<{ id: number }[]>`INSERT INTO hand_tags (code, zone) VALUES ('L8001', 'male') RETURNING id`;
-    const info = await api(ctx.app, ctx.clerk, 'GET', '/api/lockers/controller');
-    expect(info.status).toBe(200);
-    expect(info.body).toMatchObject({ driver: 'mock', canOpen: true });
+  test('控制器权限与发卡器读卡', async ({ step }) => {
+    await step('看控制器；要「维护手牌池」权限、写原因；开过的记审计；查柜门', async () => {
+      const [t] = await ctx.sql<{ id: number }[]>`INSERT INTO hand_tags (code, zone) VALUES ('L8001', 'male') RETURNING id`;
+      const info = await api(ctx.app, ctx.clerk, 'GET', '/api/lockers/controller');
+      expect(info.status).toBe(200);
+      expect(info.body).toMatchObject({ driver: 'mock', canOpen: true });
 
-    expect((await api(ctx.app, ctx.clerk, 'POST', `/api/lockers/${t!.id}/open`, { reason: '客人忘带手牌' })).status).toBe(403);
-    expect((await api(ctx.app, ctx.owner, 'POST', `/api/lockers/${t!.id}/open`, { reason: '' })).status).toBe(400);
-    expect((await api(ctx.app, ctx.owner, 'POST', '/api/lockers/999999/open', { reason: '客人忘带手牌' })).status).toBe(404);
+      expect((await api(ctx.app, ctx.clerk, 'POST', `/api/lockers/${t!.id}/open`, { reason: '客人忘带手牌' })).status).toBe(403);
+      expect((await api(ctx.app, ctx.owner, 'POST', `/api/lockers/${t!.id}/open`, { reason: '' })).status).toBe(400);
+      expect((await api(ctx.app, ctx.owner, 'POST', '/api/lockers/999999/open', { reason: '客人忘带手牌' })).status).toBe(404);
 
-    const res = await api(ctx.app, ctx.owner, 'POST', `/api/lockers/${t!.id}/open`, { reason: '客人忘带手牌' });
-    expect(res.status).toBe(200);
-    expect(res.body).toMatchObject({ code: 'L8001', opened: true });
-    const [audit] = await ctx.sql<{ targetId: string; detail: Record<string, unknown> }[]>`
+      const res = await api(ctx.app, ctx.owner, 'POST', `/api/lockers/${t!.id}/open`, { reason: '客人忘带手牌' });
+      expect(res.status).toBe(200);
+      expect(res.body).toMatchObject({ code: 'L8001', opened: true });
+      const [audit] = await ctx.sql<{ targetId: string; detail: Record<string, unknown> }[]>`
       SELECT target_id, detail FROM audit_logs WHERE action = 'locker_opened' ORDER BY id DESC LIMIT 1`;
-    expect(audit).toMatchObject({ targetId: String(t!.id), detail: { code: 'L8001', reason: '客人忘带手牌', driver: 'mock', opened: true } });
+      expect(audit).toMatchObject({ targetId: String(t!.id), detail: { code: 'L8001', reason: '客人忘带手牌', driver: 'mock', opened: true } });
 
-    const doors = await api(ctx.app, ctx.clerk, 'POST', '/api/lockers/doors', { codes: ['L8001'] });
-    expect(doors.body).toEqual([{ code: 'L8001', doorOpen: true, known: true }]);
-  });
+      const doors = await api(ctx.app, ctx.clerk, 'POST', '/api/lockers/doors', { codes: ['L8001'] });
+      expect(doors.body).toEqual([{ code: 'L8001', doorOpen: true, known: true }]);
+    });
+    await step('发卡器：读卡带出芯片号绑的手牌；写卡、清卡要「维护手牌池」、写原因、记审计；卡里的柜与绑的手牌对不上标出来', async () => {
+      const [t] = await ctx.sql<{ id: number }[]>`INSERT INTO hand_tags (code, zone, card_uid) VALUES ('L8003', 'male', '04A1B2C3') RETURNING id`;
+      const [other] = await ctx.sql<{ id: number }[]>`INSERT INTO hand_tags (code, zone) VALUES ('L8004', 'male') RETURNING id`;
+      expect((await api(ctx.app, ctx.clerk, 'GET', '/api/lockers/controller')).body).toMatchObject({ canCard: true, cardReasons: expect.arrayContaining(['补发手牌']) });
+      const blank = await api(ctx.app, ctx.clerk, 'POST', '/api/lockers/card/read', {});
+      expect(blank.status).toBe(200);
+      expect(blank.body).toMatchObject({ ok: true, uid: '04A1B2C3', code: null, tag: { id: t!.id, code: 'L8003' }, mismatch: false });
 
-  it('发卡器：读卡带出芯片号绑的手牌；写卡、清卡要「维护手牌池」、写原因、记审计；卡里的柜与绑的手牌对不上标出来', async () => {
-    const [t] = await ctx.sql<{ id: number }[]>`INSERT INTO hand_tags (code, zone, card_uid) VALUES ('L8003', 'male', '04A1B2C3') RETURNING id`;
-    const [other] = await ctx.sql<{ id: number }[]>`INSERT INTO hand_tags (code, zone) VALUES ('L8004', 'male') RETURNING id`;
-    expect((await api(ctx.app, ctx.clerk, 'GET', '/api/lockers/controller')).body).toMatchObject({ canCard: true, cardReasons: expect.arrayContaining(['补发手牌']) });
-    const blank = await api(ctx.app, ctx.clerk, 'POST', '/api/lockers/card/read', {});
-    expect(blank.status).toBe(200);
-    expect(blank.body).toMatchObject({ ok: true, uid: '04A1B2C3', code: null, tag: { id: t!.id, code: 'L8003' }, mismatch: false });
+      expect((await api(ctx.app, ctx.clerk, 'POST', `/api/lockers/${t!.id}/card/write`, { reason: '补发手牌', uid: '04A1B2C3' })).status).toBe(403);
+      expect((await api(ctx.app, ctx.owner, 'POST', `/api/lockers/${t!.id}/card/write`, { reason: '', uid: '04A1B2C3' })).status).toBe(400);
+      expect((await api(ctx.app, ctx.owner, 'POST', `/api/lockers/${t!.id}/card/write`, { reason: '补发手牌', uid: '??' })).status).toBe(400);
+      // 不带芯片号（没先读卡）不写：没收到回答时核对不了是哪一张卡（Codex 审查 307b2f4）
+      expect((await api(ctx.app, ctx.owner, 'POST', `/api/lockers/${t!.id}/card/write`, { reason: '补发手牌' })).status).toBe(400);
+      expect((await api(ctx.app, ctx.owner, 'POST', '/api/lockers/999999/card/write', { reason: '补发手牌', uid: '04A1B2C3' })).status).toBe(404);
 
-    expect((await api(ctx.app, ctx.clerk, 'POST', `/api/lockers/${t!.id}/card/write`, { reason: '补发手牌', uid: '04A1B2C3' })).status).toBe(403);
-    expect((await api(ctx.app, ctx.owner, 'POST', `/api/lockers/${t!.id}/card/write`, { reason: '', uid: '04A1B2C3' })).status).toBe(400);
-    expect((await api(ctx.app, ctx.owner, 'POST', `/api/lockers/${t!.id}/card/write`, { reason: '补发手牌', uid: '??' })).status).toBe(400);
-    // 不带芯片号（没先读卡）不写：没收到回答时核对不了是哪一张卡（Codex 审查 307b2f4）
-    expect((await api(ctx.app, ctx.owner, 'POST', `/api/lockers/${t!.id}/card/write`, { reason: '补发手牌' })).status).toBe(400);
-    expect((await api(ctx.app, ctx.owner, 'POST', '/api/lockers/999999/card/write', { reason: '补发手牌', uid: '04A1B2C3' })).status).toBe(404);
-
-    // 写成另一张牌的柜：芯片号绑的是 L8003，读卡标出对不上
-    const w = await api(ctx.app, ctx.owner, 'POST', `/api/lockers/${other!.id}/card/write`, { reason: '手牌失灵重写', uid: '04a1b2c3' });
-    expect(w.body).toMatchObject({ ok: true, uid: '04A1B2C3', code: 'L8004', boundTag: { code: 'L8003' } });
-    const [audit] = await ctx.sql<{ targetId: string; detail: Record<string, unknown> }[]>`
+      // 写成另一张牌的柜：芯片号绑的是 L8003，读卡标出对不上
+      const w = await api(ctx.app, ctx.owner, 'POST', `/api/lockers/${other!.id}/card/write`, { reason: '手牌失灵重写', uid: '04a1b2c3' });
+      expect(w.body).toMatchObject({ ok: true, uid: '04A1B2C3', code: 'L8004', boundTag: { code: 'L8003' } });
+      const [audit] = await ctx.sql<{ targetId: string; detail: Record<string, unknown> }[]>`
       SELECT target_id, detail FROM audit_logs WHERE action = 'locker_card_written' ORDER BY id DESC LIMIT 1`;
-    expect(audit).toMatchObject({ targetId: String(other!.id), detail: { code: 'L8004', uid: '04A1B2C3', reason: '手牌失灵重写', driver: 'mock', ok: true, uncertain: false } });
-    expect((await api(ctx.app, ctx.clerk, 'POST', '/api/lockers/card/read', {})).body).toMatchObject({ code: 'L8004', tag: { code: 'L8003' }, mismatch: true });
+      expect(audit).toMatchObject({ targetId: String(other!.id), detail: { code: 'L8004', uid: '04A1B2C3', reason: '手牌失灵重写', driver: 'mock', ok: true, uncertain: false } });
+      expect((await api(ctx.app, ctx.clerk, 'POST', '/api/lockers/card/read', {})).body).toMatchObject({ code: 'L8004', tag: { code: 'L8003' }, mismatch: true });
 
-    // 不是要清的那张卡：不清，照样记审计（没清成）
-    expect((await api(ctx.app, ctx.owner, 'POST', '/api/lockers/card/clear', { reason: '作废', uid: 'FFFF0000' })).body).toMatchObject({ ok: false });
-    expect((await api(ctx.app, ctx.clerk, 'POST', '/api/lockers/card/clear', { reason: '作废', uid: '04A1B2C3' })).status).toBe(403);
-    expect((await api(ctx.app, ctx.owner, 'POST', '/api/lockers/card/clear', { reason: '作废' })).status).toBe(400);
-    const cleared = await api(ctx.app, ctx.owner, 'POST', '/api/lockers/card/clear', { reason: '退牌回收', uid: '04A1B2C3' });
-    expect(cleared.body).toMatchObject({ ok: true, uid: '04A1B2C3' });
-    const logs = await ctx.sql<{ targetId: string | null; detail: Record<string, unknown> }[]>`
+      // 不是要清的那张卡：不清，照样记审计（没清成）
+      expect((await api(ctx.app, ctx.owner, 'POST', '/api/lockers/card/clear', { reason: '作废', uid: 'FFFF0000' })).body).toMatchObject({ ok: false });
+      expect((await api(ctx.app, ctx.clerk, 'POST', '/api/lockers/card/clear', { reason: '作废', uid: '04A1B2C3' })).status).toBe(403);
+      expect((await api(ctx.app, ctx.owner, 'POST', '/api/lockers/card/clear', { reason: '作废' })).status).toBe(400);
+      const cleared = await api(ctx.app, ctx.owner, 'POST', '/api/lockers/card/clear', { reason: '退牌回收', uid: '04A1B2C3' });
+      expect(cleared.body).toMatchObject({ ok: true, uid: '04A1B2C3' });
+      const logs = await ctx.sql<{ targetId: string | null; detail: Record<string, unknown> }[]>`
       SELECT target_id, detail FROM audit_logs WHERE action = 'locker_card_cleared' ORDER BY id`;
-    expect(logs.map((l) => l.detail.ok)).toEqual([false, true]);
-    expect(logs[1]).toMatchObject({ targetId: String(t!.id), detail: { uid: '04A1B2C3', code: 'L8003', reason: '退牌回收' } });
+      expect(logs.map((l) => l.detail.ok)).toEqual([false, true]);
+      expect(logs[1]).toMatchObject({ targetId: String(t!.id), detail: { uid: '04A1B2C3', code: 'L8003', reason: '退牌回收' } });
+    });
   });
 });
 

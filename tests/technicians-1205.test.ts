@@ -6,7 +6,8 @@
 // 全部是合成数据。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import type { SpaceLedger } from '../src/shared/spaces';
 import { api, setup, type TestContext } from './helpers';
 
@@ -85,8 +86,8 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx.close());
 
-describe('SPA 技师挂了牌在房态中心派得出去', () => {
-  it('专业等级、没绑项目（全部能做）的 SPA 技师上了牌：房态中心安排双价 SPA 项目按专业价派钟、上钟', async () => {
+test('SPA 技师挂了牌在房态中心派得出去', async ({ step }) => {
+  await step('专业等级、没绑项目（全部能做）的 SPA 技师上了牌：房态中心安排双价 SPA 项目按专业价派钟、上钟', async () => {
     await newTech('81');
     expect((await signIn('81')).status).toBe(200);
     const g = await enter();
@@ -97,8 +98,7 @@ describe('SPA 技师挂了牌在房态中心派得出去', () => {
       SELECT l.tier, l.unit_price FROM bill_lines l JOIN technician_sessions s ON s.id = l.session_id WHERE s.technician_id = ${tech['81']!}`;
     expect(line).toMatchObject({ tier: 'professional', unitPrice: 39800 });
   });
-
-  it('绑了「SPA」能做的项目的挂牌技师也派得出去；编辑技师时每个分类下列出要技师的项目', async () => {
+  await step('绑了「SPA」能做的项目的挂牌技师也派得出去；编辑技师时每个分类下列出要技师的项目', async () => {
     await newTech('85', { skills: ['SPA'] });
     expect((await signIn('85')).status).toBe(200);
     const g = await enter();
@@ -112,8 +112,8 @@ describe('SPA 技师挂了牌在房态中心派得出去', () => {
   });
 });
 
-describe('未挂牌：不能上牌、排班、派钟', () => {
-  it('新建时就设未挂牌：不能上牌，全部上牌也跳过；看板上不列', async () => {
+test('未挂牌：不能上牌、排班、派钟', async ({ step }) => {
+  await step('新建时就设未挂牌：不能上牌，全部上牌也跳过；看板上不列', async () => {
     await newTech('82', { listed: false });
     const admin = (await api(ctx.app, ctx.owner, 'GET', '/api/admin/technicians')).body;
     expect(admin.technicians.find((t: { id: number }) => t.id === tech['82'])).toMatchObject({ listed: false });
@@ -123,8 +123,7 @@ describe('未挂牌：不能上牌、排班、派钟', () => {
     expect((await api(ctx.app, ctx.clerk, 'POST', '/api/clockroom/sign-in-all', {})).status).toBe(200);
     expect(await stateOf('82')).toBeNull();
   });
-
-  it('房态中心安排、钟房派钟都拦；设回挂牌、上牌以后派得出去', async () => {
+  await step('房态中心安排、钟房派钟都拦；设回挂牌、上牌以后派得出去', async () => {
     const g = await enter();
     const r = await register('S802', { tagCode: g.tagCode, technicianId: tech['82'] });
     expect(r.status).toBe(422);
@@ -146,8 +145,7 @@ describe('未挂牌：不能上牌、排班、派钟', () => {
     const ok = await register('S802', { tagCode: g.tagCode, technicianId: tech['82'] });
     expect(ok.status, JSON.stringify(ok.body)).toBe(200);
   });
-
-  it('在钟上的不能设未挂牌；在牌上空闲的设未挂牌就下牌，回不了牌', async () => {
+  await step('在钟上的不能设未挂牌；在牌上空闲的设未挂牌就下牌，回不了牌', async () => {
     const busy = await setListed('82', false);
     expect(busy.status).toBe(409);
     expect(busy.body.error.code).toBe('TECHNICIAN_BUSY');
@@ -165,8 +163,7 @@ describe('未挂牌：不能上牌、排班、派钟', () => {
     expect(audit!.detail.before.listed).toBe(true);
     expect(audit!.detail.after.listed).toBe(false);
   });
-
-  it('排班：未挂牌的排不上班次、临时调班也不行；排休可以', async () => {
+  await step('排班：未挂牌的排不上班次、临时调班也不行；排休可以', async () => {
     const view = (await api(ctx.app, ctx.owner, 'POST', '/api/technician-admin/shifts', { name: '合成早班', startMinute: 600, endMinute: 1080 })).body;
     const shiftId = view.shifts.find((s: { name: string }) => s.name === '合成早班').id as number;
     const date = plusDays(view.businessDate as string, 1);

@@ -7,7 +7,8 @@
 // 全部是合成数据。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import type { DishSheetApplyResult, DishSheetPreview, DishSheetUpload } from '../src/shared/dish-sheet';
 import type { DishesBoard } from '../src/shared/dishes';
 import { buildWorkbook } from '../src/server/lib/xlsx';
@@ -133,8 +134,8 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx?.close());
 
-describe('水吧饮品表：导出', () => {
-  it('只有水吧的饮品；最后两列温度、糖度照这杯现在的写；文件名「水吧饮品表」；说明里写清只改水吧', async () => {
+test('水吧饮品表：导出', async ({ step }) => {
+  await step('只有水吧的饮品；最后两列温度、糖度照这杯现在的写；文件名「水吧饮品表」；说明里写清只改水吧', async () => {
     const { header, records, noteText, disposition } = await exported('?outlet=water');
     expect(header.slice(-2)).toEqual(['温度', '糖度']);
     expect(records.map((r) => r['菜品名称']).sort()).toEqual(['杨枝甘露', '柠檬茶'].sort());
@@ -147,8 +148,7 @@ describe('水吧饮品表：导出', () => {
     expect(noteText).toContain('这一份只有水吧的菜');
     expect(noteText).toContain('第一个是点单时默认选的');
   });
-
-  it('整张菜品表也带这两列；别处的菜两格空着；出品口写错的拒绝', async () => {
+  await step('整张菜品表也带这两列；别处的菜两格空着；出品口写错的拒绝', async () => {
     const { header, records } = await exported();
     expect(header.slice(-2)).toEqual(['温度', '糖度']);
     const pork = records.find((r) => r['菜品名称'] === '回锅肉')!;
@@ -158,8 +158,8 @@ describe('水吧饮品表：导出', () => {
   });
 });
 
-describe('水吧饮品表：上传', () => {
-  it('写法整理成标准的：换上这杯的温度、糖度（必选、第一个默认），规格留着；只改水吧、别处的菜不停售', async () => {
+test('水吧饮品表：上传', async ({ step }) => {
+  await step('写法整理成标准的：换上这杯的温度、糖度（必选、第一个默认），规格留着；只改水吧、别处的菜不停售', async () => {
     const { header, records } = await exported('?outlet=water');
     const tea = records.find((r) => r['菜品名称'] === '柠檬茶')!;
     Object.assign(tea, { 温度: '冷 / 热 +2', 糖度: '正常糖、少糖，无糖（不推荐）' });
@@ -183,8 +183,7 @@ describe('水吧饮品表：上传', () => {
     expect(p2.body.changes).toEqual([]);
     expect(code(await apply(p2.body))).toBe('IMPORT_NOTHING');
   });
-
-  it('别处的菜填了温度、写法不对、和规格重名：逐行报出来，整份不生效', async () => {
+  await step('别处的菜填了温度、写法不对、和规格重名：逐行报出来，整份不生效', async () => {
     const { header, records } = await exported();
     records.find((r) => r['菜品名称'] === '回锅肉')!['温度'] = '热';
     Object.assign(records.find((r) => r['菜品名称'] === '杨枝甘露')!, { 温度: '正常冰/特别特别特别特别少冰', 糖度: '正常糖/正常糖' });
@@ -199,8 +198,7 @@ describe('水吧饮品表：上传', () => {
     expect(code(await apply(p.body))).toBeTruthy();
     expect((await methodsOf('杨枝甘露')).options).toEqual(['温度:正常冰', '温度:少冰', '温度:去冰', '糖度:正常糖', '糖度:少糖']);
   });
-
-  it('新饮品连温度、糖度一起建；空着的那一项不设；退回上一份：新的停售，温度、糖度改回上传前', async () => {
+  await step('新饮品连温度、糖度一起建；空着的那一项不设；退回上一份：新的停售，温度、糖度改回上传前', async () => {
     const { header, records } = await exported('?outlet=water');
     Object.assign(records.find((r) => r['菜品名称'] === '柠檬茶')!, { 温度: '冷', 糖度: '' });
     records.push({ 菜品名称: '芒果冰沙', 分类: '水果茶', 中: '√', 晚: '√', 三楼水吧区: '√', 档口1: '水吧台', '售价(元)': '18', 温度: '冰沙', 糖度: '' });
@@ -229,8 +227,7 @@ describe('水吧饮品表：上传', () => {
       options: ['温度:冷', '温度:热+200', '糖度:正常糖', '糖度:少糖', '糖度:无糖（不推荐）', '规格:大杯+300', '规格:中杯'],
     });
   });
-
-  it('以前导出的表（没有温度、糖度两列）：只改表里有的，做法一个不动', async () => {
+  await step('以前导出的表（没有温度、糖度两列）：只改表里有的，做法一个不动', async () => {
     const { header, records } = await exported('?outlet=water');
     const oldHeader = header.slice(0, -2);
     records.find((r) => r['菜品名称'] === '杨枝甘露')!['售价(元)'] = '23';

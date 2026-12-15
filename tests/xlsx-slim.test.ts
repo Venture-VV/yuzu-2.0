@@ -1,7 +1,8 @@
 // 页面里拆带图片的大表格（src/client/lib/xlsx-slim.ts，docs/PRICE_CATALOG.md 第 11 节）：去掉 xl/media 下的图片本体、其余原样，
 // 服务端照样读得出单元格图片的「编号 → 路径」；每张图按路径从原文件取出来，字节与原图一样。不要数据库。
 
-import { describe, expect, it } from 'vitest';
+import { expect } from 'vitest';
+import { test } from './steps';
 import { zip } from '../src/server/lib/xlsx';
 import { readXlsx } from '../src/server/lib/xlsx-read';
 import { isMediaPart, readZipEntry, slimXlsx, ZipReadError, zipEntries } from '../src/client/lib/xlsx-slim';
@@ -29,8 +30,8 @@ function book(): Buffer {
   ]);
 }
 
-describe('页面拆带图片的表格', () => {
-  it('去掉图片本体以后服务端照样读：单元格图片的编号 → 路径还在，只是没有图片内容', async () => {
+test('页面拆带图片的表格', async ({ step }) => {
+  await step('去掉图片本体以后服务端照样读：单元格图片的编号 → 路径还在，只是没有图片内容', async () => {
     const full = book();
     const slim = await slimXlsx(blob(full));
     expect(slim.dropped).toBe(2);
@@ -42,8 +43,7 @@ describe('页面拆带图片的表格', () => {
     expect(wb.cellImageTargets.get('ID_B')).toBe('xl/media/image1.png');
     expect(wb.sheets[0]!.rows.get(1)!.get(0)!.value).toBe('菜名');
   });
-
-  it('每张图按路径从原文件取出来，字节与原图一样（存的、压缩的都行）', async () => {
+  await step('每张图按路径从原文件取出来，字节与原图一样（存的、压缩的都行）', async () => {
     const file = blob(book());
     const entries = await zipEntries(file);
     for (const [name, want] of [
@@ -54,8 +54,7 @@ describe('页面拆带图片的表格', () => {
       expect(got.equals(want)).toBe(true);
     }
   });
-
-  it('不是 zip 的文件报错，不当空表', async () => {
+  await step('不是 zip 的文件报错，不当空表', async () => {
     await expect(zipEntries(blob(Buffer.from('not a zip file at all, just text')))).rejects.toBeInstanceOf(ZipReadError);
   });
 });

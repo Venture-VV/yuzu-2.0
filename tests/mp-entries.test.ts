@@ -6,17 +6,11 @@
 //   · 只读：桌台、「我的账单」。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import { rechargeOutcome, type MemberGradeInfo, type MembershipRules } from '../src/shared/membership';
 import type { Deps } from '../src/server/lib/context';
-import {
-  createTrialInviteFromMp,
-  mpDiningTables,
-  mpOpenBill,
-  orderFoodFromMp,
-  type MpFoodInput,
-  type MpInviteInput,
-} from '../src/server/modules/mp-entries';
+import { createTrialInviteFromMp, mpDiningTables, mpOpenBill, orderFoodFromMp, type MpFoodInput, type MpInviteInput } from '../src/server/modules/mp-entries';
 import { trialChecks } from '../src/server/modules/member-trials';
 import { consistencyChecks } from '../src/server/ops/consistency';
 import { api, mapItems, setup, type TestContext } from './helpers';
@@ -112,8 +106,8 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx?.close());
 
-describe('3b 邀请好友 createTrialInviteFromMp', () => {
-  it('与前台同一套规则：给对方低一档的体验；经办人「小程序」；同一个 claimKey 再调用返回第一次那条，内容不同拒绝', async () => {
+test('3b 邀请好友 createTrialInviteFromMp', async ({ step }) => {
+  await step('与前台同一套规则：给对方低一档的体验；经办人「小程序」；同一个 claimKey 再调用返回第一次那条，内容不同拒绝', async () => {
     const inviter = await member('小程序邀请人', 30000);
     const friend = await member('已有会员好友', 0);
     const first = await invite({ inviterId: inviter.id, invitee: { phone: friend.phone }, claimKey: 'inv-1' });
@@ -132,8 +126,7 @@ describe('3b 邀请好友 createTrialInviteFromMp', () => {
     expect(used.message).toContain('本月已邀请');
     await allChecksOk();
   });
-
-  it('好友还不是会员：当场建档、渠道「老带新」、发开卡礼；没给姓名 400；拒绝时调用方事务还能接着用、什么都不留', async () => {
+  await step('好友还不是会员：当场建档、渠道「老带新」、发开卡礼；没给姓名 400；拒绝时调用方事务还能接着用、什么都不留', async () => {
     const inviter = await member('建档邀请人', 10000);
     const phone = '19955558001';
     const noName = await errorOf(invite({ inviterId: inviter.id, invitee: { phone }, claimKey: 'inv-new' }));
@@ -163,18 +156,17 @@ describe('3b 邀请好友 createTrialInviteFromMp', () => {
   });
 });
 
-describe('3c 扫码点餐 orderFoodFromMp', () => {
+test('3c 扫码点餐 orderFoodFromMp', async ({ step }) => {
   let guest: { id: number; phone: string };
   let visit: { visitId: number; code: string };
 
-  it('餐饮没开：DINING_DISABLED；没有在店手牌：NO_OPEN_VISIT', async () => {
+  await step('餐饮没开：DINING_DISABLED；没有在店手牌：NO_OPEN_VISIT', async () => {
     guest = await member('扫码点餐会员', 0);
     expect((await errorOf(order({ memberId: guest.id, items: [{ itemId: item['宫保鸡丁']!, quantity: 1 }], claimKey: 'f-0' }))).code).toBe('DINING_DISABLED');
     expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/rules', { enabled: true })).status).toBe(200);
     expect((await errorOf(order({ memberId: guest.id, items: [{ itemId: item['宫保鸡丁']!, quantity: 1 }], claimKey: 'f-0' }))).code).toBe('NO_OPEN_VISIT');
   });
-
-  it('挂在会员在店手牌的账单上、进厨房出品单、写送到哪张桌；经办人「小程序」；同一个 claimKey 再调用返回那一单', async () => {
+  await step('挂在会员在店手牌的账单上、进厨房出品单、写送到哪张桌；经办人「小程序」；同一个 claimKey 再调用返回那一单', async () => {
     visit = await checkIn(guest.id);
     const r = await order({
       memberId: guest.id,
@@ -218,8 +210,7 @@ describe('3c 扫码点餐 orderFoodFromMp', () => {
     expect(await mpDiningTables(ctx.sql)).toEqual([{ id: tableId, name: 'A8', area: '餐厅' }]);
     await allChecksOk();
   });
-
-  it('两个事务同时用同一个 claimKey 下单：只下一单', async () => {
+  await step('两个事务同时用同一个 claimKey 下单：只下一单', async () => {
     const input: MpFoodInput = { memberId: guest.id, items: [{ itemId: item['柠檬茶']!, quantity: 1 }], claimKey: 'f-race' };
     const [a, b] = await Promise.all([order(input), order(input)]);
     expect([a.replayed, b.replayed].sort()).toEqual([false, true]);
@@ -228,8 +219,7 @@ describe('3c 扫码点餐 orderFoodFromMp', () => {
       SELECT count(*)::int AS n FROM bill_lines WHERE post_key = (SELECT ref_key FROM entry_claims WHERE claim_key = 'mp_food:f-race')`;
     expect(n!.n).toBe(1);
   });
-
-  it('只能点进厨房的菜；份数、金额有上限；沽清不够、桌号不对、价格变了都拒绝，账单不变', async () => {
+  await step('只能点进厨房的菜；份数、金额有上限；沽清不够、桌号不对、价格变了都拒绝，账单不变', async () => {
     const bill = async () => (await mpOpenBill(ctx.sql, guest.id))!.total;
     const before = await bill();
     const reject = async (input: Omit<MpFoodInput, 'memberId'>) => (await errorOf(order({ memberId: guest.id, ...input }))).code;
@@ -251,8 +241,7 @@ describe('3c 扫码点餐 orderFoodFromMp', () => {
     expect(menu.find((d) => d.id === item['宫保鸡丁'])?.remaining).toBe(0);
     await allChecksOk();
   });
-
-  it('一单最多几份调到 200（N1）：一道菜一行最多 99 份（账单一行能存的上限），100、200 份在格式上就挡住、什么都不留；同一个 claimKey 改成分几行再下可以', async () => {
+  await step('一单最多几份调到 200（N1）：一道菜一行最多 99 份（账单一行能存的上限），100、200 份在格式上就挡住、什么都不留；同一个 claimKey 改成分几行再下可以', async () => {
     expect((await api(ctx.app, ctx.owner, 'PUT', '/api/settings', { mpFoodMaxQuantity: 200, mpFoodMaxTotalCents: 1_000_000 })).status).toBe(200);
     try {
       const bill = async () => (await mpOpenBill(ctx.sql, guest.id))!.total;
@@ -283,8 +272,7 @@ describe('3c 扫码点餐 orderFoodFromMp', () => {
       expect((await api(ctx.app, ctx.owner, 'PUT', '/api/settings', { mpFoodMaxQuantity: 20, mpFoodMaxTotalCents: 50_000 })).status).toBe(200);
     }
   });
-
-  it('结账离店以后：NO_OPEN_VISIT，「我的账单」为空', async () => {
+  await step('结账离店以后：NO_OPEN_VISIT，「我的账单」为空', async () => {
     const lonely = await member('没开手牌的会员', 0);
     expect(await mpOpenBill(ctx.sql, lonely.id)).toBeNull();
     expect((await errorOf(order({ memberId: lonely.id, items: [{ itemId: item['柠檬茶']!, quantity: 1 }], claimKey: 'f-none' }))).code).toBe('NO_OPEN_VISIT');

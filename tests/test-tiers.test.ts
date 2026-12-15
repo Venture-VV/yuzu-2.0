@@ -1,6 +1,7 @@
 // 测试分档（工程治理三期，scripts/test-tiers.mjs）：不要数据库的用例认得准、沾边的用例找得到。不要数据库。
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { APP_ONLY_ENV, clearAppOnlyEnv } from './app-only-env';
 // @ts-expect-error 脚本是 .mjs，没有类型声明
 import * as tiers from '../scripts/test-tiers.mjs';
@@ -68,15 +69,14 @@ describe('按模块名找沾边的用例（测试计划用，tests/test-plan.tes
 });
 
 // Codex 审查 ca1f116：秒级一档的配置原来漏了这一步，终端里带着 INTEGRATIONS_MOCK=true 时同一条用例在两档里结果不一样
-describe('只给应用用的环境变量不带进用例（两档共用）', () => {
-  it('清掉清单里的，别的不动', () => {
+test('只给应用用的环境变量不带进用例（两档共用）', async ({ step }) => {
+  await step('清掉清单里的，别的不动', () => {
     const env: Record<string, string | undefined> = { INTEGRATIONS_MOCK: 'true', ACCESS_ALLOW_CIDRS: '10.0.0.0/8', YUZU_AI_MODEL: 'x', TEST_DATABASE_URL: 'postgres://keep', PATH: '/bin' };
     clearAppOnlyEnv(env);
     expect(env).toEqual({ TEST_DATABASE_URL: 'postgres://keep', PATH: '/bin' });
     expect(APP_ONLY_ENV).toContain('RATE_LIMIT_IP_PER_MIN');
   });
-
-  it('全量与秒级两份配置都在加载时清一遍、固定在 UTC', () => {
+  await step('全量与秒级两份配置都在加载时清一遍、固定在 UTC', () => {
     for (const file of ['vitest.config.ts', 'vitest.unit.config.ts']) {
       const code = readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
       expect(code, file).toContain("import { clearAppOnlyEnv, pinProcessTimeZone } from './tests/app-only-env.ts';");
@@ -96,13 +96,23 @@ describe('单条用例的时限', () => {
 describe('快测不把全量计划误当成无筛选再跑一遍', () => {
   const files = ['tests/pure.test.ts', 'tests/direct.test.ts', 'tests/deep.test.ts'];
   const repo = { tests: files, unitTests: files.slice(0, 1) };
-  it('全量两份清单不交叠，合起来是全部文件', () => {
-    const { unit, related } = tiers.quickFiles(repo, { integration: { all: true, files: files.slice(1) } });
-    expect([...unit, ...related]).toEqual(files);
-    expect(related).toEqual(files.slice(1));
+  it('离线全量只按测试文件与导入关系分档，不接受空仓、重名或错位', () => {
+    expect(tiers.fullFiles(repo)).toEqual({ unit: repo.unitTests, related: files.slice(1) });
+    expect(tiers.fullFiles({ tests: files, unitTests: files })).toEqual({ unit: files, related: [] });
+    expect(tiers.fullFiles({ tests: files, unitTests: [] })).toEqual({ unit: [], related: files });
+    expect(() => tiers.fullFiles({ tests: [], unitTests: [] })).toThrow();
+    expect(() => tiers.fullFiles({ tests: [...files, files[0]], unitTests: repo.unitTests })).toThrow();
+    expect(() => tiers.fullFiles({ tests: files, unitTests: ['tests/other.test.ts'] })).toThrow();
   });
-  it('按需和空清单都不扩大范围', () => {
-    for (const picked of [[], files.slice(2)]) expect(tiers.quickFiles(repo, { integration: { all: false, files: picked } })).toEqual({ unit: repo.unitTests, related: picked });
+  test('全量分档的完整性', async ({ step }) => {
+    await step('全量两份清单不交叠，合起来是全部文件', () => {
+      const { unit, related } = tiers.quickFiles(repo, { integration: { all: true, files: files.slice(1) } });
+      expect([...unit, ...related]).toEqual(files);
+      expect(related).toEqual(files.slice(1));
+    });
+    await step('按需和空清单都不扩大范围', () => {
+      for (const picked of [[], files.slice(2)]) expect(tiers.quickFiles(repo, { integration: { all: false, files: picked } })).toEqual({ unit: repo.unitTests, related: picked });
+    });
   });
   it('漏跑、重复、重复同名替代缺失文件都报错', () => {
     for (const picked of [files, files.slice(2), [files[2], files[2]], [files[1], 'tests/other.test.ts']])

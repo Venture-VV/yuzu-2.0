@@ -465,7 +465,11 @@ export function describeCategoryHours(category: { periods: readonly string[]; wi
  * 一个规格现在能不能点。unavailable（8.1.17 BW3）：这台平板的岗位不能在这道菜的出品口下单（后台「岗位权限」里给「点餐平板」去掉了），
  * 平板上写「请找服务员点」，门店系统也拒绝
  */
-export type EmenuSpecState = 'ok' | 'sold_out' | 'off' | 'unavailable';
+/**
+ * 规格现在能不能点：ok 能点；sold_out 沽清；off 下架；unavailable 这台平板点不了；
+ * closed 现在不在 SKU 表的出餐时间（电子菜单第 E4 批，MU30：灰显、写「11:00 开卖」，带 opensAt）
+ */
+export type EmenuSpecState = 'ok' | 'sold_out' | 'off' | 'unavailable' | 'closed';
 
 /** 一个规格（价目项目）的做法与加料（8.1.17 BW9，docs/DISHES_V8117.md 第 5 节）：有做法或加料的才带 */
 export interface EmenuSpecOptions {
@@ -500,6 +504,8 @@ export interface EmenuSpecView {
   remaining: number | null;
   /** 做法与加料（8.1.17）：有的才带 */
   options?: EmenuSpecOptions;
+  /** state 为 closed 时：下一次开卖是一天里第几分钟（「11:00 开卖」） */
+  opensAt?: number;
 }
 
 export interface EmenuDishView {
@@ -590,7 +596,15 @@ export interface EmenuMenu {
 export function dishState(dish: Pick<EmenuDishView, 'specs'>): EmenuSpecState {
   if (dish.specs.some((s) => s.state === 'ok')) return 'ok';
   if (dish.specs.every((s) => s.state === 'off')) return 'off';
+  // 不在出餐时间的（MU30）先说几点开卖：到点就能点，比「售罄」「请找服务员」有用
+  if (dish.specs.some((s) => s.state === 'closed')) return 'closed';
   return dish.specs.some((s) => s.state === 'sold_out') ? 'sold_out' : 'unavailable';
+}
+
+/** 这道菜最早几点开卖（一天里第几分钟）：不在出餐时间的规格里最早的那个；没有为 null */
+export function dishOpensAt(dish: { specs: readonly Pick<EmenuSpecView, 'state' | 'opensAt'>[] }): number | null {
+  const at = dish.specs.filter((s) => s.state === 'closed' && s.opensAt !== undefined).map((s) => s.opensAt!);
+  return at.length ? Math.min(...at) : null;
 }
 
 export type EmenuBlock = 'closed' | 'off' | 'sold_out' | 'unavailable';
@@ -600,7 +614,7 @@ export function dishBlock(dish: Pick<EmenuDishView, 'specs'>, categoryOpen: bool
   const state = dishState(dish);
   if (state === 'off') return 'off';
   if (state === 'unavailable') return 'unavailable';
-  if (!categoryOpen) return 'closed';
+  if (state === 'closed' || !categoryOpen) return 'closed';
   return state === 'sold_out' ? 'sold_out' : null;
 }
 

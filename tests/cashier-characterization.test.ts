@@ -4,7 +4,8 @@
 // 这些数字是照现在的代码跑出来的（不判断对错，只锁行为）。以后改后端，这里一变就先停下来判断是不是有意的，有意的连同原因一起改这里。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import type { Actor } from '../src/server/lib/context';
 import { checkout, getCheckout, previewCheckout, type CheckoutInputData } from '../src/server/modules/frontdesk/checkout';
 import { checkin } from '../src/server/modules/frontdesk/visits';
@@ -80,8 +81,8 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx.close());
 
-describe('结账金额特征化（收银台抢救：动后端之前锁住现在的结果）', () => {
-  it('单张牌：在店 3 小时，门票 12 小时档 + 搓澡 + 两杯茶，现金收刚好', async () => {
+test('结账金额特征化（收银台抢救：动后端之前锁住现在的结果）', async ({ step }) => {
+  await step('单张牌：在店 3 小时，门票 12 小时档 + 搓澡 + 两杯茶，现金收刚好', async () => {
     const at = new Date();
     const [v] = await enter(['Z001'], new Date(at.getTime() - 3 * H));
     await charge(v!, scrub, 1, 6800);
@@ -115,8 +116,7 @@ describe('结账金额特征化（收银台抢救：动后端之前锁住现在�
       ledger: [],
     });
   });
-
-  it('门票跳档：在店 13 小时（过了 12 小时加宽限），门票按 24 小时档', async () => {
+  await step('门票跳档：在店 13 小时（过了 12 小时加宽限），门票按 24 小时档', async () => {
     const at = new Date();
     const [v] = await enter(['Z002'], new Date(at.getTime() - 13 * H));
     const p = await previewCheckout(deps, [v!], at);
@@ -125,8 +125,7 @@ describe('结账金额特征化（收银台抢救：动后端之前锁住现在�
     const done = await pay([v!], 59900, [{ method: 'cash', amount: 59900 }], at);
     expect((await checkoutShape(done)).bills).toEqual([{ tag: 'Z002', amount: 59900, ticketName: '不含餐', ticketSegments: 2, ticketAmount: 59900 }]);
   });
-
-  it('同行两张一起结：两张账单各自的门票与明细，一笔现金', async () => {
+  await step('同行两张一起结：两张账单各自的门票与明细，一笔现金', async () => {
     const at = new Date();
     const [a, b] = await enter(['Z003', 'Z004'], new Date(at.getTime() - 2 * H));
     await charge(b!, scrub, 1, 6800);
@@ -149,8 +148,7 @@ describe('结账金额特征化（收银台抢救：动后端之前锁住现在�
       ledger: [],
     });
   });
-
-  it('先收预付再结（买单不离场的做法）：押着的预付在结账时抵扣，只收后来的', async () => {
+  await step('先收预付再结（买单不离场的做法）：押着的预付在结账时抵扣，只收后来的', async () => {
     const at = new Date();
     const [v] = await enter(['Z005'], new Date(at.getTime() - 2 * H));
     await charge(v!, scrub, 1, 6800);
@@ -195,8 +193,7 @@ describe('结账金额特征化（收银台抢救：动后端之前锁住现在�
       ledger: [],
     });
   });
-
-  it('会员储值付全额：先扣本金再扣赠金，储值流水一条消费', async () => {
+  await step('会员储值付全额：先扣本金再扣赠金，储值流水一条消费', async () => {
     const at = new Date();
     const m = await createMember(ctx, '特征化储值', '19900009001');
     expect((await api(ctx.app, ctx.owner, 'POST', '/api/recharges', rechargeBody(m.id, 50000, 5000))).status).toBe(200);
@@ -216,8 +213,7 @@ describe('结账金额特征化（收银台抢救：动后端之前锁住现在�
     const after = (await api(ctx.app, ctx.clerk, 'GET', `/api/members/${m.id}`)).body as { principalBalance: number; bonusBalance: number };
     expect({ principal: after.principalBalance, bonus: after.bonusBalance }).toEqual({ principal: 0, bonus: 3300 });
   });
-
-  it('储值 + 现金混付：储值付一部分，余下现金', async () => {
+  await step('储值 + 现金混付：储值付一部分，余下现金', async () => {
     const at = new Date();
     const m = await createMember(ctx, '特征化混付', '19900009002');
     expect((await api(ctx.app, ctx.owner, 'POST', '/api/recharges', rechargeBody(m.id, 30000, 0))).status).toBe(200);

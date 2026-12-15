@@ -5,6 +5,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import type { RoomCenterBoard, RoomCheckoutPreview, RoomHistory } from '../src/shared/room-center';
 import type { RoomCenterRules } from '../src/shared/room-center-rules';
 import type { SpaceLedger } from '../src/shared/spaces';
@@ -105,8 +106,8 @@ describe('需求 3 按核定人数拦的开关', () => {
   });
 });
 
-describe('需求 3 房间一次安排多人，人数上限为核定人数', () => {
-  it('双人间登记两位（同房加人）以后第三位拒绝「已达房间人数上限」，整笔不做；单人间同房加人拒绝；没填容量的不拦；后台关了不拦', async () => {
+test('需求 3 房间一次安排多人，人数上限为核定人数', async ({ step }) => {
+  await step('双人间登记两位（同房加人）以后第三位拒绝「已达房间人数上限」，整笔不做；单人间同房加人拒绝；没填容量的不拦；后台关了不拦', async () => {
     const [a, b, c] = [await enter(), await enter(), await enter()];
     expect((await register('S401', { tagCode: a.tagCode, technicianId: tech['01'] })).status).toBe(200);
     expect((await register('S401', { tagCode: b.tagCode, technicianId: tech['02'], join: true })).status).toBe(200);
@@ -135,8 +136,7 @@ describe('需求 3 房间一次安排多人，人数上限为核定人数', () =
     await rules({ capacityCheck: true });
     for (const code of ['S401', 'S403', 'S404']) await release(code);
   });
-
-  it('整间换房：去的房间人数不够（两位换去单人间）拒绝 ROOM_FULL，两边都不动', async () => {
+  await step('整间换房：去的房间人数不够（两位换去单人间）拒绝 ROOM_FULL，两边都不动', async () => {
     const [a, b] = [await enter(), await enter()];
     expect((await register('S401', { tagCode: a.tagCode, technicianId: tech['01'] })).status).toBe(200);
     expect((await register('S401', { tagCode: b.tagCode, technicianId: tech['02'], join: true })).status).toBe(200);
@@ -153,8 +153,8 @@ describe('需求 3 房间一次安排多人，人数上限为核定人数', () =
   });
 });
 
-describe('需求 1 已下单客人换房间：单独换一位', () => {
-  it('两位里换一位到空房：钟单与计时不变、原房间另一位照常在用；房间历史两边都记；同一编号原样重提只做一次', async () => {
+test('需求 1 已下单客人换房间：单独换一位', async ({ step }) => {
+  await step('两位里换一位到空房：钟单与计时不变、原房间另一位照常在用；房间历史两边都记；同一编号原样重提只做一次', async () => {
     const [a, b] = [await enter(), await enter()];
     expect((await register('S401', { tagCode: a.tagCode, technicianId: tech['01'] })).status).toBe(200);
     expect((await register('S401', { tagCode: b.tagCode, technicianId: tech['02'], join: true })).status).toBe(200);
@@ -189,8 +189,7 @@ describe('需求 1 已下单客人换房间：单独换一位', () => {
     expect((await act('S402', 'move-guest', { visitId: c.visitId, toSpaceId: spaceId.S401 })).body.error.code).toBe('ROOM_FULL');
     for (const code of ['S401', 'S402']) await release(code);
   });
-
-  it('不在这间房的客人、跨房型、换到同一间、并着房的都拒绝；还没上钟就换走的原房间回到空闲', async () => {
+  await step('不在这间房的客人、跨房型、换到同一间、并着房的都拒绝；还没上钟就换走的原房间回到空闲', async () => {
     const [a, b] = [await enter(), await enter()];
     expect((await register('S401', { tagCode: a.tagCode, technicianId: tech['01'], start: 'later' })).status).toBe(200);
     expect((await act('S401', 'move-guest', { visitId: b.visitId, toSpaceId: spaceId.S402 })).body.error.code).toBe('GUEST_NOT_IN_ROOM');

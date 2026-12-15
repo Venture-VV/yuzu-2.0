@@ -5,6 +5,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { todayIn } from '../src/server/modules/inventory/common';
 import { docRequestHashes, parseDocRequest } from '../src/server/modules/inventory/docs';
 import { createStaff } from '../src/server/modules/staff';
@@ -96,8 +97,8 @@ describe('FR-07 收货验收拍照', () => {
   });
 });
 
-describe('FR-02 收货按重量或数量登记', () => {
-  it('按数量要整数；按重量要库存单位是重量单位；记下、读回；不填按物料推断', async () => {
+test('FR-02 收货按重量或数量登记', async ({ step }) => {
+  await step('按数量要整数；按重量要库存单位是重量单位；记下、读回；不填按物料推断', async () => {
     const img = await photo(keeper);
     const bottles = await po();
     const line = (p: typeof bottles, l: Record<string, unknown>) => receipt(p, { photoImageIds: [img], lines: [{ materialId: p.lines[0]!.materialId, poLineId: p.lines[0]!.id, ...l }] });
@@ -121,8 +122,7 @@ describe('FR-02 收货按重量或数量登记', () => {
     // 称重的物料也能按数量（整数）登记
     expect((await line(meat, { deliveredMilli: q(10), acceptedMilli: q(10), measure: 'count' })).status).toBe(201);
   });
-
-  it('生效以后不能改计量方式（明细守护触发器，Codex 审查 b0dc8e4）', async () => {
+  await step('生效以后不能改计量方式（明细守护触发器，Codex 审查 b0dc8e4）', async () => {
     const p = await po();
     const r = await receipt(p, {
       photoImageIds: [await photo(keeper)],

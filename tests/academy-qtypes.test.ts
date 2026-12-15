@@ -5,6 +5,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import type { AcademyAdminCourse, AcademyDaily, AcademyDailyAnswer, AcademyQuestion, AcademyQuizResult, AcademyQuizView } from '../src/shared/academy';
 import { academyPresent } from '../src/shared/academy-markup';
 import { api, setup, type TestContext } from './helpers';
@@ -38,8 +39,8 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx.close());
 
-describe('学堂 · 排序与配对', () => {
-  it('题库：排序至少 3 项、配对每项「左｜右」；答案由服务端按写的顺序定', async () => {
+test('学堂 · 排序与配对', async ({ step }) => {
+  await step('题库：排序至少 3 项、配对每项「左｜右」；答案由服务端按写的顺序定', async () => {
     const short = await add({ kind: 'order', skill: '先后', stem: '排一排', options: ['孔子', '朱熹'] });
     expect(short.status).toBe(422);
     expect(short.body.error.message).toBe('排序题至少 3 项（从早到晚、从先到后照写）');
@@ -51,8 +52,7 @@ describe('学堂 · 排序与配对', () => {
     expect((await add({ kind: 'match', skill: '配对', stem: '人物配观点', options: ['孔子｜仁', '老子｜道', '墨子｜兼爱'] })).status).toBe(201);
     expect((await add({ kind: 'single', skill: '先后', stem: '孔子是哪个时代的人？', options: ['春秋', '明'], answer: [0] })).status).toBe(201);
   });
-
-  it('不带 kinds 的开卷只出单选；带 order,match 的三种都出，打乱后交对整串才算对', async () => {
+  await step('不带 kinds 的开卷只出单选；带 order,match 的三种都出，打乱后交对整串才算对', async () => {
     const old = await api<AcademyQuizView>(ctx.app, ctx.clerk, 'POST', `/api/academy/lessons/${quizId}/quiz`, { clientKey: randomUUID() });
     expect(old.status, JSON.stringify(old.body)).toBe(200);
     expect(old.body.questions.map((q) => q.kind)).toEqual(['single']);
@@ -86,8 +86,7 @@ describe('学堂 · 排序与配对', () => {
     expect(m.rights).toEqual(match.rights);
     expect(m.answer).toEqual(m.chosen);
   });
-
-  it('每日一练：不带 kinds 的不出新题型；带的出，同一道题打乱的样子与判分对得上', async () => {
+  await step('每日一练：不带 kinds 的不出新题型；带的出，同一道题打乱的样子与判分对得上', async () => {
     const extra = await add({ kind: 'order', skill: '先后', stem: '从早到晚排（每日一练）', options: ['泰勒斯', '苏格拉底', '亚里士多德'] });
     expect(extra.status).toBe(201);
     const old = await api<AcademyDaily>(ctx.app, ctx.clerk, 'GET', '/api/academy/daily');

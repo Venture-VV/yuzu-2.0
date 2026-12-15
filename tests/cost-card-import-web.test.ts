@@ -3,7 +3,8 @@
 // 同一编号原样重提返回第一次的结果、内容不同拒绝；预览以后原料价变了拒绝；老版 .xls 提示另存；
 // 只有「成本卡：全部」能用（CC37），别人 403；查回、确认作废走 ERP 那一套（cost_card_import）。
 import { createHash, randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import { COST_TEMPLATE_COLUMNS, COST_TEMPLATE_FILE, type CostCardImportPreview } from '../src/shared/cost-card-import';
 import type { CostCardOptions } from '../src/shared/cost-cards';
 import { buildWorkbook } from '../src/server/lib/xlsx';
@@ -63,15 +64,14 @@ beforeAll(async () => {
 }, 60_000);
 afterAll(async () => ctx?.close());
 
-describe('成本卡导入 · 后台入口', () => {
-  it('没有「成本卡：全部」的人：预览、导入、查回、确认作废都 403', async () => {
+test('成本卡导入 · 后台入口', async ({ step }) => {
+  await step('没有「成本卡：全部」的人：预览、导入、查回、确认作废都 403', async () => {
     expect((await preview(book(), {}, chef)).status).toBe(403);
     expect((await apply(book(), { clientKey: randomUUID(), planHash: '0'.repeat(64) }, chef)).status).toBe(403);
     expect((await api(ctx.app, chef, 'GET', `/api/erp/ops/${randomUUID()}?type=cost_card_import`)).status).toBe(403);
     expect((await api(ctx.app, chef, 'POST', `/api/erp/ops/${randomUUID()}/abandon`, { type: 'cost_card_import' })).status).toBe(403);
   });
-
-  it('老版 .xls、读不出来的文件：预览直接拒绝并说怎么办', async () => {
+  await step('老版 .xls、读不出来的文件：预览直接拒绝并说怎么办', async () => {
     const ole = Buffer.concat([Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]), Buffer.alloc(64)]);
     const xls = await preview(ole);
     expect(xls.status).toBe(422);
@@ -81,8 +81,7 @@ describe('成本卡导入 · 后台入口', () => {
     expect((await preview(Buffer.from('不是表格'))).body).toMatchObject({ error: { code: 'IMPORT_FILE_INVALID' } });
     expect((await preview(book(), { dept: 'nope' })).status).toBe(400);
   });
-
-  it('预览只读，与命令行同一份摘要：两张卡、黄油沿用、鸡蛋新建，快捷成本卡都新建；部门默认出品部', async () => {
+  await step('预览只读，与命令行同一份摘要：两张卡、黄油沿用、鸡蛋新建，快捷成本卡都新建；部门默认出品部', async () => {
     const before = await counts();
     const r = await preview(book());
     expect(r.status).toBe(200);
@@ -103,8 +102,7 @@ describe('成本卡导入 · 后台入口', () => {
     expect(dining.deptName).toBe('餐饮部');
     expect(dining.planHash).not.toBe(p.planHash);
   });
-
-  it('生效：整份写入、记导入记录与审计；出品部看得到快捷成本卡；同一编号原样重提返回同一结果，内容不同拒绝', async () => {
+  await step('生效：整份写入、记导入记录与审计；出品部看得到快捷成本卡；同一编号原样重提返回同一结果，内容不同拒绝', async () => {
     const p = (await preview(book())).body;
     const clientKey = randomUUID();
     const r = await apply(book(), { clientKey, planHash: p.planHash });
@@ -141,8 +139,7 @@ describe('成本卡导入 · 后台入口', () => {
     // 查回：找得到这一次
     expect((await api(ctx.app, ctx.owner, 'GET', `/api/erp/ops/${clientKey}?type=cost_card_import`)).body).toMatchObject({ found: true, abandoned: false, refId: r.body.id });
   });
-
-  it('同一份表再导一次：全是没变跳过；改了一张的用量：只有那一张换成新卡，单独列出', async () => {
+  await step('同一份表再导一次：全是没变跳过；改了一张的用量：只有那一张换成新卡，单独列出', async () => {
     const same = (await preview(book())).body;
     expect(same.quicks).toEqual({ created: 0, replaced: 0, same: 2 });
     expect(same.replacedNames).toEqual([]);
@@ -159,8 +156,7 @@ describe('成本卡导入 · 后台入口', () => {
     expect(eggs).toHaveLength(1);
     expect(eggs[0]!.lines.some((l) => l.qtyMilli === 3000)).toBe(true);
   });
-
-  it('预览以后原料改了价：导入拒绝（IMPORT_STALE），什么都不写；重新预览后能导', async () => {
+  await step('预览以后原料改了价：导入拒绝（IMPORT_STALE），什么都不写；重新预览后能导', async () => {
     const p = (await preview(book(4))).body;
     const price = await api(ctx.app, ctx.owner, 'PUT', `/api/erp/cost-cards/items/${butterId}/price`, { clientKey: randomUUID(), priceCents: 3200, expectedPriceCents: 3000 });
     expect(price.status).toBe(200);
@@ -172,8 +168,7 @@ describe('成本卡导入 · 后台入口', () => {
     const fresh = (await preview(book(4))).body;
     expect((await apply(book(4), { clientKey: randomUUID(), planHash: fresh.planHash })).status).toBe(200);
   });
-
-  it('确认作废以后：同一编号再导入被拒绝（OP_ABANDONED），什么都不写', async () => {
+  await step('确认作废以后：同一编号再导入被拒绝（OP_ABANDONED），什么都不写', async () => {
     const key = randomUUID();
     const fenced = await api(ctx.app, ctx.owner, 'POST', `/api/erp/ops/${key}/abandon`, { type: 'cost_card_import', summary: '导入成本卡表' });
     expect(fenced.body).toMatchObject({ found: false, abandoned: true });
@@ -187,7 +182,7 @@ describe('成本卡导入 · 后台入口', () => {
 });
 
 // 成本卡第四次优化（店主 2026-12-14，docs/COST_CARDS.md 第 13 节）：「下载模板」与导到哪个板块
-describe('成本卡导入 · 标准模板与板块', () => {
+test('成本卡导入 · 标准模板与板块', async ({ step }) => {
   /** 按模板填的：娱乐部的两道小食 */
   const tpl = () =>
     buildWorkbook([
@@ -204,7 +199,7 @@ describe('成本卡导入 · 标准模板与板块', () => {
       },
     ]);
 
-  it('下载模板：只有「成本卡：全部」能下；是 .xlsx，文件名「成本卡导入模板.xlsx」', async () => {
+  await step('下载模板：只有「成本卡：全部」能下；是 .xlsx，文件名「成本卡导入模板.xlsx」', async () => {
     expect((await api(ctx.app, chef, 'GET', '/api/erp/cost-cards/import/template')).status).toBe(403);
     const r = await ctx.app.inject({ method: 'GET', url: '/api/erp/cost-cards/import/template', headers: { cookie: ctx.owner } });
     expect(r.statusCode).toBe(200);
@@ -212,8 +207,7 @@ describe('成本卡导入 · 标准模板与板块', () => {
     expect(r.headers['content-disposition']).toContain(encodeURIComponent(COST_TEMPLATE_FILE));
     expect(r.rawPayload.subarray(0, 2).toString()).toBe('PK');
   });
-
-  it('按模板填的表导到娱乐板块：预览写明是标准模板、哪个板块；原料建在娱乐板块，快捷成本卡归娱乐部；预览与导入的板块不一样拒绝', async () => {
+  await step('按模板填的表导到娱乐板块：预览写明是标准模板、哪个板块；原料建在娱乐板块，快捷成本卡归娱乐部；预览与导入的板块不一样拒绝', async () => {
     expect((await preview(tpl(), { board: 'spa' })).status).toBe(400);
     const dining = (await preview(tpl(), { dept: 'ent' })).body;
     const p = (await preview(tpl(), { board: 'ent', dept: 'ent' })).body;

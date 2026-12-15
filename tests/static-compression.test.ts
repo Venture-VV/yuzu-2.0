@@ -10,7 +10,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { brotliDecompressSync, gunzipSync } from 'node:zlib';
 import type { FastifyInstance } from 'fastify';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import { buildApp } from '../src/server/app';
 import { setup, type TestContext } from './helpers';
 
@@ -46,15 +47,14 @@ afterAll(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
-describe('静态资源预压缩', () => {
-  it('构建脚本只压缩够大的文本文件：脚本有 .br / .gz，首页（太小）与字体（本身已压缩）没有', () => {
+test('静态资源预压缩', async ({ step }) => {
+  await step('构建脚本只压缩够大的文本文件：脚本有 .br / .gz，首页（太小）与字体（本身已压缩）没有', () => {
     expect(existsSync(join(dir, 'assets', 'app-abc123.js.br'))).toBe(true);
     expect(existsSync(join(dir, 'assets', 'app-abc123.js.gz'))).toBe(true);
     expect(existsSync(join(dir, 'index.html.br'))).toBe(false);
     expect(existsSync(join(dir, 'assets', 'font-abc123.woff2.gz'))).toBe(false);
   });
-
-  it('没压缩过的 TTF 字体也预压缩；浏览器解开后与原文件逐字节一样，类型照旧是字体', async () => {
+  await step('没压缩过的 TTF 字体也预压缩；浏览器解开后与原文件逐字节一样，类型照旧是字体', async () => {
     const br = await app.inject({ url: '/assets/sung-abc123.ttf', headers: { 'accept-encoding': 'gzip, br' } });
     expect(br.statusCode).toBe(200);
     expect(br.headers['content-encoding']).toBe('br');
@@ -67,8 +67,7 @@ describe('静态资源预压缩', () => {
     expect(plain.headers['content-encoding']).toBeUndefined();
     expect(plain.rawPayload.equals(ttf)).toBe(true);
   });
-
-  it('浏览器支持 brotli 时发 .br，只支持 gzip 时发 .gz；内容与原文件一致，类型、长期缓存、nosniff 不变', async () => {
+  await step('浏览器支持 brotli 时发 .br，只支持 gzip 时发 .gz；内容与原文件一致，类型、长期缓存、nosniff 不变', async () => {
     const br = await app.inject({ url: '/assets/app-abc123.js', headers: { 'accept-encoding': 'gzip, deflate, br' } });
     expect(br.statusCode).toBe(200);
     expect(br.headers['content-encoding']).toBe('br');
@@ -83,8 +82,7 @@ describe('静态资源预压缩', () => {
     expect(gz.headers['content-encoding']).toBe('gzip');
     expect(gunzipSync(gz.rawPayload).toString()).toBe(js);
   });
-
-  it('构建产物里缺的脚本、模型回 404，不拿首页顶替（8.0.12：识别库会把收到的页面当成模型存下来）；前端路由照常回首页', async () => {
+  await step('构建产物里缺的脚本、模型回 404，不拿首页顶替（8.0.12：识别库会把收到的页面当成模型存下来）；前端路由照常回首页', async () => {
     for (const url of ['/assets/missing-abc123.js', '/concierge/ocr/lang/chi_sim.traineddata.gz', '/concierge/ocr/name-model.onnx?v=1']) {
       const res = await app.inject({ url, headers: { 'accept-encoding': 'br, gzip' } });
       expect(res.statusCode, url).toBe(404);
@@ -96,8 +94,7 @@ describe('静态资源预压缩', () => {
     expect(page.statusCode).toBe(200);
     expect(page.body).toContain('柚子');
   });
-
-  it('不支持压缩时发原文件；首页与前端路由照常不缓存', async () => {
+  await step('不支持压缩时发原文件；首页与前端路由照常不缓存', async () => {
     const plain = await app.inject({ url: '/assets/app-abc123.js', headers: { 'accept-encoding': 'identity' } });
     expect(plain.headers['content-encoding']).toBeUndefined();
     expect(plain.body).toBe(js);
