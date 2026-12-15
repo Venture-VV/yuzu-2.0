@@ -520,22 +520,25 @@ export function PoolDeskPage() {
 
   const enter = async () => {
     if (kit.ask) return kit.enter();
+    // 同 back：全页按键每次渲染完才换上新的，刚认上手牌马上回车，order 可能还是没手牌的那一次（提示去刷手牌、不派钟）。
+    // 照 goMenu 读 orderRef，项目按最新的单子找（2026-12-15 verify「没有泡池的队」碰到）
+    const o = orderRef.current;
+    const it = o?.itemId ? (menu.find((i) => i.id === o.itemId) ?? null) : null;
     // 一级没有输入框：回车只提示点选（面板上的按钮自己接回车，见全页按键）
-    if (level === 'menu') return no(order?.guest ? `点选项目（手牌 ${order.guest.tagCode} 还在）` : '点选项目：不用打字，点一下就选上', 'warn');
+    if (level === 'menu') return no(o?.guest ? `点选项目（手牌 ${o.guest.tagCode} 还在）` : '点选项目：不用打字，点一下就选上', 'warn');
     const raw = text.trim();
-    const o = order;
     if (raw) {
       setText('');
       const tag = normalizeTagCode(raw);
       const asTag = TAG_CODE_PATTERN.test(tag);
-      if (!o?.guest || !item) {
+      if (!o?.guest || !it) {
         if (raw.startsWith('#')) {
           const t = techNoOf(raw) ? techByNo(techNoOf(raw)!) : null;
           if (!t) return no(`没有工号 ${raw.slice(1)} 的在职技师`);
           locate(t);
           return no(`选中了 ${label(t)}`, 'ok');
         }
-        if (!item) return no(asTag ? `${TO_MENU}，再刷客人手牌` : `没有找到「${raw}」：${TO_MENU}；技师输 #工号`, 'warn');
+        if (!it) return no(asTag ? `${TO_MENU}，再刷客人手牌` : `没有找到「${raw}」：${TO_MENU}；技师输 #工号`, 'warn');
         if (asTag) return takeTag(tag);
         return no(`没有找到「${raw}」：刷客人手牌或输 A8061 这样的牌号；技师输 #工号`);
       }
@@ -545,8 +548,8 @@ export function PoolDeskPage() {
       if (asTag) return no(POOL_SWIPE_TEXT.notBadge(tag));
       return no(`没有找到「${raw}」：第三步刷技师工牌或输工号（点钟），直接回车按轮钟派`);
     }
-    if (o?.guest && item) return dispatch(null);
-    if (item) return no(stepHint(o, item));
+    if (o?.guest && it) return dispatch(null);
+    if (it) return no(stepHint(o, it));
     if (sel?.busy) return finish(sel);
     no(`${TO_MENU}；选中在做的师傅回车是下钟`, 'warn');
   };
