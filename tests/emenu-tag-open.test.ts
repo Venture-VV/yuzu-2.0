@@ -206,3 +206,43 @@ describe('清台、待清台（MU21）', () => {
     expect((await sessionOf('A1')).status).toBe('cancelled');
   });
 });
+
+describe('改人数、换手牌（MU20）', () => {
+  const edit = async (name: string, body: Record<string, unknown>, o: { key?: string; pin?: string } = {}) =>
+    api(ctx.app, pad, 'POST', `/api/emenu/tables/${table[name]}/edit`, { clientKey: o.key ?? randomUUID(), pin: o.pin ?? pin, sessionId: (await sessionOf(name)).id, ...body });
+  it('改人数：服务员点单密码；同一编号原样重提先查回', async () => {
+    for (const tag of ['T004', 'T005', 'T006']) {
+      const r = await api(ctx.app, ctx.clerk, 'POST', '/api/frontdesk/checkins', { clientKey: randomUUID(), guests: [{ tagCode: tag, zone: 'male' }] });
+      expect(r.status, JSON.stringify(r.body)).toBe(201);
+      visit[tag] = r.body.visits[0].id;
+    }
+    expect((await open('B1', { tag: 'T004', guests: 2 })).status).toBe(200);
+    const wrong = pin === '000000' ? '111111' : '000000';
+    expect((await edit('B1', { guests: 4 }, { pin: wrong })).status).toBe(403);
+    const key = randomUUID();
+    const r = await edit('B1', { guests: 4 }, { key });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body).toMatchObject({ tableName: 'B1', guests: 4, tag: { visitId: visit.T004, code: 'T004' } });
+    expect((await edit('B1', { guests: 4 }, { key, pin: wrong })).status).toBe(200);
+    expect((await sessionOf('B1')).visitId).toBe(visit.T004);
+  });
+  it('换手牌：下第一单之前能换（看板写新手牌）；下过单 TAG_LOCKED；换成在别的桌开着的手牌 TAG_SEATED', async () => {
+    const r = await edit('B1', { visitId: visit.T005, tagCode: 'T005' });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(await sessionOf('B1')).toMatchObject({ visitId: visit.T005, guestLabel: '手牌 T005' });
+    // 手牌 T003 在 A2 开着（清台那一组用例最后开的）
+    expect(code(await edit('B1', { visitId: visit.T003, tagCode: 'T003' }))).toBe('TAG_SEATED');
+    expect((await tagOrder('B1', 'T005')).status).toBe(200);
+    expect(code(await edit('B1', { visitId: visit.T006, tagCode: 'T006' }))).toBe('TAG_LOCKED');
+    // 下过单照样能改人数
+    expect((await edit('B1', { guests: 5 })).body).toMatchObject({ guests: 5, tag: { code: 'T005' } });
+  });
+  it('拿上一拨客人那次开台的编号来改：拒绝（TABLE_CHANGED）', async () => {
+    const old = (await sessionOf('B1')).id;
+    expect((await clear('B1')).status).toBe(200);
+    expect((await open('B1', { tag: 'T006' })).status).toBe(200);
+    const r = await api(ctx.app, pad, 'POST', `/api/emenu/tables/${table.B1}/edit`, { clientKey: randomUUID(), pin, sessionId: old, guests: 9 });
+    expect(code(r)).toBe('TABLE_CHANGED');
+    expect((await sessionOf('B1')).visitId).toBe(visit.T006);
+  });
+});

@@ -89,6 +89,7 @@ const TABLES: TabletTables = {
     { id: 3, name: 'B1', group: 'B', state: 'cashier', ...free, guests: 2 },
     { id: 4, name: '8号', group: '其他', state: 'free', ...free },
     { id: 5, name: 'A3', group: 'A', state: 'dirty', ...free, guests: 2, tags: ['··62'], tablet: true, sessionId: 55 },
+    { id: 6, name: 'A4', group: 'A', state: 'dining', ...free, guests: 2, tags: ['··63'], tablet: true, sessionId: 66, since: new Date().toISOString(), orders: 0 },
   ],
 };
 
@@ -101,6 +102,7 @@ test('平板开台：解锁、选菜单、选桌、交给客人、下单带着�
   const pins: string[] = [];
   const opens: Record<string, unknown>[] = [];
   const clears: Record<string, unknown>[] = [];
+  const edits: Record<string, unknown>[] = [];
   try {
     await page.goto('/login');
     await page.fill('#username', 'linlan');
@@ -125,6 +127,10 @@ test('平板开台：解锁、选菜单、选桌、交给客人、下单带着�
       if (url.pathname === '/api/emenu/tables/1/open') {
         opens.push(request.postDataJSON() as Record<string, unknown>);
         return route.fulfill({ json: { sessionId: 99, tableName: 'A1', guests: 2, buffet: false, tag: { visitId: 1, code: 'A8060' } } });
+      }
+      if (url.pathname === '/api/emenu/tables/6/edit') {
+        edits.push(request.postDataJSON() as Record<string, unknown>);
+        return route.fulfill({ json: { tableName: 'A4', guests: 4, tag: { visitId: 31, code: 'A8063' } } });
       }
       if (url.pathname === '/api/emenu/tables/5/clear') {
         clears.push(request.postDataJSON() as Record<string, unknown>);
@@ -239,6 +245,17 @@ test('平板开台：解锁、选菜单、选桌、交给客人、下单带着�
     // 回话处理完才清掉存着的（请求拦到了不等于平板已经收到回话）
     await expect.poll(() => page.evaluate(() => localStorage.getItem('yuzu.emenu.clear.v1'))).toBeNull();
     expect(String(clears[0]!.clientKey)).toMatch(/^[0-9a-f-]{36}$/);
+
+    // ⑧ 平板手牌开的桌（MU20）：点了先问接着点 / 改人数 / 换手牌；改人数带着这次开台与点单密码
+    await expect(page.getByTestId('emenu-desk-clear-mode')).toHaveAttribute('aria-pressed', 'false');
+    await page.getByTestId('emenu-desk-table-A4').click();
+    await expect(page.getByTestId('emenu-desk-act-resume')).toBeVisible();
+    await page.getByTestId('emenu-desk-act-guests').click();
+    await page.getByTestId('emenu-desk-edit-value').fill('4');
+    await page.getByTestId('emenu-desk-edit-ok').click();
+    await expect.poll(() => edits.length).toBe(1);
+    expect(edits[0]).toMatchObject({ sessionId: 66, guests: 4, pin: PIN });
+    await expect.poll(() => page.evaluate(() => localStorage.getItem('yuzu.emenu.edit.v1'))).toBeNull();
   } finally {
     await ctx.close();
   }

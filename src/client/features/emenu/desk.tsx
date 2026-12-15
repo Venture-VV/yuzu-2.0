@@ -7,7 +7,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useQuery } from '@tanstack/react-query';
-import { EMENU_PIN_LENGTH } from '@shared/emenu';
+import { EMENU_MAX_GUESTS, EMENU_PIN_LENGTH } from '@shared/emenu';
 import { tableGroups, type TabletMenus, type TabletResume, type TabletTable, type TabletTables } from '@shared/emenu-menus';
 import { api, errorMessage, isRejected } from '../../lib/api';
 import { useLivePoll } from '../../lib/livePoll';
@@ -274,6 +274,46 @@ function TablePicker({
   const shown = tables.filter((t) => (needle ? t.name.toLowerCase().includes(needle) : !active || t.group === active));
   // 清台（第 E3 批第三步，MU21）：点「清台」以后再点平板手牌开的桌（用餐中、待清台）问一句、清掉
   const [clearing, setClearing] = useState(false);
+  // 改人数、换手牌（第 E3 批，MU20）：服务员点单密码；发之前存好原请求（结果待确认），没回话原样重提
+  const [acting, setActing] = useState<{ table: TabletTable; mode: 'menu' | 'guests' | 'tag' } | null>(null);
+  const [value, setValue] = useState('');
+  const submitEdit = async () => {
+    if (!acting || busy) return;
+    const t = acting.table;
+    setBusy(true);
+    setError(null);
+    try {
+      let body: Record<string, unknown>;
+      if (acting.mode === 'guests') {
+        const guests = Number(value);
+        if (!Number.isInteger(guests) || guests < 1 || guests > EMENU_MAX_GUESTS) {
+          setError(`人数是 1 到 ${EMENU_MAX_GUESTS} 的整数`);
+          return;
+        }
+        body = { sessionId: t.sessionId, guests };
+      } else {
+        // 新手牌先像欢迎页那样核对（数字对得上的在店手牌）
+        const g = await api.get<{ visitId: number; tagCode: string }>(`/api/emenu/guest?tag=${encodeURIComponent(value.trim())}`);
+        body = { sessionId: t.sessionId, visitId: g.visitId, tagCode: g.tagCode };
+      }
+      const saved = loadDeskOp('edit', t.id);
+      const op: DeskOp = saved && JSON.stringify(saved.body) === JSON.stringify(body) ? saved : { key: uuid(), tableId: t.id, body, at: Date.now() };
+      if (op !== saved && !saveDeskOp('edit', op)) {
+        setError('平板存不了待确认的修改记录，请检查平板的存储空间后再试');
+        return;
+      }
+      await api.post(`/api/emenu/tables/${t.id}/edit`, { clientKey: op.key, ...op.body, pin: pin() ?? '' });
+      dropDeskOp('edit');
+      setActing(null);
+      setValue('');
+    } catch (e) {
+      if (isRejected(e)) dropDeskOp('edit');
+      setError(isRejected(e) ? errorMessage(e) : '没连上门店系统，请再点一次「确定」');
+    } finally {
+      setBusy(false);
+      void q.refetch();
+    }
+  };
   const [toClear, setToClear] = useState<{ table: TabletTable; key: string } | null>(null);
   const clearOne = async () => {
     if (!toClear || busy) return;
@@ -311,6 +351,11 @@ function TablePicker({
     }
     if (t.state === 'cashier' || t.state === 'dirty') return;
     if (t.state === 'free') return onPick(t, null);
+    // 平板手牌开的桌（MU20）：接着点、改人数、换手牌，先问做哪一样
+    if (t.tablet && !acting) return setActing({ table: t, mode: 'menu' });
+    return resume(t);
+  };
+  const resume = async (t: TabletTable) => {
     // 用餐中：凭解锁时的点单密码向门店系统要这张桌的手牌（列表只露末两位）
     setBusy(true);
     setError(null);
@@ -403,6 +448,79 @@ function TablePicker({
           );
         })}
       </div>
+      <Dialog
+        open={!!acting}
+        onClose={() => {
+          setActing(null);
+          setValue('');
+        }}
+        title={acting ? `桌 ${acting.table.name}${acting.mode === 'guests' ? '：改人数' : acting.mode === 'tag' ? '：换手牌' : ''}` : ''}
+        width="max-w-sm"
+        footer={
+          acting && acting.mode !== 'menu' ? (
+            <button
+              type="button"
+              disabled={busy}
+              className="tap relative min-h-12 w-full rounded-lg bg-ink text-[16px] text-white disabled:opacity-50"
+              onClick={() => void submitEdit()}
+              data-testid="emenu-desk-edit-ok"
+            >
+              确定
+            </button>
+          ) : undefined
+        }
+      >
+        {acting?.mode === 'menu' ? (
+          <div className="space-y-3">
+            {(
+              [
+                ['resume', '接着点'],
+                ['guests', '改人数'],
+                ['tag', '换手牌（下第一单前）'],
+              ] as const
+            ).map(([k, label]) => (
+              <button
+                key={k}
+                type="button"
+                className="tap relative min-h-12 w-full rounded-lg border border-black/15 text-[17px]"
+                onClick={() => {
+                  const t = acting.table;
+                  if (k === 'resume') {
+                    setActing(null);
+                    void resume(t);
+                  } else {
+                    setValue(k === 'guests' ? String(t.guests ?? '') : '');
+                    setActing({ table: t, mode: k });
+                  }
+                }}
+                data-testid={`emenu-desk-act-${k}`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        ) : acting ? (
+          <input
+            className="h-12 w-full rounded-lg border border-black/20 px-3 text-[18px]"
+            inputMode="numeric"
+            autoComplete="off"
+            maxLength={acting.mode === 'guests' ? 3 : 16}
+            value={value}
+            onChange={(e) => {
+              setValue(acting.mode === 'guests' ? e.target.value.replace(/\D/g, '') : e.target.value);
+              setError(null);
+            }}
+            aria-label={acting.mode === 'guests' ? '人数' : '新手牌号'}
+            placeholder={acting.mode === 'guests' ? '几位' : '新手牌号'}
+            data-testid="emenu-desk-edit-value"
+          />
+        ) : null}
+        {acting && error && (
+          <p className="mt-2 text-[14px] text-clay" role="alert">
+            {error}
+          </p>
+        )}
+      </Dialog>
       <Dialog
         open={!!toClear}
         onClose={() => setToClear(null)}
