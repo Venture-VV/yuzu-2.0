@@ -12,6 +12,7 @@
 import { createContext, useContext } from 'react';
 import {
   EMENU_BLOCK_LABELS,
+  dishOpensAt,
   emenuHasZh,
   EMENU_MAX_CUSTOM_NOTE,
   EMENU_MAX_GUESTS,
@@ -534,4 +535,14 @@ export function dishUnit(d: Pick<DishText, 'unit' | 'unitEn'>, lang: Lang): { te
 export const specLabel = (s: Pick<EmenuSpecView, 'label' | 'labelEn'>, lang: Lang): string => (lang === 'en' ? emenuSpecLabelEn(s.label, s.labelEn) : s.label);
 export const optionLabel = (option: string, lang: Lang, optionsEn: Readonly<Record<string, string>>): string => (lang === 'en' ? emenuOptionEn(option, optionsEn) : option);
 /** 已售罄 / 已下架 / 当前时段不可售：两行，按语言排主次 */
-export const blockLabel = (block: EmenuBlock, lang: Lang): NamePair => namePair(EMENU_BLOCK_LABELS[block].zh, EMENU_BLOCK_LABELS[block].en, lang);
+/** 一天里第几分钟 → 「11:00」 */
+const clock = (m: number) => `${String(Math.floor(m / 60) % 24).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+
+/**
+ * 这道菜为什么不能点。给了菜的：不在 SKU 表出餐时间的写几点开卖（电子菜单第 E4 批，MU30「11:00 开卖」）
+ */
+export const blockLabel = (block: EmenuBlock, lang: Lang, dish?: Parameters<typeof dishOpensAt>[0]): NamePair => {
+  const at = block === 'closed' && dish ? dishOpensAt(dish) : null;
+  if (at !== null) return namePair(`${clock(at)} 开卖`, `Available from ${clock(at)}`, lang);
+  return namePair(EMENU_BLOCK_LABELS[block].zh, EMENU_BLOCK_LABELS[block].en, lang);
+};

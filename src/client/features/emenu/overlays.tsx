@@ -45,7 +45,7 @@ export function DishDetail({
   useEffect(() => setPicked(displaySpec(dish)?.itemId ?? null), [dish.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const spec = dish.specs.find((s) => s.itemId === picked) ?? first;
   const block = dishBlock(dish, open);
-  const why = block ? blockLabel(block, lang) : null;
+  const why = block ? blockLabel(block, lang, dish) : null;
   const specBlocked = !!block || !spec || spec.state !== 'ok';
   const image = dish.imageUrl ?? dish.detailUrl;
   const name = dishNames(dish, lang);

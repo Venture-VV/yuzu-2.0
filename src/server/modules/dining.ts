@@ -422,7 +422,7 @@ async function stationsWithCount(db: Db): Promise<KitchenStation[]> {
  * 菜品的售卖时间（点单页灰显、写几点卖）：菜单配置第 3a 批（MC8）起勾了餐段的按餐段算（勾了全天的不带），
  * 没勾的照旧带自己设的售卖时段（没设的不带）
  */
-function saleFields(item: { salePeriods: SalePeriod[] | null; saleWindows: DishWindow[] | null }, outlet: string, rules: { mealPeriods: MealPeriod[]; barHours: BarHours }, minute: number | null) {
+export function saleFields(item: { salePeriods: SalePeriod[] | null; saleWindows: DishWindow[] | null }, outlet: string, rules: { mealPeriods: MealPeriod[]; barHours: BarHours }, minute: number | null) {
   const { mealPeriods } = rules;
   // 水吧、果吧的供应时间（SM40）：这一处设了的，写重叠的那几段（点单页、吧台照它灰掉、写几点供应）
   const bar = barSaleWindows(item, outlet, rules);

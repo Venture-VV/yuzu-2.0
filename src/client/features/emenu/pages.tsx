@@ -203,7 +203,7 @@ export function Photo({
   const f = useBig() ? BIG.dish : 1;
   const block = dish ? dishBlock(dish, ctx.open) : null;
   const clickable = !!dish && !ctx.preview && !!ctx.onOpen;
-  const why = block ? blockLabel(block, lang) : null;
+  const why = block ? blockLabel(block, lang, dish ?? undefined) : null;
   // 售罄、当前时段不可售、已下架的样子（8.1.2 变体，工作台里改；没改过是设计稿：压暗 55%、浅色字居中两行）
   const st = useDishState(block);
   return (
@@ -286,8 +286,8 @@ export function Photo({
 }
 
 /** 没有图压暗的地方（文字版面、没配图的菜）：价格旁写一行小字 */
-function BlockNote({ block }: { block: EmenuBlock }) {
-  const why = blockLabel(block, useLang());
+function BlockNote({ block, dish }: { block: EmenuBlock; dish: EmenuDishView }) {
+  const why = blockLabel(block, useLang(), dish);
   return (
     <span className={why.mainEn ? 'em-en' : undefined} style={{ fontSize: 9, color: MUTE, marginLeft: 8, whiteSpace: 'nowrap' }}>
       {why.main}
@@ -474,7 +474,7 @@ export function DishText({
         {spec && (
           <div style={{ marginTop: large ? (showDesc ? 14 : 10 + gapUnderName) : showDesc ? 23.6 : 12.7 + gapUnderName, display: 'flex', alignItems: 'baseline' }}>
             <Price cents={spec.price} dish={dish} parts={pp} />
-            {block && noteByPrice && <BlockNote block={block} />}
+            {block && noteByPrice && <BlockNote block={block} dish={dish} />}
           </div>
         )}
       </div>
@@ -882,7 +882,7 @@ function TextRow({ dish, x, y, ctx, slot, cfg }: { dish: EmenuDishView; x: numbe
   const spec = displaySpec(dish);
   const name = dishNames(dish, lang);
   const attrs = dishAttrs(dish, lang);
-  const why = block ? blockLabel(block, lang) : null;
+  const why = block ? blockLabel(block, lang, dish ?? undefined) : null;
   const textOpacity = useDishState(block).textOpacity;
   const clickable = !ctx.preview && !!ctx.onOpen;
   const open = clickable ? (e: { currentTarget: Element }) => ctx.onOpen!(dish, designPoint(e.currentTarget)) : undefined;
