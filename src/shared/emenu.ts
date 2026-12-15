@@ -689,7 +689,7 @@ export interface EmenuTableCheck {
   guest?: EmenuGuest;
   /** 能只填桌号时：核对的那一刻（门店系统的钟，ISO）；平板只填桌号下单时原样带回 seenAt（#332）。升级前的没有 */
   checkedAt?: string;
-  /** 只填桌号时，标记核对时已经结束的开台和换出记录。原样随 seenAt 传回，不依赖平板时钟。 */
+  /** 只填桌号时，标记核对时已结束的开台和换入、换出记录。原样随 seenAt 传回，不依赖平板时钟。 */
   tableRevision?: string;
 }
 

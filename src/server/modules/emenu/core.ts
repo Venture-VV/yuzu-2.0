@@ -658,14 +658,15 @@ export async function checkEmenuTable(db: Db, raw: unknown): Promise<EmenuTableC
 }
 
 /**
- * 清台与核对可能落在同一毫秒，等桌锁的操作也可能更早取到时间。以已经结束的开台和换出记录区分。
+ * 清台与核对可能落在同一毫秒，等桌锁的操作也可能更早取到时间。以已结束的开台和换入、换出记录区分。
  * 只开台不算换客（服务员可以先开）。核对时先取版本再读当前开台，下单时持桌锁复核。
  */
 async function buffetRevision(db: Db, tableId: number, checkedAt: string): Promise<string> {
   const [history] = await db`SELECT count(*) AS closed, max(id) AS last_closed,
-    (SELECT max(id) FROM table_session_moves WHERE from_table_id = ${tableId}) AS last_move
+    (SELECT max(id) FROM table_session_moves WHERE from_table_id = ${tableId}) AS last_move,
+    (SELECT max(id) FROM table_session_moves WHERE to_table_id = ${tableId}) AS last_arrival
     FROM table_sessions WHERE table_id = ${tableId} AND closed_at IS NOT NULL`;
-  return hashRequest([tableId, checkedAt, history!.closed, history!.lastClosed, history!.lastMove]);
+  return hashRequest([tableId, checkedAt, history!.closed, history!.lastClosed, history!.lastMove, history!.lastArrival]);
 }
 
 /** 这张桌在不在现在生效的自助餐区；在的话带上它现在开着的那一次开台（转挂账的不算，拼台时是先开的那一张） */
@@ -1009,11 +1010,12 @@ async function placeTableOrder(
 async function assertNotClearedSince(tx: Tx, deps: Deps, t: { id: number; name: string }, placedAt: Date, how: 'offline' | 'online') {
   // 旧平板只传时间，恰在同一毫秒时无法证明先后，请重新核对。断网补单仍按原来的严格大于判断。
   const after = how === 'online' ? tx`>=` : tx`>`;
+  const direction = how === 'online' ? tx`(from_table_id = ${t.id} OR to_table_id = ${t.id})` : tx`from_table_id = ${t.id}`;
   const [left] = await tx<{ at: Date; moved: boolean }[]>`
     SELECT at, moved FROM (
       SELECT closed_at AS at, false AS moved FROM table_sessions WHERE table_id = ${t.id} AND closed_at ${after} ${placedAt}
       UNION ALL
-      SELECT created_at AS at, true AS moved FROM table_session_moves WHERE from_table_id = ${t.id} AND created_at ${after} ${placedAt}
+      SELECT created_at AS at, true AS moved FROM table_session_moves WHERE ${direction} AND created_at ${after} ${placedAt}
     ) x ORDER BY at LIMIT 1`;
   if (!left) return;
   const tz = deps.config.timezone;
@@ -1021,7 +1023,7 @@ async function assertNotClearedSince(tx: Tx, deps: Deps, t: { id: number; name: 
   if (how === 'online') {
     throw conflict(
       'TABLE_TURNED_OVER',
-      `桌 ${t.name} ${clockIn(tz, new Date(left.at))} ${left.moved ? '换过台（客人换到别的桌了）' : '清过台'}，这一单是 ${clockIn(tz, placedAt)} 核对桌号时点的，没有记、没有发给厨房：还要的请重新输入桌号再点`,
+      `桌 ${t.name} ${clockIn(tz, new Date(left.at))} ${left.moved ? '换过台' : '清过台'}，这一单是 ${clockIn(tz, placedAt)} 核对桌号时点的，没有记、没有发给厨房：还要的请重新输入桌号再点`,
       { field: 'table' },
     );
   }
