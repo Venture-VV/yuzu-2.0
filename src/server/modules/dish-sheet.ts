@@ -3,7 +3,7 @@
 //
 //   · 导出：把现在散在各处的设置换算进表（第 8 节）——出餐时间看售卖餐段（只设了自定钟点的按重叠的餐段勾，列进「算不出来」）；
 //     出餐位置 = 这道菜限定的分区 ∩「分类在哪能点」里能点的，「其他包房」= 房态点单能点的（SM27：叫「其他包房」的分区合成这一列）；
-//     档口1 = 现在实际出到的档口（跟分组默认档口走的照它），档口2、3 = 同时出单档口；售价 = 默认档的价（几档不一样的列进「算不出来」）。
+//     档口1 = 菜自己配的档口（第 3 批起没有分组默认档口，SM8），档口2、3 = 同时出单档口；售价 = 默认档的价（几档不一样的列进「算不出来」）。
 //     只导在售的菜：表就是在卖的菜单（下架的、导入的草稿不在表里）；
 //   · 上传：先核对、列变更清单（只读），有一处问题整份不生效；确认后一次生效（新增、修改、表里没有的停售、重新上架，SM21），
 //     留一份上传前的样子，能整份退回上一份（SM9）；
@@ -82,7 +82,7 @@ import { parse } from '../lib/validate';
 import { buildWorkbook, colName, type WbCell, type WbSheet } from '../lib/xlsx';
 import { loadDiningRules } from './dining';
 import { saleWindowsOf } from './dining-v8139';
-import { groupStationOverrides, pinnedForStation } from './dining-v8224';
+import { materializeGroupStations } from './dining-v8224';
 import { lockZones } from './dining-zones';
 import { loadDishDrafts, writeDishDrafts } from './dish-drafts';
 import { loadDishLocations, saveDishLocations, writeDishLocations, type DishLocations } from './dish-locations';
@@ -116,9 +116,8 @@ interface DishNow {
   category: string;
   active: boolean;
   slot: DiningSlot;
-  /** 现在实际出到的档口（跟分组默认档口走的照它） */
+  /** 菜自己配的档口（出单只看它，SM8） */
   stationId: number;
-  ownStationId: number;
   coStations: { stationId: number; name: string; task: string }[];
   meals: MealPeriodKey[];
   /** 存着的售卖餐段（null = 不按餐段卖） */
@@ -182,8 +181,12 @@ const minutesOf = (w: { start: number; end: number }): [number, number][] =>
 const overlaps = (a: { start: number; end: number }, b: { start: number; end: number }) => minutesOf(a).some(([s1, e1]) => minutesOf(b).some(([s2, e2]) => s1 < e2 && s2 < e1));
 
 function inferStationOutlet(name: string, counts: Map<DiningOutlet, number> | undefined): DiningOutlet {
-  if (counts && counts.size) return [...counts].sort((a, b) => b[1] - a[1] || DINING_OUTLET_KEYS.indexOf(a[0]) - DINING_OUTLET_KEYS.indexOf(b[0]))[0]![0];
-  return stationOutletByName(name);
+  const byName = stationOutletByName(name);
+  if (!counts || !counts.size) return byName;
+  // 挂得一样多的几处里有名字指的那一处就照名字，没有就按餐厅、水吧、果吧的先后（测试会话 v8.4.190 体检指出原来平票时不看名字）
+  const top = Math.max(...counts.values());
+  const tied = DINING_OUTLET_KEYS.filter((k) => counts.get(k) === top);
+  return tied.includes(byName) ? byName : tied[0]!;
 }
 
 export async function loadSheetState(db: Db): Promise<SheetState> {
@@ -213,11 +216,10 @@ export async function loadSheetState(db: Db): Promise<SheetState> {
     WHERE NOT i.technician_required AND i.dish_deleted_at IS NULL
     ORDER BY i.id`;
   const ids = rows.map((r) => Number(r.id));
-  const [stationRows, zoneRows, codes, overrides, co, windows, limits, storedRooms, drafts, cellRows, roomCfg, locations] = await Promise.all([
+  const [stationRows, zoneRows, codes, co, windows, limits, storedRooms, drafts, cellRows, roomCfg, locations] = await Promise.all([
     db<{ id: number; name: string; active: boolean; outlet: string | null }[]>`SELECT id, name, active, outlet FROM kitchen_stations ORDER BY sort_order, id`,
     db<ZoneNow[]>`SELECT id, name, active, buffet FROM dining_zones WHERE store_id = ${currentStoreId()} ORDER BY sort_order, id`,
     skuCodesOf(db, 'service_item'),
-    groupStationOverrides(db, ids),
     printStationsOf(db, ids),
     saleWindowsOf(db, ids),
     loadDishZoneLimits(db),
@@ -246,7 +248,7 @@ export async function loadSheetState(db: Db): Promise<SheetState> {
   };
   const counts = new Map<number, Map<DiningOutlet, number>>();
   for (const r of rows) {
-    const sid = overrides.get(Number(r.id))?.id ?? Number(r.stationId);
+    const sid = Number(r.stationId);
     const m = counts.get(sid) ?? new Map<DiningOutlet, number>();
     const o = slotOfRow(r).outlet;
     m.set(o, (m.get(o) ?? 0) + 1);
@@ -321,8 +323,7 @@ export async function loadSheetState(db: Db): Promise<SheetState> {
       category: r.category,
       active: r.active,
       slot,
-      stationId: overrides.get(id)?.id ?? own,
-      ownStationId: own,
+      stationId: own,
       coStations: (co.get(id) ?? []).map((c) => ({ stationId: c.stationId, name: c.stationName, task: c.task })),
       meals,
       salePeriods: periods,
@@ -681,7 +682,7 @@ function planSheet(s: SheetState, rows: DishSheetRow[], opts: { actor: Actor; ex
     const main = r.station ? stationByName(r.station) : undefined;
     if (!r.station) bad('档口1 必填（主档口）');
     else if (!main) bad(`档口1「${r.station}」不是现在的档口`);
-    else if (!main.active && main.id !== cur?.stationId && main.id !== cur?.ownStationId) bad(`档口「${main.name}」已停用，请换一个`);
+    else if (!main.active && main.id !== cur?.stationId) bad(`档口「${main.name}」已停用，请换一个`);
     const coStations: { stationId: number; task: string }[] = [];
     for (const c of r.coStations) {
       const st = stationByName(c.name);
@@ -703,7 +704,9 @@ function planSheet(s: SheetState, rows: DishSheetRow[], opts: { actor: Actor; ex
       }
     }
     if (r.price === null && cur) bad('售价不能空着（新菜才能空着，先记成草稿）');
-    const outlet = main?.outlet ?? cur?.slot.outlet ?? 'restaurant';
+    // 出品口跟着档口1 所属的那一处（第 4.2 节）；档口1 没换的照这道菜原来的出品口（SM13 原来就这样挂着的照旧：
+    // 升级时档口按挂着的多数推算，少数几道原样导出再传回不能被挪到别处——餐厅的菜变成水吧的，点单、出餐全跟着变）
+    const outlet = cur && main && main.id === cur.stationId ? cur.slot.outlet : (main?.outlet ?? cur?.slot.outlet ?? 'restaurant');
     let group = r.group.trim();
     if (outlet === 'fruit') {
       if (group) notes.push({ row: r.row, name: label, message: `档口「${main?.name ?? ''}」属于果吧，果吧不分类，「分类」这一格不管` });
@@ -729,7 +732,7 @@ function planSheet(s: SheetState, rows: DishSheetRow[], opts: { actor: Actor; ex
       if (main && main.id !== cur.stationId) {
         write.station = true;
         details.push(`档口1 ${s.stations.find((x) => x.id === cur!.stationId)?.name ?? ''} → ${main.name}`);
-      } else if (main && main.id !== cur.ownStationId) write.station = true; // 跟分组默认档口走的：写成菜自己的（SM8：出单只看菜自己配的）
+      }
       const coNow = cur.coStations.map((c) => `${c.stationId}:${c.task}`).join(',');
       if (coNow !== coStations.map((c) => `${c.stationId}:${c.task}`).join(',')) {
         write.co = true;
@@ -977,6 +980,16 @@ export async function assertStationOutletFree(tx: Tx, stationId: number, to: Din
  */
 export async function convertDishLocationsAtStartup(sql: Sql, log: (msg: string) => void, onError: (msg: string, error: unknown) => void): Promise<void> {
   try {
+    // 第 3 批 3a（SM8）：分组默认档口落到菜上（菜全公司一套，一次就够；落了以后出单只看菜自己配的档口）
+    const done = await withTx(sql, async (tx) => {
+      await lockDishLedger(tx);
+      return materializeGroupStations(tx);
+    });
+    if (done) log(`分组默认档口：${done.moved} 道菜改成原来实际出到的档口，${done.drafts} 道导入的草稿算配好了档口（出单前后一样）`);
+  } catch (error) {
+    onError('分组默认档口落到菜上失败（这次启动起出单只看菜自己配的档口，下次启动再落）', error);
+  }
+  try {
     // 档口全公司一套：先在默认门店里把空着的档口写上属于哪一处（之后换算出餐位置、导出都照它）
     const filled = await withTx(sql, async (tx) => {
       await lockDishLedger(tx);
@@ -1085,7 +1098,7 @@ async function applyPlan(
       i.write.name ? tx`name = ${i.row.name},` : tx``,
       i.write.slot ? tx`dining_outlet = ${i.slot.outlet}, dining_group = ${i.slot.group},` : tx``,
       // 换了分类也要重算：分组默认档口跟着新分类，表里选的主档口才是实际出到的（Codex #589 P1）
-      i.write.station || i.write.slot ? tx`station_id = ${i.stationId}, station_pinned = ${await pinnedForStation(tx, i.slot, i.stationId)},` : tx``,
+      i.write.station ? tx`station_id = ${i.stationId},` : tx``,
       p.sorts.has(i.id) && p.sorts.get(i.id) !== cur.dishSort ? tx`dish_sort = ${p.sorts.get(i.id)!},` : tx``,
     ];
     if (i.write.name || i.write.slot || i.write.station || (p.sorts.has(i.id) && p.sorts.get(i.id) !== cur.dishSort)) {

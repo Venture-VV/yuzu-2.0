@@ -42,8 +42,7 @@ import {
   type MenuDish,
 } from '@shared/dining';
 import { MAX_DIRTY_ALERT_MINUTES } from '@shared/frontdesk-v8117';
-import { assertGroupsUnused, OutletGroupsInput, registerDiningV8139Routes, stationWindowsOf } from './dining-v8139';
-import { groupStationOverrides, pinnedForStation, registerDiningV8224Routes } from './dining-v8224';
+import { registerDiningV8139Routes, stationWindowsOf } from './dining-v8139';
 import { MAX_SERVICE_FEE_BP } from '@shared/table-charges';
 import { MAX_RETURN_WINDOW_MINUTES } from '@shared/dining-v8224';
 import { minuteOfDay } from '@shared/business-date';
@@ -101,7 +100,7 @@ export interface DiningClock {
 /**
  * 进厨房的菜品：餐饮功能开启、挂在启用的档口上的项目 → 档口（需要技师的项目不进厨房）。
  * 8.1.39：设了档口时段的，这一刻落在哪一段就到那一段的档口（那个档口停用了的照菜品自己的档口）；出品单记的就是这里给的档口。
- * 8.2.4：没单独设档口的菜，分组设了默认档口的按分组走（档口时段优先）
+ * 菜品 SKU 表第 3 批（SM8）：不再有分组默认档口，只看菜自己配的档口（升级时已落到菜上，dining-v8224.ts）
  */
 export async function kitchenStationsOf(db: Db, itemIds: number[], clock: DiningClock): Promise<Map<number, number>> {
   const unique = [...new Set(itemIds)];
@@ -117,11 +116,7 @@ export async function kitchenStationsOf(db: Db, itemIds: number[], clock: Dining
       )
     : new Map<number, DishStationWindow[]>();
   const minute = minuteOfDay(clock.at, clock.timeZone);
-  const byGroup = await groupStationOverrides(
-    db,
-    rows.map((r) => r.id),
-  );
-  return new Map(rows.map((r) => [r.id, stationAt(byGroup.get(r.id)?.id ?? r.stationId, windows.get(r.id), minute)]));
+  return new Map(rows.map((r) => [r.id, stationAt(r.stationId, windows.get(r.id), minute)]));
 }
 
 export interface DishLine {
@@ -435,21 +430,14 @@ export async function kitchenDishes(db: Db, today: string, clock?: DiningClock):
         { activeOnly: true },
       )
     : new Map<number, DishStationWindow[]>();
-  // 8.2.4：跟分组默认档口走的菜
-  const byGroup = await groupStationOverrides(
-    db,
-    rows.map((r) => r.id),
-  );
   // 8.1.17（BW10）：菜品表里排过的按排的先后（同一个小类挨在一起），没排过的在后面、照原来的顺序
   return rows.map(({ prices, diningOutlet, diningGroup, catalogCategory, saleWindows, salePeriods: rawPeriods, priceMode, ...r }) => {
     const slot = diningSlotOf({ outlet: diningOutlet, group: diningGroup, category: r.category, stationName: r.stationName }, outlets);
     // 8.1.39：此刻落在哪一段档口时段的，写那个档口
     const timed = minute === null ? undefined : windows.get(r.id)?.find((w) => inWindow(w, minute));
     // 8.1.17（BW5）：多档的菜带上各档的价，点单时弹出来选；只有一档的不带。价目表来的菜带上「餐段 → 分类」（重做第三批）
-    const grouped = byGroup.get(r.id);
     return {
       ...r,
-      ...(grouped ? { stationId: grouped.id, stationName: grouped.name } : {}),
       ...(timed ? { stationId: timed.stationId, stationName: timed.stationName ?? r.stationName } : {}),
       ...saleFields({ salePeriods: normalizeSalePeriods((rawPeriods ?? []).filter(isSalePeriod)), saleWindows }, rules.mealPeriods, minute),
       price: defaultPrice(prices),
@@ -935,8 +923,6 @@ const RulesInput = z.object({
   // 8.1.17（BW-2）：维修到点自动恢复、待清台多久算久了
   autoRestore: z.boolean(),
   dirtyAlertMinutes: z.number('分钟数必须是整数').int('分钟数必须是整数').min(1, '至少 1 分钟').max(MAX_DIRTY_ALERT_MINUTES, `最多 ${MAX_DIRTY_ALERT_MINUTES} 分钟`),
-  // 8.1.39（R4）：餐厅、水吧的小分类
-  outletGroups: OutletGroupsInput,
   // 8.2.4：门店的服务费默认、用在哪些桌；已结账的包房单多久以内能返台
   serviceFeeBp: z.number('服务费比例不正确').int('服务费比例不正确').min(0, '服务费比例不能是负数').max(MAX_SERVICE_FEE_BP, '服务费最多 30%'),
   serviceFeeScope: z.enum(['rooms', 'all'], '服务费用在哪些桌不正确'),
@@ -949,8 +935,6 @@ const RulesInput = z.object({
     .min(1, '至少 1 小时')
     .max(MAX_WATER_GIFT_HOURS, `最多 ${MAX_WATER_GIFT_HOURS} 小时`)
     .default(DEFAULT_DINING_RULES.waterGiftHours),
-  // 菜单配置第 3a 批（MC16）：餐厅点单必须填桌号
-  requireTable: z.boolean(),
   // 8.2.8：餐厅的餐段与裸票餐费（四段各一条，价钱 0 = 这一段不供餐）
   mealPeriods: z
     .array(
@@ -1007,8 +991,6 @@ export function registerDiningRoutes(app: FastifyInstance, deps: Deps) {
   const { sql } = deps;
   // 8.1.39（餐饮 B）：小分类名单、前台结账核对的只看餐饮
   registerDiningV8139Routes(app, deps);
-  // 8.2.4：菜单分组的默认档口、菜品「单独设档口」
-  registerDiningV8224Routes(app, deps);
 
   // 后台「餐饮 → 餐饮设置」：规则（店主；菜单配置第 1 批起「餐饮设置」也能改不碰钱的那些项）、出品档口与菜品的档口（管理价目或餐饮设置）
   app.get('/api/admin/dining', { preHandler: guardAny('settings.manage', 'catalog.manage', 'dining.settings') }, async () => diningAdmin(sql));
@@ -1019,7 +1001,7 @@ export function registerDiningRoutes(app: FastifyInstance, deps: Deps) {
       sql,
       'dining_rules',
       loadDiningRules,
-      async (before, tx) => {
+      async (before) => {
         const parsed = parse(RulesInput, { ...before, ...parse(RulesInput.partial(), req.body) });
         // 菜单配置第 1 批（MC24）：只有「餐饮设置」的人改到和钱有关的项一律拒绝（照存进来的值比，没改的照常带着）
         if (ownerOnly) {
@@ -1030,10 +1012,8 @@ export function registerDiningRoutes(app: FastifyInstance, deps: Deps) {
           const priced = mealPriceChanges(was.mealPeriods, parsed.mealPeriods);
           if (priced.length) throw forbidden(`${priced.map((k) => MEAL_PERIOD_LABELS[k]).join('、')}的餐费、单独卖只有能「修改经营规则设置」的人能改（起止时间可以改）`);
         }
-        // 8.1.39（R4）：删掉、改名的小分类还有菜在用的不让存
-        await assertGroupsUnused(tx, before, parsed);
-        // 8.2.4：分组默认档口在「档口与出品」里单独改，保存餐饮规则不动它
-        return { ...parsed, groupStations: before.groupStations };
+        // 菜品 SKU 表第 3 批：小分类只由菜品表定（第 4.2 节），「餐厅点单必须填桌号」换成按表点单以后一直要（SM17），保存餐饮规则不动这两样
+        return { ...before, ...parsed };
       },
       ctxOf(req),
     );
@@ -1150,9 +1130,7 @@ export function registerDiningRoutes(app: FastifyInstance, deps: Deps) {
       const stationChanged = rows.filter((r) => wantStation(r) !== undefined && r.stationId !== wantStation(r));
       for (const r of stationChanged) {
         const to = wantStation(r)!;
-        // 8.2.4：换到的不是分组的默认档口就记成「单独设」，是分组默认（或分组没设）的跟分组
-        const slot = diningSlotOf({ outlet: r.diningOutlet, group: r.diningGroup, category: r.category, stationName: stations.find((x) => x.id === to)?.name ?? null }, outlets);
-        await tx`UPDATE service_items SET station_id = ${to}, station_pinned = ${to === null ? false : await pinnedForStation(tx, slot, to)}, updated_at = now() WHERE id = ${r.id}`;
+        await tx`UPDATE service_items SET station_id = ${to}, updated_at = now() WHERE id = ${r.id}`;
       }
       if (stationChanged.length) {
         const name = (sid: number | null) => (sid === null ? '不进厨房' : stations.find((s) => s.id === sid)!.name);

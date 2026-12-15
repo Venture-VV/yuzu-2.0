@@ -38,7 +38,7 @@ export async function loadDishDrafts(db: Db): Promise<Map<number, DishDraftField
  * 读改写之前锁住这一行设置（菜品理顺第 4 批起价目表切换生效建菜也写这一项，不持「菜品维护」锁，两边都在这一行上排队；
  * 这一行总是最后锁：菜品维护 → 价目表 → 菜 → 这一行）。还没有这一行的先插一条空的再锁
  */
-export async function writeDishDrafts(tx: Tx, changes: ReadonlyMap<number, readonly DishDraftField[] | null>, staffId: number): Promise<void> {
+export async function writeDishDrafts(tx: Tx, changes: ReadonlyMap<number, readonly DishDraftField[] | null>, staffId: number | null): Promise<void> {
   if (changes.size === 0) return;
   await tx`INSERT INTO settings (key, value, updated_at, updated_by) VALUES (${DISH_DRAFTS_KEY}, '{}'::jsonb, now(), ${staffId}) ON CONFLICT (key) DO NOTHING`;
   await tx`SELECT key FROM settings WHERE key = ${DISH_DRAFTS_KEY} FOR UPDATE`;
@@ -81,9 +81,13 @@ export function effectiveDraft(
   });
 }
 
-/** 分组默认档口（dining_rules.groupStations；不引 dining.ts，后台价目也用这里） */
+/**
+ * 餐饮规则里还存着的分组默认档口（dining_rules.groupStations；不引 dining.ts，后台价目也用这里）。
+ * 菜品 SKU 表第 3 批 3a（SM8）起分组默认档口删掉：后台不能再设，下单不再按它出，升级时落到菜上并清掉（dining-v8224.ts）；
+ * 只剩价目表的零点菜品建菜、导入的草稿算不算配好档口还读它（只有没升级换算的旧数据才有），第 3c 批随零点菜品一起删
+ */
 export async function groupStationsNow(db: Db): Promise<Record<string, number>> {
-  return (await settingRow<Partial<DiningRules>>(db, 'dining_rules'))?.value?.groupStations ?? {};
+  return (await settingRow<Partial<DiningRules> & { groupStations?: Record<string, number> }>(db, 'dining_rules'))?.value?.groupStations ?? {};
 }
 
 /** 上架前（这道菜已锁住）：还缺东西的拒绝；不是草稿的什么都不查 */

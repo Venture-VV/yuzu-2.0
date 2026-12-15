@@ -607,6 +607,8 @@ export type AuditAction =
   | 'dish_sheet_uploaded'
   | 'dish_locations_converted'
   | 'kitchen_station_outlets_filled'
+  // 第 3 批 3a（SM8）：升级时分组默认档口落到菜上
+  | 'dish_group_stations_materialized'
   | 'dish_sheet_rolled_back'
   // 菜品理顺第 4d 批（docs/DISH_UNIFY.md 第 6 节，LS4）：同名菜确认合并
   | 'dishes_merged'

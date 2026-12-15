@@ -5,19 +5,19 @@
 // 价目表的零点菜品第 3 批删。
 // 维护权限按出品口分三项：没有某个出品口权限的看得到、改不了（按钮是灰的，写明原因；服务端照样逐项核对）。
 // 宽屏（平板、收银机）是一张表，窄屏（手持点单机）一道菜一张卡片，都不用横向滚动。
-// 8.1.17（BW10，docs/DISHES_V8117.md 第 6 节）：排序（DishSortDialog，点单页按这个排）；勾几道批量上架 / 下架；
+// 8.1.17（BW10，docs/DISHES_V8117.md 第 6 节）：勾几道批量上架 / 下架（排序、批量改档口餐段分区、同名菜合并在菜品 SKU 表第 3 批删掉：
+// 菜的先后就是表里行的先后，档口、餐段、位置改表里那一格再上传，SM15、SM12）；
 // 「删除」在编辑弹窗里（下架并从这张表拿掉，以前的订单不受影响）。
 // 菜品理顺第 1 批「列表干净」（店主 2026-12-13，docs/DISH_UNIFY.md 第 3 节，LS6、LS13）：删掉的菜不再列、不计数，没有「显示已删除」的勾，
 // 要恢复的在最底下「已删除的菜（N）」另开窗口；状态默认只看上架的，下架的在「下架」里看（这一页里刚上下架的那道留在原处，CY6）；
-// 能管价目的人（店主、店总）顶上有「要清理的菜（N）」（DishCleanupDialog）与「同名菜（N）」（DishTwinsDialog，菜品理顺第 4d 批 LS4）。
+// 能管价目的人（店主、店总）顶上有「要清理的菜（N）」（DishCleanupDialog）。
 // 8.1.16（Codex 审查 d12390f 的 P1）：上下架、改价、新增 / 编辑、导入没收到结果的进「结果待确认」（dishPendingStore.ts）：
 // 记在本机、列在菜品表上方，这道菜上同类的操作先不能再做，只能查回、按原内容重新提交或确认作废。
 
 import { useMemo, useState } from 'react';
-import { useNavigate } from 'react-router';
+import { Link, useLocation, useNavigate } from 'react-router';
 import {
   ArrowDownToLine,
-  ArrowUpDown,
   ArrowUpFromLine,
   Ban,
   CircleCheck,
@@ -30,12 +30,10 @@ import {
   Images,
   Infinity as InfinityIcon,
   ListChecks,
-  Merge,
   Lock,
   PencilLine,
   Plus,
   Search,
-  SlidersHorizontal,
   Tag,
   Trash2,
 } from 'lucide-react';
@@ -57,6 +55,7 @@ import {
 import { errorMessage, UncertainError } from '../../lib/api';
 import { useCan, useSession } from '../../lib/session';
 import { cn, downloadUrl, uuid } from '../../lib/utils';
+import { readDishManageParams } from '../../components/DishManageLink';
 import { EmptyState } from '../../components/EmptyState';
 import { LoadFailed } from '../../components/LoadFailed';
 import { Money } from '../../components/Money';
@@ -71,12 +70,9 @@ import { DishPriceDialog, PriceHistoryDialog } from './DishPriceDialog';
 import { sendDishOp, stateBlockerOf, useDishPending } from './dishPendingStore';
 import type { DishCostRow } from '@shared/dish-cost';
 import { useDishCosts, useDishes, useRefreshDishes } from './dishQueries';
-import { DishBulkFieldsDialog } from './DishBulkFieldsDialog';
 import { DishCostText, needsRecipe } from './DishCost';
-import { DishSortDialog } from './DishSortDialog';
 import { DishSheetDialog } from './DishSheetDialog';
 import { DeletedDishesDialog, DishCleanupDialog, useDishCleanup } from './DishCleanupDialog';
-import { DishTwinsDialog, useDishTwins } from './DishTwinsDialog';
 import { OutletFilter, SlotBadge } from './slots';
 import { useStableOrder } from './stableOrder';
 
@@ -105,7 +101,11 @@ export function DishesTab() {
   const toast = useToast();
   const refresh = useRefreshDishes();
   const board = useDishes();
-  const [q, setQ] = useState('');
+  // 别处「去菜品管理改」跳来的（第 3.1 节）：按 q 筛好、打开 dish 那一道，顶上「← 回到 ‹从哪来›」
+  const here = useLocation();
+  const jump = useMemo(() => readDishManageParams(here.search), [here.search]);
+  const [q, setQ] = useState(() => jump.q);
+  const [jumpOpened, setJumpOpened] = useState<number | null>(null);
   const [outlet, setOutlet] = useState<DiningOutlet | null>(null);
   // 列表只列在用的（LS13）：默认只看上架的
   const [status, setStatus] = useState<DishStatusFilter>('on');
@@ -118,7 +118,6 @@ export function DishesTab() {
   };
   const [deletedOpen, setDeletedOpen] = useState(false);
   const [cleanupOpen, setCleanupOpen] = useState(false);
-  const [twinsOpen, setTwinsOpen] = useState(false);
   /** 编辑哪一道（'new' 为新增） */
   const [editing, setEditing] = useState<DishRow | 'new' | null>(null);
   // 菜品 SKU 表（店主 2026-12-14）：上传、退回上一份
@@ -131,7 +130,6 @@ export function DishesTab() {
   /** 多选（店主 2026-12-11，CY5）：顶栏点「多选」才出勾选框与批量上下架；批量做完留在多选里 */
   const [multi, setMulti] = useState(false);
   const [bulkBusy, setBulkBusy] = useState<'on' | 'off' | null>(null);
-  const [sorting, setSorting] = useState(false);
   const [deleting, setDeleting] = useState<DishRow | null>(null);
   const pending = useDishPending();
   /** 8.1.41：成本卡与毛利；「只看没有成本卡的」 */
@@ -140,7 +138,6 @@ export function DishesTab() {
   /** 菜单配置第 1 批（MC18）：逐道菜改档口的卡去掉以后，在这里筛出档口停用了的菜（下单进不了能用的厨房屏） */
   const [stationOffOnly, setStationOffOnly] = useState(false);
   /** 菜品理顺第 3c 批：批量改档口、售卖餐段、能点的分区；只看缺图文、没上平板的 */
-  const [bulkFieldsOpen, setBulkFieldsOpen] = useState(false);
   const [lack, setLack] = useState<Lack | ''>('');
 
   const mine = DINING_OUTLET_KEYS.filter((o) => can(DISH_OUTLET_PERMISSIONS[o]));
@@ -148,13 +145,11 @@ export function DishesTab() {
   // 要清理的菜（LS12）：只给能管价目的人（店主、店总），与服务端同一项权限
   const canCleanup = can('catalog.manage');
   const cleanupCount = useDishCleanup(canCleanup).data?.rows.length ?? 0;
-  const twinsData = useDishTwins(canCleanup).data;
-  const twinsCount = (twinsData?.groups.length ?? 0) + (twinsData?.differentPrice.length ?? 0);
   const canEdit = (d: DishRow) => mine.includes(d.outlet);
   // 平板图文（店主 2026-12-14 MU3）：搬到 Design → 电子菜单 → 菜品图文，「图文」跳过去、打开这道菜；要有「维护电子菜单」
   const canMedia = can('emenu.manage');
   const mediaable = (_d: DishRow) => canMedia;
-  // 上下架以后这一道留在原处、页面不跳（CY6）：这一页开着时按第一次取到的先后排，排序、导入以后重排
+  // 上下架以后这一道留在原处、页面不跳（CY6）：这一页开着时按第一次取到的先后排，上传菜品表以后重排（表里行的先后）
   const { rows: everything, rebase } = useStableOrder(board.data?.dishes ?? NO_DISHES, !!board.data);
   // 删除了的不算在表里，也不列（LS6）：要恢复的在最底下「已删除的菜」里
   const all = useMemo(() => everything.filter((d) => !d.deleted), [everything]);
@@ -321,10 +316,7 @@ export function DishesTab() {
   };
   // 弹窗开着的那一笔在弹窗里处理，菜品表上方不重复列（也免得两处同时自动查回）
   const inDialog = (op: (typeof pending)[number]) =>
-    (op.type === 'price' && pricing?.id === op.itemId) ||
-    (op.type === 'update' && editing !== null && editing !== 'new' && editing.id === op.itemId) ||
-    (op.type === 'create' && editing === 'new') ||
-    (op.type === 'sort' && sorting);
+    (op.type === 'price' && pricing?.id === op.itemId) || (op.type === 'update' && editing !== null && editing !== 'new' && editing.id === op.itemId) || (op.type === 'create' && editing === 'new');
   const listed = pending.filter((op) => !inDialog(op));
 
   if (board.isPending) {
@@ -346,6 +338,11 @@ export function DishesTab() {
   }
   const data = board.data!;
   const lockedOutlets = DINING_OUTLET_KEYS.filter((o) => !mine.includes(o));
+  if (jump.dish !== null && jumpOpened !== jump.dish) {
+    setJumpOpened(jump.dish);
+    const target = all.find((d) => d.id === jump.dish);
+    if (target) setEditing(target);
+  }
 
   return (
     <div className="mx-auto max-w-[1480px] space-y-4 p-3 sm:p-5 md:p-7" data-testid="dishes">
@@ -364,20 +361,10 @@ export function DishesTab() {
           下架了的旧菜、价目表里停用了的条目：看一眼最近有没有卖过，勾上成批删掉，各处列表就不再列它们；以前的账单照旧。
         </Notice>
       )}
-      {canCleanup && twinsCount > 0 && (
-        <Notice
-          tone="info"
-          icon={<Merge className="size-4" />}
-          title={`同名菜（${twinsCount}）`}
-          action={
-            <Button size="sm" className="min-h-11" onClick={() => setTwinsOpen(true)} data-testid="dishes-twins-open">
-              打开看看
-            </Button>
-          }
-          data-testid="dishes-twins"
-        >
-          以前价目表分节写，同一道菜建成了几道。同名同价的看过点确认合成一道；同名不同价的建议改名区分。
-        </Notice>
+      {jump.back && (
+        <Link to={jump.back.to} className="tap relative inline-flex items-center text-[13px] font-semibold text-pine hover:underline" data-testid="dishes-jump-back">
+          ← 回到{jump.back.from}
+        </Link>
       )}
       <DishMediaMovedNotice />
       <Card className="space-y-3 p-4">
@@ -408,11 +395,6 @@ export function DishesTab() {
             <Button className="min-h-11" icon={<History className="size-4" />} onClick={() => setHistoryOpen(true)} data-testid="dishes-history">
               改价记录
             </Button>
-            {mine.length > 0 && (
-              <Button className="min-h-11" icon={<ArrowUpDown className="size-4" />} onClick={() => setSorting(true)} data-testid="dishes-sort">
-                排序
-              </Button>
-            )}
             {mine.length > 0 && (
               <Button
                 className={cn('min-h-11', multi && 'border-pine/40 bg-pine-tint text-pine')}
@@ -489,17 +471,7 @@ export function DishesTab() {
             >
               批量下架
             </Button>
-            <Button
-              size="sm"
-              className="min-h-11"
-              icon={<SlidersHorizontal className="size-4" />}
-              disabled={!!bulkBusy || picked.length === 0}
-              onClick={() => setBulkFieldsOpen(true)}
-              data-testid="dishes-bulk-fields"
-            >
-              批量改档口、餐段、分区
-            </Button>
-            {picked.length === 0 && <span className="text-[12.5px] text-ink-3">勾上下面的菜，或点「全选」，再批量上架、下架，或一次改档口、售卖餐段、能点的分区</span>}
+            {picked.length === 0 && <span className="text-[12.5px] text-ink-3">勾上下面的菜，或点「全选」，再批量上架、下架</span>}
             <Button size="sm" variant="ghost" className="min-h-11 sm:ml-auto" disabled={!!bulkBusy} onClick={exitMulti} data-testid="dishes-bulk-clear">
               退出多选
             </Button>
@@ -599,7 +571,6 @@ export function DishesTab() {
         onRestore={(d) => void restore(d)}
       />
       {canCleanup && <DishCleanupDialog open={cleanupOpen} onClose={() => setCleanupOpen(false)} onDone={refresh} />}
-      {canCleanup && <DishTwinsDialog open={twinsOpen} onClose={() => setTwinsOpen(false)} onDone={refresh} />}
 
       <DishEditor
         target={editing}
@@ -629,7 +600,7 @@ export function DishesTab() {
         }}
       />
       <PriceHistoryDialog open={historyOpen} onClose={() => setHistoryOpen(false)} />
-      {(can('catalog.manage') || can('dish.import')) && <DishSheetDialog open={sheetOpen} onClose={() => setSheetOpen(false)} onDone={refresh} />}
+      {(can('catalog.manage') || can('dish.import')) && <DishSheetDialog open={sheetOpen} onClose={() => setSheetOpen(false)} onDone={() => void refresh().then(rebase)} />}
       <Dialog
         open={deleting !== null}
         onClose={() => setDeleting(null)}
@@ -661,35 +632,6 @@ export function DishesTab() {
           <p className="text-[13px] text-ink-3">这道菜现在没被别的菜当加料、也不在套餐里。</p>
         )}
       </Dialog>
-      <DishBulkFieldsDialog
-        open={bulkFieldsOpen}
-        dishes={picked}
-        board={data}
-        onClose={() => setBulkFieldsOpen(false)}
-        onRejected={refresh}
-        onSaved={(changed) => {
-          setBulkFieldsOpen(false);
-          setSelected(new Set());
-          refresh();
-          toast({
-            tone: 'success',
-            title: `已改 ${changed} 道`,
-            body: changed < picked.length ? `另外 ${picked.length - changed} 道本来就是这样的。` : '点单页、厨房屏马上按新的走。',
-          });
-        }}
-      />
-      <DishSortDialog
-        open={sorting}
-        dishes={everything}
-        outlets={mine}
-        onClose={() => setSorting(false)}
-        onRejected={refresh}
-        onSaved={(label) => {
-          setSorting(false);
-          void refresh().then(rebase);
-          toast({ tone: 'success', title: `「${label}」已排好`, body: '点单页的菜单马上按这个先后。' });
-        }}
-      />
     </div>
   );
 }

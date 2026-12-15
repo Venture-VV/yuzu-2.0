@@ -14,12 +14,11 @@ import { z } from 'zod';
 import { MAX_DISH_NOTE, diningSlotOf } from '@shared/dining';
 import { roomsAllowed } from '@shared/dish-locations';
 import { loadDiningOutlets } from './dining-v8139';
-import { loadDishLocations, sheetRulesOn } from './dish-locations';
+import { loadDishLocations } from './dish-locations';
 import { MAX_ORDER_NOTE } from '@shared/dining-v8115';
 import {
   effectiveOrderSwitches,
   type OrderSwitch,
-  MAX_ROOM_ORDER_CATEGORIES,
   MAX_ROOM_ORDER_LINES,
   MAX_ROOM_ORDER_QUANTITY,
   ROOM_ORDER_HISTORY_LIMIT,
@@ -30,7 +29,6 @@ import {
   parseRoomKey,
   roomOrderCategoryOf,
   type RoomOrderConfig,
-  type RoomOrderConfigAdmin,
   type RoomOrderHistory,
   type RoomOrderOutlet,
   type RoomOrderResult,
@@ -39,9 +37,8 @@ import {
 } from '@shared/room-orders';
 import type { FrontdeskOpLookup } from '@shared/frontdesk';
 import { ROOM_BUSINESS_TYPE } from '@shared/spaces';
-import type { Db, Tx } from '../db';
-import { guard, guardAny } from '../auth/guard';
-import { writeAudit } from '../lib/audit';
+import type { Db } from '../db';
+import { guardAny } from '../auth/guard';
 import { ctxOf, type Actor, type Deps, type OpContext } from '../lib/context';
 import { can } from '@shared/permissions';
 import { AppError, conflict, forbidden, notFound, unprocessable } from '../lib/errors';
@@ -50,10 +47,10 @@ import { currentStoreId } from '../lib/store-context';
 import { parse } from '../lib/validate';
 import { assertOrderOutlets } from './dining-order-v8115';
 import { DishLineFields } from './dish-lines';
-import { diningMenu, kitchenDishes } from './dining';
+import { diningMenu } from './dining';
 import type { DiningMenu } from '@shared/dining';
 import { PostInput, postChargesTx } from './frontdesk/bills';
-import { businessDate, hashRequest, runIdempotent } from './frontdesk/common';
+import { hashRequest, runIdempotent } from './frontdesk/common';
 import { currentGuestOfSpace } from './room-state';
 
 type RoomRef = { spaceId: number } | { roomId: number };
@@ -76,19 +73,6 @@ const OrderBody = z.object({
   orderNote: z.string().trim().max(MAX_ORDER_NOTE, `整单备注最多 ${MAX_ORDER_NOTE} 字`).optional(),
   /** 店员确认时看到的合计：与服务端按现在的价格算的不一致时拒绝（价格刚改过） */
   expectedTotal: z.number().int().min(0),
-});
-
-const ConfigBody = z.object({
-  outlets: z.object(
-    Object.fromEntries(
-      ROOM_ORDER_OUTLETS.map((o) => [
-        o,
-        z.object({
-          categories: z.array(z.string().trim().min(1).max(32)).max(MAX_ROOM_ORDER_CATEGORIES).nullable(),
-        }),
-      ]),
-    ) as Record<RoomOrderOutlet, z.ZodObject<{ categories: z.ZodNullable<z.ZodArray<z.ZodString>> }>>,
-  ),
 });
 
 // ───────────────────────── 房间与客人 ─────────────────────────
@@ -157,6 +141,7 @@ async function currentVisitIds(db: Db, ref: RoomRef): Promise<number[]> {
 
 // ───────────────────────── 配置 ─────────────────────────
 
+/** 还没换算的门店兜底用（菜品 SKU 表第 3 批删掉了维护页与读写接口，换成表里「其他包房」那一列，SM4） */
 export async function roomOrderConfig(db: Db): Promise<RoomOrderConfig> {
   const rows = await db<{ outlet: string; categories: string[] | null; updatedAt: string; updatedBy: string | null }[]>`
     SELECT o.outlet, o.categories, o.updated_at, s.display_name AS updated_by
@@ -179,41 +164,6 @@ async function roomOrderMenu(db: Db, deps: Deps, actor: Actor): Promise<DiningMe
     return allowed === null || allowed.includes(roomOrderCategoryOf(d));
   });
   return { ...menu, dishes };
-}
-
-async function roomOrderConfigAdmin(db: Db, deps: Deps): Promise<RoomOrderConfigAdmin> {
-  const today = await businessDate(db as Tx, deps, new Date());
-  const dishes = await kitchenDishes(db, today);
-  const available = Object.fromEntries(
-    ROOM_ORDER_OUTLETS.map((o) => [o, [...new Set(dishes.filter((d) => d.outlet === o).map(roomOrderCategoryOf))].sort((a, b) => a.localeCompare(b, 'zh-CN'))]),
-  ) as RoomOrderConfigAdmin['available'];
-  return { ...(await roomOrderConfig(db)), available };
-}
-
-async function saveRoomOrderConfig(deps: Deps, raw: unknown, ctx: OpContext): Promise<RoomOrderConfigAdmin> {
-  const body = parse(ConfigBody, raw);
-  if (await sheetRulesOn(deps.sql)) {
-    throw conflict('ROOM_ORDER_CONFIG_GONE', '已按菜品表点单：房态点单能点哪些菜看菜品表「其他包房」那一列，请在「菜品管理 → 菜品表」里改');
-  }
-  await deps.sql.begin(async (tx) => {
-    // 按出品口的固定顺序（水吧、果吧）写，两个人同时保存时按同一顺序排队
-    for (const outlet of ROOM_ORDER_OUTLETS) {
-      const list = body.outlets[outlet].categories;
-      const categories = list === null ? null : [...new Set(list)];
-      await tx`
-        INSERT INTO room_order_outlets (outlet, categories, updated_by, updated_at) VALUES (${outlet}, ${categories}, ${ctx.actor.id}, now())
-        ON CONFLICT (store_id, outlet) DO UPDATE SET categories = EXCLUDED.categories, updated_by = EXCLUDED.updated_by, updated_at = EXCLUDED.updated_at`;
-    }
-    await writeAudit(tx, {
-      staffId: ctx.actor.id,
-      action: 'settings_updated',
-      targetType: 'room_order_outlets',
-      targetId: 'room_order_outlets',
-      detail: { key: 'room_order_outlets', outlets: body.outlets },
-      ip: ctx.ip,
-    });
-  });
-  return roomOrderConfigAdmin(deps.sql, deps);
 }
 
 // ───────────────────────── 下单 ─────────────────────────
@@ -444,7 +394,6 @@ export function registerRoomOrderRoutes(app: FastifyInstance, deps: Deps) {
   const read = guardAny('dining.orderWater', 'dining.orderFruit', 'room.operate', 'technician.dispatch', 'frontdesk.checkout');
   const roomKey = (req: { params: unknown }) => parse(z.object({ id: z.string().max(24) }), req.params).id;
 
-  app.get('/api/room-center/order-config', { preHandler: order }, async () => roomOrderConfig(sql));
   app.get('/api/room-center/order-menu', { preHandler: order }, async (req) => roomOrderMenu(sql, deps, req.actor));
 
   // 「结果待确认」的查回与确认作废：按出品口——只认这个出品口的房态点单编号，要这个出品口的下单权限（Codex 安全审查 404eb2f）；
@@ -490,6 +439,4 @@ export function registerRoomOrderRoutes(app: FastifyInstance, deps: Deps) {
   app.post('/api/room-center/rooms/:id/orders', { preHandler: order }, async (req) => placeRoomOrder(deps, roomKey(req), req.body, ctxOf(req)));
 
   // 菜单配置第 1 批（MC24）：这张卡在「餐饮设置」页上，只开了「餐饮设置」的人看得到（只读，卡上写「只有店主能改」）；改照旧只有店主
-  app.get('/api/admin/room-order-config', { preHandler: guardAny('settings.manage', 'catalog.manage', 'dining.settings') }, async () => roomOrderConfigAdmin(sql, deps));
-  app.put('/api/admin/room-order-config', { preHandler: guard('settings.manage') }, async (req) => saveRoomOrderConfig(deps, req.body, ctxOf(req)));
 }
