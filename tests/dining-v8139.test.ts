@@ -3,7 +3,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createStaff } from '../src/server/modules/staff';
-import { api, login, PASSWORD, setup, type TestContext } from './helpers';
+import { api, login, mapItems, PASSWORD, setup, type TestContext } from './helpers';
 
 let ctx: TestContext;
 let boss: string;
@@ -45,8 +45,10 @@ beforeAll(async () => {
     const c = await api(ctx.app, ctx.owner, 'POST', '/api/items', { name, category, price });
     item[name] = c.body.items.find((i: { name: string }) => i.name === name).id;
   }
-  const set = await api(ctx.app, boss, 'PUT', '/api/admin/dining/items', { items: Object.values(item).map((id) => ({ id, stationId: station })) });
-  expect(set.status, JSON.stringify(set.body)).toBe(200);
+  await mapItems(
+    ctx,
+    Object.values(item).map((id) => ({ id, stationId: station })),
+  );
   expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/rules', { enabled: true, tablesEnabled: true })).status).toBe(200);
   expect((await api(ctx.app, ctx.owner, 'POST', '/api/frontdesk/tags/batch', { prefix: 'K', from: 1, to: 40, width: 3, zone: 'male' })).status).toBe(200);
   for (const name of ['A1', '包1']) {

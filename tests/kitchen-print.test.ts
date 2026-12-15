@@ -8,7 +8,7 @@ import { checkDevicesOnce, resumeWaitingJobs, waitForDeviceJobs } from '../src/s
 import { dispatchKitchenTickets, kitchenPrintAlerts } from '../src/server/modules/kitchen-print';
 import { startMockPrinter, type MockPrinter } from '../src/server/devices/mock-printer';
 import { createStaff } from '../src/server/modules/staff';
-import { api, login, PASSWORD, setup, type TestContext } from './helpers';
+import { api, login, mapItems, PASSWORD, setup, type TestContext } from './helpers';
 
 let ctx: TestContext;
 let cook: string;
@@ -130,14 +130,11 @@ describe('后台：档口配出单打印机', () => {
     const bad = await api(ctx.app, ctx.owner, 'PUT', `/api/admin/dining/stations/${station['水吧']}`, { name: '水吧', sortOrder: 0, active: true, printerDeviceId: label.body.id });
     expect(bad.body.error.code).toBe('DEVICE_UNSUPPORTED');
     expect((await api(ctx.app, ctx.owner, 'PUT', `/api/admin/dining/stations/${station['水吧']}`, { name: '水吧', sortOrder: 0, active: true, printerDeviceId: 999999 })).status).toBe(404);
-    const mapped = await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/items', {
-      items: [
-        { id: item['宫保鸡丁'], stationId: station['中厨'] },
-        { id: item['黑椒牛排'], stationId: station['西厨'] },
-        { id: item['柠檬茶'], stationId: station['水吧'] },
-      ],
-    });
-    expect(mapped.status).toBe(200);
+    await mapItems(ctx, [
+      { id: item['宫保鸡丁']!, stationId: station['中厨'] },
+      { id: item['黑椒牛排']!, stationId: station['西厨'] },
+      { id: item['柠檬茶']!, stationId: station['水吧'] },
+    ]);
   });
 });
 

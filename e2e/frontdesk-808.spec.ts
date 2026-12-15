@@ -12,6 +12,7 @@ import { randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
 import type { ClockroomBoard } from '../src/shared/clockroom';
 import type { DiningAdmin } from '../src/shared/dining';
+import { ensureDish } from './dish-fixture';
 import { passPortal } from './portal';
 
 const PASSWORD = 'yuzu2026';
@@ -83,16 +84,6 @@ async function clearGuests(page: Page, label: string) {
   for (const t of board.tags.filter((x) => x.visit?.guestLabel === label)) await clearVisit(page, t.visit!.id, 'E2E：收掉上次留下的');
 }
 
-async function ensureItem(page: Page, body: { name: string; category: string; price: number }) {
-  type Items = { items: { id: number; name: string; active: boolean }[] };
-  let item = (await getJson<Items>(page, '/api/catalog?all=1')).items.find((i) => i.name === body.name);
-  if (!item || !item.active) {
-    await (item ? send(page, 'put', `/api/items/${item.id}`, { ...body, active: true }) : send(page, 'post', '/api/items', body));
-    item = (await getJson<Items>(page, '/api/catalog?all=1')).items.find((i) => i.name === body.name)!;
-  }
-  return item.id;
-}
-
 test.describe('8.0.8 前台整改', () => {
   test.skip(({ viewport }) => (viewport?.width ?? 0) < 1280, '会改规则的流程只在门店电脑尺寸执行一次');
   test.setTimeout(240_000);
@@ -106,20 +97,14 @@ test.describe('8.0.8 前台整改', () => {
     // 收尾恢复成开始时的样子：同一组里排在后面的用例（如 frontdesk-v8223 的点单页）要餐饮开着
     const { enabled, trackServed, warnMinutes, tablesEnabled, voidFreeCents } = (await getJson<DiningAdmin>(page, '/api/admin/dining')).rules;
     try {
-      const juiceId = await ensureItem(page, JUICE);
-      const seafoodId = await ensureItem(page, SEAFOOD);
       let admin = await getJson<DiningAdmin>(page, '/api/admin/dining');
       const st = admin.stations.find((s) => s.name === STATION);
       if (!st) admin = await send<DiningAdmin>(page, 'post', '/api/admin/dining/stations', { name: STATION });
       else if (!st.active) admin = await send<DiningAdmin>(page, 'put', `/api/admin/dining/stations/${st.id}`, { name: STATION, sortOrder: st.sortOrder, active: true });
       const stationId = admin.stations.find((s) => s.name === STATION)!.id;
-      // 8.1.7：台账按点单分类筛——果汁归果吧、海鲜归餐厅 · 餐饮
-      await send(page, 'put', '/api/admin/dining/items', {
-        items: [
-          { id: juiceId, stationId, slot: 'fruit' },
-          { id: seafoodId, stationId, slot: 'restaurant:餐饮' },
-        ],
-      });
+      // 8.1.7：台账按点单分类筛——果汁归果吧、海鲜归餐厅 · 餐饮（菜在菜品管理里建）
+      const juiceId = await ensureDish(page.request, { ...JUICE, stationId, slot: 'fruit' });
+      const seafoodId = await ensureDish(page.request, { ...SEAFOOD, stationId, slot: 'restaurant:餐饮' });
       await send(page, 'put', '/api/admin/dining/rules', { enabled: true, trackServed: true, warnMinutes: 15, tablesEnabled: false, voidFreeCents: 5000 });
       await clearGuests(page, LABEL);
       // 店主替客人点了两道（不是服务员自己点的，服务员不能按「本人 15 分钟内」退）

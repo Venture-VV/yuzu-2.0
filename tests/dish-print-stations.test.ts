@@ -13,7 +13,7 @@ import type { DishRow, DishesBoard } from '../src/shared/dishes';
 import { checkDevicesOnce, waitForDeviceJobs } from '../src/server/modules/devices';
 import { dispatchKitchenTickets } from '../src/server/modules/kitchen-print';
 import { startMockPrinter, type MockPrinter } from '../src/server/devices/mock-printer';
-import { api, setup, type TestContext } from './helpers';
+import { api, mapItems, setup, type TestContext } from './helpers';
 
 let ctx: TestContext;
 let tagNo = 0;
@@ -134,11 +134,11 @@ beforeAll(async () => {
     item[name] = r.body.items.find((i: { name: string }) => i.name === name).id;
   }
   const items = [
-    { id: item['烤鸭'], stationId: station['烤炉'] },
-    { id: item['宫保鸡丁'], stationId: station['炒锅'] },
-    { id: item['红烧肉'], stationId: station['中厨'] },
+    { id: item['烤鸭']!, stationId: station['烤炉'] },
+    { id: item['宫保鸡丁']!, stationId: station['炒锅'] },
+    { id: item['红烧肉']!, stationId: station['中厨'] },
   ];
-  expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/items', { items })).status).toBe(200);
+  await mapItems(ctx, items);
   expect((await putStation('停用', { active: false })).status).toBe(200);
   const t = await api(ctx.app, ctx.owner, 'POST', '/api/admin/dining/tables', { name: 'A1', area: '散桌' });
   expect(t.status, JSON.stringify(t.body)).toBe(200);

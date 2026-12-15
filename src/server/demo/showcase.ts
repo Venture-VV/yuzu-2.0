@@ -66,9 +66,10 @@ const TECHS = [
 ];
 const TECH_ITEM = { name: '演示足疗 60 分钟', category: '足疗', price: 19800, durationMinutes: 60 };
 const STATIONS = ['演示厨房', '演示水吧'];
+/** 菜品 SKU 表第 3 批 3e 起走菜品管理的接口建（旧的挂档口接口删了），点单分类照以前挂档口时的默认归法写明 */
 const DISHES = [
-  { name: '演示简餐', category: '餐饮', price: 4800, station: '演示厨房' },
-  { name: '演示果汁', category: '餐饮', price: 2200, station: '演示水吧' },
+  { name: '演示简餐', category: '餐饮', price: 4800, station: '演示厨房', slot: 'restaurant:餐饮' },
+  { name: '演示果汁', category: '餐饮', price: 2200, station: '演示水吧', slot: 'water:手作饮料' },
 ];
 const TABLE = { name: '演示1号桌', area: '样例派对区', seats: 4 };
 /**
@@ -467,14 +468,8 @@ export async function seedShowcaseDemo(sql: Sql, config: AppConfig): Promise<Sho
       await owner('POST', '/api/items', { ...TECH_ITEM, technicianRequired: true });
       done.push(`项目「${TECH_ITEM.name}」（需要技师）`);
     }
-    for (const d of DISHES) {
-      if (!(await itemQuery(d.name))[0]) {
-        await owner('POST', '/api/items', { name: d.name, category: d.category, price: d.price });
-        done.push(`菜品「${d.name}」`);
-      }
-    }
 
-    // ── 餐饮：出品档口、菜品进档口、桌台 ──
+    // ── 餐饮：出品档口、菜品（菜品管理的接口）、桌台 ──
     const stations: Record<string, number> = {};
     for (const name of STATIONS) {
       const find = () => sql<{ id: number }[]>`SELECT id FROM kitchen_stations WHERE name = ${name} ORDER BY id LIMIT 1`;
@@ -484,14 +479,17 @@ export async function seedShowcaseDemo(sql: Sql, config: AppConfig): Promise<Sho
       }
       stations[name] = await idOf(sql, find());
     }
-    const toStation = [];
     for (const d of DISHES) {
       const [item] = await itemQuery(d.name);
-      if (item!.stationId === null) toStation.push({ id: Number(item!.id), stationId: stations[d.station]! });
-    }
-    if (toStation.length) {
-      await owner('PUT', '/api/admin/dining/items', { items: toStation });
-      done.push(`菜品进档口（${toStation.length} 道）`);
+      if (!item) {
+        await owner('POST', '/api/dining/dishes', { clientKey: randomUUID(), name: d.name, category: d.category, slot: d.slot, stationId: stations[d.station], prices: { standard: d.price } });
+        done.push(`菜品「${d.name}」`);
+      } else if (item.stationId === null) {
+        // 3e 以前的演示场景先在价目里建、再挂档口：上次在两步之间中途退出、还没挂上的，照当时的做法补挂（旧接口删了，直接写）
+        const [outlet, group] = d.slot.split(':') as [string, string];
+        await sql`UPDATE service_items SET station_id = ${stations[d.station]!}, dining_outlet = ${outlet}, dining_group = ${group}, updated_at = now() WHERE id = ${item.id}`;
+        done.push(`菜品「${d.name}」补挂档口（上次中途退出时没来得及挂）`);
+      }
     }
     const tableQuery = () => sql<{ id: number }[]>`SELECT id FROM dining_tables WHERE name = ${TABLE.name} ORDER BY id LIMIT 1`;
     if (!(await tableQuery())[0]) {

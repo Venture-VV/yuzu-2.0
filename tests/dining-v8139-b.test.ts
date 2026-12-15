@@ -152,10 +152,6 @@ describe('菜单小分类（R4）', () => {
     expect((await api(ctx.app, ctx.clerk, 'GET', '/api/dining/outlets')).body.outlets[0].groups).toEqual(['点心', '中餐', '烧腊', '餐饮', '酒水']);
     expect((await update(await dishOf('早茶虾饺'), { slot: 'restaurant:点心' })).status).toBe(200);
     expect((await menu()).dishes.find((x) => x.name === '早茶虾饺')).toMatchObject({ outlet: 'restaurant', group: '点心' });
-    // 后台「出品档口与菜品」的批量设分类也按名单
-    const bad = await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/items', { items: [{ id: d.id, slot: 'restaurant:粤菜' }] });
-    expect(bad.body.error.code).toBe('DINING_SLOT_UNKNOWN');
-    expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/items', { items: [{ id: (await dishOf('砂锅粥')).id, slot: 'restaurant:中餐' }] })).status).toBe(200);
   });
 
   it('保存餐饮规则不动小分类：带着别的名单来也照旧（餐饮设置里的编辑删掉了）', async () => {

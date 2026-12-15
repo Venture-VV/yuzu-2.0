@@ -5,7 +5,7 @@ import type { BenefitCatalog } from '../src/shared/benefits';
 import type { CheckoutPreview } from '../src/shared/checkout';
 import { rechargeOutcome, type MemberGradeInfo, type MembershipRules } from '../src/shared/membership';
 import type { RoomQuote, StayDetail } from '../src/shared/rooms';
-import { api, setup, type TestContext } from './helpers';
+import { api, mapItems, setup, type TestContext } from './helpers';
 
 let ctx: TestContext;
 let typeId: number;
@@ -80,9 +80,7 @@ beforeAll(async () => {
   const st = await api(ctx.app, ctx.owner, 'POST', '/api/admin/dining/stations', { name: '客房送餐' });
   const item = await api(ctx.app, ctx.owner, 'POST', '/api/items', { name: '客房简餐', category: '热菜', price: 4800 });
   dishId = item.body.items.find((i: { name: string }) => i.name === '客房简餐').id;
-  expect(
-    (await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/items', { items: [{ id: dishId, stationId: st.body.stations.find((s: { name: string }) => s.name === '客房送餐').id }] })).status,
-  ).toBe(200);
+  await mapItems(ctx, [{ id: dishId, stationId: st.body.stations.find((s: { name: string }) => s.name === '客房送餐').id }]);
   expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/rules', { enabled: true })).status).toBe(200);
 }, 60_000);
 afterAll(async () => ctx.close());
