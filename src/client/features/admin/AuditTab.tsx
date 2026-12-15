@@ -264,6 +264,7 @@ const ACTION_LABELS: Record<string, { label: string; tone: 'neutral' | 'pine' | 
   dishes_sorted: { label: '菜品排序', tone: 'neutral' },
   dish_sheet_uploaded: { label: '上传菜品表', tone: 'neutral' },
   dish_locations_converted: { label: '换成按菜品表点单', tone: 'neutral' },
+  kitchen_station_outlets_filled: { label: '档口写上属于哪一处', tone: 'neutral' },
   dish_sheet_rolled_back: { label: '退回菜品表', tone: 'neutral' },
   dishes_active_bulk: { label: '菜品批量上下架', tone: 'neutral' },
   dishes_fields_bulk: { label: '菜品批量改档口、餐段、分区', tone: 'neutral' },
