@@ -32,15 +32,12 @@ export const copyLineNote = (mainStation: string) => `同时出单 · 主档口 
 // ───────────────────────── 导入表的一格（TS10） ─────────────────────────
 
 /**
- * 全品类价目表 → 零点菜品表的「同时出单档口」一列（店主 2026-12-14「顺便要把导入菜品的模版也改了」，TS10）：
+ * 「同时出单档口」一格（店主 2026-12-14 TS10；3c 起只在《菜品SKU》表里，价目表不再管菜）：
  * 写法与菜品编辑读回的一样——「面点（饼）、凉菜（酱料、葱丝）」，几个档口用顿号（逗号、分号、换行也认）隔开，
- * 这边做什么写在档口名后面的括号里（选填）；空着 = 这道菜的设置不改；写「无」= 去掉。切换生效时写到对接的菜上
+ * 这边做什么写在档口名后面的括号里（选填）；空着 = 这道菜的设置不改；写「无」= 去掉
  */
-export const PRINT_STATIONS_HEAD = '同时出单档口';
 /** 写这几个词是去掉这道菜的同时出单档口 */
 export const PRINT_STATIONS_CLEAR: readonly string[] = ['无', '没有', '不要'];
-/** 条目上记的这一格（整理过的原文）最长几个字：3 个档口名（最多 20 字）+ 括号里的做什么 */
-export const PRINT_STATIONS_CELL_MAX = 120;
 
 export type PrintStationsCell = { kind: 'keep' } | { kind: 'clear' } | { kind: 'set'; list: { name: string; task: string }[] };
 

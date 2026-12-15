@@ -1,5 +1,5 @@
 // 价目表各模块单独的模板（店主 2026-11-24《价目表模板替换与页面维护需求说明》，docs/PRICE_CATALOG.md 第 9 节）：
-// 门店 / 娱乐 / 房间 / 零点菜品 / 按摩及助浴各导一张表（只换草稿里的这一张，别的表照原样）、各自的模板、
+// 门店 / 娱乐 / 房间 / 按摩及助浴各导一张表（零点菜品菜品 SKU 表第 3 批 3c 起不在价目表里）（只换草稿里的这一张，别的表照原样）、各自的模板、
 // 按模板格式导出——导出的文件原样再导入，条目逐项一样（页面改过的也在），不丢、不重复；分类留空向下沿用；报错带文件名与行号。
 
 import { randomUUID } from 'node:crypto';
@@ -52,7 +52,7 @@ const ofSheet = (set: PriceCatalogSet, sheet: PriceSheet) =>
 describe('价目表各模块单独的模板', () => {
   let full: PriceCatalogSet;
 
-  it('五张表各一个模板：照门店拆出来的表格（第 1 行门店名、表头），导进来 0 项、没有表头错误', async () => {
+  it('四张表各一个模板：照门店拆出来的表格（第 1 行门店名、表头），导进来 0 项、没有表头错误', async () => {
     for (const sheet of PRICE_SHEETS) {
       const t = await download(`/api/admin/price-catalog/template?sheet=${sheet}`);
       const book = readXlsx(t.buf);
@@ -82,25 +82,26 @@ describe('价目表各模块单独的模板', () => {
     expect(back.notes).toEqual(full.notes);
   });
 
-  it('页面上改价、新增一道菜以后导出再导入：改的价、新增的菜都在；只导一张表时别的表上的修改不动', async () => {
+  it('页面上改价、新增一项以后导出再导入：改的价、新增的一项都在；只导一张表时别的表上的修改不动', async () => {
     const ov = (await api(ctx.app, ctx.owner, 'GET', '/api/admin/price-catalog')).body as PriceCatalogOverview;
     let draft = (await api(ctx.app, ctx.owner, 'GET', `/api/admin/price-catalog/sets/${ov.draft!.id}`)).body as PriceCatalogSet & { entries: (PriceCatalogEntry & { id: number; version: number })[] };
     const spa = draft.entries.find((e) => e.name === 'spa房')!;
     expect((await api(ctx.app, ctx.owner, 'POST', `/api/admin/price-catalog/entries/${spa.id}`, { ...spa, opKey: randomUUID(), priceCents: 42900 })).status).toBe(200);
-    const fish = draft.entries.find((e) => e.sheet === 'dish' && e.section === '早餐')!;
-    const made = await api(ctx.app, ctx.owner, 'POST', `/api/admin/price-catalog/sets/${draft.id}/entries`, { ...facts(fish), opKey: randomUUID(), name: '鲜虾云吞', priceCents: 3200, code: '9' });
+    // 菜品 SKU 表第 3 批 3c 起零点菜品不在价目表里，新增的一项改用娱乐价格的
+    const pool = draft.entries.find((e) => e.sheet === 'entertainment' && e.name === '台球')!;
+    const made = await api(ctx.app, ctx.owner, 'POST', `/api/admin/price-catalog/sets/${draft.id}/entries`, { ...facts(pool), opKey: randomUUID(), name: '合成飞镖', priceCents: 3200 });
     expect(made.status, JSON.stringify(made.body)).toBe(201);
     const massage = draft.entries.find((e) => e.name === '古法中式')!;
     expect((await api(ctx.app, ctx.owner, 'POST', `/api/admin/price-catalog/entries/${massage.id}`, { ...massage, opKey: randomUUID(), price2Cents: 61900 })).status).toBe(200);
     draft = (await api(ctx.app, ctx.owner, 'GET', `/api/admin/price-catalog/sets/${draft.id}`)).body;
     let current: PriceCatalogSet = draft;
-    for (const sheet of ['room', 'dish'] as const) {
+    for (const sheet of ['room', 'entertainment'] as const) {
       const out = await download(`/api/admin/price-catalog/sets/${current.id}/export-sheets?sheet=${sheet}`);
       const again = await importFile(out.buf.toString('base64'), sheet);
       current = again;
       for (const s of PRICE_SHEETS) expect(ofSheet(again, s), `${sheet} → ${s}`).toEqual(ofSheet(draft, s));
       expect(again.entries.find((e) => e.name === 'spa房')!.priceCents).toBe(42900);
-      expect(again.entries.filter((e) => e.name === '鲜虾云吞')).toHaveLength(1);
+      expect(again.entries.filter((e) => e.name === '合成飞镖')).toHaveLength(1);
       // 按摩表没有重新导，页面上改的资深价还在
       expect(again.entries.find((e) => e.name === '古法中式')!.price2Cents).toBe(61900);
     }
@@ -125,7 +126,7 @@ describe('价目表各模块单独的模板', () => {
     expect(ofSheet((await api(ctx.app, ctx.owner, 'GET', `/api/admin/price-catalog/sets/${active.id}`)).body, 'entertainment').length).toBeGreaterThan(1);
   });
 
-  it('新格式的读法：类型 / 房型 / 菜品分类只在组首行写（没合并）也认；中餐零点与中式零点统一；工作表改了名也认；报错带文件名、行号、字段', async () => {
+  it('新格式的读法：类型 / 房型只在组首行写（没合并）也认；工作表改了名也认；零点菜品那张不能单独导；报错带文件名、行号、字段', async () => {
     const store = priceSheet('Sheet1', [
       ['汤崎（宝安池里）'],
       ['类型', '项目', '价格', '备注', '时间'],
@@ -162,8 +163,10 @@ describe('价目表各模块单独的模板', () => {
       [2, null, '烧鹅', 98, '份'],
       [3, '中式零点', '叉烧', 68, '份'],
     ]);
-    const d = await preview(buildWorkbook([dishes]).toString('base64'), 'dish');
-    expect(d.entries.map((e) => e.category)).toEqual(['中式零点', '中式零点', '中式零点']);
+    // 菜品 SKU 表第 3 批 3c：零点菜品不在价目表里，不能再单独导那一张（菜在菜品管理导《菜品SKU》表）
+    const d = await api(ctx.app, ctx.owner, 'POST', '/api/admin/price-catalog/import/preview', { fileName: 'dish.xlsx', xlsxBase64: buildWorkbook([dishes]).toString('base64'), sheet: 'dish' });
+    expect(d.status).toBe(400);
+    expect((await ctx.app.inject({ method: 'GET', url: '/api/admin/price-catalog/template?sheet=dish', headers: { cookie: ctx.owner } })).statusCode).toBe(400);
     // 非法数据：价格带字、缺名称、板块不存在 → 报错，写明文件、行号、字段
     const bad = priceSheet('按摩及助浴价格', [
       ['板块分类', '编号', '项目名称', '类型', '时长', '专业价', '资深价', '核心针对人群', '服务操作内容', '项目亮点'],

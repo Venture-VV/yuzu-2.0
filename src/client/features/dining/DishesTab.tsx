@@ -1,8 +1,7 @@
 // 菜品管理（8.1.15，店主 2026-11-19《浴族系统需求汇总》餐饮第 4 条，docs/DISHES_V8115.md）：
 // 一张表看全部菜品——名称、分类、出品口与小类、档口、价格、上架 / 下架、今天的沽清、图片；能搜、能按出品口与状态筛。
 // 新增 / 编辑（DishEditor）、上下架（一点就生效）、改价（DishPriceDialog，单独一项权限、留改价记录）、Excel 导出。
-// 菜品理顺第 4c 批（店主 2026-12-13 需求 ①）起菜从全品类价目表导入；菜品 SKU 表（店主 2026-12-14 SM7）起改在这里导出、上传（DishSheetDialog），
-// 价目表的零点菜品第 3 批删。
+// 菜品 SKU 表（店主 2026-12-14 SM7）起菜只在这里导出、上传《菜品SKU》表（DishSheetDialog）；全品类价目表的零点菜品第 3 批 3c 删了（SM39）。
 // 维护权限按出品口分三项：没有某个出品口权限的看得到、改不了（按钮是灰的，写明原因；服务端照样逐项核对）。
 // 宽屏（平板、收银机）是一张表，窄屏（手持点单机）一道菜一张卡片，都不用横向滚动。
 // 8.1.17（BW10，docs/DISHES_V8117.md 第 6 节）：勾几道批量上架 / 下架（排序、批量改档口餐段分区、同名菜合并在菜品 SKU 表第 3 批删掉：
@@ -358,7 +357,7 @@ export function DishesTab() {
           }
           data-testid="dishes-cleanup"
         >
-          下架了的旧菜、价目表里停用了的条目：看一眼最近有没有卖过，勾上成批删掉，各处列表就不再列它们；以前的账单照旧。
+          下架了的旧菜：看一眼最近有没有卖过，勾上成批删掉，各处列表就不再列它们；以前的账单照旧。
         </Notice>
       )}
       {jump.back && (
@@ -594,7 +593,7 @@ export function DishesTab() {
           refresh();
           toast({
             tone: note ? 'info' : 'success',
-            title: `「${dish.name}」已改价${dish.priceEntry ? '，价目表同时改了' : ''}`,
+            title: `「${dish.name}」已改价`,
             body: note ?? `现在是 ${pricesText(dish.prices)}；以前的订单照下单时的价。`,
           });
         }}
@@ -717,12 +716,6 @@ function DishLine({
           <span className={cn('text-[15px] leading-snug font-bold', !d.active && 'text-ink-3')}>{d.name}</span>
           {d.combo.length > 0 && <Badge tone="lake">套餐</Badge>}
           {!d.stationActive && <Badge tone="ember">档口已停用</Badge>}
-          {/* 菜品理顺第 3 批（LS1）：对接了全品类价目表的，写明记在哪一节（改价、改名、删除同时改价目表） */}
-          {d.priceEntry && (
-            <span title="全品类价目表里的这一项：在这里改价、改名、删除，价目表同时改" data-testid={`dish-price-entry-${d.name}`}>
-              <Badge tone="lake">价目表 · {d.priceEntry.section}</Badge>
-            </span>
-          )}
           {/* 2026-12-11：导入成的草稿还缺什么（补齐以前不能上架） */}
           {d.draft && (
             <span title={dishDraftHowTo(d.draft)} data-testid={`dish-draft-${d.name}`}>

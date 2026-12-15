@@ -50,13 +50,18 @@ export const ADMIN_SECTIONS = {
   gifts: { path: '/admin/gifts', label: '签赠', perms: ['gift.manage'] },
   // 商品库（店主 2026-12-11，docs/PRODUCT_LIBRARY.md）：全部消费类目统一建档——SKU 编码、类目、归类；权限沿用「管理充值套餐与消费项目」
   products: { path: '/admin/products', label: '商品库', perms: ['catalog.manage'] },
-  // 菜品理顺第 4b 批（店主 2026-12-13 LS2）：只有「导入菜品表」的（出品部负责人及以上）不进后台首页也看得到，里面只有全品类价目表的零点菜品
-  catalog: { path: '/admin/catalog', label: '价目与套餐', perms: ['catalog.manage', 'dish.import'] },
+  // 菜品 SKU 表第 3 批 3c 起只给「管理充值套餐与消费项目」：价目表不再管菜，「导入菜品表」的去「餐饮 → 菜品管理」
+  catalog: { path: '/admin/catalog', label: '价目与套餐', perms: ['catalog.manage'] },
   tags: { path: '/admin/tags', label: '手牌与前台', perms: ['frontdesk.tags', 'settings.manage'] },
   technicians: { path: '/admin/technicians', label: '技师', perms: ['technician.manage', 'settings.manage', 'catalog.manage', 'audit.read'] },
   // 菜单配置第 1 批（店主 2026-12-10 MC23、MC24，docs/MENU_CONFIG.md）：餐饮设置、菜品管理（从前台餐饮挪过来）、桌台三个页签各按自己的权限；
   // 只有「餐饮设置」或菜品权限的（餐饮部负责人、做菜单的）不进后台首页也看得到这个分区
-  dining: { path: '/admin/dining', label: '餐饮', perms: ['settings.manage', 'catalog.manage', 'dining.settings', 'dish.restaurant', 'dish.water', 'dish.fruit', 'dish.price', 'emenu.manage'] },
+  // 菜品 SKU 表第 3 批（3c）：只有「导入菜品表」的在「餐饮 → 菜品管理」导出、上传《菜品SKU》表（价目表不再管菜）
+  dining: {
+    path: '/admin/dining',
+    label: '餐饮',
+    perms: ['settings.manage', 'catalog.manage', 'dining.settings', 'dish.restaurant', 'dish.water', 'dish.fruit', 'dish.price', 'dish.import', 'emenu.manage'],
+  },
   // 电子菜单（8.0.10，docs/EMENU.md）：餐桌平板上的菜单——分类与版面、菜品图文、平板点餐的设置；默认店主、店总
   emenu: { path: '/admin/emenu', label: '电子菜单', perms: ['emenu.manage'] },
   printDesign: { path: '/admin/print-design', label: '标签与票据', perms: ['emenu.manage', 'settings.manage'] },

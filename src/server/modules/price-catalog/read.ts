@@ -16,14 +16,19 @@ interface SetRow {
   activatedAt: string | null;
   activatedByName: string | null;
   retiredAt: string | null;
-  replaceDishes: boolean;
   replaceRooms: boolean;
 }
 
 export const ENTRY_COLUMNS = `id, sheet, kind, section, category, code, item_code, name, price_mode, price_cents, price2_cents, rate_bp, unit, duration_minutes,
   extra_price_cents, extra_minutes, cap_cents, units_count, room_numbers, window_start, window_end, includes_meal, venues, gender,
-  audience, content, highlight, note, variants, orderable, active, source_row, sort_order, version, name_en, category_en, image_id,
-  room_area, room_module, room_note, print_stations`;
+  audience, content, highlight, note, variants, orderable, active, source_row, sort_order, version,
+  room_area, room_module, room_note`;
+
+/**
+ * 价目表里还管着的条目（SQL 条件，表别名可选前缀）：没删（迁移 927 的 deleted_at），也不是以前导进来的零点菜品（3c）。
+ * 读条目、条数、编码、对接、商品库都用这一句，不各写各的
+ */
+export const PRICE_LIVE_ENTRY = `deleted_at IS NULL AND sheet <> 'dish'`;
 
 const num = (v: unknown) => (v === null || v === undefined ? null : Number(v));
 export function entryOf(r: Record<string, unknown>): PriceCatalogEntry {
@@ -62,19 +67,15 @@ export function entryOf(r: Record<string, unknown>): PriceCatalogEntry {
     roomArea: String(r.roomArea ?? ''),
     roomModule: String(r.roomModule ?? ''),
     roomNote: String(r.roomNote ?? ''),
-    printStations: String(r.printStations ?? ''),
     active: Boolean(r.active),
     sourceRow: num(r.sourceRow),
     sortOrder: Number(r.sortOrder),
-    nameEn: String(r.nameEn ?? ''),
-    categoryEn: String(r.categoryEn ?? ''),
-    imageId: num(r.imageId),
   };
 }
 
 async function setRows(db: Db | Tx, where: { id?: number; status?: 'draft' | 'active' | 'retired' }): Promise<SetRow[]> {
   return db<SetRow[]>`
-    SELECT s.id, s.status, s.title, s.file_name, s.notes, s.created_at, c.display_name AS created_by_name, s.activated_at, a.display_name AS activated_by_name, s.retired_at, s.replace_dishes, s.replace_rooms
+    SELECT s.id, s.status, s.title, s.file_name, s.notes, s.created_at, c.display_name AS created_by_name, s.activated_at, a.display_name AS activated_by_name, s.retired_at, s.replace_rooms
     FROM price_catalog_sets s JOIN staff c ON c.id = s.created_by LEFT JOIN staff a ON a.id = s.activated_by
     WHERE s.store_id = ${currentStoreId()}
       ${where.id !== undefined ? db`AND s.id = ${where.id}` : db``}
@@ -85,19 +86,20 @@ async function setRows(db: Db | Tx, where: { id?: number; status?: 'draft' | 'ac
 /**
  * 一份价目表的条目。门票、夜间票、餐票（1206-03）不在价目表里管：在这里就略过（数据留着不删、不改），
  * 列表、条数、导出、切换与回滚同步收银项目、对接、试算、只导一张表时带过去的别的表都不再有它们。
- * 删掉的那几项（菜品理顺 LS6、LS12，迁移 927 的 deleted_at）同样在这里略过，改价留痕照旧留着
+ * 删掉的那几项（菜品理顺 LS6、LS12，迁移 927 的 deleted_at）同样在这里略过，改价留痕照旧留着。
+ * 以前导进来的零点菜品（sheet = 'dish'）菜品 SKU 表第 3 批 3c 起不在价目表里管，同样在这里略过（PRICE_LIVE_ENTRY）
  */
 export async function entriesOf(db: Db | Tx, setId: number): Promise<PriceCatalogEntry[]> {
   const rows = await db<Record<string, unknown>[]>`
     SELECT ${db.unsafe(ENTRY_COLUMNS)} FROM price_catalog_entries
-    WHERE set_id = ${setId} AND kind <> ALL(${[...PRICE_MOVED_KINDS]}::text[]) AND deleted_at IS NULL
+    WHERE set_id = ${setId} AND kind <> ALL(${[...PRICE_MOVED_KINDS]}::text[]) AND ${db.unsafe(PRICE_LIVE_ENTRY)}
     ORDER BY array_position(${[...PRICE_SHEETS]}::text[], sheet), sort_order, id`;
   return rows.map(entryOf);
 }
 
 async function summaryOf(db: Db | Tx, s: SetRow): Promise<PriceCatalogSetSummary> {
   const rows = await db<{ sheet: PriceCatalogEntry['sheet']; kind: PriceCatalogEntry['kind']; section: string; active: boolean }[]>`
-    SELECT sheet, kind, section, active FROM price_catalog_entries WHERE set_id = ${s.id} AND deleted_at IS NULL`;
+    SELECT sheet, kind, section, active FROM price_catalog_entries WHERE set_id = ${s.id} AND ${db.unsafe(PRICE_LIVE_ENTRY)}`;
   const { counts, total } = priceCounts(rows);
   return {
     id: Number(s.id),
@@ -112,7 +114,6 @@ async function summaryOf(db: Db | Tx, s: SetRow): Promise<PriceCatalogSetSummary
     counts,
     total,
     notes: s.notes ?? {},
-    replaceDishes: Boolean(s.replaceDishes),
     replaceRooms: Boolean(s.replaceRooms),
   };
 }
@@ -170,13 +171,9 @@ export const rowOf = (setId: number, e: PriceCatalogEntry) => ({
   active: e.active,
   source_row: e.sourceRow,
   sort_order: e.sortOrder,
-  name_en: e.nameEn ?? '',
-  category_en: e.categoryEn ?? '',
-  image_id: e.imageId ?? null,
   room_area: e.roomArea ?? '',
   room_module: e.roomModule ?? '',
   room_note: e.roomNote ?? '',
-  print_stations: e.printStations ?? '',
 });
 
 /** 生效中的价目表，只含在用的条目（第四批：前台试算、开单取价）；还没有生效的一份时 set 为 null */

@@ -97,14 +97,14 @@ export async function registerRenamedItemCode(tx: Tx, storeId: number, after: Pr
 const SET_ORDER = { active: 0, draft: 1, retired: 2 } as const;
 
 /**
- * 存量补号（应用启动时，迁移之后；做过的不再做）：还没有编码的条目一次补上。每家门店一个事务，先取这家门店价目表的咨询锁
+ * 存量补号（应用启动时，迁移之后；做过的不再做）：还没有编码的条目一次补上（以前导进来的零点菜品 3c 起不在价目表里管，不补）。每家门店一个事务，先取这家门店价目表的咨询锁
  * （与导入、切换、回滚同一把），生效中的先编、草稿次之、换下来的按换下来的先后，每份里按表、排序编；记一条审计（经办人为空）。
  * 返回补了几项
  */
 export async function backfillPriceItemCodes(sql: Sql, log: (msg: string) => void = () => {}): Promise<number> {
   const stores = await sql<{ storeId: number }[]>`
     SELECT DISTINCT s.store_id FROM price_catalog_entries e JOIN price_catalog_sets s ON s.id = e.set_id
-    WHERE e.item_code IS NULL AND e.kind <> ALL(${[...PRICE_MOVED_KINDS]}::text[]) ORDER BY s.store_id`;
+    WHERE e.item_code IS NULL AND e.kind <> ALL(${[...PRICE_MOVED_KINDS]}::text[]) AND e.sheet <> 'dish' ORDER BY s.store_id`;
   let total = 0;
   for (const { storeId } of stores) {
     const n = await sql.begin(async (tx) => {
@@ -116,7 +116,7 @@ export async function backfillPriceItemCodes(sql: Sql, log: (msg: string) => voi
       for (const s of sets) {
         const rows = await tx<{ id: number; sheet: PriceSheet; kind: PriceCatalogEntry['kind']; section: string; category: string; name: string; itemCode: string | null }[]>`
           SELECT id, sheet, kind, section, category, name, item_code FROM price_catalog_entries
-          WHERE set_id = ${s.id} ORDER BY array_position(${[...PRICE_SHEETS]}::text[], sheet), sort_order, id`;
+          WHERE set_id = ${s.id} AND sheet <> 'dish' ORDER BY array_position(${[...PRICE_SHEETS]}::text[], sheet), sort_order, id`;
         const entries = rows.map((r) => ({ ...r, id: Number(r.id) }) as unknown as PriceCatalogEntry);
         if (!entries.some(needsCode)) continue;
         const r = await assignItemCodes(tx, entries, { storeId, staffId: null, source: 'backfill' });

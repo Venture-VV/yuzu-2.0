@@ -87,13 +87,6 @@ interface Draft {
   waterGift: boolean;
 }
 
-/** 新增的餐厅菜记进全品类价目表的哪一节（菜品 SKU 表第 3 批 3b：不再选，按出餐时间推）：只卖早餐 / 晚餐的记那一节，别的记午餐（与服务端 defaultPriceSection 一致） */
-const priceSectionOf = (meals: readonly MealPeriodKey[]): string => {
-  if (meals.length === 1 && meals[0] === 'breakfast') return '早餐';
-  if (meals.length === 1 && meals[0] === 'dinner') return '晚餐';
-  return '午餐';
-};
-
 /** 交上去的出餐时间：四个都勾是全天 */
 const periodsOf = (meals: readonly MealPeriodKey[]): SalePeriod[] => (meals.length === MEAL_PERIOD_KEYS.length ? ['all'] : [...meals]);
 
@@ -213,11 +206,6 @@ export function DishEditor({
   const loc = f.loc ?? (outlet ? locDefault(outlet) : null);
   // 原来按自定钟点卖的菜：出餐时间按重叠的餐段先勾上，保存以后改成按餐段卖（自定钟点删了，第 4.5 节）
   const clockOnly = dish !== null && mealsOfPeriods(dish.salePeriods) === null && (dish.saleWindows ?? []).length > 0;
-  // 新增餐厅的菜、有生效中的全品类价目表时，同时记进价目表（LS5）
-  const newOutlet = outlet;
-  const toCatalog = !dish && (board.priceSections ?? []).length > 0 && newOutlet === 'restaurant';
-  // 菜品理顺第 4 批（LS7）：水吧、果吧的菜记进价目表的「水吧」「果吧」那一节（不用选）
-  const toBarSection = !dish && (board.priceSections ?? []).length > 0 && (newOutlet === 'water' || newOutlet === 'fruit') ? (newOutlet === 'water' ? '水吧' : '果吧') : null;
   // 已经当了别人的加料、进了别的套餐的菜不能再做成套餐
   const comboBlocked = dish && dish.usedBy.length > 0 ? `这道菜已经是${dish.usedBy.join('、')}，不能再做成套餐。` : null;
 
@@ -310,7 +298,7 @@ export function DishEditor({
         prices[tier] = cents;
       }
       if (Object.keys(prices).length === 0) return setError('请至少填写一档价格');
-      extra = { prices, active: f.active, ...(toCatalog ? { priceSection: priceSectionOf(f.meals) } : {}) };
+      extra = { prices, active: f.active };
     }
     if (waiting) return;
     const key = uuid();
@@ -445,17 +433,6 @@ export function DishEditor({
                 <input type="checkbox" className="size-4" checked={f.active} onChange={(e) => set({ active: e.target.checked })} data-testid="dish-active" />
                 建好就上架（不勾的先放着，以后在菜品表里点「上架」）
               </label>
-              {/* 菜品理顺第 3 批（LS5）：餐厅的菜同时记进全品类价目表（生效中的那一份）；记进哪一节按出餐时间推（3b 起不再选） */}
-              {toCatalog && (
-                <p className="mt-2 text-[12.5px] text-ink-3" data-testid="dish-price-section-auto">
-                  同时记进全品类价目表的「{priceSectionOf(f.meals)}」那一节（只卖早餐的记早餐、只卖晚餐的记晚餐，别的记午餐）。价目表里一道菜一个价：几档请填同一个价。
-                </p>
-              )}
-              {toBarSection && (
-                <p className="mt-2 text-[12.5px] text-ink-3" data-testid="dish-price-section-bar">
-                  同时记进全品类价目表的「{toBarSection}」那一节。价目表里一道菜一个价：几档请填同一个价。
-                </p>
-              )}
             </>
           )}
         </Section>

@@ -70,7 +70,7 @@ export function diningAdminTabs(can: (p: Permission) => boolean): SubTab[] {
   return [
     ...(can('settings.manage') || can('catalog.manage') || can('dining.settings') ? [{ key: 'settings', label: '餐饮设置' }] : []),
     // 菜品理顺第 2 批（LS3）：「维护电子菜单」的（设计师）也进，只改平板图文
-    ...(DISH_PERMISSIONS.some((p) => can(p)) || can('emenu.manage') ? [{ key: 'dishes', label: '菜品管理' }] : []),
+    ...(DISH_PERMISSIONS.some((p) => can(p)) || can('emenu.manage') || can('dish.import') ? [{ key: 'dishes', label: '菜品管理' }] : []),
     // 餐饮菜单与包房套餐第 2 批（店主 2026-12-12，docs/DINING_ROOM_SETS.md 第 4 节）：包房套餐在餐厅，有「餐厅菜品」权限的进
     ...(can(DISH_OUTLET_PERMISSIONS.restaurant) ? [{ key: 'room-sets', label: '包房菜品管理' }] : []),
     ...(can('settings.manage') || can('catalog.manage') ? [{ key: 'tables', label: '桌台' }] : []),
