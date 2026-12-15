@@ -1,10 +1,10 @@
 /**
  * 前端线第二波：新房态里补的几样柚子现有功能（需求方 2026-12-01 第 7 条）——零售 / 杂项、房间里点水吧果吧、补单。
- * 接口、规矩都照柚子旧版房态（RoomExtrasDialogs、RoomOrders、RoomFutianDialogs）；操作方式照 demo：右下就地问一句，不弹窗。
+ * 接口、规矩都照柚子旧版房态（RoomExtrasDialogs、RoomOrders、RoomFutianDialogs）；操作方式照 demo：右下就地问一句，不弹窗——
+ * 点单、零售 / 杂项选东西除外：店主 2026-12-15 起弹出点选窗口（roomCartPicker.tsx），问一句只问挂到哪位、点哪一处。
  * 房间历史是只读的，在 RoomDeskSide 里显示。
  */
-import { MAX_DISH_NOTE, type MenuDish, type DiningMenu } from '@shared/dining';
-import { MAX_ORDER_NOTE } from '@shared/dining-v8115';
+import type { MenuDish, DiningMenu } from '@shared/dining';
 import type { BoardTechnician, ClockroomBoard } from '@shared/clockroom';
 import { formatYuan, parseYuan } from '@shared/money';
 import { matchesQuery, normalizeQuery } from '@shared/pinyin-initials';
@@ -22,7 +22,8 @@ import { storeTimeAt, storeToday } from '../../lib/storeTime';
 import type { useFrontdeskOp } from '../frontdesk/pending';
 import { roomOrderTarget } from './roomOutlets';
 import type { useAsk } from './deskKit';
-import { cartText, orderLinesOf, type CartLine as Line } from './roomDeskMerge';
+import { cartText, orderLinesOf } from './roomDeskMerge';
+import type { CartPickReq, CartPickResult } from './roomCartPicker';
 import { askNote, askTag, askTier, byTechNo, canDo, cantServe, dispatchable, dualTierOf, itemsForRoom, notFitText, priceFor, roomName, techLabel, tierAsked, tierLabel } from './roomDeskModel';
 
 export interface ExtrasCtx {
@@ -44,99 +45,12 @@ export interface ExtrasCtx {
   goDining: (r: Room, asRoom?: boolean) => void;
   /** 康美部（只看房态的账户）在房里点单都去点单页（店主 2026-12-15，orderDeskRoom.ts）；别的岗位水吧、果吧照旧在这里就地点 */
   orderPage: boolean;
-}
-
-/** 敲「可乐 2」「kl*2」：名字或首字母，后面可以跟数量 */
-function parsePick(raw: string): { q: string; qty: number } {
-  const m = raw.trim().match(/^(.*?)[\s*×xX]+(\d{1,2})$/);
-  return m ? { q: m[1]!.trim(), qty: Math.max(1, Number(m[2])) } : { q: raw.trim(), qty: 1 };
+  /** 弹出点选窗口挑东西（roomCartPicker.tsx 的 useCartPicker） */
+  pickCart: (req: CartPickReq) => Promise<CartPickResult | null>;
 }
 
 export function useRoomExtras(c: ExtrasCtx) {
   const { kit, no } = c;
-
-  /** 点单写备注（8.3.23，照柚子旧版点单面板）：给哪一样写口味备注（少冰、去籽……印在出品单上）；空着回车 = 不写 */
-  const lineNote = async (title: string, lines: Line[]) => {
-    let l = lines[0];
-    if (lines.length > 1) {
-      const k = await kit.askFor({ title, prompt: '给哪一样写备注？', options: lines.slice(0, 9).map((x) => ({ label: `${x.name}×${x.qty}`, sub: x.note || '还没写', value: String(x.id) })) });
-      l = lines.find((x) => String(x.id) === k);
-    }
-    if (!l) return;
-    const v = await kit.askFor({
-      title: `备注 · ${l.name}`,
-      prompt: `少冰、去籽……印在出品单上，最多 ${MAX_DISH_NOTE} 个字；空着回车 = 不写${l.note ? `（现在：${l.note}）` : ''}`,
-      placeholder: '备注',
-      fallback: '',
-    });
-    if (v === null) return;
-    if (v.trim().length > MAX_DISH_NOTE) return no(`备注最多 ${MAX_DISH_NOTE} 个字`, '写短一点再试');
-    l.note = v.trim();
-  };
-
-  /**
-   * 一样一样往里加：敲名字或首字母（可以跟数量），对上几个再选；回车空着 = 加完了。
-   * notes：点单时每样能写备注、整单能写备注（照柚子旧版点单面板）；零售 / 杂项不写
-   */
-  const buildCart = async <T extends { id: number; name: string; price: number }>(
-    title: string,
-    pool: T[],
-    more?: { extra?: { label: string; sub: string }; notes?: boolean },
-  ): Promise<{ lines: Line[]; extra: boolean; orderNote: string } | null> => {
-    const lines: Line[] = [];
-    let orderNote = '';
-    for (;;) {
-      const sum = lines.reduce((a, l) => a + l.price * l.qty, 0);
-      const notes = more?.notes && lines.length > 0;
-      const v = await kit.askFor({
-        title,
-        prompt: lines.length
-          ? `已选：${cartText(lines)}${orderNote ? `；整单备注：${orderNote}` : ''}，合计 ${formatYuan(sum)}。接着敲下一样，空着回车 = 选好了`
-          : '敲名字或首字母，后面可以跟数量（如「可乐 2」）',
-        options: [
-          ...(lines.length ? [{ label: '选好了', sub: `合计 ${formatYuan(sum)}`, value: '__done' }] : []),
-          ...(more?.extra ? [{ ...more.extra, value: '__extra' }] : []),
-          ...(notes
-            ? [
-                { label: '写备注', sub: '每一样的口味：少冰、去籽……印在出品单上', value: '__note' },
-                { label: '整单备注', sub: orderNote || '印在这一单每一样的出品单上', value: '__order_note' },
-              ]
-            : []),
-        ],
-        placeholder: '名字或首字母',
-        fallback: lines.length ? '__done' : undefined,
-      });
-      if (v === null) return null;
-      if (v === '__done') return { lines, extra: false, orderNote };
-      if (v === '__extra') return { lines, extra: true, orderNote };
-      if (v === '__note') {
-        await lineNote(title, lines);
-        continue;
-      }
-      if (v === '__order_note') {
-        const t = await kit.askFor({ title: `整单备注 · ${title}`, prompt: `印在这一单每一样的出品单上，最多 ${MAX_ORDER_NOTE} 个字；空着回车 = 不写`, placeholder: '整单备注', fallback: '' });
-        if (t !== null && t.trim().length > MAX_ORDER_NOTE) no(`整单备注最多 ${MAX_ORDER_NOTE} 个字`, '写短一点再试');
-        else if (t !== null) orderNote = t.trim();
-        continue;
-      }
-      const { q, qty } = parsePick(v);
-      const hits = pool.filter((x) => matchesQuery(normalizeQuery(q), [x.name]));
-      if (!hits.length) {
-        no(`没有找到「${q}」`, '换个名字或首字母');
-        continue;
-      }
-      let hit = hits[0]!;
-      if (hits.length > 1) {
-        const k = await kit.askFor({ title, prompt: `「${q}」对上 ${hits.length} 样`, options: hits.slice(0, 9).map((h) => ({ label: h.name, sub: formatYuan(h.price), value: String(h.id) })) });
-        const got = hits.find((h) => String(h.id) === k);
-        if (!got) continue;
-        hit = got;
-      }
-      const same = lines.find((l) => l.id === hit.id);
-      if (same) same.qty = Math.min(99, same.qty + qty);
-      else lines.push({ id: hit.id, name: hit.name, price: hit.price, qty, note: '' });
-    }
-  };
 
   /** 几位客人时先问挂到哪位的手牌上 */
   const pickGuest = async (r: Room, title: string): Promise<RoomGuestView | null> => {
@@ -158,7 +72,12 @@ export function useRoomExtras(c: ExtrasCtx) {
     if (!pool.length && !c.can('consume.customAmount')) return no('后台还没设能挂的零售分类', '在后台「房态中心规则」里设');
     const g = await pickGuest(r, '零售 / 杂项');
     if (!g) return;
-    const cart = await buildCart(`零售 / 杂项 · 手牌 ${g.tagCode}`, pool, c.can('consume.customAmount') ? { extra: { label: '手动金额的杂项', sub: '如清洁费按实际收' } } : undefined);
+    const cart = await c.pickCart({
+      title: `零售 / 杂项 · ${roomName(r)} · 手牌 ${g.tagCode}`,
+      pool: pool.map((i) => ({ id: i.id, name: i.name, price: i.price, group: i.category })),
+      confirm: '挂到手牌',
+      ...(c.can('consume.customAmount') ? { extra: { label: '手动金额的杂项', sub: '如清洁费按实际收' } } : {}),
+    });
     if (!cart) return;
     const custom: { name: string; amount: number }[] = [];
     if (cart.extra) {
@@ -218,7 +137,12 @@ export function useRoomExtras(c: ExtrasCtx) {
     const simple = (d: MenuDish) => !d.methodGroups?.some((g) => g.required) && !(d.combo ?? []).some((p) => p.swaps?.length) && !d.priceMode && !d.offSale;
     const pool = menu.dishes.filter((d) => d.outlet === outlet && d.remaining !== 0 && simple(d));
     if (!pool.length) return no(`${ROOM_ORDER_OUTLET_LABELS[outlet]}现在没有能点的`, '要选规格、做法的到「点单」页点（选水吧 / 果吧那一栏；要点单权限）');
-    const cart = await buildCart(`${ROOM_ORDER_OUTLET_LABELS[outlet]} · ${roomName(r)} · 手牌 ${target.tagCode}`, pool, { notes: true });
+    const cart = await c.pickCart({
+      title: `${ROOM_ORDER_OUTLET_LABELS[outlet]} · ${roomName(r)} · 手牌 ${target.tagCode}`,
+      pool: pool.map((d) => ({ id: d.id, name: d.name, price: d.price, group: d.group, remaining: d.remaining })),
+      confirm: '下单',
+      notes: true,
+    });
     if (!cart || !cart.lines.length) return;
     const total = cart.lines.reduce((a, l) => a + l.price * l.qty, 0);
     const names = cartText(cart.lines);

@@ -49,8 +49,12 @@ export function useAsk(inputRef: RefObject<HTMLInputElement | null>) {
       setAsk({ ...a, resolve });
       window.clearTimeout(focusTimer.current);
       focusTimer.current = window.setTimeout(() => {
-        // iPad（不用快捷键）：有选项可点的就不把光标放进输入框，免得弹出软键盘盖住选项；要敲字的照样放进去
-        if (noKeys() && a.options?.length) return;
+        // iPad（不用快捷键）：不把光标放进输入框，免得每问一句就弹出软键盘、盖住选项；有选项的点选项，要敲字时自己点输入框（店主 2026-12-15）。
+        // 上一句是敲字答的、软键盘还开着：这一句只用点选的，收起键盘露出选项
+        if (noKeys()) {
+          if (a.options?.length && !a.placeholder && document.activeElement === inputRef.current) inputRef.current?.blur();
+          return;
+        }
         inputRef.current?.focus();
         // 已经敲了字（读卡器、手快的人在聚焦之前敲的）就不再全选，免得下一个字把敲了的换掉
         if (a.initial && fresh.current) inputRef.current?.select();
@@ -62,6 +66,12 @@ export function useAsk(inputRef: RefObject<HTMLInputElement | null>) {
     setAsk(null);
     setText('');
     a?.resolve(value);
+    // iPad：一套问答做完（没有接着问下一句）就收起软键盘，不留着盖住半个屏幕（店主 2026-12-15）
+    if (noKeys()) {
+      focusTimer.current = window.setTimeout(() => {
+        if (!live.current && document.activeElement === inputRef.current) inputRef.current?.blur();
+      }, 30);
+    }
   };
   /** 回车：敲了字就用敲的；没敲就用选中的那一项；都没有就用 fallback */
   const enter = () => {
@@ -127,7 +137,9 @@ export function useAsk(inputRef: RefObject<HTMLInputElement | null>) {
     e.preventDefault();
     return true;
   };
-  return { ask, cur, text, askFor, done, enter, onInput, restore, onInputKey, onWindowKey };
+  /** 人点了「键盘输入」（iPad）：这时才把光标放进输入框，弹出软键盘 */
+  const typeIn = () => inputRef.current?.focus();
+  return { ask, cur, text, askFor, done, enter, onInput, restore, onInputKey, onWindowKey, typeIn };
 }
 
 /** 问一句的那一块：标题、一句说明、带序号的选项 */
@@ -147,9 +159,19 @@ export function AskPanel({ kit, className }: { kit: ReturnType<typeof useAsk>; c
           ) : null}
           <Kbd>Enter</Kbd> 确定 · <Kbd>Esc</Kbd> 返回
         </span>
-        {/* iPad 没有回车、Esc 键：给两个按钮（有选项的直接点选项，不另给「确定」） */}
+        {/* iPad 没有回车、Esc 键：给两个按钮（有选项的直接点选项，不另给「确定」）；要敲字的另给「键盘输入」，点了才弹软键盘（店主 2026-12-15） */}
         {noKeys() && (
           <span className="ml-auto flex gap-1.5" data-testid="ask-touch">
+            {(!ask.options?.length || !!ask.placeholder) && (
+              <button
+                type="button"
+                onClick={kit.typeIn}
+                className="tap relative h-10 touch-manipulation rounded-[10px] border border-line bg-paper-2 px-4 text-[14px] font-semibold text-ink-2"
+                data-testid="ask-type"
+              >
+                键盘输入
+              </button>
+            )}
             {!ask.options?.length && (
               <button type="button" onClick={kit.enter} className="tap relative h-10 touch-manipulation rounded-[10px] bg-pine px-4 text-[14px] font-semibold text-paper">
                 确定
