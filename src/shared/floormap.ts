@@ -127,6 +127,8 @@ export interface FloorMapData {
   usageTypes: string[];
   /** 开着的使用单 */
   usages: FloorMapUsage[];
+  /** 康美部的账户（FT-13，店主 2026-12-15 平面图也照这一条）：钟单、使用单只剩手牌号与状态，页面不写技师、项目、时刻 */
+  statusOnly?: boolean;
 }
 
 export function spaceKind(businessType: string, usageTypes: readonly string[] = []): FloorMapKind {
