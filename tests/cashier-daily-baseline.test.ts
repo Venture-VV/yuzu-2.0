@@ -6,6 +6,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import type { CheckoutPreview } from '../src/shared/checkout';
 import type { SensitiveOpsReport } from '../src/shared/sensitive-ops';
 import type { SettlementAnomaly } from '../src/shared/types';
@@ -51,8 +52,8 @@ beforeAll(async () => {
 }, 60_000);
 afterAll(async () => ctx?.close());
 
-describe('收银敏感日报（#332 第 6–8 项）', () => {
-  it('原路退款没退成、改线下已退：「收款中原路退回」只列不记金额，钱只记一次', async () => {
+test('收银敏感日报（#332 第 6–8 项）', async ({ step }) => {
+  await step('原路退款没退成、改线下已退：「收款中原路退回」只列不记金额，钱只记一次', async () => {
     const ok = await api(ctx.app, duty, 'POST', '/api/pay/terminal', { clientKey: randomUUID(), provider: 'wechat', purpose: 'checkout', authCode: code('8888'), amountCents: 600 });
     expect(ok.body.status, JSON.stringify(ok.body)).toBe('paid');
     expect((await api(ctx.app, duty, 'POST', `/api/pay/terminal/${ok.body.id}/refund`, { clientKey: randomUUID(), reason: '客人不要了' })).status).toBe(200);
@@ -77,8 +78,7 @@ describe('收银敏感日报（#332 第 6–8 项）', () => {
     expect(r.groups.find((g) => g.kind === 'pay_refund_back')!.amount).toBe(600);
     expect(r.groups.find((g) => g.kind === 'pay_refund_offline')!.amount).toBe(700);
   });
-
-  it('结账单反结账了：手工登记的电子支付、补记会员用的储值照样列出，金额记空；反结账那一行按整单记', async () => {
+  await step('结账单反结账了：手工登记的电子支付、补记会员用的储值照样列出，金额记空；反结账那一行按整单记', async () => {
     const m = await createMember(ctx, '基线会员');
     expect((await api(ctx.app, ctx.owner, 'POST', '/api/recharges', rechargeBody(m.id, 100000, 0))).status).toBe(200);
     const v = await enter(ctx.clerk);
@@ -109,8 +109,7 @@ describe('收银敏感日报（#332 第 6–8 项）', () => {
         .map((i) => i.amount),
     ).toEqual([null]);
   });
-
-  it('两个同名的收银员：按经办人分成两个人，名字后面带编号', async () => {
+  await step('两个同名的收银员：按经办人分成两个人，名字后面带编号', async () => {
     const a = await createStaff(ctx.sql, { username: 'samea', displayName: '同名收银', role: 'clerk', password: PASSWORD, mustChangePassword: false });
     const b = await createStaff(ctx.sql, { username: 'sameb', displayName: '同名收银', role: 'clerk', password: PASSWORD, mustChangePassword: false });
     for (const username of ['samea', 'sameb']) {
@@ -127,8 +126,7 @@ describe('收银敏感日报（#332 第 6–8 项）', () => {
     expect(people.map((p) => p.name).sort()).toEqual(ids.map((id) => `同名收银（编号 ${id}）`).sort());
     for (const p of people) expect(p.kinds).toEqual([{ kind: 'manual_epay', label: '手工登记的电子支付', count: 1 }]);
   });
-
-  it('扫码先付的预付原路退回付款人没退成、改线下已退（CX13）：同样只列不记金额，钱只记在「线下已退」', async () => {
+  await step('扫码先付的预付原路退回付款人没退成、改线下已退（CX13）：同样只列不记金额，钱只记在「线下已退」', async () => {
     const a = await enter(duty);
     const b = await enter(duty);
     await charge(duty, a.id);

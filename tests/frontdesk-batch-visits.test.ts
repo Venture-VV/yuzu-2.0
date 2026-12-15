@@ -4,7 +4,8 @@
 //   · 会员手牌带 memberAvailable：本金、赠金、总可用（与会员详情的余额一致）、当天储值额度与这次最多能扣的（cap）。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import type { VisitBatchItem } from '../src/shared/frontdesk';
 import { createStaff } from '../src/server/modules/staff';
 import { api, balanceOf, createMember, login, PASSWORD, rechargeBody, setup, type TestContext } from './helpers';
@@ -31,8 +32,8 @@ afterAll(async () => {
   await ctx?.close();
 });
 
-describe('批量取手牌详情', () => {
-  it('按传入顺序、去重；默认不带历史，includeHistory=1 才带', async () => {
+test('批量取手牌详情', async ({ step }) => {
+  await step('按传入顺序、去重；默认不带历史，includeHistory=1 才带', async () => {
     const [a, b, c] = await enter([{}, {}, {}]);
     const r = await batch(ctx.clerk, `ids=${c!.id},${a!.id},${c!.id},${b!.id}`);
     expect(r.status, JSON.stringify(r.body)).toBe(200);
@@ -44,23 +45,20 @@ describe('批量取手牌详情', () => {
     const { memberAvailable: _m, serverTime: _t, ...rest } = withHistory.body[0]!;
     expect(rest).toEqual({ ...one, serverTime: undefined });
   });
-
-  it('参数不对 400：空、非数字、超过 30 张', async () => {
+  await step('参数不对 400：空、非数字、超过 30 张', async () => {
     expect((await batch(ctx.clerk, 'ids=')).status).toBe(400);
     expect((await batch(ctx.clerk, 'ids=abc')).status).toBe(400);
     const many = Array.from({ length: 31 }, (_, i) => i + 1).join(',');
     expect((await batch(ctx.clerk, `ids=${many}`)).status).toBe(400);
   });
-
-  it('没登录 401；没有「查看在店手牌」权限 403', async () => {
+  await step('没登录 401；没有「查看在店手牌」权限 403', async () => {
     const [a] = await enter([{}]);
     expect((await batch(null, `ids=${a!.id}`)).status).toBe(401);
     await createStaff(ctx.sql, { username: 'qdesigner', displayName: '设计甲', role: 'designer', password: PASSWORD, mustChangePassword: false });
     const designer = await login(ctx.app, 'qdesigner');
     expect((await batch(designer, `ids=${a!.id}`)).status).toBe(403);
   });
-
-  it('会员手牌带可用储值：与会员详情的余额一致，cap 不超过总可用', async () => {
+  await step('会员手牌带可用储值：与会员详情的余额一致，cap 不超过总可用', async () => {
     const m = await createMember(ctx, '批量会员');
     const rc = await api(ctx.app, ctx.clerk, 'POST', '/api/recharges', rechargeBody(m.id, 30000));
     expect(rc.status, JSON.stringify(rc.body)).toBe(200);

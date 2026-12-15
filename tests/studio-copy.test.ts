@@ -1,6 +1,7 @@
 // UI 工作台的中英文案（8.1.2，docs/WORKBENCH_V811.md 第 13 节）：一份版面里所有的字列成一张表（文字、按钮、数据字段前后的字，连同组件里的），
 // 按编号改、只改有变化的；导出 CSV（带 BOM，Excel 打开不乱码）再导回来原样对上。只测纯函数（不连数据库）。
-import { describe, expect, it } from 'vitest';
+import { expect } from 'vitest';
+import { test } from './steps';
 import { applyCopy, collectCopy, copyFromCsv, copyToCsv, defaultStudioDoc, DocSchema, NodeSchema, validateStudioDoc, type StudioDoc } from '../src/shared/studio';
 
 const node = (raw: Record<string, unknown>) => NodeSchema.parse({ name: '', x: 0, y: 0, w: 120, h: 40, ...raw });
@@ -17,8 +18,8 @@ function sample(): StudioDoc {
   return DocSchema.parse(doc) as StudioDoc;
 }
 
-describe('中英文案', () => {
-  it('收齐所有的字：文字、按钮、字段前面的字（后面空的不列）、组件里的；功能块与形状不列', () => {
+test('中英文案', async ({ step }) => {
+  await step('收齐所有的字：文字、按钮、字段前面的字（后面空的不列）、组件里的；功能块与形状不列', () => {
     const mine = new Set(['t1', 'b1', 'f1', 'r1', 'ct']);
     const rows = collectCopy(sample()).filter((r) => mine.has(r.nodeId));
     expect(rows.map((r) => r.key)).toEqual(['home|t1|text', 'home|b1|text', 'home|f1|prefix', '@c-badge|ct|text']);
@@ -27,8 +28,7 @@ describe('中英文案', () => {
     expect(rows[2]).toMatchObject({ label: '欢迎来到（前面的字）', zh: '欢迎来到', en: 'Welcome to ' });
     expect(rows[3]).toMatchObject({ screen: '@c-badge', screenLabel: '组件：角标', zh: '新品' });
   });
-
-  it('按编号改、只数有变化的；对不上的编号不管；没变化时原样返回同一份', () => {
+  await step('按编号改、只数有变化的；对不上的编号不管；没变化时原样返回同一份', () => {
     const doc = sample();
     const r = applyCopy(doc, [
       { key: 'home|b1|text', en: 'Start ordering' },
@@ -47,8 +47,7 @@ describe('中英文案', () => {
     const same = applyCopy(doc, [{ key: 'home|t1|text', zh: '冬日限定' }]);
     expect(same).toEqual({ doc, changed: 0 });
   });
-
-  it('导出 CSV 再导回来：带 BOM、逗号引号换行原样回来；只有「编号」「英文」两列也行；表头不对报错', () => {
+  await step('导出 CSV 再导回来：带 BOM、逗号引号换行原样回来；只有「编号」「英文」两列也行；表头不对报错', () => {
     const doc = applyCopy(sample(), [{ key: 'home|t1|text', zh: '冬日, "限定"\n第二行' }]).doc;
     const csv = copyToCsv(collectCopy(doc));
     expect(csv.startsWith('\uFEFF编号,屏,名字,中文,英文\r\n')).toBe(true);

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { shiftDate } from '../src/shared/labels';
 import type { Deps } from '../src/server/lib/context';
 import { consume } from '../src/server/modules/wallet';
@@ -12,96 +13,94 @@ beforeAll(async () => {
 afterAll(async () => ctx.close());
 
 describe('登录与权限', () => {
-  it('未登录访问返回 401', async () => {
-    const res = await api(ctx.app, null, 'GET', '/api/members');
-    expect(res.status).toBe(401);
-  });
-
-  it('密码错误返回 401 并记录审计', async () => {
-    const res = await ctx.app.inject({ method: 'POST', url: '/api/auth/login', payload: { username: 'clerk', password: 'wrong-1234' } });
-    expect(res.statusCode).toBe(401);
-    const [row] = await ctx.sql<{ count: number }[]>`SELECT count(*) AS count FROM audit_logs WHERE action = 'login_failed'`;
-    expect(row!.count).toBeGreaterThan(0);
-  });
-
-  it('店员不能管理员工、修改规则或查看历史营业日', async () => {
-    expect((await api(ctx.app, ctx.clerk, 'GET', '/api/staff')).status).toBe(403);
-    expect((await api(ctx.app, ctx.clerk, 'GET', '/api/settings')).status).toBe(403);
-    expect((await api(ctx.app, ctx.clerk, 'GET', '/api/ledger?date=2020-01-01')).status).toBe(403);
-    expect((await api(ctx.app, ctx.clerk, 'GET', '/api/ledger')).status).toBe(200);
-    expect((await api(ctx.app, ctx.owner, 'GET', '/api/ledger?date=2020-01-01')).status).toBe(200);
-  });
-
-  it('「待确认」标记：默认显示；只有店主能改为隐藏，所有人的会话规则随之变化（只影响显示）', async () => {
-    expect((await api(ctx.app, ctx.clerk, 'GET', '/api/auth/me')).body.rules.hidePendingMarks).toBe(false);
-    const before = (await api(ctx.app, ctx.owner, 'GET', '/api/settings')).body;
-    expect((await api(ctx.app, ctx.clerk, 'PUT', '/api/settings', { hidePendingMarks: true })).status).toBe(403);
-    expect((await api(ctx.app, ctx.owner, 'PUT', '/api/settings', { hidePendingMarks: true })).status).toBe(200);
-    expect((await api(ctx.app, ctx.clerk, 'GET', '/api/auth/me')).body.rules.hidePendingMarks).toBe(true);
-    // 其他规则不受影响
-    const after = (await api(ctx.app, ctx.owner, 'GET', '/api/settings')).body;
-    expect({ ...after, hidePendingMarks: false }).toEqual(before);
-    expect((await api(ctx.app, ctx.owner, 'PUT', '/api/settings', { hidePendingMarks: false })).status).toBe(200);
-    expect((await api(ctx.app, ctx.clerk, 'GET', '/api/auth/me')).body.rules.hidePendingMarks).toBe(false);
-  });
-
-  it('新员工首次登录必须修改密码', async () => {
-    const created = await api(ctx.app, ctx.owner, 'POST', '/api/staff', { username: 'newbie', displayName: '新同事', role: 'clerk' });
-    expect(created.status).toBe(201);
-    const temp = created.body.temporaryPassword as string;
-    const cookie = await login(ctx.app, 'newbie', temp);
-    const me = await api(ctx.app, cookie, 'GET', '/api/auth/me');
-    expect(me.body.staff.mustChangePassword).toBe(true);
-    const blocked = await api(ctx.app, cookie, 'GET', '/api/members');
-    expect(blocked.status).toBe(403);
-    expect(blocked.body.error.code).toBe('PASSWORD_CHANGE_REQUIRED');
-    const weak = await api(ctx.app, cookie, 'POST', '/api/auth/change-password', { currentPassword: temp, newPassword: '123' });
-    expect(weak.status).toBe(400);
-    const changed = await api(ctx.app, cookie, 'POST', '/api/auth/change-password', { currentPassword: temp, newPassword: 'newbie-2026' });
-    expect(changed.status).toBe(200);
-    expect((await api(ctx.app, cookie, 'GET', '/api/members')).status).toBe(200);
-  });
-
-  it('停用员工后其会话立即失效；不能停用最后一位店主', async () => {
-    const staff = await api(ctx.app, ctx.owner, 'GET', '/api/staff');
-    const newbie = staff.body.find((s: { username: string }) => s.username === 'newbie');
-    const cookie = await login(ctx.app, 'newbie', 'newbie-2026');
-    const off = await api(ctx.app, ctx.owner, 'PUT', `/api/staff/${newbie.id}`, { displayName: '新同事', role: 'clerk', active: false });
-    expect(off.status).toBe(200);
-    expect((await api(ctx.app, cookie, 'GET', '/api/members')).status).toBe(401);
-
-    const self = await api(ctx.app, ctx.owner, 'PUT', `/api/staff/${ctx.ownerId}`, { displayName: '测试店主', role: 'clerk', active: true });
-    expect(self.status).toBe(422);
-  });
-
-  it('跨站来源的修改请求被拒绝', async () => {
-    const res = await ctx.app.inject({
-      method: 'POST',
-      url: '/api/members',
-      headers: { cookie: ctx.clerk, origin: 'http://evil.example', host: 'localhost' },
-      payload: { name: '跨站', phone: '19912345678' },
+  test('会话状态、岗位权限与待确认标记', async ({ step }) => {
+    await step('未登录访问返回 401', async () => {
+      const res = await api(ctx.app, null, 'GET', '/api/members');
+      expect(res.status).toBe(401);
     });
-    expect(res.statusCode).toBe(403);
-    const nullOrigin = await ctx.app.inject({
-      method: 'POST',
-      url: '/api/members',
-      headers: { cookie: ctx.clerk, origin: 'null', host: 'localhost' },
-      payload: { name: '跨站', phone: '19912345678' },
+    await step('密码错误返回 401 并记录审计', async () => {
+      const res = await ctx.app.inject({ method: 'POST', url: '/api/auth/login', payload: { username: 'clerk', password: 'wrong-1234' } });
+      expect(res.statusCode).toBe(401);
+      const [row] = await ctx.sql<{ count: number }[]>`SELECT count(*) AS count FROM audit_logs WHERE action = 'login_failed'`;
+      expect(row!.count).toBeGreaterThan(0);
     });
-    expect(nullOrigin.statusCode).toBe(403);
+    await step('店员不能管理员工、修改规则或查看历史营业日', async () => {
+      expect((await api(ctx.app, ctx.clerk, 'GET', '/api/staff')).status).toBe(403);
+      expect((await api(ctx.app, ctx.clerk, 'GET', '/api/settings')).status).toBe(403);
+      expect((await api(ctx.app, ctx.clerk, 'GET', '/api/ledger?date=2020-01-01')).status).toBe(403);
+      expect((await api(ctx.app, ctx.clerk, 'GET', '/api/ledger')).status).toBe(200);
+      expect((await api(ctx.app, ctx.owner, 'GET', '/api/ledger?date=2020-01-01')).status).toBe(200);
+    });
+    await step('「待确认」标记：默认显示；只有店主能改为隐藏，所有人的会话规则随之变化（只影响显示）', async () => {
+      expect((await api(ctx.app, ctx.clerk, 'GET', '/api/auth/me')).body.rules.hidePendingMarks).toBe(false);
+      const before = (await api(ctx.app, ctx.owner, 'GET', '/api/settings')).body;
+      expect((await api(ctx.app, ctx.clerk, 'PUT', '/api/settings', { hidePendingMarks: true })).status).toBe(403);
+      expect((await api(ctx.app, ctx.owner, 'PUT', '/api/settings', { hidePendingMarks: true })).status).toBe(200);
+      expect((await api(ctx.app, ctx.clerk, 'GET', '/api/auth/me')).body.rules.hidePendingMarks).toBe(true);
+      // 其他规则不受影响
+      const after = (await api(ctx.app, ctx.owner, 'GET', '/api/settings')).body;
+      expect({ ...after, hidePendingMarks: false }).toEqual(before);
+      expect((await api(ctx.app, ctx.owner, 'PUT', '/api/settings', { hidePendingMarks: false })).status).toBe(200);
+      expect((await api(ctx.app, ctx.clerk, 'GET', '/api/auth/me')).body.rules.hidePendingMarks).toBe(false);
+    });
   });
 
-  it('同一手机号不能重复建档', async () => {
-    await createMember(ctx, '手机号唯一', '19900004001');
-    const dup = await api(ctx.app, ctx.clerk, 'POST', '/api/members', { name: '另一个人', phone: '199 0000 4001' });
-    expect(dup.status).toBe(409);
-    expect(dup.body.error.code).toBe('PHONE_EXISTS');
-    expect(dup.body.error.details.memberId).toBeTypeOf('number');
+  test('首次改密、跨站请求与账号唯一性', async ({ step }) => {
+    await step('新员工首次登录必须修改密码', async () => {
+      const created = await api(ctx.app, ctx.owner, 'POST', '/api/staff', { username: 'newbie', displayName: '新同事', role: 'clerk' });
+      expect(created.status).toBe(201);
+      const temp = created.body.temporaryPassword as string;
+      const cookie = await login(ctx.app, 'newbie', temp);
+      const me = await api(ctx.app, cookie, 'GET', '/api/auth/me');
+      expect(me.body.staff.mustChangePassword).toBe(true);
+      const blocked = await api(ctx.app, cookie, 'GET', '/api/members');
+      expect(blocked.status).toBe(403);
+      expect(blocked.body.error.code).toBe('PASSWORD_CHANGE_REQUIRED');
+      const weak = await api(ctx.app, cookie, 'POST', '/api/auth/change-password', { currentPassword: temp, newPassword: '123' });
+      expect(weak.status).toBe(400);
+      const changed = await api(ctx.app, cookie, 'POST', '/api/auth/change-password', { currentPassword: temp, newPassword: 'newbie-2026' });
+      expect(changed.status).toBe(200);
+      expect((await api(ctx.app, cookie, 'GET', '/api/members')).status).toBe(200);
+    });
+    await step('停用员工后其会话立即失效；不能停用最后一位店主', async () => {
+      const staff = await api(ctx.app, ctx.owner, 'GET', '/api/staff');
+      const newbie = staff.body.find((s: { username: string }) => s.username === 'newbie');
+      const cookie = await login(ctx.app, 'newbie', 'newbie-2026');
+      const off = await api(ctx.app, ctx.owner, 'PUT', `/api/staff/${newbie.id}`, { displayName: '新同事', role: 'clerk', active: false });
+      expect(off.status).toBe(200);
+      expect((await api(ctx.app, cookie, 'GET', '/api/members')).status).toBe(401);
+
+      const self = await api(ctx.app, ctx.owner, 'PUT', `/api/staff/${ctx.ownerId}`, { displayName: '测试店主', role: 'clerk', active: true });
+      expect(self.status).toBe(422);
+    });
+    await step('跨站来源的修改请求被拒绝', async () => {
+      const res = await ctx.app.inject({
+        method: 'POST',
+        url: '/api/members',
+        headers: { cookie: ctx.clerk, origin: 'http://evil.example', host: 'localhost' },
+        payload: { name: '跨站', phone: '19912345678' },
+      });
+      expect(res.statusCode).toBe(403);
+      const nullOrigin = await ctx.app.inject({
+        method: 'POST',
+        url: '/api/members',
+        headers: { cookie: ctx.clerk, origin: 'null', host: 'localhost' },
+        payload: { name: '跨站', phone: '19912345678' },
+      });
+      expect(nullOrigin.statusCode).toBe(403);
+    });
+    await step('同一手机号不能重复建档', async () => {
+      await createMember(ctx, '手机号唯一', '19900004001');
+      const dup = await api(ctx.app, ctx.clerk, 'POST', '/api/members', { name: '另一个人', phone: '199 0000 4001' });
+      expect(dup.status).toBe(409);
+      expect(dup.body.error.code).toBe('PHONE_EXISTS');
+      expect(dup.body.error.details.memberId).toBeTypeOf('number');
+    });
   });
 });
 
-describe('日结', () => {
-  it('跨营业日撤销计入撤销当天并标为异常，核对仍然一致', async () => {
+test('日结', async ({ step }) => {
+  await step('跨营业日撤销计入撤销当天并标为异常，核对仍然一致', async () => {
     const me = await api(ctx.app, ctx.owner, 'GET', '/api/auth/me');
     const today = me.body.today as string;
     const yesterday = shiftDate(today, -1);
@@ -134,8 +133,7 @@ describe('日结', () => {
     // 期末 = 次日期初
     expect(y.body.balances.closing).toEqual(s.body.balances.opening);
   });
-
-  it('店主确认日结；之后有新业务时提示有变动', async () => {
+  await step('店主确认日结；之后有新业务时提示有变动', async () => {
     const me = await api(ctx.app, ctx.owner, 'GET', '/api/auth/me');
     const today = me.body.today as string;
     expect((await api(ctx.app, ctx.clerk, 'POST', `/api/settlements/${today}/close`, { note: '' })).status).toBe(403);
@@ -151,8 +149,7 @@ describe('日结', () => {
     const again = await api(ctx.app, ctx.owner, 'POST', `/api/settlements/${today}/close`, { note: '补录后重新确认' });
     expect(again.body.closed).toMatchObject({ revision: 2, changedSinceClose: false });
   });
-
-  it('导出 CSV（带 BOM，Excel 可直接打开）', async () => {
+  await step('导出 CSV（带 BOM，Excel 可直接打开）', async () => {
     const me = await api(ctx.app, ctx.owner, 'GET', '/api/auth/me');
     const res = await ctx.app.inject({ method: 'GET', url: `/api/ledger/export?date=${me.body.today}`, headers: { cookie: ctx.owner } });
     expect(res.statusCode).toBe(200);
@@ -160,8 +157,7 @@ describe('日结', () => {
     expect(res.body.startsWith('﻿营业日,时间,单号')).toBe(true);
     expect((await api(ctx.app, ctx.clerk, 'GET', `/api/ledger/export?date=${me.body.today}`)).status).toBe(403);
   });
-
-  it('会员搜索支持手机号后四位与姓名', async () => {
+  await step('会员搜索支持手机号后四位与姓名', async () => {
     const byTail = await api(ctx.app, ctx.clerk, 'GET', '/api/members?q=5001');
     expect(byTail.body[0].name).toBe('跨日会员');
     const byName = await api(ctx.app, ctx.clerk, 'GET', `/api/members?q=${encodeURIComponent('跨日')}`);

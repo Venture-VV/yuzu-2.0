@@ -15,8 +15,9 @@ import { z } from 'zod';
 import { defaultTier, type TierPrice } from '@shared/catalog';
 import { DINING_OUTLET_KEYS, diningSlotOf, MAX_BILL_LINE_QUANTITY, MAX_TABLE_NAME, type DiningOutlet } from '@shared/dining';
 import { OUTLET_ORDER_PERMISSIONS } from '@shared/dining-v8115';
-import { inWindow } from '@shared/dining-v8139';
-import { BAR_OUTLETS } from '@shared/menu-rules';
+import { inWindow, type DishWindow } from '@shared/dining-v8139';
+import { BAR_OUTLETS, isSalePeriod, normalizeSalePeriods, type BarHours } from '@shared/menu-rules';
+import type { MealPeriod } from '@shared/dining-meals';
 import { can } from '@shared/permissions';
 import {
   composeEmenuNote,
@@ -65,7 +66,7 @@ import { AppError, badRequest, conflict, notFound, unprocessable } from '../../l
 import { isFenced } from '../../lib/fences';
 import { hashRequest } from '../../lib/idempotency';
 import { parse, positiveCents } from '../../lib/validate';
-import { loadDiningRules } from '../dining';
+import { loadDiningRules, saleFields } from '../dining';
 import { cleanupQuarantinedAfterCommit, placeBufferBlob, readBlobBuffer, registerBlobObject, withBlobGcSharedLock } from '../blobs';
 import { assertOrderOutlets } from '../dining-order-v8115';
 import { DishLineFields } from '../dish-lines';
@@ -79,7 +80,7 @@ import { settingRow, type SettingSource } from '../../lib/store-settings';
 import { currentStoreId } from '../../lib/store-context';
 import { studioPublishedRef } from '../studio/published';
 import { activeBuffetAreas, sessionKindFor } from '../buffet-tables';
-import { assertDishLocations, sheetRulesOn } from '../dish-locations';
+import { assertDishLocations, itemsBlockedAt, sheetRulesOn } from '../dish-locations';
 import { tabletMenuId } from './tablet-menu';
 import { orderMenuId, tabletMeal } from './tablet-tables';
 import { assertZoneCategories, tableZoneOf } from '../menu-rules';
@@ -89,11 +90,22 @@ import { derivedKey } from '../../lib/derived-key';
 
 // ───────────────────────── 设置 ─────────────────────────
 
+/** 库里存着的整数被存成了文字（如 "12"）：照数字认；别的原样交给保存时的核对 */
+const storedInt = (v: unknown): unknown => (typeof v === 'string' && /^\d{1,9}$/.test(v.trim()) ? Number(v.trim()) : v);
+
 export async function loadEmenuRules(db: SettingSource): Promise<EmenuRules> {
   const row = await settingRow<Partial<EmenuRules>>(db, 'emenu_rules');
   const rules = { ...DEFAULT_EMENU_RULES, ...row?.value };
-  // 早中晚时段（8.1.5）：8.1.5 以前存的设置里没有这一项，用默认；按早中晚排好
-  return { ...rules, periods: normalizePeriods(rules.periods) };
+  // 店主 2026-12-15：库里氛围大图的编号存成了文字，「餐饮设置 → 平板点餐」与电子菜单的设置都存不了（报英文的 expected number）。
+  // 读的时候照数字认；认不出的（不是正整数）当没有大图。没改的项不该拦住别的项保存
+  const cover = storedInt(rules.coverImageId);
+  return {
+    ...rules,
+    coverImageId: typeof cover === 'number' && Number.isSafeInteger(cover) && cover > 0 ? cover : null,
+    idleMinutes: storedInt(rules.idleMinutes) as number,
+    // 早中晚时段（8.1.5）：8.1.5 以前存的设置里没有这一项，用默认；按早中晚排好
+    periods: normalizePeriods(rules.periods),
+  };
 }
 
 /** 平板点餐现在能不能用：自己的开关与餐饮功能都开着 */
@@ -197,7 +209,27 @@ interface SpecRow {
   diningOutlet: string | null;
   diningGroup: string;
   stationName: string | null;
+  /** SKU 表的出餐时间（菜单配置 MC8 / 菜品 SKU 表）：勾的餐段、自己设的售卖时段 */
+  salePeriods: string[] | null;
+  saleWindows: DishWindow[] | null;
 }
+
+/**
+ * 平板上怎么显示一道菜（电子菜单第 E4 批，docs/EMENU_MENUS.md 第 8 节，MU30）：和下单核对是同一条规则——
+ * 现在不在 SKU 表的出餐时间的灰显、写几点开卖；给了桌的，这张桌的出餐位置不卖的规格不显示
+ */
+export interface DishPlace {
+  minute: number;
+  rules: { mealPeriods: MealPeriod[]; barHours: BarHours };
+  /** 选好的桌所在的出餐位置：不卖的规格不显示（没给桌的都显示；与下单的 assertDishLocations 同一条规则） */
+  at?: { area: string; buffet: boolean };
+}
+
+/** 下一次开卖：窗口里离现在最近的开始时刻（一天里第几分钟，跨零点照算） */
+const nextOpen = (windows: readonly DishWindow[] | undefined, minute: number): number | undefined => {
+  if (!windows?.length) return undefined;
+  return [...windows].sort((a, b) => ((a.start - minute + 1440) % 1440) - ((b.start - minute + 1440) % 1440))[0]!.start;
+};
 
 /** 一个价目项目在哪个出品口（后台没设的按默认归，与点单页同一个口径） */
 const outletOf = (r: Pick<SpecRow, 'category' | 'diningOutlet' | 'diningGroup' | 'stationName'>): DiningOutlet =>
@@ -247,6 +279,7 @@ export async function dishViews(
   diningOn: boolean,
   allowed: readonly DiningOutlet[] | null = null,
   barClosed: ReadonlySet<DiningOutlet> = new Set(),
+  place: DishPlace | null = null,
 ): Promise<Map<number, EmenuDishView>> {
   const ids = [...new Set(dishIds)];
   if (ids.length === 0) return new Map();
@@ -255,9 +288,16 @@ export async function dishViews(
   const specs = await db<SpecRow[]>`
     SELECT sp.dish_id, sp.item_id, sp.label, sp.label_en, i.active AS item_active, i.technician_required, (st.id IS NOT NULL) AS in_kitchen, ${pricesColumn(db)} AS prices,
            (SELECT dl.remaining FROM dish_limits dl WHERE dl.item_id = i.id AND dl.business_date = ${today}) AS remaining,
-           i.category, i.dining_outlet, i.dining_group, st.name AS station_name
+           i.category, i.dining_outlet, i.dining_group, st.name AS station_name, i.sale_periods, i.sale_windows
     FROM emenu_dish_specs sp JOIN service_items i ON i.id = sp.item_id LEFT JOIN kitchen_stations st ON st.id = i.station_id AND st.active
     WHERE sp.dish_id IN ${db(ids)} ORDER BY sp.dish_id, sp.sort_no, sp.item_id`;
+  const blocked = place?.at
+    ? await itemsBlockedAt(
+        db,
+        place.at,
+        specs.map((s) => Number(s.itemId)),
+      )
+    : new Set<number>();
   const options = await specOptions(
     db,
     specs.map((s) => Number(s.itemId)),
@@ -288,13 +328,28 @@ export async function dishViews(
       detailUrl: emenuImageUrl(d.detailImageId),
       specs: specs
         .filter((s) => Number(s.dishId) === Number(d.id))
+        // 这张桌的出餐位置不卖的不显示（MU30）
+        .filter((s) => !blocked.has(Number(s.itemId)))
         .map((s) => {
           const off = !diningOn || !d.active || !s.itemActive || s.technicianRequired || !s.inKitchen || barClosed.has(outletOf(s));
           const left = comboLeft.get(Number(s.itemId)) ?? null;
           const remaining = left === null ? s.remaining : s.remaining === null ? left : Math.min(s.remaining, left);
-          const state: EmenuSpecState = off ? 'off' : allowed && !allowed.includes(outletOf(s)) ? 'unavailable' : remaining === 0 ? 'sold_out' : 'ok';
+          // 现在不在出餐时间（与下单核对的 assertOnSale 同一套：勾的餐段、自己的售卖时段、水吧果吧的供应时间）
+          const sale = place ? saleFields({ salePeriods: normalizeSalePeriods((s.salePeriods ?? []).filter(isSalePeriod)), saleWindows: s.saleWindows }, outletOf(s), place.rules, place.minute) : null;
+          const closed = !!sale && 'offSale' in sale && sale.offSale === true;
+          const state: EmenuSpecState = off ? 'off' : closed ? 'closed' : allowed && !allowed.includes(outletOf(s)) ? 'unavailable' : remaining === 0 ? 'sold_out' : 'ok';
+          const opensAt = state === 'closed' && sale && 'saleWindows' in sale ? nextOpen(sale.saleWindows, place!.minute) : undefined;
           const o = options.get(Number(s.itemId))?.view;
-          return { itemId: Number(s.itemId), label: s.label, labelEn: s.labelEn, price: defaultPrice(s.prices), state, remaining, ...(o ? { options: o } : {}) };
+          return {
+            itemId: Number(s.itemId),
+            label: s.label,
+            labelEn: s.labelEn,
+            price: defaultPrice(s.prices),
+            state,
+            remaining,
+            ...(opensAt !== undefined ? { opensAt } : {}),
+            ...(o ? { options: o } : {}),
+          };
         }),
     });
   }
@@ -374,7 +429,7 @@ export type EmenuMenuView = EmenuPeriodKey | 'all';
  * 平板上的菜单：设置、现在显示的分类与各页、每道菜的状态、桌台。每 15 秒取一次，价格、沽清、上下架、版面都跟得上；
  * 时段交界（8.1.5）与分类另外限定时间的起止由 nextChangeAt 告诉平板，到点马上再取。
  */
-export async function emenuMenu(db: Db, deps: Deps, view?: EmenuMenuView, actor?: Actor, opts: { menuId?: number } = {}): Promise<EmenuMenu> {
+export async function emenuMenu(db: Db, deps: Deps, view?: EmenuMenuView, actor?: Actor, opts: { menuId?: number; table?: string } = {}): Promise<EmenuMenu> {
   const now = new Date();
   const today = await businessDate(db, deps, now);
   const rules = await loadEmenuRules(db);
@@ -403,6 +458,14 @@ export async function emenuMenu(db: Db, deps: Deps, view?: EmenuMenuView, actor?
     diningOn,
     tabletOutlets(actor),
     barClosed,
+    // 平板上（工作台按时段看时不算）：按 SKU 表的出餐时间灰显；选好桌的按这张桌的出餐位置只显示卖的（MU30）
+    view === undefined
+      ? {
+          minute,
+          rules: diningRules,
+          ...(opts.table ? { at: (await tableZoneOf(db, opts.table)) ?? { area: '', buffet: false } } : {}),
+        }
+      : null,
   );
 
   // 现在是哪一段：工作台按某一段看时是那一段，看全部时没有
@@ -437,14 +500,21 @@ export async function emenuMenu(db: Db, deps: Deps, view?: EmenuMenuView, actor?
       later.push({ name: c.name, nameEn: c.nameEn, periods, window, dishes: [...laterDishes.values()] });
       continue;
     }
-    const views: EmenuPageView[] = mine.map((p) => {
+    const views: EmenuPageView[] = mine.flatMap((p) => {
       const mineSlots = slots.filter((s) => Number(s.pageId) === Number(p.id));
       const size = mineSlots.reduce((m, s) => Math.max(m, s.slotNo + 1), 0);
       const list: (EmenuDishView | null)[] = Array.from({ length: size }, () => null);
-      for (const s of mineSlots) list[s.slotNo] = dishes.get(Number(s.dishId)) ?? null;
+      // 这张桌的出餐位置一个规格都不卖的菜不显示（MU30）：空出那个位置
+      for (const s of mineSlots) {
+        const d = dishes.get(Number(s.dishId));
+        list[s.slotNo] = d && d.specs.length > 0 ? d : null;
+      }
+      // 排了菜、这张桌一道都不卖的整页不显示
+      if (mineSlots.length > 0 && list.every((d) => d === null)) return [];
       // 后台点图片裁过的位置（店主 2026-12-11）：带上，平板照它画；没裁过的页不带
-      return { layout: p.layout, title: p.title, titleEn: p.titleEn, dishes: list, ...(hasCrops(p.crops ?? undefined) ? { crops: p.crops! } : {}) };
+      return [{ layout: p.layout, title: p.title, titleEn: p.titleEn, dishes: list, ...(hasCrops(p.crops ?? undefined) ? { crops: p.crops! } : {}) }];
     });
+    if (views.length === 0) continue;
     categories.push({ id: Number(c.id), name: c.name, nameEn: c.nameEn, periods, window, open, pages: views });
   }
   // 下一次可能有分类开、关：到那一分钟的 0 秒（平板到点再取）

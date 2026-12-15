@@ -4,6 +4,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { COSIGN_FINANCE_CFO } from '../src/shared/govflow';
 import { loadDoc, sendCcDigest, submitFlow } from '../src/server/modules/govflow/engine';
 import { act, newDoc, okShot, setupPeople, yuan, type People } from './govflow-helpers';
@@ -39,8 +40,8 @@ describe('角色映射', () => {
   });
 });
 
-describe('4 级以上链路、并行分审、场景 43', () => {
-  it('30 万合同类事项：部门负责人 → 履约执行人 → 财法分审 → CEO → 董事长，逐级走完', async () => {
+test('4 级以上链路、并行分审、场景 43', async ({ step: checkStep }) => {
+  await checkStep('30 万合同类事项：部门负责人 → 履约执行人 → 财法分审 → CEO → 董事长，逐级走完', async () => {
     const d = await newDoc(ctx, c('gf_clerk'), { departmentId: p.deptId, amountCents: yuan(300_000), performerId: p.ids.gf_perf, payload: { contractLike: true } });
     expect(d.status, JSON.stringify(d.body)).toBe(200);
     const id = d.body.id;
@@ -62,21 +63,18 @@ describe('4 级以上链路、并行分审、场景 43', () => {
     const done = await act(ctx, c('gf_chair'), id, 5);
     expect(done.body.status).toBe('to_execute');
   });
-
-  it('场景 43：履约执行人与部门负责人同一人时不重复', async () => {
+  await checkStep('场景 43：履约执行人与部门负责人同一人时不重复', async () => {
     await api(ctx.app, ctx.owner, 'POST', '/api/gf/roles', { role: 'performer', staffId: p.ids.gf_head });
     const d = await newDoc(ctx, c('gf_clerk'), { departmentId: p.deptId, amountCents: yuan(20_000), performerId: p.ids.gf_head, payload: { contractLike: true } });
     expect(d.body.nodes.map((n: { label: string }) => n.label)).toEqual(['部门负责人', '财务、法务分别审核', 'CFO']);
     expect(d.body.notes.join()).toContain('同一人');
   });
-
-  it('合同类事项没选履约执行人不能建；选的人不在履约执行人角色里也不能', async () => {
+  await checkStep('合同类事项没选履约执行人不能建；选的人不在履约执行人角色里也不能', async () => {
     expect((await newDoc(ctx, c('gf_clerk'), { departmentId: p.deptId, amountCents: yuan(100), payload: { contractLike: true } })).status).toBe(422);
     const r = await newDoc(ctx, c('gf_clerk'), { departmentId: p.deptId, amountCents: yuan(100), performerId: p.ids.gf_clerk2, payload: { contractLike: true } });
     expect(r.body.error.code).toBe('GF_PERFORMER_ROLE');
   });
-
-  it('部门负责人自己发起：负责人一级自动视同确认（记一条跳过）', async () => {
+  await checkStep('部门负责人自己发起：负责人一级自动视同确认（记一条跳过）', async () => {
     const d = await newDoc(ctx, c('gf_head'), { departmentId: p.deptId, amountCents: yuan(800) });
     expect(d.body.currentLevel).toBe(2);
     expect(d.body.actions[0]).toMatchObject({ action: 'skip', seat: '部门负责人' });
@@ -94,15 +92,14 @@ describe('场景 47：内控参与', () => {
   });
 });
 
-describe('场景 12：终审人回避', () => {
-  it('财总发起自己的事项：财总终审上移到 CFO；财总审不了自己的单', async () => {
+test('场景 12：终审人回避', async ({ step: checkStep }) => {
+  await checkStep('财总发起自己的事项：财总终审上移到 CFO；财总审不了自己的单', async () => {
     const d = await newDoc(ctx, c('gf_chief'), { departmentId: p.deptId, amountCents: yuan(5_000) });
     const labels = d.body.nodes.map((n: { label: string }) => n.label);
     expect(labels.at(-1)).toBe('CFO');
     expect(d.body.notes.join()).toContain('财总回避');
   });
-
-  it('事项本人是 CFO（报销人）：CFO 有两位时保留节点，本人审被拒、另一位能审', async () => {
+  await checkStep('事项本人是 CFO（报销人）：CFO 有两位时保留节点，本人审被拒、另一位能审', async () => {
     const [extra] = await ctx.sql<{ id: number }[]>`SELECT id FROM staff WHERE username = 'gf_clerk2'`;
     await api(ctx.app, ctx.owner, 'POST', '/api/gf/roles', { role: 'cfo', staffId: Number(extra!.id) });
     const d = await newDoc(ctx, c('gf_clerk'), { departmentId: p.deptId, amountCents: yuan(20_000), subjectStaffId: p.ids.gf_cfo });
@@ -118,7 +115,7 @@ describe('场景 12：终审人回避', () => {
   });
 });
 
-describe('财总＋CFO 会签', () => {
+test('财总＋CFO 会签', async ({ step: checkStep }) => {
   const cosignDoc = async () => {
     const d = await newDoc(ctx, c('gf_clerk'), { departmentId: p.deptId, amountCents: yuan(60_000), submit: false });
     await ctx.sql.begin(async (tx) => {
@@ -127,7 +124,7 @@ describe('财总＋CFO 会签', () => {
     });
     return d.body.id as number;
   };
-  it('两人都同意才通过；同一人不能占两席', async () => {
+  await checkStep('两人都同意才通过；同一人不能占两席', async () => {
     const id = await cosignDoc();
     const first = await act(ctx, c('gf_chief'), id, 1);
     expect(first.body.status).toBe('reviewing');
@@ -135,7 +132,7 @@ describe('财总＋CFO 会签', () => {
     expect((await act(ctx, c('gf_chief'), id, 1)).status).toBe(409);
     expect((await act(ctx, c('gf_cfo'), id, 1)).body.status).toBe('to_execute');
   });
-  it('任一人不同意即不通过（驳回），驳回的不能再提交', async () => {
+  await checkStep('任一人不同意即不通过（驳回），驳回的不能再提交', async () => {
     const id = await cosignDoc();
     await act(ctx, c('gf_chief'), id, 1);
     expect((await act(ctx, c('gf_cfo'), id, 1, 'reject', '')).status).toBe(422);
@@ -146,15 +143,15 @@ describe('财总＋CFO 会签', () => {
   });
 });
 
-describe('退回再提交、撤回、执行、幂等', () => {
-  it('退回后改了再提交从第 1 级重新走（第 2 轮）', async () => {
+test('退回再提交、撤回、执行、幂等', async ({ step: checkStep }) => {
+  await checkStep('退回后改了再提交从第 1 级重新走（第 2 轮）', async () => {
     const d = await newDoc(ctx, c('gf_clerk'), { departmentId: p.deptId, amountCents: yuan(1_000) });
     const r = await act(ctx, c('gf_head'), d.body.id, 1, 'return', '附件不全');
     expect(r.body.status).toBe('returned');
     const s = await api(ctx.app, c('gf_clerk'), 'POST', `/api/gf/docs/${d.body.id}/submit`, { version: r.body.version });
     expect(s.body).toMatchObject({ status: 'reviewing', round: 2, currentLevel: 1 });
   });
-  it('撤回在审的；审批通过后 待执行 → 执行中 → 已完成 → 已归档', async () => {
+  await checkStep('撤回在审的；审批通过后 待执行 → 执行中 → 已完成 → 已归档', async () => {
     const w = await newDoc(ctx, c('gf_clerk'), { departmentId: p.deptId, amountCents: yuan(100) });
     const wd = await api(ctx.app, c('gf_clerk'), 'POST', `/api/gf/docs/${w.body.id}/withdraw`, { version: w.body.version });
     expect(wd.body.status).toBe('withdrawn');
@@ -174,7 +171,7 @@ describe('退回再提交、撤回、执行、幂等', () => {
       expect(x.status).toBe(status);
     }
   });
-  it('同一操作编号重提返回同一个事项；同意重提不重复记', async () => {
+  await checkStep('同一操作编号重提返回同一个事项；同意重提不重复记', async () => {
     const clientKey = randomUUID();
     const body = { clientKey, docType: 'general', title: '幂等', departmentId: p.deptId, amountCents: yuan(10) };
     const a = await api(ctx.app, c('gf_clerk'), 'POST', '/api/gf/docs', body);
@@ -187,7 +184,7 @@ describe('退回再提交、撤回、执行、幂等', () => {
     expect(act2.status).toBe(200);
     expect(act2.body.actions.length).toBe(act1.body.actions.length);
   });
-  it('看不到别人的事项（不在审批链、不是知会对象）', async () => {
+  await checkStep('看不到别人的事项（不在审批链、不是知会对象）', async () => {
     const d = await newDoc(ctx, c('gf_clerk'), { departmentId: p.deptId, amountCents: yuan(10) });
     expect((await api(ctx.app, c('gf_clerk2'), 'GET', `/api/gf/docs/${d.body.id}`)).status).toBe(403);
     expect((await api(ctx.app, c('gf_head'), 'GET', `/api/gf/docs/${d.body.id}`)).status).toBe(200);
@@ -196,7 +193,7 @@ describe('退回再提交、撤回、执行、幂等', () => {
   });
 });
 
-describe('知会', () => {
+test('知会', async ({ step: checkStep }) => {
   const approveSmall = async (amount: number) => {
     const d = await newDoc(ctx, c('gf_clerk'), { departmentId: p.deptId, amountCents: amount });
     const id = d.body.id;
@@ -205,7 +202,7 @@ describe('知会', () => {
     await act(ctx, c('gf_legal'), id, 2);
     return id as number;
   };
-  it('普通的进日报、18 点以后发一次，参与审批的不知会', async () => {
+  await checkStep('普通的进日报、18 点以后发一次，参与审批的不知会', async () => {
     const id = await approveSmall(yuan(500));
     const x = await act(ctx, c('gf_chief'), id, 3);
     expect(x.body.status).toBe('to_execute');
@@ -226,7 +223,7 @@ describe('知会', () => {
     const [note] = await ctx.sql`SELECT title FROM oa_notifications WHERE staff_id = ${p.ids.gf_chair!} AND ref_type = 'gf_digest'`;
     expect(String(note!.title)).toContain('业财法知会日报');
   });
-  it('大额（≥ 5 万）通过即时提醒', async () => {
+  await checkStep('大额（≥ 5 万）通过即时提醒', async () => {
     const d = await newDoc(ctx, c('gf_clerk'), { departmentId: p.deptId, amountCents: yuan(50_000) });
     const id = d.body.id;
     await act(ctx, c('gf_head'), id, 1);

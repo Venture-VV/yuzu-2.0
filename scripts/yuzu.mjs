@@ -10,6 +10,7 @@ const usage = [
   '  handoff <基线>                   干净工作树 → 交接 JSON，重定向到仓库外',
   '  check <基线> <交接.json>         在目标提交重算并比较，不执行交接内容',
   '  probe <源站> <实例> <正式标签>     首页、脚本、心跳、健康与提交对照',
+  '  test --all [--list]           全部单元和集成，使用一次性数据库，不依赖 Git 差异',
   '  test --changed [--list] [--base=HEAD]    按本地改动选测并给出原因',
   '  test [--workers=1] [--timezone=Asia/Shanghai] <测试文件…>    临时 PostgreSQL 16，限独立工作树',
   '  pack <新目录>                    仅 main。完整主线历史、最近标签与 SHA-256',
@@ -54,6 +55,7 @@ async function main() {
     return output(await probe(origin, { instance, version: tag.slice(1), commit: revision('refs/tags/' + tag) }));
   }
   if (command === 'pack' && args.length === 1) return output(await portable(args[0]));
+  if (command === 'test' && args[0] === '--all') return (await import('./test-tiers.mjs')).allTests(args.slice(1));
   if (command === 'test' && args[0] === '--changed') return (await import('./test-tiers.mjs')).changedTests(args.slice(1));
   if (command === 'test') return (await import('./workspace/lab.mjs')).lab(args);
   throw new Error(usage);

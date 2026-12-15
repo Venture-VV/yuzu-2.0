@@ -1,6 +1,7 @@
 // 8.3.36 I10 柜况并进发卡台 + 店主 2026-12-04 柜子三类型（上柜 / 下柜 / 通柜，VIP 默认通柜；docs/CASHIER_V8326.md 第 25 节；迁移 818 / 819 / 826 / 827）
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import { cabinetTierOf, idleMinutesOf, type BoardTag, type FrontdeskBoard } from '@shared/frontdesk';
 import { parseHandTagCsv } from '@shared/hand-tag-import';
 import { idleFirst, idleText } from '../src/client/features/frontline/lockerDeskModel';
@@ -10,8 +11,8 @@ import { api, setup, type TestContext } from './helpers';
 
 const MIN = 60_000;
 
-describe('柜子三类型（上柜 / 下柜 / 通柜）与空闲时长（纯函数）', () => {
-  it('单张设了的照设的；没设的按规则：VIP 柜为通柜、普通柜按末位单双号；不提示或末位非数字为 null', () => {
+test('柜子三类型（上柜 / 下柜 / 通柜）与空闲时长（纯函数）', async ({ step }) => {
+  await step('单张设了的照设的；没设的按规则：VIP 柜为通柜、普通柜按末位单双号；不提示或末位非数字为 null', () => {
     expect(cabinetTierOf({ code: 'A101', cabinetTier: 'lower' }, 'odd_upper')).toBe('lower');
     expect(cabinetTierOf({ code: 'A101', cabinetTier: 'full' }, 'none')).toBe('full');
     expect(cabinetTierOf({ code: 'A101', cabinetTier: null }, 'none')).toBeNull();
@@ -26,8 +27,7 @@ describe('柜子三类型（上柜 / 下柜 / 通柜）与空闲时长（纯函�
     expect(cabinetTierOf({ code: '9111', kind: 'vip', cabinetTier: null }, 'none')).toBeNull();
     expect(cabinetTierOf({ code: '9111', kind: 'vip', cabinetTier: 'upper' }, 'even_upper')).toBe('upper');
   });
-
-  it('CSV 清单解析支持可选 cabinet_tier 列（上柜 / 下柜 / 通柜）且向后兼容旧 5 列', () => {
+  await step('CSV 清单解析支持可选 cabinet_tier 列（上柜 / 下柜 / 通柜）且向后兼容旧 5 列', () => {
     const ok = parseHandTagCsv('code,gender,kind,area,vip_level,cabinet_tier\nA8060,male,normal,A,,上柜\nA8061,male,normal,A,,lower\n9111,male,vip,,5,通柜\nA8062,male,normal,A,,\n');
     expect(ok.errors).toEqual([]);
     expect(ok.rows.map((r) => [r.code, r.cabinetTier])).toEqual([
@@ -43,8 +43,7 @@ describe('柜子三类型（上柜 / 下柜 / 通柜）与空闲时长（纯函�
     expect(bad.errors).toHaveLength(1);
     expect(bad.errors[0]!.message).toContain('柜子类型');
   });
-
-  it('空了多久：在用的、从没发过的为 null；写法分钟、小时、天', () => {
+  await step('空了多久：在用的、从没发过的为 null；写法分钟、小时、天', () => {
     const now = Date.parse('2026-12-04T10:00:00Z');
     expect(idleMinutesOf({ visit: {}, lastReleasedAt: '2026-12-04T09:00:00Z' }, now)).toBeNull();
     expect(idleMinutesOf({ visit: null, lastReleasedAt: null }, now)).toBeNull();
@@ -53,8 +52,7 @@ describe('柜子三类型（上柜 / 下柜 / 通柜）与空闲时长（纯函�
     expect(idleText(150)).toBe('空 2.5 小时');
     expect(idleText(3 * 1440 + 5)).toBe('空 3 天');
   });
-
-  it('闲置最久优先：空闲的按空了多久从长到短（从没发过的最前），别的状态在后面、照原来的先后', () => {
+  await step('闲置最久优先：空闲的按空了多久从长到短（从没发过的最前），别的状态在后面、照原来的先后', () => {
     const now = Date.parse('2026-12-04T10:00:00Z');
     const t = (code: string, over: Partial<BoardTag>): BoardTag =>
       ({
@@ -104,8 +102,8 @@ beforeAll(async () => {
 }, 60_000);
 afterAll(async () => ctx.close());
 
-describe('手牌的三类型（上柜 / 下柜 / 通柜）与手牌板', () => {
-  it('后台改手牌可设上柜 / 下柜 / 通柜、清掉；不带就不改；记进操作记录；手牌板带出来', async () => {
+test('手牌的三类型（上柜 / 下柜 / 通柜）与手牌板', async ({ step }) => {
+  await step('后台改手牌可设上柜 / 下柜 / 通柜、清掉；不带就不改；记进操作记录；手牌板带出来', async () => {
     const k1 = await tagOf('K001');
     expect(k1.cabinetTier).toBeNull();
     const put = (body: object) => api(ctx.app, ctx.owner, 'PUT', `/api/frontdesk/tags/${k1.id}`, { zone: 'male', active: true, ...body });
@@ -127,8 +125,7 @@ describe('手牌的三类型（上柜 / 下柜 / 通柜）与手牌板', () => {
     // 数据库约束：允许 upper / lower / full，拦截其他值
     await expect(ctx.sql`UPDATE hand_tags SET cabinet_tier = 'middle' WHERE id = ${k1.id}`).rejects.toThrow();
   });
-
-  it('按清单导入与按规则批量添加均支持柜子类型（上柜 / 下柜 / 通柜）', async () => {
+  await step('按清单导入与按规则批量添加均支持柜子类型（上柜 / 下柜 / 通柜）', async () => {
     const imp = await api<{ created: number; updated: number; blocked: { code: string; reason: string }[] }>(ctx.app, ctx.owner, 'POST', '/api/frontdesk/tags/import', {
       dryRun: false,
       rows: [
@@ -172,8 +169,7 @@ describe('手牌的三类型（上柜 / 下柜 / 通柜）与手牌板', () => {
     expect((await tagOf('9911')).cabinetTier).toBe('full');
     expect((await tagOf('9912')).cabinetTier).toBe('full');
   });
-
-  it('前台规则：柜子类型提示默认不提示，只收三种', async () => {
+  await step('前台规则：柜子类型提示默认不提示，只收三种', async () => {
     expect((await board()).rules.cabinetParity).toBe('none');
     expect((await api(ctx.app, ctx.owner, 'PUT', '/api/frontdesk/rules', { cabinetParity: 'all_upper' })).status).toBe(400);
     const ok = await api(ctx.app, ctx.owner, 'PUT', '/api/frontdesk/rules', { cabinetParity: 'odd_upper' });
@@ -181,8 +177,7 @@ describe('手牌的三类型（上柜 / 下柜 / 通柜）与手牌板', () => {
     expect((await board()).rules.cabinetParity).toBe('odd_upper');
     expect((await api(ctx.app, ctx.owner, 'PUT', '/api/frontdesk/rules', { cabinetParity: 'none' })).status).toBe(200);
   });
-
-  it('空出来的时刻：从没发过为空；在用的为空；离场（撤销来访）、换走以后是最晚那一次', async () => {
+  await step('空出来的时刻：从没发过为空；在用的为空；离场（撤销来访）、换走以后是最晚那一次', async () => {
     expect((await tagOf('K002')).lastReleasedAt).toBeNull();
     const t0 = Date.now() - 30 * MIN;
     const r = await checkin(deps, { clientKey: randomUUID(), guests: [{ tagCode: 'K002', zone: 'male' }] }, { actor: clerk, at: new Date(t0) });

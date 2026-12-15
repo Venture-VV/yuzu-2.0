@@ -1,6 +1,7 @@
 // 规则保存串行（v0.7.22，src/server/lib/rule-settings.ts）：两人同时只改各自的字段，两处修改都保住。
 // 原来前台规则在锁外读当前规则、库存设置不取锁：后保存的一方会把先保存的一方改的字段改回去。
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import { api, setup, type TestContext } from './helpers';
 
 let ctx: TestContext;
@@ -21,8 +22,8 @@ async function whileHeld(keys: string[], fire: () => Promise<{ status: number }>
   return Promise.all(sent);
 }
 
-describe('规则保存串行（v0.7.22）', () => {
-  it('前台规则：两人同时各改一个字段，两处修改都保住', async () => {
+test('规则保存串行（v0.7.22）', async ({ step }) => {
+  await step('前台规则：两人同时各改一个字段，两处修改都保住', async () => {
     const get = async () => (await api(ctx.app, ctx.owner, 'GET', '/api/frontdesk/rules')).body as { selfVoidMinutes: number; overtimeGraceMinutes: number };
     const put = (body: Record<string, unknown>) => api(ctx.app, ctx.owner, 'PUT', '/api/frontdesk/rules', body);
     const initial = await get();
@@ -33,8 +34,7 @@ describe('规则保存串行（v0.7.22）', () => {
     for (const r of results) expect(r.status).toBe(200);
     expect(await get()).toMatchObject({ selfVoidMinutes, overtimeGraceMinutes });
   });
-
-  it('库存设置：两人同时各改一项周期规则（没提交的沿用当前值），两处修改都保住', async () => {
+  await step('库存设置：两人同时各改一项周期规则（没提交的沿用当前值），两处修改都保住', async () => {
     const get = async () => (await api(ctx.app, ctx.owner, 'GET', '/api/inventory/settings')).body as Record<string, unknown> & { weighTolerancePct: number; stocktakeDay: number };
     const initial = await get();
     const base = {

@@ -6,7 +6,8 @@
 // 用下面手拼的最小文件核对。
 
 import { readFileSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import { expect } from 'vitest';
+import { test } from './steps';
 import { zip } from '../src/server/lib/xlsx';
 import { XlsxReadError } from '../src/server/lib/xlsx-read';
 import { isCfb, readWorkbook, readXls } from '../src/server/lib/xls-read';
@@ -122,8 +123,8 @@ function cfb(stream: Buffer, name = 'Workbook'): Buffer {
   return Buffer.concat([header, ...sectors]);
 }
 
-describe('读 .xls：LibreOffice 存的样例', () => {
-  it('工作表、合并格、数字、公式的结果、错误', () => {
+test('读 .xls：LibreOffice 存的样例', async ({ step }) => {
+  await step('工作表、合并格、数字、公式的结果、错误', () => {
     const buf = sample();
     expect(isCfb(buf)).toBe(true);
     const wb = readXls(buf);
@@ -147,8 +148,7 @@ describe('读 .xls：LibreOffice 存的样例', () => {
     expect([val(wb, 0, 7, 0), val(wb, 0, 7, 1)]).toEqual(['hello', 'Mixed 中文 text']);
     expect(wb.sheets[2]!.rows.size).toBe(0);
   });
-
-  it('共享字符串表分在几条 CONTINUE 里、字符串断在记录边界上也一字不差', () => {
+  await step('共享字符串表分在几条 CONTINUE 里、字符串断在记录边界上也一字不差', () => {
     const wb = readXls(sample());
     const s = wb.sheets[1]!;
     expect(s.rows.size).toBe(400);
@@ -159,8 +159,7 @@ describe('读 .xls：LibreOffice 存的样例', () => {
       expect(val(wb, 1, i + 1, 2)).toBe(`latin text number ${i} only ascii`);
     }
   });
-
-  it('上限：格子太多、行太多拒绝', () => {
+  await step('上限：格子太多、行太多拒绝', () => {
     expect(() => readXls(sample(), { maxCells: 100 })).toThrow('单元格太多');
     expect(() => readXls(sample(), { maxRow: 50 })).toThrow('行太多');
     expect(() => readXls(sample(), { maxCols: 2 })).toThrow('列太多');
@@ -168,8 +167,8 @@ describe('读 .xls：LibreOffice 存的样例', () => {
   });
 });
 
-describe('读 .xls：手拼的边角情况', () => {
-  it('不到 4096 字节的工作簿放在小扇区里；RK、MULRK 的数', () => {
+test('读 .xls：手拼的边角情况', async ({ step }) => {
+  await step('不到 4096 字节的工作簿放在小扇区里；RK、MULRK 的数', () => {
     // RK：整数 42（42<<2|2）、0.07 按「除以 100」的整数 7（7<<2|3）；MULRK 一行三格：1、-5、3.5（双精度高 30 位）
     const half = Buffer.alloc(8);
     half.writeDoubleLE(3.5, 0);
@@ -185,8 +184,7 @@ describe('读 .xls：手拼的边角情况', () => {
     expect([val(wb, 0, 1, 0), val(wb, 0, 2, 0), val(wb, 0, 3, 0), val(wb, 0, 3, 1)]).toEqual(['周一', '红烧肉', '42', '0.07']);
     expect([1, 2, 3].map((c) => val(wb, 0, 4, c))).toEqual(['1', '-5', '3.5']);
   });
-
-  it('大的工作簿放在普通扇区里', () => {
+  await step('大的工作簿放在普通扇区里', () => {
     const many = Array.from({ length: 300 }, (_, i) => `第${i}道菜`);
     const wb = readXls(
       cfb(
@@ -200,8 +198,7 @@ describe('读 .xls：手拼的边角情况', () => {
     expect(wb.sheets[0]!.rows.size).toBe(300);
     expect(val(wb, 0, 300, 0)).toBe('第299道菜');
   });
-
-  it('坏文件、加密、老格式、不是表格：都报 XlsxReadError，不死循环', () => {
+  await step('坏文件、加密、老格式、不是表格：都报 XlsxReadError，不死循环', () => {
     const good = cfb(
       workbook(
         '大表',
@@ -224,8 +221,7 @@ describe('读 .xls：手拼的边角情况', () => {
     expect(() => readXls(cfb(Buffer.alloc(100), 'WordDocument'))).toThrow('不是 Excel 表格');
     expect(() => readXls(Buffer.from('not an excel file at all'))).toThrow(XlsxReadError);
   });
-
-  it('readWorkbook 按文件内容分新老：.xls 与 .xlsx 都读得出', () => {
+  await step('readWorkbook 按文件内容分新老：.xls 与 .xlsx 都读得出', () => {
     expect(readWorkbook(sample()).sheets[0]!.name).toBe('菜单');
     const xlsx = zip([
       { name: 'xl/workbook.xml', data: Buffer.from('<workbook xmlns:r="w"><sheets><sheet name="新表" sheetId="1" r:id="rId1"/></sheets></workbook>') },

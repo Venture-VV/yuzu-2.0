@@ -7,12 +7,13 @@
 
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { expect } from 'vitest';
+import { test } from './steps';
 import { TABLE_IMPORT_COLUMNS, TABLE_IMPORT_REQUIRED_COLUMNS, TABLE_LIST_COLUMNS, TABLE_LIST_NOTES, tableMinSpendOf, tableSeatsOf, tableServiceFeeOf, tableSortOf } from '../src/shared/tables-import';
 import { isTableListHeader } from '../src/shared/space-import';
 
-describe('模板与「新建桌台」一样', () => {
-  it('列名、先后与「新建桌台」弹窗（DiningSection.tsx 的 TableDialog）的标签一样', () => {
+test('模板与「新建桌台」一样', async ({ step }) => {
+  await step('列名、先后与「新建桌台」弹窗（DiningSection.tsx 的 TableDialog）的标签一样', () => {
     const src = readFileSync(join(__dirname, '..', 'src', 'client', 'features', 'admin', 'DiningSection.tsx'), 'utf8');
     const start = src.indexOf('function TableDialog(');
     expect(start).toBeGreaterThan(0);
@@ -21,41 +22,35 @@ describe('模板与「新建桌台」一样', () => {
     const labels = [...dialog.matchAll(/<Field label="([^"]+)"/g)].map((m) => m[1]);
     expect(labels).toEqual([...TABLE_IMPORT_COLUMNS]);
   });
-
-  it('下载的模板就是这七列，只有桌号必填；表头少列时要的是原来四列（旧表也有）', () => {
+  await step('下载的模板就是这七列，只有桌号必填；表头少列时要的是原来四列（旧表也有）', () => {
     expect(TABLE_LIST_COLUMNS.map((c) => c.name)).toEqual([...TABLE_IMPORT_COLUMNS]);
     expect(TABLE_LIST_COLUMNS.filter((c) => c.required).map((c) => c.name)).toEqual(['桌号']);
     expect(TABLE_IMPORT_REQUIRED_COLUMNS).toEqual(['桌号', '分区', '座位', '包房房型']);
   });
-
-  it('填写须知每一列都写到', () => {
+  await step('填写须知每一列都写到', () => {
     for (const c of TABLE_IMPORT_COLUMNS) expect(TABLE_LIST_NOTES).toContain(`${c}：`);
   });
-
-  it('新模板、旧表放到空间台账都认得出是《桌台列表》', () => {
+  await step('新模板、旧表放到空间台账都认得出是《桌台列表》', () => {
     expect(isTableListHeader([...TABLE_IMPORT_COLUMNS])).toBe(true);
     expect(isTableListHeader(['桌台号', '桌台类型', '消费分区', '标准用餐人数'])).toBe(true);
     expect(isTableListHeader(['房号', '房间类型'])).toBe(false);
   });
 });
 
-describe('一格一格的读法（与弹窗的输入框同一个范围）', () => {
-  it('座位：空着按 4，1–99，「6人」「６」「6.0」都认', () => {
+test('一格一格的读法（与弹窗的输入框同一个范围）', async ({ step }) => {
+  await step('座位：空着按 4，1–99，「6人」「６」「6.0」都认', () => {
     expect(['', '6', '6人', ' 6 位', '６', '6.0', '99'].map(tableSeatsOf)).toEqual([4, 6, 6, 6, 6, 6, 99]);
     expect(['0', '100', '四', '-1', '2.5'].map(tableSeatsOf)).toEqual([null, null, null, null, null]);
   });
-
-  it('排序：空着按 0，0–9999 的整数', () => {
+  await step('排序：空着按 0，0–9999 的整数', () => {
     expect(['', '0', '12', '9999', '3.0'].map(tableSortOf)).toEqual([0, 0, 12, 9999, 3]);
     expect(['10000', '-1', '一', '1.5'].map(tableSortOf)).toEqual([null, null, null, null]);
   });
-
-  it('低消（元）→ 分：空着、「不设」为 0；带¥、千分位、「元」、全角都认；最多 ¥1,000,000；不用浮点数', () => {
+  await step('低消（元）→ 分：空着、「不设」为 0；带¥、千分位、「元」、全角都认；最多 ¥1,000,000；不用浮点数', () => {
     expect(['', '不设', '800', '800.5', '¥1,280.50', '800元', '８００', '0.1', '1000000'].map(tableMinSpendOf)).toEqual([0, 0, 80000, 80050, 128050, 80000, 80000, 10, 100_000_000]);
     expect(['八百', '-1', '800.123', '1000000.01'].map(tableMinSpendOf)).toEqual([null, null, null, null]);
   });
-
-  it('服务费（%）→ 万分之几：空着跟门店默认、「不收」与 0 不收；带「%」的不到 1% 也认，没带的 0.1 看不准', () => {
+  await step('服务费（%）→ 万分之几：空着跟门店默认、「不收」与 0 不收；带「%」的不到 1% 也认，没带的 0.1 看不准', () => {
     expect(['', '不收', '0', '10', '10%', '12.5', '３０', '0.5%', '0%'].map(tableServiceFeeOf)).toEqual([
       { bp: null },
       { bp: 0 },

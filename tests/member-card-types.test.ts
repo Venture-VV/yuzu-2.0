@@ -9,6 +9,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import type { ShiftRecord } from '../src/shared/checkout';
 import type { MemberCard } from '../src/shared/member-cards';
 import { DEFAULT_MEMBER_FORM_RULES, type MemberCardDeposits, type MemberFormRules } from '../src/shared/member-form';
@@ -61,8 +62,8 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx?.close());
 
-describe('三种卡的校验与手机号', () => {
-  it('原来只带姓名、手机号的建档照旧是电子卡；电子卡要手机号、不发卡', async () => {
+test('三种卡的校验与手机号', async ({ step }) => {
+  await step('原来只带姓名、手机号的建档照旧是电子卡；电子卡要手机号、不发卡', async () => {
     const phone = nextPhone();
     const r = await create({ name: '电子卡甲', phone });
     expect(r.status, JSON.stringify(r.body)).toBe(201);
@@ -76,8 +77,7 @@ describe('三种卡的校验与手机号', () => {
     expect(withCard.body.error.details).toEqual({ field: 'cardType' });
     expect((await create({ name: '没选对', phone: nextPhone(), cardType: 'gold' })).body.error.message).toBe('请选择卡类型');
   });
-
-  it('匿名卡：手机号可以不留、要操作编号；没留手机号的可以有很多位；同一编号重提返回原来那位', async () => {
+  await step('匿名卡：手机号可以不留、要操作编号；没留手机号的可以有很多位；同一编号重提返回原来那位', async () => {
     expect((await create({ name: '匿名会员', cardType: 'anonymous' })).body.error.details).toEqual({ field: 'clientKey' });
     const key = randomUUID();
     const a = await create({ clientKey: key, name: '匿名会员', cardType: 'anonymous' });
@@ -101,8 +101,7 @@ describe('三种卡的校验与手机号', () => {
     expect(rc.status, JSON.stringify(rc.body)).toBe(200);
     expect((await detail(a.body.id)).principalBalance).toBe(30000);
   });
-
-  it('留了手机号的全公司不重复：电子卡、匿名卡、实体卡都是；实体卡手机号重复时卡与押金都没建', async () => {
+  await step('留了手机号的全公司不重复：电子卡、匿名卡、实体卡都是；实体卡手机号重复时卡与押金都没建', async () => {
     const phone = nextPhone();
     const first = await create({ name: '先登记的', phone });
     expect(first.status).toBe(201);
@@ -119,8 +118,7 @@ describe('三种卡的校验与手机号', () => {
     // 这张卡没被占：别人照样能用
     expect((await create(physical({ card: { cardNo, deposit: cash } }))).status).toBe(201);
   });
-
-  it('查找：没留手机号的按姓名、会员号找得到；按手机号片段找时不会排到前面', async () => {
+  await step('查找：没留手机号的按姓名、会员号找得到；按手机号片段找时不会排到前面', async () => {
     const anon = (await create({ clientKey: randomUUID(), name: '查找匿名客', cardType: 'anonymous' })).body as MemberSummary;
     const named = (await create({ name: '查找实名客', phone: '15509998877' })).body as MemberSummary;
     expect((await search('查找匿名客')).map((m) => m.id)).toEqual([anon.id]);
@@ -133,8 +131,8 @@ describe('三种卡的校验与手机号', () => {
   });
 });
 
-describe('实体卡建档：同一笔里发卡、收押金', () => {
-  it('建档成功：实体卡、在用的卡、押着押金；押金记到班次、进应有现金与日结，不进储值、不算营业额', async () => {
+test('实体卡建档：同一笔里发卡、收押金', async ({ step }) => {
+  await step('建档成功：实体卡、在用的卡、押着押金；押金记到班次、进应有现金与日结，不进储值、不算营业额', async () => {
     const before = await currentShift();
     const beforeDay = await settlement();
     const body = physical({ name: '押金甲' });
@@ -178,8 +176,7 @@ describe('实体卡建档：同一笔里发卡、收押金', () => {
     expect(again.body.id).toBe(m.id);
     expect((await depositsOf(m.id)).held).toBe(DEPOSIT);
   });
-
-  it('实体卡要卡号、要操作编号；押金金额对不上、没带押金、「其他」方式没写备注：整笔拒绝，什么都没建', async () => {
+  await step('实体卡要卡号、要操作编号；押金金额对不上、没带押金、「其他」方式没写备注：整笔拒绝，什么都没建', async () => {
     expect((await create({ clientKey: randomUUID(), cardType: 'physical', name: '没卡号', phone: nextPhone() })).body.error.details).toEqual({ field: 'card.cardNo' });
     const noKey = physical();
     expect((await create({ ...noKey, clientKey: undefined })).body.error.details).toEqual({ field: 'clientKey' });
@@ -201,8 +198,7 @@ describe('实体卡建档：同一笔里发卡、收押金', () => {
     expect(ok.status, JSON.stringify(ok.body)).toBe(201);
     expect((await depositsOf(ok.body.id)).rows[0]).toMatchObject({ method: 'other', ref: '抵用券抵押金' });
   });
-
-  it('卡号已经发给别人、已挂失：整笔拒绝，会员没有建、押金没有收', async () => {
+  await step('卡号已经发给别人、已挂失：整笔拒绝，会员没有建、押金没有收', async () => {
     const holder = await create(physical({ name: '先拿到卡的' }));
     const cardNo = (await cardsOf(holder.body.id))[0]!.cardNo;
     const late = physical({ name: '后来的', card: { cardNo, deposit: cash } });
@@ -223,8 +219,7 @@ describe('实体卡建档：同一笔里发卡、收押金', () => {
     expect((await cardsOf(holder.body.id)).map((c) => c.status).sort()).toEqual(['active', 'lost']);
     expect(await detail(holder.body.id)).toMatchObject({ cardType: 'physical', cardDepositHeld: DEPOSIT });
   });
-
-  it('匿名卡可以配一张实体卡（同样收押金）；刷卡找得到这份档案', async () => {
+  await step('匿名卡可以配一张实体卡（同样收押金）；刷卡找得到这份档案', async () => {
     const cardNo = nextCard();
     const r = await create({ clientKey: randomUUID(), cardType: 'anonymous', name: '匿名会员', card: { cardNo, deposit: { ...cash, method: 'wechat' } } });
     expect(r.status, JSON.stringify(r.body)).toBe(201);
@@ -235,8 +230,7 @@ describe('实体卡建档：同一笔里发卡、收押金', () => {
     const s = await currentShift();
     expect(s.summary!.cardDeposits!.received.find((x) => x.method === 'wechat')!.amount).toBeGreaterThanOrEqual(DEPOSIT);
   });
-
-  it('后台设成不收押金（0）：实体卡建档不带押金；带了押金的拒绝', async () => {
+  await step('后台设成不收押金（0）：实体卡建档不带押金；带了押金的拒绝', async () => {
     expect((await setForm({ ...DEFAULT_MEMBER_FORM_RULES, cardDeposit: 0 })).status).toBe(200);
     try {
       const free = await create(physical({ card: { cardNo: nextCard(), deposit: null } }));
@@ -247,8 +241,7 @@ describe('实体卡建档：同一笔里发卡、收押金', () => {
       await setForm(DEFAULT_MEMBER_FORM_RULES);
     }
   });
-
-  it('要先开班的门店：没开班的人收押金整笔拒绝（SHIFT_REQUIRED），什么都没建', async () => {
+  await step('要先开班的门店：没开班的人收押金整笔拒绝（SHIFT_REQUIRED），什么都没建', async () => {
     await ctx.sql`UPDATE settings SET value = 'true'::jsonb WHERE key = 'require_open_shift'`;
     try {
       // 店主没有开班
@@ -267,8 +260,8 @@ describe('实体卡建档：同一笔里发卡、收押金', () => {
   });
 });
 
-describe('发卡、挂失、补卡、退卡与押金', () => {
-  it('给电子卡会员发卡：要收押金，发完是实体卡；换下在用的卡不另收；挂失不退、补卡沿用', async () => {
+test('发卡、挂失、补卡、退卡与押金', async ({ step }) => {
+  await step('给电子卡会员发卡：要收押金，发完是实体卡；换下在用的卡不另收；挂失不退、补卡沿用', async () => {
     const m = await createMember(ctx, '后来发卡', nextPhone());
     const first = nextCard();
     // 没带押金、金额不对：拒绝，卡没发
@@ -295,8 +288,7 @@ describe('发卡、挂失、补卡、退卡与押金', () => {
     expect(dep.rows).toHaveLength(1);
     expect((await cardsOf(m.id)).map((c) => c.status).sort()).toEqual(['active', 'canceled', 'lost']);
   });
-
-  it('退卡：在用的卡记「已退卡」、押金全额退、记到班次；退完记回电子卡，卡号可以再发；同一编号重提不多退', async () => {
+  await step('退卡：在用的卡记「已退卡」、押金全额退、记到班次；退完记回电子卡，卡号可以再发；同一编号重提不多退', async () => {
     const body = physical({ name: '退卡甲' });
     const m = (await create(body)).body as MemberSummary;
     const before = await currentShift();
@@ -330,8 +322,7 @@ describe('发卡、挂失、补卡、退卡与押金', () => {
     expect(next.status, JSON.stringify(next.body)).toBe(201);
     expect((await search(body.card.cardNo))[0]?.id).toBe(next.body.id);
   });
-
-  it('卡丢了不补了：挂失以后在「退卡」里把押金退掉（没卡可退）；扫码退的登记退款单号', async () => {
+  await step('卡丢了不补了：挂失以后在「退卡」里把押金退掉（没卡可退）；扫码退的登记退款单号', async () => {
     const m = (await create(physical({ name: '丢卡不补' }))).body as MemberSummary;
     const card = (await cardsOf(m.id))[0]!;
     expect((await api(ctx.app, ctx.clerk, 'POST', `/api/member-cards/${card.id}/lost`, { reason: '卡丢了' })).status).toBe(200);
@@ -348,8 +339,7 @@ describe('发卡、挂失、补卡、退卡与押金', () => {
     expect((await issue(m.id, { cardNo: nextCard(), replace: true, deposit: cash })).status).toBe(200);
     expect(await detail(m.id)).toMatchObject({ cardType: 'physical', cardDepositHeld: DEPOSIT });
   });
-
-  it('确认作废以后，原来的建档、退卡请求晚到：整笔拒绝，没有建档、没有退钱', async () => {
+  await step('确认作废以后，原来的建档、退卡请求晚到：整笔拒绝，没有建档、没有退钱', async () => {
     const body = physical({ name: '作废了的建档' });
     const fenced = await api(ctx.app, ctx.clerk, 'POST', `/api/erp/ops/${body.clientKey}/abandon`, { type: 'member_create', summary: '新建会员' });
     expect(fenced.body).toMatchObject({ found: false, abandoned: true });
@@ -372,8 +362,7 @@ describe('发卡、挂失、补卡、退卡与押金', () => {
       refId: ok.body.id,
     });
   });
-
-  it('还押着押金的会员不能合并到别人：先退卡、退押金', async () => {
+  await step('还押着押金的会员不能合并到别人：先退卡、退押金', async () => {
     const src = (await create(physical({ name: '合并来源' }))).body as MemberSummary;
     const dst = await createMember(ctx, '合并目标', nextPhone());
     const check = (await api(ctx.app, ctx.owner, 'GET', `/api/members/${src.id}/merge-check?targetId=${dst.id}`)).body;
@@ -385,8 +374,8 @@ describe('发卡、挂失、补卡、退卡与押金', () => {
   });
 });
 
-describe('会员等级、推荐人、偏好项目', () => {
-  it('等级默认按规则自动（L0）；手动指定要「手动调整会员档阶」权限，走手动调整那条路、留记录', async () => {
+test('会员等级、推荐人、偏好项目', async ({ step }) => {
+  await step('等级默认按规则自动（L0）；手动指定要「手动调整会员档阶」权限，走手动调整那条路、留记录', async () => {
     const auto = (await create({ name: '自动等级', phone: nextPhone() })).body as MemberSummary;
     expect(auto).toMatchObject({ grade: 0, tier: null });
     // 店员没有调整档阶的权限
@@ -408,8 +397,7 @@ describe('会员等级、推荐人、偏好项目', () => {
     const checks = await consistencyChecks(ctx.sql, ctx.config.timezone);
     for (const c of checks.filter((x) => x.label.includes('档阶'))) expect(c.ok, `${c.label}：${c.detail}`).toBe(true);
   });
-
-  it('推荐人是一位已有的会员（不能是自己、不能是合并过的）；偏好项目去重、最多 10 个', async () => {
+  await step('推荐人是一位已有的会员（不能是自己、不能是合并过的）；偏好项目去重、最多 10 个', async () => {
     const referrer = (await create({ name: '介绍人', phone: nextPhone() })).body as MemberSummary;
     const r = await create({ name: '被介绍的', phone: nextPhone(), referrerMemberId: referrer.id, preferredItems: ['足疗', ' 汗蒸 ', '足疗'] });
     expect(r.status, JSON.stringify(r.body)).toBe(201);
@@ -425,8 +413,8 @@ describe('会员等级、推荐人、偏好项目', () => {
   });
 });
 
-describe('后台设的建档表单：服务端核对，按门店各一份', () => {
-  it('必填的没填就拒绝；不显示的字段建档时不收、编辑时保持原样；店员改不了设置', async () => {
+test('后台设的建档表单：服务端核对，按门店各一份', async ({ step }) => {
+  await step('必填的没填就拒绝；不显示的字段建档时不收、编辑时保持原样；店员改不了设置', async () => {
     const rules: MemberFormRules = {
       cardDeposit: DEPOSIT,
       fields: { ...DEFAULT_MEMBER_FORM_RULES.fields, birthday: { show: true, required: true }, note: { show: false, required: false } },
@@ -462,8 +450,7 @@ describe('后台设的建档表单：服务端核对，按门店各一份', () =
     expect((await api(ctx.app, ctx.owner, 'PUT', '/api/settings', { memberForm: { ...DEFAULT_MEMBER_FORM_RULES, cardDeposit: 100_001 } })).status).toBe(400);
     await setForm(DEFAULT_MEMBER_FORM_RULES);
   });
-
-  it('第二家店单独设的只管它自己：存在门店的设置里，本店照旧', async () => {
+  await step('第二家店单独设的只管它自己：存在门店的设置里，本店照旧', async () => {
     const entity = await api(ctx.app, ctx.owner, 'POST', '/api/admin/entities', { name: '会员用例二店有限公司', taxNo: '91440300MA5XXXXXX9' });
     const store = await api(ctx.app, ctx.owner, 'POST', '/api/admin/stores', { code: 'm2', name: '会员二店', entityId: entity.body.id });
     expect(store.status, JSON.stringify(store.body)).toBe(201);

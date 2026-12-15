@@ -2,7 +2,8 @@
 // 不满一年的不发、没填入职日期的不发）；人事调整带操作编号（重提不重复、编号换了内容拒绝、不够减拒绝、不管余额的不调、确认作废）；
 // 新建假种带操作编号、修改带版本、有余额的不能改成不管余额；员工看自己的余额与明细、不能调整。
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import type { LeaveAdjustSaved, LeaveEntry, LeaveType, LeaveTypeSaved, LeaveYear, MyLeave, NotificationPage } from '../src/shared/oa';
 import { grantAnnualLeave } from '../src/server/modules/oa/leave';
 import { DEFAULT_STORE_ID } from '../src/server/lib/store-context';
@@ -43,8 +44,8 @@ afterAll(async () => {
   await ctx.close();
 });
 
-describe('OA-09 假种与假期余额', () => {
-  it('默认五种假：年假管余额、按工龄分档；员工也看得到假种', async () => {
+test('OA-09 假种与假期余额', async ({ step }) => {
+  await step('默认五种假：年假管余额、按工龄分档；员工也看得到假种', async () => {
     const types = (await api(ctx.app, emp.mid!.cookie, 'GET', '/api/oa/leave/types')).body as LeaveType[];
     expect(types.map((t) => t.name)).toEqual(['年假', '事假', '病假', '婚假', '产假']);
     expect(annual).toMatchObject({
@@ -59,8 +60,7 @@ describe('OA-09 假种与假期余额', () => {
     expect(personal).toMatchObject({ paid: false, hasBalance: false, annualTiers: null });
     expect(types.find((t) => t.name === '病假')).toMatchObject({ paid: true, proofRequired: true });
   });
-
-  it('年假自动发放：按到那天满几年套档；不满一年、没填入职日期的不发；每人每年一次；满一年那天再发', async () => {
+  await step('年假自动发放：按到那天满几年套档；不满一年、没填入职日期的不发；每人每年一次；满一年那天再发', async () => {
     const n = await grantAnnualLeave(ctx.sql, '2031-01-05', null);
     expect(await balanceOf(emp.senior!, 2031)).toMatchObject({ grantedHalves: 20, usedHalves: 0 }); // 满 11 年 → 10 天
     expect(await balanceOf(emp.mid!, 2031)).toMatchObject({ grantedHalves: 10 }); // 满 1 年 → 5 天
@@ -74,8 +74,7 @@ describe('OA-09 假种与假期余额', () => {
     const unread = ((await api(ctx.app, emp.mid!.cookie, 'GET', '/api/oa/notifications?status=unread')).body as NotificationPage).items;
     expect(unread.find((x) => x.title === '2031 年年假已发放：5 天')).toMatchObject({ link: '/oa/leave' });
   });
-
-  it('人事调整：带操作编号，重提不重复；编号换了内容拒绝；不够减拒绝；不管余额的不调；员工不能调；查回与确认作废', async () => {
+  await step('人事调整：带操作编号，重提不重复；编号换了内容拒绝；不够减拒绝；不管余额的不调；员工不能调；查回与确认作废', async () => {
     const key = randomUUID();
     const body = { clientKey: key, staffId: emp.mid!.id, halves: 3, reason: '去年未休补发' };
     const r1 = await adjust(body);
@@ -102,8 +101,7 @@ describe('OA-09 假种与假期余额', () => {
       ['grant', 10],
     ]);
   });
-
-  it('新建假种带操作编号（重提返回同一个）；重名拒绝；修改带版本；有余额的不能改成不管余额；按工龄发放的要管余额', async () => {
+  await step('新建假种带操作编号（重提返回同一个）；重名拒绝；修改带版本；有余额的不能改成不管余额；按工龄发放的要管余额', async () => {
     const key = randomUUID();
     const body = { name: '调休', paid: true, proofRequired: false, hasBalance: true, annualTiers: null, clientKey: key };
     const r1 = await api<LeaveTypeSaved>(ctx.app, ctx.owner, 'POST', '/api/oa/leave/types', body);
@@ -121,8 +119,7 @@ describe('OA-09 假种与假期余额', () => {
     expect(ok.status, JSON.stringify(ok.body)).toBe(200);
     expect(code(await put({ annualTiers: [{ years: 1, days: 7 }] }))).toBe('VERSION_CONFLICT');
   });
-
-  it('员工「假期余额」：本人今年的余额与明细；人事点「按规则发放」只发本店员工、已经发过的不重复', async () => {
+  await step('员工「假期余额」：本人今年的余额与明细；人事点「按规则发放」只发本店员工、已经发过的不重复', async () => {
     // 门店时区的今年（年末那晚进程时区与门店差一天）
     const thisYear = Number(todayIn(ctx.config.timezone).slice(0, 4));
     const lastYear = `${thisYear - 3}-01-01`;
@@ -137,7 +134,7 @@ describe('OA-09 假种与假期余额', () => {
     expect(me.entries[0]).toMatchObject({ kind: 'grant', halves: 12, leaveTypeName: '年假' });
     expect((await api(ctx.app, e.cookie, 'GET', `/api/oa/leave/balances?year=${thisYear}`)).status).toBe(403);
   });
-  it('调整与关掉「管余额」同时进行：调整等假种的锁，关掉以后不再加上（Codex 审查 3c1cf1b）', async () => {
+  await step('调整与关掉「管余额」同时进行：调整等假种的锁，关掉以后不再加上（Codex 审查 3c1cf1b）', async () => {
     const [t] = await ctx.sql<{ id: number }[]>`INSERT INTO oa_leave_types (name, paid, has_balance, sort) VALUES ('补休', true, true, 9) RETURNING id`;
     const typeId = Number(t!.id);
     let pending: ReturnType<typeof adjust> | undefined;

@@ -9,6 +9,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import type { DeviceImportResult, SpaceImportPreview, SpaceImportResult } from '../src/shared/space-import';
 import { TABLE_IMPORT_COLUMNS } from '../src/shared/tables-import';
 import type { UsageRules } from '../src/shared/usages';
@@ -41,8 +42,8 @@ const space = async (code: string) =>
       FROM spaces s JOIN floors f ON f.id = s.floor_id LEFT JOIN zones z ON z.id = s.zone_id WHERE s.code = ${code}`
   )[0];
 
-describe('模版与认表', () => {
-  it('两张模版照门店的表：第一行填写须知、第二行表头；「下载模版」就是《房间列表》；《桌台列表》不在这里下；没有权限的拒绝', async () => {
+test('模版与认表', async ({ step }) => {
+  await step('两张模版照门店的表：第一行填写须知、第二行表头；「下载模版」就是《房间列表》；《桌台列表》不在这里下；没有权限的拒绝', async () => {
     const heads = {
       rooms: ['房号', '房间类型', '消费分区', '可容纳人数', '房间名称', '英文名', '房间描述'],
       devices: ['设备号', '设备名称', 'mac地址', '英文名', '设备类型', '设备分组', '位置号', '消费分区', '设备描述', '设备品牌', '型号'],
@@ -61,8 +62,7 @@ describe('模版与认表', () => {
     // 《桌台列表》的模板在「餐饮 → 桌台」（TZ16）
     expect((await ctx.app.inject({ method: 'GET', url: '/api/admin/spaces/import/template?kind=tables', headers: { cookie: ctx.owner } })).statusCode).toBe(400);
   });
-
-  it('按表头认出是哪一张；《桌台列表》拒绝、写明去「餐饮 → 桌台」；认不出来的拒绝', async () => {
+  await step('按表头认出是哪一张；《桌台列表》拒绝、写明去「餐饮 → 桌台」；认不出来的拒绝', async () => {
     expect((await preview(csvOf(ROOM_HEAD, [['Z690', '合成认表房', '三层', '2']]))).body.kind).toBe('rooms');
     // 店主 2026-12-13（第三次，TZ16）：桌台交给餐饮模块，这里预览、写入都不收
     const tables = await preview(csvOf(TABLE_HEAD, [['T690', '散台', '三楼', '4']]));
@@ -82,7 +82,7 @@ describe('模版与认表', () => {
   });
 });
 
-describe('房间列表：房态页的页签（大类）与区域', () => {
+test('房间列表：房态页的页签（大类）与区域', async ({ step }) => {
   const cats = async () =>
     Object.fromEntries(
       (await ctx.sql<{ name: string; groupName: string; crmModule: string }[]>`SELECT name, group_name, crm_module FROM room_categories WHERE name LIKE '合成%' AND deleted_at IS NULL`).map((c) => [
@@ -101,7 +101,7 @@ describe('房间列表：房态页的页签（大类）与区域', () => {
   ];
   const types = ['合成SPA房', '合成足浴娱乐房', '合成茶室', '合成棋牌房', '合成泰式房', '合成按摩房'];
 
-  it('新房型认页签（这些房间现在在的、名字对得上），认不出来的单独一个，可以选已有的、新建；「楼层与区域」不再问：表里写的、名字一样的照写，推测的不算', async () => {
+  await step('新房型认页签（这些房间现在在的、名字对得上），认不出来的单独一个，可以选已有的、新建；「楼层与区域」不再问：表里写的、名字一样的照写，推测的不算', async () => {
     await ctx.sql`INSERT INTO zones (floor_id, name) SELECT id, n FROM floors, unnest(ARRAY['合成SPA区', '合成足浴区']) AS n WHERE code = 'L3'`;
     // 先建一个页签「合成按摩区」：两个房型新建同一个页签名
     const first = csvOf(ROOM_HEAD, [
@@ -173,8 +173,7 @@ describe('房间列表：房态页的页签（大类）与区域', () => {
     expect(again.status).toBe(200);
     expect(again.body.replayed).toBe(true);
   });
-
-  it('再导一次：已有的房型照现在的页签；改页签记「大类」更新；改了名称的记「更新」；空着的选填不改；已有房间的区域不动', async () => {
+  await step('再导一次：已有的房型照现在的页签；改页签记「大类」更新；改了名称的记「更新」；空着的选填不改；已有房间的区域不动', async () => {
     const csv = csvOf(ROOM_HEAD, [['Z601', '合成SPA房', '三楼', '1', '兰园', '', ''], ...rows.slice(1)]);
     const p = await preview(csv);
     if (p.body.kind !== 'rooms') throw new Error(p.body.kind);
@@ -229,7 +228,7 @@ describe('房间列表：客房', () => {
   });
 });
 
-describe('娱乐设备', () => {
+test('娱乐设备', async ({ step }) => {
   const rows = [
     ['', 'PS5 一号', '', 'PS5 One', '合成PS5', '', 'PSO1', '三楼', '电视旁', '', ''],
     ['X1', '', '', '', '合成PS5', '', 'PS02', '三楼', '', '', ''],
@@ -237,7 +236,7 @@ describe('娱乐设备', () => {
     ['', '', '', '', '合成PS5', '', 'Z601', '三楼', '', '', ''],
   ];
 
-  it('一行一台：位置号就是编码；字母 O、价目表没有这一行提醒；位置号是房间的、没填的报错；没有「系统设置」权限设不了新台位', async () => {
+  await step('一行一台：位置号就是编码；字母 O、价目表没有这一行提醒；位置号是房间的、没填的报错；没有「系统设置」权限设不了新台位', async () => {
     const p = await preview(csvOf(DEVICE_HEAD, rows));
     expect(p.status, JSON.stringify(p.body)).toBe(200);
     if (p.body.kind !== 'devices') throw new Error(p.body.kind);
@@ -260,8 +259,7 @@ describe('娱乐设备', () => {
     expect(denied.body.devices.issues.map((i) => i.message).join('')).toContain('系统设置');
     expect((await preview(csvOf(DEVICE_HEAD, rows), ctx.clerk)).status).toBe(403);
   });
-
-  it('跳过有问题的行先导其余的；区域新建；新业态设成台位；同一编号重提不再写；再导一次改名称是「更新」', async () => {
+  await step('跳过有问题的行先导其余的；区域新建；新业态设成台位；同一编号重提不再写；再导一次改名称是「更新」', async () => {
     const csv = csvOf(DEVICE_HEAD, rows);
     const zones = [{ key: '合成PS5@L3', newZone: '合成电玩区' }];
     expect((await writeDevices(csv, { zones })).status).toBe(422);

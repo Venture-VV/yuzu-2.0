@@ -3,14 +3,15 @@
 //   · 4 项新权限（techMobile.use / techMobile.commission / techMobile.manage / techMobile.deviceApprove）的列归属与默认岗位分配
 //   · WCP 应用工作台入口与权限检查（ADMIN_SECTIONS.techMobile / ADMIN_SECTIONS.apps）
 
-import { describe, expect, it } from 'vitest';
+import { expect } from 'vitest';
+import { test } from './steps';
 import { ADMIN_GROUPS, ADMIN_SECTIONS, adminSectionOfPath, boardOfSection } from '../src/shared/admin';
 import { ALL_PERMISSIONS, PERMISSION_GROUPS, PERMISSION_LABELS } from '../src/shared/permissions';
 import { PERMISSION_COLUMN, positionDefaults } from '../src/shared/positions';
 import { DEFAULT_TECH_MOBILE_SETTINGS, maskDeviceKey, normalizeTechMobileSettings } from '../src/shared/tech-mobile';
 
-describe('技师手机端配置与工具函数', () => {
-  it('normalizeTechMobileSettings 缺省回落默认值并忽略非法字段类型', () => {
+test('技师手机端配置与工具函数', async ({ step }) => {
+  await step('normalizeTechMobileSettings 缺省回落默认值并忽略非法字段类型', () => {
     expect(normalizeTechMobileSettings(null)).toEqual(DEFAULT_TECH_MOBILE_SETTINGS);
     expect(normalizeTechMobileSettings(undefined)).toEqual(DEFAULT_TECH_MOBILE_SETTINGS);
     expect(
@@ -28,8 +29,7 @@ describe('技师手机端配置与工具函数', () => {
       allowDecline: false,
     });
   });
-
-  it('maskDeviceKey 对短串、空串和长设备码正确脱敏', () => {
+  await step('maskDeviceKey 对短串、空串和长设备码正确脱敏', () => {
     expect(maskDeviceKey('')).toBe('');
     expect(maskDeviceKey('   ')).toBe('');
     expect(maskDeviceKey('12345678')).toBe('12***78');
@@ -37,10 +37,10 @@ describe('技师手机端配置与工具函数', () => {
   });
 });
 
-describe('技师手机端权限与部门岗位默认分配', () => {
+test('技师手机端权限与部门岗位默认分配', async ({ step }) => {
   const four = ['techMobile.use', 'techMobile.commission', 'techMobile.manage', 'techMobile.deviceApprove'] as const;
 
-  it('4 项权限均已注册中文名称、分组与权限列', () => {
+  await step('4 项权限均已注册中文名称、分组与权限列', () => {
     for (const p of four) {
       expect(ALL_PERMISSIONS).toContain(p);
       expect(PERMISSION_LABELS[p]).toBeTruthy();
@@ -54,8 +54,7 @@ describe('技师手机端权限与部门岗位默认分配', () => {
     expect(wbGroup).toBeTruthy();
     for (const p of four) expect(wbGroup!.items).toContain(p);
   });
-
-  it('保健部员工含使用与看提成；保健部负责人与总经办含四项；人力行政负责人含换机审批；其他部门默认不含', () => {
+  await step('保健部员工含使用与看提成；保健部负责人与总经办含四项；人力行政负责人含换机审批；其他部门默认不含', () => {
     const wellnessStaff = positionDefaults('wellness.staff', ALL_PERMISSIONS);
     expect(wellnessStaff).toContain('techMobile.use');
     expect(wellnessStaff).toContain('techMobile.commission');
@@ -74,8 +73,7 @@ describe('技师手机端权限与部门岗位默认分配', () => {
     const frontStaff = positionDefaults('front.staff', ALL_PERMISSIONS);
     for (const p of four) expect(frontStaff).not.toContain(p);
   });
-
-  it('WCP 应用工作台已挂载技师手机端分区', () => {
+  await step('WCP 应用工作台已挂载技师手机端分区', () => {
     expect(ADMIN_SECTIONS.techMobile).toMatchObject({
       path: '/admin/tech-mobile',
       label: '技师手机端',

@@ -1,6 +1,7 @@
 // 员工培训的纯函数（不要数据库）：PDF 一页画多大（Codex 安全审查 04eb112）、文件名规则（Codex 审查 9b1dd16）、上传编号有效期与 PDF 内嵌图片检查（Codex 审查 bfc32cd）。
 import { randomUUID } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
+import { test } from './steps';
 import {
   newTrainingUploadKey,
   pdfRenderScale,
@@ -21,34 +22,34 @@ const canvas = (w: number, h: number, display: number, ratio: number) => {
   return { w: w * s, h: h * s };
 };
 
-describe('pdfRenderScale', () => {
-  it('普通 A4 照显示宽度 × 屏幕像素比画（最多 2 倍）', () => {
+test('pdfRenderScale', async ({ step }) => {
+  await step('普通 A4 照显示宽度 × 屏幕像素比画（最多 2 倍）', () => {
     const c = canvas(595, 842, 800, 2);
     expect(c.w).toBeCloseTo(1600);
     expect(canvas(595, 842, 800, 3).w).toBeCloseTo(1600);
   });
-  it('1:15 的细长页：像素数与边长都压在上限以内', () => {
+  await step('1:15 的细长页：像素数与边长都压在上限以内', () => {
     const c = canvas(100, 1500, 800, 2);
     expect(c.w * c.h).toBeLessThanOrEqual(TRAINING_PDF_MAX_PIXELS + 1);
     expect(c.h).toBeLessThanOrEqual(TRAINING_PDF_MAX_SIDE + 1e-6);
     expect(c.w).toBeLessThanOrEqual(TRAINING_PDF_MAX_SIDE + 1e-6);
   });
-  it('极宽的页：边长不超过上限', () => {
+  await step('极宽的页：边长不超过上限', () => {
     const c = canvas(100_000, 10, 4000, 2);
     expect(c.w).toBeLessThanOrEqual(TRAINING_PDF_MAX_SIDE + 1e-6);
   });
-  it('宽高不对（0、负数、NaN）不画', () => {
+  await step('宽高不对（0、负数、NaN）不画', () => {
     expect(pdfRenderScale(0, 100, 800, 2)).toBe(0);
     expect(pdfRenderScale(100, Number.NaN, 800, 2)).toBe(0);
   });
 });
 
-describe('trainingFileNameProblem（页面先查与服务端同一条，Codex 审查 9b1dd16）', () => {
-  it('正常的名字没问题；首尾空白不算', () => {
+test('trainingFileNameProblem（页面先查与服务端同一条，Codex 审查 9b1dd16）', async ({ step }) => {
+  await step('正常的名字没问题；首尾空白不算', () => {
     expect(trainingFileNameProblem('员工手册.pdf')).toBeNull();
     expect(trainingFileNameProblem('  a.pdf ')).toBeNull();
   });
-  it('超过 200 个字、空的、带路径或控制字符的都不行', () => {
+  await step('超过 200 个字、空的、带路径或控制字符的都不行', () => {
     expect(trainingFileNameProblem(`${'长'.repeat(TRAINING_FILE_NAME_MAX)}.pdf`)).toMatch(/最多/);
     expect(trainingFileNameProblem('   ')).toBe('缺少文件名');
     expect(trainingFileNameProblem('a/b.pdf')).toMatch(/路径/);
@@ -73,24 +74,22 @@ describe('UUIDv7 上传操作编号有效期（Codex 审查 bfc32cd）', () => {
   });
 });
 
-describe('PDF 内嵌图片尺寸流式检查（Codex 安全审查 bfc32cd）', () => {
+test('PDF 内嵌图片尺寸流式检查（Codex 安全审查 bfc32cd）', async ({ step }) => {
   const sample = (dict: string) => Buffer.from(`%PDF-1.4\n1 0 obj\n${dict}\nstream\n0000\nendstream\nendobj\n`, 'latin1');
 
-  it('正常尺寸图片与非图片流放行', () => {
+  await step('正常尺寸图片与非图片流放行', () => {
     expect(checkPdfImageLimit(sample('<< /Type /XObject /Subtype /Image /Width 2480 /Height 3508 /BitsPerComponent 8 >>'))).toBeNull();
     // 非图片流即使含 /Width /Height 也不误拦
     expect(checkPdfImageLimit(sample('<< /Filter /FlateDecode /Length 4 /Width 20000 /Height 20000 >>'))).toBeNull();
   });
-
-  it('12000×12000 图片、带十六进制转义的 /Subtype、缺少 /Subtype 但有 /BitsPerComponent 的 SMask、单边超限一律拦下', () => {
+  await step('12000×12000 图片、带十六进制转义的 /Subtype、缺少 /Subtype 但有 /BitsPerComponent 的 SMask、单边超限一律拦下', () => {
     expect(checkPdfImageLimit(sample('<< /Type /XObject /Subtype /Image /Width 12000 /Height 12000 /Filter /FlateDecode >>'))).toEqual({ width: 12000, height: 12000 });
     expect(checkPdfImageLimit(sample('<< /Sub#74ype /Image /W 5000 /H 5000 >>'))).toEqual({ width: 5000, height: 5000 });
     expect(checkPdfImageLimit(sample('<< /ColorSpace /DeviceGray /BitsPerComponent 8 /Width 12000 /Height 12000 >>'))).toEqual({ width: 12000, height: 12000 });
     expect(checkPdfImageLimit(sample('<< /Subtype /Image /Width 20000 /Height 10 >>'))).toEqual({ width: 20000, height: 10 });
     expect(TRAINING_PDF_MAX_IMAGE_PIXELS).toBe(16_000_000);
   });
-
-  it('图像字典跨两个分块也能检出；间接引用（10 0 R）不误读对象号', () => {
+  await step('图像字典跨两个分块也能检出；间接引用（10 0 R）不误读对象号', () => {
     const pdf = sample('<< /Type /XObject /Subtype /Image /Width 6000 /Height 4000 /BitsPerComponent 8 >>');
     const scanner = createPdfImageScanner();
     scanner.push(pdf.subarray(0, 40));
@@ -98,8 +97,7 @@ describe('PDF 内嵌图片尺寸流式检查（Codex 安全审查 bfc32cd）', (
     expect(scanner.finish()).toEqual({ width: 6000, height: 4000 });
     expect(checkPdfImageLimit(sample('<< /Subtype /Image /Width 99999 0 R /Height 99999 0 R >>'))).toBeNull();
   });
-
-  it('线性时间与零堆积防护（Codex 审查 7a7016e & 安全审查 26222e1）：3 MB 重复 <<、1 MB 重复 >>stream\\n 与深嵌套不卡主线程且不堆内存，字符串内伪造绕不过限额', () => {
+  await step('线性时间与零堆积防护（Codex 审查 7a7016e & 安全审查 26222e1）：3 MB 重复 <<、1 MB 重复 >>stream\\n 与深嵌套不卡主线程且不堆内存，字符串内伪造绕不过限额', () => {
     const repeatedOpens = Buffer.from(`%PDF-1.4\n${'<<'.repeat(1_500_000)}`, 'latin1');
     const tOpen = Date.now();
     expect(checkPdfImageLimit(repeatedOpens)).toBeNull();

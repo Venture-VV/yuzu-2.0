@@ -3,6 +3,7 @@
 import { randomUUID } from 'node:crypto';
 import { inflateRawSync } from 'node:zlib';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { buildXlsx, colName, crc32, imageSize } from '../src/server/lib/xlsx';
 import { todayIn } from '../src/server/modules/inventory/common';
 import { buildLedger, ledgerCount, orderedXlsx } from '../src/server/modules/purchase-ledger';
@@ -260,8 +261,8 @@ describe('需求单导出', () => {
   });
 });
 
-describe('v0.7.9 审查修正', () => {
-  it('台账导出前的笔数与逐笔同一口径：按部门、经办人筛选，别的部门的单据不算进上限', async () => {
+test('v0.7.9 审查修正', async ({ step }) => {
+  await step('台账导出前的笔数与逐笔同一口径：按部门、经办人筛选，别的部门的单据不算进上限', async () => {
     await api(ctx.app, boss, 'POST', '/api/inventory/departments', { name: '客房部' });
     const deptB = ((await api(ctx.app, boss, 'GET', '/api/inventory/departments')).body as { id: number; name: string }[]).find((d) => d.name === '客房部')!.id;
     const [k] = await ctx.sql<{ id: number }[]>`SELECT id FROM staff WHERE username = 'lixiao'`;
@@ -303,8 +304,7 @@ describe('v0.7.9 审查修正', () => {
     expect(await ledgerCount(ctx.sql, { from, to: today, departmentId: deptB })).toBe(3);
     expect(await ledgerCount(ctx.sql, { from, to: today, departmentId: deptB })).toBeLessThan(await ledgerCount(ctx.sql, { from, to: today }));
   });
-
-  it('下单物料 Excel：先按图片大小排好要嵌入的行，只取这些图片；超过总量的行写明没嵌入', async () => {
+  await step('下单物料 Excel：先按图片大小排好要嵌入的行，只取这些图片；超过总量的行写明没嵌入', async () => {
     const jpegA = Buffer.concat([JPEG, Buffer.from('-A')]);
     const jpegB = Buffer.concat([JPEG, Buffer.from('-BB')]);
     const imgA = (await api(ctx.app, buyer, 'POST', '/api/erp/images', { mime: 'image/jpeg', data: jpegA.toString('base64') })).body;
@@ -324,8 +324,7 @@ describe('v0.7.9 审查修正', () => {
     // 上限够两张：都嵌入
     expect(media(unzip(await orderedXlsx(ctx.sql, ctx.config.timezone, { from: day, to: day }, jpegA.length + jpegB.length)))).toHaveLength(2);
   });
-
-  it('账目自检第 9 条：一年多以前下单、还没到齐的采购单照样列出来', async () => {
+  await step('账目自检第 9 条：一年多以前下单、还没到齐的采购单照样列出来', async () => {
     const rule9 = async () => (await api(ctx.app, keeper, 'GET', '/api/erp/audit')).body.rules.find((r: { no: number }) => r.no === 9);
     const before = await rule9();
     const old = await newPo({ orderDate: daysAgo(400) });
@@ -333,8 +332,7 @@ describe('v0.7.9 审查修正', () => {
     expect(after.count).toBe(before.count + 1);
     expect(after.items.some((i: { link: { id: number } }) => i.link.id === old.id)).toBe(true);
   });
-
-  it('需求单导出的提交时间按门店时区写，与按提交日期筛选一致', async () => {
+  await step('需求单导出的提交时间按门店时区写，与按提交日期筛选一致', async () => {
     await createStaff(ctx.sql, { username: 'req_tz', displayName: '采购部申购二', role: 'backoffice', duties: ['request'], departmentId: deptA, password: PASSWORD, mustChangePassword: false });
     const reqTz = await login(ctx.app, 'req_tz');
     const r = (

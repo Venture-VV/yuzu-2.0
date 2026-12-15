@@ -8,6 +8,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import type { VisitDetail } from '../src/shared/frontdesk';
 import type { RoomCenterBoard, RoomCheckoutPreview } from '../src/shared/room-center';
 import type { InspectorBoard, RoomRecordsResult } from '../src/shared/room-center-1211';
@@ -150,8 +151,8 @@ describe('追加第 1 条：技师刚下钟也能马上转待清', () => {
   });
 });
 
-describe('追加第 2、3 条：按导入的房间价格结房费（足浴房）', () => {
-  it('超过规定时间提示；不看过金额不许退；记进客人消费；收银台不再另收；关掉以后不按价目表', async () => {
+test('追加第 2、3 条：按导入的房间价格结房费（足浴房）', async ({ step }) => {
+  await step('超过规定时间提示；不看过金额不许退；记进客人消费；收银台不再另收；关掉以后不按价目表', async () => {
     // 在用的价目表里「房间价格」：足浴房 399 元含 2 小时，超时 199 元 / 小时，封顶 999，写了房号 F511
     const [set] = await ctx.sql<{ id: number }[]>`
       INSERT INTO price_catalog_sets (status, title, created_by, activated_by, activated_at) VALUES ('active', '合成价目表', ${ctx.ownerId}, ${ctx.ownerId}, now()) RETURNING id`;
@@ -195,8 +196,7 @@ describe('追加第 2、3 条：按导入的房间价格结房费（足浴房）
     await rules({ roomPrice: { enabled: true, graceMinutes: 10 } });
     await ctx.sql`UPDATE price_catalog_sets SET status = 'retired', retired_at = now() WHERE id = ${set!.id}`;
   });
-
-  it('同房加人：先登记的那位先在收银台结了房费，退房按整段算、只补还没收的（不重复收起步价）', async () => {
+  await step('同房加人：先登记的那位先在收银台结了房费，退房按整段算、只补还没收的（不重复收起步价）', async () => {
     const [set] = await ctx.sql<{ id: number }[]>`
       INSERT INTO price_catalog_sets (status, title, created_by, activated_by, activated_at) VALUES ('active', '合成价目表二', ${ctx.ownerId}, ${ctx.ownerId}, now()) RETURNING id`;
     await ctx.sql`
@@ -241,7 +241,7 @@ describe('追加第 2、3 条：按导入的房间价格结房费（足浴房）
 
   // 验收 2026-12-11 P1 catalog-room-fee-join-cashier-undercharge（v8.4.104 #428 起）：后来的那位不在房态点退房、直接到收银台结账，
   // 原来整张跳过，整段只收先结账那位的 598；与先点退房（补 199、合计 797）不一样。收银台结完房间就空了的，按整段算、只补差
-  it('同房加人：先登记的那位先结了账，后来的那位不点退房、直接到收银台结账：同样补 ¥199、合计 ¥797；两位一起结账只收一段', async () => {
+  await step('同房加人：先登记的那位先结了账，后来的那位不点退房、直接到收银台结账：同样补 ¥199、合计 ¥797；两位一起结账只收一段', async () => {
     const [set] = await ctx.sql<{ id: number }[]>`
       INSERT INTO price_catalog_sets (status, title, created_by, activated_by, activated_at) VALUES ('active', '合成价目表三', ${ctx.ownerId}, ${ctx.ownerId}, now()) RETURNING id`;
     await ctx.sql`
@@ -371,8 +371,8 @@ describe('需求 2 客人提醒', () => {
   });
 });
 
-describe('需求 3 提成人 / 扩钟人、需求 5 拆项', () => {
-  it('填提成人；改要写原因、旧的留痕；清掉；补单时带上；拆项把数量拆成两行、原行作废留痕', async () => {
+test('需求 3 提成人 / 扩钟人、需求 5 拆项', async ({ step }) => {
+  await step('填提成人；改要写原因、旧的留痕；清掉；补单时带上；拆项把数量拆成两行、原行作废留痕', async () => {
     const [g] = await enter();
     expect((await register('S503', { tagCode: g!.tagCode, technicianId: tech['03'] })).status).toBe(200);
     const guest = (await room('S503')).guests[0]!;
@@ -434,8 +434,7 @@ describe('需求 3 提成人 / 扩钟人、需求 5 拆项', () => {
     expect(ops[1]!.text).toContain('3 份拆成 2 + 1');
     await tidy('S503');
   });
-
-  it('补单时填的提成人、扩钟人跟着单子存', async () => {
+  await step('补单时填的提成人、扩钟人跟着单子存', async () => {
     const [g] = await enter();
     const r = await api(ctx.app, ctx.owner, 'POST', on('S501', 'backfill'), {
       clientKey: randomUUID(),
@@ -518,8 +517,8 @@ describe('需求 6 VIP 队列、需求 10 不加入自动排房', () => {
   });
 });
 
-describe('需求 7 待清房指派、需求 9 记录查询', () => {
-  it('手动指派、改派；一键均分没人打扫的；清洁完成结束任务；清扫记录、排房记录、导出', async () => {
+test('需求 7 待清房指派、需求 9 记录查询', async ({ step }) => {
+  await step('手动指派、改派；一键均分没人打扫的；清洁完成结束任务；清扫记录、排房记录、导出', async () => {
     for (const code of ['S501', 'S502']) {
       const [g] = await enter();
       expect((await register(code, { tagCode: g!.tagCode, technicianId: tech['01'] })).status).toBe(200);
@@ -562,8 +561,7 @@ describe('需求 7 待清房指派、需求 9 记录查询', () => {
     expect(csv.status).toBe(200);
     expect(String(csv.body)).toContain('房间');
   });
-
-  it('只看一间房（店主 2026-12-13）：四类合在一起按时间倒排、每行带类别；别的房间的不混进来；不带房间不能四类一起查；导出多一列类别', async () => {
+  await step('只看一间房（店主 2026-12-13）：四类合在一起按时间倒排、每行带类别；别的房间的不混进来；不带房间不能四类一起查；导出多一列类别', async () => {
     // S503 排一位、设一条提醒；S501 上一条用例里排过、清扫过
     const [g] = await enter();
     expect((await register('S503', { tagCode: g!.tagCode, technicianId: tech['01'] })).status).toBe(200);

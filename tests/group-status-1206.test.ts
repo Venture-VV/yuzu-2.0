@@ -2,7 +2,8 @@
 //   · 发齐了、人都结账离店的团队预订显示「已结束」（库里照旧是接待中），团队预订页默认列表不再列、勾「连已结束、已取消的」才列；
 //   · 反结账（又有人在店）、调大人数以后自动回到「接待中」；没发齐的不自动结束，手动点「结束」。
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import { groupBookingCanEnd, groupBookingShownStatus, type GroupBookingDetail, type GroupBookingSummary } from '@shared/group-reception';
 import { api, setup, type TestContext } from './helpers';
 
@@ -35,8 +36,8 @@ beforeAll(async () => {
 }, 60_000);
 afterAll(async () => ctx?.close());
 
-describe('1206-02 团队都离场以后的状态', () => {
-  it('显示的状态：发齐且没人在店的接待中算已结束；别的照库里的', () => {
+test('1206-02 团队都离场以后的状态', async ({ step }) => {
+  await step('显示的状态：发齐且没人在店的接待中算已结束；别的照库里的', () => {
     const b = { status: 'in_progress' as const, expectedCount: 5, issuedCount: 5, openCount: 0 };
     expect(groupBookingShownStatus(b)).toBe('completed');
     expect(groupBookingShownStatus({ ...b, openCount: 1 })).toBe('in_progress');
@@ -51,8 +52,7 @@ describe('1206-02 团队都离场以后的状态', () => {
     expect(groupBookingCanEnd(b)).toBe(false);
     expect(groupBookingCanEnd({ ...b, status: 'completed', issuedCount: 3 })).toBe(false);
   });
-
-  it('发齐、都结账离店：默认列表不再列，勾「连已结束」才列、显示已结束；调大人数以后回到接待中、能接着发', async () => {
+  await step('发齐、都结账离店：默认列表不再列，勾「连已结束」才列、显示已结束；调大人数以后回到接待中、能接着发', async () => {
     const b = await booking({ businessDate: today, teamName: '都走了的团', leaderName: '甲', expectedCount: 2 });
     const [v1, v2] = await issue(b.id, ['G001', 'G002']);
     await settle(v1!);
@@ -74,8 +74,7 @@ describe('1206-02 团队都离场以后的状态', () => {
     expect(groupBookingShownStatus((await find(b.id, false))!)).toBe('in_progress');
     await issue(b.id, ['G003']);
   });
-
-  it('没发齐、发过的都走了：照旧列着（接待中），点「结束」以后才是已结束', async () => {
+  await step('没发齐、发过的都走了：照旧列着（接待中），点「结束」以后才是已结束', async () => {
     const b = await booking({ businessDate: today, teamName: '没来齐的团', leaderName: '丙', expectedCount: 3 });
     const [v] = await issue(b.id, ['G004']);
     await settle(v!);
@@ -86,8 +85,7 @@ describe('1206-02 团队都离场以后的状态', () => {
     expect(await find(b.id, false)).toBeUndefined();
     expect((await find(b.id, true))!.status).toBe('completed');
   });
-
-  it('结束 / 取消带操作编号（Codex #274）：原样重提返回同一张、不再办一次；编号用在别的预订或另一种操作上的拒绝', async () => {
+  await step('结束 / 取消带操作编号（Codex #274）：原样重提返回同一张、不再办一次；编号用在别的预订或另一种操作上的拒绝', async () => {
     const close = (id: number, body: Record<string, unknown>) => api<{ status: string; error: { code: string } }>(ctx.app, ctx.owner, 'POST', `/api/group-bookings/${id}/close`, body);
     const audits = async (id: number) =>
       (

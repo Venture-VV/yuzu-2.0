@@ -1,11 +1,12 @@
 // 8.1.39（餐饮 B，docs/V8139_DINING_B.md）前后端共用的判断：售卖时段、档口时段（含跨零点）、后台设的小分类名单。不要数据库。
 
-import { describe, expect, it } from 'vitest';
+import { expect } from 'vitest';
+import { test } from './steps';
 import { allDiningSlots, DEFAULT_DINING_RULES, DINING_OUTLETS, diningOutletsOf, diningSlotOf, isValidSlot, parseSlotKey, slotOrder } from '../src/shared/dining';
 import { inWindow, notOnSaleText, onSaleAt, parseMinute, stationAt, windowsOverlap, windowsProblem, windowsText } from '../src/shared/dining-v8139';
 
-describe('售卖时段', () => {
-  it('当天的一段：含开始、不含结束；没设为全天卖', () => {
+test('售卖时段', async ({ step }) => {
+  await step('当天的一段：含开始、不含结束；没设为全天卖', () => {
     const lunch = { start: 660, end: 840 };
     expect(inWindow(lunch, 659)).toBe(false);
     expect(inWindow(lunch, 660)).toBe(true);
@@ -16,8 +17,7 @@ describe('售卖时段', () => {
     expect(onSaleAt([lunch, { start: 1020, end: 1260 }], 1100)).toBe(true);
     expect(onSaleAt([lunch, { start: 1020, end: 1260 }], 900)).toBe(false);
   });
-
-  it('跨零点的一段（22:00–次日 02:00）', () => {
+  await step('跨零点的一段（22:00–次日 02:00）', () => {
     const night = { start: 1320, end: 120 };
     expect(inWindow(night, 1319)).toBe(false);
     expect(inWindow(night, 1400)).toBe(true);
@@ -29,8 +29,7 @@ describe('售卖时段', () => {
     expect(windowsText([])).toBe('全天');
     expect(notOnSaleText('「早茶虾饺」', [{ start: 420, end: 660 }])).toContain('07:00–11:00');
   });
-
-  it('时间的写法与核对：开始结束不能一样、段数有上限；档口时段不能重叠', () => {
+  await step('时间的写法与核对：开始结束不能一样、段数有上限；档口时段不能重叠', () => {
     expect(parseMinute('7:05')).toBe(425);
     expect(parseMinute('23:59')).toBe(1439);
     expect(parseMinute('24:00')).toBeNull();
@@ -80,8 +79,7 @@ describe('售卖时段', () => {
       ]),
     ).toBe(false);
   });
-
-  it('档口时段：落在哪一段到那一段的档口，都不在的用菜品自己的', () => {
+  await step('档口时段：落在哪一段到那一段的档口，都不在的用菜品自己的', () => {
     const ws = [{ start: 1320, end: 120, stationId: 9 }];
     expect(stationAt(1, ws, 1400)).toBe(9);
     expect(stationAt(1, ws, 60)).toBe(9);
@@ -90,15 +88,14 @@ describe('售卖时段', () => {
   });
 });
 
-describe('菜单小分类（R4）', () => {
-  it('默认名单与原来写死的一样；旧规则里没有这一项的照默认', () => {
+test('菜单小分类（R4）', async ({ step }) => {
+  await step('默认名单与原来写死的一样；旧规则里没有这一项的照默认', () => {
     expect(DEFAULT_DINING_RULES.outletGroups).toEqual({ restaurant: ['餐饮', '酒水'], water: ['手作饮料', '糖水', '调酒'] });
     expect(diningOutletsOf(null)).toBe(DINING_OUTLETS);
     expect(diningOutletsOf({})).toBe(DINING_OUTLETS);
     expect(allDiningSlots().map((s) => `${s.outlet}:${s.group}`)).toEqual(['restaurant:餐饮', 'restaurant:酒水', 'water:手作饮料', 'water:糖水', 'water:调酒', 'fruit:']);
   });
-
-  it('按设的名单核对、排序、按默认归；默认要归的小分类没了归到那一处的第一个', () => {
+  await step('按设的名单核对、排序、按默认归；默认要归的小分类没了归到那一处的第一个', () => {
     const outlets = diningOutletsOf({ outletGroups: { restaurant: ['点心', '中餐', '烧腊', '酒水'], water: ['手作饮料', '糖水', '调酒'] } });
     expect(isValidSlot({ outlet: 'restaurant', group: '点心' }, outlets)).toBe(true);
     expect(isValidSlot({ outlet: 'restaurant', group: '餐饮' }, outlets)).toBe(false);

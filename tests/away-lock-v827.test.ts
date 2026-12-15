@@ -4,7 +4,8 @@
 //   · 到时间推给值班经理（收银台改版 CX34 起不再自动解锁，只通知一次）；锁、解锁带操作编号（重提只锁一次、确认作废）。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import { awayLockPrefill } from '../src/shared/away-lock';
 import type { CheckoutPreview } from '../src/shared/checkout';
 import type { VisitDetail } from '../src/shared/frontdesk';
@@ -44,14 +45,13 @@ afterAll(async () => {
   await ctx?.close();
 });
 
-describe('锁牌外出', () => {
-  it('预售预填：此刻应收减去已押的押金，至少是默认押金', () => {
+test('锁牌外出', async ({ step }) => {
+  await step('预售预填：此刻应收减去已押的押金，至少是默认押金', () => {
     expect(awayLockPrefill({ billCents: 8800, discountCents: 0, ticketCents: 9900, heldDepositCents: 0, minimumCents: 10000 })).toBe(18700);
     expect(awayLockPrefill({ billCents: 0, discountCents: 0, ticketCents: 0, heldDepositCents: 0, minimumCents: 10000 })).toBe(10000);
     expect(awayLockPrefill({ billCents: 30000, discountCents: 5000, ticketCents: 0, heldDepositCents: 20000, minimumCents: 10000 })).toBe(10000);
   });
-
-  it('先收预售再锁：最多 4 小时；没填预售不锁；锁着不能挂账、预售不能单独退；回来解锁取消外出；同一编号只锁一次', async () => {
+  await step('先收预售再锁：最多 4 小时；没填预售不锁；锁着不能挂账、预售不能单独退；回来解锁取消外出；同一编号只锁一次', async () => {
     const v = await enter();
     expect((await post(v.id)).status).toBe(200);
     // 超过 4 小时、没填预售的都拒绝，什么都不记
@@ -91,8 +91,7 @@ describe('锁牌外出', () => {
     expect(row!.releaseKind).toBe('return');
     await checks();
   });
-
-  it('转单也不能转进锁着的牌；前台「返回」一并解锁', async () => {
+  await step('转单也不能转进锁着的牌；前台「返回」一并解锁', async () => {
     const a = await enter();
     const b = await enter();
     const line = (await post(a.id)).body.lines.find((l) => l.status === 'active')!;
@@ -109,8 +108,7 @@ describe('锁牌外出', () => {
     expect(again.status, JSON.stringify(again.body)).toBe(200);
     await checks();
   });
-
-  it('锁着也不能入住客房、不能开派对房等的使用单（这几处不走挂账，单独核对）', async () => {
+  await step('锁着也不能入住客房、不能开派对房等的使用单（这几处不走挂账，单独核对）', async () => {
     const v = await enter();
     expect((await lock(v.id, {})).status).toBe(200);
     // 客房
@@ -140,8 +138,7 @@ describe('锁牌外出', () => {
     expect((await unlock(v.id)).status).toBe(200);
     expect((await api(ctx.app, ctx.clerk, 'POST', '/api/usages', { clientKey: randomUUID(), spaceId: sp.id, tagCode: v.tagCode })).status).toBe(200);
   });
-
-  it('结账时自动解锁，预售照押金抵扣；储值收的预售先退回原卡再扣', async () => {
+  await step('结账时自动解锁，预售照押金抵扣；储值收的预售先退回原卡再扣', async () => {
     const m = await createMember(ctx, '锁牌会员');
     expect((await api(ctx.app, ctx.owner, 'POST', '/api/recharges', rechargeBody(m.id, 100000, 0))).status).toBe(200);
     const v = await enter({ memberId: m.id });
@@ -164,8 +161,7 @@ describe('锁牌外出', () => {
     expect(row!.releaseKind).toBe('checkout');
     await checks();
   });
-
-  it('到时间推给值班经理（经办人「系统」）；收银台改版 CX34 起不自动解锁，牌照旧锁着、外出标记留着', async () => {
+  await step('到时间推给值班经理（经办人「系统」）；收银台改版 CX34 起不自动解锁，牌照旧锁着、外出标记留着', async () => {
     const v = await enter();
     const r = await lock(v.id, { minutes: 30 });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
@@ -192,8 +188,7 @@ describe('锁牌外出', () => {
     // 一笔锁最长 4 小时（数据库也兜底）
     await expect(ctx.sql`UPDATE visit_tag_locks SET lock_until = locked_at + interval '5 hours' WHERE visit_id = ${v.id}`).rejects.toThrow();
   });
-
-  it('确认作废过的锁牌编号：原请求再到整笔回滚，不收预售', async () => {
+  await step('确认作废过的锁牌编号：原请求再到整笔回滚，不收预售', async () => {
     const v = await enter();
     const key = randomUUID();
     const ab = await api(ctx.app, ctx.clerk, 'POST', `/api/frontdesk/ops/${key}/abandon`, { type: 'tag_away_lock' });

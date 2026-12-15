@@ -1,5 +1,5 @@
 import { readdir, readFile } from 'node:fs/promises';
-import type { Sql } from './db';
+import type { Sql, Tx } from './db';
 
 const MIGRATIONS_DIR = new URL('./migrations/', import.meta.url);
 const ADVISORY_LOCK = 918273645;
@@ -26,6 +26,27 @@ export function splitSimpleStatements(content: string): string[] {
     .split(/;[ \t]*(?:\n|$)/)
     .map((s) => s.trim())
     .filter(Boolean);
+}
+
+/**
+ * #641 迁移 919 的回滚会保留手牌开台与来访的原始对应。重升时在原事务内把留存列换回，
+ * 其余步骤（包括外键、唯一索引和三项校验）仍由已发布的 919 原文执行。新装、首次升级走原路径。
+ */
+async function reapplyTableTags(tx: Tx, content: string): Promise<void> {
+  const [saved] = await tx`SELECT atttypid = 'bigint'::regtype AND NOT attnotnull AND NOT atthasdef
+    AND col_description(attrelid, attnum) = '回滚 919 保留的原来访，重升时恢复原列名' AS compatible
+    FROM pg_attribute WHERE attrelid = 'table_sessions'::regclass AND attname = 'visit_id_919' AND NOT attisdropped`;
+  if (!saved) {
+    await tx.unsafe(content);
+    return;
+  }
+  if (!saved.compatible) throw new Error('回滚留存的 visit_id_919 列类型或标记不符，请核对手牌开台历史');
+  const add = 'ALTER TABLE table_sessions ADD COLUMN visit_id bigint;';
+  const parts = content.split(add);
+  if (parts.length !== 2) throw new Error('迁移 919 与手牌开台回滚脚本不匹配，请核对版本');
+  await tx.unsafe(parts[0]!);
+  await tx`ALTER TABLE table_sessions RENAME COLUMN visit_id_919 TO visit_id`;
+  await tx.unsafe(parts[1]!);
 }
 
 /**
@@ -57,7 +78,8 @@ export async function migrate(sql: Sql, log: (msg: string) => void = () => {}, o
           noTx = { file, content };
           break;
         }
-        await tx.unsafe(content);
+        if (file === '919_table_tag_sessions.sql') await reapplyTableTags(tx, content);
+        else await tx.unsafe(content);
         await tx`INSERT INTO schema_migrations (version) VALUES (${file})`;
         applied.push(file);
         log(`已应用迁移 ${file}`);

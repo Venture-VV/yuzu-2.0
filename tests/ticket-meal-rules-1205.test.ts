@@ -6,6 +6,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { businessDateOf, businessDayStart, minuteOfDay } from '../src/shared/business-date';
 import type { TicketType } from '../src/shared/checkout';
 import { DEFAULT_MEAL_PERIODS, type MealEntryPreview, type MealPeriod, type MealPeriodKey } from '../src/shared/dining-meals';
@@ -120,8 +121,8 @@ describe('票种的新几样', () => {
   });
 });
 
-describe('时段票只能在时段里开、改成它', () => {
-  it('接待：时段外拒绝；时段里进、次日 11:00（宽限 30 分钟）前走的一口价，过了照 12 / 24 小时档（1206-06）', async () => {
+test('时段票只能在时段里开、改成它', async ({ step }) => {
+  await step('接待：时段外拒绝；时段里进、次日 11:00（宽限 30 分钟）前走的一口价，过了照 12 / 24 小时档（1206-06）', async () => {
     await expect(checkinAt(clock(day, 15), ticket['测试夜间票'])).rejects.toMatchObject({ code: 'TICKET_WINDOW_CLOSED', message: expect.stringContaining('21:00–次日 11:00') });
     const g = await checkinAt(clock(day, 22), ticket['测试夜间票']);
     const due = async (at: Date) => (await previewCheckout(deps, [g.id], at)).visits[0]!.ticket!;
@@ -133,8 +134,7 @@ describe('时段票只能在时段里开、改成它', () => {
     expect((await previewCheckout(deps, [plain.id], clock(day, 24 + 10, 31))).visits[0]!.ticket!.segments).toBe(2);
     expect(await due(clock(day, 24 + 10, 31))).toMatchObject({ segments: 1 });
   });
-
-  it('改票种：下午入场的晚上不能改成夜间票；时段里入场的时段里能改，过了 11:00 不能改', async () => {
+  await step('改票种：下午入场的晚上不能改成夜间票；时段里入场的时段里能改，过了 11:00 不能改', async () => {
     const afternoon = await checkinAt(clock(day, 15));
     await expect(setVisitTicket(deps, afternoon.id, { ticketTypeId: ticket['测试夜间票'] }, { actor: owner, at: clock(day, 22) })).rejects.toMatchObject({
       code: 'TICKET_WINDOW_CLOSED',
@@ -165,93 +165,91 @@ describe('餐厅入口：含哪几段、含餐自助、票种单定的价、不�
     bare = await checkinNow(ticket['测试裸票']!);
   });
 
-  it('早餐不单独计费：票含早餐的含餐折 0；不含的照餐段价收（1206-07 起不拦）', async () => {
-    await onlyPeriod('breakfast', 9900, false);
-    expect(await preview(meal.tagCode)).toMatchObject({ kind: 'included', allowance: 1, used: 0, period: { key: 'breakfast', price: 9900 } });
-    const ok = await enter(meal);
-    expect(ok.status, JSON.stringify(ok.body)).toBe(200);
-    const line = (await api<VisitDetail>(ctx.app, ctx.clerk, 'GET', `/api/frontdesk/visits/${meal.id}`)).body.lines.find((l) => l.name === '早餐自助')!;
-    expect(line).toMatchObject({ amount: 9900 });
-    expect(line.discount).toMatchObject({ finalAmount: 0, reason: '含餐' });
+  test('早餐、晚餐与门票计费联动', async ({ step }) => {
+    await step('早餐不单独计费：票含早餐的含餐折 0；不含的照餐段价收（1206-07 起不拦）', async () => {
+      await onlyPeriod('breakfast', 9900, false);
+      expect(await preview(meal.tagCode)).toMatchObject({ kind: 'included', allowance: 1, used: 0, period: { key: 'breakfast', price: 9900 } });
+      const ok = await enter(meal);
+      expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+      const line = (await api<VisitDetail>(ctx.app, ctx.clerk, 'GET', `/api/frontdesk/visits/${meal.id}`)).body.lines.find((l) => l.name === '早餐自助')!;
+      expect(line).toMatchObject({ amount: 9900 });
+      expect(line.discount).toMatchObject({ finalAmount: 0, reason: '含餐' });
 
-    for (const g of [noMeal, bare]) {
-      expect(await preview(g.tagCode)).toMatchObject({ kind: 'paid', period: { key: 'breakfast', price: 9900 } });
-      const r = await enter(g, { period: 'breakfast', kind: 'paid', price: 9900 });
+      for (const g of [noMeal, bare]) {
+        expect(await preview(g.tagCode)).toMatchObject({ kind: 'paid', period: { key: 'breakfast', price: 9900 } });
+        const r = await enter(g, { period: 'breakfast', kind: 'paid', price: 9900 });
+        expect(r.status, JSON.stringify(r.body)).toBe(200);
+        const l = (await api<VisitDetail>(ctx.app, ctx.clerk, 'GET', `/api/frontdesk/visits/${g.id}`)).body.lines.find((x) => x.name === '早餐自助')!;
+        expect(l.amount).toBe(9900);
+        expect(l.discount).toBeNull();
+      }
+      expect((await ctx.sql`SELECT 1 FROM meal_entries WHERE visit_id IN ${ctx.sql([noMeal.id, bare.id])} AND kind = 'paid'`).length).toBe(2);
+    });
+    await step('含餐自助（店主 2026-12-10，ZS1）：早餐吃过以后午餐照样含餐，「含几餐」1 也不封顶（以前照餐段价收）', async () => {
+      await onlyPeriod('lunch', 19900, false);
+      expect(await preview(meal.tagCode)).toMatchObject({ kind: 'included', used: 1, allowance: 1, covers: true, cap: null, period: { price: 19900 } });
+      const r = await enter(meal, { period: 'lunch', kind: 'included', price: 19900 });
       expect(r.status, JSON.stringify(r.body)).toBe(200);
-      const l = (await api<VisitDetail>(ctx.app, ctx.clerk, 'GET', `/api/frontdesk/visits/${g.id}`)).body.lines.find((x) => x.name === '早餐自助')!;
-      expect(l.amount).toBe(9900);
-      expect(l.discount).toBeNull();
-    }
-    expect((await ctx.sql`SELECT 1 FROM meal_entries WHERE visit_id IN ${ctx.sql([noMeal.id, bare.id])} AND kind = 'paid'`).length).toBe(2);
-  });
-
-  it('含餐自助（店主 2026-12-10，ZS1）：早餐吃过以后午餐照样含餐，「含几餐」1 也不封顶（以前照餐段价收）', async () => {
-    await onlyPeriod('lunch', 19900, false);
-    expect(await preview(meal.tagCode)).toMatchObject({ kind: 'included', used: 1, allowance: 1, covers: true, cap: null, period: { price: 19900 } });
-    const r = await enter(meal, { period: 'lunch', kind: 'included', price: 19900 });
-    expect(r.status, JSON.stringify(r.body)).toBe(200);
-    expect(r.body).toMatchObject({ used: 2, entered: true });
-    const line = (await api<VisitDetail>(ctx.app, ctx.clerk, 'GET', `/api/frontdesk/visits/${meal.id}`)).body.lines.find((l) => l.name === '午餐自助')!;
-    expect(line.discount).toMatchObject({ finalAmount: 0, reason: '含餐' });
-  });
-
-  it('晚餐单独卖：含餐门票照票种的 299、非餐门票 399、没单定价的照餐段价；预览与登记对不上的要重新核对', async () => {
-    await onlyPeriod('dinner', 34900, true);
-    expect(await preview(meal.tagCode)).toMatchObject({ kind: 'paid', period: { key: 'dinner', price: 29900 } });
-    expect(await preview(noMeal.tagCode)).toMatchObject({ kind: 'paid', period: { price: 39900 } });
-    expect(await preview(bare.tagCode)).toMatchObject({ kind: 'paid', period: { price: 34900 } });
-    // 页面还拿着餐段价（没刷新）：对不上
-    expect(code(await enter(meal, { period: 'dinner', kind: 'paid', price: 34900 }))).toBe('MEAL_CHANGED');
-    for (const [g, price] of [
-      [meal, 29900],
-      [noMeal, 39900],
-      [bare, 34900],
-    ] as const) {
-      const r = await enter(g);
+      expect(r.body).toMatchObject({ used: 2, entered: true });
+      const line = (await api<VisitDetail>(ctx.app, ctx.clerk, 'GET', `/api/frontdesk/visits/${meal.id}`)).body.lines.find((l) => l.name === '午餐自助')!;
+      expect(line.discount).toMatchObject({ finalAmount: 0, reason: '含餐' });
+    });
+    await step('晚餐单独卖：含餐门票照票种的 299、非餐门票 399、没单定价的照餐段价；预览与登记对不上的要重新核对', async () => {
+      await onlyPeriod('dinner', 34900, true);
+      expect(await preview(meal.tagCode)).toMatchObject({ kind: 'paid', period: { key: 'dinner', price: 29900 } });
+      expect(await preview(noMeal.tagCode)).toMatchObject({ kind: 'paid', period: { price: 39900 } });
+      expect(await preview(bare.tagCode)).toMatchObject({ kind: 'paid', period: { price: 34900 } });
+      // 页面还拿着餐段价（没刷新）：对不上
+      expect(code(await enter(meal, { period: 'dinner', kind: 'paid', price: 34900 }))).toBe('MEAL_CHANGED');
+      for (const [g, price] of [
+        [meal, 29900],
+        [noMeal, 39900],
+        [bare, 34900],
+      ] as const) {
+        const r = await enter(g);
+        expect(r.status, JSON.stringify(r.body)).toBe(200);
+        const line = (await api<VisitDetail>(ctx.app, ctx.clerk, 'GET', `/api/frontdesk/visits/${g.id}`)).body.lines.find((l) => l.name === '晚餐自助')!;
+        expect(line.amount).toBe(price);
+        expect(line.discount).toBeNull();
+      }
+      const rows = await ctx.sql<{ visitId: number; kind: string; price: number }[]>`SELECT visit_id, kind, price FROM meal_entries WHERE period = 'dinner' ORDER BY id`;
+      expect(rows.map((r) => [Number(r.visitId), r.kind, Number(r.price)])).toEqual([
+        [meal.id, 'paid', 29900],
+        [noMeal.id, 'paid', 39900],
+        [bare.id, 'paid', 34900],
+      ]);
+    });
+    await step('含餐自助（ZS2）：含晚餐的票一张只含一顿——同一张票里第二顿晚餐照价；在店过了 24 小时 + 宽限另起一张，又含一顿（含几餐 1 也一样）', async () => {
+      const periods = DEFAULT_MEAL_PERIODS.map((p) => (p.key === 'dinner' ? { ...p, start: 17 * 60, end: 21 * 60, price: 39900, sellAlone: true } : p));
+      expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/rules', { enabled: true, mealPeriods: periods, firstCupFree: false })).status).toBe(200);
+      // 含几餐只看是不是 0（ZS4）：填 1 的票过了 24 小时另起一张，第二张的晚餐照样含（Antigravity #391 第 1 轮 P1：以前被这一档的含几餐截成照价）
+      await saveType({ name: '测试含一餐', price12h: 99800, price24h: 119800, meals12h: 1, meals24h: 1 });
+      const d1 = businessDateOf(new Date(Date.now() - 4 * 86_400_000), tz, 0);
+      const g = await checkinAt(clock(d1, 17, 10), ticket['测试含一餐']!);
+      const dinner = (at: Date, kind: 'included' | 'paid') =>
+        createMealEntry(deps, { clientKey: randomUUID(), tagCode: g.tagCode, visitId: g.id, expected: { period: 'dinner', kind, price: 39900 } }, { actor: owner, at });
+      const at1 = clock(d1, 17, 20);
+      expect(await previewMealEntry(deps, g.tagCode, at1)).toMatchObject({ kind: 'included', covers: true, cap: 1, capUsed: 0, period: { key: 'dinner', price: 39900 } });
+      await dinner(at1, 'included');
+      // 次日 17:30：在店 24 小时 20 分（宽限 30 分以内）还是一张票，第二顿晚餐照价
+      const at2 = clock(d1, 41, 30);
+      expect(await previewMealEntry(deps, g.tagCode, at2)).toMatchObject({ kind: 'paid', covers: true, cap: 1, capUsed: 1, entered: false });
+      // 次日 17:45：过了宽限，另起一张，又含一顿
+      const at3 = clock(d1, 41, 45);
+      expect(await previewMealEntry(deps, g.tagCode, at3)).toMatchObject({ kind: 'included', cap: 2, capUsed: 1 });
+      expect(await dinner(at3, 'included')).toMatchObject({ entered: true, capUsed: 2, used: 2 });
+      const rows = await ctx.sql<{ kind: string }[]>`SELECT kind FROM meal_entries WHERE visit_id = ${g.id} ORDER BY id`;
+      expect(rows.map((x) => x.kind)).toEqual(['included', 'included']);
+    });
+    await step('1205-00 以前存的餐段（没有「单独卖」）照旧都能单买；不带「单独卖」保存的也是能单买', async () => {
+      const legacy = DEFAULT_MEAL_PERIODS.map(({ sellAlone: _s, ...p }) => p);
+      await ctx.sql`UPDATE settings SET value = jsonb_set(value, '{mealPeriods}', ${ctx.sql.json(legacy as never)}) WHERE key = 'dining_rules'`;
+      const admin = (await api<{ rules: { mealPeriods: MealPeriod[] } }>(ctx.app, ctx.owner, 'GET', '/api/admin/dining')).body;
+      expect(admin.rules.mealPeriods.map((p) => p.sellAlone)).toEqual([true, true, true, true]);
+      const r = await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/rules', { mealPeriods: legacy });
       expect(r.status, JSON.stringify(r.body)).toBe(200);
-      const line = (await api<VisitDetail>(ctx.app, ctx.clerk, 'GET', `/api/frontdesk/visits/${g.id}`)).body.lines.find((l) => l.name === '晚餐自助')!;
-      expect(line.amount).toBe(price);
-      expect(line.discount).toBeNull();
-    }
-    const rows = await ctx.sql<{ visitId: number; kind: string; price: number }[]>`SELECT visit_id, kind, price FROM meal_entries WHERE period = 'dinner' ORDER BY id`;
-    expect(rows.map((r) => [Number(r.visitId), r.kind, Number(r.price)])).toEqual([
-      [meal.id, 'paid', 29900],
-      [noMeal.id, 'paid', 39900],
-      [bare.id, 'paid', 34900],
-    ]);
-  });
-
-  it('含餐自助（ZS2）：含晚餐的票一张只含一顿——同一张票里第二顿晚餐照价；在店过了 24 小时 + 宽限另起一张，又含一顿（含几餐 1 也一样）', async () => {
-    const periods = DEFAULT_MEAL_PERIODS.map((p) => (p.key === 'dinner' ? { ...p, start: 17 * 60, end: 21 * 60, price: 39900, sellAlone: true } : p));
-    expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/rules', { enabled: true, mealPeriods: periods, firstCupFree: false })).status).toBe(200);
-    // 含几餐只看是不是 0（ZS4）：填 1 的票过了 24 小时另起一张，第二张的晚餐照样含（Antigravity #391 第 1 轮 P1：以前被这一档的含几餐截成照价）
-    await saveType({ name: '测试含一餐', price12h: 99800, price24h: 119800, meals12h: 1, meals24h: 1 });
-    const d1 = businessDateOf(new Date(Date.now() - 4 * 86_400_000), tz, 0);
-    const g = await checkinAt(clock(d1, 17, 10), ticket['测试含一餐']!);
-    const dinner = (at: Date, kind: 'included' | 'paid') =>
-      createMealEntry(deps, { clientKey: randomUUID(), tagCode: g.tagCode, visitId: g.id, expected: { period: 'dinner', kind, price: 39900 } }, { actor: owner, at });
-    const at1 = clock(d1, 17, 20);
-    expect(await previewMealEntry(deps, g.tagCode, at1)).toMatchObject({ kind: 'included', covers: true, cap: 1, capUsed: 0, period: { key: 'dinner', price: 39900 } });
-    await dinner(at1, 'included');
-    // 次日 17:30：在店 24 小时 20 分（宽限 30 分以内）还是一张票，第二顿晚餐照价
-    const at2 = clock(d1, 41, 30);
-    expect(await previewMealEntry(deps, g.tagCode, at2)).toMatchObject({ kind: 'paid', covers: true, cap: 1, capUsed: 1, entered: false });
-    // 次日 17:45：过了宽限，另起一张，又含一顿
-    const at3 = clock(d1, 41, 45);
-    expect(await previewMealEntry(deps, g.tagCode, at3)).toMatchObject({ kind: 'included', cap: 2, capUsed: 1 });
-    expect(await dinner(at3, 'included')).toMatchObject({ entered: true, capUsed: 2, used: 2 });
-    const rows = await ctx.sql<{ kind: string }[]>`SELECT kind FROM meal_entries WHERE visit_id = ${g.id} ORDER BY id`;
-    expect(rows.map((x) => x.kind)).toEqual(['included', 'included']);
-  });
-
-  it('1205-00 以前存的餐段（没有「单独卖」）照旧都能单买；不带「单独卖」保存的也是能单买', async () => {
-    const legacy = DEFAULT_MEAL_PERIODS.map(({ sellAlone: _s, ...p }) => p);
-    await ctx.sql`UPDATE settings SET value = jsonb_set(value, '{mealPeriods}', ${ctx.sql.json(legacy as never)}) WHERE key = 'dining_rules'`;
-    const admin = (await api<{ rules: { mealPeriods: MealPeriod[] } }>(ctx.app, ctx.owner, 'GET', '/api/admin/dining')).body;
-    expect(admin.rules.mealPeriods.map((p) => p.sellAlone)).toEqual([true, true, true, true]);
-    const r = await api(ctx.app, ctx.owner, 'PUT', '/api/admin/dining/rules', { mealPeriods: legacy });
-    expect(r.status, JSON.stringify(r.body)).toBe(200);
-    expect((r.body as { rules: { mealPeriods: MealPeriod[] } }).rules.mealPeriods.every((p) => p.sellAlone)).toBe(true);
+      expect((r.body as { rules: { mealPeriods: MealPeriod[] } }).rules.mealPeriods.every((p) => p.sellAlone)).toBe(true);
+    });
   });
 });
 

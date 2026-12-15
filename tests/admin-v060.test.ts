@@ -2,6 +2,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { createStaff } from '../src/server/modules/staff';
 import { api, consumeBody, createMember, login, PASSWORD, rechargeBody, setup, type TestContext } from './helpers';
 
@@ -26,8 +27,8 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx.close());
 
-describe('岗位权限可在后台调整', () => {
-  it('去掉值班经理的「查看历史营业日」立即生效（会话与接口），恢复默认后照常', async () => {
+test('岗位权限可在后台调整', async ({ step }) => {
+  await step('去掉值班经理的「查看历史营业日」立即生效（会话与接口），恢复默认后照常', async () => {
     expect((await api(ctx.app, duty, 'GET', '/api/ledger?date=2020-01-01')).status).toBe(200);
     const m = await matrix();
     const without = m.effective.duty_manager.filter((p: string) => p !== 'ledger.readHistory');
@@ -46,8 +47,7 @@ describe('岗位权限可在后台调整', () => {
     const audit = await ctx.sql<{ detail: { key: string } }[]>`SELECT detail FROM audit_logs WHERE action = 'settings_updated' AND detail->>'key' = 'role_permissions'`;
     expect(audit.length).toBe(2);
   });
-
-  it('店主专属的权限不能授出；只有店主能改，店总只能看', async () => {
+  await step('店主专属的权限不能授出；只有店主能改，店总只能看', async () => {
     const r = await setRole('store_manager', [...(await matrix()).effective.store_manager, 'settings.manage']);
     expect(r.status).toBe(400);
     expect(r.body.error.message).toContain('只属于店主');
@@ -65,8 +65,7 @@ describe('岗位权限可在后台调整', () => {
     await ctx.sql`DELETE FROM settings WHERE key = 'role_permissions'`;
     expect(await perms(ctx.clerk)).not.toContain('audit.read');
   });
-
-  it('当场授权按调整后的权限核对授权人：给值班经理加上「授权超限」后可以签发，签发后又去掉则核销时拒绝', async () => {
+  await step('当场授权按调整后的权限核对授权人：给值班经理加上「授权超限」后可以签发，签发后又去掉则核销时拒绝', async () => {
     await api(ctx.app, ctx.owner, 'PUT', '/api/settings', { maxRechargeCents: 100_000 });
     const m = await createMember(ctx, '超限会员', '19900060001');
     const scope = { kind: 'recharge', memberId: m.id, amount: 200_000 };
@@ -142,8 +141,8 @@ describe('会员渠道来源', () => {
   });
 });
 
-describe('会员等级与赠金明细', () => {
-  it('会员体系 v2：等级卡写明档阶、下一档还差多少、按档赠送比例；升档留状态变化记录（v0.7.23 起替代原来的等级）', async () => {
+test('会员等级与赠金明细', async ({ step }) => {
+  await step('会员体系 v2：等级卡写明档阶、下一档还差多少、按档赠送比例；升档留状态变化记录（v0.7.23 起替代原来的等级）', async () => {
     const mr = (await api(ctx.app, ctx.owner, 'GET', '/api/membership/rules')).body;
     const thresholds = [0, 100_000, 300_000, 1_000_000, 2_000_000, 5_000_000, 10_000_000];
     const saved = await api(ctx.app, ctx.owner, 'PUT', '/api/membership/rules', { ...mr, grades: mr.grades.map((g: object, i: number) => ({ ...g, thresholdCents: thresholds[i], bonusBp: 0 })) });
@@ -162,8 +161,7 @@ describe('会员等级与赠金明细', () => {
     expect(d.gradeInfo.events.map((e: { kind: string; fromGrade: number; toGrade: number }) => [e.kind, e.fromGrade, e.toGrade])).toEqual([['recharge_up', 0, 1]]);
     await api(ctx.app, ctx.owner, 'PUT', '/api/membership/rules', mr);
   });
-
-  it('赠金明细列出每笔赠送：可用（含已用部分）、已用完', async () => {
+  await step('赠金明细列出每笔赠送：可用（含已用部分）、已用完', async () => {
     const m = await createMember(ctx, '赠金会员', '19900060006');
     await api(ctx.app, ctx.owner, 'POST', '/api/recharges', rechargeBody(m.id, 100_000, 10_000));
     await api(ctx.app, ctx.owner, 'POST', '/api/recharges', rechargeBody(m.id, 100_000, 5_000));
@@ -180,8 +178,8 @@ describe('会员等级与赠金明细', () => {
   });
 });
 
-describe('数据看板', () => {
-  it('经营总览与今日看板、日结同一口径；时段校验', async () => {
+test('数据看板', async ({ step }) => {
+  await step('经营总览与今日看板、日结同一口径；时段校验', async () => {
     expect((await api(ctx.app, ctx.owner, 'POST', '/api/frontdesk/tags/batch', { prefix: 'V', from: 1, to: 10, width: 3, zone: 'male' })).status).toBe(200);
     const enter = await api(ctx.app, ctx.clerk, 'POST', '/api/frontdesk/checkins', { clientKey: randomUUID(), guests: [{ tagCode: 'V001', zone: 'male' }] });
     expect(enter.status).toBe(201);
@@ -222,8 +220,7 @@ describe('数据看板', () => {
     expect((await api(ctx.app, duty, 'GET', `/api/reports/executive?from=${today}&to=${today}`)).status).toBe(403);
     expect((await api(ctx.app, boss, 'GET', `/api/reports/executive?from=${today}&to=${today}`)).status).toBe(200);
   });
-
-  it('会员总览：人数与余额合计、渠道、等级分布与库里一致', async () => {
+  await step('会员总览：人数与余额合计、渠道、等级分布与库里一致', async () => {
     const r = await api(ctx.app, boss, 'GET', `/api/reports/members?from=${today}&to=${today}`);
     expect(r.status).toBe(200);
     const [db] = await ctx.sql<{ n: number; principal: number; bonus: number }[]>`

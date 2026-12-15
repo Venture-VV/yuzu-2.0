@@ -2,6 +2,7 @@
 // 拦：店主饮品表里的写法读不进来（「/」隔开、「无糖（不推荐）」带括号、「冰沙」只有一种）、空着被当成一种、加价写法读错、
 // 换温度糖度时把别的做法组弄丢、同一个名字写在两组里、超过一道菜的做法上限照样存。
 import { describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { MAX_DISH_METHOD_LENGTH, MAX_DISH_METHODS, type DishMethodGroup, type DishMethodOption } from '../src/shared/dishes';
 import { MAX_WATER_CHOICES, mergeWater, parseWaterChoices, splitWater, waterChoicesText, waterPresetsOf, waterTextOf, type WaterChoice } from '../src/shared/water-drinks';
 
@@ -17,23 +18,19 @@ const bad = (raw: string) => {
 };
 const names = (list: readonly WaterChoice[]) => list.map((c) => c.name);
 
-describe('一格的写法', () => {
-  it('店主饮品表里的几种写法都认', () => {
+test('一格的写法', async ({ step }) => {
+  await step('店主饮品表里的几种写法都认', () => {
     expect(names(ok('正常冰/少冰/少少冰/去冰').choices)).toEqual(['正常冰', '少冰', '少少冰', '去冰']);
     expect(names(ok('正常糖/少糖/少少糖/无糖（不推荐）').choices)).toEqual(['正常糖', '少糖', '少少糖', '无糖（不推荐）']);
     expect(ok('冰沙')).toEqual({ ok: true, choices: [{ name: '冰沙', price: 0 }], text: '冰沙' });
     expect(ok(' 冷 / 热 ').text).toBe('冷/热');
   });
+  await step('全角斜杠、顿号、逗号、空格、换行也当隔开；整理成「/」', () => expect(ok('正常冰／少冰、去冰，常温\n热').text).toBe('正常冰/少冰/去冰/常温/热'));
 
-  it('全角斜杠、顿号、逗号、空格、换行也当隔开；整理成「/」', () => {
-    expect(ok('正常冰／少冰、去冰，常温\n热').text).toBe('正常冰/少冰/去冰/常温/热');
-  });
-
-  it('空着、「无」「不设」= 这杯不设这一项', () => {
+  await step('空着、「无」「不设」= 这杯不设这一项', () => {
     for (const raw of ['', '   ', '无', '不设']) expect(ok(raw)).toEqual({ ok: true, choices: [], text: '' });
   });
-
-  it('加价写在后面「+元」，加号两边的空格、¥、元都认；整理后的写法读回一样', () => {
+  await step('加价写在后面「+元」，加号两边的空格、¥、元都认；整理后的写法读回一样', () => {
     const r = ok('冷/热 + 2/加冰+¥0.5/双倍+3元');
     expect(r.choices).toEqual([
       { name: '冷', price: 0 },
@@ -44,8 +41,7 @@ describe('一格的写法', () => {
     expect(r.text).toBe('冷/热+2/加冰+0.50/双倍+3');
     expect(ok(r.text).choices).toEqual(r.choices);
   });
-
-  it('一长串空格、制表符不拖慢（CodeQL #644：原来的「\\s*[+]\\s*」要平方的时间）；加号两边的空格只在同一段里拼回', () => {
+  await step('一长串空格、制表符不拖慢（CodeQL #644：原来的「\\s*[+]\\s*」要平方的时间）；加号两边的空格只在同一段里拼回', () => {
     const started = performance.now();
     expect(ok(`冷${'\t'.repeat(50_000)}热`).text).toBe('冷/热');
     expect(ok(`冷${' '.repeat(50_000)}+${' '.repeat(50_000)}2`).text).toBe('冷+2');
@@ -53,8 +49,7 @@ describe('一格的写法', () => {
     expect(ok('冷 \t + \t 2 / 热').text).toBe('冷+2/热');
     expect(bad('热+/冷')).toContain('看不懂');
   });
-
-  it('看不懂的、太长的、重复的、太多的、加价太大的拒绝，说清是哪一项', () => {
+  await step('看不懂的、太长的、重复的、太多的、加价太大的拒绝，说清是哪一项', () => {
     expect(bad('少糖+')).toContain('糖度「少糖+」看不懂');
     expect(bad('糖度：少糖')).toContain('看不懂');
     expect(bad('超级无敌巨无霸少少糖')).toContain(`一种最多 ${MAX_DISH_METHOD_LENGTH} 个字`);
@@ -62,8 +57,7 @@ describe('一格的写法', () => {
     expect(bad(Array.from({ length: MAX_WATER_CHOICES + 1 }, (_, i) => `糖${i}`).join('/'))).toContain(`最多 ${MAX_WATER_CHOICES} 种`);
     expect(bad('少糖+1000')).toContain('加价不对');
   });
-
-  it('标准写法：加价整元不带小数', () => {
+  await step('标准写法：加价整元不带小数', () => {
     expect(
       waterChoicesText([
         { name: '热', price: 200 },
@@ -85,8 +79,8 @@ const options: DishMethodOption[] = [
 ];
 const groups: DishMethodGroup[] = [{ name: '温度', required: false }, spec, { name: '糖度', required: true }];
 
-describe('拆开与换上', () => {
-  it('拆出温度、糖度，别的做法组与不分组的原样留着', () => {
+test('拆开与换上', async ({ step }) => {
+  await step('拆出温度、糖度，别的做法组与不分组的原样留着', () => {
     const s = splitWater(options, groups);
     expect(names(s.temp)).toEqual(['正常冰', '去冰']);
     expect(names(s.sugar)).toEqual(['少糖']);
@@ -94,8 +88,7 @@ describe('拆开与换上', () => {
     expect(s.others.options.map((o) => o.name)).toEqual(['中杯', '大杯', '打包']);
     expect(waterTextOf(options, groups)).toEqual({ temp: '正常冰/去冰', sugar: '少糖' });
   });
-
-  it('换上新的：温度、糖度在前且必选，别的组接在后面；没给的那一项照原样（连原来的必选设置）', () => {
+  await step('换上新的：温度、糖度在前且必选，别的组接在后面；没给的那一项照原样（连原来的必选设置）', () => {
     const r = mergeWater({ options, groups }, { sugar: ok('正常糖/无糖').choices });
     if (!r.ok) throw new Error(r.message);
     expect(r.groups).toEqual([{ name: '温度', required: false }, { name: '糖度', required: true }, spec]);
@@ -105,8 +98,7 @@ describe('拆开与换上', () => {
     expect(both.groups).toEqual([{ name: '温度', required: true }, spec]);
     expect(both.options.filter((o) => o.group === '温度' || o.group === '糖度')).toEqual([{ name: '冰沙', group: '温度', price: 0 }]);
   });
-
-  it('新饮品：只有温度、糖度', () => {
+  await step('新饮品：只有温度、糖度', () => {
     const r = mergeWater({ options: [], groups: [] }, { temp: ok('冷/热+2').choices, sugar: ok('无糖').choices });
     expect(r).toEqual({
       ok: true,
@@ -121,8 +113,7 @@ describe('拆开与换上', () => {
       ],
     });
   });
-
-  it('同一个名字写在两处、超过一道菜的做法上限的拒绝', () => {
+  await step('同一个名字写在两处、超过一道菜的做法上限的拒绝', () => {
     const clash = mergeWater({ options, groups }, { temp: ok('打包/去冰').choices });
     expect(clash).toEqual({ ok: false, message: '「打包」在温度和其他做法里都有：一种只能写在一处' });
     const across = mergeWater({ options: [], groups: [] }, { temp: ok('常温').choices, sugar: ok('常温').choices });

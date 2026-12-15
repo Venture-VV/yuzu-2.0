@@ -1,6 +1,7 @@
 // 多门店的底子（8.0.22，docs/MULTISTORE_V8022.md 第 1–4 节）：门店与主体档案、员工挂门店、登录与换店、
 // 按店的设置、事务开头记上当前门店。只有一家店时与以往完全一样（别的用例照旧通过就是证明）。
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import { readSnapshot } from '../src/server/db';
 import { runInStore } from '../src/server/lib/store-context';
 import { api, login, setup, type TestContext } from './helpers';
@@ -20,8 +21,8 @@ async function newStaff(username: string) {
   return { id: Number(created.body.staff?.id ?? created.body.id), cookie: await login(ctx.app, username, `${username}-2026x`) };
 }
 
-describe('门店与主体', () => {
-  it('迁移建好本店与本公司；只有一家店时会话里就是本店', async () => {
+test('门店与主体', async ({ step }) => {
+  await step('迁移建好本店与本公司；只有一家店时会话里就是本店', async () => {
     const me = await api(ctx.app, ctx.owner, 'GET', '/api/auth/me');
     expect(me.body.store).toMatchObject({ id: 1, code: 'HQ' });
     expect(me.body.stores.map((s: { id: number }) => s.id)).toEqual([1]);
@@ -34,8 +35,7 @@ describe('门店与主体', () => {
     // 只有店主管门店
     expect((await api(ctx.app, ctx.clerk, 'GET', '/api/admin/stores')).status).toBe(403);
   });
-
-  it('建第二个主体与门店；员工只挂第二家店时登录就进那家；店主能换店；按店的设置各自一份', async () => {
+  await step('建第二个主体与门店；员工只挂第二家店时登录就进那家；店主能换店；按店的设置各自一份', async () => {
     const entity = await api(ctx.app, ctx.owner, 'POST', '/api/admin/entities', { name: '福田汤泉有限公司', taxNo: '91440300MA5XXXXXX1' });
     expect(entity.status, JSON.stringify(entity.body)).toBe(201);
     const store = await api(ctx.app, ctx.owner, 'POST', '/api/admin/stores', { code: 'ft', name: '福田店', entityId: entity.body.id });
@@ -77,8 +77,7 @@ describe('门店与主体', () => {
     // 福田店的员工那边看到的是福田店的切换时间
     expect((await api(ctx.app, cookie, 'GET', '/api/auth/me')).body.rules.businessDayStartHour).toBe((before.businessDayStartHour + 2) % 12);
   });
-
-  it('事务开头记上当前门店：第二家店的上下文里 yuzu_store() 是它；本店与没有上下文的是 1', async () => {
+  await step('事务开头记上当前门店：第二家店的上下文里 yuzu_store() 是它；本店与没有上下文的是 1', async () => {
     const outside = await ctx.sql.begin(async (tx) => tx<{ s: number }[]>`SELECT yuzu_store() AS s`);
     expect(outside[0]!.s).toBe(1);
     const inStore = await runInStore(7, () => ctx.sql.begin(async (tx) => tx<{ s: number }[]>`SELECT yuzu_store() AS s`));

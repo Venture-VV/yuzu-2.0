@@ -3,7 +3,8 @@
 // 第一份文档时存的清单读出来补上派对房、宠物轰趴房）；店主 2026-12-10 房型的大类与板块（迁移 981，docs/CRM_ROOM_FLOW.md 第 18 节）。全部是合成数据。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import type { RoomCategoriesAdmin, RoomCenterBoard, RoomCheckoutPreview } from '../src/shared/room-center';
 import type { RoomCenterRules } from '../src/shared/room-center-rules';
 import type { SpaceLedger } from '../src/shared/spaces';
@@ -93,45 +94,48 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx.close());
 
-describe('需求 8 过夜独立一项，详情里直接切换', () => {
-  it('默认不过夜；切成过夜随登记单保存、看板与卡片照它、留痕（前后、经办人，房间历史一条「改安排」）；同一编号原样重提只做一次、新编号设成同一个值拒绝；钟做完了过夜的不倒计时转待清', async () => {
-    const a = await enter();
-    expect((await register('S501', { tagCode: a.tagCode, technicianId: tech['01'] })).status).toBe(200);
-    expect((await room('S501')).guests[0]!.overnight).toBe(false);
-    const v0 = (await room('S501')).version;
+test('需求 8 过夜独立一项，详情里直接切换', async ({ step }) => {
+  await step(
+    '默认不过夜；切成过夜随登记单保存、看板与卡片照它、留痕（前后、经办人，房间历史一条「改安排」）；同一编号原样重提只做一次、新编号设成同一个值拒绝；钟做完了过夜的不倒计时转待清',
+    async () => {
+      const a = await enter();
+      expect((await register('S501', { tagCode: a.tagCode, technicianId: tech['01'] })).status).toBe(200);
+      expect((await room('S501')).guests[0]!.overnight).toBe(false);
+      const v0 = (await room('S501')).version;
 
-    const key = randomUUID();
-    const r = await night('S501', a.visitId, true, ctx.clerk, key);
-    expect(r.status, JSON.stringify(r.body)).toBe(200);
-    const s = await room('S501');
-    expect(s.guests[0]!.overnight).toBe(true);
-    expect(s.version).toBeGreaterThan(v0);
-    expect((await ctx.sql<{ overnight: boolean }[]>`SELECT overnight FROM room_registrations WHERE visit_id = ${a.visitId} AND status = 'open'`)[0]!.overnight).toBe(true);
-    expect((await audits()).map((x) => x.detail)).toEqual([expect.objectContaining({ tag: a.tagCode, before: false, after: true })]);
+      const key = randomUUID();
+      const r = await night('S501', a.visitId, true, ctx.clerk, key);
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      const s = await room('S501');
+      expect(s.guests[0]!.overnight).toBe(true);
+      expect(s.version).toBeGreaterThan(v0);
+      expect((await ctx.sql<{ overnight: boolean }[]>`SELECT overnight FROM room_registrations WHERE visit_id = ${a.visitId} AND status = 'open'`)[0]!.overnight).toBe(true);
+      expect((await audits()).map((x) => x.detail)).toEqual([expect.objectContaining({ tag: a.tagCode, before: false, after: true })]);
 
-    const hist = (await api(ctx.app, ctx.clerk, 'GET', `/api/room-center/rooms/${spaceId.S501}/history`)).body as { rows: { text: string }[] };
-    expect(hist.rows.map((x) => x.text)).toContainEqual(`手牌 ${a.tagCode} 改安排：不过夜 → 过夜`);
+      const hist = (await api(ctx.app, ctx.clerk, 'GET', `/api/room-center/rooms/${spaceId.S501}/history`)).body as { rows: { text: string }[] };
+      expect(hist.rows.map((x) => x.text)).toContainEqual(`手牌 ${a.tagCode} 改安排：不过夜 → 过夜`);
 
-    // 同一编号原样重提（超时后重提）：只做一次；同一编号换了内容拒绝；新编号设成已经是的值（别的终端刚改过）拒绝
-    expect((await night('S501', a.visitId, true, ctx.clerk, key)).status).toBe(200);
-    expect(await audits()).toHaveLength(1);
-    expect((await night('S501', a.visitId, false, ctx.clerk, key)).status).toBe(409);
-    const same = await night('S501', a.visitId, true);
-    expect(same.status).toBe(409);
-    expect(same.body.error.code).toBe('OVERNIGHT_UNCHANGED');
-    expect(await audits()).toHaveLength(1);
-    expect((await room('S501')).guests[0]!.overnight).toBe(true);
+      // 同一编号原样重提（超时后重提）：只做一次；同一编号换了内容拒绝；新编号设成已经是的值（别的终端刚改过）拒绝
+      expect((await night('S501', a.visitId, true, ctx.clerk, key)).status).toBe(200);
+      expect(await audits()).toHaveLength(1);
+      expect((await night('S501', a.visitId, false, ctx.clerk, key)).status).toBe(409);
+      const same = await night('S501', a.visitId, true);
+      expect(same.status).toBe(409);
+      expect(same.body.error.code).toBe('OVERNIGHT_UNCHANGED');
+      expect(await audits()).toHaveLength(1);
+      expect((await room('S501')).guests[0]!.overnight).toBe(true);
 
-    // 钟做完：过夜的不倒计时；改回不过夜就照规则倒计时
-    expect((await finish(s.guests[0]!.sessions[0]!.id)).status).toBe(200);
-    expect((await room('S501')).autoDirtyAt).toBeNull();
-    expect((await night('S501', a.visitId, false)).status).toBe(200);
-    expect((await room('S501')).autoDirtyAt).not.toBeNull();
-    expect((await audits()).map((x) => x.detail.after)).toEqual([true, false]);
-    await release('S501');
-  });
+      // 钟做完：过夜的不倒计时；改回不过夜就照规则倒计时
+      expect((await finish(s.guests[0]!.sessions[0]!.id)).status).toBe(200);
+      expect((await room('S501')).autoDirtyAt).toBeNull();
+      expect((await night('S501', a.visitId, false)).status).toBe(200);
+      expect((await room('S501')).autoDirtyAt).not.toBeNull();
+      expect((await audits()).map((x) => x.detail.after)).toEqual([true, false]);
+      await release('S501');
+    },
+  );
 
-  it('结果待确认：按换技师、换房那一类（space_dispatch）查回、作废，要钟房派钟；只管打扫的后勤查不了、作废不了（Codex 审查 #354）', async () => {
+  await step('结果待确认：按换技师、换房那一类（space_dispatch）查回、作废，要钟房派钟；只管打扫的后勤查不了、作废不了（Codex 审查 #354）', async () => {
     await createStaff(ctx.sql, { username: 'hk2', displayName: '后勤小吴', role: 'backoffice', password: PASSWORD, mustChangePassword: false });
     const hk = await login(ctx.app, 'hk2');
     const a = await enter();
@@ -150,8 +154,7 @@ describe('需求 8 过夜独立一项，详情里直接切换', () => {
     expect((await room('S501')).guests[0]!.overnight).toBe(true);
     await release('S501');
   });
-
-  it('客人不在这间、不登记过夜的房间（派对房）拒绝；没登录的不能改', async () => {
+  await step('客人不在这间、不登记过夜的房间（派对房）拒绝；没登录的不能改', async () => {
     const a = await enter();
     expect((await register('S502', { tagCode: a.tagCode, technicianId: tech['02'] })).status).toBe(200);
     expect((await night('S501', a.visitId, true)).body.error.code).toBe('GUEST_NOT_IN_ROOM');
@@ -162,15 +165,14 @@ describe('需求 8 过夜独立一项，详情里直接切换', () => {
   });
 });
 
-describe('需求 3 部门：康美养生与休闲娱乐', () => {
-  it('默认派对房、宠物轰趴房归休闲娱乐，娱乐室（棋牌房）与技师房归康美养生；房间都在，不删不丢', async () => {
+test('需求 3 部门：康美养生与休闲娱乐', async ({ step }) => {
+  await step('默认派对房、宠物轰趴房归休闲娱乐，娱乐室（棋牌房）与技师房归康美养生；房间都在，不删不丢', async () => {
     const b = await board();
     const dept = (code: string) => b.rooms.find((r) => r.code === code)?.department;
     expect([dept('P501'), dept('P502'), dept('Q501'), dept('S501')]).toEqual(['leisure', 'leisure', 'kangmei', 'kangmei']);
     expect(b.rooms.filter((r) => ['P501', 'P502', 'Q501', 'S501', 'S502'].includes(r.code))).toHaveLength(5);
   });
-
-  it('第一份文档时存的清单（只写了另外加的电竞房）读出来补上派对房、宠物轰趴房；这一版的页面存了照存的', async () => {
+  await step('第一份文档时存的清单（只写了另外加的电竞房）读出来补上派对房、宠物轰趴房；这一版的页面存了照存的', async () => {
     await ctx.sql`
       INSERT INTO settings (key, value, updated_at) VALUES ('room_center_rules', ${ctx.sql.json({ leisure: { categoryIds: [], businessTypes: ['电竞房'] } })}, now())
       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`;
@@ -186,7 +188,7 @@ describe('需求 3 部门：康美养生与休闲娱乐', () => {
   });
 });
 
-describe('店主 2026-12-10 房型的大类与板块', () => {
+test('店主 2026-12-10 房型的大类与板块', async ({ step }) => {
   const admin = async () => (await api(ctx.app, ctx.owner, 'GET', '/api/admin/room-categories')).body as RoomCategoriesAdmin;
   const cat = async (name: string) => (await admin()).categories.find((c) => c.name === name)!;
   const put = async (name: string, patch: Record<string, unknown>, who = ctx.owner) => {
@@ -203,7 +205,7 @@ describe('店主 2026-12-10 房型的大类与板块', () => {
   };
   const moduleOf = async (name: string) => (await ctx.sql<{ crmModule: string }[]>`SELECT crm_module FROM room_categories WHERE name = ${name}`)[0]!.crmModule;
 
-  it('看板不出「其他」页签；房型带大类（没设是自己的名字）与板块（空房型按业态：宠物轰趴房在休闲娱乐）；后台每个房型几间、在哪个板块与看板对得上', async () => {
+  await step('看板不出「其他」页签；房型带大类（没设是自己的名字）与板块（空房型按业态：宠物轰趴房在休闲娱乐）；后台每个房型几间、在哪个板块与看板对得上', async () => {
     const b = await board();
     expect(b.categories.map((c) => c.key)).not.toContain('other');
     expect(b.categories.map((c) => c.name)).not.toContain('其他');
@@ -223,8 +225,7 @@ describe('店主 2026-12-10 房型的大类与板块', () => {
     expect(a.leisureTypes).toEqual(['派对房', '宠物轰趴房', '电竞房']);
     expect(a.categories.every((c) => c.groupName === '' && c.department === null)).toBe(true);
   });
-
-  it('后台设板块：照设的分（压过业态）、存进「CRM模块」、留痕；不带不动；设回「按业态」清掉，导入写的「房态中心」照留', async () => {
+  await step('后台设板块：照设的分（压过业态）、存进「CRM模块」、留痕；不带不动；设回「按业态」清掉，导入写的「房态中心」照留', async () => {
     expect((await put('派对房', { department: 'leisure' })).status).toBe(200);
     expect([(await room('P501')).department, (await room('Q501')).department]).toEqual(['leisure', 'leisure']);
     expect(await moduleOf('派对房')).toBe('休闲娱乐');
@@ -252,8 +253,7 @@ describe('店主 2026-12-10 房型的大类与板块', () => {
     expect((await put('派对房', { department: 'other' })).status).toBe(400);
     expect((await put('派对房', { department: 'leisure' }, ctx.clerk)).status).toBe(403);
   });
-
-  it('大类：存去掉首尾空格的、最多 12 字；看板上同一个大类的房型 group 一样；新建时也能带大类、板块；空字符串回到自己一类', async () => {
+  await step('大类：存去掉首尾空格的、最多 12 字；看板上同一个大类的房型 group 一样；新建时也能带大类、板块；空字符串回到自己一类', async () => {
     expect((await put('SPA 房', { groupName: '  理疗房  ' })).status).toBe(200);
     expect((await cat('SPA 房')).groupName).toBe('理疗房');
     expect((await put('SPA 房', { groupName: '一二三四五六七八九十一二三' })).status).toBe(400);

@@ -7,7 +7,8 @@
 // 这里关着「待查」（tests/helpers.ts 的 setup），清洁完成直接空闲。全部是合成数据。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import type { RoomCenterBoard } from '../src/shared/room-center';
 import type { InspectorBoard } from '../src/shared/room-center-1211';
 import type { PositionKey } from '../src/shared/positions';
@@ -66,8 +67,8 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx?.close());
 
-describe('清房员（店主 2026-12-14，第 49 节的查房员改成待清派清房员）', () => {
-  it('名单只列本店康美部的员工；没设清房员时手动、一键都不派', async () => {
+test('清房员（店主 2026-12-14，第 49 节的查房员改成待清派清房员）', async ({ step }) => {
+  await step('名单只列本店康美部的员工；没设清房员时手动、一键都不派', async () => {
     const b = await inspectors();
     expect(b.duty).toBe('clean');
     expect(b.date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
@@ -79,8 +80,7 @@ describe('清房员（店主 2026-12-14，第 49 节的查房员改成待清派�
     expect((await auto()).body.error.code).toBe('NO_INSPECTOR');
     expect((await assign('K601', who['km-an']!)).body.error.code).toBe('NOT_INSPECTOR');
   });
-
-  it('设清房员：同编号原样重提只返回；同编号换内容拒绝；别人刚改过的拒绝；不是康美部的不能设；记审计', async () => {
+  await step('设清房员：同编号原样重提只返回；同编号换内容拒绝；别人刚改过的拒绝；不是康美部的不能设；记审计', async () => {
     const a = who['km-an']!;
     const b = who['km-bai']!;
     const key = randomUUID();
@@ -107,8 +107,7 @@ describe('清房员（店主 2026-12-14，第 49 节的查房员改成待清派�
     expect(await audits()).toEqual([['小安', '小白']]);
     expect(Number((await ctx.sql<{ n: string }[]>`SELECT count(*) AS n FROM room_inspector_saves`)[0]!.n)).toBe(2);
   });
-
-  it('一键分配按床位均分：10 床两人各 5 床；手动改派只能给清房员', async () => {
+  await step('一键分配按床位均分：10 床两人各 5 床；手动改派只能给清房员', async () => {
     const a = who['km-an']!;
     const b = who['km-bai']!;
     const r = await auto();
@@ -122,8 +121,7 @@ describe('清房员（店主 2026-12-14，第 49 节的查房员改成待清派�
     expect((await assign('K601', who['km-chen']!)).body.error.code).toBe('NOT_INSPECTOR');
     expect((await assign('K601', a)).body.error.code).toBe('CLEAN_SAME');
   });
-
-  it('清完的记进今天的间数、床位；撤掉的人手上的房照旧挂着；新来的清房员下一次一键分配先拿', async () => {
+  await step('清完的记进今天的间数、床位；撤掉的人手上的房照旧挂着；新来的清房员下一次一键分配先拿', async () => {
     const a = who['km-an']!;
     const b = who['km-bai']!;
     const c = who['km-chen']!;
@@ -151,8 +149,7 @@ describe('清房员（店主 2026-12-14，第 49 节的查房员改成待清派�
     await dirty('K602');
     expect((await auto()).body.error.code).toBe('NO_INSPECTOR');
   });
-
-  it('回应丢了、别人又改过：同编号重提不会把名单改回去', async () => {
+  await step('回应丢了、别人又改过：同编号重提不会把名单改回去', async () => {
     const a = who['km-an']!;
     const key = randomUUID();
     // 甲设成小安（回应没收到）
@@ -166,8 +163,7 @@ describe('清房员（店主 2026-12-14，第 49 节的查房员改成待清派�
     expect(await team()).toEqual([]);
     expect((await assign('K602', a)).body.error.code).toBe('NOT_INSPECTOR');
   });
-
-  it('一键分配算好以后清房员被撤掉：落库前在清房员锁上核对，不再派给他', async () => {
+  await step('一键分配算好以后清房员被撤掉：落库前在清房员锁上核对，不再派给他', async () => {
     const a = who['km-an']!;
     expect((await setTeam([a], [])).status).toBe(200);
     await dirty('K602');

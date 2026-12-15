@@ -4,6 +4,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import type { RoomCategoriesAdmin, RoomCenterBoard } from '../src/shared/room-center';
 import type { SpaceLedger } from '../src/shared/spaces';
 import type { UsageRules } from '../src/shared/usages';
@@ -55,8 +56,8 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx.close());
 
-describe('台位的业态（店主 2026-12-10：台球、足球这些的数据「全没有了」）', () => {
-  it('选进台位：不归房型、不算「还没归到房型」、房态接口列在 tables；开单即占用里顺手加上；清空以后回到「还没归到房型」', async () => {
+test('台位的业态（店主 2026-12-10：台球、足球这些的数据「全没有了」）', async ({ step }) => {
+  await step('选进台位：不归房型、不算「还没归到房型」、房态接口列在 tables；开单即占用里顺手加上；清空以后回到「还没归到房型」', async () => {
     const before = await admin();
     expect(before.tableTypes).toEqual([]);
     expect(before.unmapped).toEqual(expect.arrayContaining(['台球', '足球']));
@@ -83,8 +84,7 @@ describe('台位的业态（店主 2026-12-10：台球、足球这些的数据�
     expect(((await api(ctx.app, ctx.owner, 'GET', '/api/admin/usage-rules')).body as UsageRules).businessTypes).toContain('台球');
     expect((await tables(['台球', '足球'])).status).toBe(200);
   });
-
-  it('客房、技师服务类、大厅类、还在房型里的、有房间按房号归在房型里的不能设；店总以下没有权限', async () => {
+  await step('客房、技师服务类、大厅类、还在房型里的、有房间按房号归在房型里的不能设；店总以下没有权限', async () => {
     for (const [t, code] of [
       ['客房', 'TABLE_TYPE'],
       ['足浴', 'TABLE_TYPE'],
@@ -104,8 +104,7 @@ describe('台位的业态（店主 2026-12-10：台球、足球这些的数据�
     expect((await api(ctx.app, ctx.clerk, 'PUT', '/api/admin/room-categories/table-types', { types: ['台球'] })).status).toBe(403);
     expect((await admin()).tableTypes).toEqual(['台球', '足球']);
   });
-
-  it('房型里不能加台位的业态；台位不能按房号归房型', async () => {
+  await step('房型里不能加台位的业态；台位不能按房号归房型', async () => {
     const fun = await category('E桌游房');
     const r = await api(ctx.app, ctx.owner, 'PUT', `/api/admin/room-categories/${fun.id}`, {
       name: fun.name,
@@ -120,8 +119,7 @@ describe('台位的业态（店主 2026-12-10：台球、足球这些的数据�
     const t = await assign(id.T601!, fun.id);
     expect(t.body.error.code).toBe('SPACE_IS_TABLE');
   });
-
-  it('「房间 → 规则」保存时新设成台位的同样核对（店主 2026-12-10：两个入口也拦）；原来就是台位的不挡', async () => {
+  await step('「房间 → 规则」保存时新设成台位的同样核对（店主 2026-12-10：两个入口也拦）；原来就是台位的不挡', async () => {
     const rules = (await api(ctx.app, ctx.owner, 'GET', '/api/admin/usage-rules')).body as UsageRules;
     const withTypes = (types: string[]) => ({ ...rules, businessTypes: [...new Set([...rules.businessTypes, ...types])] });
     // 派对房还在房型「派对房」里
@@ -136,8 +134,8 @@ describe('台位的业态（店主 2026-12-10：台球、足球这些的数据�
   });
 });
 
-describe('改房号（空间编码，迁移 983）', () => {
-  it('改好：房态马上用新房号，旧房号记成「旧名」别名，留痕；原样再交一次（版本号旧了）拒绝', async () => {
+test('改房号（空间编码，迁移 983）', async ({ step }) => {
+  await step('改好：房态马上用新房号，旧房号记成「旧名」别名，留痕；原样再交一次（版本号旧了）拒绝', async () => {
     const v = await versionOf(id.S601!);
     const r = await recode(id.S601!, 'S691', v);
     expect(r.status, JSON.stringify(r.body)).toBe(200);
@@ -155,8 +153,7 @@ describe('改房号（空间编码，迁移 983）', () => {
     expect(again.status).toBe(409);
     expect(again.body.error.code).toBe('SPACE_STALE');
   });
-
-  it('房号被别的空间、别的床位号占了、和现在一样、客房、已停用的都拒绝；没权限的拒绝', async () => {
+  await step('房号被别的空间、别的床位号占了、和现在一样、客房、已停用的都拒绝；没权限的拒绝', async () => {
     expect((await recode(id.S602!, 'S691')).body.error.code).toBe('SPACE_CODE_TAKEN');
     expect((await api(ctx.app, ctx.owner, 'PUT', `/api/admin/hall-zones/beds/${id.H601}/no`, { bedNo: 'BX01' })).status).toBe(200);
     const bed = await recode(id.S602!, 'BX01');
@@ -171,16 +168,15 @@ describe('改房号（空间编码，迁移 983）', () => {
     expect(r.status).toBe(200);
     expect((r.body as { notes: string[] }).notes.join('')).toContain('BX01');
   });
-
-  it('别的地方照旧不能改编码（触发器只在改房号的那个事务里放行），也不能删', async () => {
+  await step('别的地方照旧不能改编码（触发器只在改房号的那个事务里放行），也不能删', async () => {
     await expect(ctx.sql`UPDATE spaces SET code = 'S699' WHERE id = ${id.S602!}`).rejects.toThrow('空间编码建好后不能改');
     await expect(ctx.sql`DELETE FROM spaces WHERE id = ${id.S602!}`).rejects.toThrow();
     expect((await ledger()).spaces.find((s) => s.id === id.S602)!.code).toBe('S602');
   });
 });
 
-describe('房间按房号归房型', () => {
-  it('归到来源对得上的房型、房态与后台跟着变；改回按业态归；版本号旧了、来源对不上、客房、停用的房型都拒绝', async () => {
+test('房间按房号归房型', async ({ step }) => {
+  await step('归到来源对得上的房型、房态与后台跟着变；改回按业态归；版本号旧了、来源对不上、客房、停用的房型都拒绝', async () => {
     const massage = await category('按摩房');
     const spa = await category('SPA 房');
     const v = await versionOf(id.S602!);
@@ -197,8 +193,7 @@ describe('房间按房号归房型', () => {
     expect(back.status).toBe(200);
     expect((back.body as RoomCategoriesAdmin).spaces.find((s) => s.spaceId === id.S602)).toMatchObject({ categoryId: spa.id, roomCategoryId: null });
   });
-
-  it('派对房按房号归到别的休闲房型；那个房型停用以后不能再归进去', async () => {
+  await step('派对房按房号归到别的休闲房型；那个房型停用以后不能再归进去', async () => {
     const fun = await category('E桌游房');
     expect((await assign(id.P601!, fun.id)).status).toBe(200);
     expect((await board()).rooms.find((x) => x.code === 'P601')!.categoryKey).toBe(`c${fun.id}`);
@@ -253,11 +248,11 @@ describe('大类改名、解散', () => {
   });
 });
 
-describe('页签的先后（店主 2026-12-12：需求 8 的排序是房态页签的先后）', () => {
+test('页签的先后（店主 2026-12-12：需求 8 的排序是房态页签的先后）', async ({ step }) => {
   const order = (ids: number[], who = ctx.owner) => api(ctx.app, who, 'PUT', '/api/admin/room-categories/order', { ids });
   const sorted = (d: RoomCategoriesAdmin) => [...d.categories].sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id);
 
-  it('照页签的新先后改那几个房型的「排序」，大类里的挨着；别的房型位置不动；改到的版本号加 1；先后没变不写；看板跟着排', async () => {
+  await step('照页签的新先后改那几个房型的「排序」，大类里的挨着；别的房型位置不动；改到的版本号加 1；先后没变不写；看板跟着排', async () => {
     const x1 = await newCategory({ name: 'G甲房', source: 'party', businessTypes: ['G甲'], groupName: 'G大类', sortOrder: 9100 });
     const y = await newCategory({ name: 'G乙房', source: 'party', businessTypes: ['G乙'], sortOrder: 9200 });
     const x2 = await newCategory({ name: 'G丙房', source: 'party', businessTypes: ['G丙'], groupName: 'G大类', sortOrder: 9300 });
@@ -281,8 +276,7 @@ describe('页签的先后（店主 2026-12-12：需求 8 的排序是房态页�
     const again = (await order([y.id, x1.id, x2.id])).body as RoomCategoriesAdmin;
     expect(again.categories.find((c) => c.id === y.id)!.version).toBe(now(y.id).version);
   });
-
-  it('前台没有这个权限；重复的、店里没有的房型拒绝', async () => {
+  await step('前台没有这个权限；重复的、店里没有的房型拒绝', async () => {
     const y = await category('G乙房');
     expect((await order([y.id], ctx.clerk)).status).toBe(403);
     const dup = await order([y.id, y.id]);

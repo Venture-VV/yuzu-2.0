@@ -6,6 +6,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { createStaff } from '../src/server/modules/staff';
 import { todayIn } from '../src/server/lib/dates';
 import { act, setupPeople, yuan, type People } from './govflow-helpers';
@@ -48,8 +49,8 @@ afterAll(async () => {
   await ctx.sql.end();
 });
 
-describe('分级（场景 1、2、33）', () => {
-  it('3,000.00 元、50 件基础审核；普通员工先过部门负责人再财务审核人', async () => {
+test('分级（场景 1、2、33）', async ({ step }) => {
+  await step('3,000.00 元、50 件基础审核；普通员工先过部门负责人再财务审核人', async () => {
     const d = await dept('零星分级A');
     const r = await petty(c('gf_clerk'), d, { amountCents: yuan(3000), qty: 50 });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
@@ -57,7 +58,7 @@ describe('分级（场景 1、2、33）', () => {
     expect(labels(x)).toEqual(['部门负责人', '财务审核人']);
     expect(x.payload.tier).toBe('basic');
   });
-  it('3,000.01 元或 51 件超出基础审核：加审核内容（比价说明）不加层级，财务那一级升级由财总审（8.2.15，WB4）', async () => {
+  await step('3,000.01 元或 51 件超出基础审核：加审核内容（比价说明）不加层级，财务那一级升级由财总审（8.2.15，WB4）', async () => {
     const d = await dept('零星分级B');
     const no = await petty(c('gf_clerk'), d, { amountCents: yuan(3000) + 1 });
     expect(no.body.error.code).toBe('GF_QUOTE_REQUIRED');
@@ -68,7 +69,7 @@ describe('分级（场景 1、2、33）', () => {
     expect(labels(x)).toEqual(['部门负责人', '财总']);
     expect(x.payload.tier).toBe('enhanced');
   });
-  it('合同、工程、服务外包、预付款、固定资产不走零星快速通道', async () => {
+  await step('合同、工程、服务外包、预付款、固定资产不走零星快速通道', async () => {
     const d = await dept('零星分级C');
     for (const kind of ['contract', 'engineering', 'service_outsource', 'prepay', 'fixed_asset']) {
       const r = await petty(c('gf_clerk'), d, { kind });
@@ -92,8 +93,8 @@ describe('防拆单（场景 3）', () => {
   });
 });
 
-describe('部门备用金额度（场景 4、5、19、25、26、27、40）', () => {
-  it('日 1 万：用到 10,000.00 不用特批，再多一分加财总＋CFO 合并特批；预警 80% / 90%', async () => {
+test('部门备用金额度（场景 4、5、19、25、26、27、40）', async ({ step }) => {
+  await step('日 1 万：用到 10,000.00 不用特批，再多一分加财总＋CFO 合并特批；预警 80% / 90%', async () => {
     const d = await dept('额度日');
     const a = await petty(c('gf_clerk'), d, { amountCents: yuan(2900) });
     const b = await petty(c('gf_clerk'), d, { amountCents: yuan(2900) });
@@ -112,8 +113,7 @@ describe('部门备用金额度（场景 4、5、19、25、26、27、40）', () 
     expect(x.payload.overDaily).toBe(true);
     void [a, b, cc];
   });
-
-  it('日、月都超也只特批一次；特批只给本事项（下一笔还要特批）；特批驳回即解冻', async () => {
+  await step('日、月都超也只特批一次；特批只给本事项（下一笔还要特批）；特批驳回即解冻', async () => {
     const d = await dept('额度合并');
     const [g] = await ctx.sql<{ id: number }[]>`SELECT id FROM gf_docs ORDER BY id LIMIT 1`;
     // 额度按门店时区的本月（月底那晚 UTC 还是上个月）
@@ -136,8 +136,7 @@ describe('部门备用金额度（场景 4、5、19、25、26、27、40）', () 
     const l = (await api(ctx.app, c('gf_clerk'), 'GET', `/api/gf/petty/${big.body.docId}/ledger`)).body;
     expect(l).toMatchObject({ frozen: 0, used: 0 });
   });
-
-  it('冻结 → 验收转实际占用、差额释放；采购的人不能自己验收；同一操作编号重提不重复冻结', async () => {
+  await step('冻结 → 验收转实际占用、差额释放；采购的人不能自己验收；同一操作编号重提不重复冻结', async () => {
     const d = await dept('额度验收');
     const key = randomUUID();
     const body = { clientKey: key, departmentId: d, supplierName: '合成验收店', items: '拖把', qty: 2, amountCents: yuan(500) };
@@ -224,8 +223,8 @@ describe('逾期限制', () => {
   });
 });
 
-describe('月度额度核定（场景 42）', () => {
-  it('内控提建议，财总＋CFO 共同审批，次月生效；本月不变；不能改本月', async () => {
+test('月度额度核定（场景 42）', async ({ step }) => {
+  await step('内控提建议，财总＋CFO 共同审批，次月生效；本月不变；不能改本月', async () => {
     const d = await dept('核定部门');
     // 本月、次月按门店时区（月底那晚 UTC 还是上个月）
     const thisMonth = todayIn(ctx.config.timezone).slice(0, 7);
@@ -242,8 +241,7 @@ describe('月度额度核定（场景 42）', () => {
     const q = await quota(d);
     expect(q).toMatchObject({ dailyLimit: yuan(10_000), monthlyLimit: yuan(50_000), nextMonth: { dailyLimit: yuan(20_000), monthlyLimit: yuan(80_000) } });
   });
-
-  it('内控公示：各部门已用、冻结、剩余；普通员工看不到', async () => {
+  await step('内控公示：各部门已用、冻结、剩余；普通员工看不到', async () => {
     expect((await api(ctx.app, c('gf_clerk'), 'GET', '/api/gf/petty/board')).status).toBe(403);
     const b = await api(ctx.app, c('gf_ic'), 'GET', '/api/gf/petty/board');
     expect(b.body.length).toBeGreaterThan(3);

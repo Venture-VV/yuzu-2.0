@@ -7,6 +7,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import type { RoomCenterBoard, RoomHistory } from '../src/shared/room-center';
 import type { InspectorBoard } from '../src/shared/room-center-1211';
 import { DEFAULT_ROOM_CENTER_RULES, normalizeRoomCenterRules, type RoomCenterRules } from '../src/shared/room-center-rules';
@@ -106,8 +107,8 @@ describe('规则：清洁完成以后先待查（默认开）', () => {
   });
 });
 
-describe('待清 → 待查 → 空闲（店主 2026-12-14）', () => {
-  it('清洁完成转待查：看板计数、卡片带清洁完成的时刻；待查的不能开房；查房完成转空闲；房间历史写清', async () => {
+test('待清 → 待查 → 空闲（店主 2026-12-14）', async ({ step }) => {
+  await step('清洁完成转待查：看板计数、卡片带清洁完成的时刻；待查的不能开房；查房完成转空闲；房间历史写清', async () => {
     await dirty('K701');
     await ok('K701', 'cleaned');
     const b = await board();
@@ -145,8 +146,7 @@ describe('待清 → 待查 → 空闲（店主 2026-12-14）', () => {
     expect(texts).toContain('转待查');
     expect(texts).toContain('查房完成');
   });
-
-  it('查房没过标回待清：待查 → 待清；再清洁完成又是待查', async () => {
+  await step('查房没过标回待清：待查 → 待清；再清洁完成又是待查', async () => {
     await dirty('K702');
     await ok('K702', 'cleaned');
     expect((await room('K702')).status).toBe('inspect');
@@ -159,8 +159,7 @@ describe('待清 → 待查 → 空闲（店主 2026-12-14）', () => {
     await ok('K702', 'inspected');
     expect((await room('K702')).status).toBe('free');
   });
-
-  it('虫洞位不走待查；规则关了清洁完成直接空闲', async () => {
+  await step('虫洞位不走待查；规则关了清洁完成直接空闲', async () => {
     await dirty('W701');
     await ok('W701', 'cleaned');
     expect((await room('W701')).status).toBe('free');
@@ -171,8 +170,7 @@ describe('待清 → 待查 → 空闲（店主 2026-12-14）', () => {
     expect((await room('K703')).status).toBe('free');
     await rules({ inspectStep: true });
   });
-
-  it('台位（店主 2026-12-15）：在台位页收拾，清洁完成直接空闲、不走待查；标待清、维修、恢复照房态的接口', async () => {
+  await step('台位（店主 2026-12-15）：在台位页收拾，清洁完成直接空闲、不走待查；标待清、维修、恢复照房态的接口', async () => {
     const b = await board();
     expect(b.inspectStep).toBe(true);
     expect(b.tables.map((t) => t.code)).toContain('T701');
@@ -189,8 +187,8 @@ describe('待清 → 待查 → 空闲（店主 2026-12-14）', () => {
   });
 });
 
-describe('清房员、查房员两套（店主 2026-12-14）', () => {
-  it('两张名单各设各的；一键分配必须说分哪一套', async () => {
+test('清房员、查房员两套（店主 2026-12-14）', async ({ step }) => {
+  await step('两张名单各设各的；一键分配必须说分哪一套', async () => {
     const qing = who['km-qing']!;
     const cha = who['km-cha']!;
     expect((await auto()).status).toBe(400);
@@ -207,8 +205,7 @@ describe('清房员、查房员两套（店主 2026-12-14）', () => {
       ['inspect', ['查房小查']],
     ]);
   });
-
-  it('待清的只派清房员、待查的只派查房员；清洁完成、查房完成各自结束、各记各的', async () => {
+  await step('待清的只派清房员、待查的只派查房员；清洁完成、查房完成各自结束、各记各的', async () => {
     const qing = who['km-qing']!;
     const cha = who['km-cha']!;
     await dirty('K701');
@@ -253,8 +250,7 @@ describe('清房员、查房员两套（店主 2026-12-14）', () => {
       ]),
     );
   });
-
-  it('台位不进一键分配（店主 2026-12-15）：待清的台位不派清房员，清房员的单子上也没有它', async () => {
+  await step('台位不进一键分配（店主 2026-12-15）：待清的台位不派清房员，清房员的单子上也没有它', async () => {
     await setRoster('clean', [who['km-qing']!]);
     await dirty('T701');
     const a = await auto('clean');
@@ -264,8 +260,7 @@ describe('清房员、查房员两套（店主 2026-12-14）', () => {
     await ok('T701', 'cleaned');
     expect((await room('T701')).status).toBe('free');
   });
-
-  it('查房没过标回待清：手上的查房那一条收掉（没查就结束），再派清房员', async () => {
+  await step('查房没过标回待清：手上的查房那一条收掉（没查就结束），再派清房员', async () => {
     const qing = who['km-qing']!;
     const cha = who['km-cha']!;
     await dirty('K702');
@@ -279,8 +274,7 @@ describe('清房员、查房员两套（店主 2026-12-14）', () => {
     expect((await auto('clean')).body).toMatchObject({ assigned: 1 });
     expect((await room('K702')).cleanTask).toMatchObject({ kind: 'clean', assigneeId: qing });
   });
-
-  it('别的路径让房间不再待查（挂着查房的那一条还在）：每分钟的任务收掉房态对不上的那一种', async () => {
+  await step('别的路径让房间不再待查（挂着查房的那一条还在）：每分钟的任务收掉房态对不上的那一种', async () => {
     const cha = who['km-cha']!;
     await ok('K702', 'cleaned');
     expect((await assign('K702', cha)).status).toBe(200);

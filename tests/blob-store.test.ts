@@ -6,6 +6,7 @@ import { chmod, mkdtemp, readdir, rm, stat, truncate, utimes, writeFile } from '
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { AppError } from '../src/server/lib/errors';
 import { BLOB_VOLUME_MARKER, blobKey, FsBlobStore, openLocalBlobStore, parseBlobKey, type VolumeProbe } from '../src/server/lib/blob-store';
 
@@ -147,8 +148,8 @@ describe('local 后端：卷的防护（B9）', () => {
   });
 });
 
-describe('sim 后端：写', () => {
-  it('同一内容再写一次：已有同 key、内容对得上，直接算写好（同一编号重提）', async () => {
+test('sim 后端：写', async ({ step }) => {
+  await step('同一内容再写一次：已有同 key、内容对得上，直接算写好（同一编号重提）', async () => {
     const store = new FsBlobStore({ kind: 'sim', dir: await tempDir() });
     const b = bytes(3000);
     expect((await store.put('oa', sha(b), b, b.length)).existed).toBe(false);
@@ -156,8 +157,7 @@ describe('sim 后端：写', () => {
     // 域与域之间不去重：同一份内容在另一个安全域是另一个对象
     expect((await store.put('erp', sha(b), b, b.length)).existed).toBe(false);
   });
-
-  it('同一内容并发写两次：两次都算写好，只有一个对象，临时文件都清掉', async () => {
+  await step('同一内容并发写两次：两次都算写好，只有一个对象，临时文件都清掉', async () => {
     const dir = await tempDir();
     const store = new FsBlobStore({ kind: 'sim', dir, faults: { delayMs: 5 } });
     const b = bytes(256 * 1024, 7);
@@ -167,8 +167,7 @@ describe('sim 后端：写', () => {
     expect(await readdir(join(dir, '.tmp'))).toEqual([]);
     expect(await readAll(await store.get(x.key))).toEqual(b);
   });
-
-  it('流式写（分几段来）照样核对；内容与摘要、长度对不上：422，临时文件删掉，不留对象', async () => {
+  await step('流式写（分几段来）照样核对；内容与摘要、长度对不上：422，临时文件删掉，不留对象', async () => {
     const dir = await tempDir();
     const store = new FsBlobStore({ kind: 'sim', dir });
     const b = bytes(10_000, 3);
@@ -184,8 +183,7 @@ describe('sim 后端：写', () => {
     expect(await readdir(join(dir, '.tmp'))).toEqual([]);
     expect(await store.stat(blobKey('design', sha(other)))).toBeNull();
   });
-
-  it('写到一半写满（ENOSPC）：这一次失败（503），临时文件删掉，没有对象；空间回来以后同一内容照常写', async () => {
+  await step('写到一半写满（ENOSPC）：这一次失败（503），临时文件删掉，没有对象；空间回来以后同一内容照常写', async () => {
     const dir = await tempDir();
     const store = new FsBlobStore({ kind: 'sim', dir, faults: { enospcAfterBytes: 5000 } });
     const b = bytes(12_000, 9);
@@ -196,15 +194,13 @@ describe('sim 后端：写', () => {
     delete store.faults.enospcAfterBytes;
     expect((await store.put('training', sha(b), b, b.length)).existed).toBe(false);
   });
-
-  it('写不进去（掉盘）：503，健康检查报出来', async () => {
+  await step('写不进去（掉盘）：503，健康检查报出来', async () => {
     const store = new FsBlobStore({ kind: 'sim', dir: await tempDir(), faults: { unavailable: true } });
     const b = bytes(10);
     expect(await store.health()).toEqual({ ok: false, problem: 'simulated' });
     expect((await rejects(store.put('media', sha(b), b, b.length))).code).toBe('BLOB_STORE_UNAVAILABLE');
   });
-
-  it('写到一半进程退出：留下的临时文件不算对象，下次启动清理（只清旧的，正在写的不动）；同一内容重提照常', async () => {
+  await step('写到一半进程退出：留下的临时文件不算对象，下次启动清理（只清旧的，正在写的不动）；同一内容重提照常', async () => {
     const dir = await tempDir();
     const store = new FsBlobStore({ kind: 'sim', dir });
     const b = bytes(4000, 11);
@@ -222,7 +218,7 @@ describe('sim 后端：写', () => {
   });
 });
 
-describe('sim 后端：读', () => {
+test('sim 后端：读', async ({ step }) => {
   async function stored(n = 9000) {
     const dir = await tempDir();
     const store = new FsBlobStore({ kind: 'sim', dir });
@@ -231,14 +227,13 @@ describe('sim 后端：读', () => {
     return { store, key, b, path: store.pathOf(key) };
   }
 
-  it('读一段（Range）：给 [start, end] 两头都含', async () => {
+  await step('读一段（Range）：给 [start, end] 两头都含', async () => {
     const { store, key, b } = await stored();
     expect(await readAll(await store.getRange(key, 0, 4))).toEqual(b.subarray(0, 5));
     expect(await readAll(await store.getRange(key, 8000, 8999))).toEqual(b.subarray(8000));
     expect(await store.stat(key)).toEqual({ size: 9000 });
   });
-
-  it('读到坏字节（摘要不符）：整份读报 BLOB_CORRUPT，不给半截内容；长度不对同样', async () => {
+  await step('读到坏字节（摘要不符）：整份读报 BLOB_CORRUPT，不给半截内容；长度不对同样', async () => {
     const { store, key, b, path } = await stored();
     const bad = Buffer.from(b);
     bad[4500] = bad[4500]! ^ 0xff;
@@ -253,8 +248,7 @@ describe('sim 后端：读', () => {
     expect((await rejects(store.get(key, b.length))).code).toBe('BLOB_CORRUPT');
     expect((await rejects(store.getRange(key, 7000, 8999))).code).toBe('BLOB_CORRUPT');
   });
-
-  it('对象丢了：整份、一段都报 BLOB_MISSING；stat 为空；remove 不在的也不报错', async () => {
+  await step('对象丢了：整份、一段都报 BLOB_MISSING；stat 为空；remove 不在的也不报错', async () => {
     const { store, key } = await stored();
     await store.remove(key);
     expect(await store.stat(key)).toBeNull();
@@ -264,8 +258,8 @@ describe('sim 后端：读', () => {
   });
 });
 
-describe('S4 隔离区与列表（quarantine / restoreQuarantined / removeQuarantined / listObjects）', () => {
-  it('quarantine 移入同卷 .quarantine/<key>、restoreQuarantined 校验摘要原样拿回、removeQuarantined 删除隔离副本', async () => {
+test('S4 隔离区与列表（quarantine / restoreQuarantined / removeQuarantined / listObjects）', async ({ step }) => {
+  await step('quarantine 移入同卷 .quarantine/<key>、restoreQuarantined 校验摘要原样拿回、removeQuarantined 删除隔离副本', async () => {
     const dir = await tempDir();
     const store = new FsBlobStore({ kind: 'sim', dir });
     const b = bytes(4096, 31);
@@ -299,8 +293,7 @@ describe('S4 隔离区与列表（quarantine / restoreQuarantined / removeQuaran
     expect(await store.removeQuarantined(key)).toBe(false);
     expect(await store.quarantine(key)).toBe('missing');
   });
-
-  it('隔离期内同内容再次 put：通过硬链接复活在线文件且不提前删隔离副本（事务回滚不破坏隔离区）', async () => {
+  await step('隔离期内同内容再次 put：通过硬链接复活在线文件且不提前删隔离副本（事务回滚不破坏隔离区）', async () => {
     const dir = await tempDir();
     const store = new FsBlobStore({ kind: 'sim', dir });
     const b = bytes(2048, 37);
@@ -316,8 +309,7 @@ describe('S4 隔离区与列表（quarantine / restoreQuarantined / removeQuaran
     expect(await store.removeQuarantined(key)).toBe(true);
     expect(await readAll(await store.get(key, b.length))).toEqual(b);
   });
-
-  it('local 后端防护：low_space 允许 quarantine/restore/remove/listObjects（用于腾空间），但 marker_missing/same_device 一律拒绝', async () => {
+  await step('local 后端防护：low_space 允许 quarantine/restore/remove/listObjects（用于腾空间），但 marker_missing/same_device 一律拒绝', async () => {
     const b = bytes(1024, 41);
     const h = sha(b);
     const ok = await localVolume();

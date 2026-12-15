@@ -2,6 +2,7 @@
 // 外发通道；附件上传（格式核对、缩略图）、下载头、谁能看、挂到单据上。
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import type { NotificationPage, OaAttachment } from '../src/shared/oa';
 import { attachmentsOf, bindAttachments, purgeStaleAttachments, registerAttachmentRef } from '../src/server/modules/oa/attachments';
 import { notify, registerNotifyChannel } from '../src/server/modules/oa/notifications';
@@ -73,8 +74,8 @@ describe('OA-03 站内通知', () => {
   });
 });
 
-describe('OA-03 附件', () => {
-  it('上传：核对格式与扩展名、缩略图；下载头；没挂到单据上只有上传的人看得到', async () => {
+test('OA-03 附件', async ({ step }) => {
+  await step('上传：核对格式与扩展名、缩略图；下载头；没挂到单据上只有上传的人看得到', async () => {
     const first = { clientKey: randomUUID(), fileName: '证明.png', mime: 'image/png', data: b64(PNG), thumb: b64(JPEG) };
     let r = await api(ctx.app, ctx.clerk, 'POST', '/api/oa/attachments', first);
     expect(r.status, JSON.stringify(r.body)).toBe(201);
@@ -124,8 +125,7 @@ describe('OA-03 附件', () => {
     expect((await ctx.app.inject({ method: 'GET', url: img.url, headers: { cookie: ctx.owner } })).statusCode).toBe(404);
     expect((await ctx.app.inject({ method: 'GET', url: '/api/oa/attachments/999999', headers: { cookie: ctx.clerk } })).statusCode).toBe(404);
   });
-
-  it('挂到单据上：只能挂自己传的、没挂过的；挂上以后按单据登记的办法看', async () => {
+  await step('挂到单据上：只能挂自己传的、没挂过的；挂上以后按单据登记的办法看', async () => {
     const up = async (cookie: string, name: string) =>
       (await api(ctx.app, cookie, 'POST', '/api/oa/attachments', { clientKey: randomUUID(), fileName: name, mime: 'image/png', data: b64(PNG) })).body as OaAttachment;
     const a = await up(ctx.clerk, 'a.png');
@@ -142,8 +142,7 @@ describe('OA-03 附件', () => {
     // 单据的查看权限放行了总裁
     expect((await ctx.app.inject({ method: 'GET', url: a.url, headers: { cookie: ctx.owner } })).statusCode).toBe(200);
   });
-
-  it('限额：没挂上的最多 30 个；24 小时内最多 300MB；没挂上的 24 小时后清掉，挂上的不动', async () => {
+  await step('限额：没挂上的最多 30 个；24 小时内最多 300MB；没挂上的 24 小时后清掉，挂上的不动', async () => {
     const up = () => api(ctx.app, ctx.owner, 'POST', '/api/oa/attachments', { clientKey: randomUUID(), fileName: 'q.png', mime: 'image/png', data: b64(PNG) });
     await ctx.sql`DELETE FROM oa_attachments WHERE uploaded_by = ${ownerId}`;
     // 已有 30 个没挂上的

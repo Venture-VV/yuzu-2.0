@@ -8,6 +8,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import type { DiningZonesAdmin } from '../src/shared/dining';
 import type { DishRow, DishesBoard } from '../src/shared/dishes';
 import type { EmenuAdmin, EmenuMenu } from '../src/shared/emenu';
@@ -102,8 +103,8 @@ describe('新建菜单', () => {
   });
 });
 
-describe('一键导入（MU1、MU25）', () => {
-  it('只导自助区中午能卖、英文齐的；分类照 SKU 表；有图的三菜页、没图的文字页；英文不齐的进要处理', async () => {
+test('一键导入（MU1、MU25）', async ({ step }) => {
+  await step('只导自助区中午能卖、英文齐的；分类照 SKU 表；有图的三菜页、没图的文字页；英文不齐的进要处理', async () => {
     const m = await menuOf('自助午餐');
     const before = await work(m.id);
     expect(before.importable).toBe(2);
@@ -125,8 +126,7 @@ describe('一键导入（MU1、MU25）', () => {
     // 只在空菜单上用
     expect((await op('自助午餐', 'import')).body.error.code).toBe('MENU_NOT_EMPTY');
   });
-
-  it('补齐英文以后「全部补进」接到同名分类后面；再点一次什么都不加', async () => {
+  await step('补齐英文以后「全部补进」接到同名分类后面；再点一次什么都不加', async () => {
     await media('牛肉面', { nameEn: 'Beef Noodles', intro: '现拉的面', introEn: 'Hand-pulled noodles' });
     const m = await menuOf('自助午餐');
     expect((await work(m.id)).pending.map((p) => [p.name, p.englishGaps])).toEqual([['牛肉面', []]]);
@@ -137,8 +137,7 @@ describe('一键导入（MU1、MU25）', () => {
     expect((await op('自助午餐', 'fill')).body).toMatchObject({ dishes: 0 });
     expect((await work(m.id)).pending).toEqual([]);
   });
-
-  it('补了照片：要处理提示换版；换了以后进了图文页，撤空的文字页删掉', async () => {
+  await step('补了照片：要处理提示换版；换了以后进了图文页，撤空的文字页删掉', async () => {
     const img = (await api(ctx.app, ctx.owner, 'POST', '/api/dining/dishes/images', { mime: 'image/png', data: PNG })).body.id as number;
     await media('清炒时蔬', { nameEn: 'Seasonal Greens', imageId: img });
     const m = await menuOf('自助午餐');
@@ -149,16 +148,15 @@ describe('一键导入（MU1、MU25）', () => {
     expect(veg.pages.map((p) => p.layout)).toEqual(['trio_row']);
     expect((await work(m.id)).todos.filter((t) => t.kind === 'swap')).toEqual([]);
   });
-
-  it('版本旧了拒绝（别人刚改过这份菜单）', async () => {
+  await step('版本旧了拒绝（别人刚改过这份菜单）', async () => {
     const m = await menuOf('自助午餐');
     const r = await api(ctx.app, ctx.owner, 'POST', `/api/admin/emenu/menus/${m.id}/fill`, { version: m.version - 1 });
     expect(r.body.error.code).toBe('EMENU_CHANGED');
   });
 });
 
-describe('几份菜单、复制、平板用哪一份', () => {
-  it('几份菜单可以有同名分类，同一份里不行；复制一份分类与页原样', async () => {
+test('几份菜单、复制、平板用哪一份', async ({ step }) => {
+  await step('几份菜单可以有同名分类，同一份里不行；复制一份分类与页原样', async () => {
     const r = await create({ name: '大厅全天', zoneIds: [await zoneId('大厅')], periods: ALL });
     expect(r.status).toBe(201);
     expect((await op('大厅全天', 'import')).status).toBe(200);
@@ -174,8 +172,7 @@ describe('几份菜单、复制、平板用哪一份', () => {
     const b = (await catsOf(copied.body.id)).map((c) => [c.name, c.pages]);
     expect(b).toEqual(a);
   });
-
-  it('平板只看排在最前、管现在这一段的那份；停用了换下一份', async () => {
+  await step('平板只看排在最前、管现在这一段的那份；停用了换下一份', async () => {
     const all = (await menus()).menus;
     const first = all.find((m) => m.name === '大厅全天')!;
     // 让「大厅全天」排在最前（自助午餐只管中午，大厅全天管全天，任何时候都轮得到它）
@@ -195,8 +192,7 @@ describe('几份菜单、复制、平板用哪一份', () => {
     expect((await api(ctx.app, ctx.owner, 'PUT', `/api/admin/emenu/menus/${now.id}`, { ...now, active: false })).status).toBe(200);
     expect((await menus()).tabletMenuId).not.toBe(now.id);
   });
-
-  it('工作台画布顶上按菜单切换（MU34）：列出本店的菜单；选哪一份看哪一份的分类，不选看平板现在用的', async () => {
+  await step('工作台画布顶上按菜单切换（MU34）：列出本店的菜单；选哪一份看哪一份的分类，不选看平板现在用的', async () => {
     const list = (await api<StudioMenuList>(ctx.app, ctx.owner, 'GET', '/api/studio/emenu/menus')).body;
     expect(list.menus.map((m) => m.name)).toEqual(expect.arrayContaining(['自助午餐', '大厅全天', '大厅全天二']));
     expect(list.tabletMenuId).toBe((await menus()).tabletMenuId);

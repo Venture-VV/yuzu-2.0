@@ -4,6 +4,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { createStaff } from '../src/server/modules/staff';
 import { api, rechargeBody, createMember, login, PASSWORD, setup, type TestContext } from './helpers';
 
@@ -99,10 +100,10 @@ describe('发牌与锁定 / 停用 / 改分区并发', () => {
   });
 });
 
-describe('结果待确认：查回与作废', () => {
+test('结果待确认：查回与作废', async ({ step }) => {
   const post = (visitId: number, key: string) => api(ctx.app, ctx.clerk, 'POST', `/api/frontdesk/visits/${visitId}/charges`, { clientKey: key, lines: [{ itemId, quantity: 1 }], expectedTotal: 5800 });
 
-  it('原请求还在等锁时：查回为「未找到」但不能当作没生效；作废后原请求整笔回滚、同编号重提也被拒绝', async () => {
+  await step('原请求还在等锁时：查回为「未找到」但不能当作没生效；作废后原请求整笔回滚、同编号重提也被拒绝', async () => {
     const visitId = (await checkin('A010')).body.visits[0].id as number;
     const key = randomUUID();
     const release = await hold((tx) => tx`SELECT id FROM visits WHERE id = ${visitId} FOR UPDATE`);
@@ -124,8 +125,7 @@ describe('结果待确认：查回与作废', () => {
     // 用新编号重新挂账：只有这一笔
     expect((await post(visitId, randomUUID())).body.bill).toMatchObject({ amountCents: 5800, lineCount: 1 });
   });
-
-  it('原操作已经生效时，作废返回查回的结果，不会作废', async () => {
+  await step('原操作已经生效时，作废返回查回的结果，不会作废', async () => {
     const visitId = (await checkin('A011')).body.visits[0].id as number;
     const key = randomUUID();
     expect((await post(visitId, key)).status).toBe(200);
@@ -135,8 +135,7 @@ describe('结果待确认：查回与作废', () => {
     // 重复点击「按原内容重新提交」仍只有一笔
     expect((await post(visitId, key)).body.bill).toMatchObject({ amountCents: 5800, lineCount: 1 });
   });
-
-  it('接待：发牌请求在等待时被作废，手牌保持空闲，原请求回滚', async () => {
+  await step('接待：发牌请求在等待时被作废，手牌保持空闲，原请求回滚', async () => {
     const key = randomUUID();
     const release = await hold(
       (tx) => tx`
@@ -152,8 +151,7 @@ describe('结果待确认：查回与作废', () => {
     expect(n).toBe(0);
     expect((await checkin('A012')).status).toBe(201);
   });
-
-  it('不能用前台接口作废会员记账的操作编号；后勤岗位不能作废', async () => {
+  await step('不能用前台接口作废会员记账的操作编号；后勤岗位不能作废', async () => {
     const m = await createMember(ctx, '编号隔离', '19900007701');
     const body = rechargeBody(m.id, 10000);
     await api(ctx.app, ctx.clerk, 'POST', '/api/recharges', body);

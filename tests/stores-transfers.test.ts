@@ -2,7 +2,8 @@
 // 调出时调出仓扣减、记在途；调入按实收，短少写原因；在途的可以撤回（原数退回）；调拨生成的单据不能单独冲销；
 // 同一个操作编号重提返回同一张；同一家店里的仓之间不能调拨。
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import { todayIn } from '../src/server/lib/dates';
 import { api, setup, type TestContext } from './helpers';
 
@@ -46,8 +47,8 @@ beforeAll(async () => {
 }, 90_000);
 afterAll(async () => ctx.close());
 
-describe('门店间调拨', () => {
-  it('新门店自动有主仓，仓库清单带门店；福田店的扣料默认从它的主仓扣', async () => {
+test('门店间调拨', async ({ step }) => {
+  await step('新门店自动有主仓，仓库清单带门店；福田店的扣料默认从它的主仓扣', async () => {
     const [w] = await ctx.sql<{ id: number; name: string }[]>`SELECT id, name FROM warehouses WHERE store_id = ${ft} AND kind = 'store_main'`;
     expect(w?.name).toBe('福田店主仓');
     ftMain = Number(w!.id);
@@ -57,8 +58,7 @@ describe('门店间调拨', () => {
       SELECT value FROM store_settings WHERE store_id = ${ft} AND key = 'stock_usage_rules'`;
     expect(rules!.value).toMatchObject({ saleWarehouseId: ftMain, recipeWarehouseId: ftMain });
   });
-
-  it('调出：总仓扣减、在途；同一个编号重提返回同一张；同一家店里的仓之间不能调拨', async () => {
+  await step('调出：总仓扣减、在途；同一个编号重提返回同一张；同一家店里的仓之间不能调拨', async () => {
     const key = randomUUID();
     const body = { clientKey: key, fromWarehouseId: 1, toWarehouseId: ftMain, note: '开业备货', lines: [{ materialId, qtyMilli: q(30) }] };
     const r = await api(ctx.app, ctx.owner, 'POST', '/api/inventory/transfers', body);
@@ -102,8 +102,7 @@ describe('门店间调拨', () => {
       ['transfer_in', ftMain, q(28)],
     ]);
   });
-
-  it('在途的撤回：原数退回调出仓；撤回以后不能再调入', async () => {
+  await step('在途的撤回：原数退回调出仓；撤回以后不能再调入', async () => {
     const r = await send(10);
     expect(r.status, JSON.stringify(r.body)).toBe(201);
     expect(await centralStock()).toBe(q(60));
@@ -117,8 +116,7 @@ describe('门店间调拨', () => {
     const inTransit = (await api(ctx.app, ctx.owner, 'GET', '/api/inventory/transfers?status=in_transit')).body as { id: number }[];
     expect(inTransit.some((t) => t.id === r.body.id)).toBe(false);
   });
-
-  it('调出仓不够：整单拒绝，什么都不动', async () => {
+  await step('调出仓不够：整单拒绝，什么都不动', async () => {
     const before = await centralStock();
     const r = await send(1000);
     expect(r.body.error.code).toBe('INSUFFICIENT_STOCK');

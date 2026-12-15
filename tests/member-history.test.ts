@@ -5,6 +5,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import type { MemberHistoryPage, MemberHistoryReport } from '../src/shared/member-history';
 import { classifyHistoryType, parseHistoryTime, parseMemberHistoryCsv } from '../src/shared/member-history';
 import { api, createMember, setup, type TestContext } from './helpers';
@@ -58,8 +59,8 @@ describe('模板解析', () => {
   });
 });
 
-describe('导入与查看', () => {
-  it('只有店主能导入；预览按旧卡号、手机号认会员，认不出的列出来', async () => {
+test('导入与查看', async ({ step }) => {
+  await step('只有店主能导入；预览按旧卡号、手机号认会员，认不出的列出来', async () => {
     expect((await api(ctx.app, ctx.clerk, 'POST', '/api/member-history-imports/preview', body())).status).toBe(403);
     const p = (await api(ctx.app, ctx.owner, 'POST', '/api/member-history-imports/preview', body())).body as MemberHistoryReport;
     expect(p).toMatchObject({ totalRows: 4, matchedRows: 3, memberCount: 2, byLegacyNo: 2, byPhone: 1, duplicateOf: null, errors: [] });
@@ -73,8 +74,7 @@ describe('导入与查看', () => {
     const bad = await api(ctx.app, ctx.owner, 'POST', '/api/member-history-imports', { ...body(`${CSV}\n,19933330002,小李,昨天,消费,1,,,,`), clientKey: randomUUID() });
     expect(bad.body.error.code).toBe('MEMBER_HISTORY_INVALID');
   });
-
-  it('导入只读、不进正式账；会员详情新的在前、分页；重提返回原结果，同一份文件不能再导入', async () => {
+  await step('导入只读、不进正式账；会员详情新的在前、分页；重提返回原结果，同一份文件不能再导入', async () => {
     const [before] = await ctx.sql<{ n: number; p: number }[]>`SELECT (SELECT count(*)::int FROM ledger_entries) AS n, (SELECT principal_balance FROM members WHERE id = ${zhang}) AS p`;
     const key = randomUUID();
     const done = await api(ctx.app, ctx.owner, 'POST', '/api/member-history-imports', { ...body(), clientKey: key });
@@ -104,8 +104,7 @@ describe('导入与查看', () => {
     expect(second).toMatchObject({ nextBefore: null, entries: [{ typeLabel: '充值' }] });
     expect((await history(li)).entries.map((e) => [e.kind, e.amount, e.note])).toEqual([['consume', -8850, '洗浴']]);
   });
-
-  it('合并进来的档案的旧流水在合并到的会员上也看得到', async () => {
+  await step('合并进来的档案的旧流水在合并到的会员上也看得到', async () => {
     await ctx.sql`ALTER TABLE members DISABLE TRIGGER USER`;
     try {
       await ctx.sql`UPDATE members SET status = 'frozen', merged_into_id = ${zhang} WHERE id = ${li}`;
@@ -114,8 +113,7 @@ describe('导入与查看', () => {
     }
     expect((await history(zhang)).entries.map((e) => e.typeLabel)).toEqual(['退卡', '消费', '充值']);
   });
-
-  it('整批作废后不再显示，同一份文件可以重新导入', async () => {
+  await step('整批作废后不再显示，同一份文件可以重新导入', async () => {
     const list = (await api(ctx.app, ctx.owner, 'GET', '/api/member-history-imports')).body as { id: number; status: string }[];
     expect(list).toHaveLength(1);
     expect((await api(ctx.app, ctx.clerk, 'POST', `/api/member-history-imports/${list[0]!.id}/void`, { reason: '导错了' })).status).toBe(403);

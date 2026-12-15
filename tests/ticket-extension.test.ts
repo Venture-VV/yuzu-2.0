@@ -10,6 +10,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { minutesText, quantityText, TICKET_EXTENSION_DEFAULT_ROWS, ticketExtensionFor, type Benefit, type BenefitCatalog, type MemberBenefits } from '../src/shared/benefits';
 import type { CheckoutPreview } from '../src/shared/checkout';
 import type { VisitDetail } from '../src/shared/frontdesk';
@@ -179,8 +180,8 @@ describe('QY-004 浴票延迟（后台「会员权益」）', () => {
   });
 });
 
-describe('结账时自动多给（宽限 15 分钟、在店 12 小时 40 分）', () => {
-  it('散客、档阶不够的跳到 24 小时档；L1·尊 多 30 分钟、L2·享 按 L2·初 那一行多 60 分钟，仍是 12 小时档；手牌详情、核对、结账同一算法', async () => {
+test('结账时自动多给（宽限 15 分钟、在店 12 小时 40 分）', async ({ step }) => {
+  await step('散客、档阶不够的跳到 24 小时档；L1·尊 多 30 分钟、L2·享 按 L2·初 那一行多 60 分钟，仍是 12 小时档；手牌详情、核对、结账同一算法', async () => {
     const guest = await enter(null, STAY);
     const low = await enter(await member('L1 享阶会员', { grade: 1, tier: 1 }), STAY);
     const l1 = await enter(await member('L1 尊阶会员', { grade: 1, tier: 2 }), STAY);
@@ -222,8 +223,7 @@ describe('结账时自动多给（宽限 15 分钟、在店 12 小时 40 分）'
     expect(audit!.detail.tickets[0]!.extension).toEqual({ minutes: 30, benefitId: qy004.id, version: qy004.version });
     await allChecksOk();
   });
-
-  it('合并结账只给会员本人的手牌：同行的散客照样跳档', async () => {
+  await step('合并结账只给会员本人的手牌：同行的散客照样跳档', async () => {
     const m = await enter(await member('带朋友的会员', { grade: 1, tier: 2 }), STAY);
     const friend = await enter(null, STAY);
     const p = await preview([m.visitId, friend.visitId]);
@@ -237,8 +237,7 @@ describe('结账时自动多给（宽限 15 分钟、在店 12 小时 40 分）'
       [friend.tagCode, 2, 0],
     ]);
   });
-
-  it('体验中的临时身份取高的：L0 客人被 L3 会员邀请体验 L2·初，多 60 分钟', async () => {
+  await step('体验中的临时身份取高的：L0 客人被 L3 会员邀请体验 L2·初，多 60 分钟', async () => {
     const inviter = await member('邀请人（L3）', { grade: 3, tier: 0 });
     const invitee = await member('体验中的客人');
     const t = await api(ctx.app, ctx.clerk, 'POST', `/api/members/${inviter}/trials`, { clientKey: randomUUID(), kind: 'invite', phone: `1995555${String(phoneNo).padStart(4, '0')}` });
@@ -248,8 +247,7 @@ describe('结账时自动多给（宽限 15 分钟、在店 12 小时 40 分）'
     const p = await preview([v.visitId]);
     expect(p.visits[0]).toMatchObject({ extension: { minutes: 60 }, ticket: { segments: 1 } });
   });
-
-  it('跨营业日：体验已到期、每天的到期处理还没跑——手牌详情与结账核对都按门店当前营业日算（测试会话预检 46009c2）', async () => {
+  await step('跨营业日：体验已到期、每天的到期处理还没跑——手牌详情与结账核对都按门店当前营业日算（测试会话预检 46009c2）', async () => {
     const today = (await api(ctx.app, ctx.owner, 'GET', '/api/auth/me')).body.today as string;
     const inviter = await member('跨日邀请人', { grade: 3, tier: 0 });
     const guestId = await member('体验昨天到期的客人');
@@ -271,8 +269,7 @@ describe('结账时自动多给（宽限 15 分钟、在店 12 小时 40 分）'
     expect(detail).toMatchObject({ segments: 3, amount: 109800, extension: null });
     expect(detail.nextJumpAt).toBe(p.visits[0]!.ticket!.nextJumpAt);
   });
-
-  it('核对之后浴票延迟没了（暂缓）：门票跟着跳档，按原合计结账被拒 PRICE_CHANGED；重新核对后照常结', async () => {
+  await step('核对之后浴票延迟没了（暂缓）：门票跟着跳档，按原合计结账被拒 PRICE_CHANGED；重新核对后照常结', async () => {
     const v = await enter(await member('核对后暂缓的会员', { grade: 1, tier: 2 }), STAY);
     const before = await preview([v.visitId]);
     expect(before.visits[0]).toMatchObject({ extension: { minutes: 30 }, ticket: { segments: 1, amount: 49900 } });

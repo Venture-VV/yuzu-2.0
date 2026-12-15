@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
+import { test } from './steps';
 import { layoutIssue, originalLayout, printKeys, sampleFields } from '../src/shared/print-design';
 import { printRaster } from '../src/server/devices/print-raster';
 import { encode } from 'uqr';
@@ -113,8 +114,8 @@ const ticket: KitchenTicketDoc = {
   pickupNo: 1,
   lines: [{ ...cup, quantity: 1, urgent: true, hold: true, takeaway: true, parts: [] }],
 };
-describe('汤崎 80 毫米单据', () => {
-  it('五套模板可输出，长票据不截断', () => {
+test('汤崎 80 毫米单据', async ({ step }) => {
+  await step('五套模板可输出，长票据不截断', () => {
     for (const type of printKeys) {
       const layout = originalLayout(type);
       expect(layoutIssue(layout)).toBe('');
@@ -127,14 +128,14 @@ describe('汤崎 80 毫米单据', () => {
     const long = { ...ticket, lines: Array(90).fill(ticket.lines[0]) };
     expect(buildKitchenTicket(long, { ...meta, layout })).toEqual(buildKitchenTicket(long, meta));
   });
-  it('制作单保留档口、补充说明与做法，果吧不冒用水吧叫号', () => {
+  await step('制作单保留档口、补充说明与做法，果吧不冒用水吧叫号', () => {
     for (const stationName of ['小天使水吧', '果吧']) {
       const text = decodePrintedText(buildKitchenTicket({ ...ticket, stationName }, meta));
       for (const term of ['制作单', stationName, '手牌 B505', '加急', '等叫', '打包', '分开装', cup.note, order.orderNo, '不是正式服']) expect(text).toContain(term);
       expect(text.includes('A001')).toBe(stationName === '小天使水吧');
     }
   });
-  it('保留退菜单、非吧台和窄纸样式', () => {
+  await step('保留退菜单、非吧台和窄纸样式', () => {
     for (const sample of [
       { ...ticket, stationName: '中厨' },
       { ...ticket, change: { kind: 'void' as const, note: '退菜' } },
@@ -143,7 +144,7 @@ describe('汤崎 80 毫米单据', () => {
     }
     expect(buildKitchenTicket(ticket, { ...meta, paperWidth: 58 })).toEqual(buildKitchenTicket(ticket, { ...meta, touchill: false, paperWidth: 58 }));
   });
-  it('实付沿用收款方式口径，挂账、抵扣和作废不能算进来', () => {
+  await step('实付沿用收款方式口径，挂账、抵扣和作废不能算进来', () => {
     const payments = [
       { method: 'on_account' as const, amount: 2000 },
       { method: 'discount' as const, amount: 500 },

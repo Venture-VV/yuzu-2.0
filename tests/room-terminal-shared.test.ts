@@ -3,6 +3,7 @@
 // 设备绑房间（店主 2026-12-14）的设备钥匙与本机记录的格式。
 
 import { describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { pausedMsAt, plannedEndIso, plannedEndMs } from '../src/shared/clockroom';
 import { DEVICE_KEY_PATTERN, isTerminalSubmitKind, maskTag, TERMINAL_REQUEST_LABELS, TERMINAL_REQUEST_REASONS, TERMINAL_SUBMIT_KINDS } from '../src/shared/room-terminal';
 import { bindOp, bindOpLabel, BIND_URL, extendBlocked, extendOp, newDeviceKey, terminalOpLabel } from '../src/client/features/room-terminal/terminalOps';
@@ -12,13 +13,12 @@ import { type Permission, permissionsOf, ROLES } from '../src/shared/permissions
 const KEY = '0f8fad5b-d9cb-469f-a165-70867728950e';
 const T0 = Date.parse('2026-12-09T10:00:00.000Z');
 
-describe('暂停计时顺延计划下钟', () => {
-  it('没暂停过：上钟 + 计划分钟；没上钟为空', () => {
+test('暂停计时顺延计划下钟', async ({ step }) => {
+  await step('没暂停过：上钟 + 计划分钟；没上钟为空', () => {
     expect(plannedEndMs({ startedAt: new Date(T0), minutes: 90 }, T0 + 5_000)).toBe(T0 + 90 * 60_000);
     expect(plannedEndIso({ startedAt: null, minutes: 90 }, T0)).toBeNull();
   });
-
-  it('已结束的几次加上正在暂停的这一次（算到此刻）；本机时间比起点早时不算负的', () => {
+  await step('已结束的几次加上正在暂停的这一次（算到此刻）；本机时间比起点早时不算负的', () => {
     const paused = new Date(T0 + 30 * 60_000).toISOString();
     expect(pausedMsAt({ pausedSeconds: 120, pausedAt: null }, T0)).toBe(120_000);
     expect(pausedMsAt({ pausedSeconds: 120, pausedAt: paused }, T0 + 35 * 60_000)).toBe(120_000 + 5 * 60_000);
@@ -30,18 +30,17 @@ describe('暂停计时顺延计划下钟', () => {
     expect(b - a).toBe(10 * 60_000);
     expect(a - (T0 + 31 * 60_000)).toBe(b - (T0 + 41 * 60_000));
   });
-
-  it('手牌号只露后两位', () => {
+  await step('手牌号只露后两位', () => {
     expect(maskTag('F023')).toBe('••23');
     expect(maskTag('A1088')).toBe('•••88');
     expect(maskTag('12')).toBe('12');
   });
 });
 
-describe('终端本机记录只认这几种请求', () => {
+test('终端本机记录只认这几种请求', async ({ step }) => {
   const ok = (url: string, body: Record<string, unknown>) => terminalOpLabel({ key: KEY, method: 'POST', url, body: { clientKey: KEY, ...body } });
 
-  it('认得的：加钟、暂停、恢复、申请、呼叫；说明按内容生成', () => {
+  await step('认得的：加钟、暂停、恢复、申请、呼叫；说明按内容生成', () => {
     expect(ok('/api/room-terminal/sessions/12/extend', { expectedTotal: 19800 })).toBe('加钟（钟单 #12，¥198.00）');
     expect(ok('/api/room-terminal/sessions/12/pause', { reason: '客人去洗手间' })).toBe('暂停计时（钟单 #12：客人去洗手间）');
     expect(ok('/api/room-terminal/sessions/12/resume', { pauseId: 7, note: '' })).toBe('恢复计时（钟单 #12）');
@@ -50,8 +49,7 @@ describe('终端本机记录只认这几种请求', () => {
     // 12.13 起只有一个「呼叫服务顾问」
     expect(ok('/api/room-terminal/calls', { target: 'service', note: '' })).toBe('呼叫服务顾问');
   });
-
-  it('认不得的：别的地址、多了字段、编号对不上、方法不对、类型不对', () => {
+  await step('认不得的：别的地址、多了字段、编号对不上、方法不对、类型不对', () => {
     expect(ok('/api/frontdesk/checkouts', { expectedTotal: 1 })).toBeNull();
     expect(ok('/api/room-terminal/sessions/12/extend', { expectedTotal: 19800, itemId: 3 })).toBeNull();
     expect(ok('/api/room-terminal/sessions/12/extend', { expectedTotal: -1 })).toBeNull();
@@ -64,23 +62,21 @@ describe('终端本机记录只认这几种请求', () => {
   });
 });
 
-describe('设备绑房间（店主 2026-12-14）：设备钥匙与本机记录', () => {
-  it('每次生成一把新的 32 字节钥匙（base64url，43 位），服务端认得的格式', () => {
+test('设备绑房间（店主 2026-12-14）：设备钥匙与本机记录', async ({ step }) => {
+  await step('每次生成一把新的 32 字节钥匙（base64url，43 位），服务端认得的格式', () => {
     const a = newDeviceKey();
     const b = newDeviceKey();
     expect(a).toMatch(DEVICE_KEY_PATTERN);
     expect(b).toMatch(DEVICE_KEY_PATTERN);
     expect(a).not.toBe(b);
   });
-
-  it('一次绑定：钥匙就是编号；说明按内容生成', () => {
+  await step('一次绑定：钥匙就是编号；说明按内容生成', () => {
     const op = bindOp(21, false, 9);
     expect(op).toMatchObject({ method: 'POST', url: BIND_URL, staffId: 9, body: { deviceKey: op.key, spaceId: 21, replace: false } });
     expect(op.summary).toBe('绑定这台设备（房间 #21）');
     expect(bindOpLabel(bindOp(21, true, 9))).toBe('绑定这台设备（房间 #21，换掉原来那台）');
   });
-
-  it('认不得的不列、不发：编号与钥匙对不上、钥匙格式不对、多了字段、地址或方法不对', () => {
+  await step('认不得的不列、不发：编号与钥匙对不上、钥匙格式不对、多了字段、地址或方法不对', () => {
     const op = bindOp(21, false, 9);
     const body = op.body as Record<string, unknown>;
     expect(bindOpLabel({ ...op, key: newDeviceKey() })).toBeNull();
@@ -104,28 +100,26 @@ describe('终端能提交给钟房的申请（BT1、BT11）', () => {
   });
 });
 
-describe('登录后直接进包房终端的账号', () => {
+test('登录后直接进包房终端的账号', async ({ step }) => {
   const canOf = (role: (typeof ROLES)[number]) => {
     const set = new Set(permissionsOf({ position: null, role, duties: [] }));
     return (p: Permission) => set.has(p);
   };
-  it('「包房终端」账号进终端（首页与门户都直接带过去，不停在门户）', () => {
-    expect(homeIsRoomTerminal(canOf('room_terminal'))).toBe(true);
-  });
-  it('别的岗位都不会被带进终端：店主虽然有这项权限，照旧进会员工作台', () => {
+  await step('「包房终端」账号进终端（首页与门户都直接带过去，不停在门户）', () => expect(homeIsRoomTerminal(canOf('room_terminal'))).toBe(true));
+  await step('别的岗位都不会被带进终端：店主虽然有这项权限，照旧进会员工作台', () => {
     for (const role of ROLES.filter((r) => r !== 'room_terminal')) expect(homeIsRoomTerminal(canOf(role)), role).toBe(false);
   });
 });
 
 // 重点观察：上一笔加钟没确认不能再加；来源 PR #355 Codex 第 1 轮 P1
-describe('上一笔加钟没确认，不能再加一笔', () => {
+test('上一笔加钟没确认，不能再加一笔', async ({ step }) => {
   const idle = { counting: false, sending: false, pending: [] };
-  it('倒计时里、正在发都不能再加', () => {
+  await step('倒计时里、正在发都不能再加', () => {
     expect(extendBlocked(12, idle)).toBe(false);
     expect(extendBlocked(12, { ...idle, counting: true })).toBe(true);
     expect(extendBlocked(12, { ...idle, sending: true })).toBe(true);
   });
-  it('本机还有这张钟没确认的加钟：不能再加；别的钟的、别的操作不挡', () => {
+  await step('本机还有这张钟没确认的加钟：不能再加；别的钟的、别的操作不挡', () => {
     expect(extendBlocked(12, { ...idle, pending: [extendOp(12, 19800, 1)] })).toBe(true);
     expect(extendBlocked(12, { ...idle, pending: [extendOp(13, 19800, 1)] })).toBe(false);
     expect(extendBlocked(12, { ...idle, pending: [{ url: '/api/room-terminal/sessions/12/pause' }] })).toBe(false);

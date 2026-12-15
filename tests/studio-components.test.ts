@@ -1,7 +1,8 @@
 // UI 工作台的组件（8.1.2，docs/WORKBENCH_V811.md 第 13 节）：实例照组件画、展开给小程序、核对拦得住（删掉的组件、功能块进组件、
 // 组件套自己）；编辑器里存成组件、改组件（当成一屏改）、拆开、删掉没人用的。只测纯函数（不连数据库）；发布以后小程序读到的是展开的，
 // 在 tests/studio.test.ts。
-import { describe, expect, it } from 'vitest';
+import { expect } from 'vitest';
+import { test } from './steps';
 import {
   changedScreens,
   componentCycles,
@@ -55,15 +56,14 @@ function withCard(): StudioDoc {
   return d;
 }
 
-describe('组件：画、展开、核对', () => {
-  it('实例照组件画：位置、大小、转角、藏不藏、尺寸规则用实例的，透明度相乘，编号用实例的', () => {
+test('组件：画、展开、核对', async ({ step }) => {
+  await step('实例照组件画：位置、大小、转角、藏不藏、尺寸规则用实例的，透明度相乘，编号用实例的', () => {
     const d = withCard();
     const v = instanceView(d.screens.activity!.nodes.at(-1) as StudioInstanceNode, d.components!['c-card01']!.node);
     expect(v).toMatchObject({ type: 'frame', id: 'i-two', x: 30, y: 20, w: 200, h: 100, opacity: 0.4, sizing: { w: 'fill', h: 'fixed' }, fill: '$surface', radius: 12 });
     expect(v.type === 'frame' && v.children[0]!.id).toBe('title');
   });
-
-  it('展开：实例换成组件的样子，里面的编号加实例的前缀、不重；组件里套的组件也展开；找不到组件的不画；不留 components', () => {
+  await step('展开：实例换成组件的样子，里面的编号加实例的前缀、不重；组件里套的组件也展开；找不到组件的不画；不留 components', () => {
     const d = withCard();
     d.components!['c-badge01'] = { name: '角标', node: text('b', '新') };
     (d.components!['c-card01']!.node as Extract<StudioNode, { type: 'frame' }>).children.push(inst('inner', 'c-badge01', { x: 120, y: 4, w: 30, h: 20 }));
@@ -83,8 +83,7 @@ describe('组件：画、展开、核对', () => {
     const plain = defaultStudioDoc('mp');
     expect(expandInstances(plain)).toBe(plain);
   });
-
-  it('格式与核对：合格的组件没问题；删掉的组件、功能块进组件、组件里编号重复、组件套自己都拦下', () => {
+  await step('格式与核对：合格的组件没问题；删掉的组件、功能块进组件、组件里编号重复、组件套自己都拦下', () => {
     const ok = withCard();
     expect(DocSchema.parse(ok)).toEqual(ok);
     expect(validateStudioDoc(ok)).toEqual([]);
@@ -109,8 +108,7 @@ describe('组件：画、展开、核对', () => {
     );
     expect(componentCycles(bad).sort()).toEqual(['c-aaaa1', 'c-bbbb1']);
   });
-
-  it('组件里的图算版面用到的素材；改了组件，发布记录记「组件」', () => {
+  await step('组件里的图算版面用到的素材；改了组件，发布记录记「组件」', () => {
     const d = withCard();
     const img: StudioNode = { type: 'image', id: 'pic', ...base, x: 0, y: 0, w: 40, h: 40, asset: 'a'.repeat(64), fit: 'cover', radius: 0, fill: null } as StudioNode;
     (d.components!['c-card01']!.node as Extract<StudioNode, { type: 'frame' }>).children.push(img);
@@ -120,8 +118,8 @@ describe('组件：画、展开、核对', () => {
   });
 });
 
-describe('组件：编辑器里的操作', () => {
-  it('存成组件：原来的位置换成实例（编号、位置、大小不变），组件放在画布中间；功能块、实例存不成', () => {
+test('组件：编辑器里的操作', async ({ step }) => {
+  await step('存成组件：原来的位置换成实例（编号、位置、大小不变），组件放在画布中间；功能块、实例存不成', () => {
     const d = defaultStudioDoc('mp');
     const card = frame('my-card', [text('t1', '会员日')], { x: 20, y: 400, w: 160, h: 90, name: '活动卡' });
     const d1 = insertNode(d, 'activity', card);
@@ -136,8 +134,7 @@ describe('组件：编辑器里的操作', () => {
     const banner = r.doc.screens.home!.nodes.find((n) => n.type === 'block')!;
     expect(makeComponentFrom(r.doc, 'home', banner.id, MP_SURFACE)).toBeNull();
   });
-
-  it('自动排列里撑满的块：组件用画布上量到的大小', () => {
+  await step('自动排列里撑满的块：组件用画布上量到的大小', () => {
     const d = defaultStudioDoc('mp');
     let row: StudioNode | null = null;
     walkNodes(d.screens.home!.nodes, (n) => {
@@ -150,8 +147,7 @@ describe('组件：编辑器里的操作', () => {
     // 原来那一处照旧撑满
     expect(findNode(r.doc, 'home', id)!.node).toMatchObject({ type: 'instance', sizing: { w: 'fill' } });
   });
-
-  it('改组件：当成一屏改（「@组件编号」），改了写回组件，各处的实例跟着变', () => {
+  await step('改组件：当成一屏改（「@组件编号」），改了写回组件，各处的实例跟着变', () => {
     const d = withCard();
     const sc = componentScreen('c-card01');
     expect(screenOf(d, sc).nodes).toHaveLength(1);
@@ -164,8 +160,7 @@ describe('组件：编辑器里的操作', () => {
     // 屏上没变（还是两个实例）
     expect(d3.screens.activity).toEqual(d.screens.activity);
   });
-
-  it('拆开：实例换成组件的一份副本（外面沿用实例的编号与位置大小，里面换新编号）；放一个、删掉没人用的', () => {
+  await step('拆开：实例换成组件的一份副本（外面沿用实例的编号与位置大小，里面换新编号）；放一个、删掉没人用的', () => {
     const d = withCard();
     const d2 = detachInstance(d, 'activity', 'i-two');
     const copy = findNode(d2, 'activity', 'i-two')!.node;

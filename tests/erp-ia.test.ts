@@ -1,19 +1,19 @@
 // ERP 的信息架构（8.0.18，docs/IA_V8017.md 第 3.3 节）：导航分组、「ERP 设置」的页签、挪到后台的三个模块。
 // 不碰数据库。
-import { describe, expect, it } from 'vitest';
+import { describe, expect } from 'vitest';
+import { test } from './steps';
 import { ADMIN_ENTRY_PERMISSIONS, ADMIN_GROUPS, ADMIN_SECTION_MODULES, ADMIN_SECTIONS, ADMIN_STANDALONE_SECTIONS } from '../src/shared/admin';
 import { ERP_MODULE_KEYS, ERP_MODULES, ERP_NAV_GROUPS, ERP_SETTINGS_PATH, erpModuleOfApi, erpModuleOfPage } from '../src/shared/erp';
 import type { Permission } from '../src/shared/permissions';
 import { erpSettingsPath, erpSettingsTabs } from '../src/client/features/erp/settingsTabs';
 
-describe('ERP 导航分组', () => {
-  it('每个模块在且只在一个分组里', () => {
+test('ERP 导航分组', async ({ step }) => {
+  await step('每个模块在且只在一个分组里', () => {
     const listed = ERP_NAV_GROUPS.flatMap((g) => g.modules);
     expect([...listed].sort()).toEqual([...ERP_MODULE_KEYS].sort());
     expect(new Set(listed).size).toBe(listed.length);
   });
-
-  it('审批单列；应付货款归财务；合同单独一组；分组名与模块上记的一致', () => {
+  await step('审批单列；应付货款归财务；合同单独一组；分组名与模块上记的一致', () => {
     const groupOf = (k: string) => ERP_NAV_GROUPS.find((g) => (g.modules as readonly string[]).includes(k))!;
     expect(groupOf('approvals').modules).toEqual(['approvals']);
     expect(groupOf('payables').title).toBe('财务');
@@ -26,14 +26,13 @@ describe('ERP 导航分组', () => {
       }
     }
   });
-
-  it('依赖的模块在注册表里排在前面（开关按注册顺序算一遍）', () => {
+  await step('依赖的模块在注册表里排在前面（开关按注册顺序算一遍）', () => {
     for (const [i, k] of ERP_MODULE_KEYS.entries()) for (const r of ERP_MODULES[k].requires) expect(ERP_MODULE_KEYS.indexOf(r), `${k} 依赖 ${r}`).toBeLessThan(i);
   });
 });
 
-describe('挪到后台的三个模块', () => {
-  it('入口在后台，旧页面地址与接口仍按模块认（开关与接口拦截照旧）', () => {
+test('挪到后台的三个模块', async ({ step }) => {
+  await step('入口在后台，旧页面地址与接口仍按模块认（开关与接口拦截照旧）', () => {
     expect(ERP_MODULES.canteen.path).toBe(ADMIN_SECTIONS.canteen.path);
     expect(ERP_MODULES.patrol.path).toBe(ADMIN_SECTIONS.patrol.path);
     expect(ERP_MODULES.revenue.path).toBe(`${ADMIN_SECTIONS.dashboard.path}/revenue`);
@@ -47,8 +46,7 @@ describe('挪到后台的三个模块', () => {
     expect(erpModuleOfPage(ERP_SETTINGS_PATH)).toBeNull();
     expect(erpModuleOfPage(`${ERP_SETTINGS_PATH}/purchase`)).toBeNull();
   });
-
-  it('后台：柚子饭堂、安保巡场在「应用工作台」（8.2.42；8.0.18 起原在「人员与行政」），跟着 ERP 模块开关走；只有这几项权限的也进得了后台', () => {
+  await step('后台：柚子饭堂、安保巡场在「应用工作台」（8.2.42；8.0.18 起原在「人员与行政」），跟着 ERP 模块开关走；只有这几项权限的也进得了后台', () => {
     const staff = ADMIN_GROUPS.find((g) => g.key === 'staff')!;
     expect(staff.title).toBe('人员与行政');
     // OA-01：「组织架构」跟在「员工账号」后面；店主 2026-11-24（docs/BOARDS.md）：「门店与主体」归 ERP 板块
@@ -116,30 +114,29 @@ describe('「ERP 设置」的页签', () => {
     (p: Permission) =>
       perms.includes(p);
 
-  it('店主：六个页签，顺序固定（各模块的规则 → 其他数值；模块开关页 2026-12-09 拿掉）', () => {
-    const owner = () => true;
-    expect(erpSettingsTabs(owner, all).map((t) => t.key)).toEqual(['purchase', 'inventory', 'approvals', 'payments', 'expenses', 'tunables']);
-  });
-
-  it('物资经办（只有查看库存）：只看得到采购规则；模块关着的页签不显示', () => {
-    expect(erpSettingsTabs(can('inventory.read'), all).map((t) => t.key)).toEqual(['purchase']);
-    expect(
-      erpSettingsTabs(
-        can('inventory.read'),
-        all.filter((k) => k !== 'purchasing'),
-      ),
-    ).toEqual([]);
-    expect(erpSettingsTabs(() => true, ['inventory']).map((t) => t.key)).toEqual(['inventory', 'tunables']);
-  });
-
-  it('对账付款：付款规则；审批人：审批规则与代理人；什么权限都没有：没有页签', () => {
-    expect(erpSettingsTabs(can('payable.read'), all).map((t) => t.key)).toEqual(['payments']);
-    expect(erpSettingsTabs(can('approval.act'), all).map((t) => t.key)).toEqual(['approvals']);
-    expect(erpSettingsTabs(() => false, all)).toEqual([]);
-  });
-
-  it('页签的地址', () => {
-    expect(erpSettingsPath('purchase')).toBe('/erp/settings/purchase');
-    for (const t of erpSettingsTabs(() => true, all)) expect(t.hint.length).toBeGreaterThan(4);
+  test('岗位可见范围与页签地址', async ({ step }) => {
+    await step('店主：六个页签，顺序固定（各模块的规则 → 其他数值；模块开关页 2026-12-09 拿掉）', () => {
+      const owner = () => true;
+      expect(erpSettingsTabs(owner, all).map((t) => t.key)).toEqual(['purchase', 'inventory', 'approvals', 'payments', 'expenses', 'tunables']);
+    });
+    await step('物资经办（只有查看库存）：只看得到采购规则；模块关着的页签不显示', () => {
+      expect(erpSettingsTabs(can('inventory.read'), all).map((t) => t.key)).toEqual(['purchase']);
+      expect(
+        erpSettingsTabs(
+          can('inventory.read'),
+          all.filter((k) => k !== 'purchasing'),
+        ),
+      ).toEqual([]);
+      expect(erpSettingsTabs(() => true, ['inventory']).map((t) => t.key)).toEqual(['inventory', 'tunables']);
+    });
+    await step('对账付款：付款规则；审批人：审批规则与代理人；什么权限都没有：没有页签', () => {
+      expect(erpSettingsTabs(can('payable.read'), all).map((t) => t.key)).toEqual(['payments']);
+      expect(erpSettingsTabs(can('approval.act'), all).map((t) => t.key)).toEqual(['approvals']);
+      expect(erpSettingsTabs(() => false, all)).toEqual([]);
+    });
+    await step('页签的地址', () => {
+      expect(erpSettingsPath('purchase')).toBe('/erp/settings/purchase');
+      for (const t of erpSettingsTabs(() => true, all)) expect(t.hint.length).toBeGreaterThan(4);
+    });
   });
 });

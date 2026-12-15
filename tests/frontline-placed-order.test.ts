@@ -2,6 +2,7 @@
 // 8.3.46 起等叫 / 加急 / 打包随下单一起发（sentFlags），下单以后不再补标（不再调 /api/dining/items/flags）。
 // 新版点单、吧台共用 src/client/features/frontline/placedOrder.ts。
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { test } from './steps';
 import type { DiningReceipt, DiningReceiptOrder, PendingDish } from '../src/shared/dining';
 
 const { post } = vi.hoisted(() => ({ post: vi.fn<(url: string, body: unknown) => Promise<unknown>>() }));
@@ -64,35 +65,35 @@ describe('认出这一次下的出品单', () => {
     expect((await own.mains()).map((p) => p.id)).toEqual([11]);
   });
 
-  it('别的终端同时下了别的饮品：按主菜的组成认出自己这一单（加料不算）', async () => {
-    const pending = async () => [dish(21, 3, 8), dish(22, 4, 7), dish(23, 5, 99, 1, 4)];
-    const own = found(
-      await ownOrder(receipt([OLD, order('K2', [3]), order('K3', [4, 5], 13)]), before, pending, [
-        { dishId: 7, quantity: 1, hold: true },
-        { dishId: 99, quantity: 1, addonOf: 'cup' },
-      ]),
-    );
-    expect(own.order.orderNo).toBe('K3');
-    expect((await own.mains()).map((p) => p.id)).toEqual([22]);
-  });
-
-  it('两台同时下了一模一样的：分不出，交回原因（不猜）', async () => {
-    const pending = async () => [dish(31, 6, 7), dish(32, 7, 7)];
-    expect(await ownOrder(receipt([OLD, order('K2', [6]), order('K3', [7])]), before, pending, [{ dishId: 7, quantity: 1 }])).toEqual({ why: 'ambiguous' });
-  });
-
-  it('一张都没多出来：交回原因', async () => {
-    expect(await ownOrder(receipt([OLD]), before, async () => [], [{ dishId: 7, quantity: 1 }])).toEqual({ why: 'none' });
+  test('并发下单和出品单缺失时的归属', async ({ step }) => {
+    await step('别的终端同时下了别的饮品：按主菜的组成认出自己这一单（加料不算）', async () => {
+      const pending = async () => [dish(21, 3, 8), dish(22, 4, 7), dish(23, 5, 99, 1, 4)];
+      const own = found(
+        await ownOrder(receipt([OLD, order('K2', [3]), order('K3', [4, 5], 13)]), before, pending, [
+          { dishId: 7, quantity: 1, hold: true },
+          { dishId: 99, quantity: 1, addonOf: 'cup' },
+        ]),
+      );
+      expect(own.order.orderNo).toBe('K3');
+      expect((await own.mains()).map((p) => p.id)).toEqual([22]);
+    });
+    await step('两台同时下了一模一样的：分不出，交回原因（不猜）', async () => {
+      const pending = async () => [dish(31, 6, 7), dish(32, 7, 7)];
+      expect(await ownOrder(receipt([OLD, order('K2', [6]), order('K3', [7])]), before, pending, [{ dishId: 7, quantity: 1 }])).toEqual({ why: 'ambiguous' });
+    });
+    await step('一张都没多出来：交回原因', async () => {
+      expect(await ownOrder(receipt([OLD]), before, async () => [], [{ dishId: 7, quantity: 1 }])).toEqual({ why: 'none' });
+    });
   });
 });
 
-describe('标记随下单一起发', () => {
-  it('只带标了的；加料不带（服务端让它跟着主菜）', () => {
+test('标记随下单一起发', async ({ step }) => {
+  await step('只带标了的；加料不带（服务端让它跟着主菜）', () => {
     expect(sentFlags({ dishId: 7, quantity: 1, hold: true, urgent: false })).toEqual({ hold: true });
     expect(sentFlags({ dishId: 7, quantity: 1 })).toEqual({});
     expect(sentFlags({ dishId: 8, quantity: 1, addonOf: 'k1', takeaway: true })).toEqual({});
   });
-  it('给店员看的一句按份数数，加料不算', () => {
+  await step('给店员看的一句按份数数，加料不算', () => {
     expect(
       marksText(
         [

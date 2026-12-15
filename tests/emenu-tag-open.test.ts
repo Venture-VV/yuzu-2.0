@@ -9,6 +9,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import type { DiningZonesAdmin } from '../src/shared/dining';
 import { MEAL_PERIOD_KEYS } from '../src/shared/dining-meals';
 import type { EmenuAdmin } from '../src/shared/emenu';
@@ -106,8 +107,8 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx?.close());
 
-describe('开台（MU6、MU18）', () => {
-  it('收费区：手牌开台，连着手牌、看板写手牌号；同一编号原样重提拿回原台，换内容拒绝', async () => {
+test('开台（MU6、MU18）', async ({ step }) => {
+  await step('收费区：手牌开台，连着手牌、看板写手牌号；同一编号原样重提拿回原台，换内容拒绝', async () => {
     const key = randomUUID();
     const r = await open('A1', { tag: 'T001', key });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
@@ -120,12 +121,12 @@ describe('开台（MU6、MU18）', () => {
     expect((await open('A1', { tag: 'T001', key, guests: 5 })).status).toBe(409);
     expect((await ctx.sql`SELECT count(*)::int AS n FROM table_sessions WHERE table_id = ${table.A1!}`)[0]!.n).toBe(1);
   });
-  it('桌已开台 TABLE_TAKEN；同一张手牌在别的桌开着 TAG_SEATED；收费区不带手牌 TAG_REQUIRED', async () => {
+  await step('桌已开台 TABLE_TAKEN；同一张手牌在别的桌开着 TAG_SEATED；收费区不带手牌 TAG_REQUIRED', async () => {
     expect(code(await open('A1', { tag: 'T002' }))).toBe('TABLE_TAKEN');
     expect(code(await open('A2', { tag: 'T001' }))).toBe('TAG_SEATED');
     expect(code(await open('A2'))).toBe('TAG_REQUIRED');
   });
-  it('自助餐区：照旧开自助桌、不带手牌', async () => {
+  await step('自助餐区：照旧开自助桌、不带手牌', async () => {
     const r = await open('Z1');
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     expect(r.body).toMatchObject({ buffet: true, tag: null });
@@ -146,8 +147,8 @@ describe('并发', () => {
   });
 });
 
-describe('点菜、收银（MU6）', () => {
-  it('平板下的单记在手牌上，桌台账单不记菜；收银那边不能点菜、结账、转挂账，选桌页是用餐中（手牌只露末两位）', async () => {
+test('点菜、收银（MU6）', async ({ step }) => {
+  await step('平板下的单记在手牌上，桌台账单不记菜；收银那边不能点菜、结账、转挂账，选桌页是用餐中（手牌只露末两位）', async () => {
     expect((await tagOrder('A1', 'T001')).status).toBe(200);
     const s = await sessionOf('A1');
     expect((await ctx.sql`SELECT line_count FROM bills WHERE id = ${s.billId}`)[0]!.lineCount).toBe(0);
@@ -159,15 +160,15 @@ describe('点菜、收银（MU6）', () => {
     const b = await board();
     expect(b.A1).toMatchObject({ state: 'dining', tags: ['··01'], guests: 3, orders: 1, tablet: true });
   });
-  it('接着点：给的是开台连着的那张手牌', async () => {
+  await step('接着点：给的是开台连着的那张手牌', async () => {
     const r = await api(ctx.app, pad, 'POST', `/api/emenu/tables/${table.A1}/resume`, { pin });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     expect(r.body).toMatchObject({ tableName: 'A1', buffet: false, guests: 3, tags: [{ visitId: visit.T001, code: 'T001' }] });
   });
 });
 
-describe('清台、待清台（MU21）', () => {
-  it('手牌结账离店以后：选桌页待清台、不能接着点', async () => {
+test('清台、待清台（MU21）', async ({ step }) => {
+  await step('手牌结账离店以后：选桌页待清台、不能接着点', async () => {
     expect((await open('A2', { tag: 'T002' })).status).toBe(200);
     const preview = (await api(ctx.app, ctx.clerk, 'GET', `/api/frontdesk/checkout-preview?ids=${visit.T002}`)).body;
     const paid = await api(ctx.app, ctx.clerk, 'POST', '/api/frontdesk/checkouts', {
@@ -180,7 +181,7 @@ describe('清台、待清台（MU21）', () => {
     expect((await board()).A2).toMatchObject({ state: 'dirty', tablet: true, sessionId: (await sessionOf('A2')).id });
     expect(code(await api(ctx.app, pad, 'POST', `/api/emenu/tables/${table.A2}/resume`, { pin }))).toBe('TABLE_NOT_DINING');
   });
-  it('清台要点单密码；清了撤掉这次开台（桌台账单一起撤），桌空出来能再开；原样重提先查回，不再核对密码', async () => {
+  await step('清台要点单密码；清了撤掉这次开台（桌台账单一起撤），桌空出来能再开；原样重提先查回，不再核对密码', async () => {
     expect((await clear('A2', { pin: pin === '000000' ? '111111' : '000000' })).status).toBe(403);
     const key = randomUUID();
     const r = await clear('A2', { key });
@@ -199,7 +200,7 @@ describe('清台、待清台（MU21）', () => {
     expect(code(stale)).toBe('TABLE_CHANGED');
     expect((await sessionOf('A2')).status).toBe('open');
   });
-  it('收银桌台看板的「撤台」也能撤手牌开台（账单是空的；不是自己登记的要店主）', async () => {
+  await step('收银桌台看板的「撤台」也能撤手牌开台（账单是空的；不是自己登记的要店主）', async () => {
     const s = await sessionOf('A1');
     const r = await api(ctx.app, ctx.owner, 'POST', `/api/dining/tables/sessions/${s.id}/cancel`, { reason: '客人换桌了' });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
@@ -207,10 +208,10 @@ describe('清台、待清台（MU21）', () => {
   });
 });
 
-describe('改人数、换手牌（MU20）', () => {
+test('改人数、换手牌（MU20）', async ({ step }) => {
   const edit = async (name: string, body: Record<string, unknown>, o: { key?: string; pin?: string } = {}) =>
     api(ctx.app, pad, 'POST', `/api/emenu/tables/${table[name]}/edit`, { clientKey: o.key ?? randomUUID(), pin: o.pin ?? pin, sessionId: (await sessionOf(name)).id, ...body });
-  it('改人数：服务员点单密码；同一编号原样重提先查回', async () => {
+  await step('改人数：服务员点单密码；同一编号原样重提先查回', async () => {
     for (const tag of ['T004', 'T005', 'T006']) {
       const r = await api(ctx.app, ctx.clerk, 'POST', '/api/frontdesk/checkins', { clientKey: randomUUID(), guests: [{ tagCode: tag, zone: 'male' }] });
       expect(r.status, JSON.stringify(r.body)).toBe(201);
@@ -226,7 +227,7 @@ describe('改人数、换手牌（MU20）', () => {
     expect((await edit('B1', { guests: 4 }, { key, pin: wrong })).status).toBe(200);
     expect((await sessionOf('B1')).visitId).toBe(visit.T004);
   });
-  it('换手牌：下第一单之前能换（看板写新手牌）；下过单 TAG_LOCKED；换成在别的桌开着的手牌 TAG_SEATED', async () => {
+  await step('换手牌：下第一单之前能换（看板写新手牌）；下过单 TAG_LOCKED；换成在别的桌开着的手牌 TAG_SEATED', async () => {
     const r = await edit('B1', { visitId: visit.T005, tagCode: 'T005' });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     expect(await sessionOf('B1')).toMatchObject({ visitId: visit.T005, guestLabel: '手牌 T005' });
@@ -237,11 +238,11 @@ describe('改人数、换手牌（MU20）', () => {
     // 下过单照样能改人数
     expect((await edit('B1', { guests: 5 })).body).toMatchObject({ guests: 5, tag: { code: 'T005' } });
   });
-  it('#643 审查 P1：换了手牌以后，拿换下来那张牌在这张桌下单拒绝（TABLE_TAG_CHANGED）', async () => {
+  await step('#643 审查 P1：换了手牌以后，拿换下来那张牌在这张桌下单拒绝（TABLE_TAG_CHANGED）', async () => {
     // B1 现在连着 T005（上一条换过来的）；T004 是换下来的那张
     expect(code(await tagOrder('B1', 'T004'))).toBe('TABLE_TAG_CHANGED');
   });
-  it('#643 审查 P1：换手牌与原来那张牌的第一单同时来，只成一样（原来那张牌的来访锁排队）', async () => {
+  await step('#643 审查 P1：换手牌与原来那张牌的第一单同时来，只成一样（原来那张牌的来访锁排队）', async () => {
     for (const tag of ['T007', 'T008']) {
       const r = await api(ctx.app, ctx.clerk, 'POST', '/api/frontdesk/checkins', { clientKey: randomUUID(), guests: [{ tagCode: tag, zone: 'male' }] });
       expect(r.status, JSON.stringify(r.body)).toBe(201);
@@ -267,7 +268,7 @@ describe('改人数、换手牌（MU20）', () => {
     if (e.status === 200) expect(code(o)).toBe('TABLE_TAG_CHANGED');
     else expect(code(e)).toBe('TAG_LOCKED');
   });
-  it('拿上一拨客人那次开台的编号来改：拒绝（TABLE_CHANGED）', async () => {
+  await step('拿上一拨客人那次开台的编号来改：拒绝（TABLE_CHANGED）', async () => {
     const old = (await sessionOf('B1')).id;
     expect((await clear('B1')).status).toBe(200);
     expect((await open('B1', { tag: 'T006' })).status).toBe(200);

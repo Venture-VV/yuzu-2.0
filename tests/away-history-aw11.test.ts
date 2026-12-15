@@ -3,7 +3,8 @@
 // 拦什么：记录漏掉已经回来、结了账的那几把；把别的营业日的混进来；没有「查看历史营业日」的看到前几天；导出和页面对不上。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import type { AwayHistory } from '../src/shared/away-lock';
 import type { CheckoutPreview } from '../src/shared/checkout';
 import type { VisitDetail } from '../src/shared/frontdesk';
@@ -38,13 +39,13 @@ afterAll(async () => {
   await ctx?.close();
 });
 
-describe('AW11 外出记录', () => {
+test('AW11 外出记录', async ({ step }) => {
   let today = '';
   let back = { id: 0, tagCode: '' };
   let still = { id: 0, tagCode: '' };
   let paid = { id: 0, tagCode: '' };
 
-  it('本营业日：锁过的都在（回来解锁、结账时解锁、还锁着），先锁的在前；时刻、经办人、预付、放哪、怎么结束的都对', async () => {
+  await step('本营业日：锁过的都在（回来解锁、结账时解锁、还锁着），先锁的在前；时刻、经办人、预付、放哪、怎么结束的都对', async () => {
     // 回来解锁：收了预付，放前台抽屉 1
     back = await enter();
     expect((await post(back.id)).status).toBe(200);
@@ -87,8 +88,7 @@ describe('AW11 外出记录', () => {
     expect(live).not.toContain(back.id);
     expect(live).not.toContain(paid.id);
   });
-
-  it('别的营业日：店员（没有「查看历史营业日」）被拒；店主能查，前一天没有锁过就是空的；日期写错 400；要登录', async () => {
+  await step('别的营业日：店员（没有「查看历史营业日」）被拒；店主能查，前一天没有锁过就是空的；日期写错 400；要登录', async () => {
     const before = dayBefore(today);
     const denied = await history(ctx.clerk, before);
     expect(denied.status).toBe(403);
@@ -100,8 +100,7 @@ describe('AW11 外出记录', () => {
     expect((await history(ctx.owner, '2026-13-40x')).status).toBe(400);
     expect((await api(ctx.app, null, 'GET', '/api/frontdesk/away-locks/history')).status).toBe(401);
   });
-
-  it('导出：一把锁一行，和页面同一份数；金额写元，时长写分钟，怎么结束的写中文', async () => {
+  await step('导出：一把锁一行，和页面同一份数；金额写元，时长写分钟，怎么结束的写中文', async () => {
     const page = (await history(ctx.clerk)).body;
     const res = await ctx.app.inject({ method: 'GET', url: `/api/frontdesk/away-locks/history.csv?date=${today}`, headers: { cookie: ctx.clerk } });
     expect(res.statusCode).toBe(200);

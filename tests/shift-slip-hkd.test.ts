@@ -1,7 +1,8 @@
 // 8.2.30 港元现金的交班表打到小票机（Codex 审查 e7132c4）：应有现金扣掉港元折的人民币，要在单据上列出来，
 // 交班后再列应有港元、实点港元与港元长短款——与浏览器打印的交班表同一份，打出来的数加得起来。不要数据库。
 
-import { describe, expect, it } from 'vitest';
+import { expect } from 'vitest';
+import { test } from './steps';
 import type { ShiftRecord, ShiftSummary } from '../src/shared/checkout';
 import { decodePrintedText } from '../src/server/devices/escpos';
 import { buildShiftSlip } from '../src/server/devices/slips';
@@ -47,8 +48,8 @@ const base: ShiftRecord = {
 
 const flat = (s: string) => s.replace(/\s+/g, ' ');
 
-describe('交班表（小票机）的港元', () => {
-  it('列出扣掉的港元折人民币，交班后列应有港元、实点港元与港元短款', () => {
+test('交班表（小票机）的港元', async ({ step }) => {
+  await step('列出扣掉的港元折人民币，交班后列应有港元、实点港元与港元短款', () => {
     const text = flat(decodePrintedText(buildShiftSlip(base, meta)));
     // 小票机字库把 ¥、− 换成全角
     expect(text).toContain('收港元折的人民币（港元另点） ￥552.00');
@@ -57,8 +58,7 @@ describe('交班表（小票机）的港元', () => {
     expect(text).toContain('港元实点 HK$590.00');
     expect(text).toContain('港元短款 HK$10.00');
   });
-
-  it('港元点得对不列长短款；没收过港元的班次不列港元', () => {
+  await step('港元点得对不列长短款；没收过港元的班次不列港元', () => {
     expect(flat(decodePrintedText(buildShiftSlip({ ...base, countedHkd: 60_000 }, meta)))).not.toMatch(/港元(长|短)款/);
     const { hkd: _hkd, ...rest } = summary;
     const plain = flat(

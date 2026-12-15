@@ -6,6 +6,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { todayIn } from '../src/server/lib/dates';
 import { act, newDoc, okShot, setupPeople, yuan, type People } from './govflow-helpers';
 import { api, setup, type TestContext } from './helpers';
@@ -61,8 +62,8 @@ afterAll(async () => {
   await ctx.sql.end();
 });
 
-describe('必测反例 15：换户不能沿用旧授权', () => {
-  it('紧急特批付款：换收款账户后出纳不能付；经办人发起重新授权，部门负责人 → 财总 → CFO 都同意后才按新账户付', async () => {
+test('必测反例 15：换户不能沿用旧授权', async ({ step }) => {
+  await step('紧急特批付款：换收款账户后出纳不能付；经办人发起重新授权，部门负责人 → 财总 → CFO 都同意后才按新账户付', async () => {
     const sp = await special({});
     expect(sp.status, JSON.stringify(sp.body)).toBe(200);
     const r = await pay({ payeeName: '合成抢修队', payeeAccount: '6222777788880001', specialId: sp.body.id, amountCents: yuan(5_000), acceptanceBasis: '' });
@@ -91,8 +92,7 @@ describe('必测反例 15：换户不能沿用旧授权', () => {
     expect(ok.status, JSON.stringify(ok.body)).toBe(200);
     expect(ok.body).toMatchObject({ paidCents: yuan(5_000), authStale: null, reauth: { status: 'approved' } });
   });
-
-  it('付款发起人本人是特批确认人的不收（本人不得特批）；关联事项的发起人也不能当确认人', async () => {
+  await step('付款发起人本人是特批确认人的不收（本人不得特批）；关联事项的发起人也不能当确认人', async () => {
     const sp = await special({}, c('gf_clerk'));
     const self = await pay({ payeeName: '合成抢修队', payeeAccount: '6222777788880001', specialId: sp.body.id, amountCents: yuan(100), acceptanceBasis: '' }, c('gf_cfo'));
     expect(self.body.error.code).toBe('GF_SPECIAL_SELF');
@@ -163,8 +163,8 @@ describe('必测反例 33：待批特批不挤占普通额度', () => {
   });
 });
 
-describe('授权按主体、部门、岗位、期限解析', () => {
-  it('只管某个部门的授权：别的部门的单不算；部门对得上的才能审', async () => {
+test('授权按主体、部门、岗位、期限解析', async ({ step }) => {
+  await step('只管某个部门的授权：别的部门的单不算；部门对得上的才能审', async () => {
     const d = await dept();
     // 给这个部门单独授一位业态总经理（知会角色）：只在这个部门的单上出现
     const scoped = await addRole({ role: 'business_gm', staffId: p.ids.gf_clerk2, scopeDepartmentId: d });
@@ -188,8 +188,7 @@ describe('授权按主体、部门、岗位、期限解析', () => {
     expect(gm(inDept)).toEqual(expect.arrayContaining(['合成经办二', '合成业态总经理']));
     expect(gm(outDept)).toEqual(['合成业态总经理']);
   });
-
-  it('到期、没到开始日、换了岗位的授权不算：唯一的审批人不算了就拦着提交（GF_NO_APPROVER），不拿店主顶替', async () => {
+  await step('到期、没到开始日、换了岗位的授权不算：唯一的审批人不算了就拦着提交（GF_NO_APPROVER），不拿店主顶替', async () => {
     const d = await dept();
     // 把财总换成只在这个部门、昨天就到期的一位：先撤掉全公司的财总
     const list = (await api(ctx.app, ctx.owner, 'GET', '/api/gf/roles')).body as { id: number; role: string; staffId: number }[];
@@ -226,8 +225,7 @@ describe('授权按主体、部门、岗位、期限解析', () => {
       await addRole({ role: 'finance_chief', staffId: p.ids.gf_chief });
     }
   });
-
-  it('有效期写反了拒绝', async () => {
+  await step('有效期写反了拒绝', async () => {
     const r = await addRole({ role: 'legal', staffId: p.ids.gf_clerk2, validFrom: shift(today(), 3), validUntil: shift(today(), 1) });
     expect(r.status).toBe(400);
   });
@@ -267,11 +265,11 @@ async function approveAll(id: number) {
   throw new Error('审批走不完');
 }
 
-describe('审查第 1 轮补的回归（重新授权的边界）', () => {
+test('审查第 1 轮补的回归（重新授权的边界）', async ({ step }) => {
   const manual = (account: string, invoiceNo: string, cookie = c('gf_clerk')) =>
     pay({ payeeName: '合成手填收款方', payeeAccount: account, amountCents: yuan(1000), invoiceNo, acceptanceBasis: '验收单 YS-9' }, cookie);
 
-  it('手填收款方的已批单在页面上能发起换户；付过一部分以后不能撤回；重新授权被驳回，原单照旧占着发票号，还能再发起', async () => {
+  await step('手填收款方的已批单在页面上能发起换户；付过一部分以后不能撤回；重新授权被驳回，原单照旧占着发票号，还能再发起', async () => {
     const inv = `FP-${randomUUID().slice(0, 6)}`;
     const r = await manual('6222555566660001', inv);
     expect(r.status, JSON.stringify(r.body)).toBe(200);
@@ -294,8 +292,7 @@ describe('审查第 1 轮补的回归（重新授权的边界）', () => {
     const again = await api(ctx.app, c('gf_clerk'), 'POST', `/api/gf/payments/${r.body.docId}/reauthorize`, { reason: '核对后的新账户', payeeAccount: '6222555566660003' });
     expect(again.status, JSON.stringify(again.body)).toBe(200);
   });
-
-  it('没付过款的单重新授权被驳回：页面上能撤回，撤回以后放掉占用', async () => {
+  await step('没付过款的单重新授权被驳回：页面上能撤回，撤回以后放掉占用', async () => {
     const inv = `FP-${randomUUID().slice(0, 6)}`;
     const r = await manual('6222555566664001', inv);
     await approveAll(r.body.docId);
@@ -307,8 +304,7 @@ describe('审查第 1 轮补的回归（重新授权的边界）', () => {
     // 撤回以后发票号放开
     expect((await manual('6222555566664001', inv)).status).toBe(200);
   });
-
-  it('重新授权在审期间：待批的新账户上同一发票号不能再申请，也不能给这张单补上新账户已用的发票号', async () => {
+  await step('重新授权在审期间：待批的新账户上同一发票号不能再申请，也不能给这张单补上新账户已用的发票号', async () => {
     const inv = `FP-${randomUUID().slice(0, 6)}`;
     // 新账户上已经有一笔用了这张发票的
     const other = await manual('6222555566665002', inv);
@@ -325,8 +321,7 @@ describe('审查第 1 轮补的回归（重新授权的边界）', () => {
     expect((await api(ctx.app, c('gf_clerk'), 'POST', `/api/gf/payments/${r.body.docId}/invoice`, { invoiceNo: inv2 })).status).toBe(200);
     expect((await manual('6222555566665002', inv2)).body.error.code).toBe('GF_DUPLICATE_PAYMENT');
   });
-
-  it('财务审核人代发起重新授权：付款发起人本人（CFO）照样回避，不能自己批自己的换户', async () => {
+  await step('财务审核人代发起重新授权：付款发起人本人（CFO）照样回避，不能自己批自己的换户', async () => {
     const r = await manual('6222555566661001', '', c('gf_cfo'));
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     const done = await approveAll(r.body.docId);
@@ -338,8 +333,7 @@ describe('审查第 1 轮补的回归（重新授权的边界）', () => {
     const self = await act(ctx, c('gf_cfo'), r.body.docId, 3);
     expect(self.status).toBe(403);
   });
-
-  it('付款设了自己的流程：重新授权退回以后再提交，照旧是部门负责人 → 财总 → CFO', async () => {
+  await step('付款设了自己的流程：重新授权退回以后再提交，照旧是部门负责人 → 财总 → CFO', async () => {
     const saved = await api(ctx.app, ctx.owner, 'PUT', '/api/gf/config/flows/payment', { nodes: [{ kind: 'role', role: 'finance_reviewer', stage: 'final' }], ccRoles: [], note: '测试' });
     expect(saved.status, JSON.stringify(saved.body)).toBe(200);
     try {
@@ -356,8 +350,7 @@ describe('审查第 1 轮补的回归（重新授权的边界）', () => {
       await api(ctx.app, ctx.owner, 'POST', '/api/gf/config/flows/payment/clear', {});
     }
   });
-
-  it('只管某个部门的出纳：别的部门的付款不能登记，也不算全局角色', async () => {
+  await step('只管某个部门的出纳：别的部门的付款不能登记，也不算全局角色', async () => {
     const d = await dept();
     const scoped = await addRole({ role: 'cashier', staffId: p.ids.gf_clerk2, scopeDepartmentId: d });
     expect(scoped.status, JSON.stringify(scoped.body)).toBe(200);

@@ -4,6 +4,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import type { DispatchBoard, DispatchDetail } from '../src/shared/dispatch';
 import type { PurchaseRequest } from '../src/shared/requests';
 import { todayIn } from '../src/server/lib/dates';
@@ -94,11 +95,11 @@ beforeAll(async () => {
 }, 120_000);
 afterAll(async () => ctx.close());
 
-describe('分批发配：毛巾 100 条，先发 60，到货 40 再补发', () => {
+test('分批发配：毛巾 100 条，先发 60，到货 40 再补发', async ({ step }) => {
   let lineId: number;
   let requestId: number;
 
-  it('核库先发 60：部分发配，留在未完成；剩下的转采购、到货以后变成可发配；补发 40 以后已完成、通知申请人', async () => {
+  await step('核库先发 60：部分发配，留在未完成；剩下的转采购、到货以后变成可发配；补发 40 以后已完成、通知申请人', async () => {
     const r = await submitTowels(100);
     lineId = r.lines[0]!.id;
     requestId = r.id;
@@ -155,8 +156,7 @@ describe('分批发配：毛巾 100 条，先发 60，到货 40 再补发', () =
     expect(note!.title).toContain('已经发齐');
     expect((await issue(lineId, q(1))).body.error.code).toBe('DISPATCH_DONE');
   });
-
-  it('时间筛选：今天、近一周、全部都查得到；页签计数；搜索按申请单号与部门', async () => {
+  await step('时间筛选：今天、近一周、全部都查得到；页签计数；搜索按申请单号与部门', async () => {
     for (const range of ['today', 'week', 'month', 'all']) expect(await rowOf(lineId, `tab=done&range=${range}`), range).toBeDefined();
     const b = await board('tab=done&q=客房布草');
     expect(b.rows.some((r) => r.lineId === lineId)).toBe(true);
@@ -164,8 +164,7 @@ describe('分批发配：毛巾 100 条，先发 60，到货 40 再补发', () =
     expect((await board('tab=done&q=不存在的部门')).rows).toEqual([]);
     expect((await board('tab=done&range=custom&from=2000-01-01&to=2000-01-02')).rows).toEqual([]);
   });
-
-  it('先申请先给：同一物料两个部门在等，总仓只够一张时先提交的可发配；领料单作废以后那一次不算', async () => {
+  await step('先申请先给：同一物料两个部门在等，总仓只够一张时先提交的可发配；领料单作废以后那一次不算', async () => {
     const a = await submitTowels(5);
     const b = await submitTowels(5);
     // 总仓现在 0：都转采购
@@ -194,7 +193,7 @@ describe('分批发配：毛巾 100 条，先发 60，到货 40 再补发', () =
   });
 });
 
-describe('Codex 审查修正', () => {
+test('Codex 审查修正', async ({ step }) => {
   // 用盘点把总仓结存调到某个数（初始库存只能录入一次）
   const setStock = async (target: number, material = towel) => {
     const d = await ok<{ doc: { id: number; status: string } }>(
@@ -214,7 +213,7 @@ describe('Codex 审查修正', () => {
   const drain = () => setStock(0);
   const openLine = async (lineId: number) => (await ok<{ id: number; issuedQtyMilli: number }[]>(api(ctx.app, buyer, 'GET', '/api/erp/requests/open-lines'))).find((l) => l.id === lineId);
 
-  it('补发也算已发配：转采购的缺口扣掉补发的；整行补发齐了的不再出现在待转采购里、也不能再转采购单', async () => {
+  await step('补发也算已发配：转采购的缺口扣掉补发的；整行补发齐了的不再出现在待转采购里、也不能再转采购单', async () => {
     await drain();
     const r = await submitTowels(10);
     const lineId = r.lines[0]!.id;
@@ -237,8 +236,7 @@ describe('Codex 审查修正', () => {
     });
     expect(po.status, JSON.stringify(po.body)).toBeGreaterThanOrEqual(400);
   });
-
-  it('还没审核通过的单不占可发量：先提交的还在待审核，后提交、已审核的照样可发配', async () => {
+  await step('还没审核通过的单不占可发量：先提交的还在待审核，后提交、已审核的照样可发配', async () => {
     // 另用一种物料：前面几个用例还有在等毛巾的已审核行，会先分走
     const soap = (
       await ok<{ id: number }>(
