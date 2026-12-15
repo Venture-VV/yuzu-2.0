@@ -59,7 +59,9 @@
 - 服务端：`kitchenPrintAlerts`（`src/server/modules/kitchen-print.ts`）多查设备编号和状态开始时间，没打过的单补该打到的那台的编号和名称。只读，不加迁移，`GET /api/kitchen` 的 `print` 多这几个字段。集成用例 `tests/kitchen-print.test.ts`。
 - 页面：`KitchenPrintBanner.tsx` 改成 `KitchenAttention.tsx`（按钮、弹窗、没打出来的单）。厨房出品页头（`KitchenDeskPage.tsx`）放按钮。后厨总览用 portal 画进餐饮页头（`DiningPage.tsx` 给 `OverviewTab` 留位置）。吧台页头（`BarDeskPage.tsx`）删链接。浏览器用例 `e2e/kitchen-attention.spec.ts`、`e2e/frontline-bar.spec.ts`。
 
-## 6. 没做、待确认
+## 6. 没做（店主确认照默认）
+
+店主 2026-12-15 回「按照默认的来就好」：下面三条照现在的做法，不做。
 
 - 出单机恢复后不弹提示，按钮自己变回普通样式（KA6）。
 - 弹窗里不放去后台「设备」的链接（KA7）：厨房的人多半没有后台权限；修打印机照旧找店长。
