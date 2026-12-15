@@ -2,6 +2,7 @@
 // 折扣写法、预计总价 = 成交价 × max(预计人数, 保底人数)、确认单写什么；门市价含服务费（店主 2026-12-13「团队套餐是一口价」）。
 
 import { describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { bookingQuote, confirmationSheet, dealPriceText, discountRateText, EMPTY_COVER_RULES, packageListCents, packageListText, type GroupQuotaLine } from '../src/shared/group-reception';
 
 const LINES: GroupQuotaLine[] = [
@@ -25,8 +26,8 @@ describe('折扣写法', () => {
   });
 });
 
-describe('预计总价（bookingQuote）', () => {
-  it('成交价 × max(预计人数, 保底人数)；最低 = 成交价 × 保底人数', () => {
+test('预计总价（bookingQuote）', async ({ step }) => {
+  await step('成交价 × max(预计人数, 保底人数)；最低 = 成交价 × 保底人数', () => {
     expect(bookingQuote({ dealPriceCents: 66000, minCount: 18, expectedCount: 20, rules })).toEqual({
       listCents: LIST,
       feeCents: 0,
@@ -43,14 +44,13 @@ describe('预计总价（bookingQuote）', () => {
     const noMin = bookingQuote({ dealPriceCents: 66000, minCount: null, expectedCount: 15, rules })!;
     expect([noMin.billedCount, noMin.estimateCents, noMin.minimumCents]).toEqual([15, 66000 * 15, null]);
   });
-
-  it('没选清单套餐、没有成交价的没有报价', () => {
+  await step('没选清单套餐、没有成交价的没有报价', () => {
     expect(bookingQuote({ dealPriceCents: null, minCount: null, expectedCount: 5, rules })).toBeNull();
     expect(bookingQuote({ dealPriceCents: 1000, minCount: null, expectedCount: 5, rules: EMPTY_COVER_RULES })).toBeNull();
   });
 });
 
-describe('确认单写什么（confirmationSheet）', () => {
+test('确认单写什么（confirmationSheet）', async ({ step }) => {
   const booking = {
     bookingNo: 'GB20261211001',
     businessDate: '2026-12-20',
@@ -68,7 +68,7 @@ describe('确认单写什么（confirmationSheet）', () => {
   };
   const o = { storeName: '柚子温泉', operatorName: '管家小李', generatedAt: '2026/12/11 19:30' };
 
-  it('套餐、每人门市价与成交价、人数与保底、预计与最低总价、附加优惠、结算说明（含服务费、没用完不退）', () => {
+  await step('套餐、每人门市价与成交价、人数与保底、预计与最低总价、附加优惠、结算说明（含服务费、没用完不退）', () => {
     const s = confirmationSheet(booking, o);
     const row = (label: string) => s.rows.find((r) => r.label === label)?.value;
     expect(s).toMatchObject({ storeName: '柚子温泉', title: '团队预订确认单', extras: ['包房 1 间，赠送', 'PS5 2 小时'], footer: '生成于 2026/12/11 19:30 · 经办 管家小李' });
@@ -84,8 +84,7 @@ describe('确认单写什么（confirmationSheet）', () => {
     expect(s.notes).toEqual(['按实到人数结算，不少于保底 18 人。', '套餐每人一份，价格已含服务费；没用完的部分不退。', '套餐外的消费按门市价另计。']);
     expect(s.rows.filter((r) => r.strong).map((r) => r.label)).toEqual(['每人成交价', '预计总价']);
   });
-
-  it('没设保底不写最低总价；没选套餐的只写按实际消费结算', () => {
+  await step('没设保底不写最低总价；没选套餐的只写按实际消费结算', () => {
     const noMin = confirmationSheet({ ...booking, minCount: null }, o);
     expect(noMin.rows.find((r) => r.label === '最低总价')).toBeUndefined();
     expect(noMin.notes[0]).toBe('按实到人数结算。');
@@ -95,8 +94,8 @@ describe('确认单写什么（confirmationSheet）', () => {
   });
 });
 
-describe('门市价含服务费（店主 2026-12-13：原价应该包含服务费，团队套餐是一口价）', () => {
-  it('门市价 = 清单合计 + 服务费（四舍五入到分）；不收服务费、升级前的服务端没给比例时就是清单合计', () => {
+test('门市价含服务费（店主 2026-12-13：原价应该包含服务费，团队套餐是一口价）', async ({ step }) => {
+  await step('门市价 = 清单合计 + 服务费（四舍五入到分）；不收服务费、升级前的服务端没给比例时就是清单合计', () => {
     expect(packageListCents(LIST, 1000)).toBe(104060);
     expect(packageListCents(LIST, 0)).toBe(LIST);
     expect(packageListCents(LIST, undefined)).toBe(LIST);
@@ -105,8 +104,7 @@ describe('门市价含服务费（店主 2026-12-13：原价应该包含服务�
     expect(packageListText(LIST, 1000)).toBe('清单合计 ¥946.00 + 服务费 10% ¥94.60');
     expect(packageListText(LIST, 0)).toBeNull();
   });
-
-  it('报价、确认单按含服务费的门市价算省多少、几折，门市价写明含服务费', () => {
+  await step('报价、确认单按含服务费的门市价算省多少、几折，门市价写明含服务费', () => {
     const q = bookingQuote({ dealPriceCents: 66000, minCount: null, expectedCount: 20, rules, serviceFeeBp: 1000 })!;
     expect(q).toMatchObject({ listCents: 104060, feeCents: 9460, saveCents: 38060, rateText: '6.3 折', estimateCents: 66000 * 20 });
     // 成交价定到含服务费的门市价：不打折

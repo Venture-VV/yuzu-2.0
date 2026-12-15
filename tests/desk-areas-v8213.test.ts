@@ -1,6 +1,7 @@
 // 8.2.27 发卡台区域状态（docs/V82227_DESK_UI.md）：空闲 / 正常 / 繁忙 / 已满与推荐顺序。纯函数，不要数据库。
 
 import { describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { areaStatuses, type AreaTag } from '../src/shared/desk-areas';
 
 const NOW = Date.parse('2026-11-27T12:00:00Z');
@@ -16,8 +17,8 @@ const tag = (code: string, visitMin: number | null, extra: Partial<AreaTag> = {}
   ...extra,
 });
 
-describe('区域状态', () => {
-  it('15 分钟内发了 3 张是繁忙、没发是空闲、没空牌是已满；推荐空闲里在店占比低的；VIP、停用的不算', () => {
+test('区域状态', async ({ step }) => {
+  await step('15 分钟内发了 3 张是繁忙、没发是空闲、没空牌是已满；推荐空闲里在店占比低的；VIP、停用的不算', () => {
     const tags = [
       // A 区：繁忙（最近发了 3 张）
       tag('A01', 1),
@@ -49,8 +50,7 @@ describe('区域状态', () => {
     ]);
     expect(s.find((x) => x.area === 'A')).toMatchObject({ total: 4, inStore: 3, free: 1, recent: 3 });
   });
-
-  it('男宾、女宾各推荐一个；全满的分区不推荐', () => {
+  await step('男宾、女宾各推荐一个；全满的分区不推荐', () => {
     const s = areaStatuses([tag('A01', null), tag('B01', 2, { zone: 'female' })], NOW);
     expect(s.filter((x) => x.recommended).map((x) => `${x.zone}${x.area}`)).toEqual(['maleA']);
   });

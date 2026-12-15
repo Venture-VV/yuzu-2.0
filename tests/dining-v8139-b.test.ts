@@ -7,6 +7,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { minuteOfDay } from '../src/shared/business-date';
 import { slotKey, type DiningMenu, type DiningReceipt, type KitchenItem } from '../src/shared/dining';
 import type { DiningSubtotals } from '../src/shared/dining-v8139';
@@ -60,8 +61,8 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx.close());
 
-describe('分时段自动沽清（R3）', () => {
-  it('不在售卖时段：菜单标停售，手牌点单整笔拒绝、写明几点卖；在时段里照常点', async () => {
+test('分时段自动沽清（R3）', async ({ step }) => {
+  await step('不在售卖时段：菜单标停售，手牌点单整笔拒绝、写明几点卖；在时段里照常点', async () => {
     const d = await dishOf('早茶虾饺');
     const w = laterWindow();
     const saved = await update(d, { saleWindows: [w] });
@@ -92,8 +93,7 @@ describe('分时段自动沽清（R3）', () => {
     // 清掉（空数组）就是全天卖
     expect((await update(await dishOf('早茶虾饺'), { saleWindows: [] })).body.dish.saleWindows).toEqual([]);
   });
-
-  it('桌台点单同样拒绝；时段写错了不让存', async () => {
+  await step('桌台点单同样拒绝；时段写错了不让存', async () => {
     const d = await dishOf('砂锅粥');
     expect((await update(d, { saleWindows: [laterWindow()] })).status).toBe(200);
     const t = await api(ctx.app, ctx.owner, 'POST', '/api/admin/dining/tables', { name: 'B1' });
@@ -139,10 +139,10 @@ describe('出品档口按时段切换', () => {
   });
 });
 
-describe('菜单小分类（R4）', () => {
+test('菜单小分类（R4）', async ({ step }) => {
   // 菜品 SKU 表第 3 批：小分类只由上传的菜品表定（docs/DISH_SKU_MATRIX.md 第 4.2 节），餐饮设置里的编辑删掉了；
   // 这里用 patchDiningRules 直接写名单，等同于上传了带新小分类的表。
-  it('默认名单照旧；名单里加了新的小分类就能把菜挪进去，名单里没有的拒绝', async () => {
+  await step('默认名单照旧；名单里加了新的小分类就能把菜挪进去，名单里没有的拒绝', async () => {
     const admin = (await api(ctx.app, ctx.owner, 'GET', '/api/admin/dining')).body;
     expect(admin.rules.outletGroups).toEqual({ restaurant: ['餐饮', '酒水'], water: ['手作饮料', '糖水', '调酒'] });
     const d = await dishOf('早茶虾饺');
@@ -153,8 +153,7 @@ describe('菜单小分类（R4）', () => {
     expect((await update(await dishOf('早茶虾饺'), { slot: 'restaurant:点心' })).status).toBe(200);
     expect((await menu()).dishes.find((x) => x.name === '早茶虾饺')).toMatchObject({ outlet: 'restaurant', group: '点心' });
   });
-
-  it('保存餐饮规则不动小分类：带着别的名单来也照旧（餐饮设置里的编辑删掉了）', async () => {
+  await step('保存餐饮规则不动小分类：带着别的名单来也照旧（餐饮设置里的编辑删掉了）', async () => {
     const before = (await api(ctx.app, ctx.owner, 'GET', '/api/admin/dining')).body.rules.outletGroups;
     const saved = await rules({ outletGroups: { restaurant: ['中餐', '烧腊', '餐饮', '酒水'], water: ['手作饮料', '糖水', '调酒'] } });
     expect(saved.status).toBe(200);

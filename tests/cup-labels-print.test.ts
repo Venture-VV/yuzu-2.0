@@ -5,7 +5,8 @@
 //   · 标签机离线时排队、恢复后补打；「本机打印」时拒绝。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import type { DeviceJob } from '../src/shared/devices';
 import type { PrintPrinter } from '../src/shared/print';
 import { decodePrintedText } from '../src/server/devices/escpos';
@@ -93,8 +94,8 @@ afterAll(async () => {
   await ctx?.close();
 });
 
-describe('杯贴打到标签机', () => {
-  it('能选的标签机带标签宽高与指令；小票机的列表里没有标签机', async () => {
+test('杯贴打到标签机', async ({ step }) => {
+  await step('能选的标签机带标签宽高与指令；小票机的列表里没有标签机', async () => {
     const labels = (await api(ctx.app, ctx.clerk, 'GET', '/api/print/printers?kind=label_printer')).body as PrintPrinter[];
     expect(labels).toEqual([
       expect.objectContaining({ code: 'LBL-SB-01', status: 'online', label: { widthMm: 50, heightMm: 30, language: 'escpos' } }),
@@ -105,8 +106,7 @@ describe('杯贴打到标签机', () => {
     expect(printers[0]).not.toHaveProperty('label');
     expect((await api(ctx.app, ctx.clerk, 'GET', '/api/print/printers?kind=locker')).status).toBe(400);
   });
-
-  it('ESC/POS 标签机：一杯一张、GS FF 走到下一张，不补走纸切纸；同一编号只打一张', async () => {
+  await step('ESC/POS 标签机：一杯一张、GS FF 走到下一张，不补走纸切纸；同一编号只打一张', async () => {
     const key = randomUUID();
     const r = await printDoc({ type: 'cup_labels', orderNo }, escId, ctx.clerk, key);
     expect(r.status, JSON.stringify(r.body)).toBe(200);
@@ -126,8 +126,7 @@ describe('杯贴打到标签机', () => {
     await waitForDeviceJobs();
     expect(escLabel.jobs).toHaveLength(1);
   });
-
-  it('TSPL 标签机：按登记的宽高（没填按 40 × 30）', async () => {
+  await step('TSPL 标签机：按登记的宽高（没填按 40 × 30）', async () => {
     const url = '/api/admin/dining/drinks/' + drinkId;
     const labelUrl = '/api/dining/cup-labels/' + orderNo;
     const draft = await api(ctx.app, ctx.owner, 'GET', url);
@@ -174,8 +173,7 @@ describe('杯贴打到标签机', () => {
     expect((await api(ctx.app, null, 'GET', publicUrl)).status).toBe(404);
     expect((await api(ctx.app, ctx.clerk, 'GET', labelUrl)).body.labels[0]).not.toHaveProperty('drinkUrl');
   });
-
-  it('按门店发布杯贴，草稿不影响出单、可以撤回和恢复', async () => {
+  await step('按门店发布杯贴，草稿不影响出单、可以撤回和恢复', async () => {
     const url = '/api/admin/print-design/compact';
     const layout = originalLayout('compact');
     const get = async () => (await api(ctx.app, ctx.clerk, 'GET', '/api/dining/cup-labels/' + orderNo)).body.prints?.compact;
@@ -205,7 +203,7 @@ describe('杯贴打到标签机', () => {
     expect((await api(ctx.app, ctx.owner, 'PUT', url, pending)).body).toEqual(cancelled.body);
     expect(await get()).toBeUndefined();
   });
-  it('杯贴不能打到小票机，别的单据不能打到标签机；没有这一单 404；要「打印单据到小票机」', async () => {
+  await step('杯贴不能打到小票机，别的单据不能打到标签机；没有这一单 404；要「打印单据到小票机」', async () => {
     const toReceipt = await printDoc({ type: 'cup_labels', orderNo }, receiptId);
     expect(toReceipt.status).toBe(422);
     expect(toReceipt.body.error).toMatchObject({ code: 'DEVICE_UNSUPPORTED', message: '杯贴只能打到标签打印机' });
@@ -217,8 +215,7 @@ describe('杯贴打到标签机', () => {
     expect((await printDoc({ type: 'cup_labels', orderNo }, escId, am)).status).toBe(403);
     expect((await api(ctx.app, ctx.clerk, 'GET', '/api/print/queue')).body).toEqual([]);
   });
-
-  it('标签机离线时排队，恢复后补打（照样不切纸）；「本机打印」时拒绝', async () => {
+  await step('标签机离线时排队，恢复后补打（照样不切纸）；「本机打印」时拒绝', async () => {
     await escLabel.stop();
     await checkDevicesOnce(ctx, new Date(Date.now() + 6_000));
     const r = await printDoc({ type: 'cup_labels', orderNo }, escId);

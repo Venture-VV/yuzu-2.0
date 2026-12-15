@@ -6,6 +6,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import type { DiningZonesAdmin } from '../src/shared/dining';
 import { DEFAULT_MEAL_PERIODS, MEAL_PERIOD_KEYS, type MealPeriodKey } from '../src/shared/dining-meals';
 import { minuteOfDay, type EmenuAdmin, type EmenuMenu } from '../src/shared/emenu';
@@ -104,8 +105,8 @@ describe('这一餐能选的菜单（MU10）', () => {
   });
 });
 
-describe('选桌页（MU12、MU19、MU24）', () => {
-  it('只列这份菜单所在位置的桌；空闲 / 用餐中（自助桌平板开的、手牌下过单的）/ 收银开的台', async () => {
+test('选桌页（MU12、MU19、MU24）', async ({ step }) => {
+  await step('只列这份菜单所在位置的桌；空闲 / 用餐中（自助桌平板开的、手牌下过单的）/ 收银开的台', async () => {
     const hall = (await adminMenus()).find((m) => m.name === '大厅这餐')!;
     const onlyHall = await tablesOf(hall.id);
     expect(onlyHall.status, JSON.stringify(onlyHall.body)).toBe(200);
@@ -126,7 +127,7 @@ describe('选桌页（MU12、MU19、MU24）', () => {
     expect(by.B1).toMatchObject({ state: 'free', tags: [], orders: 0 });
     expect(by['8号']!.group).toBe('其他');
   });
-  it('接着点用餐中的桌：服务员输点单密码才给这张桌的手牌（不管后台开没开点单密码）；收银开的台、空桌不给', async () => {
+  await step('接着点用餐中的桌：服务员输点单密码才给这张桌的手牌（不管后台开没开点单密码）；收银开的台、空桌不给', async () => {
     const resume = (name: string, pin?: string) => api(ctx.app, pad, 'POST', `/api/emenu/tables/${table[name]}/resume`, pin === undefined ? {} : { pin });
     expect((await resume('A1')).status).toBe(400);
     const pin = (await api(ctx.app, ctx.owner, 'POST', `/api/staff/${ctx.clerkId}/order-pin`)).body.pin as string;
@@ -139,21 +140,21 @@ describe('选桌页（MU12、MU19、MU24）', () => {
     expect(code(await resume('A2', pin))).toBe('TABLE_CASHIER_OPENED');
     expect(code(await resume('B1', pin))).toBe('TABLE_NOT_DINING');
   });
-  it('没选菜单 400；别家店的、不存在的菜单 404', async () => {
+  await step('没选菜单 400；别家店的、不存在的菜单 404', async () => {
     expect((await api(ctx.app, pad, 'GET', '/api/emenu/tables')).status).toBe(400);
     expect((await tablesOf(999999)).status).toBe(404);
     expect((await api(ctx.app, pad, 'GET', '/api/emenu/menu?menu=999999')).status).toBe(404);
   });
 });
 
-describe('带菜单下单（MU10）', () => {
-  it('平板读菜单带着这一餐；按选的菜单显示', async () => {
+test('带菜单下单（MU10）', async ({ step }) => {
+  await step('平板读菜单带着这一餐；按选的菜单显示', async () => {
     const m = await api<EmenuMenu>(ctx.app, pad, 'GET', `/api/emenu/menu?menu=${all.id}`);
     expect(m.status).toBe(200);
     expect(m.body.meal).toBe(mealAt(new Date()));
     expect(m.body.categories.map((c) => c.name)).toContain('热菜');
   });
-  it('菜单不管这一餐：拒绝（请服务员选这一餐的菜单）；停用的拒绝', async () => {
+  await step('菜单不管这一餐：拒绝（请服务员选这一餐的菜单）；停用的拒绝', async () => {
     const other = (await adminMenus()).find((m) => m.name === '别的餐')!;
     const r = await order({ table: 'B1', tag: 'T001', menuId: other.id });
     expect(code(r), JSON.stringify(r.body)).toBe('MENU_ENDED');
@@ -161,7 +162,7 @@ describe('带菜单下单（MU10）', () => {
     expect(code(await order({ table: 'B1', tag: 'T001', menuId: off.id }))).toBe('MENU_STOPPED');
     expect((await order({ table: 'B1', tag: 'T001', menuId: 999999 })).status).toBe(404);
   });
-  it('上一餐交给客人的桌：3 小时内照旧点完这一单；超过 3 小时的不收', async () => {
+  await step('上一餐交给客人的桌：3 小时内照旧点完这一单；超过 3 小时的不收', async () => {
     const now = new Date();
     const before = new Date(now.getTime() - 2 * 60 * 60 * 1000);
     const was = mealAt(before);
@@ -173,7 +174,7 @@ describe('带菜单下单（MU10）', () => {
     const old = new Date(now.getTime() - 4 * 60 * 60 * 1000).toISOString();
     expect(code(await order({ table: 'B1', tag: 'T001', menuId: last.id, menuSince: old }))).toBe('MENU_ENDED');
   });
-  it('旧平板不带菜单：照以前自动挑的那份（排在最前、管这一餐的）', async () => {
+  await step('旧平板不带菜单：照以前自动挑的那份（排在最前、管这一餐的）', async () => {
     const hall = (await adminMenus()).find((m) => m.name === '大厅这餐')!;
     expect((await api(ctx.app, ctx.owner, 'PUT', `/api/admin/emenu/menus/${hall.id}`, { ...hall, active: false })).status).toBe(200);
     const r = await order({ table: 'B1', tag: 'T001' });

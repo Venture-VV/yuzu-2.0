@@ -3,7 +3,8 @@
 // 权限（维护名册、钟房、上钟轮播任一项）；照片的上传、去重、去掉、按文件头认、审计与取图。全部是合成数据。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import type { TechnicianRankingView } from '../src/shared/technician-ranking';
 import { createStaff } from '../src/server/modules/staff';
 import { api, login, PASSWORD, setup, type TestContext } from './helpers';
@@ -98,8 +99,8 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx.close());
 
-describe('技师榜单接口（第一批）', () => {
-  it('三种状态与钟房一致，细分写在小字里；离职的不列；状态人数', async () => {
+test('技师榜单接口（第一批）', async ({ step }) => {
+  await step('三种状态与钟房一致，细分写在小字里；离职的不列；状态人数', async () => {
     const r = await ranking();
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     const by = new Map(r.body.techs.map((t) => [t.techNo, t]));
@@ -124,8 +125,7 @@ describe('技师榜单接口（第一批）', () => {
     // 综合榜：名次 1 起连续，在岗排位的在前
     expect(r.body.techs.map((t) => t.overallRank)).toEqual(r.body.techs.map((_, i) => i + 1));
   });
-
-  it('服务中：项目、开始时间、时长、已服务与剩余；待上钟没有倒计时；不带客人、手牌、房间', async () => {
+  await step('服务中：项目、开始时间、时长、已服务与剩余；待上钟没有倒计时；不带客人、手牌、房间', async () => {
     let r = await ranking();
     const s = r.body.techs.find((t) => t.techNo === '31')!.service!;
     expect(s).toMatchObject({ itemName: '足疗', phase: 'serving', minutes: 60 });
@@ -149,16 +149,14 @@ describe('技师榜单接口（第一批）', () => {
     expect(json).not.toContain('散客');
     expect(json).not.toContain('guest');
   });
-
-  it('工种标签来自名册的工种字典（字典的顺序），名册里用着、字典里删掉的接在后面', async () => {
+  await step('工种标签来自名册的工种字典（字典的顺序），名册里用着、字典里删掉的接在后面', async () => {
     let r = await ranking();
     expect(r.body.kinds).toEqual(['足浴', '按摩', 'SPA', '采耳', '其他']);
     expect((await api(ctx.app, ctx.owner, 'PUT', '/api/technician-admin/kinds', { kinds: ['按摩', '足浴', 'SPA', '其他'] })).status).toBe(200);
     r = await ranking();
     expect(r.body.kinds).toEqual(['按摩', '足浴', 'SPA', '其他', '采耳']);
   });
-
-  it('人气值：近 30 天已下钟的点钟钟数（按明细，轮钟上加的点钟也算）；轮钟、没下钟的不算；超过 30 天的不算', async () => {
+  await step('人气值：近 30 天已下钟的点钟钟数（按明细，轮钟上加的点钟也算）；轮钟、没下钟的不算；超过 30 天的不算', async () => {
     let r = await ranking();
     const pop = (no: string) => r.body.techs.find((t) => t.techNo === no)!.popularity;
     expect(pop('37')).toBe(1);
@@ -172,8 +170,7 @@ describe('技师榜单接口（第一批）', () => {
     r = await ranking();
     expect(pop('37')).toBe(1); // 第 29 天前（含今天共 30 天）还算
   });
-
-  it('刷新间隔：技师规则里改（10–300 秒，默认 30），榜单接口跟着给', async () => {
+  await step('刷新间隔：技师规则里改（10–300 秒，默认 30），榜单接口跟着给', async () => {
     expect((await ranking()).body.refreshSeconds).toBe(30);
     expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/technicians/rules', { rankingRefreshSeconds: 5 })).status).toBe(400);
     expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/technicians/rules', { rankingRefreshSeconds: 301 })).status).toBe(400);
@@ -185,14 +182,12 @@ describe('技师榜单接口（第一批）', () => {
     expect((await api(ctx.app, ctx.clerk, 'PUT', '/api/admin/technicians/rules', { rankingRefreshSeconds: 10 })).status).toBe(403);
     expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/technicians/rules', { rankingRefreshSeconds: 30 })).status).toBe(200);
   });
-
-  it('权限：维护名册、钟房能看；都没有的不行；没登录 401', async () => {
+  await step('权限：维护名册、钟房能看；都没有的不行；没登录 401', async () => {
     expect((await ranking(ctx.owner)).status).toBe(200);
     expect((await ranking(backoffice)).status).toBe(403);
     expect((await api(ctx.app, null, 'GET', '/api/technician-ranking')).status).toBe(401);
   });
-
-  it('照片：上传、同一张不重存、换、去掉；按文件头认；要维护名册权限；审计；取图带长期缓存，只给本店', async () => {
+  await step('照片：上传、同一张不重存、换、去掉；按文件头认；要维护名册权限；审计；取图带长期缓存，只给本店', async () => {
     expect((await photo('32', png(PNG, 0), ctx.clerk)).status).toBe(403);
     expect((await photo('32', { mime: 'image/jpeg', data: PNG.toString('base64'), version: 0 })).body).toMatchObject({ error: { code: 'IMAGE_INVALID' } });
     expect((await photo('32', { mime: 'image/png', data: Buffer.from('not an image at all, just text').toString('base64'), version: 0 })).status).toBe(422);

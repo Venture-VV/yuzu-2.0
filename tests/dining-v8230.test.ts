@@ -8,6 +8,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { api, mapItems, setup, type TestContext } from './helpers';
 
 let ctx: TestContext;
@@ -47,8 +48,8 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx.close());
 
-describe('等叫、起菜、加急、打包', () => {
-  it('等叫着厨房不能开始做、出餐；起菜以后照常；开始做了不能再等叫', async () => {
+test('等叫、起菜、加急、打包', async ({ step }) => {
+  await step('等叫着厨房不能开始做、出餐；起菜以后照常；开始做了不能再等叫', async () => {
     const p = await order(1);
     const h = await flags([p.id], { hold: true });
     expect(h.status, JSON.stringify(h.body)).toBe(200);
@@ -66,8 +67,7 @@ describe('等叫、起菜、加急、打包', () => {
     expect(again.status).toBe(409);
     expect(again.body.error.code).toBe('DISH_STARTED');
   });
-
-  it('桌台下单时一起标（8.3.46）：出品单上就有，不用补标', async () => {
+  await step('桌台下单时一起标（8.3.46）：出品单上就有，不用补标', async () => {
     const r = await api(ctx.app, ctx.clerk, 'POST', `/api/dining/tables/sessions/${session}/orders`, {
       clientKey: randomUUID(),
       lines: [
@@ -83,8 +83,7 @@ describe('等叫、起菜、加急、打包', () => {
     expect((await kitchen(a!.id, 'start')).body.error.code).toBe('DISH_HELD');
     expect((await flags([a!.id], { hold: false })).status).toBe(200);
   });
-
-  it('整单等叫、加急、打包；空的标记拒绝；没有点单权限的不能标', async () => {
+  await step('整单等叫、加急、打包；空的标记拒绝；没有点单权限的不能标', async () => {
     const a = await order(1);
     const b = await order(2);
     expect((await flags([a.id, b.id], { hold: true, urgent: true, takeaway: true })).status).toBe(200);
@@ -179,14 +178,13 @@ describe('分次上菜', () => {
   });
 });
 
-describe('待催与沽清一键恢复', () => {
-  it('桌台看板带最早一道还没出餐的下单时刻', async () => {
+test('待催与沽清一键恢复', async ({ step }) => {
+  await step('桌台看板带最早一道还没出餐的下单时刻', async () => {
     await order(1);
     const board = (await api(ctx.app, ctx.clerk, 'GET', '/api/dining/tables')).body;
     expect(board.tables.find((x: { id: number }) => x.id === table).session.oldestWaitingAt).not.toBeNull();
   });
-
-  it('全部恢复：今天的沽清、限量都取消', async () => {
+  await step('全部恢复：今天的沽清、限量都取消', async () => {
     expect((await api(ctx.app, ctx.owner, 'PUT', `/api/kitchen/limits/${dish}`, { remaining: 0 })).status).toBe(200);
     const r = await api(ctx.app, ctx.owner, 'POST', '/api/kitchen/limits/restore-all', {});
     expect(r.status, JSON.stringify(r.body)).toBe(200);
@@ -194,8 +192,7 @@ describe('待催与沽清一键恢复', () => {
     expect(r.body.board.dishes.find((d: { id: number }) => d.id === dish).remaining).toBeNull();
     expect((await api(ctx.app, ctx.owner, 'POST', '/api/kitchen/limits/restore-all', {})).body.restored).toBe(0);
   });
-
-  it('每道菜带今天最后一次改沽清：谁、几点、改成多少；一键恢复清掉的算一键恢复（8.3.46 沽1）', async () => {
+  await step('每道菜带今天最后一次改沽清：谁、几点、改成多少；一键恢复清掉的算一键恢复（8.3.46 沽1）', async () => {
     const dishOf = async () => (await api(ctx.app, ctx.clerk, 'GET', '/api/kitchen')).body.dishes.find((d: { id: number }) => d.id === dish);
     expect((await api(ctx.app, ctx.clerk, 'PUT', `/api/kitchen/limits/${dish}`, { remaining: 2 })).status).toBe(200);
     const set = (await dishOf()).limitChange;
@@ -215,8 +212,8 @@ describe('待催与沽清一键恢复', () => {
   });
 });
 
-describe('杯贴', () => {
-  it('一单一杯一张：品名、第几杯、桌号；没有这一单的 404', async () => {
+test('杯贴', async ({ step }) => {
+  await step('一单一杯一张：品名、第几杯、桌号；没有这一单的 404', async () => {
     const p = await order(2);
     const [k] = await ctx.sql<{ orderNo: string }[]>`SELECT order_no FROM kitchen_items WHERE id = ${p.id}`;
     const r = await api(ctx.app, ctx.clerk, 'GET', `/api/dining/cup-labels/${k!.orderNo}`);
@@ -228,8 +225,7 @@ describe('杯贴', () => {
     ]);
     expect((await api(ctx.app, ctx.clerk, 'GET', '/api/dining/cup-labels/NO-SUCH')).status).toBe(404);
   });
-
-  it('没设点单分类、按「水吧」档口默认归水吧的饮品也能打杯贴；厨房屏标成水吧（Codex 审查 e383bf9）', async () => {
+  await step('没设点单分类、按「水吧」档口默认归水吧的饮品也能打杯贴；厨房屏标成水吧（Codex 审查 e383bf9）', async () => {
     const st = await api(ctx.app, ctx.owner, 'POST', '/api/admin/dining/stations', { name: '二号水吧' });
     const bar = st.body.stations.find((s: { name: string }) => s.name === '二号水吧').id;
     const c = await api(ctx.app, ctx.owner, 'POST', '/api/items', { name: '柠檬茶', category: '餐饮', price: 2600 });
@@ -255,8 +251,7 @@ describe('杯贴', () => {
     const labels = (await api(ctx.app, ctx.clerk, 'GET', `/api/dining/cup-labels/${ticket.orderNo}`)).body;
     expect(labels).toMatchObject({ total: 1, labels: [{ name: '柠檬茶', seq: 1 }] });
   });
-
-  it('加料不单独算一杯，写进它那杯饮品的杯贴（桌台点单与前台点单两条路）', async () => {
+  await step('加料不单独算一杯，写进它那杯饮品的杯贴（桌台点单与前台点单两条路）', async () => {
     const st = await api(ctx.app, ctx.owner, 'POST', '/api/admin/dining/stations', { name: '饮品' });
     const bar = st.body.stations.find((s: { name: string }) => s.name === '饮品').id;
     const make = async (body: Record<string, unknown>) => {

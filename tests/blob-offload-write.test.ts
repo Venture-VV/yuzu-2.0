@@ -5,7 +5,8 @@ import { createHash } from 'node:crypto';
 import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect } from 'vitest';
+import { test } from './steps';
 import { newTrainingUploadKey, TRAINING_CHUNK_BYTES } from '../src/shared/training';
 import { createSql, type Sql } from '../src/server/db';
 import { migrate } from '../src/server/migrate';
@@ -117,173 +118,170 @@ describe('开关 write：新传的放库外（第 7.2 节第 3 步）', () => {
   let new1File: number;
   let oldFile: number;
 
-  it('开关 off 时传的照旧在库里；换成 write 要专用卷能用', async () => {
-    for (const [bytes, name, mime] of [
-      [old1, '旧 1.pdf', PDF],
-      [old2, '旧 2.pdf', PDF],
-      [oldSheet, '旧表.xlsx', XLSX],
-    ] as const) {
-      files.push({ ...(await upload(bytes, name, mime)), bytes });
-    }
-    oldFile = files[1]!.fileId;
-    for (const f of files) expect(await blobRow(sha(f.bytes))).toEqual({ storage: 'db', objectId: null });
-    await expect(setBlobOffloadMode(ctx.sql, null, 'write', ctx.ownerId)).rejects.toMatchObject({ code: 'BLOB_STORE_NOT_CONFIGURED' });
-    store.faults.unavailable = true;
-    await expect(mode('write')).rejects.toMatchObject({ code: 'BLOB_STORE_UNAVAILABLE' });
-    store.faults.unavailable = false;
-    expect(await mode('write')).toEqual({ before: 'off', after: 'write' });
+  test('写入开关、内容去重与重复提交', async ({ step }) => {
+    await step('开关 off 时传的照旧在库里；换成 write 要专用卷能用', async () => {
+      for (const [bytes, name, mime] of [
+        [old1, '旧 1.pdf', PDF],
+        [old2, '旧 2.pdf', PDF],
+        [oldSheet, '旧表.xlsx', XLSX],
+      ] as const) {
+        files.push({ ...(await upload(bytes, name, mime)), bytes });
+      }
+      oldFile = files[1]!.fileId;
+      for (const f of files) expect(await blobRow(sha(f.bytes))).toEqual({ storage: 'db', objectId: null });
+      await expect(setBlobOffloadMode(ctx.sql, null, 'write', ctx.ownerId)).rejects.toMatchObject({ code: 'BLOB_STORE_NOT_CONFIGURED' });
+      store.faults.unavailable = true;
+      await expect(mode('write')).rejects.toMatchObject({ code: 'BLOB_STORE_UNAVAILABLE' });
+      store.faults.unavailable = false;
+      expect(await mode('write')).toEqual({ before: 'off', after: 'write' });
+    });
+    await step('新传的在库外、库里只有登记（不放块）；暂存的块清掉；整份、Range 跨块、表格预览照旧', async () => {
+      const a = await upload(new1, '新 1.pdf');
+      new1File = a.fileId;
+      files.push({ ...a, bytes: new1 });
+      const h = sha(new1);
+      const row = await blobRow(h);
+      expect(row!.storage).toBe('external');
+      expect(row!.objectId).not.toBeNull();
+      expect(await dbChunks(h)).toBe(0);
+      expect(await objects(h)).toEqual([{ domain: 'training', status: 'stored', sizeBytes: new1.length }]);
+      expect(await onDisk(h)).toEqual({ size: new1.length });
+      expect(sha(await readFile(store.pathOf(blobKey('training', h))))).toBe(h);
+      const [left] = await ctx.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM training_upload_chunks`;
+      expect(left!.n).toBe(0);
+
+      const whole = await content(new1File);
+      expect(whole.statusCode).toBe(200);
+      expect(sha(whole.rawPayload)).toBe(h);
+      expect(whole.headers).toMatchObject({ 'content-type': PDF, 'accept-ranges': 'bytes', 'content-length': String(new1.length) });
+      const r = await content(new1File, { range: `bytes=${TRAINING_CHUNK_BYTES * 2 - 7}-${TRAINING_CHUNK_BYTES * 2 + 6}` });
+      expect(r.statusCode).toBe(206);
+      expect(r.headers['content-range']).toBe(`bytes ${TRAINING_CHUNK_BYTES * 2 - 7}-${TRAINING_CHUNK_BYTES * 2 + 6}/${new1.length}`);
+      expect(sha(r.rawPayload)).toBe(sha(new1.subarray(TRAINING_CHUNK_BYTES * 2 - 7, TRAINING_CHUNK_BYTES * 2 + 7)));
+
+      const s = await upload(newSheet, '新表.xlsx', XLSX);
+      files.push({ ...s, bytes: newSheet });
+      expect((await blobRow(sha(newSheet)))!.storage).toBe('external');
+      const sheet = await api(ctx.app, ctx.clerk, 'GET', `/api/training/files/${s.fileId}/sheet`);
+      expect(sheet.status, JSON.stringify(sheet.body)).toBe(200);
+      expect(JSON.stringify(sheet.body)).toContain('库外的合成题');
+      // 旧的照旧在库里
+      expect((await blobRow(sha(old2)))!.storage).toBe('db');
+      expect(await digestOf(oldFile)).toBe(sha(old2));
+    });
+    await step('同一内容在两个文件夹各传一次：一个对象、一行内容；库里已有的内容再传沿用库里的，不写库外', async () => {
+      const before = await contentRows();
+      const again = await upload(new1, '新 1 另一份.pdf', PDF, { folderId: other });
+      expect(again.fileId).not.toBe(new1File);
+      expect(await contentRows()).toBe(before);
+      expect(await objects(sha(new1))).toHaveLength(1);
+      expect(await digestOf(again.fileId)).toBe(sha(new1));
+
+      const dup = await upload(old1, '旧 1 另一份.pdf', PDF, { folderId: other });
+      expect(await blobRow(sha(old1))).toEqual({ storage: 'db', objectId: null });
+      expect(await onDisk(sha(old1))).toBeNull();
+      expect(await objects(sha(old1))).toEqual([]);
+      expect(await digestOf(dup.fileId)).toBe(sha(old1));
+    });
+    await step('同一次上传的完成重提照第一次；两个完成同时来也只登记一次、一个对象', async () => {
+      const s = await stage(new3, '新 3.pdf');
+      const [x, y] = await Promise.all([complete(s), complete(s)]);
+      const ok = [x, y].filter((r) => r.status === 200);
+      expect(ok.length).toBeGreaterThanOrEqual(1);
+      for (const r of [x, y]) if (r.status !== 200) expect(r.body.error.code).toBe('TRAINING_UPLOAD_COMPLETING');
+      const again = await complete(s);
+      expect(again.status).toBe(200);
+      expect(again.body).toEqual(ok[0]!.body);
+      files.push({ ...(again.body as { fileId: number; versionId: number }), bytes: new3 });
+      const [v] = await ctx.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM training_file_versions WHERE sha256 = ${sha(new3)}`;
+      expect(v!.n).toBe(1);
+      expect(await objects(sha(new3))).toHaveLength(1);
+      expect((await blobRow(sha(new3)))!.storage).toBe('external');
+    });
   });
 
-  it('新传的在库外、库里只有登记（不放块）；暂存的块清掉；整份、Range 跨块、表格预览照旧', async () => {
-    const a = await upload(new1, '新 1.pdf');
-    new1File = a.fileId;
-    files.push({ ...a, bytes: new1 });
-    const h = sha(new1);
-    const row = await blobRow(h);
-    expect(row!.storage).toBe('external');
-    expect(row!.objectId).not.toBeNull();
-    expect(await dbChunks(h)).toBe(0);
-    expect(await objects(h)).toEqual([{ domain: 'training', status: 'stored', sizeBytes: new1.length }]);
-    expect(await onDisk(h)).toEqual({ size: new1.length });
-    expect(sha(await readFile(store.pathOf(blobKey('training', h))))).toBe(h);
-    const [left] = await ctx.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM training_upload_chunks`;
-    expect(left!.n).toBe(0);
-
-    const whole = await content(new1File);
-    expect(whole.statusCode).toBe(200);
-    expect(sha(whole.rawPayload)).toBe(h);
-    expect(whole.headers).toMatchObject({ 'content-type': PDF, 'accept-ranges': 'bytes', 'content-length': String(new1.length) });
-    const r = await content(new1File, { range: `bytes=${TRAINING_CHUNK_BYTES * 2 - 7}-${TRAINING_CHUNK_BYTES * 2 + 6}` });
-    expect(r.statusCode).toBe(206);
-    expect(r.headers['content-range']).toBe(`bytes ${TRAINING_CHUNK_BYTES * 2 - 7}-${TRAINING_CHUNK_BYTES * 2 + 6}/${new1.length}`);
-    expect(sha(r.rawPayload)).toBe(sha(new1.subarray(TRAINING_CHUNK_BYTES * 2 - 7, TRAINING_CHUNK_BYTES * 2 + 7)));
-
-    const s = await upload(newSheet, '新表.xlsx', XLSX);
-    files.push({ ...s, bytes: newSheet });
-    expect((await blobRow(sha(newSheet)))!.storage).toBe('external');
-    const sheet = await api(ctx.app, ctx.clerk, 'GET', `/api/training/files/${s.fileId}/sheet`);
-    expect(sheet.status, JSON.stringify(sheet.body)).toBe(200);
-    expect(JSON.stringify(sheet.body)).toContain('库外的合成题');
-    // 旧的照旧在库里
-    expect((await blobRow(sha(old2)))!.storage).toBe('db');
-    expect(await digestOf(oldFile)).toBe(sha(old2));
-  });
-
-  it('同一内容在两个文件夹各传一次：一个对象、一行内容；库里已有的内容再传沿用库里的，不写库外', async () => {
-    const before = await contentRows();
-    const again = await upload(new1, '新 1 另一份.pdf', PDF, { folderId: other });
-    expect(again.fileId).not.toBe(new1File);
-    expect(await contentRows()).toBe(before);
-    expect(await objects(sha(new1))).toHaveLength(1);
-    expect(await digestOf(again.fileId)).toBe(sha(new1));
-
-    const dup = await upload(old1, '旧 1 另一份.pdf', PDF, { folderId: other });
-    expect(await blobRow(sha(old1))).toEqual({ storage: 'db', objectId: null });
-    expect(await onDisk(sha(old1))).toBeNull();
-    expect(await objects(sha(old1))).toEqual([]);
-    expect(await digestOf(dup.fileId)).toBe(sha(old1));
-  });
-
-  it('同一次上传的完成重提照第一次；两个完成同时来也只登记一次、一个对象', async () => {
-    const s = await stage(new3, '新 3.pdf');
-    const [x, y] = await Promise.all([complete(s), complete(s)]);
-    const ok = [x, y].filter((r) => r.status === 200);
-    expect(ok.length).toBeGreaterThanOrEqual(1);
-    for (const r of [x, y]) if (r.status !== 200) expect(r.body.error.code).toBe('TRAINING_UPLOAD_COMPLETING');
-    const again = await complete(s);
-    expect(again.status).toBe(200);
-    expect(again.body).toEqual(ok[0]!.body);
-    files.push({ ...(again.body as { fileId: number; versionId: number }), bytes: new3 });
-    const [v] = await ctx.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM training_file_versions WHERE sha256 = ${sha(new3)}`;
-    expect(v!.n).toBe(1);
-    expect(await objects(sha(new3))).toHaveLength(1);
-    expect((await blobRow(sha(new3)))!.storage).toBe('external');
-  });
-
-  it('历史版本：给库里的文件换新版本，新版本在库外、旧版本照旧在库里，两版都读得出', async () => {
-    const v2bytes = synthetic(3000, 21);
-    const v2 = await upload(v2bytes, '旧 2 第二版.pdf', PDF, { fileId: oldFile });
-    expect(v2.fileId).toBe(oldFile);
-    files.push({ ...v2, bytes: v2bytes });
-    expect((await blobRow(sha(v2bytes)))!.storage).toBe('external');
-    expect(await digestOf(oldFile)).toBe(sha(v2bytes));
-    expect(await digestOf(oldFile, files[1]!.versionId)).toBe(sha(old2));
-  });
-
-  it('总量超了：在写库外以前就拒绝（不白写一个对象），认领放掉，放宽以后同一次上传再完成照常', async () => {
-    const bytes = synthetic(5000, 31);
-    const s = await stage(bytes, '超额.pdf');
-    const [used] = await ctx.sql<{ n: string }[]>`SELECT coalesce(sum(size_bytes), 0)::text AS n FROM training_blobs`;
-    setTrainingQuotaForTest({ totalBytes: Number(used!.n) + 100 });
-    try {
+  test('历史版本、放弃上传与存储故障', async ({ step }) => {
+    await step('历史版本：给库里的文件换新版本，新版本在库外、旧版本照旧在库里，两版都读得出', async () => {
+      const v2bytes = synthetic(3000, 21);
+      const v2 = await upload(v2bytes, '旧 2 第二版.pdf', PDF, { fileId: oldFile });
+      expect(v2.fileId).toBe(oldFile);
+      files.push({ ...v2, bytes: v2bytes });
+      expect((await blobRow(sha(v2bytes)))!.storage).toBe('external');
+      expect(await digestOf(oldFile)).toBe(sha(v2bytes));
+      expect(await digestOf(oldFile, files[1]!.versionId)).toBe(sha(old2));
+    });
+    await step('总量超了：在写库外以前就拒绝（不白写一个对象），认领放掉，放宽以后同一次上传再完成照常', async () => {
+      const bytes = synthetic(5000, 31);
+      const s = await stage(bytes, '超额.pdf');
+      const [used] = await ctx.sql<{ n: string }[]>`SELECT coalesce(sum(size_bytes), 0)::text AS n FROM training_blobs`;
+      setTrainingQuotaForTest({ totalBytes: Number(used!.n) + 100 });
+      try {
+        const r = await complete(s);
+        expect([r.status, r.body.error.code]).toEqual([413, 'TRAINING_QUOTA']);
+        expect(await onDisk(sha(bytes))).toBeNull();
+        expect(await blobRow(sha(bytes))).toBeUndefined();
+        const [u] = await ctx.sql<{ claimToken: string | null; status: string }[]>`SELECT claim_token, status FROM training_uploads WHERE id = ${s.uploadId}`;
+        expect(u).toEqual({ claimToken: null, status: 'open' });
+      } finally {
+        setTrainingQuotaForTest(null);
+      }
+      const ok = await complete(s);
+      expect(ok.status).toBe(200);
+      files.push({ ...(ok.body as { fileId: number; versionId: number }), bytes });
+    });
+    await step('「不传了」作废以后不能再完成，也不写库外', async () => {
+      const bytes = synthetic(4000, 41);
+      const s = await stage(bytes, '不传了.pdf');
+      const [u] = await ctx.sql<{ clientKey: string }[]>`SELECT client_key FROM training_uploads WHERE id = ${s.uploadId}`;
+      const cancel = await api(ctx.app, ctx.owner, 'POST', '/api/admin/training/uploads/cancel', { clientKey: u!.clientKey, fileName: '不传了.pdf', mime: PDF, sizeBytes: bytes.length });
+      expect(cancel.status, JSON.stringify(cancel.body)).toBe(200);
       const r = await complete(s);
-      expect([r.status, r.body.error.code]).toEqual([413, 'TRAINING_QUOTA']);
+      expect([r.status, r.body.error.code]).toEqual([409, 'TRAINING_UPLOAD_CANCELLED']);
       expect(await onDisk(sha(bytes))).toBeNull();
       expect(await blobRow(sha(bytes))).toBeUndefined();
-      const [u] = await ctx.sql<{ claimToken: string | null; status: string }[]>`SELECT claim_token, status FROM training_uploads WHERE id = ${s.uploadId}`;
-      expect(u).toEqual({ claimToken: null, status: 'open' });
-    } finally {
-      setTrainingQuotaForTest(null);
-    }
-    const ok = await complete(s);
-    expect(ok.status).toBe(200);
-    files.push({ ...(ok.body as { fileId: number; versionId: number }), bytes });
-  });
-
-  it('「不传了」作废以后不能再完成，也不写库外', async () => {
-    const bytes = synthetic(4000, 41);
-    const s = await stage(bytes, '不传了.pdf');
-    const [u] = await ctx.sql<{ clientKey: string }[]>`SELECT client_key FROM training_uploads WHERE id = ${s.uploadId}`;
-    const cancel = await api(ctx.app, ctx.owner, 'POST', '/api/admin/training/uploads/cancel', { clientKey: u!.clientKey, fileName: '不传了.pdf', mime: PDF, sizeBytes: bytes.length });
-    expect(cancel.status, JSON.stringify(cancel.body)).toBe(200);
-    const r = await complete(s);
-    expect([r.status, r.body.error.code]).toEqual([409, 'TRAINING_UPLOAD_CANCELLED']);
-    expect(await onDisk(sha(bytes))).toBeNull();
-    expect(await blobRow(sha(bytes))).toBeUndefined();
-  });
-
-  it('卷用不了、写到一半写满、没配专用卷：这一次拒绝（503 附件存储不可用），不写回库里、不登记、不留临时文件；修好以后同一次上传再完成照常', async () => {
-    const bytes = synthetic(TRAINING_CHUNK_BYTES + 500, 51);
-    const h = sha(bytes);
-    const s = await stage(bytes, '卷出问题.pdf');
-    const refused = async (problem: string) => {
-      const r = await complete(s);
-      expect(r.status).toBe(503);
-      expect(r.body.error).toMatchObject({ code: 'BLOB_STORE_UNAVAILABLE', message: '附件存储不可用，请联系管理员', details: { problem } });
-      expect(await blobRow(h)).toBeUndefined();
-      expect(await objects(h)).toEqual([]);
-      expect(await onDisk(h)).toBeNull();
-      expect(await tmpFiles()).toBe(0);
-      const [u] = await ctx.sql<{ claimToken: string | null; status: string }[]>`SELECT claim_token, status FROM training_uploads WHERE id = ${s.uploadId}`;
-      expect(u).toEqual({ claimToken: null, status: 'open' });
-      const [c] = await ctx.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM training_upload_chunks WHERE upload_id = ${s.uploadId}`;
-      expect(c!.n).toBe(2);
-    };
-    store.faults.unavailable = true;
-    await refused('simulated');
-    store.faults.unavailable = false;
-    store.faults.enospcAfterBytes = TRAINING_CHUNK_BYTES + 10;
-    await refused('enospc');
-    delete store.faults.enospcAfterBytes;
-    setBlobStoreForTest(ctx.config, null);
-    await refused('not_configured');
-    setBlobStoreForTest(ctx.config, store);
-    const ok = await complete(s);
-    expect(ok.status, JSON.stringify(ok.body)).toBe(200);
-    expect((await blobRow(h))!.storage).toBe('external');
-    files.push({ ...(ok.body as { fileId: number; versionId: number }), bytes });
-    expect(await digestOf(ok.body.fileId as number)).toBe(h);
+    });
+    await step('卷用不了、写到一半写满、没配专用卷：这一次拒绝（503 附件存储不可用），不写回库里、不登记、不留临时文件；修好以后同一次上传再完成照常', async () => {
+      const bytes = synthetic(TRAINING_CHUNK_BYTES + 500, 51);
+      const h = sha(bytes);
+      const s = await stage(bytes, '卷出问题.pdf');
+      const refused = async (problem: string) => {
+        const r = await complete(s);
+        expect(r.status).toBe(503);
+        expect(r.body.error).toMatchObject({ code: 'BLOB_STORE_UNAVAILABLE', message: '附件存储不可用，请联系管理员', details: { problem } });
+        expect(await blobRow(h)).toBeUndefined();
+        expect(await objects(h)).toEqual([]);
+        expect(await onDisk(h)).toBeNull();
+        expect(await tmpFiles()).toBe(0);
+        const [u] = await ctx.sql<{ claimToken: string | null; status: string }[]>`SELECT claim_token, status FROM training_uploads WHERE id = ${s.uploadId}`;
+        expect(u).toEqual({ claimToken: null, status: 'open' });
+        const [c] = await ctx.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM training_upload_chunks WHERE upload_id = ${s.uploadId}`;
+        expect(c!.n).toBe(2);
+      };
+      store.faults.unavailable = true;
+      await refused('simulated');
+      store.faults.unavailable = false;
+      store.faults.enospcAfterBytes = TRAINING_CHUNK_BYTES + 10;
+      await refused('enospc');
+      delete store.faults.enospcAfterBytes;
+      setBlobStoreForTest(ctx.config, null);
+      await refused('not_configured');
+      setBlobStoreForTest(ctx.config, store);
+      const ok = await complete(s);
+      expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+      expect((await blobRow(h))!.storage).toBe('external');
+      files.push({ ...(ok.body as { fileId: number; versionId: number }), bytes });
+      expect(await digestOf(ok.body.fileId as number)).toBe(h);
+    });
   });
 });
 
-describe('回填（第 7.2 节第 4 步）', () => {
-  it('开关不是 write 不回填', async () => {
+test('回填（第 7.2 节第 4 步）', async ({ step }) => {
+  await step('开关不是 write 不回填', async () => {
     await mode('read');
     await expect(backfillTrainingBlobs(ctx.sql, store, { staffId: ctx.ownerId })).rejects.toMatchObject({ code: 'BLOB_MODE_NOT_WRITE' });
     await mode('write');
   });
-
-  it('断点续传：一次只搬几份、中途卷写满停下、写好对象还没改标就退出，再跑都接着来；库里的块对不上摘要的不搬', async () => {
+  await step('断点续传：一次只搬几份、中途卷写满停下、写好对象还没改标就退出，再跑都接着来；库里的块对不上摘要的不搬', async () => {
     const inDb = await ctx.sql<{ sha256: string }[]>`SELECT sha256 FROM training_blobs WHERE storage = 'db' ORDER BY sha256`;
     expect(inDb).toHaveLength(3);
     // 一次只搬 1 份
@@ -317,8 +315,7 @@ describe('回填（第 7.2 节第 4 步）', () => {
     expect(r4.verify).toEqual({ checked: objs!.n, problems: [], unavailable: null });
     expect(await audits('blob_backfilled')).toBe(3);
   });
-
-  it('回填以后全部在库外、按库外读；库里的块不清（双读期间旧列不清）', async () => {
+  await step('回填以后全部在库外、按库外读；库里的块不清（双读期间旧列不清）', async () => {
     const rows = await ctx.sql<{ storage: string; n: number }[]>`SELECT storage, count(*)::int AS n FROM training_blobs GROUP BY storage`;
     expect(rows).toEqual([{ storage: 'external', n: await contentRows() }]);
     for (const b of [old1, old2, oldSheet]) expect(await dbChunks(sha(b))).toBeGreaterThan(0);
@@ -331,13 +328,12 @@ describe('回填（第 7.2 节第 4 步）', () => {
   });
 });
 
-describe('回退（第 7.2 节第 5 步）', () => {
-  it('切回 S1（开关 off）：库外的新写照旧能读', async () => {
+test('回退（第 7.2 节第 5 步）', async ({ step }) => {
+  await step('切回 S1（开关 off）：库外的新写照旧能读', async () => {
     await mode('off');
     for (const f of files) expect(await digestOf(f.fileId, f.versionId)).toBe(sha(f.bytes));
   });
-
-  it('搬回库里：开关是 write 时拒绝；对象坏了的那一份不改标、修好再跑接着来；搬到一半留下的块覆盖重写；搬完逐个核对摘要', async () => {
+  await step('搬回库里：开关是 write 时拒绝；对象坏了的那一份不改标、修好再跑接着来；搬到一半留下的块覆盖重写；搬完逐个核对摘要', async () => {
     await mode('write');
     await expect(pullBackTrainingBlobs(ctx.sql, store, { staffId: ctx.ownerId })).rejects.toMatchObject({ code: 'BLOB_MODE_IS_WRITE' });
     await mode('off');
@@ -370,8 +366,7 @@ describe('回退（第 7.2 节第 5 步）', () => {
     for (const b of [new1, newSheet, new3]) expect(copied.get(sha(b))).toBe(true);
     for (const f of files) expect(await digestOf(f.fileId, f.versionId)).toBe(sha(f.bytes));
   });
-
-  it('切回 S1 以前的旧程序：794 的回滚执行得了，旧结构下直接按块读出来的每个文件摘要都对；再升级照旧', async () => {
+  await step('切回 S1 以前的旧程序：794 的回滚执行得了，旧结构下直接按块读出来的每个文件摘要都对；再升级照旧', async () => {
     for (const f of ['799_blob_offload_purge_guards', '798_blob_offload_batch2', '797_blob_offload_batch1', '796_blob_gc_quarantine', '795_blob_offload_validate', '794_blob_offload'])
       await single.unsafe(await readFile(new URL(`${f}.down.sql`, ROLLBACK), 'utf8'));
     const [col] = await ctx.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM information_schema.columns WHERE table_name = 'training_blobs' AND column_name = 'storage'`;

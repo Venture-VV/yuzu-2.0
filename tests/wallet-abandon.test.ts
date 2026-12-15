@@ -2,7 +2,8 @@
 // 只读查回查不到不代表原请求不会入账；作废后原请求即使随后到达也整笔回滚，同编号重提被拒绝。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import { createStaff } from '../src/server/modules/staff';
 import { api, balanceOf, consumeBody, createMember, login, PASSWORD, rechargeBody, setup, type TestContext } from './helpers';
 
@@ -54,8 +55,8 @@ async function settlementChecks() {
   return s.body.checks as { key: string; ok: boolean; detail: string }[];
 }
 
-describe('结果待确认的会员记账：查回与作废', () => {
-  it('消费请求还在等会员锁：查回「未找到」不能当作没扣款；作废后原请求整笔回滚，同编号重提也被拒绝', async () => {
+test('结果待确认的会员记账：查回与作废', async ({ step }) => {
+  await step('消费请求还在等会员锁：查回「未找到」不能当作没扣款；作废后原请求整笔回滚，同编号重提也被拒绝', async () => {
     const m = await createMember(ctx, '作废等锁', '19900009101');
     await api(ctx.app, ctx.clerk, 'POST', '/api/recharges', rechargeBody(m.id, 20000));
     const before = await walletRows(m.id);
@@ -85,8 +86,7 @@ describe('结果待确认的会员记账：查回与作废', () => {
     expect(await balanceOf(ctx, m.id)).toEqual({ principal: 14200, bonus: 0 });
     for (const c of await settlementChecks()) expect(c, c.detail).toMatchObject({ ok: true });
   });
-
-  it('充值请求已过编号检查、卡在单号计数上：作废后写编号冲突，整笔回滚，余额不变', async () => {
+  await step('充值请求已过编号检查、卡在单号计数上：作废后写编号冲突，整笔回滚，余额不变', async () => {
     const m = await createMember(ctx, '作废已过检查', '19900009102');
     const body = rechargeBody(m.id, 50000, 5000, { planId: null });
     // 先让当日充值计数行存在，再锁住它：原请求拿到会员锁、查过编号后卡在这里
@@ -106,8 +106,7 @@ describe('结果待确认的会员记账：查回与作废', () => {
     expect(await walletRows(m.id)).toEqual(before);
     for (const c of await settlementChecks()) expect(c, c.detail).toMatchObject({ ok: true });
   });
-
-  it('原操作已经入账时，作废返回查回的结果，不会作废；同编号重提仍是同一张单', async () => {
+  await step('原操作已经入账时，作废返回查回的结果，不会作废；同编号重提仍是同一张单', async () => {
     const m = await createMember(ctx, '作废已入账', '19900009103');
     const body = rechargeBody(m.id, 30000);
     const first = await api(ctx.app, ctx.clerk, 'POST', '/api/recharges', body);
@@ -121,8 +120,7 @@ describe('结果待确认的会员记账：查回与作废', () => {
     const [k] = await ctx.sql<{ opType: string }[]>`SELECT op_type FROM idempotency_keys WHERE key = ${body.idempotencyKey}`;
     expect(k!.opType).toBe('recharge');
   });
-
-  it('原请求已写下编号但还没提交：作废等它结束再答复（提交 → 返回已入账；回滚 → 作废成功）', async () => {
+  await step('原请求已写下编号但还没提交：作废等它结束再答复（提交 → 返回已入账；回滚 → 作废成功）', async () => {
     const m = await createMember(ctx, '作废等提交', '19900009104');
     const done = await api(ctx.app, ctx.clerk, 'POST', '/api/recharges', rechargeBody(m.id, 8800));
     const rechargeId = done.body.recharge.id as number;
@@ -148,8 +146,7 @@ describe('结果待确认的会员记账：查回与作废', () => {
     await aborted.release();
     expect((await waiting2).body).toEqual({ found: false, abandoned: true });
   });
-
-  it('撤销请求在等会员锁时被作废：消费单保持已完成，之后仍可正常撤销一次', async () => {
+  await step('撤销请求在等会员锁时被作废：消费单保持已完成，之后仍可正常撤销一次', async () => {
     const m = await createMember(ctx, '作废撤销', '19900009105');
     await api(ctx.app, ctx.clerk, 'POST', '/api/recharges', rechargeBody(m.id, 10000));
     const c = await api(ctx.app, ctx.clerk, 'POST', '/api/consumptions', consumeBody(m.id, 3000));
@@ -168,8 +165,7 @@ describe('结果待确认的会员记账：查回与作废', () => {
     expect(ok.status).toBe(200);
     expect(await balanceOf(ctx, m.id)).toEqual({ principal: 10000, bonus: 0 });
   });
-
-  it('重复作废只登记一次；作废记入审计与日结提醒', async () => {
+  await step('重复作废只登记一次；作废记入审计与日结提醒', async () => {
     const m = await createMember(ctx, '作废留痕', '19900009106');
     const key = randomUUID();
     const body = { type: 'recharge', memberId: m.id, amount: 50000, summary: '常泡 500 · 微信' };
@@ -184,8 +180,7 @@ describe('结果待确认的会员记账：查回与作废', () => {
     expect(anomaly).toMatchObject({ amount: 50000 });
     expect(anomaly!.description).toContain('常泡 500 · 微信');
   });
-
-  it('权限与编号隔离：必须写明原业务类型；店员不能作废撤销；后勤岗位不能作废；不能作废前台已生效的编号', async () => {
+  await step('权限与编号隔离：必须写明原业务类型；店员不能作废撤销；后勤岗位不能作废；不能作废前台已生效的编号', async () => {
     const key = randomUUID();
     expect((await abandon(key, {})).status).toBe(400);
     const clerkReversal = await abandon(key, { type: 'reversal' });
@@ -207,7 +202,7 @@ describe('结果待确认的会员记账：查回与作废', () => {
   });
 });
 
-describe('作废只对原业务类型生效（G2 第 2 轮复测意见 2）', () => {
+test('作废只对原业务类型生效（G2 第 2 轮复测意见 2）', async ({ step }) => {
   /** 店主有一张待撤销的消费；撤销请求卡在会员锁上（已到服务器、还没写编号） */
   async function pendingReversal(name: string, phone: string) {
     const m = await createMember(ctx, name, phone);
@@ -231,7 +226,7 @@ describe('作废只对原业务类型生效（G2 第 2 轮复测意见 2）', ()
     expect((await lookup(`${p.key}?type=reversal`)).body).toMatchObject({ found: true, type: 'reversal' });
   }
 
-  it('店员把店主待处理的撤销伪报成「消费」作废：登记不生效，撤销照常完成；按原类型查回不显示已作废', async () => {
+  await step('店员把店主待处理的撤销伪报成「消费」作废：登记不生效，撤销照常完成；按原类型查回不显示已作废', async () => {
     const p = await pendingReversal('伪报类型', '19900009201');
     const forged = await abandon(p.key, { type: 'consume', memberId: p.m.id });
     expect(forged.status).toBe(200);
@@ -239,16 +234,14 @@ describe('作废只对原业务类型生效（G2 第 2 轮复测意见 2）', ()
     expect((await lookup(`${p.key}?type=reversal`)).body).toEqual({ found: false, abandoned: false });
     await expectReversed(p);
   });
-
-  it('从前台接口作废会员撤销的编号（在途）：只能登记前台类型，拦不下撤销', async () => {
+  await step('从前台接口作废会员撤销的编号（在途）：只能登记前台类型，拦不下撤销', async () => {
     const p = await pendingReversal('跨模块在途', '19900009202');
     const cross = await api(ctx.app, ctx.clerk, 'POST', `/api/frontdesk/ops/${p.key}/abandon`, { type: 'bill_post' });
     expect(cross.status).toBe(200);
     expect((await lookup(`${p.key}?type=reversal`)).body).toEqual({ found: false, abandoned: false });
     await expectReversed(p);
   });
-
-  it('同一终端切换为店员后：按真实类型作废店主的撤销被拒绝（403）；店主本人可以作废，撤销随后整笔回滚', async () => {
+  await step('同一终端切换为店员后：按真实类型作废店主的撤销被拒绝（403）；店主本人可以作废，撤销随后整笔回滚', async () => {
     const p = await pendingReversal('切换店员', '19900009203');
     expect((await abandon(p.key, { type: 'reversal' })).status).toBe(403);
     expect((await abandon(p.key, { type: 'reversal' }, ctx.owner)).body).toEqual({ found: false, abandoned: true });
@@ -258,8 +251,7 @@ describe('作废只对原业务类型生效（G2 第 2 轮复测意见 2）', ()
     expect(doc!.status).toBe('completed');
     expect(await balanceOf(ctx, p.m.id)).toEqual({ principal: 7000, bonus: 0 });
   });
-
-  it('反方向：用会员接口作废前台在途的挂账，挂账照常生效；前台按原类型作废才会拦下', async () => {
+  await step('反方向：用会员接口作废前台在途的挂账，挂账照常生效；前台按原类型作废才会拦下', async () => {
     await api(ctx.app, ctx.owner, 'POST', '/api/frontdesk/tags/batch', { prefix: 'F', from: 1, to: 3, width: 3, zone: 'male' });
     const items = (await api(ctx.app, ctx.owner, 'POST', '/api/items', { name: '跨模块搓背', category: '护理', price: 5800 })).body.items;
     const itemId = items.find((i: { name: string }) => i.name === '跨模块搓背').id as number;

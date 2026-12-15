@@ -1,6 +1,7 @@
 // 8.0.20 自动补货（docs/ERP_V8020.md 第 3 节，JX-D / JX5 / JX10）：每天过了设定的时间，把补货建议按供应商各建一张采购单草稿。
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import { runAutoReplenish } from '../src/server/modules/inventory/auto-replenish';
 import { todayIn } from '../src/server/modules/inventory/common';
 import { createStaff } from '../src/server/modules/staff';
@@ -62,8 +63,8 @@ beforeAll(async () => {
 }, 60_000);
 afterAll(async () => ctx.close());
 
-describe('自动补货', () => {
-  it('关着不跑；开着、没到时间不跑；到了时间按供应商各建一张草稿（系统经办、不提交），没有供应商的只记个数；当天再跑什么都不做', async () => {
+test('自动补货', async ({ step }) => {
+  await step('关着不跑；开着、没到时间不跑；到了时间按供应商各建一张草稿（系统经办、不提交），没有供应商的只记个数；当天再跑什么都不做', async () => {
     // 用例的基线里关着
     expect(await runAutoReplenish(ctx, at('09:00'))).toBeNull();
     expect((await rules({ enabled: true }, ctx.clerk)).status).toBe(403);
@@ -94,8 +95,7 @@ describe('自动补货', () => {
     expect(info.rules).toEqual({ enabled: true, time: '05:30' });
     expect(info.runs[0]).toMatchObject({ date: today, status: 'done', poNos: [expect.any(String), expect.any(String)] });
   });
-
-  it('「现在跑一次」：今天跑过也再跑，已经建过的草稿不重复建，只补新出现的建议', async () => {
+  await step('「现在跑一次」：今天跑过也再跑，已经建过的草稿不重复建，只补新出现的建议', async () => {
     // 给没有供应商的那一样补上供应商
     const m = (await api(ctx.app, ctx.owner, 'GET', `/api/inventory/materials/${mat['AR-M3']}`)).body;
     await ctx.sql`UPDATE materials SET default_supplier_id = ${supplier['AR-S2']!} WHERE id = ${m.id}`;
@@ -112,8 +112,7 @@ describe('自动补货', () => {
     expect(third.body).toMatchObject({ status: 'done', lineCount: 3 });
     expect(await drafts()).toHaveLength(3);
   });
-
-  it('自动建的草稿：能编制采购单的采购可以撤掉；别人编的照旧只能本人或负责人撤（合并前 Codex 审查 35d8b16）', async () => {
+  await step('自动建的草稿：能编制采购单的采购可以撤掉；别人编的照旧只能本人或负责人撤（合并前 Codex 审查 35d8b16）', async () => {
     await createStaff(ctx.sql, { username: 'ar-buyer', displayName: '采购小孙', role: 'backoffice', duties: ['purchase'] as never, password: PASSWORD, mustChangePassword: false });
     const buyer = await login(ctx.app, 'ar-buyer');
     const auto = (await drafts()).find((d) => d.operator === 'system.stock' && d.status === 'draft')!;

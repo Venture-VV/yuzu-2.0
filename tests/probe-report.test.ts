@@ -1,7 +1,8 @@
 // 操作与配置探针的汇总（进化线 E18，docs/EVOLUTION.md「探针」一节）：在测试库上跑一次——结构完整、没有会员个人信息、
 // 不改任何数据（前后数据指纹一致）；后台接口带上内存那一段，只给看审计的人。
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import { createStaff } from '../src/server/modules/staff';
 import { computeFingerprint } from '../src/server/ops/fingerprint';
 import { resetOpsMetrics } from '../src/server/ops/probe-metrics';
@@ -40,8 +41,8 @@ afterAll(async () => {
   await ctx?.close();
 });
 
-describe('探针汇总（只读）', () => {
-  it('结构完整：撤销按原因与岗位、「其他」手填与常见词、确认作废、来回修改、关着的开关、绕路写法、重复项', async () => {
+test('探针汇总（只读）', async ({ step }) => {
+  await step('结构完整：撤销按原因与岗位、「其他」手填与常见词、确认作废、来回修改、关着的开关、绕路写法、重复项', async () => {
     const r = await probeReport(ctx.sql, ctx.config, { hours: 24 });
     expect(r.hours).toBe(24);
     expect(r.operations.memory).toBeNull();
@@ -68,8 +69,7 @@ describe('探针汇总（只读）', () => {
     expect(r.notes.join('')).toContain('命令行看不到');
     expect(formatProbeReport(r)).toContain('■ 配置：7 天内来回修改');
   });
-
-  it('没有会员个人信息：姓名、手机号、原因里的金额都不出现（文字与 JSON 两种出口）', async () => {
+  await step('没有会员个人信息：姓名、手机号、原因里的金额都不出现（文字与 JSON 两种出口）', async () => {
     const r = await probeReport(ctx.sql, ctx.config, { hours: 24 });
     for (const text of [JSON.stringify(r), formatProbeReport(r)]) {
       expect(text).not.toContain(NAME);
@@ -79,16 +79,14 @@ describe('探针汇总（只读）', () => {
       expect(text).not.toMatch(/退 ?88/);
     }
   });
-
-  it('不改任何数据：跑报告前后数据指纹一致', async () => {
+  await step('不改任何数据：跑报告前后数据指纹一致', async () => {
     const before = await computeFingerprint(ctx.sql);
     await probeReport(ctx.sql, ctx.config, { hours: 24 * 14 });
     await probeReport(ctx.sql, ctx.config, { hours: 1 });
     const after = await computeFingerprint(ctx.sql);
     expect(after.digest).toBe(before.digest);
   });
-
-  it('后台接口带内存那一段（接口次数、设置保存失败）；只有店主看得了（店员、店长都 403）', async () => {
+  await step('后台接口带内存那一段（接口次数、设置保存失败）；只有店主看得了（店员、店长都 403）', async () => {
     const res = await api(ctx.app, ctx.owner, 'GET', '/api/admin/probe-report?hours=24');
     expect(res.status).toBe(200);
     const m = res.body.operations.memory;

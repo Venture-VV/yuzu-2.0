@@ -4,6 +4,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { act, setupPeople, yuan, type People } from './govflow-helpers';
 import { todayIn } from '../src/server/lib/dates';
 import { api, setup, type TestContext } from './helpers';
@@ -40,8 +41,8 @@ afterAll(async () => {
   await ctx.sql.end();
 });
 
-describe('报销（场景 17、18）', () => {
-  it('部门负责人 → 财务 → 出纳，不因金额升级；超过 2 万知会 CFO、超过 5 万 CFO＋董事长', async () => {
+test('报销（场景 17、18）', async ({ step: checkStep }) => {
+  await checkStep('部门负责人 → 财务 → 出纳，不因金额升级；超过 2 万知会 CFO、超过 5 万 CFO＋董事长', async () => {
     const big = await expense({ amountCents: yuan(50_000) + 1, invoiceNo: 'FP-E1' });
     const id = big.body.docId;
     expect(labels(await doc(id))).toEqual(['部门负责人', '财务审核人', '出纳']);
@@ -55,7 +56,7 @@ describe('报销（场景 17、18）', () => {
     await act(ctx, c('gf_fin'), small.body.docId, 2);
     expect((await act(ctx, c('gf_cash'), small.body.docId, 3)).body.cc).toEqual([]);
   });
-  it('无票的财总复核后才付；同一张发票不能重复报销；已用备用金的不能报销', async () => {
+  await checkStep('无票的财总复核后才付；同一张发票不能重复报销；已用备用金的不能报销', async () => {
     const no = await expense({ invoiceNo: '' });
     expect(labels(await doc(no.body.docId))).toEqual(['部门负责人', '财务审核人', '财总', '出纳']);
     await expense({ invoiceNo: 'FP-DUP' });
@@ -64,8 +65,8 @@ describe('报销（场景 17、18）', () => {
   });
 });
 
-describe('出差与部门月度差旅预算（场景 19、20、46）', () => {
-  it('财总设批复额度；预算内冻结；正好用完不超、多一分要选转下月或特批；转下月记到下月；报销关联原申请转实际占用', async () => {
+test('出差与部门月度差旅预算（场景 19、20、46）', async ({ step: checkStep }) => {
+  await checkStep('财总设批复额度；预算内冻结；正好用完不超、多一分要选转下月或特批；转下月记到下月；报销关联原申请转实际占用', async () => {
     expect((await api(ctx.app, c('gf_clerk'), 'POST', '/api/gf/travel-budgets', { departmentId: p.deptId, month: month(), budgetCents: yuan(3_000) })).status).toBe(403);
     await api(ctx.app, c('gf_chief'), 'POST', '/api/gf/travel-budgets', { departmentId: p.deptId, month: month(), budgetCents: yuan(3_000) });
     const t1 = await travel({ amountCents: yuan(2_000) });
@@ -91,7 +92,7 @@ describe('出差与部门月度差旅预算（场景 19、20、46）', () => {
     expect(await budget()).toMatchObject({ usedCents: yuan(1_800), frozenCents: yuan(1_000) + yuan(500) });
     expect((await expense({ amountCents: yuan(1), invoiceNo: 'FP-T2', travelDocId: t1.body.docId })).body.error.code).toBe('GF_DUPLICATE_CLAIM');
   });
-  it('无事前申请财总复核；结束 5 个工作日以后才报的财总复核；驳回解冻', async () => {
+  await checkStep('无事前申请财总复核；结束 5 个工作日以后才报的财总复核；驳回解冻', async () => {
     await api(ctx.app, c('gf_chief'), 'POST', '/api/gf/travel-budgets', { departmentId: p.dept2Id, month: month(), budgetCents: yuan(100_000) });
     const post = await travel({ departmentId: p.dept2Id, priorApplied: false, amountCents: yuan(300) });
     expect(labels(await doc(post.body.docId))).toEqual(['部门负责人', '财务审核人', '财总']);
@@ -108,7 +109,7 @@ describe('出差与部门月度差旅预算（场景 19、20、46）', () => {
     const [l] = await ctx.sql`SELECT count(*)::int AS n FROM gf_travel_ledger WHERE doc_id = ${post.body.docId} AND kind = 'unfreeze'`;
     expect(l!.n).toBe(1);
   });
-  it('内控看各部门差旅额度；普通员工只看本部门', async () => {
+  await checkStep('内控看各部门差旅额度；普通员工只看本部门', async () => {
     const all = (await api(ctx.app, c('gf_ic'), 'GET', '/api/gf/travel-budgets')).body;
     expect(all.length).toBeGreaterThan(1);
     const mine = (await api(ctx.app, c('gf_clerk'), 'GET', '/api/gf/travel-budgets')).body;
@@ -141,8 +142,8 @@ describe('商务招待（场景 23）', () => {
   });
 });
 
-describe('用印证照（场景 39）', () => {
-  it('非合同文件：负责人 + 财法按内容审，高风险到 CEO；用印后 1 个工作日归档；空白文件 5 个工作日补最终版', async () => {
+test('用印证照（场景 39）', async ({ step: checkStep }) => {
+  await checkStep('非合同文件：负责人 + 财法按内容审，高风险到 CEO；用印后 1 个工作日归档；空白文件 5 个工作日补最终版', async () => {
     const s = (body: Record<string, unknown>) =>
       api(ctx.app, c('gf_clerk'), 'POST', '/api/gf/seals', { clientKey: randomUUID(), kind: 'document', departmentId: p.deptId, title: '合成证明', purpose: '办理证明', ...body });
     const hr = await s({ highRisk: true });
@@ -162,7 +163,7 @@ describe('用印证照（场景 39）', () => {
     const blank = await s({ kind: 'blank' });
     expect(labels(await doc(blank.body.docId))[1]).toBe('财总＋经营主体负责人特批（空白文件）');
   });
-  it('电子证照只发水印副本、通过即归档；纸质证照借还，同一份同时只借一次', async () => {
+  await checkStep('电子证照只发水印副本、通过即归档；纸质证照借还，同一份同时只借一次', async () => {
     const e = await api(ctx.app, c('gf_seal'), 'POST', '/api/gf/licenses', { name: '营业执照（电子）', kind: 'electronic' });
     const paper = await api(ctx.app, c('gf_seal'), 'POST', '/api/gf/licenses', { name: '营业执照（正本）', kind: 'paper' });
     expect((await api(ctx.app, c('gf_clerk'), 'POST', '/api/gf/licenses', { name: 'x', kind: 'paper' })).status).toBe(403);

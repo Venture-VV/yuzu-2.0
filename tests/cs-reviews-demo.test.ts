@@ -1,6 +1,7 @@
 // 差评评查的演示数据（docs/CS_REVIEWS.md 第 6 节）：22 条样例按固定预期写进独立演示库、标 synthetic；
 // 试用 / 正式环境拒绝（AGENTS.md 环境隔离），写过一次再执行跳过；转发超时与「待客服复核」各有一条。
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import type { CsReviewPage } from '../src/shared/cs-reviews';
 import { seedCsReviewDemo } from '../src/server/seed-cs-reviews';
 import expected from '../src/server/demo/cs-reviews-expected.json' with { type: 'json' };
@@ -14,15 +15,14 @@ afterAll(async () => {
   await ctx?.close();
 });
 
-describe('seed-cs-reviews-demo', () => {
-  it('试用、正式环境拒绝', async () => {
+test('seed-cs-reviews-demo', async ({ step }) => {
+  await step('试用、正式环境拒绝', async () => {
     for (const env of ['trial', 'production'] as const) {
       await expect(seedCsReviewDemo(ctx.sql, { ...ctx.config, env })).rejects.toThrow('禁止写入差评演示数据');
     }
     expect((await ctx.sql`SELECT 1 FROM cs_reviews`).length).toBe(0);
   });
-
-  it('按固定预期写入，再执行跳过', async () => {
+  await step('按固定预期写入，再执行跳过', async () => {
     const r = await seedCsReviewDemo(ctx.sql, ctx.config);
     expect(r).toEqual({ skipped: false, reviews: expected.reviews, open: expected.open });
     expect(await seedCsReviewDemo(ctx.sql, ctx.config)).toEqual({ skipped: true });

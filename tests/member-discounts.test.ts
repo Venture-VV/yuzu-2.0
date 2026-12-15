@@ -7,6 +7,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { discountOff, type Benefit, type BenefitCatalog } from '../src/shared/benefits';
 import type { CheckoutPreview } from '../src/shared/checkout';
 import { shiftDate } from '../src/shared/labels';
@@ -179,13 +180,13 @@ describe('折后的分（M47）：对省下的金额四舍五入到分', () => {
   });
 });
 
-describe('包房房费折扣（QY-011）', () => {
+test('包房房费折扣（QY-011）', async ({ step }) => {
   let l3: number;
   let firstCheckout: number;
   /** 第一项里发布后开的那张牌（还没结），第二项接着结 */
   let open: { visitId: number; billId: number; tagCode: string; base: number };
 
-  it('还没发布：结账不列会员折扣，照常结；发布后 L3 会员只打本人的客房房费 7.5 折，四舍五入到分', async () => {
+  await step('还没发布：结账不列会员折扣，照常结；发布后 L3 会员只打本人的客房房费 7.5 折，四舍五入到分', async () => {
     l3 = await member('观澜会员', 30000);
     expect((await gradeOf(l3)).state.grade).toBe(3);
     const a = await enter(l3);
@@ -204,8 +205,7 @@ describe('包房房费折扣（QY-011）', () => {
     expect([base, p.memberDiscounts![0]!.amount]).toEqual([12810, 3203]);
     open = { ...b, base };
   });
-
-  it('没带会员折扣被拒（不能漏）；金额对不上被拒；与优惠 / 免单一起提交被拒；带上省得最多的那一种结清', async () => {
+  await step('没带会员折扣被拒（不能漏）；金额对不上被拒；与优惠 / 免单一起提交被拒；带上省得最多的那一种结清', async () => {
     const b = open;
     const base = open.base;
     const p = await preview([b.visitId]);
@@ -266,8 +266,7 @@ describe('包房房费折扣（QY-011）', () => {
     expect(erp.kpis.net).toBe(exec.kpis.net);
     await allChecksOk();
   });
-
-  it('退款单不能退会员折扣；反结账以后重新结账照样算', async () => {
+  await step('退款单不能退会员折扣；反结账以后重新结账照样算', async () => {
     const opts = (await api(ctx.app, ctx.owner, 'GET', `/api/frontdesk/checkouts/${firstCheckout}/refund-options`)).body as { nonRefundable: { method: string; amount: number }[] };
     expect(opts.nonRefundable.map((n) => n.method)).toContain('member_discount');
     const voided = await api(ctx.app, ctx.owner, 'POST', `/api/frontdesk/checkouts/${firstCheckout}/void`, { reason: '收错了重结' });
@@ -277,8 +276,7 @@ describe('包房房费折扣（QY-011）', () => {
     expect(again.discount.code).toBe('QY-011');
     await allChecksOk();
   });
-
-  it('按档阶取一行：L4 会员 6.5 折；两位会员合并结账只用省得最多的一种、只打那位会员本人的房费', async () => {
+  await step('按档阶取一行：L4 会员 6.5 折；两位会员合并结账只用省得最多的一种、只打那位会员本人的房费', async () => {
     const l4 = await member('望岳会员', 50000);
     expect((await gradeOf(l4)).state.grade).toBe(4);
     const a = await enter(l3);
@@ -300,8 +298,7 @@ describe('包房房费折扣（QY-011）', () => {
     const { checkout: c } = await settleWithDiscount([a.visitId, b.visitId]);
     expect(c.payments.find((x) => x.method === 'member_discount')!.amount).toBe(off(baseB, 65));
   });
-
-  it('用了优惠 / 免单（经理授权）就不算会员折扣，也不要求带上', async () => {
+  await step('用了优惠 / 免单（经理授权）就不算会员折扣，也不要求带上', async () => {
     const b = await enter(l3);
     await roomFee(b.tagCode, b.billId);
     const p = await preview([b.visitId]);
@@ -320,8 +317,7 @@ describe('包房房费折扣（QY-011）', () => {
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     expect((r.body.payments as { method: string }[]).map((x) => x.method).sort()).toEqual(['cash', 'discount']);
   });
-
-  it('到期没处理的先按规则处理：L3 会员周期与补充期都过了（该降到 L2）就不再享 L3 起的包房折扣', async () => {
+  await step('到期没处理的先按规则处理：L3 会员周期与补充期都过了（该降到 L2）就不再享 L3 起的包房折扣', async () => {
     const m = await member('该降档会员', 30000);
     // 模拟到期处理这一位没跑：周期与补充期都已经过去
     await ctx.sql`
@@ -336,8 +332,8 @@ describe('包房房费折扣（QY-011）', () => {
   });
 });
 
-describe('会员日、整张账单、按日期', () => {
-  it('会员日（QY-054）：填好「整张账单 9 折、每月今天」才能发布、才算；改成别的日子就不算', async () => {
+test('会员日、整张账单、按日期', async ({ step }) => {
+  await step('会员日（QY-054）：填好「整张账单 9 折、每月今天」才能发布、才算；改成别的日子就不算', async () => {
     const m = await member('会员日会员', 5000);
     const day = Number(today.slice(8, 10));
     await edit('QY-054', { discountTarget: 'bill', quantity: 90, monthDays: [day] });
@@ -354,8 +350,7 @@ describe('会员日、整张账单、按日期', () => {
     await setStatus('QY-054', 'paused');
     expect((await preview([v.visitId])).memberDiscounts).toEqual([]);
   });
-
-  it('非会员不算；桌台结账不能用会员折扣', async () => {
+  await step('非会员不算；桌台结账不能用会员折扣', async () => {
     const v = await enter(null);
     expect((await preview([v.visitId])).memberDiscounts).toEqual([]);
     const t = await api(ctx.app, ctx.clerk, 'POST', '/api/dining/tables/checkout', {
@@ -367,8 +362,7 @@ describe('会员日、整张账单、按日期', () => {
     expect(t.status).toBe(400);
     expect(t.body.error.message).toContain('桌台结账不算会员折扣');
   });
-
-  it('自检全部一致；会员详情「本月可享」列出折扣（结账时自动）', async () => {
+  await step('自检全部一致；会员详情「本月可享」列出折扣（结账时自动）', async () => {
     await allChecksOk();
     const m = await member('看折扣的会员', 30000);
     const b = (await api(ctx.app, ctx.clerk, 'GET', `/api/members/${m}/benefits`)).body as { items: { code: string; discount: { rate: number; text: string } | null }[] };

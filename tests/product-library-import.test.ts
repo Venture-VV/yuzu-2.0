@@ -3,7 +3,8 @@
 // 别的来源只改类目与备注（别的格子写明没用上）；新商品只在康美、零售下面建，建成消费项目、马上发编码；
 // 有问题的行跳过、别的照导；换一级类目要确认、换新编码、旧码留档；预览以后变过的拒绝；没有权限的进不来。
 
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import { PRODUCT_SHEET_COLUMNS, type LibraryProduct, type ProductImportPreview, type ProductImportResult, type ProductLibrary } from '../src/shared/product-library';
 import { readSheet } from '../src/server/lib/sheet-read';
 import { loadItems } from '../src/server/modules/catalog';
@@ -40,8 +41,8 @@ const preview = async (body: Record<string, unknown>) => {
 };
 const audits = async () => Number((await ctx.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM audit_logs WHERE action = 'product_library'`)[0]!.n);
 
-describe('商品库导入（店主 2026-12-11）', () => {
-  it('导出的表原样导回来：每一样都对得上、什么都不改；「导入能改」一列写着每样能改什么', async () => {
+test('商品库导入（店主 2026-12-11）', async ({ step }) => {
+  await step('导出的表原样导回来：每一样都对得上、什么都不改；「导入能改」一列写着每样能改什么', async () => {
     await item({ name: '足疗 60 分钟', category: '康美', price: 19800, durationMinutes: 60, technicianRequired: true });
     await item({ name: '男士泳裤', category: '零售', price: 5900, code: 'Y01' });
     await item({ name: '打火机', category: '杂项', price: 500 });
@@ -72,8 +73,7 @@ describe('商品库导入（店主 2026-12-11）', () => {
     expect(nothing.status).toBe(422);
     expect(nothing.body.error.code).toBe('IMPORT_NOTHING');
   });
-
-  it('改名、改价、停用、归类、改备注、新建、换一级：预览逐行写明，有问题的行跳过、别的照导；换编码要确认；导完以后再提原来的摘要被挡住', async () => {
+  await step('改名、改价、停用、归类、改备注、新建、换一级：预览逐行写明，有问题的行跳过、别的照导；换编码要确认；导完以后再提原来的摘要被挡住', async () => {
     let lib = await library();
     const foot = product(lib, '足疗 60 分钟');
     const trunks = product(lib, '男士泳裤');
@@ -169,8 +169,7 @@ describe('商品库导入（店主 2026-12-11）', () => {
     const byOld = await preview({ csv: csvOf(head, [['', lighter.skuCode!, '', '', '', '', '', '', '防风']]) });
     expect(byOld.changes[0]).toMatchObject({ name: '打火机', fields: ['备注 → 防风'], notes: [`SKU 编码 ${lighter.skuCode} 是以前的编码，现在是 ${moved.skuCode}`] });
   });
-
-  it('启用时编号已经给了别的在用项目的跳过；价目表管着的只改类目、状态、备注；没有「管理价目」权限的进不来', async () => {
+  await step('启用时编号已经给了别的在用项目的跳过；价目表管着的只改类目、状态、备注；没有「管理价目」权限的进不来', async () => {
     const lib = await library();
     const trunks = product(lib, '男士泳裤');
     // 泳裤停用以后，编号 Y01 给了新的一样

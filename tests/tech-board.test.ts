@@ -3,7 +3,8 @@
 // 全部是合成数据。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import type { ClockroomBoard } from '../src/shared/clockroom';
 import type { TechBoardView } from '../src/shared/tech-board';
 import { createStaff } from '../src/server/modules/staff';
@@ -63,8 +64,8 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx.close());
 
-describe('技师上钟轮播（P09）', () => {
-  it('排钟顺序、在钟的项目、房间与区域、下一位；没上牌的不列；不带客人信息', async () => {
+test('技师上钟轮播（P09）', async ({ step }) => {
+  await step('排钟顺序、在钟的项目、房间与区域、下一位；没上牌的不列；不带客人信息', async () => {
     const r = await board();
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     const b = r.body;
@@ -82,8 +83,7 @@ describe('技师上钟轮播（P09）', () => {
     expect(b.areas).toEqual(['三层']); // 空间没挂区域的写楼层
     expect(JSON.stringify(b)).not.toContain('B001');
   });
-
-  it('只读：钟房的岗位能看；都没有的看不到；新权限进了有「上钟播报」的岗位的建议权限', async () => {
+  await step('只读：钟房的岗位能看；都没有的看不到；新权限进了有「上钟播报」的岗位的建议权限', async () => {
     expect((await board(backoffice)).status).toBe(403);
     expect((await api(ctx.app, ctx.clerk, 'POST', '/api/tech-board', {})).status).toBe(404);
     const rows = await ctx.sql<{ positionKey: string }[]>`
@@ -97,8 +97,8 @@ describe('技师上钟轮播（P09）', () => {
 });
 
 // 8.3.44（docs/FRONTLINE_CLOCKROOM_API.md 第 6、7 项，docs/FRONTLINE_SCREENS_API.md 第 2、4–7 项）
-describe('钟房与大屏补的接口（8.3.44）', () => {
-  it('派了没到房：大屏带最新叫号（手牌、项目、第一次叫的时刻）与每张钟单第一次叫号的时刻；在钟上、派了没到的不能暂离、下牌；重叫已到房的拒绝', async () => {
+test('钟房与大屏补的接口（8.3.44）', async ({ step }) => {
+  await step('派了没到房：大屏带最新叫号（手牌、项目、第一次叫的时刻）与每张钟单第一次叫号的时刻；在钟上、派了没到的不能暂离、下牌；重叫已到房的拒绝', async () => {
     const v = await api(ctx.app, ctx.clerk, 'POST', '/api/frontdesk/checkins', { clientKey: randomUUID(), guests: [{ tagCode: 'B002', zone: 'female' }] });
     const d = await api<ClockroomBoard>(ctx.app, ctx.clerk, 'POST', '/api/clockroom/dispatch', {
       clientKey: randomUUID(),
@@ -156,8 +156,7 @@ describe('钟房与大屏补的接口（8.3.44）', () => {
     expect(done.map((c) => c.sessionStatus)).toEqual(['done', 'done']);
     expect(done[0]!.arrivedAt).toBe(started[0]!.arrivedAt);
   });
-
-  it('暂离中的技师带回来排第几位（照后台「暂离回来排哪」）、原因、几点开始的', async () => {
+  await step('暂离中的技师带回来排第几位（照后台「暂离回来排哪」）、原因、几点开始的', async () => {
     expect((await state('24', 'sign_in')).status).toBe(200);
     const before = (await clock()).technicians.find((t) => t.id === tech['23'])!;
     expect(before.state).toBe('on');

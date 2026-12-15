@@ -7,7 +7,8 @@
 import { randomUUID } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import type { SensitiveOpsReport } from '../src/shared/sensitive-ops';
 import type { VisitDetail } from '../src/shared/frontdesk';
 import { runWecomDailySensitive } from '../src/server/modules/wecom';
@@ -61,8 +62,8 @@ afterAll(async () => {
   await ctx?.close();
 });
 
-describe('每日敏感操作汇总', () => {
-  it('单项打折进日结异常：改成另一个折扣记两次之差、恢复原价记负；汇总按类数笔数与净额', async () => {
+test('每日敏感操作汇总', async ({ step }) => {
+  await step('单项打折进日结异常：改成另一个折扣记两次之差、恢复原价记负；汇总按类数笔数与净额', async () => {
     const a = await enter();
     expect((await discount(a.lineId, { rate: 95 })).status).toBe(200); // 少收 500
     expect((await discount(a.lineId, { rate: 90 })).status).toBe(200); // 改成九折：再少收 500
@@ -84,8 +85,7 @@ describe('每日敏感操作汇总', () => {
     expect(r.body.count).toBe(r.body.groups.reduce((n, g) => n + g.count, 0));
     expect((await api(ctx.app, ctx.owner, 'GET', '/api/reports/sensitive-ops?date=2026-13-01')).status).toBe(400);
   });
-
-  it('推企业微信：营业日切换 30 分钟以后推上一个营业日的，一天只推一次；开关关着、没配地址、不到半小时不推；发不出去隔 5 分钟再试', async () => {
+  await step('推企业微信：营业日切换 30 分钟以后推上一个营业日的，一天只推一次；开关关着、没配地址、不到半小时不推；发不出去隔 5 分钟再试', async () => {
     const deps = { sql: ctx.sql, config: ctx.config };
     const day = (await ctx.sql<{ d: string }[]>`SELECT business_date::text AS d FROM audit_logs WHERE action = 'frontdesk_line_discount' ORDER BY id DESC LIMIT 1`)[0]!.d;
     const next = new Date(Date.parse(`${day}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);

@@ -1,6 +1,7 @@
 // 8.0.20 成本核算（docs/ERP_V8020.md 第 1 节，JX-C / JX4）：移动加权平均——带金额的进出重算平均成本，其余按当时的平均成本记金额。
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { moveCostCents, movingAverageE4, refCostE4, todayIn } from '../src/server/modules/inventory/common';
 import { ERP_MODULES } from '../src/shared/erp';
 import { createStaff } from '../src/server/modules/staff';
@@ -82,8 +83,8 @@ describe('算法（纯函数）', () => {
   });
 });
 
-describe('随单据走', () => {
-  it('初始库存按参考价起算（估的）→ 收货重算（不再是估的）→ 耗用按当时的平均成本、不改成本 → 作废收货按原金额冲回', async () => {
+test('随单据走', async ({ step }) => {
+  await step('初始库存按参考价起算（估的）→ 收货重算（不再是估的）→ 耗用按当时的平均成本、不改成本 → 作废收货按原金额冲回', async () => {
     const m = await material('C001', { refPriceCents: 1000 });
     expect(await cost(m.id)).toMatchObject({ avg: 0, estimated: true });
     await ok(doc(ctx.owner, { docType: 'opening', approveNow: true, lines: [{ materialId: m.id, qtyMilli: q(20) }] }));
@@ -116,8 +117,7 @@ describe('随单据走', () => {
       ['void', -q(10), -1500],
     ]);
   });
-
-  it('没有参考价、没收过货：成本是 0，流水金额记 0；第一次收货起算', async () => {
+  await step('没有参考价、没收过货：成本是 0，流水金额记 0；第一次收货起算', async () => {
     const m = await material('C002');
     await ok(doc(ctx.owner, { docType: 'opening', approveNow: true, lines: [{ materialId: m.id, qtyMilli: q(5) }] }));
     expect(await cost(m.id)).toMatchObject({ avg: 0, estimated: true });
@@ -125,8 +125,7 @@ describe('随单据走', () => {
     // 原来 5 个没有成本（按 0 算）+ 10 个 20.00 元 → 2000 / 15
     expect(await cost(m.id)).toMatchObject({ avg: 1_333_333, estimated: false });
   });
-
-  it('仓与仓之间挪动（领料到部门小仓）不改成本；两边流水金额一正一负', async () => {
+  await step('仓与仓之间挪动（领料到部门小仓）不改成本；两边流水金额一正一负', async () => {
     const m = await material('C003', { refPriceCents: 3000 });
     await ok(doc(ctx.owner, { docType: 'opening', approveNow: true, lines: [{ materialId: m.id, qtyMilli: q(10) }] }));
     const [dept] = await ctx.sql<{ id: number }[]>`SELECT id FROM departments ORDER BY id LIMIT 1`;
@@ -139,8 +138,7 @@ describe('随单据走', () => {
       [q(4), 1200],
     ]);
   });
-
-  it('零元进货（赠送）以后成本真的是 0：不拿参考价顶；再进货从 0 起算（合并前 Codex 审查 b850838）', async () => {
+  await step('零元进货（赠送）以后成本真的是 0：不拿参考价顶；再进货从 0 起算（合并前 Codex 审查 b850838）', async () => {
     // 参考价 ¥10 / 箱 = ¥1 / 个
     const m = await material('C004', { refPriceCents: 1000 });
     await receive(m.id, 1, 0);
@@ -154,8 +152,7 @@ describe('随单据走', () => {
     const report = await api(ctx.app, ctx.owner, 'GET', '/api/inventory/cost');
     expect(report.body.stock.rows.find((r: { materialId: number }) => r.materialId === m.id)).toMatchObject({ avgCostE4: 555_556, estimated: false });
   });
-
-  it('台面日耗品领到部门：领料单下面那笔「耗用」流水算进耗用成本；作废领料冲回（合并前 Codex 审查 b850838）', async () => {
+  await step('台面日耗品领到部门：领料单下面那笔「耗用」流水算进耗用成本；作废领料冲回（合并前 Codex 审查 b850838）', async () => {
     const m = await material('C005', { refPriceCents: 2000, counterUse: true });
     await ok(doc(ctx.owner, { docType: 'opening', approveNow: true, lines: [{ materialId: m.id, qtyMilli: q(10) }] }));
     const [dept] = await ctx.sql<{ id: number; name: string }[]>`SELECT id, name FROM departments ORDER BY id DESC LIMIT 1`;
@@ -173,8 +170,7 @@ describe('随单据走', () => {
     expect(voided.status, JSON.stringify(voided.body)).toBe(200);
     expect((await usageOf()) - before).toBe(0);
   });
-
-  it('盘点里记成「耗用」的盘亏算进耗用成本，别的盘点差异不算；店总（有「看成本」、没有「查看库存」）看得到报表（合并前 Codex 审查 35d8b16）', async () => {
+  await step('盘点里记成「耗用」的盘亏算进耗用成本，别的盘点差异不算；店总（有「看成本」、没有「查看库存」）看得到报表（合并前 Codex 审查 35d8b16）', async () => {
     const m = await material('C006', { refPriceCents: 5000 });
     const other = await material('C007', { refPriceCents: 5000 });
     for (const x of [m, other]) await ok(doc(ctx.owner, { docType: 'opening', approveNow: true, lines: [{ materialId: x.id, qtyMilli: q(10) }] }));

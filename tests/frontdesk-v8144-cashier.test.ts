@@ -6,6 +6,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import type { FrontdeskBoard, FrontdeskRules, VisitDetail } from '../src/shared/frontdesk';
 import { DEFAULT_DICTIONARIES } from '../src/shared/custom-fields';
 import { createStaff } from '../src/server/modules/staff';
@@ -40,8 +41,8 @@ afterAll(async () => {
   await ctx?.close();
 });
 
-describe('前台备注：同组 / 单人，记经办人与时间', () => {
-  it('单人备注写在这位客人上，带标签与经办人；默认标签清单是「客诉」「特殊关照」', async () => {
+test('前台备注：同组 / 单人，记经办人与时间', async ({ step }) => {
+  await step('单人备注写在这位客人上，带标签与经办人；默认标签清单是「客诉」「特殊关照」', async () => {
     expect(DEFAULT_DICTIONARIES.remarkTags).toEqual(['客诉', '特殊关照']);
     const [v] = await enter();
     const r = await remark(ctx.clerk, v!.id, { scope: 'single', tag: '客诉', note: '嫌水温低，已安排调高' });
@@ -58,8 +59,7 @@ describe('前台备注：同组 / 单人，记经办人与时间', () => {
       SELECT staff_id, detail FROM audit_logs WHERE action = 'visit_remark' AND target_id = ${String(v!.id)}`;
     expect(audit).toMatchObject({ staffId: ctx.clerkId, detail: { note: '嫌水温低，已安排调高', scope: 'single' } });
   });
-
-  it('同组备注整组都看得到，单人备注只在那一位上；没有同行的不能写同组备注', async () => {
+  await step('同组备注整组都看得到，单人备注只在那一位上；没有同行的不能写同组备注', async () => {
     const [lone] = await enter();
     const solo = await remark(ctx.clerk, lone!.id, { scope: 'group', note: '整组说明' });
     expect(solo.status).toBe(422);
@@ -77,8 +77,7 @@ describe('前台备注：同组 / 单人，记经办人与时间', () => {
     const board = (await api<FrontdeskBoard>(ctx.app, ctx.clerk, 'GET', '/api/frontdesk/board')).body;
     expect(board.tags.find((t) => t.code === b!.tagCode)!.visit!.remarkTags).toEqual(['特殊关照']);
   });
-
-  it('同一个操作编号原样重提只记一条；内容对不上拒绝；空备注、超长标签拒绝', async () => {
+  await step('同一个操作编号原样重提只记一条；内容对不上拒绝；空备注、超长标签拒绝', async () => {
     const [v] = await enter();
     const key = randomUUID();
     const body = { clientKey: key, scope: 'single', note: '同一条' };
@@ -91,8 +90,7 @@ describe('前台备注：同组 / 单人，记经办人与时间', () => {
     expect((await remark(ctx.clerk, v!.id, { scope: 'single', note: '  ' })).status).toBe(400);
     expect((await remark(ctx.clerk, v!.id, { scope: 'single', tag: '一'.repeat(21), note: '标签太长' })).status).toBe(400);
   });
-
-  it('撤下：写的人自己或值班经理及以上，要原因，只能撤一次；撤下的照旧留着、标签不再算；备注表只追加', async () => {
+  await step('撤下：写的人自己或值班经理及以上，要原因，只能撤一次；撤下的照旧留着、标签不再算；备注表只追加', async () => {
     const [v] = await enter();
     const r = await remark(duty, v!.id, { scope: 'single', tag: '客诉', note: '值班经理记的客诉' });
     const id = r.body.remarks[0]!.id;
@@ -108,8 +106,7 @@ describe('前台备注：同组 / 单人，记经办人与时间', () => {
     await expect(ctx.sql`UPDATE visit_remarks SET note = '改掉' WHERE id = ${id}`).rejects.toThrow();
     await expect(ctx.sql`DELETE FROM visit_remark_removals WHERE remark_id = ${id}`).rejects.toThrow();
   });
-
-  it('没有前台权限的岗位不能写', async () => {
+  await step('没有前台权限的岗位不能写', async () => {
     await createStaff(ctx.sql, { username: 'rkitchen', displayName: '后厨乙', role: 'backoffice', password: PASSWORD, mustChangePassword: false });
     const kitchen = await login(ctx.app, 'rkitchen');
     const [v] = await enter();

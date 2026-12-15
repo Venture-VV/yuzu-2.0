@@ -1,7 +1,8 @@
 // v0.7.13 Batch 4 收尾（docs/STOCK_CYCLES.md）：台面日耗品与称重（#14）、每月盘点与供应商对账提醒、对账登记（#23）。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import { shiftDate } from '../src/shared/labels';
 import { todayIn } from '../src/server/modules/inventory/common';
 import { monthStartOf, reconReminders, shiftMonth, stocktakeProgress } from '../src/server/modules/inventory/cycles';
@@ -135,8 +136,8 @@ beforeAll(async () => {
 }, 60_000);
 afterAll(async () => ctx.close());
 
-describe('台面日耗品（#14）', () => {
-  it('迁移前的领料（没有仓）的台面日耗品：只出总仓、不算自动耗用；退回只进总仓，不受「不能退回」的限制（v0.7.15 验收报告的测试缺口）', async () => {
+test('台面日耗品（#14）', async ({ step }) => {
+  await step('迁移前的领料（没有仓）的台面日耗品：只出总仓、不算自动耗用；退回只进总仓，不受「不能退回」的限制（v0.7.15 验收报告的测试缺口）', async () => {
     const m = await material('LG01', { counterUse: true });
     await stockIn(m.id, 2); // 20 个
     const draft = (await ok(doc(keeper, { docType: 'issue', action: 'save', departmentId: bathId, handler: '旧领用', lines: [{ materialId: m.id, qtyMilli: q(6) }] }))).doc as { id: number };
@@ -159,8 +160,7 @@ describe('台面日耗品（#14）', () => {
     expect(await deptStock(m.id)).toBe(0);
     await checksOk();
   });
-
-  it('领到部门即算耗用：部门小仓不留结存，领料单标出自动耗用；冲销整张领料单都回去', async () => {
+  await step('领到部门即算耗用：部门小仓不留结存，领料单标出自动耗用；冲销整张领料单都回去', async () => {
     const m = await material('CU01', { counterUse: true });
     expect(m.counterUse).toBe(true);
     await stockIn(m.id, 5); // 50 个
@@ -200,8 +200,7 @@ describe('台面日耗品（#14）', () => {
     expect(await deptStock(m.id)).toBe(0);
     await checksOk();
   });
-
-  it('部门小仓不登记台面日耗品的初始库存、耗用、报损、盘点；结存列表不提醒', async () => {
+  await step('部门小仓不登记台面日耗品的初始库存、耗用、报损、盘点；结存列表不提醒', async () => {
     const m = await material('CU02', { counterUse: true, coverDays: 3 });
     await stockIn(m.id, 2);
     await ok(issue(m.id, q(5)));
@@ -224,8 +223,7 @@ describe('台面日耗品（#14）', () => {
     const meta = (await api(ctx.app, bath, 'GET', '/api/erp/dept-stock/meta')).body as { materials: { id: number; counterUse: boolean }[] };
     expect(meta.materials.find((x) => x.id === m.id)?.counterUse).toBe(true);
   });
-
-  it('部门小仓还有结存时不能改成台面日耗品；清零后可以，之后的急采验收即算耗用', async () => {
+  await step('部门小仓还有结存时不能改成台面日耗品；清零后可以，之后的急采验收即算耗用', async () => {
     const m = await material('CU03');
     await stockIn(m.id, 2);
     await ok(issue(m.id, q(6)));
@@ -256,8 +254,7 @@ describe('台面日耗品（#14）', () => {
     expect(await deptStock(m.id)).toBe(0);
     await checksOk();
   });
-
-  it('提交后才改成台面日耗品的部门盘点单，生效时同样拒绝', async () => {
+  await step('提交后才改成台面日耗品的部门盘点单，生效时同样拒绝', async () => {
     const m = await material('CU04');
     await stockIn(m.id, 1);
     // 部门盘点单先存草稿（账面 0），物料再改成台面日耗品；账面是 0 的有差异算大差异（v0.7.30），写了原因、提交后要审批，生效（同意）时拒绝
@@ -280,8 +277,8 @@ describe('台面日耗品（#14）', () => {
   });
 });
 
-describe('称重（#14）', () => {
-  it('称重物料要有小数位；已有流水的物料可以增加小数位，不能减少', async () => {
+test('称重（#14）', async ({ step }) => {
+  await step('称重物料要有小数位；已有流水的物料可以增加小数位，不能减少', async () => {
     const bad = await api(ctx.app, ctx.owner, 'POST', '/api/inventory/materials', {
       code: 'WG00',
       name: '整数称重',
@@ -302,8 +299,7 @@ describe('称重（#14）', () => {
     expect(down.status).toBe(422);
     expect(down.body.error.code).toBe('UNIT_LOCKED');
   });
-
-  it('按实际称重收货：可以比订购数量多出容差（默认 10%），货款按实收重量；超过容差照样拒绝', async () => {
+  await step('按实际称重收货：可以比订购数量多出容差（默认 10%），货款按实收重量；超过容差照样拒绝', async () => {
     const m = await material('WG02', { inventoryUnit: '斤', decimals: 2, purchaseUnit: '斤', purchaseFactorMilli: q(1), weighed: true });
     const po = await approvedPo(m.id, q(20), 1_500); // 订 20 斤，15 元 / 斤
     // 第一批称了 20.6 斤
@@ -341,8 +337,8 @@ describe('称重（#14）', () => {
   });
 });
 
-describe('每月盘点提醒（#23）', () => {
-  it('月初有结存的物料都在本月的盘点单里盘到才算盘完；部门小仓不算台面日耗品', async () => {
+test('每月盘点提醒（#23）', async ({ step }) => {
+  await step('月初有结存的物料都在本月的盘点单里盘到才算盘完；部门小仓不算台面日耗品', async () => {
     const a = await material('ST01');
     const b = await material('ST02');
     const c = await material('ST03', { counterUse: true });
@@ -378,8 +374,7 @@ describe('每月盘点提醒（#23）', () => {
     expect(after2[0]!.missing.map((x) => x.materialId)).not.toContain(b.id);
     expect(after2[0]!.missing.map((x) => x.materialId)).toContain(a.id);
   });
-
-  it('提醒接口：总仓给仓库看，所有部门小仓给成本岗看；本部门在「本部门小仓」里看', async () => {
+  await step('提醒接口：总仓给仓库看，所有部门小仓给成本岗看；本部门在「本部门小仓」里看', async () => {
     const k = (await ok(api(ctx.app, keeper, 'GET', '/api/inventory/cycles/stocktake'), 200)) as { warehouses: { kind: string }[]; startDate: string; dueDate: string };
     expect(k.warehouses.map((w) => w.kind)).toEqual(['central']);
     expect(k.startDate).toBe(`${today.slice(0, 7)}-01`);
@@ -392,8 +387,8 @@ describe('每月盘点提醒（#23）', () => {
   });
 });
 
-describe('对账提醒与登记（#23）', () => {
-  it('月结：上个月有往来的供应商次月初提醒，登记后不再提醒，之后数字变了提示有变动；同一月份不能登记两次', async () => {
+test('对账提醒与登记（#23）', async ({ step }) => {
+  await step('月结：上个月有往来的供应商次月初提醒，登记后不再提醒，之后数字变了提示有变动；同一月份不能登记两次', async () => {
     const m = await material('RC01');
     const rc = await stockIn(m.id, 3); // 本月的收货
     // 「次月 1 号」的提醒：对本月
@@ -451,15 +446,13 @@ describe('对账提醒与登记（#23）', () => {
     expect((await api(ctx.app, payer, 'POST', '/api/payables/reconciliations', { clientKey: randomUUID(), supplierId, kind: 'month', month: prev })).status).toBe(201);
     await checksOk();
   });
-
-  it('新建时就选按批次：记下当天；不选按月结；现付供应商也存着对账方式但不提醒', async () => {
+  await step('新建时就选按批次：记下当天；不选按月结；现付供应商也存着对账方式但不提醒', async () => {
     const list = (await api(ctx.app, ctx.owner, 'POST', '/api/inventory/suppliers', { code: 'SC02', name: '新建即按批次', reconcileCycle: 'batch' })).body;
     expect(list.find((x: { code: string }) => x.code === 'SC02')).toMatchObject({ reconcileCycle: 'batch', reconcileSince: today });
     const list2 = (await api(ctx.app, ctx.owner, 'POST', '/api/inventory/suppliers', { code: 'SC03', name: '默认月结' })).body;
     expect(list2.find((x: { code: string }) => x.code === 'SC03')).toMatchObject({ reconcileCycle: 'monthly', reconcileSince: null });
   });
-
-  it('按批次：改成按批次以后的每张收货单提醒对账，采购可以勾选几张登记；一张只能登记一次；冲销后提示有变动', async () => {
+  await step('按批次：改成按批次以后的每张收货单提醒对账，采购可以勾选几张登记；一张只能登记一次；冲销后提示有变动', async () => {
     // 之前的收货不翻旧账
     const m = await material('RC02');
     const old = await stockIn(m.id, 1);
@@ -503,8 +496,7 @@ describe('对账提醒与登记（#23）', () => {
     // 改回月结
     await api(ctx.app, ctx.owner, 'PUT', `/api/inventory/suppliers/${supplierId}`, { ...cur, reconcileCycle: 'monthly' });
   });
-
-  it('结果待确认：作废过的编号晚到不登记；查回能找到已登记的', async () => {
+  await step('结果待确认：作废过的编号晚到不登记；查回能找到已登记的', async () => {
     const prev2 = shiftMonth(monthStartOf(today), -2).slice(0, 7);
     const key = randomUUID();
     const ab = await api(ctx.app, payer, 'POST', `/api/erp/ops/${key}/abandon`, { type: 'supplier_recon', summary: '月结对账' });
@@ -523,14 +515,12 @@ describe('对账提醒与登记（#23）', () => {
     expect(conflictRes.status).toBe(409);
     expect(conflictRes.body.error.code).toBe('IDEMPOTENCY_CONFLICT');
   });
-
-  it('对账登记只追加：不能改、不能删', async () => {
+  await step('对账登记只追加：不能改、不能删', async () => {
     const [r] = await ctx.sql<{ id: number }[]>`SELECT id FROM supplier_reconciliations ORDER BY id LIMIT 1`;
     await expect(ctx.sql`UPDATE supplier_reconciliations SET note = '改' WHERE id = ${r!.id}`).rejects.toThrow(/不可修改/);
     await expect(ctx.sql`DELETE FROM supplier_reconciliations WHERE id = ${r!.id}`).rejects.toThrow(/禁止删除/);
   });
-
-  it('规则可调：盘点日、对账日、宽限天数', async () => {
+  await step('规则可调：盘点日、对账日、宽限天数', async () => {
     const s = (await api(ctx.app, ctx.owner, 'GET', '/api/inventory/settings')).body;
     expect(s).toMatchObject({ stocktakeDay: 1, stocktakeGraceDays: 3, monthlyReconDay: 1, monthlyReconGraceDays: 5, batchReconGraceDays: 3 });
     const bad = await api(ctx.app, ctx.owner, 'PUT', '/api/inventory/settings', { ...s, stocktakeDay: 29 });
@@ -548,8 +538,8 @@ describe('对账提醒与登记（#23）', () => {
   });
 });
 
-describe('v0.7.13 审查的修正（v0.7.14）', () => {
-  it('撤销对账登记带操作编号：没有编号拒绝；同一编号重提只撤销一次；作废过的编号晚到不撤销；查回能找到', async () => {
+test('v0.7.13 审查的修正（v0.7.14）', async ({ step }) => {
+  await step('撤销对账登记带操作编号：没有编号拒绝；同一编号重提只撤销一次；作废过的编号晚到不撤销；查回能找到', async () => {
     const prev3 = shiftMonth(monthStartOf(today), -3).slice(0, 7);
     const reg = await ok(api(ctx.app, payer, 'POST', '/api/payables/reconciliations', { clientKey: randomUUID(), supplierId, kind: 'month', month: prev3 }));
     const id = reg.reconciliation.id as number;
@@ -573,8 +563,7 @@ describe('v0.7.13 审查的修正（v0.7.14）', () => {
     // 同一编号换内容：拒绝
     expect((await api(ctx.app, payer, 'POST', `/api/payables/reconciliations/${id}/void`, { clientKey: key, reason: '另一个原因' })).body.error.code).toBe('IDEMPOTENCY_CONFLICT');
   });
-
-  it('对账记录可以往前翻页（beforeId），超过一页的也找得到', async () => {
+  await step('对账记录可以往前翻页（beforeId），超过一页的也找得到', async () => {
     const all = (await ok(api(ctx.app, payer, 'GET', '/api/payables/reconciliations?limit=200'), 200)) as { id: number }[];
     expect(all.length).toBeGreaterThanOrEqual(3);
     const first = (await ok(api(ctx.app, payer, 'GET', '/api/payables/reconciliations?limit=2'), 200)) as { id: number }[];
@@ -582,8 +571,7 @@ describe('v0.7.13 审查的修正（v0.7.14）', () => {
     const next = (await ok(api(ctx.app, payer, 'GET', `/api/payables/reconciliations?limit=2&beforeId=${first[1]!.id}`), 200)) as { id: number }[];
     expect(next.map((x) => x.id)).toEqual(all.slice(2, 4).map((x) => x.id));
   });
-
-  it('物料清零后改成台面日耗品，再冲销部门之前的耗用单：拒绝（部门小仓不会留下台面日耗品的结存）', async () => {
+  await step('物料清零后改成台面日耗品，再冲销部门之前的耗用单：拒绝（部门小仓不会留下台面日耗品的结存）', async () => {
     const m = await material('CU09');
     await stockIn(m.id, 1);
     await ok(issue(m.id, q(5)));
@@ -596,8 +584,7 @@ describe('v0.7.13 审查的修正（v0.7.14）', () => {
     expect(await deptStock(m.id)).toBe(0);
     await checksOk();
   });
-
-  it('称重物料多到以后，采购单照样能改版：数量不变可以；改小到容差以内可以；再小拒绝', async () => {
+  await step('称重物料多到以后，采购单照样能改版：数量不变可以；改小到容差以内可以；再小拒绝', async () => {
     const m = await material('WG09', { inventoryUnit: '斤', decimals: 2, purchaseUnit: '斤', purchaseFactorMilli: q(1), weighed: true });
     const po = await approvedPo(m.id, q(20), 1_500);
     await ok(receivePo(po, m.id, q(21)));

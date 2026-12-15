@@ -1,5 +1,6 @@
 // 8.0.21 数据字典与自定义字段（docs/FINANCE_V8021.md 第 1 节，CW-J；迁移 141）
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { DEFAULT_DICTIONARIES, normalizeCustomValue } from '../src/shared/custom-fields';
 import { createStaff } from '../src/server/modules/staff';
 import { api, createMember, login, PASSWORD, setup, type TestContext } from './helpers';
@@ -43,8 +44,8 @@ describe('数据字典', () => {
   });
 });
 
-describe('自定义字段', () => {
-  it('值的规范化：数字、日期、选项、文字', () => {
+test('自定义字段', async ({ step }) => {
+  await step('值的规范化：数字、日期、选项、文字', () => {
     const num = { type: 'number' as const, options: [], label: '面积' };
     expect(normalizeCustomValue(num, ' 12.50 ')).toBe('12.5');
     expect(normalizeCustomValue(num, '1.234')).toMatchObject({ error: expect.any(String) });
@@ -55,8 +56,7 @@ describe('自定义字段', () => {
     expect(normalizeCustomValue(sel, '丙')).toMatchObject({ error: expect.any(String) });
     expect(normalizeCustomValue(sel, '')).toBeNull();
   });
-
-  it('定义：只有修改经营规则的能建；编号按先后取；启用的不重名、每类最多 10 个；选项类要有选项；类别与类型建了不改', async () => {
+  await step('定义：只有修改经营规则的能建；编号按先后取；启用的不重名、每类最多 10 个；选项类要有选项；类别与类型建了不改', async () => {
     expect((await createDef({ entity: 'member', label: '车牌', type: 'text' }, ctx.clerk)).status).toBe(403);
     const plate = await createDef({ entity: 'member', label: '车牌', type: 'text', inList: true });
     expect(plate.status, JSON.stringify(plate.body)).toBe(201);
@@ -92,8 +92,7 @@ describe('自定义字段', () => {
     expect((await api(ctx.app, ctx.clerk, 'GET', '/api/custom-fields/defs?entity=supplier')).status).toBe(403);
     expect((await api(ctx.app, ctx.clerk, 'GET', '/api/custom-fields/defs')).status).toBe(403);
   });
-
-  it('值：按类别的维护权限保存；带摘要、对不上拒绝；清空即删；没改的老选项不报错；不改业务行的版本号', async () => {
+  await step('值：按类别的维护权限保存；带摘要、对不上拒绝；清空即删；没改的老选项不报错；不改业务行的版本号', async () => {
     const m = await createMember(ctx, '自定义会员');
     const [before] = await ctx.sql<{ updatedAt: Date }[]>`SELECT updated_at FROM members WHERE id = ${m.id}`;
     const sheet = (await api(ctx.app, ctx.clerk, 'GET', `/api/custom-fields/member/${m.id}`)).body;
@@ -123,8 +122,7 @@ describe('自定义字段', () => {
     // 不存在的对象
     expect((await api(ctx.app, ctx.clerk, 'GET', '/api/custom-fields/member/999999')).status).toBe(404);
   });
-
-  it('供应商：采购能存，店员看不了；列表上显示的列；按字段查与导出只给能维护字段又能看那一类的', async () => {
+  await step('供应商：采购能存，店员看不了；列表上显示的列；按字段查与导出只给能维护字段又能看那一类的', async () => {
     const def = (await api(ctx.app, ctx.owner, 'GET', '/api/custom-fields/defs?entity=supplier')).body[0];
     await api(ctx.app, ctx.owner, 'PUT', `/api/custom-fields/defs/${def.id}`, { expectedVersion: def.version, inList: true });
     expect((await api(ctx.app, ctx.clerk, 'GET', `/api/custom-fields/supplier/${supplierId}`)).status).toBe(403);

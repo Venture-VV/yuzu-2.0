@@ -3,6 +3,7 @@
 
 import { readFile } from 'node:fs/promises';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { parseHandTagCsv } from '../src/shared/hand-tag-import';
 import { loadConfig } from '../src/server/config';
 import expected from '../src/server/demo/frontdesk-expected.json' with { type: 'json' };
@@ -34,15 +35,14 @@ describe('内置的真实柜号清单', () => {
   });
 });
 
-describe('前台演示数据', () => {
-  it('试用环境拒绝写入', async () => {
+test('前台演示数据', async ({ step }) => {
+  await step('试用环境拒绝写入', async () => {
     const trial = loadConfig({ databaseUrl: ctx.config.databaseUrl, env: 'trial', logLevel: 'silent' });
     await expect(seedFrontdeskDemo(ctx.sql, trial)).rejects.toThrow(/试用/);
     const { n } = (await ctx.sql<{ n: number }[]>`SELECT count(*) AS n FROM hand_tags`)[0]!;
     expect(n).toBe(0);
   });
-
-  it('结果与预期 JSON 逐项一致', async () => {
+  await step('结果与预期 JSON 逐项一致', async () => {
     const r = await seedFrontdeskDemo(ctx.sql, ctx.config);
     expect(r).toMatchObject({ skipped: false, tags: expected.tags.total, inStore: expected.inStore.count });
     const owner = await login(ctx.app, 'linlan', 'yuzu2026');
@@ -119,8 +119,7 @@ describe('前台演示数据', () => {
       expect(detail.vipOverrideByName).toBeNull();
     }
   });
-
-  it('会员余额只来自充值，前台挂账没有产生任何消费或撤销', async () => {
+  await step('会员余额只来自充值，前台挂账没有产生任何消费或撤销', async () => {
     const owner = await login(ctx.app, 'linlan', 'yuzu2026');
     for (const [name, m] of Object.entries(expected.members)) {
       const [row] = await ctx.sql<{ id: number; principalBalance: number; bonusBalance: number }[]>`SELECT id, principal_balance, bonus_balance FROM members WHERE phone = ${m.phone}`;
@@ -132,8 +131,7 @@ describe('前台演示数据', () => {
     const { n } = (await ctx.sql<{ n: number }[]>`SELECT (SELECT count(*) FROM consumptions) + (SELECT count(*) FROM reversals) AS n`)[0]!;
     expect(n).toBe(0);
   });
-
-  it('自检全部通过；重复执行跳过', async () => {
+  await step('自检全部通过；重复执行跳过', async () => {
     const owner = await login(ctx.app, 'linlan', 'yuzu2026');
     const checks = (await api(ctx.app, owner, 'GET', '/api/frontdesk/checks')).body;
     expect(checks.map((c: { key: string }) => c.key)).toEqual(expected.checks);

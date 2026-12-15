@@ -131,6 +131,26 @@ function run(files, options = []) {
   }
 }
 
+// 干净主线、离线恢复、版本号单改都能跑完整两档，不读取分支差异。
+export function fullFiles(repo) {
+  if (!repo.tests.length) throw new Error('没有找到测试文件');
+  const unit = new Set(repo.unitTests);
+  return quickFiles(repo, { integration: { all: true, files: repo.tests.filter((file) => !unit.has(file)) } });
+}
+
+export async function allTests(args) {
+  if (args.length && (args.length !== 1 || args[0] !== '--list')) throw new Error('全量只支持 --all 或 --all --list');
+  const { unit, related } = fullFiles(localUnit());
+  console.log('本机全量 · 单元 ' + unit.length + ' 文件 · 集成 ' + related.length + ' 文件 · 不含浏览器验收');
+  if (args.length) {
+    for (const f of unit) console.log('单元 ' + f);
+    for (const f of related) console.log('集成 ' + f);
+    return;
+  }
+  run(unit, ['-c', 'vitest.unit.config.ts']);
+  if (related.length) return (await import('./workspace/lab.mjs')).lab(related);
+}
+
 export async function changedTests(args) {
   const selectedBase = args.find((arg) => arg.startsWith('--base='));
   const base = selectedBase?.slice(7) ?? 'origin/main';

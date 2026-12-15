@@ -7,6 +7,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import type { RoomCenterBoard } from '../src/shared/room-center';
 import type { SpaceLedger } from '../src/shared/spaces';
 import type { ServiceItem } from '../src/shared/types';
@@ -79,8 +80,8 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx?.close());
 
-describe('项目配可用房型与房间', () => {
-  it('存房型、房间，读得回；停用的房型、不在的房间不收；不带这两项的旧页面保存不动它们', async () => {
+test('项目配可用房型与房间', async ({ step }) => {
+  await step('存房型、房间，读得回；停用的房型、不在的房间不收；不带这两项的旧页面保存不动它们', async () => {
     const a = await saveItem(null, { name: '合成 SPA 精油', roomCategoryIds: [spaCategory] });
     expect(a.status, JSON.stringify(a.body)).toBe(200);
     spa = a.body.items.find((i) => i.name === '合成 SPA 精油')!.id;
@@ -94,8 +95,7 @@ describe('项目配可用房型与房间', () => {
     const opts = await api<{ groups: { categoryId: number | null; name: string; rooms: { code: string }[] }[] }>(ctx.app, ctx.owner, 'GET', '/api/items/room-options');
     expect(opts.body.groups.find((g) => g.categoryId === spaCategory)?.rooms.map((r) => r.code)).toEqual(['S301', 'S302']);
   });
-
-  it('登记、换房进不在可用房间里的被拒（ROOM_NOT_FOR_ITEM）；在里面的照常登记', async () => {
+  await step('登记、换房进不在可用房间里的被拒（ROOM_NOT_FOR_ITEM）；在里面的照常登记', async () => {
     const g = await enter();
     const bad = await register('F312', g.tagCode, foot);
     expect(bad.status).toBe(422);
@@ -110,12 +110,12 @@ describe('项目配可用房型与房间', () => {
   });
 });
 
-describe('排队等房', () => {
+test('排队等房', async ({ step }) => {
   let a: { visitId: number; tagCode: string };
   let b: { visitId: number; tagCode: string };
   let c: { visitId: number; tagCode: string };
 
-  it('两间 SPA 房都在用：排队（同一编号原样重提是同一行；一位只排一个）', async () => {
+  await step('两间 SPA 房都在用：排队（同一编号原样重提是同一行；一位只排一个）', async () => {
     const [x, y] = [await enter(), await enter()];
     expect((await register('S301', x.tagCode, spa)).status).toBe(200);
     expect((await register('S302', y.tagCode, spa)).status).toBe(200);
@@ -140,8 +140,7 @@ describe('排队等房', () => {
       [c.tagCode, 3, 'waiting'],
     ]);
   });
-
-  it('退房待清时不留；清洁完成就留给排第一的；别人登记不进（ROOM_HELD），留给的那位登记进去排队就结束', async () => {
+  await step('退房待清时不留；清洁完成就留给排第一的；别人登记不进（ROOM_HELD），留给的那位登记进去排队就结束', async () => {
     await vacate('S301');
     expect((await waitsOf())[0]!.status).toBe('waiting');
     expect((await act('S301', 'cleaned')).status).toBe(200);
@@ -157,8 +156,7 @@ describe('排队等房', () => {
       [c.tagCode, 2, 'waiting'],
     ]);
   });
-
-  it('留着的房间进了维修就放回排队；取消排队，留着的房间接着给下一位', async () => {
+  await step('留着的房间进了维修就放回排队；取消排队，留着的房间接着给下一位', async () => {
     await vacate('S302');
     expect((await act('S302', 'cleaned')).status).toBe(200);
     expect((await waitsOf())[0]).toMatchObject({ tagCode: b.tagCode, status: 'held', heldSpaceId: spaceId.S302 });
@@ -176,8 +174,7 @@ describe('排队等房', () => {
     expect(r.status).toBe(200);
     expect(r.body.waits.map((w) => [w.tagCode, w.status, w.heldSpaceId])).toEqual([[c.tagCode, 'held', spaceId.S302]]);
   });
-
-  it('客人结账离店：留给这位客人的房间别人马上能用；每分钟的扫描把这一行从队里拿掉', async () => {
+  await step('客人结账离店：留给这位客人的房间别人马上能用；每分钟的扫描把这一行从队里拿掉', async () => {
     const p = (await api(ctx.app, ctx.clerk, 'GET', `/api/frontdesk/checkout-preview?ids=${c.visitId}`)).body;
     const out = await api(ctx.app, ctx.clerk, 'POST', '/api/frontdesk/checkouts', {
       clientKey: randomUUID(),

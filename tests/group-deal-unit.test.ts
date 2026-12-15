@@ -1,5 +1,6 @@
 // 团队套餐按成交价收（店主 2026-12-11，docs/GROUP_DEAL_PRICE.md 第 5 节）：纯函数的例子。属性用例在 tests/money-properties.test.ts。
-import { describe, expect, it } from 'vitest';
+import { expect } from 'vitest';
+import { test } from './steps';
 import { dealCover, dealLineName, dealMinLineName, dealSettleNote, dealShortfall, dealVisitPlan, type DealCharge } from '../src/shared/group-deal';
 import type { GroupQuotaLine } from '../src/shared/group-reception';
 
@@ -22,8 +23,8 @@ const ticket = (amount: number, typeId = 1, extra: Partial<DealCharge> = {}): De
   ...extra,
 });
 
-describe('团队套餐按成交价收', () => {
-  it('套餐内的全部抵掉、套餐外的照收，再收 1 份成交价', () => {
+test('团队套餐按成交价收', async ({ step }) => {
+  await step('套餐内的全部抵掉、套餐外的照收，再收 1 份成交价', () => {
     const p = dealVisitPlan('A01', 66_000, quota, [line(1, 10, 38_900), line(2, 20, 19_800), ticket(49_900)]);
     expect(p.covered.map((c) => [c.ref, c.amount])).toEqual([
       ['line:1', 38_900],
@@ -35,33 +36,28 @@ describe('团队套餐按成交价收', () => {
     expect(38_900 + 19_800 + 49_900 - p.coveredTotal + p.deal).toBe(85_800);
     expect(p.blockers).toEqual([]);
   });
-
-  it('门票只抵清单上那张票的单价：超时跳档、换了贵的票种，超出的照收', () => {
+  await step('门票只抵清单上那张票的单价：超时跳档、换了贵的票种，超出的照收', () => {
     expect(dealCover(quota, [ticket(99_800)])).toEqual([49_900]);
     expect(dealCover(quota, [ticket(59_900, 2)])).toEqual([49_900]);
     expect(dealCover(quota, [ticket(39_900, 3)])).toEqual([39_900]);
   });
-
-  it('份数用完了的、换了档的超出部分照收；没用的不退（成交价照收）', () => {
+  await step('份数用完了的、换了档的超出部分照收；没用的不退（成交价照收）', () => {
     expect(dealCover(quota, [line(1, 10, 38_900), line(2, 10, 38_900)])).toEqual([38_900, 0]);
     const upgraded: DealCharge = { ref: 'line:3', name: '瑞典舒压（优选）', quota: { kind: 'item', refId: 10, tier: 'premium', quantity: 1, amount: 45_900 } };
     expect(dealCover(quota, [upgraded])).toEqual([38_900]);
     const unused = dealVisitPlan('A02', 66_000, quota, []);
     expect(unused).toEqual({ deal: 66_000, covered: [], coveredTotal: 0, blockers: [] });
   });
-
-  it('抵到的明细打过折、登了团购券的拦下（TD10）；没抵到的打折照常', () => {
+  await step('抵到的明细打过折、登了团购券的拦下（TD10）；没抵到的打折照常', () => {
     const p = dealVisitPlan('A03', 66_000, quota, [line(1, 10, 38_900, { manual: true }), ticket(49_900, 1, { groupBuy: true }), line(2, 20, 19_800, { manual: true })]);
     expect(p.blockers).toEqual(['手牌 A03 的「明细 1」在团队套餐内，不能再打折：先撤销打折再结账', '手牌 A03 的「门票」在团队套餐内，不能用团购券：先撤下这张团购券再结账']);
   });
-
-  it('保底差额：实到不足保底的按差的人数收；没设保底、到够了的为 0', () => {
+  await step('保底差额：实到不足保底的按差的人数收；没设保底、到够了的为 0', () => {
     expect(dealShortfall(66_000, 15, 18)).toEqual({ count: 3, amount: 198_000 });
     expect(dealShortfall(66_000, 20, 18)).toEqual({ count: 0, amount: 0 });
     expect(dealShortfall(66_000, 3, null)).toEqual({ count: 0, amount: 0 });
   });
-
-  it('行名与结账前的提醒', () => {
+  await step('行名与结账前的提醒', () => {
     expect(dealLineName('温泉畅享')).toBe('团队套餐 · 温泉畅享（1 份）');
     expect(dealLineName(null)).toBe('团队套餐（1 份）');
     expect(dealMinLineName(3)).toBe('团队套餐保底差额（3 人）');

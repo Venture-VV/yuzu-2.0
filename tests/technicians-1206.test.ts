@@ -6,6 +6,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import type { TechnicianAdminView } from '../src/shared/technician-admin';
 import type { TechnicianAdmin } from '../src/shared/technicians';
 import { api, setup, type TestContext } from './helpers';
@@ -66,8 +67,8 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx.close());
 
-describe('编辑技师「能做的项目」：只列要技师的项目，按单个项目勾', () => {
-  it('选项只有要技师的分类（餐饮不列），每项带编号与有哪几档价；门店的技师名册同一份', async () => {
+test('编辑技师「能做的项目」：只列要技师的项目，按单个项目勾', async ({ step }) => {
+  await step('选项只有要技师的分类（餐饮不列），每项带编号与有哪几档价；门店的技师名册同一份', async () => {
     const a = await admin();
     expect(a.skillOptions.map((g) => g.category).sort()).toEqual(['SPA', '足疗']);
     const spaGroup = a.skillOptions.find((g) => g.category === 'SPA')!;
@@ -80,8 +81,7 @@ describe('编辑技师「能做的项目」：只列要技师的项目，按单�
     expect(view.skillOptions).toEqual(a.skillOptions);
     expect(view.tierByGrade).toBe(true);
   });
-
-  it('单独勾「瑞典」：只派得到瑞典；同一类的另一项、别的分类派不到', async () => {
+  await step('单独勾「瑞典」：只派得到瑞典；同一类的另一项、别的分类派不到', async () => {
     await newTech('41', { skillItemIds: [swedish] });
     expect(await mine('41')).toMatchObject({ skills: [], skillItems: [{ id: swedish, name: '瑞典舒压全身按摩', category: 'SPA' }] });
     expect((await signIn('41')).status).toBe(200);
@@ -94,8 +94,7 @@ describe('编辑技师「能做的项目」：只列要技师的项目，按单�
     const ok = await dispatch(v, '41', { itemId: swedish, tier: 'professional', expectedTotal: 39800 });
     expect(ok.status, JSON.stringify(ok.body)).toBe(200);
   });
-
-  it('整类已经勾了的不再单独记；不要技师的、不存在的项目拒绝；不带 skillItemIds 的（导入、旧页面）不动原来的', async () => {
+  await step('整类已经勾了的不再单独记；不要技师的、不存在的项目拒绝；不带 skillItemIds 的（导入、旧页面）不动原来的', async () => {
     await newTech('42', { skills: ['SPA'], skillItemIds: [swedish, foot] });
     expect(await mine('42')).toMatchObject({ skills: ['SPA'], skillItems: [{ id: foot, name: '合成足疗', category: '足疗' }] });
     for (const bad of [[cola], [999_999]]) {
@@ -116,8 +115,8 @@ describe('编辑技师「能做的项目」：只列要技师的项目，按单�
   });
 });
 
-describe('等级与档位严格对应（RE04）', () => {
-  it('标准技师派不到只有专业 / 优选价的项目；只有一个价的项目派得到；改成专业以后派得到', async () => {
+test('等级与档位严格对应（RE04）', async ({ step }) => {
+  await step('标准技师派不到只有专业 / 优选价的项目；只有一个价的项目派得到；改成专业以后派得到', async () => {
     await newTech('43', { grade: 'standard' });
     expect((await signIn('43')).status).toBe(200);
     const v = await enter();
@@ -130,8 +129,7 @@ describe('等级与档位严格对应（RE04）', () => {
       SELECT l.tier, l.unit_price FROM bill_lines l JOIN technician_sessions s ON s.id = l.session_id WHERE s.technician_id = ${tech['43']!}`;
     expect(line).toMatchObject({ tier: 'standard', unitPrice: 12800 });
   });
-
-  it('专业技师只做专业档、优选技师只做优选档：客人点的档与技师等级对不上的拒绝，不改金额', async () => {
+  await step('专业技师只做专业档、优选技师只做优选档：客人点的档与技师等级对不上的拒绝，不改金额', async () => {
     await newTech('44', { grade: 'professional' });
     await newTech('45', { grade: 'premium' });
     expect((await signIn('44')).status).toBe(200);
@@ -147,8 +145,7 @@ describe('等级与档位严格对应（RE04）', () => {
     const v2 = await enter();
     expect((await dispatch(v2, '44', { itemId: oil, tier: 'professional', expectedTotal: 29800 })).status).toBe(200);
   });
-
-  it('补派「待派钟」同一个判断：已挂账的专业档明细派不到标准、优选技师，派给专业技师', async () => {
+  await step('补派「待派钟」同一个判断：已挂账的专业档明细派不到标准、优选技师，派给专业技师', async () => {
     await newTech('46', { grade: 'professional' });
     await newTech('47', { grade: 'standard' });
     await newTech('48', { grade: 'premium' });

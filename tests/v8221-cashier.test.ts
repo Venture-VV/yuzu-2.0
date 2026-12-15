@@ -8,6 +8,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import type { CheckoutPreview, CheckoutDetail } from '../src/shared/checkout';
 import type { FrontdeskRules, VisitDetail } from '../src/shared/frontdesk';
 import { DEFAULT_LINE_DISCOUNT_FLOORS, discountedAmount, lineDiscountTierOf, rateLabel, withinFloor } from '../src/shared/line-discount';
@@ -61,8 +62,8 @@ afterAll(async () => {
   await ctx?.close();
 });
 
-describe('单项打折的档与下限（共用规则）', () => {
-  it('四档：店主 / 店总、负责人 / 值班经理 / 其余；默认 90 / 70 / 50 / 0；折后价四舍五入到分', () => {
+test('单项打折的档与下限（共用规则）', async ({ step }) => {
+  await step('四档：店主 / 店总、负责人 / 值班经理 / 其余；默认 90 / 70 / 50 / 0；折后价四舍五入到分', () => {
     expect(lineDiscountTierOf({ role: 'owner' })).toBe('owner');
     expect(lineDiscountTierOf({ role: 'clerk', position: 'president' })).toBe('owner');
     expect(lineDiscountTierOf({ role: 'store_manager' })).toBe('lead');
@@ -76,8 +77,7 @@ describe('单项打折的档与下限（共用规则）', () => {
     expect(withinFloor(59900, 53909, 90)).toBe(false);
     expect([rateLabel(80), rateLabel(85), rateLabel(0)]).toEqual(['8 折', '8.5 折', '免单']);
   });
-
-  it('后台改下限：高一档不能比低一档还高；店员不能改', async () => {
+  await step('后台改下限：高一档不能比低一档还高；店员不能改', async () => {
     const bad = await api(ctx.app, ctx.owner, 'PUT', '/api/frontdesk/rules', { lineDiscountFloors: { cashier: 60, duty: 70, lead: 50, owner: 0 } });
     expect(bad.status).toBe(400);
     expect((await api(ctx.app, ctx.clerk, 'PUT', '/api/frontdesk/rules', { lineDiscountFloors: { cashier: 80, duty: 70, lead: 50, owner: 0 } })).status).toBe(403);
@@ -87,8 +87,8 @@ describe('单项打折的档与下限（共用规则）', () => {
   });
 });
 
-describe('单项打折', () => {
-  it('收银员九折以内直接打；明细带原价、折后价、谁打的；账单带折扣合计；同一编号重提只记一次；审计', async () => {
+test('单项打折', async ({ step }) => {
+  await step('收银员九折以内直接打；明细带原价、折后价、谁打的；账单带折扣合计；同一编号重提只记一次；审计', async () => {
     const v = await enter();
     const line = await post(v.id);
     // 经办人放到前面：工号与手机尾号
@@ -114,8 +114,7 @@ describe('单项打折', () => {
     await expect(ctx.sql`UPDATE bill_line_discounts SET final_amount = 1 WHERE line_id = ${line.id}`).rejects.toThrow();
     await expect(ctx.sql`DELETE FROM bill_line_discounts WHERE line_id = ${line.id}`).rejects.toThrow();
   });
-
-  it('超过收银员的下限要当场授权：值班经理能授权七折、授权不了五折；店主能免单；授权绑定这一行与折后价', async () => {
+  await step('超过收银员的下限要当场授权：值班经理能授权七折、授权不了五折；店主能免单；授权绑定这一行与折后价', async () => {
     const v = await enter();
     const line = await post(v.id);
     const no = await discount(ctx.clerk, line.id, { rate: 80 });
@@ -150,8 +149,7 @@ describe('单项打折', () => {
     expect((await discount(lead, l2.id, { rate: 50 })).status).toBe(200);
     expect(code(await discount(lead, l2.id, { rate: 40 }))).toBe('LINE_DISCOUNT_AUTH_REQUIRED');
   });
-
-  it('恢复原价要原因；门票不能打；转单要先恢复原价；打过折的行不用券、次卡、会员折扣', async () => {
+  await step('恢复原价要原因；门票不能打；转单要先恢复原价；打过折的行不用券、次卡、会员折扣', async () => {
     const v = await enter();
     const line = await post(v.id);
     expect((await discount(ctx.clerk, line.id, { finalAmount: 55000 })).status).toBe(200);
@@ -174,8 +172,7 @@ describe('单项打折', () => {
     });
     expect(custom.body.lines.find((l) => l.name === '开瓶费')!.manualPrice).toBe(true);
   });
-
-  it('结账：收款只收折后，自动记一笔「单项折扣」；部门快照按行记；确认时看到的折扣变了拒绝；反结账后折扣还在、能重结；自检通过', async () => {
+  await step('结账：收款只收折后，自动记一笔「单项折扣」；部门快照按行记；确认时看到的折扣变了拒绝；反结账后折扣还在、能重结；自检通过', async () => {
     const v = await enter();
     const line = await post(v.id);
     expect((await discount(ctx.clerk, line.id, { rate: 90 })).status).toBe(200);
@@ -238,12 +235,12 @@ describe('换牌：柜锁故障不锁原牌', () => {
   });
 });
 
-describe('手牌押金', () => {
+test('手牌押金', async ({ step }) => {
   const collect = (visitId: number, body: Record<string, unknown>, who = ctx.clerk) =>
     api<VisitDetail>(ctx.app, who, 'POST', `/api/frontdesk/visits/${visitId}/deposits`, { clientKey: randomUUID(), reason: '外出留牌', ...body });
   const refund = (depositId: number) => api<VisitDetail>(ctx.app, ctx.clerk, 'POST', `/api/frontdesk/deposits/${depositId}/refund`, { clientKey: randomUUID() });
 
-  it('现金收、一键退；进交班（应有现金）；同一编号只收一次；押着的不能撤销来访', async () => {
+  await step('现金收、一键退；进交班（应有现金）；同一编号只收一次；押着的不能撤销来访', async () => {
     const shift = await api(ctx.app, ctx.clerk, 'POST', '/api/shifts', { openingCash: 0 });
     expect(shift.status, JSON.stringify(shift.body)).toBe(200);
     const v = await enter();
@@ -269,8 +266,7 @@ describe('手牌押金', () => {
     expect((await api(ctx.app, ctx.clerk, 'POST', `/api/frontdesk/visits/${v.id}/cancel`, { reason: '开错手牌' })).status).toBe(200);
     await expect(ctx.sql`UPDATE tag_deposits SET amount = 1 WHERE id = ${dep.id}`).rejects.toThrow();
   });
-
-  it('储值扣押金：余额减少；在会员那里不能单独撤销；结账时退回原卡再按退回后的余额扣；结账核对列出押金', async () => {
+  await step('储值扣押金：余额减少；在会员那里不能单独撤销；结账时退回原卡再按退回后的余额扣；结账核对列出押金', async () => {
     const m = await createMember(ctx, '押金会员');
     expect((await api(ctx.app, ctx.owner, 'POST', '/api/recharges', rechargeBody(m.id, 100000, 0))).status).toBe(200);
     const v = await enter({ memberId: m.id });
@@ -313,8 +309,7 @@ describe('手牌押金', () => {
     expect(st.deposits.received.find((x: { method: string }) => x.method === 'cash').amount).toBeGreaterThanOrEqual(10000);
     expect(st.deposits.received.some((x: { method: string }) => x.method === 'wallet')).toBe(false);
   });
-
-  it('8.2.5：充值当天的储值额度也按押金退回以后算——储值扣的押金结账时先退回，预览的剩余额度跟着加回来（Codex 审查）', async () => {
+  await step('8.2.5：充值当天的储值额度也按押金退回以后算——储值扣的押金结账时先退回，预览的剩余额度跟着加回来（Codex 审查）', async () => {
     const before = (await api(ctx.app, ctx.owner, 'GET', '/api/settings')).body.rechargeSpendPct as number | null;
     expect((await api(ctx.app, ctx.owner, 'PUT', '/api/settings', { rechargeSpendPct: 50 })).status).toBe(200);
     try {
@@ -330,8 +325,7 @@ describe('手牌押金', () => {
       await api(ctx.app, ctx.owner, 'PUT', '/api/settings', { rechargeSpendPct: before });
     }
   });
-
-  it('储值押金只能扣这张手牌上的会员；没有消费权限的岗位不能用储值', async () => {
+  await step('储值押金只能扣这张手牌上的会员；没有消费权限的岗位不能用储值', async () => {
     const v = await enter();
     expect(code(await collect(v.id, { amount: 5000, method: 'wallet', expectedSplit: { principal: 5000, bonus: 0 } }))).toBe('NO_MEMBER');
     expect((await collect(v.id, { amount: 0, method: 'cash' })).status).toBe(400);

@@ -5,7 +5,8 @@
 //   · 切换交班方式不用等大家交班：开着的班照旧到交班为止，新开的按新做法；按人交班的班次不能加入、不能离开。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import type { DrawerBoard, ShiftRecord } from '../src/shared/checkout';
 import { createStaff } from '../src/server/modules/staff';
 import { lockPaymentShift } from '../src/server/modules/shifts';
@@ -39,8 +40,8 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx?.close());
 
-describe('按钱箱交班', () => {
-  it('默认按人交班：开班只填备用金，不能加入、不能离开', async () => {
+test('按钱箱交班', async ({ step }) => {
+  await step('默认按人交班：开班只填备用金，不能加入、不能离开', async () => {
     expect(await board(amy.cookie)).toMatchObject({ mode: 'person', mine: null });
     const s = await api(ctx.app, amy.cookie, 'POST', '/api/shifts', { openingCash: 0 });
     expect(s.status).toBe(200);
@@ -51,8 +52,7 @@ describe('按钱箱交班', () => {
     expect((await api(ctx.app, ben.cookie, 'POST', '/api/shifts', { openingCash: 0, drawer: 'k1' })).body.error.code).toBe('SHIFT_MODE_CHANGED');
     expect((await api(ctx.app, amy.cookie, 'POST', `/api/shifts/${s.body.id}/close`, { countedCash: 0, expectedCash: 0 })).status).toBe(200);
   });
-
-  it('后台切到按钱箱交班：钱箱不能删、名字不重复、至少一个启用的；新钱箱按顺序编号', async () => {
+  await step('后台切到按钱箱交班：钱箱不能删、名字不重复、至少一个启用的；新钱箱按顺序编号', async () => {
     expect((await settings({ cashDrawers: [] })).status).toBe(400);
     expect((await settings({ cashDrawers: [{ key: 'k1', label: '1 号钱箱' }, { label: '1 号钱箱' }] })).status).toBe(400);
     expect((await settings({ shiftMode: 'drawer', cashDrawers: [{ key: 'k1', label: '1 号钱箱', active: false }] })).status).toBe(400);
@@ -70,8 +70,7 @@ describe('按钱箱交班', () => {
       ['k2', null],
     ]);
   });
-
-  it('开班选钱箱；同一个钱箱再开要「加入」；已经在一个班次上的不能再开、再加入', async () => {
+  await step('开班选钱箱；同一个钱箱再开要「加入」；已经在一个班次上的不能再开、再加入', async () => {
     expect((await api(ctx.app, amy.cookie, 'POST', '/api/shifts', { openingCash: 20000 })).status).toBe(400);
     expect((await api(ctx.app, amy.cookie, 'POST', '/api/shifts', { openingCash: 20000, drawer: 'k9' })).status).toBe(400);
     const s = await api(ctx.app, amy.cookie, 'POST', '/api/shifts', { openingCash: 20000, drawer: 'k1' });
@@ -93,8 +92,7 @@ describe('按钱箱交班', () => {
     expect(b.mine).toBeNull();
     expect((await board(ben.cookie)).mine).toBe(s.body.id);
   });
-
-  it('两个人的收款都记到这个钱箱的班次；离开之后本人收款要先开班，这个钱箱照常开着', async () => {
+  await step('两个人的收款都记到这个钱箱的班次；离开之后本人收款要先开班，这个钱箱照常开着', async () => {
     const shift = (await current(amy.cookie))!;
     expect((await current(ben.cookie))!.id).toBe(shift.id);
     const a = await cash(amy.cookie, 10000);
@@ -134,8 +132,7 @@ describe('按钱箱交班', () => {
     const dash = (await api(ctx.app, ctx.owner, 'GET', '/api/dashboard')).body;
     expect(dash.openShifts.map((s: { staffName: string }) => s.staffName)).toEqual(['1 号钱箱（前台小艾）', '2 号钱箱（前台小本）']);
   });
-
-  it('交班：不在这个钱箱上的店员不能交，在上面的人可以；交班后所有人离开，交班表记各人经办', async () => {
+  await step('交班：不在这个钱箱上的店员不能交，在上面的人可以；交班后所有人离开，交班表记各人经办', async () => {
     const shift = (await current(amy.cookie))!;
     // 小本离开过 1 号钱箱：还能看这个班次，但不能交
     expect((await api(ctx.app, ben.cookie, 'GET', `/api/shifts/${shift.id}`)).status).toBe(200);
@@ -160,8 +157,7 @@ describe('按钱箱交班', () => {
     await expect(ctx.sql`DELETE FROM shift_members WHERE shift_id = ${shift.id}`).rejects.toThrow(/禁止删除/);
     await expect(ctx.sql`UPDATE shift_members SET left_at = now() WHERE shift_id = ${shift.id}`).rejects.toThrow(/只能离开一次/);
   });
-
-  it('切换交班方式不用等大家交班：开着的钱箱班次照旧，新开的按人交班；自检通过', async () => {
+  await step('切换交班方式不用等大家交班：开着的钱箱班次照旧，新开的按人交班；自检通过', async () => {
     const k1 = await api(ctx.app, amy.cookie, 'POST', '/api/shifts', { openingCash: 0, drawer: 'k1' });
     expect(k1.status).toBe(200);
     expect((await settings({ shiftMode: 'person' })).status).toBe(200);
@@ -197,8 +193,7 @@ describe('按钱箱交班', () => {
     expect(checks.filter((c) => !c.ok)).toEqual([]);
     expect(checks.find((c) => c.key === 'shift_members')!.detail).toContain('未交班的班次 1 个');
   });
-
-  it('交班盲点（8.2.30，Codex 审查 e7132c4）：加入、离开、开班的回复也不给当班的人金额；没提交实点交班，错误里不带应有现金', async () => {
+  await step('交班盲点（8.2.30，Codex 审查 e7132c4）：加入、离开、开班的回复也不给当班的人金额；没提交实点交班，错误里不带应有现金', async () => {
     // 小本先把自己按人开的班交了，好加入钱箱
     const benOwn = await current(ben.cookie);
     expect((await api(ctx.app, ben.cookie, 'POST', `/api/shifts/${benOwn!.id}/close`, { countedCash: 0, expectedCash: 0 })).status).toBe(200);

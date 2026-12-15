@@ -5,7 +5,8 @@
 //   · 另加的物品在另一张采购单里、采购单行不在关联的采购单里、同一采购单行两行，都拒收并列出行号。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import { CENTRAL_WAREHOUSE_ID } from '../src/shared/inventory';
 import { todayIn } from '../src/server/modules/inventory/common';
 import { createStaff } from '../src/server/modules/staff';
@@ -74,8 +75,8 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx.close());
 
-describe('几张采购单一起验收、逐行选仓', () => {
-  it('两张采购单一起收、一行进部门小仓、另加一行：拆成三张收货单一起生效，几张互相列出，原样重提与查回都是整批', async () => {
+test('几张采购单一起验收、逐行选仓', async ({ step }) => {
+  await step('两张采购单一起收、一行进部门小仓、另加一行：拆成三张收货单一起生效，几张互相列出，原样重提与查回都是整批', async () => {
     const [a, b, c, x] = [mats[0]!, mats[1]!, mats[2]!, mats[3]!];
     const p1 = await po(supplierId, [
       { m: a, qty: 10, price: 500 },
@@ -145,8 +146,7 @@ describe('几张采购单一起验收、逐行选仓', () => {
     expect(back.body.found).toBe(true);
     expect((back.body.docs as { id: number }[]).map((d) => d.id)).toEqual(docs.map((d) => d.id));
   });
-
-  it('不关联采购单（库管入库）分两个仓：按仓拆成两张；只进一个仓的照旧一张、没有分组', async () => {
+  await step('不关联采购单（库管入库）分两个仓：按仓拆成两张；只进一个仓的照旧一张、没有分组', async () => {
     const [a, b] = [mats[4]!, mats[5]!];
     const res = await receive({
       direct: true,
@@ -171,8 +171,7 @@ describe('几张采购单一起验收、逐行选仓', () => {
     const [g] = await ctx.sql<{ g: string | null }[]>`SELECT receipt_group::text AS g FROM inv_docs WHERE id = ${single.body.doc.id}`;
     expect(g!.g).toBeNull();
   });
-
-  it('任何一张不过整次不保存：第二张超出未到数量，不留单据、库存与到货都不变', async () => {
+  await step('任何一张不过整次不保存：第二张超出未到数量，不留单据、库存与到货都不变', async () => {
     const [a, c] = [mats[0]!, mats[2]!];
     const p1 = await po(supplierId, [{ m: a, qty: 3, price: 500 }]);
     const p2 = await po(supplierId, [{ m: c, qty: 2, price: 200 }]);
@@ -191,8 +190,7 @@ describe('几张采购单一起验收、逐行选仓', () => {
     expect([await stock(a.id), await stock(c.id)]).toEqual(before);
     expect(await received(p1.id)).toBe(0);
   });
-
-  it('另加的物品在另一张采购单里、采购单行不属于关联的采购单、同一采购单行两行：拒收并列出行号；两家供应商的采购单不能一起收', async () => {
+  await step('另加的物品在另一张采购单里、采购单行不属于关联的采购单、同一采购单行两行：拒收并列出行号；两家供应商的采购单不能一起收', async () => {
     const [a, b, c] = [mats[0]!, mats[1]!, mats[2]!];
     const p1 = await po(supplierId, [{ m: a, qty: 5, price: 500 }]);
     const p2 = await po(supplierId, [{ m: c, qty: 5, price: 200 }]);
@@ -234,8 +232,7 @@ describe('几张采购单一起验收、逐行选仓', () => {
     expect(mixed.body.error.code).toBe('PO_SUPPLIER_MISMATCH');
     expect(await receiptCount()).toBe(n);
   });
-
-  it('只写一张的 purchaseOrderIds 按一张收（没有分组）；修改收货单不能借机拆成几张', async () => {
+  await step('只写一张的 purchaseOrderIds 按一张收（没有分组）；修改收货单不能借机拆成几张', async () => {
     const a = mats[0]!;
     const p1 = await po(supplierId, [{ m: a, qty: 2, price: 500 }]);
     const res = await receive({ purchaseOrderIds: [p1.id], lines: [{ materialId: a.id, poLineId: p1.lineOf(a), deliveredMilli: q(1), acceptedMilli: q(1) }] });

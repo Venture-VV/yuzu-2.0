@@ -4,7 +4,8 @@
 //   · 主手牌最后一起结：这张牌的服务费照常按整单算，团员结账收的预付照样抵——主手牌那一单不再替团员付他自己那部分的服务费；
 //   · 全部挂主的团、不收服务费的店：本人应付不变，没有服务费那一行。
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import type { CheckoutPreview } from '@shared/checkout';
 import type { VisitDetail } from '@shared/frontdesk';
 import { checkoutServiceFee } from '@shared/frontdesk-billing';
@@ -106,8 +107,8 @@ beforeAll(async () => {
 }, 60_000);
 afterAll(async () => ctx?.close());
 
-describe('团员自己付的部分的服务费自己付（CX94）', () => {
-  it('套餐团：本人应付含套餐外的服务费，团员结账一起收；主手牌最后结不再替他付', async () => {
+test('团员自己付的部分的服务费自己付（CX94）', async ({ step }) => {
+  await step('套餐团：本人应付含套餐外的服务费，团员结账一起收；主手牌最后结不再替他付', async () => {
     await setFee(1000);
     try {
       const v = await team({ teamName: '服务费团', expectedCount: 3, minCount: 3, dealPriceCents: DEAL }, ['F001', 'F002', 'F003']);
@@ -139,8 +140,7 @@ describe('团员自己付的部分的服务费自己付（CX94）', () => {
       await setFee(0);
     }
   });
-
-  it('不按套餐的部分自付团：只算自己付的那几行的服务费，挂主的照旧主手牌付', async () => {
+  await step('不按套餐的部分自付团：只算自己付的那几行的服务费，挂主的照旧主手牌付', async () => {
     await setFee(1000);
     try {
       const v = await team({ teamName: '项目挂主团', expectedCount: 3, packageId: itemPkgId }, ['F011', 'F012', 'F013']);
@@ -156,8 +156,7 @@ describe('团员自己付的部分的服务费自己付（CX94）', () => {
       await setFee(0);
     }
   });
-
-  it('全部挂主的团、不收服务费的店：本人应付不变，没有服务费那一行', async () => {
+  await step('全部挂主的团、不收服务费的店：本人应付不变，没有服务费那一行', async () => {
     await setFee(1000);
     let all: Record<string, number>;
     try {

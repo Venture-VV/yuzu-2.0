@@ -3,7 +3,8 @@
 // 全部是合成数据。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import type { DiningZonesAdmin } from '../src/shared/dining';
 import type { EmenuAdmin, EmenuMenu, EmenuTableCheck } from '../src/shared/emenu';
 import { createStaff } from '../src/server/modules/staff';
@@ -101,8 +102,8 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx.close());
 
-describe('后台设置', () => {
-  it('一个分区都没开自助餐：什么都不变（开台是收费台，平板只填桌号要手牌）', async () => {
+test('后台设置', async ({ step }) => {
+  await step('一个分区都没开自助餐：什么都不变（开台是收费台，平板只填桌号要手牌）', async () => {
     expect((await zones()).zones.filter((z) => z.buffet)).toEqual([]);
     expect((await api<EmenuMenu>(ctx.app, pad, 'GET', '/api/emenu/menu')).body.rules.buffetAreas).toEqual([]);
     expect((await api(ctx.app, ctx.clerk, 'GET', '/api/dining/tables')).body.buffetAreas).toEqual([]);
@@ -115,8 +116,7 @@ describe('后台设置', () => {
     expect(o.status).toBe(422);
     expect(code(o)).toBe('TAG_REQUIRED');
   });
-
-  it('分区开自助餐（第 2 批起）：电子菜单设置里的老字段不再认；停用的分区不算', async () => {
+  await step('分区开自助餐（第 2 批起）：电子菜单设置里的老字段不再认；停用的分区不算', async () => {
     const menuAreas = async () => (await api<EmenuMenu>(ctx.app, pad, 'GET', '/api/emenu/menu')).body.rules.buffetAreas;
     // 没刷新的老页面还带这两项：照常存别的、这两项不认
     expect((await rules({ buffetEnabled: true, buffetAreas: ['自助区'] })).status).toBe(200);
@@ -135,8 +135,8 @@ describe('后台设置', () => {
   });
 });
 
-describe('开台与点菜', () => {
-  it('自助区开台就是自助桌、大厅是收费台；打开以前开着的收费台照旧（ZB24）', async () => {
+test('开台与点菜', async ({ step }) => {
+  await step('自助区开台就是自助桌、大厅是收费台；打开以前开着的收费台照旧（ZB24）', async () => {
     const z = await open(table.Z1!);
     expect(z.body.kind).toBe('buffet');
     const p = await open(table.P1!);
@@ -149,8 +149,7 @@ describe('开台与点菜', () => {
     // 种类开台以后不能改
     await expect(ctx.sql`UPDATE table_sessions SET kind = 'regular' WHERE id = ${z.body.id}`).rejects.toThrow(/不可修改/);
   });
-
-  it('自助桌只点餐厅的菜，照价记、同一笔里折成 0「自助」；收费台照价收', async () => {
+  await step('自助桌只点餐厅的菜，照价记、同一笔里折成 0「自助」；收费台照价收', async () => {
     const [z] = await openSessionOf(table.Z1!);
     const drink = await post(z!.id, [{ itemId: item['杨枝甘露']!, quantity: 1 }], 3800);
     expect(drink.status).toBe(422);
@@ -163,8 +162,7 @@ describe('开台与点菜', () => {
     expect(paid.status, JSON.stringify(paid.body)).toBe(200);
     expect(await zeroed(paid.body.billId)).toEqual([{ name: '杨枝甘露', amount: 3800, final: null, rule: null }]);
   });
-
-  it('自助桌不能结账、不能转挂账、不能并台；换台只换到同一种区域', async () => {
+  await step('自助桌不能结账、不能转挂账、不能并台；换台只换到同一种区域', async () => {
     const [z] = await openSessionOf(table.Z1!);
     const [p] = await openSessionOf(table.P1!);
     const preview = await api(ctx.app, ctx.clerk, 'GET', `/api/dining/tables/checkout-preview?ids=${z!.id}`);
@@ -181,8 +179,8 @@ describe('开台与点菜', () => {
   });
 });
 
-describe('平板只填桌号', () => {
-  it('核对桌号：自助区的桌带 buffet 与这桌已经点了的；没开台的是空单', async () => {
+test('平板只填桌号', async ({ step }) => {
+  await step('核对桌号：自助区的桌带 buffet 与这桌已经点了的；没开台的是空单', async () => {
     const z1 = await api<EmenuTableCheck>(ctx.app, pad, 'GET', '/api/emenu/table?table=Z1');
     expect(z1.body.buffet).toBe(true);
     expect(z1.body.guest).toMatchObject({ visitId: 0, tagCode: '', table: { name: 'Z1' }, ordered: [{ name: '小炒肉', quantity: 2 }] });
@@ -192,8 +190,7 @@ describe('平板只填桌号', () => {
     expect((await api(ctx.app, pad, 'GET', '/api/emenu/table?table=P2')).body).toEqual({ tableName: 'P2' });
     expect((await api(ctx.app, pad, 'GET', '/api/emenu/table?table=Z3')).body).toEqual({ tableName: 'Z3' });
   });
-
-  it('没开台的自助桌：自动开一张自助桌、人数照填的记，菜折 0；同一个编号重提返回第一次的结果', async () => {
+  await step('没开台的自助桌：自动开一张自助桌、人数照填的记，菜折 0；同一个编号重提返回第一次的结果', async () => {
     const key = randomUUID();
     const body = { table: 'Z2', lines: [{ itemId: item['清蒸鱼']!, quantity: 1 }], total: 8800, key, guests: 4 };
     const r = await tabletOrder(body);
@@ -214,8 +211,7 @@ describe('平板只填桌号', () => {
     const found = await api(ctx.app, pad, 'GET', `/api/emenu/orders/by-key/${key}`);
     expect(found.body).toMatchObject({ found: true, order: { tableName: 'Z2', guest: { table: { name: 'Z2' } } } });
   });
-
-  it('已经开着的自助桌接着记；水吧的拒绝；大厅的桌、开着收费台的桌拒绝', async () => {
+  await step('已经开着的自助桌接着记；水吧的拒绝；大厅的桌、开着收费台的桌拒绝', async () => {
     const r = await tabletOrder({ table: 'Z1', lines: [{ itemId: item['清蒸鱼']!, quantity: 1 }], total: 8800 });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     expect(r.body.guest.ordered.map((l: { name: string }) => l.name)).toEqual(['小炒肉', '清蒸鱼']);
@@ -242,8 +238,7 @@ describe('平板只填桌号', () => {
     expect(tagged.status, JSON.stringify(tagged.body)).toBe(200);
     expect(tagged.body.guest).toMatchObject({ visitId: visit.B001, tagCode: 'B001' });
   });
-
-  it('结果待确认的作废：两类都登记上才答已作废，晚到的原请求（只填桌号）不生效', async () => {
+  await step('结果待确认的作废：两类都登记上才答已作废，晚到的原请求（只填桌号）不生效', async () => {
     const key = randomUUID();
     const ab = await api(ctx.app, pad, 'POST', `/api/emenu/orders/by-key/${key}/abandon`, {});
     expect(ab.body).toEqual({ found: false, abandoned: true });
@@ -264,8 +259,8 @@ describe('平板只填桌号', () => {
   });
 });
 
-describe('清台', () => {
-  it('还有没上的菜：拒绝并列出来；写原因全部退掉再清（出品单已退、不用授权），桌台直接可用', async () => {
+test('清台', async ({ step }) => {
+  await step('还有没上的菜：拒绝并列出来；写原因全部退掉再清（出品单已退、不用授权），桌台直接可用', async () => {
     const [z] = await openSessionOf(table.Z1!);
     const before = await detail(z!.id);
     expect(before.pending.length).toBeGreaterThan(0);
@@ -291,8 +286,7 @@ describe('清台', () => {
     const [p] = await openSessionOf(table.P1!);
     expect(code(await clear(p!.id))).toBe('NOT_BUFFET_TABLE');
   });
-
-  it('菜都上了：直接清台；同一个编号重提返回第一次的那条', async () => {
+  await step('菜都上了：直接清台；同一个编号重提返回第一次的那条', async () => {
     const [z] = await openSessionOf(table.Z2!);
     // 厨房做好、服务员上菜（走真的出品接口）
     for (const k of await ctx.sql<{ id: number }[]>`SELECT id FROM kitchen_items WHERE table_session_id = ${z!.id} AND status <> 'cancelled' ORDER BY id`) {
@@ -312,8 +306,7 @@ describe('清台', () => {
     expect(await zeroed(d.billId)).toEqual([{ name: '清蒸鱼', amount: 8800, final: 0, rule: 'buffet' }]);
     expect(code(await clear(z!.id))).toBe('TABLE_CLOSED');
   });
-
-  it('赠送了还没上的菜也拦下、清台时一起撤掉出品单（账单不重复冲减）；清过的桌前台自检照样全过', async () => {
+  await step('赠送了还没上的菜也拦下、清台时一起撤掉出品单（账单不重复冲减）；清过的桌前台自检照样全过', async () => {
     // 拦的缺陷（Codex 审查 #300）：赠送的那一行明细已作废、菜照出，只按有效明细找会漏掉它——清台以后它还在厨房屏上，出餐挂到下一桌
     expect((await tabletOrder({ table: 'Z1', lines: [{ itemId: item['小炒肉']!, quantity: 1 }], total: 5800 })).status).toBe(200);
     const [z] = await openSessionOf(table.Z1!);
@@ -335,8 +328,7 @@ describe('清台', () => {
     const checks = (await api(ctx.app, ctx.owner, 'GET', '/api/frontdesk/checks')).body as { key: string; ok: boolean; detail: string }[];
     expect(checks.filter((c) => !c.ok)).toEqual([]);
   });
-
-  it('分次上菜上了几份再清台：只退没上的那几份，明细留着，沽清只加回没上的（#332 buffet-clear-partially-served）', async () => {
+  await step('分次上菜上了几份再清台：只退没上的那几份，明细留着，沽清只加回没上的（#332 buffet-clear-partially-served）', async () => {
     // 拦的缺陷：点 3 份、上了 1 份就清台，整行作废、沽清按 3 份加回（多退、多回补）
     const opened = await open(table.Z2!);
     expect(opened.status, JSON.stringify(opened.body)).toBe(200);
@@ -375,7 +367,7 @@ describe('清台', () => {
   });
 });
 
-describe('只填桌号的单晚到（#332 buffet-order-stale-session）', () => {
+test('只填桌号的单晚到（#332 buffet-order-stale-session）', async ({ step }) => {
   // 拦的缺陷：上一拨客人的单在线发出去、迟迟没到（网慢、结果待确认原样重提），这期间桌清过台、开给了下一拨，单记到下一拨的账上
   const check = async (name: string) => (await api<EmenuTableCheck>(ctx.app, pad, 'GET', `/api/emenu/table?table=${name}`)).body;
   const order = (name: string, seenAt: string | undefined, key = randomUUID()) =>
@@ -392,8 +384,7 @@ describe('只填桌号的单晚到（#332 buffet-order-stale-session）', () => 
       expectedTotal: 5800,
       ...(seenAt ? { seenAt } : {}),
     });
-
-  it('核对桌号以后清过台、开给了下一拨：晚到的单拒绝，不记到下一拨的账上；重新核对以后照常记', async () => {
+  await step('核对桌号以后清过台、开给了下一拨：晚到的单拒绝，不记到下一拨的账上；重新核对以后照常记', async () => {
     const [cur] = await openSessionOf(table.Z2!);
     if (cur) expect((await clear(cur.id, { voidReason: '收尾清台' })).status).toBe(200);
     const first = await check('Z2');
@@ -416,8 +407,7 @@ describe('只填桌号的单晚到（#332 buffet-order-stale-session）', () => 
     expect((await order('Z2', (await check('Z2')).checkedAt)).status).toBe(200);
     expect((await detail(next!.id)).lines.map((l: { name: string }) => l.name)).toEqual(['小炒肉']);
   });
-
-  it('核对桌号以后服务员先开了台（没清过台）：照常记到这一台', async () => {
+  await step('核对桌号以后服务员先开了台（没清过台）：照常记到这一台', async () => {
     const [cur] = await openSessionOf(table.Z2!);
     expect((await clear(cur!.id, { voidReason: '收尾清台' })).status).toBe(200);
     const seen = await check('Z2');

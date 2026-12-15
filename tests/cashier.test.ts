@@ -2,7 +2,8 @@
 // 改分类不影响已结的单、反结账按原快照冲回；明细转到另一张手牌（权限与作废明细相同、不能转的明细、幂等、查回、自检）。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import { shiftDate } from '../src/shared/labels';
 import type { Actor } from '../src/server/lib/context';
 import { moveLines, postCharges } from '../src/server/modules/frontdesk/bills';
@@ -74,10 +75,10 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx.close());
 
-describe('部门营业额快照（结账时记下）', () => {
+test('部门营业额快照（结账时记下）', async ({ step }) => {
   let checkoutId: number;
 
-  it('各部门金额与优惠分摊：优惠按金额比例分到分，尾差按舍去部分从大到小补 1 分；合计等于结账金额与优惠', async () => {
+  await step('各部门金额与优惠分摊：优惠按金额比例分到分，尾差按舍去部分从大到小补 1 分；合计等于结账金额与优惠', async () => {
     const v = await enter('C001');
     await post(
       v,
@@ -118,8 +119,7 @@ describe('部门营业额快照（结账时记下）', () => {
     expect(dept.find((d) => d.category === '快照足疗')).toEqual({ category: '快照足疗', quantity: 1, amount: 5000, discount: 81, refund: 0 });
     await checks();
   });
-
-  it('三项金额相同、优惠除不尽：尾差按分类、项目名的顺序逐项补，分摊合计正好等于优惠、每项不超过它的金额', async () => {
+  await step('三项金额相同、优惠除不尽：尾差按分类、项目名的顺序逐项补，分摊合计正好等于优惠、每项不超过它的金额', async () => {
     const r = await api(ctx.app, ctx.owner, 'POST', '/api/items', { name: '快照果盘', category: '快照水吧', price: 49900 });
     item['快照果盘'] = r.body.items.find((i: { name: string }) => i.name === '快照果盘').id;
     const r2 = await api(ctx.app, ctx.owner, 'POST', '/api/items', { name: '快照茶点', category: '快照水吧', price: 49900 });
@@ -161,8 +161,7 @@ describe('部门营业额快照（结账时记下）', () => {
     ]);
     await checks();
   });
-
-  it('改项目分类不影响已结的单，之后结的按新分类；反结账按原快照冲回', async () => {
+  await step('改项目分类不影响已结的单，之后结的按新分类；反结账按原快照冲回', async () => {
     const before = await departments();
     expect((await api(ctx.app, ctx.owner, 'PUT', `/api/items/${item['快照搓澡']}`, { name: '快照搓澡', category: '快照搓澡部', price: 6800 })).status).toBe(200);
     expect(await departments()).toEqual(before);
@@ -191,13 +190,13 @@ describe('部门营业额快照（结账时记下）', () => {
   });
 });
 
-describe('明细转到另一张手牌（转单）', () => {
+test('明细转到另一张手牌（转单）', async ({ step }) => {
   let from: number;
   let to: number;
   let scrubLine: number;
   let footLine: number;
 
-  it('把挂错手牌的明细转过去：原明细作废并写明转到哪张手牌，目标账单新增同样的明细；同一编号重提只转一次', async () => {
+  await step('把挂错手牌的明细转过去：原明细作废并写明转到哪张手牌，目标账单新增同样的明细；同一编号重提只转一次', async () => {
     from = await enter('C010');
     to = await enter('C011');
     const posted = await post(
@@ -230,8 +229,7 @@ describe('明细转到另一张手牌（转单）', () => {
     expect(lookup.body).toMatchObject({ found: true, type: 'line_move', visit: { id: from } });
     await checks();
   });
-
-  it('不能转：已作废的、目标手牌不在店或就是这位客人、限女宾的项目转给男宾；别人挂的明细店员不能转，值班经理可以', async () => {
+  await step('不能转：已作废的、目标手牌不在店或就是这位客人、限女宾的项目转给男宾；别人挂的明细店员不能转，值班经理可以', async () => {
     expect((await move({ lineIds: [scrubLine], toTagCode: 'C011' })).body.error.code).toBe('ALREADY_VOIDED');
     expect((await move({ lineIds: [footLine], toTagCode: 'C039' })).body.error.code).toBe('TAG_NOT_IN_STORE');
     expect((await move({ lineIds: [footLine], toTagCode: 'C010' })).status).toBe(400);
@@ -248,8 +246,7 @@ describe('明细转到另一张手牌（转单）', () => {
     expect((await visit(to)).bill.amountCents).toBe(18600);
     await checks();
   });
-
-  it('转过来的明细随目标手牌结账，进部门快照；原客人照常结门票', async () => {
+  await step('转过来的明细随目标手牌结账，进部门快照；原客人照常结门票', async () => {
     const total = (await preview([to])).totalAmount;
     const paid = await api(ctx.app, ctx.clerk, 'POST', '/api/frontdesk/checkouts', { clientKey: randomUUID(), visitIds: [to], expectedTotal: total, payments: [{ method: 'cash', amount: total }] });
     expect(paid.status, JSON.stringify(paid.body)).toBe(200);
@@ -271,7 +268,7 @@ describe('明细转到另一张手牌（转单）', () => {
   });
 });
 
-describe('代码审查的修正（v0.7.6）', () => {
+test('代码审查的修正（v0.7.6）', async ({ step }) => {
   const deps = () => ({ sql: ctx.sql, config: ctx.config });
   const owner = (): Actor => ({ id: ctx.ownerId, username: 'owner', displayName: '测试店主', role: 'owner', duties: [], mustChangePassword: false });
   const M = 60_000;
@@ -285,7 +282,7 @@ describe('代码审查的修正（v0.7.6）', () => {
     throw new Error(`等待锁超时：${pattern}`);
   };
 
-  it('补录到更早时刻的结账：之后才转走的明细不算进它的部门快照（按这一刻要结的有效明细记），转过去的那位结账时只算一次', async () => {
+  await step('补录到更早时刻的结账：之后才转走的明细不算进它的部门快照（按这一刻要结的有效明细记），转过去的那位结账时只算一次', async () => {
     const now = Date.now();
     const enterAt = async (tagCode: string) => (await checkin(deps(), { clientKey: randomUUID(), guests: [{ tagCode, zone: 'male' }] }, { actor: owner(), at: new Date(now - 50 * M) })).visits[0]!.id;
     const a = await enterAt('C025');
@@ -308,8 +305,7 @@ describe('代码审查的修正（v0.7.6）', () => {
     ]);
     await checks();
   });
-
-  it('转单时目标客人刚在别的终端换了牌：锁好来访后核对牌号，对不上就拒绝（TAG_CHANGED），明细不动', async () => {
+  await step('转单时目标客人刚在别的终端换了牌：锁好来访后核对牌号，对不上就拒绝（TAG_CHANGED），明细不动', async () => {
     const a = await enter('C030');
     const b = await enter('C031');
     const posted = await post(a, [{ itemId: item['快照修脚']!, quantity: 1 }], 5000);
@@ -332,8 +328,7 @@ describe('代码审查的修正（v0.7.6）', () => {
     expect((await visit(a)).bill.amountCents).toBe(5000);
     expect((await visit(b)).bill.amountCents).toBe(0);
   });
-
-  it('前一天带优惠的结账今天反结账、按同样的项目换了优惠重结：只差优惠的部门照样列出，优惠的变动不丢', async () => {
+  await step('前一天带优惠的结账今天反结账、按同样的项目换了优惠重结：只差优惠的部门照样列出，优惠的变动不丢', async () => {
     // 直接写两张结账单与快照（只核对报表的口径；放在最后，之后不再跑自检）
     const yesterday = shiftDate(today, -1);
     const [old] = await ctx.sql<{ id: number }[]>`

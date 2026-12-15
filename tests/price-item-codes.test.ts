@@ -3,7 +3,8 @@
 // 存量补号（生效中的先编）只做一次、记审计；导出带这一列。用合成的六张表（tests/price-workbook.ts）。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import { PRICE_ITEM_CODE_PREFIX, priceItemCode, type PriceCatalogEntry, type PriceCatalogSet, type PriceImportPreview } from '../src/shared/price-catalog';
 import { backfillPriceItemCodes } from '../src/server/modules/price-catalog/item-codes';
 import { readXlsx, type XlsxSheet } from '../src/server/lib/xlsx-read';
@@ -29,15 +30,14 @@ const numberOf = (code: string) => Number(code.slice(2));
 /** 工作表 → 一行一个数组（按列号排，空格子不占位） */
 const grid = (sheet: XlsxSheet) => [...sheet.rows.entries()].sort(([a], [b]) => a - b).map(([, r]) => [...r.values()].sort((x, y) => x.col - y.col).map((c) => c.value));
 
-describe('价目表的项目编码（2026-12-09 需求 11）', () => {
-  it('编码的写法：板块前缀 + 至少 4 位顺序号', () => {
+test('价目表的项目编码（2026-12-09 需求 11）', async ({ step }) => {
+  await step('编码的写法：板块前缀 + 至少 4 位顺序号', () => {
     // 菜品 SKU 表第 3 批 3c 起价目表不管零点菜品，不再发 CP 开头的编码（以前发的留在编码登记里，菜照旧用）
     expect(PRICE_ITEM_CODE_PREFIX).toEqual({ store: 'MD', entertainment: 'YL', room: 'FX', massage: 'AM' });
     expect(priceItemCode('entertainment', 1)).toBe('YL0001');
     expect(priceItemCode('massage', 12345)).toBe('AM12345');
   });
-
-  it('导入：每一项都有编码、前缀对板块、同一份里不重复、同一张表按顺序连号', async () => {
+  await step('导入：每一项都有编码、前缀对板块、同一份里不重复、同一张表按顺序连号', async () => {
     const draft = await importDraft('编码导入');
     expect(draft.entries.length).toBeGreaterThan(20);
     for (const e of draft.entries) expect(e.itemCode, e.name).toMatch(new RegExp(`^${PRICE_ITEM_CODE_PREFIX[e.sheet]}\\d{4,}$`));
@@ -46,8 +46,7 @@ describe('价目表的项目编码（2026-12-09 需求 11）', () => {
     const massage = draft.entries.filter((e) => e.sheet === 'massage').map((e) => numberOf(e.itemCode!));
     expect(massage).toEqual(massage.map((_, i) => massage[0]! + i));
   });
-
-  it('改名、改价编码不变；请求里带编码也改不了；重新导入（旧名或新名）拿回原来的编码；单条新增取新号', async () => {
+  await step('改名、改价编码不变；请求里带编码也改不了；重新导入（旧名或新名）拿回原来的编码；单条新增取新号', async () => {
     const draft = await importDraft('编码不变');
     const gufa = byName(draft, '古法中式');
     const tai = byName(draft, '台球');
@@ -89,8 +88,7 @@ describe('价目表的项目编码（2026-12-09 需求 11）', () => {
     const renamed = await setOf(again.id);
     expect(new Set(renamed.entries.map((e) => e.itemCode)).size).toBe(renamed.entries.length);
   });
-
-  it('导出（清单与按模板导出）带项目编码；导入模板照《价目表 1119》没有这一列（TZ1）', async () => {
+  await step('导出（清单与按模板导出）带项目编码；导入模板照《价目表 1119》没有这一列（TZ1）', async () => {
     const draft = await importDraft('编码导出');
     const flat = await ctx.app.inject({ method: 'GET', url: `/api/admin/price-catalog/sets/${draft.id}/export`, headers: { cookie: ctx.owner } });
     expect(flat.statusCode).toBe(200);
@@ -103,8 +101,7 @@ describe('价目表的项目编码（2026-12-09 需求 11）', () => {
     expect(ent[1]).toContain('项目编码（系统生成）');
     expect(ent.flat()).toContain(byName(draft, '台球').itemCode);
   });
-
-  it('存量补号：没有编码的条目一次补上（生效中的先编），同名的跨版本同一个编码；再跑一次什么都不做；记审计', async () => {
+  await step('存量补号：没有编码的条目一次补上（生效中的先编），同名的跨版本同一个编码；再跑一次什么都不做；记审计', async () => {
     const draft = await importDraft('编码补号');
     // 模拟迁移前的旧数据：这一份的编码清空、这家门店的登记也清空
     await ctx.sql`UPDATE price_catalog_entries SET item_code = NULL WHERE set_id = ${draft.id}`;

@@ -6,7 +6,8 @@
 //   原样重提多记一行；锁单以后再「取消提醒」又记一行。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import type { AwayList } from '../src/shared/away-lock';
 import type { BoardTag, VisitDetail } from '../src/shared/frontdesk';
 import { lockBills } from '../src/server/modules/frontdesk/bill-lock';
@@ -71,10 +72,10 @@ afterAll(async () => {
   await ctx?.close();
 });
 
-describe('AW12 外出满 24 小时没回来', () => {
+test('AW12 外出满 24 小时没回来', async ({ step }) => {
   let away = { id: 0, tagCode: '' };
 
-  it('锁着牌外出、满一张浴票：记提醒的同时站内通知值班经理，一张浴票只通知一次；在店的客人照旧只记提醒、不通知', async () => {
+  await step('锁着牌外出、满一张浴票：记提醒的同时站内通知值班经理，一张浴票只通知一次；在店的客人照旧只记提醒、不通知', async () => {
     away = await enterAgo(25);
     await awayLock(away.id);
     const stay = await enterAgo(25);
@@ -98,8 +99,7 @@ describe('AW12 外出满 24 小时没回来', () => {
     // 左栏外出：还没锁单、这一张没处理
     expect(await awayItem(away.id)).toMatchObject({ overtimeDismissedHours: 0, billLockedAt: null });
   });
-
-  it('锁单（有结账权限的收银员）就算处理了这一张：写取消记录与处理结果、进日报，不再标红；原样重提只记一次；再「取消提醒」拒绝', async () => {
+  await step('锁单（有结账权限的收银员）就算处理了这一张：写取消记录与处理结果、进日报，不再标红；原样重提只记一次；再「取消提醒」拒绝', async () => {
     const key = randomUUID();
     const r = await billLock([away.id], key);
     expect(r.status, JSON.stringify(r.body)).toBe(200);
@@ -131,8 +131,7 @@ describe('AW12 外出满 24 小时没回来', () => {
     expect((await billLock([away.id])).status).toBe(200);
     expect(await dismissals(away.id)).toHaveLength(1);
   });
-
-  it('账单在这一张浴票开始以前就锁了：满 24 小时以后再点「锁单」也算处理了这一张（账单不重锁，记成超时提醒处理了）；没有要处理的照旧「已经锁着」', async () => {
+  await step('账单在这一张浴票开始以前就锁了：满 24 小时以后再点「锁单」也算处理了这一张（账单不重锁，记成超时提醒处理了）；没有要处理的照旧「已经锁着」', async () => {
     const early = await enterAgo(23);
     await awayLock(early.id);
     expect((await billLock([early.id])).status).toBe(200);
@@ -152,8 +151,7 @@ describe('AW12 外出满 24 小时没回来', () => {
     // 再点一次：这一张处理过了、账单锁着，照旧拒绝
     await expect(lockBills(deps(), { clientKey: randomUUID(), visitIds: [early.id], reason: '' }, { actor, at: later })).rejects.toMatchObject({ code: 'BILL_ALREADY_LOCKED' });
   });
-
-  it('下一张浴票（满 48 小时）开始：照旧记提醒、照旧通知、照旧标红', async () => {
+  await step('下一张浴票（满 48 小时）开始：照旧记提醒、照旧通知、照旧标红', async () => {
     expect(await sweepOvertimeReminders(deps(), new Date(Date.now() + 24 * HOUR))).toBeGreaterThanOrEqual(1);
     const list = await incidents(away.id);
     expect(list.map((x) => x.hours)).toEqual([24, 48]);
@@ -161,8 +159,7 @@ describe('AW12 外出满 24 小时没回来', () => {
     expect(notes[0]!.title).toBe(`外出满 48 小时：手牌 ${away.tagCode}`);
     expect(notes[0]!.body).toContain('第 3 张浴票');
   });
-
-  it('不动别的：在店客人锁单不消超时提醒（CX37 照旧要值班经理取消）；外出不满 24 小时锁单不记；结单照常结账、自动解锁', async () => {
+  await step('不动别的：在店客人锁单不消超时提醒（CX37 照旧要值班经理取消）；外出不满 24 小时锁单不记；结单照常结账、自动解锁', async () => {
     const stay = await enterAgo(25);
     await sweepOvertimeReminders(deps(), new Date());
     expect((await billLock([stay.id])).status).toBe(200);

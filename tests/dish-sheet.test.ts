@@ -10,6 +10,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import type { DishSheetApplyResult, DishSheetPreview, DishSheetUpload } from '../src/shared/dish-sheet';
 import type { DiningZonesAdmin } from '../src/shared/dining';
 import type { DishesBoard } from '../src/shared/dishes';
@@ -97,8 +98,8 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx?.close());
 
-describe('菜品 SKU 表：导出', () => {
-  it('一道在售的菜一行；出餐位置按分区名单，「其他包房」只有最后固定的一列（SM27）；全天四格都勾', async () => {
+test('菜品 SKU 表：导出', async ({ step }) => {
+  await step('一道在售的菜一行；出餐位置按分区名单，「其他包房」只有最后固定的一列（SM27）；全天四格都勾', async () => {
     const { header, rows } = await exported();
     expect(header.slice(0, 7)).toEqual(['SKU编码', '菜品名称', '分类', '早', '中', '晚', '宵夜']);
     expect(header.filter((h) => h === '其他包房')).toHaveLength(1);
@@ -118,8 +119,7 @@ describe('菜品 SKU 表：导出', () => {
     expect(byName.get('柠檬茶')!['其他包房']).toBe('√');
     expect(byName.get('柠檬茶')!['分类']).toBe('手作饮料');
   });
-
-  it('导出的文件原样传回去：没有问题、没有要改的、不调先后（切换前后一样）', async () => {
+  await step('导出的文件原样传回去：没有问题、没有要改的、不调先后（切换前后一样）', async () => {
     const r = await ctx.app.inject({ method: 'GET', url: '/api/dining/dishes/sheet.xlsx', headers: { cookie: ctx.owner } });
     const p = await preview({ fileName: '菜品SKU表.xlsx', xlsxBase64: r.rawPayload.toString('base64') });
     expect(p.status, JSON.stringify(p.body)).toBe(200);
@@ -129,8 +129,7 @@ describe('菜品 SKU 表：导出', () => {
     expect(p.body.exportedAt).toBeTruthy();
     expect(code(await apply(p.body))).toBe('IMPORT_NOTHING');
   });
-
-  it('商品库还没发编码的菜（刚建的、还没归类的）：编码空着的那一行按菜名对上，不当成新菜、不报重名', async () => {
+  await step('商品库还没发编码的菜（刚建的、还没归类的）：编码空着的那一行按菜名对上，不当成新菜、不报重名', async () => {
     const { header, rows } = await exported();
     const pork = (await dishOf('回锅肉'))!;
     // 让这道菜暂时没有编码：把商品库那一行挪开（测完挪回来）
@@ -147,16 +146,15 @@ describe('菜品 SKU 表：导出', () => {
       await ctx.sql`UPDATE product_skus SET source_key = ${key} WHERE source_kind = 'service_item' AND source_key = ${'moved-' + key}`;
     }
   });
-
-  it('只有水吧维护权限、没有「导入菜品表」的看不到、传不了', async () => {
+  await step('只有水吧维护权限、没有「导入菜品表」的看不到、传不了', async () => {
     const r = await ctx.app.inject({ method: 'GET', url: '/api/dining/dishes/sheet.xlsx', headers: { cookie: waterOnly } });
     expect(r.statusCode).toBe(403);
     expect((await preview(sheetFile(['SKU编码'], []), waterOnly)).status).toBe(403);
   });
 });
 
-describe('菜品 SKU 表：上传', () => {
-  it('有一处问题整份不生效：逐行写出哪一行、什么问题', async () => {
+test('菜品 SKU 表：上传', async ({ step }) => {
+  await step('有一处问题整份不生效：逐行写出哪一行、什么问题', async () => {
     const { header, rows } = await exported();
     const recs = rows.map((r) => asRecord(header, r));
     recs[0]!['档口1'] = '';
@@ -176,8 +174,7 @@ describe('菜品 SKU 表：上传', () => {
     expect(a.status).toBe(422);
     expect((await dishOf('回锅肉'))!.rev).toBe(before!.rev);
   });
-
-  it('确认后一次生效：改价、出餐时间、出餐位置、同时出单档口、新菜（新分类加进名单）、表里没有的停售；原样重提只办一次', async () => {
+  await step('确认后一次生效：改价、出餐时间、出餐位置、同时出单档口、新菜（新分类加进名单）、表里没有的停售；原样重提只办一次', async () => {
     const { header, rows } = await exported();
     const recs = rows.map((r) => asRecord(header, r)).filter((r) => r['菜品名称'] !== '拍黄瓜');
     const pork = recs.find((r) => r['菜品名称'] === '回锅肉')!;
@@ -235,8 +232,7 @@ describe('菜品 SKU 表：上传', () => {
     expect(p2.body.changes).toEqual([]);
     expect(code(await apply(p2.body))).toBe('IMPORT_NOTHING');
   });
-
-  it('预览以后菜在页面上又被改过：IMPORT_CHANGED，一道都不改', async () => {
+  await step('预览以后菜在页面上又被改过：IMPORT_CHANGED，一道都不改', async () => {
     const { header, rows } = await exported();
     const recs = rows.map((r) => asRecord(header, r));
     recs.find((r) => r['菜品名称'] === '柠檬茶')!['售价(元)'] = '18';
@@ -282,7 +278,7 @@ describe('菜品 SKU 表：退回上一份', () => {
   });
 });
 
-describe('菜品 SKU 表：审查补的（Codex #589）', () => {
+test('菜品 SKU 表：审查补的（Codex #589）', async ({ step }) => {
   const exportedRecords = async () => {
     const { header, rows } = await exported();
     return { header, records: rows.map((r) => asRecord(header, r)) };
@@ -297,7 +293,7 @@ describe('菜品 SKU 表：审查补的（Codex #589）', () => {
   };
   const porkId = async () => (await dishOf('回锅肉'))!.id;
 
-  it('第 3 个同时出单档口表里没有格子：原样留着；只改出餐时间也推进版本（之前打开的编辑框保存不会把旧值写回去）', async () => {
+  await step('第 3 个同时出单档口表里没有格子：原样留着；只改出餐时间也推进版本（之前打开的编辑框保存不会把旧值写回去）', async () => {
     const r = await api(ctx.app, ctx.owner, 'POST', '/api/admin/dining/stations', { name: '凉菜档' });
     station['凉菜档'] = r.body.stations.find((s: { name: string }) => s.name === '凉菜档').id;
     const id = await porkId();
@@ -325,8 +321,7 @@ describe('菜品 SKU 表：审查补的（Codex #589）', () => {
     expect(kept.map((k) => k.stationId)).toEqual([station['面点档'], station['水吧台'], station['凉菜档']]);
     expect((await revOf()) > before).toBe(true);
   });
-
-  it('换了分类、档口1 没变：分组默认档口不改它，实际出到的还是档口1', async () => {
+  await step('换了分类、档口1 没变：分组默认档口不改它，实际出到的还是档口1', async () => {
     await ctx.sql`UPDATE settings SET value = jsonb_set(value, '{groupStations}', ${ctx.sql.json({ 'restaurant:面食': station['面点档'] })}) WHERE key = 'dining_rules'`;
     try {
       const { header, records } = await exportedRecords();
@@ -342,7 +337,7 @@ describe('菜品 SKU 表：审查补的（Codex #589）', () => {
   });
 
   // 第 2 批（SM28）起每道菜自己存出餐位置，「只在房间里能点」存得下：照写，桌上哪都不能点（第 1 批这一行整份不生效）
-  it('只勾「其他包房」、桌上一处不勾，又没有叫「其他包房」的分区：照写，不报问题（不会变成哪都能点）', async () => {
+  await step('只勾「其他包房」、桌上一处不勾，又没有叫「其他包房」的分区：照写，不报问题（不会变成哪都能点）', async () => {
     await ctx.sql`UPDATE dining_zones SET name = '四楼包房' WHERE name = '其他包房'`;
     try {
       const { header, records } = await exportedRecords();
@@ -356,8 +351,7 @@ describe('菜品 SKU 表：审查补的（Codex #589）', () => {
       await ctx.sql`UPDATE dining_zones SET name = '其他包房' WHERE name = '四楼包房'`;
     }
   });
-
-  it('升级（918）前留下的上传备份带几档价：退回照「只留标准价」回一个售价（SM11）', async () => {
+  await step('升级（918）前留下的上传备份带几档价：退回照「只留标准价」回一个售价（SM11）', async () => {
     const { header, records } = await exportedRecords();
     await applyRecords(
       header,

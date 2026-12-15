@@ -2,7 +2,8 @@
 // 员工端口只挂配好的那一个路径、纯文本；没配不挂；别的 .txt 照旧落到提示页（8.2.47），不会读出别的文件；配置写错启动就报。
 
 import type { FastifyInstance } from 'fastify';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import { loadConfig, loadQrVerify } from '../src/server/config';
 import { buildCanteenApp } from '../src/server/modules/canteen/portal';
 
@@ -22,8 +23,8 @@ afterAll(async () => {
   await without.close();
 });
 
-describe('staff 域名的扫码校验文件（8.2.46）', () => {
-  it('配好的路径回纯文本内容；没配、别的路径都不给', async () => {
+test('staff 域名的扫码校验文件（8.2.46）', async ({ step }) => {
+  await step('配好的路径回纯文本内容；没配、别的路径都不给', async () => {
     const ok = await withFile.inject({ method: 'GET', url: '/AbC123xyz.txt' });
     expect(ok.statusCode).toBe(200);
     expect(ok.headers['content-type']).toMatch(/^text\/plain/);
@@ -31,8 +32,7 @@ describe('staff 域名的扫码校验文件（8.2.46）', () => {
     for (const url of ['/other.txt', '/abc123xyz.txt']) expect((await withFile.inject({ method: 'GET', url })).body).not.toContain('0f1e2d3c');
     expect((await without.inject({ method: 'GET', url: '/AbC123xyz.txt' })).body).not.toContain('0f1e2d3c');
   });
-
-  it('配置：都不配为空；只配一个、文件名带斜杠或不是 .txt、内容带空格都报错', () => {
+  await step('配置：都不配为空；只配一个、文件名带斜杠或不是 .txt、内容带空格都报错', () => {
     expect(loadQrVerify({})).toBeNull();
     expect(loadQrVerify({ STAFF_QR_VERIFY_FILE: ' a_b-1.txt ', STAFF_QR_VERIFY_CONTENT: ' abc ' })).toEqual({ file: 'a_b-1.txt', content: 'abc' });
     expect(() => loadQrVerify({ STAFF_QR_VERIFY_FILE: 'a.txt' })).toThrow(/一起配/);

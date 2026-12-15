@@ -7,7 +7,8 @@
 //   ⑥ 本人钟单、实时收派钟提醒（clockroom logEvent 钩子）、只读提成明细（与 commission.ts 同口径）及提成申诉提交与后台复核。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import { businessDayStart } from '@shared/business-date';
 import type { TechBookingRow } from '@shared/tech-bookings';
 import type {
@@ -146,8 +147,8 @@ beforeAll(async () => {
 
 afterAll(async () => ctx?.close());
 
-describe('权限边界与 WCP 后台管理', () => {
-  it('部门岗位权限生效：前厅无权访问，保健部员工不能进后台，保健部负责人与人事负责人各司其职', async () => {
+test('权限边界与 WCP 后台管理', async ({ step }) => {
+  await step('部门岗位权限生效：前厅无权访问，保健部员工不能进后台，保健部负责人与人事负责人各司其职', async () => {
     expect((await mobileApi(frontStaffCookie, 'GET', '/api/tech-mobile/home', { key: DEV_1 })).status).toBe(403);
     expect((await api(ctx.app, tech1Cookie, 'GET', '/api/admin/tech-mobile/overview')).status).toBe(403);
     expect((await api(ctx.app, hrLeadCookie, 'GET', '/api/admin/tech-mobile/overview')).status).toBe(200);
@@ -159,8 +160,7 @@ describe('权限边界与 WCP 后台管理', () => {
     expect(ov.body.settings.enabled).toBe(true);
     expect(ov.body.settings.strictDeviceBind).toBe(true);
   });
-
-  it('保健部负责人可在 WCP 后台将技师名册关联到保健部 WCP 员工账号，且给出姓名匹配建议', async () => {
+  await step('保健部负责人可在 WCP 后台将技师名册关联到保健部 WCP 员工账号，且给出姓名匹配建议', async () => {
     const linksBefore = await api<TechMobileLinksView>(ctx.app, wellnessLeadCookie, 'GET', '/api/admin/tech-mobile/links');
     expect(linksBefore.status, JSON.stringify(linksBefore.body)).toBe(200);
     const row68 = linksBefore.body.rows.find((r) => r.techNo === '68')!;
@@ -178,8 +178,8 @@ describe('权限边界与 WCP 后台管理', () => {
   });
 });
 
-describe('一人一机绑定与小程序换机审批', () => {
-  it('未绑定拦业务请求，首次绑定后强校验一人一机（一机不可两人绑、异机拦截 DEVICE_MISMATCH）', async () => {
+test('一人一机绑定与小程序换机审批', async ({ step }) => {
+  await step('未绑定拦业务请求，首次绑定后强校验一人一机（一机不可两人绑、异机拦截 DEVICE_MISMATCH）', async () => {
     // 未绑定状态：home 可进但返回 unbound，业务接口报 DEVICE_UNBOUND
     const home0 = await mobileApi<TechMobileDashboard>(tech1Cookie, 'GET', '/api/tech-mobile/home', { key: DEV_1, model: 'iPhone 15', os: 'iOS 18' });
     expect(home0.status, JSON.stringify(home0.body)).toBe(200);
@@ -205,8 +205,7 @@ describe('一人一机绑定与小程序换机审批', () => {
     expect(mismatch.status).toBe(403);
     expect(mismatch.body.error.code).toBe('DEVICE_MISMATCH');
   });
-
-  it('员工在小程序提交换机审批（幂等 / 撤回 / 驳回 / 批准自动换绑并清理旧小程序会话）', async () => {
+  await step('员工在小程序提交换机审批（幂等 / 撤回 / 驳回 / 批准自动换绑并清理旧小程序会话）', async () => {
     const key1 = randomUUID();
     const sub1 = await mobileApi<TechMobileRebindRow>(
       tech1Cookie,
@@ -288,8 +287,8 @@ describe('一人一机绑定与小程序换机审批', () => {
   });
 });
 
-describe('预约接钟确认闭环、钟单、收派钟提醒与提成申诉', () => {
-  it('钟房建单推送技师 → 技师婉拒回传 → 钟房重推 → 技师本人确认回传钟房等待客人到来（他人不可代确认）', async () => {
+test('预约接钟确认闭环、钟单、收派钟提醒与提成申诉', async ({ step }) => {
+  await step('钟房建单推送技师 → 技师婉拒回传 → 钟房重推 → 技师本人确认回传钟房等待客人到来（他人不可代确认）', async () => {
     // 定在明天营业日的 14:00：「现在 + 2 小时」北京时间晚上 10 点以后跑会落到预约时段（11:00–02:00）外被拒（#581 列车 23:26 撞上）
     const tomorrow = new Date(Date.parse(`${today}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
     const startsAt = new Date(businessDayStart(tomorrow, ctx.config.timezone, 0).getTime() + 14 * 3600_000).toISOString();
@@ -385,8 +384,7 @@ describe('预约接钟确认闭环、钟单、收派钟提醒与提成申诉', (
     expect(reassignedRow.techConfirmStatus).toBe('pending');
     expect(reassignedRow.stage).toBe('accepting');
   });
-
-  it('钟房派钟触发收派钟提醒，结账后技师可查真实钟单与提成明细并提交申诉、后台复核', async () => {
+  await step('钟房派钟触发收派钟提醒，结账后技师可查真实钟单与提成明细并提交申诉、后台复核', async () => {
     // 上牌 → 发手牌 → 派钟 → 结账
     expect((await api(ctx.app, ctx.clerk, 'POST', `/api/clockroom/technicians/${tech1Id}/state`, { action: 'sign_in' })).status).toBe(200);
     const checkin = await api(ctx.app, ctx.clerk, 'POST', '/api/frontdesk/checkins', {

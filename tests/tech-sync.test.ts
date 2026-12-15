@@ -5,6 +5,7 @@
 
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import type { ClockEvent, ClockroomBoard, CommissionCallList, CommissionSettings } from '@shared/clockroom';
 import { TANGQI_MINUTE_BOARDS } from '@shared/clockroom';
 import type { RoomCenterBoard } from '@shared/room-center';
@@ -357,8 +358,8 @@ describe('需求 2：单双钟加钟规则（≤70 单钟 / >70 双钟）全端�
   });
 });
 
-describe('需求 3：开房派单 → 手机端 5 分钟接钟/倒牌 → 接单 10 分钟未起钟钟房标红 + 右上角弹窗 + 日志', () => {
-  it('默认关闭 dispatchAcceptEnabled 时不误挂 5 分钟倒牌；开启后 5 分钟未接单自动倒牌至队尾并记钟房日志', async () => {
+test('需求 3：开房派单 → 手机端 5 分钟接钟/倒牌 → 接单 10 分钟未起钟钟房标红 + 右上角弹窗 + 日志', async ({ step }) => {
+  await step('默认关闭 dispatchAcceptEnabled 时不误挂 5 分钟倒牌；开启后 5 分钟未接单自动倒牌至队尾并记钟房日志', async () => {
     // 清理 S301/S302 房态，让 11 号排第 1、12 号排第 2
     const now = new Date();
     await ctx.sql`UPDATE technician_status SET queue_key = ${new Date(now.getTime() - 600_000)} WHERE technician_id = ${tech1Id}`;
@@ -458,8 +459,7 @@ describe('需求 3：开房派单 → 手机端 5 分钟接钟/倒牌 → 接单
     // 清理 S302 的单子
     expect((await api(ctx.app, ctx.clerk, 'POST', `/api/clockroom/sessions/${sid}/void`, { reason: '测试清理' })).status).toBe(200);
   });
-
-  it('手动接钟取消弹窗 → 10 分钟未在对应终端起钟钟房自动标红 + 右上角弹窗 + 钟房日志 → 终端起钟解除标红', async () => {
+  await step('手动接钟取消弹窗 → 10 分钟未在对应终端起钟钟房自动标红 + 右上角弹窗 + 钟房日志 → 终端起钟解除标红', async () => {
     // 把 S301 退房清理为空闲
     const preRooms = ((await api(ctx.app, ctx.clerk, 'GET', '/api/room-center')).body as RoomCenterBoard).rooms;
     const s301 = preRooms.find((r) => r.spaceId === spaceId.S301)!;

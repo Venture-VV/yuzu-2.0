@@ -4,6 +4,7 @@
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { buildApp } from '../src/server/app';
 import { todayIn } from '../src/server/modules/inventory/common';
 import { requestChecks } from '../src/server/modules/requests';
@@ -81,8 +82,8 @@ afterAll(async () => {
   await ctx.close();
 });
 
-describe('认人', () => {
-  it('没配服务密钥：一律 503；密钥不对或没带：401；只带员工的 Cookie 不带密钥也进不来', async () => {
+test('认人', async ({ step }) => {
+  await step('没配服务密钥：一律 503；密钥不对或没带：401；只带员工的 Cookie 不带密钥也进不来', async () => {
     expect((await call('GET', '/api/erp/mall/staff/me', { staff: reqA, app: ctx.app })).body.error.code).toBe('MALL_NOT_CONFIGURED');
     expect((await call('GET', '/api/erp/mall/staff/me', { staff: reqA, key: 'x'.repeat(40) })).status).toBe(401);
     expect((await call('GET', '/api/erp/mall/staff/me', { staff: reqA, key: null })).body.error.code).toBe('MALL_KEY_REJECTED');
@@ -92,8 +93,7 @@ describe('认人', () => {
     // 没带员工编号
     expect((await call('GET', '/api/erp/mall/staff/me')).body.error.code).toBe('MALL_STAFF_REQUIRED');
   });
-
-  it('登录校验：账号密码对了给身份（部门、主管、门店、能做什么）；错了 401 并记审计；停用的 401', async () => {
+  await step('登录校验：账号密码对了给身份（部门、主管、门店、能做什么）；错了 401 并记审计；停用的 401', async () => {
     const ok = await call('POST', '/api/erp/mall/auth/verify', { body: { username: 'mall_a', password: PASSWORD, clientIp: '10.0.0.8' } });
     expect(ok.status).toBe(200);
     expect(ok.body).toMatchObject({ staff: { id: reqA, username: 'mall_a' }, department: { id: deptA, name: '运营部' }, capabilities: { canCreateRequest: true, canReviewRequest: false } });
@@ -117,8 +117,7 @@ describe('认人', () => {
     // 停用以后商城的业务接口马上不认
     expect((await call('GET', '/api/erp/mall/staff/me', { staff: gone })).body.error.code).toBe('MALL_STAFF_INVALID');
   });
-
-  it('要先改密码、选岗位的：登录校验 403，业务接口照样拒绝', async () => {
+  await step('要先改密码、选岗位的：登录校验 403，业务接口照样拒绝', async () => {
     const fresh = await createStaff(ctx.sql, {
       username: 'mall_new',
       displayName: '新账号',
@@ -132,8 +131,7 @@ describe('认人', () => {
     expect((await call('POST', '/api/erp/mall/requests', { staff: fresh, body: body() })).body.error.code).toBe('PASSWORD_CHANGE_REQUIRED');
     expect((await call('GET', '/api/erp/mall/staff/me', { staff: fresh })).body.mustChangePassword).toBe(true);
   });
-
-  it('跨站来源：带对密钥的服务端调用不受浏览器来源检查影响；普通接口照旧拦', async () => {
+  await step('跨站来源：带对密钥的服务端调用不受浏览器来源检查影响；普通接口照旧拦', async () => {
     const res = await call('POST', '/api/erp/mall/requests/batch-status', { staff: reqA, body: { ids: [1] }, headers: { origin: 'https://mall.example.com' } });
     expect(res.status).toBe(200);
     const cookie = await login(mall, 'mall_a');
@@ -157,8 +155,8 @@ describe('主数据', () => {
   });
 });
 
-describe('提报', () => {
-  it('选品（物料 + 意向供应商 + SKU）与自主申请（没有链接、没有图片）一张单；来源商城、较急、要部门主管确认；自检照样过', async () => {
+test('提报', async ({ step }) => {
+  await step('选品（物料 + 意向供应商 + SKU）与自主申请（没有链接、没有图片）一张单；来源商城、较急、要部门主管确认；自检照样过', async () => {
     const b = body({
       lines: [
         { materialId: mat.id, supplierId, mallSkuCode: 'SKU-001', priceVersion: 'v3', name: '一次性护理床单', purpose: '客用消耗', qtyMilli: q(2), unit: '箱', refPriceCents: 32000, taxRateBp: 1300 },
@@ -186,8 +184,7 @@ describe('提报', () => {
     const checks = await requestChecks(ctx.sql);
     expect(checks[0]!.ok, checks[0]!.detail).toBe(true);
   });
-
-  it('同一个操作编号原样重提：给同一张单；内容不同：409；换了编号用同一个商城单号：409 EXTERNAL_NO_EXISTS', async () => {
+  await step('同一个操作编号原样重提：给同一张单；内容不同：409；换了编号用同一个商城单号：409 EXTERNAL_NO_EXISTS', async () => {
     const b = body();
     const first = await call('POST', '/api/erp/mall/requests', { staff: reqA, body: b });
     const again = await call('POST', '/api/erp/mall/requests', { staff: reqA, body: b });
@@ -202,8 +199,7 @@ describe('提报', () => {
     expect(byKey).toMatchObject({ found: true, abandoned: false, request: { id: first.body.request.id } });
     expect((await call('GET', `/api/erp/mall/requests/by-external/${b.externalNo}`, { staff: reqA })).body.id).toBe(first.body.request.id);
   });
-
-  it('确认作废：晚到的原请求被拒（OP_ABANDONED）；别人的编号查不回', async () => {
+  await step('确认作废：晚到的原请求被拒（OP_ABANDONED）；别人的编号查不回', async () => {
     const b = body();
     const ab = await call('POST', `/api/erp/mall/ops/${b.clientKey}/abandon`, { staff: reqA, body: { summary: '超时' } });
     expect(ab.body).toMatchObject({ found: false, abandoned: true });
@@ -212,8 +208,7 @@ describe('提报', () => {
     await call('POST', '/api/erp/mall/requests', { staff: reqA, body: other });
     expect((await call('GET', `/api/erp/mall/requests/by-key/${other.clientKey}`, { staff: reqB })).status).toBe(404);
   });
-
-  it('只能给自己的部门提；期望到货日期不能早于今天；停用的供应商不收', async () => {
+  await step('只能给自己的部门提；期望到货日期不能早于今天；停用的供应商不收', async () => {
     expect((await call('POST', '/api/erp/mall/requests', { staff: reqA, body: body({ departmentId: deptB }) })).status).toBe(403);
     expect((await call('POST', '/api/erp/mall/requests', { staff: reqA, body: body({ needBy: '2020-01-01' }) })).body.error.code).toBe('NEED_BY_PAST');
     const [s] = await ctx.sql<{ id: number }[]>`INSERT INTO suppliers (code, name, active) VALUES ('S-OFF', '停用的供应商', false) RETURNING id`;
@@ -221,8 +216,8 @@ describe('提报', () => {
   });
 });
 
-describe('进度与可见范围', () => {
-  it('部门看不到别的部门的单；采购看全部；主管确认 → 采购退回带原因 → 商城看到「已退回」和原因', async () => {
+test('进度与可见范围', async ({ step }) => {
+  await step('部门看不到别的部门的单；采购看全部；主管确认 → 采购退回带原因 → 商城看到「已退回」和原因', async () => {
     const created = (await call('POST', '/api/erp/mall/requests', { staff: reqA, body: body({ priority: 'urgent' }) })).body.request;
     expect((await call('GET', `/api/erp/mall/requests/${created.id}`, { staff: reqB })).status).toBe(404);
     const batchB = (await call('POST', '/api/erp/mall/requests/batch-status', { staff: reqB, body: { ids: [created.id] } })).body;
@@ -248,8 +243,7 @@ describe('进度与可见范围', () => {
     const listB = (await call('GET', '/api/erp/mall/requests', { staff: reqB })).body.requests as { id: number }[];
     expect(listB.some((x) => x.id === created.id)).toBe(false);
   });
-
-  it('三档紧急程度：较急照常核库，只有紧急跳过；待审核按紧急 → 较急 → 普通排', async () => {
+  await step('三档紧急程度：较急照常核库，只有紧急跳过；待审核按紧急 → 较急 → 普通排', async () => {
     const today = todayIn(ctx.config.timezone);
     expect(today).toMatch(/^\d{4}-/);
     const rows = await ctx.sql<{ priority: string }[]>`SELECT DISTINCT priority FROM purchase_requests WHERE source = 'mall' ORDER BY priority`;

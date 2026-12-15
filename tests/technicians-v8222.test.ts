@@ -3,6 +3,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { createStaff } from '../src/server/modules/staff';
 import { batchRowKey, bookingChecks } from '../src/server/modules/bookings';
 import { sweepLeaveReturns } from '../src/server/modules/technician-leave-return';
@@ -101,8 +102,8 @@ describe('状态名与已带', () => {
   });
 });
 
-describe('扩钟单独一类', () => {
-  it('扩钟做完、出单后排位不动；点钟照旧下钟排到队尾；加钟在明细上单列', async () => {
+test('扩钟单独一类', async ({ step }) => {
+  await step('扩钟做完、出单后排位不动；点钟照旧下钟排到队尾；加钟在明细上单列', async () => {
     await lineUp(['01', '02', '03']);
     expect(await queue()).toEqual(['01', '02', '03']);
     // 02 扩钟（排第 2）：派钟、下钟后还是第 2
@@ -163,8 +164,7 @@ describe('扩钟单独一类', () => {
     expect(c2.bonus - row('02').commission.bonus).toBe(3000);
     expect(c2.base - row('02').commission.base).toBe(8000);
   });
-
-  it('提成按星级：项目覆盖优先，其次星级，最后默认；扩钟奖励没设按点钟', () => {
+  await step('提成按星级：项目覆盖优先，其次星级，最后默认；扩钟奖励没设按点钟', () => {
     const rules = { ...DEFAULT_COMMISSION_RULES, stars: { '3': { kind: 'percent' as const, rateBp: 5000 } } };
     const line = { itemId: 1, tier: null, quantity: 1, amount: 10000, callType: 'call' as const };
     expect(lineCommission(rules, { ...line, star: 3 })).toMatchObject({ base: 5000, bonus: 1000 });
@@ -196,8 +196,8 @@ describe('退技师', () => {
   });
 });
 
-describe('换项目 / 换工种', () => {
-  it('同一位技师换项目：钟单改项目、原明细作废、标「换过项目」，排位不动；超时不能换', async () => {
+test('换项目 / 换工种', async ({ step }) => {
+  await step('同一位技师换项目：钟单改项目、原明细作废、标「换过项目」，排位不动；超时不能换', async () => {
     await voidAll();
     await lineUp(['01', '02', '03']);
     const deep = await api(ctx.app, ctx.owner, 'POST', '/api/items', { technicianRequired: true, name: '深层足疗', category: '足疗', durationMinutes: 90, price: 25800 });
@@ -228,8 +228,7 @@ describe('换项目 / 换工种', () => {
     expect(late.body.error.code).toBe('CHANGE_TOO_LATE');
     expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/technicians/clockroom-rules', { changeItemMinutes: 15 })).status).toBe(200);
   });
-
-  it('换到原技师做不了的项目（换工种）：原技师回到派钟以前的排位，不算被退钟；新技师回到待上钟（上钟重新计时，FL6）', async () => {
+  await step('换到原技师做不了的项目（换工种）：原技师回到派钟以前的排位，不算被退钟；新技师回到待上钟（上钟重新计时，FL6）', async () => {
     await voidAll();
     await lineUp(['01', '02', '03']);
     const v = await enter();
@@ -294,9 +293,9 @@ describe('休假', () => {
   });
 });
 
-describe('一报多', () => {
+test('一报多', async ({ step }) => {
   // 8.2.3 起技师预约单独一项权限，收银员默认没有：一报多由值班经理（有技师预约）来报
-  it('一次几位客人：同一位技师同一时段约几位不设上限；一个编号重提不重复建；有一行不行整批不建', async () => {
+  await step('一次几位客人：同一位技师同一时段约几位不设上限；一个编号重提不重复建；有一行不行整批不建', async () => {
     const date = (await board()).businessDate as string;
     const tomorrow = new Date(Date.parse(`${date}T12:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
     const slots = (await api(ctx.app, duty, 'GET', `/api/bookings/slots?kind=technician&date=${tomorrow}&itemId=${foot}`)).body as { startsAt: string }[];
@@ -327,8 +326,7 @@ describe('一报多', () => {
     expect(bad.body.error.details.row).toBe(1);
     expect((await ctx.sql`SELECT count(*)::int AS n FROM bookings`)[0]!.n).toBe(3);
   });
-
-  it('8.2.5：一报多有意重叠的不算自检的错，别的重叠照旧报；没有「技师预约」的不能从批量入口建', async () => {
+  await step('8.2.5：一报多有意重叠的不算自检的错，别的重叠照旧报；没有「技师预约」的不能从批量入口建', async () => {
     // 上一条建的「王」「李」同一位技师同一时段：前台自检照样通过
     expect((await bookingChecks(ctx.sql)).ok).toBe(true);
     // 收银员（只有「预约」）不能借批量的入口建技师预约（Codex 审查）

@@ -10,6 +10,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { perkOperatorsText, perksTotal, perkTitle, type CheckoutDetail, type CheckoutPreview } from '../src/shared/checkout';
 import type { FrontdeskBoard } from '../src/shared/frontdesk';
 import type { GiftIssueResult, GiftType } from '../src/shared/gifts';
@@ -127,12 +128,12 @@ describe('手牌板：会员档阶与手上能用的券', () => {
   });
 });
 
-describe('结账单的「优惠与赠送」与经办人', () => {
+test('结账单的「优惠与赠送」与经办人', async ({ step }) => {
   let memberId = 0;
   let checkoutId = 0;
   let rubLine = 0;
 
-  it('签赠券：写发放人、授权人、渠道、事由；记着抵到哪一行；小票分「优惠与赠送」和「收款」', async () => {
+  await step('签赠券：写发放人、授权人、渠道、事由；记着抵到哪一行；小票分「优惠与赠送」和「收款」', async () => {
     memberId = (await createMember(ctx, '收银会员甲')).id;
     const issued = await issueGift(memberId, '老客户生日');
     const v = await enter(memberId, [rubId, footId]);
@@ -201,8 +202,7 @@ describe('结账单的「优惠与赠送」与经办人', () => {
     expect(paidPart).toContain('现金');
     expect(paidPart).not.toContain('券抵扣');
   });
-
-  it('反结账以后：原单的优惠与赠送照样读得出（结账时记下的，不随券退回而变）', async () => {
+  await step('反结账以后：原单的优惠与赠送照样读得出（结账时记下的，不随券退回而变）', async () => {
     const back = await api(ctx.app, duty, 'POST', `/api/frontdesk/checkouts/${checkoutId}/void`, { reason: '收错了' });
     expect(back.status, JSON.stringify(back.body)).toBe(200);
     const d = await detail(checkoutId);
@@ -210,8 +210,7 @@ describe('结账单的「优惠与赠送」与经办人', () => {
     expect(d.perks.map((p) => [p.kind, p.amount, p.operators.map((o) => `${o.role} ${o.name}`).join('、')])).toEqual([['gift', 6800, '发放 管家丙、授权 值班甲']]);
     expect((await print(checkoutId)).bills[0]!.lines.find((l) => l.id === rubLine)!.perks).toEqual(['gift']);
   });
-
-  it('优惠 / 免单：写原因与当场授权的人（不抵到某一行）', async () => {
+  await step('优惠 / 免单：写原因与当场授权的人（不抵到某一行）', async () => {
     const v = await enter(null, [rubId, footId]);
     const pre = await preview(v.id);
     const grant = await api(ctx.app, ctx.clerk, 'POST', '/api/auth/authorize', {
@@ -242,8 +241,7 @@ describe('结账单的「优惠与赠送」与经办人', () => {
     expect(perksPart).toMatch(new RegExp(`优惠后应付\\s+[¥￥]${((pre.totalAmount - 800) / 100).toFixed(2)}`));
     expect(text.slice(text.indexOf('收款', text.indexOf('优惠与赠送')))).not.toContain('优惠 / 免单');
   });
-
-  it('手动发的券写发券人与事由；没用优惠的单没有这一栏，小票照旧', async () => {
+  await step('手动发的券写发券人与事由；没用优惠的单没有这一栏，小票照旧', async () => {
     const tpl = await api(ctx.app, ctx.owner, 'POST', '/api/coupons/templates', { clientKey: randomUUID(), name: '收银代金券', kind: 'cash', faceValue: 2000, validity: 'days', validDays: 30 });
     expect(tpl.status, JSON.stringify(tpl.body)).toBe(200);
     const m = await createMember(ctx, '收银会员乙');
@@ -275,8 +273,7 @@ describe('结账单的「优惠与赠送」与经办人', () => {
     expect(plainText).not.toContain('共优惠');
     expect(plainText).toContain('收款');
   });
-
-  it('前台自检全部通过（只读的新字段没有动账）', async () => {
+  await step('前台自检全部通过（只读的新字段没有动账）', async () => {
     for (const c of (await api(ctx.app, ctx.owner, 'GET', '/api/frontdesk/checks')).body as { ok: boolean; label: string; detail: string }[]) {
       expect(c.ok, `${c.label}：${c.detail}`).toBe(true);
     }

@@ -1,5 +1,6 @@
 // 8.3.37 I13 结账页现场办卡与最低充值推荐、D3「当天充值按什么算」（docs/CASHIER_V8326.md 第 27 节）
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { DEFAULT_MEMBERSHIP_RULES } from '@shared/membership';
 import { currentUsable, minRechargeFor, recommendPlan, tryRecharge, type RechargeContext } from '@shared/spend-quota';
 import { api, consumeBody, createMember, rechargeBody, setup, type TestContext } from './helpers';
@@ -18,16 +19,15 @@ const base = (over: Partial<RechargeContext> = {}): RechargeContext => ({
   ...over,
 });
 
-describe('最低充值推荐（纯函数，与服务端的额度同一个算法）', () => {
-  it('试算：赠金按充值后所在档；今天能用的按基数 × 比例，实收加赠金的比只算实收的多', () => {
+test('最低充值推荐（纯函数，与服务端的额度同一个算法）', async ({ step }) => {
+  await step('试算：赠金按充值后所在档；今天能用的按基数 × 比例，实收加赠金的比只算实收的多', () => {
     // 充 1 万：升到潭影（5%）赠 500；能用 (10,000 + 500) × 50% = 5,250，付 6,000 还差 750
     expect(tryRecharge(base(), yuan(10_000))).toMatchObject({ bonus: yuan(500), bonusBp: 500, gradeAfter: 2, usable: yuan(5_250), shortfall: yuan(750) });
     expect(tryRecharge(base({ rule: { pct: 50, base: 'paid_only' } }), yuan(10_000))).toMatchObject({ usable: yuan(5_000), shortfall: yuan(1_000) });
     // 不限比例：充完的余额都能用
     expect(tryRecharge(base({ rule: { pct: null, base: 'paid_plus_bonus' } }), yuan(10_000)).usable).toBe(yuan(10_500));
   });
-
-  it('至少充多少：充完刚好够付的最小金额（到分）；少一分就不够', () => {
+  await step('至少充多少：充完刚好够付的最小金额（到分）；少一分就不够', () => {
     const c = base();
     const min = minRechargeFor(c, yuan(100_000))!;
     // (p + 5%) × 50% ≥ 6,000 → p ≥ 11,428.58
@@ -39,16 +39,14 @@ describe('最低充值推荐（纯函数，与服务端的额度同一个算法�
     // 不限比例：充 6,000（云涧不送）就够
     expect(minRechargeFor(base({ rule: { pct: null, base: 'paid_plus_bonus' } }), yuan(100_000))).toBe(yuan(6_000));
   });
-
-  it('一分边界（测试会话 8.3.37 验收的走查，8.3.40 补）：5% 只算实收，付 499 至少充 9,980；少充 1 分正好差 1 分', () => {
+  await step('一分边界（测试会话 8.3.37 验收的走查，8.3.40 补）：5% 只算实收，付 499 至少充 9,980；少充 1 分正好差 1 分', () => {
     const c = base({ dueCents: yuan(499), rule: { pct: 5, base: 'paid_only' } });
     const min = minRechargeFor(c, yuan(100_000))!;
     expect(min).toBe(yuan(9_980));
     expect(tryRecharge(c, min).shortfall).toBe(0);
     expect(tryRecharge(c, min - 1).shortfall).toBe(1);
   });
-
-  it('不低于首充 / 续充最低；已经够付的为 0；充到上限也不够的为 null', () => {
+  await step('不低于首充 / 续充最低；已经够付的为 0；充到上限也不够的为 null', () => {
     // 付 100：充 5,000（首充最低）就够
     expect(minRechargeFor(base({ dueCents: yuan(100) }), yuan(100_000))).toBe(yuan(5_000));
     // 卡里原来有 1,000、今天没充过：不充值就能付 500
@@ -56,8 +54,7 @@ describe('最低充值推荐（纯函数，与服务端的额度同一个算法�
     // 单笔上限 1 万：不够付 6,000
     expect(minRechargeFor(base(), yuan(10_000))).toBeNull();
   });
-
-  it('今天已经充过值：按当天第一笔之前的余额、当天已充、已用算', () => {
+  await step('今天已经充过值：按当天第一笔之前的余额、当天已充、已用算', () => {
     // 原来 1,000，今天充了 1 万（含赠金算 10,500）、用了 5,000：额度 1,000 + 5,250 − 5,000 = 1,250
     const quota = { priorBalance: yuan(1_000), recharged: yuan(10_500), spent: yuan(5_000) };
     const c = base({ quota, balance: yuan(6_500), first: false, grade: 2, rollingCents: yuan(10_000), dueCents: yuan(2_000) });
@@ -65,8 +62,7 @@ describe('最低充值推荐（纯函数，与服务端的额度同一个算法�
     // 再充 p（潭影 5%）：1,250 + 1.05p × 50% ≥ 2,000 → p ≥ 1,428.58；但续充最低 5,000
     expect(minRechargeFor(c, yuan(100_000))).toBe(yuan(5_000));
   });
-
-  it('推荐套餐：不低于最低充值、充完够付的最便宜那个；都不够为 null', () => {
+  await step('推荐套餐：不低于最低充值、充完够付的最便宜那个；都不够为 null', () => {
     const plans = [
       { id: 1, name: '百元', payAmount: yuan(100) },
       { id: 2, name: '五千', payAmount: yuan(5_000) },

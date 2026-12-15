@@ -3,10 +3,10 @@
 // 再拿临时的 git 裸仓当远端，造「落后 origin/main 的分支」与「最新的分支」真跑一遍代码新鲜项。不要数据库、不连网。
 // E19：开发会话开工时装的 pre-push 钩子——装得幂等、不覆盖别人的钩子、真 git push 时落后 main 的被拦下、最新的推得上去。
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
+import { git as run, gitFixture } from './git-fixture';
 // @ts-expect-error 脚本是 .mjs，没有类型声明
 import * as p from '../scripts/evolve-preflight.mjs';
 
@@ -152,40 +152,21 @@ describe('命令行参数', () => {
 
 // ───────── 临时 git 仓：远端（裸仓）+ 本机检出 ─────────
 
-const folders: string[] = [];
-afterEach(() => folders.splice(0).forEach((f) => rmSync(f, { recursive: true, force: true })));
-
 const AGENTS = '# AGENTS\n\n## 按任务去哪看\n\n- 规则 → [`guide/RULE.md`](guide/RULE.md)\n\n## 别的\n';
 
-function fixture() {
-  const folder = mkdtempSync(join(tmpdir(), 'yuzu-evolve-'));
-  folders.push(folder);
-  const remote = join(folder, 'remote.git');
-  const seed = join(folder, 'seed');
-  const work = join(folder, 'work');
-  const run = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
-  const identity = (cwd: string) => {
-    run(cwd, 'config', 'user.name', 'test');
-    run(cwd, 'config', 'user.email', 'test@example.test');
-    run(cwd, 'config', 'commit.gpgsign', 'false');
-  };
-  const commit = (cwd: string, files: Record<string, string>, msg: string) => {
-    for (const [path, content] of Object.entries(files)) {
-      mkdirSync(join(cwd, path, '..'), { recursive: true });
-      writeFileSync(join(cwd, path), content);
-    }
-    run(cwd, 'add', '-A');
-    run(cwd, 'commit', '--quiet', '-m', msg);
-  };
-  mkdirSync(seed);
-  run(folder, 'init', '--quiet', '--bare', '-b', 'main', remote);
-  run(seed, 'init', '--quiet', '-b', 'main');
-  identity(seed);
-  run(seed, 'remote', 'add', 'origin', remote);
+const commit = (cwd: string, files: Record<string, string>, msg: string) => {
+  for (const [path, content] of Object.entries(files)) {
+    mkdirSync(join(cwd, path, '..'), { recursive: true });
+    writeFileSync(join(cwd, path), content);
+  }
+  run(cwd, 'add', '-A');
+  run(cwd, 'commit', '--quiet', '-m', msg);
+};
+const start = gitFixture('yuzu-evolve-', (seed) => {
   commit(seed, { 'AGENTS.md': AGENTS, 'guide/RULE.md': '规则 1\n', 'package.json': '{"engines":{"node":">=20"}}\n' }, '起点');
-  run(seed, 'push', '--quiet', 'origin', 'main');
-  run(folder, 'clone', '--quiet', remote, work);
-  identity(work);
+});
+function fixture() {
+  const { dev: seed, work } = start.copy();
   run(work, 'switch', '--quiet', '-c', 'claude/x');
   return { seed, work, run, commit };
 }

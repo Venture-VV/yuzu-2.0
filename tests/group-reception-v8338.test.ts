@@ -1,6 +1,7 @@
 // 8.3.38 I09 团队接待（上）：管家套餐、团队预订、按预订分批发牌、负责人签字（docs/CASHIER_V8326.md 第 29 节；迁移 820 / 821）
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { test } from './steps';
 import { masterCovers, type GroupBookingDetail, type GroupPackage } from '@shared/group-reception';
 import { api, setup, type TestContext } from './helpers';
 
@@ -55,8 +56,8 @@ describe('管家套餐', () => {
   });
 });
 
-describe('团队预订', () => {
-  it('管家录入要「团队预订」权限；店员能现场新建今天的；选了套餐带出买单方式；同一编号重提是同一张', async () => {
+test('团队预订', async ({ step }) => {
+  await step('管家录入要「团队预订」权限；店员能现场新建今天的；选了套餐带出买单方式；同一编号重提是同一张', async () => {
     expect((await booking(ctx.clerk, { businessDate: today, teamName: '店员录的', leaderName: '甲', expectedCount: 3 })).status).toBe(403);
     const tomorrow = new Date(Date.parse(`${today}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
     expect((await booking(ctx.clerk, { source: 'walkin', businessDate: tomorrow, teamName: '明天的', leaderName: '甲', expectedCount: 3 })).status).toBe(400);
@@ -94,8 +95,7 @@ describe('团队预订', () => {
     const list = (await api<{ bookings: { teamName: string }[] }>(ctx.app, ctx.clerk, 'GET', `/api/group-bookings?q=${encodeURIComponent('王')}`)).body.bookings;
     expect(list.map((b) => b.teamName)).toEqual(['柚子科技']);
   });
-
-  it('按预订分批发牌：第一批建组、第一位是主手牌；续发并进同一组；超人数拒绝，调人数以后再发；不能少于已发的', async () => {
+  await step('按预订分批发牌：第一批建组、第一位是主手牌；续发并进同一组；超人数拒绝，调人数以后再发；不能少于已发的', async () => {
     const b = (await booking(ctx.owner, { businessDate: today, teamName: '分批团', leaderName: '赵', expectedCount: 3 })).body;
     const first = await issue(b.id, ['G001', 'G002']);
     expect(first.status, JSON.stringify(first.body)).toBe(201);
@@ -128,8 +128,7 @@ describe('团队预订', () => {
       SELECT detail FROM audit_logs WHERE action = 'group_booking_count' AND target_id = ${String(b.id)}`;
     expect(log!.detail).toMatchObject({ from: 3, to: 4, reason: '现场多来一位' });
   });
-
-  it('团队的同行组不在发卡台「同行」里加人、退出；按预订发牌不能补录、不能另选同行', async () => {
+  await step('团队的同行组不在发卡台「同行」里加人、退出；按预订发牌不能补录、不能另选同行', async () => {
     const b = (await booking(ctx.owner, { businessDate: today, teamName: '锁组团', leaderName: '钱', expectedCount: 5 })).body;
     const r = await issue(b.id, ['G005', 'G006']);
     const [master] = r.body.visits;
@@ -140,8 +139,7 @@ describe('团队预订', () => {
     expect((await issue(b.id, ['G007'], { joinVisitId: master!.id })).status).toBe(400);
     expect((await issue(b.id, ['G007'], { backfill: { slipNo: 'P1', at: new Date().toISOString() } })).status).toBe(400);
   });
-
-  it('结束接待以后不能续发；发过牌的不能取消；不是今天的不能发；改预订：发过牌的买单方式不能改', async () => {
+  await step('结束接待以后不能续发；发过牌的不能取消；不是今天的不能发；改预订：发过牌的买单方式不能改', async () => {
     const b = (await booking(ctx.owner, { businessDate: today, teamName: '结束团', leaderName: '孙', expectedCount: 5 })).body;
     expect((await issue(b.id, ['G008'])).status).toBe(201);
     const put = (body: object) =>
@@ -160,8 +158,7 @@ describe('团队预订', () => {
     const c = await api<GroupBookingDetail>(ctx.app, ctx.owner, 'POST', `/api/group-bookings/${t.id}/close`, { action: 'cancel', reason: '改期了' });
     expect(c.body).toMatchObject({ status: 'cancelled', closeReason: '改期了' });
   });
-
-  it('负责人签字：只收笔画路径；确认内容由服务端按预订生成；同一编号重提不重复记；只追加', async () => {
+  await step('负责人签字：只收笔画路径；确认内容由服务端按预订生成；同一编号重提不重复记；只追加', async () => {
     const b = (await booking(ctx.owner, { businessDate: today, teamName: '签字团', leaderName: '吴', expectedCount: 2, specialRequirements: '两间包房' })).body;
     const sign = (body: object) => api<GroupBookingDetail>(ctx.app, ctx.clerk, 'POST', `/api/group-bookings/${b.id}/signatures`, { signerName: '吴', width: 600, height: 200, ...body });
     expect((await sign({ clientKey: randomUUID(), path: '<svg onload="x()"></svg>' })).status).toBe(400);
@@ -179,8 +176,7 @@ describe('团队预订', () => {
     expect((await resign({ signerName: '吴总', path: 'M10 10 L20 20 L30 25.5' })).body.error.code).toBe('IDEMPOTENCY_MISMATCH');
     await expect(ctx.sql`UPDATE visit_signatures SET signer_name = '改' WHERE id = ${ok.body.signatures[0]!.id}`).rejects.toThrow();
   });
-
-  it('批量导入：一行不对整批不写并报第几行；对的一起写；同一编号重提返回同一批', async () => {
+  await step('批量导入：一行不对整批不写并报第几行；对的一起写；同一编号重提返回同一批', async () => {
     const rows = [
       { businessDate: today, teamName: '导入一', leaderName: '郑', expectedCount: 10, packageCode: 'TJ-A' },
       { businessDate: today, teamName: '导入二', leaderName: '冯', expectedCount: 6, packageCode: 'NOPE' },

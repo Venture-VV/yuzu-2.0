@@ -7,7 +7,8 @@
 //   · 结果待确认：查回、确认作废后原请求不生效；自检。
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
+import { test } from './steps';
 import type { Benefit, BenefitCatalog, MemberBenefits } from '../src/shared/benefits';
 import { shiftDate } from '../src/shared/labels';
 import { rechargeOutcome, type MemberGradeBadge, type MemberGradeInfo, type MembershipRules } from '../src/shared/membership';
@@ -125,11 +126,11 @@ afterAll(async () => {
   await ctx?.close();
 });
 
-describe('邀请体验（M52）', () => {
+test('邀请体验（M52）', async ({ step }) => {
   let l3: number;
   let trial: TrialRow;
 
-  it('L2 起才能邀请；给对方「自己的档级 − 1」的初阶 7 天；同一编号重提返回原来那条；本月第二次被拒', async () => {
+  await step('L2 起才能邀请；给对方「自己的档级 − 1」的初阶 7 天；同一编号重提返回原来那条；本月第二次被拒', async () => {
     const l1 = await member('云涧会员', 5000);
     l3 = await member('观澜邀请人', 30000);
     guest = await member('受邀客人', 0);
@@ -168,8 +169,7 @@ describe('邀请体验（M52）', () => {
     expect(second.body.error.message).toContain('本月已邀请 1 次');
     expect((await options(l3)).invite).toMatchObject({ allowed: false, used: 1, limit: 1 });
   });
-
-  it('享什么：服务类按体验的档阶（QY-001 L2·初 能登记）；券类只按自己的；VIP 柜取高的、徽标仍是自己的档阶', async () => {
+  await step('享什么：服务类按体验的档阶（QY-001 L2·初 能登记）；券类只按自己的；VIP 柜取高的、徽标仍是自己的档阶', async () => {
     await publish('QY-001');
     const qy001 = await byCode('QY-001');
     const use = await api(ctx.app, ctx.clerk, 'POST', `/api/members/${guest}/benefit-uses`, { clientKey: randomUUID(), benefitId: qy001.id });
@@ -194,10 +194,10 @@ describe('邀请体验（M52）', () => {
   });
 });
 
-describe('受邀人的限制', () => {
+test('受邀人的限制', async ({ step }) => {
   let l4: number;
 
-  it('档级不低于体验的、已在体验中、自己，都被拒；还不是会员的当场建档（L0、渠道），只问姓名', async () => {
+  await step('档级不低于体验的、已在体验中、自己，都被拒；还不是会员的当场建档（L0、渠道），只问姓名', async () => {
     l4 = await member('望岳邀请人', 50000);
     const strong = await member('观澜受邀', 30000);
     const o = await options(l4, phoneOf(strong));
@@ -223,8 +223,7 @@ describe('受邀人的限制', () => {
       SELECT grade, channel, principal_balance FROM members WHERE phone = ${newPhone}`;
     expect(m).toMatchObject({ grade: 0, channel: 'c5', principalBalance: 0 });
   });
-
-  it('撤销（店主、店总）：写原因，之后能再被邀请；到期的（每天的到期处理）仍算 12 个月内一次', async () => {
+  await step('撤销（店主、店总）：写原因，之后能再被邀请；到期的（每天的到期处理）仍算 12 个月内一次', async () => {
     const guestId = guest;
     const active = (await trialsOf(guestId)).active!;
     expect((await cancel(active.id, '登记错了人', ctx.clerk)).status).toBe(403);
@@ -262,16 +261,15 @@ describe('受邀人的限制', () => {
 
 // 受邀间隔（Codex 评审 24f6862）：发起时的核对与页面写的「X 起才能再次」用同一个日期——上一次开始那天加 N 个月，
 // 月底落在那个月的最后一天。原来按「今天减 N 个月」反推，月底开始的要比写的日期多等一天
-describe('受邀间隔：上一次开始那天加 N 个月起才能再次', () => {
-  it('月底落在那个月的最后一天；平常的日子是同一天', () => {
+test('受邀间隔：上一次开始那天加 N 个月起才能再次', async ({ step }) => {
+  await step('月底落在那个月的最后一天；平常的日子是同一天', () => {
     expect(inviteeAgainFrom('2027-01-31', 1)).toBe('2027-02-28');
     expect(inviteeAgainFrom('2028-01-31', 1)).toBe('2028-02-29');
     expect(inviteeAgainFrom('2027-03-31', 1)).toBe('2027-04-30');
     expect(inviteeAgainFrom('2028-02-29', 12)).toBe('2029-02-28');
     expect(inviteeAgainFrom('2027-01-15', 1)).toBe('2027-02-15');
   });
-
-  it('间隔 1 个月、上一次在月底开始：页面写的那一天就能再次邀请，前一天仍被拒并写明那一天', async () => {
+  await step('间隔 1 个月、上一次在月底开始：页面写的那一天就能再次邀请，前一天仍被拒并写明那一天', async () => {
     // 今天以后第一个「下个月没有这一天」的月底（例如 10 月 31 日，下个月只到 30 日），那天开始过一次体验（已到期）
     const monthEnd = (y: number, m: number) => new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
     let start = today;
@@ -307,12 +305,12 @@ describe('受邀间隔：上一次开始那天加 N 个月起才能再次', () =
   });
 });
 
-describe('赠送会籍（QY-042，M53）', () => {
+test('赠送会籍（QY-042，M53）', async ({ step }) => {
   let giver: number;
   let friend: number;
   let gift: TrialRow;
 
-  it('QY-042 没发布不能赠送；起点 L3·尊；按周期与上限，同一事务给赠送人登记一次使用；一个月', async () => {
+  await step('QY-042 没发布不能赠送；起点 L3·尊；按周期与上限，同一事务给赠送人登记一次使用；一个月', async () => {
     giver = await member('望岳赠送人', 50000);
     friend = await member('受赠客人', 0);
     expect((await options(giver, phoneOf(friend))).gift.reason).toContain('还没发布');
@@ -340,8 +338,7 @@ describe('赠送会籍（QY-042，M53）', () => {
     expect(second.status).toBe(422);
     expect(second.body.error.message).toContain('今年已用 1 次');
   });
-
-  it('QY-042 不能单独登记、赠送的使用登记不能单独作废；撤销赠送一并作废、次数腾出来', async () => {
+  await step('QY-042 不能单独登记、赠送的使用登记不能单独作废；撤销赠送一并作废、次数腾出来', async () => {
     const qy042 = await byCode('QY-042');
     const direct = await api(ctx.app, ctx.clerk, 'POST', `/api/members/${giver}/benefit-uses`, { clientKey: randomUUID(), benefitId: qy042.id });
     expect(direct.body.error.code).toBe('BENEFIT_VIA_TRIAL');
@@ -357,8 +354,8 @@ describe('赠送会籍（QY-042，M53）', () => {
   });
 });
 
-describe('转正、结果待确认', () => {
-  it('受邀人自己充值升到体验的档级：临时身份记「转正」，升档照常', async () => {
+test('转正、结果待确认', async ({ step }) => {
+  await step('受邀人自己充值升到体验的档级：临时身份记「转正」，升档照常', async () => {
     const inviter = await member('潭影邀请人二', 10000);
     const p = await member('想转正的客人', 0);
     const c = await create(inviter, { kind: 'invite', phone: phoneOf(p) });
@@ -371,8 +368,7 @@ describe('转正、结果待确认', () => {
     expect((await trialsOf(p)).active).toBeNull();
     await allChecksOk();
   });
-
-  it('查回找到已发起的；确认作废后原请求晚到拒绝', async () => {
+  await step('查回找到已发起的；确认作废后原请求晚到拒绝', async () => {
     const inviter = await member('潭影邀请人三', 10000);
     const p = await member('网络不好的客人', 0);
     const key = randomUUID();
@@ -391,8 +387,7 @@ describe('转正、结果待确认', () => {
     expect(late.body.error.code).toBe('OP_ABANDONED');
     expect((await trialsOf(q)).received).toEqual([]);
   });
-
-  it('发起后受邀人改了手机号：原编号、原请求原样重提仍返回原来那条；手机号或别的内容不同的拒绝（按原请求的摘要核对）', async () => {
+  await step('发起后受邀人改了手机号：原编号、原请求原样重提仍返回原来那条；手机号或别的内容不同的拒绝（按原请求的摘要核对）', async () => {
     const inviter = await member('潭影邀请人五', 10000);
     const p = await member('改手机号的客人', 0);
     const key = randomUUID();
@@ -427,8 +422,7 @@ describe('转正、结果待确认', () => {
     expect((await api(ctx.app, ctx.clerk, 'GET', `/api/erp/ops/${key}?type=member_trial`)).body).toMatchObject({ found: true, refId: id });
     await allChecksOk();
   });
-
-  it('看板：体验中、本月发起、到期、转正、撤销', async () => {
+  await step('看板：体验中、本月发起、到期、转正、撤销', async () => {
     const r = await api(ctx.app, ctx.owner, 'GET', '/api/membership/trials?scope=month');
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     expect(r.body.summary).toMatchObject({ converted: 1, cancelled: 2 });
