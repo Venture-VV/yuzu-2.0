@@ -130,6 +130,24 @@ async function openTag(page: Page, code: string) {
 }
 
 /** 收齐以后先出结清汇总（CX41），停够了（汇总上 data-ripe）再按回车才结清 */
+/**
+ * 前台体验 01（店主 2026-12-15，P0）：收款区里还有亲手登记的钱时按 Esc 不再直接退出——先问一句「已登记 …」，
+ * 回车 / Esc 都是接着收，选第 3 项「放弃登记」才清掉退出（原来一按就退，登记的那几笔跟着没了）。
+ * 这里按 Esc、核对问的是哪几笔、选放弃，再核对收款区关了、登记的没留着。焦点还在收款明细的输入框里时，第一下 Esc 可能只是退出那个框：没问就再按一下
+ */
+async function dropHeldAndLeave(page: Page, held: string) {
+  const ask = page.getByTestId('ask-panel');
+  await page.keyboard.press('Escape');
+  await ask.waitFor({ state: 'visible', timeout: 5_000 }).catch(() => page.keyboard.press('Escape'));
+  await expect(ask).toContainText(`已登记 ${held}`);
+  await expect(ask).toContainText('放弃登记的');
+  await expect(page.getByTestId('pay-dock')).toBeVisible();
+  await page.keyboard.press('3');
+  await expect(page.getByText('放弃了登记的').first()).toBeVisible();
+  await expect(page.getByTestId('pay-dock')).toHaveCount(0);
+  await expect(page.getByTestId('pay-held')).toHaveCount(0);
+}
+
 async function settleNow(page: Page) {
   await expect(page.getByTestId('settle-summary')).toHaveAttribute('data-ripe', 'true');
   await page.keyboard.press('Enter');
@@ -1644,9 +1662,8 @@ test.describe('前端线 · 收银台（新版）· 收款方式与 ⌥ 键（�
       await page.keyboard.press('Escape');
       await expect(pickedPay(page)).toContainText('POS机');
 
-      // 退出收款（没结账）：⌥0 照全局规矩打开「全部功能」
-      await page.keyboard.press('Escape');
-      await expect(page.getByTestId('pay-dock')).toHaveCount(0);
+      // 退出收款（没结账）：登记的 ¥1 要选「放弃登记」才退（前台体验 01）；退出以后 ⌥0 照全局规矩打开「全部功能」
+      await dropHeldAndLeave(page, '现金 ¥1.00');
       await page.keyboard.press('Alt+Digit0');
       await expect(page.getByTestId('command-palette')).toBeVisible();
       await page.keyboard.press('Escape');
@@ -1688,7 +1705,7 @@ test.describe('前端线 · 收银台（新版）· 收款方式与 ⌥ 键（�
       await expect(page.getByTestId('pay-wait')).toContainText('等待 第三方支付 收款');
       await page.keyboard.type('12', { delay: HAND_DELAY });
       await page.keyboard.press('Enter');
-      await expect(page.getByText('交易号要 6–32 位').first()).toBeVisible();
+      await expect(page.getByText('交易号要 4–32 位').first()).toBeVisible();
       await expect(page.getByTestId('pay-wait')).toBeVisible();
       // 1205-16：第三方支付的交易号必填——清空以后直接回车不记、不结账
       await page.keyboard.press('Backspace');
@@ -2035,9 +2052,8 @@ test.describe('前端线 · 收银台（新版）· 收款方式与 ⌥ 键（�
       await expect(page.getByTestId('pay-got')).toContainText('微信 ¥1.00');
       await expect(page.getByTestId('pay-wait')).toHaveCount(0);
 
-      // 退出收款（没结账，这一笔不入账）
-      await page.keyboard.press('Escape');
-      await expect(page.getByTestId('pay-dock')).toHaveCount(0);
+      // 退出收款（没结账，这一笔不入账）：登记的微信 ¥1 要选「放弃登记」才退（前台体验 01）
+      await dropHeldAndLeave(page, '微信 ¥1.00');
     } finally {
       await prep.cleanup();
     }
@@ -2096,8 +2112,8 @@ test.describe('前端线 · 收银台（新版）· 收款方式与 ⌥ 键（�
       await page.keyboard.press('Enter');
       await expect(page.getByTestId('pay-got')).toContainText('现金 ¥1.00');
       expect(posted).toBe(0);
-      await page.keyboard.press('Escape');
-      await expect(page.getByTestId('pay-dock')).toHaveCount(0);
+      await dropHeldAndLeave(page, '现金 ¥1.00');
+      expect(posted).toBe(0);
     } finally {
       await prep.cleanup();
     }
@@ -2134,9 +2150,8 @@ test.describe('前端线 · 收银台（新版）· 收款方式与 ⌥ 键（�
       await expect(page.getByText('现在不能用，没有换')).toHaveCount(0);
       await expect(page).toHaveURL(new RegExp(NEW_URL));
 
-      await page.keyboard.press('Escape');
-      await page.keyboard.press('Escape');
-      await expect(page.getByTestId('pay-dock')).toHaveCount(0);
+      // 登记的现金 ¥1 要选「放弃登记」才退（前台体验 01）；另外两行没填金额，不算登记
+      await dropHeldAndLeave(page, '现金 ¥1.00');
     } finally {
       await prep.cleanup();
     }
@@ -2361,10 +2376,8 @@ test.describe('前端线 · 收银台（新版）· 刷卡', () => {
       await swipeCard(page, '123456789012', 8);
       await expect(box).toHaveValue('123456789012');
       await expect(page.getByText('正在收款：刷卡没有读')).toHaveCount(0);
-      // 退出收款（没结账）：¥0.50 现金和券都只在收款区里，没有发结账，不入账
-      await page.keyboard.press('Escape');
-      await page.keyboard.press('Escape');
-      await expect(page.getByTestId('pay-dock')).toHaveCount(0);
+      // 退出收款（没结账）：¥0.50 现金和券都只在收款区里，没有发结账，不入账。登记的现金要选「放弃登记」才退（前台体验 01）；券不算亲手登记的钱，每次重新带
+      await dropHeldAndLeave(page, '现金 ¥0.50');
     } finally {
       // 收尾：两次来访退明细、撤销，三张牌解绑（prepareCards）；自己开的班按应有现金交掉
       await cleanup();

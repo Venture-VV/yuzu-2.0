@@ -64,6 +64,8 @@ type Handle = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w';
 const CURSORS: Record<Handle, string> = { nw: 'nwse-resize', se: 'nwse-resize', ne: 'nesw-resize', sw: 'nesw-resize', n: 'ns-resize', s: 'ns-resize', e: 'ew-resize', w: 'ew-resize' };
 const HANDLE_AT: Record<Handle, [number, number]> = { nw: [0, 0], n: [0.5, 0], ne: [1, 0], e: [1, 0.5], se: [1, 1], s: [0.5, 1], sw: [0, 1], w: [0, 0.5] };
 
+/** 画布上垫的那一页的编号（改新增版式的整种时）：不是「分类编号-第几页」，平板、版面里都没有 */
+const VARIANT_PAGE = '~variant';
 /** 页面上放菜的那一块（左右各留 40，顶栏下面到翻页圆点上面）：挪的时候也往它的边上吸 */
 const PAGE_AREA: Box = { x: 40, y: 133.8, w: 944, h: 594.2 };
 /** 改宽、改高最小到多少（文字太窄菜名、价格排不下） */
@@ -186,19 +188,23 @@ export function TemplateCanvas({
 
   // 菜单页换成这种版式的一页（照片没配图时写上「餐品展示」「特写图」，不能点）；其余的块（顶栏、圆点、装饰）照常画。
   // 只改这一页时画这一页单独改过的样子；改整种版式时画版式的样子（没单独改过的页都是这样）
+  // 改新增的一种版式（2026-12-15）整种时：画布按它画——平板上「这一页用它」是记在单独改过的一页里的，这里垫一页只在画布上有的
+  const wholeVariant = !scope.page && scope.variant && doc.layouts?.[scope.variant] ? scope.variant : null;
+  const drawPages = useMemo(() => (wholeVariant ? { ...doc.pages, [VARIANT_PAGE]: { layout, slots: {}, variant: wholeVariant } } : doc.pages), [doc.pages, wholeVariant, layout]);
+  const drawKey = wholeVariant ? VARIANT_PAGE : (scope.page ?? undefined);
   const pageBlocks = useMemo(
     () => ({
       ...blocks,
       'menu.pages': () => (
-        <EmenuTemplatesProvider templates={doc.templates} dishStates={doc.dishStates} pages={doc.pages}>
+        <EmenuTemplatesProvider templates={doc.templates} dishStates={doc.dishStates} pages={drawPages} layouts={doc.layouts}>
           {/* 只改这一页时：嵌在这一页里的图（8.4.x 图片导入）照平板的样子画，好对着它排 */}
           <PageWithImages screenNodes={menuScreen.nodes} pageKey={scope.page} lang={lang}>
-            <PageCanvas page={pageInState(page, previewState ?? null)} ctx={{ categoryName, categoryNameEn, open: previewState !== 'closed', preview: true, pageKey: scope.page ?? undefined }} />
+            <PageCanvas page={pageInState(page, previewState ?? null)} ctx={{ categoryName, categoryNameEn, open: previewState !== 'closed', preview: true, pageKey: drawKey }} />
           </PageWithImages>
         </EmenuTemplatesProvider>
       ),
     }),
-    [blocks, doc.templates, doc.dishStates, doc.pages, page, categoryName, categoryNameEn, previewState, scope.page, menuScreen.nodes, lang],
+    [blocks, doc.templates, doc.dishStates, drawPages, doc.layouts, drawKey, page, categoryName, categoryNameEn, previewState, scope.page, menuScreen.nodes, lang],
   );
 
   // ── 量：每一块在画布上看到的框（每次画完量一遍；字体晚到时再量一遍）；选中的那一块里每个元素的框与字样子 ──

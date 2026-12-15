@@ -49,7 +49,7 @@ import { TabletOpsCard } from './TabletOpsCard';
 import { DishManageLink } from '../../components/DishManageLink';
 import { roomTypeText, RoomTypesCard } from './RoomTypesCard';
 import { MAX_RETURN_WINDOW_MINUTES } from '@shared/dining-v8224';
-import { MealPeriodsEditor, mealPeriodsProblem } from './MealPeriodsEditor';
+import { BarHoursEditor, barHoursProblem, MealPeriodsEditor, mealPeriodsProblem } from './MealPeriodsEditor';
 import { BuffetTraysCard } from './BuffetTraysCard';
 import { useDiningZones, ZonesCard } from './ZonesCard';
 import { PrepItemsCard } from './PrepItemsCard';
@@ -182,6 +182,8 @@ function RulesCard() {
   const mapped = admin.data.items.filter((i) => i.stationId !== null && !i.technicianRequired).length;
   // 8.2.8：餐段与裸票餐费
   const mealsBad = mealPeriodsProblem(draft.mealPeriods);
+  // 店主 2026-12-15 SM40：水吧、果吧的供应时间
+  const barBad = barHoursProblem(draft.barHours);
 
   const save = async () => {
     setBusy(true);
@@ -419,6 +421,7 @@ function RulesCard() {
           </span>,
         )}
         <MealPeriodsEditor value={draft.mealPeriods} saved={admin.data.rules.mealPeriods} onChange={(mealPeriods) => set({ mealPeriods })} timesEditable={editable} pricesEditable={full} />
+        <BarHoursEditor value={draft.barHours} saved={admin.data.rules.barHours} onChange={(barHours) => set({ barHours })} editable={editable} />
         {row(
           '点单小分类、出品档口、能在哪点',
           '都在菜品表里定：表里的「分类」就是点单页的小分类，「厨房档口」就是出单的档口，「出餐位置」就是能在哪点。这里不单独设。',
@@ -451,6 +454,7 @@ function RulesCard() {
       {!returnOk && <Notice tone="error" title={`返台时限填 1 到 ${MAX_RETURN_WINDOW_MINUTES} 分钟`} className="mt-3" />}
       {!giftHoursOk && <Notice tone="error" title={`水吧赠饮填每 1 到 ${MAX_WATER_GIFT_HOURS} 小时一杯`} className="mt-3" />}
       {mealsBad && <Notice tone="error" title={mealsBad} className="mt-3" />}
+      {barBad && <Notice tone="error" title={barBad} className="mt-3" />}
       {error && <Notice tone="error" title={error} className="mt-3" />}
       <div className="mt-3 flex flex-wrap items-center justify-end gap-3">
         <span className="mr-auto text-[12px] text-ink-4">
@@ -472,7 +476,8 @@ function RulesCard() {
               onClick={() => {
                 // 小分类、必须填桌号不跟着恢复（小分类由菜品表定）；只有「餐饮设置」的人恢复时，和钱有关的几项照旧（餐段带着餐费，也照旧）
                 const kept = full ? {} : { ...Object.fromEntries(OWNER_ONLY_DINING_RULES.map((k) => [k, draft[k]])), mealPeriods: draft.mealPeriods };
-                setDraft({ ...DEFAULT_DINING_RULES, enabled: draft.enabled, outletGroups: draft.outletGroups, requireTable: draft.requireTable, ...kept });
+                // 水吧、果吧的供应时间是这家店的营业安排，也不跟着恢复（SM40）
+                setDraft({ ...DEFAULT_DINING_RULES, enabled: draft.enabled, outletGroups: draft.outletGroups, requireTable: draft.requireTable, barHours: draft.barHours, ...kept });
                 setFreeText(null);
               }}
             >
@@ -483,7 +488,7 @@ function RulesCard() {
           <Button
             variant="primary"
             loading={busy}
-            disabled={!dirty || !minutesOk || !freeOk || !dirtyOk || !feeOk || !returnOk || !giftHoursOk || !!mealsBad}
+            disabled={!dirty || !minutesOk || !freeOk || !dirtyOk || !feeOk || !returnOk || !giftHoursOk || !!mealsBad || !!barBad}
             onClick={save}
             data-testid="dining-rules-save"
           >

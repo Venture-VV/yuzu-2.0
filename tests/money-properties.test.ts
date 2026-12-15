@@ -6,9 +6,9 @@ import { describe, expect, it } from 'vitest';
 import { discountAmountOf } from '../src/shared/bill-adjust';
 import { priceTicket, TICKET_SEGMENT_MS, ticketPrice, ticketSegments } from '../src/shared/checkout';
 import { DEDUCTION_RULES, splitDeduction, type DeductionRule } from '../src/shared/deduction';
-import type { PriceTier } from '../src/shared/catalog';
+import { halfClockCents, type PriceTier } from '../src/shared/catalog';
 import { checkoutServiceFee, serviceFeeOf } from '../src/shared/frontdesk-billing';
-import { DEFAULT_COMMISSION_RULES, lineCommission, splitMinutes, TANGQI_MINUTE_BOARDS } from '../src/shared/clockroom';
+import { DEFAULT_COMMISSION_RULES, lineCommission, quoteExtension, splitMinutes, TANGQI_MINUTE_BOARDS } from '../src/shared/clockroom';
 import { allocate } from '../src/shared/govflow-hr';
 import { dealCover, dealShortfall, dealVisitPlan, type DealCharge } from '../src/shared/group-deal';
 import { quotaCover, type GroupQuotaLine, type QuotaCharge } from '../src/shared/group-reception';
@@ -740,6 +740,20 @@ describe('一张票里分几次单独买的畅玩券（src/shared/ticket-pick.ts
       });
       expect(p.ticketAmount).toBe(16800 + manual * price);
       expect(sum(p.cards.flatMap((c) => cardPassAmounts(c)))).toBe(manual * price);
+    });
+  });
+});
+
+describe('双钟项目加单钟（半个项目）的价格（src/shared/catalog.ts halfClockCents，店主 2026-12-15）', () => {
+  it('是整数分、至少 1 分；两个半个和整个最多差 1 分（单数分四舍五入）；加钟入账与商品库 -4、-5 用的是同一个数', () => {
+    forAll([amount, fc.integer({ min: 1, max: 600 })], (cents, minutes) => {
+      const half = halfClockCents(cents);
+      expect(isCents(half) && half >= 1).toBe(true);
+      expect(Math.abs(half * 2 - cents)).toBeLessThanOrEqual(1);
+      expect(quoteExtension(minutes, cents, 'single', 70, 'double').unitPrice).toBe(half);
+      // 整个加就是原价，单钟项目带 single 也是原价
+      expect(quoteExtension(minutes, cents, 'double', 70, 'double').unitPrice).toBe(cents);
+      expect(quoteExtension(minutes, cents, 'single', 70, 'single').unitPrice).toBe(cents);
     });
   });
 });

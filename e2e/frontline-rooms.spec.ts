@@ -12,7 +12,7 @@
 //      派钟后 F5 到房核对时滴客人的牌（快的读卡器）= 填对牌号，开始计时；走完解绑、房间收拾成空闲、这位客人撤销来访，可重复执行。
 //   ⑤ 8.3.23 换到原地址之前补的（docs/FRONTLINE_ROOMS.md 第 2.10 节，只在门店电脑跑；这条用例里先关到房核对，走完恢复）：
 //      这一单里看得到客人的前台备注；F6「已经开始了 · 5 分钟前」带着开始时刻提交（客人刚入场，柚子按「比入场还早」拒绝）、
-//      F6「现在开始」派钟即计时；F2 加钟敲别的项目、问过夜；候排（接口登记、带登记备注）的详情写备注，回车排技师敲 #工号 = 点钟；
+//      F6「现在开始」派钟即计时；F2 加钟只能加正在做的项目（敲别的项目名拦下、指去 F3）、问过夜；候排（接口登记、带登记备注）的详情写备注，回车排技师敲 #工号 = 点钟；
 //   ⑥ 同上：专用派对房（三层 Q396）回车开单填人数、备注；dd 点水吧写每样备注与整单备注；dj 点单记录、cd 撤这一行；cf 撤单回到空闲。
 //   ⑦ 8.3.23 第二批（第 2.10 节 R-8 起）：只读的每个尺寸都跑——「去处理」：本机放 11 类待确认记录（假的编号，只查回不提交），带横幅的参数进来，
 //      右栏列出这一笔、地址上的参数去掉，选中那间房的详情里已经列着的不重复列，进来时已经没有这一笔的提示一句；地址上的 ?status= ?tab=party 照旧版认、
@@ -56,8 +56,6 @@ const ROOM = 'Q381';
 /** 项目名里没有空格（输入框按空格拆成几样）；敲「前端线房态」只对得上它 */
 const ITEM = { name: 'E2E前端线房态足疗', category: 'E2E 前端线', price: 9900, durationMinutes: 60, technicianRequired: true };
 const TECH = { techNo: 'R96', name: 'E2E 前端线技师' };
-/** 8.3.23：加钟换别的项目用的第二个专用项目（名字里没有「前端线房态」，敲「前端线房态」照旧只对上 ITEM） */
-const ITEM2 = { name: 'E2E前端线加钟刮痧', category: 'E2E 前端线', price: 6600, durationMinutes: 30, technicianRequired: true };
 /** 店主 2026-12-12 自动排房（docs/CRM_ROOM_FLOW.md 第 43 节）：只在两间专用双人房里做的项目（名字里没有「前端线房态」），自动排房只会在这两间里挑 */
 // 不需要技师的普通项目（S2 流程测试 #1）：在这里敲到它，要说清是普通项目、去后台哪里勾
 const PLAIN_ITEM = { name: 'E2E前端线普通项目搓背', category: 'E2E 前端线', price: 3800, technicianRequired: false };
@@ -639,12 +637,11 @@ test.describe('前端线 · 房态（新版）· 刷卡', () => {
 test.describe('前端线 · 房态（新版）· 8.3.23 换到原地址之前补的', () => {
   test.setTimeout(150_000);
 
-  test('F6 开始时间、F2 加钟换别的项目并问过夜、客人的前台备注与登记备注、候排补排时敲 #工号点钟', async ({ page }, testInfo) => {
+  test('F6 开始时间、F2 加钟只能加原项目并问过夜、客人的前台备注与登记备注、候排补排时敲 #工号点钟', async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== '门店电脑', '会登记、派钟、加钟，只在门店电脑尺寸跑一次');
     await login(page, 'linlan');
     const spaceId = await ensureRoom(page);
     const itemId = await ensureService(page);
-    await ensureItem(page, ITEM2);
     // 「现在开始」「已经开始了」只在没开到房核对时能选：这条用例里先关掉，走完恢复
     await setTagCheck(page, false);
     await clearRoom(page, spaceId);
@@ -688,17 +685,24 @@ test.describe('前端线 · 房态（新版）· 8.3.23 换到原地址之前补
       await expect(detail).toContainText(/剩 \d+ 分钟/);
       await expect(page.getByTestId(`room-detail-guest-${tag}`).getByTestId('guest-notes')).toContainText('E2E 前端线：力度轻');
 
-      // R-4：F2 加钟敲别的项目（只有一档，不问档次）；SPA 房问过不过夜，选「改成过夜」
+      // R-4：F2 加钟只能加客人正在做的项目（店主 2026-12-15 做法二，取代 8.3.23 敲别的项目名换项目加钟）：敲别的项目名拦下、指去 F3，什么都没挂
       await page.keyboard.press('F2');
-      await expect(ask).toContainText('再加一钟');
-      await typeEnter(page, '前端线加钟');
+      await expect(ask).toContainText(`只能加「${ITEM.name}」`);
+      await expect(ask).toContainText('F3 加项目');
+      await typeEnter(page, '刮痧');
+      await expect(page.locator('[aria-live="polite"]').getByText(`加钟只能加客人正在做的「${ITEM.name}」`)).toBeVisible();
+      expect((await cardBySpace(page, spaceId)).guests.find((x) => x.tagCode === tag)!.amount).toBe(ITEM.price);
+      // 60 分钟、没标钟型 = 单钟，只有整个加一样：回车加上；SPA 房问过不过夜，选「改成过夜」
+      await page.keyboard.press('F2');
+      await expect(ask).toContainText('单钟项目只能整个加');
+      await page.keyboard.press('Enter');
       await expect(ask).toContainText('过不过夜');
       await page.keyboard.press('2');
-      await expect(recent).toContainText(`加钟：${ITEM2.name}`);
+      await expect(recent).toContainText(`手牌 ${tag} 加钟：${ITEM.name}`);
       await expect(recent).toContainText('记为过夜');
       const g = (await cardBySpace(page, spaceId)).guests.find((x) => x.tagCode === tag)!;
       expect(g.overnight).toBe(true);
-      expect(g.amount).toBe(ITEM.price + ITEM2.price);
+      expect(g.amount).toBe(ITEM.price * 2);
       await expect(detail).toContainText('· 过夜');
 
       // 下钟、退房、清洁完成（先待查的再查房完成）

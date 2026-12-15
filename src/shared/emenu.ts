@@ -22,7 +22,7 @@ export interface EmenuRules {
   avoidOptions: string[];
   /** 起菜方式（单选，可以不选） */
   serveOptions: string[];
-  /** 多少分钟没人动回到起始页、清掉没下单的菜；0 为不自动回（DC12） */
+  /** 多少分钟没人动锁回选桌页（没下单的菜按桌留在平板上，MU23）；0 为不自动锁（DC12） */
   idleMinutes: number;
   /** 不在供应时段的分类：hide 不显示（默认），show 显示但不能点（DC9） */
   offHours: 'hide' | 'show';
@@ -37,11 +37,6 @@ export interface EmenuRules {
    * false（默认）不要密码，核对手牌与桌号后直接下单，经办人记这台平板登录的账号。
    */
   requirePin: boolean;
-  /**
-   * 平板开台（电子菜单第 E3 批，docs/EMENU_MENUS.md 第 7 节）：true 服务员解锁、每餐选菜单、在选桌页点桌交给客人，下单后回选桌页；
-   * false（默认，换之前）照旧从起始页让客人填手牌、桌号、人数。第 E4 批删旧的时一起去掉这个开关
-   */
-  tableDesk: boolean;
   /**
    * 平板上的字与按钮（8.0.15，EM3）：large 放大（默认，字、加号、顶栏、抽屉、弹窗都大一档，位置重新排过）；
    * design 设计稿原样（设计师量的像素，字小）。
@@ -85,7 +80,7 @@ export const DEFAULT_EMENU_PERIODS: readonly EmenuPeriod[] = [
  * 平板点餐的经营项（菜单配置第 1 批，店主 2026-12-10 MC23，docs/MENU_CONFIG.md 第 4.1 节）：在后台「餐饮 → 餐饮设置」里改，要「餐饮设置」权限；
  * 电子菜单里只留设计师用的（起始页、版面、中英、动效、字号、时段……）。只有「电子菜单」权限的人改到这几项服务端拒绝
  */
-export const EMENU_OPS_RULES = ['enabled', 'requirePin', 'tableDesk', 'avoidOptions', 'serveOptions'] as const satisfies readonly (keyof EmenuRules)[];
+export const EMENU_OPS_RULES = ['enabled', 'requirePin', 'avoidOptions', 'serveOptions'] as const satisfies readonly (keyof EmenuRules)[];
 export type EmenuOpsRules = Pick<EmenuRules, (typeof EMENU_OPS_RULES)[number]>;
 
 /** 后台「餐饮设置 → 平板点餐」读的那一份（不带菜单、版面） */
@@ -114,7 +109,6 @@ export const DEFAULT_EMENU_RULES: EmenuRules = {
   optionsEn: {},
   motion: true,
   requirePin: false,
-  tableDesk: false,
   textSize: 'large',
   periods: DEFAULT_EMENU_PERIODS.map((p) => ({ ...p })),
 };
@@ -565,8 +559,6 @@ export interface EmenuMenu {
   /** 平板点餐与餐饮功能都开着 */
   enabled: boolean;
   rules: Pick<EmenuRules, 'footerText' | 'avoidOptions' | 'serveOptions' | 'idleMinutes' | 'offHours' | 'langSwitch' | 'optionsEn' | 'motion' | 'requirePin' | 'textSize' | 'periods'> & {
-    /** 平板开台（第 E3 批）；旧服务端不带当关着 */
-    tableDesk?: boolean;
     coverUrl: string | null;
     /** 版权行的英文（8.4.x，EE5；8.4.x 以前存在平板上的菜单没有这一项，当空：按中文那一行去掉汉字） */
     footerTextEn?: string;
@@ -833,6 +825,8 @@ export interface EmenuAdmin {
   dishStates?: import('./studio').StudioDoc['dishStates'] | null;
   /** 单独改过的页（8.4.x 元素自由编辑）：现在发布的版面里的 */
   pages?: import('./studio').StudioDoc['pages'] | null;
+  /** 新增的版式（2026-12-15）：用它的页照它画 */
+  layouts?: import('./studio').StudioDoc['layouts'] | null;
 }
 
 /** 图片地址（要登录、要能打开平板点餐或维护电子菜单） */

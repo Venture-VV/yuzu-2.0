@@ -22,7 +22,7 @@ export interface StudioIssue {
 }
 
 /** 卡片模板里一块的改动（版式的、单独改过一页的）按登记核对：改大小、元素、层级、裁切只给能改的块（藏：2026-12-12 起每一块、每个元素都能藏） */
-function slotOverrideIssues(slot: EmenuSlotDef, o: NonNullable<StudioDoc['templates']>[string][string], err: (message: string) => void, inheritedFixedH = false) {
+export function slotOverrideIssues(slot: EmenuSlotDef, o: NonNullable<StudioDoc['templates']>[string][string], err: (message: string) => void, inheritedFixedH = false) {
   const fixedH = slot.kind === 'text' && (o.fixedH ?? inheritedFixedH);
   const can = slotResizable(slot);
   if (o.radius !== undefined && slot.kind !== 'photo') err(`「${slot.label}」没有圆角这一项`);
@@ -209,17 +209,37 @@ export function validateStudioDoc(doc: StudioDoc): StudioIssue[] {
       }
     }
   }
-  // 单独改过的页（8.4.x，元素自由编辑）：版式按登记（顶栏每一页都一样，不能单独改），块与改动的规矩与版式的一样
+  // 新增的版式（2026-12-15《工作台优化需求》第 4 条）：基础版式是 11 种里的一种（顶栏不行），块与改动的规矩与版式的一样；名字不重
+  const names = new Set<string>();
+  for (const [id, l] of Object.entries(doc.layouts ?? {})) {
+    const t = l.base === EMENU_HEADER_LAYOUT ? undefined : def.templates?.[l.base];
+    if (!t) {
+      err(def.templates ? `新增的版式「${l.name}」的基础版式「${l.base}」没有` : `${def.label}没有卡片模板`);
+      continue;
+    }
+    if (names.has(l.name)) err(`新增的版式里有两种都叫「${l.name}」`);
+    names.add(l.name);
+    for (const [key, o] of Object.entries(l.slots)) {
+      const slot = t.slots.find((x) => x.key === key);
+      if (!slot) err(`版式「${l.name}」（${id}）里没有「${key}」这一块`);
+      else slotOverrideIssues(slot, o, err);
+    }
+  }
+  // 单独改过的页（8.4.x，元素自由编辑）：版式按登记（顶栏每一页都一样，不能单独改），块与改动的规矩与版式的一样；
+  // 用新增版式的页（2026-12-15）：那一种要还在、基础版式与这一页的一样
   for (const [page, p] of Object.entries(doc.pages ?? {})) {
     const t = p.layout === EMENU_HEADER_LAYOUT ? undefined : def.templates?.[p.layout];
     if (!t) {
       err(def.templates ? `单独改过的一页（${page}）没有「${p.layout}」这种版式` : `${def.label}没有卡片模板`);
       continue;
     }
+    const variant = p.variant ? doc.layouts?.[p.variant] : undefined;
+    if (p.variant && (!variant || variant.base !== p.layout)) err(`一页（${page}）用的新增版式「${p.variant}」${variant ? `不是在「${p.layout}」上改的` : '已经没有了'}`);
+    const layer = variant ? variant.slots : doc.templates?.[p.layout];
     for (const [key, o] of Object.entries(p.slots)) {
       const slot = t.slots.find((x) => x.key === key);
       if (!slot) err(`版式「${p.layout}」里没有「${key}」这一块`);
-      else slotOverrideIssues(slot, o, err, !!doc.templates?.[p.layout]?.[key]?.fixedH);
+      else slotOverrideIssues(slot, o, err, !!layer?.[key]?.fixedH);
     }
   }
   return issues;
@@ -405,7 +425,7 @@ export function changedScreens(before: StudioDoc | null, after: StudioDoc): stri
   if (!before || canonicalJson(before.theme) !== canonicalJson(after.theme)) out.push('theme');
   for (const s of def.screens) if (!before || canonicalJson(before.screens[s.key] ?? null) !== canonicalJson(after.screens[s.key] ?? null)) out.push(s.key);
   // 卡片模板与菜的几种样子（8.1.2）：改过、或恢复了默认
-  const cards = (d: StudioDoc | null) => canonicalJson({ templates: d?.templates ?? null, dishStates: d?.dishStates ?? null, pages: d?.pages ?? null });
+  const cards = (d: StudioDoc | null) => canonicalJson({ templates: d?.templates ?? null, dishStates: d?.dishStates ?? null, pages: d?.pages ?? null, layouts: d?.layouts ?? null });
   if (cards(before) !== cards(after)) out.push('templates');
   // 组件（8.1.2）：改了组件，用到它的屏也跟着变；这里单记一项
   if (canonicalJson(before?.components ?? null) !== canonicalJson(after.components ?? null)) out.push('components');

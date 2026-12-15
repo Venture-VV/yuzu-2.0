@@ -80,6 +80,13 @@
           <view class="row-main"><view class="row-title">实例</view></view>
           <view class="tag neutral">{{tag}}</view>
         </view>
+        <view class="row" hover-class="row-pressed" hover-stay-time="120" bindtap="onSyncVersion" aria-role="button">
+          <view class="row-main">
+            <view class="row-title">跟随系统版本同步</view>
+            <view class="row-sub">自动检测系统版本与小程序更新，点击可立即同步</view>
+          </view>
+          <view class="t-caption wood">{{syncing ? '同步中…' : '立即同步'}}</view>
+        </view>
       </view>
       <view class="t-caption hint">报问题时，把这一块截图发给人事。</view>
     </view>

@@ -6,7 +6,7 @@
 //   · 加钟由原技师继续，记为点钟（客人选了继续让这位技师做）；
 //   · 提成按项目售价的比例（默认 40%），点钟每钟另加 ¥10；可以按项目改成每钟固定金额（按价格档）。
 
-import { PRICE_TIERS, type PriceTier } from './catalog';
+import { CLOCK_KIND_LABELS, halfClockCents, PRICE_TIERS, type ClockKind, type PriceTier } from './catalog';
 import type { CallType, Technician, TechnicianBookingHint, TechnicianRules } from './technicians';
 import { spaceLabel } from './spaces';
 import { normalizeQuery } from './pinyin-initials';
@@ -59,7 +59,7 @@ export interface ClockroomRules {
    */
   shiftEndAutoOff: boolean;
   /**
-   * 单双钟加钟分界时长（分钟，2026-12-15《技师需求开发》需求 2，默认 70）：
+   * 单双钟加钟分界时长（分钟，2026-12-15《技师需求开发》需求 2，默认 70）：只管没标钟型的项目——标了单钟 / 双钟的按标的（itemClockCategory）。
    * ≤ 此分钟数的项目为单钟（加钟按项目原价、原时长）；> 此分钟数的项目为双钟（加钟可选加单钟=原价一半/时长一半，或加双钟=原价/完整时长）
    */
   singleClockMaxMinutes: number;
@@ -73,27 +73,39 @@ export const EXTEND_MODE_LABELS: Record<ExtendMode, string> = {
 };
 export const DEFAULT_SINGLE_CLOCK_MAX_MINUTES = 70;
 
-/** 按项目时长判断属于单钟还是双钟：≤ 分界（默认 70 分钟）为单钟，> 分界为双钟 */
-export const itemClockCategory = (durationMinutes: number, singleClockMaxMinutes = DEFAULT_SINGLE_CLOCK_MAX_MINUTES): 'single' | 'double' =>
-  durationMinutes <= singleClockMaxMinutes ? 'single' : 'double';
+/**
+ * 项目属于单钟还是双钟（店主 2026-12-15 加钟规则）：
+ *   · 项目标了钟型的（后台「钟型」、正式表时长后面的括号，`service_items.clock_kind`）按标的——标了单钟的只能整个项目加，标了双钟的可以半个半个加；
+ *   · 没标的按时长与分界（默认 70 分钟）：≤ 分界为单钟，> 分界为双钟（2026-12-15《技师需求开发》需求 2）
+ */
+export const itemClockCategory = (durationMinutes: number, singleClockMaxMinutes = DEFAULT_SINGLE_CLOCK_MAX_MINUTES, clockKind: ClockKind | null = null): ClockKind =>
+  clockKind ?? (durationMinutes <= singleClockMaxMinutes ? 'single' : 'double');
+
+/** 钟型怎么来的一句（提示、报错用）：标了的写「标了双钟」，没标的写「90 分钟，没标钟型按时长算双钟」 */
+export function clockCategoryText(durationMinutes: number, singleClockMaxMinutes = DEFAULT_SINGLE_CLOCK_MAX_MINUTES, clockKind: ClockKind | null = null): string {
+  if (clockKind) return `标了${CLOCK_KIND_LABELS[clockKind]}`;
+  const cat = itemClockCategory(durationMinutes, singleClockMaxMinutes);
+  return `${durationMinutes} 分钟，没标钟型按时长算${CLOCK_KIND_LABELS[cat]}（${cat === 'single' ? '≤' : '>'} ${singleClockMaxMinutes} 分钟）`;
+}
 
 /**
- * 计算加钟价格（分）与时长（分钟）：
- *   · 单钟项目（≤ 分界）：加钟为原价、原时长（仅支持 single）；
- *   · 双钟项目（> 分界）：加单钟为原价一半（四舍五入整数分）、时长一半（四舍五入整数分钟，至少 1 分钟）；加双钟为原价、完整时长
+ * 计算加钟价格（分）与时长（分钟）。unitPriceCents 是客人做着的这一档（专业 / 资深）的项目价，不是项目的默认价：
+ *   · 单钟项目：只能整个项目加——原价、原时长（只认 single）；
+ *   · 双钟项目：加单钟是半个项目——原价一半（四舍五入整数分）、时长一半（四舍五入整数分钟，至少 1 分钟）；加双钟是整个项目——原价、完整时长
  */
 export function quoteExtension(
   itemMinutes: number,
   unitPriceCents: number,
   mode: ExtendMode,
   singleClockMaxMinutes = DEFAULT_SINGLE_CLOCK_MAX_MINUTES,
-): { category: 'single' | 'double'; mode: ExtendMode; unitPrice: number; minutes: number } {
-  const category = itemClockCategory(itemMinutes, singleClockMaxMinutes);
+  clockKind: ClockKind | null = null,
+): { category: ClockKind; mode: ExtendMode; unitPrice: number; minutes: number } {
+  const category = itemClockCategory(itemMinutes, singleClockMaxMinutes, clockKind);
   if (category === 'double' && mode === 'single') {
     return {
       category,
       mode: 'single',
-      unitPrice: Math.max(1, Math.round(unitPriceCents / 2)),
+      unitPrice: halfClockCents(unitPriceCents),
       minutes: Math.max(1, Math.round(itemMinutes / 2)),
     };
   }
@@ -110,22 +122,32 @@ export interface ExtendOption {
   label: string;
   unitPrice: number;
   minutes: number;
-  category: 'single' | 'double';
+  category: ClockKind;
 }
 
-/** 根据项目时长与原价列出可选加钟方式（单钟项目 1 项，双钟项目 2 项） */
-export function extensionOptionsFor(itemMinutes: number, unitPriceCents: number, singleClockMaxMinutes = DEFAULT_SINGLE_CLOCK_MAX_MINUTES): ExtendOption[] {
-  const category = itemClockCategory(itemMinutes, singleClockMaxMinutes);
+/** 根据项目钟型（没标的按时长）与客人这一档的价格列出可选加钟方式（单钟项目 1 项，双钟项目 2 项） */
+export function extensionOptionsFor(itemMinutes: number, unitPriceCents: number, singleClockMaxMinutes = DEFAULT_SINGLE_CLOCK_MAX_MINUTES, clockKind: ClockKind | null = null): ExtendOption[] {
+  const category = itemClockCategory(itemMinutes, singleClockMaxMinutes, clockKind);
   if (category === 'single') {
-    const q = quoteExtension(itemMinutes, unitPriceCents, 'single', singleClockMaxMinutes);
-    return [{ ...q, label: '加单钟（原价 · 原时长）' }];
+    const q = quoteExtension(itemMinutes, unitPriceCents, 'single', singleClockMaxMinutes, clockKind);
+    return [{ ...q, label: '加单钟（单钟项目整个加 · 原价 · 原时长）' }];
   }
-  const single = quoteExtension(itemMinutes, unitPriceCents, 'single', singleClockMaxMinutes);
-  const dbl = quoteExtension(itemMinutes, unitPriceCents, 'double', singleClockMaxMinutes);
+  const single = quoteExtension(itemMinutes, unitPriceCents, 'single', singleClockMaxMinutes, clockKind);
+  const dbl = quoteExtension(itemMinutes, unitPriceCents, 'double', singleClockMaxMinutes, clockKind);
   return [
-    { ...single, label: '加单钟（原价一半 · 时长一半）' },
-    { ...dbl, label: '加双钟（原价 · 完整时长）' },
+    { ...single, label: '加单钟（半个项目 · 原价一半 · 时长一半）' },
+    { ...dbl, label: '加双钟（整个项目 · 原价 · 完整时长）' },
   ];
+}
+
+/**
+ * 加钟按哪一档计价（店主 2026-12-15「客人做的专业就只能按自己做的项目价格加」）：跟客人原来那张钟单的档位走（专业的加专业价、资深的加资深价），
+ * 不跟技师此刻的等级、不让另选。项目有这一档就是它；没有的只有一种情况照旧认——原来是「标准」、项目现在有「专业」
+ * （全品类价目表把双价项目换成「专业 / 资深」两档，专业价写在原来的标准档上，同一个价，PC28）；别的没有这一档返回 null（加不了）
+ */
+export function extensionTier(original: PriceTier, itemTiers: readonly PriceTier[]): PriceTier | null {
+  if (itemTiers.includes(original)) return original;
+  return original === 'standard' && itemTiers.includes('professional') ? 'professional' : null;
 }
 
 export const PREP_OVERDUE = ['remind', 'late', 'start'] as const;

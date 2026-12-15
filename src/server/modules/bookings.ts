@@ -348,10 +348,13 @@ export type BookingSlotQuery = z.input<typeof SlotQuery>;
 /**
  * 可约时段（只读；前台新建、小程序选时段用）。
  * 技师：每个时段空着的技师（指定了技师的只看这一位），「不指定」时还要减去同一时段别的「不指定」预约；
- * 派对房：每个时段这间房空不空；客房：当天这个房型还剩几间（一个时段，开始为营业日的 openTime）
+ * 派对房：每个时段这间房空不空；客房：当天这个房型还剩几间（一个时段，开始为营业日的 openTime）。
+ * excludeBookingId（前台体验 05，店主 2026-12-15）：前台改时间时不把这张预约自己占的时段算成冲突（和改时间提交时 claimSlot 的口径一样；
+ * 原来只晚半小时也选不了，要先挪去别的时段）。只有门店的路由给，小程序的不给
  */
-export async function bookingSlots(db: Db, deps: Pick<Deps, 'config'>, raw: BookingSlotQuery): Promise<BookingSlot[]> {
+export async function bookingSlots(db: Db, deps: Pick<Deps, 'config'>, raw: BookingSlotQuery, opts: { excludeBookingId?: number } = {}): Promise<BookingSlot[]> {
   const q = parse(SlotQuery, raw);
+  const except = opts.excludeBookingId;
   const rules = await loadBookingRules(db);
   const clock = await storeClock(db, deps);
   const now = Date.now();
@@ -363,14 +366,14 @@ export async function bookingSlots(db: Db, deps: Pick<Deps, 'config'>, raw: Book
     let close = Number(rules.closeTime.slice(0, 2)) * 60 + Number(rules.closeTime.slice(3, 5));
     if (close <= open) close += 24 * 60;
     // 一个时段：营业日能约的时段（预计到店在这中间选）
-    return [{ startsAt: new Date(zero + open * 60_000).toISOString(), endsAt: new Date(zero + close * 60_000).toISOString(), free: await roomTypeFree(db, q.roomTypeId, q.date, today) }];
+    return [{ startsAt: new Date(zero + open * 60_000).toISOString(), endsAt: new Date(zero + close * 60_000).toISOString(), free: await roomTypeFree(db, q.roomTypeId, q.date, today, except) }];
   }
   if (q.kind === 'space') {
     if (!q.spaceId) throw badRequest('请选择房间');
     const duration = q.durationMinutes ?? rules.spaceDurations[0] ?? 120;
     const slots = daySlots(q.date, rules, duration, clock.timezone).filter((s) => s.start >= now);
     if (slots.length === 0) return [];
-    const busy = await spaceBusy(db, q.spaceId, slots[0]!.start, slots.at(-1)!.end);
+    const busy = await spaceBusy(db, q.spaceId, slots[0]!.start, slots.at(-1)!.end, except);
     return slots.map((s) => ({ startsAt: new Date(s.start).toISOString(), endsAt: new Date(s.end).toISOString(), free: busy.some((b) => overlaps(s.start, s.end, b.start, b.end)) ? 0 : 1 }));
   }
   if (!q.itemId) throw badRequest('请选择项目');
@@ -380,8 +383,8 @@ export async function bookingSlots(db: Db, deps: Pick<Deps, 'config'>, raw: Book
   if (slots.length === 0) return [];
   const from = slots[0]!.start;
   const to = slots.at(-1)!.end;
-  const busy = await technicianBusy(db, target.eligible, from, to);
-  const loose = await unassignedBusy(db, from, to);
+  const busy = await technicianBusy(db, target.eligible, from, to, except);
+  const loose = await unassignedBusy(db, from, to, except);
   return slots.map((s) => {
     const freeIds = ids.filter((id) => !busy.get(id)!.some((b) => overlaps(s.start, s.end, b.start, b.end)));
     // 不指定：空着的技师（全部能做的）减去同一时段别的「不指定」预约
@@ -1132,9 +1135,9 @@ export function registerBookingRoutes(app: FastifyInstance, deps: Deps) {
   const op = guardAny('booking.manage', 'booking.technician');
   app.get('/api/bookings', { preHandler: op }, async (req) => bookingBoard(sql, parse(DateQuery, req.query).date, req.actor));
   app.get('/api/bookings/slots', { preHandler: op }, async (req) => {
-    const { kind } = parse(z.object({ kind: z.enum(BOOKING_KINDS).optional() }).loose(), req.query ?? {});
+    const { kind, excludeBookingId } = parse(z.object({ kind: z.enum(BOOKING_KINDS).optional(), excludeBookingId: z.coerce.number().int().positive().optional() }).loose(), req.query ?? {});
     if (kind) assertMayBook(req.actor, kind);
-    return bookingSlots(sql, deps, req.query as BookingSlotQuery);
+    return bookingSlots(sql, deps, req.query as BookingSlotQuery, { excludeBookingId });
   });
   app.get('/api/bookings/:id', { preHandler: op }, async (req) => {
     const b = await getBooking(sql, parse(idParam, req.params).id);

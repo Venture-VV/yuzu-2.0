@@ -11,7 +11,7 @@ import type { PriceMode } from './dish-price-mode';
 import { PRICE_TIER_LABELS, PRICE_TIERS, type PriceTier, type TierPrice } from './catalog';
 import type { DishStationWindow, DishWindow } from './dining-v8139';
 import type { DishPrintStation } from './dish-print-stations';
-import type { SalePeriod } from './menu-rules';
+import type { BarHours, SalePeriod } from './menu-rules';
 import type { MealPeriodKey } from './dining-meals';
 import { DINING_OUTLET_LABELS, MAX_DISH_NOTE, type DiningOutlet } from './dining';
 import { formatYuan } from './money';
@@ -293,6 +293,8 @@ export interface DishesBoard {
   categories: string[];
   /** 菜单配置第 3a 批：餐段的起止（表单里「按餐段卖」旁边写几点到几点；时间在「餐饮设置」里改） */
   mealPeriods?: { key: MealPeriodKey; start: number; end: number }[];
+  /** 店主 2026-12-15 SM40：水吧、果吧的供应时间（null = 不限；表单里水吧、果吧的菜在出餐时间下面写一句） */
+  barHours?: BarHours;
   /** 这家店的出餐位置（分区；表单里「出餐位置」勾在用的，buffet 是开了自助的） */
   zones?: { id: number; name: string; active: boolean; buffet?: boolean }[];
   /** 3d（SM11）：升级时几档价并成一个售价的菜，菜品管理顶上列一次；点过「知道了」、没有受影响的菜为 null */

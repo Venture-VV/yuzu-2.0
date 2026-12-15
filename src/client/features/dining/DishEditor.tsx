@@ -13,8 +13,6 @@ import { useMemo, useState, type ReactNode } from 'react';
 import { CircleOff, Plus, Trash2, X } from 'lucide-react';
 import { DINING_OUTLET_LABELS, MAX_DINING_GROUP_NAME, outletDef, type DiningOutlet } from '@shared/dining';
 import { MEAL_PERIOD_KEYS, type MealPeriodKey } from '@shared/dining-meals';
-import { defaultRooms, defaultZoneAllowed } from '@shared/dish-locations';
-import { DISH_SHEET_ROOMS } from '@shared/dish-sheet';
 import {
   MAX_COMBO_ITEMS,
   DISH_MEDIA_LIMITS,
@@ -50,6 +48,8 @@ import { DishPendingNotice } from './DishPendingNotice';
 import { pendingOf, sendDishOp, useDishPending } from './dishPendingStore';
 import { DishMealFields, DishStationWindowsField, stationDraftOf, stationWindowsFromDraft, type StationWindowDraft } from './DishTimeFields';
 import { DishPrintStationsField, printStationsFromDraft, type PrintStationDraft } from './DishPrintStationsField';
+import { DishLocationsField, useDishLocZones } from './DishLocationsField';
+import { DishFacts } from './DishFacts';
 import type { SalePeriod } from '@shared/menu-rules';
 import { useDiningOutlets } from './queries';
 
@@ -89,10 +89,10 @@ interface Draft {
 }
 
 /** 交上去的出餐时间：四个都勾是全天 */
-const periodsOf = (meals: readonly MealPeriodKey[]): SalePeriod[] => (meals.length === MEAL_PERIOD_KEYS.length ? ['all'] : [...meals]);
+export const periodsOf = (meals: readonly MealPeriodKey[]): SalePeriod[] => (meals.length === MEAL_PERIOD_KEYS.length ? ['all'] : [...meals]);
 
 /** 按餐段卖的菜勾的几个餐段（全天为四个都勾）；自定钟点的为 null */
-const mealsOfPeriods = (periods: readonly SalePeriod[] | null | undefined): MealPeriodKey[] | null =>
+export const mealsOfPeriods = (periods: readonly SalePeriod[] | null | undefined): MealPeriodKey[] | null =>
   periods && periods.length ? (periods.includes('all') ? [...MEAL_PERIOD_KEYS] : MEAL_PERIOD_KEYS.filter((k) => periods.includes(k))) : null;
 
 const emptyDraft = (): Draft => ({
@@ -197,13 +197,7 @@ export function DishEditor({
   const outlet: DiningOutlet | null = f.stationId === null ? null : dish && f.stationId === dish.stationId ? dish.outlet : (board.stations.find((s) => s.id === f.stationId)?.outlet ?? 'restaurant');
   const groups = outlet && outlet !== 'fruit' ? outletDef(outlet, outletDefs).groups : [];
   // 出餐位置：在用的位置（叫「其他包房」的那个分区合进最后一列，SM27）；新菜没动过的按出品口的默认勾
-  const allZones = board.zones ?? [];
-  const roomsZone = allZones.find((z) => z.name === DISH_SHEET_ROOMS) ?? null;
-  const locZones = allZones.filter((z) => z.active && z.id !== roomsZone?.id);
-  const locDefault = (o: DiningOutlet) => ({
-    zones: locZones.filter((z) => defaultZoneAllowed(o, z.buffet ?? false)).map((z) => z.id),
-    rooms: defaultRooms(o, roomsZone ? { buffet: roomsZone.buffet ?? false } : null),
-  });
+  const { locZones, locDefault } = useDishLocZones(board);
   const loc = f.loc ?? (outlet ? locDefault(outlet) : null);
   // 原来按自定钟点卖的菜：出餐时间按重叠的餐段先勾上，保存以后改成按餐段卖（自定钟点删了，第 4.5 节）
   const clockOnly = dish !== null && mealsOfPeriods(dish.salePeriods) === null && (dish.saleWindows ?? []).length > 0;
@@ -536,43 +530,15 @@ export function DishEditor({
               自定钟点不再用了：先按重叠的餐段勾上，看一遍再保存，保存以后按勾的餐段卖。
             </Notice>
           )}
-          <DishMealFields meals={f.meals} mealPeriods={board.mealPeriods} onChange={(meals) => set({ meals })} />
+          <DishMealFields meals={f.meals} mealPeriods={board.mealPeriods} outlet={outlet} barHours={board.barHours} onChange={(meals) => set({ meals })} />
         </Section>
 
         <Section title="出餐位置" hint="和菜品表的出餐位置那几列一样：勾了的位置能点，自助位置勾了的免费；「其他包房」是房态中心的房间（康美房、休息房、客房）。">
           {loc === null ? (
             <p className="text-[13px] text-ink-3">先选档口1：没动过的按这一处的默认勾。</p>
           ) : (
-            <div className="flex flex-wrap gap-2" data-testid="dish-locations">
-              {[...locZones.map((z) => ({ key: `z${z.id}`, id: z.id, name: z.name, buffet: z.buffet ?? false })), { key: 'rooms', id: null, name: DISH_SHEET_ROOMS, buffet: false }].map((z) => {
-                const on = z.id === null ? loc.rooms : loc.zones.includes(z.id);
-                const toggle = () =>
-                  set({
-                    loc:
-                      z.id === null
-                        ? { ...loc, rooms: !on }
-                        : { ...loc, zones: on ? loc.zones.filter((x) => x !== z.id) : locZones.filter((x) => x.id === z.id || loc.zones.includes(x.id)).map((x) => x.id) },
-                  });
-                return (
-                  <button
-                    key={z.key}
-                    type="button"
-                    aria-pressed={on}
-                    onClick={toggle}
-                    className={cn(
-                      'tap relative flex min-h-11 items-center gap-1.5 rounded-lg border px-3 text-[14px] font-semibold',
-                      on ? 'border-pine bg-pine-tint text-pine' : 'border-line bg-card text-ink-2 hover:border-line-strong',
-                    )}
-                    data-testid={`dish-location-${z.name}`}
-                  >
-                    {z.name}
-                    {z.buffet && <span className="text-[12px] font-normal text-ink-3">自助 · 免费</span>}
-                  </button>
-                );
-              })}
-            </div>
+            <DishLocationsField loc={loc} locZones={locZones} onChange={(next) => set({ loc: next })} />
           )}
-          {loc && loc.zones.length === 0 && !loc.rooms && <p className="mt-1.5 text-[12.5px] text-clay">至少勾一个</p>}
         </Section>
 
         <Section title="档口时段" hint="不在菜品表里：某段时间换到另一个档口出（例如夜里到宵夜档），要改就在这里改。">
@@ -718,13 +684,15 @@ export function DishEditor({
           )}
         </Section>
 
+        {dish && <DishFacts dish={dish} />}
+
         {error && <Notice tone="error" title={error} data-testid="dish-editor-error" />}
       </div>
     </Dialog>
   );
 }
 
-function Section({ title, hint, children }: { title: string; hint: string; children: ReactNode }) {
+export function Section({ title, hint, children }: { title: string; hint: string; children: ReactNode }) {
   return (
     <section className="border-t border-line pt-4">
       <h3 className="text-[14px] font-bold text-ink">{title}</h3>

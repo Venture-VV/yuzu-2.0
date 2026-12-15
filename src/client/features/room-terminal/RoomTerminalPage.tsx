@@ -735,7 +735,7 @@ function ExtendDialog({
 }) {
   const now = useServerNow(serverTime, 30_000);
   const end = s.plannedEnd ? Math.max(now, Date.parse(s.plannedEnd)) : now;
-  const options = s.extendOptions && s.extendOptions.length > 0 ? s.extendOptions : s.unitPrice !== null ? extensionOptionsFor(s.perClockMinutes, s.unitPrice) : [];
+  const options = s.extendOptions && s.extendOptions.length > 0 ? s.extendOptions : s.unitPrice !== null ? extensionOptionsFor(s.perClockMinutes, s.unitPrice, undefined, s.clockCategory ?? null) : [];
   const [mode, setMode] = useState<ExtendMode>(options[0]?.mode ?? 'single');
   useEffect(() => {
     if (open && options.length > 0) setMode(options[0]!.mode);

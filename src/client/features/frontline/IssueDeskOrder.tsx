@@ -11,12 +11,12 @@ import { LoadFailed } from '../../components/LoadFailed';
 import type { useToast } from '../../components/Toast';
 import { Button, Kbd, Notice, Skeleton } from '../../components/ui';
 import { AskPanel, type useAsk } from './deskKit';
-import { areaKey, areaText, byCode, KEYS, SEXES, type IssueMember, type IssuePlan, type Sex, type View } from './issueDeskModel';
+import { areaKey, areaText, byCode, KEY_OFF_TEXT, KEYS, SEXES, type IssueMember, type IssuePlan, type Sex, type View } from './issueDeskModel';
 import { PendingPanel, type useFrontdeskOp } from '../frontdesk/pending';
 import { ReaderStatusLine, type CardMessage } from '../frontdesk/TagCardInput';
 import { IssueDeskBoard } from './IssueDeskBoard';
 import { KID_CAT } from './issueDeskCats';
-import type { useBoard, useTicketTypes } from '../frontdesk/queries';
+import type { useBoard } from '../frontdesk/queries';
 
 /** 左上：手牌区域（区域 / 手牌两个视图） */
 export function IssueDeskAreas({
@@ -487,9 +487,13 @@ export function IssueDeskInput({
               'flex h-8 items-center gap-1.5 rounded-full border border-line bg-card px-2.5 text-[12.5px] font-semibold hover:border-line-strong',
               k.st === 'ok' ? 'text-ink-2' : 'text-ink-4',
             )}
-            title={k.st === 'ok' ? undefined : '暂未开放'}
+            title={k.st === 'ok' ? undefined : `暂未开放${k.where ? `：${k.where}` : ''}`}
+            data-testid={`issue-fkey-${k.key}`}
+            data-off={k.st === 'ok' ? undefined : 'true'}
           >
             <Kbd>{k.key}</Kbd> {k.key === 'F7' ? (view === 'areas' ? '看手牌' : '看区域') : k.name}
+            {/* 前台体验 12：没接上的键在按键旁直接写状态；点了、按了都说去哪办 */}
+            {k.st !== 'ok' && <span className="rounded-sm bg-paper-3 px-1 text-[12px] font-semibold text-ink-3">{KEY_OFF_TEXT}</span>}
           </button>
         ))}
       </div>
@@ -519,9 +523,6 @@ export function IssueDeskOrder({
   cycleCat,
   memberOf,
   labelOf,
-  ticketOf,
-  defaultTicket,
-  ticketTypes,
   guestRules,
   vipMemberOnly,
   settle,
@@ -550,9 +551,6 @@ export function IssueDeskOrder({
   cycleCat: (code: string) => void;
   memberOf: Record<string, IssueMember>;
   labelOf: Record<string, string>;
-  ticketOf: Record<string, number>;
-  defaultTicket: number | undefined;
-  ticketTypes: ReturnType<typeof useTicketTypes>;
   guestRules: GuestRules;
   /** VIP 柜只许等级够的会员用（1205-03，默认关）：关着时 VIP 柜不标「要授权」 */
   vipMemberOnly: boolean;
@@ -663,7 +661,6 @@ export function IssueDeskOrder({
                       labelOf[c] ?? '',
                       // 与提交一致：不是第一类（普通）就写上类型
                       catFor(c) !== (cats[0] ?? '') ? catFor(c) : '',
-                      ticketOf[c] && ticketOf[c] !== defaultTicket ? ((ticketTypes.data ?? []).find((x) => x.id === ticketOf[c])?.name ?? '') : '',
                       memberOf[c] ? `会员 ${memberOf[c]!.name}${memberOf[c]!.owing ? '（上次未结，要授权）' : ''}` : '',
                       t?.kind === 'vip' ? `VIP ${t.vipLevel ?? ''} 级柜${vipMemberOnly && (memberOf[c]?.level ?? 0) < (t.vipLevel ?? 0) ? '（要授权）' : ''}` : '',
                     ].filter(Boolean);

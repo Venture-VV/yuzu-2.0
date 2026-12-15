@@ -568,6 +568,7 @@ export type AuditAction =
   | 'cs_review_update'
   | 'cs_review_forward'
   | 'cs_review_reply'
+  | 'cs_reviews_settings_saved'
   | 'room_center_add_item'
   // 1206-05：排队等房（排进去、取消）
   | 'room_wait'

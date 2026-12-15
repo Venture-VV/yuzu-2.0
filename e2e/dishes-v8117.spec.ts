@@ -15,6 +15,7 @@ import type { DishRow, DishSaveResult, DishesBoard } from '../src/shared/dishes'
 import { DEFAULT_EMENU_PERIODS, type EmenuMenu } from '../src/shared/emenu';
 import { closeOrderTable, ensureOrderTable, orderAtTable, prepareOrderTable } from './dining-table';
 import { expectFits } from './fits';
+import { enterViaDesk, mockDesk } from './emenu-tablet';
 import { passPortal } from './portal';
 
 const PASSWORD = 'yuzu2026';
@@ -135,8 +136,14 @@ test.describe('8.1.17 菜品补完', () => {
       await expectFits(page);
       await page.getByTestId('dish-save').click();
       await expect(page.getByText(`「${SET}」已保存`)).toBeVisible();
-      await expect(page.getByTestId(`dish-combo-${SET}`)).toContainText(`${COLA}×1（可换 ${JUICE} +¥3）`);
-      await expect(row(page, JUICE)).toContainText(`套餐「${SET}」里可换成的菜`);
+      const set = await dishOf(page, SET);
+      expect(set.combo.find((c) => c.name === COLA)).toMatchObject({ quantity: 1, swappable: true, swaps: [{ itemId: (await dishOf(page, JUICE)).id, priceDiff: 300 }] });
+      // 店主 2026-12-15：「用在哪」不再列在行里，打开「编辑」看（水吧的饮品是水吧饮品弹窗）
+      await page.getByTestId(`dish-edit-${JUICE}`).click();
+      await expect(page.getByTestId('water-drink-editor')).toBeVisible();
+      await expect(page.getByTestId('dish-facts-used-by')).toContainText(`套餐「${SET}」里可换成的菜`);
+      await page.keyboard.press('Escape');
+      await expect(page.getByTestId('water-drink-editor')).toHaveCount(0);
 
       // ④ 排序（BW10）菜品 SKU 表第 3 批 3a 删掉：菜的先后就是上传的菜品表里行的先后
       const listed = () => page.locator('[data-testid^="dish-row-"]').evaluateAll((rows) => rows.map((r) => r.getAttribute('data-testid')!.replace('dish-row-', '')));
@@ -287,15 +294,7 @@ test.describe('8.1.17 菜品补完', () => {
           .forEach((k) => localStorage.removeItem(k)),
       );
       await page.goto('/emenu');
-      await page.getByTestId('emenu-start').click();
-      for (const d of '8060') await page.getByTestId(`emenu-key-${d}`).click();
-      await page.getByTestId('emenu-field-table').click();
-      await page.getByTestId('emenu-key-clear').click();
-      for (const d of '01') await page.getByTestId(`emenu-key-${d}`).click();
-      await page.getByTestId('emenu-field-guests').click();
-      await page.getByTestId('emenu-key-2').click();
-      await page.getByTestId('emenu-ask-go').click();
-      await expect(page.getByTestId('emenu-header')).toBeVisible();
+      await enterViaDesk(page);
       await page.getByTestId('emenu-add-1').click();
       await expect(page.getByTestId('emenu-options')).toBeVisible();
       await expect(page.getByTestId('emenu-option-required-辣度')).toBeVisible();
@@ -430,6 +429,7 @@ async function mockEmenu(page: Page) {
     if (url.pathname === '/api/emenu/table') return route.fulfill({ json: { tableName: 'A01' } });
     return route.fulfill({ status: 404, json: { error: { code: 'NOT_FOUND', message: '没有' } } });
   });
+  await mockDesk(page);
 }
 
 /** 平板页整页不出滚动条（舞台按 1024×768 等比缩放） */

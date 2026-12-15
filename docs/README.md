@@ -74,6 +74,7 @@
 - [`EMENU_MENUS.md`](EMENU_MENUS.md)：电子菜单与平板点餐：上新四步、建菜单一键导入、服务员开台（店主 2026-12-14）
 - [`EMENU_STUDIO_1211.md`](EMENU_STUDIO_1211.md)：工作台多选对齐、删除与撤回、返回上一版；后台删菜、页面预览与裁切（8.4.x）
 - [`EMENU_STUDIO_1212.md`](EMENU_STUDIO_1212.md)：工作台优化：左上角字标换品牌部原图、任何元素都能删（8.4.x）
+- [`EMENU_STUDIO_1215.md`](EMENU_STUDIO_1215.md)：工作台优化：复制粘贴、文本框跟着字、顶对齐、添加版式（8.4.x）
 - [`ERP.md`](ERP.md)：ERP 独立工作区（含 SCM）
 - [`ERP_PURCHASING.md`](ERP_PURCHASING.md)：ERP 采购五项（v0.7.29）· 设计稿
 - [`ERP_ROUND2.md`](ERP_ROUND2.md)：供应链二次整改：草稿箱、部门表格导入、集采模板最终版
@@ -244,6 +245,7 @@
 - [`V830_ACADEMY_HUMANITIES.md`](V830_ACADEMY_HUMANITIES.md)：学堂人文课：世界哲学史 · 世界艺术史（店主 2026-12-01）
 - [`VERIFICATION.md`](VERIFICATION.md)：验证体系（店主 2026-12-05）
 - [`WAREHOUSES.md`](WAREHOUSES.md)：两级库存：总仓 + 部门小仓（v0.7.11，RQ-002 第一步）
+- [`WATER_DRINKS.md`](WATER_DRINKS.md)：水吧饮品：单独的编辑弹窗、温度与糖度、水吧饮品表（店主 2026-12-15）
 - [`WEBSITE.md`](WEBSITE.md)：柚子官网（店主 2026-11-24）
 - [`WORKBENCH_V811.md`](WORKBENCH_V811.md)：UI 工作台（8.1.1–8.1.2）：设计师在系统里直接改版面
 - [`WORKSPACE.md`](WORKSPACE.md)：云端开发与本地交接
@@ -284,6 +286,7 @@
 - [`HANDOFF_CONCIERGE_LINKS.md`](HANDOFF_CONCIERGE_LINKS.md)：管家服务同源联动交接（PR #99）
 - [`HANDOFF_CONCIERGE_MEMBER_CARE.md`](HANDOFF_CONCIERGE_MEMBER_CARE.md)：管家部会员情况与好评中心交接
 - [`HANDOFF_CUSTOMER_LOCAL.md`](HANDOFF_CUSTOMER_LOCAL.md)：客户部接入 Yuzu · 独立 PR 交接
+- [`HANDOFF_DISH_SKU.md`](HANDOFF_DISH_SKU.md)：菜品 SKU 表：验收交接（给测试 AI）
 - [`HANDOFF_FRONTLINE_V830.md`](HANDOFF_FRONTLINE_V830.md)：v8.3.0 交接说明 · 前端线：收银台、发卡台、点单三页整页换新
 - [`HANDOFF_FRONTLINE_WAVE2.md`](HANDOFF_FRONTLINE_WAVE2.md)：前端线第二波交接说明 · 房态、钟房整页换新，收银台第一波收尾
 - [`HANDOFF_FRONTLINE_WAVE3.md`](HANDOFF_FRONTLINE_WAVE3.md)：前端线第三波交接说明 · 一线页面全部做完，剩下的交主线

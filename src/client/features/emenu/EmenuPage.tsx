@@ -77,6 +77,12 @@ import {
   markQueuedRefused,
   queuedOrders,
   rememberTable,
+  parkCart,
+  takeParked,
+  loadDeskOp,
+  saveDeskOp,
+  dropDeskOp,
+  type DeskOp,
   removePending,
   savePending,
   saveState,
@@ -177,13 +183,17 @@ export function EmenuPage() {
     placeholderData: keepPreviousData,
   });
   const menu = menuQ.data ?? null;
-  const deskOn = menu?.rules.tableDesk === true && !inStudioPreview();
+  // 平板开台（第 E3 批起；第 E4 批删了旧起始页与开关）：平板打开是锁着的选桌页。工作台的预览（?studio=）照旧直接是欢迎页
+  const deskOn = !inStudioPreview();
   // 选桌页锁着（MU9）：刚打开、客人页没人动回来的都锁；服务员输过点单密码下完单交回来的不锁
   const [deskLocked, setDeskLocked] = useState(true);
   // 空桌交给客人：欢迎页填手牌、人数时，这张桌按哪一份菜单、从几点交出去（下单带回去核对）
-  const handed = useRef<{ menuId: number; since: string } | null>(null);
+  // openKey：开台的操作编号（第 E3 批第三步）——开台没回话、客人再点一次用同一个编号，门店系统拿回原台、不开两次
+  const handed = useRef<{ menuId: number; since: string; tableId: number; tableName: string; openKey: string } | null>(null);
+  // 断网点餐（ZB21）：选桌页上点了「断网点餐」——欢迎页只填桌号、点自助桌；下成或回去时清掉
+  const walkIn = useRef(false);
 
-  const [phase, setPhase] = useState<'desk' | 'start' | 'input' | 'menu'>(saved ? 'menu' : 'start');
+  const [phase, setPhase] = useState<'desk' | 'start' | 'input' | 'menu'>(saved ? 'menu' : inStudioPreview() ? 'start' : 'desk');
   const [session, setSession] = useState<TableSession | null>(saved?.session ?? null);
   const [cart, setCart] = useState<CartLine[]>(saved?.cart ?? []);
   const [remark, setRemark] = useState<Remark>(saved?.remark ?? EMPTY_REMARK);
@@ -236,9 +246,16 @@ export function EmenuPage() {
     window.setTimeout(() => setToast((t) => (t === text ? null : t)), ms);
   }, []);
 
+  // 没下单的菜按桌留在平板上（MU23）：没人动锁回选桌页、服务员结束这一次点餐时存下。
+  // 发出过一单、结果待确认的那一份不存（那一单要是其实下成了，再拿它下就重复了）
+  const parkNow = useRef(() => {});
+  parkNow.current = () => {
+    if (session && cart.length && heldCart !== cart) parkCart(session.tableName, session.visitId, cart, remark);
+  };
   const reset = useCallback(() => {
     setPhase('start');
     handed.current = null;
+    walkIn.current = false;
     // 平板开台：回到选桌页一律锁着（解锁要服务员的点单密码）
     setDeskLocked(true);
     setSession(null);
@@ -249,11 +266,12 @@ export function EmenuPage() {
     setLangRaw('zh');
   }, [setOverlay]);
 
-  // 平板开台开着：起始页换成选桌页；交给客人的空桌才显示欢迎页（起始页那一屏）
+  // 回到开头就是选桌页；交给客人的空桌（或断网点餐）才显示欢迎页
   useEffect(() => {
-    if (deskOn && phase === 'start' && !handed.current && !overlay) setPhase('desk');
-    if (!deskOn && phase === 'desk') setPhase('start');
-  }, [deskOn, phase, overlay]);
+    // 断网点餐时网通了：回选桌页（客人正在填的那一屏不打断）
+    if (walkIn.current && !offlineMode && phase === 'start' && !overlay) walkIn.current = false;
+    if (deskOn && phase === 'start' && !handed.current && !walkIn.current && !overlay) setPhase('desk');
+  }, [deskOn, phase, overlay, offlineMode]);
 
   // 中英切换（8.0.13）：后台关掉以后只有中文
   const langOn = menu?.rules.langSwitch ?? false;
@@ -308,7 +326,10 @@ export function EmenuPage() {
   useEffect(() => {
     if (!idleMinutes || phase === 'start' || phase === 'desk') return;
     const check = () => {
-      if (Date.now() - lastTouch.current > idleMinutes * 60_000) reset();
+      if (Date.now() - lastTouch.current > idleMinutes * 60_000) {
+        parkNow.current();
+        reset();
+      }
     };
     check();
     const t = window.setInterval(check, 5_000);
@@ -751,6 +772,13 @@ export function EmenuPage() {
           ? { text: m.pendingOtherContext, tone: 'alert' as const }
           : null;
 
+  // 选桌页顶上那一条：有本店本账号的一单结果待确认（含补发被拒转进来的）就能点开处理
+  const openPending = () => {
+    setDeskLocked(true);
+    setOverlay({ kind: 'pending' });
+  };
+  const deskNotice = pending ? { text: bar?.text ?? m.pendingAtDesk, onOpen: openPending } : bar ? { text: bar.text } : null;
+
   // ───────────── 页面 ─────────────
   // 每一页菜单页的上下文（8.1.6，QZ4）：按分类各一份、只在分类或「闪一下的那道菜」变了时换新的——菜单页用 memo 包着，
   // 开大图、开抽屉、加菜、弹提示时不再整组重画。点开、加菜的处理照最新的状态做（放在 ref 里）
@@ -807,7 +835,10 @@ export function EmenuPage() {
           preview={!!layout.preview}
           requirePin={menu?.rules.requirePin ?? false}
           onClose={() => setOverlay(null)}
-          onEnd={reset}
+          onEnd={() => {
+            parkNow.current();
+            reset();
+          }}
           onLeave={leave}
         />
       )}
@@ -920,8 +951,10 @@ export function EmenuPage() {
     setDeskMenu(menuId);
     const enter = (s: TableSession) => {
       setSession({ ...s, menuId, menuSince: since });
-      setCart([]);
-      setRemark(EMPTY_REMARK);
+      // 这张桌上次没下单的菜还在（MU23）：接着点
+      const parked = takeParked(s.tableName, s.visitId, t.since);
+      setCart(parked?.cart ?? []);
+      setRemark(parked?.remark ?? EMPTY_REMARK);
       setIndex(0);
       setPhase('menu');
       lastTouch.current = Date.now();
@@ -938,7 +971,7 @@ export function EmenuPage() {
       }
     }
     rememberTable(t.name);
-    handed.current = { menuId, since };
+    handed.current = { menuId, since, tableId: t.id, tableName: t.name, openKey: uuid() };
     setPhase('start');
   };
   const inMenu = phase === 'menu' && !!session;
@@ -949,9 +982,30 @@ export function EmenuPage() {
     <Stage testId="emenu" motion={menu.rules.motion} lang={shown} big={menu.rules.textSize !== 'design'} vars={layout.vars}>
       <LangProvider value={shown}>
         {/* 卡片模板（8.1.2）：菜单页 11 种版式里每一块的位置照版面里设计师改过的 */}
-        <EmenuTemplatesProvider templates={layout.doc.templates} dishStates={layout.doc.dishStates} pages={layout.doc.pages}>
+        <EmenuTemplatesProvider templates={layout.doc.templates} dishStates={layout.doc.dishStates} pages={layout.doc.pages} layouts={layout.doc.layouts}>
           {phase === 'desk' ? (
-            <TableDesk locked={deskLocked} onLock={setDeskLocked} onMenu={setDeskMenu} onPick={(t, menuId, resume) => void pickTable(t, menuId, resume)} />
+            // 退出界面、结果待确认开着时选桌页让开（它盖在整页上面）；关掉再回来是锁着的
+            overlay ? null : (
+              <TableDesk
+                locked={deskLocked}
+                onLock={setDeskLocked}
+                onMenu={setDeskMenu}
+                onPick={(t, menuId, resume) => void pickTable(t, menuId, resume)}
+                onOffline={
+                  offlineMode
+                    ? () => {
+                        walkIn.current = true;
+                        setPhase('start');
+                      }
+                    : undefined
+                }
+                onExit={() => {
+                  setDeskLocked(true);
+                  setOverlay({ kind: 'leave' });
+                }}
+                notice={deskNotice}
+              />
+            )
           ) : inMenu ? (
             <>
               {/* 菜单页的几块（UI 工作台的版面，8.1.1）：菜单页、顶栏、翻页圆点，以及设计师加的装饰 */}
@@ -1037,11 +1091,39 @@ export function EmenuPage() {
               asking={phase === 'input'}
               pending={!!pending}
               offline={offlineMode}
+              table={handed.current?.tableName ?? null}
               onStart={() => setPhase('input')}
               onCancel={() => setPhase('start')}
-              onReady={(s, g) => {
-                qc.setQueryData(guestKeyOf(g), g);
+              onReady={async (s, g) => {
                 const h = handed.current;
+                if (h && !offlineMode) {
+                  // 平板开台（第 E3 批第三步，MU18）：客人输好手牌、人数，门店系统核对通过的这一刻才开台。
+                  // 断网时不开（#634 审查 P1）：自助位置的桌照旧进菜单、单存在平板上，网通了补发时自动开台（ZB21）
+                  if (s.tableName.trim().toLowerCase() !== h.tableName.trim().toLowerCase()) return say(`请在服务员选的桌 ${h.tableName} 点餐`);
+                  const body = { menuId: h.menuId, visitId: s.visitId, tagCode: s.tagCode, guests: s.guests };
+                  // 结果待确认（#634 审查 P1）：上一次开这张桌没回话的，原样重提存着的那一份（不按改过的表单重拼）
+                  const saved = loadDeskOp('open', h.tableId);
+                  const op: DeskOp = saved ?? { key: h.openKey, tableId: h.tableId, body, at: Date.now() };
+                  if (!saved && !saveDeskOp('open', op)) return say('平板存不了待确认的开台记录，请服务员检查平板的存储空间后再试');
+                  try {
+                    await api.post(`/api/emenu/tables/${h.tableId}/open`, { clientKey: op.key, ...op.body });
+                    dropDeskOp('open');
+                  } catch (e) {
+                    if (isRejected(e)) {
+                      dropDeskOp('open');
+                      return say(errorMessage(e));
+                    }
+                    // 没回话（超时、断网、5xx）：开台可能已经成了，再点一次用同一个编号、同一份内容拿回原台
+                    return say('没连上门店系统，请再点一次「开始点餐」');
+                  }
+                  if (saved && JSON.stringify(saved.body) !== JSON.stringify(body)) {
+                    // 上一次没回话时开成的是原来那张手牌、人数：按那一份进
+                    return say(`这张桌已按上一次填的手牌 ${String(saved.body.tagCode) || '（自助桌）'}、${String(saved.body.guests)} 位开好了，请按这一份再填一次`);
+                  }
+                }
+                qc.setQueryData(guestKeyOf(g), g);
+                // 新开的一拨客人：这张桌上一拨留下没下单的菜扔掉（MU23 只给同一拨）
+                parkCart(s.tableName, s.visitId, [], EMPTY_REMARK);
                 setSession(h ? { ...s, menuId: h.menuId, menuSince: h.since } : s);
                 setCart([]);
                 setRemark(EMPTY_REMARK);
@@ -1269,7 +1351,17 @@ export function EmenuPage() {
                   <ModalButton x={28} y={196} w={140} onClick={() => setOverlay(null)} testId="emenu-end-cancel">
                     {m.keepOrdering}
                   </ModalButton>
-                  <ModalButton x={192} y={196} w={140} primary onClick={reset} testId="emenu-end-ok">
+                  <ModalButton
+                    x={192}
+                    y={196}
+                    w={140}
+                    primary
+                    onClick={() => {
+                      parkNow.current();
+                      reset();
+                    }}
+                    testId="emenu-end-ok"
+                  >
                     {m.finish}
                   </ModalButton>
                 </>
@@ -1316,6 +1408,7 @@ function StartPage({
   asking,
   pending,
   offline,
+  table,
   onStart,
   onCancel,
   onReady,
@@ -1331,6 +1424,8 @@ function StartPage({
   pending: boolean;
   /** 断网了（餐厅第 3b 批）：只填桌号，自助餐区的桌照样能点 */
   offline: boolean;
+  /** 服务员选的桌（交给客人的空桌）；断网点餐、工作台预览时为空 */
+  table: string | null;
   onStart: () => void;
   onCancel: () => void;
   onReady: (session: TableSession, guest: EmenuGuest) => void;
@@ -1376,7 +1471,7 @@ function StartPage({
         <StudioNodes nodes={screen.nodes} ctx={ctx} layer="content" />
         <StudioVersionMark version={version} tone={tone} />
       </div>
-      {asking && <AskInfo buffetTables={buffetTablesOf(menu)} offline={offline} onCancel={onCancel} onReady={onReady} />}
+      {asking && <AskInfo buffetTables={buffetTablesOf(menu)} offline={offline} table={table} onCancel={onCancel} onReady={onReady} />}
       <StudioNodes nodes={screen.nodes} ctx={ctx} layer="top" />
     </>
   );
@@ -1445,6 +1540,7 @@ async function resolveInfo(
 function AskInfo({
   buffetTables,
   offline,
+  table,
   onCancel,
   onReady,
 }: {
@@ -1452,12 +1548,14 @@ function AskInfo({
   buffetTables: { name: string; area: string }[];
   /** 断网了（餐厅第 3b 批，ZB21）：手牌那一格灰掉，只填桌号，只有自助餐区的桌能点 */
   offline: boolean;
+  /** 服务员在选桌页选的桌（第 E4 批）：桌号带上、客人改不了；断网点餐时为空，客人填桌号 */
+  table: string | null;
   onCancel: () => void;
   onReady: (session: TableSession, guest: EmenuGuest) => void;
 }) {
   const lang = useLang();
   const m = useM();
-  const [values, setValues] = useState({ tag: '', table: lastTable(), guests: '' });
+  const [values, setValues] = useState({ tag: '', table: table ?? lastTable(), guests: '' });
   // 填的桌号是自助餐区的一张桌：提示手牌可以不填
   const tagOptional = buffetTables.length > 0 && !!values.table && matchTable(buffetTables, values.table).length === 1;
   const [active, setActive] = useState(offline ? 'table' : 'tag');
@@ -1465,7 +1563,7 @@ function AskInfo({
   const [note, setNote] = useState<{ error?: string; hint?: string; pick?: 'tag' | 'table'; candidates?: string[] } | null>(null);
   const fields: InfoField[] = [
     { key: 'tag', ...fieldLabel('fieldTag'), value: offline ? '' : values.tag, kind: 'tag', maxLength: 7, readOnly: offline },
-    { key: 'table', ...fieldLabel('fieldTable'), value: values.table, kind: 'table', maxLength: 12 },
+    { key: 'table', ...fieldLabel('fieldTable'), value: values.table, kind: 'table', maxLength: 12, readOnly: table !== null && !offline },
     { key: 'guests', ...fieldLabel('fieldGuests'), value: values.guests, kind: 'digits', maxLength: 2 },
   ];
   const go = async (v = values) => {
@@ -1600,9 +1698,11 @@ function ConfirmOrder({
   const [checking, setChecking] = useState(false);
   const [local, setLocal] = useState<{ error?: string; hint?: string; pick?: 'tag' | 'table'; candidates?: string[] } | null>(null);
   const off = busy || checking;
+  // 服务员在选桌页选的桌（第 E4 批）：确认下单时桌号不改——换桌在收银桌台页做
+  const tableFixed = session.menuId !== undefined && !offline;
   const fields: InfoField[] = [
     { key: 'tag', ...fieldLabel('fieldTag'), value: offline ? '' : values.tag, kind: 'tag', maxLength: 7, readOnly: offline },
-    { key: 'table', ...fieldLabel('fieldTable'), value: values.table, kind: 'table', maxLength: 12 },
+    { key: 'table', ...fieldLabel('fieldTable'), value: values.table, kind: 'table', maxLength: 12, readOnly: tableFixed },
     { key: 'guests', ...fieldLabel('fieldGuests'), value: values.guests, kind: 'digits', maxLength: 2 },
     ...(askPin ? [{ key: 'pin', ...fieldLabel('fieldPin'), value: values.pin, kind: 'digits' as const, maxLength: EMENU_PIN_LENGTH, mask: true }] : []),
   ];

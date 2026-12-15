@@ -44,5 +44,10 @@ export function pageOfLink(link: string | null): string | null {
   // 敏感操作日报（1.11.0）：日报通知给的是日结页 /settlement/2026-12-03，小程序里去日报页的那一天
   m = /^\/settlement\/(\d{4}-\d{2}-\d{2})$/.exec(path);
   if (m) return `/pages/daily-sensitive/index?date=${m[1]}`;
+  // 差评公示与整改（1.19.0）：WCP 后台评查、全店公示栏、部门负责人抄送/整改通知直达对应差评详情或公示页
+  if (/^\/(?:crm|admin)\/cs-(?:board|reviews)(?:\/(?:board|review|sends|settings))?$/.test(path)) {
+    const rev = /[?&]review=(\d+)\b/.exec(link);
+    return rev ? `/pages/cs-review/index?id=${rev[1]}` : '/pages/cs-board/index';
+  }
   return null;
 }

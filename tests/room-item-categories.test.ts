@@ -1,6 +1,7 @@
 // 店主 2026-12-15 需求 4：房型能做哪几类康美项目（docs/CRM_ROOM_FLOW.md 第 54 节），接上数据库走一遍：
 //   · 后台给房型设能做的项目分类（只有能改经营规则的岗位；派对房这类不安排技师的不能设），房态看板的房间带上；房态中心规则那张卡保存不会把它冲掉；
-//   · 设了的房型：登记、加项目、续钟另选项目、排队的钟、补单、钟房派钟、钟单补选房间、换项目、换房，做不了的项目都拒绝（ROOM_NOT_FOR_ITEM），
+//   · 设了的房型：登记、加项目、排队的钟、补单、钟房派钟、钟单补选房间、换项目、换房，做不了的项目都拒绝（ROOM_NOT_FOR_ITEM），
+//     续钟只能加正在做的项目（店主 2026-12-15 做法二，另选项目一律 EXTEND_SAME_ITEM_ONLY），原来做着的照旧能续；
 //     能做的照常；项目自己配了可用房间的照项目的；没设的房型不限（升级前一样）。
 // 拦的是：以前只有登记、换房核对项目的可用房间，休息大厅、足浴房什么项目都能下；加项目、续钟、补单、钟房派钟完全不核对。全部是合成数据。
 
@@ -138,7 +139,7 @@ describe('设了的房型只做勾的那几类（每个入口都核对）', () =
     expect((await register('F313', e.tagCode, item.special, tech['04'])).status).toBe(200);
   });
 
-  it('加项目、续钟另选项目、排队的钟、补单：足浴房里的客人加 SPA 都拒绝，大堂项目照常', async () => {
+  it('加项目、排队的钟、补单：足浴房里的客人加 SPA 都拒绝，大堂项目照常；续钟只能加正在做的项目', async () => {
     const r = await room('F311');
     const g = r.guests[0]!;
     const s = g.sessions[0]!;
@@ -153,7 +154,9 @@ describe('设了的房型只做勾的那几类（每个入口都核对）', () =
         expectedTotal: 19800,
       });
     refused(await add(item.spa), 'SPA身体');
-    refused(await api(ctx.app, ctx.clerk, 'POST', on('F311', 'extend'), { clientKey: randomUUID(), sessionId: s.id, itemId: item.spa, quantity: 1, expectedTotal: 19800 }), 'SPA身体');
+    const extendOther = await api(ctx.app, ctx.clerk, 'POST', on('F311', 'extend'), { clientKey: randomUUID(), sessionId: s.id, itemId: item.spa, quantity: 1, expectedTotal: 19800 });
+    expect(extendOther.status, JSON.stringify(extendOther.body)).toBe(422);
+    expect(extendOther.body.error.code).toBe('EXTEND_SAME_ITEM_ONLY');
     refused(
       await api(ctx.app, ctx.clerk, 'POST', on('F311', 'queue-item'), {
         clientKey: randomUUID(),
@@ -180,7 +183,11 @@ describe('设了的房型只做勾的那几类（每个入口都核对）', () =
     // 被拒的一样也没挂上（只有登记的那一钟）
     const lines = await ctx.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM bill_lines WHERE bill_id = (SELECT bill_id FROM visits WHERE id = ${g.visitId}) AND status = 'active'`;
     expect(lines[0]!.n).toBe(1);
-    expect((await api(ctx.app, ctx.clerk, 'POST', on('F311', 'extend'), { clientKey: randomUUID(), sessionId: s.id, itemId: item.lobby, quantity: 1, expectedTotal: 19800 })).status).toBe(200);
+    // 大堂项目这间房能做，但续钟也只能加正在做的足疗（大堂项目按加项目另挂）；原来做着的足疗照旧能续
+    expect((await api(ctx.app, ctx.clerk, 'POST', on('F311', 'extend'), { clientKey: randomUUID(), sessionId: s.id, itemId: item.lobby, quantity: 1, expectedTotal: 19800 })).body.error.code).toBe(
+      'EXTEND_SAME_ITEM_ONLY',
+    );
+    expect((await api(ctx.app, ctx.clerk, 'POST', on('F311', 'extend'), { clientKey: randomUUID(), sessionId: s.id, quantity: 1, expectedTotal: 19800 })).status).toBe(200);
   });
 
   it('钟房派钟进房间、钟单补选房间、换项目：做不了的都拒绝（整间换房本来就只能换同一个房型）', async () => {

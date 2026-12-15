@@ -18,8 +18,11 @@ import { cn, formatTime } from '../../lib/utils';
 import { useFrontdeskOp } from '../frontdesk/pending';
 import { TRAIL_LABELS, type Ask, type StagedReduce } from './cashierDeskModel';
 
-/** 收银台上要记的一条整单调整：rateBp = 整单打折收原价的万分之几（九折 9000），减免、抹零为空 */
-export type ReduceDraft = { amount: number; reason: string; rateBp: number | null };
+/**
+ * 收银台上要记的一条整单调整：rateBp = 整单打折收原价的万分之几（九折 9000），减免、抹零为空；
+ * lines = 授权框里给授权人看的几行（前台体验 07：F4 减免写基数、服务费、抹零、现在应收、减免后应收和谁能批），不带照旧写两行
+ */
+export type ReduceDraft = { amount: number; reason: string; rateBp: number | null; lines?: string[] };
 
 export function useBillAdjust(o: {
   v: VisitDetail | null;
@@ -99,7 +102,7 @@ export function useBillAdjust(o: {
     <AuthorizeDialog<DiscountGrantRequest>
       open
       request={{ purpose: 'checkout_discount', scope: { visitIds: draft.visitIds, amount: draft.amount, reason: draft.reason } }}
-      lines={[`手牌 ${draft.tagCodes.join('、')} · 应收 ${formatYuan(draft.base)}`, `${draft.reason}：减 ${formatYuan(draft.amount)}`]}
+      lines={draft.lines ?? [`手牌 ${draft.tagCodes.join('、')} · 应收 ${formatYuan(draft.base)}`, `${draft.reason}：减 ${formatYuan(draft.amount)}`]}
       onClose={() => setDraft(null)}
       onGranted={(g) => void submit(draft, g.grantId)}
     />

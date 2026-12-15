@@ -113,11 +113,12 @@ export const ADMIN_SECTIONS = {
   apps: {
     path: '/admin/apps',
     label: '应用工作台',
-    perms: ['canteen.manage', 'canteen.mailbox', 'patrol.read', 'patrol.manage', 'techMobile.manage', 'techMobile.deviceApprove'],
+    perms: ['canteen.manage', 'canteen.mailbox', 'patrol.read', 'patrol.manage', 'techMobile.manage', 'techMobile.deviceApprove', 'csReview.manage'],
   },
   canteen: { path: '/admin/canteen', label: '柚子饭堂', perms: ['canteen.manage', 'canteen.mailbox'] },
   patrol: { path: '/admin/patrol', label: '安保巡场', perms: ['patrol.read', 'patrol.manage'] },
   techMobile: { path: '/admin/tech-mobile', label: '技师手机端', perms: ['techMobile.manage', 'techMobile.deviceApprove'] },
+  csReviews: { path: '/admin/cs-reviews', label: '差评公示', perms: ['csReview.manage'] },
   opening: { path: '/admin/opening', label: '期初与旧账', perms: ['wallet.opening'] },
   audit: { path: '/admin/audit', label: '操作审计', perms: ['audit.read'] },
 } as const satisfies Record<string, { path: string; label: string; perms: readonly Permission[] }>;
@@ -159,8 +160,8 @@ export const ADMIN_GROUPS: readonly { key: string; title: string; board: AdminBo
     board: 'wcp',
     items: ['staff', 'org', 'attendance', 'oaApprovals', 'payroll', 'training', 'academy', 'announcements', 'staffmp', 'permissions'],
   },
-  // 8.2.42（店主 2026-11-30）：柚子饭堂、安保巡场从「人员与行政」移进「应用工作台」；技师手机端同样归此组
-  { key: 'apps', title: '应用工作台', board: 'wcp', items: ['apps', 'canteen', 'patrol', 'techMobile'] },
+  // 8.2.42（店主 2026-11-30）：柚子饭堂、安保巡场从「人员与行政」移进「应用工作台」；技师手机端、差评公示同样归此组
+  { key: 'apps', title: '应用工作台', board: 'wcp', items: ['apps', 'canteen', 'patrol', 'techMobile', 'csReviews'] },
   { key: 'design', title: '品牌与设计', board: 'design', items: ['design', 'library', 'studio', 'emenu', 'printDesign', 'guide'] },
 ];
 
@@ -194,6 +195,7 @@ export const ADMIN_STANDALONE_SECTIONS: readonly AdminSection[] = [
   'canteen',
   'patrol',
   'techMobile',
+  'csReviews',
   'design',
   'library',
   'studio',

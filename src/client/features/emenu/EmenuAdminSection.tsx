@@ -5,7 +5,7 @@
 //     「待上平板」列出还没排上的、一键按分类排进去。
 //   · 菜品图文（店主 2026-12-14 MU3，docs/EMENU_MENUS.md 第 5 节，dishMedia.tsx）：每道菜在平板上的图文搬回这里——中英对照表、
 //     筛英文不齐 / 缺照片 / 名字太长、导出图文表、按现有 SKU 批量上传图文与照片。菜品管理的「图文」跳到这里。
-//   · 设置：平板点餐的开关、起始页大图、版权行、忌口与起菜方式的选项、多久没人动回到起始页。
+//   · 设置：平板点餐的开关、起始页大图、版权行、忌口与起菜方式的选项、多久没人动锁回选桌页。
 // 8.0.13（docs/EMENU.md 第 11 节）：英文各项（外宾在平板上切到 EN 时显示；菜的英文在菜品管理里）、缺英文的标记；
 // 设置里多了中英切换、各选项的英文、动效；版面预览可以切中文 / EN。
 //
@@ -1330,8 +1330,8 @@ function SettingsTab({ data, apply }: { data: EmenuAdmin; apply: Apply }) {
           true,
         )}
         {row(
-          '多久没人动回到起始页',
-          '客人走了没下单的菜会自动清掉，下一桌客人从起始页重新开始；填 0 为不自动回。',
+          '多久没人动锁回选桌页',
+          '客人页这么久没人动就锁回选桌页；没下单的菜按桌留在这台平板上 3 小时，服务员再点这张桌接着点时还在。填 0 为不自动锁。',
           <span className="flex shrink-0 items-center gap-2 whitespace-nowrap">
             <Input
               fullWidth={false}
@@ -1340,7 +1340,7 @@ function SettingsTab({ data, apply }: { data: EmenuAdmin; apply: Apply }) {
               inputMode="numeric"
               min={0}
               max={EMENU_MAX_IDLE_MINUTES}
-              aria-label="多少分钟没人动回到起始页"
+              aria-label="多少分钟没人动锁回选桌页"
               value={idleText ?? String(draft.idleMinutes)}
               invalid={!idleOk}
               onChange={(e) => setIdleText(e.target.value)}

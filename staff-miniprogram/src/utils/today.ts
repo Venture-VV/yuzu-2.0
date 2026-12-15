@@ -148,6 +148,8 @@ export interface TodoInput {
   dueSoon?: { kind: 'path' | 'course'; id: number; title: string; dueOn: string; overdue: boolean }[];
   /** 柚子信箱没看过的留言（管柚子信箱的同事，1.8.0） */
   mailboxUnread?: number;
+  /** 本人负责的部门待整改回复的差评条数（差评公示 1.19.0） */
+  csPendingReply?: number;
 }
 
 /** 被驳回多久以内的还提（太早的不提了） */
@@ -167,6 +169,17 @@ export function todoRows(t: TodoInput): TodoRow[] {
   const rows: TodoRow[] = [];
   if (t.pendingPunchAt) rows.push({ key: 'pending', icon: 'punch', text: '上一次打卡没收到门店系统的回复', sub: `${t.pendingPunchAt} · 去确认，不会重复打`, page: PUNCH_PAGE, urgent: true });
   if (t.missedPunch) rows.push({ key: 'missed', icon: 'attendance', text: '今天有缺卡', sub: '可以提交补卡', page: '/pages/apply/index', urgent: true });
+  const csPending = t.csPendingReply ?? 0;
+  if (csPending > 0) {
+    rows.push({
+      key: 'csReply',
+      icon: 'csReviews',
+      text: `${csPending} 条本部门差评待你整改回复`,
+      sub: '回复后自动更改消息状态并回传复核',
+      page: '/pages/cs-board/index?scope=mine&only=pending',
+      urgent: true,
+    });
+  }
   if (t.approvalsTodo > 0) rows.push({ key: 'approvals', icon: 'approvals', text: `待我审批 ${t.approvalsTodo} 件`, sub: '', page: '/pages/approvals/index', urgent: false });
   if (t.unsignedPayslips.length === 1)
     rows.push({ key: 'payslip', icon: 'payslips', text: `${t.unsignedPayslips[0]!.title}待确认`, sub: '', page: `/pages/payslip/index?id=${t.unsignedPayslips[0]!.id}`, urgent: false });

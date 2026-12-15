@@ -7,7 +7,9 @@
 import { Plus, Trash2 } from 'lucide-react';
 import { MAX_STATION_WINDOWS, formatMinute, parseMinute, windowsProblem, type DishStationWindow } from '@shared/dining-v8139';
 import { MEAL_PERIOD_KEYS, type MealPeriodKey } from '@shared/dining-meals';
-import { SALE_PERIOD_LABELS } from '@shared/menu-rules';
+import { SALE_PERIOD_LABELS, barSaleWindows, barWindowOf, type BarHours } from '@shared/menu-rules';
+import { DINING_OUTLET_LABELS, type DiningOutlet } from '@shared/dining';
+import { windowText, windowsText } from '@shared/dining-v8139';
 import { Button, Input, Select } from '../../components/ui';
 import { cn } from '../../lib/utils';
 
@@ -70,12 +72,20 @@ export const toggleMeal = (cur: readonly MealPeriodKey[], k: MealPeriodKey): Mea
 export function DishMealFields({
   meals,
   mealPeriods,
+  outlet,
+  barHours,
   onChange,
 }: {
   meals: MealPeriodKey[];
   mealPeriods?: { key: MealPeriodKey; start: number; end: number }[];
+  /** 档口1 属于哪一处；水吧、果吧设了供应时间的写一句实际几点卖（SM40） */
+  outlet?: DiningOutlet | null;
+  barHours?: BarHours;
   onChange: (meals: MealPeriodKey[]) => void;
 }) {
+  const bar = outlet ? barWindowOf(barHours, outlet) : null;
+  const barWindows =
+    bar && outlet && meals.length ? barSaleWindows({ salePeriods: meals.length === MEAL_PERIOD_KEYS.length ? ['all'] : meals }, outlet, { mealPeriods: mealPeriods ?? [], barHours }) : null;
   const timeOf = (k: MealPeriodKey) => {
     const p = mealPeriods?.find((m) => m.key === k);
     return p ? `${formatMinute(p.start)}–${formatMinute(p.end)}` : '';
@@ -112,6 +122,19 @@ export function DishMealFields({
           '两个餐段中间的空档不卖；不在时间里的点单页灰掉，任何入口都下不了单'
         )}
       </p>
+      {bar && outlet && (
+        <p className="mt-1 text-[12.5px] text-ink-3" data-testid="dish-meals-bar">
+          {DINING_OUTLET_LABELS[outlet]}的饮品还要在{DINING_OUTLET_LABELS[outlet]}供应时间（{windowText(bar)}）里：
+          {barWindows === null ? (
+            '先勾出餐时间'
+          ) : barWindows.length ? (
+            <span className="num">实际 {windowsText(barWindows)} 卖</span>
+          ) : (
+            <span className="text-clay">勾的出餐时间都不在供应时间里，哪一刻都点不了</span>
+          )}
+          。供应时间在「餐饮设置」里改。
+        </p>
+      )}
     </div>
   );
 }

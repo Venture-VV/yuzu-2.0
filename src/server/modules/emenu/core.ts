@@ -15,6 +15,8 @@ import { z } from 'zod';
 import { defaultTier, type TierPrice } from '@shared/catalog';
 import { DINING_OUTLET_KEYS, diningSlotOf, MAX_BILL_LINE_QUANTITY, MAX_TABLE_NAME, type DiningOutlet } from '@shared/dining';
 import { OUTLET_ORDER_PERMISSIONS } from '@shared/dining-v8115';
+import { inWindow } from '@shared/dining-v8139';
+import { BAR_OUTLETS } from '@shared/menu-rules';
 import { can } from '@shared/permissions';
 import {
   composeEmenuNote,
@@ -237,7 +239,15 @@ export const EMENU_CARD_JOIN = `LEFT JOIN LATERAL (
   FROM emenu_dish_specs sp JOIN service_items i ON i.id = sp.item_id WHERE sp.dish_id = d.id ORDER BY sp.sort_no, sp.item_id LIMIT 1
 ) p ON true`;
 
-export async function dishViews(db: Db, dishIds: number[], today: string, diningOn: boolean, allowed: readonly DiningOutlet[] | null = null): Promise<Map<number, EmenuDishView>> {
+/** barClosed：此刻不在供应时间里的水吧、果吧（SM40）——这几处的菜按停售显示，下单照样由门店系统拒绝 */
+export async function dishViews(
+  db: Db,
+  dishIds: number[],
+  today: string,
+  diningOn: boolean,
+  allowed: readonly DiningOutlet[] | null = null,
+  barClosed: ReadonlySet<DiningOutlet> = new Set(),
+): Promise<Map<number, EmenuDishView>> {
   const ids = [...new Set(dishIds)];
   if (ids.length === 0) return new Map();
   const dishes = await db<DishRow[]>`
@@ -279,7 +289,7 @@ export async function dishViews(db: Db, dishIds: number[], today: string, dining
       specs: specs
         .filter((s) => Number(s.dishId) === Number(d.id))
         .map((s) => {
-          const off = !diningOn || !d.active || !s.itemActive || s.technicianRequired || !s.inKitchen;
+          const off = !diningOn || !d.active || !s.itemActive || s.technicianRequired || !s.inKitchen || barClosed.has(outletOf(s));
           const left = comboLeft.get(Number(s.itemId)) ?? null;
           const remaining = left === null ? s.remaining : s.remaining === null ? left : Math.min(s.remaining, left);
           const state: EmenuSpecState = off ? 'off' : allowed && !allowed.includes(outletOf(s)) ? 'unavailable' : remaining === 0 ? 'sold_out' : 'ok';
@@ -368,8 +378,12 @@ export async function emenuMenu(db: Db, deps: Deps, view?: EmenuMenuView, actor?
   const now = new Date();
   const today = await businessDate(db, deps, now);
   const rules = await loadEmenuRules(db);
-  const diningOn = (await loadDiningRules(db)).enabled;
+  const diningRules = await loadDiningRules(db);
+  const diningOn = diningRules.enabled;
   const minute = minuteOfDay(now, deps.config.timezone);
+  // 水吧、果吧的供应时间（SM40）：此刻不在里面的那一处的菜按停售显示；到开、关的那一分钟平板再取一次
+  const barWindows = BAR_OUTLETS.map((o) => diningRules.barHours[o]);
+  const barClosed = new Set(BAR_OUTLETS.filter((o) => diningRules.barHours[o] && !inWindow(diningRules.barHours[o]!, minute)));
   // 电子菜单第 E2 批（docs/EMENU_MENUS.md 第 6 节）：只看平板现在用的那一份菜单（E3 服务员每餐选菜单之前：排在最前、管现在这一段的）
   // Studio 画布按菜单切换（电子菜单第 E2 批，MU34）：给了菜单看那一份（调用方已核对是这家店的），不给看平板现在用的
   const menuId = opts.menuId ?? (await tabletMenuId(db, deps, now)) ?? 0;
@@ -388,6 +402,7 @@ export async function emenuMenu(db: Db, deps: Deps, view?: EmenuMenuView, actor?
     today,
     diningOn,
     tabletOutlets(actor),
+    barClosed,
   );
 
   // 现在是哪一段：工作台按某一段看时是那一段，看全部时没有
@@ -435,15 +450,7 @@ export async function emenuMenu(db: Db, deps: Deps, view?: EmenuMenuView, actor?
   // 下一次可能有分类开、关：到那一分钟的 0 秒（平板到点再取）
   const next = view
     ? null
-    : new Date(
-        Math.floor(now.getTime() / 60_000) * 60_000 +
-          minutesToNextChange(
-            minute,
-            rules.periods,
-            cats.map((c) => windowOf(c.startMinute, c.endMinute)),
-          ) *
-            60_000,
-      );
+    : new Date(Math.floor(now.getTime() / 60_000) * 60_000 + minutesToNextChange(minute, rules.periods, [...cats.map((c) => windowOf(c.startMinute, c.endMinute)), ...barWindows]) * 60_000);
   return {
     serverTime: now.toISOString(),
     businessDate: today,
@@ -461,7 +468,6 @@ export async function emenuMenu(db: Db, deps: Deps, view?: EmenuMenuView, actor?
       optionsEn: rules.optionsEn,
       motion: rules.motion,
       requirePin: rules.requirePin,
-      tableDesk: rules.tableDesk,
       textSize: rules.textSize,
       periods: rules.periods,
       coverUrl: emenuImageUrl(rules.coverImageId),
@@ -706,15 +712,23 @@ export async function placeEmenuOrder(deps: Deps, raw: unknown, device: Actor, s
     assertOpen(visit);
     const [tag] = await tx<{ code: string }[]>`SELECT code FROM hand_tags WHERE id = ${visit.tagId}`;
     if (normalizeTagCode(tag!.code) !== tagCode) {
-      throw conflict('TAG_CHANGED', `这位客人现在用的是手牌 ${tag!.code}，不是 ${tagCode}，请回到起始页重新输入手牌`);
+      throw conflict('TAG_CHANGED', `这位客人现在用的是手牌 ${tag!.code}，不是 ${tagCode}，请服务员回选桌页重新点这张桌`);
     }
     const tableName = await resolveTable(tx, input.tableName);
+    // 平板手牌开台的桌（第 E3 批）：这张桌开着的手牌开台连的不是这张牌（选桌页刚换了手牌）的不收，免得菜记到换下来的那张牌上
+    // （#643 审查 P1；换手牌那边先锁原来那张牌的来访，与这里锁来访排队）
+    const tagTables = await tx<{ visitId: number }[]>`
+      SELECT s.visit_id FROM table_sessions s JOIN dining_tables d ON d.id = s.table_id
+       WHERE d.store_id = ${currentStoreId()} AND lower(btrim(d.name)) = lower(btrim(${tableName})) AND s.status = 'open' AND s.kind = 'tag'`;
+    if (tagTables.length > 0 && !tagTables.some((r) => Number(r.visitId) === input.visitId)) {
+      throw conflict('TABLE_TAG_CHANGED', `桌 ${tableName} 开台连的不是手牌 ${tagCode}（刚在选桌页换了手牌）：请服务员回选桌页重新点这张桌`);
+    }
     const zone = await tableZoneOf(tx, tableName);
     if (await sheetRulesOn(tx)) {
       // 菜品 SKU 表第 2 批（SM28，docs/DISH_SKU_MATRIX.md 第 4.3 节）：按菜勾的出餐位置核对。自助位置的桌只填桌号点、勾了的免费；
       // 刷手牌在自助桌上点会照价记到手牌上，与「勾了就免费」对不上，不收（要收钱的酒水、饮品到吧台刷手牌买，SM4）
       if (zone?.buffet) {
-        throw unprocessable('BUFFET_TAG_ORDER', `「${tableName}」在自助位置，请回到起始页只填桌号点（要收钱的酒水、饮品请到吧台刷手牌买）`);
+        throw unprocessable('BUFFET_TAG_ORDER', `「${tableName}」在自助位置，手牌那一格不用填：清空手牌再下单（要收钱的酒水、饮品请到吧台刷手牌买）`);
       }
       await assertDishLocations(
         tx,

@@ -1,0 +1,238 @@
+// 电子菜单第 E3 批第三步「平板手牌开台」（店主 2026-12-14 MU6「就是系统里的开台」、MU18、MU21，docs/EMENU_MENUS.md 第 7 节，迁移 919）：
+//   · 开台：服务员在选桌页点空桌交给客人，客人在欢迎页输手牌、人数，门店系统核对通过的这一刻开台（MU18）。
+//     收费区的桌是手牌开台（table_sessions.kind = tag，连上那张手牌的来访）：桌台账单不记菜，菜照旧记在手牌上、离店一起结；
+//     收银桌台看板显示「用餐中 · 手牌 · 人数」（guest_label 写手牌号）。自助餐区的桌照旧是自助桌（不带手牌）。
+//   · 清台（MU21）：服务员在选桌页清台 = 撤掉这次手牌开台（桌台账单是空的）。收银桌台看板的「撤台」也行。
+// 写入照 docs/LOCKING.md「平板手牌开台」：操作编号 → 桌台 FOR UPDATE →（手牌开台）来访 FOR SHARE → 建账单与开台。
+
+import { z } from 'zod';
+import { EMENU_MAX_GUESTS } from '@shared/emenu';
+import { normalizeTagCode } from '@shared/frontdesk';
+import type { TabletOpened } from '@shared/emenu-menus';
+import { writeAudit } from '../../lib/audit';
+import type { Actor, Deps, OpContext } from '../../lib/context';
+import { conflict, notFound } from '../../lib/errors';
+import { isUniqueViolation } from '../../db';
+import { currentStoreId } from '../../lib/store-context';
+import { parse } from '../../lib/validate';
+import { businessDate, hashRequest, runIdempotent, saveKey, setTxTimeouts } from '../frontdesk';
+import { activeBuffetAreas } from '../buffet-tables';
+import { assertTablesEnabled, lockTableForOpen, openSessionTx } from '../tables';
+import { assertTableUsable } from '../tables-v8115';
+import { emenuEnabled } from './core';
+import { tabletMenuById } from './tablet-tables';
+
+const OpenInput = z.object({
+  clientKey: z.uuid('缺少有效的操作编号，请重新开台'),
+  /** 服务员这一餐选的菜单：这张桌要在这份菜单所在的位置 */
+  menuId: z.number('请先选菜单').int().positive('请先选菜单'),
+  /** 欢迎页核对过的手牌（GET /api/emenu/guest）；0 = 自助餐区的桌不填手牌 */
+  visitId: z.number('请先输入手牌').int().min(0, '请先输入手牌'),
+  tagCode: z.string().trim().max(16).default(''),
+  guests: z.number('请填写人数').int('人数是整数').min(1, '人数至少 1 位').max(EMENU_MAX_GUESTS, `人数最多 ${EMENU_MAX_GUESTS} 位`),
+});
+
+/** 平板开台（欢迎页填好手牌、人数，客人点「开始点餐」） */
+export async function tabletOpenTable(deps: Deps, tableId: number, raw: unknown, ctx: OpContext): Promise<TabletOpened> {
+  const input = parse(OpenInput, raw);
+  if ((input.visitId === 0) !== (input.tagCode === '')) throw conflict('TAG_REQUIRED', '请先输入手牌', { field: 'tag' });
+  const { clientKey: key, ...payload } = input;
+  const requestHash = hashRequest({ tableId, ...payload });
+  const run = await runIdempotent(deps, { key, opType: 'table_open', requestHash }, async (tx) => {
+    await setTxTimeouts(tx);
+    const at = ctx.at ?? new Date();
+    if (!(await emenuEnabled(tx))) throw conflict('EMENU_DISABLED', '平板点餐没有开启');
+    await assertTablesEnabled(tx);
+    // ① 桌台：锁住、启用、空闲、不是包房（包房在收银开台，MU11）、在这份菜单所在的位置
+    const t = await lockTableForOpen(tx, tableId);
+    const [extra] = await tx<{ roomTypeId: number | null }[]>`SELECT room_type_id FROM dining_tables WHERE id = ${t.id}`;
+    if (extra!.roomTypeId !== null) throw conflict('TABLE_IS_ROOM', `「${t.name}」是包房，请在收银台开台`);
+    const menu = await tabletMenuById(tx, input.menuId);
+    const [zone] = await tx<{ id: number }[]>`SELECT id FROM dining_zones WHERE store_id = ${currentStoreId()} AND active AND name = ${t.area}`;
+    if (!menu.allZones && !(zone && menu.zoneIds.includes(Number(zone.id)))) throw conflict('TABLE_NOT_IN_MENU', `桌「${t.name}」不在「${menu.name}」管的位置，请换一份菜单或换一张桌`);
+    const [busy] = await tx<{ sessionNo: string }[]>`SELECT session_no FROM table_sessions WHERE table_id = ${t.id} AND status = 'open' AND parked_at IS NULL AND NOT shared`;
+    if (busy) throw conflict('TABLE_TAKEN', `桌「${t.name}」刚刚开了台（${busy.sessionNo}），请回选桌页刷新`);
+    assertTableUsable(t, '开台');
+    // ② 手牌：收费区的桌要手牌；核对还是这张牌、客人在店、没在别的桌开着台
+    const buffet = (await activeBuffetAreas(tx)).includes(t.area);
+    let tag: { visitId: number; code: string } | null = null;
+    if (!buffet) {
+      if (input.visitId === 0) throw conflict('TAG_REQUIRED', `桌「${t.name}」不在自助餐区，请输入手牌`, { field: 'tag' });
+      const [v] = await tx<{ status: string; code: string }[]>`
+        SELECT v.status, h.code FROM visits v JOIN hand_tags h ON h.id = v.tag_id WHERE v.id = ${input.visitId} AND v.store_id = ${currentStoreId()} FOR SHARE OF v`;
+      if (!v || v.status !== 'open') throw notFound(`手牌 ${normalizeTagCode(input.tagCode)} 现在没有在店客人，请核对牌号`);
+      if (v.code !== normalizeTagCode(input.tagCode)) throw conflict('TAG_CHANGED', '这位客人刚换了手牌，请重新输入手牌');
+      const [seated] = await tx<{ name: string }[]>`
+        SELECT d.name FROM table_sessions s JOIN dining_tables d ON d.id = s.table_id
+         WHERE s.visit_id = ${input.visitId} AND s.status = 'open' AND s.kind = 'tag' LIMIT 1`;
+      if (seated) throw conflict('TAG_SEATED', `手牌 ${v.code} 已经在桌「${seated.name}」开着台：请到那张桌接着点，或先在那张桌清台`);
+      tag = { visitId: input.visitId, code: v.code };
+    }
+    const opened = await openSessionTx(
+      tx,
+      deps,
+      t,
+      { guests: input.guests, guestLabel: tag ? `手牌 ${tag.code}` : '', openKey: key, ...(tag ? { visitId: tag.visitId } : {}) },
+      { actor: ctx.actor, at },
+    ).catch((e: unknown) => {
+      // 两台平板同时给同一张手牌开两张桌：后到的撞上「一张手牌只开一张桌」的唯一索引（迁移 919）
+      if (tag && isUniqueViolation(e, 'table_sessions_open_tag_uq')) throw conflict('TAG_SEATED', `手牌 ${tag.code} 刚刚在别的桌开了台：请到那张桌接着点`);
+      throw e;
+    });
+    await saveKey(tx, key, 'table_open', requestHash, opened.id, ctx.actor.id);
+    await writeAudit(tx, {
+      staffId: ctx.actor.id,
+      action: 'table_open',
+      targetType: 'table_session',
+      targetId: opened.id,
+      detail: { sessionNo: opened.sessionNo, table: t.name, guests: input.guests, tablet: true, menuId: menu.id, ...(tag ? { tag: tag.code } : { buffet: true }) },
+      ip: ctx.ip,
+      businessDate: opened.date,
+    });
+    return opened.id;
+  });
+  const [s] = await deps.sql<{ tableName: string; guests: number; kind: string; visitId: number | null; code: string | null }[]>`
+    SELECT d.name AS table_name, s.guests, s.kind, s.visit_id, h.code
+      FROM table_sessions s JOIN dining_tables d ON d.id = s.table_id
+      LEFT JOIN visits v ON v.id = s.visit_id LEFT JOIN hand_tags h ON h.id = v.tag_id
+     WHERE s.id = ${run.refId}`;
+  return {
+    sessionId: run.refId,
+    tableName: s!.tableName,
+    guests: s!.guests,
+    buffet: s!.kind === 'buffet',
+    tag: s!.visitId === null ? null : { visitId: Number(s!.visitId), code: s!.code! },
+  };
+}
+
+const ClearInput = z.object({
+  clientKey: z.uuid('缺少有效的操作编号，请重新清台'),
+  /** 确认时看到的那次开台（选桌页的 sessionId）：清的是它，桌上换了一拨客人的拒绝（#634 审查 P1） */
+  sessionId: z.number('请刷新选桌页后再清台').int().positive('请刷新选桌页后再清台'),
+});
+
+/**
+ * 选桌页清台（MU21）：撤掉这张桌开着的手牌开台（桌台账单是空的，菜在手牌上）。服务员凭点单密码（路由里核对）。
+ * 同一个编号原样重提拿回原结果。自助桌的清台照旧在收银桌台页（没上的菜要先处理，buffet-tables.ts）
+ */
+export async function tabletClearTable(deps: Deps, tableId: number, raw: unknown, ctx: OpContext, authorize: () => Promise<Actor>): Promise<{ tableName: string }> {
+  const { clientKey: key, sessionId } = parse(ClearInput, raw);
+  const requestHash = hashRequest({ action: 'tablet_clear', tableId, sessionId });
+  const run = await runIdempotent(deps, { key, opType: 'table_state', requestHash }, async (tx) => {
+    await setTxTimeouts(tx);
+    const at = ctx.at ?? new Date();
+    // 点单密码只在第一次核对：同一编号原样重提先查回（runIdempotent），不再核对会变的东西（改了密码也拿回原结果）
+    const waiter = await authorize();
+    const t = await lockTableForOpen(tx, tableId);
+    // 只清确认时看到的那一次开台：别的平板刚清了、又给下一拨客人开了，不能把新开的清掉
+    const [s] = await tx<{ id: number; sessionNo: string; billId: number; tableId: number; status: string; kind: string }[]>`
+      SELECT id, session_no, bill_id, table_id, status, kind FROM table_sessions WHERE id = ${sessionId} AND store_id = ${currentStoreId()} FOR UPDATE`;
+    if (!s || Number(s.tableId) !== t.id || s.kind !== 'tag') throw conflict('TABLE_NOT_DINING', `桌「${t.name}」没有这次平板手牌开的台，请刷新选桌页；自助桌、收银开的台在收银桌台页清台`);
+    if (s.status !== 'open') throw conflict('TABLE_CHANGED', `桌「${t.name}」的这拨客人已经清台了，请刷新选桌页`);
+    const [bill] = await tx<{ lineCount: number }[]>`SELECT line_count FROM bills WHERE id = ${s.billId} FOR UPDATE`;
+    if (bill!.lineCount > 0) throw conflict('BILL_UNSETTLED', `桌「${t.name}」的桌台账单上有消费，请到收银台处理`);
+    await tx`UPDATE bills SET status = 'cancelled', closed_at = ${at} WHERE id = ${s.billId}`;
+    await tx`UPDATE table_sessions SET status = 'cancelled', closed_at = ${at}, closed_by = ${waiter.id}, close_reason = '平板清台' WHERE id = ${s.id}`;
+    await saveKey(tx, key, 'table_state', requestHash, Number(s.id), waiter.id);
+    await writeAudit(tx, {
+      staffId: waiter.id,
+      action: 'table_cancel',
+      targetType: 'table_session',
+      targetId: Number(s.id),
+      detail: { sessionNo: s.sessionNo, reason: '平板清台', table: t.name, tablet: true },
+      ip: ctx.ip,
+      businessDate: await businessDate(tx, deps, at),
+    });
+    return Number(s.id);
+  });
+  const [r] = await deps.sql<{ tableName: string }[]>`SELECT d.name AS table_name FROM table_sessions s JOIN dining_tables d ON d.id = s.table_id WHERE s.id = ${run.refId}`;
+  return { tableName: r!.tableName };
+}
+
+const EditInput = z
+  .object({
+    clientKey: z.uuid('缺少有效的操作编号，请重新改'),
+    /** 改的是确认时看到的那次开台（换了一拨客人的拒绝） */
+    sessionId: z.number('请刷新选桌页后再改').int().positive('请刷新选桌页后再改'),
+    guests: z.number('人数是整数').int('人数是整数').min(1, '人数至少 1 位').max(EMENU_MAX_GUESTS, `人数最多 ${EMENU_MAX_GUESTS} 位`).optional(),
+    /** 换手牌（下第一单之前，MU20）：欢迎页那样核对过的手牌 */
+    visitId: z.number().int().positive().optional(),
+    tagCode: z.string().trim().max(16).optional(),
+  })
+  .refine((v) => v.guests !== undefined || v.visitId !== undefined, '要改人数或手牌')
+  .refine((v) => (v.visitId === undefined) === (v.tagCode === undefined), '换手牌要带手牌号');
+
+/**
+ * 选桌页改人数、换手牌（第 E3 批，MU20）：都在锁着的选桌页里、服务员点单密码（只在第一次核对，原样重提先查回）。
+ * 换手牌只在这次开台下第一单之前——下过单的菜已经记在原来那张手牌上。锁：编号 → 桌台 → 这次开台 →（换手牌）新手牌来访 FOR SHARE
+ */
+export async function tabletEditTable(
+  deps: Deps,
+  tableId: number,
+  raw: unknown,
+  ctx: OpContext,
+  authorize: () => Promise<Actor>,
+): Promise<{ tableName: string; guests: number; tag: { visitId: number; code: string } }> {
+  const input = parse(EditInput, raw);
+  const { clientKey: key, ...payload } = input;
+  const requestHash = hashRequest({ action: 'tablet_edit', tableId, ...payload });
+  const run = await runIdempotent(deps, { key, opType: 'table_state', requestHash }, async (tx) => {
+    await setTxTimeouts(tx);
+    const at = ctx.at ?? new Date();
+    const waiter = await authorize();
+    const t = await lockTableForOpen(tx, tableId);
+    const [s] = await tx<{ id: number; sessionNo: string; tableId: number; status: string; kind: string; guests: number; visitId: number; openedAt: string }[]>`
+      SELECT id, session_no, table_id, status, kind, guests, visit_id, opened_at FROM table_sessions WHERE id = ${input.sessionId} AND store_id = ${currentStoreId()} FOR UPDATE`;
+    if (!s || Number(s.tableId) !== t.id || s.kind !== 'tag') throw conflict('TABLE_NOT_DINING', `桌「${t.name}」没有这次平板手牌开的台，请刷新选桌页`);
+    if (s.status !== 'open') throw conflict('TABLE_CHANGED', `桌「${t.name}」的这拨客人已经清台了，请刷新选桌页`);
+    const patch: { guests?: number; visitId?: number; code?: string } = {};
+    if (input.guests !== undefined && input.guests !== s.guests) patch.guests = input.guests;
+    if (input.visitId !== undefined && input.visitId !== Number(s.visitId)) {
+      // 下第一单之前才能换：这次开台以后这张手牌在平板上下过单的，菜已经记在它上面。
+      // 先锁原来那张手牌的来访（平板带手牌下单也锁它）：正在下的第一单等它提交了再数，数得到（#643 审查 P1）
+      await tx`SELECT id FROM visits WHERE id = ${s.visitId} FOR UPDATE`;
+      const [cnt] = await tx<{ n: number }[]>`
+        SELECT count(*)::int AS n FROM emenu_orders WHERE visit_id = ${s.visitId} AND created_at >= ${s.openedAt}`;
+      const n = cnt?.n ?? 0;
+      if (n > 0) throw conflict('TAG_LOCKED', `桌「${t.name}」已经下过 ${n} 单，菜记在原来那张手牌上，不能换手牌：请清台后用新手牌重新开台`);
+      const [v] = await tx<{ status: string; code: string }[]>`
+        SELECT v.status, h.code FROM visits v JOIN hand_tags h ON h.id = v.tag_id WHERE v.id = ${input.visitId} AND v.store_id = ${currentStoreId()} FOR SHARE OF v`;
+      if (!v || v.status !== 'open') throw notFound(`手牌 ${normalizeTagCode(input.tagCode!)} 现在没有在店客人，请核对牌号`);
+      if (v.code !== normalizeTagCode(input.tagCode!)) throw conflict('TAG_CHANGED', '这位客人刚换了手牌，请重新输入手牌');
+      patch.visitId = input.visitId;
+      patch.code = v.code;
+    }
+    if (patch.guests === undefined && patch.visitId === undefined) throw conflict('NOTHING_CHANGED', '人数、手牌都没变');
+    await tx`
+      UPDATE table_sessions
+         SET guests = ${patch.guests ?? s.guests},
+             visit_id = ${patch.visitId ?? s.visitId},
+             guest_label = CASE WHEN ${patch.code ?? null}::text IS NULL THEN guest_label ELSE '手牌 ' || ${patch.code ?? ''} END
+       WHERE id = ${s.id}`.catch((e: unknown) => {
+      if (isUniqueViolation(e, 'table_sessions_open_tag_uq')) throw conflict('TAG_SEATED', `手牌 ${patch.code} 已经在别的桌开着台：请到那张桌接着点`);
+      throw e;
+    });
+    await saveKey(tx, key, 'table_state', requestHash, Number(s.id), waiter.id);
+    await writeAudit(tx, {
+      staffId: waiter.id,
+      action: 'table_update',
+      targetType: 'table_session',
+      targetId: Number(s.id),
+      detail: {
+        sessionNo: s.sessionNo,
+        table: t.name,
+        tablet: true,
+        ...(patch.guests !== undefined ? { guests: { from: s.guests, to: patch.guests } } : {}),
+        ...(patch.code ? { tag: { toVisit: patch.visitId, to: patch.code } } : {}),
+      },
+      ip: ctx.ip,
+      businessDate: await businessDate(tx, deps, at),
+    });
+    return Number(s.id);
+  });
+  const [r] = await deps.sql<{ tableName: string; guests: number; visitId: number; code: string }[]>`
+    SELECT d.name AS table_name, s.guests, s.visit_id, h.code
+      FROM table_sessions s JOIN dining_tables d ON d.id = s.table_id JOIN visits v ON v.id = s.visit_id JOIN hand_tags h ON h.id = v.tag_id
+     WHERE s.id = ${run.refId}`;
+  return { tableName: r!.tableName, guests: r!.guests, tag: { visitId: Number(r!.visitId), code: r!.code } };
+}

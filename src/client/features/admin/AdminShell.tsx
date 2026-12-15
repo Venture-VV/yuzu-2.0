@@ -35,6 +35,7 @@ import {
   ListChecks,
   Map as MapIcon,
   Megaphone,
+  MessagesSquare,
   PlugZap,
   Printer,
   Scale,
@@ -104,6 +105,7 @@ const ICONS: Record<AdminSection, LucideIcon> = {
   canteen: Soup,
   patrol: Footprints,
   techMobile: Smartphone,
+  csReviews: MessagesSquare,
   opening: ArchiveRestore,
   audit: ClipboardList,
 };

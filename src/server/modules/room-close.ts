@@ -20,6 +20,7 @@ import { currentStoreId } from '../lib/store-context';
 import { idParam, parse } from '../lib/validate';
 import { businessDate } from './frontdesk';
 import { actionResult, assertSessionsStayed, insertEvent, lockTablesOfSessions, markTablesDirty, runTableOp } from './tables-v8115';
+import { assertNotBuffet, type SessionKind } from './buffet-tables';
 
 /** 结单时开台上记的原因（park_reason 有值才算转挂账；结单不用写原因） */
 export const ROOM_CLOSE_REASON = '包房结单';
@@ -68,7 +69,7 @@ export async function closeRoomSession(deps: Deps, sessionId: number, raw: unkno
   const run = await runTableOp(deps, ctx, { key: clientKey, opType: 'table_state', requestHash: hashRequest({ action: 'room_close', sessionId }) }, async (tx, at) => {
     const s = await lockRoomSession(tx, sessionId);
     if (s.status !== 'open') throw conflict('TABLE_CLOSED', `开台 ${s.sessionNo} 已${s.status === 'settled' ? '结账' : '撤台'}，请刷新`);
-    if (s.kind === 'buffet') throw conflict('BUFFET_TABLE', `${s.sessionNo} 是自助桌，不用结单：吃完在桌台页点「清台」就行`);
+    assertNotBuffet([{ kind: s.kind as SessionKind, sessionNo: s.sessionNo }], '结单');
     if (s.roomTypeId === null) throw conflict('NOT_ROOM_TABLE', `桌台「${s.tableName}」不是包房（后台没挂房型），用完餐直接结账；低消没结清、之后跟进的用「转挂账」`);
     if (s.parkedAt) throw conflict('TABLE_PARKED', s.parkKind === 'close' ? `包房「${s.tableName}」已经结单了，请刷新` : '这桌已经转挂账了，账单到收银台结');
     const [sub] = await tx<{ id: number }[]>`SELECT id FROM table_sessions WHERE merged_into = ${s.id} AND status = 'open' LIMIT 1`;

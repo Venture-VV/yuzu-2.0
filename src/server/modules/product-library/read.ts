@@ -11,8 +11,7 @@ import {
   PRODUCT_ROOTS,
   PRODUCT_RULES,
   PRODUCT_SOURCE_LABELS,
-  TIER_SUFFIX,
-  tierSkuCode,
+  productCodeRows,
   type LibraryCategory,
   type LibraryProduct,
   type ProductChange,
@@ -70,6 +69,7 @@ export async function loadLibrary(db: Db): Promise<ProductLibrary> {
       spec: src?.spec ?? '',
       priceText: src?.priceText ?? '—',
       prices: src?.prices ?? [],
+      clock: src?.clock ?? null,
       active: !r.gone && (src?.active ?? false),
       gone: r.gone || !src,
       link: r.gone ? null : (src?.link ?? null),
@@ -226,13 +226,8 @@ export async function exportLibrary(db: Db): Promise<Buffer> {
     freezeRows: 1,
     rows: [
       head(['分档编码', 'SKU 编码', '名称', '档', '价格（元）', '状态']),
-      ...sorted
-        .filter((p) => p.skuCode !== null && p.prices.length > 0)
-        .flatMap((p) =>
-          p.prices.map((t) => ({
-            cells: [p.prices.length > 1 && t.tier in TIER_SUFFIX ? tierSkuCode(p.skuCode!, t.tier as keyof typeof TIER_SUFFIX) : p.skuCode!, p.skuCode!, p.name, t.label, t.cents / 100, status(p)],
-          })),
-        ),
+      // 双钟项目多出加单钟（半个项目）的 -4、-5（店主 2026-12-15）
+      ...sorted.flatMap((p) => productCodeRows(p).map((t) => ({ cells: [t.code, p.skuCode!, p.name, t.label, t.cents / 100, status(p)] }))),
     ],
   };
   return buildWorkbook([rules, cats, list, tiers]);

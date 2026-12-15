@@ -7,14 +7,14 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useQuery } from '@tanstack/react-query';
-import { EMENU_PIN_LENGTH } from '@shared/emenu';
+import { EMENU_MAX_GUESTS, EMENU_PIN_LENGTH } from '@shared/emenu';
 import { tableGroups, type TabletMenus, type TabletResume, type TabletTable, type TabletTables } from '@shared/emenu-menus';
-import { api, errorMessage } from '../../lib/api';
+import { api, errorMessage, isRejected } from '../../lib/api';
 import { useLivePoll } from '../../lib/livePoll';
-import { cn } from '../../lib/utils';
+import { cn, uuid } from '../../lib/utils';
 import { Dialog } from '../../components/Overlay';
 import { LoadFailed } from '../../components/LoadFailed';
-import { loadDesk, saveDesk } from './store';
+import { dropDeskOp, loadAnyDeskOp, loadDesk, loadDeskOp, saveDesk, saveDeskOp, type DeskOp } from './store';
 
 /** 选桌页多久没人动自动锁（MU9） */
 export const DESK_LOCK_MS = 60_000;
@@ -37,11 +37,22 @@ export interface DeskProps {
    * 点了一张桌：空桌交给客人（resume 为空）；用餐中的接着点——门店系统凭解锁时的点单密码给的这张桌的手牌（几张的点了哪一张）
    */
   onPick: (table: TabletTable, menuId: number, resume: DeskResume | null) => void;
+  /**
+   * 断网了、店里有自助位置（ZB21，第 E4 批）：选桌页取不到桌、核不了点单密码，锁着也能点「断网点餐」——
+   * 回到欢迎页只填桌号点自助桌，单存在平板上、网通了补发。连得上时不给
+   */
+  onOffline?: () => void;
+  /** 退出平板点餐（回门店系统、退出登录）：打开退出界面，照旧按住才离开 */
+  onExit: () => void;
+  /**
+   * 断网、补发、结果待确认的提示（客人页顶上那一条；选桌页盖在整页上面，这里再写一遍）：有 onOpen 的点开「结果待确认」处理
+   */
+  notice?: { text: string; onOpen?: () => void } | null;
 }
 
 export type DeskResume = { info: TabletResume; tag: TabletResume['tags'][number] | null };
 
-export function TableDesk({ locked, onLock, onMenu, onPick }: DeskProps) {
+export function TableDesk({ locked, onLock, onMenu, onPick, onOffline, onExit, notice }: DeskProps) {
   // 解锁时输的点单密码：只留在这一屏、锁了就清；接着点用餐中的桌时拿它换手牌（#615 安全审查 P1）
   const pin = useRef<string | null>(null);
   const lock = (on: boolean) => {
@@ -101,6 +112,9 @@ export function TableDesk({ locked, onLock, onMenu, onPick }: DeskProps) {
   if (locked || pin.current === null)
     return layer(
       <DeskLock
+        onOffline={onOffline}
+        onExit={onExit}
+        notice={notice}
         onUnlock={(p) => {
           pin.current = p;
           onLock(false);
@@ -110,6 +124,7 @@ export function TableDesk({ locked, onLock, onMenu, onPick }: DeskProps) {
 
   return layer(
     <div className="fixed inset-0 z-40 flex flex-col bg-paper text-ink" data-testid="emenu-desk">
+      {notice && <DeskNotice notice={notice} />}
       <div className="flex items-center gap-3 border-b border-black/10 px-5 py-3">
         <div className="min-w-0 flex-1">
           <div className="text-[18px] font-semibold">选桌</div>
@@ -122,6 +137,7 @@ export function TableDesk({ locked, onLock, onMenu, onPick }: DeskProps) {
             换菜单
           </button>
         )}
+        {onOffline && <OfflineEntry onClick={onOffline} />}
         <button type="button" className="tap relative min-h-11 rounded-lg bg-ink px-4 text-[14px] text-white" onClick={() => lock(true)} data-testid="emenu-desk-lock">
           锁屏
         </button>
@@ -149,8 +165,29 @@ export function TableDesk({ locked, onLock, onMenu, onPick }: DeskProps) {
 /** 平板页整页按设计稿等比缩放（stage.tsx），缩放的那一层里 fixed 不贴屏幕：这一屏挂到 body 上 */
 const layer = (node: ReactNode) => createPortal(node, document.body);
 
+/** 断网、补发、结果待确认（顶上一条）：能处理的点开「结果待确认」 */
+function DeskNotice({ notice }: { notice: NonNullable<DeskProps['notice']> }) {
+  const cls = 'w-full bg-clay px-5 py-2 text-center text-[14px] text-white';
+  return notice.onOpen ? (
+    <button type="button" className={`tap relative min-h-11 ${cls}`} onClick={notice.onOpen} data-testid="emenu-desk-notice">
+      {notice.text} · 点这里处理
+    </button>
+  ) : (
+    <p className={cls} role="status" data-testid="emenu-desk-notice">
+      {notice.text}
+    </p>
+  );
+}
+
+/** 断网点餐（ZB21）：只填桌号、只点自助桌 */
+const OfflineEntry = ({ onClick }: { onClick: () => void }) => (
+  <button type="button" className="tap relative min-h-11 rounded-lg border border-ember bg-ember-soft px-4 text-[14px]" onClick={onClick} data-testid="emenu-desk-offline">
+    断网点餐（只点自助桌）
+  </button>
+);
+
 /** 锁着：服务员输点单密码解锁（MU10；与下单同一套，输错照样记次数、锁定） */
-function DeskLock({ onUnlock }: { onUnlock: (pin: string) => void }) {
+function DeskLock({ onUnlock, onOffline, onExit, notice }: { onUnlock: (pin: string) => void; onOffline?: () => void; onExit: () => void; notice?: DeskProps['notice'] }) {
   const [pin, setPin] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -170,6 +207,12 @@ function DeskLock({ onUnlock }: { onUnlock: (pin: string) => void }) {
   };
   return (
     <div className="fixed inset-0 z-40 flex items-center justify-center bg-ink/90" data-testid="emenu-desk-locked">
+      {notice && (
+        <div className="absolute inset-x-0 top-0">
+          {/* 锁着时只写、不能点开（#646 安全审查 P1）：结果待确认里有完整手牌，要服务员解锁以后才处理 */}
+          <DeskNotice notice={notice.onOpen ? { text: `${notice.text} · 服务员解锁后处理` } : notice} />
+        </div>
+      )}
       <form
         className="w-[min(360px,90vw)] space-y-4 rounded-2xl bg-card p-6 text-ink"
         onSubmit={(e) => {
@@ -202,6 +245,15 @@ function DeskLock({ onUnlock }: { onUnlock: (pin: string) => void }) {
         )}
         <button type="submit" disabled={busy} className="tap relative min-h-12 w-full rounded-lg bg-ink text-[16px] text-white disabled:opacity-50" data-testid="emenu-desk-unlock">
           解锁
+        </button>
+        {onOffline && (
+          <div className="space-y-2 border-t border-black/10 pt-4">
+            <p className="text-[14px] text-clay">连不上门店系统：解不了锁。自助桌可以先断网点餐，单存在平板上，网通了自动补发。</p>
+            <OfflineEntry onClick={onOffline} />
+          </div>
+        )}
+        <button type="button" className="tap relative min-h-11 w-full rounded-lg text-[14px] text-ink-3" onClick={onExit} data-testid="emenu-desk-exit">
+          退出平板点餐
         </button>
       </form>
     </div>
@@ -272,9 +324,117 @@ function TablePicker({
   const active = group && groups.includes(group) ? group : '';
   const needle = typed.trim().toLowerCase();
   const shown = tables.filter((t) => (needle ? t.name.toLowerCase().includes(needle) : !active || t.group === active));
+  // 清台（第 E3 批第三步，MU21）：点「清台」以后再点平板手牌开的桌（用餐中、待清台）问一句、清掉
+  const [clearing, setClearing] = useState(false);
+  // 改人数、换手牌（第 E3 批，MU20）：服务员点单密码；发之前存好原请求（结果待确认），没回话原样重提
+  const [acting, setActing] = useState<{ table: TabletTable; mode: 'menu' | 'guests' | 'tag' } | null>(null);
+  const [value, setValue] = useState('');
+  const submitEdit = async () => {
+    if (!acting || busy) return;
+    const t = acting.table;
+    setBusy(true);
+    setError(null);
+    try {
+      let body: Record<string, unknown>;
+      if (acting.mode === 'guests') {
+        const guests = Number(value);
+        if (!Number.isInteger(guests) || guests < 1 || guests > EMENU_MAX_GUESTS) {
+          setError(`人数是 1 到 ${EMENU_MAX_GUESTS} 的整数`);
+          return;
+        }
+        body = { sessionId: t.sessionId, guests };
+      } else {
+        // 新手牌先像欢迎页那样核对（数字对得上的在店手牌）
+        const g = await api.get<{ visitId: number; tagCode: string }>(`/api/emenu/guest?tag=${encodeURIComponent(value.trim())}`);
+        body = { sessionId: t.sessionId, visitId: g.visitId, tagCode: g.tagCode };
+      }
+      // 还有一份没确认结果的修改（这张桌换了内容、或别的桌的）：先原样重提确认掉，不另起编号盖掉它（#643 审查 P1）
+      if (!(await settlePending('edit', 'edit', (p) => p.tableId === t.id && JSON.stringify(p.body) === JSON.stringify(body)))) return;
+      const saved = loadDeskOp('edit', t.id);
+      const op: DeskOp = saved && JSON.stringify(saved.body) === JSON.stringify(body) ? saved : { key: uuid(), tableId: t.id, body, at: Date.now() };
+      if (op !== saved && !saveDeskOp('edit', op)) {
+        setError('平板存不了待确认的修改记录，请检查平板的存储空间后再试');
+        return;
+      }
+      await api.post(`/api/emenu/tables/${t.id}/edit`, { clientKey: op.key, ...op.body, pin: pin() ?? '' });
+      dropDeskOp('edit');
+      setActing(null);
+      setValue('');
+    } catch (e) {
+      if (isRejected(e)) dropDeskOp('edit');
+      setError(isRejected(e) ? errorMessage(e) : '没连上门店系统，请再点一次「确定」');
+    } finally {
+      setBusy(false);
+      void q.refetch();
+    }
+  };
+  const [toClear, setToClear] = useState<{ table: TabletTable; key: string } | null>(null);
+  /**
+   * 换内容之前先把没确认结果的那一份原样重提（#643 审查 P1）：成了或明确拒绝才清掉、才往下走；
+   * 还是没回话就停在这里（不另起一个编号盖掉它）。返回 true 表示可以发新的
+   */
+  const settlePending = async (kind: 'edit' | 'clear', path: 'edit' | 'clear', same: (op: DeskOp) => boolean): Promise<boolean> => {
+    const pend = loadAnyDeskOp(kind);
+    if (!pend || same(pend)) return true;
+    try {
+      await api.post(`/api/emenu/tables/${pend.tableId}/${path}`, { clientKey: pend.key, ...pend.body, pin: pin() ?? '' });
+      dropDeskOp(kind);
+      setError(kind === 'edit' ? '上一次没回话的修改已经确认生效了，请看一眼再改' : '上一次没回话的清台已经确认了，请看一眼再清');
+      return false;
+    } catch (e) {
+      if (isRejected(e)) {
+        dropDeskOp(kind);
+        return true;
+      }
+      setError(kind === 'edit' ? '上一次的修改还没确认结果、门店系统没回话：请等网通了再点一次' : '上一次的清台还没确认结果、门店系统没回话：请等网通了再点一次');
+      return false;
+    } finally {
+      void q.refetch();
+    }
+  };
+  const clearOne = async () => {
+    if (!toClear || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      // 结果待确认（#634 审查 P1）：先把编号与这次开台存在平板上、读回核对，存不了不发；没回话再点一次原样重提
+      const op: DeskOp = { key: toClear.key, tableId: toClear.table.id, body: { sessionId: toClear.table.sessionId }, at: Date.now() };
+      // 别的桌、别的那次开台还有一份清台没确认：先把它确认掉（#643 审查 P1）
+      if (!(await settlePending('clear', 'clear', (p) => p.key === op.key))) return;
+      if (!saveDeskOp('clear', op)) {
+        setError('平板存不了待确认的清台记录，请检查平板的存储空间后再试');
+        return;
+      }
+      await api.post(`/api/emenu/tables/${toClear.table.id}/clear`, { clientKey: op.key, ...op.body, pin: pin() ?? '' });
+      dropDeskOp('clear');
+      setToClear(null);
+      setClearing(false);
+    } catch (e) {
+      setError(isRejected(e) ? errorMessage(e) : '没连上门店系统，请再点一次「清台」');
+      if (isRejected(e)) {
+        dropDeskOp('clear');
+        setToClear(null);
+      }
+    } finally {
+      setBusy(false);
+      void q.refetch();
+    }
+  };
   const pick = async (t: TabletTable) => {
-    if (t.state === 'cashier' || t.state === 'dirty' || busy) return;
+    if (busy) return;
+    if (clearing) {
+      if (!t.tablet || t.state === 'free') return;
+      // 这张桌、这次开台上一次清台没回话的：用同一个编号（门店系统拿回原结果）
+      const saved = loadDeskOp('clear', t.id);
+      return setToClear({ table: t, key: saved && saved.body.sessionId === t.sessionId ? saved.key : uuid() });
+    }
+    if (t.state === 'cashier' || t.state === 'dirty') return;
     if (t.state === 'free') return onPick(t, null);
+    // 平板手牌开的桌（MU20）：接着点、改人数、换手牌，先问做哪一样
+    if (t.tablet && !acting) return setActing({ table: t, mode: 'menu' });
+    return resume(t);
+  };
+  const resume = async (t: TabletTable) => {
     // 用餐中：凭解锁时的点单密码向门店系统要这张桌的手牌（列表只露末两位）
     setBusy(true);
     setError(null);
@@ -317,6 +477,15 @@ function TablePicker({
           aria-label="输桌号"
           data-testid="emenu-desk-search"
         />
+        <button
+          type="button"
+          aria-pressed={clearing}
+          className={cn('tap relative min-h-11 rounded-lg border px-4 text-[15px]', clearing ? 'border-clay bg-clay text-white' : 'border-black/15 bg-card')}
+          onClick={() => setClearing((c) => !c)}
+          data-testid="emenu-desk-clear-mode"
+        >
+          {clearing ? '点要清的桌（再点这里取消）' : '清台'}
+        </button>
       </div>
       {q.isError && !q.data && (
         <LoadFailed className="mx-5" title="桌台没取回来" onRetry={() => void q.refetch()} retrying={q.isFetching} testId="emenu-desk-tables-failed">
@@ -331,7 +500,7 @@ function TablePicker({
       <div className="grid min-h-0 flex-1 auto-rows-min grid-cols-3 gap-3 overflow-y-auto px-5 pb-5 sm:grid-cols-4 lg:grid-cols-6">
         {q.data && shown.length === 0 && <p className="col-span-full text-[15px] text-black/60">{tables.length === 0 ? '这份菜单所在的位置还没有桌：请在后台「餐饮 → 桌台」里建。' : '没有这张桌'}</p>}
         {shown.map((t) => {
-          const off = t.state === 'cashier' || t.state === 'dirty';
+          const off = clearing ? !(t.tablet && t.state !== 'free') : t.state === 'cashier' || t.state === 'dirty';
           return (
             <button
               key={t.id}
@@ -358,6 +527,98 @@ function TablePicker({
           );
         })}
       </div>
+      <Dialog
+        open={!!acting}
+        onClose={() => {
+          setActing(null);
+          setValue('');
+        }}
+        title={acting ? `桌 ${acting.table.name}${acting.mode === 'guests' ? '：改人数' : acting.mode === 'tag' ? '：换手牌' : ''}` : ''}
+        width="max-w-sm"
+        footer={
+          acting && acting.mode !== 'menu' ? (
+            <button
+              type="button"
+              disabled={busy}
+              className="tap relative min-h-12 w-full rounded-lg bg-ink text-[16px] text-white disabled:opacity-50"
+              onClick={() => void submitEdit()}
+              data-testid="emenu-desk-edit-ok"
+            >
+              确定
+            </button>
+          ) : undefined
+        }
+      >
+        {acting?.mode === 'menu' ? (
+          <div className="space-y-3">
+            {(
+              [
+                ['resume', '接着点'],
+                ['guests', '改人数'],
+                ['tag', '换手牌（下第一单前）'],
+              ] as const
+            ).map(([k, label]) => (
+              <button
+                key={k}
+                type="button"
+                className="tap relative min-h-12 w-full rounded-lg border border-black/15 text-[17px]"
+                onClick={() => {
+                  const t = acting.table;
+                  if (k === 'resume') {
+                    setActing(null);
+                    void resume(t);
+                  } else {
+                    setValue(k === 'guests' ? String(t.guests ?? '') : '');
+                    setActing({ table: t, mode: k });
+                  }
+                }}
+                data-testid={`emenu-desk-act-${k}`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        ) : acting ? (
+          <input
+            className="h-12 w-full rounded-lg border border-black/20 px-3 text-[18px]"
+            inputMode="numeric"
+            autoComplete="off"
+            maxLength={acting.mode === 'guests' ? 3 : 16}
+            value={value}
+            onChange={(e) => {
+              setValue(acting.mode === 'guests' ? e.target.value.replace(/\D/g, '') : e.target.value);
+              setError(null);
+            }}
+            aria-label={acting.mode === 'guests' ? '人数' : '新手牌号'}
+            placeholder={acting.mode === 'guests' ? '几位' : '新手牌号'}
+            data-testid="emenu-desk-edit-value"
+          />
+        ) : null}
+        {acting && error && (
+          <p className="mt-2 text-[14px] text-clay" role="alert">
+            {error}
+          </p>
+        )}
+      </Dialog>
+      <Dialog
+        open={!!toClear}
+        onClose={() => setToClear(null)}
+        title={toClear ? `清台：桌 ${toClear.table.name}` : ''}
+        width="max-w-sm"
+        footer={
+          <button
+            type="button"
+            disabled={busy}
+            className="tap relative min-h-12 w-full rounded-lg bg-clay text-[16px] text-white disabled:opacity-50"
+            onClick={() => void clearOne()}
+            data-testid="emenu-desk-clear-ok"
+          >
+            清台
+          </button>
+        }
+      >
+        <p className="text-[15px]">{toClear?.table.state === 'dirty' ? '客人已经结账离店。' : '客人还在店：清了以后这张桌空出来，客人的手牌照旧在、已点的菜照旧记在手牌上。'}</p>
+      </Dialog>
       <Dialog open={!!choosing} onClose={() => setChoosing(null)} title={choosing ? `桌 ${choosing.table.name}：给哪张手牌接着点？` : ''} width="max-w-sm">
         <div className="space-y-3">
           {choosing?.info.tags.map((tag) => (

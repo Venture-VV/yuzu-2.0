@@ -8,6 +8,7 @@ import { requireMe, toLogin } from '../../utils/guard';
 import { pageOfLink } from '../../utils/links';
 import { openPage } from '../../utils/nav';
 import { largeTextOn } from '../../utils/prefs';
+import { watchBuild } from '../../utils/version';
 
 interface Row {
   id: number;
@@ -22,6 +23,8 @@ const rowOf = (n: OaNotification): Row => ({ id: n.id, title: n.title, body: n.b
 
 /** 下拉刷新与往下翻页撞在一起时只认最新的 */
 let seq = 0;
+let pollTimer: number | null = null;
+let unwatchBuild: (() => void) | null = null;
 
 Page({
   data: {
@@ -35,13 +38,37 @@ Page({
     actionError: '',
   },
 
+  onLoad() {
+    unwatchBuild = watchBuild(() => {
+      if (this.data.state === 'ready') this.load(true);
+    });
+  },
+
   async onShow() {
     this.setData({ large: largeTextOn() });
     if (!(await requireMe())) return;
-    this.load();
+    this.load(false);
+    if (pollTimer === null) {
+      pollTimer = setInterval(() => this.load(true), 20000) as unknown as number;
+    }
   },
 
-  async load() {
+  onHide() {
+    this.stopPoll();
+  },
+
+  onUnload() {
+    this.stopPoll();
+    if (unwatchBuild) unwatchBuild();
+    unwatchBuild = null;
+  },
+
+  stopPoll() {
+    if (pollTimer !== null) clearInterval(pollTimer);
+    pollTimer = null;
+  },
+
+  async load(silent = false) {
     const mine = ++seq;
     try {
       const p = await call<NotificationPage>('GET', '/oa/notifications?status=all');
@@ -50,7 +77,9 @@ Page({
       this.setData({ rows, unread: p.unread, next: p.nextBefore, state: rows.length ? 'ready' : 'empty', error: '' });
     } catch (e) {
       if (isApiError(e) && e.status === 401) return toLogin();
-      this.setData({ state: isOffline(e) ? 'offline' : 'error', error: messageOf(e) });
+      if (!silent || this.data.state !== 'ready') {
+        this.setData({ state: isOffline(e) ? 'offline' : 'error', error: messageOf(e) });
+      }
     }
   },
 

@@ -3,7 +3,7 @@
 //    结账区写已外出锁牌、放在哪；中栏写「外出中 … 按 F2 解锁」；F2 → 回车解锁（AW7）。
 // ② 同行两张（勾上另一张）、不收预付：F2 那一问选「不收预付，只锁牌」，两张一起锁（AW6，「几人一起外出」并进 F2）。
 // ③ 第二版（AW8–AW11，docs/CASHIER_REVAMP.md 第 17 节）：交班页列外出；左栏「外出」（和「风险」只开一个）；外出记录与导出；左栏点「回来」解锁。
-// ④ 第三版（AW12–AW16，第 18 节）：外出满 24 小时没回来——左栏写「外出满 24 小时 · 待处理」、三个按钮；锁单以后这一张不再标红；
+// ④ 第三版（AW12–AW16，第 18 节）：外出满 24 小时没回来——左栏写「在店满 24 小时 · 外出未归 · 待处理」（前台体验 11 起，原「外出满 24 小时 · 待处理」）、三个按钮；锁单以后这一张不再标红；
 //    结单打开手牌直接进收款，账单上写待处理。
 // ⑤ #537 验收（2026-12-14）的两个 P1：微信收的外出预付结账时自动抵、不要参考号；结完一单、下一张的核对还没回来就按 F12，
 //    不能按上一单的核对带出上一单的押金抵扣（拖住下一张的核对请求，去掉修复这一条会红）。
@@ -74,6 +74,17 @@ async function settle(page: Page, ids: number[]) {
 }
 
 /** 补录一位 hours 小时前进店的客人（店主能补录）：那段时间空着的牌才行，被占过的换下一张 */
+/**
+ * 页面上的时刻：和今天同一天（门店时区）只写「时:分」，不是同一天写「月/日 时:分」（`cashierDeskAway.ts` 的 `dayTime`）。
+ * 这里照同一条规矩给出该是哪一种写法。原来一律当跨天写：「下次提醒」是入场（25 小时前）+ 48 小时 = 23 小时后，
+ * 门店时间 0 点到 1 点之间跑就和今天同一天、不写日期，用例红（#639 的 CI 北京时间 0:53 跑到；外出刚锁上、跨过 0 点时同理）
+ */
+async function dayTimeRe(page: Page, atMs: number): Promise<string> {
+  const { timezone } = (await (await page.request.get('/api/auth/me')).json()) as { timezone: string };
+  const day = (ms: number) => new Intl.DateTimeFormat('en-CA', { timeZone: timezone }).format(ms);
+  return day(atMs) === day(Date.now()) ? String.raw`\d{2}:\d{2}` : String.raw`\d+\/\d+ \d{2}:\d{2}`;
+}
+
 async function checkinAgo(page: Page, hours: number, skip: string[]) {
   const board = (await (await page.request.get('/api/frontdesk/board')).json()) as {
     tags: { code: string; zone: string; kind: string; active: boolean; locked: boolean; serviceStatus: string; visit: unknown }[];
@@ -84,14 +95,15 @@ async function checkinAgo(page: Page, hours: number, skip: string[]) {
     .sort()
     .reverse();
   for (const code of free) {
+    const at = Date.now() - hours * 3_600_000;
     const res = await page.request.post('/api/frontdesk/checkins', {
       data: {
         clientKey: randomUUID(),
         guests: [{ tagCode: code, zone: 'male', guestLabel: 'E2E 外出满 24' }],
-        backfill: { slipNo: `E2E-AW12-${Date.now()}`, at: new Date(Date.now() - hours * 3_600_000).toISOString() },
+        backfill: { slipNo: `E2E-AW12-${Date.now()}`, at: new Date(at).toISOString() },
       },
     });
-    if (res.status() === 201) return { code, id: ((await res.json()) as { visits: { id: number }[] }).visits[0]!.id };
+    if (res.status() === 201) return { code, id: ((await res.json()) as { visits: { id: number }[] }).visits[0]!.id, at };
     expect(((await res.json()) as { error: { code: string } }).error.code).toBe('BACKFILL_TAG_BUSY');
   }
   throw new Error('没有那段时间空着的手牌');
@@ -273,6 +285,7 @@ test('第三版（AW12–AW16）：外出满 24 小时没回来——左栏写�
   await ensureShift(page);
   const a = await checkinAgo(page, 25, []);
   const b = await checkinAgo(page, 25, [a.code]);
+  const lockedAt = Date.now();
   for (const v of [a, b]) {
     const r = await page.request.post(`/api/frontdesk/visits/${v.id}/away-lock`, { data: { clientKey: randomUUID(), minutes: null, deposit: null, keepAt: '前台抽屉 7' } });
     expect(r.status(), await r.text()).toBe(200);
@@ -283,14 +296,18 @@ test('第三版（AW12–AW16）：外出满 24 小时没回来——左栏写�
     await expect(page.getByTestId('away-toggle')).toHaveAttribute('data-overdue', 'true');
     await page.getByTestId('away-toggle').click();
     const rowA = page.getByTestId(`away-row-${a.code}`);
-    await expect(page.getByTestId(`away-alert-${a.code}`)).toContainText('外出满 24 小时 · 待处理');
+    // 前台体验 11（店主 2026-12-15）：这条从入场算，改写「在店满 24 小时 · 外出未归 · 待处理」；同一行分开写外出从几点起、已外出多久，入场与在店多久，下次提醒
+    await expect(page.getByTestId(`away-alert-${a.code}`)).toContainText('在店满 24 小时 · 外出未归 · 待处理');
+    await expect(page.getByTestId(`away-times-${a.code}`)).toContainText(new RegExp(`外出 ${await dayTimeRe(page, lockedAt)} 起 · 已外出 \\d+分`));
+    await expect(page.getByTestId(`away-stay-${a.code}`)).toContainText(/入场 \d+\/\d+ \d{2}:\d{2} · 在店 25时\d{2}分（外出也算）/);
+    await expect(page.getByTestId(`away-rule-${a.code}`)).toContainText(new RegExp(`提醒：在店每满 24 小时还没回来提醒一次，下次 ${await dayTimeRe(page, a.at + 48 * 3_600_000)}（满 48 小时）`));
     // 店主三样都能做
     await expect(page.getByTestId(`away-dismiss-${a.code}`)).toBeVisible();
     await expect(page.getByTestId(`away-settle-${a.code}`)).toBeVisible();
 
     // 锁单：问一句、回车；这一张算处理了，不再标红、三个按钮收起；账单锁着（门票照常计时）
     await rowA.getByTestId(`away-lockbill-${a.code}`).click();
-    await expect(page.getByTestId('ask-panel')).toContainText(`手牌 ${a.code} 的客人外出满 24 小时还没回来：锁单？`);
+    await expect(page.getByTestId('ask-panel')).toContainText(`手牌 ${a.code} 的客人在店满 24 小时（从入场算）、外出还没回来：锁单？`);
     await page.keyboard.press('Enter');
     await expect(page.getByTestId(`away-ticket-${a.code}`)).toHaveCount(0);
     await expect(page.getByTestId(`away-alert-${a.code}`)).toHaveCount(0);
@@ -302,7 +319,12 @@ test('第三版（AW12–AW16）：外出满 24 小时没回来——左栏写�
     await page.getByTestId(`away-settle-${b.code}`).click();
     await expect(page.getByTestId('bill-tag')).toHaveText(b.code);
     await expect(page.getByTestId('pay-dock')).toBeVisible();
-    await expect(page.getByTestId('bill-away-ticket')).toContainText('外出满 24 小时 · 待处理');
+    await expect(page.getByTestId('bill-away-ticket')).toContainText('在店满 24 小时 · 外出未归 · 待处理');
+    // 详情抬头与左栏那一行同一套说法
+    await expect(page.getByTestId('bill-stay')).toContainText(/入场 \d+\/\d+ \d{2}:\d{2} · 在店 25时\d{2}分（外出也算）/);
+    await expect(page.getByTestId('bill-away-times')).toContainText(
+      new RegExp(`外出 ${await dayTimeRe(page, lockedAt)} 起 · 已外出 \\d+分 · 提醒：在店每满 24 小时还没回来提醒一次，下次 ${await dayTimeRe(page, a.at + 48 * 3_600_000)}（满 48 小时）`),
+    );
     await page.keyboard.press('Escape');
     await expect(page.getByTestId('pay-dock')).toHaveCount(0);
   } finally {

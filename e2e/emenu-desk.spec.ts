@@ -48,7 +48,6 @@ function syntheticMenu(): EmenuMenu {
       optionsEn: {},
       motion: false,
       requirePin: false,
-      tableDesk: true,
       textSize: 'design',
       periods: [...DEFAULT_EMENU_PERIODS],
       coverUrl: null,
@@ -88,6 +87,8 @@ const TABLES: TabletTables = {
     { id: 2, name: 'A2', group: 'A', state: 'dining', ...free, guests: 3, tags: ['··61'], since: new Date().toISOString(), orders: 1 },
     { id: 3, name: 'B1', group: 'B', state: 'cashier', ...free, guests: 2 },
     { id: 4, name: '8号', group: '其他', state: 'free', ...free },
+    { id: 5, name: 'A3', group: 'A', state: 'dirty', ...free, guests: 2, tags: ['··62'], tablet: true, sessionId: 55 },
+    { id: 6, name: 'A4', group: 'A', state: 'dining', ...free, guests: 2, tags: ['··63'], tablet: true, sessionId: 66, since: new Date().toISOString(), orders: 0 },
   ],
 };
 
@@ -98,6 +99,9 @@ test('平板开台：解锁、选菜单、选桌、交给客人、下单带着�
   const menuUrls: string[] = [];
   const orders: EmenuOrderBody[] = [];
   const pins: string[] = [];
+  const opens: Record<string, unknown>[] = [];
+  const clears: Record<string, unknown>[] = [];
+  const edits: Record<string, unknown>[] = [];
   try {
     await page.goto('/login');
     await page.fill('#username', 'linlan');
@@ -118,6 +122,20 @@ test('平板开台：解锁、选菜单、选桌、交给客人、下单带着�
         const pin = (request.postDataJSON() as { pin: string }).pin;
         pins.push(pin);
         return pin === PIN ? route.fulfill({ json: { ok: true, displayName: '服务员' } }) : route.fulfill({ status: 403, json: { error: { code: 'PIN_INVALID', message: '点单密码不正确' } } });
+      }
+      if (url.pathname === '/api/emenu/tables/1/open') {
+        opens.push(request.postDataJSON() as Record<string, unknown>);
+        return route.fulfill({ json: { sessionId: 99, tableName: 'A1', guests: 2, buffet: false, tag: { visitId: 1, code: 'A8060' } } });
+      }
+      if (url.pathname === '/api/emenu/tables/6/edit') {
+        edits.push(request.postDataJSON() as Record<string, unknown>);
+        // 第一次没回话（断网、超时）：平板要原样重提存着的那一份
+        if (edits.length === 1) return route.abort('connectionreset');
+        return route.fulfill({ json: { tableName: 'A4', guests: 4, tag: { visitId: 31, code: 'A8063' } } });
+      }
+      if (url.pathname === '/api/emenu/tables/5/clear') {
+        clears.push(request.postDataJSON() as Record<string, unknown>);
+        return route.fulfill({ json: { tableName: 'A3' } });
       }
       if (url.pathname === '/api/emenu/tables/2/resume') {
         pins.push((request.postDataJSON() as { pin: string }).pin);
@@ -183,6 +201,11 @@ test('平板开台：解锁、选菜单、选桌、交给客人、下单带着�
     await page.getByTestId('emenu-ask-go').click();
     await expect(page.getByTestId('emenu-header')).toBeVisible();
     expect(menuUrls.at(-1)).toBe('?menu=7');
+    // 门店系统核对通过的这一刻才开台（第 E3 批第三步，MU18）：带着选的菜单、手牌、人数
+    expect(opens).toHaveLength(1);
+    expect(opens[0]).toMatchObject({ menuId: 7, visitId: 1, tagCode: 'A8060', guests: 2 });
+    // 开成了：存在平板上的「待确认的开台」清掉（#634 审查 P1：发之前先存、没回话原样重提）
+    await expect.poll(() => page.evaluate(() => localStorage.getItem('yuzu.emenu.open.v1'))).toBeNull();
 
     // ⑤ 点一道、下单：单上带着菜单与交出去的时刻 → 回到选桌页（锁着）
     await page.getByTestId('emenu-add-1').first().click();
@@ -207,6 +230,46 @@ test('平板开台：解锁、选菜单、选桌、交给客人、下单带着�
     await page.getByTestId('emenu-confirm-go').click();
     await expect(page.getByTestId('emenu-success')).toBeVisible();
     expect(orders[1]).toMatchObject({ tableName: 'A2', visitId: 21, tagCode: 'A8061', guests: 3, menuId: 7 });
+
+    // ⑦ 清台（MU21）：待清台的 A3 平常点不了；点「清台」再点 A3、确认 → 带着点单密码清掉
+    await expect(page.getByTestId('emenu-desk-locked')).toBeVisible({ timeout: 10_000 });
+    await unlock();
+    await expect(page.getByTestId('emenu-desk-table-A3')).toBeDisabled();
+    await expect(page.getByTestId('emenu-desk-table-A3')).toContainText('待清台');
+    await page.getByTestId('emenu-desk-clear-mode').click();
+    await expect(page.getByTestId('emenu-desk-table-A1')).toBeDisabled();
+    await page.getByTestId('emenu-desk-table-A3').click();
+    await page.getByTestId('emenu-desk-clear-ok').click();
+    await expect.poll(() => clears.length).toBe(1);
+    // 清的是确认时看到的那次开台（#634 审查 P1）
+    expect(clears[0]).toMatchObject({ pin: PIN, sessionId: 55 });
+    // 回话处理完才清掉存着的（请求拦到了不等于平板已经收到回话）
+    await expect.poll(() => page.evaluate(() => localStorage.getItem('yuzu.emenu.clear.v1'))).toBeNull();
+    expect(String(clears[0]!.clientKey)).toMatch(/^[0-9a-f-]{36}$/);
+
+    // ⑧ 平板手牌开的桌（MU20）：点了先问接着点 / 改人数 / 换手牌；改人数带着这次开台与点单密码
+    await expect(page.getByTestId('emenu-desk-clear-mode')).toHaveAttribute('aria-pressed', 'false');
+    await page.getByTestId('emenu-desk-table-A4').click();
+    await expect(page.getByTestId('emenu-desk-act-resume')).toBeVisible();
+    await page.getByTestId('emenu-desk-act-guests').click();
+    await page.getByTestId('emenu-desk-edit-value').fill('4');
+    await page.getByTestId('emenu-desk-edit-ok').click();
+    await expect.poll(() => edits.length).toBe(1);
+    expect(edits[0]).toMatchObject({ sessionId: 66, guests: 4, pin: PIN });
+    // 没回话：存着的还在
+    await expect.poll(() => page.evaluate(() => localStorage.getItem('yuzu.emenu.edit.v1'))).not.toBeNull();
+    // #643 审查 P1：改成 5 再确定——先把没确认的「4 位」原样重提（同一个编号），确认了才停下让服务员看一眼
+    await page.getByTestId('emenu-desk-edit-value').fill('5');
+    await page.getByTestId('emenu-desk-edit-ok').click();
+    await expect.poll(() => edits.length).toBe(2);
+    expect(edits[1]).toMatchObject({ clientKey: edits[0]!.clientKey, guests: 4 });
+    await expect(page.getByRole('alert').filter({ hasText: '已经确认生效' }).first()).toBeVisible();
+    await expect.poll(() => page.evaluate(() => localStorage.getItem('yuzu.emenu.edit.v1'))).toBeNull();
+    // 再点一次才发「5 位」，新编号
+    await page.getByTestId('emenu-desk-edit-ok').click();
+    await expect.poll(() => edits.length).toBe(3);
+    expect(edits[2]).toMatchObject({ guests: 5 });
+    expect(edits[2]!.clientKey).not.toBe(edits[0]!.clientKey);
   } finally {
     await ctx.close();
   }

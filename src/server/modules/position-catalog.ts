@@ -80,7 +80,7 @@ export async function positionCatalog(db: Db): Promise<PositionCatalogView> {
   >`
     SELECT l.id, l.at, s.display_name AS staff_name, l.action, l.position_key, c.title AS position_title, l.detail
     FROM position_config_log l LEFT JOIN staff s ON s.id = l.staff_id LEFT JOIN position_catalog c ON c.key = l.position_key
-    ORDER BY l.id DESC LIMIT 100`;
+    ORDER BY l.id DESC LIMIT 200`;
   const [legacy] = await db<{ waiting: number; special: number }[]>`
     SELECT count(*) FILTER (WHERE needs_position)::int AS waiting,
            count(*) FILTER (WHERE role IN ('other_store', 'tablet', 'designer', 'room_terminal'))::int AS special

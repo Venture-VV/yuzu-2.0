@@ -185,9 +185,9 @@ async function loadItemOptions(db: Db): Promise<EmenuItemOption[]> {
 }
 
 /** 现在发布的版面里的卡片模板、菜的几种样子（8.1.2）与单独改过的页（8.4.x）：后台的版面预览照它画 */
-async function publishedCards(db: Db): Promise<Pick<EmenuAdmin, 'templates' | 'dishStates' | 'pages'>> {
+async function publishedCards(db: Db): Promise<Pick<EmenuAdmin, 'templates' | 'dishStates' | 'pages' | 'layouts'>> {
   const doc = (await readPublishedStudio(db, 'emenu'))?.doc;
-  return { templates: doc?.templates ?? null, dishStates: doc?.dishStates ?? null, pages: doc?.pages ?? null };
+  return { templates: doc?.templates ?? null, dishStates: doc?.dishStates ?? null, pages: doc?.pages ?? null, layouts: doc?.layouts ?? null };
 }
 
 export async function emenuAdmin(db: Db): Promise<EmenuAdmin> {
@@ -247,7 +247,6 @@ const RulesInput = z.object({
   optionsEn: z.record(z.string().max(EMENU_MAX_OPTION_LENGTH), z.string().trim().max(EMENU_MAX_OPTION_EN, `选项的英文最多 ${EMENU_MAX_OPTION_EN} 个字符`)),
   motion: z.boolean(),
   requirePin: z.boolean(),
-  tableDesk: z.boolean(),
   textSize: z.enum(['large', 'design'], '请选择平板上的字用哪一档'),
   // 早中晚三个时段（8.1.5，PP1）：按早、中、晚排，开始时间早 < 午 < 晚（首尾相接、盖满一天）
   periods: z

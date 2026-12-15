@@ -1,5 +1,5 @@
 // 房态新版 8.3.23 照旧版补的（docs/FRONTLINE_MERGE.md 第 3 节「房态」、docs/FRONTLINE_ROOMS.md 第 2.10 节）的纯逻辑：
-// 点单每样、整单写备注，派对房开单的人数，登记的开始时间，加钟换别的项目的档次与单价，点单记录里能撤的几行；
+// 点单每样、整单写备注，派对房开单的人数，登记的开始时间，点单记录里能撤的几行（加钟换别的项目 2026-12-15 起取消，档次与单价的用例随之删掉）；
 // 第二批：选项目时问不问档次与叫法（R-9），搜客人姓名（R-10），「去处理」认哪一笔、选中哪一间（R-12），地址上的筛选（R-13），右键改房态能改成什么（R-11）。
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { BookingDetail } from '../src/shared/bookings';
@@ -20,7 +20,6 @@ import {
   bookingProblem,
   cartText,
   canVoidOrder,
-  extendPrice,
   filtersFromUrl,
   filtersToUrl,
   hotelStateTargets,
@@ -108,41 +107,6 @@ describe('登记的开始时间', () => {
     expect(startedAtOf('at', 15, NOW)).toBe(new Date(NOW - 15 * 60_000).toISOString());
     expect(startedAtOf('now', 15, NOW)).toBeUndefined();
     expect(startedAtOf('later', 15, NOW)).toBeUndefined();
-  });
-});
-
-describe('加钟换别的项目：档次与单价（照旧版加钟框）', () => {
-  const three = item([
-    { tier: 'standard', price: 9800 },
-    { tier: 'professional', price: 12800 },
-    { tier: 'premium', price: 16800 },
-  ]);
-  it('价格跟技师等级走：按这位技师的等级取价，提交时不带档次', () => {
-    expect(extendPrice(three, tech('professional'), rules(true), null)).toEqual({ tier: 'professional', unit: 12800, sendTier: undefined });
-  });
-  it('不跟等级：用选的那一档，没选用第一档；提交时带档次', () => {
-    expect(extendPrice(three, tech('professional'), rules(false), 'premium')).toEqual({ tier: 'premium', unit: 16800, sendTier: 'premium' });
-    expect(extendPrice(three, tech('professional'), rules(false), null)).toEqual({ tier: 'standard', unit: 9800, sendTier: 'standard' });
-  });
-  it('只有一档的项目跟不跟等级都带这一档', () => {
-    const one = item([{ tier: 'standard', price: 9900 }]);
-    expect(extendPrice(one, tech('premium'), rules(true), null)).toEqual({ tier: 'standard', unit: 9900, sendTier: 'standard' });
-  });
-  it('技师的等级在价目表上没有这一档：单价为空（页面拦下）', () => {
-    const old = item([
-      { tier: 'standard', price: 9800 },
-      { tier: 'professional', price: 12800 },
-    ]);
-    expect(extendPrice(old, tech('premium'), rules(true), null).unit).toBeNull();
-  });
-  // 1205-10 原来按专业价（RD10）；店主 2026-12-06（1206-04，RE04）改为标准技师做不了只有专业、优选两档的项目
-  it('1206-04：标准技师加钟换成只有专业、优选两档的项目：没有这一档，单价为空（页面拦下）', () => {
-    const dual = item([
-      { tier: 'professional', price: 12800 },
-      { tier: 'premium', price: 16800 },
-    ]);
-    expect(extendPrice(dual, tech('standard'), rules(true), null)).toEqual({ tier: 'standard', unit: null, sendTier: undefined });
-    expect(extendPrice(dual, tech('professional'), rules(true), null)).toEqual({ tier: 'professional', unit: 12800, sendTier: undefined });
   });
 });
 

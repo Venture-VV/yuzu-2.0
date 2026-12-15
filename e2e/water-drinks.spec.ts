@@ -1,0 +1,156 @@
+// 水吧饮品弹窗浏览器验收（店主 2026-12-15，docs/WATER_DRINKS.md）：
+//   菜品管理「新增水吧饮品」→ 弹窗里没有加料、套餐，固定温度、糖度两栏 → 点常用的、手写带加价的、写错了离开这一栏才报
+//   → 存成两组必选的做法（第一个默认）、单位默认「杯」→ 编辑原来带规格、加料的饮品：规格留着、加料点「去掉」、糖度「不设」
+//   → 菜品表的行里不列做法、加料（在编辑里看）。
+// 依赖演示数据（仅独立演示库）；账号：店主 linlan，密码 yuzu2026。每次用不同的后缀建菜，结束时都删除；专用档口留着下次沿用。可重复执行。
+import { randomUUID } from 'node:crypto';
+import { expect, test, type Page } from '@playwright/test';
+import type { DiningAdmin } from '../src/shared/dining';
+import type { DishRow, DishSaveResult, DishesBoard } from '../src/shared/dishes';
+import { expectFits } from './fits';
+import { passPortal } from './portal';
+
+const PASSWORD = 'yuzu2026';
+const BAR = 'E2E 菜品 水吧';
+const RUN = Date.now().toString(36).slice(-5).toUpperCase();
+const NEW_DRINK = `杨枝甘露 ${RUN}`;
+const OLD_DRINK = `柠檬茶 ${RUN}`;
+const PEARL = `加珍珠 ${RUN}`;
+
+async function login(page: Page, username: string) {
+  await page.goto('/login');
+  await page.fill('#username', username);
+  await page.fill('#password', PASSWORD);
+  await page.getByRole('button', { name: '登录' }).click();
+  await passPortal(page);
+  await expect(page.getByRole('navigation', { name: /主导航|ERP 导航/ })).toBeVisible({ timeout: 30_000 });
+}
+
+async function getJson<T>(page: Page, url: string): Promise<T> {
+  const res = await page.request.get(url);
+  expect(res.ok(), `${url} → ${res.status()}`).toBe(true);
+  return (await res.json()) as T;
+}
+
+async function send<T = unknown>(page: Page, method: 'post' | 'put', url: string, data?: unknown): Promise<T> {
+  const res = await page.request[method](url, data === undefined ? {} : { data });
+  expect(res.ok(), `${url} → ${res.status()} ${await res.text()}`).toBe(true);
+  return (await res.json()) as T;
+}
+
+const dishes = async (page: Page) => (await getJson<DishesBoard>(page, '/api/dining/dishes')).dishes;
+const dishOf = async (page: Page, name: string) => (await dishes(page)).find((d) => d.name === name)!;
+
+test.describe('水吧饮品弹窗（店主 2026-12-15）', () => {
+  test('新增一杯：温度、糖度两栏 → 两组必选、第一个默认 → 编辑旧的：规格留着、加料去掉、糖度不设', async ({ page }, info) => {
+    test.skip(info.project.name !== '门店电脑', '会写数据的流程只在门店电脑这一组执行一次');
+    test.setTimeout(180_000);
+    await login(page, 'linlan');
+    const before = (await getJson<DiningAdmin>(page, '/api/admin/dining')).rules;
+    try {
+      // ① 准备：开着餐饮；专用的水吧档口；一杯带「规格」和加料的旧饮品用接口建
+      await send(page, 'put', '/api/admin/dining/rules', { enabled: true });
+      let admin = await getJson<DiningAdmin>(page, '/api/admin/dining');
+      const old = admin.stations.find((s) => s.name === BAR);
+      if (!old) admin = await send<DiningAdmin>(page, 'post', '/api/admin/dining/stations', { name: BAR });
+      else if (!old.active) admin = await send<DiningAdmin>(page, 'put', `/api/admin/dining/stations/${old.id}`, { name: BAR, sortOrder: old.sortOrder, active: true });
+      const bar = admin.stations.find((s) => s.name === BAR)!;
+      expect(bar.outlet).toBe('water');
+      const group = admin.rules.outletGroups.water[0]!;
+      const make = async (body: Record<string, unknown>) =>
+        (await send<DishSaveResult>(page, 'post', '/api/dining/dishes', { clientKey: randomUUID(), category: '', slot: `water:${group}`, stationId: bar.id, ...body })).dish;
+      const pearl = await make({ name: PEARL, prices: { standard: 200 } });
+      await make({
+        name: OLD_DRINK,
+        prices: { standard: 1600 },
+        methods: [
+          { name: '大杯', group: '规格', price: 300 },
+          { name: '中杯', group: '规格', price: 0 },
+        ],
+        methodGroups: [{ name: '规格', required: true }],
+        addons: [pearl.id],
+      });
+
+      await page.goto('/admin/dining/dishes');
+      await expect(page.getByTestId('dishes')).toBeVisible();
+      await page.getByTestId('dishes-search').fill(RUN);
+
+      // ② 新增水吧饮品：没有加料、套餐；温度手写（带加价），糖度点常用的
+      await page.getByTestId('dishes-new-water').click();
+      const editor = page.getByTestId('water-drink-editor');
+      await expect(editor).toBeVisible();
+      await expect(page.getByTestId('dish-addon-search')).toHaveCount(0);
+      await expect(page.getByTestId('dish-combo-search')).toHaveCount(0);
+      await expect(page.getByTestId('dish-unit')).toHaveValue('杯');
+      await page.getByTestId('dish-name').fill(NEW_DRINK);
+      await page.getByTestId('dish-station').selectOption({ label: BAR });
+      await page.getByTestId('dish-group').fill(group);
+      await page.getByTestId('dish-price-input').fill('22');
+      // 写错了：离开这一栏才报，改对了马上撤掉
+      await page.getByTestId('water-temp-input').fill('冷/冷');
+      await expect(page.getByText('温度里「冷」写了两次')).toHaveCount(0);
+      await page.getByTestId('water-temp-input').blur();
+      await expect(page.getByText('温度里「冷」写了两次')).toBeVisible();
+      await page.getByTestId('water-temp-input').fill('冷 / 热+2');
+      await expect(page.getByText('温度里「冷」写了两次')).toHaveCount(0);
+      await expect(page.getByTestId('water-temp-preview')).toContainText('冷默认');
+      await expect(page.getByTestId('water-temp-preview')).toContainText('热+¥2');
+      await page.getByTestId('water-sugar-preset-正常糖/少糖/少少糖/无糖（不推荐）').click();
+      await expect(page.getByTestId('water-sugar-preview')).toContainText('无糖（不推荐）');
+      await expectFits(page);
+      await page.getByTestId('dish-save').click();
+      await expect(page.getByText(`已新增「${NEW_DRINK}」`)).toBeVisible();
+      const created = await dishOf(page, NEW_DRINK);
+      expect(created).toMatchObject({ outlet: 'water', group, unit: '杯', active: true, addons: [], combo: [] });
+      expect(created.methodGroups).toEqual([
+        { name: '温度', required: true },
+        { name: '糖度', required: true },
+      ]);
+      expect(created.methodOptions).toEqual([
+        { name: '冷', group: '温度', price: 0 },
+        { name: '热', group: '温度', price: 200 },
+        { name: '正常糖', group: '糖度', price: 0 },
+        { name: '少糖', group: '糖度', price: 0 },
+        { name: '少少糖', group: '糖度', price: 0 },
+        { name: '无糖（不推荐）', group: '糖度', price: 0 },
+      ]);
+      // 菜品表的行里不列做法（在编辑里看）
+      await expect(page.getByTestId(`dish-row-${NEW_DRINK}`)).not.toContainText('正常糖');
+
+      // ③ 编辑旧饮品：原来的规格、加料列在「原来设的别的」；加料去掉，温度点「冰沙」，糖度不设
+      await page.getByTestId(`dish-edit-${OLD_DRINK}`).click();
+      await expect(editor).toBeVisible();
+      await expect(page.getByTestId('water-legacy-methods')).toContainText('大杯');
+      await expect(page.getByTestId('water-legacy-addons')).toContainText(PEARL);
+      await expect(page.getByTestId('water-temp-input')).toHaveValue('');
+      // 店里别的饮品用过的写法排在常用的前面
+      await expect(page.getByTestId('water-temp-preset-冷/热+2')).toBeVisible();
+      await page.getByTestId('water-legacy-addons-toggle').click();
+      await expect(page.getByTestId('water-legacy-addons-toggle')).toHaveText('留着');
+      await page.getByTestId('water-temp-preset-冰沙').click();
+      await page.getByTestId('water-sugar-none').click();
+      await expect(page.getByTestId('water-sugar-preview')).toContainText('不选糖度');
+      await expectFits(page);
+      await page.getByTestId('dish-save').click();
+      await expect(page.getByText(`「${OLD_DRINK}」已保存`)).toBeVisible();
+      const edited = await dishOf(page, OLD_DRINK);
+      expect(edited.addons).toEqual([]);
+      expect(edited.methodGroups).toEqual([
+        { name: '温度', required: true },
+        { name: '规格', required: true },
+      ]);
+      expect(edited.methodOptions).toEqual([
+        { name: '冰沙', group: '温度', price: 0 },
+        { name: '大杯', group: '规格', price: 300 },
+        { name: '中杯', group: '规格', price: 0 },
+      ]);
+    } finally {
+      // 收尾：这一次建的菜都删除；餐饮功能恢复成开始时的样子
+      for (const d of (await dishes(page)).filter((x: DishRow) => x.name.endsWith(RUN) && !x.deleted)) {
+        await page.request.post(`/api/dining/dishes/${d.id}/delete`, { data: { clientKey: randomUUID(), rev: d.rev } });
+      }
+      const res = await page.request.put('/api/admin/dining/rules', { data: { enabled: before.enabled } });
+      expect(res.ok(), await res.text()).toBe(true);
+    }
+  });
+});
