@@ -55,7 +55,9 @@ import {
   heldFor,
   isDual,
   isServiceRoom,
+  itemsForRoom,
   noHostText,
+  notFitText,
   priceFor,
   roomItemsFor,
   roomName,
@@ -149,6 +151,12 @@ export function useArrange(c: ArrangeCtx) {
   const items = useMemo(() => roomItemsFor(c.catalogItems, zone), [c.catalogItems, zone]);
   const item = order?.itemId ? (items.find((i) => i.id === order.itemId) ?? null) : null;
   const room = order?.roomKey ? (rooms.find((r) => r.key === order.roomKey) ?? null) : null;
+  /**
+   * 店主 2026-12-15 需求 4：先选了房间（点房间开单、同房加人、自己敲的房号）的，项目只列这间能做的；
+   * 自动排房推荐的房间不算（换了项目照旧重新排房）
+   */
+  const roomFirst = room && order && (order.join || !order.autoRoom) ? room : null;
+  const itemChoices = useMemo(() => itemsForRoom(items, roomFirst), [items, roomFirst]);
   /** 双价项目按选的那一档派技师（照柚子登记框：价格跟技师等级时只列这一档的技师） */
   const dualTier = dualTierOf(item, order?.tier ?? null);
   const queue = useMemo(() => rotationQueue(techs, item, rules, dualTier), [techs, item, rules, dualTier]);
@@ -339,7 +347,7 @@ export function useArrange(c: ArrangeCtx) {
         '是预约的客人到了，先在「预约」里点到店；不是的请换一间',
       );
     }
-    if (it && !fitsItem(it, typed)) return no(`「${it.name}」不在${roomName(typed)}做`, '这个项目配了能在哪些房间做（后台「价目与套餐 → 消费项目」）；换一间列出来的');
+    if (it && !fitsItem(it, typed)) return no(notFitText(it, typed), '换一间列出来的');
     const h = heldFor(waits, typed);
     if (h && h.visitId !== cur.guest.visitId) return no(`${roomName(typed)} 留给了排队等房的手牌 ${h.tagCode}`, '先给这位客人安排，或在页面上方「排队等房」里取消');
     if (!fitsParty(typed, party, capacityCheck)) return no(`已达房间人数上限：${roomName(typed)}核定 ${typed.capacity} 人`, '换一间');
@@ -349,6 +357,7 @@ export function useArrange(c: ArrangeCtx) {
   /** 敲了（对上了）一个项目：双价的先问专业价 / 资深价（照柚子登记框），还没定房间的接着问房间 */
   const pickItem = async (i: ServiceItem) => {
     if (!order) return no('先刷手牌，再敲项目', `「${i.name}」要先知道是哪位客人做`);
+    if (roomFirst && !fitsItem(i, roomFirst)) return no(notFitText(i, roomFirst), order.join ? '同房加人不换房：选这间能做的项目' : '选这间能做的项目，或按 Esc 退回去换房间');
     let tier: PriceTier | null = null;
     if (tierAsked(i, rules)) {
       tier = await askTier(kit, i, `手牌 ${order.guest.tagCode} · ${i.name}`);
@@ -818,6 +827,8 @@ export function useArrange(c: ArrangeCtx) {
     order,
     setOrder,
     item,
+    /** 这一单现在能选的项目（先选了房间的只列这间能做的，需求 4） */
+    itemChoices,
     op,
     /**
      * 「过夜」一行下面的留夜确认单（店主 2026-12-11）：这间房记过夜、选了过夜才有；photos 改的是这一单拍的那几张，
@@ -837,7 +848,7 @@ export function useArrange(c: ArrangeCtx) {
           auto: () => autoChoice(order),
           types: () => autoTypesBox(order),
           chooseRoom,
-          items,
+          items: itemChoices,
           rules,
           value: item ? { item, tier: order.tier } : null,
           // 同房加人的房间不换（一次几位的后几位、按 F8 进的那间）：做不了的项目置灰
