@@ -247,8 +247,8 @@ test('水吧饮品表：上传', async ({ step }) => {
   });
 });
 
-describe('店主自己的表与弹窗里就地改（SM43）', () => {
-  it('编码空着：按菜名对上现有的饮品（下架了的重新上架），不当新菜、不报重名；别的行按编码认走了的那道不算', async () => {
+test('店主自己的表与弹窗里就地改（SM43）', async ({ step }) => {
+  await step('编码空着：按菜名对上现有的饮品（下架了的重新上架），不当新菜、不报重名；别的行按编码认走了的那道不算', async () => {
     const { header, records } = await exported('?outlet=water');
     const codes = Object.fromEntries(records.map((r) => [r['菜品名称'], r['SKU编码']]));
     expect(codes['柠檬茶']).toMatch(/\S/);
@@ -278,7 +278,7 @@ describe('店主自己的表与弹窗里就地改（SM43）', () => {
     expect(names.filter((n) => n === '芒果冰沙')).toHaveLength(1);
   });
 
-  it('问题指着哪一格；弹窗里改了那一格、拿掉不要的行，重新核对就过，生效的是改过的', async () => {
+  await step('问题指着哪一格；弹窗里改了那一格、拿掉不要的行，重新核对就过，生效的是改过的', async () => {
     const { header, records } = await exported('?outlet=water');
     const rows = records.map((r) => ({ ...r }));
     rows.find((r) => r['菜品名称'] === '柠檬茶')!['档口1'] = '';
@@ -317,7 +317,7 @@ describe('店主自己的表与弹窗里就地改（SM43）', () => {
     expect((await dishOf('柠檬茶')).stationId).toBe(station['水吧台']);
   });
 
-  it('表里没有的饮品点「留着在售」：不停售；提交的和预览的不一样（没带上）整笔拒绝', async () => {
+  await step('表里没有的饮品点「留着在售」：不停售；提交的和预览的不一样（没带上）整笔拒绝', async () => {
     const { header, records } = await exported('?outlet=water');
     const mango = await dishOf('杨枝甘露');
     const file = sheetFile(
