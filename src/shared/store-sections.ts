@@ -20,8 +20,6 @@ export const SECTION_DEPARTMENTS: Record<DeptSection, readonly LinedDepartment[]
   dining: ['dining', 'kitchen'],
 };
 
-export const DEPT_SECTION_LABELS: Record<DeptSection, string> = { kangmei: '康美养生', leisure: '休闲娱乐', dining: '餐饮' };
-
 interface SectionStaff {
   role: string;
   position?: string | null;
