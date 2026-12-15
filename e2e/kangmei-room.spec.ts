@@ -11,6 +11,7 @@ import type { BoardTag } from '../src/shared/frontdesk';
 import type { RoomCenterBoard } from '../src/shared/room-center';
 import type { SpaceLedger } from '../src/shared/spaces';
 import { clickNav, navItem } from './nav';
+import { ensureDish } from './dish-fixture';
 import { afterPasswordChange, passPortal } from './portal';
 
 const PASSWORD = 'yuzu2026';
@@ -18,7 +19,7 @@ const ROOM = 'Q398';
 const ITEM = { name: 'E2E康美部开房足疗', category: 'E2E 康美部', price: 8800, durationMinutes: 60, technicianRequired: true };
 const TECH = { techNo: 'R98', name: 'E2E 康美部技师' };
 /** 名字里的「康美部柠檬」只对得上它 */
-const DRINK = { name: 'E2E康美部柠檬水', category: '手作饮料', price: 1600 };
+const DRINK = { name: 'E2E康美部柠檬水', category: '手作饮料', slot: 'water:手作饮料', price: 1600 };
 
 async function login(page: Page, username: string, password = PASSWORD) {
   await page.goto('/login');
@@ -71,7 +72,7 @@ async function prepare(owner: Page) {
   const clock = await getJson<{ technicians: { id: number; techNo: string; state: string }[] }>(owner, '/api/clockroom');
   const tech = clock.technicians.find((c) => c.techNo === TECH.techNo)!;
   if (tech.state !== 'on') await send(owner, 'post', `/api/clockroom/technicians/${tech.id}/state`, { action: 'sign_in' });
-  // 水吧饮品：挂到水吧档口（水吧的菜默认能在房间里点）
+  // 水吧饮品：在菜品管理里建成水吧档口的菜（水吧的菜默认能在房间里点）；旧接口 PUT /api/admin/dining/items 菜品 SKU 表 3e 删了
   let dining = await getJson<DiningAdmin>(owner, '/api/admin/dining');
   if (!dining.rules.enabled) await send(owner, 'put', '/api/admin/dining/rules', { enabled: true });
   let station = dining.stations.find((s) => s.name.includes('水吧'));
@@ -79,8 +80,7 @@ async function prepare(owner: Page) {
     dining = await send<DiningAdmin>(owner, 'post', '/api/admin/dining/stations', { name: '水吧' });
     station = dining.stations.find((s) => s.name === '水吧')!;
   }
-  const drinkId = await ensureItem(owner, DRINK);
-  await send(owner, 'put', '/api/admin/dining/items', { items: [{ id: drinkId, stationId: station.id }] });
+  const drinkId = await ensureDish(owner.request, { ...DRINK, stationId: station.id });
   await clearRoom(owner, spaceId);
   return { spaceId, itemId, techId: tech.id, drinkId };
 }
