@@ -36,10 +36,14 @@ export interface ImageImportHost {
   onPageHidden: () => void;
   /** 别的弹窗开着时拖图进来不理 */
   blocked: boolean;
+  /** 给某一份菜单选好了氛围大图（2026-12-16，docs/EMENU_STUDIO_1216.md 第 3 节） */
+  onCover?: (menuId: number, asset: StudioAssetView) => void;
 }
 
 export function useImageImport(h: ImageImportHost): {
   open: (replace?: string | null, file?: File | null) => void;
+  /** 打开「导入图片」给这份菜单选氛围大图（只选图） */
+  openCover: (menuId: number) => void;
   ops: ImageOps;
   /** 画布上这一页的编号：嵌在别的页里的图在这一页上看不到、点不到 */
   pageKey: string | null;
@@ -47,9 +51,10 @@ export function useImageImport(h: ImageImportHost): {
   drop: { onDragOver: (e: DragEvent) => void; onDrop: (e: DragEvent) => void };
 } {
   const { def, isEmenu, screen, latest, change, insert, onPlaced, flat, pageIndex, setPageIndex, pageNames, catalog } = h;
-  /** 换哪一张（空 = 新加）、拖到画布上的文件 */
-  const [job, setJob] = useState<{ replace: string | null; file: File | null } | null>(null);
+  /** 换哪一张（空 = 新加）、拖到画布上的文件；cover：给哪份菜单选氛围大图 */
+  const [job, setJob] = useState<{ replace: string | null; file: File | null; cover?: number } | null>(null);
   const open = useCallback((replace: string | null = null, file: File | null = null) => setJob({ replace, file }), []);
+  const openCover = useCallback((menuId: number) => setJob({ replace: null, file: null, cover: menuId }), []);
   const pageAt = flat[Math.min(Math.max(pageIndex, 0), Math.max(flat.length - 1, 0))];
   const pageKey = isEmenu && pageAt ? pageKeyOf(pageAt.category.id, pageAt.pageNo) : null;
   const catalogNames = useMemo(() => (catalog ? catalogPageNames(catalog) : null), [catalog]);
@@ -94,19 +99,21 @@ export function useImageImport(h: ImageImportHost): {
       return next;
     });
 
-  const menu = !job?.replace && isEmenu && screen === 'menu';
+  const menu = !job?.replace && job?.cover === undefined && isEmenu && screen === 'menu';
   const dialog = job && (
     <ImageImportDialog
       stage={def.size}
       page={menu && pageKey ? { label: pageNames[pageKey] ?? '这一页' } : null}
       menuLayers={menu}
-      replacing={!!job.replace}
+      replacing={!!job.replace || job.cover !== undefined}
+      cover={job.cover !== undefined}
       assets={h.assets}
       assetsLoading={h.assetsLoading}
       onUploaded={h.onUploaded}
       initialFile={job.file}
       onDone={(r) => {
-        if (job.replace) replace(job.replace, r.asset);
+        if (job.cover !== undefined) h.onCover?.(job.cover, r.asset);
+        else if (job.replace) replace(job.replace, r.asset);
         else place(r);
         setJob(null);
       }}
@@ -126,5 +133,5 @@ export function useImageImport(h: ImageImportHost): {
       open(null, file);
     },
   };
-  return { open, ops, pageKey, dialog, drop };
+  return { open, openCover, ops, pageKey, dialog, drop };
 }

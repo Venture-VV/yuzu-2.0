@@ -492,6 +492,8 @@ export async function emenuMenu(db: Db, deps: Deps, actor?: Actor, opts: { menuI
     },
     categories,
     studio: await studioPublishedRef(db, 'emenu'),
+    // 每份菜单的氛围大图（2026-12-16）：欢迎页按这一项取版面里这份菜单的图
+    menuId: menuId > 0 ? menuId : null,
     tables: await emenuTables(db),
     // 第 E3 批（MU10）：平板上的「这一餐」（两段之间算下一段）；服务员选的菜单不管这一餐了，选桌页提示重新选
     meal: (await tabletMeal(db, deps, now))?.key ?? null,
