@@ -149,15 +149,9 @@ async function pad(browser: Browser, baseURL: string | undefined) {
   return { ctx, page };
 }
 
+/** 工作台的预览：欢迎页与客人一样点一下进菜单（MU43 起不再填手牌、桌号、人数；样例客人 A8060、桌 A01） */
 async function enterMenu(page: Page) {
   await page.getByTestId('emenu-start').click();
-  for (const d of '8060') await page.getByTestId(`emenu-key-${d}`).click();
-  await page.getByTestId('emenu-field-table').click();
-  await page.getByTestId('emenu-key-clear').click();
-  for (const d of '01') await page.getByTestId(`emenu-key-${d}`).click();
-  await page.getByTestId('emenu-field-guests').click();
-  await page.getByTestId('emenu-key-2').click();
-  await page.getByTestId('emenu-ask-go').click();
   await expect(page.getByTestId('emenu-header')).toBeVisible();
 }
 

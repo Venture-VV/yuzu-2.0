@@ -241,7 +241,7 @@ export async function revokeRoom(deps: Deps, spaceId: number, raw: unknown, ctx:
       if (done) throw conflict('REVOKE_DONE', `${done.techNo} 号 ${done.techName}的钟（${done.sessionNo}）已经下钟，不能撤房；请退房`);
     }
     // 第 3 批 3b：在计费的房先撤销计费（起开费作废、写原因），再撤房；不然起开费还挂在手牌上
-    // 康美部有「房间调度」的也自己撤销计费（店主 2026-12-16「计费也给康美部」，docs/CRM_ROOM_FLOW.md 第 63 节）
+    // 康美部有「房间调度」的也自己撤销计费（店主 2026-12-16「计费也给康美部」，docs/CRM_ROOM_FLOW.md 第 64 节）
     if (await runningFeeRun(tx, spaceId)) throw conflict('FEE_RUNNING', `${x.label} 在计费：先撤销计费（起开费作废），再撤房`);
     const sessionIds = guests.flatMap((g) => g.sessions.map((s) => Number(s.id))).sort((a, b) => a - b);
     // 来访 → 账单 → 明细 → 技师队列 → 钟单（与钟房退钟同一个顺序）

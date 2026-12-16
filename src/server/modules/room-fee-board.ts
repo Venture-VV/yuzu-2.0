@@ -98,7 +98,7 @@ export function feeEventText(d: Record<string, unknown>): string | null {
 
 /**
  * 路由（房态中心 registerRoomCenterRoutes 里调）：与退房同一个权限（钟房派钟或房间调度，店主 2026-12-16「计费也给康美部」，
- * docs/CRM_ROOM_FLOW.md 第 63 节）、同一类操作编号（space_dispatch）。撤销超过 15 分钟照旧要值班经理（frontdesk.correct，在 revokeRoomFee 里拦）
+ * docs/CRM_ROOM_FLOW.md 第 64 节）、同一类操作编号（space_dispatch）。撤销超过 15 分钟照旧要值班经理（frontdesk.correct，在 revokeRoomFee 里拦）
  */
 export function registerRoomFeeRoutes(app: FastifyInstance, deps: Deps, h: { board: (req: { actor: Actor }) => Promise<unknown>; space: (req: { params: unknown }) => Promise<number> }) {
   const dispatch = guardAny('technician.dispatch', 'room.dispatch');
@@ -111,7 +111,7 @@ export function registerRoomFeeRoutes(app: FastifyInstance, deps: Deps, h: { boa
     return h.board(req);
   });
   // 3d-1 换付费人（FJ31、FJ32）：把已挂的房费从一位客人的账转到另一位（原条作废、新牌补挂），照旧只给钟房派钟——
-  // 店主 12-16 给康美部的是开始计费、撤销计费（第 63 节）；康美部看不到客人的账，换付费人给不给待确认（RF122）
+  // 店主 12-16 给康美部的是开始计费、撤销计费（第 64 节）；康美部看不到客人的账，换付费人给不给待确认（RF123）
   app.post('/api/room-center/rooms/:id/fee-payer', { preHandler: guard('technician.dispatch') }, async (req) => {
     await changeRoomFeePayer(deps, await h.space(req), req.body, ctxOf(req));
     return h.board(req);

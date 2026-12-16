@@ -41,7 +41,7 @@ export function orderOnlyCard(r: RoomCard): RoomCard {
 /**
  * 康美部的账户（福田店 FT-13）：只留房态、房态版本号与客人的手牌号——没有项目、技师、钟、金额、客人姓名、出单员、备注、预约、维修与打扫的说明；
  * 房内点单的单数与金额照给（店主 2026-11-26 定：康美部能看到）；能给房里的客人挂零售、杂项（店主 2026-11-27），结账照旧在前厅收银台。
- * `fee`：能开始、撤销计费的（有「房间调度」或「钟房派钟」）照给房费卡片（店主 2026-12-16「计费也给康美部」，docs/CRM_ROOM_FLOW.md 第 63 节）——
+ * `fee`：能开始、撤销计费的（有「房间调度」或「钟房派钟」）照给房费卡片（店主 2026-12-16「计费也给康美部」，docs/CRM_ROOM_FLOW.md 第 64 节）——
  * 在不在计费、开始计费多久、房费到这一刻多少、这一档到几点、只卖套餐的几档；只是房间的房费（退房预览里本来就给康美部看，第 60 节），不带客人的账
  */
 export function statusOnlyCard(r: RoomCard, fee = false): RoomCard {
@@ -86,10 +86,17 @@ export function statusOnlyCard(r: RoomCard, fee = false): RoomCard {
 const NO_SPEND = { amount: 0, count: 0, lastAt: null } as const;
 /**
  * 只为「项目安排」出单查手牌的（康美部，店主 2026-12-15「只开项目安排」）：留出单要的——姓名、性别（按入场的区，挑项目要）、登记在哪间、入场时刻；
- * 账单金额、这次的消费、会员档阶、电话、前台备注都不给（照 FT-13，康美部不看客人的金额与资料）
+ * 账单金额、这次的消费、会员档阶、电话、前台备注都不给（照 FT-13，康美部不看客人的金额与资料）。
+ * 上次安排项目写的备注（店主 2026-12-16）照给，是出单要看的；只是不写做的什么项目（FT-13 不看项目）
  */
 export function arrangeOnlyGuest(g: RoomGuestLookup): RoomGuestLookup {
-  return { ...g, memberGradeLabel: null, billAmount: 0, profile: { gender: g.profile.gender, phone: null, dining: { ...NO_SPEND }, massage: { ...NO_SPEND }, remark: '' } };
+  return {
+    ...g,
+    memberGradeLabel: null,
+    billAmount: 0,
+    profile: { gender: g.profile.gender, phone: null, dining: { ...NO_SPEND }, massage: { ...NO_SPEND }, remark: '' },
+    itemNotes: g.itemNotes.map((n) => ({ ...n, item: null })),
+  };
 }
 
 /**

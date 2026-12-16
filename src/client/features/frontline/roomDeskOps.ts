@@ -280,7 +280,7 @@ export function useRoomOps(c: RoomOpsCtx) {
   };
   /**
    * 撤房的按钮亮不亮：康美部的账户（FT-13）的卡片上没有开房时刻与钟（第 61 节），有客人的技师房就亮，
-   * 过没过时限、有没有钟下过到服务端再核对（拦下的说法不带技师与钟单号）；在计费的照样灰着（第 63 节起康美部的卡片上有计费）
+   * 过没过时限、有没有钟下过到服务端再核对（拦下的说法不带技师与钟单号）；在计费的照样灰着（第 64 节起康美部的卡片上有计费）
    */
   const canRevoke = (r: Room) => canTurnover && r.fee?.status !== 'running' && (c.board?.statusOnly ? r.kind === 'service' && r.status === 'in_use' && r.guests.length > 0 : revokeLeft(r) > 0);
   const needBill = () => {

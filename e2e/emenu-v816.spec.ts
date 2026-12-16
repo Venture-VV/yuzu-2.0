@@ -11,7 +11,7 @@
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import type { EmenuMenu } from '../src/shared/emenu';
 import { defaultStudioDoc, DocSchema, EMENU_HEADER_LAYOUT, findSlotDef, resolveSlot, slotDefault, slotSpot, type EmenuSlotMode, type StudioDoc, type StudioState } from '../src/shared/studio';
-import { enterPreview, enterViaDesk, fillWelcome, handTable, mockDesk } from './emenu-tablet';
+import { enterPreview, enterViaDesk, tapWelcome, handTable, mockDesk } from './emenu-tablet';
 import { passPortal } from './portal';
 
 const PASSWORD = 'yuzu2026';
@@ -165,7 +165,7 @@ test.describe('8.1.6 平板电子菜单与工作台的二次整改', () => {
       expect(Number(await page.locator('[data-emenu-stage]').getAttribute('data-bleed-x'))).toBeCloseTo(LEFT / SCALE, 0);
       // 起始页：点两边空出来的地方与点中间一样，开始点餐
       expect(await within(page, 8, 450, 'emenu-start')).toBe(true);
-      await fillWelcome(page);
+      await tapWelcome(page);
 
       // 菜单页：两边是底色，不露出相邻的页
       expect(await page.evaluate(() => !!document.elementFromPoint(8, 450)?.closest('[data-page]'))).toBe(false);
@@ -224,7 +224,7 @@ test.describe('8.1.6 平板电子菜单与工作台的二次整改', () => {
       await page.goto('/emenu');
       await handTable(page);
       await page.getByTestId('emenu-lang').click();
-      await fillWelcome(page);
+      await tapWelcome(page);
       await page.getByTestId('emenu-add-2').click();
       await page.getByTestId('emenu-order-open').click();
       await page.getByTestId('emenu-submit').click();

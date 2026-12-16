@@ -1,7 +1,7 @@
 // 康美养生改房态、维修、派清房员 / 查房员的页面权限（店主 2026-12-16「关于房间的行为都要拥有这些操作权限」，docs/CRM_ROOM_FLOW.md 第 61 节），不要数据库：
 // 技师房、床位认「客房打扫、维修」或「房间调度」其中一样；客房的改房态走客房自己的接口，照旧只认「客房打扫、维修」。
 // 连库的那一半在 tests/kangmei-room-dispatch.test.ts：最后一条服务端照样认，第二条去掉「房间调度」以后拒绝。
-// 同日「计费也给康美部」（第 63 节）：开始计费、撤销计费的按钮跟着页面上的「钟房派钟或房间调度」亮；连库的在 tests/room-fee-runs.test.ts。
+// 同日「计费也给康美部」（第 64 节）：开始计费、撤销计费的按钮跟着页面上的「钟房派钟或房间调度」亮；连库的在 tests/room-fee-runs.test.ts。
 import { describe, expect, it } from 'vitest';
 import type { Permission } from '../src/shared/permissions';
 import { canKeepRooms, FEE_WHY, feeActionsOf, KEEP_ROOMS_WHY } from '../src/client/features/frontline/roomDeskModel';
@@ -31,7 +31,7 @@ describe('康美养生改房态的权限', () => {
   });
 });
 
-describe('开始计费、撤销计费的按钮（第 63 节）', () => {
+describe('开始计费、撤销计费的按钮（第 64 节）', () => {
   const off = { fee: { status: 'off' as const, runId: null, startedAt: null, amount: 0, text: '', until: null, round: null, choices: [], startText: '起开 2 小时 ¥176', payerVisitId: null } };
   const running = { fee: { ...off.fee, status: 'running' as const, runId: 1, startedAt: '2026-12-16T10:00:00.000Z', amount: 17600, payerVisitId: 1 } };
   it('没有房费卡片的不列；未计费列开始计费、计费中列撤销计费，亮不亮跟着传进来的权限', () => {

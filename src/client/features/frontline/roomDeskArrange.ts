@@ -656,10 +656,14 @@ export function useArrange(c: ArrangeCtx) {
     const why = startProblem(v, tech);
     no(why ?? `开始时间：${ROOM_START_LABELS[v]}`, why ? '换一位空闲的技师，或按 F6 换开始时间' : '再按 F6 能改');
   };
-  /** F7 备注（8.3.23，照柚子旧版登记框的选填备注）：记在这次登记上，房间详情里写「备注：……」 */
+  /**
+   * F7 备注（8.3.23，照柚子旧版登记框的选填备注）：记在这次登记上，房间详情里写「备注：……」。
+   * 店主 2026-12-16：这次在店早先安排项目写过备注的，问的时候也写上最近那一条（「这一单」上面的「上次备注」列全部）
+   */
   const pickNote = async () => {
     if (!order) return;
-    const v = await askNote(kit, `备注 · 手牌 ${order.guest.tagCode}`, `例如客人的偏好${order.note ? `（现在：${order.note}）` : ''}`);
+    const last = order.guest.itemNotes?.[0];
+    const v = await askNote(kit, `备注 · 手牌 ${order.guest.tagCode}`, `例如客人的偏好${order.note ? `（现在：${order.note}）` : ''}${last ? `；上次备注：${last.note}（${last.room}）` : ''}`);
     if (v === null) return;
     setOrder((o) => (o ? { ...o, note: v } : o));
     no(v ? `备注：${v}` : '不写备注', '再按 F7 能改');
