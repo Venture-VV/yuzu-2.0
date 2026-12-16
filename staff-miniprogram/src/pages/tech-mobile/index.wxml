@@ -31,6 +31,15 @@
       </view>
     </view>
 
+    <!-- 5 分钟未接单超时自动倒牌提示 -->
+    <view wx:if="{{dispatchExpiredTip}}" class="notice error gate-card">
+      <view class="strong">派单已超时自动倒牌</view>
+      <view class="t-body dispatch-tip-body">{{dispatchExpiredTip}}</view>
+      <button class="btn secondary block gate-btn" hover-class="pressed" hover-stay-time="120" bindtap="onDismissDispatchExpiredTip">
+        我知道了
+      </button>
+    </view>
+
     <!-- 结果待确认：断网、超时、门店出错 5xx 或重启小程序后，保留原编号与原请求供原样重提 -->
     <view wx:for="{{pendingOps}}" wx:key="key" class="notice warn gate-card">
       <view>{{item.text}}</view>
@@ -357,7 +366,15 @@
                     手牌 {{item.tagCode}} · 实收 {{item.amountText}} · {{item.checkoutNo}}
                   </view>
                   <view class="t-caption faint item-line">{{item.formula}} · {{item.timeText}}</view>
-                  <view wx:if="{{item.callPending}}" class="t-caption warn-text item-line">扩钟提成待财务复核确认</view>
+                  <view wx:if="{{item.callBonusText}}" class="t-caption wood item-line">
+                    含扩钟提成 {{item.callBonusText}}
+                  </view>
+                  <view wx:if="{{item.callStatus === 'pending'}}" class="t-caption warn-text item-line">
+                    扩钟提成待确认（需在「技师管理 → 扩钟提成」页确认金额）
+                  </view>
+                  <view wx:elif="{{item.callStatus === 'confirmed'}}" class="t-caption ok-text item-line">
+                    扩钟提成已确认生效
+                  </view>
                   <view wx:if="{{home.settings.allowDispute}}" class="dispute-link-row">
                     <view
                       class="link t-caption"
@@ -450,6 +467,44 @@
           <view class="t-caption faint rule-line">安全边界：仅可操作本人单据，不可跨人查看、不可自行修改提成、不可发起加钟/退钟/改房态或收银结账。</view>
         </view>
       </view>
+    </view>
+  </view>
+
+  <!-- ══ 全屏占屏弹窗：开房派单 5 分钟接钟提醒（带手机震动，手动接钟取消弹窗） ══ -->
+  <view wx:if="{{activeDispatch}}" class="dispatch-overlay">
+    <view class="dispatch-modal" catchtap="noop">
+      <view class="dispatch-head">
+        <view class="dispatch-badge">新派单 · 请立即接钟</view>
+        <view wx:if="{{pendingDispatchCount > 1}}" class="t-caption num dispatch-more">共 {{pendingDispatchCount}} 笔待接</view>
+      </view>
+      <view class="dispatch-countdown-box">
+        <view class="dispatch-timer num">{{dispatchCountdownText}}</view>
+        <view class="t-caption danger-text strong">剩余接钟时间 · 满 5 分钟未接将自动倒牌至队尾</view>
+      </view>
+      <view class="dispatch-info-card">
+        <view class="t-title strong dispatch-room">{{activeDispatch.roomText}}</view>
+        <view class="t-title-s strong dispatch-item">{{activeDispatch.itemName}}</view>
+        <view class="t-body dispatch-meta">
+          {{activeDispatch.callTypeLabel}} · {{activeDispatch.clocks}} 钟（{{activeDispatch.minutes}} 分钟）
+        </view>
+        <view class="t-body muted dispatch-meta">
+          手牌 <text class="num strong">{{activeDispatch.tagCode}}</text> · 派单 <text class="num">{{activeDispatch.dispatchedAtText}}</text>
+        </view>
+        <view class="t-caption faint dispatch-meta num">单号：{{activeDispatch.sessionNo}}</view>
+      </view>
+      <view class="notice info dispatch-rule-note">
+        接钟后请于 10 分钟内到对应包房终端起钟；超过 10 分钟未起钟，钟房看板将自动标红并弹窗提醒。
+      </view>
+      <button
+        class="btn primary block dispatch-accept-btn"
+        hover-class="pressed"
+        hover-stay-time="120"
+        loading="{{acceptingDispatchId === activeDispatch.sessionId}}"
+        disabled="{{acceptingDispatchId !== 0}}"
+        bindtap="onAcceptDispatch"
+      >
+        {{acceptingDispatchId === activeDispatch.sessionId ? '正在接钟…' : '立即接钟'}}
+      </button>
     </view>
   </view>
 

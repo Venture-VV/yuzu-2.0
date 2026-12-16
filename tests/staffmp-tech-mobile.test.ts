@@ -7,9 +7,17 @@ import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { StaffMpMe } from '../src/shared/staffmp';
-import { TECH_MOBILE_DEVICE_HEADER, TECH_MOBILE_MODEL_HEADER, TECH_MOBILE_OS_HEADER, type TechMobileDashboard, type TechMobileRebindRow } from '../src/shared/tech-mobile';
+import {
+  TECH_MOBILE_DEVICE_HEADER,
+  TECH_MOBILE_MODEL_HEADER,
+  TECH_MOBILE_OS_HEADER,
+  type TechMobileDashboard,
+  type TechMobilePendingDispatch,
+  type TechMobileRebindRow,
+} from '../src/shared/tech-mobile';
 import { createStaff } from '../src/server/modules/staff';
 import { buildStaffMpApp } from '../src/server/modules/staffmp';
+import { sweepMobileDispatchTimeouts } from '../src/server/modules/clockroom-mobile-timeout';
 import { api, login, PASSWORD, setup, type TestContext } from './helpers';
 
 let ctx: TestContext;
@@ -137,5 +145,79 @@ describe('员工小程序端口 · 技师手机端入口与白名单隔离', () 
 
     // 旧手机令牌已被强制退出，再访问 401
     expect((await mpReq('GET', '/api/staffmp/tech-mobile/home', oldLogin.body.token, undefined, { key: DEV_OLD })).status).toBe(401);
+  });
+
+  it('经员工小程序端口完成开房派单 5 分钟占屏接钟与接单 10 分钟未起钟标红闭环', async () => {
+    const techStaffId = await createStaff(ctx.sql, { username: 'mp_tech3', displayName: '保健技师丙', role: 'clerk', position: 'wellness.staff', password: PASSWORD, mustChangePassword: false });
+    const DEV_3 = 'tm-mp-device-dispatch-0003';
+    // 新建空间、手牌与项目并关联技师丙
+    expect((await api(ctx.app, ctx.owner, 'POST', '/api/frontdesk/tags/batch', { prefix: 'T', from: 1, to: 10, width: 3, zone: 'female' })).status).toBe(200);
+    const spCsv = ['楼层,区域字母,编码,业态,容量(人),建议显示名,面积,编码图原始标注,备注', 'L3,S,S311,SPA,1,小程序SPA房,,合成 S311,'].join('\r\n');
+    const imp = await api(ctx.app, ctx.owner, 'POST', '/api/admin/spaces/imports', {
+      kind: 'spaces',
+      fileName: 'mp-spaces.csv',
+      csv: spCsv,
+      encoding: 'UTF-8',
+      clientKey: randomUUID(),
+    });
+    expect(imp.status, JSON.stringify(imp.body)).toBe(201);
+    const ledger = (await api(ctx.app, ctx.owner, 'GET', '/api/admin/spaces')).body as { spaces: { id: number; code: string }[] };
+    const spaceId = ledger.spaces.find((s) => s.code === 'S311')!.id;
+    const itemRes = await api(ctx.app, ctx.owner, 'POST', '/api/items', { technicianRequired: true, name: '舒缓推拿', category: 'SPA身体', durationMinutes: 60, price: 26800 });
+    const itemId = itemRes.body.items.find((i: { name: string }) => i.name === '舒缓推拿').id as number;
+    const tRes = await api(ctx.app, ctx.owner, 'POST', '/api/admin/technicians', { techNo: '89', name: '保健技师丙', gender: 'female', grade: 'professional', kind: 'SPA' });
+    const techId = tRes.body.technicians.find((t: { techNo: string }) => t.techNo === '89').id as number;
+    expect((await api(ctx.app, ctx.owner, 'PUT', `/api/admin/tech-mobile/links/${techId}`, { staffId: techStaffId })).status).toBe(200);
+    expect((await api(ctx.app, ctx.clerk, 'POST', `/api/clockroom/technicians/${techId}/state`, { action: 'sign_in' })).status).toBe(200);
+    // 开启开房派单 5 分钟占屏接钟开关
+    expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/tech-mobile/settings', { enabled: true, dispatchAcceptEnabled: true })).status).toBe(200);
+
+    // 技师在员工小程序登录并绑定本机
+    const tLogin = await mpReq<{ token: string }>('POST', '/api/staffmp/auth/login', null, { username: 'mp_tech3', password: PASSWORD });
+    expect((await mpReq('POST', '/api/staffmp/tech-mobile/device/bind', tLogin.body.token, {}, { key: DEV_3, model: 'iPhone 15', os: 'iOS 18' })).status).toBe(200);
+
+    // 康美部在 MP301 开房点钟派单给 89 号
+    const ci = await api(ctx.app, ctx.clerk, 'POST', '/api/frontdesk/checkins', { clientKey: randomUUID(), guests: [{ tagCode: 'T001', zone: 'female' }] });
+    expect(ci.status).toBe(201);
+    const reg = await api(ctx.app, ctx.clerk, 'POST', `/api/room-center/rooms/${spaceId}/register`, {
+      clientKey: randomUUID(),
+      itemId,
+      quantity: 1,
+      callType: 'designated',
+      sellerNo: 'clerk',
+      note: '',
+      start: 'later',
+      expectedTotal: 26800,
+      tagCode: 'T001',
+      technicianId: techId,
+    });
+    expect(reg.status, JSON.stringify(reg.body)).toBe(200);
+
+    // 员工小程序端口白名单放行：/api/staffmp/tech-mobile/dispatches/pending 可查到待接钟派单
+    const pending = await mpReq<{ serverTime: string; dispatches: TechMobilePendingDispatch[] }>('GET', '/api/staffmp/tech-mobile/dispatches/pending', tLogin.body.token, undefined, { key: DEV_3 });
+    expect(pending.status, JSON.stringify(pending.body)).toBe(200);
+    expect(pending.body.dispatches).toHaveLength(1);
+    const sid = pending.body.dispatches[0]!.sessionId;
+
+    // 直接打内部路径仍 404
+    expect((await mpReq('GET', '/api/tech-mobile/dispatches/pending', tLogin.body.token, undefined, { key: DEV_3 })).status).toBe(404);
+
+    // 技师经员工小程序端口点击「立即接钟」（幂等重提同样成功）
+    const acceptKey = randomUUID();
+    const acc1 = await mpReq<{ sessionId: number; startDeadline: string }>('POST', `/api/staffmp/tech-mobile/dispatches/${sid}/accept`, tLogin.body.token, { clientKey: acceptKey }, { key: DEV_3 });
+    expect(acc1.status, JSON.stringify(acc1.body)).toBe(200);
+    const acc2 = await mpReq<{ sessionId: number; startDeadline: string }>('POST', `/api/staffmp/tech-mobile/dispatches/${sid}/accept`, tLogin.body.token, { clientKey: acceptKey }, { key: DEV_3 });
+    expect(acc2.status).toBe(200);
+
+    // 接钟后待接单列表清空
+    const afterAccept = await mpReq<{ dispatches: TechMobilePendingDispatch[] }>('GET', '/api/staffmp/tech-mobile/dispatches/pending', tLogin.body.token, undefined, { key: DEV_3 });
+    expect(afterAccept.body.dispatches).toHaveLength(0);
+
+    // 接单后 10 分钟未在对应终端起钟 → 扫检标红并出右上角提醒
+    const after10m = new Date(Date.parse(acc1.body.startDeadline) + 5_000);
+    const sw = await sweepMobileDispatchTimeouts({ sql: ctx.sql, config: ctx.config }, after10m);
+    expect(sw.startOverdue).toBe(1);
+    const board = (await api(ctx.app, ctx.clerk, 'GET', '/api/clockroom')).body as { startOverdueAlerts?: { sessionId: number }[] };
+    expect(board.startOverdueAlerts?.some((a) => a.sessionId === sid)).toBe(true);
   });
 });
