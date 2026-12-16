@@ -14,6 +14,7 @@ import { DataTable, type DataColumn } from '../../components/DataTable';
 import { Button, Card, SectionTitle } from '../../components/ui';
 import { FeeConvertDialog } from './RoomFeeConvertDialog';
 import { FeePlanDialog } from './RoomFeePlanDialog';
+import { FeeTryDialog } from './RoomFeeTryDialog';
 import { feeCell, priceRows, type PriceRow } from './roomFeePlanDraft';
 
 const KEY = ['admin', 'room-categories'] as const;
@@ -25,6 +26,7 @@ export function RoomPriceOverviewCard() {
   const q = useQuery({ queryKey: KEY, queryFn: () => api.get<RoomCategoriesAdmin>('/api/admin/room-categories') });
   const [editing, setEditing] = useState<number | null>(null);
   const [converting, setConverting] = useState(false);
+  const [trying, setTrying] = useState(false);
   const rows = useMemo(() => (q.data ? priceRows(q.data) : undefined), [q.data]);
   const plans = useMemo(() => new Map<number, RoomFeePlanView>((q.data?.feePlans ?? []).map((p) => [p.categoryId, p])), [q.data]);
   const unpriced = (rows ?? []).filter((r) => !plans.has(r.category.id));
@@ -82,10 +84,13 @@ export function RoomPriceOverviewCard() {
           <Button size="sm" variant="secondary" onClick={() => setConverting(true)} disabled={!q.data} data-testid="room-price-convert">
             从旧设置换算
           </Button>
+          <Button size="sm" variant="secondary" onClick={() => setTrying(true)} disabled={!rows} data-testid="room-price-try">
+            试算房费
+          </Button>
         </div>
       </div>
       <p className="text-[13px] text-ink-2">
-        每个房型怎么收房费。先在这里配好、核对；结账暂时照旧，门店打开「新房费计价」以后按这里收。原来在价目表、房态规则、客房房型里配的房价，点「从旧设置换算」一次换过来。
+        每个房型怎么收房费。先在这里配好、点「试算房费」核对；结账暂时照旧，门店打开「新房费计价」以后按这里收。原来在价目表、房态规则、客房房型里配的房价，点「从旧设置换算」一次换过来。
       </p>
       {unpriced.length > 0 && (
         <p className="text-[13px] font-semibold text-clay" data-testid="room-price-unpriced">
@@ -105,6 +110,7 @@ export function RoomPriceOverviewCard() {
         testId="room-price-table"
         tableClassName="min-w-[760px]"
       />
+      {trying && rows && <FeeTryDialog categories={rows.map((r) => r.category)} plans={plans} onClose={() => setTrying(false)} />}
       {converting && <FeeConvertDialog onClose={() => setConverting(false)} onSaved={(next) => qc.setQueryData(KEY, next)} />}
       {target && <FeePlanDialog category={target} plan={plans.get(target.id) ?? null} onClose={() => setEditing(null)} onSaved={(next) => qc.setQueryData(KEY, next)} />}
     </Card>
