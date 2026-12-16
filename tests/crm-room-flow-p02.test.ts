@@ -13,6 +13,7 @@ import type { RoomCenterBoard, RoomCheckoutPreview, RoomGuestLookup, RoomHistory
 import type { RoomCenterRules } from '../src/shared/room-center-rules';
 import type { SpaceLedger } from '../src/shared/spaces';
 import { sweepAutoDirty } from '../src/server/modules/room-center-auto';
+import { pinBusinessDayAwayFromNow } from './business-day-pin';
 import { api, login, PASSWORD, setup, type TestContext } from './helpers';
 
 let ctx: TestContext;
@@ -76,6 +77,8 @@ const regCount = async () => Number((await ctx.sql<{ n: number }[]>`SELECT count
 
 beforeAll(async () => {
   ctx = await setup();
+  // 技师在这里上牌一次（按营业日记），后面的用例要空闲技师：切换点挪开，跑完整个文件也不跨营业日
+  await pinBusinessDayAwayFromNow(ctx);
   for (const [kind, csv] of [
     ['zones', ZONES_CSV],
     ['spaces', SPACES_CSV],

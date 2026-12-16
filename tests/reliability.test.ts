@@ -184,6 +184,8 @@ describe('清单里的触发条件（该命中的命中，不该命中的不命�
     ['R40', 'e2e/room-center.spec.ts', "  await page.goto('/api/business-day');", true],
     ['R40', 'tests/platform-redemptions.test.ts', '  expect(r).toMatchObject({ businessDate: today });', true],
     ['R40', 'tests/mp-recharge-quota.test.ts', '  const today = await mpToday(ctx.sql, ctx.config.timezone);', true],
+    ['R40', 'tests/ai.test.ts', '  today = businessDateOf(new Date(), ctx.config.timezone, s.businessDayStartHour);', true],
+    ['R40', 'tests/ai.test.ts', '    const at = businessDateOf(new Date(Date.parse(`${date}T12:00:00+08:00`)), tz, 6);', false],
     ['R40', 'tests/room-desk.test.ts', '  expect(row.day).toBe(today);', false],
     ['R40', 'src/server/auth/routes.ts', "  app.get('/api/business-day', { preHandler: sessionOnly }, async () => {", false],
     // 预约定在「现在 + 几小时」：夜里跑落到营业时段外；定在明天固定时刻的不算

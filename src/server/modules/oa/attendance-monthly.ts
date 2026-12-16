@@ -8,7 +8,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { departmentOfPosition, EMPTY_MONTH_STATS, MONTH_STAT_COLUMNS, monthStatValue, OVERTIME_KINDS, type AttendanceMonth, type AttendanceMonthRow, type AttendanceMonthStats } from '@shared/oa';
 import { can } from '@shared/permissions';
-import { departmentName, ORG_DEPARTMENTS, type OrgDepartment, type PositionKey } from '@shared/positions';
+import { departmentName, ORG_DEPARTMENTS, positionsOfDepartment, type OrgDepartment, type PositionKey } from '@shared/positions';
 import { shiftDate } from '@shared/labels';
 import type { Db, Fragment } from '../../db';
 import { guardAny } from '../../auth/guard';
@@ -39,7 +39,8 @@ export function monthRange(month: string): [string, string] {
 function inDepartment(db: Db, dept: OrgDepartment): Fragment {
   if (dept === 'company') return db`s.position = 'president'`;
   if (dept === 'gmo') return db`s.position = 'gmo'`;
-  return db`(s.position = ${`${dept}.lead`} OR s.position = ${`${dept}.staff`})`;
+  // 负责人、员工与另设的岗位（财务部的库管，店主 2026-12-16）
+  return db`s.position = ANY(${positionsOfDepartment(dept)}::text[])`;
 }
 
 type StatRow = AttendanceMonthStats & { staffId: number; staffName: string; employeeNo: string | null; position: PositionKey | null };

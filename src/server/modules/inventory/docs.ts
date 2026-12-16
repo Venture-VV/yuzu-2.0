@@ -293,7 +293,7 @@ export async function assertCanOperate(db: Db, actor: Actor, type: InvDocType, w
   }
   if ((type === 'count' || type === 'direct_use') && can(actor, 'deptStock.audit')) return;
   if (type === 'supplier_return' && can(actor, 'supplierReturn.create')) return;
-  if (await canOperateDept(db, actor, wh.departmentId)) return;
+  if (await canOperateDept(db, actor, wh.departmentId, wh.id)) return;
   throw forbidden(`只有${wh.name}所属部门的部门申购${type === 'count' || type === 'direct_use' ? '或财务成本岗' : ''}可以登记`);
 }
 
@@ -2398,7 +2398,7 @@ export async function signIssue(deps: Deps, docId: number, raw: unknown, actor: 
     if (cur?.signedAt) return; // 幂等
     if (doc.status !== 'confirmed') throw conflict('INVALID_STATE', '领料单还没生效或已冲销，不能签收');
     if (doc.warehouseId === null) throw conflict('INVALID_STATE', '迁移前的领料没有进部门小仓，不用签收');
-    if (!(await canOperateDept(tx, actor, doc.departmentId))) throw forbidden('只有领料部门的部门申购可以签收');
+    if (!(await canOperateDept(tx, actor, doc.departmentId, doc.warehouseId))) throw forbidden('只有领料部门的部门申购可以签收');
     await tx`
       UPDATE inv_docs SET dept_signed_by = ${actor.id}, dept_signed_at = now(), dept_sign_note = ${signNote}, updated_at = now()
       WHERE id = ${docId}`;

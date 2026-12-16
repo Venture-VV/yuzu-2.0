@@ -21,7 +21,7 @@ import {
   type ApprovalStatus,
   type ApprovalTemplate,
 } from '@shared/oa-approval';
-import { departmentName, ORG_DEPARTMENTS, type OrgDepartment, type PositionKey } from '@shared/positions';
+import { departmentName, ORG_DEPARTMENTS, positionsOfDepartment, type OrgDepartment, type PositionKey } from '@shared/positions';
 import type { Db, Fragment } from '../../db';
 import { guard, guardAny } from '../../auth/guard';
 import { writeAudit } from '../../lib/audit';
@@ -80,7 +80,8 @@ const AllQuery = z.object({
 function inDepartment(db: Db, dept: OrgDepartment): Fragment {
   if (dept === 'company') return db`s.position = 'president'`;
   if (dept === 'gmo') return db`s.position = 'gmo'`;
-  return db`(s.position = ${`${dept}.lead`} OR s.position = ${`${dept}.staff`})`;
+  // 负责人、员工与另设的岗位（财务部的库管，店主 2026-12-16）
+  return db`s.position = ANY(${positionsOfDepartment(dept)}::text[])`;
 }
 
 async function listAll(db: Db, actorId: number, tz: string, q: z.infer<typeof AllQuery>, limit: number): Promise<AdminApprovalItem[]> {

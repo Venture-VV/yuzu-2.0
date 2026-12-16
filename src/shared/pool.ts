@@ -23,6 +23,12 @@ export interface PoolTechnician {
   nickname: string;
 }
 
+/**
+ * 泡池页只列、只派这一类项目（店主 2026-12-15「项目里面只留助浴的项目」）：价目表的分类优先，没有的看项目自己的分类。
+ * 只有「泡池」权限（technician.pool，店主 2026-12-16）的账号，服务端也只放这一类、不进房间的钟（server/modules/pool.ts）
+ */
+export const POOL_CATEGORY = '助浴';
+
 /** 男汤 / 女汤 */
 export const POOL_SIDES = ['male', 'female'] as const;
 export type PoolSide = (typeof POOL_SIDES)[number];

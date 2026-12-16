@@ -84,7 +84,7 @@ const AssignmentInput = z.object({
   departmentKey: deptKey.nullable().default(null),
   positionKey: z
     .string()
-    .regex(/^[a-z]+(\.(lead|staff))?$/, '岗位不正确')
+    .regex(/^[a-z]+(\.(lead|staff|keeper))?$/, '岗位不正确')
     .nullable()
     .default(null),
   staffId: z.number().int().positive().nullable().default(null),

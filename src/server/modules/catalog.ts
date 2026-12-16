@@ -14,7 +14,7 @@ import { settingRow } from '../lib/store-settings';
 import { ctxOf } from '../lib/context';
 import type { Catalog, RechargePlan, ServiceItem } from '@shared/types';
 import type { Db, Tx } from '../db';
-import { guard } from '../auth/guard';
+import { guard, guardAny } from '../auth/guard';
 import { writeAudit } from '../lib/audit';
 import type { Deps } from '../lib/context';
 import { badRequest, conflict, notFound, unprocessable } from '../lib/errors';
@@ -244,7 +244,9 @@ export function registerCatalogRoutes(app: FastifyInstance, { sql }: Deps) {
     categoryKeys: await saveRuleSetting(sql, 'item_category_keys', loadCategoryKeys, () => parse(CategoryKeysInput, req.body ?? {}), ctxOf(req)),
   }));
 
-  app.get('/api/catalog', { preHandler: guard('member.read') }, async (req) => {
+  // 价目（充值套餐、项目与价格档）：会员与收银的岗位；钟房、泡池派钟要按价目挂账（店主 2026-12-16 男宾部、女宾部用泡池，
+  // 娱乐部的钟房同样没有「查找与查看会员」），有「钟房派钟」或「泡池」的也给
+  app.get('/api/catalog', { preHandler: guardAny('member.read', 'technician.dispatch', 'technician.pool') }, async (req) => {
     const all = (req.query as { all?: string }).all === '1';
     return loadCatalog(sql, all);
   });

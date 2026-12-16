@@ -16,6 +16,7 @@ import { Badge } from './ui';
 
 export function AppShell({ children }: { children: ReactNode }) {
   const can = useCan();
+  const session = useSession();
   // ERP（库存、采购、货款、待办）在单独的工作区，主导航里没有（v0.7.3）；待办的数字在 ERP 导航上。
   // 主导航按业务域分组（8.1.15），在 StoreRail 里
   const { pathname } = useLocation();
@@ -23,7 +24,8 @@ export function AppShell({ children }: { children: ReactNode }) {
   const content = usePageEnter<HTMLDivElement>(screenAt(pathname) ? 'screens' : pathname);
   // 没有权限的门店页面（流水、日结、交班、前台……）回到首页：只用 ERP 的人回到 ERP，客户经理回到会员工作台。
   // 功能没开启（钟房、餐饮）不算没有权限，页面自己提示
-  if (storePageDenied(pathname, can)) return <Navigate to="/crm" replace />;
+  // 店主 2026-12-16：男宾部、女宾部不进房态，娱乐部不进康美养生、项目安排（按岗位所在的部门）
+  if (storePageDenied(pathname, can, session.staff)) return <Navigate to="/crm" replace />;
   return (
     // 回测整改 P02（回测 2-1）：整屏不滚，左侧主导航固定、撑满一屏（菜单长了在导航里面滚）；右边内容区自己滚，
     // 页头（PageHeader）贴在内容区顶上。页面自己有滚动区的照旧在里面滚，不会出现两条滚动条
