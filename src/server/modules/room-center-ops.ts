@@ -74,6 +74,7 @@ import { endIdleFeeRunsTx } from './room-fee-runs-core';
 import { roomOvernightOf, waiveRoomFeeLineTx } from './room-overnight';
 import { assertDesignatedIdle, assertNoBookingClash, conflictText, guestConflicts, remainingMinutes } from './room-center-conflicts';
 import { assertItemsFitRoom, claimRoomForItem, takeHeldRoom } from './room-waits';
+import { refuseAsStatusOnly } from './room-center-cards';
 import { memberGradeBadges } from './membership';
 import { plannedEndMs } from '@shared/clockroom';
 
@@ -792,10 +793,12 @@ export const MoveInput = z.object({
 export async function moveRoom(deps: Deps, spaceId: number, raw: unknown, ctx: OpContext): Promise<void> {
   const { clientKey: key, ...input } = parse(MoveInput, raw);
   if (input.toSpaceId === spaceId) throw unprocessable('MOVE_SAME', '换到的是同一间房，请换一间');
+  const dest = { label: '换去的房间' }; // 康美部（FT-13）被拦时的说法要房号（refuseAsStatusOnly）
   await runRoomOp(deps, ctx, { key, opType: 'space_dispatch', requestHash: hashRequest({ op: 'room_move', spaceId, ...input }) }, async (tx, at, today) => {
     const opened = await openRooms(tx, today, [spaceId, input.toSpaceId]);
     const from = roomOf(opened, spaceId);
     const to = roomOf(opened, input.toSpaceId);
+    dest.label = to.label;
     assertRoomVersion(from.version, input.expectedVersion, from.label);
     if (from.kind !== 'service' || to.kind !== 'service') {
       throw unprocessable('MOVE_NOT_SERVICE', from.kind === 'hotel' || to.kind === 'hotel' ? HOTEL_ELSEWHERE : '只有技师服务的房间之间可以这样换房（派对房等请结束使用后在新房间开单）');
@@ -855,7 +858,7 @@ export async function moveRoom(deps: Deps, spaceId: number, raw: unknown, ctx: O
     await logRoomEvent(tx, { spaceId: input.toSpaceId, kind: 'move_in', detail, staffId: ctx.actor.id, at });
     await writeAudit(tx, { staffId: ctx.actor.id, action: 'room_center_move', targetType: 'space', targetId: spaceId, detail, ip: ctx.ip, businessDate: today });
     return first;
-  });
+  }).catch(refuseAsStatusOnly(ctx.actor, dest));
 }
 
 // ───────────────────────── 退房 ─────────────────────────

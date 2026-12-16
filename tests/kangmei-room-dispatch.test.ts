@@ -236,6 +236,52 @@ describe('康美部在康美养生退房、换房（店主 2026-12-16，docs/CRM
     expect((await room('S711')).status).toBe('dirty');
     await clean('S711');
 
+    // 换去的房间被拦（Codex 审查 P1）：康美部照样被拦，但说法里没有房里客人的钟单号、预约的单号与客人、维修原因，也不带 details（页面「查看冲突订单」那份）；钟房的照旧全写
+    const message = (r: { body: unknown }) => (r.body as { error: { message: string } }).error.message;
+    const details = (r: { body: unknown }) => (r.body as { error: { details?: unknown } }).error.details;
+    const clerkMove = async (to: string) =>
+      api(ctx.app, ctx.clerk, 'POST', on('S712', 'move'), { clientKey: randomUUID(), expectedVersion: (await room('S712')).version, toSpaceId: spaceId[to], note: '' });
+    const d = await enter();
+    expect((await register('S711', d.tagCode, tech['01']!)).status).toBe(200);
+    const sessionNo = (await room('S711')).guests[0]!.sessions[0]!.sessionNo;
+    const busy = await kmAct('S712', 'move', { toSpaceId: spaceId.S711, note: '' });
+    expect([busy.status, code(busy)]).toEqual([409, 'ROOM_IN_USE']);
+    expect(message(busy)).not.toContain(sessionNo);
+    expect(details(busy)).toBeUndefined();
+    expect(message(await clerkMove('S711'))).toContain(sessionNo);
+    await finishAll('S711');
+    const pd = (await api(ctx.app, ctx.clerk, 'GET', on('S711', 'checkout-preview'))).body as RoomCheckoutPreview;
+    const outD = await api(ctx.app, ctx.clerk, 'POST', on('S711', 'checkout'), {
+      clientKey: randomUUID(),
+      expectedVersion: (await room('S711')).version,
+      seenUnpaid: pd.unpaidTotal,
+      inHouse: true,
+      seenRoomFee: pd.roomFee ? pd.roomFee.amount : null,
+    });
+    expect(outD.status, JSON.stringify(outD.body)).toBe(200);
+    await clean('S711');
+    await ctx.sql`
+      INSERT INTO bookings (booking_no, kind, source, status, guest_name, guests, space_id, starts_at, ends_at, business_date, created_by, client_key, request_hash, confirmed_by, confirmed_at)
+      VALUES ('YY-KM-762', 'space', 'phone', 'confirmed', '合成预约客', 2, ${spaceId.S711!}, now() - interval '5 minutes', now() + interval '3 hours', ${(await board()).businessDate},
+              ${ctx.clerkId}, ${randomUUID()}, ${'a'.repeat(64)}, ${ctx.clerkId}, now())`;
+    const booked = await kmAct('S712', 'move', { toSpaceId: spaceId.S711, note: '' });
+    expect([booked.status, code(booked)]).toEqual([409, 'ROOM_BOOKED']);
+    expect(message(booked)).not.toMatch(/YY-KM-762|合成预约客/);
+    expect(details(booked)).toBeUndefined();
+    expect(message(await clerkMove('S711'))).toContain('YY-KM-762');
+    const fix = await api(ctx.app, ctx.owner, 'POST', on('S711', 'maintenance'), {
+      clientKey: randomUUID(),
+      expectedVersion: (await room('S711')).version,
+      reason: '合成：空调漏水',
+      expectedAt: new Date(Date.now() + 3 * 3600_000).toISOString(),
+    });
+    expect(fix.status, JSON.stringify(fix.body)).toBe(200);
+    const broken = await kmAct('S712', 'move', { toSpaceId: spaceId.S711, note: '' });
+    expect([broken.status, code(broken)]).toEqual([409, 'ROOM_MAINTENANCE']);
+    expect(message(broken)).not.toContain('空调漏水');
+    expect(message(await clerkMove('S711'))).toContain('空调漏水');
+    expect((await room('S712')).guests.map((g) => g.tagCode)).toEqual([c.tagCode]);
+
     // 后台给这位去掉「房间调度」（个人微调，下一次请求就生效）：都拒绝，房间不动
     await ctx.sql`UPDATE staff SET permission_adjust = ${ctx.sql.json({ add: [], remove: ['room.dispatch'] })} WHERE username = ${USERNAME}`;
     expect((await api(ctx.app, km, 'GET', on('S712', 'checkout-preview'))).status).toBe(403);

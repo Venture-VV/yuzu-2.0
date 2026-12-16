@@ -18,6 +18,7 @@ import { carryFeeRunTx, loadRoomCenterRules } from './room-center-fees';
 import { runningFeeRun } from './room-fee-runs-core';
 import { assertOpenable, assertRoomCapacity, HOTEL_ELSEWHERE, openRooms, roomCategoryOf, roomOf, runRoomOp } from './room-center-ops';
 import { assertItemsFitRoom, takeHeldRoom } from './room-waits';
+import { refuseAsStatusOnly } from './room-center-cards';
 
 export const MoveGuestInput = z.object({
   clientKey: z.uuid('缺少有效的操作编号，请刷新页面后重试'),
@@ -31,10 +32,12 @@ export const MoveGuestInput = z.object({
 export async function moveGuest(deps: Deps, spaceId: number, raw: unknown, ctx: OpContext): Promise<void> {
   const { clientKey: key, ...input } = parse(MoveGuestInput, raw);
   if (input.toSpaceId === spaceId) throw unprocessable('MOVE_SAME', '换到的是同一间房，请换一间');
+  const dest = { label: '换去的房间' }; // 康美部（FT-13）被拦时的说法要房号（refuseAsStatusOnly）
   await runRoomOp(deps, ctx, { key, opType: 'space_dispatch', requestHash: hashRequest({ op: 'room_move_guest', spaceId, ...input }) }, async (tx, at, today) => {
     const opened = await openRooms(tx, today, [spaceId, input.toSpaceId]);
     const from = roomOf(opened, spaceId);
     const to = roomOf(opened, input.toSpaceId);
+    dest.label = to.label;
     assertRoomVersion(from.version, input.expectedVersion, from.label);
     if (from.kind !== 'service' || to.kind !== 'service') {
       throw unprocessable('MOVE_NOT_SERVICE', from.kind === 'hotel' || to.kind === 'hotel' ? HOTEL_ELSEWHERE : '只有技师服务的房间之间可以单独换一位客人（休息大厅的床位、派对房不行）');
@@ -95,5 +98,5 @@ export async function moveGuest(deps: Deps, spaceId: number, raw: unknown, ctx: 
     await logRoomEvent(tx, { spaceId: input.toSpaceId, kind: 'move_in', detail, staffId: ctx.actor.id, at });
     await writeAudit(tx, { staffId: ctx.actor.id, action: 'room_center_move', targetType: 'space', targetId: spaceId, detail, ip: ctx.ip, businessDate: today });
     return first;
-  });
+  }).catch(refuseAsStatusOnly(ctx.actor, dest));
 }

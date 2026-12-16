@@ -1,9 +1,11 @@
 // 房态看板的精简卡片（从 room-center.ts 搬出来，文件不超过 1,500 行，docs/GOVERNANCE.md）：
 // 只为点单来看房态的账户（orderOnlyCard）、康美部只看房态的账户（statusOnlyCard，福田店 FT-13）。看板按账户的权限挑用哪一种。
 // 同一类的裁剪也放在这里（店主 2026-12-16 给康美部退房、换房，docs/CRM_ROOM_FLOW.md 第 60 节）：康美部的退房预览（statusOnlyCheckoutPreview）、
-// 只靠「项目安排」查手牌的（arrangeOnlyGuest）。只做裁剪，不读库、不改数据。
+// 只靠「项目安排」查手牌的（arrangeOnlyGuest）、康美部换房被拦时的说法（refuseAsStatusOnly）。只做裁剪，不读库、不改数据。
 
-import type { RoomCard, RoomCheckoutPreview, RoomGuestLookup } from '@shared/room-center';
+import { isRoomStatusOnly, type RoomCard, type RoomCheckoutPreview, type RoomGuestLookup } from '@shared/room-center';
+import type { Actor } from '../lib/context';
+import { AppError } from '../lib/errors';
 
 /**
  * 只为点单来看房态的（回测整改 P07，Codex 安全审查 e1c3203）：只留挑房间要的——是哪间、什么状态、这次在用点了几单；
@@ -114,3 +116,27 @@ export function statusOnlyCheckoutPreview(p: RoomCheckoutPreview): RoomCheckoutP
     roomFee,
   };
 }
+
+/**
+ * 康美部的账户（FT-13）换房被拦时的说法（店主 2026-12-16 第 60 节；Codex 审查 P1）：照样拦，只是不写房里客人是谁与钟单号、预约的单号与客人和时段、
+ * 维修原因、项目名称（看板上这几样本来就不给），也不带 details（钟房页面「查看冲突订单」那份）。别的拦法的说法里只有房号、房型、手牌号，照原样
+ */
+const STATUS_ONLY_REFUSALS: Record<string, (label: string) => string> = {
+  ROOM_IN_USE: (label) => `${label} 现在有客人，整间换房只能换到空房：请换一间；只换一位客人用「只换一位」`,
+  ROOM_BOOKED: (label) => `${label} 这个时段已有预约，不能换过去：请换一间；是预约的客人到了，请前厅在「预约」里点到店`,
+  ROOM_MAINTENANCE: (label) => `${label} 在维修，恢复以后才能用，请换一间`,
+  ROOM_NOT_FOR_ITEM: (label) => `${label} 做不了房里客人的项目（项目配的可用房型、房间不含这间），请换一间`,
+};
+
+export function statusOnlyRefusal(e: unknown, label: string): unknown {
+  if (!(e instanceof AppError)) return e;
+  const text = STATUS_ONLY_REFUSALS[e.code];
+  return text ? new AppError(e.status, e.code, text(label)) : e;
+}
+
+/** 接在换房（整间、只换一位）的 runRoomOp 后面：to.label 在事务里读到换去的房间以后填上 */
+export const refuseAsStatusOnly =
+  (actor: Actor, to: { label: string }) =>
+  (e: unknown): never => {
+    throw isRoomStatusOnly(actor) ? statusOnlyRefusal(e, to.label) : e;
+  };
