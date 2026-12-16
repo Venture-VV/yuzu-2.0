@@ -1,5 +1,6 @@
 /**
- * 前端线第二波：新房态里补的几样柚子现有功能（需求方 2026-12-01 第 7 条）——零售 / 杂项、房间里点水吧果吧、补单。
+ * 前端线第二波：新房态里补的几样柚子现有功能（需求方 2026-12-01 第 7 条）——零售 / 杂项、房间里点水吧果吧、补单；
+ * 第 3 批 3d-3 加开瓶费（FJ26：房型「能挂开瓶费」的房，选酒种与支数挂到手牌，走零售 / 杂项同一个接口）。
  * 接口、规矩都照柚子旧版房态（RoomExtrasDialogs、RoomOrders、RoomFutianDialogs）；操作方式照 demo：右下就地问一句，不弹窗——
  * 点单、零售 / 杂项选东西除外：店主 2026-12-15 起弹出点选窗口（roomCartPicker.tsx），问一句只问挂到哪位、点哪一处。
  * 房间历史是只读的，在 RoomDeskSide 里显示。
@@ -15,6 +16,7 @@ import { ROOM_ORDER_OUTLET_LABELS, type RoomOrderOutlet } from '@shared/room-ord
 import { CALL_TYPE_LABELS, type CallType } from '@shared/technicians';
 import type { ServiceItem } from '@shared/types';
 import { normalizeTagCode } from '@shared/frontdesk';
+import { CORKAGE_CATEGORY } from '@shared/room-fees';
 import { shiftDate } from '@shared/labels';
 import { api } from '../../lib/api';
 import { serverNowMs } from '../../lib/serverClock';
@@ -96,6 +98,41 @@ export function useRoomExtras(c: ExtrasCtx) {
       body: { clientKey: key, visitId: g.visitId, lines: cart.lines.map((l) => ({ itemId: l.id, quantity: l.qty })), customLines: custom, expectedTotal: total },
       tagCodes: [g.tagCode],
       summary: `零售 / 杂项 ${roomName(r)}：${names.join('、')}`,
+      amount: total,
+      visitIds: [g.visitId],
+    }));
+    if (!done) return;
+    c.refresh();
+    c.say(`${names.join('、')} 挂到手牌 ${g.tagCode}`, `合计 ${formatYuan(total)}，离店时在收银台结`, r.key);
+  };
+
+  /**
+   * 开瓶费（输 kp，3d-3，FJ26）：房型「能挂开瓶费」的房（轰趴房），从「开瓶费」分类里选酒种与支数，挂到手牌（走零售 / 杂项同一个接口，
+   * 服务端核对房型）。计费中的房先问付费人那张（排在第一位）；开瓶费勾了「不收服务费」的，结账不算服务费
+   */
+  const corkage = async (r: Room) => {
+    if (!c.can('frontdesk.operate')) return no('开瓶费要「前台挂账」权限');
+    if (!r.corkage) return no(`${roomName(r)}的房型不能挂开瓶费`, '店主在后台「房间 → 房型与房价」的收费里勾「能挂开瓶费」');
+    if (r.status !== 'in_use' || !r.guests.length) return no(`${roomName(r)}里没有客人`, '开瓶费挂在房里客人的手牌上');
+    const pool = c.catalogItems.filter((i) => i.active && !i.technicianRequired && i.category === CORKAGE_CATEGORY);
+    if (!pool.length) return no('后台还没建开瓶费', `在「价目与套餐 → 消费项目」建分类为「${CORKAGE_CATEGORY}」的项目（白酒、洋酒、红酒），勾「不收服务费」`);
+    const payer = r.fee?.payerVisitId ?? null;
+    const ordered = payer === null ? r : { ...r, guests: [...r.guests].sort((a, b) => Number(b.visitId === payer) - Number(a.visitId === payer)) };
+    const g = await pickGuest(ordered, '开瓶费');
+    if (!g) return;
+    const cart = await c.pickCart({
+      title: `开瓶费 · ${roomName(r)} · 手牌 ${g.tagCode}${g.visitId === payer ? '（房费付费人）' : ''}`,
+      pool: pool.map((i) => ({ id: i.id, name: i.name, price: i.price, group: i.category })),
+      confirm: '挂到手牌',
+    });
+    if (!cart?.lines.length) return;
+    const total = cart.lines.reduce((a, l) => a + l.price * l.qty, 0);
+    const names = cart.lines.map((l) => `${l.name}×${l.qty}`);
+    const done = await c.bill.submit((key) => ({
+      url: `/api/room-center/rooms/${r.spaceId}/goods`,
+      body: { clientKey: key, visitId: g.visitId, lines: cart.lines.map((l) => ({ itemId: l.id, quantity: l.qty })), customLines: [], expectedTotal: total },
+      tagCodes: [g.tagCode],
+      summary: `开瓶费 ${roomName(r)}：${names.join('、')}`,
       amount: total,
       visitIds: [g.visitId],
     }));
@@ -290,5 +327,5 @@ export function useRoomExtras(c: ExtrasCtx) {
     c.say(`已补单：手牌 ${guest.tagCode} · ${item.name}`, `${techLabel(tech)}，记成已做完、不动排位、不占房；${formatYuan(p.unit)} 挂到手牌`, r.key);
   };
 
-  return { goods, roomOrder, backfill };
+  return { goods, corkage, roomOrder, backfill };
 }

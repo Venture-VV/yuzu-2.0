@@ -397,6 +397,8 @@ export interface RoomCard {
   orderOutlets: OrderSwitch[];
   /** 第 3 批 3b：房费（门店打开「新房费计价」以后的技师服务房）；没打开、这间房不收房费、只看房态的账号为 null。升级前的服务端没有这一项 */
   fee?: RoomFeeCard | null;
+  /** 第 3 批 3d-3（FJ26）：这间房的房型「能挂开瓶费」（轰趴房）——卡片的手牌菜单里有「开瓶费」；只看房态的账号为 false。升级前的服务端没有这一项 */
+  corkage?: boolean;
 }
 
 /** 卡片上的房费（第 3 批 3b，docs/ROOM_BILLING_1215.md 第 4.4 节）：计费中、未计费 */

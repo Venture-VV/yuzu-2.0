@@ -394,7 +394,7 @@ export async function checkout(deps: Deps, raw: CheckoutInputData, ctx: OpContex
     const ticketCuts = new Map<number, { discount: number }>([...ticketDiscounts].map(([id, d]) => [id, { discount: d.discount }]));
     for (const g of gift.plan.visits) if (g.amount > 0) ticketCuts.set(g.visitId, { discount: g.amount });
     const preFeeTotal = priced.reduce((s, r) => s + r.amount, 0);
-    const feePlan = await checkoutServiceFeePlan(tx, rules.serviceFeeBp, priced, ticketCuts, roomFees, (id) => dealAmountsOf(dealPlan, id).covered);
+    const feePlan = await checkoutServiceFeePlan(tx, rules.serviceFeeBp, priced, ticketCuts, roomFees, (id) => dealPlan.visits.get(id)?.covered ?? []);
     const fee = checkoutServiceFee(feePlan, input.payments);
     const serviceFees = fee.byVisit;
     for (const r of priced) r.amount += serviceFees.get(Number(r.id)) ?? 0;

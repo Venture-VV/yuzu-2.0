@@ -571,6 +571,7 @@
   - `695`（`695_room_fee_runs_validate.sql`，`yuzu:no-transaction`）：`VALIDATE CONSTRAINT` 全部新约束。回滚 `docs/rollback/695_room_fee_runs_validate.down.sql`。
   - `696`（`696_room_fee_revoke_grant.sql`，第 3 批 3d-2，2026-12-16 在 #384 占号）：授权用途约束 `auth_grants_purpose_check` 读出当时的表达式再 OR 上 `room_fee_revoke`（开始计费超过 15 分钟撤销计费的当场授权，FJ13），先 `NOT VALID`；不加表、不改数据。回滚 `docs/rollback/696_room_fee_revoke_grant.down.sql`（有这种授权记录的只去掉迁移记录）。
   - `701`（`701_room_fee_revoke_grant_validate.sql`，`yuzu:no-transaction`，用 8.2.13 那一段剩下的号）：`VALIDATE CONSTRAINT auth_grants_purpose_check`。回滚 `docs/rollback/701_room_fee_revoke_grant_validate.down.sql`。
+  - `702`（`702_item_no_service_fee.sql`，第 3 批 3d-3，2026-12-16 在 #384 占号，用 8.2.13 那一段剩下的号）：消费项目加「不收服务费」`service_items.no_service_fee`（默认 false，FJ26、FJ45）：勾上的（开瓶费、赔偿费）手牌结账、团员结账、桌台结账算服务费时不进基数。只加列，不改数据、不加约束。回滚 `docs/rollback/702_item_no_service_fee.down.sql`。
 
 ## 8. 店主决策（2026-10-29 已签认）
 

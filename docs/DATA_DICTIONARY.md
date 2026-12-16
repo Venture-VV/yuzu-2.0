@@ -7,7 +7,7 @@
 「只追加」的表（账本、流水、审批动作、归档表）有触发器拒绝改删，改错走冲正或作废登记。
 列表里「键」：`PK` 主键；「引用」是外键指向的表。
 
-共 595 张表、7152 列。
+共 595 张表、7153 列。
 
 ## 目录
 
@@ -6638,6 +6638,7 @@ Batch 2.3：消费项目多档价格与属性（店主 2026-10-27 #8） · 同�
 | price_mode | text |  |  | 'fixed'::text |  |  |
 | sale_windows | jsonb |  | 是 |  |  |  |
 | station_pinned | boolean |  |  | false |  | 8.2.4：单独设了出品档口——true 时不跟菜单分组的默认档口，照自己的 station_id 出；false 时分组设了默认档口就按分组走（餐饮规则 groupStations） |
+| no_service_fee | boolean |  |  | false |  | 不收服务费（FJ26、FJ45，迁移 702）：勾上的项目（开瓶费、赔偿费）照价挂账，手牌结账、团员结账、桌台结账算服务费时不进基数；按结账时的勾选算 |
 | dish_purged_at | timestamp with time zone |  | 是 |  |  | 已清理的时刻（店主 2026-12-16 LS17，升级 763 一次清掉当时「已删除的菜」）：哪里都不列、不能恢复、不能再上架；以前的账单、报表照旧 |
 | room_category_ids | bigint[] |  |  | '{}'::bigint[] |  | 可用房型（1206-05，room_categories.id）：整类房都能做；与 room_space_ids 都空 = 不限房 |
 | room_space_ids | bigint[] |  |  | '{}'::bigint[] |  | 可用房间（1206-05，spaces.id）：单独勾的房间、床位；与 room_category_ids 都空 = 不限房 |

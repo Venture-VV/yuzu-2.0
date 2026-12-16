@@ -21,35 +21,50 @@ import { assertSettled, type CheckoutPaymentInput } from './checkout-payments';
 import { groupBuyHoldsOf } from './group-buy-holds';
 import { insertAutoDiscount } from './line-discounts';
 
+/** 团队套餐抵掉的一笔（group-deal 的 DealVisitPlan.covered）：ref 是 line:明细编号 / ticket / pass:… / meal / leisure / room:… */
+type DealCovered = { ref: string; amount: number };
+
 /** 丢牌赔偿那一行（visits.ts 换牌时挂的，来源「其他」、没有项目）名字的开头：不算服务费（团员结账的服务费 team-leave.ts 同一个条件） */
 export const LOST_TAG_PREFIX = '手牌丢失赔偿';
 const LOST_TAG_LINE = `${LOST_TAG_PREFIX}%`;
 
 /**
- * 服务费的算法输入：每位客人的计费基数 = 已挂的明细（扣掉单项打折；服务费、丢牌赔偿不算）+ 门票（扣掉门票打折）+ 房费 + 随票餐费
+ * 服务费的算法输入：每位客人的计费基数 = 已挂的明细（扣掉单项打折；服务费、丢牌赔偿、消费项目勾了「不收服务费」的——开瓶费、赔偿费，
+ * FJ26，按结账这一刻的勾选——不算）+ 门票（扣掉门票打折）+ 房费 + 随票餐费
  * （1206-07，结账时才挂）。收款里的优惠由 checkoutServiceFee 再扣（CX03）。比例为 0（默认）时不查库、visits 为空
  */
 export async function serviceFeePlanOf(
   db: Db,
   bp: number,
-  visits: { visitId: number; billId: number; ticketNet: number; roomFee: number; mealExtra?: number; dealCovered?: number }[],
+  visits: { visitId: number; billId: number; ticketNet: number; roomFee: number; mealExtra?: number; dealCovered?: readonly DealCovered[] }[],
 ): Promise<ServiceFeePlan> {
   if (bp <= 0 || visits.length === 0) return { bp: Math.max(0, bp), visits: [] };
   const rows = await db<{ billId: number; net: number }[]>`
     SELECT l.bill_id, sum(l.amount - coalesce((SELECT d.list_amount - d.final_amount FROM bill_line_discounts d
                                                WHERE d.line_id = l.id AND d.status = 'active' ORDER BY d.id DESC LIMIT 1), 0))::bigint AS net
-    FROM bill_lines l
+    FROM bill_lines l LEFT JOIN service_items si ON si.id = l.item_id
     WHERE l.bill_id IN ${db(visits.map((v) => v.billId))} AND l.status = 'active'
       AND l.charge_kind IS DISTINCT FROM 'service_fee' AND l.charge_kind IS DISTINCT FROM 'group_package' AND l.charge_kind IS DISTINCT FROM 'group_min'
       AND NOT (l.source = 'other' AND l.item_id IS NULL AND l.name LIKE ${LOST_TAG_LINE})
+      AND NOT coalesce(si.no_service_fee, false)
     GROUP BY l.bill_id`;
   const net = new Map(rows.map((r) => [Number(r.billId), Number(r.net)]));
+  // 套餐抵掉的明细里「不收服务费」的（3d-3）：上面已经不算进基数，抵掉的那部分不再扣一次
+  const coveredRefs = visits.flatMap((v) => (v.dealCovered ?? []).map((c) => c.ref)).filter((ref) => ref.startsWith('line:'));
+  const noFee = new Set<string>();
+  if (coveredRefs.length) {
+    const ids = coveredRefs.map((ref) => Number(ref.slice(5)));
+    for (const r of await db<{ id: number }[]>`
+      SELECT l.id FROM bill_lines l JOIN service_items si ON si.id = l.item_id WHERE l.id IN ${db(ids)} AND si.no_service_fee`)
+      noFee.add(`line:${Number(r.id)}`);
+  }
+  const coveredOf = (list: readonly DealCovered[] | undefined) => (list ?? []).reduce((n, c) => n + (noFee.has(c.ref) ? 0 : c.amount), 0);
   return {
     bp,
     visits: visits.map((v) => ({
       visitId: Number(v.visitId),
       // 团队套餐（店主 2026-12-11）：成交价含服务费——套餐那一行不算（上面不查它），套餐抵掉的也不算
-      base: Math.max(0, visitFeeBase({ lineNet: net.get(Number(v.billId)) ?? 0, ticketNet: v.ticketNet, roomFee: v.roomFee, mealExtra: v.mealExtra ?? 0 }) - (v.dealCovered ?? 0)),
+      base: Math.max(0, visitFeeBase({ lineNet: net.get(Number(v.billId)) ?? 0, ticketNet: v.ticketNet, roomFee: v.roomFee, mealExtra: v.mealExtra ?? 0 }) - coveredOf(v.dealCovered)),
     })),
   };
 }
@@ -61,7 +76,7 @@ export async function checkoutServiceFeePlan(
   priced: { id: number; billId: number; ticket: { amount: number }; pick?: { mealAmount: number; leisureAmount?: number } }[],
   ticketDiscounts: Map<number, { discount: number }>,
   roomFees: { visitId: number; quote: { amount: number } }[],
-  dealCovered: (visitId: number) => number = () => 0,
+  dealCovered: (visitId: number) => readonly DealCovered[] = () => [],
 ): Promise<ServiceFeePlan> {
   return serviceFeePlanOf(
     db,

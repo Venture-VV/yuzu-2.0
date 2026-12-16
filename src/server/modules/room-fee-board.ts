@@ -21,12 +21,15 @@ export interface RoomFeeCards {
   billing: (spaceId: number) => boolean;
   /** 卡片上的房费：在计费的照计费单算到这一刻；没计费的、这一段在「新房费计价」打开着的时候开的（关掉以前开的也算）写「未计费」；别的为 null */
   cardOf: (f: RoomFacts, kind: RoomSource, categoryKey: string) => RoomFeeCard | null;
+  /** 3d-3（FJ26）：房型「能挂开瓶费」（不看「新房费计价」开没开）；看不到客人信息的岗位为 false */
+  corkage: (categoryKey: string) => boolean;
 }
 
 /** 看板这一刻各间房的房费；看不到客人信息的岗位不给卡片（金额跟着客人走） */
 export async function roomFeeCards(db: Db, rules: RoomCenterRules, spaceIds: number[], at: Date, show: boolean): Promise<RoomFeeCards> {
   const runs = await runningFeeRuns(db, spaceIds);
-  const plans = show && (newRoomFeeUsed(rules) || runs.size > 0) ? await feePlansByCategory(db) : new Map<number, RoomFeePlan>();
+  // 开瓶费（3d-3）不看「新房费计价」，看得到客人的都读收费方案
+  const plans = show ? await feePlansByCategory(db) : new Map<number, RoomFeePlan>();
   const cardOf = (f: RoomFacts, kind: RoomSource, categoryKey: string): RoomFeeCard | null => {
     if (!show) return null;
     const run = runs.get(Number(f.space.id));
@@ -57,7 +60,8 @@ export async function roomFeeCards(db: Db, rules: RoomCenterRules, spaceIds: num
       payerVisitId: null,
     };
   };
-  return { billing: (id) => runs.has(id), cardOf };
+  const corkage = (categoryKey: string) => categoryKey !== OTHER_CATEGORY_KEY && plans.get(Number(categoryKey.slice(1)))?.corkage === true;
+  return { billing: (id) => runs.has(id), cardOf, corkage };
 }
 
 /**

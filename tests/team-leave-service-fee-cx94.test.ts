@@ -2,7 +2,8 @@
 //   · 部分自付的团员：自己付的那几行的服务费算进本人应付（分账多一行「服务费 10%（自己付的部分）」，selfFee），团员结账时一起收；
 //   · 套餐团：套餐那一份含服务费、套餐内的不算，只算套餐外自己付的；
 //   · 主手牌最后一起结：这张牌的服务费照常按整单算，团员结账收的预付照样抵——主手牌那一单不再替团员付他自己那部分的服务费；
-//   · 全部挂主的团、不收服务费的店：本人应付不变，没有服务费那一行。
+//   · 全部挂主的团、不收服务费的店：本人应付不变，没有服务费那一行；
+//   · 消费项目勾了「不收服务费」的（开瓶费，第 3 批 3d-3、FJ26）：自己付的不算服务费；套餐抵掉的不再从基数里多扣一次。
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, expect } from 'vitest';
 import { test } from './steps';
@@ -16,12 +17,14 @@ let ctx: TestContext;
 let today: string;
 let foot = 0;
 let fruit = 0;
+let cork = 0;
 let ticket = { id: 0, price: 0 };
 let pkgId = 0;
 let itemPkgId = 0;
 const DEAL = 10000;
 const FOOT = 9800;
 const FRUIT = 8800;
+const CORK = 30000;
 
 const team = async (body: object, codes: string[]) => {
   const b = await api<GroupBookingDetail>(ctx.app, ctx.owner, 'POST', '/api/group-bookings', {
@@ -43,7 +46,7 @@ const team = async (body: object, codes: string[]) => {
   return Object.fromEntries(r.body.visits.map((x) => [x.tagCode, x.id])) as Record<string, number>;
 };
 const post = async (visitId: number, itemId: number) => {
-  const price = itemId === foot ? FOOT : FRUIT;
+  const price = itemId === foot ? FOOT : itemId === cork ? CORK : FRUIT;
   const r = await api(ctx.app, ctx.clerk, 'POST', `/api/frontdesk/visits/${visitId}/charges`, { clientKey: randomUUID(), lines: [{ itemId, quantity: 1 }], expectedTotal: price });
   expect(r.status, JSON.stringify(r.body)).toBe(200);
 };
@@ -79,6 +82,8 @@ beforeAll(async () => {
   foot = a.body.items.find((i: { name: string }) => i.name === '足底').id;
   const b = await api(ctx.app, ctx.owner, 'POST', '/api/items', { name: '果盘', category: '饮品', price: FRUIT });
   fruit = b.body.items.find((i: { name: string }) => i.name === '果盘').id;
+  const k = await api(ctx.app, ctx.owner, 'POST', '/api/items', { name: '开瓶费·红酒', category: '开瓶费', price: CORK, noServiceFee: true });
+  cork = k.body.items.find((i: { name: string }) => i.name === '开瓶费·红酒').id;
   const opts = (await api<GroupPackageOptions>(ctx.app, ctx.owner, 'GET', '/api/group-packages/options')).body;
   ticket = { id: opts.ticketTypes[0]!.id, price: opts.ticketTypes[0]!.price12h! };
   const p = await api<GroupPackage[]>(ctx.app, ctx.owner, 'POST', '/api/group-packages', {
@@ -174,5 +179,31 @@ test('团员自己付的部分的服务费自己付（CX94）', async ({ step })
     expect(s.selfAmount).toBe(FRUIT);
     expect(s.selfFee).toBe(0);
     expect(s.lines.some((l) => l.name.startsWith('服务费'))).toBe(false);
+  });
+  // 拦的缺陷：团员结账照旧把开瓶费算进自己付的服务费；套餐抵掉的「不收服务费」项目在服务费基数里已经不算、抵掉时又扣一次，少收别的服务费
+  await step('「不收服务费」的项目（3d-3）：团员自己付的不算服务费；套餐抵掉的不再从基数里多扣一次', async () => {
+    await setFee(1000);
+    try {
+      const v = await team({ teamName: '开瓶费团', expectedCount: 3, minCount: 3, dealPriceCents: DEAL }, ['F034', 'F035', 'F036']);
+      const [a, b, c] = [v.F034!, v.F035!, v.F036!];
+      await post(b, fruit); // 套餐外，自己付，算服务费
+      await post(b, cork); // 套餐外，自己付，不算服务费
+      const s = await split(b);
+      expect(s.selfFee).toBe(880);
+      expect(s.selfAmount).toBe(FRUIT + CORK + 880);
+
+      // 套餐里的足底抵掉了：足底算不算服务费，这张牌的基数都一样（不算的不再扣一次）
+      await post(b, foot);
+      const baseOf = async () => (await preview([a, b, c])).serviceFee!.visits.find((x) => x.visitId === b)!.base;
+      const counted = await baseOf();
+      await ctx.sql`UPDATE service_items SET no_service_fee = true WHERE id = ${foot}`;
+      try {
+        expect(await baseOf()).toBe(counted);
+      } finally {
+        await ctx.sql`UPDATE service_items SET no_service_fee = false WHERE id = ${foot}`;
+      }
+    } finally {
+      await setFee(0);
+    }
   });
 });

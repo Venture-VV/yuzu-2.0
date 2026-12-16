@@ -750,6 +750,7 @@ export async function roomCenterBoard(deps: Deps, actor: Actor): Promise<RoomCen
       itemCategories: itemCategoriesOf(rules, categoryKey === OTHER_CATEGORY_KEY ? null : Number(categoryKey.slice(1))),
       preferredCategories: itemPreferredOf(rules, categoryKey === OTHER_CATEGORY_KEY ? null : Number(categoryKey.slice(1))),
       fee: fees.cardOf(f, kind, categoryKey),
+      corkage: kind === 'service' && fees.corkage(categoryKey),
     });
   }
   // 客房归哪个房型（第 2 批 2e）：按房号直接指定的、选了这间客房房型的、管「客房」业态的，依次找

@@ -162,9 +162,10 @@ async function splitLinesOf(tx: Tx, deps: Deps, team: Pick<TeamInfo, 'payMode' |
       discount: number;
       chargeKind: string | null;
       source: string | null;
+      noServiceFee: boolean;
     }[]
   >`
-    SELECT l.id, l.name, l.amount, l.quantity, l.tier, l.item_id, l.ticket_type_id, si.category, l.charge_kind, l.source,
+    SELECT l.id, l.name, l.amount, l.quantity, l.tier, l.item_id, l.ticket_type_id, si.category, l.charge_kind, l.source, coalesce(si.no_service_fee, false) AS no_service_fee,
            coalesce((SELECT d.list_amount - d.final_amount FROM bill_line_discounts d WHERE d.line_id = l.id AND d.status = 'active' ORDER BY d.id DESC LIMIT 1), 0) AS discount
     FROM bill_lines l LEFT JOIN service_items si ON si.id = l.item_id
     WHERE l.bill_id = ${v.billId} AND l.status = 'active' ORDER BY l.id`;
@@ -172,7 +173,7 @@ async function splitLinesOf(tx: Tx, deps: Deps, team: Pick<TeamInfo, 'payMode' |
     master || team.payMode === 'all_master' || masterCovers(rules, line) ? 'master' : 'self';
   // 先把这张牌上的每一笔列出来（明细、此刻的门票、房态中心的房费），再按买单方式分
   // ref 与团队套餐的算法（group-deal.ts）同一个写法：line:明细编号 / ticket / pass:第几张 / meal / leisure / room:第几笔
-  // fee：算不算服务费基数（与结账 serviceFeePlanOf 同一个口径：服务费、团队套餐、保底差额那几行与丢牌赔偿不算，门票、房费、随票餐费算）
+  // fee：算不算服务费基数（与结账 serviceFeePlanOf 同一个口径：服务费、团队套餐、保底差额那几行、丢牌赔偿与「不收服务费」的项目不算，门票、房费、随票餐费算）
   const charges: { ref: string; lineId: number | null; name: string; amount: number; ticket: boolean; itemId: number | null; category: string | null; quota: QuotaCharge; fee: boolean }[] = rows.map(
     (r) => {
       const itemId = r.itemId === null ? null : Number(r.itemId);
@@ -186,7 +187,7 @@ async function splitLinesOf(tx: Tx, deps: Deps, team: Pick<TeamInfo, 'payMode' |
         ticket,
         itemId,
         category: r.category || null,
-        fee: feeableLine({ chargeKind: r.chargeKind, source: r.source, itemId, name: r.name }),
+        fee: feeableLine({ chargeKind: r.chargeKind, source: r.source, itemId, name: r.name, noServiceFee: r.noServiceFee }),
         quota: ticket ? { kind: 'ticket', refId: Number(r.ticketTypeId), tier: null, quantity: 1, amount } : { kind: 'item', refId: itemId, tier: r.tier, quantity: Number(r.quantity), amount },
       };
     },
@@ -325,9 +326,13 @@ async function splitLinesOf(tx: Tx, deps: Deps, team: Pick<TeamInfo, 'payMode' |
   return { v, lines, masterAmount: sum('master'), selfAmount: sum('self'), selfFee };
 }
 
-/** 账单明细算不算服务费基数（与 checkout-charges.ts serviceFeePlanOf 的 SQL 同一个条件）：服务费、团队套餐、保底差额那几行与丢牌赔偿不算 */
-function feeableLine(l: { chargeKind: string | null; source: string | null; itemId: number | null; name: string }): boolean {
+/**
+ * 账单明细算不算服务费基数（与 checkout-charges.ts serviceFeePlanOf 的 SQL 同一个条件）：服务费、团队套餐、保底差额那几行、丢牌赔偿，
+ * 与消费项目勾了「不收服务费」的（开瓶费、赔偿费，FJ26）不算
+ */
+function feeableLine(l: { chargeKind: string | null; source: string | null; itemId: number | null; name: string; noServiceFee: boolean }): boolean {
   if (l.chargeKind === 'service_fee' || l.chargeKind === 'group_package' || l.chargeKind === 'group_min') return false;
+  if (l.noServiceFee) return false;
   return !(l.source === 'other' && l.itemId === null && l.name.startsWith(LOST_TAG_PREFIX));
 }
 

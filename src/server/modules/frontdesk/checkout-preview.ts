@@ -282,7 +282,7 @@ export async function previewCheckout(deps: Deps, visitIds: number[], at = new D
         ticketNet: v.ticket ? v.ticket.amount - (v.ticket.discount?.discount ?? 0) - giftCutOf(gift, Number(v.visitId)) : 0,
         roomFee: v.roomFees.reduce((n, f) => n + f.amount, 0),
         mealExtra: (v.ticket?.pick?.mealAmount ?? 0) + (v.ticket?.pick?.leisureAmount ?? 0),
-        dealCovered: dealAmountsOf(dealPlan, Number(v.visitId)).covered,
+        dealCovered: dealPlan.visits.get(Number(v.visitId))?.covered ?? [],
       })),
     );
     // 团购券收款前登记（8.3.34 I19）：按此刻的明细算每张抵多少；抵掉的明细由 couponLines 排除，抵掉的门票在下面排除（AY12：先减按摩礼遇，团购券抵剩下的）

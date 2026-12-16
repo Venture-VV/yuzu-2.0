@@ -14,6 +14,7 @@ import { normalizeTagCode, TAG_CODE_PATTERN } from '@shared/frontdesk';
 import { can } from '@shared/permissions';
 import { BED_NO_RE, bedLabel, isLobbyBusinessType, normalizeBedNo, type HallBedSaved, type HallZonesAdmin, type RoomCard } from '@shared/room-center';
 import { inCleanWindow, isWormholeType, type RoomCenterRules } from '@shared/room-center-rules';
+import { CORKAGE_CATEGORY } from '@shared/room-fees';
 import { CALL_TYPES } from '@shared/technicians';
 import { isUniqueViolation, type Db, type Tx } from '../db';
 import { guard, guardAny } from '../auth/guard';
@@ -27,7 +28,8 @@ import { businessDate, hashRequest, runIdempotent, saveKey } from './frontdesk/c
 import { assertRoomVersion, bumpRoomVersion, logRoomEvent } from './room-center-core';
 import { assertRoomCallTypeAllowed, lockBookingsForRoomTx, prepareRoomBookingTx } from './room-center-bookings';
 import { loadRoomCenterRules } from './room-center-fees';
-import { HOTEL_ELSEWHERE, openRooms, roomOf, runRoomOp } from './room-center-ops';
+import { HOTEL_ELSEWHERE, openRooms, roomCategoryOf, roomOf, runRoomOp } from './room-center-ops';
+import { feePlansByCategory } from './room-fee-plans';
 import { assertNotFenced, lockOpKey } from '../lib/fences';
 import { setTxTimeouts } from '../lib/tx';
 import { erpOpAbandoned } from './erp-ops';
@@ -156,9 +158,16 @@ export const GoodsInput = z
   })
   .refine((v) => v.lines.length + v.customLines.length > 0, '请至少选一样');
 
+/** 房型「能挂开瓶费」（FJ26，3d-3）：按这一刻房型的收费方案看；没归到房型的房不能挂 */
+async function corkageRoom(db: Db, space: { businessType: string; roomCategoryId: number | null }): Promise<boolean> {
+  const cat = await roomCategoryOf(db, space);
+  return cat.key.startsWith('c') && (await feePlansByCategory(db)).get(Number(cat.key.slice(1)))?.corkage === true;
+}
+
 /**
  * 零售与杂项（FT-17 ②③）：挂到这间房里一位客人的手牌账单上（与前台挂账同一条路）。只能挂后台设的几个分类里、不要技师的项目；
- * 手动金额要「手动输入金额」权限
+ * 手动金额要「手动输入金额」权限。
+ * 开瓶费（第 3 批 3d-3，FJ26）走同一条路：房型「能挂开瓶费」的房另外能挂分类是「开瓶费」的项目（CORKAGE_CATEGORY），别的房拒绝
  */
 export async function postRoomGoods(deps: Deps, spaceId: number, raw: unknown, ctx: OpContext): Promise<void> {
   const input = parse(GoodsInput, raw);
@@ -176,11 +185,21 @@ export async function postRoomGoods(deps: Deps, spaceId: number, raw: unknown, c
     if (input.lines.length) {
       const items = await tx<{ id: number; name: string; category: string; active: boolean; technicianRequired: boolean }[]>`
         SELECT id, name, category, active, technician_required FROM service_items WHERE id IN ${tx(input.lines.map((l) => l.itemId))}`;
+      // 开瓶费只在房型「能挂开瓶费」的房里挂（FJ26）；房型按这一刻的收费方案看
+      const corkage = items.some((i) => i.category === CORKAGE_CATEGORY) && (await corkageRoom(tx, x.room.space));
       const bad = input.lines.filter((l) => {
         const i = items.find((it) => Number(it.id) === l.itemId);
-        return !i || !i.active || i.technicianRequired || !rules.goodsCategories.includes(i.category);
+        return !i || !i.active || i.technicianRequired || !(rules.goodsCategories.includes(i.category) || (corkage && i.category === CORKAGE_CATEGORY));
       });
-      if (bad.length) throw unprocessable('GOODS_NOT_ALLOWED', `有项目不是零售商品或杂项（后台「房态中心规则」里设的分类：${rules.goodsCategories.join('、') || '还没设'}），请刷新后重选`);
+      if (bad.length) {
+        const cork = bad.some((l) => items.find((it) => Number(it.id) === l.itemId)?.category === CORKAGE_CATEGORY) && !corkage;
+        throw unprocessable(
+          'GOODS_NOT_ALLOWED',
+          cork
+            ? `${x.label} 的房型没勾「能挂开瓶费」：店主在后台「房间 → 房型与房价」的收费里勾上`
+            : `有项目不是零售商品或杂项（后台「房态中心规则」里设的分类：${rules.goodsCategories.join('、') || '还没设'}），请刷新后重选`,
+        );
+      }
     }
     const posted = await postChargesTx(
       tx,
