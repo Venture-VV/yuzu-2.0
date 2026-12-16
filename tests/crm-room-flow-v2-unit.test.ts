@@ -8,7 +8,7 @@ import { categoryProblem, type RoomCard as Room, type RoomGuestLookup, type Room
 import type { TechnicianRules } from '../src/shared/technicians';
 import type { ServiceItem } from '../src/shared/types';
 import { blankRow, filterRoomPicks, itemByText, itemGroups, NO_ROOM_FILTER, planArrange, roomByText, roomFacets, roomPicks, type ArrangeEnv } from '../src/client/features/frontline/roomArrangeModel';
-import { capacityText, doneTechNos, occupancyText, showsHeadcount, techStatusOf } from '../src/client/features/frontline/roomDeskCrm';
+import { capacityText, doneTechNos, lastEndedAt, occupancyText, showsHeadcount, techStatusOf } from '../src/client/features/frontline/roomDeskCrm';
 import { hotelBlocks } from '../src/client/features/frontline/roomDeskModel';
 import { ALL_TABS, filtersFromUrl, groupTabs, resolveTab, tabElsewhere, tabKeys } from '../src/client/features/frontline/roomDeskMerge';
 import { categoryDepartmentOf, DEFAULT_ROOM_CENTER_RULES, departmentOfModule, roomDepartmentOf } from '../src/shared/room-center-rules';
@@ -35,6 +35,12 @@ test('需求 4 卡片上的技师状态', async ({ step }) => {
     const done = room([sess(1, 'S401', { status: 'done' }), sess(2, 'S401', { status: 'done' })], [sess(3, 'S405', { status: 'done' })]);
     expect(techStatusOf(done, T0)).toEqual([]);
     expect(doneTechNos(done)).toEqual(['S401', 'S405']);
+  });
+  await step('第 3 批 3c：下得最晚的那一钟几点下的（卡片「未计费 · 已下钟 N 分」）；没下的不算，都没下为 null', () => {
+    const at = (m: number) => new Date(T0 - m * MIN).toISOString();
+    const r = room([sess(1, 'S401', { status: 'done', endedAt: at(40) }), sess(2, 'S402', { status: 'done', endedAt: at(5) })], [sess(3, 'S403', { status: 'done', endedAt: at(20) })]);
+    expect(lastEndedAt(r)).toBe(at(5));
+    expect(lastEndedAt(room([sess(4, 'S404', { status: 'serving', startedAt: at(10) })]))).toBeNull();
   });
 });
 

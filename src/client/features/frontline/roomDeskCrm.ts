@@ -68,6 +68,11 @@ export function techStatusOf(r: Pick<Room, 'guests'>, now: number): TechStatus[]
 
 /** 钟都做完了的那几位技师（卡片「S401 已下钟」用；同一位做了几个钟只写一次） */
 export const doneTechNos = (r: Pick<Room, 'guests'>) => [...new Set(r.guests.flatMap((g) => g.sessions.filter((s) => s.status === 'done').map((s) => s.techNo)))];
+/** 下得最晚的那一钟几点下的（卡片「未计费 · 已下钟 N 分」，第 3 批 3c）；还没有下了的为 null */
+export const lastEndedAt = (r: Pick<Room, 'guests'>): string | null =>
+  r.guests
+    .flatMap((g) => g.sessions.flatMap((s) => (s.status === 'done' && s.endedAt ? [s.endedAt] : [])))
+    .reduce<string | null>((a, b) => (a === null || new Date(b).getTime() > new Date(a).getTime() ? b : a), null);
 
 /**
  * 需求 6 重房检查：这间房今天还没到店的预约（看板给的是最早的一张）和这一单 [现在, 现在 + 时长) 重叠——自动排房不推荐，

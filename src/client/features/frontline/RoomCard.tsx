@@ -24,7 +24,7 @@ import { Badge } from '../../components/ui';
 import { dayText } from '../../lib/rooms';
 import { STATUS_META, StatusChip } from './roomStatus';
 import { roomName } from './roomDeskModel';
-import { capacityText, doneTechNos, occupancyText, seatsLeft, showsHeadcount, techStatusOf } from './roomDeskCrm';
+import { capacityText, doneTechNos, lastEndedAt, occupancyText, seatsLeft, showsHeadcount, techStatusOf } from './roomDeskCrm';
 import { useLongPress } from '../../lib/longPress';
 
 /** 到某个时刻还有几分钟（超了为负） */
@@ -57,20 +57,42 @@ function StayLines({ stay: s, now }: { stay: StaySummary; now: number }) {
  * 第 3 批 3b（店主 2026-12-15，docs/ROOM_BILLING_1215.md 第 4.4 节）：门店打开「新房费计价」以后技师服务房的房费——
  * 计费中写到这一刻整张应收多少、怎么算、这一档到几点；没开始计费的写「未计费」（FJ5：下钟以后也不自动收）
  */
-function FeeLine({ room }: { room: Room }) {
+function FeeLine({ room, now }: { room: Room; now: number }) {
   const fee = room.fee;
   if (!fee) return null;
   if (fee.status === 'off') {
+    // 3c（第 4.4 节）：钟都下了还没开始计费的，写下钟多久了，提醒前台客人还在用房（FJ5、FJ37）
+    const ended = room.phase === 'done' ? lastEndedAt(room) : null;
     return (
       <p className="text-[12.5px] font-semibold text-ink-3" data-testid="rc-fee" data-fee="off">
         未计费
+        {ended && (
+          <span data-testid="rc-fee-done">
+            {' '}
+            · 已下钟 <b className="num">{elapsedText(ended, now)}</b>
+          </span>
+        )}
       </p>
     );
   }
   return (
     <p className="truncate text-[12.5px] text-ink-2" data-testid="rc-fee" data-fee="running" title={fee.text}>
-      <span className="font-semibold text-pine">计费中</span> · <b className="num">{formatYuan(fee.amount)}</b>
-      {fee.until && <span className="text-ink-3"> · 到 {formatTime(fee.until)}</span>}
+      <span className="font-semibold text-pine">计费中</span>
+      {fee.startedAt && (
+        <>
+          {' '}
+          <b className="num" data-testid="rc-fee-used">
+            {elapsedText(fee.startedAt, now)}
+          </b>
+        </>
+      )}{' '}
+      · <b className="num">{formatYuan(fee.amount)}</b>
+      {fee.until && (
+        <span className="text-ink-3">
+          {' '}
+          · {fee.round ?? ''}到 {formatTime(fee.until)}
+        </span>
+      )}
     </p>
   );
 }
@@ -170,7 +192,7 @@ function CardBody({ room, now, awaitAlert }: { room: Room; now: number; awaitAle
             已用 <b className="num">{elapsedText(room.since, now)}</b>
           </p>
         ) : null}
-        <FeeLine room={room} />
+        <FeeLine room={room} now={now} />
         {room.orders && (
           <p className="truncate text-[12.5px] text-ink-2" data-testid="rc-orders">
             <CupSoda className="mr-1 inline size-3.5 text-lake" aria-hidden />
