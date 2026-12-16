@@ -8,7 +8,7 @@ import { OTHER_CATEGORY_KEY, type RoomFeeCard, type RoomSource } from '@shared/r
 import { newRoomFeeApplies, newRoomFeeUsed, type RoomCenterRules } from '@shared/room-center-rules';
 import { feeChoicesOf, feeQuoteText, feeRoundText, roomFeeQuote } from '@shared/room-fee-calc';
 import type { RoomFeePlan } from '@shared/room-fees';
-import { guard } from '../auth/guard';
+import { guardAny } from '../auth/guard';
 import type { Db } from '../db';
 import { ctxOf, type Actor, type Deps } from '../lib/context';
 import type { RoomFacts } from './room-center-core';
@@ -23,7 +23,10 @@ export interface RoomFeeCards {
   cardOf: (f: RoomFacts, kind: RoomSource, categoryKey: string) => RoomFeeCard | null;
 }
 
-/** 看板这一刻各间房的房费；看不到客人信息的岗位不给卡片（金额跟着客人走） */
+/**
+ * 看板这一刻各间房的房费；看不到客人信息的岗位不给卡片（金额跟着客人走）。康美部的账户（FT-13）有「房间调度」的照给
+ * （店主 2026-12-16「计费也给康美部」：要看得到在不在计费才能开始、撤销；房费在退房预览里本来就给康美部看，第 60、62 节）
+ */
 export async function roomFeeCards(db: Db, rules: RoomCenterRules, spaceIds: number[], at: Date, show: boolean): Promise<RoomFeeCards> {
   const runs = await runningFeeRuns(db, spaceIds);
   const plans = show && (newRoomFeeUsed(rules) || runs.size > 0) ? await feePlansByCategory(db) : new Map<number, RoomFeePlan>();
@@ -68,9 +71,12 @@ export function feeEventText(d: Record<string, unknown>): string | null {
   return null;
 }
 
-/** 路由（房态中心 registerRoomCenterRoutes 里调）：与退房同一个权限（钟房派钟）、同一类操作编号（space_dispatch） */
+/**
+ * 路由（房态中心 registerRoomCenterRoutes 里调）：与退房同一个权限（钟房派钟或房间调度，店主 2026-12-16「计费也给康美部」，
+ * docs/CRM_ROOM_FLOW.md 第 62 节）、同一类操作编号（space_dispatch）。撤销超过 15 分钟照旧要值班经理（frontdesk.correct，在 revokeRoomFee 里拦）
+ */
 export function registerRoomFeeRoutes(app: FastifyInstance, deps: Deps, h: { board: (req: { actor: Actor }) => Promise<unknown>; space: (req: { params: unknown }) => Promise<number> }) {
-  const dispatch = guard('technician.dispatch');
+  const dispatch = guardAny('technician.dispatch', 'room.dispatch');
   app.post('/api/room-center/rooms/:id/fee-start', { preHandler: dispatch }, async (req) => {
     await startRoomFee(deps, await h.space(req), req.body, ctxOf(req));
     return h.board(req);

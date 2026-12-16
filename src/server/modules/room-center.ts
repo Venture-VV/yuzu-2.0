@@ -653,7 +653,9 @@ export async function roomCenterBoard(deps: Deps, actor: Actor): Promise<RoomCen
     return count > 0 || amount > 0 ? { count, amount } : null;
   };
 
-  const fees = await roomFeeCards(db, rules, [...facts.keys()], at, showGuests); // 第 3 批 3b：卡片上的房费、计费中不自动转待清
+  // 能开始、撤销计费的（钟房派钟或房间调度）卡片上有房费：康美部的账户（FT-13）也给（店主 2026-12-16「计费也给康美部」，第 62 节）
+  const billsRooms = can(actor, 'technician.dispatch') || can(actor, 'room.dispatch');
+  const fees = await roomFeeCards(db, rules, [...facts.keys()], at, showGuests || billsRooms); // 第 3 批 3b：卡片上的房费、计费中不自动转待清
 
   const rooms: RoomCard[] = [];
   for (const [id, f] of facts) {
@@ -829,7 +831,7 @@ export async function roomCenterBoard(deps: Deps, actor: Actor): Promise<RoomCen
   }));
   const fullRead = ROOM_CENTER_READ.some((p) => can(actor, p));
   const statusOnly = isRoomStatusOnly(actor);
-  const shown = (list: RoomCard[]) => (statusOnly ? list.map(statusOnlyCard) : fullRead ? list : list.map(orderOnlyCard));
+  const shown = (list: RoomCard[]) => (statusOnly ? list.map((r) => statusOnlyCard(r, billsRooms)) : fullRead ? list : list.map(orderOnlyCard));
   return {
     serverTime: at.toISOString(),
     businessDate: today,

@@ -47,6 +47,7 @@ import {
   cantServe,
   dispatchable,
   dualTierOf,
+  FEE_WHY,
   fitsItem,
   notFitText,
   heldFor,
@@ -276,10 +277,10 @@ export function useRoomOps(c: RoomOpsCtx) {
     return Math.min(...regs.map((g) => Math.max(0, limits.revokeMinutes - minutesSince(g.since, c.now))));
   };
   /**
-   * 撤房的按钮亮不亮：康美部的账户（FT-13）的卡片上没有开房时刻、钟与计费（第 61 节），有客人的技师房就亮，
-   * 过没过时限、有没有钟下过、在不在计费到服务端再核对（拦下的说法不带技师与钟单号）
+   * 撤房的按钮亮不亮：康美部的账户（FT-13）的卡片上没有开房时刻与钟（第 61 节），有客人的技师房就亮，
+   * 过没过时限、有没有钟下过到服务端再核对（拦下的说法不带技师与钟单号）；在计费的照样灰着（第 62 节起康美部的卡片上有计费）
    */
-  const canRevoke = (r: Room) => canTurnover && (c.board?.statusOnly ? r.kind === 'service' && r.status === 'in_use' && r.guests.length > 0 : revokeLeft(r) > 0 && r.fee?.status !== 'running');
+  const canRevoke = (r: Room) => canTurnover && r.fee?.status !== 'running' && (c.board?.statusOnly ? r.kind === 'service' && r.status === 'in_use' && r.guests.length > 0 : revokeLeft(r) > 0);
   const needBill = () => {
     if (!c.can('technician.dispatch') || !c.can('frontdesk.operate')) {
       no('这件事要「钟房派钟」和「前台挂账」两项权限');
@@ -978,7 +979,7 @@ export function useRoomOps(c: RoomOpsCtx) {
    * 只卖套餐的房型先选一档
    */
   const startFee = async (r: Room) => {
-    if (!c.can('technician.dispatch')) return no('开始计费要「钟房派钟」权限');
+    if (!canTurnover) return no(`开始计费${FEE_WHY}`);
     const fee = r.fee;
     if (!fee || fee.status !== 'off') return no(fee ? `${roomName(r)}已经在计费了` : `${roomName(r)}不用开始计费`, fee ? undefined : '门店打开「新房费计价」以后开的技师服务房才有');
     const tag = r.guests.find((g) => g.registrationId !== null)?.tagCode ?? '';
@@ -1009,7 +1010,7 @@ export function useRoomOps(c: RoomOpsCtx) {
 
   /** 撤销计费：开始计费 15 分钟内能开房的人都能撤，超过要值班经理及以上；写原因，起开费作废（FJ13） */
   const revokeFee = async (r: Room) => {
-    if (!c.can('technician.dispatch')) return no('撤销计费要「钟房派钟」权限');
+    if (!canTurnover) return no(`撤销计费${FEE_WHY}`);
     const fee = r.fee;
     if (!fee || fee.status !== 'running' || fee.runId === null || !fee.startedAt) return no(`${roomName(r)}现在没在计费`);
     const minutes = Math.max(0, Math.floor((c.now - new Date(fee.startedAt).getTime()) / 60_000));

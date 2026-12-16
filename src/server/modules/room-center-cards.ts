@@ -40,9 +40,11 @@ export function orderOnlyCard(r: RoomCard): RoomCard {
 
 /**
  * 康美部的账户（福田店 FT-13）：只留房态、房态版本号与客人的手牌号——没有项目、技师、钟、金额、客人姓名、出单员、备注、预约、维修与打扫的说明；
- * 房内点单的单数与金额照给（店主 2026-11-26 定：康美部能看到）；能给房里的客人挂零售、杂项（店主 2026-11-27），结账照旧在前厅收银台
+ * 房内点单的单数与金额照给（店主 2026-11-26 定：康美部能看到）；能给房里的客人挂零售、杂项（店主 2026-11-27），结账照旧在前厅收银台。
+ * `fee`：能开始、撤销计费的（有「房间调度」或「钟房派钟」）照给房费卡片（店主 2026-12-16「计费也给康美部」，docs/CRM_ROOM_FLOW.md 第 62 节）——
+ * 在不在计费、开始计费多久、房费到这一刻多少、这一档到几点、只卖套餐的几档；只是房间的房费（退房预览里本来就给康美部看，第 60 节），不带客人的账
  */
-export function statusOnlyCard(r: RoomCard): RoomCard {
+export function statusOnlyCard(r: RoomCard, fee = false): RoomCard {
   const tags = [...r.guests.map((g) => g.tagCode), ...(r.usage ? [r.usage.tagCode] : []), ...(r.hotel?.stay ? [r.hotel.stay.tagCode] : [])];
   return {
     ...orderOnlyCard(r),
@@ -77,6 +79,7 @@ export function statusOnlyCard(r: RoomCard): RoomCard {
     // 房内点单的单数与金额照给（店主 2026-11-26：康美部能看到）
     orders: r.orders,
     wormhole: r.wormhole ? { stay: r.wormhole.stay ? { ...r.wormhole.stay, fee: 0 } : null } : null,
+    fee: fee ? r.fee : null,
   };
 }
 
