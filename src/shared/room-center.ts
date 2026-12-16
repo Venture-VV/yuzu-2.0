@@ -5,6 +5,7 @@
 //   · 开单即占用的房间（party，派对房等）：沿用使用单（开单、结束计费、撤单）；
 //   · 客房（hotel）：沿用入住单与原来的房态（入住、续住、换房、退房、打扫、维修）；
 //   · 大厅类（hall）：没有业务单据，只有待清、维修两样手动的状态。
+// 房型的「种类」（2026-12-15 FJ3）在这四类之外多一种虫洞（wormhole）：门店里照大厅一类的卡片，入住、离开按虫洞位走（room-center-hall.ts）。
 // 这里是页面与服务端共用的名称、状态口径与接口返回的形状。
 
 import type { RoomWaitView } from './room-waits';
@@ -38,26 +39,34 @@ export function roomStatusOf(f: { maintenance: boolean; inUse: boolean; dirty: b
   return f.booked ? 'booked' : 'free';
 }
 
-export const ROOM_SOURCES = ['service', 'party', 'hotel', 'hall'] as const;
+/**
+ * 房型的种类（店主 2026-12-15 FJ3，docs/ROOM_BILLING_1215.md 第 3.1 节）：决定门店里怎么开房。
+ * 虫洞（2d，迁移 690）：种类是虫洞的房型里的业态都算虫洞位（不派技师、不点单、有清洁时段），与「房间 → 规则」里「虫洞位的业态」清单一起算
+ */
+export const ROOM_SOURCES = ['service', 'party', 'hotel', 'hall', 'wormhole'] as const;
 export type RoomSource = (typeof ROOM_SOURCES)[number];
+/** 一间房在门店里按哪一类开（卡片能做什么）：虫洞位照大厅一类，另按虫洞位走入住、离开 */
+export type RoomKind = Exclude<RoomSource, 'wormhole'>;
 export const ROOM_SOURCE_LABELS: Record<RoomSource, string> = {
-  service: '技师服务的房间',
-  party: '开单即占用的房间',
+  service: '技师服务房',
+  party: '开房计时房',
   hotel: '客房',
-  hall: '大厅类',
+  hall: '休息大厅',
+  wormhole: '虫洞',
 };
 export const ROOM_SOURCE_HINTS: Record<RoomSource, string> = {
-  service: '点卡片登记手牌、项目与技师；之后换房、加钟、退房',
-  party: '点卡片开单（使用单），结束时按时长计费',
-  hotel: '照客房的入住单：入住、续住、换房、退房',
-  hall: '没有业务单据，只标待清、维修',
+  service: '按摩房、足浴房、SPA 房：开房，可安排项目、派技师',
+  party: '棋牌房、轰趴房、娱乐室：开房计时或选套餐，不派技师',
+  hotel: '小房间、大房间：入住，过夜或钟点，有押金、夜审',
+  hall: '休息床位：安排休息，只做大堂局部项目',
+  wormhole: '虫洞位：不派技师、不点单，有清洁时段',
 };
 
 /**
  * 一个空间按它的业态算哪一类（卡片能做什么跟着这个走，房型上选的「来源」保存时核对过与它一致）：
  * 「客房」是客房；技师服务类业态是技师服务的房间；后台设成「开单即占用」的业态是派对房一类；其余是大厅类。
  */
-export function roomKindOf(businessType: string, usageTypes: readonly string[]): RoomSource {
+export function roomKindOf(businessType: string, usageTypes: readonly string[]): RoomKind {
   if (businessType === ROOM_BUSINESS_TYPE) return 'hotel';
   if (isTechnicianBusinessType(businessType)) return 'service';
   return usageTypes.includes(businessType) ? 'party' : 'hall';
@@ -73,9 +82,9 @@ export function categoryProblem(source: RoomSource, businessTypes: readonly stri
   const tech = businessTypes.filter(isTechnicianBusinessType);
   if (source === 'service') {
     const rest = businessTypes.filter((t) => !isTechnicianBusinessType(t));
-    return rest.length ? `「${rest.join('」「')}」不是技师服务类的业态，不能放在「技师服务的房间」里` : null;
+    return rest.length ? `「${rest.join('」「')}」不是技师服务类的业态，不能放在「技师服务房」里` : null;
   }
-  return tech.length ? `「${tech.join('」「')}」是技师服务类的业态，要放在来源是「技师服务的房间」的房型里` : null;
+  return tech.length ? `「${tech.join('」「')}」是技师服务类的业态，要放在种类是「技师服务房」的房型里` : null;
 }
 
 export const MAX_CATEGORY_NAME = 12;

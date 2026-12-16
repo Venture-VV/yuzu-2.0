@@ -30,6 +30,8 @@ export type OldRoomPrice =
   | { kind: 'usage'; businessType: string; itemName: string; hourPrice: Cents; minMinutes: number; stepMinutes: number; extraPrice: Cents | null; openFee: Cents }
   /** 客房房间挂的客房房型：全天房每晚，或钟点房每段 */
   | { kind: 'hotel'; typeName: string; daily: boolean; price: Cents; blockMinutes: number | null }
+  /** 虫洞位：入住时挂一次「房间 → 规则」里的虫洞费（2d）；房型收费不收房费，虫洞费照旧 */
+  | { kind: 'wormhole'; itemName: string; price: Cents }
   /** 设了却用不了（房费项目停用、没价）：旧的结账会拦下来 */
   | { kind: 'broken'; reason: string };
 
@@ -98,6 +100,8 @@ export function oldPriceText(o: OldRoomPrice): string {
     }
     case 'hotel':
       return `客房房型「${o.typeName}」：${o.daily ? '全天房每晚' : `钟点房 ${minutesText(o.blockMinutes ?? 0)}`} ${feeYuan(o.price)}`;
+    case 'wormhole':
+      return `虫洞费「${o.itemName}」每次 ${feeYuan(o.price)}`;
     case 'broken':
       return o.reason;
   }
@@ -306,6 +310,10 @@ export function convertOldPrices(source: RoomSource, rooms: readonly FeeConvertR
       case 'hotel':
         notes.push('客房房型的价只能换到「客房」这一类房型上');
         price = null;
+        break;
+      case 'wormhole':
+        notes.push(`虫洞费「${old.itemName}」每次 ${feeYuan(old.price)} 照旧在「房间 → 规则」里收，房型上写不收房费`);
+        price = { mode: 'none', hourPrice: null, minHours: 0, graceMinutes: base.graceMinutes, autoPackage: false, nightPrice: null, packages: [] };
         break;
     }
   }

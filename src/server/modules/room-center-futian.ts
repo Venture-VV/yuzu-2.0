@@ -46,7 +46,7 @@ import { PostInput, postChargesTx } from './frontdesk/bills';
 import { checkBackfillAt } from './frontdesk/backfill';
 import { assertBillUnlocked, assertOpen, businessDate, hashRequest, lockVisits, runIdempotent } from './frontdesk/common';
 import { assertRoomVersion, bumpRoomVersion, loadRoomFacts, logRoomEvent, roomLabel } from './room-center-core';
-import { loadRoomCenterRules } from './room-center-fees';
+import { loadRoomCenterRules, loadStoredRoomCenterRules } from './room-center-fees';
 import { unpricedServiceRooms } from './room-price';
 import { findSeller, HOTEL_ELSEWHERE, openRooms, roomOf, runRoomOp } from './room-center-ops';
 import { assertItemsFitRoom } from './room-waits';
@@ -130,7 +130,7 @@ async function saveRoomCenterRules(deps: Deps, raw: unknown, ctx: OpContext): Pr
   return saveRuleSetting(
     deps.sql,
     ROOM_CENTER_RULES_KEY,
-    loadRoomCenterRules,
+    loadStoredRoomCenterRules,
     async (before, tx) => {
       // 计费项目要是在售、有价格的（只查这次带来的；没带的照旧保留，不因为别处停用了项目就存不了）
       const ids = [...(input.roomFees ?? []).flatMap((f) => (f.feeItemId ? [f.feeItemId] : [])), ...(input.wormhole?.feeItemId ? [input.wormhole.feeItemId] : [])];
@@ -178,7 +178,7 @@ async function saveAutoExcluded(deps: Deps, spaceId: number, raw: unknown, ctx: 
   return saveRuleSetting(
     deps.sql,
     ROOM_CENTER_RULES_KEY,
-    loadRoomCenterRules,
+    loadStoredRoomCenterRules,
     async (before, tx) => {
       const [space] = await tx<{ id: number }[]>`SELECT id FROM spaces WHERE id = ${spaceId} AND store_id = ${currentStoreId()} AND active`;
       if (!space) throw notFound('没有这间房（可能已停用），请刷新');
@@ -524,9 +524,16 @@ export async function attachOvernightPhoto(deps: Deps, spaceId: number, raw: unk
 /** 后台的房态中心规则（三个时限、房间计费、虫洞清洁时段）；房间动作的路由在 room-center.ts（回复看板） */
 export function registerRoomCenterRulesRoutes(app: FastifyInstance, deps: Deps) {
   app.get('/api/admin/room-center-rules', { preHandler: guardAny('settings.manage', 'catalog.manage') }, async () => loadRoomCenterRules(deps.sql));
-  app.put('/api/admin/room-center-rules', { preHandler: guard('settings.manage') }, async (req) => saveRoomCenterRules(deps, req.body, ctxOf(req)));
+  // 存好以后回门店里用的那份（带上种类是虫洞的房型管的业态），页面上的说明不因为刚存过而少了这几样
+  app.put('/api/admin/room-center-rules', { preHandler: guard('settings.manage') }, async (req) => {
+    await saveRoomCenterRules(deps, req.body, ctxOf(req));
+    return loadRoomCenterRules(deps.sql);
+  });
   // FJ22：后台「房间」树上一间房的「不参加自动排房」开关
-  app.put('/api/admin/room-center-rules/auto-excluded/:id', { preHandler: guard('settings.manage') }, async (req) => saveAutoExcluded(deps, parse(idParam, req.params).id, req.body, ctxOf(req)));
+  app.put('/api/admin/room-center-rules/auto-excluded/:id', { preHandler: guard('settings.manage') }, async (req) => {
+    await saveAutoExcluded(deps, parse(idParam, req.params).id, req.body, ctxOf(req));
+    return loadRoomCenterRules(deps.sql);
+  });
   // 店主 2026-12-15 需求 2：技师房里在「房间价格」对不上价的（房费照旧规则算，可能是 0），后台列出来提醒补价
   app.get('/api/admin/room-center-rules/unpriced-rooms', { preHandler: guardAny('settings.manage', 'catalog.manage') }, async () => unpricedServiceRooms(deps.sql));
 }

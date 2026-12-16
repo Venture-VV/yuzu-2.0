@@ -139,6 +139,18 @@ async function saveUsageRules(deps: Deps, raw: unknown, ctx: OpContext) {
         tx,
         leisure.filter((t) => !(cur.leisureTypes ?? []).includes(t)),
       );
+      // 虫洞（2d）：种类是虫洞的房型管的业态是虫洞位，新加进开单即占用的拒绝（与房型那边同一条，以前就在的不拦）
+      const added = next.businessTypes.filter((t) => !cur.businessTypes.includes(t));
+      if (added.length) {
+        const [hit] = await tx<{ name: string; types: string[] }[]>`
+          SELECT name, business_types AS types FROM room_categories
+          WHERE source = 'wormhole' AND active AND deleted_at IS NULL AND store_id = ${currentStoreId()} AND business_types && ${added}::text[]
+          ORDER BY id LIMIT 1`;
+        if (hit) {
+          const both = hit.types.filter((t) => added.includes(t));
+          throw conflict('USAGE_TYPE_IS_WORMHOLE', `「${both.join('」「')}」在虫洞房型「${hit.name}」里，是虫洞位；要按开房计时开，先在「房间 → 房型与房价」把它从这个房型里去掉`);
+        }
+      }
       return {
         businessTypes: next.businessTypes,
         pricing: Object.fromEntries(Object.entries(pricing).filter(([t]) => next.businessTypes.includes(t))),

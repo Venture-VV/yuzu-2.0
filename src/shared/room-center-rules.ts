@@ -37,7 +37,13 @@ export interface RoomCenterRules {
   /** FT-17 ④：房间按时间计费的规则（按业态）；没设的业态不收房费 */
   roomFees: RoomFeeRule[];
   /** FT-18：虫洞位（这几种业态）与清洁时段 */
-  wormhole: { businessTypes: string[]; cleanWindows: CleanWindow[]; feeItemId: number | null };
+  wormhole: {
+    businessTypes: string[];
+    cleanWindows: CleanWindow[];
+    feeItemId: number | null;
+    /** 种类是虫洞的房型（在用的）管的业态：读规则时从房型带上（loadRoomCenterRules），不存进规则；与 businessTypes 一起算虫洞位（2d，FJ21） */
+    kindTypes?: string[];
+  };
   /** FT-17 ②③：房间里能挂的零售商品与杂项费——这几个分类里的项目（项目在后台「价目」里维护名称、编号、价格） */
   goodsCategories: string[];
   /** 8.2.37 第五项：技师到房核对手牌（核对通过才开始计时）；店主文档里是固定环节，默认开 */
@@ -266,8 +272,9 @@ export function inCleanWindow(windows: readonly CleanWindow[], at: Date, timeZon
   });
 }
 
-/** 是不是虫洞位（FT-18） */
-export const isWormholeType = (rules: Pick<RoomCenterRules, 'wormhole'>, businessType: string) => rules.wormhole.businessTypes.includes(businessType);
+/** 是不是虫洞位（FT-18）：「虫洞位的业态」清单里的，或种类是虫洞的房型管的业态（2d，FJ21） */
+export const isWormholeType = (rules: Pick<RoomCenterRules, 'wormhole'>, businessType: string) =>
+  rules.wormhole.businessTypes.includes(businessType) || (rules.wormhole.kindTypes ?? []).includes(businessType);
 
 /**
  * 这间房归哪个部门（板块）。第二份文档需求 3（店主 2026-12-09）：业态在「休闲娱乐」清单里的（默认派对房、宠物轰趴房、电竞房）、

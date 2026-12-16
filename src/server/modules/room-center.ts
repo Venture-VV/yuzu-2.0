@@ -102,7 +102,7 @@ import { addRoomItem, leaveWormhole, openWormhole, openWormholeStays, postRoomGo
 import { attachOvernightPhoto, backfillRoom, overnightPhotos, registerRoomCenterRulesRoutes, revokeRoom, swapTechnician } from './room-center-futian';
 import { restOnBed } from './room-center-rest';
 import { registerBatch } from './room-center-batch';
-import { loadRoomCenterRules } from './room-center-fees';
+import { loadRoomCenterRules, loadStoredRoomCenterRules } from './room-center-fees';
 import {
   autoDirtyDue,
   categoryDepartmentOf,
@@ -243,7 +243,7 @@ async function saveRoomItemMatrix(deps: Deps, raw: unknown, ctx: OpContext): Pro
   await saveRuleSetting(
     deps.sql,
     ROOM_CENTER_RULES_KEY,
-    loadRoomCenterRules,
+    loadStoredRoomCenterRules,
     async (before, tx) => {
       const ids = types.map((t) => t.categoryId);
       const found = await tx<{ id: number; name: string; source: RoomSource }[]>`
@@ -281,7 +281,7 @@ async function saveRoomItemCategories(deps: Deps, categoryId: number, raw: unkno
   await saveRuleSetting(
     deps.sql,
     ROOM_CENTER_RULES_KEY,
-    loadRoomCenterRules,
+    loadStoredRoomCenterRules,
     async (before, tx) => {
       const [c] = await tx<{ source: RoomSource }[]>`SELECT source FROM room_categories WHERE id = ${categoryId} AND store_id = ${currentStoreId()} AND deleted_at IS NULL`;
       if (!c) throw notFound('房型不存在，请刷新');
@@ -329,7 +329,7 @@ async function saveOrderSwitches(deps: Deps, target: { categoryId: number } | { 
 
 const CategoryInput = z.object({
   name: z.string('请填写房型名称').trim().min(1, '请填写房型名称').max(MAX_CATEGORY_NAME, `房型名称最多 ${MAX_CATEGORY_NAME} 字`),
-  source: z.enum(ROOM_SOURCES, '请选择是哪一类房间'),
+  source: z.enum(ROOM_SOURCES, '请选择房型的种类'),
   businessTypes: z
     .array(z.string('业态不正确').trim().min(1, '业态不能为空').max(MAX_BUSINESS_TYPE, `业态最多 ${MAX_BUSINESS_TYPE} 字`), '请选择业态')
     .max(MAX_CATEGORY_TYPES, `一个房型最多管 ${MAX_CATEGORY_TYPES} 种业态`)
@@ -380,10 +380,16 @@ async function saveCategory(deps: Deps, id: number | null, raw: unknown, ctx: Op
       const others = all.filter((c) => c.id !== id);
       // 台位的业态（PS5、台球……）不归房型（店主 2026-12-10）：新加进来的拒绝；以前就在这个房型里的不拦，免得改别的几样也存不了
       const had = all.find((c) => c.id === id)?.businessTypes ?? [];
-      const tables = (await loadUsageRules(tx)).leisureTypes ?? [];
+      const usageRules = await loadUsageRules(tx);
+      const tables = usageRules.leisureTypes ?? [];
       const asTable = input.active ? input.businessTypes.filter((t) => tables.includes(t) && !had.includes(t)) : [];
       if (asTable.length) {
         throw conflict('CATEGORY_TYPE_IS_TABLE', `「${asTable.join('」「')}」是台位，不归房型；要当房间用，先在「休闲娱乐 → 台位」里去掉它`);
+      }
+      // 虫洞（2d）：开单即占用的业态在门店里按开房计时开，不能当虫洞位
+      const timed = input.active && input.source === 'wormhole' ? input.businessTypes.filter((t) => usageRules.businessTypes.includes(t)) : [];
+      if (timed.length) {
+        throw conflict('CATEGORY_TYPE_IS_USAGE', `「${timed.join('」「')}」在「开单即占用」的业态里，门店里按开房计时开；要当虫洞位，先在「房间 → 规则」的「派对房等」里把它去掉`);
       }
       if (input.active) {
         for (const c of others.filter((o) => o.active)) {

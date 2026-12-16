@@ -2,12 +2,13 @@
 // 照结账时实际用的那一处，逐间读出房间现在怎么收房费——
 //   · 开单即占用的房间：价目表「轰趴房」写了房号的几档（「按导入的房间价格」开着时），否则按业态的计费；
 //   · 房态中心的房间：价目表「房间价格」（同一个开关开着时），否则房态中心规则里按业态的房费；
-//   · 客房：房间挂的客房房型（全天房、钟点房）。
+//   · 客房：房间挂的客房房型（全天房、钟点房）；
+//   · 虫洞位（2d）：入住时挂的虫洞费（「房间 → 规则」里设的项目）。
 // 再按房型交给 @shared/room-fee-convert 换。只读、不加锁：店主勾选确认后由 saveFeePlans 在锁里按版本号写。
 
 import { defaultTier, tierPrice } from '@shared/catalog';
 import { roomKindOf, type RoomCategoriesAdmin } from '@shared/room-center';
-import { roomFeeRuleOf } from '@shared/room-center-rules';
+import { isWormholeType, roomFeeRuleOf } from '@shared/room-center-rules';
 import { convertOldPrices, type FeeConvertRoom, type FeeConvertPreview, type OldRoomPrice } from '@shared/room-fee-convert';
 import type { RoomFeePlan } from '@shared/room-fees';
 import type { Db } from '../db';
@@ -31,10 +32,14 @@ export async function feeConvertPreview(db: Db, admin: RoomCategoriesAdmin): Pro
   const roomPrices = catalogOn ? await catalogRoomPrices(db, ids) : new Map();
   const partyPrices = catalogOn ? await catalogPartyRoomPrices(db, ids) : new Map();
   // 按业态的房费记在收银项目上：项目的价就是每小时价
-  const ruleItems = await loadPricedItems(
-    db,
-    rules.roomFees.flatMap((f) => (f.enabled && f.feeItemId ? [f.feeItemId] : [])),
-  );
+  const ruleItems = await loadPricedItems(db, [...rules.roomFees.flatMap((f) => (f.enabled && f.feeItemId ? [f.feeItemId] : [])), ...(rules.wormhole.feeItemId ? [rules.wormhole.feeItemId] : [])]);
+  const wormholeOld = (): OldRoomPrice => {
+    if (!rules.wormhole.feeItemId) return { kind: 'none' };
+    const item = ruleItems.get(rules.wormhole.feeItemId);
+    const tier = item?.active ? defaultTier(item.prices) : null;
+    const price = item && tier ? tierPrice(item.prices, tier) : null;
+    return item && price !== null ? { kind: 'wormhole', itemName: item.name, price } : { kind: 'broken', reason: '虫洞费的项目已停用或没有价格，旧设置换不出来' };
+  };
   const ruleOld = (businessType: string): OldRoomPrice => {
     const rule = roomFeeRuleOf(rules, businessType);
     if (!rule) return { kind: 'none' };
@@ -64,7 +69,9 @@ export async function feeConvertPreview(db: Db, admin: RoomCategoriesAdmin): Pro
   const add = (categoryId: number, room: FeeConvertRoom) => roomsOf.set(categoryId, [...(roomsOf.get(categoryId) ?? []), room]);
   for (const s of spaces) {
     let old: OldRoomPrice;
-    if (roomKindOf(s.businessType, usage.businessTypes) === 'party') {
+    if (isWormholeType(rules, s.businessType)) {
+      old = wormholeOld();
+    } else if (roomKindOf(s.businessType, usage.businessTypes) === 'party') {
       const p = partyPrices.get(s.spaceId);
       old = p ? { kind: 'party', name: p.name, tiers: p.tiers, graceMinutes: grace } : usageOld(s.businessType);
     } else {

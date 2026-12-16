@@ -158,7 +158,7 @@ export function tableTypeChoices(d: RoomCategoriesAdmin): { type: string; spaces
   }));
 }
 
-/** 这间房能归到的房型：在用、不是客房那一类、来源与它的业态对得上 */
+/** 这间房能归到的房型：在用、不是客房那一类、来源与它的业态对得上；虫洞房型只列管着它这种业态的（别的业态归进去门店里不按虫洞开，服务端同样拒绝） */
 export function categoriesFor(d: RoomCategoriesAdmin, s: TreeSpace): RoomCategory[] {
-  return d.categories.filter((c) => c.active && c.source !== 'hotel' && categoryProblem(c.source, [s.businessType]) === null);
+  return d.categories.filter((c) => c.active && c.source !== 'hotel' && categoryProblem(c.source, [s.businessType]) === null && (c.source !== 'wormhole' || c.businessTypes.includes(s.businessType)));
 }
