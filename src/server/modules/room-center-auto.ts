@@ -27,6 +27,7 @@ import { lockVisits } from './frontdesk';
 import { autoDirtyLastEnd, bumpRoomVersion, loadRoomFacts, logRoomEvent, statusOfFacts, type RoomFacts } from './room-center-core';
 import { openRooms, roomOf } from './room-center-ops';
 import { chargeRoomEndFeeTx, loadRoomCenterRules, quoteRoomFee } from './room-center-fees';
+import { endIdleFeeRunsTx, runningFeeRun, runningFeeRuns } from './room-fee-runs-core';
 import { systemStaffId } from './system-staff';
 import { loadUsageRules } from './usages';
 
@@ -54,13 +55,15 @@ export async function settleAutoDirty(deps: Pick<Deps, 'sql' | 'config'>, at = n
   const today = await businessDate(db, deps as Deps, at);
   const [facts, usage] = await Promise.all([loadRoomFacts(db, today), loadUsageRules(db)]);
   const queued = await queuedVisits(db, [...facts.values()].flatMap(visitIdsOf));
+  // 第 3 批 3b（FJ5）：计费中的房不自动转待清（客人续着房，前台退房时结房费）
+  const billing = await runningFeeRuns(db, [...facts.keys()]);
   let n = 0;
   // 一间退不了房（整笔回滚、下一分钟重来）不耽误后面的
   await eachIsolated(
     facts,
     async ([id, f]) => {
       const service = roomKindOf(f.space.businessType, usage.businessTypes) === 'service';
-      const lastEnd = statusOfFacts(f).inUse && !visitIdsOf(f).some((v) => queued.has(v)) ? autoDirtyLastEnd(f, service) : null;
+      const lastEnd = statusOfFacts(f).inUse && !billing.has(id) && !visitIdsOf(f).some((v) => queued.has(v)) ? autoDirtyLastEnd(f, service) : null;
       const stamped = { from: f.state?.autoDirtyFrom ?? null, at: f.state?.autoDirtyAt ?? null };
       if (lastEnd === null) {
         if (stamped.from) await db`UPDATE space_room_states SET auto_dirty_from = NULL, auto_dirty_at = NULL WHERE space_id = ${id} AND auto_dirty_from = ${stamped.from}`;
@@ -86,6 +89,8 @@ async function autoCheckout(deps: Pick<Deps, 'sql' | 'config'>, spaceId: number,
     if (x.kind !== 'service' || !x.st.inUse) return 0;
     const lastEnd = autoDirtyLastEnd(x.room, true);
     if (!lastEnd || (await queuedVisits(tx, visitIdsOf(x.room))).size > 0) return 0;
+    // 第 3 批 3b：这一分钟里前台点了开始计费的不转（房态行已锁，开始计费也先锁它）
+    if (await runningFeeRun(tx, spaceId)) return 0;
     const [state] = await tx<{ autoDirtyFrom: string | null; autoDirtyAt: string | null }[]>`
       SELECT auto_dirty_from, auto_dirty_at FROM space_room_states WHERE space_id = ${spaceId}`;
     const due = autoDirtyDue(lastEnd, minutes, { from: state?.autoDirtyFrom ?? null, at: state?.autoDirtyAt ?? null });
@@ -131,6 +136,7 @@ async function autoCheckout(deps: Pick<Deps, 'sql' | 'config'>, spaceId: number,
     const partners = await tx<{ spaceId: number }[]>`
       UPDATE space_room_states SET merged_into = NULL WHERE (space_id = ${spaceId} AND merged_into IS NOT NULL) OR merged_into = ${spaceId} RETURNING space_id`;
     await tx`UPDATE space_room_states SET auto_dirty_from = NULL, auto_dirty_at = NULL WHERE space_id = ${spaceId}`;
+    await endIdleFeeRunsTx(tx, [spaceId], at, staffId);
     await bumpRoomVersion(tx, [spaceId, ...partners.map((p) => Number(p.spaceId))], staffId, at);
     for (const g of guests) {
       const detail = { room: x.label, tag: g.visit.tagCode, unpaid: owedOf(g), inHouse: owedOf(g) > 0, auto: true, minutes, clockOffAt: lastEnd };

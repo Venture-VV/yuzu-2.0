@@ -518,6 +518,8 @@ export const ALL_MIGRATIONS: readonly string[] = [
   '691_room_category_wormhole_validate.sql',
   '692_room_category_hotel_type.sql',
   '693_room_category_hotel_type_validate.sql',
+  '694_room_fee_runs.sql',
+  '695_room_fee_runs_validate.sql',
   '697_position_keeper.sql',
   '698_position_keeper_validate.sql',
   '699_dept_access_1216.sql',

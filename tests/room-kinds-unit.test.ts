@@ -5,7 +5,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { categoryProblem, ROOM_SOURCE_LABELS, ROOM_SOURCES, type RoomCategoriesAdmin } from '../src/shared/room-center';
-import { DEFAULT_ROOM_CENTER_RULES, isWormholeType, normalizeRoomCenterRules } from '../src/shared/room-center-rules';
+import { DEFAULT_ROOM_CENTER_RULES, isWormholeType, newRoomFeeApplies, newRoomFeeUsed, normalizeRoomCenterRules } from '../src/shared/room-center-rules';
 import { convertOldPrices, oldPriceText } from '../src/shared/room-fee-convert';
 import { categoriesFor, type TreeSpace } from '../src/shared/room-tree';
 import { defaultFeePlan, feePlanProblem, FEE_MODES_BY_SOURCE } from '../src/shared/room-fees';
@@ -81,5 +81,28 @@ describe('虫洞房型的收费', () => {
       notes: ['虫洞费「合成虫洞费」每次 ¥38 照旧在「房间 → 规则」里收，房型上写不收房费'],
     });
     expect(convertOldPrices('wormhole', [{ code: 'W201', old: { kind: 'none' } }], null)).toMatchObject({ status: 'ok', plan: { mode: 'none' }, notes: [] });
+  });
+});
+
+describe('门店开关「新房费计价」（第 3 批 3b，FJ47）', () => {
+  const since = '2026-12-16T02:00:00.000Z';
+  const norm = (newRoomFee: unknown) => normalizeRoomCenterRules({ ...DEFAULT_ROOM_CENTER_RULES, newRoomFee }).newRoomFee;
+
+  it('开着要有打开的时刻，没有的当没开；关着的留着上次打开的时刻', () => {
+    expect(norm({ enabled: true, since })).toEqual({ enabled: true, since });
+    expect(norm({ enabled: true, since: null })).toEqual({ enabled: false, since: null });
+    expect(norm({ enabled: true, since: '不是时刻' })).toEqual({ enabled: false, since: null });
+    expect(norm({ enabled: false, since })).toEqual({ enabled: false, since });
+    expect(norm(undefined)).toEqual({ enabled: false, since: null });
+  });
+
+  it('打开过的店（开着或关了）结账要查计费单，没打开过的不查；新规矩只管开着时、打开以后开的房', () => {
+    expect(newRoomFeeUsed({ newRoomFee: { enabled: true, since } })).toBe(true);
+    expect(newRoomFeeUsed({ newRoomFee: { enabled: false, since } })).toBe(true);
+    expect(newRoomFeeUsed({ newRoomFee: { enabled: false, since: null } })).toBe(false);
+    const later = new Date(Date.parse(since) + 60_000);
+    expect(newRoomFeeApplies({ newRoomFee: { enabled: true, since } }, later)).toBe(true);
+    expect(newRoomFeeApplies({ newRoomFee: { enabled: true, since } }, new Date(Date.parse(since) - 60_000))).toBe(false);
+    expect(newRoomFeeApplies({ newRoomFee: { enabled: false, since } }, later)).toBe(false);
   });
 });

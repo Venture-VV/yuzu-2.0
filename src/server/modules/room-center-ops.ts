@@ -64,7 +64,8 @@ import {
   type RoomStatusFacts,
 } from './room-center-core';
 import { getUsage, loadUsageRules, OpenUsageInput, openUsageTx } from './usages';
-import { chargeRoomEndFeeTx, loadRoomCenterRules, quoteRoomFee } from './room-center-fees';
+import { carryFeeRunTx, chargeRoomEndFeeTx, loadRoomCenterRules, quoteRoomFee } from './room-center-fees';
+import { endIdleFeeRunsTx } from './room-fee-runs-core';
 import { roomOvernightOf, waiveRoomFeeLineTx } from './room-overnight';
 import { assertDesignatedIdle, assertNoBookingClash, conflictText, guestConflicts, remainingMinutes } from './room-center-conflicts';
 import { assertItemsFitRoom, claimRoomForItem, takeHeldRoom } from './room-waits';
@@ -823,6 +824,8 @@ export async function moveRoom(deps: Deps, spaceId: number, raw: unknown, ctx: O
     }
     const regIds = from.room.guests.flatMap((g) => (g.registration ? [Number(g.registration.id)] : []));
     if (regIds.length) await tx`UPDATE room_registrations SET space_id = ${input.toSpaceId} WHERE id IN ${tx(regIds)} AND status = 'open'`;
+    // 第 3 批 3b：在计费的跟着换过去、接一段（FJ36；登记单之后锁计费单，与退房同一个顺序）
+    await carryFeeRunTx(tx, { fromSpaceId: spaceId, regIds, to: { spaceId: input.toSpaceId, room: to.room.space.code }, at, staffId: ctx.actor.id });
     // 原来的房间：有人上过钟（在钟上，或已经做完）就算用过，转待清；都还没上钟的不算
     const used = from.room.guests.some((g) => g.sessions.some((s) => s.status !== 'waiting'));
     if (used) await tx`UPDATE space_room_states SET dirty_at = ${at}, dirty_note = ${`换房换到 ${to.label}`.slice(0, 100)} WHERE space_id = ${spaceId}`;
@@ -895,6 +898,7 @@ export async function roomCheckoutPreview(deps: Deps, spaceId: number): Promise<
         tagCode: q.tagCode,
         mode: q.mode,
         priceText: q.priceText,
+        ...(q.planText ? { planText: q.planText } : {}),
         includedMinutes: q.includedMinutes,
         overMinutes: q.overMinutes,
         alreadyCharged: q.alreadyCharged,
@@ -1029,6 +1033,8 @@ export async function checkoutRoom(deps: Deps, spaceId: number, raw: unknown, ct
         UPDATE room_registrations SET status = 'closed', closed_at = greatest(opened_at, ${at}), closed_by = ${ctx.actor.id}, close_kind = 'checkout', unpaid_cents = ${owed}
         WHERE id = ${g.registrationId}`;
     }
+    // 第 3 批 3b：计费单收尾（登记单之后锁；房费上面已经照它记了）
+    await endIdleFeeRunsTx(tx, [spaceId], at, ctx.actor.id);
     // 并房：这间房退了，它的并房关系解除
     const partners = await tx<{ spaceId: number }[]>`
       UPDATE space_room_states SET merged_into = NULL WHERE (space_id = ${spaceId} AND merged_into IS NOT NULL) OR merged_into = ${spaceId} RETURNING space_id`;
