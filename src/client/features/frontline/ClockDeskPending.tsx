@@ -9,6 +9,7 @@ import type { PriceTier } from '@shared/catalog';
 import type { BoardTechnician, ClockroomBoard, PendingLine } from '@shared/clockroom';
 import type { FrontdeskBoard } from '@shared/frontdesk';
 import { formatYuan } from '@shared/money';
+import { bookingCallType } from '@shared/tech-bookings';
 import { CALL_TYPE_LABELS, type CallType } from '@shared/technicians';
 import type { ServiceItem } from '@shared/types';
 import { api, errorMessage } from '../../lib/api';
@@ -45,18 +46,17 @@ async function pickTech(c: Ctx, item: ServiceItem, tier: PriceTier | null, head:
   const stateText = (t: BoardTechnician) =>
     cantServe(t, item, rules, tier) ??
     (!dispatchable(t) ? '现在不能派（不在牌上）' : t.busy ? (t.busy.status === 'serving' ? '在钟上，点钟要等钟' : '派了还没到房，点钟要等钟') : t.state === 'rest' ? '暂离' : '空闲');
+  const bookedCall = booked && carry ? bookingCallType(carry.bookingType, carry.technicianId, booked.id) : null;
   const v = await kit.askFor({
     ...head,
     options: [
-      ...(booked ? [{ label: `预约的 ${techLabel(booked)}`, sub: `记扩钟 · ${stateText(booked)}`, value: 'booked' }] : []),
+      ...(booked && bookedCall ? [{ label: `预约的 ${techLabel(booked)}`, sub: `记${CALL_TYPE_LABELS[bookedCall]} · ${stateText(booked)}`, value: 'booked' }] : []),
       { label: '轮钟', sub: queue[0] ? `轮到 ${techLabel(queue[0])}` : '现在没有空闲、会做的', value: 'rotation' },
       ...list.slice(0, booked ? 7 : 8).map((t) => ({ label: techLabel(t), sub: stateText(t), value: String(t.id) })),
     ],
     placeholder: '#工号',
   });
   if (v === null) return null;
-  // 客人点名：平常记点钟；预约到店的照旧版默认记扩钟（场外预约、客人到店）
-  const named: CallType = carry ? 'call' : 'designated';
   if (v === 'rotation') {
     if (queue[0]) return { tech: queue[0], call: 'rotation' };
     toast({ tone: 'info', title: `${item.name}现在没有空闲、会做的技师`, body: '客人点名的话敲 #工号（在钟上的要等钟）' });
@@ -73,14 +73,16 @@ async function pickTech(c: Ctx, item: ServiceItem, tier: PriceTier | null, head:
     toast({ tone: 'error', title: `${tech.techNo} 号${why}` });
     return null;
   }
+  // 店主 2026-12-16：只有「技师邀约」且派给原预约固定技师才默认记扩钟；换人或到店/店外预约默认点钟（钟房弹窗仍可手选扩钟）
+  const named: CallType = carry ? bookingCallType(carry.bookingType, carry.technicianId, tech.id) : 'designated';
   if (v === 'booked' || typed || !queue[0] || tech.busy) return { tech, call: named };
   if (queue[0].id === tech.id) return { tech, call: 'rotation' };
   const how = await kit.askFor({
-    title: `${techLabel(tech)} · 算${carry ? '扩钟、' : ''}点钟还是轮钟`,
-    prompt: `轮钟现在轮到 ${techLabel(queue[0])}。客人点名要他，还是轮钟改派给他？`,
+    title: `${techLabel(tech)} · 算点钟、扩钟还是轮钟`,
+    prompt: `轮钟现在轮到 ${techLabel(queue[0])}。客人点名要他、记扩钟，还是轮钟改派给他？`,
     options: [
-      ...(carry ? [{ label: '扩钟（预约到店）', sub: '场外预约、客人到店', value: 'call' }] : []),
-      { label: '客人点名（点钟）', sub: '记点钟，按点钟算提成', value: 'designated' },
+      { label: '客人点名（点钟）', sub: '记点钟', value: 'designated' },
+      { label: '扩钟', sub: '记扩钟（结账后到「扩钟提成」页确认金额）', value: 'call' },
       { label: '轮钟改派', sub: c.board?.rules.skipNeedsReason ? '记轮钟，要写改派原因' : '记轮钟', value: 'rotation' },
     ],
   });

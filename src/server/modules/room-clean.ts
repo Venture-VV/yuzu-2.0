@@ -30,7 +30,7 @@ import {
   type RoomCleanTaskView,
 } from '@shared/room-center-1211';
 import { businessDayStart } from '@shared/business-date';
-import { guard } from '../auth/guard';
+import { guardAny } from '../auth/guard';
 import type { Db, Sql, Tx } from '../db';
 import { writeAudit } from '../lib/audit';
 import { ctxOf, type Actor, type Deps, type OpContext } from '../lib/context';
@@ -396,9 +396,12 @@ export async function sweepCleanTasks(deps: Pick<Deps, 'sql' | 'config'>, at = n
   return n;
 }
 
-/** 路由：清房员 / 查房员名单（?duty=clean|inspect，不带的是查房员）、设名单、主管指派、一键分配（与清洁完成同一个权限「客房打扫、维修」） */
+/**
+ * 路由：清房员 / 查房员名单（?duty=clean|inspect，不带的是查房员）、设名单、主管指派、一键分配（与清洁完成同一个权限：「客房打扫、维修」，
+ * 或「房间调度」——店主 2026-12-16 给康美部「关于房间的行为都要拥有这些操作权限」，docs/CRM_ROOM_FLOW.md 第 61 节）
+ */
 export function registerCleanRoutes(app: FastifyInstance, deps: Deps, h: { board: (req: { actor: Actor }) => Promise<unknown>; space: (req: { params: unknown }) => Promise<number> }) {
-  const housekeep = guard('room.housekeep');
+  const housekeep = guardAny('room.housekeep', 'room.dispatch');
   app.get('/api/room-center/inspectors', { preHandler: housekeep }, async (req) =>
     inspectorBoard(deps.sql, deps, new Date(), undefined, parse(z.object({ duty: duty.default('inspect') }), req.query).duty),
   );

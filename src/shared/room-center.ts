@@ -17,6 +17,7 @@ import { isTechnicianBusinessType, ROOM_BUSINESS_TYPE } from './spaces';
 import type { UsageDetail } from './usages';
 import type { OrderSwitch, RoomOrderSummary } from './room-orders';
 import type { BookingKind, BookingSource, BookingStatus } from './bookings';
+import type { TechBookingStage, TechBookingType } from './tech-bookings';
 import type { RoomDepartment } from './room-center-rules';
 import type { RoomCleanTaskView, RoomCreditView, RoomReminderView } from './room-center-1211';
 import type { RoomFeePlanView } from './room-fees';
@@ -606,6 +607,25 @@ export interface RoomHistory {
   rows: RoomHistoryRow[];
 }
 
+/** 康美养生 / 项目安排刷手牌带出的待派钟技师预约（脱敏摘要，不含手机号；康美部开单同样可用） */
+export interface RoomGuestBooking {
+  id: number;
+  bookingNo: string;
+  bookingType: TechBookingType;
+  status: 'confirmed' | 'arrived';
+  stage: TechBookingStage | null;
+  startsAt: string;
+  technicianId: number | null;
+  techNo: string | null;
+  techName: string | null;
+  itemId: number | null;
+  itemName: string | null;
+  itemTier: PriceTier | null;
+  /** 按规则派给原预约固定技师时默认记扩钟还是点钟 */
+  defaultCallType: CallType;
+  note: string;
+}
+
 /** 登记表单的选项之外，另两样要问服务端的：手牌上的客人、出单员的工号 */
 export interface RoomGuestLookup {
   visitId: number;
@@ -620,6 +640,8 @@ export interface RoomGuestLookup {
   checkedInAt: string;
   /** CRM 房态 P03 需求 4：刷手牌后的客人信息面板（只读；只看这次在店的单） */
   profile: RoomGuestProfile;
+  /** 店主 2026-12-16：这位客人当天未派钟的技师预约（已到店或待使用），康美养生 / 项目安排可一键套用开单 */
+  pendingBookings?: RoomGuestBooking[];
   /**
    * 店主 2026-12-16：这次在店（手牌没离场）派过的项目登记时写的备注（F7、项目安排的备注），新的在前、最多 ROOM_GUEST_NOTES_MAX 条；
    * 到另一间房再安排项目时看得到上次写的。撤房撤掉的不算；没写备注的不列

@@ -9,8 +9,16 @@ import { callAlertText } from '@shared/room-terminal';
 import { ALL_PERMISSIONS, can } from '@shared/permissions';
 import { positionDefaults } from '@shared/positions';
 import { shiftWindow } from '@shared/technician-admin';
-import { firstStage, nextStage, orderStatusOf, stepOf } from '@shared/tech-bookings';
+import { bookingCallType, firstStage, isInviteBooking, nextStage, orderStatusOf, stepOf } from '@shared/tech-bookings';
+import type { BookingDetail } from '@shared/bookings';
+import type { BoardTechnician } from '@shared/clockroom';
+import type { RoomCard, RoomGuestBooking, RoomGuestLookup } from '@shared/room-center';
+import type { ServiceItem } from '@shared/types';
 import { displayPerformance, emptyUnsettled, groupByKind, includeUnsettledLine, presetRange, sumPerformance, type TechPerformanceRow } from '@shared/technician-performance';
+import { assertRoomCallTypeAllowed } from '../src/server/modules/room-center-bookings';
+import { bookingPlan } from '../src/client/features/frontline/clockDeskModel';
+import { blankRow, planArrange, soloArrangeBody } from '../src/client/features/frontline/roomArrangeModel';
+import { bookingTagOf, techBookingProblem, toGuestBooking } from '../src/client/features/frontline/roomDeskBooking';
 
 const row = (p: Partial<TechPerformanceRow>): TechPerformanceRow => ({
   technicianId: 1,
@@ -183,5 +191,212 @@ describe('第 6 条 班次的起止时刻', () => {
     expect([shiftWindow(zero, 6, { startMinute: 1080, endMinute: 0 })].map((w) => [hm(w.start), hm(w.end)])).toEqual([[1080, 1440]]);
     expect([shiftWindow(zero, 6, { startMinute: 1200, endMinute: 120 })].map((w) => [hm(w.start), hm(w.end)])).toEqual([[1200, 1560]]);
     expect([shiftWindow(zero, 6, { startMinute: 0, endMinute: 240 })].map((w) => [hm(w.start), hm(w.end)])).toEqual([[1440, 1680]]);
+  });
+});
+
+describe('技师预约与康美开单扩钟闭环（店主 2026-12-16 确认按推荐方案）', () => {
+  it('bookingCallType：仅「技师邀约」且派给原预约固定技师记扩钟，其余预约或换人记点钟 / 轮钟', () => {
+    expect(isInviteBooking('invite')).toBe(true);
+    expect(isInviteBooking('store')).toBe(false);
+    expect(isInviteBooking('outside')).toBe(false);
+    expect(isInviteBooking(undefined)).toBe(false);
+
+    expect(bookingCallType('invite', 12, 12)).toBe('call');
+    expect(bookingCallType('invite', 12, 99)).toBe('designated');
+    expect(bookingCallType('invite', 12, null)).toBe('rotation');
+    expect(bookingCallType('invite', null, 12)).toBe('designated');
+    expect(bookingCallType('store', 12, 12)).toBe('designated');
+    expect(bookingCallType('outside', 12, 12)).toBe('designated');
+    expect(bookingCallType(undefined, 12, 12)).toBe('designated');
+  });
+
+  it('assertRoomCallTypeAllowed：有技师邀约预约且派给原技师时康美部可记扩钟，无预约手选扩钟限钟房派钟权限', () => {
+    const inviteBk = { bookingType: 'invite' as const, technicianId: 12 };
+    const storeBk = { bookingType: 'store' as const, technicianId: 12 };
+    // 普通点钟 / 轮钟不受限
+    expect(() => assertRoomCallTypeAllowed({ callType: 'designated', technicianId: 12, booking: null, canDispatch: false })).not.toThrow();
+    expect(() => assertRoomCallTypeAllowed({ callType: 'rotation', technicianId: 12, booking: null, canDispatch: false })).not.toThrow();
+    // 钟房派钟权限：有无预约均可手选扩钟
+    expect(() => assertRoomCallTypeAllowed({ callType: 'call', technicianId: 12, booking: null, canDispatch: true })).not.toThrow();
+    expect(() => assertRoomCallTypeAllowed({ callType: 'call', technicianId: 99, booking: storeBk, canDispatch: true })).not.toThrow();
+    // 康美部（无 technician.dispatch）：仅对应技师邀约 + 原固定技师放行
+    expect(() => assertRoomCallTypeAllowed({ callType: 'call', technicianId: 12, booking: inviteBk, canDispatch: false })).not.toThrow();
+    expect(() => assertRoomCallTypeAllowed({ callType: 'call', technicianId: 12, booking: null, canDispatch: false })).toThrow(/钟房派钟/);
+    expect(() => assertRoomCallTypeAllowed({ callType: 'call', technicianId: 99, booking: inviteBk, canDispatch: false })).toThrow(/钟房派钟/);
+    expect(() => assertRoomCallTypeAllowed({ callType: 'call', technicianId: 12, booking: storeBk, canDispatch: false })).toThrow(/钟房派钟/);
+  });
+
+  it('roomDeskBooking 纯函数：识别技师预约状态、手牌提取与摘要转换', () => {
+    const base = {
+      id: 9,
+      bookingNo: 'YY1216001',
+      kind: 'technician' as const,
+      source: 'front' as const,
+      status: 'confirmed' as const,
+      stage: 'ready' as const,
+      bookingType: 'invite' as const,
+      memberId: null,
+      memberName: null,
+      guestName: '张女士',
+      guestPhone: '13800001234',
+      guests: 1,
+      itemId: 5,
+      itemName: '经典SPA',
+      itemTier: 'premium' as const,
+      technicianId: 12,
+      technicianText: '12 号 小王',
+      spaceId: null,
+      spaceCode: null,
+      spaceName: null,
+      roomTypeId: null,
+      roomTypeName: null,
+      startsAt: '2026-12-16T10:00:00Z',
+      endsAt: '2026-12-16T11:00:00Z',
+      holdUntil: null,
+      note: '轻柔',
+      businessDate: '2026-12-16',
+      createdByName: '店主',
+      createdAt: '2026-12-16T08:00:00Z',
+      confirmedAt: null,
+      arrivedAt: null,
+      arrivalTagCode: null,
+      arrivalRef: null,
+      cancelledAt: null,
+      cancelReason: null,
+      noShowAt: null,
+      version: 1,
+      service: null,
+      memberOpenTag: 'A008',
+      tagCode: '',
+    } satisfies BookingDetail;
+
+    expect(techBookingProblem(base)).toBeNull();
+    expect(techBookingProblem({ ...base, status: 'arrived' })).toBeNull();
+    expect(techBookingProblem({ ...base, stage: 'confirming' })).toContain('待确认');
+    expect(techBookingProblem({ ...base, service: { kind: 'session', no: 'ZD01' } })).toContain('已经派过钟');
+    expect(techBookingProblem({ ...base, status: 'cancelled' })).toContain('已取消');
+    expect(bookingTagOf(base)).toBe('A008');
+    expect(bookingTagOf({ ...base, tagCode: 'A009' })).toBe('A009');
+    expect(bookingTagOf({ ...base, arrivalTagCode: 'A010', tagCode: 'A009' })).toBe('A010');
+
+    const g = toGuestBooking(base);
+    expect(g).toMatchObject({ id: 9, bookingNo: 'YY1216001', bookingType: 'invite', techNo: '12', techName: '小王', itemTier: 'premium', defaultCallType: 'call' });
+    expect(toGuestBooking({ ...base, bookingType: 'store' }).defaultCallType).toBe('designated');
+    // 钟房 bookingPlan 透传 bookingType
+    const plan = bookingPlan({ ...base, status: 'arrived', arrivalTagCode: 'A010' }, { pending: [] });
+    expect(plan).toMatchObject({ kind: 'dispatch', carry: { id: 9, bookingType: 'invite', technicianId: 12 } });
+  });
+
+  it('项目安排 planArrange 与 soloArrangeBody：透传 bookingId 与扩钟，同预约防重', () => {
+    const item = {
+      id: 10,
+      name: '经典SPA',
+      category: 'SPA身体',
+      technicianRequired: true,
+      durationMinutes: 60,
+      priceMode: 'fixed',
+      prices: [{ tier: 'professional', price: 39800 }],
+      roomCategoryIds: [],
+      roomSpaceIds: [],
+      active: true,
+    } as unknown as ServiceItem;
+    const room = {
+      key: 's1',
+      spaceId: 1,
+      code: 'S101',
+      name: 'SPA房',
+      kind: 'service',
+      department: 'kangmei',
+      categoryKey: 'c1',
+      businessType: 'SPA',
+      status: 'free',
+      capacity: 2,
+      guests: [],
+      booking: null,
+      wormhole: null,
+      itemCategories: null,
+    } as unknown as RoomCard;
+    const busyTech = {
+      id: 12,
+      techNo: '12',
+      name: '小王',
+      active: true,
+      listed: true,
+      state: 'on',
+      grade: 'professional',
+      gender: 'female',
+      busy: { id: 99, status: 'serving' },
+      skills: [],
+      skillItems: [],
+      suspendedAt: null,
+    } as unknown as BoardTechnician;
+    const bk: RoomGuestBooking = {
+      id: 55,
+      bookingNo: 'YY1216055',
+      bookingType: 'invite',
+      status: 'confirmed',
+      stage: 'ready',
+      startsAt: '2026-12-16T10:00:00Z',
+      technicianId: 12,
+      techNo: '12',
+      techName: '小王',
+      itemId: 10,
+      itemName: '经典SPA',
+      itemTier: null,
+      defaultCallType: 'call',
+      note: '',
+    };
+    const guest = (visitId: number, tagCode: string): RoomGuestLookup => ({
+      visitId,
+      tagCode,
+      zone: 'female',
+      guest: `客人${visitId}`,
+      memberGradeLabel: null,
+      billAmount: 0,
+      registeredIn: null,
+      checkedInAt: '2026-12-16T08:00:00Z',
+      profile: { gender: '女', phone: null, dining: { amount: 0, count: 0, lastAt: null }, massage: { amount: 0, count: 0, lastAt: null }, remark: '' },
+      itemNotes: [],
+    });
+    const r1 = { ...blankRow('r1'), tag: 'A001', guest: guest(1, 'A001'), itemId: 10, roomKey: 's1', techId: 12, callType: 'call' as const, booking: bk };
+    const env = {
+      items: [item],
+      rooms: [room],
+      techs: [busyTech],
+      rules: { enabled: true, tierByGrade: false } as never,
+      capacityCheck: true,
+      designatedIdleOnly: true,
+      defaultMinutes: 60,
+      now: Date.parse('2026-12-16T09:00:00Z'),
+      pendingVisit: () => false,
+    };
+    // 技师邀约扩钟：即使技师在钟上、designatedIdleOnly 开着，也不错拦，且带出 callType = 'call' 和 bookingId
+    const res = planArrange([r1], env);
+    expect(res.problems).toEqual([]);
+    expect(res.plan[0]).toMatchObject({ callType: 'call', bookingId: 55, tagCode: 'A001' });
+
+    // 两列使用同一张预约被拦下
+    const r2 = { ...blankRow('r2'), tag: 'A002', guest: guest(2, 'A002'), itemId: 10, roomKey: 's1', techId: null, booking: bk };
+    const dup = planArrange([r1, r2], env);
+    expect(dup.problems.some((p) => p.text.includes('一张预约只能派一钟'))).toBe(true);
+
+    // soloArrangeBody 透传 bookingId 与扩钟
+    const body = soloArrangeBody('00000000-0000-4000-8000-000000000001', {
+      tagCode: 'A001',
+      spaceId: 1,
+      itemId: 10,
+      sendTier: undefined,
+      technicianId: 12,
+      callType: 'call',
+      overnight: false,
+      join: false,
+      autoRoom: false,
+      sellerNo: '',
+      note: '',
+      start: 'later',
+      expectedTotal: 39800,
+      bookingId: 55,
+    });
+    expect(body.rows[0]).toMatchObject({ callType: 'call', bookingId: 55 });
   });
 });

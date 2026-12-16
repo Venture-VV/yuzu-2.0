@@ -154,13 +154,16 @@ export async function createTechBooking(deps: Deps, raw: unknown, ctx: OpContext
     const tier = item && item.prices.length > 1 ? (payload.itemTier ?? (await loadTechnicians(tx, [payload.technicianId])).get(payload.technicianId)?.grade ?? null) : null;
     // 提成人：找法同房态的提成人（员工、系统账号、技师工号），找不到的拒绝
     const credit = payload.creditNo ? await findCreditPerson(tx, payload.creditNo) : null;
+    // 若手机号在本店/在用会员中唯一命中，顺带绑定 member_id，方便发卡台与康美养生刷手牌自动识别预约
+    const matchedMembers = await tx<{ id: number }[]>`SELECT id FROM members WHERE phone = ${payload.guestPhone} AND status = 'active' LIMIT 2`;
+    const memberId = matchedMembers.length === 1 ? Number(matchedMembers[0]!.id) : null;
     const id = await createBookingTx(
       tx,
       deps,
       {
         kind: 'technician',
         source: 'front',
-        memberId: null,
+        memberId,
         guestName: payload.guestName,
         guestPhone: payload.guestPhone,
         guests: 1,

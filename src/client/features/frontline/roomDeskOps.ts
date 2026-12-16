@@ -43,6 +43,7 @@ import {
   awaitingOf,
   byTechNo,
   canDo,
+  canKeepRooms,
   cantServe,
   dispatchable,
   dualTierOf,
@@ -52,6 +53,7 @@ import {
   isDual,
   isPartyHost,
   isServiceRoom,
+  KEEP_ROOMS_WHY,
   minutesSince,
   openSessionsOf,
   partyNotOpen,
@@ -114,7 +116,7 @@ export interface RoomOpsCtx {
 export function useRoomOps(c: RoomOpsCtx) {
   const { kit, no, fail, say } = c;
   const limits = c.board?.limits;
-  /** 退房、换房：钟房派钟，或「房间调度」（店主 2026-12-16 给康美部，docs/CRM_ROOM_FLOW.md 第 60 节）；撤房、并房照旧只认钟房派钟 */
+  /** 退房、换房、撤房：钟房派钟，或「房间调度」（店主 2026-12-16 给康美部，docs/CRM_ROOM_FLOW.md 第 60、61 节） */
   const canTurnover = c.can('technician.dispatch') || c.can('room.dispatch');
   const rules = c.clock?.techRules;
   const skipNeedsReason = !!c.clock?.rules.skipNeedsReason;
@@ -273,6 +275,11 @@ export function useRoomOps(c: RoomOpsCtx) {
     if (regs.some((g) => g.sessions.some((s) => s.status === 'done'))) return 0;
     return Math.min(...regs.map((g) => Math.max(0, limits.revokeMinutes - minutesSince(g.since, c.now))));
   };
+  /**
+   * 撤房的按钮亮不亮：康美部的账户（FT-13）的卡片上没有开房时刻、钟与计费（第 61 节），有客人的技师房就亮，
+   * 过没过时限、有没有钟下过、在不在计费到服务端再核对（拦下的说法不带技师与钟单号）
+   */
+  const canRevoke = (r: Room) => canTurnover && (c.board?.statusOnly ? r.kind === 'service' && r.status === 'in_use' && r.guests.length > 0 : revokeLeft(r) > 0 && r.fee?.status !== 'running');
   const needBill = () => {
     if (!c.can('technician.dispatch') || !c.can('frontdesk.operate')) {
       no('这件事要「钟房派钟」和「前台挂账」两项权限');
@@ -931,9 +938,10 @@ export function useRoomOps(c: RoomOpsCtx) {
 
   /** 撤房（输 cf）：开房后限时内、还没有钟下过；写原因，这次登记的都不收费，房间直接回空闲（照柚子） */
   const revoke = async (r: Room) => {
-    if (!c.can('technician.dispatch')) return no('撤房要「钟房派钟」权限');
-    if (!r.guests.some((g) => g.registrationId !== null)) return no(`${roomName(r)}没有登记的项目，不用撤房`);
+    if (!canTurnover) return no('撤房要「钟房派钟」或「房间调度」权限');
     if (r.kind !== 'service') return no(`${roomName(r)}没有撤房`, '派对房开单计时的时候输 cf 是撤单；客房退房按 F6');
+    if (c.board?.statusOnly) return revokeBlind(r);
+    if (!r.guests.some((g) => g.registrationId !== null)) return no(`${roomName(r)}没有登记的项目，不用撤房`);
     if (r.guests.some((g) => g.sessions.some((s) => s.status === 'done'))) return no(`${roomName(r)}已经有钟下过了，不能撤房`, '做完的走退房（F6），没做的单个退');
     const left = revokeLeft(r);
     if (left <= 0) return no(`${roomName(r)}开房已经超过撤房时限（${limits?.revokeMinutes ?? 0} 分钟）`, '不做的项目单个退（回车选「退项目」），做完的走退房');
@@ -949,6 +957,19 @@ export function useRoomOps(c: RoomOpsCtx) {
       c.refetchClock();
       say(`${roomName(r)}撤房了`, '这次登记的项目从手牌上去掉、不收费；房间回到空闲，不用清洁', r.key);
     }
+  };
+  /** 康美部的账户（FT-13）撤房：卡片上只有手牌号，时限、钟与计费由服务端核对（第 61 节） */
+  const revokeBlind = async (r: Room) => {
+    const tags = r.guests.map((g) => g.tagCode).join('、');
+    if (!tags) return no(`${roomName(r)}没有客人，不用撤房`);
+    const reason = await kit.askFor({
+      title: `撤房 · ${roomName(r)}`,
+      prompt: `整间撤掉：手牌 ${tags} 这次开房的项目都不收费，房间直接回空闲。开房 ${limits?.revokeMinutes ?? 0} 分钟内、还没有钟下过、没在计费的才能撤。写原因（至少 2 个字）`,
+      placeholder: '原因',
+    });
+    if (!reasonOk(reason)) return;
+    const ok = await c.dispatchAct.run('revoke', { expectedVersion: r.version, reason: reason.trim() }, `撤房 ${r.code}（手牌 ${tags}）：${reason.trim()}`);
+    if (ok) say(`${roomName(r)}撤房了`, '这次开房的项目从手牌上去掉、不收费；房间回到空闲，不用清洁', r.key);
   };
 
   /**
@@ -1007,9 +1028,9 @@ export function useRoomOps(c: RoomOpsCtx) {
 
   /** F11 维修：写哪里坏了，再选预计多久修好；维修中的再按一次是改维修信息（照柚子，同一个接口） */
   const maintenance = async (r: Room) => {
-    if (!c.can('room.housekeep')) return no('维修要「客房打扫、维修」权限');
     if (r.status === 'in_use') return no(`${roomName(r)}有客人在用，退房以后再设维修`);
     if (r.hotel) return c.hotelState(r, 'maintenance');
+    if (!canKeepRooms(c.can, r)) return no(`维修${KEEP_ROOMS_WHY}`);
     const reason = await kit.askFor({
       title: `${r.status === 'maintenance' ? '改维修信息' : '维修'} · ${roomName(r)}`,
       prompt: `哪里坏了？至少 2 个字。维修期间这间房排不进来${r.maintenance ? `（现在：${r.maintenance.reason}）` : ''}`,
@@ -1052,7 +1073,7 @@ export function useRoomOps(c: RoomOpsCtx) {
     if (r.status === 'in_use' && isServiceRoom(r) && !r.usage) return checkout(r, 'state');
     const targets = stateTargets(r, c.board?.inspectStep !== false);
     if (!targets.length) return no(`${roomName(r)}有客人在用，不能改房态`, '结束使用以后自动转待清');
-    if (!c.can('room.housekeep')) return no(`改${roomName(r)}的房态要「客房打扫、维修」权限`);
+    if (!canKeepRooms(c.can, r)) return no(`改${roomName(r)}的房态${KEEP_ROOMS_WHY}`);
     const v = await kit.askFor({
       title: `改房态 · ${roomName(r)}`,
       prompt: `现在${ROOM_STATUS_LABELS[r.status]}${menu ? '；选了马上生效' : ''}`,
@@ -1081,7 +1102,7 @@ export function useRoomOps(c: RoomOpsCtx) {
       { label: '换房', sub: '整间一起换', value: 'move', on: true },
       // 8.3.57 FL5（房11）：休息大厅的床位，项目都做完了的离开床位（退房），之后床位转待清
       { label: '离开床位', sub: '退房：床位转待清', value: 'leave', on: r.kind === 'hall' && mine.length === 0 && g.queued.length === 0 },
-      { label: '撤房（整间）', sub: `开房 ${limits?.revokeMinutes ?? 0} 分钟内、还没有钟下过`, value: 'revoke', on: revokeLeft(r) > 0 && r.fee?.status !== 'running' },
+      { label: '撤房（整间）', sub: `开房 ${limits?.revokeMinutes ?? 0} 分钟内、还没有钟下过`, value: 'revoke', on: canRevoke(r) },
       // 第 3 批 3b：新房费计价（整间房一起算）
       { label: '开始计费', sub: r.fee?.choices.length ? '只卖套餐：选一档先挂' : r.fee?.startText ? `先挂 ${r.fee.startText}` : '', value: 'fee-start', on: r.fee?.status === 'off' },
       {
@@ -1179,6 +1200,7 @@ export function useRoomOps(c: RoomOpsCtx) {
     guestMenu,
     join,
     revokeLeft,
+    canRevoke,
     swapLeft,
     records,
   };

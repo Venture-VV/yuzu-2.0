@@ -12,12 +12,13 @@ import { Copy, Trash2, X } from 'lucide-react';
 import type { PriceTier } from '@shared/catalog';
 import type { ImageRef } from '@shared/requests';
 import type { BoardTechnician } from '@shared/clockroom';
-import { asksOvernight, MAX_SELLER_NO, NIGHT_SLIP, NIGHT_SLIP_HOURS, type RoomCard } from '@shared/room-center';
-import type { TechnicianRules } from '@shared/technicians';
+import { asksOvernight, MAX_SELLER_NO, NIGHT_SLIP, NIGHT_SLIP_HOURS, type RoomCard, type RoomGuestBooking } from '@shared/room-center';
+import { TECH_BOOKING_TYPE_LABELS } from '@shared/tech-bookings';
+import { CALL_TYPE_LABELS, type TechnicianRules } from '@shared/technicians';
 import type { ServiceItem } from '@shared/types';
-import { IconButton, Input, Segmented } from '../../components/ui';
+import { Badge, Button, IconButton, Input, Segmented } from '../../components/ui';
 import { composing } from '../../lib/keymap';
-import { cn } from '../../lib/utils';
+import { cn, formatTime } from '../../lib/utils';
 import { NightPick } from './NightPick';
 import { NightSlipDraft } from './NightSlip';
 import { GuestItemNotes } from './roomDeskGuest';
@@ -51,6 +52,12 @@ export interface ArrangeColumnProps {
   onTech: (id: number | null) => void;
   /** 技师框里敲的字（没选定的也记在这一列上，出单前核对） */
   onTechText: (text: string) => void;
+  /** 无预约时能不能手选扩钟（仅钟房派钟权限） */
+  canManualCall: boolean;
+  onCallType: (callType: 'designated' | 'call') => void;
+  /** 一键套用 / 取消关联这位客人的待派钟技师预约 */
+  onApplyBooking: (bk: RoomGuestBooking) => void;
+  onClearBooking: () => void;
   /** 这一位的开单员工号（选填） */
   onSeller: (seller: string) => void;
   /** 这一位不填开单员时记谁：最下面填的工号，那个也没填是登录账号（框里的提示照它写） */
@@ -154,6 +161,34 @@ export function ArrangeColumn(p: ArrangeColumnProps) {
                 (r.lookupError ?? '刷手牌带出姓名')
               )}
             </p>
+            {r.booking ? (
+              <div className="mt-1.5 flex flex-wrap items-center gap-1.5 rounded-md border border-pine/40 bg-pine-soft/40 px-2 py-1.5 text-[12px]" data-testid={`arrange-booking-active-${n}`}>
+                <Badge tone={r.callType === 'call' ? 'yuzu' : 'pine'}>
+                  {TECH_BOOKING_TYPE_LABELS[r.booking.bookingType]} · {CALL_TYPE_LABELS[r.callType ?? 'designated']}
+                </Badge>
+                <span className="min-w-0 flex-1 truncate text-ink">预约 {r.booking.bookingNo}</span>
+                <button type="button" onClick={p.onClearBooking} className="tap relative font-semibold text-ink-3 hover:text-ink" data-testid={`arrange-booking-clear-${n}`}>
+                  取消
+                </button>
+              </div>
+            ) : (
+              !!r.guest?.pendingBookings?.length && (
+                <div className="mt-1.5 grid gap-1 rounded-md border border-yuzu bg-yuzu-soft/35 px-2 py-1.5 text-[12px]" data-testid={`arrange-bookings-${n}`}>
+                  {r.guest.pendingBookings.map((bk) => (
+                    <div key={bk.id} className="flex flex-wrap items-center justify-between gap-1.5">
+                      <span className="min-w-0 flex-1 truncate text-ink">
+                        {TECH_BOOKING_TYPE_LABELS[bk.bookingType]} {formatTime(bk.startsAt)}
+                        {bk.techNo ? ` · ${bk.techNo}号` : ''}
+                        {bk.itemName ? ` · ${bk.itemName}` : ''}
+                      </span>
+                      <Button size="sm" variant="primary" onClick={() => p.onApplyBooking(bk)} data-testid={`arrange-booking-apply-${n}-${bk.bookingNo}`}>
+                        {bk.defaultCallType === 'call' ? '套用（扩钟）' : '套用'}
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+              )
+            )}
           </div>
           {/* 店主 2026-12-16：这次在店早先安排项目写的备注，再安排时看得到（没有不写） */}
           {r.guest && !!r.guest.itemNotes?.length && (
@@ -225,14 +260,31 @@ export function ArrangeColumn(p: ArrangeColumnProps) {
               技师
             </label>
             {picked ? (
-              <div className="flex items-center gap-1">
-                <p className="flex min-h-11 w-full min-w-0 flex-col justify-center rounded-md border border-line bg-card px-3 py-1.5 text-[13.5px]" data-testid={`arrange-tech-picked-${n}`}>
-                  <span className="truncate font-semibold text-ink">点钟 · {techLabel(picked)}</span>
-                  <span className="truncate text-[12px] text-ink-3">{notIdleText(picked) ?? '空闲'}</span>
-                </p>
-                <IconButton label={`第 ${n} 位改回轮排`} onClick={() => p.onTech(null)} data-testid={`arrange-tech-clear-${n}`}>
-                  <X className="size-4" aria-hidden />
-                </IconButton>
+              <div className="space-y-1.5">
+                <div className="flex items-center gap-1">
+                  <p className="flex min-h-11 w-full min-w-0 flex-col justify-center rounded-md border border-line bg-card px-3 py-1.5 text-[13.5px]" data-testid={`arrange-tech-picked-${n}`}>
+                    <span className="truncate font-semibold text-ink">
+                      {CALL_TYPE_LABELS[r.callType ?? 'designated']} · {techLabel(picked)}
+                    </span>
+                    <span className="truncate text-[12px] text-ink-3">{notIdleText(picked) ?? '空闲'}</span>
+                  </p>
+                  <IconButton label={`第 ${n} 位改回轮排`} onClick={() => p.onTech(null)} data-testid={`arrange-tech-clear-${n}`}>
+                    <X className="size-4" aria-hidden />
+                  </IconButton>
+                </div>
+                {p.canManualCall && (
+                  <Segmented
+                    size="sm"
+                    className="w-full"
+                    ariaLabel={`第 ${n} 位上钟方式`}
+                    value={r.callType ?? 'designated'}
+                    onChange={p.onCallType}
+                    options={[
+                      { value: 'designated', label: '点钟' },
+                      { value: 'call', label: '扩钟' },
+                    ]}
+                  />
+                )}
               </div>
             ) : (
               <>

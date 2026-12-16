@@ -75,6 +75,7 @@ const DETAIL_LABELS: Record<string, string> = {
   from: '原来',
   into: '并入',
   sessionNo: '钟单',
+  bookingNo: '预约单',
   slipNo: '单号',
   commission: '提成人',
   extender: '扩钟人',
