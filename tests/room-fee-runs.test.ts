@@ -8,6 +8,7 @@
 //   · 康美部靠「房间调度」（店主 2026-12-16，迁移 762）换在计费的房、退房，计费单照样跟着走、退房收尾，预览只给房费；
 //   · 换付费人（3d-1，FJ31、FJ32）：已挂没结的房费原条作废、新牌补一条同样的，补差也挂新牌；原牌已结账的照旧；
 //     撤销计费、换付费人进日结敏感操作（FJ41）；
+//   · 超过 15 分钟店员请值班经理当场授权撤销计费（3d-2，FJ13）：授权绑定这间房、这张计费单与原因，撤销时核销，授权人进房间记录与日结；
 //   · 房费与账单的自检（room_charges）照常通过。
 // 时间用改库里的时刻模拟（登记、计费单、钟单往前挪）。全部是合成数据。
 
@@ -21,6 +22,7 @@ import type { RoomFeePlan } from '../src/shared/room-fees';
 import type { SpaceLedger } from '../src/shared/spaces';
 import { frontdeskChecks } from '../src/server/modules/frontdesk/checks';
 import { sweepAutoDirty } from '../src/server/modules/room-center-auto';
+import { createStaff } from '../src/server/modules/staff';
 import { pinBusinessDayAwayFromNow } from './business-day-pin';
 import { api, login, PASSWORD, setup, type TestContext } from './helpers';
 
@@ -711,6 +713,90 @@ test('换付费人与日结敏感操作（3d-1，FJ31、FJ32、FJ41）', async (
     await finishAll('F313');
     await checkout('F313');
     await clean('F313');
+    await selfCheck();
+  });
+});
+
+test('超过 15 分钟撤销计费的当场授权（3d-2，FJ13）', async ({ step }) => {
+  const authorize = (scope: Record<string, unknown>, username = 'fduty', cookie = ctx.clerk) =>
+    api(ctx.app, cookie, 'POST', '/api/auth/authorize', { username, password: PASSWORD, purpose: 'room_fee_revoke', scope });
+  const grantRow = async (id: string) => (await ctx.sql<{ usedAt: string | null; usedRef: string | null }[]>`SELECT used_at, used_ref FROM auth_grants WHERE id = ${id}`)[0]!;
+  let clerk2 = '';
+
+  await step('打开开关，备一位值班经理、一位店员', async () => {
+    expect((await rules({ newRoomFee: { enabled: true } })).newRoomFee.enabled).toBe(true);
+    await createStaff(ctx.sql, { username: 'fduty', displayName: '值班小梅', role: 'duty_manager', password: PASSWORD, mustChangePassword: false });
+    await createStaff(ctx.sql, { username: 'fclerk2', displayName: '收银小二', role: 'clerk', password: PASSWORD, mustChangePassword: false });
+    clerk2 = await login(ctx.app, 'fclerk2');
+  });
+
+  // 拦的缺陷：授权不绑这张计费单与原因（拿一张授权撤别的房、改了原因照撤），授权给了别人也能用、用过还能再用，
+  // 撤销没成授权却用掉了；超时撤销只看见经办人、看不见是谁授权的
+  await step('15 分钟内不用授权；超过了店员不带授权拒，值班经理授权以后撤成，授权只能这一张、这个原因、本人用一次', async () => {
+    const [g] = await enter();
+    await register('F312', g!.tagCode, '01');
+    expect((await act('F312', 'fee-start')).status).toBe(200);
+    const runId = (await room('F312')).fee!.runId!;
+    const scope = { spaceId: spaceId.F312, runId, reason: '客人临时不用房' };
+    expect(errCode(await authorize(scope))).toBe('GRANT_NOT_NEEDED');
+    await age('F312', 20);
+    // 值班经理以上自己能撤的不用授权
+    expect(errCode(await authorize(scope, 'fduty', ctx.owner))).toBe('GRANT_NOT_NEEDED');
+    const bare = await act('F312', 'fee-revoke', { runId, reason: '客人临时不用房' });
+    expect([bare.status, errCode(bare)]).toEqual([403, 'FEE_REVOKE_NEEDS_GRANT']);
+    // 授权人是店员（岗位不够）、计费单不对
+    expect(errCode(await authorize(scope, 'fclerk2'))).toBe('AUTH_NOT_ALLOWED');
+    expect(errCode(await authorize({ ...scope, runId: runId + 999 }))).toBe('FEE_NOT_RUNNING');
+    const granted = await authorize(scope);
+    expect(granted.status, JSON.stringify(granted.body)).toBe(200);
+    expect(granted.body.scope).toMatchObject({ spaceId: spaceId.F312, runId, reason: '客人临时不用房' });
+    expect(granted.body.scope.minutes).toBeGreaterThanOrEqual(20);
+    expect(granted.body.scope.room).toContain('F312');
+    const grantId = granted.body.grantId as string;
+    // 改了原因、换一位店员拿去用：都拒，计费照旧、授权没用掉
+    const otherReason = await act('F312', 'fee-revoke', { runId, reason: '别的原因', grantId });
+    expect([otherReason.status, errCode(otherReason)]).toEqual([422, 'GRANT_SCOPE']);
+    const otherClerk = await act('F312', 'fee-revoke', { runId, reason: '客人临时不用房', grantId }, clerk2);
+    expect([otherClerk.status, errCode(otherClerk)]).toEqual([422, 'GRANT_INVALID']);
+    expect((await room('F312')).fee).toMatchObject({ status: 'running', runId });
+    expect((await grantRow(grantId)).usedAt).toBeNull();
+    // 带授权撤成；重提同一个编号不重复作废
+    const body = { clientKey: randomUUID(), expectedVersion: (await room('F312')).version, runId, reason: '客人临时不用房', grantId };
+    const ok = await api(ctx.app, ctx.clerk, 'POST', on('F312', 'fee-revoke'), body);
+    expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+    expect((await api(ctx.app, ctx.clerk, 'POST', on('F312', 'fee-revoke'), body)).status).toBe(200);
+    expect(await feeLines(g!.visitId)).toEqual([expect.objectContaining({ status: 'voided', amount: 17600, voidReason: '撤销计费：客人临时不用房（值班小梅授权）' })]);
+    expect((await bill(g!.visitId)).bill.amountCents).toBe(19800);
+    expect((await runs('F312')).at(-1)).toMatchObject({ status: 'revoked', revokeReason: '客人临时不用房' });
+    expect(await grantRow(grantId)).toMatchObject({ usedAt: expect.anything(), usedRef: `room_fee_revoke:${body.clientKey}` });
+    const [audit] = await ctx.sql<{ detail: Record<string, unknown> }[]>`SELECT detail FROM audit_logs WHERE action = 'room_fee_revoke' ORDER BY id DESC LIMIT 1`;
+    expect(audit!.detail).toMatchObject({ late: true, amount: 17600, approverName: '值班小梅', approverId: expect.any(Number) });
+    expect((await history('F312')).rows.some((x) => x.kind === 'room_fee' && x.text.startsWith('撤销计费') && x.text.includes('值班小梅当场授权'))).toBe(true);
+    // 用过的授权不能再用（另一间开始计费、过了 15 分钟）
+    const [h] = await enter();
+    await register('F313', h!.tagCode, '02');
+    expect((await act('F313', 'fee-start')).status).toBe(200);
+    await age('F313', 20);
+    const reused = await act('F313', 'fee-revoke', { runId: (await room('F313')).fee!.runId, reason: '客人临时不用房', grantId });
+    expect([reused.status, errCode(reused)]).toEqual([422, 'GRANT_USED']);
+    expect((await room('F313')).fee).toMatchObject({ status: 'running' });
+    await selfCheck();
+  });
+
+  // 拦的缺陷：日结的敏感操作里超时撤销只写经办人，店主看不到是哪位经理放行的
+  await step('日结敏感操作写明授权人', async () => {
+    const date = (await board()).businessDate;
+    const rep = (await api(ctx.app, ctx.owner, 'GET', `/api/reports/sensitive-ops?date=${date}`)).body as SensitiveOpsReport;
+    const mine = rep.groups.find((x) => x.kind === 'room_fee_revoke')!.items.filter((i) => i.description.includes('客人临时不用房'));
+    expect(mine).toHaveLength(1);
+    expect(mine[0]!.amount).toBe(17600);
+    expect(mine[0]!.description).toContain('超过 15 分钟');
+    expect(mine[0]!.description).toContain('值班小梅当场授权');
+    for (const code of ['F312', 'F313']) {
+      await finishAll(code);
+      await checkout(code);
+      await clean(code);
+    }
     await selfCheck();
   });
 });

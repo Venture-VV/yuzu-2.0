@@ -49,12 +49,14 @@ import {
   type PrepayRefundScope,
   type MemberAttachScope,
   type MemberDetachScope,
+  type RoomFeeRevokeScope,
 } from '@shared/grants';
 import { MAX_SURCHARGE_CENTS, riskGrantCovers, type CheckinRiskScope } from '@shared/frontdesk-risk';
 import { COMPANY_REASONS, MAX_COMPANY_NOTE, type CompanyChargeScope } from '@shared/dining-v8224';
 import { formatYuan } from '@shared/money';
 import { detachNeedsGrant, MEMBER_DETACH_SELF_MINUTES } from '@shared/member-pin';
 import { can, type Duty, type Permission, type Role } from '@shared/permissions';
+import { FEE_REVOKE_MINUTES, MAX_FEE_REVOKE_REASON } from '@shared/room-center';
 import type { Db, Tx } from '../db';
 import { writeAudit } from '../lib/audit';
 import { ctxOf, type Actor, type Deps } from '../lib/context';
@@ -73,6 +75,7 @@ import { guard } from './guard';
 import { abandonAuthQuick, ApproverCredentials, authenticateApprover, authQuickStatus, bindAuthCard, clearAuthPin, listApprovers, setAuthPin } from './auth-quick';
 import { subjectOf } from './role-permissions';
 import { assertStaffManageTarget } from '../modules/staff';
+import { runningFeeRun } from '../modules/room-fee-runs-core';
 
 const tagCode = z.string('请输入牌号').transform(normalizeTagCode).pipe(z.string().regex(TAG_CODE_PATTERN, '牌号格式不正确'));
 
@@ -190,6 +193,13 @@ const PayTxReuseScopeInput = z
   })
   .refine((d) => d.visitIds.length > 0 !== d.tableSessionIds.length > 0, '请说明挪去结哪几张手牌或哪几桌');
 
+/** 超过 15 分钟撤销计费（房间第 3 批 3d-2，FJ13）：哪间房、哪张计费单、原因（与撤销计费同一个长度上限） */
+const RoomFeeRevokeScopeInput = z.object({
+  spaceId: z.number().int().positive('请说明哪间房'),
+  runId: z.number().int().positive('缺少计费单，请刷新页面后重试'),
+  reason: z.string('请填写撤销原因').trim().min(2, '请填写撤销原因（至少 2 个字）').max(MAX_FEE_REVOKE_REASON, `原因最多 ${MAX_FEE_REVOKE_REASON} 字`),
+});
+
 /** 两组编号有没有交叉（扫码时为哪几张手牌收的、这次结的是哪几张） */
 const overlaps = (a: readonly number[] | null, b: readonly number[]) => !!a && a.some((x) => b.includes(Number(x)));
 
@@ -212,6 +222,7 @@ const PURPOSE_RULES: Record<GrantPurpose, { approver: Permission; approverText: 
   prepay_refund: { approver: GRANT_APPROVER_PERMISSION.prepay_refund, approverText: '手牌还在店时退预付，请值班经理、店总或店主授权' },
   member_attach: { approver: GRANT_APPROVER_PERMISSION.member_attach, approverText: '按手机号挂会员，请值班经理、店总或店主授权' },
   member_detach: { approver: GRANT_APPROVER_PERMISSION.member_detach, approverText: '撤下会员，请值班经理、店总或店主授权' },
+  room_fee_revoke: { approver: GRANT_APPROVER_PERMISSION.room_fee_revoke, approverText: `开始计费超过 ${FEE_REVOKE_MINUTES} 分钟撤销计费，请值班经理、店总或店主授权` },
 };
 
 /**
@@ -290,7 +301,8 @@ export function registerGrantRoutes(app: FastifyInstance, deps: Deps) {
       | PayTxReuseScope
       | PrepayRefundScope
       | MemberAttachScope
-      | MemberDetachScope;
+      | MemberDetachScope
+      | RoomFeeRevokeScope;
     const rawScope = (req.body as { scope?: unknown }).scope;
     if (input.purpose === 'vip_tag') {
       if (!can(req.actor, 'frontdesk.operate')) throw forbidden();
@@ -463,6 +475,17 @@ export function registerGrantRoutes(app: FastifyInstance, deps: Deps) {
         throw conflict('GRANT_NOT_NEEDED', `会员是你 ${MEMBER_DETACH_SELF_MINUTES} 分钟内挂的，直接撤下，不用授权`);
       }
       scope = { visitId: v.visitId, tagCode: r.tagCode, memberId: Number(r.memberId), memberName: r.memberName ?? '', reason: v.reason };
+    } else if (input.purpose === 'room_fee_revoke') {
+      // 房间第 3 批 3d-2（FJ13）：开始计费超过 15 分钟，开房的店员撤销计费要值班经理及以上到场授权；申请与撤销计费同一项权限（钟房派钟），
+      // 自己就能撤的（值班经理以上、15 分钟内）不用。授权绑定这间房、这张在计费的计费单与原因；撤销时核销（room-fee-runs.ts）
+      if (!can(req.actor, 'technician.dispatch')) throw forbidden();
+      if (can(req.actor, GRANT_APPROVER_PERMISSION.room_fee_revoke)) throw conflict('GRANT_NOT_NEEDED', '你的岗位可以直接撤销计费，不需要授权');
+      const v = parse(RoomFeeRevokeScopeInput, rawScope);
+      const run = await runningFeeRun(sql, v.spaceId);
+      if (!run || run.id !== v.runId) throw conflict('FEE_NOT_RUNNING', '这间房现在没在计费（可能已经撤销或房间已经结束），请刷新');
+      const minutes = Math.floor((Date.now() - Date.parse(run.startedAt)) / 60_000);
+      if (minutes <= FEE_REVOKE_MINUTES) throw conflict('GRANT_NOT_NEEDED', `开始计费 ${minutes} 分钟，${FEE_REVOKE_MINUTES} 分钟内直接撤销，不用授权`);
+      scope = { spaceId: v.spaceId, runId: run.id, room: run.segments.at(-1)?.room ?? '', minutes, reason: v.reason };
     } else if (input.purpose === 'member_phone') {
       if (!can(req.actor, 'member.write')) throw forbidden();
       // 自己能改手机号的不用授权
@@ -775,6 +798,23 @@ export async function consumeMemberDetachGrant(
   if (s.visitId !== opts.visitId || s.memberId !== opts.memberId) throw unprocessable('GRANT_SCOPE', `授权撤下的是手牌 ${s.tagCode} 上的 ${s.memberName}，与这一次不一致，请重新授权`);
   await tx`UPDATE auth_grants SET used_at = now(), used_ref = ${opts.usedRef} WHERE id = ${opts.grantId}`;
   return { approverId: g.approvedBy, approverName: g.approverName, reason: s.reason };
+}
+
+/**
+ * 在撤销计费的事务里核销一次授权（房间第 3 批 3d-2，FJ13；房态行 → 来访 → 账单 → 计费单 → 明细都锁了以后加锁）：
+ * 授权必须是这间房、这张计费单、同样的原因（改了原因要重新授权）；返回授权人
+ */
+export async function consumeRoomFeeRevokeGrant(
+  tx: Tx,
+  opts: { grantId: string; actor: Actor; spaceId: number; runId: number; reason: string; usedRef: string },
+): Promise<{ approverId: number; approverName: string }> {
+  const g = await lockGrant(tx, opts.grantId, 'room_fee_revoke', opts.actor);
+  const s = g.scope as RoomFeeRevokeScope;
+  if (s.spaceId !== opts.spaceId || s.runId !== opts.runId || s.reason !== opts.reason) {
+    throw unprocessable('GRANT_SCOPE', `授权的是${s.room}撤销计费（原因：${s.reason}），与这一次不一致，请按当前内容重新授权`);
+  }
+  await tx`UPDATE auth_grants SET used_at = now(), used_ref = ${opts.usedRef} WHERE id = ${opts.grantId}`;
+  return { approverId: g.approvedBy, approverName: g.approverName };
 }
 
 /** 在降档的事务里核销一次门票降档授权（8.3.31；来访、账单锁之后加锁）：授权必须是这位客人、降完以后同样的降档数；返回授权人与授权时的原因 */

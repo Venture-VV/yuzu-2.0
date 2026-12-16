@@ -72,7 +72,12 @@ export function feeEventText(d: Record<string, unknown>): string | null {
     return parts([`开始计费 · 房费挂手牌 ${s('tag')}`, s('choice') ? `选 ${s('choice')}` : '', s('plan'), n('amount') > 0 ? `先挂 ${formatYuan(n('amount'))}` : '起开不收钱']);
   }
   if (d.feeAction === 'revoke') {
-    return parts([`撤销计费（开始计费 ${n('minutes')} 分钟后）`, n('amount') > 0 ? `作废房费 ${formatYuan(n('amount'))}` : '没挂房费', `原因：${s('reason')}`]);
+    return parts([
+      `撤销计费（开始计费 ${n('minutes')} 分钟后）`,
+      n('amount') > 0 ? `作废房费 ${formatYuan(n('amount'))}` : '没挂房费',
+      `原因：${s('reason')}`,
+      s('approverName') ? `${s('approverName')}当场授权` : '',
+    ]);
   }
   if (d.feeAction === 'payer') {
     return parts([

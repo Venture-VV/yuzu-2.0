@@ -1,5 +1,6 @@
 // 房间第 3 批 3d-1（店主 2026-12-15 FJ41、FJ32，docs/ROOM_BILLING_1215.md 第 10 节）：日结「异常与提醒」与每日敏感操作汇总里的房费两类。
-//   · 撤销计费（room_fee_revoke）：开始计费以来挂上的房费作废，金额是作废的房费；超过 15 分钟由值班经理及以上撤的写明；
+//   · 撤销计费（room_fee_revoke）：开始计费以来挂上的房费作废，金额是作废的房费；超过 15 分钟由值班经理及以上撤的写明，
+//     店员请值班经理当场授权撤的写授权人（3d-2）；
 //   · 房费换付费人（room_fee_payer）：已挂没结的房费转到房里另一位的手牌，金额是转过去的（原牌已经结账、没转的写明，不算）。
 // 都从审计日志按营业日取（写入在 room-fee-runs.ts，审计与房间事件同一个事务），只读、按当前门店；经办人带编号（CX71 按经办人分）。
 // 3b 合并到 3d-1 之间撤销的那几条审计里没记手牌与来访号：单号空着、说法照样列。
@@ -34,7 +35,7 @@ export async function roomFeeSensitiveAnomalies(db: Db, date: string): Promise<S
           text('tag') ? `房费挂手牌 ${text('tag')}` : '',
           num('amount') > 0 ? `作废房费 ${formatYuan(num('amount'))}` : '没挂房费',
           text('reason'),
-          `经办 ${staff}`,
+          text('approverName') ? `经办 ${staff}，${text('approverName')}当场授权` : `经办 ${staff}`,
         ]
           .filter(Boolean)
           .join(' · '),

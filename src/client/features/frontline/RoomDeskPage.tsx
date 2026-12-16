@@ -89,6 +89,7 @@ import { WaitPendings, WaitsBar } from './RoomDeskWaits';
 import type { RoomWaitView } from '@shared/room-waits';
 import { hallOrder } from './roomDeskHall';
 import { RoomOrdersBox, useOrderVoid } from './roomDeskOrders';
+import { useFeeRevokeGrant } from './roomDeskFeeGrant';
 import { LooseClocksBar, useLooseClocks } from './roomDeskLoose';
 import { roomOrderTarget, useRoomOrderOutlets } from './roomOutlets';
 import { useCartPicker } from './roomCartPicker';
@@ -578,6 +579,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
   // 没有房间的钟（QM13）：房间卡片上方列出来，选房间、上钟、下钟；输 wf 也行
   const loose = useLooseClocks({ kit, rooms, items: catalog.data?.items ?? [], clock: clock.data, now, say, no, fail, refresh: () => refresh() });
 
+  const feeGrant = useFeeRevokeGrant();
   const ops = useRoomOps({
     kit,
     board,
@@ -614,6 +616,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
     },
     toggleClock,
     hotelState: (r, to, how) => hotel.housekeep(r, to, how),
+    feeGrant: feeGrant.request,
   });
   // 房里点水吧果吧（按房间认「结果待确认」）、房间历史开没开
   const orderTarget = sel ? roomOrderTarget(sel) : null;
@@ -1436,6 +1439,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
 
       {/* 撤点单超过小额退菜上限：柚子的当场授权（这一页唯一自己弹的对话框） */}
       {orderVoid.dialog}
+      {feeGrant.dialog}
       {/* 房态优化需求 4、5：消费明细（输 xf） */}
       {d12.dialog}
       {/* 记录查询的窗口：全店，或只看选中的这一间（输 cx / 点「房态记录」） */}

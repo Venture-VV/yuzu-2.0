@@ -27,6 +27,7 @@ const TEXT: Record<GrantPurpose, { title: string; who: string }> = {
   prepay_refund: { title: '退预付（手牌还在店）', who: '请值班经理、店总或店主看过手牌、金额与谁付的后授权' },
   member_attach: { title: '按手机号挂会员', who: '请值班经理、店总或店主核对客人与会员后授权' },
   member_detach: { title: '撤下会员', who: '请值班经理、店总或店主看过手牌、会员与原因后授权' },
+  room_fee_revoke: { title: '撤销计费（超过 15 分钟）', who: '请值班经理、店总或店主看过房间、开始计费多久与原因后授权' },
 };
 
 /**

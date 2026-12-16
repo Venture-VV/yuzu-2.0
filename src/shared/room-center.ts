@@ -399,8 +399,10 @@ export interface RoomCard {
 }
 
 /** 卡片上的房费（第 3 批 3b，docs/ROOM_BILLING_1215.md 第 4.4 节）：计费中、未计费 */
-/** 第 3 批 3b（FJ13）：开始计费以后多少分钟内能开房的人都能撤销计费；超过要值班经理及以上（frontdesk.correct） */
+/** 第 3 批 3b（FJ13）：开始计费以后多少分钟内能开房的人都能撤销计费；超过要值班经理及以上（frontdesk.correct）自己撤，或到场当场授权（3d-2） */
 export const FEE_REVOKE_MINUTES = 15;
+/** 撤销计费、换付费人的原因最多几个字（撤销超过 15 分钟的当场授权也带这个原因） */
+export const MAX_FEE_REVOKE_REASON = 64;
 
 export interface RoomFeeCard {
   /** running 计费中 / off 未计费（前台能点「开始计费」） */

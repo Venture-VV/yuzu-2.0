@@ -3,7 +3,7 @@
 //   · 开始计费：存这间房房型收费方案的快照（FJ42），先把起开费挂进先登记那位客人的手牌（FJ7、FJ40；只卖套餐的挂选的那一档）；
 //   · 房间结束（退房、下钟后自动转待清、收银台最后一位结账）按计费单算到那一刻，扣掉已经挂了的、挂余下的或差额（room-center-fees.ts）；
 //   · 撤销计费：开始计费 15 分钟内能开房的人都能撤，超过要值班经理及以上（frontdesk.correct）；写原因，起开费那一行作废（FJ13）。
-//     「当场授权」（别的经理到场输密码）留到 3d-2；
+//     超过 15 分钟没有这项权限的，值班经理及以上到场当场授权（3d-2：授权绑定这间房、这张计费单与原因，撤销时在同一事务里核销，授权人进日结）；
 //   · 换付费人（3d-1，FJ31、FJ32）：房费改挂房里登记的另一位，开始计费以来挂上、还没结账的房费一起转（原条作废、新牌补一条同样的），
 //     以后的房费（房间结束时补的余下或差额）也挂新牌；原牌已经结账离店的那几条照旧。撤销计费、换付费人进日结的敏感操作（room-fee-sensitive.ts）。
 // 加锁顺序（docs/LOCKING.md 第 1 节「房态中心」）：房态行 → 来访 → 账单 → 登记单 → 计费单 → 明细。收银台结账不锁房态行，
@@ -11,7 +11,7 @@
 
 import { z } from 'zod';
 import { can } from '@shared/permissions';
-import { FEE_REVOKE_MINUTES, type RoomFeeAction } from '@shared/room-center';
+import { FEE_REVOKE_MINUTES, MAX_FEE_REVOKE_REASON, type RoomFeeAction } from '@shared/room-center';
 import { newRoomFeeApplies, newRoomFeeUsed } from '@shared/room-center-rules';
 import { feeChoicesOf, feeQuoteText, roomFeeQuote, type FeeChoice } from '@shared/room-fee-calc';
 import { feePlanText } from '@shared/room-fees';
@@ -19,16 +19,15 @@ import { formatYuan } from '@shared/money';
 import type { Tx } from '../db';
 import type { Deps, OpContext } from '../lib/context';
 import { writeAudit } from '../lib/audit';
-import { conflict, forbidden, unprocessable } from '../lib/errors';
+import { AppError, conflict, unprocessable } from '../lib/errors';
 import { parse } from '../lib/validate';
+import { consumeRoomFeeRevokeGrant } from '../auth/grants';
 import { assertBillUnlocked, assertOpen, hashRequest, lockVisits } from './frontdesk';
 import { assertRoomVersion, bumpRoomVersion, logRoomEvent } from './room-center-core';
 import { chargeRoomEndFeeTx, loadRoomCenterRules, roomSegmentOf, type RoomFeeQuote } from './room-center-fees';
 import { openRooms, roomCategoryOf, roomOf, runRoomOp } from './room-center-ops';
 import { runningFeeRun, type FeeRunSegment } from './room-fee-runs-core';
 import { feePlansByCategory } from './room-fee-plans';
-
-export const MAX_FEE_REVOKE_REASON = 64;
 
 const clientKey = z.uuid('缺少有效的操作编号，请刷新页面后重试');
 const expectedVersion = z.number('缺少房态版本号，请刷新页面后重试').int().min(0);
@@ -57,6 +56,8 @@ export const FeeRevokeInput = z.object({
   expectedVersion,
   runId,
   reason: z.string('请填写撤销原因').trim().min(2, '请填写撤销原因（至少 2 个字）').max(MAX_FEE_REVOKE_REASON, `原因最多 ${MAX_FEE_REVOKE_REASON} 字`),
+  /** 超过 15 分钟、自己没有这项权限时，值班经理及以上当场授权的编号（3d-2） */
+  grantId: z.uuid('授权编号不正确').optional(),
 });
 
 /** 房费挂在谁的手牌上（日结敏感操作、房间记录里写；来访的手牌号与来访号） */
@@ -187,7 +188,7 @@ export async function startRoomFee(deps: Deps, spaceId: number, raw: unknown, ct
 
 /**
  * 撤销计费：计费单记成撤销，开始计费以来挂上的房费（起开费）作废、账单合计跟着减。开始计费 15 分钟内能开房的人都能撤，
- * 超过要值班经理及以上；房费挂的手牌已经结账离店、锁了单的拒绝（先反结账、解锁）
+ * 超过要值班经理及以上，或值班经理及以上当场授权（3d-2，带授权编号，明细锁之后核销）；房费挂的手牌已经结账离店、锁了单的拒绝（先反结账、解锁）
  */
 export async function revokeRoomFee(deps: Deps, spaceId: number, raw: unknown, ctx: OpContext): Promise<void> {
   const { clientKey: key, ...input } = parse(FeeRevokeInput, raw);
@@ -197,8 +198,10 @@ export async function revokeRoomFee(deps: Deps, spaceId: number, raw: unknown, c
     const peek = await runningFeeRun(tx, spaceId);
     if (!peek || peek.id !== input.runId) throw conflict('FEE_NOT_RUNNING', `${x.label} 现在没在计费（可能已经撤销或房间已经结束），请刷新`);
     const elapsed = Math.floor((at.getTime() - Date.parse(peek.startedAt)) / 60_000);
-    if (elapsed > FEE_REVOKE_MINUTES && !can(ctx.actor, 'frontdesk.correct')) {
-      throw forbidden(`开始计费已经 ${elapsed} 分钟，超过 ${FEE_REVOKE_MINUTES} 分钟要值班经理及以上撤销`);
+    // 超过 15 分钟、自己没有这项权限：要当场授权（没带授权的拒绝，前台据这个代码弹授权框）
+    const needsGrant = elapsed > FEE_REVOKE_MINUTES && !can(ctx.actor, 'frontdesk.correct');
+    if (needsGrant && !input.grantId) {
+      throw new AppError(403, 'FEE_REVOKE_NEEDS_GRANT', `开始计费已经 ${elapsed} 分钟，超过 ${FEE_REVOKE_MINUTES} 分钟要值班经理及以上撤销，或请值班经理当场授权`);
     }
     // 这张计费单挂上的房费：先看挂在哪几位的账上，再按 来访 → 账单 → 计费单 → 明细 锁
     const charged = await tx<{ lineId: number; visitId: number }[]>`
@@ -221,7 +224,12 @@ export async function revokeRoomFee(deps: Deps, spaceId: number, raw: unknown, c
           SELECT id, bill_id, name, amount FROM bill_lines WHERE id IN ${tx(charged.map((c) => Number(c.lineId)))} AND status = 'active' ORDER BY id FOR UPDATE`
       : [];
     if (lines.length !== charged.length) throw conflict('FEE_LINES_CHANGED', `${x.label} 的房费明细刚有变化（作废或结账了），请刷新`);
-    const text = `撤销计费：${input.reason}`;
+    // 当场授权在明细锁之后核销：同一事务，撤销没成授权也没用掉（5 分钟内还能用）
+    const approval =
+      needsGrant && input.grantId
+        ? await consumeRoomFeeRevokeGrant(tx, { grantId: input.grantId, actor: ctx.actor, spaceId, runId: run.id, reason: input.reason, usedRef: `room_fee_revoke:${key}` })
+        : null;
+    const text = `撤销计费：${input.reason}${approval ? `（${approval.approverName}授权）` : ''}`;
     for (const l of lines) await tx`UPDATE bill_lines SET status = 'voided', void_reason = ${text}, voided_by = ${ctx.actor.id}, voided_at = ${at} WHERE id = ${l.id}`;
     for (const billId of billIds) {
       const mine = lines.filter((l) => Number(l.billId) === billId);
@@ -235,7 +243,17 @@ export async function revokeRoomFee(deps: Deps, spaceId: number, raw: unknown, c
     const voided = lines.reduce((n, l) => n + l.amount, 0);
     // 房费挂在谁的手牌上（日结敏感操作那一行的单号、手牌）
     const payer = await payerOf(tx, run.visitId);
-    const detail = { room: x.label, reason: input.reason, runId: run.id, minutes: elapsed, amount: voided, startedAt: run.startedAt, tag: payer.tag, visitNo: payer.visitNo };
+    const detail = {
+      room: x.label,
+      reason: input.reason,
+      runId: run.id,
+      minutes: elapsed,
+      amount: voided,
+      startedAt: run.startedAt,
+      tag: payer.tag,
+      visitNo: payer.visitNo,
+      ...(approval ? { approverId: approval.approverId, approverName: approval.approverName } : {}),
+    };
     const eventId = await logRoomEvent(tx, { spaceId, kind: 'room_fee', detail: { ...detail, feeAction: 'revoke' satisfies RoomFeeAction }, staffId: ctx.actor.id, at });
     await writeAudit(tx, {
       staffId: ctx.actor.id,
