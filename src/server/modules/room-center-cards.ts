@@ -1,6 +1,8 @@
-// 房态中心给看得少的账户的精简内容（从 room-center.ts 拆出来，店主 2026-12-16 加退房预览时那份文件过了 1500 行）：
-// 只为点单来看房态的（orderOnlyCard）、康美部的账户（福田店 FT-13：statusOnlyCard、statusOnlyCheckoutPreview）、只靠「项目安排」查手牌的（arrangeOnlyGuest）。
-// 只做裁剪，不读库、不改数据；给谁用哪一份由 room-center.ts 的路由决定。
+// 房态看板的精简卡片（从 room-center.ts 搬出来，文件不超过 1,500 行，docs/GOVERNANCE.md）：
+// 只为点单来看房态的账户（orderOnlyCard）、康美部只看房态的账户（statusOnlyCard，福田店 FT-13）。看板按账户的权限挑用哪一种。
+// 同一类的裁剪也放在这里（店主 2026-12-16 给康美部退房、换房，docs/CRM_ROOM_FLOW.md 第 60 节）：康美部的退房预览（statusOnlyCheckoutPreview）、
+// 只靠「项目安排」查手牌的（arrangeOnlyGuest）。只做裁剪，不读库、不改数据。
+
 import type { RoomCard, RoomCheckoutPreview, RoomGuestLookup } from '@shared/room-center';
 
 /**
@@ -13,6 +15,8 @@ export function orderOnlyCard(r: RoomCard): RoomCard {
     version: 0,
     guests: [],
     usage: null,
+    // 开没开着照给（看板上本来就有「在用」，不带手牌与金额）：康美部靠它认得开着的轰趴房（第 59 节）
+    usageOpen: r.usageOpen,
     usagePriced: false,
     hotel: null,
     maintenance: null,

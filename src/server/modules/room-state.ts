@@ -5,6 +5,7 @@
 //     登记单排在使用单之前锁（id 升序），不碰房态行——房态中心的写操作先锁房态行、再锁来访，这里反过来锁会互相等；
 //   · 这间房里现在是哪位客人（currentGuestOfSpace）：餐饮「只填房号」点单按它找到手牌，只读、不加锁。
 
+import { isPartyHostType } from '@shared/room-center';
 import type { Db, Tx } from '../db';
 import { conflict } from '../lib/errors';
 import { currentStoreId } from '../lib/store-context';
@@ -47,22 +48,40 @@ export async function closeRegistrationsOfVisits(tx: Tx, visitIds: number[], kin
 }
 
 /**
- * 这间房里现在的客人（餐饮「只填房号」点单按它找到手牌，8.1.16）：有登记单的取先登记的那一位；没有登记单、钟房直接派进来的，
- * 取还没结束的钟里最早那一张的客人；都没有的，取开着的使用单（派对房等）的使用人；都没有（空房、待清、维修、大厅）为 null。
+ * 轰趴房里钟都下了的登记（接在 `FROM room_registrations r` 的条件里，取反用）：不算还在房里
+ * （店主 2026-12-16，docs/CRM_ROOM_FLOW.md 第 59 节；与 loadRoomFacts 同一条——整间由使用单占着，房里客人的登记只管派技师，
+ * 登记单要到客人另登记或结账时才收尾。Codex 审查 #683：不然结束计时以后「只填房号」的点单会挂到已经走了的客人身上）
+ */
+export const leftPartyRegSql = (db: Db | Tx) => db`
+  (r.kind <> 'rest' AND r.session_id IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM technician_sessions x WHERE x.visit_id = r.visit_id AND x.id >= r.session_id AND x.status IN ('waiting', 'serving')))`;
+
+/** 这一间是不是轰趴房（与 loadRoomFacts、登记同一条 isPartyHostType）；别家店的按不是 */
+export async function isPartySpace(db: Db | Tx, spaceId: number): Promise<boolean> {
+  const [sp] = await db<{ businessType: string }[]>`SELECT business_type FROM spaces WHERE id = ${spaceId} AND store_id = ${currentStoreId()}`;
+  return !!sp && isPartyHostType(sp.businessType);
+}
+
+/**
+ * 这间房里现在的客人（餐饮「只填房号」点单按它找到手牌，8.1.16）：开着使用单的（派对房等）取开房的那一位；没有使用单、有登记单的
+ * 取先登记的那一位；钟房直接派进来的，取还没结束的钟里最早那一张的客人；都没有（空房、待清、维修、大厅）为 null。
+ * 使用单排第一（店主 2026-12-16，docs/CRM_ROOM_FLOW.md 第 59 节）：轰趴房先开房、再给房里的客人安排康美项目，点单照旧挂开房的手牌，
+ * 不因为有人登记了项目改挂到他身上；别的房间不会同时有使用单和登记单，先后不变。轰趴房里钟都下了的登记不算（leftPartyRegSql）。
  * 只读、不加锁；传事务或连接都行。别家店的空间按没有算。
  */
 export async function currentGuestOfSpace(db: Db, spaceId: number): Promise<{ visitId: number; tagNo: string; memberId: number | null } | null> {
+  const party = await isPartySpace(db, spaceId);
   const [row] = await db<{ visitId: number; tagNo: string; memberId: number | null }[]>`
     SELECT g.visit_id, h.code AS tag_no, v.member_id
     FROM (
-      SELECT r.visit_id, 0 AS rank, r.id AS seq FROM room_registrations r
-      WHERE r.space_id = ${spaceId} AND r.status = 'open' AND r.store_id = ${currentStoreId()}
-      UNION ALL
-      SELECT s.visit_id, 1 AS rank, s.id AS seq FROM technician_sessions s
-      WHERE s.space_id = ${spaceId} AND s.status IN ('waiting', 'serving') AND s.store_id = ${currentStoreId()}
-      UNION ALL
-      SELECT u.visit_id, 2 AS rank, u.id AS seq FROM space_usages u
+      SELECT u.visit_id, 0 AS rank, u.id AS seq FROM space_usages u
       WHERE u.space_id = ${spaceId} AND u.status = 'open' AND u.store_id = ${currentStoreId()}
+      UNION ALL
+      SELECT r.visit_id, 1 AS rank, r.id AS seq FROM room_registrations r
+      WHERE r.space_id = ${spaceId} AND r.status = 'open' AND r.store_id = ${currentStoreId()} ${party ? db`AND NOT ${leftPartyRegSql(db)}` : db``}
+      UNION ALL
+      SELECT s.visit_id, 2 AS rank, s.id AS seq FROM technician_sessions s
+      WHERE s.space_id = ${spaceId} AND s.status IN ('waiting', 'serving') AND s.store_id = ${currentStoreId()}
     ) g JOIN visits v ON v.id = g.visit_id JOIN hand_tags h ON h.id = v.tag_id
     WHERE v.status = 'open'
     ORDER BY g.rank, g.seq LIMIT 1`;

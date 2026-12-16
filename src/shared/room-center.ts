@@ -57,7 +57,7 @@ export const ROOM_SOURCE_LABELS: Record<RoomSource, string> = {
 };
 export const ROOM_SOURCE_HINTS: Record<RoomSource, string> = {
   service: '按摩房、足浴房、SPA 房：开房，可安排项目、派技师',
-  party: '棋牌房、轰趴房、娱乐室：开房计时或选套餐，不派技师',
+  party: '棋牌房、轰趴房、娱乐室：开房计时或选套餐；轰趴房开了房能给房里的客人安排康美项目，别的不派技师',
   hotel: '小房间、大房间：入住，过夜或钟点，有押金、夜审',
   hall: '休息床位：安排休息，只做大堂局部项目',
   wormhole: '虫洞位：不派技师、不点单，有清洁时段',
@@ -340,6 +340,11 @@ export interface RoomCard {
   guests: RoomGuestView[];
   /** 派对房等开着的使用单 */
   usage: UsageDetail | null;
+  /**
+   * 开着使用单（Codex 审查 #683）：只看房态、只为点单来看的账户 usage 给 null（不给客人、金额），
+   * 靠这一项认得开着的轰趴房（店主 2026-12-16 第 59 节：开了房才能给房里的客人安排康美项目）
+   */
+  usageOpen: boolean;
   /** 这个业态设了计费（派对房等；没设的结束不收房费） */
   usagePriced: boolean;
   /** 客房：房态看板上的那一间（入住、入住单、改房态的对话框直接用它） */
@@ -730,12 +735,26 @@ export const looksNotLobby = (name: string): boolean => NOT_LOBBY.test(name);
 /**
  * 能安排技师、做康美项目的位置（店主 2026-12-15 需求 3：「大厅电竞、虫洞这些……是不允许安排技师到房间的，开单流程就不应该显示康美养生那一套」）：
  * 技师服务的房间（按摩、足浴、SPA……）与真正的休息大厅床位。虫洞位（后台「虫洞」选的业态）、大厅电竞这类机位、娱乐室、派对房、客房都不行。
- * 登记、项目安排、安排休息、补单、换房、排队等房、页面上的提示都照这一条（docs/CRM_ROOM_FLOW.md 第 53 节）
+ * 登记、项目安排、安排休息、补单、换房、排队等房、页面上的提示都照这一条（docs/CRM_ROOM_FLOW.md 第 53 节）。
+ * 轰趴房另算（店主 2026-12-16，partyHostsItems）：开单计时以后能给房里的客人登记康美项目，但不参加自动排房、排队等房、项目安排
  */
 export const hostsTechnicians = (kind: RoomSource, businessType: string, wormhole: boolean): boolean => !wormhole && (kind === 'service' || (kind === 'hall' && isLobbyBusinessType(businessType)));
+
+/**
+ * 轰趴房（店主 2026-12-16「关于休闲娱乐板块只允许轰趴房可以安排康美养生的项目」，docs/CRM_ROOM_FLOW.md 第 59 节）：
+ * 业态带「轰趴」「派对」的（默认的派对房、宠物轰趴房，门店的轰趴房），RF105 店主 12-16 定
+ */
+export const isPartyHostType = (businessType: string): boolean => /轰趴|派对/.test(businessType);
+/**
+ * 能给房里的客人登记康美项目的轰趴房：开单即占用（kind party）、业态是轰趴房、不是虫洞位。
+ * 要先开单计时（房费照使用单收），登记只是给在场的客人派技师——下钟就不占这间（同休息大厅），整间什么时候空看使用单（RF106）
+ */
+export const partyHostsItems = (kind: RoomSource, businessType: string, wormhole: boolean): boolean => !wormhole && kind === 'party' && isPartyHostType(businessType);
+/** 轰趴房还没开单计时就安排项目时说的那一句（服务端拒绝、页面提示同一句） */
+export const partyNotOpenText = (label: string): string => `${label} 是轰趴房：先开单计时，再给房里的客人安排康美项目`;
 /** 不能安排技师的那一句（服务端拒绝、页面提示同一句） */
 export const notHostText = (label: string, businessType: string, wormhole: boolean): string =>
-  wormhole ? `${label} 是虫洞位，不安排技师、不做康美项目` : `${label} 是「${businessType}」，不安排技师、不做康美项目（只有技师服务的房间与休息大厅床位能安排）`;
+  wormhole ? `${label} 是虫洞位，不安排技师、不做康美项目` : `${label} 是「${businessType}」，不安排技师、不做康美项目（只有技师服务的房间、休息大厅床位与开着的轰趴房能安排）`;
 
 /** 登记时问「客人是否过夜」的房间（重做第五批，PC25）：技师服务的房间里按摩、足浴、SPA 这几类（休息大厅不问） */
 export const asksOvernight = (kind: RoomSource, businessType: string): boolean => kind === 'service' && !isLobbyBusinessType(businessType);

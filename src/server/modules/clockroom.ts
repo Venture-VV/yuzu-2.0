@@ -8,7 +8,7 @@
 // 服务的房间（v0.7.16 房态图）：派钟在技师队列之后、建钟单之前给房间（空间台账的一行）加共享锁；换房间只锁钟单一行、再给房间加共享锁。
 // 空间台账停用空间、改业态时锁空间一行（排他）再查里面还没结束的钟单，不锁钟单，不会反向加锁。
 
-import { isLobbyBusinessType } from '@shared/room-center';
+import { isLobbyBusinessType, isPartyHostType } from '@shared/room-center';
 import { z } from 'zod';
 import { CALL_TYPES, canServe, gradeLabel, TECH_TIER_LABELS, technicianText, tierFor, unlistedText, type CallType, type Technician, type TechnicianBookingHint } from '@shared/technicians';
 import type { PriceTier } from '@shared/catalog';
@@ -218,7 +218,15 @@ interface ServiceSpace {
 /**
  * 服务的房间（v0.7.16）：空间台账里在用、可售的技师服务类空间。加共享锁：与空间台账停用空间、改业态（排他锁）串行，
  * 停用时就看得到刚派进这间的钟单。房间满了不拦（容量只是参考，待确认），选房间时页面上显示占用。
+ * 开着的轰趴房（使用单在计时）也算（店主 2026-12-16，docs/CRM_ROOM_FLOW.md 第 59 节：开了房才给房里的客人安排康美项目）；
+ * 这里只读一下有没有开着的使用单、不锁它——房态中心登记时已经在房态行锁里核对过（PARTY_NOT_OPEN），别的路子（补排、加项目、换技师）跟着那一单走
  */
+/** 这间（轰趴房）有没有开着的使用单 */
+async function partyOpen(tx: Tx, spaceId: number): Promise<boolean> {
+  const [u] = await tx`SELECT 1 FROM space_usages WHERE space_id = ${spaceId} AND status = 'open' AND store_id = ${currentStoreId()} LIMIT 1`;
+  return !!u;
+}
+
 export async function lockServiceSpace(tx: Tx, spaceId: number): Promise<ServiceSpace> {
   const [sp] = await tx<(ServiceSpace & { businessType: string; active: boolean; sellable: boolean })[]>`
     SELECT id, coalesce(bed_no, code) AS code, display_name, business_type, active, sellable FROM spaces WHERE id = ${spaceId} AND store_id = ${currentStoreId()} FOR SHARE`;
@@ -226,7 +234,7 @@ export async function lockServiceSpace(tx: Tx, spaceId: number): Promise<Service
   const name = spaceLabel(sp.code, sp.displayName);
   if (!sp.active) throw conflict('SPACE_INACTIVE', `房间 ${name} 已停用，请换一间`);
   // 休息大厅的床位也能派钟（福田店 FT-16：大厅开单选床位）
-  if (!isTechnicianBusinessType(sp.businessType) && !isLobbyBusinessType(sp.businessType)) {
+  if (!isTechnicianBusinessType(sp.businessType) && !isLobbyBusinessType(sp.businessType) && !(isPartyHostType(sp.businessType) && (await partyOpen(tx, sp.id)))) {
     throw unprocessable('SPACE_NOT_SERVICE', `${name} 是「${sp.businessType}」，不是技师服务的房间（${TECHNICIAN_BUSINESS_TYPES.join('、')}），请换一间`);
   }
   if (!sp.sellable) throw conflict('SPACE_NOT_SELLABLE', `房间 ${name} 在空间台账里不可售，请换一间`);
