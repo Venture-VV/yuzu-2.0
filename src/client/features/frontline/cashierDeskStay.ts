@@ -141,16 +141,56 @@ export function originReturnsOf(deposits: readonly TagDeposit[] | undefined, off
 type AskFor = (a: Omit<Ask, 'resolve'>) => Promise<string | null>;
 
 /**
+ * DL3：填过的退款参考号按押金编号记在本机（Codex 审查 5ca0996）。收银员照提示先在 POS 机上退了、再填参考号，
+ * 之后几笔里有一笔取消了（或「退给谁」、授权、密码取消了），这一次没发出去、押金还押着；再结时要是从头问、不提已经退过，
+ * 就可能在 POS 上再退一次。记 3 天，本机存不了时退回页面内存；本机存储谁都能改，读出来照样按参考号格式核对，只当回车的默认值
+ */
+const KEPT_KEY = 'yuzu.cashier.originRefunds';
+const KEPT_MS = 3 * 86_400_000;
+type KeptRefs = Record<string, { ref: string; amount: number; at: number }>;
+const keptInPage: KeptRefs = {};
+function keptRefs(): KeptRefs {
+  let saved: KeptRefs = {};
+  try {
+    saved = (JSON.parse(globalThis.localStorage?.getItem(KEPT_KEY) ?? '{}') as KeptRefs | null) ?? {};
+  } catch {
+    saved = {};
+  }
+  const now = Date.now();
+  return Object.fromEntries(Object.entries({ ...saved, ...keptInPage }).filter(([, k]) => k && isPosRef(String(k.ref)) && Number.isSafeInteger(k.amount) && now - Number(k.at) < KEPT_MS));
+}
+function keepRef(depositNo: string, ref: string, amount: number) {
+  keptInPage[depositNo] = { ref, amount, at: Date.now() };
+  try {
+    globalThis.localStorage?.setItem(KEPT_KEY, JSON.stringify(keptRefs()));
+  } catch {
+    // 本机存不了：页面内存里那一份照样管用到关掉页面
+  }
+}
+
+/**
  * DL3：原路退回的退款参考号——问一句，按收款参考号的格式核对（4–32 位字母或数字，全角、小写、空格收拾好）。
+ * 带上押金编号与这次退的金额的：填好就记在本机；这一笔填过的再问时写明已经填过、按多少退的，空着回车沿用。
  * 关掉了返回 null；填得不对提示一句、返回 null（这次先不退）
  */
-export async function askRefundRef(askFor: AskFor, toast: ReturnType<typeof useToast>, what: string): Promise<string | null> {
-  const t = await askFor({ title: '原路退回', prompt: `${what}：在 POS 机或商户后台原路退回，填退款小票上的参考号或退款单号`, placeholder: '4–32 位字母或数字' });
+export async function askRefundRef(askFor: AskFor, toast: ReturnType<typeof useToast>, what: string, keep?: { depositNo: string; amount: number }): Promise<string | null> {
+  const kept = keep ? keptRefs()[keep.depositNo] : undefined;
+  const t = await askFor({
+    title: '原路退回',
+    prompt: kept
+      ? `${what}：这一笔填过参考号 ${kept.ref}（按 ${formatYuan(kept.amount)} 退的）。已经在 POS 机或商户后台退过的不要再退，空着回车沿用；没退成的照常退，填新的参考号`
+      : `${what}：在 POS 机或商户后台原路退回，填退款小票上的参考号或退款单号`,
+    placeholder: kept ? `空着回车沿用 ${kept.ref}` : '4–32 位字母或数字',
+    ...(kept ? { fallback: kept.ref } : {}),
+  });
   if (t === null) return null;
   const ref = normalizeTagCode(t);
-  if (isPosRef(ref)) return ref;
-  toast({ tone: 'info', title: '退款参考号不对，先不退', body: DEPOSIT_REFUND_REF_REQUIRED });
-  return null;
+  if (!isPosRef(ref)) {
+    toast({ tone: 'info', title: '退款参考号不对，先不退', body: DEPOSIT_REFUND_REF_REQUIRED });
+    return null;
+  }
+  if (keep) keepRef(keep.depositNo, ref, keep.amount);
+  return ref;
 }
 
 /**
@@ -167,7 +207,7 @@ export async function askDepositReturns(
 ): Promise<{ depositRefundRefs?: { depositNo: string; ref: string }[]; depositReturnNote?: string } | null> {
   const refs: { depositNo: string; ref: string }[] = [];
   for (const r of originReturnsOf(deposits, offsets)) {
-    const ref = await askRefundRef(askFor, toast, `预付 ${r.depositNo}（${TAG_DEPOSIT_METHOD_LABELS[r.method]}）多 ${formatYuan(r.surplus)}`);
+    const ref = await askRefundRef(askFor, toast, `预付 ${r.depositNo}（${TAG_DEPOSIT_METHOD_LABELS[r.method]}）多 ${formatYuan(r.surplus)}`, { depositNo: r.depositNo, amount: r.surplus });
     if (ref === null) return null;
     refs.push({ depositNo: r.depositNo, ref });
   }

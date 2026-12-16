@@ -563,7 +563,7 @@ export function cashierDeskCommands({
     if (depositStop()) return;
     // DL3（店主 2026-12-16）：手工登记的微信、支付宝、银行卡收的，先在 POS 机或商户后台原路退回，再登记退款参考号
     const label = TAG_DEPOSIT_METHOD_LABELS[d.method];
-    const refundRef = refundsByOrigin(d) ? await askRefundRef(askFor, toast, `${d.depositNo}（${label}）退 ${formatYuan(d.amount)}`) : '';
+    const refundRef = refundsByOrigin(d) ? await askRefundRef(askFor, toast, `${d.depositNo}（${label}）退 ${formatYuan(d.amount)}`, { depositNo: d.depositNo, amount: d.amount }) : '';
     if (refundRef === null) return;
     const done = await refundOp.submit((key) => ({
       url: `/api/frontdesk/deposits/${d.id}/refund`,

@@ -701,6 +701,10 @@ export async function cancelVisit(deps: Deps, visitId: number, raw: unknown, ctx
     const visit = (await lockVisits(tx, [visitId])).get(visitId)!;
     assertOpen(visit);
     if (visit.groupId !== peek.groupId) throw conflict('VISIT_CHANGED', '同行组刚刚有变化，请刷新后重试');
+    // 先离场的（团员离场、代付离场）：门票已计到离场那一刻、账等最后一起结，撤销会把这笔门票抹掉（Codex 安全审查 5ca0996：
+    // 门票结账时才计价，账单上没有明细，原来只拦明细与押金拦不住）。同换牌那一条
+    const [left] = await tx<{ teamLeftAt: Date | null }[]>`SELECT team_left_at FROM visits WHERE id = ${visit.id}`;
+    if (left?.teamLeftAt) throw conflict('TEAM_LEFT', '这位客人已经先离场（团员离场或代付离场），账等最后一起结，不能撤销这张手牌');
     // 客房（S7）：还住着客房的不能释放手牌，先在客房页退房或撤销入住
     const [room] = await tx<{ roomNo: string }[]>`
       SELECT r.room_no FROM room_stays s JOIN rooms r ON r.id = s.room_id WHERE s.visit_id = ${visit.id} AND s.status = 'open' LIMIT 1`;

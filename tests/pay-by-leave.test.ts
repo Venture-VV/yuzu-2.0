@@ -212,4 +212,30 @@ test('代付离场：不用付钱先走，账由付钱的那张一起结', async
     expect(done.status, JSON.stringify(done.body)).toBe(200);
     await checksOk();
   });
+
+  await step('先离场的（代付离场、团员离场）不能撤销手牌：只有门票、没挂账的也不行（Codex 安全审查 5ca0996）', async () => {
+    const [a] = await enter('P032');
+    const [b] = await enter('P033');
+    expect((await payBy(a!, b!)).status).toBe(200);
+    const r = await leave(a!);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    const [t1, t2] = await team(['P034', 'P035']);
+    const tl = await api(ctx.app, ctx.clerk, 'POST', `/api/frontdesk/visits/${t2}/team-leave`, { clientKey: randomUUID() });
+    expect(tl.status, JSON.stringify(tl.body)).toBe(200);
+    // 门票结账时才计价：账单上没有明细，原来只拦明细与押金，自撤窗口里撤得掉
+    expect((await ctx.sql`SELECT b.line_count FROM bills b JOIN visits v ON v.bill_id = b.id WHERE v.id IN ${ctx.sql([a!, t2!])}`).map((x) => x.lineCount)).toEqual([0, 0]);
+    for (const id of [a!, t2!]) {
+      for (const who of [ctx.clerk, ctx.owner]) {
+        const c = await api(ctx.app, who, 'POST', `/api/frontdesk/visits/${id}/cancel`, { reason: '开错手牌' });
+        expect(code(c)).toBe('TEAM_LEFT');
+        expect(message(c)).toContain('不能撤销');
+      }
+    }
+    expect(await statusOf([a!, t2!])).toEqual(['open', 'open']);
+    const ok = await checkout([a!, b!]);
+    expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+    expect(await statusOf([a!, b!])).toEqual(['settled', 'settled']);
+    expect((await checkout([t1!, t2!])).status).toBe(200);
+    await checksOk();
+  });
 });

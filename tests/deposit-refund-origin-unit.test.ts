@@ -1,7 +1,7 @@
 // 收银台的两条纯规则（店主 2026-12-16），秒级、不连数据库：
 //   · DL3 非现金押金、预付原路退：哪几笔要原路退、结账前怎么问（参考号与「退给谁」）；与服务端同一条 refundsByOrigin；
 //   · 代付离场（docs/CASHIER_REVAMP.md 第 20 节）：只勾被代付的才走代付离场；付钱的离场时被代付的没跟上要拦、给三个改法。
-import { expect } from 'vitest';
+import { expect, vi } from 'vitest';
 import { test } from './steps';
 import { refundsByOrigin, type TagDeposit } from '../src/shared/tag-deposit';
 import { askDepositReturns, askRefundRef, originReturnsOf } from '../src/client/features/frontline/cashierDeskStay';
@@ -29,13 +29,16 @@ const dep = (depositNo: string, method: TagDeposit['method'], amount: number, mo
   ...more,
 });
 
+/** 空着回车：问句给了默认值（fallback）就用它 */
+const ENTER = '⏎';
 /** 依次给出答案的 askFor；toast 记下提示 */
 function fakeAsk(answers: (string | null)[]) {
   const asked: Omit<Ask, 'resolve'>[] = [];
   const toasts: { title: string }[] = [];
   const askFor = (a: Omit<Ask, 'resolve'>) => {
     asked.push(a);
-    return Promise.resolve(answers.shift() ?? null);
+    const x = answers.shift() ?? null;
+    return Promise.resolve(x === ENTER ? (a.fallback ?? null) : x);
   };
   const toast = ((t: { title: string }) => void toasts.push(t)) as unknown as ReturnType<typeof useToast>;
   return { askFor, toast, asked, toasts };
@@ -99,6 +102,66 @@ test('DL3：结账前问清多出的怎么退', async ({ step }) => {
     const bad = fakeAsk(['12']);
     expect(await askRefundRef(bad.askFor, bad.toast, 'YJ1（支付宝）退 ¥20.00')).toBeNull();
     expect(bad.toasts.map((t) => t.title)).toEqual(['退款参考号不对，先不退']);
+  });
+  await step('两笔原路退，第一笔填了、第二笔取消（Codex 审查 5ca0996）：再结时第一笔写明填过、按多少退的，空着回车沿用，不会让人再退一次', async () => {
+    const ds = [dep('YJ71', 'bank_card', 3_000), dep('YJ72', 'wechat', 2_000)];
+    const first = fakeAsk(['pos 7101', null]);
+    expect(await askDepositReturns(ds, new Map([['YJ71', 1_000]]), first.askFor, first.toast)).toBeNull();
+    expect(first.asked.map((a) => a.fallback)).toEqual([undefined, undefined]);
+    const again = fakeAsk([ENTER, 'WX7202']);
+    const r = await askDepositReturns(ds, new Map([['YJ71', 1_000]]), again.askFor, again.toast);
+    expect(r).toEqual({
+      depositRefundRefs: [
+        { depositNo: 'YJ71', ref: 'POS7101' },
+        { depositNo: 'YJ72', ref: 'WX7202' },
+      ],
+    });
+    expect(again.asked[0]).toMatchObject({ fallback: 'POS7101' });
+    expect(again.asked[0]!.prompt).toContain('填过参考号 POS7101（按 ¥20.00 退的）');
+    expect(again.asked[0]!.prompt).toContain('不要再退');
+    // 没退成、换了新的参考号：记新的
+    const third = fakeAsk(['POS7199', null]);
+    expect(await askDepositReturns(ds, new Map([['YJ71', 1_000]]), third.askFor, third.toast)).toBeNull();
+    expect(third.asked[1]).toMatchObject({ fallback: 'WX7202' });
+    const fourth = fakeAsk([ENTER, ENTER]);
+    expect(await askDepositReturns(ds, new Map([['YJ71', 1_000]]), fourth.askFor, fourth.toast)).toEqual({
+      depositRefundRefs: [
+        { depositNo: 'YJ71', ref: 'POS7199' },
+        { depositNo: 'YJ72', ref: 'WX7202' },
+      ],
+    });
+    // 单独退：同一条，带上编号与整笔金额也记；没带的（旧调用）不记、不沿用
+    const one = fakeAsk(['ALI7301']);
+    expect(await askRefundRef(one.askFor, one.toast, 'YJ73（支付宝）退 ¥20.00', { depositNo: 'YJ73', amount: 2_000 })).toBe('ALI7301');
+    const oneAgain = fakeAsk([ENTER]);
+    expect(await askRefundRef(oneAgain.askFor, oneAgain.toast, 'YJ73（支付宝）退 ¥20.00', { depositNo: 'YJ73', amount: 2_000 })).toBe('ALI7301');
+    const plain = fakeAsk([ENTER]);
+    expect(await askRefundRef(plain.askFor, plain.toast, 'YJ73（支付宝）退 ¥20.00')).toBeNull();
+  });
+  await step('记在本机存储：刷新页面（重新载入）以后还记得；本机存储里格式不对的、超过 3 天的不认', async () => {
+    const store = new Map<string, string>();
+    vi.stubGlobal('localStorage', { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) });
+    try {
+      vi.resetModules();
+      const before = await import('../src/client/features/frontline/cashierDeskStay');
+      const a = fakeAsk(['POS8101']);
+      expect(await before.askRefundRef(a.askFor, a.toast, 'YJ81（银行卡）退 ¥10.00', { depositNo: 'YJ81', amount: 1_000 })).toBe('POS8101');
+      const saved = JSON.parse(store.get('yuzu.cashier.originRefunds')!) as Record<string, { ref: string; at: number }>;
+      expect(saved.YJ81).toMatchObject({ ref: 'POS8101', amount: 1_000 });
+      saved.YJ82 = { ref: '<b>x</b>', amount: 500, at: Date.now() } as never;
+      saved.YJ83 = { ref: 'POS8301', amount: 500, at: Date.now() - 4 * 86_400_000 } as never;
+      store.set('yuzu.cashier.originRefunds', JSON.stringify(saved));
+      vi.resetModules();
+      const after = await import('../src/client/features/frontline/cashierDeskStay');
+      const b = fakeAsk([ENTER, ENTER, ENTER]);
+      expect(await after.askRefundRef(b.askFor, b.toast, 'YJ81', { depositNo: 'YJ81', amount: 1_000 })).toBe('POS8101');
+      expect(await after.askRefundRef(b.askFor, b.toast, 'YJ82', { depositNo: 'YJ82', amount: 500 })).toBeNull();
+      expect(await after.askRefundRef(b.askFor, b.toast, 'YJ83', { depositNo: 'YJ83', amount: 500 })).toBeNull();
+      expect(b.asked.map((x) => x.fallback)).toEqual(['POS8101', undefined, undefined]);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
   });
 });
 
