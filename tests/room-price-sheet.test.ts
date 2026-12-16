@@ -93,8 +93,13 @@ describe('《房间与房价》', () => {
     expect(audit!.detail.summary).toContain('房型台账导入「房间与房价.csv」');
   });
 
-  it('导出每个在用的房型一行，再导回来一样都不改', async () => {
+  it('导出每个在用的房型一行，再导回来一样都不改；只有能管房型的岗位能导出，导出记操作记录', async () => {
+    const denied = await ctx.app.inject({ method: 'GET', url: '/api/admin/room-categories/price-sheet', headers: { cookie: ctx.clerk } });
+    expect(denied.statusCode).toBe(403);
+    const before = (await ctx.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM audit_logs WHERE action = 'export' AND target_type = 'room_price_sheet'`)[0]!.n;
     const xlsxBase64 = await download();
+    const after = (await ctx.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM audit_logs WHERE action = 'export' AND target_type = 'room_price_sheet'`)[0]!.n;
+    expect(after).toBe(before + 1);
     const sheet = readSheet({ xlsxBase64 });
     expect(sheet.header).toEqual(['房型', '大类', '板块', '种类', '房间号', '几人间', '收费方式', '收费标准', '套餐', '能挂开瓶费', '备注']);
     const row = (name: string) => sheet.rows.find((x) => x.cells[0] === name)?.cells;
