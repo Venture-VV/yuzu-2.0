@@ -24,6 +24,7 @@ import {
   OTHER_CATEGORY_KEY,
   ROOM_COUNT_KEY,
   ROOM_EVENT_LABELS,
+  ROOM_GUEST_NOTES_MAX,
   isLobbyBusinessType,
   isPartyHostType,
   isRoomStatusOnly,
@@ -41,6 +42,7 @@ import {
   type RoomCenterBooking,
   type RoomCounts,
   type RoomEventKind,
+  type RoomGuestItemNote,
   type RoomGuestLookup,
   type RoomGuestProfile,
   type RoomGuestView,
@@ -1152,7 +1154,7 @@ export async function lookupGuest(deps: Deps, raw: unknown): Promise<RoomGuestLo
     FROM room_registrations r JOIN spaces sp ON sp.id = r.space_id WHERE r.visit_id = ${v.id} AND r.status = 'open'`;
   // 休息大厅的床位、轰趴房（店主 2026-12-16）上钟都下了的（FT-12）不算还登记着：再登记时那张自动收尾
   const reg = found && !((isLobbyBusinessType(found.businessType) || isPartyHostType(found.businessType)) && found.finished) ? found : undefined;
-  const profile = await guestProfile(db, Number(v.id), v.zone, v.memberId === null ? null : Number(v.memberId));
+  const [profile, itemNotes] = await Promise.all([guestProfile(db, Number(v.id), v.zone, v.memberId === null ? null : Number(v.memberId)), guestItemNotes(db, Number(v.id))]);
   return {
     visitId: Number(v.id),
     tagCode: tag,
@@ -1163,7 +1165,27 @@ export async function lookupGuest(deps: Deps, raw: unknown): Promise<RoomGuestLo
     registeredIn: reg ? roomLabel(reg) : null,
     checkedInAt: v.checkedInAt,
     profile,
+    itemNotes,
   };
+}
+
+/**
+ * 店主 2026-12-16「只要客人没离场，这个手牌的项目备注信息到另外房间二次安排项目也需要可以看到这个上次的备注信息」：
+ * 这次来访派过技师的项目登记（房态登记、项目安排、补单；换过房的记在换去的那间）上写的备注，新的在前。
+ * 撤房撤掉的不算（可能刷错了手牌）；安排休息、候排还没派上技师就退了的没做项目，不算。
+ * 按这位客人的钟单找登记（钟单按来访、登记按钟单都有索引），不按来访扫整张登记表
+ */
+async function guestItemNotes(db: Db, visitId: number): Promise<RoomGuestItemNote[]> {
+  const rows = await db<{ at: Date; code: string; displayName: string; item: string; note: string }[]>`
+    SELECT r.opened_at AS at, sp.code, sp.display_name, i.name AS item, r.note
+    FROM technician_sessions s
+    JOIN room_registrations r ON r.session_id = s.id
+    JOIN spaces sp ON sp.id = r.space_id
+    JOIN service_items i ON i.id = s.item_id
+    WHERE s.visit_id = ${visitId} AND r.visit_id = ${visitId} AND r.note <> '' AND r.close_kind IS DISTINCT FROM 'revoked'
+    ORDER BY r.opened_at DESC, r.id DESC
+    LIMIT ${ROOM_GUEST_NOTES_MAX}`;
+  return rows.map((r) => ({ at: new Date(r.at).toISOString(), room: roomLabel(r), item: r.item, note: r.note }));
 }
 
 /**

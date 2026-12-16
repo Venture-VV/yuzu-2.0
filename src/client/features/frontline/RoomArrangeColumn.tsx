@@ -5,6 +5,7 @@
  * 鼠标移上去、焦点在这一列里时边框加深（看得出正在填哪一位）。
  * 店主 2026-12-10：技师不填就轮排（没人空的先开房候排，钟房补排），点钟在框里敲工号回车或点下面列出来的；过夜是两个按钮。
  * 店主 2026-12-11：选了过夜可以拍「留夜确认单」（选填，NightSlip.tsx），出单成功以后挂到这一位的登记单上。
+ * 店主 2026-12-16：手牌下面写「上次备注」（这次在店早先安排项目写的，没有不写）。
  */
 import { useState } from 'react';
 import { Copy, Trash2, X } from 'lucide-react';
@@ -19,6 +20,7 @@ import { composing } from '../../lib/keymap';
 import { cn } from '../../lib/utils';
 import { NightPick } from './NightPick';
 import { NightSlipDraft } from './NightSlip';
+import { GuestItemNotes } from './roomDeskGuest';
 import { techByText, techHits, type ArrangeRow } from './roomArrangeModel';
 import { pickedText } from './roomArrangePickers';
 import { canDo, isDual, roomName, techLabel, tierAsked, tierLabel } from './roomDeskModel';
@@ -153,6 +155,13 @@ export function ArrangeColumn(p: ArrangeColumnProps) {
               )}
             </p>
           </div>
+          {/* 店主 2026-12-16：这次在店早先安排项目写的备注，再安排时看得到（没有不写） */}
+          {r.guest && !!r.guest.itemNotes?.length && (
+            <div className="rounded-md bg-paper-2 px-2 py-1.5 text-[12px]">
+              <span className="text-ink-3">上次备注</span>
+              <GuestItemNotes guest={r.guest} testId={`arrange-notes-${n}`} />
+            </div>
+          )}
 
           <div>
             <span className={label}>房间</span>
