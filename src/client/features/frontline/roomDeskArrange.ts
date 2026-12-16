@@ -56,6 +56,7 @@ import {
   fitsItem,
   heldFor,
   isDual,
+  isPartyHost,
   isServiceRoom,
   itemsForRoom,
   noHostText,
@@ -807,7 +808,13 @@ export function useArrange(c: ArrangeCtx) {
         {
           k: '房间',
           v: room
-            ? `${roomName(room)}${order.join ? ` · 同房加人${room.guests.length ? `（已有手牌 ${room.guests.map((g) => g.tagCode).join('、')}）` : ''}` : ''}`
+            ? `${roomName(room)}${
+                order.join
+                  ? isPartyHost(room)
+                    ? ` · 轰趴房${room.usage ? `（开房的手牌 ${room.usage.tagCode}）` : ''}`
+                    : ` · 同房加人${room.guests.length ? `（已有手牌 ${room.guests.map((g) => g.tagCode).join('、')}）` : ''}`
+                  : ''
+              }`
             : keyed('还没定：回车自动排房，或敲房号', '还没定：点「点选」，或点左边的房间'),
           ok: !!room,
           pick: () => openPick('room'),

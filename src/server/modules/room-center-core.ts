@@ -8,7 +8,7 @@
 //          福田店整改（2026-11-26）：撤房（FT-09）作废的钟、补单（FT-19）补录的钟与它们的登记单不算用过（钟单记 room_neutral）。
 // 「维修」：房态行上记着。  「已预订」：今天有订这间房、还没到店的预约（派对房等按房间订；技师预约、客房预约不订具体房间）。
 
-import { isLobbyBusinessType, roomStatusOf, type RegistrationKind, type RoomEventKind, type RoomStatus } from '@shared/room-center';
+import { isLobbyBusinessType, isPartyHostType, roomStatusOf, type RegistrationKind, type RoomEventKind, type RoomStatus } from '@shared/room-center';
 import { spaceLabel } from '@shared/spaces';
 import type { PriceTier } from '@shared/catalog';
 import type { CallType } from '@shared/technicians';
@@ -210,7 +210,7 @@ export async function loadRoomFacts(db: Db, today: string, spaceIds?: number[]):
                (SELECT max(r.closed_at) FROM room_registrations r WHERE r.space_id = sp.id AND r.status = 'closed' AND r.kind = 'rest'
                   AND r.close_kind IN ('checkout', 'settled')) AS rest_end
         FROM spaces sp WHERE sp.store_id = ${store} ${only('sp.id')}`
-    ).map((r) => [Number(r.id), { any: later(later(r.sessionEnd, r.usageEnd), r.regEnd), rest: r.restEnd }]),
+    ).map((r) => [Number(r.id), { any: later(later(r.sessionEnd, r.usageEnd), r.regEnd), worked: later(r.sessionEnd, r.usageEnd), rest: r.restEnd }]),
   );
   const bookings = await db<BookingFact[]>`
     SELECT b.id, b.booking_no, b.space_id, b.guests, b.guest_name, m.name AS member_name, b.starts_at, b.ends_at
@@ -226,12 +226,14 @@ export async function loadRoomFacts(db: Db, today: string, spaceIds?: number[]):
     const mine = regs.filter((r) => Number(r.spaceId) === id);
     // 休息大厅的床位（福田店 FT-12）：技师下钟就空出来——钟都结束了的客人不再占床位，也不让床位转待清（只有手动标的才待清）
     const lobby = isLobbyBusinessType(sp.businessType);
+    // 轰趴房（店主 2026-12-16，docs/CRM_ROOM_FLOW.md 第 59 节）：整间由使用单占着，房里客人的登记只管派技师——钟都下了就不算还在房里（同床位）
+    const party = isPartyHostType(sp.businessType);
     const guests: GuestFact[] = mine.flatMap((r) => {
       const visit = visits.get(Number(r.visitId));
       // 候排的（8.2.37，还没排技师）：这次登记里还没有钟单，床位照样占着
       const mineSessions = r.sessionId === null ? [] : sessions.filter((s) => Number(s.visitId) === Number(r.visitId) && Number(s.id) >= Number(r.sessionId));
       // 休息的登记（8.3.57 FL5，房11）：客人在床位上休息，钟都下了也还占着床位，离开床位（退房）或结账离店才空出来
-      if (lobby && r.kind !== 'rest' && r.sessionId !== null && !mineSessions.some((s) => s.status !== 'done')) return [];
+      if ((lobby || party) && r.kind !== 'rest' && r.sessionId !== null && !mineSessions.some((s) => s.status !== 'done')) return [];
       return visit ? [{ registration: r, visit, sessions: mineSessions }] : [];
     });
     // 钟房直接派进这间房、没有登记单的：一位客人一组，只算还没结束的钟
@@ -246,8 +248,9 @@ export async function loadRoomFacts(db: Db, today: string, spaceIds?: number[]):
       state,
       guests,
       usageOpen: usages.has(id),
-      // 休息大厅的床位只有手动标的才待清（FT-12）；休息的客人离开床位或结账离店以后也转待清（8.3.57 FL5）
-      lastUsedAt: lobby ? later(used.get(id)?.rest ?? null, state?.dirtyAt ?? null) : later(used.get(id)?.any ?? null, state?.dirtyAt ?? null),
+      // 休息大厅的床位只有手动标的才待清（FT-12）；休息的客人离开床位或结账离店以后也转待清（8.3.57 FL5）。
+      // 轰趴房看使用单与钟：房里客人的登记单在客人另登记、结账时才收尾，收尾的时刻不算用过（已经清好的房不会因此又变待清）
+      lastUsedAt: lobby ? later(used.get(id)?.rest ?? null, state?.dirtyAt ?? null) : later((party ? used.get(id)?.worked : used.get(id)?.any) ?? null, state?.dirtyAt ?? null),
       booking: bookings.find((b) => Number(b.spaceId) === id) ?? null,
     });
   }

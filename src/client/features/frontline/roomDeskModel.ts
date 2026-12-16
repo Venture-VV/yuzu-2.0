@@ -13,8 +13,11 @@ import {
   FEE_REVOKE_MINUTES,
   hostsTechnicians,
   isLobbyBusinessType,
+  isPartyHostType,
   MAX_ROOM_NOTE,
   notHostText,
+  partyHostsItems,
+  partyNotOpenText,
   type RoomCard,
   type RoomGuestLookup,
   type RoomGuestView,
@@ -142,10 +145,35 @@ export const isLobbyBed = (r: Pick<RoomCard, 'kind' | 'businessType'> & { wormho
  * 加钟、加项目、换技师、换项目、上下钟、换房、同房加人 / 安排休息、排候排、提醒、提成人、补单这些不列，按了只说一句（docs/CRM_ROOM_FLOW.md 第 53 节）
  */
 export const TECH_ONLY_KEYS: ReadonlySet<string> = new Set(['F2', 'F3', 'F4', 'hx', 'F5', 'F7', 'F8', 'F9', 'tx', 'tc', 'bd']);
-/** 这间不安排技师、这个键是康美养生那一套（客房另有 hotelBlocks） */
-export const noHostBlocks = (r: RoomCard, key: string) => r.kind !== 'hotel' && !isServiceRoom(r) && TECH_ONLY_KEYS.has(key);
-/** 不安排技师的那一句 */
-export const noHostText = (r: RoomCard) => notHostText(roomName(r), r.businessType, !!r.wormhole);
+/**
+ * 轰趴房（店主 2026-12-16「关于休闲娱乐板块只允许轰趴房可以安排康美养生的项目」，docs/CRM_ROOM_FLOW.md 第 59 节）：
+ * 开单计时以后能给房里的客人安排康美项目（与服务端 partyHostsItems 同一条）；不参加自动排房、排队等房、项目安排
+ */
+export const isPartyHost = (r: Pick<RoomCard, 'spaceId' | 'kind' | 'businessType'> & { wormhole?: unknown }) => r.spaceId !== null && partyHostsItems(r.kind, r.businessType, !!r.wormhole);
+/** 开着的轰趴房（使用单在计时）：这时才能给房里的客人安排项目。康美部的账户只看房态、usage 是 null，看 usageOpen（Codex 审查 #683） */
+export const partyOpen = (r: Pick<RoomCard, 'spaceId' | 'kind' | 'businessType' | 'usage' | 'usageOpen'> & { wormhole?: unknown }) => isPartyHost(r) && (!!r.usage || r.usageOpen);
+/** 轰趴房还没开单计时的那一句（与服务端 PARTY_NOT_OPEN 同一句） */
+export const partyNotOpen = (r: Pick<RoomCard, 'code' | 'name'>) => partyNotOpenText(roomName(r));
+/** 轰趴房上照旧不用的康美键：换房（只在技师房之间换，服务端 MOVE_NOT_SERVICE）、补单（服务端拒绝，到发卡台补录） */
+const PARTY_OFF_KEYS: ReadonlySet<string> = new Set(['F7', 'bd']);
+/** 这间不安排技师、这个键是康美养生那一套（客房另有 hotelBlocks）；轰趴房只不列换房、补单 */
+export const noHostBlocks = (r: RoomCard, key: string) => r.kind !== 'hotel' && TECH_ONLY_KEYS.has(key) && (isPartyHost(r) ? PARTY_OFF_KEYS.has(key) : !isServiceRoom(r));
+/** 不安排技师的那一句；轰趴房说的是它不换房、不补单 */
+export const noHostText = (r: RoomCard) =>
+  isPartyHost(r) ? `${roomName(r)}是轰趴房：开单计时以后能给房里的客人安排康美项目，不换房、不补单（补单在发卡台）` : notHostText(roomName(r), r.businessType, !!r.wormhole);
+/**
+ * 跟台位一样开（店主 2026-12-16「虫洞和电竞房开台的流程还是跟台位那边的流程是一样的操作」）：
+ * 虫洞位，与休闲娱乐里开单计时的电竞房（业态带「电竞」，RF110 店主 12-16 定）。刷手牌（或选中回车）→ 开哪一间 → 开上；再刷同一张手牌问结束。
+ * 不安排康美项目；电竞房照使用单计时收费，虫洞照后台的虫洞费一次收（FT-18）。娱乐室、棋牌房这类照旧开单计时（问人数、备注）
+ */
+export const isEsportsType = (businessType: string): boolean => /电竞/.test(businessType) && !isPartyHostType(businessType);
+export const opensLikeTable = (r: Pick<RoomCard, 'spaceId' | 'kind' | 'businessType' | 'department'> & { wormhole?: unknown }) =>
+  r.spaceId !== null && (!!r.wormhole || (r.kind === 'party' && r.department === 'leisure' && isEsportsType(r.businessType)));
+/** 这间空着、能开（空闲或已预订；待清、待查、维修的先收拾，与房态卡片开单一样拦） */
+export const openable = (r: Pick<RoomCard, 'status'>) => r.status === 'free' || r.status === 'booked';
+/** 这张手牌在这一页开着的那一间（使用单的开单手牌、虫洞位上的客人）；没有为 null */
+export const tagOpenAt = <R extends Pick<RoomCard, 'usage' | 'wormhole'>>(rooms: readonly R[], tag: string): R | null =>
+  rooms.find((r) => r.usage?.tagCode === tag || r.wormhole?.stay?.tagCode === tag) ?? null;
 /**
  * 休息大厅分区（第几排）那一行数的床位（店主 2026-12-11「只显示在康美养生里的休息大厅模块」，docs/CRM_ROOM_FLOW.md 第 31 节）：
  * 只在选了一个房型页签（allTabs = 「全部」页签时没有）、里面有休息大厅床位时有；没有床位的页签不出分区那一行、不按分区筛
@@ -403,3 +431,32 @@ export function createDigitHold(ms = DIGIT_HOLD_MS) {
     pending: () => run !== null,
   };
 }
+
+/** 这间房的状态用不上这个键时，说一句能用哪几个（房间页的 F 键、命令按了不管用时） */
+export const stateHintOf = (r: RoomCard): string =>
+  r.kind === 'hotel'
+    ? r.status === 'in_use'
+      ? '退房按 F6，点单输 dd'
+      : HOTEL_KEYS_HINT
+    : (r.status === 'free' || r.status === 'booked') && !isServiceRoom(r)
+      ? // 店主 2026-12-15 需求 3：虫洞位、电竞机位、娱乐室不安排技师，不写康美养生那一套；2026-12-16 第 59 节：虫洞、电竞房跟台位一样开，轰趴房先开房
+        `${opensLikeTable(r) ? '刷手牌或回车开台，' : isPartyHost(r) ? '回车开房（登记开房的手牌），开了再给客人安排康美项目，' : r.kind === 'party' ? '回车开单计时，' : '不安排技师；'}F10 标待清，F11 维修`
+      : r.status === 'free' || r.status === 'booked'
+        ? `刷手牌安排项目，F8 ${r.kind === 'hall' ? '安排休息' : '指定这间'}，F10 标待清，F11 维修`
+        : r.status === 'dirty'
+          ? '回车清洁完成，F11 报修'
+          : r.status === 'inspect'
+            ? '回车查房完成，F10 标回待清，F11 报修'
+            : r.status === 'maintenance'
+              ? '回车恢复使用，F11 改维修信息'
+              : !isServiceRoom(r)
+                ? r.wormhole?.stay
+                  ? '再刷这张手牌、回车或按 F6 离开'
+                  : r.usage && opensLikeTable(r)
+                    ? '再刷开台的手牌、回车或按 F6 结束；开错了输 cf 撤单'
+                    : partyOpen(r)
+                      ? 'F8 或刷客人的手牌安排康美项目，dd 点单，F6 结束计费，开错了输 cf 撤单'
+                      : r.usage
+                        ? '结束计费按 F6，开错了输 cf 撤单'
+                        : '有客人在用'
+                : '回车打开客人的操作；钟都做完了按 F10 马上转待清';

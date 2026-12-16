@@ -25,6 +25,7 @@ import {
   ROOM_COUNT_KEY,
   ROOM_EVENT_LABELS,
   isLobbyBusinessType,
+  isPartyHostType,
   isRoomStatusOnly,
   lobbyRowName,
   lobbyRowOf,
@@ -96,6 +97,7 @@ import { loadUsageRules, usageBoard } from './usages';
 import { lockCategories } from './table-types';
 import { loadFeePlans, saveFeePlan, saveFeePlans } from './room-fee-plans';
 import { feeEventText, registerRoomFeeRoutes, roomFeeCards } from './room-fee-board';
+import { orderOnlyCard, statusOnlyCard } from './room-center-cards';
 import { hotelRoomHomes, loadHotelLink } from './room-hotel-link';
 import { hotelCategoryOf } from '@shared/room-hotel-link';
 import { feeConvertPreview } from './room-fee-convert';
@@ -526,74 +528,6 @@ const latest = (list: (string | null)[]) => list.filter((x): x is string => x !=
 /** 看房态中心全部内容要其中一样（客房、打扫、钟房、收银）；只有水吧 / 果吧下单权限的只看精简的卡片 */
 const ROOM_CENTER_READ = ['room.operate', 'room.housekeep', 'technician.dispatch', 'frontdesk.checkout'] as const;
 
-/**
- * 只为点单来看房态的（回测整改 P07，Codex 安全审查 e1c3203）：只留挑房间要的——是哪间、什么状态、这次在用点了几单；
- * 不给客人、手牌与来访、技师与钟、金额、客房的房价与押金、预约、维修与打扫的说明
- */
-function orderOnlyCard(r: RoomCard): RoomCard {
-  return {
-    ...r,
-    version: 0,
-    guests: [],
-    usage: null,
-    usagePriced: false,
-    hotel: null,
-    maintenance: null,
-    dirtySince: null,
-    dirtyNote: '',
-    dirtyOvernight: false,
-    booking: null,
-    merged: [],
-    guestText: null,
-    techText: null,
-    since: null,
-    amount: null,
-    phase: null,
-    plannedEnd: null,
-    wormhole: r.wormhole ? { stay: null } : null,
-    fee: null,
-  };
-}
-
-/**
- * 康美部的账户（福田店 FT-13）：只留房态与客人的手牌号——没有项目、技师、钟、金额、客人姓名、出单员、备注、预约、维修与打扫的说明；
- * 房内点单的单数与金额照给（店主 2026-11-26 定：康美部能看到）；能给房里的客人挂零售、杂项（店主 2026-11-27），结账照旧在前厅收银台
- */
-function statusOnlyCard(r: RoomCard): RoomCard {
-  const tags = [...r.guests.map((g) => g.tagCode), ...(r.usage ? [r.usage.tagCode] : []), ...(r.hotel?.stay ? [r.hotel.stay.tagCode] : [])];
-  return {
-    ...orderOnlyCard(r),
-    status: r.status,
-    guests: r.guests.map((g) => ({
-      registrationId: null,
-      // 来访编号照给（8.1.57，店主 2026-11-27）：康美部能给房里的客人挂零售、杂项（照旧到前厅收银台统一结账），挂的时候要指明是哪位客人
-      visitId: g.visitId,
-      tagCode: g.tagCode,
-      guest: `手牌 ${g.tagCode}`,
-      memberGradeLabel: null,
-      sellerNo: '',
-      sellerName: '',
-      note: '',
-      overnight: false,
-      overnightPhotos: [],
-      kind: 'normal',
-      since: '',
-      sessions: [],
-      amount: 0,
-      billAmount: 0,
-      pending: null,
-      queued: [],
-      vip: false,
-      vipLevel: 0,
-      credits: [],
-    })),
-    guestText: tags.length ? tags.map((t) => `手牌 ${t}`).join('、') : r.wormhole?.stay ? `手牌 ${r.wormhole.stay.tagCode}` : null,
-    // 房内点单的单数与金额照给（店主 2026-11-26：康美部能看到）
-    orders: r.orders,
-    wormhole: r.wormhole ? { stay: r.wormhole.stay ? { ...r.wormhole.stay, fee: 0 } : null } : null,
-  };
-}
-
 const seesGuests = (actor: Actor) => can(actor, 'technician.dispatch') || can(actor, 'frontdesk.read') || can(actor, 'room.operate');
 
 export async function roomCenterBoard(deps: Deps, actor: Actor): Promise<RoomCenterBoard> {
@@ -760,6 +694,7 @@ export async function roomCenterBoard(deps: Deps, actor: Actor): Promise<RoomCen
       version: f.state?.version ?? 0,
       guests,
       usage,
+      usageOpen: f.usageOpen,
       usagePriced: usageOf.get(id)?.priced ?? false,
       hotel: null,
       maintenance: f.state?.maintenance
@@ -786,7 +721,8 @@ export async function roomCenterBoard(deps: Deps, actor: Actor): Promise<RoomCen
           }
         : null,
       merged: (groupOf.get(id) ?? []).map((m) => ({ spaceId: m, code: facts.get(m)!.space.code })),
-      guestText: guests.length ? guests.map((g) => g.guest).join('、') : usage ? `手牌 ${usage.tagCode} · ${usage.guests} 人` : stay ? `手牌 ${stay.tagCode}` : null,
+      // 轰趴房（店主 2026-12-16）开着使用单、里面又有客人在做康美项目的：客人、时长、金额照使用单写，技师照常写在下一行
+      guestText: usage ? `手牌 ${usage.tagCode} · ${usage.guests} 人` : guests.length ? guests.map((g) => g.guest).join('、') : stay ? `手牌 ${stay.tagCode}` : null,
       hallZone: (() => {
         const row = kind === 'hall' ? rowOf(sp.businessType, sp.code) : null;
         return row ? { id: row, name: lobbyRowName(row) } : null;
@@ -796,8 +732,8 @@ export async function roomCenterBoard(deps: Deps, actor: Actor): Promise<RoomCen
         : null,
       techText: techs.length ? techs.join('、') : awaiting.length ? '待排钟' : null,
       // 待排钟的从开房起算（候排等了多久）
-      since: guests.length ? (earliest(all.map((s) => s.startedAt)) ?? (phase === 'await' ? earliest(awaiting.map((g) => g.since)) : null)) : (usage?.openedAt ?? null),
-      amount: guests.length ? guests.reduce((n, g) => n + g.amount, 0) : null,
+      since: usage ? usage.openedAt : guests.length ? (earliest(all.map((s) => s.startedAt)) ?? (phase === 'await' ? earliest(awaiting.map((g) => g.since)) : null)) : null,
+      amount: !usage && guests.length ? guests.reduce((n, g) => n + g.amount, 0) : null,
       phase,
       plannedEnd: latest(all.map((s) => s.plannedEnd)),
       autoDirtyAt: fees.billing(id) ? null : autoDirtyDue(lastEnd, rules.autoDirtyMinutes, { from: f.state?.autoDirtyFrom ?? null, at: f.state?.autoDirtyAt ?? null }),
@@ -835,6 +771,7 @@ export async function roomCenterBoard(deps: Deps, actor: Actor): Promise<RoomCen
       version: 0,
       guests: [],
       usage: null,
+      usageOpen: false,
       usagePriced: false,
       hotel: showGuests ? r : r.stay ? { ...r, stay: { ...r.stay, memberName: null, guestLabel: '', memberId: null } } : r,
       maintenance: null,
@@ -1213,8 +1150,8 @@ export async function lookupGuest(deps: Deps, raw: unknown): Promise<RoomGuestLo
   const [found] = await db<{ code: string; displayName: string; businessType: string; finished: boolean }[]>`
     SELECT sp.code, sp.display_name, sp.business_type, ${finishedLobbyRegSql(db)} AS finished
     FROM room_registrations r JOIN spaces sp ON sp.id = r.space_id WHERE r.visit_id = ${v.id} AND r.status = 'open'`;
-  // 休息大厅的床位上钟都下了的（FT-12）不算还登记着：再登记时那张自动收尾
-  const reg = found && !(isLobbyBusinessType(found.businessType) && found.finished) ? found : undefined;
+  // 休息大厅的床位、轰趴房（店主 2026-12-16）上钟都下了的（FT-12）不算还登记着：再登记时那张自动收尾
+  const reg = found && !((isLobbyBusinessType(found.businessType) || isPartyHostType(found.businessType)) && found.finished) ? found : undefined;
   const profile = await guestProfile(db, Number(v.id), v.zone, v.memberId === null ? null : Number(v.memberId));
   return {
     visitId: Number(v.id),

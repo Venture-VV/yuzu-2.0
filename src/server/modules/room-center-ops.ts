@@ -28,7 +28,10 @@ import {
   asksOvernight,
   hostsTechnicians,
   isLobbyBusinessType,
+  isPartyHostType,
   notHostText,
+  partyHostsItems,
+  partyNotOpenText,
   roomKindOf,
   type RoomActionResult,
   type RoomCheckoutPreview,
@@ -261,7 +264,8 @@ export const finishedLobbyRegSql = (db: Db | Tx) => db`
 
 /**
  * 这位客人已经登记在别的房间：一位客人同时只登记在一间房。
- * 休息大厅的床位上钟都下了的（FT-12）不算占着：在这里把那张登记单按退房收尾（锁那一行；不动那张床位的房态行），再登记新的
+ * 休息大厅的床位上钟都下了的（FT-12）不算占着：在这里把那张登记单按退房收尾（锁那一行；不动那张床位的房态行），再登记新的。
+ * 轰趴房里钟都下了的同样（店主 2026-12-16，第 59 节）：整间由使用单占着，登记只管派技师
  */
 export async function assertNotRegistered(tx: Tx, visitId: number, tagCode: string, actorId: number, at: Date) {
   const [r] = await tx<{ id: number; code: string; displayName: string; businessType: string; finished: boolean; billAmount: number }[]>`
@@ -269,7 +273,7 @@ export async function assertNotRegistered(tx: Tx, visitId: number, tagCode: stri
     FROM room_registrations r JOIN spaces sp ON sp.id = r.space_id JOIN visits v ON v.id = r.visit_id JOIN bills b ON b.id = v.bill_id
     WHERE r.visit_id = ${visitId} AND r.status = 'open' FOR UPDATE OF r`;
   if (!r) return;
-  if (isLobbyBusinessType(r.businessType) && r.finished) {
+  if ((isLobbyBusinessType(r.businessType) || isPartyHostType(r.businessType)) && r.finished) {
     await tx`
       UPDATE room_registrations SET status = 'closed', closed_at = greatest(opened_at, ${at}), closed_by = ${actorId}, close_kind = 'checkout', unpaid_cents = ${Number(r.billAmount)}
       WHERE id = ${r.id}`;
@@ -307,6 +311,8 @@ export interface RegisterPlan {
   seller: RoomSellerLookup;
   visitId: number;
   startedAt: Date | null;
+  /** 进的是有人的房间：同房加人，或开着的轰趴房（店主 2026-12-16）——钟房同时派进来的别的客人不算撞房 */
+  together: boolean;
 }
 
 /**
@@ -322,13 +328,17 @@ export async function prepareRegister(
   const { spaceId, input, opened, at, ctx } = a;
   const x = roomOf(opened, spaceId);
   const rules = await loadRoomCenterRules(tx);
+  const wormhole = isWormholeType(rules, x.room.space.businessType);
+  // 店主 2026-12-16（docs/CRM_ROOM_FLOW.md 第 59 节）：轰趴房开单计时以后，能给房里的客人登记康美项目；房间由使用单占着，登记按同房加人进
+  const party = partyHostsItems(x.kind, x.room.space.businessType, wormhole);
   // 休息大厅的床位（福田店 FT-16）也能登记：开单选床位、技师、项目，下钟即空（FT-12）；虫洞位、电竞机位、娱乐室不行（店主 2026-12-15 需求 3）
-  if (!hostsTechnicians(x.kind, x.room.space.businessType, isWormholeType(rules, x.room.space.businessType))) {
-    throw unprocessable('ROOM_NOT_SERVICE', x.kind === 'hotel' ? HOTEL_ELSEWHERE : notHostText(x.label, x.room.space.businessType, isWormholeType(rules, x.room.space.businessType)));
+  if (!party && !hostsTechnicians(x.kind, x.room.space.businessType, wormhole)) {
+    throw unprocessable('ROOM_NOT_SERVICE', x.kind === 'hotel' ? HOTEL_ELSEWHERE : notHostText(x.label, x.room.space.businessType, wormhole));
   }
+  if (party && !x.room.usageOpen) throw conflict('PARTY_NOT_OPEN', partyNotOpenText(x.label));
   if (input.join && isLobbyBusinessType(x.room.space.businessType)) throw unprocessable('LOBBY_NO_JOIN', `${x.label} 是休息大厅，不能同房加人：请另选一个位置登记`);
   if (input.overnight && !asksOvernight(x.kind, x.room.space.businessType)) throw unprocessable('OVERNIGHT_NOT_HERE', `${x.label} 不登记过夜（只有按摩房、足浴房、SPA 房问）`);
-  assertOpenable(x, input.join, deps.config.timezone);
+  assertOpenable(x, input.join || party, deps.config.timezone);
   // 8.2.37 5.2：技师到房核对手牌开着时，计时从核对通过那一刻起——登记只能「稍后上钟」（技师到房核对后开始）
   if (rules.tagCheck && input.start !== 'later') {
     throw unprocessable('TAG_CHECK_REQUIRED', '技师到房与客人核对手牌后才开始计时：开始时间请选「稍后上钟」（后台「房态中心规则」里可以关掉到房核对）');
@@ -341,15 +351,17 @@ export async function prepareRegister(
     throw unprocessable('CATALOG_FIXED_DURATION', `「${picked.name}」的时长由价目表带出（${picked.durationMinutes} 分钟），不能自选钟数`);
   }
   // CRM 房态 P02 需求 6：这一单的时段（现在起项目时长 × 钟数）和这间房今天的预约重叠的拒绝；项目没写时长的照派钟按钟房规则的默认分钟数
+  // 轰趴房已经开着（使用单占着），预约冲突是开单那时的事，这里不再按这一钟核对
   const perClock = picked?.durationMinutes ?? (await loadClockroomRules(tx)).defaultMinutes;
-  await assertNoBookingClash(tx, x, at, perClock * input.quantity, deps.config.timezone);
+  if (!party) await assertNoBookingClash(tx, x, at, perClock * input.quantity, deps.config.timezone);
   const [guest] = await tx<{ id: number; checkedInAt: string }[]>`
     SELECT v.id, v.checked_in_at FROM visits v JOIN hand_tags t ON t.id = v.tag_id
     WHERE t.code = ${input.tagCode} AND v.status = 'open' AND t.store_id = ${currentStoreId()}`;
   if (!guest) throw conflict('TAG_NOT_IN_STORE', `手牌 ${input.tagCode} 没有在店客人，请核对牌号；客人要先在发卡台接待、领手牌`);
   const visitId = Number(guest.id);
   await assertNotRegistered(tx, visitId, input.tagCode, ctx.actor.id, at);
-  assertRoomCapacity(x, [...(a.batchBefore ?? []), visitId], rules);
+  // 轰趴房这类开房计时房的人位只提醒不拦（店主 2026-12-15 FJ34），给房里的客人安排项目也不按核定人数拦
+  if (!party) assertRoomCapacity(x, [...(a.batchBefore ?? []), visitId], rules);
   // 1206-05：项目的可用房型、房间；房间留给了排队的别人不能用；登记进留给自己的房间（或排队时要做的项目）这一位的排队结束
   await claimRoomForItem(tx, {
     spaceId,
@@ -370,7 +382,7 @@ export async function prepareRegister(
     }
     if (startedAt.getTime() < new Date(guest.checkedInAt).getTime()) throw unprocessable('START_BEFORE_CHECKIN', '开始时间比这位客人入场还早，请核对');
   }
-  return { input, spaceId, x, rules, seller, visitId, startedAt };
+  return { input, spaceId, x, rules, seller, visitId, startedAt, together: input.join || party };
 }
 
 /**
@@ -396,7 +408,7 @@ const registerFlags = (vip: { level: number } | null, autoRoom?: boolean) => ({
  * 补记开始时间，写登记单、房间事件与审计。返回来访 id
  */
 export async function finishRegister(tx: Tx, deps: Deps, plan: RegisterPlan, a: { key: string; requestHash: string; at: Date; today: string; ctx: OpContext }): Promise<number> {
-  const { input, spaceId, x, rules, seller, visitId, startedAt } = plan;
+  const { input, spaceId, x, rules, seller, visitId, startedAt, together } = plan;
   const { key, requestHash, at, today, ctx } = a;
   const posted = await postChargesTx(
     tx,
@@ -422,7 +434,7 @@ export async function finishRegister(tx: Tx, deps: Deps, plan: RegisterPlan, a: 
   // CRM 房态 P02 需求 9：点钟只派给当班、空闲的技师（括单不拦）
   if (input.callType === 'designated' && !input.bracket && rules.designatedIdleOnly) await assertDesignatedIdle(tx, { technicianId: Number(s.technicianId), sessionId, today });
   // 这时技师队列锁在手里（派钟时拿的）：钟房同时把别的客人派进了这间房的，这里看得到
-  if (!input.join) {
+  if (!together) {
     const [other] = await tx<{ tagCode: string }[]>`
       SELECT h.code AS tag_code FROM technician_sessions o JOIN visits v ON v.id = o.visit_id JOIN hand_tags h ON h.id = v.tag_id
       WHERE o.space_id = ${spaceId} AND o.status IN ('waiting', 'serving') AND v.status = 'open' AND o.visit_id <> ${visitId} LIMIT 1`;

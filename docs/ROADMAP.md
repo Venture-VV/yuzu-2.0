@@ -556,7 +556,7 @@
 - **技师需求同步（2026-12-15《技师需求开发》，主线与员工小程序线两步合入）**：迁移号 `686`–`687`（已放回的空号段，在 Issue #384 占号登记）：
   - `686`（`686_tech_sync_extend_dispatch.sql`）：账单明细 `bill_lines` 加单双钟加钟方式 `clock_extend_mode`（`single` / `double`）与计划时长 `planned_minutes`（1–1440 分钟）并更新 `yuzu_bill_line_guard()`；钟单 `technician_sessions` 加手机端派单接钟与超时追踪列（`mobile_dispatch_status`、`mobile_accept_deadline`、`mobile_accepted_at`、`mobile_accepted_by`、`mobile_start_deadline`、`mobile_start_overdue_at`、`mobile_expired_at`）及扫检部分索引；约束先 `NOT VALID`。回滚 `docs/rollback/686_tech_sync_extend_dispatch.down.sql`。
   - `687`（`687_tech_sync_extend_dispatch_validate.sql`，`yuzu:no-transaction`）：`VALIDATE CONSTRAINT` 全部新约束。回滚 `docs/rollback/687_tech_sync_extend_dispatch_validate.down.sql`。
-- **房间开房计费与后台归一（店主 2026-12-15，主线会话，设计见 `docs/ROOM_BILLING_1215.md`，决定 FJ1–FJ51）**：后台「客房」改名「房间」集中所有房间配置，空间台账只留楼层与区域、底图、实时位置；房价只挂在房型的收费方案上；开房登记手牌、开始 / 暂不计费、起开、满额转套餐、项目安排的房默认不计费。分四批：① 后台搬家 ② 收费方案与价格总览（这两批不动钱）③ 开房与计费（资金版本独立验收，门店开关「新房费计价」默认关）④ 清理。客房大小房间（FJ28）、餐饮包房（FJ29）待店主与业务确认。迁移号开工时在 Issue #384 占号后补在这里。
+- **房间开房计费与后台归一（店主 2026-12-15，主线会话，设计见 `docs/ROOM_BILLING_1215.md`，决定 FJ1–FJ52）**：后台「客房」改名「房间」集中所有房间配置，空间台账只留楼层与区域、底图、实时位置；房价只挂在房型的收费方案上；开房登记手牌、开始 / 暂不计费、起开、满额转套餐、项目安排的房默认不计费。分四批：① 后台搬家 ② 收费方案与价格总览（这两批不动钱）③ 开房与计费（资金版本独立验收，门店开关「新房费计价」默认关）④ 清理。客房大小房间（FJ28）、餐饮包房（FJ29）待店主与业务确认。迁移号开工时在 Issue #384 占号后补在这里。
   - `688`（`688_room_category_fee_plans.sql`，第 2 批，2026-12-15 在 #384 占号）：新表房型收费方案 `room_category_fee_plans`（每个房型一行：不收 / 按小时可满额转套餐 / 只卖套餐 / 过夜加钟点，金额整数分，带版本号；按店分），外键与 CHECK 先 `NOT VALID`；只加表，计费仍走旧的。回滚 `docs/rollback/688_room_category_fee_plans.down.sql`（设过方案的中止）。
   - `689`（`689_room_category_fee_plans_validate.sql`，`yuzu:no-transaction`）：`VALIDATE CONSTRAINT` 全部新约束。回滚 `docs/rollback/689_room_category_fee_plans_validate.down.sql`。
   - `690`（`690_room_category_wormhole.sql`，第 2 批 2d，2026-12-15 在 #384 占号）：房型种类 `room_categories.source` 的 CHECK 读出原表达式再追加 `wormhole`（虫洞，FJ3、FJ21），新约束先 `NOT VALID`；不改数据。回滚 `docs/rollback/690_room_category_wormhole.down.sql`（有虫洞房型的中止）。
@@ -697,6 +697,7 @@
 
 ## 更新记录
 
+- 2026-12-16：**休闲娱乐只有轰趴房安排康美项目、轰趴房先开房、虫洞与电竞房照台位开台**（店主：「关于休闲娱乐板块只允许轰趴房可以安排康美养生的项目，虫洞和电竞房开台的流程还是跟台位那边的流程是一样的操作」「轰趴房的开单流程，首先应该是先开房……项目安排和点餐流程都遵循原部门康美和餐饮的操作流程」，`docs/CRM_ROOM_FLOW.md` 第 59 节，`docs/PENDING_DECISIONS.md` RF105–RF110）：开着的轰趴房能给房里的客人登记康美项目（没开房拒绝 `PARTY_NOT_OPEN`，不按核定人数拦，下钟不占房，房费只按使用单收），点餐挂开房的手牌；休闲娱乐「房间」页刷手牌照台位开、结束电竞房与虫洞。无迁移。
 - 2026-12-16：**发卡台一次发牌不限 12 张**（店主：「发卡台 一次只能发12张手牌的限制要取消」，前端线 FD-5，`docs/FRONTLINE_FRONTDESK_API.md` 第 1 项，`docs/PENDING_DECISIONS.md` FQ1–FQ3）：接待发牌接口一次最多从 12 位放到 500 位（= 团队人数上限），请求体上限跟着放大；发卡台散客一单、「团队」页签一批都一次提交，要么全发要么全不发，发出去同一组。当场授权一次 12 张照旧。不加迁移。
 - 2026-12-16：**项目安排电脑的底栏改回 #601**（店主看了 v8.5.5：「下面这里不用改我的啊，现在下面这里不好看」，`docs/CRM_ROOM_FLOW.md` 第 58 节，RF104）：电脑只有中间一列一位，标题、开始时间与常驻底栏照 #601，与 iPad 一样。
 - 2026-12-16：**康美部在康美养生就地开房、项目安排电脑一列一位**（店主在演示服看了 #616：「我在房间那里输入手牌号这后就跳转的到项目安排那里去了。之前我们本来我就可以在房间单独开房的，这个项目安排板块只是为了我们方便一次性安排多位客人」「项目安排这个PC端应该还是延用之前一列一列的排版，这种排版是只针对iPad做的调整」，`docs/CRM_ROOM_FLOW.md` 第 58 节，`docs/PENDING_DECISIONS.md` RF102–RF104）：康美部敲手牌、刷手牌或点空房「开房」就在康美养生开这一单，派钟照项目安排一位出；项目安排电脑上恢复一列一位，卡片排法只给 iPad。

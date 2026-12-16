@@ -52,7 +52,7 @@ import { diningMenu } from './dining';
 import type { DiningMenu } from '@shared/dining';
 import { PostInput, postChargesTx } from './frontdesk/bills';
 import { hashRequest, runIdempotent } from './frontdesk/common';
-import { currentGuestOfSpace } from './room-state';
+import { currentGuestOfSpace, isPartySpace, leftPartyRegSql } from './room-state';
 
 type RoomRef = { spaceId: number } | { roomId: number };
 
@@ -125,7 +125,7 @@ async function switchesOf(db: Db, ref: RoomRef): Promise<OrderSwitch[]> {
   return effectiveOrderSwitches(c?.orderOutlets ?? null, null, ROOM_BUSINESS_TYPE);
 }
 
-/** 这间房现在的客人（点单挂在他的手牌上）：空间按 currentGuestOfSpace（先登记的、最早的钟、开着的使用单）；客房取在住的那一张入住单；没人为 null */
+/** 这间房现在的客人（点单挂在他的手牌上）：空间按 currentGuestOfSpace（开着的使用单、先登记的、最早的钟）；客房取在住的那一张入住单；没人为 null */
 async function guestOf(db: Db, ref: RoomRef): Promise<{ visitId: number; tagCode: string } | null> {
   if ('spaceId' in ref) {
     const [st] = await db<{ maintenance: boolean }[]>`SELECT maintenance FROM space_room_states WHERE space_id = ${ref.spaceId}`;
@@ -139,13 +139,14 @@ async function guestOf(db: Db, ref: RoomRef): Promise<{ visitId: number; tagCode
   return stay ? { visitId: Number(stay.visitId), tagCode: stay.tagCode } : null;
 }
 
-/** 这间房里现在的几位客人（卡片上的单数与金额只算他们的）：空间是登记、钟、使用单上的全部在店来访；客房是在住的入住单 */
+/** 这间房里现在的几位客人（卡片上的单数与金额只算他们的）：空间是登记、钟、使用单上的全部在店来访（轰趴房里钟都下了的登记不算，leftPartyRegSql）；客房是在住的入住单 */
 async function currentVisitIds(db: Db, ref: RoomRef): Promise<number[]> {
+  const party = 'spaceId' in ref && (await isPartySpace(db, ref.spaceId));
   const rows =
     'spaceId' in ref
       ? await db<{ visitId: number }[]>`
           SELECT g.visit_id FROM (
-            SELECT visit_id FROM room_registrations WHERE space_id = ${ref.spaceId} AND status = 'open'
+            SELECT r.visit_id FROM room_registrations r WHERE r.space_id = ${ref.spaceId} AND r.status = 'open' ${party ? db`AND NOT ${leftPartyRegSql(db)}` : db``}
             UNION SELECT visit_id FROM technician_sessions WHERE space_id = ${ref.spaceId} AND status IN ('waiting', 'serving')
             UNION SELECT visit_id FROM space_usages WHERE space_id = ${ref.spaceId} AND status = 'open'
           ) g JOIN visits v ON v.id = g.visit_id WHERE v.status = 'open'`

@@ -4,7 +4,7 @@
 //   · 算不了的写原因：没定价、没选档、换房前后收费方式不一样。
 
 import { describe, expect, it } from 'vitest';
-import { billedHours, feeChoicesOf, feeQuoteText, roomFeeQuote, type FeeChoice, type FeeQuote, type FeeSegment } from '../src/shared/room-fee-calc';
+import { billedHours, feeChoicesOf, feeQuoteText, feeRoundText, roomFeeQuote, type FeeChoice, type FeeQuote, type FeeSegment } from '../src/shared/room-fee-calc';
 import { tryFee } from '../src/client/features/admin/roomFeePlanDraft';
 import { defaultFeePlan, type RoomFeePlan } from '../src/shared/room-fees';
 
@@ -63,10 +63,13 @@ describe('第 4.5 节的算例', () => {
     expect(yuan(q)).toBe(699);
     expect(feeQuoteText(q)).toBe('12 小时套餐 ¥699');
     expect(q.untilMs).toBe(at(12));
+    expect(feeRoundText(q)).toBe('12 小时套餐');
+    expect(feeRoundText(quote(one(footTwo), at(3, 5)))).toBeNull();
     const q2 = quote(one(footTwo), at(12, 30));
     expect(yuan(q2)).toBe(787);
     expect(feeQuoteText(q2)).toBe('12 小时套餐 ¥699 + 1 小时 ¥88 = ¥787');
     expect(q2.untilMs).toBeNull();
+    expect(feeRoundText(q2)).toBeNull();
     const q3 = quote(one(footTwo), at(24));
     expect(yuan(q3)).toBe(1398);
     expect(feeQuoteText(q3)).toBe('12 小时套餐 ¥699 × 2 = ¥1,398');
@@ -89,6 +92,7 @@ describe('第 4.5 节的算例', () => {
     expect(yuan(q)).toBe(1599);
     expect(feeQuoteText(q)).toBe('12 小时档 ¥1,599');
     expect(q.untilMs).toBe(at(12));
+    expect(feeRoundText(q)).toBe('12 小时档');
     const q2 = quote(one(party70, 'H203'), at(13), { kind: 'package', hours: 6 });
     expect(yuan(q2)).toBe(2598);
     expect(feeQuoteText(q2)).toBe('12 小时档 ¥1,599 + 6 小时档 ¥999 = ¥2,598');
@@ -98,6 +102,7 @@ describe('第 4.5 节的算例', () => {
   it('客房小房间钟点：3 小时 20 分超过 3 小时 + 15 分钟，转过夜 ¥599', () => {
     const clock = { kind: 'clock', hours: 3 } as const;
     expect(feeQuoteText(quote(one(smallRoom, 'R01'), at(3, 15), clock))).toBe('钟点 3 小时 ¥399');
+    expect(feeRoundText(quote(one(smallRoom, 'R01'), at(3, 15), clock))).toBe('钟点 3 小时');
     const q = quote(one(smallRoom, 'R01'), at(3, 20), clock);
     expect(yuan(q)).toBe(599);
     expect(q.overnight).toBe(true);
