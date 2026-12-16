@@ -6,7 +6,7 @@
 //   没有返回工作台、退出登录（平板在客人手上，那两样只在选桌页）；用餐中的自助桌点了先问「继续点餐 / 清台」，还有没上的菜清不了。
 // 只在「门店电脑」这一组跑，另开小米平板 6S Pro 12.4 大小的窗口（1355 × 903）；菜单、桌、下单都是拦在浏览器里的合成数据（不进库）。
 // 只要 seed-demo 的店主 linlan（密码 yuzu2026）。可重复执行。
-import { expect, test } from '@playwright/test';
+import { expect, test, type Locator } from '@playwright/test';
 import type { EmenuDishView, EmenuLayout, EmenuMenu, EmenuOrderBody } from '../src/shared/emenu';
 import type { TabletMenus, TabletTables } from '../src/shared/emenu-menus';
 import { passPortal } from './portal';
@@ -197,6 +197,27 @@ test('平板开台：解锁、选菜单、选桌、交给客人、下单带着�
         .forEach((k) => localStorage.removeItem(k)),
     );
     await page.goto('/emenu');
+    /** 按住的键里进度条现在的宽（像素） */
+    const fillWidth = (btn: Locator) =>
+      btn.evaluate((el) =>
+        Math.max(
+          0,
+          ...Array.from(el.querySelectorAll('span'))
+            .filter((sp) => sp.style.width.endsWith('%'))
+            .map((sp) => sp.getBoundingClientRect().width),
+        ),
+      );
+    /** 按住确认框里的「清台」走满（MU42），清了或被拒、确认框收起再松手 */
+    const holdClear = async () => {
+      const ok = page.getByTestId('emenu-desk-clear-ok');
+      await ok.hover();
+      await page.mouse.down();
+      await expect(ok).toHaveAttribute('data-holding', '');
+      // 键上的进度条跟着走（每帧改宽度的那条带着过渡时一直停在 0）
+      await expect.poll(() => fillWidth(ok)).toBeGreaterThan(10);
+      await expect(ok).toHaveCount(0, { timeout: 10_000 });
+      await page.mouse.up();
+    };
     const unlock = async () => {
       await page.getByTestId('emenu-desk-pin').fill(PIN);
       await page.getByTestId('emenu-desk-unlock').click();
@@ -353,7 +374,13 @@ test('平板开台：解锁、选菜单、选桌、交给客人、下单带着�
     await expect(page.getByTestId('emenu-desk-clear-mode')).toHaveAttribute('aria-pressed', 'false');
     await page.getByTestId('emenu-desk-table-A3').click();
     await expect(page.getByRole('dialog')).toContainText('客人已经结账离店');
-    await page.getByTestId('emenu-desk-clear-ok').click();
+    // 清台怕误触（MU42）：确认框里点一下（连点两下）不清，只提示要按住；按住约 1.5 秒才清
+    const ok = page.getByTestId('emenu-desk-clear-ok');
+    await expect(ok).toHaveText('按住清台');
+    await ok.dblclick();
+    await expect(page.getByTestId('emenu-desk-clear-hint')).toContainText('要按住');
+    expect(clears).toHaveLength(0);
+    await holdClear();
     await expect.poll(() => clears.length).toBe(1);
     // 清的是确认时看到的那次开台（#634 审查 P1）
     expect(clears[0]).toMatchObject({ pin: PIN, sessionId: 55 });
@@ -407,7 +434,7 @@ test('平板开台：解锁、选菜单、选桌、交给客人、下单带着�
     await page.getByTestId('emenu-desk-act-clear').click();
     await expect(page.getByRole('dialog')).toContainText('清台：桌 A5');
     await expect(page.getByRole('dialog')).toContainText('自助桌');
-    await page.getByTestId('emenu-desk-clear-ok').click();
+    await holdClear();
     await expect.poll(() => buffetClears.length).toBe(1);
     expect(buffetClears[0]).toMatchObject({ pin: PIN, sessionId: 77 });
     await expect(page.getByTestId('emenu-desk-error')).toContainText('还有 1 道菜没上');

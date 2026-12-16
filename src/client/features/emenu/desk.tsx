@@ -5,6 +5,7 @@
 //   清台（店主 2026-12-15）：平板手牌开的桌点了先问「继续点餐 / 改人数 / 换手牌 / 清台」；客人结账离店、待清台的直接点就问清台；
 //   顶上「清台」按钮照旧（点了再点桌）。用餐中的自助桌（平板或收银开的）点了先问「继续点餐 / 清台」，还有没上的菜清不了（MU41）。
 //   不是平板开的待清台（收银结过账的）、收银开的收费台照旧在收银桌台页清。
+//   清台怕误触（店主 2026-12-16 MU42）：确认框里的「清台」要按住约 1.5 秒，点一下只提示按住——连点两下过不去。
 //   1 分钟没人动自动锁。后台「餐饮设置 → 平板点餐 → 平板开台」开着才用这一屏（第 E4 批删旧的起始页时去掉开关）。
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -18,6 +19,7 @@ import { cn, uuid } from '../../lib/utils';
 import { Dialog } from '../../components/Overlay';
 import { LoadFailed } from '../../components/LoadFailed';
 import { dropDeskOp, loadAnyDeskOp, loadDesk, loadDeskOp, saveDesk, saveDeskOp, type DeskOp } from './store';
+import { LEAVE_HOLD_MS, useHoldPress } from './exit';
 
 /** 选桌页多久没人动自动锁（MU9） */
 export const DESK_LOCK_MS = 60_000;
@@ -391,6 +393,8 @@ function TablePicker({
     }
   };
   const [toClear, setToClear] = useState<{ table: TabletTable; key: string } | null>(null);
+  // 确认框里点了一下（没按住）：提示要按住（MU42）
+  const [holdHint, setHoldHint] = useState(false);
   /**
    * 换内容之前先把没确认结果的那一份原样重提（#643 审查 P1）：成了或明确拒绝才清掉、才往下走；
    * 还是没回话就停在这里（不另起一个编号盖掉它）。返回 true 表示可以发新的
@@ -430,7 +434,7 @@ function TablePicker({
       setToClear(null);
       setClearing(false);
     } catch (e) {
-      setError(isRejected(e) ? errorMessage(e) : '没连上门店系统，请再点一次「清台」');
+      setError(isRejected(e) ? errorMessage(e) : '没连上门店系统，请再按住一次「清台」（同一笔，不会清两次）');
       if (isRejected(e)) {
         dropDeskOp('clear');
         setToClear(null);
@@ -443,6 +447,8 @@ function TablePicker({
   /** 问一句清台：这张桌、这次开台上一次清台没回话的用同一个编号（门店系统拿回原结果） */
   const askClear = (t: TabletTable) => {
     const saved = loadDeskOp('clear', t.id);
+    setHoldHint(false);
+    setError(null);
     setToClear({ table: t, key: saved && saved.body.sessionId === t.sessionId ? saved.key : uuid() });
   };
   const pick = async (t: TabletTable) => {
@@ -649,17 +655,7 @@ function TablePicker({
         onClose={() => setToClear(null)}
         title={toClear ? `清台：桌 ${toClear.table.name}` : ''}
         width="max-w-sm"
-        footer={
-          <button
-            type="button"
-            disabled={busy}
-            className="tap relative min-h-12 w-full rounded-lg bg-clay text-[16px] text-white disabled:opacity-50"
-            onClick={() => void clearOne()}
-            data-testid="emenu-desk-clear-ok"
-          >
-            清台
-          </button>
-        }
+        footer={<HoldClearButton disabled={busy} onDone={() => void clearOne()} onTap={() => setHoldHint(true)} />}
       >
         <p className="text-[15px]">
           {toClear?.table.state === 'dirty'
@@ -668,6 +664,14 @@ function TablePicker({
               ? '客人还在店：清了以后这张桌空出来，客人的手牌照旧在、已点的菜照旧记在手牌上。'
               : '自助桌：客人吃完了就清，清了以后这张桌空出来、能给下一拨开。还有没上的菜清不了，要先上菜，或到收银桌台页退掉再清。'}
         </p>
+        <p className={cn('mt-2 text-[14px]', holdHint ? 'text-clay' : 'text-black/60')} role={holdHint ? 'alert' : undefined} data-testid="emenu-desk-clear-hint">
+          {holdHint ? '要按住「清台」约 1.5 秒才清（免得误触）' : '按住下面的「清台」约 1.5 秒，松手就不清'}
+        </p>
+        {toClear && error && (
+          <p className="mt-2 text-[14px] text-clay" role="alert">
+            {error}
+          </p>
+        )}
       </Dialog>
       <Dialog open={!!choosing} onClose={() => setChoosing(null)} title={choosing ? `桌 ${choosing.table.name}：给哪张手牌接着点？` : ''} width="max-w-sm">
         <div className="space-y-3">
@@ -688,5 +692,28 @@ function TablePicker({
         </div>
       </Dialog>
     </div>
+  );
+}
+
+/**
+ * 清台确认的键（店主 2026-12-16 MU42「清台怕误触」）：按住约 1.5 秒才清，键上一条进度跟着走，松手、移开就取消；
+ * 点一下只提示按住。与电子菜单退出界面的员工键同一套（useHoldPress）
+ */
+function HoldClearButton({ disabled, onDone, onTap }: { disabled: boolean; onDone: () => void; onTap: () => void }) {
+  const { progress, bind } = useHoldPress({ disabled, onDone, onTap });
+  const active = progress > 0;
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      {...bind}
+      className="tap relative min-h-12 w-full touch-none overflow-hidden rounded-lg bg-clay text-[16px] text-white select-none disabled:opacity-50"
+      data-testid="emenu-desk-clear-ok"
+      data-holding={active ? '' : undefined}
+    >
+      {/* 进度：每帧都改宽度，不带过渡（带着时浏览器里进度条一直停在 0，e2e/emenu-desk.spec.ts 量着） */}
+      <span aria-hidden style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: `${progress * 100}%`, background: 'rgba(0, 0, 0, 0.28)', transition: 'none' }} />
+      <span className="relative">{active ? `继续按住… ${Math.max(0.1, ((1 - progress) * LEAVE_HOLD_MS) / 1000).toFixed(1)} 秒` : '按住清台'}</span>
+    </button>
   );
 }

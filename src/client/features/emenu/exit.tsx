@@ -10,7 +10,17 @@
 // 按住的进度是反馈、不是装饰：用定时器一帧一帧写宽度，后台「动效」关了、系统设了「减少动态效果」时照常走（样式表里那两种情况
 // 把动画与过渡都关了）。从哪个键长出来、离开前整屏淡出这些才是动效，关了就不播。
 
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from 'react';
 import { EMENU_PIN_LENGTH } from '@shared/emenu';
 import { api, ApiError } from '../../lib/api';
 import { both, bothText, errorEn, messages, useLang, useM, type Messages } from './i18n';
@@ -103,37 +113,11 @@ export function ExitKey({ kind, tone, onClick }: { kind: 'exit' | 'back' | 'prev
 // ───────────────────────── 按住才生效的键 ─────────────────────────
 
 /**
- * 按住约 1.5 秒才生效（TC4）：按下开始走进度，松手、移开、失去焦点就取消并退回去；走满了调 onDone。
+ * 按住约 1.5 秒才生效（TC4）的那一套：按下开始走进度，松手、移开、失去焦点就取消并退回去；走满了调 onDone。
  * 点一下（没按住）调 onTap（界面上提示「请按住」）。键盘上按住空格 / 回车一样。
+ * 进度是反馈、不是装饰：用定时器一帧一帧走，动效关了照常显示。电子菜单的退出界面、平板选桌页的清台确认（MU42）共用
  */
-export function HoldButton({
-  x,
-  y,
-  w,
-  label,
-  sub,
-  holding,
-  disabled,
-  onDone,
-  onTap,
-  onTouch,
-  testId,
-}: {
-  x: number;
-  y: number;
-  w: number;
-  label: string;
-  /** 键下面的一行小字（「按住 1.5 秒」） */
-  sub: string;
-  /** 按住时键上换成的字 */
-  holding: string;
-  disabled?: boolean;
-  onDone: () => void;
-  onTap: () => void;
-  /** 有人在碰（退出界面据此重新计「没人碰」的时间） */
-  onTouch?: () => void;
-  testId?: string;
-}) {
+export function useHoldPress({ disabled, onDone, onTap, onTouch }: { disabled?: boolean; onDone: () => void; onTap: () => void; onTouch?: () => void }) {
   const [progress, setProgress] = useState(0);
   const run = useRef<{ start: number; frame: number } | null>(null);
   const live = useRef({ onDone, onTap });
@@ -167,29 +151,65 @@ export function HoldButton({
   }, [disabled, onTouch]);
   useEffect(() => () => stop(false), [stop]);
 
+  const bind = {
+    onPointerDown: (e: ReactPointerEvent) => {
+      if (e.button !== 0) return;
+      start();
+    },
+    onPointerUp: () => stop(true),
+    onPointerLeave: () => stop(false),
+    onPointerCancel: () => stop(false),
+    onBlur: () => stop(false),
+    onContextMenu: (e: ReactMouseEvent) => e.preventDefault(),
+    onKeyDown: (e: ReactKeyboardEvent) => {
+      if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) {
+        e.preventDefault();
+        start();
+      }
+    },
+    onKeyUp: (e: ReactKeyboardEvent) => {
+      if (e.key === ' ' || e.key === 'Enter') stop(true);
+    },
+  };
+  return { progress, bind };
+}
+
+/** 退出界面里按住才生效的键（TC4，useHoldPress） */
+export function HoldButton({
+  x,
+  y,
+  w,
+  label,
+  sub,
+  holding,
+  disabled,
+  onDone,
+  onTap,
+  onTouch,
+  testId,
+}: {
+  x: number;
+  y: number;
+  w: number;
+  label: string;
+  /** 键下面的一行小字（「按住 1.5 秒」） */
+  sub: string;
+  /** 按住时键上换成的字 */
+  holding: string;
+  disabled?: boolean;
+  onDone: () => void;
+  onTap: () => void;
+  /** 有人在碰（退出界面据此重新计「没人碰」的时间） */
+  onTouch?: () => void;
+  testId?: string;
+}) {
+  const { progress, bind } = useHoldPress({ disabled, onDone, onTap, onTouch });
   const active = progress > 0;
   return (
     <button
       type="button"
       disabled={disabled}
-      onPointerDown={(e) => {
-        if (e.button !== 0) return;
-        start();
-      }}
-      onPointerUp={() => stop(true)}
-      onPointerLeave={() => stop(false)}
-      onPointerCancel={() => stop(false)}
-      onBlur={() => stop(false)}
-      onContextMenu={(e) => e.preventDefault()}
-      onKeyDown={(e) => {
-        if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) {
-          e.preventDefault();
-          start();
-        }
-      }}
-      onKeyUp={(e) => {
-        if (e.key === ' ' || e.key === 'Enter') stop(true);
-      }}
+      {...bind}
       style={{
         ...box(x, y, w, 40),
         padding: 0,
@@ -208,8 +228,8 @@ export function HoldButton({
       data-holding={active ? '' : undefined}
     >
       <Hairline color="var(--em-tan)" radius={2} />
-      {/* 进度：从左往右铺满 */}
-      <span aria-hidden style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: `${progress * 100}%`, background: 'var(--em-tan)', opacity: 0.32 }} />
+      {/* 进度：从左往右铺满。每帧都改宽度，不带过渡（选桌页清台键同一写法时进度条停在 0，MU42 一并关掉） */}
+      <span aria-hidden style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: `${progress * 100}%`, background: 'var(--em-tan)', opacity: 0.32, transition: 'none' }} />
       <span style={{ position: 'absolute', left: 0, right: 0, top: 6, textAlign: 'center', fontSize: 15, lineHeight: '16px', whiteSpace: 'nowrap' }}>{active ? holding : label}</span>
       <span style={{ position: 'absolute', left: 0, right: 0, top: 24.5, textAlign: 'center', fontSize: 9, lineHeight: '10px', letterSpacing: '0.14em', color: 'var(--em-mute)' }}>
         {active ? `${Math.max(0.1, ((1 - progress) * LEAVE_HOLD_MS) / 1000).toFixed(1)}s` : sub}
