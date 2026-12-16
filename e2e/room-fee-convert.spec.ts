@@ -61,9 +61,12 @@ test('从旧设置换算：有房间的换成「不收房费」写进去，没�
     await expect(dlg.getByTestId(`fee-convert-pick-${empty}`)).toBeDisabled();
     await expect(dlg.getByTestId(`fee-convert-notes-${empty}`)).toHaveText('这个房型还没有房间，旧设置里找不到它的价');
 
-    // 只写自己建的这一个：演示库里别的房型先勾上的去掉
-    for (const box of await dlg.locator('input[type="checkbox"]:checked').all()) {
-      if ((await box.getAttribute('data-testid')) !== `fee-convert-pick-${name}`) await box.uncheck();
+    // 只写自己建的这一个：演示库里别的房型先勾上的去掉。每次取剩下的第一个（`:checked` 取一次 all() 再逐个去勾，
+    // 勾掉一个后面的就往前挪，会跳过、最后等一个已经不在的框到超时：CI 演示库先勾上 5 个时出过）
+    const others = dlg.locator(`input[type="checkbox"]:checked:not([data-testid="fee-convert-pick-${name}"])`);
+    for (let left = await others.count(); left > 0; left = await others.count()) {
+      await others.first().uncheck();
+      await expect(others).toHaveCount(left - 1);
     }
     await expect(page.getByTestId('fee-convert-count')).toHaveText('选了 1 个房型');
     await page.getByTestId('fee-convert-save').click();

@@ -1,6 +1,7 @@
 // 「房间 → 房型与房价」的价格总览与「改收费」（店主 2026-12-15 第 2 批，docs/ROOM_BILLING_1215.md 第 3.2、3.3 节）浏览器验收：
 // 自己建一个开房计时房的房型（自编业态，没有房间），总览里先是红字「未定价」；点「改收费」按小时 ¥68、起开 2 小时、加一档 12 小时 ¥699 勾满额转，
-// 存好总览照运营表的写法；再从房型树的房型详情改成「只卖套餐」两档（填的先后反着），树上与总览一起变；填得不对存不了。做完把房型停用。
+// 存好总览照运营表的写法；再从房型树的房型详情改成「只卖套餐」两档（填的先后反着），树上与总览一起变；填得不对存不了。
+// 「试算房费」（第 3 批 3a）照新算法算：按小时、满额转、只卖套餐超时升档。做完把房型停用。
 // 账号：店主 linlan，密码 yuzu2026（仅独立演示库）。
 import { expect, test, type Page } from '@playwright/test';
 import type { RoomCategoriesAdmin } from '../src/shared/room-center';
@@ -59,6 +60,21 @@ test('价格总览：未定价标红；改收费按小时、只卖套餐，总�
     await expect(overview.getByTestId(`room-price-row-${name}`)).toContainText('每次问');
     await expect(overview.getByTestId('room-price-unpriced')).not.toContainText(name);
 
+    // 试算房费（第 3 批 3a）：整点后 10 分钟内不加收、过了按下一整小时；按小时累计到套餐价转套餐
+    await overview.getByTestId('room-price-try').click();
+    const tryDlg = page.getByTestId('fee-try-dialog');
+    await tryDlg.getByTestId('fee-try-category').selectOption({ label: name });
+    await expect(tryDlg.getByTestId('fee-try-text')).toHaveText('4 小时 ¥272');
+    await tryDlg.getByTestId('fee-try-minutes').fill('10');
+    await expect(tryDlg.getByTestId('fee-try-text')).toHaveText('3 小时 ¥204');
+    await tryDlg.getByTestId('fee-try-hours').fill('11');
+    await expect(tryDlg.getByTestId('fee-try-amount')).toHaveText('¥699');
+    await expect(tryDlg.getByTestId('fee-try-text')).toHaveText('12 小时套餐 ¥699');
+    await tryDlg.getByTestId('fee-try-minutes').fill('75');
+    await expect(tryDlg.getByTestId('fee-try-problem')).toHaveText('用时填整数：几小时、几分（0–59）');
+    await page.getByTestId('fee-try-close').click();
+    await expect(tryDlg).toHaveCount(0);
+
     // 从房型树改：只卖套餐，两档填的先后反着；套餐越长越便宜存不了
     await page.getByTestId('room-tree-search').fill(name);
     await page.getByTestId(`room-category-${name}`).click();
@@ -66,6 +82,7 @@ test('价格总览：未定价标红；改收费按小时、只卖套餐，总�
     await expect(detail.getByTestId(`room-category-fee-text-${name}`)).toHaveText('按小时 ¥68，起开 2 小时；12 小时 ¥699 满额转');
     await detail.getByTestId(`room-category-fee-${name}`).click();
     await dlg.getByRole('radio', { name: '只卖套餐' }).click();
+    await expect(dlg.getByTestId('fee-plan-grace')).toHaveValue('10');
     await dlg.getByTestId('fee-plan-package-add').click();
     await dlg.getByTestId('fee-plan-package-hours-1').fill('6');
     await dlg.getByTestId('fee-plan-package-price-1').fill('999');
@@ -83,12 +100,24 @@ test('价格总览：未定价标红；改收费按小时、只卖套餐，总�
       hourPrice: null,
       minHours: 0,
       autoPackage: false,
+      graceMinutes: 10,
       version: 2,
       packages: [
         { hours: 6, price: 99900 },
         { hours: 12, price: 159900 },
       ],
     });
+
+    // 只卖套餐试算：选 6 小时档用了 7 小时，升 12 小时档
+    await overview.getByTestId('room-price-try').click();
+    await tryDlg.getByTestId('fee-try-category').selectOption({ label: name });
+    await tryDlg.getByTestId('fee-try-choice').selectOption({ label: '6 小时档 ¥999' });
+    await tryDlg.getByTestId('fee-try-hours').fill('7');
+    await tryDlg.getByTestId('fee-try-minutes').fill('0');
+    await expect(tryDlg.getByTestId('fee-try-text')).toHaveText('12 小时档 ¥1,599');
+    await tryDlg.getByTestId('fee-try-hours').fill('6');
+    await tryDlg.getByTestId('fee-try-minutes').fill('10');
+    await expect(tryDlg.getByTestId('fee-try-text')).toHaveText('6 小时档 ¥999');
   } finally {
     const c = (await call<RoomCategoriesAdmin>(page, 'get', '/api/admin/room-categories')).categories.find((x) => x.id === id);
     if (c) await call(page, 'put', `/api/admin/room-categories/${id}`, { name: c.name, source: c.source, businessTypes: c.businessTypes, sortOrder: c.sortOrder, active: false, version: c.version });

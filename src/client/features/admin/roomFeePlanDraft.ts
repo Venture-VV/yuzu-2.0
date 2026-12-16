@@ -2,6 +2,7 @@
 // 不碰页面，单元用例直接测。
 import { centsToInput, parseYuan } from '@shared/money';
 import type { RoomCategoriesAdmin, RoomCategory, RoomSource } from '@shared/room-center';
+import { feeChoicesOf, roomFeeQuote, type FeeQuote } from '@shared/room-fee-calc';
 import { defaultFeePlan, DEFAULT_GRACE_MINUTES, DEFAULT_HOTEL_GRACE_MINUTES, feePlanFits, feePlanProblem, feePlanText, type FeeMode, type RoomFeePlan } from '@shared/room-fees';
 
 export interface FeePlanDraft {
@@ -41,7 +42,7 @@ export function switchMode(d: FeePlanDraft, mode: FeeMode): FeePlanDraft {
   const grace =
     mode === 'hotel' && d.graceMinutes === String(DEFAULT_GRACE_MINUTES)
       ? String(DEFAULT_HOTEL_GRACE_MINUTES)
-      : mode === 'hourly' && d.graceMinutes === String(DEFAULT_HOTEL_GRACE_MINUTES)
+      : (mode === 'hourly' || mode === 'package') && d.graceMinutes === String(DEFAULT_HOTEL_GRACE_MINUTES)
         ? String(DEFAULT_GRACE_MINUTES)
         : d.graceMinutes;
   return { ...d, mode, graceMinutes: grace, minHours: mode === 'hourly' && d.minHours === '0' ? '2' : d.minHours };
@@ -64,7 +65,7 @@ export function planOfDraft(d: FeePlanDraft, source: RoomSource): RoomFeePlan | 
   if (typeof nightPrice === 'string') return nightPrice;
   const minHours = hourly ? whole(d.minHours, '起开时长') : 0;
   if (typeof minHours === 'string') return minHours;
-  const graceMinutes = hourly || hotel ? whole(d.graceMinutes, '不加收的分钟数') : DEFAULT_GRACE_MINUTES;
+  const graceMinutes = d.mode !== 'none' ? whole(d.graceMinutes, '不加收的分钟数') : DEFAULT_GRACE_MINUTES;
   if (typeof graceMinutes === 'string') return graceMinutes;
   const packages: RoomFeePlan['packages'] = [];
   if (d.mode !== 'none') {
@@ -120,4 +121,16 @@ export function feeCell(plan: RoomFeePlan | undefined, source: RoomSource): { te
   if (!plan) return { text: '未定价', warn: true };
   if (!feePlanFits(plan, source)) return { text: `${feePlanText(plan)}（种类改过，收费方式对不上，请改收费）`, warn: true };
   return { text: feePlanText(plan), warn: false };
+}
+
+const TRY_WHOLE = /^\d{1,4}$/;
+
+/** 价格总览「试算房费」（第 3 批 3a）：用了 hours 小时 minutes 分；填得不对、算不了返回原因 */
+export function tryFee(category: Pick<RoomCategory, 'name'>, plan: RoomFeePlan, hours: string, minutes: string, choiceValue: string): FeeQuote | string {
+  const h = hours.trim() === '' ? 0 : TRY_WHOLE.test(hours.trim()) ? Number(hours.trim()) : NaN;
+  const m = minutes.trim() === '' ? 0 : TRY_WHOLE.test(minutes.trim()) ? Number(minutes.trim()) : NaN;
+  if (Number.isNaN(h) || Number.isNaN(m) || m > 59) return '用时填整数：几小时、几分（0–59）';
+  const options = feeChoicesOf(plan);
+  const choice = (options.find((o) => o.value === choiceValue) ?? options[0])?.choice ?? null;
+  return roomFeeQuote([{ startMs: 0, plan, room: category.name }], (h * 60 + m) * 60_000, choice);
 }

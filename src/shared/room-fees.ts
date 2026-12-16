@@ -52,7 +52,7 @@ export interface RoomFeePlan {
   hourPrice: Cents | null;
   /** 起开几小时（按小时）；0 = 不设 */
   minHours: number;
-  /** 按小时：每个整点后几分钟内不加收；客房：钟点宽限 */
+  /** 按小时：每个整点后几分钟内不加收；只卖套餐：超出选的档几分钟内不升档；客房：钟点宽限 */
   graceMinutes: number;
   /** 按小时累计满套餐价自动改按套餐收（FJ9） */
   autoPackage: boolean;
@@ -169,6 +169,7 @@ export function feePlanRulesText(plan: RoomFeePlan): string {
   if (plan.mode !== 'none') {
     parts.push(OPEN_ASK_LABELS[plan.openAsk]);
     if (plan.mode === 'hourly') parts.push(`整点后 ${plan.graceMinutes} 分钟内不加收`);
+    if (plan.mode === 'package') parts.push(`超出选的档 ${plan.graceMinutes} 分钟内不升档`);
     if (plan.mode === 'hotel') parts.push(`钟点宽限 ${plan.graceMinutes} 分钟`);
     if (plan.freeForService) parts.push('做按摩开的房不计费');
   }

@@ -5,6 +5,7 @@
 import { z } from 'zod';
 import {
   normalizeTagCode,
+  MAX_CHECKIN_GUESTS,
   TAG_CODE_PATTERN,
   ZONES,
   type CheckinResult,
@@ -105,7 +106,8 @@ const GuestInput = z.object({
 
 export const CheckinInput = z.object({
   clientKey,
-  guests: z.array(GuestInput).min(1, '请至少登记一位客人').max(12, '一次最多接待 12 位客人'),
+  // 店主 2026-12-16：取消一次 12 位的限制，上限只挡异常的大请求（MAX_CHECKIN_GUESTS）
+  guests: z.array(GuestInput).min(1, '请至少登记一位客人').max(MAX_CHECKIN_GUESTS, `一次最多接待 ${MAX_CHECKIN_GUESTS} 位客人`),
   /** 加入一位已在店客人的同行组（没有组时自动新建） */
   joinVisitId: z.number().int().positive().nullable().default(null),
   /** 当场授权编号：有客人等级不够、要用 VIP 柜时，由值班经理 / 店总在弹窗里签发 */
