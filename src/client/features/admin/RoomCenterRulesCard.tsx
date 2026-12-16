@@ -307,6 +307,10 @@ export function RoomBillingRulesCard() {
   );
 }
 
+/** 虫洞位的业态那一格的说明：种类是虫洞的房型管的业态不用写在这里（2d，FJ21） */
+const wormholeHint = (kindTypes: readonly string[]) =>
+  kindTypes.length ? `多个用顿号分开；种类是虫洞的房型管的「${kindTypes.join('」「')}」不用写在这里，也算虫洞位` : '多个用顿号分开；也可以在「房型与房价」里把房型的种类选成虫洞';
+
 /** 「排房与清扫」：开单派钟、排房、清扫与虫洞 */
 export function RoomArrangeRulesCard() {
   const catalog = useCatalog();
@@ -377,7 +381,7 @@ export function RoomArrangeRulesCard() {
       <div className="space-y-2 border-t border-line pt-4" data-testid="rc-rule-wormhole">
         <h3 className="text-[14px] font-bold text-ink">虫洞（FT-18）</h3>
         <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="虫洞位的业态" htmlFor="rc-rule-wormhole-types" hint="多个用顿号分开">
+          <Field label="虫洞位的业态" htmlFor="rc-rule-wormhole-types" hint={wormholeHint(q.data?.wormhole.kindTypes ?? [])}>
             <Input id="rc-rule-wormhole-types" value={draft.wormholeTypes} onChange={(e) => setDraft({ ...draft, wormholeTypes: e.target.value })} data-testid="rc-rule-wormhole-types" />
           </Field>
           <Field label="费用项目" hint="下单时挂到手牌上；不选是不收费">
