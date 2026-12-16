@@ -60,7 +60,7 @@ export function ClockroomAlertsCard() {
       <Input
         value={String(draft[k])}
         inputMode="numeric"
-        disabled={!editable}
+        disabled={!editable || busy}
         onChange={(e) => set({ [k]: clamp(k, e.target.value) } as Partial<ClockroomAlerts>)}
         fullWidth={false}
         className="num h-9 w-16"
@@ -115,7 +115,7 @@ export function ClockroomAlertsCard() {
             ariaLabel="轮钟单接单超时"
             value={draft.rotationAcceptTimeout}
             onChange={(v) => set({ rotationAcceptTimeout: v })}
-            options={ROTATION_ACCEPT_TIMEOUT_MODES.map((v) => ({ value: v, label: ROTATION_ACCEPT_TIMEOUT_LABELS[v], disabled: !editable }))}
+            options={ROTATION_ACCEPT_TIMEOUT_MODES.map((v) => ({ value: v, label: ROTATION_ACCEPT_TIMEOUT_LABELS[v], disabled: !editable || busy }))}
           />,
         )}
         {row('点钟、扩钟接单超时', '客人指定的技师，不自动改派，只提醒钟房（固定）。', <Badge>{DESIGNATED_ACCEPT_TIMEOUT_TEXT}</Badge>)}
@@ -133,8 +133,8 @@ export function ClockroomAlertsCard() {
                 value={draft.announce[k] ? 'on' : 'off'}
                 onChange={(v) => set({ announce: { ...draft.announce, [k]: v === 'on' } })}
                 options={[
-                  { value: 'on', label: `${CLOCKROOM_ANNOUNCE_LABELS[k]}：念`, disabled: !editable },
-                  { value: 'off', label: '不念', disabled: !editable },
+                  { value: 'on', label: `${CLOCKROOM_ANNOUNCE_LABELS[k]}：念`, disabled: !editable || busy },
+                  { value: 'off', label: '不念', disabled: !editable || busy },
                 ]}
               />
             ))}
