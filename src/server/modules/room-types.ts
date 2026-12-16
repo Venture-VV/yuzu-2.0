@@ -109,7 +109,7 @@ const readRoomTypeSheet = (f: { csv?: string; xlsxBase64?: string }) =>
 interface Category {
   id: number;
   name: string;
-  source: string;
+  source: RoomSource;
   businessTypes: string[];
   sortOrder: number;
   active: boolean;
@@ -120,6 +120,8 @@ interface Category {
   otherNote: string;
   /** 大类（迁移 981）：空 = 自己就是一个大类 */
   groupName: string;
+  /** 客房这一类挂的客房房型（迁移 692，2e）；别的种类为 null */
+  hotelRoomTypeId: number | null;
 }
 interface Room {
   id: number;
@@ -136,7 +138,7 @@ interface Room {
 
 export async function loadState(db: Db) {
   const all = await db<Category[]>`
-    SELECT id, name, source, business_types, sort_order, active, fee_ref, fee_note, area, crm_module, other_note, group_name
+    SELECT id, name, source, business_types, sort_order, active, fee_ref, fee_note, area, crm_module, other_note, group_name, hotel_room_type_id
     FROM room_categories WHERE store_id = ${currentStoreId()} AND deleted_at IS NULL ORDER BY sort_order, id`;
   const categories = all.filter((c) => c.active);
   // 删掉的房间（迁移 987）也在里面、算停用的：文件里再写到同一个房号时按原来那间恢复（编码全店唯一，不另建）
@@ -171,6 +173,25 @@ function businessTypeFor(row: RoomTypeRow): string {
   return [...row.area].slice(0, MAX_BUSINESS_TYPE).join('');
 }
 
+/** 新房间的业态（《房间列表》TZ7，《房间与房价》2f 也用）：这个房型已有房间的照它们，名字里含常用业态的用它（取最长的），否则名字去掉「房」 */
+export function businessTypeOfList(row: RoomTypeRow, state: State): string {
+  const cat = state.all.find((c) => c.name.toLowerCase() === row.name.toLowerCase());
+  // 店主 2026-12-15 需求 3：房型名带电竞、虫洞、娱乐这类字眼的不照着休息大厅（以前导错成休息大厅的房间不再往下传）
+  const fits = (t: string) => !(looksNotLobby(row.name) && isLobbyBusinessType(t));
+  if (cat) {
+    const mine = state.rooms
+      .filter((r) => r.active && state.typeOf(r)?.id === cat.id)
+      .map((r) => r.businessType)
+      .filter(fits);
+    if (mine.length) return mine.sort((a, b) => mine.filter((x) => x === b).length - mine.filter((x) => x === a).length)[0]!;
+    if (cat.businessTypes[0] && fits(cat.businessTypes[0])) return cat.businessTypes[0];
+  }
+  const upper = row.name.toUpperCase();
+  const known = [...new Set<string>([...SPACE_BUSINESS_TYPES, ...TECHNICIAN_BUSINESS_TYPES])];
+  const hit = known.filter((t) => upper.includes(t.toUpperCase())).sort((a, b) => b.length - a.length)[0];
+  return hit ?? [...(row.name.replace(/(包房|房间|房|间)$/, '') || row.name)].slice(0, MAX_BUSINESS_TYPE).join('');
+}
+
 const catFields = (row: RoomTypeRow) => ({ feeRef: row.feeRef, feeNote: row.feeNote, area: row.area, crmModule: row.module, otherNote: row.otherNote });
 const FIELD_LABELS = { feeRef: '收费参考', feeNote: '费用备注', area: '区域', crmModule: '板块', otherNote: '其他备注' } as const;
 
@@ -193,7 +214,13 @@ export interface Plan {
   hotelOf?: (rows: Plan['rows']) => Map<string, string>;
   /** 《房间列表》：每个房型放进房态页哪个页签（大类）、板块跟着哪一页（TZ15，space-import-tabs.ts），写房型时照它 */
   groupOf?: (row: RoomTypeRow) => string;
-  fieldsOf?: (row: RoomTypeRow) => { area?: string; crmModule?: string };
+  fieldsOf?: PlanOpts['fieldsOf'];
+  /** 《房间与房价》（2f）：房型的种类（新房型照它建，已有的不一样时改）；不给的照旧按业态推、不改 */
+  sourceOf?: PlanOpts['sourceOf'];
+  /** 《房间与房价》（2f）：keepFields 时也照收费四列写收费方案 */
+  withFee?: boolean;
+  /** 《房间与房价》（2f）：写了的行里客房这一类的房型与房号，导入提交以后照 2e 的「移到」对上客房房型、建客房房间 */
+  hotelPlace?: (rows: Plan['rows']) => { name: string; codes: string[] }[];
 }
 /** 算导入计划的：八列房型台账（plan）或《房间列表》（space-import.ts）；choices 是页面上选的区域、页签（预览时为 undefined） */
 export type RoomTypePlanner = (db: Db, f: { csv?: string; xlsxBase64?: string }, choices: { zones?: ZoneChoices; tabs?: TabChoices } | undefined) => Promise<Plan>;
@@ -208,8 +235,15 @@ export interface PlanOpts {
   keepFields?: boolean;
   /** 房型的大类（价目表来的：SPA 房这一类里的头疗房）：新建的照它写，已有的不一样时改（「大类」）；不给的不管大类 */
   groupOf?: (row: RoomTypeRow) => string;
-  /** 价目表新版式（keepFields 时）：写了区域、CRM模块的照写进房型；没给的那样不改（店主 2026-12-11，docs/CRM_ROOM_FLOW.md 第 29 节） */
-  fieldsOf?: (row: RoomTypeRow) => { area?: string; crmModule?: string };
+  /** 价目表新版式（keepFields 时）：写了区域、CRM模块的照写进房型；没给的那样不改（店主 2026-12-11，docs/CRM_ROOM_FLOW.md 第 29 节）。
+   *  《房间与房价》（2f）另给其他备注；category 是同名在用的房型（新房型为 null） */
+  fieldsOf?: (row: RoomTypeRow, category: Category | null) => { area?: string; crmModule?: string; otherNote?: string };
+  /** 《房间与房价》（2f）：房型的种类；null = 不改（新房型按业态推） */
+  sourceOf?: (row: RoomTypeRow) => RoomSource | null;
+  /** 《房间与房价》（2f）：keepFields 时也照收费四列算收费方案 */
+  withFee?: boolean;
+  /** 一间房现在归哪个房型（默认 state.typeOf；《房间与房价》的客房照 2e 的 hotelCategoryOf） */
+  typeOf?: (room: Room, state: State) => Category | null;
 }
 
 /** 新房间按房号推楼层（SL2）：字母后第一位数字，那一层要在 */
@@ -228,7 +262,8 @@ export async function planRows(db: Db, parsed: { rows: RoomTypeRow[]; issues: Ro
   const floorOf = opts.floorOf ?? ((_row: RoomTypeRow, code: string, st: State) => floorByDigit(code, st));
   const businessTypeOf = opts.businessTypeOf ?? businessTypeFor;
   const state = await loadState(db);
-  const { all, categories, rooms, typeOf } = state;
+  const { all, categories, rooms } = state;
+  const typeOf = opts.typeOf ? (r: Room) => opts.typeOf!(r, state) : state.typeOf;
   const usageRules = await loadUsageRules(db);
   const activeByName = new Map(categories.map((c) => [c.name.toLowerCase(), c]));
   const anyByName = new Map([...all].reverse().map((c) => [c.name.toLowerCase(), c]));
@@ -244,9 +279,11 @@ export async function planRows(db: Db, parsed: { rows: RoomTypeRow[]; issues: Ro
     }
     if (active && opts.groupOf && active.groupName !== opts.groupOf(row)) changes.push('大类');
     if (active && opts.keepFields && opts.fieldsOf) {
-      const want = opts.fieldsOf(row);
-      for (const k of Object.keys(want) as (keyof typeof want)[]) if (active[k] !== want[k]) changes.push(FIELD_LABELS[k]);
+      const want = opts.fieldsOf(row, active);
+      for (const k of Object.keys(want) as (keyof typeof want)[]) if (want[k] !== undefined && active[k] !== want[k]) changes.push(FIELD_LABELS[k]);
     }
+    const wantSource = opts.sourceOf?.(row) ?? null;
+    if (active && wantSource && active.source !== wantSource) changes.push('种类');
     const previewRooms: RoomTypePreviewRoom[] = row.groups.flatMap((g) =>
       g.rooms.map((code) => {
         const had = byCode.get(code);
@@ -277,8 +314,8 @@ export async function planRows(db: Db, parsed: { rows: RoomTypeRow[]; issues: Ro
     // 收费四列（第 2 批 2b）：合到这个房型原来的收费方案上（没设过的按房间种类的初始值）；一样的不改。《房间列表》（keepFields）没有这几列
     let feePlan: Plan['rows'][number]['feePlan'] = null;
     let feeText: string | null = null;
-    if (row.fee && !opts.keepFields) {
-      const source = (category?.source ?? roomKindOf(businessType, usageRules.businessTypes)) as RoomSource;
+    if (row.fee && (!opts.keepFields || opts.withFee)) {
+      const source = (wantSource ?? category?.source ?? roomKindOf(businessType, usageRules.businessTypes)) as RoomSource;
       const before = category ? (state.feePlans.get(Number(category.id)) ?? null) : null;
       const next = withFeeCells(before ?? defaultFeePlan(source), row.fee);
       feeText = feePlanText(next);
@@ -296,7 +333,7 @@ export async function planRows(db: Db, parsed: { rows: RoomTypeRow[]; issues: Ro
   const tableTypes = new Set(usageRules.leisureTypes ?? []);
   for (const r of rows) {
     if (r.feePlan) {
-      const source = (r.category?.source ?? roomKindOf(r.businessType, usageRules.businessTypes)) as RoomSource;
+      const source = (opts.sourceOf?.(r) ?? r.category?.source ?? roomKindOf(r.businessType, usageRules.businessTypes)) as RoomSource;
       const problem = feePlanProblem(r.feePlan.plan, source);
       if (problem) issues.push({ row: r.row, message: `收费：${problem}` });
     }
@@ -313,7 +350,7 @@ export async function planRows(db: Db, parsed: { rows: RoomTypeRow[]; issues: Ro
   }
   const scopeTypes = categories.filter((c) => REPLACE_SOURCES.includes(c.source));
   const scopeIds = new Set(scopeTypes.map((c) => c.id));
-  const scopeRooms = rooms.filter((r) => r.active && scopeIds.has(typeOf(r)?.id ?? -1));
+  const scopeRooms = rooms.filter((r) => r.active && scopeIds.has(state.typeOf(r)?.id ?? -1));
   return { sha256, rowCount: parsed.rows.length, issues, rows, state, scopeTypes, scopeRooms };
 }
 
@@ -414,7 +451,14 @@ export async function applyRoomTypeImport(
   actor: Actor,
   ip?: string,
   planner: RoomTypePlanner = (db, f) => plan(db, f),
-): Promise<{ import: RoomTypeImportRecord; replayed: boolean; hotel: Map<string, string> | null; mode: RoomTypeMode; fileName: string }> {
+): Promise<{
+  import: RoomTypeImportRecord;
+  replayed: boolean;
+  hotel: Map<string, string> | null;
+  place: ReturnType<NonNullable<Plan['hotelPlace']>> | null;
+  mode: RoomTypeMode;
+  fileName: string;
+}> {
   const f = parse(ApplyInput, raw);
   if (f.storeId !== undefined && f.storeId !== currentStoreId()) {
     throw conflict('STORE_MISMATCH', '这次导入是在另一家门店提交的：请切回原来的门店再查回或重提');
@@ -433,7 +477,7 @@ export async function applyRoomTypeImport(
     if (seen) {
       if (seen.opType !== 'space_import' || (seen.requestHash !== requestHash && seen.requestHash !== with326Hash))
         throw conflict('IDEMPOTENCY_CONFLICT', '该操作编号已用于另一次导入，请刷新页面后重新选择文件');
-      return { id: Number(seen.refId), replayed: true, hotel: null };
+      return { id: Number(seen.refId), replayed: true, hotel: null, place: null };
     }
     await assertNotFenced(tx, f.clientKey, 'space_import', erpOpAbandoned);
     await lockLedger(tx);
@@ -484,7 +528,13 @@ export async function applyRoomTypeImport(
       if (beds.length) throw conflict('SPACE_CODE_TAKEN', `房号 ${beds.map((b) => `${b.bedNo}（床位 ${b.code} 的床位号）`).join('、')} 已被占用，请换一个`);
     }
 
-    const { counts } = await writeRoomTypeRows(tx, p, rows, actor, { note: `房型台账导入「${f.fileName}」`, keepFields: p.keepFields, groupOf: p.groupOf, fieldsOf: p.fieldsOf });
+    const { counts } = await writeRoomTypeRows(tx, p, rows, actor, {
+      note: `房型台账导入「${f.fileName}」`,
+      keepFields: p.keepFields,
+      groupOf: p.groupOf,
+      fieldsOf: p.fieldsOf,
+      sourceOf: p.sourceOf,
+    });
     await p.finish?.(tx, actor, rows, ip);
     // 以新表为准：文件里没有的删掉（店主 2026-12-12，迁移 987：停用并记删除，台账、停用列表都不再列）
     for (const c of removeTypes)
@@ -521,9 +571,9 @@ export async function applyRoomTypeImport(
       },
       ip,
     });
-    return { id: importId, replayed: false, hotel: p.hotelOf?.(rows) ?? null };
+    return { id: importId, replayed: false, hotel: p.hotelOf?.(rows) ?? null, place: p.hotelPlace?.(rows) ?? null };
   });
-  return { import: await getImport(deps.sql, r.id), replayed: r.replayed, hotel: r.hotel, mode: f.mode, fileName: f.fileName };
+  return { import: await getImport(deps.sql, r.id), replayed: r.replayed, hotel: r.hotel, place: r.place ?? null, mode: f.mode, fileName: f.fileName };
 }
 
 /**
@@ -535,7 +585,7 @@ export async function writeRoomTypeRows(
   p: Plan,
   rows: Plan['rows'],
   actor: Actor,
-  opts: { note: string; keepFields?: boolean; groupOf?: (row: RoomTypeRow) => string; fieldsOf?: PlanOpts['fieldsOf'] },
+  opts: { note: string; keepFields?: boolean; groupOf?: (row: RoomTypeRow) => string; fieldsOf?: PlanOpts['fieldsOf']; sourceOf?: PlanOpts['sourceOf'] },
 ) {
   const usageTypes = (await loadUsageRules(tx)).businessTypes;
   const byCode = { get: p.state.roomOf };
@@ -551,9 +601,13 @@ export async function writeRoomTypeRows(
       if (opts.keepFields && (row.isNew || row.changes.length)) {
         // 价目表来的：停用着的重新启用、大类照价目表；新版式写了区域、CRM模块的照写（收费参考等别的不改）
         const group = opts.groupOf ? opts.groupOf(row) : row.category.groupName;
-        const want = opts.fieldsOf?.(row) ?? {};
+        const want = opts.fieldsOf?.(row, row.category) ?? {};
+        // 《房间与房价》写了种类、与原来不一样的改种类（核对在 room-price-sheet.ts 算计划时做过）；不是客房了的清掉挂的客房房型（与房型详情里改种类一样）
+        const source = opts.sourceOf?.(row) ?? row.category.source;
         await tx`
           UPDATE room_categories SET active = true, group_name = ${group}, area = ${want.area ?? row.category.area}, crm_module = ${want.crmModule ?? row.category.crmModule},
+                 other_note = ${want.otherNote ?? row.category.otherNote}, source = ${source},
+                 hotel_room_type_id = ${source === 'hotel' ? tx`hotel_room_type_id` : null},
                  version = version + 1, updated_by = ${actor.id}, updated_at = now()
           WHERE id = ${catId}`;
       } else if (!opts.keepFields && (row.isNew || row.changes.length)) {
@@ -566,14 +620,14 @@ export async function writeRoomTypeRows(
       sort = Math.min(9999, sort + 10);
       const [c] = await tx<{ id: number }[]>`
         INSERT INTO room_categories (name, source, business_types, sort_order, fee_ref, fee_note, area, crm_module, other_note, group_name, created_by, created_at, updated_by, updated_at)
-        VALUES (${row.name}, ${roomKindOf(row.businessType, usageTypes)}, ${[]}::text[], ${sort}, ${fields.feeRef}, ${fields.feeNote},
-                ${opts.fieldsOf?.(row).area ?? fields.area}, ${opts.fieldsOf?.(row).crmModule ?? fields.crmModule},
-                ${fields.otherNote}, ${opts.groupOf?.(row) ?? ''}, ${actor.id}, now(), ${actor.id}, now())
+        VALUES (${row.name}, ${opts.sourceOf?.(row) ?? roomKindOf(row.businessType, usageTypes)}, ${[]}::text[], ${sort}, ${fields.feeRef}, ${fields.feeNote},
+                ${opts.fieldsOf?.(row, null).area ?? fields.area}, ${opts.fieldsOf?.(row, null).crmModule ?? fields.crmModule},
+                ${opts.fieldsOf?.(row, null).otherNote ?? fields.otherNote}, ${opts.groupOf?.(row) ?? ''}, ${actor.id}, now(), ${actor.id}, now())
         RETURNING id`;
       catId = Number(c!.id);
     }
     // 收费四列写了、与原来不一样的（第 2 批 2b）：同一个事务、同一把房型清单的锁里写收费方案，改前改后留痕
-    if (row.feePlan && !opts.keepFields) {
+    if (row.feePlan) {
       await writeFeePlan(tx, { id: catId, name: row.name }, row.feePlan.plan, row.feePlan.before, { staffId: actor.id, note: opts.note });
     }
     if (row.isNew) counts.createdTypes++;

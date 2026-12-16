@@ -15,9 +15,11 @@
 // 这里只看文件本身（页面与服务端共用）；与系统里已有的比对在服务端（space-import.ts、space-device-import.ts）。
 
 import type { RoomTypeImportRecord, RoomTypePreview } from './room-types';
+import { isRoomPriceHeader } from './room-price-sheet';
 import { MAX_DISPLAY_NAME, MAX_NAME_EN, MAX_SPACE_NOTE, MAX_ZONE_NAME, SPACE_CODE_RE } from './spaces';
 
-export type SpaceImportKind = 'ledger' | 'rooms' | 'devices';
+/** 《房间与房价》（prices，第 2 批 2f）：一行一个房型，带大类、板块、种类与收费（@shared/room-price-sheet） */
+export type SpaceImportKind = 'ledger' | 'rooms' | 'devices' | 'prices';
 
 /** 表头比对：NFKC、去掉空格与星号（有的表在必填列上标 *），英文转大写 */
 export const importHeadKey = (h: string): string =>
@@ -78,6 +80,7 @@ export function spaceImportKindOf(header: readonly string[]): SpaceImportKind | 
   if (h.has('房号') && h.has('房间类型')) return 'rooms';
   if (h.has('设备类型') && (h.has('位置号') || h.has('设备号'))) return 'devices';
   if (h.has('房型') && h.has('房间备注')) return 'ledger';
+  if (isRoomPriceHeader(header)) return 'prices';
   return null;
 }
 
@@ -439,7 +442,8 @@ export interface DeviceImportResult {
 export type SpaceImportPreview =
   | { kind: 'ledger'; rooms: RoomTypePreview }
   | { kind: 'rooms'; rooms: RoomTypePreview; tabs: SpaceTabGroup[]; tabOptions: RoomTabOption[]; notices: string[] }
-  | { kind: 'devices'; devices: DevicePreview };
+  | { kind: 'devices'; devices: DevicePreview }
+  | { kind: 'prices'; rooms: RoomTypePreview; notices: string[] };
 
 /** 房型台账、《房间列表》导入的结果（POST /api/admin/spaces/room-types/imports）：导入记录，加上客房那一步（《房间列表》里有客房的） */
 export interface SpaceImportResult {
