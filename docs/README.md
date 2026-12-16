@@ -182,6 +182,7 @@
 - [`ROOM_BILLING_1215.md`](ROOM_BILLING_1215.md)：房间开房计费与后台归一（店主 2026-12-15）
 - [`ROOM_CENTER_V8115.md`](ROOM_CENTER_V8115.md)：8.1.15 / 8.1.16 · 房态中心（《浴族系统需求汇总》房态中心 1–4）
 - [`ROOM_FL_V8357.md`](ROOM_FL_V8357.md)：8.3.57 一线几条按需求方（店主 2026-12-04 FL2–FL6）
+- [`ROOM_PRICE_TABLE.md`](ROOM_PRICE_TABLE.md)：房间价格表：后台一张表、照店里的表导入、前台跟着改（店主 2026-12-16）
 - [`ROOM_TERMINAL.md`](ROOM_TERMINAL.md)：包房技师终端（第 1 批）
 - [`ROOM_WAITS.md`](ROOM_WAITS.md)：项目配可用房间、排队等房（《1206 需求》第五批：1206-05）
 - [`SKILLS.md`](SKILLS.md)：skill 管理：名册、质量标准与周检（店主 2026-12-12）
