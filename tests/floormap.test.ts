@@ -310,6 +310,41 @@ test('空间台账与钟单', async ({ step }) => {
     await ctx.sql`UPDATE spaces SET active = true WHERE id = ${f312.id}`;
     await allChecksOk();
   });
+  await step('自检、改业态与派钟同一条（#680）：休息大厅的床位、开着的轰趴房记的钟单不报；改成派不了钟的业态才拦', async () => {
+    // 拦的缺陷：自检只认技师服务类业态，休息大厅床位（FT-16）上没结束的钟单让升级自检 86/87 退出（#680）；
+    // 改业态的拦截也只看原来是不是技师服务类，大厅床位改成娱乐室放过去了，自检随后报错
+    const r = await api(ctx.app, ctx.owner, 'POST', '/api/admin/technicians', { techNo: '04', name: '技师04', gender: 'female', grade: 'professional' });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    tech['04'] = r.body.technicians.find((t: { techNo: string }) => t.techNo === '04').id;
+    expect((await api(ctx.app, ctx.clerk, 'POST', `/api/clockroom/technicians/${tech['04']}/state`, { action: 'sign_in' })).status).toBe(200);
+    const e = await enter();
+    const s301 = await space('S301');
+    expect((await dispatch({ visitId: e.visitId, technicianId: tech['01'], spaceId: s301.id })).status).toBe(200);
+    // 有钟单的房间改成休息大厅（还派得了钟）可以，自检不报
+    expect((await editSpace('S301', { businessType: '休息大厅' })).status).toBe(200);
+    await allChecksOk();
+    // 改成派不了钟的业态拦下
+    expect((await editSpace('S301', { businessType: '娱乐室' })).body.error.code).toBe('SPACE_HAS_SESSIONS');
+    // 开着使用单的轰趴房（派对房）能派钟，自检不报
+    const f = await enter();
+    const p201 = await space('P201');
+    const usage = await api(ctx.app, ctx.clerk, 'POST', '/api/usages', { clientKey: randomUUID(), spaceId: p201.id, tagCode: f.tagCode });
+    expect(usage.status, JSON.stringify(usage.body)).toBe(200);
+    expect((await dispatch({ visitId: f.visitId, technicianId: tech['04'], spaceId: p201.id })).status).toBe(200);
+    await allChecksOk();
+    // 业态改成派不了钟的（绕过接口改库）、钟单还在的照旧报出来
+    await ctx.sql`UPDATE spaces SET business_type = '娱乐室' WHERE id = ${p201.id}`;
+    const bad = (await spaceChecks(ctx.sql)).find((c) => c.label === '钟单记的房间是在用的技师服务类空间')!;
+    expect([bad.ok, bad.detail.includes('P201')]).toEqual([false, true]);
+    await ctx.sql`UPDATE spaces SET business_type = '派对房' WHERE id = ${p201.id}`;
+    await allChecksOk();
+    expect((await editSpace('S301', { businessType: 'SPA' })).status).toBe(200);
+    // 收尾：轰趴房结束使用、两位结账离店（钟单收尾），后面的用例看到的房间照旧
+    expect((await api(ctx.app, ctx.clerk, 'POST', `/api/usages/${usage.body.id}/end`, { clientKey: randomUUID() })).status).toBe(200);
+    await pay(e.visitId);
+    await pay(f.visitId);
+    await allChecksOk();
+  });
 });
 
 describe('平面图接口', () => {
