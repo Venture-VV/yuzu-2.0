@@ -36,6 +36,18 @@ export function buildSignature(build: { version?: string; commit?: string } | nu
   return commit ? `${version}@${commit}` : version;
 }
 
+/**
+ * 「我的 → 关于」展示的小程序版本号（店主 2026-12-16：版本号同步系统更新）：
+ *   · 体验版/正式版已按系统版本号上传时直接展示 wx 返回的包版本号（如 v8.5.3）；
+ *   · 开发者工具开发版 wx 版本为空时，跟随当前已连接的门店系统版本号标注「开发版」。
+ */
+export function displayAppVersion(wxVersion: string, serverVersion: string): string {
+  const wxv = (wxVersion || '').trim();
+  if (wxv) return wxv.startsWith('v') ? wxv : `v${wxv}`;
+  const sv = (serverVersion || '').trim().replace(/^v/, '');
+  return sv ? `v${sv}（开发版）` : '开发版';
+}
+
 function readStoredBuild(): string | null {
   try {
     const v = wx.getStorageSync(LAST_BUILD_KEY) as string;
