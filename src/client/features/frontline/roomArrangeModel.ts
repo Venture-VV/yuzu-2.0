@@ -10,6 +10,7 @@
  */
 import { itemCategoryKey, itemCategoryTabs, matchesItemSearch, type PriceTier } from '@shared/catalog';
 import type { BoardTechnician } from '@shared/clockroom';
+import { normalizeTagCode } from '@shared/frontdesk';
 import type { ImageRef } from '@shared/requests';
 import { isLobbyBusinessType, type RoomCard, type RoomGuestBooking, type RoomGuestLookup } from '@shared/room-center';
 import type { RoomWaitView } from '@shared/room-waits';
@@ -92,6 +93,53 @@ export const blankRow = (id: string): ArrangeRow => ({
   photos: [],
   seller: '',
 });
+
+/** 刷到一张手牌填进哪一位（placeSwipe） */
+export type ArrangeSwipe =
+  /** 填进第 n 位（id 为 rowId）；那一位原来是别的手牌的写在 replaced */
+  | { kind: 'fill'; rowId: string; n: number; replaced: string | null }
+  /** 每一位都有手牌、光标也不在哪一位里，还没到上限：加一位填上 */
+  | { kind: 'add' }
+  /** 这张牌已经在第 n 位（不是光标所在的那一位）：不填 */
+  | { kind: 'elsewhere'; n: number }
+  /** 每一位都有手牌、光标也不在哪一位里，已经到上限：不填 */
+  | { kind: 'full' };
+
+/**
+ * 刷到一张手牌填进哪一位（店主 2026-12-16：「项目安排也要改可以支持刷手牌，光标在哪列就填入哪列」，docs/CRM_ROOM_FLOW.md 第 62 节，PENDING_DECISIONS DV8）：
+ * - 光标在哪一位里（手牌框、技师框、开单员框，focused；焦点在按钮上不算光标）就填哪一位；那一位原来有别的手牌的换成这一张；
+ * - 光标不在哪一位里（点了按钮、选完房间回到按钮上，或光标在底栏）：刚点过的那一位（touched）手牌还空着就填它，不然填第一位空着的；
+ *   都有手牌了还没到上限就加一位填上，到了上限不填（DV9，店主 2026-12-16 定：按默认）。有了手牌的那一位只在光标放进去时才会被换掉；
+ * - 这张牌已经在别的一位：不填，说在第几位（光标所在的那一位就是它的，照样填、重新查一次客人）。
+ */
+export function placeSwipe(rows: readonly Pick<ArrangeRow, 'id' | 'tag'>[], code: string, at: { focused: string | null; touched: string | null; max: number }): ArrangeSwipe {
+  const tagOf = (i: number) => normalizeTagCode(rows[i]!.tag);
+  const indexOf = (id: string | null) => (id === null ? -1 : rows.findIndex((r) => r.id === id));
+  const focused = indexOf(at.focused);
+  const touched = indexOf(at.touched);
+  const firstEmpty = rows.findIndex((_, i) => tagOf(i) === '');
+  const idx = focused >= 0 ? focused : touched >= 0 && tagOf(touched) === '' ? touched : firstEmpty;
+  const held = rows.findIndex((_, i) => tagOf(i) === code);
+  if (held >= 0 && held !== idx) return { kind: 'elsewhere', n: held + 1 };
+  if (idx < 0) return rows.length < at.max ? { kind: 'add' } : { kind: 'full' };
+  const before = tagOf(idx);
+  return { kind: 'fill', rowId: rows[idx]!.id, n: idx + 1, replaced: before && before !== code ? before : null };
+}
+
+/** 刷卡前记下的各位：读卡器打进手牌框的头几个字已经改了那一位的手牌，清掉了查到的客人、关联的预约与点钟方式（#693），认出是刷卡以后照这个恢复 */
+export type SwipeSaved = Pick<ArrangeRow, 'tag' | 'guest' | 'lookupError' | 'booking' | 'callType'>;
+export function swipeSnapshot(rows: readonly ArrangeRow[]): Map<string, SwipeSaved> {
+  return new Map(rows.map((r) => [r.id, { tag: r.tag, guest: r.guest, lookupError: r.lookupError, booking: r.booking, callType: r.callType }]));
+}
+
+/**
+ * 刷到的牌填进这一位：重查客人。换了一张牌与手敲改手牌一样，原来那位客人的预约不跟着走、点钟方式回到点钟（#693）；
+ * 同一张牌再刷只重查客人，已关联的预约留着。
+ */
+export function swipeFillPatch(row: Pick<ArrangeRow, 'tag'>, code: string): Partial<ArrangeRow> {
+  const base = { tag: code, guest: null, lookupError: null };
+  return normalizeTagCode(row.tag) === code ? base : { ...base, booking: null, callType: 'designated' };
+}
 
 /** 核对通过以后的一行：提交给服务端的就是这些 */
 export interface PlannedRow {
