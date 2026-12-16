@@ -111,11 +111,21 @@ export async function poolClockBoard(db: Db, b: ClockroomBoard): Promise<Clockro
   const ids = new Set((await db<{ id: number }[]>`SELECT i.id FROM service_items i WHERE ${poolItemWhere(db)}`).map((r) => Number(r.id)));
   const sessions = b.sessions.filter((s) => s.space === null && ids.has(s.itemId));
   const mine = new Set(sessions.map((s) => s.id));
+  // 超时未起钟的提醒带钟单号、手牌、项目与房间：只留泡池的钟（顶层的提醒与技师牌上的那一条同一个口径）
+  const alerts = (b.startOverdueAlerts ?? []).filter((a) => mine.has(a.sessionId));
+  const alertOf = new Map<number, (typeof alerts)[number]>();
+  for (const a of alerts) if (!alertOf.has(a.technicianId)) alertOf.set(a.technicianId, a);
   return {
     ...b,
-    technicians: b.technicians.map((t) => ({ ...t, note: '', suspendedReason: t.suspendedReason === null ? null : '', away: t.away ? { ...t.away, reason: '' } : null })),
+    technicians: b.technicians.map((t) => ({
+      ...t,
+      note: '',
+      suspendedReason: t.suspendedReason === null ? null : '',
+      away: t.away ? { ...t.away, reason: '' } : null,
+      startOverdue: alertOf.get(t.id) ?? null,
+    })),
     sessions,
-    ...(b.startOverdueAlerts ? { startOverdueAlerts: b.startOverdueAlerts.filter((a) => mine.has(a.sessionId)) } : {}),
+    ...(b.startOverdueAlerts ? { startOverdueAlerts: alerts } : {}),
     pending: [],
     today: { clocks: 0, designated: 0, rotation: 0, call: 0 },
     calls: [],

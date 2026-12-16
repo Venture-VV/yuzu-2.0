@@ -121,6 +121,26 @@ test('男宾部、女宾部的泡池（technician.pool）', async ({ step }) => 
     expect((await api(ctx.app, who.acc_male!, 'POST', '/api/clockroom/dispatch-batch', {})).status).toBe(403);
     expect((await api(ctx.app, who.acc_male!, 'POST', `/api/clockroom/sessions/${footSession}/void`, {})).status).toBe(403);
   });
+  await step('别的钟的「超时未起钟」提醒（带钟单号、手牌、项目、房间）：顶层与技师牌上的都不给泡池账号', async () => {
+    const visit = await checkIn('Q004');
+    const r = await dispatch(ctx.clerk, { visitId: visit, itemId: foot, technicianId: tech['33'], startNow: false, expectedTotal: 12800 });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    const late = r.body.sessions.find((s) => s.visitId === visit && s.itemId === foot)!.id;
+    await ctx.sql`UPDATE technician_sessions SET mobile_start_overdue_at = now() WHERE id = ${late}`;
+    // 钟房看得到（技师牌标红与右上角提醒）
+    const full = (await api<ClockroomBoard>(ctx.app, who.acc_ent!, 'GET', '/api/clockroom')).body;
+    expect(full.startOverdueAlerts?.some((a) => a.sessionId === late)).toBe(true);
+    expect(full.technicians.find((t) => t.id === tech['33'])!.startOverdue?.sessionId).toBe(late);
+    for (const u of ['acc_male', 'acc_female_lead']) {
+      const b = (await api<ClockroomBoard>(ctx.app, who[u]!, 'GET', '/api/clockroom')).body;
+      expect(b.startOverdueAlerts ?? [], u).toEqual([]);
+      expect(
+        b.technicians.filter((t) => t.startOverdue),
+        u,
+      ).toEqual([]);
+      expect(JSON.stringify(b), u).not.toContain(r.body.sessions.find((s) => s.id === late)!.sessionNo);
+    }
+  });
 });
 
 test('部门小仓与总仓', async ({ step }) => {
