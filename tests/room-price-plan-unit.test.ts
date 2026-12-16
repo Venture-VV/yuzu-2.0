@@ -1,4 +1,4 @@
-// 房间价格表 5a：6 种收法的校验与算价（docs/ROOM_PRICE_TABLE.md 第 4 节算例，一分不差）。纯函数，不连库。
+// 房间价格表 5a：6 种收法的校验与算价（房间价格表设计稿（PR #719）第 4 节算例，一分不差）。纯函数，不连库。
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_STORE_TIMEZONE } from '../src/shared/business-date';
 import { planQuoteText, roomPricePlanProblem, roomPriceQuote, type PlanClock, type PlanQuote, type PlanQuoteOptions, type RoomPricePlan, type RoomPriceTimeline } from '../src/shared/room-price-plan';
