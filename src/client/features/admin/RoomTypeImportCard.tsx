@@ -44,6 +44,9 @@ import { Badge, Button, Card, ConfirmCheck, Notice, SectionTitle, Segmented, Ske
 import { useInvalidateSpaces } from '../spaces/queries';
 import { DeviceListPreview } from './SpaceImportOthers';
 import { SpaceImportTabs, missingTabs, tabChoicesOf, type TabPicks } from './SpaceImportTabs';
+import { ROOM_PRICE_FILE } from '@shared/room-price-sheet';
+import { ROOM_SOURCE_LABELS } from '@shared/room-center';
+import { DEPARTMENT_NAMES } from '@shared/room-center-rules';
 
 const STATE_TONE = { new: 'pine', same: 'neutral', moved: 'yuzu', inactive: 'ember' } as const;
 const CHANGE_LABEL = { new: '新建', updated: '更新', unchanged: '未变' } as const;
@@ -59,9 +62,18 @@ function RoomTypeRowView({ row, issues, confirmed, onConfirm }: { row: RoomTypeP
         {row.isNew ? <Badge tone="pine">新</Badge> : <Badge>旧</Badge>}
         <Badge tone={CHANGE_TONE[row.change]}>{CHANGE_LABEL[row.change]}</Badge>
         <span className="num">{row.total} 间</span>
-        <span className="text-ink-2">
-          区域 {row.area || '—'} · 板块 {row.module}
-        </span>
+        {row.price ? (
+          // 《房间与房价》（2f）：种类、大类、板块（空着的不改）
+          <span className="text-ink-2" data-testid={`room-type-row-kind-${row.name}`}>
+            {row.price.source ? ROOM_SOURCE_LABELS[row.price.source] : '种类不改'}
+            {row.price.group !== undefined && ` · 大类 ${row.price.group || '（自己一个）'}`}
+            {row.price.department && ` · ${DEPARTMENT_NAMES[row.price.department]}`}
+          </span>
+        ) : (
+          <span className="text-ink-2">
+            区域 {row.area || '—'} · 板块 {row.module}
+          </span>
+        )}
         {row.feeRef && <span className="text-ink-2">收费 {row.feeRef}</span>}
         {row.feeText && (
           <span className="text-ink" data-testid={`room-type-row-fee-${row.name}`}>
@@ -131,6 +143,8 @@ export function RoomTypeImportCard() {
   const [notices, setNotices] = useState<string[]>([]);
   const [picks, setPicks] = useState<TabPicks>({});
   const [isList, setIsList] = useState(false);
+  /** 选的是《房间与房价》（2f） */
+  const [isPrices, setIsPrices] = useState(false);
   /** 《娱乐设备》的预览 */
   const [other, setOther] = useState<Extract<SpaceImportPreview, { kind: 'devices' }> | null>(null);
   /** 选的是《桌台列表》：不在这里导，写明去「餐饮 → 桌台」（TZ16） */
@@ -155,6 +169,7 @@ export function RoomTypeImportCard() {
     setNotices([]);
     setPicks({});
     setIsList(false);
+    setIsPrices(false);
     setOther(null);
     setTablesElsewhere(null);
     setConfirmNew(new Set());
@@ -196,9 +211,10 @@ export function RoomTypeImportCard() {
           setOther(null);
           setPreview(result.rooms);
           setIsList(result.kind === 'rooms');
+          setIsPrices(result.kind === 'prices');
           setTabs(result.kind === 'rooms' ? result.tabs : []);
           setTabOptions(result.kind === 'rooms' ? result.tabOptions : []);
-          setNotices(result.kind === 'rooms' ? result.notices : []);
+          setNotices(result.kind === 'rooms' || result.kind === 'prices' ? result.notices : []);
         }
         setPicks({});
         setConfirmNew(new Set());
@@ -282,7 +298,7 @@ export function RoomTypeImportCard() {
           // 提交时的门店：切了店再重提的服务端拒绝（STORE_MISMATCH），不写进另一家店
           storeId: session.store.id,
         },
-        summary: `${isList ? '房间列表' : '房型台账'} · ${ROOM_TYPE_MODE_LABELS[mode]} · ${file.fileName} · ${kept.length} 个房型`,
+        summary: `${isPrices ? '房间与房价' : isList ? '房间列表' : '房型台账'} · ${ROOM_TYPE_MODE_LABELS[mode]} · ${file.fileName} · ${kept.length} 个房型`,
         staffName: session.staff.displayName,
       });
       await Promise.all([invalidateSpaces(), qc.invalidateQueries({ queryKey: importsKey }), qc.invalidateQueries({ queryKey: ['room-center'] })]);
@@ -315,7 +331,12 @@ export function RoomTypeImportCard() {
       <Card className="space-y-3 p-5" data-testid="room-type-import">
         <div className="flex flex-wrap items-center gap-2">
           <SectionTitle>导入房间、娱乐设备</SectionTitle>
-          <a className="ml-auto" href="/api/admin/spaces/room-types/template" download={SPACE_TEMPLATE_FILES.rooms} data-testid="room-type-template">
+          <a className="ml-auto" href="/api/admin/room-categories/price-sheet" download={ROOM_PRICE_FILE} data-testid="room-price-sheet-export">
+            <Button size="sm" variant="ghost" icon={<Download className="size-4" />}>
+              导出《房间与房价》
+            </Button>
+          </a>
+          <a href="/api/admin/spaces/room-types/template" download={SPACE_TEMPLATE_FILES.rooms} data-testid="room-type-template">
             <Button size="sm" variant="ghost" icon={<Download className="size-4" />}>
               下载模版
             </Button>
@@ -327,7 +348,7 @@ export function RoomTypeImportCard() {
           </a>
         </div>
         <p className="text-[12.5px] text-ink-3">
-          按表头认：《房间列表》（「下载模版」就是这张）建房间，
+          按表头认：《房间与房价》一行一个房型（房型、大类、板块、种类、房间号、几人间、收费四列、备注），导出那一份改好再导回来，没改的不动； 《房间列表》（「下载模版」就是这张）建房间，
           <a className="mx-1 text-pine underline" href="/api/admin/spaces/import/template?kind=devices" download={SPACE_TEMPLATE_FILES.devices} data-testid="space-template-devices">
             《娱乐设备》
           </a>

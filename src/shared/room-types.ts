@@ -4,6 +4,7 @@
 // 各行加起来要等于「总数」。页面预览与服务端共用这一份解析（服务端写入前在锁里再解析一遍）。
 
 import { FEE_COLUMNS, parseFeeCells, type FeeCells, type FeeColumn } from './room-fees';
+import type { RoomPriceExtra } from './room-price-sheet';
 import { MAX_BUSINESS_TYPE, SPACE_BUSINESS_TYPES, SPACE_CODE_RE } from './spaces';
 
 export const ROOM_TYPE_COLUMNS = ['房型', '总数', '收费参考', '费用备注', '区域', 'CRM模块', '房间备注', '其他备注'] as const;
@@ -59,6 +60,8 @@ export interface RoomTypeRow {
   otherNote: string;
   /** 收费四列（第 2 批 2b，可选列）写的；没这几列或这一行四列都空为 null / 不带（这个房型的收费不动） */
   fee?: FeeCells | null;
+  /** 《房间与房价》来的行（第 2 批 2f）：大类、板块、种类、备注；房型台账、《房间列表》没有 */
+  price?: RoomPriceExtra;
 }
 
 export interface RoomTypeIssue {

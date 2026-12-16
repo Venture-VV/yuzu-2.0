@@ -3,6 +3,10 @@
 // 数据与下面的房型树同一份（GET /api/admin/room-categories），改完两边一起变。
 import { useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link } from 'react-router';
+import { Download, FileUp } from 'lucide-react';
+import { ADMIN_SECTIONS } from '@shared/admin';
+import { ROOM_PRICE_FILE } from '@shared/room-price-sheet';
 import { ROOM_SOURCE_LABELS, type RoomCategoriesAdmin } from '@shared/room-center';
 import { feePlanRulesText, type RoomFeePlanView } from '@shared/room-fees';
 import { api } from '../../lib/api';
@@ -63,9 +67,22 @@ export function RoomPriceOverviewCard() {
     <Card className="space-y-3 p-5" data-testid="room-price-overview">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <SectionTitle>价格总览</SectionTitle>
-        <Button size="sm" variant="secondary" onClick={() => setConverting(true)} disabled={!q.data} data-testid="room-price-convert">
-          从旧设置换算
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          {/* 《房间与房价》（2f）：导出这一份，改好在「导入导出」导回来 */}
+          <a href="/api/admin/room-categories/price-sheet" download={ROOM_PRICE_FILE} data-testid="room-price-export">
+            <Button size="sm" variant="ghost" icon={<Download className="size-4" />}>
+              导出《房间与房价》
+            </Button>
+          </a>
+          <Link to={`${ADMIN_SECTIONS.rooms.path}/import`} data-testid="room-price-import">
+            <Button size="sm" variant="ghost" icon={<FileUp className="size-4" />}>
+              导入
+            </Button>
+          </Link>
+          <Button size="sm" variant="secondary" onClick={() => setConverting(true)} disabled={!q.data} data-testid="room-price-convert">
+            从旧设置换算
+          </Button>
+        </div>
       </div>
       <p className="text-[13px] text-ink-2">
         每个房型怎么收房费。先在这里配好、核对；结账暂时照旧，门店打开「新房费计价」以后按这里收。原来在价目表、房态规则、客房房型里配的房价，点「从旧设置换算」一次换过来。
