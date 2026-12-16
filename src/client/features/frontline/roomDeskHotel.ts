@@ -20,7 +20,7 @@ import { useFrontdeskOp } from '../frontdesk/pending';
 import { roomUrl } from './roomQueries';
 import type { useAsk } from './deskKit';
 import { bookingCheckin, hotelStateTargets, hotelStateText, parseGuests } from './roomDeskMerge';
-import { askNote, askTag as askTagFor, roomName, tagLike } from './roomDeskModel';
+import { askNote, askTag as askTagFor, isPartyHost, roomName, tagLike } from './roomDeskModel';
 
 export interface HotelCtx {
   kit: ReturnType<typeof useAsk>;
@@ -79,17 +79,26 @@ export function useHotelOps(sel: Room | null, c: HotelCtx) {
     return c.canOperate;
   };
 
-  /** 空闲的包房回车：刷手牌，再问人数（回车 = 1 人）、备注（回车 = 不写），开单计时；一小时内有预订的先确认占用 */
-  const openUsage = async (r: Room) => {
+  /**
+   * 空闲的包房回车：刷手牌，再问人数（回车 = 1 人）、备注（回车 = 不写），开单计时；一小时内有预订的先确认占用。
+   * 跟台位一样开的（table，店主 2026-12-16：电竞房「开台的流程还是跟台位那边的流程是一样的操作」）：不问人数（照台位记 1 位），只问备注；
+   * 已经刷了手牌的（tag）不再问手牌
+   */
+  const openUsage = async (r: Room, preset: { tag?: string; table?: boolean } = {}) => {
     if (!guard()) return;
-    const tag = await askTag(`开单 · ${roomName(r)}`);
+    const verb = preset.table ? '开台' : '开单';
+    const tag = preset.tag ?? (await askTag(`${verb} · ${roomName(r)}`));
     if (!tag) return;
-    const n = await c.kit.askFor({ title: `开单 · ${roomName(r)} · 手牌 ${tag}`, prompt: `几位？空着回车 = 1 位（最多 ${MAX_USAGE_GUESTS}）`, placeholder: '人数', fallback: '1' });
-    if (n === null) return;
-    const guests = parseGuests(n);
-    if (guests === null) return c.no('人数没看懂', `输 1 到 ${MAX_USAGE_GUESTS} 的数字`);
+    let guests = 1;
+    if (!preset.table) {
+      const n = await c.kit.askFor({ title: `开单 · ${roomName(r)} · 手牌 ${tag}`, prompt: `几位？空着回车 = 1 位（最多 ${MAX_USAGE_GUESTS}）`, placeholder: '人数', fallback: '1' });
+      if (n === null) return;
+      const parsed = parseGuests(n);
+      if (parsed === null) return c.no('人数没看懂', `输 1 到 ${MAX_USAGE_GUESTS} 的数字`);
+      guests = parsed;
+    }
     const nv = await c.kit.askFor({
-      title: `开单 · ${roomName(r)} · ${guests} 位`,
+      title: preset.table ? `开台 · ${roomName(r)} · 手牌 ${tag}` : `开单 · ${roomName(r)} · ${guests} 位`,
       prompt: `备注（选填，例如 生日会、带 2 只狗），最多 ${MAX_USAGE_NOTE} 个字；空着回车 = 不写`,
       placeholder: '备注',
       fallback: '',
@@ -111,12 +120,22 @@ export function useHotelOps(sel: Room | null, c: HotelCtx) {
       url: roomUrl(r.spaceId!, 'usage'),
       body: { clientKey: key, spaceId: r.spaceId, tagCode: tag, guests, note, ...(useReserved ? { useReserved: true } : {}) },
       tagCodes: [`房 ${r.code}`],
-      summary: `开单 ${guests} 人（手牌 ${tag}）`,
+      summary: preset.table ? `开台（手牌 ${tag}）` : `开单 ${guests} 人（手牌 ${tag}）`,
       amount: null,
     }));
     if (!u) return;
     c.refresh();
-    c.say(`${roomName(r)}开单计时，手牌 ${u.tagCode} · ${u.guests} 位`, `${r.usagePriced ? '按店里的计费规则算，' : ''}结束按 F6，开错了输 cf 撤单；账在手牌上，离店时在收银台结`, r.key);
+    if (preset.table)
+      return c.say(
+        `${roomName(r)}开台计时，手牌 ${u.tagCode}`,
+        `${r.usagePriced ? '按店里的计费规则算，' : '这一类没设计费，结束时不收房费，'}结束再刷这张手牌或按 F6，开错了输 cf 撤单；账在手牌上，离店时在收银台结`,
+        r.key,
+      );
+    c.say(
+      `${roomName(r)}开单计时，手牌 ${u.tagCode} · ${u.guests} 位`,
+      `${r.usagePriced ? '按店里的计费规则算，' : ''}结束按 F6，开错了输 cf 撤单；${isPartyHost(r) ? '房里的客人要做康美项目，选中这间按 F8 刷他的手牌；' : ''}账在手牌上，离店时在收银台结`,
+      r.key,
+    );
   };
   /** 派对房撤单（输 cf）：只用于开错了——写原因，房间变空闲，使用单留档；已经挂到手牌上的费用不会自动作废（照柚子） */
   const cancelUsage = async (r: Room) => {
@@ -142,13 +161,14 @@ export function useHotelOps(sel: Room | null, c: HotelCtx) {
     c.refresh();
     c.say(`${roomName(r)}撤单了，回到空闲`, `${u.usageNo} · 手牌 ${u.tagCode}；已经挂的费用要到收银台按明细作废`, r.key);
   };
-  /** 包房 F6：结束计费（再确认一次）；费用按柚子的规则算，挂到手牌 */
+  /** 包房 F6：结束计费（再确认一次）；费用按柚子的规则算，挂到手牌。轰趴房里还有没做完的钟的，提醒一句（钟照做，做完房间才空） */
   const endUsage = async (r: Room) => {
     if (!guard()) return;
     if (!r.usage) return c.no(`${roomName(r)}没有在计时的单`);
+    const running = r.guests.flatMap((g) => g.sessions).filter((s) => s.status !== 'done').length;
     const v = await c.kit.askFor({
       title: `结束计费 · ${roomName(r)}`,
-      prompt: `手牌 ${r.usage.tagCode} · ${r.guestText ?? ''}：费用按店里的规则算，挂到手牌；房间转待清`,
+      prompt: `手牌 ${r.usage.tagCode} · ${r.guestText ?? ''}：费用按店里的规则算，挂到手牌；房间转待清${running ? `。房里还有 ${running} 个钟没做完：钟照做，做完房间才空` : ''}`,
       options: [{ label: '确认结束', value: 'ok' }],
     });
     if (v !== 'ok') return;

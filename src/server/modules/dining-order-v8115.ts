@@ -46,7 +46,7 @@ export const VoidBlameField = z.enum(VOID_BLAMES, '责任岗位不正确').optio
  * 先后（8.1.16，docs/ROOM_CENTER_V8115.md FT 默认做法）：
  *   ① 在住的客房（房号是客房的房号；客房的入住单在住、来访在店）——与以前一样；
  *   ② 房态中心里这间房现在的客人（房号是空间台账的编码，本店在用的空间，「客房」业态的不算——客房按 ① 找）：
- *      登记了的取先登记的那位，钟房直接派进来的取最早那张钟的客人，派对房等取开着的使用单的使用人（room-state.ts 的 currentGuestOfSpace）。
+ *      派对房等取开着的使用单的使用人（轰趴房里有人登记了康美项目也一样），登记了的取先登记的那位，钟房直接派进来的取最早那张钟的客人（room-state.ts 的 currentGuestOfSpace）。
  * 签名与返回值不变，调用方（点单页找客人、下单时在挂账的事务里再核对一次）只认 visitId 与 tagCode。
  */
 export async function findGuestByRoom(tx: Db, room: string): Promise<{ visitId: number; tagCode: string } | null> {

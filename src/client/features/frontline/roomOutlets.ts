@@ -21,6 +21,6 @@ export function useRoomOrderOutlets(): PanelOutlet[] {
 /** 卡片的 key（s12 / r3）与房里现在那位客人的来访（点单挂在他账上，待确认记录按它找） */
 export const roomOrderTarget = (room: RoomCard) => ({
   key: room.key,
-  visitId: room.guests[0]?.visitId ?? room.usage?.visitId ?? room.hotel?.stay?.visitId ?? null,
-  tagCode: room.guests[0]?.tagCode ?? room.usage?.tagCode ?? room.hotel?.stay?.tagCode ?? '',
+  visitId: room.usage?.visitId ?? room.guests[0]?.visitId ?? room.hotel?.stay?.visitId ?? null,
+  tagCode: room.usage?.tagCode ?? room.guests[0]?.tagCode ?? room.hotel?.stay?.tagCode ?? '',
 });
