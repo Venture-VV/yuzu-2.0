@@ -32,6 +32,7 @@ import {
 } from '@shared/oa';
 import { shiftDate } from '@shared/labels';
 import { can } from '@shared/permissions';
+import { positionsOfDepartment } from '@shared/positions';
 import type { Db, Tx } from '../../db';
 import { guard } from '../../auth/guard';
 import { writeAudit } from '../../lib/audit';
@@ -194,7 +195,8 @@ export function deptFilter(db: Db, actor: Actor) {
   if (can(actor, 'hr.attendance')) return db`true`;
   const dept = departmentOfPosition(actor.position);
   if (!dept || dept === 'company') return db`false`;
-  return dept === 'gmo' ? db`s.position = 'gmo'` : db`(s.position = ${`${dept}.lead`} OR s.position = ${`${dept}.staff`})`;
+  // 负责人、员工与另设的岗位（财务部的库管，店主 2026-12-16）；自建部门也是这两个
+  return db`s.position = ANY(${positionsOfDepartment(dept)}::text[])`;
 }
 
 /**

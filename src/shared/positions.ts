@@ -61,7 +61,13 @@ const CUSTOM_POSITION_PATTERN = /^x[a-z]{9}\.(lead|staff)$/;
 export const isCustomPosition = (key: unknown): key is CustomPositionKey => typeof key === 'string' && CUSTOM_POSITION_PATTERN.test(key);
 
 /** 写在代码里的岗位 */
-export type BuiltinPositionKey = 'president' | 'gmo' | `${LinedDepartment}.${'lead' | 'staff'}`;
+/**
+ * 部门里负责人、员工以外另设的岗位（店主 2026-12-16：财务部的「库管」，docs/POSITIONS_V8118.md 第 6 节，迁移 697–699）。
+ * 键仍是「部门.岗位」，部门所属照前半段认（组织架构、部门群、审批、考勤与 departmentOfPosition 一样）
+ */
+export type ExtraPositionKey = 'finance.keeper';
+export const EXTRA_POSITIONS: Partial<Record<LinedDepartment, readonly ExtraPositionKey[]>> = { finance: ['finance.keeper'] };
+export type BuiltinPositionKey = 'president' | 'gmo' | `${LinedDepartment}.${'lead' | 'staff'}` | ExtraPositionKey;
 export type PositionKey = BuiltinPositionKey | CustomPositionKey;
 /** 岗位所在的部门（内置的或自建的） */
 export type PositionDepartment = OrgDepartment | CustomDepartment;
@@ -157,6 +163,8 @@ export const PERMISSION_COLUMN: Record<Permission, PermissionColumn> = {
   // 项目安排、看平面图（店主 2026-12-15，康美部）：开单与看房态，跟着业务录入走
   'room.arrange': 'entry',
   'room.map': 'entry',
+  // 泡池（店主 2026-12-16，男宾部、女宾部看泡池、不看钟房）：刷手牌、刷工牌派钟，跟着业务录入走
+  'technician.pool': 'entry',
   // 看技师电话（技师 12.02）：门店管理者看，随部门负责人
   'technician.phone': 'dept',
   // 技师提成绩效（12.13 第 3 条）：保健部负责人（高级管理员）与总经办，随部门负责人那一列
@@ -364,7 +372,11 @@ const FRONT_OP: Permission[] = [
   'room.housekeep',
   'booking.manage',
 ];
-/** 浴区（男宾、女宾）与娱乐部员工：在店客人的手牌挂账、点单、房态 */
+/**
+ * 浴区（男宾、女宾）与娱乐部员工：在店客人的手牌挂账、点单。
+ * 店主 2026-12-16：男宾部、女宾部看发卡台（挂账、点单）、泡池，不看房态——「客房打扫、维修」只给娱乐部（休闲娱乐的房间），
+ * 男宾、女宾另有「泡池」（BATH_AREA）
+ */
 const AREA_OP: Permission[] = [
   ...BASE_OWN,
   'frontdesk.read',
@@ -377,8 +389,9 @@ const AREA_OP: Permission[] = [
   'dining.voidWater',
   'dining.voidFruit',
   'emenu.view',
-  'room.housekeep',
 ];
+/** 男宾部、女宾部（店主 2026-12-16）：泡池派钟、下钟，不带钟房的其他页面 */
+const BATH_AREA: Permission[] = [...AREA_OP, 'technician.pool'];
 /** 各部门负责人共有：本部门台账（当日流水）、审批中心、作废本部门员工登记错的明细、本部门员工账号 */
 // OA-05：各部门负责人看本部门员工的排班与考勤（hr.attendanceDept，算「本部门台账 / 报表」）
 const LEAD_COMMON: Permission[] = ['ledger.readToday', 'approval.act', 'staff.dept', 'hr.attendanceDept', 'academy.coach'];
@@ -455,12 +468,23 @@ const BASE_DEFAULTS: Record<Exclude<BuiltinPositionKey, 'president'>, readonly P
     'dining.ledger',
   ],
   'front.staff': FRONT_OP,
-  'male.lead': [...AREA_OP, ...LEAD_COMMON, 'frontdesk.correct', 'auth.vipOverride'],
-  'male.staff': AREA_OP,
-  'female.lead': [...AREA_OP, ...LEAD_COMMON, 'frontdesk.correct', 'auth.vipOverride'],
-  'female.staff': AREA_OP,
-  'ent.lead': [...AREA_OP, ...LEAD_COMMON, 'technician.dispatch', 'technician.announce', 'technician.board', 'frontdesk.correct', 'technician.voidLate', 'technician.phone', 'costcard.ent'],
-  'ent.staff': [...AREA_OP, 'technician.dispatch', 'technician.announce', 'technician.board', 'costcard.ent'],
+  'male.lead': [...BATH_AREA, ...LEAD_COMMON, 'frontdesk.correct', 'auth.vipOverride'],
+  'male.staff': BATH_AREA,
+  'female.lead': [...BATH_AREA, ...LEAD_COMMON, 'frontdesk.correct', 'auth.vipOverride'],
+  'female.staff': BATH_AREA,
+  'ent.lead': [
+    ...AREA_OP,
+    ...LEAD_COMMON,
+    'room.housekeep',
+    'technician.dispatch',
+    'technician.announce',
+    'technician.board',
+    'frontdesk.correct',
+    'technician.voidLate',
+    'technician.phone',
+    'costcard.ent',
+  ],
+  'ent.staff': [...AREA_OP, 'room.housekeep', 'technician.dispatch', 'technician.announce', 'technician.board', 'costcard.ent'],
   'dining.lead': [
     ...BASE_OWN,
     ...LEAD_COMMON,
@@ -479,8 +503,7 @@ const BASE_DEFAULTS: Record<Exclude<BuiltinPositionKey, 'president'>, readonly P
     'emenu.view',
     'frontdesk.correct',
     'dining.returnTable',
-    'inventory.read',
-    'inventory.cost',
+    // 店主 2026-12-16：库管以下只看本部门的小仓——「查看库存」「看成本」（总仓与各部门的结存、金额）收回
     'costcard.dining',
   ],
   'dining.staff': [
@@ -534,7 +557,8 @@ const BASE_DEFAULTS: Record<Exclude<BuiltinPositionKey, 'president'>, readonly P
     'room.arrange',
     'room.map',
   ],
-  'kitchen.lead': [...BASE_OWN, ...LEAD_COMMON, ...DEPT_STOCK, 'dining.kitchen', 'inventory.read', 'inventory.cost', 'request.stock', 'canteen.menu', 'canteen.checkin', 'costcard.dining'],
+  // 店主 2026-12-16：「查看库存」「看成本」「核库」（都看得到总仓）收回，只看本部门的小仓；核库照 12-12（ES39）由采购做
+  'kitchen.lead': [...BASE_OWN, ...LEAD_COMMON, ...DEPT_STOCK, 'dining.kitchen', 'canteen.menu', 'canteen.checkin', 'costcard.dining'],
   'kitchen.staff': [...BASE_OWN, 'dining.kitchen', 'deptStock.operate', 'canteen.menu', 'canteen.checkin', 'costcard.dining'],
   'wellness.lead': [
     ...BASE_OWN,
@@ -572,7 +596,8 @@ const BASE_DEFAULTS: Record<Exclude<BuiltinPositionKey, 'president'>, readonly P
     'techMobile.use',
     'techMobile.commission',
   ],
-  'eng.lead': [...BASE_OWN, ...LEAD_COMMON, ...DEPT_STOCK, 'room.housekeep', 'device.test', 'asset.read', 'asset.manage', 'linen.read', 'location.view', 'inventory.read'],
+  // 店主 2026-12-16：「查看库存」收回，只看本部门的小仓
+  'eng.lead': [...BASE_OWN, ...LEAD_COMMON, ...DEPT_STOCK, 'room.housekeep', 'device.test', 'asset.read', 'asset.manage', 'linen.read', 'location.view'],
   'eng.staff': [...BASE_OWN, 'room.housekeep', 'device.test', 'deptStock.operate'],
   'finance.lead': [
     ...BASE_OWN,
@@ -630,47 +655,33 @@ const BASE_DEFAULTS: Record<Exclude<BuiltinPositionKey, 'president'>, readonly P
     'invoice.issue',
     'ar.manage',
   ],
+  // 库管（店主 2026-12-16「库管这个角色仍然属于财务部……只需要上面我说的这些权限，额外普通财务员工的权限不必配有」）：
+  // 总仓的库存（看、收货、领料、退回、盘点录入）、发起退供应商、需求单核库、布草、资产、所有部门的小仓（查看、盘点、登记耗用）；
+  // 不看成本金额（店主 2026-12-13 库管不看价格），不冲销、不导出、不采购、不付款，没有财务部员工的账务
+  'finance.keeper': [...BASE_OWN, 'inventory.read', 'inventory.operate', 'supplierReturn.create', 'request.stock', 'linen.read', 'linen.manage', 'asset.read', 'asset.manage', 'deptStock.audit'],
+  // 库管分出去以后外联部只做采购（店主 2026-12-16，docs/POSITIONS_V8118.md 第 6 节，迁移 699）：
+  // 总仓的收货、领料、盘点录入，发起退供应商，布草，资产，所有部门的小仓，冲销库存单据都归库管；
+  // 「查看库存与物资单据」留着（ERP 的采购页要它）；「需求单核库」照店主 2026-12-12 ES39「核库是采购做的」留着，库管也有
   'outreach.lead': [
     ...BASE_OWN,
     ...LEAD_COMMON,
     'inventory.read',
     'inventory.export',
     'payable.read',
-    'linen.read',
-    'asset.read',
     'contract.read',
     'expense.read',
     'inventory.cost',
-    'deptStock.audit',
-    'inventory.operate',
     'purchase.manage',
-    'supplierReturn.create',
     'supplierReturn.answer',
     'request.stock',
-    'linen.manage',
     'petty.use',
-    'asset.manage',
     'contract.manage',
     'payment.request',
     'inventory.approve',
     'request.review',
-    'inventory.void',
     'costcard.price',
   ],
-  'outreach.staff': [
-    ...BASE_OWN,
-    'inventory.read',
-    'inventory.operate',
-    'purchase.manage',
-    'supplierReturn.create',
-    'supplierReturn.answer',
-    'request.stock',
-    'linen.read',
-    'linen.manage',
-    'petty.use',
-    'payment.request',
-    'costcard.price',
-  ],
+  'outreach.staff': [...BASE_OWN, 'inventory.read', 'purchase.manage', 'supplierReturn.answer', 'request.stock', 'petty.use', 'payment.request', 'costcard.price'],
   'vip.lead': [
     ...BASE_OWN,
     ...LEAD_COMMON,
@@ -718,29 +729,46 @@ const BASE_DEFAULTS: Record<Exclude<BuiltinPositionKey, 'president'>, readonly P
  * 这几个与自建部门要给，在后台「岗位权限」里按岗位加
  */
 export const COSTCARD_DAILY_DEPARTMENTS: readonly LinedDepartment[] = TABLE3_DEPARTMENTS.filter((d) => d !== 'outreach');
+/**
+ * 本部门小仓（店主 2026-12-16「每个部门都可以看到自己部门的本部门小仓，但不能看到其他的，库管及以上可以看到所有部门的，包括总仓」，
+ * docs/POSITIONS_V8118.md 第 6 节，迁移 699）：表 3 的 13 个部门的负责人与员工都有「本部门小仓」（只看、只登记员工账号里设的那个领料小仓）。
+ * 保安部（只管巡场）、客服部（只做差评评查）照成本卡每日用品的先例不加，技术支持部本来全有、总经办按 gmoDefaults；自建部门在 CUSTOM_DEFAULTS
+ */
+export const DEPT_STOCK_DEPARTMENTS: readonly LinedDepartment[] = TABLE3_DEPARTMENTS;
+// 只算部门的负责人与员工：另设的岗位（库管）照店主点名的那几项，不跟着部门多拿
+const inDepartments = (key: string, ds: readonly LinedDepartment[]) => ds.some((d) => key === `${d}.lead` || key === `${d}.staff`);
 export const POSITION_DEFAULTS: Record<Exclude<BuiltinPositionKey, 'president'>, readonly Permission[]> = Object.fromEntries(
-  Object.entries(BASE_DEFAULTS).map(([key, perms]) => [key, COSTCARD_DAILY_DEPARTMENTS.some((d) => key.startsWith(`${d}.`)) ? [...perms, 'costcard.daily'] : perms]),
-) as Record<Exclude<BuiltinPositionKey, 'president'>, readonly Permission[]>;
+  Object.entries(BASE_DEFAULTS).map(([key, perms]) => [
+    key,
+    [
+      ...new Set<Permission>([
+        ...perms,
+        ...(inDepartments(key, COSTCARD_DAILY_DEPARTMENTS) ? (['costcard.daily'] as const) : []),
+        ...(inDepartments(key, DEPT_STOCK_DEPARTMENTS) ? (['deptStock.operate'] as const) : []),
+      ]),
+    ],
+  ]),
+) as unknown as Record<Exclude<BuiltinPositionKey, 'president'>, readonly Permission[]>;
 
 /**
  * 自建部门两个岗位的默认（新建部门时写进库里的建议权限，之后在「岗位权限 → 分部门岗位职权配置」按岗位改）：
- * 员工只有人人都有的几项；负责人另有审批、本部门员工的账号、排班考勤与带教签核（不含当日流水）
+ * 员工只有人人都有的几项与本部门小仓（店主 2026-12-16，迁移 699）；负责人另有审批、本部门员工的账号、排班考勤与带教签核（不含当日流水）
  */
 export const CUSTOM_DEFAULTS: Record<'lead' | 'staff', readonly Permission[]> = {
-  lead: [...BASE_OWN, 'approval.act', 'staff.dept', 'hr.attendanceDept', 'academy.coach'],
-  staff: BASE_OWN,
+  lead: [...BASE_OWN, 'deptStock.operate', 'approval.act', 'staff.dept', 'hr.attendanceDept', 'academy.coach'],
+  staff: [...BASE_OWN, 'deptStock.operate'],
 };
 
 const LEAD_NOTES: Partial<Record<LinedDepartment, Partial<Record<PermissionColumn, string>>>> = {
   hr: { cross: '人事行政范围', account: '本部门员工' },
   front: { cross: '接待 / 收银范围', account: '本部门员工' },
-  dining: { cross: '出品 / 库存范围', account: '本部门员工' },
+  dining: { account: '本部门员工' },
   kangmei: { member: '项目权益', account: '本部门员工' },
-  kitchen: { cross: '库存 / 采购范围', account: '本部门员工' },
+  kitchen: { account: '本部门员工' },
   wellness: { member: '保健项目权益', account: '本部门员工' },
   eng: { cross: '维修 / 资产范围', account: '本部门员工' },
   finance: { cross: '全店财务数据', approve: '财务审核' },
-  outreach: { cross: '供应商 / 采购 / 库存范围', approve: '采购 / 库存审核', account: '本部门员工' },
+  outreach: { cross: '供应商 / 采购范围', approve: '采购审核', account: '本部门员工' },
   vip: { cross: '大客户 / 会员范围', member: '大客户权益', account: '本部门员工' },
 };
 const STAFF_NOTES: Partial<Record<LinedDepartment, Partial<Record<PermissionColumn, string>>>> = {
@@ -751,7 +779,7 @@ const STAFF_NOTES: Partial<Record<LinedDepartment, Partial<Record<PermissionColu
   wellness: { entry: '服务登记' },
   eng: { entry: '维修工单' },
   finance: { dept: '本岗账务', entry: '账务录入' },
-  outreach: { entry: '采购 / 库存 / 入库操作' },
+  outreach: { entry: '采购' },
   vip: { entry: '客户对接 / 登记', member: '权益登记' },
 };
 
@@ -762,9 +790,10 @@ const LEAD_COLUMNS: Record<LinedDepartment, PermissionColumn[]> = {
   male: ['own', 'dept', 'entry', 'approve', 'account'],
   female: ['own', 'dept', 'entry', 'approve', 'account'],
   ent: ['own', 'dept', 'entry', 'approve', 'account'],
-  dining: ['own', 'dept', 'cross', 'entry', 'approve', 'account'],
+  // 餐饮部、出品部负责人的「跨部门数据」（表 3 写的是库存范围）店主 2026-12-16 收回：只看本部门的小仓
+  dining: ['own', 'dept', 'entry', 'approve', 'account'],
   kangmei: ['own', 'dept', 'entry', 'approve', 'member', 'account'],
-  kitchen: ['own', 'dept', 'cross', 'entry', 'approve', 'account'],
+  kitchen: ['own', 'dept', 'entry', 'approve', 'account'],
   wellness: ['own', 'dept', 'entry', 'approve', 'member', 'account'],
   eng: ['own', 'dept', 'cross', 'entry', 'approve', 'account'],
   finance: ['own', 'dept', 'cross', 'entry', 'approve', 'member'],
@@ -798,8 +827,8 @@ const LEGACY: Record<LinedDepartment, { lead: [Role, Duty[]]; staff: [Role, Duty
   eng: { lead: ['backoffice', []], staff: ['backoffice', []] },
   // 审批的「财务」组按对账付款、成本核算职责认人：只给负责人（员工不可审核）
   finance: { lead: ['backoffice', ['payable', 'cost']], staff: ['backoffice', []] },
-  // 外联部员工同时做采购、库存、入库（表 4 后台配置说明第 4 条）：这是店主定的，不受「分岗不兼任」限制（GW5）
-  outreach: { lead: ['backoffice', ['approve']], staff: ['backoffice', ['stock', 'purchase']] },
+  // 外联部员工原来同时做采购、库存、入库（表 4 后台配置说明第 4 条，GW5）；店主 2026-12-16 库存、入库归财务部的库管，外联部只做采购
+  outreach: { lead: ['backoffice', ['approve']], staff: ['backoffice', ['purchase']] },
   vip: { lead: ['account_manager', ['concierge_manager']], staff: ['account_manager', ['concierge']] },
   // 保安部、技术支持部（8.2.41）：旧岗位只给按旧岗位判断的几处用，取后勤人员，不进前台的通知、店总 / 店主的审批组；
   // 技术支持部的权限按 ALL_PERMISSION_POSITIONS 全开，不靠旧岗位
@@ -809,6 +838,20 @@ const LEGACY: Record<LinedDepartment, { lead: [Role, Duty[]]; staff: [Role, Duty
 };
 
 const deptName = (k: OrgDepartment) => ORG_DEPARTMENTS.find((d) => d.key === k)!.name;
+
+/** 另设的岗位（EXTRA_POSITIONS）：库管是管理员一级，旧岗位按后勤人员、职责物资经办（收货验收名单认它是仓库那一头） */
+const EXTRA_DEFS: Record<ExtraPositionKey, PositionDef> = {
+  'finance.keeper': {
+    key: 'finance.keeper',
+    department: 'finance',
+    title: '库管',
+    level: 'admin',
+    legacyRole: 'backoffice',
+    duties: ['stock'],
+    columns: ['own', 'dept', 'cross', 'entry'],
+    notes: { dept: '资产卡片、布草', cross: '总仓与各部门小仓', entry: '收货 / 领料 / 盘点 / 退供应商 / 资产' },
+  },
+};
 
 export const POSITIONS: readonly PositionDef[] = [
   {
@@ -851,6 +894,7 @@ export const POSITIONS: readonly PositionDef[] = [
       columns: STAFF_COLUMNS[d] ?? ['own', 'entry'],
       notes: STAFF_NOTES[d],
     },
+    ...(EXTRA_POSITIONS[d] ?? []).map((key): PositionDef => EXTRA_DEFS[key]),
   ]),
 ];
 
@@ -883,8 +927,8 @@ function customDef(key: CustomPositionKey): PositionDef {
   const [dept, level] = key.split('.') as [CustomDepartment, 'lead' | 'staff'];
   const title = customPositionTitle(departmentName(dept), level);
   return level === 'lead'
-    ? { key, department: dept, title, level: 'senior', legacyRole: 'backoffice', duties: [], columns: ['own', 'dept', 'approve', 'account'] }
-    : { key, department: dept, title, level: 'admin', legacyRole: 'backoffice', duties: [], columns: ['own'] };
+    ? { key, department: dept, title, level: 'senior', legacyRole: 'backoffice', duties: [], columns: ['own', 'dept', 'entry', 'approve', 'account'] }
+    : { key, department: dept, title, level: 'admin', legacyRole: 'backoffice', duties: [], columns: ['own', 'entry'] };
 }
 
 export function isPositionKey(value: unknown): value is PositionKey {
@@ -898,11 +942,11 @@ export function positionLabel(key: PositionKey | null | undefined): string {
   const p = BY_KEY.get(key);
   return p ? p.title : isCustomPosition(key) ? customDef(key).title : key;
 }
-/** 这个部门的两个岗位（公司是总裁、总经办是总经办成员，只有一个） */
+/** 这个部门的岗位：负责人、员工，另设的（财务部的库管）排在后面；公司是总裁、总经办是总经办成员，只有一个 */
 export function positionsOfDepartment(dept: PositionDepartment): PositionKey[] {
   if (dept === 'company') return ['president'];
   if (dept === 'gmo') return ['gmo'];
-  return [`${dept}.lead`, `${dept}.staff`] as PositionKey[];
+  return [`${dept}.lead`, `${dept}.staff`, ...(EXTRA_POSITIONS[dept as LinedDepartment] ?? [])] as PositionKey[];
 }
 
 /** 总经办成员的默认：除账号与基础数据外各列的全部权限，去掉只属于专用账号的几项 */
@@ -951,8 +995,8 @@ export function applyAdjust(base: Iterable<Permission>, adjust: PermissionAdjust
  * 不按部门限定的话，前台店员能给自己选「财务部员工」，马上就有付款、回款登记（Codex 安全审查 02d66df）。
  * - 一线部门（前厅、男宾、女宾、娱乐、餐饮、康美、保健）：前台店员选员工，值班经理选负责人或员工；
  * - 后勤部门（人力行政、出品、工程）与浴区（男宾、女宾）的员工：后勤人员；
- * - 外联部（库存采购）：物资经办、采购经办选员工，库存采购负责人选负责人或员工；
- * - 财务部：对账付款、成本核算选员工（负责人只由总裁在后台定）；
+ * - 外联部（采购）：采购经办选员工，库存采购负责人选负责人或员工；
+ * - 财务部：对账付款、成本核算选员工，物资经办选库管（店主 2026-12-16）；负责人只由总裁在后台定；
  * - 大客户部：客户经理、管家员工选员工，管家经理选负责人或员工；
  * - 店总：总经办与一线、后勤、大客户部的负责人或员工（财务部、外联部要有对应职责）；
  * - 康美部职责选康美部员工，部门申购选一线与后勤部门的员工，法务选人力行政部员工。
@@ -971,7 +1015,8 @@ const BY_ROLE: Partial<Record<Role, readonly PositionKey[]>> = {
   store_manager: ['gmo', ...leadOf([...FRONT_LINE, ...BACK_OFFICE, 'vip']), ...staffOf([...FRONT_LINE, ...BACK_OFFICE, 'vip'])],
 };
 const BY_DUTY: Partial<Record<Duty, readonly PositionKey[]>> = {
-  stock: ['outreach.staff'],
+  // 物资经办（老账号）：店主 2026-12-16 起库存、入库归财务部的库管
+  stock: ['finance.keeper'],
   purchase: ['outreach.staff'],
   approve: ['outreach.lead', 'outreach.staff'],
   payable: ['finance.staff'],

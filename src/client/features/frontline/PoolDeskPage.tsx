@@ -104,8 +104,9 @@ export function PoolDeskPage() {
   const qc = useQueryClient();
   const inputRef = useRef<HTMLInputElement>(null);
   const kit = useAsk(inputRef);
-  const canRead = session.technicians && can('technician.dispatch');
-  // 派钟要「前台操作」（服务端 guard technician.dispatch + frontdesk.operate）；只有派钟权限的岗位能看、能下钟
+  // 「钟房派钟」或「泡池」（店主 2026-12-16，男宾部、女宾部只有泡池：服务端只给泡池的钟、只放助浴的项目）
+  const canRead = session.technicians && (can('technician.dispatch') || can('technician.pool'));
+  // 派钟要「前台操作」（服务端 guard 钟房派钟或泡池 + frontdesk.operate）；只有派钟（或泡池）权限的岗位能看、能下钟
   const canDispatch = can('frontdesk.operate');
 
   const boardQ = useClockroom();

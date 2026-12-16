@@ -82,6 +82,33 @@ test('岗位职权数据（P04）', async ({ step }) => {
         'dining.lead',
         'front.lead',
         'gmo',
+        // 699（店主 2026-12-16）：本部门小仓、泡池、库管归财务部、外联部只做采购——新库里排在 560 之后、781 之前，一个岗位一条
+        // （出品部、工程部员工原来就有本部门小仓，没有变动不记；新岗位库管的初始建议权限照 777、912 不记）
+        'dining.lead',
+        'dining.staff',
+        'eng.lead',
+        'ent.lead',
+        'ent.staff',
+        'female.lead',
+        'female.staff',
+        'finance.lead',
+        'finance.staff',
+        'front.lead',
+        'front.staff',
+        'gmo',
+        'hr.lead',
+        'hr.staff',
+        'kangmei.lead',
+        'kangmei.staff',
+        'kitchen.lead',
+        'male.lead',
+        'male.staff',
+        'outreach.lead',
+        'outreach.staff',
+        'vip.lead',
+        'vip.staff',
+        'wellness.lead',
+        'wellness.staff',
         'kitchen.lead',
         'kitchen.staff',
         'hr.lead',
@@ -164,6 +191,21 @@ test('岗位职权数据（P04）', async ({ step }) => {
         perm,
       ).toEqual(['gmo', 'kangmei.lead', 'kangmei.staff']);
     }
+    // 699：库管是财务部另设的岗位；外联部只做采购；男宾、女宾有泡池、没有房态
+    expect(cat.find((c) => c.key === 'finance.keeper')).toMatchObject({ department: 'finance', title: '库管', level: 'admin' });
+    expect(log.some((l) => l.positionKey === 'finance.keeper')).toBe(false);
+    for (const perm of ['inventory.operate', 'supplierReturn.create', 'linen.manage', 'asset.manage'])
+      expect(
+        rows.filter((r) => r.permission === perm && r.positionKey.startsWith('outreach.')),
+        perm,
+      ).toEqual([]);
+    expect(
+      rows
+        .filter((r) => r.permission === 'technician.pool')
+        .map((r) => r.positionKey)
+        .sort(),
+    ).toEqual(['female.lead', 'female.staff', 'gmo', 'male.lead', 'male.staff']);
+    expect(rows.filter((r) => r.permission === 'room.housekeep' && /^(male|female)\./.test(r.positionKey))).toEqual([]);
     await expect(ctx.sql`DELETE FROM position_config_log`).rejects.toThrow();
   });
   await step('算权限按库里的建议权限：前厅部员工的建议里去掉一项、加一项，下一次请求就生效；别的部门的员工不受影响', async () => {

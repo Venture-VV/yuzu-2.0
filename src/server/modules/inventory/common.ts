@@ -172,10 +172,14 @@ export async function actorDepartmentId(db: Db, actorId: number): Promise<number
 }
 
 /** 本部门小仓的部门申购（或店主）：签收领料、急采与补单等（v0.7.11） */
-export async function canOperateDept(db: Db, actor: Actor, departmentId: number | null): Promise<boolean> {
+export async function canOperateDept(db: Db, actor: Actor, departmentId: number | null, warehouseId?: number | null): Promise<boolean> {
   if (actor.role === 'owner') return true;
   if (departmentId === null || !can(actor, 'deptStock.operate')) return false;
-  return (await actorDepartmentId(db, actor.id)) === departmentId;
+  if ((await actorDepartmentId(db, actor.id)) !== departmentId) return false;
+  // 小仓每家店一个：只认当前门店的（PR #671 Codex 安全审查：别的店同一部门的小仓不能动）
+  if (warehouseId == null) return true;
+  const [own] = await db`SELECT 1 FROM warehouses WHERE id = ${warehouseId} AND store_id = ${currentStoreId()}`;
+  return !!own;
 }
 
 /** 部门的小仓（部门停用后小仓也停用）；没有返回 null */

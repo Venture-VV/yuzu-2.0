@@ -178,6 +178,7 @@ async function assertRoleStaff(tx: Tx, staffId: number) {
  * 有效期两头都含，按门店日期，可以只填一头。
  */
 const isoDay = z.iso.date('日期写成 2026-12-08');
+const GF_POSITION_PATTERN = /^(president|gmo|[a-z]+\.(lead|staff))$/;
 const ScopeFields = {
   entityId: z.number().int().positive().nullable().default(null),
   scopeDepartmentId: z.number().int().positive().nullable().default(null),
@@ -185,6 +186,8 @@ const ScopeFields = {
     .string()
     .trim()
     .refine((v) => isPositionKey(v), '岗位不对')
+    // 授权表的约束（迁移 962）只认负责人、员工；另设的岗位（财务部的库管，店主 2026-12-16）先不能按岗位授权，授给人就行
+    .refine((v) => GF_POSITION_PATTERN.test(v), '库管这类另设的岗位还不能按岗位授权，请直接授给人')
     .nullable()
     .default(null),
   validFrom: isoDay.nullable().default(null),

@@ -1,6 +1,6 @@
 // 钟房的接口（8.1.37 从 clockroom.ts 拆出来：那个文件超过 1500 行）。业务都在 clockroom.ts，这里只登记路由。
 
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { ISO_DATE } from '@shared/business-date';
 import type { ClockroomBoard } from '@shared/clockroom';
@@ -21,6 +21,7 @@ import { changeSessionItem } from './clockroom-change';
 import { extensionLine } from './clockroom-extend';
 import { setLeaveDays } from './technician-leave-return';
 import { settleQuietly } from './room-waits';
+import { assertPoolDispatch, assertPoolSession, poolClockBoard, poolOnly } from './pool';
 import { assignLine, changeState, clockroomBoard, clockSpaces, DispatchInput, ExtendInput, finishSession, setSessionSpace, startSession, transferSession, voidSession } from './clockroom';
 
 /**
@@ -45,10 +46,12 @@ export function registerClockroomRoutes(app: FastifyInstance, deps: Deps) {
   const post = async () => (await loadBills()).postCharges;
 
   // 看板：钟房与排位播报（回测整改 P03）共用同一份排位数据，只有排位播报的岗位也能看；
-  // 「项目安排」（店主 2026-12-15）要挑技师：只有这一项的（康美部）给精简的（arrangeClockBoard）
-  app.get('/api/clockroom', { preHandler: guardAny('technician.dispatch', 'technician.announce', 'room.arrange') }, async (req) => {
+  // 「项目安排」（店主 2026-12-15）要挑技师：只有这一项的（康美部）给精简的（arrangeClockBoard）；
+  // 「泡池」（店主 2026-12-16，男宾部、女宾部）：另给泡池的钟（poolClockBoard），好在泡池页上钟、下钟
+  app.get('/api/clockroom', { preHandler: guardAny('technician.dispatch', 'technician.announce', 'room.arrange', 'technician.pool') }, async (req) => {
     const b = await clockroomBoard(sql, deps);
-    return can(req.actor, 'technician.dispatch') || can(req.actor, 'technician.announce') ? b : arrangeClockBoard(b);
+    if (can(req.actor, 'technician.dispatch') || can(req.actor, 'technician.announce')) return b;
+    return can(req.actor, 'technician.pool') ? poolClockBoard(sql, b) : arrangeClockBoard(b);
   });
 
   app.get('/api/clockroom/events', { preHandler: guard('technician.dispatch') }, async (req) => {
@@ -57,8 +60,13 @@ export function registerClockroomRoutes(app: FastifyInstance, deps: Deps) {
     return clockEvents(sql, date ?? today, today);
   });
 
-  app.post('/api/clockroom/dispatch', { preHandler: guard('technician.dispatch', 'frontdesk.operate') }, async (req) => {
+  // 派钟、上钟、下钟回的看板：只有「泡池」的照 GET 一样只给泡池的钟
+  const boardFor = async (req: FastifyRequest, b: ClockroomBoard) => (poolOnly(req.actor) ? poolClockBoard(sql, b) : b);
+
+  // 派钟：钟房派钟 + 前台操作；只有「泡池」的（男宾部、女宾部，店主 2026-12-16）只放助浴的项目、不选房间（assertPoolDispatch）
+  app.post('/api/clockroom/dispatch', { preHandler: [guard('frontdesk.operate'), guardAny('technician.dispatch', 'technician.pool')] }, async (req) => {
     const d = parse(DispatchInput, req.body);
+    if (poolOnly(req.actor)) await assertPoolDispatch(sql, d);
     const postCharges = await post();
     await postCharges(
       deps,
@@ -67,7 +75,7 @@ export function registerClockroomRoutes(app: FastifyInstance, deps: Deps) {
       ctxOf(req),
       { session: { dispatch: { startNow: d.startNow, skipReason: d.skipReason, spaceId: d.spaceId, bookingId: d.bookingId, prep: d.prep } } },
     );
-    return clockroomBoard(sql, deps);
+    return boardFor(req, await clockroomBoard(sql, deps));
   });
 
   // 8.1.40：一次给多张手牌派钟（一个操作编号、一个事务，全部生效或全部不生效），权限与单张派钟相同
@@ -76,16 +84,21 @@ export function registerClockroomRoutes(app: FastifyInstance, deps: Deps) {
   app.get('/api/clockroom/spaces', { preHandler: guard('technician.dispatch') }, async () => clockSpaces(sql));
   app.post('/api/clockroom/sessions/:id/space', { preHandler: guard('technician.dispatch') }, async (req) => setSessionSpace(deps, parse(idParam, req.params).id, req.body, ctxOf(req)));
 
-  app.post('/api/clockroom/sessions/:id/start', { preHandler: guard('technician.dispatch') }, async (req) => startSession(deps, parse(idParam, req.params).id, ctxOf(req)));
+  // 上钟、下钟：只有「泡池」的只能动泡池的钟（不进房间的助浴项目，assertPoolSession）
+  const dispatchOrPool = guardAny('technician.dispatch', 'technician.pool');
+  const poolSession = async (req: FastifyRequest) => {
+    if (poolOnly(req.actor)) await assertPoolSession(sql, parse(idParam, req.params).id);
+  };
+  app.post('/api/clockroom/sessions/:id/start', { preHandler: [dispatchOrPool, poolSession] }, async (req) => boardFor(req, await startSession(deps, parse(idParam, req.params).id, ctxOf(req))));
   // 8.2.37：技师到房核对手牌（钟房、房态中心都能点；技师自己填客人的手牌号）
   app.post('/api/clockroom/sessions/:id/arrive', { preHandler: guardAny('technician.dispatch', 'room.operate') }, async (req) =>
     arriveSession(deps, parse(idParam, req.params).id, req.body, ctxOf(req)),
   );
   // 下钟以后（1206-05）：大厅床位下钟就空了，接着按排队等房的先后留一次房（留不成不影响下钟，每分钟还会再留）
-  app.post('/api/clockroom/sessions/:id/finish', { preHandler: guard('technician.dispatch') }, async (req) => {
+  app.post('/api/clockroom/sessions/:id/finish', { preHandler: [dispatchOrPool, poolSession] }, async (req) => {
     const done = await finishSession(deps, parse(idParam, req.params).id, ctxOf(req));
     await settleQuietly(deps);
-    return done;
+    return boardFor(req, done);
   });
   app.post('/api/clockroom/sessions/:id/void', { preHandler: guard('technician.dispatch', 'frontdesk.operate') }, async (req) =>
     voidSession(deps, parse(idParam, req.params).id, req.body, ctxOf(req)),

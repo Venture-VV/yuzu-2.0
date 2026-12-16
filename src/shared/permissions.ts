@@ -38,6 +38,7 @@
 // 权限按岗位模板（src/shared/positions.ts）算；员工档案里有岗位（position）的按岗位，没有的（还没重新选岗的老账号、
 // 点餐平板 / 他店查询 / 设计师这几种专用账号）照旧按下面的旧岗位规则。新增「管理本部门员工账号」（staff.dept）。
 // 店主 2026-12-15（docs/CRM_ROOM_FLOW.md 第 55 节）：新增「项目安排」（room.arrange）与「看平面图」（room.map），给没有钟房派钟、客房权限的康美部用。
+// 店主 2026-12-16（docs/POSITIONS_V8118.md 第 6 节）：新增「泡池」（technician.pool），给看泡池、不看钟房的男宾部、女宾部用。
 
 import { applyAdjust, hasAllPermissions, positionDefaults, type PermissionAdjust, type PositionKey, type PositionOverrides } from './positions';
 
@@ -358,6 +359,13 @@ export const PERMISSIONS = {
   'technician.announce': { roles: ['owner', 'store_manager', 'duty_manager', 'clerk'] },
   // 回测整改 P09（回测 4-2）：技师上钟轮播（只读大屏），可单独授给值班经理、排位员
   'technician.board': { roles: ['owner', 'store_manager', 'duty_manager'] },
+  /**
+   * 泡池（店主 2026-12-16「男宾部、女宾部可以看到发卡台（挂账、点单）、泡池等，但不能看房态。娱乐部多休闲娱乐和钟房」，
+   * docs/POSITIONS_V8118.md 第 6 节）：没有「钟房派钟」的岗位也能用泡池页——看排位、刷手牌与工牌派钟（要连同「前台操作」，挂账）、
+   * 上钟、下钟；服务端只放泡池那一类（助浴的项目、不进房间的钟），钟房、房态、换房照旧要「钟房派钟」。
+   * 有「钟房派钟」的岗位本来就能用泡池，不靠这一项。旧岗位默认店主、店总；新岗位进男宾部、女宾部的负责人与员工（迁移 699）
+   */
+  'technician.pool': { roles: ['owner', 'store_manager'] },
   /**
    * 技师提成绩效（店主 2026-12-13 第一份技师需求第 3 条，docs/TECH_1213.md 第 4 节）：技师管理「提成绩效」页签——按岗位（技师类型）与提成板块看提成、
    * 上钟数、扩钟，按时段筛、勾选导出；也能开关「班次结束自动下牌」（第 6 条）。待确认（TO5）：默认店主、店总，岗位保健部负责人（高级管理员）与总经办
@@ -763,6 +771,7 @@ export const PERMISSION_LABELS: Record<Permission, string> = {
   'technician.phone': '看技师电话：技师管理、钟房里看技师的完整手机号（每次查看记审计）',
   'technician.announce': '上钟播报：看排位、手动叫号、由本机播报',
   'technician.board': '技师上钟轮播：只读大屏，看谁在上钟、上什么、排在哪',
+  'technician.pool': '泡池：刷手牌、刷工牌派钟（助浴的项目，还要有「前台操作」）、上钟、下钟（给没有「钟房派钟」的岗位用，如男宾部、女宾部）',
   'technician.performance': '技师提成绩效：按岗位与提成板块看提成、上钟数、扩钟并导出；开关「班次结束自动下牌」',
   'technician.roomTerminal': '包房技师终端：技师房里的平板，到房上钟、加钟、暂停计时、呼叫服务、提交换技师等申请（只能操作这台设备绑定的那间房）',
   'dining.order': '餐饮点单、催单、上菜',
@@ -860,6 +869,7 @@ export const PERMISSION_GROUPS: { title: string; items: Permission[] }[] = [
       'technician.phone',
       'technician.announce',
       'technician.board',
+      'technician.pool',
       'technician.performance',
       'technician.roomTerminal',
       'dining.order',

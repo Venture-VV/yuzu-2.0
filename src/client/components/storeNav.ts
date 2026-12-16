@@ -37,7 +37,7 @@ import {
 import { CRM_SETTINGS_PERMISSIONS } from '@shared/admin';
 import { deskEntries } from '@shared/frontdesk';
 import type { Permission } from '@shared/permissions';
-import { sectionAllowed, type DeptSection } from '@shared/store-sections';
+import { sectionAllowed, sectionPageBlocked, type DeptSection, type SectionStaff } from '@shared/store-sections';
 import { useCan, useSession } from '../lib/session';
 
 type Session = ReturnType<typeof useSession>;
@@ -196,7 +196,8 @@ const STORE_NAV: StoreNavDomain[] = [
       // 上钟播报（回测整改 P03，回测 4-1）：从钟房里移出来，与钟房同级；权限单独授，排位员可以只有这一项
       { to: '/crm/announcer', label: '上钟播报', icon: Megaphone, perm: ['technician.announce', 'technician.dispatch'], when: (s) => s.technicians },
       // 泡池（8.2.27，docs/V82227_POOL.md）：男汤 / 女汤泡池区刷客人手牌、刷技师工牌派钟上钟（排在上钟播报后面：上钟播报与钟房紧挨着）
-      { to: '/crm/pool', label: '泡池', icon: Bath, perm: 'technician.dispatch', when: (s) => s.technicians },
+      // 店主 2026-12-16：男宾部、女宾部看泡池、不看钟房——没有「钟房派钟」的靠「泡池」（technician.pool）
+      { to: '/crm/pool', label: '泡池', icon: Bath, perm: ['technician.dispatch', 'technician.pool'], when: (s) => s.technicians },
       // 回测整改 P09（回测 4-2）：技师上钟轮播，只读大屏；可单独授给值班经理、排位员
       { to: '/crm/tech-board', label: '上钟轮播', icon: MonitorPlay, perm: ['technician.board', 'technician.dispatch', 'technician.announce'], when: (s) => s.technicians },
       // 技师预约（店主 2026-12-14《技师预约功能需求》，TB1–TB2）：原来在前台「预约」下面（/crm/bookings/technicians），挪到技师组、
@@ -290,10 +291,15 @@ export function storePageOf(pathname: string): StoreNavItem | null {
   return entryOf(pathname, false)?.item ?? null;
 }
 
-/** 门店外壳的页面准入（AppShell）：地址落在主导航的某个页面上、这位账号没有那一页的任何一项权限，回首页；功能没开不算 */
-export function storePageDenied(pathname: string, can: (p: Permission) => boolean): boolean {
+/**
+ * 门店外壳的页面准入（AppShell）：地址落在主导航的某个页面上、这位账号没有那一页的任何一项权限，回首页；功能没开不算。
+ * 店主 2026-12-16：男宾部、女宾部不进房态的几页，娱乐部不进康美养生、项目安排（@shared/store-sections 的 SECTION_PAGE_BLOCKED），有权限也回首页
+ */
+export function storePageDenied(pathname: string, can: (p: Permission) => boolean, staff?: SectionStaff | null): boolean {
   const page = storePageOf(pathname);
-  return !!page && !(Array.isArray(page.perm) ? page.perm : [page.perm]).some((p) => can(p));
+  if (!page) return false;
+  if (page.section && staff && sectionPageBlocked(staff, page.section)) return true;
+  return !(Array.isArray(page.perm) ? page.perm : [page.perm]).some((p) => can(p));
 }
 
 /** 地址属于哪个业务域（主导航里这一组标成当前、展开时默认打开）；不属于任何一组（改密码、网络与同步）为 null */
