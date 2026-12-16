@@ -2,7 +2,9 @@
 //   · 补单（noKitchen）选了技师的技师项目：钟单直接记成已下钟，不进钟房、不动排位、不看此刻上没上牌与轮钟排位；
 //     上钟时刻按挂账这一刻倒推计划时长（实际分钟 = 计划分钟，按分钟的提成照计划算）；同时开着补录纸质单的照纸质单的时刻；
 //   · 补单的菜不看售卖时段（不在时段里的照样补，出品单一建就是已上菜）；不是补单的照旧拒绝；
-//   · 不带 noKitchen 的前台挂账照旧：选了技师的建待上钟的钟单、轮钟按排位核对。
+//   · 不带 noKitchen 的前台挂账照旧：选了技师的建待上钟的钟单、轮钟按排位核对；
+//   · 补单选技师（记成已做完、算提成）要有钟房派钟的权限：只有「前台操作」的部门员工（餐饮部负责人）被拒、不留钟单，
+//     不选技师只记账照旧能挂（Codex 安全审查 ce09ae4 的 P1）。
 // 全部是合成数据。
 
 import { randomUUID } from 'node:crypto';
@@ -10,7 +12,8 @@ import { afterAll, beforeAll, expect } from 'vitest';
 import { test } from './steps';
 import { minuteOfDay } from '../src/shared/business-date';
 import type { DishRow, DishesBoard } from '../src/shared/dishes';
-import { api, setup, type TestContext } from './helpers';
+import type { VisitDetail } from '../src/shared/frontdesk';
+import { api, login, PASSWORD, setup, type TestContext } from './helpers';
 
 let ctx: TestContext;
 let foot: number; // 足疗：60 分钟、一档 128，要技师
@@ -114,6 +117,24 @@ test('收银台补单的按摩：选了技师的记成已做完', async ({ step 
     const [s] = await sessionsOf(v);
     expect(s).toMatchObject({ technicianId: tech11, status: 'done' });
     expect(s!.startedAt).toBe(paperAt.getTime());
+  });
+
+  await step('没有钟房派钟权限的（餐饮部负责人只有前台操作）：补单选技师被拒、不留钟单；不选技师只记账照旧能挂', async () => {
+    const hired = await api(ctx.app, ctx.owner, 'POST', '/api/staff', { username: 'sup_dining_lead', displayName: '餐饮负责人', position: 'dining.lead', password: PASSWORD });
+    expect(hired.status, JSON.stringify(hired.body)).toBe(201);
+    await ctx.sql`UPDATE staff SET must_change_password = false WHERE username = 'sup_dining_lead'`;
+    const diningLead = await login(ctx.app, 'sup_dining_lead');
+    const v = await enter();
+    const refused = await post(diningLead, v, { lines: [{ itemId: foot, quantity: 1, technicianId: tech12, callType: 'designated' }], expectedTotal: 12800, noKitchen: true });
+    expect(refused.status, JSON.stringify(refused.body)).toBe(403);
+    expect(await sessionsOf(v)).toEqual([]);
+    const billLines = async () => (await api<VisitDetail>(ctx.app, ctx.clerk, 'GET', `/api/frontdesk/visits/${v}`)).body.lines.length;
+    expect(await billLines()).toBe(0);
+
+    const chargeOnly = await post(diningLead, v, { lines: [{ itemId: foot, quantity: 1 }], expectedTotal: 12800, noKitchen: true, techNone: true });
+    expect(chargeOnly.status, JSON.stringify(chargeOnly.body)).toBe(200);
+    expect(await billLines()).toBe(1);
+    expect(await sessionsOf(v)).toEqual([]);
   });
 });
 

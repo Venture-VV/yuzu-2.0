@@ -223,6 +223,11 @@ export async function postChargesTx(tx: Tx, deps: Deps, visitId: number, input: 
   // 升级前在途的 techLater（1205-08）按 techNone 记：收银台一律不派钟（店主 2026-12-16）
   const techNone = input.techNone === true || input.techLater === true;
   if (techNone && !options.supplement) throw badRequest('这个入口要选技师（只有收银台补单可以只记账、不派钟）', { field: input.techNone ? 'techNone' : 'techLater' });
+  // 收银台补单选了技师的直接记成已下钟、算提成：等于钟房的派钟 + 上钟 + 下钟一步做完，所以要有钟房派钟的权限
+  // （Codex 安全审查 ce09ae4 的 P1：只有「前台操作」的部门员工不能凭空给技师记钟）。补录纸质单另按补录权限核对（resolveBackfill）
+  if (input.noKitchen && !backfill && input.lines.some((l) => l.technicianId != null) && !can(ctx.actor, 'technician.dispatch')) {
+    throw forbidden('补单选技师要有「钟房派钟」权限（记成已做完的钟单算提成）；没有的请不选技师、只记账，或请钟房补派');
+  }
   const at = backfill?.at ?? ctx.at ?? new Date();
   // ③ 来访 → 账单
   const visit = (await lockVisits(tx, [visitId])).get(visitId)!;

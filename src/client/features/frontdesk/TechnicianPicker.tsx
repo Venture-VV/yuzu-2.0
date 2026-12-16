@@ -2,12 +2,14 @@
 // 价格跟技师等级时，每位技师按他的等级显示这个项目的价格；等级、能做的项目对不上的不列。
 // 店主 2026-12-16：收银台一律只记账——客人做完了才补挂，选了技师的钟单记成已做完、不进钟房、不动排位，
 // 所以这里不看此刻的排位与上牌（同补录纸质单，8.1.37 Codex 审查 15cfaba），按客人实际做的技师与上钟方式选；也可以不选技师、只记账。
+// 记成已做完等于派钟 + 上钟 + 下钟一步做完、算提成：没有「钟房派钟」权限的只能不选技师（服务端同样拒绝，Codex 安全审查 ce09ae4 的 P1）。
 
 import { useState } from 'react';
 import { ArrowLeft, UserRoundX } from 'lucide-react';
 import { tierPrice, type PriceTier } from '@shared/catalog';
 import { CALL_TYPE_LABELS, canServe, gradeLabel, TECH_TIER_LABELS, tierFor, type CallType, type FrontdeskTechnicians } from '@shared/technicians';
 import type { ServiceItem } from '@shared/types';
+import { useCan } from '../../lib/session';
 import { cn } from '../../lib/utils';
 import { Money } from '../../components/Money';
 import { Button, Notice, Segmented, Skeleton } from '../../components/ui';
@@ -36,6 +38,7 @@ export function TechnicianPicker({
   onCancel: () => void;
 }) {
   const [gender, setGender] = useState<'all' | 'male' | 'female'>('all');
+  const canDispatch = useCan()('technician.dispatch');
   const rules = data?.rules;
   const all = data?.technicians ?? [];
   // 1206-04：等级、能做的项目对不上这个项目的不列（店主「等级不对的不列、派不到」）
@@ -85,6 +88,9 @@ export function TechnicianPicker({
           />
         )}
       </div>
+      {!canDispatch && (
+        <Notice tone="info" className="mb-3" title="你的岗位没有「钟房派钟」权限，不能给技师记钟：请点下面「不选技师，只记账」，要记钟、算提成请钟房补派" data-testid="tech-no-dispatch" />
+      )}
       {loading ? (
         <Skeleton className="h-40" />
       ) : !rules ? (
@@ -104,7 +110,7 @@ export function TechnicianPicker({
               <button
                 key={t.id}
                 type="button"
-                disabled={price === null}
+                disabled={price === null || !canDispatch}
                 onClick={() => onPick({ tech: t, tier: charged })}
                 data-testid={`tech-${t.techNo}`}
                 className="flex min-h-[72px] flex-col rounded-lg border border-line bg-card px-3 py-2 text-left transition-[background-color,border-color] hover:border-pine active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:border-line disabled:active:scale-100"
