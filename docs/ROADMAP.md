@@ -556,6 +556,8 @@
 - **房间开房计费与后台归一（店主 2026-12-15，主线会话，设计见 `docs/ROOM_BILLING_1215.md`，决定 FJ1–FJ48）**：后台「客房」改名「房间」集中所有房间配置，空间台账只留楼层与区域、底图、实时位置；房价只挂在房型的收费方案上；开房登记手牌、开始 / 暂不计费、起开、满额转套餐、项目安排的房默认不计费。分四批：① 后台搬家 ② 收费方案与价格总览（这两批不动钱）③ 开房与计费（资金版本独立验收，门店开关「新房费计价」默认关）④ 清理。客房大小房间（FJ28）、餐饮包房（FJ29）待店主与业务确认。迁移号开工时在 Issue #384 占号后补在这里。
   - `688`（`688_room_category_fee_plans.sql`，第 2 批，2026-12-15 在 #384 占号）：新表房型收费方案 `room_category_fee_plans`（每个房型一行：不收 / 按小时可满额转套餐 / 只卖套餐 / 过夜加钟点，金额整数分，带版本号；按店分），外键与 CHECK 先 `NOT VALID`；只加表，计费仍走旧的。回滚 `docs/rollback/688_room_category_fee_plans.down.sql`（设过方案的中止）。
   - `689`（`689_room_category_fee_plans_validate.sql`，`yuzu:no-transaction`）：`VALIDATE CONSTRAINT` 全部新约束。回滚 `docs/rollback/689_room_category_fee_plans_validate.down.sql`。
+  - `690`（`690_room_category_wormhole.sql`，第 2 批 2d，2026-12-15 在 #384 占号）：房型种类 `room_categories.source` 的 CHECK 读出原表达式再追加 `wormhole`（虫洞，FJ3、FJ21），新约束先 `NOT VALID`；不改数据。回滚 `docs/rollback/690_room_category_wormhole.down.sql`（有虫洞房型的中止）。
+  - `691`（`691_room_category_wormhole_validate.sql`，`yuzu:no-transaction`）：`VALIDATE CONSTRAINT room_categories_source_check`。回滚 `docs/rollback/691_room_category_wormhole_validate.down.sql`。
 
 ## 8. 店主决策（2026-10-29 已签认）
 

@@ -6034,7 +6034,7 @@ ERP 供应链优化需求 11：价目表项目编码登记——门店的一项�
 | id | bigint | PK |  | nextval('room_categories_id_seq'::regclass) |  |  |
 | store_id | bigint |  |  | yuzu_store() | stores |  |
 | name | text |  |  |  |  |  |
-| source | text |  |  |  |  |  |
+| source | text |  |  |  |  | 房型种类：service 技师服务房 / party 开房计时房 / hotel 客房 / hall 休息大厅 / wormhole 虫洞（690 起） |
 | business_types | text[] |  |  | '{}'::text[] |  | 管空间台账里的哪几种业态（spaces.business_type）；同一种业态同时只在一个在用的房型里（代码在锁里核对） |
 | sort_order | integer |  |  | 0 |  |  |
 | active | boolean |  |  | true |  |  |
