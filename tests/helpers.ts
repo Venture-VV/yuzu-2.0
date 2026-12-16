@@ -532,6 +532,8 @@ export const ALL_MIGRATIONS: readonly string[] = [
   '760_cashier_v8230.sql',
   '761_dining_v8230.sql',
   '762_kangmei_room_dispatch.sql',
+  '763_dish_purge.sql',
+  '764_dish_purge_validate.sql',
   '770_procurement_v8232.sql',
   '771_po_reject_followups.sql',
   '772_org_dept_create_op.sql',
