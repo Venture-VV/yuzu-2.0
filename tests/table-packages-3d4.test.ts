@@ -196,24 +196,42 @@ test('台位套餐：导入导出、结束时挂、规则页保存、价目表�
     await step('价目表「娱乐价格」切换生效：已经设了价的台位不改、写明到「房间 → 台位」改；一键建按价目表设时长价，套餐留着', async () => {
       // 拦的缺陷：价目表切换生效把「房间 → 台位」设的价与套餐冲掉（FJ49 第 3 批起台位的价只在「房间 → 台位」改）
       const before = (await rules()).pricing['合成台球'];
-      const sheet = priceSheet('娱乐价格', [['合成门店'], ['类型', '数量', '价格', '备注'], ['合成台球', 3, '59/2h', '加钟/29.9']]);
-      const xlsxBase64 = buildWorkbook([sheet]).toString('base64');
-      const body = { fileName: 'entertainment.xlsx', xlsxBase64, sheet: 'entertainment' };
-      const p = (await api(ctx.app, ctx.owner, 'POST', '/api/admin/price-catalog/import/preview', body)).body;
-      const imp = await api(ctx.app, ctx.owner, 'POST', '/api/admin/price-catalog/import', { ...body, previewDigest: p.digest, opKey: randomUUID() });
-      expect(imp.status, JSON.stringify(imp.body)).toBe(201);
-      const ov = (await api(ctx.app, ctx.owner, 'GET', '/api/admin/price-catalog')).body as PriceCatalogOverview;
-      const act = await api<PriceActivateResult>(ctx.app, ctx.owner, 'POST', '/api/admin/price-catalog/activate', { draftId: ov.draft!.id, opKey: randomUUID(), countReason: '用例：台位套餐' });
-      expect(act.status, JSON.stringify(act.body)).toBe(200);
-      expect(act.body.leisure).toMatchObject({ skippedAll: null, types: [] });
-      expect(act.body.leisure!.blocked).toEqual([{ name: '合成台球', reason: expect.stringContaining('「房间 → 台位」') }]);
+      /** 导入一份只有「娱乐价格」的价目表并切换生效，回台位那一段 */
+      const activate = async (rows: (string | number)[][]) => {
+        const sheet = priceSheet('娱乐价格', [['合成门店'], ['类型', '数量', '价格', '备注'], ...rows]);
+        const xlsxBase64 = buildWorkbook([sheet]).toString('base64');
+        const body = { fileName: 'entertainment.xlsx', xlsxBase64, sheet: 'entertainment' };
+        const p = (await api(ctx.app, ctx.owner, 'POST', '/api/admin/price-catalog/import/preview', body)).body;
+        const imp = await api(ctx.app, ctx.owner, 'POST', '/api/admin/price-catalog/import', { ...body, previewDigest: p.digest, opKey: randomUUID() });
+        expect(imp.status, JSON.stringify(imp.body)).toBe(201);
+        const ov = (await api(ctx.app, ctx.owner, 'GET', '/api/admin/price-catalog')).body as PriceCatalogOverview;
+        const act = await api<PriceActivateResult>(ctx.app, ctx.owner, 'POST', '/api/admin/price-catalog/activate', { draftId: ov.draft!.id, opKey: randomUUID(), countReason: '用例：台位套餐' });
+        expect(act.status, JSON.stringify(act.body)).toBe(200);
+        expect(act.body.leisure).toMatchObject({ skippedAll: null });
+        return act.body.leisure!;
+      };
+      const first = await activate([['合成台球', 3, '59/2h', '加钟/29.9']]);
+      expect(first.types).toEqual([]);
+      expect(first.blocked).toEqual([{ name: '合成台球', reason: expect.stringContaining('「房间 → 台位」') }]);
       expect((await rules()).pricing['合成台球']).toEqual(before);
 
       // 店主自己点「按价目表一键建」：时长价跟价目表，只卖套餐与几档留着
       const floorId = Number((await ctx.sql<{ floorId: number }[]>`SELECT floor_id FROM spaces WHERE code = 'TQ91'`)[0]!.floorId);
       const setupRes = await api(ctx.app, ctx.owner, 'POST', '/api/admin/leisure/setup', { floorId, types: [{ name: '合成台球', prefix: 'TQ' }] });
       expect(setupRes.status, JSON.stringify(setupRes.body)).toBe(200);
-      expect((await rules()).pricing['合成台球']).toMatchObject({ minMinutes: 120, stepMinutes: 60, extraPrice: 2990, packages: before!.packages, packageOnly: true });
+      const set = (await rules()).pricing['合成台球']!;
+      expect(set).toMatchObject({ minMinutes: 120, stepMinutes: 60, extraPrice: 2990, packages: before!.packages, packageOnly: true });
+      expect(set.hourPrice ?? null).toBeNull();
+
+      // 拦的缺陷（#710 审查 P1）：台位的价就是对接了价目表的收银项目的价（一键建设的），切换生效时收银项目的价跟着价目表变了，
+      // 时长、加钟却留着旧的——按新价、旧时长收。这种照旧整份跟价目表，套餐留着
+      const next = await activate([['合成台球', 3, '69/3h', '加钟/19.9']]);
+      expect(next.blocked).toEqual([]);
+      const synced = (await rules()).pricing['合成台球']!;
+      expect(synced).toMatchObject({ feeItemId: set.feeItemId, minMinutes: 180, stepMinutes: 60, extraPrice: 1990, packages: before!.packages, packageOnly: true });
+      expect(synced.hourPrice ?? null).toBeNull();
+      const [fee] = await ctx.sql<{ price: number }[]>`SELECT price FROM service_items WHERE id = ${set.feeItemId}`;
+      expect(Number(fee!.price)).toBe(6900);
     });
   }
 });
