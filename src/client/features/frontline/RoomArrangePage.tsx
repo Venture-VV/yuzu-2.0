@@ -69,7 +69,7 @@ import { foundPosted, useClockroom, useRefreshRoomCenter, useRoomCenter } from '
 
 let rowSeq = 0;
 const nextRow = () => blankRow(`r${++rowSeq}`);
-/** 开着窗口时刷卡不读（DV9 默认）：不往窗口后面的几位里填，选房、选项目的搜索框里也不留卡号 */
+/** 开着窗口时刷卡不读（DV9）：不往窗口后面的几位里填，选房、选项目的搜索框里也不留卡号 */
 const SWIPE_PAUSED = '正在选房间、项目或核对出单，刷卡没有读：关掉窗口再刷';
 const dialogOpen = () => !!document.querySelector('[role="dialog"], [role="alertdialog"]');
 /** 这个元素在哪一位客人的列（卡）里：那一位的 id；不在哪一位里为 null */

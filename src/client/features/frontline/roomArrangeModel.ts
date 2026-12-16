@@ -102,7 +102,7 @@ export type ArrangeSwipe =
  * 刷到一张手牌填进哪一位（店主 2026-12-16：「项目安排也要改可以支持刷手牌，光标在哪列就填入哪列」，docs/CRM_ROOM_FLOW.md 第 61 节，PENDING_DECISIONS DV8）：
  * - 光标在哪一位里（手牌框、技师框、开单员框，focused；焦点在按钮上不算光标）就填哪一位；那一位原来有别的手牌的换成这一张；
  * - 光标不在哪一位里（点了按钮、选完房间回到按钮上，或光标在底栏）：刚点过的那一位（touched）手牌还空着就填它，不然填第一位空着的；
- *   都有手牌了还没到上限就加一位填上，到了上限不填（DV9，待确认）。有了手牌的那一位只在光标放进去时才会被换掉；
+ *   都有手牌了还没到上限就加一位填上，到了上限不填（DV9，店主 2026-12-16 定：按默认）。有了手牌的那一位只在光标放进去时才会被换掉；
  * - 这张牌已经在别的一位：不填，说在第几位（光标所在的那一位就是它的，照样填、重新查一次客人）。
  */
 export function placeSwipe(rows: readonly Pick<ArrangeRow, 'id' | 'tag'>[], code: string, at: { focused: string | null; touched: string | null; max: number }): ArrangeSwipe {
