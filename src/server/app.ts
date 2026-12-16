@@ -130,6 +130,7 @@ import { registerLockerRoutes } from './modules/lockers';
 import { registerBenefitTierRoutes } from './modules/benefit-tiers';
 import { registerTrialRoutes } from './modules/member-trials';
 import { registerDeviceRoutes } from './modules/devices';
+import { registerDeviceSheetRoutes } from './modules/device-sheet-import';
 import { registerOpeningRoutes } from './modules/opening';
 import { registerMemberHistoryRoutes } from './modules/member-history';
 import { registerPrintRoutes } from './modules/print';
@@ -483,6 +484,7 @@ export async function buildApp(sql: Sql, config: AppConfig): Promise<FastifyInst
   registerBenefitTierRoutes(app, deps);
   registerTrialRoutes(app, deps);
   registerDeviceRoutes(app, deps);
+  registerDeviceSheetRoutes(app, deps);
   registerWalletRoutes(app, deps);
   // 储值退回（v0.7.26）
   registerMemberRefundRoutes(app, deps);

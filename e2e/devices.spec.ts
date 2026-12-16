@@ -2,12 +2,13 @@
 // 模拟网口打印机与模拟桥在测试进程里开（本机端口），应用连过去：
 //   · 测试打印真的到模拟打印机；拔线（关端口）10 秒内页面变离线，插回自动恢复；
 //   · 本机终端：连模拟桥，读卡、扫码、模拟键盘输入进记录；选了终端后替桥上报，读卡器在线、拔掉后离线、桥断开离线；
-//   · 后台：按采购清单导入、登记、修改、停用。
+//   · 后台：按采购清单导入、登记、修改、停用；按表格导入（店主 2026-12-16）。
 // 写数据的只在门店电脑尺寸执行；平板尺寸只核对设备页不横向溢出。
 
 import { randomUUID } from 'node:crypto';
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 import { startMockBridge } from '../src/server/devices/mock-bridge';
+import { buildWorkbook } from '../src/server/lib/xlsx';
 import { startMockPrinter } from '../src/server/devices/mock-printer';
 import type { BridgeReport } from '../src/shared/devices';
 import { swipe } from './card-reader';
@@ -281,6 +282,60 @@ test.describe('设备', () => {
       .getByTestId('device-toggle')
       .click();
     await expect(row).toContainText('已停用');
+  });
+
+  test('后台「设备」：按表格导入（选区域、登记、再导一次不重复）', async ({ page }, info) => {
+    test.skip(info.project.name !== '门店电脑', '写数据的只在门店电脑尺寸执行一次');
+    await login(page);
+    // 店主 2026-12-16：门店的《电子设备统计表》，一个部门一张表；部门名认不出区域，要选；型号带本次编号，不撞以前登记的
+    const dept = `工程${run}`;
+    const head = ['序号', '设备名称', '设备类别', '品牌', '型号', '台数', '用途', '使用部门', '存放位置', '备注'];
+    const xlsx = buildWorkbook([
+      {
+        name: dept,
+        widths: head.map(() => 12),
+        rows: [
+          { cells: ['电子设备统计表'] },
+          { cells: head },
+          { cells: [1, '扫码枪', '', '某牌', `E2E-${run}`, 2, '扫码', dept, '库房', ''] },
+          { cells: [2, '电视', '电视', '某牌', 'TV-1', 3, '', dept, '', ''] },
+          { cells: ['合计', '', '', '', '', 5] },
+        ],
+      },
+    ]);
+    await page.goto('/admin/devices/import');
+    await page.getByTestId('device-sheet-open').click();
+    const dialog = page.getByRole('dialog', { name: '按表格导入设备' });
+    await expect(dialog.getByTestId('device-sheet-apply')).toBeDisabled();
+    await expect(dialog.getByTestId('device-sheet-why-not')).toHaveText('先选文件、预览');
+    await dialog.getByTestId('device-sheet-file').setInputFiles({ name: `设备统计-${run}.xlsx`, mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: xlsx });
+    await dialog.getByTestId('device-sheet-preview').click();
+    await expect(dialog.getByTestId('device-sheet-state')).toHaveText('1 处要先改好');
+    await expect(dialog.getByTestId('device-sheet-issues')).toContainText(`部门「${dept}」认不出登记到哪个区域`);
+    await expect(dialog.getByTestId('device-sheet-why-not')).toHaveText('有问题要先改好（见上面）');
+    await expect(dialog.getByTestId('device-sheet-rows')).toContainText('系统不连这类设备');
+
+    await dialog.getByTestId(`device-sheet-area-${dept}`).selectOption('后厨');
+    await expect(dialog.getByTestId('device-sheet-state')).toHaveText('可以导入');
+    await expect(dialog.getByTestId('device-sheet-rows')).toContainText(/编号 SCN-HC-\d+、SCN-HC-\d+/);
+    await dialog.getByTestId('device-sheet-apply').click();
+    await expect(page.getByText('已按表格登记 2 台设备')).toBeVisible();
+    await expect(dialog).toBeHidden();
+
+    await page.getByTestId('subnav-list').click();
+    await expect(page.getByTestId('device-table')).toContainText(`${dept} · 扫码枪 1`);
+    await expect(page.getByTestId('device-table')).toContainText(`${dept} · 扫码枪 2`);
+    await expect(page.getByTestId('device-table')).not.toContainText(`${dept} · 电视`);
+
+    // 同一份表再导一次：都已经登记了，导入键灰着并写明为什么
+    await page.goto('/admin/devices/import');
+    await page.getByTestId('device-sheet-open').click();
+    await dialog.getByTestId('device-sheet-file').setInputFiles({ name: `设备统计-${run}.xlsx`, mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: xlsx });
+    await dialog.getByTestId('device-sheet-preview').click();
+    await dialog.getByTestId(`device-sheet-area-${dept}`).selectOption('后厨');
+    await expect(dialog.getByTestId('device-sheet-state')).toHaveText('都已经登记了');
+    await expect(dialog.getByTestId('device-sheet-apply')).toBeDisabled();
+    await expect(dialog.getByTestId('device-sheet-why-not')).toHaveText('表里系统要连的设备都已经登记了');
   });
 
   test('设备页各尺寸不横向溢出', async ({ page }) => {

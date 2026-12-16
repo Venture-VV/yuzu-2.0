@@ -348,6 +348,8 @@ export type AuditAction =
   | 'device_updated'
   | 'device_enabled'
   | 'devices_imported'
+  // 设备按表格导入（店主 2026-12-16）
+  | 'devices_sheet_imported'
   | 'device_job_created'
   // 取消排队、等打印机恢复的打印任务（v0.7.28）
   | 'device_job_canceled'

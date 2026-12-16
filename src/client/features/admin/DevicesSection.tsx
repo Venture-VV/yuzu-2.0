@@ -1,9 +1,9 @@
-// 后台「设备」（飞书需求 RQ-001，v0.7.21，docs/HARDWARE.md 第 4、5 节）：设备登记（新建、修改、停用）、按采购清单导入、
-// 最近的打印任务与设备事件。新建走「结果待确认」（同 ERP 一套）；修改带版本号，没收到结果再保存会因版本号对不上被拒绝，不会改两次。
+// 后台「设备」（飞书需求 RQ-001，v0.7.21，docs/HARDWARE.md 第 4、5 节）：设备登记（新建、修改、停用）、按表格导入（店主 2026-12-16）、
+// 按采购清单导入、最近的打印任务与设备事件。新建走「结果待确认」（同 ERP 一套）；修改带版本号，没收到结果再保存会因版本号对不上被拒绝，不会改两次。
 
 import { useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Pencil, Plus, Upload } from 'lucide-react';
+import { FileSpreadsheet, Pencil, Plus, Upload } from 'lucide-react';
 import {
   DEFAULT_PRINTER_PORT,
   DEVICE_AREAS,
@@ -33,15 +33,16 @@ import { useToast } from '../../components/Toast';
 import { Button, Card, Field, Input, Notice, Select, Skeleton } from '../../components/ui';
 import { StatusBadge, useDeviceOverview } from '../devices/DevicesPage';
 import { AdminPage } from './AdminShell';
+import { DeviceSheetImportDialog } from './DeviceSheetImportDialog';
 import { SubPane } from '../../components/SubNav';
 
 const keys = { list: ['devices', 'admin'] as const, jobs: ['devices', 'jobs'] as const, events: ['devices', 'events'] as const, preview: ['devices', 'import'] as const };
 
-/** 二级页签（8.0.17）：清单 → 记录 → 导入与工具 */
+/** 二级页签（8.0.17）：清单 → 记录 → 导入（2026-12-16 起按表格导入、按采购清单导入都在这一页） */
 const DEVICE_TABS = [
   { key: 'list', label: '设备登记表' },
   { key: 'jobs', label: '打印任务与设备事件' },
-  { key: 'import', label: '按采购清单导入' },
+  { key: 'import', label: '导入' },
 ];
 
 export function DevicesSection() {
@@ -66,14 +67,17 @@ export function DevicesSection() {
       {/* 结果待确认的登记：在哪个页签都要看得到 */}
       <ErpPendingPanel types={['device_create']} className="mb-4 space-y-2" onFound={() => void invalidate()} />
       <SubPane tab="import">
-        <ImportCard onDone={() => void invalidate()} />
+        <div className="space-y-3">
+          <SheetImportCard disabled={pendingNew} onDone={() => void invalidate()} />
+          <ImportCard onDone={() => void invalidate()} />
+        </div>
       </SubPane>
       <SubPane tab="list">
         <Card className="p-0">
           {!list.data ? (
             <Skeleton className="m-4 h-40" />
           ) : list.data.length === 0 ? (
-            <p className="p-4 text-[13px] text-ink-3">还没有登记设备。可以先按采购清单导入，再逐台填 IP 与所属终端。</p>
+            <p className="p-4 text-[13px] text-ink-3">还没有登记设备。可以先在「导入」里按表格或采购清单导入，再逐台填 IP 与所属终端。</p>
           ) : (
             <table className="w-full text-[13px]" data-testid="device-table">
               <thead className="text-left text-ink-3">
@@ -134,6 +138,26 @@ export function DevicesSection() {
       </SubPane>
       <DeviceDialog target={target} devices={list.data ?? overview.data?.devices ?? []} onClose={() => setTarget(null)} onSaved={() => void invalidate()} />
     </AdminPage>
+  );
+}
+
+/** 按表格导入（店主 2026-12-16）：门店的《电子设备统计表》，预览以后一次登记 */
+function SheetImportCard({ disabled, onDone }: { disabled: boolean; onDone: () => void }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Card className="flex flex-wrap items-center gap-3 p-4" data-testid="device-sheet-card">
+      <div className="min-w-0 flex-1">
+        <p className="text-[14px] font-semibold">按表格导入</p>
+        <p className="text-[12.5px] text-ink-3">
+          选门店的《电子设备统计表》（一个部门一张表）：只登记系统要连的设备，每台给编号；电视、电脑这些跳过，已经登记的不重复。
+          {disabled && ' 上一次登记结果待确认，先在上方处理。'}
+        </p>
+      </div>
+      <Button icon={<FileSpreadsheet className="size-4" />} disabled={disabled} onClick={() => setOpen(true)} data-testid="device-sheet-open">
+        选表格导入
+      </Button>
+      <DeviceSheetImportDialog open={open} onClose={() => setOpen(false)} onDone={onDone} />
+    </Card>
   );
 }
 
