@@ -1,12 +1,15 @@
 // 差评公示实时同步、整改回执与系统版本更新实时同步（员工小程序 1.19.0）单元测试。
 
+import { execFileSync } from 'node:child_process';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
 import type { CsReviewRow } from '../../src/shared/cs-reviews';
 import { buildCsReplyOp, csDeptNames, csMessageStatus, filterCsRows } from '../src/utils/cs-reviews';
 import { entryGroups } from '../src/utils/entries';
 import { pageOfLink } from '../src/utils/links';
 import { todoRows } from '../src/utils/today';
-import { buildSignature, checkMiniProgramUpdate, resetVersionStateForTest, syncServerBuild, watchBuild } from '../src/utils/version';
+import { buildSignature, checkMiniProgramUpdate, displayAppVersion, resetVersionStateForTest, syncServerBuild, watchBuild } from '../src/utils/version';
 import { installFakeWx } from './fake-wx';
 
 describe('差评公示：入口、跳转、待办与筛选', () => {
@@ -131,5 +134,27 @@ describe('系统版本更新实时同步（version.ts）', () => {
     readyCb!();
     expect(applyUpdate).toHaveBeenCalledTimes(1);
     off();
+  });
+
+  it('小程序版本号展示与同步脚本跟随系统主版本（yuzu vX.Y.Z）', () => {
+    expect(displayAppVersion('8.5.3', '8.5.3')).toBe('v8.5.3');
+    expect(displayAppVersion('v8.5.3', '8.5.2')).toBe('v8.5.3');
+    expect(displayAppVersion('', '8.5.3')).toBe('v8.5.3（开发版）');
+    expect(displayAppVersion('', '')).toBe('开发版');
+
+    const script = resolve(dirname(fileURLToPath(import.meta.url)), '../scripts/sync-version.mjs');
+    const out = execFileSync(
+      'node',
+      [
+        '--input-type=module',
+        '-e',
+        `import { resolveSystemVersion, applyVersionToJson } from ${JSON.stringify(script)};
+         const v = resolveSystemVersion(JSON.stringify({ name: 'yuzu', version: '8.5.3' }));
+         const next = JSON.parse(applyVersionToJson(JSON.stringify({ name: 'tangqi-staff-miniprogram', version: '1.19.0', packages: { '': { version: '1.19.0' } } }), v, { lockfile: true }));
+         console.log(JSON.stringify({ v, pkg: next.version, lock: next.packages[''].version }));`,
+      ],
+      { encoding: 'utf8' },
+    );
+    expect(JSON.parse(out.trim())).toEqual({ v: '8.5.3', pkg: '8.5.3', lock: '8.5.3' });
   });
 });
