@@ -1,8 +1,10 @@
 // 项目安排刷手牌（店主 2026-12-16：「项目安排也要改可以支持刷手牌，光标在哪列就填入哪列」，docs/CRM_ROOM_FLOW.md 第 61 节，
 // PENDING_DECISIONS DV8、DV9）：刷到的一张牌填进哪一位（placeSwipe），不要数据库。
-// 拦的是：光标放在第 2 位却填进了第 1 位；光标不在哪一位时把已经填好的那一位换掉；同一张牌填进两位。
+// 拦的是：光标放在第 2 位却填进了第 1 位；光标不在哪一位时把已经填好的那一位换掉；同一张牌填进两位；
+// 刷卡（含被拒的那一下）把那一位关联的技师预约弄丢，或换了牌还挂着上一位客人的预约（#693 加的预约与点钟方式）。
 import { describe, expect, it } from 'vitest';
-import { blankRow, placeSwipe, type ArrangeRow } from '../src/client/features/frontline/roomArrangeModel';
+import type { RoomGuestBooking } from '../src/shared/room-center';
+import { blankRow, placeSwipe, swipeFillPatch, swipeSnapshot, type ArrangeRow } from '../src/client/features/frontline/roomArrangeModel';
 
 const row = (id: string, tag = ''): ArrangeRow => ({ ...blankRow(id), tag });
 const MAX = 8;
@@ -60,5 +62,41 @@ describe('光标不在哪一位里（iPad 点按钮不留光标、光标在底�
 
   it('到了上限、光标在某一位里：照样换那一位', () => {
     expect(placeSwipe([row('a', 'A8071'), row('b', 'A8072')], 'A8073', at('b', null, 2))).toEqual({ kind: 'fill', rowId: 'b', n: 2, replaced: 'A8072' });
+  });
+});
+
+describe('刷卡与关联的技师预约（#693）', () => {
+  const booking: RoomGuestBooking = {
+    id: 1,
+    bookingNo: 'TB001',
+    bookingType: 'store',
+    status: 'confirmed',
+    stage: 'ready',
+    startsAt: '2026-12-16T06:00:00.000Z',
+    technicianId: 7,
+    techNo: '007',
+    techName: '甲',
+    itemId: null,
+    itemName: null,
+    itemTier: null,
+    defaultCallType: 'call',
+    note: '',
+  };
+  const booked = (id: string, tag: string): ArrangeRow => ({ ...row(id, tag), booking, callType: 'call' });
+
+  it('刷卡前记下预约与点钟方式：读卡器打进手牌框清掉的，认出是刷卡后能整个恢复', () => {
+    const saved = swipeSnapshot([booked('a', 'A8071'), row('b')]);
+    expect(saved.get('a')).toEqual({ tag: 'A8071', guest: null, lookupError: null, booking, callType: 'call' });
+    expect(saved.get('b')).toEqual({ tag: '', guest: null, lookupError: null, booking: null, callType: 'designated' });
+  });
+
+  it('换了一张牌：与手敲改手牌一样清掉预约、点钟方式回到点钟', () => {
+    expect(swipeFillPatch(booked('a', 'A8071'), 'A8072')).toEqual({ tag: 'A8072', guest: null, lookupError: null, booking: null, callType: 'designated' });
+    // 空着的一位填进第一张牌也按换牌算（本来就没有预约）
+    expect(swipeFillPatch(row('b'), 'A8072')).toEqual({ tag: 'A8072', guest: null, lookupError: null, booking: null, callType: 'designated' });
+  });
+
+  it('同一张牌再刷（框里小写、带空格也算同一张）：只重查客人，预约留着', () => {
+    expect(swipeFillPatch(booked('a', ' a8071 '), 'A8071')).toEqual({ tag: 'A8071', guest: null, lookupError: null });
   });
 });

@@ -4,6 +4,7 @@
 
 import type { BookingSource, BookingStatus } from './bookings';
 import type { PriceTier } from './catalog';
+import type { CallType } from './technicians';
 
 export const TECH_BOOKING_TYPES = ['store', 'outside', 'invite'] as const;
 export type TechBookingType = (typeof TECH_BOOKING_TYPES)[number];
@@ -33,6 +34,20 @@ export const TECH_BOOKING_STEP_LABELS: Record<TechBookingStep, string> = { pay: 
 
 /** 查询页一次最多查几天（往前往后都行） */
 export const TECH_BOOKING_MAX_DAYS = 92;
+/** 预约类型是否属于技师邀约（店主 2026-12-16：只有技师邀约派给原预约固定技师时默认记扩钟） */
+export const isInviteBooking = (bookingType: TechBookingType | null | undefined): boolean => bookingType === 'invite';
+
+/**
+ * 按预约派钟时的默认上钟方式（店主 2026-12-16 定，钟房 / 康美养生 / 项目安排 / 大厅开单共用）：
+ * - 只有「技师邀约（invite）」且派给原预约固定技师时自动记「扩钟（call）」；
+ * - 到店 / 店外预约，或临时换给其他技师时，记「点钟（designated）」（未指定技师记「轮钟（rotation）」）。
+ */
+export function bookingCallType(bookingType: TechBookingType | null | undefined, bookedTechId: number | null, pickedTechId: number | null): CallType {
+  if (pickedTechId === null) return 'rotation';
+  if (isInviteBooking(bookingType) && bookedTechId !== null && bookedTechId === pickedTechId) return 'call';
+  return 'designated';
+}
+
 /** 提成人工号、名字的长度（与迁移 974 的约束一致） */
 export const MAX_CREDIT_NO = 16;
 export const MAX_CREDIT_NAME = 32;

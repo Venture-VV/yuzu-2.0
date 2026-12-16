@@ -222,8 +222,8 @@ export function TechBookingActionDialog({ row: b, action, onClose }: { row: Tech
     void qc.invalidateQueries({ queryKey: ['bookings'] });
     toast({ tone: 'success', title: `${b.bookingNo} 已${ACTION_TITLES[action]}` });
     onClose();
-    // 到店以后直接去钟房派钟（与「预约」页一样，手牌、项目、技师带过去）
-    if (action === 'arrive') navigate(`/crm/clockroom?booking=${b.id}`);
+    // 到店以后默认去康美养生选房派钟（自动带手牌、项目、固定技师与扩钟标记；店主 2026-12-16 确认）
+    if (action === 'arrive') navigate(`/crm/room-center?booking=${b.id}`);
   };
   const submit = async () => {
     if (!ok) return;

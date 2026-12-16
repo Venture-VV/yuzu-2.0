@@ -5,6 +5,7 @@
  * 第二组：给空闲 / 在钟上的叫号，按项目分类与多个工种叠加筛、按状态排，取消休假，暂离中直接下牌、休假中停牌，休假自填原因与选不选「休完自动上牌」，休假单「去销假」。
  */
 import type { BookingDetail } from '@shared/bookings';
+import type { TechBookingType } from '@shared/tech-bookings';
 import { prepText, TECH_FILTER_LABELS, TECH_STATUS_ORDER, techFilterOf, type BoardSession, type BoardTechnician, type ClockEventKind, type ClockroomBoard, type PendingLine } from '@shared/clockroom';
 import { LEAVE_TYPE_LABELS, leaveRangeText, servesCategory, type LeaveType } from '@shared/technician-admin';
 import { formatTime } from '../../lib/utils';
@@ -88,8 +89,8 @@ export const logAlert = (kind: ClockEventKind) => ALERT_KINDS.has(kind);
 /** 顶部「结果待确认」的「去处理」带过来的技师（?resume=technician_state&t=技师，同旧版钟房）；不是为 null */
 export const resumeTechOf = (params: URLSearchParams): number | null => (params.get('resume') === 'technician_state' ? Number(params.get('t')) || null : null);
 
-/** 预约到店带进来的（同旧版：预约编号、预约的技师、一句说明） */
-export type BookingCarry = { id: number; no: string; technicianId: number | null; note: string };
+/** 预约到店带进来的（同旧版：预约编号、预约的技师、预约类型、一句说明） */
+export type BookingCarry = { id: number; no: string; technicianId: number | null; bookingType?: TechBookingType; note: string };
 
 export type BookingPlan =
   | { kind: 'bad'; title: string; body?: string }
@@ -104,7 +105,7 @@ export type BookingPlan =
  * 前台已经点了同一个项目（同一张手牌）的给那一条补派，没点的按预约派钟；派钟默认记扩钟（场外预约、客人到店），派的时候可以改
  */
 export function bookingPlan(
-  b: Pick<BookingDetail, 'id' | 'bookingNo' | 'kind' | 'status' | 'service' | 'arrivalTagCode' | 'itemId' | 'itemName' | 'technicianId' | 'memberName' | 'guestName'>,
+  b: Pick<BookingDetail, 'id' | 'bookingNo' | 'kind' | 'status' | 'service' | 'arrivalTagCode' | 'itemId' | 'itemName' | 'technicianId' | 'memberName' | 'guestName' | 'bookingType'>,
   board: Pick<ClockroomBoard, 'pending'>,
 ): BookingPlan {
   if (b.kind !== 'technician' || b.status !== 'arrived') return { kind: 'bad', title: `预约 ${b.bookingNo} 不是已到店的技师预约` };
@@ -113,6 +114,7 @@ export function bookingPlan(
     id: b.id,
     no: b.bookingNo,
     technicianId: b.technicianId,
+    ...(b.bookingType ? { bookingType: b.bookingType } : {}),
     note: `预约 ${b.bookingNo} 到店（${b.memberName || b.guestName || '散客'}）：手牌、项目${b.technicianId ? '、技师' : ''}已带好`,
   };
   if (!b.arrivalTagCode || !b.itemId) return { kind: 'bad', title: `预约 ${b.bookingNo} 没记${b.arrivalTagCode ? '项目' : '手牌'}`, body: '在前台给客人的手牌点上要做的项目，再到「待派钟」补派' };

@@ -18,13 +18,15 @@
  * 手牌框里敲（或慢的读卡器打）进芯片号回车，也按芯片号查。
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useSearchParams } from 'react-router';
 import { Plus, WandSparkles } from 'lucide-react';
 import type { ClockroomBoard } from '@shared/clockroom';
 import { formatYuan } from '@shared/money';
 import { normalizeTagCode, TAG_CODE_PATTERN } from '@shared/frontdesk';
 import { CARD_UID_PATTERN, normalizeCardUid } from '@shared/frontdesk-risk';
-import { asksOvernight, MAX_SELLER_NO, NIGHT_SLIP, ROOM_BATCH_MAX, type RoomCard, type RoomCenterBoard, type RoomGuestLookup } from '@shared/room-center';
+import { asksOvernight, MAX_SELLER_NO, NIGHT_SLIP, ROOM_BATCH_MAX, type RoomCard, type RoomCenterBoard, type RoomGuestBooking, type RoomGuestLookup } from '@shared/room-center';
+import { bookingCallType } from '@shared/tech-bookings';
 import type { ImageRef } from '@shared/requests';
 import type { ServiceItem } from '@shared/types';
 import { CALL_TYPE_LABELS } from '@shared/technicians';
@@ -37,7 +39,7 @@ import { composing } from '../../lib/keymap';
 import { noKeys, typesText } from '../../lib/keysMode';
 import { useCatalog } from '../../lib/queries';
 import { serverNowMs } from '../../lib/serverClock';
-import { useSession } from '../../lib/session';
+import { useCan, useSession } from '../../lib/session';
 import { cn } from '../../lib/utils';
 import { PendingPanel, pendingFor, useFrontdeskOp, useFrontdeskPending } from '../frontdesk/pending';
 import { lookupCard } from '../frontdesk/TagCardInput';
@@ -55,7 +57,10 @@ import {
   planArrange,
   roomPicks,
   shownTypes,
+  swipeFillPatch,
+  swipeSnapshot,
   type ArrangeRow,
+  type SwipeSaved,
   type AutoTypes,
   type PlannedRow,
   type RoomAuto,
@@ -77,6 +82,9 @@ const colOf = (el: EventTarget | null): string | null => (el instanceof Element 
 
 export function RoomArrangePage() {
   const session = useSession();
+  const can = useCan();
+  const canManualCall = can('technician.dispatch');
+  const qc = useQueryClient();
   const navigate = useNavigate();
   const boardQ = useRoomCenter();
   const clockQ = useClockroom();
@@ -155,14 +163,14 @@ export function RoomArrangePage() {
   };
   /** 挂在放各位的那一层上：点过、光标进过哪一位都记下 */
   const trackCol = { onPointerDownCapture: remember, onFocusCapture: remember };
-  useDeskCardSwipe<Map<string, Pick<ArrangeRow, 'tag' | 'guest' | 'lookupError'>>>({
+  useDeskCardSwipe<Map<string, SwipeSaved>>({
     // 房态、钟房、项目取回来以后才收（还没取到时读卡器打的字照常进框）
     active: !!board && !!clock && !!catalog.data,
     paused: picking || confirm ? SWIPE_PAUSED : null,
     // 窗口里也收（选房、选项目的搜索框不留卡号），开着窗口时不读（paused、onTag 里的 dialogOpen）；只排除自己收读卡的框
     accept: (t) => !(t instanceof Element) || !t.closest('[data-tag-input], [data-no-swipe]'),
-    // 读卡器打进手牌框的头几个字已经改了那一位的手牌（清掉了查到的客人）：认出是刷卡以后连客人一起恢复
-    snapshot: () => new Map(rows.map((r) => [r.id, { tag: r.tag, guest: r.guest, lookupError: r.lookupError }])),
+    // 读卡器打进手牌框的字清掉了那一位的客人与预约（swipeSnapshot）；deskCard 先把框里的字写回去（那一下 onTag 又清一遍预约），再调这里
+    snapshot: () => swipeSnapshot(rows),
     restore: (saved) =>
       setRows((list) =>
         list.map((r) => {
@@ -198,7 +206,7 @@ export function RoomArrangePage() {
         return;
       }
       const row = rows.find((r) => r.id === at.rowId)!;
-      patch(row.id, { tag: hit.code, guest: null, lookupError: null });
+      patch(row.id, swipeFillPatch(row, hit.code));
       void lookup({ ...row, tag: hit.code });
       say(at.replaced ? { tone: 'warn', text: `第 ${at.n} 位的手牌 ${at.replaced} 换成了 ${hit.code}` } : { tone: 'ok', text: `第 ${at.n} 位：手牌 ${hit.code}` });
     },
@@ -365,6 +373,8 @@ export function RoomArrangePage() {
           ...(p.autoRoom ? { autoRoom: true } : {}),
           // 店主 2026-12-14：这一位自己填了开单员的才带；没带的服务端照上面的 sellerNo
           ...(p.sellerNo ? { sellerNo: p.sellerNo } : {}),
+          // 店主 2026-12-16：关联的技师预约（出单时核销到店并写入钟单 booking_id）
+          ...(p.bookingId ? { bookingId: p.bookingId } : {}),
           expectedTotal: p.unit,
         })),
       },
@@ -395,6 +405,8 @@ export function RoomArrangePage() {
   const finished = (n: number | null, board: RoomCenterBoard | null = null) => {
     refresh(board);
     void clockQ.refetch();
+    void qc.invalidateQueries({ queryKey: ['bookings'] });
+    void qc.invalidateQueries({ queryKey: ['tech-bookings'] });
     const out = sent.current;
     sent.current = [];
     setSlipErr([]);
@@ -473,15 +485,35 @@ export function RoomArrangePage() {
       designatedIdleOnly={board.designatedIdleOnly}
       problem={problemOf(i)}
       canCopy={rows.length < ROOM_BATCH_MAX}
-      onTag={(tag) => patch(r.id, { tag, guest: null, lookupError: null })}
+      onTag={(tag) => patch(r.id, { tag, guest: null, lookupError: null, booking: null, callType: 'designated' })}
       onLookup={() => void lookup(r)}
       onRoom={() => setPicking({ id: r.id, what: 'room' })}
       onClearRoom={() => patch(r.id, { roomKey: null, join: false, autoRoom: false })}
       onItem={() => setPicking({ id: r.id, what: 'item' })}
-      onClearItem={() => patch(r.id, { itemId: null, tier: null })}
+      onClearItem={() => patch(r.id, { itemId: null, tier: null, booking: null, callType: 'designated' })}
       onTier={(tier) => patch(r.id, { tier })}
-      onTech={(techId) => patch(r.id, { techId, techText: '' })}
+      onTech={(techId) => {
+        const bk = r.booking ?? null;
+        const nextCall = techId === null ? 'designated' : bk && bookingCallType(bk.bookingType, bk.technicianId, techId) === 'call' ? 'call' : 'designated';
+        patch(r.id, { techId, techText: '', callType: nextCall });
+      }}
       onTechText={(techText) => patch(r.id, { techText })}
+      canManualCall={canManualCall}
+      onCallType={(callType) => patch(r.id, { callType })}
+      onApplyBooking={(bk: RoomGuestBooking) => {
+        const bookedItem = bk.itemId !== null ? (items.find((x) => x.id === bk.itemId) ?? null) : null;
+        const bookedTech = bk.technicianId !== null ? (techs.find((t) => t.id === bk.technicianId) ?? null) : null;
+        const call = bookedTech ? bookingCallType(bk.bookingType, bk.technicianId, bookedTech.id) : 'designated';
+        patch(r.id, {
+          booking: bk,
+          itemId: bookedItem?.id ?? r.itemId,
+          tier: bookedItem && bk.itemTier && bookedItem.prices.some((x) => x.tier === bk.itemTier) ? bk.itemTier : null,
+          techId: bookedTech?.id ?? null,
+          techText: '',
+          callType: call === 'call' ? 'call' : 'designated',
+        });
+      }}
+      onClearBooking={() => patch(r.id, { booking: null, callType: canManualCall ? r.callType : 'designated' })}
       onSeller={(seller) => patch(r.id, { seller })}
       sellerFallback={sellerFallback}
       onNight={(overnight) => patch(r.id, { overnight })}
