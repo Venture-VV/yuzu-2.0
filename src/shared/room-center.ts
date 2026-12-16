@@ -702,7 +702,7 @@ export const hostsTechnicians = (kind: RoomSource, businessType: string, wormhol
 
 /**
  * 轰趴房（店主 2026-12-16「关于休闲娱乐板块只允许轰趴房可以安排康美养生的项目」，docs/CRM_ROOM_FLOW.md 第 59 节）：
- * 业态带「轰趴」「派对」的（默认的派对房、宠物轰趴房，门店的轰趴房），待确认 RF105
+ * 业态带「轰趴」「派对」的（默认的派对房、宠物轰趴房，门店的轰趴房），RF105 店主 12-16 定
  */
 export const isPartyHostType = (businessType: string): boolean => /轰趴|派对/.test(businessType);
 /**

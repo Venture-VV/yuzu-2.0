@@ -145,7 +145,7 @@ export const noHostText = (r: RoomCard) =>
   isPartyHost(r) ? `${roomName(r)}是轰趴房：开单计时以后能给房里的客人安排康美项目，不换房、不补单（补单在发卡台）` : notHostText(roomName(r), r.businessType, !!r.wormhole);
 /**
  * 跟台位一样开（店主 2026-12-16「虫洞和电竞房开台的流程还是跟台位那边的流程是一样的操作」）：
- * 虫洞位，与休闲娱乐里开单计时的电竞房（业态带「电竞」，待确认 RF110）。刷手牌（或选中回车）→ 开哪一间 → 开上；再刷同一张手牌问结束。
+ * 虫洞位，与休闲娱乐里开单计时的电竞房（业态带「电竞」，RF110 店主 12-16 定）。刷手牌（或选中回车）→ 开哪一间 → 开上；再刷同一张手牌问结束。
  * 不安排康美项目；电竞房照使用单计时收费，虫洞照后台的虫洞费一次收（FT-18）。娱乐室、棋牌房这类照旧开单计时（问人数、备注）
  */
 export const isEsportsType = (businessType: string): boolean => /电竞/.test(businessType) && !isPartyHostType(businessType);
