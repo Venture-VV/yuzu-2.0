@@ -639,7 +639,9 @@ test.describe('前端线 · 房态（新版）· 刷卡', () => {
 // 光标不在哪一位时把已经填好的那一位换掉。只查客人、不出单。
 test.describe('前端线 · 项目安排 · 刷手牌', () => {
   test.setTimeout(120_000);
-  const CARD = { a: 'E2EC3A001', b: 'E2EC3A002', c: 'E2EC3A003', unbound: 'E2EC3A009' } as const;
+  // 这条用例专用的芯片号，走完解绑。读卡器一次滴卡报两遍的 3 秒防重（deskCard 的 SWIPE_RECENT_MS）里同一张再刷是「本次已刷」：
+  // 每一步刷的卡都是 3 秒内没被收下过的（c 先手敲芯片号放进第 3 位，不经过刷卡），不靠等
+  const CARD = { a: 'E2EC3A001', b: 'E2EC3A002', c: 'E2EC3A003', d: 'E2EC3A004', unbound: 'E2EC3A009' } as const;
   const poolOf = (page: Page) => getJson<{ id: number; code: string; cardUid: string | null }[]>(page, '/api/frontdesk/tags');
   const bindCard = async (page: Page, id: number, cardUid: string | null) => {
     const res = await page.request.put(`/api/frontdesk/tags/${id}/card`, { data: { cardUid } });
@@ -649,7 +651,7 @@ test.describe('前端线 · 项目安排 · 刷手牌', () => {
     for (const t of (await poolOf(page)).filter((x) => x.cardUid && Object.values(CARD).includes(x.cardUid as (typeof CARD)[keyof typeof CARD]))) await bindCard(page, t.id, null);
   };
 
-  test('光标在哪一位就填哪一位（技师框里也算）；光标不在哪一位时填第一位空着的；已在别的一位不填；换牌写出来；没绑的卡写原因、不动已查到的客人；手敲芯片号回车照样查到；开着窗口时不读；焦点在按钮上不算光标', async ({
+  test('光标在哪一位就填哪一位（技师框里也算）；光标不在哪一位时填第一位空着的；没绑的卡写原因、不动已查到的客人；手敲芯片号回车照样查到；已在别的一位不填；换牌写出来；开着窗口时不读；焦点在按钮上不算光标', async ({
     page,
   }, testInfo) => {
     test.skip(testInfo.project.name !== '门店电脑', '会登记客人、绑卡，只在门店电脑尺寸跑一次');
@@ -658,12 +660,17 @@ test.describe('前端线 · 项目安排 · 刷手牌', () => {
     const tagA = await checkin(page, 'E2E 项目安排刷卡 甲');
     const tagB = await checkin(page, 'E2E 项目安排刷卡 乙');
     const tagC = await checkin(page, 'E2E 项目安排刷卡 丙');
+    const board = await getJson<{ tags: BoardTag[] }>(page, '/api/frontdesk/board');
     const pool = await poolOf(page);
+    // d 绑在一张没发出去的空牌上：只看填进哪一位（查客人写「没有在店客人」），不用再登记一位
+    const tagD = board.tags.find((t) => t.kind === 'normal' && t.active && !t.locked && !t.visit && !pool.find((x) => x.code === t.code)?.cardUid)?.code;
+    test.skip(!tagD, '库里此刻挑不出一张没绑卡的空牌');
     const idOf = (code: string) => pool.find((x) => x.code === code)!.id;
     try {
       await bindCard(page, idOf(tagA), CARD.a);
       await bindCard(page, idOf(tagB), CARD.b);
       await bindCard(page, idOf(tagC), CARD.c);
+      await bindCard(page, idOf(tagD!), CARD.d);
       await page.goto('/crm/room-arrange');
       await expect(page.getByTestId('arrange-columns')).toBeVisible();
       const tag = (n: number) => page.getByTestId(`arrange-tag-${n}`);
@@ -692,49 +699,48 @@ test.describe('前端线 · 项目安排 · 刷手牌', () => {
       await expect(tag(2)).toHaveValue(tagA);
       await expect(guest(2)).toContainText('E2E 项目安排刷卡 甲');
 
-      // ④ 读卡器一次滴卡报两遍的 3 秒防重（deskCard 的 SWIPE_RECENT_MS）过了以后：光标在第 1 位，刷第 2 位的那张 → 不填，说在第 2 位
-      await page.waitForTimeout(3_100);
+      // ④ 加一位，在它的手牌框里按人手的速度敲芯片号（不认作刷卡）回车：按芯片号查到手牌、带出客人
+      await page.getByTestId('arrange-add').click();
+      await tag(3).click();
+      await page.keyboard.type(CARD.c, { delay: 150 });
+      await expect(tag(3)).toHaveValue(CARD.c);
+      await page.keyboard.press('Enter');
+      await expect(tag(3)).toHaveValue(tagC);
+      await expect(guest(3)).toContainText('E2E 项目安排刷卡 丙');
+
+      // ⑤ 光标在第 1 位，刷第 3 位的那张：不填，说在第 3 位
       await tag(1).click();
-      await swipe(page, CARD.a);
-      await expect(page.getByText(`手牌 ${tagA} 已经在第 2 位`)).toBeVisible();
+      await swipe(page, CARD.c);
+      await expect(page.getByText(`手牌 ${tagC} 已经在第 3 位`)).toBeVisible();
       await expect(tag(1)).toHaveValue(tagB);
 
-      // ⑤ 删掉第 2 位，光标在第 1 位再刷那张：第 1 位换成它，写出换了
-      await page.getByTestId('arrange-del-2').click();
+      // ⑥ 删掉第 3 位，光标在第 1 位再刷那张：第 1 位换成它，写出换了
+      await page.getByTestId('arrange-del-3').click();
       await tag(1).click();
-      await swipe(page, CARD.a);
-      await expect(tag(1)).toHaveValue(tagA);
-      await expect(guest(1)).toContainText('E2E 项目安排刷卡 甲');
-      await expect(page.getByText(`第 1 位的手牌 ${tagB} 换成了 ${tagA}`)).toBeVisible();
-
-      // ⑥ 手敲芯片号（人手的速度，不认作刷卡）回车：按芯片号查到手牌、带出客人
-      await page.getByTestId('arrange-add').click();
-      await tag(2).click();
-      await page.keyboard.type(CARD.b, { delay: 150 });
-      await expect(tag(2)).toHaveValue(CARD.b);
-      await page.keyboard.press('Enter');
-      await expect(tag(2)).toHaveValue(tagB);
-      await expect(guest(2)).toContainText('E2E 项目安排刷卡 乙');
+      await swipe(page, CARD.c);
+      await expect(tag(1)).toHaveValue(tagC);
+      await expect(guest(1)).toContainText('E2E 项目安排刷卡 丙');
+      await expect(page.getByText(`第 1 位的手牌 ${tagB} 换成了 ${tagC}`)).toBeVisible();
 
       // ⑦ 开着「选房间」窗口时刷：不读、提示一句；窗口的搜索框里不留卡号，后面的几位不动
       await page.getByTestId('arrange-room-1').click();
       await page.getByTestId('arrange-room-search').click();
-      await swipe(page, CARD.b);
+      await swipe(page, CARD.d);
       await expect(page.getByText('刷卡没有读').first()).toBeVisible();
       await expect(page.getByTestId('arrange-room-search')).toHaveValue('');
       await page.keyboard.press('Escape');
       await expect(page.locator('[role="dialog"]')).toHaveCount(0);
-      await expect(tag(1)).toHaveValue(tagA);
-      await expect(tag(2)).toHaveValue(tagB);
+      await expect(tag(1)).toHaveValue(tagC);
+      await expect(tag(2)).toHaveValue(tagA);
 
       // ⑧ 焦点在第 1 位的「房间」按钮上（iPad 上选完房间，窗口把焦点还给这个按钮；按钮不是能敲字的框，不算光标）：
-      // 刷新的一张不换掉第 1 位，两位都有手牌就加一位填上
+      // 刷新的一张不换掉第 1 位，两位都有手牌就加一位填上（这张是空牌，第 3 位写没有在店客人）
       await page.getByTestId('arrange-room-1').focus();
       await expect(page.getByTestId('arrange-room-1')).toBeFocused();
-      await swipe(page, CARD.c);
-      await expect(tag(3)).toHaveValue(tagC);
-      await expect(guest(3)).toContainText('E2E 项目安排刷卡 丙');
-      await expect(tag(1)).toHaveValue(tagA);
+      await swipe(page, CARD.d);
+      await expect(tag(3)).toHaveValue(tagD!);
+      await expect(guest(3)).toContainText('没有在店客人');
+      await expect(tag(1)).toHaveValue(tagC);
       // 一单都没出
       await expect(page.getByTestId('arrange-done')).toHaveCount(0);
     } finally {
