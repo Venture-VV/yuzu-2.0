@@ -680,6 +680,18 @@ describe('浏览器验收汇总（复用 plan 阶段 expectedCounts）', () => {
       expect(expectedCounts.byLane).toEqual({ s1: 5, s2: 3, o1: 2 });
       expect(runSummary(planDoc, okReports)).toBe(0);
     });
+    await step('同一用例跨尺寸的行列不同仍能配对；分组不同或同一尺寸重复交同名结果不能抵数', () => {
+      const reports = structuredClone(okReports);
+      const phone = reports.o1.suites[0]!;
+      Object.assign(phone.specs[0]!, { line: 44, column: 8 });
+      expect(runSummary(planDoc, reports)).toBe(0);
+      Object.assign(phone, { title: '另一组' });
+      expect(runSummary(planDoc, reports)).toBe(1);
+      const duplicate = structuredClone(okReports);
+      const desktop = duplicate.s2.suites[1]!.specs;
+      Object.assign(desktop[1]!, { title: desktop[0]!.title, line: 39 });
+      expect(runSummary(planDoc, duplicate)).toBe(1);
+    });
     await step('同一行的两项中，一项在全部尺寸跳过，计数齐全也不能放行全量', () => {
       // 手机上第一项跳过。让门店电脑也跳过第一项，同一行生成的第二项照常通过。
       const reports = structuredClone(okReports);
