@@ -138,8 +138,12 @@ export interface TabletTable {
   tags: string[];
   since: string | null;
   orders: number;
-  /** 平板手牌开的台（第 E3 批第三步）：选桌页能清台；清台带着这次开台的编号（换了一拨客人的拒绝） */
+  /** 平板手牌开的台（第 E3 批第三步）：选桌页能改人数、换手牌、清台 */
   tablet?: boolean;
+  /**
+   * 选桌页能清台的那次开台（平板手牌开的台；自助桌不管谁开的，店主 2026-12-16 MU41）：清台带着它（换了一拨客人的拒绝）。
+   * 收银开的收费台、按手牌单认出来的用餐中没有
+   */
   sessionId?: number;
 }
 export interface TabletTables {

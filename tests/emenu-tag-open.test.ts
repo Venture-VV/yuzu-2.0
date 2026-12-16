@@ -4,7 +4,8 @@
 //   · 自助餐区的桌照旧开自助桌、不带手牌；
 //   · 收银那边：手牌开台不能点菜、结账、转挂账（TAG_TABLE），能撤台；
 //   · 选桌页：用餐中（手牌只露末两位）、手牌结账离店后待清台；接着点给的是开台连着的那张手牌；
-//   · 清台：服务员点单密码；同一编号原样重提先查回、不再核对密码。
+//   · 清台：服务员点单密码；同一编号原样重提先查回、不再核对密码；自助桌也能清，还有没上的菜不清（MU41）；
+//     清台记成一条桌台清台，前台按编号查回的是它（#661）。
 // 全部是合成数据。
 
 import { randomUUID } from 'node:crypto';
@@ -327,5 +328,99 @@ test('改人数、换手牌（MU20）', async ({ step }) => {
     const r = await api(ctx.app, pad, 'POST', `/api/emenu/tables/${table.B1}/edit`, { clientKey: randomUUID(), pin, sessionId: old, guests: 9 });
     expect(code(r)).toBe('TABLE_CHANGED');
     expect((await sessionOf('B1')).visitId).toBe(visit.T006);
+  });
+});
+
+test('选桌页清自助桌、清台记成桌台记录（店主 2026-12-16 MU41，#661）', async ({ step }) => {
+  const wrong = () => (pin === '000000' ? '111111' : '000000');
+  await step('自助桌：选桌页给这次开台的编号（不算平板手牌开的台）；还有没上的菜不清，列出来，开台照旧开着', async () => {
+    const s = await sessionOf('Z1');
+    expect(s).toMatchObject({ kind: 'buffet', status: 'open' });
+    const z = (await board()).Z1!;
+    expect(z).toMatchObject({ state: 'dining', sessionId: s.id });
+    expect(z.tablet).toBeUndefined();
+    // 平板给自助桌下一单（自助桌的菜不收钱）：出品单排着、没上
+    const o = await api(ctx.app, pad, 'POST', '/api/emenu/orders', {
+      clientKey: randomUUID(),
+      visitId: 0,
+      tagCode: '',
+      tableName: 'Z1',
+      guests: 3,
+      lines: [{ itemId: item['小炒肉'], quantity: 1 }],
+      avoid: [],
+      serve: null,
+      customNote: '',
+      expectedTotal: 5800,
+      menuId: all.id,
+    });
+    expect(o.status, JSON.stringify(o.body)).toBe(200);
+    const blocked = await clear('Z1');
+    expect(blocked.status).toBe(409);
+    expect(code(blocked)).toBe('BUFFET_UNSERVED');
+    expect((blocked.body as { error: { message: string; details: { dishes: { name: string }[] } } }).error.details.dishes.map((d) => d.name)).toEqual(['小炒肉']);
+    expect((blocked.body as { error: { message: string } }).error.message).toContain('收银桌台页');
+    expect((await sessionOf('Z1')).status).toBe('open');
+  });
+  await step('菜上齐了：要点单密码；清了账单与开台一起结束（不生成结账单），记一条清台；按编号查回是这一条，原样重提拿回原结果', async () => {
+    const s = await sessionOf('Z1');
+    for (const k of await ctx.sql<{ id: number }[]>`SELECT id FROM kitchen_items WHERE table_session_id = ${s.id} AND status <> 'cancelled' ORDER BY id`) {
+      for (const action of ['start', 'done', 'serve']) {
+        const r = await api(ctx.app, ctx.owner, 'POST', `/api/kitchen/items/${k.id}/${action}`, {});
+        expect(r.status, JSON.stringify(r.body)).toBe(200);
+      }
+    }
+    expect((await clear('Z1', { pin: wrong() })).status).toBe(403);
+    const key = randomUUID();
+    const r = await clear('Z1', { key });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body).toEqual({ tableName: 'Z1' });
+    const [after] = await ctx.sql<{ status: string; closeReason: string; closedBy: number }[]>`SELECT status, close_reason, closed_by FROM table_sessions WHERE id = ${s.id}`;
+    expect(after).toEqual({ status: 'settled', closeReason: '自助桌清台', closedBy: ctx.clerkId });
+    expect((await ctx.sql`SELECT status FROM bills WHERE id = ${s.billId}`)[0]!.status).toBe('settled');
+    expect(await ctx.sql`SELECT 1 FROM checkout_bills WHERE bill_id = ${s.billId}`).toHaveLength(0);
+    const ev = await ctx.sql<{ kind: string; sessionId: number; operatorId: number }[]>`SELECT kind, session_id, operator_id FROM table_events WHERE op_key = ${key}`;
+    expect(ev).toEqual([{ kind: 'clear', sessionId: s.id, operatorId: ctx.clerkId }]);
+    const look = await api(ctx.app, ctx.clerk, 'GET', `/api/frontdesk/ops/${key}`);
+    expect(look.body).toMatchObject({ found: true, type: 'table_state', action: { tableId: table.Z1, kind: 'clear' } });
+    // 原样重提：密码不对也拿回原结果，不多记一条
+    const replay = await clear('Z1', { key, pin: wrong(), sessionId: s.id });
+    expect(replay.status, JSON.stringify(replay.body)).toBe(200);
+    expect(replay.body).toEqual({ tableName: 'Z1' });
+    expect((await ctx.sql`SELECT count(*)::int AS n FROM table_events WHERE op_key = ${key}`)[0]!.n).toBe(1);
+    expect((await board()).Z1).toMatchObject({ state: 'free' });
+    expect(code(await clear('Z1', { sessionId: s.id }))).toBe('TABLE_CHANGED');
+  });
+  await step('收银开的自助桌也能在选桌页清；收银开的收费台不行', async () => {
+    const z = await api(ctx.app, ctx.clerk, 'POST', '/api/dining/tables/open', { clientKey: randomUUID(), tableId: table.Z2, guests: 2 });
+    expect(z.status, JSON.stringify(z.body)).toBe(200);
+    expect(await sessionOf('Z2')).toMatchObject({ kind: 'buffet', status: 'open' });
+    expect((await board()).Z2).toMatchObject({ state: 'dining', sessionId: (await sessionOf('Z2')).id });
+    expect((await clear('Z2')).status).toBe(200);
+    expect((await sessionOf('Z2')).status).toBe('settled');
+    // 收费区新建一张桌，收银开台
+    const c = await api(ctx.app, ctx.owner, 'POST', '/api/admin/dining/tables', { name: 'C1', area: '大厅', seats: 4 });
+    expect(c.status, JSON.stringify(c.body)).toBe(200);
+    table.C1 = c.body.tables.find((t: { name: string }) => t.name === 'C1').id;
+    const p = await api(ctx.app, ctx.clerk, 'POST', '/api/dining/tables/open', { clientKey: randomUUID(), tableId: table.C1, guests: 2 });
+    expect(p.status, JSON.stringify(p.body)).toBe(200);
+    const s = await sessionOf('C1');
+    expect(s.kind).toBe('regular');
+    const b = (await board()).C1!;
+    expect(b.state).toBe('cashier');
+    expect(b.sessionId).toBeUndefined();
+    expect(code(await clear('C1', { sessionId: s.id }))).toBe('TABLE_NOT_DINING');
+    expect((await sessionOf('C1')).status).toBe('open');
+  });
+  await step('平板手牌开的台：清台也记成一条桌台清台，前台按编号查回的是它（#661）', async () => {
+    const s = await sessionOf('A2');
+    expect(s).toMatchObject({ kind: 'tag', status: 'open' });
+    const key = randomUUID();
+    const r = await clear('A2', { key });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body).toEqual({ tableName: 'A2' });
+    const ev = await ctx.sql<{ kind: string; sessionId: number }[]>`SELECT kind, session_id FROM table_events WHERE op_key = ${key}`;
+    expect(ev).toEqual([{ kind: 'clear', sessionId: s.id }]);
+    const look = await api(ctx.app, ctx.clerk, 'GET', `/api/frontdesk/ops/${key}`);
+    expect(look.body).toMatchObject({ found: true, type: 'table_state', action: { tableId: table.A2, kind: 'clear' } });
   });
 });
