@@ -5,6 +5,8 @@
 //      窗口里写着 data-autofocus 的输入框（餐饮后台「新建房型」）也不放进去；
 //   ② 电脑（yuzu.keys = on）照旧：康美养生打开光标就在底部输入框，点开「选项目」、新建房型，搜索框、名称框自动聚焦（接着敲、扫码枪直接进框）。
 // 拦的是：iPad 上一打开页面、每点开一个窗口就弹出软键盘盖住半个屏幕；改了以后电脑上反而要先点一下输入框才能敲。
+// 店主 2026-12-16（docs/CRM_ROOM_FLOW.md 第 58 节）：项目安排的排法也分两种——iPad 一张卡一位、卡里左右两列（#601 的预览）；
+// 电脑照旧一列一位（272 宽）、横着排，键盘说明照旧写着。拦的是 iPad 的排法又跑到电脑上。
 // 依赖演示数据（seed-demo、seed-frontdesk-demo：店主 linlan，密码 yuzu2026；技师功能开着）。只看不写。
 import { expect, test, type Page } from '@playwright/test';
 import { passPortal } from './portal';
@@ -49,6 +51,13 @@ test.describe('iPad 不自动弹键盘（店主 2026-12-15）', () => {
     await expect(page.getByTestId('arrange-columns')).toBeVisible();
     await settle(page);
     expect(await typing(page), '项目安排打开以后光标不在手牌框').toBe(false);
+    // iPad 的排法：一张卡一位，卡够宽、里面左右两列（技师与手牌同一行），键盘说明不写
+    await expect(page.getByTestId('room-arrange')).toHaveAttribute('data-layout', 'cards');
+    const card = (await page.getByTestId('arrange-col-1').boundingBox())!;
+    expect(card.width, 'iPad 的卡够宽，里面分左右两列').toBeGreaterThan(440);
+    const [tagBox, techBox] = [(await page.getByTestId('arrange-tag-1').boundingBox())!, (await page.getByTestId('arrange-tech-1').boundingBox())!];
+    expect(Math.abs(tagBox.y - techBox.y), '手牌、技师在卡里左右两列的同一行').toBeLessThan(4);
+    await expect(page.getByTestId('arrange-hints')).toHaveCount(0);
 
     await page.getByTestId('arrange-item-1').click();
     const itemSearch = page.getByTestId('arrange-item-search');
@@ -92,6 +101,15 @@ test.describe('iPad 不自动弹键盘（店主 2026-12-15）', () => {
 
     await page.goto('/crm/room-arrange');
     await expect(page.getByTestId('arrange-columns')).toBeVisible();
+    // 电脑照旧（店主 2026-12-16）：一列一位、272 宽、横着排，列里手牌在技师上面；键盘说明写着
+    await expect(page.getByTestId('room-arrange')).toHaveAttribute('data-layout', 'columns');
+    const [one, two] = [(await page.getByTestId('arrange-col-1').boundingBox())!, (await page.getByTestId('arrange-col-2').boundingBox())!];
+    expect(Math.round(one.width)).toBe(272);
+    expect(two.x, '第 2 位排在第 1 位右边').toBeGreaterThan(one.x + one.width);
+    expect(Math.abs(two.y - one.y)).toBeLessThan(2);
+    const [tagBox, techBox] = [(await page.getByTestId('arrange-tag-1').boundingBox())!, (await page.getByTestId('arrange-tech-1').boundingBox())!];
+    expect(techBox.y, '一列里手牌在上、技师在下').toBeGreaterThan(tagBox.y + tagBox.height);
+    await expect(page.getByTestId('arrange-hints')).toBeVisible();
     await page.getByTestId('arrange-item-1').click();
     await expect(page.getByTestId('arrange-item-search')).toBeFocused();
 

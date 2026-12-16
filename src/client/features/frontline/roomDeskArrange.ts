@@ -10,6 +10,8 @@
  * 与敲字并存；有人在用、还没满的多人间能选（弹窗里点它、或敲它的房号），先再确认一次，按同房加人开单。
  * 店主 2026-12-12（第 45 节）：自动排房按项目排房型——选房弹窗「自动排房」前面勾房型（没动过按项目自动勾），回车、F8 推荐的也只在勾的那几类里挑。
  * 店主 2026-12-14（第 51 节）：一单就是一位——「这一单」不写人数，P01 需求 3 的 F10「一次安排几位、连着刷手牌」去掉（几位一起来的用「项目安排」）。
+ * 店主 2026-12-16（第 58 节）：没有钟房派钟、有「项目安排」的账户（康美部，arrangeOnly）也在这里开这一单，步骤一样；出单照「项目安排」一位出
+ * （arrange-batch 一行，soloArrangeBody），钟房才有的补记开始时间、轮钟改派、VIP 队列、排队等房不给，留夜确认单照项目安排（看板只给房态的不拍）。
  */
 import { useEffect, useMemo, useState } from 'react';
 import type { PriceTier } from '@shared/catalog';
@@ -36,7 +38,7 @@ import { formatTime } from '../../lib/utils';
 import { stayLabel } from '../../components/GuestStay';
 import { ROOM_WAIT_URL, useFrontdeskOp } from '../frontdesk/pending';
 import { foundPosted, roomUrl } from './roomQueries';
-import { autoTypeChoices, autoTypeScope, isMultiRoom, joinText, roomPicks, shownTypes, type AutoTypes, type RoomAuto, type RoomPick } from './roomArrangeModel';
+import { ARRANGE_BATCH_URL, autoTypeChoices, autoTypeScope, isMultiRoom, joinText, roomPicks, shownTypes, soloArrangeBody, type AutoTypes, type RoomAuto, type RoomPick } from './roomArrangeModel';
 import { bindNightSlips } from './NightSlip';
 import type { useAsk } from './deskKit';
 import { START_AGO_CHOICES, startModeOf, startProblem, startText, startedAtOf } from './roomDeskMerge';
@@ -123,6 +125,8 @@ export const newOrder = (guest: RoomGuestLookup, roomKey: string | null = null, 
 export interface ArrangeCtx {
   kit: ReturnType<typeof useAsk>;
   board: RoomCenterBoard | undefined;
+  /** 没有钟房派钟、靠「项目安排」出单的账户（康美部，店主 2026-12-16）：这一单照项目安排一位出 */
+  arrangeOnly?: boolean;
   rooms: Room[];
   sel: Room | null;
   techs: BoardTechnician[];
@@ -145,6 +149,9 @@ export interface ArrangeCtx {
 
 export function useArrange(c: ArrangeCtx) {
   const { kit, rooms, sel, techs, no } = c;
+  const solo = !!c.arrangeOnly;
+  /** 留夜确认单挂在登记单上要看房间详情：看板只给房态与手牌号的账户（FT-13）不拍，与项目安排一样 */
+  const canSlip = !c.board?.statusOnly;
   const [order, setOrder] = useState<Order | null>(null);
   const rules = c.clock?.techRules;
   const zone = order?.guest.zone ?? null;
@@ -181,7 +188,7 @@ export function useArrange(c: ArrangeCtx) {
   /** 留夜确认单还在上传（店主 2026-12-11）：传完才派钟，免得照片没跟上这一单 */
   const [slipBusy, setSlipBusy] = useState(false);
   /** 这一单带着的留夜确认单（选了过夜、房间记过夜的才算） */
-  const slipsOf = (o: Order, r: Room | null) => (o.overnight && !!r && asksOvernight(r.kind, r.businessType) ? o.photos : []);
+  const slipsOf = (o: Order, r: Room | null) => (canSlip && o.overnight && !!r && asksOvernight(r.kind, r.businessType) ? o.photos : []);
   /**
    * 开单成功以后把这一单拍的留夜确认单挂到这位客人的登记单上（选填：挂不上的不影响这一单，详情里补传）。
    * board 是开单回的看板；「结果待确认」查回生效的没有看板，挂之前取一份
@@ -208,6 +215,7 @@ export function useArrange(c: ArrangeCtx) {
   /** 没有能做这个项目的空房：问要不要排队等房（1206-05）；排进去以后房间空出来按排队先后留给这位客人，页面上方提醒 */
   const offerWait = async (cur: Order, it: ServiceItem | null) => {
     if (!it) return no('现在没有空着的技师房、床位', '先等房间清出来，或先选项目再排队等房');
+    if (solo) return no(`没有能做「${it.name}」的空房`, '先等房间清出来；排队等房请钟房或前台排');
     if (waitOp.pending) return waitPendingHint(cur.guest.tagCode);
     const waits = c.board?.waits ?? [];
     const mine = waits.find((w) => w.visitId === cur.guest.visitId);
@@ -460,7 +468,8 @@ export function useArrange(c: ArrangeCtx) {
       c.bad(`${techLabel(t)}现在${notIdle}，不是当班空闲，请重新选择`, '点钟只能选当班、空闲的技师；不指定就按轮钟排');
       return void pickTech();
     }
-    if (direct || !queue[0] || queue[0].id === t.id || t.busy) {
+    // 康美部（solo）照项目安排：选了谁就是点钟，轮钟改派是钟房的事
+    if (direct || solo || !queue[0] || queue[0].id === t.id || t.busy) {
       // 敲 #工号 是点钟；在钟上的只能点钟（要等钟）
       const call: CallType = queue[0]?.id === t.id && !direct ? 'rotation' : 'designated';
       return setOrder({ ...order, techId: t.id, call, skipReason: null, awaitTech: false, back: null });
@@ -521,6 +530,7 @@ export function useArrange(c: ArrangeCtx) {
   /** F11 加入 / 退出 VIP 队列（房态优化需求 6）：后台关了 VIP 队列的不给勾 */
   const turnVip = () => {
     if (!order) return;
+    if (solo) return no('VIP 队列在钟房开单时加', '这一单照「项目安排」出');
     if (c.board?.vipQueue && !c.board.vipQueue.enabled) return no('店里没开 VIP 队列', '后台「房态中心规则」里开');
     setOrder({ ...order, vip: !order.vip });
     no(
@@ -539,7 +549,8 @@ export function useArrange(c: ArrangeCtx) {
       options: [
         { label: ROOM_START_LABELS.later, sub: '先占房、挂账、派钟；技师到了选中这间按 F5 上钟', value: 'later' },
         { label: ROOM_START_LABELS.now, sub: '派钟同时开始计时（技师在钟上的等下钟以后）', value: 'now' },
-        { label: ROOM_START_LABELS.at, sub: '补记：选几分钟前开始的', value: 'at' },
+        // 补记开始时间是钟房的事：康美部（solo）的这一单照项目安排，只有稍后上钟、现在开始
+        ...(solo ? [] : [{ label: ROOM_START_LABELS.at, sub: '补记：选几分钟前开始的', value: 'at' }]),
       ],
     });
     if (v !== 'later' && v !== 'now' && v !== 'at') return;
@@ -613,33 +624,58 @@ export function useArrange(c: ArrangeCtx) {
     const start = startModeOf(order.start, { tagCheck: !!c.board?.tagCheck, awaitTech: waiting });
     const late = startProblem(start, waiting ? null : tech);
     if (late) return c.bad(late, '换一位空闲的技师，或按 F6 换开始时间');
-    const done = await op.submit((key) => ({
-      url: roomUrl(room.spaceId!, 'register'),
-      body: {
-        clientKey: key,
-        tagCode: order.guest.tagCode,
-        itemId: item.id,
-        tier: price.sendTier,
-        quantity: 1,
-        technicianId: waiting ? undefined : tech!.id,
-        callType: waiting ? 'rotation' : order.call,
-        skipReason: !waiting && order.call === 'rotation' && order.skipReason ? order.skipReason : undefined,
-        awaitTech: waiting ? true : undefined,
-        // 开单员选填：没填的送空，服务端记这次登录的系统账号
-        sellerNo: order.seller?.no ?? '',
-        overnight: askNight && order.overnight,
-        note: order.note,
-        start,
-        startedAt: startedAtOf(start, order.ago, serverNowMs()),
-        join: order.join,
-        expectedTotal: Math.max(1, price.unit!),
-        ...(order.vip ? { vip: true } : {}),
-        ...(order.autoRoom && !order.join ? { autoRoom: true } : {}),
-      },
-      tagCodes: [order.guest.tagCode],
-      summary: `房态登记 ${where}：${item.name}（${waiting ? '暂不指定技师 · 候排' : `${techLabel(tech!)} · ${CALL_TYPE_LABELS[order.call]}`}，开单员 ${order.seller?.no ?? '没填（记登录账号）'}）${askNight && order.overnight ? '（过夜）' : ''}${start === 'later' ? '' : `（${ROOM_START_LABELS[start]}）`}`,
-      amount: waiting ? null : price.unit,
-    }));
+    const summary = `${solo ? '康美养生开单（照项目安排出）' : '房态登记'} ${where}：${item.name}（${waiting ? '暂不指定技师 · 候排' : `${techLabel(tech!)} · ${CALL_TYPE_LABELS[order.call]}`}，开单员 ${order.seller?.no ?? '没填（记登录账号）'}）${askNight && order.overnight ? '（过夜）' : ''}${start === 'later' ? '' : `（${ROOM_START_LABELS[start]}）`}`;
+    const done = await op.submit((key) =>
+      solo
+        ? {
+            url: ARRANGE_BATCH_URL,
+            body: soloArrangeBody(key, {
+              tagCode: order.guest.tagCode,
+              spaceId: room.spaceId!,
+              itemId: item.id,
+              sendTier: price.sendTier,
+              technicianId: waiting ? null : tech!.id,
+              callType: order.call,
+              overnight: askNight && order.overnight,
+              join: order.join,
+              autoRoom: order.autoRoom,
+              sellerNo: order.seller?.no ?? '',
+              note: order.note,
+              start: start === 'now' ? 'now' : 'later',
+              expectedTotal: price.unit!,
+            }),
+            tagCodes: [order.guest.tagCode],
+            summary,
+            amount: waiting ? null : price.unit,
+          }
+        : {
+            url: roomUrl(room.spaceId!, 'register'),
+            body: {
+              clientKey: key,
+              tagCode: order.guest.tagCode,
+              itemId: item.id,
+              tier: price.sendTier,
+              quantity: 1,
+              technicianId: waiting ? undefined : tech!.id,
+              callType: waiting ? 'rotation' : order.call,
+              skipReason: !waiting && order.call === 'rotation' && order.skipReason ? order.skipReason : undefined,
+              awaitTech: waiting ? true : undefined,
+              // 开单员选填：没填的送空，服务端记这次登录的系统账号
+              sellerNo: order.seller?.no ?? '',
+              overnight: askNight && order.overnight,
+              note: order.note,
+              start,
+              startedAt: startedAtOf(start, order.ago, serverNowMs()),
+              join: order.join,
+              expectedTotal: Math.max(1, price.unit!),
+              ...(order.vip ? { vip: true } : {}),
+              ...(order.autoRoom && !order.join ? { autoRoom: true } : {}),
+            },
+            tagCodes: [order.guest.tagCode],
+            summary,
+            amount: waiting ? null : price.unit,
+          },
+    );
     if (!done) return;
     c.refresh(done === true ? null : done);
     const slips = slipsOf(order, room).length;
@@ -727,7 +763,7 @@ export function useArrange(c: ArrangeCtx) {
       return void pickRoom(order);
     }
     if (key === 'F11') return turnVip();
-    no('正在安排项目', 'F2 选技师 / 改点钟，F3 开单员（选填），F4 档次，F5 过夜，F6 开始时间，F7 备注，F8 自动排房，F11 VIP 队列，Enter 确认，Esc 上一步');
+    no('正在安排项目', `F2 选技师 / 改点钟，F3 开单员（选填），F4 档次，F5 过夜，F6 开始时间，F7 备注，F8 自动排房，${solo ? '' : 'F11 VIP 队列，'}Enter 确认，Esc 上一步`);
   };
 
   const need = missing ? ORDER_STEP_LABELS[missing] : null;
@@ -777,7 +813,7 @@ export function useArrange(c: ArrangeCtx) {
           pick: () => openPick('room'),
         },
         // 房态优化需求 6：VIP 队列，默认不加；店主 2026-12-12 改成滑动开关（点一下或 F11 切换）
-        ...(c.board?.vipQueue?.enabled !== false
+        ...(c.board?.vipQueue?.enabled !== false && !solo
           ? [
               {
                 k: 'VIP',
@@ -834,7 +870,7 @@ export function useArrange(c: ArrangeCtx) {
      * 「过夜」一行下面的留夜确认单（店主 2026-12-11）：这间房记过夜、选了过夜才有；photos 改的是这一单拍的那几张，
      * busy 告诉这一单还有没有在上传的。bindSlips 给「结果待确认」查回生效以后用
      */
-    slip: order && askNight && order.overnight ? { photos: order.photos, set: (photos: ImageRef[]) => setOrder((o) => (o ? { ...o, photos } : o)), busy: setSlipBusy } : null,
+    slip: order && canSlip && askNight && order.overnight ? { photos: order.photos, set: (photos: ImageRef[]) => setOrder((o) => (o ? { ...o, photos } : o)), busy: setSlipBusy } : null,
     bindSlips,
     /** 选项目、选房的弹窗（店主 2026-12-12，roomArrangePickers 的 OrderPickDialogs 画） */
     pick: order

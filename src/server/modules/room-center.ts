@@ -1341,7 +1341,8 @@ export function registerRoomCenterRoutes(app: FastifyInstance, deps: Deps) {
     await attachOvernightPhoto(deps, await space(req), req.body, ctxOf(req));
     return board(req);
   });
-  app.get('/api/room-center/seller', { preHandler: dispatch }, async (req) =>
+  // 开单员按工号查名字：康美部在康美养生开单（店主 2026-12-16，第 58 节）也要查，与项目安排同一组岗位
+  app.get('/api/room-center/seller', { preHandler: arranger }, async (req) =>
     findSeller(sql, parse(z.object({ no: z.string('请填写开单员的工号').trim().min(1, '请填写开单员的工号').max(32) }), req.query).no),
   );
 

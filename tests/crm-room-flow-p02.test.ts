@@ -526,6 +526,10 @@ describe('康美部用「项目安排」与平面图（店主 2026-12-15，docs/
     // 康美养生照旧（FT-13）：房间历史、结账预览照旧拒绝
     expect((await api(ctx.app, km, 'GET', on('S403', 'history'))).status).toBe(403);
     expect((await api(ctx.app, km, 'GET', on('S403', 'checkout-preview'))).status).toBe(403);
+    // 店主 2026-12-16（第 58 节）：康美养生里就地开这一单，页面照项目安排一位出（上面那一笔）。开单员按工号查名字也给；
+    // 钟房那一条单间登记（能补记开始时间、轮钟改派、VIP 队列）照旧拒绝
+    expect((await api(ctx.app, km, 'GET', `/api/room-center/seller?no=${username.toUpperCase()}`)).body).toEqual({ no: username, name: '合成康美部员工' });
+    expect((await api(ctx.app, km, 'POST', on('S401', 'register'), { clientKey: randomUUID() })).status).toBe(403);
 
     // 平面图：能看，钟单只剩手牌与状态；钟房的岗位照旧看全
     const fm = await api(ctx.app, km, 'GET', '/api/floormap');
@@ -545,6 +549,7 @@ describe('康美部用「项目安排」与平面图（店主 2026-12-15，docs/
     const h = await enter();
     expect((await api(ctx.app, km, 'GET', `/api/room-center/guest?tag=${h.tagCode}`)).status).toBe(403);
     expect((await api(ctx.app, km, 'GET', '/api/clockroom')).status).toBe(403);
+    expect((await api(ctx.app, km, 'GET', `/api/room-center/seller?no=${username}`)).status).toBe(403);
     expect((await api(ctx.app, km, 'GET', '/api/floormap')).status).toBe(403);
     expect((await api(ctx.app, km, 'GET', '/api/floorplans/active')).status).toBe(403);
     const denied = await api(ctx.app, km, 'POST', '/api/room-center/arrange-batch', {
