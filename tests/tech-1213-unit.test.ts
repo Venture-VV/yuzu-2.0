@@ -4,12 +4,13 @@
 
 import { describe, expect, it } from 'vitest';
 import { test } from './steps';
+import { DEFAULT_STORE_TIMEZONE } from '@shared/business-date';
 import { callAlertText } from '@shared/room-terminal';
 import { ALL_PERMISSIONS, can } from '@shared/permissions';
 import { positionDefaults } from '@shared/positions';
 import { shiftWindow } from '@shared/technician-admin';
 import { firstStage, nextStage, orderStatusOf, stepOf } from '@shared/tech-bookings';
-import { groupByKind, presetRange, sumPerformance, type TechPerformanceRow } from '@shared/technician-performance';
+import { displayPerformance, emptyUnsettled, groupByKind, includeUnsettledLine, presetRange, sumPerformance, type TechPerformanceRow } from '@shared/technician-performance';
 
 const row = (p: Partial<TechPerformanceRow>): TechPerformanceRow => ({
   technicianId: 1,
@@ -29,6 +30,7 @@ const row = (p: Partial<TechPerformanceRow>): TechPerformanceRow => ({
   commission: 0,
   pending: 0,
   byBoard: {},
+  unsettled: emptyUnsettled(),
   ...p,
 });
 
@@ -56,9 +58,68 @@ test('第 3 条 提成绩效', async ({ step }) => {
       ['未设类型', [2]],
     ]);
   });
-  await step('合计：钟数、金额、各板块逐项相加', () => {
-    const t = sumPerformance([row({ clocks: 2, call: 1, commission: 300, byBoard: { A: 200, B: 100 } }), row({ clocks: 1, extension: 1, commission: 50, pending: 50, byBoard: { B: 50 } })]);
-    expect(t).toMatchObject({ clocks: 3, call: 1, extension: 1, commission: 350, pending: 50, byBoard: { A: 200, B: 150 } });
+  await step('合计：钟数、金额、各板块逐项相加，已下钟待结账单列汇总并可按口径切换展示', () => {
+    const t = sumPerformance([
+      row({
+        clocks: 2,
+        call: 1,
+        commission: 300,
+        byBoard: { A: 200, B: 100 },
+        unsettled: { ...emptyUnsettled(), clocks: 1, designated: 1, amount: 39800, commission: 13300, byBoard: { A: 13300 } },
+      }),
+      row({
+        clocks: 1,
+        extension: 1,
+        commission: 50,
+        pending: 50,
+        byBoard: { B: 50 },
+        unsettled: { ...emptyUnsettled(), clocks: 2, rotation: 1, extension: 1, amount: 50000, commission: 20000, byBoard: { B: 20000 } },
+      }),
+    ]);
+    expect(t).toMatchObject({
+      clocks: 3,
+      call: 1,
+      extension: 1,
+      commission: 350,
+      pending: 50,
+      byBoard: { A: 200, B: 150 },
+      unsettled: { clocks: 3, designated: 1, rotation: 1, call: 0, extension: 1, amount: 89800, commission: 33300, byBoard: { A: 13300, B: 20000 } },
+    });
+    expect(displayPerformance(t, false)).toMatchObject({
+      clocks: 3,
+      commission: 350,
+      pending: 50,
+      byBoard: { A: 200, B: 150 },
+      unsettledClocks: 3,
+      unsettledCommission: 33300,
+    });
+    expect(displayPerformance(t, true)).toMatchObject({
+      clocks: 6,
+      designated: 1,
+      rotation: 1,
+      call: 1,
+      extension: 2,
+      amount: 89800,
+      commission: 33650,
+      pending: 50,
+      byBoard: { A: 13500, B: 20150 },
+      unsettledClocks: 3,
+      unsettledCommission: 33300,
+    });
+  });
+  await step('已下钟待结账营业日归属（R43：凌晨切换点前后）与跨日反结账防双计', () => {
+    const clock = { tz: DEFAULT_STORE_TIMEZONE, startHour: 6 };
+    // 北京时间 2026-12-16 02:30（UTC 2026-12-15 18:30），未到 06:00 切换点 → 仍属 2026-12-15 营业日
+    const beforeCutoff = '2026-12-15T18:30:00Z';
+    expect(includeUnsettledLine(beforeCutoff, 0, { from: '2026-12-15', to: '2026-12-15' }, clock)).toBe(true);
+    expect(includeUnsettledLine(beforeCutoff, 0, { from: '2026-12-16', to: '2026-12-16' }, clock)).toBe(false);
+    // 北京时间 2026-12-16 06:05（UTC 2026-12-15 22:05），已过 06:00 切换点 → 属 2026-12-16 营业日
+    const afterCutoff = '2026-12-15T22:05:00Z';
+    expect(includeUnsettledLine(afterCutoff, 0, { from: '2026-12-15', to: '2026-12-15' }, clock)).toBe(false);
+    expect(includeUnsettledLine(afterCutoff, 0, { from: '2026-12-16', to: '2026-12-16' }, clock)).toBe(true);
+    // 跨日反结账：12-15 结账、12-16 反结账重开——仅查 12-15 时 settledNetSign=+1，跳过防双计；查 12-15~12-16 时净值为 0，恢复计入待结账
+    expect(includeUnsettledLine(beforeCutoff, 1, { from: '2026-12-15', to: '2026-12-15' }, clock)).toBe(false);
+    expect(includeUnsettledLine(beforeCutoff, 0, { from: '2026-12-15', to: '2026-12-16' }, clock)).toBe(true);
   });
   await step('「技师提成绩效」默认只给店主、店总；新岗位给保健部负责人与总经办，保健部员工没有', () => {
     const actor = (role: 'owner' | 'store_manager' | 'duty_manager' | 'clerk') => ({ role, duties: [] });
