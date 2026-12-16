@@ -829,6 +829,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
     if (noHostBlocks(sel, cmd)) return no(noHostText(sel), stateHint(sel));
     if (cmd === 'dd') return extras.roomOrder(sel);
     if (cmd === 'zx') return extras.goods(sel);
+    if (cmd === 'kp') return extras.corkage(sel);
     if (cmd === 'bd') return extras.backfill(sel);
     if (cmd === 'ls') return void setShowHist((x) => !x);
     if (cmd === 'dj') return sel.status === 'in_use' ? void setShowOrders((x) => !x) : no(`${roomName(sel)}现在没有客人`, '点单记录看的是房里现在的客人');
@@ -1197,6 +1198,9 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
         { key: 'dj', name: showOrders ? '收起点单记录' : '点单记录', on: sel.status === 'in_use', why: '有客人的房间才有点单记录', run: () => void runCommand('dj') },
         { key: 'cd', name: '撤点单', on: sel.status === 'in_use' && !!sel.orders, why: '房里现在的客人还没点过单', run: () => void runCommand('cd') },
         { key: 'zx', name: '零售 / 杂项', on: sel.status === 'in_use' && sel.guests.length > 0 && can('frontdesk.operate'), why: '房里有客人才能挂', run: () => void runCommand('zx') },
+        ...(sel.corkage
+          ? [{ key: 'kp', name: '开瓶费', on: sel.status === 'in_use' && sel.guests.length > 0 && can('frontdesk.operate'), why: '房里有客人才能挂', run: () => void runCommand('kp') }]
+          : []),
         { key: 'bd', name: '补单', on: isServiceRoom(sel) && can('frontdesk.backfill'), why: '技师房、有「按实际时间补录纸质单」权限才能补', run: () => void runCommand('bd') },
         {
           key: 'ls',

@@ -255,3 +255,31 @@ describe('拼台（R2）', () => {
     expect(after.shared).toEqual([]);
   });
 });
+
+describe('不收服务费的项目（第 3 批 3d-3，FJ26）', () => {
+  // 拦的缺陷：桌台结账照旧按全部菜钱算服务费，开瓶费、赔偿费也收了服务费；或者把它们从低消里也去掉了
+  it('勾了「不收服务费」的菜不算服务费，低消照算；结账记的服务费那一行与核对一致', async () => {
+    const t = await api(ctx.app, boss, 'POST', '/api/admin/dining/tables', { name: '包2', area: '包间', seats: 6 });
+    const id = t.body.tables.find((x: { name: string }) => x.name === '包2').id as number;
+    const cur = t.body.tables.find((x: { name: string }) => x.name === '包2');
+    expect((await api(ctx.app, boss, 'PUT', `/api/admin/dining/tables/${id}`, { ...cur, minSpend: 30000, serviceFeeBp: 1500 })).status).toBe(200);
+    // 菜品还没有这个勾选的入口（餐饮包房的开瓶费随 FJ29 另做），这里直接在库里勾上
+    await ctx.sql`UPDATE service_items SET no_service_fee = true WHERE id = ${item['开瓶费']!}`;
+    try {
+      const s = await open(id);
+      expect((await order(s, [{ itemId: item['宫保鸡丁'], quantity: 1 }], 4800)).status).toBe(200);
+      expect((await order(s, [{ itemId: item['开瓶费'], quantity: 1, customPrice: 40000 }], 40000)).status).toBe(200);
+      const p = await preview([s]);
+      // 服务费只算宫保鸡丁：4800 × 15% = 720；低消 300 元算上开瓶费，够了
+      expect(p.sessions[0].charge).toMatchObject({ subtotal: 44800, serviceFee: 720, shortfall: 0 });
+      const ok = await pay([s], 44800 + 720);
+      expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+      const fee = await ctx.sql<{ amount: number }[]>`
+        SELECT l.amount::int FROM bill_lines l JOIN table_sessions s ON s.bill_id = l.bill_id
+        WHERE s.id = ${s} AND l.status = 'active' AND l.charge_kind = 'service_fee'`;
+      expect(fee).toEqual([{ amount: 720 }]);
+    } finally {
+      await ctx.sql`UPDATE service_items SET no_service_fee = false WHERE id = ${item['开瓶费']!}`;
+    }
+  });
+});

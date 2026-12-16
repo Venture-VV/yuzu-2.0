@@ -187,7 +187,13 @@ export function CatalogTab() {
                       </span>
                       {(i.durationMinutes || tags.length > 0 || i.gender || i.technicianRequired) && (
                         <span className="block truncate text-[12px] text-ink-3">
-                          {[i.durationMinutes ? itemDurationText(i) : '', i.gender ? `仅${i.gender === 'female' ? '女宾' : '男宾'}` : '', i.technicianRequired ? '需要技师' : '', ...tags]
+                          {[
+                            i.durationMinutes ? itemDurationText(i) : '',
+                            i.gender ? `仅${i.gender === 'female' ? '女宾' : '男宾'}` : '',
+                            i.technicianRequired ? '需要技师' : '',
+                            i.noServiceFee ? '不收服务费' : '',
+                            ...tags,
+                          ]
                             .filter(Boolean)
                             .join(' · ')}
                         </span>
@@ -463,6 +469,8 @@ function ItemDialog({ editing, onClose }: { editing: Extract<Editing, { kind: 'i
   const [essentialOil, setEssentialOil] = useState(false);
   const [heatTherapy, setHeatTherapy] = useState(false);
   const [popular, setPopular] = useState(false);
+  /** 不收服务费（3d-3，FJ26）：开瓶费、赔偿费勾上，结账算服务费时不进基数 */
+  const [noServiceFee, setNoServiceFee] = useState(false);
   /** null：新建项目、还没手动选过，按名称或分类含「护理」默认需要技师（8.0.8，A01）；手动选过或编辑已有项目时是选定的值 */
   const [technicianRequired, setTechnicianRequired] = useState<boolean | null>(null);
   const [note, setNote] = useState('');
@@ -502,6 +510,7 @@ function ItemDialog({ editing, onClose }: { editing: Extract<Editing, { kind: 'i
     setEssentialOil(i?.essentialOil ?? false);
     setHeatTherapy(i?.heatTherapy ?? false);
     setPopular(i?.popular ?? false);
+    setNoServiceFee(i?.noServiceFee ?? false);
     setTechnicianRequired(i ? i.technicianRequired : null);
     setNote(i?.note ?? '');
     setCode(i?.catalogCode ?? '');
@@ -549,6 +558,7 @@ function ItemDialog({ editing, onClose }: { editing: Extract<Editing, { kind: 'i
         essentialOil,
         heatTherapy,
         popular,
+        noServiceFee,
         technicianRequired: needsTechnician,
         // 能在哪些房间做：店主 2026-12-15（FJ24）起在「房间 → 项目与房间」里改，这里不带（保持原值）
         // 对接了价目表的编号以价目表为准，不带（保持原值）
@@ -790,6 +800,17 @@ function ItemDialog({ editing, onClose }: { editing: Extract<Editing, { kind: 'i
               ))}
             </div>
           </div>
+        </Field>
+        <Field label="服务费" hint="开瓶费、赔偿费勾上：照价收，结账算服务费时不算它（手牌、团员、桌台结账都一样）">
+          <button
+            type="button"
+            role="switch"
+            aria-checked={noServiceFee}
+            onClick={() => setNoServiceFee(!noServiceFee)}
+            className={cn('tap relative h-9 rounded-full border px-3.5 text-[13px] font-semibold', noServiceFee ? 'border-pine bg-pine-tint text-pine' : 'border-line bg-card text-ink-2')}
+          >
+            {noServiceFee ? '✓ ' : ''}不收服务费
+          </button>
         </Field>
         <Field label="说明" htmlFor="c-note" hint="选填，如「含采耳」">
           <Input id="c-note" value={note} maxLength={100} onChange={(e) => setNote(e.target.value)} />

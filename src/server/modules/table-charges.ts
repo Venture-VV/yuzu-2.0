@@ -1,7 +1,8 @@
 // 8.1.39 桌台的低消、服务费与转挂账（docs/V8139.md 第 3、4 节；《餐饮新店新系统功能需求文档》R6、R9、R14）。
 //
 //   · 服务费：桌台设了比例的（包房常见），结账时按这一桌「点了、没退、没赠送」的菜算（赠送是退菜时选「赠送」：菜照出、不收钱，
-//     这一行不在账上，服务费自然不算它，R14），四舍五入到分，记一行「服务费 15%」；
+//     这一行不在账上，服务费自然不算它，R14），四舍五入到分，记一行「服务费 15%」；消费项目勾了「不收服务费」的（开瓶费、赔偿费，
+//     FJ26，迁移 702）不算进服务费，低消照算；
 //   · 低消：桌台设了低消的，菜钱（不算服务费）不到低消时结账拒绝（MIN_SPEND_SHORT），写明差多少；收银勾「补足低消」才结，
 //     记一行「低消补足」；或者先把这桌转挂账（R9），桌台空出来，挂账的单之后再结；
 //   · 这两行是结账时按规则记的（bill_lines.charge_kind），反结账后重新结账：原来记的作废、按此刻重算，不会重复收；
@@ -39,6 +40,7 @@ export async function tableChargesOf(db: Db, sessionIds: number[], timeZone: str
       minSpend: number;
       serviceFeeBp: number | null;
       subtotal: number;
+      feeBase: number;
       old: number;
       guests: number;
       openedAt: Date;
@@ -49,6 +51,8 @@ export async function tableChargesOf(db: Db, sessionIds: number[], timeZone: str
            CASE WHEN rt.id IS NULL THEN NULL ELSE json_build_object('name', rt.name, 'chargeMode', rt.charge_mode, 'minSpend', rt.min_spend, 'midSpend', rt.mid_spend,
              'midStart', rt.mid_start_minute, 'midEnd', rt.mid_end_minute, 'midMaxGuests', rt.mid_max_guests, 'roomFee', rt.room_fee) END AS room_type,
            coalesce((SELECT sum(l.amount) FROM bill_lines l WHERE l.bill_id = s.bill_id AND l.status = 'active' AND l.charge_kind IS NULL), 0)::bigint AS subtotal,
+           coalesce((SELECT sum(l.amount) FROM bill_lines l LEFT JOIN service_items si ON si.id = l.item_id
+                     WHERE l.bill_id = s.bill_id AND l.status = 'active' AND l.charge_kind IS NULL AND NOT coalesce(si.no_service_fee, false)), 0)::bigint AS fee_base,
            coalesce((SELECT sum(l.amount) FROM bill_lines l WHERE l.bill_id = s.bill_id AND l.status = 'active' AND l.charge_kind IS NOT NULL), 0)::bigint AS old
     FROM table_sessions s JOIN dining_tables t ON t.id = s.table_id LEFT JOIN dining_room_types rt ON rt.id = t.room_type_id
     WHERE s.id IN ${db(sessionIds)}`;
@@ -58,7 +62,8 @@ export async function tableChargesOf(db: Db, sessionIds: number[], timeZone: str
       const subtotal = Number(r.subtotal);
       const rt = r.roomType ? { ...r.roomType, minSpend: Number(r.roomType.minSpend), midSpend: Number(r.roomType.midSpend), roomFee: Number(r.roomType.roomFee) } : null;
       const rule = tableRuleOf({ minSpend: Number(r.minSpend), serviceFeeBp: r.serviceFeeBp, roomType: rt }, store, { openedMinute: minuteOfDay(new Date(r.openedAt), timeZone), guests: r.guests });
-      const serviceFee = Math.round((subtotal * rule.serviceFeeBp) / 10_000);
+      // 服务费不算消费项目勾了「不收服务费」的（开瓶费、赔偿费，FJ26）；低消照旧按全部菜钱
+      const serviceFee = Math.round((Number(r.feeBase) * rule.serviceFeeBp) / 10_000);
       return [
         Number(r.sessionId),
         {

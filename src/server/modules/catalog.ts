@@ -66,6 +66,8 @@ const ItemInput = z
     popular: z.boolean().default(false),
     /** 需要技师（v0.7.0）；不带时新建为否、编辑时保持原值（旧页面不带这一项） */
     technicianRequired: z.boolean().optional(),
+    /** 不收服务费（3d-3，FJ26：开瓶费、赔偿费）：结账算服务费时不进基数；不带时新建为否、编辑时保持原值（旧页面、商品库导入不带这一项） */
+    noServiceFee: z.boolean('不收服务费应为是或否').optional(),
     /** 项目编号（福田店 FT-02）：开单时输入编号直接带出项目；空串清掉；不带时保持原值（旧页面不带这一项）；对接了价目表的以价目表为准 */
     code: z
       .string()
@@ -96,7 +98,7 @@ const ItemRoomsInput = z.object({
 
 const ITEM_COLUMNS = (db: Db, base = false) => db`
   i.id, i.name, i.category, i.price, i.duration_minutes, i.clock_kind, i.prep_minutes, i.gender, i.strength, i.essential_oil, i.heat_therapy, i.popular,
-  i.technician_required, i.room_category_ids, i.room_space_ids, i.note, i.active, i.sort_order, i.catalog_code, i.catalog_managed,
+  i.technician_required, i.no_service_fee, i.room_category_ids, i.room_space_ids, i.note, i.active, i.sort_order, i.catalog_code, i.catalog_managed,
   i.dish_deleted_at IS NOT NULL AS deleted, (i.station_id IS NOT NULL AND NOT i.technician_required) AS dish, (extract(epoch FROM i.updated_at) * 1000000)::bigint::text AS rev,
   EXISTS (SELECT 1 FROM price_catalog_links l WHERE l.item_id = i.id AND l.store_id = ${DEFAULT_STORE_ID}) AS catalog_linked, ${pricesColumn(db, { base })} AS prices,
   CASE WHEN i.catalog_category_code IS NULL THEN NULL
@@ -127,10 +129,10 @@ export async function writeItem(tx: Tx, id: number | null, i: Omit<ItemData, 'ti
   if (itemId === null) {
     const [row] = await tx<{ id: number }[]>`
       INSERT INTO service_items (name, category, price, duration_minutes, clock_kind, prep_minutes, gender, strength, essential_oil, heat_therapy, popular,
-                                 technician_required, note, active, sort_order, catalog_code, room_category_ids, room_space_ids)
+                                 technician_required, note, active, sort_order, catalog_code, room_category_ids, room_space_ids, no_service_fee)
       VALUES (${i.name}, ${i.category}, ${price}, ${i.durationMinutes}, ${i.clockKind ?? null}, ${i.prepMinutes ?? null}, ${i.gender}, ${i.strength}, ${i.essentialOil},
               ${i.heatTherapy}, ${i.popular}, ${i.technicianRequired ?? isCareItem(i.category, i.name)}, ${i.note}, ${i.active}, ${i.sortOrder}, ${i.code ?? null},
-              ${i.roomCategoryIds ?? []}::bigint[], ${i.roomSpaceIds ?? []}::bigint[])
+              ${i.roomCategoryIds ?? []}::bigint[], ${i.roomSpaceIds ?? []}::bigint[], ${i.noServiceFee ?? false})
       RETURNING id`;
     itemId = row!.id;
   } else {
@@ -143,6 +145,7 @@ export async function writeItem(tx: Tx, id: number | null, i: Omit<ItemData, 'ti
              ${i.prepMinutes === undefined ? tx`` : tx`prep_minutes = ${i.prepMinutes},`}
              ${i.roomCategoryIds === undefined ? tx`` : tx`room_category_ids = ${i.roomCategoryIds}::bigint[],`}
              ${i.roomSpaceIds === undefined ? tx`` : tx`room_space_ids = ${i.roomSpaceIds}::bigint[],`}
+             ${i.noServiceFee === undefined ? tx`` : tx`no_service_fee = ${i.noServiceFee},`}
              note = ${i.note}, active = ${i.active}, sort_order = ${i.sortOrder}, updated_at = now()
       WHERE id = ${itemId} RETURNING id`;
     if (rows.length === 0) throw notFound('项目不存在');

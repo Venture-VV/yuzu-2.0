@@ -46,6 +46,12 @@ export interface FeePackage {
   price: Cents;
 }
 
+/**
+ * 开瓶费（FJ26，3d-3）：店主在「价目与套餐 → 消费项目」建「开瓶费·白酒 / 洋酒 / 红酒」，分类写这个；
+ * 房型「能挂开瓶费」的房，前台在房态卡片的手牌菜单点「开瓶费」，从这个分类里选酒种与支数挂到手牌（勾上「不收服务费」，结账不算服务费）
+ */
+export const CORKAGE_CATEGORY = '开瓶费';
+
 export interface RoomFeePlan {
   mode: FeeMode;
   /** 按小时的每小时价；别的方式为 null */
@@ -63,7 +69,7 @@ export interface RoomFeePlan {
   openAsk: OpenAsk;
   /** 为做按摩开的房不计费（FJ4） */
   freeForService: boolean;
-  /** 能挂开瓶费（FJ26） */
+  /** 能挂开瓶费（FJ26）：房态卡片的手牌菜单里有「开瓶费」，挂分类是 CORKAGE_CATEGORY 的消费项目 */
   corkage: boolean;
   /** 超人数拦住（FJ34）；不勾只提醒 */
   capacityBlock: boolean;

@@ -7,7 +7,7 @@ export interface TableCharge {
   subtotal: number;
   minSpend: number;
   serviceFeeBp: number;
-  /** 服务费 = 菜钱 × 比例，四舍五入到分 */
+  /** 服务费 = 菜钱（不算消费项目勾了「不收服务费」的，FJ26）× 比例，四舍五入到分 */
   serviceFee: number;
   /** 差多少到低消（够了为 0） */
   shortfall: number;

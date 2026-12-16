@@ -526,6 +526,7 @@ export const ALL_MIGRATIONS: readonly string[] = [
   '699_dept_access_1216.sql',
   '700_self_purchase.sql',
   '701_room_fee_revoke_grant_validate.sql',
+  '702_item_no_service_fee.sql',
   '710_gf_role_snapshot.sql',
   '720_gf_flow_config.sql',
   '730_oa_expense_retire.sql',
