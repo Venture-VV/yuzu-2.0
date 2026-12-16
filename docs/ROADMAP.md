@@ -558,6 +558,8 @@
   - `689`（`689_room_category_fee_plans_validate.sql`，`yuzu:no-transaction`）：`VALIDATE CONSTRAINT` 全部新约束。回滚 `docs/rollback/689_room_category_fee_plans_validate.down.sql`。
   - `690`（`690_room_category_wormhole.sql`，第 2 批 2d，2026-12-15 在 #384 占号）：房型种类 `room_categories.source` 的 CHECK 读出原表达式再追加 `wormhole`（虫洞，FJ3、FJ21），新约束先 `NOT VALID`；不改数据。回滚 `docs/rollback/690_room_category_wormhole.down.sql`（有虫洞房型的中止）。
   - `691`（`691_room_category_wormhole_validate.sql`，`yuzu:no-transaction`）：`VALIDATE CONSTRAINT room_categories_source_check`。回滚 `docs/rollback/691_room_category_wormhole_validate.down.sql`。
+  - `692`（`692_room_category_hotel_type.sql`，第 2 批 2e，2026-12-16 在 #384 占号）：`room_categories` 加 `hotel_room_type_id`（客房这一类的房型挂的客房房型，FJ23、FJ28），外键与「只有客房这一类能设」的 CHECK 先 `NOT VALID`，外键建索引；不改数据。回滚 `docs/rollback/692_room_category_hotel_type.down.sql`。
+  - `693`（`693_room_category_hotel_type_validate.sql`，`yuzu:no-transaction`）：`VALIDATE CONSTRAINT` 两条新约束。回滚 `docs/rollback/693_room_category_hotel_type_validate.down.sql`。
 
 ## 8. 店主决策（2026-10-29 已签认）
 
