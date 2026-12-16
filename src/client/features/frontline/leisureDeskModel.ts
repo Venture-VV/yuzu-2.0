@@ -7,7 +7,7 @@ import { normalizeTagCode, TAG_CODE_PATTERN } from '@shared/frontdesk';
 import { CARD_UID_PATTERN, normalizeCardUid, type TagByCard, type TagCardFound } from '@shared/frontdesk-risk';
 import { formatYuan } from '@shared/money';
 import type { RoomCard } from '@shared/room-center';
-import { blockUsageFee, durationText, MAX_USAGE_NOTE, usageEstimate, usageFee, usageMinutes, type UsageBoardSpace, type UsageDetail } from '@shared/usages';
+import { blockUsageFee, durationText, MAX_USAGE_NOTE, usageEstimate, usageFee, usageMinutes, usagePackageFee, usagePackagesText, type UsageBoardSpace, type UsageDetail } from '@shared/usages';
 
 export type Space = UsageBoardSpace;
 export type Pricing = NonNullable<UsageDetail['pricing']>;
@@ -86,20 +86,27 @@ export function matchSpace(raw: string, spaces: Space[]): Space | null {
  */
 export const stationTypeText = (s: Pick<Space, 'code' | 'businessType' | 'displayName'>) => s.businessType || (s.displayName && s.displayName !== s.code ? s.displayName : '');
 
-export function extraSteps(minutes: number, p: Pick<Pricing, 'minMinutes' | 'stepMinutes' | 'extraPrice'>): number {
+export function extraSteps(minutes: number, p: Pick<Pricing, 'minMinutes' | 'stepMinutes' | 'extraPrice' | 'hourPrice' | 'packages' | 'packageOnly'>): number {
+  // 按套餐收的（3d-4）：套餐以后接着收的几段
+  const pkg = usagePackageFee(minutes, p, p.hourPrice);
+  if (pkg) return pkg.tailSteps;
   if (p.extraPrice == null) return 0;
   return minutes > p.minMinutes ? Math.ceil((minutes - p.minMinutes) / p.stepMinutes) : 0;
 }
 
 /** 结束以后账单上记几行（照 chargeUsage）：有加钟价的分基础一行、加钟一行；按单位计费的一行 */
-export function billLinesText(p: Pick<Pricing, 'extraPrice'> | null | undefined): string {
+export function billLinesText(p: Pick<Pricing, 'extraPrice' | 'packages' | 'packageOnly'> | null | undefined): string {
   if (!p) return '这一类没设计费，不挂钱';
+  if (p.packages?.length && p.packageOnly) return '账单上套餐记一行';
+  if (p.packages?.length) return '够了套餐价按套餐记一行（套餐以后接着收的另一行），不够按时长记';
   return p.extraPrice != null ? '账单上基础一行、加钟一行' : '账单上记一行';
 }
 
 /** 按现在结束是怎么算的：「基础 2 小时 ¥39.00 + 加钟 1 × ¥19.90」或「3 × ¥29.00（每 30 分钟）」；开台费另加 */
 export function formulaAt(minutes: number, p: Pricing): string {
   const open = p.openFee > 0 ? ` + 开台费 ${formatYuan(p.openFee)}` : '';
+  const pkg = usagePackageFee(minutes, p, p.hourPrice);
+  if (pkg) return `${usagePackagesText(pkg.packages)} ${formatYuan(pkg.packageAmount)}${pkg.tailSteps ? ` + 加钟 ${pkg.tailSteps} × ${formatYuan(pkg.tailUnit)}` : ''}${open}`;
   if (p.extraPrice != null) {
     const f = blockUsageFee(minutes, p, p.hourPrice, p.extraPrice);
     return `基础 ${durationText(p.minMinutes)} ${formatYuan(p.hourPrice)}${f.extraSteps ? ` + 加钟 ${f.extraSteps} × ${formatYuan(p.extraPrice)}` : ''}${open}`;
@@ -115,10 +122,8 @@ export function closedFormula(u: UsageDetail): string {
   const p = u.pricing;
   if (!u.fee || !p) return '';
   const minutes = u.fee.chargedMinutes;
-  if (p.extraPrice != null) {
-    const f = blockUsageFee(minutes, p, p.hourPrice, p.extraPrice);
-    if (f.amount !== u.fee.amount) return '';
-  } else if (usageFee(minutes, p, p.hourPrice).amount !== u.fee.amount) return '';
+  // 与结束时同一个算法（按时长、或套餐，3d-4）
+  if (usageEstimate(minutes, { ...p, openFee: 0 }) !== u.fee.amount) return '';
   return formulaAt(minutes, { ...p, openFee: u.fee.openFee });
 }
 

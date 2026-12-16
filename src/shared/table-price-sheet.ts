@@ -4,12 +4,15 @@
 //   · 消费分区：楼层（「三楼」）或「楼层与区域」里在用的区域；台位号：区间与单号混写（PS01—PS05、PS08）；
 //   · 收费保留台位原来的算法（FJ49）：按时长「39/2H，加钟/19.9」（起步价含 2 小时，之后每 60 分钟加 19.9；加钟每 30 分钟写「加钟/10/30分钟」）、
 //     按小时「20/1H/1H起开，每30分钟」（每小时 20，起步 1 小时，按 30 分钟一段收；不设起步写「0分钟起开」）、不收；收费方式、收费标准都空着的这种台位的收费不动；
+//     台位套餐（第 3 批 3d-4，FJ55）：按时长、按小时后面接「；满额转3H/99、5H/149」（按时长算的钱够了套餐价就按套餐收），
+//     或收费方式写「只卖套餐」、收费标准「3H/99、6H/169」（按盖得住的最便宜一档收）；
 //   · 收费项目：记到哪个收银项目（定营业额的部门；价格以收费标准为准）；开台费：开台时收的那个收银项目（按它的价收一次），写「不收」去掉；
 //     两列空着不改。一种台位分在几个区的写几行，收费写在其中一行（其余空着，或写得一模一样）。
 // 只看文件本身（页面与服务端共用）；与系统里已有的比对、写入在服务端（table-price-sheet.ts，建台位走《娱乐设备》那一套）。
 
 import { parseYuan } from './money';
 import { compressRooms, expandRoomList } from './room-types';
+import { feePackagesProblem, type FeePackage } from './room-fees';
 import { MAX_USAGE_MIN_MINUTES, USAGE_STEP_OPTIONS } from './usages';
 
 export const TABLE_PRICE_COLUMNS = ['台位类型', '消费分区', '台位号', '收费方式', '收费标准', '收费项目', '开台费'] as const;
@@ -57,9 +60,9 @@ export function isTablePriceHeader(header: readonly string[]): boolean {
 
 // ───────────────────────── 收费 ─────────────────────────
 
-export const TABLE_FEE_MODES = ['block', 'hourly', 'none'] as const;
+export const TABLE_FEE_MODES = ['block', 'hourly', 'package', 'none'] as const;
 export type TableFeeMode = (typeof TABLE_FEE_MODES)[number];
-export const TABLE_FEE_MODE_LABELS: Record<TableFeeMode, string> = { block: '按时长', hourly: '按小时', none: '不收' };
+export const TABLE_FEE_MODE_LABELS: Record<TableFeeMode, string> = { block: '按时长', hourly: '按小时', package: '只卖套餐', none: '不收' };
 const MODE_WORDS: Record<string, TableFeeMode> = {
   按时长: 'block',
   起步加钟: 'block',
@@ -69,13 +72,19 @@ const MODE_WORDS: Record<string, TableFeeMode> = {
   按小时: 'hourly',
   每小时: 'hourly',
   计时: 'hourly',
+  只卖套餐: 'package',
+  套餐: 'package',
   不收: 'none',
   不收费: 'none',
   免费: 'none',
 };
 
 /** 台位的收费（FJ49，与开单即占用的计费一一对应）：按时长 = 起步价含 minMinutes、之后每 stepMinutes 加 extraPrice；按小时 = 每小时 price，起步 minMinutes，按 stepMinutes 一段收 */
-export type TableFee = { mode: 'block'; price: number; minMinutes: number; stepMinutes: number; extraPrice: number } | { mode: 'hourly'; price: number; minMinutes: number; stepMinutes: number };
+export type TableFee =
+  | { mode: 'block'; price: number; minMinutes: number; stepMinutes: number; extraPrice: number; packages?: FeePackage[] }
+  | { mode: 'hourly'; price: number; minMinutes: number; stepMinutes: number; packages?: FeePackage[] }
+  /** 只卖套餐（3d-4） */
+  | { mode: 'package'; packages: FeePackage[] };
 
 /** 元的写法：整元不带小数，19.90 写 19.9（整数分拆成元、分再拼，不经过小数） */
 export function yuanText(cents: number): string {
@@ -88,12 +97,20 @@ export const minutesText = (m: number): string => (m % 60 === 0 ? `${m / 60}H` :
 
 /** 收费标准（导出用；再导入认回同样的计费） */
 export function tableFeeText(fee: TableFee): string {
-  if (fee.mode === 'block') return `${yuanText(fee.price)}/${minutesText(fee.minMinutes)}，加钟/${yuanText(fee.extraPrice)}${fee.stepMinutes === 60 ? '' : `/${fee.stepMinutes}分钟`}`;
-  return `${yuanText(fee.price)}/1H/${fee.minMinutes > 0 ? minutesText(fee.minMinutes) : '0分钟'}起开，每${fee.stepMinutes}分钟`;
+  if (fee.mode === 'package') return packagesText(fee.packages);
+  const auto = fee.packages?.length ? `；满额转${packagesText(fee.packages)}` : '';
+  if (fee.mode === 'block') return `${yuanText(fee.price)}/${minutesText(fee.minMinutes)}，加钟/${yuanText(fee.extraPrice)}${fee.stepMinutes === 60 ? '' : `/${fee.stepMinutes}分钟`}${auto}`;
+  return `${yuanText(fee.price)}/1H/${fee.minMinutes > 0 ? minutesText(fee.minMinutes) : '0分钟'}起开，每${fee.stepMinutes}分钟${auto}`;
 }
+
+/** 几档套餐的写法：「3H/99、5H/149」 */
+const packagesText = (list: readonly FeePackage[]) => list.map((p) => `${p.hours}H/${yuanText(p.price)}`).join('、');
 
 const PRICE = String.raw`(\d+(?:\.\d+)?)元?`;
 const DUR = String.raw`(\d+(?:\.\d+)?)(H|小时|MIN|分钟|分)`;
+const PACKAGE_RE = new RegExp(String.raw`^(\d+)(?:H|小时)[/:]?${PRICE}$`);
+/** 「满额转」前后分开（NFKC 以后全角分号是半角的） */
+const AUTO_RE = /[,;、]?满额(?:自动)?转(?:套餐)?[:/]?/;
 const BLOCK_RE = new RegExp(String.raw`^${PRICE}/${DUR}(?:起开)?[,;、]?加钟[/:]?${PRICE}(?:/(?:每)?${DUR})?$`);
 const HOURLY_RE = new RegExp(String.raw`^${PRICE}/(?:1)?(?:H|小时)(?:/${DUR}起开?)?(?:[,;、]?(?:每|按)${DUR}(?:一段|计|一计)?)?$`);
 
@@ -102,15 +119,45 @@ function minutesOf(n: string, unit: string): number | null {
   return Number.isInteger(v) ? v : null;
 }
 
+/** 「3H/99、5H/149」→ 几档套餐（同房型收费的规矩：整小时、从少到多、越长越贵） */
+function parsePackages(text: string, errors: string[]): FeePackage[] {
+  const list: FeePackage[] = [];
+  for (const part of text.split(/[、,;]/).filter(Boolean)) {
+    const m = PACKAGE_RE.exec(part);
+    const price = m ? parseYuan(m[2]!) : null;
+    if (!m || price === null) {
+      errors.push(`套餐「${part}」看不懂：写「3H/99」（几小时/多少钱），几档用顿号隔开`);
+      continue;
+    }
+    list.push({ hours: Number(m[1]), price });
+  }
+  if (!errors.length) {
+    const problem = list.length ? feePackagesProblem(list) : '至少写一档套餐，如「3H/99」';
+    if (problem) errors.push(problem);
+  }
+  return list;
+}
+
 /** 收费方式、收费标准两列 → 计费；两列都空 undefined（不动），不收 null */
 export function parseTableFee(modeText: string, standardText: string): { fee: TableFee | null | undefined; errors: string[] } {
   const modeRaw = modeText.normalize('NFKC').replace(/\s+/g, '');
-  const std = standardText.normalize('NFKC').replace(/\s+/g, '').toUpperCase().replace(/／/g, '/');
+  const whole = standardText.normalize('NFKC').replace(/\s+/g, '').toUpperCase().replace(/／/g, '/');
+  // 按时长、按小时后面接的「满额转」几档（3d-4）
+  const autoAt = AUTO_RE.exec(whole);
+  const std = autoAt ? whole.slice(0, autoAt.index) : whole;
+  const autoText = autoAt ? whole.slice(autoAt.index + autoAt[0].length) : null;
   if (!modeRaw && !std) return { fee: undefined, errors: [] };
   if (!modeRaw) return { fee: undefined, errors: ['写了收费标准，要先写收费方式（按时长、按小时、不收）'] };
   const mode = MODE_WORDS[modeRaw];
   if (!mode) return { fee: undefined, errors: [`收费方式「${modeText.trim()}」看不懂，写按时长、按小时或不收`] };
-  if (mode === 'none') return std ? { fee: undefined, errors: ['不收的收费标准空着'] } : { fee: null, errors: [] };
+  if (mode === 'none') return whole ? { fee: undefined, errors: ['不收的收费标准空着'] } : { fee: null, errors: [] };
+  if (mode === 'package') {
+    if (autoAt) return { fee: undefined, errors: ['只卖套餐不用写「满额转」：收费标准写几档，如「3H/99、6H/169」'] };
+    if (!whole) return { fee: undefined, errors: ['只卖套餐要写收费标准，如「3H/99、6H/169」'] };
+    const errors: string[] = [];
+    const packages = parsePackages(whole, errors);
+    return errors.length ? { fee: undefined, errors } : { fee: { mode, packages }, errors: [] };
+  }
   if (!std) return { fee: undefined, errors: [mode === 'block' ? '按时长要写收费标准，如「39/2H，加钟/19.9」' : '按小时要写收费标准，如「20/1H/1H起开，每30分钟」'] };
   const errors: string[] = [];
   const price = (t: string): number | null => {
@@ -120,6 +167,8 @@ export function parseTableFee(modeText: string, standardText: string): { fee: Ta
     return c;
   };
   const steps = USAGE_STEP_OPTIONS as readonly number[];
+  const packages = autoText === null ? [] : parsePackages(autoText, errors);
+  const auto = packages.length ? { packages } : {};
   if (mode === 'block') {
     const m = BLOCK_RE.exec(std);
     if (!m) return { fee: undefined, errors: [`收费标准「${standardText.trim()}」看不懂：按时长写「39/2H，加钟/19.9」，加钟每 30 分钟写「39/2H，加钟/10/30分钟」`] };
@@ -131,7 +180,7 @@ export function parseTableFee(modeText: string, standardText: string): { fee: Ta
     if (step === null || !steps.includes(step)) errors.push(`加钟每段只能是 ${USAGE_STEP_OPTIONS.join('、')} 分钟`);
     if (extra !== null && extra < 1) errors.push('加钟价要大于 0');
     if (errors.length) return { fee: undefined, errors };
-    return { fee: { mode, price: base!, minMinutes: min!, stepMinutes: step!, extraPrice: extra! }, errors: [] };
+    return { fee: { mode, price: base!, minMinutes: min!, stepMinutes: step!, extraPrice: extra!, ...auto }, errors: [] };
   }
   const m = HOURLY_RE.exec(std);
   if (!m) return { fee: undefined, errors: [`收费标准「${standardText.trim()}」看不懂：按小时写「20/1H/1H起开，每30分钟」（起开、每几分钟可以不写，默认起步 1 小时、每 30 分钟一段）`] };
@@ -141,18 +190,11 @@ export function parseTableFee(modeText: string, standardText: string): { fee: Ta
   if (min === null || min < 0 || min > MAX_USAGE_MIN_MINUTES) errors.push(`起步时长最多 ${MAX_USAGE_MIN_MINUTES / 60} 小时，要是整分钟`);
   if (step === null || !steps.includes(step)) errors.push(`每段只能是 ${USAGE_STEP_OPTIONS.join('、')} 分钟`);
   if (errors.length) return { fee: undefined, errors };
-  return { fee: { mode, price: hour!, minMinutes: min!, stepMinutes: step! }, errors: [] };
+  return { fee: { mode, price: hour!, minMinutes: min!, stepMinutes: step!, ...auto }, errors: [] };
 }
 
 /** 两份计费一样不一样 */
-export const sameTableFee = (a: TableFee | null, b: TableFee | null): boolean =>
-  a === null || b === null
-    ? a === b
-    : a.mode === b.mode &&
-      a.price === b.price &&
-      a.minMinutes === b.minMinutes &&
-      a.stepMinutes === b.stepMinutes &&
-      (a.mode === 'block' ? a.extraPrice : null) === (b.mode === 'block' ? b.extraPrice : null);
+export const sameTableFee = (a: TableFee | null, b: TableFee | null): boolean => (a === null || b === null ? a === b : tableFeeText(a) === tableFeeText(b));
 
 // ───────────────────────── 读表 ─────────────────────────
 

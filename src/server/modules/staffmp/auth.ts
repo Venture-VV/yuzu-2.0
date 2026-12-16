@@ -8,7 +8,7 @@ import { departmentName, isPositionKey, positionOf } from '@shared/positions';
 import { can } from '@shared/permissions';
 import { canSeeDailySensitive } from '@shared/daily-sensitive';
 import { businessDateOf } from '@shared/business-date';
-import type { StaffMpEntryKey, StaffMpMe } from '@shared/staffmp';
+import { techMobileVisibleInStaffMp, type StaffMpEntryKey, type StaffMpMe } from '@shared/staffmp';
 import { normalizeTechMobileSettings, type TechMobileSettings } from '@shared/tech-mobile';
 import type { Db, Sql, Tx } from '../../db';
 import { withTx } from '../../lib/tx';
@@ -173,13 +173,14 @@ async function scheduleEntries(db: Db, actor: Actor, today: string): Promise<Sta
   return [...(summary.canView ? (['scheduleManage'] as const) : []), ...(summary.canGrant ? (['scheduleGrants'] as const) : [])];
 }
 
-/** 技师手机端模块入口（员工小程序 1.18.0，docs/TECH_MOBILE.md）：应用开启后，保健部技师、审批与管理岗位打开，其余部门给 Locked 格子 */
+/** 技师模块入口（员工小程序 1.18.0，docs/TECH_MOBILE.md；2026-12-16 仅保健部与高级管理者可见，其他部门隐藏图标） */
 async function techMobileEntries(db: Db, actor: Actor): Promise<StaffMpEntryKey[]> {
   const row = await settingRow<Partial<TechMobileSettings>>(db, 'tech_mobile_settings');
   const settings = normalizeTechMobileSettings(row?.value);
   if (!settings.enabled) return [];
+  if (!techMobileVisibleInStaffMp(actor)) return [];
   const open = can(actor, 'techMobile.use') || can(actor, 'techMobile.manage') || can(actor, 'techMobile.deviceApprove');
-  return [open ? 'techMobileHub' : 'techMobileHubLocked'];
+  return open ? ['techMobileHub'] : [];
 }
 
 /** 差评公示模块入口（员工小程序 1.19.0，docs/CS_REVIEWS.md）：应用开关开启时全店在职员工可见；关闭时自动隐藏 */

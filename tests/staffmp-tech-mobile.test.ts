@@ -1,5 +1,5 @@
-// 员工小程序端口 · 技师手机端挂载集成测试（docs/STAFF_MP.md、docs/TECH_MOBILE.md）：
-//   · /api/staffmp/me 按部门岗位与 tech_mobile_settings.enabled 给出 techMobileHub / techMobileHubLocked；
+// 员工小程序端口 · 技师模块挂载集成测试（docs/STAFF_MP.md、docs/TECH_MOBILE.md）：
+//   · /api/staffmp/me 仅对保健部管理/员工及高级管理者给出 techMobileHub，其余部门员工与管理者隐藏图标（不返回 techMobileHub / techMobileHubLocked）；
 //   · 白名单直通 /api/staffmp/tech-mobile/* 正常放行，直接打 /api/tech-mobile/* 或 /api/staffmp/admin/tech-mobile/* 一律 404；
 //   · 通过员工小程序端口完成：一人一机首次绑定 → 接收钟房预约并本人确认接钟回传钟房 → 换机审批通过后自动踢掉旧手机小程序会话。
 
@@ -56,19 +56,31 @@ afterAll(async () => {
 });
 
 describe('员工小程序端口 · 技师手机端入口与白名单隔离', () => {
-  it('按部门岗位给出 techMobileHub / techMobileHubLocked，后台关开关后隐藏入口', async () => {
+  it('仅保健部管理/员工与高级管理者可见 techMobileHub，其余部门员工与管理者隐藏入口，后台关开关后全部隐藏', async () => {
     await createStaff(ctx.sql, { username: 'mp_tech1', displayName: '保健技师甲', role: 'clerk', position: 'wellness.staff', password: PASSWORD, mustChangePassword: false });
-    await createStaff(ctx.sql, { username: 'mp_hrlead', displayName: '人事主管甲', role: 'clerk', position: 'hr.lead', password: PASSWORD, mustChangePassword: false });
+    await createStaff(ctx.sql, { username: 'mp_wlead1', displayName: '保健主管甲', role: 'duty_manager', position: 'wellness.lead', password: PASSWORD, mustChangePassword: false });
+    await createStaff(ctx.sql, { username: 'mp_gmo1', displayName: '总经办甲', role: 'store_manager', position: 'gmo', password: PASSWORD, mustChangePassword: false });
+    await createStaff(ctx.sql, { username: 'mp_hrlead', displayName: '人事主管甲', role: 'duty_manager', position: 'hr.lead', password: PASSWORD, mustChangePassword: false });
+    await createStaff(ctx.sql, { username: 'mp_flead1', displayName: '前厅主管甲', role: 'duty_manager', position: 'front.lead', password: PASSWORD, mustChangePassword: false });
     await createStaff(ctx.sql, { username: 'mp_front1', displayName: '前厅员工甲', role: 'clerk', position: 'front.staff', password: PASSWORD, mustChangePassword: false });
 
     const tLogin = await mpReq<{ token: string; me: StaffMpMe }>('POST', '/api/staffmp/auth/login', null, { username: 'mp_tech1', password: PASSWORD });
+    const wLogin = await mpReq<{ token: string; me: StaffMpMe }>('POST', '/api/staffmp/auth/login', null, { username: 'mp_wlead1', password: PASSWORD });
+    const gLogin = await mpReq<{ token: string; me: StaffMpMe }>('POST', '/api/staffmp/auth/login', null, { username: 'mp_gmo1', password: PASSWORD });
     const hLogin = await mpReq<{ token: string; me: StaffMpMe }>('POST', '/api/staffmp/auth/login', null, { username: 'mp_hrlead', password: PASSWORD });
+    const flLogin = await mpReq<{ token: string; me: StaffMpMe }>('POST', '/api/staffmp/auth/login', null, { username: 'mp_flead1', password: PASSWORD });
     const fLogin = await mpReq<{ token: string; me: StaffMpMe }>('POST', '/api/staffmp/auth/login', null, { username: 'mp_front1', password: PASSWORD });
 
+    // 保健部员工、保健部负责人、高级管理者（总经办）可见
     expect(tLogin.body.me.entries).toContain('techMobileHub');
-    expect(hLogin.body.me.entries).toContain('techMobileHub');
-    expect(fLogin.body.me.entries).toContain('techMobileHubLocked');
-    expect(fLogin.body.me.entries).not.toContain('techMobileHub');
+    expect(wLogin.body.me.entries).toContain('techMobileHub');
+    expect(gLogin.body.me.entries).toContain('techMobileHub');
+
+    // 其他部门管理者与员工（含具备后台换机审批权限的人事主管、前厅主管、前厅员工）一律隐藏图标
+    for (const other of [hLogin, flLogin, fLogin]) {
+      expect(other.body.me.entries).not.toContain('techMobileHub');
+      expect(other.body.me.entries).not.toContain('techMobileHubLocked');
+    }
 
     // 直接打内部路径或后台路径一律 404
     expect((await mpReq('GET', '/api/tech-mobile/home', tLogin.body.token)).status).toBe(404);

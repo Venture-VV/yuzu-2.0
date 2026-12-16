@@ -112,6 +112,9 @@ export interface UsagePricingView {
   openFee: number;
   /** 8.2.20 加钟价（设了时 hourPrice 是基础价、含起步时长） */
   extraPrice?: number | null;
+  /** 台位套餐（第 3 批 3d-4）：几小时多少钱；带了、没勾只卖套餐的是满额自动转。升级前的服务端没有这两项 */
+  packages?: { hours: number; price: number }[] | null;
+  packageOnly?: boolean | null;
 }
 
 export interface FloorMapData {

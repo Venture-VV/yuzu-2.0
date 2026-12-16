@@ -154,4 +154,17 @@ describe('旧设置换算成房型收费', () => {
     expect(ok.status, JSON.stringify(ok.body)).toBe(200);
     expect(ok.body.feePlans.find((x) => x.categoryId === massage.categoryId)).toMatchObject({ hourPrice: 6000, minHours: 1, version: 1 });
   });
+
+  // 拦的缺陷：开单即占用的计费设了套餐（第 3 批 3d-4，满额转），换算只看按小时那几项，照「每小时 ¥68」写进房型，套餐丢了、多收钱
+  it('开单即占用设了套餐的：换不过去，照原样标出来', async () => {
+    const cur = (await api<{ pricing: Record<string, object> }>(ctx.app, ctx.owner, 'GET', '/api/admin/usage-rules')).body;
+    const play = cur.pricing['宠物轰趴房']!;
+    const put = await api(ctx.app, ctx.owner, 'PUT', '/api/admin/usage-rules', {
+      ...cur,
+      pricing: { ...cur.pricing, 宠物轰趴房: { ...play, packages: [{ hours: 3, price: 15000 }] } },
+    });
+    expect(put.status, JSON.stringify(put.body)).toBe(200);
+    const row = rowOf((await preview()).body, '宠物轰趴房');
+    expect(row.result).toMatchObject({ status: 'none', plan: null, notes: ['开单即占用「宠物轰趴房」设了套餐，旧设置换算不带套餐，请在房型收费里照着设'] });
+  });
 });

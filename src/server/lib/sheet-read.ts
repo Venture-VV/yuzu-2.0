@@ -75,24 +75,37 @@ export function readSheet(f: { csv?: string; xlsxBase64?: string }, options: str
   }
   opts.onWorkbook?.(book);
 
-  // anySheet：从第一张起找第一张认得出表头的（物资编码总表这类，前面可能有说明页）；都认不出照旧用第一张
-  type Ws = XlsxWorkbook['sheets'][number];
-  const scanSheet = (ws: Ws) => {
-    const rowNos = [...ws.rows.keys()].sort((a, b) => a - b);
-    const filled = rowNos.filter((r) => [...(ws.rows.get(r)?.values() ?? [])].some((c) => (c.value ?? '').trim() !== ''));
-    const lineOf = (r: number) => {
-      const line = ws.rows.get(r)!;
-      return Array.from({ length: Math.max(...line.keys()) + 1 }, (_, c) => (ws.rows.get(r)?.get(c)?.value ?? '').trim());
-    };
-    return { rowNos, filled, lineOf, found: filled.find((r, i) => isHeader(lineOf(r), i)) };
-  };
+  const sha256 = createHash('sha256').update(buf).digest('hex');
   const first = book.sheets[0];
   if (!first) throw unprocessable('IMPORT_EMPTY', 'Excel 文件里没有工作表');
+  // anySheet：从第一张起找第一张认得出表头的（物资编码总表这类，前面可能有说明页）；都认不出照旧用第一张
   const named = opts.sheetName === undefined ? undefined : book.sheets.find((ws) => ws.name.trim() === opts.sheetName);
-  const picked = named ? { ws: named, s: scanSheet(named) } : opts.anySheet && opts.findHeader ? book.sheets.map((ws) => ({ ws, s: scanSheet(ws) })).find((x) => x.s.found !== undefined) : undefined;
+  const picked = named
+    ? { ws: named, s: scanSheet(named, isHeader) }
+    : opts.anySheet && opts.findHeader
+      ? book.sheets.map((ws) => ({ ws, s: scanSheet(ws, isHeader) })).find((x) => x.s.found !== undefined)
+      : undefined;
   const sheet = picked?.ws ?? first;
-  const { rowNos, filled, lineOf, found } = picked?.s ?? scanSheet(first);
-  if (filled.length === 0) throw unprocessable('IMPORT_EMPTY', '文件是空的');
+  const scanned = picked?.s ?? scanSheet(first, isHeader);
+  if (scanned.filled.length === 0) throw unprocessable('IMPORT_EMPTY', '文件是空的');
+  return { sha256, ...sheetRows(sheet, scanned, dateColumns, opts) };
+}
+
+type Ws = XlsxWorkbook['sheets'][number];
+type Scanned = ReturnType<typeof scanSheet>;
+
+function scanSheet(ws: Ws, isHeader: (cells: string[], index: number) => boolean) {
+  const rowNos = [...ws.rows.keys()].sort((a, b) => a - b);
+  const filled = rowNos.filter((r) => [...(ws.rows.get(r)?.values() ?? [])].some((c) => (c.value ?? '').trim() !== ''));
+  const lineOf = (r: number) => {
+    const line = ws.rows.get(r)!;
+    return Array.from({ length: Math.max(...line.keys()) + 1 }, (_, c) => (ws.rows.get(r)?.get(c)?.value ?? '').trim());
+  };
+  return { rowNos, filled, lineOf, found: filled.find((r, i) => isHeader(lineOf(r), i)) };
+}
+
+/** 一张工作表：表头（找到的那一行，没找到用第一行有内容的）与下面的数据行 */
+function sheetRows(sheet: Ws, { rowNos, filled, lineOf, found }: Scanned, dateColumns: string[], opts: SheetOptions): Omit<Sheet, 'sha256'> {
   const headerRow = found ?? filled[0]!;
   const header = lineOf(headerRow);
   const width = header.length;
@@ -112,5 +125,31 @@ export function readSheet(f: { csv?: string; xlsxBase64?: string }, options: str
     if (cells.every((c) => c === '') && links.every((l) => l === null)) continue;
     rows.push({ row: r, cells, links });
   }
-  return { sha256: createHash('sha256').update(buf).digest('hex'), header, headerRow, rows };
+  return { header, headerRow, rows };
+}
+
+/**
+ * 每张工作表各读一份（设备按表格导入：一个部门一张表，店主 2026-12-16）：在每张的前 headerScan 行里找表头（findHeader），
+ * 找不到的（说明页、空表）header 为空、rows 为空，name 照列出来。CSV 只有一张，name 为空。
+ */
+export function readSheets(f: { csv?: string; xlsxBase64?: string }, opts: SheetOptions & { findHeader: (cells: string[]) => boolean }): (Sheet & { name: string })[] {
+  if (f.csv !== undefined) return [{ name: '', ...readSheet(f, opts) }];
+  const buf = Buffer.from(f.xlsxBase64!, 'base64');
+  let book;
+  try {
+    book = readXlsx(buf, opts.xlsxLimits);
+  } catch (error) {
+    if (error instanceof XlsxReadError) throw unprocessable('IMPORT_FILE_INVALID', error.message);
+    throw error;
+  }
+  opts.onWorkbook?.(book);
+  if (book.sheets.length === 0) throw unprocessable('IMPORT_EMPTY', 'Excel 文件里没有工作表');
+  const sha256 = createHash('sha256').update(buf).digest('hex');
+  const scan = opts.headerScan ?? 10;
+  const isHeader = (cells: string[], index: number) => index < scan && opts.findHeader(cells.map((c) => c.trim()));
+  return book.sheets.map((ws) => {
+    const scanned = scanSheet(ws, isHeader);
+    if (scanned.found === undefined) return { name: ws.name, sha256, header: [], headerRow: 0, rows: [] };
+    return { name: ws.name, sha256, ...sheetRows(ws, scanned, opts.dateColumns ?? [], opts) };
+  });
 }

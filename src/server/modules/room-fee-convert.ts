@@ -50,6 +50,8 @@ export async function feeConvertPreview(db: Db, admin: RoomCategoriesAdmin): Pro
   };
   const usageOld = (businessType: string): OldRoomPrice => {
     const view = usageViews.get(businessType);
+    // 第 3 批 3d-4：台位套餐（满额转、只卖套餐）这里换不过去，换了会丢套餐、改了收的钱：照原样标出来，请到房型收费里手工设
+    if (view?.packages?.length || view?.packageOnly) return { kind: 'broken', reason: `开单即占用「${businessType}」设了套餐，旧设置换算不带套餐，请在房型收费里照着设` };
     if (view) {
       return {
         kind: 'usage',

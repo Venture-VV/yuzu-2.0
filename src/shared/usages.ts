@@ -2,6 +2,7 @@
 // 按「有开着的使用单」算在用，结束、使用人结账、撤销来访或撤单后释放。使用人是在店客人（手牌），费用是手牌账单上的普通明细。
 
 import type { PartyRoomPriceView } from './party-room-price';
+import type { FeePackage } from './room-fees';
 
 /** 开单即占用的业态（后台可改，待确认） */
 export const DEFAULT_USAGE_BUSINESS_TYPES = ['派对房', '宠物轰趴房', '娱乐室'] as const;
@@ -26,6 +27,13 @@ export interface UsagePricing {
    * 不填（旧数据没有这一项）按房费项目的价格
    */
   hourPrice?: number | null;
+  /**
+   * 台位的套餐（第 3 批 3d-4，FJ49、FJ55）：几小时多少钱，按小时数从少到多（与房型收费的套餐同样的规矩）。
+   * 不带或空：没有套餐，照上面按时长、按小时算。带了、没勾只卖套餐的是「满额自动转」：结束时按时长算的钱够了某档套餐的价就按套餐收
+   */
+  packages?: FeePackage[] | null;
+  /** 只卖套餐（3d-4）：不按时长算，按盖得住用了多久的最便宜一档收；超过最长一档的照最长一档接着算（与价目表「轰趴房」那几档一样） */
+  packageOnly?: boolean | null;
 }
 
 /** 餐饮这几个部门的项目不能当房费（店主 2026-12-07：计费只列对应的项目，不出现餐饮） */
@@ -84,7 +92,122 @@ export function blockUsageFee(minutes: number, p: Pick<UsagePricing, 'minMinutes
   return { chargedMinutes: p.minMinutes + extraSteps * p.stepMinutes, basePrice, extraSteps, extraAmount: extraSteps * extraPrice, amount: basePrice + extraSteps * extraPrice };
 }
 
-type PricingEstimate = { hourPrice: number; minMinutes: number; stepMinutes: number; openFee: number; extraPrice?: number | null };
+type PricingEstimate = {
+  hourPrice: number;
+  minMinutes: number;
+  stepMinutes: number;
+  openFee: number;
+  extraPrice?: number | null;
+  packages?: readonly FeePackage[] | null;
+  packageOnly?: boolean | null;
+};
+
+/** 套餐那一部分：用了哪几档（按先后，同样的合并）、套餐以后按段接着收的几段 */
+export interface UsagePackageFee {
+  packages: { hours: number; price: number; count: number }[];
+  packageAmount: number;
+  /** 套餐用完以后按计费单位接着收（按时长的按加钟价，按小时的按每段价）；只卖套餐没有 */
+  tailSteps: number;
+  tailUnit: number;
+  tailAmount: number;
+  amount: number;
+  /** 收了多久：套餐的小时数加上接着收的几段 */
+  chargedMinutes: number;
+}
+
+type PackagePricing = Pick<UsagePricing, 'minMinutes' | 'stepMinutes' | 'extraPrice' | 'packageOnly'> & { packages?: readonly FeePackage[] | null };
+
+const pushPackage = (list: UsagePackageFee['packages'], p: FeePackage) => {
+  const last = list[list.length - 1];
+  if (last && last.hours === p.hours && last.price === p.price) last.count += 1;
+  else list.push({ hours: p.hours, price: p.price, count: 1 });
+};
+
+/** 盖得住 m 分钟的最便宜一档（一样贵取短的） */
+function cheapestCovering(list: readonly FeePackage[], m: number): FeePackage | null {
+  let best: FeePackage | null = null;
+  for (const p of list) {
+    if (p.hours * 60 < m) continue;
+    if (!best || p.price < best.price) best = p;
+  }
+  return best;
+}
+
+/**
+ * 台位按套餐收多少（第 3 批 3d-4，FJ55 待确认）。结束时与页面估算用同一个算法：
+ * - 只卖套餐：盖得住用了多久的最便宜一档；超过最长一档的，按最长一档（盖得住它的最便宜一档）收几轮，余下的再取盖得住的最便宜一档。没有宽限。
+ * - 满额自动转：从开台算起，按时长（含起步）与「套餐 + 套餐以后按段接着收」（可以接着再转一档）里取最少的；一样多也转套餐（与房型满额转一样）。
+ *   套餐以后按段收不再起步：按时长的每段收加钟价，按小时的每段收每小时价 × 段长 ÷ 60（四舍五入到分，与按小时一段的价一样）。
+ * 没设套餐、或满额转算下来按时长更便宜的返回 null（照按时长算）
+ */
+export function usagePackageFee(minutes: number, p: PackagePricing, basePrice: number): UsagePackageFee | null {
+  const list = (p.packages ?? []).slice().sort((a, b) => a.hours - b.hours);
+  if (!list.length) return null;
+  const used = Math.max(0, Math.floor(minutes));
+  const parts: UsagePackageFee['packages'] = [];
+  if (p.packageOnly) {
+    const longest = list[list.length - 1]!.hours * 60;
+    if (used <= longest) pushPackage(parts, cheapestCovering(list, used)!);
+    else {
+      const top = cheapestCovering(list, longest)!;
+      for (let k = Math.floor(used / longest); k > 0; k -= 1) pushPackage(parts, top);
+      const rest = used - Math.floor(used / longest) * longest;
+      if (rest > 0) pushPackage(parts, cheapestCovering(list, rest)!);
+    }
+    const amount = parts.reduce((s, x) => s + x.price * x.count, 0);
+    return { packages: parts, packageAmount: amount, tailSteps: 0, tailUnit: 0, tailAmount: 0, amount, chargedMinutes: parts.reduce((s, x) => s + x.hours * 60 * x.count, 0) };
+  }
+  const step = p.stepMinutes;
+  const unit = p.extraPrice != null ? p.extraPrice : Math.round((basePrice * step) / 60);
+  const timeFee = p.extraPrice != null ? blockUsageFee(used, p, basePrice, p.extraPrice).amount : usageFee(used, p, basePrice).amount;
+  // best[o]：从第 o 段（每段 step 分钟）起到结束最少收多少、怎么接；o > 0 的都在一轮套餐以后（套餐的小时数是段长的整数倍）
+  type Pick = { cost: number; pkg: FeePackage | null };
+  const last = Math.ceil(used / step);
+  const best: Pick[] = [];
+  for (let o = last; o >= 0; o -= 1) {
+    if (o > 0 && o * step >= used) {
+      best[o] = { cost: 0, pkg: null };
+      continue;
+    }
+    let pick: Pick = { cost: o === 0 ? timeFee : Math.ceil((used - o * step) / step) * unit, pkg: null };
+    for (const pkg of list) {
+      const end = o + (pkg.hours * 60) / step;
+      const cost = pkg.price + (end * step >= used ? 0 : best[end]!.cost);
+      if (cost <= pick.cost && (pick.pkg === null || cost < pick.cost)) pick = { cost, pkg };
+    }
+    best[o] = pick;
+  }
+  if (best[0]!.pkg === null) return null;
+  let o = 0;
+  let tailSteps = 0;
+  for (;;) {
+    const at = best[o];
+    if (!at || (o > 0 && o * step >= used)) break;
+    if (!at.pkg) {
+      tailSteps = Math.ceil((used - o * step) / step);
+      break;
+    }
+    pushPackage(parts, at.pkg);
+    o += (at.pkg.hours * 60) / step;
+  }
+  const packageAmount = parts.reduce((s, x) => s + x.price * x.count, 0);
+  const tailAmount = tailSteps * unit;
+  return {
+    packages: parts,
+    packageAmount,
+    tailSteps,
+    tailUnit: unit,
+    tailAmount,
+    amount: packageAmount + tailAmount,
+    chargedMinutes: parts.reduce((s, x) => s + x.hours * 60 * x.count, 0) + tailSteps * step,
+  };
+}
+
+/** 套餐写给人看：「3 小时套餐 ×2 + 5 小时套餐」 */
+export const usagePackagesText = (list: UsagePackageFee['packages']): string => list.map((x) => `${x.hours} 小时套餐${x.count > 1 ? ` ×${x.count}` : ''}`).join(' + ');
+
+/** 几档套餐写给人看：「3 小时 ¥99 / 5 小时 ¥149」 */
+export const usagePackageListText = (list: readonly FeePackage[], yuan: (cents: number) => string): string => list.map((x) => `${x.hours} 小时 ${yuan(x.price)}`).join(' / ');
 
 export const MAX_USAGE_GUESTS = 99;
 export const MAX_USAGE_NOTE = 100;
@@ -123,7 +246,17 @@ export interface UsageDetail {
   /** 已挂的房费与开台费（结束使用时挂的；没设计费、开着、撤单的为空） */
   fee: { amount: number; chargedMinutes: number; openFee: number } | null;
   /** 页面估算用的计费（此刻的价目；没设计费或项目停用了为空） */
-  pricing?: { itemName: string; hourPrice: number; minMinutes: number; stepMinutes: number; openFee: number; extraPrice?: number | null } | null;
+  pricing?: {
+    itemName: string;
+    hourPrice: number;
+    minMinutes: number;
+    stepMinutes: number;
+    openFee: number;
+    extraPrice?: number | null;
+    /** 台位套餐（3d-4）；升级前的服务端没有 */
+    packages?: FeePackage[] | null;
+    packageOnly?: boolean | null;
+  } | null;
   /** 价目表「轰趴房」写了这间的房号（店主 2026-12-11）：结束时按这几档算房费，在 pricing 之前（docs/CRM_ROOM_FLOW.md 第 44 节） */
   catalog?: PartyRoomPriceView | null;
 }
@@ -170,14 +303,24 @@ export function durationText(minutes: number): string {
 
 /** 页面估算：用了 minutes 分钟时的房费加开台费（结束时按结束那一刻再算一次） */
 export function usageEstimate(minutes: number, v: PricingEstimate): number {
+  // 设了套餐的（3d-4）：只卖套餐、或满额转下来按套餐更省的，与结束时挂的一样
+  const pkg = usagePackageFee(minutes, v, v.hourPrice);
+  if (pkg) return pkg.amount + v.openFee;
   if (v.extraPrice != null) return blockUsageFee(minutes, v, v.hourPrice, v.extraPrice).amount + v.openFee;
   return usageFee(minutes, v, v.hourPrice).amount + v.openFee;
 }
 
 /** 计费说明：「每小时 ¥X，起步 60 分钟，之后每 30 分钟计一次」 */
 export function pricingText(v: PricingEstimate, yuan: (cents: number) => string): string {
+  const open = v.openFee > 0 ? `，开台费 ${yuan(v.openFee)}` : '';
+  if (v.packages?.length && v.packageOnly) return `只卖套餐：${usagePackageListText(v.packages, yuan)}${open}`;
+  const auto = v.packages?.length ? `；满额转套餐 ${usagePackageListText(v.packages, yuan)}` : '';
+  return `${timePricingText(v, yuan)}${auto}${open}`;
+}
+
+function timePricingText(v: PricingEstimate, yuan: (cents: number) => string): string {
   if (v.extraPrice != null) {
-    return `${durationText(v.minMinutes)} ${yuan(v.hourPrice)}，之后每 ${v.stepMinutes} 分钟加 ${yuan(v.extraPrice)}${v.openFee > 0 ? `，开台费 ${yuan(v.openFee)}` : ''}`;
+    return `${durationText(v.minMinutes)} ${yuan(v.hourPrice)}，之后每 ${v.stepMinutes} 分钟加 ${yuan(v.extraPrice)}`;
   }
-  return `每小时 ${yuan(v.hourPrice)}，起步 ${v.minMinutes} 分钟，之后每 ${v.stepMinutes} 分钟计一次${v.openFee > 0 ? `，开台费 ${yuan(v.openFee)}` : ''}`;
+  return `每小时 ${yuan(v.hourPrice)}，起步 ${v.minMinutes} 分钟，之后每 ${v.stepMinutes} 分钟计一次`;
 }
