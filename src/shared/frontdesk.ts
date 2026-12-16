@@ -197,9 +197,17 @@ export const DEFAULT_FRONTDESK_RULES: FrontdeskRules = {
   massageGift: DEFAULT_MASSAGE_GIFT_RULES,
 };
 
-/** 牌号：0–2 位大写字母前缀 + 1–5 位数字 */
 /** 转单（v0.7.6）：一次最多把几条明细转到另一张手牌 */
 export const MAX_MOVE_LINES = 20;
+
+/**
+ * 接待发牌（POST /api/frontdesk/checkins）一次最多几位。店主 2026-12-16「发卡台一次只能发 12 张手牌的限制要取消」：
+ * 原来 12 位，现在发卡台散客一单、「团队」页签一批都一次提交（要么全发、要么全不发，发出去同一组）。
+ * 500 = 团队预订的人数上限（group-reception.ts 的 MAX_GROUP_SIZE），一个团一批就发得完；只为挡住异常的大请求
+ */
+export const MAX_CHECKIN_GUESTS = 500;
+
+/** 牌号：0–2 位大写字母前缀 + 1–5 位数字 */
 
 export const TAG_CODE_PATTERN = /^[A-Z]{0,2}[0-9]{1,5}$/;
 
