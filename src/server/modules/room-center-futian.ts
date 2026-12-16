@@ -216,6 +216,7 @@ export const RevokeInput = z.object({
  * 撤房（误开的房）：开房（登记）后限时内撤掉，不收费。这间房里每位登记了的客人：这次登记的钟单明细全部作废（原因「撤房：…」，账单减回去）、
  * 钟单按取消派钟 / 退钟收尾（技师按规则回到原位），钟单记「不算用过房间」；登记单记「撤房」。房间回到空闲（不转待清）。
  * 已经有钟做完了的不能撤（请退房）；超过时限的不能撤；钟房直接派进来、没有登记单的不在这里撤（到钟房取消派钟）。
+ * 店主 2026-12-16 起康美部靠「房间调度」也能撤（docs/CRM_ROOM_FLOW.md 第 61 节）：被拦时的说法不带技师与钟单号（FT-13）
  */
 export async function revokeRoom(deps: Deps, spaceId: number, raw: unknown, ctx: OpContext): Promise<void> {
   const { clientKey: key, ...input } = parse(RevokeInput, raw);
@@ -235,10 +236,15 @@ export async function revokeRoom(deps: Deps, spaceId: number, raw: unknown, ctx:
         throw unprocessable('REVOKE_TOO_LATE', `手牌 ${g.visit.tagCode} 开房已经超过 ${rules.revokeMinutes} 分钟，不能撤房（不收费）；请按正常流程下钟、退房`);
       }
       const done = g.sessions.find((s) => s.status === 'done');
+      // 康美部的账户（FT-13，第 61 节起能撤房）看不到技师与钟单号：只说手牌上有钟下过
+      if (done && isRoomStatusOnly(ctx.actor)) throw conflict('REVOKE_DONE', `手牌 ${g.visit.tagCode} 已经有钟下过了，不能撤房；请退房`);
       if (done) throw conflict('REVOKE_DONE', `${done.techNo} 号 ${done.techName}的钟（${done.sessionNo}）已经下钟，不能撤房；请退房`);
     }
     // 第 3 批 3b：在计费的房先撤销计费（起开费作废、写原因），再撤房；不然起开费还挂在手牌上
-    if (await runningFeeRun(tx, spaceId)) throw conflict('FEE_RUNNING', `${x.label} 在计费：先撤销计费（起开费作废），再撤房`);
+    // 康美部的账户看不到计费、也撤销不了（计费还没开给房间调度，待确认 RF118）：请钟房撤销
+    if (await runningFeeRun(tx, spaceId)) {
+      throw conflict('FEE_RUNNING', isRoomStatusOnly(ctx.actor) ? `${x.label} 在计费：请钟房先撤销计费，再撤房` : `${x.label} 在计费：先撤销计费（起开费作废），再撤房`);
+    }
     const sessionIds = guests.flatMap((g) => g.sessions.map((s) => Number(s.id))).sort((a, b) => a - b);
     // 来访 → 账单 → 明细 → 技师队列 → 钟单（与钟房退钟同一个顺序）
     const visits = await lockVisits(

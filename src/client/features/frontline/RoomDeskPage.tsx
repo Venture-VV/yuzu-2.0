@@ -99,6 +99,7 @@ import {
   askTag,
   awaitingOf,
   canHost,
+  canKeepRooms,
   feeActionsOf,
   HOTEL_NO_ITEMS,
   hotelBlocks,
@@ -107,6 +108,7 @@ import {
   createDigitHold,
   isPartyHost,
   isServiceRoom,
+  KEEP_ROOMS_WHY,
   openSessionsOf,
   opensLikeTable,
   partyOpen,
@@ -156,8 +158,10 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
    * 这一页的卡片照旧只看房态与手牌号（FT-13）
    */
   const arranger = !dispatcher && can('room.arrange') && can('frontdesk.operate') && session.technicians;
-  /** 退房、换房、有客人的房间转待清（走退房）：钟房派钟，或「房间调度」（店主 2026-12-16 给康美部，docs/CRM_ROOM_FLOW.md 第 60 节） */
+  /** 退房、换房、撤房、有客人的房间转待清（走退房）：钟房派钟，或「房间调度」（店主 2026-12-16 给康美部，docs/CRM_ROOM_FLOW.md 第 60、61 节） */
   const turnover = dispatcher || can('room.dispatch');
+  /** 改房态、维修、派清房员 / 查房员：客房打扫、维修，或房间调度（第 61 节；客房照旧只认前一样） */
+  const keeps = (r: Pick<Room, 'hotel'>) => canKeepRooms(can, r);
   const clockOn = (dispatcher || arranger) && session.technicians;
   const clock = useQuery({ queryKey: clockroomKey, queryFn: () => api.get<ClockroomBoard>('/api/clockroom'), enabled: clockOn });
   // 20 秒取一次（QM13）：收银台、钟房派的没有房间的钟要列出来；房间里的钟跟着房态看板走
@@ -524,7 +528,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
    */
   const roomState = async (r: Room, action: 'cleaned' | 'inspected' | 'dirty' | 'restore', note?: string) => {
     if (r.hotel) return action === 'inspected' ? undefined : hotel.housekeep(r, action === 'dirty' ? 'dirty' : 'clean', note !== undefined ? 'menu' : action === 'cleaned' ? 'quick' : 'ask');
-    if (!can('room.housekeep')) return no(`${roomName(r)}：${{ cleaned: '清洁完成', inspected: '查房完成', dirty: '标待清', restore: '恢复使用' }[action]}要「客房打扫、维修」权限`);
+    if (!keeps(r)) return no(`${roomName(r)}：${{ cleaned: '清洁完成', inspected: '查房完成', dirty: '标待清', restore: '恢复使用' }[action]}${KEEP_ROOMS_WHY}`);
     const why =
       action === 'cleaned' || action === 'inspected' || note !== undefined
         ? (note ?? '')
@@ -871,8 +875,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
    * 待清的清洁完成、待查的查房完成、维修的恢复使用、整间候排的排技师。别的回车（打开客人的操作）在「操作」里都有按钮，不另放
    */
   const mainName = (r: Room): string | null => {
-    if (r.status === 'dirty' || r.status === 'inspect' || r.status === 'maintenance')
-      return can('room.housekeep') ? { dirty: '清洁完成', inspect: '查房完成', maintenance: '恢复使用' }[r.status] : null;
+    if (r.status === 'dirty' || r.status === 'inspect' || r.status === 'maintenance') return keeps(r) ? { dirty: '清洁完成', inspect: '查房完成', maintenance: '恢复使用' }[r.status] : null;
     const aw = r.status === 'in_use' ? awaitingOf(r) : [];
     return aw.length && aw.length === r.guests.length && dispatcher ? '排技师' : null;
   };
@@ -1139,24 +1142,24 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
           : {
               key: 'F10',
               name: sel.status === 'inspect' ? '标回待清' : '标待清',
-              on: (sel.status === 'free' || sel.status === 'booked' || sel.status === 'inspect') && can('room.housekeep'),
-              why: '空闲、已预订、待查的才能标；要「客房打扫、维修」权限',
+              on: (sel.status === 'free' || sel.status === 'booked' || sel.status === 'inspect') && keeps(sel),
+              why: `空闲、已预订、待查的才能标；${KEEP_ROOMS_WHY}`,
             },
         {
           key: 'F11',
           name: sel.status === 'maintenance' && !sel.hotel ? '改维修信息' : '维修',
-          on: sel.status !== 'in_use' && can('room.housekeep') && !(sel.hotel && sel.status === 'maintenance'),
-          why: '有客人在用的不能设维修（维修中的客房先恢复）；要「客房打扫、维修」权限',
+          on: sel.status !== 'in_use' && keeps(sel) && !(sel.hotel && sel.status === 'maintenance'),
+          why: `有客人在用的不能设维修（维修中的客房先恢复）；${KEEP_ROOMS_WHY}`,
         },
         sel.usage
           ? { key: 'cf', name: '撤单', on: can('room.operate'), why: '要「客房入住、退房」权限', run: () => void runCommand('cf') }
-          : { key: 'cf', name: '撤房', on: ops.revokeLeft(sel) > 0 && sel.fee?.status !== 'running', why: '超过撤房时限、有钟下过或在计费', run: () => void runCommand('cf') },
+          : { key: 'cf', name: '撤房', on: ops.canRevoke(sel), why: '超过撤房时限、有钟下过或在计费；要「钟房派钟」或「房间调度」', run: () => void runCommand('cf') },
         ...feeActionsOf(sel, dispatcher, (k) => void runCommand(k)),
         {
           key: 'ft',
           name: '改房态',
-          on: sel.hotel ? can('room.housekeep') && !sel.hotel.stay : sel.status === 'in_use' ? isServiceRoom(sel) && !sel.usage && openSessionsOf(sel).length === 0 && turnover : can('room.housekeep'),
-          why: '在住的客房、还有项目在做的房间不能改房态（下了钟马上能转待清）；要「客房打扫、维修」权限',
+          on: sel.hotel ? keeps(sel) && !sel.hotel.stay : sel.status === 'in_use' ? isServiceRoom(sel) && !sel.usage && openSessionsOf(sel).length === 0 && turnover : keeps(sel),
+          why: `在住的客房、还有项目在做的房间不能改房态（下了钟马上能转待清）；${KEEP_ROOMS_WHY}`,
           run: () => void runCommand('ft'),
         },
         ...(sel.hotel
@@ -1183,8 +1186,8 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
         {
           key: 'qs',
           name: `${sel.cleanTask ? '改派' : '指派'}${sel.status === 'inspect' ? '查房员' : '清房员'}`,
-          on: (sel.status === 'dirty' || sel.status === 'inspect') && !sel.hotel && can('room.housekeep'),
-          why: '待清（派清房员）、待查（派查房员）的技师房、床位才能派；要「客房打扫、维修」权限',
+          on: (sel.status === 'dirty' || sel.status === 'inspect') && !sel.hotel && keeps(sel),
+          why: `待清（派清房员）、待查（派查房员）的技师房、床位才能派；${KEEP_ROOMS_WHY}`,
           run: () => void runCommand('qs'),
         },
         { key: 'dd', name: '点单', on: sel.status === 'in_use' && sel.orderOutlets.length > 0, why: '有客人、开了点单的房间才能点', run: () => void runCommand('dd') },
@@ -1225,7 +1228,7 @@ export function RoomDeskPage({ dept = 'kangmei' }: { dept?: RoomDepartment }) {
         </Button>
         {/* 店主 2026-12-14：先设今天的清房员、查房员（当天在班的康美部员工），待清的房只派给清房员、待查的只派给查房员；
             还没派的房、各人工作量、一键分配在点开的窗口里，状态小块选「待清」「待查」时下面一行也有，不在页面上常驻一行 */}
-        {can('room.housekeep') &&
+        {canKeepRooms(can) &&
           (['clean', 'inspect'] as const).map((d) => (
             <Button key={d} size="sm" variant="secondary" icon={<Brush className="size-4" aria-hidden />} onClick={() => d12.openRoster(d)} data-testid={`room-roster-head-${d}`}>
               {CLEAN_DUTY_STAFF[d]}

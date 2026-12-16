@@ -37,7 +37,7 @@ import { cn, displayTimeZone, formatTime, uuid } from '../../lib/utils';
 import { Button } from '../../components/ui';
 import type { useAsk } from './deskKit';
 import type { useRoomAction } from './roomQueries';
-import { roomName } from './roomDeskModel';
+import { canKeepRooms, KEEP_ROOMS_WHY, roomName } from './roomDeskModel';
 import { RoomBillDialog } from './RoomDeskBill';
 import { DUTY_WORDS, InspectorsDialog, useRefreshInspectors, type AutoOutcome } from './RoomInspectors';
 
@@ -223,7 +223,7 @@ export function useDesk1211(c: Desk1211Ctx) {
     if (!duty) return no(`${roomName(r)}现在不是待清或待查`, '客房的打扫在客房那边派；技师房、床位待清时派清房员、待查时派查房员');
     const who = CLEAN_DUTY_STAFF[duty];
     const verb = DUTY_WORDS[duty].verb;
-    if (!c.can('room.housekeep')) return no(`指派${who}要「客房打扫、维修」权限`);
+    if (!canKeepRooms(c.can)) return no(`指派${who}${KEEP_ROOMS_WHY}`);
     let b: InspectorBoard;
     try {
       b = await api.get<InspectorBoard>(`/api/room-center/inspectors?duty=${duty}`);
@@ -277,7 +277,7 @@ export function useDesk1211(c: Desk1211Ctx) {
 
   /** 状态小块下面那一行的「一键分配」：结果在右下角说；还没设这一套名单的打开名单窗口 */
   const autoFromBar = async (duty: CleanDuty) => {
-    if (!c.can('room.housekeep')) return no(`一键分配要「客房打扫、维修」权限`);
+    if (!canKeepRooms(c.can)) return no(`一键分配${KEEP_ROOMS_WHY}`);
     const r = await autoClean(duty);
     if (!r) return;
     if (!r.ok && r.title.startsWith('今天还没设')) setRoster(duty);
@@ -288,7 +288,7 @@ export function useDesk1211(c: Desk1211Ctx) {
   /** 状态小块选了「待清」「待查」：下面一行写这一类几间、还没派人的几间，一键分配、设名单 */
   const assignBar = (status: string | null) => {
     const duty = status ? dutyOfStatus(status) : null;
-    if (!duty || !c.can('room.housekeep')) return null;
+    if (!duty || !canKeepRooms(c.can)) return null;
     const who = CLEAN_DUTY_STAFF[duty];
     const w = DUTY_WORDS[duty];
     const all = roomsOf(duty).length;
