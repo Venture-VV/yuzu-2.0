@@ -119,7 +119,7 @@ export async function assignSpaceCategory(deps: Deps, spaceId: number, raw: unkn
     if (!sp) throw notFound('房间不存在，请刷新');
     if (sp.version !== input.version) throw staleSpace(sp.code);
     if (!sp.active) throw conflict('SPACE_INACTIVE', `房间 ${sp.code} 已停用：先启用再改房型`);
-    if (sp.businessType === ROOM_BUSINESS_TYPE) throw unprocessable('SPACE_IS_HOTEL', '客房按「房间 → 客房」里的房型算，不在这里改');
+    if (sp.businessType === ROOM_BUSINESS_TYPE) throw unprocessable('SPACE_IS_HOTEL', '客房在客房这一类房型的「客房房间」里移（客房房型跟着改），不在这里改');
     const tables = (await loadUsageRules(tx)).leisureTypes ?? [];
     if (tables.includes(sp.businessType)) {
       throw unprocessable('SPACE_IS_TABLE', `${sp.code} 是台位（${sp.businessType}），不归房型；要当房间用，先在「台位」里把「${sp.businessType}」去掉`);

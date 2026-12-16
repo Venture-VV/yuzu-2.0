@@ -12,7 +12,6 @@ import { isWormholeType, roomFeeRuleOf } from '@shared/room-center-rules';
 import { convertOldPrices, type FeeConvertRoom, type FeeConvertPreview, type OldRoomPrice } from '@shared/room-fee-convert';
 import type { RoomFeePlan } from '@shared/room-fees';
 import type { Db } from '../db';
-import { currentStoreId } from '../lib/store-context';
 import { loadPricedItems } from './pricing';
 import { loadRoomCenterRules } from './room-center-fees';
 import { catalogPartyRoomPrices, catalogRoomPrices } from './room-price';
@@ -91,30 +90,27 @@ export async function feeConvertPreview(db: Db, admin: RoomCategoriesAdmin): Pro
     }
     add(s.categoryId!, { code: s.code, old });
   }
-  // 客房不在 admin.spaces 里：按客房房间挂的空间归房型。只有一个在用的客房房型时客房都归它；
-  // 有几个时只认按房号直接指定了房型的（第 2 批 2d 客房房间自动挂接以后都会指定），其余列在 notes 里
-  const hotelCats = admin.categories.filter((c) => c.active && c.source === 'hotel');
+  // 客房不在 admin.spaces 里：按 admin.hotel 归房型（第 2 批 2e：按房号直接指定的、选了这间客房房型的、管「客房」业态的依次找，与房态页同一条）；
+  // 旧价读这间挂的客房房型（入住按它收）
   const notes: string[] = [];
-  if (hotelCats.length) {
-    const rows = await db<{ roomNo: string; categoryId: number | null; typeName: string; kind: 'daily' | 'hourly'; price: number; blockMinutes: number | null }[]>`
-      SELECT r.room_no, s.room_category_id AS category_id, t.name AS type_name, t.kind, t.price, t.block_minutes
-      FROM rooms r JOIN room_types t ON t.id = r.room_type_id LEFT JOIN spaces s ON s.id = r.space_id
-      WHERE r.active AND r.store_id = ${currentStoreId()}
-      ORDER BY r.sort_order, r.room_no`;
+  const hotelRooms = admin.hotel.rooms;
+  if (hotelRooms.length) {
+    const types = await db<{ id: number; name: string; kind: 'daily' | 'hourly'; price: number; blockMinutes: number | null }[]>`
+      SELECT id, name, kind, price, block_minutes FROM room_types WHERE id IN ${db([...new Set(hotelRooms.map((r) => r.typeId))])}`;
+    const typeOf = new Map(types.map((t) => [Number(t.id), t]));
     const lost: string[] = [];
-    for (const r of rows) {
-      const direct = r.categoryId === null ? undefined : hotelCats.find((c) => c.id === Number(r.categoryId));
-      const cat = direct ?? (hotelCats.length === 1 ? hotelCats[0] : undefined);
-      if (!cat) {
+    for (const r of hotelRooms) {
+      const t = typeOf.get(r.typeId);
+      if (r.categoryId === null || !t) {
         lost.push(r.roomNo);
         continue;
       }
-      add(cat.id, {
+      add(r.categoryId, {
         code: r.roomNo,
-        old: { kind: 'hotel', typeName: r.typeName, daily: r.kind === 'daily', price: Number(r.price), blockMinutes: r.blockMinutes === null ? null : Number(r.blockMinutes) },
+        old: { kind: 'hotel', typeName: t.name, daily: t.kind === 'daily', price: Number(t.price), blockMinutes: t.blockMinutes === null ? null : Number(t.blockMinutes) },
       });
     }
-    if (lost.length) notes.push(`客房 ${lost.join('、')} 没指定归哪个客房房型（有 ${hotelCats.length} 个客房房型），这次不算进去`);
+    if (lost.length) notes.push(`客房 ${lost.join('、')} 没归到在用的客房房型，这次不算进去`);
   }
   const plans = new Map(admin.feePlans.map((p) => [p.categoryId, p]));
   const rows = admin.categories

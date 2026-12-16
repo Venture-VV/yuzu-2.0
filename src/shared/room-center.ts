@@ -11,6 +11,7 @@
 import type { RoomWaitView } from './room-waits';
 import type { PriceTier } from './catalog';
 import type { CallType } from './technicians';
+import type { HotelLinkAdmin } from './room-hotel-link';
 import type { RoomBoardRoom } from './rooms';
 import { isTechnicianBusinessType, ROOM_BUSINESS_TYPE } from './spaces';
 import type { UsageDetail } from './usages';
@@ -76,7 +77,8 @@ export function roomKindOf(businessType: string, usageTypes: readonly string[]):
 export function categoryProblem(source: RoomSource, businessTypes: readonly string[], directRooms = false, inactive = false): string | null {
   // 房型台账导入建的房型按房号直接管房间（迁移 910）：有直接指定的房间时可以一种业态都不管（服务端同一条，店主 2026-12-10 后台改细分房型的大类、板块）
   // 店主 2026-12-14：停用的房型（多半是一间房都没有的）不要求选业态，直接能停用（docs/CRM_ROOM_FLOW.md 第 50 节）
-  if (businessTypes.length === 0) return directRooms || inactive ? null : '请至少选一种业态';
+  // 客房这一类（第 2 批 2e）：房间按选的客房房型归进来，第二个起的客房房型（大房间……）可以一种业态都不管
+  if (businessTypes.length === 0) return directRooms || inactive || source === 'hotel' ? null : '请至少选一种业态';
   if (source === 'hotel') return businessTypes.length === 1 && businessTypes[0] === ROOM_BUSINESS_TYPE ? null : `「客房」这一类只管空间台账里的「${ROOM_BUSINESS_TYPE}」业态`;
   if (businessTypes.includes(ROOM_BUSINESS_TYPE)) return `「${ROOM_BUSINESS_TYPE}」业态按入住单算占用，只能放在来源是「客房」的房型里`;
   const tech = businessTypes.filter(isTechnicianBusinessType);
@@ -133,6 +135,8 @@ export interface RoomCategory {
   groupName: string;
   /** 板块（存在房型台账「CRM模块」那一列）：单独设了的；null = 没设，按「按部门划分」的业态分 */
   department: RoomDepartment | null;
+  /** 客房这一类的房型挂的客房房型（迁移 692，第 2 批 2e）：「新房费计价」打开以前这个房型下的客房按它收；别的种类、没选为 null */
+  hotelRoomTypeId: number | null;
 }
 
 export interface RoomCategoriesAdmin {
@@ -177,6 +181,8 @@ export interface RoomCategoriesAdmin {
   feePlans: RoomFeePlanView[];
   /** 能勾的项目分类：在用、要技师的收银项目的分类（按项目的排序） */
   itemCategoryOptions: string[];
+  /** 客房（第 2 批 2e）：客房房型、客房房间归哪个房型、对不上的与还没建房间的空间 */
+  hotel: HotelLinkAdmin;
 }
 
 export interface RoomCounts {

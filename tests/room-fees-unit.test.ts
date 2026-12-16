@@ -149,6 +149,7 @@ describe('后台草稿', () => {
       codePrefix: null,
       groupName: '',
       department: null,
+      hotelRoomTypeId: null,
     });
     const d = {
       categories: [cat(1, '棋牌房', 'party'), cat(2, '双人足浴房', 'service'), cat(3, '客房小房间', 'hotel'), cat(4, '停用房', 'party', false)],

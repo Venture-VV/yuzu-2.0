@@ -95,6 +95,8 @@ import { loadRoomRules, roomsBoard } from './rooms';
 import { loadUsageRules, usageBoard } from './usages';
 import { lockCategories } from './table-types';
 import { loadFeePlans, saveFeePlan, saveFeePlans } from './room-fee-plans';
+import { hotelRoomHomes, loadHotelLink } from './room-hotel-link';
+import { hotelCategoryOf } from '@shared/room-hotel-link';
 import { feeConvertPreview } from './room-fee-convert';
 import { effectiveOrderSwitches, ORDER_SWITCHES, type OrderSwitch, type RoomOrderSummary } from '@shared/room-orders';
 import { roomOrderSums } from './room-orders';
@@ -127,9 +129,13 @@ import { EXTEND_MODE_LABELS, plannedEndIso, type ExtendMode } from '@shared/cloc
 
 async function loadCategories(db: Db): Promise<RoomCategory[]> {
   const rows = await db<(Omit<RoomCategory, 'department'> & { crmModule: string })[]>`
-    SELECT id, name, source, business_types, sort_order, active, version, order_outlets, code_prefix, group_name, crm_module FROM room_categories
+    SELECT id, name, source, business_types, sort_order, active, version, order_outlets, code_prefix, group_name, crm_module, hotel_room_type_id FROM room_categories
     WHERE store_id = ${currentStoreId()} AND deleted_at IS NULL ORDER BY sort_order, id`;
-  return rows.map(({ crmModule, ...c }) => ({ ...c, department: departmentOfModule(crmModule) }));
+  return rows.map(({ crmModule, ...c }) => ({
+    ...c,
+    hotelRoomTypeId: c.hotelRoomTypeId === null ? null : Number(c.hotelRoomTypeId),
+    department: departmentOfModule(crmModule),
+  }));
 }
 
 /** 房间归哪个房型：房型台账按房号直接指定的（那个房型在用）在先，没指定的照旧按业态归第一个管它的在用房型（迁移 910，docs/SPACES.md 第 13 节） */
@@ -162,16 +168,24 @@ export async function roomCategoriesAdmin(db: Db): Promise<RoomCategoriesAdmin> 
   const placed = new Map<number, Set<'kangmei' | 'leisure'>>();
   const roomsOf = new Map<number, number>();
   const unplaced = new Set<string>();
+  // 客房（第 2 批 2e）：按客房房间挂的客房房型归房型（hotelCategoryOf），还没建房间的「客房」空间按房号或业态归
+  const hotel = await loadHotelLink(db, categories);
+  for (const h of [...hotel.rooms, ...hotel.bare]) {
+    if (h.categoryId === null) unplaced.add(ROOM_BUSINESS_TYPE);
+    else {
+      roomsOf.set(h.categoryId, (roomsOf.get(h.categoryId) ?? 0) + 1);
+      placed.set(h.categoryId, (placed.get(h.categoryId) ?? new Set()).add('kangmei'));
+    }
+  }
   for (const h of homes) {
-    if (isTable(h.businessType)) continue;
+    if (isTable(h.businessType) || h.businessType === ROOM_BUSINESS_TYPE) continue;
     const c = categoryOfRoom(active, h.businessType, h.roomCategoryId);
     if (!c) {
       unplaced.add(h.businessType);
       continue;
     }
     roomsOf.set(c.id, (roomsOf.get(c.id) ?? 0) + 1);
-    // 客房在康美养生（看板上客房一律算康美养生）
-    const dept = c.source === 'hotel' ? 'kangmei' : roomDepartmentOf(rules, { businessType: h.businessType, categoryId: c.id, categoryDepartment: c.department });
+    const dept = roomDepartmentOf(rules, { businessType: h.businessType, categoryId: c.id, categoryDepartment: c.department });
     placed.set(c.id, (placed.get(c.id) ?? new Set()).add(dept));
   }
   return {
@@ -204,6 +218,7 @@ export async function roomCategoriesAdmin(db: Db): Promise<RoomCategoriesAdmin> 
     itemPreferred: rules.itemPreferred,
     itemCategoryOptions: await itemCategoryOptions(db),
     feePlans: await loadFeePlans(db),
+    hotel,
   };
 }
 
@@ -408,11 +423,17 @@ async function saveCategory(deps: Deps, id: number | null, raw: unknown, ctx: Op
         targetId = Number(row!.id);
       } else {
         // 删掉的房型（迁移 987）不再改，也不能改回在用
-        const [cur] = await tx<{ version: number }[]>`SELECT version FROM room_categories WHERE id = ${id} AND store_id = ${currentStoreId()} AND deleted_at IS NULL FOR UPDATE`;
+        const [cur] = await tx<{ version: number; hotelRoomTypeId: number | null }[]>`
+          SELECT version, hotel_room_type_id FROM room_categories WHERE id = ${id} AND store_id = ${currentStoreId()} AND deleted_at IS NULL FOR UPDATE`;
         if (!cur) throw notFound('房型不存在或已删除，请刷新后重试');
         if (input.version !== cur.version) throw conflict('CATEGORY_STALE', '这个房型刚被别人改过，请刷新后再改');
+        // 客房房型（2e）：一个只给一个在用的房型——停用时被别的房型选了的，再启用要先换掉
+        const linked = input.source === 'hotel' ? cur.hotelRoomTypeId : null;
+        const twin = input.active && linked !== null ? others.find((o) => o.active && o.hotelRoomTypeId === Number(linked)) : undefined;
+        if (twin) throw conflict('HOTEL_TYPE_TAKEN', `这个房型选的客房房型已经给了房型「${twin.name}」：先在那边换掉，或在这个房型详情里换一个`);
         await tx`
           UPDATE room_categories SET name = ${input.name}, source = ${input.source}, business_types = ${input.businessTypes}, sort_order = ${input.sortOrder},
+                 hotel_room_type_id = ${linked},
                  active = ${input.active}, code_prefix = ${input.codePrefix === undefined ? tx`code_prefix` : input.codePrefix},
                  group_name = ${input.groupName === undefined ? tx`group_name` : input.groupName},
                  crm_module = ${moduleSql(tx, input.department)},
@@ -787,10 +808,17 @@ export async function roomCenterBoard(deps: Deps, actor: Actor): Promise<RoomCen
       preferredCategories: itemPreferredOf(rules, categoryKey === OTHER_CATEGORY_KEY ? null : Number(categoryKey.slice(1))),
     });
   }
+  // 客房归哪个房型（第 2 批 2e）：按房号直接指定的、选了这间客房房型的、管「客房」业态的，依次找
+  const hotelHomes = hotel ? await hotelRoomHomes(db) : new Map<number, { roomTypeId: number; roomCategoryId: number | null }>();
+  const hotelKeyOf = (roomId: number) => {
+    const home = hotelHomes.get(roomId);
+    const c = hotelCategoryOf(categories, { roomTypeId: home?.roomTypeId ?? null, roomCategoryId: home?.roomCategoryId ?? null });
+    return c ? `c${c.id}` : OTHER_CATEGORY_KEY;
+  };
   for (const r of hotel?.rooms ?? []) {
     rooms.push({
       key: `r${r.id}`,
-      categoryKey: categoryKeyOf(ROOM_BUSINESS_TYPE),
+      categoryKey: hotelKeyOf(r.id),
       kind: 'hotel',
       spaceId: r.spaceId,
       code: r.roomNo,
