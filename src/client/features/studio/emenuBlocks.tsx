@@ -3,14 +3,14 @@
 
 import type { ReactNode } from 'react';
 import { DEFAULT_EMENU_RULES, emenuFooterEn, type EmenuCategoryView, type EmenuMenu, type EmenuPageView } from '@shared/emenu';
-import { EMENU_HEADER_H, pageKeyOf, type StudioBlockNode, type StudioDoc, type StudioNode } from '@shared/studio';
+import { coverNodeFor, EMENU_HEADER_H, pageKeyOf, resolveStartCover, type StudioBlockNode, type StudioDoc, type StudioNode } from '@shared/studio';
 import { Header } from '../emenu/header';
 import type { Lang } from '../emenu/i18n';
 import { PageCanvas } from '../emenu/pages';
 import { EmenuTemplatesProvider } from '../emenu/templates';
 import { box } from '../emenu/stage';
 import { dotsScale } from '../emenu/dots';
-import { LangBlock, LogoBlock, LogoRowBlock, PageWithImages, StartCoverBlock, StartFooterBlock, StartPendingBlock } from '../emenu/studio';
+import { LangBlock, LogoBlock, LogoRowBlock, PageWithImages, StartCoverBlock, StartFooterBlock, StartPendingBlock, studioAssetUrl } from '../emenu/studio';
 
 const noop = () => undefined;
 
@@ -46,14 +46,21 @@ export function emenuEditorBlocks(
     emptyHint?: string;
     /** 菜单页这一屏的节点（8.4.x 图片导入）：嵌在画布上这一页里的图画在这一页里面（与平板一样） */
     menuNodes?: readonly StudioNode[];
+    /** 每份菜单的氛围大图（2026-12-16）：画布上看的这份菜单设了自己的就画它 */
+    menuCovers?: StudioDoc['menuCovers'];
   },
 ): Record<string, (n: StudioBlockNode) => ReactNode> {
-  const cover = menu?.rules.coverUrl ?? null;
+  const { url: cover, own } = resolveStartCover({ menuCovers: opts.menuCovers }, menu?.menuId, menu?.rules.coverUrl ?? null, studioAssetUrl);
   const tone = cover ? '#f4f3f2' : 'var(--em-ink)';
   const flat = flatPages(menu);
   const at = flat[Math.min(Math.max(opts.pageIndex, 0), Math.max(flat.length - 1, 0))];
   return {
-    'start.cover': (n) => (cover ? <StartCoverBlock node={n} coverUrl={cover} /> : <Placeholder w={n.w} h={n.h} text="氛围大图（在后台「电子菜单 → 设置」里传；没传时平板上这里是底色）" />),
+    'start.cover': (n) =>
+      cover ? (
+        <StartCoverBlock node={coverNodeFor(n, own)} coverUrl={cover} />
+      ) : (
+        <Placeholder w={n.w} h={n.h} text="氛围大图（选中这一块，在右边给画布上这份菜单换一张；不换用后台「电子菜单 → 设置」里的那张，没传时平板上这里是底色）" />
+      ),
     'brand.logo': (n) => <LogoBlock node={n} tone={tone} />,
     'brand.logoRow': (n) => <LogoRowBlock node={n} tone={tone} />,
     // 编辑器里一直显示，好摆位置（平板上只在有一单结果待确认时出现）

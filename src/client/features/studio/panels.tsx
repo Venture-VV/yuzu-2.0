@@ -28,6 +28,7 @@ import {
 import {
   componentUses,
   defaultStudioDoc,
+  isPageNode,
   SHADOWS,
   themeColor,
   type StudioAction,
@@ -42,7 +43,8 @@ import {
 import { Button } from '../../components/ui';
 import { cn } from '../../lib/utils';
 import { CanvasImageFocus, FocusField } from './focusField';
-import { ImagePlacement, type ImageOps } from './imagePanels';
+import { ImagePlacement, PagePlacement, type ImageOps } from './imagePanels';
+import { MenuCoverSection, type MenuCoverOps } from './menuCoverPanel';
 import { NodeAlign } from './nodeAlign';
 import {
   canAddNode,
@@ -267,7 +269,7 @@ export function LayersPanel({
           </span>
           <span className={cn('min-w-0 flex-1 truncate', n.hidden && 'text-ink-4 line-through')}>{nodeLabel(n, surface, doc)}</span>
           {required && <span className="shrink-0 rounded bg-yuzu-soft px-1 text-[12px] text-yuzu-deep">必需</span>}
-          {n.type === 'image' && n.page && (
+          {isPageNode(n) && (
             <span
               className={cn('shrink-0 rounded px-1 text-[12px]', n.page === pages?.page?.key ? 'bg-pine-tint text-pine' : 'bg-paper-2 text-ink-3')}
               title={`只在「${pages?.pageLabel(n.page) ?? '后台已经没有的一页'}」`}
@@ -908,6 +910,7 @@ export function PropsPanel({
   onOpenTemplates,
   components,
   image,
+  cover,
 }: {
   doc: StudioDoc;
   screen: string;
@@ -926,6 +929,8 @@ export function PropsPanel({
   components?: ComponentOps;
   /** 图片的几个操作（8.4.x 导入图片，docs/STUDIO_IMAGES.md） */
   image?: ImageOps;
+  /** 每份菜单的氛围大图（2026-12-16，docs/EMENU_STUDIO_1216.md 第 3 节）：平板菜单才有 */
+  cover?: MenuCoverOps;
 }) {
   const screenDef = surface.screens.find((s) => s.key === screen);
   const s = screenOf(doc, screen);
@@ -1139,6 +1144,14 @@ export function PropsPanel({
         </div>
       )}
 
+      {/* 文字、矩形、圆形只在菜单页的某一页（店主 2026-12-16，docs/EMENU_STUDIO_1216.md 第 2 节）；图片的在下面「图片」里 */}
+      {image && (n.type === 'text' || n.type === 'rect' || n.type === 'ellipse') && surface.key === 'emenu' && screen === 'menu' && !f.parent && !f.flow && (
+        <div className="space-y-1.5" data-testid="studio-place">
+          <PanelTitle>放在哪</PanelTitle>
+          <PagePlacement node={n} doc={doc} screen={screen} surface={surface} parent={false} ops={image} onChange={onChange} testId="studio-place" />
+        </div>
+      )}
+
       {n.type === 'text' && (
         <div className="space-y-1.5">
           <PanelTitle>文字</PanelTitle>
@@ -1348,7 +1361,8 @@ export function PropsPanel({
         </div>
       )}
 
-      {n.type === 'block' && n.block === 'start.cover' && (
+      {n.type === 'block' && n.block === 'start.cover' && cover && <MenuCoverSection node={n} doc={doc} ops={cover} onChange={onChange} set={set} />}
+      {n.type === 'block' && n.block === 'start.cover' && !cover && (
         <div className="space-y-1.5">
           <PanelTitle>氛围大图的裁切</PanelTitle>
           <CanvasImageFocus

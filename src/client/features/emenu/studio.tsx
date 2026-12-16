@@ -8,7 +8,7 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { colorValue, defaultStudioDoc, DocSchema, EMENU_SURFACE, isPageImage, pageImagesOf, themeVars, upgradeStudioDoc, type StudioBlockNode, type StudioDoc, type StudioNode } from '@shared/studio';
+import { colorValue, defaultStudioDoc, DocSchema, EMENU_SURFACE, isPageNode, pageNodesOf, themeVars, upgradeStudioDoc, type StudioBlockNode, type StudioDoc, type StudioNode } from '@shared/studio';
 import type { EmenuMenu } from '@shared/emenu';
 import { api } from '../../lib/api';
 import { blockScale, imageCrop, StudioNodes } from '../../studio-render/StudioNodes';
@@ -269,12 +269,12 @@ export function StudioPreviewBand({ preview, error }: { preview: EmenuLayout['pr
   );
 }
 
-// ───────────────────────── 嵌在某一页里的图（8.4.x 图片导入，docs/STUDIO_IMAGES.md） ─────────────────────────
+// ───────────────────────── 嵌在某一页里的图与字（8.4.x 图片导入，docs/STUDIO_IMAGES.md；文字、矩形、圆形 2026-12-16，docs/EMENU_STUDIO_1216.md 第 2 节） ─────────────────────────
 
-/** 菜单页这一屏的装饰层里不画嵌在某一页里的图：它们画在那一页里面（PageWithImages） */
-export const skipPageImages = (n: StudioNode) => isPageImage(n);
+/** 菜单页这一屏的装饰层里不画嵌在某一页里的图与字：它们画在那一页里面（PageWithImages） */
+export const skipPageNodes = (n: StudioNode) => isPageNode(n);
 
-/** 这一页上的一层图（只在设计稿那一块里，翻页时两边不露出相邻的页）；不接点按，点下去落到菜上 */
+/** 这一页上的一层图与字（只在设计稿那一块里，翻页时两边不露出相邻的页）；不接点按，点下去落到菜上 */
 function PageImageLayer({ nodes, lang, editor }: { nodes: readonly StudioNode[]; lang: 'zh' | 'en'; editor?: boolean }) {
   if (nodes.length === 0) return null;
   return (
@@ -285,7 +285,7 @@ function PageImageLayer({ nodes, lang, editor }: { nodes: readonly StudioNode[];
 }
 
 /**
- * 一页菜单连同嵌在这一页里的图：图层里排在「菜单页」前面的垫在菜下面，后面的盖在菜上面（顶栏、翻页圆点、每页都有的装饰
+ * 一页菜单连同嵌在这一页里的图与字：图层里排在「菜单页」前面的垫在菜下面，后面的盖在菜上面（顶栏、翻页圆点、每页都有的装饰
  * 照旧在这一页外面、更上面）。没有嵌图的页只多一层不画东西的框。平板、工作台的画布、版式画布都用这一个
  */
 export function PageWithImages({
@@ -301,7 +301,7 @@ export function PageWithImages({
   editor?: boolean;
   children: ReactNode;
 }) {
-  const { under, over } = pageImagesOf(screenNodes, pageKey);
+  const { under, over } = pageNodesOf(screenNodes, pageKey);
   if (under.length === 0 && over.length === 0) return <>{children}</>;
   return (
     <div style={{ position: 'relative', width: STAGE_W, height: STAGE_H }} data-page-images={pageKey ?? undefined}>

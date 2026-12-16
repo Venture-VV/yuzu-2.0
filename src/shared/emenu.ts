@@ -448,6 +448,11 @@ export interface EmenuMenu {
   meal?: 'breakfast' | 'lunch' | 'dinner' | 'supper' | null;
   /** UI 工作台（8.1.1）：这家店现在用哪一版版面（没发布过为空，用内置的默认版面）；inherited = 用的是本店的 */
   studio?: { id: number; version: number; inherited: boolean } | null;
+  /**
+   * 这一份是哪份菜单（店主 2026-12-16 每份菜单的氛围大图，docs/EMENU_STUDIO_1216.md 第 3 节）：欢迎页按它取版面里这份菜单的氛围大图，
+   * 没单独设的用 rules.coverUrl。一份菜单都没有时为 null；旧服务端不带（当 null）
+   */
+  menuId?: number | null;
 }
 
 /**

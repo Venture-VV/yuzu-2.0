@@ -29,7 +29,7 @@ import {
   EMENU_HEADER_MID,
   findPartDef,
   headerSlotRatio,
-  isPageImage,
+  isPageNode,
   scalableSize,
   slotRatio,
   slotScalable,
@@ -601,7 +601,7 @@ export function TemplateCanvas({
   const dragging = !!drag.current?.moved;
   const background = colorValue(menuScreen.background, surface.cssVar);
   const framed = !!bleed && (bleed.x > 0 || bleed.y > 0);
-  const ctx = { surface, lang, assetUrl: (id: string) => `/api/studio/assets/${id}`, blocks: pageBlocks, editor: true, components: doc.components, skip: isPageImage };
+  const ctx = { surface, lang, assetUrl: (id: string) => `/api/studio/assets/${id}`, blocks: pageBlocks, editor: true, components: doc.components, skip: isPageNode };
 
   return (
     <div

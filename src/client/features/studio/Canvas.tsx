@@ -6,7 +6,7 @@
 // （按 x / y 算不准），不能拖着挪（按先后排：方向键、图层里的上下），改大小可以（改了的那一边变成「固定」）。
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
-import { colorValue, devicePx, isFlow, isPageImage, type EmenuDevice, type StudioBlockNode, type StudioDoc, type StudioNode, type StudioSurfaceDef } from '@shared/studio';
+import { colorValue, devicePx, isFlow, isPageNode, type EmenuDevice, type StudioBlockNode, type StudioDoc, type StudioNode, type StudioSurfaceDef } from '@shared/studio';
 import { EmbeddedStage } from '../emenu/stage';
 import { LangProvider, type Lang } from '../emenu/i18n';
 import { StudioNodes, StudioPhoneScreen } from '../../studio-render/StudioNodes';
@@ -154,7 +154,7 @@ export function StudioCanvas({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selKey, measured]);
   // 嵌在别的页里的图（8.4.x 图片导入）：这一页上没有它
-  const offPage = useMemo(() => new Set(s.nodes.filter((n) => isPageImage(n) && n.page !== pageKey).map((n) => n.id)), [s.nodes, pageKey]);
+  const offPage = useMemo(() => new Set(s.nodes.filter((n) => isPageNode(n) && n.page !== pageKey).map((n) => n.id)), [s.nodes, pageKey]);
   /** 一块在画布上的位置：自由摆放的按 x / y 算（与 8.1.1 一样，旋转的也按没转的框），自动排列里的用量出来的 */
   const boxOf = (id: string, d: StudioDoc = doc): Box | null => (offPage.has(id) ? null : (absBox(d, screen, id) ?? measured.boxes.get(id) ?? null));
 
@@ -338,7 +338,7 @@ export function StudioCanvas({
   const singleBox = single ? boxOf(single.node.id) : null;
   const background = colorValue(s.background, surface.cssVar);
   // 嵌在某一页里的图画在「菜单页」那一块里面（emenuBlocks），这一层不画
-  const ctx = { surface, lang, assetUrl: (id: string) => `/api/studio/assets/${id}`, blocks, editor: true, components: doc.components, skip: isPageImage };
+  const ctx = { surface, lang, assetUrl: (id: string) => `/api/studio/assets/${id}`, blocks, editor: true, components: doc.components, skip: isPageNode };
 
   return (
     <div

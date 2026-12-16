@@ -4,6 +4,7 @@
 import {
   componentUses,
   isFlow,
+  isPageNode,
   STUDIO_LIMITS,
   walkNodes,
   type StudioBlockDef,
@@ -201,7 +202,7 @@ export function duplicateNodes(doc: StudioDoc, screen: string, ids: readonly str
 
 /**
  * 贴上复制下来的节点（Ctrl / ⌘ + V；2026-12-15《工作台优化需求》第 1 条，docs/EMENU_STUDIO_1215.md 第 2 节）：
- * 换编号（框里的连同里面的都换，不与原来的撞），往右下挪 offset；嵌在某一页的图片贴到菜单页时嵌到 pageKey 这一页，
+ * 换编号（框里的连同里面的都换，不与原来的撞），往右下挪 offset；嵌在某一页的图片（与文字、矩形、圆形）贴到菜单页时嵌到 pageKey 这一页，
  * 贴到别的屏不嵌（只有菜单页能嵌）。一屏放不下了就不再贴
  */
 export function pasteNodes(doc: StudioDoc, screen: string, nodes: readonly StudioNode[], opts: { offset: number; pageKey: string | null }): { doc: StudioDoc; ids: string[] } {
@@ -210,9 +211,10 @@ export function pasteNodes(doc: StudioDoc, screen: string, nodes: readonly Studi
   for (const n of nodes) {
     if (countNodes(screenOf(next, screen).nodes) + (n.type === 'frame' ? 1 + countNodes(n.children) : 1) > STUDIO_LIMITS.nodesPerScreen) break;
     const copy = { ...reId(clone(n)), x: n.x + opts.offset, y: n.y + opts.offset, locked: false } as StudioNode;
-    if (copy.type === 'image' && copy.page) {
+    // 嵌在某一页的图与字（2026-12-16 起文字、矩形、圆形也能嵌）：贴到菜单页嵌到画布上这一页，贴到别的屏不嵌
+    if (isPageNode(copy)) {
       if (screen === 'menu' && opts.pageKey) copy.page = opts.pageKey;
-      else delete copy.page;
+      else delete (copy as { page?: string }).page;
     }
     next = insertNode(next, screen, copy);
     ids.push(copy.id);

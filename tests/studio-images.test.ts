@@ -8,14 +8,14 @@ import {
   defaultStudioDoc,
   DocSchema,
   insertIndexFor,
-  isPageImage,
+  isPageNode,
   isUnderDishes,
   MENU_PAGES_BLOCK,
-  pageImagesOf,
+  pageNodesOf,
   PageKeySchema,
   placeAroundPages,
-  stalePageImages,
-  unpinImage,
+  stalePageNodes,
+  unpinNode,
   validateStudioDoc,
   type StudioDoc,
   type StudioEmenuCatalog,
@@ -65,13 +65,13 @@ describe('嵌在菜单页某一页里的图', () => {
 
   test('插图位置与后台页面变更', async ({ step }) => {
     await step('按「菜单页」那一块分上下：前面的垫在菜下面、后面的盖在上面；别的页的、藏起来的不算', () => {
-      const at = pageImagesOf(nodes, '7-0');
+      const at = pageNodesOf(nodes, '7-0');
       expect(ids(at.under)).toEqual(['under-1']);
       expect(ids(at.over)).toEqual(['over-1']);
-      expect(ids(pageImagesOf(nodes, '8-2').over)).toEqual(['other']);
-      expect(pageImagesOf(nodes, null)).toEqual({ under: [], over: [] });
-      expect(isPageImage(nodes[1]!)).toBe(false);
-      expect(isPageImage(nodes[0]!)).toBe(true);
+      expect(ids(pageNodesOf(nodes, '8-2').over)).toEqual(['other']);
+      expect(pageNodesOf(nodes, null)).toEqual({ under: [], over: [] });
+      expect(isPageNode(nodes[1]!)).toBe(false);
+      expect(isPageNode(nodes[0]!)).toBe(true);
     });
     await step('在菜上面还是下面：挪到紧挨着「菜单页」的那一边，别的不动；没有「菜单页」那一块的原样不动', () => {
       expect(isUnderDishes(nodes, 'under-1')).toBe(true);
@@ -92,11 +92,11 @@ describe('嵌在菜单页某一页里的图', () => {
       expect(insertIndexFor([header()], true)).toBeUndefined();
     });
     await step('后台已经没有的页上的图：列出来，可以改成每一页都有或者删掉', () => {
-      expect(ids(stalePageImages(nodes, new Set(['7-0'])))).toEqual(['other']);
+      expect(ids(stalePageNodes(nodes, new Set(['7-0'])))).toEqual(['other']);
       const pinned = img('p', '7-0');
-      const free = unpinImage(pinned);
+      const free = unpinNode(pinned);
       expect('page' in free).toBe(false);
-      expect(unpinImage(img('q'))).toEqual(img('q'));
+      expect(unpinNode(img('q'))).toEqual(img('q'));
 
       const doc = withMenu(nodes);
       const catalog: StudioEmenuCatalog = {
