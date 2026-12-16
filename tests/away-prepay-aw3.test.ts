@@ -62,8 +62,8 @@ const scan = async (amountCents: number, visitIds: number[], provider: 'wechat' 
 const txOf = async (id: number) =>
   (await api(ctx.app, ctx.clerk, 'GET', `/api/pay/terminal/${id}`)).body as { consumed: { kind: string; id: number; docNo: string } | null; providerTradeNo: string | null };
 const deposits = (visitId: number) =>
-  ctx.sql<{ id: number; amount: number; method: string; kind: string; ref: string; payTxId: number | null; status: string }[]>`
-    SELECT id::int AS id, amount::int AS amount, method, kind, ref, pay_tx_id::int AS pay_tx_id, status FROM tag_deposits WHERE visit_id = ${visitId} ORDER BY id`;
+  ctx.sql<{ id: number; depositNo: string; amount: number; method: string; kind: string; ref: string; payTxId: number | null; status: string }[]>`
+    SELECT id::int AS id, deposit_no, amount::int AS amount, method, kind, ref, pay_tx_id::int AS pay_tx_id, status FROM tag_deposits WHERE visit_id = ${visitId} ORDER BY id`;
 const locks = (visitId: number) =>
   ctx.sql<{ releasedAt: Date | null; releaseKind: string | null; reason: string; tagDepositId: number | null }[]>`
     SELECT released_at, release_kind, reason, tag_deposit_id::int AS tag_deposit_id FROM visit_tag_locks WHERE visit_id = ${visitId} ORDER BY id`;
@@ -161,12 +161,18 @@ test('AW3 外出收预付走收款区', async ({ step }) => {
     expect((await away([{ visitId: v.id, amount: d }], [{ method: 'bank_card', amount: d, ref: 'POS 0012' }])).status).toBe(200);
     const p = (await api<CheckoutPreview>(ctx.app, ctx.clerk, 'GET', `/api/frontdesk/checkout-preview?ids=${v.id}`)).body;
     const total = p.totalAmount - (p.lineDiscountAmount ?? 0);
+    // 照收银台收款区：押着的预付带押金编号先抵（不抵的整笔退，银行卡要登记原路退的参考号，DL3）
+    const [dep] = await deposits(v.id);
+    const offset = Math.min(dep!.amount, total);
     const r = await api(ctx.app, ctx.clerk, 'POST', '/api/frontdesk/checkouts', {
       clientKey: randomUUID(),
       visitIds: [v.id],
       expectedTotal: p.totalAmount,
       expectedLineDiscount: p.lineDiscountAmount,
-      payments: [{ method: 'bank_card', amount: total, ref: 'POS 0012' }],
+      payments: [
+        { method: 'bank_card', amount: offset, ref: `押金 ${dep!.depositNo} 抵扣`, depositNo: dep!.depositNo },
+        ...(total > offset ? [{ method: 'bank_card', amount: total - offset, ref: 'POS 0012' }] : []),
+      ],
     });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     expect((await deposits(v.id))[0]!.status).toBe('refunded');

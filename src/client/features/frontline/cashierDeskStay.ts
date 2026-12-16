@@ -7,8 +7,9 @@
  */
 import { useQueries } from '@tanstack/react-query';
 import { formatYuan } from '@shared/money';
-import { checkoutReceivedOf, type CheckoutDetail } from '@shared/checkout';
-import type { PrepayQuote, TagDeposit } from '@shared/tag-deposit';
+import { checkoutReceivedOf, isPosRef, type CheckoutDetail } from '@shared/checkout';
+import { normalizeTagCode } from '@shared/frontdesk';
+import { DEPOSIT_REFUND_REF_REQUIRED, refundsByOrigin, TAG_DEPOSIT_METHOD_LABELS, type PrepayQuote, type TagDeposit, type TagDepositMethod } from '@shared/tag-deposit';
 import { api } from '../../lib/api';
 import type { useToast } from '../../components/Toast';
 import type { Ask } from './cashierDeskModel';
@@ -119,35 +120,69 @@ export function payScopeLabel(o: { mates: number; leaveCodes: readonly string[];
   return o.leaveCodes.length < o.mates ? `本次结账 · ${leave}` : '团队应收';
 }
 
-/** 结账核对里押着的、别人付的现金类预付（不是扫码的）：多出来的当面退，要写一句退给谁（CX13）。offsets = 收款里各押金抵了多少 */
-export function cashReturnsOf(deposits: readonly TagDeposit[] | undefined, offsets: ReadonlyMap<string, number>): { depositNo: string; payerNote: string; surplus: number }[] {
+/** 结账核对里押着的、别人付的现金预付：多出来的当面退，要写一句退给谁（CX13）。offsets = 收款里各押金抵了多少 */
+function cashReturnsOf(deposits: readonly TagDeposit[] | undefined, offsets: ReadonlyMap<string, number>): { depositNo: string; payerNote: string; surplus: number }[] {
   return (deposits ?? []).flatMap((d) => {
-    if (d.status !== 'held' || d.method === 'wallet' || d.byScan || !d.payerNote) return [];
+    if (d.status !== 'held' || d.method !== 'cash' || !d.payerNote) return [];
     const surplus = d.amount - (offsets.get(d.depositNo) ?? 0);
     return surplus > 0 ? [{ depositNo: d.depositNo, payerNote: d.payerNote, surplus }] : [];
   });
 }
 
+/** DL3（店主 2026-12-16）：结账核对里押着的、手工登记的微信、支付宝、银行卡收的，多出来的在 POS 机或商户后台原路退回（与服务端同一条 refundsByOrigin） */
+export function originReturnsOf(deposits: readonly TagDeposit[] | undefined, offsets: ReadonlyMap<string, number>): { depositNo: string; method: TagDepositMethod; surplus: number }[] {
+  return (deposits ?? []).flatMap((d) => {
+    if (d.status !== 'held' || !refundsByOrigin(d)) return [];
+    const surplus = d.amount - (offsets.get(d.depositNo) ?? 0);
+    return surplus > 0 ? [{ depositNo: d.depositNo, method: d.method, surplus }] : [];
+  });
+}
+
+type AskFor = (a: Omit<Ask, 'resolve'>) => Promise<string | null>;
+
 /**
- * CX13：别人付的现金类预付多出来要当面退，结账前问一句退给了谁（从 CashierDeskPage 的结账搬出来）。
- * 没有多出来的返回 undefined；问了没写（或少于 2 个字）提示一句、返回 null（这次先不结）
+ * DL3：原路退回的退款参考号——问一句，按收款参考号的格式核对（4–32 位字母或数字，全角、小写、空格收拾好）。
+ * 关掉了返回 null；填得不对提示一句、返回 null（这次先不退）
  */
-export async function askDepositReturn(
+export async function askRefundRef(askFor: AskFor, toast: ReturnType<typeof useToast>, what: string): Promise<string | null> {
+  const t = await askFor({ title: '原路退回', prompt: `${what}：在 POS 机或商户后台原路退回，填退款小票上的参考号或退款单号`, placeholder: '4–32 位字母或数字' });
+  if (t === null) return null;
+  const ref = normalizeTagCode(t);
+  if (isPosRef(ref)) return ref;
+  toast({ tone: 'info', title: '退款参考号不对，先不退', body: DEPOSIT_REFUND_REF_REQUIRED });
+  return null;
+}
+
+/**
+ * 结账前问清多出的押金 / 预付怎么退（从 CashierDeskPage 的结账搬出来）：
+ *   · DL3：手工登记的微信、支付宝、银行卡收的，原路退回，一笔一个退款参考号；
+ *   · CX13：别人付的现金多出来当面退，写一句退给了谁。
+ * 返回要并进结账请求的几项（没有多出的为空对象）；问了没填或填得不对返回 null（这次先不结）
+ */
+export async function askDepositReturns(
   deposits: readonly TagDeposit[] | undefined,
   offsets: ReadonlyMap<string, number>,
-  askFor: (a: Omit<Ask, 'resolve'>) => Promise<string | null>,
+  askFor: AskFor,
   toast: ReturnType<typeof useToast>,
-): Promise<string | undefined | null> {
+): Promise<{ depositRefundRefs?: { depositNo: string; ref: string }[]; depositReturnNote?: string } | null> {
+  const refs: { depositNo: string; ref: string }[] = [];
+  for (const r of originReturnsOf(deposits, offsets)) {
+    const ref = await askRefundRef(askFor, toast, `预付 ${r.depositNo}（${TAG_DEPOSIT_METHOD_LABELS[r.method]}）多 ${formatYuan(r.surplus)}`);
+    if (ref === null) return null;
+    refs.push({ depositNo: r.depositNo, ref });
+  }
   const returns = cashReturnsOf(deposits, offsets);
-  if (!returns.length) return undefined;
+  if (!returns.length) return refs.length ? { depositRefundRefs: refs } : {};
   const t = await askFor({
     title: '多出的预付退给谁',
     prompt: `${returns.map((r) => `${r.depositNo}（${r.payerNote}）多 ${formatYuan(r.surplus)}`).join('；')}：当面退现金，写一句退给了谁`,
     placeholder: '例如：退给 A8075 本人',
   });
-  if (t && t.trim().length >= 2) return t.trim().slice(0, 64);
-  toast({ tone: 'info', title: '没写退给谁，先不结', body: '多出的预付是别人付的，要写一句退给了谁（至少 2 个字）' });
-  return null;
+  if (!t || t.trim().length < 2) {
+    toast({ tone: 'info', title: '没写退给谁，先不结', body: '多出的预付是别人付的，要写一句退给了谁（至少 2 个字）' });
+    return null;
+  }
+  return { ...(refs.length ? { depositRefundRefs: refs } : {}), depositReturnNote: t.trim().slice(0, 64) };
 }
 
 /**

@@ -21,6 +21,7 @@
 // 反结账 checkout-void.ts、查询 checkout-read.ts；这里只留结账本身。
 
 import { processRefunds } from '../pay-terminal';
+import { normalizeTagCode } from '@shared/frontdesk';
 import { isFreeTicket, type CheckoutDetail } from '@shared/checkout';
 import { leisureExtraLineName, mealExtraName, passCharged } from '@shared/ticket-pick';
 import { dealLineName, dealMinLineName } from '@shared/group-deal';
@@ -89,7 +90,15 @@ export { voidCheckout, type VoidCheckoutHooks } from './checkout-void';
 // ───────────────────────── 结账 ─────────────────────────
 
 /** CX13：别人付的预付多出来、当面退现金时写的「退给谁」记在结账单备注后面（备注最多 200 字） */
-const checkoutNote = (note: string, returnNote: string | undefined) => (returnNote ? `${note}${note ? '；' : ''}多出的预付退给：${returnNote}`.slice(0, 200) : note);
+/** 结账单备注：CX13 别人付的现金预付多出来退给谁；DL3 手工登记的微信、支付宝、银行卡多出的原路退回、各笔的退款参考号（押金上另记 refund_ref） */
+function checkoutNote(note: string, returnNote: string | undefined, refs: readonly { depositNo: string; ref: string }[] | undefined): string {
+  const parts = [
+    note,
+    returnNote ? `多出的预付退给：${returnNote}` : '',
+    refs?.length ? `多出的预付原路退回（退款参考号）：${refs.map((r) => `${r.depositNo} ${normalizeTagCode(r.ref)}`).join('、')}` : '',
+  ];
+  return parts.filter(Boolean).join('；').slice(0, 200);
+}
 
 /**
  * 团里有人先离场的团只能整团一起结账：这次结账里有这样的团，团里在店的手牌都要勾上（调用方已锁同行组与这几位的来访）。
@@ -476,7 +485,7 @@ export async function checkout(deps: Deps, raw: CheckoutInputData, ctx: OpContex
     const checkoutNo = await nextDocNo(tx, 'checkout', 'JZ', date);
     const [c] = await tx<{ id: number }[]>`
       INSERT INTO checkouts (checkout_no, client_key, total_amount, paid_amount, note, business_date, operator_id, created_at, shift_id)
-      VALUES (${checkoutNo}, ${key}, ${total}, ${paid}, ${checkoutNote(input.note, input.depositReturnNote)}, ${date}, ${ctx.actor.id}, ${at}, ${shiftId})
+      VALUES (${checkoutNo}, ${key}, ${total}, ${paid}, ${checkoutNote(input.note, input.depositReturnNote, input.depositRefundRefs)}, ${date}, ${ctx.actor.id}, ${at}, ${shiftId})
       RETURNING id`;
     const checkoutId = c!.id;
     if (adjustment) await markAdjustmentApplied(tx, adjustment.adjustmentId, checkoutId);
@@ -578,6 +587,7 @@ export async function checkout(deps: Deps, raw: CheckoutInputData, ctx: OpContex
       ctx,
       offsets: payments.flatMap((p) => (isDepositOffset(p) ? [{ depositNo: p.depositNo, method: p.method, amount: p.amount }] : [])),
       returnNote: input.depositReturnNote,
+      refundRefs: input.depositRefundRefs,
     });
     const deposits = settled.deposits;
     overScanRefunds.push(...settled.payRefunds);

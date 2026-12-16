@@ -10,7 +10,17 @@ import { AUTH_CODE_PATTERN, type PayProvider, type PayTxView } from '@shared/int
 import { CHECKOUT_METHOD_LABELS, ticketChangeNeedsGrant, ticketPriceText, type CheckoutDetail, type CheckoutMethod, type CheckoutPreview } from '@shared/checkout';
 import { AWAY_BATCH_MAX, awayUntilText } from '@shared/away-lock';
 import { splitDeduction } from '@shared/deduction';
-import { MAX_TAG_DEPOSIT, PREPAY_REASON, TAG_DEPOSIT_METHOD_LABELS, TAG_DEPOSIT_METHODS, TAG_DEPOSIT_REASONS, type PrepayQuote, type TagDeposit, type TagDepositMethod } from '@shared/tag-deposit';
+import {
+  MAX_TAG_DEPOSIT,
+  PREPAY_REASON,
+  refundsByOrigin,
+  TAG_DEPOSIT_METHOD_LABELS,
+  TAG_DEPOSIT_METHODS,
+  TAG_DEPOSIT_REASONS,
+  type PrepayQuote,
+  type TagDeposit,
+  type TagDepositMethod,
+} from '@shared/tag-deposit';
 import type { CheckoutCouponOption } from '@shared/coupons';
 import type { TeamLeavePlan } from '@shared/group-reception';
 import { centsToInput, formatYuan, parseYuan } from '@shared/money';
@@ -42,6 +52,7 @@ import { discountAmountOf } from '@shared/bill-adjust';
 import type { ReduceDraft } from './cashierDeskAdjust';
 import { moveBlock } from '../frontdesk/MoveLinesDialog';
 import { askPrepay, openPrepayReceipt } from './cashierDeskPrepay';
+import { askRefundRef } from './cashierDeskStay';
 import { askAwayPlan, awayMinutesLabel, awayPendingOf, awayTargetsOf, awayWalletOk, offerAwaySlip, type AwayPlan } from './cashierDeskAway';
 import { useFrontlineAltKeys } from './frontlineAltKeys';
 import { pinInto } from './deskMember';
@@ -550,16 +561,21 @@ export function cashierDeskCommands({
   };
   const refundDeposit = async (x: VisitDetail, d: TagDeposit) => {
     if (depositStop()) return;
+    // DL3（店主 2026-12-16）：手工登记的微信、支付宝、银行卡收的，先在 POS 机或商户后台原路退回，再登记退款参考号
+    const label = TAG_DEPOSIT_METHOD_LABELS[d.method];
+    const refundRef = refundsByOrigin(d) ? await askRefundRef(askFor, toast, `${d.depositNo}（${label}）退 ${formatYuan(d.amount)}`) : '';
+    if (refundRef === null) return;
     const done = await refundOp.submit((key) => ({
       url: `/api/frontdesk/deposits/${d.id}/refund`,
-      body: { clientKey: key },
+      body: { clientKey: key, ...(refundRef ? { refundRef } : {}) },
       tagCodes: [x.tag.code],
-      summary: `退${d.kind && d.kind !== 'deposit' ? '预付' : '押金'} ${d.depositNo} ${formatYuan(d.amount)}（${TAG_DEPOSIT_METHOD_LABELS[d.method]}）`,
+      summary: `退${d.kind && d.kind !== 'deposit' ? '预付' : '押金'} ${d.depositNo} ${formatYuan(d.amount)}（${label}${refundRef ? ` · 原路退回，参考号 ${refundRef}` : ''}）`,
       amount: d.amount,
     }));
     if (done) {
       refreshTeam([x.id]);
-      toast({ tone: 'success', title: d.method === 'wallet' ? `押金 ${formatYuan(d.amount)} 已退回会员储值` : `押金 ${formatYuan(d.amount)} 已退（${TAG_DEPOSIT_METHOD_LABELS[d.method]}）` });
+      const how = d.method === 'wallet' ? '已退回会员储值' : refundRef ? `已原路退回（${label}，参考号 ${refundRef}）` : `已退（${label}）`;
+      toast({ tone: 'success', title: `押金 ${formatYuan(d.amount)} ${how}` });
     }
   };
   /** 备注：记到这位客人或同组（接口同发卡台客人卡上的备注） */

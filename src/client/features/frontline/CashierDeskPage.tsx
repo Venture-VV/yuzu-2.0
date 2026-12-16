@@ -47,7 +47,7 @@ import { CMDS, countCardOf, LOCKED_CMDS, giftMemberOf, itemDirect, lookupInfoOf,
 import { CashierDeskReceipt, CashierDeskTeam, useRiskOf } from './CashierDeskSide';
 import { chooseAll, choiceOf, payRoute, remainingAfter, ticksOf, useAnchoredTeam, useMateChoices, useMateTicks, useNextGate, useScannedTags, type MateChoice } from './cashierDeskTeam';
 import { cardDueOrNull } from './cashierDeskGoLabel';
-import { askDepositReturn, checkoutInvoice, doneSplitOf, stayQuoteKey, useStays, type DoneSplit } from './cashierDeskStay';
+import { askDepositReturns, checkoutInvoice, doneSplitOf, stayQuoteKey, useStays, type DoneSplit } from './cashierDeskStay';
 import { notifyOverPaid, payByNote, rechargeNeedOf, serviceFeeView, stagedCharges, walletLeftOf, walletPick } from './cashierDeskPay';
 import { CashierDeskWalletDialogs, TopUpButton, useStalePayRefresh, type NewCard } from './cashierDeskWallet';
 import { useBillLock } from './cashierDeskBillLock';
@@ -367,10 +367,10 @@ export function CashierDeskPage() {
     const tagCodes = p.visits.map((x) => x.tagCode);
     const payments = pay.payments();
     const changeNow = change;
-    // CX13：别人付的现金类预付多出来要当面退，写一句退给了谁
+    // 多出的预付怎么退：手工登记的微信、支付宝、银行卡原路退回填参考号（DL3）；别人付的现金当面退，写一句退给了谁（CX13）
     const offsetBy = new Map<string, number>(payments.flatMap((x) => ('depositNo' in x && typeof x.depositNo === 'string' ? [[x.depositNo, x.amount] as [string, number]] : [])));
-    const depositReturnNote = await askDepositReturn(p.deposits, offsetBy, askFor, toast);
-    if (depositReturnNote === null) return;
+    const depositReturns = await askDepositReturns(p.deposits, offsetBy, askFor, toast);
+    if (depositReturns === null) return;
     const stayBody = stays.body;
     const stayLines = stays.lines.flatMap((l) => (l.amount && l.amount > 0 ? [{ tagCode: l.tagCode, amount: l.amount }] : []));
     const depositsAtPay = p.deposits;
@@ -391,7 +391,7 @@ export function CashierDeskPage() {
         note: payByNote(payByMap, codeOf, visitIds),
         ...(waitingNos.length ? { confirmUnstarted: waitingNos } : {}),
         ...(stayBody.length ? { stays: stayBody } : {}),
-        ...(depositReturnNote ? { depositReturnNote } : {}),
+        ...depositReturns,
         ...backfillBody(backfill),
       },
       tagCodes,

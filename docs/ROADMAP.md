@@ -575,6 +575,7 @@
 - **代付离场：被代付的不付钱先走（店主 2026-12-16，主线会话，`docs/CASHIER_REVAMP.md` 第 20 节，`docs/PENDING_DECISIONS.md` DL1–DL7；用 8.2.13 那一段剩下的号，#384 最后一条写着 `703`–`709` 空着）**：
   - `703`（`703_pay_by_leave_op.sql`）：操作编号 `idempotency_keys` 与「确认作废」`op_fences` 的业务类型约束读出当时的表达式再 OR 上 `visit_pay_by_leave`，先 `NOT VALID`（照 `857`）；不加表、不改数据。离场写的是团员离场已有的列（`team_left_at` 等），来访保护函数（`851`）不用改。回滚 `docs/rollback/703_pay_by_leave_op.down.sql`（关掉只追加的保护、删掉这一类的记录、去掉这一类）。
   - `704`（`704_pay_by_leave_op_validate.sql`，`yuzu:no-transaction`）：`VALIDATE CONSTRAINT` 两条约束。回滚 `docs/rollback/704_pay_by_leave_op_validate.down.sql`。
+  - `705`（`705_tag_deposit_refund_ref.sql`，DL3：店主 2026-12-16「银行卡也要原路退」「微信支付宝也一样」，`docs/CASHIER_REVAMP.md` 第 10.3 节）：`tag_deposits` 加 `refund_ref`（手工登记的微信、支付宝、银行卡原路退时登记的退款参考号，默认空串），只在押着改成已退时写，保护函数（`935`）不用换；不改已有数据。回滚 `docs/rollback/705_tag_deposit_refund_ref.down.sql`。
 
 ## 8. 店主决策（2026-10-29 已签认）
 

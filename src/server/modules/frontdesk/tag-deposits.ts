@@ -15,7 +15,9 @@ import { z } from 'zod';
 import { formatYuan } from '@shared/money';
 import { can } from '@shared/permissions';
 import { GRANT_APPROVER_PERMISSION } from '@shared/grants';
-import { MAX_TAG_DEPOSIT, TAG_DEPOSIT_METHOD_LABELS, TAG_DEPOSIT_METHODS, type TagDeposit, type TagDepositRefundKind } from '@shared/tag-deposit';
+import { isPosRef } from '@shared/checkout';
+import { normalizeTagCode } from '@shared/frontdesk';
+import { DEPOSIT_REFUND_REF_REQUIRED, MAX_TAG_DEPOSIT, refundsByOrigin, TAG_DEPOSIT_METHOD_LABELS, TAG_DEPOSIT_METHODS, type TagDeposit, type TagDepositRefundKind } from '@shared/tag-deposit';
 import { consumePrepayRefundGrant } from '../../auth/grants';
 import type { Tx } from '../../db';
 import { writeAudit } from '../../lib/audit';
@@ -141,7 +143,21 @@ export const RefundDepositInput = z.object({
   clientKey: z.uuid('缺少有效的操作编号，请刷新页面后重试'),
   /** 收银台改版 CX09：手牌还在店时退预付要值班经理当场授权（经理退自己收的除外）；固定押金不用。不带时不进入请求摘要 */
   grantId: z.uuid('授权编号不对，请重新授权').optional(),
+  /** DL3（店主 2026-12-16）：手工登记的微信、支付宝、银行卡收的，在 POS 机或商户后台原路退回以后登记的退款参考号。不带时不进入请求摘要 */
+  refundRef: z.string().trim().max(64, '退款参考号最多 64 字').optional(),
 });
+
+/** DL3：要原路退的那一笔核对退款参考号（4–32 位字母或数字），返回收拾好的参考号；不用原路退的返回空串 */
+function originRefOf(d: Pick<DepositRow, 'depositNo' | 'method' | 'payTxId'>, amount: number, ref: string | undefined): string {
+  if (!refundsByOrigin(d)) return '';
+  const r = normalizeTagCode(ref ?? '');
+  if (isPosRef(r)) return r;
+  throw unprocessable('DEPOSIT_REFUND_REF', `${d.depositNo}（${TAG_DEPOSIT_METHOD_LABELS[d.method]}）退 ${formatYuan(amount)}：${DEPOSIT_REFUND_REF_REQUIRED}`, {
+    depositNo: d.depositNo,
+    method: d.method,
+    amount,
+  });
+}
 
 interface DepositRow {
   id: number;
@@ -272,10 +288,10 @@ export async function insertDeposit(
 
 /** 一键退押金 */
 export async function refundDeposit(deps: Deps, depositId: number, raw: unknown, ctx: OpContext) {
-  const { clientKey: key, grantId } = parse(RefundDepositInput, raw);
+  const { clientKey: key, grantId, refundRef } = parse(RefundDepositInput, raw);
   const [peek] = await deps.sql<{ visitId: number }[]>`SELECT visit_id FROM tag_deposits WHERE id = ${depositId} AND store_id = ${currentStoreId()}`;
   if (!peek) throw notFound('押金记录不存在');
-  const requestHash = hashRequest({ depositId, ...(grantId ? { grantId } : {}) });
+  const requestHash = hashRequest({ depositId, ...(grantId ? { grantId } : {}), ...(refundRef ? { refundRef } : {}) });
   const seenShift = await openShiftOf(deps.sql, ctx.actor.id);
   const payRefunds: number[] = [];
   await runIdempotent(deps, { key, opType: 'tag_deposit_refund', requestHash }, async (tx) => {
@@ -302,6 +318,8 @@ export async function refundDeposit(deps: Deps, depositId: number, raw: unknown,
     // 锁牌外出的预售（8.2.7）：牌还锁着不能单独退
     await assertDepositNotLocking(tx, d!.id, d!.depositNo);
     const date = await businessDate(tx, deps, at);
+    // DL3：手工登记的微信、支付宝、银行卡整笔原路退回，登记退款参考号（扫码的提交以后自动原路退）
+    const ref = originRefOf(d!, Number(d!.amount), refundRef);
     // 收银台改版 CX09（店主 2026-12-07）：手牌还在店时退预付要值班经理当场授权，值班经理以上退自己收的除外；固定押金照旧一键退
     let approval: { approverId: number; approverName: string } | null = null;
     if (d!.kind !== 'deposit') {
@@ -311,7 +329,7 @@ export async function refundDeposit(deps: Deps, depositId: number, raw: unknown,
         approval = await consumePrepayRefundGrant(tx, { grantId, actor: ctx.actor, depositId: d!.id, usedRef: `tag_deposit:${d!.depositNo}` });
       }
     }
-    const pr = await refundOne(tx, deps, d!, { kind: 'manual', shiftId, checkoutId: null, date, at, ctx, visitNo: visit.visitNo, approval });
+    const pr = await refundOne(tx, deps, d!, { kind: 'manual', shiftId, checkoutId: null, date, at, ctx, visitNo: visit.visitNo, approval, refundRef: ref });
     if (pr) payRefunds.push(pr);
     await saveKey(tx, key, 'tag_deposit_refund', requestHash, d!.id, ctx.actor.id);
     return d!.id;
@@ -335,6 +353,8 @@ async function refundOne(
     ctx: OpContext;
     visitNo: string;
     approval?: { approverId: number; approverName: string } | null;
+    /** DL3：原路退回的退款参考号（结账时是多出的那部分）；不用原路退的为空串 */
+    refundRef?: string;
   },
 ): Promise<number | null> {
   let reversalId: number | null = null;
@@ -356,6 +376,7 @@ async function refundOne(
   await tx`
     UPDATE tag_deposits SET status = 'refunded', refund_kind = ${o.kind}, refund_shift_id = ${o.shiftId}, refund_business_date = ${o.date},
                             refunded_by = ${o.ctx.actor.id}, refunded_at = ${o.at}, refund_reversal_id = ${reversalId}, checkout_id = ${o.checkoutId}
+                            ${o.refundRef ? tx`, refund_ref = ${o.refundRef}` : tx``}
     WHERE id = ${d.id}`;
   await writeAudit(tx, {
     staffId: o.ctx.actor.id,
@@ -370,6 +391,7 @@ async function refundOne(
       kind: o.kind,
       ...(o.checkoutId ? { checkoutId: o.checkoutId } : {}),
       ...(payRefund ? { originalRoute: true } : {}),
+      ...(o.refundRef ? { originalRoute: true, refundRef: o.refundRef } : {}),
       ...(o.approval ? { approverId: o.approval.approverId, approverName: o.approval.approverName } : {}),
     },
     ip: o.ctx.ip,
@@ -394,8 +416,10 @@ export async function settleDepositsAtCheckout(
     ctx: OpContext;
     /** CX13：收款里的押金抵扣行（押金编号 → 方式、金额）；没带的押金按整笔没用上算 */
     offsets?: readonly { depositNo: string; method: string; amount: number }[];
-    /** CX13：别人付的预付多出来、当面退现金时写的「退给谁」 */
+    /** CX13：别人付的现金预付多出来、当面退时写的「退给谁」 */
     returnNote?: string;
+    /** DL3：手工登记的微信、支付宝、银行卡收的多出来、原路退回时各笔的退款参考号 */
+    refundRefs?: readonly { depositNo: string; ref: string }[];
   },
 ) {
   const rows = await tx<(DepositRow & { visitNo: string; payerNote: string })[]>`
@@ -410,16 +434,25 @@ export async function settleDepositsAtCheckout(
     if (d.method !== f.method) throw unprocessable('DEPOSIT_CHANGED', `押金 ${f.depositNo} 是${TAG_DEPOSIT_METHOD_LABELS[d.method]}收的，抵扣要用同样的方式`);
     if (f.amount > Number(d.amount)) throw unprocessable('DEPOSIT_CHANGED', `押金 ${f.depositNo} 只有 ${formatYuan(Number(d.amount))}，抵扣不能比它多`);
   }
+  const refs = o.refundRefs ?? [];
+  for (const r of refs) {
+    const d = rows.find((x) => x.depositNo === r.depositNo);
+    const surplus = d ? Number(d.amount) - (offsets.find((f) => f.depositNo === d.depositNo)?.amount ?? 0) : 0;
+    if (!d || !refundsByOrigin(d) || surplus <= 0) throw conflict('DEPOSIT_CHANGED', `押金 ${r.depositNo} 这次没有要原路退的，请刷新后重新核对`);
+  }
   const payRefunds: number[] = [];
-  const returned: { depositNo: string; amount: number; to: 'payer' | 'cash' }[] = [];
+  const returned: { depositNo: string; amount: number; to: 'payer' | 'cash' | 'origin'; refundRef?: string }[] = [];
   for (const d of rows) {
-    await refundOne(tx, deps, d, { kind: 'checkout', shiftId: o.shiftId, checkoutId: o.checkoutId, date: o.date, at: o.at, ctx: o.ctx, visitNo: d.visitNo });
-    if (d.method === 'wallet') continue;
-    const used = offsets.find((f) => f.depositNo === d.depositNo)?.amount ?? 0;
-    const surplus = Number(d.amount) - used;
+    const used = d.method === 'wallet' ? 0 : (offsets.find((f) => f.depositNo === d.depositNo)?.amount ?? 0);
+    const surplus = d.method === 'wallet' ? 0 : Number(d.amount) - used;
+    // DL3：手工登记的微信、支付宝、银行卡收的，多出的部分在 POS 机或商户后台原路退回，登记退款参考号
+    const refundRef = surplus > 0 ? originRefOf(d, surplus, refs.find((r) => r.depositNo === d.depositNo)?.ref) : '';
+    await refundOne(tx, deps, d, { kind: 'checkout', shiftId: o.shiftId, checkoutId: o.checkoutId, date: o.date, at: o.at, ctx: o.ctx, visitNo: d.visitNo, refundRef });
     if (surplus <= 0) continue;
-    // CX13：扫码先付的，多出的原路退回付款人；别人付的现金类多出的当面退，要写退给谁
-    if (d.payTxId) {
+    // CX13：扫码先付的，多出的原路退回付款人；DL3：手工登记的原路退回（上面登记了参考号）；别人付的现金多出的当面退，要写退给谁
+    if (refundRef) {
+      returned.push({ depositNo: d.depositNo, amount: surplus, to: 'origin', refundRef });
+    } else if (d.payTxId) {
       payRefunds.push(await refundLinkedDeposit(tx, { txId: Number(d.payTxId), amountCents: surplus, staffId: o.ctx.actor.id, depositNo: d.depositNo, why: '预付比应收多', date: o.date }));
       returned.push({ depositNo: d.depositNo, amount: surplus, to: 'payer' });
     } else if (d.payerNote && offsets.length) {
