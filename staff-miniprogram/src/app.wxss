@@ -358,6 +358,37 @@ button::after {
   border-radius: 6rpx;
 }
 
+/* ── 未登录浏览态公共卡片（微信审核合规：不强制登录） ── */
+.guest-card {
+  margin-top: 24rpx;
+}
+.guest-sub {
+  margin-top: 12rpx;
+}
+.guest-btn {
+  margin-top: 32rpx !important;
+}
+.guest-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 20rpx;
+  padding: 20rpx 24rpx;
+  background-color: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+}
+.guest-banner-text {
+  flex: 1;
+  min-width: 0;
+  margin-right: 16rpx;
+}
+.guest-banner-act {
+  flex: none;
+  color: var(--wood-text);
+  font-weight: 600;
+}
+
 /* ── 进场：淡入 200 毫秒（只动透明度与位移） ── */
 .fade-in {
   animation: fade-in 200ms var(--ease) both;

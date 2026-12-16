@@ -41,6 +41,7 @@ const pay = async (visitId: number) => {
     payments: [{ method: 'cash', amount: preview.totalAmount }],
   });
   expect(r.status, JSON.stringify(r.body)).toBe(200);
+  return r.body as { id: number };
 };
 const addTech = async (no: string, extra: Record<string, unknown> = {}) => {
   const r = await api(ctx.app, ctx.owner, 'POST', '/api/admin/technicians', { techNo: no, name: `技师${no}`, gender: 'female', grade: 'professional', ...extra });
@@ -110,6 +111,69 @@ describe('提成绩效（第 3 条）', () => {
     expect(audit!.detail).toMatchObject({ technicians: 1, picked: true });
     // 勾了不在名单里的拒绝
     expect((await api(ctx.app, ctx.owner, 'GET', `/api/technician-admin/performance.csv?from=${date}&to=${date}&ids=999999`)).status).toBe(400);
+  });
+
+  it('方案 A 双口径：下钟后实时计入待结账预计提成（含加钟分摊），结账后平滑转入已结账不重复，反结账回落、退项移除', async () => {
+    await signIn('72');
+    const visit = await enter();
+    expect((await dispatch({ visitId: visit, itemId: spa, technicianId: tech['72'], callType: 'designated', expectedTotal: 39800 })).status).toBe(200);
+    const s = await sessionOf(visit);
+    // 加钟 1 钟（同一钟单 2 条明细），测试实际分钟分摊不翻倍
+    expect((await api(ctx.app, ctx.clerk, 'POST', `/api/clockroom/sessions/${s.id}/extend`, { clientKey: randomUUID(), quantity: 1, expectedTotal: 39800 })).status).toBe(200);
+    await served(s.id, 120);
+
+    // 1. 还在上钟中（未下钟）：不计入已结账，也不计入已下钟待结账
+    const beforeFinish = await api<TechPerformance>(ctx.app, ctx.owner, 'GET', `/api/technician-admin/performance?from=${date}&to=${date}`);
+    expect(beforeFinish.status).toBe(200);
+    const r72Serving = beforeFinish.body.rows.find((r) => r.techNo === '72')!;
+    expect(r72Serving).toMatchObject({ clocks: 0, commission: 0 });
+    expect(r72Serving.unsettled).toMatchObject({ clocks: 0, commission: 0 });
+
+    // 2. 技师下钟但客人尚未结账：立即进入 unsettled（120 分钟 × ¥1.90 = ¥228.00），已结账仍为 0
+    expect((await api(ctx.app, ctx.clerk, 'POST', `/api/clockroom/sessions/${s.id}/finish`)).status).toBe(200);
+    const afterFinish = await api<TechPerformance>(ctx.app, ctx.owner, 'GET', `/api/technician-admin/performance?from=${date}&to=${date}`);
+    expect(afterFinish.status).toBe(200);
+    const r72Done = afterFinish.body.rows.find((r) => r.techNo === '72')!;
+    expect(r72Done).toMatchObject({ clocks: 0, commission: 0 });
+    expect(r72Done.unsettled).toMatchObject({
+      clocks: 2,
+      designated: 1,
+      extension: 1,
+      amount: 79600,
+      commission: 22800,
+      byBoard: { 'SPA·采耳·中医': 22800 },
+    });
+    // CSV 导出：已结账列仍为 0，末尾附已下钟待结账两列（2 钟，228.00）
+    const csvPending = await ctx.app.inject({ method: 'GET', url: `/api/technician-admin/performance.csv?from=${date}&to=${date}&ids=${tech['72']}`, headers: { cookie: ctx.owner } });
+    expect(csvPending.statusCode).toBe(200);
+    expect(csvPending.body).toContain('已下钟待结账钟数,已下钟待结账预计提成（元）');
+    expect(csvPending.body).toContain(',2,228.00');
+
+    // 3. 前台结账：unsettled 立即归零，正式已结账字段精确接棒，不重复计入
+    const paid = await pay(visit);
+    const afterPay = await api<TechPerformance>(ctx.app, ctx.owner, 'GET', `/api/technician-admin/performance?from=${date}&to=${date}`);
+    const r72Paid = afterPay.body.rows.find((r) => r.techNo === '72')!;
+    expect(r72Paid).toMatchObject({ clocks: 2, designated: 1, extension: 1, amount: 79600, commission: 22800, byBoard: { 'SPA·采耳·中医': 22800 } });
+    expect(r72Paid.unsettled).toMatchObject({ clocks: 0, commission: 0 });
+
+    // 4. 同日反结账重开（尚未重新结账）：原结账正负相抵归 0，已下钟钟单回到 unsettled 等待重结
+    expect((await api(ctx.app, ctx.owner, 'POST', `/api/frontdesk/checkouts/${paid.id}/void`, { reason: '收款方式改记' })).status).toBe(200);
+    const afterVoidCheckout = await api<TechPerformance>(ctx.app, ctx.owner, 'GET', `/api/technician-admin/performance?from=${date}&to=${date}`);
+    const r72Reopened = afterVoidCheckout.body.rows.find((r) => r.techNo === '72')!;
+    expect(r72Reopened).toMatchObject({ clocks: 0, commission: 0 });
+    expect(r72Reopened.unsettled).toMatchObject({ clocks: 2, commission: 22800 });
+
+    // 5. 未结账状态下作废其中一条明细：待结账实时减少且不报错；两条都作废后彻底归零
+    const vDetail = (await api(ctx.app, ctx.owner, 'GET', `/api/frontdesk/visits/${visit}`)).body as { lines: { id: number; status: string }[] };
+    const activeLines = vDetail.lines.filter((l) => l.status === 'active');
+    expect(activeLines).toHaveLength(2);
+    for (const l of activeLines) {
+      expect((await api(ctx.app, ctx.owner, 'POST', `/api/frontdesk/lines/${l.id}/void`, { reason: '客人改项' })).status).toBe(200);
+    }
+    const afterVoidLines = await api<TechPerformance>(ctx.app, ctx.owner, 'GET', `/api/technician-admin/performance?from=${date}&to=${date}`);
+    const r72Cleared = afterVoidLines.body.rows.find((r) => r.techNo === '72')!;
+    expect(r72Cleared).toMatchObject({ clocks: 0, commission: 0 });
+    expect(r72Cleared.unsettled).toMatchObject({ clocks: 0, commission: 0 });
   });
 });
 

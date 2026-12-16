@@ -9,6 +9,7 @@ import { isPartyHostType } from '@shared/room-center';
 import type { Db, Tx } from '../db';
 import { conflict } from '../lib/errors';
 import { currentStoreId } from '../lib/store-context';
+import { endIdleFeeRunsTx } from './room-fee-runs-core';
 
 /** 这间房在维修：拒绝（label 是提示里怎么称呼这间房，如「房间 S301 · 合成 SPA」） */
 export async function assertSpaceNotInMaintenance(db: Db, spaceId: number, label: string): Promise<void> {
@@ -19,6 +20,7 @@ export async function assertSpaceNotInMaintenance(db: Db, spaceId: number, label
 /**
  * 这几位客人开着的登记单一起结束（调用方已经锁好来访、账单等；这里只按 id 升序锁登记单）。
  * 结账离店的记「已结清」，撤销来访的记「撤销来访」（没用过房间，不算待清）；各记一条房间事件。
+ * 房间因此空了的，在计费的计费单（第 3 批 3b）跟着收尾：登记单之后锁计费单，与退房同一个顺序。
  */
 export async function closeRegistrationsOfVisits(tx: Tx, visitIds: number[], kind: 'checkout' | 'visit_cancel', c: { at: Date; staffId: number }): Promise<void> {
   if (visitIds.length === 0) return;
@@ -36,6 +38,13 @@ export async function closeRegistrationsOfVisits(tx: Tx, visitIds: number[], kin
       INSERT INTO space_room_events (space_id, kind, registration_id, detail, staff_id, created_at)
       VALUES (${r.spaceId}, 'checkout', ${r.id}, ${tx.json({ tag: r.tagCode, auto: kind })}, ${c.staffId}, ${c.at})`;
   }
+  // 第 3 批 3b：房间里不再有开着的登记单的，计费单收尾（房费在这之前的 cashierRoomFees 里已经按整张算过；撤销来访的不收）
+  await endIdleFeeRunsTx(
+    tx,
+    open.map((r) => Number(r.spaceId)),
+    c.at,
+    c.staffId,
+  );
 }
 
 /**

@@ -394,6 +394,28 @@ export interface RoomCard {
   inspectSince?: string | null;
   /** 这间房开放的点单（8.2.37 第六项：房型 / 单间的开关；账号还要有对应的下单权限） */
   orderOutlets: OrderSwitch[];
+  /** 第 3 批 3b：房费（门店打开「新房费计价」以后的技师服务房）；没打开、这间房不收房费、只看房态的账号为 null。升级前的服务端没有这一项 */
+  fee?: RoomFeeCard | null;
+}
+
+/** 卡片上的房费（第 3 批 3b，docs/ROOM_BILLING_1215.md 第 4.4 节）：计费中、未计费 */
+/** 第 3 批 3b（FJ13）：开始计费以后多少分钟内能开房的人都能撤销计费；超过要值班经理及以上（frontdesk.correct） */
+export const FEE_REVOKE_MINUTES = 15;
+
+export interface RoomFeeCard {
+  /** running 计费中 / off 未计费（前台能点「开始计费」） */
+  status: 'running' | 'off';
+  /** 计费单（撤销计费时带上）；未计费为 null */
+  runId: number | null;
+  startedAt: string | null;
+  /** 计费中：到看板取数这一刻整张应收多少（含开始计费时已经挂上的）、怎么算的、这一轮套餐或档到几点；未计费为 0、''、null */
+  amount: number;
+  text: string;
+  until: string | null;
+  /** 未计费：开始计费时能选的档（只卖套餐的）；按小时的为空 */
+  choices: { value: string; label: string }[];
+  /** 未计费：开始计费时先挂的起开费（「起开 2 小时 ¥176」）；只卖套餐的要先选档，为 null */
+  startText: string | null;
 }
 
 export interface RoomCenterBoard {
@@ -508,6 +530,8 @@ export const ROOM_EVENT_KINDS = [
   'clean_assign',
   // 店主 2026-12-14（迁移 890）：查房完成（待查 → 空闲）
   'inspected',
+  // 店主 2026-12-15 第 3 批 3b：开始计费、撤销计费记成「房费」（room_fee）事件，detail.feeAction 写 start / revoke（ROOM_FEE_ACTIONS）。
+  // 不另加种类：事件种类约束在 775、830 按名单重建过，6xx 的迁移新装时排在它们前面，追加的种类会被冲掉
 ] as const;
 export type RoomEventKind = (typeof ROOM_EVENT_KINDS)[number];
 export const ROOM_EVENT_LABELS: Record<RoomEventKind, string> = {
@@ -539,6 +563,10 @@ export const ROOM_EVENT_LABELS: Record<RoomEventKind, string> = {
   clean_assign: '指派清扫',
   inspected: '查房完成',
 };
+
+/** 第 3 批 3b：「房费」房间事件里的计费动作（detail.feeAction）；没写的是挂房费 */
+export const ROOM_FEE_ACTIONS = { start: '开始计费', revoke: '撤销计费' } as const;
+export type RoomFeeAction = keyof typeof ROOM_FEE_ACTIONS;
 
 /** 登记单的种类（福田店整改 FT-07 括单、FT-19 补单；8.3.57 FL5 休息：休息大厅床位上休息、不带项目的客人） */
 export const REGISTRATION_KINDS = ['normal', 'bracket', 'backfill', 'rest'] as const;
@@ -645,8 +673,10 @@ export interface RoomCheckoutPreview {
     freeMinutes: number;
     capped: boolean;
     tagCode: string;
-    /** 店主 2026-12-11 追加第 2、3 条：catalog 按导入的房间价格（从开房起算）/ rule 按规则里的房费设置 */
-    mode?: 'catalog' | 'rule';
+    /** 店主 2026-12-11 追加第 2、3 条：catalog 按导入的房间价格（从开房起算）/ rule 按规则里的房费设置；第 3 批 3b：plan 照计费单（房型收费）算 */
+    mode?: 'catalog' | 'rule' | 'plan';
+    /** 照计费单算的怎么算（「12 小时套餐 ¥699 + 1 小时 ¥88 = ¥787」）；别的没有 */
+    planText?: string;
     /** 价怎么写（「¥399 / 2 小时起，超时 ¥199 / 1 小时」） */
     priceText?: string;
     /** 起步价含多少分钟、超出规定时间多少分钟（过了宽限；没超为 0） */

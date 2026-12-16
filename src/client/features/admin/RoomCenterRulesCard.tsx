@@ -13,6 +13,7 @@ import { centsToInput, formatYuan, parseYuan } from '@shared/money';
 import type { RoomCategoriesAdmin } from '@shared/room-center';
 import { MAX_CLEAN_WINDOWS, MAX_RULE_MINUTES, ROOM_FEE_STEP_OPTIONS, type RoomCenterRules, type RoomFeeRule } from '@shared/room-center-rules';
 import { api, errorMessage } from '../../lib/api';
+import { formatDateTime } from '../../lib/utils';
 import { useCatalog } from '../../lib/queries';
 import { LoadFailed } from '../../components/LoadFailed';
 import { useToast } from '../../components/Toast';
@@ -32,6 +33,8 @@ interface BillingDraft {
   /** FT-17 零售与杂项能挂的分类（顿号或逗号分开） */
   goods: string;
   price: PriceDraft;
+  /** 第 3 批（FJ47）：门店开关「新房费计价」 */
+  newRoomFee: boolean;
 }
 
 /** 「排房与清扫」卡改的几项 */
@@ -66,6 +69,7 @@ const toBilling = (r: RoomCenterRules): BillingDraft => ({
   roomFees: r.roomFees.map((f) => ({ ...f, minMinutes: String(f.minMinutes), cap: f.capCents ? centsToInput(f.capCents) : '' })),
   goods: r.goodsCategories.join('、'),
   price: toPriceDraft(r),
+  newRoomFee: r.newRoomFee.enabled,
 });
 
 const toArrange = (r: RoomCenterRules): ArrangeDraft => ({
@@ -166,6 +170,7 @@ export function RoomBillingRulesCard() {
     }),
     goodsCategories: splitList(draft.goods),
     ...fromPriceDraft(draft.price, minutes),
+    newRoomFee: { enabled: draft.newRoomFee, since: null },
   });
 
   return (
@@ -175,6 +180,17 @@ export function RoomBillingRulesCard() {
         <Button variant="primary" className="h-11" loading={busy} onClick={() => void save(body)} data-testid="rc-rules-save">
           保存
         </Button>
+      </div>
+      <div className="space-y-1.5" data-testid="rc-rule-new-fee">
+        <ConfirmCheck checked={draft.newRoomFee} onChange={(v) => setDraft({ ...draft, newRoomFee: v })}>
+          新房费计价：技师服务的房按房型的收费方案收房费——开了房默认不计费，前台在房态点「开始计费」才计，先挂起开费，房间结束时挂余下的或差额；没开始计费的不收房费（默认关）
+        </ConfirmCheck>
+        <p className="text-[12.5px] text-ink-3">
+          {q.data?.newRoomFee.enabled && q.data.newRoomFee.since
+            ? `${formatDateTime(q.data.newRoomFee.since)} 打开。在这之前开的房照原来的规矩结算，退房以后再开的房按新规矩。`
+            : '打开的那一刻起开的房按新规矩；已经开着的房照原来的规矩结算，不中途变价。关掉以后新开的房回到下面原来的规矩。'}
+          收费方案在「房间 → 房型与房价」。
+        </p>
       </div>
       <p className="text-[13px] text-ink-2">两个时限默认都是 15 分钟；填 0 是不开（不让撤房 / 下钟马上计房费）。</p>
       <div className="grid gap-4 sm:grid-cols-3">

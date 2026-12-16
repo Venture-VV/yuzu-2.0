@@ -1,0 +1,82 @@
+// 第 3 批 3b（店主 2026-12-15，docs/ROOM_BILLING_1215.md 第 4.2、4.4 节）：房态中心里的计费——看板卡片上的房费、
+// 「房费」房间事件里开始计费、撤销计费、按计费单挂房费的说法、开始计费与撤销计费的路由（写入在 room-fee-runs.ts）。
+// 从 room-center.ts 拆出来（那份文件按治理基线不超过 1500 行）。
+
+import type { FastifyInstance } from 'fastify';
+import { formatYuan } from '@shared/money';
+import { OTHER_CATEGORY_KEY, type RoomFeeCard, type RoomSource } from '@shared/room-center';
+import { newRoomFeeApplies, type RoomCenterRules } from '@shared/room-center-rules';
+import { feeChoicesOf, feeQuoteText, roomFeeQuote } from '@shared/room-fee-calc';
+import type { RoomFeePlan } from '@shared/room-fees';
+import { guard } from '../auth/guard';
+import type { Db } from '../db';
+import { ctxOf, type Actor, type Deps } from '../lib/context';
+import type { RoomFacts } from './room-center-core';
+import { feePlansByCategory } from './room-fee-plans';
+import { revokeRoomFee, startRoomFee } from './room-fee-runs';
+import { feeRunQuote, runningFeeRuns } from './room-fee-runs-core';
+
+export interface RoomFeeCards {
+  /** 这间房在计费（下钟后不自动转待清，FJ5） */
+  billing: (spaceId: number) => boolean;
+  /** 卡片上的房费：在计费的照计费单算到这一刻；没计费的、这一段在「新房费计价」打开以后开的写「未计费」；别的为 null */
+  cardOf: (f: RoomFacts, kind: RoomSource, categoryKey: string) => RoomFeeCard | null;
+}
+
+/** 看板这一刻各间房的房费；看不到客人信息的岗位不给卡片（金额跟着客人走） */
+export async function roomFeeCards(db: Db, rules: RoomCenterRules, spaceIds: number[], at: Date, show: boolean): Promise<RoomFeeCards> {
+  const runs = await runningFeeRuns(db, spaceIds);
+  const plans = show && (rules.newRoomFee.enabled || runs.size > 0) ? await feePlansByCategory(db) : new Map<number, RoomFeePlan>();
+  const cardOf = (f: RoomFacts, kind: RoomSource, categoryKey: string): RoomFeeCard | null => {
+    if (!show) return null;
+    const run = runs.get(Number(f.space.id));
+    if (run) {
+      const q = feeRunQuote(run, at);
+      if (typeof q === 'string') return { status: 'running', runId: run.id, startedAt: run.startedAt, amount: 0, text: q, until: null, choices: [], startText: null };
+      const until = q.untilMs === null ? null : new Date(q.untilMs).toISOString();
+      return { status: 'running', runId: run.id, startedAt: run.startedAt, amount: q.amount, text: feeQuoteText(q), until, choices: [], startText: null };
+    }
+    const regs = f.guests.flatMap((g) => (g.registration && (g.registration.kind === 'normal' || g.registration.kind === 'bracket') ? [g.registration] : []));
+    if (kind !== 'service' || !rules.newRoomFee.enabled || regs.length === 0 || categoryKey === OTHER_CATEGORY_KEY) return null;
+    const opened = Math.min(...regs.map((r) => new Date(r.openedAt).getTime()));
+    const plan = plans.get(Number(categoryKey.slice(1)));
+    if (!plan || plan.mode === 'none' || plan.mode === 'hotel' || !newRoomFeeApplies(rules, new Date(opened))) return null;
+    const choices = feeChoicesOf(plan).map((o) => ({ value: o.value, label: o.label }));
+    const q0 = choices.length ? null : roomFeeQuote([{ startMs: at.getTime(), plan, room: f.space.code }], at.getTime());
+    return { status: 'off', runId: null, startedAt: null, amount: 0, text: '', until: null, choices, startText: q0 && typeof q0 !== 'string' ? feeQuoteText(q0) : null };
+  };
+  return { billing: (id) => runs.has(id), cardOf };
+}
+
+/**
+ * 「房费」房间事件里第 3 批的几种说法（开始计费、撤销计费记在 detail.feeAction，见 @shared/room-center ROOM_FEE_ACTIONS；
+ * 按计费单挂的带 detail.plan）；旧的按规则算的房费返回 null，照原来的说法
+ */
+export function feeEventText(d: Record<string, unknown>): string | null {
+  const s = (k: string) => (typeof d[k] === 'string' ? (d[k] as string) : '');
+  const n = (k: string) => (typeof d[k] === 'number' ? (d[k] as number) : 0);
+  const parts = (xs: string[]) => xs.filter(Boolean).join(' · ');
+  if (d.feeAction === 'start') {
+    return parts([`开始计费 · 房费挂手牌 ${s('tag')}`, s('choice') ? `选 ${s('choice')}` : '', s('plan'), n('amount') > 0 ? `先挂 ${formatYuan(n('amount'))}` : '起开不收钱']);
+  }
+  if (d.feeAction === 'revoke') {
+    return parts([`撤销计费（开始计费 ${n('minutes')} 分钟后）`, n('amount') > 0 ? `作废房费 ${formatYuan(n('amount'))}` : '没挂房费', `原因：${s('reason')}`]);
+  }
+  if (s('plan')) {
+    return parts([`手牌 ${s('tag')} 房费 ${formatYuan(n('amount'))}`, s('plan'), n('alreadyCharged') > 0 ? `开始计费以来已挂 ${formatYuan(n('alreadyCharged'))}，这次补差` : '']);
+  }
+  return null;
+}
+
+/** 路由（房态中心 registerRoomCenterRoutes 里调）：与退房同一个权限（钟房派钟）、同一类操作编号（space_dispatch） */
+export function registerRoomFeeRoutes(app: FastifyInstance, deps: Deps, h: { board: (req: { actor: Actor }) => Promise<unknown>; space: (req: { params: unknown }) => Promise<number> }) {
+  const dispatch = guard('technician.dispatch');
+  app.post('/api/room-center/rooms/:id/fee-start', { preHandler: dispatch }, async (req) => {
+    await startRoomFee(deps, await h.space(req), req.body, ctxOf(req));
+    return h.board(req);
+  });
+  app.post('/api/room-center/rooms/:id/fee-revoke', { preHandler: dispatch }, async (req) => {
+    await revokeRoomFee(deps, await h.space(req), req.body, ctxOf(req));
+    return h.board(req);
+  });
+}
