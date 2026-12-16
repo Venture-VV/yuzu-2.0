@@ -8,7 +8,7 @@
 // 服务的房间（v0.7.16 房态图）：派钟在技师队列之后、建钟单之前给房间（空间台账的一行）加共享锁；换房间只锁钟单一行、再给房间加共享锁。
 // 空间台账停用空间、改业态时锁空间一行（排他）再查里面还没结束的钟单，不锁钟单，不会反向加锁。
 
-import { isLobbyBusinessType, isPartyHostType } from '@shared/room-center';
+import { isPartyHostType, takesSessions } from '@shared/room-center';
 import { z } from 'zod';
 import { CALL_TYPES, canServe, gradeLabel, TECH_TIER_LABELS, technicianText, tierFor, unlistedText, type CallType, type Technician, type TechnicianBookingHint } from '@shared/technicians';
 import type { PriceTier } from '@shared/catalog';
@@ -16,7 +16,7 @@ import { ZONE_LABELS } from '@shared/frontdesk';
 import { DEFAULT_CLOCKROOM_RULES, designatedToEndAt, plannedEndIso, startOverdueAlertsOf } from '@shared/clockroom';
 import type { BoardSession, BoardTechnician, ClockEventKind, ClockroomBoard, ClockroomRules, PendingLine, TechState } from '@shared/clockroom';
 import type { ClockSpace } from '@shared/floormap';
-import { isTechnicianBusinessType, spaceLabel, TECHNICIAN_BUSINESS_TYPES } from '@shared/spaces';
+import { spaceLabel, TECHNICIAN_BUSINESS_TYPES } from '@shared/spaces';
 import { isUniqueViolation, type Db, type Tx } from '../db';
 import { writeAudit } from '../lib/audit';
 import type { Actor, Deps, OpContext } from '../lib/context';
@@ -233,8 +233,8 @@ export async function lockServiceSpace(tx: Tx, spaceId: number): Promise<Service
   if (!sp) throw notFound('房间不存在，请刷新后重新选择');
   const name = spaceLabel(sp.code, sp.displayName);
   if (!sp.active) throw conflict('SPACE_INACTIVE', `房间 ${name} 已停用，请换一间`);
-  // 休息大厅的床位也能派钟（福田店 FT-16：大厅开单选床位）
-  if (!isTechnicianBusinessType(sp.businessType) && !isLobbyBusinessType(sp.businessType) && !(isPartyHostType(sp.businessType) && (await partyOpen(tx, sp.id)))) {
+  // 休息大厅的床位也能派钟（福田店 FT-16：大厅开单选床位），开着的轰趴房也能；与空间台账改业态、每日自检同一条（takesSessions，#680）
+  if (!takesSessions(sp.businessType, isPartyHostType(sp.businessType) && (await partyOpen(tx, sp.id)))) {
     throw unprocessable('SPACE_NOT_SERVICE', `${name} 是「${sp.businessType}」，不是技师服务的房间（${TECHNICIAN_BUSINESS_TYPES.join('、')}），请换一间`);
   }
   if (!sp.sellable) throw conflict('SPACE_NOT_SELLABLE', `房间 ${name} 在空间台账里不可售，请换一间`);
