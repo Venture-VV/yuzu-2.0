@@ -491,14 +491,14 @@ export function registerPriceCatalogEditRoutes(app: FastifyInstance, deps: Deps)
     const q = parse(z.object({ entryId: z.coerce.number().int().positive().optional(), priceOnly: z.enum(['1', '0']).optional() }), req.query);
     return priceChanges(deps, parse(Id, req.params).id, { entryId: q.entryId, priceOnly: q.priceOnly === '1' });
   });
-  // 切换生效以后台位的计费跟着「娱乐价格」（另起一个事务；没成不影响已经生效的价目表，回一句原因）
+  // 切换生效以后还没设价的台位按「娱乐价格」设上（第 3 批 FJ49 起已经设了价的不改；另起一个事务，没成不影响已经生效的价目表，回一句原因）
   app.post('/api/admin/price-catalog/activate', { preHandler: manage }, async (req): Promise<PriceActivateResult> => {
     const ctx = ctxOf(req);
     const overview = await activatePriceCatalog(deps, req.body, ctx);
     const why = (e: unknown) => (e instanceof AppError ? e.message : '服务器出错');
     // 店主 2026-12-13（TZ2、TZ12，docs/PRICE_CATALOG.md 第 15 节）：价目表只管价格——切换生效不再建房型、房间、客房房间、
     // 休息大厅分区、餐饮包房的桌台与台位（这些在空间台账导入《房间列表》《桌台列表》《娱乐设备》）；
-    // 台位的计费照旧跟「娱乐价格」同名的那一行，只给台账里已有台位的业态设（另起一个事务，没写成不影响已经生效的价目表）
+    // 台位的计费照「娱乐价格」同名的那一行，只给台账里已有台位、还没设价的业态设（第 3 批 FJ49：设了价的在「房间 → 台位」改）（另起一个事务，没写成不影响已经生效的价目表）
     let leisure: LeisureSyncResult | null;
     try {
       leisure = await syncLeisureTables(deps, ctx, { pricingOnly: true });

@@ -183,7 +183,7 @@ export function DetailBox({
             {p ? (
               <Row k="现在结">
                 <Money cents={usageEstimate(minutes, p)} size="key" />
-                {p.extraPrice != null && (extraSteps(minutes, p) > 0 ? `（含加钟 ${extraSteps(minutes, p)} 次）` : '（基础）')}
+                {p.extraPrice != null && !p.packages?.length && (extraSteps(minutes, p) > 0 ? `（含加钟 ${extraSteps(minutes, p)} 次）` : '（基础）')}
                 <span className={cn('block text-ink-3', TALL_ONLY)} data-testid="leisure-detail-formula">
                   {p.itemName}：{formulaAt(minutes, p)}
                 </span>
