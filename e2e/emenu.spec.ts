@@ -23,7 +23,7 @@ import type { EmenuMenuAdmin, TabletTables } from '../src/shared/emenu-menus';
 import type { StaffRecord } from '../src/shared/types';
 import { closeOrderTable, prepareOrderTable } from './dining-table';
 import { ensureDish } from './dish-fixture';
-import { fillWelcome, handTable, mockDesk, unlockDesk } from './emenu-tablet';
+import { fillOpen, handTable, mockDesk, tapWelcome, unlockDesk } from './emenu-tablet';
 import { afterPasswordChange, passPortal } from './portal';
 
 const PASSWORD = 'yuzu2026';
@@ -268,7 +268,7 @@ async function enterMenu(page: Page) {
   // 锁着的选桌页：解锁、点空桌交给客人；已经在欢迎页的直接填
   await expect(page.getByTestId('emenu-desk-locked').or(page.getByTestId('emenu-start'))).toBeVisible();
   if (await page.getByTestId('emenu-desk-locked').isVisible()) await handTable(page);
-  await fillWelcome(page);
+  await tapWelcome(page);
 }
 
 /**
@@ -433,15 +433,17 @@ test.describe('8.0.10 点餐系统 · 平板电子菜单', () => {
       await expect(tableKey.or(menuPick)).toBeVisible();
       if (await menuPick.isVisible()) await menuPick.click();
       await tableKey.click();
-      // 欢迎页：桌号带上了；手牌用键盘打（扫码枪也是这样进来的），人数用弹窗上的数字键盘
-      await pad.getByTestId('emenu-start').click();
-      await expect(pad.getByTestId('emenu-ask')).toBeVisible();
-      await expect(pad.getByTestId('emenu-field-table')).toHaveAttribute('data-value', table);
+      // 开台框（店主 2026-12-16 MU43）：服务员填人数（点快捷键 3），收费桌顺手填客人的手牌——用键盘打（扫码枪也是这样进来的），
+      // 回车开台；开好了才交给客人
+      await expect(pad.getByTestId('emenu-desk-open')).toBeVisible();
+      await pad.getByTestId('emenu-desk-open-guests-3').click();
+      await pad.getByTestId('emenu-desk-open-tag').click();
       await pad.keyboard.type(tag);
-      await expect(pad.getByTestId('emenu-field-tag')).toHaveAttribute('data-value', tag);
-      await pad.getByTestId('emenu-field-guests').click();
-      await pad.getByTestId('emenu-key-3').click();
-      await pad.getByTestId('emenu-ask-go').click();
+      await expect(pad.getByTestId('emenu-desk-open-tag')).toHaveValue(tag);
+      await pad.keyboard.press('Enter');
+      // 欢迎页（氛围大图）：客人点一下就进菜单，什么都不用填
+      await pad.getByTestId('emenu-start').click();
+      await expect(pad.getByTestId('emenu-ask')).toHaveCount(0);
       await expect(pad.getByTestId('emenu-header')).toBeVisible();
       // 门店系统这一刻开了台（MU18）：收银桌台看板上这张桌用餐中、记着这张手牌
       const tile = (await getJson<{ tables: { name: string; session: { kind?: string } | null }[] }>(page, '/api/dining/tables')).tables.find((t) => t.name === table);
@@ -650,20 +652,9 @@ test.describe('8.0.10 点餐系统 · 平板电子菜单', () => {
     };
     const near = (actual: number, expected: number) => expect(Math.abs(actual - expected), `${actual} ≈ ${expected}`).toBeLessThanOrEqual(1);
 
-    // 输入信息：弹窗与数字键盘在设计稿的位置（弹窗 297.5, 133.7, 429.1 × 500.6；「1」键 448.2, 262.5）
+    // 欢迎页点一下就进菜单（MU43：服务员开台时填了人数、手牌，客人什么都不用填）
     await page.getByTestId('emenu-start').click();
-    const ask = await at('emenu-ask');
-    near(ask.x, 297.5);
-    near(ask.y, 133.7);
-    near(ask.w, 429.1);
-    near(ask.h, 500.6);
-    const key1 = await at('emenu-key-1');
-    near(key1.x, 448.2);
-    near(key1.y, 262.5);
-    for (const d of '8060') await page.getByTestId(`emenu-key-${d}`).click();
-    await page.getByTestId('emenu-field-guests').click();
-    await page.getByTestId('emenu-key-2').click();
-    await page.getByTestId('emenu-ask-go').click();
+    await expect(page.getByTestId('emenu-ask')).toHaveCount(0);
     await expect(page.getByTestId('emenu-header')).toBeVisible();
     await noScroll(page);
 
@@ -716,6 +707,19 @@ test.describe('8.0.10 点餐系统 · 平板电子菜单', () => {
     await page.getByTestId('emenu-remark-done').click();
     await expect(page.getByTestId('emenu-remark-open')).toContainText('不加香菜');
     await noScroll(page);
+    // 确认信息：弹窗与数字键盘在设计稿的位置（弹窗 297.5, 133.7, 429.1 × 500.6；「1」键 448.2, 262.5）。
+    // 与「输入信息」同一个框（MU43 起输入信息只在断网点餐出），量完取消、不下单
+    await page.getByTestId('emenu-submit').click();
+    const confirmBox = await at('emenu-confirm');
+    near(confirmBox.x, 297.5);
+    near(confirmBox.y, 133.7);
+    near(confirmBox.w, 429.1);
+    near(confirmBox.h, 500.6);
+    const key1 = await at('emenu-key-1');
+    near(key1.x, 448.2);
+    near(key1.y, 262.5);
+    await page.getByTestId('emenu-confirm-cancel').click();
+    await expect(page.getByTestId('emenu-confirm')).toHaveCount(0);
     expect(writes).toEqual([]);
     // 不把这一次合成的点餐留在浏览器里
     await clearEmenuStorage(page);
@@ -842,7 +846,7 @@ test.describe('8.0.10 点餐系统 · 平板电子菜单', () => {
     };
     const near = (actual: number, expected: number) => expect(Math.abs(actual - expected), `${actual} ≈ ${expected}`).toBeLessThanOrEqual(1);
 
-    // 起始页右上角的开关：默认中文；点一下换成英文，输入信息的弹窗跟着是英文
+    // 起始页右上角的开关：默认中文；点一下换成英文，点进去的菜单跟着是英文（MU43 起欢迎页点一下就进菜单）
     const lang = page.getByTestId('emenu-lang');
     await expect(lang).toHaveAttribute('data-lang', 'zh');
     await expect(page.getByTestId('emenu')).toHaveAttribute('data-lang', 'zh');
@@ -852,17 +856,12 @@ test.describe('8.0.10 点餐系统 · 平板电子菜单', () => {
     await lang.click();
     await expect(lang).toHaveAttribute('data-lang', 'en');
     await expect(lang).toHaveAttribute('data-shows', 'zh');
-    await page.getByTestId('emenu-start').click();
-    const ask = page.getByTestId('emenu-ask');
-    await expect(ask).toContainText('INPUT INFORMATION');
-    await expect(ask.getByTestId('emenu-field-tag')).toContainText('Tag');
-    await expect(ask.getByTestId('emenu-ask-go')).toHaveText('Start ordering');
-    // 弹窗开着时也能换回中文
-    await lang.click();
-    await expect(ask.getByTestId('emenu-ask-go')).toHaveText('开始点单');
-    await expect(ask.getByTestId('emenu-field-tag')).toContainText('手牌');
-    await ask.getByTestId('emenu-ask-cancel').click();
     await enterMenu(page);
+    await expect(page.getByTestId('emenu')).toHaveAttribute('data-lang', 'en');
+    await expect(page.getByTestId('emenu-tag')).toHaveText('Tag: A8060');
+    // 换回中文看中文的排法
+    await page.getByTestId('emenu-lang').click();
+    await expect(page.getByTestId('emenu')).toHaveAttribute('data-lang', 'zh');
 
     // 中文：与 8.0.12 一样（位置是设计稿量的）；顶栏的开关在搜索左边
     const dish1 = page.getByTestId('emenu-dish-1');
@@ -1174,21 +1173,9 @@ test.describe('8.0.10 点餐系统 · 平板电子菜单', () => {
     await expect(page.getByTestId('emenu')).toHaveAttribute('data-size', 'large');
     const box = async (testId: string) => (await page.getByTestId(testId).boundingBox())!;
 
-    // 输入信息的弹窗：绕屏幕正中放大 1.3 倍（429 × 501 → 558 × 651），整个在屏幕里
+    // 服务员开好台交来的欢迎页点一下进菜单（MU43）
     await handTable(page);
-    await page.getByTestId('emenu-start').click();
-    const ask = await box('emenu-ask');
-    expect(ask.width).toBeCloseTo(429.1 * 1.3, 0);
-    expect(ask.height).toBeCloseTo(500.6 * 1.3, 0);
-    expect(ask.x + ask.width / 2).toBeCloseTo(512, 0);
-    expect(ask.y).toBeGreaterThan(40);
-    expect(ask.y + ask.height).toBeLessThan(728);
-    expect((await box('emenu-key-1')).width).toBeCloseTo(59.5 * 1.3, 0);
-    for (const d of '8060') await page.getByTestId(`emenu-key-${d}`).click();
-    await page.getByTestId('emenu-field-guests').click();
-    await page.getByTestId('emenu-key-2').click();
-    await page.getByTestId('emenu-ask-go').click();
-    await expect(page.getByTestId('emenu-header')).toBeVisible();
+    await tapWelcome(page);
 
     // 菜单页：菜名 16 → 22 号、加号 12.6 → 21、手牌色块 22 → 29 高，右边仍贴在 984；整页不出滚动条
     const fontPx = (testId: string) => page.getByTestId(testId).evaluate((el) => (el.getBoundingClientRect().height / (el as HTMLElement).offsetHeight) * parseFloat(getComputedStyle(el).fontSize));
@@ -1271,6 +1258,14 @@ test.describe('8.0.10 点餐系统 · 平板电子菜单', () => {
     // 确认信息：没有密码那一项；点「下单」直接发出去，请求里的密码是空的
     await submit.click();
     const confirm = page.getByTestId('emenu-confirm');
+    // 弹窗绕屏幕正中放大 1.3 倍（429 × 501 → 558 × 651），整个在屏幕里（与「输入信息」同一个框，MU43 起它只在断网点餐出）
+    const confirmBox = await box('emenu-confirm');
+    expect(confirmBox.width).toBeCloseTo(429.1 * 1.3, 0);
+    expect(confirmBox.height).toBeCloseTo(500.6 * 1.3, 0);
+    expect(confirmBox.x + confirmBox.width / 2).toBeCloseTo(512, 0);
+    expect(confirmBox.y).toBeGreaterThan(40);
+    expect(confirmBox.y + confirmBox.height).toBeLessThan(728);
+    expect((await box('emenu-key-1')).width).toBeCloseTo(59.5 * 1.3, 0);
     await expect(confirm.getByTestId('emenu-field-tag')).toHaveAttribute('data-value', 'A8060');
     await expect(confirm.getByTestId('emenu-field-guests')).toHaveAttribute('data-value', '2');
     await expect(confirm.getByTestId('emenu-field-pin')).toHaveCount(0);
@@ -1369,10 +1364,15 @@ test.describe('8.0.10 点餐系统 · 平板电子菜单', () => {
     expect(parked).toHaveLength(1);
     expect(parked[0]).toMatchObject({ table: 'A01', visitId: 1 });
     expect(parked[0]!.cart.find((l) => l.itemId === 9003)?.quantity).toBe(2);
-    // 这张桌交给新的一拨客人：欢迎页手牌是空的，上一拨留下的菜扔掉
-    await handTable(page);
-    await page.getByTestId('emenu-start').click();
-    await expect(page.getByTestId('emenu-field-tag')).toHaveAttribute('data-value', '');
+    // 这张桌给新的一拨客人开台（MU43 服务员在开台框里填）：手牌、人数那两格是空的；开好以后上一拨留下的菜扔掉
+    await unlockDesk(page);
+    await page.getByTestId('emenu-desk-table-A01').click();
+    await expect(page.getByTestId('emenu-desk-open-tag')).toHaveValue('');
+    await expect(page.getByTestId('emenu-desk-open-guests')).toHaveValue('');
+    await fillOpen(page);
+    await tapWelcome(page);
+    await expect(page.getByTestId('emenu-order-count')).toHaveCount(0);
+    expect(await page.evaluate(() => localStorage.getItem('yuzu.emenu.parked.v1'))).toBe('[]');
     expect(writes).toEqual([]);
     await clearEmenuStorage(page);
   });
@@ -1458,7 +1458,33 @@ test.describe('8.0.10 点餐系统 · 平板电子菜单', () => {
     // 断网解不了锁：锁着的选桌页上有「断网点餐」（电子菜单第 E4 批）
     await expect(page.getByTestId('emenu-desk-locked')).toContainText('连不上门店系统');
     await page.getByTestId('emenu-desk-offline').first().click();
+    // 断网点餐的欢迎页（客人还没填、桌没开）：左下角「返回」点开只有「留在这里」和员工按住的「回选桌页」，
+    // 没有返回工作台、退出登录（MU39、MU40）；按住走满回锁着的选桌页、什么都不留。
+    // 服务员开好台交来的欢迎页（MU43）是开了台的，返回里是继续点餐、结束点餐（e2e/emenu-desk.spec.ts）
+    await page.getByTestId('emenu-leave-key').click();
+    const sheet = page.getByTestId('emenu-leave');
+    await expect(sheet).toContainText('返回选桌页');
+    await expect(sheet.getByTestId('emenu-leave-home')).toHaveCount(0);
+    await expect(sheet.getByTestId('emenu-leave-signout')).toHaveCount(0);
+    const toDesk = sheet.getByTestId('emenu-leave-desk');
+    await toDesk.click();
+    await expect(sheet.getByTestId('emenu-leave-hint')).toContainText('按住约 1.5 秒');
+    await expect(page.getByTestId('emenu-desk-locked')).toHaveCount(0);
+    await toDesk.hover();
+    await page.mouse.down();
+    await expect(page.getByTestId('emenu-desk-locked')).toBeVisible({ timeout: 10_000 });
+    await page.mouse.up();
+    await page.getByTestId('emenu-desk-offline').first().click();
+    // 断网点餐的「输入信息」照样能切英文（8.0.13）；弹窗开着时也能换回中文
+    await page.getByTestId('emenu-lang').click();
     await page.getByTestId('emenu-start').click();
+    const ask = page.getByTestId('emenu-ask');
+    await expect(ask).toContainText('INPUT INFORMATION');
+    await expect(ask.getByTestId('emenu-field-tag')).toContainText('Tag');
+    await expect(ask.getByTestId('emenu-ask-go')).toHaveText('Start ordering');
+    await page.getByTestId('emenu-lang').click();
+    await expect(ask.getByTestId('emenu-ask-go')).toHaveText('开始点单');
+    await expect(ask.getByTestId('emenu-field-tag')).toContainText('手牌');
     await page.getByTestId('emenu-field-table').click();
     await page.getByTestId('emenu-key-clear').click();
     for (const d of '99') await page.getByTestId(`emenu-key-${d}`).click();
@@ -1535,16 +1561,11 @@ test.describe('8.0.10 点餐系统 · 平板电子菜单', () => {
     await clearEmenuStorage(page);
     net = 'up';
     answer = 'server-error';
-    await mockDesk(page);
+    await mockDesk(page, ['A01'], { buffet: ['A01'] });
     await page.reload();
-    // 网通着：服务员解锁、点自助桌 A01 交给客人，手牌不填
+    // 网通着：服务员解锁、点自助桌 A01 开台（自助位置只填人数、没有手牌那一格，MU43），交给客人点一下进菜单
     await handTable(page);
-    await page.getByTestId('emenu-start').click();
-    await page.getByTestId('emenu-field-guests').click();
-    await page.getByTestId('emenu-key-clear').click();
-    await page.getByTestId('emenu-key-2').click();
-    await page.getByTestId('emenu-ask-go').click();
-    await expect(page.getByTestId('emenu-header')).toBeVisible();
+    await tapWelcome(page);
     await page.getByTestId('emenu-add-1').click();
     await page.getByTestId('emenu-order-open').click();
     await page.getByTestId('emenu-submit').click();

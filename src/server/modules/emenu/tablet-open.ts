@@ -1,5 +1,6 @@
 // 电子菜单第 E3 批第三步「平板手牌开台」（店主 2026-12-14 MU6「就是系统里的开台」、MU18、MU21，docs/EMENU_MENUS.md 第 7 节，迁移 919）：
-//   · 开台：服务员在选桌页点空桌交给客人，客人在欢迎页输手牌、人数，门店系统核对通过的这一刻开台（MU18）。
+//   · 开台：服务员在选桌页点空桌、填人数（收费区的桌顺手填客人的手牌；店主 2026-12-16 MU43，原来是客人在欢迎页填），
+//     门店系统核对通过的这一刻开台（MU18），再把平板交给客人。
 //     收费区的桌是手牌开台（table_sessions.kind = tag，连上那张手牌的来访）：桌台账单不记菜，菜照旧记在手牌上、离店一起结；
 //     收银桌台看板显示「用餐中 · 手牌 · 人数」（guest_label 写手牌号）。自助餐区的桌照旧是自助桌（不带手牌）。
 //   · 清台（MU21）：服务员在选桌页清台 = 撤掉这次手牌开台（桌台账单是空的）；收银桌台页 F9 也行（MU37）。
@@ -27,13 +28,13 @@ const OpenInput = z.object({
   clientKey: z.uuid('缺少有效的操作编号，请重新开台'),
   /** 服务员这一餐选的菜单：这张桌要在这份菜单所在的位置 */
   menuId: z.number('请先选菜单').int().positive('请先选菜单'),
-  /** 欢迎页核对过的手牌（GET /api/emenu/guest）；0 = 自助餐区的桌不填手牌 */
+  /** 服务员开台时核对过的手牌（GET /api/emenu/guest，MU43）；0 = 自助餐区的桌不填手牌 */
   visitId: z.number('请先输入手牌').int().min(0, '请先输入手牌'),
   tagCode: z.string().trim().max(16).default(''),
   guests: z.number('请填写人数').int('人数是整数').min(1, '人数至少 1 位').max(EMENU_MAX_GUESTS, `人数最多 ${EMENU_MAX_GUESTS} 位`),
 });
 
-/** 平板开台（欢迎页填好手牌、人数，客人点「开始点餐」） */
+/** 平板开台（服务员在选桌页填好人数、收费区的桌连手牌，点「开台，交给客人」，MU43） */
 export async function tabletOpenTable(deps: Deps, tableId: number, raw: unknown, ctx: OpContext): Promise<TabletOpened> {
   const input = parse(OpenInput, raw);
   if ((input.visitId === 0) !== (input.tagCode === '')) throw conflict('TAG_REQUIRED', '请先输入手牌', { field: 'tag' });
