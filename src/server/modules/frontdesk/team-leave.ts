@@ -11,7 +11,7 @@
 //     离场写来访的 team_left_at / team_left_by，门票计到这一刻（ticket_end_at，来访保护函数只许在这里写一次），账单锁住（不能再挂账、改票种、
 //     打折、转单；解锁也拒绝），手牌照旧挂在团里，最后一起结账时一并结清（预付照押金抵扣），结账自动解锁；
 //     还有在钟的钟单、住着的客房、房态中心还登记着的房间、开着的使用单、押着的现金类押金（是押金不是预付：要当面退给客人）、没选票种、
-//     反结账重结的，都不能离场；放行用的预付离场以后不能单独退（tag-deposits.ts），最后一起结账时照押金抵扣；
+//     反结账重结的负责人（主手牌），都不能离场；放行用的预付离场以后不能单独退（tag-deposits.ts），最后一起结账时照押金抵扣；
 //     团里最后一位没离场的不办离场——请团队一起买单；
 //   · 收银台「团队待结」（GET /api/frontdesk/team-leaves）：有人先离场、还没一起结账的团。
 //   · 1205-11（店主 2026-12-05，迁移 856 / 857）：不是主手牌的成员离场时手牌交回、马上能发给别的客人——离场那一次来访在同一个事务里
@@ -24,6 +24,8 @@
 //       - CX23 负责人（主手牌）先走：定金按 estimateOf 估（全团此刻应收，套餐团再比套餐价 × 人数，取大的），这一次一起收（payments，
 //         记成「团队主牌预付」），可以多收、不能少收；预授权为辅（team-preauth.ts）；
 //       - CX24 负责人走后：分账带 exposure（挂主合计、定金、预授权、超出多少），超出时页面提醒、站内通知值班经理（每个团一次，alertOverage）。
+//   · CX97–CX99（店主 2026-12-16，docs/CASHIER_REVAMP.md 第 15.7 节，迁移 851）：反结账重结的团员（不是主手牌）也能团员结账——
+//     门票照旧按第一次结账那一刻计（反结账时写的 ticket_end_at 不动），离场时刻就记成它（分账带 ticketFixedAt）；主手牌反结账的照旧拦。
 // 加锁顺序（docs/LOCKING.md 第 1 节「团队接待」）：这张来访的手牌（FOR UPDATE，与发牌、换牌同一把）→ 同行组 → 这个团在店的来访
 // （id 升序 FOR UPDATE）；不碰账单、会员。分账在锁住以后用同一个事务重算（与结账核对同一个口径），页面看到的不算数。
 // 离场带 payments（CX20 / CX23）的，最前面先对经办人未交班的班次加共享锁（与收押金同一协议），锁住来访以后插押金行；
@@ -431,6 +433,8 @@ export async function teamSplitOf(tx: Tx, deps: Deps, visitId: number, at: Date)
     master,
     masterTagCode: masterTag,
     leftAt: team.leftAt ? new Date(team.leftAt).toISOString() : null,
+    // CX97：反结账重结、还没离场的，门票已按第一次结账那一刻计（团员结账时离场时刻也记成它）
+    ticketFixedAt: team.ticketEndAt && !team.leftAt ? new Date(team.ticketEndAt).toISOString() : null,
     prepayKind: master ? ('group_master_prepay' as const) : ('current_bill_prepay' as const),
     members: members.map((m) => ({ visitId: Number(m.visitId), tagCode: m.tagCode, guestLabel: m.guestLabel, master: Number(m.visitId) === team.masterVisitId, left: m.leftAt !== null })),
   };
@@ -438,7 +442,8 @@ export async function teamSplitOf(tx: Tx, deps: Deps, visitId: number, at: Date)
     return { ...base, lines: [], masterAmount: 0, selfAmount: 0, prepaid: 0, teamDue: null, teamPrepaid: null, needPrepay: 0, blockers: ['这张手牌已不在店'] };
   }
   if (team.leftAt) blockers.push(`手牌 ${team.tagCode} 已经离场了，等团队一起结账`);
-  if (team.ticketEndAt && !team.leftAt) blockers.push('反结账重结的客人不办离场，请团队一起买单');
+  // CX97（店主 2026-12-16）：反结账重结的团员照常团员结账（离场时刻 = 第一次结账那一刻，门票不动）；负责人反结账说明整团结过一次，照旧整团一起重结（CX99 ④）
+  if (master && team.ticketEndAt && !team.leftAt) blockers.push('反结账重结的负责人不办先离场，请团队一起买单');
   const staying = members.filter((m) => m.leftAt === null && Number(m.visitId) !== visitId);
   if (!team.leftAt && staying.length === 0) blockers.push('这是团里最后一位还在店的客人，请团队一起买单');
 
@@ -576,8 +581,9 @@ export async function teamLeavePlanOf(tx: Tx, deps: Deps, visitIds: readonly num
   };
 }
 
-/** 离场收回手牌时换牌记录的原因 */
+/** 离场收回手牌时换牌记录的原因（CX97：反结账重结的另写一句，操作记录里看得出来） */
 const TAG_RELEASE_REASON = '团队成员先离场，手牌收回';
+const TAG_RELEASE_REASON_REOPENED = '反结账重结的团员结账，手牌收回';
 
 interface HeldTag {
   id: number;
@@ -608,14 +614,16 @@ async function insertPlaceholder(tx: Tx, tag: HeldTag, staffId: number, at: Date
 
 /**
  * 写离场（一张、几张一起都走这里）：1205-11 不是主手牌的成员手牌收回（换到一张离场占位牌上，实体手牌马上能再发）；
- * 离场时间、门票计到此刻、账单锁住（已锁着的照旧）；收回的记一条换牌记录。调用方已锁住这张手牌与来访
+ * 离场时间、门票计到此刻、账单锁住（已锁着的照旧）；收回的记一条换牌记录。调用方已锁住这张手牌与来访。
+ * CX97：反结账重结的（门票计到的时间已经有了）门票不动，离场时刻就记成它（来访保护函数 851 那一版只许这样写）；锁单、占位牌、换牌照此刻记
  */
-async function markLeft(tx: Tx, o: { visitId: number; tag: HeldTag; master: boolean; at: Date; actorId: number }): Promise<{ id: number; code: string } | null> {
+async function markLeft(tx: Tx, o: { visitId: number; tag: HeldTag; master: boolean; reopened: boolean; at: Date; actorId: number }): Promise<{ id: number; code: string } | null> {
   const placeholder = o.master ? null : await insertPlaceholder(tx, o.tag, o.actorId, o.at);
   // 来访保护函数只在这个事务里（yuzu.team_leave = on）许写离场与门票计到的时间
   await tx`SELECT set_config('yuzu.team_leave', 'on', true)`;
+  // SET 右边读的都是改之前的值：门票计到的时间没写过的写此刻，写过的（反结账重结）不变，离场时刻与它相同
   await tx`
-    UPDATE visits SET team_left_at = ${o.at}, team_left_by = ${o.actorId}, ticket_end_at = ${o.at},
+    UPDATE visits SET team_left_at = coalesce(ticket_end_at, ${o.at}), team_left_by = ${o.actorId}, ticket_end_at = coalesce(ticket_end_at, ${o.at}),
                       bill_locked_at = coalesce(bill_locked_at, ${o.at}), bill_locked_by = coalesce(bill_locked_by, ${o.actorId}),
                       bill_lock_reason = CASE WHEN bill_locked_at IS NULL THEN '团队成员已离场' ELSE bill_lock_reason END,
                       tag_id = ${placeholder?.id ?? o.tag.id}
@@ -625,7 +633,7 @@ async function markLeft(tx: Tx, o: { visitId: number; tag: HeldTag; master: bool
     // 换牌记录（同换牌）：操作记录里写「换牌 A012 → A012离」，按手牌核对来访时段（自检 ⑩、补录）也照它分段
     await tx`
       INSERT INTO visit_tag_changes (visit_id, from_tag_id, to_tag_id, reason, old_tag_locked, operator_id, created_at)
-      VALUES (${o.visitId}, ${o.tag.id}, ${placeholder.id}, ${TAG_RELEASE_REASON}, false, ${o.actorId}, ${o.at})`;
+      VALUES (${o.visitId}, ${o.tag.id}, ${placeholder.id}, ${o.reopened ? TAG_RELEASE_REASON_REOPENED : TAG_RELEASE_REASON}, false, ${o.actorId}, ${o.at})`;
   }
   return placeholder;
 }
@@ -744,7 +752,7 @@ export async function teamLeave(deps: Deps, visitId: number, raw: unknown, ctx: 
         : `自付的部分 ${formatYuan(split.selfAmount)}，已预付 ${formatYuan(split.prepaid)}，还差 ${formatYuan(split.needPrepay)}`;
       throw conflict('PREPAY_REQUIRED', `${what}；在离场时一起收（现金类），再离场`, { needPrepay: split.needPrepay });
     }
-    const placeholder = await markLeft(tx, { visitId, tag: tag!, master: split.master, at, actorId: ctx.actor.id });
+    const placeholder = await markLeft(tx, { visitId, tag: tag!, master: split.master, reopened: !!split.ticketFixedAt, at, actorId: ctx.actor.id });
     // CX24：负责人已先离场（含这一次就是负责人走）的团，挂主超出定金 + 预授权的通知值班经理（每个团一次，只提醒、不拦）
     overage = await alertOverage(tx, peek.groupId, await teamExposureOf(tx, deps, peek.groupId, at), { visitId });
     await saveKey(tx, key, 'team_leave', requestHash, visitId, ctx.actor.id);
@@ -766,6 +774,7 @@ export async function teamLeave(deps: Deps, visitId: number, raw: unknown, ctx: 
         ...(split.master ? { teamDue: split.teamDue, teamPrepaid: split.teamPrepaid, ...(split.estimate ? { estimate: split.estimate.amount } : {}) } : {}),
         ...(collected ? { collected: collected.total, depositIds: collected.depositIds, ...(collected.roundOff > 0 ? { roundOff: collected.roundOff } : {}) } : {}),
         ...(placeholder ? { releasedTag: tag!.code, placeholder: placeholder.code } : {}),
+        ...(split.ticketFixedAt ? { reopenedTicketEndAt: split.ticketFixedAt } : {}),
         ...(overage ? { overageAlerted: true } : {}),
       },
       ip: ctx.ip,
@@ -892,7 +901,7 @@ async function teamLeaveTogether(deps: Deps, leadId: number, input: TeamLeaveDat
     for (const s of plan.splits) {
       const me = locked.get(s.visitId)!;
       const tag = tagOf.get(Number(me.tagId))!;
-      const placeholder = await markLeft(tx, { visitId: s.visitId, tag, master: false, at, actorId: ctx.actor.id });
+      const placeholder = await markLeft(tx, { visitId: s.visitId, tag, master: false, reopened: !!s.ticketFixedAt, at, actorId: ctx.actor.id });
       const got = collected.get(s.visitId);
       await writeAudit(tx, {
         staffId: ctx.actor.id,
@@ -913,6 +922,7 @@ async function teamLeaveTogether(deps: Deps, leadId: number, input: TeamLeaveDat
           ...(got ? { collected: got.total, depositIds: got.depositIds } : {}),
           ...(roundOffs[plan.splits.indexOf(s)]! > 0 ? { roundOff: roundOffs[plan.splits.indexOf(s)]! } : {}),
           ...(placeholder ? { releasedTag: tag.code, placeholder: placeholder.code } : {}),
+          ...(s.ticketFixedAt ? { reopenedTicketEndAt: s.ticketFixedAt } : {}),
         },
         ip: ctx.ip,
         businessDate: day,

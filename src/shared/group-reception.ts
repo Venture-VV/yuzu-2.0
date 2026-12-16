@@ -3,6 +3,7 @@
  * 服务端与页面共用的类型、文案与签名笔画的格式。
  */
 
+import { calendarDateOf, clockTextOf } from './business-date';
 import { PRICE_TIERS, type PriceTier } from './catalog';
 import { serviceFeeOf } from './frontdesk-billing';
 import { formatYuan } from './money';
@@ -468,6 +469,11 @@ export interface TeamSplit {
   masterTagCode: string | null;
   /** 已经离场的时刻（没离场为 null） */
   leftAt: string | null;
+  /**
+   * CX97（店主 2026-12-16）：反结账重结、还没离场的——门票已按第一次结账那一刻计（不随离场往后挪），团员结账时离场时刻也记成它。
+   * 别的（没反结账过、已经离场的）为 null；升级前的服务端没有
+   */
+  ticketFixedAt?: string | null;
   lines: TeamSplitLine[];
   /** 主手牌付的、自付的合计（折后；自付的含 selfFee） */
   masterAmount: number;
@@ -544,6 +550,19 @@ export function leaveRouteOf(plan: Pick<TeamLeavePlan, 'splits'> | null): 'leave
   if (splits.some((s) => s.master || s.leftAt)) return 'pay';
   const ids = new Set(splits.map((s) => s.visitId));
   return splits[0]!.members.some((m) => !m.left && !ids.has(m.visitId)) ? 'leave' : 'pay';
+}
+
+/**
+ * CX97（店主 2026-12-16）：团员结账以后门票停在哪儿。平常是「门票停在此刻」；反结账重结的门票已按第一次结账那一刻计（不往后挪），
+ * 写出那一刻（门店时区「月-日 时:分」；日子按自然日，零点切换，不按营业日；timeZone 页面传 displayTimeZone()）。几张一起、有的反结账重结有的没有，两样都写
+ */
+export function leaveTicketText(splits: readonly Pick<TeamSplit, 'tagCode' | 'ticketFixedAt'>[], timeZone: string): string {
+  const fixed = splits.filter((s): s is typeof s & { ticketFixedAt: string } => !!s.ticketFixedAt);
+  if (fixed.length === 0) return '门票停在此刻';
+  const at = (iso: string) => `${calendarDateOf(new Date(iso), timeZone).slice(5)} ${clockTextOf(new Date(iso), timeZone)}`;
+  if (fixed.length === splits.length && fixed.length === 1) return `门票按第一次结账 ${at(fixed[0]!.ticketFixedAt)} 计`;
+  const list = fixed.map((s) => `${s.tagCode} ${at(s.ticketFixedAt)}`).join('、');
+  return fixed.length === splits.length ? `门票按第一次结账计（${list}）` : `门票停在此刻（反结账重结的按第一次结账计：${list}）`;
 }
 
 /**
