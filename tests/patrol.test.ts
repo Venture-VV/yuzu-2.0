@@ -8,6 +8,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { test } from './steps';
+import { zonedTime } from '../src/shared/business-date';
 import { patrolDateAt, patrolDayRounds, patrolLink, parsePatrolToken, patrolRoundMinutesOn, patrolRoundPreview, patrolRoundsOf } from '../src/shared/patrol';
 import type { AppConfig } from '../src/server/config';
 import { AppError } from '../src/server/lib/errors';
@@ -665,8 +666,8 @@ test('巡查起始时间（店主 2026-11-24，XC17、XC18）', async ({ step })
       await ctx.sql`UPDATE settings SET value = ${ctx.sql.json(value as never)} WHERE key = 'patrol'`;
       const p = (await addPoint(`旧分界${randomUUID().slice(0, 4)}`)).body.point as { id: number; name: string };
       const [e] = await ctx.sql<{ id: number }[]>`SELECT id FROM canteen_employees ORDER BY id LIMIT 1`;
-      // 那一天凌晨 02:00（北京时间）扫的，按旧分界记在前一天
-      const scannedAt = new Date(`${day}T02:00:00+08:00`);
+      // 那一天凌晨 02:00（门店时间）扫的，按旧分界记在前一天
+      const scannedAt = zonedTime(day, 2, 0, ctx.config.timezone);
       await ctx.sql`
         INSERT INTO patrol_checkins (point_id, point_name, employee_id, emp_no, employee_name, business_date, scanned_at, via, client_key, round_start, round_minutes)
         VALUES (${p.id}, ${p.name}, ${e!.id}, 'X1', '旧分界', ${prev}, ${scannedAt}, 'scan', ${randomUUID()}, ${scannedAt}, 240)`;

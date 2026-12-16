@@ -16,7 +16,7 @@ import { buildDailyFacts } from '../src/server/modules/ai/facts';
 import { aiMaskName, aiMaskText, maskForAi, memberTextGuard } from '../src/server/modules/ai/mask';
 import { aiTools } from '../src/server/modules/ai/tools';
 import { loadSettings } from '../src/server/modules/settings';
-import { businessDateOf } from '../src/shared/business-date';
+import { businessDateOf, zonedTime } from '../src/shared/business-date';
 import { pinBusinessDayAwayFromNow } from './business-day-pin';
 import { api, createMember, rechargeBody, setup, type TestContext } from './helpers';
 
@@ -174,7 +174,7 @@ describe('每天的经营小结', () => {
     await ctx.sql`DELETE FROM ai_summaries WHERE business_date = ${date}`;
     const broken: AiProvider = { ...mockAiProvider(), write: async () => Promise.reject(new Error('连不上模型服务（网络不通或超时）')) };
     setAiProviderForTests(broken);
-    const at = new Date(Date.parse(`${shiftDate(date, 1)}T12:00:00+08:00`));
+    const at = zonedTime(shiftDate(date, 1), 12, 0, ctx.config.timezone);
     expect(await runAiSummaries({ sql: ctx.sql, config: ctx.config }, at)).toEqual([{ storeId: 1, date, status: 'failed' }]);
     // 5 分钟内不再试
     expect(await runAiSummaries({ sql: ctx.sql, config: ctx.config }, at)).toEqual([]);
@@ -202,7 +202,7 @@ describe('每天的经营小结', () => {
     const gate = new Promise<void>((res) => (release = res));
     const slow: AiProvider = { ...mockAiProvider(), write: async () => (await gate, { text: '晚到的旧结果', usage: { inputTokens: 0, outputTokens: 0 } }) };
     setAiProviderForTests(slow);
-    const at = new Date(Date.parse(`${shiftDate(date, 1)}T12:00:00+08:00`));
+    const at = zonedTime(shiftDate(date, 1), 12, 0, ctx.config.timezone);
     const first = runAiSummaries({ sql: ctx.sql, config: ctx.config }, at);
     // 等第一次认领好、事实包写进去
     for (let i = 0; i < 100; i++) {
