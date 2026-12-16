@@ -425,16 +425,18 @@ test('技师邀约与康美开单扩钟闭环（店主 2026-12-16 确认按推�
   await signIn('91');
   await signIn('92');
 
-  // 导入两间 SPA 技师房，关闭到房核对以便立即上钟测试
-  for (const [kind, csv] of [
-    ['zones', ['楼层,区域名(中文),区域名(英文),备注', 'L9,合成SPA测试区,Sample SPA9,合成'].join('\r\n')],
-    ['spaces', ['楼层,区域字母,编码,业态,容量(人),建议显示名,面积,编码图原始标注,备注', 'L9,S,S901,SPA,2,合成SPA 901,,S901,', 'L9,S,S902,SPA,2,合成SPA 902,,S902,'].join('\r\n')],
-  ] as const) {
-    expect((await api(ctx.app, ctx.owner, 'POST', '/api/admin/spaces/imports', { kind, fileName: `${kind}-9.csv`, csv, encoding: 'UTF-8', clientKey: randomUUID() })).status).toBe(201);
-  }
+  // 导入两间 SPA 技师房（使用默认台账楼层 L3），关闭到房核对以便立即上钟测试
+  const imp = await api(ctx.app, ctx.owner, 'POST', '/api/admin/spaces/imports', {
+    kind: 'spaces',
+    fileName: 'spaces-booking-call.csv',
+    csv: ['楼层,区域字母,编码,业态,容量(人),建议显示名,面积,编码图原始标注,备注', 'L3,S,S301,SPA,2,合成SPA 301,,S301,', 'L3,S,S302,SPA,2,合成SPA 302,,S302,'].join('\r\n'),
+    encoding: 'UTF-8',
+    clientKey: randomUUID(),
+  });
+  expect(imp.status, JSON.stringify(imp.body)).toBe(201);
   const ledger = (await api<SpaceLedger>(ctx.app, ctx.owner, 'GET', '/api/admin/spaces')).body;
-  const s901 = ledger.spaces.find((s) => s.code === 'S901')!.id;
-  const s902 = ledger.spaces.find((s) => s.code === 'S902')!.id;
+  const s901 = ledger.spaces.find((s) => s.code === 'S301')!.id;
+  const s902 = ledger.spaces.find((s) => s.code === 'S302')!.id;
   const curRules = (await api(ctx.app, ctx.owner, 'GET', '/api/admin/room-center-rules')).body;
   expect((await api(ctx.app, ctx.owner, 'PUT', '/api/admin/room-center-rules', { ...curRules, tagCheck: false })).status).toBe(200);
 
