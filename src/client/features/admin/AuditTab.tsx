@@ -277,6 +277,7 @@ const ACTION_LABELS: Record<string, { label: string; tone: 'neutral' | 'pine' | 
   dishes_fields_bulk: { label: '菜品批量改档口、餐段、分区', tone: 'neutral' },
   dish_deleted: { label: '删除菜品', tone: 'clay' },
   dish_restored: { label: '恢复菜品', tone: 'neutral' },
+  dishes_purged: { label: '清掉已删除的菜', tone: 'clay' },
 };
 
 function describe(detail: Record<string, unknown>): string {

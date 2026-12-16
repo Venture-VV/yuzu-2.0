@@ -380,3 +380,105 @@ test('菜品 SKU 表：审查补的（Codex #589）', async ({ step }) => {
     expect((await dishOf('回锅肉'))!.prices).toEqual([{ tier: 'standard', price: 4800 }]);
   });
 });
+
+// 店主 2026-12-16（LS18）：「上传后如果重名且并已删除的sku 我还要跳出去处理，我不想跳出去处理」——
+// 表里写了「已删除的菜」的名字（或编码）：就地恢复那一道再按表改（编码照旧）；升级 763 清理掉的菜（LS17）不再占名字，同名的当新菜加；
+// 和别的收银项目（不是菜）重名的预览就列成能在弹窗里改的问题，不会等到确认生效才失败。
+test('菜品 SKU 表：重名的已删除菜在上传里就地处理（LS18）', async ({ step }) => {
+  const { syncProductLibrary } = await import('../src/server/modules/product-library/sync');
+  const skuOf = async (id: number) => (await ctx.sql<{ skuCode: string }[]>`SELECT sku_code FROM product_skus WHERE source_kind = 'service_item' AND source_key = ${String(id)}`)[0]?.skuCode;
+  /** 新建一道菜、发编码、删掉；返回编号与编码 */
+  const deletedDish = async (name: string) => {
+    const r = await api(ctx.app, ctx.owner, 'POST', '/api/dining/dishes', {
+      clientKey: randomUUID(),
+      name,
+      category: '餐饮',
+      slot: 'restaurant:餐饮',
+      stationId: station['热菜档'],
+      prices: { standard: 3000 },
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    await syncProductLibrary(ctx.sql);
+    const d = (await dishOf(name))!;
+    const del = await api(ctx.app, ctx.owner, 'POST', `/api/dining/dishes/${d.id}/delete`, { clientKey: randomUUID(), rev: d.rev });
+    expect(del.status, JSON.stringify(del.body)).toBe(200);
+    return { id: d.id, sku: (await skuOf(d.id))! };
+  };
+  const withRows = async (extra: Record<string, string>[]) => {
+    const { header, rows } = await exported();
+    return { header, records: [...rows.map((r) => asRecord(header, r)), ...extra] };
+  };
+  const row = (name: string, more: Record<string, string> = {}) => ({ 菜品名称: name, 分类: '餐饮', 中: '√', 晚: '√', '2楼零点': '√', 档口1: '热菜档', '售价(元)': '36', ...more });
+
+  await step('编码空着、菜名是已删除的菜：预览不报问题，列成「重新上架」写明恢复；生效后还是那一道（编码照旧），回到菜品表、在售、价照表', async () => {
+    const old = await deletedDish('葱油拌面');
+    const { header, records } = await withRows([row('葱油拌面')]);
+    const p = await preview(sheetFile(header, records));
+    expect(p.status, JSON.stringify(p.body)).toBe(200);
+    expect(p.body.issues).toEqual([]);
+    const c = p.body.changes.find((x) => x.name === '葱油拌面')!;
+    expect(c).toMatchObject({ kind: 'resume', code: old.sku });
+    expect(c.details.join('；')).toMatch(/恢复已删除的菜/);
+    expect(p.body.counts.new).toBe(0);
+    const r = await apply(p.body);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    const d = (await dishOf('葱油拌面'))!;
+    expect(d).toMatchObject({ id: old.id, deleted: false, active: true });
+    expect(d.prices).toEqual([{ tier: 'standard', price: 3600 }]);
+    expect(d.salePeriods).toEqual(['lunch', 'dinner']);
+    expect(await skuOf(old.id)).toBe(old.sku);
+  });
+
+  await step('编码写的是已删除的菜的、售价空着：一样就地恢复，售价照原来的', async () => {
+    const old = await deletedDish('麻酱凉皮');
+    const { header, records } = await withRows([row('麻酱凉皮', { SKU编码: old.sku, '售价(元)': '' })]);
+    const p = await preview(sheetFile(header, records));
+    expect(p.status, JSON.stringify(p.body)).toBe(200);
+    expect(p.body.issues).toEqual([]);
+    expect(p.body.changes.find((x) => x.name === '麻酱凉皮')).toMatchObject({ kind: 'resume', code: old.sku });
+    expect(p.body.notes.some((n) => n.name === '麻酱凉皮' && /售价空着/.test(n.message))).toBe(true);
+    expect((await apply(p.body)).status).toBe(200);
+    const d = (await dishOf('麻酱凉皮'))!;
+    expect(d).toMatchObject({ id: old.id, deleted: false, active: true });
+    expect(d.prices).toEqual([{ tier: 'standard', price: 3000 }]);
+  });
+
+  await step('升级 763 清理掉的菜（LS17）不占名字：同名的、写着它编码的都当新菜加（发新编码），清理掉的那一行照旧', async () => {
+    const a = await deletedDish('担担面');
+    const b = await deletedDish('油泼面');
+    await ctx.sql`UPDATE service_items SET dish_purged_at = now() WHERE id IN (${a.id}, ${b.id})`;
+    const { header, records } = await withRows([row('担担面'), row('油泼面新做法', { SKU编码: b.sku })]);
+    const p = await preview(sheetFile(header, records));
+    expect(p.status, JSON.stringify(p.body)).toBe(200);
+    expect(p.body.issues).toEqual([]);
+    expect(p.body.changes.filter((x) => x.name === '担担面' || x.name === '油泼面新做法').map((x) => x.kind)).toEqual(['new', 'new']);
+    expect(p.body.notes.some((n) => n.name === '油泼面新做法' && /清理掉/.test(n.message))).toBe(true);
+    const r = await apply(p.body);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    await syncProductLibrary(ctx.sql);
+    const fresh = (await dishOf('担担面'))!;
+    expect(fresh.id).not.toBe(a.id);
+    expect(fresh).toMatchObject({ deleted: false, active: true });
+    expect(await skuOf(fresh.id)).not.toBe(a.sku);
+    const [kept] = await ctx.sql<{ purged: boolean; name: string }[]>`SELECT dish_purged_at IS NOT NULL AS purged, name FROM service_items WHERE id = ${a.id}`;
+    expect(kept).toEqual({ purged: true, name: '担担面' });
+    // 菜品管理里新建同名的也不再拦
+    const again = await api(ctx.app, ctx.owner, 'POST', '/api/dining/dishes', {
+      clientKey: randomUUID(),
+      name: '油泼面',
+      category: '餐饮',
+      slot: 'restaurant:餐饮',
+      stationId: station['热菜档'],
+      prices: { standard: 2000 },
+    });
+    expect(again.status, JSON.stringify(again.body)).toBe(201);
+  });
+
+  await step('和别的收银项目（不是菜）重名：预览就列成能在弹窗里改名的问题，不等确认生效才失败', async () => {
+    await ctx.sql`INSERT INTO service_items (name, category, price, active) VALUES ('足浴套餐', '足疗', 12800, true)`;
+    const { header, records } = await withRows([row('足浴套餐')]);
+    const p = await preview(sheetFile(header, records));
+    expect(p.status, JSON.stringify(p.body)).toBe(200);
+    expect(p.body.issues).toEqual([expect.objectContaining({ name: '足浴套餐', field: 'name', message: expect.stringMatching(/别的收银项目/) })]);
+  });
+});

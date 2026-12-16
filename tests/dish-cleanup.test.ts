@@ -1,7 +1,7 @@
 // 菜品理顺第 1 批「列表干净」（店主 2026-12-13，docs/DISH_UNIFY.md 第 3 节，docs/PENDING_DECISIONS.md LS6、LS12、LS13；迁移 927–928）：
 //   · 要清理的菜：下架了、还没删的菜；只给能管价目的人（店主、店总）；
 //   · 成批删除：菜下架并标删除；同一个编号重提只办一次；版本对不上、菜又上架了整批不做；
-//   · 删掉的菜不在单子上，在「已删除的菜」里能恢复（恢复后是下架的）。
+//   · 删掉的菜不在单子上，在「已删除的菜」里能恢复（恢复后是下架的）；升级 763 清掉的（LS17）不再列、不能恢复。
 // 菜品 SKU 表第 3 批 3c（docs/DISH_SKU_MATRIX.md）起全品类价目表不再管菜：清理单不再列价目表条目，删菜也不动价目表
 // （以前导进来的零点菜品那几行在价目表里本来就不显示，这里照旧留着、不记改价留痕）。
 // 全部是合成数据。
@@ -136,5 +136,16 @@ test('要清理的菜', async ({ step }) => {
     expect(ab.body).toMatchObject({ found: false, abandoned: true });
     const late = await cleanup({ clientKey: key, dishes: [{ id: 999999, rev: '1' }] });
     expect(late.status).toBe(409);
+  });
+  await step('升级 763 清掉的（LS17）：「已删除的菜」不再列；恢复、上架都拒绝', async () => {
+    const two = (await board()).dishes.find((d) => d.name === '2')!;
+    expect(two).toMatchObject({ deleted: true });
+    await ctx.sql`UPDATE service_items SET dish_purged_at = now() WHERE id = ${two.id}`;
+    expect((await board()).dishes.some((d) => d.id === two.id)).toBe(false);
+    const back = await api(ctx.app, ctx.owner, 'POST', `/api/dining/dishes/${two.id}/restore`, { clientKey: randomUUID(), rev: two.rev });
+    expect(back.status).toBe(404);
+    expect(back.body.error.message).toContain('已经清理掉了');
+    const on = await api(ctx.app, ctx.owner, 'POST', `/api/dining/dishes/${two.id}/active`, { clientKey: randomUUID(), active: true, rev: two.rev });
+    expect(on.status).toBe(404);
   });
 });
