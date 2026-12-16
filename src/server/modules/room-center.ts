@@ -98,7 +98,7 @@ import { loadUsageRules, usageBoard } from './usages';
 import { lockCategories } from './table-types';
 import { loadFeePlans, saveFeePlan, saveFeePlans } from './room-fee-plans';
 import { feeEventText, registerRoomFeeRoutes, roomFeeCards } from './room-fee-board';
-import { orderOnlyCard, statusOnlyCard } from './room-center-cards';
+import { arrangeOnlyGuest, orderOnlyCard, statusOnlyCard, statusOnlyCheckoutPreview } from './room-center-cards';
 import { hotelRoomHomes, loadHotelLink } from './room-hotel-link';
 import { hotelCategoryOf } from '@shared/room-hotel-link';
 import { feeConvertPreview } from './room-fee-convert';
@@ -1184,15 +1184,6 @@ export async function lookupGuest(deps: Deps, raw: unknown): Promise<RoomGuestLo
   };
 }
 
-const NO_SPEND = { amount: 0, count: 0, lastAt: null } as const;
-/**
- * 只为「项目安排」出单查手牌的（康美部，店主 2026-12-15「只开项目安排」）：留出单要的——姓名、性别（按入场的区，挑项目要）、登记在哪间、入场时刻；
- * 账单金额、这次的消费、会员档阶、电话、前台备注都不给（照 FT-13，康美部不看客人的金额与资料）
- */
-export function arrangeOnlyGuest(g: RoomGuestLookup): RoomGuestLookup {
-  return { ...g, memberGradeLabel: null, billAmount: 0, profile: { gender: g.profile.gender, phone: null, dining: { ...NO_SPEND }, massage: { ...NO_SPEND }, remark: '' } };
-}
-
 /**
  * CRM 房态 P03 需求 4（店主 2026-12-08）：刷手牌后的客人信息——只读，只看这次来访（手牌上这一张账单）的单。
  * 性别按入场的区（男宾、女宾、儿童）；联系方式是会员的手机号（打码，散客没有）；消费分两类：按摩项目（技师的项目）、餐饮娱乐（其余，门票不算），
@@ -1246,6 +1237,9 @@ export function registerRoomCenterRoutes(app: FastifyInstance, deps: Deps) {
   const dispatch = guard('technician.dispatch');
   // 「项目安排」（店主 2026-12-15，docs/CRM_ROOM_FLOW.md 第 55 节）：有钟房派钟的照旧；没有的（康美部）靠「项目安排」（room.arrange）
   const arranger = guardAny('technician.dispatch', 'room.arrange');
+  // 退房、换房（店主 2026-12-16，docs/CRM_ROOM_FLOW.md 第 60 节）：有钟房派钟的照旧；没有的（康美部）靠「房间调度」（room.dispatch）。
+  // 撤房、并房、拆并照旧只给钟房派钟
+  const turnover = guardAny('technician.dispatch', 'room.dispatch');
   const housekeep = guard('room.housekeep');
   const board = (req: { actor: Actor }) => roomCenterBoard(deps, req.actor);
   const space = async (req: { params: unknown }) => {
@@ -1260,7 +1254,11 @@ export function registerRoomCenterRoutes(app: FastifyInstance, deps: Deps) {
     if (isRoomStatusOnly(req.actor)) throw forbidden('康美部的账户在房态中心只看房态与客人的手牌号');
   };
   app.get('/api/room-center/rooms/:id/history', { preHandler: [read, notStatusOnly] }, async (req) => roomHistory(deps, await space(req)));
-  app.get('/api/room-center/rooms/:id/checkout-preview', { preHandler: [dispatch, notStatusOnly] }, async (req) => roomCheckoutPreview(deps, await space(req)));
+  // 退房预览：康美部的账户（FT-13）只拿到房费与还有几个项目没做完（statusOnlyCheckoutPreview），客人的账、技师、按摩合计不给
+  app.get('/api/room-center/rooms/:id/checkout-preview', { preHandler: turnover }, async (req) => {
+    const p = await roomCheckoutPreview(deps, await space(req));
+    return isRoomStatusOnly(req.actor) ? statusOnlyCheckoutPreview(p) : p;
+  });
   // 按手牌查客人：钟房派钟的岗位照旧看全部；只靠「项目安排」来查的、与康美部的账户（FT-13，要有「项目安排」）只给出单要的（arrangeOnlyGuest）
   const guestRead = async (req: { actor: Actor }) => {
     if (isRoomStatusOnly(req.actor) && !can(req.actor, 'room.arrange')) throw forbidden('康美部的账户在房态中心只看房态与客人的手牌号');
@@ -1342,16 +1340,16 @@ export function registerRoomCenterRoutes(app: FastifyInstance, deps: Deps) {
     return board(req);
   });
   app.post('/api/room-center/rooms/:id/usage', { preHandler: guard('room.operate') }, async (req) => openRoomUsage(deps, await space(req), req.body, ctxOf(req)));
-  app.post('/api/room-center/rooms/:id/move', { preHandler: dispatch }, async (req) => {
+  app.post('/api/room-center/rooms/:id/move', { preHandler: turnover }, async (req) => {
     await moveRoom(deps, await space(req), req.body, ctxOf(req));
     return board(req);
   });
   // CRM 房态 P01 需求 1：房里几位时单独换一位（room-center-guest-move.ts）
-  app.post('/api/room-center/rooms/:id/move-guest', { preHandler: dispatch }, async (req) => {
+  app.post('/api/room-center/rooms/:id/move-guest', { preHandler: turnover }, async (req) => {
     await moveGuest(deps, await space(req), req.body, ctxOf(req));
     return board(req);
   });
-  app.post('/api/room-center/rooms/:id/checkout', { preHandler: dispatch }, async (req) => {
+  app.post('/api/room-center/rooms/:id/checkout', { preHandler: turnover }, async (req) => {
     await checkoutRoom(deps, await space(req), req.body, ctxOf(req));
     return board(req);
   });
@@ -1403,22 +1401,26 @@ export function registerRoomCenterRoutes(app: FastifyInstance, deps: Deps) {
 
   // 「结果待确认」（8.1.16）：房间动作按编号只读查回（GET）、确认作废（POST abandon；之后原请求即使到达也整笔不做）。
   // 只认房态中心的两类，按原业务的权限（改房态要「客房打扫、维修」，换房、退房、并房要「钟房派钟」）——只管打扫的后勤没有前台权限，
-  // 走前台的 /api/frontdesk/ops 查不了自己改房态的那一笔，所以在这里另开一个。查到的是别的业务的编号按查不到回（不给别的业务的内容）
+  // 走前台的 /api/frontdesk/ops 查不了自己改房态的那一笔，所以在这里另开一个。查到的是别的业务的编号按查不到回（不给别的业务的内容）。
+  // 店主 2026-12-16：康美部靠「房间调度」退房、换房，自己那一笔也要查得回、作废得了（调度那一类认钟房派钟或房间调度其中一样）
   const SpaceOpQuery = z.object({ type: z.enum(['space_state', 'space_dispatch'], '缺少原操作的业务类型') });
   const OpKey = z.object({ key: z.uuid('操作编号格式不正确') });
   const spaceOp = (req: { actor: Actor; params: unknown }, raw: unknown) => {
     const { key } = parse(OpKey, req.params);
     const { type } = parse(SpaceOpQuery, raw ?? {});
-    if (!FRONTDESK_OP_PERMISSIONS[type].every((p) => can(req.actor, p))) throw forbidden('处理这笔要有原业务的权限，请由有权限的员工处理');
+    const allowed = type === 'space_dispatch' ? can(req.actor, 'technician.dispatch') || can(req.actor, 'room.dispatch') : FRONTDESK_OP_PERMISSIONS[type].every((p) => can(req.actor, p));
+    if (!allowed) throw forbidden('处理这笔要有原业务的权限，请由有权限的员工处理');
     return { key, type };
   };
   const onlySpace = (type: 'space_state' | 'space_dispatch', r: FrontdeskOpLookup): FrontdeskOpLookup => (r.found && r.type !== type ? { found: false, abandoned: false } : r);
-  app.get('/api/room-center/ops/:key', { preHandler: read }, async (req) => {
+  // 查回、作废：能看房态中心的，或有「房间调度」的（康美部只看房态，不在 read 里）；具体哪一类再按 spaceOp 核对
+  const opRead = guardAny(...ROOM_CENTER_READ, 'room.dispatch');
+  app.get('/api/room-center/ops/:key', { preHandler: opRead }, async (req) => {
     const { key, type } = spaceOp(req, req.query);
     const { lookupFrontdeskOp } = await import('./frontdesk/visits');
     return onlySpace(type, (await lookupFrontdeskOp(sql, key, deps.config.timezone, type)) as FrontdeskOpLookup);
   });
-  app.post('/api/room-center/ops/:key/abandon', { preHandler: read }, async (req) => {
+  app.post('/api/room-center/ops/:key/abandon', { preHandler: opRead }, async (req) => {
     const { key, type } = spaceOp(req, req.body);
     const { abandonFrontdeskOp } = await import('./frontdesk/visits');
     return onlySpace(type, (await abandonFrontdeskOp(deps, key, type, ctxOf(req))) as FrontdeskOpLookup);

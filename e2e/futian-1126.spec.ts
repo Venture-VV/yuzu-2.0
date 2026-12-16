@@ -55,6 +55,8 @@ test.describe('福田店整改 2026-11-26', () => {
     const newFee = rulesCard.getByTestId('rc-rule-new-fee');
     const box = newFee.getByRole('checkbox', { name: /新房费计价/ });
     await expect(box).not.toBeChecked();
+    // 打开以前存着的时段（重跑时有上一次的），关掉以后在它后面多一段（#692）
+    const periodsBefore = (await getJson<RoomCenterRules>(page, '/api/admin/room-center-rules')).newRoomFee.periods;
     let onSince: string | null = null;
     try {
       await newFee.getByText('新房费计价：', { exact: false }).click();
@@ -73,6 +75,11 @@ test.describe('福田店整改 2026-11-26', () => {
     }
     await page.reload();
     await expect(page.getByTestId('rc-rule-new-fee').getByRole('checkbox', { name: /新房费计价/ })).not.toBeChecked();
-    expect((await getJson<RoomCenterRules>(page, '/api/admin/room-center-rules')).newRoomFee).toEqual({ enabled: false, since: onSince });
+    // 关掉时记下打开着的那一段：开着时开的房关掉以后照新规矩收完（#692）
+    expect((await getJson<RoomCenterRules>(page, '/api/admin/room-center-rules')).newRoomFee).toEqual({
+      enabled: false,
+      since: onSince,
+      periods: [...periodsBefore, { from: onSince, to: expect.any(String) }],
+    });
   });
 });

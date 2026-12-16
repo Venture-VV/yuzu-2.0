@@ -29,9 +29,11 @@ export interface FeeRun {
   segments: FeeRunSegment[];
   choice: FeeChoice | null;
   version: number;
+  /** 结束、撤销的时刻；在计费的为 null */
+  endedAt: string | null;
 }
 
-const COLUMNS = (db: Db) => db`id, space_id, visit_id, status, started_at, started_by, segments, choice, version`;
+const COLUMNS = (db: Db) => db`id, space_id, visit_id, status, started_at, started_by, segments, choice, version, ended_at`;
 
 const runOf = (r: FeeRun): FeeRun => ({
   ...r,
@@ -40,6 +42,7 @@ const runOf = (r: FeeRun): FeeRun => ({
   visitId: Number(r.visitId),
   startedBy: Number(r.startedBy),
   startedAt: new Date(r.startedAt).toISOString(),
+  endedAt: r.endedAt ? new Date(r.endedAt).toISOString() : null,
 });
 
 /** 这几间房在计费的计费单（只读、不加锁） */
@@ -51,19 +54,18 @@ export async function runningFeeRuns(db: Db, spaceIds: number[]): Promise<Map<nu
   return new Map(rows.map((r) => [Number(r.spaceId), runOf(r)]));
 }
 
-/** 这间房在计费的计费单；lock 时锁住这一行（调用方已锁房态行） */
+/**
+ * 这间房在计费的计费单；lock 时锁住这一行（调用方已锁房态行）。
+ * 在计费的单就是这间房现在这一段的：房间空了就收尾（endIdleFeeRunsTx，退房、结账、撤房、自动转待清都调），房间从没人到有人之前
+ * 也先收尾剩下的（endIdleFeeRunsTx，开房登记、换进来都调），所以不再按现在的登记单去推「这张单对不对得上这一段」——
+ * 单独换走一位以后，留下的客人登记得晚于开始计费，那样推会把在计费的单当成旧单、房费不收（Codex 审查 #686）
+ */
 export async function runningFeeRun(db: Db, spaceId: number, lock = false): Promise<FeeRun | null> {
   const [row] = lock
     ? await db<FeeRun[]>`SELECT ${COLUMNS(db)} FROM room_fee_runs WHERE store_id = ${currentStoreId()} AND status = 'running' AND space_id = ${spaceId} FOR UPDATE`
     : await db<FeeRun[]>`SELECT ${COLUMNS(db)} FROM room_fee_runs WHERE store_id = ${currentStoreId()} AND status = 'running' AND space_id = ${spaceId}`;
   return row ? runOf(row) : null;
 }
-
-/**
- * 计费单对得上这一段（从 segmentStart 开房起）：开始计费在这一段开房以后。之前一段剩下没收尾的（房间从别的路径空了）不算，
- * 免得新开的房接着旧的计费单算
- */
-export const runFitsSegment = (run: Pick<FeeRun, 'startedAt'>, segmentStart: Date) => Date.parse(run.startedAt) >= segmentStart.getTime();
 
 /**
  * 这间房这一段（从 segmentStart 开房起、到 until 为止）的计费单：这一段里开始计费的、没撤销的最近一张（在计费的或已经结束的）；没有为 null。
@@ -96,7 +98,8 @@ export function feeRunQuote(run: Pick<FeeRun, 'segments' | 'choice'>, at: Date):
 
 /**
  * 房间结束（事务里，这几间房的登记单已经收尾以后调）：已经没有开着的登记单的房间，在计费的计费单记成结束。
- * 退房、下钟后自动转待清、收银台结账、撤房、撤销来访都调；返回收尾了哪几张
+ * 退房、下钟后自动转待清、收银台结账、撤房、撤销来访都调；房间从没人到有人之前（开房登记、换进来，房态行已锁）也调一次，
+ * 把房间从别的路径空出来、没收尾的旧单先收尾，新开的房不接着它算。返回收尾了哪几张
  */
 export async function endIdleFeeRunsTx(tx: Tx, spaceIds: number[], at: Date, staffId: number): Promise<number[]> {
   if (spaceIds.length === 0) return [];
@@ -108,8 +111,8 @@ export async function endIdleFeeRunsTx(tx: Tx, spaceIds: number[], at: Date, sta
   return rows.map((r) => Number(r.id));
 }
 
-/** 一张计费单记成结束（事务里，已锁那一行；剩下没收尾的旧单、换房时对不上这一段的） */
-export async function endFeeRunTx(tx: Tx, runId: number, at: Date, staffId: number): Promise<void> {
+/** 一张计费单记成结束（事务里，已锁那一行；换去的房间剩下没收尾的旧单） */
+async function endFeeRunTx(tx: Tx, runId: number, at: Date, staffId: number): Promise<void> {
   await tx`
     UPDATE room_fee_runs SET status = 'ended', ended_at = greatest(${at}::timestamptz, started_at), ended_by = ${staffId}, version = version + 1
     WHERE id = ${runId} AND status = 'running'`;

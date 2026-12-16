@@ -39,6 +39,7 @@
 // 点餐平板 / 他店查询 / 设计师这几种专用账号）照旧按下面的旧岗位规则。新增「管理本部门员工账号」（staff.dept）。
 // 店主 2026-12-15（docs/CRM_ROOM_FLOW.md 第 55 节）：新增「项目安排」（room.arrange）与「看平面图」（room.map），给没有钟房派钟、客房权限的康美部用。
 // 店主 2026-12-16（docs/POSITIONS_V8118.md 第 6 节）：新增「泡池」（technician.pool），给看泡池、不看钟房的男宾部、女宾部用。
+// 店主 2026-12-16（docs/CRM_ROOM_FLOW.md 第 60 节）：新增「房间调度：退房、换房」（room.dispatch），给没有钟房派钟的康美部在康美养生退房、换房。
 
 import { applyAdjust, hasAllPermissions, positionDefaults, type PermissionAdjust, type PositionKey, type PositionOverrides } from './positions';
 
@@ -421,6 +422,13 @@ export const PERMISSIONS = {
    * 有「客房入住」「客房打扫」「结账收款」的岗位本来就能看，不靠这一项；康美部的账户在图上照 FT-13 只看房态与手牌号。默认同「项目安排」
    */
   'room.map': { roles: ['owner', 'store_manager'], duties: ['kangmei'] },
+  /**
+   * 房间调度：退房、换房（店主 2026-12-16「康美部的员工也需要开启退房、换房等操作权限」，docs/CRM_ROOM_FLOW.md 第 60 节）：没有「钟房派钟」的岗位（康美部）
+   * 在康美养生给技师房、休息床位退房（转待清、按规则记房费）与换房（整间或只换一位）。有「钟房派钟」的岗位本来就能做，不靠这一项。
+   * 康美部的账户照 FT-13 看不到客人的账：退房预览只给房费与还有几个项目没做完，账没结的一律带着手牌在店、到前厅收银台结；免房费由前厅在收银台办。
+   * 撤房、并房、上钟下钟、换技师照旧要「钟房派钟」。旧岗位默认店主、店总与带「康美部」职责的；新岗位进康美部负责人、员工与总经办（迁移 762）
+   */
+  'room.dispatch': { roles: ['owner', 'store_manager'], duties: ['kangmei'] },
   /** 实时位置（v0.7.17，待确认：前台岗位）：平面图上的在场人员、区域人数、轨迹；只显示手牌号与技师，不显示会员姓名、手机号 */
   'location.view': { roles: ['owner', 'store_manager', 'duty_manager', 'clerk'] },
   /** 上报位置（v0.7.17，待确认：店主、店总）：后台模拟刷卡；RQ-001 的设备桥用只有这项权限的账号登录上报 */
@@ -786,6 +794,7 @@ export const PERMISSION_LABELS: Record<Permission, string> = {
   'room.housekeep': '客房打扫、维修（房态）',
   'room.arrange': '项目安排：几位客人一张表一次出单（给没有「钟房派钟」的岗位用，如康美部；还要有「前台操作」）',
   'room.map': '看平面图（康美养生、休闲娱乐的房间平面图，只看）',
+  'room.dispatch': '房间调度：康美养生的退房、换房（给没有「钟房派钟」的岗位用，如康美部；看不到客人的账，免房费在前厅收银台办）',
   'location.view': '看实时位置（平面图上的在场人员与轨迹）',
   'location.report': '上报位置（模拟刷卡、设备桥）',
   'guide.view': '看对客导览（区域导览图、门店大屏轮播）',
@@ -881,6 +890,7 @@ export const PERMISSION_GROUPS: { title: string; items: Permission[] }[] = [
       'room.housekeep',
       'room.arrange',
       'room.map',
+      'room.dispatch',
       'booking.manage',
       'booking.technician',
       'platform.redeem',

@@ -30,6 +30,7 @@ import {
   ROOM_CENTER_RULES_KEY,
   isWormholeType,
   ROOM_FEE_STEP_OPTIONS,
+  toggleNewRoomFee,
   type RoomCenterRules,
 } from '@shared/room-center-rules';
 import { CALL_TYPES } from '@shared/technicians';
@@ -46,8 +47,8 @@ import { PostInput, postChargesTx } from './frontdesk/bills';
 import { checkBackfillAt } from './frontdesk/backfill';
 import { assertBillUnlocked, assertOpen, businessDate, hashRequest, lockVisits, runIdempotent } from './frontdesk/common';
 import { assertRoomVersion, bumpRoomVersion, loadRoomFacts, logRoomEvent, roomLabel } from './room-center-core';
-import { loadRoomCenterRules, loadStoredRoomCenterRules, roomSegmentOf } from './room-center-fees';
-import { endIdleFeeRunsTx, runFitsSegment, runningFeeRun } from './room-fee-runs-core';
+import { loadRoomCenterRules, loadStoredRoomCenterRules } from './room-center-fees';
+import { endIdleFeeRunsTx, runningFeeRun } from './room-fee-runs-core';
 import { unpricedServiceRooms } from './room-price';
 import { findSeller, HOTEL_ELSEWHERE, openRooms, roomOf, runRoomOp } from './room-center-ops';
 import { assertItemsFitRoom } from './room-waits';
@@ -160,15 +161,8 @@ async function saveRoomCenterRules(deps: Deps, raw: unknown, ctx: OpContext): Pr
         roomPrice: input.roomPrice ?? before.roomPrice,
         inspectStep: input.inspectStep ?? before.inspectStep,
         overnightStandard: input.overnightStandard ?? before.overnightStandard,
-        // 打开的那一刻记下；已经开着的不改时刻；关掉留着上次打开的时刻（newRoomFeeUsed：结账还要照计费单收完在计费的房）
-        newRoomFee:
-          input.newRoomFee === undefined
-            ? before.newRoomFee
-            : !input.newRoomFee.enabled
-              ? { enabled: false, since: before.newRoomFee.since }
-              : before.newRoomFee.enabled
-                ? before.newRoomFee
-                : { enabled: true, since: (ctx.at ?? new Date()).toISOString() },
+        // 打开的那一刻记下；已经开着的不改时刻；关掉留着上次打开的时刻、把打开着的这一段记下（关掉以前开的照新规矩收完）
+        newRoomFee: input.newRoomFee === undefined ? before.newRoomFee : toggleNewRoomFee(before.newRoomFee, input.newRoomFee.enabled, ctx.at ?? new Date()),
         autoExcluded: input.autoExcluded ? await activeSpaceIds(tx, input.autoExcluded) : before.autoExcluded,
         // 需求 4、FJ35：房型能做、首选的项目分类在后台「房间 → 项目与房间」里单独存（saveRoomItemMatrix），这里不改
         itemCategories: before.itemCategories,
@@ -244,22 +238,7 @@ export async function revokeRoom(deps: Deps, spaceId: number, raw: unknown, ctx:
       if (done) throw conflict('REVOKE_DONE', `${done.techNo} 号 ${done.techName}的钟（${done.sessionNo}）已经下钟，不能撤房；请退房`);
     }
     // 第 3 批 3b：在计费的房先撤销计费（起开费作废、写原因），再撤房；不然起开费还挂在手牌上
-    const run = await runningFeeRun(tx, spaceId);
-    if (
-      run &&
-      runFitsSegment(
-        run,
-        (
-          await roomSegmentOf(
-            tx,
-            spaceId,
-            guests.map((g) => Number(g.registration!.id)),
-          )
-        ).start,
-      )
-    ) {
-      throw conflict('FEE_RUNNING', `${x.label} 在计费：先撤销计费（起开费作废），再撤房`);
-    }
+    if (await runningFeeRun(tx, spaceId)) throw conflict('FEE_RUNNING', `${x.label} 在计费：先撤销计费（起开费作废），再撤房`);
     const sessionIds = guests.flatMap((g) => g.sessions.map((s) => Number(s.id))).sort((a, b) => a - b);
     // 来访 → 账单 → 明细 → 技师队列 → 钟单（与钟房退钟同一个顺序）
     const visits = await lockVisits(

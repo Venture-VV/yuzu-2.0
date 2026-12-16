@@ -5,6 +5,7 @@
 //   · 房间结束：房态退房、换房以后在新房退房、收银台最后一位结账，按用的时间挂余下的或差额（只收一次）；
 //   · 计费中的房下钟以后不自动转待清（FJ5）；没开始计费的照常自动转待清、不收房费；
 //   · 没有「钟房派钟」的岗位开始不了、撤销不了，只看房态的看板上没有房费；
+//   · 康美部靠「房间调度」（店主 2026-12-16，迁移 762）换在计费的房、退房，计费单照样跟着走、退房收尾，预览只给房费；
 //   · 房费与账单的自检（room_charges）照常通过。
 // 时间用改库里的时刻模拟（登记、计费单、钟单往前挪）。全部是合成数据。
 
@@ -173,7 +174,7 @@ afterAll(async () => ctx?.close());
 test('新房费计价：开始计费、撤销计费、房间结束补差', async ({ step }) => {
   await step('开关默认关：开了房也不能开始计费、卡片上没有房费；打开以前开的房照旧（FJ47）', async () => {
     const r0 = (await api(ctx.app, ctx.owner, 'GET', '/api/admin/room-center-rules')).body as RoomCenterRules;
-    expect(r0.newRoomFee).toEqual({ enabled: false, since: null });
+    expect(r0.newRoomFee).toEqual({ enabled: false, since: null, periods: [] });
     const [g] = await enter();
     await register('F311', g!.tagCode, '01');
     expect((await room('F311')).fee ?? null).toBeNull();
@@ -330,6 +331,31 @@ test('新房费计价：开始计费、撤销计费、房间结束补差', async
     await selfCheck();
   });
 
+  await step('康美部靠「房间调度」（店主 2026-12-16，迁移 762）换在计费的房、退房：计费单照样跟着走、退房补差收尾；预览只给房费', async () => {
+    const km = await login(ctx.app, 'km_fee');
+    const [g] = await enter();
+    await register('F312', g!.tagCode, '02');
+    expect((await act('F312', 'fee-start')).status).toBe(200);
+    await age('F312', 60);
+    const mv = await act('F312', 'move', { toSpaceId: spaceId.F313, note: '' }, km);
+    expect(mv.status, JSON.stringify(mv.body)).toBe(200);
+    expect((await runs('F313')).filter((x) => x.status === 'running').map((x) => x.segments.length)).toEqual([2]);
+    await age('F313', 90);
+    await finishAll('F313');
+    const p = (await api(ctx.app, km, 'GET', on('F313', 'checkout-preview'))).body as RoomCheckoutPreview;
+    expect(p.statusOnly).toBe(true);
+    expect(p.roomFee).toMatchObject({ mode: 'plan', amount: 8800, alreadyCharged: 17600 });
+    expect(p.roomFee!.overnight).toBeUndefined();
+    expect([p.unpaidTotal, p.guests[0]!.billAmount]).toEqual([0, 0]);
+    const out = await act('F313', 'checkout', { seenUnpaid: p.unpaidTotal, inHouse: true, seenRoomFee: p.roomFee!.amount }, km);
+    expect(out.status, JSON.stringify(out.body)).toBe(200);
+    expect((await feeLines(g!.visitId)).filter((l) => l.status === 'active').map((l) => l.amount)).toEqual([17600, 8800]);
+    expect((await runs('F313')).map((x) => x.status)).toEqual(['ended', 'ended']);
+    await clean('F312');
+    await clean('F313');
+    await selfCheck();
+  });
+
   await step('计费中的房下钟以后不自动转待清（FJ5）；没开始计费的照常自动转待清、不收房费', async () => {
     await rules({ autoDirtyMinutes: 20 });
     const [g] = await enter();
@@ -365,11 +391,13 @@ test('新房费计价：开始计费、撤销计费、房间结束补差', async
 
   await step('关掉开关：新开的房回到原来的规矩，卡片上没有房费', async () => {
     const r = await rules({ newRoomFee: { enabled: false } });
-    // 关掉留着打开的时刻（打开过的店结账还要照计费单收完在计费的房）；再打开记新的时刻
-    expect(r.newRoomFee).toEqual({ enabled: false, since: onSince });
+    // 关掉留着打开的时刻（打开过的店结账还要照计费单收完在计费的房），打开着的这一段记下；再打开记新的时刻
+    expect(r.newRoomFee).toEqual({ enabled: false, since: onSince, periods: [{ from: onSince, to: expect.any(String) }] });
     const again = await rules({ newRoomFee: { enabled: true } });
     expect(Date.parse(again.newRoomFee.since!)).toBeGreaterThan(Date.parse(onSince));
-    expect((await rules({ newRoomFee: { enabled: false } })).newRoomFee).toEqual({ enabled: false, since: again.newRoomFee.since });
+    const off2 = (await rules({ newRoomFee: { enabled: false } })).newRoomFee;
+    expect(off2).toMatchObject({ enabled: false, since: again.newRoomFee.since });
+    expect(off2.periods.map((x) => x.from)).toEqual([onSince, again.newRoomFee.since]);
     const [g] = await enter();
     await register('F311', g!.tagCode, '01');
     expect((await room('F311')).fee ?? null).toBeNull();
@@ -378,5 +406,173 @@ test('新房费计价：开始计费、撤销计费、房间结束补差', async
     await finishAll('F311');
     expect((await checkout('F311')).roomFee).toBeNull();
     await clean('F311');
+  });
+});
+
+test('计费单补漏（Codex 审查 #686 合并后报的四条）', async ({ step }) => {
+  const active = async (visitId: number) => (await feeLines(visitId)).filter((l) => l.status === 'active').map((l) => l.amount);
+
+  await step('打开开关', async () => {
+    expect((await rules({ newRoomFee: { enabled: true } })).newRoomFee.enabled).toBe(true);
+  });
+
+  // 拦的缺陷：留下的客人登记得晚于开始计费，按登记单推把在计费的单当成旧单——退房、结账不收余下的房费，还能重新开始计费把它冲掉
+  await step('开始计费的那位单独换走：计费单留在原房接着算，留下的人退房照计费单补差、挂在他手牌上', async () => {
+    const [g, h] = await enter(2);
+    await register('F311', g!.tagCode, '01');
+    expect((await act('F311', 'fee-start')).status).toBe(200);
+    await register('F311', h!.tagCode, '02', true);
+    const mv = await act('F311', 'move-guest', { visitId: g!.visitId, toSpaceId: spaceId.F312, note: '' });
+    expect(mv.status, JSON.stringify(mv.body)).toBe(200);
+    expect((await runs('F311')).at(-1)).toMatchObject({ status: 'running', visitId: g!.visitId });
+    expect((await room('F311')).fee).toMatchObject({ status: 'running', amount: 17600 });
+    expect(errCode(await act('F311', 'fee-start'))).toBe('FEE_RUNNING');
+    expect(errCode(await act('F311', 'revoke', { reason: '开错了' }))).toBe('FEE_RUNNING');
+    await age('F311', 150);
+    await finishAll('F311');
+    const p = await checkout('F311');
+    expect(p.roomFee).toMatchObject({ mode: 'plan', amount: 8800, alreadyCharged: 17600, tagCode: h!.tagCode });
+    expect(await active(h!.visitId)).toEqual([8800]);
+    expect(await active(g!.visitId)).toEqual([17600]);
+    expect((await runs('F311')).at(-1)!.status).toBe('ended');
+    // 换去的那间没开始计费：照新规矩不收
+    await finishAll('F312');
+    expect((await checkout('F312')).roomFee).toBeNull();
+    await clean('F311');
+    await clean('F312');
+    await selfCheck();
+  });
+
+  // 拦的缺陷：去掉按登记单推的核对以后，房间从别的路径空出来没收尾的计费单会被新开的房接着算
+  await step('房间空了计费单却没收尾（模拟从别的路径空出来）：再开房时先收尾，新开的房不接着它算', async () => {
+    const [g] = await enter();
+    await register('F313', g!.tagCode, '03');
+    expect((await act('F313', 'fee-start')).status).toBe(200);
+    await finishAll('F313');
+    const stale = (await runs('F313')).at(-1)!;
+    await ctx.sql.begin(async (tx) => {
+      await tx`UPDATE technician_sessions SET room_neutral = true WHERE space_id = ${spaceId.F313!}`;
+      await tx`ALTER TABLE room_registrations DISABLE TRIGGER USER`;
+      await tx`UPDATE room_registrations SET status = 'closed', closed_at = now(), closed_by = opened_by, close_kind = 'checkout', unpaid_cents = 0
+               WHERE space_id = ${spaceId.F313!} AND status = 'open'`;
+      await tx`ALTER TABLE room_registrations ENABLE TRIGGER USER`;
+    });
+    expect((await runs('F313')).at(-1)).toMatchObject({ id: stale.id, status: 'running' });
+    await clean('F313');
+    const [k] = await enter();
+    await register('F313', k!.tagCode, '04');
+    expect((await runs('F313')).find((x) => x.id === stale.id)!.status).toBe('ended');
+    expect((await room('F313')).fee).toMatchObject({ status: 'off' });
+    await age('F313', 150);
+    await finishAll('F313');
+    expect((await checkout('F313')).roomFee).toBeNull();
+    expect(await active(k!.visitId)).toEqual([]);
+    await clean('F313');
+  });
+
+  // 拦的缺陷：同房两位分开、同时结账时两边都以为对方还在、都不收房费，房间却空了、计费单收尾
+  await step('同房的一位在结账（锁着他的登记单）：另一位的结账排队等，不各算各的', async () => {
+    const [g, h] = await enter(2);
+    await register('F311', g!.tagCode, '01');
+    expect((await act('F311', 'fee-start')).status).toBe(200);
+    await register('F311', h!.tagCode, '02', true);
+    await age('F311', 150);
+    await finishAll('F311');
+    const ph = (await api(ctx.app, ctx.clerk, 'GET', `/api/frontdesk/checkout-preview?ids=${h!.visitId}`)).body as { totalAmount: number };
+    let release!: () => void;
+    let ready!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    const locked = new Promise<void>((r) => (ready = r));
+    // 另一个连接锁住 g 的登记单，就像 g 的结账正算到一半
+    const holder = ctx.sql.begin(async (tx) => {
+      await tx`SELECT id FROM room_registrations WHERE visit_id = ${g!.visitId} AND status = 'open' FOR UPDATE`;
+      ready();
+      await held;
+    });
+    await locked;
+    const hReq = api(ctx.app, ctx.clerk, 'POST', '/api/frontdesk/checkouts', {
+      clientKey: randomUUID(),
+      visitIds: [h!.visitId],
+      expectedTotal: ph.totalAmount,
+      payments: [{ method: 'cash', amount: ph.totalAmount }],
+    });
+    const state = await Promise.race([hReq.then(() => 'done'), new Promise((r) => setTimeout(() => r('waiting'), 600))]);
+    release();
+    await holder;
+    expect(state).toBe('waiting');
+    const hr = await hReq;
+    expect(hr.status, JSON.stringify(hr.body)).toBe(200);
+    // g 是最后一位：结账时照计费单补差
+    await pay(g!.visitId);
+    expect(await active(g!.visitId)).toEqual([17600, 8800]);
+    expect(await active(h!.visitId)).toEqual([]);
+    expect((await runs('F311')).at(-1)!.status).toBe('ended');
+    await clean('F311');
+    await selfCheck();
+  });
+
+  // 拦的缺陷：退房挂的补差（或起开费）被本人 15 分钟内单条作废以后，计费单已经收尾，收银台不再补回来
+  await step('计费单挂的房费不能单条作废（店员、店长都一样）：起开费、退房补差都拦', async () => {
+    const [g] = await enter();
+    await register('F312', g!.tagCode, '01');
+    expect((await act('F312', 'fee-start')).status).toBe(200);
+    const voidOf = (lineId: number, cookie = ctx.clerk) => api(ctx.app, cookie, 'POST', `/api/frontdesk/lines/${lineId}/void`, { reason: '客人不续房' });
+    const start = (await feeLines(g!.visitId)).find((l) => l.status === 'active')!;
+    const v1 = await voidOf(start.id);
+    expect([v1.status, errCode(v1)]).toEqual([422, 'ROOM_FEE_RUN_LINE']);
+    await age('F312', 150);
+    await finishAll('F312');
+    await checkout('F312');
+    const lines = (await feeLines(g!.visitId)).filter((l) => l.status === 'active');
+    expect(lines.map((l) => l.amount)).toEqual([17600, 8800]);
+    for (const cookie of [ctx.clerk, ctx.owner]) {
+      const v = await voidOf(lines[1]!.id, cookie);
+      expect([v.status, errCode(v)]).toEqual([422, 'ROOM_FEE_RUN_LINE']);
+    }
+    await pay(g!.visitId);
+    expect(await active(g!.visitId)).toEqual([17600, 8800]);
+    await clean('F312');
+    await selfCheck();
+  });
+
+  // 拦的缺陷：关掉开关以后，打开着的时候开的、没开始计费的房退回旧规矩把整段补收
+  await step('关掉开关以前开的房照新规矩收完（没开始计费的不收、关掉以后也能开始计费）；关掉以后开的房照旧规矩', async () => {
+    const fee = await api(ctx.app, ctx.owner, 'POST', '/api/items', { name: '足浴房费', category: '房费', price: 6000 });
+    const feeItem = fee.body.items.find((i: { name: string }) => i.name === '足浴房费').id as number;
+    // 旧规矩：足浴下钟过了免费时长按小时 60 元（起步 60 分钟）
+    await rules({ roomFees: [{ businessType: '足浴', enabled: true, feeItemId: feeItem, minMinutes: 60, stepMinutes: 30, capCents: 0 }] });
+    const [g, k] = await enter(2);
+    await register('F311', g!.tagCode, '01');
+    await register('F313', k!.tagCode, '03');
+    const off = (await rules({ newRoomFee: { enabled: false } })).newRoomFee;
+    expect(off.enabled).toBe(false);
+    expect(off.periods.at(-1)!.to).toBeTruthy();
+    expect((await room('F311')).fee).toMatchObject({ status: 'off' });
+    await finishAll('F311');
+    await ageEnd('F311', 60);
+    expect((await preview('F311')).roomFee).toBeNull();
+    const cp = (await api(ctx.app, ctx.clerk, 'GET', `/api/frontdesk/checkout-preview?ids=${g!.visitId}`)).body as { visits: { roomFees: unknown[] }[] };
+    expect(cp.visits[0]!.roomFees).toEqual([]);
+    await checkout('F311');
+    expect(await active(g!.visitId)).toEqual([]);
+    // 关掉以前开的还能开始计费、撤销计费
+    expect((await act('F313', 'fee-start')).status).toBe(200);
+    expect((await room('F313')).fee).toMatchObject({ status: 'running', amount: 17600 });
+    expect((await act('F313', 'fee-revoke', { runId: (await room('F313')).fee!.runId, reason: '开关关了' })).status).toBe(200);
+    await finishAll('F313');
+    await ageEnd('F313', 60);
+    expect((await checkout('F313')).roomFee).toBeNull();
+    // 关掉以后开的房：照旧规矩收，不能开始计费
+    const [h] = await enter();
+    await register('F312', h!.tagCode, '02');
+    expect((await room('F312')).fee ?? null).toBeNull();
+    expect(errCode(await act('F312', 'fee-start'))).toBe('NEW_ROOM_FEE_OFF');
+    await finishAll('F312');
+    await ageEnd('F312', 60);
+    expect((await preview('F312')).roomFee).toMatchObject({ mode: 'rule', amount: 6000 });
+    await checkout('F312');
+    for (const c of ['F311', 'F312', 'F313']) await clean(c);
+    await rules({ roomFees: [] });
+    await selfCheck();
   });
 });
