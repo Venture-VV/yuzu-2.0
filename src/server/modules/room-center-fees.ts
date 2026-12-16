@@ -10,13 +10,27 @@ import { catalogPriceText, catalogRoomFee, type CatalogRoomPrice } from '@shared
 import type { Db, Tx } from '../db';
 import { conflict } from '../lib/errors';
 import { settingRow } from '../lib/store-settings';
+import { currentStoreId } from '../lib/store-context';
 import { logRoomEvent, roomLabel, type RoomFacts } from './room-center-core';
 import { loadPricedItems } from './pricing';
 import { catalogRoomPrices } from './room-price';
 
-export async function loadRoomCenterRules(db: Db): Promise<RoomCenterRules> {
+/** 存着的房态中心规则（后台改规则时在锁里读它、改完写回；不带从房型算出来的几样） */
+export async function loadStoredRoomCenterRules(db: Db): Promise<RoomCenterRules> {
   const row = await settingRow<unknown>(db, ROOM_CENTER_RULES_KEY);
   return normalizeRoomCenterRules(row?.value ?? DEFAULT_ROOM_CENTER_RULES);
+}
+
+/**
+ * 房态中心规则（门店里用的）：存着的规则，加上种类是虫洞的房型（在用的）管的业态（wormhole.kindTypes，2d，FJ21）——
+ * 这些业态的房间也算虫洞位；只读房型，不加锁
+ */
+export async function loadRoomCenterRules(db: Db): Promise<RoomCenterRules> {
+  const rules = await loadStoredRoomCenterRules(db);
+  const rows = await db<{ type: string }[]>`
+    SELECT DISTINCT t AS type FROM room_categories c, unnest(c.business_types) AS t
+    WHERE c.source = 'wormhole' AND c.active AND c.deleted_at IS NULL AND c.store_id = ${currentStoreId()} ORDER BY 1`;
+  return { ...rules, wormhole: { ...rules.wormhole, kindTypes: rows.map((r) => r.type) } };
 }
 
 /** 这间房最后一位技师下钟的时刻（登记了的客人这次登记里的钟）；还有钟没下、或一个钟都没做完的为 null */

@@ -3,7 +3,8 @@
 // 房态中心马上多出这些卡片；单间的显示名建好后在「房间」里改（RoomNamesDialog）。服务端照旧收「设成几间」= 现有 + 新建。
 // 先预览（现有几间、要新建几间、编码从哪到哪、有没有编码已被占）再保存；保存带着预览时看到的「现有几间」，期间有变化服务端拒绝。
 // 保存带操作编号（与空间台账导入同一个类型 space_import）：没收到结果时记在本机，在空间台账页面上方查回、原样重提或作废，
-// 确认前不能改了设置再保存（免得原来那次晚到，用旧的设置建了）。客房不在这里设（卡片来自「房间 → 客房」）。
+// 确认前不能改了设置再保存（免得原来那次晚到，用旧的设置建了）。客房（第 2 批 2e）只在客房这一类的房型下建：带 hotelCategoryId，
+// 同一个事务里建好客房房间、挂上房型选的客房房型，建好就能入住。
 // 比现有的少不在这里减：停用到空间台账里一间间停（停用前会检查有没有客人、有没有挂客房）。
 
 import { useEffect, useState } from 'react';
@@ -34,11 +35,14 @@ export function RoomCountDialog({
   category,
   counts,
   noun = '房间',
+  hotelCategoryId,
   onClose,
 }: {
   category: Pick<RoomCategory, 'name' | 'businessTypes' | 'codePrefix'>;
   counts: Map<string, number>;
-  noun?: '房间' | '台位';
+  noun?: '房间' | '台位' | '客房';
+  /** 客房：在这个客房房型下建（同时建客房房间） */
+  hotelCategoryId?: number;
   onClose: () => void;
 }) {
   const qc = useQueryClient();
@@ -95,6 +99,7 @@ export function RoomCountDialog({
     width: 3,
     namePrefix,
     capacity: cap,
+    ...(hotelCategoryId === undefined ? {} : { categoryId: hotelCategoryId }),
   };
   const bodyKey = JSON.stringify(body);
   const [debounced, setDebounced] = useState(bodyKey);
@@ -123,13 +128,18 @@ export function RoomCountDialog({
         type: 'space_import',
         url: '/api/admin/spaces/batch',
         body: { ...body, start: p.start, current: p.current, clientKey: key },
-        summary: `批量建房间 · ${businessType} 新建 ${p.create} 间（${p.current} → ${p.target}，${p.codesFirst[0]} 起）`,
+        summary: `批量建${noun} · ${hotelCategoryId === undefined ? businessType : category.name} 新建 ${p.create} 间（${p.current} → ${p.target}，${p.codesFirst[0]} 起）`,
         staffName: session.staff.displayName,
       });
-      toast({ tone: 'success', title: `已新建 ${r.created ?? 0} 间「${businessType}」，现在共 ${r.target} 间` });
+      toast({
+        tone: 'success',
+        title: hotelCategoryId === undefined ? `已新建 ${r.created ?? 0} 间「${businessType}」，现在共 ${r.target} 间` : `已在「${category.name}」新建 ${r.created ?? 0} 间客房，能入住了`,
+      });
       await invalidate();
       await qc.invalidateQueries({ queryKey: ['admin', 'room-categories'] });
       await qc.invalidateQueries({ queryKey: ['room-center'] });
+      // 客房：「房间 → 客房」的房间清单与客房房态
+      if (hotelCategoryId !== undefined) await qc.invalidateQueries({ queryKey: ['rooms'] });
       onClose();
     } catch (e) {
       if (e instanceof UncertainError) {
@@ -150,7 +160,11 @@ export function RoomCountDialog({
       open
       onClose={saving ? () => {} : onClose}
       title={`批量建${noun} · ${category.name}`}
-      description="填这种业态一次新建几间（大厅填几个床位），按开头字母 + 序号编号，建进空间台账，房态中心马上就有。单间的名字建好后在「房间」里改；要减少请到空间台账里停用。"
+      description={
+        hotelCategoryId === undefined
+          ? '填这种业态一次新建几间（大厅填几个床位），按开头字母 + 序号编号，建进空间台账，房态中心马上就有。单间的名字建好后在「房间」里改；要减少请到空间台账里停用。'
+          : '填一次新建几间客房，按开头字母 + 序号编号，建进空间台账，同时建好客房房间、挂上这个房型选的客房房型，房态「客房」马上能入住。'
+      }
       width="max-w-xl"
       footer={
         <>

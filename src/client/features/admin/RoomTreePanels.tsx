@@ -14,7 +14,7 @@ import { ADMIN_SECTIONS } from '@shared/admin';
 import { BED_NO_RE, isLobbyBusinessType, MAX_CATEGORY_GROUP, normalizeBedNo, ROOM_SOURCE_LABELS, type RoomCategoriesAdmin, type RoomCategory } from '@shared/room-center';
 import { DEPARTMENT_NAMES, type RoomCenterRules } from '@shared/room-center-rules';
 import { categoriesFor, tableTypeChoices, tableTypeProblem, type RoomTreeNode, type TreeSpace } from '@shared/room-tree';
-import { MAX_BUSINESS_TYPE, MAX_SPACE_CODE, SPACE_ALIAS_LABELS, SPACE_CODE_RE, type Space, type SpaceLedger } from '@shared/spaces';
+import { MAX_BUSINESS_TYPE, MAX_SPACE_CODE, ROOM_BUSINESS_TYPE, SPACE_ALIAS_LABELS, SPACE_CODE_RE, type Space, type SpaceLedger } from '@shared/spaces';
 import { api, errorMessage, isRejected } from '../../lib/api';
 import { composing } from '../../lib/keymap';
 import { useCan } from '../../lib/session';
@@ -27,12 +27,15 @@ import { DeletePicker } from './DeletePicker';
 import type { CategoryPreset } from './RoomCategoryDialog';
 import { switchText } from './RoomOrderSwitchDialog';
 import { feeCell } from './roomFeePlanDraft';
+import { HotelLinkText, HotelRoomsBlock } from './RoomHotelBlock';
 import { hostsItems, itemCategoriesText } from './roomItemCategories';
 
 /** 树上点出来的对话框（页面统一放一份） */
 export type TreeDialog =
   | { kind: 'category'; category: RoomCategory | null; preset?: CategoryPreset }
-  | { kind: 'count'; target: Pick<RoomCategory, 'name' | 'businessTypes' | 'codePrefix'>; noun: '房间' | '台位' }
+  | { kind: 'count'; target: Pick<RoomCategory, 'name' | 'businessTypes' | 'codePrefix'>; noun: '房间' | '台位' | '客房'; hotelCategoryId?: number }
+  /** 客房这一类的房型挂哪个客房房型（第 2 批 2e） */
+  | { kind: 'hotel-type'; categoryId: number }
   | { kind: 'names'; name: string; spaceIds: number[] }
   | { kind: 'switch'; categoryId: number }
   /** 房型的收费（店主 2026-12-15 第 2 批） */
@@ -380,13 +383,29 @@ function CategoryPanel({ d, node, open, onSelect, onSaved }: PanelProps & { node
           {node.split && <Badge tone="ember">房间按业态分在两个板块</Badge>}
         </>
       }
-      sub={c.source === 'hotel' ? `${node.count} 间：客房的房间在「房间 → 客房」里加、挂接，这里不列` : `${node.count} 间`}
+      sub={`${node.count} 间`}
       error={error}
       actions={
         <>
           <Button variant="secondary" onClick={() => open({ kind: 'category', category: c })} data-testid={`room-category-edit-${c.name}`}>
             修改
           </Button>
+          {c.source === 'hotel' && (
+            <>
+              <Button variant="ghost" onClick={() => open({ kind: 'hotel-type', categoryId: c.id })} data-testid={`room-category-hotel-type-edit-${c.name}`}>
+                选客房房型
+              </Button>
+              <Button
+                variant="ghost"
+                disabled={c.hotelRoomTypeId === null || !d.hotel.enabled || !c.active}
+                title={c.hotelRoomTypeId === null ? '先选客房房型' : !d.hotel.enabled ? '客房功能没有开启' : undefined}
+                onClick={() => open({ kind: 'count', target: { ...c, businessTypes: [ROOM_BUSINESS_TYPE] }, noun: '客房', hotelCategoryId: c.id })}
+                data-testid={`room-category-count-${c.name}`}
+              >
+                批量建客房
+              </Button>
+            </>
+          )}
           {c.source !== 'hotel' && (
             <>
               <Button variant="ghost" onClick={() => open({ kind: 'count', target: c, noun: '房间' })} data-testid={`room-category-count-${c.name}`}>
@@ -431,6 +450,11 @@ function CategoryPanel({ d, node, open, onSelect, onSaved }: PanelProps & { node
         <InfoItem label="房间编号开头字母">
           <span data-testid={`room-category-prefix-${c.name}`}>{c.codePrefix ?? '未设'}</span>
         </InfoItem>
+        {c.source === 'hotel' && (
+          <InfoItem label="客房房型" wide>
+            <HotelLinkText d={d} category={c} />
+          </InfoItem>
+        )}
         <InfoItem label="收费" wide>
           <FeeText d={d} category={c} />
         </InfoItem>
@@ -447,7 +471,7 @@ function CategoryPanel({ d, node, open, onSelect, onSaved }: PanelProps & { node
         <h4 className="text-[13px] font-bold text-ink-2">管的业态</h4>
         <div className="flex flex-wrap gap-1.5">
           {c.businessTypes.length === 0 ? (
-            <span className="text-[13px] text-ink-3">按房号直接管房间（房型台账导入、或在房间详情里归进来）</span>
+            <span className="text-[13px] text-ink-3">{c.source === 'hotel' ? '按选的客房房型管客房房间（下面「客房房间」）' : '按房号直接管房间（房型台账导入、或在房间详情里归进来）'}</span>
           ) : (
             c.businessTypes.map((t) => (
               <Badge key={t} tone="lake">
@@ -458,7 +482,11 @@ function CategoryPanel({ d, node, open, onSelect, onSaved }: PanelProps & { node
           )}
         </div>
       </div>
-      {c.source !== 'hotel' && <ChildList title="房间" nodes={node.children} onSelect={onSelect} empty="还没有房间：点「批量建房间」建几间，或在「还没归到房型」里点一间归进来。" />}
+      {c.source === 'hotel' ? (
+        <HotelRoomsBlock d={d} category={c} onSaved={onSaved} />
+      ) : (
+        <ChildList title="房间" nodes={node.children} onSelect={onSelect} empty="还没有房间：点「批量建房间」建几间，或在「还没归到房型」里点一间归进来。" />
+      )}
       {stopping && (
         <ConfirmDialog
           title={`停用房型「${c.name}」？`}

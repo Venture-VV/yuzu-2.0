@@ -121,7 +121,7 @@ export function CategoryDialog({
       onClose={busy ? () => {} : onClose}
       width="max-w-2xl"
       title={category ? `修改房型 · ${category.name}` : '新建房型'}
-      description="名称、大类、板块、是哪一类房间、管哪几种业态（一种业态只归一个在用的房型）、房间编号开头字母、排序、启用或停用。"
+      description="名称、大类、板块、种类、管哪几种业态（一种业态只归一个在用的房型）、房间编号开头字母、排序、启用或停用。"
       footer={
         <>
           {problem && <span className="mr-auto self-center text-[13px] text-clay">{problem}</span>}
@@ -191,8 +191,8 @@ export function CategoryDialog({
             </div>
           </Field>
         </div>
-        <Field label="是哪一类房间">
-          <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="是哪一类房间">
+        <Field label="种类（决定门店里怎么开房）" hint={source === 'wormhole' ? '管的业态里的房间都算虫洞位；清洁时段、虫洞费照旧在「房间 → 规则」里设' : undefined}>
+          <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="种类">
             {ROOM_SOURCES.map((s) => (
               <button
                 key={s}

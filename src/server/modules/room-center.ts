@@ -94,14 +94,17 @@ import { moveGuest } from './room-center-guest-move';
 import { loadRoomRules, roomsBoard } from './rooms';
 import { loadUsageRules, usageBoard } from './usages';
 import { lockCategories } from './table-types';
-import { loadFeePlans, saveFeePlan } from './room-fee-plans';
+import { loadFeePlans, saveFeePlan, saveFeePlans } from './room-fee-plans';
+import { hotelRoomHomes, loadHotelLink } from './room-hotel-link';
+import { hotelCategoryOf } from '@shared/room-hotel-link';
+import { feeConvertPreview } from './room-fee-convert';
 import { effectiveOrderSwitches, ORDER_SWITCHES, type OrderSwitch, type RoomOrderSummary } from '@shared/room-orders';
 import { roomOrderSums } from './room-orders';
 import { addRoomItem, leaveWormhole, openWormhole, openWormholeStays, postRoomGoods, registerHallZoneRoutes, wormholeStatus } from './room-center-hall';
 import { attachOvernightPhoto, backfillRoom, overnightPhotos, registerRoomCenterRulesRoutes, revokeRoom, swapTechnician } from './room-center-futian';
 import { restOnBed } from './room-center-rest';
 import { registerBatch } from './room-center-batch';
-import { loadRoomCenterRules } from './room-center-fees';
+import { loadRoomCenterRules, loadStoredRoomCenterRules } from './room-center-fees';
 import {
   autoDirtyDue,
   categoryDepartmentOf,
@@ -126,9 +129,13 @@ import { EXTEND_MODE_LABELS, plannedEndIso, type ExtendMode } from '@shared/cloc
 
 async function loadCategories(db: Db): Promise<RoomCategory[]> {
   const rows = await db<(Omit<RoomCategory, 'department'> & { crmModule: string })[]>`
-    SELECT id, name, source, business_types, sort_order, active, version, order_outlets, code_prefix, group_name, crm_module FROM room_categories
+    SELECT id, name, source, business_types, sort_order, active, version, order_outlets, code_prefix, group_name, crm_module, hotel_room_type_id FROM room_categories
     WHERE store_id = ${currentStoreId()} AND deleted_at IS NULL ORDER BY sort_order, id`;
-  return rows.map(({ crmModule, ...c }) => ({ ...c, department: departmentOfModule(crmModule) }));
+  return rows.map(({ crmModule, ...c }) => ({
+    ...c,
+    hotelRoomTypeId: c.hotelRoomTypeId === null ? null : Number(c.hotelRoomTypeId),
+    department: departmentOfModule(crmModule),
+  }));
 }
 
 /** 房间归哪个房型：房型台账按房号直接指定的（那个房型在用）在先，没指定的照旧按业态归第一个管它的在用房型（迁移 910，docs/SPACES.md 第 13 节） */
@@ -161,16 +168,24 @@ export async function roomCategoriesAdmin(db: Db): Promise<RoomCategoriesAdmin> 
   const placed = new Map<number, Set<'kangmei' | 'leisure'>>();
   const roomsOf = new Map<number, number>();
   const unplaced = new Set<string>();
+  // 客房（第 2 批 2e）：按客房房间挂的客房房型归房型（hotelCategoryOf），还没建房间的「客房」空间按房号或业态归
+  const hotel = await loadHotelLink(db, categories);
+  for (const h of [...hotel.rooms, ...hotel.bare]) {
+    if (h.categoryId === null) unplaced.add(ROOM_BUSINESS_TYPE);
+    else {
+      roomsOf.set(h.categoryId, (roomsOf.get(h.categoryId) ?? 0) + 1);
+      placed.set(h.categoryId, (placed.get(h.categoryId) ?? new Set()).add('kangmei'));
+    }
+  }
   for (const h of homes) {
-    if (isTable(h.businessType)) continue;
+    if (isTable(h.businessType) || h.businessType === ROOM_BUSINESS_TYPE) continue;
     const c = categoryOfRoom(active, h.businessType, h.roomCategoryId);
     if (!c) {
       unplaced.add(h.businessType);
       continue;
     }
     roomsOf.set(c.id, (roomsOf.get(c.id) ?? 0) + 1);
-    // 客房在康美养生（看板上客房一律算康美养生）
-    const dept = c.source === 'hotel' ? 'kangmei' : roomDepartmentOf(rules, { businessType: h.businessType, categoryId: c.id, categoryDepartment: c.department });
+    const dept = roomDepartmentOf(rules, { businessType: h.businessType, categoryId: c.id, categoryDepartment: c.department });
     placed.set(c.id, (placed.get(c.id) ?? new Set()).add(dept));
   }
   return {
@@ -203,6 +218,7 @@ export async function roomCategoriesAdmin(db: Db): Promise<RoomCategoriesAdmin> 
     itemPreferred: rules.itemPreferred,
     itemCategoryOptions: await itemCategoryOptions(db),
     feePlans: await loadFeePlans(db),
+    hotel,
   };
 }
 
@@ -242,7 +258,7 @@ async function saveRoomItemMatrix(deps: Deps, raw: unknown, ctx: OpContext): Pro
   await saveRuleSetting(
     deps.sql,
     ROOM_CENTER_RULES_KEY,
-    loadRoomCenterRules,
+    loadStoredRoomCenterRules,
     async (before, tx) => {
       const ids = types.map((t) => t.categoryId);
       const found = await tx<{ id: number; name: string; source: RoomSource }[]>`
@@ -280,7 +296,7 @@ async function saveRoomItemCategories(deps: Deps, categoryId: number, raw: unkno
   await saveRuleSetting(
     deps.sql,
     ROOM_CENTER_RULES_KEY,
-    loadRoomCenterRules,
+    loadStoredRoomCenterRules,
     async (before, tx) => {
       const [c] = await tx<{ source: RoomSource }[]>`SELECT source FROM room_categories WHERE id = ${categoryId} AND store_id = ${currentStoreId()} AND deleted_at IS NULL`;
       if (!c) throw notFound('房型不存在，请刷新');
@@ -328,7 +344,7 @@ async function saveOrderSwitches(deps: Deps, target: { categoryId: number } | { 
 
 const CategoryInput = z.object({
   name: z.string('请填写房型名称').trim().min(1, '请填写房型名称').max(MAX_CATEGORY_NAME, `房型名称最多 ${MAX_CATEGORY_NAME} 字`),
-  source: z.enum(ROOM_SOURCES, '请选择是哪一类房间'),
+  source: z.enum(ROOM_SOURCES, '请选择房型的种类'),
   businessTypes: z
     .array(z.string('业态不正确').trim().min(1, '业态不能为空').max(MAX_BUSINESS_TYPE, `业态最多 ${MAX_BUSINESS_TYPE} 字`), '请选择业态')
     .max(MAX_CATEGORY_TYPES, `一个房型最多管 ${MAX_CATEGORY_TYPES} 种业态`)
@@ -379,10 +395,16 @@ async function saveCategory(deps: Deps, id: number | null, raw: unknown, ctx: Op
       const others = all.filter((c) => c.id !== id);
       // 台位的业态（PS5、台球……）不归房型（店主 2026-12-10）：新加进来的拒绝；以前就在这个房型里的不拦，免得改别的几样也存不了
       const had = all.find((c) => c.id === id)?.businessTypes ?? [];
-      const tables = (await loadUsageRules(tx)).leisureTypes ?? [];
+      const usageRules = await loadUsageRules(tx);
+      const tables = usageRules.leisureTypes ?? [];
       const asTable = input.active ? input.businessTypes.filter((t) => tables.includes(t) && !had.includes(t)) : [];
       if (asTable.length) {
         throw conflict('CATEGORY_TYPE_IS_TABLE', `「${asTable.join('」「')}」是台位，不归房型；要当房间用，先在「休闲娱乐 → 台位」里去掉它`);
+      }
+      // 虫洞（2d）：开单即占用的业态在门店里按开房计时开，不能当虫洞位
+      const timed = input.active && input.source === 'wormhole' ? input.businessTypes.filter((t) => usageRules.businessTypes.includes(t)) : [];
+      if (timed.length) {
+        throw conflict('CATEGORY_TYPE_IS_USAGE', `「${timed.join('」「')}」在「开单即占用」的业态里，门店里按开房计时开；要当虫洞位，先在「房间 → 规则」的「派对房等」里把它去掉`);
       }
       if (input.active) {
         for (const c of others.filter((o) => o.active)) {
@@ -401,11 +423,17 @@ async function saveCategory(deps: Deps, id: number | null, raw: unknown, ctx: Op
         targetId = Number(row!.id);
       } else {
         // 删掉的房型（迁移 987）不再改，也不能改回在用
-        const [cur] = await tx<{ version: number }[]>`SELECT version FROM room_categories WHERE id = ${id} AND store_id = ${currentStoreId()} AND deleted_at IS NULL FOR UPDATE`;
+        const [cur] = await tx<{ version: number; hotelRoomTypeId: number | null }[]>`
+          SELECT version, hotel_room_type_id FROM room_categories WHERE id = ${id} AND store_id = ${currentStoreId()} AND deleted_at IS NULL FOR UPDATE`;
         if (!cur) throw notFound('房型不存在或已删除，请刷新后重试');
         if (input.version !== cur.version) throw conflict('CATEGORY_STALE', '这个房型刚被别人改过，请刷新后再改');
+        // 客房房型（2e）：一个只给一个在用的房型——停用时被别的房型选了的，再启用要先换掉
+        const linked = input.source === 'hotel' ? cur.hotelRoomTypeId : null;
+        const twin = input.active && linked !== null ? others.find((o) => o.active && o.hotelRoomTypeId === Number(linked)) : undefined;
+        if (twin) throw conflict('HOTEL_TYPE_TAKEN', `这个房型选的客房房型已经给了房型「${twin.name}」：先在那边换掉，或在这个房型详情里换一个`);
         await tx`
           UPDATE room_categories SET name = ${input.name}, source = ${input.source}, business_types = ${input.businessTypes}, sort_order = ${input.sortOrder},
+                 hotel_room_type_id = ${linked},
                  active = ${input.active}, code_prefix = ${input.codePrefix === undefined ? tx`code_prefix` : input.codePrefix},
                  group_name = ${input.groupName === undefined ? tx`group_name` : input.groupName},
                  crm_module = ${moduleSql(tx, input.department)},
@@ -780,10 +808,17 @@ export async function roomCenterBoard(deps: Deps, actor: Actor): Promise<RoomCen
       preferredCategories: itemPreferredOf(rules, categoryKey === OTHER_CATEGORY_KEY ? null : Number(categoryKey.slice(1))),
     });
   }
+  // 客房归哪个房型（第 2 批 2e）：按房号直接指定的、选了这间客房房型的、管「客房」业态的，依次找
+  const hotelHomes = hotel ? await hotelRoomHomes(db) : new Map<number, { roomTypeId: number; roomCategoryId: number | null }>();
+  const hotelKeyOf = (roomId: number) => {
+    const home = hotelHomes.get(roomId);
+    const c = hotelCategoryOf(categories, { roomTypeId: home?.roomTypeId ?? null, roomCategoryId: home?.roomCategoryId ?? null });
+    return c ? `c${c.id}` : OTHER_CATEGORY_KEY;
+  };
   for (const r of hotel?.rooms ?? []) {
     rooms.push({
       key: `r${r.id}`,
-      categoryKey: categoryKeyOf(ROOM_BUSINESS_TYPE),
+      categoryKey: hotelKeyOf(r.id),
       kind: 'hotel',
       spaceId: r.spaceId,
       code: r.roomNo,
@@ -1439,6 +1474,12 @@ export function registerRoomCenterRoutes(app: FastifyInstance, deps: Deps) {
   // 房型的收费方案（第 2 批）：跟房型同一道门，管价目的也能改
   app.put('/api/admin/room-categories/:id/fee-plan', { preHandler: admin }, async (req) => {
     await saveFeePlan(deps, parse(idParam, req.params).id, req.body, ctxOf(req));
+    return roomCategoriesAdmin(sql);
+  });
+  // 旧设置换算（第 2 批 2c）：只读的预览；店主勾选确认后一次写几个房型（同一把锁、按版本号，整批要么都写要么都不写）
+  app.get('/api/admin/room-fee-plans/convert', { preHandler: admin }, async () => feeConvertPreview(sql, await roomCategoriesAdmin(sql)));
+  app.put('/api/admin/room-fee-plans', { preHandler: admin }, async (req) => {
+    await saveFeePlans(deps, req.body, ctxOf(req));
     return roomCategoriesAdmin(sql);
   });
   app.put('/api/admin/room-categories/:id/order-outlets', { preHandler: guard('settings.manage') }, async (req) =>

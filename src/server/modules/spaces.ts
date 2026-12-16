@@ -76,6 +76,8 @@ import { idParam, parse } from '../lib/validate';
 import { erpOpAbandoned } from './erp-ops';
 import { setTxTimeouts } from '../lib/tx';
 import { openUsageIn } from './usages';
+import { createHotelRooms, hotelTarget } from './room-hotel-link';
+import { lockCategories } from './table-types';
 import { hashRequest } from '../lib/idempotency';
 import { ctxOf } from '../lib/context';
 import { currentStoreId } from '../lib/store-context';
@@ -399,6 +401,11 @@ const SpaceBatchInput = z
       .transform((v) => v.trimStart())
       .default(''),
     capacity: z.number('容量不正确').int('容量要是整数').min(1, '容量至少 1 人').max(MAX_CAPACITY, `容量最多 ${MAX_CAPACITY} 人`).nullable().default(null),
+    /**
+     * 客房（第 2 批 2e）：在客房这一类的房型下建——空间按房号归这个房型，同一个事务里建好客房房间、挂上房型选的客房房型，建好就能入住；
+     * 只在业态是「客房」时带，别的业态不带
+     */
+    categoryId: z.number('房型不正确').int('房型不正确').positive('房型不正确').optional(),
     preview: z.boolean().default(false),
     /** 保存时要：预览时看到的现有间数 */
     current: z.number().int().min(0).optional(),
@@ -409,8 +416,12 @@ const SpaceBatchInput = z
 
 async function planSpaceBatch(db: Db, s: z.infer<typeof SpaceBatchInput>): Promise<SpaceBatchPlan & { codes: string[] }> {
   const store = currentStoreId();
-  // 客房的卡片来自客房的房间（rooms），不是空间：在这里建空间不会多出能入住的客房
-  if (s.businessType === ROOM_BUSINESS_TYPE) throw unprocessable('SPACE_BATCH_HOTEL', '客房的数量在后台「房间 → 客房」里加（要选房型、挂接空间），不在这里设');
+  // 客房的卡片来自客房的房间（rooms），不是空间：只在客房这一类的房型下建（同时建客房房间，第 2 批 2e）
+  if (s.businessType === ROOM_BUSINESS_TYPE && s.categoryId === undefined) {
+    throw unprocessable('SPACE_BATCH_HOTEL', '客房在「房间 → 房型与房价」客房这一类的房型下「批量建客房」（房型要先选客房房型），不在这里设');
+  }
+  if (s.categoryId !== undefined && s.businessType !== ROOM_BUSINESS_TYPE) throw unprocessable('SPACE_BATCH_HOTEL', '只有客房按房型建，别的业态不带房型');
+  const hotel = s.categoryId === undefined ? null : await hotelTarget(db, s.categoryId);
   const [row] = await db<{ current: number }[]>`
     SELECT count(*)::int AS current FROM spaces WHERE store_id = ${store} AND active AND business_type = ${s.businessType}`;
   const current = row!.current;
@@ -436,6 +447,12 @@ async function planSpaceBatch(db: Db, s: z.infer<typeof SpaceBatchInput>): Promi
   if (bad) throw unprocessable('SPACE_BATCH_CODE', `编码 ${bad} 不合规（大写字母开头、2 到 8 位，序号不能超过 ${s.width} 位）：换短一点的前缀、加大位数或改起始序号`);
   // 与已有空间编码重复的（指定了起始序号时可能）照旧列出来、不让保存
   const taken = codes.length ? (await db<{ code: string }[]>`SELECT code FROM spaces WHERE store_id = ${store} AND code IN ${db(codes)} ORDER BY 1`).map((r) => r.code) : [];
+  // 客房：房号与已有的客房房间（没挂空间的也算）重了也列出来
+  if (hotel && codes.length) {
+    const lower = codes.map((c) => c.toLowerCase());
+    const rooms = await db<{ code: string }[]>`SELECT upper(btrim(room_no)) AS code FROM rooms WHERE store_id = ${store} AND lower(btrim(room_no)) IN ${db(lower)} ORDER BY 1`;
+    for (const r of rooms) if (!taken.includes(r.code)) taken.push(r.code);
+  }
   return { businessType: s.businessType, current, target, create, start, codes, codesFirst: codes.slice(0, 5), codesLast: codes.length > 5 ? codes.slice(-3) : [], taken };
 }
 
@@ -472,6 +489,8 @@ async function createSpaceBatch(deps: Deps, raw: unknown, ctx: OpContext): Promi
     }
     await assertNotFenced(tx, key, 'space_import', erpOpAbandoned);
     await lockLedger(tx);
+    // 客房（2e）：房型咨询锁，房型选的客房房型在这个事务里不会被换掉（台账锁 → 房型锁，与房间归房型同序）
+    if (s.categoryId !== undefined) await lockCategories(tx);
     const plan = await planSpaceBatch(tx, s);
     if (plan.current !== s.current) throw conflict('SPACE_BATCH_CHANGED', `预览以后「${s.businessType}」的间数变了（现在 ${plan.current} 间），这次没有保存；请重新预览`);
     if (!plan.create) throw unprocessable('SPACE_BATCH_NOTHING', `「${s.businessType}」已经是 ${plan.current} 间，不用新建`);
@@ -489,6 +508,7 @@ async function createSpaceBatch(deps: Deps, raw: unknown, ctx: OpContext): Promi
       code,
       floor_id: s.floorId,
       zone_id: s.zoneId,
+      room_category_id: s.categoryId ?? null,
       business_type: s.businessType,
       capacity: s.capacity,
       display_name: `${s.namePrefix}${code.slice(s.prefix.length)}`.trim() || code,
@@ -498,11 +518,26 @@ async function createSpaceBatch(deps: Deps, raw: unknown, ctx: OpContext): Promi
       import_id: importId,
       created_by: ctx.actor.id,
     }));
+    let inserted: { id: number; code: string }[];
     try {
-      await tx`INSERT INTO spaces ${tx(rows, 'code', 'floor_id', 'zone_id', 'business_type', 'capacity', 'display_name', 'verify_status', 'verified_by', 'verified_at', 'import_id', 'created_by')}`;
+      inserted = await tx<{ id: number; code: string }[]>`
+        INSERT INTO spaces ${tx(rows, 'code', 'floor_id', 'zone_id', 'room_category_id', 'business_type', 'capacity', 'display_name', 'verify_status', 'verified_by', 'verified_at', 'import_id', 'created_by')}
+        RETURNING id, code`;
     } catch (e) {
       if (isUniqueViolation(e)) throw conflict('SPACE_CODE_TAKEN', '有编码刚被别人建了，请重新预览');
       throw e;
+    }
+    let hotelNote = '';
+    if (s.categoryId !== undefined) {
+      const target = await hotelTarget(tx, s.categoryId);
+      await createHotelRooms(
+        tx,
+        ctx,
+        target.typeId,
+        inserted.map((r) => ({ id: Number(r.id), code: r.code })),
+        floor.code,
+      );
+      hotelNote = `，归房型「${target.name}」、建好客房房间`;
     }
     await tx`INSERT INTO idempotency_keys (key, op_type, request_hash, ref_id, staff_id) VALUES (${key}, 'space_import', ${requestHash}, ${importId}, ${ctx.actor.id})`;
     await writeAudit(tx, {
@@ -511,7 +546,7 @@ async function createSpaceBatch(deps: Deps, raw: unknown, ctx: OpContext): Promi
       targetType: 'space_import',
       targetId: importId,
       detail: {
-        summary: `按数量新建 ${plan.create} 间「${s.businessType}」（${floor.code}，${plan.codes[0]}～${plan.codes.at(-1)}），现在共 ${plan.target} 间`,
+        summary: `按数量新建 ${plan.create} 间「${s.businessType}」（${floor.code}，${plan.codes[0]}～${plan.codes.at(-1)}${hotelNote}），现在共 ${plan.target} 间`,
         businessType: s.businessType,
         from: plan.current,
         to: plan.target,

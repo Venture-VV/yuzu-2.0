@@ -8,6 +8,7 @@ import { feePlanRulesText, type RoomFeePlanView } from '@shared/room-fees';
 import { api } from '../../lib/api';
 import { DataTable, type DataColumn } from '../../components/DataTable';
 import { Button, Card, SectionTitle } from '../../components/ui';
+import { FeeConvertDialog } from './RoomFeeConvertDialog';
 import { FeePlanDialog } from './RoomFeePlanDialog';
 import { feeCell, priceRows, type PriceRow } from './roomFeePlanDraft';
 
@@ -19,6 +20,7 @@ export function RoomPriceOverviewCard() {
   const qc = useQueryClient();
   const q = useQuery({ queryKey: KEY, queryFn: () => api.get<RoomCategoriesAdmin>('/api/admin/room-categories') });
   const [editing, setEditing] = useState<number | null>(null);
+  const [converting, setConverting] = useState(false);
   const rows = useMemo(() => (q.data ? priceRows(q.data) : undefined), [q.data]);
   const plans = useMemo(() => new Map<number, RoomFeePlanView>((q.data?.feePlans ?? []).map((p) => [p.categoryId, p])), [q.data]);
   const unpriced = (rows ?? []).filter((r) => !plans.has(r.category.id));
@@ -59,8 +61,15 @@ export function RoomPriceOverviewCard() {
   ];
   return (
     <Card className="space-y-3 p-5" data-testid="room-price-overview">
-      <SectionTitle>价格总览</SectionTitle>
-      <p className="text-[13px] text-ink-2">每个房型怎么收房费。先在这里配好、核对；结账暂时照旧，门店打开「新房费计价」以后按这里收。</p>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <SectionTitle>价格总览</SectionTitle>
+        <Button size="sm" variant="secondary" onClick={() => setConverting(true)} disabled={!q.data} data-testid="room-price-convert">
+          从旧设置换算
+        </Button>
+      </div>
+      <p className="text-[13px] text-ink-2">
+        每个房型怎么收房费。先在这里配好、核对；结账暂时照旧，门店打开「新房费计价」以后按这里收。原来在价目表、房态规则、客房房型里配的房价，点「从旧设置换算」一次换过来。
+      </p>
       {unpriced.length > 0 && (
         <p className="text-[13px] font-semibold text-clay" data-testid="room-price-unpriced">
           {unpriced.length} 个房型还没定价{unpricedRooms ? `（${unpricedRooms} 间房）` : ''}：{unpriced.map((r) => `${r.category.name}${r.rooms.length ? `（${r.rooms.join('、')}）` : ''}`).join('；')}
@@ -79,6 +88,7 @@ export function RoomPriceOverviewCard() {
         testId="room-price-table"
         tableClassName="min-w-[760px]"
       />
+      {converting && <FeeConvertDialog onClose={() => setConverting(false)} onSaved={(next) => qc.setQueryData(KEY, next)} />}
       {target && <FeePlanDialog category={target} plan={plans.get(target.id) ?? null} onClose={() => setEditing(null)} onSaved={(next) => qc.setQueryData(KEY, next)} />}
     </Card>
   );

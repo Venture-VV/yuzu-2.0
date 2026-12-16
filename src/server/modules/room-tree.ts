@@ -14,7 +14,8 @@
 
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { categoryProblem, MAX_CATEGORY_GROUP, MAX_CATEGORY_NAME, tabSortOrders, type RoomCategoriesAdmin } from '@shared/room-center';
+import { categoryProblem, MAX_CATEGORY_GROUP, MAX_CATEGORY_NAME, tabSortOrders, type RoomCategoriesAdmin, type RoomSource } from '@shared/room-center';
+import { isWormholeType } from '@shared/room-center-rules';
 import { MAX_BUSINESS_TYPE, ROOM_BUSINESS_TYPE, type SpaceLedger } from '@shared/spaces';
 import type { UsageRules } from '@shared/usages';
 import { isUniqueViolation } from '../db';
@@ -27,6 +28,7 @@ import { currentStoreId } from '../lib/store-context';
 import { setTxTimeouts } from '../lib/tx';
 import { idParam, parse } from '../lib/validate';
 import { roomCategoriesAdmin } from './room-center';
+import { loadRoomCenterRules } from './room-center-fees';
 import { assertNewTableTypes, assertTableTypeKind, lockCategories } from './table-types';
 import { lockLedger, SpaceCodeSchema, spaceLedger } from './spaces';
 import { loadUsageRules } from './usages';
@@ -117,20 +119,24 @@ export async function assignSpaceCategory(deps: Deps, spaceId: number, raw: unkn
     if (!sp) throw notFound('房间不存在，请刷新');
     if (sp.version !== input.version) throw staleSpace(sp.code);
     if (!sp.active) throw conflict('SPACE_INACTIVE', `房间 ${sp.code} 已停用：先启用再改房型`);
-    if (sp.businessType === ROOM_BUSINESS_TYPE) throw unprocessable('SPACE_IS_HOTEL', '客房按「房间 → 客房」里的房型算，不在这里改');
+    if (sp.businessType === ROOM_BUSINESS_TYPE) throw unprocessable('SPACE_IS_HOTEL', '客房在客房这一类房型的「客房房间」里移（客房房型跟着改），不在这里改');
     const tables = (await loadUsageRules(tx)).leisureTypes ?? [];
     if (tables.includes(sp.businessType)) {
       throw unprocessable('SPACE_IS_TABLE', `${sp.code} 是台位（${sp.businessType}），不归房型；要当房间用，先在「台位」里把「${sp.businessType}」去掉`);
     }
     let name = '按业态归';
     if (input.categoryId !== null) {
-      const [c] = await tx<{ name: string; source: 'service' | 'party' | 'hotel' | 'hall'; active: boolean }[]>`
+      const [c] = await tx<{ name: string; source: RoomSource; active: boolean }[]>`
         SELECT name, source, active FROM room_categories WHERE id = ${input.categoryId} AND store_id = ${store}`;
       if (!c) throw notFound('房型不存在，请刷新');
       if (!c.active) throw conflict('CATEGORY_INACTIVE', `房型「${c.name}」已停用：先启用，或选别的房型`);
       if (c.source === 'hotel') throw unprocessable('CATEGORY_TYPES', '「客房」这一类的房型只管客房，别的房间不能归进去');
       const problem = categoryProblem(c.source, [sp.businessType]);
       if (problem) throw unprocessable('CATEGORY_TYPES', `${sp.code} 归不到「${c.name}」：${problem}`);
+      // 虫洞（2d）：虫洞位按业态认（「虫洞位的业态」或种类是虫洞的房型管的业态），别的业态的房间归进来门店里也不按虫洞开
+      if (c.source === 'wormhole' && !isWormholeType(await loadRoomCenterRules(tx), sp.businessType)) {
+        throw unprocessable('CATEGORY_TYPES', `${sp.code} 是「${sp.businessType}」，不是虫洞位：要归到「${c.name}」，先把「${sp.businessType}」加进这个房型管的业态`);
+      }
       name = c.name;
     }
     const before = sp.roomCategoryId === null ? null : Number(sp.roomCategoryId);

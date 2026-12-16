@@ -7,7 +7,7 @@
 「只追加」的表（账本、流水、审批动作、归档表）有触发器拒绝改删，改错走冲正或作废登记。
 列表里「键」：`PK` 主键；「引用」是外键指向的表。
 
-共 594 张表、7135 列。
+共 594 张表、7136 列。
 
 ## 目录
 
@@ -6034,7 +6034,7 @@ ERP 供应链优化需求 11：价目表项目编码登记——门店的一项�
 | id | bigint | PK |  | nextval('room_categories_id_seq'::regclass) |  |  |
 | store_id | bigint |  |  | yuzu_store() | stores |  |
 | name | text |  |  |  |  |  |
-| source | text |  |  |  |  |  |
+| source | text |  |  |  |  | 房型种类：service 技师服务房 / party 开房计时房 / hotel 客房 / hall 休息大厅 / wormhole 虫洞（690 起） |
 | business_types | text[] |  |  | '{}'::text[] |  | 管空间台账里的哪几种业态（spaces.business_type）；同一种业态同时只在一个在用的房型里（代码在锁里核对） |
 | sort_order | integer |  |  | 0 |  |  |
 | active | boolean |  |  | true |  |  |
@@ -6043,6 +6043,7 @@ ERP 供应链优化需求 11：价目表项目编码登记——门店的一项�
 | created_at | timestamp with time zone |  |  | now() |  |  |
 | updated_by | bigint |  | 是 |  | staff |  |
 | updated_at | timestamp with time zone |  |  | now() |  |  |
+| hotel_room_type_id | bigint |  | 是 |  | room_types | 客房这一类的房型挂的客房房型（room_types）：「新房费计价」打开以前，这个房型下的客房按它收、建房时挂它（692 起，第 2 批 2e） |
 | order_outlets | text[] |  | 是 |  |  | 房态点单开关（迁移 774）：这个房型开放哪几样点单（restaurant 餐饮、water 水吧、fruit 果吧）；空为默认（水吧果吧开，餐饮只足浴房开） |
 | code_prefix | text |  | 是 |  |  | 房间编号开头字母（1–4 个大写字母）：后台「批量建房间」默认的编码前缀；空 = 按业态的默认（大厅类 BED，其余 R） |
 | fee_ref | text |  |  | ''::text |  | 收费参考（房型台账导入，原文，如「399/2H起开」；只展示，不参与计费） |

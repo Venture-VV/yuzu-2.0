@@ -30,6 +30,7 @@ import { RoomCountDialog } from './RoomCountDialog';
 import { RoomNamesDialog } from './RoomNamesDialog';
 import { OrderSwitchDialog } from './RoomOrderSwitchDialog';
 import { FeePlanDialog } from './RoomFeePlanDialog';
+import { HotelTypeDialog } from './RoomHotelBlock';
 import { ChildList, countText, NodeDetail, RecodeDialog, secondaryText, type TreeDialog, type TreeSaved } from './RoomTreePanels';
 import { SpaceDialog } from './SpacesSection';
 import { SpaceLedgerBar } from './SpaceLedgerBar';
@@ -341,7 +342,12 @@ export function RoomCategoriesCard() {
           }}
         />
       )}
-      {dialog?.kind === 'count' && <RoomCountDialog category={dialog.target} noun={dialog.noun} counts={new Map(d.businessTypes.map((x) => [x.type, x.spaces]))} onClose={close} />}
+      {dialog?.kind === 'count' && (
+        <RoomCountDialog category={dialog.target} noun={dialog.noun} hotelCategoryId={dialog.hotelCategoryId} counts={new Map(d.businessTypes.map((x) => [x.type, x.spaces]))} onClose={close} />
+      )}
+      {dialog?.kind === 'hotel-type' && d.categories.some((c) => c.id === dialog.categoryId) && (
+        <HotelTypeDialog d={d} category={d.categories.find((c) => c.id === dialog.categoryId)!} onClose={close} onSaved={saved} />
+      )}
       {dialog?.kind === 'names' && <RoomNamesDialog category={{ name: dialog.name }} spaceIds={dialog.spaceIds} onClose={close} />}
       {dialog?.kind === 'switch' && d.categories.some((c) => c.id === dialog.categoryId) && (
         <OrderSwitchDialog admin={d} category={d.categories.find((c) => c.id === dialog.categoryId)!} onClose={close} onSaved={saved} />

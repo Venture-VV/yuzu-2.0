@@ -21,12 +21,13 @@ export const OPEN_ASK_LABELS: Record<OpenAsk, string> = {
   defer: '默认暂不计费',
 };
 
-/** 每类房间能选的收费方式（第 3.2 节）：客房只有过夜 + 钟点；休息大厅不收房费 */
+/** 每类房间能选的收费方式（第 3.2 节）：客房只有过夜 + 钟点；休息大厅不收房费；虫洞不收房费（虫洞费照旧按「房间 → 规则」里的收） */
 export const FEE_MODES_BY_SOURCE: Record<RoomSource, readonly FeeMode[]> = {
   service: ['none', 'hourly'],
   party: ['hourly', 'package', 'none'],
   hotel: ['hotel'],
   hall: ['none'],
+  wormhole: ['none'],
 };
 
 /** 单价、套餐价的上限：10 万元（与迁移 688 的约束一致） */

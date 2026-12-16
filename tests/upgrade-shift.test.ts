@@ -173,6 +173,8 @@ beforeAll(async () => {
   await sql`CREATE TABLE bookings (id bigint, booking_no text, status text, arrival_visit_id bigint, arrived_at timestamptz)`;
   // 现版本结账时一起结束这几位客人在房态中心的登记单（190 才有）：写入期间临时建空表，迁移前删掉
   await sql`CREATE TABLE room_registrations (id bigint, space_id bigint, visit_id bigint, status text)`;
+  // 现版本读房态规则时从种类是虫洞的房型带上虫洞位的业态（第 2 批 2d；房型表 190 才有，种类虫洞 690 才有）：写入期间临时建最小的空表，迁移前删掉
+  await sql`CREATE TABLE room_categories (store_id bigint, source text, business_types text[], active boolean, deleted_at timestamptz)`;
   // 现版本发牌时核对手牌柜是不是暂停使用 / 维修中（260 才有这两列）：写入期间临时加列（都是正常），迁移前删掉
   await sql`ALTER TABLE hand_tags ADD COLUMN service_status text NOT NULL DEFAULT 'normal', ADD COLUMN service_note text`;
   const deps = { sql, config };
@@ -206,6 +208,7 @@ beforeAll(async () => {
   await sql`DROP FUNCTION yuzu_snapshot_checkout_items(bigint, boolean)`;
   await sql`DROP TABLE space_usages`;
   await sql`DROP TABLE room_registrations`;
+  await sql`DROP TABLE room_categories`;
   await sql`DROP TABLE coupon_rules`;
   await sql`DROP TABLE refunds`;
   await sql`DROP TABLE refund_payments`;
