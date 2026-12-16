@@ -1,0 +1,216 @@
+/*
+ * Yuzu Room Terminal GeckoView Built-in WebExtension Content Script (v2.0.0)
+ * - 无内联 <script>，100% 兼容服务端 Content-Security-Policy；
+ * - 负责接收原生 USB HID 刷卡 UID 并驱动云端 RoomTerminalPage.tsx（React 19 受控输入框 #rt-badge / #rt-tag）；
+ * - 负责注入 1920×1080 大屏增强样式；
+ * - 负责响应原生空闲巡检（避让操作弹窗与 5 秒撤销倒计时），确保云端自动热同步不打断技师操作。
+ */
+(function () {
+  'use strict';
+
+  if (window.__yuzuGeckoBridgeInit) {
+    return;
+  }
+  window.__yuzuGeckoBridgeInit = true;
+
+  var nativePort = null;
+  var ttsEnabled = false;
+
+  function applyFhdStyle(enable) {
+    var existing = document.getElementById('yuzu-fhd-1080p-style');
+    if (!enable) {
+      document.documentElement.classList.remove('yuzu-panel-1080p');
+      if (existing && existing.parentNode) {
+        existing.parentNode.removeChild(existing);
+      }
+      return;
+    }
+    document.documentElement.classList.add('yuzu-panel-1080p');
+    if (!existing) {
+      var st = document.createElement('style');
+      st.id = 'yuzu-fhd-1080p-style';
+      st.textContent =
+        'html.yuzu-panel-1080p [data-testid="room-terminal"] header{height:60px!important;padding-left:24px!important;padding-right:24px!important;}' +
+        'html.yuzu-panel-1080p [data-testid="room-terminal"]>div.grid{grid-template-columns:288px minmax(0,1fr) 308px!important;}' +
+        'html.yuzu-panel-1080p [data-testid="rt-countdown"]{font-size:104px!important;}' +
+        'html.yuzu-panel-1080p [data-testid="rt-extend"],html.yuzu-panel-1080p [data-testid="rt-finish"],html.yuzu-panel-1080p [data-testid="rt-pause"],html.yuzu-panel-1080p [data-testid="rt-resume"],html.yuzu-panel-1080p [data-testid="rt-more"]{height:74px!important;font-size:18px!important;}' +
+        'html.yuzu-panel-1080p [data-testid="rt-start"]{max-width:640px!important;}' +
+        'html.yuzu-panel-1080p [data-testid="rt-badge"],html.yuzu-panel-1080p [data-testid="rt-tag"]{height:50px!important;font-size:16px!important;}' +
+        'html.yuzu-panel-1080p [data-testid="rt-start-go"]{height:60px!important;font-size:17px!important;}';
+      (document.head || document.documentElement).appendChild(st);
+    }
+  }
+
+  function setReactInput(el, val) {
+    try {
+      var target = el.wrappedJSObject || el;
+      var pageWin = window.wrappedJSObject || window;
+      var proto = pageWin.HTMLInputElement && pageWin.HTMLInputElement.prototype;
+      var desc = proto && Object.getOwnPropertyDescriptor(proto, 'value');
+      if (desc && desc.set) {
+        desc.set.call(target, val);
+      } else {
+        el.value = val;
+      }
+    } catch (_e) {
+      el.value = val;
+    }
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+
+  function receiveUsbCard(uid, devName) {
+    try {
+      var pageWin = window.wrappedJSObject;
+      if (pageWin && typeof pageWin.onYuzuUsbCardRead === 'function') {
+        var detail = typeof cloneInto === 'function'
+          ? cloneInto({ deviceName: devName || '', source: 'android-usb-hid' }, pageWin)
+          : { deviceName: devName || '', source: 'android-usb-hid' };
+        pageWin.onYuzuUsbCardRead(uid, detail);
+        return;
+      }
+    } catch (_e) {
+      // 回退至 DOM 自动填表
+    }
+
+    var badge = document.getElementById('rt-badge');
+    if (badge && !badge.disabled) {
+      badge.focus();
+      setReactInput(badge, uid);
+      setTimeout(function () {
+        var go = document.querySelector('[data-testid="rt-badge-go"]');
+        if (go && !go.disabled) {
+          go.click();
+        }
+      }, 45);
+      return;
+    }
+
+    var tag = document.getElementById('rt-tag');
+    if (tag && !tag.disabled) {
+      tag.focus();
+      setReactInput(tag, uid);
+      return;
+    }
+
+    var act = document.activeElement;
+    if (act && act.tagName === 'INPUT' && !act.disabled && !act.readOnly) {
+      setReactInput(act, uid);
+      act.dispatchEvent(new KeyboardEvent('keydown', {
+        key: 'Enter',
+        code: 'Enter',
+        keyCode: 13,
+        which: 13,
+        bubbles: true
+      }));
+    }
+  }
+
+  function installTtsBridge() {
+    if (!ttsEnabled) {
+      return;
+    }
+    try {
+      var pageWin = window.wrappedJSObject;
+      if (!pageWin || pageWin.__yuzuNativeTtsPatched) {
+        return;
+      }
+      var origSynth = pageWin.speechSynthesis;
+      if (!origSynth || typeof exportFunction !== 'function') {
+        return;
+      }
+      var origSpeak = origSynth.speak ? origSynth.speak.bind(origSynth) : null;
+      var wrappedSpeak = exportFunction(function (utterance) {
+        var txt = utterance && typeof utterance.text === 'string' ? utterance.text : String(utterance || '');
+        if (txt && ttsEnabled && nativePort) {
+          try {
+            nativePort.postMessage({ type: 'tts_speak', text: txt });
+            try {
+              if (utterance && typeof utterance.onstart === 'function') utterance.onstart();
+            } catch (_e1) {}
+            setTimeout(function () {
+              try {
+                if (utterance && typeof utterance.onend === 'function') utterance.onend();
+              } catch (_e2) {}
+            }, 400);
+            return;
+          } catch (_e3) {}
+        }
+        if (origSpeak) {
+          origSpeak(utterance);
+        }
+      }, pageWin);
+      Object.defineProperty(origSynth, 'speak', { value: wrappedSpeak, configurable: true });
+      pageWin.__yuzuNativeTtsPatched = true;
+    } catch (_e) {
+      // 回退浏览器默认语音
+    }
+  }
+
+  function isUserBusy() {
+    if (document.querySelector('[role="dialog"]')) {
+      return true;
+    }
+    if (document.querySelector('[data-testid="rt-undo"]')) {
+      return true;
+    }
+    var badge = document.getElementById('rt-badge');
+    if (badge && !badge.disabled && badge.value && badge.value.trim().length > 0) {
+      return true;
+    }
+    var tag = document.getElementById('rt-tag');
+    if (tag && !tag.disabled && tag.value && tag.value.trim().length > 0) {
+      return true;
+    }
+    return false;
+  }
+
+  function connectNative() {
+    try {
+      nativePort = browser.runtime.connectNative('yuzuShell');
+      nativePort.onMessage.addListener(function (msg) {
+        if (!msg || typeof msg !== 'object') {
+          return;
+        }
+        if (msg.type === 'config') {
+          ttsEnabled = !!msg.ttsReady;
+          applyFhdStyle(!!msg.enhanceFhd);
+          if (ttsEnabled) {
+            installTtsBridge();
+          }
+        } else if (msg.type === 'usb_card' && msg.uid) {
+          receiveUsbCard(String(msg.uid), String(msg.deviceName || ''));
+        } else if (msg.type === 'usb_status') {
+          try {
+            var pageWin = window.wrappedJSObject;
+            if (pageWin && typeof pageWin.onYuzuUsbStatus === 'function') {
+              var st = typeof cloneInto === 'function'
+                ? cloneInto({ connected: !!msg.connected, deviceName: String(msg.deviceName || '') }, pageWin)
+                : { connected: !!msg.connected, deviceName: String(msg.deviceName || '') };
+              pageWin.onYuzuUsbStatus(st);
+            }
+          } catch (_e) {}
+        } else if (msg.type === 'check_idle') {
+          try {
+            nativePort.postMessage({
+              type: 'idle_status',
+              busy: isUserBusy(),
+              requestId: msg.requestId || 0
+            });
+          } catch (_e) {}
+        }
+      });
+      nativePort.onDisconnect.addListener(function () {
+        nativePort = null;
+      });
+      nativePort.postMessage({
+        type: 'ready',
+        href: window.location.href
+      });
+    } catch (_e) {
+      nativePort = null;
+    }
+  }
+
+  connectNative();
+})();

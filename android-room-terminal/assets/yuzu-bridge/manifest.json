@@ -1,0 +1,29 @@
+{
+  "manifest_version": 2,
+  "name": "Yuzu Room Terminal Bridge",
+  "version": "2.0.0",
+  "description": "Native USB HID card reader, TTS, 1080p layout, and idle cloud-sync bridge for Yuzu Room Terminal.",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "yuzu-bridge@yuzusystem.xyz"
+    }
+  },
+  "permissions": [
+    "nativeMessaging",
+    "nativeMessagingFromContent",
+    "geckoViewAddons"
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "https://*/*",
+        "http://*/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_idle",
+      "all_frames": false
+    }
+  ]
+}
