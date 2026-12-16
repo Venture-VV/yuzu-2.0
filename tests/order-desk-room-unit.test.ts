@@ -3,12 +3,13 @@
 //   · 这一单怎么交：水吧、果吧照房态点单（记进这间房），餐饮照点单页挂手牌；几处混着、这间房没开的不让下；
 //   · 列哪些菜：水吧、果吧只列房态点单能点的；
 //   · 离开再回来菜篮还在：记着这间房，普通点餐的菜篮不放进房间点单；
-//   · 康美部开房去项目安排：手牌、房间带过去。
+//   · 去项目安排的地址：手牌、房间带过去（第 57 节；第 58 节起康美养生不再跳过去，地址照旧认）；
+//   · 康美部在康美养生开这一单（店主 2026-12-16，第 58 节）：照项目安排一位出，钟房才有的几样不带。
 import { describe, expect, it } from 'vitest';
 import { test } from './steps';
 import { roomDishFilter, roomOrderHref, roomRoute, roomSpotOf, ROOM_SPOT_PARAMS, type RoomSpot } from '../src/client/features/frontline/orderDeskRoom';
 import { parseSaved, savedTargetOf, urlMatches, type SavedCart } from '../src/client/features/frontline/orderDeskCart';
-import { arrangeHref, arrangePreset, ARRANGE_PATH } from '../src/client/features/frontline/roomArrangeModel';
+import { arrangeHref, arrangePreset, ARRANGE_PATH, soloArrangeBody, type SoloArrange } from '../src/client/features/frontline/roomArrangeModel';
 import type { DiningGuest } from '../src/shared/dining';
 
 const ORDER = '/crm/dining/order';
@@ -104,7 +105,7 @@ describe('离开再回来菜篮还在（记着这间房）', () => {
   });
 });
 
-describe('康美部开房去项目安排', () => {
+describe('去项目安排的地址', () => {
   it('手牌、房间（卡片的 key）带过去；项目安排页读出来；都没带就是项目安排页本身', () => {
     expect(arrangeHref('A8188', 'r12')).toBe(`${ARRANGE_PATH}?tag=A8188&room=r12`);
     expect(arrangePreset(paramsOf(arrangeHref('A8188', 'r12')))).toEqual({ tag: 'A8188', roomKey: 'r12' });
@@ -113,5 +114,49 @@ describe('康美部开房去项目安排', () => {
     expect(arrangeHref(null, null)).toBe(ARRANGE_PATH);
     expect(arrangePreset(new URLSearchParams())).toBeNull();
     expect(arrangePreset(new URLSearchParams({ tag: '  ', room: '' }))).toBeNull();
+  });
+});
+
+describe('康美部在康美养生开这一单：照项目安排一位出（店主 2026-12-16，第 58 节）', () => {
+  const one: SoloArrange = {
+    tagCode: 'A8188',
+    spaceId: 7,
+    itemId: 3,
+    sendTier: undefined,
+    technicianId: 12,
+    callType: 'designated',
+    overnight: false,
+    join: false,
+    autoRoom: false,
+    sellerNo: ' ',
+    note: '',
+    start: 'later',
+    expectedTotal: 19800,
+  };
+  it('一批只有这一行：点钟带技师，开单员空着记登录账号；钟房才有的补记开始时间、改派原因、VIP、括单都不带', () => {
+    const body = soloArrangeBody('k1', one);
+    expect(body).toEqual({
+      clientKey: 'k1',
+      sellerNo: '',
+      start: 'later',
+      rows: [{ tagCode: 'A8188', spaceId: 7, itemId: 3, technicianId: 12, callType: 'designated', overnight: false, note: '', expectedTotal: 19800 }],
+    });
+    expect(JSON.stringify(body)).not.toMatch(/skipReason|startedAt|vip|bracket|quantity/);
+  });
+  it('没人空先开房候排：不带技师、按轮钟、合计至少 1 分；同房加人不记自动排房', () => {
+    const wait = soloArrangeBody('k2', { ...one, technicianId: null, expectedTotal: 0 }).rows[0]!;
+    expect(wait).toMatchObject({ awaitTech: true, callType: 'rotation', expectedTotal: 1 });
+    expect(wait).not.toHaveProperty('technicianId');
+    const join = soloArrangeBody('k3', { ...one, join: true, autoRoom: true }).rows[0]!;
+    expect(join).toMatchObject({ join: true });
+    expect(join).not.toHaveProperty('autoRoom');
+  });
+  it('档、过夜、自动排房、备注、开单员、现在开始照填', () => {
+    expect(soloArrangeBody('k4', { ...one, sendTier: 'premium', callType: 'rotation', overnight: true, autoRoom: true, sellerNo: ' E007 ', note: '轻一点', start: 'now' })).toEqual({
+      clientKey: 'k4',
+      sellerNo: 'E007',
+      start: 'now',
+      rows: [{ tagCode: 'A8188', spaceId: 7, itemId: 3, tier: 'premium', technicianId: 12, callType: 'rotation', overnight: true, autoRoom: true, note: '轻一点', expectedTotal: 19800 }],
+    });
   });
 });

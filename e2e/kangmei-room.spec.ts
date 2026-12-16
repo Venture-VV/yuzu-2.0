@@ -1,6 +1,7 @@
 // 店主 2026-12-15（docs/CRM_ROOM_FLOW.md 第 57 节，RF95–RF99）：康美部账号（店主在 iPad 上碰到「没有找到手牌」，原因是权限、不是设备）——
 //   ① 侧栏只有康美养生、项目安排（餐饮、休闲娱乐不显示），餐饮的地址照旧进得去；
-//   ② 康美养生里敲手牌：带着手牌去「项目安排」，第一列填好、查出客人；选中空房点「开房（去项目安排）」带上这间房；
+//   ② 店主 2026-12-16（第 58 节）：康美养生里就地开这一单，不跳项目安排——选中空房敲手牌，这一单就在右边打开、房间是这间（没有 VIP 队列）；
+//      Esc 退掉；再点这间房的「开房」问手牌，项目 → #工号点钟 → 回车出单（照项目安排一位出），开单员记这个康美部账号；
 //   ③ 有客人的房间点「点单」：到点单页，桌号默认这间房；点水吧的饮品下单，记成这间房的点单，回到康美养生，卡片的点单数加一。
 // 店主（接口）准备专用的技师房（三层 Q398，SPA）、项目、技师、水吧饮品，发一张牌、派一个钟把客人放进这间房；新建一个康美部员工账号（每次一个新手机号）。
 // 依赖演示数据（店主 linlan，密码 yuzu2026；仅独立演示库）。会写数据，只在门店电脑跑一次；走完撤掉钟、点单与来访，房间收拾成空闲。
@@ -141,10 +142,10 @@ async function typeEnter(page: Page, text: string) {
 test.describe('康美部开房、在房间里点单（店主 2026-12-15）', () => {
   test.setTimeout(180_000);
 
-  test('侧栏只有康美养生、项目安排；敲手牌、点空房「开房」去项目安排；房间里「点单」到点单页，桌号是这间房，水吧下单记进这间房', async ({ page: owner, browser }, info) => {
+  test('侧栏只有康美养生、项目安排；在康美养生敲手牌、点空房「开房」就地开单；房间里「点单」到点单页，桌号是这间房，水吧下单记进这间房', async ({ page: owner, browser }, info) => {
     test.skip(info.project.name !== '门店电脑', '会建账号、派钟、点单，只在门店电脑跑一次');
     await login(owner, 'linlan');
-    const { spaceId, itemId, techId, drinkId } = await prepare(owner);
+    const { spaceId, drinkId } = await prepare(owner);
     const tag = await checkin(owner, 'E2E 康美部开房');
     const km = await kangmeiPage(owner, browser);
     const page = km.page;
@@ -157,28 +158,36 @@ test.describe('康美部开房、在房间里点单（店主 2026-12-15）', () 
       await page.goto('/crm/dining/order');
       await expect(page.getByTestId('order-desk')).toBeVisible({ timeout: 30_000 });
 
-      // ② 侧栏点康美养生，敲手牌：去项目安排，第一列填好手牌、查出客人
+      // ② 侧栏点康美养生，选中空房敲手牌：这一单就在这一页打开（店主 2026-12-16：不跳项目安排），房间是这间；没有 VIP 队列
       await clickNav(page, '康美养生');
       await expect(page).toHaveURL(/\/crm\/room-center/);
-      await expect(page.getByTestId(`room-${ROOM}`)).toBeVisible({ timeout: 30_000 });
-      await typeEnter(page, tag);
-      await expect(page).toHaveURL(/\/crm\/room-arrange$/, { timeout: 30_000 });
-      await expect(page.getByTestId('arrange-tag-1')).toHaveValue(tag);
-      await expect(page.getByTestId('arrange-guest-1')).toContainText('E2E 康美部开房');
-      // 选中空房点「开房（去项目安排）」：这间房带过去
-      await page.goto('/crm/room-center');
       await page.getByTestId(`room-${ROOM}`).click();
-      await page.getByTestId('room-arrange-open').click();
-      await expect(page).toHaveURL(/\/crm\/room-arrange$/, { timeout: 30_000 });
-      await expect(page.getByTestId('arrange-room-1')).toContainText(ROOM);
-
-      // 客人进这间房（店主派一个稍后上钟的钟；出单本身见 crm-room-flow-p02 与 frontline-rooms）
-      await send(owner, 'post', '/api/room-center/arrange-batch', {
-        clientKey: randomUUID(),
-        sellerNo: 'linlan',
-        start: 'later',
-        rows: [{ tagCode: tag, spaceId, itemId, technicianId: techId, callType: 'designated', expectedTotal: ITEM.price }],
-      });
+      await typeEnter(page, tag);
+      const order = page.getByTestId('room-order');
+      await expect(order).toContainText(tag, { timeout: 30_000 });
+      await expect(page).toHaveURL(/\/crm\/room-center/);
+      await expect(page.getByTestId('room-order-房间')).toContainText(ROOM);
+      await expect(page.getByTestId('room-order-VIP')).toHaveCount(0);
+      await expect(page.getByTestId('room-order-acts')).not.toContainText('VIP');
+      // Esc 退掉（还没定项目）；再点这间房的「开房」：问手牌（iPad 上不用刷卡器也能开），这一单照样就地打开
+      await page.keyboard.press('Escape');
+      await expect(order).toHaveCount(0);
+      await page.getByTestId('room-open-tag').click();
+      await expect(page.getByTestId('room-ask')).toContainText('刷手牌或敲牌号');
+      await typeEnter(page, tag);
+      await expect(page.getByTestId('room-order-房间')).toContainText(ROOM, { timeout: 30_000 });
+      // 项目 → #工号点钟 → 回车出单：照项目安排一位出，挂账、派钟照常，开单员没填记这个康美部账号
+      await typeEnter(page, ITEM.name.replace('E2E', ''));
+      await expect(page.getByTestId('room-order-项目')).toContainText(ITEM.name);
+      await typeEnter(page, `#${TECH.techNo}`);
+      await expect(page.getByTestId('room-order-技师')).toContainText(`${TECH.techNo} 号`);
+      await expect(page.getByTestId('room-order-技师')).toContainText('点钟');
+      await expect(page.getByTestId('room-go')).toContainText(`派钟 · 通知 ${TECH.techNo} 号到 ${ROOM}`);
+      await page.keyboard.press('Enter');
+      await expect(page.getByTestId('room-recent')).toContainText('已派钟', { timeout: 30_000 });
+      await expect(page).toHaveURL(/\/crm\/room-center/);
+      await expect.poll(async () => (await cardOf(owner, spaceId)).guests[0]?.tagCode).toBe(tag);
+      expect((await cardOf(owner, spaceId)).guests[0]).toMatchObject({ tagCode: tag, sellerName: 'E2E 康美小美' });
       const before = (await cardOf(owner, spaceId)).orders?.count ?? 0;
 
       // ③ 房间里「点单」：到点单页，桌号是这间房；只列能在房间点的
