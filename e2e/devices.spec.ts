@@ -9,6 +9,7 @@ import { randomUUID } from 'node:crypto';
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 import { startMockBridge } from '../src/server/devices/mock-bridge';
 import { startMockPrinter } from '../src/server/devices/mock-printer';
+import type { BridgeReport } from '../src/shared/devices';
 import { swipe } from './card-reader';
 import { clickNav } from './nav';
 import { passPortal } from './portal';
@@ -50,6 +51,21 @@ test.describe('设备', () => {
     const printer = await startMockPrinter();
     const code = `PRN-E2E-${run}`;
     try {
+      // 设备概览每两秒轮询。打开页面前注册一次，只改变查单结果，避免轮询途中开关浏览器拦截。
+      let lookup: 'normal' | 'dropOnce' | 'reject' = 'normal';
+      const retryUrls: string[] = [];
+      await page.route('**/api/devices/jobs/*', (route) => {
+        if (lookup === 'reject') {
+          return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: { code: 'INTERNAL', message: '模拟：查询失败' } }) });
+        }
+        if (lookup === 'dropOnce') {
+          retryUrls.push(route.request().url());
+          lookup = 'normal';
+          return route.abort();
+        }
+        if (retryUrls.length === 1) retryUrls.push(route.request().url());
+        return route.fallback();
+      });
       await login(page);
       await setPrintMode(page.request, 'network');
       await postJson(page.request, '/api/devices', {
@@ -74,18 +90,18 @@ test.describe('设备', () => {
       // 服务端拒绝了查询的给出任务编号，不说没发出（本机的待确认记录在任务建好时已经删了）
       const pages = () => printer.texts().filter((t) => t.includes('打印测试页')).length;
       await expect(page.getByText(`测试小票机 ${run}：已打出测试页`)).toHaveCount(0, { timeout: 10_000 });
-      await page.route('**/api/devices/jobs/*', (route) => route.abort(), { times: 1 });
+      lookup = 'dropOnce';
       await row.getByTestId(`device-${code}-test`).click();
       await expect(page.getByText(`测试小票机 ${run}：已打出测试页`)).toBeVisible({ timeout: 15_000 });
       await expect.poll(pages).toBe(2);
-      await page.route('**/api/devices/jobs/*', (route) =>
-        route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: { code: 'INTERNAL', message: '模拟：查询失败' } }) }),
-      );
+      expect(retryUrls).toHaveLength(2);
+      expect(retryUrls[1]).toBe(retryUrls[0]);
+      lookup = 'reject';
       await row.getByTestId(`device-${code}-test`).click();
       await expect(page.getByText(`测试小票机 ${run}：已提交，查不到结果`)).toBeVisible({ timeout: 15_000 });
       await expect(page.getByText(/打印任务 #\d+（模拟：查询失败）/)).toBeVisible();
       await expect(page.getByText('测试打印没发出')).toHaveCount(0);
-      await page.unroute('**/api/devices/jobs/*');
+      lookup = 'normal';
       await expect.poll(pages).toBe(3);
 
       // 拔线：10 秒内变离线（心跳 2 秒、5 秒没联系上记离线、页面 2 秒刷新）
@@ -114,6 +130,14 @@ test.describe('设备', () => {
     const [cardA, cardB, cardC] = [`0012${stamp}`, `0055${stamp}`, `0011${stamp}`];
     const bridge = await startMockBridge({ terminal });
     try {
+      let blockReports = false;
+      let blockedCard = false;
+      await page.route('**/api/devices/bridge-report', (route) => {
+        if (!blockReports) return route.fallback();
+        const body = route.request().postDataJSON() as BridgeReport;
+        if (body.terminal === terminal && body.events.some((event) => event.type === 'card' && event.value === cardC)) blockedCard = true;
+        return route.abort();
+      });
       await login(page);
       await postJson(page.request, '/api/devices', { clientKey: randomUUID(), code: terminal, name: `测试终端 ${run}`, kind: 'terminal', area: '收银', connection: 'none' });
       await postJson(page.request, '/api/devices', {
@@ -189,11 +213,12 @@ test.describe('设备', () => {
 
       // 换「这台终端是」：之前收到、还没报出去的读卡不改记到新选的那台（Codex 自动审查 8a20a54）
       await postJson(page.request, '/api/devices', { clientKey: randomUUID(), code: other, name: `测试终端 B ${run}`, kind: 'terminal', area: '收银', connection: 'none' });
-      await page.route('**/api/devices/bridge-report', (route) => route.abort());
+      blockReports = true;
       bridge.sendCard(cardC);
       await expect(panel.getByTestId('terminal-events')).toContainText(cardC);
+      await expect.poll(() => blockedCard).toBe(true);
       await panel.getByTestId('terminal-select').selectOption(other);
-      await page.unroute('**/api/devices/bridge-report');
+      blockReports = false;
       await expect(page.getByTestId(`device-${other}`)).toHaveAttribute('data-status', 'online', { timeout: 10_000 });
       expect(await cardEvents(cardC)).toEqual([]);
       await panel.getByTestId('terminal-select').selectOption(terminal);
