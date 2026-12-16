@@ -1,6 +1,13 @@
 <view class="page {{large ? 'large-text' : ''}}">
   <nav-bar large title="学习" eyebrow="LEARN" />
-  <block>
+  <view wx:if="{{guest}}" class="gutter fade-in">
+    <view class="card card-pad guest-card">
+      <view class="t-title-s">汤崎学堂与知识库</view>
+      <view class="t-body muted guest-sub">登录汤崎员工账号后，可浏览岗位应知应会、学习必修课程、参与每日一练与实操签核。</view>
+      <button class="btn primary block guest-btn" hover-class="pressed" hover-stay-time="120" bindtap="onLogin">登录开始学习</button>
+    </view>
+  </view>
+  <block wx:else>
   <view class="gutter">
     <view class="search" hover-class="row-pressed" hover-stay-time="120" bindtap="onSearch" aria-role="button" aria-label="搜应知应会、培训资料">
       <image class="search-icon" src="/assets/icons/search.png" />

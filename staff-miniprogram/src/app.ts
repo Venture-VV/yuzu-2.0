@@ -91,7 +91,7 @@ App<StaffApp>({
     }
   },
 
-  /** 页面可能已经用上次的「我是谁」画出来了：刷新回来要登录、要改密码、要选岗位的，这时再带过去 */
+  /** 页面可能已经用上次的「我是谁」画出来了：刷新回来要改密码、要选岗位的再带过去；未登录时不强制拉去登录页（留在浏览态） */
   afterBoot() {
     if (!this.globalData.renderedEarly) return; // 页面等着这次刷新，它自己会看
     this.globalData.renderedEarly = false;
@@ -101,9 +101,8 @@ App<StaffApp>({
     const go = (route: string, url: string) => {
       if (top !== route) wx.reLaunch({ url });
     };
-    if (this.globalData.needLogin || !hasSession() || !me) {
-      if (top !== 'pages/login/index') go('pages/login/index', '/pages/login/index');
-    } else if (me.mustChangePassword) go('pages/password/index', '/pages/password/index?first=1');
+    if (this.globalData.needLogin || !hasSession() || !me) return;
+    if (me.mustChangePassword) go('pages/password/index', '/pages/password/index?first=1');
     else if (me.needsPosition) go('pages/position/index', '/pages/position/index');
   },
 });

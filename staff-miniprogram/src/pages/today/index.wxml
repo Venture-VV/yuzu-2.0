@@ -9,6 +9,51 @@
     </view>
   </nav-bar>
   <state-view wx:if="{{!ready}}" state="loading" rows="3" />
+  <view wx:elif="{{guest}}" class="gutter fade-in">
+    <view class="card card-pad guest-card">
+      <view class="eyebrow">汤崎 WCP · 员工工作台</view>
+      <view class="t-title guest-sub">欢迎使用汤崎 WCP</view>
+      <view class="t-body muted guest-sub">{{guestStore ? guestStore + '门店员工端：' : ''}}登录后可使用考勤打卡、差评公示与部门整改回复、审批排班、员工培训与汤崎学堂。</view>
+      <button class="btn primary block guest-btn" hover-class="pressed" hover-stay-time="120" bindtap="onLogin">登录员工账号</button>
+    </view>
+    <view class="section">
+      <view class="section-head"><view class="section-title">主要功能导览</view></view>
+      <view class="card">
+        <view class="row" hover-class="row-pressed" hover-stay-time="120" bindtap="onExploreWorkbench" aria-role="button">
+          <image class="row-icon" src="/assets/icons/punch.png" />
+          <view class="row-main">
+            <view class="row-title">考勤打卡与排班</view>
+            <view class="row-sub">上下班打卡、个人排班、考勤记录与假期余额</view>
+          </view>
+          <image class="chevron" src="/assets/icons/chevron.png" />
+        </view>
+        <view class="row" hover-class="row-pressed" hover-stay-time="120" bindtap="onExploreWorkbench" aria-role="button">
+          <image class="row-icon" src="/assets/icons/csReviews.png" />
+          <view class="row-main">
+            <view class="row-title">差评公示与整改协同</view>
+            <view class="row-sub">实时同步门店差评公示，涉及部门负责人快捷回复整改</view>
+          </view>
+          <image class="chevron" src="/assets/icons/chevron.png" />
+        </view>
+        <view class="row" hover-class="row-pressed" hover-stay-time="120" bindtap="onExploreWorkbench" aria-role="button">
+          <image class="row-icon" src="/assets/icons/approvals.png" />
+          <view class="row-main">
+            <view class="row-title">申请审批与公告通知</view>
+            <view class="row-sub">请假补卡审批、业财法事项、工资条签收与门店公告</view>
+          </view>
+          <image class="chevron" src="/assets/icons/chevron.png" />
+        </view>
+        <view class="row" hover-class="row-pressed" hover-stay-time="120" bindtap="onExploreWorkbench" aria-role="button">
+          <image class="row-icon" src="/assets/icons/academy.png" />
+          <view class="row-main">
+            <view class="row-title">汤崎学堂与知识库</view>
+            <view class="row-sub">岗位应知应会、必修课程、每日一练与带教签核</view>
+          </view>
+          <image class="chevron" src="/assets/icons/chevron.png" />
+        </view>
+      </view>
+    </view>
+  </view>
   <view wx:else class="gutter">
     <view class="hello fade-in">
       <view class="hello-main">

@@ -1,6 +1,13 @@
 <view class="page {{large ? 'large-text' : ''}}">
   <nav-bar title="消息" />
-  <block>
+  <view wx:if="{{guest}}" class="gutter fade-in">
+    <view class="card card-pad guest-card">
+      <view class="t-title-s">工作消息与部门沟通</view>
+      <view class="t-body muted guest-sub">登录汤崎员工账号后，可与门店同事单聊、进入部门群组、查看工作通知与 @ 我的消息。</view>
+      <button class="btn primary block guest-btn" hover-class="pressed" hover-stay-time="120" bindtap="onLogin">登录查看消息</button>
+    </view>
+  </view>
+  <block wx:else>
     <view class="gutter top">
       <input class="input search" value="{{q}}" placeholder="搜同事名字、部门、工号，或群名、聊过的字" placeholder-class="input-placeholder" maxlength="30" bindinput="onSearch" aria-label="搜同事或会话" />
       <button class="btn secondary start" hover-class="pressed" hover-stay-time="120" bindtap="onNewGroup">建群</button>

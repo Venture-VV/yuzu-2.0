@@ -46,4 +46,27 @@ describe('登录页的隐私同意', () => {
     }
     expect(ts).toContain('请先阅读并勾选同意《用户隐私保护指引》');
   });
+
+  it('不强制登录：登录页带顶部返回栏与显著「暂不登录，先浏览」按钮，五个 Tab 页支持未登录浏览态', () => {
+    // 微信审核整改（2026-12-16 audit_id=24）：登录环节必须提供显著有效的可取消/返回按钮，不得强制用户登录才能体验
+    expect(wxml).toContain('<nav-bar title="登录" />');
+    expect(wxml).toContain('bindtap="onSkip">暂不登录，先浏览</button>');
+    expect(ts).toContain('onSkip() {');
+    expect(ts).toContain("wx.switchTab({ url: '/pages/today/index' })");
+
+    const srcRoot = fileURLToPath(new URL('../src/', import.meta.url));
+    const appTs = readFileSync(srcRoot + 'app.ts', 'utf8');
+    expect(appTs).not.toContain("go('pages/login/index', '/pages/login/index')");
+
+    const guardTs = readFileSync(srcRoot + 'utils/guard.ts', 'utf8');
+    expect(guardTs).toContain('export function openLogin(');
+    expect(guardTs).toContain('export async function optionalMe(');
+    expect(guardTs).toContain("wx.navigateTo({\n    url: '/pages/login/index'");
+
+    for (const tab of ['today', 'messages', 'learn', 'workbench', 'me']) {
+      const tabTs = readFileSync(srcRoot + `pages/${tab}/index.ts`, 'utf8');
+      expect(tabTs, tab).toContain('optionalMe()');
+      expect(tabTs, tab).not.toContain('requireMe()');
+    }
+  });
 });
