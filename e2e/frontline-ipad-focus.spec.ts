@@ -110,6 +110,14 @@ test.describe('iPad 不自动弹键盘（店主 2026-12-15）', () => {
     const [tagBox, techBox] = [(await page.getByTestId('arrange-tag-1').boundingBox())!, (await page.getByTestId('arrange-tech-1').boundingBox())!];
     expect(techBox.y, '一列里手牌在上、技师在下').toBeGreaterThan(tagBox.y + tagBox.height);
     await expect(page.getByTestId('arrange-hints')).toBeVisible();
+    // 底栏照 #601（店主 12-16「下面这里不用改我的啊」）：钉在窗口最下面；本批开单员与一次性出单同一行、一样高，不再是带标题的竖排框
+    const viewport = page.viewportSize()!;
+    const bar = (await page.getByTestId('arrange-bar').boundingBox())!;
+    expect(Math.round(bar.y + bar.height), '底栏钉在窗口最下面').toBe(viewport.height);
+    await expect(page.getByTestId('arrange-bar-submit')).toContainText('本批开单员');
+    const [sellerBox, submitBox] = [(await page.getByTestId('arrange-seller').boundingBox())!, (await page.getByTestId('arrange-submit').boundingBox())!];
+    expect(Math.abs(sellerBox.y + sellerBox.height / 2 - (submitBox.y + submitBox.height / 2)), '开单员框与出单按钮同一行').toBeLessThan(2);
+    expect(Math.abs(sellerBox.height - submitBox.height), '开单员框与出单按钮一样高').toBeLessThan(2);
     await page.getByTestId('arrange-item-1').click();
     await expect(page.getByTestId('arrange-item-search')).toBeFocused();
 

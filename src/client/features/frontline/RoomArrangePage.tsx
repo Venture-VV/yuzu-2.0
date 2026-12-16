@@ -26,7 +26,7 @@ import type { ServiceItem } from '@shared/types';
 import { CALL_TYPE_LABELS } from '@shared/technicians';
 import { LoadFailed } from '../../components/LoadFailed';
 import { Dialog } from '../../components/Overlay';
-import { Badge, Button, Field, Input, Kbd, Notice, Segmented, Skeleton } from '../../components/ui';
+import { Badge, Button, Input, Kbd, Notice, Segmented, Skeleton } from '../../components/ui';
 import { api, errorMessage } from '../../lib/api';
 import { composing } from '../../lib/keymap';
 import { noKeys } from '../../lib/keysMode';
@@ -374,8 +374,8 @@ export function RoomArrangePage() {
   const filled = rows.filter((r) => r.tag.trim() || r.itemId !== null || r.roomKey !== null).length;
   /**
    * 电脑与 iPad 两种排法（店主 2026-12-16，docs/CRM_ROOM_FLOW.md 第 58 节）：「项目安排这个 PC 端应该还是延用之前一列一列的排版，这种排版是只针对 iPad 做的调整」。
-   * 电脑照 8.4.193 以前：一列一位、横着排（多了左右滑），开始时间在标题右边，下面一行是房型、自动排房、开单员与出单。
-   * iPad（不用快捷键的设备，lib/keysMode.ts）照店主确认的预览（#601）：一张卡一位、卡里左右两列，底栏常驻。两种排法里填的、出的单一样
+   * 只有中间不同：电脑照 8.4.193 以前一列一位、横着排（多了左右滑）；iPad（不用快捷键的设备，lib/keysMode.ts）照店主确认的预览（#601）一张卡一位、卡里左右两列。
+   * 上面的标题与开始时间、下面的常驻底栏两边都照 #601（店主 12-16 看了 v8.5.5：「下面这里不用改我的啊」）；键盘说明只在电脑上有。两种排法里填的、出的单一样
    */
   const tablet = noKeys();
   const unit = tablet ? '张' : '列';
@@ -472,10 +472,10 @@ export function RoomArrangePage() {
   );
   const submitButton = (
     <Button variant="primary" size="lg" loading={op.busy} onClick={review} disabled={op.locked} kbd="Ctrl+Enter" data-testid="arrange-submit">
-      一次性出单{tablet && filled > 0 ? ` · ${filled} 位` : ''}
+      一次性出单{filled > 0 ? ` · ${filled} 位` : ''}
     </Button>
   );
-  /** 这一批的提示与「结果待确认」：电脑在出单那一行下面，iPad 在底栏里 */
+  /** 这一批的提示与「结果待确认」：在底栏里、出单那一行上面 */
   const notices = (
     <>
       {autoNote && (
@@ -529,7 +529,7 @@ export function RoomArrangePage() {
   const intro = `几位客人一起来：一${unit}一位，刷手牌、选房间、项目、技师，填完一次出单。技师默认轮排：没人空的先开房候排，钟房补排。`;
   return (
     <div
-      className={tablet ? 'flex h-full min-h-0 flex-col' : 'flex min-h-0 flex-col gap-3 p-4'}
+      className="flex h-full min-h-0 flex-col"
       data-testid="room-arrange"
       data-layout={tablet ? 'cards' : 'columns'}
       onKeyDown={(e) => {
@@ -539,104 +539,77 @@ export function RoomArrangePage() {
         review();
       }}
     >
-      {tablet ? (
-        <>
-          {/* 上：标题、这一批的开始时间（与标题同一行、标签在左） */}
-          <header className="shrink-0 px-4 pt-4 pb-3">
-            <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
-              <div className="min-w-0 flex-1 basis-96">
-                <h1 className="text-[18px] font-semibold text-ink">项目安排</h1>
-                <p className="text-[12.5px] text-ink-3">{intro}</p>
-              </div>
-              <div className="flex shrink-0 items-center gap-2" data-testid="arrange-start">
-                <span className="text-[12.5px] font-semibold text-ink-3">开始时间</span>
-                {tagCheck ? (
-                  <span className="text-[13px]">
-                    <span className="font-semibold text-ink-2">稍后上钟</span>
-                    <span className="ml-1.5 text-[12px] text-ink-3">技师到房核对手牌后开始计时</span>
-                  </span>
-                ) : (
-                  startPick
-                )}
-              </div>
-            </div>
-          </header>
-
-          {/* 中：一张卡一位，卡里左右两列（左：手牌、房间、项目；右：技师、开单员、过夜），够宽时一行排几张，竖着滚 */}
-          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-4">
-            <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,30rem),1fr))] items-start gap-3" data-testid="arrange-columns">
-              {columns}
-              {addButton}
-            </div>
+      {/* 上：标题、这一批的开始时间（与标题同一行、标签在左）；电脑多一行键盘说明 */}
+      <header className="shrink-0 px-4 pt-4 pb-3">
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
+          <div className="min-w-0 flex-1 basis-96">
+            <h1 className="text-[18px] font-semibold text-ink">项目安排</h1>
+            <p className="text-[12.5px] text-ink-3">{intro}</p>
           </div>
-
-          {/* 下：常驻底栏（同康美养生的底栏）。先是这一批的提示与「结果待确认」，再一行：左边排房（勾房型 + 自动排房），右边出单（这一批的开单员 + 一次性出单） */}
-          <footer className="shrink-0 border-t border-line bg-paper-2 px-4 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))]" data-testid="arrange-bar">
-            <div className="grid max-h-[40dvh] gap-2 overflow-y-auto overscroll-contain empty:hidden [&:not(:empty)]:mb-3">{notices}</div>
-            <div className="flex flex-wrap items-end gap-x-6 gap-y-3">
-              <div className="flex min-w-0 flex-1 basis-[26rem] flex-wrap items-center gap-x-3 gap-y-2" data-testid="arrange-bar-auto">
-                {typesPick}
-                {autoButton}
-              </div>
-              {/* 出单：这一批的开单员与出单按钮挨着；标签在框左边，与按钮一样高 */}
-              <div className="ml-auto flex shrink-0 flex-wrap items-center gap-3" data-testid="arrange-bar-submit">
-                <label htmlFor="arrange-seller" className="flex items-center gap-2">
-                  <span className="shrink-0 text-[12.5px] font-semibold text-ink-3">本批开单员</span>
-                  {sellerInput('h-12 w-48', 'arrange-seller-hint')}
-                  <span id="arrange-seller-hint" className="sr-only">
-                    每一位没填自己的开单员就记这个
-                  </span>
-                </label>
-                {submitButton}
-              </div>
-            </div>
-          </footer>
-        </>
-      ) : (
-        <>
-          <div className="flex flex-wrap items-end gap-3">
-            <div className="mr-auto min-w-0">
-              <h1 className="text-[18px] font-semibold text-ink">项目安排</h1>
-              <p className="text-[12.5px] text-ink-3">{intro}</p>
-            </div>
-            <Field label="开始时间" hint={tagCheck ? '技师到房核对手牌后开始计时' : undefined}>
-              {tagCheck ? <span className="flex h-11 items-center text-[13px] font-semibold text-ink-2">稍后上钟</span> : startPick}
-            </Field>
+          <div className="flex shrink-0 items-center gap-2" data-testid="arrange-start">
+            <span className="text-[12.5px] font-semibold text-ink-3">开始时间</span>
+            {tagCheck ? (
+              <span className="text-[13px]">
+                <span className="font-semibold text-ink-2">稍后上钟</span>
+                <span className="ml-1.5 text-[12px] text-ink-3">技师到房核对手牌后开始计时</span>
+              </span>
+            ) : (
+              startPick
+            )}
           </div>
-
-          <p className="hidden flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px] text-ink-3 sm:flex" data-testid="arrange-hints">
+        </div>
+        {!tablet && (
+          <p className="mt-2 hidden flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px] text-ink-3 sm:flex" data-testid="arrange-hints">
             <span>
               <Kbd>Enter</Kbd> 查手牌；选房、选项目的框里敲房号 / 名称回车直接选
             </span>
             <span>
               <Kbd>Ctrl</Kbd> + <Kbd>Enter</Kbd> 一次性出单
             </span>
-            <span>复制：同项目、同房间再加一位（几位客人做一样的）</span>
-            <span>自动排房：没选房间的几位按人数挑空房，一起来的尽量排进一间；前面勾房型只排进那几类（没勾过按项目勾）</span>
+            <span>复制：同项目、同房间再加一位</span>
             <span>一次最多 {ROOM_BATCH_MAX} 位，没填的空列不算</span>
           </p>
+        )}
+      </header>
 
-          {/* 一列一位、横着排，多了左右滑 */}
-          <div className="scroll-thin -mx-4 flex items-start gap-3 overflow-x-auto px-4 pb-2" data-testid="arrange-columns">
+      {/* 中：iPad 一张卡一位（卡里左右两列），够宽时一行排几张、竖着滚；电脑一列一位、横着排，多了左右滑（店主 2026-12-16） */}
+      {tablet ? (
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-4">
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,30rem),1fr))] items-start gap-3" data-testid="arrange-columns">
             {columns}
             {addButton}
           </div>
-
-          <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-2" data-testid="arrange-bar">
-            <span className="mr-auto text-[12.5px] text-ink-3">{filled} 位已填</span>
-            {typesPick}
-            <div className="flex flex-wrap items-end justify-end gap-3" data-testid="arrange-bar-submit">
-              <Field label="开单员（选填）" hint="每一位没填自己的就记这个" htmlFor="arrange-seller" className="w-48">
-                {sellerInput('')}
-              </Field>
-              {autoButton}
-              {submitButton}
-            </div>
+        </div>
+      ) : (
+        <div className="scroll-thin min-h-0 flex-1 overflow-auto overscroll-contain px-4 pb-4">
+          <div className="flex w-max items-start gap-3" data-testid="arrange-columns">
+            {columns}
+            {addButton}
           </div>
-
-          {notices}
-        </>
+        </div>
       )}
+
+      {/* 下：常驻底栏（#601，电脑与 iPad 一样）。先是这一批的提示与「结果待确认」，再一行：左边排房（勾房型 + 自动排房），右边出单（这一批的开单员 + 一次性出单） */}
+      <footer className="shrink-0 border-t border-line bg-paper-2 px-4 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))]" data-testid="arrange-bar">
+        <div className="grid max-h-[40dvh] gap-2 overflow-y-auto overscroll-contain empty:hidden [&:not(:empty)]:mb-3">{notices}</div>
+        <div className="flex flex-wrap items-end gap-x-6 gap-y-3">
+          <div className="flex min-w-0 flex-1 basis-[26rem] flex-wrap items-center gap-x-3 gap-y-2" data-testid="arrange-bar-auto">
+            {typesPick}
+            {autoButton}
+          </div>
+          {/* 出单：这一批的开单员与出单按钮挨着；标签在框左边，与按钮一样高 */}
+          <div className="ml-auto flex shrink-0 flex-wrap items-center gap-3" data-testid="arrange-bar-submit">
+            <label htmlFor="arrange-seller" className="flex items-center gap-2">
+              <span className="shrink-0 text-[12.5px] font-semibold text-ink-3">本批开单员</span>
+              {sellerInput('h-12 w-48', 'arrange-seller-hint')}
+              <span id="arrange-seller-hint" className="sr-only">
+                每一位没填自己的开单员就记这个
+              </span>
+            </label>
+            {submitButton}
+          </div>
+        </div>
+      </footer>
 
       <Dialog
         open={confirm !== null}
