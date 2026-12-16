@@ -94,6 +94,7 @@ import { moveGuest } from './room-center-guest-move';
 import { loadRoomRules, roomsBoard } from './rooms';
 import { loadUsageRules, usageBoard } from './usages';
 import { lockCategories } from './table-types';
+import { loadFeePlans, saveFeePlan } from './room-fee-plans';
 import { effectiveOrderSwitches, ORDER_SWITCHES, type OrderSwitch, type RoomOrderSummary } from '@shared/room-orders';
 import { roomOrderSums } from './room-orders';
 import { addRoomItem, leaveWormhole, openWormhole, openWormholeStays, postRoomGoods, registerHallZoneRoutes, wormholeStatus } from './room-center-hall';
@@ -201,6 +202,7 @@ export async function roomCategoriesAdmin(db: Db): Promise<RoomCategoriesAdmin> 
     itemCategories: rules.itemCategories,
     itemPreferred: rules.itemPreferred,
     itemCategoryOptions: await itemCategoryOptions(db),
+    feePlans: await loadFeePlans(db),
   };
 }
 
@@ -1434,6 +1436,11 @@ export function registerRoomCenterRoutes(app: FastifyInstance, deps: Deps) {
   // 房间点单能力开关（8.2.37 第六项）：按房型批量设、单间覆盖；与房型的其他设置分开存，不动房型的版本号
   app.put('/api/admin/room-categories/:id/item-categories', { preHandler: guard('settings.manage') }, async (req) => saveRoomItemCategories(deps, parse(idParam, req.params).id, req.body, ctxOf(req)));
   app.put('/api/admin/room-item-matrix', { preHandler: guard('settings.manage') }, async (req) => saveRoomItemMatrix(deps, req.body, ctxOf(req)));
+  // 房型的收费方案（第 2 批）：跟房型同一道门，管价目的也能改
+  app.put('/api/admin/room-categories/:id/fee-plan', { preHandler: admin }, async (req) => {
+    await saveFeePlan(deps, parse(idParam, req.params).id, req.body, ctxOf(req));
+    return roomCategoriesAdmin(sql);
+  });
   app.put('/api/admin/room-categories/:id/order-outlets', { preHandler: guard('settings.manage') }, async (req) =>
     saveOrderSwitches(deps, { categoryId: parse(idParam, req.params).id }, req.body, ctxOf(req)),
   );

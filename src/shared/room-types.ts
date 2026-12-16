@@ -3,6 +3,7 @@
 // 「房间备注」一行一种几人房：「单人间：S310—S311（2间）」——房号区间展开成一间一间，数出来的要与「（N间）」一致，
 // 各行加起来要等于「总数」。页面预览与服务端共用这一份解析（服务端写入前在锁里再解析一遍）。
 
+import { FEE_COLUMNS, parseFeeCells, type FeeCells, type FeeColumn } from './room-fees';
 import { MAX_BUSINESS_TYPE, SPACE_BUSINESS_TYPES, SPACE_CODE_RE } from './spaces';
 
 export const ROOM_TYPE_COLUMNS = ['房型', '总数', '收费参考', '费用备注', '区域', 'CRM模块', '房间备注', '其他备注'] as const;
@@ -56,6 +57,8 @@ export interface RoomTypeRow {
   module: string;
   groups: RoomTypeGroup[];
   otherNote: string;
+  /** 收费四列（第 2 批 2b，可选列）写的；没这几列或这一行四列都空为 null / 不带（这个房型的收费不动） */
+  fee?: FeeCells | null;
 }
 
 export interface RoomTypeIssue {
@@ -229,15 +232,30 @@ export function labelOfCapacity(capacity: number | null): string {
   return capacity ? `${capacity}人间` : '';
 }
 
+/** 开瓶费那一列的其他写法 */
+const FEE_COLUMN_ALIASES: Record<string, FeeColumn> = { 开瓶费: '能挂开瓶费', 挂开瓶费: '能挂开瓶费', 收费方法: '收费方式', 计费方式: '收费方式' };
+const squashHeader = (h: string) => h.normalize('NFKC').trim().replace(/\s+/g, '').toUpperCase();
+/** 表头认成哪一列（旧文件的「收费标准」当「收费参考」那段文字） */
 export const normalizeRoomTypeHeader = (h: string): string => {
-  const t = h.normalize('NFKC').trim().replace(/\s+/g, '').toUpperCase();
+  const t = squashHeader(h);
   return ROOM_TYPE_COLUMN_ALIASES[t] ?? t;
+};
+/** 表头里有「收费方式」（第 2 批 2b 的收费四列）时：「收费标准」就是新写法那一列（88/1H/2H起开），别的照旧 */
+const normalizeFeeHeader = (h: string): string => {
+  const t = squashHeader(h);
+  if ((FEE_COLUMNS as readonly string[]).includes(t) || FEE_COLUMN_ALIASES[t]) return FEE_COLUMN_ALIASES[t] ?? t;
+  return normalizeRoomTypeHeader(h);
 };
 
 /** 读出的一张表（表头 + 各行单元格）→ 房型行与问题；只看文件本身，与系统里已有的比对由服务端做 */
 export function parseRoomTypeSheet(header: readonly string[], rows: readonly { row: number; cells: readonly string[] }[]): { rows: RoomTypeRow[]; issues: RoomTypeIssue[] } {
-  const norm = header.map(normalizeRoomTypeHeader);
+  const withFee = header.some((h) => {
+    const t = squashHeader(h);
+    return t === '收费方式' || FEE_COLUMN_ALIASES[t] === '收费方式';
+  });
+  const norm = header.map(withFee ? normalizeFeeHeader : normalizeRoomTypeHeader);
   const col = new Map(ROOM_TYPE_COLUMNS.map((c) => [c, norm.indexOf(c)]));
+  const feeCol = new Map(FEE_COLUMNS.map((c) => [c, withFee ? norm.indexOf(c) : -1]));
   const missing = ROOM_TYPE_REQUIRED.filter((c) => (col.get(c) ?? -1) < 0);
   if (missing.length) return { rows: [], issues: [{ row: 1, message: `表头缺少「${missing.join('」「')}」列（模版的列：${ROOM_TYPE_COLUMNS.join('、')}）` }] };
   const issues: RoomTypeIssue[] = [];
@@ -280,6 +298,12 @@ export function parseRoomTypeSheet(header: readonly string[], rows: readonly { r
     if ([...module].length > MAX_ROOM_TYPE_MODULE) problems.push(`CRM模块超过 ${MAX_ROOM_TYPE_MODULE} 个字`);
     const { groups, errors } = parseRoomNote(cell(r.cells, '房间备注', true));
     problems.push(...errors);
+    const feeText = (c: FeeColumn) => {
+      const i = feeCol.get(c) ?? -1;
+      return i >= 0 ? (r.cells[i] ?? '') : '';
+    };
+    const fee = withFee ? parseFeeCells({ 收费方式: feeText('收费方式'), 收费标准: feeText('收费标准'), 套餐: feeText('套餐'), 能挂开瓶费: feeText('能挂开瓶费') }) : { fee: null, errors: [] };
+    problems.push(...fee.errors);
     const count = groups.reduce((s, g) => s + g.rooms.length, 0);
     if (!errors.length && total !== null && count !== total) problems.push(`总间数与房间明细不符：总数 ${total} 间，房间备注里是 ${count} 间`);
     if (name) {
@@ -300,7 +324,7 @@ export function parseRoomTypeSheet(header: readonly string[], rows: readonly { r
       else roomAt.set(code, { row: r.row, name });
     }
     for (const p of problems) issues.push({ row: r.row, message: p });
-    out.push({ row: r.row, name, total: total ?? 0, feeRef, feeNote, area, module, groups, otherNote });
+    out.push({ row: r.row, name, total: total ?? 0, feeRef, feeNote, area, module, groups, otherNote, fee: fee.fee });
   }
   return { rows: out, issues };
 }
@@ -347,8 +371,10 @@ export interface RoomTypePreviewRow extends RoomTypeRow {
   categoryId: number | null;
   rooms: RoomTypePreviewRoom[];
   change: RoomTypeChange;
-  /** 房型本身要改的（收费参考、费用备注、区域、板块、其他备注） */
+  /** 房型本身要改的（收费参考、费用备注、区域、板块、其他备注、收费） */
   changes: string[];
+  /** 写了收费四列的：合到原来的方案以后照价格总览的写法（第 2 批 2b）；没写为 null */
+  feeText?: string | null;
 }
 
 export interface RoomTypeReplacePlan {

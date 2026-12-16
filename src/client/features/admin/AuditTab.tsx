@@ -243,6 +243,7 @@ const ACTION_LABELS: Record<string, { label: string; tone: 'neutral' | 'pine' | 
   hall_zone_saved: { label: '休息大厅分区', tone: 'neutral' },
   room_center_state: { label: '房态中心 · 改房态', tone: 'ember' },
   room_category: { label: '房态中心 · 房型', tone: 'pine' },
+  room_fee_plan: { label: '房间 · 房型收费', tone: 'yuzu' },
   // 8.1.15 技师管理
   technician_group: { label: '技师组别', tone: 'neutral' },
   technician_shift: { label: '技师班次', tone: 'neutral' },

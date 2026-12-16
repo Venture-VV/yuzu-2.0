@@ -29,6 +29,7 @@ import { CategoryDialog } from './RoomCategoryDialog';
 import { RoomCountDialog } from './RoomCountDialog';
 import { RoomNamesDialog } from './RoomNamesDialog';
 import { OrderSwitchDialog } from './RoomOrderSwitchDialog';
+import { FeePlanDialog } from './RoomFeePlanDialog';
 import { ChildList, countText, NodeDetail, RecodeDialog, secondaryText, type TreeDialog, type TreeSaved } from './RoomTreePanels';
 import { SpaceDialog } from './SpacesSection';
 import { SpaceLedgerBar } from './SpaceLedgerBar';
@@ -344,6 +345,9 @@ export function RoomCategoriesCard() {
       {dialog?.kind === 'names' && <RoomNamesDialog category={{ name: dialog.name }} spaceIds={dialog.spaceIds} onClose={close} />}
       {dialog?.kind === 'switch' && d.categories.some((c) => c.id === dialog.categoryId) && (
         <OrderSwitchDialog admin={d} category={d.categories.find((c) => c.id === dialog.categoryId)!} onClose={close} onSaved={saved} />
+      )}
+      {dialog?.kind === 'fee' && d.categories.some((c) => c.id === dialog.categoryId) && (
+        <FeePlanDialog category={d.categories.find((c) => c.id === dialog.categoryId)!} plan={d.feePlans.find((p) => p.categoryId === dialog.categoryId) ?? null} onClose={close} onSaved={saved} />
       )}
       {dialog?.kind === 'space' && space && ledger.data && <SpaceDialog target={space} ledger={ledger.data} onClose={close} />}
       {dialog?.kind === 'space-new' && ledger.data && <SpaceDialog target="new" ledger={ledger.data} onClose={close} />}

@@ -46,6 +46,7 @@ import { OtaChannelsCard } from '../ota/OtaPanels';
 import { ErpPendingPanel } from '../../components/ErpPendingPanel';
 import { useInvalidateSpaces } from '../spaces/queries';
 import { RoomCategoriesCard } from './RoomCategoriesCard';
+import { RoomPriceOverviewCard } from './RoomPriceOverviewCard';
 import { RoomItemMatrixCard } from './RoomItemMatrixCard';
 import { RoomArrangeRulesCard, RoomBillingRulesCard } from './RoomCenterRulesCard';
 import { HallZonesCard } from './HallZonesCard';
@@ -75,6 +76,7 @@ export function RoomsSection() {
   return (
     <AdminPage section="rooms" wide description="所有房间、床位、台位在这里配：房型、房间、房价、开房与排房规则；楼层与区域在「空间台账」。" tabs={ROOM_TABS}>
       <SubPane tab="types">
+        <RoomPriceOverviewCard />
         <RoomCategoriesCard />
       </SubPane>
       <SubPane tab="items" lazy>

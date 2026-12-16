@@ -63,6 +63,11 @@ function RoomTypeRowView({ row, issues, confirmed, onConfirm }: { row: RoomTypeP
           区域 {row.area || '—'} · 板块 {row.module}
         </span>
         {row.feeRef && <span className="text-ink-2">收费 {row.feeRef}</span>}
+        {row.feeText && (
+          <span className="text-ink" data-testid={`room-type-row-fee-${row.name}`}>
+            房费 {row.feeText}
+          </span>
+        )}
         {row.changes.length > 0 && <span className="text-[12px] text-ink-3">改：{row.changes.join('、')}</span>}
       </div>
       {(row.feeNote || row.otherNote) && (

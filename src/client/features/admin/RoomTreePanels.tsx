@@ -26,6 +26,7 @@ import { useInvalidateSpaces } from '../spaces/queries';
 import { DeletePicker } from './DeletePicker';
 import type { CategoryPreset } from './RoomCategoryDialog';
 import { switchText } from './RoomOrderSwitchDialog';
+import { feeCell } from './roomFeePlanDraft';
 import { hostsItems, itemCategoriesText } from './roomItemCategories';
 
 /** 树上点出来的对话框（页面统一放一份） */
@@ -34,6 +35,8 @@ export type TreeDialog =
   | { kind: 'count'; target: Pick<RoomCategory, 'name' | 'businessTypes' | 'codePrefix'>; noun: '房间' | '台位' }
   | { kind: 'names'; name: string; spaceIds: number[] }
   | { kind: 'switch'; categoryId: number }
+  /** 房型的收费（店主 2026-12-15 第 2 批） */
+  | { kind: 'fee'; categoryId: number }
   /** 房型能做的项目分类（店主 2026-12-15 需求 4） */
   | { kind: 'space'; spaceId: number }
   /** 新建空间（店主 2026-12-11 从删掉的「空间」页签挪到房态房型的标题栏） */
@@ -394,6 +397,9 @@ function CategoryPanel({ d, node, open, onSelect, onSaved }: PanelProps & { node
               </Button>
             </>
           )}
+          <Button variant="ghost" onClick={() => open({ kind: 'fee', categoryId: c.id })} data-testid={`room-category-fee-${c.name}`}>
+            改收费
+          </Button>
           <Button variant="ghost" onClick={() => open({ kind: 'switch', categoryId: c.id })} data-testid={`room-category-order-${c.name}`}>
             点单开关
           </Button>
@@ -424,6 +430,9 @@ function CategoryPanel({ d, node, open, onSelect, onSaved }: PanelProps & { node
         <InfoItem label="排序">{c.sortOrder}</InfoItem>
         <InfoItem label="房间编号开头字母">
           <span data-testid={`room-category-prefix-${c.name}`}>{c.codePrefix ?? '未设'}</span>
+        </InfoItem>
+        <InfoItem label="收费" wide>
+          <FeeText d={d} category={c} />
         </InfoItem>
         <InfoItem label="点单" wide>
           <span data-testid={`room-category-switches-${c.name}`}>{switchText(c)}</span>
@@ -463,6 +472,19 @@ function CategoryPanel({ d, node, open, onSelect, onSaved }: PanelProps & { node
         </ConfirmDialog>
       )}
     </Panel>
+  );
+}
+
+/** 房型详情里的「收费」：设了的照价格总览写；没设的红字「未定价」 */
+function FeeText({ d, category }: { d: RoomCategoriesAdmin; category: RoomCategory }) {
+  const cell = feeCell(
+    d.feePlans.find((p) => p.categoryId === category.id),
+    category.source,
+  );
+  return (
+    <span className={cell.warn ? 'font-semibold text-clay' : undefined} data-testid={`room-category-fee-text-${category.name}`}>
+      {cell.text}
+    </span>
   );
 }
 

@@ -29,7 +29,8 @@ import {
   type RoomTypePreviewRow,
   type RoomTypeRow,
 } from '@shared/room-types';
-import { isLobbyBusinessType, looksNotLobby, roomKindOf } from '@shared/room-center';
+import { isLobbyBusinessType, looksNotLobby, roomKindOf, type RoomSource } from '@shared/room-center';
+import { defaultFeePlan, FEE_COLUMNS, feeCellsOf, feePlanProblem, feePlanText, sameFeePlan, withFeeCells, type RoomFeePlan } from '@shared/room-fees';
 import { MAX_BUSINESS_TYPE, SPACE_BUSINESS_TYPES, TECHNICIAN_BUSINESS_TYPES } from '@shared/spaces';
 import type { Db } from '../db';
 import type { Actor, Deps } from '../lib/context';
@@ -48,6 +49,7 @@ import { erpOpAbandoned } from './erp-ops';
 import { businessDate } from './frontdesk';
 import { loadRoomFacts, statusOfFacts } from './room-center-core';
 import { lockCategories } from './table-types';
+import { feePlansByCategory, writeFeePlan } from './room-fee-plans';
 import { lockLedger } from './spaces';
 import { ZoneChoiceInput, type ZoneChoices } from './space-import-zones';
 import { TabChoiceInput, type TabChoices } from './space-import-tabs';
@@ -55,7 +57,7 @@ import { loadUsageRules } from './usages';
 
 const XLSX_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 const SHEET_NAME = '房间价格';
-const WIDTHS = [12, 8, 16, 22, 10, 12, 36, 20];
+const WIDTHS = [12, 8, 16, 22, 10, 12, 36, 20, 12, 18, 22, 10];
 /** 「以新表为准」管的两类房型（客房按入住单、大厅类按床位，不在这里删，SL6） */
 const REPLACE_SOURCES = ['service', 'party'];
 
@@ -149,7 +151,9 @@ export async function loadState(db: Db) {
   const byCode = new Map(rooms.map((r) => [r.code, r]));
   const byBed = new Map(rooms.filter((r) => r.bedNo).map((r) => [r.bedNo!, r]));
   const roomOf = (code: string): Room | undefined => byCode.get(code) ?? byBed.get(code);
-  return { all, categories, rooms, floors: new Map(floors.map((f) => [f.code, Number(f.id)])), typeOf, roomOf };
+  // 房型的收费方案（第 2 批 2b）：文件写了收费四列的行跟它比、合到它上面
+  const feePlans = await feePlansByCategory(db);
+  return { all, categories, rooms, floors: new Map(floors.map((f) => [f.code, Number(f.id)])), typeOf, roomOf, feePlans };
 }
 export type State = Awaited<ReturnType<typeof loadState>>;
 
@@ -174,7 +178,7 @@ export interface Plan {
   sha256: string;
   rowCount: number;
   issues: RoomTypePreview['issues'];
-  rows: (RoomTypePreviewRow & { category: Category | null; businessType: string })[];
+  rows: (RoomTypePreviewRow & { category: Category | null; businessType: string; feePlan: { plan: RoomFeePlan; before: RoomFeePlan | null } | null })[];
   state: State;
   /** 以新表为准管的范围：在用的技师服务、开单即占用房型与归在里面的在用房间 */
   scopeTypes: Category[];
@@ -225,6 +229,7 @@ export async function planRows(db: Db, parsed: { rows: RoomTypeRow[]; issues: Ro
   const businessTypeOf = opts.businessTypeOf ?? businessTypeFor;
   const state = await loadState(db);
   const { all, categories, rooms, typeOf } = state;
+  const usageRules = await loadUsageRules(db);
   const activeByName = new Map(categories.map((c) => [c.name.toLowerCase(), c]));
   const anyByName = new Map([...all].reverse().map((c) => [c.name.toLowerCase(), c]));
   const byCode = { get: state.roomOf };
@@ -268,14 +273,33 @@ export async function planRows(db: Db, parsed: { rows: RoomTypeRow[]; issues: Ro
         } satisfies RoomTypePreviewRoom;
       }),
     );
+    const businessType = businessTypeOf(row, state);
+    // 收费四列（第 2 批 2b）：合到这个房型原来的收费方案上（没设过的按房间种类的初始值）；一样的不改。《房间列表》（keepFields）没有这几列
+    let feePlan: Plan['rows'][number]['feePlan'] = null;
+    let feeText: string | null = null;
+    if (row.fee && !opts.keepFields) {
+      const source = (category?.source ?? roomKindOf(businessType, usageRules.businessTypes)) as RoomSource;
+      const before = category ? (state.feePlans.get(Number(category.id)) ?? null) : null;
+      const next = withFeeCells(before ?? defaultFeePlan(source), row.fee);
+      feeText = feePlanText(next);
+      if (!before || !sameFeePlan(before, next)) {
+        feePlan = { plan: next, before };
+        if (active) changes.push('收费');
+      }
+    }
     const change: RoomTypePreviewRow['change'] = !active ? 'new' : changes.length || previewRooms.some((r) => r.state === 'new' || r.changes.length) ? 'updated' : 'unchanged';
-    return { ...row, isNew: !active, categoryId: active?.id ?? null, rooms: previewRooms, change, changes, category, businessType: businessTypeOf(row, state) };
+    return { ...row, isNew: !active, categoryId: active?.id ?? null, rooms: previewRooms, change, changes, category, businessType, feePlan, feeText };
   });
   // 新房间要推得出楼层
   const issues = [...parsed.issues];
   // 一种业态只能是房间或台位（店主 2026-12-10，docs/CRM_ROOM_FLOW.md 第 22 节）：台位（PS5、台球……）不归房型，导入也不能把它按房号归进来
-  const tableTypes = new Set((await loadUsageRules(db)).leisureTypes ?? []);
+  const tableTypes = new Set(usageRules.leisureTypes ?? []);
   for (const r of rows) {
+    if (r.feePlan) {
+      const source = (r.category?.source ?? roomKindOf(r.businessType, usageRules.businessTypes)) as RoomSource;
+      const problem = feePlanProblem(r.feePlan.plan, source);
+      if (problem) issues.push({ row: r.row, message: `收费：${problem}` });
+    }
     const lost = r.rooms.filter((x) => x.state === 'new' && !x.floor).map((x) => x.code);
     if (lost.length) issues.push({ row: r.row, message: `新房间 ${lost.join('、')} 推不出楼层（按房号字母后第一位数字找楼层 L1、L2…），请先在「楼层与区域」里建好那一层` });
     const tables = r.rooms.map((x) => ({ code: x.code, type: byCode.get(x.code)?.businessType ?? r.businessType })).filter((x) => tableTypes.has(x.type));
@@ -341,7 +365,7 @@ export async function previewRoomTypes(deps: Deps, body: unknown): Promise<RoomT
 export async function previewOfPlan(deps: Deps, p: Plan, fileName: string): Promise<RoomTypePreview> {
   // 预览按「新房型都确认」算以新表为准会删掉哪些（页面上不确认的新房型另外提示）
   const { removeTypes, removeRooms } = replaceTargets(p, () => true);
-  const rows = p.rows.map(({ category: _c, businessType: _b, ...r }) => r);
+  const rows = p.rows.map(({ category: _c, businessType: _b, feePlan: _f, ...r }) => r);
   const all = rows.flatMap((r) => r.rooms);
   return {
     fileName,
@@ -548,6 +572,10 @@ export async function writeRoomTypeRows(
         RETURNING id`;
       catId = Number(c!.id);
     }
+    // 收费四列写了、与原来不一样的（第 2 批 2b）：同一个事务、同一把房型清单的锁里写收费方案，改前改后留痕
+    if (row.feePlan && !opts.keepFields) {
+      await writeFeePlan(tx, { id: catId, name: row.name }, row.feePlan.plan, row.feePlan.before, { staffId: actor.id, note: opts.note });
+    }
     if (row.isNew) counts.createdTypes++;
     else if (row.change === 'updated') counts.updatedTypes++;
     else counts.unchangedTypes++;
@@ -582,16 +610,19 @@ export async function writeRoomTypeRows(
 
 /** 按新模版导出：每个在用的房型一行，房间按几人房分行、连号压成区间；再导入不丢不重 */
 export async function roomTypeExport(db: Db): Promise<Buffer> {
-  const { categories, rooms, typeOf } = await loadState(db);
+  const { categories, rooms, typeOf, feePlans } = await loadState(db);
   const rows = categories.map((c) => {
     const mine = rooms.filter((r) => r.active && typeOf(r)?.id === c.id);
     const kinds = [...new Set(mine.map((r) => r.roomKind || labelOfCapacity(r.capacity)))];
     const groups = kinds.map((label) => ({ label, rooms: mine.filter((r) => (r.roomKind || labelOfCapacity(r.capacity)) === label).map((r) => r.code) }));
     const areas = [...new Set(mine.map((r) => r.businessType))];
     const area = c.area || areas[0] || c.businessTypes[0] || '';
-    return [c.name, `${mine.length}间`, c.feeRef, c.feeNote, area, c.crmModule || DEFAULT_ROOM_TYPE_MODULE, formatRoomNote(groups), c.otherNote];
+    // 收费四列（第 2 批 2b）：没设收费的房型空着，导回来不动它
+    const plan = feePlans.get(Number(c.id));
+    const fee = plan ? feeCellsOf(plan) : null;
+    return [c.name, `${mine.length}间`, c.feeRef, c.feeNote, area, c.crmModule || DEFAULT_ROOM_TYPE_MODULE, formatRoomNote(groups), c.otherNote, ...FEE_COLUMNS.map((k) => fee?.[k] ?? '')];
   });
-  return buildXlsx({ name: SHEET_NAME, columns: ROOM_TYPE_COLUMNS.map((header, i) => ({ header, width: WIDTHS[i] })), rows });
+  return buildXlsx({ name: SHEET_NAME, columns: [...ROOM_TYPE_COLUMNS, ...FEE_COLUMNS].map((header, i) => ({ header, width: WIDTHS[i] })), rows });
 }
 
 export function registerRoomTypeRoutes(app: FastifyInstance, deps: Deps) {
