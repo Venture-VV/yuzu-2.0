@@ -5,6 +5,7 @@
 //   ② 只读的操作：敲人数页面自动分牌、Tab 换女宾、Esc 清空（没有发牌）；F3 快记就地问一句、Esc 退回；F5 有预约、F6 验券还没有接口，
 //      提示「暂未开放」；F7 切手牌 / 区域视图；敲一张在店的牌号，右下就地打开客人卡；
 //   ③ 完整流程（会发牌，只在宽度 ≥ 1280 的项目里跑）：敲牌号进接待单 → F2 填称呼 → Enter 发牌 → 右边多出这一组 → F8 客人卡 → Delete 取消，手牌回到空闲；
+//      一单 14 位点「发牌」只提交一次、14 张同一组（店主 2026-12-16 取消一次 12 张的限制），走完撤销；
 //   ④ 刷卡（键盘式读卡器，需求方 2026-12-01）：自己绑三张卡、走完解绑；只在宽度 ≥ 1280 的项目里跑，不发牌；
 //   ⑤ 三台目标设备的四个尺寸（docs/DEVICES.md）下不横向溢出（在门店电脑这一组里另开窗口，只读）；
 //   ⑥ 换到原地址前补的几条（店主 2026-12-02，docs/FRONTLINE_MERGE.md 第 3 节）：页头统计与角标、「手牌」视图的「全部」手牌板与筛选（只读）；
@@ -455,6 +456,57 @@ test.describe('前端线 · 发卡台（新版）· 发牌', () => {
       const res = await page.request.get('/api/frontdesk/board');
       const left = res.ok() ? ((await res.json()) as { tags: BoardTag[] }).tags.find((t) => t.code === code)?.visit : null;
       if (left && left.guestLabel === GUEST) await page.request.post(`/api/frontdesk/visits/${left.id}/cancel`, { data: { reason: 'E2E：前端线发卡台收尾' } });
+    }
+  });
+
+  // 店主 2026-12-16「发卡台一次只能发 12 张手牌的限制要取消」（docs/PENDING_DECISIONS.md FQ1；前端线 FD-5 的验收例子：男宾 14 位一次发出，右边是一组 14 人）
+  test('一单 14 位：点「发牌」只提交一次（原来超过 12 位分两次），14 张同一组；走完撤销', async ({ page }) => {
+    await login(page, 'xiaozhou');
+    const free = uniqueByDigits((await boardOf(page)).tags)
+      .filter((t) => t.zone === 'male' && t.kind === 'normal' && t.active && !t.locked && t.serviceStatus === 'normal' && !t.visit)
+      .map((t) => t.code)
+      .sort();
+    // 从中间往后第 2 张起挑 14 张：不撞上面那条挑的中间那张、刷卡那条的前四分之一、超时那条从后往前挑的；不让页面按人数自动分（会分到推荐区最前面）
+    const start = Math.floor(free.length / 2) + 2;
+    const codes = free.slice(start, start + 14);
+    expect(codes, '空闲的男宾普通柜够 14 张').toHaveLength(14);
+    const posts: number[] = [];
+    page.on('request', (r) => {
+      if (r.method() === 'POST' && r.url().endsWith('/api/frontdesk/checkins')) posts.push((r.postDataJSON() as { guests: unknown[] }).guests.length);
+    });
+    const ids: number[] = [];
+    try {
+      await openDesk(page);
+      // 在「手牌」视图的「全部」板上点 14 张空牌进这一单（点一张等于敲了牌号）
+      await page.keyboard.press('F7');
+      await page.getByTestId('area-tab-all').click();
+      const board = page.getByTestId('issue-board');
+      await expect(board).toBeVisible();
+      for (const code of codes) {
+        await board.getByTestId(`tag-${code}`).click();
+        await expect(page.getByTestId(`order-tag-${code}`)).toBeVisible();
+      }
+      expect(await orderCodes(page)).toHaveLength(14);
+      await expect(page.getByTestId('issue-go')).toContainText('发牌 14 张');
+
+      const sent = page.waitForResponse((r) => r.request().method() === 'POST' && r.url().endsWith('/api/frontdesk/checkins'));
+      await page.getByTestId('issue-go').click();
+      const res = await sent;
+      expect(res.status()).toBe(201);
+      ids.push(...((await res.json()) as { visits: { id: number }[] }).visits.map((v) => v.id));
+      await expect(page.getByText(/已发 14 张：/)).toBeVisible({ timeout: 30_000 });
+      await expect(page.getByTestId('issue-go')).toHaveCount(0);
+      expect(posts, '一次提交 14 位').toEqual([14]);
+      // 右边是一组：主牌是号最小的那张（页面按数字比，同 issueDeskModel 的 byCode）；库里 14 张同一个同行组
+      const lead = [...codes].sort(new Intl.Collator('en', { numeric: true }).compare)[0]!;
+      await expect(page.getByTestId(`group-${lead}`)).toBeVisible();
+      const after = await getJson<{ tags: { code: string; visit: { groupId: number | null } | null }[] }>(page, '/api/frontdesk/board');
+      const groupIds = new Set(after.tags.filter((t) => codes.includes(t.code)).map((t) => t.visit?.groupId ?? null));
+      expect(groupIds.size).toBe(1);
+      expect([...groupIds][0]).not.toBeNull();
+    } finally {
+      // 收尾：撤销这一单发出去的（没有消费）
+      for (const id of ids) await page.request.post(`/api/frontdesk/visits/${id}/cancel`, { data: { reason: 'E2E：一单 14 位收尾' } });
     }
   });
 });

@@ -2,13 +2,25 @@
 //
 //   · ExitKey：左下角固定的一个带字的键——起始页写「退出」，菜单页写「返回」，工作台预览里写「退出预览」；
 //   · LeaveSheet：点它打开的「退出界面」。客人的：继续点餐、结束点餐回起始页；员工的：返回工作台（自己的账号有主系统时）、退出登录。
+//     平板开台（店主 2026-12-16 MU39、MU40）：平板在客人手上的欢迎页、菜单页不给返回工作台、退出登录——只在选桌页的「退出平板点餐」给。
+//     欢迎页（桌还没开）给员工「回选桌页」，同样按住；菜单页只有客人的继续点餐、结束点餐回选桌页。
 //     员工的两个键要按住约 1.5 秒才生效（HoldButton，松手就取消），整个界面 15 秒没人碰自己收起；
 //     后台开了「点单密码」时，按住以后另要一位点单的同事输点单密码（与下单同一套，接口 /api/emenu/staff-check）。
 //
 // 按住的进度是反馈、不是装饰：用定时器一帧一帧写宽度，后台「动效」关了、系统设了「减少动态效果」时照常走（样式表里那两种情况
 // 把动画与过渡都关了）。从哪个键长出来、离开前整屏淡出这些才是动效，关了就不播。
 
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from 'react';
 import { EMENU_PIN_LENGTH } from '@shared/emenu';
 import { api, ApiError } from '../../lib/api';
 import { both, bothText, errorEn, messages, useLang, useM, type Messages } from './i18n';
@@ -101,37 +113,11 @@ export function ExitKey({ kind, tone, onClick }: { kind: 'exit' | 'back' | 'prev
 // ───────────────────────── 按住才生效的键 ─────────────────────────
 
 /**
- * 按住约 1.5 秒才生效（TC4）：按下开始走进度，松手、移开、失去焦点就取消并退回去；走满了调 onDone。
+ * 按住约 1.5 秒才生效（TC4）的那一套：按下开始走进度，松手、移开、失去焦点就取消并退回去；走满了调 onDone。
  * 点一下（没按住）调 onTap（界面上提示「请按住」）。键盘上按住空格 / 回车一样。
+ * 进度是反馈、不是装饰：用定时器一帧一帧走，动效关了照常显示。电子菜单的退出界面、平板选桌页的清台确认（MU42）共用
  */
-export function HoldButton({
-  x,
-  y,
-  w,
-  label,
-  sub,
-  holding,
-  disabled,
-  onDone,
-  onTap,
-  onTouch,
-  testId,
-}: {
-  x: number;
-  y: number;
-  w: number;
-  label: string;
-  /** 键下面的一行小字（「按住 1.5 秒」） */
-  sub: string;
-  /** 按住时键上换成的字 */
-  holding: string;
-  disabled?: boolean;
-  onDone: () => void;
-  onTap: () => void;
-  /** 有人在碰（退出界面据此重新计「没人碰」的时间） */
-  onTouch?: () => void;
-  testId?: string;
-}) {
+export function useHoldPress({ disabled, onDone, onTap, onTouch }: { disabled?: boolean; onDone: () => void; onTap: () => void; onTouch?: () => void }) {
   const [progress, setProgress] = useState(0);
   const run = useRef<{ start: number; frame: number } | null>(null);
   const live = useRef({ onDone, onTap });
@@ -165,29 +151,65 @@ export function HoldButton({
   }, [disabled, onTouch]);
   useEffect(() => () => stop(false), [stop]);
 
+  const bind = {
+    onPointerDown: (e: ReactPointerEvent) => {
+      if (e.button !== 0) return;
+      start();
+    },
+    onPointerUp: () => stop(true),
+    onPointerLeave: () => stop(false),
+    onPointerCancel: () => stop(false),
+    onBlur: () => stop(false),
+    onContextMenu: (e: ReactMouseEvent) => e.preventDefault(),
+    onKeyDown: (e: ReactKeyboardEvent) => {
+      if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) {
+        e.preventDefault();
+        start();
+      }
+    },
+    onKeyUp: (e: ReactKeyboardEvent) => {
+      if (e.key === ' ' || e.key === 'Enter') stop(true);
+    },
+  };
+  return { progress, bind };
+}
+
+/** 退出界面里按住才生效的键（TC4，useHoldPress） */
+export function HoldButton({
+  x,
+  y,
+  w,
+  label,
+  sub,
+  holding,
+  disabled,
+  onDone,
+  onTap,
+  onTouch,
+  testId,
+}: {
+  x: number;
+  y: number;
+  w: number;
+  label: string;
+  /** 键下面的一行小字（「按住 1.5 秒」） */
+  sub: string;
+  /** 按住时键上换成的字 */
+  holding: string;
+  disabled?: boolean;
+  onDone: () => void;
+  onTap: () => void;
+  /** 有人在碰（退出界面据此重新计「没人碰」的时间） */
+  onTouch?: () => void;
+  testId?: string;
+}) {
+  const { progress, bind } = useHoldPress({ disabled, onDone, onTap, onTouch });
   const active = progress > 0;
   return (
     <button
       type="button"
       disabled={disabled}
-      onPointerDown={(e) => {
-        if (e.button !== 0) return;
-        start();
-      }}
-      onPointerUp={() => stop(true)}
-      onPointerLeave={() => stop(false)}
-      onPointerCancel={() => stop(false)}
-      onBlur={() => stop(false)}
-      onContextMenu={(e) => e.preventDefault()}
-      onKeyDown={(e) => {
-        if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) {
-          e.preventDefault();
-          start();
-        }
-      }}
-      onKeyUp={(e) => {
-        if (e.key === ' ' || e.key === 'Enter') stop(true);
-      }}
+      {...bind}
       style={{
         ...box(x, y, w, 40),
         padding: 0,
@@ -206,8 +228,8 @@ export function HoldButton({
       data-holding={active ? '' : undefined}
     >
       <Hairline color="var(--em-tan)" radius={2} />
-      {/* 进度：从左往右铺满 */}
-      <span aria-hidden style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: `${progress * 100}%`, background: 'var(--em-tan)', opacity: 0.32 }} />
+      {/* 进度：从左往右铺满。每帧都改宽度，不带过渡（选桌页清台键同一写法时进度条停在 0，MU42 一并关掉） */}
+      <span aria-hidden style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: `${progress * 100}%`, background: 'var(--em-tan)', opacity: 0.32, transition: 'none' }} />
       <span style={{ position: 'absolute', left: 0, right: 0, top: 6, textAlign: 'center', fontSize: 15, lineHeight: '16px', whiteSpace: 'nowrap' }}>{active ? holding : label}</span>
       <span style={{ position: 'absolute', left: 0, right: 0, top: 24.5, textAlign: 'center', fontSize: 9, lineHeight: '10px', letterSpacing: '0.14em', color: 'var(--em-mute)' }}>
         {active ? `${Math.max(0.1, ((1 - progress) * LEAVE_HOLD_MS) / 1000).toFixed(1)}s` : sub}
@@ -238,6 +260,13 @@ export interface LeaveSheetProps {
   preview: boolean;
   /** 后台开了「点单密码」：员工离开另要输点单密码（TC5） */
   requirePin: boolean;
+  /**
+   * 平板开台（MU39、MU40）：在欢迎页、菜单页打开的——平板在客人手上，不给返回工作台、退出登录（只在选桌页给）。
+   * 欢迎页（桌还没开）给员工「回选桌页」；菜单页只有客人的两样
+   */
+  desk?: boolean;
+  /** 欢迎页「回选桌页」按住走满：回锁着的选桌页（桌没开，什么都不留） */
+  onBackDesk?: () => void;
   onClose: () => void;
   /** 结束这一次点餐、回起始页 */
   onEnd: () => void;
@@ -248,7 +277,7 @@ export interface LeaveSheetProps {
 /** 一段小字：切到英文时英文在上、中文在下（给员工看的，QZ6） */
 const staffText = (pick: (t: Messages) => string, lang: 'zh' | 'en') => bothText(both(pick), lang);
 
-export function LeaveSheet({ phase, tagCode, byTable = false, cartCount, pending, staffName, hasHome, preview, requirePin, onClose, onEnd, onLeave }: LeaveSheetProps) {
+export function LeaveSheet({ phase, tagCode, byTable = false, cartCount, pending, staffName, hasHome, preview, requirePin, desk = false, onBackDesk, onClose, onEnd, onLeave }: LeaveSheetProps) {
   const m = useM();
   const lang = useLang();
   const en = lang === 'en';
@@ -313,6 +342,7 @@ export function LeaveSheet({ phase, tagCode, byTable = false, cartCount, pending
   }
 
   const inMenu = phase === 'menu';
+  if (desk) return <DeskSheet {...{ inMenu, tagCode, byTable, cartCount, pending, staffName, touched, touch, hint, tapped, onBackDesk, onClose, onEnd }} />;
   // 从上往下排：客人的一块（菜单页才有「结束点餐」）、员工的一块、底下一行「现在登录的是谁」
   const guestH = inMenu ? 118 : 62;
   const staffTop = 88 + guestH;
@@ -338,15 +368,7 @@ export function LeaveSheet({ phase, tagCode, byTable = false, cartCount, pending
           )}
 
           {/* ── 员工的 ── */}
-          <div style={{ ...box(28, staffTop, SHEET_W - 56, 0), borderTop: '0.5px solid var(--em-mute)' }} />
-          <div
-            className="em-en"
-            style={{ ...box(0, staffTop - 6, SHEET_W), textAlign: 'center', fontSize: 9.5, lineHeight: '12px', letterSpacing: '0.16em', color: 'var(--em-mute)', pointerEvents: 'none' }}
-          >
-            <span style={{ background: 'var(--em-modal)', padding: '0 10px' }}>
-              {en ? 'STAFF ONLY' : <span style={{ fontFamily: 'var(--em-zh)', letterSpacing: '0.2em', fontSize: 10.5 }}>员工操作</span>}
-            </span>
-          </div>
+          <StaffRule top={staffTop} />
           {hasHome ? (
             <>
               <HoldButton
@@ -396,32 +418,152 @@ export function LeaveSheet({ phase, tagCode, byTable = false, cartCount, pending
               {pending ? m.leaveWarnPending : m.leaveWarnCart(cartCount)}
             </Lines>
           )}
-          <div
-            style={{
-              ...box(0, h - 24, SHEET_W),
-              textAlign: 'center',
-              fontSize: 10.5,
-              lineHeight: '12px',
-              color: 'var(--em-mute)',
-              whiteSpace: 'nowrap',
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-              padding: '0 28px',
-            }}
-            data-testid="emenu-leave-who"
-          >
-            {m.leaveWho(staffName)}
-          </div>
-          {/* 自己收起的倒计时：底边一条细线慢慢缩短（有人碰就重新来） */}
-          <span
-            key={touched}
-            aria-hidden
-            className="em-leave-idle"
-            style={{ ...box(0, h - 2, SHEET_W, 2), background: 'var(--em-tan)', transformOrigin: '0 50%', animationDuration: `${LEAVE_IDLE_MS}ms` }}
-          />
+          <SheetFoot h={h} staffName={staffName} touched={touched} />
         </Panel>
       </Centered>
     </Backdrop>
+  );
+}
+
+/**
+ * 平板开台的欢迎页、菜单页打开的退出界面（店主 2026-12-16 MU39、MU40）：平板在客人手上，没有返回工作台、退出登录。
+ *   · 欢迎页（服务员点了空桌交给客人、桌还没开）：留在这里；员工「回选桌页」按住约 1.5 秒（不另要点单密码：选桌页锁着，解锁本来就要）；
+ *   · 菜单页（开了台）：继续点餐；结束点餐回选桌页（没下单的菜按桌留在这台平板上，MU23）。
+ * 员工要回门店系统、换账号：先回选桌页，再点选桌页上的「退出平板点餐」
+ */
+function DeskSheet({
+  inMenu,
+  tagCode,
+  byTable,
+  cartCount,
+  pending,
+  staffName,
+  touched,
+  touch,
+  hint,
+  tapped,
+  onBackDesk,
+  onClose,
+  onEnd,
+}: {
+  inMenu: boolean;
+  tagCode: string | null;
+  byTable: boolean;
+  cartCount: number;
+  pending: boolean;
+  staffName: string;
+  touched: number;
+  touch: () => void;
+  hint: string | null;
+  tapped: () => void;
+  onBackDesk?: () => void;
+  onClose: () => void;
+  onEnd: () => void;
+}) {
+  const m = useM();
+  const lang = useLang();
+  const en = lang === 'en';
+  if (inMenu) {
+    const h = 236 + (pending ? 22 : 0) + (en ? 14 : 0);
+    return (
+      <Backdrop onClick={onClose} kind="leave">
+        <Centered>
+          <Panel h={h} title="要离开吗" subtitle="LEAVING?" onTouch={touch}>
+            <ModalButton x={28} y={96} w={SHEET_W - 56} primary onClick={onClose} testId="emenu-leave-stay">
+              {m.leaveKeepDesk}
+            </ModalButton>
+            <ModalButton x={28} y={136} w={SHEET_W - 56} onClick={onEnd} testId="emenu-leave-end">
+              {m.leaveEndDesk}
+            </ModalButton>
+            <Lines y={172} mute small>
+              {tagCode ? m.leaveEndNoteDesk(tagCode, cartCount, byTable) : ''}
+            </Lines>
+            {pending && (
+              <Lines y={196 + (en ? 14 : 0)} small testId="emenu-leave-warn">
+                {m.leaveWarnPending}
+              </Lines>
+            )}
+            <SheetFoot h={h} staffName={staffName} touched={touched} />
+          </Panel>
+        </Centered>
+      </Backdrop>
+    );
+  }
+  const staffTop = 150;
+  const h = staffTop + 132 + (en ? 14 : 0);
+  return (
+    <Backdrop onClick={onClose} kind="leave">
+      <Centered>
+        <Panel h={h} title="返回选桌页" subtitle="BACK TO TABLES" onTouch={touch}>
+          <ModalButton x={28} y={96} w={SHEET_W - 56} primary onClick={onClose} testId="emenu-leave-stay">
+            {m.leaveStay}
+          </ModalButton>
+          <StaffRule top={staffTop} />
+          <HoldButton
+            x={28}
+            y={staffTop + 20}
+            w={SHEET_W - 56}
+            label={m.leaveDesk}
+            sub={m.leaveHoldSub}
+            holding={m.leaveHolding}
+            onDone={() => onBackDesk?.()}
+            onTap={tapped}
+            onTouch={touch}
+            testId="emenu-leave-desk"
+          />
+          <Lines y={staffTop + 70} mute={!hint} error={!!hint} small testId="emenu-leave-hint">
+            {hint ?? staffText((t) => t.leaveDeskNote, lang)}
+          </Lines>
+          <SheetFoot h={h} staffName={staffName} touched={touched} />
+        </Panel>
+      </Centered>
+    </Backdrop>
+  );
+}
+
+/** 「员工操作」那一道线 */
+function StaffRule({ top }: { top: number }) {
+  const en = useLang() === 'en';
+  return (
+    <>
+      <div style={{ ...box(28, top, SHEET_W - 56, 0), borderTop: '0.5px solid var(--em-mute)' }} />
+      <div className="em-en" style={{ ...box(0, top - 6, SHEET_W), textAlign: 'center', fontSize: 9.5, lineHeight: '12px', letterSpacing: '0.16em', color: 'var(--em-mute)', pointerEvents: 'none' }}>
+        <span style={{ background: 'var(--em-modal)', padding: '0 10px' }}>
+          {en ? 'STAFF ONLY' : <span style={{ fontFamily: 'var(--em-zh)', letterSpacing: '0.2em', fontSize: 10.5 }}>员工操作</span>}
+        </span>
+      </div>
+    </>
+  );
+}
+
+/** 板的最底下：现在登录的是谁；自己收起的倒计时（底边一条细线慢慢缩短，有人碰就重新来） */
+function SheetFoot({ h, staffName, touched }: { h: number; staffName: string; touched: number }) {
+  const m = useM();
+  return (
+    <>
+      <div
+        style={{
+          ...box(0, h - 24, SHEET_W),
+          textAlign: 'center',
+          fontSize: 10.5,
+          lineHeight: '12px',
+          color: 'var(--em-mute)',
+          whiteSpace: 'nowrap',
+          overflow: 'hidden',
+          textOverflow: 'ellipsis',
+          padding: '0 28px',
+        }}
+        data-testid="emenu-leave-who"
+      >
+        {m.leaveWho(staffName)}
+      </div>
+      <span
+        key={touched}
+        aria-hidden
+        className="em-leave-idle"
+        style={{ ...box(0, h - 2, SHEET_W, 2), background: 'var(--em-tan)', transformOrigin: '0 50%', animationDuration: `${LEAVE_IDLE_MS}ms` }}
+      />
+    </>
   );
 }
 

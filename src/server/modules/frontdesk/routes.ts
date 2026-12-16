@@ -5,7 +5,7 @@ import { can } from '@shared/permissions';
 import { guard, guardAny } from '../../auth/guard';
 import { MAX_OVERTIME_HOURLY_CENTS, VOID_PERMISSIONS } from '@shared/frontdesk-v8117';
 import { readSnapshot, type Tx } from '../../db';
-import { BUY_CODE_PATTERN, CABINET_PARITIES, MAX_BATCH_VISITS, MAX_BUY_CODES, type BuyCode } from '@shared/frontdesk';
+import { BUY_CODE_PATTERN, CABINET_PARITIES, MAX_BATCH_VISITS, MAX_BUY_CODES, MAX_CHECKIN_GUESTS, type BuyCode } from '@shared/frontdesk';
 import { INVOICE_QR_BASE_URL, INVOICE_QR_BASE_URL_MAX } from '@shared/sales-invoices';
 import { getVisitsBatch } from './visits-batch';
 import { HKD_RATE_MAX_PPM, HKD_RATE_MIN_PPM } from '@shared/cashier-v8230';
@@ -87,6 +87,9 @@ import {
 } from './visits';
 import { ctxOf } from '../../lib/context';
 import { saveRuleSetting } from '../../lib/rule-settings';
+
+/** 接待发牌的请求体上限：每位按 512 字节算（称呼、类别、预约技师都写满、按转义写也不到），另留 16 KB 给补录等其余字段 */
+const CHECKIN_BODY_LIMIT = MAX_CHECKIN_GUESTS * 512 + 16 * 1024;
 
 // 会员等级的口径、门槛与名称 v0.7.23 起归「会员规则」（membership.ts）；VIP 柜的当场授权开关 8.0.4 起归「会员权益 → VIP 柜」
 // （vip-lockers.ts）。旧页面带来的这几项不再保存（zod 去掉多余的字段）
@@ -266,7 +269,8 @@ export function registerFrontdeskRoutes(app: FastifyInstance, deps: Deps) {
   });
 
   // ── 接待、换牌、同行、撤销 ──
-  app.post('/api/frontdesk/checkins', { preHandler: guard('frontdesk.operate') }, async (req, reply) => {
+  // 店主 2026-12-16 取消一次 12 位的限制：一次最多 MAX_CHECKIN_GUESTS 位，每位带满称呼、预约技师、类别也要放得下（全局 64 KB 不够）
+  app.post('/api/frontdesk/checkins', { preHandler: guard('frontdesk.operate'), bodyLimit: CHECKIN_BODY_LIMIT }, async (req, reply) => {
     const result = await checkin(deps, req.body as CheckinInputData, ctxOf(req));
     reply.status(result.replayed ? 200 : 201);
     return result;

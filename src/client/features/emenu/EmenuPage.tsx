@@ -794,31 +794,40 @@ export function EmenuPage() {
    * 菜单取不回来、平板点餐没开的那两种画面也有——原来卡在那里只能长按版权行，而那两屏没有版权行
    */
   // overDesk：选桌页盖在上面（菜单页那一屏）时不出这个键——选桌页自己有「退出平板点餐」；
-  // 「平板点餐没有开启」「菜单取不回来」那两屏没有选桌页，照旧出
-  const leaveLayer = (where: 'menu' | 'start', tone: string, overDesk = false) => (
-    <>
-      {!overlay && phase !== 'input' && !overDesk && <ExitKey kind={layout.preview ? 'preview' : where === 'menu' ? 'back' : 'exit'} tone={tone} onClick={() => setOverlay({ kind: 'leave' })} />}
-      {overlay?.kind === 'leave' && (
-        <LeaveSheet
-          phase={where}
-          tagCode={session ? session.tagCode || session.tableName : null}
-          byTable={session?.visitId === 0}
-          cartCount={count}
-          pending={!!pending}
-          staffName={staff.displayName}
-          hasHome={!homeIsEmenu(can)}
-          preview={!!layout.preview}
-          requirePin={menu?.rules.requirePin ?? false}
-          onClose={() => setOverlay(null)}
-          onEnd={() => {
-            parkNow.current();
-            reset();
-          }}
-          onLeave={leave}
-        />
-      )}
-    </>
-  );
+  // 「平板点餐没有开启」「菜单取不回来」那两屏没有选桌页，照旧出。
+  // atGuest：平板开台交到客人手上的欢迎页（桌还没开）、菜单页（开了台）——店主 2026-12-16（MU39、MU40）：
+  // 这两屏不给返回工作台、退出登录（平板在客人手上），只在选桌页给；欢迎页给员工按住「回选桌页」，菜单页只有客人的两样
+  const leaveLayer = (where: 'menu' | 'start', tone: string, overDesk = false, atGuest = false) => {
+    const desk = atGuest && deskOn && !overDesk && !layout.preview && (where === 'menu' ? !!session : !!handed.current || walkIn.current);
+    return (
+      <>
+        {!overlay && phase !== 'input' && !overDesk && (
+          <ExitKey kind={layout.preview ? 'preview' : where === 'menu' || desk ? 'back' : 'exit'} tone={tone} onClick={() => setOverlay({ kind: 'leave' })} />
+        )}
+        {overlay?.kind === 'leave' && (
+          <LeaveSheet
+            phase={where}
+            tagCode={session ? session.tagCode || session.tableName : null}
+            byTable={session?.visitId === 0}
+            cartCount={count}
+            pending={!!pending}
+            staffName={staff.displayName}
+            hasHome={!homeIsEmenu(can)}
+            preview={!!layout.preview}
+            requirePin={menu?.rules.requirePin ?? false}
+            desk={desk}
+            onBackDesk={reset}
+            onClose={() => setOverlay(null)}
+            onEnd={() => {
+              parkNow.current();
+              reset();
+            }}
+            onLeave={leave}
+          />
+        )}
+      </>
+    );
+  };
 
   if (!menu) {
     return (
@@ -1352,7 +1361,7 @@ export function EmenuPage() {
               </span>
             </SmallDialog>
           )}
-          {leaveLayer(inMenu ? 'menu' : 'start', inMenu ? 'var(--em-mute)' : menu.rules.coverUrl ? 'var(--em-bg)' : 'var(--em-ink)', phase === 'desk')}
+          {leaveLayer(inMenu ? 'menu' : 'start', inMenu ? 'var(--em-mute)' : menu.rules.coverUrl ? 'var(--em-bg)' : 'var(--em-ink)', phase === 'desk', true)}
           <StudioPreviewBand preview={layout.preview} error={layout.previewError} />
           <QueueBar text={bar?.text ?? null} tone={bar?.tone ?? 'calm'} onClick={bar && 'open' in bar && bar.open ? () => setOverlay({ kind: 'pending' }) : undefined} />
           <Toast text={toast} />

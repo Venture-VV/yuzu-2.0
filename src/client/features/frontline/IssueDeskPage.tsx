@@ -64,6 +64,7 @@ import {
   KEYS,
   keyText,
   leftAfterPartial,
+  MAX_GRANT_TAGS,
   MAX_GUESTS,
   planTags,
   SEXES,
@@ -726,7 +727,7 @@ export function IssueDeskPage() {
     );
     // 要授权的牌（VIP 柜、免票）都放进第一次提交（一次授权只能用于一次办理）
     const needCodes = new Set([...needs.map((x) => x.code), ...freeItems.map((f) => f.tagCode), ...owingCodes]);
-    if (needCodes.size > MAX_GUESTS) return toast({ tone: 'error', title: `要授权的牌（VIP 柜、免票、上次未结）一次最多 ${MAX_GUESTS} 张`, body: '分两单发' });
+    if (needCodes.size > MAX_GRANT_TAGS) return toast({ tone: 'error', title: `要授权的牌（VIP 柜、免票、上次未结）一次最多 ${MAX_GRANT_TAGS} 张`, body: '分两单发' });
     const guests = [...all.filter((g) => needCodes.has(g.tagCode)), ...all.filter((g) => !needCodes.has(g.tagCode))];
     const joined = join;
     const sent: CheckinResult['visits'] = [];
@@ -755,7 +756,7 @@ export function IssueDeskPage() {
     }
     if (sent.length) settle(sent, joined);
   };
-  /** 发完之后：全发出去了就清空这一单；只发出去一部分（一单超过 12 位、后面几次没成）就把没发的留在接待单里，再按 Enter 接着发，并进同一组 */
+  /** 发完之后：全发出去了就清空这一单；只发出去一部分（一单超过 MAX_GUESTS 位分几次提交、后面几次没成）就把没发的留在接待单里，再按 Enter 接着发，并进同一组 */
   const settle = (sent: CheckinResult['visits'], joined: typeof join) => {
     refresh(sent.map((x) => x.id));
     const got = new Set(sent.map((x) => x.tagCode));

@@ -79,6 +79,16 @@ test.describe('8.1.15 平板电子菜单与工作台的退出', () => {
     await page.mouse.down();
     await expect(home).toHaveAttribute('data-holding', '');
     await page.waitForTimeout(500);
+    // 键上的进度条跟着走
+    const fill = await home.evaluate((el) =>
+      Math.max(
+        0,
+        ...Array.from(el.querySelectorAll('span'))
+          .filter((sp) => sp.style.width.endsWith('%'))
+          .map((sp) => sp.getBoundingClientRect().width),
+      ),
+    );
+    expect(fill).toBeGreaterThan(10);
     await page.mouse.up();
     await expect(home).not.toHaveAttribute('data-holding', '');
     await expect(page).toHaveURL(/\/emenu/);
