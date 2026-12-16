@@ -151,7 +151,12 @@ const emptyPlan = (mode: RoomPriceMode): RoomPriceTablePlan => ({
   graceMinutes: DEFAULT_GRACE_MINUTES[mode],
 });
 
-const fmtYuan = (cents: number) => (cents % 100 === 0 ? String(cents / 100) : (cents / 100).toFixed(2).replace(/0$/, ''));
+/** 分 → 店里表上的写法：1990 → 「19.9」、9900 → 「99」（只用整数运算，R06） */
+const fmtYuan = (cents: number) => {
+  const yuan = Math.trunc(cents / 100);
+  const fen = cents % 100;
+  return fen === 0 ? String(yuan) : `${yuan}.${String(fen).padStart(2, '0').replace(/0$/, '')}`;
+};
 const squash = (s: string) => s.normalize('NFKC').replace(/\s+/g, '').replace(/[¥￥]/g, '');
 const HOURS = '(?:个)?(?:小时|钟头|H)';
 const MONEY = '(\\d{1,9}(?:\\.\\d{1,2})?)元?';

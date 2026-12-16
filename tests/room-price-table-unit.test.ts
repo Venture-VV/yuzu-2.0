@@ -373,5 +373,7 @@ describe('导出再导回', () => {
       const again = parseRoomPriceTable(HEADER, [{ row: 2, cells: [r.group, r.rawName, String(r.capacity ?? ''), '', c.start, c.hour, c.cap, r.remark, 'X901'] }]);
       expect(rowsOf(again)[0]!.plan, r.name).toEqual(r.plan);
     }
+    const massage = rowNamed(p, '双人按摩房').plan!;
+    expect([1905, 1990, 9900, 5].map((hourPrice) => planCells({ ...massage, hourPrice }).hour)).toEqual(['19.05', '19.9', '99', '0.05']);
   });
 });
