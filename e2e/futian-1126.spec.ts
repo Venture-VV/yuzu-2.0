@@ -51,16 +51,19 @@ test.describe('福田店整改 2026-11-26', () => {
     await rulesCard.getByTestId('rc-rules-save').click();
     await expect.poll(async () => (await getJson<RoomCenterRules>(page, '/api/admin/room-center-rules')).revokeMinutes).toBe(15);
 
-    // 第 3 批 3b（FJ47）：「新房费计价」开关默认关；打开保存，服务端记下打开的时刻、卡片写出来；关掉清空（做完关回去，不影响别的用例）
+    // 第 3 批 3b（FJ47）：「新房费计价」开关默认关；打开保存，服务端记下打开的时刻、卡片写出来；关掉留着那个时刻（做完关回去，不影响别的用例）
     const newFee = rulesCard.getByTestId('rc-rule-new-fee');
     const box = newFee.getByRole('checkbox', { name: /新房费计价/ });
     await expect(box).not.toBeChecked();
+    let onSince: string | null = null;
     try {
       await newFee.getByText('新房费计价：', { exact: false }).click();
       await expect(box).toBeChecked();
       await rulesCard.getByTestId('rc-rules-save').click();
       await expect.poll(async () => (await getJson<RoomCenterRules>(page, '/api/admin/room-center-rules')).newRoomFee.enabled).toBe(true);
       await expect(newFee).toContainText('打开。在这之前开的房照原来的规矩结算');
+      onSince = (await getJson<RoomCenterRules>(page, '/api/admin/room-center-rules')).newRoomFee.since;
+      expect(onSince).not.toBeNull();
     } finally {
       const now = await getJson<RoomCenterRules>(page, '/api/admin/room-center-rules');
       if (now.newRoomFee.enabled) {
@@ -70,6 +73,6 @@ test.describe('福田店整改 2026-11-26', () => {
     }
     await page.reload();
     await expect(page.getByTestId('rc-rule-new-fee').getByRole('checkbox', { name: /新房费计价/ })).not.toBeChecked();
-    expect((await getJson<RoomCenterRules>(page, '/api/admin/room-center-rules')).newRoomFee).toEqual({ enabled: false, since: null });
+    expect((await getJson<RoomCenterRules>(page, '/api/admin/room-center-rules')).newRoomFee).toEqual({ enabled: false, since: onSince });
   });
 });

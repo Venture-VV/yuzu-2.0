@@ -25,6 +25,8 @@ let foot = 0;
 const tech: Record<string, number> = {};
 const spaceId: Record<string, number> = {};
 let tagNo = 0;
+/** 第一次打开「新房费计价」的时刻（关掉以后留着） */
+let onSince = '';
 
 const SPACES_CSV = [
   '楼层,区域字母,编码,业态,容量(人),建议显示名,面积,编码图原始标注,备注',
@@ -182,6 +184,7 @@ test('新房费计价：开始计费、撤销计费、房间结束补差', async
     expect((await api(ctx.app, ctx.clerk, 'PUT', '/api/admin/room-center-rules', { ...cur, newRoomFee: { enabled: true } })).status).toBe(403);
     await age('F311', 5);
     const r1 = await rules({ newRoomFee: { enabled: true } });
+    onSince = r1.newRoomFee.since!;
     expect(r1.newRoomFee.enabled).toBe(true);
     expect(Date.parse(r1.newRoomFee.since!)).toBeGreaterThan(Date.now() - 60_000);
     // 再存一遍不改打开的时刻
@@ -362,7 +365,11 @@ test('新房费计价：开始计费、撤销计费、房间结束补差', async
 
   await step('关掉开关：新开的房回到原来的规矩，卡片上没有房费', async () => {
     const r = await rules({ newRoomFee: { enabled: false } });
-    expect(r.newRoomFee).toEqual({ enabled: false, since: null });
+    // 关掉留着打开的时刻（打开过的店结账还要照计费单收完在计费的房）；再打开记新的时刻
+    expect(r.newRoomFee).toEqual({ enabled: false, since: onSince });
+    const again = await rules({ newRoomFee: { enabled: true } });
+    expect(Date.parse(again.newRoomFee.since!)).toBeGreaterThan(Date.parse(onSince));
+    expect((await rules({ newRoomFee: { enabled: false } })).newRoomFee).toEqual({ enabled: false, since: again.newRoomFee.since });
     const [g] = await enter();
     await register('F311', g!.tagCode, '01');
     expect((await room('F311')).fee ?? null).toBeNull();

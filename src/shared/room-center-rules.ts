@@ -109,7 +109,8 @@ export interface RoomCenterRules {
   /**
    * 店主 2026-12-15 第 3 批（FJ47，docs/ROOM_BILLING_1215.md 第 4、8 节）：门店开关「新房费计价」。打开以后房间按房型的收费方案收房费——
    * 点「开始计费」才计（为做按摩开的房默认未计费，FJ4），按开始那一刻的价格快照算（@shared/room-fee-calc）；没开始计费的不收房费。
-   * since 是打开的那一刻：在这之前开的房照旧按原来的规则结算，不中途变价。默认关
+   * since 是（最近一次）打开的那一刻：在这之前开的房照旧按原来的规则结算，不中途变价。默认关。
+   * 关掉时 since 留着不清（newRoomFeeUsed）：打开过的店可能还有在计费的房，结账、退房要照计费单收完；没打开过的不用去查
    */
   newRoomFee: { enabled: boolean; since: string | null };
 }
@@ -193,12 +194,18 @@ export function normalizeRoomCenterRules(raw: unknown): RoomCenterRules {
   };
 }
 
-/** 「新房费计价」补齐：开着的要有打开的时刻（没有的当没开） */
+/** 「新房费计价」补齐：开着的要有打开的时刻（没有的当没开）；关着的留着上次打开的时刻 */
 function normalizeNewRoomFee(raw: unknown): RoomCenterRules['newRoomFee'] {
   const n = (raw && typeof raw === 'object' ? raw : {}) as { enabled?: unknown; since?: unknown };
   const since = typeof n.since === 'string' && !Number.isNaN(Date.parse(n.since)) ? new Date(n.since).toISOString() : null;
-  return n.enabled === true && since ? { enabled: true, since } : { enabled: false, since: null };
+  return { enabled: n.enabled === true && since !== null, since };
 }
+
+/**
+ * 门店打开过「新房费计价」（现在开着，或开过又关了）：只有这样的店会有计费单，收银台结账才去查（第 3 批 3b）。
+ * 没打开过的店不碰计费单这几张表（升级用例在旧库上结账也照旧）
+ */
+export const newRoomFeeUsed = (rules: Pick<RoomCenterRules, 'newRoomFee'>): boolean => rules.newRoomFee.since !== null;
 
 /**
  * 这一段（从 segmentStart 开房起）按不按新房费计价：开关开着、这一段是打开以后开的。

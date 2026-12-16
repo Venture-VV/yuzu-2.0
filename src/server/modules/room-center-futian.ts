@@ -160,12 +160,12 @@ async function saveRoomCenterRules(deps: Deps, raw: unknown, ctx: OpContext): Pr
         roomPrice: input.roomPrice ?? before.roomPrice,
         inspectStep: input.inspectStep ?? before.inspectStep,
         overnightStandard: input.overnightStandard ?? before.overnightStandard,
-        // 打开的那一刻记下；已经开着的不改时刻，关掉清空
+        // 打开的那一刻记下；已经开着的不改时刻；关掉留着上次打开的时刻（newRoomFeeUsed：结账还要照计费单收完在计费的房）
         newRoomFee:
           input.newRoomFee === undefined
             ? before.newRoomFee
             : !input.newRoomFee.enabled
-              ? { enabled: false, since: null }
+              ? { enabled: false, since: before.newRoomFee.since }
               : before.newRoomFee.enabled
                 ? before.newRoomFee
                 : { enabled: true, since: (ctx.at ?? new Date()).toISOString() },

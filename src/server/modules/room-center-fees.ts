@@ -10,6 +10,7 @@ import { defaultTier, tierPrice } from '@shared/catalog';
 import {
   DEFAULT_ROOM_CENTER_RULES,
   newRoomFeeApplies,
+  newRoomFeeUsed,
   normalizeRoomCenterRules,
   ROOM_CENTER_RULES_KEY,
   roomFeeRuleOf,
@@ -302,7 +303,7 @@ export interface CashierRoomFee {
 export async function cashierRoomFees(db: Db, visitIds: number[], at: Date): Promise<CashierRoomFee[]> {
   if (visitIds.length === 0) return [];
   const rules = await loadRoomCenterRules(db);
-  const planned = await cashierPlanFees(db, visitIds, at);
+  const planned = newRoomFeeUsed(rules) ? await cashierPlanFees(db, visitIds, at) : [];
   if (!rules.roomFees.some((f) => f.enabled && f.feeItemId) && !rules.roomPrice.enabled) return planned;
   // later：这一段里有比它先登记、时间上连着的（同房加人的后来者）；othersOpen：这间房里还有这次不结账的客人开着的登记单（房间没结束）
   const regs = await db<
