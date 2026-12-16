@@ -560,9 +560,10 @@ export type AuditAction =
   | 'room_center_merge'
   | 'room_center_revoke'
   | 'room_center_backfill'
-  // 第 3 批 3b（店主 2026-12-15）：开始计费、撤销计费
+  // 第 3 批 3b（店主 2026-12-15）：开始计费、撤销计费；3d-1：换付费人
   | 'room_fee_start'
   | 'room_fee_revoke'
+  | 'room_fee_payer'
   // 8.3.57 FL4（房5）：改已做完的安排
   | 'session_amend'
   | 'room_center_overnight_photo'
