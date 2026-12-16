@@ -98,7 +98,7 @@ export function DevicesPage() {
         <EmptyState
           art="calm"
           title="还没有登记设备"
-          description={can('device.manage') ? '在「后台 → 设备」按采购清单导入，或逐台登记；网口打印机填上 IP 与端口后这里就能看到状态。' : '店主或店总在后台登记设备后，这里按区域显示状态。'}
+          description={can('device.manage') ? '在「后台 → 设备」按表格或采购清单导入，或逐台登记；网口打印机填上 IP 与端口后这里就能看到状态。' : '店主或店总在后台登记设备后，这里按区域显示状态。'}
         />
       ) : (
         <div className="grid gap-4 xl:grid-cols-[1fr_360px]">
