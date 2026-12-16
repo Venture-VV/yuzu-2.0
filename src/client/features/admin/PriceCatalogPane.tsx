@@ -862,7 +862,7 @@ function ImportCard({ initial, onImported }: { initial: PriceSheet | null; onImp
       </div>
       <p className="mt-1 text-[12.5px] text-ink-3" data-testid="price-catalog-mode-hint">
         {mode === 'replace'
-          ? `${target === 'all' ? '整份' : '这张表'}换成新表：价格按新表改，新表里没有的项目切换生效以后就不在了。${target === 'all' || target === 'room' ? '房间、桌台、台位不跟着价目表建或停用，在空间台账「导入」里导《房间列表》《桌台列表》《娱乐设备》。' : ''}`
+          ? `${target === 'all' ? '整份' : '这张表'}换成新表：价格按新表改，新表里没有的项目切换生效以后就不在了。${target === 'all' || target === 'room' ? '房间、桌台、台位不跟着价目表建或停用：房间、台位在「房间 → 导入导出」导，桌台在「餐饮 → 桌台」导。' : ''}`
           : `原来的项目都留着、价格不动，只加新表里原来没有的（同一张表、同一个分类里同名的算原来就有）。要改价选「以新表为准」。`}
       </p>
       <p className="mt-2 text-[12.5px] text-ink-3">

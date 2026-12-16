@@ -1,6 +1,6 @@
 // 空间台账新模版「房型台账」第一批（docs/SPACES.md 第 13、14 节）浏览器验收：八列房型台账原样预览——头疗房 8 间、新房型、校验通过；
 // 《房间列表》每个房型选房态页的页签（TZ15）、《桌台列表》不在这里导、指去「餐饮 → 桌台」（TZ16，两种写入方式的用例在 e2e/dining-table-import.spec.ts）；
-// 间数与标注对不上的文件定位到行、写明原因。只预览不写库，可重复执行。账号：店主 linlan，密码 yuzu2026（仅独立演示库）。
+// 间数与标注对不上的文件定位到行、写明原因；《娱乐设备》第 4 批起不收（FJ25），选了它的写明改导《台位与价格》、给个导出按钮。只预览不写库，可重复执行。账号：店主 linlan，密码 yuzu2026（仅独立演示库）。
 import { expect, test } from '@playwright/test';
 import { passPortal } from './portal';
 
@@ -15,9 +15,9 @@ test.describe('空间台账：房型台账导入预览', () => {
     await passPortal(page);
     await page.goto('/admin/rooms/import');
     const card = page.getByTestId('room-type-import');
-    await expect(card).toContainText('导入房间、娱乐设备');
+    await expect(card).toContainText('导入房间、台位');
     await expect(page.getByTestId('room-type-template')).toHaveAttribute('href', '/api/admin/spaces/room-types/template');
-    await expect(page.getByTestId('space-template-devices')).toHaveAttribute('href', '/api/admin/spaces/import/template?kind=devices');
+    await expect(page.getByTestId('space-template-devices')).toHaveCount(0);
     await expect(page.getByTestId('room-type-export')).toHaveAttribute('href', '/api/admin/spaces/room-types/export');
 
     // 「下载模版」2026-12-13 起是《房间列表》（TZ3）；八列的房型台账照样认（原来模版里的头疗房那一行）
@@ -41,6 +41,14 @@ test.describe('空间台账：房型台账导入预览', () => {
     await page.getByTestId('room-type-preview').click();
     await expect(page.getByTestId('room-type-issues')).toContainText('第 2 行');
     await expect(page.getByTestId('room-type-issues')).toContainText('解析出 2 间但标注 6 间');
+
+    // 拦的缺陷：《娱乐设备》不收了，页面只报一句错、不说去哪导（FJ25）
+    const devices = ['填写须知：请勿修改表格结构', '设备号,设备名称,mac地址,英文名,设备类型,设备分组,位置号,消费分区,设备描述,设备品牌,型号', ',,,,e2e合成电玩,,E2E01,三楼,,,'].join('\r\n');
+    await page.getByTestId('room-type-file').setInputFiles({ name: '娱乐设备.csv', mimeType: 'text/csv', buffer: Buffer.from(`\ufeff${devices}`, 'utf8') });
+    await page.getByTestId('room-type-preview').click();
+    await expect(page.getByTestId('space-import-retired')).toContainText('《娱乐设备》不再收');
+    await expect(page.getByTestId('space-import-retired-go')).toHaveAttribute('href', '/api/admin/table-prices/sheet');
+    await expect(page.getByTestId('room-type-result')).toHaveCount(0);
   });
 });
 

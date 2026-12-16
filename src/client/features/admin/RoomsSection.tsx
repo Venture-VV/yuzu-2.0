@@ -130,7 +130,7 @@ function RuleGroup({ title, hint, testId, children }: { title: string; hint: str
   );
 }
 
-/** 导入导出（原「空间台账 → 导入」）：《房间列表》《娱乐设备》、八列房型台账；导入的「结果待确认」在这里查回 */
+/** 导入导出（原「空间台账 → 导入」）：《房间与房价》《台位与价格》《房间列表》、八列房型台账；导入的「结果待确认」在这里查回 */
 function ImportPane() {
   const invalidate = useInvalidateSpaces();
   return (

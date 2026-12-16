@@ -1,21 +1,30 @@
 // 店主 2026-12-16 第 2 批 2g（FJ25、FJ49）：《台位与价格》的读法（@shared/table-price-sheet），不接数据库。
-//   · 表头认法：有「台位类型」「台位号」；《娱乐设备》《房间与房价》照旧认；
+//   · 表头认法：有「台位类型」「台位号」；《房间与房价》照旧认；《娱乐设备》第 4 批起不收（FJ25），认出来写明改导这张；
 //   · 收费保留台位原来的算法：按时长「39/2H，加钟/19.9」、按小时「20/1H/1H起开，每30分钟」、不收；写错的是那一行的问题；
 //   · 导出的写法再读回来是同样的计费；一种台位几行收费写得不一样的报错。
 
 import { describe, expect, it } from 'vitest';
-import { spaceImportKindOf } from '../src/shared/space-import';
+import { retiredImportOf, spaceImportKindOf } from '../src/shared/space-import';
 import { isTablePriceHeader, parseTableFee, parseTablePriceSheet, tableCodesText, tableFeeText, yuanText, type TableFee } from '../src/shared/table-price-sheet';
 
 const HEADER = ['台位类型', '消费分区', '台位号', '收费方式', '收费标准', '收费项目', '开台费'];
 const rowsOf = (lines: string[][]) => lines.map((cells, i) => ({ row: i + 2, cells }));
 
 describe('《台位与价格》的表头', () => {
-  it('有台位类型、台位号的是这张；别的几张照旧认', () => {
+  it('有台位类型、台位号的是这张；别的几张照旧认；《娱乐设备》认出来是不再收的', () => {
     expect(isTablePriceHeader(HEADER)).toBe(true);
     expect(isTablePriceHeader(['台位种类', '分区', '台号', '计费方式'])).toBe(true);
     expect(spaceImportKindOf(HEADER)).toBe('tablePrices');
-    expect(spaceImportKindOf(['设备号', '设备名称', '设备类型', '位置号', '消费分区'])).toBe('devices');
+    // 拦的缺陷：《娱乐设备》不收了还当成能导的表，或认不出来只报「不是房间」、不说改导哪一张
+    for (const head of [
+      ['设备号', '设备名称', 'mac地址', '英文名', '设备类型', '设备分组', '位置号', '消费分区'],
+      ['设备类型', '设备号'],
+    ]) {
+      expect(spaceImportKindOf(head)).toBeNull();
+      expect(retiredImportOf(head)).toMatchObject({ name: '娱乐设备', use: '台位与价格' });
+    }
+    // 《台位与价格》、房间那几张不是不再收的
+    for (const head of [HEADER, ['房型', '大类', '房间号'], ['房号', '房间类型', '消费分区', '可容纳人数']]) expect(retiredImportOf(head)).toBeNull();
     expect(spaceImportKindOf(['房型', '大类', '房间号'])).toBe('prices');
     expect(isTablePriceHeader(['台位类型', '消费分区'])).toBe(false);
   });

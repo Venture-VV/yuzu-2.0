@@ -276,19 +276,20 @@ describe('价目表切换生效只设台位计费（店主 2026-12-11；2026-12-
     expect(none.status).toBe(422);
     expect(none.body.error.code).toBe('IMPORT_NOTHING');
 
-    // 店主切换生效（店主 2026-12-13 起价目表只管价格，TZ2、TZ12）：台账里还没有 PS5、乒乓球的台位，不建、计费也不设，写明到空间台账导入《娱乐设备》；
+    // 店主切换生效（店主 2026-12-13 起价目表只管价格，TZ2、TZ12）：台账里还没有 PS5、乒乓球的台位，不建、计费也不设，写明到「房间 → 导入导出」导入《台位与价格》（第 4 批以前是《娱乐设备》，FJ25）；
     // 网吧、桌球原来就是台位、计费一样，不动
     const spacesBefore = (await ctx.sql`SELECT count(*)::int AS n FROM spaces`)[0]!.n;
     const act = await api<PriceActivateResult>(ctx.app, ctx.owner, 'POST', '/api/admin/price-catalog/activate', { draftId: imp.body.id, opKey: randomUUID(), countReason: '用例：只有娱乐价格' });
     expect(act.status, JSON.stringify(act.body)).toBe(200);
     expect(act.body.leisure).toMatchObject({ skippedAll: null, types: [], created: [] });
     expect(act.body.leisure!.blocked.map((b) => b.name).sort()).toEqual(['PS5游戏机', '乒乓球'].sort());
-    expect(act.body.leisure!.blocked[0]!.reason).toContain('《娱乐设备》');
+    // 拦的缺陷：《娱乐设备》不收了（FJ25），提示还叫门店去导它
+    expect(act.body.leisure!.blocked[0]!.reason).toContain('导入《台位与价格》（台位类型写「');
     expect((await ctx.sql`SELECT count(*)::int AS n FROM spaces`)[0]!.n).toBe(spacesBefore);
     const rules = (await api(ctx.app, ctx.owner, 'GET', '/api/admin/usage-rules')).body as UsageRules;
     expect(rules.leisureTypes).not.toContain('PS5游戏机');
 
-    // 台账里有了 PS5 的台位（空间台账导入《娱乐设备》建的，见 tests/space-import.test.ts）以后，对一遍只设计费、不建台位
+    // 台账里有了 PS5 的台位（导入《台位与价格》建的，见 tests/space-import.test.ts）以后，对一遍只设计费、不建台位
     const floor = (await ctx.sql<{ id: number }[]>`SELECT id FROM floors WHERE active ORDER BY sort_order, code LIMIT 1`)[0]!.id;
     await ctx.sql`INSERT INTO spaces (code, floor_id, business_type, capacity, display_name) VALUES ('PS01', ${floor}, 'PS5游戏机', 1, 'PS5游戏机 PS01')`;
     const owner = { actor: { id: ctx.ownerId, username: 'owner', displayName: '测试店主', role: 'owner' as const, duties: [], mustChangePassword: false } };

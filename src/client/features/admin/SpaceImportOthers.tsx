@@ -1,7 +1,7 @@
-// 空间台账「导入」认出是《娱乐设备》时的预览与导入（店主 2026-12-13，TZ11、TZ13，docs/SPACES.md 第 14 节）：
-//   一行一台建休闲娱乐的台位，区域照认出来的或导入的人选的，可以跳过有问题的行；带操作编号，结果不明时在页面上方查回。
+// 空间台账「导入」认出是《台位与价格》时的预览与导入（2g，店主 2026-12-15 FJ25、FJ49；原来《娱乐设备》那一套，TZ11、TZ13，docs/SPACES.md 第 14 节）：
+//   一台一个徽章建休闲娱乐的台位，区域照认出来的或导入的人选的，可以跳过有问题的行；另列每种台位的收费改成什么，收费以表为准（不再提价目表）；
+//   带操作编号，结果不明时在页面上方查回。《娱乐设备》第 4 批起不收（FJ25）。
 // 《桌台列表》店主 2026-12-13（第三次，TZ16）起不在空间台账导，挪到「餐饮 → 桌台」的批量导入（TableImportDialog.tsx）。
-// 《台位与价格》（2g，FJ25、FJ49）走同一个预览：台位照《娱乐设备》列，另列每种台位的收费改成什么，收费以表为准（不再提价目表）。
 
 import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
@@ -74,8 +74,8 @@ function FeeList({ fees }: { fees: TableFeePreview[] }) {
   );
 }
 
-/** 《娱乐设备》→ 休闲娱乐台位；带了 fees 的是《台位与价格》（台位与收费一起导） */
-export function DeviceListPreview({ file, preview, fees, onDone }: { file: LoadedTable; preview: DevicePreview; fees?: TableFeePreview[]; onDone: () => void }) {
+/** 《台位与价格》→ 休闲娱乐台位与收费（一起导） */
+export function DeviceListPreview({ file, preview, fees, onDone }: { file: LoadedTable; preview: DevicePreview; fees: TableFeePreview[]; onDone: () => void }) {
   const session = useSession();
   const toast = useToast();
   const qc = useQueryClient();
@@ -89,9 +89,8 @@ export function DeviceListPreview({ file, preview, fees, onDone }: { file: Loade
   const missing = missingZones(preview.zones, picks, written);
   const hasIssues = preview.issues.length > 0;
   const s = preview.summary;
-  const tables = fees !== undefined;
-  const label = tables ? '台位与价格' : '娱乐设备';
-  const feeChanges = (fees ?? []).filter((f) => f.changed).length;
+  const label = '台位与价格';
+  const feeChanges = fees.filter((f) => f.changed).length;
   const whyNot =
     s.total === 0
       ? '没有能导入的行'
@@ -164,11 +163,10 @@ export function DeviceListPreview({ file, preview, fees, onDone }: { file: Loade
             <span className="font-semibold">{t.name}</span>
             <span className="num text-ink-3">{t.count} 台</span>
             {t.isTable ? <Badge>已是台位</Badge> : <Badge tone="yuzu">导入时设成台位</Badge>}
-            {!tables && (t.priced ? <Badge tone="pine">计费跟价目表</Badge> : <Badge tone="clay">价目表没有这一行</Badge>)}
           </span>
         ))}
       </div>
-      {fees && <FeeList fees={fees} />}
+      <FeeList fees={fees} />
       <Notices notices={preview.notices} testId="space-import-devices-notices" />
       <IssueList issues={preview.issues} testId="space-import-devices-issues" />
       <Card className="space-y-3 p-5">

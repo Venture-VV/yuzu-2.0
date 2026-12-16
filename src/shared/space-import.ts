@@ -1,17 +1,18 @@
 // 空间台账「导入」认两张表（店主 2026-12-13，TZ3–TZ13，docs/SPACES.md 第 14 节）：选哪张都行，按表头认——
 //   · 《房间列表》（房号、房间类型、消费分区、可容纳人数，选填：房间名称、英文名、房间描述）→ 房态的房间与房型（含客房）；「下载模版」就是这张；
-//   · 《娱乐设备》（设备类型、位置号、消费分区，选填：设备号、设备名称、mac地址、英文名、设备分组、设备描述、设备品牌、型号）→ 休闲娱乐的台位；
 //   · 原来八列的房型台账（房型、房间备注……，@shared/room-types）照样认。
+// 《娱乐设备》第 4 批起不收（店主 2026-12-15 FJ25，docs/ROOM_BILLING_1215.md 第 10 节 4a）：台位用《台位与价格》（@shared/table-price-sheet）；
+// 认出是它的写明去导《台位与价格》（retiredImportOf）。
 // 店主 2026-12-13（第三次，TZ16）：《桌台列表》不在这里导——「餐饮 → 桌台」的「批量导入」本来就有，交给餐饮模块（@shared/tables-import）；
 // 这里认出是《桌台列表》的只告诉导入的人去那里导（isTableListHeader）。
 // 两张表照店主给的原样：第一行「填写须知」，第二行表头（深红底必填、深灰底选填，白字），下面一行一间。灰底的列选填，没填也能导（TZ4）。
 // 消费分区（TZ6）：「三楼」「3楼」「三层」「3F」「L3」是楼层；不像楼层的要是「楼层与区域」里已有的区域。
-// 房间、设备放哪个区域（TZ13）：先认表里写的区域，再认这个房型（设备类型）在那一层已有的房间所在的区域，再按名字对（SPA房 ↔ SPA区）；
+// 房间、台位放哪个区域（TZ13）：先认表里写的区域，再认这个房型（台位类型）在那一层已有的房间所在的区域，再按名字对（SPA房 ↔ SPA区）；
 // 认不出来的由导入的人选：已有的区域、新建一个区域（导入时建在那一层）、或先不分（导入以后在「楼层与区域」里再分）。
 // 店主 2026-12-13（第二次，TZ15）：《房间列表》要导入的人选的「区域」是房态页上的页签（大类：SPA区、按摩区、足浴区、休息大厅、客房……），
 // 不是「楼层与区域」：每个房型放进哪个页签——已有的房型照它现在的页签，新房型先认这些房间现在在哪个页签、再按名字对（按摩房 ↔ 按摩区），
 // 认不出来的先单独一个页签，都可以改，也可以新建一个页签（大类）。「楼层与区域」不再问：表里写了区域的照写的，已有的房间区域不动，
-// 新房间按这个房型在那一层已有房间的区域、名字一样的区域，都没有的不分区。《娱乐设备》的台位照旧选「楼层与区域」。
+// 新房间按这个房型在那一层已有房间的区域、名字一样的区域，都没有的不分区。《台位与价格》的台位照旧选「楼层与区域」。
 // 这里只看文件本身（页面与服务端共用）；与系统里已有的比对在服务端（space-import.ts、space-device-import.ts）。
 
 import type { RoomTypeImportRecord, RoomTypePreview } from './room-types';
@@ -20,7 +21,7 @@ import { isTablePriceHeader, type TableFeePreview } from './table-price-sheet';
 import { MAX_DISPLAY_NAME, MAX_NAME_EN, MAX_SPACE_NOTE, MAX_ZONE_NAME, SPACE_CODE_RE } from './spaces';
 
 /** 《房间与房价》（prices，第 2 批 2f）：一行一个房型，带大类、板块、种类与收费（@shared/room-price-sheet） */
-export type SpaceImportKind = 'ledger' | 'rooms' | 'devices' | 'prices' | 'tablePrices';
+export type SpaceImportKind = 'ledger' | 'rooms' | 'prices' | 'tablePrices';
 
 /** 表头比对：NFKC、去掉空格与星号（有的表在必填列上标 *），英文转大写 */
 export const importHeadKey = (h: string): string =>
@@ -49,40 +50,36 @@ export const ROOM_LIST_COLUMNS: readonly ImportColumn[] = [
 export const ROOM_LIST_NOTES =
   '填写须知：\n1、请勿修改表格结构\n2、红色字段为必填项，黑色字段为选填项\n3、房号：最多10位数字、字母，在本企业内不可重复\n4、房间类型：请填写“房间类型”添加的类型\n5、消费分区：请填写“消费分区”添加的区域\n6、可容纳人数：请填写正整数\n7、房间名称：最多10字，如梅园、兰园\n8、英文名：最多50字\n9、房间描述：最多100字';
 
-/** 《娱乐设备导入模板》照原样（mac地址模板里标红，门店的表没填，导入不要求，TZ11） */
-export const DEVICE_COLUMNS: readonly ImportColumn[] = [
-  { name: '设备号', required: false, width: 20 },
-  { name: '设备名称', required: false, width: 20 },
-  { name: 'mac地址', required: true, width: 16 },
-  { name: '英文名', required: false, width: 14 },
-  { name: '设备类型', required: true, width: 20 },
-  { name: '设备分组', required: false, width: 20 },
-  { name: '位置号', required: true, width: 20 },
-  { name: '消费分区', required: true, width: 14 },
-  { name: '设备描述', required: false, width: 20 },
-  { name: '设备品牌', required: false, width: 14 },
-  { name: '型号', required: false, width: 14 },
-];
-export const DEVICE_NOTES =
-  '填写须知：\n1、请勿修改表格结构\n2、红色字段为必填项，黑色字段为选填项\n3、设备号：最多10位数字、字母，在本企业内不可重复\n4、设备名称：最多10字，如电视01、结算机01\n5、mac地址：请填写设备的mac地址，不可重复\n6、英文名：最多50字\n7、设备类型：请填写“娱乐设备类型”的类型名称\n8、设备分组：请填写“娱乐设备分组”的分组名称，不填则默认为“默认分组”\n9、位置号：最多10位数字、字母，在本企业内不可和房号、桌号重复。\n10、消费分区：请填写“消费分区”添加的区域\n11、设备描述：最多100字\n12、设备品牌：最多50字\n13、型号：最多50字';
-
 /** 下载的文件名（《桌台列表》的在「餐饮 → 桌台」，@shared/tables-import） */
-export const SPACE_TEMPLATE_FILES: Record<'rooms' | 'devices', string> = {
+export const SPACE_TEMPLATE_FILES: Record<'rooms', string> = {
   rooms: '房间列表导入模板.xlsx',
-  devices: '娱乐设备导入模板.xlsx',
 };
 
 /** 一份最多几行 */
 export const MAX_SPACE_IMPORT_ROWS = 1000;
 
-/** 表头是哪一种（认不出为 null）：房间列表看「房号 + 房间类型」，设备看「设备类型 + 位置号 / 设备号」，八列房型台账看「房型 + 房间备注」，《房间与房价》看「房型 + 房间号」，《台位与价格》看「台位类型 + 台位号」 */
+/** 表头是哪一种（认不出为 null）：房间列表看「房号 + 房间类型」，八列房型台账看「房型 + 房间备注」，《房间与房价》看「房型 + 房间号」，《台位与价格》看「台位类型 + 台位号」 */
 export function spaceImportKindOf(header: readonly string[]): SpaceImportKind | null {
   const h = new Set(header.map(importHeadKey));
+  if (retiredImportOf(header)) return null;
   if (h.has('房号') && h.has('房间类型')) return 'rooms';
-  if (h.has('设备类型') && (h.has('位置号') || h.has('设备号'))) return 'devices';
   if (h.has('房型') && h.has('房间备注')) return 'ledger';
   if (isRoomPriceHeader(header)) return 'prices';
   if (isTablePriceHeader(header)) return 'tablePrices';
+  return null;
+}
+
+/** 不再收的旧模版：名字、改用哪一张、那一张怎么填 */
+export interface RetiredImport {
+  name: string;
+  use: string;
+  how: string;
+}
+
+/** 不再收的旧模版（店主 2026-12-15 FJ25）：《娱乐设备》看「设备类型 + 位置号 / 设备号」；不是的为 null */
+export function retiredImportOf(header: readonly string[]): RetiredImport | null {
+  const h = new Set(header.map(importHeadKey));
+  if (h.has('设备类型') && (h.has('位置号') || h.has('设备号'))) return { name: '娱乐设备', use: '台位与价格', how: '台位类型、消费分区、台位号必填，收费几列不写的不改' };
   return null;
 }
 
@@ -122,7 +119,7 @@ export function zoneStem(name: string): string {
 }
 
 /**
- * 按名字给一个房型（设备类型）找区域：名字一样的（SPA房 ↔ SPA区）是「对得上」；只有一个区域的名字包含它、或被它包含的
+ * 按名字给一个房型（台位类型）找区域：名字一样的（SPA房 ↔ SPA区）是「对得上」；只有一个区域的名字包含它、或被它包含的
  * （足浴娱乐房 ⊃ 足浴区）是「推测」，要导入的人核对；都没有为 null
  */
 export function matchZoneByName<Z extends { name: string }>(typeName: string, zones: readonly Z[]): { zone: Z; how: 'name' | 'guess' } | null {
@@ -253,11 +250,11 @@ export function parseRoomList(header: readonly string[], rows: readonly { row: n
 }
 const ROOM_COL_KEY: Record<string, 'code' | 'type' | 'area' | 'capacity'> = { 房号: 'code', 房间类型: 'type', 消费分区: 'area', 可容纳人数: 'capacity' };
 
-// ───────────────────────── 娱乐设备：解析 ─────────────────────────
+// ───────────────────────── 台位：一台一行（《台位与价格》按台位号展开）─────────────────────────
 
 export interface DeviceRow {
   row: number;
-  /** 台位编码：位置号，空着用设备号 */
+  /** 台位编码（台位号） */
   code: string;
   type: string;
   area: string;
@@ -265,54 +262,6 @@ export interface DeviceRow {
   name: string | null;
   nameEn: string | null;
   note: string | null;
-}
-
-/**
- * 读《娱乐设备》：一行一台。编码用位置号（空着用设备号）；mac地址、设备分组、品牌、型号不存、不必填（TZ11）。
- * 有问题的行不算进来（issues 写明第几行）
- */
-export function parseDeviceList(header: readonly string[], rows: readonly { row: number; cells: readonly string[] }[]): { rows: DeviceRow[]; issues: SpaceImportIssue[] } {
-  const col = {
-    device: columnOf(header, '设备号'),
-    name: columnOf(header, '设备名称'),
-    nameEn: columnOf(header, '英文名'),
-    type: columnOf(header, '设备类型'),
-    place: columnOf(header, '位置号'),
-    area: columnOf(header, '消费分区'),
-    note: columnOf(header, '设备描述'),
-  };
-  const missing = [col.type < 0 ? '设备类型' : '', col.place < 0 && col.device < 0 ? '位置号' : '', col.area < 0 ? '消费分区' : ''].filter(Boolean);
-  if (missing.length) return { rows: [], issues: [{ row: 1, message: `表头少了「${missing.join('」「')}」：请用《娱乐设备导入模板》，第二行是表头` }] };
-  const body = rows.filter((r) => r.cells.some((c) => c.trim()));
-  if (body.length === 0) return { rows: [], issues: [{ row: 1, message: '表里只有表头，没有要导入的设备' }] };
-  if (body.length > MAX_SPACE_IMPORT_ROWS) return { rows: [], issues: [{ row: 1, message: `一次最多导入 ${MAX_SPACE_IMPORT_ROWS} 台，这份有 ${body.length} 行，请分成几份` }] };
-  const at = (cells: readonly string[], i: number) => (i >= 0 ? (cells[i] ?? '') : '').trim();
-  const out: DeviceRow[] = [];
-  const issues: SpaceImportIssue[] = [];
-  const seen = new Map<string, number>();
-  for (const r of body) {
-    const problems: string[] = [];
-    const code = spaceCodeOf(at(r.cells, col.place) || at(r.cells, col.device));
-    const type = at(r.cells, col.type).replace(/\s+/g, '');
-    const area = at(r.cells, col.area).replace(/\s+/g, '');
-    if (!code) problems.push('位置号没填（设备号也空着）');
-    else if (!SPACE_CODE_RE.test(code)) problems.push(`位置号「${code}」不对：要字母开头、2–8 位字母或数字（如 PS01）`);
-    const first = code ? seen.get(code) : undefined;
-    if (first !== undefined) problems.push(`位置号 ${code} 和第 ${first} 行重了`);
-    if (!type) problems.push('设备类型没填');
-    else if ([...type].length > 8) problems.push(`设备类型「${type}」超过 8 个字（台位的业态最多 8 个字）`);
-    if (!area) problems.push('消费分区没填（写楼层，如「三楼」，或「楼层与区域」里已有的区域）');
-    const name = optionalText(at(r.cells, col.name), '设备名称', MAX_DISPLAY_NAME, problems);
-    const nameEn = optionalText(at(r.cells, col.nameEn), '英文名', MAX_NAME_EN, problems);
-    const note = optionalText(at(r.cells, col.note), '设备描述', MAX_SPACE_NOTE, problems);
-    if (problems.length) {
-      issues.push(...problems.map((message) => ({ row: r.row, message })));
-      continue;
-    }
-    seen.set(code, r.row);
-    out.push({ row: r.row, code, type, area, floorNo: floorNumberOf(area), name, nameEn, note });
-  }
-  return { rows: out, issues };
 }
 
 /** 编码里有字母 O 的（PSO1）：多半是想写数字 0，照原样建，预览里提醒一句（TZ11） */
@@ -332,7 +281,7 @@ export const ZONE_HOW_LABELS: Record<Exclude<ZoneHow, null>, string> = {
 export interface SpaceZoneGroup {
   /** 「房型@楼层」：提交选择时带回 */
   key: string;
-  /** 房型名（设备类型） */
+  /** 房型名（台位类型） */
   type: string;
   floor: string;
   floorName: string;
@@ -402,7 +351,7 @@ export interface SpaceTabChoice {
   tab: string;
 }
 
-// ───────────────────────── 娱乐设备：预览与结果 ─────────────────────────
+// ───────────────────────── 台位：预览与结果 ─────────────────────────
 
 export interface DevicePreviewRow {
   row: number;
@@ -418,11 +367,11 @@ export interface DevicePreview {
   fileName: string;
   fileSha256: string;
   rows: DevicePreviewRow[];
-  /** 文件里的设备类型：已经是台位的、导入时设成台位的、价目表「娱乐价格」有同名那一行的（计费跟着它） */
-  types: { name: string; count: number; isTable: boolean; priced: boolean }[];
+  /** 文件里的台位类型：已经是台位的、导入时设成台位的 */
+  types: { name: string; count: number; isTable: boolean }[];
   zones: SpaceZoneGroup[];
   issues: SpaceImportIssue[];
-  /** 不挡导入的提醒（编码里有字母 O、设备类型在价目表里对不上……） */
+  /** 不挡导入的提醒（台位号里有字母 O、收费跟价目表不一样……） */
   notices: string[];
   summary: { total: number; created: number; updated: number; unchanged: number };
 }
@@ -446,7 +395,6 @@ export interface DeviceImportResult {
 export type SpaceImportPreview =
   | { kind: 'ledger'; rooms: RoomTypePreview }
   | { kind: 'rooms'; rooms: RoomTypePreview; tabs: SpaceTabGroup[]; tabOptions: RoomTabOption[]; notices: string[] }
-  | { kind: 'devices'; devices: DevicePreview }
   | { kind: 'prices'; rooms: RoomTypePreview; notices: string[] }
   | { kind: 'tablePrices'; devices: DevicePreview; fees: TableFeePreview[] };
 
