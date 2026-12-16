@@ -137,7 +137,11 @@ export function CallCommissionTab() {
     enabled: !!from && !!to,
   });
   const rows = (q.data?.rows ?? []).filter((r) => !onlyPending || r.status === 'pending');
-  const refresh = () => void qc.invalidateQueries({ queryKey: ['admin', 'commission-calls'] });
+  const refresh = () => {
+    void qc.invalidateQueries({ queryKey: ['admin', 'commission-calls'] });
+    void qc.invalidateQueries({ queryKey: ['technician-admin', 'performance'] });
+    void qc.invalidateQueries({ queryKey: ['reports', 'technicians'] });
+  };
   const columns: DataColumn<CommissionCallRow>[] = [
     {
       key: 'checkout',

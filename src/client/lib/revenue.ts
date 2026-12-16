@@ -22,6 +22,8 @@ export function invalidateRevenue(qc: QueryClient) {
     ['dashboard'],
     ['erp', 'revenue'],
     ['consumption'],
+    ['technician-admin', 'performance'],
+    ['reports', 'technicians'],
   ]) {
     void qc.invalidateQueries({ queryKey });
   }
