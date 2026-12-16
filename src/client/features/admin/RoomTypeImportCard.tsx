@@ -45,6 +45,7 @@ import { useInvalidateSpaces } from '../spaces/queries';
 import { DeviceListPreview } from './SpaceImportOthers';
 import { SpaceImportTabs, missingTabs, tabChoicesOf, type TabPicks } from './SpaceImportTabs';
 import { ROOM_PRICE_FILE } from '@shared/room-price-sheet';
+import { TABLE_PRICE_FILE } from '@shared/table-price-sheet';
 import { ROOM_SOURCE_LABELS } from '@shared/room-center';
 import { DEPARTMENT_NAMES } from '@shared/room-center-rules';
 
@@ -146,7 +147,7 @@ export function RoomTypeImportCard() {
   /** 选的是《房间与房价》（2f） */
   const [isPrices, setIsPrices] = useState(false);
   /** 《娱乐设备》的预览 */
-  const [other, setOther] = useState<Extract<SpaceImportPreview, { kind: 'devices' }> | null>(null);
+  const [other, setOther] = useState<Extract<SpaceImportPreview, { kind: 'devices' | 'tablePrices' }> | null>(null);
   /** 选的是《桌台列表》：不在这里导，写明去「餐饮 → 桌台」（TZ16） */
   const [tablesElsewhere, setTablesElsewhere] = useState<string | null>(null);
   /** 上一次《房间列表》导入里客房那一步（建的客房房间、没建成的原因） */
@@ -204,7 +205,7 @@ export function RoomTypeImportCard() {
     try {
       const result = await api.post<SpaceImportPreview>('/api/admin/spaces/import/preview', { fileName: file.fileName, csv: file.csv, xlsxBase64: file.xlsxBase64 }, { timeoutMs: 60_000 });
       if (selection.current === ticket) {
-        if (result.kind === 'devices') {
+        if (result.kind === 'devices' || result.kind === 'tablePrices') {
           setPreview(null);
           setOther(result);
         } else {
@@ -336,6 +337,11 @@ export function RoomTypeImportCard() {
               导出《房间与房价》
             </Button>
           </a>
+          <a href="/api/admin/table-prices/sheet" download={TABLE_PRICE_FILE} data-testid="table-price-sheet-export">
+            <Button size="sm" variant="ghost" icon={<Download className="size-4" />}>
+              导出《台位与价格》
+            </Button>
+          </a>
           <a href="/api/admin/spaces/room-types/template" download={SPACE_TEMPLATE_FILES.rooms} data-testid="room-type-template">
             <Button size="sm" variant="ghost" icon={<Download className="size-4" />}>
               下载模版
@@ -348,7 +354,7 @@ export function RoomTypeImportCard() {
           </a>
         </div>
         <p className="text-[12.5px] text-ink-3">
-          按表头认：《房间与房价》一行一个房型（房型、大类、板块、种类、房间号、几人间、收费四列、备注），导出那一份改好再导回来，没改的不动； 《房间列表》（「下载模版」就是这张）建房间，
+          按表头认：《房间与房价》一行一个房型（房型、大类、板块、种类、房间号、几人间、收费四列、备注），《台位与价格》一种台位在一个消费分区一行（台位号、收费方式、收费标准、收费项目、开台费），导出那一份改好再导回来，没改的不动；《房间列表》（「下载模版」就是这张）建房间，
           <a className="mx-1 text-pine underline" href="/api/admin/spaces/import/template?kind=devices" download={SPACE_TEMPLATE_FILES.devices} data-testid="space-template-devices">
             《娱乐设备》
           </a>
@@ -407,7 +413,7 @@ export function RoomTypeImportCard() {
         )}
       </Card>
 
-      {file && other?.kind === 'devices' && <DeviceListPreview file={file} preview={other.devices} onDone={reset} />}
+      {file && other && <DeviceListPreview file={file} preview={other.devices} fees={other.kind === 'tablePrices' ? other.fees : undefined} onDone={reset} />}
 
       {preview && s && (
         <section className="space-y-3" data-testid="room-type-result">

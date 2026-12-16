@@ -1,11 +1,13 @@
 // 空间台账「导入」认出是《娱乐设备》时的预览与导入（店主 2026-12-13，TZ11、TZ13，docs/SPACES.md 第 14 节）：
 //   一行一台建休闲娱乐的台位，区域照认出来的或导入的人选的，可以跳过有问题的行；带操作编号，结果不明时在页面上方查回。
 // 《桌台列表》店主 2026-12-13（第三次，TZ16）起不在空间台账导，挪到「餐饮 → 桌台」的批量导入（TableImportDialog.tsx）。
+// 《台位与价格》（2g，FJ25、FJ49）走同一个预览：台位照《娱乐设备》列，另列每种台位的收费改成什么，收费以表为准（不再提价目表）。
 
 import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { CircleCheck } from 'lucide-react';
 import type { DeviceImportResult, DevicePreview } from '@shared/space-import';
+import type { TableFeePreview } from '@shared/table-price-sheet';
 import { ApiError, errorMessage, UncertainError } from '../../lib/api';
 import { ErpPendingStoreError, sendErpOp, useErpPending } from '../../lib/erpPending';
 import type { LoadedTable } from '../../lib/import-file';
@@ -48,8 +50,32 @@ const fileBody = (file: LoadedTable) => ({ fileName: file.fileName, csv: file.cs
 const STATE_LABEL = { new: '新建', updated: '更新', same: '不变' } as const;
 const STATE_TONE = { new: 'pine', updated: 'yuzu', same: 'neutral' } as const;
 
-/** 《娱乐设备》→ 休闲娱乐台位 */
-export function DeviceListPreview({ file, preview, onDone }: { file: LoadedTable; preview: DevicePreview; onDone: () => void }) {
+/** 《台位与价格》每种台位的收费：原来 → 照表（没变的灰着） */
+function FeeList({ fees }: { fees: TableFeePreview[] }) {
+  if (fees.length === 0) return null;
+  return (
+    <ul className="divide-y divide-line/70 rounded-lg border border-line bg-card text-[13px]" data-testid="space-import-table-fees">
+      {fees.map((f) => (
+        <li key={f.type} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-4 py-2" data-testid={`space-import-table-fee-${f.type}`}>
+          <span className="font-semibold text-ink">{f.type}</span>
+          {f.changed ? (
+            <>
+              <span className="text-ink-3 line-through">{f.before}</span>
+              <span aria-hidden>→</span>
+              <span className="font-semibold text-ink">{f.after}</span>
+              <Badge tone="yuzu">改收费</Badge>
+            </>
+          ) : (
+            <span className="text-ink-3">{f.after}（不变）</span>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** 《娱乐设备》→ 休闲娱乐台位；带了 fees 的是《台位与价格》（台位与收费一起导） */
+export function DeviceListPreview({ file, preview, fees, onDone }: { file: LoadedTable; preview: DevicePreview; fees?: TableFeePreview[]; onDone: () => void }) {
   const session = useSession();
   const toast = useToast();
   const qc = useQueryClient();
@@ -63,6 +89,9 @@ export function DeviceListPreview({ file, preview, onDone }: { file: LoadedTable
   const missing = missingZones(preview.zones, picks, written);
   const hasIssues = preview.issues.length > 0;
   const s = preview.summary;
+  const tables = fees !== undefined;
+  const label = tables ? '台位与价格' : '娱乐设备';
+  const feeChanges = (fees ?? []).filter((f) => f.changed).length;
   const whyNot =
     s.total === 0
       ? '没有能导入的行'
@@ -83,7 +112,7 @@ export function DeviceListPreview({ file, preview, onDone }: { file: LoadedTable
         type: 'space_import',
         url: '/api/admin/spaces/devices/imports',
         body: { ...fileBody(file), skipInvalid: hasIssues && skipInvalid, zones: zoneChoicesOf(preview.zones, picks, written), clientKey, storeId: session.store.id },
-        summary: `娱乐设备 · ${file.fileName} · ${s.total} 台`,
+        summary: `${label} · ${file.fileName} · ${s.total} 台${feeChanges ? `、改收费 ${feeChanges} 种` : ''}`,
         staffName: session.staff.displayName,
       });
       await Promise.all([
@@ -99,6 +128,7 @@ export function DeviceListPreview({ file, preview, onDone }: { file: LoadedTable
         body:
           [
             r.newTypes.length ? `设成台位：${r.newTypes.join('、')}` : '',
+            r.fees?.length ? `改收费：${r.fees.join('、')}` : '',
             r.pricing?.types.length ? `计费跟着价目表：${r.pricing.types.join('、')}` : '',
             ...blocked.map((b) => `${b.name}：${b.reason}`),
           ]
@@ -120,7 +150,9 @@ export function DeviceListPreview({ file, preview, onDone }: { file: LoadedTable
   return (
     <section className="space-y-3" data-testid="space-import-devices">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px]">
-        <span className="font-bold">《娱乐设备》 · {s.total} 台</span>
+        <span className="font-bold">
+          《{label}》 · {s.total} 台
+        </span>
         <span>
           新建 <b className="num">{s.created}</b> · 更新 <b className="num">{s.updated}</b> · 不变 <b className="num">{s.unchanged}</b>
         </span>
@@ -132,10 +164,11 @@ export function DeviceListPreview({ file, preview, onDone }: { file: LoadedTable
             <span className="font-semibold">{t.name}</span>
             <span className="num text-ink-3">{t.count} 台</span>
             {t.isTable ? <Badge>已是台位</Badge> : <Badge tone="yuzu">导入时设成台位</Badge>}
-            {t.priced ? <Badge tone="pine">计费跟价目表</Badge> : <Badge tone="clay">价目表没有这一行</Badge>}
+            {!tables && (t.priced ? <Badge tone="pine">计费跟价目表</Badge> : <Badge tone="clay">价目表没有这一行</Badge>)}
           </span>
         ))}
       </div>
+      {fees && <FeeList fees={fees} />}
       <Notices notices={preview.notices} testId="space-import-devices-notices" />
       <IssueList issues={preview.issues} testId="space-import-devices-issues" />
       <Card className="space-y-3 p-5">
@@ -149,7 +182,7 @@ export function DeviceListPreview({ file, preview, onDone }: { file: LoadedTable
         )}
         <SpaceImportZones groups={preview.zones} picks={picks} onChange={setPicks} written={written} disabled={busy} unit="台" />
         <Button variant="primary" disabled={!!whyNot} loading={busy} icon={<CircleCheck className="size-4" />} onClick={() => void apply()} data-testid="space-import-devices-apply">
-          导入 {s.created + s.updated} 台（新建 {s.created}、更新 {s.updated}）
+          导入 {s.created + s.updated} 台（新建 {s.created}、更新 {s.updated}）{feeChanges > 0 && `，改收费 ${feeChanges} 种`}
         </Button>
         {whyNot && (
           <p className="text-[12.5px] text-clay" data-testid="space-import-devices-why-not">
