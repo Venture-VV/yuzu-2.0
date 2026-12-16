@@ -71,7 +71,7 @@ import {
 type Kit = ReturnType<typeof useAsk>;
 
 /** 开始计费时说一句撤销的规矩（FJ13） */
-const FEE_REVOKE_HINT = `开错了 ${FEE_REVOKE_MINUTES} 分钟内能撤销计费，超过要值班经理`;
+const FEE_REVOKE_HINT = `开错了 ${FEE_REVOKE_MINUTES} 分钟内能撤销计费，超过要值班经理（或当场授权）`;
 
 /** 安排记录里每种修改的说明 */
 const AMEND_SUB: Record<AmendKind, string> = {
@@ -111,6 +111,8 @@ export interface RoomOpsCtx {
   toggleClock: (r: Room) => Promise<void>;
   /** 客房的改房态（roomDeskHotel.ts：照柚子旧版客房的改房态框，R-19）；ft、右键、F11 维修遇到客房走它 */
   hotelState: (r: Room, to?: 'maintenance', how?: 'ask' | 'menu') => Promise<void>;
+  /** 超过 15 分钟撤销计费请值班经理当场授权（roomDeskFeeGrant.tsx，3d-2）：返回授权编号，没授权为 null */
+  feeGrant: (scope: { spaceId: number; runId: number; room: string; minutes: number; reason: string }) => Promise<string | null>;
 }
 
 export function useRoomOps(c: RoomOpsCtx) {
@@ -1007,22 +1009,30 @@ export function useRoomOps(c: RoomOpsCtx) {
     if (ok) say(`${roomName(r)}开始计费`, `${said ? `${said} 先挂进手牌 ${tag}；` : ''}房间结束时按用的时间挂余下的或差额`, r.key);
   };
 
-  /** 撤销计费：开始计费 15 分钟内能开房的人都能撤，超过要值班经理及以上；写原因，起开费作废（FJ13） */
+  /**
+   * 撤销计费：开始计费 15 分钟内能开房的人都能撤，超过要值班经理及以上；写原因，起开费作废（FJ13）。
+   * 超过 15 分钟、自己没有这项权限的，写完原因请值班经理及以上当场授权（3d-2），带授权编号提交
+   */
   const revokeFee = async (r: Room) => {
     if (!c.can('technician.dispatch')) return no('撤销计费要「钟房派钟」权限');
     const fee = r.fee;
-    if (!fee || fee.status !== 'running' || fee.runId === null || !fee.startedAt) return no(`${roomName(r)}现在没在计费`);
+    if (!fee || fee.status !== 'running' || fee.runId === null || !fee.startedAt || r.spaceId === null) return no(`${roomName(r)}现在没在计费`);
     const minutes = Math.max(0, Math.floor((c.now - new Date(fee.startedAt).getTime()) / 60_000));
-    if (minutes > FEE_REVOKE_MINUTES && !c.can('frontdesk.correct')) {
-      return no(`开始计费已经 ${minutes} 分钟，超过 ${FEE_REVOKE_MINUTES} 分钟要值班经理及以上撤销`, '请值班经理登录后撤销');
-    }
+    const needsGrant = minutes > FEE_REVOKE_MINUTES && !c.can('frontdesk.correct');
     const reason = await kit.askFor({
       title: `撤销计费 · ${roomName(r)}（开始计费 ${minutes} 分钟）`,
-      prompt: '开始计费以来挂上的房费作废，这间房回到未计费。写原因（至少 2 个字）',
+      prompt: `开始计费以来挂上的房费作废，这间房回到未计费。写原因（至少 2 个字）${needsGrant ? `；超过 ${FEE_REVOKE_MINUTES} 分钟，写完请值班经理当场授权` : ''}`,
       placeholder: '原因',
     });
     if (!reasonOk(reason)) return;
-    const ok = await c.dispatchAct.run('fee-revoke', { expectedVersion: r.version, runId: fee.runId, reason: reason.trim() }, `撤销计费 ${r.code}：${reason.trim()}`);
+    const why = reason.trim();
+    const grantId = needsGrant ? await c.feeGrant({ spaceId: r.spaceId, runId: fee.runId, room: roomName(r), minutes, reason: why }) : null;
+    if (needsGrant && !grantId) return no('没有授权，没撤销计费', `开始计费超过 ${FEE_REVOKE_MINUTES} 分钟，要值班经理及以上撤销或当场授权`);
+    const ok = await c.dispatchAct.run(
+      'fee-revoke',
+      { expectedVersion: r.version, runId: fee.runId, reason: why, ...(grantId ? { grantId } : {}) },
+      `撤销计费 ${r.code}：${why}${grantId ? '（当场授权）' : ''}`,
+    );
     if (ok) say(`${roomName(r)}撤销计费`, '开始计费以来挂上的房费作废，房间回到未计费', r.key);
   };
 
@@ -1130,7 +1140,7 @@ export function useRoomOps(c: RoomOpsCtx) {
       { label: '开始计费', sub: r.fee?.choices.length ? '只卖套餐：选一档先挂' : r.fee?.startText ? `先挂 ${r.fee.startText}` : '', value: 'fee-start', on: r.fee?.status === 'off' },
       {
         label: '撤销计费',
-        sub: `开始计费 ${FEE_REVOKE_MINUTES} 分钟内都能撤，超过要值班经理；起开费作废`,
+        sub: `开始计费 ${FEE_REVOKE_MINUTES} 分钟内都能撤，超过要值班经理（或当场授权）；起开费作废`,
         value: 'fee-revoke',
         on: r.fee?.status === 'running',
       },

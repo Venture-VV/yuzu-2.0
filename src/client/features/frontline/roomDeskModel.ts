@@ -123,7 +123,7 @@ export function feeActionsOf(r: Pick<RoomCard, 'fee'>, dispatcher: boolean, run:
   if (!r.fee) return [];
   return r.fee.status === 'off'
     ? [{ key: 'jf', name: '开始计费', on: dispatcher, why: '要「钟房派钟」权限', run: () => run('jf') }]
-    : [{ key: 'cj', name: '撤销计费', on: dispatcher, why: `要「钟房派钟」权限；开始计费超过 ${FEE_REVOKE_MINUTES} 分钟要值班经理`, run: () => run('cj') }];
+    : [{ key: 'cj', name: '撤销计费', on: dispatcher, why: `要「钟房派钟」权限；开始计费超过 ${FEE_REVOKE_MINUTES} 分钟要值班经理（或当场授权）`, run: () => run('cj') }];
 }
 
 /** 派了钟多久还没到房算超时（分钟）：跟钟房统一（店主 2026-11-28 给钟房定的 5 分钟；需求方 2026-11-30 同意按默认做） */
