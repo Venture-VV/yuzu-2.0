@@ -89,5 +89,44 @@ test('侧栏（各岗位的默认权限）', async ({ step }) => {
     expect(navOf(staff('kangmei.staff'), kangmei)).not.toContain('/crm/dining');
     expect(storePageDenied('/crm/dining', canOf(kangmei))).toBe(false);
     expect(storePageDenied('/crm/dining/order', canOf(kangmei))).toBe(false);
+    // 带上岗位所在的部门也一样：康美部不在「连地址也不进」的名单上
+    expect(storePageDenied('/crm/dining/order', canOf(kangmei), staff('kangmei.staff'))).toBe(false);
+  });
+});
+
+test('连地址也不进的板块（店主 2026-12-16，docs/POSITIONS_V8118.md 第 6 节）', async ({ step }) => {
+  const ROOM_PAGES = ['/crm/room-center', '/crm/room-arrange', '/crm/leisure', '/crm/leisure/rooms'];
+  await step('男宾部、女宾部：房态几页都不进（有权限也回首页）；发卡台、泡池、点单照旧', () => {
+    for (const key of ['male.staff', 'male.lead', 'female.staff', 'female.lead'] as const) {
+      const perms = defaults(key);
+      expect(navOf(staff(key), perms), key).toEqual([]);
+      for (const to of ROOM_PAGES) {
+        expect(storePageDenied(to, canOf(perms), staff(key)), `${key} ${to}`).toBe(true);
+        // 给了全部权限也一样
+        expect(storePageDenied(to, canOf(ALL_PERMISSIONS), staff(key)), `${key} ${to} 全部权限`).toBe(true);
+      }
+      expect(storePageDenied('/crm/pool', canOf(perms), staff(key)), `${key} 泡池`).toBe(false);
+      expect(storePageDenied('/crm/clockroom', canOf(perms), staff(key)), `${key} 钟房`).toBe(true);
+      const shown = visibleStoreNav(canOf(perms), session(staff(key), perms)).flatMap((d) => d.items.map((i) => i.to));
+      expect(shown, key).toContain('/crm/pool');
+      expect(shown, key).not.toContain('/crm/clockroom');
+    }
+  });
+  await step('娱乐部：不进康美养生、项目安排；休闲娱乐与钟房照旧', () => {
+    for (const key of ['ent.staff', 'ent.lead'] as const) {
+      const perms = defaults(key);
+      for (const to of ['/crm/room-center', '/crm/room-arrange']) {
+        expect(storePageDenied(to, canOf(perms), staff(key)), `${key} ${to}`).toBe(true);
+        expect(storePageDenied(to, canOf(ALL_PERMISSIONS), staff(key)), `${key} ${to} 全部权限`).toBe(true);
+      }
+      expect(storePageDenied('/crm/leisure', canOf(perms), staff(key)), `${key} 休闲娱乐`).toBe(false);
+      expect(storePageDenied('/crm/clockroom', canOf(perms), staff(key)), `${key} 钟房`).toBe(false);
+    }
+  });
+  await step('看全部的、别的部门、老账号、自建部门不受限：只按权限', () => {
+    for (const s of [staff(null, { role: 'owner' }), staff('gmo'), staff('tech.staff'), staff('front.lead'), staff('kangmei.staff'), staff(null), staff('xabcdefghi.staff' as PositionKey)])
+      for (const to of ROOM_PAGES) expect(storePageDenied(to, canOf(ALL_PERMISSIONS), s), `${s.position ?? s.role} ${to}`).toBe(false);
+    // 店主账号选了男宾部的岗位也照样都进
+    expect(storePageDenied('/crm/room-center', canOf(ALL_PERMISSIONS), staff('male.staff', { role: 'owner' }))).toBe(false);
   });
 });

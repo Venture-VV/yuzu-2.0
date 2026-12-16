@@ -9,7 +9,7 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, expect } from 'vitest';
 import { test } from './steps';
 import { BENEFIT_CATALOG, benefitEligible, benefitQuantity, periodEnd, TICKET_EXTENSION_DEFAULT_ROWS, type Benefit, type BenefitCatalog, type MemberBenefits } from '../src/shared/benefits';
-import { businessDateOf } from '../src/shared/business-date';
+import { businessDateOf, zonedTime } from '../src/shared/business-date';
 import type { CouponTemplate, MemberCoupons } from '../src/shared/coupons';
 import { shiftDate } from '../src/shared/labels';
 import { rechargeOutcome, tierTargets, type MemberGradeInfo, type MembershipRules } from '../src/shared/membership';
@@ -17,6 +17,7 @@ import { benefitChecks, memberBenefits, registerBenefitUse, runBenefitsDaily } f
 import { issueBirthdayCoupons } from '../src/server/modules/coupons';
 import { membershipChecks, runMembershipDaily } from '../src/server/modules/membership';
 import { createStaff } from '../src/server/modules/staff';
+import { pinBusinessDayAwayFromNow } from './business-day-pin';
 import { api, consumeBody, login, PASSWORD, setup, type TestContext } from './helpers';
 
 let ctx: TestContext;
@@ -25,7 +26,7 @@ let duty: string;
 let today: string;
 
 const yuan = (n: number) => Math.round(n * 100);
-const noonOf = (date: string) => new Date(`${date}T12:00:00+08:00`);
+const noonOf = (date: string) => zonedTime(date, 12, 0, ctx.config.timezone);
 const nextMonthFirst = (date: string) => shiftDate(periodEnd('month', date), 1);
 
 const catalog = async (cookie = ctx.owner) => (await api(ctx.app, cookie, 'GET', '/api/benefits')).body as BenefitCatalog;
@@ -119,6 +120,7 @@ let gift: CouponTemplate;
 
 beforeAll(async () => {
   ctx = await setup();
+  const startHour = await pinBusinessDayAwayFromNow(ctx);
   for (const [username, role] of [
     ['manager', 'store_manager'],
     ['duty', 'duty_manager'],
@@ -127,7 +129,7 @@ beforeAll(async () => {
   }
   manager = await login(ctx.app, 'manager');
   duty = await login(ctx.app, 'duty');
-  today = businessDateOf(new Date(), 'Asia/Shanghai', 6);
+  today = businessDateOf(new Date(), ctx.config.timezone, startHour);
   // 首充、续充最低放到 1,000（只为凑档方便）
   const r = await rules();
   expect((await api(ctx.app, ctx.owner, 'PUT', '/api/membership/rules', { ...r, firstRechargeMinCents: yuan(1000), topUpMinCents: yuan(1000) })).status).toBe(200);

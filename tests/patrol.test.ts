@@ -8,14 +8,15 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { test } from './steps';
+import { zonedTime } from '../src/shared/business-date';
 import { patrolDateAt, patrolDayRounds, patrolLink, parsePatrolToken, patrolRoundMinutesOn, patrolRoundPreview, patrolRoundsOf } from '../src/shared/patrol';
-import { minuteOfDay } from '../src/shared/business-date';
 import type { AppConfig } from '../src/server/config';
 import { AppError } from '../src/server/lib/errors';
 import type { CanteenSessionEmployee } from '../src/server/modules/canteen';
 import { enabledErpModules } from '../src/server/modules/erp';
 import { patrolAccess, patrolDayPortal, recordPatrolCheckin } from '../src/server/modules/patrol';
 import { createStaff } from '../src/server/modules/staff';
+import { pinBusinessDayAwayFromNow } from './business-day-pin';
 import { api, PASSWORD, setup, type TestContext } from './helpers';
 
 const SECRET = 'patrol-test-secret-0123456789abcdef-0123456789';
@@ -98,13 +99,7 @@ beforeAll(async () => {
   // 用例里有补报 10 分钟前、往后拨几分钟的打卡：刚过营业日切换（默认 06:00）时跑，补报的那一笔会落到前一个营业日
   // （CI 在 06:05 红过一次）。打卡的记录时刻用的是数据库的真实时间，员工端的「此刻」也只能是真实时间，
   // 所以把这个用例库的营业日切换点挪到离现在最远的整点（0–12 点里挑），跑完整个文件也碰不到切换。
-  const minuteNow = minuteOfDay(new Date(), ctx.config.timezone);
-  const distance = (h: number) => {
-    const d = (((minuteNow - h * 60) % 1440) + 1440) % 1440;
-    return Math.min(d, 1440 - d);
-  };
-  const startHour = Array.from({ length: 13 }, (_, h) => h).sort((a, b) => distance(b) - distance(a))[0]!;
-  expect((await admin('PUT', '/api/settings', { businessDayStartHour: startHour })).status).toBe(200);
+  await pinBusinessDayAwayFromNow(ctx);
   nowMs = Date.now();
   config = { ...ctx.config, canteen: { port: null, host: '127.0.0.1', codeSecret: SECRET, trustProxy: [] } };
   expect((await admin('PUT', '/api/erp/modules', { modules: { canteen: true, patrol: true } })).status).toBe(200);
@@ -671,8 +666,8 @@ test('巡查起始时间（店主 2026-11-24，XC17、XC18）', async ({ step })
       await ctx.sql`UPDATE settings SET value = ${ctx.sql.json(value as never)} WHERE key = 'patrol'`;
       const p = (await addPoint(`旧分界${randomUUID().slice(0, 4)}`)).body.point as { id: number; name: string };
       const [e] = await ctx.sql<{ id: number }[]>`SELECT id FROM canteen_employees ORDER BY id LIMIT 1`;
-      // 那一天凌晨 02:00（北京时间）扫的，按旧分界记在前一天
-      const scannedAt = new Date(`${day}T02:00:00+08:00`);
+      // 那一天凌晨 02:00（门店时间）扫的，按旧分界记在前一天
+      const scannedAt = zonedTime(day, 2, 0, ctx.config.timezone);
       await ctx.sql`
         INSERT INTO patrol_checkins (point_id, point_name, employee_id, emp_no, employee_name, business_date, scanned_at, via, client_key, round_start, round_minutes)
         VALUES (${p.id}, ${p.name}, ${e!.id}, 'X1', '旧分界', ${prev}, ${scannedAt}, 'scan', ${randomUUID()}, ${scannedAt}, 240)`;

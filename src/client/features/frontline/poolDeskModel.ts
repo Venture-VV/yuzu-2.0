@@ -19,12 +19,12 @@
  */
 import { AFTER_DESIGNATED_LABELS, AFTER_ROTATION_LABELS, designatedToEndAt, type BoardSession, type BoardTechnician, type ClockroomRules } from '@shared/clockroom';
 import { tierPrice, type PriceTier } from '@shared/catalog';
-import type { PoolSide } from '@shared/pool';
+import { POOL_CATEGORY, type PoolSide } from '@shared/pool';
 import { canServe, tierFor, type CallType } from '@shared/technicians';
 import type { ServiceItem } from '@shared/types';
 
-/** 泡池页只列这一类项目（店主 2026-12-15：只留助浴） */
-export const BATH_CATEGORY = '助浴';
+/** 泡池页只列这一类项目（店主 2026-12-15：只留助浴；只有「泡池」权限的服务端也按它核对） */
+export const BATH_CATEGORY = POOL_CATEGORY;
 /** 「刚刚」角标留多久（照休闲娱乐：原型 wkLast 2 分钟） */
 export const JUST_MS = 2 * 60_000;
 

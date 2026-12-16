@@ -45,7 +45,7 @@ const AssignSpec = z.object({
     .optional(),
   position: z
     .string()
-    .regex(/^[a-z]+(\.(lead|staff))?$/)
+    .regex(/^[a-z]+(\.(lead|staff|keeper))?$/)
     .optional(),
   required: z.boolean(),
   dueDays: z.number().int().min(1).max(365).optional(),

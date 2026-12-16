@@ -23,19 +23,23 @@ import { assertCanOperate, cancelDoc, createDoc, getDoc, listDocs, refreshCountB
 import { deptStocktakeReminder } from './cycles';
 import { warehouseStock } from './reports';
 import { priceGuard } from './price-guard';
+import { currentStoreId } from '../../lib/store-context';
 
 const anyDept = guardAny('deptStock.operate', 'deptStock.audit');
 
 /** 能看所有部门：店主、财务成本岗 */
 const seesAll = (actor: Actor) => actor.role === 'owner' || can(actor, 'deptStock.audit');
 
-/** 当前账号能看的部门（在用的）：店主与成本岗是所有部门，部门申购只有自己所属的部门 */
+/**
+ * 当前账号能看的部门（在用的）：店主与成本岗是所有部门，部门申购只有自己所属的部门。
+ * 只给当前门店的小仓（部门全公司一套、小仓每家店一个）：多店时别的店同一部门的小仓不在这里（PR #671 Codex 安全审查）
+ */
 export async function visibleDepartments(db: Db, actor: Actor): Promise<DeptStockMeta['departments']> {
   const all = seesAll(actor);
   const mine = all ? null : await actorDepartmentId(db, actor.id);
   if (!all && (mine === null || !can(actor, 'deptStock.operate'))) return [];
   return db<DeptStockMeta['departments']>`
-    SELECT d.id, d.name, w.id AS warehouse_id FROM departments d JOIN warehouses w ON w.department_id = d.id
+    SELECT d.id, d.name, w.id AS warehouse_id FROM departments d JOIN warehouses w ON w.department_id = d.id AND w.store_id = ${currentStoreId()}
     WHERE d.active ${all ? db`` : db`AND d.id = ${mine}`}
     ORDER BY d.sort_order, d.id`;
 }
@@ -46,13 +50,20 @@ async function assertVisibleDept(db: Db, actor: Actor, departmentId: number) {
   return d;
 }
 
+/** 按仓核对：这个小仓要在能看的部门、当前门店的小仓里（同一部门在别的店的小仓不算） */
+async function assertVisibleWarehouse(db: Db, actor: Actor, warehouseId: number) {
+  const d = (await visibleDepartments(db, actor)).find((x) => x.warehouseId === warehouseId);
+  if (!d) throw forbidden('只能看自己所属部门在本店的小仓；员工档案里没有所属部门的，请店主在「员工」里设置');
+  return d;
+}
+
 /** 单据要在能看的部门小仓里（领料、退回按部门那一头） */
 async function assertVisibleDoc(db: Db, actor: Actor, docId: number) {
-  const [row] = await db<{ kind: 'central' | 'department' | null; departmentId: number | null }[]>`
-    SELECT w.kind, w.department_id FROM inv_docs d LEFT JOIN warehouses w ON w.id = d.warehouse_id WHERE d.id = ${docId}`;
+  const [row] = await db<{ warehouseId: number | null; kind: 'central' | 'department' | null; departmentId: number | null }[]>`
+    SELECT w.id AS warehouse_id, w.kind, w.department_id FROM inv_docs d LEFT JOIN warehouses w ON w.id = d.warehouse_id WHERE d.id = ${docId}`;
   if (!row) throw notFound('单据不存在');
-  if (row.kind !== 'department' || row.departmentId === null) throw forbidden('这张单据不在部门小仓');
-  await assertVisibleDept(db, actor, row.departmentId);
+  if (row.kind !== 'department' || row.departmentId === null || row.warehouseId === null) throw forbidden('这张单据不在部门小仓');
+  await assertVisibleWarehouse(db, actor, Number(row.warehouseId));
 }
 
 /**
@@ -88,7 +99,7 @@ async function assertDeptBody(db: Db, actor: Actor, raw: unknown) {
   if (!b.warehouseId || b.warehouseId === CENTRAL_WAREHOUSE_ID) throw badRequest('请选部门的小仓；总仓的单据由仓库登记');
   const wh = await warehouseRef(db, b.warehouseId);
   if (!wh || wh.departmentId === null) throw badRequest('请选部门的小仓');
-  await assertVisibleDept(db, actor, wh.departmentId);
+  await assertVisibleWarehouse(db, actor, b.warehouseId);
 }
 
 export async function deptStockMeta(db: Db, actor: Actor): Promise<DeptStockMeta> {

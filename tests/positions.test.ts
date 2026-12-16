@@ -53,7 +53,8 @@ test('组织架构（表 1）', async ({ step }) => {
       '客服部',
     ]);
     expect(TABLE3_DEPARTMENTS).toHaveLength(13);
-    expect(POSITIONS).toHaveLength(2 + LINED_DEPARTMENTS.length * 2);
+    // 另有财务部的库管（店主 2026-12-16）
+    expect(POSITIONS).toHaveLength(2 + LINED_DEPARTMENTS.length * 2 + 1);
     for (const d of LINED_DEPARTMENTS.filter((x) => x !== 'tech')) {
       expect(positionOf(`${d}.lead`).level).toBe('senior');
       expect(positionOf(`${d}.staff`).level).toBe('admin');
@@ -96,7 +97,8 @@ describe('权限模板（表 3 逐列）', () => {
     await step('管理员（各部门员工）：不能审核审批、不能配置账号权限与基础数据；只有财务部员工能看本岗账务、大客户部员工能登记权益', () => {
       for (const d of TABLE3_DEPARTMENTS) {
         const cols = columnsOf(positionDefaults(`${d}.staff`, ALL_PERMISSIONS));
-        for (const c of ['approve', 'account', 'base', 'cross'] as PermissionColumn[]) expect(cols.has(c), `${d}.staff ${c}`).toBe(false);
+        for (const c of ['approve', 'account', 'base'] as PermissionColumn[]) expect(cols.has(c), `${d}.staff ${c}`).toBe(false);
+        expect(cols.has('cross'), `${d}.staff cross`).toBe(false);
         expect(cols.has('dept'), `${d}.staff dept`).toBe(d === 'finance');
         expect(cols.has('member'), `${d}.staff member`).toBe(d === 'vip');
         expect(cols.has('entry'), `${d}.staff entry`).toBe(true);
@@ -109,9 +111,10 @@ describe('权限模板（表 3 逐列）', () => {
         male: false,
         female: false,
         ent: false,
-        dining: true,
+        // 餐饮部、出品部负责人的库存范围店主 2026-12-16 收回：只看本部门的小仓
+        dining: false,
         kangmei: false,
-        kitchen: true,
+        kitchen: false,
         wellness: false,
         eng: true,
         finance: true,
@@ -141,16 +144,77 @@ describe('权限模板（表 3 逐列）', () => {
         expect(columnsOf(perms).has('member'), `${d} member`).toBe(member[d]);
       }
     });
-    await step('库存、采购归外联部（表 4 第 4 条）：入库、采购、库存台账在外联部；负责人审核', () => {
+    await step('采购归外联部（表 4 第 4 条）；库存、入库店主 2026-12-16 起归财务部的库管：外联部只做采购，负责人审核', () => {
       const staff = positionDefaults('outreach.staff', ALL_PERMISSIONS);
-      for (const p of ['inventory.operate', 'purchase.manage', 'supplierReturn.create'] as Permission[]) expect(staff).toContain(p);
+      for (const p of ['purchase.manage', 'payment.request', 'supplierReturn.answer', 'petty.use', 'costcard.price'] as Permission[]) expect(staff).toContain(p);
       const lead = positionDefaults('outreach.lead', ALL_PERMISSIONS);
-      for (const p of ['inventory.read', 'inventory.approve', 'request.review', 'payable.read'] as Permission[]) expect(lead).toContain(p);
-      // 别的部门的员工都不能入库、采购
+      for (const p of ['inventory.read', 'inventory.approve', 'request.review', 'payable.read', 'purchase.manage', 'contract.manage'] as Permission[]) expect(lead).toContain(p);
+      // 库管的活外联部都不再有
+      for (const perms of [staff, lead])
+        for (const p of ['inventory.operate', 'supplierReturn.create', 'linen.read', 'linen.manage', 'asset.read', 'asset.manage', 'deptStock.audit', 'inventory.void'] as Permission[])
+          expect(perms, p).not.toContain(p);
+      // 别的部门的员工都不能入库、采购（库管只入库、不采购）
       for (const d of LINED_DEPARTMENTS.filter((x) => x !== 'outreach' && x !== 'tech')) {
         const perms = positionDefaults(`${d}.staff`, ALL_PERMISSIONS);
         expect(perms, d).not.toContain('inventory.operate');
         expect(perms, d).not.toContain('purchase.manage');
+      }
+      expect(positionDefaults('finance.keeper', ALL_PERMISSIONS)).not.toContain('purchase.manage');
+    });
+    await step('库管是财务部另设的岗位：只有店主点名的那几项，不带财务部员工的账务，不跟着部门多拿每日用品、本部门小仓（店主 2026-12-16）', () => {
+      expect(positionOf('finance.keeper')).toMatchObject({ department: 'finance', title: '库管', level: 'admin' });
+      expect(positionsOfDepartment('finance')).toEqual(['finance.lead', 'finance.staff', 'finance.keeper']);
+      expect([...positionDefaults('finance.keeper', ALL_PERMISSIONS)].sort()).toEqual(
+        [
+          'guide.view',
+          'device.view',
+          'print.network',
+          'inventory.read',
+          'inventory.operate',
+          'supplierReturn.create',
+          'request.stock',
+          'linen.read',
+          'linen.manage',
+          'asset.read',
+          'asset.manage',
+          'deptStock.audit',
+        ].sort(),
+      );
+      // 别的部门的岗位还是只有负责人、员工两个
+      for (const d of LINED_DEPARTMENTS.filter((x) => x !== 'finance')) expect(positionsOfDepartment(d), d).toEqual([`${d}.lead`, `${d}.staff`]);
+    });
+    await step('各部门只看自己的小仓，库管及以上看所有部门与总仓（店主 2026-12-16，迁移 699）', () => {
+      const holders = (perm: Permission) => POSITIONS.filter((p) => !hasAllPermissions(p.key) && positionDefaults(p.key, ALL_PERMISSIONS).includes(perm)).map((p) => p.key);
+      // 表 3 的 13 个部门的负责人与员工都有本部门小仓；保安部、客服部没有
+      for (const d of TABLE3_DEPARTMENTS) for (const r of ['lead', 'staff'] as const) expect(positionDefaults(`${d}.${r}`, ALL_PERMISSIONS), `${d}.${r}`).toContain('deptStock.operate');
+      for (const k of ['security.lead', 'security.staff', 'cs.lead', 'cs.staff'] as const) expect(positionDefaults(k, ALL_PERMISSIONS), k).not.toContain('deptStock.operate');
+      // 所有部门的小仓：库管、财务部负责人与总经办；总仓（库存台账）另有外联部（采购页要它）；成本金额库管不看（店主 2026-12-13）
+      expect(holders('deptStock.audit').sort()).toEqual(['finance.keeper', 'finance.lead', 'gmo']);
+      expect(holders('inventory.read').sort()).toEqual(['finance.keeper', 'finance.lead', 'gmo', 'outreach.lead', 'outreach.staff']);
+      expect(holders('inventory.operate').sort()).toEqual(['finance.keeper', 'gmo']);
+      expect(holders('inventory.cost').sort()).toEqual(['finance.lead', 'gmo', 'outreach.lead']);
+      // 核库：库管，外联部照 ES39（店主 2026-12-12「核库是采购做的」）留着
+      expect(holders('request.stock').sort()).toEqual(['finance.keeper', 'gmo', 'outreach.lead', 'outreach.staff']);
+      const keeper = positionDefaults('finance.keeper', ALL_PERMISSIONS);
+      for (const p of ['inventory.cost', 'inventory.void', 'inventory.export', 'deptStock.operate', 'costcard.daily', 'expense.read', 'payable.read'] as Permission[])
+        expect(keeper, p).not.toContain(p);
+      // 自建部门（人事新建的）负责人与员工也有本部门小仓
+      expect(positionDefaults('xlaundryaa.lead', ALL_PERMISSIONS)).toContain('deptStock.operate');
+      expect(positionDefaults('xlaundryaa.staff', ALL_PERMISSIONS)).toContain('deptStock.operate');
+    });
+    await step('男宾部、女宾部看泡池不看房态；娱乐部有钟房与房态（店主 2026-12-16，迁移 699）', () => {
+      for (const d of ['male', 'female'] as const)
+        for (const r of ['lead', 'staff'] as const) {
+          const perms = positionDefaults(`${d}.${r}`, ALL_PERMISSIONS);
+          expect(perms, `${d}.${r}`).toContain('technician.pool');
+          expect(perms, `${d}.${r}`).not.toContain('room.housekeep');
+          expect(perms, `${d}.${r}`).not.toContain('technician.dispatch');
+          expect(perms, `${d}.${r}`).toContain('frontdesk.operate');
+        }
+      for (const r of ['lead', 'staff'] as const) {
+        const perms = positionDefaults(`ent.${r}`, ALL_PERMISSIONS);
+        expect(perms, `ent.${r}`).toContain('room.housekeep');
+        expect(perms, `ent.${r}`).toContain('technician.dispatch');
       }
     });
   });
@@ -291,7 +355,9 @@ test('老账号自己选岗（GW7，店主定方案 B：按原来的岗位与职
   });
   await step('财务、外联、大客户部要有对应的旧职责或岗位；财务部负责人谁也选不了', () => {
     expect(keys('backoffice', ['payable'])).toContain('finance.staff');
-    expect(keys('backoffice', ['stock'])).toEqual(expect.arrayContaining(['outreach.staff']));
+    // 物资经办（老账号）：店主 2026-12-16 起库存、入库归财务部的库管
+    expect(keys('backoffice', ['stock'])).toEqual(expect.arrayContaining(['finance.keeper']));
+    expect(keys('backoffice', ['purchase'])).toEqual(expect.arrayContaining(['outreach.staff']));
     expect(keys('backoffice', ['stock'])).not.toContain('finance.staff');
     expect(keys('backoffice', ['approve'])).toContain('outreach.lead');
     expect(keys('account_manager')).toEqual(['vip.staff']);

@@ -501,7 +501,8 @@ function StaffDialog({
     if (adjust.add.length + adjust.remove.length > 0) setAskSwitch({ dept: d, position: p });
     else applySwitch(d, p);
   };
-  const pickDept = (d: PositionDepartment | '') => requestSwitch(d, d ? (positionsOfDepartment(d).at(-1) ?? null) : null);
+  // 选了部门先落在「员工」上（财务部另有库管，排在员工后面，不默认选它）
+  const pickDept = (d: PositionDepartment | '') => requestSwitch(d, d ? (positionsOfDepartment(d).find((k) => k.endsWith('.staff')) ?? positionsOfDepartment(d).at(-1) ?? null) : null);
   // 岗位权限（模板 + 后台按岗位的调整）；拿不到后台调整时按模板。总裁、技术支持部固定全部权限
   const positionPerms: Permission[] = position
     ? hasAllPermissions(position)
@@ -686,7 +687,9 @@ function StaffDialog({
                   value={position ?? ''}
                   onChange={(v) => requestSwitch(dept, v as PositionKey)}
                   className="w-full"
-                  options={(manageAll ? (['lead', 'staff'] as const) : (['staff'] as const)).map((l) => ({ value: `${dept}.${l}`, label: l === 'lead' ? '负责人（高级管理员）' : '员工（管理员）' }))}
+                  options={positionsOfDepartment(dept)
+                    .filter((k) => manageAll || k.endsWith('.staff'))
+                    .map((k) => ({ value: k, label: k.endsWith('.lead') ? '负责人（高级管理员）' : k.endsWith('.staff') ? '员工（管理员）' : `${positionLabel(k)}（管理员）` }))}
                 />
               </Field>
             )}

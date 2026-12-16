@@ -8,13 +8,14 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { test } from './steps';
-import { businessDateOf } from '../src/shared/business-date';
+import { businessDateOf, zonedTime } from '../src/shared/business-date';
 import { shiftDate } from '../src/shared/labels';
 import { DEFAULT_MEMBERSHIP_RULES, rechargeOutcome, type MemberGradeInfo, type MembershipRules } from '../src/shared/membership';
 import { consume } from '../src/server/modules/wallet';
 import { membershipChecks, retentionList, runMembershipDaily } from '../src/server/modules/membership';
 import { createStaff } from '../src/server/modules/staff';
 import type { Actor } from '../src/server/lib/context';
+import { pinBusinessDayAwayFromNow } from './business-day-pin';
 import { api, consumeBody, createMember, login, PASSWORD, setup, type TestContext } from './helpers';
 
 let ctx: TestContext;
@@ -22,6 +23,7 @@ let manager: string;
 let am: string;
 let other: string;
 let today: string;
+let startHour: number;
 let owner: Actor;
 
 const yuan = (n: number) => Math.round(n * 100);
@@ -52,13 +54,14 @@ const spend = async (memberId: number, amount: number) => {
   return r.body.consumption.id as number;
 };
 /** 某个营业日的中午（上海时间） */
-const noonOf = (date: string) => new Date(`${date}T12:00:00+08:00`);
+const noonOf = (date: string) => zonedTime(date, 12, 0, ctx.config.timezone);
 const allChecksOk = async () => {
   for (const c of await membershipChecks(ctx.sql)) expect(c.ok, `${c.label}：${c.detail}`).toBe(true);
 };
 
 beforeAll(async () => {
   ctx = await setup();
+  startHour = await pinBusinessDayAwayFromNow(ctx);
   for (const [username, role] of [
     ['manager', 'store_manager'],
     ['am', 'account_manager'],
@@ -69,7 +72,7 @@ beforeAll(async () => {
   manager = await login(ctx.app, 'manager');
   am = await login(ctx.app, 'am');
   other = await login(ctx.app, 'other');
-  today = businessDateOf(new Date(), 'Asia/Shanghai', 6);
+  today = businessDateOf(new Date(), ctx.config.timezone, startHour);
   owner = { id: ctx.ownerId, username: 'owner', displayName: '测试店主', role: 'owner', duties: [], mustChangePassword: false };
 });
 afterAll(async () => {
@@ -347,7 +350,7 @@ test('Codex 自动审查 43d53e9', async ({ step }) => {
   });
   await step('今天的运行记录没跑完（进程中途停了）或出过错、又已经没有到期的会员：下一次照样补完记录，自检恢复', async () => {
     const now = new Date();
-    const date = businessDateOf(now, 'Asia/Shanghai', 6);
+    const date = businessDateOf(now, ctx.config.timezone, startHour);
     await ctx.sql`DELETE FROM membership_job_runs WHERE job = 'daily' AND business_date >= ${date}`;
     await ctx.sql`INSERT INTO membership_job_runs (job, business_date) VALUES ('daily', ${date})`;
     const jobCheck = async () => (await membershipChecks(ctx.sql)).find((c) => c.label.includes('会员到期处理'))!;
