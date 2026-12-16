@@ -146,4 +146,6 @@ MC1（菜在菜品管理上传）、MC2（菜单分本）、MC4（菜品管理�
 - 不真删行：老账单、出品单、改价记录与操作编号（只追加）指着这些菜。
 - 以后删的菜照第 3 节（LS6）进「已删除的菜」、能恢复，不受影响。
 - 回滚：先 `docs/rollback/764_dish_purge_validate.down.sql` 再 `docs/rollback/763_dish_purge.down.sql`，清掉的菜回到「已删除的菜」。
-- 用例：`tests/upgrade-dish-purge.test.ts`（升级清掉删除了的菜、别的不动、清了的不能恢复上架、以后删的照旧能恢复）、`tests/dish-cleanup.test.ts` 最后一步（清掉的不列、恢复上架回 404）。
+- 清理掉的菜不占名字：菜品管理新建、上传菜品表都能用回同一个名字（新的一道、发新编码），清理掉的那一行留着原名给老账单。
+- 上传菜品表遇到「已删除的菜」重名的就地恢复，不用退出去处理（LS18，`docs/DISH_SKU_MATRIX.md` 第 4 节）。
+- 用例：`tests/upgrade-dish-purge.test.ts`（升级清掉删除了的菜、别的不动、清了的不能恢复上架、以后删的照旧能恢复）、`tests/dish-cleanup.test.ts` 最后一步（清掉的不列、恢复上架回 404）、`tests/dish-sheet.test.ts`「重名的已删除菜在上传里就地处理」。

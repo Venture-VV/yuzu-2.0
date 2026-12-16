@@ -92,7 +92,7 @@ import { explicitZoneIds, loadDishLocations, writeDishLocations } from './dish-l
 import { assertDraftComplete, clearDishDraft, effectiveDraft, groupStationsNow, loadDishDrafts, writeDishDrafts } from './dish-drafts';
 import { dishesXlsx, dishPriceChanges } from './dishes-export';
 import { addDishGroup, SheetGroupInput, SheetLocationsInput, sheetSlot, stationWithOutlet, writeSheetLocations } from './dish-sheet-fields';
-import { loadSheetState } from './dish-sheet';
+import { loadSheetState } from './dish-sheet-state';
 import { NEW_DISH_CATEGORY } from '@shared/dish-sheet';
 
 /** 菜品的图片地址（图存在电子菜单的图片表里；这个地址给有菜品权限的人看） */
@@ -592,7 +592,9 @@ async function checkFields(tx: Tx, cur: ItemState | null, f: DishFieldsData, ref
     if (!img) throw notFound('图片不存在，请重新上传');
   }
   if (cur?.name !== f.name) {
-    const [dup] = await tx<{ id: number }[]>`SELECT id FROM service_items WHERE lower(btrim(name)) = lower(${f.name}) AND id IS DISTINCT FROM ${id} LIMIT 1`;
+    // 清理掉的菜（LS17）不占名字：店主「要卖请新建一道菜」，同名的新菜照建（清理掉的那一行留着名字给老账单）
+    const [dup] = await tx<{ id: number }[]>`
+      SELECT id FROM service_items WHERE lower(btrim(name)) = lower(${f.name}) AND id IS DISTINCT FROM ${id} AND dish_purged_at IS NULL LIMIT 1`;
     if (dup) throw conflict('DISH_NAME_TAKEN', `价目里已经有「${f.name}」了（菜品或别的项目），请换一个名字`);
   }
   // 8.1.17（BW7）：可换成的菜与套餐子项一样要是菜品、不是套餐、不是这道菜自己；可换的至少能换成一样、不换成它自己
