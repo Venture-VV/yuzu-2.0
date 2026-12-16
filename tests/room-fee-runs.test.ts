@@ -4,6 +4,7 @@
 //   · 撤销计费：15 分钟内店员能撤，超过要值班经理及以上（FJ13）；写原因，起开费作废、账单合计跟着减，审计记下是不是超时；
 //   · 房间结束：房态退房、换房以后在新房退房、收银台最后一位结账，按用的时间挂余下的或差额（只收一次）；
 //   · 计费中的房下钟以后不自动转待清（FJ5）；没开始计费的照常自动转待清、不收房费；
+//   · 没有「钟房派钟」的岗位开始不了、撤销不了，只看房态的看板上没有房费；
 //   · 房费与账单的自检（room_charges）照常通过。
 // 时间用改库里的时刻模拟（登记、计费单、钟单往前挪）。全部是合成数据。
 
@@ -17,7 +18,7 @@ import type { SpaceLedger } from '../src/shared/spaces';
 import { frontdeskChecks } from '../src/server/modules/frontdesk/checks';
 import { sweepAutoDirty } from '../src/server/modules/room-center-auto';
 import { pinBusinessDayAwayFromNow } from './business-day-pin';
-import { api, setup, type TestContext } from './helpers';
+import { api, login, PASSWORD, setup, type TestContext } from './helpers';
 
 let ctx: TestContext;
 let foot = 0;
@@ -229,6 +230,19 @@ test('新房费计价：开始计费、撤销计费、房间结束补差', async
       JSON.stringify(texts),
     ).toBe(true);
     await selfCheck();
+  });
+
+  await step('没有「钟房派钟」的岗位开始不了、撤销不了；只看房态的看板上没有房费', async () => {
+    const r = await api(ctx.app, ctx.owner, 'POST', '/api/staff', { username: 'km_fee', displayName: 'km_fee', position: 'kangmei.staff', password: PASSWORD });
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    await ctx.sql`UPDATE staff SET must_change_password = false WHERE username = 'km_fee'`;
+    const km = await login(ctx.app, 'km_fee');
+    const card = await room('F311');
+    expect((await act('F311', 'fee-revoke', { runId: card.fee!.runId, reason: '客人不续房' }, km)).status).toBe(403);
+    expect((await act('F311', 'fee-start', {}, km)).status).toBe(403);
+    const seen = ((await api(ctx.app, km, 'GET', '/api/room-center')).body as RoomCenterBoard).rooms.find((x) => x.code === 'F311')!;
+    expect(seen.fee ?? null).toBeNull();
+    expect((await runs('F311')).map((x) => x.status)).toEqual(['running']);
   });
 
   await step('15 分钟内店员能撤销计费：要写原因；起开费作废、账单减回去，卡片回到未计费；审计记下', async () => {

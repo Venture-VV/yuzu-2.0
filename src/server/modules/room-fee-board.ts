@@ -1,14 +1,19 @@
-// 第 3 批 3b（店主 2026-12-15，docs/ROOM_BILLING_1215.md 第 4.2、4.4 节）：房态看板卡片上的房费，与「房费」房间事件里
-// 开始计费、撤销计费、按计费单挂房费的说法。从 room-center.ts 拆出来（那份文件按治理基线不超过 1500 行）。
+// 第 3 批 3b（店主 2026-12-15，docs/ROOM_BILLING_1215.md 第 4.2、4.4 节）：房态中心里的计费——看板卡片上的房费、
+// 「房费」房间事件里开始计费、撤销计费、按计费单挂房费的说法、开始计费与撤销计费的路由（写入在 room-fee-runs.ts）。
+// 从 room-center.ts 拆出来（那份文件按治理基线不超过 1500 行）。
 
+import type { FastifyInstance } from 'fastify';
 import { formatYuan } from '@shared/money';
 import { OTHER_CATEGORY_KEY, type RoomFeeCard, type RoomSource } from '@shared/room-center';
 import { newRoomFeeApplies, type RoomCenterRules } from '@shared/room-center-rules';
 import { feeChoicesOf, feeQuoteText, roomFeeQuote } from '@shared/room-fee-calc';
 import type { RoomFeePlan } from '@shared/room-fees';
+import { guard } from '../auth/guard';
 import type { Db } from '../db';
+import { ctxOf, type Actor, type Deps } from '../lib/context';
 import type { RoomFacts } from './room-center-core';
 import { feePlansByCategory } from './room-fee-plans';
+import { revokeRoomFee, startRoomFee } from './room-fee-runs';
 import { feeRunQuote, runningFeeRuns } from './room-fee-runs-core';
 
 export interface RoomFeeCards {
@@ -61,4 +66,17 @@ export function feeEventText(d: Record<string, unknown>): string | null {
     return parts([`手牌 ${s('tag')} 房费 ${formatYuan(n('amount'))}`, s('plan'), n('alreadyCharged') > 0 ? `开始计费以来已挂 ${formatYuan(n('alreadyCharged'))}，这次补差` : '']);
   }
   return null;
+}
+
+/** 路由（房态中心 registerRoomCenterRoutes 里调）：与退房同一个权限（钟房派钟）、同一类操作编号（space_dispatch） */
+export function registerRoomFeeRoutes(app: FastifyInstance, deps: Deps, h: { board: (req: { actor: Actor }) => Promise<unknown>; space: (req: { params: unknown }) => Promise<number> }) {
+  const dispatch = guard('technician.dispatch');
+  app.post('/api/room-center/rooms/:id/fee-start', { preHandler: dispatch }, async (req) => {
+    await startRoomFee(deps, await h.space(req), req.body, ctxOf(req));
+    return h.board(req);
+  });
+  app.post('/api/room-center/rooms/:id/fee-revoke', { preHandler: dispatch }, async (req) => {
+    await revokeRoomFee(deps, await h.space(req), req.body, ctxOf(req));
+    return h.board(req);
+  });
 }

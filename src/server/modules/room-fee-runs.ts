@@ -7,7 +7,6 @@
 // 加锁顺序（docs/LOCKING.md 第 1 节「房态中心」）：房态行 → 来访 → 账单 → 登记单 → 计费单 → 明细。收银台结账不锁房态行，
 // 也是来访 → 账单 → 登记单 → 计费单，两边不会互相等。操作编号记成调度一类 space_dispatch（与退房、换房一样），ref 是房间事件。
 
-import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { can } from '@shared/permissions';
 import { FEE_REVOKE_MINUTES, type RoomFeeAction } from '@shared/room-center';
@@ -15,8 +14,7 @@ import { newRoomFeeApplies } from '@shared/room-center-rules';
 import { feeChoicesOf, feeQuoteText, roomFeeQuote, type FeeChoice } from '@shared/room-fee-calc';
 import { feePlanText } from '@shared/room-fees';
 import { formatYuan } from '@shared/money';
-import { guard } from '../auth/guard';
-import { ctxOf, type Actor, type Deps, type OpContext } from '../lib/context';
+import type { Deps, OpContext } from '../lib/context';
 import { writeAudit } from '../lib/audit';
 import { conflict, forbidden, unprocessable } from '../lib/errors';
 import { parse } from '../lib/validate';
@@ -222,18 +220,5 @@ export async function revokeRoomFee(deps: Deps, spaceId: number, raw: unknown, c
       businessDate: today,
     });
     return eventId;
-  });
-}
-
-/** 路由（房态中心 registerRoomCenterRoutes 里调）：与退房同一个权限（钟房派钟）、同一类操作编号（space_dispatch） */
-export function registerRoomFeeRoutes(app: FastifyInstance, deps: Deps, h: { board: (req: { actor: Actor }) => Promise<unknown>; space: (req: { params: unknown }) => Promise<number> }) {
-  const dispatch = guard('technician.dispatch');
-  app.post('/api/room-center/rooms/:id/fee-start', { preHandler: dispatch }, async (req) => {
-    await startRoomFee(deps, await h.space(req), req.body, ctxOf(req));
-    return h.board(req);
-  });
-  app.post('/api/room-center/rooms/:id/fee-revoke', { preHandler: dispatch }, async (req) => {
-    await revokeRoomFee(deps, await h.space(req), req.body, ctxOf(req));
-    return h.board(req);
   });
 }

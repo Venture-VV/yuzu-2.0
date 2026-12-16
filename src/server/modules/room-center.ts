@@ -91,12 +91,11 @@ import {
   unmergeRoom,
 } from './room-center-ops';
 import { moveGuest } from './room-center-guest-move';
-import { registerRoomFeeRoutes } from './room-fee-runs';
 import { loadRoomRules, roomsBoard } from './rooms';
 import { loadUsageRules, usageBoard } from './usages';
 import { lockCategories } from './table-types';
 import { loadFeePlans, saveFeePlan, saveFeePlans } from './room-fee-plans';
-import { feeEventText, roomFeeCards } from './room-fee-card';
+import { feeEventText, registerRoomFeeRoutes, roomFeeCards } from './room-fee-board';
 import { hotelRoomHomes, loadHotelLink } from './room-hotel-link';
 import { hotelCategoryOf } from '@shared/room-hotel-link';
 import { feeConvertPreview } from './room-fee-convert';
@@ -552,6 +551,7 @@ function orderOnlyCard(r: RoomCard): RoomCard {
     phase: null,
     plannedEnd: null,
     wormhole: r.wormhole ? { stay: null } : null,
+    fee: null,
   };
 }
 
