@@ -140,7 +140,7 @@ Page({
   },
 
   async onPullDownRefresh() {
-    const me = await requireMe();
+    const me = await optionalMe();
     if (me) await Promise.all([this.load(++genKb), this.data.hasAcademy ? this.loadAcademy(++genAc, me.staff.id) : Promise.resolve()]);
     wx.stopPullDownRefresh();
   },
@@ -151,7 +151,7 @@ Page({
   },
 
   async onAcademyRetry() {
-    const me = await requireMe();
+    const me = await optionalMe();
     if (!me) return;
     this.setData({ acState: 'loading' });
     this.loadAcademy(++genAc, me.staff.id);
